@@ -14,7 +14,7 @@ js/stdlib/index.json
 js/stdlib/files.json
 
 # Test fixtures compiled by build.sh from src/toolchain/workload/fixtures/*.z42.
-js/fixtures/*.zbc
+js/fixtures/
 
 # Local node demo deps (run.js depends on the workspace via file:).
 demo/node/node_modules/

@@ -358,7 +358,7 @@ nightly 周期——两个断链窗口叠加。
 ```
 
 三阶段：`build` 造平台原生工程（apphost / wasm-pack / xcframework / AAR）；`assets` 编
-fixture `.zbc` + 收 stdlib zpkg 进平台 bundle；`run` 跑测试（C ABI harness / Playwright /
+fixture `.zpkg` + 收 stdlib zpkg 进平台 bundle；`run` 跑测试（C ABI harness / Playwright /
 `xcodebuild test` / emulator）。省略 step 就是三段全跑。平台测试**不在** GREEN gate 里
 （各需重型工具链），CI 各平台独立 job。从零的本地配方见[平台构建与嵌入](build-platforms.md)。
 

@@ -2,7 +2,7 @@
 // interface so the three-phase flow (① build project ② build test assets ③ run tests) is
 // expressed once, with only the platform-specific bits delegated to a backend.
 //
-// Phase ② (compile R1–R7 fixtures → .zbc + gather stdlib zpkgs) is SHARED here
+// Phase ② (compile R1–R7 fixtures → .zpkg + gather stdlib zpkgs) is SHARED here
 // (_platformAssets) — the part most prone to drift. Backends only declare WHERE assets
 // land (AssetLayout).
 //
@@ -21,7 +21,7 @@ using Std.Collections;
 public interface IPlatformBackend {
     string      Name();                 // "desktop" | "wasm" | "ios" | "android"
     int         BuildProject(string root);  // ① native build (cargo + wasm-pack/xcframework/AAR)
-    AssetLayout Assets(string root);         // ② where fixtures/.zbc + stdlib/.zpkg go
+    AssetLayout Assets(string root);         // ② where fixture and stdlib packages go
     int         RunTests(string root);       // ③ platform runner
 }
 
@@ -97,7 +97,7 @@ int _platformAssets(IPlatformBackend b, string root) {
     string stdlibDist = _libsDir(root);
     AssetLayout layout = b.Assets(root);
 
-    // (a) fixtures: src/toolchain/workload/fixtures/{hello,multi_line}.z42 → <fixturesDir>/*.zbc
+    // (a) fixtures: src/toolchain/workload/fixtures/{hello,multi_line}.z42 → <fixturesDir>/*.zpkg
     Directory.Create(layout.fixturesDir);
     int c = _compileFixture(vm, driverZpkg, stdlibDist, root, "hello", layout.fixturesDir);       if (c != 0) { return c; }
     c = _compileFixture(vm, driverZpkg, stdlibDist, root, "multi_line", layout.fixturesDir);      if (c != 0) { return c; }
@@ -182,15 +182,9 @@ void _writeJUnitReport(string root, string platform, string suite, JUnitCase[] c
 }
 
 int _compileFixture(string vm, string driverZpkg, string stdlibDist, string root, string name, string destDir) {
-    string srcFile = Path.Join(root, "src/toolchain/workload/fixtures/" + name + ".z42");
-    if (!File.Exists(srcFile)) {
-        ConsoleError.WriteLine("error: fixture source missing: " + srcFile);
-        return 1;
-    }
-    string outFile = Path.Join(destDir, name + ".zbc");
-    Console.WriteLine("  z42c " + name + ".z42 -> " + outFile);
-    // z42vm 跑 z42c.driver.zpkg --emit-zbc（Std.IO 依赖经 Z42_LIBS 解析；driver 兄弟 colocated）。
-    return _exec(_z42cProc(vm, stdlibDist, driverZpkg).Arg("--emit-zbc").Arg(srcFile).Arg(outFile));
+    string manifest = Path.Join(root, "src/toolchain/workload/fixtures/" + name + ".z42.toml");
+    return _exec(_z42cProc(vm, stdlibDist, driverZpkg)
+        .Arg("build").Arg(manifest).Arg("--release").Arg("--output-dir").Arg(destDir));
 }
 
 // Copy *.zpkg from libsDir into destDir (clearing stale zpkgs first). Unlike

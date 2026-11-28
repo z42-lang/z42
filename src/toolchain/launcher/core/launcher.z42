@@ -298,6 +298,7 @@ string _synthSingleFileManifest(string srcPath) {
         + "name    = \"" + name + "\"\n"
         + "version = \"0.0.0\"\n"
         + "kind    = \"exe\"\n"
+        + "pack    = true\n"
         + "\n"
         + "[sources]\n"
         + "include = [\"" + abs + "\"]\n";

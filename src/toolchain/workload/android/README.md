@@ -2,9 +2,9 @@
 
 ## 职责
 
-把 z42 VM 编进 Gradle AAR 模块（`io.z42.vm.Z42VM`），Kotlin / Compose app 引入后跑 `.zbc`；
+把 z42 VM 编进 Gradle AAR 模块（`io.z42.vm.Z42VM`），Kotlin / Compose app 引入后运行 packed `.zpkg`；
 并含 Android 平台 workload 的 appbuilder（`export`）与 R1–R7 嵌入契约测试。默认使用 interp，arm64/x64 可显式选择独立 JIT 组件。
-不做：编译 `.z42`（host 端 z42c 编好 `.zbc` / `.zpkg` 再装进 assets）。
+不做：编译 `.z42`（host 端 z42c 构建 packed `.zpkg` 后装进 assets）。
 
 ## 功能索引
 
@@ -25,8 +25,8 @@ import io.z42.vm.AssetZpkgResolver
 
 Z42VM(fileResolver = AssetZpkgResolver(assets)).use { vm ->
     vm.stdoutHandler = { bytes -> textView.append(String(bytes)) }
-    val bytes = assets.open("hello.zbc").use { it.readBytes() }
-    val m = vm.loadBytes(bytes, "hello.zbc")
+    val bytes = assets.open("hello.zpkg").use { it.readBytes() }
+    val m = vm.loadBytes(bytes, "hello.zpkg")
     vm.invoke(vm.resolveEntry(m, "App.Main"))
 }
 ```

@@ -156,7 +156,7 @@ Z42HostStatus z42_host_load_bytes(Z42HostRef host, const char* file_name,
 ```
 
 `bytes` 可传裸 `.zbc` 或包含模块内容的 `.zpkg`，缓冲只需在调用期间有效。
-传入逻辑文件名可让配置的文件 resolver 发现应用配置和裸 ZBC 的依赖清单。匿名加载传 NULL。
+传入逻辑文件名后，Runtime 会通过文件 resolver 查询对应的运行配置。匿名加载传 NULL。
 `out_module` 可以为 NULL。
 
 ### `z42_host_resolve_entry`
@@ -252,15 +252,14 @@ Z42HostStatus z42_host_set_stderr_sink(Z42HostRef host, Z42WriteSink sink, void*
 | `Z42_FILE_ZPKG` | `z42.core.zpkg`、包依赖清单指定的 `.zpkg` |
 | `Z42_FILE_ZBC` | 依赖清单指定的 `.zbc` |
 | `Z42_FILE_RUNTIME_CONFIG` | `app.runtimeconfig.toml` |
-| `Z42_FILE_ZBC_DEPS` | `app.zbc.deps` |
 
 回调在调用线程上使用借用的 request 和 writer。找到文件时调用一次 `z42_file_write`，它在返回前复制字节。
 写入成功后返回 `Z42_FILE_FOUND`，找不到返回 `Z42_FILE_NOT_FOUND`，读取或写入失败返回 `Z42_FILE_ERROR`。
 回调负责选择文件来源。C 宿主的依赖包通过回调读取，应用侧车仍可按传入的本地文件名读取。错误和无效字节会使当前加载失败。
 
 应用侧车在程序准备前读取。现有进程级 RuntimeConfig 只应用一次。
-ZPKG 的依赖名来自包清单。裸 ZBC 的精确依赖来自 `z42c --emit-zbc` 生成的 `.zbc.deps`，部署时与字节码一起提供。
-Resolver 读取依赖时使用清单里的名称。缺失的可选依赖仍可按原有延迟加载行为诊断。
+应用以 packed `.zpkg` 部署。Runtime 按包内 `DEPS` 指定的精确文件名请求依赖。
+缺失的可选依赖仍可按原有延迟加载行为诊断。
 
 ---
 
@@ -325,7 +324,7 @@ static int32_t resolve_file(const Z42FileRequest* request,
 }
 ```
 
-将 `resolve_file` 设为配置的 `file_resolver`，并用 `file_resolver_user_data` 传入文件表。加载裸 ZBC 时将文件名传给 `z42_host_load_bytes`，以便 Runtime 请求对应的 `.zbc.deps`。下载、读取和缓存依赖由宿主负责。见[可执行的桌面 C 测试](../../../../src/toolchain/workload/desktop/tests/r1_r7.c)。
+将 `resolve_file` 设为配置的 `file_resolver`，并用 `file_resolver_user_data` 传入文件表。用 `z42_host_load_bytes` 加载应用包时传入逻辑文件名，例如 `hello.zpkg`，Runtime 据此请求应用的运行配置。下载、读取和缓存依赖由宿主负责。见[可执行的桌面 C 测试](../../../../src/toolchain/workload/desktop/tests/r1_r7.c)。
 
 ---
 

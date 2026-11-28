@@ -1,0 +1,38 @@
+desc = "裸 ZBC 不生成依赖侧车；Wasm 导出读取 packed 应用的入口并携带精确文件名的私有依赖"
+tags = ["launcher"]
+
+[[step]]
+tool = "z42c"
+args = ["--emit-zbc", "raw.z42", "raw.zbc"]
+exit = 0
+exists = ["raw.zbc"]
+absent = ["raw.zbc.deps"]
+
+[[step]]
+args = ["build", "app/z42.toml"]
+exit = 0
+
+[[step]]
+args = ["export", "app/z42.toml", "--rid", "browser-wasm", "--output", "web"]
+exit = 1
+stderr_contains = ["Wasm export requires a packed .zpkg"]
+absent = ["web"]
+
+[[step]]
+args = ["build", "app/z42.toml", "--release"]
+exit = 0
+
+[[step]]
+args = ["export", "app/z42.toml", "--rid", "browser-wasm", "--output", "web"]
+exit = 0
+same_bytes = [
+    ["app/build/release/dist/wasm-export.zpkg", "web/app.zpkg"],
+    ["app/build/release/dist/wasm-export-helper.zpkg", "web/libs/wasm-export-helper.zpkg"],
+    ["app/build/release/dist/wasm-export.runtimeconfig.toml", "web/app.runtimeconfig.toml"],
+]
+file_contains = [
+    ["web/index.js", "ExportedApp.Main"],
+    ["web/index.js", "app.zpkg"],
+    ["web/libs/files.json", "wasm-export-helper.zpkg"],
+]
+absent = ["web/app.zbc", "web/app.zbc.deps"]

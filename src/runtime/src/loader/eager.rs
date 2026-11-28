@@ -7,7 +7,7 @@ use std::{
 use anyhow::{Context, Result};
 
 use super::{
-    decode::{decode_program_file_cached, decode_program_bytes_cached}, file_resolver::bytecode_dependencies,
+    decode::{decode_program_file_cached, decode_program_bytes_cached},
     locate::namespace_index::NamespaceLookup, DecodedProgram, FileKind, ImageCache,
 };
 use crate::pal::fs::Vfs;
@@ -73,15 +73,11 @@ pub(super) fn load_resolved_dependencies(
     fs: &dyn Vfs,
     search_dirs: &[PathBuf],
     entry: &DecodedProgram,
-    entry_name: Option<&str>,
     cache: Option<&ImageCache>,
     loaded_names: &mut Vec<String>,
 ) -> Result<Vec<(String, DecodedProgram, Option<u64>)>> {
     let mut queue = VecDeque::from([super::prelude::PRELUDE_FILE.to_owned()]);
     queue.extend(entry.dependencies.iter().map(|dep| dep.file.clone()));
-    if let Some(name) = entry_name.filter(|name| name.ends_with(".zbc")) {
-        queue.extend(bytecode_dependencies(resolver, name, fs, name)?);
-    }
     let mut visited: HashSet<_> = loaded_names.iter().cloned().collect();
     if let Some(package_name) = &entry.package_name {
         visited.insert(format!("{package_name}.zpkg"));
@@ -99,9 +95,6 @@ pub(super) fn load_resolved_dependencies(
             anyhow::ensure!(kind.validate_code(&bytes), "unexpected format for dependency `{name}`");
             let program = decode_program_bytes_cached(&bytes, cache)
                 .with_context(|| format!("decoding dependency `{name}` from the host"))?;
-            if kind == FileKind::Zbc {
-                queue.extend(bytecode_dependencies(resolver, &name, fs, &name)?);
-            }
             (program, Some(bytes.len() as u64))
         } else {
             let Some(path) = search_dirs
@@ -114,9 +107,6 @@ pub(super) fn load_resolved_dependencies(
             let path = path.to_string_lossy();
             let program = super::decode_program_file(fs, &path)
                 .with_context(|| format!("loading dependency `{path}`"))?;
-            if kind == FileKind::Zbc {
-                queue.extend(bytecode_dependencies(resolver, &name, fs, &path)?);
-            }
             (program, fs.file_len(&path).ok())
         };
         queue.extend(program.dependencies.iter().map(|dep| dep.file.clone()));

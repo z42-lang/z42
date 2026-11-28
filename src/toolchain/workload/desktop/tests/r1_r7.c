@@ -5,7 +5,7 @@
  * 7 embedding-contract scenarios. Driven by DesktopBackend
  * (scripts/src/test/app/desktop.z42) via `z42 xtask.zpkg test app desktop`.
  *
- * Usage:   r1_r7 <hello.zbc> <multi_line.zbc> <libs_dir>
+ * Usage:   r1_r7 <hello.zpkg> <multi_line.zpkg> <libs_dir>
  * Output:  one `[Rn] PASS` / `[Rn] FAIL: <msg>` line per scenario.
  * Exit:    0 iff all 7 pass, else 1 (2 = usage / setup error).
  *
@@ -70,7 +70,7 @@ int main(int argc, char** argv) {
 #endif
 
     if (argc != 4) {
-        fprintf(stderr, "usage: %s <hello.zbc> <multi_line.zbc> <libs_dir>\n", argv[0]);
+        fprintf(stderr, "usage: %s <hello.zpkg> <multi_line.zpkg> <libs_dir>\n", argv[0]);
         return 2;
     }
     const char* hello_path = argv[1];

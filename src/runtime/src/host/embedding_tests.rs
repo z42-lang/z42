@@ -1304,22 +1304,40 @@ fn rust_host_uses_the_shared_session_and_its_own_error_channel() {
 fn file_resolver_loads_configs_and_same_namespace_packages_by_name() {
     use crate::zpkg::format::{ZPKG_MAGIC, ZPKG_VERSION_MAJOR, ZPKG_VERSION_MINOR};
 
-    fn packed_zpkg(name: &str) -> Vec<u8> {
+    fn packed_zpkg(name: &str, dependencies: &[&str]) -> Vec<u8> {
         let mut meta = Vec::new();
         for field in [name, "0.1", ""] {
             meta.extend_from_slice(&(field.len() as u16).to_le_bytes());
             meta.extend_from_slice(field.as_bytes());
         }
-        // One pooled string ("Shared") and one namespace pointing to it.
-        let strs = b"\x01\0\0\0\x06Shared\x01\0\0\0\x01\0";
+        // Each fixture string uses one dictionary segment. Shared is pool slot zero.
+        let pool: Vec<_> = std::iter::once("Shared").chain(dependencies.iter().copied()).collect();
+        let mut strs = (pool.len() as u32).to_le_bytes().to_vec();
+        for name in &pool {
+            strs.push(name.len() as u8);
+            strs.extend_from_slice(name.as_bytes());
+        }
+        strs.extend_from_slice(&(pool.len() as u32).to_le_bytes());
+        for index in 0..pool.len() {
+            strs.extend([1, index as u8]);
+        }
+
+        let mut deps = (dependencies.len() as u32).to_le_bytes().to_vec();
+        for index in 1..=dependencies.len() {
+            deps.extend_from_slice(&(index as u32).to_le_bytes());
+            deps.extend_from_slice(&1u16.to_le_bytes());
+            deps.extend_from_slice(&0u32.to_le_bytes()); // Shared
+            deps.extend_from_slice(&0u32.to_le_bytes()); // no symbols
+        }
         let nspc = b"\x01\0\0\0\0\0\0\0";
         // One empty module with a four-byte FUNC section containing a zero count.
         let mut mods = 1u32.to_le_bytes().to_vec();
         mods.extend_from_slice(&[0; 18]);
         mods.extend_from_slice(&4u32.to_le_bytes());
         mods.extend_from_slice(&[0; 16]);
-        let sections: [(&[u8; 4], &[u8]); 4] =
-            [(b"META", &meta), (b"STRS", strs), (b"NSPC", nspc), (b"MODS", &mods)];
+        let sections: [(&[u8; 4], &[u8]); 5] = [
+            (b"META", &meta), (b"STRS", &strs), (b"NSPC", nspc), (b"DEPS", &deps), (b"MODS", &mods),
+        ];
         let mut bytes = ZPKG_MAGIC.to_vec();
         bytes.extend_from_slice(&ZPKG_VERSION_MAJOR.to_le_bytes());
         bytes.extend_from_slice(&ZPKG_VERSION_MINOR.to_le_bytes());
@@ -1350,13 +1368,10 @@ fn file_resolver_loads_configs_and_same_namespace_packages_by_name() {
         calls.push((name.to_owned(), request.kind));
         let mut bytes = match name {
             "entry.runtimeconfig.toml" => b"[properties]".to_vec(),
-            "entry.zbc.deps" => b"a.zpkg\nb.zpkg\ntool.zbc".to_vec(),
-            "tool.zbc.deps" => b"extra.zpkg".to_vec(),
-            "z42.core.zpkg" => packed_zpkg("z42.core"),
-            "a.zpkg" => packed_zpkg("a"),
-            "b.zpkg" => packed_zpkg("b"),
-            "extra.zpkg" => packed_zpkg("extra"),
-            "tool.zbc" => crate::loader::test_support::empty_zbc(),
+            "z42.core.zpkg" => packed_zpkg("z42.core", &[]),
+            "a.zpkg" => packed_zpkg("a", &["extra.zpkg"]),
+            "b.zpkg" => packed_zpkg("b", &["extra.zpkg"]),
+            "extra.zpkg" => packed_zpkg("extra", &[]),
             "bad.runtimeconfig.toml" => vec![0xff],
             _ => return 0,
         };
@@ -1380,9 +1395,9 @@ fn file_resolver_loads_configs_and_same_namespace_packages_by_name() {
     let mut host = ptr::null_mut();
     assert_eq!(unsafe { z42_host_initialize(&config, &mut host) }, Z42HostStatus::Ok);
     let mut module = ptr::null_mut();
-    let entry = crate::loader::test_support::empty_zbc();
+    let entry = packed_zpkg("entry", &["a.zpkg", "b.zpkg"]);
     let status = unsafe {
-        z42_host_load_bytes(host, c"entry.zbc".as_ptr(), entry.as_ptr(), entry.len(), &mut module)
+        z42_host_load_bytes(host, c"entry.zpkg".as_ptr(), entry.as_ptr(), entry.len(), &mut module)
     };
     let error = unsafe { z42_host_last_error(host) };
     assert_eq!(status, Z42HostStatus::Ok, "{}", if error.message.is_null() {
@@ -1392,18 +1407,15 @@ fn file_resolver_loads_configs_and_same_namespace_packages_by_name() {
     });
     let expected = [
         ("entry.runtimeconfig.toml", FileKind::RuntimeConfig),
-        ("entry.zbc.deps", FileKind::BytecodeDependencies),
         ("z42.core.zpkg", FileKind::Zpkg),
         ("a.zpkg", FileKind::Zpkg),
         ("b.zpkg", FileKind::Zpkg),
-        ("tool.zbc", FileKind::Zbc),
-        ("tool.zbc.deps", FileKind::BytecodeDependencies),
         ("extra.zpkg", FileKind::Zpkg),
     ];
     assert_eq!(calls, expected.map(|(name, kind)| (name.to_owned(), kind as u32)));
 
     let status = unsafe {
-        z42_host_load_bytes(host, c"bad.zbc".as_ptr(), entry.as_ptr(), entry.len(), &mut module)
+        z42_host_load_bytes(host, c"bad.zpkg".as_ptr(), entry.as_ptr(), entry.len(), &mut module)
     };
     assert_eq!(status, Z42HostStatus::BadZbc);
     assert!(module.is_null());

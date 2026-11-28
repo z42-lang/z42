@@ -12,7 +12,6 @@ fun interface FileResolver {
         const val ZPKG = 1
         const val ZBC = 2
         const val RUNTIME_CONFIG = 3
-        const val ZBC_DEPS = 4
     }
 }
 
@@ -21,7 +20,7 @@ class AssetZpkgResolver(
     private val subdir: String = "stdlib",
 ) : FileResolver {
     override fun resolve(fileName: String, kind: Int): ByteArray? {
-        val fromApp = kind == FileResolver.RUNTIME_CONFIG || kind == FileResolver.ZBC_DEPS
+        val fromApp = kind == FileResolver.RUNTIME_CONFIG
         val path = if (fromApp) fileName else "$subdir/$fileName"
         return try {
             assets.open(path).use { it.readBytes() }

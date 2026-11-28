@@ -4,8 +4,8 @@
 //       变更 define-platform-test-contract/specs/platform-test-contract/spec.md
 //
 // Resources (produced by build.sh, exposed via Bundle.module):
-//   test-fixtures/hello.zbc        — single line "hello, world"
-//   test-fixtures/multi_line.zbc   — three lines "a" / "b" / "c"
+//   test-fixtures/hello.zpkg        — single line "hello, world"
+//   test-fixtures/multi_line.zpkg   — three lines "a" / "b" / "c"
 //   stdlib/*.zpkg                  — corelib + Std.IO etc.
 
 import XCTest
@@ -20,15 +20,15 @@ final class Z42VMTests: XCTestCase {
         BundleZpkgResolver(bundle: .module, subdirectory: "stdlib")
     }
 
-    /// Load a fixture .zbc by basename.
+    /// Load a fixture .zpkg by basename.
     private func fixture(_ name: String) throws -> Data {
         guard let url = Bundle.module.url(
             forResource: name,
-            withExtension: "zbc",
+            withExtension: "zpkg",
             subdirectory: "test-fixtures"
         ) else {
-            XCTFail("fixture missing: test-fixtures/\(name).zbc")
-            throw Z42VMError.internal("fixture missing: \(name).zbc")
+            XCTFail("fixture missing: test-fixtures/\(name).zpkg")
+            throw Z42VMError.internal("fixture missing: \(name).zpkg")
         }
         return try Data(contentsOf: url)
     }
@@ -45,10 +45,10 @@ final class Z42VMTests: XCTestCase {
         return (vm, collector)
     }
 
-    /// Run hello.zbc to completion; return collected stdout bytes.
+    /// Run hello.zpkg to completion; return collected stdout bytes.
     private func runHelloAndCollect() throws -> Data {
         let (vm, collector) = try makeVMWithSink()
-        let mod = try vm.loadZbc(fixture("hello"))
+        let mod = try vm.loadBytes(fixture("hello"), fileName: "hello.zpkg")
         let entry = try vm.resolveEntry(mod, fqn: "Hello.Main")
         _ = try vm.invoke(entry)
         return collector.bytes
@@ -69,7 +69,7 @@ final class Z42VMTests: XCTestCase {
     func testIndependentJitComponentExecutesHelloWorld() throws {
         let collector = Collector()
         let vm = try Z42VM(fileResolver: bundleResolver(), stdoutHandler: { collector.append($0) }, execMode: .jit)
-        let module = try vm.loadZbc(fixture("hello"))
+        let module = try vm.loadBytes(fixture("hello"), fileName: "hello.zpkg")
         _ = try vm.invoke(vm.resolveEntry(module, fqn: "Hello.Main"))
         XCTAssertEqual(String(data: collector.bytes, encoding: .utf8), "hello, world\n")
     }
@@ -93,7 +93,7 @@ final class Z42VMTests: XCTestCase {
 
     func testResolveUnknownEntryThrowsEntryNotFound() throws {
         let (vm, _) = try makeVMWithSink()
-        let mod = try vm.loadZbc(fixture("hello"))
+        let mod = try vm.loadBytes(fixture("hello"), fileName: "hello.zpkg")
         XCTAssertThrowsError(try vm.resolveEntry(mod, fqn: "App.Ghost")) { error in
             guard let err = error as? Z42VMError else {
                 XCTFail("expected Z42VMError, got \(type(of: error))")
@@ -111,7 +111,7 @@ final class Z42VMTests: XCTestCase {
 
     func testInvokeWrongArgCountThrowsArgMismatch() throws {
         let (vm, _) = try makeVMWithSink()
-        let mod = try vm.loadZbc(fixture("hello"))
+        let mod = try vm.loadBytes(fixture("hello"), fileName: "hello.zpkg")
         let entry = try vm.resolveEntry(mod, fqn: "Hello.Main")
         // Hello.Main is `void Main()` — passing any arg must trip arg-count check.
         XCTAssertThrowsError(try vm.invoke(entry, args: [.i64(42)])) { error in
@@ -132,12 +132,12 @@ final class Z42VMTests: XCTestCase {
         // unresolved stdlib namespace.
         let resolver = MapZpkgResolver(["phantom.zpkg": Data()])
         let vm = try Z42VM(fileResolver: resolver, stdoutHandler: { _ in })
-        let zbc = try fixture("hello")
+        let packageBytes = try fixture("hello")
         do {
-            let mod = try vm.loadZbc(zbc)
+            let mod = try vm.loadBytes(packageBytes, fileName: "hello.zpkg")
             let entry = try vm.resolveEntry(mod, fqn: "Hello.Main")
             _ = try vm.invoke(entry)
-            XCTFail("expected hello.zbc to fail under empty resolver, but it succeeded")
+            XCTFail("expected hello.zpkg to fail under empty resolver, but it succeeded")
         } catch let err as Z42VMError {
             let acceptable: Set<Int32> = [10, 30]
             XCTAssertTrue(
@@ -167,7 +167,7 @@ final class Z42VMTests: XCTestCase {
 
     func testMultiLineStdoutPreservesOrder() throws {
         let (vm, collector) = try makeVMWithSink()
-        let mod = try vm.loadZbc(fixture("multi_line"))
+        let mod = try vm.loadBytes(fixture("multi_line"), fileName: "multi_line.zpkg")
         let entry = try vm.resolveEntry(mod, fqn: "MultiLine.Main")
         _ = try vm.invoke(entry)
         // Contract D3: assert accumulated bytes, not per-callback shape.

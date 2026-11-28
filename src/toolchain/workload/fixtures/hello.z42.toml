@@ -1,5 +1,5 @@
 # src/toolchain/workload/fixtures/hello.z42.toml — embedding fixture
-# 平台 facade R1 smoke test 用；产物 hello.zbc 被 host build.sh 拷进各平台 test bundle。
+# 平台 facade R1 smoke test 用；产物 hello.zpkg 被 host build.sh 拷进各平台 test bundle。
 
 [project]
 version     = "0.1.0"

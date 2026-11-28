@@ -66,7 +66,6 @@ typedef void (*Z42WriteSink)(const char* bytes, size_t length, void* user_data);
 #define Z42_FILE_ZPKG           1
 #define Z42_FILE_ZBC            2
 #define Z42_FILE_RUNTIME_CONFIG 3
-#define Z42_FILE_ZBC_DEPS       4
 #define Z42_FILE_ERROR          (-1)
 #define Z42_FILE_NOT_FOUND      0
 #define Z42_FILE_FOUND          1

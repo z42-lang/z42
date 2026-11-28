@@ -1,0 +1,16 @@
+[project]
+name = "wasm-export"
+kind = "exe"
+version = "0.1.0"
+
+[sources]
+include = ["Main.z42"]
+
+[dependencies]
+"wasm-export-helper" = { path = "../helper" }
+
+[build]
+output_dir = "build/${profile}"
+
+[profile.release.runtime]
+mode = "interp"

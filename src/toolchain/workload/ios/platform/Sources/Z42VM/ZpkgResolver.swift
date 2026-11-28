@@ -16,7 +16,7 @@ public struct BundleZpkgResolver: FileResolver {
     }
 
     public func resolve(fileName: String, kind: UInt32) throws -> Data? {
-        let fromApp = kind == UInt32(Z42_FILE_RUNTIME_CONFIG) || kind == UInt32(Z42_FILE_ZBC_DEPS)
+        let fromApp = kind == UInt32(Z42_FILE_RUNTIME_CONFIG)
         let directory = fromApp ? nil : subdirectory
         guard let url = bundle.url(forResource: fileName, withExtension: nil, subdirectory: directory) else {
             return nil
