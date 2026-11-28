@@ -6,7 +6,6 @@
 namespace Demo;
 
 using Std;
-using Std.IO;
 
 class Log {
     public static string mem(string m = caller_member!()) { return m; }
@@ -16,12 +15,12 @@ class Log {
 }
 
 void Main() {
-    Console.WriteLine(Log.mem());                        // 注入 enclosing 成员名 → "Main"
-    Console.WriteLine(Log.mod());                        // 注入命名空间 → "Demo"
+    Assert.Equal("Main", Log.mem());
+    Assert.Equal("Demo", Log.mod());
     int l1 = Log.line();
     int l2 = Log.line();
-    Console.WriteLine((l2 - l1).ToString());             // 两次相邻调用行号差 → "1"（稳定于文件位置）
+    Assert.Equal(1, l2 - l1);
     string f = Log.file();
-    if (f.EndsWith(".z42")) { Console.WriteLine("file-ok"); } else { Console.WriteLine(f); }
-    Console.WriteLine(Log.mem("custom"));                // 显式实参覆盖 caller 默认 → "custom"
+    Assert.True(f.EndsWith(".z42"));
+    Assert.Equal("custom", Log.mem("custom"));
 }

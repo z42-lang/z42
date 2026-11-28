@@ -1,5 +1,4 @@
 namespace Demo.App;
-using Std.IO;
 using Demo.Base;
 using Demo.Ext;
 using Std;
@@ -12,16 +11,20 @@ void Main() {
 
     // Overridden method — must dispatch to Dog.Speak.
     d.Speak();
+    Assert.Equal("Rex says: Woof!", d.LastAction);
 
     // Non-overridden — must dispatch to base Animal.Breathe.
     d.Breathe();
+    Assert.Equal("Rex breathes normally", d.LastAction);
 
     // Overridden — Dog.Describe.
-    Console.WriteLine(d.Describe());
+    Assert.Equal("Dog(Rex)", d.Describe());
 
     // Via base-type reference — same dispatch rules.
     Animal a = d;
     a.Speak();
+    Assert.Equal("Rex says: Woof!", a.LastAction);
     a.Breathe();
-    Console.WriteLine(a.Describe());
+    Assert.Equal("Rex breathes normally", a.LastAction);
+    Assert.Equal("Dog(Rex)", a.Describe());
 }

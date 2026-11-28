@@ -2,7 +2,6 @@ namespace Fp.App;
 using Fp.Base;
 using Fp.Ext;
 using Std;
-using Std.IO;
 using Std.Reflection;
 
 void Main() {
@@ -16,21 +15,21 @@ void Main() {
     //    typeof(Leaf).GetFields() 对同一字段的报告口径一致（那里也盖 Leaf 章）。
     //    存储解析不受影响：Leaf 的字段表已并入 Mark。
     FieldInfo fm = fieldof(Leaf.Mark);
-    Console.WriteLine("mark=" + (fm.GetValue(leaf) as object).ToString());
-    Console.WriteLine("mark-decl=" + fm.__qualified);
+    Assert.Equal(5, (fm.GetValue(leaf) as object));
+    Assert.Equal("Fp.Ext.Leaf.Mark", fm.__qualified);
 
     // ② 派生类自己声明的字段
     FieldInfo fo = fieldof(Leaf.Own);
-    Console.WriteLine("own=" + (fo.GetValue(leaf) as object).ToString());
-    Console.WriteLine("own-decl=" + fo.__qualified);
+    Assert.Equal(6, (fo.GetValue(leaf) as object));
+    Assert.Equal("Fp.Ext.Leaf.Own", fo.__qualified);
 
     // ③ 跨包属性（auto-property，经访问器往返）
     PropertyInfo pl = propertyof(Leaf.Label);
-    Console.WriteLine("label=" + (pl.GetValue(leaf) as string));
+    Assert.Equal("lab", (pl.GetValue(leaf) as string));
     pl.SetValue(leaf, "new");
-    Console.WriteLine("label-set=" + leaf.Label);
+    Assert.Equal("new", leaf.Label);
 
     // ④ 不经派生直接指代基类自己的成员（对照组：点名 Tagged ⇒ Tagged 章）
-    Console.WriteLine("direct=" + (fieldof(Tagged.Mark).GetValue(leaf) as object).ToString());
-    Console.WriteLine("direct-decl=" + fieldof(Tagged.Mark).__qualified);
+    Assert.Equal(5, (fieldof(Tagged.Mark).GetValue(leaf) as object));
+    Assert.Equal("Fp.Base.Tagged.Mark", fieldof(Tagged.Mark).__qualified);
 }

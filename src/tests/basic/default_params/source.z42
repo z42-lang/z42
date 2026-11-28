@@ -1,5 +1,4 @@
 namespace Demo;
-using Std.IO;
 
 string Greet(string name, string greeting = "Hello") {
     return $"{greeting}, {name}!";
@@ -16,27 +15,26 @@ class Logger {
         this.Prefix = prefix;
     }
 
-    public void Log(string msg, bool uppercase = false) {
+    public string Format(string msg, bool uppercase = false) {
         if (uppercase) {
-            Console.WriteLine($"[{this.Prefix}] {msg.ToUpper()}");
-        } else {
-            Console.WriteLine($"[{this.Prefix}] {msg}");
+            return $"[{this.Prefix}] {msg.ToUpper()}";
         }
+        return $"[{this.Prefix}] {msg}";
     }
 }
 
 void Main() {
-    Console.WriteLine(Greet("Alice"));
-    Console.WriteLine(Greet("Bob", "Hi"));
+    Assert.Equal("Hello, Alice!", Greet("Alice"));
+    Assert.Equal("Hi, Bob!", Greet("Bob", "Hi"));
 
-    Console.WriteLine(Add(1));
-    Console.WriteLine(Add(1, 2));
-    Console.WriteLine(Add(1, 2, 3));
+    Assert.Equal(111, Add(1));
+    Assert.Equal(103, Add(1, 2));
+    Assert.Equal(6, Add(1, 2, 3));
 
     var log1 = new Logger();
-    log1.Log("started");
-    log1.Log("event", true);
+    Assert.Equal("[INFO] started", log1.Format("started"));
+    Assert.Equal("[INFO] EVENT", log1.Format("event", true));
 
     var log2 = new Logger("DEBUG");
-    log2.Log("check");
+    Assert.Equal("[DEBUG] check", log2.Format("check"));
 }

@@ -1,4 +1,3 @@
-using Std.IO;
 using Demo.GenericAncestry;
 
 bool HasIntMarker(object value) { return value is IMarker<int>; }
@@ -39,5 +38,4 @@ void Main() {
     var values = new Leaf<string,int>[] { (Leaf<string,int>)text };
     Assert.Throws("InvalidCastException", () => Array.CopyRange(values, 0, markers, 0, 1));
     Assert.True(Object.ReferenceEquals(number, markers[0]));
-    Console.WriteLine("generic ancestry ok");
 }

@@ -4,7 +4,6 @@
 // `IDENT :` 前瞻，C# 编译器移除后没人移植 ⇒ 语义层（`_adaptArgs`）一直在等一个永远不会到来
 // 的形态。本用例断言**重排真的发生了**（不是"能编过"就算数）——每行输出都能区分顺序是否正确。
 using Std;
-using Std.IO;
 
 class Painter {
     public static string Draw(string color, int width = 1, bool filled = false) {
@@ -23,23 +22,23 @@ string Greet(string name, string prefix = "Hello") { return prefix + ", " + name
 
 void Main() {
     // 位置（基线）
-    Console.WriteLine(Painter.Draw("red", 2, true));
+    Assert.Equal("c=red w=2 f=T", Painter.Draw("red", 2, true));
     // 位置在前 + 命名在后
-    Console.WriteLine(Painter.Draw("blue", filled: true));
+    Assert.Equal("c=blue w=1 f=T", Painter.Draw("blue", filled: true));
     // 全命名、**乱序** —— 若没重排，颜色/宽度会串位
-    Console.WriteLine(Painter.Draw(filled: true, color: "green", width: 3));
+    Assert.Equal("c=green w=3 f=T", Painter.Draw(filled: true, color: "green", width: 3));
     // 命名跳过中间可选参
-    Console.WriteLine(Painter.Draw("yellow", filled: true));
+    Assert.Equal("c=yellow w=1 f=T", Painter.Draw("yellow", filled: true));
     // 自由函数、乱序
-    Console.WriteLine(Greet(prefix: "Hi", name: "Alice"));
+    Assert.Equal("Hi, Alice", Greet(prefix: "Hi", name: "Alice"));
     // 实例方法
     var p = new Painter();
-    Console.WriteLine(p.Stroke(1, b: 2));
-    Console.WriteLine(p.Stroke(b: 20, a: 10));
+    Assert.Equal("a=1 b=2", p.Stroke(1, b: 2));
+    Assert.Equal("a=10 b=20", p.Stroke(b: 20, a: 10));
     // 构造函数、乱序 —— 若没重排，50x30 会变成 30x50
     var bx = new Box(height: 30, width: 50);
-    Console.WriteLine("box " + bx.W.ToString() + "x" + bx.H.ToString());
+    Assert.Equal("50x30", bx.W.ToString() + "x" + bx.H.ToString());
     // 真·赋值实参（`x` 是变量）不受影响：赋值后传值
     string who = "";
-    Console.WriteLine(Greet(who = "Bob"));
+    Assert.Equal("Hello, Bob", Greet(who = "Bob"));
 }

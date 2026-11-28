@@ -4,7 +4,6 @@
 // 属性每次访问都会重新调用，所以「就地检查」不能让下一次读变成非空。⇒ 只有快照写法合法。
 namespace Demo.FNullApp;
 
-using Std.IO;
 using Demo.FNull;
 
 void Main() {
@@ -12,14 +11,14 @@ void Main() {
 
     // 标了 `?`：快照 + 检查
     string m = h.Marked;
-    if (m != null) { Console.WriteLine(m.Length.ToString()); } else { Console.WriteLine("marked-null"); }
+    Assert.Null(m);
 
     // 🔒 没标：完全不受检，直接解引用合法（「不标 `?` 就不受检」是本设计的支点）
-    Console.WriteLine(h.Unmarked.Length.ToString());
+    Assert.Equal(1, h.Unmarked.Length);
 
     // 属性：标记挂在背后字段上，规则同字段
     string p = h.MarkedProp;
-    if (p != null) { Console.WriteLine(p.Length.ToString()); } else { Console.WriteLine("prop-null"); }
+    Assert.Null(p);
 
-    Console.WriteLine(h.UnmarkedProp.Length.ToString());
+    Assert.Equal(2, h.UnmarkedProp.Length);
 }

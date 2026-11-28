@@ -87,8 +87,8 @@ src/libraries/z42.core/
 （`tests/string_format.z42`）——自测不公开，不受 §11 文件名规则约束。
 目录形态的多文件测试用 `tests/<name>/source.z42` 作入口。
 
-同理 `src/tests/` 下的 VM golden 用例（`src/tests/delegates/multicast_subscriptions/` 等）
-一律 snake_case 目录 + `source.z42` + `expected_output.txt`。
+目录式 VM 用例使用 snake_case 目录和 `source.z42`。在源码中用断言验证行为，
+仅在测试输出契约时添加 `expected_output.txt`。用例形态和侧车约定见[测试布局](test-layout.md)。
 
 ## 5. 位标志的 workaround：`ModeFlags`
 

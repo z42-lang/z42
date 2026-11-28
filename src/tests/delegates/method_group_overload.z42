@@ -10,7 +10,6 @@
 namespace Demo;
 
 using Std;
-using Std.IO;
 
 class Calc {
     public int Base;
@@ -38,32 +37,32 @@ void Main() {
     // ── ① 实例 type-based 重载按目标 ───────────────────────────────────────
     Func<int, int> fi = c.F;
     Func<string, string> fs = c.F;
-    Console.WriteLine(fi(5).ToString());       // 15
-    Console.WriteLine(fs("x"));                // [x]
+    Assert.Equal(15, fi(5));       // 15
+    Assert.Equal("[x]", fs("x"));                // [x]
 
     // ── ② 静态重载带目标 ───────────────────────────────────────────────────
     Func<int, int> gi = Api.G;
     Func<string, string> gs = Api.G;
-    Console.WriteLine(gi(21).ToString());      // 42
-    Console.WriteLine(gs("y"));                // (y)
+    Assert.Equal(42, gi(21));      // 42
+    Assert.Equal("(y)", gs("y"));                // (y)
 
     // ── ③ return 位 / 赋值位 ───────────────────────────────────────────────
     Func<string, string> rp = ReturnPick(c);
-    Console.WriteLine(rp("r"));                // [r]
+    Assert.Equal("[r]", rp("r"));                // [r]
     Func<int, int> re = null;
     re = c.F;                                  // 赋值位
-    Console.WriteLine(re(7).ToString());       // 17
+    Assert.Equal(17, re(7));       // 17
 
     // ── ④ 族基类交叉 ───────────────────────────────────────────────────────
-    Console.WriteLine("fs-is-delegate " + (fs is Delegate).ToString());
-    Console.WriteLine("fs-target-is-c " + ((Calc)fs.Target == c).ToString());
-    Console.WriteLine("gs-target-null " + (gs.Target == null).ToString());
+    Assert.True((fs is Delegate));
+    Assert.True(((Calc)fs.Target == c));
+    Assert.True((gs.Target == null));
 
     // ── ⑤ 既有形态钉 ───────────────────────────────────────────────────────
     Func<int, int> single = c.Single;          // 单方法组照常
-    Console.WriteLine(PickOf(single).ToString());   // 4
+    Assert.Equal(4, PickOf(single));   // 4
     Func<int, int> ff = FreeTwice;             // 自由函数重载按目标（既有）
     Func<string, string> ffs = FreeTwice;
-    Console.WriteLine(ff(4).ToString());       // 8
-    Console.WriteLine(ffs("f"));               // <f>
+    Assert.Equal(8, ff(4));       // 8
+    Assert.Equal("<f>", ffs("f"));               // <f>
 }

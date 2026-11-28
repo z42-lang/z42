@@ -5,7 +5,6 @@
 // （`Derived` 被当成本地 `Base` 的子类，与 `Demo.ClsBase.Core.Base` 无关）。
 namespace Demo.ClsBaseApp;
 
-using Std.IO;
 using Demo.ClsBase.Core;   // 全限定名也要 `using`（namespaces.md 规则 4）；短名 `Base` 仍由外围 ns 的本地类胜出
 using Demo.ClsBase.Impl;
 
@@ -15,7 +14,7 @@ public class Base {
 
 void Main() {
     Demo.ClsBase.Core.Base b = new Derived();
-    Console.WriteLine(b.P().ToString());
+    Assert.Equal(1, b.P());
     Base local = new Base();
-    Console.WriteLine(local.Q().ToString());
+    Assert.Equal(3, local.Q());
 }

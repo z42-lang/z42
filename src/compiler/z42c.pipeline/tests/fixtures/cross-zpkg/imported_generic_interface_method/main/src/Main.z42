@@ -1,4 +1,3 @@
-using Std.IO;
 using ImportedGenericIface;
 
 void main() {
@@ -10,5 +9,4 @@ void main() {
     IPair<int> pair = new IntPair();
     string picked = pair.Pick<bool, string>(5, true, "kept");
     Assert.Equal("kept", picked);
-    Console.WriteLine("echo: ok");
 }

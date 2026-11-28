@@ -1,5 +1,3 @@
-using Std.IO;
-
 // C# 异常语义：cctor 抛出 → 类型标记为失败 → **后续每次**访问都抛
 // TypeInitializationException，且 cctor **不重试**。
 //
@@ -8,12 +6,22 @@ using Std.IO;
 // 还读出了 cctor 抛出前写进去的半成品值。现在只有成功才减计数。
 class C {
     public static int V = 1;
-    static C() { throw new Exception("boom"); }
+    static C() { InitProbe.Runs++; throw new Exception("boom"); }
+}
+
+void CheckFailedRead() {
+    try {
+        int value = C.V;
+    } catch (TypeInitializationException e) {
+        return;
+    }
+    Assert.Fail("read of failed type did not throw");
 }
 
 void Main() {
-    try { Console.WriteLine(C.V); }
-    catch (TypeInitializationException e) { Console.WriteLine("first"); }
-    try { Console.WriteLine(C.V); }
-    catch (TypeInitializationException e) { Console.WriteLine("second"); }
+    CheckFailedRead();
+    CheckFailedRead();
+    Assert.Equal(1, InitProbe.Runs);
 }
+
+class InitProbe { public static int Runs; }

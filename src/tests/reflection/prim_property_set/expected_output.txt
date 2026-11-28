@@ -1,1 +1,0 @@
-reflective property arguments ok

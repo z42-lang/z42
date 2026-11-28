@@ -12,7 +12,6 @@
 //      （见 `src/tests/operators/compound_assign_checks` 的负例）。
 namespace Demo;
 
-using Std.IO;
 using Std;          // Delegate（限定名在表达式位不可用）
 
 class Btn {
@@ -28,51 +27,50 @@ void Main() {
     // ── ① 相等：FuncRef（无捕获） ────────────────────────────────────────────
     Action<int> f = (int n) => { };
     Action<int> g = f;
-    Console.WriteLine("f==f " + (f == f).ToString());
-    Console.WriteLine("f==g " + (f == g).ToString());
-    Console.WriteLine("f!=g " + (f != g).ToString());
+    Assert.True(f == f);
+    Assert.True(f == g);
+    Assert.False(f != g);
 
     // 两个**各自独立**的 lambda 不相等（它们是不同的函数）。
     Action<int> h = (int n) => { };
-    Console.WriteLine("f==h " + (f == h).ToString());
+    Assert.False(f == h);
 
     // ── ① 相等：Closure（有捕获）──────────────────────────────────────────
     Counter c = new Counter();
     Action<int> cap = (int n) => { c.Bump(n); };
     Action<int> cap2 = cap;
-    Console.WriteLine("cap==cap2 " + (cap == cap2).ToString());
-    Console.WriteLine("cap==f " + (cap == f).ToString());
+    Assert.True(cap == cap2);
+    Assert.False(cap == f);
 
     // `==` 与 `Delegate.ReferenceEquals` 必须给同一个答案（同一条判据的两个入口）。
-    Console.WriteLine("agree " + ((cap == cap2) == Delegate.ReferenceEquals(cap, cap2)).ToString());
+    Assert.Equal(cap == cap2, Delegate.ReferenceEquals(cap, cap2));
 
     // ── ① null 一侧 ───────────────────────────────────────────────────────
     Btn b = new Btn();
-    Console.WriteLine("null==null " + (b.Clicked == null).ToString());
-    Console.WriteLine("f==null " + (f == null).ToString());
+    Assert.True(b.Clicked == null);
+    Assert.False(f == null);
 
     // ── ② 调 null 委托 = 可 catch 的 NullReferenceException ─────────────────
+    bool invokeThrew = false;
     try {
         b.Clicked.Invoke(1);
-        Console.WriteLine("BUG: 没抛");
-    } catch (Exception e) {
-        Console.WriteLine("caught " + e.GetType().Name);
+    } catch (NullReferenceException e) {
+        invokeThrew = true;
     }
+    Assert.True(invokeThrew);
 
     // 裸调用形式（不经 `.Invoke`）走同一条 CallIndirect，同样可 catch。
+    bool directCallThrew = false;
     try {
         Action<int> nul = b.Clicked;
         nul(2);
-        Console.WriteLine("BUG: 没抛");
-    } catch (Exception e) {
-        Console.WriteLine("caught " + e.GetType().Name);
+    } catch (NullReferenceException e) {
+        directCallThrew = true;
     }
-
-    // 抛完程序照常继续 —— 这正是「不可捕获的终止」与「异常」的区别。
-    Console.WriteLine("alive");
+    Assert.True(directCallThrew);
 
     // 阴性对照：非 null 的函数值照常调用，别被新分支拦住。
     Action<int> ok = (int n) => { c.Bump(n); };
     ok(5);
-    Console.WriteLine("N=" + c.N.ToString());
+    Assert.Equal(5, c.N);
 }

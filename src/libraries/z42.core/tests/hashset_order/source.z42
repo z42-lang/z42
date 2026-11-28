@@ -2,7 +2,6 @@
 // its position, an element removed and added again goes to the end, growth and
 // compaction keep the relative order, and the set operations keep the surviving
 // elements in place (UnionWith appends new elements in argument order).
-using Std.IO;
 using Std.Collections;
 
 string Line(HashSet<string> s) {
@@ -23,36 +22,36 @@ void Main() {
     s.Add("apple");
     s.Add("zebra");
     s.Add("mango");
-    Console.WriteLine("add:       " + Line(s));
+    Assert.Equal("pear apple zebra mango ", Line(s));
     s.Add("apple");
-    Console.WriteLine("re-add:    " + Line(s));
+    Assert.Equal("pear apple zebra mango ", Line(s));
     s.Remove("apple");
-    Console.WriteLine("remove:    " + Line(s));
+    Assert.Equal("pear zebra mango ", Line(s));
     s.Add("apple");
-    Console.WriteLine("reinsert:  " + Line(s));
+    Assert.Equal("pear zebra mango apple ", Line(s));
 
     s.UnionWith(new string[] { "kiwi", "pear", "fig" });
-    Console.WriteLine("union:     " + Line(s));
+    Assert.Equal("pear zebra mango apple kiwi fig ", Line(s));
     s.IntersectWith(new string[] { "fig", "apple", "zebra", "pear", "nope" });
-    Console.WriteLine("intersect: " + Line(s));
+    Assert.Equal("pear zebra apple fig ", Line(s));
     s.ExceptWith(new string[] { "zebra" });
-    Console.WriteLine("except:    " + Line(s));
+    Assert.Equal("pear apple fig ", Line(s));
 
     // growth with a scrambled insertion order, then thinning
     var g = new HashSet<int>();
     for (int i = 0; i < 30; i++) { g.Add((i * 7) % 31); }
-    Console.WriteLine("grown:     " + IntLine(g));
+    Assert.Equal("0 7 14 21 28 4 11 18 25 1 8 15 22 29 5 12 19 26 2 9 16 23 30 6 13 20 27 3 10 17 ", IntLine(g));
     for (int i = 0; i < 30; i = i + 2) { g.Remove((i * 7) % 31); }
-    Console.WriteLine("thinned:   " + IntLine(g));
+    Assert.Equal("7 21 4 18 1 15 29 12 26 9 23 6 20 3 17 ", IntLine(g));
     for (int i = 0; i < 1000; i++) {
         g.Add(500 + i);
         g.Remove(500 + i);
     }
     g.Add(-1);
-    Console.WriteLine("churn:     " + IntLine(g) + "count=" + g.Count.ToString());
+    Assert.Equal("7 21 4 18 1 15 29 12 26 9 23 6 20 3 17 -1 count=16", IntLine(g) + "count=" + g.Count.ToString());
 
     g.Clear();
     g.Add(3);
     g.Add(1);
-    Console.WriteLine("cleared:   " + IntLine(g));
+    Assert.Equal("3 1 ", IntLine(g));
 }

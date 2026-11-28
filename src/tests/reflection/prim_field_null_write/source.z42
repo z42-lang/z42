@@ -20,7 +20,6 @@
 // 覆盖：`src/runtime/src/jit/helpers/object_field_tests.rs`（含同款的两条对照）。
 namespace Demo;
 using Std;
-using Std.IO;
 using Std.Reflection;
 
 struct Point { public int x; public string tag; }
@@ -47,14 +46,14 @@ PropertyInfo prop(Type t, string name) {
     return null;
 }
 
-// 写 null 并报告结果（抛 / 静默）。
+// 基元写入路径必须抛异常。
 void setNull(string what, FieldInfo f, object target) {
     try {
         f.SetValue(target, null);
-        Console.WriteLine(what + ": no throw");
     } catch (Exception e) {
-        Console.WriteLine(what + ": threw");
+        return;
     }
+    Assert.Fail(what + " accepted null");
 }
 
 void Main() {
@@ -68,12 +67,13 @@ void Main() {
 
     // 属性：值经 setter 内部的 FieldSet 到达同一处
     h.P = 5;
+    bool propertyRejectedNull = false;
     try {
         prop(th, "P").SetValue(h, null);
-        Console.WriteLine("int property: no throw");
     } catch (Exception e) {
-        Console.WriteLine("int property: threw");
+        propertyRejectedNull = true;
     }
+    Assert.True(propertyRejectedNull);
     Assert.Equal(5, h.P);
 
     // 兄弟路径（改动前就已经抛，钉住不回退）
@@ -91,11 +91,9 @@ void Main() {
     Assert.Equal(true, h.S == null);
     Assert.Equal(true, h.A == null);
     Assert.Equal(true, h.Next == null);
-    Console.WriteLine("ref fields accept null");
 
     // ── 回归门 ②：基元字段写**正常值**照旧写得进 ─────────────────────────
     field(th, "N").SetValue(h, 123);
     Assert.Equal(123, h.N);
     field(typeof(Point), "tag").SetValue(boxed, "hi");
-    Console.WriteLine("prim field still writable: " + h.N.ToString());
 }

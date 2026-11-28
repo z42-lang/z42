@@ -5,7 +5,6 @@
 // 为了让 harness 有可比对的 stdout。
 namespace DemoSApp;
 
-using Std.IO;
 using DemoSTarget;
 using DemoSExt;
 
@@ -23,10 +22,10 @@ bool eqVia<T>(T a, T b) where T : IEq { return a.Same(b); }
 void Main() {
     var p = new Point(3);
     var q = new Point(3);
-    Console.WriteLine("" + p.Same(q));      // true —— 具体类上的实现方法
-    Console.WriteLine("" + eqVia(p, q));    // true —— 型参收者 + 跨包导入接口约束（Part A）
+    Assert.True(p.Same(q));      // true —— 具体类上的实现方法
+    Assert.True(eqVia(p, q));    // true —— 型参收者 + 跨包导入接口约束（Part A）
     var b = new IntBox(42);
-    Console.WriteLine("" + b.Get());        // 42
-    Console.WriteLine("" + getVia(b));      // 42 —— 泛型接口的 T（此前跨包退化成垃圾类型）
-    Console.WriteLine("" + b.Copy().Get()); // 42 —— Self 返回位
+    Assert.Equal(42, b.Get());        // 42
+    Assert.Equal(42, getVia(b));      // 42 —— 泛型接口的 T（此前跨包退化成垃圾类型）
+    Assert.Equal(42, b.Copy().Get()); // 42 —— Self 返回位
 }

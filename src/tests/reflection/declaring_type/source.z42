@@ -4,7 +4,6 @@
 // 声明它的方法（MemberTypes.Parameter 是 z42 自有档，C# 谎报 Method）。
 namespace Demo;
 using Std;
-using Std.IO;
 using Std.Reflection;
 
 class Base    { public int Tag; public void Hello() { } }
@@ -28,31 +27,31 @@ string DeclaringFullName(MemberInfo? m) {
 
 void Main() {
     // ① 自声明成员：声明者 == 该类
-    Console.WriteLine(DeclaringFullName(fieldof(Box.A).DeclaringContext));
-    Console.WriteLine(DeclaringFullName(propertyof(Box.Name).DeclaringContext));
-    Console.WriteLine(DeclaringFullName(methodof(Box.Twice).DeclaringContext));
+    Assert.Equal("Demo.Box", DeclaringFullName(fieldof(Box.A).DeclaringContext));
+    Assert.Equal("Demo.Box", DeclaringFullName(propertyof(Box.Name).DeclaringContext));
+    Assert.Equal("Demo.Box", DeclaringFullName(methodof(Box.Twice).DeclaringContext));
     // 构造器：声明者 == 该类
     Type bt = typeof(Box);
-    Console.WriteLine(DeclaringFullName(bt.GetConstructors()[0].DeclaringContext));
+    Assert.Equal("Demo.Box", DeclaringFullName(bt.GetConstructors()[0].DeclaringContext));
 
     // ② 继承成员：经派生类取，指向基类声明者（__qualified 是声明类全名）
-    Console.WriteLine(DeclaringFullName(fieldof(Derived.Tag).DeclaringContext));
-    Console.WriteLine(DeclaringFullName(fieldof(Derived.Own).DeclaringContext));
+    Assert.Equal("Demo.Base", DeclaringFullName(fieldof(Derived.Tag).DeclaringContext));
+    Assert.Equal("Demo.Derived", DeclaringFullName(fieldof(Derived.Own).DeclaringContext));
 
     // ③ typeof（Type 自身也是 MemberInfo）：覆写为嵌套外围类型口径
-    Console.WriteLine(DeclaringFullName(typeof(Outer.Inner).DeclaringContext));
-    Console.WriteLine(((typeof(Outer.Inner).DeclaringContext as Type) == typeof(Outer)).ToString());
+    Assert.Equal("Demo.Outer", DeclaringFullName(typeof(Outer.Inner).DeclaringContext));
+    Assert.True(((typeof(Outer.Inner).DeclaringContext as Type) == typeof(Outer)));
     // 非嵌套类型的 Owner 为 null
-    Console.WriteLine(Object.ReferenceEquals(typeof(Box).DeclaringContext, null).ToString());
+    Assert.True(Object.ReferenceEquals(typeof(Box).DeclaringContext, null));
 
     // ④ 值相等：同一声明类与 typeof 同一身份
-    Console.WriteLine(((fieldof(Box.A).DeclaringContext as Type) == typeof(Box)).ToString());
-    Console.WriteLine(((methodof(Box.Twice).DeclaringContext as Type) == typeof(Box)).ToString());
-    Console.WriteLine(((fieldof(Derived.Tag).DeclaringContext as Type) == typeof(Base)).ToString());
+    Assert.True(((fieldof(Box.A).DeclaringContext as Type) == typeof(Box)));
+    Assert.True(((methodof(Box.Twice).DeclaringContext as Type) == typeof(Box)));
+    Assert.True(((fieldof(Derived.Tag).DeclaringContext as Type) == typeof(Base)));
 
     // ⑤ 参数：Owner 报声明它的方法（与 Method 同一对象；MemberType 随宿主归 Method）
     ParameterInfo px = methodof(Box.Twice).GetParameters()[0];
-    Console.WriteLine(Object.ReferenceEquals(px.DeclaringContext, px.Method).ToString());
-    Console.WriteLine(px.DeclaringContext.Name);
-    Console.WriteLine((px.MemberType == MemberTypes.Parameter).ToString());
+    Assert.True(Object.ReferenceEquals(px.DeclaringContext, px.Method));
+    Assert.Equal("Twice", px.DeclaringContext.Name);
+    Assert.True((px.MemberType == MemberTypes.Parameter));
 }

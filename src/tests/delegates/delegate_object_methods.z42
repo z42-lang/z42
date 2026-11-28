@@ -9,7 +9,6 @@
 namespace Demo;
 
 using Std;
-using Std.IO;
 
 class L {
     public int N;
@@ -26,24 +25,24 @@ void Main() {
     Func<int, int> f = Api.Twice;
 
     // ── ① ToString ─────────────────────────────────────────────────────────
-    Console.WriteLine("tostr-is-fn " + (mg.ToString() == mg.FnName).ToString());
-    Console.WriteLine(f.ToString());
+    Assert.True((mg.ToString() == mg.FnName));
+    Assert.Equal("Demo.Api.Twice$1$int", f.ToString());
 
     // ── ②③ Equals / GetHashCode 与 == 同口径 ────────────────────────────────
     Action<int> mg2 = mg;
-    Console.WriteLine("eq " + (mg.Equals(mg2) == (mg == mg2)).ToString());
-    Console.WriteLine("req " + (mg.Equals(mg2) == Delegate.ReferenceEquals(mg, mg2)).ToString());
-    Console.WriteLine("neq " + mg.Equals(f).ToString());            // 跨委托值
-    Console.WriteLine("hash-eq " + (mg.GetHashCode() == mg2.GetHashCode()).ToString());
+    Assert.True((mg.Equals(mg2) == (mg == mg2)));
+    Assert.True((mg.Equals(mg2) == Delegate.ReferenceEquals(mg, mg2)));
+    Assert.False(mg.Equals(f));            // 跨委托值
+    Assert.True((mg.GetHashCode() == mg2.GetHashCode()));
 
     // ── ④ GetType 折叠 ─────────────────────────────────────────────────────
-    Console.WriteLine("gt " + mg.GetType().FullName);
-    Console.WriteLine("gt-isdel " + f.GetType().IsDelegate.ToString());
+    Assert.Equal("Std.Action<Std.Int32>", mg.GetType().FullName);
+    Assert.True(f.GetType().IsDelegate);
 
     // ── ⑤ 上转收者同套 ─────────────────────────────────────────────────────
     Delegate d = f;
-    Console.WriteLine("d-tostr " + (d.ToString() == f.FnName).ToString());
-    Console.WriteLine("d-eq " + d.Equals(f).ToString());
-    Console.WriteLine("d-hash " + (d.GetHashCode() == f.GetHashCode()).ToString());
-    Console.WriteLine("d-gt " + d.GetType().FullName);
+    Assert.True((d.ToString() == f.FnName));
+    Assert.True(d.Equals(f));
+    Assert.True((d.GetHashCode() == f.GetHashCode()));
+    Assert.Equal("Std.Delegate", d.GetType().FullName);
 }

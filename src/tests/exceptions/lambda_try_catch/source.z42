@@ -1,12 +1,11 @@
-using Std.IO;
 
 void Main() {
     // Lambda with try/catch body — must compile (fix-lambda-exception-table).
     Action good = () => {
         try {
-            Console.WriteLine("inside");
+            EventTrace.Record("inside");
         } catch (Exception e) {
-            Console.WriteLine("never");
+            EventTrace.Record("never");
         }
     };
     good();
@@ -16,7 +15,7 @@ void Main() {
         try {
             throw new Exception("boom");
         } catch (Exception e) {
-            Console.WriteLine("caught: " + e.Message);
+            EventTrace.Record("caught: " + e.Message);
         }
     };
     withThrow();
@@ -26,10 +25,23 @@ void Main() {
         try {
             throw new Exception("local-" + label);
         } catch (Exception e) {
-            Console.WriteLine("local got " + e.Message);
+            EventTrace.Record("local got " + e.Message);
         }
     }
     LocalCatch("X");
 
-    Console.WriteLine("done");
+    EventTrace.Record("done");
+
+    Assert.ArrayEqual<string>(new string[]{
+        "inside",
+        "caught: boom",
+        "local got local-X",
+        "done"
+    }, EventTrace.Events.ToArray());
+}
+
+static class EventTrace {
+    public static Std.Collections.List<string> Events = new Std.Collections.List<string>();
+
+    public static void Record(object value) { Events.Add("" + value); }
 }

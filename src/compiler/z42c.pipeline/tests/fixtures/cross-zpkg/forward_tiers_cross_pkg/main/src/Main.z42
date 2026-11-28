@@ -2,7 +2,6 @@ namespace Ft.App;
 using Ft.Api;
 using Ft.Impl;
 using Std;
-using Std.IO;
 using Std.Reflection;
 
 // 🔴 ①② 档要求**转发面的声明在本包**：渲染转发方法的签名需要参数名 / `ref` / 默认值，
@@ -33,12 +32,12 @@ public class Svc {
 
 void Main() {
     Svc s = new Svc();
-    Console.WriteLine(s.Hi());
-    Console.WriteLine(s.Bye());
-    Console.WriteLine(s.Tick());
+    Assert.Equal("hi", s.Hi());
+    Assert.Equal("bye", s.Bye());
+    Assert.Equal("tick", s.Tick());
     // 依赖包照常可用（本 fixture 同时覆盖「generator + 有依赖声明」这条路径）
     Deco d = new Deco();
-    Console.WriteLine(d.Wrap(new Banner().Text()));
+    Assert.Equal("[banner]", d.Wrap(new Banner().Text()));
 
     // 转发面**显式列举**的证据：没列的不会进来。
     Type t = typeof(Svc);
@@ -51,6 +50,6 @@ void Main() {
         if (ms[i].Name == "Tock") { hasTock = true; }
         i = i + 1;
     }
-    Console.WriteLine(hasExtra.ToString());
-    Console.WriteLine(hasTock.ToString());
+    Assert.False(hasExtra);
+    Assert.False(hasTock);
 }
