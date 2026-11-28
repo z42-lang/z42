@@ -56,12 +56,12 @@ User 决定方向，事实与约束应先说明；是否暂停依 workflow 的�
 
 ## 延后特性管理（必须遵守）
 
-已决定暂不实现的具体缺口，登记在 `docs/internals/` 对应机制页的 `## Deferred`。
+已决定暂不实现的具体缺口，登记在 `docs/internals/` 对应机制页的 `Deferred` 小节。
 语言特性的设计决策与状态归[语言特性决策台账](../../internals/src/features.md)。
-页头摘要、当前限制与 Deferred 的分工见 [doc-system 防漂移](doc-system.md)。
+小节位置及其与页头摘要、当前限制的分工见 [doc-system 防漂移](doc-system.md#五防漂移)。
 
 ```markdown
-### <ID>: <标题>
+#### <ID>: <标题>
 
 - **来源**：PR / 机制页 / 实施发现
 - **触发原因**：为什么暂不做
