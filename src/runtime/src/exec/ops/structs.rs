@@ -133,7 +133,7 @@ fn copy_struct_source(
 
 
 /// Resolve a declared field spelling as-is, then under the owner namespace.
-fn qualify_field_type(ctx: &VmContext, tag: &str, owner_fq: &str) -> Option<std::sync::Arc<str>> {
+pub(super) fn qualify_field_type(ctx: &VmContext, tag: &str, owner_fq: &str) -> Option<std::sync::Arc<str>> {
     // 已经能直接查到（本来就是 FQ、或是基元）⇒ 原样。
     if ctx.loader().try_lookup_type(tag).is_some() {
         return Some(tag.into());

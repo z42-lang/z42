@@ -148,3 +148,25 @@ void test_packed_union_uses_the_same_size_in_an_array_and_a_field() {
     Assert.Equal(4, result.Module.Classes[1].ObjectSize);
     Assert.Equal(3, result.Module.Classes[1].ObjFieldOffsets[1]);
 }
+
+[Test]
+void test_struct_keeps_packed_union_at_its_natural_size() {
+    string source = "union U { End, Bytes(byte, byte) } "
+        + "struct Packet { public byte Head; internal U Value; public byte Tail; }";
+    var result = IrDump.BuildModuleD(source, "union.z42", null, null);
+    Assert.Equal(0, result.ErrorCount);
+    IrClassDesc packet = result.Module.Classes[1];
+    Assert.Equal(5, packet.StructSize);
+    Assert.Equal(1, packet.StructFieldOffsets[1]);
+    Assert.Equal(3, packet.StructFieldSizes[1]);
+    Assert.Equal(4, packet.StructFieldOffsets[2]);
+    Assert.Equal(0, packet.StructRefCount);
+}
+
+[Test]
+void test_reference_union_struct_field_requires_more_runtime_support() {
+    string source = "union U { End, Text(string) } struct Packet { internal U Value; }";
+    var result = IrDump.BuildModuleD(source, "union.z42", null, null);
+    Assert.Equal(1, result.ErrorCount);
+    Assert.True(result.DiagMsgs[0].Contains("E0501"));
+}

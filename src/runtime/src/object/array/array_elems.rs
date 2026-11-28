@@ -151,7 +151,7 @@ impl ArrayObj {
 impl ArrayObj {
     /// Atomic loads over a `struct[]` element area (`None` for other modes).
     #[inline]
-    pub(in crate::object) fn struct_cells(&self) -> Option<(Cells<'_>, &StructTypeLayout)> {
+    pub(crate) fn struct_cells(&self) -> Option<(Cells<'_>, &StructTypeLayout)> {
         Some((self.cells(), self.struct_layout_ref()?))
     }
 

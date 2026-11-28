@@ -73,6 +73,9 @@ const UNDECLARED_ALLOWLIST: &[(&str, &str)] = &[
     ("__union_static_read", "compiler-emitted: copy a static union into a frame slot"),
     ("__union_static_write", "compiler-emitted: replace a static union value"),
     ("__union_field_read", "compiler-emitted: read an inline union instance field"),
+    ("__union_struct_read_word", "compiler-emitted: read a packed union field of a struct"),
+    ("__union_struct_read", "compiler-emitted: copy a union field of a struct into a frame slot"),
+    ("__union_struct_write", "compiler-emitted: replace a union field of a struct"),
     // 🪦 store-sync-values-in-heap 阶段 2 已落地：旧同步原语的 19 条豁免连同它们的
     // 表槽、`corelib/sync.rs`、三个 registry 一并删除 —— 所以这里**不再需要**对应条目。
     //

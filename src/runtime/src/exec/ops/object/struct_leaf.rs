@@ -67,6 +67,9 @@ pub fn boxed_struct_field_get(
     let leaf = comp.field(name).ok_or_else(|| {
         anyhow::anyhow!("FieldInfo.GetValue: field `{name}` not present on `{type_name}`")
     })?;
+    if crate::object::value::union_blob::is_storage_name(&leaf.type_name) {
+        bail!("FieldInfo.GetValue: union field reflection requires runtime type metadata");
+    }
     if leaf.is_struct {
         let o = gc.borrow();
         snapshot_struct_leaf(ctx, &o, &comp, leaf)
@@ -439,6 +442,9 @@ fn equal_payload_fields(
 fn equal_scalar_fields(
     resolve: &named_struct_layout::TypeResolver<'_>, name: &str, lhs: &[u8], rhs: &[u8],
 ) -> Result<bool> {
+    if crate::object::value::union_blob::is_storage_name(name) {
+        return Ok(lhs == rhs);
+    }
     for field in &named_struct_layout::compute(resolve, name)?.leaves {
         if field.is_ref { continue; }
         let start = field.byte_off as usize;
