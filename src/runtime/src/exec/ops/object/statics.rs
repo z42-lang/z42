@@ -11,7 +11,8 @@ use crate::metadata::ids::tokens::StaticFieldId;
 use crate::metadata::Module;
 use crate::object::Value;
 use crate::exec::init::make_type_init_exception;
-use crate::exec::symbol_resolution::{verify_static_field, StaticNullVerdict};
+use crate::exec::symbol_resolution::{verify_static_field, StaticNullVerdict, static_union_type};
+use crate::metadata::statics::StaticUnionSlot;
 use crate::vm::VmContext;
 
 use super::error::{OpError, OpResult};
@@ -22,6 +23,41 @@ use super::error::{OpError, OpResult};
 fn barrier(ctx: &VmContext, module: &Module, field: &str, field_id: Option<u32>) -> OpResult<()> {
     ctx.initialization().ensure_static_field_init(field, field_id)
         .map_err(|msg| OpError::Thrown(make_type_init_exception(ctx, module, &msg)))
+}
+
+fn union_slot(ctx: &VmContext, field: &str) -> OpResult<std::sync::Arc<StaticUnionSlot>> {
+    let module = ctx.module().ok_or_else(|| OpError::internal("static union requires a loaded module".into()))?;
+    let statics = ctx.statics();
+    let slot = match statics.union_slot(field) {
+        Some(slot) => slot,
+        None => {
+            let ty = static_union_type(ctx, module, field)
+                .ok_or_else(|| OpError::internal(format!("missing static union field `{field}`")))?;
+            statics.register_union(field, ty)?
+        }
+    };
+    barrier(ctx, module, field, Some(slot.id.0))?;
+    Ok(slot)
+}
+
+pub(crate) fn read_union(ctx: &VmContext, field: &str, target: &Value) -> OpResult<()> {
+    let storage = union_slot(ctx, field)?;
+    let (index, frame) = super::struct_leaf::as_struct_ref(target, "static union destination")?;
+    ctx.exec().with_struct_slot_mut(index, frame, |slot| {
+        anyhow::ensure!(slot.type_name.as_ref() == storage.name(), "static union type mismatch");
+        storage.read(&mut slot.bytes, &mut slot.refs)
+    })??;
+    Ok(())
+}
+
+pub(crate) fn write_union(ctx: &VmContext, field: &str, value: &Value) -> OpResult<()> {
+    let storage = union_slot(ctx, field)?;
+    let layout = storage.layout();
+    crate::exec::ops::union_heap::with_encoded(
+        ctx, value, storage.name(), layout.root().size as usize, Some(layout),
+        |bytes| storage.write(bytes),
+    )?;
+    Ok(())
 }
 
 /// `StaticGet`。`field_id` = 解析好的槽号（`None` → 按名找，惰性分配槽号）。
