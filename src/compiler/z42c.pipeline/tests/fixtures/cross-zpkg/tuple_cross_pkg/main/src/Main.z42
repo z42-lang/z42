@@ -1,6 +1,5 @@
 namespace Demo.TupleApp;
 
-using Std.IO;
 using Demo.TupleBase;
 using Demo.TupleExt;
 
@@ -14,17 +13,17 @@ void Main() {
     Pairs p = new Pairs();
 
     (int, string) n = p.Named();            // 跨包返回元组
-    Console.WriteLine("" + n.Item1);        // 7
-    Console.WriteLine(n.Item2);             // hi
+    Assert.Equal(7, n.Item1);        // 7
+    Assert.Equal("hi", n.Item2);             // hi
 
     (int, int) s = p.Sum2((1, 2), (30, 40));   // 跨包元组形参（字面量在消费方构造）
-    Console.WriteLine("" + s.Item1);        // 31
-    Console.WriteLine("" + s.Item2);        // 42
+    Assert.Equal(31, s.Item1);        // 31
+    Assert.Equal(42, s.Item2);        // 42
 
     Relay r = new Relay();                  // 第三跳：经 ext 中转
     (int, string) f = r.Forward();
-    Console.WriteLine("" + f.Item1);        // 7
+    Assert.Equal(7, f.Item1);        // 7
     (int, int) d = r.Doubled((5, 6));
-    Console.WriteLine("" + d.Item1);        // 10
-    Console.WriteLine("" + d.Item2);        // 12
+    Assert.Equal(10, d.Item1);        // 10
+    Assert.Equal(12, d.Item2);        // 12
 }

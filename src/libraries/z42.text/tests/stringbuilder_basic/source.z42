@@ -1,5 +1,4 @@
 namespace Demo;
-using Std.IO;
 using Std.Text;
 
 void Main() {
@@ -8,28 +7,28 @@ void Main() {
     sb.Append("Hello");
     sb.Append(", ");
     sb.Append("world");
-    Console.WriteLine(sb.ToString());
+    Assert.Equal("Hello, world", sb.ToString());
 
     // AppendLine with value
     var sb2 = new StringBuilder();
     sb2.AppendLine("line1");
     sb2.AppendLine("line2");
-    Console.Write(sb2.ToString());
+    Assert.Equal("line1\nline2\n", sb2.ToString());
 
     // Method chaining
     var sb3 = new StringBuilder();
     sb3.Append("a").Append("b").Append("c");
-    Console.WriteLine(sb3.ToString());
+    Assert.Equal("abc", sb3.ToString());
 
     // GetLength
     var sb4 = new StringBuilder();
     sb4.Append("hello");
-    Console.WriteLine(sb4.GetLength());
+    Assert.Equal(5, sb4.GetLength());
 
     // AppendLine without args
     var sb5 = new StringBuilder();
     sb5.Append("x");
     sb5.AppendLine();
     sb5.Append("y");
-    Console.WriteLine(sb5.ToString());
+    Assert.Equal("x\ny", sb5.ToString());
 }

@@ -9,7 +9,6 @@
 namespace Demo;
 
 using Std;
-using Std.IO;
 
 class R { }
 
@@ -21,16 +20,16 @@ class Meth { public string F(params object[] xs) { return xs.Length.ToString(); 
 void Main() {
     // 方向对照：方法侧本来就对，不该被改动影响
     Meth m = new Meth();
-    Console.WriteLine(m.F(new R()));
-    Console.WriteLine(m.F(new R(), new R()));
+    Assert.Equal("1", m.F(new R()));
+    Assert.Equal("2", m.F(new R(), new R()));
 
-    Console.WriteLine(new Only(new R()).W);              // 一个实参（元素）
-    Console.WriteLine(new Only(new R(), new R()).W);     // 两个实参
-    Console.WriteLine(new Only().W);                     // 零实参 → 空尾包
-    Console.WriteLine(new Ints(1, 2, 3).W);              // 基元元素
-    Console.WriteLine(new Mixed("t", new R(), new R()).W);  // 定长前缀 + params 尾
+    Assert.Equal("1", new Only(new R()).W);              // 一个实参（元素）
+    Assert.Equal("2", new Only(new R(), new R()).W);     // 两个实参
+    Assert.Equal("0", new Only().W);                     // 零实参 → 空尾包
+    Assert.Equal("3", new Ints(1, 2, 3).W);              // 基元元素
+    Assert.Equal("t2", new Mixed("t", new R(), new R()).W);  // 定长前缀 + params 尾
 
     // 实参**本身就是数组** → normal form，原样传（不得被再包一层）
     object[] arr = new object[4];
-    Console.WriteLine(new Only(arr).W);
+    Assert.Equal("4", new Only(arr).W);
 }

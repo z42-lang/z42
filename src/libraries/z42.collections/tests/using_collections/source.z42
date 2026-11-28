@@ -1,4 +1,3 @@
-using Std.IO;
 // Test: `using Std.Collections;` + Dictionary<K,V> 约束验证 (fix-using-prelude-include, 2026-04-27)
 //
 // 修前：用户显式写 `using Std.Collections;` 后，TypeChecker 只看 Std.Collections
@@ -12,15 +11,15 @@ void Main() {
     var d = new Dictionary<string, int>();
     d["alpha"] = 1;
     d["beta"]  = 2;
-    Console.WriteLine($"count={d.Count}");
+    Assert.Equal("count=2", $"count={d.Count}");
 
     var s = new Stack<int>();
     s.Push(10);
     s.Push(20);
-    Console.WriteLine($"stack_top={s.Peek()}");
+    Assert.Equal("stack_top=20", $"stack_top={s.Peek()}");
 
     var q = new Queue<string>();
     q.Enqueue("first");
     q.Enqueue("second");
-    Console.WriteLine($"queue_front={q.Peek()}");
+    Assert.Equal("queue_front=first", $"queue_front={q.Peek()}");
 }

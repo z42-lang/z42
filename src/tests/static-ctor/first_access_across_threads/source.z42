@@ -1,5 +1,4 @@
 // requires-caps: threads
-using Std.IO;
 using Std.Threading;
 
 // 多个线程同时首次读同一个静态字段：类型初始化器恰好跑一次，每个线程读到的都是初始化完成后的值
@@ -35,10 +34,10 @@ void Main() {
     for (int k = 0; k < n; k = k + 1) {
         total = total + Shared.Out.Recv();
     }
-    Console.WriteLine(total);
-    Console.WriteLine(C.Runs);
+    Assert.Equal(28, total);
+    Assert.Equal(1, C.Runs);
     // 已初始化：后续读写不再触发。
     C.V = C.V + 1;
-    Console.WriteLine(C.V);
-    Console.WriteLine(C.Runs);
+    Assert.Equal(8, C.V);
+    Assert.Equal(1, C.Runs);
 }

@@ -1,4 +1,3 @@
-using Std.IO;
 // Wave 2: Exception subclasses — throw / catch + ToString.
 
 void Main() {
@@ -6,29 +5,28 @@ void Main() {
     try {
         throw new ArgumentException("bad input");
     } catch (Exception e) {
-        Console.WriteLine(e.ToString());   // ArgumentException: bad input
+        Assert.Equal("ArgumentException: bad input", e.ToString());   // ArgumentException: bad input
     }
 
     // InvalidOperationException
     try {
         throw new InvalidOperationException("queue empty");
     } catch (Exception e) {
-        Console.WriteLine(e.ToString());   // InvalidOperationException: queue empty
+        Assert.Equal("InvalidOperationException: queue empty", e.ToString());   // InvalidOperationException: queue empty
     }
 
     // KeyNotFoundException
     try {
         throw new KeyNotFoundException("missing key");
     } catch (Exception e) {
-        Console.WriteLine(e.ToString());   // KeyNotFoundException: missing key
+        Assert.Equal("KeyNotFoundException: missing key", e.ToString());   // KeyNotFoundException: missing key
     }
 
     // NotImplementedException
     try {
         throw new NotImplementedException("todo");
     } catch (Exception e) {
-        Console.WriteLine(e.ToString());   // NotImplementedException: todo
+        Assert.Equal("NotImplementedException: todo", e.ToString());   // NotImplementedException: todo
     }
 
-    Console.WriteLine("done");
 }

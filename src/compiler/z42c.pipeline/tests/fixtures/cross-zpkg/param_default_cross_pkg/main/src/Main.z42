@@ -3,18 +3,17 @@
 //   target: 105 / hi world / 7 / 7   ext: -5 / 14 / 65 / 1 / 60
 namespace Demo.PdApp;
 
-using Std.IO;
 using Demo.PdTarget;
 using Demo.PdExt;
 
 void Main() {
-    Console.WriteLine(Api.Add(5).ToString());        // 105（标量默认值 b=100）
-    Console.WriteLine(Api.Greet());                  // hi world（string 默认值）
-    Console.WriteLine(Api.ColorVal().ToString());    // 7（enum 默认值 Color.Blue）
-    Console.WriteLine(Api.PointSum().ToString());    // 7（struct 常量构造默认值 new Point(3,4)）
-    Console.WriteLine(Ext.Neg().ToString());         // -5（负整数默认值）
-    Console.WriteLine(Ext.Expr().ToString());        // 14（常量表达式 2+3*4）
-    Console.WriteLine(Ext.CharCode().ToString());    // 65（char 默认值 'A'）
-    Console.WriteLine(Ext.FlagVal().ToString());     // 1（bool 默认值 true）
-    Console.WriteLine(Ext.ArrSum().ToString());      // 60（常量数组默认值 [10,20,30]）
+    Assert.Equal(105, Api.Add(5));        // 105（标量默认值 b=100）
+    Assert.Equal("hi world", Api.Greet());                  // hi world（string 默认值）
+    Assert.Equal(7, Api.ColorVal());    // 7（enum 默认值 Color.Blue）
+    Assert.Equal(7, Api.PointSum());    // 7（struct 常量构造默认值 new Point(3,4)）
+    Assert.Equal(-5, Ext.Neg());         // -5（负整数默认值）
+    Assert.Equal(14, Ext.Expr());        // 14（常量表达式 2+3*4）
+    Assert.Equal(65, Ext.CharCode());    // 65（char 默认值 'A'）
+    Assert.Equal(1, Ext.FlagVal());     // 1（bool 默认值 true）
+    Assert.Equal(60, Ext.ArrSum());      // 60（常量数组默认值 [10,20,30]）
 }

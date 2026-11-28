@@ -9,9 +9,9 @@ using Demo.ExternNullOkNs;
 void Main() {
     // ① 标了 `?`：取不到 ⇒ null，检查后才用。
     string v = EnvProbe.Get("Z42_EXTERN_MARK_PROBE_UNSET");
-    if (v == null) { Console.WriteLine("absent"); }
+    Assert.Null(v);
 
     // ② 未标 `?`：不受检，直接解引用合法。值由本进程写入 ⇒ 结果确定。
     Environment.SetEnvironmentVariable("Z42_EXTERN_MARK_PROBE", "abcd");
-    Console.WriteLine(EnvProbe.Raw("Z42_EXTERN_MARK_PROBE").Length.ToString());
+    Assert.Equal(4, EnvProbe.Raw("Z42_EXTERN_MARK_PROBE").Length);
 }

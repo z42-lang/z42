@@ -1,6 +1,5 @@
 namespace Demo.BbskewApp;
 
-using Std.IO;
 using Demo.BbskewTarget;
 
 // fix-silent-symbol-resolution 站点 ④：基类解析不到时不再静默退化成「只有自己的成员」。
@@ -13,13 +12,11 @@ using Demo.BbskewTarget;
 // 必须照常跑通。
 void Main() {
     try {
-        Derived d = new Derived();
-        d.B = 3;
-        Console.WriteLine("constructed B=" + d.B.ToString());
+        new Derived();
     } catch (MissingSymbolException e) {
-        Console.WriteLine("caught MissingSymbolException");
+        return;
     }
-    Console.WriteLine("after");
+    Assert.Fail("expected MissingSymbolException");
 }
 
 public class Derived : Base {

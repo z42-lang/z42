@@ -1,5 +1,4 @@
 namespace Demo;
-using Std.IO;
 
 abstract class Shape {
     abstract string Describe();
@@ -26,20 +25,23 @@ void Main() {
 
     // is pattern with variable binding
     if (s1 is Circle c) {
-        Console.WriteLine($"circle radius: {c.GetRadius()}");
+        Assert.Equal(5, c.GetRadius());
+    } else {
+        Assert.Fail("expected Circle pattern to match");
     }
 
     if (s2 is Rectangle r) {
-        Console.WriteLine($"rect area: {r.Area()}");
+        Assert.Equal(12, r.Area());
+    } else {
+        Assert.Fail("expected Rectangle pattern to match");
     }
 
     // is without binding still works
-    Console.WriteLine(s1 is Circle);
-    Console.WriteLine(s1 is Rectangle);
+    Assert.True(s1 is Circle);
+    Assert.False(s1 is Rectangle);
 
     // no match — body should not execute
     if (s2 is Circle c2) {
-        Console.WriteLine("should not print");
+        Assert.Fail("unexpected Circle pattern match");
     }
-    Console.WriteLine("done");
 }

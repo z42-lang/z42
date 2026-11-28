@@ -1,5 +1,4 @@
 namespace ZeroPayloadConsumer;
-using Std.IO;
 using ZeroPayloadValues;
 
 void Main() {
@@ -10,5 +9,4 @@ void Main() {
     Assert.Equal(typeof(Marker), empty.GetType());
     Assert.True(boxed.Equals(original));
     Assert.Equal(boxed.GetHashCode(), original.GetHashCode());
-    Console.WriteLine("ok");
 }

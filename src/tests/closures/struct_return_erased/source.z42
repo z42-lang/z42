@@ -1,5 +1,4 @@
 namespace ClosureStructReturnErased;
-using Std.IO;
 using Std.Reflection;
 
 struct Counter {
@@ -18,30 +17,30 @@ Type inspect<TResult>(Func<TResult> factory) { object value = factory(); return 
 
 void main() {
     Counter first = apply<int, Counter>((int value) => new Counter(value + 1), 2);
-    Console.WriteLine(first.Value);
+    Assert.Equal(3, first.Value);
     Counter second = apply<Counter, Counter>((Counter value) => {
         GC.ForceCollect();
         value.Value = value.Value + 4;
         return value;
     }, first);
     GC.ForceCollect();
-    Console.WriteLine(first.Value);
-    Console.WriteLine(second.Value);
+    Assert.Equal(3, first.Value);
+    Assert.Equal(7, second.Value);
 
     int scalar = apply<Counter, int>((Counter value) => { value.Value = 10; return value.Value; }, first);
-    Console.WriteLine(scalar);
-    Console.WriteLine(first.Value);
+    Assert.Equal(10, scalar);
+    Assert.Equal(3, first.Value);
 
     Func<int, Counter> method = makeCounter;
     Counter third = apply<int, Counter>(method, 11);
-    Console.WriteLine(third.Value);
+    Assert.Equal(11, third.Value);
 
     object boxed = first;
     object identity = apply<object, object>((object value) => value, boxed);
     var field = fieldof(Counter.Value);
     field.SetValue(identity, 23);
     Counter alias = (Counter)boxed;
-    Console.WriteLine(alias.Value);
+    Assert.Equal(23, alias.Value);
 
     Parcel parcel = apply<int, Parcel>((int value) => {
         Parcel result = new Parcel(new Payload(value));
@@ -49,15 +48,17 @@ void main() {
         return result;
     }, 17);
     GC.ForceCollect();
-    Console.WriteLine(parcel.Item.Value);
+    Assert.Equal(17, parcel.Item.Value);
 
-    Console.WriteLine(inspect<Local<int>>(() => new Local<int>(19)) == typeof(Local<int>));
+    Assert.True(inspect<Local<int>>(() => new Local<int>(19)) == typeof(Local<int>));
     Func<Counter> captured = capture<Counter>(new Counter(29));
-    Console.WriteLine(captured().Value);
+    Assert.Equal(29, captured().Value);
 
     try {
         apply<int, Counter>((int value) => { throw new InvalidOperationException("erased callback"); }, 0);
     } catch (InvalidOperationException e) {
-        Console.WriteLine("caught");
+        Assert.Equal("erased callback", e.Message);
+        return;
     }
+    Assert.Fail("erased callback did not throw");
 }

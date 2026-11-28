@@ -3,16 +3,16 @@
 namespace Demo.NullMarksApp;
 
 using Std;
-using Std.IO;
 using Demo.NullMarksNs;
 
 void Main() {
     string v = Registry.Find("hit");
-    if (v != null) { Console.WriteLine(v.Length.ToString()); }
+    if (v != null) { Assert.Equal(3, v.Length); }
+    else { Assert.Fail("Find(hit) returned null"); }
 
     string w = Registry.Find("miss");
-    if (w == null) { Console.WriteLine("miss"); }
+    Assert.Null(w);
 
     // 未标 `?`：不受检，直接解引用合法。
-    Console.WriteLine(Registry.Get("abcd").Length.ToString());
+    Assert.Equal(4, Registry.Get("abcd").Length);
 }

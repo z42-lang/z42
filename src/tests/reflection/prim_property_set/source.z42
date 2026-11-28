@@ -1,5 +1,4 @@
 namespace Demo;
-using Std.IO;
 using Std.Json;
 using Std.Reflection;
 
@@ -42,5 +41,4 @@ void Main() {
         Assert.Equal(3, parsed.First);
         Assert.Equal(5000000000L, parsed.Second);
     }
-    Console.WriteLine("reflective property arguments ok");
 }

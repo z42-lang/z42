@@ -1,6 +1,5 @@
 namespace Demo;
 using Std;
-using Std.IO;
 
 public class Bus {
     public MulticastAction<int> Clicked = new MulticastAction<int>();
@@ -28,19 +27,38 @@ void Main() {
     Assert.Equal(3, counter.Value);
 
     var bus = new Bus();
-    Console.WriteLine(bus.count());      // 0
+    EventTrace.Record(bus.count());      // 0
 
-    bus.Clicked += (int x) => Console.WriteLine($"a:{x}");
-    bus.Clicked += (int x) => Console.WriteLine($"b:{x}");
-    Console.WriteLine(bus.count());      // 2
+    bus.Clicked += (int x) => EventTrace.Record($"a:{x}");
+    bus.Clicked += (int x) => EventTrace.Record($"b:{x}");
+    EventTrace.Record(bus.count());      // 2
 
     bus.fire(1);                          // a:1 / b:1
 
-    Action<int> hC = (int x) => Console.WriteLine($"c:{x}");
+    Action<int> hC = (int x) => EventTrace.Record($"c:{x}");
     IDisposable token = bus.Clicked += hC;
     bus.fire(2);                          // a:2 / b:2 / c:2
     bus.Clicked -= hC;
     bus.fire(3);                          // a:3 / b:3
     token.Dispose();
-    Console.WriteLine(bus.count());      // 2
+    EventTrace.Record(bus.count());      // 2
+
+    Assert.ArrayEqual<string>(new string[]{
+        "0",
+        "2",
+        "a:1",
+        "b:1",
+        "a:2",
+        "b:2",
+        "c:2",
+        "a:3",
+        "b:3",
+        "2"
+    }, EventTrace.Events.ToArray());
+}
+
+static class EventTrace {
+    public static Std.Collections.List<string> Events = new Std.Collections.List<string>();
+
+    public static void Record(object value) { Events.Add("" + value); }
 }

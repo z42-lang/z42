@@ -8,7 +8,6 @@
 namespace Demo.FqnApp;
 
 using Std;
-using Std.IO;
 using Std.Reflection;
 using Demo.FqnAlpha;
 using Demo.FqnBeta;
@@ -21,18 +20,24 @@ class Both {
     public Demo.FqnBeta.Widget  fromBeta;
 }
 
-void dump(Type t) {
+void CheckFields(Type t, string[] names, string[] types) {
     FieldInfo[] fs = t.GetFields();
+    Assert.Equal(names.Length, fs.Length);
     int i = 0;
     while (i < fs.Length) {
         Type ft = fs[i].FieldType;
-        Console.WriteLine(t.__name + "." + fs[i].Name + " -> " + (ft == null ? "<null>" : ft.__fullName));
+        Assert.Equal(names[i], fs[i].Name);
+        Assert.NotNull(ft);
+        Assert.Equal(types[i], ft.__fullName);
         i = i + 1;
     }
 }
 
 void Main() {
-    dump(typeof(Both));                      // 限定引用导入类型（跨包 FQN 精确解析）
-    dump(typeof(Demo.FqnAlpha.HolderA));     // 包内非限定引用（外围 ns 优先）
-    dump(typeof(Demo.FqnBeta.HolderB));
+    CheckFields(typeof(Both), new string[]{ "fromAlpha", "fromBeta" },
+        new string[]{ "Demo.FqnAlpha.Widget", "Demo.FqnBeta.Widget" });
+    CheckFields(typeof(Demo.FqnAlpha.HolderA), new string[]{ "w", "m", "s" },
+        new string[]{ "Demo.FqnAlpha.Widget", "Demo.FqnAlpha.IMark", "Demo.FqnAlpha.Shade" });
+    CheckFields(typeof(Demo.FqnBeta.HolderB), new string[]{ "w" },
+        new string[]{ "Demo.FqnBeta.Widget" });
 }

@@ -1,5 +1,4 @@
 using GenericBaseVariance;
-using Std.IO;
 
 void Main() {
     ISource<Leaf<Cat>> source = new Source();
@@ -14,5 +13,4 @@ void Main() {
     ISink<Leaf<Cat>> exact = sink;
     Assert.Equal("base", narrowed.Put(new Leaf<Cat>()));
     Assert.Equal("leaf", exact.Put(new Leaf<Cat>()));
-    Console.WriteLine("generic base variance: ok");
 }

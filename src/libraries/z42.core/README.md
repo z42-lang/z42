@@ -33,13 +33,12 @@ xtask test stdlib z42.core -k string_methods    # 只跑一个单元
 xtask test e2e --file std_assert                # 本库的 Main-based golden 用例（按名 / 路径子串）
 ```
 
-`tests/` 下两种形态并存，选哪种由**要不要 sidecar 文件**决定
-：
+`tests/` 支持库 API 单测和通过 VM 入口运行的端到端用例。
 
 | 形态 | 例子 | 说明 |
 |------|------|------|
 | `tests/<name>.z42`（`[Test]` 单元） | `string_methods.z42` | 绝大多数库 API 行为都写成这个。裸名 `Assert` = 唯一那份 `Std.Assert`（命名空间 `Std`、打包在 z42.harness，失败抛 `TestFailure`）|
-| `tests/<name>/source.z42`（Main golden） | `std_assert/`、`math/` | 需要 sidecar（`expected_output.txt` / `interp_only`）时用。`std_assert` 顺带是「零 `using` 也能拿到 `Assert`」的守卫（`src/tests/` 下大量同款 golden 依赖这条）|
+| `tests/<name>/source.z42`（Main golden） | `std_assert/`、`math_constants/` | 经 VM 入口验证行为，优先用断言。仅在验证输出契约时附 `expected_output.txt`。`std_assert` 验证零 `using` 也能引用 `Assert`。 |
 
 > String 的库行为（Length / ByteLength / Trim / Split / Join / Format / Object 协议…）
 > 集中在 `tests/string_methods.z42` + `tests/string_bcl_augment.z42`。字符串**字面量语法**

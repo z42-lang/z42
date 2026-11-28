@@ -1,4 +1,3 @@
-using Std.IO;
 
 void Main() {
     var failures = new Exception[1];
@@ -12,16 +11,16 @@ void Main() {
 
     // Inherited Failures field — set by base ctor.
     var f = ex.Failures;
-    if (f == null) Console.WriteLine("Failures null"); else Console.WriteLine("Failures not null");
+    Assert.NotNull(f);
 
     // Local Results field — set by self ctor body.
     var r = ex.Results;
-    if (r == null) Console.WriteLine("Results null"); else Console.WriteLine("Results not null");
+    Assert.NotNull(r);
 
     // Inherited TotalHandlers field + SuccessCount() method via base.
-    Console.WriteLine(Convert.ToString(ex.TotalHandlers));
-    Console.WriteLine(Convert.ToString(ex.SuccessCount()));
+    Assert.Equal(3, ex.TotalHandlers);
+    Assert.Equal(2, ex.SuccessCount());
 
     // Override ToString picks the generic class's overload (1 of 3 + 3 results).
-    Console.WriteLine(ex.ToString());
+    Assert.Equal("MulticastException<TResult>: 1 of 3 handlers failed; 3 results", ex.ToString());
 }

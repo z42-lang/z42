@@ -1,8 +1,0 @@
-root
-false
-plugin-a
-true
-0
-false
-false
-unloaded

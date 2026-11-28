@@ -1,4 +1,3 @@
-using Std.IO;
 // Test: L3-G4c — User-defined generic List<T> with dynamic resize, iteration by index,
 // removal. Demonstrates that real container types can be written in pure z42 source
 // (no pseudo-class). Parallels the stdlib MyList<T> design.
@@ -52,14 +51,6 @@ class MyList<T> {
     }
 }
 
-void PrintAllInts(MyList<int> xs) {
-    int i = 0;
-    while (i < xs.Count()) {
-        Console.WriteLine(xs.Get(i));
-        i = i + 1;
-    }
-}
-
 void Main() {
     // int list with growth (capacity 4 → 8 → 16)
     var xs = new MyList<int>();
@@ -68,27 +59,29 @@ void Main() {
         xs.Add(n * n);
         n = n + 1;
     }
-    Console.WriteLine(xs.Count());  // 10
-    Console.WriteLine(xs.Get(0));   // 0
-    Console.WriteLine(xs.Get(9));   // 81
+    Assert.Equal(10, xs.Count());
+    Assert.Equal(0, xs.Get(0));
+    Assert.Equal(81, xs.Get(9));
 
     // RemoveAt shifts elements
     xs.RemoveAt(0);
-    Console.WriteLine(xs.Count());  // 9
-    Console.WriteLine(xs.Get(0));   // 1 (was at index 1)
+    Assert.Equal(9, xs.Count());
+    Assert.Equal(1, xs.Get(0));
 
     // Set modifies
     xs.Set(0, 100);
-    Console.WriteLine(xs.Get(0));   // 100
+    Assert.Equal(100, xs.Get(0));
 
     // string list — primitive T works
     var ss = new MyList<string>();
     ss.Add("alpha");
     ss.Add("beta");
     ss.Add("gamma");
+    string[] expected = new string[]{ "alpha", "beta", "gamma" };
+    Assert.Equal(expected.Length, ss.Count());
     int k = 0;
     while (k < ss.Count()) {
-        Console.WriteLine(ss.Get(k));
+        Assert.Equal(expected[k], ss.Get(k));
         k = k + 1;
     }
 }

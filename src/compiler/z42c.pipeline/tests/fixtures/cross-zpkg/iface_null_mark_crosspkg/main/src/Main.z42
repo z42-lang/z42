@@ -3,25 +3,24 @@
 namespace Demo.INullApp;
 
 using Std;
-using Std.IO;
 using Demo.INull;
 
 void Main() {
     IFinder f = new Finder();
 
     string v = f.Find("hit");
-    if (v != null) { Console.WriteLine(v.Length.ToString()); }
+    if (v != null) { Assert.Equal(3, v.Length); }
+    else { Assert.Fail("Find(hit) returned null"); }
 
     string w = f.Find("miss");
-    if (w == null) { Console.WriteLine("miss"); }
+    Assert.Null(w);
 
     // 🔒 没标：不受检，直接解引用合法。
-    Console.WriteLine(f.Plain("abcd").Length.ToString());
+    Assert.Equal(4, f.Plain("abcd").Length);
 
     // 接口**属性**的返回位标记同样跨包跟过来。
     string c = f.Current;
-    if (c == null) { Console.WriteLine("cur-null"); }
+    Assert.Null(c);
 
     f.Take(null);
-    Console.WriteLine("done");
 }

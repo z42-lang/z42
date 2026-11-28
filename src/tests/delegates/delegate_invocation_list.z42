@@ -6,7 +6,6 @@
 namespace Demo;
 
 using Std;
-using Std.IO;
 
 class L {
     public int N;
@@ -24,22 +23,22 @@ void Main() {
     bus.Subscribe(h1);
     bus.Subscribe(h2);
     Action<int>[] snap = bus.GetInvocationList();
-    Console.WriteLine("bus-len " + snap.Length.ToString());
+    Assert.Equal(2, snap.Length);
     bus.Subscribe((int k) => { });            // 快照后再订阅
-    Console.WriteLine("snap-still " + snap.Length.ToString());
-    Console.WriteLine("bus-now " + bus.GetInvocationList().Length.ToString());
+    Assert.Equal(2, snap.Length);
+    Assert.Equal(3, bus.GetInvocationList().Length);
     bus.Unsubscribe(h1);
-    Console.WriteLine("after-unsub " + bus.GetInvocationList().Length.ToString());
+    Assert.Equal(2, bus.GetInvocationList().Length);
 
     // ── 快照元素直接当委托调用 ──────────────────────────────────────────
     l.N = 0;
     Action<int>[] s2 = bus.GetInvocationList();
     if (s2.Length > 0) { s2[0](3); }
-    Console.WriteLine("N " + l.N.ToString()); // h2(3) ⇒ -3
+    Assert.Equal(-3, l.N); // h2(3) ⇒ -3
 
     // ── MulticastPredicate 同款 ─────────────────────────────────────────
     var preds = new MulticastPredicate<int>();
     preds.Subscribe((int x) => x > 0);
     preds.Subscribe((int x) => x % 2 == 0);
-    Console.WriteLine("pred-len " + preds.GetInvocationList().Length.ToString());
+    Assert.Equal(2, preds.GetInvocationList().Length);
 }

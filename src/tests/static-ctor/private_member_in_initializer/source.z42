@@ -1,4 +1,3 @@
-using Std.IO;
 
 // 静态字段 / 静态 auto 属性的初始化器在**类的静态语境**里绑定：能引用自己的私有静态成员、
 // 嵌套类型裸名、泛型类的类型形参。此前用裸 Root env 绑定 ⇒ AccessChecker 拿不到 CurrentClass，
@@ -21,8 +20,8 @@ class Box<T> {
 }
 
 void Main() {
-    Console.WriteLine(U.Value.Describe());
-    Console.WriteLine(U.Count);
-    Console.WriteLine(U.Tag);
-    Console.WriteLine(Box<int>.Arity);
+    Assert.Equal("U", U.Value.Describe());
+    Assert.Equal(42, U.Count);
+    Assert.Equal("ok", U.Tag);
+    Assert.Equal(1, Box<int>.Arity);
 }

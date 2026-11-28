@@ -517,7 +517,7 @@ var result = await SpawnBlocking(() => HeavyCpuWork());
 ### 10.2 单元测试要求（每阶段）
 
 每子阶段必须含：
-- 至少 1 个端到端 golden test（`source.z42` + `expected_output.txt`）
+- 至少 1 个端到端用例，优先在 `source.z42` 内断言。仅在验证输出契约时附 `expected_output.txt`。
 - 至少 1 个错误诊断 case（覆盖对应的 Z08xx）
 - 至少 1 个 `Send`/`Sync` 编译失败 case（A6 起）
 

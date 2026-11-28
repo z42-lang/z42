@@ -1,5 +1,4 @@
 namespace Demo;
-using Std.IO;
 
 class Animal {
     string Name;
@@ -39,9 +38,9 @@ class Puppy : Dog {
     public Puppy(string name) : base(name) {}
 }
 
-void PrintAnimal(Animal a) {
+string DescribeAnimal(Animal a) {
     // VCall dispatches through vtable — should pick the most-derived override
-    Console.WriteLine(a.ToString());
+    return a.ToString();
 }
 
 void Main() {
@@ -51,16 +50,16 @@ void Main() {
     var p = new Puppy("Tiny");
 
     // Direct calls
-    Console.WriteLine(a.Speak());
-    Console.WriteLine(d.Speak());
-    Console.WriteLine(g.Speak());
-    Console.WriteLine(p.Speak());   // inherits Dog.Speak
+    Assert.Equal("...", a.Speak());
+    Assert.Equal("Woof!", d.Speak());
+    Assert.Equal("Happy woof!", g.Speak());
+    Assert.Equal("Woof!", p.Speak());   // inherits Dog.Speak
 
     // Virtual dispatch through base type
-    PrintAnimal(a);
-    PrintAnimal(d);
-    PrintAnimal(g);
-    PrintAnimal(p);
+    Assert.Equal("Generic: ...", DescribeAnimal(a));
+    Assert.Equal("Rex: Woof!", DescribeAnimal(d));
+    Assert.Equal("Buddy: Happy woof!", DescribeAnimal(g));
+    Assert.Equal("Tiny: Woof!", DescribeAnimal(p));
 
     // is / as on deep hierarchy
     Assert.True(g is Animal);
@@ -68,5 +67,4 @@ void Main() {
     Assert.True(p is Dog);
     Assert.False(p is GoldenRetriever);
 
-    Console.WriteLine("multilevel ok");
 }

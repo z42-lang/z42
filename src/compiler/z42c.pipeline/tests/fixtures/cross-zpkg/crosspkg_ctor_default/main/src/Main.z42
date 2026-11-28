@@ -1,6 +1,5 @@
 namespace Demo.CcdApp;
 
-using Std.IO;
 using Demo.CcdTarget;
 
 // fix-crosspkg-ctor-default（消费方）：省略跨包构造器的可选实参 → 必须得到**作者声明的默认值**。
@@ -10,11 +9,12 @@ using Demo.CcdTarget;
 // 有这一支（`OverloadBinder._withDefaults` 的 `_crossPkgDefault`，PR6 修跨包塌零时加的），
 // 只有 ctor 漏了 —— 与 fix-ctor-overload-by-arity-only / ctor 的 params 尾包同族。
 void Main() {
-    Console.WriteLine(new Sized(5).H.ToString());          // 3（标量默认值）
-    Console.WriteLine(new Greeter().Who);                  // world（string 默认值）
+    Assert.Equal(3, new Sized(5).H);          // 3（标量默认值）
+    Assert.Equal("world", new Greeter().Who);                  // world（string 默认值）
     Tail t = new Tail(1);
-    Console.WriteLine(t.B.ToString() + "," + t.C.ToString());   // 20,300（连省两个尾参）
-    Console.WriteLine(new Tagged().V.ToString());          // 7（enum 默认值）
+    Assert.Equal(20, t.B);
+    Assert.Equal(300, t.C);
+    Assert.Equal(7, new Tagged().V);          // 7（enum 默认值）
     // 显式给全实参的路径不得被影响。
-    Console.WriteLine(new Sized(5, 9).H.ToString());       // 9
+    Assert.Equal(9, new Sized(5, 9).H);       // 9
 }

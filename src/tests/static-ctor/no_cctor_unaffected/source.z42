@@ -1,4 +1,3 @@
-using Std.IO;
 
 // 没有静态构造器的类**完全不受影响**：静态字段初始化器仍走按编译单元的急切初始化。
 // 这本来就合规——C# 里只有显式写了静态构造器的类才失去 beforefieldinit。
@@ -9,6 +8,6 @@ class Plain {
 }
 
 void Main() {
-    Console.WriteLine(Plain.A);
-    Console.WriteLine(Plain.B);
+    Assert.Equal(3, Plain.A);
+    Assert.Equal(6, Plain.B);
 }

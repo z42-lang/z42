@@ -3,53 +3,72 @@
 // by-handler 取消订阅；含未订阅 / 重复 / 多 handler 精确移除场景。
 namespace Demo;
 using Std;
-using Std.IO;
 
 void Main() {
     var bus = new MulticastAction<int>();
 
     // case 1: subscribe → unsubscribe → invoke 不触发
-    Action<int> h = (int x) => Console.WriteLine($"h:{x}");
+    Action<int> h = (int x) => EventTrace.Record($"h:{x}");
     bus.Subscribe(h);
     bus.Invoke(1);          // h:1
     bus.Unsubscribe(h);
     bus.Invoke(2);          // (nothing)
-    Console.WriteLine(bus.Count());  // 0
+    EventTrace.Record(bus.Count());  // 0
 
     // case 2: 未订阅 unsubscribe = no-op
-    Action<int> ghost = (int x) => Console.WriteLine($"ghost:{x}");
+    Action<int> ghost = (int x) => EventTrace.Record($"ghost:{x}");
     bus.Unsubscribe(ghost);          // no-op (not subscribed)
-    Console.WriteLine(bus.Count());  // 0
+    EventTrace.Record(bus.Count());  // 0
 
     // case 3: 重复 unsubscribe 幂等
     bus.Subscribe(h);
     bus.Unsubscribe(h);
     bus.Unsubscribe(h);              // idempotent
-    Console.WriteLine(bus.Count());  // 0
+    EventTrace.Record(bus.Count());  // 0
 
     // case 4: 多 handler 中精确移除一个
-    Action<int> a = (int x) => Console.WriteLine($"a:{x}");
-    Action<int> b = (int x) => Console.WriteLine($"b:{x}");
-    Action<int> c = (int x) => Console.WriteLine($"c:{x}");
+    Action<int> a = (int x) => EventTrace.Record($"a:{x}");
+    Action<int> b = (int x) => EventTrace.Record($"b:{x}");
+    Action<int> c = (int x) => EventTrace.Record($"c:{x}");
     bus.Subscribe(a);
     bus.Subscribe(b);
     bus.Subscribe(c);
     bus.Unsubscribe(b);
     bus.Invoke(3);          // a:3 / c:3 (no b)
-    Console.WriteLine(bus.Count());  // 2
+    EventTrace.Record(bus.Count());  // 2
 
     // case 5: 同 handler 多次 Subscribe，一次 Unsubscribe 全清
     var bus2 = new MulticastAction<int>();
-    Action<int> dup = (int x) => Console.WriteLine($"dup:{x}");
+    Action<int> dup = (int x) => EventTrace.Record($"dup:{x}");
     bus2.Subscribe(dup);
     bus2.Subscribe(dup);
     bus2.Subscribe(dup);
-    Console.WriteLine(bus2.Count());  // 3
+    EventTrace.Record(bus2.Count());  // 3
     bus2.Unsubscribe(dup);
-    Console.WriteLine(bus2.Count());  // 0
+    EventTrace.Record(bus2.Count());  // 0
     bus2.Invoke(4);                    // (nothing)
 
     // case 6: Delegate.ReferenceEquals 直接调用
-    Console.WriteLine(Delegate.ReferenceEquals(h, h));     // True (same lambda var)
-    Console.WriteLine(Delegate.ReferenceEquals(h, ghost)); // False (different lambdas)
+    EventTrace.Record(Delegate.ReferenceEquals(h, h));     // True (same lambda var)
+    EventTrace.Record(Delegate.ReferenceEquals(h, ghost)); // False (different lambdas)
+
+    Assert.ArrayEqual<string>(new string[]{
+        "h:1",
+        "0",
+        "0",
+        "0",
+        "a:3",
+        "c:3",
+        "2",
+        "3",
+        "0",
+        "true",
+        "false"
+    }, EventTrace.Events.ToArray());
+}
+
+static class EventTrace {
+    public static Std.Collections.List<string> Events = new Std.Collections.List<string>();
+
+    public static void Record(object value) { Events.Add("" + value); }
 }

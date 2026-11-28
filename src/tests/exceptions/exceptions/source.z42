@@ -1,20 +1,21 @@
-using Std.IO;
 void Main() {
     // Basic try/catch
+    bool caught = false;
+    bool reachedAfterThrow = false;
     try {
-        Console.WriteLine("before throw");
         throw new Exception("oops");
-        Console.WriteLine("never reached");
+        reachedAfterThrow = true;
     } catch (Exception e) {
-        Console.WriteLine("caught");
+        caught = true;
     }
+    Assert.True(caught);
+    Assert.False(reachedAfterThrow);
 
     // Catch gets the thrown value
     try {
         throw new Exception("hello from catch");
     } catch (Exception msg) {
-        Console.WriteLine(msg.Message);
+        Assert.Equal("hello from catch", msg.Message);
     }
 
-    Console.WriteLine("done");
 }

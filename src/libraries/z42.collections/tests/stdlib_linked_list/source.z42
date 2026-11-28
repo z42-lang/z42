@@ -1,51 +1,50 @@
-using Std.IO;
 using Std.Collections;
 
 void Main() {
     var lst = new LinkedList<int>();
-    Console.WriteLine(lst.Count());      // 0
-    Console.WriteLine(lst.IsEmpty());    // true
+    Assert.Equal(0, lst.Count());      // 0
+    Assert.True(lst.IsEmpty());    // true
 
     lst.AddLast(1);
     lst.AddLast(2);
     lst.AddLast(3);
     lst.AddFirst(0);
-    Console.WriteLine(lst.Count());      // 4
-    Console.WriteLine(lst.First().Value); // 0
-    Console.WriteLine(lst.Last().Value);  // 3
+    Assert.Equal(4, lst.Count());      // 4
+    Assert.Equal(0, lst.First().Value); // 0
+    Assert.Equal(3, lst.Last().Value);  // 3
 
     int a = lst.RemoveFirst();
-    Console.WriteLine(a);                 // 0
+    Assert.Equal(0, a);                 // 0
     int b = lst.RemoveLast();
-    Console.WriteLine(b);                 // 3
-    Console.WriteLine(lst.Count());      // 2
+    Assert.Equal(3, b);                 // 3
+    Assert.Equal(2, lst.Count());      // 2
 
-    Console.WriteLine(lst.Contains(1));  // true
-    Console.WriteLine(lst.Contains(9));  // false
+    Assert.True(lst.Contains(1));  // true
+    Assert.False(lst.Contains(9));  // false
 
     lst.AddLast(4);
     lst.AddLast(5);
-    Console.WriteLine(lst.Remove(2));    // true (removes middle)
-    Console.WriteLine(lst.Count());      // 3
-    Console.WriteLine(lst.First().Value); // 1
-    Console.WriteLine(lst.Last().Value);  // 5
-    Console.WriteLine(lst.Remove(99));   // false
+    Assert.True(lst.Remove(2));    // true (removes middle)
+    Assert.Equal(3, lst.Count());      // 3
+    Assert.Equal(1, lst.First().Value); // 1
+    Assert.Equal(5, lst.Last().Value);  // 5
+    Assert.False(lst.Remove(99));   // false
 
     var node = lst.Find(4);
-    Console.WriteLine(node.Value);        // 4
-    Console.WriteLine(node.Next().Value); // 5
-    Console.WriteLine(node.Previous().Value); // 1
+    Assert.Equal(4, node.Value);        // 4
+    Assert.Equal(5, node.Next().Value); // 5
+    Assert.Equal(1, node.Previous().Value); // 1
 
     lst.Clear();
-    Console.WriteLine(lst.Count());      // 0
-    Console.WriteLine(lst.IsEmpty());    // true
+    Assert.Equal(0, lst.Count());      // 0
+    Assert.True(lst.IsEmpty());    // true
 
     var ls = new LinkedList<string>();
     ls.AddLast("a");
     ls.AddLast("b");
     ls.AddLast("c");
-    Console.WriteLine(ls.RemoveFirst()); // a
-    Console.WriteLine(ls.RemoveFirst()); // b
-    Console.WriteLine(ls.Count());       // 1
-    Console.WriteLine(ls.First().Value); // c
+    Assert.Equal("a", ls.RemoveFirst()); // a
+    Assert.Equal("b", ls.RemoveFirst()); // b
+    Assert.Equal(1, ls.Count());       // 1
+    Assert.Equal("c", ls.First().Value); // c
 }

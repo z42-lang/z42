@@ -1,26 +1,25 @@
 namespace DemoVarianceApp;
 
 using Std;
-using Std.IO;
 using DemoVarianceTarget;
 
 void Main() {
     DualSink dual = new DualSink();
     ISink<Animal> source = dual;
     ISink<Cat> converted = source;
-    Console.WriteLine(converted.Put(new Cat()));
-    Console.WriteLine(Delivery.Deliver(sink: source));
-    Console.WriteLine(VarianceOverloads.Choose(source));
-    Console.WriteLine(VarianceOverloads.Choose(wanted: converted));
-    Console.WriteLine(ChooseFree(source));
-    Console.WriteLine(ChooseFree(wanted: converted));
+    Assert.Equal("animal", converted.Put(new Cat()));
+    Assert.Equal("animal", Delivery.Deliver(sink: source));
+    Assert.Equal("select animal", VarianceOverloads.Choose(source));
+    Assert.Equal("select cat", VarianceOverloads.Choose(wanted: converted));
+    Assert.Equal("free animal", ChooseFree(source));
+    Assert.Equal("free cat", ChooseFree(wanted: converted));
 
     DualMap dualMap = new DualMap();
     IMap<Animal,Cat> map = dualMap;
     IMap<Cat,Animal> exact = dualMap;
     IMap<Cat,Animal> projected = map;
-    Console.WriteLine(exact.Apply(new Cat()) is Cat ? "cat" : "animal");
-    Console.WriteLine(projected.Apply(new Cat()) is Cat ? "cat" : "animal");
+    Assert.Equal("animal", exact.Apply(new Cat()) is Cat ? "cat" : "animal");
+    Assert.Equal("cat", projected.Apply(new Cat()) is Cat ? "cat" : "animal");
 
     object boxed = dual;
     Assert.True(boxed is ISink<Animal>);

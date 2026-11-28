@@ -2,7 +2,6 @@
 // L1 DirectReferrers（对象字段引用）+ L2 RetainingRoots（static 字段根，类别级）。
 namespace Demo;
 using Std;
-using Std.IO;
 using Std.Diagnostics;
 
 class Holder {
@@ -25,11 +24,11 @@ void Main() {
         if (refs[i].TypeName == "Demo.Holder") { foundHolder = true; }
         i = i + 1;
     }
-    Console.WriteLine(foundHolder);       // true
+    Assert.True(foundHolder);       // true
 
     // 无堆对象引用的对象 → 直接引用者为空（仅栈局部持有，属根不属引用者）。
     Holder lonely = new Holder();
-    Console.WriteLine(Heap.DirectReferrers(lonely).Length == 0);   // true
+    Assert.True(Heap.DirectReferrers(lonely).Length == 0);   // true
 
     // L2：static Keeper.kept → target2，则 RetainingRoots 含 StaticField 根。
     Holder target2 = new Holder();
@@ -41,5 +40,5 @@ void Main() {
         if (roots[j].Kind == RootKind.StaticField) { foundStatic = true; }
         j = j + 1;
     }
-    Console.WriteLine(foundStatic);       // true
+    Assert.True(foundStatic);       // true
 }

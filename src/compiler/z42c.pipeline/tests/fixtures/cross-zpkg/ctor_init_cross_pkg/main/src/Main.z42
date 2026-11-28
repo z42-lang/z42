@@ -1,5 +1,4 @@
 namespace Demo.App;
-using Std.IO;
 using Demo.Base;
 using Std;
 
@@ -11,11 +10,11 @@ class Circle : Shape {
 
 void Main() {
     Circle c = new Circle(2.5);
-    Console.WriteLine(c.Name);
-    Console.WriteLine(c.R);
+    Assert.Equal("shape", c.Name);
+    Assert.Equal(2.5, c.R);
 
     Registry a = new Registry();
     Registry b = new Registry();
-    Console.WriteLine(a.Id);
-    Console.WriteLine(b.Id);
+    Assert.Equal(101, a.Id);
+    Assert.Equal(102, b.Id);
 }

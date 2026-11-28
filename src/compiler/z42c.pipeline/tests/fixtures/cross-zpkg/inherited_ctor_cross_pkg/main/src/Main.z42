@@ -1,5 +1,4 @@
 namespace Demo.App;
-using Std.IO;
 using Demo.Base;
 using Std;
 
@@ -9,10 +8,14 @@ class Err : Exception { }                        // 继承 stdlib 基类的构�
 
 void Main() {
     Leaf l = new Leaf("leaf");
-    Console.WriteLine(l.Name + " " + l.Sides.ToString() + " " + l.extra.ToString());
+    Assert.Equal("leaf", l.Name);
+    Assert.Equal(3, l.Sides);
+    Assert.Equal(1, l.extra);
     Mid m = new Mid("mid", 4);
-    Console.WriteLine(m.Name + " " + m.Sides.ToString() + " " + m.m.ToString());
-    Console.WriteLine(new PlainChild().c);
-    Console.WriteLine(new P2().p);
-    try { throw new Err("bad"); } catch (Err e) { Console.WriteLine(e.Message); }
+    Assert.Equal("mid", m.Name);
+    Assert.Equal(4, m.Sides);
+    Assert.Equal(1, m.m);
+    Assert.Equal(10, new PlainChild().c);
+    Assert.Equal(9, new P2().p);
+    try { throw new Err("bad"); } catch (Err e) { Assert.Equal("bad", e.Message); }
 }

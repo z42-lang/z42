@@ -2,7 +2,6 @@
 // MulticastPredicate<T>.Invoke(continueOnException=true) 失败聚合 + 占位 default(bool)=false。
 namespace Demo;
 using Std;
-using Std.IO;
 
 void Main() {
     // ── 1 异常：聚合，失败位置 = default(bool) = false ──
@@ -10,29 +9,31 @@ void Main() {
     bus.Subscribe((int x) => x > 0);                              // index 0 → true
     bus.Subscribe((int x) => { throw new Exception("p1 oops"); }); // index 1 → fail
     bus.Subscribe((int x) => x < 100);                            // index 2 → true
+    bool aggregated = false;
     try {
         bool[] r = bus.Invoke(7, true);
-        Console.WriteLine("no exception (should not reach)");
     } catch (MulticastException<bool> me) {
-        Console.WriteLine("aggregate caught");
-        Console.WriteLine(me.Failures.Length);                    // 1
-        Console.WriteLine(me.FailureIndices[0]);                  // 1
-        Console.WriteLine(me.TotalHandlers);                      // 3
-        Console.WriteLine(me.Results.Length);                     // 3
-        Console.WriteLine(me.Results[0]);                         // True
-        Console.WriteLine(me.Results[1]);                         // False  (default(bool))
-        Console.WriteLine(me.Results[2]);                         // True
+        Assert.Equal(1, me.Failures.Length);
+        Assert.Equal(1, me.FailureIndices[0]);
+        Assert.Equal(3, me.TotalHandlers);
+        Assert.ArrayEqual<bool>(new bool[]{ true, false, true }, me.Results);
+        aggregated = true;
     }
+    Assert.True(aggregated);
 
     // ── continueOnException=false 保持 fail-fast ──
     var bus2 = new MulticastPredicate<int>();
     bus2.Subscribe((int x) => true);
     bus2.Subscribe((int x) => { throw new Exception("fast"); });
-    bus2.Subscribe((int x) => true);
+    int tailCalls = 0;
+    bus2.Subscribe((int x) => { tailCalls++; return true; });
+    bool failedFast = false;
     try {
         bool[] r = bus2.Invoke(9);
-        Console.WriteLine("no exception (should not reach)");
     } catch (Exception e) {
-        Console.WriteLine($"fast caught: {e.Message}");
+        Assert.Equal("fast", e.Message);
+        failedFast = true;
     }
+    Assert.True(failedFast);
+    Assert.Equal(0, tailCalls);
 }
