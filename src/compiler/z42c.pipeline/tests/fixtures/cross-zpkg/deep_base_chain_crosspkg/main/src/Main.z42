@@ -1,6 +1,5 @@
 namespace Demo.DeepChainApp;
 
-using Std.IO;
 using Demo.DeepChainTarget;
 
 // 跨包导入一条 40 层的基类链：重建导入签名（TsigReconcile._rebuildClass）时沿 base 链合并祖先的
@@ -8,8 +7,8 @@ using Demo.DeepChainTarget;
 void Main() {
     L40 x = new L40();
     x.Top = 5;
-    Console.WriteLine("Top=" + x.Top.ToString());
-    Console.WriteLine("Root=" + x.Root());
+    Assert.Equal(5, x.Top);
+    Assert.Equal("root", x.Root());
     L0 up = x;
-    Console.WriteLine("upTop=" + up.Top.ToString());
+    Assert.Equal(5, up.Top);
 }

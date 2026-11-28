@@ -1,13 +1,12 @@
 namespace Demo.App;
 using Demo.Base;
 using Std;
-using Std.IO;
 
 void Main() {
     Shape s = new Circle();
-    Console.WriteLine(s.Area().ToString());   // 7 — virtual method control (VCall)
-    Console.WriteLine(s.Calc.ToString());     // 70 — base-typed virtual computed property
-    Console.WriteLine(s.Tag.ToString());      // 5 — not overridden
+    Assert.Equal(7, s.Area());   // 7 — virtual method control (VCall)
+    Assert.Equal(70, s.Calc);     // 70 — base-typed virtual computed property
+    Assert.Equal(5, s.Tag);      // 5 — not overridden
     Shape b = new Shape();
-    Console.WriteLine(b.Calc.ToString());     // 1 — base itself
+    Assert.Equal(1, b.Calc);     // 1 — base itself
 }

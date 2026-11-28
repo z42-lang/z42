@@ -9,7 +9,6 @@
 namespace Demo;
 
 using Std;
-using Std.IO;
 
 public class Listener {
     public static int Calls = 0;
@@ -32,25 +31,25 @@ void Main() {
     bus.SubscribeAdvanced(h1.AsOnce());
     bus.Invoke(5);
     bus.Invoke(5);
-    Console.WriteLine("once N " + t.N.ToString());          // 5（第二次失活）
+    Assert.Equal(5, t.N);          // 5（第二次失活）
 
     // ── ② AsWeak：弱引用 + GC 失效 ────────────────────────────────────────
     Listener.Calls = 0;
     BindWeakChained(bus);
     GC.ForceCollect();
     bus.Invoke(42);
-    Console.WriteLine("lapsed " + Listener.Calls.ToString());   // 0
+    Assert.Equal(0, Listener.Calls);   // 0
 
     // ── ③ AsOnceWeak：叠加 ────────────────────────────────────────────────
     var bus2 = new MulticastAction<int>();
     var t2 = new Listener();
     Action<int> h2 = (int n) => { t2.N = t2.N + n; };
     var sub = h2.AsOnceWeak();
-    Console.WriteLine("alive " + sub.IsAlive().ToString());  // true
+    Assert.True(sub.IsAlive());  // true
     bus2.SubscribeAdvanced(sub);
     bus2.Invoke(3);
     bus2.Invoke(3);
-    Console.WriteLine("once-weak N " + t2.N.ToString());     // 3
+    Assert.Equal(3, t2.N);     // 3
 
     // ── ④ 方法组收者 + 4 参多播 ───────────────────────────────────────────
     var bus4 = new MulticastAction<int, int, int, int>();
@@ -58,10 +57,10 @@ void Main() {
     bus4.SubscribeAdvanced(l4.Tick4.AsOnce());
     bus4.Invoke(1, 0, 0, 0);
     bus4.Invoke(2, 0, 0, 0);
-    Console.WriteLine("mg4 N " + l4.N.ToString());           // 1
+    Assert.Equal(1, l4.N);           // 1
 
     // 门面返回值即包装实例——可显式持有 / 查活（与手写构造完全同型）
     Action<int> h3 = (int n) => { };
     ISubscription<Action<int>> s3 = h3.AsWeak();
-    Console.WriteLine("typed-alive " + s3.IsAlive().ToString());
+    Assert.True(s3.IsAlive());
 }

@@ -1,4 +1,3 @@
-using Std.IO;
 using Std.Collections;
 // Test: L3-G4h step3 stdlib Std.Collections.Dictionary<K,V> — source-level generic hash map
 // (previously HashMap; consolidated to canonical `Dictionary<K,V>` name).
@@ -9,39 +8,39 @@ void Main() {
     m.Set("alpha", 1);
     m.Set("beta", 2);
     m.Set("gamma", 3);
-    Console.WriteLine(m.Count);            // 3
-    Console.WriteLine(m.Get("alpha"));     // 1
-    Console.WriteLine(m.Get("gamma"));     // 3
-    Console.WriteLine(m.ContainsKey("beta"));    // true
-    Console.WriteLine(m.ContainsKey("delta"));   // false
+    Assert.Equal(3, m.Count);            // 3
+    Assert.Equal(1, m.Get("alpha"));     // 1
+    Assert.Equal(3, m.Get("gamma"));     // 3
+    Assert.True(m.ContainsKey("beta"));    // true
+    Assert.False(m.ContainsKey("delta"));   // false
 
     // Indexer
     m["alpha"] = 99;
-    Console.WriteLine(m["alpha"]);         // 99
+    Assert.Equal(99, m["alpha"]);         // 99
     m["omega"] = 26;
-    Console.WriteLine(m.Count);            // 4
-    Console.WriteLine(m["omega"]);         // 26
+    Assert.Equal(4, m.Count);            // 4
+    Assert.Equal(26, m["omega"]);         // 26
 
     // Remove
-    Console.WriteLine(m.Remove("beta"));   // true
-    Console.WriteLine(m.ContainsKey("beta"));  // false
-    Console.WriteLine(m.Count);            // 3
-    Console.WriteLine(m.Remove("ghost"));  // false
+    Assert.True(m.Remove("beta"));   // true
+    Assert.False(m.ContainsKey("beta"));  // false
+    Assert.Equal(3, m.Count);            // 3
+    Assert.False(m.Remove("ghost"));  // false
 
     // Dictionary<int, string>
     var n = new Dictionary<int, string>();
     n[1] = "one";
     n[2] = "two";
     n[3] = "three";
-    Console.WriteLine(n.Count);            // 3
-    Console.WriteLine(n[2]);               // two
+    Assert.Equal(3, n.Count);            // 3
+    Assert.Equal("two", n[2]);               // two
 
     // Collision / grow: insert many, verify count + sample reads
     var big = new Dictionary<int, int>();
     int i = 0;
     while (i < 20) { big[i] = i * i; i = i + 1; }
-    Console.WriteLine(big.Count);          // 20
-    Console.WriteLine(big[0]);             // 0
-    Console.WriteLine(big[10]);            // 100
-    Console.WriteLine(big[19]);            // 361
+    Assert.Equal(20, big.Count);          // 20
+    Assert.Equal(0, big[0]);             // 0
+    Assert.Equal(100, big[10]);            // 100
+    Assert.Equal(361, big[19]);            // 361
 }

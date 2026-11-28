@@ -1,6 +1,5 @@
 namespace Demo.GenStructApp;
 
-using Std.IO;
 using Demo.GenStructTarget;
 using Demo.GenStructExt;
 
@@ -10,20 +9,26 @@ void Main() {
     r[0] = new Kv<string, int>("a", 1);
     r[1] = new Kv<string, int>("b", 2);
     r[2] = new Kv<string, int>("c", 3);
+    string[] keys = new string[]{ "a", "b", "c" };
     int i = 0;
     int sum = 0;
     while (i < r.Length) {
-        Console.WriteLine($"{r[i].Key}={r[i].Value}");   // a=1 / b=2 / c=3
+        Assert.Equal(keys[i], r[i].Key);
+        Assert.Equal(i + 1, r[i].Value);
         sum = sum + r[i].Value;
         i = i + 1;
     }
-    Console.WriteLine($"sum={sum}");                       // sum=6
+    Assert.Equal(6, sum);
 
     // 标量跨包泛型 struct（对照：修复前也工作，证明 bug 仅限数组）
     Kv<string, int> single = new Kv<string, int>("x", 99);
-    Console.WriteLine($"single={single.Key}/{single.Value}");  // single=x/99
+    Assert.Equal("x", single.Key);
+    Assert.Equal(99, single.Value);
 
     // transitive：ext 构造并返回 Kv[]，main 跨 ext 消费
     Kv<string, int>[] made = Pairs.Make();
-    Console.WriteLine($"ext={made[0].Key}={made[0].Value},{made[1].Key}={made[1].Value}");  // ext=x=10,y=20
+    Assert.Equal("x", made[0].Key);
+    Assert.Equal(10, made[0].Value);
+    Assert.Equal("y", made[1].Key);
+    Assert.Equal(20, made[1].Value);
 }

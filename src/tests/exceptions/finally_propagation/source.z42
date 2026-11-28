@@ -1,20 +1,19 @@
 namespace Demo;
-using Std.IO;
 
 void ThrowInTry() {
     try {
-        Console.WriteLine("throwing");
+        EventTrace.Record("throwing");
         throw new Exception("from try");
     } finally {
-        Console.WriteLine("finally ran");
+        EventTrace.Record("finally ran");
     }
 }
 
 void NoThrow() {
     try {
-        Console.WriteLine("no throw");
+        EventTrace.Record("no throw");
     } finally {
-        Console.WriteLine("finally normal");
+        EventTrace.Record("finally normal");
     }
 }
 
@@ -23,10 +22,10 @@ void NestedFinally() {
         try {
             throw new Exception("deep");
         } finally {
-            Console.WriteLine("inner finally");
+            EventTrace.Record("inner finally");
         }
     } catch (Exception e) {
-        Console.WriteLine($"outer caught: {e.Message}");
+        EventTrace.Record($"outer caught: {e.Message}");
     }
 }
 
@@ -38,11 +37,28 @@ void Main() {
     try {
         ThrowInTry();
     } catch (Exception e) {
-        Console.WriteLine($"caught: {e.Message}");
+        EventTrace.Record($"caught: {e.Message}");
     }
 
     // nested: inner finally runs before outer catch
     NestedFinally();
 
-    Console.WriteLine("done");
+    EventTrace.Record("done");
+
+    Assert.ArrayEqual<string>(new string[]{
+        "no throw",
+        "finally normal",
+        "throwing",
+        "finally ran",
+        "caught: from try",
+        "inner finally",
+        "outer caught: deep",
+        "done"
+    }, EventTrace.Events.ToArray());
+}
+
+static class EventTrace {
+    public static Std.Collections.List<string> Events = new Std.Collections.List<string>();
+
+    public static void Record(object value) { Events.Add("" + value); }
 }

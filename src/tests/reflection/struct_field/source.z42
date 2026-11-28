@@ -4,7 +4,6 @@
 //   （值语义拷贝）；④ 嵌套 struct 快照独立于父（值语义）。
 namespace Demo;
 using Std;
-using Std.IO;
 using Std.Reflection;
 
 struct Point {
@@ -49,19 +48,19 @@ void Main() {
     Type tp = typeof(Point);
 
     // ① GetValue：基元 + string
-    Console.WriteLine((int)field(tp, "x").GetValue(boxed));       // 10
-    Console.WriteLine((int)field(tp, "y").GetValue(boxed));       // 20
-    Console.WriteLine((string)field(tp, "tag").GetValue(boxed));  // hi
+    Assert.Equal(10, (int)field(tp, "x").GetValue(boxed));       // 10
+    Assert.Equal(20, (int)field(tp, "y").GetValue(boxed));       // 20
+    Assert.Equal("hi", (string)field(tp, "tag").GetValue(boxed));  // hi
 
     // ② SetValue 写穿 + 引用身份（别名 alias 看见变更）
     object alias = boxed;
     field(tp, "x").SetValue(boxed, 99);
     field(tp, "tag").SetValue(boxed, "bye");
-    Console.WriteLine((int)field(tp, "x").GetValue(alias));       // 99
-    Console.WriteLine((string)field(tp, "tag").GetValue(alias));  // bye
+    Assert.Equal(99, (int)field(tp, "x").GetValue(alias));       // 99
+    Assert.Equal("bye", (string)field(tp, "tag").GetValue(alias));  // bye
 
     // ③ 装箱前原 struct 值不受影响（装箱是拷贝，值语义）
-    Console.WriteLine(p.x);                                        // 10
+    Assert.Equal(10, p.x);                                        // 10
 
     // ④ 嵌套 struct 字段：GetValue 返 boxed 快照
     Line ln = new Line();
@@ -73,13 +72,13 @@ void Main() {
     ln.b.tag = "B";
     object boxedLine = ln;
     object boxedA = field(typeof(Line), "a").GetValue(boxedLine);
-    Console.WriteLine((int)field(tp, "x").GetValue(boxedA));      // 1
-    Console.WriteLine((string)field(tp, "tag").GetValue(boxedA)); // A
+    Assert.Equal(1, (int)field(tp, "x").GetValue(boxedA));      // 1
+    Assert.Equal("A", (string)field(tp, "tag").GetValue(boxedA)); // A
 
     // 改嵌套快照不影响父（值语义快照）
     field(tp, "x").SetValue(boxedA, 777);
     object boxedA2 = field(typeof(Line), "a").GetValue(boxedLine);
-    Console.WriteLine((int)field(tp, "x").GetValue(boxedA2));     // 1
+    Assert.Equal(1, (int)field(tp, "x").GetValue(boxedA2));     // 1
 
     // ⑤ 对象内联 struct 字段反射（P4b-B）
     Widget w = new Widget();
@@ -91,13 +90,13 @@ void Main() {
     Type tw = typeof(Widget);
 
     // 普通 slot 字段仍走 slot 路径（未被内联路径误吞）
-    Console.WriteLine((int)field(tw, "id").GetValue(w));         // 7
-    Console.WriteLine((string)field(tw, "label").GetValue(w));   // widget
+    Assert.Equal(7, (int)field(tw, "id").GetValue(w));         // 7
+    Assert.Equal("widget", (string)field(tw, "label").GetValue(w));   // widget
 
     // 内联 struct 字段 GetValue → boxed 快照
     object wo = field(tw, "origin").GetValue(w);
-    Console.WriteLine((int)field(tp, "x").GetValue(wo));         // 100
-    Console.WriteLine((string)field(tp, "tag").GetValue(wo));    // orig
+    Assert.Equal(100, (int)field(tp, "x").GetValue(wo));         // 100
+    Assert.Equal("orig", (string)field(tp, "tag").GetValue(wo));    // orig
 
     // SetValue 写穿对象共享字节区（引用身份），从对象字段直接读验证
     Point np = new Point();
@@ -106,14 +105,14 @@ void Main() {
     np.tag = "set";
     object npBoxed = np;
     field(tw, "origin").SetValue(w, npBoxed);
-    Console.WriteLine(w.origin.x);                               // 555
-    Console.WriteLine(w.origin.tag);                             // set
+    Assert.Equal(555, w.origin.x);                               // 555
+    Assert.Equal("set", w.origin.tag);                             // set
     object wo2 = field(tw, "origin").GetValue(w);
-    Console.WriteLine((int)field(tp, "y").GetValue(wo2));        // 666
+    Assert.Equal(666, (int)field(tp, "y").GetValue(wo2));        // 666
 
     // GetValue 返回快照，改它不回写对象（值语义）
     field(tp, "x").SetValue(wo2, 111);
-    Console.WriteLine(w.origin.x);                               // 555（未变）
+    Assert.Equal(555, w.origin.x);                               // 555（未变）
 
     // ⑥ 对象内联嵌套 struct 字段（Line 含两个 Point，引用叶子展平）
     Frame fr = new Frame();
@@ -122,6 +121,6 @@ void Main() {
     fr.edge.b.y = 22;
     object frEdge = field(typeof(Frame), "edge").GetValue(fr);   // boxed Line
     object frA = field(typeof(Line), "a").GetValue(frEdge);      // boxed Point
-    Console.WriteLine((int)field(tp, "x").GetValue(frA));        // 11
-    Console.WriteLine((string)field(tp, "tag").GetValue(frA));   // ea
+    Assert.Equal(11, (int)field(tp, "x").GetValue(frA));        // 11
+    Assert.Equal("ea", (string)field(tp, "tag").GetValue(frA));   // ea
 }

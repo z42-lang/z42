@@ -1,6 +1,5 @@
 namespace Demo.WcaApp;
 
-using Std.IO;
 using Demo.WcaTarget;
 
 // fix-ctor-arity-skew：构造器**解析到了、但签名对不上**时不再照常调用。
@@ -14,10 +13,9 @@ using Demo.WcaTarget;
 // 修复后：形参数容不下实参数 ⇒ 抛可 catch 的 MissingSymbolException。
 void Main() {
     try {
-        Widget w = new Widget();
-        Console.WriteLine("constructed " + w.V.ToString());
+        new Widget();
     } catch (MissingSymbolException e) {
-        Console.WriteLine("caught MissingSymbolException");
+        return;
     }
-    Console.WriteLine("after");
+    Assert.Fail("expected MissingSymbolException");
 }

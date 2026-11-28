@@ -1,29 +1,44 @@
-using Std.IO;
 void Main() {
     // finally runs on normal exit
     try {
-        Console.WriteLine("try");
+        EventTrace.Record("try");
     } finally {
-        Console.WriteLine("finally");
+        EventTrace.Record("finally");
     }
 
     // finally runs after catch
     try {
         throw new Exception("err");
     } catch (Exception e) {
-        Console.WriteLine($"caught: {e.Message}");
+        EventTrace.Record($"caught: {e.Message}");
     } finally {
-        Console.WriteLine("finally2");
+        EventTrace.Record("finally2");
     }
 
     // finally runs when no exception
     try {
-        Console.WriteLine("no throw");
+        EventTrace.Record("no throw");
     } catch (Exception e) {
-        Console.WriteLine("never");
+        EventTrace.Record("never");
     } finally {
-        Console.WriteLine("finally3");
+        EventTrace.Record("finally3");
     }
 
-    Console.WriteLine("done");
+    EventTrace.Record("done");
+
+    Assert.ArrayEqual<string>(new string[]{
+        "try",
+        "finally",
+        "caught: err",
+        "finally2",
+        "no throw",
+        "finally3",
+        "done"
+    }, EventTrace.Events.ToArray());
+}
+
+static class EventTrace {
+    public static Std.Collections.List<string> Events = new Std.Collections.List<string>();
+
+    public static void Record(object value) { Events.Add("" + value); }
 }

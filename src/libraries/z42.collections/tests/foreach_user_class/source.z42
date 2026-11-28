@@ -1,4 +1,3 @@
-using Std.IO;
 using Std.Collections;
 // Test: L3-G4h step2 — duck-typed `foreach` on user classes with Count + indexer.
 // Lowers to `for (int i=0; i<c.Count(); i++) var e = c[i]`; exercises ArrayList + custom class.
@@ -23,14 +22,14 @@ void Main() {
 
     int sum = 0;
     foreach (var x in r) { sum = sum + x; }
-    Console.WriteLine(sum);           // 60
+    Assert.Equal(60, sum);
 
     // break still works
     int hit = 0;
     foreach (var x in r) {
         if (x == 20) { hit = x; break; }
     }
-    Console.WriteLine(hit);           // 20
+    Assert.Equal(20, hit);
 
     // continue still works
     int odd = 0;
@@ -38,17 +37,23 @@ void Main() {
         if (x == 20) continue;
         odd = odd + x;
     }
-    Console.WriteLine(odd);           // 40
+    Assert.Equal(40, odd);
 
     // stdlib List
     var xs = new List<int>();
     xs.Add(1); xs.Add(2); xs.Add(3); xs.Add(4); xs.Add(5);
     int total = 0;
     foreach (var v in xs) { total = total + v; }
-    Console.WriteLine(total);         // 15
+    Assert.Equal(15, total);
 
     // List<string>
     var ss = new List<string>();
     ss.Add("a"); ss.Add("b"); ss.Add("c");
-    foreach (var s in ss) { Console.WriteLine(s); }  // a / b / c
+    string[] expected = new string[]{ "a", "b", "c" };
+    int i = 0;
+    foreach (var s in ss) {
+        Assert.Equal(expected[i], s);
+        i++;
+    }
+    Assert.Equal(expected.Length, i);
 }

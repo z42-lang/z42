@@ -12,36 +12,33 @@
 // 这两处各有一个与本 change 无关的既有缺口（见 tasks.md 备注），会把无关失败混进这个用例。
 // 约束校验发生在实例化点，构造出来即已断言，无需再调用其成员。
 namespace DemoCMain;
-using Std.IO;
 using DemoCTarget;
 using DemoCExt;
 
 void Main() {
     var a = new ShowBox<Widget>(new Widget());      // 接口约束
-    Console.WriteLine(a.item.Show());
+    Assert.Equal("widget", a.item.Show());
 
     var b = new AnimalBox<Dog>(new Dog());          // base-class 约束（bit2，唯一带载荷的新位）
-    Console.WriteLine(b.item.Kind());
+    Assert.Equal("animal", b.item.Kind());
 
     var c = new RefBox<Widget>(new Widget());       // class 约束
-    Console.WriteLine(c.item.Show());
+    Assert.Equal("widget", c.item.Show());
 
     var d = new ValBox<int>(42);                    // struct 约束
-    Console.WriteLine(d.item.ToString());
+    Assert.Equal(42, d.item);
 
     var e = new EnumBox<Color>(Color.Green);        // enum 约束
-    Console.WriteLine("enum-ok");
 
     var f = new CtorBox<NoArgCtor>();               // new() 约束
-    Console.WriteLine("ctor-ok");
 
     // 三包链路：约束在 ctarget、Gadget 在 cext、实例化在本包
     var g = new ShowBox<Gadget>(new Gadget());
-    Console.WriteLine(g.item.Show());
-    Console.WriteLine(Reveal(new Gadget()));
-    Console.WriteLine(Constrained.RequireAnimal<Animal>(new Animal()).Kind());
-    Console.WriteLine(Constrained.Build<NoArgCtor>().v);
-    Console.WriteLine(Constrained.Keep(new Animal(), new Dog()).Kind());
-    Console.WriteLine(KeepAnimal(new Dog()).Kind());
-    Console.WriteLine(ForwardShown(new Gadget()));
+    Assert.Equal("gadget", g.item.Show());
+    Assert.Equal("gadget", Reveal(new Gadget()));
+    Assert.Equal("animal", Constrained.RequireAnimal<Animal>(new Animal()).Kind());
+    Assert.Equal(7, Constrained.Build<NoArgCtor>().v);
+    Assert.Equal("animal", Constrained.Keep(new Animal(), new Dog()).Kind());
+    Assert.Equal("animal", KeepAnimal(new Dog()).Kind());
+    Assert.Equal("DemoCExt.Gadget", ForwardShown(new Gadget()));
 }

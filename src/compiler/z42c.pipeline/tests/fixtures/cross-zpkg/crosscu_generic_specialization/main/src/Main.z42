@@ -1,12 +1,11 @@
 namespace Demo.CrossCuApp;
 
 using Std;
-using Std.IO;
 using Demo.CrossCuTarget;
 
 void Main() {
-    Console.WriteLine(UseSameFile());
-    Console.WriteLine(UseOtherFile());
-    Console.WriteLine(ConstructOtherFile());
-    Console.WriteLine(UseVirtual());
+    Assert.Equal(7, UseSameFile());
+    Assert.Equal(9, UseOtherFile());
+    Assert.Equal(6, ConstructOtherFile());
+    Assert.Equal(107, UseVirtual());
 }

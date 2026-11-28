@@ -1,32 +1,31 @@
 namespace Demo.RefApp;
 
-using Std.IO;
 using Demo.RefBase;
 
 // 正例：跨包写对 `ref` —— 编过且写回真的生效（此前跨包写回是通的，只是漏写不报）。
 void Main() {
     int a = 0;
     Ops.Inc(ref a);
-    Console.WriteLine(a);
+    Assert.Equal(1, a);
 
     int b = 0;
     new Ops().IncInst(ref b);       // 实例方法：ParamAttrs 槽 0 是 this，形参从槽 1 起
-    Console.WriteLine(b);
+    Assert.Equal(10, b);
 
     int c = 5;
     Ops.ByValue(c);                 // 形参无 ref ⇒ 调用点也不写，按值传
-    Console.WriteLine(c);
+    Assert.Equal(5, c);
 
     IUpdater updater = new Ops();
     updater.Update(8, ref c);
-    Console.WriteLine(c);
+    Assert.Equal(13, c);
 
     var ops = new Ops();
     ops.Update(2, c);
-    Console.WriteLine(c);
+    Assert.Equal(13, c);
     ops.Update(2, ref c);
-    Console.WriteLine(c);
-    Console.WriteLine(Ops.Choose(c, 21));
-    Console.WriteLine(Ops.Choose(ref c, 21));
-    Console.WriteLine(c);
+    Assert.Equal(15, c);
+    Assert.Equal(15, Ops.Choose(c, 21));
+    Assert.Equal(21, Ops.Choose(ref c, 21));
+    Assert.Equal(21, c);
 }

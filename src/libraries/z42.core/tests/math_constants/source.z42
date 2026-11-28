@@ -1,4 +1,3 @@
-using Std.IO;
 using Std;
 // Test: Math.Pi / Math.E / Math.Tau 静态字段访问 (fix-static-field-access, 2026-04-27)
 //
@@ -8,7 +7,7 @@ using Std;
 // `*.__static_init__` 函数（含导入 zpkg 的），常量被正确赋值。
 
 void Main() {
-    Console.WriteLine(Math.Pi);
-    Console.WriteLine(Math.E);
-    Console.WriteLine(Math.Tau);
+    Assert.Equal(3.141592653589793, Math.Pi);
+    Assert.Equal(2.718281828459045, Math.E);
+    Assert.Equal(6.283185307179586, Math.Tau);
 }

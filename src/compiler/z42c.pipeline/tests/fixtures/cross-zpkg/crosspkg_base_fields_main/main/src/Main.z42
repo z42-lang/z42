@@ -1,6 +1,5 @@
 namespace Demo.MbskewApp;
 
-using Std.IO;
 using Demo.MbskewTarget;
 
 // fix-crosspkg-base-fields-in-eager-module：**主模块**里的类继承一个**跨包**基类。
@@ -18,10 +17,10 @@ public class Derived : Base {
 void Main() {
     Derived d = new Derived();
     d.B = 3;
-    Console.WriteLine("B=" + d.B.ToString());
-    Console.WriteLine("Who=" + d.Who());
+    Assert.Equal(3, d.B);
+    Assert.Equal("base", d.Who());
     d.A = 7;
-    Console.WriteLine("A=" + d.A.ToString());
+    Assert.Equal(7, d.A);
     Base up = d;
-    Console.WriteLine("upA=" + up.A.ToString());
+    Assert.Equal(7, up.A);
 }

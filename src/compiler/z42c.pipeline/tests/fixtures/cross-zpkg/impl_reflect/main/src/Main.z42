@@ -1,7 +1,6 @@
 namespace Demo.App;
 
 using Std;
-using Std.IO;
 using Demo.Target;
 using Demo.Greeter;
 
@@ -10,12 +9,11 @@ using Demo.Greeter;
 // demo.greeter package's IMPL section). Dispatch (r.Hello) must not regress.
 void Main() {
     var r = new Robot("R2");
-    Console.WriteLine(r.Hello());
+    Assert.Equal("hi from R2", r.Hello());
     Type t = typeof(Robot);
     bool hasGreet = false;
     foreach (var i in t.GetInterfaces()) {
         if (i.Name == "IGreet") { hasGreet = true; }
     }
-    if (hasGreet) { Console.WriteLine("IGreet: yes"); }
-    else { Console.WriteLine("IGreet: no"); }
+    Assert.True(hasGreet);
 }

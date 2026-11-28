@@ -7,7 +7,6 @@
 namespace Demo;
 
 using Std;
-using Std.IO;
 
 class Listener {
     public int Hits;
@@ -44,18 +43,18 @@ void Main() {
     Action<int> mg = l.OnTick;
 
     // ── ① 约束直读 ─────────────────────────────────────────────────────────
-    Console.WriteLine(NameOf(mg));
-    Console.WriteLine(TargetOf(mg) == l ? "target" : "notarget");
-    Console.WriteLine(SameAsUpcast(mg));
+    Assert.Equal("len40", NameOf(mg));
+    Assert.Equal("target", TargetOf(mg) == l ? "target" : "notarget");
+    Assert.True(SameAsUpcast(mg));
 
     // ── ③ 泛化类约束 ───────────────────────────────────────────────────────
-    Console.WriteLine(HitsOf(l));
-    Console.WriteLine(BumpVia(l, 2));
+    Assert.Equal(5, HitsOf(l));
+    Assert.Equal(7, BumpVia(l, 2));
 
     // ── ④ FuncRef（静态组）形态 + 显式上转钉 ───────────────────────────────
     Func<int, int> f = Api.Twice;
-    Console.WriteLine(NameOf(f));
-    Console.WriteLine(TargetOf(f) == null ? "null-target" : "has-target");
+    Assert.Equal("len20", NameOf(f));
+    Assert.Equal("null-target", TargetOf(f) == null ? "null-target" : "has-target");
     Delegate explicitCast = (Delegate)f;      // 显式写法不回归
-    Console.WriteLine(explicitCast.FnName == f.FnName ? "same-fn" : "diff-fn");
+    Assert.Equal("same-fn", explicitCast.FnName == f.FnName ? "same-fn" : "diff-fn");
 }

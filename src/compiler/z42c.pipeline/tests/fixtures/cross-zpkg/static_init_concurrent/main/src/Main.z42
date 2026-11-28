@@ -1,5 +1,4 @@
 namespace DemoScMain;
-using Std.IO;
 using Std.Threading;
 using Demo.ScExt;
 using Std;
@@ -18,6 +17,6 @@ void Main() {
     Thread t2 = Thread.Start(() => { Slots.R[1] = Probe.Read(); });
     t1.Join();
     t2.Join();
-    Console.WriteLine(Slots.R[0]);
-    Console.WriteLine(Slots.R[1]);
+    Assert.Equal(104, Slots.R[0]);
+    Assert.Equal(104, Slots.R[1]);
 }

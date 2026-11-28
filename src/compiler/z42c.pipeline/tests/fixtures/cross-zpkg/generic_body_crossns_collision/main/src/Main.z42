@@ -1,8 +1,7 @@
 namespace Demo.GbCollApp;
 
-using Std.IO;
 using Demo.GbColl;
 
 void Main() {
-    Console.WriteLine(Probe.Run());
+    Assert.Equal("1 2 10 20 100 200", Probe.Run());
 }

@@ -2,27 +2,46 @@
 // 端到端验证多播订阅 / 取消 / IDisposable token / COW snapshot。
 namespace Demo;
 using Std;
-using Std.IO;
 
 void Main() {
     var bus = new MulticastAction<int>();
-    Console.WriteLine(bus.Count());     // 0
+    EventTrace.Record(bus.Count());     // 0
 
-    var t1 = bus.Subscribe((int x) => Console.WriteLine($"a:{x}"));
-    var t2 = bus.Subscribe((int x) => Console.WriteLine($"b:{x}"));
-    Console.WriteLine(bus.Count());     // 2
+    var t1 = bus.Subscribe((int x) => EventTrace.Record($"a:{x}"));
+    var t2 = bus.Subscribe((int x) => EventTrace.Record($"b:{x}"));
+    EventTrace.Record(bus.Count());     // 2
 
     bus.Invoke(1);                       // a:1 / b:1
 
-    var t3 = bus.Subscribe((int x) => Console.WriteLine($"c:{x}"));
+    var t3 = bus.Subscribe((int x) => EventTrace.Record($"c:{x}"));
     bus.Invoke(2);                       // a:2 / b:2 / c:2
 
     t3.Dispose();
     bus.Invoke(3);                       // a:3 / b:3
-    Console.WriteLine(bus.Count());     // 2
+    EventTrace.Record(bus.Count());     // 2
 
     t1.Dispose();
     t2.Dispose();
     bus.Invoke(4);                       // (nothing)
-    Console.WriteLine(bus.Count());     // 0
+    EventTrace.Record(bus.Count());     // 0
+
+    Assert.ArrayEqual<string>(new string[]{
+        "0",
+        "2",
+        "a:1",
+        "b:1",
+        "a:2",
+        "b:2",
+        "c:2",
+        "a:3",
+        "b:3",
+        "2",
+        "0"
+    }, EventTrace.Events.ToArray());
+}
+
+static class EventTrace {
+    public static Std.Collections.List<string> Events = new Std.Collections.List<string>();
+
+    public static void Record(object value) { Events.Add("" + value); }
 }

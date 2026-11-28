@@ -1,6 +1,5 @@
 namespace Demo.CkApp;
 
-using Std.IO;
 using Demo.CkTarget;
 
 // encode-ctorless-objnew：零实参的构造器缺失不再静默。
@@ -13,10 +12,9 @@ using Demo.CkTarget;
 //         运行期全路径解析不到 ⇒ 定案缺失 ⇒ 抛可 catch 的 MissingSymbolException。
 void Main() {
     try {
-        Gadget g = new Gadget();
-        Console.WriteLine("constructed " + g.V.ToString());
+        new Gadget();
     } catch (MissingSymbolException e) {
-        Console.WriteLine("caught MissingSymbolException");
+        return;
     }
-    Console.WriteLine("after");
+    Assert.Fail("expected MissingSymbolException");
 }

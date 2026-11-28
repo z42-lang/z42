@@ -11,6 +11,6 @@ using Demo.ParamsExt;
 //   package's own forwarding call (itself resolved against target's
 //   cross-zpkg params signature) still works when re-exposed to main.
 void Main() {
-    Console.WriteLine(Calc.Sum(1, 2, 3));
-    Console.WriteLine(Wrap.SumViaExt(4, 5, 6));
+    Assert.Equal(6, Calc.Sum(1, 2, 3));
+    Assert.Equal(15, Wrap.SumViaExt(4, 5, 6));
 }

@@ -1,6 +1,5 @@
 namespace Demo;
 using Std;
-using Std.IO;
 
 public interface IBus {
     IDisposable Subscribe(Action<int> handler);
@@ -22,14 +21,30 @@ void Main() {
     Bus bus = new Bus();
     IBus iface = bus;          // upcast to interface
 
-    iface.Subscribe((int x) => Console.WriteLine($"a:{x}"));
-    iface.Subscribe((int x) => Console.WriteLine($"b:{x}"));
+    iface.Subscribe((int x) => EventTrace.Record($"a:{x}"));
+    iface.Subscribe((int x) => EventTrace.Record($"b:{x}"));
 
     bus.fire(1);                // a:1 / b:1（vtable dispatch 到 Bus 实现）
 
-    Action<int> hC = (int x) => Console.WriteLine($"c:{x}");
+    Action<int> hC = (int x) => EventTrace.Record($"c:{x}");
     iface.Subscribe(hC);
     bus.fire(2);                // a:2 / b:2 / c:2
     iface.Unsubscribe(hC);
     bus.fire(3);                // a:3 / b:3
+
+    Assert.ArrayEqual<string>(new string[]{
+        "a:1",
+        "b:1",
+        "a:2",
+        "b:2",
+        "c:2",
+        "a:3",
+        "b:3"
+    }, EventTrace.Events.ToArray());
+}
+
+static class EventTrace {
+    public static Std.Collections.List<string> Events = new Std.Collections.List<string>();
+
+    public static void Record(object value) { Events.Add("" + value); }
 }

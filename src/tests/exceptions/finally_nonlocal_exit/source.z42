@@ -1,13 +1,12 @@
-using Std.IO;
 
 // fix-finally-nonlocal-exit：return/break/continue 离开 try 必经 finally。
 
 int retInTry() {
     try {
-        Console.WriteLine("A: in try");
+        EventTrace.Record("A: in try");
         return 1;
     } finally {
-        Console.WriteLine("A: finally");
+        EventTrace.Record("A: finally");
     }
 }
 
@@ -18,7 +17,7 @@ int retValuePreserved() {
         return x;
     } finally {
         x = 99;
-        Console.WriteLine("B: finally x=" + x.ToString());
+        EventTrace.Record("B: finally x=" + x.ToString());
     }
 }
 
@@ -27,14 +26,14 @@ void breakInTryFinally() {
     int i = 0;
     while (i < 3) {
         try {
-            Console.WriteLine("C: i=" + i.ToString());
+            EventTrace.Record("C: i=" + i.ToString());
             if (i == 1) { break; }
         } finally {
-            Console.WriteLine("C: finally i=" + i.ToString());
+            EventTrace.Record("C: finally i=" + i.ToString());
         }
         i = i + 1;
     }
-    Console.WriteLine("C: after loop");
+    EventTrace.Record("C: after loop");
 }
 
 // continue：退出 try 到循环续接前跑 finally。
@@ -44,9 +43,9 @@ void continueInTryFinally() {
         i = i + 1;
         try {
             if (i == 2) { continue; }
-            Console.WriteLine("D: body i=" + i.ToString());
+            EventTrace.Record("D: body i=" + i.ToString());
         } finally {
-            Console.WriteLine("D: finally i=" + i.ToString());
+            EventTrace.Record("D: finally i=" + i.ToString());
         }
     }
 }
@@ -57,10 +56,10 @@ int nestedReturn() {
         try {
             return 5;
         } finally {
-            Console.WriteLine("E: inner finally");
+            EventTrace.Record("E: inner finally");
         }
     } finally {
-        Console.WriteLine("E: outer finally");
+        EventTrace.Record("E: outer finally");
     }
 }
 
@@ -69,7 +68,7 @@ int returnInFinallySupersedes() {
     try {
         return 1;
     } finally {
-        Console.WriteLine("F: finally overrides");
+        EventTrace.Record("F: finally overrides");
         return 2;
     }
 }
@@ -80,22 +79,56 @@ void breakLoopInsideTry() {
         int i = 0;
         while (i < 5) {
             if (i == 2) { break; }
-            Console.WriteLine("G: i=" + i.ToString());
+            EventTrace.Record("G: i=" + i.ToString());
             i = i + 1;
         }
-        Console.WriteLine("G: after inner loop");
+        EventTrace.Record("G: after inner loop");
     } finally {
-        Console.WriteLine("G: finally once");
+        EventTrace.Record("G: finally once");
     }
 }
 
 void Main() {
-    Console.WriteLine("A ret=" + retInTry().ToString());
-    Console.WriteLine("B ret=" + retValuePreserved().ToString());
+    EventTrace.Record("A ret=" + retInTry().ToString());
+    EventTrace.Record("B ret=" + retValuePreserved().ToString());
     breakInTryFinally();
     continueInTryFinally();
-    Console.WriteLine("E ret=" + nestedReturn().ToString());
-    Console.WriteLine("F ret=" + returnInFinallySupersedes().ToString());
+    EventTrace.Record("E ret=" + nestedReturn().ToString());
+    EventTrace.Record("F ret=" + returnInFinallySupersedes().ToString());
     breakLoopInsideTry();
-    Console.WriteLine("done");
+    EventTrace.Record("done");
+
+    Assert.ArrayEqual<string>(new string[]{
+        "A: in try",
+        "A: finally",
+        "A ret=1",
+        "B: finally x=99",
+        "B ret=10",
+        "C: i=0",
+        "C: finally i=0",
+        "C: i=1",
+        "C: finally i=1",
+        "C: after loop",
+        "D: body i=1",
+        "D: finally i=1",
+        "D: finally i=2",
+        "D: body i=3",
+        "D: finally i=3",
+        "E: inner finally",
+        "E: outer finally",
+        "E ret=5",
+        "F: finally overrides",
+        "F ret=2",
+        "G: i=0",
+        "G: i=1",
+        "G: after inner loop",
+        "G: finally once",
+        "done"
+    }, EventTrace.Events.ToArray());
+}
+
+static class EventTrace {
+    public static Std.Collections.List<string> Events = new Std.Collections.List<string>();
+
+    public static void Record(object value) { Events.Add("" + value); }
 }

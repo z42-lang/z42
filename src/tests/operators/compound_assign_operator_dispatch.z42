@@ -10,7 +10,6 @@
 // 由诊断负例守。
 namespace Demo;
 
-using Std.IO;
 
 class Money {
     public int Cents;
@@ -35,9 +34,9 @@ void Main() {
     Money a = new Money(100);
     Money b = new Money(50);
     a += b;
-    Console.WriteLine("a=" + a.Cents.ToString());
+    Assert.Equal(150, a.Cents);
     a -= b;
-    Console.WriteLine("a=" + a.Cents.ToString());
+    Assert.Equal(100, a.Cents);
 
     // struct 上同理（值语义：复合赋值写回的是新值）
     Vec2 v = new Vec2();
@@ -45,36 +44,36 @@ void Main() {
     Vec2 w = new Vec2();
     w.X = 10; w.Y = 20;
     v += w;
-    Console.WriteLine("v=" + v.X.ToString() + "," + v.Y.ToString());
+    Assert.Equal("11,22", v.X.ToString() + "," + v.Y.ToString());
 
     // ── 阴性对照：原生算术的复合赋值必须逐字不变 ─────────────────────────────
     int n = 5;
-    n += 3;   Console.WriteLine("n=" + n.ToString());
-    n -= 1;   Console.WriteLine("n=" + n.ToString());
-    n *= 2;   Console.WriteLine("n=" + n.ToString());
-    n /= 7;   Console.WriteLine("n=" + n.ToString());
-    n %= 2;   Console.WriteLine("n=" + n.ToString());
-    n &= 6;   Console.WriteLine("n=" + n.ToString());
-    n |= 1;   Console.WriteLine("n=" + n.ToString());
-    n ^= 3;   Console.WriteLine("n=" + n.ToString());
+    n += 3;   Assert.Equal(8, n);
+    n -= 1;   Assert.Equal(7, n);
+    n *= 2;   Assert.Equal(14, n);
+    n /= 7;   Assert.Equal(2, n);
+    n %= 2;   Assert.Equal(0, n);
+    n &= 6;   Assert.Equal(0, n);
+    n |= 1;   Assert.Equal(1, n);
+    n ^= 3;   Assert.Equal(2, n);
     // ⚠️ `<<=` / `>>=` 不在词法里（写了报 E0201），故此处没有它们 —— 不是漏测。
 
     double d = 1.5;
     d += 0.5;
-    Console.WriteLine("d=" + d.ToString());
+    Assert.Equal(2, d);
 
     // 字符串拼接的 `+=`（走 `+` 的 string 特例，不是算术）
     string s = "ab";
     s += "cd";
-    Console.WriteLine("s=" + s);
+    Assert.Equal("abcd", s);
 
     // 数组元素 / 字段上的复合赋值（左值不是局部变量的两种形态）
     int[] arr = new int[2];
     arr[0] = 10;
     arr[0] += 5;
-    Console.WriteLine("arr0=" + arr[0].ToString());
+    Assert.Equal(15, arr[0]);
 
     Money m = new Money(7);
     m.Cents += 3;
-    Console.WriteLine("m=" + m.Cents.ToString());
+    Assert.Equal(10, m.Cents);
 }

@@ -1,5 +1,4 @@
 using PerParameterVariance;
-using Std.IO;
 
 void Main() {
     DualSink dual = new DualSink();
@@ -9,5 +8,4 @@ void Main() {
     ISink<int,Cat> converted = source;
     Assert.Equal("animal", converted.Put(new Cat()));
     Assert.Equal(42, converted.Context());
-    Console.WriteLine("parent parameter variance: ok");
 }

@@ -11,5 +11,5 @@ using Demo.Greeter;
 // demo.greeter.zpkg's MODS section).
 void Main() {
     var r = new Robot("R2");
-    Console.WriteLine(r.Hello());
+    Assert.Equal("hi from R2", r.Hello());
 }

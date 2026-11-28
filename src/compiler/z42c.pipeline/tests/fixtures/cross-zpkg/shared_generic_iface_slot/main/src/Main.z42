@@ -1,6 +1,5 @@
 namespace DemoSlotApp;
 
-using Std.IO;
 using DemoSlotTarget;
 
 void Main() {
@@ -15,5 +14,4 @@ void Main() {
         Assert.Equal("animal", animalRelay.Send(animals, new Cat()));
         Assert.Equal("cat", catRelay.Send(cats, new Cat()));
     }
-    Console.WriteLine("OK");
 }

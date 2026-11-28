@@ -1,19 +1,18 @@
 namespace Demo;
-using Std.IO;
 
 void Main() {
     // Nested try/catch: inner catches, outer continues
     try {
-        Console.WriteLine("outer try");
+        EventTrace.Record("outer try");
         try {
-            Console.WriteLine("inner try");
+            EventTrace.Record("inner try");
             throw new Exception("inner error");
         } catch (Exception e) {
-            Console.WriteLine($"inner caught: {e.Message}");
+            EventTrace.Record($"inner caught: {e.Message}");
         }
-        Console.WriteLine("outer continues");
+        EventTrace.Record("outer continues");
     } catch (Exception e) {
-        Console.WriteLine("outer caught (should not reach)");
+        EventTrace.Record("outer caught (should not reach)");
     }
 
     // Nested: inner does NOT catch (rethrows), outer catches
@@ -21,11 +20,11 @@ void Main() {
         try {
             throw new Exception("bubble up");
         } catch (Exception e) {
-            Console.WriteLine($"inner: {e.Message}");
+            EventTrace.Record($"inner: {e.Message}");
             throw new Exception("rethrown");
         }
     } catch (Exception e) {
-        Console.WriteLine($"outer: {e.Message}");
+        EventTrace.Record($"outer: {e.Message}");
     }
 
     // try/catch/finally combined: finally runs with catch present
@@ -33,24 +32,43 @@ void Main() {
         try {
             throw new Exception("deep");
         } catch (Exception e) {
-            Console.WriteLine($"inner caught: {e.Message}");
+            EventTrace.Record($"inner caught: {e.Message}");
         } finally {
-            Console.WriteLine("inner finally");
+            EventTrace.Record("inner finally");
         }
     } catch (Exception e) {
-        Console.WriteLine("outer should not reach");
+        EventTrace.Record("outer should not reach");
     }
 
     // Exception in function call
     try {
         ThrowHelper();
     } catch (Exception e) {
-        Console.WriteLine($"from helper: {e.Message}");
+        EventTrace.Record($"from helper: {e.Message}");
     }
 
-    Console.WriteLine("all done");
+    EventTrace.Record("all done");
+
+    Assert.ArrayEqual<string>(new string[]{
+        "outer try",
+        "inner try",
+        "inner caught: inner error",
+        "outer continues",
+        "inner: bubble up",
+        "outer: rethrown",
+        "inner caught: deep",
+        "inner finally",
+        "from helper: helper error",
+        "all done"
+    }, EventTrace.Events.ToArray());
 }
 
 void ThrowHelper() {
     throw new Exception("helper error");
+}
+
+static class EventTrace {
+    public static Std.Collections.List<string> Events = new Std.Collections.List<string>();
+
+    public static void Record(object value) { Events.Add("" + value); }
 }

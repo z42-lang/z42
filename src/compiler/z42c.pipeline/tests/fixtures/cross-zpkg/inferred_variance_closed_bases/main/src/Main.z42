@@ -1,5 +1,4 @@
 using ClosedBaseVariance;
-using Std.IO;
 
 void Main() {
     DualSink dual = new DualSink();
@@ -10,5 +9,4 @@ void Main() {
     Assert.Equal("animal", narrowed.Put(new Cat()));
     Assert.Equal("tag", narrowed.Tag());
     Assert.Equal(42, narrowed.Label());
-    Console.WriteLine("fixed parents: ok");
 }

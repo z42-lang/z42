@@ -12,6 +12,6 @@ public delegate long LongUn(long x);
 void Main() {
     IntUn  a = Kind;
     LongUn b = Kind;
-    Console.WriteLine(a(10));
-    Console.WriteLine(b(10));
+    Assert.Equal(1, a(10));
+    Assert.Equal(2, b(10));
 }
