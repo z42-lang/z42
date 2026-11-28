@@ -38,7 +38,7 @@
 |---|---|---|
 | ios | `bundle_id`（或 `--bundle-id`） | `display_name` = `[project].name`；`min_ios` = `16.0` |
 | android | `app_id`（或 `--app-id`） | `display_name` = 工程名；`version_code` = `1`；`version_name` = `[project].version`；`min_sdk` = `26`；`target_sdk` = `37` |
-| wasm | —— | `title` = 工程名；入口 = `--entry` > `[project].entry` > `<name>.Main` |
+| wasm | —— | `title` = 工程名；入口 = `--entry` > ZPKG 内的入口 |
 
 段名用 `[platform.ios]` 而不是 `[export.ios]`：`platform` 表达「这个工程针对此平台」，
 即使不导出工程，平台参数（最低系统版本之类）也适用。
@@ -105,16 +105,17 @@ self-contained 同一个嵌入核）。iOS 的 bundle 资源是真实文件系�
 ```
 <output>/
   index.html                           ← 页面（输出区 + 模块脚本）
-  index.js                             ← init → 组 resolver → 建 VM → 取 app.zbc → 跑入口
-  app.zbc                              ← 从解析出的位置拷（若找得到）
+  index.js                             ← 预取包和配置 → 建 VM → 加载 app.zpkg → 跑入口
+  app.zpkg                             ← 已构建的 packed 应用包
+  app.runtimeconfig.toml              ← 应用的运行配置（如有）
   z42_wasm.js / z42_wasm_bg.wasm       ← 从平台 SDK 拷（若已装）
-  stdlib-resolver.js
-  libs/*.zpkg + libs/files.json        ← stdlib，供浏览器端 resolver 按名解析
+  stdlib-resolver.js                  ← 从 wasm workload 拷（若已装）
+  libs/*.zpkg + libs/files.json        ← 应用依赖，供浏览器端 resolver 按名解析
 ```
 
-wasm 是唯一消费 **`.zbc`**（单模块字节码）而不是 `.zpkg` 的导出目标：
-`index.js` 用 `vm.loadZbc` 装模块、`vm.resolveEntry(mod, "<入口>")` 找入口再调用。
-`Z42VM` 未定义时给出友好提示而不是崩。本地预览用任意静态 HTTP 服务器即可。
+先运行 `z42 build --release` 生成 packed 应用包。导出沿包内 `DEPS` 收集应用目录和平台 SDK 中的依赖。
+页面先通过 HTTP 预取这些文件，再用同步 `FileResolver` 按逻辑文件名交付给 VM。
+本地预览可以使用任意静态 HTTP 服务器。
 
 ## 设计取舍
 
@@ -136,10 +137,6 @@ wasm 是唯一消费 **`.zbc`**（单模块字节码）而不是 `.zpkg` 的导�
 
 ## 边界与限制
 
-- **🔴 wasm 找不到自己的 `.zbc`**：`_expResolveZbc` 只找 `<output_dir>/<name>.zbc`、
-  `<projDir>/.cache/<name>.zbc`、`<projDir>/<name>.zbc` 三处，而编译器实际按源文件树逐文件写
-  `dist/<源相对路径>.zbc`（如 `dist/src/main.zbc`）。默认布局的工程**必然**命中不了，
-  导出的 wasm 工程总是缺字节码。
 - **iOS 导出需要对应 RID 的运行时包**；模拟器与真机 Framework 不能混用。
 - **导出是单向的**：生成器每次整份重写目标目录里它负责的文件，不做合并。
   工程里要塞平台专属改动，目前只能在导出之后手改，改完再 export 会被盖掉。

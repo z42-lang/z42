@@ -10,7 +10,7 @@ use std::sync::Arc;
 use super::{FileKind, FileResolver, session::SessionConfig};
 
 /// Wire-compatible version of `Z42_HOST_ABI_VERSION` from the C header.
-pub const Z42_HOST_ABI_VERSION: u32 = 3;
+pub const Z42_HOST_ABI_VERSION: u32 = 4;
 
 /// `Z42WriteSink` callback. `Option` so a null function pointer maps to
 /// "use the configured default" (real stdout / accumulating sink / etc.).
@@ -111,7 +111,7 @@ impl Z42ExecMode {
 /// alignment compatible with the C struct in `z42_host.h`.
 ///
 /// `struct_size` is `sizeof(Z42HostConfig)` as the caller compiled it.
-/// The required fields end at `search_paths`. Optional callbacks are read
+/// The required fields end at `sink_user_data`. Optional callbacks are read
 /// only when both the function and its context are present.
 #[repr(C)]
 pub struct Z42HostConfig {
@@ -122,8 +122,6 @@ pub struct Z42HostConfig {
     pub stdout_sink: Z42WriteSink,
     pub stderr_sink: Z42WriteSink,
     pub sink_user_data: *mut c_void,
-
-    pub search_paths: *const *const c_char,
 
     pub file_resolver: Z42FileResolverFn,
     pub file_resolver_user_data: *mut c_void,
@@ -140,15 +138,13 @@ pub enum ConfigError {
     StructTooSmall { min: usize, got: u32 },
     UnknownExecMode { raw: i32 },
     FeatureOff { mode: Z42ExecMode },
-    BadSearchPath { reason: &'static str },
 }
 
 /// Validate a raw `*const Z42HostConfig` from the FFI boundary.
 ///
 /// # Safety
 /// Caller must ensure that, if `cfg` is non-null, it points to a valid
-/// configuration prefix and the readable fields covered by its declared size,
-/// with a valid `search_paths` array (NULL-terminated, or null).
+/// configuration prefix and the readable fields covered by its declared size.
 pub(super) unsafe fn validate(
     cfg: *const Z42HostConfig,
 ) -> Result<(SessionConfig, crate::corelib::io::HostSinks), ConfigError> {
@@ -175,7 +171,6 @@ pub(super) unsafe fn validate(
 
     check_feature_available(exec_mode)?;
 
-    let search_paths = unsafe { collect_search_paths(addr_of!((*cfg).search_paths).read()) }?;
     let file_resolver_end = std::mem::offset_of!(Z42HostConfig, file_resolver_user_data)
         + size_of::<*mut c_void>();
     let file_resolver = if struct_size as usize >= file_resolver_end {
@@ -190,7 +185,7 @@ pub(super) unsafe fn validate(
     };
     let resolved = SessionConfig {
         exec_mode,
-        search_paths,
+        search_paths: Vec::new(),
         zpkg_resolver: None,
         file_resolver,
         vfs: crate::pal::fs::default_vfs(),
@@ -219,36 +214,6 @@ pub(super) fn check_feature_available(mode: Z42ExecMode) -> Result<(), ConfigErr
         }
     }
 }
-
-unsafe fn collect_search_paths(
-    raw: *const *const c_char,
-) -> Result<Vec<String>, ConfigError> {
-    if raw.is_null() {
-        return Ok(Vec::new());
-    }
-    let mut out = Vec::new();
-    let mut cursor = raw;
-    // Bound the loop so a malformed (un-NUL-terminated) array can't iterate
-    // forever. 4096 entries is far more than any real host would supply.
-    for _ in 0..4096 {
-        let entry = unsafe { *cursor };
-        if entry.is_null() {
-            return Ok(out);
-        }
-        let cstr = unsafe { std::ffi::CStr::from_ptr(entry) };
-        let s = cstr
-            .to_str()
-            .map_err(|_| ConfigError::BadSearchPath {
-                reason: "search path is not valid UTF-8",
-            })?;
-        out.push(s.to_owned());
-        cursor = unsafe { cursor.add(1) };
-    }
-    Err(ConfigError::BadSearchPath {
-        reason: "search_paths array exceeded 4096 entries (missing NULL terminator?)",
-    })
-}
-
 
 pub(super) fn output_sink(
     callback: Z42WriteSink, user_data: *mut c_void,

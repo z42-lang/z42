@@ -204,8 +204,8 @@ instr_bytes   instr_len 字节（各块指令 + 终结符）
 
 ## 外部文件依赖
 
-`z42c --emit-zbc` 有外部文件依赖时写出 `<name>.zbc.deps`。清单使用 UTF-8，每行一个带扩展名的
-逻辑文件名。依赖归属采用 ZPKG DEPS 相同的编译期数据。按文件名加载的宿主随裸字节码提供该清单。
+单独的 ZBC 用于编译器输出、字节码验证和 indexed ZPKG 的散装模块。部署所需的文件依赖由
+ZPKG 包内的 [DEPS 段](zpkg.md)记录，packed 和 indexed 包使用同一套依赖描述。
 
 ## 指令编码
 

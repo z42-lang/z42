@@ -3,7 +3,7 @@
 // Three entry points dispatched by launcher_cli.z42:
 //   _cmdExportIos     → launcher_export_ios.z42 :: _generateIosProject
 //   _cmdExportAndroid → launcher_export_android.z42 :: _generateAndroidProject
-//   _cmdExportWasm    → launcher_export_wasm.z42 :: _generateWasmProject
+//   _cmdExportWasm    → workload/wasm/appbuilder/export.z42 :: WasmExport.Generate
 //
 // Config is read from the project's z42.toml [platform.ios/android/wasm] section.
 // CLI flags override toml values. The built .zpkg is resolved via the same dist_dir
@@ -45,7 +45,7 @@ void _cmdExportIos(ParseResult r) {
     if (outputDir.Length == 0) { outputDir = _expDefaultOutputDir(tomlPath, projName, "-ios"); }
     Directory.Create(outputDir);
 
-    string zpkgSrc = _expResolveZpkg(tomlPath, toml, projName);
+    string zpkgSrc = _expResolveZpkg(tomlPath, projName, false);
     string sdkDir  = _expFindIosSdk(sdkVer);
 
     Console.WriteLine("z42 export ios → " + outputDir);
@@ -82,7 +82,7 @@ void _cmdExportAndroid(ParseResult r) {
     if (outputDir.Length == 0) { outputDir = _expDefaultOutputDir(tomlPath, projName, "-android"); }
     Directory.Create(outputDir);
 
-    string zpkgSrc = _expResolveZpkg(tomlPath, toml, projName);
+    string zpkgSrc = _expResolveZpkg(tomlPath, projName, false);
     string sdkDir  = (sdkVer.Length > 0) ? _platformSdkDir("android-arm64", sdkVer) : "";
 
     Console.WriteLine("z42 export android → " + outputDir);
@@ -100,25 +100,23 @@ void _cmdExportWasm(ParseResult r) {
         ConsoleError.WriteLine("z42 export wasm: [project].name missing in " + tomlPath);
         Environment.Exit(1); return;
     }
-    string ver   = _expTomlStr(toml, "project", "version", "");
     string title = _platformStr(toml, "wasm", "title", projName);
-
     string sdkVer = r.GetOption("sdk-ver");
     if (sdkVer.Length == 0) { sdkVer = "nightly"; }
-
-    // 清单里没有入口键（`[project] entry` 报错，z42c 自动检测唯一 Main）⇒ `--entry` 或按约定 `<name>.Main`。
-    string entryOpt = r.GetOption("entry");
-    string entryPoint = entryOpt.Length > 0 ? entryOpt : projName + ".Main";
-
     string outputDir = r.GetOption("output");
     if (outputDir.Length == 0) { outputDir = _expDefaultOutputDir(tomlPath, projName, "-wasm"); }
-    Directory.Create(outputDir);
 
-    string zbcSrc = _expResolveZbc(tomlPath, toml, projName);
+    string zpkg = _expResolveZpkg(tomlPath, projName, true);
+    if (!File.Exists(zpkg)) { zpkg = _expResolveZpkg(tomlPath, projName, false); }
     string sdkDir = _platformSdkDir("browser-wasm", sdkVer);
-
+    string workloadDir = Path.Join(_workloadsDir(sdkVer), "wasm");
     Console.WriteLine("z42 export wasm → " + outputDir);
-    WasmExport.Generate(outputDir, projName, title, entryPoint, zbcSrc, sdkDir);
+    try {
+        WasmExport.Generate(outputDir, title, r.GetOption("entry"), zpkg, sdkDir, workloadDir);
+    } catch (Exception e) {
+        ConsoleError.WriteLine("z42 export wasm: " + e.Message);
+        Environment.Exit(1); return;
+    }
     Console.WriteLine("✅ WASM project ready.");
     Console.WriteLine("   Serve with:  python3 -m http.server 8080 --directory " + outputDir);
     Console.WriteLine("   Then open:   http://localhost:8080/");
@@ -289,29 +287,11 @@ string _expDefaultOutputDir(string tomlPath, string name, string suffix) {
 }
 
 // 已构建的 zpkg（dist 目录按 BuildLayout 解析，与 z42c 写产物同一规则）。
-string _expResolveZpkg(string tomlPath, TomlValue toml, string name) {
+string _expResolveZpkg(string tomlPath, string name, bool release) {
     string projDir = Path.GetDirectoryName(tomlPath);
     if (projDir.Length == 0) { projDir = "."; }
-    string distDir = BuildLayout.Resolve(ManifestLoader.Load(tomlPath), projDir, false).DistDir;
+    string distDir = BuildLayout.Resolve(ManifestLoader.Load(tomlPath), projDir, release).DistDir;
     return Path.Join(distDir, name + ".zpkg");
-}
-
-// Resolve the compiled .zbc for wasm.
-// Search order: [build].output_dir/<name>.zbc → .cache/<name>.zbc → projDir/<name>.zbc
-string _expResolveZbc(string tomlPath, TomlValue toml, string name) {
-    string projDir = Path.GetDirectoryName(tomlPath);
-    string zbcName = name + ".zbc";
-    string outDir  = _expTomlStr(toml, "build", "output_dir", "");
-    if (outDir.Length > 0) {
-        string p = (projDir.Length > 0) ? Path.Join(projDir, outDir) : outDir;
-        return Path.Join(p, zbcName);
-    }
-    // z42c build puts the .zbc in .cache/ beside the toml
-    if (projDir.Length > 0) {
-        string cached = Path.Join(Path.Join(projDir, ".cache"), zbcName);
-        if (File.Exists(cached)) { return cached; }
-    }
-    return Path.Join(projDir.Length > 0 ? projDir : ".", zbcName);
 }
 
 // workspace 根上只能落地一个工程的命令（publish / export / run）：`default_members` 恰选中一个成员 →

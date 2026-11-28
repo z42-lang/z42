@@ -3,8 +3,8 @@
 // `xtask test app android` (z42b → `./gradlew :z42vm:connectedAndroidTest`).
 //
 // Resources (produced by `../build.sh`, exposed via `Context.assets`):
-//   test-fixtures/hello.zbc        — single line "hello, world"
-//   test-fixtures/multi_line.zbc   — three lines "a" / "b" / "c"
+//   test-fixtures/hello.zpkg        — single line "hello, world"
+//   test-fixtures/multi_line.zpkg   — three lines "a" / "b" / "c"
 //   stdlib/*.zpkg                  — corelib + Std.IO + ... (NSPC self-describing)
 //
 // Spec: 变更 add-android-tests/specs/android-tests/spec.md
@@ -31,9 +31,9 @@ class Z42VMInstrumentedTest {
         InstrumentationRegistry.getInstrumentation().context
     }
 
-    /** Read `test-fixtures/<name>.zbc` from the test bundle assets. */
+    /** Read `test-fixtures/<name>.zpkg` from the test bundle assets. */
     private fun fixture(name: String): ByteArray =
-        ctx.assets.open("test-fixtures/$name.zbc").use { it.readBytes() }
+        ctx.assets.open("test-fixtures/$name.zpkg").use { it.readBytes() }
 
     /** Build a VM with the default AssetZpkgResolver + a collecting sink. */
     private fun makeVMWithSink(): Pair<Z42VM, Collector> {
@@ -45,11 +45,11 @@ class Z42VMInstrumentedTest {
         return vm to coll
     }
 
-    /** Run hello.zbc to completion; return collected stdout as UTF-8. */
+    /** Run hello.zpkg to completion; return collected stdout as UTF-8. */
     private fun runHelloAndCollect(): String {
         val (vm, coll) = makeVMWithSink()
         vm.use {
-            val mod = vm.loadZbc(fixture("hello"))
+            val mod = vm.loadBytes(fixture("hello"), "hello.zpkg")
             val entry = vm.resolveEntry(mod, "Hello.Main")
             vm.invoke(entry)
         }
@@ -71,7 +71,7 @@ class Z42VMInstrumentedTest {
             stdoutHandler = { bytes -> coll.append(bytes) },
             execMode = Z42VM.ExecMode.JIT,
         ).use { vm ->
-            val module = vm.loadZbc(fixture("hello"))
+            val module = vm.loadBytes(fixture("hello"), "hello.zpkg")
             vm.invoke(vm.resolveEntry(module, "Hello.Main"))
         }
         assertEquals("hello, world\n", coll.text)
@@ -100,7 +100,7 @@ class Z42VMInstrumentedTest {
     @Test
     fun testResolveUnknownEntryThrowsEntryNotFound() {
         makeVMWithSink().first.use { vm ->
-            val mod = vm.loadZbc(fixture("hello"))
+            val mod = vm.loadBytes(fixture("hello"), "hello.zpkg")
             try {
                 vm.resolveEntry(mod, "App.Ghost")
                 fail("expected Z42VMException for unknown FQN")
@@ -119,7 +119,7 @@ class Z42VMInstrumentedTest {
     @Test
     fun testInvokeWrongArgCountThrowsArgMismatch() {
         makeVMWithSink().first.use { vm ->
-            val mod = vm.loadZbc(fixture("hello"))
+            val mod = vm.loadBytes(fixture("hello"), "hello.zpkg")
             val entry = vm.resolveEntry(mod, "Hello.Main")
             // Hello.Main is `void Main()`; one extra arg trips the arg-count check.
             try {
@@ -139,10 +139,10 @@ class Z42VMInstrumentedTest {
         val vm = Z42VM(fileResolver = resolver, stdoutHandler = { /* discard */ })
         vm.use {
             try {
-                val mod = vm.loadZbc(fixture("hello"))
+                val mod = vm.loadBytes(fixture("hello"), "hello.zpkg")
                 val entry = vm.resolveEntry(mod, "Hello.Main")
                 vm.invoke(entry)
-                fail("expected hello.zbc to fail under empty resolver")
+                fail("expected hello.zpkg to fail under empty resolver")
             } catch (e: Z42VMException) {
                 assertTrue(
                     "expected badZbc (10) or vmException (30); got ${e.status} — ${e.message}",
@@ -167,7 +167,7 @@ class Z42VMInstrumentedTest {
     fun testMultiLineStdoutPreservesOrder() {
         val (vm, coll) = makeVMWithSink()
         vm.use {
-            val mod = vm.loadZbc(fixture("multi_line"))
+            val mod = vm.loadBytes(fixture("multi_line"), "multi_line.zpkg")
             val entry = vm.resolveEntry(mod, "MultiLine.Main")
             vm.invoke(entry)
         }

@@ -35,7 +35,7 @@ let package = Package(
         //   变更 define-platform-test-contract/specs/platform-test-contract/spec.md
         //
         // Resources are produced by build.sh:
-        //   Tests/Z42VMTests/Resources/test-fixtures/{hello,multi_line}.zbc
+        //   Tests/Z42VMTests/Resources/test-fixtures/{hello,multi_line}.zpkg
         //   Tests/Z42VMTests/Resources/stdlib/*.zpkg
         // Use `.copy` (not `.process`) to preserve subdirectory layout
         // so `Bundle.module.url(..., subdirectory: "test-fixtures")` and

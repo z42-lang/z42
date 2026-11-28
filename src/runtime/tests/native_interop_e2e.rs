@@ -53,7 +53,6 @@ fn host_c_header_matches_rust_layout() {
         offset_of!(Z42HostConfig, stdout_sink),
         offset_of!(Z42HostConfig, stderr_sink),
         offset_of!(Z42HostConfig, sink_user_data),
-        offset_of!(Z42HostConfig, search_paths),
         offset_of!(Z42HostConfig, file_resolver),
         offset_of!(Z42HostConfig, file_resolver_user_data),
         size_of::<Z42FileRequest>(),

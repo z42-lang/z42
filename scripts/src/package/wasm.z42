@@ -116,7 +116,7 @@ string _wasmPackageJson(string version) {
     string j = "{\n";
     j = j + "  \"name\": \"@z42/wasm\",\n";
     j = j + "  \"version\": \"" + version + "\",\n";
-    j = j + "  \"description\": \"WebAssembly facade for the z42 embedding API. Runs .zbc bytecode in browser / Node.js hosts.\",\n";
+    j = j + "  \"description\": \"WebAssembly facade for the z42 embedding API. Runs Z42 packages in browser and Node.js hosts.\",\n";
     j = j + "  \"type\": \"module\",\n";
     j = j + "  \"main\": \"./js/index.js\",\n";
     j = j + "  \"types\": \"./js/index.d.ts\",\n";

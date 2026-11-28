@@ -23,7 +23,7 @@ extern "C" {
 
 /* ── Version ─────────────────────────────────────────────────────────────── */
 
-#define Z42_HOST_ABI_VERSION 3
+#define Z42_HOST_ABI_VERSION 4
 
 /* ── Opaque handles ──────────────────────────────────────────────────────── */
 
@@ -66,7 +66,6 @@ typedef void (*Z42WriteSink)(const char* bytes, size_t length, void* user_data);
 #define Z42_FILE_ZPKG           1
 #define Z42_FILE_ZBC            2
 #define Z42_FILE_RUNTIME_CONFIG 3
-#define Z42_FILE_ZBC_DEPS       4
 #define Z42_FILE_ERROR          (-1)
 #define Z42_FILE_NOT_FOUND      0
 #define Z42_FILE_FOUND          1
@@ -81,7 +80,7 @@ typedef struct Z42FileWriter Z42FileWriter;
 
 /*
  * On success call z42_file_write once and return Z42_FILE_FOUND.
- * Return Z42_FILE_NOT_FOUND without writing to allow normal lookup.
+ * Return Z42_FILE_NOT_FOUND without writing if the file is missing.
  * A read or submission failure returns Z42_FILE_ERROR.
  */
 typedef int32_t (*Z42FileResolverFn)(const Z42FileRequest* request,
@@ -97,9 +96,6 @@ typedef struct Z42HostConfig {
     Z42WriteSink  stdout_sink;        /* NULL = real stdout */
     Z42WriteSink  stderr_sink;        /* NULL = real stderr */
     void*         sink_user_data;
-
-    /* NULL-terminated array of module search paths. NULL = in-memory only. */
-    const char* const* search_paths;
 
     /* Optional exact-name resolver and its callback context. */
     Z42FileResolverFn file_resolver;

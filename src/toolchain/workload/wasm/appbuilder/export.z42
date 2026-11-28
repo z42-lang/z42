@@ -1,105 +1,103 @@
-// launcher_export_wasm.z42 — WASM HTML+JS project generator.
+// export.z42 — WASM HTML+JS project generator.
 // Called by _cmdExportWasm in launcher_export.z42.
 //
 // Generated project layout:
 //   <output>/
 //     index.html          entry page (ESM module script)
 //     index.js            generated runner (real SDK API)
-//     app.zbc             compiled app bytecode
+//     app.zpkg            packed application
 //     z42_wasm.js         from <sdk>/pkg-web/
 //     z42_wasm_bg.wasm    from <sdk>/pkg-web/
-//     stdlib-resolver.js  from <sdk>/js/
-//     libs/               stdlib zpkg files + files.json (for bundleStdlibBrowser)
+//     stdlib-resolver.js  from the workload
+//     libs/               dependency packages + files.json (for bundleStdlibBrowser)
 //
 // Serve with any static HTTP server, e.g.:
 //   python3 -m http.server 8080 --directory <output>
 namespace Z42.Workload.Wasm;
 
 using Std.IO;
+using Std.Collections;
+using Std.Json;
+using Z42.Package;
 
-// Public cross-package entry — `z42 export wasm` (launcher_export.z42) delegates here.
 public static class WasmExport {
-    public static void Generate(string outputDir, string name, string title,
-                                string entryPoint, string zbcSrc, string sdkDir) {
-        _generateWasmProject(outputDir, name, title, entryPoint, zbcSrc, sdkDir);
+    public static void Generate(string outputDir, string title,
+                                string entryOverride, string zpkgSrc, string sdkDir, string workloadDir) {
+        if (!File.Exists(zpkgSrc)) {
+            throw new Exception("application package missing: " + zpkgSrc + ". Run z42 build --release first.");
+        }
+        byte[] bytes = File.ReadAllBytes(zpkgSrc);
+        ZpkgInfo app = ZpkgReader.Open(bytes, zpkgSrc);
+        if (app == null || !app.Packed) {
+            throw new Exception("Wasm export requires a packed .zpkg. Run z42 build --release with pack enabled.");
+        }
+        string entry = entryOverride.Length > 0 ? entryOverride : app.Entry;
+        if (entry.Length == 0) { throw new Exception("application has no entry point; pass --entry or build an executable"); }
+        Directory.Create(outputDir);
+        File.WriteAllBytes(Path.Join(outputDir, "app.zpkg"), bytes);
+        _copyWasmRuntimeConfig(zpkgSrc, outputDir);
+        _copyWasmSdk(sdkDir, workloadDir, outputDir);
+        _writeWasmLibraries(app, Path.GetDirectoryName(zpkgSrc), Path.Join(sdkDir, "libs"), outputDir);
+        File.WriteAllText(Path.Join(outputDir, "index.html"), _wasmHtml(title));
+        File.WriteAllText(Path.Join(outputDir, "index.js"), _wasmJs(entry));
+        Console.WriteLine("  ✓ app.zpkg  index.html  index.js  (entry: " + entry + ")");
     }
 }
 
-void _generateWasmProject(string outputDir, string name, string title,
-                          string entryPoint, string zbcSrc, string sdkDir) {
-    // [1] app.zbc
-    if (zbcSrc.Length > 0 && File.Exists(zbcSrc)) {
-        File.Copy(zbcSrc, Path.Join(outputDir, "app.zbc"));
-        _copyWasmSidecar(zbcSrc + ".deps", Path.Join(outputDir, "app.zbc.deps"));
-        if (zbcSrc.EndsWith(".zbc")) {
-            string runtimeConfig = zbcSrc.Substring(0, zbcSrc.Length - 4) + ".runtimeconfig.toml";
-            _copyWasmSidecar(runtimeConfig, Path.Join(outputDir, "app.runtimeconfig.toml"));
-        }
-        Console.WriteLine("  ✓ app.zbc");
-    } else {
-        Console.WriteLine("  ⚠  app.zbc not found at: " + zbcSrc);
-        Console.WriteLine("     Build first: z42c build <name>.z42 --release");
-        Console.WriteLine("     (output goes to [build].output_dir or project directory)");
-    }
-
-    // [2] WASM SDK files from <sdk>/pkg-web/ and <sdk>/js/
-    bool hasSdk = false;
-    if (sdkDir.Length > 0 && Directory.Exists(sdkDir)) {
-        string pkgWeb = Path.Join(sdkDir, "pkg-web");
-        string jsDir  = Path.Join(sdkDir, "js");
-        string jsFile = Path.Join(pkgWeb, "z42_wasm.js");
-        string wasmFile = Path.Join(pkgWeb, "z42_wasm_bg.wasm");
-        string resolverFile = Path.Join(jsDir, "stdlib-resolver.js");
-
-        if (File.Exists(jsFile) && File.Exists(wasmFile) && File.Exists(resolverFile)) {
-            File.Copy(jsFile,       Path.Join(outputDir, "z42_wasm.js"));
-            File.Copy(wasmFile,     Path.Join(outputDir, "z42_wasm_bg.wasm"));
-            File.Copy(resolverFile, Path.Join(outputDir, "stdlib-resolver.js"));
-            Console.WriteLine("  ✓ z42_wasm.js  z42_wasm_bg.wasm  stdlib-resolver.js");
-            hasSdk = true;
-        } else {
-            Console.WriteLine("  ⚠  pkg-web/ or js/ missing in SDK: " + sdkDir);
-        }
-
-        // [3] stdlib libs
-        string libsSrc = Path.Join(sdkDir, "libs");
-        if (hasSdk && Directory.Exists(libsSrc)) {
-            string libsDst = Path.Join(outputDir, "libs");
-            Directory.Create(libsDst);
-            string[] entries = Directory.Enumerate(libsSrc);
-            string filesJson = "[";
-            bool first = true;
-            int i = 0;
-            while (i < entries.Length) {
-                string entry = entries[i];
-                if (entry.EndsWith(".zpkg")) {
-                    File.Copy(Path.Join(libsSrc, entry), Path.Join(libsDst, entry));
-                    if (!first) { filesJson = filesJson + ","; }
-                    filesJson = filesJson + "\"" + entry + "\"";
-                    first = false;
-                }
-                i = i + 1;
-            }
-            filesJson = filesJson + "]";
-            File.WriteAllText(Path.Join(libsDst, "files.json"), filesJson);
-            Console.WriteLine("  ✓ libs/ (stdlib zpkgs + files.json)");
-        }
-    }
-
-    if (!hasSdk) {
-        Console.WriteLine("  ⚠  WASM SDK not found at: " + sdkDir);
-        Console.WriteLine("     Install: z42 workload install wasm");
-        Console.WriteLine("     Then rerun: z42 export wasm <project.z42.toml>");
-    }
-
-    // [4] index.html + index.js
-    File.WriteAllText(Path.Join(outputDir, "index.html"), _wasmHtml(title));
-    File.WriteAllText(Path.Join(outputDir, "index.js"),   _wasmJs(entryPoint));
-    Console.WriteLine("  ✓ index.html  index.js  (entry: " + entryPoint + ")");
+void _copyWasmRuntimeConfig(string zpkgSrc, string outputDir) {
+    string source = zpkgSrc.Substring(0, zpkgSrc.Length - 5) + ".runtimeconfig.toml";
+    string target = Path.Join(outputDir, "app.runtimeconfig.toml");
+    if (File.Exists(source)) {
+        if (Path.Normalize(source) != Path.Normalize(target)) { File.Copy(source, target); }
+    } else if (File.Exists(target)) { File.Delete(target); }
 }
 
-void _copyWasmSidecar(string source, string target) {
-    if (File.Exists(source)) { File.Copy(source, target); }
+void _copyWasmSdk(string sdkDir, string workloadDir, string outputDir) {
+    string js = Path.Join(sdkDir, "pkg-web/z42_wasm.js");
+    string wasm = Path.Join(sdkDir, "pkg-web/z42_wasm_bg.wasm");
+    string resolver = Path.Join(workloadDir, "js/stdlib-resolver.js");
+    if (File.Exists(js) && File.Exists(wasm) && File.Exists(resolver)) {
+        File.Copy(js, Path.Join(outputDir, "z42_wasm.js"));
+        File.Copy(wasm, Path.Join(outputDir, "z42_wasm_bg.wasm"));
+        File.Copy(resolver, Path.Join(outputDir, "stdlib-resolver.js"));
+        return;
+    }
+    Console.WriteLine("  ⚠  Wasm runtime or workload missing: " + sdkDir + ", " + workloadDir);
+    Console.WriteLine("     Install: z42 workload install wasm --version <sdk-ver>");
+    Console.WriteLine("     Then rerun: z42 export <project.z42.toml> --rid browser-wasm");
+}
+
+void _writeWasmLibraries(ZpkgInfo app, string distDir, string sdkLibs, string outputDir) {
+    string target = Path.Join(outputDir, "libs");
+    Directory.Create(target);
+    JsonValue names = JsonValue.OfArray();
+    HashSet<string> seen = new HashSet<string>();
+    seen.Add(app.Name + ".zpkg");
+    List<string> dependencies = new List<string>();
+    // The VM preloads z42.core even when the app has no explicit dependency on it.
+    dependencies.Add("z42.core.zpkg");
+    dependencies.AddRange(ZpkgReader.ReadDependencies(app));
+    int cursor = 0;
+    while (cursor < dependencies.Count) {
+        string name = dependencies[cursor];
+        cursor = cursor + 1;
+        if (!name.EndsWith(".zpkg") || Path.GetFileName(name) != name) {
+            throw new Exception("invalid Wasm package dependency: " + name);
+        }
+        if (!seen.Add(name)) { continue; }
+        string source = Path.Join(distDir, name);
+        if (!File.Exists(source)) { source = Path.Join(sdkLibs, name); }
+        if (!File.Exists(source)) { continue; }
+        byte[] bytes = File.ReadAllBytes(source);
+        ZpkgInfo dependency = ZpkgReader.Open(bytes, source);
+        if (dependency == null || !dependency.Packed) {
+            throw new Exception("Wasm export requires a packed dependency: " + source);
+        }
+        File.WriteAllBytes(Path.Join(target, name), bytes);
+        names.Add(JsonValue.OfString(name));
+        dependencies.AddRange(ZpkgReader.ReadDependencies(dependency));
+    }
+    File.WriteAllText(Path.Join(target, "files.json"), JsonValue.Stringify(names));
 }
 
 string _wasmHtml(string title) {
@@ -128,25 +126,20 @@ string _wasmJs(string entryPoint) {
     c = c + "async function main() {\n";
     c = c + "  // 1. Initialise the wasm module (required for pkg-web target).\n";
     c = c + "  await init();\n\n";
-    c = c + "  // 2. Load stdlib zpkgs via bundleStdlibBrowser (reads libs/files.json).\n";
-    c = c + "  const stdlib = await bundleStdlibBrowser(new URL('./libs/', import.meta.url));\n";
-    c = c + "  const appFiles = new Map();\n";
-    c = c + "  for (const name of ['app.runtimeconfig.toml', 'app.zbc.deps']) {\n";
-    c = c + "    const res = await fetch(new URL(name, import.meta.url));\n";
-    c = c + "    if (res.ok) appFiles.set(name, new Uint8Array(await res.arrayBuffer()));\n";
-    c = c + "    else if (res.status !== 404) throw new Error('Failed to read ' + name);\n";
-    c = c + "  }\n";
-    c = c + "  const resolver = (name, kind) => kind >= 3 ? appFiles.get(name) ?? null : stdlib(name);\n\n";
-    c = c + "  // 3. Wire stdout → page.\n";
+    c = c + "  const libraries = await bundleStdlibBrowser(new URL('./libs/', import.meta.url));\n";
+    c = c + "  const configName = 'app.runtimeconfig.toml';\n";
+    c = c + "  const config = await fetch(new URL(configName, import.meta.url));\n";
+    c = c + "  if (!config.ok && config.status !== 404) throw new Error('Failed to read ' + configName);\n";
+    c = c + "  const configBytes = config.ok ? new Uint8Array(await config.arrayBuffer()) : null;\n";
+    c = c + "  const fileResolver = (name, kind) => kind === 3 ? (name === configName ? configBytes : null) : libraries(name);\n";
     c = c + "  const stdoutHandler = bytes => log(new TextDecoder().decode(bytes));\n\n";
-    c = c + "  // 4. Create VM, load bytecode, resolve entry, invoke.\n";
-    c = c + "  const vm = new Z42VM({ fileResolver: resolver, stdoutHandler });\n";
-    c = c + "  const resp = await fetch('./app.zbc');\n";
-    c = c + "  if (!resp.ok) { log('Error: failed to load app.zbc (HTTP ' + resp.status + ')\\n'); return; }\n";
-    c = c + "  const zbcBytes = new Uint8Array(await resp.arrayBuffer());\n";
-    c = c + "  const mod   = vm.loadBytes(zbcBytes, 'app.zbc');\n";
-    c = c + "  const entry = vm.resolveEntry(mod, '" + entryPoint + "');\n";
-    c = c + "  vm.invoke(entry);\n";
+    c = c + "  const response = await fetch('./app.zpkg');\n";
+    c = c + "  if (!response.ok) throw new Error('Failed to read app.zpkg (HTTP ' + response.status + ')');\n";
+    c = c + "  const zpkgBytes = new Uint8Array(await response.arrayBuffer());\n";
+    c = c + "  const vm = new Z42VM({ fileResolver, stdoutHandler });\n";
+    c = c + "  const mod = vm.loadBytes(zpkgBytes, 'app.zpkg');\n";
+    c = c + "  const entry = vm.resolveEntry(mod, " + JsonValue.Stringify(JsonValue.OfString(entryPoint)) + ");\n";
+    c = c + "  vm.invoke(entry, []);\n";
     c = c + "  vm.dispose();\n";
     c = c + "}\n\n";
     c = c + "main().catch(err => log('[error] ' + (err.stack ?? err) + '\\n'));\n";

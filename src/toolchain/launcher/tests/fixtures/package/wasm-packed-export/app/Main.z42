@@ -1,0 +1,8 @@
+namespace ExportedApp;
+
+using Std.IO;
+using WasmExportHelper;
+
+void Main() {
+    Console.WriteLine(Message.Text());
+}

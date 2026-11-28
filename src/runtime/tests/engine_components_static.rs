@@ -1,6 +1,8 @@
 //! Static composition exercises real interpreter and JIT through the host.
 #![cfg(all(feature = "jit", feature = "jit-test-support", z42_jit_supported))]
 
+#[path = "data/file_resolver.rs"]
+mod file_resolver;
 use z42::components::bridge::{
     installed_tier, register_baseline_engine, test_engine_registered, verification_context, VmContext,
 };
@@ -151,8 +153,10 @@ fn c_host_jit_mode_uses_the_shared_engine_and_returns_values() {
     let Some((bytes, libs)) = z42::components::bridge::test_embedding_hello() else { return };
     register_components();
     let output = Mutex::new(Vec::new());
-    let libs = CString::new(libs).unwrap();
-    let paths = [libs.as_ptr(), ptr::null()];
+    let mut files = file_resolver::TestFileResolver {
+        directory: libs.into(),
+        write: host::z42_file_write,
+    };
     // SAFETY: Zero is valid for every field in the C config, including the
     // optional byte-sink resolver callback.
     let mut cfg: Z42HostConfig = unsafe { std::mem::zeroed() };
@@ -161,7 +165,8 @@ fn c_host_jit_mode_uses_the_shared_engine_and_returns_values() {
     cfg.exec_mode = Z42ExecMode::Jit as i32;
     cfg.stdout_sink = Some(sink);
     cfg.sink_user_data = (&output as *const Mutex<Vec<u8>>).cast_mut().cast();
-    cfg.search_paths = paths.as_ptr();
+    cfg.file_resolver = Some(file_resolver::resolve);
+    cfg.file_resolver_user_data = ptr::from_mut(&mut files).cast();
     unsafe {
         let mut host_ptr: *mut Z42Host = ptr::null_mut();
         assert_eq!(host::z42_host_initialize(&cfg, &mut host_ptr), Z42HostStatus::Ok);

@@ -2,7 +2,7 @@
 
 ## 职责
 
-提供 SwiftPM 宿主接口（`import Z42VM`），Swift / SwiftUI iOS app 跑 `.zbc`。运行时按 RID 发布 libz42.a 与 z42.framework；SwiftPM 所需的静态适配封装在本地生成，不在 runtime 包重复分发；
+提供 SwiftPM 宿主接口（`import Z42VM`），Swift / SwiftUI iOS app 运行 packed `.zpkg`。运行时按 RID 发布 libz42.a 与 z42.framework；SwiftPM 所需的静态适配封装在本地生成，不在 runtime 包重复分发；
 并含 iOS 平台 workload 的 appbuilder（`export`）与 R1–R7 嵌入契约测试。默认 interp；模拟器可显式选择 JIT，真机不包含 JIT 实现。
 不做：编译 `.z42`（host 端 z42c 预编）。
 
@@ -24,7 +24,7 @@ import Z42VM
 
 let vm = try Z42VM(fileResolver: BundleZpkgResolver(),
                    stdoutHandler: { bytes in textArea.append(String(decoding: bytes, as: UTF8.self)) })
-let module = try vm.loadZbc(Data(contentsOf: zbcURL))
+let module = try vm.loadBytes(Data(contentsOf: packageURL), fileName: "app.zpkg")
 let entry  = try vm.resolveEntry(module, fqn: "App.Main")
 _ = try vm.invoke(entry)
 ```

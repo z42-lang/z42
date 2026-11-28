@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "z42.h"
+#include "../c_file_resolver.h"
 #ifdef Z42_COMPONENT_SHARED
 #define z42_native_register_static z42_native_register_shared
 #define z42_component_register_static z42_component_register_shared
@@ -46,7 +47,7 @@ typedef uint32_t (*Register)(Z42ComponentId, Z42ComponentInit);
 #define REQUIRE(condition) do { if (!(condition)) { fprintf(stderr, "C host check failed at line %d: %s\n", __LINE__, #condition); return 1; } } while (0)
 typedef uint32_t (*RegisterNative)(const char*, Z42NativeSymbolResolver);
 struct Api { RegisterNative native; Initialize initialize; Load load; Resolve resolve; Invoke invoke;
-    Shutdown shutdown; LastError error; Register reg; };
+    Shutdown shutdown; LastError error; Register reg; TestFileWrite write; };
 static const Z42ComponentDescriptor* conflicting_factory(void) { return NULL; }
 static const void* empty_resolver(const char* name) { (void)name; return NULL; }
 
@@ -104,6 +105,7 @@ int main(int argc, char** argv) {
 #define BIND(field, type, name) api.field = (type)SYMBOL(library, name); if (!api.field) return 1
     REQUIRE(SYMBOL(library, "z42_host_register_static_component") == NULL);
     BIND(native, RegisterNative, "z42_native_register_static");
+    BIND(write, TestFileWrite, "z42_file_write");
     BIND(initialize, Initialize, "z42_host_initialize");
     BIND(load, Load, "z42_host_load_bytes");
     BIND(resolve, Resolve, "z42_host_resolve_entry");
@@ -116,7 +118,7 @@ int main(int argc, char** argv) {
     if (!linked_init || linked_init() != 0) return 1;
 #else
     api = (struct Api){ z42_native_register_static, z42_host_initialize, z42_host_load_bytes, z42_host_resolve_entry,
-        z42_host_invoke, z42_host_shutdown, z42_host_last_error, z42_component_register_static };
+        z42_host_invoke, z42_host_shutdown, z42_host_last_error, z42_component_register_static, z42_file_write };
     if (api.reg(Z42_COMPONENT_INTERP, NULL) != Z42_COMPONENT_INVALID_ARGUMENT) return 1;
     if (api.reg(Z42_COMPONENT_INTERP, z42_interp_init) != Z42_COMPONENT_OK) return 1;
     if (api.reg(Z42_COMPONENT_INTERP, z42_interp_init) != Z42_COMPONENT_OK) return 1;
@@ -142,11 +144,12 @@ int main(int argc, char** argv) {
     REQUIRE(api.native(NULL, empty_resolver) == Z42_NATIVE_ERROR);
     REQUIRE(api.native("z42_compression", NULL) == Z42_NATIVE_ERROR);
     REQUIRE(api.native("../invalid_library", empty_resolver) == Z42_NATIVE_ERROR);
-    const char* search[] = { argv[3], NULL };
+    TestFileResolver files = { argv[3], api.write };
     Z42HostConfig cfg = {0};
     cfg.abi_version = Z42_HOST_ABI_VERSION; cfg.struct_size = sizeof(cfg);
     cfg.exec_mode = strcmp(argv[4], "jit") == 0 ? Z42_EXEC_MODE_JIT : Z42_EXEC_MODE_INTERP;
-    cfg.search_paths = search;
+    cfg.file_resolver = test_resolve_file;
+    cfg.file_resolver_user_data = &files;
     Z42HostRef host = NULL;
     if (api.initialize(&cfg, &host) != Z42_HOST_OK) return failure(&api, host, expect_missing);
     FILE* file = fopen(argv[2], "rb");
@@ -157,7 +160,7 @@ int main(int argc, char** argv) {
     if (!bytes || fread(bytes, 1, (size_t)length, file) != (size_t)length) return 1;
     fclose(file);
     Z42ModuleRef module = NULL;
-    if (api.load(host, NULL, bytes, (size_t)length, &module) != Z42_HOST_OK) return failure(&api, host, expect_missing);
+    if (api.load(host, argv[2], bytes, (size_t)length, &module) != Z42_HOST_OK) return failure(&api, host, expect_missing);
     if (expect_missing == 1 || expect_missing == 3 || expect_missing == 4) { fprintf(stderr, "missing component unexpectedly loaded\n"); return 1; }
     Z42EntryRef entry = NULL;
     if (api.resolve(host, module, "EngineComponentProbe.Echo", &entry) != Z42_HOST_OK) return failure(&api, host, 0);

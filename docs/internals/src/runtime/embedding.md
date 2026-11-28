@@ -22,14 +22,14 @@ owned pin buffer 在非 native 平台也保留，native 库句柄则活到其他
 ## 编译边界：host 编，mobile 跑
 
 **z42c 是 host-only 工具**。iOS / Android / wasm 等嵌入式平台**只装 VM**，不带编译器；
-mobile 端拿到的是 host 端 `z42c` 编出来的 `.zbc` / `.zpkg`，由平台 facade 在运行时 load。
+嵌入应用由 host 端 `z42c` 构建为 packed `.zpkg`，再由平台绑定加载。
 
 后果有三条，都会在改测试基建时撞上：
 
-- 各平台的测试资产步骤（`z42 xtask.zpkg test platform <plat> assets`，实现在
-  `scripts/src/test/app/platform.z42`）把 `src/toolchain/workload/fixtures/*.z42` 在 **host 端**编成 `.zbc`，
+- 各平台的测试资产步骤（`xtask test app <plat> assets`，实现在
+  `scripts/src/test/app/platform.z42`）把 `src/toolchain/workload/fixtures/*.z42` 在 **host 端**编成 packed `.zpkg`，
   再拷进 `Z42VM.xcframework/Resources/` / `z42vm/src/main/assets/` / `pkg-{web,nodejs}/`。
-- 平台 facade 的 test harness（XCTest / JUnit / Playwright）**只 load 预编 `.zbc`**，测试代码里不出现 `z42c`。
+- 平台 facade 的 test harness（XCTest / JUnit / Playwright）加载预编的 `.zpkg`，测试代码里不出现 `z42c`。
 - 这条约束在编译器不再需要 host 工具链之前不会变。
 
 ---
@@ -105,9 +105,9 @@ Rust 和 C 两个适配层共用 `session.rs` 的会话操作。会话持有配�
 ## 文件解析与依赖加载
 
 `loader::FileResolver` 是宿主提供启动文件的契约。C 适配层用借用 writer 将字节同步交付给 loader，
-Rust 和 Wasm 共用同一个 trait。启动先读可选配置侧车，再沿 ZPKG 的 `DEPS.file` 或裸 ZBC 的
-`.zbc.deps` 遍历依赖。一个加载单元内按精确文件名去重，包的命名空间仍在符号查找中使用。
-文件回调返回缺失时，loader 使用配置的 VFS 与搜索目录。
+Rust 和 Wasm 共用同一个 trait。启动先读可选运行配置，再沿 ZPKG 的 `DEPS.file` 遍历依赖。一个加载单元内按精确文件名去重，
+包的命名空间用于符号查找。
+C 宿主在回调里选择依赖文件来源。Rust 文件宿主和 CLI 可向 loader 传入明确的 VFS 与搜索目录。
 从文件系统准备惰性候选时，ZPKG 的显式依赖同样按 `DEPS.file` 查找。缺少依赖文件时该依赖保持未解析，
 即使搜索目录里有声明相同命名空间的包。
 
@@ -235,7 +235,7 @@ wasm 是单线程、且经 `z42_wasm` 而不是这个 C 符号进来，所以那
 
 ## 改 ABI 时的检查清单
 
-1. `src/runtime/include/z42_host.h` 与 `src/runtime/src/host/` 的 `#[repr(C)]` 配置和 `#[repr(i32)]` 状态码必须同步。同一布局版本只追加字段，且只读取 `struct_size` 覆盖的可选字段。`MIN_CONFIG_SIZE` 覆盖到 `search_paths`。
+1. `src/runtime/include/z42_host.h` 与 `src/runtime/src/host/` 的 `#[repr(C)]` 配置和 `#[repr(i32)]` 状态码必须同步。同一布局版本只追加字段，且只读取 `struct_size` 覆盖的可选字段。`MIN_CONFIG_SIZE` 覆盖到 `sink_user_data`。
 2. `src/runtime/include/README.md` 的类型 / 函数清单。
 3. Rust 接口 `z42::host::rust` 的 `HostConfig` / `HostError` / `translate_status`。
 4. 平台桥接层（Swift `Z42VM.swift` 的 `cfg` 填充、

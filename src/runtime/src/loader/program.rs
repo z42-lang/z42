@@ -123,7 +123,6 @@ pub(crate) fn prepare_startup(
             fs,
             &search_dirs,
             &entry_program,
-            logical_name,
             image_cache,
             &mut initially_loaded_zpkgs,
         )?;

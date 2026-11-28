@@ -1,6 +1,8 @@
 //! Production-graph component tests. Run by runtime --linkage dynamic --verify
 //! after relocation, using only the packaged core/std/backend library closure.
 #![cfg(feature = "shared-core")]
+#[path = "data/file_resolver.rs"]
+mod file_resolver;
 use std::{path::PathBuf, sync::Arc};
 use z42::host::{
     ExecMode,
@@ -106,7 +108,7 @@ fn packaged_c_embedding_host_loads_components_and_shuts_down() {
     use std::{ffi::{c_char, CString}, ptr};
     use z42::host::{
         Z42HostConfig, Z42ExecMode, Z42_HOST_ABI_VERSION,
-        Z42Entry, Z42Module, error::Z42HostStatus,
+        Z42Entry, Z42Module, Z42FileWriter, error::Z42HostStatus,
         Z42Host, Z42Value, Z42_VALUE_TAG_I64,
     };
     type Initialize = unsafe extern "C" fn(*const Z42HostConfig, *mut *mut Z42Host) -> Z42HostStatus;
@@ -115,16 +117,9 @@ fn packaged_c_embedding_host_loads_components_and_shuts_down() {
     type Invoke = unsafe extern "C" fn(*mut Z42Entry, *const Z42Value, usize, *mut Z42Value) -> Z42HostStatus;
     type Shutdown = unsafe extern "C" fn(*mut Z42Host) -> Z42HostStatus;
     let path = input("Z42_TEST_ENGINE_COMPONENT_DIR").join(format!("{}z42{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX));
-    let libs = CString::new(input("Z42_TEST_ENGINE_LIBS").to_str().unwrap()).unwrap();
-    let search = [libs.as_ptr(), ptr::null()];
-    let cfg = Z42HostConfig {
-        abi_version: Z42_HOST_ABI_VERSION, struct_size: std::mem::size_of::<Z42HostConfig>() as u32,
-        exec_mode: Z42ExecMode::Jit as i32,
-        stdout_sink: None, stderr_sink: None, sink_user_data: ptr::null_mut(),
-        search_paths: search.as_ptr(),
-        file_resolver: None, file_resolver_user_data: ptr::null_mut(),
-    };
-    let bytes = std::fs::read(input("Z42_TEST_ENGINE_BYTECODE")).unwrap();
+    let bytecode = input("Z42_TEST_ENGINE_BYTECODE");
+    let name = CString::new(bytecode.to_str().unwrap()).unwrap();
+    let bytes = std::fs::read(&bytecode).unwrap();
     let fqn = CString::new("EngineComponentProbe.Echo").unwrap();
     // Keep the C host image through thread exit, including its TLS destructors.
     unsafe {
@@ -135,10 +130,20 @@ fn packaged_c_embedding_host_loads_components_and_shuts_down() {
         let resolve = library.symbol::<Resolve>("z42_host_resolve_entry").unwrap();
         let invoke = library.symbol::<Invoke>("z42_host_invoke").unwrap();
         let shutdown = library.symbol::<Shutdown>("z42_host_shutdown").unwrap();
+        let mut files = file_resolver::TestFileResolver {
+            directory: input("Z42_TEST_ENGINE_LIBS"),
+            write: library.symbol::<unsafe extern "C" fn(*mut Z42FileWriter, *const u8, usize) -> Z42HostStatus>("z42_file_write").unwrap(),
+        };
+        let cfg = Z42HostConfig {
+            abi_version: Z42_HOST_ABI_VERSION, struct_size: std::mem::size_of::<Z42HostConfig>() as u32,
+            exec_mode: Z42ExecMode::Jit as i32,
+            stdout_sink: None, stderr_sink: None, sink_user_data: ptr::null_mut(),
+            file_resolver: Some(file_resolver::resolve), file_resolver_user_data: ptr::from_mut(&mut files).cast(),
+        };
         let mut host = ptr::null_mut();
         assert_eq!(initialize(&cfg, &mut host), Z42HostStatus::Ok);
         let mut module = ptr::null_mut();
-        assert_eq!(load(host, ptr::null(), bytes.as_ptr(), bytes.len(), &mut module), Z42HostStatus::Ok);
+        assert_eq!(load(host, name.as_ptr(), bytes.as_ptr(), bytes.len(), &mut module), Z42HostStatus::Ok);
         let mut entry = ptr::null_mut();
         assert_eq!(resolve(host, module, fqn.as_ptr(), &mut entry), Z42HostStatus::Ok);
         let arg = Z42Value { tag: Z42_VALUE_TAG_I64, reserved: 0, payload: 40 };
