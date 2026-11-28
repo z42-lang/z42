@@ -1,10 +1,51 @@
 namespace Z42.Emission;
 
 using Z42.IR;
+using Z42.IR.BinaryFormat;
 using Z42.Semantics;
 using Z42.Symbols;
 
 public sealed partial class AccessEmitter {
+    private TypedReg _readStructUnion(TypedReg owner, string root, int[] path, Z42ClassType type) {
+        int tag = AccessEmitter._unionFieldWordTag(type.UnionStorage);
+        if (tag != Tag.Unknown) {
+            TypedReg word = this._ctx.Alloc(IrType.I64);
+            this._ctx.Emit(new StructFieldGetPrimInstr(word, owner, root, path, tag));
+            return word;
+        }
+        UnionStorageLayout layout = UnionStorageLayout.WideFor(type);
+        TypedReg key = this._emitStructPath(path);
+        if (layout == null) {
+            TypedReg packed = this._ctx.Alloc(IrType.I64);
+            this._ctx.Emit(new BuiltinInstr(packed, "__union_struct_read_word",
+                new TypedReg[] { owner, key }, 2));
+            return packed;
+        }
+        TypedReg value = this._ee._allocWideUnion(type, layout);
+        this._ctx.Emit(new BuiltinInstr(this._ctx.Alloc(IrType.Void), "__union_struct_read",
+            new TypedReg[] { owner, key, value }, 3));
+        return value;
+    }
+
+    private void _writeStructUnion(TypedReg owner, string root, int[] path, Z42ClassType type, TypedReg value) {
+        int tag = AccessEmitter._unionFieldWordTag(type.UnionStorage);
+        if (tag != Tag.Unknown) {
+            this._ctx.Emit(new StructFieldSetPrimInstr(owner, root, path, tag, value));
+            return;
+        }
+        TypedReg key = this._emitStructPath(path);
+        this._ctx.Emit(new BuiltinInstr(this._ctx.Alloc(IrType.Void), "__union_struct_write",
+            new TypedReg[] { owner, key, value }, 3));
+    }
+
+    private static int _unionFieldWordTag(UnionStorageLayout layout) {
+        if (layout.Size != layout.Align) { return Tag.Unknown; }
+        if (layout.Size == 1) { return Tag.U8; }
+        if (layout.Size == 2) { return Tag.U16; }
+        if (layout.Size == 4) { return Tag.U32; }
+        return layout.Size == 8 ? Tag.U64 : Tag.Unknown;
+    }
+
     private TypedReg _readStaticUnion(string key, Z42Type type) {
         UnionStorageLayout layout = UnionStorageLayout.WideFor(type);
         if (layout == null) {

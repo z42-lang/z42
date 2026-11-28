@@ -644,20 +644,24 @@ public sealed partial class AccessEmitter {
     internal TypedReg _emitInlineStructReceiver(BoundExpr receiver) {
         TypedReg owner = this._structChainRoot(receiver);
         string root = this._ctx.QualifyLayout(this._structChainRootType(receiver));
-        int[] path = this._structChainPath(receiver);
+        TypedReg rootReg = this._ctx.Alloc(IrType.Str);
+        this._ctx.Emit(new ConstStrInstr(rootReg, this._ctx.Gen.Intern(root)));
+        TypedReg pathReg = this._emitStructPath(this._structChainPath(receiver));
+        TypedReg dst = this._ctx.Alloc(IrType.Ref);
+        this._ctx.Emit(new BuiltinInstr(dst, "__struct_field_receiver", new TypedReg[] { owner, rootReg, pathReg }, 3));
+        return dst;
+    }
+
+    private TypedReg _emitStructPath(int[] path) {
         string indices = path[0].ToString();
         int i = 1;
         while (i < path.Length) {
             indices = indices + "/" + path[i].ToString();
             i = i + 1;
         }
-        TypedReg rootReg = this._ctx.Alloc(IrType.Str);
-        this._ctx.Emit(new ConstStrInstr(rootReg, this._ctx.Gen.Intern(root)));
         TypedReg pathReg = this._ctx.Alloc(IrType.Str);
         this._ctx.Emit(new ConstStrInstr(pathReg, this._ctx.Gen.Intern(indices)));
-        TypedReg dst = this._ctx.Alloc(IrType.Ref);
-        this._ctx.Emit(new BuiltinInstr(dst, "__struct_field_receiver", new TypedReg[] { owner, rootReg, pathReg }, 3));
-        return dst;
+        return pathReg;
     }
 
     // 追加一级序号。⚠️ `idx < 0` 表示布局里查不到这个字段 —— 烘焙偏移的年代这会变成
@@ -733,6 +737,10 @@ public sealed partial class AccessEmitter {
     // 从 srcBase@srcOff 处复制出一个 struct 值副本到新分配的 blob，返回其句柄（complete-struct：模式嵌套
     // struct 字段读复用——把子 struct 字段作独立值副本产出供递归子模式解构，非别名）。
     internal TypedReg _copyStructOut(TypedReg srcBase, string srcRoot, int[] srcPath, string structName, Z42Type fieldType = null) {
+        Z42ClassType owner = this._ctx.Gen.Layouts.OwnerOf(structName);
+        if (owner != null && owner.UnionCases != null) {
+            return this._readStructUnion(srcBase, srcRoot, srcPath, owner);
+        }
         StructLayout layouts = this._ctx.Gen.Layouts;
         int size = layouts.StructSize(structName);
         string name = this._ctx.QualifyLayout(structName);
@@ -767,6 +775,12 @@ public sealed partial class AccessEmitter {
     // 此前两边各自烘一个和，谁也说不出自己算的是哪个基准；现在各带各的根类型名。
     internal void _copyRegion(TypedReg srcBase, string srcRoot, int[] srcPath,
                               TypedReg dstBase, string dstRoot, int[] dstPath, string structName) {
+        Z42ClassType owner = this._ctx.Gen.Layouts.OwnerOf(structName);
+        if (owner != null && owner.UnionCases != null) {
+            TypedReg value = srcPath.Length == 0 ? srcBase : this._readStructUnion(srcBase, srcRoot, srcPath, owner);
+            this._writeStructUnion(dstBase, dstRoot, dstPath, owner, value);
+            return;
+        }
         StructLayoutInfo li = this._ctx.Gen.Layouts.LayoutOf(structName);
         int i = 0;
         while (i < li.FieldCount) {

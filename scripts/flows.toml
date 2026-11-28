@@ -285,6 +285,12 @@ select = ["multi-exe", "compiler", "stdlib"]
 publish = false
 
 [[inputs]]
+id = "multi-exe-executor"
+include = ["scripts/src/test/e2e/multi_exe.z42", "scripts/src/test/e2e/fixture_runs_selfcheck.z42"]
+select = ["xtask", "multi-exe"]
+publish = false
+
+[[inputs]]
 id = "archive-verification"
 include = ["scripts/src/test/sdk/release_selfcheck.z42"]
 select = ["archive-checks"]

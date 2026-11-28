@@ -1,0 +1,110 @@
+namespace InlineUnionStruct;
+
+union Small { Pair(byte, byte), Empty }
+union Wide { Empty, Pair(long, long) }
+union Flag { Off, On }
+
+class Item {
+    public int Id;
+    public Item(int id) { this.Id = id; }
+}
+
+struct Packet {
+    public byte Head;
+    private Small _kind;
+    public byte Tail;
+    internal Wide Data;
+    public Item Owner;
+
+    public Packet(byte marker) {
+        Head = marker;
+        this._kind = Small.Pair(marker, (byte)8);
+        Tail = (byte)9;
+        Data = Wide.Pair(41L, 42L);
+        Owner = new Item(43);
+    }
+
+    internal Small Kind() => _kind;
+    internal void SetKind(Small value) { this._kind = value; }
+    internal Wide Payload() => Data;
+    internal void SetPayload(Wide value) { this.Data = value; }
+}
+
+struct Bundle {
+    public Packet Inner;
+}
+
+struct Measurement {
+    internal Small Kind;
+    internal Wide Data;
+    internal Flag Active;
+    public float Weight;
+}
+
+class Holder {
+    public Bundle Value;
+    public static Packet Shared;
+}
+
+Bundle Wrap(Packet value) {
+    var bundle = new Bundle();
+    bundle.Inner = value;
+    return bundle;
+}
+
+void Main() {
+    var empty = default(Packet);
+    Assert.True(empty.Kind() is Small.Pair(0, 0));
+    Assert.True(empty.Payload() is Wide.Empty);
+
+    var packet = new Packet((byte)7);
+    var copy = packet;
+    packet.SetKind(Small.Empty);
+    packet.SetPayload(Wide.Pair(-5L, 6L));
+    Assert.True(copy.Kind() is Small.Pair(7, 8));
+    Assert.True(copy.Payload() is Wide.Pair(41L, 42L));
+    Assert.True(copy.Head == (byte)7 && copy.Tail == (byte)9);
+
+    var holder = new Holder();
+    holder.Value = Wrap(copy);
+    holder.Value.Inner.SetKind(Small.Empty);
+    holder.Value.Inner.SetPayload(Wide.Pair(11L, 12L));
+    Assert.True(holder.Value.Inner.Kind() is Small.Empty);
+    var saved = holder.Value.Inner.Payload();
+    holder.Value.Inner.SetPayload(Wide.Empty);
+    Assert.True(saved is Wide.Pair(11L, 12L));
+    Assert.True(holder.Value.Inner.Tail == (byte)9);
+
+    var entries = new Bundle[2];
+    entries[1] = Wrap(copy);
+    entries[1].Inner.Data = Wide.Pair(21L, 22L);
+    Assert.True(entries[0].Inner.Kind() is Small.Pair(0, 0));
+    Assert.True(entries[1].Inner.Kind() is Small.Pair(7, 8));
+    var snapshot = entries[1];
+    entries[1].Inner.Data = Wide.Empty;
+    Assert.True(snapshot.Inner.Payload() is Wide.Pair(21L, 22L));
+    GC.ForceCollect();
+    Assert.Equal(43, entries[1].Inner.Owner.Id);
+    Assert.True(entries[1].Inner.Tail == (byte)9);
+
+    Holder.Shared = copy;
+    Holder.Shared.Data = Wide.Pair(31L, 32L);
+    Assert.True(Holder.Shared.Kind() is Small.Pair(7, 8));
+    Assert.True(Holder.Shared.Payload() is Wide.Pair(31L, 32L));
+    Assert.True(copy.Kind() is Small.Pair(7, 8));
+
+    var measured = new Measurement();
+    measured.Weight = 1.0f;
+    measured.Kind = Small.Pair(4, 5);
+    measured.Data = Wide.Pair(6L, 7L);
+    measured.Active = Flag.On;
+    var equivalent = measured;
+    Assert.True(measured == equivalent);
+    Assert.True(equivalent.Active is Flag.On);
+    Assert.Equal(measured.GetHashCode(), equivalent.GetHashCode());
+    equivalent.Data = Wide.Empty;
+    Assert.True(measured != equivalent);
+    equivalent = measured;
+    equivalent.Kind = Small.Empty;
+    Assert.True(measured != equivalent);
+}

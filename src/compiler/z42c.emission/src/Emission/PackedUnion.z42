@@ -17,14 +17,15 @@ internal static class PackedUnion {
     }
 
     internal static bool IsInlineField(Z42ClassType owner, FieldSymbol field) {
-        return PackedUnion.HasFieldStorage(owner, field) && !field.IsStatic;
+        return owner != null && !owner.IsStruct && PackedUnion.HasFieldStorage(owner, field) && !field.IsStatic;
     }
 
     internal static bool HasFieldStorage(Z42ClassType owner, FieldSymbol field) {
-        return owner != null && !owner.IsStruct && owner.GenericParamCount == 0
-            && field != null && !field.IsProp
-            && field.Visibility != "public" && field.Visibility != "protected"
-            && PackedUnion.HasInlineStorage(field.FieldType);
+        if (owner == null || owner.GenericParamCount != 0 || field == null || field.IsProp
+            || field.Visibility == "public" || field.Visibility == "protected"
+            || !PackedUnion.HasInlineStorage(field.FieldType)) { return false; }
+        if (!owner.IsStruct) { return true; }
+        return !field.IsStatic && UnionCaseSymbol.UnionOf(field.FieldType).UnionStorage.ReferenceCount == 0;
     }
 
     internal static bool CheckPackage(SymbolTable symbols, DiagnosticBag diags) {

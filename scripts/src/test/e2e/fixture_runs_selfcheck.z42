@@ -2,6 +2,7 @@
 namespace Z42Xtask;
 
 using Std.IO;
+using Z42.Project;
 
 int _selfcheckFixtureRuns(string root, ToolsetZ ts, string mode) {
     Console.WriteLine("── fixture runner selfcheck (expected failures below) ──");
@@ -27,6 +28,14 @@ int _selfcheckFixtureRuns(string root, ToolsetZ ts, string mode) {
     string dist = _fixtureDist(main);
     string bad = Path.Join(dist, "a_bad.zpkg");
     string good = Path.Join(dist, "z_good.zpkg");
+    string[] expected = _multiExeExpectedPaths(ManifestLoader.Load(Path.Join(main, "z42.toml")), dist);
+    string other = Path.Join(dist, "other.zpkg");
+    _gateAssert(_multiExeArtifactIssue(expected, new string[]{ good, bad }).Length == 0,
+        "multi-exe accepts the exact artifact set in any order");
+    _gateAssert(_multiExeArtifactIssue(expected, new string[]{ good, other }).Contains("missing exe artifact"),
+        "multi-exe rejects a missing artifact when another file makes the count match");
+    _gateAssert(_multiExeArtifactIssue(expected, new string[]{ bad, good, other }).Contains("unexpected exe artifact"),
+        "multi-exe rejects additional package artifacts");
     why = _runMultiExeZpkgs(ts.RunVm, ts.StdlibDist, main, "exit-last", mode, new string[]{ good, bad });
     if (why != "exit-last") { throw new Exception("fixture run: nonzero last exe accepted"); }
     why = _runMultiExeZpkgs(ts.RunVm, ts.StdlibDist, main, "exit-zero", mode, new string[]{ good, good });

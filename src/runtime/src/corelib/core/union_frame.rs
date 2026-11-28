@@ -44,6 +44,21 @@ pub(crate) mod typed {
     pub fn field_read(ctx: &VmContext, owner: &Value, name: &str, target: &Value) -> Result<Value, abi::BuiltinError> {
         Ok(crate::exec::ops::object::union_field::read(ctx, owner, name, target)?)
     }
+
+    #[builtin(name = "__union_struct_read_word")]
+    pub fn struct_read_word(ctx: &VmContext, owner: &Value, path: &str) -> Result<i64, abi::BuiltinError> {
+        Ok(crate::exec::ops::object::union_struct::read_word(ctx, owner, path)?)
+    }
+
+    #[builtin(name = "__union_struct_read")]
+    pub fn struct_read(ctx: &VmContext, owner: &Value, path: &str, target: &Value) -> Result<(), abi::BuiltinError> {
+        Ok(crate::exec::ops::object::union_struct::read(ctx, owner, path, target)?)
+    }
+
+    #[builtin(name = "__union_struct_write")]
+    pub fn struct_write(ctx: &VmContext, owner: &Value, path: &str, value: &Value) -> Result<(), abi::BuiltinError> {
+        Ok(crate::exec::ops::object::union_struct::write(ctx, owner, path, value)?)
+    }
 }
 
 pub(crate) const STORE: &[abi::BuiltinDesc] = &[abi::BuiltinDesc {
