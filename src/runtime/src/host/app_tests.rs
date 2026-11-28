@@ -127,24 +127,45 @@ fn exit_diagnostics_are_scoped_to_the_application_vm() {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn c_run_app_applies_the_sidecar_before_selecting_a_vm_stack() {
-    use std::{ffi::CString, process::Command, ptr};
+    use std::{ffi::CStr, process::Command, ptr};
+    use super::{FileKind, Z42ExecMode, Z42FileRequest, Z42FileWriter, Z42HostConfig, error::Z42HostStatus};
+
+    unsafe extern "C" fn resolve(
+        request: *const Z42FileRequest, writer: *mut Z42FileWriter, _: *mut std::ffi::c_void,
+    ) -> i32 {
+        let request = unsafe { &*request };
+        let name = unsafe { CStr::from_ptr(request.file_name) }.to_bytes();
+        let data: &[u8] = match (name, request.kind) {
+            (b"probe.zpkg", kind) if kind == FileKind::Zpkg as u32 => {
+                include_bytes!("../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg")
+            }
+            (b"probe.runtimeconfig.toml", kind) if kind == FileKind::RuntimeConfig as u32 => {
+                b"[runtime]\nthread-stack-bytes = 12582912\n"
+            }
+            _ => return 0,
+        };
+        if unsafe { super::z42_file_write(writer, data.as_ptr(), data.len()) } == Z42HostStatus::Ok { 1 } else { -1 }
+    }
 
     const CHILD: &str = "Z42_EMBEDDED_SIDECAR_TEST_CHILD";
     if std::env::var_os(CHILD).is_some() {
-        let path = std::env::temp_dir().join(format!("z42-embedded-sidecar-{}.zbc", std::process::id()));
-        let sidecar = path.with_extension("runtimeconfig.toml");
-        std::fs::write(&path, crate::loader::test_support::empty_zbc()).unwrap();
-        std::fs::write(&sidecar, "[runtime]\nthread-stack-bytes = 12582912\n").unwrap();
-        let app = CString::new(path.to_str().unwrap()).unwrap();
-        let code = unsafe {
+        let config = Z42HostConfig {
+            abi_version: super::Z42_HOST_ABI_VERSION,
+            struct_size: size_of::<Z42HostConfig>() as u32,
+            exec_mode: Z42ExecMode::Interp as i32,
+            stdout_sink: None, stderr_sink: None, sink_user_data: ptr::null_mut(),
+            file_resolver: Some(resolve), file_resolver_user_data: ptr::null_mut(),
+        };
+        let mut host = ptr::null_mut();
+        assert_eq!(unsafe { super::z42_host_initialize(&config, &mut host) }, Z42HostStatus::Ok);
+        let status = unsafe {
             super::z42_host_run_app(
-                app.as_ptr(), c"Missing.Main".as_ptr(), ptr::null(), 0, ptr::null(),
+                host, c"probe.zpkg".as_ptr(), c"Missing.Main".as_ptr(), 0, ptr::null(),
             )
         };
-        std::fs::remove_file(path).unwrap();
-        std::fs::remove_file(sidecar).unwrap();
-        assert_eq!(code, 1, "the intentionally missing entry must fail");
+        assert_eq!(status, Z42HostStatus::EntryNotFound);
         assert_eq!(crate::config::runtime_config().vm_thread_stack_size(), 12 * 1024 * 1024);
+        assert_eq!(unsafe { super::z42_host_shutdown(host) }, Z42HostStatus::Ok);
         return;
     }
 

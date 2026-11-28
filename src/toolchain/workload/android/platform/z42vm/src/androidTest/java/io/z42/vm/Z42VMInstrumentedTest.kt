@@ -60,7 +60,30 @@ class Z42VMInstrumentedTest {
 
     @Test
     fun testSmokeHelloWorld() {
-        assertEquals("hello, world\n", runHelloAndCollect())
+        val collector = Collector()
+        val libraries = AssetZpkgResolver(ctx.assets)
+        val resolver = FileResolver { name, kind ->
+            if (name == "hello.zpkg") fixture("hello") else libraries.resolve(name, kind)
+        }
+        Z42VM(fileResolver = resolver, stdoutHandler = collector::append).use {
+            it.runApp("hello.zpkg")
+        }
+        assertEquals("hello, world\n", collector.text)
+    }
+
+    @Test
+    fun testAppDirectoryOverridesAssets() {
+        val dir = java.io.File(ctx.cacheDir, "resolver-" + java.util.UUID.randomUUID())
+        dir.mkdirs()
+        try {
+            val name = "z42.core.zpkg"
+            val bytes = byteArrayOf(42)
+            java.io.File(dir, name).writeBytes(bytes)
+            val resolver = AssetZpkgResolver(ctx.assets, directories = listOf(dir))
+            org.junit.Assert.assertArrayEquals(bytes, resolver.resolve(name, FileResolver.ZPKG))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test

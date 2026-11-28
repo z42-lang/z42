@@ -53,6 +53,22 @@ static unsigned char* read_file(const char* path, long* out_len) {
     fclose(f); *out_len = n; return buf;
 }
 
+typedef struct {
+    TestFileResolver libraries;
+    const uint8_t* app;
+    size_t size;
+} SmokeFiles;
+
+static int32_t resolve_smoke_file(const Z42FileRequest* request,
+                                  Z42FileWriter* writer, void* user_data) {
+    SmokeFiles* files = user_data;
+    if (request->kind == Z42_FILE_ZPKG && strcmp(request->file_name, "hello.zpkg") == 0) {
+        return z42_file_write(writer, files->app, files->size) == Z42_HOST_OK
+            ? Z42_FILE_FOUND : Z42_FILE_ERROR;
+    }
+    return test_resolve_file(request, writer, &files->libraries);
+}
+
 static Z42HostConfig mkcfg(TestFileResolver* files) {
     Z42HostConfig c; memset(&c, 0, sizeof c);
     c.abi_version  = Z42_HOST_ABI_VERSION;
@@ -85,13 +101,15 @@ int main(int argc, char** argv) {
 
     /* R1 — smoke */
     {
+        SmokeFiles startup = { files, hb, (size_t)hl };
         Z42HostConfig c = mkcfg(&files); Z42HostRef h = NULL;
+        c.file_resolver = resolve_smoke_file;
+        c.file_resolver_user_data = &startup;
         if (z42_host_initialize(&c, &h) != Z42_HOST_OK) { fail("R1", "initialize"); }
         else {
-            Z42ModuleRef m = NULL; Z42EntryRef e = NULL; Z42Value r; reset_capture();
-            if      (z42_host_load_bytes(h, hello_path, hb, (size_t)hl, &m)      != Z42_HOST_OK) fail("R1", "load_bytes");
-            else if (z42_host_resolve_entry(h, m, "Hello.Main", &e) != Z42_HOST_OK) fail("R1", "resolve_entry");
-            else if (z42_host_invoke(e, NULL, 0, &r)               != Z42_HOST_OK) fail("R1", "invoke");
+            reset_capture();
+            if (z42_host_run_app(h, "hello.zpkg", NULL, 0, NULL) != Z42_HOST_OK)
+                fail("R1", z42_host_last_error(h).message);
             else if (strstr(g_buf, "hello, world") == NULL)        fail("R1", "stdout mismatch");
             else pass("R1");
             z42_host_shutdown(h);

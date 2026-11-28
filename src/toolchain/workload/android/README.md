@@ -23,11 +23,11 @@
 import io.z42.vm.Z42VM
 import io.z42.vm.AssetZpkgResolver
 
-Z42VM(fileResolver = AssetZpkgResolver(assets)).use { vm ->
-    vm.stdoutHandler = { bytes -> textView.append(String(bytes)) }
-    val bytes = assets.open("hello.zpkg").use { it.readBytes() }
-    val m = vm.loadBytes(bytes, "hello.zpkg")
-    vm.invoke(vm.resolveEntry(m, "App.Main"))
+val resolver = AssetZpkgResolver(assets, directories = listOf(filesDir))
+Z42VM(fileResolver = resolver, stdoutHandler = { bytes ->
+    runOnUiThread { textView.append(String(bytes)) }
+}).use { vm ->
+    vm.runApp("hello.zpkg")
 }
 ```
 
@@ -42,11 +42,11 @@ Z42VM(fileResolver = AssetZpkgResolver(assets)).use { vm ->
 
 产物在宿主工程副本 `artifacts/intermediate/toolchain/workload/android/host/`（不写本目录）：
 `z42vm/build/outputs/aar/z42vm-release.aar`、`jniLibs/{arm64-v8a,x86_64}/libz42.so`、
-`assets/stdlib/*.zpkg`（`AssetZpkgResolver` 读各 zpkg 的 NSPC 建索引）。
+`assets/stdlib/*.zpkg`（按逻辑文件名读取）。
 
 ## Runtime 组装
 
-Runtime 为 arm64 和 x64 提供独立的核心、解释器、JIT 与 compression 归档和共享库。安装和设备测试从所选 Runtime 暂存目标 ABI 的库并指定 `native/include/` 路径。Gradle 将这组头文件交给 CMake 编译 JNI 桥。JNI 用同一份 `Z42HostConfig` 初始化执行模式、resolver 与输出回调。常规嵌入的 `AssetZpkgResolver` 直接通过 `AssetManager.open` 读取 APK 资源。部署测试宿主需要本地文件路径时，先将测试包和依赖复制到应用缓存目录。
+Runtime 为 arm64 和 x64 提供独立的核心、解释器、JIT 与 compression 归档和共享库。安装和设备测试从所选 Runtime 暂存目标 ABI 的库并指定 `native/include/` 路径。Gradle 将这组头文件交给 CMake 编译 JNI 桥。JNI 用同一份 `Z42HostConfig` 初始化执行模式、resolver 与输出回调。`AssetZpkgResolver` 优先读取应用配置的目录，缺失时通过 `AssetManager.open` 读取 APK 资源。测试语料的输入与报告路径由测试宿主提供。
 
 默认模式是 interp。Kotlin 使用 `Z42VM(..., execMode = Z42VM.ExecMode.JIT)` 选择 JIT。动态部署使用同一 Runtime 包的核心、共享 Rust std 和所需组件。显式选择的组件缺失时由宿主返回错误。
 

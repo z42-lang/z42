@@ -97,6 +97,7 @@ pub(crate) fn prepare_startup(
     eager_dependencies: bool,
     image_cache: Option<&super::ImageCache>,
 ) -> Result<PreparedProgram> {
+    let search_dirs = if file_resolver.is_some() { Vec::new() } else { search_dirs };
     let file = logical_name.unwrap_or("<memory>");
     // Deps keep their whole decoded (M1 no-eager-merge registers them
     // per-package after construction); the merged path maps them to modules.
@@ -120,8 +121,6 @@ pub(crate) fn prepare_startup(
     if let Some(resolver) = file_resolver {
         let resolved = super::eager::load_resolved_dependencies(
             resolver,
-            fs,
-            &search_dirs,
             &entry_program,
             image_cache,
             &mut initially_loaded_zpkgs,

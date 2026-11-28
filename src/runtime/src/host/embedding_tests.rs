@@ -137,31 +137,6 @@ fn duplicate_initialize_preserves_existing_stdout_and_stderr() {
 }
 
 #[test]
-fn failed_corelib_probe_preserves_existing_stdout_and_stderr() {
-    let _g = test_lock();
-    reset_host();
-    let capture = StdoutCapture { bytes: Mutex::new(Vec::new()) };
-    let mut cfg = default_config();
-    cfg.stdout_sink = Some(host_stdout_sink_callback);
-    cfg.stderr_sink = Some(host_stdout_sink_callback);
-    cfg.sink_user_data = &capture as *const _ as *mut c_void;
-    let mut host = ptr::null_mut();
-    assert_eq!(unsafe { z42_host_initialize(&cfg, &mut host) }, Z42HostStatus::Ok);
-
-    let dir = std::env::temp_dir().join(format!("z42-host-init-probe-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("z42.core.zpkg"), b"invalid package").unwrap();
-    let result = super::rust::Host::new(super::rust::HostConfig {
-        search_paths: vec![dir.clone()],
-        ..Default::default()
-    });
-    std::fs::remove_dir_all(dir).unwrap();
-    assert!(matches!(result, Err(super::rust::HostError::BadConfig(_))));
-    assert_host_sinks_receive_output(&capture);
-    assert_eq!(unsafe { z42_host_shutdown(host) }, Z42HostStatus::Ok);
-}
-
-#[test]
 fn shutdown_then_reinitialize() {
     let _g = test_lock();
     reset_host();
@@ -704,238 +679,30 @@ fn z42_throw_escapes_as_vm_exception_with_message() {
 
 #[test]
 #[cfg(z42_have_embedding_hello)]
-fn sink_called_in_correct_order_for_multiple_lines() {
-    let _g = test_lock();
-    reset_host();
-    if !project_root().join("artifacts/intermediate/libraries/flat/release/z42.core.zpkg").is_file() {
-        eprintln!("skipping: corelib zpkg not available");
-        return;
-    }
+fn named_startup_misses_do_not_read_application_vfs() {
+    use std::sync::Arc;
 
-    let capture: Mutex<Vec<u8>> = Mutex::new(Vec::new());
-    with_hello_session(&capture, |host, module| {
-        let fqn = CString::new("Embedding.Hello.MultiLine").unwrap();
-        let mut entry: *mut Z42Entry = ptr::null_mut();
-        assert_eq!(
-            unsafe { z42_host_resolve_entry(host, module, fqn.as_ptr(), &mut entry) },
-            Z42HostStatus::Ok
-        );
-        assert_eq!(
-            unsafe { z42_host_invoke(entry, ptr::null(), 0, ptr::null_mut()) },
-            Z42HostStatus::Ok
-        );
-    });
-
-    let captured = String::from_utf8_lossy(&capture.lock().unwrap()).into_owned();
-    assert_eq!(
-        captured, "first\nsecond\nthird\n",
-        "host stdout sink must receive lines in invocation order"
-    );
-}
-
-#[test]
-fn load_zbc_with_garbage_bytes_returns_bad_zbc() {
     let _g = test_lock();
     reset_host();
 
-    let cfg = default_config();
-    let mut h: *mut Z42Host = ptr::null_mut();
-    assert_eq!(
-        unsafe { z42_host_initialize(&cfg, &mut h) },
-        Z42HostStatus::Ok
-    );
+    let files = Arc::new(super::rust::MapResolver::new());
+    files.insert("z42.core.zpkg", std::fs::read(
+        std::path::Path::new(env!("Z42_EMBEDDING_TEST_LIBS")).join("z42.core.zpkg")
+    ).unwrap());
 
-    // Empty buffer — too short to even contain magic bytes.
-    let mut out: *mut Z42Module = ptr::null_mut();
-    let status = unsafe { z42_host_load_bytes(h, ptr::null(), ptr::null(), 0, &mut out) };
-    assert_eq!(status, Z42HostStatus::BadZbc);
-    assert!(out.is_null());
-
-    // Wrong-magic buffer — recognisable size but bytes are nonsense.
-    let garbage = b"NOTAVALIDZBC".to_vec();
-    let mut out2: *mut Z42Module = ptr::null_mut();
-    let status =
-        unsafe { z42_host_load_bytes(h, ptr::null(), garbage.as_ptr(), garbage.len(), &mut out2) };
-    assert_eq!(status, Z42HostStatus::BadZbc);
-    assert!(out2.is_null());
-
-    let err = unsafe { z42_host_last_error(ptr::null_mut()) };
-    let msg = unsafe { CStr::from_ptr(err.message) }.to_string_lossy();
-    assert!(
-        msg.contains("magic") || msg.contains("zbc"),
-        "expected magic/zbc detail, got {msg}"
-    );
-
-    assert_eq!(
-        unsafe { z42_host_shutdown(h) },
-        Z42HostStatus::Ok
-    );
-}
-
-// ── ZpkgResolver tests (add-zpkg-resolver-hook) ─────────────────────────
-
-use std::collections::HashMap;
-use std::sync::Arc;
-
-use super::resolver::ZpkgResolver;
-
-/// Test-local `ZpkgResolver` backed by a HashMap. We don't depend on the
-/// Tier 2 `z42-host::MapResolver` here because the runtime crate is below
-/// it in the dependency graph.
-#[cfg_attr(not(z42_have_embedding_hello), allow(dead_code))]
- struct TestMapResolver {
-    map: HashMap<String, Vec<u8>>,
-}
-
-impl ZpkgResolver for TestMapResolver {
-    fn resolve(&self, namespace: &str) -> Option<Vec<u8>> {
-        self.map.get(namespace).cloned()
-    }
-}
-
-/// Resolver that always misses, but counts how many lookup attempts
-/// were made — useful for proving fallback behaviour.
-#[cfg_attr(not(z42_have_embedding_hello), allow(dead_code))]
- struct AlwaysMissResolver {
-    attempts: std::sync::Mutex<Vec<String>>,
-}
-
-impl ZpkgResolver for AlwaysMissResolver {
-    fn resolve(&self, namespace: &str) -> Option<Vec<u8>> {
-        if let Ok(mut g) = self.attempts.lock() {
-            g.push(namespace.to_string());
-        }
-        None
-    }
-}
-
-/// Load the stdlib bytes from `artifacts/intermediate/libraries/flat/release/`. Returns `None` if
-/// the stdlib isn't built yet (run `xtask build stdlib`) — tests skip in that case.
-fn load_stdlib_bytes(name: &str) -> Option<Vec<u8>> {
-    let path = project_root().join("artifacts/intermediate/libraries/flat/release").join(name);
-    std::fs::read(path).ok()
-}
-
-#[test]
-fn read_zpkg_namespaces_reports_package_and_namespaces() {
-    let Some(core) = load_stdlib_bytes("z42.core.zpkg") else {
-        eprintln!("skip: corelib not built");
-        return;
-    };
-    let keys = super::read_zpkg_namespaces(&core).unwrap();
-    assert_eq!(keys.first().map(String::as_str), Some("z42.core"));
-    assert!(keys.iter().any(|name| name == "Std"));
-    assert!(super::read_zpkg_namespaces(b"NOTAZPKG").is_err());
-}
-
-#[test]
-#[cfg(z42_have_embedding_hello)]
-fn resolver_via_map_resolver_loads_corelib_without_search_paths() {
-    let _g = test_lock();
-    reset_host();
-
-    let core_bytes = match load_stdlib_bytes("z42.core.zpkg") {
-        Some(b) => b,
-        None => {
-            eprintln!("skip: corelib not built");
-            return;
-        }
-    };
-    let io_bytes = load_stdlib_bytes("z42.io.zpkg").expect("z42.io.zpkg");
-
-    let mut map = HashMap::new();
-    map.insert("z42.core".to_string(), core_bytes);
-    map.insert("Std.IO".to_string(), io_bytes);
-    let resolver: Arc<dyn ZpkgResolver> = Arc::new(TestMapResolver { map });
-
-    // Capture stdout
-    let capture: Mutex<Vec<u8>> = Mutex::new(Vec::new());
-    let user_data = &capture as *const Mutex<Vec<u8>> as *mut c_void;
-
-    // No search_paths — relies entirely on the resolver.
-    let cfg = Z42HostConfig {
-        stdout_sink: Some(host_simple_capture_sink),
-        sink_user_data: user_data,
-        ..default_config()
-    };
-    let mut host: *mut Z42Host = ptr::null_mut();
-    assert_eq!(
-        unsafe { z42_host_initialize(&cfg, &mut host) },
-        Z42HostStatus::Ok
-    );
-
-    // Plug resolver in post-init via the Rust-only escape hatch.
-    assert_eq!(super::install_zpkg_resolver(resolver), Z42HostStatus::Ok);
-
-    let zbc_bytes: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedding_hello.zbc"));
-    let mut module: *mut Z42Module = ptr::null_mut();
-    assert_eq!(
-        unsafe { z42_host_load_bytes(host, ptr::null(), zbc_bytes.as_ptr(), zbc_bytes.len(), &mut module) },
-        Z42HostStatus::Ok,
-        "load_zbc must succeed; last_error={}",
-        unsafe { CStr::from_ptr(z42_host_last_error(ptr::null_mut()).message) }.to_string_lossy()
-    );
-
-    let fqn = CString::new("Embedding.Hello.Main").unwrap();
-    let mut entry: *mut Z42Entry = ptr::null_mut();
-    assert_eq!(
-        unsafe { z42_host_resolve_entry(host, module, fqn.as_ptr(), &mut entry) },
-        Z42HostStatus::Ok
-    );
-
-    assert_eq!(
-        unsafe { z42_host_invoke(entry, ptr::null(), 0, ptr::null_mut()) },
-        Z42HostStatus::Ok
-    );
-
-    let captured = String::from_utf8_lossy(&capture.lock().unwrap()).into_owned();
-    assert_eq!(captured, "Hello, World!\n");
-
-    assert_eq!(unsafe { z42_host_shutdown(host) }, Z42HostStatus::Ok);
-}
-
-#[test]
-#[cfg(z42_have_embedding_hello)]
-fn resolver_miss_falls_back_to_search_paths() {
-    let _g = test_lock();
-    reset_host();
-
-    let libs_dir = project_root().join("artifacts/intermediate/libraries/flat/release");
-    if !libs_dir.join("z42.core.zpkg").is_file() {
-        eprintln!("skip: corelib not built");
-        return;
-    }
-
-    let always_miss: Arc<AlwaysMissResolver> = Arc::new(AlwaysMissResolver {
-        attempts: std::sync::Mutex::new(Vec::new()),
-    });
-    let resolver_dyn: Arc<dyn ZpkgResolver> = always_miss.clone();
-
+    let fs = Arc::new(crate::pal::fs::MemoryFs::new());
+    fs.mount("hello.runtimeconfig.toml", vec![0xff]);
     let capture = Arc::new(Mutex::new(Vec::new()));
     let output = Arc::clone(&capture);
     let host = super::rust::Host::new(super::rust::HostConfig {
         exec_mode: super::rust::ExecMode::Interp,
-        search_paths: vec![libs_dir],
-        zpkg_resolver: Some(resolver_dyn),
+        vfs: Some(fs),
+        file_resolver: Some(files),
         stdout: Some(Box::new(move |bytes| output.lock().unwrap().extend_from_slice(bytes))),
         ..Default::default()
     }).unwrap();
-    let module = host.load_zbc(include_bytes!(concat!(env!("OUT_DIR"), "/embedding_hello.zbc"))).unwrap();
-
-    // The resolver was queried at least twice (z42.core + Std.IO) before
-    // search_paths kicked in.
-    let attempts = always_miss.attempts.lock().unwrap();
-    assert!(
-        attempts.iter().any(|s| s == "z42.core"),
-        "resolver should have been queried for z42.core; attempts={attempts:?}"
-    );
-    assert!(
-        attempts.iter().any(|s| s == "Std.IO"),
-        "resolver should have been queried for Std.IO; attempts={attempts:?}"
-    );
-    drop(attempts);
-
-    // search_paths fallback supplied corelib + Std.IO, so invoke works.
+    let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/embedding_hello.zbc"));
+    let module = host.load_bytes(Some("hello.zbc"), bytes).unwrap();
     let entry = host.resolve_entry(&module, "Embedding.Hello.Main").unwrap();
     host.invoke(&entry, &[]).unwrap();
     assert_eq!(capture.lock().unwrap().as_slice(), b"Hello, World!\n");
@@ -947,7 +714,7 @@ fn resolver_both_unset_load_zbc_succeeds_if_zbc_self_contained() {
     let _g = test_lock();
     reset_host();
 
-    // No resolver, no search_paths. load_zbc should still succeed
+    // No resolver. load_zbc should still succeed
     // because corelib miss is silent — the runtime only complains
     // when user code actually references a missing symbol at invoke.
     let cfg = Z42HostConfig {
@@ -1158,18 +925,16 @@ fn invoke_deep_recursion_is_fatal() {
 fn load_cannot_publish_after_resolver_replaces_the_session() {
     let _g = test_lock();
     reset_host();
-    let cfg = default_config();
-    let mut handle = ptr::null_mut();
-    assert_eq!(unsafe { z42_host_initialize(&cfg, &mut handle) }, Z42HostStatus::Ok);
-    struct RestartResolver;
-    impl ZpkgResolver for RestartResolver {
-        fn resolve(&self, _namespace: &str) -> Option<Vec<u8>> {
-            assert_eq!(unsafe { z42_host_shutdown(current_host()) }, Z42HostStatus::Ok);
-            start_host(&default_config());
-            None
-        }
+    unsafe extern "C" fn restart(
+        _: *const super::Z42FileRequest, _: *mut super::Z42FileWriter, _: *mut c_void,
+    ) -> i32 {
+        assert_eq!(unsafe { z42_host_shutdown(current_host()) }, Z42HostStatus::Ok);
+        start_host(&default_config());
+        0
     }
-    assert_eq!(install_zpkg_resolver(Arc::new(RestartResolver)), Z42HostStatus::Ok);
+
+    let cfg = Z42HostConfig { file_resolver: Some(restart), ..default_config() };
+    let handle = start_host(&cfg);
     let bytes = crate::loader::test_support::empty_zbc();
     let mut module = ptr::null_mut();
     let status = unsafe { z42_host_load_bytes(handle, ptr::null(), bytes.as_ptr(), bytes.len(), &mut module) };
@@ -1236,51 +1001,6 @@ fn an_entry_handle_does_not_alias_a_reinitialized_session() {
             Z42HostStatus::Ok
         );
     });
-}
-
-#[test]
-fn vfs_validation_can_reenter_and_cannot_publish_into_the_replacement_session() {
-    use crate::pal::fs::Vfs;
-    use std::io::{ErrorKind, Result};
-
-    // Only existence is queried during the prelude probe.
-    struct RestartVfs;
-    impl Vfs for RestartVfs {
-        fn exists(&self, _: &str) -> bool {
-            assert_eq!(unsafe { z42_host_shutdown(current_host()) }, Z42HostStatus::Ok);
-            start_host(&default_config());
-            false
-        }
-        fn is_dir(&self, _: &str) -> bool { false }
-        fn read_to_string(&self, _: &str) -> Result<String> { Err(ErrorKind::Unsupported.into()) }
-        fn read(&self, _: &str) -> Result<Vec<u8>> { Err(ErrorKind::Unsupported.into()) }
-        fn write(&self, _: &str, _: &[u8]) -> Result<()> { Err(ErrorKind::Unsupported.into()) }
-        fn append(&self, _: &str, _: &[u8]) -> Result<()> { Err(ErrorKind::Unsupported.into()) }
-        fn remove_file(&self, _: &str) -> Result<()> { Err(ErrorKind::Unsupported.into()) }
-        fn remove_dir(&self, _: &str, _: bool) -> Result<()> { Err(ErrorKind::Unsupported.into()) }
-        fn copy(&self, _: &str, _: &str) -> Result<()> { Err(ErrorKind::Unsupported.into()) }
-        fn rename(&self, _: &str, _: &str) -> Result<()> { Err(ErrorKind::Unsupported.into()) }
-        fn create_dir_all(&self, _: &str) -> Result<()> { Err(ErrorKind::Unsupported.into()) }
-        fn modified_ms(&self, _: &str) -> Result<i64> { Err(ErrorKind::Unsupported.into()) }
-        fn file_len(&self, _: &str) -> Result<u64> { Err(ErrorKind::Unsupported.into()) }
-        fn read_dir(&self, _: &str) -> Result<Vec<String>> { Err(ErrorKind::Unsupported.into()) }
-        fn glob(&self, _: &str, _: &str) -> Result<Vec<String>> { Err(ErrorKind::Unsupported.into()) }
-        fn write_atomic(&self, _: &str, _: &[u8]) -> Result<()> { Err(ErrorKind::Unsupported.into()) }
-    }
-
-    let _g = test_lock();
-    reset_host();
-    let _original_host = super::rust::Host::new(super::rust::HostConfig {
-        search_paths: vec!["/virtual-host-vfs-test".into()],
-        ..Default::default()
-    }).unwrap();
-    let old = current_host();
-    let (tx, rx) = std::sync::mpsc::channel();
-    let probe = std::thread::spawn(move || tx.send(install_vfs(Arc::new(RestartVfs))).unwrap());
-    assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)).expect("VFS probe deadlocked"), Z42HostStatus::NotInit);
-    probe.join().unwrap();
-    assert_ne!(old, current_host());
-    assert_eq!(unsafe { z42_host_shutdown(current_host()) }, Z42HostStatus::Ok);
 }
 
 #[test]

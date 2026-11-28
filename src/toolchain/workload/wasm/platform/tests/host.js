@@ -41,22 +41,21 @@ function makeCollector() {
     };
 }
 
-async function makeVMWithSink() {
+async function makeVMWithSink(app) {
     const resolver = await bundleStdlibBrowser(STDLIB_URL);
     const collector = makeCollector();
     const vm = new Z42VM({
-        fileResolver: resolver,
+        fileResolver: name => app?.get(name) ?? resolver(name),
         stdoutHandler: collector.handler,
     });
     return { vm, collector };
 }
 
 async function runHelloAndCollect() {
-    const { vm, collector } = await makeVMWithSink();
-    const mod = vm.loadBytes(await loadFixture('hello'), 'hello.zpkg');
-    const entry = vm.resolveEntry(mod, 'Hello.Main');
-    vm.invoke(entry, []);
-    vm.dispose();
+    const app = new Map([['hello.zpkg', await loadFixture('hello')]]);
+    const { vm, collector } = await makeVMWithSink(app);
+    try { vm.runApp('hello.zpkg', undefined, []); }
+    finally { vm.dispose(); }
     return collector.text;
 }
 

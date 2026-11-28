@@ -11,6 +11,16 @@
 import XCTest
 @testable import Z42VM
 
+private struct SmokeFiles: FileResolver {
+    let app: Data
+    let libraries: BundleZpkgResolver
+
+    func resolve(fileName: String, kind: UInt32) throws -> Data? {
+        if fileName == "hello.zpkg" { return app }
+        return try libraries.resolve(fileName: fileName, kind: kind)
+    }
+}
+
 final class Z42VMTests: XCTestCase {
 
     // ── Helpers ─────────────────────────────────────────────────────────
@@ -57,12 +67,11 @@ final class Z42VMTests: XCTestCase {
     // ── R1 — Smoke ──────────────────────────────────────────────────────
 
     func testSmokeHelloWorld() throws {
-        let out = try runHelloAndCollect()
-        XCTAssertEqual(
-            String(data: out, encoding: .utf8),
-            "hello, world\n",
-            "Smoke fixture stdout mismatch"
-        )
+        let collector = Collector()
+        let resolver = SmokeFiles(app: try fixture("hello"), libraries: bundleResolver())
+        let vm = try Z42VM(fileResolver: resolver, stdoutHandler: { collector.append($0) })
+        try vm.runApp("hello.zpkg")
+        XCTAssertEqual(String(data: collector.bytes, encoding: .utf8), "hello, world\n")
     }
 
     #if targetEnvironment(simulator)

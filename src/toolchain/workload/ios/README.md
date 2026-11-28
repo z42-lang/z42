@@ -23,10 +23,8 @@
 import Z42VM
 
 let vm = try Z42VM(fileResolver: BundleZpkgResolver(),
-                   stdoutHandler: { bytes in textArea.append(String(decoding: bytes, as: UTF8.self)) })
-let module = try vm.loadBytes(Data(contentsOf: packageURL), fileName: "app.zpkg")
-let entry  = try vm.resolveEntry(module, fqn: "App.Main")
-_ = try vm.invoke(entry)
+                   stdoutHandler: { bytes in print(String(decoding: bytes, as: UTF8.self)) })
+try vm.runApp("app.zpkg")
 ```
 
 构建：

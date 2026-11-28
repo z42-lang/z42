@@ -8,8 +8,8 @@
 
 | 功能 | 入口 |
 |---|---|
-| 一次性运行应用 | `host::run_app` 和 `RunOpts`。调用方提供 VFS、搜索目录、执行模式和应用参数 |
-| Rust 嵌入 | `host::rust::{Host, HostConfig, HostError, MapResolver, SearchPathsResolver}` |
+| 一次性运行应用 | `z42_host_run_app` 或 `Host::run_app`。会话的文件回调提供入口包、依赖与配置 |
+| Rust 嵌入 | `host::rust::{Host, HostConfig, HostError, MapResolver}` |
 | C 嵌入 | [`z42_host.h`](../../include/z42_host.h) 声明会话、句柄、回调与状态码。宿主统一包含 [`z42.h`](../../include/z42.h) |
 | 直接加载并持有程序 | `host::{LoadOptions, LoadedProgram, execution_available}`。程序实现见 [`vm/program.rs`](../vm/program.rs) |
 | 文件读取 | `host::{FileResolver, FileKind}`。loader 请求文件名与类型，C 入口适配 writer 与线程局部错误 |
@@ -17,8 +17,8 @@
 
 ## 基础用法
 
-一次性运行通过 `host::run_app` 消费显式的 `RunOpts`，设置应用参数、调用入口并报告退出。
-C 和 Rust 嵌入入口共用默认路径与应用侧车的准备逻辑。各程序按所属 VM 的选项报告退出。
+一次性启动使用会话的 `FileResolver` 按逻辑名称准备应用，设置应用参数、调用入口并报告退出。
+工作负载自行决定目录、系统资源或下载来源。CLI 文件启动使用显式 `RunOpts`。
 
 需要多次调用时，Rust 使用 `Host::new → load_zbc → resolve_entry → invoke`，由 `Host` 的 Drop 关闭会话。C 使用 `z42_host_initialize → z42_host_load_bytes → z42_host_resolve_entry → z42_host_invoke → z42_host_shutdown`。关闭使会话发出的句柄失效，重新初始化会建立新的会话。
 

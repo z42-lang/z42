@@ -25,15 +25,7 @@ void _generateIosProject(string outputDir, string name, string bundleId,
     Directory.Create(projDir);
     Directory.Create(srcDir);
 
-    // Copy built zpkg into source dir (bundled as a resource)
-    string zpkgDst = Path.Join(srcDir, "app.zpkg");
-    if (zpkgSrc.Length > 0 && File.Exists(zpkgSrc)) {
-        File.Copy(zpkgSrc, zpkgDst);
-        Console.WriteLine("  ✓ copied app.zpkg");
-    } else {
-        Console.WriteLine("  ⚠  app.zpkg not found at " + zpkgSrc);
-        Console.WriteLine("     Build first: z42c build <project.z42.toml>");
-    }
+    bool hasConfig = _iosCopyApplication(zpkgSrc, srcDir);
 
     string framework = Path.Join(sdkDir, "native/z42.framework");
     if (!Directory.Exists(framework)) { framework = Path.Join(sdkDir, "z42.framework"); }
@@ -51,8 +43,8 @@ void _generateIosProject(string outputDir, string name, string bundleId,
     string libs = Path.Join(sdkDir, "libs");
     if (Directory.Exists(libs)) { _iosCopyTree(libs, Path.Join(srcDir, "libs")); }
 
-    File.WriteAllText(Path.Join(projDir, "project.pbxproj"),   _iosPbxproj(name, bundleId, minIos, components));
-    File.WriteAllText(Path.Join(srcDir,  "AppDelegate.swift"),         _iosAppDelegateSwift(name));
+    File.WriteAllText(Path.Join(projDir, "project.pbxproj"),   _iosPbxproj(name, bundleId, minIos, components, hasConfig));
+    File.WriteAllText(Path.Join(srcDir,  "AppDelegate.swift"),         _iosAppDelegateSwift());
     File.WriteAllText(Path.Join(srcDir,  "Info.plist"),         _iosInfoPlist(bundleId, displayName));
 
     string assetsDir = Path.Join(srcDir, "Assets.xcassets");
@@ -64,9 +56,21 @@ void _generateIosProject(string outputDir, string name, string bundleId,
     Console.WriteLine("  ✓ " + name + "/AppDelegate.swift  " + name + "/Info.plist");
 }
 
+bool _iosCopyApplication(string source, string destination) {
+    if (source.Length == 0 || !File.Exists(source)) {
+        Console.WriteLine("  ⚠  application package not found. Run z42 build --release first.");
+        return false;
+    }
+    File.Copy(source, Path.Join(destination, "app.zpkg"));
+    string config = source.Substring(0, source.Length - 5) + ".runtimeconfig.toml";
+    if (!File.Exists(config)) { return false; }
+    File.Copy(config, Path.Join(destination, "app.runtimeconfig.toml"));
+    return true;
+}
+
 // Generate project.pbxproj with fixed deterministic 24-char hex object IDs.
 [Suppress("style.fnLinesHard", "单个 project.pbxproj 模板，对象引用集中维护")]
-string _iosPbxproj(string name, string bundleId, string minIos, string[] components) {
+string _iosPbxproj(string name, string bundleId, string minIos, string[] components, bool hasConfig) {
     // Object IDs (deterministic, fixed — single target, single framework)
     string iBfMain = "A1000000000000000000000A"; string iBfZpkg = "A1000000000000000000000B";
     string iBfXcfw = "A1000000000000000000000C"; string iFrMain = "A10000000000000000000006";
@@ -84,6 +88,8 @@ string _iosPbxproj(string name, string bundleId, string minIos, string[] compone
     string iPhEmbed = "A000000000000000000000F2";
     string iFrLibs = "A000000000000000000000F3";
     string iBfLibs = "A000000000000000000000F4";
+    string iFrConfig = "A000000000000000000000F5";
+    string iBfConfig = "A000000000000000000000F6";
     string componentFiles = "";
     string componentEmbeds = "";
     for (int i = 0; i < components.Length; i++) {
@@ -98,6 +104,7 @@ string _iosPbxproj(string name, string bundleId, string minIos, string[] compone
     b = b + "\t\t" + iBfXcfw + " = {isa = PBXBuildFile; fileRef = " + iFrXcfw + "; settings = {ATTRIBUTES = (Required,); }; };\n";
     b = b + "\t\t" + iBfEmbed + " = {isa = PBXBuildFile; fileRef = " + iFrXcfw + "; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); }; };\n";
     b = b + "\t\t" + iBfLibs + " = {isa = PBXBuildFile; fileRef = " + iFrLibs + "; };\n";
+    if (hasConfig) { b = b + "\t\t" + iBfConfig + " = {isa = PBXBuildFile; fileRef = " + iFrConfig + "; };\n"; }
     for (int i = 0; i < components.Length; i++) {
         b = b + "\t\tB2000000000000000000000" + i.ToString() + " = {isa = PBXBuildFile; fileRef = B1000000000000000000000" + i.ToString() + "; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); }; };\n";
     }
@@ -106,6 +113,7 @@ string _iosPbxproj(string name, string bundleId, string minIos, string[] compone
     b = b + "/* Begin PBXFileReference section */\n";
     b = b + "\t\t" + iFrMain + " = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = \"<group>\"; };\n";
     b = b + "\t\t" + iFrZpkg + " = {isa = PBXFileReference; lastKnownFileType = file; path = app.zpkg; sourceTree = \"<group>\"; };\n";
+    if (hasConfig) { b = b + "\t\t" + iFrConfig + " = {isa = PBXFileReference; lastKnownFileType = text; path = app.runtimeconfig.toml; sourceTree = \"<group>\"; };\n"; }
     b = b + "\t\t" + iFrXcfw + " = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = z42.framework; sourceTree = \"<group>\"; };\n";
     b = b + "\t\t" + iFrApp + " = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = " + name + ".app; sourceTree = BUILT_PRODUCTS_DIR; };\n";
     b = b + "\t\t" + iFrLibs + " = {isa = PBXFileReference; lastKnownFileType = folder; path = libs; sourceTree = \"<group>\"; };\n";
@@ -126,7 +134,7 @@ string _iosPbxproj(string name, string bundleId, string minIos, string[] compone
     b = b + "\t\t" + iRootGrp + " = {isa = PBXGroup; children = (";
     b = b + iSrcGrp + "," + iFwkGrp + "," + iProdGrp + ",); sourceTree = \"<group>\"; };\n";
     b = b + "\t\t" + iSrcGrp + " = {isa = PBXGroup; children = (";
-    b = b + iFrMain + "," + iFrZpkg + "," + iFrLibs + ",); path = " + name + "; sourceTree = \"<group>\"; };\n";
+    b = b + iFrMain + "," + iFrZpkg + "," + iFrLibs + "," + (hasConfig ? iFrConfig + "," : "") + "); path = " + name + "; sourceTree = \"<group>\"; };\n";
     b = b + "\t\t" + iFwkGrp + " = {isa = PBXGroup; children = (" + iFrXcfw + "," + componentFiles + "); name = Frameworks; sourceTree = \"<group>\"; };\n";
     b = b + "\t\t" + iProdGrp + " = {isa = PBXGroup; children = (" + iFrApp + ",); name = Products; sourceTree = \"<group>\"; };\n";
     b = b + "/* End PBXGroup section */\n\n";
@@ -154,7 +162,7 @@ string _iosPbxproj(string name, string bundleId, string minIos, string[] compone
 
     b = b + "/* Begin PBXResourcesBuildPhase section */\n";
     b = b + "\t\t" + iPhRes + " = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647;\n";
-    b = b + "\t\t\tfiles = (" + iBfZpkg + "," + iBfLibs + ",); runOnlyForDeploymentPostprocessing = 0; };\n";
+    b = b + "\t\t\tfiles = (" + iBfZpkg + "," + iBfLibs + "," + (hasConfig ? iBfConfig + "," : "") + "); runOnlyForDeploymentPostprocessing = 0; };\n";
     b = b + "/* End PBXResourcesBuildPhase section */\n\n";
 
     b = b + "/* Begin PBXSourcesBuildPhase section */\n";
@@ -190,30 +198,40 @@ string _iosPbxproj(string name, string bundleId, string minIos, string[] compone
     return b;
 }
 
-string _iosAppDelegateSwift(string name) {
-    // Generated AppDelegate: run the bundled app.zpkg IN-PROCESS via the embedded
-    // z42 runtime (Z42TestHost.runApp → z42_host_run_app — the same G6 embed core
-    // desktop --self-contained uses). iOS bundle resources are real filesystem
-    // paths, so app.zpkg + libs/ are referenced directly (no extraction). Off the
-    // main thread; the app's stdout goes to the device console.
+string _iosAppDelegateSwift() {
     string c = "import UIKit\n";
     c = c + "import z42\n\n";
+    c = c + "private func resolveAppFile(_ request: UnsafePointer<Z42FileRequest>?, _ writer: OpaquePointer?, _ data: UnsafeMutableRawPointer?) -> Int32 {\n";
+    c = c + "    guard let file = request?.pointee.file_name else { return Int32(Z42_FILE_ERROR) }\n";
+    c = c + "    let name = String(cString: file)\n";
+    c = c + "    let bundle = Bundle.main\n";
+    c = c + "    guard let url = bundle.url(forResource: name, withExtension: nil) ?? bundle.url(forResource: name, withExtension: nil, subdirectory: \"libs\") else { return Int32(Z42_FILE_NOT_FOUND) }\n";
+    c = c + "    do {\n";
+    c = c + "        let bytes = try Data(contentsOf: url)\n";
+    c = c + "        let status = bytes.withUnsafeBytes { z42_file_write(writer, $0.baseAddress?.assumingMemoryBound(to: UInt8.self), $0.count) }\n";
+    c = c + "        return status == Z42_HOST_OK ? Int32(Z42_FILE_FOUND) : Int32(Z42_FILE_ERROR)\n";
+    c = c + "    } catch { return Int32(Z42_FILE_ERROR) }\n";
+    c = c + "}\n\n";
     c = c + "@UIApplicationMain\n";
     c = c + "class AppDelegate: UIResponder, UIApplicationDelegate {\n";
     c = c + "    var window: UIWindow?\n\n";
     c = c + "    func application(_ application: UIApplication,\n";
     c = c + "                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {\n";
-    c = c + "        guard let zpkgPath = Bundle.main.path(forResource: \"app\", ofType: \"zpkg\") else {\n";
-    c = c + "            assertionFailure(\"app.zpkg not in bundle — build the z42 project first\")\n";
-    c = c + "            return false\n";
-    c = c + "        }\n";
-    c = c + "        let libs = Bundle.main.resourcePath.map { $0 + \"/libs\" }\n";
     c = c + "        DispatchQueue.global(qos: .userInitiated).async {\n";
     c = c + "            guard z42_linked_components_init() == 0 else { return }\n";
-    c = c + "            let code = zpkgPath.withCString { app in\n";
-    c = c + "                (libs ?? \"\").withCString { lib in z42_host_run_app(app, nil, lib, 0, nil) }\n";
+    c = c + "            var config = Z42HostConfig()\n";
+    c = c + "            config.abi_version = UInt32(Z42_HOST_ABI_VERSION)\n";
+    c = c + "            config.struct_size = UInt32(MemoryLayout<Z42HostConfig>.stride)\n";
+    c = c + "            config.file_resolver = resolveAppFile\n";
+    c = c + "            var host: OpaquePointer?\n";
+    c = c + "            guard z42_host_initialize(&config, &host) == Z42_HOST_OK else {\n";
+    c = c + "                NSLog(\"z42: %@\", String(cString: z42_host_last_error(nil).message))\n";
+    c = c + "                return\n";
     c = c + "            }\n";
-    c = c + "            NSLog(\"z42 app exited: \\(code)\")\n";
+    c = c + "            defer { _ = z42_host_shutdown(host) }\n";
+    c = c + "            if z42_host_run_app(host, \"app.zpkg\", nil, 0, nil) != Z42_HOST_OK {\n";
+    c = c + "                NSLog(\"z42: %@\", String(cString: z42_host_last_error(host).message))\n";
+    c = c + "            }\n";
     c = c + "        }\n";
     c = c + "        window = UIWindow(frame: UIScreen.main.bounds)\n";
     c = c + "        window?.rootViewController = UIViewController()\n";

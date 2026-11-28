@@ -1,6 +1,6 @@
 //! C ABI for host sessions, program loading and managed invocation.
 
-use super::{ZpkgResolver, abi_config, marshal, session};
+use super::{abi_config, marshal, session};
 
 use std::os::raw::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -287,20 +287,7 @@ pub unsafe extern "C" fn z42_host_last_error(_host: *mut Z42Host) -> Z42Error {
     snapshot_last_error()
 }
 
-/// Replace the Rust package resolver for subsequent loads.
-/// Rust clients can also supply the resolver in their initial configuration.
-///
-/// Returns `Z42HostStatus::Ok` on success or `NotInit` if no VM is
-/// currently initialized.
-pub fn install_zpkg_resolver(resolver: Arc<dyn ZpkgResolver>) -> Z42HostStatus {
-    respond(
-        "install_zpkg_resolver",
-        session::current().and_then(|token| session::set_resolver(token, resolver)),
-        |_| {},
-    )
-}
-
-/// Replace the file system for subsequent loads after validating its corelib.
+/// Replace the application's VFS for subsequent loads.
 pub fn install_vfs(vfs: Arc<dyn crate::pal::fs::Vfs>) -> Z42HostStatus {
     respond(
         "install_vfs",
@@ -341,85 +328,47 @@ fn classify_config_error(e: abi_config::ConfigError) -> Z42HostStatus {
     }
 }
 
-// ── One-shot embedded app run (add-embedded-app-run) ─────────────────────────
-//
-// Run an app.zpkg embedded (self-contained via `crate::host::run_app` — its own
-// VmContext, independent of the handle-based load/invoke API above). The C entry
-// for native test-host shells (desktop C / Swift / JNI): the same app-run core
-// the z42vm binary and `z42-host::run_app` use, so all platforms run apps
-// identically. Returns a process-style exit code (0 = ran ok; non-zero on
-// load/run error, message on stderr). `entry` / `libs_dir` may be NULL;
-// `argv[0..argc]` are forwarded to the app's `GetCommandLineArgs()`.
+/// Run a packed application whose logical name is resolved by the session.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn z42_host_run_app(
-    app_zpkg: *const c_char,
+    host: *mut Z42Host,
+    name: *const c_char,
     entry: *const c_char,
-    libs_dir: *const c_char,
-    argc: std::os::raw::c_int,
+    argc: usize,
     argv: *const *const c_char,
-) -> i32 {
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        let cstr = |p: *const c_char| -> Option<String> {
-            if p.is_null() {
-                None
-            } else {
-                unsafe { std::ffi::CStr::from_ptr(p) }
-                    .to_str()
-                    .ok()
-                    .map(str::to_owned)
-            }
-        };
-        let app = match cstr(app_zpkg) {
-            Some(s) => s,
-            None => {
-                eprintln!("z42_host_run_app: app_zpkg is NULL");
-                return 2;
-            }
-        };
-        let entry_owned = cstr(entry);
-        let libs = cstr(libs_dir).map(std::path::PathBuf::from);
-        let mut prog_args: Vec<String> = Vec::new();
-        if !argv.is_null() && argc > 0 {
-            for i in 0..argc as isize {
-                let p = unsafe { *argv.offset(i) };
-                if let Some(s) = cstr(p) {
-                    prog_args.push(s);
-                }
-            }
+) -> Z42HostStatus {
+    guard(|| {
+        let bad_input = |message| set_error(Z42HostStatus::BadConfig, message);
+        if name.is_null() || argc > isize::MAX as usize / std::mem::size_of::<*const c_char>()
+            || (argc != 0 && argv.is_null())
+        {
+            return bad_input("expected an application name and a valid argument array");
         }
-        let opts = crate::composition::embedded_app_options(&app, libs.as_deref(), None, prog_args);
-        let run_vm = move || -> i32 {
-            let result = crate::host::run_app(&app, entry_owned.as_deref(), opts);
-            // runtime-audit P0-4: fatal VM error → its report + the fixed code.
-            if let Some(report) = crate::exec::stack_guard::take_report() {
-                eprintln!("z42_host_run_app: {report}");
-                return crate::exec::stack_guard::EXIT_CODE;
-            }
-            match result {
-                Ok(()) => 0,
-                Err(e) => {
-                    eprintln!("z42_host_run_app: {e:#}");
-                    1
-                }
-            }
+        let Ok(name) = (unsafe { std::ffi::CStr::from_ptr(name) }).to_str() else {
+            return bad_input("application name must be UTF-8");
         };
-        // The interpreter uses the native stack. Give it a configured stack
-        // independent of the smaller caller stacks on iOS and Android.
-        let embed_stack = crate::config::runtime_config().vm_thread_stack_size();
-        match crate::pal::thread::run_with_stack("z42-embedded-run", embed_stack, run_vm) {
-            Ok(code) => code,
-            Err(crate::pal::thread::RunError::Panicked) => {
-                eprintln!("z42_host_run_app: VM thread panicked (see stderr above)");
-                70
-            }
-            Err(crate::pal::thread::RunError::Spawn(e)) => {
-                eprintln!("z42_host_run_app: spawn VM thread failed: {e}");
-                71
-            }
+        let entry = if entry.is_null() {
+            None
+        } else {
+            let Ok(entry) = (unsafe { std::ffi::CStr::from_ptr(entry) }).to_str() else {
+                return bad_input("entry name must be UTF-8");
+            };
+            Some(entry)
+        };
+        let args = if argc == 0 { &[] } else { unsafe { std::slice::from_raw_parts(argv, argc) } };
+        let mut arguments = Vec::new();
+        if arguments.try_reserve_exact(argc).is_err() {
+            return bad_input("too many application arguments");
         }
-    }));
-    outcome.unwrap_or_else(|_| {
-        eprintln!("z42_host_run_app: internal panic crossed FFI");
-        70
+        for &arg in args {
+            if arg.is_null() {
+                return bad_input("application arguments must not be NULL");
+            }
+            let Ok(arg) = (unsafe { std::ffi::CStr::from_ptr(arg) }).to_str() else {
+                return bad_input("application arguments must be UTF-8");
+            };
+            arguments.push(arg.to_owned());
+        }
+        respond("z42_host_run_app", session::run_app(host as usize, name, entry, arguments), |_| {})
     })
 }

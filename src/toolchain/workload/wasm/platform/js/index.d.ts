@@ -31,6 +31,9 @@ export interface Z42VMOptions {
 export class Z42VM {
     constructor(options?: Z42VMOptions);
 
+    /** Execute a packed application using the file resolver and package entry by default. */
+    runApp(fileName: string, entry: string | undefined, args: string[]): void;
+
     /** Parse a `.zbc` byte buffer into a loaded module. */
     loadZbc(bytes: Uint8Array): Z42VMModule;
     loadBytes(bytes: Uint8Array, fileName?: string): Z42VMModule;

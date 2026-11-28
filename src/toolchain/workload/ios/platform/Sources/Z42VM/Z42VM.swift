@@ -127,6 +127,30 @@ public final class Z42VM {
 
     // ── load_zbc / resolve_entry / invoke ─────────────────────────────
 
+    /// Run a packed application whose bytes are supplied by this VM's resolver.
+    public func runApp(_ fileName: String, entry: String? = nil, args: [String] = []) throws {
+        guard let h = handle else { throw Z42VMError.notInit("VM already disposed") }
+        guard !fileName.contains("\0"), entry?.contains("\0") != true,
+              !args.contains(where: { $0.contains("\0") }) else {
+            throw Z42VMError.badConfig("application names and arguments must not contain NUL")
+        }
+        let owned = args.map { strdup($0) }
+        defer { for item in owned { free(item) } }
+        guard !owned.contains(where: { $0 == nil }) else {
+            throw Z42VMError.internal("cannot allocate application arguments")
+        }
+        let argv = owned.map { $0.map { UnsafePointer($0) } }
+        let status = argv.withUnsafeBufferPointer { buffer in
+            fileName.withCString { name in
+                if let entry {
+                    return entry.withCString { z42_host_run_app(h, name, $0, buffer.count, buffer.baseAddress) }
+                }
+                return z42_host_run_app(h, name, nil, buffer.count, buffer.baseAddress)
+            }
+        }
+        guard status == Z42_HOST_OK else { throw Self.lastError(prefix: "z42_host_run_app") }
+    }
+
     public func loadZbc(_ bytes: Data) throws -> Z42VMModule {
         try loadBytes(bytes)
     }

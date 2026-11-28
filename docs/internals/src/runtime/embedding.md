@@ -107,7 +107,7 @@ Rust 和 C 两个适配层共用 `session.rs` 的会话操作。会话持有配�
 `loader::FileResolver` 是宿主提供启动文件的契约。C 适配层用借用 writer 将字节同步交付给 loader，
 Rust 和 Wasm 共用同一个 trait。启动先读可选运行配置，再沿 ZPKG 的 `DEPS.file` 遍历依赖。一个加载单元内按精确文件名去重，
 包的命名空间用于符号查找。
-C 宿主在回调里选择依赖文件来源。Rust 文件宿主和 CLI 可向 loader 传入明确的 VFS 与搜索目录。
+嵌入宿主在回调里选择启动文件来源。应用执行期间的文件操作继续通过 VFS。独立 CLI 使用显式 VFS 与搜索目录加载文件。
 从文件系统准备惰性候选时，ZPKG 的显式依赖同样按 `DEPS.file` 查找。缺少依赖文件时该依赖保持未解析，
 即使搜索目录里有声明相同命名空间的包。
 
@@ -141,8 +141,7 @@ C 槽位持有函数指针与宿主管理的 `user_data`，Rust 槽位持有 `Ar
 于是实现里可以一行写成 `return set_error(...)`。
 
 panic 兜底靠 `guard()`：整个函数体包在 `catch_unwind(AssertUnwindSafe(..))` 里，
-Err 分支翻译成 `ERR_INTERNAL` 加一条稳定消息。`z42_host_run_app` 因为返回 `i32` 而不是状态码，
-自己单独 `catch_unwind`，panic 返回 70。
+Err 分支翻译成 `ERR_INTERNAL` 加一条稳定消息。一次性启动也使用相同的状态码。
 
 ### 入口执行错误
 
@@ -156,7 +155,7 @@ Err 分支翻译成 `ERR_INTERNAL` 加一条稳定消息。`z42_host_run_app` �
 
 ### 执行模式
 
-`exec_mode` 在宿主初始化时检查合法性和构建支持。程序准备阶段验证组件来源与 ABI，执行阶段使用 `LoadedProgram` 记录的模式。一次性 `z42_host_run_app` 使用构建默认模式。
+`exec_mode` 在宿主初始化时检查合法性和构建支持。程序准备阶段验证组件来源与 ABI，执行阶段使用 `LoadedProgram` 记录的模式。`z42_host_run_app` 使用当前会话的执行模式。
 
 ---
 
@@ -180,8 +179,6 @@ pub struct HostConfig {
     pub exec_mode:     ExecMode,
     pub stdout:        Option<Box<dyn Fn(&[u8]) + Send + Sync + 'static>>,
     pub stderr:        Option<Box<dyn Fn(&[u8]) + Send + Sync + 'static>>,
-    pub search_paths:  Vec<PathBuf>,
-    pub zpkg_resolver: Option<Arc<dyn ZpkgResolver>>,
     pub file_resolver: Option<Arc<dyn FileResolver>>,
     pub vfs:           Option<Arc<dyn Vfs>>,   // VM 的文件系统；None = pal::fs::default_vfs()
 }
@@ -189,15 +186,14 @@ pub struct HostConfig {
 impl Host {
     pub fn new(cfg: HostConfig) -> Result<Self, HostError>;
     pub fn load_zbc(&self, bytes: &[u8]) -> Result<Module, HostError>;
-    pub fn load_zbc_path<P: AsRef<Path>>(&self, path: P) -> Result<Module, HostError>;
+    pub fn load_bytes(&self, name: Option<&str>, bytes: &[u8]) -> Result<Module, HostError>;
+    pub fn run_app(&self, name: &str, entry: Option<&str>, args: Vec<String>) -> Result<(), HostError>;
     pub fn resolve_entry(&self, m: &Module, fqn: &str) -> Result<Entry, HostError>;
     pub fn invoke(&self, e: &Entry, args: &[Value]) -> Result<Value, HostError>;
 }   // Drop 自动 shutdown
 ```
 
-另有三组自由函数与类型：`read_zpkg_namespaces()`（读 NSPC，无需 VM）、
-`run_app()`（一次性跑 app，对应 C 的 `z42_host_run_app`）、
-内置 resolver `MapResolver`（`HashMap` eager，移动 / wasm 用）与 `SearchPathsResolver`（包文件系统扫描）。
+内置 `MapResolver` 按文件名查找宿主预先读入内存的启动文件。`Host::run_app` 和 C 一次性入口共用会话服务。
 
 Rust 接口直接调用共享会话操作。应用提供的 VFS、resolver 与两个独立的 Rust 输出闭包在会话发布前准备好。
 失败以 `HostError` 返回，C API 的线程局部最近错误由 C 适配层独立维护。
@@ -221,7 +217,7 @@ facade 的 API 细节由各平台自己定，这里只规定最小语义契约�
 - `workload/desktop/shell/apphost_embed.c`（81 行）—— 自己解析可执行文件所在目录，
   跑同目录下的 `app.zpkg` + `./libs`，`z42 publish --self-contained` 直接拷它，发布时不编译。
 
-`z42_host_run_app` 和 Rust 一次性入口共享应用侧车、VFS 默认值和搜索目录的准备。
+`z42_host_run_app` 和 `Host::run_app` 在调用线程收集启动包与配置，再执行 VM。目录与资源的检索只发生在宿主回调中。
 C 入口在启动 VM 线程前解析进程配置，专用栈大小取 `thread-stack-bytes`，默认 16 MiB。
 `z42_host_run_app` 在 native 平台上 spawn 一条
 `z42-embedded-run` 线程再 join。原因：解释器在 native 调用栈上递归（一次 z42 调用一个 native 帧），

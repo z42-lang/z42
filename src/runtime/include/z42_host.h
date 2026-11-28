@@ -23,7 +23,7 @@ extern "C" {
 
 /* ── Version ─────────────────────────────────────────────────────────────── */
 
-#define Z42_HOST_ABI_VERSION 4
+#define Z42_HOST_ABI_VERSION 5
 
 /* ── Opaque handles ──────────────────────────────────────────────────────── */
 
@@ -212,19 +212,14 @@ Z42Error z42_host_last_error(Z42HostRef host);
 Z42HostStatus z42_host_shutdown(Z42HostRef host);
 
 /*
- * One-shot: load an app (.zbc / .zpkg) at `app_path` and run its
- * entry, then tear down.
- *
- *   app_path  path to the application (required)
- *   entry     entry FQN override, or NULL for the app's baked-in entry
- *   libs_dir  stdlib `libs/` dir (holds z42.core.zpkg + deps), or NULL
- *   argc/argv program args forwarded to the app's GetCommandLineArgs()
- *
- * Does NOT use the Z42HostRef handle (it builds + tears down its own VM).
- * Returns a process-style exit code: 0 ok, 1 run error, 2 null app, 70 panic.
+ * Run a packed application by its logical file name in this host session.
+ * The resolver supplies the app, its optional runtime config and dependencies.
+ * entry may be NULL for the package entry. argv is the app's argument list.
+ * The resolver runs on the caller. On native platforms the VM executes on a
+ * configured stack, so output sinks can run on that execution thread.
  */
-int z42_host_run_app(const char* app_path, const char* entry,
-                     const char* libs_dir, int argc, const char* const* argv);
+Z42HostStatus z42_host_run_app(Z42HostRef host, const char* name, const char* entry,
+                          size_t argc, const char* const* argv);
 
 #ifdef __cplusplus
 } /* extern "C" */

@@ -1,7 +1,7 @@
 /* Generic self-contained z42 app host (embed model) — the SELF-CONTAINED
  * counterpart to the spawn apphost (workload/desktop/platform/apphost, which
  * execs an external z42vm). This one links libz42 and runs the app IN-PROCESS
- * via z42_host_run_app (the G6 embed core), so the published app carries no
+ * via the host file resolver, so the published app carries no
  * dependency on an installed z42vm.
  *
  * Generic + prebuilt: it resolves its OWN executable directory and runs the
@@ -28,9 +28,7 @@
 #  include <unistd.h>
 #endif
 
-extern int z42_host_run_app(const char *app_zpkg, const char *entry,
-                            const char *libs_dir, int argc,
-                            const char *const *argv);
+#include "app_files.h"
 
 /* Fill `dir` with the directory containing this executable. Returns 0 on ok. */
 static int exe_dir(char *dir, size_t n) {
@@ -81,6 +79,6 @@ int main(int argc, char **argv) {
     snprintf(libs, sizeof libs, "%s/libs", dir);
 #endif
     /* Forward argv[1..] to the app's GetCommandLineArgs(). */
-    return z42_host_run_app(app, NULL, libs, argc - 1,
+    return run_embedded_app(app, libs, argc - 1,
                             (const char *const *)(argv + 1));
 }

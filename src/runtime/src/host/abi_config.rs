@@ -10,7 +10,7 @@ use std::sync::Arc;
 use super::{FileKind, FileResolver, session::SessionConfig};
 
 /// Wire-compatible version of `Z42_HOST_ABI_VERSION` from the C header.
-pub const Z42_HOST_ABI_VERSION: u32 = 4;
+pub const Z42_HOST_ABI_VERSION: u32 = 5;
 
 /// `Z42WriteSink` callback. `Option` so a null function pointer maps to
 /// "use the configured default" (real stdout / accumulating sink / etc.).
@@ -185,8 +185,6 @@ pub(super) unsafe fn validate(
     };
     let resolved = SessionConfig {
         exec_mode,
-        search_paths: Vec::new(),
-        zpkg_resolver: None,
         file_resolver,
         vfs: crate::pal::fs::default_vfs(),
     };

@@ -102,7 +102,17 @@ static int32_t file_resolver_trampoline(
 static void invoke_sink(jobject handler_global, const char* bytes, size_t length) {
     if (!g_jvm || !handler_global) return;
     JNIEnv* env = NULL;
-    if ((*g_jvm)->GetEnv(g_jvm, (void**)&env, JNI_VERSION_1_6) != JNI_OK) return;
+    jint result_getenv = (*g_jvm)->GetEnv(g_jvm, (void**)&env, JNI_VERSION_1_6);
+    int attached = result_getenv == JNI_EDETACHED;
+    if (attached) {
+#if defined(__ANDROID__)
+        if ((*g_jvm)->AttachCurrentThread(g_jvm, &env, NULL) != JNI_OK) return;
+#else
+        if ((*g_jvm)->AttachCurrentThread(g_jvm, (void**)&env, NULL) != JNI_OK) return;
+#endif
+    } else if (result_getenv != JNI_OK) {
+        return;
+    }
 
     jbyteArray arr = (*env)->NewByteArray(env, (jsize)length);
     (*env)->SetByteArrayRegion(env, arr, 0, (jsize)length, (const jbyte*)bytes);
@@ -115,6 +125,7 @@ static void invoke_sink(jobject handler_global, const char* bytes, size_t length
     if (result) (*env)->DeleteLocalRef(env, result);
     (*env)->DeleteLocalRef(env, arr);
     (*env)->DeleteLocalRef(env, cls);
+    if (attached) (*g_jvm)->DetachCurrentThread(g_jvm);
 }
 
 static void stdout_sink_trampoline(const char* bytes, size_t length, void* user_data) {
@@ -302,53 +313,62 @@ Java_io_z42_vm_Z42VM_nativeShutdown(JNIEnv* env, jobject self, jlong handle) {
     free(h);
 }
 
-/* ── one-shot embedded app-run bridge (add-wasm-testhost G6) ──────────────
- *
- * `io.z42.vm.Z42TestHost.runApp` → z42_host_run_app: load a bundled app.zpkg
- * and run its entry (no Z42VM handle — it builds + tears down its own VM),
- * sourcing the stdlib from `libsDir`. Android has a real filesystem, so the
- * agent + stdlib + bundle are copied out of assets to cacheDir and referenced
- * by path (no VFS). The agent writes its JSON report to the out-path arg; the
- * caller reads it back. Same core (z42::host::run_app) as desktop / iOS.
- */
-JNIEXPORT jint JNICALL
-Java_io_z42_vm_Z42TestHost_nativeRunApp(
-    JNIEnv* env, jclass clazz,
-    jstring appPath, jstring entry, jstring libsDir, jobjectArray args
+static char* copy_app_string(JNIEnv* env, jbyteArray value) {
+    jsize len = (*env)->GetArrayLength(env, value);
+    if (len <= 0) return NULL;
+    char* buffer = malloc((size_t)len);
+    if (!buffer) return NULL;
+    (*env)->GetByteArrayRegion(env, value, 0, len, (jbyte*)buffer);
+    if ((*env)->ExceptionCheck(env) || buffer[len - 1] != '\0') {
+        free(buffer);
+        return NULL;
+    }
+    return buffer;
+}
+
+JNIEXPORT void JNICALL
+Java_io_z42_vm_Z42VM_nativeRunApp(
+    JNIEnv* env, jobject self, jlong handle,
+    jbyteArray name, jbyteArray entry, jobjectArray args
 ) {
-    (void)clazz;
-    const char* app  = (*env)->GetStringUTFChars(env, appPath, NULL);
-    const char* ent  = entry   ? (*env)->GetStringUTFChars(env, entry, NULL)   : NULL;
-    const char* libs = libsDir ? (*env)->GetStringUTFChars(env, libsDir, NULL) : NULL;
-
-    jsize argc = args ? (*env)->GetArrayLength(env, args) : 0;
-    size_t slots = (size_t)(argc > 0 ? argc : 1);
-    const char** argv = (const char**)calloc(slots, sizeof(char*));
-    jstring* jargs = (jstring*)calloc(slots, sizeof(jstring));
-    for (jsize i = 0; i < argc; i++) {
-        jargs[i] = (jstring)(*env)->GetObjectArrayElement(env, args, i);
-        argv[i] = (*env)->GetStringUTFChars(env, jargs[i], NULL);
+    (void)self;
+    Z42Handle* h = (Z42Handle*)(uintptr_t)handle;
+    if (!h) {
+        throw_z42_vm_exception(env, Z42_HOST_ERR_NOT_INIT, "VM is closed");
+        return;
     }
-
-    // fix-android-embed-oom: the embedded test-host runs the whole corpus, each
-    // golden in a fresh VmContext (heap + full stdlib). The agent defaults to
-    // parallel workers (= emulator cores), so peak memory = outer agent + N
-    // golden contexts → the low-memory-killer killed the app (~1.2GB RSS on the
-    // emulator). Force sequential here (peak = outer + 1 context) unless the
-    // caller set it explicitly (overwrite=0). Same-process setenv → the agent's
-    // getenv sees it before it runs.
-    setenv("Z42_TEST_JOBS", "1", 0);
-
-    int rc = z42_host_run_app(app, ent, libs, (int)argc, argv);
-
-    for (jsize i = 0; i < argc; i++) {
-        (*env)->ReleaseStringUTFChars(env, jargs[i], argv[i]);
-        (*env)->DeleteLocalRef(env, jargs[i]);
+    char* app = copy_app_string(env, name);
+    char* ent = entry ? copy_app_string(env, entry) : NULL;
+    jsize argc = (*env)->GetArrayLength(env, args);
+    char** argv = argc == 0 ? NULL : calloc((size_t)argc, sizeof(char*));
+    jsize count = 0;
+    Z42HostStatus status = Z42_HOST_ERR_INTERNAL;
+    if (app && (!entry || ent) && (argc == 0 || argv)) {
+        for (; count < argc; ++count) {
+            jbyteArray arg = (jbyteArray)(*env)->GetObjectArrayElement(env, args, count);
+            if (!arg) break;
+            argv[count] = copy_app_string(env, arg);
+            (*env)->DeleteLocalRef(env, arg);
+            if (!argv[count]) break;
+        }
+        if (count == argc) {
+            status = z42_host_run_app(h->host, app, ent, (size_t)argc, (const char* const*)argv);
+            if (status != Z42_HOST_OK && !(*env)->ExceptionCheck(env)) throw_last_error(env);
+        }
     }
+    for (jsize i = 0; i < count; ++i) free(argv[i]);
     free(argv);
-    free(jargs);
-    (*env)->ReleaseStringUTFChars(env, appPath, app);
-    if (ent)  (*env)->ReleaseStringUTFChars(env, entry, ent);
-    if (libs) (*env)->ReleaseStringUTFChars(env, libsDir, libs);
-    return (jint)rc;
+    free(ent);
+    free(app);
+    if (status != Z42_HOST_OK && !(*env)->ExceptionCheck(env)) {
+        throw_z42_vm_exception(env, status, "cannot prepare the application arguments");
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_io_z42_vm_Z42TestHost_nativeLimitWorkers(JNIEnv* env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    // The embedded corpus otherwise starts one VM per emulator core and can exceed its memory budget.
+    setenv("Z42_TEST_JOBS", "1", 0);
 }
