@@ -5,7 +5,6 @@
 namespace Demo;
 
 using Std;
-using Std.IO;
 
 class Box<X> where X : Delegate {
     public X[] Items;
@@ -36,12 +35,12 @@ void Main() {
     k.Give((int n) => { t.N = t.N + n; });      // lambda 经代换签名 target-type 成 Action<int>
     Action<int> g = k.Grab();
     g(5);
-    Console.WriteLine(t.N.ToString());          // 5
-    Console.WriteLine(k.Snapshot().Length.ToString());   // 4
+    Assert.Equal(5, t.N);          // 5
+    Assert.Equal(4, k.Snapshot().Length);   // 4
 
     Closed c = new Closed();
     c.Put((int x) => x * 2);
-    Console.WriteLine(c.Get()(21).ToString());  // 42
+    Assert.Equal(42, c.Get()(21));  // 42
 }
 
 class Tally { public int N; }

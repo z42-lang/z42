@@ -1,6 +1,5 @@
 namespace DemoInterfaceAncestryApp;
 
-using Std.IO;
 using DemoInterfaceChildren;
 
 void Main() {
@@ -20,5 +19,4 @@ void Main() {
     Assert.Equal(2, implemented.Length);
     Assert.Equal(typeof(IChild<string>), implemented[0]);
     Assert.Equal(typeof(DemoInterfaceParents.IMarker<string>), implemented[1]);
-    Console.WriteLine("OK");
 }

@@ -1,6 +1,8 @@
 //! Static storage and generation invalidation, independent of execution.
-use crate::object::Value;
-use super::{StaticTable, CctorRegistry};
+use std::sync::Arc;
+
+use crate::object::{TypeDesc, Value};
+use super::{StaticTable, CctorRegistry, StaticUnionSlot};
 pub struct StaticFields<'a> { table: &'a StaticTable, cctors: &'a CctorRegistry }
 impl<'a> StaticFields<'a> {
     #[inline]
@@ -22,6 +24,14 @@ impl StaticFields<'_> {
     /// load and by hot paths on cache miss (cross-zpkg lazy fields).
     pub fn resolve(&self, name: &str) -> crate::metadata::ids::tokens::StaticFieldId {
         self.table.resolve(name)
+    }
+
+    pub(crate) fn union_slot(&self, field: &str) -> Option<Arc<StaticUnionSlot>> {
+        self.table.union_slot(field)
+    }
+
+    pub(crate) fn register_union(&self, field: &str, ty: Arc<TypeDesc>) -> anyhow::Result<Arc<StaticUnionSlot>> {
+        self.table.register_union(field, ty)
     }
 
     /// Read a user-class static field by name. Unset fields read as `Value::Null`.

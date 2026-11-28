@@ -1,6 +1,5 @@
 namespace Demo.McskewApp;
 
-using Std.IO;
 using Demo.McskewTarget;
 
 // fix-silent-symbol-resolution 站点 ③：构造器解析不到时不再照常写「未经构造」的对象。
@@ -14,10 +13,9 @@ using Demo.McskewTarget;
 // 的类不可能接受实参），抛可 catch 的 MissingSymbolException。
 void Main() {
     try {
-        Widget w = new Widget(5);
-        Console.WriteLine("constructed " + w.V.ToString());
+        new Widget(5);
     } catch (MissingSymbolException e) {
-        Console.WriteLine("caught MissingSymbolException");
+        return;
     }
-    Console.WriteLine("after");
+    Assert.Fail("expected MissingSymbolException");
 }

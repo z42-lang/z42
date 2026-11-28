@@ -19,7 +19,6 @@
 // 「把整条路堵死」也会让正例变绿。
 namespace Demo;
 using Std;
-using Std.IO;
 using Std.Reflection;
 
 struct Point { public int x; public int y; }
@@ -33,9 +32,10 @@ FieldInfo field(Type t, string name) {
     return null;
 }
 
-void setAndReport(string what, FieldInfo f, object target, object v) {
-    try { f.SetValue(target, v); Console.WriteLine(what + ": no throw"); }
-    catch (Exception e) { Console.WriteLine(what + ": threw"); }
+void CheckRejectedWrite(string what, FieldInfo f, object target, object v) {
+    try { f.SetValue(target, v); }
+    catch (Exception e) { return; }
+    Assert.Fail(what + " accepted an incompatible value");
 }
 
 void Main() {
@@ -45,12 +45,12 @@ void Main() {
     FieldInfo pt = field(typeof(Holder), "pt");
 
     object i42 = 42;
-    setAndReport("obj struct field <- int", pt, h, i42);
+    CheckRejectedWrite("obj struct field <- int", pt, h, i42);
     Assert.Equal(11, h.pt.x);           // 🔴 修前这里是 42（半写）
     Assert.Equal(22, h.pt.y);
 
     object s = "hello";
-    setAndReport("obj struct field <- string", pt, h, s);
+    CheckRejectedWrite("obj struct field <- string", pt, h, s);
     Assert.Equal(11, h.pt.x);
 
     // 回归门：真 Point 照旧写得进
@@ -59,7 +59,6 @@ void Main() {
     pt.SetValue(h, bp);
     Assert.Equal(99, h.pt.x);
     Assert.Equal(88, h.pt.y);
-    Console.WriteLine("obj struct field <- Point: ok");
 
     // ── ② 装箱 struct 的嵌套 struct 叶子（兄弟路径，逐字同款的洞）──────
     Line L = new Line();
@@ -67,7 +66,7 @@ void Main() {
     object boxed = L;
     FieldInfo fa = field(typeof(Line), "a");
 
-    setAndReport("nested struct leaf <- int", fa, boxed, i42);
+    CheckRejectedWrite("nested struct leaf <- int", fa, boxed, i42);
     Point got = (Point)fa.GetValue(boxed);
     Assert.Equal(11, got.x);            // 🔴 修前这里是 42
     Assert.Equal(22, got.y);
@@ -77,10 +76,8 @@ void Main() {
     Point got2 = (Point)fa.GetValue(boxed);
     Assert.Equal(99, got2.x);
     Assert.Equal(88, got2.y);
-    Console.WriteLine("nested struct leaf <- Point: ok");
 
     // ── ③ 回归门：基元字段照旧（不受本刀影响）──────────────────────────
     field(typeof(Holder), "n").SetValue(h, i42);
     Assert.Equal(42, h.n);
-    Console.WriteLine("prim field still writable");
 }

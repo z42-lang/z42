@@ -1,7 +1,6 @@
 namespace Demo.IfovApp;
 
 using Std;
-using Std.IO;
 using Demo.IfovTarget;
 
 // 跨包基类 + 本包新增重载：Get(int) 不得占用 B0 的裸键槽。
@@ -22,20 +21,20 @@ class Mine : IFoo<string> {
 
 void Main() {
     IPlain w = new W();
-    Console.WriteLine(w.Get("a"));
+    Assert.Equal("W.str:a", w.Get("a"));
     IFoo<int> xi = new X();
     IFoo<string> xs = new X();
-    Console.WriteLine(xi.Get(1));
-    Console.WriteLine(xs.Get("b"));
+    Assert.Equal("X.int:1", xi.Get(1));
+    Assert.Equal("X.str:b", xs.Get("b"));
     B0 b = new D0();
-    Console.WriteLine(b.Get("c"));
+    Assert.Equal("B0.str:c", b.Get("c"));
     IPlain d = new D0();
-    Console.WriteLine(d.Get("d"));
+    Assert.Equal("B0.str:d", d.Get("d"));
     IPlain w2 = new W2();
-    Console.WriteLine(w2.Get("e"));
+    Assert.Equal("W2.str:e", w2.Get("e"));
     IFoo<string> m = new Mine();
-    Console.WriteLine(m.Get("f"));
+    Assert.Equal("Mine.str:f", m.Get("f"));
     // 调用点在依赖包里（接口槽键由依赖包的编译器发，实现在本包）。
-    Console.WriteLine(Calls.ViaPlain(new W2(), "g"));
-    Console.WriteLine(Calls.ViaFoo<string>(new Mine(), "h"));
+    Assert.Equal("W2.str:g", Calls.ViaPlain(new W2(), "g"));
+    Assert.Equal("Mine.str:h", Calls.ViaFoo<string>(new Mine(), "h"));
 }

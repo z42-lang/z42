@@ -1,6 +1,5 @@
 namespace Demo.MtskewApp;
 
-using Std.IO;
 using Demo.MtskewTarget;
 
 // fix-silent-symbol-resolution 站点 ②：`new` 一个解析不到的类型不再合成零字段空壳。
@@ -12,10 +11,9 @@ using Demo.MtskewTarget;
 // 必须是「类型解析不到」这一条。
 void Main() {
     try {
-        Gadget g = new Gadget();
-        Console.WriteLine("constructed " + g.V.ToString());
+        new Gadget();
     } catch (MissingSymbolException e) {
-        Console.WriteLine("caught MissingSymbolException");
+        return;
     }
-    Console.WriteLine("after");
+    Assert.Fail("expected MissingSymbolException");
 }

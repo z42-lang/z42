@@ -32,8 +32,7 @@ using Std.Encoding;
 
 /// SHA-256 哈希（FIPS 180-4），纯脚本实现。
 ///
-/// 状态用 `long`（i64）保存，每一步运算边界都掩码到 32 位——z42 的 `int` 是有符号 i32，
-/// 消息表加法会溢出。
+/// 32 位字以零扩展的 `long` 保存，累加和循环移位截取低 32 位。
 public static class Sha256 {
     // ── Public API ───────────────────────────────────────────────────────────
 
@@ -147,12 +146,12 @@ public static class Sha256 {
             long b1 = (long)((int)block[o + 1] & 0xFF);
             long b2 = (long)((int)block[o + 2] & 0xFF);
             long b3 = (long)((int)block[o + 3] & 0xFF);
-            w[t] = ((b0 << 24) | (b1 << 16) | (b2 << 8) | b3) & 0xFFFFFFFFL;
+            w[t] = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
             t = t + 1;
         }
         while (t < 64) {
-            long s0 = (_rotr(w[t - 15], 7) ^ _rotr(w[t - 15], 18) ^ (w[t - 15] >> 3)) & 0xFFFFFFFFL;
-            long s1 = (_rotr(w[t - 2],  17) ^ _rotr(w[t - 2],  19) ^ (w[t - 2]  >> 10)) & 0xFFFFFFFFL;
+            long s0 = _rotr(w[t - 15], 7) ^ _rotr(w[t - 15], 18) ^ (w[t - 15] >> 3);
+            long s1 = _rotr(w[t - 2], 17) ^ _rotr(w[t - 2], 19) ^ (w[t - 2] >> 10);
             w[t] = (w[t - 16] + s0 + w[t - 7] + s1) & 0xFFFFFFFFL;
             t = t + 1;
         }
@@ -162,11 +161,11 @@ public static class Sha256 {
 
         int i = 0;
         while (i < 64) {
-            long S1 = (_rotr(e, 6) ^ _rotr(e, 11) ^ _rotr(e, 25)) & 0xFFFFFFFFL;
-            long ch = ((e & f) ^ ((e ^ 0xFFFFFFFFL) & g)) & 0xFFFFFFFFL;
+            long S1 = _rotr(e, 6) ^ _rotr(e, 11) ^ _rotr(e, 25);
+            long ch = (e & f) ^ ((~e) & g);
             long t1 = (hh + S1 + ch + k[i] + w[i]) & 0xFFFFFFFFL;
-            long S0 = (_rotr(a, 2) ^ _rotr(a, 13) ^ _rotr(a, 22)) & 0xFFFFFFFFL;
-            long maj = ((a & b) ^ (a & c) ^ (b & c)) & 0xFFFFFFFFL;
+            long S0 = _rotr(a, 2) ^ _rotr(a, 13) ^ _rotr(a, 22);
+            long maj = (a & b) ^ (a & c) ^ (b & c);
             long t2 = (S0 + maj) & 0xFFFFFFFFL;
 
             hh = g;
@@ -192,7 +191,7 @@ public static class Sha256 {
     }
 
     static long _rotr(long x, int n) {
-        long masked = x & 0xFFFFFFFFL;
-        return ((masked >> n) | (masked << (32 - n))) & 0xFFFFFFFFL;
+        // The schedule and working state supply zero-extended 32-bit words.
+        return ((x >> n) | (x << (32 - n))) & 0xFFFFFFFFL;
     }
 }

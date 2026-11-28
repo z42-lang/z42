@@ -1,6 +1,5 @@
 namespace Demo.EtaApp;
 
-using Std.IO;
 using Demo.EtaTarget;
 
 class MyCommand : Command {
@@ -15,10 +14,10 @@ class MyCommand : Command {
 
 void Main() {
     MyCommand c = new MyCommand();
-    Console.WriteLine(c.Log);
-    Console.WriteLine(c.Os.Inner.Name);
-    Console.WriteLine(Command.Kind(1));
-    Console.WriteLine(Command.Kind<int>(1, tag: "!"));
-    Console.WriteLine(Pick(1));
-    Console.WriteLine(Pick<int>(1));
+    Assert.Equal("[os:String:target os][jobs:Int32:][plain]", c.Log);
+    Assert.Equal("os:String:target os", c.Os.Inner.Name);
+    Assert.Equal("plain", Command.Kind(1));
+    Assert.Equal("gen:Int32!", Command.Kind<int>(1, tag: "!"));
+    Assert.Equal("plain", Pick(1));
+    Assert.Equal("gen:Int32", Pick<int>(1));
 }

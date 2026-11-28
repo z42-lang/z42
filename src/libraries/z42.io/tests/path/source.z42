@@ -5,45 +5,45 @@ using Std.IO;
 
 void Main() {
     // ── Separator ─────────────────────────────────────────────────────────
-    Console.WriteLine(Path.Separator);                   // /
+    Assert.Equal('/', Path.Separator);
 
     // ── Join ──────────────────────────────────────────────────────────────
-    Console.WriteLine(Path.Join("/foo", "bar"));         // /foo/bar
-    Console.WriteLine(Path.Join("/foo/", "bar"));        // /foo/bar  (no double)
-    Console.WriteLine(Path.Join("/foo", "/abs"));        // /abs       (b 是绝对路径)
-    Console.WriteLine(Path.Join("", "bar"));             // bar
-    Console.WriteLine(Path.Join("foo", ""));             // foo
+    Assert.Equal("/foo/bar", Path.Join("/foo", "bar"));         // /foo/bar
+    Assert.Equal("/foo/bar", Path.Join("/foo/", "bar"));        // /foo/bar  (no double)
+    Assert.Equal("/abs", Path.Join("/foo", "/abs"));        // /abs       (b 是绝对路径)
+    Assert.Equal("bar", Path.Join("", "bar"));             // bar
+    Assert.Equal("foo", Path.Join("foo", ""));             // foo
 
     // ── GetFileName ───────────────────────────────────────────────────────
-    Console.WriteLine(Path.GetFileName("/foo/bar.txt")); // bar.txt
-    Console.WriteLine(Path.GetFileName("bar.txt"));      // bar.txt
-    Console.WriteLine(Path.GetFileName("/foo/"));        // foo  (跳过末尾 /)
-    Console.WriteLine(Path.GetFileName("/"));            // ""
+    Assert.Equal("bar.txt", Path.GetFileName("/foo/bar.txt")); // bar.txt
+    Assert.Equal("bar.txt", Path.GetFileName("bar.txt"));      // bar.txt
+    Assert.Equal("foo", Path.GetFileName("/foo/"));        // foo  (跳过末尾 /)
+    Assert.Equal("", Path.GetFileName("/"));            // ""
 
     // ── GetExtension ──────────────────────────────────────────────────────
-    Console.WriteLine(Path.GetExtension("foo.txt"));     // txt
-    Console.WriteLine(Path.GetExtension("foo.tar.gz"));  // gz
-    Console.WriteLine(Path.GetExtension("foo"));         // ""
-    Console.WriteLine(Path.GetExtension(".bashrc"));     // ""  (leading dot 不算)
+    Assert.Equal("txt", Path.GetExtension("foo.txt"));     // txt
+    Assert.Equal("gz", Path.GetExtension("foo.tar.gz"));  // gz
+    Assert.Equal("", Path.GetExtension("foo"));         // ""
+    Assert.Equal("", Path.GetExtension(".bashrc"));     // ""  (leading dot 不算)
 
     // ── GetFileNameWithoutExtension ───────────────────────────────────────
-    Console.WriteLine(Path.GetFileNameWithoutExtension("/foo/bar.txt"));  // bar
-    Console.WriteLine(Path.GetFileNameWithoutExtension("foo.tar.gz"));    // foo.tar
-    Console.WriteLine(Path.GetFileNameWithoutExtension(".bashrc"));       // .bashrc
-    Console.WriteLine(Path.GetFileNameWithoutExtension("foo"));           // foo
+    Assert.Equal("bar", Path.GetFileNameWithoutExtension("/foo/bar.txt"));  // bar
+    Assert.Equal("foo.tar", Path.GetFileNameWithoutExtension("foo.tar.gz"));    // foo.tar
+    Assert.Equal(".bashrc", Path.GetFileNameWithoutExtension(".bashrc"));       // .bashrc
+    Assert.Equal("foo", Path.GetFileNameWithoutExtension("foo"));           // foo
 
     // ── GetDirectoryName ──────────────────────────────────────────────────
-    Console.WriteLine(Path.GetDirectoryName("/foo/bar.txt"));  // /foo
-    Console.WriteLine(Path.GetDirectoryName("/foo/bar/"));     // /foo
-    Console.WriteLine(Path.GetDirectoryName("foo.txt"));       // ""
-    Console.WriteLine(Path.GetDirectoryName("/foo"));          // /
+    Assert.Equal("/foo", Path.GetDirectoryName("/foo/bar.txt"));  // /foo
+    Assert.Equal("/foo", Path.GetDirectoryName("/foo/bar/"));     // /foo
+    Assert.Equal("", Path.GetDirectoryName("foo.txt"));       // ""
+    Assert.Equal("/", Path.GetDirectoryName("/foo"));          // /
 
     // ── Windows 根识别（z42c 在 Windows 自举所需）─────────────────────────────
-    Console.WriteLine(Path.IsRooted("C:\\x") ? "rooted" : "rel");  // rooted
-    Console.WriteLine(Path.IsRooted("D:/x") ? "rooted" : "rel");   // rooted
-    Console.WriteLine(Path.IsRooted("/u") ? "rooted" : "rel");     // rooted
-    Console.WriteLine(Path.IsRooted("rel") ? "rooted" : "rel");    // rel
-    Console.WriteLine(Path.Join("D:\\a", "b"));                    // D:\a/b
-    Console.WriteLine(Path.Join("/foo", "C:\\abs"));               // C:\abs  (b 是 Windows 根)
-    Console.WriteLine(Path.Join("D:/a/scripts", "D:/a/out"));      // D:/a/out (b 根 → 不二次拼接)
+    Assert.Equal("rooted", Path.IsRooted("C:\\x") ? "rooted" : "rel");  // rooted
+    Assert.Equal("rooted", Path.IsRooted("D:/x") ? "rooted" : "rel");   // rooted
+    Assert.Equal("rooted", Path.IsRooted("/u") ? "rooted" : "rel");     // rooted
+    Assert.Equal("rel", Path.IsRooted("rel") ? "rooted" : "rel");    // rel
+    Assert.Equal("D:\\a/b", Path.Join("D:\\a", "b"));                    // D:\a/b
+    Assert.Equal("C:\\abs", Path.Join("/foo", "C:\\abs"));               // C:\abs  (b 是 Windows 根)
+    Assert.Equal("D:/a/out", Path.Join("D:/a/scripts", "D:/a/out"));      // D:/a/out (b 根 → 不二次拼接)
 }

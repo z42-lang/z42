@@ -9,7 +9,6 @@
 namespace Demo;
 
 using Std;
-using Std.IO;
 
 class Calc {
     public int Base;
@@ -31,13 +30,13 @@ void Main() {
     Calc c = new Calc(10);
 
     // ── ① 实例重载组实参位 ─────────────────────────────────────────────────
-    Console.WriteLine(RunInt(c.F).ToString());      // 15
-    Console.WriteLine(RunStr(c.F));                 // [x]
+    Assert.Equal(15, RunInt(c.F));      // 15
+    Assert.Equal("[x]", RunStr(c.F));                 // [x]
 
     // ── ② 静态重载组实参位 ─────────────────────────────────────────────────
-    Console.WriteLine(RunInt(Api.G).ToString());    // 10
-    Console.WriteLine(RunStr(Api.G));               // (x)
+    Assert.Equal(10, RunInt(Api.G));    // 10
+    Assert.Equal("(x)", RunStr(Api.G));               // (x)
 
     // ── ③ 单方法组实参位（急切绑定，既有形态钉）────────────────────────────
-    Console.WriteLine(RunInt(c.Single).ToString()); // 6
+    Assert.Equal(6, RunInt(c.Single)); // 6
 }

@@ -1,4 +1,3 @@
-using Std.IO;
 using Std.Collections;
 // Test: L3-G4h step3 stdlib Std.Collections.List<T> — source-level generic list
 // (previously ArrayList; consolidated to canonical `List<T>` name).
@@ -11,45 +10,45 @@ void Main() {
     xs.Add(3);
     xs.Add(4);
     xs.Add(5);           // triggers Grow (capacity 4 → 8)
-    Console.WriteLine(xs.Count);       // 5
-    Console.WriteLine(xs[0]);          // 1
-    Console.WriteLine(xs[4]);          // 5
+    Assert.Equal(5, xs.Count);       // 5
+    Assert.Equal(1, xs[0]);          // 1
+    Assert.Equal(5, xs[4]);          // 5
 
     // Indexer set
     xs[2] = 99;
-    Console.WriteLine(xs[2]);          // 99
+    Assert.Equal(99, xs[2]);          // 99
 
     // RemoveAt
     xs.RemoveAt(0);
-    Console.WriteLine(xs.Count);       // 4
-    Console.WriteLine(xs[0]);          // 2
+    Assert.Equal(4, xs.Count);       // 4
+    Assert.Equal(2, xs[0]);          // 2
 
     // Insert
     xs.Insert(1, 100);
-    Console.WriteLine(xs.Count);       // 5
-    Console.WriteLine(xs[1]);          // 100
-    Console.WriteLine(xs[2]);          // 99 (was index 1)
+    Assert.Equal(5, xs.Count);       // 5
+    Assert.Equal(100, xs[1]);          // 100
+    Assert.Equal(99, xs[2]);          // 99 (was index 1)
 
     // Contains / IndexOf
-    Console.WriteLine(xs.Contains(99));  // true (xs[2] = 99)
-    Console.WriteLine(xs.Contains(1000));// false
-    Console.WriteLine(xs.IndexOf(99));   // 2
-    Console.WriteLine(xs.IndexOf(1000)); // -1
+    Assert.True(xs.Contains(99));  // true (xs[2] = 99)
+    Assert.False(xs.Contains(1000));// false
+    Assert.Equal(2, xs.IndexOf(99));   // 2
+    Assert.Equal(-1, xs.IndexOf(1000)); // -1
 
     // Clear
     xs.Clear();
-    Console.WriteLine(xs.Count);       // 0
-    Console.WriteLine(xs.IsEmpty());   // true
+    Assert.Equal(0, xs.Count);       // 0
+    Assert.True(xs.IsEmpty());   // true
 
     // List<string>
     var ss = new List<string>();
     ss.Add("alpha");
     ss.Add("beta");
     ss.Add("gamma");
-    Console.WriteLine(ss.Count);       // 3
-    Console.WriteLine(ss[1]);          // beta
+    Assert.Equal(3, ss.Count);       // 3
+    Assert.Equal("beta", ss[1]);          // beta
     ss[1] = "BETA";
-    Console.WriteLine(ss[1]);          // BETA
-    Console.WriteLine(ss.Contains("gamma")); // true
-    Console.WriteLine(ss.IndexOf("gamma"));  // 2
+    Assert.Equal("BETA", ss[1]);          // BETA
+    Assert.True(ss.Contains("gamma")); // true
+    Assert.Equal(2, ss.IndexOf("gamma"));  // 2
 }

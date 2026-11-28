@@ -50,3 +50,13 @@ void test_long_input_multi_block() {
     Assert.Equal("41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3",
                  Sha256.HashStringHex(msg));
 }
+
+[Test]
+void test_two_complete_blocks_with_high_bits_set() {
+    byte[] data = new byte[128];
+    for (int i = 0; i < data.Length; i = i + 1) {
+        data[i] = (byte)(0x80 + i);
+    }
+    Assert.Equal("60ae23ee1dd9974d2f4036aa646f97b13f1a5a8b6304c31faea05c59cb363c65",
+                 Sha256.HashHex(data));
+}

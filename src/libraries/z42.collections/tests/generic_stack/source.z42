@@ -1,4 +1,3 @@
-using Std.IO;
 using Std.Collections;
 // Test: generic class with T[] array field — exercise L3-G4a + T-array usage
 
@@ -29,14 +28,14 @@ void Main() {
     s.Push(1);
     s.Push(2);
     s.Push(3);
-    Console.WriteLine(s.Size());
+    Assert.Equal(3, s.Size());
     int top = s.Pop();
-    Console.WriteLine(top);
-    Console.WriteLine(s.Size());
+    Assert.Equal(3, top);
+    Assert.Equal(2, s.Size());
 
     var ss = new Stack<string>(4);
     ss.Push("a");
     ss.Push("b");
     string last = ss.Pop();
-    Console.WriteLine(last);
+    Assert.Equal("b", last);
 }

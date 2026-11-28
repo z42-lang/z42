@@ -1,4 +1,5 @@
-//! 静态字段的存储：每个字段一个**地址稳定**的 16 B 单元，读写不拿锁。
+//! 标量静态字段的存储：每个字段一个地址稳定的 16 B 单元，读写不拿锁。
+//! 宽 union 静态字段的载荷由同一静态表独立持有。
 //!
 //! 单元就是型参字段的 16 B 单元（`object::value::tparam_cell`）：标签字（自描述，acquire 读 /
 //! release 写）+ 负载字（基元原始位，relaxed）。静态字段按名字登记、首次用到才分配 id，登记时不知道
@@ -20,15 +21,16 @@
 //! 所以写入不需要分代写屏障；SATB 由单元协议负责。
 
 use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use rustc_hash::FxHashMap;
 
 use crate::metadata::ids::seg_vec::SegVec;
 use crate::metadata::ids::tokens::StaticFieldId;
 use crate::object::{tparam_cell, Cells};
 use crate::object::{TypeDesc, Value};
+use super::StaticUnionSlot;
 
 /// Tag word at byte 0, payload word at byte 8 (`tparam_cell`).
 const W0: usize = 0;
@@ -143,6 +145,7 @@ impl StaticCell {
 #[derive(Default)]
 pub struct StaticTable {
     cells: SegVec<StaticCell>,
+    unions: OnceLock<RwLock<FxHashMap<String, Arc<StaticUnionSlot>>>>,
     index: Mutex<FxHashMap<String, u32>>,
     /// Every owner descriptor a cell has pointed at — kept alive (and never dropped before the
     /// table) so a reader holding the pointer an instant before [`Self::forget_owners`] stays valid.
@@ -160,6 +163,21 @@ impl StaticTable {
         let id = self.cells.push_with(|_| StaticCell::default()).expect("static field table full") as u32;
         idx.insert(name.to_string(), id);
         StaticFieldId(id)
+    }
+
+    pub(super) fn union_slot(&self, field: &str) -> Option<Arc<StaticUnionSlot>> {
+        self.unions.get()?.read().get(field).cloned()
+    }
+
+    pub(super) fn register_union(&self, field: &str, ty: Arc<TypeDesc>) -> anyhow::Result<Arc<StaticUnionSlot>> {
+        let id = self.resolve(field);
+        let mut unions = self.unions.get_or_init(Default::default).write();
+        if let Some(slot) = unions.get(field) {
+            return Ok(slot.clone());
+        }
+        let slot = Arc::new(StaticUnionSlot::new(id, ty)?);
+        unions.insert(field.to_owned(), slot.clone());
+        Ok(slot)
     }
 
     /// The id of `name` if it has one.
@@ -241,6 +259,13 @@ impl StaticTable {
                 c.reset();
             }
         }
+        if let Some(unions) = self.unions.get() {
+            let mut unions = unions.write();
+            for slot in unions.values() {
+                slot.clear();
+            }
+            unions.clear();
+        }
     }
 
     /// GC roots: every reference a static field holds (a boxed value yields its box).
@@ -248,6 +273,11 @@ impl StaticTable {
         for i in 0..self.cells.len() {
             if let Some(c) = self.cells.get(i) {
                 tparam_cell::visit(&c.cells(), W0, visit);
+            }
+        }
+        if let Some(unions) = self.unions.get() {
+            for slot in unions.read().values() {
+                slot.scan_roots(visit);
             }
         }
     }

@@ -2,18 +2,17 @@ namespace Sp.App;
 using Sp.Base;
 using Sp.Ext;
 using Std;
-using Std.IO;
 
 void Main() {
-    Console.WriteLine("level=" + Cfg.Level.ToString());
+    Assert.Equal(2, Cfg.Level);
     Cfg.Level = 5;
-    Console.WriteLine("level=" + Cfg.Level.ToString());
+    Assert.Equal(5, Cfg.Level);
     Cfg.Level++;
-    Console.WriteLine("level=" + Cfg.Level.ToString());
-    Console.WriteLine("name=" + Cfg.Name);
-    Console.WriteLine("ro=" + Cfg.Ro.ToString());
+    Assert.Equal(6, Cfg.Level);
+    Assert.Equal("cfg", Cfg.Name);
+    Assert.Equal(8, Cfg.Ro);
     Ext.Raise();
-    Console.WriteLine("doubled=" + Ext.Doubled.ToString());
+    Assert.Equal(14, Ext.Doubled);
     Ext.Label = Ext.Label + "!";
-    Console.WriteLine("label=" + Ext.Label);
+    Assert.Equal("ext!", Ext.Label);
 }

@@ -1,0 +1,109 @@
+namespace InlineStaticUnion;
+
+class Item {
+    public int Code;
+    public Item(int code) { this.Code = code; }
+}
+
+union Small { Pair(byte, byte), Empty }
+union Numeric { Empty, Pair(long, long) }
+union Payload { Empty, Item(Item), Number(long) }
+union Wide { Pair(long, long), Nested(Payload, string), Empty }
+
+bool IsPair(Small value, byte first, byte second) {
+    if (value is Small.Pair(a, b)) { return a == first && b == second; }
+    return false;
+}
+
+class Defaults {
+    internal static Small Short;
+    internal static Wide Long;
+}
+
+class Seed {
+    internal static readonly Small Short = Small.Pair((byte)2, (byte)3);
+    internal static var Long = Wide.Pair(4L, 5L);
+}
+
+class Derived : Seed {
+    internal static Wide Copy = Seed.Long;
+}
+
+class Explicit {
+    internal static Wide Current;
+    private static Small Packed = Small.Pair((byte)8, (byte)9);
+    static Explicit() {
+        Assert.True(Current is Wide.Pair(0L, 0L));
+        Assert.True(IsPair(Packed, (byte)8, (byte)9));
+        Current = Wide.Pair(11L, 12L);
+    }
+}
+
+class WriteFirst {
+    internal static int Calls;
+    internal static Numeric Value = Numeric.Pair(1L, 2L);
+    static WriteFirst() {
+        Assert.True(Value is Numeric.Pair(1L, 2L));
+        Calls = Calls + 1;
+    }
+}
+
+class Failure {
+    internal static Wide Current;
+    static Failure() { throw new Exception("static init"); }
+}
+
+class Watch {
+    internal WeakHandle Weak;
+}
+
+void StoreReference(Watch watch) {
+    var item = new Item(42);
+    watch.Weak = WeakHandle.MakeWeak(item);
+    Defaults.Long = Wide.Nested(Payload.Item(item), "name");
+}
+
+void CheckLive(Watch watch) {
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) != null);
+    if (Defaults.Long is Wide.Nested(Payload.Item(item), "name")) {
+        Assert.Equal(42, item.Code);
+    } else { Assert.True(false); }
+}
+
+void Main() {
+    Assert.True(IsPair(Defaults.Short, (byte)0, (byte)0));
+    Assert.True(Defaults.Long is Wide.Pair(0L, 0L));
+    Assert.True(IsPair(Seed.Short, (byte)2, (byte)3));
+    Assert.True(Derived.Copy is Wide.Pair(4L, 5L));
+    Seed.Long = Wide.Pair(6L, 7L);
+    Assert.True(Derived.Copy is Wide.Pair(4L, 5L));
+    Assert.True(Explicit.Current is Wide.Pair(11L, 12L));
+    WriteFirst.Value = Numeric.Pair(13L, 14L);
+    Assert.Equal(1, WriteFirst.Calls);
+    Assert.True(WriteFirst.Value is Numeric.Pair(13L, 14L));
+
+    var copy = Seed.Long;
+    Seed.Long = Wide.Empty;
+    Defaults.Short = Small.Empty;
+    Assert.True(copy is Wide.Pair(6L, 7L));
+    Assert.True(Defaults.Short is Small.Empty);
+
+    var watch = new Watch();
+    StoreReference(watch);
+    CheckLive(watch);
+    Defaults.Long = Wide.Nested(Payload.Number(-1L), "number");
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) == null);
+    Assert.True(Defaults.Long is Wide.Nested(Payload.Number(-1L), "number"));
+
+    for (int i = 0; i < 2; i = i + 1) {
+        bool failed = false;
+        try {
+            if (i == 0) { var ignored = Failure.Current; }
+            else { Failure.Current = Wide.Empty; }
+        }
+        catch (TypeInitializationException) { failed = true; }
+        Assert.True(failed);
+    }
+}

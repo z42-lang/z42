@@ -1,4 +1,3 @@
-using Std.IO;
 using Std.Collections;
 // Test: Dictionary.Keys() / Values() / Entries() iteration + KeyValuePair
 // (add-keyvaluepair-and-dict-entries, 2026-04-27;
@@ -10,7 +9,7 @@ void Main() {
     dict["beta"]  = 2;
     dict["gamma"] = 3;
 
-    Console.WriteLine($"count={dict.Count}");
+    Assert.Equal("count=3", $"count={dict.Count}");
 
     // Sum values via Keys() + indexer
     var keys = dict.Keys();
@@ -20,7 +19,7 @@ void Main() {
         total = total + dict[keys[i]];
         i = i + 1;
     }
-    Console.WriteLine($"sum={total}");  // 1+2+3=6
+    Assert.Equal("sum=6", $"sum={total}");  // 1+2+3=6
 
     // Sum values via Values() directly
     var vals = dict.Values();
@@ -30,21 +29,21 @@ void Main() {
         total2 = total2 + vals[j];
         j = j + 1;
     }
-    Console.WriteLine($"sum2={total2}");  // 6
+    Assert.Equal("sum2=6", $"sum2={total2}");  // 6
 
     // KeyValuePair 类型作为独立类型可用
     var kv = new KeyValuePair<string, int>("hello", 42);
-    Console.WriteLine($"kv={kv.Key}/{kv.Value}");  // hello/42
+    Assert.Equal("kv=hello/42", $"kv={kv.Key}/{kv.Value}");  // hello/42
 
     // dict.Entries() 返回 KeyValuePair<K,V>[]，访问 .Value 应拿到具体类型 int
     // (fix-generic-type-roundtrip 修复后)。
     var entries = dict.Entries();
-    Console.WriteLine($"entries_len={entries.Length}");  // 3
+    Assert.Equal("entries_len=3", $"entries_len={entries.Length}");  // 3
     int total3 = 0;
     int m = 0;
     while (m < entries.Length) {
         total3 = total3 + entries[m].Value;
         m = m + 1;
     }
-    Console.WriteLine($"sum3={total3}");  // 6 (1+2+3)
+    Assert.Equal("sum3=6", $"sum3={total3}");  // 6 (1+2+3)
 }

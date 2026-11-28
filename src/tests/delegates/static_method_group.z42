@@ -9,7 +9,6 @@
 namespace Demo;
 
 using Std;
-using Std.IO;
 
 class Api {
     public static int Twice(int x) { return x * 2; }
@@ -31,39 +30,39 @@ class Host {
 
 int FreeSquare(int x) { return x * x; }                 // ⑤ 自由函数组
 
-void Run(Func<int, int> f) { Console.WriteLine("run " + f(21).ToString()); }
+int Run(Func<int, int> f) { return f(21); }
 
 void Main() {
     // ── ① 限定形态 ─────────────────────────────────────────────────────────
     Func<int, int> f = Api.Twice;
-    Console.WriteLine("twice " + f(5).ToString());
+    Assert.Equal(10, f(5));
 
     // ── ② ns 全限定形态 ────────────────────────────────────────────────────
     Func<int, int> q = Demo.Api.Twice;
-    Console.WriteLine("qualified " + q(6).ToString());
+    Assert.Equal(12, q(6));
 
     // ── ③ 类内裸名（经 Api.Self 返回）──────────────────────────────────────
     Func<int, int> s = Api.Self();
-    Console.WriteLine("bare " + s(7).ToString());
+    Assert.Equal(14, s(7));
 
     // ── ④ 实参位 ───────────────────────────────────────────────────────────
-    Run(Api.Twice);
-    Run(FreeSquare);
+    Assert.Equal(42, Run(Api.Twice));
+    Assert.Equal(441, Run(FreeSquare));
 
     // ── ⑤ 既有形态钉 ───────────────────────────────────────────────────────
     Host h = new Host(100);
     Func<int, int> self = h.Grab();
     self(1);
-    Console.WriteLine("host " + h.N.ToString());
-    Console.WriteLine("call " + Api.Twice(5).ToString());   // 调用形态不受影响
+    Assert.Equal(101, h.N);
+    Assert.Equal(10, Api.Twice(5));
 
     // ── ⑥ 族基类交叉（feat/delegate-base-class 的机制在静态组上同样成立）────
     Func<int, int> g = Api.Twice;
-    Console.WriteLine("same " + (f == g).ToString());                 // 同一函数 ⇒ true
-    Console.WriteLine("is-delegate " + (f is Delegate).ToString());
-    Console.WriteLine("fn " + (f.FnName != null && f.FnName.Length > 0).ToString());
-    Console.WriteLine("target-null " + (f.Target == null).ToString()); // 静态组无 receiver
+    Assert.True(f == g);
+    Assert.True(f is Delegate);
+    Assert.True(f.FnName != null && f.FnName.Length > 0);
+    Assert.Null(f.Target);
 
     Func<string, string> t = Api.Tag;
-    Console.WriteLine(t("ok"));
+    Assert.Equal("[ok]", t("ok"));
 }

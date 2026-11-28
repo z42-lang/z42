@@ -1,6 +1,5 @@
 namespace Demo.CtorChainApp;
 
-using Std.IO;
 using Demo.CtorChainTarget;
 
 // 主模块里的三层构造器链，根基类在**另一个包**：`Leaf : Mid : Base`。
@@ -22,11 +21,15 @@ public class Leaf : Mid {
 
 void Main() {
     Mid m = new Mid("mid");
-    Console.WriteLine("Mid.Name=" + m.Name + " Count=" + m.Count.ToString() + " Depth=" + m.Depth.ToString());
+    Assert.Equal("mid", m.Name);
+    Assert.Equal(1, m.Count);
+    Assert.Equal(2, m.Depth);
     Leaf l = new Leaf();
-    Console.WriteLine("Leaf.Name=" + l.Name + " Count=" + l.Count.ToString()
-        + " Depth=" + l.Depth.ToString() + " Extra=" + l.Extra.ToString());
-    Console.WriteLine("Who=" + l.Who());
+    Assert.Equal("leaf", l.Name);
+    Assert.Equal(1, l.Count);
+    Assert.Equal(2, l.Depth);
+    Assert.Equal(3, l.Extra);
+    Assert.Equal("leaf:leaf", l.Who());
     Base up = l;
-    Console.WriteLine("upName=" + up.Name);
+    Assert.Equal("leaf", up.Name);
 }

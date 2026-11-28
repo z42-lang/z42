@@ -189,7 +189,7 @@ CI 只在 Windows 腿跑 `cargo test`，容易静默腐烂——改 ClassDesc / 
 
 | 目录 | 形态 | 谁运行 |
 |---|---|---|
-| `src/tests/<category>/<name>/` | `source.z42` + `expected_output.txt` | `xtask test e2e` |
+| `src/tests/<category>/<name>/` | `source.z42`，输出契约可附 `expected_output.txt` | `xtask test e2e` |
 | `src/compiler/z42c.pipeline/tests/fixtures/cross-zpkg/<name>/` | target / ext / main 三个 toml 工程 | `xtask test e2e --dir cross-zpkg` |
 | `src/tests/{zbc,zpkg}-format/<name>/` | 入库的 `.zbc` / `.zpkg` 字节基线 | `xtask test runtime`（`git diff` 即格式漂移探针） |
 | `src/benches/` | 计时场景 | `xtask bench` |

@@ -1,5 +1,4 @@
 namespace Demo.Base;
-using Std.IO;
 using Std;
 
 // Base class with multiple virtual methods. Subclasses in other zpkgs
@@ -7,16 +6,17 @@ using Std;
 // back to this base implementation via cross-zpkg VCall fallback.
 public class Animal {
     public string Name;
+    public string LastAction;
     public Animal(string name) { this.Name = name; }
 
     public virtual void Speak() {
-        Console.WriteLine(this.Name + " says: ...");
+        this.LastAction = this.Name + " says: ...";
     }
 
     // Breathe is intentionally NOT overridden by Dog in the ext zpkg.
     // VCall on a Dog instance must fall back to this base implementation.
     public virtual void Breathe() {
-        Console.WriteLine(this.Name + " breathes normally");
+        this.LastAction = this.Name + " breathes normally";
     }
 
     public virtual string Describe() {

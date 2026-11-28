@@ -240,3 +240,104 @@ fn racing_first_reads_agree_on_one_installed_zero() {
         assert!(seen.iter().all(|v| *v == installed), "round {round}: {seen:?} vs {installed:?}");
     }
 }
+
+fn union_td() -> Arc<TypeDesc> {
+    use crate::object::{STRUCT_REF_GCREF, StructTypeLayout, TypeDescCold};
+    use crate::zpkg::ir::{UnionLayoutDesc, UnionLayoutEntry, UnionLayoutNode};
+
+    let mut ty = td("$union.StaticTest");
+    let layout = StructTypeLayout {
+        size: 24,
+        ref_offsets: Box::new([8]),
+        ref_kinds: Box::new([STRUCT_REF_GCREF]),
+        union_layout: Some(Arc::new(UnionLayoutDesc {
+            nodes: Box::new([UnionLayoutNode {
+                size: 24,
+                align: 8,
+                tag_bytes: 1,
+                reference_count: 1,
+                cases: vec![
+                    Box::new([]) as Box<[UnionLayoutEntry]>,
+                    Box::new([UnionLayoutEntry { offset: 8, slot: 0, child: None }]),
+                    Box::new([]),
+                ].into_boxed_slice(),
+            }]),
+        })),
+        ..Default::default()
+    };
+    Arc::get_mut(&mut ty).unwrap().cold = Some(Box::new(TypeDescCold {
+        struct_layout: Some(Arc::new(layout)),
+        ..Default::default()
+    }));
+    ty
+}
+
+#[test]
+fn concurrent_static_union_registration_and_access_use_one_complete_value() {
+    let table = StaticTable::default();
+    let ty = union_td();
+    let first = [0; 24];
+    let second = [2; 24];
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            let slot = table.register_union("Test.Value", ty.clone()).unwrap();
+            for _ in 0..2048 {
+                slot.write(&second).unwrap();
+                slot.write(&first).unwrap();
+            }
+            slot
+        });
+        let slot = table.register_union("Test.Value", ty.clone()).unwrap();
+        let mut bytes = [0; 24];
+        let mut refs = [Value::Null];
+        for _ in 0..4096 {
+            slot.read(&mut bytes, &mut refs).unwrap();
+            assert!(bytes == first || bytes == second);
+            assert_eq!(refs, [Value::Null]);
+        }
+        assert!(Arc::ptr_eq(&slot, &writer.join().unwrap()));
+        assert_eq!(table.len(), 1);
+    });
+}
+
+#[test]
+fn static_union_roots_and_satb_follow_the_active_branch() {
+    use crate::gc::satb;
+    use crate::object::value::ref_word;
+
+    let ctx = VmContext::new();
+    ctx.heap().set_mode(GcMode::StwMarkSweep);
+    let slot = ctx.statics().register_union("Test.Reference", union_td()).unwrap();
+    let numeric = ctx.statics().register_union("Test.Numeric", union_td()).unwrap();
+    let referenced = ctx.heap().alloc_object(td("Referenced"), vec![Value::Null], NativeData::None);
+    let inactive = ctx.heap().alloc_object(td("Inactive"), vec![Value::Null], NativeData::None);
+
+    let mut image = [0; 24];
+    image[0] = 1;
+    image[8..16].copy_from_slice(&ref_word::encode(&referenced).unwrap().to_le_bytes());
+    slot.write(&image).unwrap();
+    image[0] = 2;
+    image[8..16].copy_from_slice(&ref_word::encode(&inactive).unwrap().to_le_bytes());
+    numeric.write(&image).unwrap();
+
+    ctx.heap().force_collect();
+    assert!(live(&referenced));
+    assert!(!live(&inactive), "numeric bits must not become a static root");
+
+    let heap = ctx.heap().heap_epoch();
+    satb::begin_marking(heap, 17);
+    ctx.statics().clear_for_rerun();
+    let overwritten = satb::take_thread_buffer(heap);
+    satb::end_marking(heap);
+    assert_eq!(overwritten, [referenced]);
+    assert_eq!(ctx.statics().resolve("Test.Reference"), slot.id);
+    assert!(ctx.statics().union_slot("Test.Reference").is_none());
+
+    let mut bytes = [0xff; 24];
+    let mut refs = [Value::Bool(true)];
+    slot.read(&mut bytes, &mut refs).unwrap();
+    assert_eq!(bytes, [0; 24]);
+    assert_eq!(refs, [Value::Null]);
+    ctx.heap().force_collect();
+    assert!(!live(&referenced));
+}

@@ -5,17 +5,16 @@
 // `T`，`+ 1` 立刻 E0402（这正是「跨包 BaseRefs 有没有带上实参」的判别点）。
 namespace Demo.IfChainApp;
 
-using Std.IO;
 using Demo.IfChain;
 
 void Main() {
     ILeaf l = new Leaf(5);
-    Console.WriteLine(l.Twice().ToString());       // 自有成员
-    Console.WriteLine((l.Get() + 1).ToString());   // 继承自 IMid<int>：返回位须是 int，不是 T
-    Console.WriteLine(l.Tag().ToString());         // 继承自 IBase（隔两层）
+    Assert.Equal(10, l.Twice());       // 自有成员
+    Assert.Equal(6, (l.Get() + 1));   // 继承自 IMid<int>：返回位须是 int，不是 T
+    Assert.Equal(7, l.Tag());         // 继承自 IBase（隔两层）
 
     // 中间层的静态类型上同样成立（这里 `IMid<int>` 是**写出来的**实例化接口）。
     IMid<int> m = new Leaf(9);
-    Console.WriteLine(m.Get().ToString());
-    Console.WriteLine(m.Tag().ToString());
+    Assert.Equal(9, m.Get());
+    Assert.Equal(7, m.Tag());
 }

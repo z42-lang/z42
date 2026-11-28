@@ -1,6 +1,5 @@
 namespace Demo.EnumApp;
 
-using Std.IO;
 using Demo.EnumBase;
 using Demo.EnumExt;
 
@@ -17,12 +16,12 @@ using Demo.EnumExt;
 // does not exist. That stayed silent while nothing looked the name up.
 void Main() {
     long g = (long)Color.Green;
-    Console.WriteLine(g);                              // 1
-    Console.WriteLine("" + greenValue());              // 1
-    Console.WriteLine("" + (long)Color.Blue);          // 2
-    Console.WriteLine("" + (Color.Red == Color.Red));  // true
-    Console.WriteLine(typeof(Color).FullName);         // Demo.EnumBase.Color — not Demo.EnumApp.Color
-    Console.WriteLine("" + Color.Blue);                // Blue — imported enum stringifies by name
+    Assert.Equal(1L, g);
+    Assert.Equal(1L, greenValue());
+    Assert.Equal(2L, (long)Color.Blue);
+    Assert.True(Color.Red == Color.Red);
+    Assert.Equal("Demo.EnumBase.Color", typeof(Color).FullName);
+    Assert.Equal("Blue", "" + Color.Blue);
     object boxed = Color.Green;
-    Console.WriteLine(boxed.GetType().FullName);       // Demo.EnumBase.Color
+    Assert.Equal("Demo.EnumBase.Color", boxed.GetType().FullName);
 }

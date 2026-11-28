@@ -1,5 +1,4 @@
 namespace Demo.Ext;
-using Std.IO;
 using Demo.Base;
 using Std;
 
@@ -10,7 +9,7 @@ public class Dog : Animal {
     public Dog(string name) : base(name) {}
 
     public override void Speak() {
-        Console.WriteLine(this.Name + " says: Woof!");
+        this.LastAction = this.Name + " says: Woof!";
     }
 
     public override string Describe() {

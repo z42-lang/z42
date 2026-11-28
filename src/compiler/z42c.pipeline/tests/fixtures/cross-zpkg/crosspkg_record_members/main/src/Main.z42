@@ -1,16 +1,21 @@
 namespace Demo.RecProbeApp;
 
 using Std;
-using Std.IO;
 using Demo.RecProbeTarget;
 
 void Main() {
     Plain pl = new Plain(7);
-    Console.WriteLine(pl.V);
+    Assert.Equal(7, pl.V);
     Pt p = new Pt(1, 2);
-    Console.WriteLine(p.X);
+    Assert.Equal(1, p.X);
     Pt q = p with { Y = 9 };
-    Console.WriteLine(q.X + "," + q.Y);
+    Assert.Equal(1, q.X);
+    Assert.Equal(9, q.Y);
     object o = p;
-    if (o is Pt(a, b)) { Console.WriteLine("destructured " + a + "," + b); }
+    if (o is Pt(a, b)) {
+        Assert.Equal(1, a);
+        Assert.Equal(2, b);
+    } else {
+        Assert.Fail("boxed Pt did not match the positional pattern");
+    }
 }

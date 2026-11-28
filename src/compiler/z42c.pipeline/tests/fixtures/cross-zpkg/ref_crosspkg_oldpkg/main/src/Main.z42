@@ -1,6 +1,5 @@
 namespace Demo.RefOldApp;
 
-using Std.IO;
 using Demo.RefBase;
 
 // record-ref-in-signature design §D2 的守卫用例：**引用一个本变更之前编出的旧包**。
@@ -16,5 +15,5 @@ using Demo.RefBase;
 void Main() {
     int a = 0;
     Ops.Inc(ref a);
-    Console.WriteLine(a);
+    Assert.Equal(1, a);
 }

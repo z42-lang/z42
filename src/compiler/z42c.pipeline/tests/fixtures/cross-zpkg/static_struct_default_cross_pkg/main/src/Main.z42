@@ -2,7 +2,6 @@
 // 字段的声明类型惰性解析（会加载声明它的包）后装入：struct 是一个全零的盒子，枚举是 0。
 namespace Demo.App;
 
-using Std.IO;
 using Demo.Geo;
 
 class Cfg {
@@ -12,13 +11,14 @@ class Cfg {
 
 void Main() {
     Vec h = Cfg.Home;
-    Console.WriteLine(h.X + h.Y);
-    Console.WriteLine(Cfg.M == Mode.Off);
+    Assert.Equal(0, h.X);
+    Assert.Equal(0, h.Y);
+    Assert.True(Cfg.M == Mode.Off);
     Cfg.Home.Y = 2;
-    Console.WriteLine(Cfg.Home.Y);
+    Assert.Equal(2, Cfg.Home.Y);
     // 属主类型与字段类型都在依赖包里
-    Console.WriteLine(Origin.At.X);
+    Assert.Equal(0, Origin.At.X);
     Origin.At.X = 3;
     Vec a = Origin.At;
-    Console.WriteLine(a.X);
+    Assert.Equal(3, a.X);
 }

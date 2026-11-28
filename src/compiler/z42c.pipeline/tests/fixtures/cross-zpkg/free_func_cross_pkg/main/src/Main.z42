@@ -1,6 +1,5 @@
 namespace Demo.FreeFuncApp;
 
-using Std.IO;
 using Demo.FreeFuncBase;
 using Demo.FreeFuncExt;
 
@@ -10,9 +9,9 @@ using Demo.FreeFuncExt;
 // Before the fix both bare calls were qualified to the CALLER's ns
 // (Demo.FreeFuncApp.Square / Demo.FreeFuncExt.Square) -> undefined at load.
 void Main() {
-    Console.WriteLine(Square(5));
-    Console.WriteLine(SquareViaExt(6));
+    Assert.Equal(25, Square(5));
+    Assert.Equal(36, SquareViaExt(6));
     // imported-generic-func-type-param-fidelity：跨包调用**泛型**自由函数。
-    Console.WriteLine(IdOf(7));
-    Console.WriteLine(IdOf<string>("gen"));
+    Assert.Equal(7, IdOf(7));
+    Assert.Equal("gen", IdOf<string>("gen"));
 }
