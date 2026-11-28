@@ -258,19 +258,8 @@ public static class Blake3 {
     static byte[] _squeezeOutput(int[] outputState, int outLen) {
         byte[] out_ = new byte[outLen];
         // The first 64 output bytes are already represented by outputState[0..16].
-        int produced = 0;
-        // Reuse the initial-state output for the first block.
-        byte[] firstBlock = new byte[Blake3.BLOCK_SIZE];
-        int b = 0;
-        while (b < 16) {
-            Blake3._writeLE32(firstBlock, b * 4, outputState[b]);
-            b = b + 1;
-        }
-        int copy = outLen - produced;
-        if (copy > Blake3.BLOCK_SIZE) { copy = Blake3.BLOCK_SIZE; }
-        int x = 0;
-        while (x < copy) { out_[produced + x] = firstBlock[x]; x = x + 1; }
-        produced = produced + copy;
+        int produced = outLen < Blake3.BLOCK_SIZE ? outLen : Blake3.BLOCK_SIZE;
+        Blake3._writeOutputBlock(out_, 0, outputState, produced);
         if (produced == outLen) { return out_; }
         // Continuation state is needed only beyond the initial output block.
         int[] msg = new int[16];
@@ -286,20 +275,28 @@ public static class Blake3 {
         long ctr = baseCounter + 1L;
         while (produced < outLen) {
             int[] state = Blake3._compress(cv0, msg, ctr, blockLen, flags);
-            byte[] obytes = new byte[Blake3.BLOCK_SIZE];
-            int j = 0;
-            while (j < 16) {
-                Blake3._writeLE32(obytes, j * 4, state[j]);
-                j = j + 1;
-            }
-            int copy2 = outLen - produced;
-            if (copy2 > Blake3.BLOCK_SIZE) { copy2 = Blake3.BLOCK_SIZE; }
-            int y = 0;
-            while (y < copy2) { out_[produced + y] = obytes[y]; y = y + 1; }
-            produced = produced + copy2;
+            int remaining = outLen - produced;
+            int count = remaining < Blake3.BLOCK_SIZE ? remaining : Blake3.BLOCK_SIZE;
+            Blake3._writeOutputBlock(out_, produced, state, count);
+            produced = produced + count;
             ctr = ctr + 1L;
         }
         return out_;
+    }
+
+    static void _writeOutputBlock(byte[] output, int offset, int[] state, int count) {
+        int fullWords = count / 4;
+        for (int i = 0; i < fullWords; i = i + 1) {
+            Blake3._writeLE32(output, offset + i * 4, state[i]);
+        }
+        int tail = count % 4;
+        if (tail != 0) {
+            int word = state[fullWords];
+            int tailOffset = offset + fullWords * 4;
+            for (int i = 0; i < tail; i = i + 1) {
+                output[tailOffset + i] = (byte)(word >>> (i * 8));
+            }
+        }
     }
 
     // ── Compression function (BLAKE3 spec §3) ────────────────────────────────
