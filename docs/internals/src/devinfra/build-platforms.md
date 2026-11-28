@@ -42,7 +42,7 @@ Rust crate 仍从源码位置编，产物输出到副本（见[产物布局 §3]
 |---|---|
 | `stage` | 只同步宿主工程副本（其余 step 开头也会做；CI 预装 node 依赖前单独调） |
 | `build` | 构建平台原生工程（apphost / wasm-pack / xcframework / AAR） |
-| `assets` | 编 R1–R7 fixture → `.zbc`，收 stdlib zpkg 进平台 bundle（wasm 还写 `files.json`） |
+| `assets` | 编 R1–R7 fixture → `.zpkg`，收 stdlib zpkg 进平台 bundle（wasm 还写 `files.json`） |
 | `run` | 跑测试（C ABI harness / Playwright / `xcodebuild test` / emulator） |
 
 省略 step = `build → assets → run` 全跑。`test app all` 按 desktop → wasm → ios → android
@@ -76,7 +76,7 @@ Rust crate 仍从源码位置编，产物输出到副本（见[产物布局 §3]
 JUnit 落 `artifacts/reports/tests/wasm/junit.xml`。
 
 `pkg-web/`（浏览器）与 `pkg-nodejs/`（Node）是标准 wasm-bindgen npm 包，宿主 `import` 后加载
-`.zbc` + `js/stdlib/`。JS / TS API 与错误码见 `src/toolchain/workload/wasm/README.md`。
+`.zpkg` + `js/stdlib/`。JS / TS API 与错误码见 `src/toolchain/workload/wasm/README.md`。
 可跑的最小示例在 `src/toolchain/workload/wasm/platform/demo/`：浏览器 demo 需要一个会正确
 发送 `application/wasm` 与 `text/javascript` MIME 的静态服务器（`miniserve` 或
 `python3 -m http.server`），**必须走 HTTP**——`file://` 直接打开会因 CORS + 不能 fetch wasm 而失败。
@@ -84,7 +84,7 @@ JUnit 落 `artifacts/reports/tests/wasm/junit.xml`。
 | 症状 | 原因 |
 |---|---|
 | `wasm-pack: command not found` | 前置没装 |
-| `fixture missing: hello.zbc` / `stdlib libs dir not found` | `assets` 段没跑，或 §0 没做 |
+| `fixture missing: hello.zpkg` / `stdlib libs dir not found` | `assets` 段没跑，或 §0 没做 |
 | `Z42VMError: undefined function ...` | `js/stdlib/` 是空的，重跑 `build` + `assets` |
 | DevTools 报 `Failed to load module` / MIME 错 | 服务器没给 `.wasm` 送 `application/wasm` |
 
@@ -180,7 +180,7 @@ dependencies { implementation(files("path/to/z42vm-release.aar")) }
 ```kotlin
 Z42VM(fileResolver = AssetZpkgResolver(assets)).use { vm ->
     vm.stdoutHandler = { bytes -> textView.append(String(bytes)) }
-    val m = vm.loadZbc(assets.open("hello.zbc").readBytes())
+    val m = vm.loadBytes(assets.open("hello.zpkg").readBytes(), "hello.zpkg")
     vm.invoke(vm.resolveEntry(m, "App.Main"))
 }
 ```

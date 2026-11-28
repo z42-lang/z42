@@ -19,11 +19,11 @@ import { Z42VM } from '../../pkg-nodejs/z42_wasm.js';
 import { bundleStdlibNode } from '../../js/stdlib-resolver.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ZBC_PATH = path.join(HERE, '..', '..', 'js', 'fixtures', 'hello.zbc');
+const ZPKG_PATH = path.join(HERE, '..', '..', 'js', 'fixtures', 'hello.zpkg');
 
 async function main() {
-    if (!fs.existsSync(ZBC_PATH)) {
-        console.error(`fixture missing: ${ZBC_PATH}`);
+    if (!fs.existsSync(ZPKG_PATH)) {
+        console.error(`fixture missing: ${ZPKG_PATH}`);
         console.error("re-run build.sh after compiling z42c");
         process.exit(1);
     }
@@ -40,10 +40,10 @@ async function main() {
         captured += text;
     };
 
-    // 3. Construct VM, load .zbc, resolve entry, invoke.
+    // 3. Construct VM, load .zpkg, resolve entry, invoke.
     const vm = new Z42VM({ fileResolver: resolver, stdoutHandler });
-    const zbcBytes = new Uint8Array(fs.readFileSync(ZBC_PATH));
-    const module = vm.loadZbc(zbcBytes);
+    const zpkgBytes = new Uint8Array(fs.readFileSync(ZPKG_PATH));
+    const module = vm.loadBytes(zpkgBytes, 'hello.zpkg');
     const entry  = vm.resolveEntry(module, 'Hello.Main');
     vm.invoke(entry);
     vm.dispose();

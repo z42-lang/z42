@@ -151,11 +151,11 @@ version = "0.1.0"
 include = ["src/**/*.z42"]   # 所有 exe 默认共享
 
 [[exe]]
-name  = "hello"              # 产物：dist/hello.zbc
+name  = "hello"              # 产物：dist/hello.zpkg
 entry = "Hello.main"
 
 [[exe]]
-name  = "tool"               # 产物：dist/tool.zbc
+name  = "tool"               # 产物：dist/tool.zpkg
 entry = "Tool.main"
 include = ["src/tool/**/*.z42"] # 可选：覆盖共享 [sources]
 ```

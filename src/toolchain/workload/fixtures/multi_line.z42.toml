@@ -1,5 +1,5 @@
 # src/toolchain/workload/fixtures/multi_line.z42.toml — embedding fixture
-# 平台 facade R7 multi-line stdout 测试用；产物 multi_line.zbc 拷进各平台 test bundle。
+# 平台 facade R7 multi-line stdout 测试用；产物 multi_line.zpkg 拷进各平台 test bundle。
 
 [project]
 version     = "0.1.0"

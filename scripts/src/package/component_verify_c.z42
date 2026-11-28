@@ -98,9 +98,9 @@ Process _componentCRunner(string exe, string rid) {
         .EnvRemove("Z42_HOME").EnvRemove("Z42_LIBS").EnvRemove("Z42_PORTABLE_VM")
         .EnvRemove("LD_LIBRARY_PATH").EnvRemove("DYLD_LIBRARY_PATH").EnvRemove("DYLD_FALLBACK_LIBRARY_PATH");
 }
-int _componentCRun(string exe, string pkg, string rid, string zbc, string mode, string action, bool shared = false, bool denyShared = false) {
+int _componentCRun(string exe, string pkg, string rid, string probe, string mode, string action, bool shared = false, bool denyShared = false) {
     Process p = _componentCRunner(exe, rid)
-        .Arg(_componentNativeBinary(pkg, "z42", rid)).Arg(zbc).Arg(Path.Join(pkg, "libs"))
+        .Arg(_componentNativeBinary(pkg, "z42", rid)).Arg(probe).Arg(Path.Join(pkg, "libs"))
         .Arg(mode).Arg(action).Arg(_componentNativeBinary(pkg, "z42_compression", rid))
         .Arg(_componentNativeBinary(pkg, "z42_profiler", rid));
     if (!shared) { p = p.EnvRemove("Z42_NO_NATIVE_STATIC").EnvRemove("Z42_NO_NATIVE_SHARED").EnvRemove("Z42_NO_NATIVE_LOAD"); }
@@ -122,52 +122,52 @@ int _componentCRun(string exe, string pkg, string rid, string zbc, string mode, 
     // _exec resets cwd to the repository; preserve the initial DLL search directory.
     return _execIn(p, shared ? Path.Join(pkg, "native") : Path.GetDirectoryName(exe));
 }
-int _componentCVerifyDynamic(string root, string pkg, string rid, string zbc, string work) {
+int _componentCVerifyDynamic(string root, string pkg, string rid, string probe, string work) {
     string exe = _componentCBuild(root, pkg, rid, work, true, false, false);
     if (exe.Length == 0) { return 1; }
-    int c = _componentCRun(exe, pkg, rid, zbc, "interp", "no-compression"); if (c != 0) { return c; }
-    c = _componentCRun(exe, pkg, rid, zbc, "interp", "compression"); if (c != 0) { return c; }
-    if (_componentTargetHasJit(rid)) { c = _componentCRun(exe, pkg, rid, zbc, "jit", "no-compression"); if (c != 0) { return c; } }
-    c = _componentCRun(exe, pkg, rid, zbc, "interp", "profiler"); if (c != 0) { return c; }
-    c = _componentCRun(exe, pkg, rid, zbc, "interp", "sampling"); if (c != 0) { return c; }
+    int c = _componentCRun(exe, pkg, rid, probe, "interp", "no-compression"); if (c != 0) { return c; }
+    c = _componentCRun(exe, pkg, rid, probe, "interp", "compression"); if (c != 0) { return c; }
+    if (_componentTargetHasJit(rid)) { c = _componentCRun(exe, pkg, rid, probe, "jit", "no-compression"); if (c != 0) { return c; } }
+    c = _componentCRun(exe, pkg, rid, probe, "interp", "profiler"); if (c != 0) { return c; }
+    c = _componentCRun(exe, pkg, rid, probe, "interp", "sampling"); if (c != 0) { return c; }
     string profilerLibrary = _componentNativeBinary(pkg, "z42_profiler", rid);
     string profilerHidden = profilerLibrary + ".unavailable";
     File.Move(profilerLibrary, profilerHidden);
     try {
-        c = _componentCRun(exe, pkg, rid, zbc, "interp", "profiler-missing");
-        if (c == 0) { c = _componentCRun(exe, pkg, rid, zbc, "interp", "sampling-missing"); }
+        c = _componentCRun(exe, pkg, rid, probe, "interp", "profiler-missing");
+        if (c == 0) { c = _componentCRun(exe, pkg, rid, probe, "interp", "sampling-missing"); }
     }
     finally { File.Move(profilerHidden, profilerLibrary); }
     if (c != 0) { return c; }
     string library = _componentNativeBinary(pkg, "z42_compression", rid);
     string hidden = library + ".unavailable";
     File.Move(library, hidden);
-    try { return _componentCRun(exe, pkg, rid, zbc, "interp", "compression-missing"); }
+    try { return _componentCRun(exe, pkg, rid, probe, "interp", "compression-missing"); }
     finally { File.Move(hidden, library); }
 }
-int _componentCVerifyShared(string root, string pkg, string rid, string zbc, string work) {
+int _componentCVerifyShared(string root, string pkg, string rid, string probe, string work) {
     bool jit = _componentTargetHasJit(rid);
     string exe = _componentCBuild(root, pkg, rid, work, false, jit, true, true, true);
     if (exe.Length == 0) { return 1; }
-    int c = _componentCRun(exe, pkg, rid, zbc, "interp", "compression", true); if (c != 0) { return c; }
-    c = _componentCRun(exe, pkg, rid, zbc, "interp", "profiler", true); if (c != 0) { return c; }
-    if (jit) { c = _componentCRun(exe, pkg, rid, zbc, "jit", "no-compression", true); if (c != 0) { return c; } }
-    return _componentCRun(exe, pkg, rid, zbc, "interp", "source-denied", true, true);
+    int c = _componentCRun(exe, pkg, rid, probe, "interp", "compression", true); if (c != 0) { return c; }
+    c = _componentCRun(exe, pkg, rid, probe, "interp", "profiler", true); if (c != 0) { return c; }
+    if (jit) { c = _componentCRun(exe, pkg, rid, probe, "jit", "no-compression", true); if (c != 0) { return c; } }
+    return _componentCRun(exe, pkg, rid, probe, "interp", "source-denied", true, true);
 }
 
-int _componentCVerifyStatic(string root, string pkg, string rid, string zbc, string work) {
+int _componentCVerifyStatic(string root, string pkg, string rid, string probe, string work) {
     string exe = _componentCBuild(root, pkg, rid, work, false, false, false);
     if (exe.Length == 0) { return 1; }
-    int c = _componentCRun(exe, pkg, rid, zbc, "interp", "no-compression"); if (c != 0) { return c; }
-    c = _componentCRun(exe, pkg, rid, zbc, "jit", "expect-missing"); if (c != 0) { return c; }
-    c = _componentCRun(exe, pkg, rid, zbc, "interp", "compression-missing"); if (c != 0) { return c; }
-    c = _componentCRun(exe, pkg, rid, zbc, "interp", "profiler-missing"); if (c != 0) { return c; }
+    int c = _componentCRun(exe, pkg, rid, probe, "interp", "no-compression"); if (c != 0) { return c; }
+    c = _componentCRun(exe, pkg, rid, probe, "jit", "expect-missing"); if (c != 0) { return c; }
+    c = _componentCRun(exe, pkg, rid, probe, "interp", "compression-missing"); if (c != 0) { return c; }
+    c = _componentCRun(exe, pkg, rid, probe, "interp", "profiler-missing"); if (c != 0) { return c; }
     bool jit = _componentTargetHasJit(rid);
     exe = _componentCBuild(root, pkg, rid, work, false, jit, true, true);
     if (exe.Length == 0) { return 1; }
-    c = _componentCRun(exe, pkg, rid, zbc, "interp", "compression"); if (c != 0) { return c; }
-    c = _componentCRun(exe, pkg, rid, zbc, "interp", "profiler"); if (c != 0) { return c; }
-    if (jit) { return _componentCRun(exe, pkg, rid, zbc, "jit", "compression"); }
+    c = _componentCRun(exe, pkg, rid, probe, "interp", "compression"); if (c != 0) { return c; }
+    c = _componentCRun(exe, pkg, rid, probe, "interp", "profiler"); if (c != 0) { return c; }
+    if (jit) { return _componentCRun(exe, pkg, rid, probe, "jit", "compression"); }
     return 0;
 }
 
@@ -179,15 +179,16 @@ int _componentVerifyBundle(string root, string rid, string profile) {
     string pkg = _componentBundlePath(root, rid, profile);
     string work = _xtaskWork(root, "component-c-" + rid + "-" + profile);
     _resetDir(work);
-    string zbc = Path.Join(work, "engine.zbc");
+    string probe = Path.Join(work, "engine.zpkg");
     string vm = rid == _detectHostRid() ? _pkgHostVm(_componentCargoOut(root, profile)) : _hostToolVm(root, "release");
     Process compile = _z42cProcMode(vm, _libsDir(root), _driverZpkg(root, "release"), "interp")
-        .Arg("--emit-zbc").Arg(Path.Join(root, "src/runtime/tests/data/engine_component/source.z42")).Arg(zbc);
+        .Arg("build").Arg(Path.Join(root, "src/runtime/tests/data/engine_component/engine.z42.toml"))
+        .Arg("--release").Arg("--output-dir").Arg(work);
     int c = _exec(compile); if (c != 0) { return c; }
-    if (rid == "browser-wasm") { return _componentWasmVerify(root, pkg, zbc, work); }
-    c = _componentCVerifyStatic(root, pkg, rid, zbc, work); if (c != 0) { return c; }
-    c = _componentCVerifyDynamic(root, pkg, rid, zbc, work); if (c != 0) { return c; }
-    c = _componentCVerifyShared(root, pkg, rid, zbc, work); if (c != 0) { return c; }
-    if (rid == "iossim-arm64") { return _componentIosVerifyExport(root, pkg, zbc, work); }
+    if (rid == "browser-wasm") { return _componentWasmVerify(root, pkg, probe, work); }
+    c = _componentCVerifyStatic(root, pkg, rid, probe, work); if (c != 0) { return c; }
+    c = _componentCVerifyDynamic(root, pkg, rid, probe, work); if (c != 0) { return c; }
+    c = _componentCVerifyShared(root, pkg, rid, probe, work); if (c != 0) { return c; }
+    if (rid == "iossim-arm64") { return _componentIosVerifyExport(root, pkg, probe, work); }
     return 0;
 }

@@ -6,7 +6,7 @@ struct ComponentId([u8; 16]);
 #[repr(C)]
 struct Config {
     version: u32, size: u32, mode: i32,
-    stdout: usize, stderr: usize, sink: usize, paths: usize,
+    stdout: usize, stderr: usize, sink: usize,
     resolver: unsafe extern "C" fn(*const FileRequest, *mut c_void, *mut c_void) -> i32,
     resolver_data: usize,
 }
@@ -61,8 +61,8 @@ pub unsafe extern "C" fn run(name: *const u8, bytes: *const u8, length: usize) -
     if unsafe { z42_native_register_static(b"z42_compression\0".as_ptr(), z42_compression_get_symbol) } != 0 { return 2; }
     #[cfg(profiler)]
     if unsafe { z42_component_register_static(ComponentId(*b"z42.profiler.v1\0"), z42_profiler_init) } != 0 { return 11; }
-    let config = Config { version: 3, size: core::mem::size_of::<Config>() as u32, mode: 1,
-        stdout: 0, stderr: 0, sink: 0, paths: 0, resolver: resolve_file, resolver_data: 0 };
+    let config = Config { version: 4, size: core::mem::size_of::<Config>() as u32, mode: 1,
+        stdout: 0, stderr: 0, sink: 0, resolver: resolve_file, resolver_data: 0 };
     let mut host = ptr::null_mut();
     if unsafe { z42_host_initialize(&config, &mut host) } != 0 { return unsafe { failed(host, 3) }; }
     let mut module = ptr::null_mut();

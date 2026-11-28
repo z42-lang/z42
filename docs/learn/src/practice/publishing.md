@@ -84,7 +84,7 @@ $ z42 publish --self-contained   # 把 z42 运行时一起打进去
 ## 手机与浏览器：`z42 export`
 
 iOS、Android、浏览器没有「一个可执行文件」这回事——它们各有自己的工程格式和构建工具。
-`z42 export --rid <rid>` 替你生成那个**原生工程**，之后交给 Xcode / Gradle / 网页服务器：
+`z42 export --rid <rid>` 替你生成那个**原生工程**，之后交给 Xcode、Gradle 或网页服务器。浏览器导出前先构建 packed 应用包。
 
 ```console
 {{#include ../../../../examples/practice/publishing/run.console:export}}

@@ -2,7 +2,7 @@
 
 ## 职责
 
-把 z42 VM 包成 WebAssembly + JS facade（`@z42/wasm`），供浏览器 / Node.js / wasm runtime 跑 `.zbc`；
+把 z42 VM 包成 WebAssembly + JS facade（`@z42/wasm`），供浏览器 / Node.js / wasm runtime 运行 packed `.zpkg`；
 并含 wasm 平台 workload 的 appbuilder（`export`）、测试宿主与 R1–R7 契约测试。仅 interp，无文件系统。
 
 ## 功能索引
@@ -28,7 +28,7 @@ const vm = new Z42VM({
     fileResolver: await bundleStdlibNode(),
     stdoutHandler: (bytes) => process.stdout.write(bytes),
 });
-vm.invoke(vm.resolveEntry(vm.loadZbc(zbcBytes), 'My.Namespace.Main'));
+vm.invoke(vm.resolveEntry(vm.loadBytes(zpkgBytes, 'app.zpkg'), 'My.Namespace.Main'), []);
 vm.dispose();
 ```
 

@@ -14,7 +14,7 @@ import { mapResolver, bundleStdlibBrowser } from '../js/stdlib-resolver.js';
 await init();
 
 const STDLIB_URL = new URL('../js/stdlib/', import.meta.url);
-const FIX_URL    = (name) => new URL(`../js/fixtures/${name}.zbc`, import.meta.url);
+const FIX_URL    = (name) => new URL(`../js/fixtures/${name}.zpkg`, import.meta.url);
 
 async function fetchBytes(url) {
     const res = await fetch(url);
@@ -53,7 +53,7 @@ async function makeVMWithSink() {
 
 async function runHelloAndCollect() {
     const { vm, collector } = await makeVMWithSink();
-    const mod = vm.loadZbc(await loadFixture('hello'));
+    const mod = vm.loadBytes(await loadFixture('hello'), 'hello.zpkg');
     const entry = vm.resolveEntry(mod, 'Hello.Main');
     vm.invoke(entry, []);
     vm.dispose();
@@ -87,7 +87,7 @@ window.__test = {
     async runR3() {
         const { vm } = await makeVMWithSink();
         try {
-            const mod = vm.loadZbc(await loadFixture('hello'));
+            const mod = vm.loadBytes(await loadFixture('hello'), 'hello.zpkg');
             vm.resolveEntry(mod, 'App.Ghost');
             return { thrown: false };
         } catch (err) {
@@ -105,7 +105,7 @@ window.__test = {
     async runR4() {
         const { vm } = await makeVMWithSink();
         try {
-            const mod = vm.loadZbc(await loadFixture('hello'));
+            const mod = vm.loadBytes(await loadFixture('hello'), 'hello.zpkg');
             const entry = vm.resolveEntry(mod, 'Hello.Main');
             // Hello.Main is void(), so passing 1 arg trips the arg-count check.
             vm.invoke(entry, [42]);
@@ -127,7 +127,7 @@ window.__test = {
             stdoutHandler: () => { /* discard */ },
         });
         try {
-            const mod = vm.loadZbc(await loadFixture('hello'));
+            const mod = vm.loadBytes(await loadFixture('hello'), 'hello.zpkg');
             const entry = vm.resolveEntry(mod, 'Hello.Main');
             vm.invoke(entry, []);
             return { thrown: false };
@@ -150,7 +150,7 @@ window.__test = {
     // R7: multi-line stdout preserves byte order.
     async runR7() {
         const { vm, collector } = await makeVMWithSink();
-        const mod = vm.loadZbc(await loadFixture('multi_line'));
+        const mod = vm.loadBytes(await loadFixture('multi_line'), 'multi_line.zpkg');
         const entry = vm.resolveEntry(mod, 'MultiLine.Main');
         vm.invoke(entry, []);
         vm.dispose();

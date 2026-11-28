@@ -1,0 +1,5 @@
+namespace WasmExportHelper;
+
+public static class Message {
+    public static string Text() { return "hello from a private package"; }
+}

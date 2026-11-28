@@ -24,7 +24,7 @@ demo/fixtures/*.zbc
 
 # Test bundle resources (produced by build.sh from src/toolchain/workload/fixtures/*
 # and artifacts/intermediate/libraries/flat/release/). Re-generated on every build.
-Tests/Z42VMTests/Resources/test-fixtures/*.zbc
+Tests/Z42VMTests/Resources/test-fixtures/
 Tests/Z42VMTests/Resources/stdlib/*.zpkg
 Tests/Z42VMTests/Resources/stdlib/index.json
 

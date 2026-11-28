@@ -15,7 +15,7 @@ export type Z42VMValue =
     | number
     | bigint;
 
-export type FileKind = 1 | 2 | 3 | 4; // ZPKG, ZBC, runtimeconfig, ZBC dependencies
+export type FileKind = 1 | 2 | 3; // ZPKG, ZBC, runtimeconfig
 export type FileResolverFn = (fileName: string, kind: FileKind) => Uint8Array | null;
 export type FileResolver = FileResolverFn | { resolve: FileResolverFn };
 
