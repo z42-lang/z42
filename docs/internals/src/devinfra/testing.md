@@ -120,7 +120,8 @@ interface dispatch、`using` 的跨包 namespace 解析、同名 namespace 冲�
 每个用例目录需要 `target/` 和 `main/` 的工程清单。缺少 `expected_output.txt` 时，
 用例仍会运行，要求退出码为 0 且 stdout 与 stderr 都为空。配置了编译诊断期望时，内容必须非空。
 
-**multi-exe**（同级 `multi-exe/<name>/`）每个工程编译一次，按产物路径排序执行全部 exe，拼接输出。
+**multi-exe**（同级 `multi-exe/<name>/`）每个目录需要一个项目清单，且至少声明两个名称不同的
+`[[exe]]` 目标。工程编译一次，实际的 `.zpkg` 文件须与声明逐一对应，再按产物路径排序执行。
 这两套夹具都要求每个运行进程退出码为 0，提供 `expected_output.txt` 时 stdout + stderr 必须完全一致；
 输出相同也不能掩盖非零退出码。期望编译失败的 cross-zpkg 用例只检查构建失败与诊断，不进入运行阶段。
 构建与临时 libs 的共用助手位于 `scripts/src/common/harness/fixture_build.z42`；cross 波次保持包间依赖顺序，
