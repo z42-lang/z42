@@ -60,6 +60,18 @@ fn lookup_static_field_tag(
     Err(())
 }
 
+pub(crate) fn static_union_type(
+    ctx: &VmContext, module: &Module, field: &str,
+) -> Option<std::sync::Arc<TypeDesc>> {
+    let (owner, name) = field.rsplit_once('.')?;
+    let owner = module.type_registry.get(owner).cloned()
+        .or_else(|| ctx.loader().try_lookup_type(owner))?;
+    let declared = lookup_static_field_tag(ctx, module, &owner, name).ok()??;
+    if !crate::object::value::union_blob::is_storage_name(&declared.tag) { return None; }
+    module.type_registry.get(&declared.tag).cloned()
+        .or_else(|| ctx.loader().try_lookup_type(&declared.tag))
+}
+
 /// 读静态字段得到 `Null` 之后的裁决。
 pub enum StaticNullVerdict {
     /// 合法的 `Null`（引用型字段未赋值，或无法证明有问题）——照常返回。

@@ -17,8 +17,12 @@ internal static class PackedUnion {
     }
 
     internal static bool IsInlineField(Z42ClassType owner, FieldSymbol field) {
+        return PackedUnion.HasFieldStorage(owner, field) && !field.IsStatic;
+    }
+
+    internal static bool HasFieldStorage(Z42ClassType owner, FieldSymbol field) {
         return owner != null && !owner.IsStruct && owner.GenericParamCount == 0
-            && field != null && !field.IsStatic && !field.IsProp
+            && field != null && !field.IsProp
             && field.Visibility != "public" && field.Visibility != "protected"
             && PackedUnion.HasInlineStorage(field.FieldType);
     }
@@ -40,7 +44,7 @@ internal static class PackedUnion {
             foreach (var name in owner.Fields.Keys()) {
                 var field = owner.Fields.Get(name) as FieldSymbol;
                 if (field != null && PackedUnion.Contains(field.FieldType)
-                    && !PackedUnion.IsInlineField(owner, field)) {
+                    && !PackedUnion.HasFieldStorage(owner, field)) {
                     return "union field storage requires runtime layout support";
                 }
             }

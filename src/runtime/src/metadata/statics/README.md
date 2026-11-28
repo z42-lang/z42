@@ -9,6 +9,7 @@
 | 功能 | 入口 / 文件 |
 |---|---|
 | 静态字段编号、原子单元与 GC 根 | `table.rs` 的 `StaticTable` / `StaticCell` |
+| 宽 union 静态载荷 | `union_slot.rs` 的 `StaticUnionSlot` |
 | 初始化状态、包归属、代际与屏障纪元 | `cctor.rs` 的 `CctorRegistry` |
 
 ## 基础用法

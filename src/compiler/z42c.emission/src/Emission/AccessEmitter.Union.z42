@@ -5,6 +5,33 @@ using Z42.Semantics;
 using Z42.Symbols;
 
 public sealed partial class AccessEmitter {
+    private TypedReg _readStaticUnion(string key, Z42Type type) {
+        UnionStorageLayout layout = UnionStorageLayout.WideFor(type);
+        if (layout == null) {
+            TypedReg packed = this._ctx.Alloc(IrType.I64);
+            this._ctx.Emit(new StaticGetInstr(packed, key));
+            return packed;
+        }
+        TypedReg value = this._ee._allocWideUnion(type, layout);
+        this._emitStaticUnionAccess("__union_static_read", key, value);
+        return value;
+    }
+
+    internal void _storeStaticField(string key, Z42Type type, TypedReg value) {
+        if (UnionStorageLayout.WideFor(type) != null) {
+            this._emitStaticUnionAccess("__union_static_write", key, value);
+            return;
+        }
+        this._ctx.Emit(new StaticSetInstr(key, this._boxIfStaticStruct(value, type)));
+    }
+
+    private void _emitStaticUnionAccess(string builtin, string key, TypedReg value) {
+        TypedReg field = this._ctx.Alloc(IrType.Str);
+        this._ctx.Emit(new ConstStrInstr(field, this._ctx.Gen.Intern(key)));
+        this._ctx.Emit(new BuiltinInstr(this._ctx.Alloc(IrType.Void), builtin,
+            new TypedReg[] { field, value }, 2));
+    }
+
     private TypedReg _tryReadWideUnionElement(BoundIndex index) {
         if (!PackedUnion.HasInlineStorage(index.Type())) { return null; }
         UnionStorageLayout layout = UnionStorageLayout.WideFor(index.Type());

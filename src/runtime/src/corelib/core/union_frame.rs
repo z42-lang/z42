@@ -28,6 +28,18 @@ pub(crate) mod typed {
         Ok(())
     }
 
+    #[builtin(name = "__union_static_read", reenters)]
+    pub fn static_read(ctx: &VmContext, field: &str, target: &Value) -> Result<(), abi::BuiltinError> {
+        crate::exec::ops::object::statics::read_union(ctx, field, target)?;
+        Ok(())
+    }
+
+    #[builtin(name = "__union_static_write", reenters)]
+    pub fn static_write(ctx: &VmContext, field: &str, value: &Value) -> Result<(), abi::BuiltinError> {
+        crate::exec::ops::object::statics::write_union(ctx, field, value)?;
+        Ok(())
+    }
+
     #[builtin(name = "__union_field_read")]
     pub fn field_read(ctx: &VmContext, owner: &Value, name: &str, target: &Value) -> Result<Value, abi::BuiltinError> {
         Ok(crate::exec::ops::object::union_field::read(ctx, owner, name, target)?)
