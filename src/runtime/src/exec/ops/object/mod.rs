@@ -14,6 +14,7 @@ pub mod statics;
 pub(crate) mod static_defaults;
 pub mod struct_leaf;
 pub(crate) mod union_field;
+pub(crate) mod union_struct;
 
 pub use error::{ArrayOp, OpError, OpResult, Throw};
 

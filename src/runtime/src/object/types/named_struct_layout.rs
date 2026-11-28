@@ -133,6 +133,18 @@ fn compute_inner(resolve: &TypeResolver, type_name: &str, depth: u32) -> Result<
     }
     let td = resolve(type_name)
         .ok_or_else(|| anyhow::anyhow!("struct field reflection: unknown type `{type_name}`"))?;
+    // The physical union image has one alignment for all of its cases.
+    if let Some(plan) = td.struct_layout_ref().and_then(|layout| layout.union_layout.as_ref()) {
+        let root = plan.root();
+        if root.reference_count == 0 {
+            return Ok(ComputedLayout {
+                leaves: Vec::new(),
+                ref_offsets: Vec::new(),
+                size: root.size,
+                align: root.align as u32,
+            });
+        }
+    }
 
     let mut offset: u32 = 0;
     let mut max_align: u32 = 1;
