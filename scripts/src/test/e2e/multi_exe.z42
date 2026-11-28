@@ -2,13 +2,14 @@
 // src/compiler/z42c.pipeline/tests/fixtures/multi-exe/<name>/ is ONE project whose z42.toml declares N `[[exe]]`
 // targets sharing `[sources]`. We build it once (z42c produces dist/<exe>.zpkg
 // per target — the compile-once-restamp path), then run EACH produced zpkg
-// through z42vm, concatenate stdout in sorted (by zpkg path) order, and diff
-// against expected_output.txt. Build/run helpers are shared with cross-zpkg
+// through z42vm, and compare concatenated stdout + stderr in zpkg path order
+// with expected_output.txt (empty when omitted). Build/run helpers are shared with cross-zpkg
 // (common/harness/fixture_build.z42).
 namespace Z42Xtask;
 
 using Std.IO;
 using Std.Collections;
+using Z42.Project;
 
 // 构建前置与 cross-zpkg 共用 _ensureFixtureToolchain（test/gate.z42）。
 int _testMultiExeCore(string mode, bool noBuild) {
@@ -19,9 +20,15 @@ int _testMultiExeCore(string mode, bool noBuild) {
 // Returns 0 if every multi-exe case passes, 1 on any failure (or setup error).
 int _testMultiExeImpl(string mode) {
     string root = _root();
-    if (!Directory.Exists(Path.Join(root, "src/compiler/z42c.pipeline/tests/fixtures/multi-exe"))) { return 0; }   // no cases → clean skip
+    string suite = "src/compiler/z42c.pipeline/tests/fixtures/multi-exe";
+    if (!Directory.Exists(Path.Join(root, suite))) { return 0; }
     // 在 build/ 镜像的拷贝上编 / 跑，源码树零写入（同 cross-zpkg）。
-    string testsDir = _stageFixtureTree(root, "src/compiler/z42c.pipeline/tests/fixtures/multi-exe");
+    string testsDir = _stageFixtureTree(root, suite);
+    string[] names = _enumDirsSorted(testsDir);
+    if (names.Length == 0) {
+        ConsoleError.WriteLine("error: no multi-exe fixture directories in " + testsDir);
+        return 1;
+    }
 
     // Same toolset + VM-role split as cross-zpkg (_resolveToolset, common/toolset.z42):
     // compile on the release vm, run each exe zpkg on the debug vm (keeps debug-assertions +
@@ -37,13 +44,11 @@ int _testMultiExeImpl(string mode) {
 
     int pass = 0;
     List<string> failures = new List<string>();
-    foreach (var name in _enumDirsSorted(testsDir)) {
+    foreach (var name in names) {
         string dir = Path.Join(testsDir, name);
-        if (File.Exists(Path.Join(dir, "expected_output.txt"))) {
-            Console.WriteLine("── MultiExe: " + name + " ──");
-            string failLabel = _runOneMultiExe(compileVm, runVm, driverZpkg, stdlibDist, dir, name, mode);
-            if (failLabel.Length == 0) { pass = pass + 1; } else { failures.Add(failLabel); }
-        }
+        Console.WriteLine("── MultiExe: " + name + " ──");
+        string failLabel = _runOneMultiExe(compileVm, runVm, driverZpkg, stdlibDist, dir, name, mode);
+        if (failLabel.Length == 0) { pass = pass + 1; } else { failures.Add(failLabel); }
     }
     return _fixtureSummary(pass, failures);
 }
@@ -52,20 +57,53 @@ int _testMultiExeImpl(string mode) {
 // zpkg and diff the concatenated (sorted-by-path) stdout against expected. The
 // expected file lists each exe's output in sorted-by-zpkg-name order.
 string _runOneMultiExe(string compileVm, string runVm, string driverZpkg, string stdlibDist, string dir, string name, string mode) {
-    string toml = _findManifest(dir).ManifestPath;
-    if (toml.Length == 0 || !_invokeBuildCompiler(compileVm, driverZpkg, stdlibDist, dir, toml)) {
+    string toml;
+    string[] zpkgs;
+    string distDir = _fixtureDist(dir);
+    try {
+        ManifestLocation found = _findManifest(dir);
+        if (found.Kind != ManifestLocateKind.Project) {
+            return name + " (missing project manifest)";
+        }
+        toml = found.ManifestPath;
+        zpkgs = _multiExeExpectedPaths(ManifestLoader.Load(toml), distDir);
+    } catch (Exception e) {
+        return name + " (" + e.Message + ")";
+    }
+    if (!_invokeBuildCompiler(compileVm, driverZpkg, stdlibDist, dir, toml)) {
         Console.WriteLine("    build failed");
         return name + " (build)";
     }
-    string distDir = _fixtureDist(dir);
-    string[] zpkgs = Path.GlobRecursive(distDir, "*.zpkg");
-    if (zpkgs.Length < 2) {
-        Console.WriteLine("    expected ≥2 exe zpkgs (one per [[exe]]), got " + zpkgs.Length.ToString());
-        return name + " (zpkg count)";
-    }
-    _sortStrings(zpkgs);   // deterministic run order = sorted by path
+    string issue = _multiExeArtifactIssue(zpkgs, Path.GlobRecursive(distDir, "*.zpkg"));
+    if (issue.Length > 0) { return name + " (" + issue + ")"; }
 
     return _runMultiExeZpkgs(runVm, stdlibDist, dir, name, mode, zpkgs);
+}
+
+string[] _multiExeExpectedPaths(ProjectManifest manifest, string distDir) {
+    if (manifest.ExeCount < 2) { throw new Exception("expected at least two [[exe]] targets"); }
+    var names = new HashSet<string>();
+    string[] paths = new string[manifest.ExeCount];
+    for (int i = 0; i < paths.Length; i++) {
+        string name = manifest.Exes[i].Name;
+        if (name.Trim().Length == 0 || Path.IsRooted(name) || name.Contains("/") || name.Contains("\\")) {
+            throw new Exception("expected a filename for [[exe]].name");
+        }
+        if (!names.Add(name)) { throw new Exception("duplicate [[exe]] name: " + name); }
+        paths[i] = Path.Join(distDir, name + ".zpkg");
+    }
+    _sortStrings(paths);
+    return paths;
+}
+
+string _multiExeArtifactIssue(string[] expected, string[] actual) {
+    foreach (var path in expected) {
+        if (!_strIn(actual, path)) { return "missing exe artifact: " + path; }
+    }
+    foreach (var path in actual) {
+        if (!_strIn(expected, path)) { return "unexpected exe artifact: " + path; }
+    }
+    return "";
 }
 
 string _runMultiExeZpkgs(string runVm, string stdlibDist, string dir, string name, string mode, string[] zpkgs) {
@@ -91,7 +129,8 @@ string _runMultiExeZpkgs(string runVm, string stdlibDist, string dir, string nam
     }
     Directory.Delete(testLibs, true);
 
-    string expected = File.ReadAllText(Path.Join(dir, "expected_output.txt"));
+    string output = Path.Join(dir, "expected_output.txt");
+    string expected = File.Exists(output) ? File.ReadAllText(output) : "";
     if (ok && actual == expected) {
         Console.WriteLine("  PASS (" + zpkgs.Length.ToString() + " exe)");
         return "";
