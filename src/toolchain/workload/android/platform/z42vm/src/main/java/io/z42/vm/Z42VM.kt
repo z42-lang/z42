@@ -18,7 +18,7 @@ class Z42VM(
     /**
      * Receives `Console.WriteLine` output bytes (raw UTF-8). Called
      * once per write. Defaults to `null` → output goes to logcat /
-     * stdout. Thread: same thread that called [invoke].
+     * stdout. Runs on the thread executing the application or entry.
      */
     @JvmField var stdoutHandler: ((ByteArray) -> Unit)? = null,
     @JvmField var stderrHandler: ((ByteArray) -> Unit)? = null,
@@ -39,6 +39,16 @@ class Z42VM(
                 "z42_host_initialize returned NULL without throwing"
             )
         }
+    }
+
+    /** Load and run a packed application by its logical resolver name. */
+    fun runApp(fileName: String, entry: String? = null, args: Array<String> = emptyArray()) {
+        nativeRunApp(nativeHandle, cString(fileName), entry?.let(::cString), args.map(::cString).toTypedArray())
+    }
+
+    private fun cString(value: String): ByteArray {
+        require('\u0000' !in value) { "application names and arguments must not contain NUL" }
+        return value.encodeToByteArray() + 0.toByte()
     }
 
     fun loadZbc(bytes: ByteArray): Z42VMModule = loadBytes(bytes)
@@ -84,6 +94,8 @@ class Z42VM(
         stderrHandler: ((ByteArray) -> Unit)?,
         execMode: Int,
     ): Long
+
+    private external fun nativeRunApp(host: Long, fileName: ByteArray, entry: ByteArray?, args: Array<ByteArray>)
 
     private external fun nativeLoadBytes(host: Long, fileName: String?, bytes: ByteArray): Long
 

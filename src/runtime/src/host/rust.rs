@@ -6,22 +6,19 @@
 //! Spec: docs/internals/src/runtime/embedding.md (§5 Tier 2 Rust API).
 //!
 //! ```no_run
-//! use z42::host::rust::{Host, HostConfig, ExecMode};
+//! use std::sync::Arc;
+//! use z42::host::rust::{Host, HostConfig, ExecMode, MapResolver};
 //!
-//! # fn run() -> Result<(), z42::host::rust::HostError> {
-//! let cfg = HostConfig {
+//! # fn run() -> anyhow::Result<()> {
+//! let files = Arc::new(MapResolver::new());
+//! files.insert("hello.zpkg", std::fs::read("hello.zpkg")?);
+//! files.insert("z42.core.zpkg", std::fs::read("libs/z42.core.zpkg")?);
+//! let host = Host::new(HostConfig {
 //!     exec_mode: ExecMode::Interp,
-//!     stdout: Some(Box::new(|bytes| {
-//!         std::io::Write::write_all(&mut std::io::stdout(), bytes).unwrap();
-//!     })),
-//!     search_paths: vec!["artifacts/intermediate/libraries/flat/release".into()],
+//!     file_resolver: Some(files),
 //!     ..Default::default()
-//! };
-//! let host  = Host::new(cfg)?;
-//! let bytes = std::fs::read("hello.zbc").unwrap();
-//! let m     = host.load_zbc(&bytes)?;
-//! let entry = host.resolve_entry(&m, "Embedding.Hello.Main")?;
-//! host.invoke(&entry, &[])?;
+//! })?;
+//! host.run_app("hello.zpkg", None, Vec::new())?;
 //! # Ok(())
 //! # }
 //! ```
@@ -32,7 +29,6 @@
 
 use std::cell::Cell;
 use std::marker::PhantomData;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use z42_abi::{
@@ -42,7 +38,7 @@ use z42_abi::{
 use super::{abi_config, error::Z42HostStatus, marshal, session};
 use crate::corelib::io::{HostSinks, OutputSink};
 
-pub use z42::host::resolver::ZpkgResolver;
+pub use super::{FileKind, FileResolver};
 pub use z42::pal::fs::Vfs;
 
 // ── Public types ────────────────────────────────────────────────────────
@@ -76,17 +72,8 @@ pub struct HostConfig {
     pub exec_mode: ExecMode,
     pub stdout: Option<Box<dyn Fn(&[u8]) + Send + Sync + 'static>>,
     pub stderr: Option<Box<dyn Fn(&[u8]) + Send + Sync + 'static>>,
-    pub search_paths: Vec<PathBuf>,
-    /// Optional [`ZpkgResolver`]. Takes precedence over `search_paths`
-    /// during `load_zbc` namespace resolution; runtime falls back to
-    /// `search_paths` on miss. See
-    /// [`docs/internals/src/runtime/embedding.md §11`].
-    pub zpkg_resolver: Option<Arc<dyn ZpkgResolver>>,
-    pub file_resolver: Option<Arc<dyn super::FileResolver>>,
-    /// The file system the host's VMs load packages from and run on (`search_paths`
-    /// are looked up on it too). `None` = the runtime's default: the OS file system,
-    /// or a fresh in-memory one where the target has none. A host that mounts files
-    /// into a `z42::pal::fs::MemoryFs` passes it here.
+    pub file_resolver: Option<Arc<dyn FileResolver>>,
+    /// Files available to managed application code. Named dependencies use file_resolver.
     pub vfs: Option<Arc<dyn Vfs>>,
 }
 
@@ -96,23 +83,18 @@ impl Default for HostConfig {
             exec_mode: ExecMode::Default,
             stdout: None,
             stderr: None,
-            search_paths: Vec::new(),
-            zpkg_resolver: None,
             file_resolver: None,
             vfs: None,
         }
     }
 }
 
-/// `HashMap`-backed eager resolver. The host pre-populates all known
-/// zpkgs at startup; `resolve` is a trivial map lookup. Ideal for
-/// mobile / WASM where stdlib bundles are loaded once and then served
-/// from memory.
+/// A resolver for startup files already read into application memory.
 ///
 /// ```no_run
 /// # use z42::host::rust::MapResolver;
 /// let r = MapResolver::new();
-/// r.insert("z42.core", std::fs::read("z42.core.zpkg").unwrap());
+/// r.insert("z42.core.zpkg", std::fs::read("z42.core.zpkg").unwrap());
 /// ```
 pub struct MapResolver {
     map: std::sync::RwLock<std::collections::HashMap<String, Vec<u8>>>,
@@ -125,15 +107,15 @@ impl MapResolver {
         }
     }
 
-    pub fn insert(&self, namespace: &str, bytes: Vec<u8>) {
+    pub fn insert(&self, file_name: &str, bytes: Vec<u8>) {
         if let Ok(mut g) = self.map.write() {
-            g.insert(namespace.to_string(), bytes);
+            g.insert(file_name.to_owned(), bytes);
         }
     }
 
-    pub fn with(namespace: &str, bytes: Vec<u8>) -> Arc<Self> {
+    pub fn with(file_name: &str, bytes: Vec<u8>) -> Arc<Self> {
         let r = Self::new();
-        r.insert(namespace, bytes);
+        r.insert(file_name, bytes);
         Arc::new(r)
     }
 }
@@ -144,71 +126,11 @@ impl Default for MapResolver {
     }
 }
 
-impl ZpkgResolver for MapResolver {
-    fn resolve(&self, namespace: &str) -> Option<Vec<u8>> {
-        self.map.read().ok()?.get(namespace).cloned()
+impl FileResolver for MapResolver {
+    fn resolve(&self, file_name: &str, _: FileKind) -> anyhow::Result<Option<Vec<u8>>> {
+        let files = self.map.read().map_err(|_| anyhow::anyhow!("file resolver map is poisoned"))?;
+        Ok(files.get(file_name).cloned())
     }
-}
-
-/// Filesystem-based resolver. Scans the configured directories for
-/// `.zpkg` files declaring the requested namespace (mirrors the legacy
-/// `search_paths` behaviour). Useful for desktop apps that ship the
-/// stdlib alongside the binary and want explicit resolver chaining.
-pub struct SearchPathsResolver {
-    paths: Vec<PathBuf>,
-}
-
-impl SearchPathsResolver {
-    pub fn new(paths: Vec<PathBuf>) -> Self {
-        Self { paths }
-    }
-}
-
-impl ZpkgResolver for SearchPathsResolver {
-    fn resolve(&self, namespace: &str) -> Option<Vec<u8>> {
-        // Disk directories by construction (bytes are read with `std::fs` below).
-        let zpkgs = z42::loader::resolve_namespace(&z42::pal::fs::LocalFs, namespace, &self.paths).ok()?;
-        for zpkg_path in zpkgs {
-            if let Ok(bytes) = std::fs::read(&zpkg_path) {
-                return Some(bytes);
-            }
-        }
-        None
-    }
-}
-
-/// Read the keys a zpkg can be resolved by — its package name (e.g.
-/// `"z42.core"`, by which the prelude is requested) plus every namespace
-/// it declares in `NSPC`. Tier 3 facades use this to build a resolution
-/// map directly from the packages they ship — no separate index file.
-pub fn read_zpkg_namespaces(bytes: &[u8]) -> Result<Vec<String>, HostError> {
-    z42::host::read_zpkg_namespaces(bytes)
-        .map_err(|e| HostError::BadZbc(format!("read zpkg metadata: {e:#}")))
-}
-
-/// One-shot: load a z42 app (`.zbc` / `.zpkg`) at `file` and run its entry
-/// (`entry` overrides the program's entry hint; `None` uses it).
-///
-/// add-embedded-app-run: shares z42vm's own app-run core (`z42::host::run_app`), so
-/// desktop self-contained + wasm / iOS / Android + any user cross-platform app
-/// run identically embedded. `libs_dir` is the stdlib `libs/` dir (deps resolve
-/// from the app's own directory first, then here). `mode = None` → build default
-/// (JIT if compiled in, else Interp). Returns `Ok(())` when the program ran
-/// (a z42-level failure surfaces as the program's own output / a thrown
-/// exception → `Err(VmException)`), so callers reading structured results (e.g.
-/// the test-agent's JSON) use that output, not an exit code.
-pub fn run_app(
-    file: &str,
-    entry: Option<&str>,
-    libs_dir: Option<PathBuf>,
-    mode: Option<z42::host::ExecMode>,
-    args: Vec<String>,
-) -> Result<(), HostError> {
-    let opts = crate::composition::embedded_app_options(file, libs_dir.as_deref(), mode, args);
-    z42::host::run_app(file, entry, opts).map_err(|e| match z42::exec::stack_guard::take_report() {
-        Some(report) => HostError::Fatal(report),
-        None => HostError::VmException(format!("{e:#}")),
-    })
 }
 
 /// Errors surfaced by the Rust host API, with the runtime diagnostic.
@@ -324,27 +246,8 @@ impl Host {
         abi_config::check_feature_available(mode).map_err(|_| {
             HostError::FeatureOff(format!("z42_host_initialize: exec_mode {mode:?} requires a feature disabled at compile time"))
         })?;
-        if cfg.search_paths.len() >= 4096 {
-            return Err(HostError::BadConfig(
-                "search_paths array exceeded 4096 entries".into(),
-            ));
-        }
-        let search_paths = cfg
-            .search_paths
-            .iter()
-            .map(|path| {
-                let path = path.to_string_lossy();
-                if path.as_bytes().contains(&0) {
-                    return Err(HostError::BadConfig("search_path contains NUL".into()));
-                }
-                Ok(path.into_owned())
-            })
-            .collect::<Result<_, _>>()?;
-
         let config = session::SessionConfig {
             exec_mode: mode,
-            search_paths,
-            zpkg_resolver: cfg.zpkg_resolver,
             file_resolver: cfg.file_resolver,
             vfs: cfg.vfs.unwrap_or_else(crate::pal::fs::default_vfs),
         };
@@ -359,6 +262,11 @@ impl Host {
         })
     }
 
+    /// Run a packed application by its resolver name, using the package entry by default.
+    pub fn run_app(&self, name: &str, entry: Option<&str>, args: Vec<String>) -> Result<(), HostError> {
+        session_call("z42_host_run_app", || session::run_app(self.token, name, entry, args))
+    }
+
     pub fn load_zbc(&self, bytes: &[u8]) -> Result<Module, HostError> {
         self.load_bytes(None, bytes)
     }
@@ -368,12 +276,6 @@ impl Host {
             token,
             _not_sync: PhantomData,
         })
-    }
-
-    pub fn load_zbc_path<P: AsRef<Path>>(&self, path: P) -> Result<Module, HostError> {
-        let bytes = std::fs::read(&path)
-            .map_err(|e| HostError::BadZbc(format!("read {}: {e}", path.as_ref().display())))?;
-        self.load_bytes(path.as_ref().to_str(), &bytes)
     }
 
     pub fn resolve_entry(&self, module: &Module, fqn: &str) -> Result<Entry, HostError> {

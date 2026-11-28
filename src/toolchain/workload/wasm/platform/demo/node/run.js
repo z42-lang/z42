@@ -40,13 +40,13 @@ async function main() {
         captured += text;
     };
 
-    // 3. Construct VM, load .zpkg, resolve entry, invoke.
-    const vm = new Z42VM({ fileResolver: resolver, stdoutHandler });
-    const zpkgBytes = new Uint8Array(fs.readFileSync(ZPKG_PATH));
-    const module = vm.loadBytes(zpkgBytes, 'hello.zpkg');
-    const entry  = vm.resolveEntry(module, 'Hello.Main');
-    vm.invoke(entry);
-    vm.dispose();
+    const app = fs.readFileSync(ZPKG_PATH);
+    const vm = new Z42VM({
+        fileResolver: name => name === 'hello.zpkg' ? app : resolver(name),
+        stdoutHandler,
+    });
+    try { vm.runApp('hello.zpkg', undefined, []); }
+    finally { vm.dispose(); }
 
     // 4. Assert output.
     const expected = 'hello, world\n';

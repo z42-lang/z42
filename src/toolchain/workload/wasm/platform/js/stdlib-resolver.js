@@ -4,12 +4,11 @@ export function mapResolver(files) {
 }
 
 /** Read named SDK files from Node's local filesystem. */
-export async function bundleStdlibNode() {
+export async function bundleStdlibNode(baseUrl = new URL('./stdlib/', import.meta.url)) {
     const fs = await import('node:fs');
-    const stdlib = new URL('./stdlib/', import.meta.url);
     return name => {
         try {
-            return fs.readFileSync(namedFileUrl(name, stdlib));
+            return fs.readFileSync(namedFileUrl(name, baseUrl));
         } catch (error) {
             if (error.code === 'ENOENT') return null;
             throw error;
@@ -28,6 +27,30 @@ export async function bundleStdlibBrowser(baseUrl) {
         return [name, new Uint8Array(await response.arrayBuffer())];
     }));
     return mapResolver(new Map(entries));
+}
+
+/** Fetch an application and its deployed libraries before starting the VM. */
+export async function bundleApplicationBrowser(appUrl, librariesUrl = new URL('./libs/', appUrl)) {
+    const url = new URL(appUrl);
+    const appName = decodeURIComponent(url.pathname.split('/').at(-1));
+    if (!appName.endsWith('.zpkg')) throw new Error('expected a packed .zpkg application URL');
+    const configName = appName.slice(0, -5) + '.runtimeconfig.toml';
+    const configUrl = namedFileUrl(configName, url);
+    const [app, config, libraries] = await Promise.all([
+        fetch(url),
+        fetch(configUrl),
+        bundleStdlibBrowser(librariesUrl),
+    ]);
+    if (!app.ok) throw new Error(`failed to read ${appName}: HTTP ${app.status}`);
+    if (!config.ok && config.status !== 404) {
+        throw new Error(`failed to read ${configName}: HTTP ${config.status}`);
+    }
+    const appBytes = new Uint8Array(await app.arrayBuffer());
+    const configBytes = config.ok ? new Uint8Array(await config.arrayBuffer()) : null;
+    return (name, kind) => {
+        if (kind === 3) return name === configName ? configBytes : null;
+        return name === appName ? appBytes : libraries(name);
+    };
 }
 
 function namedFileUrl(name, baseUrl) {

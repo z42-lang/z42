@@ -61,9 +61,12 @@ resolver 按逻辑文件名读取包、字节码和启动侧车。iOS 与 Androi
 
 | 平台 | 默认文件来源 |
 |------|--------------|
-| iOS | `BundleZpkgResolver` 从 Bundle 读取 |
-| Android | `AssetZpkgResolver` 从 AssetManager 读取 |
-| Wasm | `bundleStdlibNode` 按名读取，`bundleStdlibBrowser` 按部署清单预取 |
+| Desktop | 从可执行文件旁和应用指定库目录按顺序读取 |
+| iOS | `BundleZpkgResolver` 从 Bundle 读取，应用可通过 `DirectoryFileResolver` 提供目录 |
+| Android | `AssetZpkgResolver` 先查询应用给出的私有目录，再调用 AssetManager |
+| Wasm | Node 可读本地目录。浏览器可用 `bundleApplicationBrowser` 预取本地或远程目录，回调按名返回字节 |
+
+各平台对应用包、运行配置和传递依赖使用同一个同步 `FileResolver`。启动只传逻辑文件名、可选入口覆盖和应用参数。读取策略、缓存和网络请求由应用或 workload 实现。
 
 ## 命名约定
 

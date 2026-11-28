@@ -78,7 +78,7 @@ pub use ffi::{
     Z42Host, Z42Module, Z42Entry, z42_host_initialize, z42_host_shutdown,
     z42_file_write, z42_host_load_bytes, z42_host_resolve_entry, z42_host_invoke,
     z42_host_set_stdout_sink, z42_host_set_stderr_sink, z42_host_last_error,
-    install_zpkg_resolver, install_vfs, z42_host_run_app,
+    install_vfs, z42_host_run_app,
 };
 pub use resolver::{read_zpkg_namespaces, ZpkgResolver};
 pub use crate::loader::{FileKind, FileResolver};

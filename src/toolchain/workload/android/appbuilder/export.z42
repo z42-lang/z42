@@ -1,9 +1,8 @@
-// launcher_export_android.z42 — Android Gradle project generator (add-export-command).
+// export.z42 — Android Gradle project generator (add-export-command).
 // Called by _cmdExportAndroid in launcher_export.z42.
 //
-// Generates a standard Kotlin+Gradle Android project with the z42 app bytecode
-// pre-copied into assets/. The z42 runtime (libz42vm.so) comes from the Android
-// platform SDK at ~/.z42/runtimes/android-arm64/<ver>/.
+// Generates a Kotlin/Gradle app with the packed program under assets/.
+// The workload AAR provides the Android runtime and standard library assets.
 namespace Z42.Workload.Android;
 
 using Std.IO;
@@ -40,20 +39,18 @@ void _generateAndroidProject(string outputDir, string name, string appId,
     // Copy zpkg
     if (zpkgSrc.Length > 0 && File.Exists(zpkgSrc)) {
         File.Copy(zpkgSrc, Path.Join(assetsDir, "app.zpkg"));
+        string config = zpkgSrc.Substring(0, zpkgSrc.Length - 5) + ".runtimeconfig.toml";
+        if (File.Exists(config)) { File.Copy(config, Path.Join(assetsDir, "app.runtimeconfig.toml")); }
         Console.WriteLine("  ✓ copied app.zpkg → assets/");
     } else {
         Console.WriteLine("  ⚠  app.zpkg not found at " + zpkgSrc);
         Console.WriteLine("     Build first: z42c build <project.z42.toml>");
     }
 
-    // SDK note
-    if (sdkDir.Length > 0 && Directory.Exists(sdkDir)) {
-        Console.WriteLine("  note: copy native library from SDK:");
-        Console.WriteLine("        mkdir -p " + appDir + "/jniLibs/arm64-v8a");
-        Console.WriteLine("        cp " + sdkDir + "/libz42vm.so " + appDir + "/jniLibs/arm64-v8a/");
-    } else {
-        Console.WriteLine("  ⚠  Android SDK not found.");
-        Console.WriteLine("     Install: z42 workload install android");
+    Directory.Create(Path.Join(appDir, "libs"));
+    Console.WriteLine("  Place the Android workload's z42vm-release.aar in " + Path.Join(appDir, "libs"));
+    if (sdkDir.Length == 0 || !Directory.Exists(sdkDir)) {
+        Console.WriteLine("     Install: z42 workload install android --version <sdk-ver>");
     }
 
     File.WriteAllText(Path.Join(outputDir, "build.gradle"),         _droidRootGradle());
@@ -123,8 +120,8 @@ string _droidAppGradle(string appId, string versionCode, string versionName, str
     c = c + "    buildTypes { release { minifyEnabled = false } }\n";
     c = c + "    compileOptions {\n        sourceCompatibility = JavaVersion.VERSION_17\n";
     c = c + "        targetCompatibility = JavaVersion.VERSION_17\n    }\n";
-    c = c + "    sourceSets { main { jniLibs.directories.add('jniLibs') } }\n}\n";
-    c = c + "dependencies {\n";
+    c = c + "}\n";
+    c = c + "dependencies {\n    implementation files('libs/z42vm-release.aar')\n";
     c = c + "    implementation 'androidx.core:core-ktx:1.19.0'\n";
     c = c + "    implementation 'androidx.appcompat:appcompat:1.8.0'\n}\n";
     return c;
@@ -146,44 +143,25 @@ string _droidManifest(string appId) {
 }
 
 string _droidMainActivity(string appId) {
-    // Generated MainActivity: extract the bundled app.zpkg + stdlib libs from
-    // assets to a real dir (z42_host_run_app needs filesystem paths; assets are
-    // not fs), then run the app IN-PROCESS via the embedded z42 runtime
-    // (Z42TestHost.runApp → z42_host_run_app — the same G6 embed core that
-    // desktop --self-contained uses). Off the main thread (avoid ANR); the app's
-    // stdout goes to logcat under the "z42" tag.
     string c = "package " + appId + "\n\n";
     c = c + "import android.os.Bundle\n";
     c = c + "import android.util.Log\n";
     c = c + "import androidx.appcompat.app.AppCompatActivity\n";
-    c = c + "import io.z42.vm.Z42TestHost\n";
-    c = c + "import java.io.File\n\n";
+    c = c + "import io.z42.vm.AssetZpkgResolver\n";
+    c = c + "import io.z42.vm.Z42VM\n";
+    c = c + "import io.z42.vm.Z42VMException\n\n";
     c = c + "class MainActivity : AppCompatActivity() {\n";
     c = c + "    override fun onCreate(savedInstanceState: Bundle?) {\n";
     c = c + "        super.onCreate(savedInstanceState)\n";
     c = c + "        setContentView(R.layout.activity_main)\n";
     c = c + "        Thread {\n";
-    c = c + "            val dir = File(cacheDir, \"z42app\").apply { deleteRecursively(); mkdirs() }\n";
-    c = c + "            copyAsset(\"app.zpkg\", File(dir, \"app.zpkg\"))\n";
-    c = c + "            val libs = File(dir, \"libs\").apply { mkdirs() }\n";
-    c = c + "            copyAssetDir(\"libs\", libs)\n";
-    c = c + "            val code = Z42TestHost.runApp(\n";
-    c = c + "                appPath = File(dir, \"app.zpkg\").absolutePath,\n";
-    c = c + "                entry = null, libsDir = libs.absolutePath, args = arrayOf())\n";
-    c = c + "            Log.i(\"z42\", \"app exited: \" + code)\n";
+    c = c + "            val resolver = AssetZpkgResolver(assets)\n";
+    c = c + "            try {\n";
+    c = c + "                Z42VM(fileResolver = resolver).use { it.runApp(\"app.zpkg\") }\n";
+    c = c + "            } catch (error: Z42VMException) {\n";
+    c = c + "                Log.e(\"z42\", \"application failed\", error)\n";
+    c = c + "            }\n";
     c = c + "        }.start()\n";
-    c = c + "    }\n\n";
-    c = c + "    private fun copyAsset(path: String, dest: File) {\n";
-    c = c + "        dest.parentFile?.mkdirs()\n";
-    c = c + "        assets.open(path).use { i -> dest.outputStream().use { i.copyTo(it) } }\n";
-    c = c + "    }\n\n";
-    c = c + "    private fun copyAssetDir(path: String, dest: File) {\n";
-    c = c + "        dest.mkdirs()\n";
-    c = c + "        for (name in assets.list(path) ?: arrayOf()) {\n";
-    c = c + "            val child = \"$path/$name\"\n";
-    c = c + "            if ((assets.list(child) ?: arrayOf()).isEmpty()) copyAsset(child, File(dest, name))\n";
-    c = c + "            else copyAssetDir(child, File(dest, name))\n";
-    c = c + "        }\n";
     c = c + "    }\n}\n";
     return c;
 }

@@ -43,6 +43,20 @@ impl OwnedSyms {
 }
 
 impl LazyLoader {
+    pub(crate) fn register_resolved_dependencies(
+        &mut self,
+        dependencies: Vec<(String, DecodedProgram, Option<u64>)>,
+    ) -> Result<()> {
+        for (name, program, _) in dependencies {
+            // Another explicit load may have registered it while the resolver ran.
+            if !self.loaded_zpkgs.contains(&name) {
+                self.register_loaded_program(program)?;
+                self.mark_zpkg_loaded_both(&name);
+            }
+        }
+        Ok(())
+    }
+
     /// Load a zpkg file, merge its functions / types / strings, and expand
     /// its own `ZpkgDep` list into `declared_zpkgs` for future transitive
     /// lookups.

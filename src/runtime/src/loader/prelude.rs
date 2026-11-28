@@ -1,6 +1,6 @@
 //! Discover and read the standard prelude from the resolved search paths.
 use anyhow::Context;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::{
     decode::decode_program_file_cached, dependency_candidates::version_mismatch_hint, ImageCache,
@@ -22,29 +22,6 @@ fn prelude_candidates(fs: &dyn Vfs, search_dirs: &[PathBuf]) -> Vec<PathBuf> {
         .map(|dir| dir.join(PRELUDE_FILE))
         .filter(|path| path.to_str().is_some_and(|path| fs.exists(path)))
         .collect()
-}
-
-/// Validate the first prelude file, if present, before opening an embedding session.
-pub(crate) fn probe_prelude(
-    fs: &dyn Vfs,
-    search_dirs: impl IntoIterator<Item = impl AsRef<Path>>,
-) -> anyhow::Result<()> {
-    for dir in search_dirs {
-        let candidate = dir.as_ref().join(PRELUDE_FILE);
-        let Some(path) = candidate.to_str() else { continue; };
-        if fs.exists(path) && !fs.is_dir(path) {
-            // Validation must leave the process configuration open for an app sidecar.
-            super::package::decode_program_file_with_fusion(
-                fs, path, || super::fusion_inputs::FusionInputs {
-                    no_fusion: true,
-                    no_typed_fusion: true,
-                    fusion_debug: false,
-                }
-            ).with_context(|| format!("validating corelib at {path}"))?;
-            break;
-        }
-    }
-    Ok(())
 }
 
 /// Read the first usable prelude in search order. A version mismatch is fatal

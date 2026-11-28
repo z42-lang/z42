@@ -183,82 +183,22 @@ fn run_isolated(path: &str, entry: Option<&str>, libs: Option<PathBuf>, vfs: &Ar
     })
 }
 
-/// Resolve the shared defaults for a one-shot embedded application.
-pub(crate) fn embedded_app_options(
-    file: &str,
-    libs: Option<&std::path::Path>,
-    mode: Option<crate::zpkg::ExecMode>,
-    program_args: Vec<String>,
-) -> crate::host::RunOpts {
-    install_app_config(file);
-    let config = crate::config::runtime_config();
-    let vfs = crate::pal::fs::default_vfs();
-    crate::host::RunOpts {
-        mode: mode.unwrap_or_else(crate::host::default_mode),
-        search_dirs: resolve_search_dirs(file, libs, &*vfs, config),
-        vfs,
-        resolver: None,
-        program_args,
-        print_stats: false,
-        stats_json: false,
-        exit_after_run: false,
-    }
-}
-
-/// Apply the optional app sidecar before the process configuration freezes.
-fn install_app_config(file: &str) {
-    let getenv = |n: &str| std::env::var(n).ok();
-    let user = crate::config::load_layer_lenient(&getenv, "Z42_CONFIG");
-    // 显式 `Z42_APP_CONFIG` 优先，解析不出内容则回落到 app 旁边的侧车。判据与理由见
-    // `config::load_app_config_tables` —— `z42vm` 的 `main()` 与这里共用**同一份**实现
-    // （曾是两份、两种语义，见那里的头注）。
-    let app = match crate::config::load_app_config_tables(&getenv, Some(std::path::Path::new(file))) {
-        Ok((rt, _)) => rt,
-        Err(e) => {
-            // 库路径：绝不 exit（可能跑在宿主进程里）。
-            eprintln!("z42: {e}\n     -> app sidecar ignored; other layers still apply.");
-            None
-        }
-    };
-    let inputs = crate::config::Inputs {
-        user_config: user.as_ref(),
-        app_config: app.as_ref(),
-        ..Default::default()
-    };
-    let (cfg, resolution) =
-        crate::config::RuntimeConfig::resolve_with(&getenv, &inputs, &crate::config::BuildCtx::current());
-    if crate::config::init_runtime_config(cfg).is_ok() {
-        let _ = resolution.into_result(false);   // warn-only，同 from_env
-    }
-}
-
 /// Read and apply the entry program's configuration before VM assembly.
 pub(crate) fn install_resolved_app_config(
     name: &str,
     resolver: &dyn crate::loader::FileResolver,
-    fs: &dyn crate::pal::fs::Vfs,
 ) -> anyhow::Result<()> {
-    let getenv = |key: &str| std::env::var(key).ok();
-    let (app, props) = if let Some(tables) = crate::config::load_explicit_app_config_tables(&getenv).map_err(anyhow::Error::msg)? {
-        tables
-    } else {
-        let path = std::path::Path::new(name).with_extension("runtimeconfig.toml");
-        let sidecar_name = path.to_str().ok_or_else(|| anyhow::anyhow!("invalid runtimeconfig name"))?;
-        let bytes = match resolver.resolve(sidecar_name, crate::loader::FileKind::RuntimeConfig)? {
-            Some(bytes) => bytes,
-            None => match fs.read(sidecar_name) {
-                Ok(bytes) => bytes,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-                Err(error) => return Err(error.into()),
-            },
-        };
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|err| anyhow::anyhow!("invalid UTF-8 in `{sidecar_name}`: {err}"))?;
-        crate::config::parse_config_tables(text, sidecar_name).map_err(anyhow::Error::msg)?
+    let path = std::path::Path::new(name).with_extension("runtimeconfig.toml");
+    let sidecar_name = path.to_str().ok_or_else(|| anyhow::anyhow!("invalid runtimeconfig name"))?;
+    let (app, props) = match resolver.resolve(sidecar_name, crate::loader::FileKind::RuntimeConfig)? {
+        Some(bytes) => {
+            let text = std::str::from_utf8(&bytes)
+                .map_err(|err| anyhow::anyhow!("invalid UTF-8 in `{sidecar_name}`: {err}"))?;
+            crate::config::parse_config_tables(text, sidecar_name).map_err(anyhow::Error::msg)?
+        }
+        None => (None, None),
     };
-    if app.is_none() && props.is_none() {
-        return Ok(());
-    }
+    let getenv = |key: &str| std::env::var(key).ok();
     let user = crate::config::load_layer_lenient(&getenv, "Z42_CONFIG");
     let inputs = crate::config::Inputs {
         user_config: user.as_ref(),

@@ -317,22 +317,11 @@ impl RuntimeConfig {
     /// layers the environment names (`Z42_CONFIG` → user, `Z42_APP_CONFIG` → app
     /// sidecar). Empty strings are treated as unset.
     ///
-    /// This is the path every **non-`z42vm`** entry point takes — `runtime_config()`
-    /// lazily initialises through it, so `z42_host_run_app` (desktop self-contained
-    /// apphost / wasm / iOS / Android / testhost) lands here. `z42vm`'s `main()`
-    /// does not: it assembles the CLI layer itself and installs the result via
-    /// [`init_runtime_config`] before anything reads it.
+    /// This is the lazy default when an entry point has no explicit configuration
+    /// source. The CLI adds its flags. Resolver-backed startup supplies its own
+    /// application config bytes before VM assembly.
     ///
-    /// sidecar-reaches-published-apps  added the file layers here.
-    /// They used to be loaded **only** in `main()`, so every embedder silently
-    /// ignored `Z42_CONFIG` and `Z42_APP_CONFIG` — the documented precedence
-    /// chain simply did not hold outside the `z42vm` binary.
-    ///
-    /// **Never exits.** A malformed config file downgrades to one stderr line and
-    /// "that layer does not exist": this is a library path that may be running
-    /// inside a host process (an iOS app, an Android JNI thread, wasm), where
-    /// killing the process over a config typo is not ours to do. `z42vm`'s
-    /// `main()` keeps the stricter treatment (fatal + `--strict-config`).
+    /// A malformed file layer emits a diagnostic and leaves the other layers active.
     pub fn from_env() -> Self {
         let get = |name: &str| std::env::var(name).ok();
         let user = load_layer_lenient(&get, "Z42_CONFIG");
@@ -522,4 +511,4 @@ mod tests;
 mod vm_config;
 pub use vm_config::VmConfig;
 
-pub(crate) use source::{load_explicit_app_config_tables, parse_config_tables};
+pub(crate) use source::parse_config_tables;

@@ -45,7 +45,7 @@ void _cmdExportIos(ParseResult r) {
     if (outputDir.Length == 0) { outputDir = _expDefaultOutputDir(tomlPath, projName, "-ios"); }
     Directory.Create(outputDir);
 
-    string zpkgSrc = _expResolveZpkg(tomlPath, projName, false);
+    string zpkgSrc = _expResolveZpkg(tomlPath, projName);
     string sdkDir  = _expFindIosSdk(sdkVer);
 
     Console.WriteLine("z42 export ios → " + outputDir);
@@ -82,7 +82,7 @@ void _cmdExportAndroid(ParseResult r) {
     if (outputDir.Length == 0) { outputDir = _expDefaultOutputDir(tomlPath, projName, "-android"); }
     Directory.Create(outputDir);
 
-    string zpkgSrc = _expResolveZpkg(tomlPath, projName, false);
+    string zpkgSrc = _expResolveZpkg(tomlPath, projName);
     string sdkDir  = (sdkVer.Length > 0) ? _platformSdkDir("android-arm64", sdkVer) : "";
 
     Console.WriteLine("z42 export android → " + outputDir);
@@ -106,8 +106,7 @@ void _cmdExportWasm(ParseResult r) {
     string outputDir = r.GetOption("output");
     if (outputDir.Length == 0) { outputDir = _expDefaultOutputDir(tomlPath, projName, "-wasm"); }
 
-    string zpkg = _expResolveZpkg(tomlPath, projName, true);
-    if (!File.Exists(zpkg)) { zpkg = _expResolveZpkg(tomlPath, projName, false); }
+    string zpkg = _expResolveZpkg(tomlPath, projName);
     string sdkDir = _platformSdkDir("browser-wasm", sdkVer);
     string workloadDir = Path.Join(_workloadsDir(sdkVer), "wasm");
     Console.WriteLine("z42 export wasm → " + outputDir);
@@ -287,11 +286,14 @@ string _expDefaultOutputDir(string tomlPath, string name, string suffix) {
 }
 
 // 已构建的 zpkg（dist 目录按 BuildLayout 解析，与 z42c 写产物同一规则）。
-string _expResolveZpkg(string tomlPath, string name, bool release) {
+string _expResolveZpkg(string tomlPath, string name) {
     string projDir = Path.GetDirectoryName(tomlPath);
     if (projDir.Length == 0) { projDir = "."; }
-    string distDir = BuildLayout.Resolve(ManifestLoader.Load(tomlPath), projDir, release).DistDir;
-    return Path.Join(distDir, name + ".zpkg");
+    ProjectManifest manifest = ManifestLoader.Load(tomlPath);
+    string file = name + ".zpkg";
+    string release = Path.Join(BuildLayout.Resolve(manifest, projDir, true).DistDir, file);
+    if (File.Exists(release)) { return release; }
+    return Path.Join(BuildLayout.Resolve(manifest, projDir, false).DistDir, file);
 }
 
 // workspace 根上只能落地一个工程的命令（publish / export / run）：`default_members` 恰选中一个成员 →

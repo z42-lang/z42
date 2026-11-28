@@ -12,7 +12,7 @@
 | `Z42VM` wasm-bindgen 入口 | `platform/src/lib.rs` |
 | 值 / 错误 / resolver 的 JS 桥 | `platform/src/{value,error,resolver}.rs` |
 | JS 入口 + TS 类型 | `platform/js/index.js`、`platform/js/index.d.ts` |
-| stdlib resolver（`bundleStdlibNode` / `bundleStdlibBrowser`） | `platform/js/stdlib-resolver.js` |
+| stdlib resolver（`bundleStdlibNode` / `bundleStdlibBrowser` / `bundleApplicationBrowser`） | `platform/js/stdlib-resolver.js` |
 | 发布 / 导出管线（`: WorkloadBase`） | `appbuilder/WasmWorkload.z42`、`appbuilder/export.z42` |
 | 嵌入测试宿主 | `testhost/{index.html,run.js}` |
 | Playwright R1–R7 + 嵌入语料 | `platform/tests/` |
@@ -20,20 +20,36 @@
 ## 基础用法
 
 ```ts
-import init, { Z42VM } from '@z42/wasm';
+import { Z42VM } from '@z42/wasm';
 import { bundleStdlibNode } from '@z42/wasm/stdlib-resolver';
+import { readFile } from 'node:fs/promises';
 
-await init();
+const app = await readFile('app.zpkg');
+const libraries = await bundleStdlibNode(new URL('./libs/', import.meta.url));
 const vm = new Z42VM({
-    fileResolver: await bundleStdlibNode(),
-    stdoutHandler: (bytes) => process.stdout.write(bytes),
+    fileResolver: name => name === 'app.zpkg' ? app : libraries(name),
+    stdoutHandler: bytes => process.stdout.write(bytes),
 });
-vm.invoke(vm.resolveEntry(vm.loadBytes(zpkgBytes, 'app.zpkg'), 'My.Namespace.Main'), []);
-vm.dispose();
+try { vm.runApp('app.zpkg', undefined, []); }
+finally { vm.dispose(); }
 ```
 
 `Z42VMOptions`：`fileResolver`（函数或 `{ resolve }`）、`stdoutHandler`、`stderrHandler`；完整类型见 `platform/js/index.d.ts`。
-浏览器侧 `bundleStdlibBrowser(baseUrl)` 读构建生成的 `files.json`（zpkg 文件名列表）。
+浏览器用 `bundleApplicationBrowser(appUrl, librariesUrl)` 预取应用包、可选配置和库目录的 `files.json`。目录可来自远程服务。预取完毕后，`fileResolver` 在同步调用中返回已有字节。
+
+```js
+import init, { Z42VM } from '@z42/wasm/web';
+import { bundleApplicationBrowser } from '@z42/wasm/stdlib-resolver';
+
+await init();
+const fileResolver = await bundleApplicationBrowser(
+    new URL('https://cdn.example.com/app/hello.zpkg'),
+    new URL('https://cdn.example.com/libs/'),
+);
+const vm = new Z42VM({ fileResolver });
+try { vm.runApp('hello.zpkg', undefined, []); }
+finally { vm.dispose(); }
+```
 
 构建与 demo：
 

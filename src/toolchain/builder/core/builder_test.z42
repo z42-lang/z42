@@ -398,7 +398,7 @@ int _stageDeployable(string bundleDir, string agent, string libs, string destDir
         files = _appendFileEntry(files, "/libs/" + z, "libs/" + z);
     }
 
-    // bundle/ — manifest.json + every case zbc/zpkg/expected.
+    // bundle/ contains the manifest, cases, debug symbols, and expected output.
     string bundleOut = Path.Join(destDir, "bundle"); Directory.Create(bundleOut);
     foreach (var f in _sortedDir(bundleDir)) {
         File.Copy(Path.Join(bundleDir, f), Path.Join(bundleOut, f));

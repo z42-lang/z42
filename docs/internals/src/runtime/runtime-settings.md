@@ -35,15 +35,7 @@ flowchart TD
 
 **逐 key 独立**：环境里设了 `Z42_LOG`、侧车里写了 `gc-mode`，两个都生效——不是整层二选一。
 
-**五层对 `z42vm` 与嵌入方都成立**。CLI 层是 `z42vm` 二进制独有的（`--set` 由它解析）；
-其余四层由 `RuntimeConfig::from_env()` 装配，所有走 `z42_host_run_app` 的入口
-（desktop 自包含 apphost / wasm / iOS / Android / testhost）经 `runtime_config()` 懒初始化
-落在这条路径上。区别只在**诊断严重度**：`z42vm` 的 `main()` 对坏配置致命退出并提供
-`--strict-config`；库入口一律 warn 后继续——它可能跑在宿主进程里，因一个配置 typo
-杀掉宿主不是它该做的事。
-
-> 必须如此：若 `from_env()` 只是 `resolve(get, None)`、文件层只在 `z42vm` 的 `main()` 里单独装配，
-> **每个嵌入方都会静默忽略 `Z42_CONFIG` 与 `Z42_APP_CONFIG`**——链在 z42vm 二进制之外就没接上。
+CLI 合并命令行参数、环境变量、应用配置、用户配置与内置默认值。嵌入启动由 `FileResolver` 提供应用配置，环境变量与进程级 `Z42_CONFIG` 仍参与合并。SDK 里的 CLI 用 `Z42_APP_CONFIG` 覆盖应用配置路径。嵌入时由宿主回调决定这一层的来源。
 
 **L3 与 L4 是同一种东西的两个实例**：格式相同、解析器相同（`[runtime]` TOML 表），
 区别只在**谁写的**。L3 是用户手写（"我这台机器上想改这个"），L4 由 `z42c build` 生成、
@@ -127,8 +119,7 @@ mode = "interp"
 不 warn；而 `Z42_APP_CONFIG` 被**显式**指向一个不存在的路径仍会 warn。
 
 **但 warn 之后必须回落到 app 自己的侧车**，判据是「显式那份**解析出了内容**」而不是
-「变量设了没有」（`config::load_app_config_tables`，`z42vm` 的 `main()` 与
-`z42::host::rust::install_app_config` 共用这**一份**实现）。
+「变量设了没有」（CLI 的 `config::load_app_config_tables`）。
 显式路径指了个**坏**文件（非法 TOML / `.json`）仍是硬错误：回落只对"没内容"成立，
 否则回落自己就成了新的静默降级，跟它要修的毛病同形。
 

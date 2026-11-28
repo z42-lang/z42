@@ -94,7 +94,7 @@ fn load_program_with_components(
         ProgramSource::Bytes(_, name) => name,
     };
     if let (Some(name), Some(resolver)) = (logical_name, request.file_resolver.as_deref()) {
-        crate::composition::install_resolved_app_config(name, resolver, &*request.vfs)?;
+        crate::composition::install_resolved_app_config(name, resolver)?;
     }
 
     let (decoded, path) = match source {
@@ -111,7 +111,7 @@ fn load_program_with_components(
         &*request.vfs,
         request.search_dirs,
         request.resolver.as_deref(),
-        request.file_resolver.as_deref(),
+        request.file_resolver,
         request.eager_dependencies || matches!(request.mode, ExecMode::Aot),
         image_cache,
     )?;
@@ -162,6 +162,21 @@ impl LoadedProgram {
 
     pub fn load_bytes(bytes: &[u8], options: LoadOptions) -> Result<Self> {
         load_program(ProgramSource::Bytes(bytes, None), options, None)
+    }
+
+    pub(crate) fn load_resolved_app(
+        name: &str,
+        options: LoadOptions,
+        image_cache: &ImageCache,
+    ) -> Result<Self> {
+        let resolver = options.file_resolver.as_deref()
+            .ok_or_else(|| anyhow!("application startup requires a file resolver"))?;
+        let kind = loader::FileKind::for_dependency(name)?;
+        anyhow::ensure!(kind == loader::FileKind::Zpkg, "expected a .zpkg application name");
+        let bytes = resolver.resolve(name, kind)?
+            .ok_or_else(|| anyhow!("application package `{name}` was not found"))?;
+        anyhow::ensure!(kind.validate_code(&bytes), "expected a .zpkg application at `{name}`");
+        Self::load_named_bytes_with_cache(&bytes, Some(name), options, image_cache)
     }
 
     /// Decode package definitions through the session's shared cache. Linkage,
@@ -242,11 +257,17 @@ impl LoadedProgram {
             .map_err(EntryError::into_diagnostic)
     }
 
-    pub fn run_entry(&self, entry: Option<&str>) -> Result<()> {
+    pub(crate) fn resolve_app_entry(&self, entry: Option<&str>) -> Result<usize> {
         let entry = entry.or(self.entry_hint.as_deref()).ok_or_else(|| {
             anyhow!("no entry point: pass the function name or rebuild with an entry in the zpkg")
         })?;
-        self.invoke(entry, &[]).map(|_| ())
+        self.resolve_entry(entry)
+    }
+
+    pub fn run_entry(&self, entry: Option<&str>) -> Result<()> {
+        self.invoke_index(self.resolve_app_entry(entry)?, &[])
+            .map(|_| ())
+            .map_err(EntryError::into_diagnostic)
     }
 
     pub(crate) fn invoke_index(

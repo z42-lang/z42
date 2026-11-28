@@ -18,29 +18,11 @@ test-agent 与一份 app-run 代码全平台共享；而且这条嵌入路径同
 跨平台 app 的地基。读这页的时机：要改嵌入入口、加一个平台的测试宿主、或者在排查
 「只在设备上崩、desktop 好好的」这类问题。
 
-## 1. 一份 app-run 核心，三个前端
+## 1. 共用 VM 的启动与执行
 
-```
-                 z42::host::run_app  (app.rs) —— 唯一「跑一个 z42 app」实现
-                 ╱                      ╲
-        main.rs                z42::host::rust::run_app  +  z42::host::z42_host_run_app (C ABI)
-    (z42vm 二进制 CLI)          (嵌入：desktop C / Swift / JNI / wasm 壳)
-```
+`z42_host_run_app` 和 `Host::run_app` 共用宿主会话。文件回调按逻辑名提供应用包、运行配置与依赖。会话设置应用参数，并用 `LoadedProgram` 选择入口、执行与报告退出。
 
-- **`z42::host::run_app(file, entry, RunOpts)`** —— 完整启动序列：search_dirs → `z42.core` 预载 →
-  加载 entry artifact → AOT eager BFS（否则 lazy）→ merge → 建 VmContext + lazy_loader +
-  observer replay → `host::LoadedProgram::run_entry`。
-- **`main.rs`** 解析 CLI → 组 `RunOpts`（mode / libs_dir / program_args / print_stats）→ 调核心。
-- **`z42::host::rust::run_app` / `z42_host_run_app`(C)** 是嵌入前端，同样调核心，各自建 VmContext。
-- **`RunOpts` / `default_mode`** 由调用方决定（main 读 CLI/config/build 默认；嵌入取
-  "编进了 jit 就 jit，否则 interp"），核心只负责 load + run。
-
-**三个前端互不调用，都调同一核心**——这就是"共享嵌入代码"的准确含义。
-
-> ⚠️ **入口辨析**（踩过）：`z42::host::rust` **crate** 的 `run_app`（Rust API）与
-> `host/mod.rs` 里的 C 符号 `z42_host_run_app` 是**两条路**。所有原生嵌入壳
-> （desktop C test-host / iOS Swift / Android JNI）调的是**后者**；前者只被
-> `run_app_smoke` 示例用。往前者上补东西在移动端**无效**。
+`z42vm` CLI 根据参数构造 `RunOpts`，文件启动使用自己的路径与 VFS。CLI 和嵌入入口共用 `LoadedProgram`。
 
 ## 2. test-agent：on-device 的那一份 runner
 
@@ -93,38 +75,11 @@ desktop 是这套东西的参考实现与模板：`workload/desktop/shell/testho
 （static 或 dynamic）+ 调 `z42_host_run_app`。三前端（z42vm 二进制 / Rust `run_app` /
 C `z42_host_run_app`）、两链接形态，全部产出同一份结构化 JSON。
 
-## 4. wasm 的两点适配
+## 4. 测试文件与报告
 
-wasm 没有文件系统、也没有进程 stdout，所以它**不能**直接复用 desktop 那条路。
-只有两点不同，其余全共享：
+浏览器宿主通过 `mountAsset` 将 test-agent、库和测试输入挂到页内 VFS。`runTestApp` 在 workload 内创建按目录查询的文件回调，通过 `Host::run_app` 启动测试应用。应用通过 VFS 读测试输入并写 JSON，宿主用 `readAsset` 取回报告。
 
-**(a) 加载走 VM 的 VFS，不是 `std::fs`。** 运行期工件读取一律走这台 VM 的 `pal::fs::Vfs`
-句柄（`RunOpts::vfs`，不给就是默认：native 为 `LocalFs`，即 `std::fs`；wasm 为内存 VFS）。
-走它的有 `loader/package/decode.rs`（`load_zbc` / `load_zpkg` 及 `.zsym` sidecar、indexed-zpkg
-散装读）、`loader/locate/namespace_index.rs`（命名空间目录扫描、`ZpkgCandidate::build`）、惰性加载器、
-`loader/prelude.rs`（`z42.core` 预载）和 `loader/locate/search_paths.rs`（入口目录探测）。
-
-于是宿主先把 agent app.zpkg + stdlib zpkg + bundle（manifest + 各 case zbc）挂进它自己的
-`MemoryFs`，再把它交给 `z42::host::run_app`，就能像在磁盘上一样加载它们——**同一个 app-run 核心**。
-
-**(b) 报告经 VFS 文件回传，不是 stdout**（即 §2 的 `out-path`）。
-
-wasm-bindgen 面只有自足的三个函数（`workload/wasm/platform/src/lib.rs`，
-与 `Z42VM` handle API 并列）：
-
-```
-mountAsset(path, bytes)                // 挂进本页的内存 VFS（wasm 宿主持有，交给它创建的每台 VM）
-runTestApp(app, entry, libs, args)     // → z42::host::run_app（interp；wasm 无 JIT）
-readAsset(path) -> bytes               // 读回报告文件
-```
-
-浏览器 harness（`workload/wasm/testhost/{index.html,run.js}`，静态、签入）：
-`init()` → fetch `files.json` → 逐个 `mountAsset` → `runTestApp(agent, "", "/libs",
-[manifest, "json", "/out/report.json"])` → `readAsset` → `window.__report`（Playwright 读）。
-
-**iOS / Android 反而更简单**：它们有真文件系统，不需要 VFS——直接把 bundled corpus 引用为路径、
-调现成的 `z42_host_run_app`，报告仍走 out-path 文件回传。只有原生壳与打包不同
-（iOS 走 Swift 门面 + XCTest；Android 走 JNI + instrumented test）。
+iOS 和 Android 的测试壳同样在文件回调里选择测试应用和库。测试报告由托管测试代码写入平台给出的临时路径。Android 可直接从 APK 读取生产应用的启动包，测试语料仍可暂存到给托管代码使用的目录。
 
 ## 5. 语料 bundle 的三步流水线
 
@@ -182,7 +137,7 @@ z42 解释器**在原生调用栈上递归**——每次 z42 调用一层原生�
 - **mobile（SIGSEGV）**：嵌入 host 从**调用方线程**跑 VM，而 Android `AndroidJUnitRunner` /
   iOS XCTest 的线程栈只有约 512KB–1MB（desktop 主线程约 8MB）→ 整进程 SIGSEGV
   （logcat：`stack pointer is not in a rw map; likely due to stack overflow`），而 R1–R7 却全过。
-  **修法**：C ABI 入口 `z42_host_run_app`（`src/runtime/src/host/mod.rs`）把 `z42::host::run_app`
+  **修法**：宿主会话在读取配置后把应用执行
   放到一条 **16 MB 大栈线程**上跑再 join。
 - **wasm（OOB 陷阱）**：wasm 的 shadow stack 在 linear memory 里，**默认仅 1 MiB**。
   一个解析 300 层嵌套的用例在**还没触及解析器 256 层 DoS cap 抛异常之前**就把 shadow stack 压穿，

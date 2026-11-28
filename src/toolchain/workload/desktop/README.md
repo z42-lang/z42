@@ -31,6 +31,8 @@ Linux Runtime 的 glibc 最低版本为 x64 2.34、arm64 2.39。C 宿主动态�
 
 组件用法、状态码和生命周期见 [嵌入 C ABI](../../../../docs/reference/src/embedding/c-abi.md)。
 
+生成的内嵌启动器在自己的目录和 `libs/` 中查找启动文件。`shell/app_files.h` 将这些查找封装为 FileResolver，并以逻辑文件名调用 `z42_host_run_app`。
+
 ## 如何测试验证
 
 ```bash
@@ -53,5 +55,6 @@ R5 resolver miss / R6 lifecycle / R7 multi-line）。
 | 文件 | 职责 |
 |------|------|
 | `platform/apphost/` | per-RID apphost stub 的 Rust 源，`z42 publish` 必需 |
-| `shell/apphost_embed.c` / `shell/testhost.c` | 嵌入测试壳 C 源 |
+| `shell/apphost_embed.c` / `shell/testhost.c` | 进程内启动的 C 壳 |
+| `shell/app_files.h` | 按目录解析启动文件的桌面回调 |
 | `tests/r1_r7.c` | R1–R7 C harness：`z42_host_*` 跑 7 场景 + 状态码断言；每场景打 `[Rn] PASS/FAIL`，全过 exit 0 |

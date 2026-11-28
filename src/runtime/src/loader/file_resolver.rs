@@ -13,7 +13,7 @@ pub enum FileKind {
 }
 
 impl FileKind {
-    pub(super) fn for_dependency(name: &str) -> anyhow::Result<Self> {
+    pub(crate) fn for_dependency(name: &str) -> anyhow::Result<Self> {
         anyhow::ensure!(
             !name.contains(['\\', ':', '\0', '\n', '\r'])
                 && !name.split('/').any(|part| matches!(part, "" | "." | "..")),
@@ -26,7 +26,7 @@ impl FileKind {
         }
     }
 
-    pub(super) fn validate_code(self, bytes: &[u8]) -> bool {
+    pub(crate) fn validate_code(self, bytes: &[u8]) -> bool {
         match self {
             Self::Zpkg => bytes.starts_with(&ZPKG_MAGIC),
             Self::Zbc => bytes.starts_with(&ZBC_MAGIC),
@@ -35,7 +35,7 @@ impl FileKind {
     }
 }
 
-/// Supply bytes for the given exact logical name. A miss allows filesystem lookup.
+/// Supply bytes for the given exact logical name. A miss leaves the file unresolved.
 pub trait FileResolver: Send + Sync {
     fn resolve(&self, name: &str, kind: FileKind) -> anyhow::Result<Option<Vec<u8>>>;
 }

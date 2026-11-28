@@ -1,12 +1,11 @@
 //! Shared transactions for the process-wide embedding session.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use super::abi_config::Z42ExecMode;
 use super::error::Z42HostStatus as Status;
-use super::{LoadedProgram, ZpkgResolver};
+use super::LoadedProgram;
 use crate::corelib::io::{self, HostSinks, OutputSink};
 use crate::exec::EntryError;
 use crate::loader::ImageCache;
@@ -40,8 +39,6 @@ impl Failure {
 /// Owned configuration for a host session.
 pub(super) struct SessionConfig {
     pub(super) exec_mode: Z42ExecMode,
-    pub(super) search_paths: Vec<String>,
-    pub(super) zpkg_resolver: Option<Arc<dyn ZpkgResolver>>,
     pub(super) file_resolver: Option<Arc<dyn super::FileResolver>>,
     pub(super) vfs: Arc<dyn Vfs>,
 }
@@ -58,8 +55,8 @@ impl SessionConfig {
                 Z42ExecMode::Aot => crate::zpkg::ExecMode::Aot,
             },
             vfs: Arc::clone(&self.vfs),
-            search_dirs: self.search_paths.iter().map(PathBuf::from).collect(),
-            resolver: self.zpkg_resolver.clone(),
+            search_dirs: Vec::new(),
+            resolver: None,
             file_resolver: self.file_resolver.clone(),
             eager_dependencies: true,
         }
@@ -70,8 +67,7 @@ impl std::fmt::Debug for SessionConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SessionConfig")
             .field("exec_mode", &self.exec_mode)
-            .field("search_paths", &self.search_paths)
-            .field("zpkg_resolver", &self.zpkg_resolver.is_some())
+            .field("file_resolver", &self.file_resolver.is_some())
             .finish()
     }
 }
@@ -144,18 +140,9 @@ pub(super) fn current() -> Result<Token> {
         .ok_or_else(Failure::not_initialized)
 }
 
-fn probe_prelude(vfs: &dyn Vfs, search_paths: &[String]) -> Result<()> {
-    crate::loader::probe_prelude(vfs, search_paths)
-        .map_err(|error| Failure::new(Status::BadConfig, format!("corelib probe failed: {error:#}")))
-}
-
 pub(super) fn initialize(config: SessionConfig, sinks: HostSinks) -> Result<Token> {
     #[cfg(feature = "native-interop")]
     crate::interop::exports::install_panic_hook();
-
-    if config.file_resolver.is_none() {
-        probe_prelude(&*config.vfs, &config.search_paths)?;
-    }
 
     let mut registry = write()?;
     if registry.session.is_some() {
@@ -211,6 +198,45 @@ pub(super) fn load(token: Token, name: Option<&str>, bytes: &[u8]) -> Result<Tok
     Ok(module)
 }
 
+pub(super) fn run_app(
+    token: Token,
+    name: &str,
+    entry: Option<&str>,
+    arguments: Vec<String>,
+) -> Result<()> {
+    let (options, cache) = {
+        let registry = read()?;
+        let session = registry.session(token)?;
+        (session.config.load_options(), Arc::clone(&session.image_cache))
+    };
+    if options.file_resolver.is_none() {
+        return Err(Failure::new(Status::BadConfig, "application startup requires a file resolver"));
+    }
+    let program = LoadedProgram::load_resolved_app(name, options, &cache)
+        .map_err(|error| Failure::new(Status::BadZbc, format!("{error:#}")))?;
+    let function = program.resolve_app_entry(entry)
+        .map_err(|error| Failure::new(Status::EntryNotFound, format!("{error:#}")))?;
+    program.set_program_args(arguments)
+        .map_err(|error| Failure::new(Status::Internal, format!("{error:#}")))?;
+
+    let stack = crate::config::runtime_config().vm_thread_stack_size();
+    match crate::pal::thread::run_with_stack("z42-embedded-run", stack, move || {
+        read()?.session(token)?;
+        let _sink = io::HostSinkGuard::enter();
+        let outcome = program.invoke_index(function, &[]).map_err(invocation_failure);
+        program.report_on_exit();
+        outcome.map(|_| ())
+    }) {
+        Ok(outcome) => outcome,
+        Err(crate::pal::thread::RunError::Panicked) => {
+            Err(Failure::new(Status::Internal, "application VM thread panicked"))
+        }
+        Err(crate::pal::thread::RunError::Spawn(error)) => {
+            Err(Failure::new(Status::Internal, format!("starting application VM thread: {error}")))
+        }
+    }
+}
+
 pub(super) fn resolve(token: Token, module: Token, fqn: &str) -> Result<Token> {
     let mut registry = write()?;
     let session = registry.session(token)?;
@@ -253,18 +279,20 @@ pub(super) fn invoke(
     };
     let args = arguments()?;
     let _sink = io::HostSinkGuard::enter();
-    program.invoke_index(function, &args).map_err(|error| {
-        let status = match &error {
-            EntryError::ArgMismatch(_) => Status::ArgMismatch,
-            EntryError::Uncaught(_) => Status::VmException,
-            EntryError::Fatal(_) => {
-                let _ = crate::exec::stack_guard::take_report();
-                Status::Fatal
-            }
-            EntryError::Internal(_) => Status::Internal,
-        };
-        Failure::new(status, format!("{:#}", error.into_diagnostic()))
-    })
+    program.invoke_index(function, &args).map_err(invocation_failure)
+}
+
+fn invocation_failure(error: EntryError) -> Failure {
+    let status = match &error {
+        EntryError::ArgMismatch(_) => Status::ArgMismatch,
+        EntryError::Uncaught(_) => Status::VmException,
+        EntryError::Fatal(_) => {
+            let _ = crate::exec::stack_guard::take_report();
+            Status::Fatal
+        }
+        EntryError::Internal(_) => Status::Internal,
+    };
+    Failure::new(status, format!("{:#}", error.into_diagnostic()))
 }
 
 pub(super) fn set_sink(token: Token, stderr: bool, sink: Option<OutputSink>) -> Result<()> {
@@ -276,25 +304,7 @@ pub(super) fn set_sink(token: Token, stderr: bool, sink: Option<OutputSink>) -> 
     Ok(())
 }
 
-pub(super) fn set_resolver(token: Token, resolver: Arc<dyn ZpkgResolver>) -> Result<()> {
-    let retired = write()?
-        .session_mut(token)?
-        .config
-        .zpkg_resolver
-        .replace(resolver);
-    drop(retired);
-    Ok(())
-}
-
 pub(super) fn set_vfs(token: Token, vfs: Arc<dyn Vfs>) -> Result<()> {
-    let paths_to_probe = {
-        let registry = read()?;
-        let config = &registry.session(token)?.config;
-        config.file_resolver.is_none().then(|| config.search_paths.clone())
-    };
-    if let Some(paths) = paths_to_probe {
-        probe_prelude(&*vfs, &paths)?;
-    }
     let retired = std::mem::replace(&mut write()?.session_mut(token)?.config.vfs, vfs);
     drop(retired);
     Ok(())

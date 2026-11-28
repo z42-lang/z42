@@ -67,11 +67,9 @@ pub(crate) fn load_eager_dependencies(
     }
 }
 
-/// Resolve the named dependency graph across the host callback and its VFS fallback.
+/// Resolve the named dependency graph through the host callback.
 pub(super) fn load_resolved_dependencies(
     resolver: &dyn super::FileResolver,
-    fs: &dyn Vfs,
-    search_dirs: &[PathBuf],
     entry: &DecodedProgram,
     cache: Option<&ImageCache>,
     loaded_names: &mut Vec<String>,
@@ -88,27 +86,16 @@ pub(super) fn load_resolved_dependencies(
             continue;
         }
         let kind = FileKind::for_dependency(&name)?;
-        let bytes = resolver
+        let Some(bytes) = resolver
             .resolve(&name, kind)
-            .with_context(|| format!("reading dependency `{name}` from the host"))?;
-        let (program, size) = if let Some(bytes) = bytes {
-            anyhow::ensure!(kind.validate_code(&bytes), "unexpected format for dependency `{name}`");
-            let program = decode_program_bytes_cached(&bytes, cache)
-                .with_context(|| format!("decoding dependency `{name}` from the host"))?;
-            (program, Some(bytes.len() as u64))
-        } else {
-            let Some(path) = search_dirs
-                .iter()
-                .map(|dir| dir.join(&name))
-                .find(|path| path.to_str().is_some_and(|path| fs.exists(path)))
-            else {
-                continue;
-            };
-            let path = path.to_string_lossy();
-            let program = super::decode_program_file(fs, &path)
-                .with_context(|| format!("loading dependency `{path}`"))?;
-            (program, fs.file_len(&path).ok())
+            .with_context(|| format!("reading dependency `{name}` from the host"))?
+        else {
+            continue;
         };
+        anyhow::ensure!(kind.validate_code(&bytes), "unexpected format for dependency `{name}`");
+        let program = decode_program_bytes_cached(&bytes, cache)
+            .with_context(|| format!("decoding dependency `{name}` from the host"))?;
+        let size = Some(bytes.len() as u64);
         queue.extend(program.dependencies.iter().map(|dep| dep.file.clone()));
         loaded_names.push(name.clone());
         programs.push((name, program, size));

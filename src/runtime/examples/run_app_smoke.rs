@@ -1,37 +1,41 @@
-//! Smoke reference for the embedded app-run path (add-embedded-app-run).
+//! Run a packed application from an application-owned set of directories.
 //!
-//! A standalone native host that embeds the VM (links the z42 runtime via the
-//! unified z42 host) and runs a z42 app.zpkg through `z42::host::rust::run_app` — the
-//! SAME entry the desktop self-contained shell + wasm/iOS/Android will use.
-//! Contrast with the `z42vm` binary, which runs apps via `z42::host::run_app`
-//! directly; this proves the embedding wrapper end-to-end.
-//!
-//! Usage:
-//!   Z42_LIBS=<libs> cargo run -p z42 --example run_app_smoke -- <app.zpkg> [prog args...]
-//! e.g. run the test-agent over a compiled test module:
-//!   ... -- z42.testagent.zpkg sample_tests.zbc json
+//! Z42_LIBS=<libs> cargo run -p z42 --example run_app_smoke -- <app.zpkg> [args...]
 
-use std::path::PathBuf;
+use std::{path::{Path, PathBuf}, sync::Arc};
 
-fn main() {
-    if let Err(error) = register() { eprintln!("{error:#}"); std::process::exit(1); }
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() {
-        eprintln!("usage: run_app_smoke <app.zpkg> [prog args...]");
-        std::process::exit(2);
-    }
-    let app = args[0].clone();
-    let prog_args: Vec<String> = args[1..].to_vec(); // forwarded to the app's GetCommandLineArgs()
-    let libs = std::env::var("Z42_LIBS").ok().map(PathBuf::from);
+use z42::host::{FileKind, FileResolver, rust::{Host, HostConfig}};
 
-    // entry = None → use the app's baked-in entry; mode = None → build default.
-    match z42::host::rust::run_app(&app, None, libs, None, prog_args) {
-        Ok(()) => {}
-        Err(e) => {
-            eprintln!("run_app error: {e:?}");
-            std::process::exit(1);
+struct AppFiles(Vec<PathBuf>);
+
+impl FileResolver for AppFiles {
+    fn resolve(&self, name: &str, _: FileKind) -> anyhow::Result<Option<Vec<u8>>> {
+        for directory in &self.0 {
+            match std::fs::read(directory.join(name)) {
+                Ok(bytes) => return Ok(Some(bytes)),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(err.into()),
+            }
         }
+        Ok(None)
     }
+}
+
+fn main() -> anyhow::Result<()> {
+    register()?;
+    let mut args = std::env::args().skip(1);
+    let app = args.next().ok_or_else(|| anyhow::anyhow!("usage: run_app_smoke <app.zpkg> [args...]"))?;
+    let path = Path::new(&app);
+    let name = path.file_name().and_then(std::ffi::OsStr::to_str)
+        .ok_or_else(|| anyhow::anyhow!("expected a .zpkg application path"))?;
+    let mut roots = vec![path.parent().unwrap_or(Path::new("")).to_owned()];
+    if let Some(libs) = std::env::var_os("Z42_LIBS") { roots.push(PathBuf::from(libs)); }
+    let host = Host::new(HostConfig {
+        file_resolver: Some(Arc::new(AppFiles(roots))),
+        ..Default::default()
+    })?;
+    host.run_app(name, None, args.collect())?;
+    Ok(())
 }
 
 fn register() -> anyhow::Result<()> {

@@ -129,6 +129,12 @@ impl Z42VM {
         Ok(Z42VM { host })
     }
 
+    /// Resolve and execute an application with the same resolver as loadBytes.
+    #[wasm_bindgen(js_name = runApp)]
+    pub fn run_app(&self, name: &str, entry: Option<String>, args: Vec<String>) -> Result<(), JsValue> {
+        self.host.run_app(name, entry.as_deref(), args).map_err(to_js_error)
+    }
+
     /// Load a `.zbc` module from bytes. Bytes are copied internally;
     /// caller may reuse the buffer after this call.
     #[wasm_bindgen(js_name = loadZbc)]
@@ -207,25 +213,26 @@ impl Z42VM {
     }
 }
 
-// ── Embedded test-host (add-wasm-testhost G6) ─────────────────────────────
-//
-// A self-contained "run a bundled app entirely from the in-memory VFS" surface,
-// distinct from the `Z42VM` handle API. It mirrors the desktop `z42_host_run_app`
-// C entry — same `z42::host::run_app` core — but sources every artifact from the VFS
-// (there is no filesystem on wasm) and returns the app's output through a VFS
-// file the caller reads back (there is no process stdout on wasm).
-//
-// Host flow:
-//   1. `mountAsset("/app/z42.testagent.zpkg", agentBytes)`
-//      `mountAsset("/libs/z42.core.zpkg", …)` + every dep zpkg
-//      `mountAsset("/bundle/manifest.json", …)` + every test `.zbc`
-//   2. `runTestApp("/app/z42.testagent.zpkg", "", "/libs",
-//                  ["/bundle/manifest.json", "json", "/out/report.json"])`
-//   3. `const json = new TextDecoder().decode(readAsset("/out/report.json"))`
-//
-// The VM `runTestApp` creates runs on the page VFS (`RunOpts::vfs`), and its loader /
-// lazy loader / file builtins all read through it, so the mounted zpkgs and test zbcs
-// load exactly as files would on desktop; the runner is the same z42 bytecode agent.
+// The test corpus mounts regular program input and output files on the page VFS.
+// The workload also supplies startup packages from selected VFS directories.
+struct VfsFileResolver {
+    vfs: Arc<dyn Vfs>,
+    roots: Vec<std::path::PathBuf>,
+}
+
+impl z42::host::FileResolver for VfsFileResolver {
+    fn resolve(&self, name: &str, _: z42::host::FileKind) -> anyhow::Result<Option<Vec<u8>>> {
+        for root in &self.roots {
+            let path = root.join(name);
+            match self.vfs.read(path.to_str().ok_or_else(|| anyhow::anyhow!("invalid VFS name"))?) {
+                Ok(bytes) => return Ok(Some(bytes)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(None)
+    }
+}
 
 /// Mount a file (zpkg / zbc / manifest) into the page's in-memory VFS at `path`. The
 /// VFS belongs to this module, not to a VM, so this needs no VM instance — call it
@@ -244,13 +251,8 @@ pub fn read_asset(path: &str) -> Result<Vec<u8>, JsValue> {
         .map_err(|e| js_error("IoError", 30, &format!("{e:#}")))
 }
 
-/// Run a self-contained app (`.zbc` / `.zpkg`) already mounted in the VFS,
-/// through the shared [`z42::host::run_app`] core (interp on wasm — no JIT).
-///
-/// - `app_path`  VFS path of the app (e.g. the test-agent app.zpkg)
-/// - `entry`     entry FQN override, or `""` for the app's baked-in entry
-/// - `libs_dir`  VFS dir holding `z42.core.zpkg` + deps, or `""` for none
-/// - `args`      program args → `GetCommandLineArgs()` (target, format, out-path)
+/// Run the mounted test agent by exposing its app and library directories
+/// through the regular FileResolver. The test data and report use the page VFS.
 #[wasm_bindgen(js_name = runTestApp)]
 pub fn run_test_app(
     app_path: &str,
@@ -259,25 +261,19 @@ pub fn run_test_app(
     args: Vec<String>,
 ) -> Result<(), JsValue> {
     register_backend()?;
-    let entry_opt = if entry.is_empty() { None } else { Some(entry) };
-    let libs = if libs_dir.is_empty() {
-        None
-    } else {
-        Some(std::path::PathBuf::from(libs_dir))
-    };
+    let file = std::path::Path::new(app_path);
+    let name = file.file_name().and_then(std::ffi::OsStr::to_str)
+        .ok_or_else(|| js_error("BadConfig", 3, "expected the mounted application's .zpkg path"))?;
+    let mut roots = vec![file.parent().unwrap_or(std::path::Path::new("")).to_owned()];
+    if !libs_dir.is_empty() { roots.push(libs_dir.into()); }
     let vfs = page_vfs_handle();
-    let opts = z42::host::RunOpts {
-        mode: z42::host::default_mode(),
-        search_dirs: z42::loader::locate::search_paths::program_search_dirs(&*vfs, app_path, &[], libs.as_deref()),
-        vfs,
-        resolver: None,
-        program_args: args,
-        print_stats: false,
-        stats_json: false,
-        exit_after_run: false,
-    };
-    z42::host::run_app(app_path, entry_opt, opts)
-        .map_err(|e| js_error("VmException", 40, &format!("{e:#}")))
+    let host = Host::new(HostConfig {
+        exec_mode: ExecMode::Interp,
+        vfs: Some(vfs.clone()),
+        file_resolver: Some(Arc::new(VfsFileResolver { vfs, roots })),
+        ..Default::default()
+    }).map_err(to_js_error)?;
+    host.run_app(name, (!entry.is_empty()).then_some(entry), args).map_err(to_js_error)
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────

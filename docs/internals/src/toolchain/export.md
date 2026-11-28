@@ -68,10 +68,7 @@
 于是重复生成字节相同、可 diff、也不需要实现 RNG。Xcode 只要求 ID 在同一工程内唯一。
 单 target，引用 `AppDelegate.swift`（Sources）与 `app.zpkg`、`libs/`（Resources）。应用只链接 `z42.framework`；组件与共享 std 通过 Embed Frameworks 复制和签名，profiler 不进入应用的启动链接依赖。
 
-`AppDelegate.swift` 生成的是可运行的 AppDelegate：从 bundle 里取 `app.zpkg` 路径，
-后台队列上先注册同构建组件，再调用 `z42_host_run_app`，**进程内**跑（和 desktop 的
-self-contained 同一个嵌入核）。iOS 的 bundle 资源是真实文件系统路径，所以 zpkg 与 `libs/` 直接引用、
-无需解压。app 的 stdout 进设备 console。
+`AppDelegate.swift` 生成的是可运行的 AppDelegate：在后台队列上注册组件，再从 Bundle 的文件回调启动逻辑名为 `app.zpkg` 的应用。回调按名读取应用与 `libs/`，stdout 进设备 console。
 
 ### Android
 
@@ -84,7 +81,7 @@ self-contained 同一个嵌入核）。iOS 的 bundle 资源是真实文件系�
     build.gradle                       ← compileSdk/targetSdk 37、minSdk 26、jniLibs 目录
     src/main/
       AndroidManifest.xml
-      kotlin/<pkg>/MainActivity.kt     ← 从 assets 解出 zpkg + libs，再进程内跑
+      kotlin/<pkg>/MainActivity.kt     ← 从 AssetManager 直接读取启动包与依赖
       assets/app.zpkg
       res/{layout/activity_main.xml,values/strings.xml}
 ```
@@ -92,13 +89,10 @@ self-contained 同一个嵌入核）。iOS 的 bundle 资源是真实文件系�
 根脚本不声明 `kotlin-android` 插件——AGP 9 自带 Kotlin 编译；buildscript classpath 里的 KGP 条目
 只是把 Kotlin 版本抬过 AGP 内置下限。
 
-`MainActivity.kt` 与 iOS 对称，但多一步**解压**：`z42_host_run_app` 需要真实文件系统路径，
-而 Android 的 assets 不是文件系统，所以先把 `app.zpkg` 与 stdlib 从 assets 拷到应用私有目录再跑。
-同样跑在非主线程上（避免 ANR），stdout 进 logcat。
+`MainActivity.kt` 在后台调用 `Z42VM.runApp("app.zpkg")`，由 `AssetManager` 回调直接读取 APK 中的文件。应用可以给回调配置私有可写目录，文件缺失时再读 APK。stdout 进 logcat。
 
-`libz42.so` 由 `z42 workload install android` 铺进 workload 的 jniLibs
-（见[分发](workload-distribution.md)），导出的工程里 `sourceSets.main.jniLibs` 指向 `jniLibs` 目录，
-需要时把 `.so` 拷进去。
+将 Android workload 构建的 `z42vm-release.aar` 放进导出工程的 `app/libs/`。AAR 提供 JNI 绑定、Runtime 与标准库，应用在自己的 assets 里提供入口和私有依赖。见[分发](workload-distribution.md)。
+
 
 ### WASM
 

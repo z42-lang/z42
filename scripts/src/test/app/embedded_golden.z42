@@ -1,7 +1,7 @@
 // xtask — embedded test-host：golden / 单元 zbc 发射（+ `--zbc <golden-dir>` 的一例 bundle）
 //
-// 「单个 case 怎么变成一个可执行单元」：golden 编成 .zbc（隔离直接跑、比对 stdout），stdlib 的 [Test]
-// 文件 / 目录发射成 bundle 里的 .zbc / .zpkg。语料枚举与分片在 test/app/embedded_corpus.z42。
+// golden 编成 .zbc，在隔离 VM 中比对 stdout。stdlib [Test] 编成 packed .zpkg，
+// 供共享 VM 按包声明解析依赖。语料枚举与分片见 test/app/embedded_corpus.z42。
 namespace Z42Xtask;
 
 using Std.IO;
@@ -41,33 +41,35 @@ string _bundleSafeName(string name) {
     return name.Replace("/", "__").Replace(".", "_");
 }
 
-// DIR-mode stdlib [Test] unit（tests/<name>/ 带 helper .z42）编成 packed .zpkg：先写合成清单（_dirUnitManifest），
-// `z42c build <toml> --release`，再拷出产物（_copyDirUnit）。合成清单不带 deps——Z42_LIBS=flat 解析每个
-// `using`，与单文件 `--emit-zbc` 一致。拆成两半是为了让 bundle 构建能并发 spawn 中间那步。
-string _dirUnitProj(string lib, string name) { return lib + ".test." + name; }
+// 从 Z42_LIBS 解析单元的依赖，打包时将实际引用的文件名写入 DEPS。
+string _bundleUnitProject(_CorpusCase unit) { return unit.lib + ".test." + unit.leaf; }
 
-string _dirUnitOut(string root, string projName) {
+string _bundleUnitOutput(string root, string projName) {
     return Path.Join(_workOut(root, "src/toolchain/workload/test", ""), "dm/" + projName);
 }
 
 // 写合成清单，返回其路径。清单写在**源码旁边**（glob 相对清单）；点开头且按工程名唯一——git 忽略、不互撞。
-string _dirUnitManifest(string root, string lib, string name, string dirPath) {
-    string projName = _dirUnitProj(lib, name);
-    string outDir = _dirUnitOut(root, projName);
+string _bundleUnitManifest(string root, _CorpusCase unit) {
+    string projName = _bundleUnitProject(unit);
+    string outDir = _bundleUnitOutput(root, projName);
+    string dir = unit.src.Length > 0 ? Path.GetDirectoryName(unit.src) : unit.dir;
+    string sources = unit.src.Length > 0 ? Path.GetFileName(unit.src) : "**/*.z42";
     Directory.Create(outDir);
-    string toml = Path.Join(dirPath, ".xtask-embed-" + projName + ".z42.toml");
-    File.WriteAllText(toml, _renderSyntheticManifest(projName, "**/*.z42", outDir, name));
+    string toml = Path.Join(dir, ".xtask-embed-" + projName + ".z42.toml");
+    File.WriteAllText(toml, _renderSyntheticManifest(projName, sources, outDir, unit.leaf));
     return toml;
 }
 
-// build 成功后把产物拷进 bundleDir，返回拷出的路径（产物不在 = ""）。
-string _copyDirUnit(string root, string lib, string name, string safe, string bundleDir) {
-    string projName = _dirUnitProj(lib, name);
-    string produced = Path.Join(_dirUnitOut(root, projName), "dist/" + projName + ".zpkg");
-    if (!File.Exists(produced)) { return ""; }
-    string dest = Path.Join(bundleDir, safe + ".zpkg");
-    File.Copy(produced, dest);
-    return dest;
+bool _copyBundleUnit(string root, _CorpusCase unit, string safe, string bundleDir) {
+    string projName = _bundleUnitProject(unit);
+    string produced = Path.Join(_bundleUnitOutput(root, projName), "dist/" + projName);
+    if (!File.Exists(produced + ".zpkg")) { return false; }
+    string basename = Path.Join(bundleDir, safe);
+    File.Copy(produced + ".zpkg", basename + ".zpkg");
+    if (File.Exists(produced + ".zsym")) {
+        File.Copy(produced + ".zsym", basename + ".zsym");
+    }
+    return true;
 }
 
 // Read a golden's expected_output.txt (or "" when absent = expect empty stdout).
