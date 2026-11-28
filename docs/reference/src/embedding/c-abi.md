@@ -203,7 +203,7 @@ Z42HostStatus z42_host_shutdown(Z42HostRef host);
 释放 VM 的全部状态（堆、模块表、入口表），并把配置进去的 stdout / stderr sink 摘掉。
 `host == NULL` → `ERR_BAD_CONFIG`；VM 本来就没初始化 → `ERR_NOT_INIT`。
 
-**必须保证调用 shutdown 时没有在途的 invoke。** 之后重新 `initialize` 是允许的。
+**调用 shutdown 前须等应用执行和在途的 invoke 结束。** 之后可以重新 `initialize`。
 
 ---
 
@@ -253,12 +253,13 @@ Z42HostStatus z42_host_set_stderr_sink(Z42HostRef host, Z42WriteSink sink, void*
 | `Z42_FILE_ZBC` | 依赖清单指定的 `.zbc` |
 | `Z42_FILE_RUNTIME_CONFIG` | `app.runtimeconfig.toml` |
 
-回调在调用线程上使用借用的 request 和 writer。找到文件时调用一次 `z42_file_write`，它在返回前复制字节。
+回调同步使用借用的 request 和 writer。启动请求在调用线程上执行，运行期加载包的依赖时可在 VM 执行线程上调用。找到文件时调用一次 `z42_file_write`，它在返回前复制字节。
 写入成功后返回 `Z42_FILE_FOUND`，找不到返回 `Z42_FILE_NOT_FOUND`，读取或写入失败返回 `Z42_FILE_ERROR`。
 回调负责来源及搜索顺序。回调报告缺失时，该文件保持未解析。读取失败或无效字节会使当前加载失败。
 
 应用侧车在程序准备前读取。现有进程级 RuntimeConfig 只应用一次。
 应用以 packed `.zpkg` 部署。Runtime 按包内 `DEPS` 指定的精确文件名请求依赖。
+应用运行期间显式加载 packed 包时，该包声明的依赖也由同一文件回调提供。
 缺失的可选依赖仍可按原有延迟加载行为诊断。
 
 ---
@@ -272,7 +273,7 @@ Z42HostStatus z42_host_run_app(Z42HostRef host, const char* name,
 
 初始化时注册 `file_resolver`，再以逻辑文件名启动 packed 应用，例如 `app.zpkg`。同一回调会收到应用包、可选的 `app.runtimeconfig.toml` 与包内 `DEPS` 的请求。应用入口由包指定，也可通过 `entry` 覆盖。参数经 `GetCommandLineArgs()` 交付给应用。
 
-运行使用当前会话的执行模式和输出回调。文件回调在调用线程上完成。原生 VM 在配置的线程栈上同步执行，输出回调在执行线程上触发。Wasm 在调用线程上执行。返回 `Z42HostStatus`，失败详情通过 `z42_host_last_error` 获取。每次启动创建一个程序，返回时释放该程序。应用可再次使用该会话，最后调用 `z42_host_shutdown`。
+运行使用当前会话的执行模式和输出回调。原生 VM 在配置的线程栈上同步执行。Wasm 在调用线程上执行。返回 `Z42HostStatus`，失败详情通过 `z42_host_last_error` 获取。每次启动创建一个程序，返回时释放该程序。应用可再次使用该会话，最后调用 `z42_host_shutdown`。
 
 ---
 

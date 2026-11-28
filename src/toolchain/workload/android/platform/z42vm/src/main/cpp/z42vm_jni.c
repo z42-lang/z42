@@ -3,11 +3,8 @@
  * Spec: 变更 add-platform-android/
  *       docs/design/runtime/embedding.md §6.2 (Tier 3 Android)
  *
- * Threading model: v0.1 the runtime is a process singleton; Kotlin
- * callers serialise their own access. JNI callbacks happen on the
- * same thread that called into z42 (stdoutHandler / fileResolver
- * trampolines re-enter via AttachCurrentThread if the runtime were
- * to ever spawn — v0.1 does not).
+ * The runtime is a process singleton. Kotlin callers serialize access.
+ * Resolver and output callbacks can run on a native VM execution thread.
  *
  * Lifetime: the Kotlin Z42VM instance owns the resolver / sink boxes
  * (Java global refs taken in nativeInitialize, released in
@@ -67,52 +64,64 @@ static void throw_last_error(JNIEnv* env) {
     throw_z42_vm_exception(env, (int)err.code, msg);
 }
 
+static JNIEnv* callback_env(int* attached) {
+    JNIEnv* env = NULL;
+    jint status = (*g_jvm)->GetEnv(g_jvm, (void**)&env, JNI_VERSION_1_6);
+    *attached = status == JNI_EDETACHED;
+    if (!*attached) return status == JNI_OK ? env : NULL;
+#if defined(__ANDROID__)
+    status = (*g_jvm)->AttachCurrentThread(g_jvm, &env, NULL);
+#else
+    status = (*g_jvm)->AttachCurrentThread(g_jvm, (void**)&env, NULL);
+#endif
+    return status == JNI_OK ? env : NULL;
+}
+
 static int32_t file_resolver_trampoline(
     const Z42FileRequest* request, Z42FileWriter* writer, void* user_data
 ) {
     JniContext* ctx = (JniContext*)user_data;
     if (!g_jvm || !ctx || !ctx->resolver_global) return Z42_FILE_ERROR;
 
-    JNIEnv* env = NULL;
-    if ((*g_jvm)->GetEnv(g_jvm, (void**)&env, JNI_VERSION_1_6) != JNI_OK) {
-        return Z42_FILE_ERROR;
-    }
+    int attached;
+    JNIEnv* env = callback_env(&attached);
+    if (!env) return Z42_FILE_ERROR;
 
+    int32_t result_code = Z42_FILE_ERROR;
     jstring name = (*env)->NewStringUTF(env, request->file_name);
-    if (!name) return Z42_FILE_ERROR;
-    jbyteArray result = (jbyteArray)(*env)->CallObjectMethod(
-        env, ctx->resolver_global, ctx->resolver_resolve, name, (jint)request->kind);
-    (*env)->DeleteLocalRef(env, name);
-    if ((*env)->ExceptionCheck(env)) return Z42_FILE_ERROR;
-    if (!result) return Z42_FILE_NOT_FOUND;
-
-    jsize length = (*env)->GetArrayLength(env, result);
-    jbyte* bytes = length > 0 ? (*env)->GetByteArrayElements(env, result, NULL) : NULL;
-    Z42HostStatus status = Z42_HOST_ERR_INTERNAL;
-    if (length == 0 || bytes) {
-        status = z42_file_write(writer, (const uint8_t*)bytes, (size_t)length);
+    if (name) {
+        jbyteArray result = (jbyteArray)(*env)->CallObjectMethod(
+            env, ctx->resolver_global, ctx->resolver_resolve, name, (jint)request->kind);
+        (*env)->DeleteLocalRef(env, name);
+        if (!(*env)->ExceptionCheck(env)) {
+            if (!result) {
+                result_code = Z42_FILE_NOT_FOUND;
+            } else {
+                jsize length = (*env)->GetArrayLength(env, result);
+                jbyte* bytes = length > 0 ? (*env)->GetByteArrayElements(env, result, NULL) : NULL;
+                if ((length == 0 || bytes) &&
+                    z42_file_write(writer, (const uint8_t*)bytes, (size_t)length) == Z42_HOST_OK) {
+                    result_code = Z42_FILE_FOUND;
+                }
+                if (bytes) (*env)->ReleaseByteArrayElements(env, result, bytes, JNI_ABORT);
+            }
+        }
+        if (result) (*env)->DeleteLocalRef(env, result);
     }
-    if (bytes) (*env)->ReleaseByteArrayElements(env, result, bytes, JNI_ABORT);
-    (*env)->DeleteLocalRef(env, result);
-    return status == Z42_HOST_OK ? Z42_FILE_FOUND : Z42_FILE_ERROR;
+    if (attached) {
+        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+        (*g_jvm)->DetachCurrentThread(g_jvm);
+    }
+    return result_code;
 }
 
 /* ── stdout / stderr sink trampolines ──────────────────────────────────── */
 
 static void invoke_sink(jobject handler_global, const char* bytes, size_t length) {
     if (!g_jvm || !handler_global) return;
-    JNIEnv* env = NULL;
-    jint result_getenv = (*g_jvm)->GetEnv(g_jvm, (void**)&env, JNI_VERSION_1_6);
-    int attached = result_getenv == JNI_EDETACHED;
-    if (attached) {
-#if defined(__ANDROID__)
-        if ((*g_jvm)->AttachCurrentThread(g_jvm, &env, NULL) != JNI_OK) return;
-#else
-        if ((*g_jvm)->AttachCurrentThread(g_jvm, (void**)&env, NULL) != JNI_OK) return;
-#endif
-    } else if (result_getenv != JNI_OK) {
-        return;
-    }
+    int attached;
+    JNIEnv* env = callback_env(&attached);
+    if (!env) return;
 
     jbyteArray arr = (*env)->NewByteArray(env, (jsize)length);
     (*env)->SetByteArrayRegion(env, arr, 0, (jsize)length, (const jbyte*)bytes);

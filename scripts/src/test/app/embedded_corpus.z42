@@ -1,7 +1,7 @@
 // xtask — embedded test-host：语料枚举 / 分片 / bundle 组装
 //
 // 扫描 src/tests + stdlib tests 得到 _CorpusCase 全集，按 filter 筛、按 shard 切片或抽样，
-// 再调 test/app/embedded_golden.z42 里的发射器逐个产出 .zbc，最后写 manifest.json 成 test-bundle。
+// 再调用发射器编译各用例，最后写 manifest.json 成 test-bundle。
 namespace Z42Xtask;
 
 using Std.IO;
@@ -12,8 +12,8 @@ using Std.Collections;
 // for both the embedded bundle builder (_buildTestBundle) and the `test list`
 // catalog (_testList) — one enumeration, two consumers, no drift.
 //   kind: "golden"   → direct-run (src/tests + lib goldens) via _compileBundleCases + _goldenEntryFor
-//         "unit"     → stdlib [Test] file  (tests/<f>.z42)   via _compileBundleCases (--emit-zbc)
-//         "dir-unit" → stdlib [Test] dir   (tests/<nm>/)     via _compileBundleCases (_dirUnitManifest → build)
+//         "unit"     → stdlib [Test] file  (tests/<f>.z42)   → packed zpkg
+//         "dir-unit" → stdlib [Test] dir   (tests/<nm>/)     → packed zpkg
 class _CorpusCase {
     public string name;        // caseName, e.g. "classes/basic_class" | "z42.io/env_cwd"
     public string bucket;      // grouping key (src/tests <cat> or stdlib <lib>)
@@ -243,7 +243,7 @@ string _compileTestBundle(string root, _CorpusCase[] sel, string bundleDir) {
 }
 
 // 编译选中的用例进 bundleDir，返回与 sel 对齐的 manifest 条目；任一失败返回 null，并打印失败用例与诊断。
-// 分批：spawn 一批 → 逐个 wait → 收尾（golden 写 .expected、dir-unit 删合成清单并拷出 zpkg）。各例输出路径互不相同。
+// 分批构建，等待后写入 golden 期望输出或拷出单元测试包。各例输出路径独立。
 string[] _compileBundleCases(string root, _CorpusCase[] sel, string bundleDir) {
     string[] entries = new string[sel.Length];
     bool failed = false;
@@ -259,14 +259,14 @@ string[] _compileBundleCases(string root, _CorpusCase[] sel, string bundleDir) {
             string safe = _bundleSafeName(c.name);
             tomls[b] = "";
             Process p;
-            if (c.kind == "dir-unit") {
-                tomls[b] = _dirUnitManifest(root, c.lib, c.leaf, c.dir);
+            if (c.kind != "golden") {
+                tomls[b] = _bundleUnitManifest(root, c);
                 p = _releaseZ42c(root).Arg("build").Arg(tomls[b]).Arg("--release");
             } else {
                 p = _releaseZ42c(root).Arg("--emit-zbc").Arg(c.src).Arg(Path.Join(bundleDir, safe + ".zbc"));
                 // opt_all 旁车 → `--opt-all`，与宿主 golden 门编法一致；否则 bundle 会把这些用例按未优化编，
                 // 依赖优化可观察效果的断言就和宿主分叉。
-                if (c.kind == "golden" && c.optAll) { p = p.Arg("--opt-all"); }
+                if (c.optAll) { p = p.Arg("--opt-all"); }
             }
             hs[b] = p.Spawn();
         }
@@ -277,14 +277,10 @@ string[] _compileBundleCases(string root, _CorpusCase[] sel, string bundleDir) {
             if (tomls[b].Length > 0) { File.Delete(tomls[b]); }   // 合成清单不管成败都删
             string entry = "";
             if (r.ExitCode == 0) {
-                if (c.kind == "unit") {
-                    entry = "    {\"name\": \"" + c.name + "\", \"zbc\": \"" + safe + ".zbc\"}";
-                } else if (c.kind == "dir-unit") {
-                    if (_copyDirUnit(root, c.lib, c.leaf, safe, bundleDir).Length > 0) {
-                        entry = "    {\"name\": \"" + c.name + "\", \"zbc\": \"" + safe + ".zpkg\"}";
-                    }
-                } else {
+                if (c.kind == "golden") {
                     entry = _goldenEntryFor(c.name, c.src, c.exp, safe, bundleDir);
+                } else if (_copyBundleUnit(root, c, safe, bundleDir)) {
+                    entry = "    {\"name\": \"" + c.name + "\", \"zbc\": \"" + safe + ".zpkg\"}";
                 }
             }
             if (entry.Length == 0) {

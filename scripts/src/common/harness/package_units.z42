@@ -7,8 +7,7 @@ namespace Z42Xtask;
 using Std.IO;
 using Std.Collections;
 
-/// Serialise a synthetic mini-manifest to TOML text — used by the embedded bundle to build a
-/// dir-mode [Test] unit as a tiny project (_dirUnitManifest). Kept hand-rolled
+/// Serialise a synthetic mini-manifest for one embedded [Test] package. Kept hand-rolled
 /// (no Std.Toml serializer round-trip) because the schema is tiny and
 /// fixed-shape; this also avoids any quoting / ordering surprises in
 /// generated output that diff would flag during reproducibility checks.

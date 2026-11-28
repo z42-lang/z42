@@ -60,8 +60,9 @@ typedef void (*Z42WriteSink)(const char* bytes, size_t length, void* user_data);
 /*
  * Read program code, package dependencies and application configuration by
  * their exact logical names. The request and writer are valid for the
- * duration of the callback on the calling thread. Keep user_data alive
- * until host shutdown. Implementations must synchronize shared state.
+ * duration of the callback. Requests can come from the caller or a VM
+ * execution thread. Keep user_data alive until host shutdown.
+ * Implementations must synchronize shared state.
  */
 #define Z42_FILE_ZPKG           1
 #define Z42_FILE_ZBC            2
@@ -204,7 +205,8 @@ Z42HostStatus z42_host_set_stderr_sink(Z42HostRef host,
 Z42Error z42_host_last_error(Z42HostRef host);
 
 /*
- * Tear down the singleton VM. After this returns OK, all Z42ModuleRef /
+ * Tear down the singleton VM after application execution and in-flight
+ * invocations have finished. After this returns OK, all Z42ModuleRef /
  * Z42EntryRef issued by this VM are invalidated; calling host APIs with
  * stale handles returns ERR_NOT_INIT, even after a subsequent
  * z42_host_initialize creates a replacement session.
@@ -215,8 +217,9 @@ Z42HostStatus z42_host_shutdown(Z42HostRef host);
  * Run a packed application by its logical file name in this host session.
  * The resolver supplies the app, its optional runtime config and dependencies.
  * entry may be NULL for the package entry. argv is the app's argument list.
- * The resolver runs on the caller. On native platforms the VM executes on a
- * configured stack, so output sinks can run on that execution thread.
+ * Startup requests run on the caller. On native platforms the VM executes on a
+ * configured stack. Output sinks and dependencies requested during execution
+ * can be called on the VM thread.
  */
 Z42HostStatus z42_host_run_app(Z42HostRef host, const char* name, const char* entry,
                           size_t argc, const char* const* argv);

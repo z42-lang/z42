@@ -111,7 +111,7 @@ fn load_program_with_components(
         &*request.vfs,
         request.search_dirs,
         request.resolver.as_deref(),
-        request.file_resolver.as_deref(),
+        request.file_resolver,
         request.eager_dependencies || matches!(request.mode, ExecMode::Aot),
         image_cache,
     )?;

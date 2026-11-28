@@ -6,6 +6,7 @@ use super::{LazyLoader, contexts::ContextRegistry, fusion_inputs::FusionInputSou
 
 pub struct LoaderState {
     native_loading: std::sync::OnceLock<super::NativeLoading>,
+    pub(super) file_resolver: std::sync::OnceLock<Arc<dyn super::FileResolver>>,
     pub fusion_inputs: FusionInputSource,
     /// Shared reads are sufficient after symbol registration; loading takes the write lock.
     pub lazy_loader: RwLock<Option<LazyLoader>>,
@@ -32,6 +33,7 @@ impl LoaderState {
     pub fn new(vfs: Arc<dyn Vfs>, fusion_inputs: FusionInputSource) -> Self {
         Self {
             native_loading: Default::default(),
+            file_resolver: Default::default(),
             fusion_inputs,
             lazy_loader: RwLock::new(None),
             pending_type_loads: Mutex::new(Vec::new()),

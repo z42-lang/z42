@@ -1020,63 +1020,109 @@ fn rust_host_uses_the_shared_session_and_its_own_error_channel() {
     assert_eq!(unsafe { z42_host_shutdown(new) }, Z42HostStatus::Ok);
 }
 
-#[test]
-fn file_resolver_loads_configs_and_same_namespace_packages_by_name() {
+fn packed_zpkg(name: &str, dependencies: &[&str]) -> Vec<u8> {
     use crate::zpkg::format::{ZPKG_MAGIC, ZPKG_VERSION_MAJOR, ZPKG_VERSION_MINOR};
 
-    fn packed_zpkg(name: &str, dependencies: &[&str]) -> Vec<u8> {
-        let mut meta = Vec::new();
-        for field in [name, "0.1", ""] {
-            meta.extend_from_slice(&(field.len() as u16).to_le_bytes());
-            meta.extend_from_slice(field.as_bytes());
-        }
-        // Each fixture string uses one dictionary segment. Shared is pool slot zero.
-        let pool: Vec<_> = std::iter::once("Shared").chain(dependencies.iter().copied()).collect();
-        let mut strs = (pool.len() as u32).to_le_bytes().to_vec();
-        for name in &pool {
-            strs.push(name.len() as u8);
-            strs.extend_from_slice(name.as_bytes());
-        }
-        strs.extend_from_slice(&(pool.len() as u32).to_le_bytes());
-        for index in 0..pool.len() {
-            strs.extend([1, index as u8]);
-        }
-
-        let mut deps = (dependencies.len() as u32).to_le_bytes().to_vec();
-        for index in 1..=dependencies.len() {
-            deps.extend_from_slice(&(index as u32).to_le_bytes());
-            deps.extend_from_slice(&1u16.to_le_bytes());
-            deps.extend_from_slice(&0u32.to_le_bytes()); // Shared
-            deps.extend_from_slice(&0u32.to_le_bytes()); // no symbols
-        }
-        let nspc = b"\x01\0\0\0\0\0\0\0";
-        // One empty module with a four-byte FUNC section containing a zero count.
-        let mut mods = 1u32.to_le_bytes().to_vec();
-        mods.extend_from_slice(&[0; 18]);
-        mods.extend_from_slice(&4u32.to_le_bytes());
-        mods.extend_from_slice(&[0; 16]);
-        let sections: [(&[u8; 4], &[u8]); 5] = [
-            (b"META", &meta), (b"STRS", &strs), (b"NSPC", nspc), (b"DEPS", &deps), (b"MODS", &mods),
-        ];
-        let mut bytes = ZPKG_MAGIC.to_vec();
-        bytes.extend_from_slice(&ZPKG_VERSION_MAJOR.to_le_bytes());
-        bytes.extend_from_slice(&ZPKG_VERSION_MINOR.to_le_bytes());
-        bytes.extend_from_slice(&1u16.to_le_bytes());
-        bytes.extend_from_slice(&(sections.len() as u16).to_le_bytes());
-        bytes.extend_from_slice(&[0; 4]);
-        let mut offset = 16 + sections.len() as u32 * 12;
-        for (tag, data) in sections {
-            bytes.extend_from_slice(tag);
-            bytes.extend_from_slice(&offset.to_le_bytes());
-            bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
-            offset += data.len() as u32;
-        }
-        for (_, data) in sections {
-            bytes.extend_from_slice(data);
-        }
-        bytes
+    let mut meta = Vec::new();
+    for field in [name, "0.1", ""] {
+        meta.extend_from_slice(&(field.len() as u16).to_le_bytes());
+        meta.extend_from_slice(field.as_bytes());
+    }
+    // Each fixture string uses one dictionary segment. Shared is pool slot zero.
+    let pool: Vec<_> = std::iter::once("Shared").chain(dependencies.iter().copied()).collect();
+    let mut strs = (pool.len() as u32).to_le_bytes().to_vec();
+    for name in &pool {
+        strs.push(name.len() as u8);
+        strs.extend_from_slice(name.as_bytes());
+    }
+    strs.extend_from_slice(&(pool.len() as u32).to_le_bytes());
+    for index in 0..pool.len() {
+        strs.extend([1, index as u8]);
     }
 
+    let mut deps = (dependencies.len() as u32).to_le_bytes().to_vec();
+    for index in 1..=dependencies.len() {
+        deps.extend_from_slice(&(index as u32).to_le_bytes());
+        deps.extend_from_slice(&1u16.to_le_bytes());
+        deps.extend_from_slice(&0u32.to_le_bytes()); // Shared
+        deps.extend_from_slice(&0u32.to_le_bytes()); // no symbols
+    }
+    let nspc = b"\x01\0\0\0\0\0\0\0";
+    // One empty module with a four-byte FUNC section containing a zero count.
+    let mut mods = 1u32.to_le_bytes().to_vec();
+    mods.extend_from_slice(&[0; 18]);
+    mods.extend_from_slice(&4u32.to_le_bytes());
+    mods.extend_from_slice(&[0; 16]);
+    let sections: [(&[u8; 4], &[u8]); 5] = [
+        (b"META", &meta), (b"STRS", &strs), (b"NSPC", nspc), (b"DEPS", &deps), (b"MODS", &mods),
+    ];
+    let mut bytes = ZPKG_MAGIC.to_vec();
+    bytes.extend_from_slice(&ZPKG_VERSION_MAJOR.to_le_bytes());
+    bytes.extend_from_slice(&ZPKG_VERSION_MINOR.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&(sections.len() as u16).to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    let mut offset = 16 + sections.len() as u32 * 12;
+    for (tag, data) in sections {
+        bytes.extend_from_slice(tag);
+        bytes.extend_from_slice(&offset.to_le_bytes());
+        bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        offset += data.len() as u32;
+    }
+    for (_, data) in sections {
+        bytes.extend_from_slice(data);
+    }
+    bytes
+}
+
+#[test]
+fn managed_package_load_resolves_new_dependencies_through_the_host() {
+    use std::sync::Arc;
+
+    #[derive(Default)]
+    struct Files(Mutex<Vec<String>>);
+
+    impl super::FileResolver for Files {
+        fn resolve(&self, name: &str, kind: super::FileKind) -> anyhow::Result<Option<Vec<u8>>> {
+            assert_eq!(kind, super::FileKind::Zpkg);
+            self.0.lock().unwrap().push(name.into());
+            let bytes = match name {
+                "z42.core.zpkg" => packed_zpkg("z42.core", &[]),
+                "late.zpkg" => packed_zpkg("late", &["shared.zpkg"]),
+                "shared.zpkg" => packed_zpkg("shared", &[]),
+                _ => return Ok(None),
+            };
+            Ok(Some(bytes))
+        }
+    }
+
+    let files = Arc::new(Files::default());
+    let fs = Arc::new(crate::pal::fs::MemoryFs::new());
+    fs.mount("/tests/plugin.zpkg", packed_zpkg("plugin", &["late.zpkg"]));
+    fs.mount("/tests/absent.zpkg", b"must not read from the VFS".to_vec());
+    let program = super::LoadedProgram::load_bytes(
+        &packed_zpkg("app", &[]),
+        super::LoadOptions {
+            mode: crate::zpkg::ExecMode::Interp,
+            vfs: fs,
+            file_resolver: Some(files.clone()),
+            ..Default::default()
+        },
+    ).unwrap();
+    let loader = program.context().loader();
+
+    loader.load_module_into_vm("/tests/plugin.zpkg").unwrap();
+    loader.load_module_bytes_into_vm(&packed_zpkg("another", &["late.zpkg", "absent.zpkg"])).unwrap();
+
+    assert!(loader.search_dirs_snapshot().is_empty());
+    assert_eq!(
+        files.0.lock().unwrap().as_slice(),
+        ["z42.core.zpkg", "late.zpkg", "shared.zpkg", "absent.zpkg"],
+    );
+}
+
+#[test]
+fn file_resolver_loads_configs_and_same_namespace_packages_by_name() {
     unsafe extern "C" fn resolve_file(
         request: *const Z42FileRequest,
         writer: *mut Z42FileWriter,

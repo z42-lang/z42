@@ -73,7 +73,7 @@ pub struct HostConfig {
     pub stdout: Option<Box<dyn Fn(&[u8]) + Send + Sync + 'static>>,
     pub stderr: Option<Box<dyn Fn(&[u8]) + Send + Sync + 'static>>,
     pub file_resolver: Option<Arc<dyn FileResolver>>,
-    /// Files available to managed application code. Startup packages use file_resolver.
+    /// Files available to managed application code. Named dependencies use file_resolver.
     pub vfs: Option<Arc<dyn Vfs>>,
 }
 

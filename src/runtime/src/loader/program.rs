@@ -1,6 +1,6 @@
 //! Prepare loaded modules for VM assembly.
 use anyhow::{Context, Result};
-use std::{collections::HashSet, path::PathBuf};
+use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use super::{
     decode::FUSION_INPUTS,
@@ -18,6 +18,7 @@ use crate::{metadata::Module, pal::fs::Vfs};
 /// Package inputs collected before VM construction.
 pub(crate) struct StartupPackages {
     pub(super) entry_identity: Option<super::package_identity::PackageIdentity>,
+    pub(super) file_resolver: Option<Arc<dyn super::FileResolver>>,
     pub(crate) search_dirs: Vec<std::path::PathBuf>,
     pub(crate) declared_candidates: Vec<(String, ZpkgCandidate)>,
     pub(crate) initially_loaded: Vec<String>,
@@ -93,7 +94,7 @@ pub(crate) fn prepare_startup(
     fs: &dyn Vfs,
     search_dirs: Vec<PathBuf>,
     resolver: Option<&dyn ZpkgResolver>,
-    file_resolver: Option<&dyn super::FileResolver>,
+    file_resolver: Option<Arc<dyn super::FileResolver>>,
     eager_dependencies: bool,
     image_cache: Option<&super::ImageCache>,
 ) -> Result<PreparedProgram> {
@@ -118,7 +119,7 @@ pub(crate) fn prepare_startup(
     let mut eager_impl_pairs: Vec<(String, String)> = Vec::new();
 
     let mut resolved_names = HashSet::new();
-    if let Some(resolver) = file_resolver {
+    if let Some(resolver) = file_resolver.as_deref() {
         let resolved = super::eager::load_resolved_dependencies(
             resolver,
             &entry_program,
@@ -224,6 +225,7 @@ pub(crate) fn prepare_startup(
         module,
         packages: StartupPackages {
             entry_identity,
+            file_resolver,
             search_dirs,
             declared_candidates,
             initially_loaded: initially_loaded_zpkgs,
