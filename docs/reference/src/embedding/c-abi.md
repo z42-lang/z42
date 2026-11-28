@@ -9,7 +9,7 @@
 VM 内部怎么实现这套 ABI 不在本页。
 
 调用序列永远是：`initialize` → `load_bytes` → `resolve_entry` → `invoke` → `shutdown`。
-只想「跑一个打好包的 app，不要句柄」的话，直接用[一次性入口 `z42_host_run_app`](#一次性入口z42_host_run_app)。
+从终端运行已打包的程序时，使用 `z42vm <app.zpkg>`。
 
 ```c
 #include <z42.h>
@@ -59,8 +59,6 @@ typedef struct Z42HostConfig {
     Z42WriteSink  stderr_sink;        /* NULL = 真 stderr */
     void*         sink_user_data;
 
-    const char* const* search_paths;  /* NULL 结尾的字符串数组；NULL = 只走内存 */
-
     Z42FileResolverFn file_resolver;
     void* file_resolver_user_data;
 } Z42HostConfig;
@@ -73,10 +71,9 @@ typedef struct Z42HostConfig {
 | `exec_mode` | 值不在 0–3 → `ERR_BAD_CONFIG`；`JIT` 未开启构建能力或平台不支持 → `ERR_FEATURE_OFF`；组件来源在加载程序时校验，缺失或不兼容返回 `ERR_BAD_ZBC`；`AOT` 未开启对应 feature 也返回此错误。`Default` 使用构建默认后端，`Interp` 使用解释器，`JIT` 使用 JIT；AOT 尚未实现，执行时明确返回错误 |
 | `stdout_sink` / `stderr_sink` | 见 [stdout / stderr 重定向](#stdout--stderr-重定向) |
 | `sink_user_data` | 原样透传给上面两个回调。一份 config 只有一个，两个 sink 共用；要分开就 init 之后用 `z42_host_set_*_sink` 各设各的 |
-| `search_paths` | 每个元素是一个**目录**。`z42.core.zpkg` 在哪个目录里被找到，哪个目录就是 stdlib 的 `libs/`，`using` 到的其他 zpkg 也从那里找。数组必须 NULL 结尾，且长度不超过 4096（否则 `ERR_BAD_CONFIG`）；路径必须是合法 UTF-8 |
 | `file_resolver` / `file_resolver_user_data` | 可选的[文件 resolver 回调](#文件-resolver-回调)及其宿主数据 |
 
-`search_paths` 为空且没给 resolver 也是合法的——只是任何用到 stdlib 的 z42 代码会在 `invoke` 时失败。
+程序依赖标准库或其他包时，请配置 `file_resolver`。自包含字节码可以省略回调。
 
 > 用 C 写配置时**先 `memset(&cfg, 0, sizeof cfg)` 再填**：这是新字段向前兼容的前提。
 
@@ -107,7 +104,7 @@ typedef enum Z42HostStatus {
 | `OK` (0) | 成功。副作用：清空本线程的 last_error（`code` 归 0、`message` 变空串） |
 | `ERR_ALREADY_INIT` (1) | 进程内已有活着的 VM 时再次 `initialize` |
 | `ERR_NOT_INIT` (2) | 未初始化（或已 shutdown）时调用任何需要 VM 的 API，含拿失效句柄调用 |
-| `ERR_BAD_CONFIG` (3) | `cfg == NULL`、`out_host == NULL`、`abi_version` 不匹配、`struct_size` 过小、`exec_mode` 越界、`search_paths` 非法（含非 UTF-8 路径、数组超 4096 项）、`search_paths` 里的 `z42.core.zpkg` 解析不了；另外 `resolve_entry` 的 `fqn == NULL` 或非 UTF-8、`shutdown` 的 `host == NULL`也归这一档 |
+| `ERR_BAD_CONFIG` (3) | `cfg == NULL`、`out_host == NULL`、`abi_version` 不匹配、`struct_size` 过小、`exec_mode` 越界；另外 `resolve_entry` 的 `fqn == NULL` 或非 UTF-8、`shutdown` 的 `host == NULL`也归这一档 |
 | `ERR_FEATURE_OFF` (4) | 请求 `JIT`，但构建未开启或平台不支持；或请求未开启的 `AOT` feature |
 | `ERR_BAD_ZBC` (10) | 字节不是可解析的 `.zbc` / `.zpkg`；`bytes == NULL` 而 `length != 0`；依赖 zpkg 解析失败；程序准备所需组件缺失或不兼容；**IR 约束校验失败也走这一档** |
 | `ERR_ENTRY_NOT_FOUND` (20) | FQN 不在模块的函数表里；`module` 句柄为 NULL；`invoke` 的 `entry` 句柄为 NULL |
@@ -259,7 +256,7 @@ Z42HostStatus z42_host_set_stderr_sink(Z42HostRef host, Z42WriteSink sink, void*
 
 回调在调用线程上使用借用的 request 和 writer。找到文件时调用一次 `z42_file_write`，它在返回前复制字节。
 写入成功后返回 `Z42_FILE_FOUND`，找不到返回 `Z42_FILE_NOT_FOUND`，读取或写入失败返回 `Z42_FILE_ERROR`。
-缺失时 Runtime 查找原有文件来源。错误和无效字节会使当前加载失败。
+回调负责选择文件来源。C 宿主的依赖包通过回调读取，应用侧车仍可按传入的本地文件名读取。错误和无效字节会使当前加载失败。
 
 应用侧车在程序准备前读取。现有进程级 RuntimeConfig 只应用一次。
 ZPKG 的依赖名来自包清单。裸 ZBC 的精确依赖来自 `z42c --emit-zbc` 生成的 `.zbc.deps`，部署时与字节码一起提供。
@@ -274,7 +271,7 @@ int z42_host_run_app(const char* app_path, const char* entry,
                      const char* libs_dir, int argc, const char* const* argv);
 ```
 
-加载一个打好包的 app（`.zbc` / `.zpkg`）、跑它的入口、然后整体拆掉。
+从原生宿主的本地文件系统加载 app（`.zbc` / `.zpkg`）、运行入口并释放 VM。浏览器 Wasm 的测试宿主通过 `mountAsset` 和 `runTestApp` 在页内 VFS 上执行。
 **不用 `Z42HostRef`，也不用先 `initialize`**——它自建自拆一套 VM，和上面那套句柄 API 互不相干。
 
 | 参数 | 语义 |
@@ -301,74 +298,36 @@ int z42_host_run_app(const char* app_path, const char* entry,
 
 ---
 
-## 完整例子：跑一个 Hello World
+## 调用示例
 
-z42 一侧（`hello.z42`）：
-
-```z42
-namespace Hello;
-
-using Std.IO;
-
-void Main() {
-    Console.WriteLine("hello, world");
-}
-```
-
-编成 `hello.zbc`（入口 FQN 就是 `Hello.Main`）。C 宿主一侧：
+以下回调通过逻辑文件名查找宿主已读入内存的文件。表项可来自磁盘、Android `AssetManager` 或其他资源来源。
 
 ```c
-#include "z42.h"
-#include <stdio.h>
+#include <z42_host.h>
 #include <string.h>
 
-static char   g_buf[65536];
-static size_t g_len;
+typedef struct {
+    const char* name;
+    const uint8_t* bytes;
+    size_t length;
+} HostFile;
 
-static void sink(const char* bytes, size_t length, void* user_data) {
-    (void)user_data;
-    if (g_len + length < sizeof g_buf) {
-        memcpy(g_buf + g_len, bytes, length);   /* 不是 NUL 结尾，只能按 length 拷 */
-        g_len += length;
+static int32_t resolve_file(const Z42FileRequest* request,
+                            Z42FileWriter* writer, void* user_data) {
+    const HostFile* files = user_data;  /* 以 name == NULL 结束 */
+    for (; files->name != NULL; ++files) {
+        if (strcmp(request->file_name, files->name) == 0) {
+            return z42_file_write(writer, files->bytes, files->length) == Z42_HOST_OK
+                ? Z42_FILE_FOUND : Z42_FILE_ERROR;
+        }
     }
-    g_buf[g_len] = '\0';
-}
-
-int main(void) {
-    const char* paths[2] = { "/path/to/libs", NULL };   /* 放着 z42.core.zpkg 的目录 */
-
-    Z42HostConfig cfg;
-    memset(&cfg, 0, sizeof cfg);
-    cfg.abi_version  = Z42_HOST_ABI_VERSION;
-    cfg.struct_size  = sizeof cfg;
-    cfg.exec_mode    = Z42_EXEC_MODE_INTERP;
-    cfg.stdout_sink  = sink;
-    cfg.search_paths = paths;
-
-    Z42HostRef host = NULL;
-    if (z42_host_initialize(&cfg, &host) != Z42_HOST_OK) {
-        fprintf(stderr, "initialize: %s\n", z42_host_last_error(NULL).message);
-        return 1;
-    }
-
-    /* ...把 hello.zbc 读进 bytes / len... */
-    Z42ModuleRef mod = NULL;
-    Z42EntryRef  entry = NULL;
-    Z42Value     result;
-
-    if (z42_host_load_bytes(host, NULL, bytes, len, &mod) != Z42_HOST_OK ||
-        z42_host_resolve_entry(host, mod, "Hello.Main", &entry) != Z42_HOST_OK ||
-        z42_host_invoke(entry, NULL, 0, &result) != Z42_HOST_OK) {
-        fprintf(stderr, "run: %s\n", z42_host_last_error(NULL).message);
-        z42_host_shutdown(host);
-        return 1;
-    }
-
-    printf("captured: %s", g_buf);      /* hello, world\n */
-    z42_host_shutdown(host);
-    return 0;
+    return Z42_FILE_NOT_FOUND;
 }
 ```
+
+将 `resolve_file` 设为配置的 `file_resolver`，并用 `file_resolver_user_data` 传入文件表。加载裸 ZBC 时将文件名传给 `z42_host_load_bytes`，以便 Runtime 请求对应的 `.zbc.deps`。下载、读取和缓存依赖由宿主负责。见[可执行的桌面 C 测试](../../../../src/toolchain/workload/desktop/tests/r1_r7.c)。
+
+---
 
 ## 链接与组件组装
 

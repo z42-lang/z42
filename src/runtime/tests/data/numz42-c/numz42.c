@@ -39,7 +39,7 @@ size_t z42_host_layout(size_t index) {
         offsetof(Z42HostConfig, abi_version), offsetof(Z42HostConfig, struct_size),
         offsetof(Z42HostConfig, exec_mode), offsetof(Z42HostConfig, stdout_sink),
         offsetof(Z42HostConfig, stderr_sink), offsetof(Z42HostConfig, sink_user_data),
-        offsetof(Z42HostConfig, search_paths), offsetof(Z42HostConfig, file_resolver),
+        offsetof(Z42HostConfig, file_resolver),
         offsetof(Z42HostConfig, file_resolver_user_data),
         sizeof(Z42FileRequest), offsetof(Z42FileRequest, struct_size),
         offsetof(Z42FileRequest, kind), offsetof(Z42FileRequest, file_name),

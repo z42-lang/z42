@@ -23,7 +23,7 @@ extern "C" {
 
 /* ── Version ─────────────────────────────────────────────────────────────── */
 
-#define Z42_HOST_ABI_VERSION 3
+#define Z42_HOST_ABI_VERSION 4
 
 /* ── Opaque handles ──────────────────────────────────────────────────────── */
 
@@ -81,7 +81,7 @@ typedef struct Z42FileWriter Z42FileWriter;
 
 /*
  * On success call z42_file_write once and return Z42_FILE_FOUND.
- * Return Z42_FILE_NOT_FOUND without writing to allow normal lookup.
+ * Return Z42_FILE_NOT_FOUND without writing if the file is missing.
  * A read or submission failure returns Z42_FILE_ERROR.
  */
 typedef int32_t (*Z42FileResolverFn)(const Z42FileRequest* request,
@@ -97,9 +97,6 @@ typedef struct Z42HostConfig {
     Z42WriteSink  stdout_sink;        /* NULL = real stdout */
     Z42WriteSink  stderr_sink;        /* NULL = real stderr */
     void*         sink_user_data;
-
-    /* NULL-terminated array of module search paths. NULL = in-memory only. */
-    const char* const* search_paths;
 
     /* Optional exact-name resolver and its callback context. */
     Z42FileResolverFn file_resolver;

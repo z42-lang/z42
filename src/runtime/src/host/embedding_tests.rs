@@ -16,6 +16,10 @@ use std::ffi::CString;
 use std::os::raw::{c_char, c_void};
 use std::ptr;
 use std::sync::{Mutex, OnceLock};
+#[cfg(z42_have_embedding_hello)]
+#[path = "../../tests/data/file_resolver.rs"]
+mod file_resolver;
+
 
 use super::abi_config::{Z42HostConfig, Z42_HOST_ABI_VERSION};
 use super::{abi_config, session};
@@ -59,7 +63,6 @@ fn default_config() -> Z42HostConfig {
         stdout_sink: None,
         stderr_sink: None,
         sink_user_data: ptr::null_mut(),
-        search_paths: ptr::null(),
         file_resolver: None,
         file_resolver_user_data: ptr::null_mut(),
     }
@@ -148,15 +151,12 @@ fn failed_corelib_probe_preserves_existing_stdout_and_stderr() {
     let dir = std::env::temp_dir().join(format!("z42-host-init-probe-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("z42.core.zpkg"), b"invalid package").unwrap();
-    let path = CString::new(dir.to_str().unwrap()).unwrap();
-    let paths = [path.as_ptr(), ptr::null()];
-    let mut invalid = default_config();
-    invalid.search_paths = paths.as_ptr();
-    let mut failed = ptr::null_mut();
-    let status = unsafe { z42_host_initialize(&invalid, &mut failed) };
+    let result = super::rust::Host::new(super::rust::HostConfig {
+        search_paths: vec![dir.clone()],
+        ..Default::default()
+    });
     std::fs::remove_dir_all(dir).unwrap();
-    assert_eq!(status, Z42HostStatus::BadConfig);
-    assert!(failed.is_null());
+    assert!(matches!(result, Err(super::rust::HostError::BadConfig(_))));
     assert_host_sinks_receive_output(&capture);
     assert_eq!(unsafe { z42_host_shutdown(host) }, Z42HostStatus::Ok);
 }
@@ -428,21 +428,14 @@ fn project_root() -> std::path::PathBuf {
         .to_path_buf()
 }
 
-/// `CString` form of the libs dir; `OnceLock` so the search-paths array
-/// in `Z42HostConfig` can hold a stable pointer.
 #[cfg(z42_have_embedding_hello)]
-fn libs_dir_cstring() -> &'static CString {
-    static LIBS_DIR: OnceLock<CString> = OnceLock::new();
-    LIBS_DIR.get_or_init(|| {
-        let libs = env!("Z42_EMBEDDING_TEST_LIBS");
-        let corelib = std::path::Path::new(libs).join("z42.core.zpkg");
-        assert!(
-            corelib.is_file(),
-            "embedding fixture needs {}; run `xtask build stdlib`",
-            corelib.display()
-        );
-        CString::new(libs).expect("libs dir contains no NUL")
-    })
+fn fixture_file_resolver() -> *mut c_void {
+    static SOURCE: OnceLock<file_resolver::TestFileResolver> = OnceLock::new();
+    let source = SOURCE.get_or_init(|| file_resolver::TestFileResolver {
+        directory: env!("Z42_EMBEDDING_TEST_LIBS").into(),
+        write: z42_file_write,
+    });
+    ptr::from_ref(source).cast_mut().cast()
 }
 
 #[test]
@@ -466,14 +459,12 @@ fn load_invoke_hello_world() {
     };
     let user_data = &capture as *const StdoutCapture as *mut c_void;
 
-    let libs_path = libs_dir_cstring();
-    let search_paths: [*const c_char; 2] = [libs_path.as_ptr(), ptr::null()];
 
     let cfg = Z42HostConfig {
-        struct_size: abi_config::MIN_CONFIG_SIZE as u32,
         stdout_sink: Some(host_stdout_sink_callback),
         sink_user_data: user_data,
-        search_paths: search_paths.as_ptr(),
+        file_resolver: Some(file_resolver::resolve),
+        file_resolver_user_data: fixture_file_resolver(),
         ..default_config()
     };
 
@@ -557,14 +548,12 @@ fn with_hello_session_mode<R>(
     body: impl FnOnce(*mut Z42Host, *mut Z42Module) -> R,
 ) -> R {
     let user_data = capture as *const Mutex<Vec<u8>> as *mut c_void;
-    let libs_path = libs_dir_cstring();
-    let search_paths: [*const c_char; 2] = [libs_path.as_ptr(), ptr::null()];
     let cfg = Z42HostConfig {
-        struct_size: abi_config::MIN_CONFIG_SIZE as u32,
         exec_mode: mode as i32,
         stdout_sink: Some(host_simple_capture_sink),
         sink_user_data: user_data,
-        search_paths: search_paths.as_ptr(),
+        file_resolver: Some(file_resolver::resolve),
+        file_resolver_user_data: fixture_file_resolver(),
         ..default_config()
     };
     let mut host: *mut Z42Host = ptr::null_mut();
@@ -865,7 +854,6 @@ fn resolver_via_map_resolver_loads_corelib_without_search_paths() {
 
     // No search_paths — relies entirely on the resolver.
     let cfg = Z42HostConfig {
-        struct_size: abi_config::MIN_CONFIG_SIZE as u32,
         stdout_sink: Some(host_simple_capture_sink),
         sink_user_data: user_data,
         ..default_config()
@@ -923,32 +911,16 @@ fn resolver_miss_falls_back_to_search_paths() {
     });
     let resolver_dyn: Arc<dyn ZpkgResolver> = always_miss.clone();
 
-    let capture: Mutex<Vec<u8>> = Mutex::new(Vec::new());
-    let user_data = &capture as *const Mutex<Vec<u8>> as *mut c_void;
-
-    let libs_cstr = CString::new(libs_dir.to_string_lossy().as_bytes()).unwrap();
-    let search_paths: [*const c_char; 2] = [libs_cstr.as_ptr(), ptr::null()];
-
-    let cfg = Z42HostConfig {
-        struct_size: abi_config::MIN_CONFIG_SIZE as u32,
-        stdout_sink: Some(host_simple_capture_sink),
-        sink_user_data: user_data,
-        search_paths: search_paths.as_ptr(),
-        ..default_config()
-    };
-    let mut host: *mut Z42Host = ptr::null_mut();
-    assert_eq!(
-        unsafe { z42_host_initialize(&cfg, &mut host) },
-        Z42HostStatus::Ok
-    );
-    assert_eq!(super::install_zpkg_resolver(resolver_dyn), Z42HostStatus::Ok);
-
-    let zbc_bytes: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedding_hello.zbc"));
-    let mut module: *mut Z42Module = ptr::null_mut();
-    assert_eq!(
-        unsafe { z42_host_load_bytes(host, ptr::null(), zbc_bytes.as_ptr(), zbc_bytes.len(), &mut module) },
-        Z42HostStatus::Ok
-    );
+    let capture = Arc::new(Mutex::new(Vec::new()));
+    let output = Arc::clone(&capture);
+    let host = super::rust::Host::new(super::rust::HostConfig {
+        exec_mode: super::rust::ExecMode::Interp,
+        search_paths: vec![libs_dir],
+        zpkg_resolver: Some(resolver_dyn),
+        stdout: Some(Box::new(move |bytes| output.lock().unwrap().extend_from_slice(bytes))),
+        ..Default::default()
+    }).unwrap();
+    let module = host.load_zbc(include_bytes!(concat!(env!("OUT_DIR"), "/embedding_hello.zbc"))).unwrap();
 
     // The resolver was queried at least twice (z42.core + Std.IO) before
     // search_paths kicked in.
@@ -964,21 +936,9 @@ fn resolver_miss_falls_back_to_search_paths() {
     drop(attempts);
 
     // search_paths fallback supplied corelib + Std.IO, so invoke works.
-    let fqn = CString::new("Embedding.Hello.Main").unwrap();
-    let mut entry: *mut Z42Entry = ptr::null_mut();
-    assert_eq!(
-        unsafe { z42_host_resolve_entry(host, module, fqn.as_ptr(), &mut entry) },
-        Z42HostStatus::Ok
-    );
-    assert_eq!(
-        unsafe { z42_host_invoke(entry, ptr::null(), 0, ptr::null_mut()) },
-        Z42HostStatus::Ok
-    );
-
-    let captured = String::from_utf8_lossy(&capture.lock().unwrap()).into_owned();
-    assert_eq!(captured, "Hello, World!\n");
-
-    assert_eq!(unsafe { z42_host_shutdown(host) }, Z42HostStatus::Ok);
+    let entry = host.resolve_entry(&module, "Embedding.Hello.Main").unwrap();
+    host.invoke(&entry, &[]).unwrap();
+    assert_eq!(capture.lock().unwrap().as_slice(), b"Hello, World!\n");
 }
 
 #[test]
@@ -991,7 +951,6 @@ fn resolver_both_unset_load_zbc_succeeds_if_zbc_self_contained() {
     // because corelib miss is silent — the runtime only complains
     // when user code actually references a missing symbol at invoke.
     let cfg = Z42HostConfig {
-        struct_size: abi_config::MIN_CONFIG_SIZE as u32,
         ..default_config()
     };
     let mut host: *mut Z42Host = ptr::null_mut();
@@ -1030,7 +989,6 @@ fn resolver_corelib_miss_then_console_writeline_fails_at_invoke() {
     reset_host();
 
     let cfg = Z42HostConfig {
-        struct_size: abi_config::MIN_CONFIG_SIZE as u32,
         ..default_config()
     };
     let mut host: *mut Z42Host = ptr::null_mut();
@@ -1131,13 +1089,12 @@ unsafe extern "C" fn host_shutdown_sink(_bytes: *const c_char, _length: usize, _
 fn sink_callback_can_shut_down_the_host_mid_invoke() {
     let _g = test_lock();
     reset_host();
-    let libs_path = libs_dir_cstring();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let search_paths: [*const c_char; 2] = [libs_path.as_ptr(), ptr::null()];
         let mut cfg = default_config();
         cfg.stdout_sink = Some(host_shutdown_sink);
-        cfg.search_paths = search_paths.as_ptr();
+        cfg.file_resolver = Some(file_resolver::resolve);
+        cfg.file_resolver_user_data = fixture_file_resolver();
         let mut host: *mut Z42Host = ptr::null_mut();
         assert_eq!(unsafe { z42_host_initialize(&cfg, &mut host) }, Z42HostStatus::Ok);
         let zbc_bytes: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedding_hello.zbc"));
@@ -1313,11 +1270,11 @@ fn vfs_validation_can_reenter_and_cannot_publish_into_the_replacement_session() 
 
     let _g = test_lock();
     reset_host();
-    let directory = CString::new("/virtual-host-vfs-test").unwrap();
-    let dirs = [directory.as_ptr(), ptr::null()];
-    let mut cfg = default_config();
-    cfg.search_paths = dirs.as_ptr();
-    let old = start_host(&cfg);
+    let _original_host = super::rust::Host::new(super::rust::HostConfig {
+        search_paths: vec!["/virtual-host-vfs-test".into()],
+        ..Default::default()
+    }).unwrap();
+    let old = current_host();
     let (tx, rx) = std::sync::mpsc::channel();
     let probe = std::thread::spawn(move || tx.send(install_vfs(Arc::new(RestartVfs))).unwrap());
     assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)).expect("VFS probe deadlocked"), Z42HostStatus::NotInit);

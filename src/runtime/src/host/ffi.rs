@@ -338,10 +338,6 @@ fn classify_config_error(e: abi_config::ConfigError) -> Z42HostStatus {
                 "z42_host_initialize: exec_mode {mode:?} requires a feature disabled at compile time"
             ),
         ),
-        CE::BadSearchPath { reason } => set_error(
-            Z42HostStatus::BadConfig,
-            format!("z42_host_initialize: bad search_paths ({reason})"),
-        ),
     }
 }
 

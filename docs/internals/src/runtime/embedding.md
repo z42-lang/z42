@@ -107,7 +107,7 @@ Rust 和 C 两个适配层共用 `session.rs` 的会话操作。会话持有配�
 `loader::FileResolver` 是宿主提供启动文件的契约。C 适配层用借用 writer 将字节同步交付给 loader，
 Rust 和 Wasm 共用同一个 trait。启动先读可选配置侧车，再沿 ZPKG 的 `DEPS.file` 或裸 ZBC 的
 `.zbc.deps` 遍历依赖。一个加载单元内按精确文件名去重，包的命名空间仍在符号查找中使用。
-文件回调返回缺失时，loader 使用配置的 VFS 与搜索目录。
+C 宿主在回调里选择依赖文件来源。Rust 文件宿主和 CLI 可向 loader 传入明确的 VFS 与搜索目录。
 从文件系统准备惰性候选时，ZPKG 的显式依赖同样按 `DEPS.file` 查找。缺少依赖文件时该依赖保持未解析，
 即使搜索目录里有声明相同命名空间的包。
 
@@ -235,7 +235,7 @@ wasm 是单线程、且经 `z42_wasm` 而不是这个 C 符号进来，所以那
 
 ## 改 ABI 时的检查清单
 
-1. `src/runtime/include/z42_host.h` 与 `src/runtime/src/host/` 的 `#[repr(C)]` 配置和 `#[repr(i32)]` 状态码必须同步。同一布局版本只追加字段，且只读取 `struct_size` 覆盖的可选字段。`MIN_CONFIG_SIZE` 覆盖到 `search_paths`。
+1. `src/runtime/include/z42_host.h` 与 `src/runtime/src/host/` 的 `#[repr(C)]` 配置和 `#[repr(i32)]` 状态码必须同步。同一布局版本只追加字段，且只读取 `struct_size` 覆盖的可选字段。`MIN_CONFIG_SIZE` 覆盖到 `sink_user_data`。
 2. `src/runtime/include/README.md` 的类型 / 函数清单。
 3. Rust 接口 `z42::host::rust` 的 `HostConfig` / `HostError` / `translate_status`。
 4. 平台桥接层（Swift `Z42VM.swift` 的 `cfg` 填充、
