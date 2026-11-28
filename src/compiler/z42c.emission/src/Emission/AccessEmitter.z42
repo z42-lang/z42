@@ -420,8 +420,7 @@ public sealed partial class AccessEmitter {
             }
             return;
         }
-        TypedReg sv = this._boxIfStaticStruct(val, st.Type());   // add-static-struct-bytecization：struct 字段整写 → 装箱盒
-        this._ctx.Emit(new StaticSetInstr(this._staticKey(st, st.FieldName), sv));
+        this._storeStaticField(this._staticKey(st, st.FieldName), st.Type(), val);
     }
 
     // add-static-struct-bytecization (PR-2 S)：发 StaticGet 取**原始存储值**（static struct 字段 = 装箱盒
@@ -429,8 +428,12 @@ public sealed partial class AccessEmitter {
     internal TypedReg _emitStaticGetRaw(BoundStaticGet sg) {
         // StaticGet 结果寄存器 = Unknown（C# REGT 字节实证：静态字段读 IR 层擦除）。
         // G17b：用 QualifyClass（非 Qualify）→ 同包跨-ns 类静态字段限定到声明 ns。
+        string key = this._staticKey(sg, sg.FieldName);
+        if (PackedUnion.HasInlineStorage(sg.Type())) {
+            return this._readStaticUnion(key, sg.Type());
+        }
         TypedReg dst = this._ctx.Alloc(IrType.Unknown);
-        this._ctx.Emit(new StaticGetInstr(dst, this._staticKey(sg, sg.FieldName)));
+        this._ctx.Emit(new StaticGetInstr(dst, key));
         return dst;
     }
 
