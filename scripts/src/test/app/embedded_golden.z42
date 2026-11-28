@@ -62,9 +62,13 @@ string _bundleUnitManifest(string root, _CorpusCase unit) {
 
 bool _copyBundleUnit(string root, _CorpusCase unit, string safe, string bundleDir) {
     string projName = _bundleUnitProject(unit);
-    string produced = Path.Join(_bundleUnitOutput(root, projName), "dist/" + projName + ".zpkg");
-    if (!File.Exists(produced)) { return false; }
-    File.Copy(produced, Path.Join(bundleDir, safe + ".zpkg"));
+    string produced = Path.Join(_bundleUnitOutput(root, projName), "dist/" + projName);
+    if (!File.Exists(produced + ".zpkg")) { return false; }
+    string basename = Path.Join(bundleDir, safe);
+    File.Copy(produced + ".zpkg", basename + ".zpkg");
+    if (File.Exists(produced + ".zsym")) {
+        File.Copy(produced + ".zsym", basename + ".zsym");
+    }
     return true;
 }
 
