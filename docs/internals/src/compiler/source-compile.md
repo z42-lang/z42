@@ -124,6 +124,7 @@ analyzer **只读、只产诊断**，不参与编译主线：
 - **诊断是分相位并入的**：parse → 收集 → 类型检查 → generator 护栏 → E0436 → analyzer（并入点）→ using 检查；缓存命中的文件从 meta 回填前三者（快照点在 E0436 / analyzer 并入之前）。
 - **没有 generator / analyzer 的包（含 z42c 自建、REPL）不进 ③ 与 ④**，输出与不存在这套机制时逐字节相同。
 - 单文件入口（`--dump-bound` / `--emit-zbc` / `ExtractExports`）走 `FrontEnd.Check/Collect`，是 ①⑤ 的单 CU 缩影，不含 ②③④⑥⑦⑧。
+  `FrontEnd.Check` 在解析声明约束后、绑定文件前调用 `VarFieldInfer`，供同文件的静态 `var` 访问读取完整的推断类型。
 
 ### 编译期与构建期的四类「扩展」
 

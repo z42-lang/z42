@@ -21,8 +21,8 @@ class Defaults {
 }
 
 class Seed {
-    internal static Small Short = Small.Pair((byte)2, (byte)3);
-    internal static Wide Long = Wide.Pair(4L, 5L);
+    internal static readonly Small Short = Small.Pair((byte)2, (byte)3);
+    internal static var Long = Wide.Pair(4L, 5L);
 }
 
 class Derived : Seed {

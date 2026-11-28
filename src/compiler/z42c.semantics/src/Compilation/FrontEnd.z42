@@ -54,10 +54,12 @@ public static class FrontEnd {
         cu.MergeParseDiags(diags);
         diags.MergeFrom(coll.Diags);
         if (!typecheck) { return new FrontEndResult(cu, symbols, null, diags, null); }
-        // `Infer` 的 `resolveConstraints` 默认 true：单文件路径的约束 Resolve 由它负责（包路径在
-        // BuildPackageCus 里 hoist 一次、传 false）。不要在这里再显式 Resolve —— 声明级约束诊断会报两遍。
+        // Bind inferred static fields after resolving declaration constraints and
+        // before checking code that uses their types, as in package compilation.
         var tc = new TypeChecker(diags);
-        SemanticModel model = tc.Infer(cu, symbols);
+        tc._constraints.Resolve(cu, symbols.WithCu(cu));
+        VarFieldInfer.Run(one, 1, symbols);
+        SemanticModel model = tc.Infer(cu, symbols, false);
         return new FrontEndResult(cu, symbols, model, diags, tc);
     }
 }

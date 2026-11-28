@@ -3,8 +3,8 @@
 // 根因：SymbolCollector 对 `static var x = <init>` 字段只 ResolveTypeP("var") → Z42UnknownType
 // 占位，从不从初始化器推断。同包访问靠 Unknown 宽松放过掩盖；跨包导出「var」→ 消费端 E0402。
 //
-// 本 pass 在 SymbolCollect 之后、TSIG Export 之前跑（IrDump.BuildPackageCus）：绑定每个 static
-// var 字段的初始化器、取其类型、回写 FieldSymbol.FieldType（物理消除降级态）。链式引用
+// 包构建和单文件类型检查在符号收集和约束解析后运行此 pass。绑定各个 static var 字段的初始化器，
+// 把推断类型回写到 FieldSymbol.FieldType。包构建使用回写后的类型发射 TSIG。链式引用
 // （`var y = C.x * 2`）迭代到 fixpoint。回写后：Export 写真实类型、同包访问收敛真实类型、
 // 跨包 import 得真实类型。绑定用 throwaway DiagnosticBag（推断失败不污染真实诊断、字段留 Unknown、
 // 无回归）。
