@@ -55,9 +55,7 @@ impl SessionConfig {
                 Z42ExecMode::Aot => crate::zpkg::ExecMode::Aot,
             },
             vfs: Arc::clone(&self.vfs),
-            search_dirs: Vec::new(),
             file_resolver: self.file_resolver.clone(),
-            eager_dependencies: true,
         }
     }
 }

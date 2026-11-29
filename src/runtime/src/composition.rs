@@ -172,12 +172,12 @@ pub(crate) fn resolve_search_dirs(
 
 fn run_isolated(path: &str, entry: Option<&str>, libs: Option<PathBuf>, vfs: &Arc<dyn Vfs>) -> anyhow::Result<()> {
     use crate::vm::program::{LoadOptions, LoadedProgram};
-    let program = LoadedProgram::load_file(path, LoadOptions {
-        mode: crate::zpkg::ExecMode::Interp,
-        search_dirs: resolve_search_dirs(path, libs.as_deref(), &**vfs, crate::config::runtime_config()),
-        vfs: Arc::clone(vfs),
-        ..Default::default()
-    })?;
+    let search_dirs = resolve_search_dirs(path, libs.as_deref(), &**vfs, crate::config::runtime_config());
+    let program = LoadedProgram::load_file_with_search_dirs(
+        path,
+        search_dirs,
+        LoadOptions { mode: crate::zpkg::ExecMode::Interp, vfs: Arc::clone(vfs), ..Default::default() },
+    )?;
     program.run_with_exit_report(|| program.run_entry(entry))
 }
 

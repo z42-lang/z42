@@ -10,4 +10,4 @@
 - [原生互操作（native interop）](native-interop.md)
 - [Rust VM 扩展状态](vm-extensions.md)
 
-Rust 嵌入使用 z42::host 的加载与执行接口。LoadOptions.mode 请求执行模式，native 设置原生代码搜索目录和三种来源许可，allow_profiling 控制可选诊断能力。具体组件装配保持内部；显式 JIT 请求不可用时返回错误，不静默降级。
+Rust 嵌入使用 `z42::host` 的加载与执行接口。`LoadOptions.file_resolver` 按包声明的文件名提供托管依赖。`mode` 请求执行模式，`native` 配置原生代码的搜索目录和来源许可，`allow_profiling` 控制可选诊断能力。显式 JIT 请求不可用时返回错误。

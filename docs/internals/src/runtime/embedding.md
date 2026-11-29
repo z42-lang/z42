@@ -98,7 +98,7 @@ Rust 和 C 两个适配层共用 `session.rs` 的会话操作。会话持有配�
 `LoadedProgram` 持 `Pin<Box<VmContext>>`，模块本身由 ctx 拥有。
 这样并发 load 两个产物不会互相污染静态状态。
 
-`SessionConfig::load_options` 将会话配置转换为 `LoadOptions`。会话通过 `LoadedProgram::load_bytes_with_cache` 加载程序，与文件应用共用启动流程。C 宿主启用依赖预加载，以便在执行前解析依赖中的入口；resolver 优先于文件搜索。
+`SessionConfig::load_options` 将会话配置转换为 `LoadOptions`。来源经 VM 的程序加载流程准备。配置 resolver 时，加载器在启动期读取文件清单声明的依赖。
 
 初始化由 `LoadedProgram::initialized` 保证每个程序只准备一次，失败保持终态；静态字段、初始化器及 VM 资源在后续调用之间保留。调用参数检查、执行模式选择、异常和 fatal 收尾由统一调用服务负责，C 层只转换结果。
 
@@ -241,9 +241,9 @@ wasm 是单线程、且经 `z42_wasm` 而不是这个 C 符号进来，所以那
 
 ## CLI 与嵌入端共用的 Rust 服务
 
-`host::LoadedProgram` 封装 VM 程序会话，持有已装载模块及其固定地址上下文。`load_file` 与 `load_bytes` 共用 `loader/program.rs` 的包准备流程，经 resolver 和搜索目录准备 prelude、依赖和惰性候选，再由 `vm/assembly.rs` 完成可用性裁剪、初始化器登记和链接。
+`host::LoadedProgram` 封装 VM 程序会话，持有已装载模块及其固定地址上下文。`load_file` 在 VFS 上读取显式入口及其格式关联文件，例如 indexed ZPKG 引用的散装 ZBC。Rust 宿主用 `LoadOptions.file_resolver` 按文件名提供托管依赖。
 
-`LoadOptions` 显式携带 VFS、搜索目录、resolver、执行模式及依赖预加载策略。字节输入没有隐式入口目录；文件应用按入口目录、配置 probing 路径、标准库目录构造搜索顺序。需要在调用前解析依赖包入口的 C 宿主启用预加载；应用默认按需加载。两种策略共用解析与合并实现。
+桌面 CLI 和隔离运行把入口目录、配置 probing 路径和标准库目录交给 VM 的内部文件启动入口，解释器和 JIT 按需加载候选包。不同来源共用包准备与 VM 装配流程。
 
 `LoadedProgram::invoke` 统一校验参数数量、安装可嵌套恢复的活动 VM/堆守卫、初始化、按模式执行及异常收尾。初始化状态由程序持有，只执行一次，准备失败保持终态。JIT 调用保留参数和返回值，并复用该 VM 的编译器及代码生命周期；不可用模式返回错误。
 

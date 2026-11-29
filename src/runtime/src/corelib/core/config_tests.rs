@@ -23,11 +23,14 @@ fn strings(value: Value) -> Vec<String> {
 }
 
 fn program(dirs: &[&str]) -> LoadedProgram {
-    LoadedProgram::load_bytes(
-        &crate::loader::test_support::empty_zbc(),
+    let vfs = std::sync::Arc::new(crate::pal::fs::MemoryFs::new());
+    vfs.mount("/app.zbc", crate::loader::test_support::empty_zbc());
+    LoadedProgram::load_file_with_search_dirs(
+        "/app.zbc",
+        dirs.iter().map(std::path::PathBuf::from).collect(),
         LoadOptions {
             mode: ExecMode::Interp,
-            search_dirs: dirs.iter().map(std::path::PathBuf::from).collect(),
+            vfs,
             ..Default::default()
         },
     )

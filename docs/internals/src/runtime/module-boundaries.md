@@ -43,7 +43,7 @@ PAL 保留底层开库与符号原语；组件层只持有 loader 代码句柄�
 
 main.rs 只依赖 std/libloading，加载 libz42 的 z42_main_v1。命令行参数和环境由 Core 中 cli feature 下的私有 main_command/main_startup 处理，再经 VM 的 LoadedProgram 运行程序。入口无 Rust 参数，由库读取本进程 OS 参数并返回退出码。SDK 只有 bin/z42vm，native 不安装额外 exe。
 Rust 和 C 的一次性宿主入口通过会话的 FileResolver 按逻辑文件名提供应用、配置与依赖。
-CLI 和隔离运行由来源适配层解析路径、VFS 与目录。加载器只消费显式输入，VM 负责执行与退出报告。
+CLI 和隔离运行由来源适配层解析路径和目录，经 VM 的内部文件启动入口传给加载器。公开 `LoadOptions` 通过 `FileResolver` 接收托管包依赖。VM 负责执行与退出报告。
 
 领域根提供稳定消费契约：`exec::{invoke, invoke_mode, Engine, Initialization, TierBackend}`、
 `diagnostics::{RuntimeCounters, CounterSnapshot, RuntimeEvent}`、`object::ObjectProtocol`。

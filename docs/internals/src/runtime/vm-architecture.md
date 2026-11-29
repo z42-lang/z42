@@ -189,8 +189,8 @@ program.run_entry(hint)?;
 上述装配（`available!` 折叠 → 显式构造 Core → cctor 登记 → `install_lazy_loader_with_deps` → 种入 lazy loader 的类型/impl）在 `src/runtime/src/vm/assembly.rs::build` 完成。路径加载和嵌入加载通过 `LoadedProgram` 共用这一步。
 
 `Std.Runtime.ModuleSearch.Dirs` 通过 `RuntimeLoader` 在读锁下取得当前搜索目录的快照，释放锁后构造托管数组。
-CLI、Rust 和 C 宿主均查询实际加载器状态；worker 共享同一结果，不同 VM 相互隔离。
-显式加载包新增的同址目录会出现在后续快照中，查询本身不触发加载。
+桌面 CLI 和隔离运行交付初始目录，Rust 和 C 嵌入通过 `FileResolver` 提供托管包依赖。worker 共享所属 VM 的目录快照。
+文件目录模式下，显式加载包新增的同址目录会出现在后续快照中。查询目录不会触发加载。
 
 ### VmContext 构造入口
 
