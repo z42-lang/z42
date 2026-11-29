@@ -42,6 +42,15 @@ impl OwnedSyms {
     }
 }
 
+/// How a registration reads a name another module already provides.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Redefined {
+    /// Another package provides it: keep the first and record the ambiguity for the use site.
+    Ambiguous,
+    /// The same code loaded again (REPL rounds, the test host): keep the resident one quietly.
+    Expected,
+}
+
 impl LazyLoader {
     pub(crate) fn register_resolved_dependencies(
         &mut self,
@@ -83,116 +92,8 @@ impl LazyLoader {
             self.package_identities.insert(file_name.to_owned(), identity);
         }
 
-        // add-crosspkg-impl-reflection: register this package's
-        // `impl Trait for Type` pairs (backs GetInterfaces cross-pkg traits).
-        self.seed_impls(&decoded.impl_pairs);
-        // precise-pkg-refs: this package's references now route precisely too.
-        self.note_symbol_owners(&decoded.dependencies);
-
-        let offset = self.append_strings(&mut decoded.module.string_pool)?;
-
-        // Decision 6: first-wins on function / type name collisions.
-        //
-        // harden-crosspkg-gates: **deliberately still first-wins, not a hard error.**
-        // Erroring here was tried and rejected: loading is lazy and per-package, so two
-        // packages can collide on a name the program never touches (package A is loaded
-        // for `A.X`, package B for `B.Y`, and they happen to share `Ns.W`). Failing the
-        // load would kill a program over an unused collision — exactly the "report a
-        // conflict the user neither uses nor can fix" behaviour that the compile-time
-        // E0601 deliberately avoids by only reporting at **use sites**.
-        //
-        // The right escalation is a use-site error, which needs resolution to *fail* for
-        // an ambiguous name — i.e. not keeping the first-wins entry. That collides with
-        // the append-only invariant these registries rely on (see `registry_fingerprint`:
-        // the negative cache is keyed on lengths precisely because nothing is ever
-        // removed). Left as Deferred `runtime-ambiguous-symbol-use-site-error`.
-        //
-        // What compile time already covers: any collision both packages were *visible*
-        // for is rejected there (E0601 / E0606 / E0456). Reaching this warning means the
-        // two zpkgs were never compiled against each other — usually a stale copy of a
-        // renamed package left in a libs dir.
-        let mut owned = OwnedSyms::default();
-        for mut fn_ in decoded.module.functions {
-            owned.note(&fn_.name);
-            remap_const_str(&mut fn_, offset);
-            let name = fn_.name.clone();
-            if let Some(prev) = self.registered_function(&name) {
-                // complete-generic-instantiation D4-fix：合成实例化产物的**第二次到达不是歧义**。
-                // 每个用到 `Std.ValueTuple2<Int32,String>` 的包都会各合成一份它的成员，两份是
-                // (定义, 类型实参) 的确定性函数。不区分的话，「库内部用了元组、主程序也用了」
-                // 就会被记成歧义，而歧义函数**一调用就抛**（`exec_call` 的 use-site 判定）。
-                if is_generic_instantiation(&name) && same_function_shape(&prev, &fn_) {
-                    continue;
-                }
-                // runtime-ambiguous-use-site: 记下来，供**使用位**判定（见 note_ambiguous_function
-                // 的注释：这里仍保持 first-wins 注册，不能让解析失败）。
-                self.note_ambiguous_function(&name);
-                tracing::warn!(
-                    "duplicate function `{name}` from zpkg `{file_name}`: already provided by an \
-                     earlier-loaded package; keeping the first-loaded one. Which package wins is \
-                     decided by load order — remove or rename one of them (a stale copy of a \
-                     renamed package in a libs dir is the usual cause)."
-                );
-                continue;
-            }
-            // cache-ctorless-objnew: the one funnel that grows the function registry
-            // (it bumps the shared registration counter every ObjNew site's
-            // "this class has no ctor" cache is validated against).
-            self.insert_function(name, Arc::new(fn_));
-        }
-        // fix-cross-pkg-subclass-fields : drop the by-id Vec of
-        // TypeDescs BEFORE moving them into `self.type_registry` so each Arc
-        // has strong_count = 1 in the lazy_loader's registry. Otherwise the
-        // fixup pass below can't use `Arc::get_mut` to mutate inherited
-        // field layouts in place.
-        for (name, desc) in std::mem::take(&mut decoded.module.type_registry) {
-            owned.note_type(&desc);
-            if let Some(prev) = self.type_registry.get(&name) {
-                // complete-generic-instantiation D4-fix：同上，类型侧。结构**不**一致时
-                // 仍按歧义处理（两个消费方对着不同版本的生产方编出来的布局真会不同），
-                // 不静默取第一份。
-                if is_generic_instantiation(&name) && same_type_shape(prev, &desc) {
-                    continue;
-                }
-                self.note_ambiguous_type(&name);   // runtime-ambiguous-use-site：同上
-                tracing::warn!(
-                    "duplicate type `{name}` from zpkg `{file_name}`: already provided by an \
-                     earlier-loaded package; keeping the first-loaded one. Which package wins is \
-                     decided by load order — remove or rename one of them (a stale copy of a \
-                     renamed package in a libs dir is the usual cause)."
-                );
-                continue;
-            }
-            self.insert_type(name, desc);   // fix-crosspkg-static-call-cctor：入表即登记 cctor
-        }
-        owned.finish(self.cctors.as_ref());
-
-        // fix-cross-pkg-subclass-fields : subclasses in this
-        // zpkg whose base lives in an already-loaded dep zpkg need a fixup
-        // pass to inherit the base's field/vtable layout. The fixed-point
-        // loop also retries previously-deferred subclasses (a freshly-loaded
-        // dep may unblock subclasses from earlier zpkgs).
-        // Fixed-point: each round resolves one more deferred inheritance level,
-        // so a well-formed registry converges in at most (max base-chain depth)
-        // rounds, bounded by the type count. The `+ 8` slack absorbs interface
-        // / multi-level chains. A correct `needs_fixup` (dedup-aware) makes this
-        // cap unreachable; it's defense-in-depth so a future metadata defect can
-        // never hang the loader at 100% CPU — bail loudly instead.
-        let fixup_cap = self.type_registry.len() + 8;
-        for round in 0.. {
-            let n = crate::metadata::types::try_fixup_inheritance(&mut self.type_registry);
-            if n == 0 { break; }
-            if round >= fixup_cap {
-                tracing::error!(
-                    "inheritance fixup did not converge after {fixup_cap} rounds while \
-                     loading `{file_name}` (still fixing {n}/round); likely duplicate \
-                     field names or a base-class cycle. Unconverged: {:?}",
-                    crate::metadata::types::unconverged_type_names(&self.type_registry)
-                );
-                break;
-            }
-        }
-        self.publish_types();
+        self.merge_symbols(&mut decoded, file_name, Redefined::Ambiguous)?;
+        self.fixup_and_publish(file_name);
 
         // Transitively expand `ZpkgDep` list into the declared set. Each dep is
         // resolved across all `search_dirs` (entry-zpkg dir + stdlib libs), so a
@@ -234,9 +135,9 @@ impl LazyLoader {
     /// Load Z42 code from an arbitrary **path** (not a declared dep)
     /// and merge its functions / types / strings into the live registries. Powers
     /// `__load_module` (`Std.Runtime.ModuleLoader.Load`): components, hooks, analyzers and
-    /// the test runner (which then discovers `[Test]` functions by reflection). Mirrors
-    /// `load_zpkg_file`'s merge (string-pool offset + `remap_const_str` + first-wins
-    /// + inheritance fixup); idempotent per module name. (retire-test-runner)
+    /// the test runner (which then discovers `[Test]` functions by reflection). Registers
+    /// through the same `merge_symbols` / `fixup_and_publish` as `load_zpkg_file`; idempotent
+    /// per module name. (retire-test-runner)
     pub fn load_module_from_path(&mut self, path: &str) -> Result<()> {
         // support-colocated-zpkg-deps for mid-run loads: a module loaded by an
         // absolute/foreign path (e.g. z42.scripting's REPL injector loading
@@ -340,7 +241,7 @@ impl LazyLoader {
         if self.loaded_zpkgs.contains(&mod_key) {
             return Ok(());
         }
-        self.mark_zpkg_loaded(mod_key);
+        self.mark_zpkg_loaded(mod_key.clone());
 
         // Mark this package's canonical zpkg file name as resident. A later-loaded
         // dependent records deps by file name (`<pkg>.zpkg`), so without this a
@@ -356,35 +257,7 @@ impl LazyLoader {
             }
         }
 
-        let offset = self.append_strings(&mut decoded.module.string_pool)?;
-
-        let mut owned = OwnedSyms::default();
-        for mut fn_ in decoded.module.functions {
-            owned.note(&fn_.name);
-            remap_const_str(&mut fn_, offset);
-            let name = fn_.name.clone();
-            // cache-ctorless-objnew: same funnel (first-wins handled inside).
-            self.insert_function(name, Arc::new(fn_));
-        }
-        for (name, desc) in std::mem::take(&mut decoded.module.type_registry) {
-            owned.note_type(&desc);
-            if self.type_registry.contains_key(&name) {
-                // harden-crosspkg-gates: this used to be a **completely silent** skip —
-                // the zpkg-loading path warns, this one said nothing at all. First-wins is
-                // intentional *here* (the REPL compiles a fresh module per round and later
-                // rounds reference earlier ones — see the `Repl.R1.A` note above; the test
-                // host likewise loads modules overlapping what is already resident), but
-                // "intentional" is not a reason to be invisible: at debug level so a normal
-                // REPL session stays quiet while `RUST_LOG=debug` can still show it.
-                tracing::debug!(
-                    "type `{name}` already registered; keeping the resident one \
-                     (ad-hoc module load — redefinition is expected here)"
-                );
-                continue;
-            }
-            self.insert_type(name, desc);   // fix-crosspkg-static-call-cctor：入表即登记 cctor
-        }
-        owned.finish(self.cctors.as_ref());
+        self.merge_symbols(&mut decoded, &mod_key, Redefined::Expected)?;
 
         // Eagerly load the test module's full declared-dependency closure
         // (functions + types + vtables). Lazy on-demand resolution suffices for
@@ -395,17 +268,130 @@ impl LazyLoader {
         // (its candidates were resolved before any test ran).
         self.force_load_all_declared();
 
-        // Inheritance fixup (subclasses whose base lives in an already-loaded module).
+        self.fixup_and_publish(&mod_key);
+
+        Ok(())
+    }
+
+    /// Merge a decoded program into the live registries: impl pairs, string pool, functions
+    /// and types together with the ownership set the package-initializer barriers ask.
+    /// First-wins on a collision; `redefined` says what the resident entry is. Every load
+    /// path registers through here, so none can skip a step.
+    fn merge_symbols(
+        &mut self, decoded: &mut DecodedProgram, source: &str, redefined: Redefined,
+    ) -> Result<()> {
+        // add-crosspkg-impl-reflection: `impl Trait for Type` pairs back GetInterfaces across
+        // packages, whichever path loaded the program.
+        self.seed_impls(&decoded.impl_pairs);
+        let offset = self.append_strings(&mut decoded.module.string_pool)?;
+
+        // Decision 6: first-wins on function / type name collisions.
+        //
+        // harden-crosspkg-gates: **deliberately still first-wins, not a hard error.**
+        // Loading is lazy and per-package, so two packages can collide on a name the program
+        // never touches (package A is loaded for `A.X`, package B for `B.Y`, and they happen to
+        // share `Ns.W`). The right escalation is a use-site error, which needs resolution to
+        // *fail* for an ambiguous name — kept as Deferred
+        // `runtime-ambiguous-symbol-use-site-error`. What compile time already covers: any
+        // collision both packages were *visible* for is rejected there (E0601 / E0606 / E0456).
+        // A warning here usually means a stale copy of a renamed package in a libs dir.
+        let mut owned = OwnedSyms::default();
+        for mut fn_ in std::mem::take(&mut decoded.module.functions) {
+            owned.note(&fn_.name);
+            remap_const_str(&mut fn_, offset);
+            let name = fn_.name.clone();
+            // complete-generic-instantiation D4-fix：合成实例化产物的**第二次到达不是歧义**——
+            // 每个用到 `Std.ValueTuple2<Int32,String>` 的包都会各合成一份它的成员，两份是
+            // (定义, 类型实参) 的确定性函数；不区分的话歧义函数**一调用就抛**。
+            match self.registered_function(&name) {
+                Some(prev) if !(is_generic_instantiation(&name) && same_function_shape(&prev, &fn_)) => {
+                    self.note_redefined_function(&name, source, redefined);
+                }
+                _ => {
+                    // cache-ctorless-objnew: the one funnel that grows the function registry
+                    // (it bumps the shared registration counter every ObjNew site's
+                    // "this class has no ctor" cache is validated against).
+                    self.insert_function(name, Arc::new(fn_));
+                }
+            }
+        }
+        // fix-cross-pkg-subclass-fields: move the TypeDescs out of the decoded BEFORE insertion
+        // so each Arc in this registry has strong_count = 1 — the fixup pass then rewrites
+        // inherited field layouts in place.
+        for (name, desc) in std::mem::take(&mut decoded.module.type_registry) {
+            owned.note_type(&desc);
+            // complete-generic-instantiation D4-fix：同上，类型侧。结构**不**一致时仍按歧义
+            // 处理（两个消费方对着不同版本的生产方编出来的布局真会不同），不静默取第一份。
+            if let Some(prev) = self.type_registry.get(&name) {
+                if !(is_generic_instantiation(&name) && same_type_shape(prev, &desc)) {
+                    self.note_redefined_type(&name, source, redefined);
+                    continue;
+                }
+                continue;
+            }
+            self.insert_type(name, desc);   // fix-crosspkg-static-call-cctor：入表即登记 cctor
+        }
+        owned.finish(self.cctors.as_ref());
+        Ok(())
+    }
+
+    fn note_redefined_function(&mut self, name: &str, source: &str, redefined: Redefined) {
+        match redefined {
+            // runtime-ambiguous-use-site: remember it for the use site; registration stays first-wins.
+            Redefined::Ambiguous => {
+                self.note_ambiguous_function(name);
+                tracing::warn!(
+                    "duplicate function `{name}` from `{source}`: already provided by an \
+                     earlier-loaded package; keeping the first-loaded one. Which package wins is \
+                     decided by load order — remove or rename one of them (a stale copy of a \
+                     renamed package in a libs dir is the usual cause)."
+                );
+            }
+            Redefined::Expected => tracing::debug!(
+                "function `{name}` from `{source}` already registered; keeping the resident one \
+                 (ad-hoc module load — redefinition is expected here)"
+            ),
+        }
+    }
+
+    fn note_redefined_type(&mut self, name: &str, source: &str, redefined: Redefined) {
+        match redefined {
+            Redefined::Ambiguous => {
+                self.note_ambiguous_type(name);   // runtime-ambiguous-use-site：同上
+                tracing::warn!(
+                    "duplicate type `{name}` from `{source}`: already provided by an \
+                     earlier-loaded package; keeping the first-loaded one. Which package wins is \
+                     decided by load order — remove or rename one of them (a stale copy of a \
+                     renamed package in a libs dir is the usual cause)."
+                );
+            }
+            Redefined::Expected => tracing::debug!(
+                "type `{name}` from `{source}` already registered; keeping the resident one \
+                 (ad-hoc module load — redefinition is expected here)"
+            ),
+        }
+    }
+
+    /// Inheritance fixup (subclasses whose base lives in an already-loaded package), then
+    /// publication. The fixed-point loop converges in at most the base-chain depth, bounded by
+    /// the type count; a correct `needs_fixup` makes the cap unreachable. It is
+    /// defense-in-depth, so a metadata defect can never hang the loader: bail loudly instead.
+    fn fixup_and_publish(&mut self, source: &str) {
         let fixup_cap = self.type_registry.len() + 8;
         for round in 0.. {
             let n = crate::metadata::types::try_fixup_inheritance(&mut self.type_registry);
-            if n == 0 || round >= fixup_cap {
+            if n == 0 { break; }
+            if round >= fixup_cap {
+                tracing::error!(
+                    "inheritance fixup did not converge after {fixup_cap} rounds while \
+                     loading `{source}` (still fixing {n}/round); likely duplicate \
+                     field names or a base-class cycle. Unconverged: {:?}",
+                    crate::metadata::types::unconverged_type_names(&self.type_registry)
+                );
                 break;
             }
         }
         self.publish_types();
-
-        Ok(())
     }
 }
 

@@ -1,0 +1,17 @@
+// add-module-init-hook 的生产方：包初始化器 + 一个只有静态字段的类型。
+//
+// 🔴 这个 fixture 的判别力全在「只读依赖包的静态字段」这一点上：静态字段屏障拿去判归属的是
+// 字段的 FQ 名（`Demo.ModInit.Counter.Value`），而包的符号集合里只有类型名。归属按精确包含
+// 判时，这次触达不会运行本包的初始化器——用户读到的是初始化器还没跑时的值。
+namespace Demo.ModInit;
+
+using Std.IO;
+
+static class Boot {
+    [ModuleInit]
+    static void Init() { Console.WriteLine("module-init"); }
+}
+
+public static class Counter {
+    public static int Value = 7;
+}

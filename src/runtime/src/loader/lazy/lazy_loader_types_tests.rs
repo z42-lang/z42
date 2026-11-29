@@ -111,3 +111,31 @@ fn the_fixed_up_version_replaces_the_own_only_one() {
     assert!(std::ptr::eq(table.get(id).unwrap(), Arc::as_ptr(&merged)), "slot repointed at the merged copy");
     assert_eq!(table.len(), 2);
 }
+
+/// A program registered by any path contributes its `impl Trait for Type` pairs. An ad-hoc
+/// load (`ModuleLoader.Load`, the REPL) used to skip them, so `GetInterfaces` missed its traits.
+#[test]
+fn every_registration_path_seeds_impl_pairs() {
+    let table = Arc::new(TypeTable::default());
+    let mut loader = loader_with(&table);
+    let mut program = decoded("P1", vec![class("P1.Greeter", None, &[])]);
+    program.impl_pairs = vec![("P1.Greeter".to_owned(), "P1.IGreet".to_owned())];
+    loader.register_loaded_program(program).expect("register");
+    assert_eq!(loader.impl_traits_for("P1.Greeter"), ["P1.IGreet"]);
+}
+
+/// An ad-hoc load that meets a type another module already provides keeps the resident one
+/// without recording an ambiguity: redefinition is expected on that path (REPL rounds).
+#[test]
+fn an_adhoc_load_redefines_types_quietly() {
+    let table = Arc::new(TypeTable::default());
+    let mut loader = loader_with(&table);
+    loader.register_loaded_program(decoded("Round1", vec![class("Repl.A", None, &[])])).expect("round 1");
+    let first = loader.loaded_type("Repl.A").expect("registered").id;
+    loader.register_loaded_program(decoded(
+        "Round2", vec![class("Repl.A", None, &[]), class("Repl.B", None, &[])]),
+    ).expect("round 2");
+    assert_eq!(loader.loaded_type("Repl.A").expect("registered").id, first, "first-wins");
+    assert!(!loader.is_ambiguous_type("Repl.A"), "not an ambiguity on the ad-hoc path");
+    assert!(loader.loaded_type("Repl.B").is_some(), "the rest of the module registers");
+}
