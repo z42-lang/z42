@@ -305,7 +305,7 @@ pub(super) fn find_handler(
     // The thrown object's own type arguments take part, as in `is` (`crate::exec::ops::cast::isa_object`):
     // `catch (Err<int>)` must not catch an `Err<string>` of an imported generic.
     let thrown_obj = match thrown {
-        Value::Object(rc) => Some((rc.type_desc(), rc.type_args())),
+        Value::Object(rc) => Some((rc.type_desc(), rc.type_args_handle())),
         _                 => None,
     };
 

@@ -418,7 +418,7 @@ fn equal_payload_fields(
         if !generic_refs { return Ok(false); }
         let equal = match (left.unproject_interface(), right.unproject_interface()) {
             (Value::BoxedStruct(a), Value::BoxedStruct(b))
-                if a.type_desc().name != b.type_desc().name =>
+                if !a.type_desc().same_type(b.type_desc()) =>
                     value_type_equals_nested(ctx, left, right, depth + 1)?,
             (Value::BoxedStruct(a), Value::BoxedStruct(b)) => {
                 let left = a.borrow().boxed_scalar();

@@ -191,22 +191,32 @@ fn id_less_descriptors_are_answered_but_not_cached() {
     assert!(ctx.runtime.subclass_memo.lock().is_empty());
 }
 
-/// Explicit module (re)load clears both caches; ids stay.
+/// Explicit module (re)load clears every front cache; ids stay.
 #[test]
 fn explicit_reload_clears_the_caches() {
     let ctx = setup();
     let leaf = lazy(&ctx, "Pkg.Leaf");
+    let base = lazy(&ctx, "Pkg.Base");
     let key = TypeKeyCell::new();
     assert!(isa(&ctx, &leaf, "Pkg.Base", &key));
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let entry = Arc::clone(ctx.module().unwrap());
+    let inst = crate::object::TypeArgs::intern(&args(&["App.Entry"]));
+    assert!(isa_object(&ctx, &entry.type_registry, &base, inst, "Pkg.Base<App.Entry>", &TypeKeyCell::new()));
+    assert!(!ctx.runtime.inst_isa_memo.lock().is_empty());
     let _ = ctx.loader().load_module_bytes_into_vm(&[]); // fails to parse, still clears first
     assert_eq!(ctx.runtime.isa_cache.get(leaf.id.0, key.get().unwrap()), None);
     assert!(ctx.runtime.subclass_memo.lock().is_empty());
+    assert!(ctx.runtime.inst_isa_memo.lock().is_empty());
+    assert!(ctx.runtime.type_param_elem_memo.lock().is_empty());
+    assert!(ctx.runtime.array_elem_memo.lock().is_empty());
 }
 
 /// An imported generic instantiated in another package carries the **definition's** descriptor
 /// plus per-instance type arguments; `is Def<args>` reads those arguments. An argument that is
 /// still a type parameter (`T`, recorded by `new List<T>()` in a generic body) cannot be decided
-/// and matches.
+/// and matches. A test with concrete arguments is memoised by (definition, arguments, target);
+/// one with an open argument is answered every time.
 #[test]
 fn erased_generic_instance_compares_its_own_type_args() {
     let ctx = setup();
@@ -214,18 +224,88 @@ fn erased_generic_instance_compares_its_own_type_args() {
     let base = lazy(&ctx, "Pkg.Base");
     let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let test = |inst: &[String], target: &str| {
-        isa_object(&ctx, &entry.type_registry, &base, inst, target, &TypeKeyCell::new())
+        isa_object(&ctx, &entry.type_registry, &base, crate::object::TypeArgs::intern(inst), target, &TypeKeyCell::new())
     };
+    let memo = |ctx: &VmContext| ctx.runtime.inst_isa_memo.lock().len();
     assert!(test(&args(&["App.Entry"]), "Pkg.Base<App.Entry>"));
     assert!(!test(&args(&["App.Entry"]), "Pkg.Base<int>"));
     assert!(!test(&args(&["App.Entry"]), "Pkg.Base<App.Entry,int>"));
+    assert_eq!(memo(&ctx), 3, "one entry per (definition, arguments, target)");
     assert!(test(&args(&["string", "Pkg.Box<int>"]), "Pkg.Base<string,Pkg.Box<int>>"));
     assert!(!test(&args(&["string", "Pkg.Box<int>"]), "Pkg.Base<string,Pkg.Box<long>>"));
     assert!(test(&args(&["T"]), "Pkg.Base<App.Entry>"), "open argument ⇒ erased answer");
+    assert_eq!(memo(&ctx), 5, "an open argument is never memoised");
     // Not an instantiation of the receiver's definition ⇒ the ordinary descriptor test.
     assert!(test(&args(&["App.Entry"]), "Pkg.Base"));
     assert!(test(&args(&["App.Entry"]), "Pkg.IShape"));
     assert!(!test(&args(&["App.Entry"]), "Pkg.Leaf"));
+}
+
+/// Two descriptors name the same type when their ids say so; without ids the names decide.
+#[test]
+fn same_type_compares_ids_and_falls_back_to_names() {
+    let ctx = setup();
+    let base = lazy(&ctx, "Pkg.Base");
+    assert!(base.same_type(&lazy(&ctx, "Pkg.Base")));
+    assert!(!base.same_type(&lazy(&ctx, "Pkg.Leaf")));
+    let entry = Arc::clone(ctx.module().unwrap());
+    let fallback = make_fallback_type_desc(&entry, "Local");
+    assert!(fallback.same_type(&make_fallback_type_desc(&entry, "Local")), "id-less: by name");
+    assert!(!fallback.same_type(&base));
+    assert!(!base.same_type(&fallback));
+}
+
+/// `new T[n]` on a receiver: the bound element is memoised per (receiver type, arguments,
+/// owner, index) for concrete arguments, and an explicit reload clears the memo.
+#[test]
+fn class_level_array_element_is_memoised_per_receiver() {
+    use crate::exec::ops::object::array::class_type_param_array_args;
+    let ctx = setup();
+    let base = lazy(&ctx, "Pkg.Base");
+    let owner = |args: &[&str], index: usize, owner: &str| {
+        let args = crate::object::TypeArgs::intern(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let object = ctx.heap().alloc_instance(Arc::clone(&base), args);
+        class_type_param_array_args(&ctx, Some(&object), index, Some(owner))
+    };
+    let memo = |ctx: &VmContext| ctx.runtime.type_param_elem_memo.lock().len();
+    let int = owner(&["int"], 0, "Pkg.Base");
+    assert_eq!(int.1, Some(crate::object::ElemType::intern("int")));
+    assert!(int.0.is_some(), "a primitive argument packs");
+    assert_eq!(memo(&ctx), 1);
+    assert_eq!(owner(&["int"], 0, "Pkg.Base"), int, "second time: from the memo");
+    assert_eq!(memo(&ctx), 1);
+    assert_eq!(owner(&["int"], 1, "Pkg.Base"), (None, None), "index past the arguments");
+    assert_eq!(owner(&["App.Entry"], 0, "Pkg.Base").1, Some(crate::object::ElemType::intern("App.Entry")));
+    // Another owner names another parameter: resolved through the base chain, not the memo entry.
+    assert_eq!(owner(&["int"], 0, "Pkg.Other"), (None, None));
+    assert_eq!(memo(&ctx), 4);
+    let _ = ctx.loader().load_module_bytes_into_vm(&[]); // fails to parse, still clears first
+    assert_eq!(memo(&ctx), 0);
+}
+
+/// `new T[n]`'s element name with a class-level marker is bound per receiver and memoised by
+/// (element, receiver type, receiver arguments); a method-level marker is bound every time.
+#[test]
+fn element_names_with_class_markers_are_memoised_per_receiver() {
+    use crate::exec::ops::object::array::array_elem_for_activation;
+    let ctx = setup();
+    let base = lazy(&ctx, "Pkg.Base");
+    let args = |a: &[&str]| crate::object::TypeArgs::intern(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    let object = |a: &[&str]| ctx.heap().alloc_instance(Arc::clone(&base), args(a));
+    let element = crate::object::ElemType::intern("$cta:0@Pkg.Base[]");
+    let memo = |ctx: &VmContext| ctx.runtime.array_elem_memo.lock().len();
+    let int = object(&["int"]);
+    assert_eq!(array_elem_for_activation(&ctx, element, &[], || Some(&int)), crate::object::ElemType::intern("int[]"));
+    assert_eq!(memo(&ctx), 1);
+    let entry = object(&["App.Entry"]);
+    assert_eq!(array_elem_for_activation(&ctx, element, &[], || Some(&entry)), crate::object::ElemType::intern("App.Entry[]"));
+    assert_eq!(memo(&ctx), 2, "one entry per receiver arguments");
+    let method = crate::object::ElemType::intern("$mta:0[]");
+    let mta = args(&["string"]).to_vec();
+    assert_eq!(array_elem_for_activation(&ctx, method, &mta, || Some(&int)), crate::object::ElemType::intern("string[]"));
+    assert_eq!(memo(&ctx), 2, "a method-level marker is never memoised");
+    let _ = ctx.loader().load_module_bytes_into_vm(&[]); // fails to parse, still clears first
+    assert_eq!(memo(&ctx), 0);
 }
 
 /// A descriptor that records a base / interface erased (non-generic class implementing

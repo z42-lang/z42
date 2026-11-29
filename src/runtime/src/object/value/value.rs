@@ -394,7 +394,7 @@ impl PartialEq for Value {
                     // 字段 tag 顶层推导（嵌套浮点在缓存冷时保持按位——文档标注的残余缺口，
                     // 该类型任一次哈希即闭合）。
                     let (ao, bo) = (a.borrow(), b.borrow());
-                    if ao.type_desc.name != bo.type_desc.name
+                    if !ao.type_desc.same_type(&bo.type_desc)
                         || ao.type_args() != bo.type_args() { return false; }
                     let (ab, bb) = (ao.boxed_blob(), bo.boxed_blob());
                     if ab.1 != bb.1 { return false; }

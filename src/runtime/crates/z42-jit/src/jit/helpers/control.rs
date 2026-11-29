@@ -56,7 +56,7 @@ pub unsafe extern "C" fn jit_match_catch_type(
         None    => return 0,
     };
     let (td, inst_args) = match &exc {
-        Value::Object(rc) => (rc.type_desc(), rc.type_args()),
+        Value::Object(rc) => (rc.type_desc(), rc.type_args_handle()),
         _                 => return 0, // primitives / null don't match typed catches
     };
     let module = super::jit_module(ctx);

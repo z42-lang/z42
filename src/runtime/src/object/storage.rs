@@ -617,6 +617,13 @@ impl crate::object::ObjRef {
     pub fn type_args(&self) -> &'static [String] {
         self.borrow().type_args()
     }
+
+    /// The interned handle behind [`Self::type_args`]; same write-once invariant. Two
+    /// objects with equal arguments carry the same handle.
+    #[inline]
+    pub fn type_args_handle(&self) -> crate::object::TypeArgs {
+        self.borrow().type_args_handle()
+    }
 }
 
 // ── Value ────────────────────────────────────────────────────────────────────

@@ -115,20 +115,9 @@ pub(crate) fn split_top_level_args(s: &str) -> Vec<&str> {
     out
 }
 
-/// Does a recorded type argument still contain an unsubstituted type parameter? Runtime type
-/// names are namespace-qualified (`Demo.Entry`) or primitive keywords (`int`); a bare identifier
-/// that is neither is a type parameter (`T`).
-pub fn is_open_type_arg(arg: &str) -> bool {
-    arg.split(|c: char| matches!(c, '<' | '>' | ',' | '[' | ']' | '?' | ' '))
-        .filter(|t| !t.is_empty())
-        .any(|t| !t.contains('.') && !is_keyword_type_name(t))
-}
-
-/// The keyword spellings of built-in types (`type_names::canonical_arg`) — the only dot-free
-/// names a canonical type argument can carry.
-pub(crate) fn is_keyword_type_name(t: &str) -> bool {
-    crate::zpkg::index::type_names::builtin_keyword(t) == Some(t)
-}
+// An open argument is a property of the argument's spelling, decided where markers are spelled.
+pub use crate::zpkg::index::type_param_markers::is_open_type_arg;
+pub(crate) use crate::zpkg::index::type_param_markers::is_keyword_type_name;
 
 /// complete-generic-class-identity P2: does the instantiated type name `full` match a test
 /// written against the *erased* generic?
