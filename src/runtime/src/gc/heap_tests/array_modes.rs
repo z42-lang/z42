@@ -138,7 +138,7 @@ fn stw_heap() -> Heap {
 #[test]
 fn a_dead_struct_array_releases_its_layout() {
     let heap = stw_heap();
-    let layout = std::sync::Arc::new(StructTypeLayout { union_layout: None, float_field_ranges: Default::default(),
+    let layout = std::sync::Arc::new(StructTypeLayout { union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
         size: 16, ref_offsets: Box::new([8]), ref_kinds: Box::new([STRUCT_REF_GCREF]), fields: Box::new([]),
     });
     let a = ArrayObj::alloc_struct(&heap, ElemType::intern("P"), 3, layout.clone());

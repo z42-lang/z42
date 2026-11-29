@@ -92,7 +92,7 @@ fn ref_leaf_copy_is_independent_and_scanned() {
 #[test]
 fn ref_leaf_bad_offset_errors() {
     let mut a = StructArena::default();
-    let layout = Arc::new(StructTypeLayout { union_layout: None, float_field_ranges: Default::default(),
+    let layout = Arc::new(StructTypeLayout { union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
         size: 16,
         ref_offsets: Box::new([0]),
         ref_kinds: Box::new([STRUCT_REF_ARC_STRING]),
