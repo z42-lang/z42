@@ -34,6 +34,8 @@ pub struct StructTypeLayout {
     pub ref_offsets: Box<[u32]>,
     pub ref_kinds: Box<[u8]>,
     pub union_layout: Option<Arc<crate::zpkg::ir::UnionLayoutDesc>>,
+    /// Tagged regions embedded in this struct. Their frame slots follow the fixed references.
+    pub embedded_unions: Box<[EmbeddedUnion]>,
     /// **逐字段**布局，按字段声明位置索引（`fields[i]` = 第 i 个字段）。
     ///
     /// 来自 zbc 1.45 的 TYPE 段 struct 字段表（`ClassDesc.struct_field_table`，change
@@ -58,7 +60,21 @@ impl PartialEq for StructTypeLayout {
             && self.ref_offsets == other.ref_offsets
             && self.ref_kinds == other.ref_kinds
             && self.union_layout == other.union_layout
+            && self.embedded_unions == other.embedded_unions
             && self.fields == other.fields
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmbeddedUnion {
+    pub offset: u32,
+    pub first_ref: usize,
+    pub plan: Arc<crate::zpkg::ir::UnionLayoutDesc>,
+}
+
+impl EmbeddedUnion {
+    pub fn refs(&self) -> Range<usize> {
+        self.first_ref..self.first_ref + self.plan.root().reference_count as usize
     }
 }
 
@@ -86,7 +102,12 @@ impl StructTypeLayout {
     /// Number of reference leaves (= a blob's `refs` length for this type).
     #[inline]
     pub fn ref_count(&self) -> usize {
-        self.ref_offsets.len()
+        self.embedded_unions.last().map_or(self.ref_offsets.len(), |region| region.refs().end)
+    }
+
+    pub fn embedded_union(&self, offset: u32) -> Option<&EmbeddedUnion> {
+        self.embedded_unions.binary_search_by_key(&offset, |region| region.offset)
+            .ok().map(|index| &self.embedded_unions[index])
     }
 
     /// 第 `i` 个字段的字节偏移（`None` = 没有字段表，或 `i` 越界）。

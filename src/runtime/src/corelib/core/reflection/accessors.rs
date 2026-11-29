@@ -1,4 +1,5 @@
 use super::*;
+use anyhow::ensure;
 
 /// `__property_get_value(prop: PropertyInfo, target: object) -> object`.
 /// Reflectively reads a property by invoking its `get_<Name>` accessor (whose
@@ -126,6 +127,9 @@ pub(super) fn object_inline_struct_field_get(
         Some(fq) => fq,
         None => return Ok(None),
     };
+    if crate::object::value::union_blob::is_storage_name(&struct_type) {
+        bail!("FieldInfo.GetValue: union field reflection requires runtime type metadata");
+    }
     // unify-object-byte-layout (PR-2): the struct field's blob lives in the object's
     // `bytes` at its composed offset (`field_access[slot]`); interior reference leaves
     // resolve through the composed object ref bitmap. Snapshot into a fresh box (value
@@ -145,7 +149,10 @@ pub(super) fn object_inline_struct_field_get(
     if let Some(&nro) = nested.ref_offsets.iter().find(|&&nro| !col.is_ref_cell(fa.offset + nro)) {
         bail!("object inline struct ref leaf offset {} not in composed layout", fa.offset + nro);
     }
-    let (bytes, refs) = rc.borrow().read_blob(fa.offset as usize, fa.width as usize, &nested.ref_offsets);
+    let storage = resolve(&struct_type).and_then(|td| td.struct_layout())
+        .ok_or_else(|| anyhow::anyhow!("missing nested layout for `{struct_type}`"))?;
+    ensure!(storage.size == fa.width as usize, "inline struct field size differs for `{struct_type}`");
+    let (bytes, refs) = rc.borrow().read_struct_blob(fa.offset as usize, &storage);
     Ok(Some(crate::exec::ops::object::struct_leaf::box_struct_blob(ctx, &struct_type, &bytes, &refs)?))
 }
 
@@ -253,10 +260,16 @@ pub(super) fn object_inline_struct_field_set(
     if nested.ref_offsets.iter().any(|&nro| !col.is_ref_cell(fa.offset + nro)) {
         bail!("FieldInfo.SetValue: inline struct `{name}` ref leaf not in the composed layout");
     }
+    if crate::object::value::union_blob::is_storage_name(&struct_type) {
+        bail!("FieldInfo.SetValue: union field reflection requires runtime type metadata");
+    }
+    let storage = resolve(&struct_type).and_then(|td| td.struct_layout())
+        .ok_or_else(|| anyhow::anyhow!("missing nested layout for `{struct_type}`"))?;
+    ensure!(storage.size == fa.width as usize, "inline struct field size differs for `{struct_type}`");
     let (src_bytes, src_refs) = src.borrow().boxed_blob();
     let mut stored: Vec<Value> = Vec::new();
-    rc.borrow().write_blob(
-        fa.offset as usize, fa.width as usize, &src_bytes, &src_refs, &nested.ref_offsets,
+    rc.borrow().write_struct_blob(
+        fa.offset as usize, &storage, &src_bytes, &src_refs,
         &mut |v| stored.push(*v),
     )?;
     for v in &stored {
@@ -277,16 +290,22 @@ pub(super) fn write_struct_leaf(
     leaf: &crate::object::types::named_struct_layout::FieldLeaf,
     src: &crate::object::ObjRef,
 ) -> Result<()> {
+    if crate::object::value::union_blob::is_storage_name(&leaf.type_name) {
+        bail!("FieldInfo.SetValue: union field reflection requires runtime type metadata");
+    }
     let resolve = |n: &str| ctx.loader().try_lookup_type(n);
     let nested = crate::object::types::named_struct_layout::compute(&resolve, &leaf.type_name)?;
     if nested.ref_offsets.iter().any(|&nro| parent.ref_index(leaf.byte_off + nro).is_none()) {
         bail!("struct field reflection: nested ref leaf offset not in parent bitmap");
     }
     // Snapshot the source blob first (avoid holding two borrows).
+    let storage = resolve(&leaf.type_name).and_then(|td| td.struct_layout())
+        .ok_or_else(|| anyhow::anyhow!("missing nested layout for `{}`", leaf.type_name))?;
+    ensure!(storage.size == leaf.size as usize, "inline struct field size differs for `{}`", leaf.type_name);
     let (src_bytes, src_refs) = src.borrow().boxed_blob();
     let mut stored: Vec<Value> = Vec::new();
-    gc.borrow().write_blob(
-        leaf.byte_off as usize, leaf.size as usize, &src_bytes, &src_refs, &nested.ref_offsets,
+    gc.borrow().write_struct_blob(
+        leaf.byte_off as usize, &storage, &src_bytes, &src_refs,
         &mut |v| stored.push(*v),
     )?;
     // Write barriers after releasing the mutable borrow.

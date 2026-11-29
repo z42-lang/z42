@@ -261,6 +261,8 @@ public sealed partial class AccessEmitter {
         Z42ClassType propCt = this._ee._receiverClassType(m.Target.Type());
         if (propCt != null && (propCt.Methods.ContainsKey("get_" + m.MemberName)
                                || this._isPropMember(propCt, m.MemberName))) {
+            TypedReg wide = this._tryReadWideUnionProperty(obj, "get_" + m.MemberName, m.Type());
+            if (wide != null) { return wide; }
             TypedReg[] noArgs = new TypedReg[0];
             this._ctx.Emit(new VCallInstr(dst, obj, "get_" + m.MemberName, noArgs, 0));
             return dst;
@@ -416,7 +418,7 @@ public sealed partial class AccessEmitter {
                 return;
             }
             if (st.PropBacking != "") {
-                this._ctx.Emit(new StaticSetInstr(this._staticKey(st, st.PropBacking), this._boxIfStaticStruct(val, st.Type())));
+                this._storeStaticField(this._staticKey(st, st.PropBacking), st.Type(), val);
             }
             return;
         }
@@ -846,6 +848,8 @@ public sealed partial class AccessEmitter {
         // 此前落到下面 Fields 分支发 `field_get reg0.X`，而存储叫 __prop_X → 恒读回 Null。
         // 须先于 Fields 判定；局部遮蔽已由上面的 Locals 优先命中处理。
         if (this._ctx.OwnerStructName == "" && this._ctx.InstProps.ContainsKeyHashed(id.Name, _h)) {
+            TypedReg wide = this._tryReadWideUnionProperty(new TypedReg(0, IrType.Ref), "get_" + id.Name, id.Type());
+            if (wide != null) { return wide; }
             TypedReg pDst = this._ctx.Alloc(this._ctx.ToIrType(id.Type()));
             TypedReg[] pNoArgs = new TypedReg[0];
             this._ctx.Emit(new VCallInstr(pDst, new TypedReg(0, IrType.Ref), "get_" + id.Name, pNoArgs, 0));

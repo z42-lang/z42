@@ -1,12 +1,12 @@
 //! Translate frame union values into heap images before publication.
 use crate::exec::ops::object::struct_leaf::as_struct_ref;
-use crate::gc::{Heap, RootHandle};
-use crate::object::value::{ref_word, union_blob};
+use crate::object::value::union_blob;
 use crate::object::Value;
 use crate::vm::VmContext;
 use crate::zpkg::ir::UnionLayoutDesc;
 use anyhow::{ensure, Result};
 use smallvec::SmallVec;
+pub(crate) use union_blob::PinnedValues;
 
 pub(crate) fn with_encoded(
     ctx: &VmContext, value: &Value, expected: &str, size: usize, plan: Option<&UnionLayoutDesc>,
@@ -31,53 +31,12 @@ pub(crate) fn with_encoded(
     };
 
     let mut bytes = SmallVec::<[u8; 64]>::new();
-    let mut active = SmallVec::<[(usize, Value); 4]>::new();
+    let mut refs = SmallVec::<[Value; 4]>::new();
     ctx.exec().with_struct_slot(slot, frame, |source| {
         check(source)?;
         bytes.extend_from_slice(&source.bytes);
-        union_blob::walk(plan, |offset, width| union_blob::tag_in_bytes(&bytes, offset, width), |offset, slot| {
-            active.push((offset, source.refs[slot]));
-        })
+        refs.extend_from_slice(&source.refs);
+        Ok::<(), anyhow::Error>(())
     })??;
-
-    // Some references (for example projected interface receivers) use the
-    // shared reference-word box. Allocate and root these before taking a heap
-    // slot lock or borrowing the frame arena.
-    let mut roots = PinnedValues::new(ctx.heap());
-    for (offset, value) in active {
-        let word = if let Some(word) = ref_word::encode(&value) {
-            word
-        } else {
-            ensure!(matches!(value, Value::Bool(_) | Value::Char(_) | Value::F64(_) | Value::InterfaceRef(_)),
-                "invalid inline union reference");
-            let boxed = ref_word::alloc_box_ambient(&value)?;
-            roots.pin(Value::Array(boxed));
-            ref_word::encode_boxed(&boxed)
-        };
-        bytes[offset..offset + 8].copy_from_slice(&word.to_le_bytes());
-    }
-    write(&bytes)
-}
-
-pub(crate) struct PinnedValues<'a> {
-    heap: &'a Heap,
-    roots: SmallVec<[RootHandle; 4]>,
-}
-
-impl<'a> PinnedValues<'a> {
-    pub(crate) fn new(heap: &'a Heap) -> Self {
-        Self { heap, roots: SmallVec::new() }
-    }
-
-    pub(crate) fn pin(&mut self, value: Value) {
-        self.roots.push(self.heap.pin_root(value));
-    }
-}
-
-impl Drop for PinnedValues<'_> {
-    fn drop(&mut self) {
-        for handle in self.roots.drain(..) {
-            self.heap.unpin_root(handle);
-        }
-    }
+    union_blob::with_encoded_payload(Some(ctx.heap()), plan, &mut bytes, &refs, write)
 }

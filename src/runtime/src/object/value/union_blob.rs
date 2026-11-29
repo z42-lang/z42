@@ -1,5 +1,6 @@
 //! Whole-value access to inline heap union bytes.
 use super::{Cells, Value, ref_word};
+use crate::gc::{Heap, RootHandle};
 use crate::zpkg::ir::{UnionLayoutDesc, UnionLayoutEntry, UnionLayoutNode};
 use anyhow::{ensure, Result};
 use parking_lot::{Mutex, MutexGuard};
@@ -62,6 +63,57 @@ pub(crate) fn replace_encoded(
     })?;
     ensure!(cells.copy_in(base, bytes), "inline union write exceeds storage");
     Ok(())
+}
+
+/// Prepare references before acquiring the destination region's lock.
+pub(crate) fn with_encoded_payload(
+    heap: Option<&Heap>, layout: &UnionLayoutDesc, bytes: &mut [u8], refs: &[Value],
+    publish: impl FnOnce(&[u8]) -> Result<()>,
+) -> Result<()> {
+    ensure!(bytes.len() == layout.root().size as usize, "invalid union image size");
+    let mut active = SmallVec::<[(usize, Value); 4]>::new();
+    walk(layout, |offset, width| tag_in_bytes(bytes, offset, width), |offset, slot| {
+        active.push((offset, refs.get(slot).copied().unwrap_or(Value::Null)));
+    })?;
+    let mut roots = heap.map(PinnedValues::new);
+    for (offset, value) in active {
+        let word = match ref_word::encode(&value) {
+            Some(word) => word,
+            None => {
+                ensure!(matches!(value, Value::Bool(_) | Value::Char(_) | Value::F64(_) | Value::InterfaceRef(_)),
+                    "invalid inline union reference");
+                let roots = roots.as_mut().ok_or_else(|| anyhow::anyhow!("union reference needs a heap"))?;
+                let boxed = ref_word::alloc_box_ambient(&value)?;
+                roots.pin(Value::Array(boxed));
+                ref_word::encode_boxed(&boxed)
+            }
+        };
+        bytes[offset..offset + 8].copy_from_slice(&word.to_le_bytes());
+    }
+    publish(bytes)
+}
+
+pub(crate) struct PinnedValues<'a> {
+    heap: &'a Heap,
+    roots: SmallVec<[RootHandle; 4]>,
+}
+
+impl<'a> PinnedValues<'a> {
+    pub(crate) fn new(heap: &'a Heap) -> Self {
+        Self { heap, roots: SmallVec::new() }
+    }
+
+    pub(crate) fn pin(&mut self, value: Value) {
+        self.roots.push(self.heap.pin_root(value));
+    }
+}
+
+impl Drop for PinnedValues<'_> {
+    fn drop(&mut self) {
+        for handle in self.roots.drain(..) {
+            self.heap.unpin_root(handle);
+        }
+    }
 }
 
 pub(crate) fn clear(cells: &Cells, base: usize, layout: &UnionLayoutDesc) -> Result<()> {

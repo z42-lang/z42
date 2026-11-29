@@ -7,7 +7,7 @@ using Z42.Symbols;
 using Z42.Syntax;
 using Z42.IR;
 
-public sealed class StubEmitter {
+public sealed partial class StubEmitter {
     private IrGen _g;
     public StubEmitter(IrGen g) { this._g = g; }
 

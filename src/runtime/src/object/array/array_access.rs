@@ -28,7 +28,14 @@ impl ArrayObj {
                 if self.inline_union_layout().is_some() {
                     self.clear_inline_unions(index, length, layout)?;
                 } else {
-                    struct_blob::clear_range(&cells, index, length, layout.size, &layout.ref_offsets)?;
+                    if layout.embedded_unions.is_empty() {
+                        struct_blob::clear_range(&cells, index, length, layout.size, &layout.ref_offsets)?;
+                    } else {
+                        let zero = vec![0; layout.size];
+                        for element in index..index + length {
+                            struct_blob::write_layout(&cells, element * layout.size, layout, &zero, &[], &mut |_| {})?;
+                        }
+                    }
                 }
             }
             _ => return Ok(false),
@@ -104,13 +111,17 @@ impl ArrayObj {
             (ArrayMode::Struct, ArrayMode::Struct) => {
                 let same = match (src.struct_layout_ref(), self.struct_layout_ref()) {
                     (Some(a), Some(b)) => a.size == b.size && a.ref_offsets == b.ref_offsets
-                        && a.union_layout == b.union_layout,
+                        && a.union_layout == b.union_layout && a.embedded_unions == b.embedded_unions,
                     _ => false,
                 };
                 debug_assert!(same, "copy_elems_from: two struct[] with different element layouts");
                 if same {
                     if let Some(layout) = self.inline_union_layout() {
                         self.copy_inline_unions(src, si, di, n, layout.size);
+                        return;
+                    }
+                    if let Some(layout) = self.struct_layout_ref().filter(|layout| !layout.embedded_unions.is_empty()) {
+                        self.copy_embedded_elements(src, si, di, n, layout);
                         return;
                     }
                     for k in 0..n {
@@ -153,6 +164,10 @@ impl ArrayObj {
                     self.copy_inline_unions(self, si, di, n, layout.size);
                     return;
                 }
+                if let Some(layout) = self.struct_layout_ref().filter(|layout| !layout.embedded_unions.is_empty()) {
+                    self.copy_embedded_elements(self, si, di, n, layout);
+                    return;
+                }
                 dir(&|k| {
                     if let Some((b, r)) = self.struct_elem(si + k) {
                         let _ = self.write_struct_elem(di + k, &b, &r, &mut |_| {});
@@ -162,6 +177,17 @@ impl ArrayObj {
             // MIXED / FROZEN walk element-wise in the direction that does not clobber elements
             // yet to be read (`set_boxed` SATB-records each overwrite).
             _ => dir(&|k| { let v = self.get_boxed(si + k); self.set_boxed(di + k, v); }),
+        }
+    }
+
+    fn copy_embedded_elements(&self, src: &ArrayObj, si: usize, di: usize, n: usize, layout: &crate::object::StructTypeLayout) {
+        let (source, target) = (src.cells(), self.cells());
+        let mut image = smallvec::SmallVec::<[u8; 64]>::new();
+        image.resize(layout.size, 0);
+        for step in 0..n {
+            let i = if di > si { n - 1 - step } else { step };
+            struct_blob::read_image(&source, (si + i) * layout.size, layout, &mut image).expect("checked struct copy source");
+            struct_blob::write_image(&target, (di + i) * layout.size, layout, &image).expect("checked struct copy destination");
         }
     }
 }
@@ -185,7 +211,7 @@ impl ArrayObj {
             ArrayMode::Frozen => for v in self.frozen_values() { visit(v); },
             ArrayMode::Struct => {
                 let Some((c, l)) = self.struct_cells() else { return };
-                if l.ref_offsets.is_empty() { return; }
+                if l.ref_count() == 0 { return; }
                 if let Some(plan) = l.union_layout.as_deref() {
                     for i in 0..self.len() {
                         union_blob::visit_refs(&c, i * l.size, plan, &mut |_, value| visit(value))
@@ -193,7 +219,11 @@ impl ArrayObj {
                     }
                     return;
                 }
-                for i in 0..self.len() { struct_blob::visit(&c, i * l.size, &l.ref_offsets, visit); }
+                for i in 0..self.len() {
+                    let base = i * l.size;
+                    struct_blob::visit(&c, base, &l.ref_offsets, visit);
+                    struct_blob::visit_embedded(&c, base, l, visit);
+                }
             }
             _ => {}
         }
@@ -223,13 +253,20 @@ impl ArrayObj {
                     }
                     return (out, l.ref_count());
                 }
-                let mut out = Vec::with_capacity(n * l.ref_offsets.len());
+                let mut out = Vec::with_capacity(n * l.ref_count());
                 for k in i..i + n {
+                    let start = out.len();
                     for &ro in l.ref_offsets.iter() {
                         out.push(trace(c.load_ref_word(k * l.size + ro as usize)));
                     }
+                    out.resize(start + l.ref_count(), Value::Null);
+                    let refs = &mut out[start..];
+                    for region in &l.embedded_unions {
+                        union_blob::visit_slots(&c, k * l.size + region.offset as usize, &region.plan, &mut refs[region.refs()])
+                            .expect("validated embedded union layout");
+                    }
                 }
-                (out, l.ref_offsets.len())
+                (out, l.ref_count())
             }
             _ => (Vec::new(), 1),
         }
@@ -240,14 +277,14 @@ impl ArrayObj {
     /// store's write barrier walks; a `List<int>` growth copy visits nothing and allocates nothing).
     pub fn visit_elem_refs(&self, i: usize, n: usize, mut f: impl FnMut(usize, &Value)) {
         use std::sync::atomic::Ordering;
-        let mut word = |k: usize, w: u64| if w & ref_word::KIND_MASK != 0 && ref_word::handle_bits(w) != 0 {
+        let word = |f: &mut dyn FnMut(usize, &Value), k: usize, w: u64| if w & ref_word::KIND_MASK != 0 && ref_word::handle_bits(w) != 0 {
             // SAFETY: a reference word of a live array names a live referent.
             f(k, &unsafe { ref_word::decode_for_trace(w) });
         };
         let c = self.cells();
         match self.mode() {
-            ArrayMode::Ref => for k in i..i + n { word(k, c.load_ref_word(k * REF_STRIDE)); },
-            ArrayMode::Mixed => for k in i..i + n { word(k, c.load_word(k * CELL_STRIDE, Ordering::Acquire)); },
+            ArrayMode::Ref => for k in i..i + n { word(&mut f, k, c.load_ref_word(k * REF_STRIDE)); },
+            ArrayMode::Mixed => for k in i..i + n { word(&mut f, k, c.load_word(k * CELL_STRIDE, Ordering::Acquire)); },
             ArrayMode::Struct => {
                 let Some(l) = self.struct_layout_ref() else { return };
                 if let Some(plan) = l.union_layout.as_deref().filter(|_| l.ref_count() != 0) {
@@ -259,7 +296,10 @@ impl ArrayObj {
                     return;
                 }
                 for k in i..i + n {
-                    for &ro in l.ref_offsets.iter() { word(k, c.load_ref_word(k * l.size + ro as usize)); }
+                    for &ro in l.ref_offsets.iter() { word(&mut f, k, c.load_ref_word(k * l.size + ro as usize)); }
+                    struct_blob::visit_embedded(&c, k * l.size, l, &mut |value| {
+                        if value.is_heap_ref() { f(k, value); }
+                    });
                 }
             }
             ArrayMode::Frozen => for k in i..i + n {
@@ -288,6 +328,10 @@ impl ArrayObj {
             if let Some(layout) = self.inline_union_layout() {
                 for (i, element) in dst.chunks_exact_mut(layout.size).enumerate() {
                     union_blob::read(&src, i * layout.size, element).expect("checked union clone source");
+                }
+            } else if let Some(layout) = self.struct_layout_ref().filter(|layout| !layout.embedded_unions.is_empty()) {
+                for (i, element) in dst.chunks_exact_mut(layout.size).enumerate() {
+                    struct_blob::read_image(&src, i * layout.size, layout, element).expect("checked struct clone source");
                 }
             } else {
                 src.copy_out(0, dst);

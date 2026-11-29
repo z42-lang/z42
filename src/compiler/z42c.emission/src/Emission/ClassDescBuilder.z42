@@ -286,6 +286,9 @@ public sealed partial class ClassDescBuilder {
                 }
                 string unionStorage = PackedUnion.FieldStorageName(ctd, fsy);
                 if (unionStorage != "") { tn = unionStorage; }
+                else if (fsy != null && !fsy.IsStatic) {
+                    tn = this._embeddedFieldStorage(LayoutKey.Of(fsy.StorageType != null ? fsy.StorageType : fsy.FieldType), tn);
+                }
                 bool isStatic = fsy != null && fsy.IsStatic;
                 if (isStatic) {
                     if (sfcount == sfields.Length) {
@@ -326,6 +329,12 @@ public sealed partial class ClassDescBuilder {
                 if (!fpdExtern && !fpd.HasGetBody && !fpd.HasSetBody) {
                     string bfn = "__prop_" + fpd.Name;
                     string bft = this._typeFieldName(fpd.Type, c.TypeParams);
+                    FieldSymbol property = ctd.Fields.Get(fpd.Name) as FieldSymbol;
+                    string unionBacking = PackedUnion.FieldStorageName(ctd, property);
+                    if (unionBacking != "") { bft = unionBacking; }
+                    else if (!fpdStatic && property != null) {
+                        bft = this._embeddedFieldStorage(LayoutKey.Of(property.FieldType), bft);
+                    }
                     if (fpdStatic) {
                         if (sfcount == sfields.Length) {
                             IrFieldDesc[] b3 = new IrFieldDesc[sfields.Length * 2];
@@ -658,6 +667,14 @@ public sealed partial class ClassDescBuilder {
         return cd;
     }
 
+    private string _embeddedFieldStorage(string layoutName, string fallback) {
+        if (layoutName == "" || this._g.Layouts == null || !this._g.Layouts.IsStructType(layoutName)
+            || !this._g.Layouts.LayoutOf(layoutName).HasTaggedReferences) { return fallback; }
+        Z42ClassType owner = this._g.Layouts.OwnerOf(layoutName);
+        if (owner != null && owner.UnionCases != null) { return PackedUnion.ValueStorageName(owner); }
+        return this._g._qLayout(layoutName);
+    }
+
     // generic-struct-erased-slot-value-copy：为一个**实例化**造合成类描述符。
     //
     // 它不来自任何 `ClassDecl`（实例化没有声明），而是直接从 `StructLayout.LayoutOf(instName)`
@@ -684,7 +701,7 @@ public sealed partial class ClassDescBuilder {
         int i = 0;
         while (i < n) {
             string fieldType = li.FieldTypeNames[i];
-            fs[i] = new IrFieldDesc(li.FieldNames[i], fieldType);
+            fs[i] = new IrFieldDesc(li.FieldNames[i], this._embeddedFieldStorage(fieldType, fieldType));
             if (li.FieldKinds[i] == StructLeafKind.Struct) { this._g.NoteInstName(fieldType); }
             i = i + 1;
         }

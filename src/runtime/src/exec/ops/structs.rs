@@ -42,7 +42,7 @@ pub(crate) fn resolve_layout(ctx: &VmContext, type_name: &str, size: u32) -> Arc
             return layout;
         }
     }
-    Arc::new(StructTypeLayout { union_layout: None, float_field_ranges: Default::default(),
+    Arc::new(StructTypeLayout { union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
         size: size as usize,
         ref_offsets: Box::new([]),
         ref_kinds: Box::new([]),
@@ -277,7 +277,7 @@ pub fn snapshot_struct_view(
             let layout = descriptor.struct_layout()
                 .ok_or_else(|| anyhow::anyhow!("inline struct `{}` has no layout", descriptor.name))?;
             let snapshot = |object: &ty::ScriptObject| {
-                object.read_blob(offset as usize, layout.size, &layout.ref_offsets)
+                object.read_struct_blob(offset as usize, &layout)
             };
             let (bytes, refs) = match owner {
                 Value::Object(object) => snapshot(&object.borrow()),

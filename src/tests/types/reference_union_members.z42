@@ -1,0 +1,165 @@
+namespace ReferenceUnionMembers;
+
+class Item {
+    public int Id;
+    public Item(int id) { Id = id; }
+}
+
+class Watch { internal WeakHandle Weak; }
+
+union Compact { Empty, Pair(byte, byte) }
+union Payload { Empty, Item(Item), Number(long) }
+union Packet { Empty, Wrapped(Payload, string) }
+
+struct Slot {
+    public int Marker;
+    internal Packet Field;
+    internal Packet Current { get; set; }
+    internal Packet Seed { get; }
+    internal static Packet Static { get; set; }
+    internal static Packet StaticField;
+    internal static Packet[] StaticItems { get; set; }
+
+    internal Slot(Packet seed) {
+        Marker = 71;
+        Field = seed;
+        Current = seed;
+        Seed = seed;
+    }
+}
+
+struct Bundle {
+    internal Slot Slot;
+    internal string Neighbor;
+}
+
+class Holder {
+    internal Bundle Value;
+    internal Packet Item { get; set; }
+    internal Packet Locked { get; }
+    internal Compact Small { get; set; }
+    internal Packet[] Items { get; set; }
+    internal static Slot Boxed;
+    internal static Packet Shared { get; set; }
+    internal static Packet Initial { get; }
+
+    static Holder() { Initial = Packet.Wrapped(Payload.Number(42L), "static"); }
+    internal Holder(Packet seed) { this.Locked = seed; Item = seed; }
+    internal Packet Read() => Item;
+}
+
+Packet Number(long n) => Packet.Wrapped(Payload.Number(n), "value");
+
+Bundle MakeBundle(Watch watch, int id) {
+    var result = new Bundle();
+    var item = new Item(id);
+    watch.Weak = WeakHandle.MakeWeak(item);
+    result.Slot.Field = Packet.Wrapped(Payload.Item(item), "alive");
+    result.Slot.Marker = 73;
+    result.Neighbor = "neighbor";
+    return result;
+}
+
+void RequireItem(Packet value, int id) {
+    GC.ForceCollect();
+    if (value is Packet.Wrapped(Payload.Item(item), "alive")) { Assert.Equal(id, item.Id); }
+    else { Assert.True(false); }
+}
+
+void CheckProperties() {
+    var holder = new Holder(Number(1L));
+    Assert.True(holder.Locked is Packet.Wrapped(Payload.Number(1L), "value"));
+    Assert.True(holder.Read() is Packet.Wrapped(Payload.Number(1L), "value"));
+    var prior = holder.Item;
+    holder.Item = Number(2L);
+    Assert.True(prior is Packet.Wrapped(Payload.Number(1L), "value"));
+    Assert.True(holder.Item is Packet.Wrapped(Payload.Number(2L), "value"));
+    holder.Small = Compact.Pair(3, 4);
+    Assert.True(holder.Small is Compact.Pair(3, 4));
+    holder.Items = new Packet[] { Number(5L) };
+    Assert.True(holder.Items[0] is Packet.Wrapped(Payload.Number(5L), "value"));
+    Assert.True(Holder.Initial is Packet.Wrapped(Payload.Number(42L), "static"));
+    Assert.True(Holder.Shared is Packet.Empty);
+    Holder.Shared = Number(6L);
+    Assert.True(Holder.Shared is Packet.Wrapped(Payload.Number(6L), "value"));
+
+    var slot = new Slot(Number(7L));
+    Assert.Equal(71, slot.Marker);
+    Assert.True(slot.Seed is Packet.Wrapped(Payload.Number(7L), "value"));
+    slot.Current = Number(8L);
+    Assert.True(slot.Current is Packet.Wrapped(Payload.Number(8L), "value"));
+    Assert.True(Slot.Static is Packet.Empty);
+    Slot.Static = Number(9L);
+    Assert.True(Slot.Static is Packet.Wrapped(Payload.Number(9L), "value"));
+    Assert.True(Slot.StaticField is Packet.Empty);
+    Slot.StaticField = Number(10L);
+    Assert.True(Slot.StaticField is Packet.Wrapped(Payload.Number(10L), "value"));
+    Assert.True(Slot.StaticItems == null);
+    Slot.StaticItems = new Packet[] { Number(11L) };
+    Assert.True(Slot.StaticItems[0] is Packet.Wrapped(Payload.Number(11L), "value"));
+}
+
+void CheckFrame(Watch watch) {
+    var value = MakeBundle(watch, 99);
+    var copy = value;
+    value.Slot.Field = Packet.Empty;
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) != null);
+    RequireItem(copy.Slot.Field, 99);
+    Assert.Equal(73, copy.Slot.Marker);
+    Assert.Equal("neighbor", copy.Neighbor);
+}
+
+void FillHeap(Holder holder, Watch watch) { holder.Value = MakeBundle(watch, 41); }
+void FillArray(Bundle[] entries, Watch watch) { entries[0] = MakeBundle(watch, 42); }
+void FillBox(Watch watch) { Holder.Boxed = MakeBundle(watch, 43).Slot; }
+void RequireHeap(Holder holder) { RequireItem(holder.Value.Slot.Field, 41); }
+void RequireArray(Bundle[] entries) { RequireItem(entries[1].Slot.Field, 42); }
+void RequireBox() { RequireItem(Holder.Boxed.Field, 43); }
+
+void CheckHeap(Watch watch) {
+    var holder = new Holder(Packet.Empty);
+    FillHeap(holder, watch);
+    GC.ForceCollect();
+    RequireHeap(holder);
+    holder.Value.Slot.Field = Packet.Wrapped(Payload.Number(1000L), "clear");
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) == null);
+    Assert.Equal(73, holder.Value.Slot.Marker);
+}
+
+void CheckArray(Watch watch) {
+    var entries = new Bundle[2];
+    FillArray(entries, watch);
+    Array.CopyRange(entries, 0, entries, 1, 1);
+    Array.Clear(entries, 0, 1);
+    Assert.True(entries[0].Slot.Field is Packet.Empty);
+    var clone = (Bundle[])entries.Clone();
+    Array.Clear(entries, 1, 1);
+    GC.ForceCollect();
+    RequireArray(clone);
+    clone[1].Slot.Field = Packet.Empty;
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) == null);
+    Assert.Equal("neighbor", clone[1].Neighbor);
+}
+
+void CheckBox(Watch watch) {
+    FillBox(watch);
+    GC.ForceCollect();
+    RequireBox();
+    Holder.Boxed.Field = Packet.Empty;
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) == null);
+}
+
+void Main() {
+    CheckProperties();
+    var watch = new Watch();
+    CheckFrame(watch);
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) == null);
+    CheckHeap(watch);
+    CheckArray(watch);
+    CheckBox(watch);
+}

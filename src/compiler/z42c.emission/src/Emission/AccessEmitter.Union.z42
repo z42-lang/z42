@@ -6,7 +6,7 @@ using Z42.Semantics;
 using Z42.Symbols;
 
 public sealed partial class AccessEmitter {
-    private TypedReg _readStructUnion(TypedReg owner, string root, int[] path, Z42ClassType type) {
+    internal TypedReg _readStructUnion(TypedReg owner, string root, int[] path, Z42ClassType type, TypedReg target = null) {
         int tag = AccessEmitter._unionFieldWordTag(type.UnionStorage);
         if (tag != Tag.Unknown) {
             TypedReg word = this._ctx.Alloc(IrType.I64);
@@ -21,13 +21,13 @@ public sealed partial class AccessEmitter {
                 new TypedReg[] { owner, key }, 2));
             return packed;
         }
-        TypedReg value = this._ee._allocWideUnion(type, layout);
+        TypedReg value = target != null ? target : this._ee._allocWideUnion(type, layout);
         this._ctx.Emit(new BuiltinInstr(this._ctx.Alloc(IrType.Void), "__union_struct_read",
             new TypedReg[] { owner, key, value }, 3));
         return value;
     }
 
-    private void _writeStructUnion(TypedReg owner, string root, int[] path, Z42ClassType type, TypedReg value) {
+    internal void _writeStructUnion(TypedReg owner, string root, int[] path, Z42ClassType type, TypedReg value) {
         int tag = AccessEmitter._unionFieldWordTag(type.UnionStorage);
         if (tag != Tag.Unknown) {
             this._ctx.Emit(new StructFieldSetPrimInstr(owner, root, path, tag, value));
@@ -46,14 +46,14 @@ public sealed partial class AccessEmitter {
         return layout.Size == 8 ? Tag.U64 : Tag.Unknown;
     }
 
-    private TypedReg _readStaticUnion(string key, Z42Type type) {
+    internal TypedReg _readStaticUnion(string key, Z42Type type, TypedReg target = null) {
         UnionStorageLayout layout = UnionStorageLayout.WideFor(type);
         if (layout == null) {
             TypedReg packed = this._ctx.Alloc(IrType.I64);
             this._ctx.Emit(new StaticGetInstr(packed, key));
             return packed;
         }
-        TypedReg value = this._ee._allocWideUnion(type, layout);
+        TypedReg value = target != null ? target : this._ee._allocWideUnion(type, layout);
         this._emitStaticUnionAccess("__union_static_read", key, value);
         return value;
     }
@@ -92,11 +92,15 @@ public sealed partial class AccessEmitter {
         if (!PackedUnion.IsInlineField(owner, field)) { return null; }
 
         TypedReg obj = receiver == null ? new TypedReg(0, IrType.Ref) : this._ee.Emit(receiver);
+        return this._readClassUnion(obj, name, type);
+    }
+
+    internal TypedReg _readClassUnion(TypedReg obj, string name, Z42Type type, TypedReg target = null) {
         TypedReg key = this._ctx.Alloc(IrType.Str);
         this._ctx.Emit(new ConstStrInstr(key, this._ctx.Gen.Intern(name)));
         UnionStorageLayout layout = UnionStorageLayout.WideFor(type);
         if (layout != null) {
-            TypedReg value = this._ee._allocWideUnion(type, layout);
+            TypedReg value = target != null ? target : this._ee._allocWideUnion(type, layout);
             this._ctx.Emit(new BuiltinInstr(this._ctx.Alloc(IrType.Void), "__union_field_read",
                 new TypedReg[] { obj, key, value }, 3));
             return value;
@@ -106,5 +110,13 @@ public sealed partial class AccessEmitter {
         TypedReg packed = this._ctx.Alloc(IrType.I64);
         this._ctx.Emit(new BuiltinInstr(packed, "__union_field_read", new TypedReg[] { obj, key, unused }, 3));
         return packed;
+    }
+
+    private TypedReg _tryReadWideUnionProperty(TypedReg receiver, string accessor, Z42Type type) {
+        UnionStorageLayout layout = UnionStorageLayout.WideFor(type);
+        if (layout == null) { return null; }
+        TypedReg value = this._ee._allocWideUnion(type, layout);
+        this._ctx.Emit(new VCallInstr(this._ctx.Alloc(IrType.Void), receiver, accessor, new TypedReg[] { value }, 1));
+        return value;
     }
 }
