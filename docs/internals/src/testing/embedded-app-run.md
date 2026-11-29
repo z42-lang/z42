@@ -1,7 +1,7 @@
 # 嵌入式运行与测试 agent（app-run 核心 · bundle · 栈预算）
 
 > 代码：
-> `src/runtime/src/host/app.rs`（`z42::host::run_app` 核心）、`src/runtime/src/host/ffi.rs`（C ABI
+> `src/runtime/src/vm/program.rs`（程序装载和执行）、`src/runtime/src/host/ffi.rs`（C ABI
 > `z42_host_run_app`）、`src/runtime/include/z42.h`（公有头）、
 > `src/runtime/src/host`（Rust wrapper）、
 > `src/toolchain/workload/test/agent/src/agent.z42`（test-agent）、
@@ -22,7 +22,7 @@ test-agent 与一份 app-run 代码全平台共享；而且这条嵌入路径同
 
 `z42_host_run_app` 和 `Host::run_app` 共用宿主会话。文件回调按逻辑名提供应用包、运行配置与依赖。会话设置应用参数，并用 `LoadedProgram` 选择入口、执行与报告退出。
 
-`z42vm` CLI 根据参数构造 `RunOpts`，文件启动使用自己的路径与 VFS。CLI 和嵌入入口共用 `LoadedProgram`。
+`z42vm` CLI 解析文件路径、目录和 VFS，直接使用 `LoadedProgram`。嵌入入口共用同一 VM 程序实现。
 
 ## 2. test-agent：on-device 的那一份 runner
 
@@ -114,7 +114,7 @@ _enumerateCorpus(root, filter)        → _CorpusCase[]   （结构化，rid 无
 
 - **`_sampleCorpus`（无 `--shard` 时）** —— 按 bucket **round-robin**：连续桶按轮次一桶取一例，
   直到取满 cap 或全部取尽。定位是**快速本地 / 手动 smoke**，验嵌入执行路径（agent + per-case 隔离
-  + `host::run_app`）通不通。
+  + 宿主启动）通不通。
 - **`_shardCorpus`（`--shard k/n`）** —— **不设 cap**，取 `included[]` 里 `index % n == k-1` 的那一片。
   n 片并集 = 全集、零重叠、可复现。nightly tier-2 用它跑全覆盖。
 

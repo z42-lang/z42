@@ -322,29 +322,18 @@ C# 不会这样：它只在 `Main` 体**直接**引用依赖模块的类型时�
 **没有**静态构造器的类保持原样（继续走按编译单元的急切初始化）——这本来就合规，
 且让屏障的代价只落在真正用了静态构造器的类型上。
 
-## 谁来跑 `__static_init__`：两条启动路径共用一份启动步骤
+## 共用 VM 装配和首次调用
 
-> 注：静态字段初始化器并入每个类型的类型初始化器；本节的 `__static_init__` 读成
-> 「合并进来的包的初始化」即可。要点是两条启动路径（`host::run_app` / 宿主 API）**合并后共用一份启动步骤**。
+静态字段初始化器并入各类型的类型初始化器。CLI 和隔离运行从路径加载，嵌入入口通过 `z42_host_run_app`
+启动应用或通过 `z42_host_load_bytes` 加载可重复调用的程序。各入口经 `LoadedProgram` 进入同一份 VM 装配。
 
-跑 z42 代码有两条入口：
-
-- **`host::run_app`**：`z42vm` 二进制、`z42_run_app`、wasm `runTestApp`；
-- **宿主 API**：`z42_host_load_bytes` → `z42_host_invoke`（C ABI / `z42::host::rust`，iOS / Android / wasm 的
-  `loadZbc` + `invoke` 都走它）。
-
-两者合并模块的方式相同，合并**之后**的启动步骤必须只有**一份**：若各写一份，新增的步骤只进
-`host::run_app` 时，宿主路径就**不执行**合并进来的包（z42.core、用户模块本身）的
-`__static_init__`，带初始化器的静态字段读出的是类型默认值——而且不报错：`static_get` 读到空槽后，
-`verify_static_field` 按字段类型补了个 `0`（如 wasm 上 `OSKind.Wasm` 为 0 ⇒
-`Platform.IsWasm()` 恒假，所有嵌入都会中招）。
-
-合并后的步骤只有一份，在 `src/runtime/src/vm/assembly.rs`：
+装配负责登记入口及依赖包的初始化事实。遗漏登记会使静态读取拿到类型默认值，例如 Wasm 的
+`Platform.IsWasm()` 可能返回 false。相关步骤集中在 `src/runtime/src/vm/assembly.rs`。
 
 | 函数 | 做什么 | 谁调 |
 |---|---|---|
-| `build` | `available!` 折叠 → Core 构造 → 登记静态构造器 → loader 播种 → token 解析 → 组件连接 → 事件重放 → 程序发布 | `vm/assembly.rs::build` |
-| `resolve_tokens` | `resolve_module`（各站点 token 预填）| `program_builder::build` |
+| `build` | `available!` 折叠 → Core 构造 → 登记静态构造器 → loader 播种 → token 解析 → 组件连接 → 事件重放 → 程序发布 | `vm/program.rs` |
+| `resolve_tokens` | `resolve_module`（各站点 token 预填）| `vm/assembly.rs::build` |
 
 文件应用和嵌入端共用首次调用准备：
 
@@ -352,5 +341,4 @@ C# 不会这样：它只在 `Main` 体**直接**引用依赖模块的类型时�
   准备结果由 `LoadedProgram::initialized` 保留，后续调用不重复清空。该步骤不执行类型初始化器，
   真正的包/类型初始化由执行访问屏障负责。
 
-> 新增启动步骤时，加进 `vm/assembly.rs`，两条路径自动都有；别再只改 `host::run_app`。
 > 回归测试：`host::embedding_tests::invoke_sees_initialized_static_fields`（stdlib 包与用户模块各一个带初始化器的静态字段）。

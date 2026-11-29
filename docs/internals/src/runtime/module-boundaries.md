@@ -41,10 +41,9 @@ VM 程序准备、执行角色查询和分析请求通过内部 `components::api
 默认 native 路径归 loader/native_paths，host 为独立库提供路径时不再经过 components。
 PAL 保留底层开库与符号原语；组件层只持有 loader 代码句柄和组件契约/实例依赖。
 
-main.rs 只依赖 std/libloading，加载 libz42 的 z42_main_v1。命令行参数和环境由 Core 中 cli feature 下的私有 main_command/main_startup 处理，通过 host 的 VM 接口运行程序；不新增 CLI 目录或公开 Rust CLI API。入口无 Rust 参数，由库读取本进程 OS 参数并返回退出码。SDK 只有 bin/z42vm，native 不安装额外 exe。
-一次性 run_app 接收模式、VFS、搜索目录和 resolver 等功能输入，在 host 内部构造 LoadedProgram 的加载请求，
-不把历史 LoadOptions 中的组件管理状态扩散到该接口。环境、相对路径、搜索默认值由来源适配解析，
-加载服务不读取 CLI probing 设置或隐式补目录。
+main.rs 只依赖 std/libloading，加载 libz42 的 z42_main_v1。命令行参数和环境由 Core 中 cli feature 下的私有 main_command/main_startup 处理，再经 VM 的 LoadedProgram 运行程序。入口无 Rust 参数，由库读取本进程 OS 参数并返回退出码。SDK 只有 bin/z42vm，native 不安装额外 exe。
+Rust 和 C 的一次性宿主入口通过会话的 FileResolver 按逻辑文件名提供应用、配置与依赖。
+CLI 和隔离运行由来源适配层解析路径、VFS 与目录。加载器只消费显式输入，VM 负责执行与退出报告。
 
 领域根提供稳定消费契约：`exec::{invoke, invoke_mode, Engine, Initialization, TierBackend}`、
 `diagnostics::{RuntimeCounters, CounterSnapshot, RuntimeEvent}`、`object::ObjectProtocol`。

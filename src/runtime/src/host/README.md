@@ -18,7 +18,7 @@
 ## 基础用法
 
 一次性启动使用会话的 `FileResolver` 按逻辑名称准备应用，设置应用参数、调用入口并报告退出。
-工作负载自行决定目录、系统资源或下载来源。CLI 文件启动使用显式 `RunOpts`。
+工作负载自行决定目录、系统资源或下载来源。CLI 解析文件路径和目录后直接通过 VM 的 `LoadedProgram` 启动。
 
 需要多次调用时，Rust 使用 `Host::new → load_zbc → resolve_entry → invoke`，由 `Host` 的 Drop 关闭会话。C 使用 `z42_host_initialize → z42_host_load_bytes → z42_host_resolve_entry → z42_host_invoke → z42_host_shutdown`。关闭使会话发出的句柄失效，重新初始化会建立新的会话。
 
@@ -47,13 +47,11 @@
 
 | 文件 | 职责 |
 |---|---|
-| [`mod.rs`](mod.rs) | 宿主根导出，包括 VM 程序接口及 `resolver`、`signal` 模块 |
-| [`app.rs`](app.rs) | 一次性应用运行，串起加载、应用参数、入口调用和退出报告 |
+| [`mod.rs`](mod.rs) | 宿主根导出，包括 VM 程序接口、文件回调和 `signal` |
 | [`rust.rs`](rust.rs) | 安全 Rust 宿主接口、类型化错误与内置包解析器 |
 | [`ffi.rs`](ffi.rs) | C 导出函数、指针校验与不透明句柄 |
 | [`abi_config.rs`](abi_config.rs) | C 配置布局、校验和回调适配 |
 | [`session.rs`](session.rs) | 共享会话、句柄注册表和加载、解析、调用事务 |
 | [`marshal.rs`](marshal.rs) | 宿主值与运行时值转换 |
 | [`error.rs`](error.rs) | 宿主状态码和 C API 的线程局部错误 |
-| [`app_tests.rs`](app_tests.rs) | 一次性运行与退出报告 |
-| [`embedding_tests.rs`](embedding_tests.rs) | 嵌入接口和共享会话 |
+| [`embedding_tests.rs`](embedding_tests.rs) | 嵌入接口、共享会话和一次性启动 |

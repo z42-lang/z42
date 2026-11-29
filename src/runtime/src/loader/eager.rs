@@ -19,7 +19,6 @@ pub(crate) fn load_eager_dependencies(
     search_dirs: &[PathBuf],
     entry: &DecodedProgram,
     cache: Option<&ImageCache>,
-    skip_loaded_namespaces: bool,
     loaded_paths: &mut HashSet<PathBuf>,
     loaded_names: &mut Vec<String>,
 ) -> Result<Vec<DecodedProgram>> {
@@ -33,9 +32,6 @@ pub(crate) fn load_eager_dependencies(
     let mut lookup = NamespaceLookup::new(fs, search_dirs);
     loop {
         while let Some(namespace) = namespace_queue.pop_front() {
-            if skip_loaded_namespaces && loaded_names.contains(&format!("{namespace}.zpkg")) {
-                continue;
-            }
             file_queue.extend(lookup.matching(&namespace).filter_map(|candidate| {
                 candidate.file_path.file_name()
                     .and_then(|name| name.to_str())
