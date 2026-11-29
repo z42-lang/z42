@@ -16,7 +16,7 @@
 //!
 //! This module is the pure half — finding and substituting markers; what a marker resolves to
 //! is the caller's (`exec::call::type_param_env`). A marker that cannot be resolved stays verbatim:
-//! it reads as an open type argument (`crate::metadata::dispatch::isa::is_open_type_arg`), which is what the literal
+//! it reads as an open type argument ([`is_open_type_arg`]), which is what the literal
 //! `T` meant before.
 
 /// Prefix of a method-level type-parameter marker (`$mta:N`).
@@ -97,6 +97,48 @@ pub fn substitute(s: &str, mut resolve: impl FnMut(Marker<'_>) -> Option<String>
     }
     out.push_str(&s[i..]);
     out
+}
+
+/// The keyword spellings of built-in types (`type_names::canonical_arg`) — the only dot-free
+/// names a canonical type argument can carry.
+pub fn is_keyword_type_name(t: &str) -> bool {
+    crate::index::type_names::builtin_keyword(t) == Some(t)
+}
+
+/// Does a recorded type argument still contain an unsubstituted type parameter? Runtime type
+/// names are namespace-qualified (`Demo.Entry`) or primitive keywords (`int`); a bare identifier
+/// that is neither is a type parameter (`T`).
+pub fn is_open_type_arg(arg: &str) -> bool {
+    arg.split(|c: char| matches!(c, '<' | '>' | ',' | '[' | ']' | '?' | ' '))
+        .filter(|t| !t.is_empty())
+        .any(|t| !t.contains('.') && !is_keyword_type_name(t))
+}
+
+/// Which markers a type name carries: none, class-level only, or any method-level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkerKind {
+    None,
+    Class,
+    Method,
+}
+
+/// The markers of `name`. A method-level marker is bound from the activation's argument
+/// list; a class-level one from the receiver.
+pub fn marker_kind(name: &str) -> MarkerKind {
+    if !name.contains('$') {
+        return MarkerKind::None;
+    }
+    match (name.contains(CLASS_MARKER), name.contains(METHOD_MARKER)) {
+        (false, false) => MarkerKind::None,
+        (true, false) => MarkerKind::Class,
+        _ => MarkerKind::Method,
+    }
+}
+
+/// Whether an argument can key a memo: it carries no marker and no open type parameter, so
+/// later registrations cannot change what it names.
+pub fn is_concrete(arg: &str) -> bool {
+    !has_markers(arg) && !is_open_type_arg(arg)
 }
 
 #[cfg(test)]

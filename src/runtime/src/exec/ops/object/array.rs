@@ -215,7 +215,31 @@ pub fn array_elem_for_activation<'a>(
     if !element.has_type_param_markers() {
         return element;
     }
-    let env = crate::exec::type_param_env::TypeParamEnv::new(method_args, receiver());
+    let receiver = receiver();
+    // Class-level markers on a heap receiver: the element is a fact of (element, receiver
+    // type, receiver arguments), memoised by ids. A method-level marker reads `method_args`,
+    // which has no identity, and is substituted every time.
+    if !element.has_method_markers() {
+        if let Some((id, args)) = match receiver {
+            Some(Value::Object(rc)) => Some((rc.type_desc().id, rc.type_args_handle())),
+            _ => None,
+        } {
+            if id.is_resolved() && args.is_concrete() {
+                let key = (element.as_raw() as usize, id.0, args.id());
+                if let Some(bound) = ctx.runtime.array_elem_memo.lock().get(&key) {
+                    return *bound;
+                }
+                let bound = substituted_elem(ctx, element, method_args, receiver);
+                ctx.runtime.array_elem_memo.lock().insert(key, bound);
+                return bound;
+            }
+        }
+    }
+    substituted_elem(ctx, element, method_args, receiver)
+}
+
+fn substituted_elem(ctx: &VmContext, element: ElemType, method_args: &[String], receiver: Option<&Value>) -> ElemType {
+    let env = crate::exec::type_param_env::TypeParamEnv::new(method_args, receiver);
     ElemType::intern(&env.substitute(ctx, &element))
 }
 
@@ -230,19 +254,59 @@ pub fn class_type_param_array_args(
     ctx: &VmContext, receiver: Option<&Value>, index: usize, owner: Option<&str>,
 ) -> (Option<TypeParamElem>, Option<ElemType>) {
     let Some(receiver) = receiver else { return (None, None) };
-    let own_args = |object: &crate::object::ScriptObject| {
-        let name = &object.type_desc.name;
-        let definition = crate::object::TypeDesc::erased_definition_name(name).unwrap_or(name);
-        owner.is_none_or(|owner| definition == owner).then(|| object.type_args_handle())
-    };
-    let args = match receiver {
-        Value::Object(rc) => own_args(&rc.borrow()),
-        Value::StackObject { idx, frame_id } => {
-            ctx.exec().with_stack_object(*idx, *frame_id, own_args).ok().flatten()
-        }
+    let own = |object: &crate::object::ScriptObject| (object.type_desc.id, object.type_args_handle());
+    let (id, args) = match receiver {
+        Value::Object(rc) => own(&rc.borrow()),
+        Value::StackObject { idx, frame_id } => match ctx.exec().with_stack_object(*idx, *frame_id, own) {
+            Ok(own) => own,
+            Err(_) => return (None, None),
+        },
         _ => return (None, None),
     };
-    if let Some(args) = args {
+    // For concrete arguments the bound element is a fact of (receiver type, arguments,
+    // owner, index): memoised by ids, leaving the name walk to the first time. The owner
+    // rides beside the answer and is compared on a hit, so the key holds no string.
+    if id.is_resolved() && args.is_concrete() {
+        let key = (id.0, args.id(), hash_owner(owner), index as u32);
+        let mut memo = ctx.runtime.type_param_elem_memo.lock();
+        if let Some((seen, bound)) = memo.get(&key) {
+            if seen.as_deref() == owner {
+                return *bound;
+            }
+        }
+        let bound = class_type_param_array_args_slow(ctx, receiver, &args, index, owner);
+        memo.insert(key, (owner.map(str::to_owned).map(Into::into), bound));
+        return bound;
+    }
+    class_type_param_array_args_slow(ctx, receiver, &args, index, owner)
+}
+
+/// The owner's hash narrows the memo; the owner stored beside the answer makes a hit exact.
+fn hash_owner(owner: Option<&str>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    owner.map_or(0, |o| {
+        let mut h = rustc_hash::FxHasher::default();
+        o.hash(&mut h);
+        h.finish()
+    })
+}
+
+fn class_type_param_array_args_slow(
+    ctx: &VmContext, receiver: &Value, args: &crate::object::TypeArgs, index: usize, owner: Option<&str>,
+) -> (Option<TypeParamElem>, Option<ElemType>) {
+    // The owner's own code issued the ArrayNew: its parameter is one of the receiver's arguments.
+    let is_owner = |name: &str| {
+        let definition = crate::object::TypeDesc::erased_definition_name(name).unwrap_or(name);
+        owner.is_none_or(|owner| definition == owner)
+    };
+    let own = match receiver {
+        Value::Object(rc) => is_owner(&rc.type_desc().name),
+        Value::StackObject { idx, frame_id } => {
+            ctx.exec().with_stack_object(*idx, *frame_id, |o| is_owner(&o.type_desc.name)).unwrap_or(false)
+        }
+        _ => false,
+    };
+    if own {
         return type_param_array_args(args.get(index).map(String::as_str), args.elem_kind(index));
     }
     // A derived receiver carries its own arguments. Resolve the parameter at the
@@ -300,12 +364,8 @@ pub fn array_new_lit<F: FnOnce() -> u32>(
     alloc(ArrayObj::alloc_from_iter(ctx.heap(), element_type, kind, n, elems), || format!("array literal[{n}]"))
 }
 
-/// 一个解析成基元实参的型参（M13）：数组按 `kind` 的宽度打包，`zero` 是每个元素的默认值。
-#[derive(Clone, Copy)]
-pub struct TypeParamElem {
-    pub kind: ElemKind,
-    pub zero: Value,
-}
+/// A type parameter resolved to a primitive argument; defined beside the element kinds.
+pub use crate::object::TypeParamElem;
 
 /// An allocation's result: `Null` (the heap refused — strict OOM, or a payload past the block
 /// limit) → `OutOfMemoryException` naming `what`.

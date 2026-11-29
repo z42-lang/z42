@@ -56,7 +56,7 @@ fn is_instance_of(
         return Ok(());
     }
     let result = match v {
-        Value::Object(rc) => isa_object(ctx, &module.type_registry, rc.type_desc(), rc.type_args(), class_name, key),
+        Value::Object(rc) => isa_object(ctx, &module.type_registry, rc.type_desc(), rc.type_args_handle(), class_name, key),
         // T[] is-a Std.Array is-a Std.Object, and is-a X[] iff its element type is X (invariant).
         Value::Array(rc) => array_isa_in_registry(ctx, Some(module), &rc.borrow().element_type(), class_name),
         Value::StructRef { idx, frame_id } => struct_ref_isa(ctx, &module.type_registry, *idx, *frame_id, class_name),
@@ -68,7 +68,7 @@ fn is_instance_of(
         Value::BoxedStruct(b) => {
             class_name == "Std.Object" || class_name == "Object"
                 || boxed_struct_exact_type(b, class_name)
-                || isa_object(ctx, &module.type_registry, b.type_desc(), b.type_args(), class_name, key)
+                || isa_object(ctx, &module.type_registry, b.type_desc(), b.type_args_handle(), class_name, key)
         }
         // fix-boxed-primitive-is-as: 未装箱裸基元（未经 object 边界）→ stdlib 类名松匹配兜底。
         other => prim_isa(other, class_name),
@@ -118,7 +118,7 @@ fn as_cast_to(
                 Some(scalar) => scalar, // 基元盒精确命中 → 拆回裸标量
                 None => crate::exec::ops::structs::unbox_struct(ctx, frame.frame_id(ctx), b)?, // struct 盒 → arena StructRef
             }
-        } else if is_obj || isa_object(ctx, &module.type_registry, b.type_desc(), b.type_args(), class_name, key) {
+        } else if is_obj || isa_object(ctx, &module.type_registry, b.type_desc(), b.type_args_handle(), class_name, key) {
             val.clone()
         } else {
             Value::Null
@@ -142,7 +142,7 @@ fn as_cast_to(
         return Ok(());
     }
     let is_match = match &val {
-        Value::Object(rc) => isa_object(ctx, &module.type_registry, rc.type_desc(), rc.type_args(), class_name, key),
+        Value::Object(rc) => isa_object(ctx, &module.type_registry, rc.type_desc(), rc.type_args_handle(), class_name, key),
         Value::Array(rc) => array_isa_in_registry(ctx, Some(module), &rc.borrow().element_type(), class_name),
         Value::Null => true,
         // fix-boxed-primitive-is-as: 未装箱裸基元按其 stdlib 类名松匹配兜底。

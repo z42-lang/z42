@@ -127,21 +127,52 @@ pub fn isa_object(
     ctx: &VmContext,
     registry: &rustc_hash::FxHashMap<String, std::sync::Arc<TypeDesc>>,
     td: &TypeDesc,
+    inst_args: crate::object::TypeArgs,
+    target: &str,
+    key: &crate::metadata::ids::tokens::TypeKeyCell,
+) -> bool {
+    if inst_args.is_empty() {
+        return isa_td(ctx, registry, td, target, key);
+    }
+    // A generic definition id is shared by every imported instantiation, so the descriptor
+    // cache cannot hold these verdicts. For concrete arguments the answer is a fact of
+    // (definition, arguments, target): memoised by ids, the name walk runs only the first time.
+    if td.id.is_resolved() && inst_args.is_concrete() {
+        let k = match key.get() {
+            Some(k) => k,
+            None => {
+                let k = target_key(ctx, registry, target);
+                key.set(k);
+                k
+            }
+        };
+        let memo = (td.id.0, inst_args.id(), k);
+        if let Some(v) = ctx.runtime.inst_isa_memo.lock().get(&memo) {
+            return *v;
+        }
+        let v = instance_isa(ctx, registry, td, &inst_args, target, key);
+        ctx.runtime.inst_isa_memo.lock().insert(memo, v);
+        return v;
+    }
+    instance_isa(ctx, registry, td, &inst_args, target, key)
+}
+
+#[inline(never)]
+fn instance_isa(
+    ctx: &VmContext,
+    registry: &rustc_hash::FxHashMap<String, std::sync::Arc<TypeDesc>>,
+    td: &TypeDesc,
     inst_args: &[String],
     target: &str,
     key: &crate::metadata::ids::tokens::TypeKeyCell,
 ) -> bool {
-    if !inst_args.is_empty() {
-        if let Some(v) = erased_instance_matches(&td.name, inst_args, target, |name| {
-            registry.contains_key(name) || array_type_is_registered(ctx, None, name)
-        }) {
-            return v;
-        }
-        // A generic definition id is shared by every imported instantiation.
-        // These verdicts depend on the instance and must bypass the descriptor cache.
-        if target.contains('<') && !td.name.contains('<') && td.has_bound_ancestry_metadata() {
-            return is_subclass_or_eq_td_walk(ctx, registry, &td.name, target, inst_args);
-        }
+    if let Some(v) = erased_instance_matches(&td.name, inst_args, target, |name| {
+        registry.contains_key(name) || array_type_is_registered(ctx, None, name)
+    }) {
+        return v;
+    }
+    if target.contains('<') && !td.name.contains('<') && td.has_bound_ancestry_metadata() {
+        return is_subclass_or_eq_td_walk(ctx, registry, &td.name, target, inst_args);
     }
     isa_td(ctx, registry, td, target, key)
 }
@@ -371,16 +402,21 @@ fn iface_reaches_td(
     iface: &str,
     target: &str,
 ) -> bool {
-    let mut queue: Vec<String> = vec![iface.to_string()];
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    while let Some(name) = queue.pop() {
-        // Erased on either side — same rule as the class chain (see `erased_either`).
-        if name == target || erased_either(&name, target) { return true; }
-        if !seen.insert(name.clone()) { continue; }
-        let td = registry.get(name.as_str()).cloned()
-            .or_else(|| ctx.loader().try_lookup_type(name.as_str()));
-        if let Some(t) = td {
-            for bi in t.interfaces() { queue.push(bi.to_string()); }
+    // Erased on either side — same rule as the class chain (see `erased_either`).
+    if iface == target || erased_either(iface, target) { return true; }
+    let resolve = |name: &str| registry.get(name).cloned().or_else(|| ctx.loader().try_lookup_type(name));
+    let Some(root) = resolve(iface) else { return false };
+    // Interface graphs are small and shallow: a stack with a linear dedupe on descriptor
+    // identity needs no string hashing and allocates nothing per hop.
+    let mut seen: Vec<*const TypeDesc> = Vec::new();
+    let mut queue: Vec<std::sync::Arc<TypeDesc>> = vec![root];
+    while let Some(td) = queue.pop() {
+        let key = std::sync::Arc::as_ptr(&td);
+        if seen.iter().any(|s| *s == key) { continue; }
+        seen.push(key);
+        for base in td.interfaces() {
+            if base.as_ref() == target || erased_either(base, target) { return true; }
+            if let Some(next) = resolve(base) { queue.push(next); }
         }
     }
     false

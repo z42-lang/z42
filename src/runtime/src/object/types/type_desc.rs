@@ -303,7 +303,7 @@ impl TypeDesc {
                 "$ClosedInterface" => Some(std::borrow::Cow::Borrowed(name)),
                 "$InterfaceTemplate" if bound => Some(std::borrow::Cow::Owned(substitute(name, |marker| {
                     match marker {
-                        Marker::Class { index, owner } if owner == crate::zpkg::index::type_names::erased(&self.name) =>
+                        Marker::Class { index, owner } if owner == Self::erased_definition_name(&self.name).unwrap_or(&self.name) =>
                             arguments.get(index).cloned(),
                         _ => None,
                     }
@@ -400,6 +400,13 @@ impl TypeDesc {
             return Some(STD_VALUE_TYPE);
         }
         self.base_name.as_deref()
+    }
+
+    /// Same nominal type as `other`. Resolved ids decide; a descriptor without an id
+    /// (a transient fallback) still compares by name.
+    #[inline]
+    pub fn same_type(&self, other: &TypeDesc) -> bool {
+        if self.id.is_resolved() && other.id.is_resolved() { self.id == other.id } else { self.name == other.name }
     }
 
     #[inline] pub fn is_struct(&self)             -> bool { self.class_flags & crate::zpkg::ir::CLASS_FLAG_STRUCT != 0 }

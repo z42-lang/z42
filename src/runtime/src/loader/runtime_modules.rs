@@ -199,6 +199,9 @@ impl RuntimeLoader<'_> {
         // including when the new module or its dependencies were rejected.
         self.cache.subclass_memo.lock().clear();
         self.cache.isa_cache.clear();
+        self.cache.inst_isa_memo.lock().clear();
+        self.cache.type_param_elem_memo.lock().clear();
+        self.cache.array_elem_memo.lock().clear();
         self.cache.type_lookup_cache.lock().clear();
         self.cache.fn_lookup_cache.lock().clear();
         crate::metadata::statics::StaticFields::new(&self.metadata.statics, &self.metadata.cctors).forget_owners();

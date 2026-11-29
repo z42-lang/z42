@@ -228,7 +228,7 @@ fn check_reference(ctx: &VmContext, target: &str, value: &Value, key: &TypeKeyCe
         _ => ctx.module().is_some_and(|m| {
             let registry = &m.type_registry;
             match value {
-                Value::Object(o) => isa_object(ctx, registry, o.type_desc(), o.type_args(), target, key),
+                Value::Object(o) => isa_object(ctx, registry, o.type_desc(), o.type_args_handle(), target, key),
                 Value::BoxedStruct(b) => isa_td(ctx, registry, b.type_desc(), target, key),
                 _ => bound_param_extra_isa(ctx, registry, value, target)
                     || primitive_class_name(value).is_some_and(|src| is_subclass_or_eq_td(ctx, registry, src, target)),
