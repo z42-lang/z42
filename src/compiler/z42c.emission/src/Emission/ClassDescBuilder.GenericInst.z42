@@ -203,7 +203,7 @@ public sealed partial class ClassDescBuilder {
         int oi = 0;
         while (oi < ol.FieldCount) {
             string fieldType = ol.FieldTypeNames[oi];
-            ftypes.Put(ol.FieldNames[oi], new StrBox(fieldType));
+            ftypes.Put(ol.FieldNames[oi], new StrBox(this._embeddedFieldStorage(fieldType, fieldType)));
             if (ol.FieldKinds[oi] == StructLeafKind.Struct) { this._g.NoteInstName(fieldType); }
             oi = oi + 1;
         }

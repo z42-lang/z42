@@ -29,19 +29,22 @@ fn functions_by_owner(module: &Module) -> FxHashMap<&str, Vec<usize>> {
     owners
 }
 
-fn attach_union_refs(
+fn attach_union_refs<'a>(
     composed: &mut crate::object::ObjectLayout, fields: &[FieldSlot], own_count: usize,
-    lookup: impl Fn(&str) -> Option<Arc<crate::zpkg::ir::UnionLayoutDesc>>,
+    lookup: impl Fn(&str) -> (Option<&'a Arc<crate::zpkg::ir::UnionLayoutDesc>>, &'a [crate::object::EmbeddedUnion]),
 ) {
-    use crate::object::value::union_blob::is_storage_name;
     let first = fields.len().saturating_sub(own_count);
-    let own = fields.iter().enumerate().skip(first).filter_map(|(i, field)| {
-        if !is_storage_name(&field.type_tag) { return None; }
-        let plan = lookup(&field.type_tag).filter(|plan| plan.root().reference_count != 0)?;
-        Some((*composed.field_offsets.get(i)?, plan))
-    });
-    let mut own = own.peekable();
-    if own.peek().is_some() {
+    let mut own = Vec::new();
+    for (i, field) in fields.iter().enumerate().skip(first) {
+        if composed.field_kinds.get(i) != Some(&crate::object::STRUCT_LEAF_STRUCT) { continue; }
+        let offset = composed.field_offsets[i];
+        let (direct, embedded) = lookup(&field.type_tag);
+        if let Some(plan) = direct.filter(|plan| plan.root().reference_count != 0) {
+            own.push((offset, plan.clone()));
+        }
+        own.extend(embedded.iter().map(|region| (offset + region.offset, region.plan.clone())));
+    }
+    if !own.is_empty() {
         composed.union_refs = composed.union_refs.iter().cloned().chain(own).collect();
     }
 }
@@ -57,6 +60,16 @@ fn attach_union_refs(
 ///   4. `TypeId`s come from the process-global allocator — see the comment on
 ///      `next_type_id` below, and `tokens::alloc_type_id_block`.
 pub fn build_type_registry(module: &mut Module) {
+    build_package_type_registry(module).expect("valid type layout");
+}
+
+pub(crate) fn build_package_type_registry(module: &mut Module) -> anyhow::Result<()> {
+    let regions = super::embedded_unions::build(&module.classes)?;
+    build_registry(module, &regions);
+    Ok(())
+}
+
+fn build_registry(module: &mut Module, regions: &super::embedded_unions::Regions) {
     let order = topo_sort_classes(module);
     let mut registry: FxHashMap<String, Arc<TypeDesc>> = FxHashMap::default();
     // introduce-method-token: assign TypeId in topo order so that
@@ -249,6 +262,7 @@ pub fn build_type_registry(module: &mut Module) {
                     class_name, desc.struct_field_table.len(), desc.fields.len(),
                 );
                 std::sync::Arc::new(crate::object::StructTypeLayout { union_layout: desc.union_layout.clone(), float_field_ranges: Default::default(),
+                    embedded_unions: regions.get(class_name).cloned().unwrap_or_default(),
                     size:        l.size as usize,
                     ref_offsets: l.ref_offsets.clone(),
                     ref_kinds:   l.ref_kinds.clone(),
@@ -265,6 +279,7 @@ pub fn build_type_registry(module: &mut Module) {
             // (zbc 1.32 inline block). `map` → shared `Arc`, same as struct_layout.
             inline_layout:          desc.inline_layout.as_ref().map(|l| {
                 std::sync::Arc::new(crate::object::StructTypeLayout { union_layout: None, float_field_ranges: Default::default(),
+                    embedded_unions: Box::new([]),
                     size:        l.size as usize,
                     ref_offsets: l.ref_offsets.clone(),
                     ref_kinds:   l.ref_kinds.clone(),
@@ -294,7 +309,10 @@ pub fn build_type_registry(module: &mut Module) {
                         base_composed.as_deref(), own, &fields, &desc.type_params,
                     );
                     attach_union_refs(&mut composed, &fields, own.field_offsets.len(), |name| {
-                        class_by_name.get(name).and_then(|child| child.union_layout.clone())
+                        let direct = crate::object::value::union_blob::is_storage_name(name)
+                            .then(|| class_by_name.get(name).and_then(|child| child.union_layout.as_ref()))
+                            .flatten();
+                        (direct, regions.get(name).map_or(&[], Box::as_ref))
                     });
                     Some(Arc::new(composed))
                 }
@@ -596,8 +614,9 @@ pub(crate) fn try_fixup_inheritance_with_erased_bases(
                     base_composed.as_deref(), own, &layout.0, td.type_params(),
                 );
                 attach_union_refs(&mut composed, &layout.0, own.field_offsets.len(), |name| {
-                    registry.get(name).and_then(|td| td.struct_layout_ref())
-                        .and_then(|storage| storage.union_layout.clone())
+                    registry.get(name).and_then(|td| td.struct_layout_ref()).map_or((None, &[]), |storage| {
+                        (storage.union_layout.as_ref(), storage.embedded_unions.as_ref())
+                    })
                 });
                 Some(Arc::new(composed))
             }

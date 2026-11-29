@@ -16,10 +16,20 @@ pub(crate) fn box_struct_with_args(
         Value::Object(gc) => {
             {
                 let o = gc.borrow();
-                let size = o.payload_len();
-                // A fresh box (young, unreachable until returned): no barrier owed.
-                let offs = o.type_desc.struct_layout().map(|sl| sl.ref_offsets.clone()).unwrap_or_default();
-                o.write_blob(0, size, bytes, refs, &offs, &mut |_| {})?;
+                let layout = o.type_desc.struct_layout_ref();
+                if let Some(layout) = layout.filter(|layout| !layout.embedded_unions.is_empty() || layout.union_layout.is_some()) {
+                    // Encoding a dynamic reference can allocate and promote the new box.
+                    let mut roots = super::value::union_blob::PinnedValues::new(heap);
+                    roots.pin(obj_val);
+                    o.write_struct_blob(0, layout, bytes, refs, &mut |value| {
+                        if value.is_heap_ref() {
+                            heap.write_barrier_field(&obj_val, 0, value);
+                        }
+                    })?;
+                } else {
+                    let offsets = layout.map_or(&[][..], |layout| layout.ref_offsets.as_ref());
+                    o.write_blob(0, o.payload_len(), bytes, refs, offsets, &mut |_| {})?;
+                }
             }
             Ok(Value::BoxedStruct(gc))
         }

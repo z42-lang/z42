@@ -171,7 +171,7 @@ fn struct_array_element_leaf_access_via_handle() {
     use crate::components::bridge::VmContext;
     use crate::object::{ArrayObj, StructArrayElem, STRUCT_REF_ARC_STRING};
 
-    let layout = Arc::new(StructTypeLayout { union_layout: None, float_field_ranges: Default::default(),
+    let layout = Arc::new(StructTypeLayout { union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
         size: 16,
         ref_offsets: Box::new([8]),
         ref_kinds: Box::new([STRUCT_REF_ARC_STRING]),
@@ -329,7 +329,7 @@ fn symbolization_cost_by_path_depth() {
             base_name: None,
             visibility: 0,
             cold: Some(Box::new(TypeDescCold {
-                struct_layout: Some(Arc::new(StructTypeLayout { union_layout: None, float_field_ranges: Default::default(),
+                struct_layout: Some(Arc::new(StructTypeLayout { union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
                     size: n * 8,
                     ref_offsets: Box::new([]),
                     ref_kinds: Box::new([]),

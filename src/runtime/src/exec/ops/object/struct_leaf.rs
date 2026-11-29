@@ -46,7 +46,9 @@ fn snapshot_struct_leaf(
     if nested.ref_offsets.iter().any(|&nro| parent.ref_index(leaf.byte_off + nro).is_none()) {
         bail!("struct field reflection: nested ref leaf offset not in parent bitmap");
     }
-    let (bytes, refs) = o.read_blob(leaf.byte_off as usize, leaf.size as usize, &nested.ref_offsets);
+    let layout = resolve(&leaf.type_name).and_then(|td| td.struct_layout())
+        .ok_or_else(|| anyhow::anyhow!("missing nested layout for `{}`", leaf.type_name))?;
+    let (bytes, refs) = o.read_struct_blob(leaf.byte_off as usize, &layout);
     box_struct_blob(ctx, &leaf.type_name, &bytes, &refs)
 }
 
@@ -193,7 +195,7 @@ pub fn struct_value_hash(ctx: &VmContext, value: &Value) -> Result<Option<i64>> 
             let object = boxed.borrow();
             let cells = object.cells();
             if cells.len() <= STACK_HASH_BYTES
-                && layout.is_some_and(|layout| layout.ref_offsets.is_empty())
+                && layout.is_some_and(|layout| layout.ref_count() == 0)
             {
                 let mut scratch = [0; STACK_HASH_BYTES];
                 let bytes = &mut scratch[..cells.len()];

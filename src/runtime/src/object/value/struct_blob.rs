@@ -13,7 +13,123 @@
 //! [`ref_word::store`] (SATB on the replaced word, a box when the value does not fit 8 B), and the
 //! caller hands each stored reference to its write barrier.
 
-use crate::object::{value::ref_word, Cells, Value};
+use super::{ref_word, union_blob};
+use crate::object::{Cells, StructTypeLayout, Value};
+use crate::zpkg::ir::UnionLayoutDesc;
+use anyhow::{ensure, Result};
+use smallvec::SmallVec;
+
+pub(crate) fn read_layout(c: &Cells, base: usize, layout: &StructTypeLayout) -> (Vec<u8>, Vec<Value>) {
+    if let Some(plan) = layout.union_layout.as_deref().filter(|_| layout.ref_count() != 0) {
+        let mut bytes = vec![0; layout.size];
+        let mut refs = vec![Value::Null; layout.ref_count()];
+        union_blob::snapshot(c, base, plan, &mut bytes, &mut refs).expect("validated union layout");
+        return (bytes, refs);
+    }
+    let (mut bytes, mut refs) = read(c, base, layout.size, &layout.ref_offsets);
+    refs.resize(layout.ref_count(), Value::Null);
+    for region in &layout.embedded_unions {
+        let offset = region.offset as usize;
+        let end = offset + region.plan.root().size as usize;
+        union_blob::snapshot(c, base + offset, &region.plan, &mut bytes[offset..end], &mut refs[region.refs()])
+            .expect("validated embedded union layout");
+    }
+    (bytes, refs)
+}
+
+pub(crate) fn write_layout(
+    c: &Cells, base: usize, layout: &StructTypeLayout, bytes: &[u8], refs: &[Value],
+    barrier: &mut dyn FnMut(&Value),
+) -> Result<()> {
+    if let Some(plan) = layout.union_layout.as_deref().filter(|_| layout.ref_count() != 0) {
+        return write_union(c, base, plan, bytes, refs, barrier);
+    }
+    if layout.embedded_unions.is_empty() {
+        return write(c, base, layout.size, bytes, refs, &layout.ref_offsets, barrier);
+    }
+    write_embedded_gaps(c, base, layout, bytes)?;
+    write_refs(c, base, &layout.ref_offsets, refs, barrier)?;
+    for region in &layout.embedded_unions {
+        let offset = region.offset as usize;
+        let end = offset + region.plan.root().size as usize;
+        write_union(c, base + offset, &region.plan, &bytes[offset..end],
+            refs.get(region.refs()).unwrap_or(&[]), barrier)?;
+    }
+    Ok(())
+}
+
+fn write_embedded_gaps(c: &Cells, base: usize, layout: &StructTypeLayout, bytes: &[u8]) -> Result<()> {
+    ensure!(layout.size == bytes.len() && base.checked_add(layout.size).is_some_and(|end| end <= c.len()),
+        "invalid embedded struct image size");
+    let mut occupied = SmallVec::<[(usize, usize); 8]>::new();
+    occupied.extend(layout.ref_offsets.iter().map(|&off| (off as usize, off as usize + 8)));
+    occupied.extend(layout.embedded_unions.iter().map(|region| {
+        let start = region.offset as usize;
+        (start, start + region.plan.root().size as usize)
+    }));
+    occupied.sort_unstable();
+    let mut cursor = 0;
+    for (start, end) in occupied {
+        ensure!(end <= layout.size, "struct reference exceeds storage");
+        if cursor < start { c.copy_in(base + cursor, &bytes[cursor..start]); }
+        cursor = cursor.max(end);
+    }
+    c.copy_in(base + cursor, &bytes[cursor..]);
+    Ok(())
+}
+
+/// Copy an encoded snapshot without allocating reference boxes or exposing a torn tag.
+pub(crate) fn read_image(c: &Cells, base: usize, layout: &StructTypeLayout, bytes: &mut [u8]) -> Result<()> {
+    ensure!(bytes.len() == layout.size && c.copy_out(base, bytes), "invalid struct snapshot bounds");
+    for region in &layout.embedded_unions {
+        let offset = region.offset as usize;
+        let end = offset + region.plan.root().size as usize;
+        union_blob::read(c, base + offset, &mut bytes[offset..end])?;
+    }
+    Ok(())
+}
+
+pub(crate) fn write_image(c: &Cells, base: usize, layout: &StructTypeLayout, bytes: &[u8]) -> Result<()> {
+    write_embedded_gaps(c, base, layout, bytes)?;
+    for &offset in &layout.ref_offsets {
+        let offset = offset as usize;
+        let word = u64::from_le_bytes(bytes[offset..offset + 8].try_into()?);
+        ref_word::store_word_recorded(c, base + offset, word);
+    }
+    for region in &layout.embedded_unions {
+        let offset = region.offset as usize;
+        let end = offset + region.plan.root().size as usize;
+        union_blob::replace_encoded(c, base + offset, &region.plan, &bytes[offset..end])?;
+    }
+    Ok(())
+}
+
+pub(crate) fn visit_embedded(
+    c: &Cells, base: usize, layout: &StructTypeLayout, visit: &mut dyn FnMut(&Value),
+) {
+    for region in &layout.embedded_unions {
+        union_blob::visit_refs(c, base + region.offset as usize, &region.plan, &mut |_, value| visit(value))
+            .expect("validated embedded union layout");
+    }
+}
+
+pub(crate) fn clear_embedded_for_sweep(c: &Cells, base: usize, layout: &StructTypeLayout) {
+    for region in &layout.embedded_unions {
+        union_blob::clear_for_sweep(c, base + region.offset as usize, &region.plan)
+            .expect("validated embedded union layout");
+    }
+}
+
+fn write_union(
+    c: &Cells, base: usize, plan: &UnionLayoutDesc, bytes: &[u8], refs: &[Value],
+    barrier: &mut dyn FnMut(&Value),
+) -> Result<()> {
+    let mut image = SmallVec::<[u8; 64]>::from_slice(bytes);
+    union_blob::with_encoded_payload(crate::gc::ambient::current_heap(), plan, &mut image, refs, |encoded| {
+        union_blob::replace_encoded(c, base, plan, encoded)?;
+        union_blob::visit_refs(c, base, plan, &mut |_, value| barrier(value))
+    })
+}
 
 /// Copy the blob of `size` bytes at `base` out into the arena form: the bytes (with every
 /// reference slot zeroed — the copy never carries handle bits) and the reference leaves decoded
@@ -63,6 +179,12 @@ pub fn write(
         }
         gaps(cur, n);
     }
+    write_refs(c, base, ref_offsets, src_refs, barrier)
+}
+
+fn write_refs(c: &Cells, base: usize, ref_offsets: &[u32], src_refs: &[Value],
+    barrier: &mut dyn FnMut(&Value),
+) -> Result<()> {
     for (k, &ro) in ref_offsets.iter().enumerate() {
         let v = src_refs.get(k).copied().unwrap_or(Value::Null);
         ref_word::store(c, base + ro as usize, &v)?.with_barrier_value(&v, |s| barrier(s));

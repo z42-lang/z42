@@ -1,7 +1,9 @@
 //! Type descriptor assembly and registry constraint validation.
 mod registry;
+mod embedded_unions;
 mod constraints;
 pub use registry::{build_type_registry, try_fixup_inheritance, unconverged_type_names};
+pub(crate) use registry::build_package_type_registry;
 pub use constraints::verify_constraints;
 pub(crate) use registry::try_fixup_inheritance_with_erased_bases;
 

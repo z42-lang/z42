@@ -197,14 +197,20 @@ public sealed class IrGenMemberEmitter {
             string getIrNm = this._irOwner(c) + ".get_" + pd.Name;
             string retNm = g._classDescB._typeFieldName(pd.Type, c.TypeParams);
             int retTag = IrGenFacts._irTypeTag(pd.Type);
-            IrFunction ag = g._stubE._emitAutoPropGetter(getIrNm, backing, retNm, retTag, pdStatic, pd.Span.Line);
+            FieldSymbol property = owner.Fields.Get(pd.Name) as FieldSymbol;
+            Z42ClassType union = property == null ? null : UnionCaseSymbol.UnionOf(property.FieldType);
+            IrFunction ag = union == null
+                ? g._stubE._emitAutoPropGetter(getIrNm, backing, retNm, retTag, pdStatic, pd.Span.Line)
+                : g._stubE._emitUnionAutoProperty(getIrNm, owner, backing, union, retNm, pdStatic, false, pd.Span.Line);
             ag.MinArg = 0;   // getter 逻辑参数 0（reconcile：ctor 默认=含 this 总数，需覆盖）
             ag.Visibility = pdGetVis;   // add-accessor-visibility
             ag.MethodFlags = ag.MethodFlags | pdMethodFlags;   // fix-emit-zbc-virtual-dispatch
             this._out.AddFunc(ag);
             if (pd.HasSet) {
                 string setIrNm = this._irOwner(c) + ".set_" + pd.Name;
-                IrFunction sg = g._stubE._emitAutoPropSetter(setIrNm, backing, retNm, retTag, pdStatic, pd.Span.Line);
+                IrFunction sg = union == null
+                    ? g._stubE._emitAutoPropSetter(setIrNm, backing, retNm, retTag, pdStatic, pd.Span.Line)
+                    : g._stubE._emitUnionAutoProperty(setIrNm, owner, backing, union, retNm, pdStatic, true, pd.Span.Line);
                 sg.MinArg = 1;   // setter 逻辑参数 1
                 sg.Visibility = pdSetVis;   // add-accessor-visibility（`private set` 等）
                 sg.MethodFlags = sg.MethodFlags | pdMethodFlags;   // fix-emit-zbc-virtual-dispatch

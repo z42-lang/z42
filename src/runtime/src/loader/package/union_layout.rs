@@ -53,8 +53,6 @@ pub(super) fn validate_fields(classes: &[ClassDesc]) -> Result<()> {
             let root = layout.root();
             ensure!(kind == STRUCT_LEAF_STRUCT && size == root.size && offset % root.align as u32 == 0,
                 "inline union field `{}.{}` does not match its type layout", class.name, field.name);
-            ensure!(!is_struct || root.reference_count == 0,
-                "inline union field `{}.{}` requires reference-free storage", class.name, field.name);
             ensure!(refs.iter().all(|&reference| reference >= end
                 || reference.checked_add(8).is_some_and(|end| end <= offset)),
                 "static reference overlaps inline union field `{}.{}`", class.name, field.name);

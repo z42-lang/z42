@@ -1,0 +1,48 @@
+namespace Z42.Emission;
+
+using Z42.IR;
+using Z42.Symbols;
+
+public sealed partial class StubEmitter {
+    internal IrFunction _emitUnionAutoProperty(string name, Z42ClassType owner, string backing,
+                                               Z42ClassType type, string typeName, bool isStatic,
+                                               bool setter, int line) {
+        var ctx = new EmitContext(this._g._symbols, this._g);
+        TypedReg receiver = isStatic ? null : ctx.Alloc(IrType.Ref);
+        TypedReg value = setter ? ctx.Alloc(ctx.ToIrType(type)) : null;
+        int paramCount = ctx.NextReg;
+        bool sret = !setter && UnionStorageLayout.WideFor(type) != null;
+        TypedReg target = sret ? ctx.Alloc(IrType.Ref) : null;
+        ctx.StartBlock("entry");
+        var access = new AccessEmitter(ctx, new ExprEmitter(ctx, null));
+        TypedReg result = null;
+        if (isStatic) {
+            if (setter) { access._storeStaticField(backing, type, value); }
+            else { result = access._readStaticUnion(backing, type, target); }
+        } else if (owner.IsStruct) {
+            string key = LayoutKey.OfClass(owner);
+            int[] path = new int[] { this._g.Layouts.FieldIndexOf(key, backing) };
+            if (setter) { access._writeStructUnion(receiver, owner.Fqn(), path, type, value); }
+            else { result = access._readStructUnion(receiver, owner.Fqn(), path, type, target); }
+        } else if (setter) {
+            ctx.Emit(new FieldSetInstr(receiver, backing, value));
+        } else {
+            result = access._readClassUnion(receiver, backing, type, target);
+        }
+        bool returnsValue = !setter && !sret;
+        ctx.EndBlock(new RetTerm(returnsValue, returnsValue ? result : null));
+        string[] parameters = new string[paramCount];
+        if (!isStatic) { parameters[0] = "?"; }
+        if (setter) { parameters[paramCount - 1] = typeName; }
+        IrLineEntry[] lines = this._g.IsRelease ? new IrLineEntry[0]
+            : new IrLineEntry[] { new IrLineEntry(0, 0, line, false, null, 0) };
+        if (!isStatic) { ctx.Locals.Put("this", receiver); }
+        if (setter) { ctx.Locals.Put("value", value); }
+        IrLocalVarEntry[] locals = this._g.IsRelease ? new IrLocalVarEntry[0] : ctx.SnapshotLocals();
+        var function = new IrFunction(name, paramCount, setter ? "void" : typeName, isStatic, ctx.Blocks,
+            ctx.BlockCount, ctx.MaxReg, "Interp", parameters, paramCount, ctx.RegTags, ctx.RegTagCount,
+            lines, lines.Length, locals, locals.Length);
+        if (sret) { function.MethodFlags = IrGenFacts.MethodFlagSret; }
+        return function;
+    }
+}
