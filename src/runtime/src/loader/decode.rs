@@ -46,7 +46,14 @@ pub(crate) fn decode_program_bytes_cached(
     bytes: &[u8], cache: Option<&super::ImageCache>,
 ) -> anyhow::Result<DecodedProgram> {
     match cache {
-        Some(cache) => cache.program_for(&super::content_id(bytes), || decode_program_bytes(bytes)),
+        Some(cache) => {
+            // Every handout wraps the shared definitions afresh, so the per-VM side tables the
+            // decode computed — the superinstruction tails — start empty. Build them here, or
+            // a package handed out by the cache runs without fusion.
+            let mut decoded = cache.program_for(&super::content_id(bytes), || decode_program_bytes(bytes))?;
+            package::build_block_indices_with_fusion(&mut decoded.module, FUSION_INPUTS);
+            Ok(decoded)
+        }
         None => decode_program_bytes(bytes),
     }
 }
