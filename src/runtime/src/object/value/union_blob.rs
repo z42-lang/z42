@@ -9,7 +9,7 @@ const LOCK_COUNT: usize = 64;
 static LOCKS: [Mutex<()>; LOCK_COUNT] = [const { Mutex::new(()) }; LOCK_COUNT];
 
 pub(crate) fn is_storage_name(name: &str) -> bool {
-    name.starts_with("$union.")
+    name.starts_with("$union.") && !name.ends_with("[]")
 }
 
 pub(crate) fn read(cells: &Cells, offset: usize, bytes: &mut [u8]) -> Result<()> {

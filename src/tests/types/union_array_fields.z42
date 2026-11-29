@@ -1,0 +1,95 @@
+namespace UnionArrayFields;
+
+union Tiny { Empty, Pair(byte, byte) }
+union Entry { Empty, Item(Item) }
+
+class Item {
+    public int Id;
+    public Item(int id) { Id = id; }
+}
+
+class Cache {
+    private Tiny[] _items = new Tiny[] { Tiny.Pair(1, 2) };
+    internal Entry[] Items;
+    internal static var Shared = new Entry[2];
+
+    internal Tiny[] TinyItems() => _items;
+}
+
+struct Batch {
+    internal Entry[] Items;
+    internal static Tiny[] Shared;
+}
+
+class Container {
+    internal Batch Batch;
+}
+
+class Watch {
+    internal WeakHandle Item;
+}
+
+Entry MakeEntry(Watch watch, int id) {
+    var item = new Item(id);
+    watch.Item = WeakHandle.MakeWeak(item);
+    return Entry.Item(item);
+}
+
+void Populate(Cache cache, Watch watch, int id) {
+    cache.Items = new Entry[2];
+    cache.Items[1] = MakeEntry(watch, id);
+}
+
+void CheckLive(Cache cache, Watch watch, int id) {
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Item) != null);
+    if (cache.Items[1] is Entry.Item(item)) { Assert.Equal(id, item.Id); }
+    else { Assert.True(false); }
+}
+
+void CheckStructCopies() {
+    var batch = default(Batch);
+    Assert.True(batch.Items == null);
+    Assert.True(Batch.Shared == null);
+    Batch.Shared = new Tiny[1];
+    Batch.Shared[0] = Tiny.Pair(2, 3);
+    Assert.True(Batch.Shared[0] is Tiny.Pair(2, 3));
+
+    batch.Items = new Entry[1];
+    var copy = batch;
+    var container = new Container();
+    container.Batch = copy;
+    batch.Items = new Entry[1];
+    Assert.True(batch.Items != copy.Items);
+    Assert.True(container.Batch.Items == copy.Items);
+    container.Batch.Items[0] = Entry.Item(new Item(18));
+    if (copy.Items[0] is Entry.Item(item)) { Assert.Equal(18, item.Id); }
+    else { Assert.True(false); }
+    Assert.True(batch.Items[0] is Entry.Empty);
+}
+
+void Main() {
+    CheckStructCopies();
+    var cache = new Cache();
+    Assert.True(cache.Items == null);
+    Assert.True(cache.TinyItems()[0] is Tiny.Pair(1, 2));
+    Assert.True(Cache.Shared[1] is Entry.Empty);
+    Cache.Shared[0] = Entry.Item(new Item(5));
+    if (Cache.Shared[0] is Entry.Item(item)) { Assert.Equal(5, item.Id); }
+    else { Assert.True(false); }
+
+    var watch = new Watch();
+    GC.ForceCollect();
+    Populate(cache, watch, 42);
+    CheckLive(cache, watch, 42);
+    cache.Items[1] = Entry.Empty;
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Item) == null);
+
+    Populate(cache, watch, 43);
+    CheckLive(cache, watch, 43);
+    cache.Items = null;
+    GC.ForceCollect();
+    Assert.True(cache.Items == null);
+    Assert.True(WeakHandle.Upgrade(watch.Item) == null);
+}

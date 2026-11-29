@@ -329,7 +329,10 @@ union 的 `switch` 表达式和语句需要覆盖所有分支及其载荷值，�
 具体 union 可用作数组元素，也可用作同包非泛型类的 `private` 或 `internal` 实例字段和静态字段。数组和字段的默认值选择首分支并使用默认载荷，读取取得独立的 union 值。静态字段遵循同类其他字段的初始化顺序。分支含引用时，复制保留对同一对象的引用。相同类型的数组可以用 `Array.CopyRange` 批量复制。
 
 各分支均无引用载荷的具体 union 也可用作同包非泛型 `struct` 的 `private` 或 `internal` 实例字段。union 按其大小和对齐直接存入结构体，复制结构体会同时复制它的 union 字段。含引用载荷的 union 作为结构体成员需要活动分支的 GC 布局支持。
-结构体成员、泛型和公开或跨包签名仍报告 `E0501`。反射和数组的 `GetValue`、`SetValue` 需要装箱支持。
+
+同包非泛型类和结构体的 `private` 或 `internal` 实例字段及静态字段可以使用 `U[]`。字段默认值为 `null`，复制字段或复制它所属的结构体会共享同一数组。分支含引用的具体 union 也可作为这类数组的元素。
+
+含引用载荷的直接 union 结构体字段、union 自动属性、泛型容器中的 union 值及含 union 的公开或跨包签名仍报告 `E0501`。反射和数组的 `GetValue`、`SetValue` 需要装箱支持。
 
 ### 运行期：switch **表达式**落空抛 `SwitchExpressionException`
 
