@@ -304,7 +304,8 @@ impl ScriptObject {
     /// primitive) yields its bytes and no references.
     pub fn boxed_blob(&self) -> (Vec<u8>, Vec<Value>) {
         match self.type_desc.struct_layout_ref() {
-            Some(sl) => self.read_struct_blob(0, sl),
+            Some(sl) if !sl.embedded_unions.is_empty() || sl.union_layout.is_some() => self.read_struct_blob(0, sl),
+            Some(sl) => self.read_blob(0, self.payload_len(), &sl.ref_offsets),
             None => (self.snapshot_fields(), Vec::new()),
         }
     }
