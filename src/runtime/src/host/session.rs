@@ -56,7 +56,6 @@ impl SessionConfig {
             },
             vfs: Arc::clone(&self.vfs),
             search_dirs: Vec::new(),
-            resolver: None,
             file_resolver: self.file_resolver.clone(),
             eager_dependencies: true,
         }
@@ -223,9 +222,9 @@ pub(super) fn run_app(
     match crate::pal::thread::run_with_stack("z42-embedded-run", stack, move || {
         read()?.session(token)?;
         let _sink = io::HostSinkGuard::enter();
-        let outcome = program.invoke_index(function, &[]).map_err(invocation_failure);
-        program.report_on_exit();
-        outcome.map(|_| ())
+        program.run_with_exit_report(|| {
+            program.invoke_index(function, &[]).map_err(invocation_failure).map(|_| ())
+        })
     }) {
         Ok(outcome) => outcome,
         Err(crate::pal::thread::RunError::Panicked) => {

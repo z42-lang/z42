@@ -4,7 +4,7 @@
 
 crate 类型：VM 模块的组合根。内部模块直接编译引用；独立执行组件通过 components 门面接入，独立运行时库通过自身或 native/interop 接口接入。
 
-`src/lib.rs` 编译运行时库 `z42`。`src/main.rs` 是轻量进程入口，加载 native/ 下的 libz42。库内 cli feature 的私有实现读取参数、环境/配置和相对路径，通过 host 的接口运行程序。Cargo 命令用 `-p z42` 选择运行时。
+`src/lib.rs` 编译运行时库 `z42`。`src/main.rs` 是轻量进程入口，加载 native/ 下的 libz42。库内 cli feature 的私有实现读取参数、环境和相对路径，再交给 VM 加载和运行。Cargo 命令用 `-p z42` 选择运行时。
 
 执行 z42 编译产物（`.zbc` / `.zpkg`）。后端：解释器（interp）+ Cranelift JIT（desktop 默认，惰性逐函数编译）；AOT 为桩。
 不含编译器（在 `src/compiler/`）与标准库（在 `src/libraries/`）。
@@ -40,7 +40,7 @@ native 安装器将其聚合成既有统一头，workload 不增加逐模块 inc
 | `exec/state.rs` | `ExecState` 组合每 VM 的引擎注册与代码寿命 |
 | `config/vm_config.rs` | `VmConfig`：门面捕获的构造输入，包含堆策略、大对象门槛与采样设置 |
 | `vm/extensions.rs` | `VmExtensions` 创建前登记与冻结的每 VM Rust 扩展状态，`VmContext::ext` 借用查询 |
-| `host/app.rs` | `host::run_app` 编排一次性装载、入口调用和退出（z42vm / `z42_host_run_app` / wasm `runTestApp` 共用）|
+| `host/session.rs` | Rust 与 C 共用的嵌入会话、句柄和应用启动入口 |
 | `vm/program.rs` / `vm/assembly.rs` | 共享程序会话、首次调用准备与 VM 装配 |
 | `loader/program.rs` | resolver、prelude 与依赖包准备 |
 | `exec/call/entry.rs` | 入口参数与根保护、引擎调用、错误映射 |
@@ -72,7 +72,7 @@ native 安装器将其聚合成既有统一头，workload 不增加逐模块 inc
 | `src/interop/` | 原生提供方注册/查询与 Tier 1 C ABI 编组，见 [`src/interop/README.md`](src/interop/README.md) |
 | `src/components/abi.rs` / `src/components/bridge.rs` | 独立组件共享的同构建协议及核心身份/布局桥，不经 host 转出 |
 | `src/components/` | 内部能力门面、角色绑定、工厂加载、后端选择与每 VM 生命周期，见 [`src/components/README.md`](src/components/README.md) |
-| `src/host/` | CLI 与外部宿主共用的 Rust 加载、调用及应用服务，C ABI 由 `host/ffi.rs` 与同目录的配置、编组代码提供，见 [embedding.md](../../docs/internals/src/runtime/embedding.md) |
+| `src/host/` | Rust 与 C 嵌入的加载、调用和应用服务。C ABI 位于 `host/ffi.rs`，见 [embedding.md](../../docs/internals/src/runtime/embedding.md) |
 | `src/pal/` | 平台抽象层（OS 相关 `#[cfg]` 分支集中处），见 [`src/pal/README.md`](src/pal/README.md) |
 | `src/exec/exception.rs` | 异常对象布局、传播模型与栈迹捕获 |
 

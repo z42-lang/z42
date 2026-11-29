@@ -6,7 +6,7 @@
 //! glue and the wasm-bindgen surface.
 //!
 //! Spec: 变更 add-platform-wasm/ (REVISION),
-//!       docs/internals/src/runtime/embedding.md §6 Tier 3 + §11 ZpkgResolver.
+//!       docs/internals/src/runtime/embedding.md and the FileResolver contract.
 //!
 //! H4 scope: single VM instance, sync invoke, null / i64 / f64 / bool
 //! marshaling. Async, multi-instance, string marshaling tracked in
@@ -41,7 +41,7 @@ extern "C" {
 ///
 /// diagnose-mobile-wasm-embed: a bare wasm panic aborts to `RuntimeError:
 /// unreachable` with NO message — opaque when the embedded test-host (nested
-/// `host::run_app` per golden) traps in-browser. This hook logs the panic's message
+/// an isolated VM per golden) traps in-browser. This hook logs the panic's message
 /// + `file:line` to `console.error` *before* the trap, so Playwright's console
 /// capture (embedded.spec.ts) surfaces the real cause in CI. Dep-light: uses the
 /// `console.error` binding above, not the `console_error_panic_hook` crate.

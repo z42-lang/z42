@@ -36,9 +36,9 @@
 //! use z42::vm::program::LoadedProgram;
 //! ```
 //! ```
-//! use z42::host::resolver::{read_zpkg_namespaces, ZpkgResolver};
-//! let _: Option<&dyn ZpkgResolver> = None;
-//! let _ = read_zpkg_namespaces;
+//! use z42::host::{FileKind, FileResolver};
+//! let _: Option<&dyn FileResolver> = None;
+//! let _ = FileKind::Zpkg;
 //! ```
 //! C handle consumers import the owning host API rather than implementation files:
 //! ```
@@ -57,10 +57,6 @@
 //! ```
 pub use crate::{object::Value, pal::fs::Vfs, metadata::Module};
 pub use crate::diagnostics::{prepare_profiler, profiler_loaded, write_heap_snapshot};
-/// Package resolver contract and resolver-key discovery.
-pub mod resolver {
-    pub use crate::loader::program::{read_zpkg_namespaces, ZpkgResolver};
-}
 /// Process crash reporting for native and Rust hosts.
 pub mod signal {
     pub use crate::composition::install_crash_report as install;
@@ -71,7 +67,6 @@ mod abi_config;
 mod ffi;
 mod marshal;
 pub(crate) mod session;
-mod app;
 pub use z42_zpkg::{ExecMode, image::PackageImage};
 pub use abi_config::{Z42ExecMode, Z42FileRequest, Z42FileResolverFn, Z42FileWriter, Z42_HOST_ABI_VERSION, Z42HostConfig};
 pub use ffi::{
@@ -80,13 +75,10 @@ pub use ffi::{
     z42_host_set_stdout_sink, z42_host_set_stderr_sink, z42_host_last_error,
     install_vfs, z42_host_run_app,
 };
-pub use resolver::{read_zpkg_namespaces, ZpkgResolver};
 pub use crate::loader::{FileKind, FileResolver};
 pub use crate::vm::program::{default_mode, execution_available, LoadOptions, LoadedProgram};
-pub use app::{run_app, RunOpts};
 pub use crate::vm::app_state::{program_args, set_program_args};
 #[cfg(test)] mod embedding_tests;
-#[cfg(test)] mod app_tests;
 
 
 pub use crate::vm::VmExtensions;

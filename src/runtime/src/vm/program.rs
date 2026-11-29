@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     exec::EntryError,
-    loader::{self, program::ZpkgResolver, ImageCache, NativeLoading},
+    loader::{self, ImageCache, NativeLoading},
     metadata::Module,
     object::Value,
     pal::fs::Vfs,
@@ -32,7 +32,6 @@ pub struct LoadOptions {
     pub mode: ExecMode,
     pub vfs: Arc<dyn Vfs>,
     pub search_dirs: Vec<PathBuf>,
-    pub resolver: Option<Arc<dyn ZpkgResolver>>,
     pub file_resolver: Option<Arc<dyn loader::FileResolver>>,
     /// Preload declared imports for hosts that resolve dependency entries before invocation.
     pub eager_dependencies: bool,
@@ -46,7 +45,6 @@ impl Default for LoadOptions {
             mode: default_mode(),
             vfs: crate::pal::fs::default_vfs(),
             search_dirs: Vec::new(),
-            resolver: None,
             file_resolver: None,
             eager_dependencies: false,
         }
@@ -110,7 +108,6 @@ fn load_program_with_components(
         logical_name,
         &*request.vfs,
         request.search_dirs,
-        request.resolver.as_deref(),
         request.file_resolver,
         request.eager_dependencies || matches!(request.mode, ExecMode::Aot),
         image_cache,
@@ -238,10 +235,6 @@ impl LoadedProgram {
         crate::diagnostics::configure_exit_report(&self.ctx, print_stats, stats_json);
     }
 
-    pub(crate) fn report_on_exit(&self) {
-        crate::composition::report_on_exit(&self.ctx);
-    }
-
     pub fn module(&self) -> &Module {
         &self.module
     }
@@ -268,6 +261,12 @@ impl LoadedProgram {
         self.invoke_index(self.resolve_app_entry(entry)?, &[])
             .map(|_| ())
             .map_err(EntryError::into_diagnostic)
+    }
+
+    pub(crate) fn run_with_exit_report<T>(&self, run: impl FnOnce() -> T) -> T {
+        let result = run();
+        crate::composition::report_on_exit(&self.ctx);
+        result
     }
 
     pub(crate) fn invoke_index(

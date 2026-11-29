@@ -1,4 +1,4 @@
-//! Command-line host implementation; loading and execution use the host API.
+//! Command-line host implementation. Program loading and execution belong to the VM.
 use anyhow::Result;
 use clap::{Parser, ValueEnum};
 
@@ -190,7 +190,7 @@ pub(crate) fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Re
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     // app-config 层：显式 `Z42_APP_CONFIG` 优先，解析不出内容则回落到 app 自己旁边的
     // 侧车（app-config-follows-the-app）。推导必须发生在**装配**期——配置在
-    // OnceLock 里 boot 后冻结，`host::run_app` 那时再想加一层就晚了。
+    // OnceLock 在 boot 后冻结，先读应用配置再加载程序。
     // app 侧车同时携带 `[runtime]`（旋钮）与 `[properties]`（应用自定义配置）。
     // 判据与回落的理由见 `config::load_app_config_tables`（嵌入入口共用同一份实现）。
     let (app_table, app_props) = z42::config::load_app_config_tables(
@@ -339,23 +339,24 @@ belong to the app and come only from its <app>.runtimeconfig.toml sidecar.");
             }),
     };
 
-    // Shared app-run core (add-embedded-app-run): load the app + execute its
-    // entry — the same core the embedding path (z42-host::run_app) uses.
+    use crate::vm::program::{LoadOptions, LoadedProgram};
     let vfs = z42::pal::fs::default_vfs();
-    let result = z42::host::run_app(
+    let result = LoadedProgram::load_file(
         file,
-        cli.entry.as_deref(),
-        z42::host::RunOpts {
+        LoadOptions {
             mode: effective_mode,
             search_dirs: crate::composition::resolve_search_dirs(file, libs_dir.as_deref(), &*vfs, &cfg),
             vfs,
-            resolver: None,
-            program_args: cli.args.clone(),
-            print_stats: cli.stats.is_some(),
-            stats_json: cli.stats == Some(StatsFormat::Json),
-            exit_after_run: true,
+            ..Default::default()
         },
-    );
+    ).and_then(|program| {
+        program.set_program_args(cli.args.clone())?;
+        program.configure_exit_report(cli.stats.is_some(), cli.stats == Some(StatsFormat::Json));
+        let result = program.run_with_exit_report(|| program.run_entry(cli.entry.as_deref()));
+        // The process is exiting. Let the OS reclaim this VM's resources.
+        std::mem::forget(program);
+        result
+    });
     // runtime-audit P0-4: a fatal VM error (stack overflow) — whatever the run
     // returned — is reported with the z42 call stack and a fixed exit code.
     if let Some(report) = z42::exec::stack_guard::take_report() {

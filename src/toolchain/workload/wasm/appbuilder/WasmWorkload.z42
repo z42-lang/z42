@@ -25,7 +25,7 @@ public class WasmWorkload : WorkloadBase {
 
     /// 生成 web/npm 工程。export 模式跑到此后停。
     public override void GenerateProject(IPipelineContext ctx) {
-        // 1. 渲染 index.html + index.js（经 JS ZpkgResolver 回调加载 app.zpkg）
+        // 1. 渲染 index.html + index.js（经 JS FileResolver 回调加载 app.zpkg）
         // 2. 链 pkg-web / pkg-nodejs
         // 3. app.zpkg + stdlib → js/stdlib/
     }

@@ -134,12 +134,14 @@ fn jit_request_is_rejected_without_the_feature() {
 }
 
 #[test]
-fn resolver_overrides_disk_prelude() {
+fn file_resolver_overrides_disk_prelude_by_file_name() {
     struct Resolver;
-    impl crate::loader::program::ZpkgResolver for Resolver {
-        fn resolve(&self, namespace: &str) -> Option<Vec<u8>> {
-            assert_eq!(namespace, "z42.core");
-            Some(empty_zbc())
+    impl crate::loader::FileResolver for Resolver {
+        fn resolve(&self, name: &str, kind: crate::loader::FileKind) -> anyhow::Result<Option<Vec<u8>>> {
+            assert_eq!(name, "z42.core.zpkg");
+            assert_eq!(kind, crate::loader::FileKind::Zpkg);
+            let package = include_bytes!("../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
+            Ok(Some(package.to_vec()))
         }
     }
     let fs = Arc::new(MemoryFs::new());
@@ -148,8 +150,7 @@ fn resolver_overrides_disk_prelude() {
         mode: ExecMode::Interp,
         vfs: fs,
         search_dirs: vec!["/libs".into()],
-        resolver: Some(Arc::new(Resolver)),
-        file_resolver: None,
+        file_resolver: Some(Arc::new(Resolver)),
         eager_dependencies: true,
         native: Default::default(), allow_profiling: true,
     };
@@ -181,7 +182,7 @@ fn malformed_selected_eager_dependency_fails_during_load() {
         file: "broken.zpkg".into(), namespaces: Vec::new(), symbols: Vec::new(),
     });
     let error = crate::loader::prepare_startup(
-        decoded, None, None, &*fs, vec!["/libs".into()], None, None, true, None,
+        decoded, None, None, &*fs, vec!["/libs".into()], None, true, None,
     )
     .err()
     .expect("must reject a corrupt dependency");
@@ -369,4 +370,113 @@ fn bare_entry_resolves_undeclared_stdlib_package_from_search_dir() {
     let outcome = program.invoke("EngineComponentProbe.CompressionRoundtrip", &[]);
     let value = outcome.expect("compression roundtrip resolves on the default track");
     assert_eq!(value, Some(Value::I64(36)), "1..8 gzip roundtrip sums to 36");
+}
+
+#[test]
+fn file_app_uses_only_explicit_search_directories() {
+    let vfs = Arc::new(MemoryFs::new());
+    vfs.mount("/virtual/app.zbc", empty_zbc());
+    vfs.mount("/virtual/z42.core.zpkg", b"invalid implicit prelude".to_vec());
+    let program = LoadedProgram::load_file("/virtual/app.zbc", LoadOptions {
+        mode: ExecMode::Interp, vfs, ..Default::default()
+    }).unwrap();
+    assert!(program.context().loader().search_dirs_snapshot().is_empty());
+    let error = program.run_with_exit_report(|| program.run_entry(Some("Missing.Main"))).unwrap_err();
+    assert!(error.to_string().contains("function `Missing.Main` not found"), "{error:#}");
+}
+
+#[test]
+fn exit_diagnostics_are_scoped_to_the_application_vm() {
+    use std::{process::Command, sync::Arc};
+
+    const CHILD: &str = "Z42_EXIT_DIAGNOSTICS_TEST_CHILD";
+    let run = |vfs, search_dirs, file: &str, entry: Option<&str>, print_stats| {
+        let program = LoadedProgram::load_file(file, LoadOptions {
+            mode: ExecMode::Interp,
+            vfs,
+            search_dirs,
+            ..Default::default()
+        })?;
+        program.configure_exit_report(print_stats, true);
+        program.run_with_exit_report(|| program.run_entry(entry))
+    };
+    if let Ok(case) = std::env::var(CHILD) {
+        if case == "exit" {
+            let ctx = crate::vm::VmContext::new();
+            crate::diagnostics::configure_exit_report(&ctx, true, true);
+            crate::corelib::io::fs::typed::process_exit(&ctx, 37).unwrap();
+            panic!("the managed exit builtin returned");
+        }
+
+        let vfs = Arc::new(crate::pal::fs::MemoryFs::new());
+        vfs.mount("/empty.zbc", crate::loader::test_support::empty_zbc());
+        let live_vms = crate::vm::vm_cores_snapshot().len();
+        if case == "nested" {
+            let outer = crate::vm::VmContext::new();
+            crate::diagnostics::configure_exit_report(&outer, true, true);
+            let _ = run(vfs, Vec::new(), "/empty.zbc", Some("Missing.Main"), false);
+            crate::composition::report_on_exit(&outer);
+            crate::composition::report_on_exit(&outer);
+            return;
+        }
+        #[cfg(z42_have_embedding_hello)]
+        if case == "return" {
+            let fixture = include_bytes!(concat!(env!("OUT_DIR"), "/embedding_hello.zbc"));
+            let path =
+                std::env::temp_dir().join(format!("z42-exit-report-{}.zbc", std::process::id()));
+            std::fs::write(&path, fixture).unwrap();
+            let result = run(
+                crate::pal::fs::default_vfs(),
+                vec![env!("Z42_EMBEDDING_TEST_LIBS").into()],
+                path.to_str().unwrap(),
+                Some("Embedding.Hello.Main"),
+                true,
+            );
+            std::fs::remove_file(path).unwrap();
+            result.unwrap();
+        }
+        if case == "error" {
+            let _ = run(vfs.clone(), Vec::new(), "/empty.zbc", Some("Missing.Main"), false);
+            let error = run(vfs.clone(), Vec::new(), "/empty.zbc", Some("Missing.Main"), true)
+                .unwrap_err();
+            assert!(error
+                .to_string()
+                .contains("function `Missing.Main` not found"));
+        }
+        let _ = run(vfs, Vec::new(), "/empty.zbc", Some("Missing.Main"), true);
+        assert_eq!(crate::vm::vm_cores_snapshot().len(), live_vms);
+        return;
+    }
+
+    let cases = [
+        ("error", 0, 2),
+        ("exit", 37, 1),
+        ("nested", 0, 1),
+        #[cfg(z42_have_embedding_hello)]
+        ("return", 0, 2),
+    ];
+    for (case, code, expected_reports) in cases {
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "vm::program_tests::exit_diagnostics_are_scoped_to_the_application_vm",
+                "--nocapture",
+            ])
+            .env(CHILD, case)
+            .env_remove("Z42_SAMPLE_HZ")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(code), "{case}: {stderr}");
+        assert!(
+            !String::from_utf8_lossy(&result.stdout).contains("\"allocations\""),
+            "{case}"
+        );
+        let reports: Vec<_> = stderr
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|report| report.get("allocations").is_some())
+            .collect();
+        assert_eq!(reports.len(), expected_reports, "{case}: {stderr}");
+    }
 }

@@ -1,5 +1,4 @@
 //! Discover and read the standard prelude from the resolved search paths.
-use anyhow::Context;
 use std::path::PathBuf;
 
 use super::{
@@ -31,14 +30,14 @@ pub(crate) fn load_prelude(
     fs: &dyn Vfs,
     search_dirs: &[PathBuf],
     cache: Option<&ImageCache>,
-    already_resolved: bool,
+    entry_is_prelude: bool,
 ) -> anyhow::Result<Option<LoadedPrelude>> {
+    if entry_is_prelude {
+        return Ok(None);
+    }
     let mut version_error = None;
     let mut tried_candidate = false;
     for path in prelude_candidates(fs, search_dirs) {
-        if already_resolved {
-            break;
-        }
         tried_candidate = true;
         let canonical_path = path.canonicalize().unwrap_or_else(|_| path.clone());
         let path_str = path.to_string_lossy();

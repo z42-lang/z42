@@ -186,7 +186,7 @@ let program = z42::host::LoadedProgram::load_file(path, options)?;
 program.run_entry(hint)?;
 ```
 
-上述装配（`available!` 折叠 → 显式构造 Core → cctor 登记 → `install_lazy_loader_with_deps` → 种入 lazy loader 的类型/impl）在 `src/runtime/src/vm/assembly.rs::build` 一处完成，`host::run_app` 与嵌入 host（`host/ffi.rs`）共用。
+上述装配（`available!` 折叠 → 显式构造 Core → cctor 登记 → `install_lazy_loader_with_deps` → 种入 lazy loader 的类型/impl）在 `src/runtime/src/vm/assembly.rs::build` 完成。路径加载和嵌入加载通过 `LoadedProgram` 共用这一步。
 
 `Std.Runtime.ModuleSearch.Dirs` 通过 `RuntimeLoader` 在读锁下取得当前搜索目录的快照，释放锁后构造托管数组。
 CLI、Rust 和 C 宿主均查询实际加载器状态；worker 共享同一结果，不同 VM 相互隔离。
@@ -844,8 +844,7 @@ dispatch 的 `module` 填写，同样满足上面的身份不变式 → 这几�
 ### JIT cross-zpkg 调用解析
 
 JIT 按函数**惰性**编译（首次或达调用阈值才编，机制见 [jit.md](jit.md)），槽位按 JIT id（= `FnId`）索引，
-入口模块函数与惰性加载包的函数同一张表。依赖 zpkg 在 interp / JIT 下都是惰性加载（AOT 才在 `host::run_app` 里
-eager 做 transitive BFS 并整体 merge），跨 zpkg 的 callee 不在 entry module 的 `functions` 里，但都有 `FnId`。
+入口模块与依赖包的函数使用同一张表。CLI 的解释器与 JIT 按需加载路径候选，嵌入入口在装配前通过文件回调读取声明的依赖闭包。跨包 callee 在其所属包内定义，也有 `FnId`。
 `jit_call`（[jit/helpers/call.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/crates/z42-jit/src/jit/helpers/call.rs)）：
 
 1. **取 id**：烘焙的 `method_id` → 站点 `method_tokens` 单元 → 都没有时按名绑定：解码名字、调 interp 的
@@ -924,10 +923,7 @@ offset = vm.strings.append(take(artifact.module.string_pool))   // 首个 id
 
 ### `z42.core` 永不经过懒加载
 
-`z42.core.zpkg` 在 `host::run_app` 的 5.1b 阶段就被 eager 加载并 merge 进 main
-module。`initially_loaded_zpkgs` 含 `"z42.core.zpkg"`，所以 LazyLoader
-的 `declared_zpkgs` 根本不含它。这保证 prelude 语义（所有 `Std.*` 符号
-启动即可用）。
+`z42.core.zpkg` 在 `loader::prepare_startup` 阶段由文件回调或显式目录读取，并在 VM 装配时登记。已加载文件名写入 `initially_loaded_zpkgs`，惰性加载器复用这份记录。
 
 ### 两阶段类型加载：cross-zpkg subclass 字段继承
 
@@ -1313,8 +1309,8 @@ match callee_value {
   加载程序的执行模式由 `LoadOptions.mode` 指定。
   **z42vm CLI 默认 = jit**（built `--features jit`
   时；jit-less 构建如 wasm 回落 interp）。`--mode interp|jit` 显式覆盖。
-  注意：嵌入式 C 入口 `z42_host_invoke` 按会话加载程序时选定的模式分发。一次性运行 `host::run_app` 使用调用方传入的 `RunOpts.mode`，C 一次性入口 `z42_host_run_app` 使用 `host::default_mode()`。
-- **AOT**：未实现（`host::LoadedProgram::run_entry` 对 `ExecMode::Aot` 直接报错；`host::run_app` 里已有 eager 预加载分支）
+  `z42_host_invoke` 与 `z42_host_run_app` 都使用会话配置选定的模式。CLI 通过 `LoadOptions.mode` 交付解析后的执行模式。
+- **AOT**：程序准备阶段会预加载依赖。执行请求仍报告 AOT 后端不可用。
 
 两种后端共享：
 - `Module` / `Function` / `Instruction` 数据结构

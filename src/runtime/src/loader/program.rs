@@ -8,7 +8,6 @@ use super::{
     build_block_indices,
     dependency_candidates::build_declared_candidates,
     eager::load_eager_dependencies,
-    decode_program_bytes_cached,
     package::{build_func_index, prepare_module},
     prelude::{load_prelude, PRELUDE_FILE},
     DecodedProgram, ZpkgCandidate,
@@ -45,27 +44,6 @@ pub(crate) fn prepare_program_availability(
     Some(stats)
 }
 
-/// Resolve a namespace name (as written in z42 source, e.g. `"Std.IO"`
-/// or `"z42.core"`) to its zpkg bytes.
-///
-/// Return `None` to signal "this resolver doesn't know about that
-/// namespace"; the runtime continues with the next fallback (typically
-/// `search_paths`).
-pub trait ZpkgResolver: Send + Sync {
-    fn resolve(&self, namespace: &str) -> Option<Vec<u8>>;
-}
-
-/// Read a package's resolver keys: its nonempty package name, then NSPC namespaces.
-pub fn read_zpkg_namespaces(bytes: &[u8]) -> anyhow::Result<Vec<String>> {
-    let info = crate::zpkg::reader::read_zpkg_meta(bytes)?;
-    let mut keys = Vec::with_capacity(info.namespaces.len() + 1);
-    if !info.name.is_empty() {
-        keys.push(info.name);
-    }
-    keys.extend(info.namespaces);
-    Ok(keys)
-}
-
 pub(crate) struct PreparedProgram {
     pub(crate) module: Module,
     pub(crate) packages: StartupPackages,
@@ -93,7 +71,6 @@ pub(crate) fn prepare_startup(
     logical_name: Option<&str>,
     fs: &dyn Vfs,
     search_dirs: Vec<PathBuf>,
-    resolver: Option<&dyn ZpkgResolver>,
     file_resolver: Option<Arc<dyn super::FileResolver>>,
     eager_dependencies: bool,
     image_cache: Option<&super::ImageCache>,
@@ -118,7 +95,6 @@ pub(crate) fn prepare_startup(
     // from every eagerly-loaded decoded; seeded into the lazy loader below.
     let mut eager_impl_pairs: Vec<(String, String)> = Vec::new();
 
-    let mut resolved_names = HashSet::new();
     if let Some(resolver) = file_resolver.as_deref() {
         let resolved = super::eager::load_resolved_dependencies(
             resolver,
@@ -131,47 +107,12 @@ pub(crate) fn prepare_startup(
             eager_impl_pairs.extend(program.impl_pairs.iter().cloned());
             programs.push(program);
         }
-    } else if let Some(resolver) = resolver {
-        let mut queue = std::collections::VecDeque::from(["z42.core".to_owned()]);
-        queue.extend(entry_program.import_namespaces.iter().cloned());
-        queue.extend(
-            entry_program
-                .dependencies
-                .iter()
-                .flat_map(|d| d.namespaces.iter().cloned()),
-        );
-        let mut visited = HashSet::new();
-        while let Some(namespace) = queue.pop_front() {
-            if !visited.insert(namespace.clone()) {
-                continue;
-            }
-            let Some(bytes) = resolver.resolve(&namespace) else {
-                continue;
-            };
-            let decoded =
-                decode_program_bytes_cached(&bytes, image_cache).with_context(|| {
-                    format!("zpkg_resolver returned malformed bytes for namespace `{namespace}`")
-                })?;
-            initially_loaded_zpkgs.push(format!("{namespace}.zpkg"));
-            if !resolved_names.insert(blake3::hash(&bytes)) {
-                continue;
-            }
-            queue.extend(decoded.import_namespaces.iter().cloned());
-            queue.extend(
-                decoded
-                    .dependencies
-                    .iter()
-                    .flat_map(|d| d.namespaces.iter().cloned()),
-            );
-            loaded_for_replay.push((namespace, Some(bytes.len() as u64)));
-            eager_impl_pairs.extend(decoded.impl_pairs.iter().cloned());
-            programs.push(decoded);
-        }
-    }
-    let prelude_resolved = initially_loaded_zpkgs
-        .iter()
-        .any(|name| name == PRELUDE_FILE);
-    if let Some(prelude) = load_prelude(fs, &search_dirs, image_cache, prelude_resolved)? {
+    } else if let Some(prelude) = load_prelude(
+        fs,
+        &search_dirs,
+        image_cache,
+        initially_loaded_zpkgs.iter().any(|name| name == PRELUDE_FILE),
+    )? {
         let byte_size = std::fs::metadata(&prelude.path).ok().map(|m| m.len());
         loaded_for_replay.push((PRELUDE_FILE.to_owned(), byte_size));
         eager_impl_pairs.extend(prelude.decoded.impl_pairs.iter().cloned());
@@ -193,7 +134,6 @@ pub(crate) fn prepare_startup(
             &search_dirs,
             &entry_program,
             image_cache,
-            resolver.is_some(),
             &mut loaded_paths,
             &mut initially_loaded_zpkgs,
         )? {

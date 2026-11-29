@@ -230,7 +230,7 @@ pub mod typed {
     }
 
     /// `Std.Runtime.Runtime.LoadZpkg(string)` — DEFERRED 桩:按逻辑名动态加载 zpkg
-    /// 的 VM 入口尚未实现(workload 派发由宿主侧 ZpkgResolver 走,见 load-context.md)。
+    /// 的 VM 入口尚未实现，workload 由宿主解析与派发。
     #[builtin(name = "__load_zpkg")]
     pub fn load_zpkg(_name: &Value) -> Result<(), BuiltinError> {
         Err(not_implemented("__load_zpkg"))
