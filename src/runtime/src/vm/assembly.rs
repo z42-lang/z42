@@ -47,10 +47,12 @@ pub(crate) fn build(
     Ok(ctx)
 }
 
-/// File system and package inputs for a prepared entry module.
+/// File system, package and host-output inputs for a prepared entry module.
 pub(crate) struct ProgramInputs {
     pub vfs: std::sync::Arc<dyn crate::pal::fs::Vfs>,
     pub packages: crate::loader::StartupPackages,
+    /// The loading host's output sinks; empty for the CLI and the bare constructors.
+    pub host_sinks: crate::pal::console::HostSinks,
 }
 
 fn build_context(mut module: Module, inputs: ProgramInputs,
@@ -70,6 +72,7 @@ fn build_context(mut module: Module, inputs: ProgramInputs,
         Default::default(),
         crate::exec::EngineRegistry::new(None),
         freeze_extensions,
+        inputs.host_sinks,
     );
     // Entry types register initialization facts before any use. The lazy loader
     // does the same when additional types become visible.

@@ -153,7 +153,6 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 | 组合根分散且成环 | `composition.rs`、`vm/defaults.rs`、`vm/mod.rs`、`vm/wiring.rs`、`vm/assembly.rs` 各有一段构造；`vm` 反向引用 `composition`；每次 load 都调 `init_runtime_config` 并丢弃错误 | 构造与析构次序没有单一所有者。目标：构造入口归 vm，进程配置在会话建立时安装一次 |
 | 活 VM 注册表在诊断里 | `diagnostics/crash_report.rs` 的 `VM_CORES`，由 `vm/wiring.rs` 登记 | diagnostics 因此依赖 vm、gc、threads。目标：注册表归 vm，崩溃报告只留信号处理 |
 | mutator 挂接没有 RAII | `vm/mod.rs` 里 `register_context` 与 `attach_mutator` 是两次调用；`threads/state.rs` 的 `VmContextPtr` 手写 `Send` / `Sync` | 目标：一个守卫完成注册、挂接与撤销 |
-| 宿主输出契约在内置库里 | `corelib/io/mod.rs` 的 `HostSinks` 与线程局部 `HOST_SINK_ACTIVE`，只有调用宿主入口的线程置位 | worker 线程的 `Console` 输出绕过宿主 sink。目标：每 VM 属性，归 host |
 | Monitor 的数据与行为分离 | 数据在 `object/monitor.rs`，`impl Monitor` 在 `threads/monitor.rs` 并引用 `VmContext`、`Blocking` | 目标：状态机回 object，阻塞适配留 corelib |
 | 编译器发射的 VM 语义 builtin 住在 corelib | `corelib/core/union_frame.rs`、`corelib/core/convert.rs` 里的 `__union_*`、`__box_*` 转发回 `exec::ops` | 调用路径多绕一层 builtin 表。目标：归 exec 自有的描述符模块 |
 | 测试门面进入生产代码 | 解释器经 `#[path]` 编进核心 crate（`lib.rs`），`z42_test_facade`；`components/backends.rs` 的 `cfg(test)` 枚举变体与 `registry()` 预注册 | 单测走的不是生产装配路径。目标：解释器采用 JIT 的测试配方后删除门面 |

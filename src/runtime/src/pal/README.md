@@ -19,7 +19,7 @@ runtime 其余模块**零 cfg 调用** OS 服务。每个 concern 提供平台�
 | `process.rs` | `exit_code()`、`own_process_group()`、`ProcessTree`（超时杀整棵进程树）、`find_executable()` |
 | `random.rs` | `fill()` —— OS CSPRNG |
 | `dynlib.rs` | 脚本扩展支持性、文件名/候选平台布局、同目录探测、映像地址查询及 `Library` 开库/符号 OS 原语；缓存和进程代码保活归 loader/code |
-| `console.rs` | 区分有效 console 输入与交互终端；移动端、浏览器及无输入句柄的宿主不访问 stdin |
+| `console.rs` | 区分有效 console 输入与交互终端（移动端、浏览器及无输入句柄的宿主不访问 stdin）；`HostSinks`：宿主重定向 `Console` 输出的 sink 单元，会话持有、每 VM 克隆 |
 | `mem.rs` | 页大小、GC chunk 页的 `decommit` / `recommit` |
 | `thread.rs` | 栈边界、`current_token()`、`run_with_stack()` |
 | `time.rs` | `HAS_CLOCK`、`monotonic_us()` / `monotonic_ns()`、`wall_unix_ms()` / `wall_unix_ns()` |

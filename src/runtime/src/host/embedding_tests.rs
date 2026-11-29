@@ -26,7 +26,6 @@ use super::{abi_config, session};
 use super::error::Z42HostStatus;
 use super::*;
 use super::Z42Module;
-use crate::vm::VmContext;
 #[cfg(z42_have_embedding_hello)]
 use super::Z42Entry;
 
@@ -108,10 +107,14 @@ fn initialize_twice_returns_already_init() {
 }
 
 fn assert_host_sinks_receive_output(capture: &StdoutCapture) {
-    let ctx = VmContext::new();
-    let _active = crate::corelib::io::HostSinkGuard::enter();
-    let _ = crate::corelib::io::typed::println(&ctx, &Value::I64(17)).unwrap();
-    let _ = crate::corelib::io::typed::eprintln(&ctx, &Value::I64(23)).unwrap();
+    // The session's sinks are what every VM it loads writes to; a duplicate initialize
+    // must have left the first session's sinks in place.
+    let sinks = match session::current().ok().and_then(|token| session::sinks_for_test(token).ok()) {
+        Some(sinks) => sinks,
+        None => panic!("the session and its sinks must survive a duplicate initialize"),
+    };
+    sinks.get(false).unwrap().write(b"17\n");
+    sinks.get(true).unwrap().write(b"23\n");
     assert_eq!(&*capture.bytes.lock().unwrap(), b"17\n23\n");
 }
 

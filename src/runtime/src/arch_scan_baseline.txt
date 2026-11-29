@@ -47,7 +47,6 @@ cell exec z42-zpkg 16
 cell gc object 28
 cell gc pal 6
 cell host config 2
-cell host corelib 3
 cell host diagnostics 1
 cell host exec 1
 cell host interop 1

@@ -9,7 +9,7 @@ fn construct_uses_supplied_extension_factory() {
         extensions.freeze()
     }
     let ctx = super::construct(None, crate::pal::fs::default_vfs(), Default::default(),
-        crate::exec::EngineRegistry::new(None), injected);
+        crate::exec::EngineRegistry::new(None), injected, Default::default());
     assert_eq!(ctx.ext::<String>().map(String::as_str), Some("injected"));
     assert!(crate::corelib::application::state(&ctx).is_err());
 }
@@ -292,5 +292,5 @@ fn safepoint_policy_is_per_vm_and_shared_by_worker_resets() {
 fn configured_context(module: Option<std::sync::Arc<crate::metadata::Module>>, vfs: std::sync::Arc<dyn crate::pal::fs::Vfs>,
     extensions: crate::vm::ExtensionState, config: crate::config::VmConfig,
     protocol: ObjectProtocol<VmContext, BuiltinError>) -> std::pin::Pin<Box<VmContext>> {
-    super::with_config(module, vfs, extensions, config, protocol, crate::components::api::engine_registry())
+    super::with_config(module, vfs, extensions, config, protocol, crate::components::api::engine_registry(), Default::default())
 }
