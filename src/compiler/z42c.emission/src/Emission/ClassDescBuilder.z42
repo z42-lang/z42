@@ -284,9 +284,8 @@ public sealed partial class ClassDescBuilder {
                         && !(fsy.FieldType is Z42UnknownType)) {
                     tn = SigTypeNames.OfResolved(fsy.FieldType);
                 }
-                if (PackedUnion.HasFieldStorage(ctd, fsy)) {
-                    tn = PackedUnion.StorageName(UnionCaseSymbol.UnionOf(fsy.FieldType).Fqn());
-                }
+                string unionStorage = PackedUnion.FieldStorageName(ctd, fsy);
+                if (unionStorage != "") { tn = unionStorage; }
                 bool isStatic = fsy != null && fsy.IsStatic;
                 if (isStatic) {
                     if (sfcount == sfields.Length) {

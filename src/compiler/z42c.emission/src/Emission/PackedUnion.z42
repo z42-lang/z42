@@ -17,15 +17,34 @@ internal static class PackedUnion {
     }
 
     internal static bool IsInlineField(Z42ClassType owner, FieldSymbol field) {
-        return owner != null && !owner.IsStruct && PackedUnion.HasFieldStorage(owner, field) && !field.IsStatic;
+        return PackedUnion._canStoreField(owner, field) && !owner.IsStruct && !field.IsStatic
+            && PackedUnion.HasInlineStorage(field.FieldType);
     }
 
-    internal static bool HasFieldStorage(Z42ClassType owner, FieldSymbol field) {
-        if (owner == null || owner.GenericParamCount != 0 || field == null || field.IsProp
-            || field.Visibility == "public" || field.Visibility == "protected"
-            || !PackedUnion.HasInlineStorage(field.FieldType)) { return false; }
-        if (!owner.IsStruct) { return true; }
-        return !field.IsStatic && UnionCaseSymbol.UnionOf(field.FieldType).UnionStorage.ReferenceCount == 0;
+    private static bool _canStoreField(Z42ClassType owner, FieldSymbol field) {
+        return owner != null && owner.GenericParamCount == 0 && field != null && !field.IsProp
+            && field.Visibility != "public" && field.Visibility != "protected";
+    }
+
+    private static bool _hasArrayStorage(Z42Type type) {
+        return type is Z42ArrayType && PackedUnion.HasInlineStorage((type as Z42ArrayType).Elem);
+    }
+
+    internal static string FieldStorageName(Z42ClassType owner, FieldSymbol field) {
+        if (!PackedUnion._canStoreField(owner, field)) { return ""; }
+        Z42Type type = field.FieldType;
+        if (PackedUnion._hasArrayStorage(type)) {
+            return PackedUnion.ValueStorageName((type as Z42ArrayType).Elem) + "[]";
+        }
+        if (!PackedUnion.HasInlineStorage(type)) { return ""; }
+        if (owner.IsStruct && (field.IsStatic || UnionCaseSymbol.UnionOf(type).UnionStorage.ReferenceCount != 0)) {
+            return "";
+        }
+        return PackedUnion.ValueStorageName(type);
+    }
+
+    internal static string ValueStorageName(Z42Type type) {
+        return PackedUnion.StorageName(UnionCaseSymbol.UnionOf(type).Fqn());
     }
 
     internal static bool CheckPackage(SymbolTable symbols, DiagnosticBag diags) {
@@ -45,7 +64,7 @@ internal static class PackedUnion {
             foreach (var name in owner.Fields.Keys()) {
                 var field = owner.Fields.Get(name) as FieldSymbol;
                 if (field != null && PackedUnion.Contains(field.FieldType)
-                    && !PackedUnion.HasFieldStorage(owner, field)) {
+                    && PackedUnion.FieldStorageName(owner, field) == "") {
                     return "union field storage requires runtime layout support";
                 }
             }
@@ -83,9 +102,7 @@ internal static class PackedUnion {
     }
 
     private static bool _nested(Z42Type type) {
-        if (type is Z42ArrayType && PackedUnion.HasInlineStorage((type as Z42ArrayType).Elem)) {
-            return false;
-        }
+        if (PackedUnion._hasArrayStorage(type)) { return false; }
         return UnionCaseSymbol.UnionOf(type) == null && PackedUnion.Contains(type);
     }
 
@@ -147,7 +164,14 @@ internal static class PackedUnion {
         }
         if (expr is BoundBinary) {
             var binary = expr as BoundBinary;
-            return PackedUnion.Contains(binary.Left.Type()) || PackedUnion.Contains(binary.Right.Type());
+            Z42Type left = binary.Left.Type();
+            Z42Type right = binary.Right.Type();
+            if (binary.Op == "==" || binary.Op == "!=") {
+                // Array comparisons use the identity of the array reference.
+                return (PackedUnion.Contains(left) && !PackedUnion._hasArrayStorage(left))
+                    || (PackedUnion.Contains(right) && !PackedUnion._hasArrayStorage(right));
+            }
+            return PackedUnion.Contains(left) || PackedUnion.Contains(right);
         }
         return false;
     }
