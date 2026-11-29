@@ -24,7 +24,7 @@ native 安装器将其聚合成既有统一头，workload 不增加逐模块 inc
 | 文件 | 职责 |
 |------|------|
 | `main.rs` | 唯一 z42vm 启动器；按部署路径动态加载 Core 的 z42_main_v1 入口 |
-| `main_startup.rs` | 命令行宿主的私有启动策略；main_command.rs 解析参数并消费 host 接口 |
+| `main_startup.rs` | 命令行宿主的私有启动策略。main_command.rs 解析参数和搜包目录，交给 VM 的文件启动入口 |
 | `corelib/builtins.rs` | 核心库导出自身描述符，经 interop 的通用目录提供 builtin 查询与执行服务 |
 | `corelib/mod.rs` | 核心库提供 GetType 和默认 ToString 的对象协议绑定；宿主将其注入 VM |
 | `loader/decode.rs` | 门面在函数融合准备时读取进程配置，为公开加载入口与每 VM loader 提供同一惰性输入 |

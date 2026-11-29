@@ -39,8 +39,9 @@
 
 嵌入 VM 保留宿主的 `FileResolver`。应用显式载入 packed 包后，加载器按包内文件名通过该回调解析依赖。包本身可来自应用指定的 VFS 路径或字节。
 
-常用入口为 `decode_program_file`、`decode_program_bytes`、`merge_modules` 和 `LazyLoader`，从 `z42::loader` 导入。调用方仍提供 VFS 与搜索目录；`ModuleSearch.Dirs` 从所属 VM 的加载器查询当前目录快照，worker 共享、不跨 VM 复用；公开入口只汇总拥有者，不在 metadata 中保留加载别名。
-`locate::search_paths` 只组合显式入口、额外路径和 libs，并通过传入 VFS 检查目录；进程环境与默认路径由 main/C/Rust/浏览器等来源实现解析。
+常用入口为 `decode_program_file`、`decode_program_bytes`、`merge_modules` 和 `LazyLoader`，从 `z42::loader` 导入。
+`ModuleSearch.Dirs` 从所属 VM 的加载器查询当前目录快照，worker 共享同一结果。
+桌面启动层用 `locate::search_paths` 从入口、额外路径和 libs 构造目录，再交给 VM 的内部文件启动入口。嵌入的托管包依赖通过 `FileResolver` 读取。
 
 块索引准备在实际重算每个函数的融合侧表时才调用输入来源。门面绑定进程配置，文件、字节、可用性探测与惰性加载共用该读取策略。每 VM 的加载状态只保存函数指针，构造和解码阶段不因这项注入提前读取融合配置。
 

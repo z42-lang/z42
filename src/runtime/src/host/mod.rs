@@ -40,6 +40,14 @@
 //! let _: Option<&dyn FileResolver> = None;
 //! let _ = FileKind::Zpkg;
 //! ```
+//! ```compile_fail
+//! use z42::host::LoadOptions;
+//! let _ = LoadOptions::default().search_dirs;
+//! ```
+//! ```compile_fail
+//! use z42::host::LoadedProgram;
+//! let _ = LoadedProgram::load_file_with_search_dirs;
+//! ```
 //! C handle consumers import the owning host API rather than implementation files:
 //! ```
 //! use z42::host::{Z42Host, Z42Module, Z42Entry};

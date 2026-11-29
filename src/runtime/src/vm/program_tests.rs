@@ -49,6 +49,8 @@ fn program(mode: ExecMode, throws: bool) -> LoadedProgram {
 }
 
 use crate::loader::test_support::empty_zbc;
+const PACKED_FIXTURE: &[u8] =
+    include_bytes!("../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
 
 #[test]
 fn file_and_bytes_share_preparation_and_preserve_input_errors() {
@@ -134,28 +136,28 @@ fn jit_request_is_rejected_without_the_feature() {
 }
 
 #[test]
-fn file_resolver_overrides_disk_prelude_by_file_name() {
-    struct Resolver;
+fn file_resolver_supplies_the_prelude_by_file_name() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Resolver(AtomicUsize);
     impl crate::loader::FileResolver for Resolver {
         fn resolve(&self, name: &str, kind: crate::loader::FileKind) -> anyhow::Result<Option<Vec<u8>>> {
             assert_eq!(name, "z42.core.zpkg");
             assert_eq!(kind, crate::loader::FileKind::Zpkg);
-            let package = include_bytes!("../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
-            Ok(Some(package.to_vec()))
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(Some(PACKED_FIXTURE.to_vec()))
         }
     }
-    let fs = Arc::new(MemoryFs::new());
-    fs.mount(std::path::Path::new("/libs").join("z42.core.zpkg").to_str().unwrap(), b"malformed disk fallback".to_vec());
+    let resolver = Arc::new(Resolver(AtomicUsize::new(0)));
     let options = LoadOptions {
         mode: ExecMode::Interp,
-        vfs: fs,
-        search_dirs: vec!["/libs".into()],
-        file_resolver: Some(Arc::new(Resolver)),
-        eager_dependencies: true,
-        native: Default::default(), allow_profiling: true,
+        file_resolver: Some(resolver.clone()),
+        ..Default::default()
     };
     let program = LoadedProgram::load_bytes(&empty_zbc(), options).unwrap();
     assert!(program.module().functions.is_empty());
+    assert_eq!(resolver.0.load(Ordering::Relaxed), 1);
+    assert!(program.context().loader().search_dirs_snapshot().is_empty());
 }
 
 #[test]
@@ -261,15 +263,13 @@ fn session_cache_shares_definitions_between_programs() {
 #[test]
 #[cfg(z42_have_embedding_hello)]
 fn no_eager_merge_track_registers_packages_and_runs() {
-    let bytes: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedding_hello.zbc"));
+    let path = std::path::Path::new(env!("OUT_DIR")).join("embedding_hello.zbc");
     let libs = std::path::PathBuf::from(env!("Z42_EMBEDDING_TEST_LIBS"));
-    let options = LoadOptions {
-        mode: ExecMode::Interp,
-        search_dirs: vec![libs],
-        ..Default::default()
-    };
-    let program = LoadedProgram::load_bytes(bytes, options)
-        .expect("no-eager-merge track loads");
+    let program = LoadedProgram::load_file_with_search_dirs(
+        path.to_str().unwrap(),
+        vec![libs],
+        LoadOptions { mode: ExecMode::Interp, ..Default::default() },
+    ).expect("no-eager-merge track loads");
     // The stdlib must NOT be merged into the entry module on this track: the
     // entry's own functions stay, cross-package calls resolve through the
     // global FuncTable on first dispatch.
@@ -339,50 +339,23 @@ fn no_eager_merge_unit_registration_lands_in_func_table() {
     );
 }
 
-/// M4 dry-run CI repro shape: bare entry zbc + a single libs search dir
-/// holding the full stdlib (the C component-verify harness's exact shape —
-/// 文件宿主提供 `pkg/libs`, `z42_host_load_bytes(host, NULL, bytes, ...)`). The entry
-/// reaches `Std.Compression.*` with NO declared deps: cross-package symbols
-/// must resolve through the lazy loader's on-demand path on BOTH tracks.
 #[test]
-fn bare_entry_resolves_undeclared_stdlib_package_from_search_dir() {
-    // Needs the built runtime's native dir (z42_compression dylib); the CI
-    // matrix always has it, local bare `cargo test` does not.
-    if std::env::var_os("Z42_NATIVE_PATH").is_none() {
-        eprintln!("skipping: Z42_NATIVE_PATH not set");
-        return;
-    }
-    let wt = std::path::PathBuf::from("/Users/d.s.qiu/Documents/z42-new/wt/host-simplify");
-    let zbc = std::fs::read("/tmp/ecp.zbc").expect("fixture zbc (built by this session)");
-    let libs = wt.join("artifacts/intermediate/libraries/flat/release");
-    let options = LoadOptions {
-        mode: ExecMode::Interp,
-        search_dirs: vec![libs],
-        ..Default::default()
-    };
-    let program = LoadedProgram::load_bytes(&zbc, options).expect("loads");
-    // CI sequence: resolve + invoke Echo three times first (warms the core
-    // package through the same C-harness flow), then the compression probe.
-    for i in 40u64..43 {
-        let outcome = program.invoke("EngineComponentProbe.Echo", &[Value::I64(i as i64)]);
-        assert_eq!(outcome.expect("echo runs").map(|v| match v { Value::I64(n) => n, _ => -1 }), Some((i + (i - 39)) as i64));
-    }
-    let outcome = program.invoke("EngineComponentProbe.CompressionRoundtrip", &[]);
-    let value = outcome.expect("compression roundtrip resolves on the default track");
-    assert_eq!(value, Some(Value::I64(36)), "1..8 gzip roundtrip sums to 36");
-}
-
-#[test]
-fn file_app_uses_only_explicit_search_directories() {
+fn file_app_probes_directories_only_when_the_startup_adapter_supplies_them() {
     let vfs = Arc::new(MemoryFs::new());
     vfs.mount("/virtual/app.zbc", empty_zbc());
-    vfs.mount("/virtual/z42.core.zpkg", b"invalid implicit prelude".to_vec());
-    let program = LoadedProgram::load_file("/virtual/app.zbc", LoadOptions {
-        mode: ExecMode::Interp, vfs, ..Default::default()
-    }).unwrap();
+    let prelude = std::path::Path::new("/virtual").join("z42.core.zpkg");
+    let mut mismatched = PACKED_FIXTURE.to_vec();
+    mismatched[4..6].copy_from_slice(&zpkg::format::ZPKG_VERSION_MAJOR.wrapping_add(1).to_le_bytes());
+    vfs.mount(prelude.to_str().unwrap(), mismatched);
+    let options = || LoadOptions { mode: ExecMode::Interp, vfs: vfs.clone(), ..Default::default() };
+    let program = LoadedProgram::load_file("/virtual/app.zbc", options()).unwrap();
     assert!(program.context().loader().search_dirs_snapshot().is_empty());
     let error = program.run_with_exit_report(|| program.run_entry(Some("Missing.Main"))).unwrap_err();
     assert!(error.to_string().contains("function `Missing.Main` not found"), "{error:#}");
+
+    let error = LoadedProgram::load_file_with_search_dirs("/virtual/app.zbc", vec!["/virtual".into()], options())
+        .err().expect("the desktop startup must load the prelude from the explicit directory");
+    assert!(format!("{error:#}").contains("z42.core.zpkg"), "{error:#}");
 }
 
 #[test]
@@ -391,10 +364,9 @@ fn exit_diagnostics_are_scoped_to_the_application_vm() {
 
     const CHILD: &str = "Z42_EXIT_DIAGNOSTICS_TEST_CHILD";
     let run = |vfs, search_dirs, file: &str, entry: Option<&str>, print_stats| {
-        let program = LoadedProgram::load_file(file, LoadOptions {
+        let program = LoadedProgram::load_file_with_search_dirs(file, search_dirs, LoadOptions {
             mode: ExecMode::Interp,
             vfs,
-            search_dirs,
             ..Default::default()
         })?;
         program.configure_exit_report(print_stats, true);

@@ -20,6 +20,9 @@
 一次性启动使用会话的 `FileResolver` 按逻辑名称准备应用，设置应用参数、调用入口并报告退出。
 工作负载自行决定目录、系统资源或下载来源。CLI 解析文件路径和目录后直接通过 VM 的 `LoadedProgram` 启动。
 
+`LoadedProgram::load_file` 通过 VFS 打开指定入口。Rust 宿主将托管依赖的文件来源交给 `LoadOptions.file_resolver`。
+需要跨包依赖的嵌入程序使用带依赖清单的 packed ZPKG。
+
 需要多次调用时，Rust 使用 `Host::new → load_zbc → resolve_entry → invoke`，由 `Host` 的 Drop 关闭会话。C 使用 `z42_host_initialize → z42_host_load_bytes → z42_host_resolve_entry → z42_host_invoke → z42_host_shutdown`。关闭使会话发出的句柄失效，重新初始化会建立新的会话。
 
 静态宿主通过 [components](../components/README.md) 登记链接的组件工厂。分发头 `z42.h` 汇总宿主和其他模块的 C 声明。

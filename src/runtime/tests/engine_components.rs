@@ -4,10 +4,7 @@
 #[path = "data/file_resolver.rs"]
 mod file_resolver;
 use std::{path::PathBuf, sync::Arc};
-use z42::host::{
-    ExecMode,
-    LoadOptions, LoadedProgram, Value,
-};
+use z42::host::{ExecMode, FileKind, FileResolver, LoadOptions, LoadedProgram, Value};
 use z42::components::bridge::{verification_context, VmContext};
 
 fn input(name: &str) -> PathBuf {
@@ -20,10 +17,25 @@ fn native_loading() -> z42::loader::NativeLoading {
     }
 }
 
+struct DirectoryResolver(PathBuf);
+
+impl FileResolver for DirectoryResolver {
+    fn resolve(&self, name: &str, kind: FileKind) -> anyhow::Result<Option<Vec<u8>>> {
+        match kind {
+            FileKind::Zpkg | FileKind::Zbc => Ok(file_resolver::read_file(&self.0, name)?),
+            FileKind::RuntimeConfig => Ok(None),
+        }
+    }
+}
+
+fn load_fixture(mut options: LoadOptions) -> anyhow::Result<LoadedProgram> {
+    let bytes = std::fs::read(input("Z42_TEST_ENGINE_BYTECODE"))?;
+    options.file_resolver = Some(Arc::new(DirectoryResolver(input("Z42_TEST_ENGINE_LIBS"))));
+    LoadedProgram::load_bytes(&bytes, options)
+}
+
 fn load(mode: ExecMode, native: z42::loader::NativeLoading) -> anyhow::Result<LoadedProgram> {
-    LoadedProgram::load_file(input("Z42_TEST_ENGINE_BYTECODE").to_str().unwrap(), LoadOptions {
-        mode, native, search_dirs: vec![input("Z42_TEST_ENGINE_LIBS")], ..Default::default()
-    })
+    load_fixture(LoadOptions { mode, native, ..Default::default() })
 }
 fn echo(program: &LoadedProgram, value: i64) -> i64 {
     match program.invoke("EngineComponentProbe.Echo", &[Value::I64(value)]).unwrap() {
@@ -38,6 +50,7 @@ fn actual_dynamic_object_protocol_callbacks_and_execution_bridges_agree() {
         for _ in 0..2 {
             assert!(matches!(program.invoke("EngineComponentProbe.ObjectProtocolRoundtrip", &[]).unwrap(), Some(Value::I64(42))));
         }
+        assert!(matches!(program.invoke("EngineComponentProbe.CompressionRoundtrip", &[]).unwrap(), Some(Value::I64(36))));
         if mode == ExecMode::Jit {
             let core = verification_context(&program).core();
             assert!(core.diagnostics().snapshot(core.threads()).jit_methods_compiled > 0);
@@ -118,7 +131,7 @@ fn packaged_c_embedding_host_loads_components_and_shuts_down() {
     type Shutdown = unsafe extern "C" fn(*mut Z42Host) -> Z42HostStatus;
     let path = input("Z42_TEST_ENGINE_COMPONENT_DIR").join(format!("{}z42{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX));
     let bytecode = input("Z42_TEST_ENGINE_BYTECODE");
-    let name = CString::new(bytecode.to_str().unwrap()).unwrap();
+    let name = CString::new(bytecode.file_name().unwrap().to_str().unwrap()).unwrap();
     let bytes = std::fs::read(&bytecode).unwrap();
     let fqn = CString::new("EngineComponentProbe.Echo").unwrap();
     // Keep the C host image through thread exit, including its TLS destructors.
@@ -204,9 +217,9 @@ fn actual_dynamic_profiler_is_lazy_isolated_and_releases_its_core() {
 }
 #[test]
 fn disabled_profiler_fails_only_when_requested() {
-    let program = LoadedProgram::load_file(input("Z42_TEST_ENGINE_BYTECODE").to_str().unwrap(), LoadOptions {
+    let program = load_fixture(LoadOptions {
         mode: ExecMode::Interp, native: native_loading(), allow_profiling: false,
-        search_dirs: vec![input("Z42_TEST_ENGINE_LIBS")], ..Default::default()
+        ..Default::default()
     }).unwrap();
     assert_eq!(echo(&program, 40), 41);
     let error = z42::host::prepare_profiler(verification_context(&program)).unwrap_err().to_string();

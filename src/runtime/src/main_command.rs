@@ -341,11 +341,11 @@ belong to the app and come only from its <app>.runtimeconfig.toml sidecar.");
 
     use crate::vm::program::{LoadOptions, LoadedProgram};
     let vfs = z42::pal::fs::default_vfs();
-    let result = LoadedProgram::load_file(
+    let result = LoadedProgram::load_file_with_search_dirs(
         file,
+        crate::composition::resolve_search_dirs(file, libs_dir.as_deref(), &*vfs, &cfg),
         LoadOptions {
             mode: effective_mode,
-            search_dirs: crate::composition::resolve_search_dirs(file, libs_dir.as_deref(), &*vfs, &cfg),
             vfs,
             ..Default::default()
         },

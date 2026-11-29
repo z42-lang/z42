@@ -19,7 +19,10 @@ use std::{
 };
 
 enum ProgramSource<'a> {
-    File(&'a str),
+    File {
+        path: &'a str,
+        search_dirs: Vec<PathBuf>,
+    },
     Bytes(&'a [u8], Option<&'a str>),
 }
 
@@ -31,10 +34,8 @@ pub struct LoadOptions {
     pub allow_profiling: bool,
     pub mode: ExecMode,
     pub vfs: Arc<dyn Vfs>,
-    pub search_dirs: Vec<PathBuf>,
+    /// Supplies managed package dependencies by their declared names.
     pub file_resolver: Option<Arc<dyn loader::FileResolver>>,
-    /// Preload declared imports for hosts that resolve dependency entries before invocation.
-    pub eager_dependencies: bool,
 }
 
 impl Default for LoadOptions {
@@ -44,9 +45,7 @@ impl Default for LoadOptions {
             allow_profiling: true,
             mode: default_mode(),
             vfs: crate::pal::fs::default_vfs(),
-            search_dirs: Vec::new(),
             file_resolver: None,
-            eager_dependencies: false,
         }
     }
 }
@@ -87,19 +86,24 @@ fn load_program_with_components(
     image_cache: Option<&ImageCache>,
     components: &ComponentInputs,
 ) -> Result<LoadedProgram> {
-    let logical_name = match source {
-        ProgramSource::File(path) => Some(path),
-        ProgramSource::Bytes(_, name) => name,
+    let logical_name = match &source {
+        ProgramSource::File { path, .. } => Some(*path),
+        ProgramSource::Bytes(_, name) => *name,
     };
     if let (Some(name), Some(resolver)) = (logical_name, request.file_resolver.as_deref()) {
         crate::composition::install_resolved_app_config(name, resolver)?;
     }
 
-    let (decoded, path) = match source {
-        ProgramSource::File(path) => (loader::decode_program_file(&*request.vfs, path)?, Some(path)),
+    let (decoded, path, search_dirs) = match source {
+        ProgramSource::File { path, search_dirs } => (
+            loader::decode_program_file(&*request.vfs, path)?,
+            Some(path),
+            search_dirs,
+        ),
         ProgramSource::Bytes(bytes, _) => (
             loader::decode_program_bytes_cached(bytes, image_cache)?,
             None,
+            Vec::new(),
         ),
     };
     let prepared = loader::prepare_startup(
@@ -107,9 +111,9 @@ fn load_program_with_components(
         path,
         logical_name,
         &*request.vfs,
-        request.search_dirs,
+        search_dirs,
         request.file_resolver,
-        request.eager_dependencies || matches!(request.mode, ExecMode::Aot),
+        matches!(request.mode, ExecMode::Aot),
         image_cache,
     )?;
     let jit_config = crate::config::runtime_config_snapshot().jit_config();
@@ -153,8 +157,18 @@ pub struct LoadedProgram {
 }
 
 impl LoadedProgram {
+    /// Load an explicit entry path and any files belonging to its format on the
+    /// supplied VFS. Supply managed dependencies through the file resolver.
     pub fn load_file(path: &str, options: LoadOptions) -> Result<Self> {
-        load_program(ProgramSource::File(path), options, None)
+        Self::load_file_with_search_dirs(path, Vec::new(), options)
+    }
+
+    pub(crate) fn load_file_with_search_dirs(
+        path: &str,
+        search_dirs: Vec<PathBuf>,
+        options: LoadOptions,
+    ) -> Result<Self> {
+        load_program(ProgramSource::File { path, search_dirs }, options, None)
     }
 
     pub fn load_bytes(bytes: &[u8], options: LoadOptions) -> Result<Self> {
