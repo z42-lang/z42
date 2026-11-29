@@ -82,18 +82,21 @@ pub unsafe extern "C" fn jit_mk_clos(
     };
     let frame_ref = &mut *frame;
     let cap_regs  = std::slice::from_raw_parts(caps_ptr, caps_len);
-    let env_vec: Vec<Value> = cap_regs.iter()
+    let captured: Vec<Value> = cap_regs.iter()
         .map(|&r| frame_ref.regs[r as usize].clone())
         .collect();
-
-    // Allocate env via the GC heap so it's tracked as a managed array.
-    let env_val = crate::object::ArrayObj::alloc_frozen(vm_ctx_ref(ctx).heap(), &env_vec);
-    let env = match env_val {
-        Value::Array(rc) => rc,
-        _ => unreachable!("alloc_array must return Value::Array"),
+    // The environment array and the closure block are both allocated on the GC heap; a
+    // strict heap limit turns either refusal into an exception, as in the interpreter.
+    let vm = vm_ctx_ref(ctx);
+    let fn_name = super::baked_str(name_ptr, name_len);
+    let value = match crate::exec::ops::call::make_closure(vm, super::jit_module(ctx), fn_name, fn_id, captured) {
+        Ok(value) => value,
+        Err(crate::exec::ops::call::ClosureAllocError::Thrown(exc)) => { super::set_exception(vm, exc); return 1; }
+        Err(crate::exec::ops::call::ClosureAllocError::Internal(err)) => {
+            super::set_exception(vm, Value::Str(err.to_string().into()));
+            return 1;
+        }
     };
-    // unify-gc-heap PR-2: ClosureData into the GC variable-length region.
-    let value = vm_ctx_ref(ctx).heap().alloc_closure(crate::object::ClosureData { env, fn_id });
     frame_ref.regs[dst as usize] = value;
     0
 }

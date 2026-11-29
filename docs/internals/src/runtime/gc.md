@@ -717,11 +717,13 @@ profiler 返回只持有自有节点、边和名称的写出操作。诊断层�
 - 理由：脚本端 OOM 处理更自然；当前返 Null 后续访问产生 NRE，丢失"why null"信息
 - **实现要点**：
   - `Std.OutOfMemoryException`（`z42.core/src/Exceptions/OutOfMemoryException.z42`）
-  - `exec_object.rs`：`obj_new` alloc 后 Null 检测 → `make_oom_exception`
-  - `exec_array.rs`：`array_new` / `array_new_lit` 同样 OOM 检测
-  - `exec_call.rs`：`mk_clos` env alloc OOM 检测；double-OOM 防卫（disable strict 再 alloc exception 对象）
+  - `exec/ops/obj_new.rs`：`alloc_heap_instance`——解释器与 JIT 的对象堆分配共用，分配返回 `Null` 即抛
+    OOM，构造器不执行
+  - `exec/ops/object/array.rs`：`array_new` / `array_new_lit` 同样 OOM 检测，两引擎共用
+  - `exec/ops/call.rs`：`make_closure`——闭包的环境数组与闭包块两次分配都检测，两引擎共用；
+    double-OOM 防卫（构造异常对象期间暂时关闭 strict）
   - `GC.SetMaxHeapBytes(n)` / `GC.SetStrictOOM(b)` 两个 builtin 暴露给脚本
-- **未覆盖**：JIT 路径 `jit_obj_new` / `jit_array_new` 暂不注入 OOM 检测；详见下文 Deferred 段
+- 两个引擎经同一批分配函数抛同一异常，`interp` 与 `jit` 模式对同一程序行为一致
 
 ### 软引用（SoftHandle）
 - 内存压力下 GC 可主动回收的引用，介于 strong 与 weak 之间
@@ -780,10 +782,3 @@ GC 成熟后，字符串可以从 `Value::Str` primitive 进一步
 - **前置依赖**：L2 泛型落地（`SoftRef<T>` 才能类型安全地返回 `T?`）
 - **触发条件**：L2 泛型稳定后
 - **当前 workaround**：`SoftHandle.Get()` 返回 `object`，调用方 `as T` 向下转型
-
-### gc-oom-jit-path: JIT 路径 OOM 检测
-
-- **触发原因**：JIT helper `jit_obj_new` / `jit_array_new` 直接调用 `heap.alloc_object` / `heap.alloc_array`，未经 interp OOM 检测分支；JIT 路径下 OOM 目前仍返回 `Value::Null` 触发 NRE
-- **前置依赖**：JIT 路径稳定后；需要 JIT helper 能安全调用 `ctx.exec().set_exception`（当前 JIT 生成代码不访问 `VmContext` exception slot）
-- **触发条件**：JIT 路径全面覆盖时，或首次报告 JIT 路径 OOM-related NRE 时
-- **当前 workaround**：`strict_oom` 模式下 JIT 路径 alloc 失败仍抛 `Value::Null`；interp 路径已完整处理

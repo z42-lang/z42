@@ -75,18 +75,10 @@ pub(crate) fn obj_new(
         let frame_id = frame.frame_id(ctx);
         ctx.exec().alloc_stack_object(frame_id, obj)
     } else {
-        let obj_val = ctx.heap().alloc_instance(type_desc, inst_args);
-
-        // add-gc-oom-exception: the allocation returns Null only under strict OOM.
-        // make_oom_exception toggles strict OOM off while building the exception
-        // object (which itself allocates) and restores it after.
-        if matches!(obj_val, Value::Null) {
-            return Ok(Some(crate::exec::exception::make_oom_exception(
-                ctx, module,
-                format!("cannot allocate `{class_name}`: heap limit exceeded"),
-            )));
+        match crate::exec::ops::obj_new::alloc_heap_instance(ctx, module, class_name, type_desc, inst_args) {
+            Ok(value) => value,
+            Err(exc) => return Ok(Some(exc)),
         }
-        obj_val
     };
 
     // `None` = a class without a ctor: the object stays default-initialised.

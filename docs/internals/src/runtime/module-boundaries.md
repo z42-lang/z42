@@ -144,7 +144,7 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 
 | 缺口 | 代码证据 | 影响与目标 |
 |---|---|---|
-| 两后端各写一份同一语义，且已漂移 | JIT 分配不判严格 OOM，闭包环境分配失败走 `unreachable!`（`crates/z42-jit/src/jit/helpers/object.rs`、`closure.rs`），解释器抛 `OutOfMemoryException`；JIT helper 把内部错误降成可捕获的字符串异常（`jit/helpers/mod.rs` 的 `raise`）；歧义判定只在解释器回落路径（`jit/helpers/call.rs`） | JIT 下 OOM 与内部错误的行为不同于解释器。目标：共用实现归 `exec::ops`，两后端只做寄存器适配，helper 状态能表达内部错误 |
+| 两后端各写一份同一语义，且已漂移 | JIT helper 把内部错误降成可捕获的字符串异常（`jit/helpers/mod.rs` 的 `raise`）；歧义判定只在解释器回落路径（`jit/helpers/call.rs`）；`is` / `as` 的外层匹配两后端各一份（`interp/ops/exec_object_isa.rs`、`jit/helpers/object.rs`） | JIT 下内部错误与歧义调用的行为不同于解释器。目标：共用实现归 `exec::ops`，两后端只做寄存器适配，helper 状态能表达内部错误 |
 | 逐包注册体有两份 | `loader/lazy/registry.rs` 的 `load_zpkg_file` 与 `register_loaded_program`；`seed_impls` 与继承补全不收敛的告警只在前者 | `ModuleLoader.Load`、REPL 加载的模块上 `GetInterfaces` 看不到跨包接口。目标：一个 `register_decoded` |
 | 包初始化器的归属判定有两个谓词 | `metadata/statics/cctor.rs`：`pending_module_owns` 精确包含，`failed_module_owning` 走 `module_owns_symbol` | 同一静态字段对两处答案不同。目标：统一用 `module_owns_symbol` |
 | 类型名到描述符的映射有三份 | `Module::type_registry`、`LazyLoader::type_registry`、`TypeTable`；消费点先查入口模块、再查 loader、再按 `base_unmerged` 复查（`exec/ops/obj_new.rs`、`exec/ops/cast.rs` 等） | 继承补全只修 loader 那份，漏复查就读到旧 vtable。目标：loader 注册表是唯一的名字到描述符映射 |
