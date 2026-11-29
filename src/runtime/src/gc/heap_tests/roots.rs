@@ -242,6 +242,22 @@ fn a_strong_handle_anchors_its_target_across_a_collection() {
     assert_eq!(alive, 1, "a strong GC handle must keep its target alive across a collection");
 }
 
+/// A diagnostic walk reports the roots the collector marks: pinned roots plus the targets of
+/// strong handles. A heap snapshot built from `for_each_root` must not leave the handles out.
+#[test]
+fn strong_handle_targets_are_enumerated_as_roots() {
+    use crate::gc::types::GcHandleKind;
+    let heap = Heap::default();
+    let strong = heap.alloc_object(dummy_type_desc("Anchored"), vec![], NativeData::None);
+    assert_ne!(heap.handle_alloc(&strong, GcHandleKind::Strong), 0);
+    let weak = heap.alloc_object(dummy_type_desc("NotAnchored"), vec![], NativeData::None);
+    assert_ne!(heap.handle_alloc(&weak, GcHandleKind::Weak), 0);
+
+    let mut roots = 0;
+    heap.for_each_root(&mut |_| roots += 1);
+    assert_eq!(roots, 1, "pinned roots plus strong handle targets; a weak handle is not a root");
+}
+
 /// The other side of the contract: a **weak** handle must *not* anchor. Without this, "fix the
 /// strong case" could be done by anchoring every slot, which would silently break `AllocWeak`.
 #[test]

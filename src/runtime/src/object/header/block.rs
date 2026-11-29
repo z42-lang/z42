@@ -73,10 +73,12 @@ impl BlockType {
 const TAG_BITS: u32 = 3;
 /// Mask selecting the [`BlockType`] bits of a `type_tag` byte.
 const TAG_MASK: u8 = (1 << TAG_BITS) - 1;
-/// Bit offset of the packed `gen_age` inside a `type_tag` byte.
-const AGE_SHIFT: u32 = TAG_BITS;
+/// Bit offset of the packed `gen_age` inside a `type_tag` byte. Compiled code reads
+/// these three constants through `obj_jit_layout`; they are defined here only.
+pub const AGE_SHIFT: u32 = TAG_BITS;
 /// Mask (post-shift) selecting the `gen_age` bits. **Two bits — ages above 3 do not fit.**
-const AGE_MASK: u8 = 0b11;
+pub const AGE_MASK: u8 = 0b11;
+const _: () = assert!(AGE_MASK.count_ones() as u32 + AGE_SHIFT <= 8);
 
 /// `BlockType::Str` only: the string's bytes are all ASCII (so char index == byte index
 /// and the char count is the byte length). Set once on a freshly written string block

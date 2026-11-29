@@ -667,7 +667,7 @@ diff `RecentPauses()` 与上次调用结果也能算 incremental
 ```
 pass 1: iterate_live_objects → assign V8 node ids (odd 2k+1), emit NodeRecs
 pass 2: for each node, read field / array references → emit Property / Element EdgeRecs
-pass 3: for_each_root → emit Shortcut edges from synthetic root (id=0)
+pass 3: for_each_root（pinned roots 与强句柄的目标，与回收同一个根集）→ emit Shortcut edges from synthetic root (id=0)
 ```
 
 **节点 / 边类型映射**：
