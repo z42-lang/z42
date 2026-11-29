@@ -71,7 +71,12 @@ pub unsafe extern "C" fn jit_obj_new(
     let site_args = crate::exec::type_param_env::TypeParamEnv::new(&[], frame_ref.regs.first())
         .instantiate(vm, site_args);
     let inst_args = instance_type_args(site_args, &type_desc);
-    let obj_val = vm.heap().alloc_instance(type_desc, inst_args);
+    // A strict heap limit refuses the allocation: the exception is raised here and the
+    // constructor never runs, the same as the interpreter.
+    let obj_val = match crate::exec::ops::obj_new::alloc_heap_instance(vm, module, class_name, type_desc, inst_args) {
+        Ok(value) => value,
+        Err(exc) => { set_exception(vm, exc); return 1; }
+    };
 
     // runtime-jit-tiering Phase 1b: tiered ctor. Compiled (or compiling at the threshold) →
     // native, `this` in reg 0 and args straight from the caller's registers; cold /
