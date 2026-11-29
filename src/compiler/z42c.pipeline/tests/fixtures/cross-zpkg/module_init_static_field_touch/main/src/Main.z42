@@ -1,0 +1,9 @@
+// 消费方：**只**读依赖包的静态字段，不调它的函数、不 new 它的类型。
+namespace Demo.ModInitApp;
+
+using Demo.ModInit;
+using Std.IO;
+
+void Main() {
+    Console.WriteLine(Counter.Value.ToString());
+}

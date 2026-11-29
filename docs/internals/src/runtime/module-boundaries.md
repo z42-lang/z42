@@ -145,8 +145,6 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 | 缺口 | 代码证据 | 影响与目标 |
 |---|---|---|
 | 两后端各写一份同一语义，且已漂移 | JIT helper 把内部错误降成可捕获的字符串异常（`jit/helpers/mod.rs` 的 `raise`）；歧义判定只在解释器回落路径（`jit/helpers/call.rs`）；`is` / `as` 的外层匹配两后端各一份（`interp/ops/exec_object_isa.rs`、`jit/helpers/object.rs`） | JIT 下内部错误与歧义调用的行为不同于解释器。目标：共用实现归 `exec::ops`，两后端只做寄存器适配，helper 状态能表达内部错误 |
-| 逐包注册体有两份 | `loader/lazy/registry.rs` 的 `load_zpkg_file` 与 `register_loaded_program`；`seed_impls` 与继承补全不收敛的告警只在前者 | `ModuleLoader.Load`、REPL 加载的模块上 `GetInterfaces` 看不到跨包接口。目标：一个 `register_decoded` |
-| 包初始化器的归属判定有两个谓词 | `metadata/statics/cctor.rs`：`pending_module_owns` 精确包含，`failed_module_owning` 走 `module_owns_symbol` | 同一静态字段对两处答案不同。目标：统一用 `module_owns_symbol` |
 | 类型名到描述符的映射有三份 | `Module::type_registry`、`LazyLoader::type_registry`、`TypeTable`；消费点先查入口模块、再查 loader、再按 `base_unmerged` 复查（`exec/ops/obj_new.rs`、`exec/ops/cast.rs` 等） | 继承补全只修 loader 那份，漏复查就读到旧 vtable。目标：loader 注册表是唯一的名字到描述符映射 |
 | 解码带副作用，依赖包经映像缓存丢失融合尾 | `prepare_module` 在 `loader/package/decode.rs` 与 `loader/program.rs` 各调一次；`loader/image_cache.rs` 命中只恢复 `type_registry` | 入口模块重复分配 TypeId；会话缓存下依赖包没有超级指令。目标：解码纯化，单一 prepare 漏斗 |
 | 一个包的注册编排分散 | `loader/package`、`loader/program.rs`、`vm/assembly.rs`、`loader/runtime_modules.rs`、`loader/lazy`、`metadata/state.rs`、`exec/init.rs`（`register_cctor_of`） | 注册次序没有单一所有者。目标：一个注册漏斗，cctor 登记随描述符 |

@@ -59,6 +59,30 @@ fn bare_std_module_init_does_not_poison_other_packages() {
     );
 }
 
+// 静态字段屏障拿去判归属的是字段 FQN，包的符号集合里只有类型与函数：待运行的包初始化器
+// 与失败终态用同一条归属规则，首次触达是本包的静态字段时初始化器才会跑。
+// 端到端形态见 cross-zpkg 夹具 `module_init_static_field_touch`。
+#[test]
+fn pending_module_init_owns_the_static_fields_of_its_types() {
+    let r = CctorRegistry::default();
+    let m = Arc::new(crate::object::TypeDesc {
+        class_flags: 0, visibility: 0, name: "Demo.MiPending.$Module".to_string(), base_name: None,
+        fields: Vec::new(), field_index: crate::zpkg::NameIndex::new(), vtable: Vec::new(),
+        vtable_index: crate::zpkg::NameIndex::new(), cold: None,
+        id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+    });
+    let owned: FxHashSet<String> = ["Demo.MiPending.Counter", "Demo.MiPending.Ping$0"]
+        .iter().map(|s| s.to_string()).collect();
+    r.register_module_init(&m, owned);
+    let init = "Demo.MiPending.$Module";
+    assert!(r.pending_module_owns(init, "Demo.MiPending.Counter"), "类型");
+    assert!(r.pending_module_owns(init, "Demo.MiPending.Ping$0"), "函数");
+    assert!(r.pending_module_owns(init, "Demo.MiPending.Counter.Value"), "静态字段：剥末段落到它的类型");
+    assert!(r.pending_module_owns(init, "Demo.MiPending.Counter.Get$1"), "静态方法：同上");
+    assert!(!r.pending_module_owns(init, "Demo.MiPendingOther.Value"), "别的包的静态字段");
+    assert!(!r.pending_module_owns("Demo.Other.$Module", "Demo.MiPending.Counter.Value"), "别的包的初始化器");
+}
+
 #[test]
 fn module_pseudo_type_is_recognised_by_suffix() {
     // 编译器侧合成 `<ns>.$Module`；无 namespace 时就是裸 `$Module`。

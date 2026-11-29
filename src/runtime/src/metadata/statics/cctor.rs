@@ -325,12 +325,17 @@ impl CctorRegistry {
     /// `sym_fq`. The call barrier asks this to fire ONLY the module the
     /// touched symbol belongs to — "first touch of THIS package's code" is
     /// the documented module-initializer semantics.
+    ///
+    /// `sym_fq` arrives as a function, a type or a static field; the package's
+    /// symbol set holds functions and types, so ownership is decided by
+    /// [`module_owns_symbol`] (trailing segments stripped), the same rule as
+    /// [`Self::failed_module_owning`].
     pub fn pending_module_owns(&self, init_name: &str, sym_fq: &str) -> bool {
         self.module_inits
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .any(|e| e.desc.name == init_name && e.owned.contains(sym_fq))
+            .any(|e| e.desc.name == init_name && module_owns_symbol(&e.owned, sym_fq))
     }
 
     pub fn failed_module_owning(&self, sym_fq: &str) -> Option<Arc<crate::object::TypeDesc>> {
