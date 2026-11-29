@@ -2,9 +2,8 @@ pub(crate) mod buffer;
 pub mod fs;
 
 use crate::exec::builtin_abi::Blocking;
-use std::cell::{Cell, RefCell};
-use std::os::raw::{c_char, c_void};
-use std::sync::RwLock;
+use crate::vm::VmContext;
+use std::cell::RefCell;
 
 // ── R2 完整版 — TestIO sink dispatch ───────────────────────────────────────
 //
@@ -20,124 +19,11 @@ use std::sync::RwLock;
 thread_local! {
     static STDOUT_SINKS: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
     static STDERR_SINKS: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
-
-    // Embedding-API hookup (add-embedding-api H2 ):
-    // when a host application wraps an `interp::run_*` call inside its
-    // `z42_host_invoke` entry, it sets this flag for the duration of the
-    // call. While set, `route_stdout` / `route_stderr` consult the
-    // process-global host sinks (`HOST_SINKS`)
-    // first; they fall back to the test-IO stack otherwise. This keeps
-    // host-driven invocation isolated from concurrent test-IO captures
-    // running on other threads.
-    static HOST_SINK_ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Process-global stdout / stderr sink installed by the embedding API.
-/// `None` → no host sink configured (the default).
-///
-/// Spec: docs/internals/src/runtime/embedding.md §8 (stdout / stderr 重定向).
-#[derive(Clone, Copy)]
-pub struct HostSink {
-    pub callback: unsafe extern "C" fn(bytes: *const c_char, length: usize, user_data: *mut c_void),
-    pub user_data: *mut c_void,
-}
-
-// `user_data` is opaque to the runtime; the host alone owns its lifetime.
-// The runtime never dereferences it beyond passing it to the callback.
-unsafe impl Send for HostSink {}
-unsafe impl Sync for HostSink {}
-
-type RustSink = std::sync::Arc<dyn Fn(&[u8]) + Send + Sync + 'static>;
-
-#[derive(Clone)]
-pub(crate) enum OutputSink {
-    C(HostSink),
-    Rust(RustSink),
-}
-
-impl OutputSink {
-    fn write(&self, bytes: &[u8]) {
-        match self {
-            Self::C(sink) => unsafe {
-                (sink.callback)(bytes.as_ptr().cast(), bytes.len(), sink.user_data);
-            },
-            Self::Rust(sink) => sink(bytes),
-        }
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct HostSinks {
-    pub(crate) stdout: Option<OutputSink>,
-    pub(crate) stderr: Option<OutputSink>,
-}
-
-static HOST_SINKS: RwLock<HostSinks> = RwLock::new(HostSinks { stdout: None, stderr: None });
-
-pub(crate) fn replace_host_sinks(sinks: HostSinks) -> HostSinks {
-    std::mem::replace(&mut *HOST_SINKS.write().unwrap_or_else(|e| e.into_inner()), sinks)
-}
-
-pub(crate) fn replace_host_sink(stderr: bool, sink: Option<OutputSink>) -> Option<OutputSink> {
-    let mut sinks = HOST_SINKS.write().unwrap_or_else(|e| e.into_inner());
-    let slot = if stderr { &mut sinks.stderr } else { &mut sinks.stdout };
-    std::mem::replace(slot, sink)
-}
-
-/// Install a C stdout sink and return the previous C sink, if any.
-pub fn install_host_stdout_sink(sink: Option<HostSink>) -> Option<HostSink> {
-    match replace_host_sink(false, sink.map(OutputSink::C)) {
-        Some(OutputSink::C(previous)) => Some(previous),
-        _ => None,
-    }
-}
-
-/// Install a C stderr sink and return the previous C sink, if any.
-pub fn install_host_stderr_sink(sink: Option<HostSink>) -> Option<HostSink> {
-    match replace_host_sink(true, sink.map(OutputSink::C)) {
-        Some(OutputSink::C(previous)) => Some(previous),
-        _ => None,
-    }
-}
-
-/// Activate host-sink dispatch on the current thread. Returns the prior
-/// flag value so callers can restore it (paired enter / leave in
-/// `z42_host_invoke`).
-pub fn host_sink_set_active(on: bool) -> bool {
-    HOST_SINK_ACTIVE.with(|c| {
-        let prev = c.get();
-        c.set(on);
-        prev
-    })
-}
-
-/// RAII guard that toggles the per-thread "host sink active" flag.
-/// Activated on entry to `z42_host_invoke`, restored on Drop so panics
-/// or early returns can't leave a dangling flag.
-pub(crate) struct HostSinkGuard {
-    prev: bool,
-}
-
-impl HostSinkGuard {
-    pub(crate) fn enter() -> Self {
-        let prev = host_sink_set_active(true);
-        Self { prev }
-    }
-}
-
-impl Drop for HostSinkGuard {
-    fn drop(&mut self) {
-        host_sink_set_active(self.prev);
-    }
-}
-
-fn dispatch_host_sink(text: &str, append_newline: bool, stream: Stream) -> bool {
-    // Retain the callback and release the lock before calling host code.
-    let sink = HOST_SINKS.read().ok().and_then(|sinks| match stream {
-        Stream::Stdout => sinks.stdout.clone(),
-        Stream::Stderr => sinks.stderr.clone(),
-    });
-    let Some(sink) = sink else { return false };
+fn dispatch_host_sink(ctx: &VmContext, text: &str, append_newline: bool, stream: Stream) -> bool {
+    // Cloned out before the call: host code may re-enter the host API and replace the sink.
+    let Some(sink) = ctx.core().host_sinks().get(stream == Stream::Stderr) else { return false };
     if append_newline {
         let mut combined = String::with_capacity(text.len() + 1);
         combined.push_str(text);
@@ -149,24 +35,24 @@ fn dispatch_host_sink(text: &str, append_newline: bool, stream: Stream) -> bool 
     true
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Stream {
     Stdout,
     Stderr,
 }
 
-/// Route a `Console.Write*` text. A capture sink — the embedding host's callback (when
-/// active on this thread) or the innermost TestIO buffer — takes it right here, unparked:
+/// Route a `Console.Write*` text. A capture sink — the embedding host's sink when the VM
+/// has one, otherwise the innermost TestIO buffer — takes it right here, unparked:
 /// a buffer append does not block, and the host callback may re-enter the host API (so it
 /// must not run parked). Only a write to the process's own stdout / stderr can block — a
 /// pipe whose reader stalls fills up — and that part is returned as a [`Blocking`] write,
 /// run parked.
-fn route(stream: Stream, text: String, append_newline: bool) -> Blocking<()> {
+fn route(ctx: &VmContext, stream: Stream, text: String, append_newline: bool) -> Blocking<()> {
     let sinks = match stream {
         Stream::Stdout => &STDOUT_SINKS,
         Stream::Stderr => &STDERR_SINKS,
     };
-    if HOST_SINK_ACTIVE.with(|c| c.get()) && dispatch_host_sink(&text, append_newline, stream) {
+    if dispatch_host_sink(ctx, &text, append_newline, stream) {
         return Blocking::ready(());
     }
     let captured = sinks.with(|sinks| match sinks.borrow_mut().last_mut() {
@@ -222,22 +108,22 @@ pub mod typed {
 
     #[builtin(name = "__println", reenters)]
     pub fn println(ctx: &VmContext, value: &Value) -> Result<Blocking<()>, BuiltinError> {
-        Ok(route(Stream::Stdout, stringify(ctx, value)?, true))
+        Ok(route(ctx, Stream::Stdout, stringify(ctx, value)?, true))
     }
 
     #[builtin(name = "__print", reenters)]
     pub fn print(ctx: &VmContext, value: &Value) -> Result<Blocking<()>, BuiltinError> {
-        Ok(route(Stream::Stdout, stringify(ctx, value)?, false))
+        Ok(route(ctx, Stream::Stdout, stringify(ctx, value)?, false))
     }
 
     #[builtin(name = "__eprintln", reenters)]
     pub fn eprintln(ctx: &VmContext, value: &Value) -> Result<Blocking<()>, BuiltinError> {
-        Ok(route(Stream::Stderr, stringify(ctx, value)?, true))
+        Ok(route(ctx, Stream::Stderr, stringify(ctx, value)?, true))
     }
 
     #[builtin(name = "__eprint", reenters)]
     pub fn eprint(ctx: &VmContext, value: &Value) -> Result<Blocking<()>, BuiltinError> {
-        Ok(route(Stream::Stderr, stringify(ctx, value)?, false))
+        Ok(route(ctx, Stream::Stderr, stringify(ctx, value)?, false))
     }
 
     /// `Console.ReadLine()` — one line without its terminator; `""` at end of input.

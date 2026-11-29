@@ -6,10 +6,10 @@ use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use super::abi_config::Z42ExecMode;
 use super::error::Z42HostStatus as Status;
 use super::LoadedProgram;
-use crate::corelib::io::{self, HostSinks, OutputSink};
 use crate::exec::EntryError;
 use crate::loader::ImageCache;
 use crate::object::Value;
+use crate::pal::console::{HostSinks, OutputSink};
 use crate::pal::fs::Vfs;
 
 type Token = usize;
@@ -79,6 +79,8 @@ struct Session {
     token: Token,
     config: SessionConfig,
     image_cache: Arc<ImageCache>,
+    /// The host's output sinks; every VM the session loads holds a clone.
+    sinks: HostSinks,
     modules: HashMap<Token, Arc<LoadedProgram>>,
     entries: HashMap<Token, Entry>,
 }
@@ -149,42 +151,42 @@ pub(super) fn initialize(config: SessionConfig, sinks: HostSinks) -> Result<Toke
         ));
     }
     let token = registry.allocate()?;
-    let previous_sinks = io::replace_host_sinks(sinks);
     registry.session = Some(Session {
         token,
         config,
         image_cache: Arc::new(ImageCache::default()),
+        sinks,
         modules: HashMap::new(),
         entries: HashMap::new(),
     });
     drop(registry);
-    drop(previous_sinks);
     Ok(token)
 }
 
 pub(super) fn shutdown(token: Token) -> Result<()> {
     let mut registry = write()?;
     registry.session(token)?;
-    let sinks = io::replace_host_sinks(HostSinks::default());
     let retired = registry.session.take();
     drop(registry);
     // Resource and Rust callback destructors can re-enter the host.
-    drop(sinks);
+    let sinks = retired.as_ref().map(|session| session.sinks.clear());
     drop(retired);
+    drop(sinks);
     Ok(())
 }
 
 pub(super) fn load(token: Token, name: Option<&str>, bytes: &[u8]) -> Result<Token> {
-    let (options, cache) = {
+    let (options, cache, sinks) = {
         let registry = read()?;
         let session = registry.session(token)?;
         (
             session.config.load_options(),
             Arc::clone(&session.image_cache),
+            session.sinks.clone(),
         )
     };
     let program = Arc::new(
-        LoadedProgram::load_named_bytes_with_cache(bytes, name, options, &cache)
+        LoadedProgram::load_named_bytes_with_cache(bytes, name, options, &cache, &sinks)
             .map_err(|error| Failure::new(Status::BadZbc, format!("{error:#}")))?,
     );
 
@@ -201,15 +203,19 @@ pub(super) fn run_app(
     entry: Option<&str>,
     arguments: Vec<String>,
 ) -> Result<()> {
-    let (options, cache) = {
+    let (options, cache, sinks) = {
         let registry = read()?;
         let session = registry.session(token)?;
-        (session.config.load_options(), Arc::clone(&session.image_cache))
+        (
+            session.config.load_options(),
+            Arc::clone(&session.image_cache),
+            session.sinks.clone(),
+        )
     };
     if options.file_resolver.is_none() {
         return Err(Failure::new(Status::BadConfig, "application startup requires a file resolver"));
     }
-    let program = LoadedProgram::load_resolved_app(name, options, &cache)
+    let program = LoadedProgram::load_resolved_app(name, options, &cache, &sinks)
         .map_err(|error| Failure::new(Status::BadZbc, format!("{error:#}")))?;
     let function = program.resolve_app_entry(entry)
         .map_err(|error| Failure::new(Status::EntryNotFound, format!("{error:#}")))?;
@@ -219,7 +225,6 @@ pub(super) fn run_app(
     let stack = crate::config::runtime_config().vm_thread_stack_size();
     match crate::pal::thread::run_with_stack("z42-embedded-run", stack, move || {
         read()?.session(token)?;
-        let _sink = io::HostSinkGuard::enter();
         program.run_with_exit_report(|| {
             program.invoke_index(function, &[]).map_err(invocation_failure).map(|_| ())
         })
@@ -275,7 +280,6 @@ pub(super) fn invoke(
         (Arc::clone(program), entry.function)
     };
     let args = arguments()?;
-    let _sink = io::HostSinkGuard::enter();
     program.invoke_index(function, &args).map_err(invocation_failure)
 }
 
@@ -294,8 +298,10 @@ fn invocation_failure(error: EntryError) -> Failure {
 
 pub(super) fn set_sink(token: Token, stderr: bool, sink: Option<OutputSink>) -> Result<()> {
     let registry = read()?;
-    registry.session(token)?;
-    let previous = io::replace_host_sink(stderr, sink);
+    let session = registry.session(token)?;
+    // Replaced in the one cell every VM of the session holds, so it takes effect for
+    // programs already loaded; the previous sink is dropped outside the registry lock.
+    let previous = session.sinks.replace(stderr, sink);
     drop(registry);
     drop(previous);
     Ok(())
@@ -305,6 +311,12 @@ pub(super) fn set_vfs(token: Token, vfs: Arc<dyn Vfs>) -> Result<()> {
     let retired = std::mem::replace(&mut write()?.session_mut(token)?.config.vfs, vfs);
     drop(retired);
     Ok(())
+}
+
+/// The session's sinks, for tests that check which callbacks a session kept.
+#[cfg(all(test, z42_test_facade))]
+pub(super) fn sinks_for_test(token: Token) -> Result<HostSinks> {
+    Ok(read()?.session(token)?.sinks.clone())
 }
 
 #[cfg(feature = "jit-test-support")]

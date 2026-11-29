@@ -643,7 +643,7 @@ LoadedProgram::invoke_index → exec::invoke_mode（按宿主选择的执行模�
 | 关系 | 说明 |
 |------|------|
 | host 模块 ↔ `VmContext` | `host::session` 持有宿主会话配置与句柄注册表；每个模块句柄拥有一个 `LoadedProgram` 及其独立 `VmContext`。`SessionConfig::load_options` 传入 VFS、resolver、预加载策略与执行模式，经 `LoadedProgram::load_bytes` → `load::prepare` → `program_builder::build` 完成装配。首次调用准备与执行访问屏障由程序调用入口统一负责，实际后端由 `exec::invoke_mode` 按加载时选定的模式分发 |
-| stdout / stderr | C 函数指针或 Rust 闭包经会话登记到 `corelib::io`；`invoke` 期间 `HostSinkGuard` 置位 per-thread「host sink active」标志，`corelib/io` 据此把输出路由到宿主回调，结束时复原 |
+| stdout / stderr | C 函数指针或 Rust 闭包装进会话持有的 `pal::console::HostSinks`，会话加载的每个 `VmCore` 克隆同一单元；`corelib/io` 按 VM 取 sink 路由输出，运行该 VM 的任何线程都写同一组回调，`set_*_sink` 替换槽位即对已加载程序生效 |
 | panic 隔离 | 每个 `extern "C"` 入口经 `host::guard()` `catch_unwind` 兜底，panic → `Z42_HOST_ERR_INTERNAL` |
 | 错误诊断 | TLS `LAST_ERROR` 由 `host::error::set_error / clear_error` 管理；与 `interop::error::LAST_ERROR` 独立（两条 ABI 各自维护） |
 

@@ -93,6 +93,7 @@ impl VmContext {
             extensions,
             crate::components::api::engine_registry(),
             freeze,
+            Default::default(),
         )
     }
 
