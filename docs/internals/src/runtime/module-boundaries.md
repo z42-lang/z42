@@ -146,7 +146,7 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 |---|---|---|
 | 两后端各写一份同一语义，且已漂移 | JIT helper 把内部错误降成可捕获的字符串异常（`jit/helpers/mod.rs` 的 `raise`）；歧义判定只在解释器回落路径（`jit/helpers/call.rs`）；`is` / `as` 的外层匹配两后端各一份（`interp/ops/exec_object_isa.rs`、`jit/helpers/object.rs`） | JIT 下内部错误与歧义调用的行为不同于解释器。目标：共用实现归 `exec::ops`，两后端只做寄存器适配，helper 状态能表达内部错误 |
 | 类型名到描述符的映射有三份 | `Module::type_registry`、`LazyLoader::type_registry`、`TypeTable`；消费点先查入口模块、再查 loader、再按 `base_unmerged` 复查（`exec/ops/obj_new.rs`、`exec/ops/cast.rs` 等） | 继承补全只修 loader 那份，漏复查就读到旧 vtable。目标：loader 注册表是唯一的名字到描述符映射 |
-| 解码带副作用，依赖包经映像缓存丢失融合尾 | `prepare_module` 在 `loader/package/decode.rs` 与 `loader/program.rs` 各调一次；`loader/image_cache.rs` 命中只恢复 `type_registry` | 入口模块重复分配 TypeId；会话缓存下依赖包没有超级指令。目标：解码纯化，单一 prepare 漏斗 |
+| 解码带副作用 | `prepare_module` 在 `loader/package/decode.rs` 与 `loader/program.rs` 各调一次 | 入口模块重复分配 TypeId。目标：解码纯化，单一 prepare 漏斗 |
 | 一个包的注册编排分散 | `loader/package`、`loader/program.rs`、`vm/assembly.rs`、`loader/runtime_modules.rs`、`loader/lazy`、`metadata/state.rs`、`exec/init.rs`（`register_cctor_of`） | 注册次序没有单一所有者。目标：一个注册漏斗，cctor 登记随描述符 |
 | 内联缓存有三个所有者 | 声明在 `metadata/state.rs`，填充在 `exec/ops`，清空在 `loader/runtime_modules.rs` | 目标：`ThreadRuntimeState::invalidate_all()`，loader 不再逐个清缓存 |
 | 托管异常走旁路通道 | 反射与原生调用先 `exec().set_pending_thrown(..)` 再 `bail!` 魔法串（`corelib/core/reflection/invoke.rs`、`interop/native_call.rs`、`exec/ops/stringify.rs`）；`BuiltinError::Legacy` 把内部错误降成 `Std.Exception` | 隐式的线程局部通道横跨三个模块。目标：`Err(BuiltinError::Thrown(..))`，退役 `Legacy` 与 `reentry` |

@@ -255,6 +255,25 @@ fn session_cache_shares_definitions_between_programs() {
     assert_eq!(second.package_name.as_deref(), Some("shared_fixture"));
 }
 
+/// A program decoded through the session cache carries its superinstruction tails on every
+/// handout: the image shares the function definitions, and the per-VM side tables the decode
+/// computed (the fused tails) do not travel with it. Without them a dependency package
+/// registered straight from a cache handout runs unfused.
+#[test]
+fn cached_decodes_hand_out_functions_with_their_fused_tails() {
+    let bytes = PACKED_FIXTURE;
+    let cache = crate::loader::ImageCache::default();
+    for round in 0..2 {
+        let decoded = crate::loader::decode_program_bytes_cached(bytes, Some(&cache))
+            .expect("decode through the cache");
+        assert!(!decoded.module.functions.is_empty(), "fixture carries functions");
+        for f in &decoded.module.functions {
+            assert_eq!(f.fused_tails.len(), f.blocks.len(), "round {round}: one tail slot per block");
+        }
+    }
+    assert_eq!(cache.len(), 1, "the second round is a cache hit");
+}
+
 /// merge-retirement M1 (design §4): the no-eager-merge track registers the
 /// decoded dependency packages per-package through the lazy loader instead of
 /// merging them into the entry module — and the program still runs. The
