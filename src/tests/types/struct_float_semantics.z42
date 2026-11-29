@@ -1,0 +1,80 @@
+// boxed-eq-float-semantics：浮点叶的相等/哈希语义四面一致——未装箱 ==（逐叶 EqInstr）、
+// Equals（vcall 合成体，tag 解码）、装箱 ==（Value::eq，本变更语义化）、合成 GetHashCode
+//（±0 归一化，float_field_ranges）。此前装箱 == 按位：+0≠-0、NaN==NaN，与前三面分叉。
+namespace Demo;
+
+using Std.Collections;
+
+struct Vec {
+    public double x;
+    public double y;
+    public Vec(double x, double y) { this.x = x; this.y = y; }
+}
+
+struct VecF {
+    public float x;
+    public int n;
+    public VecF(float x, int n) { this.x = x; this.n = n; }
+}
+
+struct Nested {
+    public Vec inner;
+    public int id;
+    public Nested(Vec inner, int id) { this.inner = inner; this.id = id; }
+}
+
+void Main() {
+    double nan = 0.0 / 0.0;
+
+    // ── 未装箱 ==（既有语义回归钉）：+0==-0 真、NaN!=NaN 假 ──
+    Assert.True(new Vec(0.0, 1.0) == new Vec(-0.0, 1.0));
+    Assert.False(new Vec(nan, 1.0) == new Vec(nan, 1.0));
+
+    // ── Equals（合成体路径）同判 ──
+    Assert.True(new Vec(0.0, 1.0).Equals(new Vec(-0.0, 1.0)));
+    Assert.False(new Vec(nan, 1.0).Equals(new Vec(nan, 1.0)));
+
+    // ── 装箱 ==（本变更）：与非装箱对齐 ──
+    object pa = new Vec(0.0, 1.0);
+    object pb = new Vec(-0.0, 1.0);
+    object pc = new Vec(0.0, 2.0);
+    Assert.True(pa == pb);              // 此前按位为 false
+    Assert.False(pa == pc);
+    object pna = new Vec(nan, 1.0);
+    object pnb = new Vec(nan, 1.0);
+    Assert.False(pna == pnb);           // 此前按位为 true
+
+    // ── 哈希 ±0 归一化（float_field_ranges，主战役已修——回归钉）+ 跨表示一致 ──
+    Assert.Equal(new Vec(0.0, 1.0).GetHashCode(), new Vec(-0.0, 1.0).GetHashCode());
+    Assert.Equal(pa.GetHashCode(), new Vec(0.0, 1.0).GetHashCode());
+
+    // ── float（单精度，f 后缀）同款 ──
+    Assert.True(new VecF(0.0f, 1) == new VecF(-0.0f, 1));
+    object fa = new VecF(0.0f, 1);
+    object fb = new VecF(-0.0f, 1);
+    Assert.True(fa == fb);
+    object fna = new VecF(0.0f / 0.0f, 1);
+    object fnb = new VecF(0.0f / 0.0f, 1);
+    Assert.False(fna == fnb);
+    Assert.Equal(new VecF(0.0f, 1).GetHashCode(), new VecF(-0.0f, 1).GetHashCode());
+
+    // ── 嵌套 struct 内的浮点：先哈希（填充 ranges 缓存）再装箱比较 → 嵌套区间也语义化 ──
+    Vec na = new Vec(0.0, 1.0);
+    Vec nb = new Vec(-0.0, 1.0);
+    Assert.Equal(new Nested(na, 1).GetHashCode(), new Nested(nb, 1).GetHashCode());
+    object poa = new Nested(na, 1);
+    object pob = new Nested(nb, 1);
+    Assert.True(poa == pob);
+    Assert.True(new Nested(na, 1) == new Nested(nb, 1));   // 未装箱（逐叶 IR）既有语义
+    object pna2 = new Nested(new Vec(nan, 1.0), 1);
+    object pnb2 = new Nested(new Vec(nan, 1.0), 1);
+    Assert.False(pna2 == pnb2);
+
+    // ── 字典键：±0 浮点键同桶命中（哈希归一化 + Equals 语义）──
+    var d = new Dictionary<Vec, int>();
+    d[new Vec(0.0, 1.0)] = 1;
+    d[new Vec(-0.0, 1.0)] = 2;          // +0==-0 ⇒ 同键覆盖
+    Assert.Equal(1, d.Count);
+    Assert.Equal(2, d[new Vec(0.0, 1.0)]);
+    Assert.True(d.ContainsKey(new Vec(-0.0, 1.0)));
+}

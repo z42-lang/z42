@@ -387,9 +387,19 @@ impl PartialEq for Value {
                 } else {
                     // Reference leaves are reference words inside the blob: compare the bytes
                     // with those slots zeroed, and the decoded leaves by `Value` equality.
+                    // boxed-eq-float-semantics：浮点叶改**语义**比（+0.0==-0.0 真、NaN!=NaN
+                    // 假）——与非装箱 `==`（逐叶 EqInstr）和 `struct_value_eq`（tag 解码）对齐，
+                    // 消除「同一对值因静态类型不同而答案不同」。本臂无 ctx：读布局的
+                    // `float_field_ranges` 缓存（哈希路径填充）；缓存冷时从自家 TypeDesc 的
+                    // 字段 tag 顶层推导（嵌套浮点在缓存冷时保持按位——文档标注的残余缺口，
+                    // 该类型任一次哈希即闭合）。
                     let (ao, bo) = (a.borrow(), b.borrow());
-                    ao.type_desc.name == bo.type_desc.name
-                        && ao.type_args() == bo.type_args() && ao.boxed_blob() == bo.boxed_blob()
+                    if ao.type_desc.name != bo.type_desc.name
+                        || ao.type_args() != bo.type_args() { return false; }
+                    let (ab, bb) = (ao.boxed_blob(), bo.boxed_blob());
+                    if ab.1 != bb.1 { return false; }
+                    let ranges = boxed_float_ranges(&ao.type_desc);
+                    semantic_bytes_eq(&ab.0, &bb.0, &ranges)
                 }
             }
             // add-escape-analysis-stack-alloc: 栈句柄引用相等 —— 同 (frame_idx, idx,
@@ -401,5 +411,112 @@ impl PartialEq for Value {
              Value::StackArray { idx: i2, frame_id: g2 }) => i1 == i2 && g1 == g2,
             _ => false,
         }
+    }
+}
+
+/// boxed-eq-float-semantics：装箱 struct 自家的浮点字节区间（无 ctx 版）。
+/// 优先读布局的 `float_field_ranges` 缓存（哈希路径填充，含嵌套递归）；缓存冷时从
+/// TypeDesc 字段 tag（`float`/`Std.Single`·4B、`double`/`Std.Double`·8B，与
+/// `named_struct_layout::add_float_field` 同判据）+ zbc 字段表顶层推导——不递归嵌套
+/// （嵌套需 loader）。返回按 offset 升序的不交叠区间。
+fn boxed_float_ranges(td: &crate::object::TypeDesc) -> Vec<std::ops::Range<usize>> {
+    let Some(layout) = td.struct_layout_ref() else { return Vec::new(); };
+    if let Some(ranges) = layout.float_field_ranges.get() {
+        return ranges.to_vec();
+    }
+    let mut ranges = Vec::new();
+    if td.fields.len() == layout.fields.len() {
+        for (slot, field) in td.fields.iter().zip(layout.fields.iter()) {
+            let len = field.size as usize;
+            if matches!(
+                (&*slot.type_tag, len),
+                ("float" | "Std.Single", 4) | ("double" | "Std.Double", 8)
+            ) {
+                ranges.push(field.offset as usize..field.offset as usize + len);
+            }
+        }
+        ranges.sort_by_key(|range| range.start);
+    }
+    ranges
+}
+
+/// boxed-eq-float-semantics：字节相等 + 浮点区间语义比。区间外逐位相等；区间内两侧
+/// 解码后 IEEE `==`（+0.0==-0.0 真、NaN!=NaN 假）。区间空 = 按位即语义（绝大多数
+/// struct 零开销）。镜像 `struct_leaf::equal_scalar_fields` 的 tag 解码语义，无 ctx 形态。
+fn semantic_bytes_eq(a: &[u8], b: &[u8], float_ranges: &[std::ops::Range<usize>]) -> bool {
+    if float_ranges.is_empty() { return a == b; }
+    let mut start = 0usize;
+    for range in float_ranges {
+        if range.end > a.len() || range.end > b.len() { return false; }
+        if a[start..range.start] != b[start..range.start] { return false; }
+        let (fa, fb) = (&a[range.clone()], &b[range.clone()]);
+        let equal = match range.len() {
+            4 => f32::from_le_bytes(fa.try_into().unwrap())
+                == f32::from_le_bytes(fb.try_into().unwrap()),
+            8 => f64::from_le_bytes(fa.try_into().unwrap())
+                == f64::from_le_bytes(fb.try_into().unwrap()),
+            _ => fa == fb,
+        };
+        if !equal { return false; }
+        start = range.end;
+    }
+    a[start..] == b[start..]
+}
+
+#[cfg(test)]
+mod boxed_eq_float_semantics_tests {
+    use super::{boxed_float_ranges, semantic_bytes_eq};
+    use crate::object::{StructFieldLayout, StructTypeLayout};
+    use crate::object::{FieldSlot, TypeDesc};
+    use std::sync::Arc;
+
+    fn float_td(fields: &[(&str, u32, u32)]) -> Arc<TypeDesc> {
+        // (type_tag, offset, size) → TypeDesc + 手搭布局（字段表与 fields 同序平行）。
+        let td = TypeDesc {
+            class_flags: 0, visibility: 0, name: "Demo.V".into(), base_name: None,
+            fields: fields.iter().map(|(tag, _, _)| FieldSlot {
+                name: "f".into(), type_tag: (*tag).into(), visibility: 0,
+            }).collect(),
+            field_index: crate::zpkg::NameIndex::new(),
+            vtable: Vec::new(), vtable_index: crate::zpkg::NameIndex::new(),
+            cold: None, id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        };
+        let mut cold = crate::object::TypeDescCold::default();
+        cold.struct_layout = Some(Arc::new(StructTypeLayout {
+            size: fields.iter().map(|(_, _, s)| *s as usize).sum(),
+            ref_offsets: Box::new([]), ref_kinds: Box::new([]),
+            union_layout: None, embedded_unions: Box::new([]),
+            fields: fields.iter().map(|(_, off, size)| StructFieldLayout {
+                offset: *off, size: *size, kind: 0,
+            }).collect::<Vec<_>>().into_boxed_slice(),
+            float_field_ranges: std::sync::OnceLock::new(),
+        }));
+        let mut td = td;
+        td.cold = Some(Box::new(cold));
+        Arc::new(td)
+    }
+
+    #[test]
+    fn top_level_float_ranges_derive_from_field_tags() {
+        let td = float_td(&[("double", 0, 8), ("int", 8, 4), ("float", 12, 4), ("string", 16, 8)]);
+        let ranges = boxed_float_ranges(&td);
+        assert_eq!(ranges, vec![0..8, 12..16]);   // 只认 float/double；string/int 不算
+    }
+
+    #[test]
+    fn semantic_eq_signed_zero_and_nan() {
+        let ranges = vec![0usize..8];
+        let pos = 0f64.to_le_bytes();
+        let neg = (-0f64).to_le_bytes();
+        let nan = f64::NAN.to_le_bytes();
+        let mut a = pos.to_vec(); a.extend_from_slice(&[1u8; 4]);
+        let mut b = neg.to_vec(); b.extend_from_slice(&[1u8; 4]);
+        assert!(semantic_bytes_eq(&a, &b, &ranges));          // +0==-0 且尾字节相等
+        b[8] = 2;
+        assert!(!semantic_bytes_eq(&a, &b, &ranges));          // 区间外字节不同 → 不等
+        let mut n1 = nan.to_vec(); n1.extend_from_slice(&[1u8; 4]);
+        let mut n2 = nan.to_vec(); n2.extend_from_slice(&[1u8; 4]);
+        assert!(!semantic_bytes_eq(&n1, &n2, &ranges));        // NaN!=NaN（语义，非按位）
+        assert!(semantic_bytes_eq(&n1, &n2, &[]));             // 无区间 = 按位（旧行为）
     }
 }
