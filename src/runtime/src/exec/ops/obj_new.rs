@@ -9,12 +9,28 @@ use std::sync::Arc;
 use crate::metadata::dispatch::ic::{ctorless_hit, ctorless_note, fn_registration_mark, ObjNewSite};
 use crate::metadata::ids::tokens::UNRESOLVED;
 use crate::metadata::{Function, Module};
-use crate::object::{TypeDesc, Value};
+use crate::object::{TypeArgs, TypeDesc, Value};
 use crate::exec::symbol_resolution;
 use crate::vm::VmContext;
 
 use crate::metadata::dispatch::functions::{fn_by_id, lazy_call_id};
 use crate::metadata::dispatch::ctor::make_fallback_type_desc;
+
+/// Allocate a heap instance. A strict heap limit makes the allocation return `Null`;
+/// that becomes `Std.OutOfMemoryException`, so no constructor ever runs on a `Null`
+/// instance. Both engines allocate through here.
+#[inline]
+pub fn alloc_heap_instance(
+    ctx: &VmContext, module: &Module, class_name: &str, type_desc: Arc<TypeDesc>, type_args: TypeArgs,
+) -> Result<Value, Value> {
+    let value = ctx.heap().alloc_instance(type_desc, type_args);
+    if matches!(value, Value::Null) {
+        return Err(crate::exec::exception::make_oom_exception(
+            ctx, module, format!("cannot allocate `{class_name}`: heap limit exceeded"),
+        ));
+    }
+    Ok(value)
+}
 
 /// The class to allocate. `Err` carries the exception to throw (missing type, ambiguous
 /// type, missing base). Hit: the cached descriptor, no hashing.

@@ -132,3 +132,33 @@ pub fn bind_fn_ref(
     Ok(FnId(id))
 }
 
+/// Why a closure could not be allocated.
+pub enum ClosureAllocError {
+    /// The exception to throw.
+    Thrown(Value),
+    /// The environment allocation answered with a value it never produces.
+    Internal(anyhow::Error),
+}
+
+/// Allocate a closure: the captured environment as a frozen array, then the closure
+/// block. Under a strict heap limit either allocation returns `Null`, which becomes
+/// `Std.OutOfMemoryException`. Both engines create closures through here.
+pub fn make_closure(
+    ctx: &VmContext, module: &Module, fn_name: &str, fn_id: FnId, captured: Vec<Value>,
+) -> Result<Value, ClosureAllocError> {
+    use crate::exec::exception::make_oom_exception;
+    let env = match crate::object::ArrayObj::alloc_frozen(ctx.heap(), &captured) {
+        Value::Array(env) => env,
+        Value::Null => return Err(ClosureAllocError::Thrown(make_oom_exception(ctx, module,
+            format!("cannot allocate closure `{fn_name}` env: heap limit exceeded")))),
+        other => return Err(ClosureAllocError::Internal(anyhow::anyhow!(
+            "make_closure: alloc_array returned {other:?}"))),
+    };
+    let value = ctx.heap().alloc_closure(crate::object::ClosureData { env, fn_id });
+    if matches!(value, Value::Null) {
+        return Err(ClosureAllocError::Thrown(make_oom_exception(ctx, module,
+            format!("cannot allocate closure `{fn_name}`: heap limit exceeded"))));
+    }
+    Ok(value)
+}
+

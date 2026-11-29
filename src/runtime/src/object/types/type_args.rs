@@ -31,6 +31,17 @@ pub struct TypeArgsInfo {
     /// 实参里有没有型参标记（`$mta:N` / `$cta:N@Owner`，见 `zpkg::index::type_param_markers`）——
     /// 共享泛型体里 `new List<T>()` 的站点实参。驻留时判一次，建对象的热路径只读这一位。
     open: bool,
+    /// 进程内唯一的条目编号（`empty()` 为 0），给以实参为键的缓存用，不拿地址做键。
+    id: u32,
+    /// 每个实参都是具体类型：没有型参标记，也没有未绑定的形参（`new List<T>()` 记下的字面
+    /// `"T"`）。这样的实参列表不随后续登记而变，答案是稳定事实，可以按 id 记忆。
+    concrete: bool,
+}
+
+fn next_id() -> u32 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// 驻留的类型实参列表：8 B 细指针，`Copy`。`Deref<Target = [String]>`，所以既有的
@@ -62,6 +73,8 @@ impl TypeArgs {
             args: args.to_vec().into_boxed_slice(),
             kinds: args.iter().map(|n| ElemKind::of_type_param(n)).collect(),
             open: args.iter().any(|n| crate::zpkg::index::type_param_markers::has_markers(n)),
+            id: next_id(),
+            concrete: args.iter().all(|n| crate::zpkg::index::type_param_markers::is_concrete(n)),
         }));
         // `info` is leaked ⇒ its slice lives for the process, so a `&'static [String]`
         // view of it is sound as the map key.
@@ -79,8 +92,22 @@ impl TypeArgs {
                 args: Box::new([]),
                 kinds: Box::new([]),
                 open: false,
+                id: 0,
+                concrete: true,
             })))
         })
+    }
+
+    /// 本条目的进程内唯一编号（[`Self::empty`] 为 0）：同内容同号，给以实参为键的缓存用。
+    #[inline]
+    pub fn id(self) -> u32 {
+        self.0.id
+    }
+
+    /// 每个实参都是具体类型（没有型参标记，也没有未绑定的形参）。见 [`TypeArgsInfo::concrete`]。
+    #[inline]
+    pub fn is_concrete(self) -> bool {
+        self.0.concrete
     }
 
     #[inline]

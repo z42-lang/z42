@@ -22,14 +22,23 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use rustc_hash::FxHashMap;
 
-use crate::object::{ArrayDesc, ArrayMode, ElemKind};
+use crate::zpkg::index::type_param_markers::MarkerKind;
+use crate::object::{ArrayDesc, ArrayMode, ElemKind, Value};
+
+/// 一个解析成基元实参的型参（M13）：数组按 `kind` 的宽度打包，`zero` 是每个元素的默认值。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TypeParamElem {
+    pub kind: ElemKind,
+    pub zero: Value,
+}
 
 /// 一个驻留条目（进程生命期，泄漏）。
 #[derive(Debug)]
 pub struct ElemTypeInfo {
     name: Arc<str>,
     kind: ElemKind,
-    has_markers: bool,
+    /// Which type-parameter markers the name carries, decided once here.
+    markers: MarkerKind,
     /// 各模式的数组描述符（[`ArrayDesc::slot`] 下标；空 = 还没建过）。
     descs: [AtomicPtr<ArrayDesc>; ArrayDesc::SLOTS],
 }
@@ -58,7 +67,7 @@ impl ElemType {
         let info: &'static ElemTypeInfo = Box::leak(Box::new(ElemTypeInfo {
             name: Arc::from(name),
             kind: ElemKind::of(name),
-            has_markers: crate::zpkg::index::type_param_markers::has_markers(name),
+            markers: crate::zpkg::index::type_param_markers::marker_kind(name),
             descs: std::array::from_fn(|_| AtomicPtr::new(std::ptr::null_mut())),
         }));
         // SAFETY-free: `info` is leaked ⇒ its `name` buffer lives for the process, so a
@@ -100,7 +109,13 @@ impl ElemType {
 
     #[inline]
     pub fn has_type_param_markers(self) -> bool {
-        self.0.has_markers
+        self.0.markers != MarkerKind::None
+    }
+
+    /// The name carries a method-level marker, which the activation's argument list binds.
+    #[inline]
+    pub fn has_method_markers(self) -> bool {
+        self.0.markers == MarkerKind::Method
     }
 
     /// 这个元素类型在模式 `mode`（MIXED 带零种类 `zero`，其余模式传 0）下的数组描述符——数组块头的

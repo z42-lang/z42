@@ -144,7 +144,7 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 
 | 缺口 | 代码证据 | 影响与目标 |
 |---|---|---|
-| 两后端各写一份同一语义，且已漂移 | JIT 分配不判严格 OOM，闭包环境分配失败走 `unreachable!`（`crates/z42-jit/src/jit/helpers/object.rs`、`closure.rs`），解释器抛 `OutOfMemoryException`；JIT helper 把内部错误降成可捕获的字符串异常（`jit/helpers/mod.rs` 的 `raise`）；歧义判定只在解释器回落路径（`jit/helpers/call.rs`） | JIT 下 OOM 与内部错误的行为不同于解释器。目标：共用实现归 `exec::ops`，两后端只做寄存器适配，helper 状态能表达内部错误 |
+| 两后端各写一份同一语义，且已漂移 | JIT helper 把内部错误降成可捕获的字符串异常（`jit/helpers/mod.rs` 的 `raise`）；歧义判定只在解释器回落路径（`jit/helpers/call.rs`）；`is` / `as` 的外层匹配两后端各一份（`interp/ops/exec_object_isa.rs`、`jit/helpers/object.rs`） | JIT 下内部错误与歧义调用的行为不同于解释器。目标：共用实现归 `exec::ops`，两后端只做寄存器适配，helper 状态能表达内部错误 |
 | 类型名到描述符的映射有三份 | `Module::type_registry`、`LazyLoader::type_registry`、`TypeTable`；消费点先查入口模块、再查 loader、再按 `base_unmerged` 复查（`exec/ops/obj_new.rs`、`exec/ops/cast.rs` 等） | 继承补全只修 loader 那份，漏复查就读到旧 vtable。目标：loader 注册表是唯一的名字到描述符映射 |
 | 解码带副作用，依赖包经映像缓存丢失融合尾 | `prepare_module` 在 `loader/package/decode.rs` 与 `loader/program.rs` 各调一次；`loader/image_cache.rs` 命中只恢复 `type_registry` | 入口模块重复分配 TypeId；会话缓存下依赖包没有超级指令。目标：解码纯化，单一 prepare 漏斗 |
 | 一个包的注册编排分散 | `loader/package`、`loader/program.rs`、`vm/assembly.rs`、`loader/runtime_modules.rs`、`loader/lazy`、`metadata/state.rs`、`exec/init.rs`（`register_cctor_of`） | 注册次序没有单一所有者。目标：一个注册漏斗，cctor 登记随描述符 |
@@ -158,7 +158,7 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 | 编译器发射的 VM 语义 builtin 住在 corelib | `corelib/core/union_frame.rs`、`corelib/core/convert.rs` 里的 `__union_*`、`__box_*` 转发回 `exec::ops` | 调用路径多绕一层 builtin 表。目标：归 exec 自有的描述符模块 |
 | 测试门面进入生产代码 | 解释器经 `#[path]` 编进核心 crate（`lib.rs`），`z42_test_facade`；`components/backends.rs` 的 `cfg(test)` 枚举变体与 `registry()` 预注册 | 单测走的不是生产装配路径。目标：解释器采用 JIT 的测试配方后删除门面 |
 | CLI 与 AOT | `config/cli.rs`、`config/render.rs` 在所有构建里公开；AOT 在 CLI、C ABI、平台能力上报可用但未实现（`components/backends.rs`、`exec/engine.rs`） | 目标：CLI 模块随 `cli` feature 私有；AOT 停止广告 |
-| 泛型在运行期按名字识别 | 导入的泛型实例化没有 TypeId，`is` / `as` 走字符串比较并绕过缓存（`exec/ops/cast.rs`）；类型实参是 `String`（`object/types/type_args.rs`）；标记靠字符串替换（`exec/call/type_param_env.rs`）；泛型祖先是属性里的字符串模板（`object/types/type_desc.rs`） | 目标：实例化惰性物化身份，类型实参改成驻留的结构化句柄 |
+| 泛型在运行期按名字识别 | 导入的泛型实例化没有 TypeId，`is` / `as` 首次判定仍走字符串比较与名字链遍历，之后按 (定义, 实参条目, 目标) 记忆（`exec/ops/cast.rs`）；类型实参是 `String`（`object/types/type_args.rs`）；标记靠字符串替换（`exec/call/type_param_env.rs`）；泛型祖先是属性里的字符串模板（`object/types/type_desc.rs`） | 目标：实例化惰性物化身份，类型实参改成驻留的结构化句柄 |
 | 对外面没有区分宿主与后端 | 领域根全部 `pub mod`，`#[doc(hidden)]` 只标组件与测试钩子 | 目标：后端所需事实集中到 bridge，其余按模块收 `pub(crate)` |
 
 这些是源码中的具体依赖，不是 Cargo 生产依赖环的证明。生产 core 不依赖具体后端，测试 dev-dependency 和

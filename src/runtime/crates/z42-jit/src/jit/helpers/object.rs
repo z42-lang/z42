@@ -71,7 +71,12 @@ pub unsafe extern "C" fn jit_obj_new(
     let site_args = crate::exec::type_param_env::TypeParamEnv::new(&[], frame_ref.regs.first())
         .instantiate(vm, site_args);
     let inst_args = instance_type_args(site_args, &type_desc);
-    let obj_val = vm.heap().alloc_instance(type_desc, inst_args);
+    // A strict heap limit refuses the allocation: the exception is raised here and the
+    // constructor never runs, the same as the interpreter.
+    let obj_val = match crate::exec::ops::obj_new::alloc_heap_instance(vm, module, class_name, type_desc, inst_args) {
+        Ok(value) => value,
+        Err(exc) => { set_exception(vm, exc); return 1; }
+    };
 
     // runtime-jit-tiering Phase 1b: tiered ctor. Compiled (or compiling at the threshold) →
     // native, `this` in reg 0 and args straight from the caller's registers; cold /
@@ -277,7 +282,7 @@ pub unsafe extern "C" fn jit_is_instance(
         return;
     }
     let result = match v {
-        Value::Object(rc) => isa_object(vm_ctx_ref(ctx), &module.type_registry, rc.type_desc(), rc.type_args(), class_name, key),
+        Value::Object(rc) => isa_object(vm_ctx_ref(ctx), &module.type_registry, rc.type_desc(), rc.type_args_handle(), class_name, key),
         Value::Array(rc)  => crate::exec::ops::cast::array_isa_in_registry(vm_ctx_ref(ctx), Some(module), &rc.borrow().element_type(), class_name),
         Value::StructRef { idx, frame_id } =>
             crate::exec::ops::cast::struct_ref_isa(vm_ctx_ref(ctx), &module.type_registry, *idx, *frame_id, class_name),
@@ -287,7 +292,7 @@ pub unsafe extern "C" fn jit_is_instance(
         // object（镜像 interp is_instance；基元盒 type_desc.name 即精确 wrapper）。
         Value::BoxedStruct(b) => class_name == "Std.Object" || class_name == "Object"
             || crate::exec::ops::cast::boxed_struct_exact_type(b, class_name)
-            || isa_object(vm_ctx_ref(ctx), &module.type_registry, b.type_desc(), b.type_args(), class_name, key),
+            || isa_object(vm_ctx_ref(ctx), &module.type_registry, b.type_desc(), b.type_args_handle(), class_name, key),
         // fix-boxed-primitive-is-as: 未装箱裸基元按其 stdlib 类名匹配（Null → None → false）。
         other => crate::metadata::dispatch::receiver::prim_isa(other, class_name),
     };
@@ -337,7 +342,7 @@ pub unsafe extern "C" fn jit_as_cast(
                         .unwrap_or(Value::Null)
                 }
             }
-        } else if is_obj || isa_object(vm_ctx_ref(ctx), &module.type_registry, b.type_desc(), b.type_args(), class_name, key) {
+        } else if is_obj || isa_object(vm_ctx_ref(ctx), &module.type_registry, b.type_desc(), b.type_args_handle(), class_name, key) {
             val.clone()
         } else {
             Value::Null
@@ -359,7 +364,7 @@ pub unsafe extern "C" fn jit_as_cast(
         return;
     }
     let is_match = match &val {
-        Value::Object(rc) => isa_object(vm_ctx_ref(ctx), &module.type_registry, rc.type_desc(), rc.type_args(), class_name, key),
+        Value::Object(rc) => isa_object(vm_ctx_ref(ctx), &module.type_registry, rc.type_desc(), rc.type_args_handle(), class_name, key),
         Value::Array(rc)  => crate::exec::ops::cast::array_isa_in_registry(vm_ctx_ref(ctx), Some(module), &rc.borrow().element_type(), class_name),
         Value::Null => true,
         // fix-boxed-primitive-is-as: 未装箱裸基元按其 stdlib 类名匹配。

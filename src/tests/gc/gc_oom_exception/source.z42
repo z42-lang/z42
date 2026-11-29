@@ -25,6 +25,8 @@ void Main() {
     //
     // sink 在设限**之前**分配：它自己也是堆分配，设限之后建会先炸在 sink 上，测的就不是 BigObj 了。
     BigObj[] sink = new BigObj[1];
+    Func<long, long>[] closures = new Func<long, long>[1];
+    long k = 7;
 
     // Set a tiny heap limit and enable strict OOM.
     GC.SetMaxHeapBytes(1);
@@ -38,11 +40,23 @@ void Main() {
         caught = true;
     }
 
+    // A closure allocates its captured environment and then the closure block:
+    // both refusals are the same catchable exception, and no closure value is produced.
+    bool closureCaught = false;
+    try {
+        Func<long, long> f = (long x) => x + k;
+        closures[0] = f;
+    } catch (OutOfMemoryException e) {
+        closureCaught = true;
+    }
+
     // Restore unlimited heap so the assertion below runs unconstrained.
     GC.SetMaxHeapBytes(0);
     GC.SetStrictOOM(false);
 
     Assert.True(caught);
+    Assert.True(closureCaught);
+    Assert.Null(closures[0]);
 
     // Allocation works again once the limit is lifted.
     var ok = new BigObj(7);

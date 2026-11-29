@@ -1,6 +1,7 @@
 //! Linked identities, static storage and initialization facts owned by one VM.
 use std::sync::Arc;
 use super::{Module, ids::{func_table::FuncTable, type_table::TypeTable, str_table::StrTable}};
+use crate::object::{ElemType, TypeParamElem};
 
 pub struct RuntimeState {
     pub builtins: &'static super::builtins::BuiltinCatalog,
@@ -34,12 +35,23 @@ impl RuntimeState {
 }
 
 /// Per-thread front caches contain only complete, stable lookup answers.
-/// Explicit module reload clears all four together; no cache owns its context.
+/// Explicit module reload clears them all together; no cache owns its context.
 pub struct ThreadRuntimeState {
     pub subclass_memo: parking_lot::Mutex<rustc_hash::FxHashMap<u64, bool>>,
     pub isa_cache: super::dispatch::isa_cache::IsaCache,
     pub type_lookup_cache: parking_lot::Mutex<rustc_hash::FxHashMap<Box<str>, Arc<crate::object::TypeDesc>>>,
     pub fn_lookup_cache: parking_lot::Mutex<rustc_hash::FxHashMap<Box<str>, Arc<super::Function>>>,
+    /// `is` / `as` on a generic instance, which the descriptor cache cannot hold: keyed by
+    /// (definition TypeId, type-argument entry id, target key); concrete arguments only.
+    pub inst_isa_memo: parking_lot::Mutex<rustc_hash::FxHashMap<(u32, u32, u32), bool>>,
+    /// `new T[n]` element for a receiver: (receiver TypeId, type-argument entry id, owner
+    /// hash, index) → (owner, bound element). The owner is compared on a hit.
+    pub type_param_elem_memo: parking_lot::Mutex<rustc_hash::FxHashMap<
+        (u32, u32, u64, u32), (Option<Box<str>>, (Option<TypeParamElem>, Option<ElemType>))>,
+    >,
+    /// `new T[n]` element name for a receiver when the element carries class-level markers
+    /// only: (element, receiver TypeId, type-argument entry id) → the bound element.
+    pub array_elem_memo: parking_lot::Mutex<rustc_hash::FxHashMap<(usize, u32, u32), ElemType>>,
 }
 
 impl ThreadRuntimeState {
@@ -49,6 +61,9 @@ impl ThreadRuntimeState {
             isa_cache: super::dispatch::isa_cache::IsaCache::new(),
             type_lookup_cache: Default::default(),
             fn_lookup_cache: Default::default(),
+            inst_isa_memo: Default::default(),
+            type_param_elem_memo: Default::default(),
+            array_elem_memo: Default::default(),
         }
     }
 }

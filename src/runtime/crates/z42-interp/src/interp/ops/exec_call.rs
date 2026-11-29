@@ -350,8 +350,8 @@ pub(super) fn call_indirect(
 /// `zpkg::reader::instr_decode` `OP_MK_CLOS`). The target is bound by [`fn_ref_id`]
 /// before anything is allocated.
 ///
-/// add-gc-oom-exception: returns `Ok(Some(exc))` when heap alloc_array fails
-/// under strict OOM mode, propagating Std.OutOfMemoryException to the caller.
+/// add-gc-oom-exception: returns `Ok(Some(exc))` when an allocation fails under
+/// strict OOM mode, propagating Std.OutOfMemoryException to the caller.
 // Kept out of line: `exec_instr`'s dispatch match stays the same size as before P1-2 PR 8
 // (inlining these bodies into it measurably slowed unrelated hot arms, e.g. VCall).
 #[inline(never)]
@@ -368,20 +368,11 @@ pub(super) fn mk_clos(
     for r in captures {
         env_vec.push(frame.get(*r)?.clone());
     }
-    let env_val = crate::object::ArrayObj::alloc_frozen(ctx.heap(), &env_vec);
-    // add-gc-oom-exception: alloc_array returns Null only under strict OOM
-    if matches!(env_val, Value::Null) {
-        return Ok(Some(crate::exec::exception::make_oom_exception(
-            ctx, module,
-            format!("cannot allocate closure `{fn_name}` env: heap limit exceeded"),
-        )));
-    }
-    let env = match env_val {
-        Value::Array(rc) => rc,
-        _ => bail!("mk_clos: alloc_array returned unexpected value"),
+    let value = match crate::exec::ops::call::make_closure(ctx, module, fn_name, fn_id, env_vec) {
+        Ok(value) => value,
+        Err(crate::exec::ops::call::ClosureAllocError::Thrown(exc)) => return Ok(Some(exc)),
+        Err(crate::exec::ops::call::ClosureAllocError::Internal(err)) => return Err(err),
     };
-    // unify-gc-heap PR-2: ClosureData into the GC variable-length region.
-    let value = ctx.heap().alloc_closure(crate::object::ClosureData { env, fn_id });
     frame.set(dst, value);
     Ok(None)
 }
