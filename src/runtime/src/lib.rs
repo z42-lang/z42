@@ -48,6 +48,10 @@ pub(crate) const LINKED_NATIVE_MODULES: &[(&str, z42_abi::module::ModuleEntry)] 
     ("z42_compression", z42_compression::z42_compression_module_v1),
 ];
 
+/// Architecture ratchet over the production sources; exists in lib test builds only.
+#[cfg(all(test, z42_test_facade))]
+mod arch_scan;
+
 #[cfg(feature = "cli")]
 mod main_startup;
 

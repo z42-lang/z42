@@ -106,6 +106,9 @@ z42-profiler = { path = "crates/z42-profiler", default-features = false }
 z42-interp = { path = "crates/z42-interp", default-features = false }
 jsonschema = { version = "0.56", default-features = false }
 criterion  = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+# arch_scan: the architecture ratchet parses the sources as a syntax tree (lib tests only).
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = "1"
 
 [target.'cfg(loom)'.dev-dependencies]
 loom = "0.7"
