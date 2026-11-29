@@ -181,6 +181,13 @@ impl ScriptObject {
                 super::value::union_blob::visit_refs(&c, *offset as usize, plan, &mut |_, value| visit(value))
                     .expect("stored inline union layout");
             }
+        } else if let Some(layout) = self.type_desc.struct_layout_ref() {
+            if let Some(plan) = layout.union_layout.as_deref().filter(|_| layout.ref_count() != 0) {
+                super::value::union_blob::visit_refs(&c, 0, plan, &mut |_, value| visit(value))
+                    .expect("validated boxed union layout");
+            } else {
+                struct_blob::visit_embedded(&c, 0, layout, visit);
+            }
         }
     }
 
@@ -198,6 +205,12 @@ impl ScriptObject {
             for (offset, plan) in &layout.union_refs {
                 super::value::union_blob::clear_for_sweep(&c, *offset as usize, plan)
                     .expect("stored inline union layout");
+            }
+        } else if let Some(layout) = self.type_desc.struct_layout_ref() {
+            if let Some(plan) = layout.union_layout.as_deref().filter(|_| layout.ref_count() != 0) {
+                super::value::union_blob::clear_for_sweep(&c, 0, plan).expect("validated boxed union layout");
+            } else {
+                struct_blob::clear_embedded_for_sweep(&c, 0, layout);
             }
         }
     }
@@ -291,9 +304,21 @@ impl ScriptObject {
     /// primitive) yields its bytes and no references.
     pub fn boxed_blob(&self) -> (Vec<u8>, Vec<Value>) {
         match self.type_desc.struct_layout_ref() {
+            Some(sl) if !sl.embedded_unions.is_empty() || sl.union_layout.is_some() => self.read_struct_blob(0, sl),
             Some(sl) => self.read_blob(0, self.payload_len(), &sl.ref_offsets),
             None => (self.snapshot_fields(), Vec::new()),
         }
+    }
+
+    pub(crate) fn read_struct_blob(&self, base: usize, layout: &crate::object::StructTypeLayout) -> (Vec<u8>, Vec<Value>) {
+        struct_blob::read_layout(&self.cells(), base, layout)
+    }
+
+    pub(crate) fn write_struct_blob(
+        &self, base: usize, layout: &crate::object::StructTypeLayout, bytes: &[u8], refs: &[Value],
+        barrier: &mut dyn FnMut(&Value),
+    ) -> anyhow::Result<()> {
+        struct_blob::write_layout(&self.cells(), base, layout, bytes, refs, barrier)
     }
 }
 
@@ -315,7 +340,7 @@ fn for_each_ref_cell(td: &TypeDesc, mut f: impl FnMut(RefCell)) {
         for &off in col.ref_cells.iter() { f(RefCell::Word(off as usize)); }
         for &off in col.tparam_cells.iter() { f(RefCell::TypeParam(off as usize)); }
     } else if td.is_struct() {
-        if let Some(sl) = td.struct_layout_ref() {
+        if let Some(sl) = td.struct_layout_ref().filter(|layout| layout.union_layout.is_none()) {
             for &off in sl.ref_offsets.iter() { f(RefCell::Word(off as usize)); }
         }
     } else if !td.fields.is_empty() {

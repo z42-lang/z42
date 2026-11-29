@@ -154,7 +154,8 @@ fn plan(ctx: &VmContext, s: &Shape, d: &Shape) -> OpResult<Plan> {
     match (&s.strukt, &d.strukt) {
         (Some(sl), Some(dl)) => {
             if *s.elem != *d.elem { return Err(mismatch()); }
-            if sl.size != dl.size || sl.ref_offsets != dl.ref_offsets || sl.union_layout != dl.union_layout {
+            if sl.size != dl.size || sl.ref_offsets != dl.ref_offsets || sl.union_layout != dl.union_layout
+                || sl.embedded_unions != dl.embedded_unions {
                 return Err(OpError::internal(format!(
                     "Array.CopyRange: two `{}[]` arrays with different element layouts", &*d.elem)));
             }

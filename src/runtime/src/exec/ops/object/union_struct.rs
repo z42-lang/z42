@@ -1,11 +1,14 @@
-//! Whole-value reads and writes of reference-free union fields in structs.
+//! Whole-value reads and writes of union fields in structs.
 use super::error::{OpError, OpResult};
 use super::struct_leaf::as_struct_ref;
 use crate::exec::call::transient_arena::StructView;
 use crate::exec::ops::{structs::qualify_field_type, union_heap};
 use crate::object::value::{Cells, union_blob};
-use crate::object::{STRUCT_LEAF_STRUCT, ScriptObject, StructFieldLayout, TypeDesc, Value};
+use crate::object::{
+    ArrRef, ObjRef, STRUCT_LEAF_STRUCT, ScriptObject, StructFieldLayout, TypeDesc, Value,
+};
 use crate::vm::VmContext;
+use crate::zpkg::ir::UnionLayoutDesc;
 use anyhow::{Result, anyhow, bail, ensure};
 use smallvec::SmallVec;
 use std::sync::Arc;
@@ -14,6 +17,38 @@ struct Field {
     offset: usize,
     size: usize,
     ty: Arc<TypeDesc>,
+}
+
+impl Field {
+    fn plan(&self) -> Option<&UnionLayoutDesc> {
+        self.ty
+            .struct_layout_ref()?
+            .union_layout
+            .as_deref()
+            .filter(|plan| plan.root().reference_count != 0)
+    }
+
+    fn ref_count(&self) -> usize {
+        self.plan()
+            .map_or(0, |plan| plan.root().reference_count as usize)
+    }
+
+    fn frame_refs(
+        &self,
+        slot: &crate::exec::call::struct_arena::StructSlot,
+    ) -> Result<std::ops::Range<usize>> {
+        let Some(plan) = self.plan() else {
+            return Ok(0..0);
+        };
+        let region = slot
+            .layout
+            .embedded_union(self.offset as u32)
+            .filter(|region| {
+                std::ptr::eq(region.plan.as_ref(), plan) || region.plan.as_ref() == plan
+            })
+            .ok_or_else(|| anyhow!("missing embedded union frame reference slots"))?;
+        Ok(region.refs())
+    }
 }
 
 /// Resolve against the actual owner's layout. Every hop is an inline field;
@@ -81,8 +116,8 @@ fn resolve(ctx: &VmContext, owner: &TypeDesc, path: &str, size: usize) -> Result
                 .ok_or_else(|| anyhow!("missing union field layout for {}", union.name))?
                 .root();
             ensure!(
-                root.reference_count == 0 && extent == root.size as usize,
-                "invalid reference-free union field layout"
+                extent == root.size as usize,
+                "invalid inline union field layout"
             );
             return Ok(Field {
                 offset,
@@ -94,30 +129,106 @@ fn resolve(ctx: &VmContext, owner: &TypeDesc, path: &str, size: usize) -> Result
     bail!("empty union field path")
 }
 
-enum Storage<'a> {
+enum Storage {
     Frame(u32, u32),
-    Cells(Cells<'a>, usize),
+    Object(ObjRef, usize),
+    StackObject(u32, u32, usize),
+    Element(ArrRef, usize, usize),
 }
 
-impl Storage<'_> {
-    fn read(&self, ctx: &VmContext, field: &Field, bytes: &mut [u8]) -> Result<()> {
+impl Storage {
+    fn with_cells<R>(
+        &self,
+        ctx: &VmContext,
+        f: impl FnOnce(Cells<'_>, usize) -> Result<R>,
+    ) -> Result<R> {
         match self {
-            Self::Frame(index, frame) => ctx.exec().with_struct_bytes(*index, *frame, |source| {
-                bytes.copy_from_slice(&source[field.offset..field.offset + field.size]);
-            }),
-            Self::Cells(cells, base) => union_blob::read(cells, base + field.offset, bytes),
+            Self::Object(object, offset) => f(object.borrow().cells(), *offset),
+            Self::StackObject(index, frame, offset) => {
+                ctx.exec()
+                    .with_stack_object(*index, *frame, |object| f(object.cells(), *offset))?
+            }
+            Self::Element(array, _, offset) => {
+                let (cells, _) = array
+                    .borrow()
+                    .struct_cells()
+                    .ok_or_else(|| anyhow!("union field access requires a struct array"))?;
+                f(cells, *offset)
+            }
+            Self::Frame(..) => bail!("heap union access requires heap-style storage"),
         }
     }
 
-    fn write(&self, ctx: &VmContext, field: &Field, bytes: &[u8]) -> Result<()> {
-        match self {
-            Self::Frame(index, frame) => {
-                ctx.exec().with_struct_bytes_mut(*index, *frame, |target| {
-                    target[field.offset..field.offset + field.size].copy_from_slice(bytes);
-                })
-            }
-            Self::Cells(cells, base) => union_blob::write(cells, base + field.offset, bytes),
+    fn read(
+        &self,
+        ctx: &VmContext,
+        field: &Field,
+        bytes: &mut [u8],
+        refs: &mut [Value],
+    ) -> Result<()> {
+        if let Self::Frame(index, frame) = self {
+            return ctx.exec().with_struct_slot(*index, *frame, |slot| {
+                bytes.copy_from_slice(&slot.bytes[field.offset..field.offset + field.size]);
+                refs.copy_from_slice(&slot.refs[field.frame_refs(slot)?]);
+                Ok(())
+            })?;
         }
+        self.with_cells(ctx, |cells, base| {
+            let offset = base + field.offset;
+            if let Some(plan) = field.plan() {
+                union_blob::snapshot(&cells, offset, plan, bytes, refs)
+            } else {
+                union_blob::read(&cells, offset, bytes)
+            }
+        })
+    }
+
+    fn write_frame(
+        &self,
+        ctx: &VmContext,
+        field: &Field,
+        bytes: &[u8],
+        refs: &[Value],
+    ) -> Result<()> {
+        let Self::Frame(index, frame) = self else {
+            bail!("expected frame union storage")
+        };
+        ctx.exec().with_struct_slot_mut(*index, *frame, |slot| {
+            let range = field.frame_refs(slot)?;
+            slot.bytes[field.offset..field.offset + field.size].copy_from_slice(bytes);
+            slot.refs[range].copy_from_slice(refs);
+            Ok(())
+        })?
+    }
+
+    fn publish(&self, ctx: &VmContext, field: &Field, bytes: &[u8]) -> Result<()> {
+        self.with_cells(ctx, |cells, base| {
+            let offset = base + field.offset;
+            let Some(plan) = field.plan() else {
+                return union_blob::write(&cells, offset, bytes);
+            };
+            union_blob::replace_encoded(&cells, offset, plan, bytes)?;
+            if !matches!(self, Self::StackObject(..)) {
+                union_blob::visit_refs(&cells, offset, plan, &mut |offset, value| match self {
+                    Self::Object(owner, _) if value.is_heap_ref() => {
+                        ctx.heap()
+                            .write_barrier_field(&Value::Object(*owner), offset, value)
+                    }
+                    Self::Element(owner, index, _) if value.is_heap_ref() => ctx
+                        .heap()
+                        .write_barrier_array_elem(&Value::Array(*owner), *index, value),
+                    _ => {}
+                })?;
+            }
+            Ok(())
+        })
+    }
+
+    fn write_word(&self, ctx: &VmContext, field: &Field, bytes: &[u8]) -> Result<()> {
+        if matches!(self, Self::Frame(..)) {
+            return self.write_frame(ctx, field, bytes, &[]);
+        }
+        self.publish(ctx, field, bytes)
     }
 }
 
@@ -125,7 +236,7 @@ fn access<R>(
     ctx: &VmContext,
     owner: &Value,
     path: &str,
-    op: impl FnOnce(Storage<'_>, Field) -> Result<R>,
+    op: impl FnOnce(Storage, Field) -> Result<R>,
 ) -> Result<R> {
     let object_field =
         |object: &ScriptObject| resolve(ctx, &object.type_desc, path, object.cells().len());
@@ -142,17 +253,14 @@ fn access<R>(
             op(Storage::Frame(*idx, *frame_id), field)
         }
         Value::Object(object) | Value::BoxedStruct(object) => {
-            let object = object.borrow();
-            op(Storage::Cells(object.cells(), 0), object_field(&object)?)
+            op(Storage::Object(*object, 0), object_field(&object.borrow())?)
         }
         Value::StackObject { idx, frame_id } => {
             let (ty, size) = ctx.exec().with_stack_object(*idx, *frame_id, |object| {
                 (object.clone_type_desc(), object.cells().len())
             })?;
             let field = resolve(ctx, &ty, path, size)?;
-            ctx.exec().with_stack_object(*idx, *frame_id, |object| {
-                op(Storage::Cells(object.cells(), 0), field)
-            })?
+            op(Storage::StackObject(*idx, *frame_id, 0), field)
         }
         Value::StructRefHeap { idx, frame_id } => match ctx.exec().struct_view(*idx, *frame_id)? {
             StructView::Element(element) => {
@@ -162,15 +270,19 @@ fn access<R>(
                     .loader()
                     .try_lookup_type(name.as_str())
                     .ok_or_else(|| anyhow!("unknown struct array element {}", name.as_str()))?;
-                let (cells, layout) = array
-                    .struct_cells()
+                let layout = array
+                    .struct_layout_ref()
                     .ok_or_else(|| anyhow!("union field access requires a struct array"))?;
                 ensure!(
                     (element.index as usize) < array.len(),
                     "struct array index out of range"
                 );
                 op(
-                    Storage::Cells(cells, element.index as usize * layout.size),
+                    Storage::Element(
+                        element.arr,
+                        element.index as usize,
+                        element.index as usize * layout.size,
+                    ),
                     resolve(ctx, &ty, path, layout.size)?,
                 )
             }
@@ -184,14 +296,9 @@ fn access<R>(
                     .ok_or_else(|| anyhow!("missing inline struct layout"))?;
                 let field = resolve(ctx, &descriptor, path, layout.size)?;
                 match owner {
-                    Value::Object(object) => op(
-                        Storage::Cells(object.borrow().cells(), offset as usize),
-                        field,
-                    ),
+                    Value::Object(object) => op(Storage::Object(object, offset as usize), field),
                     Value::StackObject { idx, frame_id } => {
-                        ctx.exec().with_stack_object(idx, frame_id, |object| {
-                            op(Storage::Cells(object.cells(), offset as usize), field)
-                        })?
+                        op(Storage::StackObject(idx, frame_id, offset as usize), field)
                     }
                     _ => bail!("invalid inline struct owner"),
                 }
@@ -207,8 +314,11 @@ pub(crate) fn read_word(ctx: &VmContext, owner: &Value, path: &str) -> OpResult<
     }
     Ok(access(ctx, owner, path, |storage, field| {
         let mut bytes = [0; 8];
-        ensure!(field.size <= bytes.len(), "expected packed union field");
-        storage.read(ctx, &field, &mut bytes[..field.size])?;
+        ensure!(
+            field.size <= bytes.len() && field.ref_count() == 0,
+            "expected packed union field"
+        );
+        storage.read(ctx, &field, &mut bytes[..field.size], &mut [])?;
         Ok(i64::from_le_bytes(bytes))
     })?)
 }
@@ -220,22 +330,26 @@ pub(crate) fn read(ctx: &VmContext, owner: &Value, path: &str, target: &Value) -
     Ok(access(ctx, owner, path, |storage, field| {
         let (index, frame) = as_struct_ref(target, "union field destination")?;
         let mut snapshot = SmallVec::<[u8; 64]>::new();
-        if matches!(storage, Storage::Frame(..)) {
+        let mut refs = SmallVec::<[Value; 4]>::new();
+        let in_frame = matches!(storage, Storage::Frame(..));
+        if in_frame {
             snapshot.resize(field.size, 0);
-            storage.read(ctx, &field, &mut snapshot)?;
+            refs.resize(field.ref_count(), Value::Null);
+            storage.read(ctx, &field, &mut snapshot, &mut refs)?;
         }
         ctx.exec().with_struct_slot_mut(index, frame, |slot| {
             ensure!(
                 slot.type_name.as_ref() == field.ty.name
                     && slot.bytes.len() == field.size
-                    && slot.refs.is_empty(),
+                    && slot.refs.len() == field.ref_count(),
                 "union field destination type mismatch"
             );
-            if matches!(storage, Storage::Frame(..)) {
+            if in_frame {
                 slot.bytes.copy_from_slice(&snapshot);
+                slot.refs.copy_from_slice(&refs);
                 Ok(())
             } else {
-                storage.read(ctx, &field, &mut slot.bytes)
+                storage.read(ctx, &field, &mut slot.bytes, &mut slot.refs)
             }
         })?
     })?)
@@ -247,26 +361,38 @@ pub(crate) fn write(ctx: &VmContext, owner: &Value, path: &str, value: &Value) -
     }
     Ok(access(ctx, owner, path, |storage, field| {
         if let Value::I64(bits) = value {
-            ensure!(field.size <= 8, "expected wide union field value");
-            return storage.write(ctx, &field, &bits.to_le_bytes()[..field.size]);
+            ensure!(
+                field.size <= 8 && field.ref_count() == 0,
+                "expected wide union field value"
+            );
+            return storage.write_word(ctx, &field, &bits.to_le_bytes()[..field.size]);
         }
-        if let Storage::Cells(..) = storage {
+        if !matches!(storage, Storage::Frame(..)) {
             return union_heap::with_encoded(
                 ctx,
                 value,
                 &field.ty.name,
                 field.size,
-                None,
-                |bytes| storage.write(ctx, &field, bytes),
+                field.plan(),
+                |bytes| storage.publish(ctx, &field, bytes),
             );
         }
         // The field and source may share a frame arena, so release the source
         // slot borrow before taking another arena lock.
         let mut bytes = SmallVec::<[u8; 64]>::new();
-        union_heap::with_encoded(ctx, value, &field.ty.name, field.size, None, |source| {
-            bytes.extend_from_slice(source);
+        let mut refs = SmallVec::<[Value; 4]>::new();
+        let (index, frame) = as_struct_ref(value, "union field source")?;
+        ctx.exec().with_struct_slot(index, frame, |slot| {
+            ensure!(
+                slot.type_name.as_ref() == field.ty.name
+                    && slot.bytes.len() == field.size
+                    && slot.refs.len() == field.ref_count(),
+                "union field source type mismatch"
+            );
+            bytes.extend_from_slice(&slot.bytes);
+            refs.extend_from_slice(&slot.refs);
             Ok(())
-        })?;
-        storage.write(ctx, &field, &bytes)
+        })??;
+        storage.write_frame(ctx, &field, &bytes, &refs)
     })?)
 }

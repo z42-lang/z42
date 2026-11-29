@@ -164,11 +164,33 @@ void test_struct_keeps_packed_union_at_its_natural_size() {
 }
 
 [Test]
-void test_reference_union_struct_field_requires_more_runtime_support() {
-    string source = "union U { End, Text(string) } struct Packet { internal U Value; }";
+void test_reference_union_regions_do_not_consume_static_reference_slots() {
+    string source = "namespace Demo; union U { End, Text(string) } "
+        + "struct Packet { public byte Head; internal U Value; } "
+        + "class Holder { internal Packet Inner; internal U Value { get; set; } }";
     var result = IrDump.BuildModuleD(source, "union.z42", null, null);
-    Assert.Equal(1, result.ErrorCount);
-    Assert.True(result.DiagMsgs[0].Contains("E0501"));
+    Assert.Equal(0, result.ErrorCount);
+    var packet = result.Module.Classes[1];
+    Assert.Equal(24, packet.StructSize);
+    Assert.Equal(0, packet.StructRefCount);
+    Assert.Equal(8, packet.StructFieldOffsets[1]);
+    Assert.Equal("$union.Demo.U", packet.Fields[1].Type);
+    var holder = result.Module.Classes[2];
+    Assert.Equal("Demo.Packet", holder.Fields[0].Type);
+    Assert.Equal("$union.Demo.U", holder.Fields[1].Type);
+}
+
+[Test]
+void test_exported_struct_with_nested_reference_union_requires_cross_package_layout() {
+    string prefix = "union U { End, Text(string) } struct Packet { internal U Value; } ";
+    var type = IrDump.BuildModuleD(prefix + "public struct Exported { private Packet Inner; }",
+        "union.z42", null, null);
+    Assert.Equal(1, type.ErrorCount);
+    Assert.True(type.DiagMsgs[0].Contains("E0501"));
+    var signature = IrDump.BuildModuleD(prefix + "public Packet[] Exported() => new Packet[1];",
+        "union.z42", null, null);
+    Assert.Equal(1, signature.ErrorCount);
+    Assert.True(signature.DiagMsgs[0].Contains("E0501"));
 }
 
 [Test]

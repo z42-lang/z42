@@ -34,6 +34,7 @@ public sealed class StructFieldsDef {
     public string[] FieldTypeNames;
     public int      FieldCount;
     internal int   UnionAlignment;
+    internal bool  HasTaggedReferences;
     // generic-struct-erased-slot-value-copy：**定义**的型参名（`Pair<A,B>` → ["A","B"]）。
     // 算**实例化**布局（`Pair<P2,int>`）时按位与实参配对成代换表，`_kindOf` 据此把字段声明
     // 类型名 `A` 换成 `P2` 再判种类 —— 这是「擦除槽变真内联字段」的全部机关。
@@ -68,6 +69,7 @@ public sealed class StructLayoutInfo {
     public int    Size;    // 总字节数（对齐后）
     public int    Align;   // = 最大成员对齐
     internal bool IsPackedUnion;
+    public bool HasTaggedReferences;
     // 直接字段（codegen 算 lvalue 地址 `obj.f` / 递归 `line.a.x`）：
     public string[] FieldNames; public int[] FieldOffsets; public int[] FieldSizes; public int[] FieldKinds; public string[] FieldTypeNames; public int FieldCount;
     // 扁平引用叶子（GC 位图 + StructCopy/析构分流）：byte offset + 种类（ArcString / GcRef）。
@@ -259,6 +261,7 @@ public sealed partial class StructLayout {
     private static StructFieldsDef _unionStorageDef(UnionStorageLayout storage) {
         StructFieldsDef def = new StructFieldsDef();
         def.UnionAlignment = storage.Align;
+        def.HasTaggedReferences = storage.ReferenceCount != 0;
         int width = storage.Size <= 8 ? storage.Align : storage.CellWidth();
         string typeName = width == 8 ? "long" : width == 4 ? "uint" : width == 2 ? "ushort" : "byte";
         int count = storage.Size / width;
@@ -552,6 +555,7 @@ public sealed partial class StructLayout {
         if (def.UnionAlignment != 0) {
             info.Align = def.UnionAlignment;
             info.IsPackedUnion = info.Size <= 8;
+            info.HasTaggedReferences = def.HasTaggedReferences;
         }
         this._cache.Put(key, info);
         return info;
@@ -621,6 +625,7 @@ public sealed partial class StructLayout {
             int align = 0;
             if (kind == StructLeafKind.Struct) {
                 StructLayoutInfo nested = this.LayoutOf(ftype);
+                info.HasTaggedReferences = info.HasTaggedReferences || nested.HasTaggedReferences;
                 size = nested.Size;
                 align = nested.Align;
                 if (align == 0) { align = 1; }   // 空/环兜底

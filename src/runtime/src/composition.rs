@@ -109,7 +109,7 @@ impl VmContext {
         vfs: Arc<dyn crate::pal::fs::Vfs>,
     ) -> anyhow::Result<std::pin::Pin<Box<Self>>> {
         let mut module = crate::metadata::Module::from_image(image);
-        crate::metadata::types::build_type_registry(&mut module);
+        crate::metadata::types::build_package_type_registry(&mut module)?;
         crate::metadata::types::verify_constraints(&module)?;
         crate::loader::build_block_indices(&mut module);
         Ok(Self::with_module_and_vfs(module, vfs))

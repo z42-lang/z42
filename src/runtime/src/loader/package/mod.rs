@@ -14,7 +14,9 @@ use super::fusion_inputs::FusionInputSource;
 
 use crate::metadata::Module;
 use crate::loader::locate::namespace::extract_import_namespaces_from_module;
-use crate::metadata::types::{build_type_registry, verify_constraints};
+use crate::metadata::types::{build_package_type_registry, verify_constraints};
+#[cfg(all(test, z42_test_facade))]
+use crate::metadata::types::build_type_registry;
 use crate::zpkg::format::{ZpkgDep, ZBC_MAGIC, ZPKG_MAGIC};
 use crate::zpkg::reader::{
     parse_zbc_sidecar, parse_zpkg_sidecar, read_build_id, read_zbc, read_zpkg_file_entries,
@@ -42,7 +44,7 @@ pub(super) fn prepare_module(
     fusion_inputs: FusionInputSource,
 ) -> Result<()> {
     union_layout::validate_fields(&module.classes)?;
-    build_type_registry(module);
+    build_package_type_registry(module)?;
     verify_constraints(module)?;
     build_block_indices_with_fusion(module, fusion_inputs);
     build_func_index(module);

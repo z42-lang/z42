@@ -41,10 +41,25 @@ impl Blob {
         ensure!(layout.size == field.size as usize, "nested struct layout size differs");
         let start = field.byte_off as usize;
         let bytes = self.bytes[start..start + field.size as usize].to_vec();
-        let refs = layout.ref_offsets.iter()
-            .map(|offset| self.ref_index(field.byte_off + offset).map(|i| self.refs[i]))
-            .collect::<Result<_>>()?;
+        let mut refs = vec![Value::Null; layout.ref_count()];
+        if layout.union_layout.is_some() {
+            if !refs.is_empty() {
+                refs.copy_from_slice(&self.refs[self.embedded_refs(field.byte_off)?]);
+            }
+        } else {
+            for (i, offset) in layout.ref_offsets.iter().enumerate() {
+                refs[i] = self.refs[self.ref_index(field.byte_off + offset)?];
+            }
+            for region in &layout.embedded_unions {
+                refs[region.refs()].copy_from_slice(&self.refs[self.embedded_refs(field.byte_off + region.offset)?]);
+            }
+        }
         Ok(Self { layout, bytes, refs })
+    }
+
+    fn embedded_refs(&self, offset: u32) -> Result<std::ops::Range<usize>> {
+        self.layout.embedded_union(offset).map(|region| region.refs())
+            .ok_or_else(|| anyhow!("missing embedded union references at offset {offset}"))
     }
 }
 
@@ -128,9 +143,20 @@ fn copy_field(
         let nested = repack(ctx, &src.type_name, source.nested(ctx, src)?, &dst.type_name, roots)?;
         ensure!(nested.bytes.len() == dst.size as usize, "nested struct layout size differs");
         target.bytes[dst_start..dst_start + dst.size as usize].copy_from_slice(&nested.bytes);
-        for (offset, value) in nested.layout.ref_offsets.iter().zip(nested.refs) {
-            let index = target.ref_index(dst.byte_off + offset)?;
-            target.refs[index] = value;
+        if nested.layout.union_layout.is_some() {
+            if !nested.refs.is_empty() {
+                let range = target.embedded_refs(dst.byte_off)?;
+                target.refs[range].copy_from_slice(&nested.refs);
+            }
+        } else {
+            for (offset, value) in nested.layout.ref_offsets.iter().zip(&nested.refs) {
+                let index = target.ref_index(dst.byte_off + offset)?;
+                target.refs[index] = *value;
+            }
+            for region in &nested.layout.embedded_unions {
+                let range = target.embedded_refs(dst.byte_off + region.offset)?;
+                target.refs[range].copy_from_slice(&nested.refs[region.refs()]);
+            }
         }
     } else if dst.is_ref {
         let index = target.ref_index(dst.byte_off)?;

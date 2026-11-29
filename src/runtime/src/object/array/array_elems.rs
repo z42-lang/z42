@@ -166,7 +166,7 @@ impl ArrayObj {
             self.read_inline_union(i, &mut bytes, &mut refs).ok()?;
             return Some((bytes, refs));
         }
-        Some(struct_blob::read(&c, i * l.size, l.size, &l.ref_offsets))
+        Some(struct_blob::read_layout(&c, i * l.size, l))
     }
 
     /// Copy an arena-form struct `(bytes, refs)` into element `i` of a `struct[]` (no-op on any
@@ -180,7 +180,7 @@ impl ArrayObj {
             return self.write_inline_union_encoded(i, src_bytes);
         }
         if let Some((c, l)) = self.struct_cells() {
-            struct_blob::write(&c, i * l.size, l.size, src_bytes, src_refs, &l.ref_offsets, barrier)?;
+            struct_blob::write_layout(&c, i * l.size, l, src_bytes, src_refs, barrier)?;
         }
         Ok(())
     }
@@ -192,10 +192,7 @@ impl ArrayObj {
         }
         let (cells, layout) = self.struct_cells()
             .ok_or_else(|| anyhow::anyhow!("default store on a non-struct array"))?;
-        struct_blob::write(
-            &cells, i * layout.size, layout.size, &vec![0; layout.size], &[],
-            &layout.ref_offsets, &mut |_| {},
-        )
+        struct_blob::write_layout(&cells, i * layout.size, layout, &vec![0; layout.size], &[], &mut |_| {})
     }
 
     /// A zero-width struct array stores no field values. Its object-form values
