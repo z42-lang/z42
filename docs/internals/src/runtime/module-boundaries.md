@@ -122,6 +122,19 @@ C 声明统一维护在 `include/`（宿主声明 `z42_host.h`、组件链接 `z
 打包将只聚合、不单独安装的声明内联进伞头，输出平铺的 `native/include/z42.h`；workload 的 include 与 modulemap 不随实现目录变化。
 这个发布聚合入口不等于 Rust host 的组件管理 API。
 
+### 架构棘轮
+
+`src/arch_scan.rs` 把 `src/` 与三个后端 crate 的生产代码解析成语法树（测试文件与 `cfg(test)` 项不计），
+统计两类数字并对照 `src/arch_scan_baseline.txt`：
+
+- `cell <owner> <target>`：owner 下有多少个生产文件通过 crate 路径命名 target 模块。
+- `byname <owner> <kind>`：按名字识别类型的次数，即 `try_lookup_type` / `try_lookup_function` 调用、
+  `x.name ==` / `!=` 比较，以及 `type_names::*` / `type_param_markers::*` 的使用。
+
+任一记录只许下降。新增跨模块引用或按名查找时，先把它移到所属模块；确属下表未收口的债务时，
+在同一改动里至少移除等量的同类引用。基线随代码一起提交；在 `src/runtime` 下用
+`Z42_ARCH_BASELINE_WRITE=1 cargo test --lib arch_scan` 重新生成，产出的差异按代码审查。
+
 ### 当前可核对的缺口
 
 vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生命周期。缺符号裁决已归 exec/exception，
@@ -131,12 +144,27 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 
 | 缺口 | 代码证据 | 影响与目标 |
 |---|---|---|
-
-
+| 两后端各写一份同一语义，且已漂移 | JIT 分配不判严格 OOM，闭包环境分配失败走 `unreachable!`（`crates/z42-jit/src/jit/helpers/object.rs`、`closure.rs`），解释器抛 `OutOfMemoryException`；JIT helper 把内部错误降成可捕获的字符串异常（`jit/helpers/mod.rs` 的 `raise`）；歧义判定只在解释器回落路径（`jit/helpers/call.rs`） | JIT 下 OOM 与内部错误的行为不同于解释器。目标：共用实现归 `exec::ops`，两后端只做寄存器适配，helper 状态能表达内部错误 |
+| 逐包注册体有两份 | `loader/lazy/registry.rs` 的 `load_zpkg_file` 与 `register_loaded_program`；`seed_impls` 与继承补全不收敛的告警只在前者 | `ModuleLoader.Load`、REPL 加载的模块上 `GetInterfaces` 看不到跨包接口。目标：一个 `register_decoded` |
+| 包初始化器的归属判定有两个谓词 | `metadata/statics/cctor.rs`：`pending_module_owns` 精确包含，`failed_module_owning` 走 `module_owns_symbol` | 同一静态字段对两处答案不同。目标：统一用 `module_owns_symbol` |
+| 类型名到描述符的映射有三份 | `Module::type_registry`、`LazyLoader::type_registry`、`TypeTable`；消费点先查入口模块、再查 loader、再按 `base_unmerged` 复查（`exec/ops/obj_new.rs`、`exec/ops/cast.rs` 等） | 继承补全只修 loader 那份，漏复查就读到旧 vtable。目标：loader 注册表是唯一的名字到描述符映射 |
+| 解码带副作用，依赖包经映像缓存丢失融合尾 | `prepare_module` 在 `loader/package/decode.rs` 与 `loader/program.rs` 各调一次；`loader/image_cache.rs` 命中只恢复 `type_registry` | 入口模块重复分配 TypeId；会话缓存下依赖包没有超级指令。目标：解码纯化，单一 prepare 漏斗 |
+| 一个包的注册编排分散 | `loader/package`、`loader/program.rs`、`vm/assembly.rs`、`loader/runtime_modules.rs`、`loader/lazy`、`metadata/state.rs`、`exec/init.rs`（`register_cctor_of`） | 注册次序没有单一所有者。目标：一个注册漏斗，cctor 登记随描述符 |
+| 内联缓存有三个所有者 | 声明在 `metadata/state.rs`，填充在 `exec/ops`，清空在 `loader/runtime_modules.rs` | 目标：`ThreadRuntimeState::invalidate_all()`，loader 不再逐个清缓存 |
+| 托管异常走旁路通道 | 反射与原生调用先 `exec().set_pending_thrown(..)` 再 `bail!` 魔法串（`corelib/core/reflection/invoke.rs`、`interop/native_call.rs`、`exec/ops/stringify.rs`）；`BuiltinError::Legacy` 把内部错误降成 `Std.Exception` | 隐式的线程局部通道横跨三个模块。目标：`Err(BuiltinError::Thrown(..))`，退役 `Legacy` 与 `reentry` |
+| 组合根分散且成环 | `composition.rs`、`vm/defaults.rs`、`vm/mod.rs`、`vm/wiring.rs`、`vm/assembly.rs` 各有一段构造；`vm` 反向引用 `composition`；每次 load 都调 `init_runtime_config` 并丢弃错误 | 构造与析构次序没有单一所有者。目标：构造入口归 vm，进程配置在会话建立时安装一次 |
+| 活 VM 注册表在诊断里 | `diagnostics/crash_report.rs` 的 `VM_CORES`，由 `vm/wiring.rs` 登记 | diagnostics 因此依赖 vm、gc、threads。目标：注册表归 vm，崩溃报告只留信号处理 |
+| mutator 挂接没有 RAII | `vm/mod.rs` 里 `register_context` 与 `attach_mutator` 是两次调用；`threads/state.rs` 的 `VmContextPtr` 手写 `Send` / `Sync` | 目标：一个守卫完成注册、挂接与撤销 |
+| 宿主输出契约在内置库里 | `corelib/io/mod.rs` 的 `HostSinks` 与线程局部 `HOST_SINK_ACTIVE`，只有调用宿主入口的线程置位 | worker 线程的 `Console` 输出绕过宿主 sink。目标：每 VM 属性，归 host |
+| Monitor 的数据与行为分离 | 数据在 `object/monitor.rs`，`impl Monitor` 在 `threads/monitor.rs` 并引用 `VmContext`、`Blocking` | 目标：状态机回 object，阻塞适配留 corelib |
+| 编译器发射的 VM 语义 builtin 住在 corelib | `corelib/core/union_frame.rs`、`corelib/core/convert.rs` 里的 `__union_*`、`__box_*` 转发回 `exec::ops` | 调用路径多绕一层 builtin 表。目标：归 exec 自有的描述符模块 |
+| 测试门面进入生产代码 | 解释器经 `#[path]` 编进核心 crate（`lib.rs`），`z42_test_facade`；`components/backends.rs` 的 `cfg(test)` 枚举变体与 `registry()` 预注册 | 单测走的不是生产装配路径。目标：解释器采用 JIT 的测试配方后删除门面 |
+| CLI 与 AOT | `config/cli.rs`、`config/render.rs` 在所有构建里公开；AOT 在 CLI、C ABI、平台能力上报可用但未实现（`components/backends.rs`、`exec/engine.rs`） | 目标：CLI 模块随 `cli` feature 私有；AOT 停止广告 |
+| 泛型在运行期按名字识别 | 导入的泛型实例化没有 TypeId，`is` / `as` 走字符串比较并绕过缓存（`exec/ops/cast.rs`）；类型实参是 `String`（`object/types/type_args.rs`）；标记靠字符串替换（`exec/call/type_param_env.rs`）；泛型祖先是属性里的字符串模板（`object/types/type_desc.rs`） | 目标：实例化惰性物化身份，类型实参改成驻留的结构化句柄 |
+| 对外面没有区分宿主与后端 | 领域根全部 `pub mod`，`#[doc(hidden)]` 只标组件与测试钩子 | 目标：后端所需事实集中到 bridge，其余按模块收 `pub(crate)` |
 
 这些是源码中的具体依赖，不是 Cargo 生产依赖环的证明。生产 core 不依赖具体后端，测试 dev-dependency 和
-测试门面的内联路径另行统计。Rust import 的简单文本扫描还会漏掉分组导入、别名和宏，并误收测试/注释；
-架构检查需要结合可见性、实际消费者和构建配置。
+测试门面的内联路径另行统计。模块引用与按名识别类型由架构棘轮守住；可见性与实际消费者仍靠评审。
 
 ### 目标访问关系（未全部实施）
 
@@ -241,7 +269,7 @@ SATB 删除屏障留在底层存储原语，插入屏障由对象写入接口补
 
 ## 边界与限制
 
-本页描述当前缺口和目标，不表示公开面已被封闭或架构检查已实现。当前 host、组件模块和后端仍有上表所列公开路径。
+本页描述当前缺口和目标，不表示公开面已被封闭；架构棘轮只覆盖模块引用与按名查找，可见性层面尚无检查。当前 host、组件模块和后端仍有上表所列公开路径。
 普通宿主 API 收口涉及 Rust 签名、C 静态装配头、launcher/workload 胶水与真实 SDK 消费者，需同轮迁移和验证。
 GC/对象、线程/执行及元数据共享的数据契约需要单独建模，不能通过把全部目录改为私有或抽一个万能 trait 修复。
 
