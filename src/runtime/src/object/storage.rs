@@ -299,11 +299,10 @@ pub mod obj_jit_layout {
     /// The block header's `type_tag` byte: block type, `gen_age`, remembered bit.
     pub const TYPE_TAG_OFFSET: i32 = crate::object::header::HEADER_TYPE_TAG_OFFSET as i32;
     /// `gen_age` = `(type_tag >> AGE_SHIFT) & AGE_MASK` (var-region blocks: objects, strings,
-    /// closures alike).
-    pub const AGE_SHIFT: i64 = 3;
-    pub const AGE_MASK: i64 = 3;
-    /// Set ⇔ the object is in the heap's remembered set (a minor re-scans it whole).
-    pub const REMEMBERED_BIT: i64 = 1 << 5;
+    /// closures alike), and the remembered-set bit: the header's definitions, widened.
+    pub const AGE_SHIFT: i64 = crate::object::header::AGE_SHIFT as i64;
+    pub const AGE_MASK: i64 = crate::object::header::AGE_MASK as i64;
+    pub const REMEMBERED_BIT: i64 = crate::object::header::REMEMBERED_BIT as i64;
 }
 
 // SAFETY: the header's fields are `Send + Sync` (the GC word is atomics and the type word owns

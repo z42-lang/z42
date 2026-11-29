@@ -71,7 +71,8 @@ owned pin buffer 在非 native 平台也保留，native 库句柄则活到其他
    依赖闭包合并为一个链接模块，独占一个 VM（类型表 / 静态字段 / 派发缓存互不可见）。同一加载单元
    内的多个 zpkg 天然共享（装载时已合并）；**依赖的 zpkg 若已被会话内任一加载单元装入，则按内容
    共享解码定义**（C# ALC「已加载即共享」规则，`loader::ImageCache`）——函数 IR 等定义数据在会话
-   内只保留一份，每 VM 状态不共享（对应不同 ALC 各自的 RuntimeTypes）。多 VM 句柄化仍按
+   内只保留一份，每 VM 状态不共享（对应不同 ALC 各自的 RuntimeTypes）；解码时算好的每 VM 侧表
+   （超级指令融合尾）也不随定义走，缓存每次分发时重建。多 VM 句柄化仍按
    docs/design/runtime/embedding.md §12 Deferred 跟踪。
 2. **统一宿主 C ABI** —— 平台适配使用同一套宿主契约。Rust 宿主经独立类型化接口调用共享会话服务。
 3. **AOT 友好** —— 入口按 FQN 字符串查找，运行时不依赖反射元数据生成器。iOS 禁 JIT 的场景下走 interp。
