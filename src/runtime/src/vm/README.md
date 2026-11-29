@@ -9,7 +9,8 @@
 | 文件 | 职责 |
 |---|---|
 | `mod.rs` | VmCore/VmContext、布局常量、线程注册与销毁、最小状态借用入口 |
-| `wiring.rs` | Core 构造后连接 GC、上下文回收、观察回调和诊断，调用 `threads` 登记 VM 根 |
+| `wiring.rs` | Core 构造后连接 GC、上下文回收和观察回调，登记进程注册表，调用 `threads` 登记 VM 根 |
+| `registry.rs` | 进程内活 Core 的注册表：登记时淘汰已销毁项，崩溃报告在信号处理里以 `try_lock` 遍历，诊断工具取快照 |
 | `program.rs` | 程序会话、入口选择与首次调用准备 |
 | `app_state.rs` | 每 VM 应用参数及其快照 |
 | `assembly.rs` | 已加载程序的统一准备顺序、内部组件输入和失败发布边界 |
@@ -31,4 +32,4 @@
 
 ## 核心文件
 
-`mod.rs` 维护组合与生命周期入口；`tests.rs`、`defaults_tests.rs`、`extensions_tests.rs` 覆盖 VM 隔离、worker 共享和扩展销毁契约。
+`mod.rs` 维护组合与生命周期入口；`tests.rs`、`defaults_tests.rs`、`extensions_tests.rs` 覆盖 VM 隔离、worker 共享和扩展销毁契约；`registry_tests.rs` 覆盖注册表的快照、淘汰与持锁时的不可用。
