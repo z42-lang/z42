@@ -197,13 +197,7 @@ impl RuntimeLoader<'_> {
 
         // Invalidate lookup caches after resolution and before registration,
         // including when the new module or its dependencies were rejected.
-        self.cache.subclass_memo.lock().clear();
-        self.cache.isa_cache.clear();
-        self.cache.inst_isa_memo.lock().clear();
-        self.cache.type_param_elem_memo.lock().clear();
-        self.cache.array_elem_memo.lock().clear();
-        self.cache.type_lookup_cache.lock().clear();
-        self.cache.fn_lookup_cache.lock().clear();
+        self.cache.invalidate_all();
         crate::metadata::statics::StaticFields::new(&self.metadata.statics, &self.metadata.cctors).forget_owners();
         let result = prepared.and_then(|prepared| {
             let mut state = self.state.lazy_loader.write();

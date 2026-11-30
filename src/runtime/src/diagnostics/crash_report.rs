@@ -18,8 +18,8 @@
 //!
 //! # Stack walk strategy
 //!
-//! The handler walks the process-wide Core registry, then each Core's registered
-//! contexts. Both walks use `try_lock` and write a placeholder on contention.
+//! The handler walks the process-wide Core registry (`vm::registry`), then each Core's
+//! registered contexts. Both walks use `try_lock` and write a placeholder on contention.
 //!
 //! A context's frame stack is owner-thread only (`exec/call/frame_stack.rs`),
 //! so the handler prints full frames only for the contexts **the crashing
@@ -38,34 +38,14 @@
 //! [`install`] only records that it ran.
 
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::Weak;
 
 // PAL Phase 3 (add-pal-signal): OS signal primitives live in `pal::signal`;
 // the call sites below (`sigsafe::*`, `signal_name(sig)`) resolve to them via
 // these imports, so the z42 crash-report logic in this file stays unchanged.
 use crate::exec::stack::CrashFrames;
 use crate::pal::signal::{self, sigsafe, signal_name, STDERR_FD};
-use crate::vm::VmCore;
-
-/// Weak entries let Core teardown proceed independently of diagnostics.
-static VM_CORES: Mutex<Vec<Weak<VmCore>>> = Mutex::new(Vec::new());
-
-/// Register a Core and discard expired entries.
-pub(crate) fn register_crash_core(core: &Arc<VmCore>) {
-    if let Ok(mut cores) = VM_CORES.lock() {
-        cores.retain(|entry| entry.strong_count() > 0);
-        cores.push(Arc::downgrade(core));
-    }
-}
-
-/// Build a snapshot for ordinary diagnostics outside the signal handler.
-pub(crate) fn live_cores_snapshot() -> Vec<Arc<VmCore>> {
-    VM_CORES
-        .lock()
-        .ok()
-        .map(|cores| cores.iter().filter_map(Weak::upgrade).collect())
-        .unwrap_or_default()
-}
+use crate::vm::{registry, VmCore};
 
 /// File descriptor for the optional `Z42_CRASH_DIR` persistence file.
 /// `-1` = no file (env var not set or open failed). Opened once at
@@ -169,21 +149,20 @@ fn write_banner(fd: i32) {
 /// Walk live Cores and contexts without blocking. A contended registry gets
 /// a placeholder. Only the crashing thread's frames are printed.
 fn write_call_stacks(fd: i32) {
-    let cores_guard = match VM_CORES.try_lock() {
-        Ok(g) => g,
-        Err(_) => {
-            sigsafe::write_str(fd, b"=== z42 call stack: unavailable (VM_CORES lock contended) ===\n");
-            return;
-        }
-    };
+    if registry::try_with_entries(|cores| write_registered_stacks(fd, cores)).is_none() {
+        sigsafe::write_str(fd, b"=== z42 call stack: unavailable (VM_CORES lock contended) ===\n");
+    }
+}
 
-    if cores_guard.is_empty() {
+/// The walk itself, run under the registry lock borrowed by [`write_call_stacks`].
+fn write_registered_stacks(fd: i32, cores: &[Weak<VmCore>]) {
+    if cores.is_empty() {
         sigsafe::write_str(fd, b"=== z42 call stack: no VmCore registered ===\n");
         return;
     }
 
     let mut live_count = 0u32;
-    for weak in cores_guard.iter() {
+    for weak in cores.iter() {
         if weak.strong_count() > 0 { live_count += 1; }
     }
 
@@ -191,7 +170,7 @@ fn write_call_stacks(fd: i32) {
     sigsafe::write_dec_u32(fd, live_count);
     sigsafe::write_str(fd, b" VmCore(s) live) ===\n");
 
-    for (core_idx, weak) in cores_guard.iter().enumerate() {
+    for (core_idx, weak) in cores.iter().enumerate() {
         let Some(core) = weak.upgrade() else { continue };
         sigsafe::write_str(fd, b"-- VmCore #");
         sigsafe::write_dec_u32(fd, core_idx as u32);

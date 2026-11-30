@@ -171,7 +171,7 @@ pub mod sigsafe { pub fn write_str / write_dec_u32 / write_hex_u64 }
 `pthread_get_stackaddr_np` + `pthread_get_stacksize_np`，Linux / Android 用 `pthread_getattr_np`，
 Windows 用 `GetCurrentThreadStackLimits`；其他平台返回 `None`，栈检查对该线程关闭。
 
-`diagnostics/crash_report.rs` 持有进程级 Core 注册表并负责输出 z42 崩溃报告。
+`diagnostics/crash_report.rs` 负责输出 z42 崩溃报告：遍历 `vm/registry.rs` 持有的进程级 Core 注册表（只 `try_lock`），再读各 Core 登记的上下文。
 通过 `crate::pal::signal` 安装和恢复信号处理，报告也通过该模块的文件描述符写入操作输出。Windows VEH 仍待实现。
 
 ### `pal/net.rs` — socket 的 OS 部分

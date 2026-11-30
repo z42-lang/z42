@@ -66,6 +66,19 @@ impl ThreadRuntimeState {
             array_elem_memo: Default::default(),
         }
     }
+
+    /// Forget every answer this thread cached. A module (re)load can change any name to
+    /// definition mapping, so the loader invalidates the state as a whole rather than
+    /// reaching into the caches; a cache added here is cleared with the rest.
+    pub(crate) fn invalidate_all(&self) {
+        self.subclass_memo.lock().clear();
+        self.isa_cache.clear();
+        self.type_lookup_cache.lock().clear();
+        self.fn_lookup_cache.lock().clear();
+        self.inst_isa_memo.lock().clear();
+        self.type_param_elem_memo.lock().clear();
+        self.array_elem_memo.lock().clear();
+    }
 }
 
 impl RuntimeState {

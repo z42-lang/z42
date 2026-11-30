@@ -21,6 +21,7 @@ use std::sync::Arc;
 use crate::gc::Heap;
 
 mod extensions;
+pub(crate) mod registry;
 mod wiring;
 pub use extensions::{ExtensionState, VmExtensions};
 
@@ -111,7 +112,7 @@ impl VmCore {
 
 /// Take a snapshot of live Cores for diagnostic tools outside the signal handler.
 pub fn vm_cores_snapshot() -> Vec<Arc<VmCore>> {
-    crate::diagnostics::live_cores_snapshot()
+    registry::live_snapshot()
 }
 
 impl VmContext {

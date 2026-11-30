@@ -148,10 +148,9 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 | 类型名到描述符的映射有三份 | `Module::type_registry`、`LazyLoader::type_registry`、`TypeTable`；消费点先查入口模块、再查 loader、再按 `base_unmerged` 复查（`exec/ops/obj_new.rs`、`exec/ops/cast.rs` 等） | 继承补全只修 loader 那份，漏复查就读到旧 vtable。目标：loader 注册表是唯一的名字到描述符映射 |
 | 解码带副作用 | `prepare_module` 在 `loader/package/decode.rs` 与 `loader/program.rs` 各调一次 | 入口模块重复分配 TypeId。目标：解码纯化，单一 prepare 漏斗 |
 | 一个包的注册编排分散 | `loader/package`、`loader/program.rs`、`vm/assembly.rs`、`loader/runtime_modules.rs`、`loader/lazy`、`metadata/state.rs`、`exec/init.rs`（`register_cctor_of`） | 注册次序没有单一所有者。目标：一个注册漏斗，cctor 登记随描述符 |
-| 内联缓存有三个所有者 | 声明在 `metadata/state.rs`，填充在 `exec/ops`，清空在 `loader/runtime_modules.rs` | 目标：`ThreadRuntimeState::invalidate_all()`，loader 不再逐个清缓存 |
+| 内联缓存的声明与填充分离 | 声明和整体失效在 `metadata/state.rs`（`ThreadRuntimeState::invalidate_all`），填充在 `exec/ops/cast.rs`、`exec/ops/object/array.rs` | 判定与记忆不在同一模块。目标：链遍历和记忆归 `metadata::dispatch::isa`，exec 只传解析器 |
 | 托管异常走旁路通道 | 反射与原生调用先 `exec().set_pending_thrown(..)` 再 `bail!` 魔法串（`corelib/core/reflection/invoke.rs`、`interop/native_call.rs`、`exec/ops/stringify.rs`）；`BuiltinError::Legacy` 把内部错误降成 `Std.Exception` | 隐式的线程局部通道横跨三个模块。目标：`Err(BuiltinError::Thrown(..))`，退役 `Legacy` 与 `reentry` |
 | 组合根分散且成环 | `composition.rs`、`vm/defaults.rs`、`vm/mod.rs`、`vm/wiring.rs`、`vm/assembly.rs` 各有一段构造；`vm` 反向引用 `composition`；每次 load 都调 `init_runtime_config` 并丢弃错误 | 构造与析构次序没有单一所有者。目标：构造入口归 vm，进程配置在会话建立时安装一次 |
-| 活 VM 注册表在诊断里 | `diagnostics/crash_report.rs` 的 `VM_CORES`，由 `vm/wiring.rs` 登记 | diagnostics 因此依赖 vm、gc、threads。目标：注册表归 vm，崩溃报告只留信号处理 |
 | mutator 挂接没有 RAII | `vm/mod.rs` 里 `register_context` 与 `attach_mutator` 是两次调用；`threads/state.rs` 的 `VmContextPtr` 手写 `Send` / `Sync` | 目标：一个守卫完成注册、挂接与撤销 |
 | Monitor 的数据与行为分离 | 数据在 `object/monitor.rs`，`impl Monitor` 在 `threads/monitor.rs` 并引用 `VmContext`、`Blocking` | 目标：状态机回 object，阻塞适配留 corelib |
 | 编译器发射的 VM 语义 builtin 住在 corelib | `corelib/core/union_frame.rs`、`corelib/core/convert.rs` 里的 `__union_*`、`__box_*` 转发回 `exec::ops` | 调用路径多绕一层 builtin 表。目标：归 exec 自有的描述符模块 |
