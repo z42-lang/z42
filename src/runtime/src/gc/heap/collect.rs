@@ -64,6 +64,11 @@ impl crate::gc::Heap {
     /// marked here and its `env` through the trace; a string's block is a leaf.
     /// `Ref` / `StructRefHeap` handles mark nothing — their payload GcRefs are
     /// seeded by `TransientArena::scan_roots` (GC root).
+    ///
+    /// Stays out of line, as it was when it held the dispatch itself: inlined into its
+    /// callers it perturbs their code generation well beyond the GC (measured on
+    /// `array_clear_structs`, interp: +4% on arm64, +28% on CI's x86-64).
+    #[inline(never)]
     pub(super) fn mark_if_unmarked(v: &Value, kind: MarkKind) -> bool {
         v.gc_block().is_some_and(|block| block.mark(kind))
     }
@@ -205,6 +210,7 @@ impl crate::gc::Heap {
 
     /// **add-incremental-major-gc M2a**: whether `v` carries `kind`'s mark. Values that are not
     /// GC allocations count as marked — there is nothing for the SATB barrier to record.
+    #[inline(never)]
     pub(crate) fn is_marked_value(v: &Value, kind: MarkKind) -> bool {
         v.gc_block().map_or(true, |block| block.is_marked(kind))
     }

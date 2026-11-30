@@ -109,6 +109,7 @@ impl crate::gc::Heap {
     /// The age read is the block's own: a closure's block rather than its `env` array's
     /// (reporting 0 for a block the minor sweep never visits left a stale mark on it whose
     /// failed CAS then skipped tracing its children), a string's rather than a constant 0.
+    #[inline(never)]
     pub(super) fn gen_age_of(v: &Value) -> u8 {
         v.gc_block().map_or(0, |block| block.gen_age())
     }
