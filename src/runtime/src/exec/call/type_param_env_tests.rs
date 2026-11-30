@@ -100,5 +100,8 @@ fn a_whole_marker_target_is_not_copied() {
     let env = TypeParamEnv::new(&mta, None);
     assert!(matches!(env.substituted(&ctx, "Demo.Box$1"), Cow::Borrowed(_)), "no marker: the name itself");
     assert!(matches!(env.substituted(&ctx, "Demo.Box<$mta:5>"), Cow::Borrowed(_)), "unbound marker: verbatim");
-    assert!(matches!(env.test_target(&ctx, "$mta:0"), Cow::Owned(_)), "a method argument is spelled out");
+    assert!(matches!(env.test_target(&ctx, "$mta:0"), Cow::Borrowed(_)), "a whole marker: the argument itself");
+    // A keyword spelling is renamed to the class, which is a constant.
+    let ints = args(&["int"]);
+    assert_eq!(TypeParamEnv::new(&ints, None).test_target(&ctx, "$mta:0"), "Std.Int32");
 }

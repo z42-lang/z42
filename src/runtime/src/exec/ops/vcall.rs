@@ -11,7 +11,7 @@ use crate::object::Value;
 use crate::vm::VmContext;
 
 use crate::metadata::dispatch::vcall::{
-    erased_iface_slot_key, iface_slot_method, receiver_type_id, resolve_virtual,
+    erased_iface_slot_key, iface_slot_method, iface_slot_method_template, receiver_type_id, resolve_virtual,
 };
 use crate::metadata::dispatch::receiver::{primitive_class_name, value_synthetic_type_id};
 
@@ -90,11 +90,41 @@ pub fn resolve_frame_vcall<'a>(
     ctx: &'a VmContext, module: &'a Module, obj_val: &Value, method: &str, arity: usize,
     ic: Option<&VCallIC>, caller_type_args: &[String], caller_this: Option<&Value>,
 ) -> Result<ResolvedVCall<'a>> {
-    if let Some((interface, arguments, member)) =
-        crate::metadata::dispatch::vcall::iface_slot_method_template(method)
-    {
+    if let Some((interface, arguments, member)) = iface_slot_method_template(method) {
         let env = crate::exec::type_param_env::TypeParamEnv::new(caller_type_args, caller_this);
-        let bound = env.substitute(ctx, arguments);
+        let bound = env.substituted(ctx, arguments);
+        // What the callee is a fact of, besides this site: the type of the value dispatch
+        // resolves against, and the spelling that selects the slot — the binding for an object;
+        // for an interface reference, the interface it was projected through (its exact source
+        // names the slot looked up). A view with a legacy spelling has a second fallback the
+        // spelling decides, so it is resolved every time.
+        let underlying;
+        let source;
+        let memory_key: Option<(&Value, &str)> = match obj_val {
+            Value::InterfaceRef(view) => {
+                underlying = view.receiver();
+                source = view.source();
+                if same_interface(source.as_str(), interface) {
+                    matches!(view.legacy(), Value::Null).then(|| (&underlying as &Value, source.as_str()))
+                } else {
+                    Some((&underlying, bound.as_ref()))
+                }
+            }
+            _ => Some((obj_val, bound.as_ref())),
+        };
+        let receiver = memory_key.and_then(|(subject, _)| receiver_type_id(subject));
+        // A pair this site resolved before is answered without spelling out the slot key and
+        // looking it up.
+        if let Some((subject, select)) = memory_key {
+            if let Some(id) = ic.and_then(|ic| receiver.and_then(|r| ic.template_hit(r, select))) {
+                if let Some(func) = crate::metadata::dispatch::functions::fn_by_id(ctx.funcs(), module, id as u32) {
+                    return Ok(ResolvedVCall {
+                        target: VCallTarget::Local { func, id: Some(id) },
+                        this: subject.clone(),
+                    });
+                }
+            }
+        }
         let key = if crate::zpkg::index::type_param_markers::has_markers(&bound) {
             format!("{interface}#{member}")
         } else {
@@ -102,9 +132,33 @@ pub fn resolve_frame_vcall<'a>(
             owner.insert(interface.len() + 1, '@');
             format!("{owner}#{member}")
         };
-        return resolve_vcall(ctx, module, obj_val, &key, arity, None);
+        let resolved = resolve_vcall(ctx, module, obj_val, &key, arity, None)?;
+        // Only a function that takes the resolved-against value itself is remembered: a throw,
+        // a value computed here, or a scalar split out of a box is answered per call, as before.
+        if let (Some(ic), Some(receiver), Some((subject, select)), VCallTarget::Local { id: Some(id), .. }) =
+            (ic, receiver, memory_key, &resolved.target)
+        {
+            if is_receiver_itself(&resolved.this, subject) {
+                ic.template_install(receiver, select, *id);
+            }
+        }
+        return Ok(resolved);
     }
     resolve_vcall(ctx, module, obj_val, method, arity, ic)
+}
+
+/// Whether `this` is the receiver object handed through unchanged.
+fn is_receiver_itself(this: &Value, obj_val: &Value) -> bool {
+    match (this, obj_val) {
+        (Value::Object(a), Value::Object(b)) => crate::object::ObjRef::ptr_eq(a, b),
+        _ => false,
+    }
+}
+
+/// Whether an interface reference's source is the interface `interface` (type arguments aside).
+fn same_interface(source: &str, interface: &str) -> bool {
+    let erased = crate::zpkg::index::type_names::erased;
+    erased(source) == erased(interface)
 }
 
 /// Slow path (PIC miss): walk the receiver-kind ladder and resolve the callee. `arity` is the
@@ -156,8 +210,7 @@ fn resolve_interface_ref_vcall<'a>(
     let receiver = view.receiver();
     if let Some((interface, member)) = method.rsplit_once('#') {
         let source = view.source();
-        let erased = crate::zpkg::index::type_names::erased;
-        if erased(source.as_str()) == erased(interface) {
+        if same_interface(source.as_str(), interface) {
             let key = format!("{source}#{member}");
             if let Some(implementation) = resolve_iface_slot(ctx, module, &receiver, &key, false) {
                 return resolve_checked_vcall(ctx, module, &receiver, &implementation, arity, None);

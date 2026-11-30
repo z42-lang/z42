@@ -52,7 +52,7 @@ is_int_div_by_zero(divisor)  DIV_BY_ZERO_EXC  div_by_zero_msg(op)  SHIFT_MASK
 
 | 判定 | 单一实现 | 缓存 | interp 调用侧 | JIT 调用侧 |
 |------|---------|------|--------------|-----------|
-| 虚调用目标（`VCall`） | `exec/ops/vcall.rs::resolve_vcall` | 站点 PIC（`VCallIC`） | `exec_vcall.rs` | `helpers/vcall.rs` |
+| 虚调用目标（`VCall`） | `exec/ops/vcall.rs::resolve_vcall` | 站点 PIC（`VCallIC`）；槽键是模板的站点按（接收者类型，绑定后的实参）记住被调方 | `exec_vcall.rs` | `helpers/vcall.rs` |
 | 类型判定（`is` / `as` / 带类型 `catch`） | `exec/ops/cast.rs::isa_td` | `metadata/dispatch/isa_cache.rs`（id 键直接映射）→ `subclass_memo`（同键 memo）→ 基链/接口遍历 | `exec_object.rs`、`find_handler` | `helpers/object.rs`、`helpers/control.rs` |
 
 派发事实与缓存归 `metadata/dispatch`：接收者分类、函数身份/arity、PIC/构造站点、ISA 名称谓词与 IsaCache 都不拿 VmContext。
@@ -96,8 +96,9 @@ JIT 侧不自带子类遍历：`jit_is_instance` / `jit_as_cast` / `jit_match_ca
 
 目标本身带型参标记的站点（共享泛型体里的 `o is T`、`catch (Err<T>)`）不走这份键：目标每次从激活替换出来，配一个临时键。
 站点属于哪一种也记在同一个 `TypeKeyCell` 里（`is_dynamic`）：首次执行读一次目标拼写，之后一次原子读，
-不带标记的站点不再扫描目标名。替换出来的目标尽量不复制：整个名字就是一个标记时，取的就是实参的驻留拼写
-（`TypeParamEnv::test_target` 借用 `object::TypeArgs` 条目），方法级实参和需要拼接的名字才新建 `String`。
+不带标记的站点不再扫描目标名。替换出来的目标尽量不复制（`TypeParamEnv::substituted`）：整个名字就是一个标记时，
+取的就是实参本身的拼写——类级实参借用 `object::TypeArgs` 的驻留条目，方法级实参借用帧的实参列表；只有需要拼接的
+名字才新建 `String`。
 
 #### 缓存键必须是**全局**类型身份
 
