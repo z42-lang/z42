@@ -12,7 +12,7 @@ fn fields() -> Arc<TypeDesc> {
     Arc::new(TypeDesc {
         class_flags: 0, visibility: 0, name: "AccessTest".into(), base_name: None,
         fields, field_index, vtable: Vec::new(), vtable_index: Default::default(),
-        cold: None, id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        cold: None, id: crate::object::tokens::TypeId::UNRESOLVED,
     })
 }
 
@@ -58,7 +58,7 @@ fn struct_copy_tracks_leaves_and_snapshots_independent_storage_without_vm() {
         class_flags: crate::zpkg::ir::CLASS_FLAG_STRUCT, visibility: 0, name: "AccessStruct".into(), base_name: None,
         fields: Vec::new(), field_index: Default::default(), vtable: Vec::new(), vtable_index: Default::default(),
         cold: Some(Box::new(TypeDescCold { struct_layout: Some(layout.clone()), ..Default::default() })),
-        id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
     });
     let child = heap.alloc_object(fields(), vec![], NativeData::None);
     let boxed = box_struct(&heap, td, &[0; 8], &[child]).unwrap();

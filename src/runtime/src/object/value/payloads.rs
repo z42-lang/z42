@@ -46,7 +46,7 @@ pub struct PinnedViewData {
 #[derive(Debug, Clone)]
 pub struct ClosureData {
     pub env: ArrRef,
-    pub fn_id: crate::metadata::ids::tokens::FnId,
+    pub fn_id: crate::object::tokens::FnId,
 }
 
 /// Read immutable closure data from a live closure handle. The caller must obtain

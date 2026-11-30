@@ -14,7 +14,7 @@ fn td(name: &str) -> Arc<TypeDesc> {
         vtable: Vec::new(),
         vtable_index: crate::zpkg::NameIndex::new(),
         cold: None,
-        id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
     })
 }
 
@@ -147,7 +147,7 @@ fn object_type_word_owns_one_strong_reference() {
 fn jit_layout_matches_the_accessors() {
     use super::obj_jit_layout as ol;
     let mut d = (*td("Demo.Pin")).clone();
-    d.id = crate::metadata::ids::tokens::TypeId(0x5151_0001);
+    d.id = crate::object::tokens::TypeId(0x5151_0001);
     let r = crate::object::ObjRef::leak(OwnedObject::new(Arc::new(d), 16));
     let hdr = (r.to_tagged_bits() & ol::HANDLE_ADDR_MASK) as *const u8;
     unsafe {

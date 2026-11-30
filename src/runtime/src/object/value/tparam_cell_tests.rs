@@ -59,7 +59,7 @@ pub(crate) fn tparam_td(n: usize) -> Arc<TypeDesc> {
             type_params,
             ..Default::default()
         })),
-        id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
     })
 }
 

@@ -15,7 +15,7 @@ fn obj(h: &Heap) -> Value {
         class_flags: 0, visibility: 0, name: "O".into(), base_name: None, fields: Vec::new(),
         field_index: crate::zpkg::NameIndex::new(), vtable: Vec::new(),
         vtable_index: crate::zpkg::NameIndex::new(), cold: None,
-        id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
     });
     h.alloc_object(td, Vec::new(), NativeData::None)
 }

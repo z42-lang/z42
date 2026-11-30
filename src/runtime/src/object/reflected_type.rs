@@ -6,7 +6,7 @@ use std::sync::{Arc, Weak};
 /// Stable reflection identity. The shape contains no managed object references.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ReflectedTypeKey {
-    Definition(crate::metadata::ids::tokens::TypeId),
+    Definition(crate::object::tokens::TypeId),
     Symbol(Arc<str>),
     Array(Option<Arc<ReflectedTypeKey>>),
     Constructed {

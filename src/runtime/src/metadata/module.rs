@@ -54,9 +54,6 @@ impl Module {
                 .collect(),
         )
     }
-    pub fn into_image(self) -> Arc<PackageImage> {
-        self.image()
-    }
     pub(crate) fn into_parts(self) -> (ModuleData, Vec<Function>, TypeRegistry) {
         let Self {
             data,

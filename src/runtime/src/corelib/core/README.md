@@ -10,7 +10,7 @@
 |---|---|
 | 值转换、字符串、数组、数学与字符 | `convert.rs`、`string.rs`、`array.rs`、`math.rs`、`char.rs` |
 | 对象与反射、程序集加载上下文 | `object.rs`、`reflection/`、`assemblyloadcontext.rs` |
-| 线程、Monitor 与争用探针 | `threading.rs`、`monitor.rs`、`sync_contention.rs` |
+| 线程与 Monitor（争用探针在 `diagnostics/contention.rs`） | `threading.rs`、`monitor.rs` |
 | GC、配置、诊断与计时 | `gc.rs`、`config.rs`、`appprops.rs`、`diagnostics.rs`、`bench.rs` |
 | 加密与符号可用性 | `crypto.rs`、`symavail.rs` |
 

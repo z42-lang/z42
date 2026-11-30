@@ -11,7 +11,7 @@ fn plain_td(name: &str) -> Arc<TypeDesc> {
         class_flags: 0, visibility: 0, name: name.to_string(), base_name: None,
         fields: Vec::new(), field_index: crate::zpkg::NameIndex::new(),
         vtable: Vec::new(), vtable_index: crate::zpkg::NameIndex::new(),
-        cold: None, id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        cold: None, id: crate::object::tokens::TypeId::UNRESOLVED,
     })
 }
 
