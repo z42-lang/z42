@@ -3,8 +3,6 @@
 
 use crate::object::header::marks::MarkKind;
 use crate::object::Value;
-use crate::object::ArrRef;
-use crate::object::header::obj_ref::ObjRef;
 
 /// What one minor collection reclaimed. `reclaimed_entries` is what the escalation heuristic
 /// needs: **the number of young blocks the sweep actually tombstoned**. Survival can only be read off that — see `collect_cycles_with_vm`.
@@ -104,34 +102,15 @@ impl crate::gc::Heap {
         self.configured_promotion_age
     }
 
-    /// **add-generational-gc P2 **: read the gen_age of
-    /// any `Value`. Returns 0 for primitives + stack refs (irrelevant
-    /// to generational dispatch — mark/sweep already handles those).
+    /// **add-generational-gc P2 **: read the gen_age of any `Value`'s GC block
+    /// ([`Value::gc_block`]). Returns 0 for primitives + stack refs (irrelevant to
+    /// generational dispatch — mark/sweep already handles those).
+    ///
+    /// The age read is the block's own: a closure's block rather than its `env` array's
+    /// (reporting 0 for a block the minor sweep never visits left a stale mark on it whose
+    /// failed CAS then skipped tracing its children), a string's rather than a constant 0.
     pub(super) fn gen_age_of(v: &Value) -> u8 {
-        match v {
-            Value::Object(gc) => ObjRef::gen_age(gc),
-            Value::Array(gc)  => ArrRef::gen_age(gc),
-            Value::InterfaceRef(view) => ArrRef::gen_age(&view.backing()),
-            // fix-minor-gc-skips-var-region : the closure block carries its own
-            // age now, so report *its* age rather than its `env` array's.
-            //
-            // This is load-bearing, not tidiness. Reporting 0 for a block the minor sweep
-            // never visits left a **stale mark bit** on it: the next minor popped the same
-            // closure, its `mark()` CAS failed, `just_marked` came back false — and its
-            // children were therefore never traced. A still-young `env` array reachable only
-            // through that closure went unmarked and was swept out from under it.
-            Value::Closure(c) => c.gen_age(),
-            // Strings are var blocks too. They used to fall through to `_ => 0`
-            // (always "young"), so every reachable string was re-marked at every minor and
-            // kept a stale mark. They are leaves, so that only cost floating garbage rather
-            // than correctness — but there is no reason to pay it now that the age is real.
-            Value::Str(s) => s.gen_age(),
-            // add-boxed-struct-identity (P4b): gen-age of the boxed struct's shared object.
-            Value::BoxedStruct(gc) => ObjRef::gen_age(gc),
-            // make-value-copy: `Ref` handle carries no direct heap allocation to age
-            // (its target is aged via the arena root scan) → 0.
-            _ => 0,
-        }
+        v.gc_block().map_or(0, |block| block.gen_age())
     }
 
     /// **add-generational-gc P2 **: mark phase for minor GC.
@@ -193,16 +172,7 @@ grey {grey_n} (skipped old {grey_old})"));
         // so `RING` header misses are in flight at a time.
         let mut ring = super::mark_ring::MarkRing::new();
         loop {
-            let v = match queue.pop() {
-                Some(v) => match ring.push(v) {
-                    Some(v) => v,
-                    None => continue,
-                },
-                None => match ring.pop_oldest() {
-                    Some(v) => v,
-                    None => break,
-                },
-            };
+            let Some(v) = ring.next(&mut queue) else { break };
             visited += 1;
             // fix-minor-stale-mark-on-old-roots : **only young entries are
             // marked.** A minor never sweeps old ones, so a mark on them buys nothing —

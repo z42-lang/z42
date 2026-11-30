@@ -231,6 +231,23 @@ impl Value {
         }
     }
 
+    /// The GC block this value owns, if any: an object's or a boxed struct's, an array's, the
+    /// backing array of an interface reference, a closure's own block, a string's. `None` for
+    /// primitives and for handles into frame arenas (`Ref`, `StructRef`, stack objects): those
+    /// are roots by themselves and mark nothing. Every mark, age and barrier decision in the GC
+    /// goes through here, so the set of block-owning values is spelled out once.
+    #[inline]
+    pub fn gc_block(&self) -> Option<crate::object::VarGcRef> {
+        match self {
+            Value::Object(gc) | Value::BoxedStruct(gc) => Some(gc.var_ref()),
+            Value::Array(gc) => Some(gc.var_ref()),
+            Value::InterfaceRef(view) => Some(view.backing().var_ref()),
+            Value::Closure(block) => Some(*block),
+            Value::Str(s) => Some(s.var_ref()),
+            _ => None,
+        }
+    }
+
     #[inline]
     pub fn is_heap_ref(&self) -> bool {
         match self {

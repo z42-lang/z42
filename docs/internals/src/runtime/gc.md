@@ -156,7 +156,8 @@ mark bit 用 `Relaxed` 原子仍然安全：
 ### 标记的预取环
 
 > 代码：`gc/heap/mark_ring.rs`；用在 `mark_phase`（STW / 一次性 major）、`drain_mark_queue`、
-> `mark_phase_minor`、增量 major 的 `mark_slice`。
+> `mark_phase_minor`、增量 major 的 `mark_slice`。标记、查标记、取年龄与写屏障读被存值的年龄，都经
+> `Value::gc_block()`（`object/value/value.rs`）拿到值背后的堆块：拥有堆块的五种值只在那里枚举一次。
 
 标记是指针追逐：读到一个对象的头（标记 CAS、类型、引用字段）之前，它指向谁都不知道。一次只处理一个对象 ——
 弹出、标记、追踪、再弹出刚压进去的孩子 —— 每一步都要等一次缓存缺失；全是长链的堆（`09_alloc_ctorless`：
@@ -168,7 +169,9 @@ mark bit 用 `Relaxed` 原子仍然安全：
 16 个值才轮到它被标记、追踪。标记器因此总有至多 16 次互不依赖的缺失在途，与对象图的形状无关（链状的堆就是
 16 条链轮流前进）。两种循环各自的接法：
 
-- **出栈时才标记**（`mark_phase`、`mark_phase_minor`）：出栈的值先进环，从环里出来的才 CAS + 追踪；
+- **出栈时才标记**（`mark_phase`、`mark_phase_minor`）：出栈的值先进环，从环里出来的才 CAS + 追踪；两种循环
+  的循环开头是同一个 `MarkRing::next(&mut queue)`——队列还有值就进环、环满了才交出等得最久的，队列空了再
+  把环排空，`None` 表示走完；
 - **发现时就标记**（`mark_slice`、`drain_mark_queue`，栈里的都已标记 = 灰）：追踪时发现的孩子先进环，从环里
   出来才 CAS、赢了才压栈；栈空、切片结束交还 `mark_queue` 之前都先把环排空，所以「栈 / `mark_queue` 里的值都已
   标记」这条不变式不变。
