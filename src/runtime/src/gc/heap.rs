@@ -552,6 +552,7 @@ mod young_policy;
 mod roots;
 mod observe;
 mod api;
+pub use api::PinnedRoots;
 #[cfg(any(all(test, z42_test_facade), debug_assertions))]
 mod debug;
 mod footprint;

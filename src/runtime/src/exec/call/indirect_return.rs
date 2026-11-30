@@ -7,12 +7,6 @@ use crate::exec::ops::object::struct_leaf::as_struct_ref;
 use crate::metadata::{Function, Module};
 use crate::vm::VmContext;
 use super::{args::CallArgs, outcome::ExecOutcome};
-use crate::gc::{Heap, RootHandle};
-
-struct ReturnRoot<'a>(&'a Heap, RootHandle);
-impl Drop for ReturnRoot<'_> {
-    fn drop(&mut self) { self.0.unpin_root(self.1); }
-}
 
 /// Explicit sret calls already pass their trailing slot. An erased caller passes
 /// only the logical arguments and expects a value; other arities remain errors.
@@ -70,7 +64,7 @@ pub fn invoke(
     match (caller_slot, result_slot, outcome) {
         (Some(destination), _, ExecOutcome::Returned(value)) => {
             let value = value.unwrap_or(Value::Null);
-            let _root = ReturnRoot(ctx.heap(), ctx.heap().pin_root(value));
+            let _root = ctx.heap().pin_all([value]);
             let source = match value {
                 Value::BoxedStruct(object) => crate::exec::ops::structs::unbox_struct(ctx, frame_id, &object)?,
                 Value::StructRef { .. } => value,

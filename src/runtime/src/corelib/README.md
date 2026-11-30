@@ -141,6 +141,6 @@ xtask test stdlib
 | `core/reflection/accessors.rs` | 反射读写字段/属性值（含内联/装箱 struct 的 byte-region 读写 + 写屏障）|
 | `core/reflection/methodof.rs` | `methodof(Type.Member(sig))` 运行期支持（编译期已绑定重载，运行期按签名取 `MethodInfo`） |
 | `core/reflection/module_load.rs` | 运行期加载模块/字节码（REPL、test 宿主）+ `__run_goldens_isolated` |
-| `core/convert.rs` / `io.rs` / `core/string.rs` / `core/math.rs` / `fs.rs` | 各类别 builtin 实现（见「功能索引」）|
+| `core/convert.rs` / `io/mod.rs` / `io/fs.rs` / `core/string.rs` / `core/math.rs` | 各类别 builtin 实现（见「功能索引」）|
 | `object/types/named_struct_layout.rs` | 值类型 struct 字段布局复现（供 `core/reflection/accessors.rs` 读写内联/装箱 struct）|
 | `<mod>_tests.rs` | 各模块 Rust 单元测试（`reflection` 的在 `core/reflection/reflection_tests.rs`）|

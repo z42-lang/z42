@@ -21,8 +21,9 @@ GC 只看得见帧寄存器、static 字段、几个 arena 和 pinned roots。�
 - `Mutex` / `RwLock` / `Channel` 的值存在 Rust 侧容器里。
 
 **首选：让值成为 z42 对象的字段**，原生层只提供机制（参照 `corelib/core/monitor.rs`）——追踪、写屏障、随拥有者回收
-全都免费。**确实只能暂存**（跨线程移交这类短窗口）时，用 `pin_root` + RAII 守卫 unpin（参照
-`corelib/core/threading.rs` 的 `SpawnedEnvRoot`），并想清楚「谁拥有它、何时释放」，否则就是泄漏。同步原语的完整设计见
+全都免费。**确实只能暂存**（跨线程移交这类短窗口）时，用堆上的作用域守卫 `heap.pin_all(..)` / `heap.pinned_roots()`
+（`PinnedRoots`，离开作用域自动 unpin），不要手写成对的 pin / unpin；守卫还要在借用的堆之外保活其拥有者时，参照
+`corelib/core/threading.rs` 的 `SpawnedEnvRoot`。两种情况都要想清楚「谁拥有它、何时释放」，否则就是泄漏。同步原语的完整设计见
 [同步原语](sync-primitives.md)。
 
 ### 阻塞的 native 调用必须 park

@@ -1,7 +1,7 @@
 //! Physical layout conversion after a checked, closed struct cast.
 
 use super::{alloc_from_snapshot, struct_type};
-use crate::gc::{Heap, RootHandle};
+use crate::gc::PinnedRoots;
 use crate::object::types::named_struct_layout::{self, FieldLeaf};
 use crate::object::{StructTypeLayout, Value, decode_prim, encode_prim};
 use crate::vm::VmContext;
@@ -20,7 +20,7 @@ pub(crate) fn adapt_imported_struct(ctx: &VmContext, value: &Value, target: &str
 
     let (source_name, bytes, refs) = ctx.exec().snapshot_struct(idx, frame_id)?;
     let source = Blob { layout: load_layout(ctx, &source_name)?, bytes, refs };
-    let mut roots = Roots { heap: ctx.heap(), handles: Vec::new() };
+    let mut roots = ctx.heap().pinned_roots();
     let result = repack(ctx, &source_name, source, target, &mut roots)?;
     Ok(alloc_from_snapshot(
         ctx, frame_id, struct_type(ctx, target), target.into(), result.layout, &result.bytes, &result.refs
@@ -86,7 +86,7 @@ pub(crate) struct ErasedPayload<'a> {
     pub bytes: Vec<u8>,
     pub refs: Vec<Value>,
     // Nested boxes created during repacking stay rooted through comparison or hashing.
-    _roots: Roots<'a>,
+    _roots: PinnedRoots<'a>,
 }
 
 pub(crate) fn erased_payload<'a>(
@@ -97,7 +97,7 @@ pub(crate) fn erased_payload<'a>(
     if erased_layout(ctx, name, &source_layout).is_none() { return Ok(None); }
     let definition = erased(name);
     let source = Blob { layout: source_layout, bytes: bytes.to_vec(), refs: refs.to_vec() };
-    let mut roots = Roots { heap: ctx.heap(), handles: Vec::new() };
+    let mut roots = ctx.heap().pinned_roots();
     let result = repack(ctx, name, source, definition, &mut roots)?;
     Ok(Some(ErasedPayload {
         name: definition, layout: result.layout, bytes: result.bytes, refs: result.refs, _roots: roots,
@@ -105,7 +105,7 @@ pub(crate) fn erased_payload<'a>(
 }
 
 fn repack(
-    ctx: &VmContext, source_name: &str, source: Blob, target_name: &str, roots: &mut Roots<'_>,
+    ctx: &VmContext, source_name: &str, source: Blob, target_name: &str, roots: &mut PinnedRoots<'_>,
 ) -> Result<Blob> {
     ensure!(erased(source_name) == erased(target_name),
         "cannot adapt struct `{source_name}` to unrelated layout `{target_name}`");
@@ -137,7 +137,7 @@ fn repack(
 
 fn copy_field(
     ctx: &VmContext, source: &Blob, src: &FieldLeaf, target: &mut Blob, dst: &FieldLeaf,
-    roots: &mut Roots<'_>,
+    roots: &mut PinnedRoots<'_>,
 ) -> Result<()> {
     let src_start = src.byte_off as usize;
     let dst_start = dst.byte_off as usize;
@@ -168,7 +168,7 @@ fn copy_field(
                 ctx, &src.type_name, &nested.bytes, &nested.refs,
             )?;
             ensure!(!matches!(boxed, Value::Null), "failed to box nested struct during layout conversion");
-            roots.handles.push(roots.heap.pin_root(boxed));
+            roots.pin(boxed);
             boxed
         } else if src.is_ref {
             source.refs[source.ref_index(src.byte_off)?]
@@ -191,17 +191,4 @@ fn copy_field(
             .copy_from_slice(&source.bytes[src_start..src_start + src.size as usize]);
     }
     Ok(())
-}
-
-struct Roots<'a> {
-    heap: &'a Heap,
-    handles: Vec<RootHandle>,
-}
-
-impl Drop for Roots<'_> {
-    fn drop(&mut self) {
-        for root in self.handles.drain(..) {
-            self.heap.unpin_root(root);
-        }
-    }
 }

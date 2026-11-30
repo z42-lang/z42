@@ -36,7 +36,7 @@ cell diagnostics threads 1
 cell diagnostics vm 6
 cell diagnostics z42-zpkg 1
 cell exec diagnostics 1
-cell exec gc 5
+cell exec gc 3
 cell exec loader 3
 cell exec metadata 24
 cell exec object 46
@@ -59,7 +59,6 @@ cell host vm 1
 cell host z42-zpkg 1
 cell interop corelib 1
 cell interop exec 6
-cell interop gc 1
 cell interop loader 3
 cell interop metadata 1
 cell interop object 4

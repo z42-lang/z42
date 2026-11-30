@@ -58,7 +58,7 @@ observers / allocation sampling / weak refs / finalizers / strict OOM / ...）�
 | # | 能力组 | 主要方法 |
 |---|--------|---------|
 | 1 | Allocation | `alloc_object` / `alloc_array` / `alloc_array_with`（数组漏斗） |
-| 2 | Roots | `pin_root` / `unpin_root` / `enter_frame` / `leave_frame` / `for_each_root` |
+| 2 | Roots | `pin_root` / `unpin_root` / `PinnedRoots`（`heap.pinned_roots()` / `heap.pin_all(..)`：作用域结束自动 unpin 的守卫）/ `enter_frame` / `leave_frame` / `for_each_root` |
 | 3 | Write barriers | `write_barrier_field` / `write_barrier_array_elem`（STW 模式不记忆，分代模式记录老到年轻引用）；`verify_card_invariant`（核对记忆集不变量）|
 | 4 | Object Model | `object_size_bytes` / `scan_object_refs` |
 | 5 | Collection | `collect_cycles` / `force_collect` / `collect_full` / `pause` / `resume` |
