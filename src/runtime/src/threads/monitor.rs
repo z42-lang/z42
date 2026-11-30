@@ -1,4 +1,5 @@
-//! Monitor state transitions and parked blocking operations.
+//! Blocking adapters for `object::Monitor`: contention reporting, GC parking and the managed
+//! exceptions around its ownership transitions.
 use std::{sync::Arc, thread::ThreadId, time::Duration};
 use crate::object::Monitor;
 use crate::{vm::VmContext, exec::call::builtin_abi::{Blocking, BuiltinError, IntoRet}};
@@ -31,32 +32,15 @@ fn recursion() -> BuiltinError {
 }
 
 impl Monitor {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn try_enter(&self) -> bool {
-        let mut st = self.state.lock();
-        if st.owner.is_some() {
-            return false;
-        }
-        st.owner = Some(me());
-        true
-    }
-
     /// `enter` 的不阻塞部分：重入检查、无争用快路径、短暂自旋，都在 unpark 状态下做；
     /// 仍拿不到时返回 park 运行的等待（[`Blocking::new`]，闭包只握 `Arc<Monitor>`）。
     pub fn begin_enter(self: &Arc<Self>, ctx: &VmContext) -> Result<Blocking<()>, BuiltinError> {
+        use crate::object::Acquired;
         let me = me();
-        {
-            let mut st = self.state.lock();
-            if st.owner == Some(me) {
-                return Err(recursion());
-            }
-            if st.owner.is_none() {
-                st.owner = Some(me);
-                return Ok(Blocking::ready(()));
-            }
+        match self.acquire(me) {
+            Acquired::Taken => return Ok(Blocking::ready(())),
+            Acquired::HeldByCaller => return Err(recursion()),
+            Acquired::HeldByAnother => {}
         }
         let probe = crate::diagnostics::contention::MonitorContention::begin(ctx);
         // 先短暂自旋再 park：Monitor 保护的都是 O(1) 的 z42 片段，持有者通常转眼就释放；
@@ -69,16 +53,14 @@ impl Monitor {
             } else {
                 std::thread::yield_now();
             }
-            let mut st = self.state.lock();
-            if st.owner.is_none() {
-                st.owner = Some(me);
+            if self.acquire(me) == Acquired::Taken {
                 probe.end();
                 return Ok(Blocking::ready(()));
             }
         }
         let m = Arc::clone(self);
         Ok(Blocking::new(move || {
-            m.wait_for_entry(me);
+            m.park_until_held(me);
             probe.end();
             Ok(())
         }))
@@ -90,39 +72,16 @@ impl Monitor {
         self.begin_enter(ctx)?.into_ret(ctx).map(|_| ()).map_err(|e| *e)
     }
 
-    /// park 状态下运行：排队等 `owner` 变空，再持有。
-    fn wait_for_entry(&self, me: ThreadId) {
-        let mut st = self.state.lock();
-        st.entry_waiters += 1;
-        while st.owner.is_some() {
-            self.entry_cv.wait(&mut st);
-        }
-        st.entry_waiters -= 1;
-        st.owner = Some(me);
-    }
-
     pub fn exit(&self) -> Result<(), BuiltinError> {
-        let mut st = self.state.lock();
-        if st.owner != Some(me()) {
-            return Err(not_held());
-        }
-        st.owner = None;
-        if st.entry_waiters > 0 {
-            self.entry_cv.notify_one();
-        }
-        if st.signal_waiters > 0 {
-            self.signal_cv.notify_all();
-        }
-        Ok(())
+        self.release(me()).then_some(()).ok_or_else(not_held)
     }
 
     /// `wait` 整段 park 运行：持有检查、释放 → 等信号 → 重新持有，一次拿内部锁（与先在
     /// unpark 状态下单独查一次持有相比，争用的 Channel 少一次内部锁往返）。非持有者的错误
     /// 是纯 Rust 数据，在 park 中构造无妨。
     pub fn begin_wait(self: &Arc<Self>) -> Result<Blocking<()>, BuiltinError> {
-        let me = me();
         let m = Arc::clone(self);
-        Ok(Blocking::new(move || m.release_and_wait(me, None).map(|_| ())))
+        Ok(Blocking::new(move || m.release_wait_reacquire(me(), None).map(|_| ()).map_err(|()| not_held())))
     }
 
     /// Timed signal wait; reacquiring ownership remains unbounded.
@@ -134,42 +93,13 @@ impl Monitor {
         { Err(BuiltinError::NotSupported("timed monitor waits require thread support".into())) }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let me = me();
             let m = Arc::clone(self);
             let timeout = Duration::from_millis(timeout_ms as u64);
-            Ok(Blocking::new(move || m.release_and_wait(me, Some(timeout))))
+            Ok(Blocking::new(move || m.release_wait_reacquire(me(), Some(timeout)).map_err(|()| not_held())))
         }
     }
 
     pub fn wait(self: &Arc<Self>, ctx: &VmContext) -> Result<(), BuiltinError> {
         self.begin_wait()?.into_ret(ctx).map(|_| ()).map_err(|e| *e)
-    }
-
-    /// park 状态下运行：原子地释放 → 等一次 `exit` 的信号 → 重新持有。
-    fn release_and_wait(&self, me: ThreadId, timeout: Option<Duration>) -> Result<bool, BuiltinError> {
-        let mut st = self.state.lock();
-        if st.owner != Some(me) {
-            return Err(not_held());
-        }
-        st.owner = None;
-        if st.entry_waiters > 0 {
-            self.entry_cv.notify_one();
-        }
-        st.signal_waiters += 1;
-        let signalled = match timeout {
-            Some(duration) => {
-                let result = self.signal_cv.wait_for(&mut st, duration);
-                !duration.is_zero() && !result.timed_out()
-            }
-            None => { self.signal_cv.wait(&mut st); true }
-        };
-        st.signal_waiters -= 1;
-        st.entry_waiters += 1;
-        while st.owner.is_some() {
-            self.entry_cv.wait(&mut st);
-        }
-        st.entry_waiters -= 1;
-        st.owner = Some(me);
-        Ok(signalled)
     }
 }

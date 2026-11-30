@@ -4,7 +4,7 @@ use crate::object::Value;
 use crate::exec::ops::object::struct_leaf::box_struct_blob;
 use crate::zpkg::index::well_known_names::int_wrapper_scalar_spec;
 use crate::vm::VmContext;
-use anyhow::{bail, Result};
+use anyhow::Result;
 use crate::exec::builtin_abi as abi;
 
 /// unify Phase 2 R3：把整数标量装箱进堆 `ScriptObject`（D1-B：标量 LE 字节存 `struct_bytes`，
@@ -37,107 +37,6 @@ fn box_scalar_bits(ctx: &VmContext, class: &str, bytes: [u8; 8]) -> Result<Value
         other => Ok(other), // Null under strict-OOM refusal
     }
 }
-
-// ── Typed argument extractors ────────────────────────────────────────────────
-//
-// refactor-corelib-typed-extractors : direct-ABI 优化的第一阶段。
-// 每个 builtin 在 dispatch 边界拿到 `&[Value]` 后会 extract typed args；旧的
-// `require_str` 每次都 `s.clone()` 一份 `String`，对 `__str_length` /
-// `__str_equals` 这种纯只读 ops 是显著开销。
-//
-// `arg_*` 系列：
-//   * 返回 `&str` / `i64` / `bool` / `char` / `f64` / `usize` — 全部 borrow 或 Copy
-//   * `#[inline]` 让编译器把 match 内联到 caller，消除函数调用开销
-//   * 错误格式与旧 `require_*` 一致
-//
-// 所有 corelib 已 migrate 完，旧 `require_*` 已删（pre-1.0 不留兼容包袱）。
-
-//
-// null 是**用户能触发**的（null 字符串传进 / 调到 builtin），走 objops 的 `NullReferenceException`，
-// 不是内部错误：`arg_str` 报「第 N 个实参是 null」，`this_str` 报「在 null 上调用某成员」
-// （接收者，消息与 `VCall` 的 null 接收者同一条）。只在既有的 tag match 失配臂里构造，命中路径不变。
-
-#[inline]
-pub fn arg_str<'a>(args: &'a [Value], idx: usize, ctx: &str) -> Result<&'a str> {
-    match args.get(idx) {
-        Some(Value::Str(s)) => Ok(&s),
-        Some(Value::Null) => Err(crate::exec::ops::object::OpError::null_arg(ctx, idx).into_builtin_error()),
-        Some(other) => bail!("{}: arg {} expected string, got {:?}", ctx, idx, other),
-        None => bail!("{}: missing arg {}", ctx, idx),
-    }
-}
-
-/// 字符串**接收者**（`[Native]` 实例成员的 `this`，即 `args[0]`）。`member` 是该 builtin 所实现的
-/// `Std.String` 成员在 IR 里的名字（属性访问器写 `get_X`）：null 接收者 →
-/// `OpError::null_call(member)`，与 `s.Member` 经 `VCall` 撞上 null 时同一条消息。
-#[inline]
-pub fn this_str<'a>(args: &'a [Value], member: &str) -> Result<&'a str> {
-    match args.first() {
-        Some(Value::Str(s)) => Ok(&s),
-        Some(Value::Null) => Err(crate::exec::ops::object::OpError::null_call(member).into_builtin_error()),
-        Some(other) => bail!("String.{}: expected a string receiver, got {:?}", member, other),
-        None => bail!("String.{}: missing receiver", member),
-    }
-}
-
-#[inline]
-pub fn arg_i64(args: &[Value], idx: usize, ctx: &str) -> Result<i64> {
-    match args.get(idx) {
-        Some(Value::I64(n)) => Ok(*n),
-        // add-primitive-value-boxing → unify Phase 2 R3: 装箱整数实参透明拆箱。call-arg 装箱把整数
-        // 实参装箱成 object（如 Assert.Equal(object,object)），而基元 struct 方法的 native（Equals/
-        // CompareTo/算术）按裸 long 签名读参 → 装箱值须在此拆回 i64。装箱后整数盒是 `BoxedStruct`
-        // （堆 ScriptObject，标量存 struct_bytes），非整数盒（多字段 struct）→ unbox_prim_i64 返 None。
-        Some(Value::BoxedStruct(gc)) => match gc.borrow().boxed_prim_i64() {
-            Some(n) => Ok(n),
-            None => bail!("{}: arg {} expected int, got a non-prim boxed struct", ctx, idx),
-        },
-        Some(other) => bail!("{}: arg {} expected int, got {:?}", ctx, idx, other),
-        None => bail!("{}: missing arg {}", ctx, idx),
-    }
-}
-
-#[inline]
-pub fn arg_f64(args: &[Value], idx: usize, ctx: &str) -> Result<f64> {
-    match args.get(idx) {
-        Some(Value::F64(f)) => Ok(*f),
-        Some(Value::I64(n)) => Ok(*n as f64),
-        Some(other) => bail!("{}: arg {} expected double, got {:?}", ctx, idx, other),
-        None => bail!("{}: missing arg {}", ctx, idx),
-    }
-}
-
-#[inline]
-pub fn arg_bool(args: &[Value], idx: usize, ctx: &str) -> Result<bool> {
-    match args.get(idx) {
-        Some(Value::Bool(b)) => Ok(*b),
-        Some(other) => bail!("{}: arg {} expected bool, got {:?}", ctx, idx, other),
-        None => bail!("{}: missing arg {}", ctx, idx),
-    }
-}
-
-#[inline]
-pub fn arg_char(args: &[Value], idx: usize, ctx: &str) -> Result<char> {
-    match args.get(idx) {
-        Some(Value::Char(c)) => Ok(*c),
-        Some(other) => bail!("{}: arg {} expected char, got {:?}", ctx, idx, other),
-        None => bail!("{}: missing arg {}", ctx, idx),
-    }
-}
-
-#[inline]
-pub fn arg_usize(args: &[Value], idx: usize, ctx: &str) -> Result<usize> {
-    match args.get(idx) {
-        Some(Value::I64(n)) if *n >= 0 => Ok(*n as usize),
-        Some(other) => bail!("{}: arg {} expected non-negative integer, got {:?}", ctx, idx, other),
-        None => bail!("{}: missing arg {}", ctx, idx),
-    }
-}
-
-// refactor-corelib-typed-extractors : 旧的 `require_str` /
-// `require_usize` / `to_usize` / `require_i64` / `require_f64` / `require_char`
-// 全部删除 —— 全 corelib 已 migrated 到 `arg_*` 系列（零 clone / Copy / #[inline]）。
-// pre-1.0 不留兼容包袱。
 
 // ── Parse / format builtins (builtin ABI v2, runtime-audit P1-8) ─────────────
 //

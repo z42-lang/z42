@@ -14,19 +14,24 @@ use std::sync::OnceLock;
 // complete-runtime-settings P0：schema 类型层 → `config/knobs.rs`，
 // 旋钮登记表 → `config/knob_table.rs`，可用性求值 → `config/availability.rs`。
 mod availability;
+/// The launcher's command-line parsing and rendering: only a build with the launcher has them.
+#[cfg(feature = "cli")]
 mod cli;
 mod knob_table;
 mod knobs;
 mod parse;
+#[cfg(feature = "cli")]
 mod render;
 mod source;
 mod resolve;
 mod subsystem_inputs;
 pub use availability::*;
-pub use cli::*;
+#[cfg(feature = "cli")]
+pub(crate) use cli::*;
 pub use knob_table::{knob_by_env_name, knob_by_key, KNOWN_KNOBS};
 pub use knobs::*;
-pub use render::*;
+#[cfg(feature = "cli")]
+pub(crate) use render::*;
 pub use resolve::*;
 pub use source::*;
 use parse::*;

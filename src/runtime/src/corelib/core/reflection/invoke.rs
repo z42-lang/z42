@@ -264,16 +264,10 @@ fn invoke_qualified_with<A: AsRef<[Value]>>(
         .clone();
     let module = module_arc.as_ref();
 
-    let lazy;
-    let func = match module.func_index.get(qualified) {
-        Some(&idx) => &module.functions[idx],
-        None => {
-            lazy = ctx.loader().try_lookup_function(qualified).ok_or_else(|| {
-                anyhow::anyhow!("reflective invoke: function `{qualified}` not found")
-            })?;
-            lazy.as_ref()
-        }
-    };
+    let func = ctx.loader().resolve_function(qualified).ok_or_else(|| {
+        anyhow::anyhow!("reflective invoke: function `{qualified}` not found")
+    })?;
+    let func = func.as_ref();
     let call_args = prepare(func);
     let call_args = call_args.as_ref();
     invoke_arity_check(qualified, func.param_count, call_args.len())?;
@@ -309,19 +303,13 @@ pub fn invoke_static(ctx: &VmContext, fqn: &crate::object::string::vstr::Str) ->
         .clone();
     let module = module_arc.as_ref();
 
-    let outcome = match module.func_index.get(&qualified) {
-        Some(&idx) => {
-            let f = &module.functions[idx];
-            invoke_arity_check(&qualified, f.param_count, 0)?;
-            exec::invoke(ctx, module, f, &[])?
-        }
-        None => {
-            let f = ctx.loader().try_lookup_function(&qualified).ok_or_else(|| {
-                anyhow::anyhow!("__invoke_static: function `{qualified}` not found")
-            })?;
-            invoke_arity_check(&qualified, f.param_count, 0)?;
-            exec::invoke(ctx, module, f.as_ref(), &[])?
-        }
+    let outcome = {
+        let f = ctx.loader().resolve_function(&qualified).ok_or_else(|| {
+            anyhow::anyhow!("__invoke_static: function `{qualified}` not found")
+        })?;
+        let f = f.as_ref();
+        invoke_arity_check(&qualified, f.param_count, 0)?;
+        exec::invoke(ctx, module, f, &[])?
     };
 
     match outcome {
@@ -479,17 +467,10 @@ fn run_first_noarg_ctor(
     let arity_ok = |f: &crate::metadata::Function| f.param_count <= 1;   // param_count includes `this`
     for cand in cands {
         let cand = cand.as_str();
-        let outcome = match module.func_index.get(cand) {
-            Some(&idx) if arity_ok(&module.functions[idx]) => {
-                Some(exec::invoke(ctx, module, &module.functions[idx], &[obj.clone()])?)
-            }
-            Some(_) => None,
-            None => match ctx.loader().try_lookup_function(cand) {
-                Some(f) if arity_ok(f.as_ref()) => {
-                    Some(exec::invoke(ctx, module, f.as_ref(), &[obj.clone()])?)
-                }
-                _ => None,
-            },
+        // A definition the entry module has under this name decides alone, whatever its arity.
+        let outcome = match ctx.loader().resolve_function(cand) {
+            Some(f) if arity_ok(f.as_ref()) => Some(exec::invoke(ctx, module, f.as_ref(), &[obj.clone()])?),
+            _ => None,
         };
         if let Some(o) = outcome {
             if let ExecOutcome::Thrown(val) = o {
@@ -544,9 +525,7 @@ pub fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> anyhow::Res
     let qualified = match qualified.strip_prefix(class_name.as_str()) {
         Some(member) if td.name != class_name => {
             let spec = format!("{}{member}", td.name);
-            let exists = ctx.module().is_some_and(|m| m.func_index.contains_key(&spec))
-                || ctx.loader().try_lookup_function(&spec).is_some();
-            if exists { spec } else { qualified }
+            if ctx.loader().resolve_function(&spec).is_some() { spec } else { qualified }
         }
         _ => qualified,
     };
@@ -568,19 +547,13 @@ pub fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> anyhow::Res
         .ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: VmCore.module is None"))?
         .clone();
     let module = module_arc.as_ref();
-    let outcome = match module.func_index.get(&qualified) {
-        Some(&idx) => {
-            let f = &module.functions[idx];
-            invoke_arity_check(&qualified, f.param_count, call_args.len())?;
-            exec::invoke(ctx, module, f, &call_args)?
-        }
-        None => {
-            let f = ctx.loader().try_lookup_function(&qualified).ok_or_else(|| {
-                anyhow::anyhow!("ConstructorInfo.Invoke: constructor `{qualified}` not found")
-            })?;
-            invoke_arity_check(&qualified, f.param_count, call_args.len())?;
-            exec::invoke(ctx, module, f.as_ref(), &call_args)?
-        }
+    let outcome = {
+        let f = ctx.loader().resolve_function(&qualified).ok_or_else(|| {
+            anyhow::anyhow!("ConstructorInfo.Invoke: constructor `{qualified}` not found")
+        })?;
+        let f = f.as_ref();
+        invoke_arity_check(&qualified, f.param_count, call_args.len())?;
+        exec::invoke(ctx, module, f, &call_args)?
     };
     match outcome {
         // A constructor returns void; the constructed object is the result.

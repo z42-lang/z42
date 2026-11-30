@@ -53,7 +53,7 @@ GC 堆本身（在 `gc`）。终端脚本适配属于 `crates/z42-repl`，压缩
 
 TLS 与 TCP/UDP 同属 net，复用错误映射与测试辅助；TLS 的 feature 条件、每 VM 状态与 builtin 登记保持独立。
 
-Monitor 状态定义在 `object/monitor.rs`，核心库实现持有者检查、异常映射、争用统计与 GC park 协议。
+Monitor 的状态与所有权转换（取得、释放、等信号后重新持有）定义在 `object/monitor.rs`；`threads/monitor.rs` 把它们包成可 park 的阻塞操作并映射托管异常；核心库接上争用统计与 builtin。
 
 ## 基础用法
 
@@ -116,7 +116,7 @@ xtask test stdlib
 
 进程、线程、文件及启用的 TCP/UDP/TLS 资源表由各自模块的 `State` 持有，经 `VmContext::ext` 查询。
 文件 builtin 的应用参数来自 `ProgramArgs` 服务，门面实现该服务并注入，核心库不持有门面类型。
-门面 `vm/services.rs` 在创建 VM 时登记，worker 共享同一状态。隔离应用执行和退出报告也消费 `application.rs` 服务。装配层提供加载输入，VM 负责入口和退出报告，核心库保留输出捕获、并行 join 的 park 以及 report-before-exit 顺序。新增资源类别无需向 VmCore 添加具体字段。
+这些状态在创建 VM 时登记进扩展状态（`vm/extensions.rs`），worker 共享同一状态。隔离应用执行和退出报告也消费 `application.rs` 服务。装配层提供加载输入，VM 负责入口和退出报告，核心库保留输出捕获、并行 join 的 park 以及 report-before-exit 顺序。新增资源类别无需向 VmCore 添加具体字段。
 
 ## 核心文件
 

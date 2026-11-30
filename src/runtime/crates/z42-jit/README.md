@@ -10,7 +10,7 @@ crate 类型：component。VM 经内部 components::api 消费优化执行能力
 
 同一 library target 产出 rlib 和 cdylib，直接导出组件 init 入口。静态宿主显式链接 rlib 并通过 host 登记；动态包在同一 Cargo 图中构建运行时、后端和共享 std，再通过 host 加载。没有后端包装 crate。
 
-src/jit 为后端实现，src/jit/component.rs 提供工厂与 ExecutionApi；src/jit/config.rs 再导出 core 的输入类型。
+src/jit 为后端实现，src/jit/component.rs 提供工厂与 ExecutionApi；输入类型（`exec::JitConfig`）直接取自 core。
 
 独立实现通过 `z42::components::abi` 使用描述符和 C 布局接口，通过 `z42::components::bridge` 校验共享核心身份/布局。核心模块仅私有导入，不由本库再导出。
 构造泛型 Type 时通过 bridge 只读借用 Core 已绑定的对象协议，契约属于 object；不穿透 ExecState 或查询组件注册表。
@@ -33,4 +33,4 @@ src/jit 为后端实现，src/jit/component.rs 提供工厂与 ExecutionApi；sr
 
 ## 核心文件
 
-src/jit 为后端实现，src/jit/component.rs 提供工厂与 ExecutionApi；src/jit/config.rs 再导出 core 的输入类型。
+src/jit 为后端实现，src/jit/component.rs 提供工厂与 ExecutionApi；输入类型（`exec::JitConfig`）直接取自 core。

@@ -13,6 +13,7 @@ GC 决定回收策略；本模块保证扫描期间其他线程不会改写根�
 | `safepoint.rs` | 轮询、collector 仲裁、暂停握手、native park 与 RAII 恢复 |
 | `roots.rs` | 普通/分类扫描共用的静态值、驻留串与全部线程的异常、帧和 arena 根枚举 |
 | `gc.rs` | 连接堆压力与 safepoint 请求，处理 mutator 分配状态的加入与退出，向 GC 提供暂停守卫 |
+| `monitor.rs` | 把 `object::Monitor` 的所有权转换包成可 park 的阻塞操作，映射 `LockRecursionException` / `SynchronizationLockException`，并接争用探针 |
 
 ## 基础用法
 
