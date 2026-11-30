@@ -152,7 +152,6 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 | 托管异常走旁路通道 | 反射与原生调用先 `exec().set_pending_thrown(..)` 再 `bail!` 魔法串（`corelib/core/reflection/invoke.rs`、`interop/native_call.rs`、`exec/ops/stringify.rs`）；`BuiltinError::Legacy` 把内部错误降成 `Std.Exception` | 隐式的线程局部通道横跨三个模块。目标：`Err(BuiltinError::Thrown(..))`，退役 `Legacy` 与 `reentry` |
 | 组合根分散且成环 | `composition.rs`、`vm/defaults.rs`、`vm/mod.rs`、`vm/wiring.rs`、`vm/assembly.rs` 各有一段构造；`vm` 反向引用 `composition`；每次 load 都调 `init_runtime_config` 并丢弃错误 | 构造与析构次序没有单一所有者。目标：构造入口归 vm，进程配置在会话建立时安装一次 |
 | mutator 挂接没有 RAII | `vm/mod.rs` 里 `register_context` 与 `attach_mutator` 是两次调用；`threads/state.rs` 的 `VmContextPtr` 手写 `Send` / `Sync` | 目标：一个守卫完成注册、挂接与撤销 |
-| Monitor 的数据与行为分离 | 数据在 `object/monitor.rs`，`impl Monitor` 在 `threads/monitor.rs` 并引用 `VmContext`、`Blocking` | 目标：状态机回 object，阻塞适配留 corelib |
 | 编译器发射的 VM 语义 builtin 住在 corelib | `corelib/core/union_frame.rs`、`corelib/core/convert.rs` 里的 `__union_*`、`__box_*` 转发回 `exec::ops` | 调用路径多绕一层 builtin 表。目标：归 exec 自有的描述符模块 |
 | 测试门面进入生产代码 | 解释器经 `#[path]` 编进核心 crate（`lib.rs`），`z42_test_facade`；`components/backends.rs` 的 `cfg(test)` 枚举变体与 `registry()` 预注册 | 单测走的不是生产装配路径。目标：解释器采用 JIT 的测试配方后删除门面 |
 | CLI 与 AOT | `config/cli.rs`、`config/render.rs` 在所有构建里公开；AOT 在 CLI、C ABI、平台能力上报可用但未实现（`components/backends.rs`、`exec/engine.rs`） | 目标：CLI 模块随 `cli` feature 私有；AOT 停止广告 |

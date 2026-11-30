@@ -65,6 +65,7 @@ pub use heap_access::{store_field_access, store_field_slot, store_struct_leaf, s
 pub use struct_access::{box_struct, snapshot_struct_box, snapshot_struct_element};
 pub use owned_object::OwnedObject;
 pub use monitor::Monitor;
+pub(crate) use monitor::Acquired;
 pub use reflected_type::{ReflectedTypeHandle, ReflectedTypeShape, ReflectedTypeKey};
 pub use array::*;
 pub use string::Str;

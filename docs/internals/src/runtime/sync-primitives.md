@@ -80,8 +80,8 @@ Monitor { state: Mutex<{ owner, entry_waiters, signal_waiters }>, entry_cv, sign
 
 ## Monitor
 
-原生状态由 `object/monitor.rs` 的 `Monitor` 持有。它只包含线程身份、等待计数、互斥锁和条件变量。
-`corelib/core/monitor.rs` 实现 checked 操作、异常映射、争用探针与 GC park 协议，对象载荷和回收器直接引用对象层类型。
+原生状态及其所有权转换（取得、释放、等信号后重新持有）由 `object/monitor.rs` 的 `Monitor` 持有，只涉及线程身份、等待计数、互斥锁和条件变量。
+`threads/monitor.rs` 把这些转换包成可 park 的阻塞操作并映射托管异常；`corelib/core/monitor.rs` 再接上争用探针与 builtin，对象载荷和回收器直接引用对象层类型。
 
 `Mutex<T>` 的 `Lock`、`Read<TResult>` 和 `Update<TResult>` 共用同一个 Monitor，均为排他访问。
 `Read` 将回调结果直接返回，不替换 `_value`；`Update` 的回调返回 `(T, TResult)`，正常返回后

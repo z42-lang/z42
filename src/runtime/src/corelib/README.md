@@ -53,7 +53,7 @@ GC 堆本身（在 `gc`）。终端脚本适配属于 `crates/z42-repl`，压缩
 
 TLS 与 TCP/UDP 同属 net，复用错误映射与测试辅助；TLS 的 feature 条件、每 VM 状态与 builtin 登记保持独立。
 
-Monitor 状态定义在 `object/monitor.rs`，核心库实现持有者检查、异常映射、争用统计与 GC park 协议。
+Monitor 的状态与所有权转换（取得、释放、等信号后重新持有）定义在 `object/monitor.rs`；`threads/monitor.rs` 把它们包成可 park 的阻塞操作并映射托管异常；核心库接上争用统计与 builtin。
 
 ## 基础用法
 
