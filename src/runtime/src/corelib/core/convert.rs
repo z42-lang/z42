@@ -381,9 +381,8 @@ pub mod typed {
         match v {
             Value::BoxedStruct(_) => Ok(*v),
             Value::StructRef { idx, frame_id } => {
-                let (type_name, bytes, refs) = ctx.exec().snapshot_struct(*idx, *frame_id)
-                    .map_err(|e| BuiltinError::Internal(e.to_string()))?;
-                super::box_struct_blob(ctx, &type_name, &bytes, &refs).map_err(|e| BuiltinError::Internal(e.to_string()))
+                crate::exec::ops::structs::box_struct_slot(ctx, *idx, *frame_id)
+                    .map_err(|e| BuiltinError::Internal(e.to_string()))
             }
             Value::StructRefHeap { idx, frame_id } => {
                 let (bytes, refs, _layout, type_name) =

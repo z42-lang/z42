@@ -50,11 +50,13 @@ pub(super) unsafe fn frame_id_of(frame: *mut JitFrame, ctx: *const VmContext) ->
 pub unsafe extern "C" fn jit_struct_alloc(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, type_ptr: *const u8, type_len: usize, size: u32,
+    site: *const crate::object::StructTypeCell,
 ) {
     let type_name = std::str::from_utf8(std::slice::from_raw_parts(type_ptr, type_len))
         .unwrap_or("<invalid>");
     let fid = frame_id_of(frame, ctx);
-    let v = structs::struct_alloc_val(vm_ctx_ref(ctx), fid, type_name, size);
+    // The site cell is baked at translate time and lives in the function's site table.
+    let v = structs::struct_alloc_at(vm_ctx_ref(ctx), fid, type_name, size, &*site);
     (*frame).regs[dst as usize] = v;
 }
 

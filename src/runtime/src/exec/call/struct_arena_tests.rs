@@ -11,7 +11,7 @@ fn prim_layout(size: usize) -> Arc<StructTypeLayout> {
 #[test]
 fn alloc_zero_initializes() {
     let mut a = StructArena::default();
-    let idx = a.alloc(1, Arc::from("P"), prim_layout(8), |_, _| {});
+    let idx = a.alloc(1, None, Arc::from("P"), prim_layout(8), |_, _| {});
     let all_zero = a.with(idx, 1, |s| s.bytes.iter().all(|&b| b == 0)).unwrap();
     assert!(all_zero);
     assert_eq!(a.allocs, 1);
@@ -21,8 +21,8 @@ fn alloc_zero_initializes() {
 fn copy_into_produces_independent_blob() {
     let mut a = StructArena::default();
     let ty: Arc<str> = Arc::from("P");
-    let src = a.alloc(1, ty.clone(), prim_layout(8), |_, _| {});
-    let dst = a.alloc(1, ty, prim_layout(8), |_, _| {});
+    let src = a.alloc(1, None, ty.clone(), prim_layout(8), |_, _| {});
+    let dst = a.alloc(1, None, ty, prim_layout(8), |_, _| {});
     a.with_mut(src, 1, |s| s.bytes[0] = 42).unwrap();
     a.copy_slots(dst, 1, src, 1, Some(8)).unwrap();
     assert_eq!(a.with(dst, 1, |s| s.bytes[0]).unwrap(), 42);
@@ -35,7 +35,7 @@ fn copy_into_produces_independent_blob() {
 #[test]
 fn stale_or_out_of_range_handle_is_rejected() {
     let mut a = StructArena::default();
-    let idx = a.alloc(1, Arc::from("P"), prim_layout(4), |_, _| {});
+    let idx = a.alloc(1, None, Arc::from("P"), prim_layout(4), |_, _| {});
     assert!(a.with(idx, 2, |_| ()).is_err(), "wrong frame_id must error");
     assert!(a.with(999, 1, |_| ()).is_err(), "out-of-range idx must error");
     assert!(a.with(idx, 1, |_| ()).is_ok(), "correct handle resolves");
@@ -45,8 +45,8 @@ fn stale_or_out_of_range_handle_is_rejected() {
 fn truncate_frees_lifo() {
     let mut a = StructArena::default();
     let base = a.base();
-    let _ = a.alloc(1, Arc::from("P"), prim_layout(4), |_, _| {});
-    let _ = a.alloc(1, Arc::from("P"), prim_layout(4), |_, _| {});
+    let _ = a.alloc(1, None, Arc::from("P"), prim_layout(4), |_, _| {});
+    let _ = a.alloc(1, None, Arc::from("P"), prim_layout(4), |_, _| {});
     assert_eq!(a.base(), base + 2);
     a.truncate(base);
     assert_eq!(a.base(), base);
@@ -65,8 +65,8 @@ fn ref_leaf_copy_is_independent_and_scanned() {
         ref_kinds: Box::new([STRUCT_REF_ARC_STRING]),
         fields: Box::new([]),
     });
-    let src = a.alloc(1, Arc::from("R"), layout.clone(), |_, _| {});
-    let dst = a.alloc(1, Arc::from("R"), layout, |_, _| {});
+    let src = a.alloc(1, None, Arc::from("R"), layout.clone(), |_, _| {});
+    let dst = a.alloc(1, None, Arc::from("R"), layout, |_, _| {});
     // src.s = "hi"; the leaf lives in `refs`, not in `bytes`.
     a.set_ref(src, 1, 0, Value::Str("hi".into())).unwrap();
     // dst = src  (StructCopy → clones the reference leaf).
@@ -98,7 +98,7 @@ fn ref_leaf_bad_offset_errors() {
         ref_kinds: Box::new([STRUCT_REF_ARC_STRING]),
         fields: Box::new([]),
     });
-    let idx = a.alloc(1, Arc::from("R"), layout, |_, _| {});
+    let idx = a.alloc(1, None, Arc::from("R"), layout, |_, _| {});
     assert!(a.set_ref(idx, 1, 8, Value::Null).is_err(), "unknown ref offset must error");
     assert!(a.get_ref(idx, 1, 8).is_err(), "unknown ref offset must error");
 }
@@ -113,8 +113,8 @@ fn copy_into_works_in_both_index_directions() {
     // src < dst
     {
         let mut a = StructArena::default();
-        let src = a.alloc(1, ty.clone(), prim_layout(8), |_, _| {});
-        let dst = a.alloc(1, ty.clone(), prim_layout(8), |_, _| {});
+        let src = a.alloc(1, None, ty.clone(), prim_layout(8), |_, _| {});
+        let dst = a.alloc(1, None, ty.clone(), prim_layout(8), |_, _| {});
         assert!(src < dst);
         a.with_mut(src, 1, |s| s.bytes[0] = 7).unwrap();
         a.copy_slots(dst, 1, src, 1, Some(8)).unwrap();
@@ -123,8 +123,8 @@ fn copy_into_works_in_both_index_directions() {
     // dst < src  (the other `split_at_mut` branch)
     {
         let mut a = StructArena::default();
-        let dst = a.alloc(1, ty.clone(), prim_layout(8), |_, _| {});
-        let src = a.alloc(1, ty.clone(), prim_layout(8), |_, _| {});
+        let dst = a.alloc(1, None, ty.clone(), prim_layout(8), |_, _| {});
+        let src = a.alloc(1, None, ty.clone(), prim_layout(8), |_, _| {});
         assert!(dst < src);
         a.with_mut(src, 1, |s| s.bytes[0] = 9).unwrap();
         a.copy_slots(dst, 1, src, 1, Some(8)).unwrap();
@@ -140,7 +140,7 @@ fn copy_into_works_in_both_index_directions() {
 #[test]
 fn copy_into_self_is_noop_but_still_validated() {
     let mut a = StructArena::default();
-    let idx = a.alloc(1, Arc::from("P"), prim_layout(8), |_, _| {});
+    let idx = a.alloc(1, None, Arc::from("P"), prim_layout(8), |_, _| {});
     a.with_mut(idx, 1, |s| s.bytes[0] = 5).unwrap();
 
     a.copy_slots(idx, 1, idx, 1, Some(8)).unwrap();
@@ -157,8 +157,8 @@ fn copy_into_self_is_noop_but_still_validated() {
 fn copy_into_rejects_either_side_stale() {
     let mut a = StructArena::default();
     let ty: Arc<str> = Arc::from("P");
-    let src = a.alloc(1, ty.clone(), prim_layout(8), |_, _| {});
-    let dst = a.alloc(1, ty, prim_layout(8), |_, _| {});
+    let src = a.alloc(1, None, ty.clone(), prim_layout(8), |_, _| {});
+    let dst = a.alloc(1, None, ty, prim_layout(8), |_, _| {});
     assert!(a.copy_slots(dst, 2, src, 1, Some(8)).is_err(), "stale dst frame_id must error");
     assert!(a.copy_slots(dst, 1, src, 2, Some(8)).is_err(), "stale src frame_id must error");
     assert!(a.copy_slots(dst, 1, 999, 1, Some(8)).is_err(), "out-of-range src must error");
@@ -182,8 +182,8 @@ fn copy_into_rejects_either_side_stale() {
 #[test]
 fn copy_into_rejects_blobs_of_different_byte_size() {
     let mut a = StructArena::default();
-    let src = a.alloc(1, Arc::from("Small"), prim_layout(8), |_, _| {});
-    let dst = a.alloc(1, Arc::from("Big"), prim_layout(16), |_, _| {});
+    let src = a.alloc(1, None, Arc::from("Small"), prim_layout(8), |_, _| {});
+    let dst = a.alloc(1, None, Arc::from("Big"), prim_layout(16), |_, _| {});
     let err = a.copy_slots(dst, 1, src, 1, Some(16)).unwrap_err().to_string();
     assert!(err.contains("different shape"), "unexpected error: {err}");
     // 诊断必须点出两个类型名与各自尺寸 —— 否则定位不到是谁造出了偏斜的布局。
@@ -202,8 +202,8 @@ fn copy_into_rejects_blobs_with_different_reference_slot_counts() {
         ref_kinds: Box::new([STRUCT_REF_ARC_STRING]),
         fields: Box::new([]),
     });
-    let src = a.alloc(1, Arc::from("HasRef"), refful, |_, _| {});
-    let dst = a.alloc(1, Arc::from("NoRef"), prim_layout(8), |_, _| {});
+    let src = a.alloc(1, None, Arc::from("HasRef"), refful, |_, _| {});
+    let dst = a.alloc(1, None, Arc::from("NoRef"), prim_layout(8), |_, _| {});
     let err = a.copy_slots(dst, 1, src, 1, Some(8)).unwrap_err().to_string();
     assert!(err.contains("different shape"), "unexpected error: {err}");
     assert!(err.contains("ref(s)"), "error should report the reference-slot counts: {err}");
@@ -214,8 +214,8 @@ fn copy_into_rejects_blobs_with_different_reference_slot_counts() {
 fn copy_into_rejects_a_compiler_size_that_disagrees_with_the_layout() {
     let mut a = StructArena::default();
     let ty: Arc<str> = Arc::from("P");
-    let src = a.alloc(1, ty.clone(), prim_layout(8), |_, _| {});
-    let dst = a.alloc(1, ty, prim_layout(8), |_, _| {});
+    let src = a.alloc(1, None, ty.clone(), prim_layout(8), |_, _| {});
+    let dst = a.alloc(1, None, ty, prim_layout(8), |_, _| {});
     // 两个 blob 形状一致，但指令里编码的 size 与布局不符 —— 这是编译器与运行期
     // 对同一个类型的大小有分歧（instantiated-generic 布局分裂就是这个形态）。
     let err = a.copy_slots(dst, 1, src, 1, Some(12)).unwrap_err().to_string();
@@ -255,12 +255,12 @@ fn dynamic_copy_keeps_reference_leaves_after_the_callee_frame_exits() {
 
     push_frame(&ctx, VmFrame::new(&function, &regs));
     let caller_id = ctx.exec().next_frame_id();
-    let destination = ctx.exec().alloc_struct(caller_id, Arc::from("Record"), layout());
+    let destination = ctx.exec().alloc_struct(caller_id, None, Arc::from("Record"), layout());
     let dst = as_struct_ref(&destination, "caller struct").unwrap();
 
     push_frame(&ctx, VmFrame::new(&function, &regs));
     let callee_id = ctx.exec().next_frame_id();
-    let source = ctx.exec().alloc_struct(callee_id, Arc::from("Record"), layout());
+    let source = ctx.exec().alloc_struct(callee_id, None, Arc::from("Record"), layout());
     let src = as_struct_ref(&source, "callee struct").unwrap();
     let reference = ctx.heap().alloc_array(vec![Value::I64(9)]);
     let weak = ctx.heap().make_weak(&reference).unwrap();
@@ -288,9 +288,9 @@ fn dynamic_copy_keeps_reference_leaves_after_the_callee_frame_exits() {
 #[test]
 fn dynamic_copy_rejects_same_size_slots_of_different_types_or_layouts() {
     let mut arena = StructArena::default();
-    let destination = arena.alloc(1, Arc::from("Record"), prim_layout(16), |_, _| {});
-    let other_type = arena.alloc(1, Arc::from("Other"), prim_layout(16), |_, _| {});
-    let other_layout = arena.alloc(1, Arc::from("Record"), Arc::new(StructTypeLayout { union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
+    let destination = arena.alloc(1, None, Arc::from("Record"), prim_layout(16), |_, _| {});
+    let other_type = arena.alloc(1, None, Arc::from("Other"), prim_layout(16), |_, _| {});
+    let other_layout = arena.alloc(1, None, Arc::from("Record"), Arc::new(StructTypeLayout { union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
         size: 16,
         fields: Box::new([crate::object::StructFieldLayout { offset: 0, size: 8, kind: 0 }]),
         ..Default::default()

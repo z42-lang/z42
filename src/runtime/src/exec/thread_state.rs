@@ -229,18 +229,20 @@ impl ThreadExecState {
 
     /// Allocate a value-struct blob for the lifetime of its creating frame.
     pub(super) fn alloc_struct(
-        &self, frame_id: u32, type_name: Arc<str>, layout: Arc<crate::object::StructTypeLayout>,
+        &self, frame_id: u32, descriptor: Option<Arc<crate::object::TypeDesc>>, type_name: Arc<str>,
+        layout: Arc<crate::object::StructTypeLayout>,
     ) -> Value {
-        self.alloc_initialized_struct(frame_id, type_name, layout, |_, _| {})
+        self.alloc_initialized_struct(frame_id, descriptor, type_name, layout, |_, _| {})
     }
 
     pub(super) fn alloc_initialized_struct(
-        &self, frame_id: u32, type_name: Arc<str>, layout: Arc<crate::object::StructTypeLayout>,
+        &self, frame_id: u32, descriptor: Option<Arc<crate::object::TypeDesc>>, type_name: Arc<str>,
+        layout: Arc<crate::object::StructTypeLayout>,
         initialize: impl FnOnce(&mut [u8], &mut [Value]),
     ) -> Value {
         use std::sync::atomic::Ordering::Relaxed;
         let mut a = self.struct_arena.lock();
-        let idx = a.alloc(frame_id, type_name, layout, initialize);
+        let idx = a.alloc(frame_id, descriptor, type_name, layout, initialize);
         self.struct_len.store(idx as usize + 1, Relaxed);
         Value::StructRef { idx, frame_id }
     }

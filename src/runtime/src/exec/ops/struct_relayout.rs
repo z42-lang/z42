@@ -1,6 +1,6 @@
 //! Physical layout conversion after a checked, closed struct cast.
 
-use super::alloc_from_snapshot;
+use super::{alloc_from_snapshot, struct_type};
 use crate::gc::{Heap, RootHandle};
 use crate::object::types::named_struct_layout::{self, FieldLeaf};
 use crate::object::{StructTypeLayout, Value, decode_prim, encode_prim};
@@ -22,7 +22,9 @@ pub(crate) fn adapt_imported_struct(ctx: &VmContext, value: &Value, target: &str
     let source = Blob { layout: load_layout(ctx, &source_name)?, bytes, refs };
     let mut roots = Roots { heap: ctx.heap(), handles: Vec::new() };
     let result = repack(ctx, &source_name, source, target, &mut roots)?;
-    Ok(alloc_from_snapshot(ctx, frame_id, target.into(), result.layout, &result.bytes, &result.refs))
+    Ok(alloc_from_snapshot(
+        ctx, frame_id, struct_type(ctx, target), target.into(), result.layout, &result.bytes, &result.refs
+    ))
 }
 
 struct Blob {

@@ -2,7 +2,7 @@
 use super::Frame;
 use crate::components::bridge::VmContext;
 use anyhow::Result;
-use crate::exec::ops::structs::{struct_alloc_val, struct_copy_val, resolve_for_access};
+use crate::exec::ops::structs::{struct_copy_val, resolve_for_access};
 use crate::exec::ops::object::struct_leaf::{struct_field_get_val, struct_field_set_val};
 #[cfg(all(test, z42_test_facade))]
 use crate::exec::ops::structs::*;
@@ -12,14 +12,6 @@ use crate::object::{decode_prim, encode_prim, prim_width};
 use crate::object as ty;
 
 #[inline(never)] // 热循环布局：留在 exec_function_body 之外（见 exec_instr.rs 模块注释）
-pub(super) fn struct_alloc(
-    ctx: &VmContext, frame: &mut Frame, dst: u32, type_name: &str, size: u32,
-) -> Result<()> {
-    let v = struct_alloc_val(ctx, frame.frame_id(ctx), type_name, size);
-    frame.set(dst, v);
-    Ok(())
-}
-
 
 #[inline(never)] // 热循环布局：留在 exec_function_body 之外（见 exec_instr.rs 模块注释）
 pub(super) fn struct_copy(

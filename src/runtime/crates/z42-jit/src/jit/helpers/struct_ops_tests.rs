@@ -61,7 +61,8 @@ fn register_pair(vm: &VmContext) {
 
 /// Allocate the registered `Demo.Pair` (8 bytes, two i32 leaves) into `regs[dst]`.
 unsafe fn alloc_pair(frame: *mut JitFrame, ctx: *const VmContext, dst: u32) {
-    jit_struct_alloc(frame, ctx, dst, PAIR.as_ptr(), PAIR.len(), 8);
+    static SITE: crate::object::StructTypeCell = crate::object::StructTypeCell::new();
+    jit_struct_alloc(frame, ctx, dst, PAIR.as_ptr(), PAIR.len(), 8, &SITE);
 }
 
 /// 驱动符号化 helper：`path` 是字段序号（`Demo.Pair` 的 a=0 / b=1）。

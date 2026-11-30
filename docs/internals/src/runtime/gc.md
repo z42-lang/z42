@@ -441,7 +441,7 @@ fn write_barrier_array_elem(&self, arr: &Value, idx: usize, new: &Value);
 
 | 类别 | 例子 | 为什么安全 |
 |---|---|---|
-| **分配时初始化** | `alloc_object` 的初始槽值、`ArrayObj` 构造器的 `init`（`alloc_from_iter` / `alloc_typed_iter` / `alloc_frozen` 的元素，数组还没发布）、`pack_struct_elem`（刚分配、还没进寄存器的 `struct[]`）、`box_struct_blob` 的 `refs_mut_raw`、`obj_new` 的泛型零值覆盖 | 对象出生年龄 0、旧值全是 `Null`（SATB 无可记）；从分配到这次写入之间没有 safepoint，minor 插不进来，对象不可能已老；增量周期里它是 allocate-black，而 SATB 的论证本就不需要插入屏障 |
+| **分配时初始化** | `alloc_object` 的初始槽值、`ArrayObj` 构造器的 `init`（`alloc_from_iter` / `alloc_typed_iter` / `alloc_frozen` 的元素，数组还没发布）、`pack_struct_elem`（刚分配、还没进寄存器的 `struct[]`）、`box_struct_blob` 的 `refs_mut_raw`、`box_struct_slot` 在 arena 锁下直接写新盒子、`obj_new` 的泛型零值覆盖 | 对象出生年龄 0、旧值全是 `Null`（SATB 无可记）；从分配到这次写入之间没有 safepoint，minor 插不进来，对象不可能已老；增量周期里它是 allocate-black，而 SATB 的论证本就不需要插入屏障 |
 | **根** | 静态字段（`StaticSet`）、帧寄存器、`struct_arena` / `stack_arena` / `transient_arena` 的槽 | 每次回收都当根扫 |
 | **同一容器内重排** | `__array_sort_prims`（`sort_prims_prefix`） | 只置换数组里已有的引用，不引入新边；记忆集按数组记 |
 | **GC 自己** | 清扫 / 终结时给死对象断边（`refs_mut_raw`、`clear_inline_refs`） | 见 SATB 一节 |

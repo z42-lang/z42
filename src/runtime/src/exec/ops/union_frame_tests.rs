@@ -22,7 +22,7 @@ fn roots(arena: &StructArena) -> Vec<Value> {
 #[test]
 fn replacing_a_case_drops_its_reference_tail_and_skips_nested_nulls() {
     let mut arena = StructArena::default();
-    let slot = arena.alloc(1, Arc::from("$union.Test"), layout(), |_, _| {});
+    let slot = arena.alloc(1, None, Arc::from("$union.Test"), layout(), |_, _| {});
     let first = Value::Str("first".into());
     let second = Value::Str("second".into());
     let args = [Value::Null, Value::I64(1), Value::I64(0), Value::I64(0), first, second];
@@ -42,7 +42,7 @@ fn replacing_a_case_drops_its_reference_tail_and_skips_nested_nulls() {
 #[test]
 fn malformed_arguments_leave_the_old_value_intact() {
     let mut arena = StructArena::default();
-    let slot = arena.alloc(1, Arc::from("$union.Test"), layout(), |_, _| {});
+    let slot = arena.alloc(1, None, Arc::from("$union.Test"), layout(), |_, _| {});
     let text = Value::Str("live".into());
     let args = [Value::Null, Value::I64(1), Value::I64(0), Value::I64(0), text];
     arena.with_mut(slot, 1, |s| replace(s, &args[..])).unwrap().unwrap();
@@ -60,8 +60,8 @@ fn malformed_arguments_leave_the_old_value_intact() {
 #[test]
 fn a_value_copy_owns_an_independent_reference_slice() {
     let mut arena = StructArena::default();
-    let source = arena.alloc(1, Arc::from("$union.Test"), layout(), |_, _| {});
-    let copy = arena.alloc(2, Arc::from("$union.Test"), layout(), |_, _| {});
+    let source = arena.alloc(1, None, Arc::from("$union.Test"), layout(), |_, _| {});
+    let copy = arena.alloc(2, None, Arc::from("$union.Test"), layout(), |_, _| {});
     let text = Value::Str("live".into());
     let args = [Value::Null, Value::I64(1), Value::I64(0), Value::I64(0), Value::Null, text];
     arena.with_mut(source, 1, |s| replace(s, &args[..])).unwrap().unwrap();

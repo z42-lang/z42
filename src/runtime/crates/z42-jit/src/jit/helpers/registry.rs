@@ -290,8 +290,8 @@ pub fn declare_imports(jit: &mut JITModule) -> Result<HelperIds> {
         // jit_convert(frame, ctx, dst, src, to_tag) -> u8  (spec fix-numeric-cast-lowering)
         convert:        decl!("jit_convert",        [ptr, ptr, i32t, i32t, i32t],                [i8t]),
         // add-struct-jit-value-path (P5): blob value-type instruction helpers.
-        // jit_struct_alloc(frame, ctx, dst, type_ptr, type_len, size) -> ()
-        struct_alloc:          decl!("jit_struct_alloc",          [ptr, ptr, i32t, ptr, i64t, i32t], []),
+        // jit_struct_alloc(frame, ctx, dst, type_ptr, type_len, size, site_ptr) -> ()
+        struct_alloc:          decl!("jit_struct_alloc",          [ptr, ptr, i32t, ptr, i64t, i32t, ptr], []),
         // jit_struct_copy(frame, ctx, dst, src, size) -> u8
         struct_copy:           decl!("jit_struct_copy",           [ptr, ptr, i32t, i32t, i32t],      [i8t]),
         // symbolic-struct-field-access P2（zbc 1.46）：烘焙偏移 → (root 类型名, 字段序号路径)。

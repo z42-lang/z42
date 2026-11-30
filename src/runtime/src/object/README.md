@@ -10,7 +10,7 @@
 - `types/`：TypeDesc 形状、字段、对象/struct 布局、元素类型及泛型实参句柄。
 - `protocol.rs`：GetType、默认文本和 Type 构造的只读能力契约；上下文和错误域由调用者指定，不依赖执行层实现。
 - `heap_access.rs`：显式接收 Heap 的字段、数组和 struct 写入及插入屏障，不接收 VmContext 或执行错误。
-- `struct_access.rs`：接收已解析类型的 struct 装箱、盒与数组元素快照，不解析类型或访问帧。
+- `struct_access.rs`：接收已解析类型的 struct 装箱（`fill_boxed_struct` 整段写入；普通布局可由调用方在锁内用 `write_plain_blob` 直接写）、盒与数组元素快照，不解析类型或访问帧。`types/layout.rs` 另持有 `StructTypeCell`：`StructAlloc` 站点第一次执行时发布一次的描述符。
 - `header/`：区块头、标记位、强/弱句柄与 generation 快照。
 - `storage.rs` / `fields.rs` / `owned_object.rs`：对象及堆外对象存储、字段访问与引用遍历；`monitor.rs` 和 `reflected_type.rs` 分别定义同步状态（Monitor 的所有权转换）与反射类型载荷。
 - `array/`：数组描述符、元素、视图及排序/检索原语。
