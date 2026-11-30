@@ -66,6 +66,7 @@ pub(crate) fn vcall(
     };
 
     let obj_val = frame.get(obj)?.clone();
+    // A template-key site never has a reader installed, so its probe simply misses.
     let reader_site = if args.is_empty() && method_type_args.is_empty() {
         vcall_ic.map(|ic| &ic.field_reader)
     } else {

@@ -237,11 +237,18 @@ fn w_object(ctx: &VmContext, aliases: &[(&str, usize)]) -> Value {
 }
 
 fn w_module() -> Module {
+    w_module_with(Vec::new())
+}
+
+/// `w_module` with `extra` functions appended after the two `Demo.W` methods.
+fn w_module_with(mut extra: Vec<Function>) -> Module {
     let mut get_int = method("Demo.W.Get", 1);
     get_int.param_count = 2;
     let mut get_str = method("Demo.W.Get$1$string", 2);
     get_str.param_count = 2;
-    module("Entry", vec![get_int, get_str])
+    let mut functions = vec![get_int, get_str];
+    functions.append(&mut extra);
+    module("Entry", functions)
 }
 
 fn target_name(r: &ResolvedVCall<'_>) -> String {
@@ -322,4 +329,214 @@ fn interface_view_uses_its_exact_source_slot_with_or_without_a_target_slot() {
 
     let missing = make_view("Demo.IFoo<@Missing>");
     assert!(resolve_vcall(&ctx, &entry, &missing, "Demo.IFoo<@int>#Get", 1, None).is_err());
+}
+
+// ── template-key sites (fix-generic-iface-slot-dispatch) ──────────────────────
+
+/// A template-key site (`Demo.IFoo<@$mta:0>#Get`): the callee follows the bound argument, and
+/// each (receiver type, binding) the site resolved is answered from memory afterwards.
+#[test]
+fn template_slot_dispatch_is_remembered_per_binding() {
+    let ctx = VmContext::with_module(w_module());
+    let entry = Arc::clone(ctx.module().unwrap());
+    let obj = w_object(&ctx, &[("Demo.IFoo<@int>#Get", 0), ("Demo.IFoo<@string>#Get", 1)]);
+    let receiver = receiver_type_id(&obj).unwrap();
+    let ic = VCallIC::default();
+    let site = "Demo.IFoo<@$mta:0>#Get";
+    let ints = ["int".to_string()];
+    let strings = ["string".to_string()];
+
+    let r = resolve_frame_vcall(&ctx, &entry, &obj, site, 1, Some(&ic), &ints, None).unwrap();
+    assert_eq!(target_name(&r), "Demo.W.Get");
+    assert_eq!(local(&r.target), (&entry.functions[0] as *const Function, Some(0)));
+    assert_eq!(ic.template_hit(receiver, "int"), Some(0));
+    assert_eq!(ic.template_hit(receiver, "string"), None, "another binding is not answered yet");
+
+    let r = resolve_frame_vcall(&ctx, &entry, &obj, site, 1, Some(&ic), &strings, None).unwrap();
+    assert_eq!(target_name(&r), "Demo.W.Get$1$string");
+    assert_eq!(ic.template_hit(receiver, "string"), Some(1));
+
+    // The memory is what the site answers from: an entry nobody resolved makes the call.
+    ic.template_install(receiver, "bool", 1);
+    let bools = ["bool".to_string()];
+    let r = resolve_frame_vcall(&ctx, &entry, &obj, site, 1, Some(&ic), &bools, None).unwrap();
+    assert_eq!(target_name(&r), "Demo.W.Get$1$string", "no slot names a `bool` argument");
+    assert!(matches!(r.this, Value::Object(_)));
+}
+
+/// A class-level marker of the site is bound from the caller's receiver, like a method-level one.
+#[test]
+fn template_slot_dispatch_binds_class_arguments_from_the_caller() {
+    let ctx = VmContext::with_module(w_module());
+    let entry = Arc::clone(ctx.module().unwrap());
+    let obj = w_object(&ctx, &[("Demo.IFoo<@string>#Get", 1)]);
+    let receiver = receiver_type_id(&obj).unwrap();
+    let owner = w_object_with(&ctx, &[], &["string"]);
+    let ic = VCallIC::default();
+    let site = "Demo.IFoo<@$cta:0@Demo.W>#Get";
+
+    let r = resolve_frame_vcall(&ctx, &entry, &obj, site, 1, Some(&ic), &[], Some(&owner)).unwrap();
+    assert_eq!(target_name(&r), "Demo.W.Get$1$string");
+    assert_eq!(ic.template_hit(receiver, "string"), Some(1));
+}
+
+/// A call the resolved definition cannot take throws, and nothing is remembered for it.
+#[test]
+fn template_slot_dispatch_remembers_only_a_plain_target() {
+    let ctx = VmContext::with_module(w_module());
+    let entry = Arc::clone(ctx.module().unwrap());
+    let obj = w_object(&ctx, &[("Demo.IFoo<@int>#Get", 0)]);
+    let receiver = receiver_type_id(&obj).unwrap();
+    let ic = VCallIC::default();
+    let ints = ["int".to_string()];
+
+    let r = resolve_frame_vcall(&ctx, &entry, &obj, "Demo.IFoo<@$mta:0>#Get", 2, Some(&ic), &ints, None).unwrap();
+    assert!(matches!(r.target, VCallTarget::Thrown(_)));
+    assert_eq!(ic.template_hit(receiver, "int"), None);
+    // Without a site cache the call resolves exactly as before.
+    let r = resolve_frame_vcall(&ctx, &entry, &obj, "Demo.IFoo<@$mta:0>#Get", 1, None, &ints, None).unwrap();
+    assert_eq!(target_name(&r), "Demo.W.Get");
+}
+
+/// The site keeps a bounded number of bindings; past it the oldest-chosen one gives way.
+#[test]
+fn template_slot_memory_is_bounded() {
+    let ic = VCallIC::default();
+    for i in 0..8 {
+        ic.template_install(7, &format!("a{i}"), i);
+    }
+    ic.template_install(7, "a8", 8);
+    assert_eq!(ic.template_hit(7, "a0"), None, "evicted");
+    assert_eq!(ic.template_hit(7, "a1"), Some(1));
+    assert_eq!(ic.template_hit(7, "a8"), Some(8));
+    assert_eq!(ic.template_hit(8, "a1"), None, "another receiver type");
+    ic.template_install(7, "a1", 9);
+    assert_eq!(ic.template_hit(7, "a1"), Some(9), "a binding seen again is replaced in place");
+}
+
+/// `Demo.W` carrying interned type arguments, as `ObjNew` fills them in.
+fn w_object_with(ctx: &VmContext, aliases: &[(&str, usize)], targs: &[&str]) -> Value {
+    let mut vtable_index = NameIndex::new();
+    vtable_index.insert("Get".to_string(), 0);
+    vtable_index.insert("Get$1$string".to_string(), 1);
+    for &(key, slot) in aliases { vtable_index.insert(key.to_string(), slot); }
+    let td = Arc::new(TypeDesc {
+        class_flags: 0,
+        visibility: 0,
+        name: "Demo.W".to_string(),
+        base_name: None,
+        fields: Vec::new(),
+        field_index: NameIndex::new(),
+        vtable: vec![("Get".to_string(), "Demo.W.Get".to_string()),
+                     ("Get$1$string".to_string(), "Demo.W.Get$1$string".to_string())],
+        vtable_index,
+        cold: None,
+        id: TypeId(alloc_type_id_block(1)),
+    });
+    let args = targs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    ctx.heap().alloc_instance(td, crate::object::TypeArgs::intern(&args))
+}
+
+/// A function holding a template-key call and a plain one.
+fn caller() -> Function {
+    let call = |method: &str, mta: &[&str]| Instruction::VCall(Box::new(crate::zpkg::ir::VCallInsn {
+        dst: 2,
+        obj: 1,
+        method: method.to_string(),
+        args: vec![3].into_boxed_slice(),
+        method_type_args: mta.iter().map(|s| s.to_string()).collect(),
+    }));
+    Function::new(crate::zpkg::ir::Function {
+        name: "Entry.Caller".to_string(),
+        param_count: 1,
+        ret_type: "int".to_string(),
+        exec_mode: ExecMode::Interp,
+        blocks: vec![BasicBlock {
+            label: "entry".to_string(),
+            instructions: vec![
+                call("Demo.IFoo<@$mta:0>#Get", &["$mta:0"]),
+                call("Demo.IPlain#Get", &[]),
+            ],
+            terminator: Terminator::Ret { reg: Some(2) },
+        }],
+        is_static: false,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 0,
+        params_from: 0xFF,
+        max_reg: 4,
+        cold: None,
+        reg_types: Box::new([]),
+        block_index: std::collections::HashMap::new(),
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    })
+}
+
+/// The resolver gives every call site a cell and marks the template one; a call through that
+/// cell leaves the dispatch in it, and the next call with the same binding is served from there.
+#[test]
+fn resolved_template_site_dispatches_the_interpreter_call_from_its_cell() {
+    let ctx = VmContext::with_module(w_module_with(vec![caller()]));
+    let entry = Arc::clone(ctx.module().unwrap());
+    crate::metadata::resolve::resolve_module(&entry, &ctx.resolve_services());
+    let sites = &entry.functions[2].resolved.get().expect("resolved").vcall_ic;
+    assert_eq!(sites.len(), 2, "every call site has a cell");
+    assert!(sites[0].is_template_site());
+    assert!(!sites[1].is_template_site());
+
+    let obj = w_object(&ctx, &[("Demo.IFoo<@int>#Get", 0), ("Demo.IFoo<@string>#Get", 1)]);
+    let receiver = receiver_type_id(&obj).unwrap();
+    let ints = ["int".to_string()];
+    let strings = ["string".to_string()];
+    let mut frame = Frame::new(&ctx, &[], 6);
+    frame.set(1, obj.clone());
+    frame.set(3, Value::I64(0));
+    // The binding comes from the calling activation, as it does in interpreted code.
+    frame.method_type_args = &ints;
+    let thrown = crate::interp::ops::exec_vcall::vcall(
+        &ctx, &entry, &mut frame, 2, 1, "Demo.IFoo<@$mta:0>#Get", &[3], Some(&sites[0]), &ints,
+    ).unwrap();
+    assert!(thrown.is_none());
+    assert_eq!(*frame.get(2).unwrap(), Value::I64(1));
+    assert_eq!(sites[0].template_hit(receiver, "int"), Some(0));
+    assert!(vcall_ic_hit(Some(&sites[0]), &obj).is_none(), "the receiver entries stay empty");
+
+    frame.method_type_args = &strings;
+    let thrown = crate::interp::ops::exec_vcall::vcall(
+        &ctx, &entry, &mut frame, 2, 1, "Demo.IFoo<@$mta:0>#Get", &[3], Some(&sites[0]), &strings,
+    ).unwrap();
+    assert!(thrown.is_none());
+    assert_eq!(*frame.get(2).unwrap(), Value::I64(2), "the other binding picks the other overload");
+}
+
+/// An interface reference on a template-key site is remembered by its underlying object and the
+/// interface it was projected through: that source, not the caller's binding, names the slot.
+#[test]
+fn template_slot_dispatch_remembers_an_interface_reference_by_its_source() {
+    let ctx = VmContext::with_module(w_module());
+    let entry = Arc::clone(ctx.module().unwrap());
+    let object = w_object(&ctx, &[("Demo.IFoo<@int>#Get", 0), ("Demo.IFoo<@string>#Get", 1)]);
+    let Value::Object(receiver) = object else { panic!("object") };
+    let make_view = |source: &str| {
+        let key = ctx.heap().alloc_str(source);
+        Value::InterfaceRef(crate::object::InterfaceRef::new(ctx.heap(), receiver, key).unwrap())
+    };
+    let ic = VCallIC::default();
+    let site = "Demo.IFoo<@$mta:0>#Get";
+    let id = receiver.type_desc().id.0;
+
+    let int_view = make_view("Demo.IFoo<@int>");
+    let ints = ["int".to_string()];
+    let r = resolve_frame_vcall(&ctx, &entry, &int_view, site, 1, Some(&ic), &ints, None).unwrap();
+    assert_eq!(target_name(&r), "Demo.W.Get");
+    assert!(is_receiver_itself(&r.this, &object), "the callee takes the underlying object");
+    assert_eq!(ic.template_hit(id, "Demo.IFoo<@int>"), Some(0));
+    assert_eq!(ic.template_hit(id, "int"), None, "the binding is not what selects the slot here");
+
+    let string_view = make_view("Demo.IFoo<@string>");
+    let strings = ["string".to_string()];
+    let r = resolve_frame_vcall(&ctx, &entry, &string_view, site, 1, Some(&ic), &strings, None).unwrap();
+    assert_eq!(target_name(&r), "Demo.W.Get$1$string");
+    assert_eq!(ic.template_hit(id, "Demo.IFoo<@string>"), Some(1));
 }

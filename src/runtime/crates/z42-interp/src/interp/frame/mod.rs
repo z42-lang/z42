@@ -52,7 +52,7 @@ pub(crate) struct Frame<'args> {
 impl<'args> Frame<'args> {
     /// What this activation binds the type-parameter markers of its body to
     /// (`$mta:N` → `method_type_args`, `$cta:N@Owner` → the receiver in reg 0).
-    pub(crate) fn type_param_env(&self) -> crate::exec::type_param_env::TypeParamEnv<'_> {
+    pub(crate) fn type_param_env(&self) -> crate::exec::type_param_env::TypeParamEnv<'_, '_> {
         crate::exec::type_param_env::TypeParamEnv::new(self.method_type_args, self.regs.first())
     }
 

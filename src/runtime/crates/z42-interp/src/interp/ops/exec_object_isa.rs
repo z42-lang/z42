@@ -18,9 +18,14 @@ use super::super::{prim_isa, Frame};
 /// markers; it is substituted from this activation first and tested with a key of its own (the
 /// site's cached key belongs to the marker spelling, which names a different type per call).
 /// The site's key cell says which kind of target the site has; its spelling is read once.
-fn dynamic_target<'s>(ctx: &VmContext, frame: &Frame, class_name: &'s str, key: &TypeKeyCell) -> Option<Cow<'s, str>> {
-    key.is_dynamic(|| crate::zpkg::index::type_param_markers::has_markers(class_name))
-        .then(|| frame.type_param_env().test_target(ctx, class_name))
+/// The target borrows the frame's argument list, not the frame: the caller goes on to write it.
+fn dynamic_target<'s>(ctx: &VmContext, frame: &Frame<'s>, class_name: &'s str, key: &TypeKeyCell) -> Option<Cow<'s, str>> {
+    if !key.is_dynamic(|| crate::zpkg::index::type_param_markers::has_markers(class_name)) {
+        return None;
+    }
+    let this = frame.get(0).ok().cloned();
+    let env = crate::exec::type_param_env::TypeParamEnv::new(frame.method_type_args, this.as_ref());
+    Some(env.test_target(ctx, class_name))
 }
 
 #[inline(never)] // 热循环布局：留在 exec_function_body 之外（见 exec_instr.rs 模块注释）

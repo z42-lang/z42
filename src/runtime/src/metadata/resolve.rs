@@ -168,7 +168,8 @@ pub fn resolve_function_tokens(
         let mut obj_new_sites:       Vec<(&str, &str, usize)> = Vec::new();
         let mut static_site_names:   Vec<String> = Vec::new();
         let mut fn_ref_site_names:   Vec<&str>   = Vec::new();
-        let mut vcall_site_count:    u32 = 0;
+        // One entry per `VCall` site: whether its key is a template.
+        let mut vcall_template_sites: Vec<bool> = Vec::new();
         let mut field_site_count:    u32 = 0;
 
         let mut site_index: Vec<Vec<u32>> = Vec::with_capacity(func.blocks.len());
@@ -204,13 +205,15 @@ pub fn resolve_function_tokens(
                         fn_ref_site_names.push(&insn.fn_name);
                         s
                     }
-                    // A caller type argument can select a different overload on the
-                    // same receiver TypeId. Such a site cannot use the receiver PIC.
-                    Instruction::VCall(insn)
-                        if crate::metadata::dispatch::vcall::iface_slot_method_template(&insn.method).is_none() =>
-                    {
-                        let s = vcall_site_count;
-                        vcall_site_count += 1;
+                    // Every call site gets its cell. A caller type argument can select a
+                    // different overload on the same receiver TypeId, so a template-key site
+                    // never fills the receiver entries of its cell; the cell carries the
+                    // site's template memory instead (`VCallIC::template_hit`).
+                    Instruction::VCall(insn) => {
+                        let s = vcall_template_sites.len() as u32;
+                        let template =
+                            crate::metadata::dispatch::vcall::iface_slot_method_template(&insn.method).is_some();
+                        vcall_template_sites.push(template);
                         s
                     }
                     Instruction::FieldGet(_) | Instruction::FieldSet(_) => {
@@ -311,7 +314,9 @@ pub fn resolve_function_tokens(
                 site
             })
             .collect();
-        let vcall_ic: Vec<VCallIC> = (0..vcall_site_count).map(|_| VCallIC::default()).collect();
+        let vcall_ic: Vec<VCallIC> = vcall_template_sites.into_iter()
+            .map(|template| if template { VCallIC::for_template_site() } else { VCallIC::default() })
+            .collect();
         let field_ic: Vec<FieldIC> = (0..field_site_count).map(|_| FieldIC::default()).collect();
 
         // Static fields: lazy allocate through the VmContext so cross-zpkg

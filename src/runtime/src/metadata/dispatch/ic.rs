@@ -53,13 +53,32 @@ impl Default for VCallICEntry {
 /// slot indexed by `round_robin.fetch_add(1, Relaxed) % IC_SLOTS`.
 /// Round-robin sacrifices recency for the simplicity of a single atomic
 /// increment per miss + zero overhead per hit.
+///
+/// A site whose key is a template (`IFoo<@$mta:0>#Get`: its type arguments are bound from the
+/// caller's activation) installs neither a receiver entry nor a field reader — the callee
+/// depends on the binding too. Its cell is made with [`VCallIC::for_template_site`] and
+/// remembers its dispatches separately, per (receiver type, bound arguments).
 #[derive(Debug)]
 pub struct VCallIC {
     pub entries:     [VCallICEntry; IC_SLOTS],
     // Independent of the dispatch entries: one complete (TypeId, FieldLoc) word.
     pub field_reader: FieldICEntry,
     pub round_robin: AtomicU32,
+    template_site: bool,
+    /// The template site's remembered dispatches. Locked, unlike the entries: each one owns
+    /// the spelling of the arguments it was resolved under.
+    template:    parking_lot::Mutex<TemplateDispatch>,
 }
+
+/// Bindings remembered per template site: `(receiver type, bound arguments, callee FnId)`.
+#[derive(Debug, Default)]
+struct TemplateDispatch {
+    entries: Vec<(u32, Box<str>, usize)>,
+    next: usize,
+}
+
+/// Bindings remembered per template site.
+const TEMPLATE_SLOTS: usize = 8;
 
 impl Default for VCallIC {
     fn default() -> Self {
@@ -67,6 +86,46 @@ impl Default for VCallIC {
             entries:     std::array::from_fn(|_| VCallICEntry::default()),
             field_reader: FieldICEntry::default(),
             round_robin: AtomicU32::new(0),
+            template_site: false,
+            template:    parking_lot::Mutex::new(TemplateDispatch::default()),
+        }
+    }
+}
+
+impl VCallIC {
+    /// The cell of a site whose key is a template.
+    pub fn for_template_site() -> Self {
+        Self { template_site: true, ..Self::default() }
+    }
+
+    /// Whether the site's key is a template, bound from the caller's activation on every call.
+    #[inline]
+    pub fn is_template_site(&self) -> bool {
+        self.template_site
+    }
+
+    /// The callee remembered for a template-key site: this receiver type, these bound arguments.
+    pub fn template_hit(&self, receiver: u32, bound: &str) -> Option<usize> {
+        self.template.lock().entries.iter()
+            .find(|(r, b, _)| *r == receiver && b.as_ref() == bound)
+            .map(|(_, _, id)| *id)
+    }
+
+    /// Remember a template-key dispatch. A binding seen again replaces its entry; past
+    /// `TEMPLATE_SLOTS` the oldest-chosen one is reused, round-robin like the receiver entries.
+    pub fn template_install(&self, receiver: u32, bound: &str, fn_id: usize) {
+        let mut cache = self.template.lock();
+        if let Some((_, _, id)) = cache.entries.iter_mut().find(|(r, b, _)| *r == receiver && b.as_ref() == bound) {
+            *id = fn_id;
+            return;
+        }
+        let entry = (receiver, bound.into(), fn_id);
+        if cache.entries.len() < TEMPLATE_SLOTS {
+            cache.entries.push(entry);
+        } else {
+            let slot = cache.next % TEMPLATE_SLOTS;
+            cache.next += 1;
+            cache.entries[slot] = entry;
         }
     }
 }
