@@ -68,21 +68,28 @@ impl MarkRing {
         self.len -= 1;
         Some(out)
     }
+
+    /// The next value for a mark loop to trace: what the queue still holds enters the ring
+    /// first, and once the queue is empty the ring lets go of what it holds. `None` ends the
+    /// walk. Every loop that drains a queue through the ring starts from here.
+    #[inline]
+    pub(super) fn next(&mut self, queue: &mut Vec<Value>) -> Option<Value> {
+        while let Some(v) = queue.pop() {
+            if let Some(ready) = self.push(v) {
+                return Some(ready);
+            }
+        }
+        self.pop_oldest()
+    }
 }
 
 /// Prefetch the line holding `v`'s mark (its block header / region entry), for writing: marking
 /// CASes it.
 #[inline(always)]
 fn prefetch(v: &Value) {
-    let p: *const u8 = match v {
-        Value::Object(o) | Value::BoxedStruct(o) => o.var_ref().header_raw().as_ptr(),
-        Value::Array(a) => a.var_ref().header_raw().as_ptr().cast(),
-        Value::InterfaceRef(view) => view.backing().var_ref().header_raw().as_ptr().cast(),
-        Value::Str(s) => s.as_ptr(),
-        Value::Closure(c) => c.header_raw().as_ptr(),
-        _ => return,
-    };
-    crate::gc::var_region::prefetch_write(p);
+    if let Some(block) = v.gc_block() {
+        crate::gc::var_region::prefetch_write(block.header_raw().as_ptr());
+    }
 }
 
 #[cfg(all(test, z42_test_facade))]

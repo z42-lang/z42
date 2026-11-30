@@ -42,16 +42,7 @@ impl crate::gc::Heap {
         // so `RING` header misses are in flight at a time.
         let mut ring = super::mark_ring::MarkRing::new();
         loop {
-            let v = match queue.pop() {
-                Some(v) => match ring.push(v) {
-                    Some(v) => v,
-                    None => continue,
-                },
-                None => match ring.pop_oldest() {
-                    Some(v) => v,
-                    None => break,
-                },
-            };
+            let Some(v) = ring.next(&mut queue) else { break };
             // Mark the allocation backing this Value; if already marked (or not a heap
             // allocation at all, e.g. a primitive), skip.
             if !Self::mark_if_unmarked(&v, kind) { continue; }
@@ -69,22 +60,12 @@ impl crate::gc::Heap {
     /// responsible for tracing children). Returns `false` for primitives +
     /// already-marked + non-heap refs (Stack ref kinds). Single source of
     /// truth for "mark this value" — used by `mark_phase`, the minor mark,
-    /// the root snapshot and the incremental mark slices.
+    /// the root snapshot and the incremental mark slices. A closure's block is
+    /// marked here and its `env` through the trace; a string's block is a leaf.
+    /// `Ref` / `StructRefHeap` handles mark nothing — their payload GcRefs are
+    /// seeded by `TransientArena::scan_roots` (GC root).
     pub(super) fn mark_if_unmarked(v: &Value, kind: MarkKind) -> bool {
-        match v {
-            Value::Object(gc) => ObjRef::mark(gc, kind),
-            Value::Array(gc)  => ArrRef::mark(gc, kind),
-            Value::InterfaceRef(view) => ArrRef::mark(&view.backing(), kind),
-            // unify-gc-heap PR-2: mark the closure block (region_var); env marked via trace.
-            Value::Closure(c) => c.mark(kind),
-            // unify-gc-heap PR-4: mark the string block (leaf).
-            Value::Str(s) => s.mark(kind),
-            // add-boxed-struct-identity (P4b, 路 B2): mark the boxed struct's shared ScriptObject.
-            Value::BoxedStruct(gc) => ObjRef::mark(gc, kind),
-            // make-value-copy: `Ref` / `StructRefHeap` handles mark nothing here — their
-            // payload GcRefs are seeded by `TransientArena::scan_roots` (GC root).
-            _ => false,
-        }
+        v.gc_block().is_some_and(|block| block.mark(kind))
     }
 
     /// Drain the gray-set (`mark_queue`) until empty. Trace each popped
@@ -225,14 +206,7 @@ impl crate::gc::Heap {
     /// **add-incremental-major-gc M2a**: whether `v` carries `kind`'s mark. Values that are not
     /// GC allocations count as marked — there is nothing for the SATB barrier to record.
     pub(crate) fn is_marked_value(v: &Value, kind: MarkKind) -> bool {
-        match v {
-            Value::Object(gc) | Value::BoxedStruct(gc) => ObjRef::is_marked(gc, kind),
-            Value::Array(gc) => ArrRef::is_marked(gc, kind),
-            Value::InterfaceRef(view) => ArrRef::is_marked(&view.backing(), kind),
-            Value::Closure(c) => c.is_marked(kind),
-            Value::Str(s) => s.is_marked(kind),
-            _ => true,
-        }
+        v.gc_block().map_or(true, |block| block.is_marked(kind))
     }
 
     /// **add-incremental-major-gc M2a**: open a major cycle — a new epoch, and the SATB barrier

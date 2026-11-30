@@ -98,6 +98,55 @@ fn is_heap_ref_false_for_ref_handle() {
     assert!(!v.is_heap_ref());
 }
 
+// ── gc_block (the one dispatch behind the GC's mark, age and barrier) ──
+
+#[test]
+fn gc_block_covers_exactly_the_block_owning_values() {
+    let heap = crate::gc::Heap::default();
+    let object = Value::Object(crate::object::ObjRef::leak(crate::object::OwnedObject::new(dummy_type_desc("Foo"), 0)));
+    let Value::Object(receiver) = object else { unreachable!() };
+    let view = Value::InterfaceRef(
+        crate::object::InterfaceRef::new(&heap, receiver, heap.alloc_str("Demo.IFace")).unwrap(),
+    );
+    let closure = Value::Closure(crate::object::header::VarGcRef::leak_for_test(
+        ClosureData {
+            env:     crate::object::ArrayObj::leaked(vec![Value::I64(42)]),
+            fn_id:   crate::object::tokens::FnId(0),
+        },
+        crate::object::header::BlockType::Closure,
+    ));
+    let owning = [
+        object,
+        Value::Array(crate::object::ArrayObj::leaked(vec![Value::I64(1)])),
+        view,
+        closure,
+        Value::Str(crate::object::string::vstr::Str::new_leaked("s")),
+    ];
+    for v in &owning {
+        assert!(v.is_heap_ref(), "{v:?} is a heap edge");
+        assert!(v.gc_block().is_some(), "{v:?} owns a block");
+    }
+    // An interface reference owns nothing of its own: its block is its backing array's.
+    let Value::InterfaceRef(view) = &owning[2] else { unreachable!() };
+    assert_eq!(owning[2].gc_block().unwrap().addr(), view.backing().var_ref().addr());
+
+    let borrowed = [
+        Value::Null,
+        Value::I64(1),
+        Value::Bool(true),
+        Value::F64(1.5),
+        Value::FuncRef(crate::object::tokens::FnId(1)),
+        Value::Ref { idx: 0, frame_id: 1 },
+        Value::StructRef { idx: 0, frame_id: 1 },
+        Value::StructRefHeap { idx: 0, frame_id: 1 },
+        Value::StackObject { idx: 0, frame_id: 1 },
+    ];
+    for v in &borrowed {
+        assert!(!v.is_heap_ref(), "{v:?} is not a heap edge");
+        assert!(v.gc_block().is_none(), "{v:?} owns no block");
+    }
+}
+
 // ── add-struct-heap-inline (P3b, D1-a): inline struct fields' reference side-table
 //    is GC-traversed (scaffolding is inert in production until the stage-3 format
 //    wire populates it, so validate the traversal via manual construction). ──────

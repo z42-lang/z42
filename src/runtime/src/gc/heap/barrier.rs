@@ -9,56 +9,30 @@
 //! "old" a delicate operation (see `Heap::apply_promotion_age`).
 
 use crate::object::Value;
-use crate::object::ArrRef;
-use crate::object::header::obj_ref::ObjRef;
 
 impl crate::gc::Heap {
     /// **add-generational-gc P1 **: cross-gen detection for the write-barrier
     /// override. Remembers the owner when it is old (`gen_age >= promotion age`) AND `new` is
     /// young. Same routine for field and array-element barriers; non-heap / stack owners → no-op.
+    ///
+    /// The stored value goes through [`Value::gc_block`], so the age read is the one the minor
+    /// mark phase reads ([`super::Heap::gen_age_of`]): a closure's own block's, never its `env`'s
+    /// (allocated first, so it never looks younger), and a string block's. Reading any other
+    /// age here let a young closure or string stored into an old owner skip the card and get
+    /// swept while still referenced. The owner is whatever [`Self::owner_block`] accepts.
     pub(super) fn maybe_remember_owner(&self, owner: &Value, new: &Value) {
-        let new_age = match new {
-            Value::Object(gc) => ObjRef::gen_age(gc),
-            // add-boxed-struct-identity (P4b): a boxed struct is a shared object — a young box
-            // stored into an old owner MUST be recorded, else it is missed by minor GC and freed
-            // prematurely.
-            Value::BoxedStruct(gc) => ObjRef::gen_age(gc),
-            Value::Array(gc)  => ArrRef::gen_age(gc),
-            Value::InterfaceRef(view) => ArrRef::gen_age(&view.backing()),
-            // fix-minor-gc-skips-var-region (#533) gave the closure block its own age, and
-            // `gen_age_of` — the judge the minor mark phase actually uses — reads *that*.
-            // This barrier was still reading the `env` array's age, so the two could disagree
-            // (`env` is allocated before the block, hence never younger): an old-looking
-            // closure stored into an old owner would skip the card while the block itself was
-            // still young. Read the same age the mark phase reads.
-            Value::Closure(c) => c.gen_age(),
-            // fix-gen-barrier-strings: strings / func-refs are var blocks with a real age too
-            // (#533 made `gen_age_of` report it and the minor sweep reclaim young var blocks).
-            // This barrier still let them fall through to `_ => return`, so a **young string
-            // stored into an old object / array** never dirtied a card: the next minor did not
-            // re-scan the old owner, the string went unmarked and was swept while still
-            // referenced (use-after-free → garbage strings / failed map lookups). Seen as
-            // intermittent failures of the nursery-1M compiler build under `--jobs 4`.
-            Value::Str(s) => s.gen_age(),
-            // make-value-copy: a `Ref` handle never escapes into a heap slot (is_heap_ref
-            // = false), so a write barrier here is unreachable for it; its target's age is
-            // handled via the transient-arena root scan.
-            _ => return,
-        };
+        let Some(new_block) = new.gc_block() else { return };
         // Only old→young is recorded. Young→young is in-young scan already; old→old won't reach
         // young.
-        if new_age >= self.promotion_age() {
+        if new_block.gen_age() >= self.promotion_age() {
             return;
         }
         // The region has no card table: an old owner joins the remembered set (one header
         // `fetch_or`, and a push only the first time; no region lock on this path). See
-        // `remembered.rs`. A boxed struct owner is an object too (reflection `SetValue` writes a
-        // ref leaf into its blob).
-        let owner_block = match owner {
-            Value::Object(gc) | Value::BoxedStruct(gc) => gc.var_ref(),
-            Value::Array(gc) => gc.var_ref(),
-            _ => return, // non-heap owners — nothing to remember
-        };
+        // `remembered.rs`. Owners are what [`Self::owner_block`] accepts, the objects and
+        // arrays side tables key on; a boxed struct is an object too (reflection `SetValue`
+        // writes a ref leaf into its blob).
+        let Some(owner_block) = Self::owner_block(owner) else { return };
         if owner_block.gen_age() < self.promotion_age() {
             return;
         }
