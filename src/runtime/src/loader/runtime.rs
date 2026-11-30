@@ -9,6 +9,22 @@ pub struct RuntimeLoader<'a> {
     cache: &'a crate::metadata::ThreadRuntimeState,
     events: crate::diagnostics::ModuleLoadEvents<'a>,
 }
+
+/// A function [`RuntimeLoader::resolve_function`] found: the entry module's own definition,
+/// or one a package provides.
+pub(crate) enum NamedFunction<'a> {
+    Entry(&'a Function),
+    Loaded(Arc<Function>),
+}
+
+impl AsRef<Function> for NamedFunction<'_> {
+    fn as_ref(&self) -> &Function {
+        match self {
+            Self::Entry(function) => function,
+            Self::Loaded(function) => function,
+        }
+    }
+}
 impl<'a> RuntimeLoader<'a> {
     #[inline]
     pub(crate) fn new(
@@ -23,6 +39,16 @@ impl<'a> RuntimeLoader<'a> {
 
     pub(crate) fn native_loading(&self) -> &'a super::NativeLoading {
         self.state.native_loading()
+    }
+
+    /// Resolve a function by its qualified name, preferring the entry module's own definition
+    /// before probing packages. Package lookup can load dependencies and emit module-load events.
+    /// The one entry for callers that hold only a name (reflection, native callbacks).
+    pub(crate) fn resolve_function(&self, func_name: &str) -> Option<NamedFunction<'a>> {
+        let entry = self.metadata.module.as_ref()
+            .and_then(|module| module.functions.get(*module.func_index.get(func_name)?));
+        entry.map(NamedFunction::Entry)
+            .or_else(|| self.package_function(func_name).map(NamedFunction::Loaded))
     }
 }
 #[path = "runtime_contexts.rs"]
@@ -61,7 +87,13 @@ impl RuntimeLoader<'_> {
         self.state.lazy_loader.read().as_ref()?.loaded_type(name)
     }
 
+    /// A function some loaded package provides, loading its package when needed. The entry
+    /// module's own definitions are not consulted; [`Self::resolve_function`] tries them first.
     pub fn try_lookup_function(&self, func_name: &str) -> Option<Arc<Function>> {
+        self.package_function(func_name)
+    }
+
+    fn package_function(&self, func_name: &str) -> Option<Arc<Function>> {
         // parallel-parse-and-cache：线程本地前置缓存，命中不碰共享锁（见 `fn_lookup_cache`）。
         if let Some(f) = self.cache.fn_lookup_cache.lock().get(func_name).cloned() {
             if !self.type_load_drain_is_noop(&[]) {

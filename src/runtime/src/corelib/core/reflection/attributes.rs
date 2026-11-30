@@ -33,19 +33,13 @@ pub fn type_custom_attributes(ctx: &VmContext, ty: &Value) -> Result<Value, Buil
 /// `__method_custom_attributes(qualified) -> Std.Attribute[]` — live attribute
 /// instances for the method with the given qualified function name. C3b: the
 /// z42 `MethodInfo` passes its hidden `__qualified` name; the builtin resolves
-/// the backing `Function` (main module first, then lazy loader) and calls each
+/// the backing `Function` (`RuntimeLoader::resolve_function`) and calls each
 /// of its attribute factories. Same factory-call mechanism as the class path.
 pub fn method_custom_attributes(ctx: &VmContext, _this: &Value, qualified: &crate::object::string::vstr::Str) -> Result<Value, BuiltinError> {
     let qualified = qualified.to_string();
     let attrs: Vec<crate::zpkg::ir::AttributeRef> = ctx
-        .module()
-        .and_then(|m| {
-            m.func_index
-                .get(qualified.as_str())
-                .and_then(|&i| m.functions.get(i))
-                .map(|f| f.custom_attributes().to_vec())
-        })
-        .or_else(|| ctx.loader().try_lookup_function(&qualified).map(|f| f.custom_attributes().to_vec()))
+        .loader().resolve_function(&qualified)
+        .map(|f| f.as_ref().custom_attributes().to_vec())
         .unwrap_or_default();
     call_attribute_factories(ctx, &attrs).map_err(BuiltinError::Legacy)
 }
@@ -135,21 +129,15 @@ pub fn param_custom_attributes(ctx: &VmContext, _this: &Value, qualified: &crate
         return Ok(ctx.heap().alloc_array(Vec::new()));
     }
     let position = position as usize;
-    // Resolve the backing Function (main module first, then lazy loader) and read
+    // Resolve the backing Function (`RuntimeLoader::resolve_function`) and read
     // its SIGS-aligned per-param attrs. wire_index = position + (this offset).
     let lookup = |f: &crate::metadata::Function| {
         let wire_index = position + if f.is_static { 0 } else { 1 };
         f.param_attributes().get(wire_index).map(|a| a.to_vec())
     };
     let attrs: Vec<crate::zpkg::ir::AttributeRef> = ctx
-        .module()
-        .and_then(|m| {
-            m.func_index
-                .get(qualified.as_str())
-                .and_then(|&i| m.functions.get(i))
-                .and_then(lookup)
-        })
-        .or_else(|| ctx.loader().try_lookup_function(&qualified).and_then(|f| lookup(&f)))
+        .loader().resolve_function(&qualified)
+        .and_then(|f| lookup(f.as_ref()))
         .unwrap_or_default();
     call_attribute_factories(ctx, &attrs).map_err(BuiltinError::Legacy)
 }
@@ -180,12 +168,9 @@ pub(super) fn call_attribute_factories(
         if a.type_name.starts_with('$') {
             continue;
         }
-        let outcome = if let Some(&idx) = module.func_index.get(a.factory_func.as_str()) {
-            Some(crate::exec::invoke(ctx, &module, &module.functions[idx], &[])?)
-        } else if let Some(func) = ctx.loader().try_lookup_function(&a.factory_func) {
-            Some(crate::exec::invoke(ctx, &module, func.as_ref(), &[])?)
-        } else {
-            None
+        let outcome = match ctx.loader().resolve_function(&a.factory_func) {
+            Some(func) => Some(crate::exec::invoke(ctx, &module, func.as_ref(), &[])?),
+            None => None,
         };
         let instance = match outcome {
             Some(crate::exec::outcome::ExecOutcome::Returned(v)) => v,

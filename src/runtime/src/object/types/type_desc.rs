@@ -19,7 +19,7 @@ pub struct TypeDesc {
     /// Stable for the lifetime of the loaded module; used by VCallIC / FieldIC
     /// for receiver-type comparison without name hash. Default `TypeId::UNRESOLVED` until
     /// resolver runs (back-compat — pre-resolver code doesn't depend on this).
-    pub id: crate::metadata::ids::tokens::TypeId,
+    pub id: crate::object::tokens::TypeId,
     /// Fully-qualified base class name, if any.
     pub base_name: Option<String>,
     /// Field slots in order (base fields first, then derived).

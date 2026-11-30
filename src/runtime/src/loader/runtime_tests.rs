@@ -63,3 +63,55 @@ fn context_load_registers_a_private_assembly_and_rejects_inactive_contexts() {
     ));
     assert_eq!(loader.context_assemblies(context), [assembly]);
 }
+
+/// A name the entry module defines resolves to that definition; one only a package has
+/// registered resolves to the loaded handle; anything else resolves to nothing.
+#[test]
+fn named_function_prefers_the_entry_module_then_packages() {
+    let function = |name: &str| crate::metadata::Function::new(crate::zpkg::ir::Function {
+        name: name.to_string(),
+        param_count: 0,
+        ret_type: "void".to_string(),
+        exec_mode: crate::zpkg::ir::ExecMode::Interp,
+        blocks: vec![crate::zpkg::ir::BasicBlock {
+            label: "entry".to_string(),
+            instructions: Vec::new(),
+            terminator: crate::zpkg::ir::Terminator::Ret { reg: None },
+        }],
+        is_static: true,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: 0,
+        params_from: 0xFF,
+        max_reg: 0,
+        cold: None,
+        reg_types: Box::new([]),
+        block_index: Default::default(),
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    });
+    let entry = function("Entry.Run");
+    let func_index = [("Entry.Run".to_string(), 0usize)].into_iter().collect();
+    let module = crate::metadata::Module::new(
+        crate::zpkg::image::ModuleData {
+            name: "Entry".to_string(), string_pool: vec![], classes: vec![], func_index,
+        },
+        vec![entry],
+        rustc_hash::FxHashMap::default(),
+    );
+    let ctx = crate::vm::VmContext::with_module(module);
+    ctx.loader().install_lazy_loader(None, 0);
+    let loaded = Arc::new(function("Pkg.Run"));
+    ctx.core.loader.lazy_loader.write().as_mut().unwrap()
+        .insert_function("Pkg.Run".to_string(), Arc::clone(&loaded));
+
+    let NamedFunction::Entry(f) = ctx.loader().resolve_function("Entry.Run").unwrap() else {
+        panic!("the entry module's own definition")
+    };
+    assert!(std::ptr::eq(f, &ctx.module().unwrap().functions[0]));
+    let NamedFunction::Loaded(f) = ctx.loader().resolve_function("Pkg.Run").unwrap() else {
+        panic!("the package's definition")
+    };
+    assert!(std::ptr::eq(&*f, &*loaded));
+    assert!(ctx.loader().resolve_function("Missing.Run").is_none());
+}

@@ -1146,10 +1146,12 @@ fn parse_bool_is_closed_not_truthy() {
 
 // ── complete-runtime-settings P2: CLI --set ─────────────────────────────────
 
+#[cfg(feature = "cli")]
 fn set_args(a: &[&str]) -> Vec<String> {
     a.iter().map(|s| s.to_string()).collect()
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn set_parses_key_value_pairs() {
     let m = parse_set_args(&set_args(&["gc-mode=stw", "safepoint-throttle=64"])).unwrap();
@@ -1157,6 +1159,7 @@ fn set_parses_key_value_pairs() {
     assert_eq!(m.get("Z42_SAFEPOINT_THROTTLE").map(String::as_str), Some("64"));
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn set_splits_on_the_first_equals_only() {
     // Path lists and log directives legitimately contain '='.
@@ -1165,18 +1168,21 @@ fn set_splits_on_the_first_equals_only() {
     assert_eq!(m.get("Z42_LOG").map(String::as_str), Some("z42::jit=debug,z42=warn"));
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn set_empty_value_is_kept_as_an_explicit_clear() {
     let m = parse_set_args(&set_args(&["gc-mode="])).unwrap();
     assert_eq!(m.get("Z42_GC_MODE").map(String::as_str), Some(""));
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn set_rejects_a_missing_equals_sign() {
     let err = parse_set_args(&set_args(&["gc-mode"])).unwrap_err();
     assert!(err.contains("expects KEY=VALUE"), "{err}");
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn set_rejects_unknown_keys_with_a_suggestion() {
     let err = parse_set_args(&set_args(&["gc-mod=stw"])).unwrap_err();
@@ -1185,6 +1191,7 @@ fn set_rejects_unknown_keys_with_a_suggestion() {
     assert!(err.contains("--list-knobs"), "{err}");
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn set_rejects_the_env_var_spelling() {
     // Decision: only the declared key (or an explicit alias) — never an implicit
@@ -1193,12 +1200,14 @@ fn set_rejects_the_env_var_spelling() {
     assert!(err.contains("unknown runtime knob"), "{err}");
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn set_last_occurrence_wins() {
     let m = parse_set_args(&set_args(&["gc-mode=stw", "gc-mode=generational"])).unwrap();
     assert_eq!(m.get("Z42_GC_MODE").map(String::as_str), Some("generational"));
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn suggestions_do_not_fire_for_unrelated_input() {
     assert_eq!(suggest_key("gc-mod"), Some("gc-mode"));
@@ -1207,6 +1216,7 @@ fn suggestions_do_not_fire_for_unrelated_input() {
     assert_eq!(suggest_key("x"), None, "a 1-char key must not match everything");
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn dedicated_flag_and_set_for_the_same_knob_is_an_error() {
     let m = parse_set_args(&set_args(&["mode=jit"])).unwrap();
@@ -1221,6 +1231,7 @@ fn dedicated_flag_and_set_for_the_same_knob_is_an_error() {
 
 // ── complete-runtime-settings P3: 查询表面 ─────────────────────────────────
 
+#[cfg(feature = "cli")]
 #[test]
 fn list_knobs_hides_non_public_tiers_by_default() {
     let default_view: Vec<&str> = visible_knobs(false).map(|k| k.name).collect();
@@ -1233,6 +1244,7 @@ fn list_knobs_hides_non_public_tiers_by_default() {
     assert!(!default_view.contains(&"Z42_GC_SOFT_THRESHOLD"), "tuning knobs must be hidden");
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn list_knobs_text_shows_the_schema_a_user_needs() {
     let text = list_knobs_text(false, &full_ctx());
@@ -1243,6 +1255,7 @@ fn list_knobs_text_shows_the_schema_a_user_needs() {
     assert!(text.contains("status      available"));
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn list_knobs_marks_knobs_this_build_cannot_use() {
     let no_jit = ctx(true, &["native-interop"], "linux");
@@ -1252,6 +1265,7 @@ fn list_knobs_marks_knobs_this_build_cannot_use() {
     assert!(list_knobs_text(true, &wasm).contains("not on wasm"));
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn list_knobs_json_is_valid_and_stable() {
     let v: serde_json::Value =
@@ -1267,6 +1281,7 @@ fn list_knobs_json_is_valid_and_stable() {
     assert_eq!(v["build"]["os"], "linux");
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn show_config_explains_why_a_value_did_not_take_effect() {
     let c = ctx(true, &["native-interop"], "linux"); // no jit
@@ -1282,6 +1297,7 @@ fn show_config_explains_why_a_value_did_not_take_effect() {
     assert!(text.contains("ignored [env] \"1\"  (unavailable in this build)"), "{text}");
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn show_config_default_view_still_surfaces_ignored_values() {
     // A knob the user set but that did not take effect must be visible even when
@@ -1293,6 +1309,7 @@ fn show_config_default_view_still_surfaces_ignored_values() {
     assert!(text.contains("unavailable in this build"), "{text}");
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn show_config_json_is_valid() {
     let (_, res) = resolve_all(&[("Z42_GC_MODE", "stw")], &[], None, None, &full_ctx());

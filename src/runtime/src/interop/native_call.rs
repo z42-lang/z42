@@ -335,19 +335,13 @@ unsafe extern "C" fn invoke_script(
             let module = frame.ctx.core().runtime().module.as_ref().ok_or_else(|| {
                 BuiltinError::InvalidOperation("callback VM has no module".into())
             })?;
-            let loaded;
-            let function = match module.func_index.get(name) {
-                Some(&index) => &module.functions[index],
-                None => {
-                    loaded = frame.ctx.loader().try_lookup_function(name).ok_or_else(|| {
-                        BuiltinError::Exception {
-                            class: "Std.MissingSymbolException",
-                            message: format!("native callback `{name}` not found"),
-                        }
-                    })?;
-                    loaded.as_ref()
+            let function = frame.ctx.loader().resolve_function(name).ok_or_else(|| {
+                BuiltinError::Exception {
+                    class: "Std.MissingSymbolException",
+                    message: format!("native callback `{name}` not found"),
                 }
-            };
+            })?;
+            let function = function.as_ref();
             if function.param_count != values.len() {
                 return Err(BuiltinError::arity(
                     "native callback",

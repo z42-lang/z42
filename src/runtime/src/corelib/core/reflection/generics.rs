@@ -149,8 +149,8 @@ pub(super) fn type_has_no_arg_ctor(ctx: &VmContext, name: &str) -> bool {
     let Some(m) = ctx.module() else { return true };
     // Any explicit ctor with args means no-arg construction may be unavailable;
     // but a class with NO ctor at all constructs by default → treat as satisfied.
-    let has_bare = m.func_index.contains_key(&cand_bare) || ctx.loader().try_lookup_function(&cand_bare).is_some();
-    let has_zero = m.func_index.contains_key(&cand_zero) || ctx.loader().try_lookup_function(&cand_zero).is_some();
+    let has_bare = ctx.loader().resolve_function(&cand_bare).is_some();
+    let has_zero = ctx.loader().resolve_function(&cand_zero).is_some();
     let has_any_ctor = m.func_index.keys().any(|k| k.starts_with(&format!("{name}.{simple}$")));
     has_bare || has_zero || !has_any_ctor
 }

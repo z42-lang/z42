@@ -35,7 +35,7 @@
 
 ## 基础用法
 
-反射的精确类型名通过 `RuntimeLoader::resolve_type` 查询。入口模块优先，未命中时再解析包依赖。已载探测保留独立入口，适用于只读取现有注册的调用方。
+反射的精确类型名通过 `RuntimeLoader::resolve_type` 查询。入口模块优先，未命中时再解析包依赖。已载探测保留独立入口，适用于只读取现有注册的调用方。函数同理：反射与原生回调按名取函数走 `RuntimeLoader::resolve_function`（入口模块的定义优先，其次是包），`try_lookup_function` 只查包。
 
 嵌入 VM 保留宿主的 `FileResolver`。应用显式载入 packed 包后，加载器按包内文件名通过该回调解析依赖。包本身可来自应用指定的 VFS 路径或字节。
 
