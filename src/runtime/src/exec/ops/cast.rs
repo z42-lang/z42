@@ -341,85 +341,20 @@ pub(crate) fn target_key(
     ctx.types().name_key(target)
 }
 
-/// Base and interface chain walk backing [`isa_td`] / [`is_subclass_or_eq_td`]. Caller
-/// has already handled `derived == target` and the caches. Holds the current `Arc<TypeDesc>` across
-/// iterations. Ordinary base names borrow from the descriptor.
+/// Base and interface chain walk backing [`isa_td`] / [`is_subclass_or_eq_td`]: the walk
+/// itself is `metadata::types::chain_reaches`; this supplies this VM's type registries
+/// as its resolver (the entry module's, then the lazy loader's). The caller has already
+/// handled `derived == target` and the caches.
 fn is_subclass_or_eq_td_walk(
     ctx: &VmContext,
     registry: &rustc_hash::FxHashMap<String, std::sync::Arc<TypeDesc>>,
     derived: &str,
     target: &str,
-    mut instance_args: &[String],
+    instance_args: &[String],
 ) -> bool {
     let resolve = |name: &str| registry.get(name).cloned()
         .or_else(|| ctx.loader().try_lookup_type(name));
-    let Some(mut cur_td) = resolve(derived) else { return false };
-    let mut inherited_args: Box<[String]> = Box::default();
-    loop {
-        let args = if !instance_args.is_empty() {
-            instance_args
-        } else if !inherited_args.is_empty() {
-            &inherited_args
-        } else {
-            cur_td.type_args()
-        };
-        // An erased descriptor can represent a known constructed base.
-        // Its exact name was checked on the preceding inheritance edge.
-        if (args.is_empty() || cur_td.name.contains('<')) && erased_either(&cur_td.name, target) {
-            return true;
-        }
-        let implements = match target.contains('<').then(|| cur_td.bound_interfaces(args)).flatten() {
-            Some(mut names) => names.any(|name| name.as_ref() == target),
-            None => cur_td.interfaces().iter().any(|i| iface_reaches_td(ctx, registry, i, target)),
-        };
-        if implements {
-            return true;
-        }
-        let projected = cur_td.projected_base_name(args);
-        let Some(base) = projected.as_deref().or_else(|| cur_td.nominal_base_name()) else {
-            return false;
-        };
-        if base == target || erased_either(base, target) {
-            return true;
-        }
-        let Some((next, next_args)) = crate::metadata::types::resolve_base_instance(base, resolve) else {
-            return false;
-        };
-        cur_td = next;
-        inherited_args = next_args;
-        instance_args = &[];
-    }
-}
-
-/// add-reflection-transitive-interfaces: true if `iface` equals `target` or
-/// reaches it through its transitive base-interface chain (BFS over each
-/// interface's own `interfaces()`). Used by `is`/`as`/`IsAssignableFrom` so an
-/// indirectly-inherited interface (`class C : IB`, `interface IB : IA` → `c is IA`)
-/// matches.
-fn iface_reaches_td(
-    ctx: &VmContext,
-    registry: &rustc_hash::FxHashMap<String, std::sync::Arc<TypeDesc>>,
-    iface: &str,
-    target: &str,
-) -> bool {
-    // Erased on either side — same rule as the class chain (see `erased_either`).
-    if iface == target || erased_either(iface, target) { return true; }
-    let resolve = |name: &str| registry.get(name).cloned().or_else(|| ctx.loader().try_lookup_type(name));
-    let Some(root) = resolve(iface) else { return false };
-    // Interface graphs are small and shallow: a stack with a linear dedupe on descriptor
-    // identity needs no string hashing and allocates nothing per hop.
-    let mut seen: Vec<*const TypeDesc> = Vec::new();
-    let mut queue: Vec<std::sync::Arc<TypeDesc>> = vec![root];
-    while let Some(td) = queue.pop() {
-        let key = std::sync::Arc::as_ptr(&td);
-        if seen.iter().any(|s| *s == key) { continue; }
-        seen.push(key);
-        for base in td.interfaces() {
-            if base.as_ref() == target || erased_either(base, target) { return true; }
-            if let Some(next) = resolve(base) { queue.push(next); }
-        }
-    }
-    false
+    crate::metadata::types::chain_reaches(derived, target, instance_args, &resolve)
 }
 
 
