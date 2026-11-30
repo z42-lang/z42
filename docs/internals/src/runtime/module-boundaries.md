@@ -154,7 +154,7 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 | mutator 挂接没有 RAII | `vm/mod.rs` 里 `register_context` 与 `attach_mutator` 是两次调用；`threads/state.rs` 的 `VmContextPtr` 手写 `Send` / `Sync` | 目标：一个守卫完成注册、挂接与撤销 |
 | 编译器发射的 VM 语义 builtin 住在 corelib | `corelib/core/union_frame.rs`、`corelib/core/convert.rs` 里的 `__union_*`、`__box_*` 转发回 `exec::ops` | 调用路径多绕一层 builtin 表。目标：归 exec 自有的描述符模块 |
 | 测试门面进入生产代码 | 解释器经 `#[path]` 编进核心 crate（`lib.rs`），`z42_test_facade`；`components/backends.rs` 的 `cfg(test)` 枚举变体与 `registry()` 预注册 | 单测走的不是生产装配路径。目标：解释器采用 JIT 的测试配方后删除门面 |
-| CLI 与 AOT | `config/cli.rs`、`config/render.rs` 在所有构建里公开；AOT 在 CLI、C ABI、平台能力上报可用但未实现（`components/backends.rs`、`exec/engine.rs`） | 目标：CLI 模块随 `cli` feature 私有；AOT 停止广告 |
+| AOT 只广告 | AOT 在 CLI、C ABI、平台能力上报可用但未实现（`components/backends.rs`、`exec/engine.rs`） | 目标：AOT 停止广告 |
 | 泛型在运行期按名字识别 | 导入的泛型实例化没有 TypeId，`is` / `as` 首次判定仍走字符串比较与名字链遍历，之后按 (定义, 实参条目, 目标) 记忆（`exec/ops/cast.rs`）；类型实参是 `String`（`object/types/type_args.rs`）；标记靠字符串替换（`exec/call/type_param_env.rs`；类型判定站点按站点分类一次，整个名字是一个标记的目标借用驻留实参，其余拼写仍每次替换）；泛型祖先是属性里的字符串模板（`object/types/type_desc.rs`） | 目标：实例化惰性物化身份，类型实参改成驻留的结构化句柄 |
 | 对外面没有区分宿主与后端 | 领域根全部 `pub mod`，`#[doc(hidden)]` 只标组件与测试钩子 | 目标：后端所需事实集中到 bridge，其余按模块收 `pub(crate)` |
 

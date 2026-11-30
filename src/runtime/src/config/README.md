@@ -14,6 +14,7 @@
 | `subsystem_inputs_tests.rs` | 配置转换、捕获与默认值回归 |
 | `knobs.rs / knob_table.rs` | 旋钮类型与注册表 |
 | `resolve.rs / source.rs` | 配置来源与优先级 |
+| `cli.rs / render.rs` | 启动器命令行的 `--set` 解析、键名纠错、旋钮清单与配置展示；只在 `cli` feature 下编入，crate 内可见 |
 | `config_tests.rs` | 配置回归测试 |
 
 ## 基础用法
