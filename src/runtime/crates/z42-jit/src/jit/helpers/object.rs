@@ -2,6 +2,8 @@
 //! Object allocation, field access, type tests, static fields, and the
 //! generic `default(T)` runtime helper.
 
+use std::borrow::Cow;
+
 use crate::metadata::dispatch::ctor::{site_for, instance_type_args};
 use crate::exec::type_param_env::{class_default_value, method_default_value, method_type_value};
 use crate::exec::ops::cast::isa_object;
@@ -229,10 +231,15 @@ pub unsafe extern "C" fn jit_convert(
 // Arrays, unboxed structs and bound type-parameter targets: `crate::metadata::dispatch::cast::array_isa_in_registry` /
 // `struct_ref_isa` / `bound_param_extra_isa` (one rule for both engines, like `isa_td`).
 
-/// A type-test target carrying type-parameter markers, bound for this JIT frame (receiver in
-/// reg 0; no method arguments) — the interp `exec_object_isa::dynamic_target` counterpart.
-pub(super) unsafe fn dynamic_target(frame: *mut JitFrame, ctx: *const VmContext, class_name: &str) -> Option<String> {
-    if !crate::zpkg::index::type_param_markers::has_markers(class_name) {
+/// The site's type-test target bound for this JIT frame (receiver in reg 0; no method
+/// arguments), when it carries type-parameter markers — the interp `exec_object_isa::dynamic_target`
+/// counterpart. The site's key cell says which kind of target the site has; its spelling is
+/// read on the first execution only.
+pub(super) unsafe fn dynamic_target<'s>(
+    frame: *mut JitFrame, ctx: *const VmContext, class_name: &'s str,
+    key: &crate::metadata::ids::tokens::TypeKeyCell,
+) -> Option<Cow<'s, str>> {
+    if !key.is_dynamic(|| crate::zpkg::index::type_param_markers::has_markers(class_name)) {
         return None;
     }
     let env = crate::exec::type_param_env::TypeParamEnv::new(&[], (*frame).regs.first());
@@ -261,9 +268,9 @@ pub unsafe extern "C" fn jit_is_instance(
     let key = &*key;
     // A class-level type-parameter target (`o is T` in a generic class body): bound from the
     // receiver, tested with a key of its own (method-level ones never reach the JIT).
-    let dynamic = dynamic_target(frame, ctx, class_name);
+    let dynamic = dynamic_target(frame, ctx, class_name, key);
     let fresh = crate::metadata::ids::tokens::TypeKeyCell::new();
-    let (class_name, key) = match &dynamic { Some(t) => (t.as_str(), &fresh), None => (class_name, key) };
+    let (class_name, key) = match &dynamic { Some(t) => (&**t, &fresh), None => (class_name, key) };
     let module = super::jit_module(ctx);
     let v = &(*frame).regs[obj as usize];
     let original;
@@ -308,9 +315,9 @@ pub unsafe extern "C" fn jit_as_cast(
     let class_name = super::baked_str(cls_ptr, cls_len);
     // The instruction's own key cell, baked at translate time (lives as long as the code).
     let key = &*key;
-    let dynamic = dynamic_target(frame, ctx, class_name);
+    let dynamic = dynamic_target(frame, ctx, class_name, key);
     let fresh = crate::metadata::ids::tokens::TypeKeyCell::new();
-    let (class_name, key) = match &dynamic { Some(t) => (t.as_str(), &fresh), None => (class_name, key) };
+    let (class_name, key) = match &dynamic { Some(t) => (&**t, &fresh), None => (class_name, key) };
     let module = super::jit_module(ctx);
     let val    = (*frame).regs[obj as usize].clone();
     let val = if let Value::InterfaceRef(view) = val {

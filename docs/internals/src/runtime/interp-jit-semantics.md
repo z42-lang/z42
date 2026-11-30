@@ -94,6 +94,11 @@ is_int_div_by_zero(divisor)  DIV_BY_ZERO_EXC  div_by_zero_msg(op)  SHIFT_MASK
 JIT 侧不自带子类遍历：`jit_is_instance` / `jit_as_cast` / `jit_match_catch_type` 多收一个烘焙的 `TypeKeyCell`
 指针（VM 函数侧表里的单元，与该 VM 的代码同寿），同样调 `isa_td`。
 
+目标本身带型参标记的站点（共享泛型体里的 `o is T`、`catch (Err<T>)`）不走这份键：目标每次从激活替换出来，配一个临时键。
+站点属于哪一种也记在同一个 `TypeKeyCell` 里（`is_dynamic`）：首次执行读一次目标拼写，之后一次原子读，
+不带标记的站点不再扫描目标名。替换出来的目标尽量不复制：整个名字就是一个标记时，取的就是实参的驻留拼写
+（`TypeParamEnv::test_target` 借用 `object::TypeArgs` 条目），方法级实参和需要拼接的名字才新建 `String`。
+
 #### 缓存键必须是**全局**类型身份
 
 `IsaCache` 与两条 PIC（`VCallIC` / `FieldIC`）都以 `TypeDesc.id` 这个裸 `u32` 做键（命中 = relaxed load + 比较）。

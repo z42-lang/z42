@@ -82,3 +82,33 @@ fn import_idx_on_intra_module_panics_in_debug() {
     let m = MethodId(0);
     let _ = m.import_idx();
 }
+
+// ── type-test target cells ───────────────────────────────────────────────
+
+#[test]
+fn key_cell_resolves_once_and_reports_before() {
+    let key = TypeKeyCell::new();
+    assert_eq!(key.get(), None);
+    key.set(7);
+    assert_eq!(key.get(), Some(7));
+}
+
+#[test]
+fn key_cell_classifies_its_target_once() {
+    let dynamic = TypeKeyCell::new();
+    let mut readings = 0;
+    let mut classify = || {
+        readings += 1;
+        true
+    };
+    assert!(dynamic.is_dynamic(&mut classify));
+    assert!(dynamic.is_dynamic(&mut classify), "the answer outlives the call that computed it");
+    assert_eq!(readings, 1, "the spelling is read once per cell");
+
+    let fixed = TypeKeyCell::new();
+    assert!(!fixed.is_dynamic(|| false));
+    assert!(!fixed.is_dynamic(|| true), "a fixed cell never re-reads its target");
+
+    // The classification is the cell's own; it does not touch the key.
+    assert_eq!(dynamic.get(), None);
+}

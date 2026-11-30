@@ -137,7 +137,7 @@ byname corelib name_cmps 16
 byname corelib name_utils 19
 byname exec lookups 56
 byname exec name_cmps 11
-byname exec name_utils 14
+byname exec name_utils 13
 byname interop lookups 1
 byname interop name_cmps 9
 byname loader lookups 2
