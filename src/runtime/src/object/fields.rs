@@ -290,6 +290,12 @@ impl ScriptObject {
         struct_blob::read(&self.cells(), base, size, ref_offsets)
     }
 
+    /// [`Self::read_blob`] into storage the caller provides: `bytes` takes the blob,
+    /// `refs` the reference leaves in `ref_offsets` order. Allocates nothing.
+    pub(crate) fn read_blob_into(&self, base: usize, bytes: &mut [u8], refs: &mut [Value], ref_offsets: &[u32]) {
+        struct_blob::read_into(&self.cells(), base, bytes, refs, ref_offsets)
+    }
+
     /// Copy an arena-form value struct into the blob at `base` (`struct_blob::write`); each stored
     /// reference (a box, for a value that did not fit) goes to `barrier`.
     pub fn write_blob(

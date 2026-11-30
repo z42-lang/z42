@@ -136,16 +136,23 @@ fn write_union(
 /// in `ref_offsets` order (offsets are blob-relative).
 pub fn read(c: &Cells, base: usize, size: usize, ref_offsets: &[u32]) -> (Vec<u8>, Vec<Value>) {
     let mut bytes = vec![0u8; size];
-    c.copy_out(base, &mut bytes);
-    let mut refs = Vec::with_capacity(ref_offsets.len());
-    for &ro in ref_offsets {
+    let mut refs = vec![Value::Null; ref_offsets.len()];
+    read_into(c, base, &mut bytes, &mut refs, ref_offsets);
+    (bytes, refs)
+}
+
+/// [`read`] into storage the caller provides: `bytes` is the blob, `refs` takes the reference
+/// leaves in `ref_offsets` order. Nothing is allocated, so a reader can copy straight from a
+/// heap object into a destination it already owns.
+pub fn read_into(c: &Cells, base: usize, bytes: &mut [u8], refs: &mut [Value], ref_offsets: &[u32]) {
+    c.copy_out(base, bytes);
+    for (out, &ro) in refs.iter_mut().zip(ref_offsets) {
         let ro = ro as usize;
         if let Some(slot) = bytes.get_mut(ro..ro + 8) {
             slot.fill(0);
         }
-        refs.push(ref_word::load(c, base + ro));
+        *out = ref_word::load(c, base + ro);
     }
-    (bytes, refs)
 }
 
 /// Copy the arena form `(src_bytes, src_refs)` into the blob of `size` bytes at `base`.

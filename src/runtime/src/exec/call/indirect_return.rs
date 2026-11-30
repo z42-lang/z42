@@ -1,5 +1,6 @@
 //! Struct argument copies and boxed returns at erased delegate boundaries.
 use anyhow::{anyhow, Result};
+use std::sync::Arc;
 use crate::zpkg::ir::METHOD_FLAG_SRET;
 use crate::object::Value;
 use crate::exec::ops::object::struct_leaf::as_struct_ref;
@@ -54,7 +55,8 @@ pub fn invoke(
             .ok_or_else(|| anyhow!("indirect struct return: unknown type `{}`", function.ret_type))?;
         let layout = descriptor.struct_layout()
             .ok_or_else(|| anyhow!("indirect struct return: `{}` has no struct layout", function.ret_type))?;
-        let slot = ctx.exec().alloc_struct(frame_id, descriptor.name.as_str().into(), layout);
+        let slot = ctx.exec().alloc_struct(
+            frame_id, Some(Arc::clone(&descriptor)), descriptor.name.as_str().into(), layout);
         arguments.push(slot);
         Some(slot)
     } else { None };
@@ -81,8 +83,7 @@ pub fn invoke(
         }
         (_, Some(slot), ExecOutcome::Returned(_)) => {
             let (index, owner) = as_struct_ref(&slot, "indirect boxed return slot")?;
-            let (name, bytes, references) = ctx.exec().snapshot_struct(index, owner)?;
-            let result = crate::exec::ops::object::struct_leaf::box_struct_blob(ctx, &name, &bytes, &references)?;
+            let result = crate::exec::ops::structs::box_struct_slot(ctx, index, owner)?;
             Ok(ExecOutcome::Returned(Some(result)))
         }
         (_, _, outcome) => Ok(outcome),

@@ -12,12 +12,15 @@ use std::sync::Arc;
 mod relayout;
 pub(crate) use relayout::{adapt_imported_struct, erased_layout, erased_payload};
 
-/// Allocate a zeroed struct blob stamped with the current activation id.
+/// Allocate a zeroed struct blob stamped with the current activation id. The slot remembers
+/// the loaded type its layout came from, so boxing the value later need not look it up again.
 pub fn struct_alloc_val(
     ctx: &VmContext, frame_id: u32, type_name: &str, size: u32,
 ) -> Value {
-    let layout = resolve_layout(ctx, type_name, size);
-    ctx.exec().alloc_struct(frame_id, Arc::from(type_name), layout)
+    let descriptor = struct_type(ctx, type_name);
+    let layout = descriptor.as_ref().and_then(|td| td.struct_layout())
+        .unwrap_or_else(|| size_only_layout(size as usize));
+    ctx.exec().alloc_struct(frame_id, descriptor, Arc::from(type_name), layout)
 }
 
 
@@ -32,18 +35,25 @@ pub fn method_struct_alloc(
         .ok_or_else(|| missing(format!("unknown struct type `{name}` for method type argument {param_index}")))?;
     let layout = descriptor.struct_layout().filter(|_| descriptor.is_struct())
         .ok_or_else(|| missing(format!("method type argument `{name}` has no struct layout")))?;
-    Ok(ctx.exec().alloc_struct(frame_id, Arc::from(descriptor.name.as_str()), layout))
+    Ok(ctx.exec().alloc_struct(frame_id, Some(Arc::clone(&descriptor)), Arc::from(descriptor.name.as_str()), layout))
+}
+
+/// The loaded type `type_name` names, when it has a struct layout.
+fn struct_type(ctx: &VmContext, type_name: &str) -> Option<Arc<ty::TypeDesc>> {
+    let td = ctx.loader().try_lookup_type(type_name)?;
+    td.struct_layout().is_some().then_some(td)
 }
 
 /// Use the loaded struct layout, or the existing size-only native fallback.
-pub(crate) fn resolve_layout(ctx: &VmContext, type_name: &str, size: u32) -> Arc<StructTypeLayout> {
-    if let Some(td) = ctx.loader().try_lookup_type(type_name) {
-        if let Some(layout) = td.struct_layout() {
-            return layout;
-        }
-    }
+fn resolve_layout(ctx: &VmContext, type_name: &str, size: u32) -> Arc<StructTypeLayout> {
+    struct_type(ctx, type_name).and_then(|td| td.struct_layout())
+        .unwrap_or_else(|| size_only_layout(size as usize))
+}
+
+/// The size-only layout of a type with no loaded metadata: no field table, no references.
+fn size_only_layout(size: usize) -> Arc<StructTypeLayout> {
     Arc::new(StructTypeLayout { union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
-        size: size as usize,
+        size,
         ref_offsets: Box::new([]),
         ref_kinds: Box::new([]),
         // 兜底路径没有类型元数据 ⇒ 无字段表（symbolic-struct-field-access P0）。
@@ -57,26 +67,75 @@ pub fn unbox_struct(
     ctx: &VmContext, frame_id: u32, gc: &crate::object::ObjRef,
 ) -> Result<Value> {
     // add-boxed-struct-identity (P4b, 路 B2): the box is a shared struct-typed
-    // `ScriptObject` — snapshot its blob (`struct_bytes`/`struct_refs`) into a fresh
-    // current-frame arena `StructRef` (value-semantics unbox: the arena copy is
-    // independent of the box).
-    let (type_name, bytes, refs) = crate::object::snapshot_struct_box(gc);
-    let layout = resolve_layout(ctx, &type_name, bytes.len() as u32);
-    Ok(alloc_from_snapshot(ctx, frame_id, type_name, layout, &bytes, &refs))
+    // `ScriptObject`; the arena copy is independent of it (value-semantics unbox).
+    // The box knows its type, so the layout comes from its own descriptor and a box of
+    // one plain blob region is read straight into the new slot. Anything else — a union
+    // region, a box of a primitive that has no struct layout — goes through a snapshot.
+    let descriptor = gc.clone_type_desc();
+    let layout = descriptor.struct_layout()
+        .filter(|layout| layout.embedded_unions.is_empty() && layout.union_layout.is_none());
+    let plain = layout.filter(|layout| gc.borrow().payload_len() >= layout.size);
+    match plain {
+        Some(layout) => {
+            let offsets = Arc::clone(&layout);
+            let type_name = Arc::from(descriptor.name.as_str());
+            Ok(ctx.exec().alloc_initialized_struct(frame_id, Some(descriptor), type_name, layout, move |out_bytes, out_refs| {
+                gc.borrow().read_blob_into(0, out_bytes, out_refs, &offsets.ref_offsets);
+            }))
+        }
+        None => {
+            let (type_name, bytes, refs) = crate::object::snapshot_struct_box(gc);
+            let layout = resolve_layout(ctx, &type_name, bytes.len() as u32);
+            let descriptor = struct_type(ctx, &type_name);
+            Ok(alloc_from_snapshot(ctx, frame_id, descriptor, type_name, layout, &bytes, &refs))
+        }
+    }
 }
 
 
 /// Snapshot a transient struct view into current-frame storage by value.
 pub fn copy_struct_view_out(ctx: &VmContext, frame_id: u32, idx: u32, owner_frame: u32) -> Result<Value> {
     let (src_bytes, src_refs, layout, tname) = snapshot_struct_view(ctx, idx, owner_frame)?;
-    Ok(alloc_from_snapshot(ctx, frame_id, tname, layout, &src_bytes, &src_refs))
+    Ok(alloc_from_snapshot(ctx, frame_id, None, tname, layout, &src_bytes, &src_refs))
+}
+
+/// Box the struct value in arena slot (`idx`, `frame_id`) into a fresh heap object. The type
+/// is the one the slot remembers from its allocation. A box of one plain blob region is filled
+/// straight from the slot: the copy runs under the arena lock, so it must not allocate, which
+/// holds when every reference leaf fits its reference word. Any other shape — a union region,
+/// a slot without a remembered type — goes through a snapshot, as before.
+pub fn box_struct_slot(ctx: &VmContext, idx: u32, frame_id: u32) -> Result<Value> {
+    use crate::object::struct_access::{fill_boxed_struct, plain_blob_box, refs_store_as_words, write_plain_blob};
+    let Some(descriptor) = ctx.exec().with_struct_slot(idx, frame_id, |slot| slot.descriptor.clone())? else {
+        let (name, bytes, refs) = ctx.exec().snapshot_struct(idx, frame_id)?;
+        return crate::exec::ops::object::struct_leaf::box_struct_blob(ctx, &name, &bytes, &refs);
+    };
+    let object = ctx.heap().alloc_instance(descriptor, ty::TypeArgs::empty());
+    let Some((gc, layout)) = plain_blob_box(&object) else {
+        let (_, bytes, refs) = ctx.exec().snapshot_struct(idx, frame_id)?;
+        return fill_boxed_struct(ctx.heap(), object, &bytes, &refs);
+    };
+    let written = ctx.exec().with_struct_slot(idx, frame_id, |slot| {
+        refs_store_as_words(&slot.refs)
+            .then(|| write_plain_blob(&gc, &layout, &slot.bytes, &slot.refs))
+    })?;
+    match written {
+        Some(result) => {
+            result?;
+            Ok(Value::BoxedStruct(gc))
+        }
+        None => {
+            let (_, bytes, refs) = ctx.exec().snapshot_struct(idx, frame_id)?;
+            fill_boxed_struct(ctx.heap(), Value::Object(gc), &bytes, &refs)
+        }
+    }
 }
 
 fn alloc_from_snapshot(
-    ctx: &VmContext, frame_id: u32, type_name: Arc<str>, layout: Arc<StructTypeLayout>,
-    bytes: &[u8], refs: &[Value],
+    ctx: &VmContext, frame_id: u32, descriptor: Option<Arc<ty::TypeDesc>>, type_name: Arc<str>,
+    layout: Arc<StructTypeLayout>, bytes: &[u8], refs: &[Value],
 ) -> Value {
-    ctx.exec().alloc_initialized_struct(frame_id, type_name, layout, |out_bytes, out_refs| {
+    ctx.exec().alloc_initialized_struct(frame_id, descriptor, type_name, layout, |out_bytes, out_refs| {
         let byte_count = bytes.len().min(out_bytes.len());
         out_bytes[..byte_count].copy_from_slice(&bytes[..byte_count]);
         let ref_count = refs.len().min(out_refs.len());

@@ -33,20 +33,22 @@
 //! references stored into *heap* objects (which are not re-scanned as roots) —
 //! that is P3 (struct inlined into a heap object / array), not P1 local structs.
 
-use crate::object::{StructTypeLayout, Value};
+use crate::object::{StructTypeLayout, TypeDesc, Value};
 use anyhow::Result;
 use std::sync::Arc;
 
 /// One value-struct blob. `frame_id` = creating frame's id (staleness guard);
-/// `type_name` = FQ value-type name (used by boxing to recover the precise type);
-/// `bytes` = byte-packed primitive leaves; `refs` = reference leaves as `Value`s
-/// (see module docs); `layout` = shared type layout (offset→ref-index + copy).
+/// `type_name` = FQ value-type name; `bytes` = byte-packed primitive leaves;
+/// `refs` = reference leaves as `Value`s (see module docs); `layout` = shared type layout
+/// (offset→ref-index + copy); `descriptor` = the loaded type the layout came from, when there
+/// is one — boxing takes the type from there instead of looking the name up again.
 pub(in crate::exec) struct StructSlot {
     frame_id: u32,
     pub type_name: Arc<str>,
     pub bytes: Box<[u8]>,
     pub refs: Box<[Value]>,
     pub layout: Arc<StructTypeLayout>,
+    pub descriptor: Option<Arc<TypeDesc>>,
 }
 
 impl StructSlot {
@@ -83,14 +85,14 @@ impl StructArena {
     /// before publishing the slot.
     #[inline]
     pub fn alloc(
-        &mut self, frame_id: u32, type_name: Arc<str>, layout: Arc<StructTypeLayout>,
-        initialize: impl FnOnce(&mut [u8], &mut [Value]),
+        &mut self, frame_id: u32, descriptor: Option<Arc<TypeDesc>>, type_name: Arc<str>,
+        layout: Arc<StructTypeLayout>, initialize: impl FnOnce(&mut [u8], &mut [Value]),
     ) -> u32 {
         let idx = self.slots.len() as u32;
         let mut bytes = vec![0u8; layout.size].into_boxed_slice();
         let mut refs = vec![Value::Null; layout.ref_count()].into_boxed_slice();
         initialize(&mut bytes, &mut refs);
-        self.slots.push(StructSlot { frame_id, type_name, bytes, refs, layout });
+        self.slots.push(StructSlot { frame_id, type_name, bytes, refs, layout, descriptor });
         self.allocs += 1;
         idx
     }
