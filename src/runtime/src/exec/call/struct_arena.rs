@@ -45,7 +45,7 @@ use std::sync::Arc;
 pub(in crate::exec) struct StructSlot {
     frame_id: u32,
     pub type_name: Arc<str>,
-    pub bytes: Box<[u8]>,
+    pub bytes: StructBytes,
     pub refs: Box<[Value]>,
     pub layout: Arc<StructTypeLayout>,
     pub descriptor: Option<Arc<TypeDesc>>,
@@ -59,9 +59,68 @@ impl StructSlot {
 
 /// Per-`VmContext` value-struct byte arena. Guarded by a `Mutex` on the context
 /// (owner-thread accesses uncontended; GC scanner reads it at a safepoint).
+/// A blob's primitive bytes. Up to [`INLINE_BYTES`] live in the slot itself; a larger blob goes
+/// to the heap. Most value structs are small, and this saves an allocation each time one
+/// is constructed, copied out or unboxed.
+#[derive(Clone, Debug)]
+pub(in crate::exec) enum StructBytes {
+    Inline(u8, [u8; INLINE_BYTES]),
+    Heap(Box<[u8]>),
+}
+
+/// The bytes a slot keeps inline; chosen to cover the common two-reference and four-integer
+/// shapes without growing the slot.
+const INLINE_BYTES: usize = 16;
+
+impl StructBytes {
+    fn zeroed(len: usize) -> Self {
+        if len <= INLINE_BYTES {
+            Self::Inline(len as u8, [0; INLINE_BYTES])
+        } else {
+            Self::Heap(vec![0u8; len].into_boxed_slice())
+        }
+    }
+
+    pub fn is_inline(&self) -> bool {
+        matches!(self, Self::Inline(..))
+    }
+}
+
+/// Two storages are equal when their bytes are, wherever each keeps them.
+impl PartialEq for StructBytes {
+    fn eq(&self, other: &Self) -> bool {
+        self[..] == other[..]
+    }
+}
+
+impl Eq for StructBytes {}
+
+impl std::ops::Deref for StructBytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Inline(len, bytes) => &bytes[..*len as usize],
+            Self::Heap(bytes) => bytes,
+        }
+    }
+}
+
+impl std::ops::DerefMut for StructBytes {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        match self {
+            Self::Inline(len, bytes) => &mut bytes[..*len as usize],
+            Self::Heap(bytes) => bytes,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(in crate::exec) struct StructArena {
     slots: Vec<StructSlot>,
+    /// Indices of the slots that hold reference leaves, ascending. The root scan visits
+    /// those alone, so a frame that allocated nothing but primitive blobs costs a collection
+    /// nothing, however long it has been running.
+    with_refs: Vec<u32>,
     /// Diagnostics: number of struct allocations this run.
     allocs: u64,
 }
@@ -78,6 +137,7 @@ impl StructArena {
     pub fn truncate(&mut self, base: usize) {
         if base < self.slots.len() {
             self.slots.truncate(base);
+            self.with_refs.truncate(self.with_refs.partition_point(|&idx| idx < base as u32));
         }
     }
 
@@ -89,9 +149,12 @@ impl StructArena {
         layout: Arc<StructTypeLayout>, initialize: impl FnOnce(&mut [u8], &mut [Value]),
     ) -> u32 {
         let idx = self.slots.len() as u32;
-        let mut bytes = vec![0u8; layout.size].into_boxed_slice();
+        let mut bytes = StructBytes::zeroed(layout.size);
         let mut refs = vec![Value::Null; layout.ref_count()].into_boxed_slice();
         initialize(&mut bytes, &mut refs);
+        if !refs.is_empty() {
+            self.with_refs.push(idx);
+        }
         self.slots.push(StructSlot { frame_id, type_name, bytes, refs, layout, descriptor });
         self.allocs += 1;
         idx
@@ -272,11 +335,12 @@ impl StructArena {
         Ok(())
     }
 
-    /// GC root scan: visit every reference leaf of every live blob so heap refs
-    /// held in value structs stay marked. Pure-primitive blobs have empty `refs`
-    /// → visit nothing.
+    /// GC root scan: visit every reference leaf of every live blob that has any, so heap
+    /// refs held in value structs stay marked. Primitive blobs are not in `with_refs` and
+    /// are never visited.
     pub fn scan_roots(&self, visit: &mut dyn FnMut(&Value)) {
-        for slot in &self.slots {
+        for &idx in &self.with_refs {
+            let slot = &self.slots[idx as usize];
             if slot.is_reference_union() {
                 // Replacing a union leaves only the active branch's references non-null.
                 for value in slot.refs.iter().filter(|value| !matches!(value, Value::Null)) {

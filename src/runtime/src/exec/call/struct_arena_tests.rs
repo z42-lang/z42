@@ -87,6 +87,36 @@ fn ref_leaf_copy_is_independent_and_scanned() {
     assert_eq!(n, 2, "scan_roots must visit each live blob's reference leaf");
 }
 
+/// Primitive blobs cost the root scan nothing, however many a frame allocated; a blob with
+/// reference leaves is visited until its frame is truncated away.
+#[test]
+fn scan_visits_only_blobs_with_reference_leaves() {
+    let mut a = StructArena::default();
+    let refs = Arc::new(StructTypeLayout { union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
+        size: 16, ref_offsets: Box::new([0]), ref_kinds: Box::new([STRUCT_REF_ARC_STRING]), fields: Box::new([]),
+    });
+    let _primitive = a.alloc(1, None, Arc::from("P"), prim_layout(8), |_, _| {});
+    let base = a.base();
+    let with_leaf = a.alloc(2, None, Arc::from("R"), refs.clone(), |_, _| {});
+    for _ in 0..1000 {
+        a.alloc(2, None, Arc::from("P"), prim_layout(8), |_, _| {});
+    }
+    let mut visited = 0;
+    a.scan_roots(&mut |_v| visited += 1);
+    assert_eq!(visited, 1, "one blob with a reference leaf among a thousand primitive ones");
+
+    // Freeing the frame that holds it removes it from the scan, and the index follows the arena.
+    a.truncate(base);
+    let mut visited = 0;
+    a.scan_roots(&mut |_v| visited += 1);
+    assert_eq!(visited, 0);
+    let again = a.alloc(3, None, Arc::from("R"), refs, |_, _| {});
+    assert_eq!(again, with_leaf, "the freed index is reused");
+    let mut visited = 0;
+    a.scan_roots(&mut |_v| visited += 1);
+    assert_eq!(visited, 1);
+}
+
 /// A reference-leaf write at an offset not in the layout is rejected (no silent
 /// out-of-slice write).
 #[test]
@@ -300,4 +330,40 @@ fn dynamic_copy_rejects_same_size_slots_of_different_types_or_layouts() {
         assert!(arena.copy_slots(destination, 1, source, 1, None).is_err());
         assert_eq!(arena.with(destination, 1, |slot| slot.bytes[0]).unwrap(), 0);
     }
+}
+
+/// A blob of at most 16 bytes stays in its slot, a larger one goes to the heap. Both read
+/// back the same way, and two blobs compare by their bytes wherever each keeps them.
+#[test]
+fn small_blobs_stay_inline_and_compare_by_bytes() {
+    let mut a = StructArena::default();
+    let bytes_of = |a: &StructArena, idx: u32| a.with(idx, 1, |s| s.bytes.clone()).unwrap();
+    let inline = a.alloc(1, None, Arc::from("P"), prim_layout(16), |bytes, _| {
+        bytes.copy_from_slice(&7i128.to_le_bytes());
+    });
+    let heap = a.alloc(1, None, Arc::from("P"), prim_layout(24), |bytes, _| {
+        bytes[..16].copy_from_slice(&7i128.to_le_bytes());
+    });
+    assert!(a.with(inline, 1, |s| s.bytes.is_inline()).unwrap());
+    assert!(!a.with(heap, 1, |s| s.bytes.is_inline()).unwrap());
+    assert_eq!(&bytes_of(&a, inline)[..], &7i128.to_le_bytes()[..]);
+    let heap_bytes = bytes_of(&a, heap);
+    assert_eq!(&heap_bytes[..16], &7i128.to_le_bytes()[..]);
+    assert_eq!(&heap_bytes[16..], &[0u8; 8][..], "writing 16 bytes leaves the rest zero");
+
+    // Blobs compare by their bytes, not by where they keep them.
+    let same = a.alloc(1, None, Arc::from("P"), prim_layout(16), |bytes, _| {
+        bytes.copy_from_slice(&7i128.to_le_bytes());
+    });
+    assert_eq!(a.with(inline, 1, |s| s.bytes.clone()).unwrap(), bytes_of(&a, same));
+    assert_ne!(a.with(inline, 1, |s| s.bytes.clone()).unwrap(), bytes_of(&a, heap));
+}
+
+#[test]
+fn slot_storage_size() {
+    use std::mem::size_of;
+    // The inline storage must not make the slot bigger than a heap pointer would let it be:
+    // 72 bytes for the rest, 16 for the pointer, so the two-variant storage has to fit in 24.
+    assert!(size_of::<StructBytes>() <= 24, "StructBytes is {}", size_of::<StructBytes>());
+    assert!(size_of::<StructSlot>() <= 80, "StructSlot is {}", size_of::<StructSlot>());
 }
