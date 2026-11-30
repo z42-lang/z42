@@ -1,7 +1,7 @@
 //! Lazy VM-local operand caches. Definitions contain names and source positions only.
 use crate::zpkg::ir::{Function, Instruction};
 use crate::metadata::ids::tokens::{TypeKeyCell, UNRESOLVED};
-use crate::object::{ElemType, TypeArgs};
+use crate::object::{ElemType, StructTypeCell, TypeArgs};
 use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Debug)]
 pub(super) struct CodeSites {
@@ -10,6 +10,7 @@ pub(super) struct CodeSites {
     pub object_args: Vec<TypeArgs>,
     pub array_types: Vec<ElemType>,
     pub catch_keys: Vec<TypeKeyCell>,
+    pub struct_types: Vec<StructTypeCell>,
     pub legacy_struct_views: FxHashSet<u32>,
 }
 impl CodeSites {
@@ -23,6 +24,7 @@ impl CodeSites {
             catch_keys: (0..function.exception_table().len())
                 .map(|_| TypeKeyCell::new())
                 .collect(),
+            struct_types: Vec::new(),
         };
         let mut missing_array_reg_type = false;
         for block in &function.blocks {
@@ -37,6 +39,11 @@ impl CodeSites {
                     Instruction::ObjNew(insn) => {
                         let i = result.object_args.len();
                         result.object_args.push(TypeArgs::intern(&insn.type_args));
+                        i as u32
+                    }
+                    Instruction::StructAlloc(_) => {
+                        let i = result.struct_types.len();
+                        result.struct_types.push(StructTypeCell::new());
                         i as u32
                     }
                     Instruction::ArrayNew(insn) => {

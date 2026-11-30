@@ -93,7 +93,7 @@ union 按自身尺寸和对齐内嵌在结构体中，后续字段按自己的�
 
 | 指令 | `size` 的地位 | 谁说了算 |
 |---|---|---|
-| `StructAlloc` | **纯兜底** | `resolve_layout` 先查 `TypeDesc.struct_layout()`；只有**拿不到布局时**才用 `size` 造一个 size-only 布局 |
+| `StructAlloc` | **纯兜底** | 按类型名取 `TypeDesc.struct_layout()`：指令站点（`StructTypeCell`）第一次执行时解析一次并留在站点上，之后不再查找；只有**拿不到布局时**才用 `size` 造一个 size-only 布局 |
 | `StructCopy` | **debug 校验** | 复制范围由两个槽的布局决定，debug 另外核对指令编码的大小 |
 
 两个 blob 都是 arena 槽、各自带 `layout`，所以 `StructCopy` 从来不需要在指令里带类型名。
@@ -351,12 +351,13 @@ truncate）即 use-after-free。
 
 **装箱**（`__box_struct` builtin，复用 `Builtin` opcode → 无格式 bump，同 `__box_prim`）：`TypeChecker.BoxIfNeeded`
 对 blob 值 struct 擦除到 `object`/接口插 `BoundBox`；`TypeOpEmitter._emitBox` 发 `__box_struct(structHandle)`；
-VM 从 arena slot 拷 `bytes`+clone `refs`+类型名（类型名从 slot 取，无需 class 参数）→ 堆 `BoxedStruct`
-（值快照，脱离帧）。
+VM 用 arena 槽位记住的类型描述符（`StructAlloc` 时解析的那份）分配堆 `BoxedStruct`，普通布局把槽位的
+`bytes`、`refs` 在 arena 锁下直接写进新盒子（不分配；联合体区域或引用叶子装不进引用字时先快照）——值快照，脱离帧。
 
 **拆箱**（`(P)o`）：C 风格强转 `(T)x` 绑 `BoundConvert`；`_emitConvert` 见「目标 blob struct ∧ 源非
 struct（object/boxed）」→ 发 `AsCast`（复用现有 opcode）。VM `as_cast` 对 `BoxedStruct` 精确类型匹配 →
-`unbox_struct`：在**当前帧** arena alloc + 拷 bytes/refs → 返回值 struct `StructRef`（独立副本）。
+`unbox_struct`：布局取自盒子自己的描述符，在**当前帧** arena 分配槽位并把 bytes/refs 直接读进去 →
+返回值 struct `StructRef`（独立副本）；联合体布局或没有 struct 布局的盒子（装箱基元）走快照与按名解析。
 
 **身份**：`is_instance` / `as_cast` / `builtin_obj_get_type`（interp + JIT helper 对称）加 `BoxedStruct`
 分支——`is P`/`is object` true、`GetType()` → 精确 struct `Type`（type_name 驱动）、`as P` 拆箱 /

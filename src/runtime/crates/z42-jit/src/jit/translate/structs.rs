@@ -13,7 +13,10 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     let d = self.ri(insn.dst);
                     let (tp, tl) = self.str_val(&insn.type_name);
                     let sz = self.builder.ins().iconst(types::I32, insn.size as i64);
-                    self.builder.ins().call(self.hr_struct_alloc, &[self.frame_val, self.ctx_val, d, tp, tl, sz]);
+                    // The site's type cell, baked like a `TypeKeyCell` (it lives in the function's site table).
+                    let site = self.func.struct_type_site(self.block_idx, self.instr_idx) as *const _;
+                    let sp = self.builder.ins().iconst(self.ptr, site as i64);
+                    self.builder.ins().call(self.hr_struct_alloc, &[self.frame_val, self.ctx_val, d, tp, tl, sz, sp]);
                 }
                 Instruction::StructCopy { dst, src, size } => {
                     let d = self.ri(*dst); let s = self.ri(*src);

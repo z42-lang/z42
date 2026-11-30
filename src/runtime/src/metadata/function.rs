@@ -65,6 +65,10 @@ impl Function {
         let sites = self.sites();
         sites.object_args[sites.indices[block][instr] as usize]
     }
+    pub fn struct_type_site(&self, block: usize, instr: usize) -> &crate::object::StructTypeCell {
+        let sites = self.sites();
+        &sites.struct_types[sites.indices[block][instr] as usize]
+    }
     pub fn catch_key(&self, entry: usize) -> &TypeKeyCell {
         &self.sites().catch_keys[entry]
     }

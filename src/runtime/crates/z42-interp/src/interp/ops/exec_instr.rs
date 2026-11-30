@@ -408,8 +408,13 @@ pub fn exec_instr(
         // add-struct-value-semantics Phase A: blob value type instructions,
         // executed on the per-context byte arena. z42c does not emit these until
         // A-use (2c); until then they only appear in Rust unit tests.
-        Instruction::StructAlloc(insn) =>
-            exec_struct::struct_alloc(ctx, frame, insn.dst, &insn.type_name, insn.size)?,
+        Instruction::StructAlloc(insn) => {
+            // The site keeps the struct type it resolved the first time it ran.
+            let site = func.struct_type_site(block_idx, instr_idx);
+            let value = crate::exec::ops::structs::struct_alloc_at(
+                ctx, frame.frame_id(ctx), &insn.type_name, insn.size, site);
+            frame.set(insn.dst, value);
+        }
         Instruction::StructCopy { dst, src, size } =>
             exec_struct::struct_copy(ctx, frame, *dst, *src, *size)?,
         Instruction::StructCopyDynamic { dst, src } => {

@@ -3,6 +3,7 @@
 #![allow(unused_imports)]
 use crate::object::*;
 use std::ops::Range;
+use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Arc, OnceLock};
 use crate::object::string::vstr::Str;
 use crate::object::ArrRef;
@@ -641,5 +642,50 @@ pub fn synthesize_object_layout(fields: &[FieldSlot]) -> ObjectLayout {
         union_refs:    Box::new([]),
         tparam_cells:  tparam_cells.into(),
         field_access:  field_access.into(),
+    }
+}
+/// The loaded struct type of a `StructAlloc` site. The instruction carries only the type's
+/// name; the site resolves it the first time it runs and publishes the descriptor once, so a
+/// loop that constructs a struct pays for no lookup after its first iteration. A name that
+/// resolves to nothing yet is looked up again next time.
+pub struct StructTypeCell(AtomicPtr<Arc<TypeDesc>>);
+
+impl StructTypeCell {
+    pub const fn new() -> Self {
+        Self(AtomicPtr::new(std::ptr::null_mut()))
+    }
+
+    /// The published descriptor, cloned for the caller.
+    pub fn get(&self) -> Option<Arc<TypeDesc>> {
+        let published = self.0.load(Ordering::Acquire);
+        // SAFETY: a non-null pointer was produced by `publish` from a box this cell owns
+        // until the site table is dropped.
+        (!published.is_null()).then(|| unsafe { Arc::clone(&*published) })
+    }
+
+    /// Publish `descriptor` unless another thread published first; that one is kept, since
+    /// both name the same type.
+    pub fn publish(&self, descriptor: Arc<TypeDesc>) {
+        let boxed = Box::into_raw(Box::new(descriptor));
+        if self.0.compare_exchange(std::ptr::null_mut(), boxed, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            // SAFETY: this box was never visible to any reader.
+            drop(unsafe { Box::from_raw(boxed) });
+        }
+    }
+}
+
+impl std::fmt::Debug for StructTypeCell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("StructTypeCell").field(&self.get().map(|td| td.name.clone())).finish()
+    }
+}
+
+impl Drop for StructTypeCell {
+    fn drop(&mut self) {
+        let published = *self.0.get_mut();
+        if !published.is_null() {
+            // SAFETY: exclusive access; the box was created by `publish`.
+            drop(unsafe { Box::from_raw(published) });
+        }
     }
 }

@@ -8,6 +8,10 @@ use crate::exec::ops::object::struct_leaf::as_struct_ref;
 use anyhow::Result;
 use std::sync::Arc;
 
+#[cfg(all(test, z42_test_facade))]
+#[path = "boxing_tests.rs"]
+mod boxing_tests;
+
 #[path = "struct_relayout.rs"]
 mod relayout;
 pub(crate) use relayout::{adapt_imported_struct, erased_layout, erased_payload};
@@ -17,7 +21,30 @@ pub(crate) use relayout::{adapt_imported_struct, erased_layout, erased_payload};
 pub fn struct_alloc_val(
     ctx: &VmContext, frame_id: u32, type_name: &str, size: u32,
 ) -> Value {
-    let descriptor = struct_type(ctx, type_name);
+    alloc_struct_of(ctx, frame_id, struct_type(ctx, type_name), type_name, size)
+}
+
+/// [`struct_alloc_val`] for an instruction's site: the type is looked up by name the first
+/// time the site runs and kept on the site, so constructing a struct in a loop resolves nothing.
+pub fn struct_alloc_at(
+    ctx: &VmContext, frame_id: u32, type_name: &str, size: u32, site: &crate::object::StructTypeCell,
+) -> Value {
+    let descriptor = match site.get() {
+        Some(descriptor) => Some(descriptor),
+        None => {
+            let descriptor = struct_type(ctx, type_name);
+            if let Some(found) = &descriptor {
+                site.publish(Arc::clone(found));
+            }
+            descriptor
+        }
+    };
+    alloc_struct_of(ctx, frame_id, descriptor, type_name, size)
+}
+
+fn alloc_struct_of(
+    ctx: &VmContext, frame_id: u32, descriptor: Option<Arc<ty::TypeDesc>>, type_name: &str, size: u32,
+) -> Value {
     let layout = descriptor.as_ref().and_then(|td| td.struct_layout())
         .unwrap_or_else(|| size_only_layout(size as usize));
     ctx.exec().alloc_struct(frame_id, descriptor, Arc::from(type_name), layout)
