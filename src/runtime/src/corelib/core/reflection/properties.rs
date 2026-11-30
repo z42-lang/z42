@@ -122,7 +122,7 @@ pub(super) fn accumulate_property(ctx: &VmContext, simple: &str, qualified: &str
     if prop_name.is_empty() {
         return;
     }
-    let function = resolve_reflected_function(ctx, qualified);
+    let function = ctx.loader().resolve_function(qualified);
     let sig = function.as_ref().map(AsRef::as_ref);
     if is_get {
         let (ty, public_instance) = match sig {

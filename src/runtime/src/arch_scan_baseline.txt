@@ -132,13 +132,12 @@ cell z42-profiler gc 3
 cell z42-profiler object 4
 cell z42-profiler pal 2
 byname config name_cmps 2
-byname corelib lookups 25
+byname corelib lookups 13
 byname corelib name_cmps 16
 byname corelib name_utils 19
 byname exec lookups 56
 byname exec name_cmps 11
 byname exec name_utils 13
-byname interop lookups 1
 byname interop name_cmps 9
 byname loader lookups 2
 byname loader name_cmps 1

@@ -143,7 +143,7 @@ fn build_param_infos_ex(
     subst: Option<&MemberSubst>,
     shadowed: &[String],
 ) -> Result<(Vec<Value>, bool, String, u8, u8, bool)> {
-    match resolve_reflected_function(ctx, qualified) {
+    match ctx.loader().resolve_function(qualified) {
         Some(resolved) => {
             let f = resolved.as_ref();
             let fn_is_static = f.is_static || receiverless;
@@ -154,7 +154,7 @@ fn build_param_infos_ex(
             // (z42c now writes kind 0 for all params). Read it per physical param; the
             // legacy `param_defaults` match stays as a fallback for zpkgs built by an
             // older z42c (which wrote kinds but no `$Default`).
-            let attrs_source = resolve_reflected_function(ctx, qualified);
+            let attrs_source = ctx.loader().resolve_function(qualified);
             let param_attrs = attrs_source.as_ref().map_or(&[][..], |entry| entry.as_ref().param_attributes());
             let param_types = f.param_types();
             let sigs_names = f.param_names();
@@ -241,7 +241,7 @@ fn build_method_info_ex(
     // Reflection presents the source-level name — strip the mangle suffix for
     // the user-facing `MethodInfo.Name` (dispatch still uses `qualified`).
     let simple = simple.split('$').next().unwrap_or(simple);
-    let type_params_source = resolve_reflected_function(ctx, qualified);
+    let type_params_source = ctx.loader().resolve_function(qualified);
     let type_param_names = type_params_source.as_ref().map_or(&[][..], |entry| entry.as_ref().type_params());
     let (params, is_static, ret_tag, visibility, method_flags, sig_found) =
         build_param_infos_ex(ctx, qualified, receiverless, subst, type_param_names)?;
@@ -391,36 +391,6 @@ pub(super) fn reown_params(ctx: &VmContext, def_params: &Value, method: &Value) 
         )?);
     }
     Ok(ctx.heap().alloc_array(out))
-}
-
-/// Keep the owning handle alive while reflection projects borrowed metadata.
-pub(super) enum ReflectedFunction<'a> {
-    Entry(&'a Function),
-    Loaded(Arc<Function>),
-}
-
-impl AsRef<Function> for ReflectedFunction<'_> {
-    fn as_ref(&self) -> &Function {
-        match self {
-            Self::Entry(function) => function,
-            Self::Loaded(function) => function,
-        }
-    }
-}
-
-/// Look in the entry module first, then follow the ordinary lazy lookup path.
-pub(super) fn resolve_reflected_function<'a>(
-    ctx: &'a VmContext,
-    qualified: &str,
-) -> Option<ReflectedFunction<'a>> {
-    if let Some(module) = ctx.module() {
-        if let Some(&index) = module.func_index.get(qualified) {
-            if let Some(function) = module.functions.get(index) {
-                return Some(ReflectedFunction::Entry(function));
-            }
-        }
-    }
-    ctx.loader().try_lookup_function(qualified).map(ReflectedFunction::Loaded)
 }
 
 /// With no authoritative SIGS names, use the last DBUG name at each argument register.
