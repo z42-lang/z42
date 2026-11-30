@@ -68,6 +68,7 @@ fn load_program(
     source: ProgramSource<'_>,
     request: LoadOptions,
     image_cache: Option<&ImageCache>,
+    host_sinks: Option<&crate::pal::console::HostSinks>,
 ) -> Result<LoadedProgram> {
     let components = ComponentInputs {
         profiler: if request.allow_profiling {
@@ -77,7 +78,8 @@ fn load_program(
         },
         ..Default::default()
     };
-    load_program_with_components(source, request, image_cache, &components)
+    let host_sinks = host_sinks.cloned().unwrap_or_default();
+    load_program_with_components(source, request, image_cache, &components, host_sinks)
 }
 
 fn load_program_with_components(
@@ -85,6 +87,7 @@ fn load_program_with_components(
     request: LoadOptions,
     image_cache: Option<&ImageCache>,
     components: &ComponentInputs,
+    host_sinks: crate::pal::console::HostSinks,
 ) -> Result<LoadedProgram> {
     let logical_name = match &source {
         ProgramSource::File { path, .. } => Some(*path),
@@ -122,6 +125,7 @@ fn load_program_with_components(
         assembly::ProgramInputs {
             vfs: request.vfs,
             packages: prepared.packages,
+            host_sinks,
         },
         assembly::AssemblyOptions {
             native: request.native,
@@ -168,17 +172,18 @@ impl LoadedProgram {
         search_dirs: Vec<PathBuf>,
         options: LoadOptions,
     ) -> Result<Self> {
-        load_program(ProgramSource::File { path, search_dirs }, options, None)
+        load_program(ProgramSource::File { path, search_dirs }, options, None, None)
     }
 
     pub fn load_bytes(bytes: &[u8], options: LoadOptions) -> Result<Self> {
-        load_program(ProgramSource::Bytes(bytes, None), options, None)
+        load_program(ProgramSource::Bytes(bytes, None), options, None, None)
     }
 
     pub(crate) fn load_resolved_app(
         name: &str,
         options: LoadOptions,
         image_cache: &ImageCache,
+        host_sinks: &crate::pal::console::HostSinks,
     ) -> Result<Self> {
         let resolver = options.file_resolver.as_deref()
             .ok_or_else(|| anyhow!("application startup requires a file resolver"))?;
@@ -187,18 +192,18 @@ impl LoadedProgram {
         let bytes = resolver.resolve(name, kind)?
             .ok_or_else(|| anyhow!("application package `{name}` was not found"))?;
         anyhow::ensure!(kind.validate_code(&bytes), "expected a .zpkg application at `{name}`");
-        Self::load_named_bytes_with_cache(&bytes, Some(name), options, image_cache)
+        Self::load_named_bytes_with_cache(&bytes, Some(name), options, image_cache, host_sinks)
     }
 
-    /// Decode package definitions through the session's shared cache. Linkage,
-    /// statics and initialization state remain per VM.
+    /// `host_sinks` is the embedding session's output sinks, cloned into the VM.
     pub(crate) fn load_named_bytes_with_cache(
         bytes: &[u8],
         name: Option<&str>,
         options: LoadOptions,
         image_cache: &ImageCache,
+        host_sinks: &crate::pal::console::HostSinks,
     ) -> Result<Self> {
-        load_program(ProgramSource::Bytes(bytes, name), options, Some(image_cache))
+        load_program(ProgramSource::Bytes(bytes, name), options, Some(image_cache), Some(host_sinks))
     }
 
     pub fn load_bytes_with_cache(
@@ -206,7 +211,7 @@ impl LoadedProgram {
         options: LoadOptions,
         image_cache: &ImageCache,
     ) -> Result<Self> {
-        load_program(ProgramSource::Bytes(bytes, None), options, Some(image_cache))
+        load_program(ProgramSource::Bytes(bytes, None), options, Some(image_cache), None)
     }
 
     #[cfg(test)]
@@ -215,7 +220,7 @@ impl LoadedProgram {
         options: LoadOptions,
         components: ComponentInputs,
     ) -> Result<Self> {
-        load_program_with_components(ProgramSource::Bytes(bytes, None), options, None, &components)
+        load_program_with_components(ProgramSource::Bytes(bytes, None), options, None, &components, Default::default())
     }
 
     pub(crate) fn new(

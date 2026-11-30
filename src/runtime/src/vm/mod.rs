@@ -21,6 +21,7 @@ use std::sync::Arc;
 use crate::gc::Heap;
 
 mod extensions;
+pub(crate) mod registry;
 mod wiring;
 pub use extensions::{ExtensionState, VmExtensions};
 
@@ -59,6 +60,8 @@ pub struct VmCore {
 
     /// Released after the heap and engines so extension-owned resources outlive them.
     pub(crate) ext_state: crate::vm::ExtensionState,
+    /// The host session's output sinks, cloned in at construction; empty when no host redirected.
+    pub(crate) host_sinks: crate::pal::console::HostSinks,
 }
 
 /// One pinned per-thread view of a VM. Subsystems retain their own synchronization;
@@ -104,11 +107,12 @@ impl VmCore {
     #[inline] pub fn loader(&self) -> &crate::loader::LoaderState { &self.loader }
     #[inline] pub fn threads(&self) -> &crate::threads::ThreadState { &self.threads }
     #[inline] pub fn ext_state(&self) -> &crate::vm::ExtensionState { &self.ext_state }
+    #[inline] pub(crate) fn host_sinks(&self) -> &crate::pal::console::HostSinks { &self.host_sinks }
 }
 
 /// Take a snapshot of live Cores for diagnostic tools outside the signal handler.
 pub fn vm_cores_snapshot() -> Vec<Arc<VmCore>> {
-    crate::diagnostics::live_cores_snapshot()
+    registry::live_snapshot()
 }
 
 impl VmContext {
@@ -170,6 +174,7 @@ struct RuntimeInputs {
     catalog: &'static crate::metadata::builtins::BuiltinCatalog,
     fusion: crate::loader::fusion_inputs::FusionInputSource,
     sampler: crate::diagnostics::Sampling,
+    host_sinks: crate::pal::console::HostSinks,
 }
 impl VmContext {
     fn with_runtime(
@@ -178,7 +183,7 @@ impl VmContext {
         inputs: RuntimeInputs,
     ) -> std::pin::Pin<Box<Self>> {
         let RuntimeInputs { extensions: ext_state, config, object_protocol, engines,
-            builtins, catalog, fusion, sampler } = inputs;
+            builtins, catalog, fusion, sampler, host_sinks } = inputs;
         // Construct VmCore with heap embedded; scanner is installed AFTER
         // wrapping in Arc so the closure can capture Weak<VmCore> (cycle
         // avoidance: heap owns the scanner, scanner refs core, core owns
@@ -198,6 +203,7 @@ impl VmContext {
             ),
             object_protocol,
             ext_state,
+            host_sinks,
         });
 
         wiring::wire(&core, &config);

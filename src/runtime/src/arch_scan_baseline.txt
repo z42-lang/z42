@@ -47,7 +47,6 @@ cell exec z42-zpkg 16
 cell gc object 28
 cell gc pal 6
 cell host config 2
-cell host corelib 3
 cell host diagnostics 1
 cell host exec 1
 cell host interop 1
@@ -100,7 +99,7 @@ cell threads vm 5
 cell vm components 4
 cell vm config 4
 cell vm corelib 2
-cell vm diagnostics 5
+cell vm diagnostics 4
 cell vm exec 4
 cell vm gc 1
 cell vm interop 1

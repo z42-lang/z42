@@ -36,7 +36,7 @@ use z42_abi::{
 };
 
 use super::{abi_config, error::Z42HostStatus, marshal, session};
-use crate::corelib::io::{HostSinks, OutputSink};
+use crate::pal::console::{HostSinks, OutputSink};
 
 pub use super::{FileKind, FileResolver};
 pub use z42::pal::fs::Vfs;
@@ -251,10 +251,10 @@ impl Host {
             file_resolver: cfg.file_resolver,
             vfs: cfg.vfs.unwrap_or_else(crate::pal::fs::default_vfs),
         };
-        let sinks = HostSinks {
-            stdout: cfg.stdout.map(|sink| OutputSink::Rust(Arc::from(sink))),
-            stderr: cfg.stderr.map(|sink| OutputSink::Rust(Arc::from(sink))),
-        };
+        let sinks = HostSinks::new(
+            cfg.stdout.map(OutputSink::rust),
+            cfg.stderr.map(OutputSink::rust),
+        );
         let token = session_call("z42_host_initialize", || session::initialize(config, sinks))?;
         Ok(Self {
             token,

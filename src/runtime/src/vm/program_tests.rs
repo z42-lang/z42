@@ -255,6 +255,43 @@ fn session_cache_shares_definitions_between_programs() {
     assert_eq!(second.package_name.as_deref(), Some("shared_fixture"));
 }
 
+/// A VM built for a host session writes `Console` output to the session's sinks from every
+/// thread that runs it — the thread that invoked it and the threads it spawned — and a slot
+/// replaced after loading takes effect for that VM.
+#[test]
+fn every_thread_of_a_vm_writes_the_host_sinks() {
+    use crate::corelib::io::typed::{eprintln, println};
+    use crate::pal::console::{HostSinks, OutputSink};
+    let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorder = || {
+        let received = std::sync::Arc::clone(&received);
+        OutputSink::rust(move |bytes: &[u8]| received.lock().unwrap().extend_from_slice(bytes))
+    };
+    let sinks = HostSinks::new(Some(recorder()), Some(recorder()));
+    let bytes = crate::loader::test_support::empty_zbc();
+    let cache = crate::loader::ImageCache::default();
+    let program = LoadedProgram::load_named_bytes_with_cache(&bytes, None, LoadOptions { mode: ExecMode::Interp, ..Default::default() }, &cache, &sinks)
+        .expect("load");
+    let ctx = program.context();
+    let _ = println(ctx, &Value::I64(17)).unwrap();
+    let _ = eprintln(ctx, &Value::I64(23)).unwrap();
+    assert_eq!(&*received.lock().unwrap(), b"17\n23\n", "the invoking thread");
+
+    let core = ctx.core_arc();
+    std::thread::spawn(move || {
+        let worker = VmContext::new_with_core(core);
+        let _ = println(&worker, &Value::I64(29)).unwrap();
+    })
+    .join()
+    .unwrap();
+    assert_eq!(&*received.lock().unwrap(), b"17\n23\n29\n", "a thread the VM spawned");
+
+    sinks.replace(false, None);
+    let _ = println(ctx, &Value::I64(31)).unwrap();
+    let _ = eprintln(ctx, &Value::I64(37)).unwrap();
+    assert_eq!(&*received.lock().unwrap(), b"17\n23\n29\n37\n", "a replaced slot reaches a loaded VM");
+}
+
 /// A program decoded through the session cache carries its superinstruction tails on every
 /// handout: the image shares the function definitions, and the per-VM side tables the decode
 /// computed (the fused tails) do not travel with it. Without them a dependency package

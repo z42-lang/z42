@@ -15,6 +15,7 @@ pub(crate) fn construct(
     extensions: crate::vm::VmExtensions,
     engines: crate::exec::EngineRegistry,
     freeze: fn(crate::vm::VmExtensions) -> crate::vm::ExtensionState,
+    host_sinks: crate::pal::console::HostSinks,
 ) -> std::pin::Pin<Box<VmContext>> {
     let module = module.map(|mut module| {
         module.clear_link_state();
@@ -27,6 +28,7 @@ pub(crate) fn construct(
         crate::config::runtime_config().vm_config(),
         crate::corelib::object_protocol(),
         engines,
+        host_sinks,
     );
     ctx
 }
@@ -38,6 +40,7 @@ pub(crate) fn with_config(
     config: crate::config::VmConfig,
     protocol: crate::object::ObjectProtocol<VmContext, crate::exec::builtin_abi::BuiltinError>,
     engines: crate::exec::EngineRegistry,
+    host_sinks: crate::pal::console::HostSinks,
 ) -> std::pin::Pin<Box<VmContext>> {
     let sampler = crate::diagnostics::Sampling::with_config(
         config.sample_hz, config.trace_timeline, crate::components::api::prepare_profiler,
@@ -54,6 +57,7 @@ pub(crate) fn with_config(
             catalog: crate::interop::providers::catalog(),
             fusion: crate::loader::FUSION_INPUTS,
             sampler,
+            host_sinks,
         },
     )
 }
@@ -62,5 +66,6 @@ pub(crate) fn with_config(
 #[doc(hidden)]
 pub fn jit_test_context(config: crate::config::RuntimeConfig) -> std::pin::Pin<Box<VmContext>> {
     with_config(None, crate::pal::fs::default_vfs(), crate::composition::freeze(Default::default()),
-        config.vm_config(), crate::corelib::object_protocol(), crate::components::api::engine_registry())
+        config.vm_config(), crate::corelib::object_protocol(), crate::components::api::engine_registry(),
+        Default::default())
 }

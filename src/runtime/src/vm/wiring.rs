@@ -12,7 +12,7 @@ pub(super) fn wire(core: &Arc<VmCore>, config: &crate::config::VmConfig) {
         }));
     }
 
-    crate::diagnostics::register_crash_core(core);
+    super::registry::register(core);
     crate::threads::wire_gc_pressure(core);
 
     core.heap().configure_vm_collection(config.gc_max_bytes, config.gc_trace);

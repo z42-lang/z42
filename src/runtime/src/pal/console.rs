@@ -1,4 +1,76 @@
 //! Console presence and interactive terminals are separate host capabilities.
+//! This file also holds where console bytes go when a host redirects them: the sink
+//! types both the host (which installs them) and the core library (which writes to
+//! them) name, so neither has to depend on the other for them.
+
+use std::os::raw::{c_char, c_void};
+use std::sync::{Arc, RwLock};
+
+/// A host callback receiving `Console` output bytes. `user_data` is opaque to the runtime —
+/// the host alone owns its lifetime; the runtime only passes it back to the callback.
+#[derive(Clone, Copy)]
+pub(crate) struct HostSink {
+    pub callback: unsafe extern "C" fn(bytes: *const c_char, length: usize, user_data: *mut c_void),
+    pub user_data: *mut c_void,
+}
+unsafe impl Send for HostSink {}
+unsafe impl Sync for HostSink {}
+
+/// One redirected output stream: a C callback or a Rust closure.
+#[derive(Clone)]
+pub(crate) enum OutputSink {
+    C(HostSink),
+    Rust(Arc<dyn Fn(&[u8]) + Send + Sync + 'static>),
+}
+
+impl OutputSink {
+    pub(crate) fn c(sink: HostSink) -> Self {
+        Self::C(sink)
+    }
+
+    pub(crate) fn rust(sink: impl Fn(&[u8]) + Send + Sync + 'static) -> Self {
+        Self::Rust(Arc::new(sink))
+    }
+
+    pub(crate) fn write(&self, bytes: &[u8]) {
+        match self {
+            Self::C(sink) => unsafe {
+                (sink.callback)(bytes.as_ptr().cast(), bytes.len(), sink.user_data);
+            },
+            Self::Rust(sink) => sink(bytes),
+        }
+    }
+}
+
+/// Where a VM's `Console` output goes when the embedding host redirects it. The host
+/// session owns one and every VM it loads holds a clone, so the thread that invoked the
+/// VM and every thread the VM spawned write the same sinks, and a replaced slot takes
+/// effect for all of them. A VM without sinks writes the process streams.
+#[derive(Clone, Default)]
+pub(crate) struct HostSinks(Arc<RwLock<[Option<OutputSink>; 2]>>);
+
+impl HostSinks {
+    /// `[stdout, stderr]`; the stderr slot is index 1.
+    pub fn new(stdout: Option<OutputSink>, stderr: Option<OutputSink>) -> Self {
+        Self(Arc::new(RwLock::new([stdout, stderr])))
+    }
+
+    /// The sink for one stream, cloned out so host code runs without the lock held.
+    pub fn get(&self, stderr: bool) -> Option<OutputSink> {
+        self.0.read().unwrap_or_else(|e| e.into_inner())[usize::from(stderr)].clone()
+    }
+
+    /// Replace one stream's sink and return the previous one.
+    pub fn replace(&self, stderr: bool, sink: Option<OutputSink>) -> Option<OutputSink> {
+        std::mem::replace(&mut self.0.write().unwrap_or_else(|e| e.into_inner())[usize::from(stderr)], sink)
+    }
+
+    /// Empty both slots and return what they held.
+    pub fn clear(&self) -> (Option<OutputSink>, Option<OutputSink>) {
+        let mut slots = self.0.write().unwrap_or_else(|e| e.into_inner());
+        (slots[0].take(), slots[1].take())
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capabilities {

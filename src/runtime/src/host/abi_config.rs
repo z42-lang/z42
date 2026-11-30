@@ -147,7 +147,7 @@ pub enum ConfigError {
 /// configuration prefix and the readable fields covered by its declared size.
 pub(super) unsafe fn validate(
     cfg: *const Z42HostConfig,
-) -> Result<(SessionConfig, crate::corelib::io::HostSinks), ConfigError> {
+) -> Result<(SessionConfig, crate::pal::console::HostSinks), ConfigError> {
     if cfg.is_null() {
         return Err(ConfigError::NullConfig);
     }
@@ -189,10 +189,10 @@ pub(super) unsafe fn validate(
         vfs: crate::pal::fs::default_vfs(),
     };
     let sink_user_data = unsafe { addr_of!((*cfg).sink_user_data).read() };
-    let sinks = crate::corelib::io::HostSinks {
-        stdout: output_sink(unsafe { addr_of!((*cfg).stdout_sink).read() }, sink_user_data),
-        stderr: output_sink(unsafe { addr_of!((*cfg).stderr_sink).read() }, sink_user_data),
-    };
+    let sinks = crate::pal::console::HostSinks::new(
+        output_sink(unsafe { addr_of!((*cfg).stdout_sink).read() }, sink_user_data),
+        output_sink(unsafe { addr_of!((*cfg).stderr_sink).read() }, sink_user_data),
+    );
     Ok((resolved, sinks))
 }
 
@@ -215,7 +215,7 @@ pub(super) fn check_feature_available(mode: Z42ExecMode) -> Result<(), ConfigErr
 
 pub(super) fn output_sink(
     callback: Z42WriteSink, user_data: *mut c_void,
-) -> Option<crate::corelib::io::OutputSink> {
-    use crate::corelib::io::{HostSink, OutputSink};
-    callback.map(|callback| OutputSink::C(HostSink { callback, user_data }))
+) -> Option<crate::pal::console::OutputSink> {
+    use crate::pal::console::{HostSink, OutputSink};
+    callback.map(|callback| OutputSink::c(HostSink { callback, user_data }))
 }
