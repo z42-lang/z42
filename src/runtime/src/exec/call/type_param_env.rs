@@ -39,23 +39,26 @@ pub fn class_default_value(ctx: &VmContext, recv: &Value, index: usize, owner: O
 }
 
 #[derive(Clone, Copy)]
-pub struct TypeParamEnv<'a> {
-    method_args: &'a [String],
-    this: Option<&'a Value>,
+pub struct TypeParamEnv<'m, 't> {
+    method_args: &'m [String],
+    this: Option<&'t Value>,
 }
 
-impl<'a> TypeParamEnv<'a> {
-    pub fn new(method_args: &'a [String], this: Option<&'a Value>) -> Self {
+impl<'m, 't> TypeParamEnv<'m, 't> {
+    pub fn new(method_args: &'m [String], this: Option<&'t Value>) -> Self {
         Self { method_args, this }
     }
 
     /// The concrete argument a marker stands for here; `None` = not bound in this activation
-    /// (a lifted lambda has no method arguments, a static method no receiver). A class-level
-    /// argument is borrowed from the receiver's interned arguments whenever they are the answer;
-    /// a method-level one is spelled out, since the frame's argument list is not permanent.
-    pub(crate) fn resolve(&self, ctx: &VmContext, m: Marker<'_>) -> Option<Cow<'static, str>> {
+    /// (a lifted lambda has no method arguments, a static method no receiver). Borrowed from
+    /// the frame's argument list or from the receiver's interned arguments whenever those are
+    /// the answer.
+    fn bound<'s>(&self, ctx: &VmContext, m: Marker<'_>) -> Option<Cow<'s, str>>
+    where
+        'm: 's,
+    {
         match m {
-            Marker::Method(i) => self.method_args.get(i).map(|arg| Cow::Owned(arg.clone())),
+            Marker::Method(i) => self.method_args.get(i).map(|arg| Cow::Borrowed(arg.as_str())),
             Marker::Class { index, owner } => class_type_arg(ctx, self.this?, index, Some(owner)),
         }
     }
@@ -66,10 +69,14 @@ impl<'a> TypeParamEnv<'a> {
         self.substituted(ctx, name).into_owned()
     }
 
-    /// [`Self::substitute`] keeping what it can: a name no marker changes is borrowed, and a
-    /// name that is one whole marker (`o is T`) is the interned argument itself.
-    pub(crate) fn substituted<'s>(&self, ctx: &VmContext, name: &'s str) -> Cow<'s, str> {
-        type_param_markers::substitute_cow(name, |m| self.resolve(ctx, m))
+    /// [`Self::substitute`] keeping what it can: nothing is copied that the activation already
+    /// spells out. A name no marker changes is borrowed, and a name that is one whole marker
+    /// (`o is T`) is the argument itself.
+    pub(crate) fn substituted<'s>(&self, ctx: &VmContext, name: &'s str) -> Cow<'s, str>
+    where
+        'm: 's,
+    {
+        type_param_markers::substitute_cow(name, |m| self.bound(ctx, m))
     }
 
     /// Materialize a type with any activation-local markers in its name resolved.
@@ -81,7 +88,10 @@ impl<'a> TypeParamEnv<'a> {
     /// A type-test target (`is` / `as` / cast / `catch`) with its markers substituted. A target
     /// that *is* a type parameter bound to a built-in comes out in keyword spelling (`int`); the
     /// tests name built-ins by their class (`Std.Int32`), as z42c does for a written `o is int`.
-    pub fn test_target<'s>(&self, ctx: &VmContext, name: &'s str) -> Cow<'s, str> {
+    pub fn test_target<'s>(&self, ctx: &VmContext, name: &'s str) -> Cow<'s, str>
+    where
+        'm: 's,
+    {
         let t = self.substituted(ctx, name);
         match crate::zpkg::index::type_names::builtin_fqn(&t) {
             Some(fqn) => Cow::Borrowed(fqn),

@@ -216,6 +216,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let Some(ic) = (unsafe { ic.as_ref() }) else {
             return self.emit_vcall_helper(insn);
         };
+        if ic.is_template_site() {
+            return self.emit_vcall_helper(insn);
+        }
         let fast = cell_block(self.builder);
         let slow = self.builder.create_block();
         let done = self.builder.create_block();
