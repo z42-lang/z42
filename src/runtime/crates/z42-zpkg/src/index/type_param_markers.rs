@@ -19,6 +19,8 @@
 //! it reads as an open type argument ([`is_open_type_arg`]), which is what the literal
 //! `T` meant before.
 
+use std::borrow::Cow;
+
 /// Prefix of a method-level type-parameter marker (`$mta:N`).
 pub const METHOD_MARKER: &str = "$mta:";
 /// Prefix of a class-level type-parameter marker (`$cta:N@Owner`).
@@ -76,15 +78,34 @@ pub fn parse_marker(s: &str) -> Option<(Marker<'_>, usize)> {
 /// Replace every marker in `s` by `resolve(marker)`; a marker it answers `None` for is kept
 /// verbatim.
 pub fn substitute(s: &str, mut resolve: impl FnMut(Marker<'_>) -> Option<String>) -> String {
+    substitute_cow(s, |m| resolve(m).map(Cow::Owned)).into_owned()
+}
+
+/// [`substitute`] without a copy of what did not change: the result borrows `s` when no marker
+/// was replaced, and is `resolve`'s own answer when `s` is one whole marker (`$mta:0`,
+/// `$cta:1@Owner`) — a type-test target such as `o is T` then reads the argument where it lives.
+pub fn substitute_cow<'s>(
+    s: &'s str,
+    mut resolve: impl FnMut(Marker<'_>) -> Option<Cow<'s, str>>,
+) -> Cow<'s, str> {
+    if let Some((marker, len)) = parse_marker(s) {
+        if len == s.len() {
+            return resolve(marker).unwrap_or(Cow::Borrowed(s));
+        }
+    }
     let mut out = String::with_capacity(s.len() + 16);
     let mut i = 0;
+    let mut replaced = false;
     while let Some(off) = s[i..].find('$') {
         let at = i + off;
         out.push_str(&s[i..at]);
         match parse_marker(&s[at..]) {
             Some((m, len)) => {
                 match resolve(m) {
-                    Some(name) => out.push_str(&name),
+                    Some(name) => {
+                        out.push_str(&name);
+                        replaced = true;
+                    }
                     None => out.push_str(&s[at..at + len]),
                 }
                 i = at + len;
@@ -96,7 +117,7 @@ pub fn substitute(s: &str, mut resolve: impl FnMut(Marker<'_>) -> Option<String>
         }
     }
     out.push_str(&s[i..]);
-    out
+    if replaced { Cow::Owned(out) } else { Cow::Borrowed(s) }
 }
 
 /// The keyword spellings of built-in types (`type_names::canonical_arg`) — the only dot-free

@@ -4,6 +4,7 @@
 //! `exec_object.rs` when it crossed the 500-line hard limit; the parent
 //! re-exports so `exec_object::is_instance` / `as_cast` paths are unchanged.
 
+use std::borrow::Cow;
 use crate::metadata::ids::tokens::TypeKeyCell;
 use crate::metadata::Module;
 use crate::object::Value;
@@ -16,8 +17,9 @@ use super::super::{prim_isa, Frame};
 /// A target naming a type parameter of a shared generic body (`o is T`, `o is List<T>`) carries
 /// markers; it is substituted from this activation first and tested with a key of its own (the
 /// site's cached key belongs to the marker spelling, which names a different type per call).
-fn dynamic_target(ctx: &VmContext, frame: &Frame, class_name: &str) -> Option<String> {
-    crate::zpkg::index::type_param_markers::has_markers(class_name)
+/// The site's key cell says which kind of target the site has; its spelling is read once.
+fn dynamic_target<'s>(ctx: &VmContext, frame: &Frame, class_name: &'s str, key: &TypeKeyCell) -> Option<Cow<'s, str>> {
+    key.is_dynamic(|| crate::zpkg::index::type_param_markers::has_markers(class_name))
         .then(|| frame.type_param_env().test_target(ctx, class_name))
 }
 
@@ -26,7 +28,7 @@ pub(crate) fn is_instance(
     ctx: &VmContext, module: &Module, frame: &mut Frame, dst: u32, obj: u32, class_name: &str,
     key: &TypeKeyCell,
 ) -> Result<()> {
-    match dynamic_target(ctx, frame, class_name) {
+    match dynamic_target(ctx, frame, class_name, key) {
         Some(t) => is_instance_of(ctx, module, frame, dst, obj, &t, &TypeKeyCell::new(), true),
         None => is_instance_of(ctx, module, frame, dst, obj, class_name, key, false),
     }
@@ -82,7 +84,7 @@ pub(crate) fn as_cast(
     ctx: &VmContext, module: &Module, frame: &mut Frame, dst: u32, obj: u32, class_name: &str,
     key: &TypeKeyCell,
 ) -> Result<()> {
-    match dynamic_target(ctx, frame, class_name) {
+    match dynamic_target(ctx, frame, class_name, key) {
         Some(t) => as_cast_to(ctx, module, frame, dst, obj, &t, &TypeKeyCell::new(), true),
         None => as_cast_to(ctx, module, frame, dst, obj, class_name, key, false),
     }

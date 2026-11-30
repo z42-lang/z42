@@ -224,21 +224,37 @@ impl ForwardCell {
 /// key needs (the verdict is a function of the receiver type and the target
 /// name). The cell is held in the VM-owned site table beside the immutable instruction
 /// or exception-table definition; its key retains the same target-name identity.
+///
+/// The cell also remembers which of two kinds of target the site has, from its first
+/// execution: a fixed spelling, tested through the key, or one carrying type-parameter
+/// markers, substituted from the activation before every test and tested with a key
+/// of its own ([`Self::is_dynamic`]).
 #[derive(Debug)]
-#[repr(transparent)]
-pub struct TypeKeyCell(std::sync::atomic::AtomicU32);
+pub struct TypeKeyCell {
+    key: std::sync::atomic::AtomicU32,
+    dynamic: std::sync::atomic::AtomicU8,
+}
+
+const TARGET_UNCLASSIFIED: u8 = 0;
+const TARGET_DYNAMIC: u8 = 1;
+const TARGET_FIXED: u8 = 2;
 
 impl Default for TypeKeyCell {
     fn default() -> Self { Self::new() }
 }
 
 impl TypeKeyCell {
-    pub const fn new() -> Self { Self(std::sync::atomic::AtomicU32::new(UNRESOLVED)) }
+    pub const fn new() -> Self {
+        Self {
+            key: std::sync::atomic::AtomicU32::new(UNRESOLVED),
+            dynamic: std::sync::atomic::AtomicU8::new(TARGET_UNCLASSIFIED),
+        }
+    }
 
     /// The resolved key, or `None` before first use.
     #[inline]
     pub fn get(&self) -> Option<u32> {
-        let v = self.0.load(std::sync::atomic::Ordering::Relaxed);
+        let v = self.key.load(std::sync::atomic::Ordering::Relaxed);
         (v != UNRESOLVED).then_some(v)
     }
 
@@ -246,7 +262,24 @@ impl TypeKeyCell {
     /// for the same name; any of them is correct.
     #[inline]
     pub fn set(&self, key: u32) {
-        self.0.store(key, std::sync::atomic::Ordering::Relaxed);
+        self.key.store(key, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether this site's target must be substituted from the activation before every
+    /// test. `classify` reads the target's spelling; a site's spelling never changes, so
+    /// it runs once per cell and the answer is one relaxed load afterwards. Racing
+    /// first executions compute the same answer.
+    #[inline]
+    pub fn is_dynamic(&self, classify: impl FnOnce() -> bool) -> bool {
+        match self.dynamic.load(std::sync::atomic::Ordering::Relaxed) {
+            TARGET_DYNAMIC => true,
+            TARGET_FIXED => false,
+            _ => {
+                let dynamic = classify();
+                self.dynamic.store(if dynamic { TARGET_DYNAMIC } else { TARGET_FIXED }, std::sync::atomic::Ordering::Relaxed);
+                dynamic
+            }
+        }
     }
 }
 

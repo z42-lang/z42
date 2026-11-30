@@ -50,38 +50,41 @@ impl<'a> TypeParamEnv<'a> {
     }
 
     /// The concrete argument a marker stands for here; `None` = not bound in this activation
-    /// (a lifted lambda has no method arguments, a static method no receiver).
-    pub(crate) fn resolve(&self, ctx: &VmContext, m: Marker<'_>) -> Option<Cow<'a, str>> {
+    /// (a lifted lambda has no method arguments, a static method no receiver). A class-level
+    /// argument is borrowed from the receiver's interned arguments whenever they are the answer;
+    /// a method-level one is spelled out, since the frame's argument list is not permanent.
+    pub(crate) fn resolve(&self, ctx: &VmContext, m: Marker<'_>) -> Option<Cow<'static, str>> {
         match m {
-            Marker::Method(i) => self.method_args.get(i).map(|arg| Cow::Borrowed(arg.as_str())),
-            Marker::Class { index, owner } =>
-                class_type_arg(ctx, self.this?, index, Some(owner)).map(Cow::Owned),
+            Marker::Method(i) => self.method_args.get(i).map(|arg| Cow::Owned(arg.clone())),
+            Marker::Class { index, owner } => class_type_arg(ctx, self.this?, index, Some(owner)),
         }
     }
 
     /// `name` with every bound marker replaced by its argument — the spelling `ObjNew` records
     /// for an instantiation written with concrete arguments.
     pub fn substitute(&self, ctx: &VmContext, name: &str) -> String {
-        type_param_markers::substitute(name, |m| self.resolve(ctx, m).map(Cow::into_owned))
+        self.substituted(ctx, name).into_owned()
+    }
+
+    /// [`Self::substitute`] keeping what it can: a name no marker changes is borrowed, and a
+    /// name that is one whole marker (`o is T`) is the interned argument itself.
+    pub(crate) fn substituted<'s>(&self, ctx: &VmContext, name: &'s str) -> Cow<'s, str> {
+        type_param_markers::substitute_cow(name, |m| self.resolve(ctx, m))
     }
 
     /// Materialize a type with any activation-local markers in its name resolved.
     pub fn reflect_type(&self, ctx: &VmContext, name: &str, args: &[String]) -> Value {
-        let name = if type_param_markers::has_markers(name) {
-            Cow::Owned(self.substitute(ctx, name))
-        } else {
-            Cow::Borrowed(name)
-        };
+        let name = self.substituted(ctx, name);
         (ctx.core().object_protocol().make_constructed_type)(ctx, &name, args)
     }
 
     /// A type-test target (`is` / `as` / cast / `catch`) with its markers substituted. A target
     /// that *is* a type parameter bound to a built-in comes out in keyword spelling (`int`); the
     /// tests name built-ins by their class (`Std.Int32`), as z42c does for a written `o is int`.
-    pub fn test_target(&self, ctx: &VmContext, name: &str) -> String {
-        let t = self.substitute(ctx, name);
+    pub fn test_target<'s>(&self, ctx: &VmContext, name: &'s str) -> Cow<'s, str> {
+        let t = self.substituted(ctx, name);
         match crate::zpkg::index::type_names::builtin_fqn(&t) {
-            Some(fqn) => fqn.to_string(),
+            Some(fqn) => Cow::Borrowed(fqn),
             None => t,
         }
     }
@@ -128,22 +131,48 @@ impl<'a> TypeParamEnv<'a> {
     }
 }
 
-/// complete-generic-class-identity（邻线收尾）: resolve a **class-level** type parameter to the
 /// The argument at the declaring class of a class-level type parameter.
-pub fn class_type_arg(ctx: &VmContext, recv: &Value, idx: usize, owner: Option<&str>) -> Option<String> {
+///
+/// Borrowed from the receiver's interned arguments whenever they are the answer
+/// ([`own_type_arg`]); an owned spelling when the receiver's name has to be parsed or the
+/// argument comes from a base class.
+pub fn class_type_arg(ctx: &VmContext, recv: &Value, idx: usize, owner: Option<&str>) -> Option<Cow<'static, str>> {
     use crate::zpkg::index::type_names::erased;
 
+    if let Some(arg) = own_type_arg(recv, idx, owner) {
+        return Some(Cow::Borrowed(arg));
+    }
     let (name, own_args) = receiver_parts(ctx, recv)?;
+    let from_name = || crate::object::type_args_from_name(&name).get(idx).cloned().map(Cow::Owned);
+    let from_args = || own_args.as_slice().get(idx).map(|arg| Cow::Borrowed(arg.as_str()));
     let Some(owner) = owner else {
-        return own_args.get(idx).cloned()
-            .or_else(|| crate::object::type_args_from_name(&name).get(idx).cloned());
+        return from_args().or_else(from_name);
     };
     let owner = erased(owner);
     if erased(&name) == owner {
-        return crate::object::type_args_from_name(&name).get(idx).cloned()
-            .or_else(|| own_args.get(idx).cloned());
+        return from_name().or_else(from_args);
     }
-    inherited_type_arg(ctx, &name, own_args.as_slice(), owner, idx)
+    inherited_type_arg(ctx, &name, own_args.as_slice(), owner, idx).map(Cow::Owned)
+}
+
+/// The receiver's own interned argument `idx`, when the general path would answer with exactly
+/// it: an ordinary object or box whose class declares the parameter and whose name carries no
+/// arguments of its own to prefer.
+fn own_type_arg(recv: &Value, idx: usize, owner: Option<&str>) -> Option<&'static str> {
+    use crate::zpkg::index::type_names::erased;
+
+    let (Value::Object(rc) | Value::BoxedStruct(rc)) = recv else { return None };
+    let o = rc.borrow();
+    let name: &str = &o.type_desc.name;
+    if name.contains('<') {
+        return None;
+    }
+    match owner {
+        None => {}
+        Some(owner) if erased(name) == erased(owner) => {}
+        Some(_) => return None,
+    }
+    o.type_args_handle().as_slice().get(idx).map(String::as_str)
 }
 
 /// The receiver's descriptor name and separately stored type arguments.

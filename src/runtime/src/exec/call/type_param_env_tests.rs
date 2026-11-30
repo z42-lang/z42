@@ -50,3 +50,55 @@ fn site_args_with_markers_are_substituted_and_interned() {
     assert!(!got.has_markers());
     assert!(got == TypeArgs::intern(&args(&["Demo.Entry", "Std.Collections.List<Demo.Entry>"])));
 }
+
+/// A heap object of class `name` carrying interned `targs`, as `ObjNew` fills one in.
+fn object(ctx: &VmContext, name: &str, targs: &[&str]) -> Value {
+    let td = std::sync::Arc::new(crate::object::TypeDesc {
+        name: name.to_string(),
+        base_name: None,
+        class_flags: 0,
+        visibility: 0,
+        fields: Vec::new(),
+        field_index: crate::zpkg::index::name::NameIndex::new(),
+        vtable: Vec::new(),
+        vtable_index: crate::zpkg::index::name::NameIndex::new(),
+        cold: None,
+        id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+    });
+    let mut object = crate::object::OwnedObject::of_type(td);
+    object.set_type_args(TypeArgs::intern(&args(targs)));
+    ctx.heap().alloc_script_object(object)
+}
+
+#[test]
+fn class_argument_of_the_declaring_class_is_the_interned_one() {
+    let ctx = VmContext::new();
+    let o = object(&ctx, "Demo.Bag", &["int"]);
+    let bound = class_type_arg(&ctx, &o, 0, Some("Demo.Bag")).expect("bound");
+    assert_eq!(bound, "int");
+    assert!(matches!(bound, Cow::Borrowed(_)), "the interned spelling itself, not a copy");
+    assert!(matches!(class_type_arg(&ctx, &o, 0, None), Some(Cow::Borrowed(_))));
+    assert!(class_type_arg(&ctx, &o, 1, Some("Demo.Bag")).is_none(), "past the arguments");
+    // Another owner's parameter: resolved through the base chain, which this class has none of.
+    assert!(class_type_arg(&ctx, &o, 0, Some("Demo.Other")).is_none());
+}
+
+#[test]
+fn class_argument_of_a_constructed_name_comes_from_the_name() {
+    let ctx = VmContext::new();
+    let o = object(&ctx, "Demo.Box<Demo.Entry>", &[]);
+    let bound = class_type_arg(&ctx, &o, 0, Some("Demo.Box")).expect("bound");
+    assert_eq!(bound, "Demo.Entry");
+    assert!(matches!(bound, Cow::Owned(_)), "parsed out of the name");
+    assert_eq!(class_type_arg(&ctx, &o, 0, None).as_deref(), Some("Demo.Entry"));
+}
+
+#[test]
+fn a_whole_marker_target_is_not_copied() {
+    let ctx = VmContext::new();
+    let mta = args(&["Demo.Entry"]);
+    let env = TypeParamEnv::new(&mta, None);
+    assert!(matches!(env.substituted(&ctx, "Demo.Box$1"), Cow::Borrowed(_)), "no marker: the name itself");
+    assert!(matches!(env.substituted(&ctx, "Demo.Box<$mta:5>"), Cow::Borrowed(_)), "unbound marker: verbatim");
+    assert!(matches!(env.test_target(&ctx, "$mta:0"), Cow::Owned(_)), "a method argument is spelled out");
+}

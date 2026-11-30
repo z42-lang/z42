@@ -35,3 +35,17 @@ fn substitutes_nested_and_keeps_unresolved() {
     assert_eq!(substitute("Demo.Pair$2<$mta:3>", |_| None), "Demo.Pair$2<$mta:3>");
     assert_eq!(substitute("$mta:0[]", |_| Some("int".into())), "int[]");
 }
+
+#[test]
+fn substitute_cow_borrows_what_did_not_change() {
+    use std::borrow::Cow;
+
+    let int = |m: Marker<'_>| -> Option<Cow<'static, str>> { let _ = m; Some(Cow::Borrowed("int")) };
+    assert!(matches!(substitute_cow("$mta:0", int), Cow::Borrowed("int")), "a whole marker is the answer itself");
+    assert!(matches!(substitute_cow("Demo.Box$1", int), Cow::Borrowed("Demo.Box$1")), "no marker: the name itself");
+    let none = |m: Marker<'_>| -> Option<Cow<'static, str>> { let _ = m; None };
+    assert!(matches!(substitute_cow("Demo.Box<$mta:5>", none), Cow::Borrowed("Demo.Box<$mta:5>")), "unbound: verbatim");
+    let replaced = substitute_cow("Demo.Box<$mta:0>", int);
+    assert_eq!(replaced, "Demo.Box<int>");
+    assert!(matches!(replaced, Cow::Owned(_)));
+}
