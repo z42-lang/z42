@@ -146,6 +146,16 @@ impl Heap {
         }
     }
 
+    /// An empty [`PinnedRoots`] guard on this heap: pin values into it as they appear.
+    pub fn pinned_roots(&self) -> PinnedRoots<'_> {
+        PinnedRoots::new(self)
+    }
+
+    /// Pin every value now, until the returned guard drops.
+    pub fn pin_all(&self, values: impl IntoIterator<Item = Value>) -> PinnedRoots<'_> {
+        PinnedRoots::all(self, values)
+    }
+
     pub fn enter_frame(&self) -> FrameMark {
         let mut i = self.inner.lock();
         let depth = i.frame_pins.len() as u32;
@@ -423,5 +433,48 @@ impl Heap {
     }
     pub fn alloc_bytes(&self, bytes: Vec<u8>) -> Value {
         crate::object::ArrayObj::alloc_bytes(self, &bytes)
+    }
+}
+
+/// Values pinned as GC roots for the span of a scope.
+///
+/// A value that lives only in Rust between two calls that may collect has to stay reachable
+/// for exactly that span. The guard holds the handles; dropping it returns them to the heap on
+/// every exit path, so a root is never left pinned past its use, and never released twice.
+/// Make one with [`Heap::pinned_roots`] or [`Heap::pin_all`].
+#[must_use = "the values stay pinned only while the guard lives"]
+pub struct PinnedRoots<'a> {
+    heap: &'a Heap,
+    handles: Vec<RootHandle>,
+}
+
+impl<'a> PinnedRoots<'a> {
+    fn new(heap: &'a Heap) -> Self {
+        Self { heap, handles: Vec::new() }
+    }
+
+    fn all(heap: &'a Heap, values: impl IntoIterator<Item = Value>) -> Self {
+        let mut roots = Self::new(heap);
+        roots.extend(values);
+        roots
+    }
+
+    /// Pin `value` until the guard drops.
+    #[inline]
+    pub fn pin(&mut self, value: Value) {
+        self.handles.push(self.heap.pin_root(value));
+    }
+
+    /// Pin every value until the guard drops.
+    pub fn extend(&mut self, values: impl IntoIterator<Item = Value>) {
+        self.handles.extend(values.into_iter().map(|value| self.heap.pin_root(value)));
+    }
+}
+
+impl Drop for PinnedRoots<'_> {
+    fn drop(&mut self) {
+        for root in self.handles.drain(..) {
+            self.heap.unpin_root(root);
+        }
     }
 }

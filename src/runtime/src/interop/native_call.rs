@@ -282,18 +282,6 @@ unsafe extern "C" fn raise(call: *mut abi::Call, class: abi::Text, message: abi:
     abi::ERROR
 }
 
-struct Roots<'a> {
-    ctx: &'a VmContext,
-    handles: Vec<crate::gc::RootHandle>,
-}
-impl Drop for Roots<'_> {
-    fn drop(&mut self) {
-        for handle in &self.handles {
-            self.ctx.heap().unpin_root(*handle);
-        }
-    }
-}
-
 unsafe extern "C" fn invoke_script(
     call: *mut abi::Call,
     name: abi::Text,
@@ -319,17 +307,14 @@ unsafe extern "C" fn invoke_script(
                 .map_err(|error| BuiltinError::Argument(error.to_string()))?;
             let raw = unsafe { module::span(arguments, count) }
                 .map_err(|error| BuiltinError::Argument(error.to_string()))?;
-            let mut roots = Roots {
-                ctx: frame.ctx,
-                handles: Vec::new(),
-            };
+            let mut roots = frame.ctx.heap().pinned_roots();
             let mut values = Vec::new();
             for raw in raw {
                 let owned = unsafe { z42_rs::module::decode(raw) }.map_err(native_value::error)?;
                 let value = native_value::to_vm(frame.ctx, owned)
                     .map_err(|error| *error)?
                     .ok_or_else(|| BuiltinError::Argument("void callback argument".into()))?;
-                roots.handles.push(frame.ctx.heap().pin_root(value));
+                roots.pin(value);
                 values.push(value);
             }
             let module = frame.ctx.core().runtime().module.as_ref().ok_or_else(|| {

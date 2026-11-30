@@ -11,7 +11,7 @@ GC 由 `crate::gc::Heap` 具体类型提供，VM、对象构造与当前堆 TLS 
 | 能力组 | 主要方法 | 用途 |
 |-------|---------|------|
 | 1. Allocation | `alloc_object` / `alloc_array` | 脚本驱动堆分配 |
-| 2. Roots | `pin_root` / `unpin_root` / `enter_frame` / `leave_frame` / `for_each_root` | host pin + frame scope + GC scan |
+| 2. Roots | `pin_root` / `unpin_root` / `PinnedRoots`（`heap.pinned_roots()` / `heap.pin_all(..)`，作用域结束自动 unpin 的守卫）/ `enter_frame` / `leave_frame` / `for_each_root` | host pin + frame scope + GC scan |
 | 3. Write barriers | `write_barrier_field` / `write_barrier_array_elem` | 分代模式用（对象 / 数组的记忆集），默认 no-op |
 | 4. Object Model | `object_size_bytes` / `scan_object_refs` | trace / snapshot 基础设施 |
 | 5. Collection | `collect_cycles` / `force_collect` / `collect_full` / `pause` / `resume` | GC 控制。`force_collect` 按当前模式跑一次（分代下是 minor，Rust 测试用它驱动 minor）；`collect_full` 不论模式都做全堆回收（分代下是 major），`GC.ForceCollect()` 与保留图诊断走它 |

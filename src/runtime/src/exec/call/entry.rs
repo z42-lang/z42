@@ -44,18 +44,7 @@ pub(crate) fn invoke_entry(
     #[cfg(feature = "native-interop")]
     let _vm_guard = crate::exec::active_vm::VmGuard::enter(ctx);
     let _heap_guard = crate::gc::ambient::HeapGuard::enter(ctx.heap());
-    struct Roots<'a>(&'a crate::gc::Heap, Vec<crate::gc::RootHandle>);
-    impl Drop for Roots<'_> {
-        fn drop(&mut self) {
-            for root in self.1.drain(..) {
-                self.0.unpin_root(root);
-            }
-        }
-    }
-    let _roots = Roots(
-        ctx.heap(),
-        args.iter().map(|v| ctx.heap().pin_root(*v)).collect(),
-    );
+    let _roots = ctx.heap().pin_all(args.iter().copied());
     prepare();
     let outcome = crate::exec::invoke_mode(ctx, mode, module, func, args);
     if crate::exec::stack_guard::is_fatal(ctx) {

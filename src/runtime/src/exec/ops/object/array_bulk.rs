@@ -16,7 +16,6 @@
 //! 抛异常时目的数组不动。写入之后对写入区间里**每个引用槽**（REF / MIXED / FROZEN 的元素、struct[] 元素的每个
 //! 引用叶子）里的堆引用发 `write_barrier_array_elem`；覆盖前的旧引用由各写入原语交给 SATB。
 
-use crate::gc::{Heap, RootHandle};
 use crate::zpkg::index::type_names::{builtin_fqn, erased};
 use crate::object::ArrRef;
 use crate::exec::ops::cast::{
@@ -281,15 +280,6 @@ fn box_into(
     Ok(())
 }
 
-/// The snapshot is one GC root even if a checked range contains many references.
-struct SnapshotRoot<'a>(&'a Heap, RootHandle);
-
-impl Drop for SnapshotRoot<'_> {
-    fn drop(&mut self) {
-        self.0.unpin_root(self.1);
-    }
-}
-
 fn copy_checked(
     ctx: &VmContext, src: &ArrRef, si: usize, dst: &ArrRef, di: usize, n: usize,
     check: impl Fn(&Value) -> OpResult<()>,
@@ -305,7 +295,8 @@ fn copy_checked(
     let Value::Array(values) = snapshot else {
         return Err(OpError::oom("Array.CopyRange snapshot".into()));
     };
-    let _root = SnapshotRoot(heap, heap.pin_root(snapshot));
+    // The snapshot is one GC root even if a checked range contains many references.
+    let _root = heap.pin_all([snapshot]);
     for value in values.borrow().iter_boxed() {
         check(&value)?;
     }

@@ -24,7 +24,7 @@ pub(crate) mod soft_registry;
 pub(crate) mod trace;
 pub(crate) mod types;
 
-pub use heap::Heap;
+pub use heap::{Heap, PinnedRoots};
 pub use mode::GcMode;
 
 

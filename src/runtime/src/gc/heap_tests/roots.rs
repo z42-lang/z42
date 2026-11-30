@@ -301,3 +301,43 @@ fn a_strong_handle_anchors_its_target_across_a_minor() {
     heap.iterate_live_objects(&mut |_| alive += 1);
     assert_eq!(alive, 1, "a strong GC handle must anchor its target across a minor too");
 }
+
+// ── PinnedRoots guard ───────────────────────────────────────────────────────
+
+#[test]
+fn pinned_roots_guard_releases_every_handle_when_it_drops() {
+    let heap = Heap::default();
+    let a = heap.alloc_array(vec![Value::I64(1)]);
+    let b = heap.alloc_array(vec![Value::I64(2)]);
+    {
+        let mut roots = heap.pinned_roots();
+        assert_eq!(heap.stats().roots_pinned, 0, "an empty guard pins nothing");
+        roots.pin(a);
+        roots.extend([b, a]);
+        assert_eq!(heap.stats().roots_pinned, 3);
+        let mut count = 0;
+        heap.for_each_root(&mut |_| count += 1);
+        assert_eq!(count, 3);
+    }
+    assert_eq!(heap.stats().roots_pinned, 0, "dropping the guard releases them all");
+    heap.for_each_root(&mut |_| panic!("no root is left behind"));
+
+    {
+        let _roots = heap.pin_all([a, b]);
+        assert_eq!(heap.stats().roots_pinned, 2);
+    }
+    assert_eq!(heap.stats().roots_pinned, 0);
+}
+
+#[test]
+fn a_value_held_only_by_the_guard_survives_a_collection() {
+    let heap = Heap::default();
+    let roots = heap.pin_all([heap.alloc_array(vec![Value::I64(42)])]);
+    heap.force_collect();
+    let mut seen = Vec::new();
+    heap.for_each_root(&mut |value| seen.push(*value));
+    assert_eq!(seen.len(), 1);
+    let Value::Array(array) = seen[0] else { panic!("the array is still a root") };
+    assert_eq!(array.borrow().len(), 1);
+    drop(roots);
+}
