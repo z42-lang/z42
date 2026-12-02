@@ -191,10 +191,30 @@ fn assembly_function_names_lists_free_functions_only() {
         "Ns.generic:int",                // generic specialization
         "Ns.C.__static_init__",          // static initializer
     ] {
+        let index = m.functions.len();
+        m.func_index.insert(n.to_string(), index);
         m.functions.push(stub_function(n));
     }
     let mut r = ContextRegistry::new();
     let c = r.create_collectible("x");
     let aid = r.load_into(c, "dep", m);
     assert_eq!(r.assembly_function_names(aid), vec!["Ns.alpha", "Ns.overload$1$int", "Ns.zeta", "top"]);
+    assert_eq!(r.assembly_function_index(aid, "Ns.alpha"), Some(1));
+    assert_eq!(r.assembly_function_index(aid, "Ns.C.Method"), Some(3));
+    assert_eq!(r.assembly_function_index(AssemblyId::ROOT, "Ns.alpha"), None);
+}
+
+#[test]
+fn reflected_method_retains_its_assembly_context() {
+    use crate::object::{MethodDeclarationKey, NativeData, ReflectedMethodIdentity};
+
+    let mut registry = ContextRegistry::new();
+    let context = registry.create_collectible("plugin");
+    let assembly = registry.load_into(context, "dep", mk_module(&[]));
+    let method = NativeData::MethodIdentity(ReflectedMethodIdentity::new(
+        MethodDeclarationKey::AssemblyFunction(0), None, assembly,
+    ));
+    registry.unload(context);
+    let snapshot = registry.liveness_snapshot();
+    assert_eq!(snapshot.retained_context(0, &method), Some(context));
 }

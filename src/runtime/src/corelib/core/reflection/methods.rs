@@ -1,5 +1,7 @@
 use super::*;
+use super::method_identity::{MethodOwner, method_native_identity};
 use crate::metadata::Function;
+use crate::object::{MethodDeclarationKey, identity::AssemblyId};
 
 // ── Method reflection ───────────────────────────────────────────────────────
 
@@ -13,12 +15,13 @@ pub fn type_methods(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> 
     let mut seen: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
     let scopes = MemberScopes::new(ctx, ty, &td);
+    let owner = MethodOwner::of_type(ty);
     let mut roots = ProjectionRoots::new(ctx);
     // Virtual / inherited methods carry their simple name in the vtable.
     for (simple, qualified) in &td.vtable {
         if seen.insert(qualified.clone()) {
             let subst = scopes.for_method(qualified).or_else(|| scopes.leaf());
-            let info = build_method_info_ex(ctx, simple, qualified, true, false, subst)
+            let info = build_method_info_ex(ctx, simple, qualified, true, owner, subst)
                 .map_err(BuiltinError::Legacy)?;
             out.push(if scopes.has_inherited() { roots.pin(info) } else { info });
         }
@@ -30,7 +33,7 @@ pub fn type_methods(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> 
         if seen.insert(q.clone()) {
             let simple = simple_method_name(&q).to_string();
             let subst = scopes.for_method(&q).or_else(|| scopes.leaf());
-            let info = build_method_info_ex(ctx, &simple, &q, false, false, subst)
+            let info = build_method_info_ex(ctx, &simple, &q, false, owner, subst)
                 .map_err(BuiltinError::Legacy)?;
             out.push(if scopes.has_inherited() { roots.pin(info) } else { info });
         }
@@ -39,10 +42,12 @@ pub fn type_methods(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> 
     // signatures in `iface_methods` (its vtable/own_methods are empty — interface
     // methods have no backing Function). Build MethodInfo straight from the sigs so
     // `typeof(IFoo).GetMethods()` surfaces the interface contract.
-    for sig in td.iface_methods() {
+    let declaring_type = scopes.leaf().map_or(Value::Null, |scope| scope.reflected_type);
+    for (index, sig) in td.iface_methods().iter().enumerate() {
         let q = format!("{}.{}", td.name, sig.name);
         if seen.insert(q) {
-            out.push(build_iface_method_info(ctx, &td.name, sig).map_err(BuiltinError::Legacy)?);
+            let identity = method_native_identity(MethodDeclarationKey::Interface(td.id, index), owner.assembly(), &declaring_type);
+            out.push(build_iface_method_info(ctx, &td.name, sig, declaring_type, identity).map_err(BuiltinError::Legacy)?);
         }
     }
     // add-reflection-transitive-interface-methods: for an interface, also surface
@@ -65,10 +70,11 @@ pub fn type_methods(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> 
                 continue;
             }
             if let Some(itd) = resolve(&name) {
-                for sig in itd.iface_methods() {
+                for (index, sig) in itd.iface_methods().iter().enumerate() {
                     let q = format!("{}.{}", itd.name, sig.name);
                     if seen.insert(q) {
-                        out.push(build_iface_method_info(ctx, &itd.name, sig).map_err(BuiltinError::Legacy)?);
+                        let identity = method_native_identity(MethodDeclarationKey::Interface(itd.id, index), owner.assembly(), &Value::Null);
+                        out.push(build_iface_method_info(ctx, &itd.name, sig, Value::Null, identity).map_err(BuiltinError::Legacy)?);
                     }
                 }
                 for bi in itd.interfaces() {
@@ -105,7 +111,9 @@ pub(super) fn build_ctor_info(
 ) -> Result<Value> {
     let simple_full = simple_method_name(qualified);
     let simple = simple_full.split('$').next().unwrap_or(simple_full);
-    let (params, _is_static, _ret, _vis, _mf, _sig_found) = build_param_infos_ex(ctx, qualified, false, subst, &[])?;
+    let resolved = ctx.loader().resolve_function(qualified);
+    let (params, _is_static, _ret, _vis, _mf, _sig_found) =
+        build_param_infos_ex(ctx, resolved.as_ref().map(AsRef::as_ref), qualified, false, subst, &[])?;
     let params_arr = ctx.heap().alloc_array(params);
     let ctor = alloc_named(
         ctx,
@@ -129,7 +137,8 @@ pub(super) fn build_ctor_info(
 /// `accessor_params` is the parameter-only projection for callers that just need
 /// the list (e.g. `PropertyInfo.GetIndexParameters` over an accessor).
 pub(super) fn accessor_params(ctx: &VmContext, qualified: &str) -> Result<Vec<Value>> {
-    Ok(build_param_infos_ex(ctx, qualified, false, None, &[])?.0)
+    let resolved = ctx.loader().resolve_function(qualified);
+    Ok(build_param_infos_ex(ctx, resolved.as_ref().map(AsRef::as_ref), qualified, false, None, &[])?.0)
 }
 
 /// `receiverless`: the caller knows the function takes no receiver (a free / top-level
@@ -138,14 +147,14 @@ pub(super) fn accessor_params(ctx: &VmContext, qualified: &str) -> Result<Vec<Va
 /// mistaken for `this` and the MethodInfo would report `IsStatic == false`.
 fn build_param_infos_ex(
     ctx: &VmContext,
+    function: Option<&Function>,
     qualified: &str,
     receiverless: bool,
     subst: Option<&MemberSubst>,
     shadowed: &[String],
 ) -> Result<(Vec<Value>, bool, String, u8, u8, bool)> {
-    match ctx.loader().resolve_function(qualified) {
-        Some(resolved) => {
-            let f = resolved.as_ref();
+    match function {
+        Some(f) => {
             let fn_is_static = f.is_static || receiverless;
             // Instance methods / constructors carry `this` at param 0 — skip it.
             let start = if fn_is_static { 0 } else { 1 };
@@ -154,8 +163,7 @@ fn build_param_infos_ex(
             // (z42c now writes kind 0 for all params). Read it per physical param; the
             // legacy `param_defaults` match stays as a fallback for zpkgs built by an
             // older z42c (which wrote kinds but no `$Default`).
-            let attrs_source = ctx.loader().resolve_function(qualified);
-            let param_attrs = attrs_source.as_ref().map_or(&[][..], |entry| entry.as_ref().param_attributes());
+            let param_attrs = f.param_attributes();
             let param_types = f.param_types();
             let sigs_names = f.param_names();
             let use_debug_names = sigs_names.len() != f.param_count
@@ -219,12 +227,14 @@ pub(crate) fn build_method_info(
     qualified: &str,
     is_virtual: bool,
 ) -> Result<Value> {
-    build_method_info_ex(ctx, simple, qualified, is_virtual, false, None)
+    build_method_info_ex(ctx, simple, qualified, is_virtual, MethodOwner::Root, None)
 }
 
 /// MethodInfo for a free (top-level) function: no receiver, `IsStatic == true`.
-pub(crate) fn build_free_function_info(ctx: &VmContext, simple: &str, qualified: &str) -> Result<Value> {
-    build_method_info_ex(ctx, simple, qualified, false, true, None)
+pub(crate) fn build_free_function_info(
+    ctx: &VmContext, simple: &str, qualified: &str, assembly: AssemblyId,
+) -> Result<Value> {
+    build_method_info_ex(ctx, simple, qualified, false, MethodOwner::FreeFunction(assembly), None)
 }
 
 fn build_method_info_ex(
@@ -232,7 +242,7 @@ fn build_method_info_ex(
     simple: &str,
     qualified: &str,
     is_virtual: bool,
-    receiverless: bool,
+    owner: MethodOwner,
     subst: Option<&MemberSubst>,
 ) -> Result<Value> {
     // stabilize-dispatch-keys (方案A): dispatch keys now carry a
@@ -241,10 +251,15 @@ fn build_method_info_ex(
     // Reflection presents the source-level name — strip the mangle suffix for
     // the user-facing `MethodInfo.Name` (dispatch still uses `qualified`).
     let simple = simple.split('$').next().unwrap_or(simple);
-    let type_params_source = ctx.loader().resolve_function(qualified);
-    let type_param_names = type_params_source.as_ref().map_or(&[][..], |entry| entry.as_ref().type_params());
+    let resolved = ctx.loader().resolve_function(qualified);
+    let function = resolved.as_ref().map(AsRef::as_ref);
+    let type_param_names = function.map_or(&[][..], |f| f.type_params());
+    let receiverless = matches!(owner, MethodOwner::FreeFunction(..));
     let (params, is_static, ret_tag, visibility, method_flags, sig_found) =
-        build_param_infos_ex(ctx, qualified, receiverless, subst, type_param_names)?;
+        build_param_infos_ex(ctx, function, qualified, receiverless, subst, type_param_names)?;
+    let declaring_type = subst.filter(|scope| scope.applies_to(qualified))
+        .map_or(Value::Null, |scope| scope.reflected_type);
+    let identity = method_native_identity(owner.declaration(ctx, qualified, function), owner.assembly(), &declaring_type);
     // add-method-modifiers (unify P1-c): IsVirtual authoritative from the flag
     // (bit0) WHEN a SIGS entry was resolved — z42 lists every method (virtual or
     // not) in the vtable, so vtable-presence alone over-reports. Fall back to the
@@ -270,7 +285,7 @@ fn build_method_info_ex(
         .collect();
     let tp_names_arr = ctx.heap().alloc_array(tp_name_values);
     let params_arr = ctx.heap().alloc_array(params);
-    let method = alloc_named(
+    let method = alloc_named_native(
         ctx,
         STD_REFLECTION_METHODINFO,
         &[
@@ -291,10 +306,12 @@ fn build_method_info_ex(
             ("IsGenericMethodDefinition", Value::Bool(is_generic_method)),
             ("__typeParamNames", tp_names_arr),
             ("__parameters", params_arr),
+            ("__declaringType", declaring_type),
             // C3b: qualified func name so MethodInfo.GetCustomAttributes() can
             // resolve the backing Function's attribute factories.
             ("__qualified", Value::Str(qualified.to_string().into())),
         ],
+        identity,
     )?;
     stamp_param_methods(ctx, &params_arr, &method);
     Ok(method)
@@ -310,6 +327,8 @@ pub(super) fn build_iface_method_info(
     ctx: &VmContext,
     iface_fqn: &str,
     sig: &crate::zpkg::ir::IfaceMethodSig,
+    declaring_type: Value,
+    identity: NativeData,
 ) -> Result<Value> {
     let simple = sig.name.split('$').next().unwrap_or(&sig.name);
     let qualified = format!("{iface_fqn}.{}", sig.name);
@@ -331,7 +350,7 @@ pub(super) fn build_iface_method_info(
         )?);
     }
     let params_arr = ctx.heap().alloc_array(params);
-    let method = alloc_named(
+    let method = alloc_named_native(
         ctx,
         STD_REFLECTION_METHODINFO,
         &[
@@ -345,8 +364,10 @@ pub(super) fn build_iface_method_info(
             ("IsPublic", Value::Bool(true)),
             ("IsPrivate", Value::Bool(false)),
             ("__parameters", params_arr),
+            ("__declaringType", declaring_type),
             ("__qualified", Value::Str(qualified.into())),
         ],
+        identity,
     )?;
     stamp_param_methods(ctx, &params_arr, &method);
     Ok(method)

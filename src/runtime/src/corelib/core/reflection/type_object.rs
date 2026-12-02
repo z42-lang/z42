@@ -353,6 +353,12 @@ pub(super) fn type_handle_of(ty: &Value) -> Option<Arc<TypeDesc>> {
 /// `field_index`. Unlisted slots stay `Null`. Errors only if the class isn't
 /// loaded (a hard environment bug, not user-reachable).
 pub(super) fn alloc_named(ctx: &VmContext, type_name: &str, named: &[(&str, Value)]) -> Result<Value> {
+    alloc_named_native(ctx, type_name, named, NativeData::None)
+}
+
+pub(super) fn alloc_named_native(
+    ctx: &VmContext, type_name: &str, named: &[(&str, Value)], native: NativeData,
+) -> Result<Value> {
     let td = ctx
         .loader().try_lookup_type(type_name)
         .ok_or_else(|| anyhow::anyhow!("reflection: {type_name} not loaded (z42.core missing?)"))?;
@@ -362,7 +368,7 @@ pub(super) fn alloc_named(ctx: &VmContext, type_name: &str, named: &[(&str, Valu
             slots[i] = v.clone();
         }
     }
-    Ok(ctx.heap().alloc_object(td, slots, NativeData::None))
+    Ok(ctx.heap().alloc_object(td, slots, native))
 }
 
 /// Derive a method's simple name from a qualified function name

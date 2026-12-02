@@ -71,7 +71,7 @@ fieldof(Derived.Tag)        // 继承字段可经派生类指代
 | 结果类型 | `Std.Type` | `Std.Reflection.MethodInfo` | `Std.Reflection.FieldInfo` | `Std.Reflection.PropertyInfo` |
 | 解析时机 | 编译期 | 编译期（重载决议） | 编译期 | 编译期（+跨包访问器回落） |
 | 签名列表 | — | 有（消歧重载） | **无**（无重载） | **无**（无重载） |
-| 值相等 | 按 `FullName` | 按 FQ 方法名 | 按 `__qualified` | 按 `__qualified` |
+| 值相等 | 按运行时类型身份 | 按方法声明、闭合声明类型及方法类型实参 | 按 `__qualified` | 按 `__qualified` |
 
 值相等语义家族一致：`fieldof(X.F) == fieldof(X.F)` 为 `true`（`FieldInfo` / `PropertyInfo` 的
 `==` / `Equals` 按 `__qualified` 比），对象身份不驻留（`ReferenceEquals` 为 `false`，同

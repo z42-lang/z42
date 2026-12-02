@@ -1,4 +1,5 @@
 use super::*;
+use super::method_identity::bind_method_identity;
 
 // ── Reflective invocation (add-method-invoke-non-generic, 0.3.12) ────────────
 
@@ -164,19 +165,19 @@ pub fn method_make_generic(ctx: &VmContext, mi: &Value, type_args_arr: &Value) -
     // ⚠️ 别与下方的 `invoke_arity_check` 混淆 —— 那个校验的是**被反射调用的 z42 函数**的
     // 形参个数 vs 用户给的实参数组，与本 builtin 收几个参数是两件事。
     let mi = mi.clone();
-    let type_args = type_args_arr.clone();
     // Genericness + arity, validated against the declared type-param names.
-    let expected = match read_obj_slot(&mi, "__typeParamNames") {
-        Value::Array(rc) => rc.borrow().len(),
+    let expected = match (read_obj_slot(&mi, "IsGenericMethodDefinition"), read_obj_slot(&mi, "__typeParamNames")) {
+        (Value::Bool(true), Value::Array(rc)) => rc.borrow().len(),
         _ => 0,
     };
     if expected == 0 {
         return Err(BuiltinError::InvalidOperation("MakeGenericMethod: method is not a generic method definition".into()));
     }
-    let given = match &type_args {
-        Value::Array(rc) => rc.borrow().len(),
-        _ => 0,
+    let arguments: Vec<Value> = match type_args_arr {
+        Value::Array(rc) => rc.borrow().iter_boxed().collect(),
+        _ => Vec::new(),
     };
+    let given = arguments.len();
     if given != expected {
         return Err(BuiltinError::Argument(format!("MakeGenericMethod: expected {expected} type argument(s), got {given}")));
     }
@@ -184,8 +185,11 @@ pub fn method_make_generic(ctx: &VmContext, mi: &Value, type_args_arr: &Value) -
     // set __typeArgs, and flip IsGenericMethodDefinition off (IsGenericMethod stays on).
     // The definition's ParameterInfo array is NOT aliased — `reown_params` copies it so
     // each parameter's `__method` owner points at THIS constructed method.
+    let identity = bind_method_identity(&mi, &arguments)?;
+    let mut roots = ProjectionRoots::new(ctx);
+    let type_args = roots.pin(ctx.heap().alloc_array(arguments));
     let def_params = read_obj_slot(&mi, "__parameters");
-    let constructed = alloc_named(
+    let constructed = roots.pin(alloc_named_native(
         ctx,
         STD_REFLECTION_METHODINFO,
         &[
@@ -202,10 +206,12 @@ pub fn method_make_generic(ctx: &VmContext, mi: &Value, type_args_arr: &Value) -
             ("__typeParamNames", read_obj_slot(&mi, "__typeParamNames")),
             ("__typeArgs", type_args),
             ("__parameters", def_params.clone()),
+            ("__declaringType", read_obj_slot(&mi, "__declaringType")),
             ("__qualified", read_obj_slot(&mi, "__qualified")),
         ],
+        identity,
     )
-    .map_err(BuiltinError::Legacy)?;
+    .map_err(BuiltinError::Legacy)?);
     let owned_params = reown_params(ctx, &def_params, &constructed).map_err(BuiltinError::Legacy)?;
     write_published_slot(ctx, &constructed, "__parameters", &owned_params);
     Ok(constructed)

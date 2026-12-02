@@ -44,6 +44,7 @@ const STD_REFLECTION_PROPERTYINFO: &str = "Std.Reflection.PropertyInfo";
 
 mod type_object;
 mod member_types;
+pub(crate) mod method_identity;
 pub(crate) mod enums;
 pub(crate) mod type_query;
 pub(crate) mod fields;

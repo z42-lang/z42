@@ -1,0 +1,29 @@
+namespace Z42ReflectionMethodIdentityBench;
+using Std.Harness;
+using Std.Reflection;
+
+class MethodIdentityTarget {
+    public static int Echo(int value) { return value; }
+}
+
+[Benchmark]
+void reflection_method_identity_equals(Bencher b) {
+    MethodInfo a = methodof(MethodIdentityTarget.Echo);
+    MethodInfo same = methodof(MethodIdentityTarget.Echo);
+    Assert.True(a == same);
+    b.iter(() => {
+        for (int i = 0; i < 128; i = i + 1) {
+            GC.KeepAlive(a == same);
+        }
+    });
+}
+
+[Benchmark]
+void reflection_method_identity_hash(Bencher b) {
+    MethodInfo a = methodof(MethodIdentityTarget.Echo);
+    b.iter(() => {
+        for (int i = 0; i < 128; i = i + 1) {
+            GC.KeepAlive(a.GetHashCode());
+        }
+    });
+}

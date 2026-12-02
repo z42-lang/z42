@@ -129,6 +129,7 @@ impl ContextLiveness {
             NativeData::TypeShape(shape) => shape.definition.as_ref()
                 .and_then(|handle| handle.resolve())
                 .and_then(|td| self.td_to_ctx.get(&(Arc::as_ptr(&td) as usize)).copied()),
+            NativeData::MethodIdentity(identity) => self.asm_to_ctx.get(&identity.assembly().0).copied(),
             NativeData::AssemblyHandle(aid) => self.asm_to_ctx.get(&aid.0).copied(),
             NativeData::LoadContextHandle(cid) => {
                 self.collectible.contains(&cid.0).then_some(*cid)
@@ -376,6 +377,12 @@ impl ContextRegistry {
             .collect();
         out.sort();
         out
+    }
+
+    /// A function's index in this assembly's own module.
+    pub(crate) fn assembly_function_index(&self, aid: AssemblyId, name: &str) -> Option<usize> {
+        let module = self.assemblies.get(aid.0 as usize)?.module.as_ref()?;
+        module.func_index.get(name).copied()
     }
 }
 

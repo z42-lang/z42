@@ -71,7 +71,7 @@ methodof(Demo.Api.Handle)              // owner 可以是限定名
 | 结果类型 | `Std.Type` | `Std.Reflection.MethodInfo` |
 | 解析时机 | 编译期 | 编译期（重载决议全部在绑定期完成） |
 | 位置限制 | 无 | 无（attribute 实参、普通代码一视同仁） |
-| 相等 | **值相等**：按 `FullName` 比，`typeof(T) == typeof(T)` 为 `true` | 同左：按 FQ 方法名比，`methodof(X.M) == methodof(X.M)` 为 `true` |
+| 值相等 | 按运行时类型身份 | 按方法声明、闭合声明类型及方法类型实参 |
 | 对象身份 | 每次求值**新建**（`ReferenceEquals` 为 `false`） | 同左 |
 
 两条都是刻意保持对称的：单给一边加会让两个号称对称的特性行为不一致。

@@ -19,6 +19,7 @@ const TYPED: &[&[abi::BuiltinDesc]] = &[
     crate::corelib::core::reflection::type_query::typed::DESCS,
     crate::corelib::core::reflection::fields::typed::DESCS,
     crate::corelib::core::reflection::methods::typed::DESCS,
+    crate::corelib::core::reflection::method_identity::typed::DESCS,
     crate::corelib::core::reflection::properties::typed::DESCS,
     crate::corelib::core::reflection::attributes::typed::DESCS,
     crate::corelib::core::reflection::generics::typed::DESCS,

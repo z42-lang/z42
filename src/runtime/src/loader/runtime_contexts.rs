@@ -66,4 +66,8 @@ impl RuntimeLoader<'_> {
     pub(crate) fn assembly_function_names(&self, assembly: AssemblyId) -> Vec<String> {
         self.state.context_registry.lock().assembly_function_names(assembly)
     }
+
+    pub(crate) fn assembly_function_index(&self, assembly: AssemblyId, name: &str) -> Option<usize> {
+        self.state.context_registry.lock().assembly_function_index(assembly, name)
+    }
 }
