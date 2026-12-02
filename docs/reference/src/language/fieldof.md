@@ -26,12 +26,11 @@ propertyof(Box.Name)        // 属性（auto / 计算属性均可）
 fieldof(Derived.Tag)        // 继承字段可经派生类指代
 ```
 
-括号内是 `Type.Member`，**没有签名列表**——字段与属性没有重载，名字即身份。也因此比 `methodof`
-还严格两样（都报 `E0508`）：
+括号内是 `Type.Member`。字段与命名属性按名称绑定（索引器见下文），以下两种写法都报 `E0508`：
 
 | 写法 | 为什么不接受 |
 |---|---|
-| `fieldof(Box<int>.Item)` | 泛型类**共享一份字段布局**，`Box<int>.Item` 与 `Box<string>.Item` 是同一个槽 |
+| `fieldof(Box<int>.Item)` | `fieldof` 引用泛型定义。通过闭合 `Type.GetFields()` 可查询相应的字段投影 |
 | `fieldof(Box.A(int))` | 字段无重载；参数列表只会让人误以为有消歧这回事 |
 
 跨族点名给出**正确的关键字**（`E0507` / `E0509`）：`fieldof(Box.Name)`（Name 是属性）会直接说
@@ -44,16 +43,11 @@ fieldof(Derived.Tag)        // 继承字段可经派生类指代
 沿基链**派生优先**取第一个同名符号（own-wins 遮蔽语义）——`fieldof(D.V)` 与 `d.V` 看到的
 永远是同一份。命中后不再往基类找另一份；找到了就会与访问语义分叉。
 
-### 声明类与 `__qualified`
+### 声明类型
 
-编译期定位**声明类**，运行期按 `<声明类全名>.<成员名>` 物化反射对象——`FieldInfo.__qualified`
-据此解析字段 attribute 工厂（attribute 挂在声明类的包元数据里）。
-
-> **跨包边界**：TSIG 导出把基类实例字段**展平**进派生类（连带自有字段表），跨包方向上没有
-> 「谁声明」的信号——`fieldof(Leaf.Mark)`（Mark 继承自另一包的基类）以点名的 `Leaf` 落名。
-> 这与 `typeof(Leaf).GetFields()` 对同一字段的报告口径一致；存储读写不受影响。跨包属性以
-> `get_P`/`set_P` 访问器方法过界，`propertyof` 绑定按访问器回落，运行期按访问器派生
-> `PropertyInfo`（与 `GetProperties()` 同一条路）。
+运行时用编译器绑定的名称定位声明并分配成员 handle。`DeclaringContext` 返回实际声明类型。
+跨包 TSIG 展平继承字段时，VM 沿基类链找到声明行，`fieldof(Leaf.Mark)` 与 `GetFields()`
+查询到该行时得到相同的身份。跨包属性通过 `get_P` 和 `set_P` 定位声明。
 
 ### 指不了的成员（诚实的残余）
 
@@ -71,11 +65,9 @@ fieldof(Derived.Tag)        // 继承字段可经派生类指代
 | 结果类型 | `Std.Type` | `Std.Reflection.MethodInfo` | `Std.Reflection.FieldInfo` | `Std.Reflection.PropertyInfo` |
 | 解析时机 | 编译期 | 编译期（重载决议） | 编译期 | 编译期（+跨包访问器回落） |
 | 签名列表 | — | 有（消歧重载） | **无**（无重载） | **无**（无重载） |
-| 值相等 | 按运行时类型身份 | 按方法声明、闭合声明类型及方法类型实参 | 按 `__qualified` | 按 `__qualified` |
+| 值相等 | 类型声明、数组元素或闭合类型实参 | 方法声明、闭合声明类型和方法类型实参 | 声明类型投影和字段行 | 声明类型投影和访问器 |
 
-值相等语义家族一致：`fieldof(X.F) == fieldof(X.F)` 为 `true`（`FieldInfo` / `PropertyInfo` 的
-`==` / `Equals` 按 `__qualified` 比），对象身份不驻留（`ReferenceEquals` 为 `false`，同
-`MethodInfo`）。
+`==` 和 `Equals` 比较运行时成员身份。两次独立调用 `fieldof(X.F)` 返回的包装对象相等。
 
 ## attribute 里的用法
 

@@ -13,7 +13,7 @@
 
 z42 的测试发现是**运行期反射**：`[Test]` 等是 z42.harness 里的普通 attribute 类，编译器像对待任何
 attribute 一样为每处应用合成反射工厂；runner（`Std.Harness.Runner`，z42 写的）把编好的测试产物并入
-当前 VM，用通用反射（`Assembly.GetFunctions()` / `Type.GetMethods()` / `GetCustomAttributes()` /
+当前 VM，用通用反射（`Assembly.GetFunctions()` / `Type.GetMethods()` / `GetAttributes()` /
 `MethodInfo.Invoke`）找出并调用它们。测试链上**没有测试专用的元数据或 VM 能力**。读这页的时机：
 要改运行器行为、加一个 attribute 的运行期语义、调 GREEN gate 的组成，或者搞清楚一条测试失败到底是哪一层报的。
 

@@ -108,7 +108,7 @@ C# 和 Java 都否决过这个特性，**原因不在语言、在元数据格式
 
 **z42 不受这个约束**：z42 的 attribute 不走常量 blob，走**工厂函数**——编译器把 attribute 的
 实参 AST 原样塞进一个合成的 `__attr$…()` 函数体里编译，元数据里只存 `(attrTypeName,
-factoryFuncName)` 两个字符串，运行时 `GetCustomAttributes` 调该函数把对象造出来。
+factoryFuncName)` 两个字符串，运行时 `GetAttributes` 调该函数把对象造出来。
 实参的**载体**因此是表达式，而不是一张预定义的常量类型表——这正是差别所在。
 
 ⇒ `methodof` 只需要是一个合法表达式，**元数据侧零工作、零格式 bump**。
