@@ -8,13 +8,27 @@ public sealed partial class ConstraintChecker {
             return ConstraintChecker._impliesInterface(symbols,
                 ConstraintChecker._bundleOf(method == null ? null : method.Method, parameter), required);
         }
-        if (caller.ClassParamIndexOf(parameter) < 0) { return true; }
+        int classIndex = caller.ClassParamIndexOf(parameter);
+        if (classIndex < 0) { return true; }
 
-        string key = symbols.ClassConstraintKey(symbols.ScopeNs, caller.ClassName, caller.ClassTypeParamCount);
-        return ConstraintChecker._impliesInterface(symbols,
-                ConstraintChecker._bundleOf(symbols.GetConstraints(key), parameter), required)
-            || ConstraintChecker._impliesInterface(symbols,
-                ConstraintChecker._bundleOf(method == null ? null : method.Owner, parameter), required);
+        if (ConstraintChecker._impliesInterface(symbols,
+            ConstraintChecker._bundleOf(method == null ? null : method.Owner, parameter), required)) { return true; }
+        string key = caller.ImplTarget != null ? caller.ImplTarget.Fqn()
+            : symbols.ClassConstraintKey(symbols.ScopeNs, caller.ClassName, caller.ClassTypeParamCount);
+        ConstraintSet owner = symbols.GetConstraints(key);
+        if (owner == null || classIndex >= owner.Count) { return false; }
+        return ConstraintChecker._impliesInterface(symbols, owner.Bundles[classIndex], required,
+            ConstraintChecker._implAliases(caller, owner));
+    }
+
+    private static ITypeParamMap _implAliases(TypeEnv caller, ConstraintSet owner) {
+        if (caller.ImplTarget == null) { return null; }
+        // Impl aliases are stored in the target's type argument order.
+        Z42Type[] arguments = new Z42Type[owner.Count];
+        for (int i = 0; i < owner.Count; i = i + 1) {
+            arguments[i] = new Z42GenericParamType(caller.TypeParamNames[i]);
+        }
+        return new NameListMap(owner.ParamNames, owner.Count, arguments);
     }
 
     private static ConstraintBundle _bundleOf(ConstraintSet set, string parameter) {
@@ -23,7 +37,8 @@ public sealed partial class ConstraintChecker {
         return index >= 0 ? set.Bundles[index] : null;
     }
 
-    private static bool _impliesInterface(SymbolTable symbols, ConstraintBundle bounds, Z42InterfaceType required) {
+    private static bool _impliesInterface(SymbolTable symbols, ConstraintBundle bounds,
+                                          Z42InterfaceType required, ITypeParamMap aliases = null) {
         if (bounds == null) { return false; }
         // Parameter references also allow numeric widening. Keep their existing checking policy
         // until the compiler can distinguish that conversion from a nominal upper bound.
@@ -33,6 +48,7 @@ public sealed partial class ConstraintChecker {
         for (int i = 0; i < bounds.InterfaceCount; i = i + 1) {
             Z42InterfaceType found = bounds.ConstructedInterfaces[i];
             if (found == null) { found = symbols.GetInterface(bounds.InterfaceNames[i]); }
+            else if (aliases != null) { found = TypeSubst.Apply(found, aliases) as Z42InterfaceType; }
             if (found != null && symbols.ImplementsInterfaceType(found, required)) { return true; }
         }
         if (!bounds.HasBaseClass) { return false; }

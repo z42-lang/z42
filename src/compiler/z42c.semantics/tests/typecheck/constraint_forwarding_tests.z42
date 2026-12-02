@@ -47,6 +47,17 @@ void test_unrelated_method_bound_does_not_cover_class_parameter() {
 }
 
 [Test]
+void test_impl_aliases_preserve_constructed_target_bounds() {
+    string src = "interface IRun<X> { } interface IFire { void Fire(); }\n"
+        + "class Holder<T, E> where T : IRun<E> { }\n"
+        + "void Need<E, T>(E element, T value) where T : IRun<E> { }\n"
+        + "impl<B, A> IFire for Holder<A, B> {\n"
+        + "    public void Fire() { Need<B, A>(default(B), default(A)); }\n"
+        + "}";
+    Assert.Equal("", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
 void test_forwarding_a_constructed_interface_substitutes_callee_arguments() {
     string src = "interface IRun<A> { } interface IDerived<A> : IRun<A> { }\n"
         + "void Need<E, T>(E element, T value) where T : IRun<E> { }\n"
