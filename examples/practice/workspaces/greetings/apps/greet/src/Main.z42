@@ -1,0 +1,8 @@
+namespace GreetingCli;
+
+using GreetingKit;
+using Std.IO;
+
+void Main() {
+    Console.WriteLine(Greeting.Make("workspace"));
+}

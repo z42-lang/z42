@@ -96,7 +96,7 @@ void _flowPrint(FlowConfig cfg, FlowPlan plan) {
 bool _flowReleaseRequired(FlowPlan plan) { return plan.Event != "pull_request" && plan.ReleaseRequired != "false"; }
 bool _flowPackageRequired(FlowPlan plan, string[] selected, bool host) {
     return _strIn(selected, "platform") || _flowReleaseRequired(plan)
-        || (host && (_strIn(selected, "sdk_checks") || _strIn(selected, "examples")));
+        || (host && _strIn(selected, "sdk_checks"));
 }
 
 bool _flowCiOutput(FlowPlan plan, string[] selected, string key) {

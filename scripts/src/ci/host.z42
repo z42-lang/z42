@@ -40,7 +40,7 @@ string _ciHostSkips(FlowConfig cfg, FlowPlan plan, string rid) {
     if (rid != "linux-x64") { skip.AddRange(new string[]{ "cross-zpkg", "bench" }); }
     string[] outputs = _flowOutputs(cfg, plan);
     if (_strIn(outputs, "runtime_checks")) { skip.Add("rust-units"); }
-    if (_flowPackageRequired(plan, outputs, true)) { skip.Add("examples"); }
+    if (_flowPackageRequired(plan, outputs, true) || _strIn(outputs, "examples")) { skip.Add("examples"); }
     return String.Join(",", _dedupeNonEmpty(skip.ToArray()));
 }
 

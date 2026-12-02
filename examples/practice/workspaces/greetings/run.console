@@ -1,0 +1,21 @@
+# ANCHOR: default
+$ z42 build
+[1/2] greeting-core (dependency)
+compiled: [..]
+[2/2] greet
+compiled: [..]
+$ z42 run
+Hello, workspace!
+# ANCHOR_END: default
+# ANCHOR: all
+$ z42 build --workspace
+[1/3] greeting-core
+compiled: [..]
+[2/3] version
+compiled: [..]
+[3/3] greet
+compiled: [..]
+$ cd apps/version
+$ z42 run
+version 0.1.0
+# ANCHOR_END: all
