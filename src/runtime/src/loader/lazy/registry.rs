@@ -382,9 +382,16 @@ impl LazyLoader {
     /// defense-in-depth, so a metadata defect can never hang the loader: bail loudly instead.
     fn fixup_and_publish(&mut self, source: &str) {
         let fixup_cap = self.type_registry.len() + 8;
+        let checked = self.inheritance_snapshot_exact.then_some(self.types.as_ref());
+        let mut converged = false;
         for round in 0.. {
-            let n = crate::metadata::types::try_fixup_inheritance(&mut self.type_registry);
-            if n == 0 { break; }
+            let n = crate::metadata::types::try_fixup_inheritance_after_publication(
+                &mut self.type_registry, checked,
+            );
+            if n == 0 {
+                converged = true;
+                break;
+            }
             if round >= fixup_cap {
                 tracing::error!(
                     "inheritance fixup did not converge after {fixup_cap} rounds while \
@@ -396,6 +403,7 @@ impl LazyLoader {
             }
         }
         self.publish_types();
+        self.inheritance_snapshot_exact = converged;
     }
 }
 
