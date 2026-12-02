@@ -51,7 +51,7 @@
 | 26 | 流式 I/O | `stdlib/streams` | 用 `FileStream` / `StreamReader` 逐行处理输入，用 `using` 释放资源 | 🟢 |
 | 27 | 数据格式 | `stdlib/data-formats` | JSON 值树及序列化，读取 TOML / YAML，解析错误与格式差异 | 🟢 |
 | 28 | 文本处理 | `stdlib/text` | `StringBuilder`、正则 | ✅ |
-| 29 | 命令行程序 | `stdlib/cli` | 参数解析、逐行读取、输出 JSON、退出码，串联测试与发布 | ✅ |
+| 29 | 命令行程序 | `stdlib/cli` | 参数解析、逐行读取、输出 JSON、退出码，串联测试与发布 | 🟢 |
 | 30 | 线程与并发 | `stdlib/concurrency` | `Thread`、`Channel`、同步原语 | 🧪 |
 | 31 | 网络 | `stdlib/networking` | HTTP 客户端 | 🧪（使用本地服务端重放） |
 | — | async / await | — | 等待语言与标准库支持 | ⏸ |

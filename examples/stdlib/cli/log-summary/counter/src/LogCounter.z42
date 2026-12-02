@@ -1,0 +1,22 @@
+namespace LogSummary.Counter;
+
+using Std.IO;
+
+public static class LogCounter {
+    public static int CountByLevel(Stream source, string level) {
+        using var reader = new StreamReader(source);
+        string prefix = level + " ";
+        int count = 0;
+        while (true) {
+            string? line = reader.ReadLine();
+            if (line != null) {
+                if (line.StartsWith(prefix)) {
+                    count = count + 1;
+                }
+            } else {
+                break;
+            }
+        }
+        return count;
+    }
+}
