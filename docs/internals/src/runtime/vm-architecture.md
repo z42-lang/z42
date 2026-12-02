@@ -598,10 +598,12 @@ for ((module, ns, _tidx), (sym_ns, fns)) in module_pairs.iter_mut().zip(sidecar.
 
 `load_zpkg_bytes_with_sidecar`（`loader/package/decode.rs`）调用顺序：
 
-1. `read_zpkg_modules(raw)` → `Vec<(Module, ns, TestEntry[])>` 拥有可变 Module
+1. `ZpkgReader` 校验主包并读取元数据和模块。这些读取共享段目录和 STRS。
 2. `apply_zpkg_sidecar(&mut module_pairs, raw, sym, sym_path)` — 把 sidecar DBUG 合入 per-module funcs
-3. `assemble_zpkg_artifact`：`merge_modules(modules)`（命名空间扁平化 + 函数表合并）
+3. 同一 reader 读取 IMPL 后释放字符串池。`assemble_zpkg_program` 调用 `merge_modules(modules)`（命名空间扁平化 + 函数表合并）
 4. `build_type_registry` / `verify_constraints` / `build_block_indices` / `build_func_index`
+
+Indexed 包的元数据、FILE 和 IMPL 也共享同一份段目录和 STRS。
 
 为什么 sidecar 在 merge 之前：sidecar 的 MDBG section 按 module namespace 索引，merge 后 namespace 信息丢失到扁平化 IR；提前 merge 会让 sidecar 的"按 ns 配对"丢失对应关系。
 
@@ -712,6 +714,7 @@ struct ZpkgCandidate {
 > **解析 vs 生命周期分层**：
 > `loader/locate/namespace_index.rs` 扫描各搜索目录，从 zpkg 的 NSPC 段提取候选。
 > 候选扫描校验 STRS 字符串池的全部段索引，只构造 NSPC 所引用的命名空间字符串。
+> 按文件名发现候选时同样只构造 NSPC 字符串，并额外校验包版本、META 和 DEPS 的包名、命名空间与符号索引。
 > 一次加载中的裸 `.zbc` 命名空间查询共享延迟建立的候选快照，首次查询时扫描，后续按命名空间精确匹配。
 > 搜索目录顺序优先，同目录按文件名排序。快照随本次查询操作释放，后续加载可以发现新包。
 > 已声明的文件依赖按包名定位。按需加载候选由 `declared_zpkgs` 和 `loaded_zpkgs` 管理。

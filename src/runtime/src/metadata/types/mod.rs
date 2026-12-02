@@ -5,7 +5,7 @@ mod constraints;
 pub use registry::{build_type_registry, try_fixup_inheritance, unconverged_type_names};
 pub(crate) use registry::build_package_type_registry;
 pub use constraints::verify_constraints;
-pub(crate) use registry::try_fixup_inheritance_with_erased_bases;
+pub(crate) use registry::{try_fixup_inheritance_after_publication, try_fixup_inheritance_with_erased_bases};
 
 #[cfg(all(test, z42_test_facade))]
 mod constraint_tests;

@@ -78,6 +78,8 @@ pub struct LazyLoader {
 
     /// Type descriptors from lazily-resolved zpkgs.
     type_registry:  FxHashMap<String, Arc<TypeDesc>>,
+    /// Whether the last type publication followed a converged exact-base fixup.
+    inheritance_snapshot_exact: bool,
     /// add-crosspkg-impl-reflection (unify P1-e): `target_fq → [trait_fq]`
     /// aggregated from every loaded zpkg's IMPL section (`impl Trait for Type`).
     /// Appended (not first-wins): distinct packages may each impl different
@@ -297,6 +299,7 @@ impl LazyLoader {
             newly_loaded:   Vec::new(),
             declared_zpkgs,
             type_registry:  FxHashMap::default(),
+            inheritance_snapshot_exact: false,
             impls:          FxHashMap::default(),
             negative: None,
             ambiguous: None,   // runtime-ambiguous-use-site：碰撞时才分配
@@ -392,6 +395,7 @@ impl LazyLoader {
     /// `type_registry` — after the fixup pass, so a fresh descriptor is still uniquely owned
     /// while the fixup mutates it.
     pub fn publish_types(&mut self) {
+        self.inheritance_snapshot_exact = false;
         for td in self.type_registry.values() {
             self.types.publish(td);
         }
@@ -412,6 +416,11 @@ impl LazyLoader {
     /// Lock order: called under the loader write lock, takes the cctor map mutex. The reverse
     /// never happens — `CctorRegistry` never touches the loader while holding its mutex.
     pub fn insert_type(&mut self, name: String, desc: Arc<TypeDesc>) {
+        // An inserted key can expose an already published descriptor under a
+        // new base name. An unpublished descriptor already misses the fast path.
+        if self.inheritance_snapshot_exact && self.types.is_current(&desc) {
+            self.inheritance_snapshot_exact = false;
+        }
         if let (Some(reg), Some(func)) = (self.cctors.as_ref(), desc.cctor_func()) {
             tracing::debug!("cctor-register (load): type `{}` -> `{}`", desc.name, func);
             reg.register(&desc.name, func);

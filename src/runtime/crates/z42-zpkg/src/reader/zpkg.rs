@@ -12,89 +12,96 @@ pub struct ZpkgInfo {
     pub is_exe:       bool,
 }
 
-pub fn read_zpkg_meta(data: &[u8]) -> Result<ZpkgInfo> {
-    // Strict-pin check (freeze-zpkg-v0): even the lightweight meta-only reader
-    // must reject mismatched versions — otherwise tooling could surface a stale
-    // META and the user has no clear signal to regen.
-    verify_zpkg_version(data)?;
-    let flags     = u16::from_le_bytes([data[8], data[9]]);
-    let sec_count = u16::from_le_bytes([data[10], data[11]]);
-    let is_packed = flags & 0x01 != 0;
-    let is_exe    = flags & 0x02 != 0;
-
-    let dir = read_directory(data, sec_count)?;
-
-    // META: name, version, entry (inline UTF-8, no pool dependency)
-    let (name, version, entry) = get_section(data, &dir, b"META")
-        .map(|s| read_meta_section(s))
-        .transpose()?
-        .unwrap_or_else(|| (String::new(), String::new(), None));
-
-    // STRS pool for NSPC + DEPS
-    let pool = get_section(data, &dir, b"STRS")
-        .map(|s| read_strs(s))
-        .transpose()?
-        .unwrap_or_default();
-
-    // NSPC: list of namespace indices → strings
-    let namespaces = get_section(data, &dir, b"NSPC")
-        .map(|s| read_nspc_list(s, &pool))
-        .transpose()?
-        .unwrap_or_default();
-
-    // DEPS
-    let dependencies = get_section(data, &dir, b"DEPS")
-        .map(|s| read_deps_section(s, &pool))
-        .transpose()?
-        .unwrap_or_default();
-
-    Ok(ZpkgInfo { name, version, entry, namespaces, dependencies, is_packed, is_exe })
+/// Readers of the same package buffer share its section directory and string pool.
+pub struct ZpkgReader<'a> {
+    data: &'a [u8],
+    pub(super) flags: u16,
+    dir: HashMap<[u8; 4], (usize, usize)>,
+    pool: Option<Vec<String>>,
 }
 
-/// Decode every inner module from a binary zpkg, returning `(Module, namespace)` pairs.
-pub fn read_zpkg_modules(
-    data: &[u8],
-) -> Result<Vec<(Module, String)>> {
-    verify_zpkg_version(data)?;
-    let flags     = u16::from_le_bytes([data[8], data[9]]);
-    let sec_count = u16::from_le_bytes([data[10], data[11]]);
-    let is_packed = flags & 0x01 != 0;
-    if (flags & 0x04) != 0 {
-        bail!(
-            "zpkg has SymOnly flag set: it is a debug-symbol sidecar (.zsym), \
-             not a loadable package"
-        );
+impl<'a> ZpkgReader<'a> {
+    pub fn new(data: &'a [u8]) -> Result<Self> {
+        verify_zpkg_version(data)?;
+        Self::from_header(data)
     }
-    let has_is_static = true; // zpkg 0.2+ always has is_static in SIGS
 
-    let dir = read_directory(data, sec_count)?;
+    pub(super) fn from_header(data: &'a [u8]) -> Result<Self> {
+        let flags = u16::from_le_bytes([data[8], data[9]]);
+        let sec_count = u16::from_le_bytes([data[10], data[11]]);
+        let dir = read_directory(data, sec_count)?;
+        Ok(Self { data, flags, dir, pool: None })
+    }
 
-    let pool = get_section(data, &dir, b"STRS")
-        .map(|s| read_strs(s))
-        .transpose()?
-        .unwrap_or_default();
+    pub(super) fn section(&self, tag: &[u8; 4]) -> Option<&'a [u8]> {
+        get_section(self.data, &self.dir, tag)
+    }
 
-    if is_packed {
-        // SIGS: global function signatures
-        let sigs = get_section(data, &dir, b"SIGS")
-            .map(|s| read_sigs(s, &pool, has_is_static))
+    pub(super) fn pool(&mut self) -> Result<&[String]> {
+        if self.pool.is_none() {
+            let pool = self.section(b"STRS").map(read_strs).transpose()?.unwrap_or_default();
+            self.pool = Some(pool);
+        }
+        Ok(self.pool.as_deref().unwrap_or_default())
+    }
+
+    pub fn metadata(&mut self) -> Result<ZpkgInfo> {
+        let is_packed = self.flags & 0x01 != 0;
+        let is_exe = self.flags & 0x02 != 0;
+        let (name, version, entry) = self.section(b"META")
+            .map(read_meta_section)
+            .transpose()?
+            .unwrap_or_else(|| (String::new(), String::new(), None));
+        let namespaces = self.section(b"NSPC");
+        let dependencies = self.section(b"DEPS");
+        let pool = self.pool()?;
+        let namespaces = namespaces
+            .map(|sec| read_nspc_list(sec, pool))
+            .transpose()?
+            .unwrap_or_default();
+        let dependencies = dependencies
+            .map(|sec| read_deps_section(sec, pool))
             .transpose()?
             .unwrap_or_default();
 
-        // MODS: per-module FUNC+TYPE bodies
-        let mods_sec = get_section(data, &dir, b"MODS")
-            .ok_or_else(|| anyhow::anyhow!("packed zpkg missing MODS section"))?;
-        // Phase 3 S3c: zpkg 0.2+ exclusive → inner modules always v1.0.
-        read_mods_section(mods_sec, &pool, &sigs)
-    } else {
-        // Indexed mode needs the main file's directory to read scattered zbc —
-        // byte-only callers (embedding API) can't resolve them. The path-aware
-        // loader (loader::load_zpkg) handles indexed via read_zpkg_file_entries.
-        bail!(
-            "indexed zpkg cannot be loaded from bytes alone (scattered .zbc need \
-             the package directory); load it by path"
-        )
+        Ok(ZpkgInfo { name, version, entry, namespaces, dependencies, is_packed, is_exe })
     }
+
+    /// Decode the inner bytecode from a packed package.
+    pub fn modules(&mut self) -> Result<Vec<(Module, String)>> {
+        if (self.flags & 0x04) != 0 {
+            bail!(
+                "zpkg has SymOnly flag set: it is a debug-symbol sidecar (.zsym), \
+                 not a loadable package"
+            );
+        }
+        let is_packed = self.flags & 0x01 != 0;
+        let sigs = self.section(b"SIGS");
+        let mods = self.section(b"MODS");
+        let pool = self.pool()?;
+        if !is_packed {
+            bail!(
+                "indexed zpkg cannot be loaded from bytes alone (scattered .zbc need \
+                 the package directory); load it by path"
+            );
+        }
+
+        let sigs = sigs
+            .map(|sec| read_sigs(sec, pool, true)) // zpkg 0.2+ always has is_static in SIGS
+            .transpose()?
+            .unwrap_or_default();
+        let mods = mods.ok_or_else(|| anyhow::anyhow!("packed zpkg missing MODS section"))?;
+        read_mods_section(mods, pool, &sigs)
+    }
+}
+
+pub fn read_zpkg_meta(data: &[u8]) -> Result<ZpkgInfo> {
+    ZpkgReader::new(data)?.metadata()
+}
+
+/// Decode every inner module from a binary zpkg, returning `(Module, namespace)` pairs.
+pub fn read_zpkg_modules(data: &[u8]) -> Result<Vec<(Module, String)>> {
+    ZpkgReader::new(data)?.modules()
 }
 
 // ── zpkg section decoders ─────────────────────────────────────────────────────
@@ -120,28 +127,53 @@ pub(super) fn read_nspc_list(sec: &[u8], pool: &[String]) -> Result<Vec<String>>
 }
 
 pub(super) fn read_deps_section(sec: &[u8], pool: &[String]) -> Result<Vec<ZpkgDep>> {
-    let mut c = Cursor::new(sec);
-    let count = c.read_u32()? as usize;
-    let mut deps = Vec::with_capacity(count);
-    for _ in 0..count {
-        let file_idx = c.read_u32()?;
-        let ns_count = c.read_u16()? as usize;
-        let mut namespaces = Vec::with_capacity(ns_count);
-        for _ in 0..ns_count {
-            namespaces.push(pool_str_owned(pool, c.read_u32()?)?);
-        }
-        let sym_count = c.read_u32()? as usize;
-        let mut symbols = Vec::with_capacity(sym_count);
-        for _ in 0..sym_count {
-            symbols.push(pool_str_owned(pool, c.read_u32()?)?);
-        }
+    let records = dependency_records(sec)?;
+    let mut deps = Vec::with_capacity(records.len());
+    for record in records {
+        let record = record?;
         deps.push(ZpkgDep {
-            file: pool_str_owned(pool, file_idx)?,
-            namespaces,
-            symbols,
+            file: pool_str_owned(pool, record.file)?,
+            namespaces: pool_indices(record.namespaces)
+                .map(|index| pool_str_owned(pool, index)).collect::<Result<_>>()?,
+            symbols: pool_indices(record.symbols)
+                .map(|index| pool_str_owned(pool, index)).collect::<Result<_>>()?,
         });
     }
     Ok(deps)
+}
+
+struct DependencyRecord<'a> {
+    file: u32,
+    namespaces: &'a [u8],
+    symbols: &'a [u8],
+}
+
+fn dependency_records(sec: &[u8]) -> Result<impl ExactSizeIterator<Item = Result<DependencyRecord<'_>>>> {
+    let mut c = Cursor::new(sec);
+    let count = c.read_u32()?;
+    Ok((0..count).map(move |_| {
+        let file = c.read_u32()?;
+        let ns_count = u32::from(c.read_u16()?);
+        let namespaces = read_index_bytes(&mut c, ns_count)?;
+        let sym_count = c.read_u32()?;
+        let symbols = read_index_bytes(&mut c, sym_count)?;
+        Ok(DependencyRecord {
+            file,
+            namespaces,
+            symbols,
+        })
+    }))
+}
+
+fn read_index_bytes<'a>(cursor: &mut Cursor<'a>, count: u32) -> Result<&'a [u8]> {
+    if count as usize > cursor.remaining() / 4 {
+        bail!("unexpected end of data");
+    }
+    cursor.read_bytes(count as usize * 4)
+}
+
+fn pool_indices(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
+    bytes.chunks_exact(4).map(|id| u32::from_le_bytes(id.try_into().unwrap()))
 }
 
 /// Decode the MODS section of a packed zpkg into one entry per inner
@@ -278,6 +310,26 @@ func_index: rustc_hash::FxHashMap::default(),
 
 // ── Zpkg namespace fast-scan ──────────────────────────────────────────────────
 
+/// Discover a named candidate with the same version and metadata validation
+/// as the full reader, materializing STRS entries only for its namespaces.
+pub fn read_zpkg_candidate_namespaces(data: &[u8]) -> Result<Vec<String>> {
+    let package = ZpkgReader::new(data)?;
+    package.section(b"META").map(read_meta_section).transpose()?;
+    let mut max_dependency_index = None;
+    if let Some(sec) = package.section(b"DEPS") {
+        for record in dependency_records(sec)? {
+            let record = record?;
+            // All dependency references are valid if their largest index fits.
+            max_dependency_index = max_dependency_index.into_iter()
+                .chain(std::iter::once(record.file))
+                .chain(pool_indices(record.namespaces))
+                .chain(pool_indices(record.symbols))
+                .max();
+        }
+    }
+    read_namespaces(package.section(b"STRS"), package.section(b"NSPC"), max_dependency_index)
+}
+
 /// Read only the namespaces from a binary zpkg (fast path for dependency scanning).
 pub fn read_zpkg_namespaces(data: &[u8]) -> Result<Vec<String>> {
     if data.len() < 16 { bail!("zpkg file too short") }
@@ -285,19 +337,25 @@ pub fn read_zpkg_namespaces(data: &[u8]) -> Result<Vec<String>> {
 
     let sec_count = u16::from_le_bytes([data[10], data[11]]);
     let dir = read_directory(data, sec_count)?;
+    read_namespaces(get_section(data, &dir, b"STRS"), get_section(data, &dir, b"NSPC"), None)
+}
 
-    let indices = match get_section(data, &dir, b"NSPC") {
+fn read_namespaces(strs: Option<&[u8]>, nspc: Option<&[u8]>, max_dep: Option<u32>) -> Result<Vec<String>> {
+    let indices = match nspc {
         Some(sec) => {
             let mut cursor = Cursor::new(sec);
             let count = cursor.read_u32()?;
-            (0..count).map(|_| cursor.read_u32()).collect::<Result<Vec<_>>>()?
+            pool_indices(read_index_bytes(&mut cursor, count)?).collect::<Vec<_>>()
         }
         None => Vec::new(),
     };
-    match get_section(data, &dir, b"STRS") {
-        Some(sec) => read_strs_at(sec, &indices),
-        None => indices.into_iter().map(|index| pool_str_owned(&[], index)).collect(),
+    if let Some(sec) = strs {
+        return read_strs_at(sec, &indices, max_dep);
     }
+    if let Some(index) = indices.first().copied().or(max_dep) {
+        bail!("string pool index {} out of range", index);
+    }
+    Ok(Vec::new())
 }
 
 

@@ -46,7 +46,7 @@ use instr_decode::*;
 use zpkg::*;
 
 pub use sidecar::{ZbcSidecarData, ZpkgSidecarData, read_build_id, parse_zbc_sidecar, parse_zpkg_sidecar};
-pub use zpkg::{ZpkgInfo, read_zpkg_meta, read_zpkg_modules, read_zpkg_namespaces};
+pub use zpkg::{ZpkgInfo, ZpkgReader, read_zpkg_meta, read_zpkg_modules, read_zpkg_namespaces, read_zpkg_candidate_namespaces};
 pub use zpkg_index::{
     ZpkgFileEntry, read_zpkg_impl_pairs, read_zpkg_file_entries,
 };

@@ -3,6 +3,7 @@ use crate::zpkg::index::NameIndex;
 use std::sync::Arc;
 use crate::object::{FieldSlot, TypeDesc};
 use crate::metadata::Module;
+use crate::metadata::ids::type_table::TypeTable;
 
 // ── TypeDesc registry ─────────────────────────────────────────────────────────
 
@@ -567,7 +568,16 @@ fn apply_iface_slots(vtable_index: &mut NameIndex, own_iface_slots: &[(Box<str>,
 pub fn try_fixup_inheritance(
     registry: &mut FxHashMap<String, Arc<TypeDesc>>,
 ) -> usize {
-    try_fixup_inheritance_with_erased_bases(registry, &Default::default())
+    try_fixup_inheritance_after_publication(registry, None)
+}
+
+/// Reuse comparisons from a converged exact-base pass when both descriptors
+/// still match its published versions.
+pub(crate) fn try_fixup_inheritance_after_publication(
+    registry: &mut FxHashMap<String, Arc<TypeDesc>>,
+    checked: Option<&TypeTable>,
+) -> usize {
+    try_fixup_inheritance_inner(registry, &Default::default(), checked)
 }
 
 /// Compose a missing constructed base from its erased layout only after the loader
@@ -575,6 +585,14 @@ pub fn try_fixup_inheritance(
 pub(crate) fn try_fixup_inheritance_with_erased_bases(
     registry: &mut FxHashMap<String, Arc<TypeDesc>>,
     erased_bases: &rustc_hash::FxHashSet<String>,
+) -> usize {
+    try_fixup_inheritance_inner(registry, erased_bases, None)
+}
+
+fn try_fixup_inheritance_inner(
+    registry: &mut FxHashMap<String, Arc<TypeDesc>>,
+    erased_bases: &rustc_hash::FxHashSet<String>,
+    checked: Option<&TypeTable>,
 ) -> usize {
     // ── Phase 1: immutable scan — compute new layouts without mutating anything.
     type MergedLayout = (Vec<FieldSlot>, NameIndex, Vec<(String, String)>, NameIndex);
@@ -595,6 +613,9 @@ pub(crate) fn try_fixup_inheritance_with_erased_bases(
     let clear_flag = clearable_flags(registry, erased_bases);
     for (name, td) in registry.iter() {
         let Some(base) = storage_base(td, registry, erased_bases) else { continue; };
+        if checked.is_some_and(|table| table.is_current(td) && table.is_current(base)) {
+            continue;
+        }
         if !needs_fixup(td, base) {
             continue;
         }

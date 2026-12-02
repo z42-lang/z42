@@ -59,9 +59,14 @@ pub(super) fn read_strs(sec: &[u8]) -> Result<Vec<String>> {
 
 /// Decode requested entries in caller order. Even unrequested entries are
 /// validated so discovery rejects the same broken string pools as full loading.
-pub(super) fn read_strs_at(sec: &[u8], indices: &[u32]) -> Result<Vec<String>> {
+pub(super) fn read_strs_at(
+    sec: &[u8],
+    indices: &[u32],
+    max_dependency_index: Option<u32>,
+) -> Result<Vec<String>> {
     let mut reader = StringPoolReader::new(sec)?;
-    if let Some(index) = indices.iter().find(|&&index| index >= reader.count) {
+    if let Some(index) = indices.iter().copied().chain(max_dependency_index)
+        .find(|&index| index >= reader.count) {
         bail!("string pool index {} out of range", index);
     }
     let mut order: Vec<_> = indices.iter().copied().enumerate().collect();
