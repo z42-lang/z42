@@ -184,6 +184,10 @@ public sealed class BoundStaticGet : BoundExpr {
         this.Span = span; this.ClassName = className; this.FieldName = fieldName; this._t = t;
         this.IsProp = false; this.PropSetter = ""; this.PropBacking = ""; this.OwnerType = null; this.OwnerCt = null;
     }
+    internal void BindOwnerInstance(Z42InstantiatedType owner, Z42Type memberType) {
+        this.OwnerType = owner;
+        this._t = memberType;
+    }
     public override Z42Type Type() { return this._t; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitStaticGet(this, d); }
     public override string Dump() { return "(static-get " + this.ClassName + "." + this.FieldName + " :" + this._t.Name() + ")"; }

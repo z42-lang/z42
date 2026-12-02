@@ -176,7 +176,7 @@ class GateStage {
     }
 }
 
-GateStage[] _gateStages(bool noBuild) {
+GateStage[] _gateStages(bool noBuild, string[] benchProjects = null) {
     return new GateStage[]{
         new GateStage("", "build wave (debug vm + regen)", () => _gateBuildWave(noBuild)),
         new GateStage("rust-units", "rust units (lib tests + test-target build)", "rust", () => _testRuntimeUnits()),
@@ -190,7 +190,8 @@ GateStage[] _gateStages(bool noBuild) {
         new GateStage("toolchain", "toolchain [Test]", "z42", () => _testToolchainCore("", true, "", false)),
         // 只验 benchmark 语料能跑；时间回归由 bench-pr.yml 的 A/B 判定。
         new GateStage("bench", "stdlib [Benchmark]", "z42",
-            () => _testLibCore("bench", _allUnitProjects(_root(), "bench"), true, "", "4", "interp", null, "", "", "")),
+            () => _testLibCore("bench", benchProjects == null ? _allUnitProjects(_root(), "bench") : benchProjects,
+                true, "", "4", "interp", null, "", "", "")),
         new GateStage("targets", "manifest targets ([[test]] + [[example]])", "z42", () => _gateTargets()),
         new GateStage("examples", "examples (learn book transcripts)", "z42", () => _gateExamples()),
         new GateStage("docs", "docs (relative links)", () => _testDocs(_root())),
@@ -259,10 +260,10 @@ int _runGateStages(GateStage[] stages, string skip, List<StageTiming> log) {
 }
 
 // 顺序、首败短路、skip 与只读列表均消费同一张 stage 表。
-int _testAll(bool noBuild, string skip) {
+int _testAll(bool noBuild, string skip, string[] benchProjects = null) {
     Stopwatch sw = _procStart("test");
     List<StageTiming> log = new List<StageTiming>();
-    int rc = _runGateStages(_gateStages(noBuild), skip, log);
+    int rc = _runGateStages(_gateStages(noBuild, benchProjects), skip, log);
     if (rc != 0) { return rc; }
     Console.WriteLine("\n✅ GREEN — all stages passed");
     _stageSummary(log, sw.Elapsed().TotalMilliseconds());

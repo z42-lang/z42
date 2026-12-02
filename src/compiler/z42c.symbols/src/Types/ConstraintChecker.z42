@@ -410,7 +410,7 @@ public sealed partial class ConstraintChecker {
         }
         if (b.HasTypeParamRef) {
             int j = this._indexOfName(pnames, pc, b.TypeParamRef);
-            if (j >= 0 && j < argCount && !this._satisfiesParamRef(symbols, arg, args[j])) {
+            if (j >= 0 && j < argCount && !this._satisfiesParamRef(symbols, arg, args[j], caller)) {
                 this._err(arg, pn, b.TypeParamRef, ownerName, sp);
             }
         }
@@ -669,7 +669,10 @@ public sealed partial class ConstraintChecker {
     }
 
     // where U : T —— U 的实参须在名义类型关系上可赋给 T 的实参。
-    private bool _satisfiesParamRef(SymbolTable symbols, Z42Type arg, Z42Type other) {
+    private bool _satisfiesParamRef(SymbolTable symbols, Z42Type arg, Z42Type other, TypeEnv caller) {
+        if (caller != null && arg is Z42GenericParamType && other is Z42GenericParamType) {
+            return ConstraintChecker._satisfiesForwardedParamRef(caller, arg.Name(), other.Name());
+        }
         // fix-iface-satisfaction-gaps #2：未解析型参 / error / unknown 放行（同 _satisfiesBase / _satisfiesInterface）。
         if ((arg is Z42GenericParamType) || (arg is Z42ErrorType) || (arg is Z42UnknownType)) { return true; }
         if (other is Z42ClassType || other is Z42InstantiatedType) {

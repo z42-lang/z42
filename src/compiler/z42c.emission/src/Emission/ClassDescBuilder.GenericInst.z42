@@ -164,17 +164,35 @@ public sealed partial class ClassDescBuilder {
         StrMap subst = ClassDescBuilder._instSubstOf(cdef, instName);
         IrClassDesc template = this._classDesc(cdef, HandlerRegistry.HasRecord(rawDef), null);
         IrClassDesc desc = valueDesc == null ? this._instClassDescIn(instName, cdef, subst, template) : valueDesc;
-        this._specializeStatics(desc, template, subst, rawDef, model);
+        this._specializeStatics(instName, desc, template, subst, rawDef, model);
         this._declSyms = prevDecl;
         return desc;
     }
 
-    private void _specializeStatics(IrClassDesc desc, IrClassDesc template, StrMap subst, Decl rawDef,
+    private void _specializeStatics(string instName, IrClassDesc desc, IrClassDesc template, StrMap subst, Decl rawDef,
                                     SemanticModel declarationModel) {
         desc.StaticFields = template.StaticFields;
         desc.StaticFieldCount = template.StaticFieldCount;
+        Z42InstantiatedType instance = null;
+        if (desc.StaticFieldCount > 0 && this._scope().FirstUnionDeclaration != null) {
+            instance = this._g.Layouts.PreparedUnionHost(instName);
+        }
+        ClassArgsMap args = instance == null ? null : new ClassArgsMap(instance);
         for (int i = 0; i < desc.StaticFieldCount; i = i + 1) {
             IrFieldDesc field = desc.StaticFields[i];
+            if (args != null) {
+                string symbolName = field.Name;
+                var symbol = instance.Def.Fields.Get(symbolName) as FieldSymbol;
+                if (symbol == null && symbolName.StartsWith("__prop_")) {
+                    symbol = instance.Def.Fields.Get(symbolName.Substring(7)) as FieldSymbol;
+                }
+                if (PackedUnion.IsDependentField(instance.Def, symbol)) {
+                    Z42Type type = TypeSubst.Apply(symbol.FieldType, args);
+                    string storage = this._noteUnionFieldStorage(instance.Def, symbol, type);
+                    if (storage != "") { field.Type = storage; }
+                    continue;
+                }
+            }
             var typeArg = subst.Get(field.Type) as StrBox;
             if (typeArg != null) { field.Type = typeArg.Value; }
         }

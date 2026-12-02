@@ -61,6 +61,12 @@ pub(crate) fn write_layout(
 fn write_embedded_gaps(c: &Cells, base: usize, layout: &StructTypeLayout, bytes: &[u8]) -> Result<()> {
     ensure!(layout.size == bytes.len() && base.checked_add(layout.size).is_some_and(|end| end <= c.len()),
         "invalid embedded struct image size");
+    for_each_embedded_gap(layout, |gap| {
+        c.copy_in(base + gap.start, &bytes[gap]);
+    })
+}
+
+fn for_each_embedded_gap(layout: &StructTypeLayout, mut visit: impl FnMut(std::ops::Range<usize>)) -> Result<()> {
     let mut occupied = SmallVec::<[(usize, usize); 8]>::new();
     occupied.extend(layout.ref_offsets.iter().map(|&off| (off as usize, off as usize + 8)));
     occupied.extend(layout.embedded_unions.iter().map(|region| {
@@ -71,10 +77,33 @@ fn write_embedded_gaps(c: &Cells, base: usize, layout: &StructTypeLayout, bytes:
     let mut cursor = 0;
     for (start, end) in occupied {
         ensure!(end <= layout.size, "struct reference exceeds storage");
-        if cursor < start { c.copy_in(base + cursor, &bytes[cursor..start]); }
+        if cursor < start { visit(cursor..start); }
         cursor = cursor.max(end);
     }
-    c.copy_in(base + cursor, &bytes[cursor..]);
+    if cursor < layout.size { visit(cursor..layout.size); }
+    Ok(())
+}
+
+pub(crate) fn clear_embedded_range(
+    c: &Cells, index: usize, count: usize, layout: &StructTypeLayout,
+) -> Result<()> {
+    let end = index.checked_add(count).ok_or_else(|| anyhow::anyhow!("struct clear range overflow"))?;
+    ensure!(end.checked_mul(layout.size).is_some_and(|end| end <= c.len()), "invalid embedded struct clear range");
+    if count == 0 { return Ok(()); }
+    let mut gaps = SmallVec::<[std::ops::Range<usize>; 8]>::new();
+    for_each_embedded_gap(layout, |gap| gaps.push(gap))?;
+    for element in index..end {
+        let base = element * layout.size;
+        for gap in &gaps {
+            ensure!(c.clear_bytes(base + gap.start, gap.len()), "invalid embedded struct primitive gap");
+        }
+        for &offset in &layout.ref_offsets {
+            ref_word::store_word_recorded(c, base + offset as usize, 0);
+        }
+        for region in &layout.embedded_unions {
+            union_blob::clear(c, base + region.offset as usize, &region.plan)?;
+        }
+    }
     Ok(())
 }
 
@@ -242,7 +271,8 @@ pub(crate) fn clear_range(c: &Cells, index: usize, count: usize, size: usize,
     if cursor < size {
         anyhow::ensure!(c.clear_strided_bytes(base + cursor, count, size, size - cursor), "invalid struct primitive tail");
     }
-    ref_word::clear_struct_refs(c, base, count, size, ref_offsets);
+    // SAFETY: the full range and every reference offset were checked above.
+    unsafe { ref_word::clear_struct_refs(c, base, count, size, ref_offsets); }
     Ok(())
 }
 

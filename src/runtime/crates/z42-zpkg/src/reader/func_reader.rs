@@ -26,12 +26,16 @@ pub(super) const UNRESOLVED_TOKEN:  u32 = 0xFFFF_FFFF;
 
 pub(super) struct IdMap<'a> {
     pool: &'a [String],
-    local_funcs:   Vec<String>,
-    local_classes: Vec<String>,
+    local_funcs: Vec<&'a str>,
+    local_classes: Vec<&'a str>,
 }
 
 impl<'a> IdMap<'a> {
-    pub(super) fn for_v1(pool: &'a [String], local_funcs: Vec<String>, local_classes: Vec<String>) -> Self {
+    pub(super) fn for_v1(
+        pool: &'a [String],
+        local_funcs: Vec<&'a str>,
+        local_classes: Vec<&'a str>,
+    ) -> Self {
         Self { pool, local_funcs, local_classes }
     }
 
@@ -43,7 +47,7 @@ impl<'a> IdMap<'a> {
             return pool_str_owned(self.pool, token - IMPORT_BASE_TOKEN);
         }
         self.local_funcs.get(token as usize)
-            .cloned()
+            .map(|name| (*name).to_owned())
             .ok_or_else(|| anyhow::anyhow!(
                 "zbc 1.0 method token {} out of range (local_funcs len {})",
                 token, self.local_funcs.len()))
@@ -57,7 +61,7 @@ impl<'a> IdMap<'a> {
             return pool_str_owned(self.pool, token - IMPORT_BASE_TOKEN);
         }
         self.local_classes.get(token as usize)
-            .cloned()
+            .map(|name| (*name).to_owned())
             .ok_or_else(|| anyhow::anyhow!(
                 "zbc 1.0 type token {} out of range (local_classes len {})",
                 token, self.local_classes.len()))
@@ -198,29 +202,15 @@ pub(super) fn rebuild_string_pool(global: &[String], funcs: &mut [Function]) -> 
     let mut seen: HashMap<u32, u32> = HashMap::new();
     let mut local: Vec<String> = Vec::new();
 
-    for func in funcs.iter() {
-        for block in &func.blocks {
-            for instr in &block.instructions {
-                if let Instruction::ConstStr { idx, .. } = instr {
-                    if !seen.contains_key(idx) {
-                        let s = global.get(*idx as usize).cloned().unwrap_or_default();
-                        let local_idx = local.len() as u32;
-                        seen.insert(*idx, local_idx);
-                        local.push(s);
-                    }
-                }
-            }
-        }
-    }
-
-    // Remap in-place
-    for func in funcs.iter_mut() {
+    for func in funcs {
         for block in &mut func.blocks {
             for instr in &mut block.instructions {
                 if let Instruction::ConstStr { idx, .. } = instr {
-                    if let Some(&new_idx) = seen.get(idx) {
-                        *idx = new_idx;
-                    }
+                    *idx = *seen.entry(*idx).or_insert_with_key(|&global_idx| {
+                        let local_idx = local.len() as u32;
+                        local.push(global.get(global_idx as usize).cloned().unwrap_or_default());
+                        local_idx
+                    });
                 }
             }
         }

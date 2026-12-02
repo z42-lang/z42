@@ -71,7 +71,7 @@ methodof(Demo.Api.Handle)              // owner 可以是限定名
 | 结果类型 | `Std.Type` | `Std.Reflection.MethodInfo` |
 | 解析时机 | 编译期 | 编译期（重载决议全部在绑定期完成） |
 | 位置限制 | 无 | 无（attribute 实参、普通代码一视同仁） |
-| 相等 | **值相等**：按 `FullName` 比，`typeof(T) == typeof(T)` 为 `true` | 同左：按 FQ 方法名比，`methodof(X.M) == methodof(X.M)` 为 `true` |
+| 值相等 | 按运行时类型身份 | 按方法声明、闭合声明类型及方法类型实参 |
 | 对象身份 | 每次求值**新建**（`ReferenceEquals` 为 `false`） | 同左 |
 
 两条都是刻意保持对称的：单给一边加会让两个号称对称的特性行为不一致。
@@ -108,7 +108,7 @@ C# 和 Java 都否决过这个特性，**原因不在语言、在元数据格式
 
 **z42 不受这个约束**：z42 的 attribute 不走常量 blob，走**工厂函数**——编译器把 attribute 的
 实参 AST 原样塞进一个合成的 `__attr$…()` 函数体里编译，元数据里只存 `(attrTypeName,
-factoryFuncName)` 两个字符串，运行时 `GetCustomAttributes` 调该函数把对象造出来。
+factoryFuncName)` 两个字符串，运行时 `GetAttributes` 调该函数把对象造出来。
 实参的**载体**因此是表达式，而不是一张预定义的常量类型表——这正是差别所在。
 
 ⇒ `methodof` 只需要是一个合法表达式，**元数据侧零工作、零格式 bump**。

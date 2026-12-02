@@ -214,8 +214,8 @@ pub(super) fn read_mods_section(
         // Phase 3 S3c: zpkg 0.2+ inner modules are v1.0; IdMap always v1.0.
         let id_map = IdMap::for_v1(
             pool,
-            sigs_slice.iter().map(|s| s.name.clone()).collect(),
-            classes.iter().map(|c| c.name.clone()).collect(),
+            sigs_slice.iter().map(|s| s.name.as_str()).collect(),
+            classes.iter().map(|c| c.name.as_str()).collect(),
         );
         let func_bodies = read_func(func_data, pool, &id_map)?;
         let mut dbug_entries = if dbug_len > 0 {

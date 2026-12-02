@@ -2,36 +2,56 @@ namespace Z42.Symbols;
 
 public sealed partial class ConstraintChecker {
     private static bool _satisfiesForwardedInterface(TypeEnv caller, string parameter, Z42InterfaceType required) {
-        SymbolTable symbols = caller.Symbols;
-        var method = symbols.FindMethodConstraints(caller.EnclosingMethod);
-        int methodIndex = caller.MethodParamIndexOf(parameter);
-        if (methodIndex >= 0) {
-            return method != null && ConstraintChecker._hasForwardedInterface(symbols, method.Method, null,
-                methodIndex, required, null);
-        }
-        int classIndex = caller.ClassParamIndexOf(parameter);
-        if (classIndex < 0) { return true; }
-
-        string key = caller.ImplTarget != null ? caller.ImplTarget.Fqn()
-            : symbols.ClassConstraintKey(symbols.ScopeNs, caller.ClassName, caller.ClassTypeParamCount);
-        ConstraintSet owner = symbols.GetConstraints(key);
-        ITypeParamMap aliases = owner == null ? null : ConstraintChecker._implAliases(caller, owner);
-        return ConstraintChecker._hasForwardedInterface(symbols, owner, method == null ? null : method.Owner,
-            classIndex, required, aliases);
+        int slot = ConstraintChecker._callerParamSlot(caller, parameter);
+        return slot < 0 || ConstraintChecker._hasForwardedBound(caller, slot, -1, required);
     }
 
-    private static bool _hasForwardedInterface(SymbolTable symbols, ConstraintSet declared, ConstraintSet refined,
-                                               int parameter, Z42InterfaceType required, ITypeParamMap aliases) {
+    private static bool _satisfiesForwardedParamRef(TypeEnv caller, string parameter, string upper) {
+        int slot = ConstraintChecker._callerParamSlot(caller, parameter);
+        int upperSlot = ConstraintChecker._callerParamSlot(caller, upper);
+        if (slot < 0 || upperSlot < 0 || slot == upperSlot) { return true; }
+        int classCount = caller.ClassTypeParamCount;
+        // Type parameter references resolve within the constraint set that declares them.
+        if ((slot < classCount) != (upperSlot < classCount)) { return false; }
+        return ConstraintChecker._hasForwardedBound(caller, slot, upperSlot, null);
+    }
+
+    private static int _callerParamSlot(TypeEnv caller, string parameter) {
+        int methodIndex = caller.MethodParamIndexOf(parameter);
+        return methodIndex >= 0 ? caller.ClassTypeParamCount + methodIndex : caller.ClassParamIndexOf(parameter);
+    }
+
+    private static bool _hasForwardedBound(TypeEnv caller, int slot, int upperSlot, Z42InterfaceType required) {
+        SymbolTable symbols = caller.Symbols;
+        var method = symbols.FindMethodConstraints(caller.EnclosingMethod);
+        int classCount = caller.ClassTypeParamCount;
+        if (slot >= classCount) {
+            int upperMethodSlot = upperSlot < 0 ? -1 : upperSlot - classCount;
+            return method != null && ConstraintChecker._walkForwardedBounds(symbols, method.Method, null,
+                slot - classCount, upperMethodSlot, required, null);
+        }
+
+        string key = caller.ImplTarget != null ? caller.ImplTarget.Fqn()
+            : symbols.ClassConstraintKey(symbols.ScopeNs, caller.ClassName, classCount);
+        ConstraintSet owner = symbols.GetConstraints(key);
+        ITypeParamMap aliases = owner == null || required == null ? null : ConstraintChecker._implAliases(caller, owner);
+        return ConstraintChecker._walkForwardedBounds(symbols, owner, method == null ? null : method.Owner,
+            slot, upperSlot, required, aliases);
+    }
+
+    private static bool _walkForwardedBounds(SymbolTable symbols, ConstraintSet declared, ConstraintSet refined,
+                                             int parameter, int upperSlot, Z42InterfaceType required, ITypeParamMap aliases) {
         bool[] seen = null;
         int[] pending = null;
         int head = 0;
         int tail = 0;
         int slot = parameter;
         while (true) {
+            if (slot == upperSlot) { return true; }
             var original = ConstraintChecker._bundleAt(declared, slot);
             var refinement = ConstraintChecker._bundleAt(refined, slot);
-            if (ConstraintChecker._impliesInterface(symbols, refinement, required)
-                || ConstraintChecker._impliesInterface(symbols, original, required, aliases)) { return true; }
+            if (required != null && (ConstraintChecker._impliesInterface(symbols, refinement, required)
+                || ConstraintChecker._impliesInterface(symbols, original, required, aliases))) { return true; }
 
             // Resolve each edge in its declaring set. Both class sets use target slot order,
             // even when an impl block gives those slots different names.

@@ -210,7 +210,7 @@ public sealed class IrGen {
         if (this.Layouts != null && this.Layouts.InstDiffersFromDef(instName)) { return true; }
         if (this.Layouts == null) { return false; }
         Z42ClassType owner = this.Layouts.OwnerOf(instName);
-        return (this._symbols.FirstUnionDeclaration != null && PackedUnion.HasDependentFields(owner))
+        return (this._symbols.FirstUnionDeclaration != null && PackedUnion.HasDependentFields(owner, true))
             || IrGen.DefHasStaticState(owner);
     }
 

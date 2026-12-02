@@ -1,0 +1,7 @@
+namespace Demo.DependentCaller;
+
+void Forward<T, U>(T parent, U child) {
+    Demo.DependentMethods.Rules.Need(parent, child);
+}
+
+void Main() { }

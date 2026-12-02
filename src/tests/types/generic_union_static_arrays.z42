@@ -1,0 +1,144 @@
+namespace GenericUnionStaticArrays;
+
+union Value<T> { Empty, Present(T) }
+
+class Item {
+    internal int Id;
+    internal Item(int id) { Id = id; }
+}
+
+class Watch { internal WeakHandle Weak; }
+
+struct Shared<T> {
+    internal static int Count = 11;
+    internal static Value<T> Field;
+    internal static Value<T> Current { get; set; }
+    internal static Value<T>[] Values = null;
+    internal static Value<T>[] History { get; set; }
+}
+
+struct Slot<T> {
+    internal int Marker;
+    internal Value<T>[] Values;
+    internal Value<T>[] History { get; set; }
+}
+
+class Cache<T> {
+    internal Value<T>[] Values;
+    internal Value<T>[] History { get; set; }
+}
+
+class DerivedCache<T> : Cache<T> { internal int Marker; }
+
+class AritySlot { internal static int Current; }
+class AritySlot<T> { internal static Value<T> Current { get; set; } }
+
+void CheckClosedStatics() {
+    Assert.True(Shared<int>.Field is Value.Empty);
+    Assert.True(Shared<int>.Current is Value.Empty);
+    Assert.True(Shared<long>.Field is Value.Empty);
+    Assert.True(Shared<long>.Current is Value.Empty);
+    Assert.Equal(11, Shared<int>.Count);
+    Assert.Equal(11, Shared<long>.Count);
+
+    Shared<int>.Field = Value<int>.Present(19);
+    Shared<int>.Current = Shared<int>.Field;
+    Shared<long>.Field = Value<long>.Present(0x100000000L);
+    Shared<long>.Current = Shared<long>.Field;
+    Shared<long>.Field = Value<long>.Empty;
+
+    Assert.True(Shared<int>.Field is Value.Present(19));
+    Assert.True(Shared<int>.Current is Value.Present(19));
+    Assert.True(Shared<long>.Field is Value.Empty);
+    Assert.True(Shared<long>.Current is Value.Present(0x100000000L));
+
+    AritySlot.Current = 47;
+    Assert.True(AritySlot<int>.Current is Value.Empty);
+    AritySlot<int>.Current = Value<int>.Present(53);
+    Assert.True(AritySlot<int>.Current is Value.Present(53));
+    Assert.Equal(47, AritySlot.Current);
+}
+
+void CheckArrays() {
+    Assert.True(Shared<int>.Values == null);
+    Assert.True(Shared<int>.History == null);
+    var cache = new DerivedCache<int>();
+    Assert.True(cache.Values == null);
+    Assert.True(cache.History == null);
+    cache.Marker = 23;
+    cache.Values = new Value<int>[2];
+    cache.Values[0] = Value<int>.Present(29);
+    Assert.True(cache.Values[1] is Value.Empty);
+    cache.History = cache.Values;
+
+    var slot = new Slot<int>();
+    Assert.True(slot.Values == null);
+    Assert.True(slot.History == null);
+    slot.Marker = 31;
+    slot.Values = cache.History;
+    slot.History = slot.Values;
+    var copy = slot;
+    copy.History[1] = Value<int>.Present(37);
+    Assert.True(slot.Values[1] is Value.Present(37));
+    Assert.Equal(31, copy.Marker);
+    Assert.Equal(23, cache.Marker);
+
+    Shared<int>.Values = slot.Values;
+    Shared<int>.History = Shared<int>.Values;
+    Assert.True(Shared<int>.History[0] is Value.Present(29));
+    Assert.True(Shared<int>.History[1] is Value.Present(37));
+    Assert.True(Shared<Item>.Values == null);
+    Assert.True(Shared<Item>.History == null);
+}
+
+void FillStatic(Watch watch) {
+    var item = new Item(41);
+    watch.Weak = WeakHandle.MakeWeak(item);
+    Shared<Item>.Field = Value<Item>.Present(item);
+    Shared<Item>.Current = Shared<Item>.Field;
+}
+
+void FillArray(Watch watch) {
+    var item = new Item(43);
+    watch.Weak = WeakHandle.MakeWeak(item);
+    var slot = new Slot<Item>();
+    slot.Values = new Value<Item>[2];
+    slot.Values[0] = Value<Item>.Present(item);
+    slot.History = slot.Values;
+    Array.CopyRange(slot.History, 0, slot.History, 1, 1);
+    Shared<Item>.History = slot.History;
+}
+
+void RequireItem(Value<Item> value, int id) {
+    if (value is Value.Present(item)) { Assert.Equal(id, item.Id); }
+    else { Assert.True(false); }
+}
+
+void RequireStatic() { RequireItem(Shared<Item>.Current, 41); }
+
+void RequireArray() { RequireItem(Shared<Item>.History[1], 43); }
+
+void CheckGC() {
+    var watch = new Watch();
+    FillStatic(watch);
+    Shared<Item>.Field = Value<Item>.Empty;
+    GC.ForceCollect();
+    RequireStatic();
+    Shared<Item>.Current = Value<Item>.Empty;
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) == null);
+
+    FillArray(watch);
+    Shared<Item>.History[0] = Value<Item>.Empty;
+    GC.ForceCollect();
+    RequireArray();
+    Shared<Item>.History[1] = Value<Item>.Empty;
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) == null);
+}
+
+void Main() {
+    CheckClosedStatics();
+    CheckArrays();
+    CheckGC();
+}

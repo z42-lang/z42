@@ -118,11 +118,14 @@ impl Drop for PinnedValues<'_> {
 
 pub(crate) fn clear(cells: &Cells, base: usize, layout: &UnionLayoutDesc) -> Result<()> {
     let size = layout.root().size as usize;
+    ensure!(base.checked_add(size).is_some_and(|end| end <= cells.len()), "inline union clear exceeds storage");
     let _guard = lock(cells, base, size);
     walk(layout, |offset, width| tag_in_cells(cells, base + offset, width), |offset, _| {
         ref_word::store_word_recorded(cells, base + offset, 0);
     })?;
-    ensure!(cells.clear_prims(base, size, 1), "inline union clear exceeds storage");
+    // The lock keeps the old tag and payload together until every active
+    // reference is cleared. The remaining zero writes can use aligned chunks.
+    ensure!(cells.clear_bytes(base, size), "inline union clear exceeds storage");
     Ok(())
 }
 

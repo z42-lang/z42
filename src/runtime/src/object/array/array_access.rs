@@ -27,15 +27,10 @@ impl ArrayObj {
                     .ok_or_else(|| anyhow::anyhow!("missing struct array layout"))?;
                 if self.inline_union_layout().is_some() {
                     self.clear_inline_unions(index, length, layout)?;
+                } else if layout.embedded_unions.is_empty() {
+                    struct_blob::clear_range(&cells, index, length, layout.size, &layout.ref_offsets)?;
                 } else {
-                    if layout.embedded_unions.is_empty() {
-                        struct_blob::clear_range(&cells, index, length, layout.size, &layout.ref_offsets)?;
-                    } else {
-                        let zero = vec![0; layout.size];
-                        for element in index..index + length {
-                            struct_blob::write_layout(&cells, element * layout.size, layout, &zero, &[], &mut |_| {})?;
-                        }
-                    }
+                    struct_blob::clear_embedded_range(&cells, index, length, layout)?;
                 }
             }
             _ => return Ok(false),

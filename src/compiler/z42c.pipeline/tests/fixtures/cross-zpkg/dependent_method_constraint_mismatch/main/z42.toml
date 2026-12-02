@@ -1,0 +1,8 @@
+[project]
+name = "demo.dependent-method-app"
+version = "0.1.0"
+kind = "exe"
+pack = true
+
+[dependencies]
+"demo.dependent-method" = "0.1.0"
