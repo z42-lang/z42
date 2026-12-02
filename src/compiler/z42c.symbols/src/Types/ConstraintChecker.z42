@@ -668,7 +668,7 @@ public sealed partial class ConstraintChecker {
         return false;
     }
 
-    // where U : T —— U 的实参须可赋给 T 的实参（同名 / 子类 / **类实现接口** / 数值拓宽）。
+    // where U : T —— U 的实参须在名义类型关系上可赋给 T 的实参。
     private bool _satisfiesParamRef(SymbolTable symbols, Z42Type arg, Z42Type other) {
         // fix-iface-satisfaction-gaps #2：未解析型参 / error / unknown 放行（同 _satisfiesBase / _satisfiesInterface）。
         if ((arg is Z42GenericParamType) || (arg is Z42ErrorType) || (arg is Z42UnknownType)) { return true; }
