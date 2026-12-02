@@ -95,9 +95,9 @@ void Main() { Environment.Exit(new App().Invoke(Environment.GetCommandLineArgs()
 |------|------|
 | 参数名 | `name:` 显式给；否则字段名转 kebab-case（`NoBuild` → `--no-build`） |
 | 字段类型 | `bool` = flag；`string` / `int` / `long` / `double` / enum = 单值；`string[]` = 可重复 option / 变长参数 |
-| choices | `choices:` 显式给；enum 字段自动取成员名（kebab-case），帮助里显示 `{a|b}`，不在其中报错并给建议 |
+| choices | `choices:` 显式给；enum 字段自动取成员名（kebab-case），帮助里显示 `{a|b}`，不在其中报错并给建议；数组的每一项都要满足 choices |
 | 别名 | `[Option(alias: …)]` 给 option 额外 long 名；`AddCommand(child, aliases)` 给子命令别名 |
-| 必填 | `required: true`（option / argument 默认都可选；bool 不能必填） |
+| 必填 | `required: true`（option / argument 默认都可选；bool 不能必填）；可重复 option 至少出现一次，变长尾参至少有一个值 |
 | 全局 | `[Option(global: true)]`：所在命令整棵子树都认，子命令前后皆可写 |
 | 透传 | `[Argument(passthrough: true)] string[]`：固定参数之后的 token 原样收集（`run <app> …`） |
 | 运行期才知道的 | attribute 实参只能是常量；choices / 帮助要现算时用 `AddOption<T>` / `AddArgument<T>`（见下） |

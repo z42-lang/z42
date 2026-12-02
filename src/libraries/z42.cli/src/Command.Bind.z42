@@ -68,6 +68,7 @@ internal sealed class _CommandBinding {
         }
         if (option.Kind == _ParamType.KStrings) {
             string[] values = parsed.GetRepeatedOption(option.Name);
+            if (option.Choices != null) { _ParamType.CheckChoices(option.Display(), values, option.Choices); }
             return values.Length > 0 ? new _PendingValue(true, values) : _PendingValue.Unset;
         }
         if (parsed.WasOptionSet(option.Name)) {
@@ -92,6 +93,7 @@ internal sealed class _CommandBinding {
             Argument argument = this._parameters.Arguments[i];
             if (argument.Kind == _ParamType.KStrings) {
                 string[] values = parsed.VariadicValues();
+                if (argument.Choices != null) { _ParamType.CheckChoices(argument.Display(), values, argument.Choices); }
                 this._arguments[i] = values.Length > 0 ? new _PendingValue(true, values) : _PendingValue.Unset;
             } else {
                 this._arguments[i] = position < parsed.PositionalCount()

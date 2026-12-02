@@ -92,8 +92,9 @@ public partial class ArgParser {
     private int      _positionalCount;
 
     // 变长尾参：最后一个 positional 槽，收集全部剩余 positional（含 `--` 之后的 token）。
-    // 不占 _positionalCount 的固定槽；不参与必填校验（0 个也合法）。
+    // 不占 _positionalCount 的固定槽；必填时至少需要一个尾参。
     private bool     _hasVariadic;
+    private bool     _variadicRequired;
     private string   _variadicName;
     private string   _variadicHelp;
     // 变长槽是否为透传：固定槽填满后，余下 token 不再识别选项、原样收集。
@@ -128,6 +129,7 @@ public partial class ArgParser {
         this._positionalOptional = new bool[8];
         this._positionalCount = 0;
         this._hasVariadic   = false;
+        this._variadicRequired = false;
         this._variadicName  = "";
         this._variadicHelp  = "";
         this._variadicPassthrough = false;
@@ -219,14 +221,18 @@ public partial class ArgParser {
     ///
     /// 默认值固定 ""，help 自动追加 " (repeatable)"。
     public void AddRepeatedOption(string longName, string shortName, string help) {
+        this.AddRepeatedOption(longName, shortName, help, false);
+    }
+
+    internal void AddRepeatedOption(string longName, string shortName, string help, bool required) {
         this.ValidateLongName(longName);
         this.ValidateShortName(shortName);
         this.EnsureOptionCap();
         this._optionLongs[this._optionCount]    = longName;
         this._optionShorts[this._optionCount]   = shortName;
-        this._optionHelps[this._optionCount]    = help + " (repeatable)";
+        this._optionHelps[this._optionCount]    = help + (required ? " (repeatable, required)" : " (repeatable)");
         this._optionDefaults[this._optionCount] = "";
-        this._optionRequired[this._optionCount] = false;
+        this._optionRequired[this._optionCount] = required;
         this._optionRepeated[this._optionCount] = true;
         this._optionEnvVars[this._optionCount]  = "";
         this._optionCount = this._optionCount + 1;
@@ -294,14 +300,24 @@ public partial class ArgParser {
     /// 收集固定槽填满后的**全部剩余** positional（含 `--` 之后的 token），用 `ParseResult.VariadicValues()` 取回。
     /// 变长槽不参与必填校验（0 个也合法）；help 的 USAGE 渲染为 `[name...]`。
     public void AddVariadicPositional(string name, string help) {
+        this.AddVariadicPositional(name, help, false, false);
+    }
+
+    internal void AddVariadicPositional(string name, string help, bool required, bool passthrough) {
         if (this._hasVariadic) {
             throw new CliException("AddVariadicPositional: only one variadic positional allowed ('" +
                 this._variadicName + "' already declared)");
         }
+        if (required && this._positionalCount > 0 && this._positionalOptional[this._positionalCount - 1]) {
+            throw new CliException("required positional '" + name +
+                "' cannot follow an optional positional");
+        }
         this.ValidatePositionalName(name);
-        this._hasVariadic  = true;
+        this._hasVariadic = true;
         this._variadicName = name;
         this._variadicHelp = help;
+        this._variadicRequired = required;
+        this._variadicPassthrough = passthrough;
     }
 
     /// 注册透传尾参（必须是最后一个 positional）。
@@ -309,8 +325,7 @@ public partial class ArgParser {
     /// 固定槽填满后，余下全部 token 原样收进变长槽——不再识别 `-h` / option / `--`，用 `ParseResult.VariadicValues()` 取回。
     /// 与 `AddVariadicPositional` 互斥（同一个变长槽）。
     public void AddPassthrough(string name, string help) {
-        this.AddVariadicPositional(name, help);
-        this._variadicPassthrough = true;
+        this.AddVariadicPositional(name, help, false, true);
     }
 
     /// 是否声明了透传尾参（`AddPassthrough`）。

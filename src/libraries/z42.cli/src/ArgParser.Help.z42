@@ -42,9 +42,8 @@ public partial class ArgParser {
             p = p + 1;
         }
         if (this._hasVariadic) {
-            sb.Append(" [");
-            sb.Append(this._variadicName);
-            sb.Append("...]");
+            sb.Append(" ");
+            this._AppendVariadicLabel(sb);
         }
         return sb.ToString();
     }
@@ -129,11 +128,17 @@ public partial class ArgParser {
             i = i + 1;
         }
         if (this._hasVariadic) {
-            sb.Append("    [");
-            sb.Append(this._variadicName);
-            sb.Append("...]    ");
+            sb.Append("    ");
+            this._AppendVariadicLabel(sb);
+            sb.Append("    ");
             sb.Append(this._variadicHelp);
             sb.Append("\n");
         }
+    }
+
+    private void _AppendVariadicLabel(StringBuilder sb) {
+        sb.Append(this._variadicRequired ? "<" : "[");
+        sb.Append(this._variadicName);
+        sb.Append(this._variadicRequired ? "...>" : "...]");
     }
 }
