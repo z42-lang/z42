@@ -2,8 +2,10 @@ namespace Std.Cli;
 
 /// `Command` 的 partial 碎片，负责解析结果的转换与提交。
 public partial class Command {
-    /// 把一次命中的解析结果绑定到各层命令，返回目标命令（`Resolve` 的结果须 IsMatch）。
-    /// 参数转换与校验全部成功后才更新字段与参数对象。转换或校验失败时保留上次绑定状态。
+    /// 把解析结果绑定到命令路径，返回目标命令。
+    ///
+    /// `res` 必须是 `Resolve` 返回的命中结果（`IsMatch()` 为真）。
+    /// 参数转换与校验通过后才更新字段和参数对象。失败时保留上次绑定状态。
     public Command Bind(CommandResolution res) {
         string[] path = res.Path();
         _CommandBinding[] bindings = new _CommandBinding[path.Length + 1];
