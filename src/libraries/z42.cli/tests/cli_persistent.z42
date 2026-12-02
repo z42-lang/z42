@@ -139,3 +139,86 @@ void test_nested_layers_independent() {
     Assert.Equal("RV", res.PersistentOption("root-opt"));
     Assert.Equal("MV", res.PersistentOption("mid-opt"));
 }
+
+[Test]
+void test_nested_leaf_retains_option_values_that_look_global() {
+    var root = new SubcommandRouter("tool", "");
+    root.AddPersistentFlag("quiet", "q", "");
+    root.AddPersistentAlias("quiet", "silent");
+    var group = new SubcommandRouter("tool group", "");
+    group.AddPersistentOption("format", "f", "", "text");
+    var leaf = new ArgParser("tool group send", "");
+    leaf.AddRepeatedOption("value", "x", "");
+    leaf.AddAlias("value", "raw");
+    group.Add("send", "", leaf, new string[]{ "s" });
+    root.AddRouter("group", "", group);
+
+    CommandResolution result = root.Resolve(new string[]{
+        "group", "-f", "json", "s", "--raw", "--silent", "-x", "--format", "-x", "-q"
+    });
+    Assert.True(result.IsMatch());
+    Assert.Equal("send", result.Path()[1]);
+    Assert.False(result.PersistentFlag("quiet"));
+    Assert.Equal("json", result.PersistentOption("format"));
+    string[] values = result.Result().GetRepeatedOption("value");
+    Assert.Equal(3, values.Length);
+    Assert.Equal("--silent", values[0]);
+    Assert.Equal("--format", values[1]);
+    Assert.Equal("-q", values[2]);
+}
+
+[Test]
+void test_only_unconsumed_separator_stops_global_options() {
+    var root = new SubcommandRouter("tool", "");
+    root.AddPersistentFlag("quiet", "q", "");
+    var leaf = new ArgParser("tool send", "");
+    leaf.AddOption("value", "x", "", "");
+    leaf.AddVariadicPositional("rest", "");
+    root.Add("send", "", leaf);
+
+    CommandResolution result = root.Resolve(new string[]{ "send", "-x", "--", "-q", "--", "--quiet" });
+    Assert.True(result.PersistentFlag("quiet"));
+    Assert.Equal("--", result.Result().GetOption("value"));
+    Assert.Equal("--quiet", result.Result().VariadicValues()[0]);
+    Assert.Equal(1, result.Result().VariadicValues().Length);
+}
+
+[Test]
+void test_default_action_consumes_option_value_before_global_lookup() {
+    var root = new SubcommandRouter("tool", "");
+    root.AddPersistentFlag("quiet", "q", "");
+    root.Add("send", "", new ArgParser("tool send", ""));
+    var defaults = new ArgParser("tool", "");
+    defaults.AddOption("value", "x", "", "");
+    root.SetDefault(defaults, "default action");
+
+    CommandResolution result = root.Resolve(new string[]{ "--value", "--quiet" });
+    Assert.True(result.IsMatch());
+    Assert.False(result.PersistentFlag("quiet"));
+    Assert.Equal("--quiet", result.Result().GetOption("value"));
+}
+
+[Test]
+void test_routed_help_keeps_globals_in_scope() {
+    SubcommandRouter root = _root();
+    CommandResolution result = root.Resolve(new string[]{ "--help", "--toolchain", "/sdk" });
+    Assert.True(result.IsHelp());
+    Assert.Equal("/sdk", result.PersistentOption("toolchain"));
+}
+
+[Test]
+void test_ancestor_short_option_keeps_priority_in_leaf() {
+    var root = new SubcommandRouter("tool", "");
+    root.AddPersistentFlag("verbose", "v", "");
+    var group = new SubcommandRouter("tool group", "");
+    group.AddPersistentFlag("verify", "v", "");
+    var leaf = new ArgParser("tool group send", "");
+    leaf.AddFlag("validate", "v", "");
+    group.Add("send", "", leaf);
+    root.AddRouter("group", "", group);
+
+    CommandResolution result = root.Resolve(new string[]{ "group", "send", "-v" });
+    Assert.True(result.PersistentFlag("verbose"));
+    Assert.False(result.PersistentFlag("verify"));
+    Assert.False(result.Result().GetFlag("validate"));
+}

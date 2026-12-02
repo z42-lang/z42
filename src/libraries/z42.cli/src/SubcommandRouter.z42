@@ -3,8 +3,8 @@ namespace Std.Cli;
 /// 子命令路由：每个子命令要么是叶子 ArgParser，要么是嵌套 SubcommandRouter。
 ///
 /// 除名字外可挂**别名**（`ls` / `list` 同槽，路由后归一为正名）；同名或别名互撞在
-/// 注册期抛 CliException（不再静默覆盖）。`AddPersistent*` 声明的全局旗标会在路由前
-/// 从 argv 任意位置剥出（子命令前后皆可，多层各管各的子树）；`SetDefault` 给节点挂
+/// 注册期抛 CliException（不再静默覆盖）。`AddPersistent*` 声明的全局旗标在路由和解析时识别
+/// （子命令前后皆可，多层各管各的子树）；`SetDefault` 给节点挂
 /// 默认动作（argv 为空或首 token 是 flag 且不匹配任何子命令时执行；本层帮助附其选项）。未知子命令在
 /// 编辑距离足够近时附 `(did you mean '...')` 建议。
 public sealed class SubcommandRouter {
@@ -21,7 +21,7 @@ public sealed class SubcommandRouter {
     string[] _aliasJoined;
     int _count;
     int _capacity;
-    // 本层 persistent（跨子命令全局）旗标的解析器；懒建。剥出逻辑见 ArgParser.StripDeclared。
+    // 本层 persistent（跨子命令全局）旗标的解析器；懒建。
     ArgParser _persistent;
     // 本层默认动作（argv 为空 / 首 token 是 flag 且不命中任何子命令时整段交给它解析）。
     ArgParser _defaultParser;
@@ -85,9 +85,9 @@ public sealed class SubcommandRouter {
         this._count = this._count + 1;
     }
 
-    /// 声明本层跨子命令全局 flag：Resolve 先把它从 argv 任意位置（子命令前后皆可）剥出，
-    /// 剩余 token 才进路由。
+    /// 声明本层跨子命令全局 flag（子命令前后皆可）。
     ///
+    /// 选项消费的取值、`--` 之后的 token 和透传叶子的尾参由所属解析器处理。
     /// 多层可各自声明（各管各的子树，根层优先取值）。
     /// 取值用 `CommandResolution.PersistentFlag` / `PersistentOption`。
     public void AddPersistentFlag(string longName, string shortName, string help) {
@@ -97,7 +97,7 @@ public sealed class SubcommandRouter {
 
     /// 声明本层跨子命令全局 option（`--name v` / `--name=v` / `-s v` / `-sv`）。
     ///
-    /// 剥离与取值语义同 `AddPersistentFlag`。
+    /// 作用域与取值语义同 `AddPersistentFlag`。
     public void AddPersistentOption(string longName, string shortName, string help, string defaultValue) {
         this.EnsurePersistent();
         this._persistent.AddOption(longName, shortName, help, defaultValue);
@@ -186,7 +186,7 @@ public sealed class SubcommandRouter {
     /// 单层 sugar：只看 argv[0]，命中叶子返回 `SubcommandMatch`。
     ///
     /// 其余情形（argv 为空 / argv[0] 是 `--help` / `-h` / 名字不认识）一律返回
-    /// null。不处理嵌套子命令，也不处理 persistent 剥离与默认动作。
+    /// null。不处理嵌套子命令，也不处理全局选项与默认动作。
     public SubcommandMatch? Match(string[] argv) {
         if (argv.Length == 0) return null;
         string first = argv[0];
@@ -204,102 +204,66 @@ public sealed class SubcommandRouter {
 
     /// 推荐入口：递归下钻整棵命令树，返回三态互斥的 `CommandResolution`。
     ///
-    /// IsMatch / IsHelp / IsUnknown 恰好一个为真。本层 persistent 旗标先从 argv
-    /// 任意位置剥出（见 `AddPersistentFlag`）；叶子 `ArgParser.Parse` 的 option
-    /// 级错误（未知 flag / 缺值 / 缺 positional）以 `CliException` 向上透传。
-    public CommandResolution Resolve(string[] argvIn) {
-        ParseResult persistent = null;
-        string[] argv = argvIn;
+    /// IsMatch / IsHelp / IsUnknown 恰好一个为真。全局选项按命令路径识别，
+    /// 选项及其取值作为一个单元消费。叶子的参数错误以 `CliException` 向上透传。
+    public CommandResolution Resolve(string[] argv) { return this.ResolveFrom(argv, 0, null); }
+
+    private CommandResolution ResolveFrom(string[] argv, int index, _PersistentScope? inherited) {
+        _PersistentScope? scope = inherited;
+        _PersistentScope? local = null;
         if (this._persistent != null) {
-            _StripOutcome s = this._persistent.StripDeclared(argvIn, this.PassthroughBoundary(argvIn));
-            argv = s.Kept;
-            persistent = s.Result;
+            local = new _PersistentScope(this._persistent, inherited);
+            scope = local;
         }
-        CommandResolution res = this.ResolveStripped(argv);
-        res.AttachPersistent(persistent);
-        return res;
+        CommandResolution result = this.ResolveAt(argv, index, scope);
+        if (local != null) { result.AttachPersistent(local.Result); }
+        return result;
     }
 
-    // 透传边界：沿 argv 模拟路由（跳过沿途各层已声明的 persistent token），命中透传叶子
-    // （`AddPassthrough`）时返回其命令名之后的下标——那之后的 token 原样归该叶子，
-    // 任何一层的全局旗标都不剥；路径上没有透传叶子返回 argv.Length。
-    private int PassthroughBoundary(string[] argv) {
-        SubcommandRouter cur = this;
-        ArgParser[] known = new ArgParser[argv.Length + 1];   // 路径深度 ≤ argv 长度
-        int kn = 0;
-        if (cur._persistent != null) { known[kn] = cur._persistent; kn = kn + 1; }
-        int i = 0;
-        while (i < argv.Length) {
-            string t = argv[i];
-            if (t == "--") { return argv.Length; }
-            if (t.Length >= 2 && t.CharAt(0) == '-') {
-                i = _RouterUtil.SkipDeclared(known, kn, argv, i);
-                continue;
-            }
-            int e = cur.FindEntry(t);
-            if (e < 0) { return argv.Length; }
-            if (!cur._isRouter[e]) {
-                return cur._parsers[e].HasPassthrough() ? i + 1 : argv.Length;
-            }
-            cur = cur._childRouters[e];
-            if (cur._persistent != null) { known[kn] = cur._persistent; kn = kn + 1; }
-            i = i + 1;
+    private CommandResolution ResolveAt(string[] argv, int index, _PersistentScope? scope) {
+        while (scope != null && index < argv.Length) {
+            int next = scope.Consume(argv, index);
+            if (next < 0) { break; }
+            index = next;
         }
-        return argv.Length;
-    }
-
-    // persistent 剥离后的路由主体。
-    private CommandResolution ResolveStripped(string[] argv) {
-        if (argv.Length == 0) {
-            if (this._defaultParser != null) {
-                return this.ResolveDefault(argv);
-            }
+        if (index == argv.Length) {
+            if (this._defaultParser != null) { return this.ResolveDefault(argv, index, scope); }
             return CommandResolution.Help(this.HelpText());
         }
-        string first = argv[0];
+        string first = argv[index];
         if (first == "-h" || first == "--help") {
+            if (scope != null) { scope.ConsumeRemaining(argv, index + 1); }
             return CommandResolution.Help(this.HelpText());
         }
-        int i = this.FindEntry(first);
-        if (i >= 0) {
-            int n = argv.Length - 1;
-            string[] rest = new string[n];
-            int j = 0;
-            while (j < n) { rest[j] = argv[j + 1]; j = j + 1; }
-            if (this._isRouter[i]) {
-                SubcommandRouter child = this._childRouters[i];
-                CommandResolution childRes = child.Resolve(rest);
-                return childRes.Prepend(this._names[i]);
-            }
-            ParseResult pr = this._parsers[i].Parse(rest);
-            CommandResolution leaf;
-            if (pr.ShowHelp()) {
-                leaf = CommandResolution.Help(this._parsers[i].HelpText());
-            } else {
-                leaf = CommandResolution.Match(pr);
-            }
-            return leaf.Prepend(this._names[i]);
-        }
-        // 默认动作：首 token 是 flag 且不命中任何子命令 → 整段交给默认 parser
-        // （`xtask test --no-build` 形态）。非 flag 的未知 token 仍走 unknown。
+        int entry = this.FindEntry(first);
+        if (entry >= 0) { return this.ResolveChild(entry, argv, index + 1, scope); }
+        // 非全局选项可选择默认动作。未知命令名保留原有的诊断。
         if (this._defaultParser != null && first.Length >= 1 && first.CharAt(0) == '-') {
-            return this.ResolveDefault(argv);
+            return this.ResolveDefault(argv, index, scope);
         }
+        if (scope != null && first != "--") { scope.ConsumeRemaining(argv, index + 1); }
         string suggest = _Suggest.Nearest(first, this.CommandCandidates());
         string msg = this._programName + ": unknown command '" + first + "'";
-        if (suggest != null) {
-            msg = msg + " (did you mean '" + suggest + "'?)";
-        }
+        if (suggest != null) { msg = msg + " (did you mean '" + suggest + "'?)"; }
         return CommandResolution.Unknown(msg, this.HelpText());
     }
 
-    // 整段 argv 交给默认 parser；其中出现 `-h` / `--help` 时给本层帮助（含默认动作的选项）。
-    private CommandResolution ResolveDefault(string[] argv) {
-        ParseResult pr = this._defaultParser.Parse(argv);
-        if (pr.ShowHelp()) {
-            return CommandResolution.Help(this.HelpText());
+    private CommandResolution ResolveChild(int entry, string[] argv, int index, _PersistentScope? scope) {
+        CommandResolution result;
+        if (this._isRouter[entry]) {
+            result = this._childRouters[entry].ResolveFrom(argv, index, scope);
+        } else {
+            ArgParser parser = this._parsers[entry];
+            // 透传叶子自命令名之后接管 argv，连固定位置参数之前的本地选项也归它。
+            ParseResult parsed = parser.ParseFrom(argv, index, parser.HasPassthrough() ? null : scope);
+            result = parsed.ShowHelp() ? CommandResolution.Help(parser.HelpText()) : CommandResolution.Match(parsed);
         }
-        return CommandResolution.Match(pr);
+        return result.Prepend(this._names[entry]);
+    }
+
+    private CommandResolution ResolveDefault(string[] argv, int index, _PersistentScope? scope) {
+        ParseResult parsed = this._defaultParser.ParseFrom(argv, index, scope);
+        return parsed.ShowHelp() ? CommandResolution.Help(this.HelpText()) : CommandResolution.Match(parsed);
     }
 
     // 拼写建议候选：全部正名 + 别名（展平）。
@@ -449,17 +413,6 @@ static class _RouterUtil {
         return false;
     }
 
-    /// 越过 argv[i]：被某个已知 persistent parser 声明则连同取值一起越过，否则只越过这一个 token。
-    public static int SkipDeclared(ArgParser[] known, int kn, string[] argv, int i) {
-        int k = 0;
-        while (k < kn) {
-            int end = known[k].DeclaredTokenEnd(argv, i);
-            if (end >= 0) { return end; }
-            k = k + 1;
-        }
-        return i + 1;
-    }
-
     /// 别名数组连写成一段（空数组 → ""）。
     public static string JoinAliases(string[] aliases) {
         string s = "";
@@ -470,5 +423,35 @@ static class _RouterUtil {
             i = i + 1;
         }
         return s;
+    }
+}
+
+// 一次 Resolve 中的全局选项作用域，结果随命令路径回卷。
+internal sealed class _PersistentScope {
+    private ArgParser _parser;
+    private _PersistentScope? _parent;
+    internal ParseResult Result;
+
+    internal _PersistentScope(ArgParser parser, _PersistentScope? parent) {
+        this._parser = parser;
+        this._parent = parent;
+        this.Result = parser.NewResult();
+    }
+
+    internal int Consume(string[] argv, int index) {
+        _PersistentScope? parent = this._parent;
+        if (parent != null) {
+            int next = parent.Consume(argv, index);
+            if (next >= 0) { return next; }
+        }
+        return this._parser.ConsumeDeclared(argv, index, this.Result);
+    }
+
+    // 帮助和未知命令结果也携带已激活作用域的全局选项。
+    internal void ConsumeRemaining(string[] argv, int index) {
+        while (index < argv.Length && argv[index] != "--") {
+            int next = this.Consume(argv, index);
+            index = next >= 0 ? next : index + 1;
+        }
     }
 }

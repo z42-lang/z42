@@ -1,0 +1,57 @@
+namespace Z42CliResolveBench;
+
+using Std.Cli;
+using Std.Harness;
+
+enum Mode { Interp, Jit, Both }
+
+class Root : Command {
+    [Option(global: true, shortName: "v")] public bool Verbose;
+
+    public Root() : base("tool", "development tool") {}
+}
+
+class Group : Command {
+    [Option] public bool NoBuild;
+    [Option(shortName: "j")] public int Jobs = 1;
+    [Option] public Mode ExecutionMode = Mode.Both;
+
+    public Group(string name) : base(name, "run checks") {
+        this.SetDefaultAction("run all checks");
+    }
+}
+
+class Suite : Command {
+    [Option(shortName: "j")] public int Jobs = 1;
+    [Option] public Mode ExecutionMode = Mode.Both;
+    [Argument(required: true)] public string Target = "";
+
+    public Suite() : base("suite", "run one suite") {}
+}
+
+void resolve_and_bind(Bencher b, int groups) {
+    Root root = new Root();
+    for (int i = 0; i < groups; i = i + 1) {
+        Group group = new Group("check-" + i.ToString());
+        group.AddCommand(new Suite(), new string[]{ "s" });
+        root.AddCommand(group);
+    }
+    string[] argv = new string[]{ "check-0", "s", "--execution-mode", "jit", "-j2", "src", "-v" };
+    Suite suite = (Suite)root.Bind(root.Resolve(argv));
+    Assert.True(root.Verbose);
+    Assert.True(suite.ExecutionMode == Mode.Jit);
+    Assert.Equal(2, suite.Jobs);
+    Assert.Equal("src", suite.Target);
+
+    b.iter(() => { GC.KeepAlive(root.Bind(root.Resolve(argv))); });
+}
+
+[Benchmark]
+void cli_resolve_small_tree(Bencher b) {
+    resolve_and_bind(b, 1);
+}
+
+[Benchmark]
+void cli_resolve_wide_tree(Bencher b) {
+    resolve_and_bind(b, 24);
+}

@@ -67,7 +67,7 @@ public class Argument {
 
     internal void SetValue(object v) { this._value = v; this._isSet = true; }
 
-    internal void SetRaw(string raw) {
-        this.SetValue(_ParamType.Convert(this.Kind, this.ValueType, raw, this.EffectiveChoices(), this.Display()));
+    internal object ConvertRaw(string raw) {
+        return _ParamType.Convert(this.Kind, this.ValueType, raw, this.EffectiveChoices(), this.Display());
     }
 }

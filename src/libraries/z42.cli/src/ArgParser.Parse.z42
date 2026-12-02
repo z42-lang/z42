@@ -9,12 +9,13 @@ public partial class ArgParser {
     // ── Parse ────────────────────────────────────────────────────────────
 
     /// 解析 argv（不含 program name），返回 ParseResult；失败抛 CliException。
-    public ParseResult Parse(string[] argv) {
-        ParseResult r = this._InitParseResult();
-        // sawSeparator 置位（遇到 `--`）后一切 token 都走 positional 路径，
-        // 不再识别 -h / option / 负数回退——那是「值就是长得像选项」的唯一表达方式。
+    public ParseResult Parse(string[] argv) { return this.ParseFrom(argv, 0, null); }
+
+    internal ParseResult ParseFrom(string[] argv, int idx, _PersistentScope? scope) {
+        ParseResult r = this.NewResult();
+        // 只有作为独立 token 遇到的 `--` 才切换到位置参数模式。
+        // 选项及其取值由同一个解析器一次消费。
         bool sawSeparator = false;
-        int idx = 0;
         while (idx < argv.Length) {
             string a = argv[idx];
             if (this._variadicPassthrough && r._positionalCount >= this._positionalCount) {
@@ -33,13 +34,13 @@ public partial class ArgParser {
                     idx = idx + 1;
                     continue;
                 }
-                if (a.Length >= 2 && a.CharAt(0) == '-' && a.CharAt(1) == '-') {
-                    idx = this.ParseLong(a, argv, idx, r);
-                    continue;
-                }
                 if (a.Length >= 2 && a.CharAt(0) == '-') {
-                    // short flag/option；ParseShort 返回 -1 表示「负数字面量回退为 positional」
-                    int next = this.ParseShort(a, argv, idx, r);
+                    int next = scope == null ? -1 : scope.Consume(argv, idx);
+                    if (next < 0) {
+                        next = a.CharAt(1) == '-' ? this.ParseLong(a, argv, idx, r, false)
+                                                  : this.ParseShort(a, argv, idx, r, false);
+                    }
+                    // ParseShort 返回 -1 时，负数字面量按位置参数处理。
                     if (next >= 0) {
                         idx = next;
                         continue;
@@ -55,7 +56,7 @@ public partial class ArgParser {
     }
 
     // 按声明表初始化一份 ParseResult（flag/option 全默认、extras 槽、positional 空槽、变长存储）。
-    private ParseResult _InitParseResult() {
+    internal ParseResult NewResult() {
         ParseResult r = new ParseResult();
         r._flagLongs  = new string[this._flagCount];
         r._flagValues = new bool[this._flagCount];
@@ -167,8 +168,17 @@ public partial class ArgParser {
         }
     }
 
+    // 全局 parser 只消费本作用域声明的选项，诊断和赋值复用普通 parser。
+    internal int ConsumeDeclared(string[] argv, int idx, ParseResult result) {
+        string token = argv[idx];
+        if (token.Length < 2 || token.CharAt(0) != '-' || token == "--" ||
+            token == "-h" || token == "--help") { return -1; }
+        if (token.CharAt(1) == '-') { return this.ParseLong(token, argv, idx, result, true); }
+        return this.ParseShort(token, argv, idx, result, true);
+    }
+
     // 解析 --long 或 --long=value 或 --long value
-    private int ParseLong(string a, string[] argv, int idx, ParseResult r) {
+    private int ParseLong(string a, string[] argv, int idx, ParseResult r, bool declaredOnly) {
         // 切割 = 形式
         string name = "";
         string value = "";
@@ -208,6 +218,7 @@ public partial class ArgParser {
             this._SetOption(r, oi, val);
             return nextIdx;
         }
+        if (declaredOnly) { return -1; }
         // Pass-through unknown options if extras allowed.
         if (this._allowExtras) {
             ArgParser._AppendExtra(r, a);
@@ -221,7 +232,7 @@ public partial class ArgParser {
         throw new CliException("unknown option '--" + name + "'");
     }
 
-    private int ParseShort(string a, string[] argv, int idx, ParseResult r) {
+    private int ParseShort(string a, string[] argv, int idx, ParseResult r, bool declaredOnly) {
         string name = a.Substring(1, a.Length - 1);
         int fi = this.FindFlagByShort(name);
         if (fi >= 0) {
@@ -241,6 +252,7 @@ public partial class ArgParser {
         if (name.Length > 1 && this._AttachedShortValue(name, r)) {
             return idx + 1;
         }
+        if (declaredOnly) { return -1; }
         // 负数字面量回退：`-1` / `-2.5` 在「非已注册 option 且还有 positional 容量」时
         // 按 positional 处理；返回 -1 让调用方走 positional 路径。放在簇路径之前——
         // 否则 `-12` 会被簇校验当未知短名抛掉；extras 开启时仍优先透传。
