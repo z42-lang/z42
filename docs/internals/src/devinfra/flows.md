@@ -31,6 +31,7 @@ tracked diff 与未跟踪文件的内容。配置在解析时将 CRLF 规范为 
 提交模式还要求工作区干净。计划不携带可直接信任的任意 Shell，命令从当前配置重新推导。
 
 `test changed [base]` 与 `test --changed <base>` 直接消费 `FlowPlan`：一次读取配置、一次规划，再分别取得本地命令或 gate stage 的补集。
+若本地计划已运行完整的 `test e2e`，它会负责 cross-zpkg 和 multi-exe，两套夹具各跑一次。仅修改夹具时仍运行对应的单套命令。
 配置按每次操作读取；workspace 归属缓存仅存活于本次规划中。Git 读取由 `common/git.z42` 共用，成员归属在 `flow/owners.z42`，stage 键从 GREEN 执行注册表取得。
 开发增量验证不代替合并前的完整 `xtask test`。
 

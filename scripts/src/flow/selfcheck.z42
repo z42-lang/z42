@@ -116,6 +116,18 @@ void _checkChangedPlans(FlowConfig cfg) {
     _gateAssert(commands.Length == 2 && _strIn(commands, "xtask test stdlib z42.core") && _strIn(commands, "xtask test runtime"), "owner commands deduplicate and keep runtime outside GREEN");
     string skip = _flowSkipStages(cfg, mixed);
     _gateAssert(!_skipHas(skip, "stdlib") && !_skipHas(skip, "rust-units") && _skipHas(skip, "compiler"), "mixed inputs use the same stage union as CI");
+    string crossFile = "src/compiler/z42c.pipeline/tests/fixtures/cross-zpkg/example/main/src/Main.z42";
+    string multiFile = "src/compiler/z42c.pipeline/tests/fixtures/multi-exe/example/Main.z42";
+    FlowPlan fixtures = _flowSelect(cfg, new string[]{ crossFile, multiFile }, root);
+    string[] fixtureCommands = _flowLocalCommands(cfg, fixtures);
+    _gateAssert(_strIn(fixtureCommands, "xtask test e2e --dir cross-zpkg")
+        && _strIn(fixtureCommands, "xtask test e2e --dir multi-exe"), "fixture-only changes keep both focused commands");
+    FlowPlan e2e = _flowSelect(cfg, new string[]{ crossFile, "src/tests/classes/example.z42", multiFile }, root);
+    string[] e2eCommands = _flowLocalCommands(cfg, e2e);
+    string[] e2eStages = _flowStages(cfg, e2e);
+    _gateAssert(_strIn(e2eCommands, "xtask test e2e") && !_strIn(e2eCommands, "xtask test e2e --dir cross-zpkg")
+        && !_strIn(e2eCommands, "xtask test e2e --dir multi-exe"), "full local e2e subsumes both fixture commands");
+    _gateAssert(_strIn(e2eStages, "cross-zpkg") && _strIn(e2eStages, "multi-exe"), "local deduplication keeps the selected CI fixture stages");
     foreach (var member in new string[]{ "z42c.emission", "z42.package", "z42.scripting" }) {
         FlowPlan plan = _flowSelect(cfg, new string[]{ "src/compiler/" + member + "/tests/unit/a.z42" }, root);
         _gateAssert(String.Join(",", _flowStages(cfg, plan)) == "compiler,stdlib", "compiler private tests keep both discovery formats");

@@ -113,8 +113,9 @@ void test_class_to_ancestor_iface_still_ok() {
 void test_unrelated_ifaces_must_error() {
     string src = "namespace D; interface IB { } interface IOther { }"
         + " class T2 { void M(IOther o) { IB b = o; } }";
-    Assert.Equal(1, SemanticDump.ErrorCount(src));
-    Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+    var srcDiags = FrontEnd.Check(src, "<input>", null).Diags;
+    Assert.Equal(1, srcDiags.ErrorCount());
+    Assert.Equal("E0402", srcDiags.Get(0).Code);
 }
 
 // **反方向**：父接口赋给子接口是下转，隐式不成立（对齐 C#，要写 cast）。
@@ -123,8 +124,9 @@ void test_unrelated_ifaces_must_error() {
 void test_base_to_derived_iface_must_error() {
     string src = "namespace D; interface IB { } interface ID : IB { }"
         + " class T2 { void M(IB b) { ID d = b; } }";
-    Assert.Equal(1, SemanticDump.ErrorCount(src));
-    Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+    var srcDiags = FrontEnd.Check(src, "<input>", null).Diags;
+    Assert.Equal(1, srcDiags.ErrorCount());
+    Assert.Equal("E0402", srcDiags.Get(0).Code);
 }
 
 // 🔴 **静默错值那条**：实参不同的同名泛型接口此前被判成同一个类型、零诊断放行。
@@ -133,8 +135,9 @@ void test_base_to_derived_iface_must_error() {
 void test_instantiated_iface_diff_args_must_error() {
     string src = "namespace D; interface IBox<T> { T Get(); }"
         + " class T2 { void M(IBox<string> s) { IBox<int> i = s; } }";
-    Assert.Equal(1, SemanticDump.ErrorCount(src));
-    Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+    var srcDiags = FrontEnd.Check(src, "<input>", null).Diags;
+    Assert.Equal(1, srcDiags.ErrorCount());
+    Assert.Equal("E0402", srcDiags.Get(0).Code);
 }
 
 // 沿继承链上溯时同样要比实参：ID<int> 的祖先是 IB<int>，不是 IB<string>。
@@ -151,8 +154,9 @@ void test_generic_iface_wrong_type_arg_must_error() {
 void test_impl_return_contravariance_must_error() {
     string src = "namespace D; interface IB { } interface ID : IB { } interface IFac { ID Make(); }"
         + " class Fac : IFac { public IB Make() { return null; } }";
-    Assert.Equal(1, SemanticDump.ErrorCount(src));
-    Assert.Equal("E0412", SemanticDump.FirstErrorCode(src));
+    var srcDiags = FrontEnd.Check(src, "<input>", null).Diags;
+    Assert.Equal(1, srcDiags.ErrorCount());
+    Assert.Equal("E0412", srcDiags.Get(0).Code);
 }
 
 [Test]
@@ -180,10 +184,12 @@ void test_closed_interface_ref_arguments_require_the_same_type() {
     string callWithAnimal = " void Call(IOut<Animal> x) { Take(ref x); }";
     string widen = context + takeAnimal + callWithCat;
     string narrow = context + takeCat + callWithAnimal;
-    Assert.Equal(1, SemanticDump.ErrorCount(widen));
-    Assert.Equal("E0402", SemanticDump.FirstErrorCode(widen));
-    Assert.Equal(1, SemanticDump.ErrorCount(narrow));
-    Assert.Equal("E0402", SemanticDump.FirstErrorCode(narrow));
+    var widenDiags = FrontEnd.Check(widen, "<input>", null).Diags;
+    Assert.Equal(1, widenDiags.ErrorCount());
+    Assert.Equal("E0402", widenDiags.Get(0).Code);
+    var narrowDiags = FrontEnd.Check(narrow, "<input>", null).Diags;
+    Assert.Equal(1, narrowDiags.ErrorCount());
+    Assert.Equal("E0402", narrowDiags.Get(0).Code);
     Assert.Equal(0, SemanticDump.ErrorCount(context + takeAnimal + callWithAnimal));
 }
 
@@ -233,10 +239,12 @@ void test_adapted_closed_interface_ref_slots_require_identity() {
         + " void Take(ref ISource<Animal> input, int marker = 7) {}";
     string named = context + " void F(ISource<Cat> cats) { Take(ref cats, marker: 7); }";
     string optional = context + " void F(ISource<Cat> cats) { Take(ref cats); }";
-    Assert.Equal(1, SemanticDump.ErrorCount(named));
-    Assert.Equal("E0402", SemanticDump.FirstErrorCode(named));
-    Assert.Equal(1, SemanticDump.ErrorCount(optional));
-    Assert.Equal("E0402", SemanticDump.FirstErrorCode(optional));
+    var namedDiags = FrontEnd.Check(named, "<input>", null).Diags;
+    Assert.Equal(1, namedDiags.ErrorCount());
+    Assert.Equal("E0402", namedDiags.Get(0).Code);
+    var optionalDiags = FrontEnd.Check(optional, "<input>", null).Diags;
+    Assert.Equal(1, optionalDiags.ErrorCount());
+    Assert.Equal("E0402", optionalDiags.Get(0).Code);
     Assert.Equal(0, SemanticDump.ErrorCount(context
         + " void F(ISource<Animal> animals) { Take(ref animals, marker: 7); }"));
 }
@@ -297,8 +305,9 @@ void test_interface_arguments_use_the_instantiated_parameter_type() {
     string valid = context + " void F<T>(IRoute<T[],T> route, T[] a, T b) { route.Send(a, b); }";
     Assert.Equal(0, SemanticDump.ErrorCount(valid));
     string invalid = context + " void F(IRoute<int[],int> route, string[] a) { route.Send(a, 1); }";
-    Assert.Equal(1, SemanticDump.ErrorCount(invalid));
-    Assert.Equal("E0402", SemanticDump.FirstErrorCode(invalid));
+    var invalidDiags = FrontEnd.Check(invalid, "<input>", null).Diags;
+    Assert.Equal(1, invalidDiags.ErrorCount());
+    Assert.Equal("E0402", invalidDiags.Get(0).Code);
 }
 
 
