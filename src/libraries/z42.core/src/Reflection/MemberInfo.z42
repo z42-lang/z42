@@ -2,11 +2,7 @@ namespace Std.Reflection;
 
 /// 所有反射成员的基类：字段、方法、构造器、属性、参数与类型本身（`Std.Type`）。
 ///
-/// 按约定只读——实例只由 VM 反射内建（`__type_fields` / `__type_methods` /
-/// `__type_properties` …）创建并填充，用户代码不构造。attribute 家族
-/// （`GetCustomAttributes` / `GetAttribute`）在本层实现，子类只覆写
-/// `__fetchCustomAttributes` 接各自的 native 解析通道；`Std.Type` 例外——
-/// 整体覆写 `GetCustomAttributes` 保留 VM 失效缓存契约（见 Type.z42）。
+/// 实例由 VM 反射内建创建。成员身份与 attribute 查询由本层提供。
 ///
 /// ⚠ 虚方法基类体必须**独立正确**（is-链兜底）：`--emit-zbc` 子集编译器把
 /// 基类型引用的虚调用去虚化为基类方法体直调（corpus 实测），子类覆写只在
@@ -14,6 +10,32 @@ namespace Std.Reflection;
 public class MemberInfo {
     /// 成员名（非限定）。VM 直接写入。
     public string Name;
+
+    /// VM 分配的成员身份。手工构造的对象没有 handle。
+    protected readonly long __handle;
+    // 闭合声明类型及其类型实参随成员存活。
+    private Std.Type __declaringType;
+
+    protected static bool SameHandle(MemberInfo a, MemberInfo b) {
+        if ((object)a == null) { return (object)b == null; }
+        if ((object)b == null) { return false; }
+        long handle = a.__handle;
+        if (handle == 0) { return (object)a == (object)b; }
+        return handle == b.__handle;
+    }
+
+    /// 比较运行时成员身份。两个 null 相等。
+    public static bool operator ==(MemberInfo a, MemberInfo b) { return MemberInfo.SameHandle(a, b); }
+    /// 判断运行时成员身份是否不同。
+    public static bool operator !=(MemberInfo a, MemberInfo b) { return !MemberInfo.SameHandle(a, b); }
+    /// 比较本成员与另一个反射成员的运行时身份。
+    public override bool Equals(object other) { return MemberInfo.SameHandle(this, other as MemberInfo); }
+
+    /// 返回由运行时成员 handle 派生的哈希码。
+    public override int GetHashCode() {
+        long handle = this.__handle;
+        return (int)(handle ^ (handle >> 32));
+    }
 
     /// 声明本成员的上下文（Clang `getDeclContext()` 的泛化）。
     ///
@@ -28,49 +50,47 @@ public class MemberInfo {
         get {
             if (this is ParameterInfo) {
                 ParameterInfo p = this as ParameterInfo;
-                if (!Object.ReferenceEquals(p, null)) { return p.__method; }
+                if ((object)p != null) { return p.__method; }
             }
             Std.Type t = this as Std.Type;
-            if (!Object.ReferenceEquals(t, null)) { return t.GetDeclaringType(); }
+            if ((object)t != null) { return t.GetDeclaringType(); }
+            Std.Type declaring = this.__declaringType;
+            if ((object)declaring != null) { return declaring; }
             return this.__declaringTypeOf;
         }
     }
 
-    /// 本成员 `__qualified`（"<类>.<成员>"）派生的声明类型；仅供
-    /// `DeclaringContext` 基类兜底与子类复用。
+    /// 由 VM 按 handle 取声明类型。
     [Native("__memberinfo_declaring_type")]
     private extern Std.Type? __declaringTypeOf { get; }
 
-    // ── 自定义 attribute ─────────────────────────────────────────────────────
-    // 缓存骨架与 GetAttribute 循环原先在 FieldInfo / PropertyInfo / MethodInfo /
-    // ParameterInfo 各有一份（逐字相同），上提到基类后子类只剩 native 通道覆写。
-
-    /// 缓存的 attribute 实例（缓存理由见 `Type.GetCustomAttributes`）。
-    public Std.Attribute[] __attrCache;
+    // 类型缓存由 VM 在描述符发布锁内写入和失效。
+    private Std.Attribute[] __attributeCache;
 
     /// 本成员上应用的 attribute，以活实例返回；首次调用后缓存。
-    public virtual Std.Attribute[] GetCustomAttributes() {
-        Std.Attribute[] cached = this.__attrCache;
+    public Std.Attribute[] GetAttributes() {
+        Std.Attribute[] cached = this.__attributeCache;
         if (cached != null) { return cached; }
-        this.__attrCache = this.__fetchCustomAttributes();
-        return this.__attrCache;
+        Std.Attribute[] attributes = this.__fetchAttributes();
+        if (!(this is Std.Type)) { this.__attributeCache = attributes; }
+        return attributes;
     }
 
-    /// 子类覆写：走各自的 native 通道取本成员的 attribute 实例数组（仅在缓存未命中
-    /// 时调用）。基类默认空数组——基类实例按约定不存在，纯防御性兜底。
-    public virtual Std.Attribute[] __fetchCustomAttributes() {
-        return new Std.Attribute[0];
-    }
+    [Native("__member_attributes")]
+    private extern Std.Attribute[] __fetchAttributes();
 
-    /// 指定类型的单个 attribute，无则返回 null。按实例运行期类型的 FullName 比较，子类 attribute 也匹配。
+    /// GetAttributes 的兼容入口。
+    public virtual Std.Attribute[] GetCustomAttributes() { return this.GetAttributes(); }
+
+    /// 按运行时类型身份返回第一个匹配的 attribute，无则返回 null。
     public Std.Attribute? GetAttribute(Std.Type attributeType) {
-        Std.Attribute[] all = this.GetCustomAttributes();
+        Std.Attribute[] all = this.GetAttributes();
         int i = 0;
         while (i < all.Length) {
             Std.Attribute a = all[i];
-            Std.Type at = a.GetType();
-            if (at.FullName == attributeType.FullName) {
-                return a;
+            if ((object)a != null) {
+                Std.Type at = a.GetType();
+                if (at == attributeType) { return a; }
             }
             i = i + 1;
         }

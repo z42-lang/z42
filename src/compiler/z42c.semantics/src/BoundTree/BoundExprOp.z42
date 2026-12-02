@@ -331,7 +331,7 @@ public sealed class BoundMethodOf : BoundExpr {
 // `<声明类 FQN>.<成员名>`，落到 IR 只剩一个串池索引。
 //
 // 🔴 DeclOwnerFq 必须是**声明类**（不是 receiver 类）——运行期 `__fieldof` 按它定位类型
-// 描述符，`FieldInfo.__qualified` 也按它解析 attribute 工厂（字段 attribute 挂在声明类的
+// 描述符，VM 据此定位字段声明和 attribute 工厂（字段 attribute 挂在声明类的
 // zpkg 元数据里）。TSIG 会把继承实例字段**展平**进派生类 Fields 表，绑定端按 OwnFieldNames
 // 自有表回溯真声明类（见 TypeOpTyper._bindFieldOfExpr）。跨包属性无 FieldSymbol，走
 // get_/set_ 访问器回落（Field=null），DeclOwnerFq=首个持有访问器的类——运行期按访问器

@@ -71,7 +71,7 @@ fn asm_handle(args: &[Value]) -> Result<AssemblyId> {
 
 /// Read the `__asmId` slot off a `Std.Type` object. Null / absent ⇒ root
 /// (`typeof(T)` for a root type never stamps it).
-fn type_asm_id(args: &[Value]) -> AssemblyId {
+pub(super) fn type_asm_id(args: &[Value]) -> AssemblyId {
     if let Some(Value::Object(rc)) = args.first() {
         let o = rc.borrow();
         if let Some(&i) = o.type_desc.field_index.get(ASM_ID_SLOT) {
@@ -85,7 +85,7 @@ fn type_asm_id(args: &[Value]) -> AssemblyId {
 
 /// Stamp the `__asmId` slot on a freshly-built `Std.Type` object so its
 /// `IsCollectible` / `Assembly` resolve to this assembly.
-fn set_type_asm_id(tv: &Value, aid: AssemblyId) {
+pub(super) fn set_type_asm_id(tv: &Value, aid: AssemblyId) {
     if let Value::Object(rc) = tv {
         let o = rc.borrow();
         let idx = o.type_desc.field_index.get(ASM_ID_SLOT).copied();
@@ -230,7 +230,7 @@ pub fn asm_get_functions(ctx: &VmContext, this: &Value) -> Result<Value, Builtin
     let mut out = Vec::with_capacity(names.len());
     for q in &names {
         let simple = q.rsplit('.').next().unwrap_or(q);
-        out.push(super::reflection::build_free_function_info(ctx, simple, q).map_err(BuiltinError::Legacy)?);
+        out.push(super::reflection::build_free_function_info(ctx, simple, q, aid).map_err(BuiltinError::Legacy)?);
     }
     Ok(ctx.heap().alloc_array(out))
 }

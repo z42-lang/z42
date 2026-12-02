@@ -2,52 +2,30 @@ use super::*;
 use anyhow::ensure;
 
 /// `__property_get_value(prop: PropertyInfo, target: object) -> object`.
-/// Reflectively reads a property by invoking its `get_<Name>` accessor (whose
-/// qualified name the VM stamped onto `__getterQualified` in
-/// `builtin_type_properties`). `target` is the receiver (reg 0). A read-only
-/// property (no getter) raises a catchable `Std.Exception`.
+/// Reflectively invokes the property's getter. A write-only property raises a
+/// catchable exception.
 pub fn property_get_value(ctx: &VmContext, pi: &Value, target: &Value) -> anyhow::Result<Value> {
-    let pi = pi.clone();
-    let target = target.clone();
-    let getter = match read_obj_slot(&pi, "__getterQualified") {
-        Value::Str(s) => s.to_string(),
-        _ => bail!("PropertyInfo.GetValue: property has no getter (write-only)"),
-    };
-    invoke_qualified(ctx, &getter, &[target], &[])
+    with_accessor(ctx, pi, true, |getter| invoke_function(ctx, getter, &[*target], &[]))
 }
 
 /// `__property_set_value(prop: PropertyInfo, target: object, value: object)`.
-/// Reflectively writes a property by invoking its `set_<Name>` accessor (whose
-/// qualified name the VM stamped onto `__setterQualified`). `target` is the
-/// receiver (reg 0), `value` the assigned value. A read-only property (no
-/// setter) raises a catchable `Std.Exception`.
+/// Reflectively invokes the property's setter. A read-only property raises a
+/// catchable exception.
 pub fn property_set_value(ctx: &VmContext, pi: &Value, target: &Value, value: &Value) -> anyhow::Result<()> {
-    let pi = pi.clone();
-    let target = target.clone();
-    let value = value.clone();
-    let setter = match read_obj_slot(&pi, "__setterQualified") {
-        Value::Str(s) => s.to_string(),
-        _ => bail!("PropertyInfo.SetValue: property has no setter (read-only)"),
-    };
-    // setter 是 void：结果不该被当值用（split-null-sentinel-channels ④）。
-    invoke_property_setter(ctx, &setter, target, value)
+    with_accessor(ctx, pi, false, |setter| invoke_property_setter(ctx, setter, *target, *value))
 }
 
 /// `__property_get_value_indexed(prop, target, index: object[]) -> object` — the
 /// indexer arm of `GetValue`: invoke `get_Item(idx..)` with the index arguments
 /// appended after the receiver, mirroring `__property_get_value`.
 pub fn property_get_value_indexed(ctx: &VmContext, pi: &Value, target: &Value, index: &Value) -> anyhow::Result<Value> {
-    let getter = match read_obj_slot(pi, "__getterQualified") {
-        Value::Str(s) => s.to_string(),
-        _ => bail!("PropertyInfo.GetValue: property has no getter (write-only)"),
-    };
     let mut args = vec![target.clone()];
     if let Value::Array(a) = index {
         for e in a.borrow().iter_boxed() {
             args.push(unbox_reflective_arg(e));
         }
     }
-    invoke_qualified(ctx, &getter, &args, &[])
+    with_accessor(ctx, pi, true, |getter| invoke_function(ctx, getter, &args, &[]))
 }
 
 /// `__property_set_value_indexed(prop, target, index: object[], value: object)` —
@@ -55,10 +33,6 @@ pub fn property_get_value_indexed(ctx: &VmContext, pi: &Value, target: &Value, i
 /// keeps its boxed-struct value coercion (invoke_property_setter); the indexed
 /// arm passes arguments through verbatim.
 pub fn property_set_value_indexed(ctx: &VmContext, pi: &Value, target: &Value, index: &Value, value: &Value) -> anyhow::Result<()> {
-    let setter = match read_obj_slot(pi, "__setterQualified") {
-        Value::Str(s) => s.to_string(),
-        _ => bail!("PropertyInfo.SetValue: property has no setter (read-only)"),
-    };
     let mut args = vec![target.clone()];
     if let Value::Array(a) = index {
         for e in a.borrow().iter_boxed() {
@@ -66,8 +40,31 @@ pub fn property_set_value_indexed(ctx: &VmContext, pi: &Value, target: &Value, i
         }
     }
     args.push(unbox_reflective_arg(value.clone()));
-    invoke_qualified(ctx, &setter, &args, &[])?;
-    Ok(())
+    with_accessor(ctx, pi, false, |setter| invoke_function(ctx, setter, &args, &[]).map(|_| ()))
+}
+
+fn with_accessor<T>(
+    ctx: &VmContext, property: &Value, getter: bool, call: impl FnOnce(&Function) -> Result<T>,
+) -> Result<T> {
+    let (assembly, declaration) = property_accessor(ctx, property, getter).ok_or_else(|| {
+        anyhow::anyhow!(if getter {
+            "PropertyInfo.GetValue: property has no getter (write-only)"
+        } else {
+            "PropertyInfo.SetValue: property has no setter (read-only)"
+        })
+    })?;
+    if let MethodDeclarationKey::Function(id) = declaration {
+        let function = ctx.funcs().get(id).ok_or_else(|| anyhow::anyhow!("invalid property accessor handle"))?;
+        return call(function);
+    }
+    if ctx.loader().assembly_is_collectible(assembly) {
+        bail!("PropertyInfo: collectible assembly is reflection-only");
+    }
+    let name = declaration_name(ctx, &declaration, assembly)
+        .ok_or_else(|| anyhow::anyhow!("missing property accessor declaration"))?;
+    let function = ctx.loader().resolve_function(&name)
+        .ok_or_else(|| anyhow::anyhow!("reflective invoke: function `{name}` not found"))?;
+    call(function.as_ref())
 }
 
 /// `__field_get_value(field: FieldInfo, target: object) -> object` — read an

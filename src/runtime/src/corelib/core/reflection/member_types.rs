@@ -3,6 +3,7 @@ use super::*;
 /// Class parameters paired with the exact Type values in the constructed Type.
 pub(super) struct MemberSubst {
     pub(super) definition: Arc<TypeDesc>,
+    pub(super) reflected_type: Value,
     arguments: Vec<Value>,
 }
 
@@ -33,7 +34,7 @@ pub(super) fn member_subst(ty: &Value) -> Option<MemberSubst> {
         return None;
     };
     let arguments: Vec<Value> = arguments.borrow().iter_boxed().collect();
-    (arguments.len() == params.len()).then_some(MemberSubst { definition: td, arguments })
+    (arguments.len() == params.len()).then_some(MemberSubst { definition: td, reflected_type: *ty, arguments })
 }
 
 pub(super) fn projected_base_type(

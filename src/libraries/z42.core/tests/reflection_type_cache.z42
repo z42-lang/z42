@@ -1,5 +1,6 @@
 namespace Z42CoreReflectionTypeCacheTests;
 using Std.Harness;
+using Std.Reflection;
 
 class CachedSample {
     public int Value;
@@ -75,7 +76,8 @@ void test_type_identity_survives_type_initialization() {
 void test_attribute_cache_preserves_instances_and_roots_factories() {
     Type t = typeof(CachedAttributed);
     GC.ForceCollect();
-    Attribute[] first = t.GetCustomAttributes();
+    MemberInfo member = t;
+    Attribute[] first = member.GetAttributes();
     Assert.Equal(2, first.Length);
     RootedFirstAttribute attribute = (RootedFirstAttribute)first[0];
     Assert.Equal(7, attribute.Value);
