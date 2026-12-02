@@ -2,7 +2,7 @@ use super::*;
 
 // ── Block decoding ────────────────────────────────────────────────────────────
 
-pub(super) fn decode_block(data: &[u8], pool: &[String], id_map: &IdMap) -> Result<(Vec<Instruction>, Terminator)> {
+pub(super) fn decode_block(data: &[u8], pool: &[impl AsRef<str>], id_map: &IdMap<'_, impl AsRef<str>>) -> Result<(Vec<Instruction>, Terminator)> {
     let mut c = Cursor::new(data);
     let mut instrs = Vec::new();
 
@@ -34,7 +34,7 @@ pub(super) fn decode_block(data: &[u8], pool: &[String], id_map: &IdMap) -> Resu
     Ok((instrs, Terminator::Ret { reg: None }))
 }
 
-pub(super) fn decode_instr(op: u8, typ: u8, dst: u32, c: &mut Cursor, pool: &[String], id_map: &IdMap) -> Result<Instruction> {
+pub(super) fn decode_instr(op: u8, typ: u8, dst: u32, c: &mut Cursor, pool: &[impl AsRef<str>], id_map: &IdMap<'_, impl AsRef<str>>) -> Result<Instruction> {
     let instr = match op {
         OP_CONST_STR  => Instruction::ConstStr { dst, idx: c.read_u32()? },
         OP_CONST_I if typ == TAG_I64
@@ -338,16 +338,16 @@ pub(super) fn read_args(c: &mut Cursor) -> Result<Box<[u32]>> {
 }
 
 /// add-generic-methods: method type-argument list — count(u16) + count× pool idx(u32).
-pub(super) fn read_mta(c: &mut Cursor, pool: &[String]) -> Result<Box<[String]>> {
+pub(super) fn read_mta(c: &mut Cursor, pool: &[impl AsRef<str>]) -> Result<Box<[String]>> {
     let count = c.read_u16()? as usize;
     let mut names = Vec::with_capacity(count);
     for _ in 0..count { names.push(pool_str_owned(pool, c.read_u32()?)?); }
     Ok(names.into_boxed_slice())
 }
 
-pub(super) fn pool_str_owned(pool: &[String], idx: u32) -> Result<String> {
+pub(super) fn pool_str_owned(pool: &[impl AsRef<str>], idx: u32) -> Result<String> {
     pool.get(idx as usize)
-        .map(|s| s.clone())
+        .map(|s| s.as_ref().to_owned())
         .ok_or_else(|| anyhow::anyhow!("string pool index {} out of range", idx))
 }
 

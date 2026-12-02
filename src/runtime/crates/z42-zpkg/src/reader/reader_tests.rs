@@ -381,7 +381,7 @@ fn ordinary_read_failures_are_not_version_mismatches() {
 
 #[test]
 fn decode_load_method_witness_uses_a_u16_slot() {
-    let pool = [];
+    let pool: [&str; 0] = [];
     let map = IdMap::for_v1(&pool, vec![], vec![]);
     let bytes = [OP_LOAD_METHOD_WITNESS, 0x20, 3, 0, 1, 2, OP_RET, 0, 0, 0];
     let (instructions, _) = decode_block(&bytes, &pool, &map).unwrap();
@@ -390,7 +390,7 @@ fn decode_load_method_witness_uses_a_u16_slot() {
 
 #[test]
 fn decode_method_struct_alloc_uses_a_u16_type_parameter_index() {
-    let pool = [];
+    let pool: [&str; 0] = [];
     let map = IdMap::for_v1(&pool, vec![], vec![]);
     let bytes = [OP_METHOD_STRUCT_ALLOC, 0x20, 3, 0, 1, 2, OP_RET, 0, 0, 0];
     let (instructions, _) = decode_block(&bytes, &pool, &map).unwrap();
@@ -400,7 +400,7 @@ fn decode_method_struct_alloc_uses_a_u16_type_parameter_index() {
 
 #[test]
 fn decode_struct_copy_dynamic_uses_two_registers_without_a_size() {
-    let pool = [];
+    let pool: [&str; 0] = [];
     let map = IdMap::for_v1(&pool, vec![], vec![]);
     let bytes = [OP_STRUCT_COPY_DYNAMIC, 0x20, 3, 0, 1, 2, OP_RET, 0, 0, 0];
     let (instructions, _) = decode_block(&bytes, &pool, &map).unwrap();

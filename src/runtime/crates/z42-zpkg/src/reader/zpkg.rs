@@ -1,4 +1,5 @@
 use super::*;
+use std::borrow::Cow;
 
 // ── zpkg public API ───────────────────────────────────────────────────────────
 
@@ -17,7 +18,7 @@ pub struct ZpkgReader<'a> {
     data: &'a [u8],
     pub(super) flags: u16,
     dir: HashMap<[u8; 4], (usize, usize)>,
-    pool: Option<Vec<String>>,
+    pool: Option<Vec<Cow<'a, str>>>,
 }
 
 impl<'a> ZpkgReader<'a> {
@@ -37,7 +38,7 @@ impl<'a> ZpkgReader<'a> {
         get_section(self.data, &self.dir, tag)
     }
 
-    pub(super) fn pool(&mut self) -> Result<&[String]> {
+    pub(super) fn pool(&mut self) -> Result<&[Cow<'a, str>]> {
         if self.pool.is_none() {
             let pool = self.section(b"STRS").map(read_strs).transpose()?.unwrap_or_default();
             self.pool = Some(pool);
@@ -115,7 +116,7 @@ pub(super) fn read_meta_section(sec: &[u8]) -> Result<(String, String, Option<St
     Ok((name, version, entry))
 }
 
-pub(super) fn read_nspc_list(sec: &[u8], pool: &[String]) -> Result<Vec<String>> {
+pub(super) fn read_nspc_list(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<String>> {
     let mut c = Cursor::new(sec);
     let count = c.read_u32()? as usize;
     let mut ns = Vec::with_capacity(count);
@@ -126,7 +127,7 @@ pub(super) fn read_nspc_list(sec: &[u8], pool: &[String]) -> Result<Vec<String>>
     Ok(ns)
 }
 
-pub(super) fn read_deps_section(sec: &[u8], pool: &[String]) -> Result<Vec<ZpkgDep>> {
+pub(super) fn read_deps_section(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<ZpkgDep>> {
     let records = dependency_records(sec)?;
     let mut deps = Vec::with_capacity(records.len());
     for record in records {
@@ -180,7 +181,7 @@ fn pool_indices(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
 /// module, returning `(Module, namespace)` pairs.
 pub(super) fn read_mods_section(
     sec: &[u8],
-    pool: &[String],
+    pool: &[impl AsRef<str>],
     global_sigs: &[FuncSig],
 ) -> Result<Vec<(Module, String)>> {
     let mut c = Cursor::new(sec);
