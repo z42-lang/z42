@@ -33,7 +33,7 @@ impl ZpkgReader<'_> {
 }
 
 // IMPL carries method records too. Reflection needs only the type-to-trait pairs.
-fn read_impl_pairs(impl_sec: &[u8], pool: &[String]) -> Result<Vec<(String, String)>> {
+fn read_impl_pairs(impl_sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<(String, String)>> {
     let mut c = Cursor::new(impl_sec);
     let mut pairs = Vec::new();
     let mod_count = c.read_u16()?;
@@ -81,7 +81,7 @@ pub fn read_zpkg_file_entries(data: &[u8]) -> Result<Vec<ZpkgFileEntry>> {
     ZpkgReader::new(data)?.file_entries()
 }
 
-fn read_file_entries(sec: &[u8], pool: &[String]) -> Result<Vec<ZpkgFileEntry>> {
+fn read_file_entries(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<ZpkgFileEntry>> {
     let mut c = Cursor::new(sec);
     let count = c.read_u32()? as usize;
     let mut entries = Vec::with_capacity(count);
