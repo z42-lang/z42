@@ -2,9 +2,7 @@
 //!
 //! # 为什么只读
 //!
-//! 1. 配置在 `OnceLock` 里，boot 后物理不可变。加 setter 就要换成 `RwLock`，给
-//!    每个热路径读（`safepoint_throttle` 在每次 safepoint 都读）加锁开销——为一个
-//!    边缘能力惩罚主路径。
+//! 1. 装配时固定当前 VM 的设置，热路径直接使用各子系统已捕获的输入。
 //! 2. 多数旋钮**只在 boot 期被消费一次**（`Z42_LIBS` 定位、`Z42_SAMPLE_HZ` 决定
 //!    是否起采样线程、`Z42_GC_MODE` 决定建哪种堆）。运行中改它们要么无效、要么
 //!    要重建子系统；"能设但不生效"比"不能设"更坏——.NET 的 `AppContext.SetSwitch`
@@ -18,9 +16,9 @@
 //!
 //! complete-runtime-settings P4。
 
-use crate::config::{is_available, knob_by_key, runtime_config, BuildCtx, KNOWN_KNOBS};
+use crate::config::{is_available, knob_by_key, BuildCtx, KNOWN_KNOBS};
 use crate::object::Value;
-use crate::vm::VmContext;
+use crate::vm::{app_state::runtime_config, VmContext};
 
 /// 旋钮的对外 key：普通旋钮是 `toml_key`，元旋钮没有 key 形式，用 env 名。
 fn public_key(spec: &crate::config::KnobSpec) -> &'static str {
@@ -32,9 +30,9 @@ fn find(key: &str) -> Option<&'static crate::config::KnobSpec> {
 }
 
 /// `__cfg_get(string key) -> string?` —— 分层解析后的生效值；取默认时返回 null。
-pub fn cfg_get(key: &str) -> Option<String> {
+pub fn cfg_get(ctx: &VmContext, key: &str) -> Option<String> {
     let spec = find(key)?;
-    runtime_config()
+    runtime_config(ctx)
         .resolved
         .iter()
         .find(|r| r.name == spec.name)
@@ -43,9 +41,9 @@ pub fn cfg_get(key: &str) -> Option<String> {
 
 /// `__cfg_source(string key) -> string` —— `"cli"|"env"|"user-config"|"app-config"|"default"`。
 /// 未知 key 返回 `"unknown"`。
-pub fn cfg_source(key: &str) -> &'static str {
+pub fn cfg_source(ctx: &VmContext, key: &str) -> &'static str {
     let Some(spec) = find(key) else { return "unknown" };
-    runtime_config()
+    runtime_config(ctx)
         .resolved
         .iter()
         .find(|r| r.name == spec.name)
@@ -72,7 +70,7 @@ pub fn cfg_names(ctx: &VmContext) -> Value {
 /// `__cfg_dump() -> string[]` —— `"key=value|source"` 扁平条目。value 为空表示取默认。
 /// 调用方按**第一个** `=` 与**最后一个** `|` 切分。
 pub fn cfg_dump(ctx: &VmContext) -> Value {
-    let cfg = runtime_config();
+    let cfg = runtime_config(ctx);
     let entries: Vec<Value> = KNOWN_KNOBS
         .iter()
         .map(|k| {
@@ -103,10 +101,10 @@ pub mod typed {
     use super::*;
 
     #[builtin(name = "__cfg_get", pure)]
-    pub fn get(key: &str) -> Option<String> { cfg_get(key) }
+    pub fn get(ctx: &VmContext, key: &str) -> Option<String> { cfg_get(ctx, key) }
 
     #[builtin(name = "__cfg_source", pure)]
-    pub fn source(key: &str) -> &'static str { cfg_source(key) }
+    pub fn source(ctx: &VmContext, key: &str) -> &'static str { cfg_source(ctx, key) }
 
     #[builtin(name = "__search_dirs")]
     pub fn dirs(ctx: &VmContext) -> Value { search_dirs(ctx) }

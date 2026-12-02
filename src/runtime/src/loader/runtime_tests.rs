@@ -1,4 +1,5 @@
 use super::*;
+use crate::loader::fusion_inputs::{FusionInputSource, FusionInputs};
 
 #[test]
 fn lookup_and_queue_drain_need_no_vm_heap_or_execution_engine() {
@@ -7,7 +8,9 @@ fn lookup_and_queue_drain_need_no_vm_heap_or_execution_engine() {
     let cache = crate::metadata::ThreadRuntimeState::new();
     let state = crate::loader::LoaderState::new(
         Arc::new(crate::pal::fs::MemoryFs::new()),
-        || crate::loader::fusion_inputs::FusionInputs { no_fusion: true, no_typed_fusion: true, fusion_debug: false },
+        FusionInputSource::Fixed(FusionInputs {
+            no_fusion: true, no_typed_fusion: true, fusion_debug: false,
+        }),
     );
     let events = crate::diagnostics::RuntimeObserverRegistry::new();
     let loader = RuntimeLoader::new(&state, &metadata, &cache, events.module_loads());

@@ -18,6 +18,7 @@
 ## 基础用法
 
 一次性启动使用会话的 `FileResolver` 按逻辑名称准备应用，设置应用参数、调用入口并报告退出。
+程序装配持有本次解析出的侧车配置，宿主按其线程栈尺寸启动 VM。
 工作负载自行决定目录、系统资源或下载来源。CLI 解析文件路径和目录后直接通过 VM 的 `LoadedProgram` 启动。
 
 `LoadedProgram::load_file` 通过 VFS 打开指定入口。Rust 宿主将托管依赖的文件来源交给 `LoadOptions.file_resolver`。

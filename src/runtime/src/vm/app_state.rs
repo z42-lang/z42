@@ -1,8 +1,42 @@
-//! Application-owned arguments, shared with core-library consumers through a narrow service.
+//! Application arguments and resolved settings shared by the VM's contexts.
 use anyhow::{anyhow, Result};
 use parking_lot::Mutex;
 use std::sync::Arc;
+use crate::config::RuntimeConfig;
 use crate::vm::VmContext;
+
+#[derive(Default)]
+pub(crate) struct Settings {
+    pub(crate) runtime: Option<RuntimeConfig>,
+    pub(crate) properties: Option<toml::Table>,
+}
+
+impl Settings {
+    pub(crate) fn runtime(&self) -> &RuntimeConfig {
+        match &self.runtime {
+            Some(config) => config,
+            None => crate::config::runtime_config(),
+        }
+    }
+
+    pub(super) fn install(self, extensions: &mut super::VmExtensions) -> Result<()> {
+        if self.runtime.is_some() || self.properties.is_some() {
+            extensions.register(self)?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn runtime_config(ctx: &VmContext) -> &RuntimeConfig {
+    match ctx.ext::<Settings>() {
+        Some(settings) => settings.runtime(),
+        None => crate::config::runtime_config(),
+    }
+}
+
+pub(crate) fn properties(ctx: &VmContext) -> Option<&toml::Table> {
+    ctx.ext::<Settings>()?.properties.as_ref()
+}
 
 #[derive(Default)]
 pub(crate) struct State {

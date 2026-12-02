@@ -97,13 +97,13 @@ fn prelude_falls_back_after_a_version_mismatch_and_reports_the_first_if_none_loa
     fs.mount(libs.join("source.zbc").to_str().unwrap(), zbc.to_vec());
 
     let search_dirs = [entry, libs];
-    let loaded = load_prelude(&fs, &search_dirs, None, false)
+    let loaded = load_prelude(&fs, &search_dirs, None, false, crate::loader::FUSION_INPUTS)
         .unwrap()
         .unwrap();
     assert_eq!(loaded.path, fallback);
 
     fs.mount(fallback.to_str().unwrap(), mismatched);
-    let error = load_prelude(&fs, &search_dirs, None, false)
+    let error = load_prelude(&fs, &search_dirs, None, false, crate::loader::FUSION_INPUTS)
         .err()
         .expect("version mismatch");
     assert!(error

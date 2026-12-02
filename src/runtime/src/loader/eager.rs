@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 
 use super::{
     decode::{decode_program_file_cached, decode_program_bytes_cached},
+    fusion_inputs::FusionInputSource,
     locate::namespace_index::NamespaceLookup, DecodedProgram, FileKind, ImageCache,
 };
 use crate::pal::fs::Vfs;
@@ -21,6 +22,7 @@ pub(crate) fn load_eager_dependencies(
     cache: Option<&ImageCache>,
     loaded_paths: &mut HashSet<PathBuf>,
     loaded_names: &mut Vec<String>,
+    fusion: FusionInputSource,
 ) -> Result<Vec<DecodedProgram>> {
     let mut programs = Vec::new();
     let mut file_queue: VecDeque<_> = entry
@@ -54,7 +56,7 @@ pub(crate) fn load_eager_dependencies(
             continue;
         }
         let path_str = path.to_string_lossy();
-        let decoded = decode_program_file_cached(fs, &path_str, cache)
+        let decoded = decode_program_file_cached(fs, &path_str, cache, fusion)
             .with_context(|| format!("loading dependency `{path_str}`"))?;
         file_queue.extend(decoded.dependencies.iter().map(|dep| dep.file.clone()));
         namespace_queue.extend(decoded.import_namespaces.iter().cloned());
@@ -69,6 +71,7 @@ pub(super) fn load_resolved_dependencies(
     entry: &DecodedProgram,
     cache: Option<&ImageCache>,
     loaded_names: &mut Vec<String>,
+    fusion: FusionInputSource,
 ) -> Result<Vec<(String, DecodedProgram, Option<u64>)>> {
     let mut queue = VecDeque::from([super::prelude::PRELUDE_FILE.to_owned()]);
     queue.extend(entry.dependencies.iter().map(|dep| dep.file.clone()));
@@ -89,7 +92,7 @@ pub(super) fn load_resolved_dependencies(
             continue;
         };
         anyhow::ensure!(kind.validate_code(&bytes), "unexpected format for dependency `{name}`");
-        let program = decode_program_bytes_cached(&bytes, cache)
+        let program = decode_program_bytes_cached(&bytes, cache, fusion)
             .with_context(|| format!("decoding dependency `{name}` from the host"))?;
         let size = Some(bytes.len() as u64);
         queue.extend(program.dependencies.iter().map(|dep| dep.file.clone()));

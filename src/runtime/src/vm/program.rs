@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     exec::EntryError,
-    loader::{self, program::PackageSearch, ImageCache, NativeLoading},
+    loader::{self, fusion_inputs::FusionInputSource, program::PackageSearch, ImageCache, NativeLoading},
     metadata::Module,
     object::Value,
     pal::fs::Vfs,
@@ -21,6 +21,7 @@ enum ProgramSource<'a> {
     File {
         path: &'a str,
         search: PackageSearch,
+        properties: Option<toml::Table>,
     },
     Bytes(&'a [u8], Option<&'a str>),
 }
@@ -92,18 +93,24 @@ fn load_program_with_components(
         ProgramSource::File { path, .. } => Some(*path),
         ProgramSource::Bytes(_, name) => *name,
     };
-    if let (Some(name), Some(resolver)) = (logical_name, request.file_resolver.as_deref()) {
-        crate::composition::install_resolved_app_config(name, resolver)?;
-    }
+    let mut settings = match (logical_name, request.file_resolver.as_deref()) {
+        (Some(name), Some(resolver)) => crate::composition::resolve_app_config(name, resolver)?,
+        _ => Default::default(),
+    };
+    let fusion = settings.runtime.as_ref().map_or(loader::FUSION_INPUTS, |config| {
+        FusionInputSource::Fixed(loader::configured_fusion(config))
+    });
 
     let (decoded, path, search) = match source {
-        ProgramSource::File { path, search } => (
-            loader::decode_program_file(&*request.vfs, path)?,
-            Some(path),
-            search,
-        ),
+        ProgramSource::File { path, search, properties } => {
+            if properties.is_some() {
+                settings.properties = properties;
+            }
+            let decoded = loader::package::decode_program_file_with_fusion(&*request.vfs, path, fusion)?;
+            (decoded, Some(path), search)
+        }
         ProgramSource::Bytes(bytes, _) => (
-            loader::decode_program_bytes_cached(bytes, image_cache)?,
+            loader::decode_program_bytes_cached(bytes, image_cache, fusion)?,
             None,
             PackageSearch::default(),
         ),
@@ -117,19 +124,19 @@ fn load_program_with_components(
         request.file_resolver,
         matches!(request.mode, ExecMode::Aot),
         image_cache,
+        fusion,
     )?;
-    let jit_config = crate::config::runtime_config_snapshot().jit_config();
     let ctx = assembly::build(
         prepared.module,
         assembly::ProgramInputs {
             vfs: request.vfs,
             packages: prepared.packages,
+            settings,
             host_sinks,
         },
         assembly::AssemblyOptions {
             native: request.native,
             mode: request.mode,
-            jit_config,
             components,
             freeze_extensions: crate::composition::freeze,
         },
@@ -163,15 +170,16 @@ impl LoadedProgram {
     /// Load an explicit entry path and any files belonging to its format on the
     /// supplied VFS. Supply managed dependencies through the file resolver.
     pub fn load_file(path: &str, options: LoadOptions) -> Result<Self> {
-        Self::load_file_with_package_search(path, PackageSearch::default(), options)
+        Self::load_file_with_package_search(path, PackageSearch::default(), None, options)
     }
 
     pub(crate) fn load_file_with_package_search(
         path: &str,
         search: PackageSearch,
+        properties: Option<toml::Table>,
         options: LoadOptions,
     ) -> Result<Self> {
-        load_program(ProgramSource::File { path, search }, options, None, None)
+        load_program(ProgramSource::File { path, search, properties }, options, None, None)
     }
 
     pub fn load_bytes(bytes: &[u8], options: LoadOptions) -> Result<Self> {
@@ -247,6 +255,10 @@ impl LoadedProgram {
 
     pub(crate) fn set_program_args(&self, args: Vec<String>) -> Result<()> {
         super::app_state::set_program_args(&self.ctx, args)
+    }
+
+    pub(crate) fn thread_stack_size(&self) -> usize {
+        self.ctx.core.vm_thread_stack_size
     }
 
     pub(crate) fn configure_exit_report(&self, print_stats: bool, stats_json: bool) {

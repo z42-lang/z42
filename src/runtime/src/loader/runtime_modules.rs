@@ -196,7 +196,9 @@ impl RuntimeLoader<'_> {
             };
             let module = decode()?;
             // Host callbacks can re-enter the runtime. Resolve without its registry lock.
-            let dependencies = eager::load_resolved_dependencies(&**resolver, &module, None, &mut loaded_names)?;
+            let dependencies = eager::load_resolved_dependencies(
+                &**resolver, &module, None, &mut loaded_names, self.state.fusion_inputs,
+            )?;
             Ok::<_, anyhow::Error>((module, dependencies))
         }).transpose();
 

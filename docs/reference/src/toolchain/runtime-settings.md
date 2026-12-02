@@ -326,15 +326,15 @@ mode = "interp"
 `z42vm <app.zpkg>` 直跑、`z42 run`、publish 出的（非自包含）apphost 都是这样。找不到侧车是常态
 （多数工程没有 `[profile.*]` 旋钮），安静跳过。
 
-> **已知限制**：自包含桌面 app、iOS / Android、wasm 目前**不读侧车**，只认环境变量以及
-> `Z42_CONFIG` / `Z42_APP_CONFIG` 显式指向的文件。在这些形态上，清单 `[profile.<n>.runtime]` 里的设置不会生效。
+嵌入式宿主通过 [文件回调](../embedding/c-abi.md#文件-resolver-回调) 提供侧车。每次启动解析自己的设置，
+与环境及用户配置按原有优先级合并，并为所属 VM 固定快照。执行模式、原生加载策略和文件来源由宿主设置。
 
 `Z42_APP_CONFIG` 只是**可选的显式覆盖**：它指向的文件解析出了内容就用它，指向一个不存在的
 路径会警告并**回落到 app 自己的侧车**（指向一个**坏**文件——非法 TOML / `.json`——仍是硬错误）。
 ⚠️ 别把它 `export` 成全局变量：它描述的是**某一个** app，而环境变量会被子进程继承，
 那会让子 app 拿到别人的侧车。要表达「这台机器上都这样」请用 `Z42_CONFIG`（用户层）。
 
-侧车的另一半 `[properties]` 表装的是应用自己的配置，VM 原样搬运、不校验，运行时经
+侧车的另一半 `[properties]` 表存入所属应用的 VM，运行时经
 [`Std.Runtime.AppProperties`](../stdlib/core.AppProperties.md) 只读。
 
 ## 诊断输出

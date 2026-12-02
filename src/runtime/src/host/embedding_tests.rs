@@ -1193,21 +1193,30 @@ fn file_resolver_loads_configs_and_same_namespace_packages_by_name() {
 
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
-fn c_run_app_applies_the_sidecar_before_selecting_a_vm_stack() {
-    use std::{ffi::CStr, process::Command, ptr};
-    use super::{FileKind, Z42ExecMode, Z42FileRequest, Z42FileWriter, Z42HostConfig, error::Z42HostStatus};
+fn resolver_sidecars_belong_to_each_vm() {
+    use std::process::Command;
+    use crate::corelib::core::{appprops, config as queries};
+    use crate::gc::GcMode;
 
     unsafe extern "C" fn resolve(
         request: *const Z42FileRequest, writer: *mut Z42FileWriter, _: *mut std::ffi::c_void,
     ) -> i32 {
         let request = unsafe { &*request };
-        let name = unsafe { CStr::from_ptr(request.file_name) }.to_bytes();
+        let name = unsafe { CStr::from_ptr(request.file_name) }.to_str().unwrap();
         let data: &[u8] = match (name, request.kind) {
-            (b"probe.zpkg", kind) if kind == FileKind::Zpkg as u32 => {
+            ("first.zpkg" | "second.zpkg" | "default.zpkg" | "invalid.zpkg", kind)
+                if kind == FileKind::Zpkg as u32 =>
+            {
                 include_bytes!("../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg")
             }
-            (b"probe.runtimeconfig.toml", kind) if kind == FileKind::RuntimeConfig as u32 => {
-                b"[runtime]\nthread-stack-bytes = 12582912\n"
+            ("first.runtimeconfig.toml", kind) if kind == FileKind::RuntimeConfig as u32 => {
+                b"[runtime]\nthread-stack-bytes = 12582912\ngc-mode = \"stw\"\nno-fusion = true\n[properties]\nlabel = \"first\"\n"
+            }
+            ("second.runtimeconfig.toml", kind) if kind == FileKind::RuntimeConfig as u32 => {
+                b"[runtime]\nthread-stack-bytes = 8388608\ngc-mode = \"generational\"\nno-fusion = false\n[properties]\nlabel = \"second\"\n"
+            }
+            ("invalid.runtimeconfig.toml", kind) if kind == FileKind::RuntimeConfig as u32 => {
+                b"[runtime"
             }
             _ => return 0,
         };
@@ -1217,21 +1226,54 @@ fn c_run_app_applies_the_sidecar_before_selecting_a_vm_stack() {
     const CHILD: &str = "Z42_EMBEDDED_SIDECAR_TEST_CHILD";
     if std::env::var_os(CHILD).is_some() {
         let config = Z42HostConfig {
-            abi_version: super::Z42_HOST_ABI_VERSION,
-            struct_size: size_of::<Z42HostConfig>() as u32,
-            exec_mode: Z42ExecMode::Interp as i32,
-            stdout_sink: None, stderr_sink: None, sink_user_data: ptr::null_mut(),
-            file_resolver: Some(resolve), file_resolver_user_data: ptr::null_mut(),
+            file_resolver: Some(resolve),
+            ..default_config()
         };
+        let (validated, sinks) = unsafe { abi_config::validate(&config) }.unwrap();
+        let default_stack = crate::config::runtime_config().vm_thread_stack_size();
+        let cache = crate::loader::ImageCache::default();
+        let load = |name| {
+            LoadedProgram::load_resolved_app(name, validated.load_options(), &cache, &sinks)
+        };
+        let first = load("first.zpkg").unwrap();
+        let error = load("invalid.zpkg").err().expect("invalid sidecar must fail loading");
+        assert!(format!("{error:#}").contains("invalid.runtimeconfig.toml"));
+        let second = load("second.zpkg").unwrap();
+        let default = load("default.zpkg").unwrap();
+        let check = |program: &LoadedProgram, label: &str, mode, size, no_fusion| {
+            let ctx = program.context();
+            assert_eq!(appprops::app_prop(ctx, "label").as_deref(), Some(label));
+            assert_eq!(ctx.heap().mode(), mode);
+            assert_eq!(program.thread_stack_size(), size);
+            assert_eq!(queries::cfg_get(ctx, "no-fusion").as_deref(), Some(no_fusion));
+            assert_eq!(queries::cfg_source(ctx, "thread-stack-bytes"), "app-config");
+        };
+        check(&first, "first", GcMode::StwMarkSweep, 12 * 1024 * 1024, "true");
+        check(&second, "second", GcMode::GenerationalMarkSweep, 8 * 1024 * 1024, "false");
+        assert_eq!(appprops::app_props_toml(default.context()), None);
+        assert_eq!(default.thread_stack_size(), default_stack);
+        assert_eq!(cache.len(), 1);
+        assert!(std::sync::Arc::ptr_eq(
+            &first.module().functions[0].shared_definition(),
+            &second.module().functions[0].shared_definition(),
+        ));
+        let core = first.context().core_arc();
+        std::thread::spawn(move || {
+            let worker = crate::vm::VmContext::new_with_core(core);
+            assert_eq!(appprops::app_prop(&worker, "label").as_deref(), Some("first"));
+            assert_eq!(queries::cfg_source(&worker, "thread-stack-bytes"), "app-config");
+            assert_eq!(worker.heap().mode(), GcMode::StwMarkSweep);
+        }).join().unwrap();
+
         let mut host = ptr::null_mut();
         assert_eq!(unsafe { super::z42_host_initialize(&config, &mut host) }, Z42HostStatus::Ok);
         let status = unsafe {
             super::z42_host_run_app(
-                host, c"probe.zpkg".as_ptr(), c"Missing.Main".as_ptr(), 0, ptr::null(),
+                host, c"second.zpkg".as_ptr(), c"Missing.Main".as_ptr(), 0, ptr::null(),
             )
         };
         assert_eq!(status, Z42HostStatus::EntryNotFound);
-        assert_eq!(crate::config::runtime_config().vm_thread_stack_size(), 12 * 1024 * 1024);
+        assert_eq!(crate::config::runtime_config().vm_thread_stack_size(), default_stack);
         assert_eq!(unsafe { super::z42_host_shutdown(host) }, Z42HostStatus::Ok);
         return;
     }
@@ -1239,13 +1281,15 @@ fn c_run_app_applies_the_sidecar_before_selecting_a_vm_stack() {
     let result = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "host::embedding_tests::c_run_app_applies_the_sidecar_before_selecting_a_vm_stack",
+            "host::embedding_tests::resolver_sidecars_belong_to_each_vm",
             "--nocapture",
         ])
         .env(CHILD, "1")
         .env_remove("Z42_CONFIG")
         .env_remove("Z42_APP_CONFIG")
         .env_remove("Z42_THREAD_STACK_BYTES")
+        .env_remove("Z42_GC_MODE")
+        .env_remove("Z42_NO_FUSION")
         .env_remove("Z42_SAMPLE_HZ")
         .output()
         .unwrap();

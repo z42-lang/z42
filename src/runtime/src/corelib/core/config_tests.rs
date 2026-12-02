@@ -32,6 +32,7 @@ fn program(dirs: &[&str]) -> LoadedProgram {
             dirs: dirs.iter().map(std::path::PathBuf::from).collect(),
             ..Default::default()
         },
+        None,
         LoadOptions {
             mode: ExecMode::Interp,
             vfs,

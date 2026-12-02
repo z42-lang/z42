@@ -25,18 +25,18 @@ pub(crate) fn configure_exit_report(ctx: &VmContext, print_stats: bool, stats_js
 /// profiler. Called on the normal return path by `run_app` and, before the process
 /// dies, by `Environment.Exit`. Low-level embedded VMs can flush sampling
 /// without configuring a counter report.
-pub(crate) fn report_on_exit(
+pub(crate) fn report_on_exit<'a>(
     ctx: &VmContext,
-    sampling_paths: impl FnOnce() -> (&'static Path, Option<&'static Path>),
+    sampling_paths: impl FnOnce() -> (&'a Path, Option<&'a Path>),
 ) {
     let exit = &ctx.core().diagnostics().exit_report;
     exit.emitted.get_or_init(|| emit_report(ctx, exit.options.get(), sampling_paths));
 }
 
-fn emit_report(
+fn emit_report<'a>(
     ctx: &VmContext,
     report: Option<&Options>,
-    sampling_paths: impl FnOnce() -> (&'static Path, Option<&'static Path>),
+    sampling_paths: impl FnOnce() -> (&'a Path, Option<&'a Path>),
 ) {
     let diagnostics = ctx.core().diagnostics();
     // --stats: snapshot counters AFTER vm.run (even on error).
@@ -83,7 +83,7 @@ fn emit_report(
 
     // Sampling output is independent of counter reporting.
     if diagnostics.sampler.enabled() {
-        // The process config can give several VMs the same output paths.
+        // Several applications can target the same output paths.
         static OUTPUT: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
         let _output = OUTPUT.lock();
         let (folded_path, trace_path) = sampling_paths();

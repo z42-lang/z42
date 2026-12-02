@@ -2,7 +2,8 @@
 
 ## 职责
 
-定义运行时配置、旋钮元数据与解析规则。宿主显式发布配置；执行前的只读能力查询使用临时快照，不能抢先发布默认值。
+定义运行时配置、旋钮元数据与解析规则。CLI 发布进程配置。嵌入式侧车的解析结果交给应用 VM 装配。
+执行前的只读能力查询使用临时快照。
 
 ## 功能索引
 
@@ -10,7 +11,7 @@
 |---|---|
 | `mod.rs` | RuntimeConfig 和全局配置入口 |
 | `vm_config.rs` | VmConfig：捕获后的 VM 构造输入 |
-| `subsystem_inputs.rs` | 将门面设置转换为 VM/GC/JIT 各自的输入 |
+| `subsystem_inputs.rs` | 将门面设置转换为 VM、GC 和 JIT 输入 |
 | `subsystem_inputs_tests.rs` | 配置转换、捕获与默认值回归 |
 | `knobs.rs / knob_table.rs` | 旋钮类型与注册表 |
 | `resolve.rs / source.rs` | 配置来源与优先级 |

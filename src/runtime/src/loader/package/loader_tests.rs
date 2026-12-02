@@ -568,6 +568,7 @@ fn fusion_inputs_follow_function_preparation_eligibility() {
         FusionInputs { no_fusion: true, no_typed_fusion: false, fusion_debug: true }
     }
 
+    let inputs = FusionInputSource::Deferred(inputs);
     let raw = std::fs::read(indexed_fixture_dir().join("source.zbc")).unwrap();
     let mut module = Module::from_ir(read_zbc(&raw).unwrap());
     let mut function = module.functions.pop().expect("fixture has a function");
@@ -616,19 +617,19 @@ fn fusion_input_polarity_preserves_cmp_branch_recognition() {
         BasicBlock { label: "done".into(), instructions: vec![], terminator: Terminator::Ret { reg: None } },
     ];
 
-    build_block_indices_with_fusion(&mut module, || FusionInputs {
+    build_block_indices_with_fusion(&mut module, FusionInputSource::Fixed(FusionInputs {
         no_fusion: false, no_typed_fusion: false, fusion_debug: true,
-    });
+    }));
     assert!(matches!(module.functions[0].fused_tails[0], Some(SuperInstr::CmpBr { typed: true, .. })));
     module.functions[0].fused_tails.clear();
-    build_block_indices_with_fusion(&mut module, || FusionInputs {
+    build_block_indices_with_fusion(&mut module, FusionInputSource::Fixed(FusionInputs {
         no_fusion: false, no_typed_fusion: true, fusion_debug: false,
-    });
+    }));
     assert!(matches!(module.functions[0].fused_tails[0], Some(SuperInstr::CmpBr { typed: false, .. })));
     module.functions[0].fused_tails.clear();
-    build_block_indices_with_fusion(&mut module, || FusionInputs {
+    build_block_indices_with_fusion(&mut module, FusionInputSource::Fixed(FusionInputs {
         no_fusion: true, no_typed_fusion: false, fusion_debug: true,
-    });
+    }));
     assert!(module.functions[0].fused_tails.iter().all(Option::is_none));
 }
 
@@ -644,6 +645,7 @@ fn program_fusion_inputs_are_read_only_after_successful_decode() {
         FusionInputs { no_fusion: true, no_typed_fusion: false, fusion_debug: false }
     }
 
+    let inputs = FusionInputSource::Deferred(inputs);
     let fs = MemoryFs::new();
     assert!(decode_program_file_with_fusion(&fs, "missing.zbc", inputs).is_err());
     assert!(decode_program_bytes_with_fusion(&ZBC_MAGIC, inputs).is_err());

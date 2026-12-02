@@ -336,6 +336,7 @@ fn declaration_loads_once_on_first_call_and_rejects_mismatched_implementations_a
         crate::corelib::object_protocol(),
         crate::exec::EngineRegistry::new(None),
         Default::default(),
+        crate::loader::FUSION_INPUTS,
     );
     assert!(
         crate::interop::resolve_native_module(&ctx, "native.lazy.test")

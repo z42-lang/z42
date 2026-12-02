@@ -192,7 +192,7 @@ pub(crate) fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Re
     // 侧车（app-config-follows-the-app）。推导必须发生在**装配**期——配置在
     // OnceLock 在 boot 后冻结，先读应用配置再加载程序。
     // app 侧车同时携带 `[runtime]`（旋钮）与 `[properties]`（应用自定义配置）。
-    // 判据与回落的理由见 `config::load_app_config_tables`（嵌入入口共用同一份实现）。
+    // 桌面侧车的查找与回落规则见 `config::load_app_config_tables`。
     let (app_table, app_props) = z42::config::load_app_config_tables(
         &getenv,
         cli.file.as_deref().map(std::path::Path::new),
@@ -244,7 +244,6 @@ belong to the app and come only from its <app>.runtimeconfig.toml sidecar.");
     }
     let resolution = resolution;
 
-    let cfg = cfg.with_app_properties(app_props);
     if z42::config::init_runtime_config(cfg.clone()).is_err() {
         eprintln!("z42: runtime config already initialised before main(); [runtime] layer may be ignored");
     }
@@ -344,6 +343,7 @@ belong to the app and come only from its <app>.runtimeconfig.toml sidecar.");
     let result = LoadedProgram::load_file_with_package_search(
         file,
         crate::composition::resolve_package_search(file, libs_dir.as_deref(), &*vfs, &cfg),
+        app_props,
         LoadOptions {
             mode: effective_mode,
             vfs,
