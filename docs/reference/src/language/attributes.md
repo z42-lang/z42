@@ -36,8 +36,6 @@ void Demo() {
     Console.WriteLine(r.Path);     // "/users"
     Console.WriteLine(r.Method);   // "POST"
 
-    // 缓存：对同一个 Type 重复调用返回同一批实例
-    Attribute[] again = t.GetAttributes();
 }
 ```
 
@@ -135,8 +133,6 @@ foreach (PropertyInfo p in t.GetProperties()) { p.GetAttributes(); }
 |---|---|---|
 | 1 | `Attribute` 后缀**可选** + 双拼法（`[Foo]` 与 `[FooAttribute]` 都行，无后缀类也合法）| **后缀强制、单拼法**：类名必须 `*Attribute`（否则 `E0444`），应用只接受剥后缀的 `[Foo]` |
 | 2 | 双初始化路径（positional → ctor，named → 公开字段直写）| **单一构造器路径**：全部实参走 ctor，复用命名实参 + 默认值 |
-| 3 | 每次 `GetCustomAttributes()` 重新分配实例，返回 `object[]` | **缓存**：首次实例化，之后返回同一批；返回类型是 `Attribute[]` |
-| 4 | 实例可变（正是 #3 必须每次复制的根因）| **实例在 ctor 内一次写定**，缓存因此安全 |
 | 5 | `AttributeUsage` 是自循环的元属性 + 反直觉默认值 | **暂不提供**；将来做成一等声明子句，不做元属性 |
 
 **刻意保留的 C# 约束**：实参限编译期常量（安全 + 「attribute 是数据不是行为」的心智模型，见上；z42 在此之上多收了 member-of 家族：`methodof` / `fieldof` / `propertyof`）；
