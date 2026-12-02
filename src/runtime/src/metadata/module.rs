@@ -62,6 +62,15 @@ impl Module {
         } = self;
         (Arc::unwrap_or_clone(data), functions, type_registry)
     }
+    /// Extract the parts published in this VM's registries. The shared image
+    /// retains its own string indices, classes and function-name index.
+    pub(crate) fn into_registration_parts(self) -> (Vec<String>, Vec<Function>, TypeRegistry) {
+        let strings = match Arc::try_unwrap(self.data) {
+            Ok(data) => data.string_pool,
+            Err(data) => data.string_pool.clone(),
+        };
+        (strings, self.functions, self.type_registry)
+    }
     pub fn clear_link_state(&mut self) {
         for function in &mut self.functions {
             function.clear_link_state();

@@ -22,6 +22,8 @@
 身份表从 `z42::metadata::ids` 导入；运行期 token 位于其 `tokens` 模块。
 加载编排调用 types 模块的 `build_type_registry` 和 `verify_constraints`，执行准备调用 `resolve::resolve_module`（经 `ResolveServices` 最小视图：身份查询在此、加载结算归 vm 组合层）；加载时序由调用方保持。派发查询传入显式表、描述符或缓存引用；不接受 VmContext，不执行代码、物化异常、加载包或等待初始化。
 
+包登记将模块字符串池交给 VM 的字符串表。有字符串常量的函数按表内偏移更新操作数，其余函数继续共享包映像中的定义。
+
 ## 如何测试验证
 
 仓库根运行 `./xtask test runtime`。单独验证本模块：

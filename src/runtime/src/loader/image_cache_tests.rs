@@ -116,3 +116,54 @@ fn cached_types_keep_initializer_state_per_vm() {
     assert!(first.module.type_registry[INITIALIZED].init_done_in(generation));
     assert!(Arc::ptr_eq(&first.module.type_registry[SHARED], &second.module.type_registry[SHARED]));
 }
+
+#[test]
+fn relocating_strings_reuses_definitions_without_string_operands() {
+    use crate::loader::LazyLoader;
+    use crate::metadata::ids::str_table::StrTable;
+    use crate::zpkg::ir::{Function, Instruction};
+
+    fn string_indices(definition: &Function) -> Vec<u32> {
+        definition.blocks.iter()
+            .flat_map(|block| &block.instructions)
+            .filter_map(|instruction| match instruction {
+                Instruction::ConstStr { idx, .. } => Some(*idx),
+                _ => None,
+            })
+            .collect()
+    }
+
+    const OFFSET: u32 = 8;
+    let program = decode_program_bytes(PACKED).unwrap();
+    let image = program.module.image();
+    for function in &program.module.functions {
+        function.owner_init.set(None).unwrap();
+    }
+    let strings = Arc::new(StrTable::new(None));
+    let mut loader = LazyLoader::new(Vec::new(), OFFSET as usize, Vec::new(), Vec::new());
+    loader.set_str_table(Arc::clone(&strings));
+    loader.register_decoded_program(program).unwrap();
+
+    let mut shared = 0;
+    let mut relocated = 0;
+    for old in image.definitions() {
+        let function = loader.registered_function(&old.name).unwrap();
+        let new = function.shared_definition();
+        let indices = string_indices(old);
+        assert!(function.owner_init.get().is_none(), "relocation clears previous linkage");
+        if indices.is_empty() {
+            assert!(Arc::ptr_eq(old, &new));
+            shared += 1;
+        } else {
+            assert!(!Arc::ptr_eq(old, &new));
+            let updated = string_indices(&new);
+            assert_eq!(indices.len(), updated.len());
+            for (old_index, new_index) in indices.into_iter().zip(updated) {
+                assert_eq!(new_index, old_index + OFFSET);
+                assert_eq!(strings.text(new_index), Some(image.string_pool[old_index as usize].as_str()));
+            }
+            relocated += 1;
+        }
+    }
+    assert!(shared > 0 && relocated > 0, "the fixture covers both function forms");
+}

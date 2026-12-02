@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::loader::locate::namespace_index::NamespaceLookup;
+use crate::metadata::Module;
 
 /// 整包 owner 集合的累积器（fix-module-init-ownership）。
 ///
@@ -87,12 +88,12 @@ impl LazyLoader {
         self.mark_zpkg_loaded_both(file_name);
 
         let path_str = file_path.to_string_lossy().into_owned();
-        let mut decoded = decode_program_file_with_fusion(&*self.vfs, &path_str, self.fusion_inputs)?;
+        let decoded = decode_program_file_with_fusion(&*self.vfs, &path_str, self.fusion_inputs)?;
         if let Some(identity) = crate::loader::package_identity::PackageIdentity::from_program(&decoded) {
             self.package_identities.insert(file_name.to_owned(), identity);
         }
 
-        self.merge_symbols(&mut decoded, file_name, Redefined::Ambiguous)?;
+        self.merge_symbols(decoded.module, &decoded.impl_pairs, file_name, Redefined::Ambiguous)?;
         self.fixup_and_publish(file_name);
 
         // Transitively expand `ZpkgDep` list into the declared set. Each dep is
@@ -184,7 +185,7 @@ impl LazyLoader {
     /// register dep + namespace candidates, force-load the declared closure,
     /// run inheritance fixup.
     pub(super) fn register_loaded_program(
-        &mut self, mut decoded: DecodedProgram,
+        &mut self, decoded: DecodedProgram,
     ) -> Result<()> {
         let mod_key = format!("__loaded_path__{}", decoded.module.name);
 
@@ -257,7 +258,7 @@ impl LazyLoader {
             }
         }
 
-        self.merge_symbols(&mut decoded, &mod_key, Redefined::Expected)?;
+        self.merge_symbols(decoded.module, &decoded.impl_pairs, &mod_key, Redefined::Expected)?;
 
         // Eagerly load the test module's full declared-dependency closure
         // (functions + types + vtables). Lazy on-demand resolution suffices for
@@ -278,12 +279,18 @@ impl LazyLoader {
     /// First-wins on a collision; `redefined` says what the resident entry is. Every load
     /// path registers through here, so none can skip a step.
     fn merge_symbols(
-        &mut self, decoded: &mut DecodedProgram, source: &str, redefined: Redefined,
+        &mut self,
+        module: Module,
+        impl_pairs: &[(String, String)],
+        source: &str,
+        redefined: Redefined,
     ) -> Result<()> {
         // add-crosspkg-impl-reflection: `impl Trait for Type` pairs back GetInterfaces across
         // packages, whichever path loaded the program.
-        self.seed_impls(&decoded.impl_pairs);
-        let offset = self.append_strings(&mut decoded.module.string_pool)?;
+        self.seed_impls(impl_pairs);
+        let (strings, functions, types) = module.into_registration_parts();
+        let offset = self.strings.append(strings)
+            .ok_or_else(|| anyhow::anyhow!("string id space exhausted"))?;
 
         // Decision 6: first-wins on function / type name collisions.
         //
@@ -296,9 +303,9 @@ impl LazyLoader {
         // collision both packages were *visible* for is rejected there (E0601 / E0606 / E0456).
         // A warning here usually means a stale copy of a renamed package in a libs dir.
         let mut owned = OwnedSyms::default();
-        for mut fn_ in std::mem::take(&mut decoded.module.functions) {
+        for mut fn_ in functions {
             owned.note(&fn_.name);
-            remap_const_str(&mut fn_, offset);
+            fn_.remap_string_ids(offset);
             let name = fn_.name.clone();
             // complete-generic-instantiation D4-fix：合成实例化产物的**第二次到达不是歧义**——
             // 每个用到 `Std.ValueTuple2<Int32,String>` 的包都会各合成一份它的成员，两份是
@@ -315,10 +322,7 @@ impl LazyLoader {
                 }
             }
         }
-        // fix-cross-pkg-subclass-fields: move the TypeDescs out of the decoded BEFORE insertion
-        // so each Arc in this registry has strong_count = 1 — the fixup pass then rewrites
-        // inherited field layouts in place.
-        for (name, desc) in std::mem::take(&mut decoded.module.type_registry) {
+        for (name, desc) in types {
             owned.note_type(&desc);
             // complete-generic-instantiation D4-fix：同上，类型侧。结构**不**一致时仍按歧义
             // 处理（两个消费方对着不同版本的生产方编出来的布局真会不同），不静默取第一份。
@@ -441,21 +445,4 @@ pub(super) fn same_function_shape(a: &Function, b: &Function) -> bool {
         && a.blocks.len() == b.blocks.len()
         && a.blocks.iter().map(|x| x.instructions.len()).sum::<usize>()
             == b.blocks.iter().map(|x| x.instructions.len()).sum::<usize>()
-}
-
-impl LazyLoader {
-    /// Move a package's string pool into the VM's string table; the returned first id is the
-    /// offset its `ConstStr` operands are shifted by.
-    fn append_strings(&self, pool: &mut Vec<String>) -> Result<u32> {
-        self.strings
-            .append(std::mem::take(pool))
-            .ok_or_else(|| anyhow::anyhow!("string id space exhausted"))
-    }
-}
-
-/// Rewrite all ConstStr `idx` values in a function's blocks by adding
-/// `offset` (the package's first id in the VM's `StrTable`), so they become ids
-/// in the VM's one string id space.
-fn remap_const_str(fn_: &mut Function, offset: u32) {
-    fn_.remap_string_ids(offset);
 }
