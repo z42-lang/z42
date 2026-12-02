@@ -63,7 +63,7 @@ void Main() {
     Assert.Equal(0, plainM.GetCustomAttributes().Length);
     Assert.Null(plainM.GetAttribute(typeof(DocAttribute)));
 
-    // Cached: repeated calls return the same instances.
+    // Each query constructs its own instances.
     Attribute[] again = listM.GetCustomAttributes();
-    Assert.True(attrs[0] == again[0]);
+    Assert.False(Object.ReferenceEquals(attrs[0], again[0]));
 }
