@@ -1,0 +1,13 @@
+[project]
+name = "log-summary"
+version = "0.1.0"
+kind = "exe"
+
+[sources]
+include = ["src/**/*.z42"]
+
+[platform.desktop]
+apphost = true
+
+[dependencies]
+log-summary-counter = { path = "counter" }

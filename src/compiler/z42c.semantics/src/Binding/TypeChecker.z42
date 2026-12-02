@@ -10,6 +10,17 @@ using Z42.IR.BinaryFormat;
 using Z42.Symbols;
 
 public sealed class TypeChecker {
+    internal bool TrackOpenUnionBody;
+    internal bool FoundOpenUnion;
+
+    internal static bool IsOpenUnion(Z42Type type) {
+        return type is Z42InstantiatedType && UnionCaseSymbol.UnionOf(type) != null && !IfaceSlotKeys.IsClosed(type);
+    }
+
+    internal void NoteOpenUnion(Z42Type type) {
+        if (!this._lambdaActive && TypeChecker.IsOpenUnion(type)) { this.FoundOpenUnion = true; }
+    }
+
     public DiagnosticBag      _diags;
     public int                _loopDepth;    // break/continue 越界检查（1B）
     // switch 臂体深度：`break` 在 switch 内合法（跳出 switch，镜像 StmtEmitter._emitSwitch 的

@@ -379,6 +379,7 @@ pub(super) fn read_constraint_bundle(c: &mut Cursor, pool: &[impl AsRef<str>]) -
 
 // ── SIGS section ─────────────────────────────────────────────────────────────
 
+#[derive(Clone, Default)]
 pub(super) struct FuncSig {
     pub(super) name: String,
     pub(super) param_count: usize,

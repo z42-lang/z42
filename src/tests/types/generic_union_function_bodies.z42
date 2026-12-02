@@ -1,0 +1,63 @@
+namespace GenericUnionFunctionBodies;
+
+union Result<T> { Empty, Ok(T) }
+union Envelope<T> { Empty, Inner(Result<T>) }
+
+class Item {
+    internal int Id;
+    internal Item(int id) { Id = id; }
+}
+
+struct Point {
+    internal int X;
+    internal int Y;
+}
+
+bool Check<T>(T input, bool repeat) {
+    Result<T> value = default(Result<T>);
+    Assert.True(value is Result.Empty);
+    value = Result<T>.Ok(input);
+    var snapshot = value;
+    value = Result<T>.Empty;
+    Assert.True(value is Result.Empty);
+    if (repeat) { return Check<T>(input, false); }
+    return snapshot switch {
+        Result.Empty => false,
+        Result.Ok(_) => true,
+    };
+}
+
+T Read<T>(T input) {
+    var value = Result<T>.Ok(input);
+    GC.ForceCollect();
+    if (value is Result.Ok(payload)) { return payload; }
+    return default(T);
+}
+
+T ReadNested<T>(T first, T second, bool chooseFirst) {
+    var inner = chooseFirst ? Result<T>.Ok(first) : Result<T>.Ok(second);
+    var value = Envelope<T>.Inner(inner);
+    if (value is Envelope.Inner(Result.Ok(payload))) { return payload; }
+    return default(T);
+}
+
+void Main() {
+    Assert.Equal(2, ReadNested(1, 2, false));
+    Assert.Equal("first", ReadNested("first", "second", true));
+    Assert.True(Check<int>(11, true));
+    Assert.True(Check<long>(0x100000000L, false));
+    Assert.True(Check<string>("value", true));
+    Assert.Equal(13, Read<int>(13));
+    Assert.Equal(0x100000000L, Read<long>(0x100000000L));
+    Assert.Equal("retained", Read<string>("retained"));
+    var item = new Item(17);
+    Assert.True(Read<Item>(item) == item);
+    Assert.Equal(17, Read<Item>(item).Id);
+    var point = new Point();
+    point.X = 19;
+    point.Y = 23;
+    Assert.True(Check<Point>(point, false));
+    var copy = Read<Point>(point);
+    Assert.Equal(19, copy.X);
+    Assert.Equal(23, copy.Y);
+}

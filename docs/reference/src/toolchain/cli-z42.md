@@ -30,10 +30,10 @@
 | `z42 publish` | 产出可部署应用 | launcher → z42b |
 | `z42 export` | 生成原生 IDE 工程 | launcher |
 | `z42 workload` | 安装 / 列出 / 卸载平台 workload | launcher |
-| `z42 version` | 打印版本 | launcher |
-| `z42 help` | 显示帮助 | launcher |
+| `z42 --version` | 打印版本 | launcher |
+| `z42 [<命令>] --help` | 显示帮助 | launcher |
 
-命令表就这 12 个。没有 `install` / `uninstall` / `self-update` / `info` / `list` /
+帮助中的 `COMMANDS` 列出 11 个命令，`FLAGS` 列出帮助与版本。没有 `install` / `uninstall` / `self-update` / `info` / `list` /
 `default` / `link` / `which`——SDK 是单版本的，launcher 不管理多个运行时版本，
 安装与更新由安装脚本负责。
 
@@ -555,18 +555,20 @@ $ z42 workload list
 安装落位：工具部分进 `<SDK 根>/runtimes/<ver>/workloads/<wl>/`，平台运行时包进
 `<SDK 根>/runtimes/<rid>/<ver>/`（两者分开，同一份工具可配多个 RID 的运行时）。
 
-## `z42 version`
+## `z42 --version`
 
-亦可写作 `z42 --version` / `z42 -V`。打印 `z42 <version> (<rid>, <build-date>)`：
+`--version` / `-V` 输出版本后退出。`z42 version` 也是可用的写法。输出格式为
+`z42 <version> (<rid>, <build-date>)`。
 
 ```console
-$ z42 version
+$ z42 --version
 z42 0.6.0 (macos-arm64, 2026-09-17)
 ```
 
 数据来自 SDK 根目录的 `manifest.toml`；从源码树直接组装、没有该文件的 SDK 打印
 `z42 (dev build)`。
 
-## `z42 help [<命令>]`
+## `z42 --help`
 
-无参数时列出命令表；带命令名时等价 `z42 <命令> --help`。
+`--help` / `-h` 输出当前命令的用法与选项。使用 `z42 --help` 查看所有命令，使用
+`z42 <命令> --help` 查看指定命令。`z42 help [<命令>]` 提供相同的入口。

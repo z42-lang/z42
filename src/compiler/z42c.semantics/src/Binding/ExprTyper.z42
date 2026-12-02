@@ -429,7 +429,14 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
     public BoundExpr _bindExpr(Expr e, TypeEnv env) {
         // syntax visitor 2/3：调度 = Accept 双分派到 ExprTyper.Visit.z42 的逐节点 Visit（完备性由
         // IExprVisitor 接口保证——新增 Expr 子类漏接 = 编不过，不再是此处的 if-is 阶梯 + walkers 门）。
-        return e.Accept<BoundExpr, TypeEnv>(this, env);
+        BoundExpr expression = e.Accept<BoundExpr, TypeEnv>(this, env);
+        if (this._tc.TrackOpenUnionBody && !this._tc.FoundOpenUnion) {
+            var call = expression as BoundCall;
+            if (expression is BoundDefault || (call != null && call.UnionCase != null)) {
+                this._tc.NoteOpenUnion(expression.Type());
+            }
+        }
+        return expression;
     }
 
     // add-symbol-availability-macro：带参编译期宏 `name!(args)` 的分发。

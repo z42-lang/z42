@@ -92,7 +92,7 @@ impl<'a> ZpkgReader<'a> {
             .transpose()?
             .unwrap_or_default();
         let mods = mods.ok_or_else(|| anyhow::anyhow!("packed zpkg missing MODS section"))?;
-        read_mods_section(mods, pool, &sigs)
+        read_mods_section(mods, pool, sigs)
     }
 }
 
@@ -177,6 +177,50 @@ fn pool_indices(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
     bytes.chunks_exact(4).map(|id| u32::from_le_bytes(id.try_into().unwrap()))
 }
 
+struct PackedMember<'a> {
+    namespace_index: u32,
+    signature_start: usize,
+    function_count: usize,
+    functions: &'a [u8],
+    types: &'a [u8],
+    debug: &'a [u8],
+    registers: &'a [u8],
+}
+
+impl<'a> PackedMember<'a> {
+    fn read(cursor: &mut Cursor<'a>) -> Result<Self> {
+        let namespace_index = cursor.read_u32()?;
+        let _source_index = cursor.read_u32()?;
+        let _hash_index = cursor.read_u32()?;
+        let function_count = cursor.read_u16()? as usize;
+        let signature_start = cursor.read_u32()? as usize;
+        let function_len = cursor.read_u32()? as usize;
+        let functions = cursor.read_bytes(function_len)?;
+        let type_len = cursor.read_u32()? as usize;
+        let types = cursor.read_bytes(type_len)?;
+        let debug_len = cursor.read_u32()? as usize;
+        let debug = cursor.read_bytes(debug_len)?;
+        let register_len = cursor.read_u32()? as usize;
+        let registers = cursor.read_bytes(register_len)?;
+        Ok(Self { namespace_index, signature_start, function_count, functions, types, debug, registers })
+    }
+}
+
+fn can_move_packed_signatures(mut cursor: Cursor<'_>, module_count: usize) -> bool {
+    // Writer-produced member ranges are ordered and disjoint. Keep the shared
+    // signature path for other ranges so a later member can still resolve them.
+    let mut previous_end = 0;
+    for _ in 0..module_count {
+        let Ok(member) = PackedMember::read(&mut cursor) else { return false };
+        if member.signature_start < previous_end {
+            return false;
+        }
+        let Some(end) = member.signature_start.checked_add(member.function_count) else { return false };
+        previous_end = end;
+    }
+    true
+}
+
 /// Decode the MODS section of a packed zpkg into one entry per inner
 /// module, returning `(Module, namespace)` pairs.
 pub(super) fn read_mods_section(
@@ -184,127 +228,52 @@ pub(super) fn read_mods_section(
     pool: &[impl AsRef<str>],
     global_sigs: &[FuncSig],
 ) -> Result<Vec<(Module, String)>> {
-    let mut c = Cursor::new(sec);
-    let mod_count = c.read_u32()? as usize;
-    let mut result = Vec::with_capacity(mod_count);
+    let mut cursor = Cursor::new(sec);
+    let module_count = cursor.read_u32()? as usize;
+    let mut result = Vec::with_capacity(module_count);
+    let move_signatures = can_move_packed_signatures(cursor.clone(), module_count);
 
-    let mut sig_offset = 0usize;
-    for _ in 0..mod_count {
-        let ns_idx      = c.read_u32()?;
-        let _src_idx    = c.read_u32()?;
-        let _hash_idx   = c.read_u32()?;
-        let func_count  = c.read_u16()? as usize;
-        let first_sig   = c.read_u32()? as usize;
-        let func_len    = c.read_u32()? as usize;
-        let func_data   = c.read_bytes(func_len)?;
-        let type_len    = c.read_u32()? as usize;
-        let type_data   = c.read_bytes(type_len)?;
-        // 1.2 split-debug-symbols: per-member DBUG body. 0 bytes = no debug.
-        let dbug_len    = c.read_u32()? as usize;
-        let dbug_data   = c.read_bytes(dbug_len)?;
-        // jit-type-specialization C2 P0 (zpkg 0.9 / zbc 1.8):
-        // per-member REGT body. 0 bytes = no typed regs (legacy zbc / mod
-        // with no IrType-tagged functions).
-        let regt_len    = c.read_u32()? as usize;
-        let regt_data   = c.read_bytes(regt_len)?;
+    for _ in 0..module_count {
+        let member = PackedMember::read(&mut cursor)?;
+        let namespace = pool_str_owned(pool, member.namespace_index)?;
+        let signature_start = member.signature_start;
+        let signature_count = member.function_count.min(global_sigs.len().saturating_sub(signature_start));
+        let signatures = &mut global_sigs[signature_start..signature_start + signature_count];
 
-        let namespace = pool_str_owned(pool, ns_idx)?;
-        let sigs_slice = &global_sigs[first_sig..first_sig + func_count.min(global_sigs.len() - first_sig.min(global_sigs.len()))];
-
-        let classes = if type_len > 0 { read_type(type_data, pool)? } else { vec![] };
-        // Phase 3 S3c: zpkg 0.2+ inner modules are v1.0; IdMap always v1.0.
+        let classes = if member.types.is_empty() { Vec::new() } else { read_type(member.types, pool)? };
         let id_map = IdMap::for_v1(
             pool,
-            sigs_slice.iter().map(|s| s.name.as_str()).collect(),
+            signatures.iter().map(|s| s.name.as_str()).collect(),
             classes.iter().map(|c| c.name.as_str()).collect(),
         );
-        let func_bodies = read_func(func_data, pool, &id_map)?;
-        let mut dbug_entries = if dbug_len > 0 {
-            read_dbug(dbug_data, pool)?
-        } else {
-            Vec::new()
-        };
-        let mut regt_entries = if regt_len > 0 {
-            read_regt(regt_data)?
-        } else {
-            Vec::new()
-        };
-
-        let mut functions: Vec<Function> = func_bodies.into_iter().enumerate().map(|(i, body)| {
-            let sig = sigs_slice.get(i);
-            let dbug = if i < dbug_entries.len() {
-                std::mem::take(&mut dbug_entries[i])
-            } else {
-                DbugFuncEntry::default()
-            };
-            let reg_types = if i < regt_entries.len() {
-                std::mem::take(&mut regt_entries[i])
-            } else {
-                Box::new([])
-            };
-            let cold_inner = crate::ir::FunctionCold {
-                param_types:            sig.map(|s| s.param_types.clone()).unwrap_or_default().into_boxed_slice(),
-                exception_table:        body.exception_table.into_boxed_slice(),
-                line_table:             dbug.line_table.into_boxed_slice(),
-                local_vars:             dbug.local_vars.into_boxed_slice(),
-                type_params:            sig.map(|s| s.type_params.clone()).unwrap_or_default().into_boxed_slice(),
-                type_param_constraints: sig.map(|s| s.type_param_constraints.clone()).unwrap_or_default().into_boxed_slice(),
-                custom_attributes:      sig.map(|s| s.custom_attributes.clone()).unwrap_or_default().into_boxed_slice(),
-                param_attributes:       sig.map(|s| s.param_attributes.clone()).unwrap_or_default().into_boxed_slice(),
-                param_names:            sig.map(|s| s.param_names.clone()).unwrap_or_default().into_boxed_slice(),
-                param_defaults:         sig.map(|s| s.param_defaults.clone()).unwrap_or_default().into_boxed_slice(),
-            };
-            let cold = if cold_inner.param_types.is_empty()
-                && cold_inner.exception_table.is_empty()
-                && cold_inner.line_table.is_empty()
-                && cold_inner.local_vars.is_empty()
-                && cold_inner.type_params.is_empty()
-                && cold_inner.type_param_constraints.is_empty()
-                && cold_inner.custom_attributes.is_empty()
-                && cold_inner.param_attributes.iter().all(|p| p.is_empty())
-                && cold_inner.param_names.is_empty()
-                && cold_inner.param_defaults.is_empty()
-            {
-                None
-            } else {
-                Some(Box::new(cold_inner))
-            };
-            Function {
-                name: sig
-                    .map(|s| s.name.clone())
-                    .unwrap_or_else(|| format!("func#{i}")),
-                param_count: sig.map(|s| s.param_count).unwrap_or(0),
-                ret_type: sig
-                    .map(|s| s.ret_type.clone())
-                    .unwrap_or_else(|| "void".to_owned()),
-                exec_mode: sig.map(|s| s.exec_mode).unwrap_or(ExecMode::Interp),
-                blocks: body.blocks,
-                is_static: sig.map(|s| s.is_static).unwrap_or(false),
-                visibility: sig.map(|s| s.visibility).unwrap_or(0),
-                method_flags: sig.map(|s| s.method_flags).unwrap_or(0),
-                min_arg: sig.map(|s| s.min_arg).unwrap_or(0),
-                params_from: sig.map(|s| s.params_from).unwrap_or(0xFF),
-                max_reg: 0,
-                cold,
-                reg_types,
-                block_index: std::collections::HashMap::new(),
-                branch_targets: Vec::new(),
-                frame_meta: None,
-            }
-        }).collect();
+        let bodies = read_func(member.functions, pool, &id_map)?;
+        let debug = if member.debug.is_empty() { Vec::new() } else { read_dbug(member.debug, pool)? };
+        let registers = if member.registers.is_empty() { Vec::new() } else { read_regt(member.registers)? };
+        let mut debug = debug.into_iter();
+        let mut registers = registers.into_iter();
+        let mut signatures = signatures.iter_mut();
+        let mut functions = bodies.into_iter().enumerate().map(|(index, body)| {
+            let signature = signatures.next().map(|signature| {
+                if move_signatures { std::mem::take(signature) } else { signature.clone() }
+            });
+            assemble_function(
+                index,
+                body,
+                signature,
+                debug.next().unwrap_or_default(),
+                registers.next().unwrap_or_default(),
+            )
+        }).collect::<Vec<_>>();
 
         let name = if namespace.is_empty() { "unknown".to_owned() } else { namespace.clone() };
         let string_pool = rebuild_string_pool(pool, &mut functions);
         result.push((Module {
-name: name,
-string_pool: string_pool,
-classes: classes,
-functions: functions,
-func_index: rustc_hash::FxHashMap::default(),
-}, namespace));
-
-        sig_offset += func_count;
-        let _ = sig_offset; // used for validation if needed
+            name,
+            string_pool,
+            classes,
+            functions,
+            func_index: rustc_hash::FxHashMap::default(),
+        }, namespace));
     }
     Ok(result)
 }

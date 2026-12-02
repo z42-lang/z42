@@ -307,7 +307,7 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 - **wasm / iOS / Android 的 Tier-2 测试只在 nightly 跑**：每个 15~25 分钟且要模拟器，
   挂在 per-push 上会把 runner 池打满。
 - `platform_package` 在 `platform` 验证、定期 / 手动运行和需要发布的 main push 上选择全部平台包。
-  `host_package` 也响应 `sdk_checks` 和 `examples`，用打包的桌面 SDK 验证夹具与示例。
+  `host_package` 还响应 `sdk_checks`，用打包的桌面 SDK 验证夹具与示例。
   main push 使用 nightly 的累计 SDK 差异。确认 `sdk=false` 时只按验证职责打包，未知结果保留发布所需的归档。
   `package-host` 始终构建并验证桌面 SDK，使用其归档离线安装，并用打包后的 SDK 重放手册示例。
   桌面 runtime / workload 归档与链接 runtime 包的 C 宿主检查由 `platform_package` 选择。
@@ -327,16 +327,14 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
   android 四个组合没有必要：后三者 `package-*` 本就在真实目标平台上完整构建；「interp-only 不含
   cranelift」断言在 `package-wasm` 里。`.cargo/**` 并入 `platform` 过滤器（配置只有 `src/runtime/.cargo` 一份，由 `src/runtime/**` 覆盖）。
 
-学习手册示例按 `changes.outputs.host_package` 分工。它集中原有的打包选择条件：platform、sdk_checks 或 examples flag 为 true，
-或有累计发布义务。打包 job 会执行时，每个平台只在打包 SDK 上重放会话；非 Windows 的 test-host 跳过开发 SDK 准备与
-examples stage。打包 job 不执行时，test-host 用统一计划决定是否执行 examples；开发 SDK 的准备属于该 stage，
-只有实际执行时才构建 apphost 并组装，不再由 workflow 提前准备。本地完整 `xtask test` 也保留 examples。
-两条路径调用同一个 `test docs examples`、校验同一套会话输出与退出码，打包失败仍经 `ci-ok` 挡合并。
+学习手册的页面或 `examples/` 变动会选择 `examples` 和 `toolchain_build`。
+只需要重放示例时，在 `compile-toolchain(linux-x64)` 上组装当前源码的开发 SDK，执行
+`xtask test docs examples`。这套会话用于检查教材与示例是否一致，复用 Linux 工具链作业即可验证，
+也避免为了教材修改占用 macOS 等宿主打包 runner。
 
-测量这段重复工作时，在同一机器预热开发 SDK 与打包 SDK 后，交替测量三组：原编排为
-`xtask test docs examples` 加 `xtask test docs examples --sdk <打包 SDK>`，复用后只执行后者。
-每次核对会话数、步骤数与成功状态。两条 CI job 可以并行，时间总和反映 runner 的执行工作量；
-整条 CI 墙钟收益要另看 Actions 的依赖与排队，不能直接用该总和替代。
+如果同时需要 SDK、平台或发布验证，由 `package-host` 在各平台上用实际发行布局重放同一套示例。
+有明确重放任务时，`test-host` 跳过 examples 阶段，避免重复组装 SDK；其他宿主检查及本地完整
+`xtask test` 按各自的计划执行。任一路径的失败都由 `ci-ok` 汇总。
 
 `xtask ci test-host` 把 stage 卸给并行 job：linux-x64 跳 `stdlib,compiler,vscode`，
 其余 OS 再多跳 `cross-zpkg,bench`（这两者 host 无关，一条腿够了）。各腿下载 `ci-plan` artifact，

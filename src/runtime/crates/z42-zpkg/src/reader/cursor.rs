@@ -2,6 +2,7 @@ use super::*;
 
 // ── Low-level reader helpers ──────────────────────────────────────────────────
 
+#[derive(Clone)]
 pub(super) struct Cursor<'a> {
     data: &'a [u8],
     pos: usize,

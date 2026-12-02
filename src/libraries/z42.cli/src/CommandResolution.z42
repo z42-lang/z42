@@ -1,8 +1,8 @@
 namespace Std.Cli;
 
-/// SubcommandRouter.Resolve 的结果：IsMatch / IsHelp / IsUnknown 恰好一个为真。
+/// 子命令解析的结果：命中、帮助、未知命令或版本请求。
 public sealed class CommandResolution {
-    // 0 = match, 1 = help, 2 = unknown.
+    // 0 = match, 1 = help, 2 = unknown, 3 = version.
     int _kind;
     string[]    _path;
     ParseResult _result;
@@ -11,7 +11,7 @@ public sealed class CommandResolution {
     // 各层 router 的 persistent 解析结果，根层在前（未声明任何 persistent 时为 null）。
     ParseResult[] _persistents;
 
-    /// 创建一个 CommandResolution（kind 0=match / 1=help / 2=unknown）。
+    /// 创建解析结果（0=命中，1=帮助，2=未知命令，3=版本）。
     public CommandResolution(int kind, string[] path, ParseResult result,
                              string helpText, string errorMessage) {
         this._kind         = kind;
@@ -37,6 +37,10 @@ public sealed class CommandResolution {
         return new CommandResolution(2, new string[0], null, helpText, errorMessage);
     }
 
+    internal static CommandResolution Version() {
+        return new CommandResolution(3, new string[0], null, "", "");
+    }
+
     /// 是否命中叶子命令（未请求 help）。
     public bool IsMatch()   { return this._kind == 0; }
 
@@ -45,6 +49,9 @@ public sealed class CommandResolution {
 
     /// 是否在某 router 层遇到不认识的 token。
     public bool IsUnknown() { return this._kind == 2; }
+
+    /// 是否在已启用版本请求的命令层遇到 `-V` 或 `--version`。
+    public bool IsVersion() { return this._kind == 3; }
 
     /// 已走过的命中链，如 `["build", "package"]`。
     public string[] Path() { return this._path; }
