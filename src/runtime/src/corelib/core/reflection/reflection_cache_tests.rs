@@ -44,7 +44,6 @@ fn reflection_cache_context() -> std::pin::Pin<Box<VmContext>> {
             "IsArray",
             "__elementType",
             "__typeArgs",
-            "__attributeCache",
         ],
     );
     publish(&ctx, &shell);
@@ -207,28 +206,6 @@ fn thread_type_lookup_cache_follows_same_id_publication() {
 }
 
 #[test]
-fn type_attribute_cache_tracks_its_descriptor_without_replacing_type() {
-    let ctx = reflection_cache_context();
-    let initial = declaration("Demo.Target");
-    publish(&ctx, &initial);
-    let held = make_type_object(&ctx, initial.clone());
-    let root = ctx.heap().pin_root(held);
-    let first = type_custom_attributes(&ctx, &held).unwrap();
-    assert_eq!(first, type_custom_attributes(&ctx, &held).unwrap());
-    publish(&ctx, &declaration("Demo.Unrelated"));
-    assert_eq!(first, type_custom_attributes(&ctx, &held).unwrap());
-    let mut updated = (*initial).clone();
-    updated.class_flags |= crate::zpkg::ir::CLASS_FLAG_SEALED;
-    publish(&ctx, &Arc::new(updated));
-    let refreshed = type_custom_attributes(&ctx, &held).unwrap();
-    assert_ne!(first, refreshed);
-    assert_eq!(refreshed, type_custom_attributes(&ctx, &held).unwrap());
-    ctx.heap().force_collect();
-    assert_eq!(refreshed, type_custom_attributes(&ctx, &held).unwrap());
-    ctx.heap().unpin_root(root);
-}
-
-#[test]
 fn isolated_object_name_does_not_gain_root_object_assignability() {
     let ctx = reflection_cache_context();
     let root = declaration(STD_OBJECT);
@@ -253,75 +230,4 @@ fn array_element_keeps_identity_and_reads_current_metadata() {
     let projected = type_element(&ctx, &array);
     assert!(same_object(&element, &projected));
     assert!(type_is_sealed(&projected));
-}
-
-#[test]
-fn late_attribute_result_cannot_restore_an_old_metadata_cache() {
-    let ctx = reflection_cache_context();
-    let initial = declaration("Demo.Target");
-    publish(&ctx, &initial);
-    let held = make_type_object(&ctx, initial.clone());
-    let stale = type_custom_attributes(&ctx, &held).unwrap();
-    let mut updated = (*initial).clone();
-    updated.class_flags |= crate::zpkg::ir::CLASS_FLAG_SEALED;
-    publish(&ctx, &Arc::new(updated));
-    let current = type_custom_attributes(&ctx, &held).unwrap();
-    let late = ctx.types().with_current(&initial, || {
-        ctx.core.runtime.reflection_types.store_attributes(
-            ctx.heap(),
-            &held,
-            Some(initial.id),
-            stale,
-        )
-    });
-    assert!(late.is_none());
-    assert_eq!(current, type_custom_attributes(&ctx, &held).unwrap());
-}
-
-#[test]
-fn metadata_update_invalidates_all_live_projection_objects() {
-    let ctx = reflection_cache_context();
-    let mut definition = declaration("Demo.Box");
-    Arc::make_mut(&mut definition).cold = Some(Box::new(TypeDescCold {
-        type_params: vec!["T".into()].into_boxed_slice(),
-        ..Default::default()
-    }));
-    publish(&ctx, &definition);
-    let argument = declaration("Plugin.Argument");
-    let shell = ctx.loader().try_lookup_type("Std.Type").unwrap();
-    let make_argument = || {
-        ctx.heap().alloc_object(
-            shell.clone(),
-            vec![
-                Value::Str("Argument".into()),
-                Value::Str("Argument".into()),
-                Value::Str("Plugin.Argument".into()),
-                Value::Bool(false),
-                Value::Null,
-                Value::Null,
-                Value::Null,
-            ],
-            NativeData::TypeHandle(ReflectedTypeHandle::declaration(argument.clone())),
-        )
-    };
-    let first = super::type_object::build_constructed_type(
-        &ctx,
-        Some(definition.clone()),
-        definition.name.clone(),
-        vec![make_argument()],
-    );
-    let second = super::type_object::build_constructed_type(
-        &ctx,
-        Some(definition.clone()),
-        definition.name.clone(),
-        vec![make_argument()],
-    );
-    assert!(!same_object(&first, &second));
-    let old_first = type_custom_attributes(&ctx, &first).unwrap();
-    let old_second = type_custom_attributes(&ctx, &second).unwrap();
-    let mut updated = (*definition).clone();
-    updated.class_flags |= crate::zpkg::ir::CLASS_FLAG_SEALED;
-    publish(&ctx, &Arc::new(updated));
-    assert_ne!(old_first, type_custom_attributes(&ctx, &first).unwrap());
-    assert_ne!(old_second, type_custom_attributes(&ctx, &second).unwrap());
 }

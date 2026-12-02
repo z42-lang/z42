@@ -59,8 +59,7 @@ void Demo() {
 
   拒掉的是**依赖运行期状态**的写法——方法调用（`K.Make()`）、可变静态字段（`K.Mutable`）、
   `new` 出来的对象、lambda。理由不只是「元数据该是常量」：attribute 实例由编译器合成的工厂
-  产出，而那个工厂**在首次反射查询该 attribute 时才执行**，之后缓存 ⇒ 实参若依赖可变状态，
-  读回的「元数据」就取决于谁先查、以及那一刻的状态。
+  产出。限制实参为编译期常量，使每次查询使用相同的构造参数。
 - 应用位剥后缀：`[Route]` 被展开成 `RouteAttribute` 去解析。缺后缀的 `: Attribute` 类
   （`class Route : Attribute`）报
   `E0444: attribute class 'Route' must end with 'Attribute' suffix`。
@@ -106,7 +105,7 @@ void Demo() {
 | `ParameterInfo` | 同上 | 同上 | `void M([X] int p)` |
 | `PropertyInfo` | 同上 | 同上 | `[X] public int P { get; set; }` |
 
-`GetAttributes()` 缓存活实例。`GetCustomAttributes()` 是兼容入口。`GetAttribute(Type)` 按运行时类型身份匹配。
+`GetAttributes()` 每次返回新构造的活实例。`GetCustomAttributes()` 是兼容入口。`GetAttribute(Type)` 按运行时类型身份匹配。
 
 ```z42
 Type t = typeof(Service);

@@ -4,7 +4,7 @@ using Std;
 using Std.Reflection;
 
 // add-field-attribute-reflection: user attributes applied to fields, reflected
-// via FieldInfo.GetCustomAttributes() — live cached instances, same factory-thunk
+// via FieldInfo.GetCustomAttributes() — live instances, same factory-thunk
 // mechanism as class-level (C3a) / method-level (C3b).
 
 class DocAttribute : Attribute {

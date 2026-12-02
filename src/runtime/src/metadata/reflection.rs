@@ -27,60 +27,12 @@ impl CachedType {
 #[derive(Default)]
 pub struct ReflectionTypes {
     types: Mutex<FxHashMap<ReflectedTypeKey, CachedType>>,
-    attributes: Mutex<FxHashMap<TypeId, Vec<WeakRef>>>,
 }
 
 impl ReflectionTypes {
     pub(crate) fn reclaim(&self, ids: &HashSet<TypeId>) {
         if !ids.is_empty() {
             self.types.lock().retain(|key, _| !key.depends_on(ids));
-        }
-    }
-
-    /// Called under the type publication lock for registered declarations.
-    pub fn store_attributes(
-        &self,
-        heap: &Heap,
-        ty: &Value,
-        dependency: Option<TypeId>,
-        attributes: Value,
-    ) -> anyhow::Result<Value> {
-        let mut watchers = self.attributes.lock();
-        let Value::Object(object) = ty else {
-            return Ok(attributes);
-        };
-        let Some(&slot) = object.type_desc().field_index.get("__attributeCache") else {
-            return Ok(attributes);
-        };
-        let cached = object.borrow().field_value(slot);
-        if matches!(cached, Value::Array(_)) {
-            return Ok(cached);
-        }
-        let wrote = object.borrow().try_set_field_value(slot, &attributes)?;
-        wrote.with_barrier_value(&attributes, |value| {
-            heap.write_barrier_field(ty, slot, value)
-        });
-        if let Some(id) = dependency {
-            if let Some(weak) = heap.make_weak(ty) {
-                watchers.entry(id).or_default().push(weak);
-            }
-        }
-        Ok(attributes)
-    }
-
-    /// The owning Type objects remain stable; only their dependent results clear.
-    pub(super) fn invalidate_attributes(&self, heap: &Heap, id: TypeId) {
-        let watchers = self.attributes.lock().remove(&id).unwrap_or_default();
-        for weak in watchers {
-            let Some(ty @ Value::Object(object)) = heap.upgrade_weak(&weak) else {
-                continue;
-            };
-            let Some(&slot) = object.type_desc().field_index.get("__attributeCache") else {
-                continue;
-            };
-            if object.borrow().set_field_value(slot, &Value::Null) {
-                heap.write_barrier_field(&ty, slot, &Value::Null);
-            }
         }
     }
 

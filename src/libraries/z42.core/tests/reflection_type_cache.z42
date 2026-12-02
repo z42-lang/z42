@@ -73,7 +73,7 @@ void test_type_identity_survives_type_initialization() {
 }
 
 [Test]
-void test_attribute_cache_preserves_instances_and_roots_factories() {
+void test_attribute_queries_build_fresh_instances_and_root_factory_results() {
     Type t = typeof(CachedAttributed);
     GC.ForceCollect();
     MemberInfo member = t;
@@ -83,7 +83,14 @@ void test_attribute_cache_preserves_instances_and_roots_factories() {
     Assert.Equal(7, attribute.Value);
     Assert.Equal(1, RootedFirstAttribute.Calls);
     GC.ForceCollect();
-    Assert.True(Object.ReferenceEquals(first, t.GetCustomAttributes()));
-    Assert.True(Object.ReferenceEquals(attribute, t.GetAttribute(typeof(RootedFirstAttribute))));
-    Assert.Equal(1, RootedFirstAttribute.Calls);
+    attribute.Value = 99;
+    first[1] = null;
+    Attribute[] second = t.GetCustomAttributes();
+    Assert.False(Object.ReferenceEquals(first, second));
+    Assert.False(Object.ReferenceEquals(attribute, second[0]));
+    Assert.True(second[1] != null);
+    Assert.Equal(7, (second[0] as RootedFirstAttribute).Value);
+    Assert.Equal(2, RootedFirstAttribute.Calls);
+    Assert.False(Object.ReferenceEquals(attribute, t.GetAttribute(typeof(RootedFirstAttribute))));
+    Assert.Equal(3, RootedFirstAttribute.Calls);
 }

@@ -4,7 +4,7 @@ using Std;
 using Std.Reflection;
 
 // add-attribute-reflection-methods (C3b): user attributes applied to methods,
-// reflected via MethodInfo.GetCustomAttributes() — live cached instances, same
+// reflected via MethodInfo.GetCustomAttributes() — live instances, same
 // mechanism as class-level (C3a).
 
 class DocAttribute : Attribute {

@@ -3,15 +3,6 @@ use std::sync::Arc;
 use super::VmCore;
 
 pub(super) fn wire(core: &Arc<VmCore>, config: &crate::config::VmConfig) {
-    {
-        let weak = Arc::downgrade(core);
-        core.runtime.types.set_update_observer(Arc::new(move |id| {
-            if let Some(core) = weak.upgrade() {
-                core.runtime().invalidate_reflection_attributes(core.heap(), id);
-            }
-        }));
-    }
-
     super::registry::register(core);
     crate::threads::wire_gc_pressure(core);
 
