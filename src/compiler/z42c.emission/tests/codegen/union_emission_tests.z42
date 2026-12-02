@@ -274,9 +274,9 @@ void test_closed_union_member_boundaries_remain_checked() {
     string prefix = "union U<T> { Empty, Item(T) } ";
     var exported = IrDump.BuildModuleD(prefix + "class C { public U<int> Value { get; set; } }", "pub.z42", null, null);
     Assert.True(exported.DiagMsgs[0].Contains("E0501"));
-    var generic = IrDump.BuildModuleD(prefix + "class C<T> { internal U<T>[] Values; }", "gen.z42", null, null);
+    var generic = IrDump.BuildModuleD(prefix + "public class C<T> { internal U<T>[] Values; }", "gen.z42", null, null);
     Assert.True(generic.DiagMsgs[0].Contains("E0501"));
-    var genericStatic = IrDump.BuildModuleD(prefix + "class C<T> { internal static U<T> Value; }", "static.z42", null, null);
+    var genericStatic = IrDump.BuildModuleD(prefix + "class C<T> { public static U<T> Value; }", "static.z42", null, null);
     Assert.True(genericStatic.DiagMsgs[0].Contains("E0501"));
     var carrier = IrDump.BuildModuleD(prefix + "public struct C { private U<string> Value; }", "carrier.z42", null, null);
     Assert.True(carrier.DiagMsgs[0].Contains("E0501"));
@@ -391,6 +391,80 @@ void test_dependent_union_members_require_a_supported_closed_layout() {
     Assert.True(open.DiagMsgs[0].Contains("union member storage requires a concrete generic host"));
     string unbounded = "class Pair<A,B> {} union U<T> { Empty, Next(U<Pair<T,T>>) } "
         + "class Slot<T> { internal U<T> Field; } void Make() { var slot = new Slot<int>(); }";
+    var invalid = IrDump.BuildModuleD(unbounded, "invalid.z42", null, null);
+    Assert.True(invalid.DiagMsgs[0].Contains("E0511"));
+}
+
+[Test]
+void test_dependent_static_union_metadata_follows_closed_owners_across_files() {
+    string[] sources = new string[]{
+        "namespace Data; union U<T> { Empty, Item(T) }",
+        "namespace Storage; using Data; struct Slot<T> { internal static U<T> Value; "
+            + "internal static U<T> Current { get; set; } internal static U<T>[] Values; "
+            + "internal static U<T>[] History { get; set; } }",
+        "namespace App; using Storage; void Run() { Slot<int>.Current = Slot<int>.Value; "
+            + "Slot<string>.History = Slot<string>.Values; }"
+    };
+    string[] files = new string[]{ "union.z42", "slot.z42", "run.z42" };
+    CompiledModuleZ[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    foreach (var unit in compiled) { Assert.Equal(0, unit.ErrorCount); }
+    IrModule module = compiled[2].Module;
+    int slots = 0;
+    for (int i = 0; i < module.ClassCount; i = i + 1) {
+        var slot = module.Classes[i];
+        if (!slot.Name.StartsWith("Storage.Slot<")) { continue; }
+        string union = slot.Name == "Storage.Slot<int>" ? "$union.Data.U<int>" : "$union.Data.U<string>";
+        Assert.Equal(4, slot.StaticFieldCount);
+        Assert.Equal("Value", slot.StaticFields[0].Name);
+        Assert.Equal("__prop_Current", slot.StaticFields[1].Name);
+        Assert.Equal("Values", slot.StaticFields[2].Name);
+        Assert.Equal("__prop_History", slot.StaticFields[3].Name);
+        Assert.Equal(union, slot.StaticFields[0].Type);
+        Assert.Equal(union, slot.StaticFields[1].Type);
+        Assert.Equal(union + "[]", slot.StaticFields[2].Type);
+        Assert.Equal(union + "[]", slot.StaticFields[3].Type);
+        slots = slots + 1;
+    }
+    Assert.Equal(2, slots);
+}
+
+[Test]
+void test_dependent_union_array_fields_keep_reference_slots_and_element_identity() {
+    string[] sources = new string[]{
+        "namespace Data; union U<T> { Empty, Item(T) }",
+        "namespace Storage; using Data; struct Slot<T> { internal int Marker; internal U<T>[] Values; "
+            + "internal U<T>[] History { get; set; } }",
+        "namespace App; using Storage; void Run() { var small = new Slot<int>(); var wide = new Slot<string>(); }"
+    };
+    string[] files = new string[]{ "union.z42", "slot.z42", "run.z42" };
+    CompiledModuleZ[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    foreach (var unit in compiled) { Assert.Equal(0, unit.ErrorCount); }
+    IrModule module = compiled[2].Module;
+    int slots = 0;
+    for (int i = 0; i < module.ClassCount; i = i + 1) {
+        var slot = module.Classes[i];
+        if (!slot.Name.StartsWith("Storage.Slot<")) { continue; }
+        Assert.Equal(24, slot.StructSize);
+        Assert.Equal(2, slot.StructRefCount);
+        Assert.Equal(8, slot.StructFieldSizes[1]);
+        Assert.Equal(8, slot.StructFieldSizes[2]);
+        string array = slot.Name == "Storage.Slot<int>" ? "$union.Data.U<int>[]" : "$union.Data.U<string>[]";
+        Assert.Equal(array, slot.Fields[1].Type);
+        Assert.Equal(array, slot.Fields[2].Type);
+        slots = slots + 1;
+    }
+    Assert.Equal(2, slots);
+}
+
+[Test]
+void test_dependent_static_union_access_requires_closed_payload_layout() {
+    string prefix = "union U<T> { Empty, Item(T) } class Slot<T> { internal static U<T> Current { get; set; } } ";
+    var open = IrDump.BuildModuleD(prefix + "void Read<T>() { var value = Slot<T>.Current; }", "open.z42", null, null);
+    Assert.True(open.DiagMsgs[0].Contains("E0501"));
+    var wrong = IrDump.BuildModuleD(prefix + "void Write() { Slot<int>.Current = U<long>.Empty; }", "wrong.z42", null, null);
+    Assert.True(wrong.DiagMsgs[0].Contains("E0402"));
+    string unbounded = "class Pair<A,B> {} union U<T> { Empty, Next(U<Pair<T,T>>) } "
+        + "class Slot<T> { internal static U<T>[] Items; } void Make() { var slot = new Slot<int>(); }";
     var invalid = IrDump.BuildModuleD(unbounded, "invalid.z42", null, null);
     Assert.True(invalid.DiagMsgs[0].Contains("E0511"));
 }

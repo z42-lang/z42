@@ -55,8 +55,7 @@ public sealed partial class MemberResolver {
                 // P5-b/P3：所有者是闭合泛型 ⇒ 记下解析后的实例化类型，发射端据此拼**按实例化**
                 // 的静态字段键（`Demo.GBox<int>.Count`）。解析不出实例化 → 保持 null ⇒ 回落擦除键。
                 if (sm != null && tid.TypeArgCount > 0 && (sm is BoundStaticGet)) {
-                    Z42Type ot = env.ResolveType(new NamedType(tid.Name, tid.TypeArgs, tid.TypeArgCount, tid.Span));
-                    if (ot is Z42InstantiatedType) { (sm as BoundStaticGet).OwnerType = ot; }
+                    this._bindStaticInstance(sm as BoundStaticGet, tid, env);
                 }
                 if (sm != null) { return sm; }
                 // feat/static-method-group：静态方法组回落——`C.F` 的 F 是静态方法时在此接住
