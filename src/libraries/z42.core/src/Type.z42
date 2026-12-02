@@ -187,6 +187,10 @@ public sealed class Type : MemberInfo, IEquatable {
     [Native("__type_methods")]
     public extern Std.Reflection.MethodInfo[] GetMethods();
 
+    /// 按名称和确切的参数类型查找方法。无匹配时返回 null，多个匹配时抛 InvalidOperationException。
+    [Native("__type_get_method")]
+    public extern Std.Reflection.MethodInfo? GetMethod(string name, params Type[] parameterTypes);
+
     /// 本类型声明的构造器；每个 ConstructorInfo.Invoke(args) 分配并构造新实例。
     ///
     /// 基元 / 数组 / 接口为空。按参数类型的重载选择（GetConstructor(Type[])）未实现——

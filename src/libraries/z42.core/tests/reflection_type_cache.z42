@@ -64,6 +64,28 @@ class CollectDuringConstructionAttribute : Attribute {
 [RootedFirst] [CollectDuringConstruction]
 class CachedAttributed {}
 
+class ThrowingPresenceAttribute : Attribute {
+    public ThrowingPresenceAttribute() { throw new InvalidOperationException("attribute factory"); }
+}
+
+[ThrowingPresence]
+class PresenceTarget {
+    [ThrowingPresence] public int Field;
+    [ThrowingPresence] public int Call([ThrowingPresence] int argument) { return argument; }
+}
+
+[Test]
+void test_attribute_presence_reads_metadata() {
+    Type target = typeof(PresenceTarget);
+    Type attribute = typeof(ThrowingPresenceAttribute);
+    Assert.True(target.HasAttribute(attribute));
+    Assert.False(target.HasAttribute(typeof(RootedFirstAttribute)));
+    Assert.True(fieldof(PresenceTarget.Field).HasAttribute(attribute));
+    MethodInfo method = methodof(PresenceTarget.Call(int));
+    Assert.True(method.HasAttribute(attribute));
+    Assert.True(method.GetParameters()[0].HasAttribute(attribute));
+}
+
 [Test]
 void test_type_identity_survives_type_initialization() {
     Type before = typeof(CachedSample);
