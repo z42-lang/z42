@@ -27,6 +27,7 @@ use std::sync::Arc;
 
 use crate::metadata::Module;
 use crate::object::{NativeData, TypeDesc};
+use crate::object::tokens::TypeId;
 
 // Payload identity vocabulary (`ContextId` / `AssemblyId`) is owned by
 // `object::identity` — the representation carrying it — and re-exported here as
@@ -82,7 +83,7 @@ struct ContextEntry {
 struct AssemblyEntry {
     name: String,
     context: ContextId,
-    module: Option<Module>,
+    module: Option<Arc<Module>>,
 }
 
 /// Per-`VmCore` registry of load contexts and assemblies. Guarded by a
@@ -129,6 +130,7 @@ impl ContextLiveness {
             NativeData::TypeShape(shape) => shape.definition.as_ref()
                 .and_then(|handle| handle.resolve())
                 .and_then(|td| self.td_to_ctx.get(&(Arc::as_ptr(&td) as usize)).copied()),
+            NativeData::MemberAssembly(aid) => self.asm_to_ctx.get(&aid.0).copied(),
             NativeData::AssemblyHandle(aid) => self.asm_to_ctx.get(&aid.0).copied(),
             NativeData::LoadContextHandle(cid) => {
                 self.collectible.contains(&cid.0).then_some(*cid)
@@ -200,7 +202,7 @@ impl ContextRegistry {
         self.assemblies.push(AssemblyEntry {
             name: name.to_string(),
             context: ctx,
-            module: Some(module),
+            module: Some(Arc::new(module)),
         });
         if let Some(c) = self.contexts.get_mut(ctx.0 as usize) {
             c.assemblies.push(aid);
@@ -257,9 +259,9 @@ impl ContextRegistry {
     /// Reclaim every `Unloading` context NOT in `live`: drop its assemblies'
     /// `Module` arenas (Arc refcount → 0, deterministic free), purge its
     /// `td_to_ctx` entries, mark `Reclaimed`, and decrement `unloading_count`.
-    /// Returns the number of contexts reclaimed. Called at GC collect end
+    /// Returns the number of contexts reclaimed and their removed identities. Called at GC collect end
     /// (post-sweep, inside STW).
-    pub fn reclaim(&mut self, live: &HashSet<ContextId>) -> usize {
+    pub fn reclaim(&mut self, live: &HashSet<ContextId>) -> (usize, HashSet<AssemblyId>, HashSet<TypeId>) {
         let to_reclaim: Vec<u32> = self
             .contexts
             .iter()
@@ -270,8 +272,9 @@ impl ContextRegistry {
             .map(|(i, _)| i as u32)
             .collect();
 
+        let mut assemblies = HashSet::new();
+        let mut types = HashSet::new();
         for cid in &to_reclaim {
-            let ctx = ContextId(*cid);
             // Free each assembly's module + purge its TypeDesc ptrs.
             let aids: Vec<AssemblyId> = self
                 .contexts
@@ -281,8 +284,10 @@ impl ContextRegistry {
             for aid in aids {
                 if let Some(entry) = self.assemblies.get_mut(aid.0 as usize) {
                     if let Some(module) = entry.module.take() {
+                        assemblies.insert(aid);
                         for td in module.type_registry.values() {
                             self.td_to_ctx.remove(&(Arc::as_ptr(td) as usize));
+                            types.insert(td.id);
                         }
                         // `module` drops here → Arc<TypeDesc>/functions/strings freed.
                     }
@@ -292,9 +297,8 @@ impl ContextRegistry {
                 c.state = ContextState::Reclaimed;
             }
             self.unloading_count.fetch_sub(1, Ordering::Relaxed);
-            let _ = ctx;
         }
-        to_reclaim.len()
+        (to_reclaim.len(), assemblies, types)
     }
 
     // ── Context accessors ───────────────────────────────────────────────────
@@ -376,6 +380,16 @@ impl ContextRegistry {
             .collect();
         out.sort();
         out
+    }
+
+    /// A function's index in this assembly's own module.
+    pub(crate) fn assembly_function_index(&self, aid: AssemblyId, name: &str) -> Option<usize> {
+        let module = self.assemblies.get(aid.0 as usize)?.module.as_ref()?;
+        module.func_index.get(name).copied()
+    }
+
+    pub(crate) fn assembly_module(&self, aid: AssemblyId) -> Option<Arc<Module>> {
+        self.assemblies.get(aid.0 as usize)?.module.clone()
     }
 }
 

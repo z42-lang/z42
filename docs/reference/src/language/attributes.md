@@ -29,7 +29,7 @@ void Demo() {
     Type t = typeof(UsersController);
 
     // 全部 attribute：活实例，按应用顺序
-    Attribute[] all = t.GetCustomAttributes();   // [ RouteAttribute 实例 ]
+    Attribute[] all = t.GetAttributes();   // [ RouteAttribute 实例 ]
 
     // 按类型单查（不存在返回 null）——反射用**真实类名**（带后缀）
     RouteAttribute r = (RouteAttribute) t.GetAttribute(typeof(RouteAttribute));
@@ -37,7 +37,7 @@ void Demo() {
     Console.WriteLine(r.Method);   // "POST"
 
     // 缓存：对同一个 Type 重复调用返回同一批实例
-    Attribute[] again = t.GetCustomAttributes();
+    Attribute[] again = t.GetAttributes();
 }
 ```
 
@@ -83,7 +83,7 @@ class PairAttribute<K, V> : Attribute { }
 class Holder { }
 
 void Demo() {
-    Attribute[] all = typeof(Holder).GetCustomAttributes();
+    Attribute[] all = typeof(Holder).GetAttributes();
     ExpectsAttribute<InvalidOperationException> e = all[0] as ExpectsAttribute<InvalidOperationException>;
     Console.WriteLine(e.Expected().Name);   // "InvalidOperationException"
 }
@@ -95,38 +95,39 @@ void Demo() {
 
 ## 可以贴在哪、怎么读回来
 
-五种反射载体都有同一对 API：
+各类反射成员从 `MemberInfo` 继承查询 API。
 
 | 载体 | 取全部 | 按类型单查 | 贴法 |
 |---|---|---|---|
-| `Std.Type` | `GetCustomAttributes() : Attribute[]` | `GetAttribute(Type) : Attribute?` | `[X] class C { }` |
+| `Std.Type` | `GetAttributes() : Attribute[]` | `GetAttribute(Type) : Attribute?` | `[X] class C { }` |
 | `MethodInfo` | 同上 | 同上 | `[X] public void M() { }`（类的方法；顶层函数见下）|
+| `ConstructorInfo` | 同上 | 同上 | `[X] public C() { }` |
 | `FieldInfo` | 同上 | 同上 | `[X] public int f;`（实例 + 静态）|
 | `ParameterInfo` | 同上 | 同上 | `void M([X] int p)` |
 | `PropertyInfo` | 同上 | 同上 | `[X] public int P { get; set; }` |
 
-全部**缓存**：同一个反射对象上重复调用 `GetCustomAttributes()` 返回同一批实例。
+`GetAttributes()` 缓存活实例。`GetCustomAttributes()` 是兼容入口。`GetAttribute(Type)` 按运行时类型身份匹配。
 
 ```z42
 Type t = typeof(Service);
 foreach (MethodInfo m in t.GetMethods()) {
     if (m.Name == "List") {
-        Attribute[] attrs = m.GetCustomAttributes();
+        Attribute[] attrs = m.GetAttributes();
         DocAttribute d = (DocAttribute) m.GetAttribute(typeof(DocAttribute));
         ParameterInfo[] ps = m.GetParameters();
-        Attribute[] pa = ps[0].GetCustomAttributes();
+        Attribute[] pa = ps[0].GetAttributes();
     }
 }
-foreach (FieldInfo f in t.GetFields())     { f.GetCustomAttributes(); }
-foreach (PropertyInfo p in t.GetProperties()) { p.GetCustomAttributes(); }
+foreach (FieldInfo f in t.GetFields())     { f.GetAttributes(); }
+foreach (PropertyInfo p in t.GetProperties()) { p.GetAttributes(); }
 ```
 
-> ⚠️ **属性只有自动属性能带 attribute**。`PropertyInfo.GetCustomAttributes()` 读的是自动属性
+> ⚠️ **属性只有自动属性能带 attribute**。`PropertyInfo.GetAttributes()` 读的是自动属性
 > 脱糖出来的那个私有 backing 字段上的 attribute；**计算属性**（写了 `get { ... }` 体、没有
 > backing 字段）永远返回空数组。
 
 > 顶层（自由）函数上的 attribute 经 [`Assembly.GetFunctions()`](../stdlib/core.Assembly.md)
-> 读回：它列出一个包的自由函数（`MethodInfo`），在其上 `GetCustomAttributes()` / `Invoke` 照常可用。
+> 读回：它列出一个包的自由函数（`MethodInfo`），可在其上调用 `GetAttributes()` 和 `Invoke`。
 > [`methodof`](methodof.md) 语法上强制带 owner 类型，拿不到自由函数。
 
 ## 对 C# 的改进

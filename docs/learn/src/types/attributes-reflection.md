@@ -263,7 +263,7 @@
 前面拿到的 `FieldInfo` / `MethodInfo` / `PropertyInfo` / `ConstructorInfo` /
 `ParameterInfo` 全都是同一个基类 **`MemberInfo`** 的子类（`Std.Type` 自己也是）。
 基类上有一张所有成员共通的面孔：`Name`、`MemberType`（种类）、
-`DeclaringContext`（声明上下文）、attribute 查询（`GetCustomAttributes` /
+`DeclaringContext`（声明上下文）、attribute 查询（`GetAttributes` /
 `GetAttribute`，字段那节的用法对所有成员都成立）。
 
 下面这个类贯穿本节：
@@ -375,7 +375,7 @@ attribute 就是一个继承 `Std.Attribute` 的普通类，**类名必须以 `A
 {{#include ../../../../examples/types/attributes-reflection/custom/custom.z42:apply}}
 ```
 
-读回来靠 `GetAttribute(typeof(...))`（不存在返回 `null`）或 `GetCustomAttributes()`
+读回来靠 `GetAttribute(typeof(...))`（不存在返回 `null`）或 `GetAttributes()`
 （全部，按你贴的顺序）。⚠️ **查询用真实类名 `RouteAttribute`，不是剥了后缀的 `Route`**：
 
 ```z42

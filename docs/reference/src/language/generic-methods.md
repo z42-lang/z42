@@ -276,7 +276,7 @@ ConstructorInfo two = /* GetParameters().Length == 2 的那个 */;
 object p = two.Invoke(new object[]{ 3, 4 });         // 分配 + 跑 ctor + 返回初始化实例
 ```
 
-- **层级**：`MethodBase : MemberInfo` 承载 `IsStatic`/`__qualified`/`GetParameters()` 共享成员；
+- **层级**：`MethodBase : MemberInfo` 承载 `IsStatic` 和 `GetParameters()`；
   `MethodInfo` 与 `ConstructorInfo` 各自继承并各带 `Invoke`（语义不同：方法调用 vs 建实例）。
 - **枚举靠 `func_index` 而非 `own_methods`**（**关键坑**）：构造函数是命名为
   `<ClassFQN>.<SimpleName>[$N]` 的普通函数，**单个非重载 ctor 不进 `own_methods`/vtable**（只重载

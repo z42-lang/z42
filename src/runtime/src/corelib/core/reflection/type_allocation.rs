@@ -95,6 +95,9 @@ pub(super) fn build_type_ex(
     let value = match type_td {
         Some(type_td) => {
             let mut slots = vec![Value::Null; type_td.fields.len()];
+            if let (Some(&slot), Some(key)) = (type_td.field_index.get("__handle"), &cache_key) {
+                slots[slot] = Value::I64(intern_member(ctx, MemberKey::Type(key.clone())));
+            }
             if let Some(&i) = type_td.field_index.get("IsArray") {
                 slots[i] = Value::Bool(matches!(projection, TypeProjection::Array { .. }));
             }

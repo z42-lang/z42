@@ -20,6 +20,16 @@ class Derived : Base { public int Own; }
 class ShadowBase  { public int V; }
 class Shadow : ShadowBase { public int V; }
 
+class GenericMember<T> {
+    public T Value;
+    public T Read { get { return this.Value; } }
+    public GenericMember(T value) { this.Value = value; }
+}
+
+class ClosedMember : GenericMember<int> {
+    public ClosedMember() : base(0) {}
+}
+
 void Main() {
     Box b = new Box();
     b.A = 5;
@@ -40,18 +50,18 @@ void Main() {
     Assert.Equal("Port", fp.Name);
     Assert.True(fp.IsStatic);
 
-    // ③ 继承字段：经派生类指代，仍指向**基类声明**的那份（__qualified 是声明类全名）
+    // ③ 继承字段：经派生类指代，仍指向基类声明。
     Derived d = new Derived();
     d.Tag = 3;
     FieldInfo ft = fieldof(Derived.Tag);
     Assert.Equal("Tag", ft.Name);
     Assert.Equal(3, (ft.GetValue(d) as object));
-    Assert.Equal("Demo.Base.Tag", ft.__qualified);
+    Assert.True((ft.DeclaringContext as Type) == typeof(Base));
 
     // ④ 遮蔽：own-wins——指到 Shadow 自己那份，不是 ShadowBase 的
     Shadow s = new Shadow();
     s.V = 42;
-    Assert.Equal("Demo.Shadow.V", fieldof(Shadow.V).__qualified);
+    Assert.True((fieldof(Shadow.V).DeclaringContext as Type) == typeof(Shadow));
     Assert.Equal(42, (fieldof(Shadow.V).GetValue(s) as object));
 
     // ⑤ 属性：get/set 经访问器往返；只读计算属性 CanWrite 假
@@ -66,8 +76,48 @@ void Main() {
     Assert.Equal(7, (pr.GetValue(b) as object));
     Assert.False(pr.CanWrite);
 
-    // ⑥ 与 typeof / methodof 对称：**值相等**（按声明类全名 + 成员名比），对象身份不驻留
+    // 每次物化的包装对象共享声明的 handle。
     Assert.True((fieldof(Box.A) == fieldof(Box.A)));
     Assert.False((fieldof(Box.A) == fieldof(Box.Port)));
     Assert.True((propertyof(Box.Name) == propertyof(Box.Name)));
+    foreach (FieldInfo f in typeof(Derived).GetFields()) {
+        if (f.Name == "Tag") { Assert.True(f == ft); }
+    }
+    foreach (PropertyInfo p in typeof(Box).GetProperties()) {
+        if (p.Name == "Name") { Assert.True(p == pn); }
+    }
+
+    Type closed = typeof(GenericMember<int>);
+    Type other = typeof(GenericMember<string>);
+    FieldInfo field = closed.GetFields()[0];
+    FieldInfo inherited = typeof(ClosedMember).GetFields()[0];
+    Assert.True(field == inherited);
+    Assert.False(field == other.GetFields()[0]);
+    Assert.True((inherited.DeclaringContext as Type) == closed);
+
+    PropertyInfo prop = closed.GetProperties()[0];
+    Assert.True(prop == typeof(ClosedMember).GetProperties()[0]);
+    Assert.False(prop == other.GetProperties()[0]);
+    MemberInfo first = closed.GetConstructors()[0];
+    MemberInfo second = closed.GetConstructors()[0];
+    MethodBase firstCtor = closed.GetConstructors()[0];
+    MethodBase secondCtor = closed.GetConstructors()[0];
+    Assert.True(firstCtor == secondCtor);
+    Assert.False(firstCtor != secondCtor);
+    Assert.True(closed.GetConstructors()[0] == closed.GetConstructors()[0]);
+    Assert.True(first == second);
+    Assert.True(first.Equals(second));
+    Assert.Equal(first.GetHashCode(), second.GetHashCode());
+    Assert.False(first.Equals(other.GetConstructors()[0]));
+
+    ParameterInfo p0 = closed.GetConstructors()[0].GetParameters()[0];
+    ParameterInfo p1 = closed.GetConstructors()[0].GetParameters()[0];
+    Assert.True(p0 == p1);
+    Assert.True(p0.Equals(p1));
+    Assert.Equal(p0.GetHashCode(), p1.GetHashCode());
+    Assert.False(p0.Equals(other.GetConstructors()[0].GetParameters()[0]));
+    MemberInfo typeMember = closed;
+    Assert.False(typeMember == first);
+    Assert.True(typeMember.Equals(typeof(GenericMember<int>)));
+    Assert.Equal(typeMember.GetHashCode(), typeof(GenericMember<int>).GetHashCode());
 }

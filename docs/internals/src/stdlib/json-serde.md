@@ -131,7 +131,7 @@ serde 用到的反射能力分两批：
 - **`Std.Array`**（照搬 C# `System.Array`）：静态 `CreateInstance(Type, int)` / `CopyRange`，实例
   `GetValue(int)` / `SetValue(object value, int index)` / `Clone()` / `.Length` 字段。用于以运行期
   Type 建 `T[]` 并读写元素。`SetValue` 是 **value 在前、index 在后**，对齐 C#，与直觉相反。
-- **`Std.Reflection.PropertyInfo`**：`GetCustomAttributes()` / `GetAttribute(Type)`（镜像 `FieldInfo`）。
+- **`Std.Reflection.PropertyInfo`**：`GetAttributes()` / `GetAttribute(Type)`（镜像 `FieldInfo`）。
 
 **仍留在 `JsonReflect.z42` 的集合辅助**——它们封装的都是已公开的反射 API
 （`GetGenericArguments` / `Activator` / `MethodInfo.Invoke` / `FieldInfo.GetValue`），本库**不自带

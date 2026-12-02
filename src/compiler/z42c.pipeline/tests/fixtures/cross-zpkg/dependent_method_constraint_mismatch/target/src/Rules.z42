@@ -1,0 +1,5 @@
+namespace Demo.DependentMethods;
+
+public static class Rules {
+    public static void Need<Parent, Child>(Parent parent, Child child) where Child : Parent { }
+}

@@ -262,6 +262,9 @@ public sealed partial class StructLayout {
                 if (this._memberUnions == null) { this._memberUnions = new StrMap(); }
                 this._memberUnions.Put(key, type);
             }
+            if (!this._hasDependentUnionMembers && owner.GenericParamCount > 0) {
+                this._hasDependentUnionMembers = StructLayout._hasDependentUnionStatics(owner);
+            }
         }
     }
 
@@ -365,7 +368,7 @@ public sealed partial class StructLayout {
         int i = 0;
         while (i < def.FieldCount) {
             string ftype = def.FieldTypeNames[i];
-            if (this._hasDependentUnionMembers) { ftype = StructLayout._substFieldTypeName(ftype, subst); }
+            if (this._hasDependentUnionMembers) { ftype = StructLayout._substFieldTypeName(ftype, subst, true); }
             else if (subst.ContainsKey(ftype)) { ftype = (subst.Get(ftype) as StrBox).Value; }
             if (this._hasInlineFieldLayout(ftype)) {
                 StructLayoutInfo sub = this.LayoutOf(ftype);
@@ -486,7 +489,7 @@ public sealed partial class StructLayout {
             // generic-struct-erased-slot-value-copy：字段声明类型先过代换表（`T` → `P2`），同 _compute。
             // fix-nested-generic-field-layout：同样递归进实例化实参（两处必须同口径，否则
             // 类里的内联 struct 字段与裸 struct 的同名布局会分叉）。
-            ftype = StructLayout._substFieldTypeName(ftype, subst);
+            ftype = StructLayout._substFieldTypeName(ftype, subst, this._hasDependentUnionMembers);
             int kind = this._kindOf(ftype);
             int size = 0;
             int align = 0;
@@ -644,15 +647,20 @@ public sealed partial class StructLayout {
     //
     // 递归而非一层：`Wrap<Loc<T,long>>` / `Loc<Wrap<T>,long>` 都要代换到底。
     // 不在表里且无 `<` ⇒ 原样返回（非型参的具体类型名，本就不该动）。
-    private static string _substFieldTypeName(string ftype, StrMap subst) {
+    private static string _substFieldTypeName(string ftype, StrMap subst, bool projectArrays) {
         if (subst.ContainsKey(ftype)) { return (subst.Get(ftype) as StrBox).Value; }
+        if (projectArrays && ftype.EndsWith("[]")) {
+            string element = ftype.Substring(0, ftype.Length - 2);
+            string projected = StructLayout._substFieldTypeName(element, subst, true);
+            return projected == element ? ftype : projected + "[]";
+        }
         if (ftype.IndexOf('<') < 0) { return ftype; }
         string[] args = StructLayout.InstArgsOf(ftype);
         if (args.Length == 0) { return ftype; }
         bool changed = false;
         int i = 0;
         while (i < args.Length) {
-            string na = StructLayout._substFieldTypeName(args[i], subst);
+            string na = StructLayout._substFieldTypeName(args[i], subst, projectArrays);
             if (na != args[i]) { args[i] = na; changed = true; }
             i = i + 1;
         }
@@ -673,7 +681,7 @@ public sealed partial class StructLayout {
             // 代换之后一切照旧——下游拿到的已是具体名（可能本身又是实例化名，递归 LayoutOf 会再代换一层）。
             // fix-nested-generic-field-layout：代换**递归进实例化实参**（`Loc<T,long>` → `Loc<P2,long>`），
             // 不再只认整名 —— 见 `_substFieldTypeName` 头注（只认整名时分配端与访问端布局会分裂）。
-            ftype = StructLayout._substFieldTypeName(ftype, subst);
+            ftype = StructLayout._substFieldTypeName(ftype, subst, this._hasDependentUnionMembers);
             int kind = this._kindOf(ftype);
             int size = 0;
             int align = 0;

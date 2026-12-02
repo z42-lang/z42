@@ -2,6 +2,7 @@
 namespace Z42Xtask;
 
 using Std.Collections;
+using Std.Cli;
 
 string[] _flowUnitProjects(FlowConfig cfg, FlowPlan plan, string kind, string shard) {
     string root = _root();
@@ -11,13 +12,30 @@ string[] _flowUnitProjects(FlowConfig cfg, FlowPlan plan, string kind, string sh
     string[] all = _allUnitProjects(root, kind);
     string[] candidates = parts[1] > 0 ? _shardUnitProjects(root, kind, parts[0], parts[1]) : all;
     var requested = new List<string>();
+    var implementations = new List<string>();
     foreach (var step in plan.Steps) {
         if (step.Prerequisite || !_strIn(cfg.Find(step.Id).Outputs, output)) { continue; }
         if (step.Owner.Length == 0) { return candidates; }
+        if (step.Id == "library-implementation") {
+            if (!implementations.Contains(step.Owner)) { implementations.Add(step.Owner); }
+            continue;
+        }
         string project = _selectUnitProject(all, step.Owner);
         if (!requested.Contains(project)) { requested.Add(project); }
+    }
+    if (implementations.Count > 0) {
+        string[] impacted = _flowLibraryUnitImpact(root, all, plan, implementations.ToArray());
+        if (impacted == null) { return candidates; }
+        requested.AddRange(impacted);
     }
     var selected = new List<string>();
     foreach (var project in candidates) { if (requested.Contains(project)) { selected.Add(project); } }
     return selected.ToArray();
+}
+
+string _microPlanOwners(FlowConfig cfg, FlowPlan plan) {
+    if (!_strIn(_flowOutputs(cfg, plan), "bench_stdlib")) { throw new CliException("plan selects no script benchmarks"); }
+    string[] projects = _flowUnitProjects(cfg, plan, "bench", "");
+    if (projects.Length == 0) { throw new CliException("plan has no benchmark owners"); }
+    return projects.Length == _allUnitProjects(_root(), "bench").Length ? "" : _microOwnerNames(projects);
 }

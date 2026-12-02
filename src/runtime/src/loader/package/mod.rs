@@ -38,7 +38,7 @@ pub use indices::build_block_indices_with_fusion;
 
 
 /// Build the type registry, validate it, then prepare execution indices.
-pub(super) fn prepare_module(
+fn prepare_module(
     module: &mut Module,
     fusion_inputs: FusionInputSource,
 ) -> Result<()> {

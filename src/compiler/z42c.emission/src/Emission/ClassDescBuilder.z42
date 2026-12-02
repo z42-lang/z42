@@ -675,16 +675,16 @@ public sealed partial class ClassDescBuilder {
         return cd;
     }
 
-    private string _noteUnionFieldStorage(Z42ClassType owner, FieldSymbol field) {
-        string name = PackedUnion.FieldStorageName(owner, field);
-        if (name != "") { this._g.NoteUnionInstance(PackedUnion._elementOrValue(field.FieldType)); }
+    private string _noteUnionFieldStorage(Z42ClassType owner, FieldSymbol field, Z42Type type = null) {
+        string name = PackedUnion.FieldStorageName(owner, field, type);
+        if (name != "") { this._g.NoteUnionInstance(PackedUnion._elementOrValue(type == null ? field.FieldType : type)); }
         return name;
     }
 
     private string _embeddedFieldStorage(string layoutName, string fallback) {
         if (layoutName == "" || this._g.Layouts == null || !this._g.Layouts.IsStructType(layoutName)) { return fallback; }
         var host = this._g.Layouts.PreparedUnionHost(layoutName);
-        if (host != null && PackedUnion.HasDependentFields(host.Def)) {
+        if (host != null && PackedUnion.HasDependentFields(host.Def, true)) {
             this._g.NoteInstName(layoutName);
             return this._g._qLayout(layoutName);
         }

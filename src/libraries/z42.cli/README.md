@@ -13,7 +13,7 @@ CLI argv 解析器 — flag / option / positional + auto `-h/--help` 文本生�
 | `src/ParseResult.z42` | `Std.Cli.ParseResult` — GetFlag / GetOption / GetPositional / ShowHelp |
 | `src/CliException.z42`| `Std.CliException`（未知 flag / 缺 value / 缺 positional） |
 | `src/SubcommandRouter.z42` | `Std.Cli.SubcommandRouter` + `SubcommandMatch` — git/cargo 风格 `Add(name, desc, ArgParser)`（叶子）+ `AddRouter(name, desc, child)`（嵌套）+ `Match(argv)`（单层）/ `Resolve(argv)`（嵌套，逐层下钻）派发；`HelpText()` 该层帮助 |
-| `src/Command.z42` / `src/Command.Params.z42` | `Std.Cli.Command` — 声明式命令：`AddCommand` 搭层级、`Invoke(argv)` 解析 + 绑定 + 执行；参数表（字段 + 挂上的对象）的声明与绑定 |
+| `src/Command.z42` / `src/Command.Params.z42` / `src/Command.Bind.z42` | `Std.Cli.Command` — 声明式命令：`AddCommand` 搭层级、`Invoke(argv)` 解析 + 绑定 + 执行；参数表（字段 + 挂上的对象）的声明与绑定 |
 | `src/Option.z42` / `src/Argument.z42` | 参数层最基础的对象：声明 + 解析后的 `Value` / `IsSet`（`AddOption(option)` / `AddArgument(argument)`） |
 | `src/CliOption.z42` | `CliOption<T>` / `CliArgument<T>` — `AddOption<T>` / `AddArgument<T>` 返回的强类型句柄 |
 | `src/CommandAttributes.z42` | `OptionAttribute` / `ArgumentAttribute`（字段写法；全部状态走命名实参） |
@@ -122,7 +122,7 @@ class SetupCommand : Command {
 `AddOption<T>` / `AddArgument<T>` 须写明类型实参（`T` 在运行期用到）。位置参数先按字段声明序落槽，再按
 `AddArgument` 的调用序。
 
-执行顺序：解析 → 绑定路径上各命令的参数（字段来源的回写字段）→ 沿根 → 目标调 `BeforeRun()` → 目标 `Run()`。
+执行顺序：解析 → 转换并校验路径上的全部参数 → 提交字段与参数对象 → 沿根 → 目标调 `BeforeRun()` → 目标 `Run()`。
 子命令经 `ParentCommand()` 取祖先（读全局 option 字段）。只要解析不执行用 `Resolve(argv)`，
 再 `Bind(res)` 得到绑定好的目标命令。
 
@@ -226,8 +226,8 @@ HelpText 拼接）+ `z42.io`（`AddOptionWithEnv` 读环境变量）。
 - subcommand 单层（`SubcommandRouter`）+ **嵌套**（`AddRouter`/`Resolve`）
 - **子命令别名**（`Add(name, desc, parser, aliases)`，命中归一为正名，撞名声明期报错）
 - **option long 名别名**（`AddAlias(longName, alias)` / router `AddPersistentAlias`，帮助里与正名同列）
-- **原样透传尾参**（`AddPassthrough`：固定槽填满后其余 token 不做解析，供「转交给另一个程序」；各层 persistent 旗标只在透传叶子命令名之前剥离）
-- **跨子命令全局旗标**（`AddPersistentFlag` / `AddPersistentOption`：路由前从 argv 任意位置剥出；`CommandResolution.PersistentFlag` / `PersistentOption` 取值，多层各管各的子树、根层优先）
+- **原样透传尾参**（`AddPassthrough`：固定槽填满后其余 token 不做解析，供「转交给另一个程序」；全局选项只在透传叶子命令名之前识别）
+- **跨子命令全局旗标**（`AddPersistentFlag` / `AddPersistentOption`：沿命令路径识别，跳过已被其他选项消费的值和 `--` 后的 token；`CommandResolution.PersistentFlag` / `PersistentOption` 取值，多层各管各的子树、根层优先）
 - **节点默认动作**（`SetDefault(parser, desc)`：argv 为空或首 token 是 flag 且不命中任何子命令时整段交给默认 parser——`xtask test --no-build` 这类「无子命令 = 默认全量」形态；本层 `-h` 附 DEFAULT ACTION OPTIONS 段）
 - **变长尾参**（`AddVariadicPositional` + `ParseResult.VariadicValues()`，收集剩余全部 positional 含 `--` 之后）
 - **`--` 分隔符**（其后 token 一律 positional）
