@@ -108,7 +108,7 @@ public sealed class IrGenAuxEmitter {
             Decl d = DeclFacts._unwrap(rawD);
             if (d is MethodDecl) {
                 MethodDecl md = d as MethodDecl;
-                if (md.HasBody && model.HasBody(md.RegKey)) {
+                if (md.HasBody && model.HasBody(md.RegKey) && !model.RequiresUnionSpecialization(md.RegKey)) {
                     var fe = new FunctionEmitter(model.Symbols, this._g);
                     // free-function-overloads：IR 名 + 体查找键按 RegKey（primary=裸名→字节稳定；重载带签名后缀）。
                     IrFunction irf = fe.EmitFunction(this._g._q(md.RegKey), md, model.GetBody(md.RegKey), false, false,

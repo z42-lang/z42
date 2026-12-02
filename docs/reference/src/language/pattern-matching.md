@@ -362,6 +362,19 @@ slot.History = new Result<int, string>[2];
 
 每个闭合宿主的静态联合值独立初始化为首分支。依赖型参的数组成员默认值为 `null`，赋值及复制所属结构体时共享数组。开放成员体和初始化器中依赖尚未确定的联合布局的操作仍报告 `E0501`。
 
+同包的 `internal` 或 `private` 泛型自由函数可以构造、复制和匹配依赖函数型参的联合局部值。调用时需要有具体类型实参，编译器据此确定每份函数体的联合布局。
+
+```z42
+internal bool HasValue<T>(T input) {
+    var value = Result<T, string>.Ok(input);
+    return value is Result.Ok(_);
+}
+
+bool found = HasValue<int>(42);
+```
+
+在泛型函数签名、开放成员体与初始化器或数组元素中使用依赖泛型参数的联合，仍需相应的布局支持。闭包捕获联合值需要装箱支持。在尚未确定类型实参的函数体中调用上述函数，或直接将它用作委托，报告 `E0501`。
+
 泛型容器中的 union 值、包含 union 的公开或跨包签名，以及将内嵌含引用 union 的结构体用于公开声明，仍报告 `E0501`。union 的反射和 union 数组的 `GetValue`、`SetValue` 需要装箱支持。
 
 ### 运行期：switch **表达式**落空抛 `SwitchExpressionException`
