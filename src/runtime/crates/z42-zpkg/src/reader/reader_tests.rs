@@ -467,6 +467,31 @@ fn packed_reader_loads_metadata_and_modules_from_one_buffer() {
 }
 
 #[test]
+fn packed_members_can_share_signature_ranges() {
+    let fixture = include_bytes!("../../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-multi-module/source.zpkg");
+    let count = u16::from_le_bytes([fixture[10], fixture[11]]);
+    let (mods_start, mods_len) = read_directory(fixture, count).unwrap()[b"MODS"];
+    let modules = read_zpkg_modules(fixture).unwrap();
+    assert_eq!(modules.len(), 2);
+    assert_ne!(modules[0].0.functions[0].name, modules[1].0.functions[0].name);
+
+    let mods = &fixture[mods_start..mods_start + mods_len];
+    let mut cursor = Cursor::new(mods);
+    assert_eq!(cursor.read_u32().unwrap(), 2);
+    // Skip the first member's header and its four sized sections.
+    cursor.read_bytes(18).unwrap();
+    for _ in 0..4 {
+        let len = cursor.read_u32().unwrap() as usize;
+        cursor.read_bytes(len).unwrap();
+    }
+    let second_first_sig = mods_start + mods_len - cursor.remaining() + 14;
+    let mut shared = fixture.to_vec();
+    shared[second_first_sig..second_first_sig + 4].copy_from_slice(&0u32.to_le_bytes());
+    let modules = read_zpkg_modules(&shared).unwrap();
+    assert_eq!(modules[0].0.functions[0].name, modules[1].0.functions[0].name);
+}
+
+#[test]
 fn string_pool_remaps_repeated_indices_in_first_use_order() {
     let bytes = include_bytes!("../../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
     let (mut module, _) = read_zpkg_modules(bytes).unwrap().pop().unwrap();

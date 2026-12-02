@@ -1,4 +1,5 @@
 use super::*;
+use crate::IrType;
 
 // ── FUNC section ─────────────────────────────────────────────────────────────
 
@@ -8,6 +9,66 @@ pub(super) struct FuncBody {
     // 1.2 split-debug-symbols: LineTable moved out of FuncBody (FUNC section)
     // into DBUG section. The merged Function.line_table is populated at
     // assembly time from the (optional) DBUG content.
+}
+
+pub(super) fn assemble_function(
+    index: usize,
+    body: FuncBody,
+    signature: Option<FuncSig>,
+    debug: DbugFuncEntry,
+    reg_types: Box<[IrType]>,
+) -> Function {
+    let signature = signature.unwrap_or_else(|| FuncSig {
+        name: format!("func#{index}"),
+        ret_type: "void".to_owned(),
+        params_from: 0xff,
+        ..FuncSig::default()
+    });
+    let cold = crate::ir::FunctionCold {
+        param_types: signature.param_types.into_boxed_slice(),
+        exception_table: body.exception_table.into_boxed_slice(),
+        line_table: debug.line_table.into_boxed_slice(),
+        local_vars: debug.local_vars.into_boxed_slice(),
+        type_params: signature.type_params.into_boxed_slice(),
+        type_param_constraints: signature.type_param_constraints.into_boxed_slice(),
+        custom_attributes: signature.custom_attributes.into_boxed_slice(),
+        param_attributes: signature.param_attributes.into_boxed_slice(),
+        param_names: signature.param_names.into_boxed_slice(),
+        param_defaults: signature.param_defaults.into_boxed_slice(),
+    };
+    let cold = if cold.param_types.is_empty()
+        && cold.exception_table.is_empty()
+        && cold.line_table.is_empty()
+        && cold.local_vars.is_empty()
+        && cold.type_params.is_empty()
+        && cold.type_param_constraints.is_empty()
+        && cold.custom_attributes.is_empty()
+        && cold.param_attributes.iter().all(|p| p.is_empty())
+        && cold.param_names.is_empty()
+        && cold.param_defaults.is_empty()
+    {
+        None
+    } else {
+        Some(Box::new(cold))
+    };
+    Function {
+        name: signature.name,
+        param_count: signature.param_count,
+        ret_type: signature.ret_type,
+        exec_mode: signature.exec_mode,
+        blocks: body.blocks,
+        is_static: signature.is_static,
+        visibility: signature.visibility,
+        method_flags: signature.method_flags,
+        min_arg: signature.min_arg,
+        params_from: signature.params_from,
+        max_reg: 0,
+        cold,
+        reg_types,
+        block_index: HashMap::new(),
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    }
 }
 
 // ── Phase 3 S3c (tokenize-ir-and-zbc-bump) ────────────────────────
