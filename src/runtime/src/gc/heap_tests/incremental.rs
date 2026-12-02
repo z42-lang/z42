@@ -965,7 +965,10 @@ fn a_minor_inside_a_cycle_reclaims_what_was_born_dead_in_it() {
 }
 
 /// Clear nine distinct references before the grey array is scanned.
-fn run_bulk_reference_clear(barrier_on: bool) -> usize {
+fn run_bulk_reference_clear(barrier_on: bool, packed_struct: bool) -> usize {
+    use crate::object::{ArrayObj, ElemType, StructTypeLayout, STRUCT_REF_GCREF};
+    use std::sync::Arc;
+
     let heap = Heap::default();
     heap.set_mode(GcMode::StwMarkSweep);
     let _bound = Bound::to(&heap);
@@ -975,12 +978,27 @@ fn run_bulk_reference_clear(barrier_on: bool) -> usize {
         .map(|_| heap.alloc_object(target.clone(), vec![], NativeData::None))
         .collect();
     let weak: Vec<_> = objects.iter().map(|object| heap.make_weak(object).unwrap()).collect();
-    let holder = heap.alloc_array_typed("object", objects);
-    let Value::Array(array) = holder else { panic!("reference array") };
+    let (holder, length) = if packed_struct {
+        let layout = Arc::new(StructTypeLayout {
+            size: 24,
+            ref_offsets: Box::new([0, 8, 16]),
+            ref_kinds: Box::new([STRUCT_REF_GCREF; 3]),
+            ..Default::default()
+        });
+        let holder = ArrayObj::alloc_struct(&heap, ElemType::intern("PackedRefs"), 3, layout);
+        let Value::Array(array) = holder else { panic!("struct array") };
+        for (index, refs) in objects.chunks_exact(3).enumerate() {
+            array.borrow().write_struct_elem(index, &[0; 24], refs, &mut |_| {}).unwrap();
+        }
+        (holder, 3)
+    } else {
+        (heap.alloc_array_typed("object", objects), 9)
+    };
+    let Value::Array(array) = holder else { panic!("array allocation") };
     let _root = heap.pin_root(holder);
     heap.open_major_cycle();
     heap.snapshot_roots_into_mark_queue();
-    assert!(array.borrow().try_clear_elems(0, 9).unwrap());
+    assert!(array.borrow().try_clear_elems(0, length).unwrap());
     heap.drain_mark_queue();
     heap.close_major_marking();
     heap.sweep_phase();
@@ -988,11 +1006,13 @@ fn run_bulk_reference_clear(barrier_on: bool) -> usize {
 }
 #[test]
 fn satb_bulk_clear_records_every_overwritten_reference() {
-    assert_eq!(run_bulk_reference_clear(true), 9);
+    assert_eq!(run_bulk_reference_clear(true, false), 9);
+    assert_eq!(run_bulk_reference_clear(true, true), 9);
 }
 #[test]
 fn without_satb_bulk_clear_loses_the_unscanned_referents() {
-    assert_eq!(run_bulk_reference_clear(false), 0);
+    assert_eq!(run_bulk_reference_clear(false, false), 0);
+    assert_eq!(run_bulk_reference_clear(false, true), 0);
 }
 
 #[test]
