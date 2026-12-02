@@ -41,8 +41,8 @@ attribute 就是一个继承 `Std.Attribute` 的普通类，**类名必须以 `A
 {{#include ../../../../examples/types/attributes/custom/custom.z42:apply}}
 ```
 
-读回来靠 `GetAttribute(typeof(...))`（不存在返回 `null`）或 `GetAttributes()`
-（全部，按你贴的顺序）。⚠️ **查询用真实类名 `RouteAttribute`，不是剥了后缀的 `Route`**：
+用 `GetAttribute(typeof(...))` 读回指定类型的特性。查询用完整类名 `RouteAttribute`，
+找不到时返回 `null`。
 
 ```z42
 // examples/types/attributes/custom/custom.z42
@@ -53,11 +53,13 @@ attribute 就是一个继承 `Std.Attribute` 的普通类，**类名必须以 `A
 {{#include ../../../../examples/types/attributes/custom/run.console:readback}}
 ```
 
-拿回来的是**活的实例**：`route.Path` 就是普通的字段访问。
+拿回来的是**活的实例**，可以直接访问 `route.Path`。需要查看全部特性时，
+当前语言参考的 [`GetAttributes()`](https://z42-lang.github.io/z42/reference/language/attributes.html)
+会按应用顺序返回这些实例。
 
 ### 能贴在哪
 
-类、方法、字段、自动属性、形参——五处的读法完全一样：
+类、类方法、字段、自动属性和形参都能通过对应的反射对象查询：
 
 ```z42
 // examples/types/attributes/custom/custom.z42
@@ -140,27 +142,11 @@ attribute + 反射最典型的用法：让代码**按数据驱动**，而不是�
 
 ## 反射查询的边界
 
-### 顶层函数上的 attribute 反射拿不到
+### 查询顶层函数
 
-贴是能贴、也能编译（编译期消费它的东西照常工作），但反射的入口都要先有一个 `Type`，
-而顶层函数不属于任何类型——于是没有任何办法拿到它的 `MethodInfo`。**要反射就把它挪进某个类
-当 `static` 方法**：
-
-```z42
-// examples/types/attributes/gaps/gaps.z42
-{{#include ../../../../examples/types/attributes/gaps/gaps.z42:freefunc}}
-```
-
-```z42
-// examples/types/attributes/gaps/gaps.z42
-{{#include ../../../../examples/types/attributes/gaps/gaps.z42:freefunc-run}}
-```
-
-```console
-{{#include ../../../../examples/types/attributes/gaps/run.console:freefunc}}
-```
-
-输出里只有类里那个 `Helper`——顶层那个贴了 `[Doc]` 的同名函数，反射看不见。
+在类的 `Type` 上调用 `GetMethods()`，得到的是这个类型的成员方法。查询包里的顶层函数时，
+先用 [`Assembly.GetFunctions()`](https://z42-lang.github.io/z42/reference/stdlib/core.Assembly.html)
+取得这些函数的 `MethodInfo`，再在相应的函数上用 `GetAttribute` 读取特性。
 
 ### 只有自动属性带得了 attribute
 

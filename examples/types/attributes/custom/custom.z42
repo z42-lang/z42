@@ -41,9 +41,9 @@ void Main() {
     RouteAttribute route = (RouteAttribute) hit;
     Console.WriteLine(route.Method + " " + route.Path);
 
-    // 取全部：按应用顺序
-    foreach (Attribute a in t.GetAttributes()) {
-        Console.WriteLine("贴着 " + a.GetType().Name);
+    DocAttribute? doc = t.GetAttribute(typeof(DocAttribute)) as DocAttribute;
+    if (doc != null) {
+        Console.WriteLine("注释：" + doc.Text);
     }
     // ANCHOR_END: readback
 

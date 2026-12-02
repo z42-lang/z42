@@ -6,16 +6,6 @@ class DocAttribute : Attribute {
     public DocAttribute(string text) { this.Text = text; }
 }
 
-// ANCHOR: freefunc
-[Doc("顶层函数上的 attribute")]
-void Helper() { }
-
-class Holder {
-    [Doc("类里的静态方法")]
-    public static void Helper() { }
-}
-// ANCHOR_END: freefunc
-
 // ANCHOR: computed
 class Box {
     [Doc("自动属性")] public int Auto { get; set; }
@@ -24,14 +14,6 @@ class Box {
 // ANCHOR_END: computed
 
 void Main() {
-    // ANCHOR: freefunc-run
-    // 顶层函数没有 MethodInfo 可拿 —— 反射的入口都要先有一个 Type
-    foreach (MethodInfo m in typeof(Holder).GetMethods()) {
-        object d = m.GetAttribute(typeof(DocAttribute));
-        if (d != null) { Console.WriteLine(m.Name + "：" + ((DocAttribute) d).Text); }
-    }
-    // ANCHOR_END: freefunc-run
-
     // ANCHOR: computed-run
     foreach (PropertyInfo p in typeof(Box).GetProperties()) {
         object d = p.GetAttribute(typeof(DocAttribute));
