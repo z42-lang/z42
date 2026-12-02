@@ -111,7 +111,8 @@ public sealed class IrGenAuxEmitter {
                 if (md.HasBody && model.HasBody(md.RegKey)) {
                     var fe = new FunctionEmitter(model.Symbols, this._g);
                     // free-function-overloads：IR 名 + 体查找键按 RegKey（primary=裸名→字节稳定；重载带签名后缀）。
-                    IrFunction irf = fe.EmitFunction(this._g._q(md.RegKey), md, model.GetBody(md.RegKey), false, false,
+                    BoundStmt body = model.GetBody(md.RegKey);
+                    IrFunction irf = fe.EmitFunction(this._g._q(md.RegKey), md, body, false, false,
                                                      null, new string[0], 0);
                     irf.Visibility = DeclFacts._visCode(md.ModFlags, 3);
                     irf.MethodFlags = irf.MethodFlags | IrGenFacts._methodFlags(md.ModFlags);   // 或：保住 FunctionEmitter 置的 sret 位   // add-method-modifiers
@@ -124,7 +125,8 @@ public sealed class IrGenAuxEmitter {
                     // IrGenMemberEmitter 对类方法那行同源。#679 只补了上面的形参那半；方法级这半一直空着 ⇒
                     // 自由函数上的 attribute 既进不了 zbc（跨包 `[Deprecated]` 丢），运行期反射也恒返回 `[]`。
                     // `$Cctor` 哨兵与自由函数无关（`_cctorFuncName` 只认 ClassDecl → 恒 ""）。
-                    irf.Attrs = this._g._classDescB._attrRefs(rawD); irf.AttrCount = irf.Attrs.Length;
+                    irf.Attrs = AttributeDataEmitter.Attach(md.Name, body, model.Symbols, this._g._classDescB._attrRefs(rawD));
+                    irf.AttrCount = irf.Attrs.Length;
                     IrGenFacts._fillParamMeta(irf, md, false);   // add-param-metadata：自由函数无 this
                     this._out.AddFunc(irf);
                 }

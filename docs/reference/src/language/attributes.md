@@ -65,7 +65,7 @@ void Demo() {
   （`class Route : Attribute`）报
   `E0444: attribute class 'Route' must end with 'Attribute' suffix`。
 - 反射查询用**真实类名**（`typeof(RouteAttribute)`）。`GetAttribute(Type)` 按实例的运行期类型
-  （`FullName`）比较，所以**子类 attribute 也会匹配**。
+  精确比较，包含泛型实参和程序集归属。
 
 ### 泛型 attribute
 
@@ -131,6 +131,14 @@ foreach (PropertyInfo p in t.GetProperties()) { p.GetAttributes(); }
 > 读回：它列出一个包的自由函数（`MethodInfo`），可在其上调用 `GetAttributes()` 和 `Invoke`。
 > [`methodof`](methodof.md) 语法上强制带 owner 类型，拿不到自由函数。
 
+## 读取构造器元数据
+
+`GetAttributesData()` 按应用顺序返回 `AttributeData[]`。它读取包中记录的构造器和实参，
+适用于隔离程序集。构造器参数采用绑定后的参数顺序，包含命名实参和补齐的默认值。
+标量保存其值，数组保存元素，类型和成员引用保存限定名。
+旧包只提供 attribute 类型名，`ConstructorArguments` 返回 null。
+无法静态还原的实参以 `AttributeArgumentKind.Unavailable` 表示。
+
 ## 对 C# 的改进
 
 | # | C# 的问题 | z42 |
@@ -145,8 +153,7 @@ foreach (PropertyInfo p in t.GetProperties()) { p.GetAttributes(); }
 attribute 是被动的——它只是数据，不会主动改写被注解的声明。
 
 **暂未提供**：`AttributeUsage` 式的 target / 重复性限制（attribute 可以贴在任何支持的位置）；
-`GetAttribute<T>()` 泛型糖（用 `GetAttribute(typeof(T))`）；
-C# `CustomAttributeData` 那种「不实例化就读原始 ctor 实参」的视图。
+`GetAttribute<T>()` 泛型糖（用 `GetAttribute(typeof(T))`）。
 
 ## 局部抑制诊断：`#suppress` / `[Suppress]`
 

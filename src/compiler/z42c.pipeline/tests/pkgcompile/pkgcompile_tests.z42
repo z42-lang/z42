@@ -980,6 +980,12 @@ void test_assembly_get_functions_reflects_free_functions() {
     Assert.True(isolatedAssembly.GetFunctions()[0].HasAttribute(isolatedMark));
     Assert.False(isolatedAssembly.GetFunctions()[0].HasAttribute(defaultMark));
     Assert.True(fs[0].HasAttribute(defaultMark));
+    AttributeData[] isolatedData = isolatedAssembly.GetFunctions()[0].GetAttributesData();
+    Assert.Equal(1, isolatedData.Length);
+    Assert.Equal("FnReflectDemo.MarkAttribute", isolatedData[0].TypeName);
+    AttributeArgument[]? isolatedArgs = isolatedData[0].ConstructorArguments;
+    if (isolatedArgs == null) { throw new InvalidOperationException("Missing packaged constructor metadata"); }
+    Assert.Equal("answer", isolatedArgs[0].Value as string);
     MethodInfo rootMethod = asm.GetTypes()[0].GetMethods()[0];
     Type holder = isolatedAssembly.GetTypes()[0];
     MethodInfo isolatedMethod = holder.GetMethods()[0];
