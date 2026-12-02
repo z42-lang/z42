@@ -2,21 +2,32 @@ namespace Std.Reflection;
 
 /// The representation of a constructor argument in attribute metadata.
 public enum AttributeArgumentKind {
+    /// The emitter could not represent the expression as metadata.
     Unavailable,
+    /// An explicitly recorded null value.
     Null,
+    /// A primitive, string or enum constant.
     Scalar,
+    /// An ordered list of argument values.
     Array,
+    /// The type named by a typeof expression.
     TypeReference,
+    /// The method selected by a methodof expression.
     MethodReference,
+    /// The field selected by a fieldof expression.
     FieldReference,
+    /// The property selected by a propertyof expression.
     PropertyReference
 }
 
 /// A constructor argument captured when an attribute is compiled.
 public sealed class AttributeArgument {
+    /// The representation of the argument value.
     public readonly AttributeArgumentKind Kind;
+    /// The type name recorded for this argument.
     public readonly string TypeName;
-    /// A boxed scalar or the qualified name of a type or member reference.
+    /// A scalar value or the qualified name of a referenced declaration.
+    ///
     /// Enum constants are represented by their underlying integer.
     public readonly object? Value;
     /// The elements of an array argument.
@@ -33,10 +44,12 @@ public sealed class AttributeArgument {
 
 /// The metadata for an attribute applied to a declaration.
 public sealed class AttributeData {
+    /// The qualified name of the applied attribute type.
     public readonly string TypeName;
     /// The resolved constructor key, when recorded by the package compiler.
     public readonly string? ConstructorName;
-    /// Arguments in constructor parameter order, with optional defaults included.
+    /// Arguments ordered by constructor parameter, including defaults.
+    ///
     /// Null identifies a package without constructor argument metadata.
     public readonly AttributeArgument[]? ConstructorArguments;
 
@@ -57,6 +70,7 @@ internal sealed class AttributeDataReader {
         this._position = 1;
     }
 
+    /// Decode a factory record or use the type name from an older package.
     public static AttributeData Read(string typeName, string? data) {
         if (data == null || data.Length == 0 || data.CharAt(0) != '1') {
             return new AttributeData(typeName, null, null);
