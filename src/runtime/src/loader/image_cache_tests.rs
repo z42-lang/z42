@@ -1,0 +1,94 @@
+use super::{content_id, Entry, ImageCache};
+use crate::loader::decode_program_bytes;
+use std::sync::{Arc, atomic::{AtomicUsize, Ordering::Relaxed}, mpsc};
+use std::time::{Duration, Instant};
+
+const PACKED: &[u8] =
+    include_bytes!("../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
+const TIMEOUT: Duration = Duration::from_secs(10);
+
+fn concurrent_loads(fail_first: bool) {
+    let cache = ImageCache::default();
+    let key = content_id(PACKED);
+    let decodes = AtomicUsize::new(0);
+
+    std::thread::scope(|scope| {
+        let (entered, entered_rx) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel();
+        let cache = &cache;
+        let key = key.as_str();
+        let decodes = &decodes;
+        let first = scope.spawn(move || cache.program_for(key, || {
+            decodes.fetch_add(1, Relaxed);
+            entered.send(()).unwrap();
+            release_rx.recv_timeout(TIMEOUT).unwrap();
+            if fail_first {
+                anyhow::bail!("the first decoder failed");
+            }
+            decode_program_bytes(PACKED)
+        }));
+        entered_rx.recv_timeout(TIMEOUT).unwrap();
+        assert!(cache.is_empty(), "unfinished decodes are not cached programs");
+        let completed = {
+            let entries = cache.programs.lock();
+            let Some(Entry::Loading(completed)) = entries.get(key) else {
+                panic!("the first decoder must have a reservation");
+            };
+            Arc::clone(completed)
+        };
+        let second = scope.spawn(move || cache.program_for(key, || {
+            decodes.fetch_add(1, Relaxed);
+            decode_program_bytes(PACKED)
+        }));
+        let deadline = Instant::now() + TIMEOUT;
+        // Observe the waiter on this reservation before releasing the first
+        // decoder. Notifying it here does not finish or remove the reservation.
+        while !completed.notify_one() {
+            assert!(Instant::now() < deadline, "the same-content load did not wait");
+            std::thread::yield_now();
+        }
+        let independent = crate::loader::test_support::empty_zbc();
+        cache.program_for(&content_id(&independent), || decode_program_bytes(&independent)).unwrap();
+        assert_eq!(cache.len(), 1, "another package can complete during a decode");
+        release.send(()).unwrap();
+
+        let first = first.join().unwrap();
+        let second = second.join().unwrap().unwrap();
+        let hit = cache.program_for(key, || panic!("completed image must be reused")).unwrap();
+        let definition = &second.module.functions[0].shared_definition();
+        assert!(Arc::ptr_eq(definition, &hit.module.functions[0].shared_definition()));
+        if fail_first {
+            assert_eq!(first.err().unwrap().to_string(), "the first decoder failed");
+        } else {
+            let first = first.unwrap();
+            assert!(Arc::ptr_eq(definition, &first.module.functions[0].shared_definition()));
+        }
+        assert_eq!(decodes.load(Relaxed), if fail_first { 2 } else { 1 });
+        assert_eq!(cache.len(), 2);
+    });
+}
+
+#[test]
+fn concurrent_misses_share_the_first_decode() {
+    concurrent_loads(false);
+}
+
+#[test]
+fn a_waiter_retries_after_a_failed_decode() {
+    concurrent_loads(true);
+}
+
+#[test]
+fn a_panicking_decoder_releases_its_reservation() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    let cache = ImageCache::default();
+    let key = content_id(PACKED);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        cache.program_for(&key, || panic!("decoder panicked"))
+    }));
+    assert!(result.is_err());
+    assert!(cache.is_empty());
+    cache.program_for(&key, || decode_program_bytes(PACKED)).unwrap();
+    assert_eq!(cache.len(), 1);
+}
