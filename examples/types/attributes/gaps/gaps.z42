@@ -1,0 +1,23 @@
+using Std.IO;
+using Std.Reflection;
+
+class DocAttribute : Attribute {
+    public string Text;
+    public DocAttribute(string text) { this.Text = text; }
+}
+
+// ANCHOR: computed
+class Box {
+    [Doc("自动属性")] public int Auto { get; set; }
+    [Doc("计算属性")] public int Computed { get { return 1; } }
+}
+// ANCHOR_END: computed
+
+void Main() {
+    // ANCHOR: computed-run
+    foreach (PropertyInfo p in typeof(Box).GetProperties()) {
+        object d = p.GetAttribute(typeof(DocAttribute));
+        Console.WriteLine(p.Name + "：" + (d == null ? "读不到 attribute" : ((DocAttribute) d).Text));
+    }
+    // ANCHOR_END: computed-run
+}

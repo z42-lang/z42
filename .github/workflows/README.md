@@ -25,8 +25,8 @@
 | 规划器内文档检查 | `docs_checks`，且未由宿主门禁覆盖 | 复用种子 SDK 执行 `xtask check docs`，链接、诊断码与布局失败阻止下游启动 |
 | `archive-checks` | `archive_checks`，且未由完整 SDK 验证覆盖 | 四个桌面宿主用种子 SDK 执行归档与解包契约，不编译产品 |
 | `build-and-test`（test-host） | `host_checks` | 多平台 `xtask ci test-host --plan` |
-| `host-package`（package-host） | platform / sdk_checks / examples 验证，或有发布输入，或定期 / 手动运行 | 各 host RID 的 SDK 打包与验证。平台打包时还构建 runtime / workload |
-| `toolchain-bootstrap`（compile-toolchain） | `toolchain_build` | 编译 toolchain（z42c / stdlib / xtask zpkg）供下游 job 消费 |
+| `host-package`（package-host） | platform / sdk_checks 验证，或有发布输入，或定期 / 手动运行 | 各 host RID 的 SDK 打包与验证，并用打包后的 SDK 重放 Learn 示例 |
+| `toolchain-bootstrap`（compile-toolchain） | `toolchain_build` | 编译工具链。在选择示例且无需宿主打包时，使用 Linux 开发 SDK 重放 Learn 示例 |
 | `assemble-current-sdk` / `consume-current-sdk` | `test_assets` | 组装当前 SDK 与共享 golden 产物，再下载执行语言和标准库 golden |
 | `vm-jit-consistency` / `stdlib-consistency` | 分别读取 `vm ‖ compiler` / `stdlib` | VM / 标准库在 JIT 与 interp 下的一致性，分 shard |
 | `compiler-checks` | compiler / 专项执行器改动或 schedule / dispatch | 编译器专项检查 |

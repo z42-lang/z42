@@ -199,115 +199,8 @@ lambda 里可以直接用外层的局部变量，这样的 lambda 叫**闭包**�
 {{#include ../../../../examples/types/lambdas/gaps/run.console:staticmg-overload}}
 ```
 
-## 事件：让别人挂处理器
-
-委托字段保存一个回调。需要多个回调时，创建多播对象，用 `+=` 或 `Subscribe` 注册处理器。
-两种写法都能拿到退订凭据。
-
-```z42
-// examples/types/lambdas/events/events.z42
-{{#include ../../../../examples/types/lambdas/events/events.z42:decl}}
-```
-
-| 字段类型 | 能挂几个 | 触发 |
-|---|---|---|
-| `MulticastAction<..>`（0–4 参）/ `MulticastFunc<..>` / `MulticastPredicate<..>`（1–4 参） | 任意多个 | `X.Invoke(args)`，没人挂就什么都不做 |
-| `Action<T>` / `Func<..>` / `Predicate<T>` | 至多一个 | 先取到局部变量再查空 |
-
-多播对象在字段声明中初始化。调用 `Invoke` 时会按订阅顺序调用处理器。
-
-```z42
-// examples/types/lambdas/events/events.z42
-{{#include ../../../../examples/types/lambdas/events/events.z42:multi}}
-```
-
-```console
-{{#include ../../../../examples/types/lambdas/events/run.console:multi}}
-```
-
-单播字段默认是 `null`。调用前先把它读到局部变量并查空，用赋值安装回调，用 `null` 清除。
-
-```z42
-// examples/types/lambdas/events/events.z42
-{{#include ../../../../examples/types/lambdas/events/events.z42:uni}}
-```
-
-```console
-{{#include ../../../../examples/types/lambdas/events/run.console:uni}}
-```
-
-## 多播还能做的四件事
-
-### 一、拿着退订票退订
-
-`Subscribe` 返回一张 `IDisposable` 票，`Dispose()` 就是退订——**不依赖比较两个 lambda 相等**
-（那件事做不到，见本章最后）：
-
-```z42
-// examples/types/lambdas/multicast/multicast.z42
-{{#include ../../../../examples/types/lambdas/multicast/multicast.z42:token}}
-```
-
-```console
-{{#include ../../../../examples/types/lambdas/multicast/run.console:token}}
-```
-
-### 二、用 `using` 管住订阅的生命周期
-
-订阅票是 `IDisposable`，所以可以交给 `using`：块的**任何**退出路径（`return`、`break`、
-抛异常）都会退订。
-
-```z42
-// examples/types/lambdas/multicast/multicast.z42
-{{#include ../../../../examples/types/lambdas/multicast/multicast.z42:scoped}}
-```
-
-```console
-{{#include ../../../../examples/types/lambdas/multicast/run.console:scoped}}
-```
-
-### 三、一个处理器抛异常，别的照样跑
-
-默认是**首抛即停**（原异常直接抛出来）。传 `continueOnException: true` 则全部跑完，
-最后用一个 `MulticastException` 把账报清楚：
-
-```z42
-// examples/types/lambdas/multicast/multicast.z42
-{{#include ../../../../examples/types/lambdas/multicast/multicast.z42:continue}}
-```
-
-```console
-{{#include ../../../../examples/types/lambdas/multicast/run.console:continue}}
-```
-
-`Failures` 与 `FailureIndices` 是两条**平行数组**：用同一个下标去两边取，就知道第几号
-处理器抛了什么。`MulticastFunc` / `MulticastPredicate` 抛的是带值的版本，`Results` 里
-失败的位置放的是默认值。
-
-### 四、只响一次 / 弱引用
-
-订阅时可以包一层**策略**，走 `SubscribeAdvanced`：
-
-```z42
-// examples/types/lambdas/multicast/multicast.z42
-{{#include ../../../../examples/types/lambdas/multicast/multicast.z42:once}}
-```
-
-```console
-{{#include ../../../../examples/types/lambdas/multicast/run.console:once}}
-```
-
-`OnceRef` 是**这一个订阅**响一次就失活，别的订阅不受影响。另外还有 `WeakRef`（处理器的
-宿主对象被回收后自动失活，用来避免「忘了退订导致对象一直活着」）和 `CompositeRef`
-（把两种叠加）。这三种都能链着写：`bus.SubscribeAdvanced(handler.AsOnce())` /
-`.AsWeak()` / `.AsOnceWeak()`——不用手写 `new`。
-
-> 注意 `Count` 是**方法** `Count()` 不是属性；包装策略走的是 `SubscribeAdvanced` 而不是
-> `Subscribe` 的重载。完整 API 见
-> [委托与事件](https://z42-lang.github.io/z42/reference/language/delegates-events.html)。
-
 > 想在代码里**精确指代一个方法**（而不是把它包成委托值）时，还有 `methodof` ——
-> 它求值得到一个 `MethodInfo`，属于反射的范畴，见[特性与反射入门](attributes-reflection.md)。
+> 它求值得到一个 `MethodInfo`，属于反射的范畴，见[反射入门](attributes-reflection.md)。
 
 ## 函数值的身份、空值与组合
 
@@ -343,8 +236,7 @@ lambda 里可以直接用外层的局部变量，这样的 lambda 叫**闭包**�
 {{#include ../../../../examples/types/lambdas/identity/run.console:nullcall}}
 ```
 
-单播委托字段默认就是 `null`，所以上面那步查空仍然是**该写的**——依赖异常来发现
-「没人订阅」不是好写法。
+调用前先用 `if (f != null)` 检查委托。
 
 **一个函数值最多绑一个目标**，所以 `f += g` 这种「把两个处理器加起来」的写法不存在，
 编译期就会报错并告诉你该用什么：
@@ -401,12 +293,8 @@ lambda 里可以直接用外层的局部变量，这样的 lambda 叫**闭包**�
   要把结果传出闭包，写进一个引用类型对象的字段。
 - `Action` / `Func` / `Predicate` 就是起好名字的函数类型，两者可以互相赋值；
   `f(x)` 与 `f.Invoke(x)` 等价；具名函数可以直接当值传。
-- `Action<T>` 字段保存一个回调，调用前先查空。创建 `MulticastAction<T>` 后可以订阅多个处理器。
-- 多播还给了退订票（配 `using` 更省事）、`continueOnException` 的异常聚合、
-  `OnceRef` / `WeakRef` 订阅策略。
 - 函数值用 `==` 比**身份**；调 `null` 的函数值抛 `NullReferenceException`；`f += g` 不存在
   （编译期报错，多处理器用 `MulticastAction<T>`）；委托形参不能带默认值。
-- 🔴 记住两个边界：`List` 取出的函数值要先赋给局部变量才能调（数组不受影响）、
-  **类的静态方法**不能直接取引用（包一层 lambda）。
+- 函数值数组用委托元素类型，例如 `Action<int>[]`。给重载方法组指定目标委托类型可以消歧。
 
-下一章讲**异常处理**——`try` / `catch` / `finally` 与自定义异常。
+接下来把委托用在[回调与多播订阅](subscriptions.md)里，用上一章的资源释放语句管理订阅。
