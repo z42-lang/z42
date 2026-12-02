@@ -347,7 +347,20 @@ int value = result switch {
 
 同包类和结构体的 `private`、`internal` 字段及自动属性可使用在声明处就已确定的 union 或其数组，例如 `Slot<T>` 中的 `Result<int, string>`。实例与静态成员都支持这种声明。`Slot<int>` 和 `Slot<string>` 各有自己的静态槽及初始化器，宿主内部可直接使用自己的静态成员。通过其他泛型类型访问静态 union 时，需要确定宿主的具体实参。
 
-同包内部泛型类和结构体的实例字段及自动属性也可声明 `Result<T, string>`。在 `Slot<int>` 这样的闭合宿主上，成员的类型与布局按宿主实参确定，默认值、复制和 GC 规则与普通 union 成员相同。开放成员体中的联合值操作，以及依赖宿主型参的静态成员和 union 数组成员，仍报告 `E0501`。
+同包内部泛型类和结构体也可在实例或静态字段及自动属性中使用 `Result<T, string>` 和 `Result<T, string>[]`。在 `Slot<int>` 这样的闭合宿主上，成员的类型与布局按宿主实参确定。
+
+```z42
+class Slot<T> {
+    internal static Result<T, string> Last { get; set; }
+    internal Result<T, string>[] History;
+}
+
+Slot<int>.Last = Result<int, string>.Ok(42);
+var slot = new Slot<int>();
+slot.History = new Result<int, string>[2];
+```
+
+每个闭合宿主的静态联合值独立初始化为首分支。依赖型参的数组成员默认值为 `null`，赋值及复制所属结构体时共享数组。开放成员体和初始化器中依赖尚未确定的联合布局的操作仍报告 `E0501`。
 
 泛型容器中的 union 值、包含 union 的公开或跨包签名，以及将内嵌含引用 union 的结构体用于公开声明，仍报告 `E0501`。union 的反射和 union 数组的 `GetValue`、`SetValue` 需要装箱支持。
 

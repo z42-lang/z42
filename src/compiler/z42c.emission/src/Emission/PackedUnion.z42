@@ -27,16 +27,18 @@ internal static class PackedUnion {
     }
 
     internal static bool IsDependentField(Z42ClassType owner, FieldSymbol field) {
-        return PackedUnion._canStoreField(owner, field) && owner.GenericParamCount > 0
-            && !PackedUnion._exported(owner.Visibility) && !field.IsStatic
-            && field.FieldType is Z42InstantiatedType && UnionCaseSymbol.UnionOf(field.FieldType) != null
-            && !IfaceSlotKeys.IsClosed(field.FieldType);
+        if (!PackedUnion._canStoreField(owner, field) || owner.GenericParamCount == 0
+            || PackedUnion._exported(owner.Visibility)) { return false; }
+        Z42Type type = PackedUnion._elementOrValue(field.FieldType);
+        return type is Z42InstantiatedType && UnionCaseSymbol.UnionOf(type) != null
+            && !IfaceSlotKeys.IsClosed(type);
     }
 
-    internal static bool HasDependentFields(Z42ClassType owner) {
+    internal static bool HasDependentFields(Z42ClassType owner, bool instanceOnly = false) {
         if (owner == null || owner.GenericParamCount == 0) { return false; }
         foreach (var name in owner.Fields.Keys()) {
-            if (PackedUnion.IsDependentField(owner, owner.Fields.Get(name) as FieldSymbol)) { return true; }
+            var field = owner.Fields.Get(name) as FieldSymbol;
+            if (PackedUnion.IsDependentField(owner, field) && (!instanceOnly || !field.IsStatic)) { return true; }
         }
         return false;
     }
@@ -59,16 +61,16 @@ internal static class PackedUnion {
         if (IfaceSlotKeys.IsClosed(type) && type is Z42InstantiatedType) { return false; }
         var inst = type as Z42InstantiatedType;
         Z42ClassType owner = inst == null ? type as Z42ClassType : inst.Def;
-        return PackedUnion.HasDependentFields(owner);
+        return PackedUnion.HasDependentFields(owner, true);
     }
 
     private static bool _hasArrayStorage(Z42Type type) {
         return type is Z42ArrayType && PackedUnion.HasInlineStorage((type as Z42ArrayType).Elem);
     }
 
-    internal static string FieldStorageName(Z42ClassType owner, FieldSymbol field) {
+    internal static string FieldStorageName(Z42ClassType owner, FieldSymbol field, Z42Type type = null) {
         if (!PackedUnion._canStoreField(owner, field)) { return ""; }
-        Z42Type type = field.FieldType;
+        if (type == null) { type = field.FieldType; }
         if (PackedUnion._hasArrayStorage(type)) {
             return PackedUnion.ValueStorageName((type as Z42ArrayType).Elem) + "[]";
         }
