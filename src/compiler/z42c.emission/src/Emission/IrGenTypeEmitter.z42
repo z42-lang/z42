@@ -137,6 +137,8 @@ public sealed class IrGenTypeEmitter {
         ClassDecl c = dd as ClassDecl;
         // 定义类取自布局表（实例化名的基名是全名）：按实例化点所在 CU 的作用域查短名会撞另一个 ns 的同名类。
         Z42ClassType owner = g.Layouts != null ? g.Layouts.OwnerOf(instName) : null;
+        if (g._symbols.FirstUnionDeclaration != null && PackedUnion.HasDependentFields(owner)
+            && !PackedUnion.CheckDependentHost(owner, g.Layouts.PreparedUnionHost(instName), g.Diags, c.Span)) { return; }
         string ownerKey = owner != null ? SymbolTable.ClassKeyOf(owner) : c.Name;
         string saved = g.SpecInstName; string savedOwner = g.SpecOwnerName;
         SemanticModel savedBM = g.SpecBodyModel;

@@ -186,6 +186,14 @@ public sealed class IrGen {
         while (i < args.Length) { this.NoteInstName(args[i]); i = i + 1; }
     }
 
+    private void _noteUnionBaseInstance(string instName) {
+        var host = this.Layouts.PreparedUnionHost(instName);
+        if (host == null || host.Def.BoundBaseInstance == null) { return; }
+        Z42Type baseType = TypeSubst.Apply(host.Def.BoundBaseInstance, new ClassArgsMap(host));
+        string baseName = LayoutKey.Of(baseType);
+        if (this.Layouts.PreparedUnionHost(baseName) != null) { this.NoteInstName(baseName); }
+    }
+
     // complete-generic-class-identity P3：**这个实例化需不需要自己的一份成员体？**
     //
     // 这是「单调化到哪」的**唯一判据**，发射侧（`IrGen.Generate` 的不动点）与派发侧
@@ -200,7 +208,10 @@ public sealed class IrGen {
     //      （实测 `GBox<int>` 构造 2 次、`GBox<string>` 构造 3 次，两边都读出 5）。
     public bool InstNeedsOwnBody(string instName) {
         if (this.Layouts != null && this.Layouts.InstDiffersFromDef(instName)) { return true; }
-        return this.Layouts != null && IrGen.DefHasStaticState(this.Layouts.OwnerOf(instName));
+        if (this.Layouts == null) { return false; }
+        Z42ClassType owner = this.Layouts.OwnerOf(instName);
+        return (this._symbols.FirstUnionDeclaration != null && PackedUnion.HasDependentFields(owner))
+            || IrGen.DefHasStaticState(owner);
     }
 
     // 泛型定义是否带**静态状态**（静态字段 / 静态属性后备 / 静态构造器）。
@@ -359,6 +370,8 @@ public sealed class IrGen {
             while (pi < pend.Length) {
                 if (!specDone.ContainsKey(pend[pi])) {
                     specDone.Put(pend[pi], "1"); SpecializationGuard.Note(this, pend[pi]);
+                    // A closed base can own union accessors that require their own specialized bodies.
+                    if (this._symbols.FirstUnionDeclaration != null) { this._noteUnionBaseInstance(pend[pi]); }
                     // 身份与布局解耦：**描述符**对所有实例化都投送（见下方 InstLayouts 循环），
                     // 但**成员特化**只对「需要自己一份体」的做 —— 判据与派发侧共用
                     // `InstNeedsOwnBody`（布局不同 或 定义有静态状态），见其注释。
