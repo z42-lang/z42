@@ -6,6 +6,9 @@ using Std.Collections;
 [Record]
 public struct Entry(int Count, string Name) { }
 
+[Record]
+public struct ScalarEntry(int Count) { }
+
 [Benchmark]
 void array_clear_small(Bencher b) {
     int[] values = new int[4];
@@ -49,6 +52,17 @@ void array_clear_structs(Bencher b) {
         Array.Clear<Entry>(values, 0, values.Length);
         Assert.Equal(0, values[8192].Count);
         Assert.True(values[8192].Name == null);
+        GC.KeepAlive(values);
+    });
+}
+
+[Benchmark]
+void array_clear_scalar_structs(Bencher b) {
+    ScalarEntry[] values = new ScalarEntry[16384];
+    b.iter(() => {
+        values[8192] = new ScalarEntry(8);
+        Array.Clear<ScalarEntry>(values, 0, values.Length);
+        Assert.Equal(0, values[8192].Count);
         GC.KeepAlive(values);
     });
 }

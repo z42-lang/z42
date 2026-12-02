@@ -217,6 +217,10 @@ impl<'a> Cells<'a> {
             return false;
         }
         if len == 0 { return true; }
+        if stride == len && matches!(len, 1 | 2 | 4) && off % len == 0 {
+            // Each row already clears as one naturally aligned cell.
+            return self.clear_prims(off / len, count, len);
+        }
         if off % 8 == 0 && stride % 8 == 0 && len % 8 == 0 {
             for row in 0..count {
                 // SAFETY: the last row's end was checked; every row and chunk

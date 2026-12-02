@@ -343,7 +343,7 @@ fn primitive_copy_dispatch_preserves_memmove_at_every_width_and_small_count() {
 fn struct_bulk_clear_zeros_only_the_requested_blobs_and_all_reference_leaves() {
     let h = heap(); let _g = HeapGuard::enter(&h);
     let value = obj(&h); let _value_root = h.pin_root(value);
-    for (size, offsets) in [(16, vec![8]), (24, vec![16, 0]), (16, vec![8, 8]), (12, vec![])] {
+    for (size, offsets) in [(16, vec![8]), (24, vec![16, 0]), (16, vec![8, 8]), (4, vec![]), (12, vec![])] {
         let layout = std::sync::Arc::new(StructTypeLayout { union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
             size, ref_kinds: vec![STRUCT_REF_GCREF; offsets.len()].into_boxed_slice(),
             ref_offsets: offsets.clone().into_boxed_slice(), fields: Box::new([]),
@@ -373,7 +373,7 @@ fn strided_primitive_gaps_preserve_padding_and_reject_invalid_ranges_before_writ
     let array = a.borrow(); let cells = array.cells();
     let initial = vec![165; 256];
     for start in 0..16 {
-        for stride in [0, 12, 16, 24] {
+        for stride in [0, 1, 2, 4, 12, 16, 24] {
             for length in 0..17 {
                 for count in [0, 1, 2, 5] {
                     assert!(cells.copy_in(0, &initial));
@@ -390,7 +390,7 @@ fn strided_primitive_gaps_preserve_padding_and_reject_invalid_ranges_before_writ
     }
     assert!(cells.copy_in(0, &initial));
     for (off, count, stride, length) in [
-        (240, 2, 16, 8), (0, usize::MAX, 16, 8),
+        (240, 2, 16, 8), (0, usize::MAX, 16, 8), (0, usize::MAX, 4, 4),
         (usize::MAX, 1, 0, 1), (8, 2, usize::MAX, 8),
         (0, 1, 0, usize::MAX),
     ] {
