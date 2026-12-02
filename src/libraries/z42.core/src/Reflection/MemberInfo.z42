@@ -17,11 +17,10 @@ public class MemberInfo {
     private Std.Type __declaringType;
 
     protected static bool SameHandle(MemberInfo a, MemberInfo b) {
-        if ((object)a == null) { return (object)b == null; }
-        if ((object)b == null) { return false; }
+        if ((object)a == (object)b) { return true; }
+        if ((object)a == null || (object)b == null) { return false; }
         long handle = a.__handle;
-        if (handle == 0) { return (object)a == (object)b; }
-        return handle == b.__handle;
+        return handle != 0 && handle == b.__handle;
     }
 
     /// 比较运行时成员身份。两个 null 相等。

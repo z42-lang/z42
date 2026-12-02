@@ -59,7 +59,7 @@ public sealed class Type : MemberInfo, IEquatable {
     }
 
     /// IEquatable 的 Self 签名沿用 MemberInfo 的相等语义。
-    public bool Equals(Type other) { return this.Equals((object)other); }
+    public bool Equals(Type other) { return MemberInfo.SameHandle(this, other); }
 
     /// 返回直接基类。
     ///

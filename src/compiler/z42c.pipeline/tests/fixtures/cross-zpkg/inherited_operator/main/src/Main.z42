@@ -1,0 +1,8 @@
+using Operators;
+
+void Main() {
+    var first = new ComparisonChild(7);
+    Assert.True(first == new ComparisonChild(7));
+    Assert.True(first != new ComparisonChild(11));
+    Assert.True(!new ComparisonChild(0));
+}

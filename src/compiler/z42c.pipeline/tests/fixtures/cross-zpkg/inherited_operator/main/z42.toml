@@ -1,0 +1,7 @@
+[project]
+name = "demo.operatorapp"
+version = "0.1.0"
+kind = "exe"
+pack = true
+[dependencies]
+"demo.operatorbase" = "0.1.0"
