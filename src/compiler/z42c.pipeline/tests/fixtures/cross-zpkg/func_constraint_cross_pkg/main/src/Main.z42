@@ -1,0 +1,19 @@
+using FuncConstraintLibrary;
+
+void RejectInvalidCallbacks(ICallbackRules rules) {
+    Func<int, string> returnsString = n => "bad";
+    CallbackHolder<Func<int, string>> badHolder = null;
+    RequireCallback(returnsString);
+    CallbackRules.RequireMap(returnsString, 42);
+    rules.RequireTransform<Func<int, string>>(returnsString);
+}
+
+void AcceptValidCallbacks(ICallbackRules rules) {
+    Func<int, int> returnsInt = n => n;
+    CallbackHolder<Action> holder = null;
+    RequireCallback(returnsInt);
+    CallbackRules.RequireMap(returnsInt, 42);
+    rules.RequireTransform<Func<int, int>>(returnsInt);
+}
+
+void Main() { }

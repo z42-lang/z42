@@ -520,6 +520,14 @@ public sealed partial class ClassDescBuilder {
             if (b.HasTypeParamRef) { d.TypeParamConstraint = b.TypeParamRef; }   // bit3
             d.RequiresCtor = b.RequiresCtor;         // bit4
             d.RequiresEnum = b.RequiresEnum;         // bit5
+            if (b.HasFuncType) {
+                var sig = b.FuncType as Z42FuncType;
+                d.FuncParamTypes = new string[sig.ParamCount];
+                for (int j = 0; j < sig.ParamCount; j = j + 1) {
+                    d.FuncParamTypes[j] = LayoutKey.Of(sig.ParamTypes[j]);
+                }
+                d.FuncReturnType = LayoutKey.Of(sig.Ret);
+            }
             if (b.InterfaceCount > 0) {
                 d.Interfaces = new string[b.InterfaceCount];
                 d.InterfaceCount = b.InterfaceCount;
@@ -781,13 +789,21 @@ public sealed partial class ClassDescBuilder {
     private IrAttrRef[] _ifaceGenericAttrs(IrAttrRef[] attrs, int slot, MethodDecl method) {
         if (method.TypeParams.Count == 0) { return attrs; }
         IrConstraintDesc[] constraints = this._methodConstraintDescs(method, this._scope());
-        IrAttrRef[] result = new IrAttrRef[attrs.Length + method.TypeParams.Count];
+        int funcCount = 0;
+        foreach (var constraint in constraints) {
+            if (constraint.FuncReturnType != "") { funcCount = funcCount + 1; }
+        }
+        IrAttrRef[] result = new IrAttrRef[attrs.Length + method.TypeParams.Count + funcCount];
         int i = 0;
         while (i < attrs.Length) { result[i] = attrs[i]; i = i + 1; }
         int j = 0;
         while (j < method.TypeParams.Count) {
             IrConstraintDesc desc = j < constraints.Length ? constraints[j] : null;
-            result[i + j] = IrIfaceMethodGenerics.Encode(slot, method.TypeParams.Names[j], desc);
+            string name = method.TypeParams.Names[j];
+            result[i] = IrIfaceMethodGenerics.Encode(slot, name, desc); i = i + 1;
+            if (desc != null && desc.FuncReturnType != "") {
+                result[i] = IrIfaceMethodGenerics.EncodeFuncConstraint(slot, name, desc); i = i + 1;
+            }
             j = j + 1;
         }
         return result;

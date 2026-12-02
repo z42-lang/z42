@@ -279,7 +279,7 @@ public sealed class IrFieldDesc {
 //   bit3 0x08 has_type_param       → TypeParamConstraint（"" = 无）
 //   bit4 0x10 requires_constructor → RequiresCtor
 //   bit5 0x20 requires_enum        → RequiresEnum
-//   bit6 0x40 has_func_sig         → 尚未承载（Deferred where-constraint-future-func-constraint）
+//   bit6 0x40 has_func_sig         → FuncParamTypes / FuncReturnType
 //   （无 flag）iface_count + 名列表 → Interfaces / InterfaceCount（裸名，design D1）
 //
 // add-associated-types PR-1 之前这里只有 Interfaces + TypeParamConstraint 两个承载位，ZbcWriter
@@ -294,6 +294,8 @@ public sealed class IrConstraintDesc {
     public string   BaseClass;             // `where T : SomeClass` 的基类裸名；"" 表无（bit2）
     public bool     RequiresCtor;          // `where T : new()`（bit4）
     public bool     RequiresEnum;          // `where T : enum`（bit5）
+    public string[] FuncParamTypes;
+    public string   FuncReturnType;        // 空串表示无函数类型约束，"void" 表示无返回值的签名。
     // 关联类型绑定（zbc 1.42，assoc-type-crosspkg）：`where T : IEnum<Item = int>` 的 `Item=int`。
     // 平行数组：AssocBindingNames[i]=绑定名（"Item"）、AssocBindingTypeNames[i]=已解析类型 surface 名（"int"）。
     // 承载位 = 约束 bundle bit7（此前跨包 100% 丢失，迫使 ConstraintChecker 用 IsImported 守卫保守跳过）。
@@ -302,6 +304,7 @@ public sealed class IrConstraintDesc {
         this.Interfaces = new string[0]; this.InterfaceCount = 0; this.TypeParamConstraint = "";
         this.RequiresClass = false; this.RequiresStruct = false; this.BaseClass = "";
         this.RequiresCtor = false; this.RequiresEnum = false;
+        this.FuncParamTypes = new string[0]; this.FuncReturnType = "";
         this.AssocBindingNames = new string[0]; this.AssocBindingTypeNames = new string[0]; this.AssocBindingCount = 0;
     }
 }

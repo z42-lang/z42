@@ -14,6 +14,7 @@ namespace Z42cIrConstraintBundleTests;
 
 using Z42.IR;
 using Z42.IR.BinaryFormat;
+using Z42.Emission;
 using Std.Harness;
 
 // 常量池：索引与下面拼装的 u32 一一对应。
@@ -110,7 +111,7 @@ void test_bit2_and_bit3_together_keep_read_order() {
 // ── bit6 funcSig：同款漏读（在接口名列表**之后**） ────────────────────────
 
 [Test]
-void test_bit6_func_signature_payload_is_consumed() {
+void test_bit6_func_signature_payload_is_preserved() {
     // funcSig 布局：pc u8 + u32×pc + ret u32，位置在 ifaceCount/ifaces 之后。
     ByteWriter b = new ByteWriter();
     b.WriteU8(0x40);
@@ -118,7 +119,45 @@ void test_bit6_func_signature_payload_is_consumed() {
     b.WriteU8(2);     // 参数 2 个
     b.WriteU32(2); b.WriteU32(3);
     b.WriteU32(1);    // ret
-    _readOne(b);      // 锚点断言即判据：funcSig 少吃 13 字节则类级接口读歪
+    var bundle = _readOne(b).TypeParamConstraints[0];
+    Assert.Equal(2, bundle.FuncParamTypes.Length);
+    Assert.Equal("Base", bundle.FuncParamTypes[0]);
+    Assert.Equal("IFoo", bundle.FuncParamTypes[1]);
+    Assert.Equal("T", bundle.FuncReturnType);
+}
+
+[Test]
+void test_function_constraints_roundtrip_from_source() {
+    string source = "namespace Demo;\n"
+        + "public class Payload { }\n"
+        + "public class CallbackHolder<F> where F : () -> void { }\n"
+        + "public void Require<F,T>(F callback, T value) where F : (Payload[], T) -> T { }\n";
+    var compiled = IrDump.BuildModuleD(source, "func_constraints.z42", null, null);
+    Assert.Equal(0, compiled.ErrorCount);
+    var decoded = ZbcReader.Read(ZbcWriter.Write(compiled.Module).ToBytes());
+    bool foundClass = false;
+    foreach (var cls in decoded.Classes) {
+        if (cls.TypeParamCount == 1) {
+            var bundle = cls.TypeParamConstraints[0];
+            Assert.Equal(0, bundle.FuncParamTypes.Length);
+            Assert.Equal("void", bundle.FuncReturnType);
+            foundClass = true;
+        }
+    }
+    Assert.True(foundClass);
+    bool foundFunction = false;
+    foreach (var fn in decoded.Functions) {
+        if (fn.TypeParamCount == 2) {
+            var bundle = fn.TypeParamConstraints[0];
+            Assert.Equal(2, bundle.FuncParamTypes.Length);
+            Assert.Equal("Demo.Payload[]", bundle.FuncParamTypes[0]);
+            Assert.Equal("T", bundle.FuncParamTypes[1]);
+            Assert.Equal("T", bundle.FuncReturnType);
+            Assert.Equal("", fn.TypeParamConstraints[1].FuncReturnType);
+            foundFunction = true;
+        }
+    }
+    Assert.True(foundFunction);
 }
 
 // ── 无载荷位（bit0/1/4/5）：只占 flags，不得多吃字节 ──────────────────────

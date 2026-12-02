@@ -5,8 +5,7 @@
 //   base-class（where T : C）/ class / struct / 型参引用（where U : T）/ interface（含继承闭包）
 //   / enum / new()  + class·struct 互斥。
 //   + **func-type 约束**（validate-func-type-constraint：E0422 签名不符 / E0423 与其它约束并置）。
-//     ⚠️ 这一项**运行期没有对应条目**（`validate_type_arg_constraint` 只有七项，wire 也没有 flag 位）
-//     ⇒ 只在编译期、只对本包声明的约束成立；导入 bundle 恒无 func 约束 ⇒ 跨包天然跳过、不会假红。
+//     本地与导入声明的函数签名由编译器统一检查。
 //   ⚠️ **事实校正（fix-generic-func-param-indirect-call）**：原注有一句「注意 CallEmitter 靠该约束
 //   把参数当 func 值走 CallIndirect，改动需谨慎」——**不成立**。`CallEmitter` 从不看约束，它只查
 //   `Locals.ContainsKey(名字)`；真正把 `f(x)` 绑成间接调用的是 `MemberResolver` 的

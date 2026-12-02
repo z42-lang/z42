@@ -1,0 +1,8 @@
+[project]
+name = "demo.func-constraints-app"
+version = "0.1.0"
+kind = "exe"
+pack = true
+
+[dependencies]
+"demo.func-constraints" = "0.1.0"
