@@ -140,6 +140,7 @@ public sealed class DeclBinder {
                     string[] allParams = this._mergeParams(classParams, classParams.Length, md.TypeParams.Names, mtpc);
                     var env = TypeEnv.Root(symbols).WithClassGenericMethod(
                         ct.Name(), allParams, classParams.Length + mtpc, classParams.Length, false);
+                    env.ImplTarget = ct;
                     if (ms != null && !ms.IsStatic) {
                         Z42Type receiver = ct;
                         if (classParams.Length > 0) {
@@ -491,6 +492,7 @@ public sealed class DeclBinder {
     // 包成一层是因为 `_bindMethodBodyCore` 有两个返回点（普通体 / ctor 注入 base 调用后的体），
     // 挂在这里保证**只有一处**调用、且查的是最终交给发射层的那棵树。
     private BoundStmt _bindMethodBody(SymbolTable symbols, TypeEnv env, MethodDecl md) {
+        env.EnclosingMethod = md;
         BoundStmt body = this._bindMethodBodyCore(symbols, env, md);
         FlowAnalyzer.Check(body, md, this._tc._diags);
         return body;

@@ -30,7 +30,7 @@ namespace Z42.Symbols;
 using Z42.Syntax;
 using Z42.Core;
 
-public sealed class ConstraintChecker {
+public sealed partial class ConstraintChecker {
     private DiagnosticBag _diags;
     public ConstraintChecker(DiagnosticBag diags) { this._diags = diags; }
 
@@ -397,7 +397,7 @@ public sealed class ConstraintChecker {
     }
 
     private void _checkBundle(SymbolTable symbols, string[] pnames, int pc, Z42Type[] args, int argCount,
-                              ConstraintBundle b, Z42Type arg, string ownerName, int idx, Span sp) {
+                              ConstraintBundle b, Z42Type arg, string ownerName, int idx, Span sp, TypeEnv caller) {
         string pn = pnames[idx];
         if (b.HasBaseClass && !this._satisfiesBase(symbols, arg, b.BaseClassName)) {
             this._err(arg, pn, b.BaseClassName, ownerName, sp);
@@ -414,7 +414,7 @@ public sealed class ConstraintChecker {
                 this._err(arg, pn, b.TypeParamRef, ownerName, sp);
             }
         }
-        this._checkInterfaces(symbols, pnames, pc, args, b, arg, pn, ownerName, sp);
+        this._checkInterfaces(symbols, pnames, pc, args, b, arg, pn, ownerName, sp, caller);
         if (b.RequiresEnum && !this._isEnumArg(symbols, arg)) {
             this._err(arg, pn, "enum", ownerName, sp);
         }
@@ -434,10 +434,17 @@ public sealed class ConstraintChecker {
     }
 
     private void _checkInterfaces(SymbolTable symbols, string[] pnames, int pc, Z42Type[] args,
-                                  ConstraintBundle bundle, Z42Type arg, string param, string owner, Span sp) {
+                                  ConstraintBundle bundle, Z42Type arg, string param, string owner, Span sp, TypeEnv caller) {
         for (int i = 0; i < bundle.InterfaceCount; i = i + 1) {
             var template = bundle.ConstructedInterfaces[i];
-            if (template == null) {
+            if (caller != null && arg is Z42GenericParamType) {
+                var required = template == null ? symbols.GetInterface(bundle.InterfaceNames[i])
+                    : TypeSubst.Apply(template, new NameListMap(pnames, pc, args)) as Z42InterfaceType;
+                string requiredName = LayoutKey.Of(required);
+                if (requiredName != "" && !ConstraintChecker._satisfiesForwardedInterface(caller, arg.Name(), required)) {
+                    this._err(arg, param, requiredName, owner, sp);
+                }
+            } else if (template == null) {
                 string name = bundle.InterfaceNames[i];
                 if (!this._satisfiesInterface(symbols, arg, name)) { this._err(arg, param, name, owner, sp); }
             } else {
@@ -736,20 +743,21 @@ public sealed class ConstraintChecker {
         return this._isValueTypeArg(symbols, arg);
     }
 
-    public void CheckMethod(SymbolTable symbols, MethodSymbol method, Z42Type[] args, int argCount, Span sp) {
+    public void CheckMethod(TypeEnv caller, MethodSymbol method, Z42Type[] args, int argCount, Span sp) {
+        SymbolTable symbols = caller.GetSymbols();
         ConstraintSet constraints = method.HasDecl ? symbols.MethodConstraintsOf(method.Decl) : method.TypeParamConstraints;
-        this._checkSet(symbols, constraints, args, argCount, method.Name, sp);
+        this._checkSet(symbols, constraints, args, argCount, method.Name, sp, caller);
     }
 
     private void _checkSet(SymbolTable symbols, ConstraintSet constraints, Z42Type[] args,
-                           int argCount, string owner, Span sp) {
+                           int argCount, string owner, Span sp, TypeEnv caller = null) {
         if (constraints == null) { return; }
         int n = argCount < constraints.Count ? argCount : constraints.Count;
         for (int i = 0; i < n; i = i + 1) {
             ConstraintBundle bundle = constraints.Bundles[i];
             if (!bundle.IsEmpty()) {
                 this._checkBundle(symbols, constraints.ParamNames, constraints.Count, args, argCount,
-                                  bundle, args[i], owner, i, sp);
+                                  bundle, args[i], owner, i, sp, caller);
             }
         }
     }
