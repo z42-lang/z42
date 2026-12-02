@@ -158,3 +158,23 @@ void array_clear_embedded_union_structs(Bencher b) {
         GC.KeepAlive(values);
     });
 }
+
+[Record]
+public struct MixedEntry(long Prefix, string Left, long Middle, string Right, long Tail) { }
+
+[Benchmark]
+void array_clear_mixed_structs(Bencher b) {
+    MixedEntry[] values = new MixedEntry[16384];
+    values[0] = new MixedEntry(7L, "left neighbor", 8L, "right neighbor", 9L);
+    b.iter(() => {
+        values[8192] = new MixedEntry(1L, "left", 2L, "right", 3L);
+        Array.Clear<MixedEntry>(values, 1, values.Length - 1);
+        MixedEntry cleared = values[8192];
+        Assert.Equal(0L, cleared.Prefix);
+        Assert.Equal(0L, cleared.Middle);
+        Assert.Equal(0L, cleared.Tail);
+        Assert.True(cleared.Left == null && cleared.Right == null);
+        Assert.Equal("left neighbor", values[0].Left);
+        GC.KeepAlive(values);
+    });
+}

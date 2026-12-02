@@ -965,7 +965,7 @@ fn a_minor_inside_a_cycle_reclaims_what_was_born_dead_in_it() {
 }
 
 /// Clear nine distinct references before the grey array is scanned.
-fn run_bulk_reference_clear(barrier_on: bool, packed_struct: bool) -> usize {
+fn run_bulk_reference_clear(barrier_on: bool, ref_offsets: &[u32]) -> usize {
     use crate::object::{ArrayObj, ElemType, StructTypeLayout, STRUCT_REF_GCREF};
     use std::sync::Arc;
 
@@ -978,19 +978,22 @@ fn run_bulk_reference_clear(barrier_on: bool, packed_struct: bool) -> usize {
         .map(|_| heap.alloc_object(target.clone(), vec![], NativeData::None))
         .collect();
     let weak: Vec<_> = objects.iter().map(|object| heap.make_weak(object).unwrap()).collect();
-    let (holder, length) = if packed_struct {
+    let (holder, length) = if let Some(&last) = ref_offsets.last() {
+        let size = last as usize + 8;
         let layout = Arc::new(StructTypeLayout {
-            size: 24,
-            ref_offsets: Box::new([0, 8, 16]),
-            ref_kinds: Box::new([STRUCT_REF_GCREF; 3]),
+            size,
+            ref_offsets: ref_offsets.into(),
+            ref_kinds: vec![STRUCT_REF_GCREF; ref_offsets.len()].into_boxed_slice(),
             ..Default::default()
         });
-        let holder = ArrayObj::alloc_struct(&heap, ElemType::intern("PackedRefs"), 3, layout);
+        let length = objects.len() / ref_offsets.len();
+        let holder = ArrayObj::alloc_struct(&heap, ElemType::intern("StructRefs"), length, layout);
         let Value::Array(array) = holder else { panic!("struct array") };
-        for (index, refs) in objects.chunks_exact(3).enumerate() {
-            array.borrow().write_struct_elem(index, &[0; 24], refs, &mut |_| {}).unwrap();
+        let bytes = vec![0; size];
+        for (index, refs) in objects.chunks_exact(ref_offsets.len()).enumerate() {
+            array.borrow().write_struct_elem(index, &bytes, refs, &mut |_| {}).unwrap();
         }
-        (holder, 3)
+        (holder, length)
     } else {
         (heap.alloc_array_typed("object", objects), 9)
     };
@@ -1006,13 +1009,15 @@ fn run_bulk_reference_clear(barrier_on: bool, packed_struct: bool) -> usize {
 }
 #[test]
 fn satb_bulk_clear_records_every_overwritten_reference() {
-    assert_eq!(run_bulk_reference_clear(true, false), 9);
-    assert_eq!(run_bulk_reference_clear(true, true), 9);
+    for offsets in [&[][..], &[0, 8, 16], &[8], &[0, 16, 24]] {
+        assert_eq!(run_bulk_reference_clear(true, offsets), 9, "{offsets:?}");
+    }
 }
 #[test]
 fn without_satb_bulk_clear_loses_the_unscanned_referents() {
-    assert_eq!(run_bulk_reference_clear(false, false), 0);
-    assert_eq!(run_bulk_reference_clear(false, true), 0);
+    for offsets in [&[][..], &[0, 8, 16], &[8], &[0, 16, 24]] {
+        assert_eq!(run_bulk_reference_clear(false, offsets), 0, "{offsets:?}");
+    }
 }
 
 fn reference_union_clear_plan(size: u32) -> std::sync::Arc<crate::zpkg::ir::UnionLayoutDesc> {

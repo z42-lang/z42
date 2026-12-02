@@ -271,7 +271,8 @@ pub(crate) fn clear_range(c: &Cells, index: usize, count: usize, size: usize,
     if cursor < size {
         anyhow::ensure!(c.clear_strided_bytes(base + cursor, count, size, size - cursor), "invalid struct primitive tail");
     }
-    ref_word::clear_struct_refs(c, base, count, size, ref_offsets);
+    // SAFETY: the full range and every reference offset were checked above.
+    unsafe { ref_word::clear_struct_refs(c, base, count, size, ref_offsets); }
     Ok(())
 }
 
