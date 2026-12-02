@@ -157,7 +157,7 @@ internal class _CmdParams {
             if (o.Required) { throw new CliException("option " + o.Display() + ": a flag (bool) cannot be required"); }
             p.AddFlag(o.Name, o.ShortName, o.HelpLine());
         } else if (o.Kind == _ParamType.KStrings) {
-            p.AddRepeatedOption(o.Name, o.ShortName, o.HelpLine());
+            p.AddRepeatedOption(o.Name, o.ShortName, o.HelpLine(), o.Required);
         } else if (o.Required) {
             p.AddRequiredOption(o.Name, o.ShortName, o.HelpLine());
         } else {
@@ -170,8 +170,7 @@ internal class _CmdParams {
 
     internal static void DeclareArgument(ArgParser p, Argument a) {
         if (a.Kind == _ParamType.KStrings) {
-            if (a.Passthrough) { p.AddPassthrough(a.Name, a.HelpLine()); }
-            else { p.AddVariadicPositional(a.Name, a.HelpLine()); }
+            p.AddVariadicPositional(a.Name, a.HelpLine(), a.Required, a.Passthrough);
             return;
         }
         if (a.Required) { p.AddPositional(a.Name, a.HelpLine()); }

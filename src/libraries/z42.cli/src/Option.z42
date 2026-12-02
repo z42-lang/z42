@@ -21,11 +21,11 @@ public class Option {
     public string ShortName;
     /// 额外的 long 名；null = 无。
     public string[] Alias;
-    /// 允许的取值；null = 不限（enum 自动注入）。
+    /// 允许的取值；null = 不限（enum 自动注入）。数组逐项检查。
     public string[] Choices;
     /// 跨子命令的全局 option：所在命令的整棵子树都认，子命令前后皆可写。
     public bool Global;
-    /// argv 里必须出现。
+    /// argv 里必须出现；可重复 option 至少出现一次。
     public bool Required;
 
     private object _value;
