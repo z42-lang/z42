@@ -134,16 +134,22 @@ internal static class AttributeDataEmitter {
             string source = LayoutKey.Of(conversion.E.Type());
             string target = LayoutKey.Of(conversion.Type());
             if (source == target) { return inner; }
-            if (inner.Kind == ConstValue.KInt && AttributeDataEmitter.IsInteger(source) && AttributeDataEmitter.IsInteger(target)) {
-                return inner;
+            if (inner.Kind == ConstValue.KInt || inner.Kind == ConstValue.KChar) {
+                long bits = inner.IntVal;
+                if (target == "float" || target == "double") {
+                    double value = source == "ulong" ? (double)(ulong)bits : (double)bits;
+                    return ConstValue.Float(ZbcInstr.DoubleToBits(value));
+                }
+                if (target == "sbyte") { return ConstValue.Int((long)(sbyte)bits); }
+                if (target == "byte") { return ConstValue.Int((long)(byte)bits); }
+                if (target == "short") { return ConstValue.Int((long)(short)bits); }
+                if (target == "ushort") { return ConstValue.Int((long)(ushort)bits); }
+                if (target == "int") { return ConstValue.Int((long)(int)bits); }
+                if (target == "uint") { return ConstValue.Int((long)(uint)bits); }
+                if (target == "long" || target == "ulong") { return ConstValue.Int(bits); }
             }
             if (inner.Kind == ConstValue.KFloat && (target == "float" || target == "double")) { return inner; }
         }
         return null;
-    }
-
-    private static bool IsInteger(string typeName) {
-        return typeName == "sbyte" || typeName == "byte" || typeName == "short" || typeName == "ushort" ||
-               typeName == "int" || typeName == "uint" || typeName == "long" || typeName == "ulong";
     }
 }

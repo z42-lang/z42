@@ -14,13 +14,13 @@ class MarkerAttribute : Attribute {
 
 class ProbeAttribute : Attribute {
     public ProbeAttribute(string label, int[] numbers, Type type, MethodInfo method,
-                          FieldInfo field, bool flag = true, int limit = 11) {
+                          FieldInfo field, double weight, bool flag = true, int limit = 11) {
         throw new InvalidOperationException("attribute factory");
     }
 }
 
 [Probe(field: fieldof(Target.Field), label: "a:界🙂", method: methodof(Target.Method(int)),
-       numbers: new int[] { -3, 2 + 5 }, type: typeof(Target))]
+       numbers: new int[] { -3, 2 + 5 }, type: typeof(Target), weight: 6)]
 [Marker]
 class Annotated {}
 
@@ -38,7 +38,7 @@ void Main() {
     Assert.NotNull(data[0].ConstructorName);
     AttributeArgument[]? args = data[0].ConstructorArguments;
     if (args == null) { throw new InvalidOperationException("Missing constructor arguments"); }
-    Assert.Equal(7, args.Length);
+    Assert.Equal(8, args.Length);
 
     Assert.Equal("a:界🙂", args[0].Value as string);
     Assert.Equal(AttributeArgumentKind.Array, args[1].Kind);
@@ -53,8 +53,9 @@ void Main() {
     Assert.True((args[3].Value as string).StartsWith("MetadataOnly.Target.Method"));
     Assert.Equal(AttributeArgumentKind.FieldReference, args[4].Kind);
     Assert.Equal("MetadataOnly.Target.Field", args[4].Value as string);
-    Assert.True((bool)Scalar(args[5]));
-    Assert.Equal(11, (int)Scalar(args[6]));
+    Assert.Equal(6.0, (double)Scalar(args[5]));
+    Assert.True((bool)Scalar(args[6]));
+    Assert.Equal(11, (int)Scalar(args[7]));
 
     Assert.Equal("MetadataOnly.MarkerAttribute", data[1].TypeName);
     AttributeArgument[]? markerArgs = data[1].ConstructorArguments;
