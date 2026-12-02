@@ -86,8 +86,7 @@ pub struct TypeDescCold {
     /// 它只是**快路提示，不是真相来源** —— `CctorRegistry::map` 仍然是唯一真相：
     /// 只在 map 判定 `Done` 之后才置 1，且**只单调地 0→1**。失败的类型永不置 1，
     /// 因此每次访问都会回到慢路、重新抛出（C# 语义要求如此）。
-    /// 用 `Arc` 是因为 `TypeDescCold` 派生 `Clone`：克隆共享同一个原子，语义正确；
-    /// 即便某条路径拿到的是独立副本（值为 0），也只是多走一次慢路，不影响正确性。
+    /// 同一 VM 为继承修正克隆描述符时共享此原子；包缓存分发给新 VM 时分配独立状态。
     pub init_gen: std::sync::Arc<std::sync::atomic::AtomicU32>,
     /// fix-cross-pkg-subclass-fields : the fields **this class
     /// itself declares** (excluding inherited). Preserved so the cross-zpkg
@@ -238,6 +237,18 @@ impl TypeDesc {
     /// add-static-constructors：本类静态构造器的发射函数名；`None` = 没有静态构造器。
     /// 屏障用它短路——没有 cctor 的类型（绝大多数）只付一次 `Option` 判断。
     #[inline] pub fn cctor_func(&self) -> Option<&str> { self.cold.as_ref().and_then(|c| c.cctor_func.as_deref()) }
+
+    /// Instantiate the descriptor in a new VM. Only types with a cctor have
+    /// an initialization generation that execution can change.
+    pub(crate) fn for_new_vm(self: &Arc<Self>) -> Arc<Self> {
+        if self.cctor_func().is_none() {
+            return Arc::clone(self);
+        }
+        let mut local = (**self).clone();
+        local.cold_mut().init_gen = Default::default();
+        Arc::new(local)
+    }
+
     /// unify-static-init-into-cctor（7.3）：本类型的初始化器是否**已确知跑完**。
     /// `true` ⇒ 屏障可直接放行（两次 relaxed load，无锁无查表）。
     /// `false` ⇒ 「不确定」，走慢路复核 —— 不代表没跑过。

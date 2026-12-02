@@ -27,7 +27,7 @@
 | `locate/` | namespace 候选索引、依赖定位及 probing 展开 |
 | `lazy/` | 惰性包加载、符号路由、注册和调试符号 |
 | `context_gc.rs` | 用弱引用访问上下文注册表，提供 GC 快照和清扫后的回收 |
-| `image_cache.rs` | 会话级 zpkg 解码缓存（内容哈希键）：已加载即共享定义 Arc，未命中才解码冻结 |
+| `image_cache.rs` | 会话级 zpkg 解码缓存，同一内容的并发加载共享解码与包定义，分发时为静态构造器准备每 VM 初始化状态 |
 | `contexts.rs` | ContextRegistry、assembly 身份和惰性卸载关联 |
 | `runtime.rs` | 包和符号查询，通过装配注入的入口发布加载事件 |
 | `runtime_contexts.rs` | RuntimeLoader 的上下文生命周期和反射查询，内部管理注册表锁 |

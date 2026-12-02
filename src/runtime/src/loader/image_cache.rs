@@ -1,118 +1,135 @@
-//! Session-scoped zpkg decode cache: one decoded decoded per distinct
-//! content, shared by every program loaded through the same session (the C#
-//! ALC "already loaded ⇒ shared" rule). Function IR and the merged definition
-//! data are `Arc`-shared across programs; per-VM type tables, statics and
-//! dispatch caches remain per VM — those are instantiation state, not
-//! definitions, exactly as distinct ALCs each get their own RuntimeTypes.
+//! Session-scoped package definitions shared across program instances.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use anyhow::Result;
+use parking_lot::{Condvar, Mutex};
 use rustc_hash::FxHashMap;
 
+use super::DecodedProgram;
 use crate::metadata::Module;
 use crate::zpkg::image::PackageImage;
 
-/// Immutable metadata a loader needs beyond the definitions themselves.
-/// Small, cloned on every cache hit; the heavy parts stay inside the image.
-#[derive(Clone)]
-pub(crate) struct ProgramMetadata {
-    pub entry_hint: Option<String>,
-    pub dependencies: Vec<crate::zpkg::format::ZpkgDep>,
-    pub import_namespaces: Vec<String>,
-    pub impl_pairs: Vec<(String, String)>,
-    pub package_name: Option<String>,
-    pub content_id: Option<String>,
-    /// The decoded module's type registry. `Module::from_image` rebuilds a
-    /// module with an EMPTY registry; per-package registration (M1+) consumes
-    /// the decoded program's registry directly, so the cache carries it alongside
-    /// the image and restores it on every handout.
-    pub type_registry: FxHashMap<String, std::sync::Arc<crate::object::TypeDesc>>,
+struct CachedProgram {
+    image: Arc<PackageImage>,
+    entry_hint: Option<String>,
+    dependencies: Vec<crate::zpkg::format::ZpkgDep>,
+    import_namespaces: Vec<String>,
+    impl_pairs: Vec<(String, String)>,
+    package_name: Option<String>,
+    content_id: Option<String>,
+    // Package registration consumes the decoded type registry before any
+    // per-VM preparation. These descriptors are templates for that registry.
+    type_registry: FxHashMap<String, Arc<crate::object::TypeDesc>>,
 }
 
-/// Content-addressed decoded cache: key = hash of the raw program bytes.
-/// Content addressing makes the cache safe against a same-path-different-
-/// content reload and makes repeat loads of equal bytes (resolver or file)
-/// share unconditionally.
+impl CachedProgram {
+    fn from_decoded(decoded: DecodedProgram) -> Self {
+        Self {
+            image: decoded.module.image(),
+            entry_hint: decoded.entry_hint,
+            dependencies: decoded.dependencies,
+            import_namespaces: decoded.import_namespaces,
+            impl_pairs: decoded.impl_pairs,
+            package_name: decoded.package_name,
+            content_id: decoded.content_id,
+            type_registry: decoded.module.type_registry,
+        }
+    }
+
+    fn instantiate(&self) -> DecodedProgram {
+        let mut module = Module::from_image(Arc::clone(&self.image));
+        module.type_registry = self.type_registry.iter()
+            .map(|(name, descriptor)| (name.clone(), descriptor.for_new_vm()))
+            .collect();
+        DecodedProgram {
+            module,
+            entry_hint: self.entry_hint.clone(),
+            dependencies: self.dependencies.clone(),
+            import_namespaces: self.import_namespaces.clone(),
+            impl_pairs: self.impl_pairs.clone(),
+            package_name: self.package_name.clone(),
+            content_id: self.content_id.clone(),
+        }
+    }
+}
+
+enum Entry {
+    Loading(Arc<Condvar>),
+    Ready(Arc<CachedProgram>),
+}
+
+/// Programs in a session share decoded packages by content ID.
 #[derive(Default)]
 pub struct ImageCache {
-    programs: Mutex<HashMap<String, (Arc<PackageImage>, ProgramMetadata)>>,
+    programs: Mutex<HashMap<String, Entry>>,
 }
 
 impl ImageCache {
-    /// Decode-or-share: on a hit the decoded program carries a shallow
-    /// `from_image` module (definition `Arc`s shared with every earlier
-    /// program of this session); on a miss the freshly decoded module is
-    /// frozen into the cache and handed back the same way. Either way the
-    /// caller owns only per-VM linkage state.
-    pub fn program_for(
+    /// Reserve one decoder per content ID. Decoding runs outside the map lock,
+    /// and its caller supplies a byte decoder without recursive cache access.
+    pub(crate) fn program_for(
         &self,
         content_id: &str,
-        decode: impl FnOnce() -> Result<crate::loader::DecodedProgram>,
-    ) -> Result<crate::loader::DecodedProgram> {
-        let cached = self.programs.lock().unwrap().get(content_id).cloned();
-        match cached {
-            // Hit: shallow view over the shared image with the decoded type
-            // registry restored (`from_image` alone yields an empty one).
-            Some((image, meta)) => {
-                let mut module = Module::from_image(image);
-                module.type_registry = meta.type_registry;
-                Ok(crate::loader::DecodedProgram {
-                    module,
-                    entry_hint: meta.entry_hint,
-                    dependencies: meta.dependencies,
-                    import_namespaces: meta.import_namespaces,
-                    impl_pairs: meta.impl_pairs,
-                    package_name: meta.package_name,
-                    content_id: meta.content_id,
-                })
-            }
-            // Miss: decode, freeze the image + the decoded type registry
-            // into the cache, and hand back the SAME shallow shape a hit
-            // produces (every handout goes through `from_image`, so the
-            // definition `Arc`s are shared across the whole session; the
-            // registry is restored because per-package registration consumes
-            // the decoded program's registry directly).
-            None => {
-                let decoded = decode()?;
-                let image = decoded.module.image();
-                let meta = ProgramMetadata {
-                    entry_hint: decoded.entry_hint.clone(),
-                    dependencies: decoded.dependencies.clone(),
-                    import_namespaces: decoded.import_namespaces.clone(),
-                    impl_pairs: decoded.impl_pairs.clone(),
-                    package_name: decoded.package_name.clone(),
-                    content_id: decoded.content_id.clone(),
-                    type_registry: decoded.module.type_registry.clone(),
-                };
-                self.programs
-                    .lock()
-                    .unwrap()
-                    .entry(content_id.to_owned())
-                    .or_insert_with(|| (image.clone(), meta.clone()));
-                let mut module = Module::from_image(image);
-                module.type_registry = meta.type_registry;
-                Ok(crate::loader::DecodedProgram {
-                    module,
-                    entry_hint: meta.entry_hint,
-                    dependencies: meta.dependencies,
-                    import_namespaces: meta.import_namespaces,
-                    impl_pairs: meta.impl_pairs,
-                    package_name: meta.package_name,
-                    content_id: meta.content_id,
-                })
+        decode: impl FnOnce() -> Result<DecodedProgram>,
+    ) -> Result<DecodedProgram> {
+        let mut programs = self.programs.lock();
+        loop {
+            match programs.get(content_id) {
+                Some(Entry::Ready(program)) => {
+                    let program = Arc::clone(program);
+                    drop(programs);
+                    return Ok(program.instantiate());
+                }
+                Some(Entry::Loading(completed)) => {
+                    Arc::clone(completed).wait(&mut programs);
+                }
+                None => {
+                    let completed = Arc::new(Condvar::new());
+                    programs.insert(content_id.to_owned(), Entry::Loading(Arc::clone(&completed)));
+                    drop(programs);
+                    let loading = PendingDecode { cache: self, content_id, completed: Some(completed) };
+                    let program = Arc::new(CachedProgram::from_decoded(decode()?));
+                    loading.publish(Arc::clone(&program));
+                    return Ok(program.instantiate());
+                }
             }
         }
     }
 
-    /// Number of distinct programs held — test/diagnostics surface.
+    /// Number of successfully decoded packages held by the cache.
     pub fn len(&self) -> usize {
-        self.programs.lock().unwrap().len()
+        self.programs.lock().values().filter(|entry| matches!(entry, Entry::Ready(_))).count()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.programs.lock().unwrap().is_empty()
+        !self.programs.lock().values().any(|entry| matches!(entry, Entry::Ready(_)))
+    }
+}
+
+/// Release the reservation and wake waiters on failure or unwind so another load can retry.
+struct PendingDecode<'a> {
+    cache: &'a ImageCache,
+    content_id: &'a str,
+    completed: Option<Arc<Condvar>>,
+}
+
+impl PendingDecode<'_> {
+    fn publish(mut self, program: Arc<CachedProgram>) {
+        let mut entries = self.cache.programs.lock();
+        *entries.get_mut(self.content_id).expect("decode reservation") = Entry::Ready(program);
+        drop(entries);
+        self.completed.take().unwrap().notify_all();
+    }
+}
+
+impl Drop for PendingDecode<'_> {
+    fn drop(&mut self) {
+        if let Some(completed) = self.completed.take() {
+            self.cache.programs.lock().remove(self.content_id);
+            completed.notify_all();
+        }
     }
 }
 
@@ -126,3 +143,7 @@ pub fn content_id(bytes: &[u8]) -> String {
     }
     hex
 }
+
+#[cfg(test)]
+#[path = "image_cache_tests.rs"]
+mod tests;
