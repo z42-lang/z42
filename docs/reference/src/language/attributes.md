@@ -103,7 +103,8 @@ void Demo() {
 | `ParameterInfo` | 同上 | 同上 | `void M([X] int p)` |
 | `PropertyInfo` | 同上 | 同上 | `[X] public int P { get; set; }` |
 
-`GetAttributes()` 每次返回新构造的活实例。`GetCustomAttributes()` 是兼容入口。`GetAttribute(Type)` 按运行时类型身份匹配。
+`GetAttributes()` 为当次查询构造一批活实例。修改返回的数组或实例只影响当次结果。
+`GetCustomAttributes()` 是兼容入口。`GetAttribute(Type)` 按运行时类型身份匹配。
 
 ```z42
 Type t = typeof(Service);
