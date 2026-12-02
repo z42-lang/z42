@@ -25,6 +25,7 @@ public class MethodInfo : MethodBase {
     /// 声明为 private。`protected` 方法两者皆 false（镜像 C#）。
     public bool IsPrivate;
 
+    /// 比较方法声明、闭合声明类型和方法类型实参。两个 null 相等。
     public static bool operator ==(MethodInfo a, MethodInfo b) {
         if ((object)a == null) { return (object)b == null; }
         if ((object)b == null) { return false; }
@@ -32,6 +33,7 @@ public class MethodInfo : MethodBase {
         if (handle == 0) { return (object)a == (object)b; }
         return handle == b.__handle;
     }
+    /// 判断运行时方法身份是否不同。
     public static bool operator !=(MethodInfo a, MethodInfo b) { return !(a == b); }
 
     /// VM 中的限定声明名，含重载签名后缀。

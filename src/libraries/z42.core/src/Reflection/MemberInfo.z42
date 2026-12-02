@@ -24,10 +24,14 @@ public class MemberInfo {
         return handle == b.__handle;
     }
 
+    /// 比较运行时成员身份。两个 null 相等。
     public static bool operator ==(MemberInfo a, MemberInfo b) { return MemberInfo.SameHandle(a, b); }
+    /// 判断运行时成员身份是否不同。
     public static bool operator !=(MemberInfo a, MemberInfo b) { return !MemberInfo.SameHandle(a, b); }
+    /// 比较本成员与另一个反射成员的运行时身份。
     public override bool Equals(object other) { return MemberInfo.SameHandle(this, other as MemberInfo); }
 
+    /// 返回由运行时成员 handle 派生的哈希码。
     public override int GetHashCode() {
         long handle = this.__handle;
         return (int)(handle ^ (handle >> 32));

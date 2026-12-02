@@ -7,7 +7,9 @@ namespace Std.Reflection;
 /// `DeclaringContext` 覆写为声明本参数的**方法**（参数的声明上下文是方法而非
 /// 类型，对标 Clang `getDeclContext()`），`Method` 是其类型化便捷通道。
 public class ParameterInfo : MemberInfo {
+    /// 按宿主方法和参数位置比较。两个 null 相等。
     public static bool operator ==(ParameterInfo a, ParameterInfo b) { return MemberInfo.SameHandle(a, b); }
+    /// 判断运行时参数身份是否不同。
     public static bool operator !=(ParameterInfo a, ParameterInfo b) { return !MemberInfo.SameHandle(a, b); }
 
     /// 参数的声明类型，如 `typeof(int)`。

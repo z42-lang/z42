@@ -260,5 +260,6 @@ public sealed class Type : MemberInfo, IEquatable {
     [Native("__type_assembly")]
     public extern Std.Reflection.Assembly Assembly { get; }
 
+    /// GetAttributes 的兼容入口。
     public override Attribute[] GetCustomAttributes() { return this.GetAttributes(); }
 }
