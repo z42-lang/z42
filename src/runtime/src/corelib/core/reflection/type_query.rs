@@ -6,9 +6,9 @@ pub fn type_full_name(ty: &Value) -> Value {
     read_type_slot_of(ty, "__fullName")
 }
 
-/// Resolve the declaration that owns a member. Closed owners are supplied directly
-/// by MemberInfo from the managed projection stamped during materialization.
+/// Resolve the declaration that owns a member.
 pub fn member_declaring_type(ctx: &VmContext, this: &Value) -> Value {
+    if let Some(ty) = projected_declaring_type(ctx, this) { return ty; }
     let wrap = |td: Arc<TypeDesc>| {
         let ty = make_type_object(ctx, td);
         let assembly = member_assembly_of(this);
@@ -30,8 +30,7 @@ pub fn member_declaring_type(ctx: &VmContext, this: &Value) -> Value {
         }
     });
     let Some(qualified) = qualified else { return Value::Null };
-    let name = qualified.split('$').next().unwrap_or(&qualified);
-    let Some((owner, _)) = name.rsplit_once('.') else { return Value::Null };
+    let Some(owner) = declaration_owner_name(&qualified) else { return Value::Null };
     let td = match ctx.loader().assembly_module(member_assembly_of(this)) {
         Some(module) => module.type_registry.get(owner).cloned(),
         None => ctx.loader().resolve_type(owner),

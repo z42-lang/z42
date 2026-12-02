@@ -80,10 +80,10 @@ pub(super) fn alloc_property_info(
             ("CanWrite", Value::Bool(p.setter_type.is_some())),
             ("CanReadPublicInstance", Value::Bool(p.getter_public_instance)),
             ("CanWritePublicInstance", Value::Bool(p.setter_public_instance)),
-            ("__declaringType", declaring_type),
         ],
         handle,
         assembly,
+        &declaring_type,
     )?;
     if let Some(name) = &p.getter_qualified {
         write_legacy_name(ctx, &value, "__getterQualified", || Value::Str(name.as_str().into()));
@@ -283,7 +283,8 @@ fn accessor_method(ctx: &VmContext, prop: &Value, getter: bool) -> Result<Value,
     if let Some((assembly, declaration)) = property_accessor(ctx, prop, getter) {
         if let Some(name) = declaration_name(ctx, &declaration, assembly) {
             let owner = if assembly == AssemblyId::ROOT { MethodOwner::Root } else { MethodOwner::AssemblyType(assembly) };
-            let subst = member_subst(&read_type_slot_of(prop, "__declaringType"));
+            let mut roots = ProjectionRoots::new(ctx);
+            let subst = projected_declaring_type(ctx, prop).and_then(|ty| member_subst(&roots.pin(ty)));
             return build_method_info_ex(ctx, simple_method_name(&name), &name, false, owner, subst.as_ref())
                 .map_err(BuiltinError::Legacy);
         }

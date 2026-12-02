@@ -3,6 +3,10 @@ use crate::object::{ReflectedTypeHandle, ReflectedTypeKey, ReflectedTypeShape};
 #[path = "type_allocation.rs"]
 mod allocation;
 use allocation::{build_type, build_type_ex, finish_type_initialization, TypeProjection};
+#[path = "type_identity_projection.rs"]
+mod identity_projection;
+pub(super) use identity_projection::{declaration_owner_name, member_assemblies, projected_declaring_type};
+use identity_projection::descriptor_from_key;
 
 // ── Type-object construction ────────────────────────────────────────────────
 
@@ -358,8 +362,14 @@ pub(super) fn alloc_named(ctx: &VmContext, type_name: &str, named: &[(&str, Valu
 
 pub(super) fn alloc_member(
     ctx: &VmContext, type_name: &str, fields: &[(&str, Value)], handle: i64, assembly: AssemblyId,
+    declaring_type: &Value,
 ) -> Result<Value> {
-    let native = if assembly == AssemblyId::ROOT { NativeData::None } else { NativeData::MemberAssembly(assembly) };
+    alloc_member_with_native(ctx, type_name, fields, handle, member_assemblies(ctx, declaring_type, assembly))
+}
+
+pub(super) fn alloc_member_with_native(
+    ctx: &VmContext, type_name: &str, fields: &[(&str, Value)], handle: i64, native: NativeData,
+) -> Result<Value> {
     alloc_named_native(
         ctx, type_name, fields.iter().copied().chain([("__handle", Value::I64(handle))]), native,
     )
@@ -378,7 +388,7 @@ pub(super) fn member_handle_of(member: &Value) -> i64 {
 
 pub(super) fn member_assembly_of(member: &Value) -> AssemblyId {
     if let Value::Object(object) = member {
-        if let NativeData::MemberAssembly(assembly) = object.borrow().native() {
+        if let NativeData::MemberAssembly(assembly) | NativeData::MemberProjection { assembly, .. } = object.borrow().native() {
             return *assembly;
         }
     }
@@ -386,17 +396,7 @@ pub(super) fn member_assembly_of(member: &Value) -> AssemblyId {
 }
 
 pub(super) fn reflected_owner_desc(ctx: &VmContext, member: &Value, key: &ReflectedTypeKey) -> Option<Arc<TypeDesc>> {
-    if let Some(td) = type_handle_of(&read_type_slot_of(member, "__declaringType")) {
-        return Some(td);
-    }
-    match key {
-        ReflectedTypeKey::Definition(id) => ctx.types().get_arc(*id).or_else(|| {
-            let module = ctx.loader().assembly_module(member_assembly_of(member))?;
-            module.type_registry.values().find(|td| td.id == *id).cloned()
-        }),
-        ReflectedTypeKey::Symbol(name) => ctx.loader().resolve_type(name),
-        _ => None,
-    }
+    descriptor_from_key(ctx, key, member_assembly_of(member)).map(|(td, _)| td)
 }
 
 fn alloc_named_native<'a>(

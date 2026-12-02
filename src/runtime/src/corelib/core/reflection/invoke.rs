@@ -202,11 +202,15 @@ pub fn method_make_generic(ctx: &VmContext, mi: &Value, type_args_arr: &Value) -
     // set __typeArgs, and flip IsGenericMethodDefinition off (IsGenericMethod stays on).
     // The definition's ParameterInfo array is NOT aliased — `reown_params` copies it so
     // each parameter's `__method` owner points at THIS constructed method.
-    let (handle, assembly) = bind_method_identity(ctx, &mi, &arguments)?;
+    let handle = bind_method_identity(ctx, &mi, &arguments)?;
+    let native = match mi {
+        Value::Object(object) => object.borrow().native().clone(),
+        _ => NativeData::None,
+    };
     let mut roots = ProjectionRoots::new(ctx);
     let type_args = roots.pin(ctx.heap().alloc_array(arguments));
     let def_params = read_obj_slot(&mi, "__parameters");
-    let constructed = roots.pin(alloc_member(
+    let constructed = roots.pin(alloc_member_with_native(
         ctx,
         STD_REFLECTION_METHODINFO,
         &[
@@ -223,11 +227,10 @@ pub fn method_make_generic(ctx: &VmContext, mi: &Value, type_args_arr: &Value) -
             ("__typeParamNames", read_obj_slot(&mi, "__typeParamNames")),
             ("__typeArgs", type_args),
             ("__parameters", def_params.clone()),
-            ("__declaringType", read_obj_slot(&mi, "__declaringType")),
             ("__qualified", read_obj_slot(&mi, "__qualified")),
         ],
         handle,
-        assembly,
+        native,
     )
     .map_err(BuiltinError::Legacy)?);
     let owned_params = reown_params(ctx, &def_params, &constructed).map_err(BuiltinError::Legacy)?;
@@ -237,15 +240,14 @@ pub fn method_make_generic(ctx: &VmContext, mi: &Value, type_args_arr: &Value) -
 
 fn bind_method_identity(
     ctx: &VmContext, method: &Value, arguments: &[Value],
-) -> Result<(i64, AssemblyId), BuiltinError> {
+) -> Result<i64, BuiltinError> {
     let mut key = ctx.core().runtime().reflection_members.method(member_handle_of(method))
         .ok_or_else(|| BuiltinError::InvalidOperation("MakeGenericMethod: missing method definition".into()))?;
     let arguments = arguments.iter().map(|arg| reflected_type_key(arg).ok_or_else(|| {
         BuiltinError::Argument("MakeGenericMethod: expected a type argument".into())
     })).collect::<Result<Arc<[_]>, _>>()?;
     key.arguments = Some(arguments);
-    let assembly = key.assembly;
-    Ok((intern_member(ctx, MemberKey::Method(key)), assembly))
+    Ok(intern_member(ctx, MemberKey::Method(key)))
 }
 
 /// Shared reflective-invocation core: resolve `qualified` (main module first,
@@ -550,17 +552,15 @@ pub fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> anyhow::Res
     }).ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: missing constructor declaration"))?;
     let qualified = qualified.to_string();
     // Class FQN = ctor func name minus its last `.` segment (the constructor's own name).
-    let class_name = match qualified.split('$').next().unwrap_or(&qualified).rfind('.') {
-        Some(i) => qualified[..i].to_string(),
-        None => bail!("ConstructorInfo.Invoke: malformed constructor name `{qualified}`"),
-    };
+    let class_name = declaration_owner_name(&qualified)
+        .ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: malformed constructor name {qualified}"))?;
     // The type the ConstructorInfo was enumerated from (`__owner`): a constructed Type's
     // constructor builds that instantiation, not the bare definition.
-    let owner = type_value_name(&read_obj_slot(&ci, "__declaringType"))
+    let owner = projected_declaring_type(ctx, &ci).and_then(|ty| type_value_name(&ty))
         .or_else(|| match read_obj_slot(&ci, "__owner") {
             Value::Str(s) if !s.is_empty() => Some(s.to_string()),
             _ => None,
-        }).unwrap_or_else(|| class_name.clone());
+        }).unwrap_or_else(|| class_name.to_string());
     let (td, type_args) = construction_target(ctx, &owner)
         .ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: type `{owner}` not found"))?;
     // An instantiation with its own (layout-specialised) constructor runs that one.

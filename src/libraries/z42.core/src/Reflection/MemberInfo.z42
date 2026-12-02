@@ -13,8 +13,6 @@ public class MemberInfo {
 
     /// VM 分配的成员身份。手工构造的对象没有 handle。
     protected readonly long __handle;
-    // 闭合声明类型及其类型实参随成员存活。
-    private Std.Type __declaringType;
 
     protected static bool SameHandle(MemberInfo a, MemberInfo b) {
         if ((object)a == null) { return (object)b == null; }
@@ -54,8 +52,6 @@ public class MemberInfo {
             }
             Std.Type t = this as Std.Type;
             if ((object)t != null) { return t.GetDeclaringType(); }
-            Std.Type declaring = this.__declaringType;
-            if ((object)declaring != null) { return declaring; }
             return this.__declaringTypeOf;
         }
     }
