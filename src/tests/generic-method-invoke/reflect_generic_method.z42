@@ -11,6 +11,8 @@ class Box { public int V; }
 
 class MethodIdentityBase<T> {
     public virtual T Value() { return default(T); }
+    public virtual T Pass(T value) { return value; }
+    public virtual U Project<U>(T value) { return default(U); }
 }
 
 class MethodIdentityChild : MethodIdentityBase<int> {}
@@ -66,12 +68,30 @@ void Main() {
     Assert.False(plain.Equals(null));
     Assert.False(plain.Equals("Plain"));
     Assert.True(methodof(Reflector.Overload(int)) != methodof(Reflector.Overload(string)));
+    Assert.True(rt.GetMethod("Overload", typeof(int)) == methodof(Reflector.Overload(int)));
+    Assert.True(rt.GetMethod("Overload", typeof(string)) == methodof(Reflector.Overload(string)));
+    Assert.True(rt.GetMethod("Overload", typeof(bool)) == null);
+    Assert.True(rt.GetMethod("Missing") == null);
+    bool rejectedPlain = false;
+    try {
+        plain.GetGenericMethodDefinition();
+    } catch (InvalidOperationException e) {
+        rejectedPlain = true;
+    }
+    Assert.True(rejectedPlain);
 
     MethodInfo intOwner = Reflector.Find(typeof(MethodIdentityBase<int>), "Value");
     MethodInfo stringOwner = Reflector.Find(typeof(MethodIdentityBase<string>), "Value");
     MethodInfo inherited = Reflector.Find(typeof(MethodIdentityChild), "Value");
     Assert.True(intOwner != stringOwner);
     Assert.True(intOwner == inherited);
+    Assert.True(typeof(MethodIdentityChild).GetMethod("Pass", typeof(int)) ==
+        typeof(MethodIdentityBase<int>).GetMethod("Pass", typeof(int)));
+    Assert.True(typeof(MethodIdentityChild).GetMethod("Pass", typeof(string)) == null);
+    MethodInfo projectedDefinition = Reflector.Find(typeof(MethodIdentityBase<int>), "Project");
+    MethodInfo projected = projectedDefinition.MakeGenericMethod(typeof(string));
+    Assert.True(projected.GetGenericMethodDefinition() == projectedDefinition);
+    Assert.True(projected.GetGenericMethodDefinition() != Reflector.Find(typeof(MethodIdentityBase<string>), "Project"));
     Assert.Equal(intOwner.GetHashCode(), inherited.GetHashCode());
     MethodInfo intContract = Reflector.Find(typeof(MethodIdentityContract<int>), "Value");
     Assert.True(intContract == Reflector.Find(typeof(MethodIdentityContract<int>), "Value"));
@@ -87,6 +107,12 @@ void Main() {
     Assert.Equal(1, ta.Length);
     Assert.Equal("Box", ta[0].Name);
     Assert.True(made != def);
+    Assert.True(Object.ReferenceEquals(def, def.GetGenericMethodDefinition()));
+    MethodInfo recovered = made.GetGenericMethodDefinition();
+    Assert.True(recovered == def);
+    Assert.True(recovered.IsGenericMethodDefinition);
+    Assert.Equal("T", recovered.GetGenericArguments()[0].Name);
+    Assert.True(recovered.MakeGenericMethod(typeof(Box)) == made);
     Assert.True(made != def.MakeGenericMethod(typeof(int)));
     MethodInfo same = Reflector.Find(rt, "TypeName").MakeGenericMethod(typeof(Box));
     Assert.True(made == same);

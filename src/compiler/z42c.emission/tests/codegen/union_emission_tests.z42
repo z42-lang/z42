@@ -233,7 +233,7 @@ void test_closed_union_layouts_agree_across_files() {
 
 [Test]
 void test_open_and_recursive_union_values_report_diagnostics() {
-    var openUse = IrDump.BuildModuleD("union U<T> { Empty, Item(T) } void F<T>() { var v = default(U<T>); }",
+    var openUse = IrDump.BuildModuleD("union U<T> { Empty, Item(T) } public void F<T>() { var v = default(U<T>); }",
         "open.z42", null, null);
     Assert.True(openUse.DiagMsgs[0].Contains("E0501"));
     var recursive = IrDump.BuildModuleD("union U<T> { Empty, Next(U<U<T>>) } void F() { var v = default(U<int>); }",
@@ -467,4 +467,59 @@ void test_dependent_static_union_access_requires_closed_payload_layout() {
         + "class Slot<T> { internal static U<T>[] Items; } void Make() { var slot = new Slot<int>(); }";
     var invalid = IrDump.BuildModuleD(unbounded, "invalid.z42", null, null);
     Assert.True(invalid.DiagMsgs[0].Contains("E0511"));
+}
+
+[Test]
+void test_union_free_function_bodies_specialize_across_source_files() {
+    string[] sources = new string[]{
+        "namespace Data; union U<T> { Empty, Item(T) } "
+            + "bool Has<T>(T input) { U<T> value = U<T>.Item(input); return value is U.Item(_); }",
+        "namespace App; using Data; bool Run() { return Has<int>(9) && Has<string>(\"value\"); }"
+    };
+    string[] files = new string[]{ "data.z42", "app.z42" };
+    CompiledModuleZ[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    foreach (var unit in compiled) { Assert.Equal(0, unit.ErrorCount); }
+    Assert.True(!compiled[0].Module.Dump().Contains("fn @Data.Has("));
+    IrModule module = compiled[1].Module;
+    string ir = module.Dump();
+    Assert.True(ir.Contains("fn @Data.Has:int("));
+    Assert.True(ir.Contains("fn @Data.Has:string("));
+    bool wide = false;
+    for (int i = 0; i < module.ClassCount; i = i + 1) {
+        if (module.Classes[i].Name == "$union.Data.U<string>") { wide = true; }
+    }
+    Assert.True(wide);
+}
+
+[Test]
+void test_union_free_function_bodies_still_require_closed_calls() {
+    string prefix = "union U<T> { Empty, Item(T) } ";
+    string func = "bool Has<T>(T input) { return U<T>.Item(input) is U.Item(_); } ";
+    var open = IrDump.BuildModuleD(prefix + func
+        + "bool Forward<T>(T input) { return Has<T>(input); }", "open.z42", null, null);
+    Assert.True(open.DiagMsgs[0].Contains("this union function needs concrete type arguments"));
+    var exported = IrDump.BuildModuleD(prefix + "public " + func, "exported.z42", null, null);
+    Assert.True(exported.DiagMsgs[0].Contains("E0501"));
+}
+
+[Test]
+void test_union_free_function_bodies_diagnose_erased_references() {
+    string prefix = "union U<T> { Empty, Item(T) } ";
+    string function = "bool Has<T>() { return U<T>.Empty is U.Empty; } ";
+    var reference = IrDump.BuildModuleD(prefix + function
+        + "void Read() { () -> bool f = Has; }", "reference.z42", null, null);
+    Assert.True(reference.DiagMsgs[0].Contains("this union function needs concrete type arguments"));
+    string body = "bool Has<T>() { var value = U<T>.Empty; "
+        + "bool Read() { return value is U.Empty; } return Read(); } ";
+    var capture = IrDump.BuildModuleD(prefix + body + "bool Run() { return Has<string>(); }", "capture.z42", null, null);
+    Assert.True(capture.DiagMsgs[0].Contains("capturing a union requires runtime type metadata"));
+}
+
+[Test]
+void test_union_free_function_bodies_bound_expanding_recursion() {
+    string src = "class Pair<A, B> {} union U<T> { Empty, Item(T) } "
+        + "void Walk<T>() { U<T> value = default(U<T>); if (value is U.Empty) { Walk<Pair<T, T>>(); } } "
+        + "void Run() { Walk<int>(); }";
+    var compiled = IrDump.BuildModuleD(src, "expanding.z42", null, null);
+    Assert.True(compiled.DiagMsgs[0].Contains("E0503"));
 }

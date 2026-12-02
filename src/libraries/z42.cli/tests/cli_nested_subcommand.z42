@@ -222,3 +222,89 @@ void test_legacy_match_still_works_on_leaf_router() {
     Assert.Equal("commit", m.Name());
     Assert.Equal("hi", m.Result().GetOption("message"));
 }
+
+[Test]
+void test_router_lists_builtin_help_and_command_usage() {
+    string help = _xtask().HelpText();
+    Assert.True(help.Contains("\nCOMMANDS:\n"));
+    Assert.True(help.Contains("xtask [OPTIONS] <command> [args]"));
+    Assert.True(help.Contains("-h, --help"));
+}
+
+[Test]
+void test_router_lists_help_once_with_default_and_global_options() {
+    var root = _xtask();
+    var parser = new ArgParser("xtask", "");
+    parser.AddFlag("dry-run", "", "dry run");
+    root.SetDefault(parser, "run checks");
+    root.AddPersistentFlag("debug", "d", "debug logging");
+    string help = root.HelpText();
+    Assert.Equal(2, help.Split("-h, --help").Length);
+    Assert.True(help.Contains("xtask [OPTIONS]\n\nCOMMANDS:"));
+    Assert.True(help.Contains("--dry-run"));
+    Assert.True(help.Contains("--debug"));
+}
+
+[Test]
+void test_default_only_usage_uses_router_name_and_arguments() {
+    var root = new SubcommandRouter("pack", "");
+    var parser = new ArgParser("internal", "");
+    parser.AddPositional("input", "input path");
+    root.SetDefault(parser, "pack one file");
+    Assert.True(root.HelpText().Contains("pack [OPTIONS] -- <input>"));
+    var resolved = root.Resolve(new string[]{ "--", "bundle.z42" });
+    Assert.True(resolved.IsMatch());
+    Assert.Equal("bundle.z42", resolved.Result().GetPositional(0));
+    Assert.True(root.HelpText().Contains("DEFAULT ACTION:\n    pack one file"));
+}
+
+[Test]
+void test_version_flag_is_opt_in_and_terminal() {
+    var root = _xtask();
+    Assert.True(root.Resolve(new string[]{ "--version" }).IsUnknown());
+    root.EnableVersion();
+    var result = root.Resolve(new string[]{ "--version", "build" });
+    Assert.True(result.IsVersion());
+    Assert.False(result.IsHelp());
+    Assert.False(result.IsUnknown());
+    Assert.False(result.IsMatch());
+    Assert.True(root.Resolve(new string[]{ "-V" }).IsVersion());
+    Assert.True(root.HelpText().Contains("-V, --version"));
+}
+
+[Test]
+void test_version_flag_does_not_consume_values_or_reach_child_options() {
+    var root = _xtask();
+    root.EnableVersion();
+    root.AddPersistentOption("label", "", "label", "");
+    var install = new ArgParser("xtask install", "");
+    install.AddOption("version", "V", "requested release", "");
+    root.Add("install", "install a release", install);
+    var selected = root.Resolve(new string[]{ "--label", "--version", "install", "--version", "2.0" });
+    Assert.True(selected.IsMatch());
+    Assert.Equal("--version", selected.PersistentOption("label"));
+    Assert.Equal("2.0", selected.Result().GetOption("version"));
+    Assert.True(root.Resolve(new string[]{ "--label", "stable", "-V" }).IsVersion());
+}
+
+[Test]
+void test_version_flag_diagnoses_same_scope_alias_and_short_name_conflicts() {
+    var globalConflict = _xtask();
+    globalConflict.AddPersistentOption("release", "", "requested release", "");
+    globalConflict.AddPersistentAlias("release", "version");
+    globalConflict.EnableVersion();
+    string globalError = "";
+    try { globalConflict.Resolve(new string[]{ "--version", "2.0" }); }
+    catch (CliException e) { globalError = e.Message; }
+    Assert.True(globalError.Contains("reserved"));
+
+    var defaultConflict = _xtask();
+    var parser = new ArgParser("xtask", "");
+    parser.AddFlag("verbose", "V", "verbose output");
+    defaultConflict.SetDefault(parser, "default action");
+    defaultConflict.EnableVersion();
+    string defaultError = "";
+    try { defaultConflict.HelpText(); }
+    catch (CliException e) { defaultError = e.Message; }
+    Assert.True(defaultError.Contains("reserved"));
+}

@@ -45,22 +45,23 @@ interface IDerived : IBase { }
 class C : IBase { }
 class B { }
 class S : B { }
+class Box<T> { }
+class IntBox : Box<int> { }
 
 class Pair<T, U> where U : T { }
 
-Pair<C, C>              // ✅ 同名
+Pair<C, C>              // ✅ 同一类型
 Pair<B, S>              // ✅ S 是 B 的子类
 Pair<IBase, C>          // ✅ C 实现 IBase
 Pair<IBase, IDerived>   // ✅ 接口继承链：IDerived 是 IBase 的子类型
 Pair<IDerived, IBase>   // ❌ 方向反了 —— IBase 不是 IDerived 的子类型
 Pair<long, int>         // ❌ int 到 long 只有数值拓宽
+Pair<Box<int>, IntBox>  // ✅ 实例化后的基类为 Box<int>
+Pair<Box<string>, IntBox> // ❌ 实例化后的基类实参为 int
 ```
 
-> ⚠️ **上界是「实例化泛型」的那格当前不满足**：`where U : T` 里 T 的实参写成
-> `Box<int>` 时，即便 U 的实参是 `Box<int>` 的子类也判不满足（只有**同名**那条早退能过）。
-> 这是已知缺口，不是设计：判对它需要连类型实参一起比（否则
-> `Pair<Box<int>, Box<string>>` 会被静默放行 —— 那比误报更坏）。
->
+类上界按声明的全限定身份比较。闭合泛型类沿基类链逐级代换类型实参，再比较得到的实例化类型。
+
 > 基元实参（`Pair<IBase, int>`）走的是与直接接口约束（`where T : IBase` + `Box<int>`）
 > **同一个出口**（`ConstraintChecker._satisfiesInterface`），两条路的判定一致 —— 本行没有
 > 自己特有的基元规则。

@@ -1,11 +1,11 @@
 # <img src="docs/logo/z42-icon.svg" width="32" align="absmiddle" alt="z42 logo"> z42
 
-A **full-stack systems programming language** designed for productivity and performance.
+A **full-stack programming language** designed for simplicity, productivity, and performance.
 
 - **z** — the last letter, standing for the final evolution
 - **42** — the answer to the ultimate question
 
-> 🚧 **z42 is under active development.** The language, compiler, VM, and toolchain are evolving rapidly and are not yet stable for production use. Star the repository to follow progress.
+> 🚧 **z42 is under active development.** The language, compiler, runtime, and toolchain are evolving rapidly and are not yet stable for production use. Star the repository to follow progress.
 
 ---
 
@@ -13,6 +13,8 @@ A **full-stack systems programming language** designed for productivity and perf
 
 z42 is designed to combine productive application development with an embeddable,
 performance-oriented runtime.
+
+There is always something beyond — a simpler abstraction, a better design, a faster implementation, a new possibility.
 
 | What matters | z42's approach |
 |---|---|

@@ -121,16 +121,19 @@ public partial class ArgParser {
 
     // 必填 positional 与必填 option 校验；请求 --help 时跳过（便于无参数打印帮助）。
     private void _CheckRequired(ParseResult r) {
+        if (r._showHelp) { return; }
         // 必填全在前（AddPositional 排序约束），requiredCount = 前导必填数；缺可选不报错。
         int requiredCount = 0;
         while (requiredCount < this._positionalCount && !this._positionalOptional[requiredCount]) {
             requiredCount = requiredCount + 1;
         }
-        if (!r._showHelp && r._positionalCount < requiredCount) {
+        if (r._positionalCount < requiredCount) {
             throw new CliException("missing positional argument: '" +
                 this._positionalNames[r._positionalCount] + "'");
         }
-        if (r._showHelp) { return; }
+        if (this._variadicRequired && r._variadic._count == 0) {
+            throw new CliException("missing positional argument: '" + this._variadicName + "'");
+        }
         int m = 0;
         while (m < this._optionCount) {
             if (this._optionRequired[m] && !r._optionWasSet[m]) {

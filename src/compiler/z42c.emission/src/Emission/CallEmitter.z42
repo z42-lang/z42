@@ -532,7 +532,11 @@ public sealed class CallEmitter {
         if (g == null || g.GenericBodies == null) { return func; }
         // 体登记表按 IR 名建键（静态方法 `ns.Owner.RegKey` / 自由函数 `ns.RegKey`），`func` 就是它。
         // 跨 ns 同名（`A.Util.Tag<T>` / `B.Util.Tag<T>`）各取各的体。
-        if (!g.GenericBodies.ContainsKey(func)) { return func; }
+        var body = g.GenericBodies.Get(func) as GenericBodySrc;
+        if (body == null) { return func; }
+        if (body.Model != null && body.Model.RequiresUnionSpecialization(body.BodyKey)) {
+            return g.NoteUnionFunctionCall(func, c, body, this._ctx.UnionTypeArgs);
+        }
         string spec = func;
         int i = 0;
         while (i < c.MethodTypeArgCount) {

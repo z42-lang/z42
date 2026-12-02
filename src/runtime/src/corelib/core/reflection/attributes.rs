@@ -1,4 +1,5 @@
 use super::*;
+use crate::zpkg::ir::AttributeRef;
 
 // ── Attribute reflection (C3 add-attribute-reflection) ──────────────────────
 
@@ -25,75 +26,105 @@ pub fn member_attributes(ctx: &VmContext, member: &Value) -> Result<Value, Built
     if reflected_type_key(member).is_some() {
         return type_custom_attributes(ctx, member);
     }
-    let empty = || Ok(ctx.heap().alloc_array(Vec::new()));
-    if ctx.loader().assembly_is_collectible(member_assembly_of(member)) {
-        return empty();
+    with_member_attribute_refs(ctx, member, |assembly, refs| {
+        let refs = if ctx.loader().assembly_is_collectible(assembly) { &[] } else { refs };
+        call_attribute_factories(ctx, refs).map_err(BuiltinError::Legacy)
+    })
+}
+
+pub fn member_has_attribute(ctx: &VmContext, member: &Value, attribute_type: &Value) -> bool {
+    let Some(wanted) = reflected_type_key(attribute_type) else { return false };
+    with_member_attribute_refs(ctx, member, |assembly, refs| {
+        let module = ctx.loader().assembly_module(assembly);
+        refs.iter().any(|entry| {
+            if !is_user_attribute(entry) {
+                return false;
+            }
+            let declaration = module.as_ref().and_then(|m| m.type_registry.get(&entry.type_name).cloned())
+                .or_else(|| ctx.loader().resolve_type(&entry.type_name));
+            declaration.is_some_and(|declaration| declaration_key(&declaration) == wanted)
+        })
+    })
+}
+
+fn is_user_attribute(entry: &AttributeRef) -> bool {
+    !entry.type_name.starts_with('$')
+}
+
+pub(super) fn with_member_attribute_refs<T>(
+    ctx: &VmContext, member: &Value, read: impl FnOnce(AssemblyId, &[AttributeRef]) -> T,
+) -> T {
+    if let Some(td) = type_handle_of(member) {
+        let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(member));
+        return read(assembly, td.custom_attributes());
     }
+    let assembly = member_assembly_of(member);
     let index = &ctx.core().runtime().reflection_members;
     let handle = member_handle_of(member);
     if let Some(key) = index.method(handle) {
-        return method_attributes_by_key(ctx, &key, None);
+        return with_method_attribute_refs(ctx, &key, None, read);
     }
-    let Some(key) = index.get(handle) else { return empty() };
+    let Some(key) = index.get(handle) else { return read(assembly, &[]) };
     match key.as_ref() {
         MemberKey::Field { owner, index, is_static } => {
-            let Some(td) = reflected_owner_desc(ctx, member, owner) else { return empty() };
+            let Some(td) = reflected_owner_desc(ctx, member, owner) else { return read(assembly, &[]) };
             let name = if *is_static {
                 td.static_fields().get(*index).map(|f| f.name.as_str())
             } else {
                 td.own_fields().get(*index).map(|f| f.name.as_ref())
             };
-            match name {
-                Some(name) => field_attributes_on(ctx, &td, name),
-                None => empty(),
-            }
+            read(assembly, name.map_or(&[], |name| field_attribute_refs(&td, name)))
         }
         MemberKey::Property { owner, name, .. } => {
-            let Some(td) = reflected_owner_desc(ctx, member, owner) else { return empty() };
-            field_attributes_on(ctx, &td, &format!("__prop_{name}"))
+            let Some(td) = reflected_owner_desc(ctx, member, owner) else { return read(assembly, &[]) };
+            read(assembly, field_attribute_refs(&td, &format!("__prop_{name}")))
         }
         MemberKey::Parameter { owner, position } => {
-            let Some(key) = index.method(*owner) else { return empty() };
+            let Some(key) = index.method(*owner) else { return read(assembly, &[]) };
             let host = read_type_slot_of(member, "__method");
             let has_receiver = !matches!(read_type_slot_of(&host, "IsStatic"), Value::Bool(true));
-            method_attributes_by_key(ctx, &key, Some(position + usize::from(has_receiver)))
+            with_method_attribute_refs(ctx, &key, Some(position + usize::from(has_receiver)), read)
         }
-        _ => empty(),
+        _ => read(assembly, &[]),
     }
 }
 
-fn field_attributes_on(ctx: &VmContext, td: &TypeDesc, name: &str) -> Result<Value, BuiltinError> {
-    let refs = td.field_attributes().iter()
-        .find(|(field, _)| field.as_ref() == name).map_or(&[][..], |(_, refs)| refs.as_ref());
-    call_attribute_factories(ctx, refs).map_err(BuiltinError::Legacy)
+fn field_attribute_refs<'a>(td: &'a TypeDesc, name: &str) -> &'a [AttributeRef] {
+    td.field_attributes().iter()
+        .find(|(field, _)| field.as_ref() == name).map_or(&[], |(_, refs)| refs.as_ref())
 }
 
-fn method_attributes_by_key(
-    ctx: &VmContext, key: &MethodProjectionKey, position: Option<usize>,
-) -> Result<Value, BuiltinError> {
-    let instantiate = |f: &crate::metadata::Function| {
-        let refs = match position {
-            None => f.custom_attributes(),
-            Some(position) => f.param_attributes().get(position)
-                .map_or(&[][..], |refs| refs.as_ref()),
-        };
-        call_attribute_factories(ctx, refs).map_err(BuiltinError::Legacy)
-    };
+fn with_method_attribute_refs<T>(
+    ctx: &VmContext, key: &MethodProjectionKey, position: Option<usize>, read: impl FnOnce(AssemblyId, &[AttributeRef]) -> T,
+) -> T {
     match &key.declaration {
         MethodDeclarationKey::Function(id) => {
-            if let Some(f) = ctx.funcs().get(*id) { return instantiate(f); }
+            if let Some(f) = ctx.funcs().get(*id) {
+                return read(key.assembly, function_attribute_refs(f, position));
+            }
         }
-        MethodDeclarationKey::AssemblyFunction(row) if !ctx.loader().assembly_is_collectible(key.assembly) => {
+        MethodDeclarationKey::AssemblyFunction(row) => {
             if let Some(module) = ctx.loader().assembly_module(key.assembly) {
-                if let Some(f) = module.functions.get(*row) { return instantiate(f); }
+                if let Some(f) = module.functions.get(*row) {
+                    return read(key.assembly, function_attribute_refs(f, position));
+                }
             }
         }
         MethodDeclarationKey::Symbol(name) if key.assembly == AssemblyId::ROOT => {
-            if let Some(f) = ctx.loader().resolve_function(name) { return instantiate(f.as_ref()); }
+            if let Some(f) = ctx.loader().resolve_function(name) {
+                return read(key.assembly, function_attribute_refs(f.as_ref(), position));
+            }
         }
         _ => {}
     }
-    Ok(ctx.heap().alloc_array(Vec::new()))
+    read(key.assembly, &[])
+}
+
+fn function_attribute_refs(function: &Function, position: Option<usize>) -> &[AttributeRef] {
+    match position {
+        None => function.custom_attributes(),
+        Some(position) => function.param_attributes().get(position).map_or(&[], |refs| refs.as_ref()),
+    }
 }
 
 /// `__method_custom_attributes(qualified) -> Std.Attribute[]` — live attribute
@@ -231,7 +262,7 @@ pub(super) fn call_attribute_factories(
         // `$Deprecated` (PR5), `$Default` (PR6), `$Caller:*` (PR6b). They carry compiler
         // metadata, not user attributes, and have no factory function — skip them so
         // `GetCustomAttributes()` doesn't surface a bogus `Null` element for each.
-        if a.type_name.starts_with('$') {
+        if !is_user_attribute(a) {
             continue;
         }
         let outcome = match ctx.loader().resolve_function(&a.factory_func) {
@@ -264,6 +295,11 @@ pub mod typed {
     #[builtin(name = "__member_attributes", reenters)]
     pub fn member_attrs(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
         member_attributes(ctx, this)
+    }
+
+    #[builtin(name = "__member_has_attribute", reenters)]
+    pub fn has_attribute(ctx: &VmContext, this: &Value, attribute_type: &Value) -> bool {
+        member_has_attribute(ctx, this, attribute_type)
     }
 
     #[builtin(name = "__type_custom_attributes", reenters)]

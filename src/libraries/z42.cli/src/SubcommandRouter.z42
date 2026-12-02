@@ -26,6 +26,7 @@ public sealed class SubcommandRouter {
     // 本层默认动作（argv 为空 / 首 token 是 flag 且不命中任何子命令时整段交给它解析）。
     ArgParser _defaultParser;
     string    _defaultDesc;
+    bool      _versionEnabled;
 
     /// 用 programName 与 description 创建一个子命令路由。
     public SubcommandRouter(string programName, string description) {
@@ -42,6 +43,7 @@ public sealed class SubcommandRouter {
         this._persistent   = null;
         this._defaultParser = null;
         this._defaultDesc   = "";
+        this._versionEnabled = false;
     }
 
     // ── Registration ─────────────────────────────────────────────────────
@@ -119,6 +121,24 @@ public sealed class SubcommandRouter {
         this._defaultDesc   = actionDescription;
     }
 
+    /// 启用本层的 `-V` / `--version` 请求。
+    ///
+    /// 调用方用 `CommandResolution.IsVersion()` 判断并输出版本。只在选中本层命令、
+    /// 分派到子命令或默认动作之前识别。子命令仍可自行声明同名选项。
+    public void EnableVersion() { this._versionEnabled = true; }
+
+    private bool IsVersionFlag(string token) {
+        return this._versionEnabled && (token == "--version" || token == "-V");
+    }
+
+    private void ValidateVersionFlags() {
+        if (!this._versionEnabled) { return; }
+        if ((this._persistent != null && this._persistent.UsesOptionName("version", "V")) ||
+            (this._defaultParser != null && this._defaultParser.UsesOptionName("version", "V"))) {
+            throw new CliException("option '--version' and short name '-V' are reserved when version is enabled");
+        }
+    }
+
     private void EnsurePersistent() {
         if (this._persistent == null) {
             this._persistent = new ArgParser(this._programName + " global options", "");
@@ -190,7 +210,7 @@ public sealed class SubcommandRouter {
     public SubcommandMatch? Match(string[] argv) {
         if (argv.Length == 0) return null;
         string first = argv[0];
-        if (first == "--help" || first == "-h") return null;
+        if (first == "--help" || first == "-h" || this.IsVersionFlag(first)) return null;
         int i = this.FindEntry(first);
         if (i < 0 || this._isRouter[i]) return null;
         // Slice argv[1..] for the child parser.
@@ -202,9 +222,9 @@ public sealed class SubcommandRouter {
         return new SubcommandMatch(this._names[i], pr);
     }
 
-    /// 推荐入口：递归下钻整棵命令树，返回三态互斥的 `CommandResolution`。
+    /// 推荐入口：递归下钻整棵命令树，返回 `CommandResolution`。
     ///
-    /// IsMatch / IsHelp / IsUnknown 恰好一个为真。全局选项按命令路径识别，
+    /// 命中、帮助、未知命令和版本请求的状态互斥。全局选项按命令路径识别，
     /// 选项及其取值作为一个单元消费。叶子的参数错误以 `CliException` 向上透传。
     public CommandResolution Resolve(string[] argv) { return this.ResolveFrom(argv, 0, null); }
 
@@ -221,8 +241,10 @@ public sealed class SubcommandRouter {
     }
 
     private CommandResolution ResolveAt(string[] argv, int index, _PersistentScope? scope) {
-        while (scope != null && index < argv.Length) {
-            int next = scope.Consume(argv, index);
+        this.ValidateVersionFlags();
+        while (index < argv.Length) {
+            if (this.IsVersionFlag(argv[index])) { return CommandResolution.Version(); }
+            int next = scope == null ? -1 : scope.Consume(argv, index);
             if (next < 0) { break; }
             index = next;
         }
@@ -300,15 +322,23 @@ public sealed class SubcommandRouter {
 
     /// 渲染本层帮助。
     ///
-    /// programName - description + SUBCOMMANDS 列表（别名括注），
+    /// programName - description + USAGE 与 COMMANDS 列表（别名括注），
     /// 声明过默认动作时附 `(default)` 行与 DEFAULT ACTION OPTIONS 段（默认 parser 的
     /// FLAGS / OPTIONS），声明过 persistent 旗标时附 GLOBAL OPTIONS 段。
     public string HelpText() {
+        this.ValidateVersionFlags();
         string s = this._programName;
         if (this._description.Length > 0) {
             s = s + " - " + this._description;
         }
-        s = s + "\n\nSUBCOMMANDS:\n";
+        s = s + "\n\nUSAGE:\n";
+        if (this._count > 0) { s = s + "    " + this._programName + " [OPTIONS] <command> [args]\n"; }
+        if (this._defaultParser != null) {
+            s = s + "    " + this._defaultParser.UsageSynopsis(this._programName, true) + "\n";
+        } else if (this._count == 0) {
+            s = s + "    " + this._programName + " --help\n";
+        }
+        if (this._count > 0) { s = s + "\nCOMMANDS:\n"; }
         int i = 0;
         while (i < this._count) {
             string display = this._names[i];
@@ -319,11 +349,20 @@ public sealed class SubcommandRouter {
             i = i + 1;
         }
         if (this._defaultParser != null) {
-            s = s + "  " + this._padRight("(default)", 14) + this._defaultDesc + "\n";
-            s = s + "\nDEFAULT ACTION OPTIONS (no subcommand):\n" + this._defaultParser.OptionsHelp();
+            if (this._count > 0) {
+                s = s + "  " + this._padRight("(default)", 14) + this._defaultDesc + "\n";
+            } else {
+                s = s + "\nDEFAULT ACTION:\n    " + this._defaultDesc + "\n";
+            }
+        }
+        s = s + "\nFLAGS:\n" + ArgParser.HelpFlagLine;
+        if (this._versionEnabled) { s = s + "    -V, --version    Print version information and exit\n"; }
+        if (this._defaultParser != null) {
+            string options = this._defaultParser.OptionsHelp(false);
+            if (options.Length > 0) { s = s + "\nDEFAULT ACTION OPTIONS (no command):\n" + options; }
         }
         if (this._persistent != null) {
-            s = s + "\nGLOBAL OPTIONS (before or after any subcommand):\n" + this._persistent.OptionsHelp();
+            s = s + "\nGLOBAL OPTIONS (before or after any command):\n" + this._persistent.OptionsHelp(false);
         }
         return s;
     }

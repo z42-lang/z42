@@ -381,7 +381,7 @@ fn ordinary_read_failures_are_not_version_mismatches() {
 
 #[test]
 fn decode_load_method_witness_uses_a_u16_slot() {
-    let pool = [];
+    let pool: [&str; 0] = [];
     let map = IdMap::for_v1(&pool, vec![], vec![]);
     let bytes = [OP_LOAD_METHOD_WITNESS, 0x20, 3, 0, 1, 2, OP_RET, 0, 0, 0];
     let (instructions, _) = decode_block(&bytes, &pool, &map).unwrap();
@@ -390,7 +390,7 @@ fn decode_load_method_witness_uses_a_u16_slot() {
 
 #[test]
 fn decode_method_struct_alloc_uses_a_u16_type_parameter_index() {
-    let pool = [];
+    let pool: [&str; 0] = [];
     let map = IdMap::for_v1(&pool, vec![], vec![]);
     let bytes = [OP_METHOD_STRUCT_ALLOC, 0x20, 3, 0, 1, 2, OP_RET, 0, 0, 0];
     let (instructions, _) = decode_block(&bytes, &pool, &map).unwrap();
@@ -400,7 +400,7 @@ fn decode_method_struct_alloc_uses_a_u16_type_parameter_index() {
 
 #[test]
 fn decode_struct_copy_dynamic_uses_two_registers_without_a_size() {
-    let pool = [];
+    let pool: [&str; 0] = [];
     let map = IdMap::for_v1(&pool, vec![], vec![]);
     let bytes = [OP_STRUCT_COPY_DYNAMIC, 0x20, 3, 0, 1, 2, OP_RET, 0, 0, 0];
     let (instructions, _) = decode_block(&bytes, &pool, &map).unwrap();
@@ -464,6 +464,31 @@ fn packed_reader_loads_metadata_and_modules_from_one_buffer() {
     assert_eq!(modules.len(), 1);
     assert_eq!(modules[0].1, "Demo.Minimal");
     assert!(reader.impl_pairs().unwrap().is_empty());
+}
+
+#[test]
+fn packed_members_can_share_signature_ranges() {
+    let fixture = include_bytes!("../../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-multi-module/source.zpkg");
+    let count = u16::from_le_bytes([fixture[10], fixture[11]]);
+    let (mods_start, mods_len) = read_directory(fixture, count).unwrap()[b"MODS"];
+    let modules = read_zpkg_modules(fixture).unwrap();
+    assert_eq!(modules.len(), 2);
+    assert_ne!(modules[0].0.functions[0].name, modules[1].0.functions[0].name);
+
+    let mods = &fixture[mods_start..mods_start + mods_len];
+    let mut cursor = Cursor::new(mods);
+    assert_eq!(cursor.read_u32().unwrap(), 2);
+    // Skip the first member's header and its four sized sections.
+    cursor.read_bytes(18).unwrap();
+    for _ in 0..4 {
+        let len = cursor.read_u32().unwrap() as usize;
+        cursor.read_bytes(len).unwrap();
+    }
+    let second_first_sig = mods_start + mods_len - cursor.remaining() + 14;
+    let mut shared = fixture.to_vec();
+    shared[second_first_sig..second_first_sig + 4].copy_from_slice(&0u32.to_le_bytes());
+    let modules = read_zpkg_modules(&shared).unwrap();
+    assert_eq!(modules[0].0.functions[0].name, modules[1].0.functions[0].name);
 }
 
 #[test]

@@ -512,7 +512,13 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
             Z42Type lret = env.ResolveType(lmd.RetType);
             BoundStmt lbody = this._bindStmt(lmd.Body, lscope, lret);
             BoundCapture[] lcaps = new BoundCapture[this._tc._lambdaCapCount];
-            int lci = 0; while (lci < this._tc._lambdaCapCount) { lcaps[lci] = this._tc._lambdaCaps[lci]; lci = lci + 1; }
+            for (int lci = 0; lci < this._tc._lambdaCapCount; lci = lci + 1) {
+                BoundCapture capture = this._tc._lambdaCaps[lci];
+                lcaps[lci] = capture;
+                if (this._tc.TrackOpenUnionBody && TypeChecker.IsOpenUnion(capture.CapType)) {
+                    this._tc._diags.Error(DiagnosticCodes.UnsupportedSyntax, "capturing a union requires runtime type metadata", lf.Span);
+                }
+            }
             int lcapN = this._tc._lambdaCapCount;
             this._tc._lambdaActive = savedActive; this._tc._lambdaLocals = savedLocals;
             this._tc._lambdaCaps = savedCaps; this._tc._lambdaCapCount = savedCapCount;
@@ -572,7 +578,14 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
         return new BoundExprStmt(this._tc._expr._bindExpr(n.E, d.Env), n.Span);
     }
     public BoundStmt VisitLocalFunctionStmt(LocalFunctionStmt n, StmtCtx d) { return this._bindLocalFunction(n, d.Env, d.Ret); }
-    public BoundStmt VisitVarDeclStmt(VarDeclStmt n, StmtCtx d) { return this._bindVarDecl(n, d.Env, d.Ret); }
+    public BoundStmt VisitVarDeclStmt(VarDeclStmt n, StmtCtx d) {
+        BoundStmt statement = this._bindVarDecl(n, d.Env, d.Ret);
+        if (this._tc.TrackOpenUnionBody && !this._tc.FoundOpenUnion && statement is BoundVarDeclStmt) {
+            var variable = statement as BoundVarDeclStmt;
+            if (variable.Init == null) { this._tc.NoteOpenUnion(variable.VarType); }
+        }
+        return statement;
+    }
     public BoundStmt VisitDeconstructDeclStmt(DeconstructDeclStmt n, StmtCtx d) { return this._bindDeconstructDecl(n, d.Env); }
     public BoundStmt VisitReturnStmt(ReturnStmt n, StmtCtx d) { return this._bindReturn(n, d.Env, d.Ret); }
     public BoundStmt VisitIfStmt(IfStmt n, StmtCtx d) { return this._bindIfStmt(n, d.Env, d.Ret); }
