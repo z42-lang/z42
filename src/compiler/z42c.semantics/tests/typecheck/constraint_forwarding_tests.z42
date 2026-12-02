@@ -74,3 +74,58 @@ void test_forwarding_a_constructed_interface_rejects_different_type_arguments() 
         + "void Forward<U>(int element, U value) where U : IRun<string> { Need(element, value); }";
     Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
 }
+
+[Test]
+void test_dependent_forwarding_requires_an_interface_bound() {
+    string explicitCall = forwardingPrelude()
+        + "void Forward<T, U>(U value) where U : T { Need<U>(value); }";
+    string inferredCall = forwardingPrelude()
+        + "void Forward<T, U>(U value) where U : T { Need(value); }";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(explicitCall));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(inferredCall));
+    Assert.Equal("4", SemanticDump.FirstErrorPos(inferredCall).Split(":")[0]);
+}
+
+[Test]
+void test_dependent_forwarding_follows_each_upper_bound() {
+    string src = forwardingPrelude()
+        + "void Forward<T, U, V>(V value) where T : IDerived where U : T where V : U {\n"
+        + "    Need<V>(value); Need(value);\n"
+        + "}";
+    Assert.Equal("", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_dependent_forwarding_checks_constructed_interface_arguments() {
+    string src = "interface IRun<X> { }\n"
+        + "void Need<E, T>(E element, T value) where T : IRun<E> { }\n"
+        + "void Forward<T, U>(int element, U value) where T : IRun<string> where U : T { Need(element, value); }";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_dependent_forwarding_terminates_on_unproven_cycle() {
+    string src = forwardingPrelude()
+        + "void Forward<T, U>(U value) where T : U where U : T { Need(value); }";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_dependent_forwarding_follows_class_and_refined_bounds() {
+    string src = forwardingPrelude()
+        + "class Host<U, A, B> where U : A where A : U {\n"
+        + "    void Forward(U value) where U : B where B : IDerived { Need(value); }\n"
+        + "}";
+    Assert.Equal("", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_dependent_forwarding_maps_host_bounds_through_impl_aliases() {
+    string src = "interface IRun<X> { } interface IFire { void Fire(); }\n"
+        + "class Holder<T, E, U> where T : IRun<E> where U : T { }\n"
+        + "void Need<E, T>(E element, T value) where T : IRun<E> { }\n"
+        + "impl<C, B, A> IFire for Holder<A, B, C> {\n"
+        + "    public void Fire() { Need<B, C>(default(B), default(C)); }\n"
+        + "}";
+    Assert.Equal("", SemanticDump.FirstErrorCode(src));
+}

@@ -168,6 +168,7 @@ public sealed partial class StructLayout {
         v._erasureNames = this._erasureNames;
         v._owners = this._owners;
         v._memberUnions = this._memberUnions;
+        v._hasDependentUnionMembers = this._hasDependentUnionMembers;
         v._base = this;
         return v;
     }
@@ -226,7 +227,10 @@ public sealed partial class StructLayout {
             ii = ii + 1;
         }
         sl._erasureNames = erasure;
-        if (table.FirstUnionDeclaration != null) { sl._registerMemberUnions(all); }
+        if (table.FirstUnionDeclaration != null) {
+            sl._registerMemberUnions(all);
+            if (sl._hasDependentUnionMembers) { sl._prepareDeclaredUnionHosts(all); }
+        }
         string[] dkeys = defs.Keys();
         int k = 0;
         while (k < dkeys.Length) { sl.LayoutOf(dkeys[k]); k = k + 1; }   // 预计算 struct 布局 + 填缓存
@@ -249,6 +253,7 @@ public sealed partial class StructLayout {
                 Z42Type type = StructLayout.OwnFieldStorageType(owner, i);
                 if (type is Z42ArrayType) { type = (type as Z42ArrayType).Elem; }
                 if (!(type is Z42InstantiatedType) || UnionCaseSymbol.UnionOf(type) == null) { continue; }
+                if (!IfaceSlotKeys.IsClosed(type)) { this._hasDependentUnionMembers = true; continue; }
                 string key = LayoutKey.Of(type);
                 if (this._memberUnions != null && this._memberUnions.ContainsKey(key)) { continue; }
                 UnionStorageLayout storage = UnionStorageLayout.For(type);
@@ -264,6 +269,10 @@ public sealed partial class StructLayout {
         if (this._memberUnions != null) {
             Z42Type closed = this._memberUnions.Get(layoutName) as Z42Type;
             if (closed != null) { return closed; }
+        }
+        if (this._hasDependentUnionMembers) {
+            Z42Type projected = this._projectedUnionOf(layoutName);
+            if (projected != null) { return projected; }
         }
         Z42ClassType owner = this.OwnerOf(layoutName);
         return owner != null && owner.GenericParamCount == 0 && owner.UnionCases != null ? owner : null;
@@ -356,7 +365,8 @@ public sealed partial class StructLayout {
         int i = 0;
         while (i < def.FieldCount) {
             string ftype = def.FieldTypeNames[i];
-            if (subst.ContainsKey(ftype)) { ftype = (subst.Get(ftype) as StrBox).Value; }
+            if (this._hasDependentUnionMembers) { ftype = StructLayout._substFieldTypeName(ftype, subst); }
+            else if (subst.ContainsKey(ftype)) { ftype = (subst.Get(ftype) as StrBox).Value; }
             if (this._hasInlineFieldLayout(ftype)) {
                 StructLayoutInfo sub = this.LayoutOf(ftype);
                 int align = sub.Align;

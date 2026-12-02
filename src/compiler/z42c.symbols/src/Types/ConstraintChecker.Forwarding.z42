@@ -4,21 +4,64 @@ public sealed partial class ConstraintChecker {
     private static bool _satisfiesForwardedInterface(TypeEnv caller, string parameter, Z42InterfaceType required) {
         SymbolTable symbols = caller.Symbols;
         var method = symbols.FindMethodConstraints(caller.EnclosingMethod);
-        if (caller.MethodParamIndexOf(parameter) >= 0) {
-            return ConstraintChecker._impliesInterface(symbols,
-                ConstraintChecker._bundleOf(method == null ? null : method.Method, parameter), required);
+        int methodIndex = caller.MethodParamIndexOf(parameter);
+        if (methodIndex >= 0) {
+            return method != null && ConstraintChecker._hasForwardedInterface(symbols, method.Method, null,
+                methodIndex, required, null);
         }
         int classIndex = caller.ClassParamIndexOf(parameter);
         if (classIndex < 0) { return true; }
 
-        if (ConstraintChecker._impliesInterface(symbols,
-            ConstraintChecker._bundleOf(method == null ? null : method.Owner, parameter), required)) { return true; }
         string key = caller.ImplTarget != null ? caller.ImplTarget.Fqn()
             : symbols.ClassConstraintKey(symbols.ScopeNs, caller.ClassName, caller.ClassTypeParamCount);
         ConstraintSet owner = symbols.GetConstraints(key);
-        if (owner == null || classIndex >= owner.Count) { return false; }
-        return ConstraintChecker._impliesInterface(symbols, owner.Bundles[classIndex], required,
-            ConstraintChecker._implAliases(caller, owner));
+        ITypeParamMap aliases = owner == null ? null : ConstraintChecker._implAliases(caller, owner);
+        return ConstraintChecker._hasForwardedInterface(symbols, owner, method == null ? null : method.Owner,
+            classIndex, required, aliases);
+    }
+
+    private static bool _hasForwardedInterface(SymbolTable symbols, ConstraintSet declared, ConstraintSet refined,
+                                               int parameter, Z42InterfaceType required, ITypeParamMap aliases) {
+        bool[] seen = null;
+        int[] pending = null;
+        int head = 0;
+        int tail = 0;
+        int slot = parameter;
+        while (true) {
+            var original = ConstraintChecker._bundleAt(declared, slot);
+            var refinement = ConstraintChecker._bundleAt(refined, slot);
+            if (ConstraintChecker._impliesInterface(symbols, refinement, required)
+                || ConstraintChecker._impliesInterface(symbols, original, required, aliases)) { return true; }
+
+            // Resolve each edge in its declaring set. Both class sets use target slot order,
+            // even when an impl block gives those slots different names.
+            int fromDeclaration = ConstraintChecker._dependencySlot(declared, original);
+            int fromRefinement = ConstraintChecker._dependencySlot(refined, refinement);
+            if (fromDeclaration >= 0 || fromRefinement >= 0) {
+                if (pending == null) {
+                    int count = declared == null ? refined.Count : declared.Count;
+                    seen = new bool[count];
+                    pending = new int[count];
+                    seen[parameter] = true;
+                }
+                tail = ConstraintChecker._enqueueDependency(fromDeclaration, seen, pending, tail);
+                tail = ConstraintChecker._enqueueDependency(fromRefinement, seen, pending, tail);
+            }
+            if (head == tail) { return false; }
+            slot = pending[head];
+            head = head + 1;
+        }
+    }
+
+    private static int _dependencySlot(ConstraintSet set, ConstraintBundle bundle) {
+        return bundle != null && bundle.HasTypeParamRef ? set.IndexOf(bundle.TypeParamRef) : -1;
+    }
+
+    private static int _enqueueDependency(int slot, bool[] seen, int[] pending, int tail) {
+        if (slot < 0 || seen[slot]) { return tail; }
+        seen[slot] = true;
+        pending[tail] = slot;
+        return tail + 1;
     }
 
     private static ITypeParamMap _implAliases(TypeEnv caller, ConstraintSet owner) {
@@ -31,18 +74,13 @@ public sealed partial class ConstraintChecker {
         return new NameListMap(owner.ParamNames, owner.Count, arguments);
     }
 
-    private static ConstraintBundle _bundleOf(ConstraintSet set, string parameter) {
-        if (set == null) { return null; }
-        int index = set.IndexOf(parameter);
-        return index >= 0 ? set.Bundles[index] : null;
+    private static ConstraintBundle _bundleAt(ConstraintSet set, int slot) {
+        return set != null && slot < set.Count ? set.Bundles[slot] : null;
     }
 
     private static bool _impliesInterface(SymbolTable symbols, ConstraintBundle bounds,
                                           Z42InterfaceType required, ITypeParamMap aliases = null) {
         if (bounds == null) { return false; }
-        // Parameter references also allow numeric widening. Keep their existing checking policy
-        // until the compiler can distinguish that conversion from a nominal upper bound.
-        if (bounds.HasTypeParamRef) { return true; }
         if ((bounds.RequiresStruct || bounds.RequiresEnum) && required.Fqn() == "Std.IEquatable"
             && !(required is Z42InstantiatedInterfaceType)) { return true; }
         for (int i = 0; i < bounds.InterfaceCount; i = i + 1) {

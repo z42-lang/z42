@@ -354,3 +354,43 @@ void test_static_union_access_requires_a_concrete_generic_owner() {
     var write = IrDump.BuildModuleD(prefix + "void F<T>() { C<T>.Value = U.End; }", "write.z42", null, null);
     Assert.True(write.DiagMsgs[0].Contains("static union members need a concrete generic owner"));
 }
+
+[Test]
+void test_dependent_union_members_use_each_closed_layout_across_files() {
+    string[] sources = new string[]{
+        "namespace Data; union U<T> { Empty, Item(T) }",
+        "namespace Storage; using Data; struct Slot<T> { internal byte Marker; internal U<T> Field; internal U<T> Current { get; set; } }",
+        "namespace App; using Storage; void Run() { var small = new Slot<int>(); var wide = new Slot<string>(); }"
+    };
+    string[] files = new string[]{ "union.z42", "slot.z42", "run.z42" };
+    CompiledModuleZ[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    foreach (var unit in compiled) { Assert.Equal(0, unit.ErrorCount); }
+    IrModule module = compiled[2].Module;
+    int slots = 0;
+    for (int i = 0; i < module.ClassCount; i = i + 1) {
+        var slot = module.Classes[i];
+        if (!slot.Name.StartsWith("Storage.Slot<")) { continue; }
+        bool small = slot.Name == "Storage.Slot<int>";
+        Assert.Equal(small ? 20 : 40, slot.StructSize);
+        Assert.Equal(small ? 4 : 8, slot.StructFieldOffsets[1]);
+        Assert.Equal(small ? 8 : 16, slot.StructFieldSizes[1]);
+        Assert.Equal(small ? 8 : 16, slot.StructFieldSizes[2]);
+        Assert.Equal(0, slot.StructRefCount);
+        string union = small ? "$union.Data.U<int>" : "$union.Data.U<string>";
+        Assert.Equal(union, slot.Fields[1].Type);
+        Assert.Equal(union, slot.Fields[2].Type);
+        slots = slots + 1;
+    }
+    Assert.Equal(2, slots);
+}
+
+[Test]
+void test_dependent_union_members_require_a_supported_closed_layout() {
+    string prefix = "union U<T> { Empty, Item(T) } struct Slot<T> { internal U<T> Field; } ";
+    var open = IrDump.BuildModuleD(prefix + "void Make<T>() { Slot<T> slot; }", "open.z42", null, null);
+    Assert.True(open.DiagMsgs[0].Contains("union member storage requires a concrete generic host"));
+    string unbounded = "class Pair<A,B> {} union U<T> { Empty, Next(U<Pair<T,T>>) } "
+        + "class Slot<T> { internal U<T> Field; } void Make() { var slot = new Slot<int>(); }";
+    var invalid = IrDump.BuildModuleD(unbounded, "invalid.z42", null, null);
+    Assert.True(invalid.DiagMsgs[0].Contains("E0511"));
+}
