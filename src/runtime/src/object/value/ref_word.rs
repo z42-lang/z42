@@ -204,6 +204,27 @@ pub(crate) fn clear_range(c: &Cells, index: usize, length: usize) -> bool {
     c.clear_ref_words(index, length, record_old_word)
 }
 
+/// Clear the reference leaves of a checked struct range in element order.
+pub(crate) fn clear_struct_refs(c: &Cells, base: usize, count: usize, stride: usize, ref_offsets: &[u32]) {
+    if ref_offsets.is_empty() { return; }
+    let offsets = (0..count).flat_map(|element| {
+        let start = base + element * stride;
+        ref_offsets.iter().map(move |&offset| start + offset as usize)
+    });
+    // Like contiguous reference clears, this loop cannot enter a safepoint.
+    // The owning heap can only start a major mark during a safepoint pause.
+    if crate::gc::satb::marking_any() {
+        for offset in offsets {
+            let old = c.swap_word(offset, 0);
+            if old != 0 { record_old_word(old); }
+        }
+    } else {
+        for offset in offsets {
+            c.store_word(offset, 0, std::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
 // Keep tag decoding and SATB queueing out of every inlined reference store.
 // A nonzero old word is returned only while a major mark is active.
 #[cold]
