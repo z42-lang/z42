@@ -32,13 +32,14 @@
 `FileStream` 提供字节，`StreamReader` 把字节解码成文本。读取器用自己的缓冲区预读，整个读取过程
 都从它取数据。释放读取器会清理它的缓冲区，底层文件由 `FileStream` 单独关闭。
 
-因此示例给两个对象都用了 [`using var`](../types/exceptions.md#离开作用域时释放资源)。离开函数时，
-后创建的读取器先释放，文件随后关闭。即使读取时遇到 I/O 错误，文件也会随作用域退出而关闭。
+读取器实现了 `IDisposable`，用 [`using var`](../types/exceptions.md#离开作用域时释放资源)
+释放。文件流提供的是 `Close()`，所以在外层的 `finally` 里关闭文件。退出时先释放读取器，
+再关闭文件，读取中途抛出异常时也按这个顺序收尾。
 
 ## 小结
 
 - `FileStream` 负责字节读写，`StreamReader` 在流之上读取文本。
 - `ReadLine()` 返回去掉换行符的一行，返回 `null` 时结束循环。
-- 用两个 `using var` 分别管理读取器和底层流。需要看更多读写器和流类型时，查[流式 I/O API](https://z42-lang.github.io/z42/reference/stdlib/io.html)。
+- 用 `using var` 释放读取器，在 `finally` 里调用底层文件流的 `Close()`。需要看更多读写器和流类型时，查[流式 I/O API](https://z42-lang.github.io/z42/reference/stdlib/io.html)。
 
 下一章学习[数据格式](data-formats.md)，把数据读成程序可以查询的对象。
