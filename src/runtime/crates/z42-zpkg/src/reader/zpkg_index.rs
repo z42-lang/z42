@@ -1,32 +1,39 @@
 use super::*;
 
-/// Read zpkg header metadata (fast path, no module decode).
-/// add-crosspkg-impl-reflection (unify P1-e): parse the zpkg IMPL section into
-/// `(target_fq, trait_fq)` pairs for the runtime impls registry (backs
-/// `Type.GetInterfaces()` seeing cross-package `impl Trait for Type`).
-///
-/// Reads dir + STRS + IMPL independently from the raw zpkg bytes (packed and
-/// indexed both carry IMPL as a top-level section) — deliberately does NOT
-/// reshape `read_zpkg_modules`. Type args and per-impl method signatures are
-/// skipped: dispatch already works via vtable/func_index; reflection only
-/// needs the type↔trait association. Method record layout mirrors z42c
-/// `ZpkgWriterZ._writeMethod`: name(4)+ret(4)+vis(4)+flags(1)+min_arg(2)
-/// +param_count(1)+params_from(1) = 17 bytes, then param_count×(4+4).
-/// Returns empty for missing/empty IMPL. Version checking is the caller's
-/// concern (load paths already strict-pin before calling).
+/// Read the type-to-trait pairs used by runtime reflection.
+/// Missing IMPL and non-package input return an empty list.
 pub fn read_zpkg_impl_pairs(data: &[u8]) -> Result<Vec<(String, String)>> {
-    if data.len() < 16 { return Ok(Vec::new()) }
-    if &data[0..4] != ZPKG_MAGIC { return Ok(Vec::new()) }
-    let sec_count = u16::from_le_bytes([data[10], data[11]]);
-    let dir = read_directory(data, sec_count)?;
-    let impl_sec = match get_section(data, &dir, b"IMPL") {
-        Some(s) if !s.is_empty() => s,
-        _ => return Ok(Vec::new()),
-    };
-    let pool = get_section(data, &dir, b"STRS")
-        .map(read_strs)
-        .transpose()?
-        .unwrap_or_default();
+    if data.len() < 16 || &data[0..4] != ZPKG_MAGIC {
+        return Ok(Vec::new());
+    }
+    ZpkgReader::from_header(data)?.impl_pairs()
+}
+
+impl ZpkgReader<'_> {
+    pub fn impl_pairs(&mut self) -> Result<Vec<(String, String)>> {
+        let Some(section) = self.section(b"IMPL").filter(|sec| !sec.is_empty()) else {
+            return Ok(Vec::new());
+        };
+        read_impl_pairs(section, self.pool()?)
+    }
+
+    /// Read the scattered bytecode index of an indexed package.
+    pub fn file_entries(&mut self) -> Result<Vec<ZpkgFileEntry>> {
+        if (self.flags & 0x04) != 0 {
+            bail!("zpkg has SymOnly flag set: it is a debug-symbol sidecar (.zsym)");
+        }
+        if (self.flags & 0x01) != 0 {
+            bail!("packed zpkg has no FILE directory (indexed-only section)");
+        }
+        let sec = self.section(b"FILE");
+        let pool = self.pool()?;
+        let sec = sec.ok_or_else(|| anyhow::anyhow!("indexed zpkg missing FILE section"))?;
+        read_file_entries(sec, pool)
+    }
+}
+
+// IMPL carries method records too. Reflection needs only the type-to-trait pairs.
+fn read_impl_pairs(impl_sec: &[u8], pool: &[String]) -> Result<Vec<(String, String)>> {
     let mut c = Cursor::new(impl_sec);
     let mut pairs = Vec::new();
     let mod_count = c.read_u16()?;
@@ -48,8 +55,8 @@ pub fn read_zpkg_impl_pairs(data: &[u8]) -> Result<Vec<(String, String)>> {
                 for _ in 0..pc { c.read_u32()?; c.read_u32()?; }
             }
             pairs.push((
-                c.pool_str(&pool, target_idx)?.to_owned(),
-                c.pool_str(&pool, trait_idx)?.to_owned(),
+                c.pool_str(pool, target_idx)?.to_owned(),
+                c.pool_str(pool, trait_idx)?.to_owned(),
             ));
         }
     }
@@ -69,26 +76,12 @@ pub struct ZpkgFileEntry {
     pub zbc_hash: String,
 }
 
-/// Read the FILE directory of an indexed zpkg main file. Bails when the
-/// package is packed (no FILE section), on strict-pin mismatch, or on a
-/// SymOnly sidecar.
+/// Read the FILE directory of an indexed zpkg main file.
 pub fn read_zpkg_file_entries(data: &[u8]) -> Result<Vec<ZpkgFileEntry>> {
-    verify_zpkg_version(data)?;
-    let flags     = u16::from_le_bytes([data[8], data[9]]);
-    let sec_count = u16::from_le_bytes([data[10], data[11]]);
-    if (flags & 0x04) != 0 {
-        bail!("zpkg has SymOnly flag set: it is a debug-symbol sidecar (.zsym)");
-    }
-    if (flags & 0x01) != 0 {
-        bail!("packed zpkg has no FILE directory (indexed-only section)");
-    }
-    let dir = read_directory(data, sec_count)?;
-    let pool = get_section(data, &dir, b"STRS")
-        .map(|s| read_strs(s))
-        .transpose()?
-        .unwrap_or_default();
-    let sec = get_section(data, &dir, b"FILE")
-        .ok_or_else(|| anyhow::anyhow!("indexed zpkg missing FILE section"))?;
+    ZpkgReader::new(data)?.file_entries()
+}
+
+fn read_file_entries(sec: &[u8], pool: &[String]) -> Result<Vec<ZpkgFileEntry>> {
     let mut c = Cursor::new(sec);
     let count = c.read_u32()? as usize;
     let mut entries = Vec::with_capacity(count);
@@ -100,12 +93,12 @@ pub fn read_zpkg_file_entries(data: &[u8]) -> Result<Vec<ZpkgFileEntry>> {
         let first_sig = c.read_u32()?;
         let zbc_idx  = c.read_u32()?;
         entries.push(ZpkgFileEntry {
-            rel:       pool_str_owned(&pool, src_idx)?,
-            src_hash:  pool_str_owned(&pool, hash_idx)?,
-            namespace: pool_str_owned(&pool, ns_idx)?,
+            rel:       pool_str_owned(pool, src_idx)?,
+            src_hash:  pool_str_owned(pool, hash_idx)?,
+            namespace: pool_str_owned(pool, ns_idx)?,
             fn_count,
             first_sig,
-            zbc_hash:  pool_str_owned(&pool, zbc_idx)?,
+            zbc_hash:  pool_str_owned(pool, zbc_idx)?,
         });
     }
     Ok(entries)
