@@ -995,11 +995,11 @@ fn without_satb_bulk_clear_loses_the_unscanned_referents() {
     assert_eq!(run_bulk_reference_clear(false), 0);
 }
 
-fn reference_union_clear_plan() -> std::sync::Arc<crate::zpkg::ir::UnionLayoutDesc> {
+fn reference_union_clear_plan(size: u32) -> std::sync::Arc<crate::zpkg::ir::UnionLayoutDesc> {
     use crate::zpkg::ir::{UnionLayoutDesc, UnionLayoutEntry, UnionLayoutNode};
     std::sync::Arc::new(UnionLayoutDesc {
         nodes: Box::new([UnionLayoutNode {
-            size: 16,
+            size,
             align: 8,
             tag_bytes: 1,
             reference_count: 1,
@@ -1014,7 +1014,7 @@ fn reference_union_clear_plan() -> std::sync::Arc<crate::zpkg::ir::UnionLayoutDe
 #[test]
 fn clearing_inline_union_elements_preserves_active_references_during_a_major_snapshot() {
     use crate::object::{ArrayObj, ElemType, StructTypeLayout, STRUCT_REF_GCREF};
-    use crate::object::value::ref_word;
+    use crate::object::value::{ref_word, union_blob};
     use std::sync::Arc;
 
     let heap = Heap::default();
@@ -1024,7 +1024,7 @@ fn clearing_inline_union_elements_preserves_active_references_during_a_major_sna
         size: 16,
         ref_offsets: Box::new([8]),
         ref_kinds: Box::new([STRUCT_REF_GCREF]),
-        union_layout: Some(reference_union_clear_plan()),
+        union_layout: Some(reference_union_clear_plan(16)),
         ..Default::default()
     });
     let owner = ArrayObj::alloc_struct(&heap, ElemType::intern("$union.Test"), 2, layout);
@@ -1038,11 +1038,22 @@ fn clearing_inline_union_elements_preserves_active_references_during_a_major_sna
     let mut image = [0; 16];
     image[0] = 1;
     image[8..].copy_from_slice(&ref_word::encode(&active).unwrap().to_le_bytes());
-    array.borrow().write_inline_union_encoded(0, &image).unwrap();
+    array.borrow().write_inline_union_encoded(1, &image).unwrap();
     // The scalar branch can have bits identical to a reference at the same offset.
     image[0] = 0;
     image[8..].copy_from_slice(&ref_word::encode(&inactive).unwrap().to_le_bytes());
-    array.borrow().write_inline_union_encoded(1, &image).unwrap();
+    array.borrow().write_inline_union_encoded(0, &image).unwrap();
+
+    {
+        let array = array.borrow();
+        let (cells, _) = array.struct_cells().unwrap();
+        assert!(union_blob::clear(&cells, 16, &reference_union_clear_plan(24)).is_err());
+        let mut bytes = [0; 16];
+        let mut refs = [Value::Null];
+        array.read_inline_union(1, &mut bytes, &mut refs).unwrap();
+        assert_eq!(bytes[0], 1);
+        assert_eq!(refs, [active]);
+    }
 
     heap.open_major_cycle();
     heap.snapshot_roots_into_mark_queue(); // array is queued but its slots have not been traced
@@ -1083,7 +1094,7 @@ fn clearing_structs_with_embedded_unions_records_only_live_reference_slots() {
         ref_offsets: Box::new([24]),
         ref_kinds: Box::new([STRUCT_REF_GCREF]),
         embedded_unions: Box::new([EmbeddedUnion {
-            offset: 8, first_ref: 1, plan: reference_union_clear_plan(),
+            offset: 8, first_ref: 1, plan: reference_union_clear_plan(16),
         }]),
         ..Default::default()
     });

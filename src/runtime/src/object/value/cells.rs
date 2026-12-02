@@ -185,7 +185,8 @@ impl<'a> Cells<'a> {
     }
 
     /// Zero primitive bytes with the same aligned atomic chunks as copy_in.
-    /// This must not include reference words, which require the SATB barrier.
+    /// The caller must clear any live reference words through the SATB barrier
+    /// before covering their storage with this operation.
     #[inline]
     pub(crate) fn clear_bytes(&self, off: usize, len: usize) -> bool {
         if off.checked_add(len).is_none_or(|end| end > self.len) { return false; }
