@@ -22,7 +22,7 @@ internal static class PackedUnion {
     }
 
     private static bool _canStoreField(Z42ClassType owner, FieldSymbol field) {
-        return owner != null && owner.GenericParamCount == 0 && field != null
+        return owner != null && field != null && (!field.IsStatic || owner.GenericParamCount == 0)
             && (!field.IsProp || field.PropBackingName != "")
             && !PackedUnion._exported(field.Visibility);
     }
@@ -89,7 +89,7 @@ internal static class PackedUnion {
                     return "union field storage requires runtime layout support";
                 }
             }
-            if (PackedUnion._unsupportedSignatures(owner.Methods, owner.GenericParamCount > 0)) {
+            if (PackedUnion._unsupportedSignatures(owner.Methods, owner.GenericParamCount > 0, owner)) {
                 return "union values in exported, generic or indirect signatures require runtime type metadata";
             }
         }
@@ -168,11 +168,20 @@ internal static class PackedUnion {
         return false;
     }
 
-    private static bool _unsupportedSignatures(StrMap methods, bool needsMetadata) {
+    private static bool _isUnionAutoAccessor(Z42ClassType owner, MethodSymbol method) {
+        if (owner == null || method.Decl != null) { return false; }
+        bool getter = method.Name.StartsWith("get_") && method.Signature.ParamCount == 0;
+        bool setter = method.Name.StartsWith("set_") && method.Signature.ParamCount == 1;
+        if (!getter && !setter) { return false; }
+        var field = owner.Fields.Get(method.Name.Substring(4)) as FieldSymbol;
+        return field != null && field.IsProp && PackedUnion.FieldStorageName(owner, field) != "";
+    }
+
+    private static bool _unsupportedSignatures(StrMap methods, bool needsMetadata, Z42ClassType owner = null) {
         foreach (var name in methods.Keys()) {
             var method = methods.Get(name) as MethodSymbol;
             if (method == null || !PackedUnion.Contains(method.Signature)) { continue; }
-            if (needsMetadata || PackedUnion._exported(method.Visibility)
+            if ((needsMetadata && !PackedUnion._isUnionAutoAccessor(owner, method)) || PackedUnion._exported(method.Visibility)
                 || method.TypeParamCount > 0 || (method.Decl != null && Mod.Has(method.Decl.ModFlags, Mod.Extern))) { return true; }
             Z42FuncType signature = method.Signature;
             if (PackedUnion._unsupportedValueSignature(signature.Ret)) { return true; }

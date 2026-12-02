@@ -20,10 +20,10 @@ public sealed partial class StubEmitter {
             if (setter) { access._storeStaticField(backing, type, value); }
             else { result = access._readStaticUnion(backing, type, target); }
         } else if (owner.IsStruct) {
-            string key = LayoutKey.OfClass(owner);
+            string key = this._g.SpecInstName != "" ? this._g.SpecInstName : LayoutKey.OfClass(owner);
             int[] path = new int[] { this._g.Layouts.FieldIndexOf(key, backing) };
-            if (setter) { access._writeStructUnion(receiver, owner.Fqn(), path, type, value); }
-            else { result = access._readStructUnion(receiver, owner.Fqn(), path, type, target); }
+            if (setter) { access._writeStructUnion(receiver, key, path, type, value); }
+            else { result = access._readStructUnion(receiver, key, path, type, target); }
         } else if (setter) {
             ctx.Emit(new FieldSetInstr(receiver, backing, value));
         } else {
