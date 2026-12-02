@@ -69,10 +69,7 @@ public sealed class CallEmitter {
         int i = 0; while (i < argCount) { full[k] = args[i]; k = k + 1; i = i + 1; }
         TypedReg retHandle = null;
         if (retStruct) {
-            string rsn = this._ee._blobStructName(retType);
-            int rsz = this._ctx.Gen.Layouts.StructSize(rsn);
-            retHandle = this._ctx.Alloc(IrType.Ref);
-            this._ctx.Emit(new StructAllocInstr(retHandle, this._ee._blobAllocationName(retType, rsn), rsz));
+            retHandle = this._allocReturnSlot(retType, "");
             full[k] = retHandle; k = k + 1;
         }
         int dtag = retStruct ? IrType.Void : this._ctx.ToIrType(retType);
@@ -82,6 +79,18 @@ public sealed class CallEmitter {
         this._ctx.Emit(ci);
         if (retStruct) { return retHandle; }
         return dst;
+    }
+
+    private TypedReg _allocReturnSlot(Z42Type type, string layout) {
+        if (type is Z42InstantiatedType) {
+            UnionStorageLayout union = UnionStorageLayout.WideFor(type);
+            if (union != null) { return this._ee._allocWideUnion(type, union); }
+        }
+        string name = layout != "" ? layout : this._ee._blobStructName(type);
+        TypedReg slot = this._ctx.Alloc(IrType.Ref);
+        this._ctx.Emit(new StructAllocInstr(slot, this._ee._blobAllocationName(type, name),
+            this._ctx.Gen.Layouts.StructSize(name)));
+        return slot;
     }
 
     // complete-generic-class-identity P4：**已特化**的实例化成员返回 blob struct ⇒ callee 走 sret，
@@ -293,11 +302,8 @@ public sealed class CallEmitter {
             bool retStruct = specSret != "" || this._ee._isBlobStruct(c.Type());
             TypedReg sretH = null;
             if (retStruct) {
-                string rsn = specSret != "" ? specSret : this._ee._blobStructName(c.Type());
-                int rsz = this._ctx.Gen.Layouts.StructSize(rsn);
-                sretH = this._ctx.Alloc(IrType.Ref);
                 Z42Type resultType = specSret != "" ? c.InstRetType : c.Type();
-                this._ctx.Emit(new StructAllocInstr(sretH, this._ee._blobAllocationName(resultType, rsn), rsz));
+                sretH = this._allocReturnSlot(resultType, specSret);
             }
             // G19a：receiver 是 `as`-cast 到类 → 调用结果 tag Unknown（同 _emitMember 字段；
             // 镜像 C# BindMemberCallOnClass：cast-to-class 走 stub→method 未解析→Z42Type.Unknown）。

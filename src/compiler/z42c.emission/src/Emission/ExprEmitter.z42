@@ -52,9 +52,16 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
     // 合成 __static_init__ 走 EmitStaticInit 丢弃行表，不受此影响（镜像 C#）。
     public TypedReg Emit(BoundExpr e) {
         this._ctx.TrackLine(e.Span);
-        if (this._ctx.Symbols.FirstUnionDeclaration != null && PackedUnion.NeedsRuntimeMetadata(e)) {
-            this._ctx.Gen.Diags.Error(DiagnosticCodes.UnsupportedSyntax, "this union use requires runtime type metadata", e.Span);
-            return this._emitConcreteDefault(e.Type());
+        if (this._ctx.Symbols.FirstUnionDeclaration != null) {
+            if (!PackedUnion.CheckInstance(e.Type(), this._ctx.Gen.Diags, e.Span)) {
+                TypedReg error = this._ctx.Alloc(IrType.Ref);
+                this._ctx.Emit(new ConstNullInstr(error));
+                return error;
+            }
+            if (PackedUnion.NeedsRuntimeMetadata(e)) {
+                this._ctx.Gen.Diags.Error(DiagnosticCodes.UnsupportedSyntax, "this union use requires runtime type metadata", e.Span);
+                return this._emitConcreteDefault(e.Type());
+            }
         }
         return e.Accept<TypedReg, Unit>(this, Unit.Value);
     }
@@ -196,6 +203,10 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
         // 此前落到末尾的 ConstNull 兜底 ⇒ 上层 `T t = default(T)` 发 StructAlloc + StructCopy(t, null)
         // ⇒ 运行期「StructCopy src: expected a struct value (StructRef), got Null」。
         // arena 的 alloc 本就零初始化（bytes 全零 / refs 全 Null），正是 struct 的默认值定义。
+        if (type is Z42InstantiatedType) {
+            UnionStorageLayout union = UnionStorageLayout.WideFor(type);
+            if (union != null) { return this._allocWideUnion(type, union); }
+        }
         if (this._isBlobStruct(type)) {
             string layout = this._blobStructName(type);
             string name = this._blobAllocationName(type, layout);

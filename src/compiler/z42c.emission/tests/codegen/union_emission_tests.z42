@@ -212,3 +212,33 @@ void test_public_and_generic_union_array_fields_require_metadata() {
     Assert.True(IrDump.BuildModuleD(prefix + "class C { public U[] Values; }", "public.z42", null, null).DiagMsgs[0].Contains("E0501"));
     Assert.True(IrDump.BuildModuleD(prefix + "struct S<T> { internal U[] Values; }", "generic.z42", null, null).DiagMsgs[0].Contains("E0501"));
 }
+
+[Test]
+void test_closed_union_layouts_agree_across_files() {
+    string[] sources = new string[]{
+        "namespace Demo; union U<T> { Empty, Value(T) } U<string> Make() => U<string>.Value(\"ok\");",
+        "namespace Demo; string Read() => Make() switch { U.Empty => \"\", U.Value(s) => s };"
+    };
+    string[] files = new string[]{ "make.z42", "read.z42" };
+    CompiledModuleZ[] result = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    for (int i = 0; i < result.Length; i = i + 1) {
+        Assert.Equal(0, result[i].ErrorCount);
+        var storage = result[i].Module.Classes[0];
+        Assert.Equal("$union.Demo.U<string>", storage.Name);
+        Assert.Equal(16, storage.StructSize);
+        Assert.Equal(1, storage.StructRefCount);
+    }
+}
+
+[Test]
+void test_open_and_recursive_union_values_report_diagnostics() {
+    var openUse = IrDump.BuildModuleD("union U<T> { Empty, Item(T) } void F<T>() { var v = default(U<T>); }",
+        "open.z42", null, null);
+    Assert.True(openUse.DiagMsgs[0].Contains("E0501"));
+    var recursive = IrDump.BuildModuleD("union U<T> { Empty, Next(U<U<T>>) } void F() { var v = default(U<int>); }",
+        "cycle.z42", null, null);
+    Assert.True(recursive.DiagMsgs[0].Contains("E0511"));
+    var expanding = IrDump.BuildModuleD("class Pair<A, B> {} union U<T> { Next(U<Pair<T, T>>) } "
+        + "void F() { var v = default(U<int>); }", "growing.z42", null, null);
+    Assert.True(expanding.DiagMsgs[0].Contains("E0511"));
+}

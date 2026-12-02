@@ -771,16 +771,21 @@ public sealed class EmitContext {
     // Z42Type → IrType 标签（z42c.ir 是无依赖叶子不能引用 Z42Type，故映射在 semantics 侧）。
     public int ToIrType(Z42Type t) {
         if (t is Z42VoidType) { return IrType.Void; }
-        if (t is Z42ClassType && (t as Z42ClassType).UnionCases != null) {
-            return UnionStorageLayout.WideFor(t) == null ? IrType.I64 : IrType.Ref;
-        }
         // unify-value-types Phase 1（2.2 双路）：翻转后内建（int→Int32 phantom struct）以 Z42ClassType
         // 承载——按名归一到内建 IR 标签，须在通用 ClassType→Ref 之前。IsBuiltin 覆盖 Scalar 值类型 +
         // string/object；IrTag 保留 string→Str、object→Ref（与历史 PrimTag 逐字节同义）。翻转前无内建名
         // Z42ClassType 流经此处（源码不以 wrapper/FQ 名声明类型），故此分支当前对 self-host 输出中立。
-        if (t is Z42ClassType) { int _c = t.PrimCode(); if (_c >= 0) { return PrimModel.IrTagOfCode(_c); } }
-        if (t is Z42ClassType) { return IrType.Ref; }
+        if (t is Z42ClassType) {
+            if ((t as Z42ClassType).UnionCases != null) {
+                return UnionStorageLayout.WideFor(t) == null ? IrType.I64 : IrType.Ref;
+            }
+            int code = t.PrimCode();
+            return code >= 0 ? PrimModel.IrTagOfCode(code) : IrType.Ref;
+        }
         if (t is Z42ArrayType) { return IrType.Ref; }
+        if (t is Z42InstantiatedType && UnionCaseSymbol.UnionOf(t) != null) {
+            return UnionStorageLayout.WideFor(t) == null ? IrType.I64 : IrType.Ref;
+        }
         // Interface / InstantiatedType / GenericParam / Error / func → Unknown(0x00)
         // 镜像 C# ToIrType: only PrimType/ClassType/ArrayType/OptionType/NullType→Ref；
         // 其余（含接口、泛型实例化、泛型形参）→ Unknown。

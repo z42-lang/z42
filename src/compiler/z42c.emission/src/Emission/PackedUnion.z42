@@ -12,8 +12,8 @@ internal static class PackedUnion {
     internal static bool IsStorageName(string name) { return name.StartsWith(PackedUnion._storagePrefix); }
 
     internal static bool HasInlineStorage(Z42Type type) {
-        Z42ClassType owner = UnionCaseSymbol.UnionOf(type);
-        return owner != null && owner.UnionStorage != null && owner.UnionStorage.SupportsInlineStorage();
+        UnionStorageLayout layout = UnionStorageLayout.For(type);
+        return layout != null && layout.SupportsInlineStorage();
     }
 
     internal static bool IsInlineField(Z42ClassType owner, FieldSymbol field) {
@@ -34,6 +34,7 @@ internal static class PackedUnion {
     internal static string FieldStorageName(Z42ClassType owner, FieldSymbol field) {
         if (!PackedUnion._canStoreField(owner, field)) { return ""; }
         Z42Type type = field.FieldType;
+        if (PackedUnion._isUnionInstance(PackedUnion._elementOrValue(type))) { return ""; }
         if (PackedUnion._hasArrayStorage(type)) {
             return PackedUnion.ValueStorageName((type as Z42ArrayType).Elem) + "[]";
         }
@@ -42,7 +43,31 @@ internal static class PackedUnion {
     }
 
     internal static string ValueStorageName(Z42Type type) {
-        return PackedUnion.StorageName(UnionCaseSymbol.UnionOf(type).Fqn());
+        return PackedUnion.StorageName(LayoutKey.Of(type));
+    }
+
+    private static Z42Type _elementOrValue(Z42Type type) {
+        return type is Z42ArrayType ? (type as Z42ArrayType).Elem : type;
+    }
+
+    private static bool _isUnionInstance(Z42Type type) {
+        return type is Z42InstantiatedType && UnionCaseSymbol.UnionOf(type) != null;
+    }
+
+    internal static bool CheckInstance(Z42Type type, DiagnosticBag diags, Span span) {
+        Z42Type value = PackedUnion._elementOrValue(type);
+        Z42ClassType owner = UnionCaseSymbol.UnionOf(value);
+        if (owner == null || owner.GenericParamCount == 0) { return true; }
+        if (!(value is Z42InstantiatedType) || !IfaceSlotKeys.IsClosed(value)) {
+            diags.Error(DiagnosticCodes.UnsupportedSyntax, "union values need concrete type arguments", span);
+            return false;
+        }
+        if (!PackedUnion.HasInlineStorage(value)) {
+            diags.Error(DiagnosticCodes.InvalidUnionLayout,
+                "union `" + LayoutKey.Of(value) + "` requires a finite supported payload layout", span);
+            return false;
+        }
+        return true;
     }
 
     internal static bool CheckPackage(SymbolTable symbols, DiagnosticBag diags) {
@@ -59,7 +84,7 @@ internal static class PackedUnion {
         }
         foreach (var owner in symbols.SortedClasses()) {
             if (owner.IsImported) { continue; }
-            if (owner.UnionCases != null && (owner.UnionStorage == null || !owner.UnionStorage.SupportsInlineStorage())) {
+            if (owner.UnionCases != null && owner.GenericParamCount == 0 && (owner.UnionStorage == null || !owner.UnionStorage.SupportsInlineStorage())) {
                 return "union `" + owner.Fqn() + "` requires a supported concrete payload layout";
             }
             foreach (var name in owner.Fields.Keys()) {
@@ -155,14 +180,21 @@ internal static class PackedUnion {
             if (needsMetadata || PackedUnion._exported(method.Visibility)
                 || method.TypeParamCount > 0 || (method.Decl != null && Mod.Has(method.Decl.ModFlags, Mod.Extern))) { return true; }
             Z42FuncType signature = method.Signature;
-            if (PackedUnion._nested(signature.Ret)) { return true; }
+            if (PackedUnion._unsupportedValueSignature(signature.Ret)) { return true; }
             for (int i = 0; i < signature.ParamCount; i = i + 1) {
                 Z42Type type = signature.ParamTypes[i];
-                if (PackedUnion._nested(type)) { return true; }
+                if (PackedUnion._unsupportedValueSignature(type)) { return true; }
                 if (signature.IsRefParam(i) && PackedUnion.Contains(type)) { return true; }
             }
         }
         return false;
+    }
+
+    private static bool _unsupportedValueSignature(Z42Type type) {
+        Z42Type value = PackedUnion._elementOrValue(type);
+        Z42ClassType owner = UnionCaseSymbol.UnionOf(value);
+        if (owner != null && owner.GenericParamCount > 0) { return !PackedUnion.HasInlineStorage(value); }
+        return PackedUnion._nested(type);
     }
 
     private static bool _nested(Z42Type type) {

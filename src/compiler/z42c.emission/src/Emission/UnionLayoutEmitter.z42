@@ -34,7 +34,7 @@ internal sealed class UnionLayoutEmitter {
                 regions.Add(new IrUnionRegion(at, -1));
             } else if (field.Nested != null && field.Nested.ReferenceCount > 0) {
                 if (field.Kind == StructLeafKind.Union) {
-                    int child = this._addNode(UnionCaseSymbol.UnionOf(field.Type).Fqn(), field.Nested);
+                    int child = this._addNode(LayoutKey.Of(field.Type), field.Nested);
                     regions.Add(new IrUnionRegion(at, child));
                 } else {
                     this._collect(field.Nested.StructFields, at, regions);

@@ -1,40 +1,99 @@
 namespace Z42.Symbols;
 
 using Std.Collections;
+using Std.Threading;
 using Z42.IR;
 
 internal sealed class UnionLayoutBuilder {
     private StrMap _complete = new StrMap();
+    private object _gate = MonitorNative.New();
     private List<string> _active = new List<string>();
     internal string Error;
 
-    internal UnionStorageLayout Build(Z42ClassType owner) {
+    internal UnionStorageLayout Build(Z42Type type) {
         this.Error = "";
-        return this._layoutValue(owner);
+        return this._layoutValue(type);
     }
 
-    private UnionStorageLayout _layoutValue(Z42ClassType owner) {
-        if (owner.GenericParamCount != 0) { return null; }
-        string key = owner.Fqn();
+    internal UnionStorageLayout BuildClosed(Z42InstantiatedType type) {
+        // CU emission shares the package symbol table.
+        MonitorNative.Enter(this._gate);
+        try { return this.Build(type); }
+        finally { MonitorNative.Exit(this._gate); }
+    }
+
+    private UnionStorageLayout _layoutValue(Z42Type type) {
+        var instance = type as Z42InstantiatedType;
+        Z42ClassType owner = instance == null ? type as Z42ClassType : instance.Def;
+        if (owner == null || (instance == null && owner.GenericParamCount != 0)) { return null; }
+        if (instance != null && (instance.ArgCount != owner.GenericParamCount
+            || !this._canExpand(instance))) { return null; }
+        string key = LayoutKey.Of(type);
         var cached = this._complete.Get(key) as UnionStorageLayout;
         if (cached != null) { return cached; }
-        int cycle = this._active.IndexOf(key);
-        if (cycle >= 0) {
-            if (this.Error == "") {
-                string path = "";
-                for (int i = cycle; i < this._active.Count; i = i + 1) { path = path + this._active[i] + " -> "; }
-                this.Error = "inline value cycle: " + path + key;
-            }
-            return null;
-        }
+        if (this._layoutCycle(key)) { return null; }
         this._active.Add(key);
-        UnionStorageLayout layout = owner.UnionCases == null ? this._layoutStruct(owner) : this._layoutUnion(owner);
+        ClassArgsMap arguments = instance == null ? null : new ClassArgsMap(instance);
+        UnionStorageLayout layout = owner.UnionCases == null
+            ? this._layoutStruct(owner, arguments) : this._layoutUnion(owner, arguments);
         this._active.RemoveAt(this._active.Count - 1);
         if (layout != null) { this._complete.Put(key, layout); }
         return layout;
     }
 
-    private UnionStorageLayout _layoutUnion(Z42ClassType owner) {
+    private bool _layoutCycle(string key) {
+        int cycle = this._active.IndexOf(key);
+        if (cycle < 0) { return false; }
+        if (this.Error == "") {
+            string path = "";
+            for (int i = cycle; i < this._active.Count; i = i + 1) { path = path + this._active[i] + " -> "; }
+            this.Error = "inline value cycle: " + path + key;
+        }
+        return true;
+    }
+
+    // A repeated definition may still terminate after substituting different
+    // arguments. Bound the size of a growing expansion before rendering its key.
+    private bool _canExpand(Z42InstantiatedType type) {
+        int remainingNodes = 4096;
+        if (this._active.Count < 256 && UnionLayoutBuilder._closedWithin(type, 100, ref remainingNodes)) {
+            return true;
+        }
+        if (this.Error == "") { this.Error = "generic value layout does not have a bounded closed expansion"; }
+        return false;
+    }
+
+    private static bool _closedWithin(Z42Type type, int depth, ref int remaining) {
+        if (depth < 0 || remaining == 0) { return false; }
+        remaining = remaining - 1;
+        if (type == null || type is Z42GenericParamType || type is Z42UnknownType || type is Z42ErrorType) { return false; }
+        if (type is Z42InstantiatedType) {
+            var instance = type as Z42InstantiatedType;
+            return UnionLayoutBuilder._argsWithin(instance.TypeArgs, instance.ArgCount, depth, ref remaining);
+        }
+        if (type is Z42InstantiatedInterfaceType) {
+            var instance = type as Z42InstantiatedInterfaceType;
+            return UnionLayoutBuilder._argsWithin(instance.TypeArgs, instance.ArgCount, depth, ref remaining);
+        }
+        if (type is Z42ArrayType) {
+            return UnionLayoutBuilder._closedWithin((type as Z42ArrayType).Elem, depth - 1, ref remaining);
+        }
+        if (type is Z42FuncType) {
+            var signature = type as Z42FuncType;
+            return UnionLayoutBuilder._closedWithin(signature.Ret, depth - 1, ref remaining)
+                && UnionLayoutBuilder._argsWithin(signature.ParamTypes, signature.ParamCount, depth, ref remaining);
+        }
+        return true;
+    }
+
+    private static bool _argsWithin(Z42Type[] args, int count, int depth, ref int remaining) {
+        for (int i = 0; i < count; i = i + 1) {
+            if (!UnionLayoutBuilder._closedWithin(args[i], depth - 1, ref remaining)) { return false; }
+        }
+        return true;
+    }
+
+    private UnionStorageLayout _layoutUnion(Z42ClassType owner, ClassArgsMap arguments) {
         int count = owner.UnionCases.Length;
         if (count == 0) { return null; }
         int tagBytes = count <= 256 ? 1 : (count <= 65536 ? 2 : 4);
@@ -44,7 +103,7 @@ internal sealed class UnionLayoutBuilder {
         bool complete = true;
         foreach (var branch in owner.UnionCases) {
             if (branch == null) { return null; }
-            UnionPayloadLayout payload = this._layoutFields(branch.Signature.ParamTypes, branch.Signature.ParamCount);
+            UnionPayloadLayout payload = this._layoutFields(branch.Signature.ParamTypes, branch.Signature.ParamCount, arguments);
             if (payload == null) {
                 complete = false;
                 continue;
@@ -60,21 +119,22 @@ internal sealed class UnionLayoutBuilder {
         return new UnionStorageLayout((int)size, align, tagBytes, payloadOffset, cases);
     }
 
-    private UnionStorageLayout _layoutStruct(Z42ClassType owner) {
+    private UnionStorageLayout _layoutStruct(Z42ClassType owner, ClassArgsMap arguments) {
         var types = new Z42Type[owner.OwnFieldCount];
         for (int i = 0; i < types.Length; i = i + 1) { types[i] = StructLayout.OwnFieldStorageType(owner, i); }
-        UnionPayloadLayout fields = this._layoutFields(types, types.Length);
+        UnionPayloadLayout fields = this._layoutFields(types, types.Length, arguments);
         return fields == null ? null : new UnionStorageLayout(fields);
     }
 
-    private UnionPayloadLayout _layoutFields(Z42Type[] types, int count) {
+    private UnionPayloadLayout _layoutFields(Z42Type[] types, int count, ClassArgsMap arguments) {
         var fields = new UnionStorageField[count];
         long size = 0L;
         int align = 1;
         bool complete = true;
         for (int i = 0; i < count; i = i + 1) {
             int fieldAlign = 1;
-            UnionStorageField field = this._layoutField(types[i], ref fieldAlign);
+            Z42Type type = arguments == null ? types[i] : TypeSubst.Apply(types[i], arguments);
+            UnionStorageField field = this._layoutField(type, ref fieldAlign);
             if (field == null) {
                 complete = false;
                 continue;
@@ -99,7 +159,7 @@ internal sealed class UnionLayoutBuilder {
         if (type is Z42InstantiatedType) { owner = (type as Z42InstantiatedType).Def; }
         int prim = owner == null ? PrimModel.Code(type.CanonName()) : owner.PrimCode();
         if (owner != null && (owner.UnionCases != null || (owner.IsStruct && prim < 0))) {
-            UnionStorageLayout nested = this._layoutValue(owner);
+            UnionStorageLayout nested = this._layoutValue(type);
             if (nested == null) { return null; }
             align = nested.Align;
             int kind = owner.UnionCases == null ? StructLeafKind.Struct : StructLeafKind.Union;

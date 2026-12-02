@@ -28,6 +28,18 @@ public sealed class IrGenTypeEmitter {
         IrClassDesc storage = layout.ReferenceCount > 0 || layout.Size <= 8
             ? this._opaqueUnionDesc(name, layout) : this._g._classDescB._instLayoutDesc(name);
         if (storage == null) { return; }
+        this._addUnionDesc(name, layout, storage);
+    }
+
+    internal void EmitUnionInstance(string name, Z42Type type) {
+        UnionStorageLayout layout = UnionStorageLayout.For(type);
+        if (layout == null || !layout.SupportsInlineStorage()) { return; }
+        IrClassDesc storage = layout.ReferenceCount > 0 || layout.Size <= 8
+            ? this._opaqueUnionDesc(name, layout) : this._g._classDescB._instLayoutDesc(name);
+        if (storage != null) { this._addUnionDesc(name, layout, storage); }
+    }
+
+    private void _addUnionDesc(string name, UnionStorageLayout layout, IrClassDesc storage) {
         storage.Name = PackedUnion.StorageName(name);
         storage.Visibility = 1;
         storage.Flags2 = storage.Flags2 | 4;
