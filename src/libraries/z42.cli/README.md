@@ -12,13 +12,13 @@ CLI argv 解析器 — flag / option / positional + auto `-h/--help` 文本生�
 | `src/ArgParser.z42`   | `Std.Cli.ArgParser` — 注册 + Parse + HelpText |
 | `src/ParseResult.z42` | `Std.Cli.ParseResult` — GetFlag / GetOption / GetPositional / ShowHelp |
 | `src/CliException.z42`| `Std.CliException`（未知 flag / 缺 value / 缺 positional） |
-| `src/SubcommandRouter.z42` | `Std.Cli.SubcommandRouter` + `SubcommandMatch` — git/cargo 风格 `Add(name, desc, ArgParser)`（叶子）+ `AddRouter(name, desc, child)`（嵌套）+ `Match(argv)`（单层）/ `Resolve(argv)`（嵌套，逐层下钻）派发；`HelpText()` 该层帮助 |
+| `src/SubcommandRouter.z42` | `Std.Cli.SubcommandRouter` + `SubcommandMatch` — git/cargo 风格 `Add(name, desc, ArgParser)`（叶子）+ `AddRouter(name, desc, child)`（嵌套）+ `Match(argv)`（单层）/ `Resolve(argv)`（嵌套，逐层下钻）派发；`HelpText()` 该层帮助（USAGE / COMMANDS / FLAGS） |
 | `src/Command.z42` / `src/Command.Params.z42` / `src/Command.Bind.z42` | `Std.Cli.Command` — 声明式命令：`AddCommand` 搭层级、`Invoke(argv)` 解析 + 绑定 + 执行；参数表（字段 + 挂上的对象）的声明与绑定 |
 | `src/Option.z42` / `src/Argument.z42` | 参数层最基础的对象：声明 + 解析后的 `Value` / `IsSet`（`AddOption(option)` / `AddArgument(argument)`） |
 | `src/CliOption.z42` | `CliOption<T>` / `CliArgument<T>` — `AddOption<T>` / `AddArgument<T>` 返回的强类型句柄 |
 | `src/CommandAttributes.z42` | `OptionAttribute` / `ArgumentAttribute`（字段写法；全部状态走命名实参） |
 | `src/_ParamType.z42` | 值类型规则：类型类别 / 默认值 / choices / 取值转换 / kebab-case（内部） |
-| `src/CommandResolution.z42` | `Std.Cli.CommandResolution` — `Resolve` 的三态结果（`IsMatch`/`IsHelp`/`IsUnknown` + `Path`/`Result`/`HelpText`/`ErrorMessage`）|
+| `src/CommandResolution.z42` | `Std.Cli.CommandResolution` — `Resolve` 的互斥结果（`IsMatch`、`IsHelp`、`IsUnknown`、`IsVersion`）|
 
 ## 入口点
 公开 API 的完整签名见 [reference 包页](../../../docs/reference/src/stdlib/cli.md)（由源码 doc 注释生成）。
@@ -185,6 +185,10 @@ ParseResult r = res.Result();  // 叶子解析结果
 - 任一 router 层未知 token → `IsUnknown()`，带该层帮助。
 - 叶子 option 级错误（未知 flag / 缺 value）仍抛 `CliException`，`Resolve` 不吞 —— 消费端 try/catch。
 - 单层场景用 `Match` / `SubcommandMatch`。
+
+分组帮助列出命令的用法和 `COMMANDS`。声明默认动作后，`USAGE` 也显示直接调用默认动作的写法。
+`EnableVersion()` 在当前路由层启用 `-V` / `--version`。应用处理 `IsVersion()` 并输出自身版本，
+子命令可继续使用同名选项。
 
 ## 支持的 argv 形式
 

@@ -445,6 +445,11 @@ public partial class ArgParser {
         return s;
     }
 
+    internal bool UsesOptionName(string longName, string shortName) {
+        return this.FindFlagByLong(longName) >= 0 || this.FindOptionByLong(longName) >= 0 ||
+            this.FindFlagByShort(shortName) >= 0 || this.FindOptionByShort(shortName) >= 0;
+    }
+
     private int FindFlagByLong(string nameIn) {
         string name = this.CanonicalLong(nameIn);
         int i = 0;
