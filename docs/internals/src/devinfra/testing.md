@@ -91,6 +91,7 @@ layout 检查同样按 workspace 的声明包名识别产物 owner，允许成�
 ./xtask test e2e --mode interp         # 只一种模式
 ./xtask test e2e --dir cross-zpkg      # 只跑一个类别
 ./xtask test e2e --file <name>         # 只跑一个用例（名字或路径子串）
+./xtask test e2e --dir multi-exe --file two_mains  # 按目录名精确选择夹具
 ./xtask test e2e --no-rebuild          # 跳过重建波
 ./xtask test e2e --shard k/n --jobs 4  # CI 分片 + 并行
 ./xtask build test                     # 只重生 golden .zbc，不跑
@@ -122,10 +123,11 @@ interface dispatch、`using` 的跨包 namespace 解析、同名 namespace 冲�
 
 **multi-exe**（同级 `multi-exe/<name>/`）每个目录需要一个项目清单，且至少声明两个名称不同的
 `[[exe]]` 目标。工程编译一次，实际的 `.zpkg` 文件须与声明逐一对应，再按产物路径排序执行。
+对这两个类别，`--file <name>` 精确匹配夹具目录名；找不到时在构建前返回 2。
 这两套夹具都要求每个运行进程退出码为 0，提供 `expected_output.txt` 时 stdout + stderr 必须完全一致；
 输出相同也不能掩盖非零退出码。期望编译失败的 cross-zpkg 用例只检查构建失败与诊断，不进入运行阶段。
 构建与临时 libs 的共用助手位于 `scripts/src/common/harness/fixture_build.z42`；cross 波次保持包间依赖顺序，
-波内并发独立夹具。multi-exe 开跑前通过真实退出 0 / 7 的程序自检两个 runner，并检查 project.name 的产物选择。
+波内并发独立夹具。完整 multi-exe 套件在开跑前用真实退出 0 / 7 的程序自检两个 runner，并检查 project.name 的产物选择。
 
 ### stdlib `[Test]`
 

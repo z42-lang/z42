@@ -65,7 +65,7 @@ class TestE2eCommand : Command {
     [Option(help: "skip rebuild before run")] public bool NoRebuild;
     [Option(help: "regen goldens only — skip z42c+stdlib rebuild (consume bootstrap output)")] public bool NoBuild;
     [Option(help: "run only src/tests/<cat> (e.g. classes, cross-zpkg)")] public string Dir = "";
-    [Option(help: "run one case (name or source-path substring)")] public string File = "";
+    [Option(help: "golden name or source-path substring; exact fixture name with --dir cross-zpkg or multi-exe")] public string File = "";
     [Option(help: "execution mode (default: both)", choices: new string[]{ "interp", "jit" })] public string Mode = "";
     [Option(help: "parallel jobs")] public string Jobs = "";
     [Option(help: "k/n: run shard k of n golden cases (for parallel CI)")] public string Shard = "";
