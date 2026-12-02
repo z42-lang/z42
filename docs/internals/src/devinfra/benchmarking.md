@@ -116,7 +116,7 @@ PR 新增或改名的基准在 base 无对应 ⇒ 信息性 skip。
 ```
 
 `--base-driver` / `--pr-driver` 可显式指定；默认取对应 libs 下的 `z42c.driver.zpkg`。
-每轮按 head、base 顺序启动独立 xtask 捕获进程，避免仓库根与工具探测缓存跨树复用。
+两侧各自启动独立 xtask 捕获进程，避免仓库根与工具探测缓存跨树复用。首轮先采 PR，之后逐轮交换先跑的一侧。
 首轮无可疑项直接通过；否则两侧各重采两轮，再由 `--micro-diff` 判定。捕获失败立即返回其退出码，
 结果缺失或判定输入错误不会按“无回归”放行；报告仍写入 `artifacts/reports/benches/micro-*.json`。
 
@@ -128,6 +128,23 @@ PR 新增或改名的基准在 base 无对应 ⇒ 信息性 skip。
 
 CI 将相同数据写入 step summary，并随 A/B artifact 上传执行报告。本地读取同一 JSON 即可复现诊断；生成报告不改变捕获次序、owner 范围、复测次数或阈值。
 该命令通过仓库的 `.github/ci/xtask` 入口运行当前 xtask，须先准备本树的种子 SDK 与 xtask 产物。
+
+### 离线复算
+
+从 CI 下载 `bench-ab-results`，在附件的 `reports/benches/` 目录核对
+`micro-execution.json` 中实际捕获的轮次和包范围。从仓库根目录运行以下命令，
+可用现有采样复算三轮判定，无需重新构建两侧工具链或触发 CI。
+
+```bash
+report=/absolute/path/to/bench-ab-results/reports/benches
+./xtask bench --micro-diff --threshold-time 0.15 \
+    --baseline "$report/micro-base.json,$report/micro-base-r2.json,$report/micro-base-r3.json" \
+    --current "$report/micro-pr.json,$report/micro-pr-r2.json,$report/micro-pr-r3.json"
+```
+
+只采一轮时传两份首轮文件，所得可疑项用于判断是否需要复测。有第四轮时，按硬门禁的确认窗口传第 2–4 轮。
+评估其他阈值时，先用首轮文件比较可疑项，再核对两侧后续轮次是否覆盖这些条目。原阈值下没有触发复测的
+运行或包缺少后续数据，这些新增可疑项的最终结论仍待测量。
 
 ### 两侧必须同形捕获（e2e 与 micro 同一条规则）
 
@@ -253,9 +270,9 @@ k = 3 与单侧 95% 这两个参数的依据。实测（本机 macOS/arm64，`be
 **为什么 micro 不按 benchmark 名过滤重采**：`bench stdlib --filter` 过滤的是**文件名**而不是
 benchmark 名，要按名重采就得新造一层 benchmark → 文件的映射——映射错了是**静默少测**（门禁变瞎），
 而整轮重采最坏只是多花时间。宁可多做，不可漏。
-接口上 `--micro-diff --current a,b,c --baseline x,y,z` **两侧轮数必须相等**（不等 = 用法错误
-exit 2，不是「没有回归」）；某条 benchmark 没有出现在**每一轮**里 ⇒ 打警告并**排除出门禁**
-（来来去去的条目不构成回归证据，静默丢弃则是门禁变瞎的老路）。
+离线 `--micro-diff` 要求两侧轮数相等，轮数不同时返回 2。它会提示并排除未覆盖每一轮的条目。
+硬门禁 `--micro-ab` 还要求首轮每个可疑项在所有复测轮和确认轮中都有两侧有效数据，
+缺少任一必需数据即返回 2。
 
 ## 6. 噪声底与阈值（改阈值前必须先读）
 
