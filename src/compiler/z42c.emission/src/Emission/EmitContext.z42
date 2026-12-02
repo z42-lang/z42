@@ -768,6 +768,13 @@ public sealed class EmitContext {
     public int    CurBreakFinFloor() { return this.BreakFinFloor[this.LoopDepth - 1]; }
     public int    CurContFinFloor()  { return this.ContFinFloor[this.LoopDepth - 1]; }
 
+    internal ITypeParamMap UnionTypeArgs;
+    internal Z42Type ConcreteUnionType(Z42Type type) {
+        if (this.UnionTypeArgs == null || !(type is Z42InstantiatedType)
+            || UnionCaseSymbol.UnionOf(type) == null || IfaceSlotKeys.IsClosed(type)) { return type; }
+        return TypeSubst.Apply(type, this.UnionTypeArgs);
+    }
+
     // Z42Type → IrType 标签（z42c.ir 是无依赖叶子不能引用 Z42Type，故映射在 semantics 侧）。
     public int ToIrType(Z42Type t) {
         if (t is Z42VoidType) { return IrType.Void; }
@@ -784,7 +791,7 @@ public sealed class EmitContext {
         }
         if (t is Z42ArrayType) { return IrType.Ref; }
         if (t is Z42InstantiatedType && UnionCaseSymbol.UnionOf(t) != null) {
-            return UnionStorageLayout.WideFor(t) == null ? IrType.I64 : IrType.Ref;
+            return UnionStorageLayout.WideFor(this.ConcreteUnionType(t)) == null ? IrType.I64 : IrType.Ref;
         }
         // Interface / InstantiatedType / GenericParam / Error / func → Unknown(0x00)
         // 镜像 C# ToIrType: only PrimType/ClassType/ArrayType/OptionType/NullType→Ref；
