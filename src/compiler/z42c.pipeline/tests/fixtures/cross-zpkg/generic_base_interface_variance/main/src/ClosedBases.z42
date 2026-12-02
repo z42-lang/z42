@@ -1,6 +1,8 @@
+namespace VarianceCases.ClosedBases;
+
 using ClosedBaseVariance;
 
-void Main() {
+void CheckClosedBases() {
     DualSink dual = new DualSink();
     ISink<Cat> exact = dual;
     Assert.Equal("cat", exact.Put(new Cat()));
