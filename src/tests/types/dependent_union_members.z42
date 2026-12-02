@@ -1,0 +1,137 @@
+namespace DependentUnionMembers;
+
+union Value<T> { Empty, Present(T) }
+
+class Item {
+    internal int Id;
+    internal Item(int id) { Id = id; }
+}
+
+class Watch { internal WeakHandle Weak; }
+
+class Cache<T> {
+    internal int Neighbor;
+    internal Value<T> Direct;
+    internal Value<T> Current { get; set; }
+}
+
+struct Slot<T> {
+    internal byte Marker;
+    internal Value<T> Direct;
+    internal Value<T> Current { get; set; }
+}
+
+struct Envelope {
+    internal long Prefix;
+    internal Slot<Item> Slot;
+    internal string Neighbor;
+}
+
+class Holder { internal Envelope Envelope; }
+
+void RequireItem(Value<Item> value, int id) {
+    if (value is Value.Present(item)) { Assert.Equal(id, item.Id); }
+    else { Assert.True(false); }
+}
+
+void CheckPacked() {
+    var cache = new Cache<int>();
+    Assert.True(cache.Direct is Value.Empty);
+    Assert.True(cache.Current is Value.Empty);
+    cache.Neighbor = 13;
+    cache.Direct = Value<int>.Present(19);
+    cache.Current = Value<int>.Present(23);
+    Assert.True(cache.Direct is Value.Present(19));
+    Assert.True(cache.Current is Value.Present(23));
+    Assert.Equal(13, cache.Neighbor);
+    var slot = new Slot<int>();
+    Assert.True(slot.Direct is Value.Empty);
+    slot.Marker = 31;
+    slot.Direct = cache.Direct;
+    slot.Current = cache.Current;
+    var copy = slot;
+    slot.Current = Value<int>.Present(29);
+    Assert.True(copy.Current is Value.Present(23));
+    Assert.Equal(31, (int)copy.Marker);
+}
+
+void CheckWide() {
+    var cache = new Cache<long>();
+    cache.Direct = Value<long>.Present(0x100000000L);
+    cache.Current = cache.Direct;
+    var snapshot = cache.Current;
+    cache.Current = Value<long>.Empty;
+    Assert.True(snapshot is Value.Present(0x100000000L));
+    var slot = new Slot<long>();
+    slot.Direct = snapshot;
+    slot.Current = slot.Direct;
+    Assert.True(slot.Current is Value.Present(0x100000000L));
+}
+
+void FillCache(Cache<Item> cache, Watch watch) {
+    var item = new Item(41);
+    watch.Weak = WeakHandle.MakeWeak(item);
+    cache.Direct = Value<Item>.Present(item);
+    cache.Current = cache.Direct;
+}
+
+void RequireCache(Cache<Item> cache) { RequireItem(cache.Current, 41); }
+
+void FillHolder(Holder holder, Watch watch) {
+    var item = new Item(67);
+    watch.Weak = WeakHandle.MakeWeak(item);
+    var envelope = new Envelope();
+    envelope.Prefix = 97L;
+    envelope.Slot.Current = Value<Item>.Present(item);
+    envelope.Neighbor = "retained";
+    holder.Envelope = envelope;
+}
+
+void RequireHolder(Holder holder) { RequireItem(holder.Envelope.Slot.Current, 67); }
+
+void FillArray(Slot<Item>[] slots, Watch watch) {
+    var item = new Item(83);
+    watch.Weak = WeakHandle.MakeWeak(item);
+    slots[0].Direct = Value<Item>.Present(item);
+    slots[0].Current = slots[0].Direct;
+}
+
+void RequireArray(Slot<Item>[] slots) { RequireItem(slots[1].Direct, 83); RequireItem(slots[1].Current, 83); }
+
+void CheckGC() {
+    var watch = new Watch();
+    var cache = new Cache<Item>();
+    FillCache(cache, watch);
+    cache.Direct = Value<Item>.Empty;
+    GC.ForceCollect();
+    RequireCache(cache);
+    cache.Current = Value<Item>.Empty;
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) == null);
+
+    var holder = new Holder();
+    FillHolder(holder, watch);
+    GC.ForceCollect();
+    RequireHolder(holder);
+    holder.Envelope.Slot.Current = Value<Item>.Empty;
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) == null);
+    Assert.Equal(97L, holder.Envelope.Prefix);
+    Assert.Equal("retained", holder.Envelope.Neighbor);
+
+    var slots = new Slot<Item>[2];
+    FillArray(slots, watch);
+    Array.CopyRange(slots, 0, slots, 1, 1);
+    Array.Clear(slots, 0, 1);
+    GC.ForceCollect();
+    RequireArray(slots);
+    Array.Clear(slots, 1, 1);
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) == null);
+}
+
+void Main() {
+    CheckPacked();
+    CheckWide();
+    CheckGC();
+}

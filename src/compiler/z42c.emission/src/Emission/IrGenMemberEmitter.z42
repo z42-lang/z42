@@ -144,6 +144,15 @@ public sealed class IrGenMemberEmitter {
         // 此前拼 `c.Name + ".get_X"` 且只查本 CU model、查不到就静默跳过 ⇒ `class Box` 与 `class Box<T>`
         // 同包时，`Box<T>` 的计算属性 / 索引器一个字节都不发，运行期才 `function Box$1<int>.get_X not found`。
         SemanticModel bodyM = g.SpecBodyModel != null ? g.SpecBodyModel : model;
+        var property = owner.Fields.Get(pd.Name) as FieldSymbol;
+        Z42Type concreteUnion = null;
+        if (PackedUnion.IsDependentField(owner, property)) {
+            if (g.SpecInstName == "") { return; }
+            var instance = g.Layouts.PreparedUnionHost(g.SpecInstName);
+            if (instance == null) { return; }
+            concreteUnion = TypeSubst.Apply(property.FieldType, new ClassArgsMap(instance));
+            g.NoteUnionInstance(concreteUnion);
+        }
         bool pdExtern = Mod.Has(pd.ModFlags, Mod.Extern);
         bool pdStatic = Mod.Has(pd.ModFlags, Mod.Static);
         // add-accessor-visibility：访问器可见性进 IR（供反射 + 跨包访问控制）。此前 auto-prop / 计算体
@@ -195,11 +204,10 @@ public sealed class IrGenMemberEmitter {
             // add-static-properties：静态后备是静态字段 → 桩发 static_get/set，须 FQ 名（同 __static_init__ 的 StaticSet）。
             if (pdStatic) { backing = this._irOwner(c) + "." + backing; }
             string getIrNm = this._irOwner(c) + ".get_" + pd.Name;
-            string retNm = g._classDescB._typeFieldName(pd.Type, c.TypeParams);
+            string retNm = concreteUnion == null ? g._classDescB._typeFieldName(pd.Type, c.TypeParams) : LayoutKey.Of(concreteUnion);
             int retTag = IrGenFacts._irTypeTag(pd.Type);
-            FieldSymbol property = owner.Fields.Get(pd.Name) as FieldSymbol;
-            Z42Type union = property != null && UnionCaseSymbol.UnionOf(property.FieldType) != null
-                ? property.FieldType : null;
+            Z42Type union = concreteUnion;
+            if (union == null && property != null && UnionCaseSymbol.UnionOf(property.FieldType) != null) { union = property.FieldType; }
             IrFunction ag = union == null
                 ? g._stubE._emitAutoPropGetter(getIrNm, backing, retNm, retTag, pdStatic, pd.Span.Line)
                 : g._stubE._emitUnionAutoProperty(getIrNm, owner, backing, union, retNm, pdStatic, false, pd.Span.Line);

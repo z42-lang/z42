@@ -200,7 +200,10 @@ public sealed class IrGen {
     //      （实测 `GBox<int>` 构造 2 次、`GBox<string>` 构造 3 次，两边都读出 5）。
     public bool InstNeedsOwnBody(string instName) {
         if (this.Layouts != null && this.Layouts.InstDiffersFromDef(instName)) { return true; }
-        return this.Layouts != null && IrGen.DefHasStaticState(this.Layouts.OwnerOf(instName));
+        if (this.Layouts == null) { return false; }
+        Z42ClassType owner = this.Layouts.OwnerOf(instName);
+        return (this._symbols.FirstUnionDeclaration != null && PackedUnion.HasDependentFields(owner))
+            || IrGen.DefHasStaticState(owner);
     }
 
     // 泛型定义是否带**静态状态**（静态字段 / 静态属性后备 / 静态构造器）。
