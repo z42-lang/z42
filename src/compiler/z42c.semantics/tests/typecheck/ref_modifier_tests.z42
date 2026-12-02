@@ -89,14 +89,16 @@ void test_instantiated_interface_ref_argument_requires_exact_storage_type() {
     string same = src + " void Run(IWriter<int> writer, int value) { writer.Write(ref value); }";
     Assert.Equal(0, SemanticDump.ErrorCount(same));
     string wrong = src + " void Run(IWriter<int> writer, string value) { writer.Write(ref value); }";
-    Assert.Equal(1, SemanticDump.ErrorCount(wrong));
-    Assert.Equal("E0402", SemanticDump.FirstErrorCode(wrong));
+    var wrongDiags = FrontEnd.Check(wrong, "<input>", null).Diags;
+    Assert.Equal(1, wrongDiags.ErrorCount());
+    Assert.Equal("E0402", wrongDiags.Get(0).Code);
 }
 
 [Test]
 void test_ref_storage_rejects_implicit_value_conversions() {
     string src = "void Write(ref long value) { value = 17; } "
         + "void Run() { int value = 3; Write(ref value); }";
-    Assert.Equal(1, SemanticDump.ErrorCount(src));
-    Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+    var srcDiags = FrontEnd.Check(src, "<input>", null).Diags;
+    Assert.Equal(1, srcDiags.ErrorCount());
+    Assert.Equal("E0402", srcDiags.Get(0).Code);
 }

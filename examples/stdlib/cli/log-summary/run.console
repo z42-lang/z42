@@ -1,0 +1,43 @@
+# ANCHOR: success
+$ z42 run -- events.txt
+{"level":"ERROR","count":2}
+$ z42 run -- --level WARN events.txt
+{"level":"WARN","count":1}
+# ANCHOR_END: success
+# ANCHOR: help
+$ z42 run -- --help
+log-summary — Count log entries by level
+
+USAGE:
+    log-summary [OPTIONS] <input>
+
+FLAGS:
+    -h, --help    Print this help and exit
+
+OPTIONS:
+    -l, --level <level>    level to count {ERROR|WARN|INFO}  [default: ERROR]
+
+ARGS:
+    <input>    path to the UTF-8 log file
+
+# ANCHOR_END: help
+# ANCHOR: errors
+$ z42 run -- --level BAD events.txt
+log-summary: invalid value 'BAD' for '--level' (choose from ERROR | WARN | INFO)
+[exit: 2]
+$ z42 run -- missing.txt
+Could not find file 'missing.txt'.
+[exit: 1]
+# ANCHOR_END: errors
+# ANCHOR: tests
+$ cd counter
+$ z42 test --name counter
+
+── test target: counter ──
+compiled: [..]
+compiled: [..]
+  PASS LogSummary.Counter.Tests.CountsOnlyMatchingLines
+  PASS LogSummary.Counter.Tests.EmptyInputReturnsZero
+
+  Result: 2 passed, 0 failed, 0 skipped
+# ANCHOR_END: tests

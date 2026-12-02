@@ -14,7 +14,7 @@ benchmark 基础设施回答一个问题：**这次改动让 z42 变慢了吗？
 |---|---|---|---|---|
 | **z42 e2e** | hyperfine + 自建 harness | `src/benches/scenarios/` + `xtask bench` | 整程序 wall-clock（VM 启动 + stdlib 加载 + 执行），ms 级 | ✅ 硬门禁（只测 `--tier gate`）|
 | **z42 micro** | `[Benchmark]` + `Std.Harness.Bencher`（z42b 派发）| 各 lib 的 `benches/*_bench.z42` | 单操作（`String.Replace` / `SortedSet.Add` …），ns 级 | ✅ 硬门禁（`bench --micro-diff` + 可疑即复测）|
-| **Rust micro** | criterion | `src/runtime/benches/gc_cycle_bench.rs` | VM 内部热路径（GC cycle / minor / sweep / alloc）| ⚠️ **只打印、不判红**（仅 `src/runtime` 有非文档改动时才测）|
+| **Rust micro** | criterion | `src/runtime/benches/` | VM 内部热路径（GC cycle / minor / sweep / alloc / soft cap）| ⚠️ **只打印、不判红**（仅 `src/runtime` 有非文档改动时才测）|
 
 e2e 捕获全管线回归（启动开销 / dispatch / 整体吞吐）；micro 把回归定位到具体函数、守 stdlib 与编译器域热路径。
 `bench stdlib` 默认枚举两个 workspace 的基准；包的 `tests/` 是否采用独立编译器工程，不影响其 `benches/` 被发现。
@@ -346,7 +346,7 @@ criterion 层噪声底的实测（同一个 PR 的四次跑，**每次 base 与 
 跑内区间的规则都拦不住它**，只有把阈值抬到跑间漂移之上，或者拿到跑间离散度。
 **要重新硬门禁，前提是先把它的跑间漂移量出来，不是调阈值。**
 
-`smoke_bench.rs` 是纯 Rust sanity（不碰 VM），保留作「criterion 装置能跑」自检，不纳入门禁。
+`xtask check bench-vm` 用小型 Cargo 夹具验证目标发现、base/head 参数和退出码传播。
 
 ## 8. 改动面守卫：为什么是排除文档而不是列白名单
 

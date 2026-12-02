@@ -70,8 +70,9 @@ void test_target_typed_new_var_ok() {
 void test_target_typed_new_var_needs_type() {
     // var a = new()：目标类型不可推断 → E0437
     string src = "class C { } class D { void M() { var x = new(); } }";
-    Assert.Equal(1, SemanticDump.ErrorCount(src));
-    Assert.Equal("E0437", SemanticDump.FirstErrorCode(src));
+    var srcDiags = FrontEnd.Check(src, "<input>", null).Diags;
+    Assert.Equal(1, srcDiags.ErrorCount());
+    Assert.Equal("E0437", srcDiags.Get(0).Code);
 }
 
 [Test]
@@ -166,16 +167,18 @@ void test_error_break_outside_loop() {
 void test_error_ctor_too_many_args() {
     // 1 参 ctor 传 2 实参 → 无重载接受 → E0426（防 ManifestLoader 式 16→12 静默截断）
     string src = "class C { int x; C(int a) { this.x = a; } void M() { var c = new C(1, 2); } }";
-    Assert.Equal(1, SemanticDump.ErrorCount(src));
-    Assert.Equal("E0426", SemanticDump.FirstErrorCode(src));
+    var srcDiags = FrontEnd.Check(src, "<input>", null).Diags;
+    Assert.Equal(1, srcDiags.ErrorCount());
+    Assert.Equal("E0426", srcDiags.Get(0).Code);
 }
 
 [Test]
 void test_error_ctor_too_few_args() {
     // 1 参 ctor 传 0 实参（无默认）→ E0426
     string src = "class C { int x; C(int a) { this.x = a; } void M() { var c = new C(); } }";
-    Assert.Equal(1, SemanticDump.ErrorCount(src));
-    Assert.Equal("E0426", SemanticDump.FirstErrorCode(src));
+    var srcDiags = FrontEnd.Check(src, "<input>", null).Diags;
+    Assert.Equal(1, srcDiags.ErrorCount());
+    Assert.Equal("E0426", srcDiags.Get(0).Code);
 }
 
 [Test]
@@ -183,8 +186,9 @@ void test_error_ctor_too_few_args_static_ctor_not_counted() {
     // fix-ctor-init-silent-bugs：静态 ctor 不是可 `new` 的构造器。修前它被算作「接受 0 实参」⇒
     // 只有 `C(int)` 时 `new C()` 零诊断、静默零初始化（去掉静态 ctor 就会报）。
     string src = "class C { int x; static C() { } C(int a) { this.x = a; } void M() { var c = new C(); } }";
-    Assert.Equal(1, SemanticDump.ErrorCount(src));
-    Assert.Equal("E0426", SemanticDump.FirstErrorCode(src));
+    var srcDiags = FrontEnd.Check(src, "<input>", null).Diags;
+    Assert.Equal(1, srcDiags.ErrorCount());
+    Assert.Equal("E0426", srcDiags.Get(0).Code);
 }
 
 // ── 隐式 base() 与构造器继承（add-implicit-base-ctor-call）───────────────────────
@@ -192,8 +196,9 @@ void test_error_ctor_too_few_args_static_ctor_not_counted() {
 void test_implicit_base_requires_zero_arg_base_ctor() {
     // 派生类写了 ctor、没写 `: base(...)`，基类只有带参 ctor ⇒ E0469（C# CS7036）
     string src = "class B { public B(int x) { } } class D : B { public D() { } }";
-    Assert.Equal(1, SemanticDump.ErrorCount(src));
-    Assert.Equal("E0469", SemanticDump.FirstErrorCode(src));
+    var srcDiags = FrontEnd.Check(src, "<input>", null).Diags;
+    Assert.Equal(1, srcDiags.ErrorCount());
+    Assert.Equal("E0469", srcDiags.Get(0).Code);
 }
 
 [Test]

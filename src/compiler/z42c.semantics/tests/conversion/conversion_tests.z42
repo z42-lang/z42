@@ -140,23 +140,26 @@ void test_strict_projection() {   // PR2 收紧门：ExplicitNumeric 不再放�
 [Test]
 void test_gate_narrowing_nonconst_rejected() {
     string src = "class C { void M(int x) { byte b = x; } }";
-    Assert.Equal(1, SemanticDump.ErrorCount(src));
-    Assert.Equal("E0439", SemanticDump.FirstErrorCode(src));
+    var srcDiags = FrontEnd.Check(src, "<input>", null).Diags;
+    Assert.Equal(1, srcDiags.ErrorCount());
+    Assert.Equal("E0439", srcDiags.Get(0).Code);
 }
 
 [Test]
 void test_gate_long_to_int_nonconst_rejected() {
     string src = "class C { void M(long y) { int n = y; } }";
-    Assert.Equal(1, SemanticDump.ErrorCount(src));
-    Assert.Equal("E0439", SemanticDump.FirstErrorCode(src));
+    var srcDiags = FrontEnd.Check(src, "<input>", null).Diags;
+    Assert.Equal(1, srcDiags.ErrorCount());
+    Assert.Equal("E0439", srcDiags.Get(0).Code);
 }
 
 // 有损浮点（int→float，无常量例外）→ E0439。
 [Test]
 void test_gate_lossy_float_nonconst_rejected() {
     string src = "class C { void M(int x) { float f = x; } }";
-    Assert.Equal(1, SemanticDump.ErrorCount(src));
-    Assert.Equal("E0439", SemanticDump.FirstErrorCode(src));
+    var srcDiags = FrontEnd.Check(src, "<input>", null).Diags;
+    Assert.Equal(1, srcDiags.ErrorCount());
+    Assert.Equal("E0439", srcDiags.Get(0).Code);
 }
 
 // C# 常量在范围内例外：byte b = 48; 合法（0 错）。
@@ -170,8 +173,9 @@ void test_gate_const_in_range_ok() {
 [Test]
 void test_gate_const_out_of_range_rejected() {
     string src = "class C { void M() { byte b = 300; } }";
-    Assert.Equal(1, SemanticDump.ErrorCount(src));
-    Assert.Equal("E0439", SemanticDump.FirstErrorCode(src));
+    var srcDiags = FrontEnd.Check(src, "<input>", null).Diags;
+    Assert.Equal(1, srcDiags.ErrorCount());
+    Assert.Equal("E0439", srcDiags.Get(0).Code);
 }
 
 // 负常量在范围内例外：sbyte s = -1; 合法。

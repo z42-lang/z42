@@ -1,6 +1,14 @@
 using GenericBaseVariance;
+using VarianceCases.ClosedBases;
+using VarianceCases.ParentParameters;
 
 void Main() {
+    CheckConstructedBase();
+    CheckClosedBases();
+    CheckParentParameters();
+}
+
+void CheckConstructedBase() {
     ISource<Leaf<Cat>> source = new Source();
     ISource<Crate<Cat,int>> widened = source;
     Assert.True(widened.Read() is Leaf<Cat>);

@@ -13,6 +13,14 @@ void _selfcheckCrossFixtureDiscovery() {
         _gateAssert(_crossFixtureIssue(dir).Contains("main: missing"), "cross fixture reports a missing main manifest");
         Directory.Create(main);
         File.WriteAllText(Path.Join(main, "example.main.z42.toml"), "[project]\nname = \"example.main\"\n");
+        _gateAssert(String.Join(",", _e2eFixtureNames(dir, "")) == "main,target", "unfiltered fixtures retain sorted discovery");
+        _gateAssert(String.Join(",", _e2eFixtureNames(dir, "main")) == "main", "fixture selection keeps exactly the named directory");
+        foreach (var bad in new string[]{ "mai", "missing", "../main" }) {
+            bool rejected = false;
+            try { _e2eFixtureNames(dir, bad); }
+            catch (Exception e) { rejected = e.Message.Contains("no fixture named '" + bad + "'"); }
+            _gateAssert(rejected, "fixture selection rejects an unknown name: " + bad);
+        }
         _gateAssert(_crossFixtureIssue(dir).Length == 0, "cross fixture with manifests and no expected output is accepted");
         foreach (var marker in new string[]{ "expected_build_error.txt", "expected_build_warning.txt" }) {
             string path = Path.Join(dir, marker);
