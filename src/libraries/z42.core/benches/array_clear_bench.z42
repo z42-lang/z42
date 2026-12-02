@@ -113,3 +113,31 @@ void array_clear_triple_structs(Bencher b) {
         GC.KeepAlive(values);
     });
 }
+
+union ClearPayload { Empty, Text(string), Number(long) }
+union ClearPacket { Empty, Wrapped(ClearPayload, string) }
+
+struct UnionEntry {
+    internal int Marker;
+    internal ClearPacket Packet;
+    internal string Neighbor;
+}
+
+[Benchmark]
+void array_clear_embedded_union_structs(Bencher b) {
+    UnionEntry[] values = new UnionEntry[4096];
+    values[0].Marker = 7;
+    values[0].Packet = ClearPacket.Wrapped(ClearPayload.Number(42L), "keep");
+    b.iter(() => {
+        values[2048].Marker = 1;
+        values[2048].Packet = ClearPacket.Wrapped(ClearPayload.Text("payload"), "tag");
+        values[2048].Neighbor = "outside union";
+        Array.Clear<UnionEntry>(values, 1, values.Length - 1);
+        Assert.Equal(0, values[2048].Marker);
+        Assert.True(values[2048].Packet is ClearPacket.Empty);
+        Assert.True(values[2048].Neighbor == null);
+        Assert.Equal(7, values[0].Marker);
+        Assert.True(values[0].Packet is ClearPacket.Wrapped(ClearPayload.Number(42L), "keep"));
+        GC.KeepAlive(values);
+    });
+}

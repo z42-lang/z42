@@ -995,11 +995,26 @@ fn without_satb_bulk_clear_loses_the_unscanned_referents() {
     assert_eq!(run_bulk_reference_clear(false), 0);
 }
 
+fn reference_union_clear_plan() -> std::sync::Arc<crate::zpkg::ir::UnionLayoutDesc> {
+    use crate::zpkg::ir::{UnionLayoutDesc, UnionLayoutEntry, UnionLayoutNode};
+    std::sync::Arc::new(UnionLayoutDesc {
+        nodes: Box::new([UnionLayoutNode {
+            size: 16,
+            align: 8,
+            tag_bytes: 1,
+            reference_count: 1,
+            cases: vec![
+                Box::new([]) as Box<[UnionLayoutEntry]>,
+                Box::new([UnionLayoutEntry { offset: 8, slot: 0, child: None }]),
+            ].into_boxed_slice(),
+        }]),
+    })
+}
+
 #[test]
 fn clearing_inline_union_elements_preserves_active_references_during_a_major_snapshot() {
     use crate::object::{ArrayObj, ElemType, StructTypeLayout, STRUCT_REF_GCREF};
     use crate::object::value::ref_word;
-    use crate::zpkg::ir::{UnionLayoutDesc, UnionLayoutEntry, UnionLayoutNode};
     use std::sync::Arc;
 
     let heap = Heap::default();
@@ -1009,18 +1024,7 @@ fn clearing_inline_union_elements_preserves_active_references_during_a_major_sna
         size: 16,
         ref_offsets: Box::new([8]),
         ref_kinds: Box::new([STRUCT_REF_GCREF]),
-        union_layout: Some(Arc::new(UnionLayoutDesc {
-            nodes: Box::new([UnionLayoutNode {
-                size: 16,
-                align: 8,
-                tag_bytes: 1,
-                reference_count: 1,
-                cases: vec![
-                    Box::new([]) as Box<[UnionLayoutEntry]>,
-                    Box::new([UnionLayoutEntry { offset: 8, slot: 0, child: None }]),
-                ].into_boxed_slice(),
-            }]),
-        })),
+        union_layout: Some(reference_union_clear_plan()),
         ..Default::default()
     });
     let owner = ArrayObj::alloc_struct(&heap, ElemType::intern("$union.Test"), 2, layout);
@@ -1063,4 +1067,59 @@ fn clearing_inline_union_elements_preserves_active_references_during_a_major_sna
     heap.close_major_marking();
     heap.sweep_phase();
     assert!(!is_alive(&heap, &weak_active));
+}
+
+#[test]
+fn clearing_structs_with_embedded_unions_records_only_live_reference_slots() {
+    use crate::object::{ArrayObj, ElemType, EmbeddedUnion, StructTypeLayout, STRUCT_REF_GCREF};
+    use crate::object::value::ref_word;
+    use std::sync::Arc;
+
+    let heap = Heap::default();
+    heap.set_mode(GcMode::StwMarkSweep);
+    let _bound = Bound::to(&heap);
+    let layout = Arc::new(StructTypeLayout {
+        size: 32,
+        ref_offsets: Box::new([24]),
+        ref_kinds: Box::new([STRUCT_REF_GCREF]),
+        embedded_unions: Box::new([EmbeddedUnion {
+            offset: 8, first_ref: 1, plan: reference_union_clear_plan(),
+        }]),
+        ..Default::default()
+    });
+    let owner = ArrayObj::alloc_struct(&heap, ElemType::intern("EmbeddedUnionEntry"), 3, layout);
+    let Value::Array(array) = owner else { panic!("struct array") };
+    let _root = heap.pin_root(owner);
+    let active = obj(&heap, "Active");
+    let inactive = obj(&heap, "Inactive");
+    let ordinary = obj(&heap, "OrdinaryField");
+    let weak_active = heap.make_weak(&active).unwrap();
+    let weak_inactive = heap.make_weak(&inactive).unwrap();
+    let weak_ordinary = heap.make_weak(&ordinary).unwrap();
+
+    let mut image = [0; 32];
+    image[0] = 7;
+    array.borrow().write_struct_elem(0, &image, &[], &mut |_| {}).unwrap();
+    image[8] = 1;
+    array.borrow().write_struct_elem(1, &image, &[ordinary, active], &mut |_| {}).unwrap();
+    image[8] = 0;
+    image[16..24].copy_from_slice(&ref_word::encode(&inactive).unwrap().to_le_bytes());
+    array.borrow().write_struct_elem(2, &image, &[], &mut |_| {}).unwrap();
+
+    heap.open_major_cycle();
+    heap.snapshot_roots_into_mark_queue();
+    assert!(array.borrow().try_clear_elems(1, 2).unwrap());
+    heap.drain_mark_queue();
+    heap.close_major_marking();
+    heap.sweep_phase();
+
+    assert!(is_alive(&heap, &weak_active));
+    assert!(is_alive(&heap, &weak_ordinary));
+    assert!(!is_alive(&heap, &weak_inactive));
+    assert_eq!(array.borrow().struct_elem(0).unwrap().0[0], 7);
+    for i in 1..3 {
+        let (bytes, refs) = array.borrow().struct_elem(i).unwrap();
+        assert_eq!(bytes, [0; 32]);
+        assert_eq!(refs, [Value::Null; 2]);
+    }
 }
