@@ -9,6 +9,25 @@ public struct Entry(int Count, string Name) { }
 [Record]
 public struct ScalarEntry(int Count) { }
 
+[Record]
+public struct WideEntry(long First, long Second, long Third) { }
+
+[Benchmark]
+void array_clear_wide_structs(Bencher b) {
+    WideEntry[] values = new WideEntry[16384];
+    values[0] = new WideEntry(4L, 5L, 6L);
+    b.iter(() => {
+        values[8192] = new WideEntry(1L, 2L, 3L);
+        Array.Clear<WideEntry>(values, 1, values.Length - 1);
+        WideEntry cleared = values[8192];
+        Assert.Equal(0L, cleared.First);
+        Assert.Equal(0L, cleared.Second);
+        Assert.Equal(0L, cleared.Third);
+        Assert.Equal(4L, values[0].First);
+        GC.KeepAlive(values);
+    });
+}
+
 [Benchmark]
 void array_clear_small(Bencher b) {
     int[] values = new int[4];
