@@ -682,8 +682,13 @@ public sealed partial class ClassDescBuilder {
     }
 
     private string _embeddedFieldStorage(string layoutName, string fallback) {
-        if (layoutName == "" || this._g.Layouts == null || !this._g.Layouts.IsStructType(layoutName)
-            || !this._g.Layouts.LayoutOf(layoutName).HasTaggedReferences) { return fallback; }
+        if (layoutName == "" || this._g.Layouts == null || !this._g.Layouts.IsStructType(layoutName)) { return fallback; }
+        var host = this._g.Layouts.PreparedUnionHost(layoutName);
+        if (host != null && PackedUnion.HasDependentFields(host.Def)) {
+            this._g.NoteInstName(layoutName);
+            return this._g._qLayout(layoutName);
+        }
+        if (!this._g.Layouts.LayoutOf(layoutName).HasTaggedReferences) { return fallback; }
         Z42Type union = this._g.Layouts.UnionTypeOf(layoutName);
         if (union != null) { return PackedUnion.ValueStorageName(union); }
         return this._g._qLayout(layoutName);

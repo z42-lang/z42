@@ -7,6 +7,9 @@ using Std.Collections;
 public struct Entry(int Count, string Name) { }
 
 [Record]
+public struct ReferenceEntry(string First, string Second, string Third) { }
+
+[Record]
 public struct ScalarEntry(int Count) { }
 
 [Record]
@@ -71,6 +74,20 @@ void array_clear_structs(Bencher b) {
         Array.Clear<Entry>(values, 0, values.Length);
         Assert.Equal(0, values[8192].Count);
         Assert.True(values[8192].Name == null);
+        GC.KeepAlive(values);
+    });
+}
+
+[Benchmark]
+void array_clear_reference_structs(Bencher b) {
+    ReferenceEntry[] values = new ReferenceEntry[16384];
+    values[0] = new ReferenceEntry("keep", "keep", "keep");
+    b.iter(() => {
+        values[8192] = new ReferenceEntry("one", "two", "three");
+        Array.Clear<ReferenceEntry>(values, 1, values.Length - 1);
+        ReferenceEntry cleared = values[8192];
+        Assert.True(cleared.First == null && cleared.Second == null && cleared.Third == null);
+        Assert.Equal("keep", values[0].First);
         GC.KeepAlive(values);
     });
 }

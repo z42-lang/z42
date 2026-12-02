@@ -55,12 +55,16 @@ internal sealed class UnionLayoutBuilder {
     // A repeated definition may still terminate after substituting different
     // arguments. Bound the size of a growing expansion before rendering its key.
     private bool _canExpand(Z42InstantiatedType type) {
-        int remainingNodes = 4096;
-        if (this._active.Count < 256 && UnionLayoutBuilder._closedWithin(type, 100, ref remainingNodes)) {
+        if (this._active.Count < 256 && UnionLayoutBuilder.IsBoundedClosed(type)) {
             return true;
         }
         if (this.Error == "") { this.Error = "generic value layout does not have a bounded closed expansion"; }
         return false;
+    }
+
+    internal static bool IsBoundedClosed(Z42Type type) {
+        int remainingNodes = 4096;
+        return UnionLayoutBuilder._closedWithin(type, 100, ref remainingNodes);
     }
 
     private static bool _closedWithin(Z42Type type, int depth, ref int remaining) {

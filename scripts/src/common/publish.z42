@@ -53,23 +53,14 @@ string _z42cMode() {
 // 固化成代码（三处仅 driver / cwd / libs 不同，mode 恒同经 _z42cMode()）。
 // noIncremental：凡是「必须真编一遍才有意义」的构建（不动点 gen2、编译器输出对比）传 true——
 // 命中 cache 等于没测。增量开关不改变产物字节（cache 正确性前提），故不破坏 gen1==gen2 同参不变量。
-int _z42cWorkspaceBuild(string vm, string driver, string cwd, string libs, bool noIncremental) {
-    return _z42cWorkspaceBuild(vm, driver, cwd, libs, noIncremental, "");
-}
 
 // `libs` = 编译期依赖面（`Z42_LIBS`）；`runLibs` 非空 ⇒ driver 自己运行期先从那里加载（上一代 driver 自举，
 // 见 `_z42cProcSeed`）。
 int _z42cWorkspaceBuild(string vm, string driver, string cwd, string libs, bool noIncremental,
                         string runLibs) {
-    return _z42cWorkspaceBuild(vm, driver, cwd, libs, noIncremental, runLibs, false);
-}
-
-int _z42cWorkspaceBuild(string vm, string driver, string cwd, string libs, bool noIncremental,
-                        string runLibs, bool workspaceInProcess) {
     Process p = _z42cProcSeed(vm, libs, runLibs, driver)
-        .Arg("build").Arg("--workspace").Arg("--release");
+        .Arg("build").Arg("--workspace").Arg("--workspace-in-process").Arg("--release");
     if (noIncremental) { p = p.Arg("--no-incremental"); }
-    if (workspaceInProcess) { p = p.Arg("--workspace-in-process"); }
     return p
         .WorkingDirectory(cwd)
         .Stdout(_verbAtLeast(3) ? Stdio.Inherit() : Stdio.Null()).Stderr(Stdio.Inherit())
