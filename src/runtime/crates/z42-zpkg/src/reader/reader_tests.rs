@@ -452,3 +452,28 @@ fn namespace_scan_rejects_out_of_range_indices() {
     let data = zpkg_with_namespace_indices(NAMESPACE_POOL, &[3]);
     assert!(read_zpkg_namespaces(&data).is_err());
 }
+
+#[test]
+fn packed_reader_loads_metadata_and_modules_from_one_buffer() {
+    let bytes = include_bytes!("../../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
+    let mut reader = ZpkgReader::new(bytes).unwrap();
+    let meta = reader.metadata().unwrap();
+    let modules = reader.modules().unwrap();
+    assert!(meta.is_packed);
+    assert_eq!(meta.namespaces, ["Demo.Minimal"]);
+    assert_eq!(modules.len(), 1);
+    assert_eq!(modules[0].1, "Demo.Minimal");
+    assert!(reader.impl_pairs().unwrap().is_empty());
+}
+
+#[test]
+fn indexed_reader_loads_metadata_and_file_entries_from_one_buffer() {
+    let bytes = include_bytes!("../../../../../compiler/z42.package/tests/fixtures/zpkg-format/indexed-minimal/source.zpkg");
+    let mut reader = ZpkgReader::new(bytes).unwrap();
+    let meta = reader.metadata().unwrap();
+    let files = reader.file_entries().unwrap();
+    assert!(!meta.is_packed);
+    assert_eq!(files.len(), 1);
+    assert!(meta.namespaces.contains(&files[0].namespace));
+    assert!(reader.impl_pairs().unwrap().is_empty());
+}
