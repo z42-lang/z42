@@ -1,16 +1,11 @@
-# 特性与反射入门
+# 反射入门
 
-到这里，你写的每个类型在编译之后都还带着一份**自我说明**：它叫什么、有哪些字段和方法、
-每个方法收几个参数。**反射**就是在程序运行时把这份说明读出来，并据此读写字段、调用方法、
-造出实例。**attribute（特性）** 是你自己往这份说明里添的注解——贴在声明上的一小块数据，
-运行时再读回来。
+假设程序运行时才知道要处理哪个类型。**反射**让你询问这个类型有哪些字段、方法和属性，
+并据此读写字段、调用方法或创建实例。本章从一个账户类出发，先查它有什么，再调用它的方法。
 
-这两件事合起来能做的事，是写死的代码做不到的：一个序列化器不必知道你的类长什么样、
-一个命令行工具不必手写「命令名 → 函数」的表。本章讲够用的部分，完整 API 见
-[反射](https://z42-lang.github.io/z42/reference/stdlib/reflection.html)。
-
-反射的类型分两处：`Std.Type` 在 prelude 里（不用 `using`），描述成员的
-`FieldInfo` / `MethodInfo` / … 都在 `Std.Reflection`。
+反射的类型分两处：`Std.Type` 可直接使用，描述成员的 `FieldInfo`、`MethodInfo` 等在
+`Std.Reflection`。完整成员列表见语言参考的 [`Type`](https://z42-lang.github.io/z42/reference/stdlib/core.Type.html)
+和 [`MemberInfo`](https://z42-lang.github.io/z42/reference/stdlib/core.MemberInfo.html)。
 
 ## 拿到一个类型：`typeof` 与 `GetType()`
 
@@ -337,197 +332,18 @@
 `.Expect("理由")` 带着理由做**真检查**：值非空原样通过，为 null 当场抛出、
 理由进消息——等于一行完成「我确信它非空，错了你来找我」。
 
-## 用现成的 attribute
-
-attribute 写成方括号贴在声明前面。前面的章节已经用过一个：第 16 章的 `[Record]`。
-另一个马上能用的是 `[Deprecated]`——它让**调用点**收到告警：
-
-```z42
-// examples/types/attributes-reflection/builtin/deprecated.z42
-{{#include ../../../../examples/types/attributes-reflection/builtin/deprecated.z42}}
-```
-
-```console
-{{#include ../../../../examples/types/attributes-reflection/builtin/run.console:run}}
-```
-
-告警指着**调用那一行**，并带上你写在 attribute 里的迁移说明；程序照常编译运行。
-
-内置的 attribute 还有几个，各归各章：`[Record]` 见第 16 章，`[Test]` / `[Setup]` 等属于
-写测试，`[Suppress("<诊断码>")]` 用来局部关掉一条诊断。完整清单见
-[特性](https://z42-lang.github.io/z42/reference/language/attributes.html)。
-
-## 定义自己的 attribute
-
-attribute 就是一个继承 `Std.Attribute` 的普通类，**类名必须以 `Attribute` 结尾**，
-贴的时候把后缀剥掉：类 `RouteAttribute` 写作 `[Route]`。
-
-```z42
-// examples/types/attributes-reflection/custom/custom.z42
-{{#include ../../../../examples/types/attributes-reflection/custom/custom.z42:decl}}
-```
-
-**所有状态都走构造器**——没有「一部分走构造器、一部分直接赋字段」的第二条路，
-所以默认值和命名实参照常可用：
-
-```z42
-// examples/types/attributes-reflection/custom/custom.z42
-{{#include ../../../../examples/types/attributes-reflection/custom/custom.z42:apply}}
-```
-
-读回来靠 `GetAttribute(typeof(...))`（不存在返回 `null`）或 `GetCustomAttributes()`
-（全部，按你贴的顺序）。⚠️ **查询用真实类名 `RouteAttribute`，不是剥了后缀的 `Route`**：
-
-```z42
-// examples/types/attributes-reflection/custom/custom.z42
-{{#include ../../../../examples/types/attributes-reflection/custom/custom.z42:readback}}
-```
-
-```console
-{{#include ../../../../examples/types/attributes-reflection/custom/run.console:readback}}
-```
-
-拿回来的是**活的实例**：`route.Path` 就是普通的字段访问。
-
-### 能贴在哪
-
-类、方法、字段、自动属性、形参——五处的读法完全一样：
-
-```z42
-// examples/types/attributes-reflection/custom/custom.z42
-{{#include ../../../../examples/types/attributes-reflection/custom/custom.z42:carriers}}
-```
-
-```console
-{{#include ../../../../examples/types/attributes-reflection/custom/run.console:carriers}}
-```
-
-### 忘了后缀会怎样
-
-```z42
-// examples/types/attributes-reflection/custom/suffix.z42
-{{#include ../../../../examples/types/attributes-reflection/custom/suffix.z42}}
-```
-
-```console
-{{#include ../../../../examples/types/attributes-reflection/custom/run.console:suffix}}
-```
-
-`E0444` 点名要改成什么；跟着的 `E0443` 是同一件事的连带报告——`[Route]` 会去找
-`RouteAttribute`，而那个类还不存在。
-
-> 熟悉 C# 的读者请注意：C# 里后缀是**可选**的，`[Foo]` 与 `[FooAttribute]` 两种写法都行；
-> z42 只有一种——**类名带后缀、应用剥后缀**。另外 z42 暂时没有 `AttributeUsage`，
-> 也就是说 attribute 能贴在任何支持的位置上，不限制目标。
-
-### 实参必须是编译期常量
-
-attribute 是**数据**，所以实参只能写编译期就定死的东西：字面量、常量表达式、enum 成员、
-`const` 字段、`typeof(...)`、`methodof(...)`，以及由这些构成的数组
-（`new string[]{ "a", "b" }`）。写别的会报 `E0500`：
-
-```z42
-// examples/types/attributes-reflection/custom/constarg.z42
-{{#include ../../../../examples/types/attributes-reflection/custom/constarg.z42}}
-```
-
-```console
-{{#include ../../../../examples/types/attributes-reflection/custom/run.console:constarg}}
-```
-
-`K.FIXED` 是 `const`，所以 `Good` 那行没事；被拒的两行一个读可变静态字段、一个调方法。
-这条限制有个具体的理由：attribute 实例不是编译期就造好的，而是**第一次查询它的时候**才造、
-之后缓存——实参若依赖会变的状态，读回来的「元数据」就取决于谁先查。
-
-## 合起来用：一张自己长出来的命令表
-
-attribute + 反射最典型的用法：让代码**按数据驱动**，而不是手写一张表。下面这个小程序里，
-加一条命令只需要写个方法、贴个 `[Command]`——派发和帮助都会自动带上它。
-
-```z42
-// examples/types/attributes-reflection/registry/registry.z42
-{{#include ../../../../examples/types/attributes-reflection/registry/registry.z42:attr}}
-```
-
-```z42
-// examples/types/attributes-reflection/registry/registry.z42
-{{#include ../../../../examples/types/attributes-reflection/registry/registry.z42:commands}}
-```
-
-驱动的部分只认 attribute，不认方法名：
-
-```z42
-// examples/types/attributes-reflection/registry/registry.z42
-{{#include ../../../../examples/types/attributes-reflection/registry/registry.z42:driver}}
-```
-
-```z42
-// examples/types/attributes-reflection/registry/registry.z42
-{{#include ../../../../examples/types/attributes-reflection/registry/registry.z42:use}}
-```
-
-```console
-{{#include ../../../../examples/types/attributes-reflection/registry/run.console:use}}
-```
-
-没贴 `[Command]` 的 `Internal` 既不出现在帮助里，也派发不到——**这张表的内容由声明处决定**。
-
-## 🔴 当前实现的边界
-
-这些不是写法问题，踩到时别怀疑自己。
-
-### 顶层函数上的 attribute 反射拿不到
-
-贴是能贴、也能编译（编译期消费它的东西照常工作），但反射的入口都要先有一个 `Type`，
-而顶层函数不属于任何类型——于是没有任何办法拿到它的 `MethodInfo`。**要反射就把它挪进某个类
-当 `static` 方法**：
-
-```z42
-// examples/types/attributes-reflection/gaps/gaps.z42
-{{#include ../../../../examples/types/attributes-reflection/gaps/gaps.z42:freefunc}}
-```
-
-```z42
-// examples/types/attributes-reflection/gaps/gaps.z42
-{{#include ../../../../examples/types/attributes-reflection/gaps/gaps.z42:freefunc-run}}
-```
-
-```console
-{{#include ../../../../examples/types/attributes-reflection/gaps/run.console:freefunc}}
-```
-
-输出里只有类里那个 `Helper`——顶层那个贴了 `[Doc]` 的同名函数，反射看不见。
-
-### 只有自动属性带得了 attribute
-
-写了 `get { ... }` 体的**计算属性**没有后备字段，attribute 无处安放，读回来永远是空的：
-
-```z42
-// examples/types/attributes-reflection/gaps/gaps.z42
-{{#include ../../../../examples/types/attributes-reflection/gaps/gaps.z42:computed}}
-```
-
-```z42
-// examples/types/attributes-reflection/gaps/gaps.z42
-{{#include ../../../../examples/types/attributes-reflection/gaps/gaps.z42:computed-run}}
-```
-
-```console
-{{#include ../../../../examples/types/attributes-reflection/gaps/run.console:computed}}
-```
-
-### 没有「按名字取一个成员」的方法
+## 没有「按名字取一个成员」的方法
 
 `GetMethod("Foo")` / `GetField("x")` 这类便利方法都不存在，只能枚举后自己筛
 （`GetInterface(name)` 是唯一的例外）：
 
 ```z42
-// examples/types/attributes-reflection/gaps/gaps.z42
-{{#include ../../../../examples/types/attributes-reflection/gaps/gaps.z42:byname}}
+// examples/types/attributes-reflection/lookup/lookup.z42
+{{#include ../../../../examples/types/attributes-reflection/lookup/lookup.z42:code}}
 ```
 
 ```console
-{{#include ../../../../examples/types/attributes-reflection/gaps/run.console:byname}}
+{{#include ../../../../examples/types/attributes-reflection/lookup/run.console}}
 ```
 
 要在代码里精确指代一个方法，优先用上面的 `methodof`——它是编译期检查的。
@@ -548,10 +364,5 @@ attribute + 反射最典型的用法：让代码**按数据驱动**，而不是�
   `MethodInfo.Invoke(接收者, object[])`、`Activator.CreateInstance` 与
   `ConstructorInfo.Invoke`。写不进去的值会抛异常且**字段保持原值**。
 - `methodof(类型.成员(参数类型))` 在编译期就把方法钉住，比按字符串名筛安全；自由函数指不了。
-- **attribute** 是贴在声明上的数据：类名必须以 `Attribute` 结尾（`E0444`），应用时剥后缀，
-  全部状态走构造器，查询用真实类名。能贴在类 / 方法 / 字段 / 自动属性 / 形参五处。
-  实参必须是编译期常量（含 `typeof` / `methodof` / 数组），否则报 `E0500`。
-- 🔴 记住两个边界：顶层函数的 attribute 反射拿不到（挪进类当 `static`）、计算属性带不了
-  attribute。没有按名取单个成员的 API——索引器已是属性视图（`Item`），照常枚举后筛。
 
-下一部分转向**标准库实战**，从文件与目录开始。
+下一页用[自定义特性](attributes.md)给成员加上可查询的数据，并从这些数据生成一张命令表。

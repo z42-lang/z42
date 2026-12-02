@@ -1,0 +1,5 @@
+INFO started
+ERROR could not load settings
+
+INFO retrying
+ERROR retry failed

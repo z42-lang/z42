@@ -6,6 +6,3 @@ Helper：类里的静态方法
 Auto：自动属性
 Computed：读不到 attribute
 # ANCHOR_END: computed
-# ANCHOR: byname
-自己筛出来了：Helper
-# ANCHOR_END: byname

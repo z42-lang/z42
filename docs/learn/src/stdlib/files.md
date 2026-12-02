@@ -12,7 +12,8 @@
 | `Path` | **纯字符串**的路径拼接与拆解——不碰磁盘，路径不存在也照样算 |
 
 这三个属于 `z42.core`，单文件 `z42 run x.z42` 里 `using Std.IO;` 就能用，不需要建工程。
-完整 API 见[控制台与文件](https://z42-lang.github.io/z42/reference/stdlib/io-file.html)。
+完整 API 见语言参考的 [`File`](https://z42-lang.github.io/z42/reference/stdlib/core.File.html)、
+[`Directory`](https://z42-lang.github.io/z42/reference/stdlib/core.Directory.html) 和 [`Path`](https://z42-lang.github.io/z42/reference/stdlib/core.Path.html)。
 
 ## 读写一个文本文件
 
@@ -316,4 +317,4 @@ bool isRegularFile = File.Exists(p) && !Directory.Exists(p);
   `File.Delete` / `Directory.Enumerate` 对不存在的目标会抛，而 `Path.Glob` / `Exists` 不会。
 - 临时文件 / 目录用完要**自己删**。
 
-下一章讲**数据格式**——把 JSON、TOML、YAML 读成对象，再写回去。
+下一章学习[流式 I/O](streams.md)，用 `StreamReader` 逐行读取文件。

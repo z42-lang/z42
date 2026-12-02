@@ -1,0 +1,16 @@
+using Std.IO;
+
+void Main() {
+    using var source = new FileStream("events.txt");
+    using var reader = new StreamReader(source);
+
+    int errors = 0;
+    while (true) {
+        string? line = reader.ReadLine();
+        if (line == null) { break; }
+        if (line.StartsWith("ERROR ")) {
+            errors = errors + 1;
+        }
+    }
+    Console.WriteLine($"Errors: {errors}");
+}
