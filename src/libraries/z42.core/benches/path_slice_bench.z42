@@ -1,0 +1,27 @@
+namespace Z42PathSliceBench;
+
+using Std.Harness;
+using Std.IO;
+
+[Benchmark]
+void path_slice_operations() {
+    string[] paths = new string[4];
+    paths[0] = "/workspace/src/stdlib/core/benchmark.z42";
+    paths[1] = "C:\\workspace\\sources\\core\\benchmark.z42";
+    paths[2] = "/workspace/src/libs/资料/🧪稿.δ";
+    paths[3] = "some/relative/path/module.with.dots.z42/";
+
+    var bench = new Bencher(4, 20);
+    bench.iter(() => {
+        int total = 0;
+        for (int i = 0; i < 2000; i = i + 1) {
+            string path = paths[i % paths.Length];
+            total += Path.GetFileName(path).Length;
+            total += Path.GetDirectoryName(path).Length;
+            total += Path.GetExtension(path).Length;
+            total += Path.GetFileNameWithoutExtension(path).Length;
+        }
+        GC.KeepAlive(total);
+    });
+    bench.printSummary("path_slice_operations");
+}

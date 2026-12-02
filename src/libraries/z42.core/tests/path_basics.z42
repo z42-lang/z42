@@ -88,6 +88,15 @@ void test_get_file_name_without_extension() {
     Assert.Equal("noext", Path.GetFileNameWithoutExtension("noext"));
 }
 
+[Test]
+void test_path_slices_use_scalar_indices() {
+    string name = "C:\\资料\\🧪稿.δ\\";
+    Assert.Equal("🧪稿.δ", Path.GetFileName(name));
+    Assert.Equal("🧪稿", Path.GetFileNameWithoutExtension(name));
+    Assert.Equal("δ", Path.GetExtension(name));
+    Assert.Equal("C:\\资料", Path.GetDirectoryName(name));
+}
+
 // ── GetDirectoryName ──────────────────────────────────────────────────────
 
 [Test]
