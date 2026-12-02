@@ -171,21 +171,6 @@ public partial class Command {
         return CommandResolution.Match(pr);
     }
 
-    /// 把一次命中的解析结果绑定到路径上各命令的字段，返回目标命令（`Resolve` 的结果须 IsMatch）。
-    public Command Bind(CommandResolution res) {
-        string[] path = res.Path();
-        Command cmd = this;
-        int i = 0;
-        while (i < path.Length) {
-            if (cmd._cmdChildCount > 0) { cmd._bindGlobals(res); }
-            cmd = cmd._findChild(path[i]);
-            i = i + 1;
-        }
-        if (cmd._cmdChildCount > 0) { cmd._bindGlobals(res); }
-        cmd._bindLocals(res.Result(), cmd._cmdChildCount == 0);
-        return cmd;
-    }
-
     /// 本命令的帮助文本（有子命令 = 路由帮助，否则 = 参数帮助）。
     public string HelpText() {
         if (this._cmdChildCount > 0) { return this._buildRouter().HelpText(); }

@@ -131,3 +131,56 @@ void test_bad_declarations() {
     try { new Argument("x", typeof(string), passthrough: true); } catch (CliException e) { threw3 = true; }
     Assert.True(threw3);
 }
+
+[Test]
+void test_failed_bind_preserves_field_and_handle_values_on_entire_path() {
+    Root r = new Root();
+    r.Bind(r.Resolve(new string[]{ "--quiet", "-v", "detailed", "setup", "-j8", "library" }));
+    CommandResolution invalid = r.Resolve(new string[]{ "setup", "--force", "-j3", "--level", "bad" });
+    string error = "";
+    try { r.Bind(invalid); } catch (CliException e) { error = e.Message; }
+
+    Assert.True(error.Contains("raw-level"));
+    Assert.True(r.Quiet.Value);
+    Assert.True(r.Quiet.IsSet);
+    Assert.Equal("detailed", r.Verbosity.Value);
+    Assert.True(r.Verbosity.IsSet);
+    Assert.False(r.Child.Force);
+    Assert.Equal(8, r.Child.Jobs.Value);
+    Assert.True(r.Child.Jobs.IsSet);
+    Assert.Equal("library", (string)r.Child.Lib.Value);
+    Assert.True(r.Child.Lib.IsSet);
+
+    r.Bind(r.Resolve(new string[]{ "setup", "--force", "-j3", "--level", "9" }));
+    Assert.False(r.Quiet.IsSet);
+    Assert.Equal("minimal", r.Verbosity.Value);
+    Assert.True(r.Child.Force);
+    Assert.Equal(3, r.Child.Jobs.Value);
+    Assert.Equal((long)9, (long)r.Child.Raw.Value);
+    Assert.False(r.Child.Lib.IsSet);
+}
+
+class NumericPositionals : Command {
+    [Option] public bool Force;
+    [Argument] public int First;
+    public CliArgument<int> Second;
+
+    public NumericPositionals() : base("numbers", "") {
+        this.Second = this.AddArgument<int>("second", 0);
+    }
+}
+
+[Test]
+void test_invalid_positional_preserves_previous_options_and_positionals() {
+    var numbers = new NumericPositionals();
+    numbers.Bind(numbers.Resolve(new string[]{ "1", "2" }));
+    CommandResolution invalid = numbers.Resolve(new string[]{ "--force", "3", "bad" });
+    string error = "";
+    try { numbers.Bind(invalid); } catch (CliException e) { error = e.Message; }
+
+    Assert.True(error.Contains("second"));
+    Assert.False(numbers.Force);
+    Assert.Equal(1, numbers.First);
+    Assert.Equal(2, numbers.Second.Value);
+    Assert.True(numbers.Second.IsSet);
+}

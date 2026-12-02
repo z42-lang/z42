@@ -8,7 +8,7 @@ public sealed class CommandResolution {
     ParseResult _result;
     string      _helpText;
     string      _errorMessage;
-    // 各层 router 剥出的 persistent 解析结果，根层在前（未声明任何 persistent 时为 null）。
+    // 各层 router 的 persistent 解析结果，根层在前（未声明任何 persistent 时为 null）。
     ParseResult[] _persistents;
 
     /// 创建一个 CommandResolution（kind 0=match / 1=help / 2=unknown）。
@@ -71,7 +71,7 @@ public sealed class CommandResolution {
         return this;
     }
 
-    /// 把祖先层剥出的 persistent 解析结果挂到结果**头部**（根层最终在最前；
+    /// 把祖先层的 persistent 解析结果挂到结果**头部**（根层最终在最前；
     /// Resolve 递归回卷时调用；原地修改并返回 this）。
     public CommandResolution AttachPersistent(ParseResult p) {
         if (p == null) { return this; }

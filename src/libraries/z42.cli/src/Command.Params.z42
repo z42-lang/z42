@@ -85,53 +85,6 @@ public partial class Command {
             "(SetDefaultAction); " + what + " is not global — only global options are allowed here");
     }
 
-    // ── 绑定 ─────────────────────────────────────────────────────────────
-
-    private void _bindGlobals(CommandResolution res) {
-        _CmdParams ps = this._params();
-        int i = 0;
-        while (i < ps.OptionCount) {
-            Option o = ps.Options[i];
-            if (o.Global) {
-                o.Reset();
-                if (o.Kind == _ParamType.KBool) {
-                    if (res.PersistentFlag(o.Name)) { o.SetValue(true); }
-                } else if (res.PersistentOptionSet(o.Name)) {
-                    o.SetRaw(res.PersistentOption(o.Name));
-                }
-                ps.WriteBackOption(i, this);
-            }
-            i = i + 1;
-        }
-    }
-
-    private void _bindLocals(ParseResult pr, bool includeGlobals) {
-        _CmdParams ps = this._params();
-        int i = 0;
-        while (i < ps.OptionCount) {
-            Option o = ps.Options[i];
-            if (!o.Global || includeGlobals) {
-                _CmdParams.BindOption(pr, o);
-                ps.WriteBackOption(i, this);
-            }
-            i = i + 1;
-        }
-        int pos = 0;
-        int j = 0;
-        while (j < ps.ArgumentCount) {
-            Argument a = ps.Arguments[j];
-            a.Reset();
-            if (a.Kind == _ParamType.KStrings) {
-                string[] vs = pr.VariadicValues();
-                if (vs.Length > 0) { a.SetValue(vs); }
-            } else {
-                if (pos < pr.PositionalCount()) { a.SetRaw(pr.GetPositional(pos)); }
-                pos = pos + 1;
-            }
-            ps.WriteBackArgument(j, this);
-            j = j + 1;
-        }
-    }
 }
 
 // 一个命令的参数表（`Command._params` 的结果）：option / argument 对象 + 各自来源字段
@@ -202,15 +155,6 @@ internal class _CmdParams {
         return new Argument(name, f.FieldType, f.GetValue(owner), aa.Help, aa.Choices, aa.Required, aa.Passthrough);
     }
 
-    // 绑定过且显式给出的值写回来源字段；未出现则字段保持初始值（即默认值）。
-    internal void WriteBackOption(int i, Command owner) {
-        if (this.OptionFromField[i] && this.Options[i].IsSet) { this.OptionFields[i].SetValue(owner, this.Options[i].Value); }
-    }
-
-    internal void WriteBackArgument(int i, Command owner) {
-        if (this.ArgumentFromField[i] && this.Arguments[i].IsSet) { this.ArgumentFields[i].SetValue(owner, this.Arguments[i].Value); }
-    }
-
     internal static void DeclareOption(ArgParser p, Option o) {
         if (o.Kind == _ParamType.KBool) {
             if (o.Required) { throw new CliException("option " + o.Display() + ": a flag (bool) cannot be required"); }
@@ -237,15 +181,4 @@ internal class _CmdParams {
         else { p.AddOptionalPositional(a.Name, a.HelpLine()); }
     }
 
-    internal static void BindOption(ParseResult pr, Option o) {
-        o.Reset();
-        if (o.Kind == _ParamType.KBool) {
-            if (pr.GetFlag(o.Name)) { o.SetValue(true); }
-        } else if (o.Kind == _ParamType.KStrings) {
-            string[] vs = pr.GetRepeatedOption(o.Name);
-            if (vs.Length > 0) { o.SetValue(vs); }
-        } else if (pr.WasOptionSet(o.Name)) {
-            o.SetRaw(pr.GetOption(o.Name));
-        }
-    }
 }

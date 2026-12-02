@@ -2,8 +2,7 @@ namespace Std.Cli;
 
 /// `ArgParser` 的 partial 碎片 —— persistent 剥离。
 ///
-/// 把本 parser 已注册的 flag / option 从 argv 任意位置剥出，供 `SubcommandRouter` 的
-/// 跨子命令全局旗标使用。
+/// 只按本 parser 的声明提取选项，适用于调用方自行管理 argv 分层的场景。
 public partial class ArgParser {
 
     // ── Persistent strip ─────────────────────────────────────────────────
@@ -60,7 +59,7 @@ public partial class ArgParser {
 
     /// `argv[i]` 是本 parser 声明过的 flag / option 时，返回它（含取值 token）之后的下标。
     ///
-    /// 否则 -1。供路由在剥离前模拟走一遍命令路径。
+    /// 否则 -1。按本 parser 的声明识别。
     public int DeclaredTokenEnd(string[] argv, int i) {
         string t = argv[i];
         if (t.Length < 2 || t.CharAt(0) != '-' || t == "--" || t == "-h" || t == "--help") { return -1; }
