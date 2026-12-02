@@ -27,6 +27,27 @@
 > 只要有人接住了，程序就继续往下跑；**没人接住才会终止**并打印
 > `Error: uncaught exception: …`。
 
+## 离开作用域时释放资源
+
+有些对象会占用文件句柄、订阅等资源。实现 `IDisposable` 的对象通过 `Dispose()` 释放这些资源。
+把对象交给 **`using` 语句** 后，离开作用域时会自动调用 `Dispose()`，包括提前返回和抛出异常时。
+
+下面用一个会打印消息的对象观察先后顺序。注意 `released` 在 `caught` 之前。
+
+```z42
+// examples/types/exceptions/dispose/dispose.z42
+{{#include ../../../../examples/types/exceptions/dispose/dispose.z42}}
+```
+
+```console
+{{#include ../../../../examples/types/exceptions/dispose/run.console}}
+```
+
+这里的 `using var` 管到声明所在块的末尾。需要更早释放时，可以写
+`using (Resource resource = new Resource()) { ... }`，让资源随这个块结束而释放。
+`using Std.IO;` 则是导入命名空间的指令。完整规则见语言参考的
+[`using` 语句](https://z42-lang.github.io/z42/reference/language/using-statement.html)。
+
 ## 谁接住：匹配规则
 
 `catch (T e)` 接住 `T` **及其子类**——所以接父类就等于把一整族都接了：
@@ -215,6 +236,7 @@ class Exception {
 
 ## 小结
 
+- 实现 `IDisposable` 的资源可以交给 `using`，在离开作用域时自动释放。
 - `throw` 抛、`catch` 接、`finally` 收尾（**一定会跑**）；没人接住程序才终止。
 - `catch (T e)` 接 `T` **及其子类**；多个 `catch` 按源码顺序，**范围大的写后面**。
   `catch { }` 接住一切。
@@ -227,4 +249,4 @@ class Exception {
 - 🔴 记住四个边界：非对象抛出**只有 `catch { }` 接得住**、没有裸 `throw;`、
   没有异常过滤器 `when`、`catch (e)` 不是合法写法。
 
-下一章讲**组织代码**——`namespace`、`using`、访问控制与 `partial`。
+下一章学习 [Lambda、闭包与委托](lambdas.md)。之后会用 `using` 自动退订回调。

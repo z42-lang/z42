@@ -1,0 +1,17 @@
+using Std.IO;
+
+class Resource : IDisposable {
+    public void Dispose() {
+        Console.WriteLine("released");
+    }
+}
+
+void Main() {
+    try {
+        using var resource = new Resource();
+        Console.WriteLine("in use");
+        throw new InvalidOperationException("work failed");
+    } catch (InvalidOperationException e) {
+        Console.WriteLine("caught: " + e.Message);
+    }
+}
