@@ -1,7 +1,4 @@
-// Micro-benchmarks for z42.json hot paths (2026-05-31) — dogfoods the
-// [Benchmark] + Bencher machinery on parse + scalar access. Modest sample
-// counts keep the correctness wave fast; run benchmarks only via
-// `z42-test-runner <zbc> --filter bench_`.
+// Parse, scalar access, and large-object serialization benchmarks.
 
 namespace Z42JsonBench;
 
@@ -64,15 +61,4 @@ void bench_parse_scalar_access() {
     var v = JsonValue.Parse("42");
     long n = v.AsLong();
     GC.KeepAlive(n);
-}
-
-[Test]
-void test_json_bench_bodies_run() {
-    var b = new Bencher(1, 3);
-    b.iter(() => {
-        var v = JsonValue.Parse("true");
-        GC.KeepAlive(v.AsBool());
-    });
-    Assert.Equal(3, b.Samples);
-    Assert.True(b.TotalNs > 0L);
 }

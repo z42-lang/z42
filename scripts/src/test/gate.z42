@@ -35,7 +35,7 @@ void _stageSummary(List<StageTiming> log, long totalMs) {
 //     cross-zpkg and multi-exe harnesses.
 //   - `--dir cross-zpkg` / `--dir multi-exe`: only that harness.
 //   - `--dir <cat>`: only that src/tests category's goldens (skips cross-zpkg + libs).
-//   - `--file <path>`: a single golden case (name or source-path substring).
+//   - `--file <path>`: golden name or source-path substring, or an exact fixture name.
 // The golden runner (_runVmGoldensF) and the cross-zpkg runner (_testCrossZpkgCore)
 // stay separate harnesses; this only routes between them.
 int _testE2e(TestE2eCommand c) {
@@ -54,10 +54,10 @@ int _testE2e(TestE2eCommand c) {
     int __rc;
     if (dir == "cross-zpkg") {
         // cross-zpkg only: build unless the caller opted out (--no-rebuild/--no-build)
-        __rc = _testCrossZpkgCore(xmode, noBuild || !rebuild);
+        __rc = _testCrossZpkgCore(xmode, noBuild || !rebuild, file);
     } else if (dir == "multi-exe") {
         // multi-exe only: same build/consume prep as cross-zpkg.
-        __rc = _testMultiExeCore(xmode, noBuild || !rebuild);
+        __rc = _testMultiExeCore(xmode, noBuild || !rebuild, file);
     } else {
         __rc = _testE2eCore(modes, rebuild, noBuild, c.Jobs, shard, dir, file);
         // default (no --dir/--file narrowing, and NOT sharded) also runs the cross-zpkg +
@@ -144,9 +144,22 @@ int _ensureFixtureToolchain(bool noBuild) {
     return _buildCompiler();   // z42c 自建（种子）
 }
 
-int _testCrossZpkgCore(string mode, bool noBuild) {
+string[] _e2eFixtureNames(string dir, string file) {
+    string[] names = _enumDirsSorted(dir);
+    if (file.Length == 0) { return names; }
+    if (!_strIn(names, file)) {
+        throw new CliException("no fixture named '" + file + "' in " + Path.GetFileName(dir));
+    }
+    return new string[]{ file };
+}
+
+int _testCrossZpkgCore(string mode, bool noBuild, string file = "") {
+    string suite = "src/compiler/z42c.pipeline/tests/fixtures/cross-zpkg";
+    string dir = Path.Join(_root(), suite);
+    if (file.Length == 0 && !Directory.Exists(dir)) { return 0; }
+    string[] names = _e2eFixtureNames(dir, file);
     int c = _ensureFixtureToolchain(noBuild); if (c != 0) { return c; }
-    return _testCrossZpkgImpl(mode);
+    return _testCrossZpkgImpl(mode, suite, names);
 }
 
 // ── xtask test (unified GREEN gate) ───────────────────────────────────────────

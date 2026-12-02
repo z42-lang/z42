@@ -1,0 +1,3 @@
+[workspace]
+members = ["apps/*", "libs/*"]
+default_members = ["apps/greet"]

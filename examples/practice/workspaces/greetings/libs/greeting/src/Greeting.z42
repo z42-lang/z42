@@ -1,0 +1,7 @@
+namespace GreetingKit;
+
+public static class Greeting {
+    public static string Make(string name) {
+        return $"Hello, {name}!";
+    }
+}

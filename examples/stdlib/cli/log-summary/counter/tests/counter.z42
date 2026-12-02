@@ -1,0 +1,18 @@
+namespace LogSummary.Counter.Tests;
+
+using Std.Encoding;
+using Std.Harness;
+using Std.IO;
+
+[Test]
+void CountsOnlyMatchingLines() {
+    byte[] content = Encoding.GetUtf8().GetBytes("ERROR first\n\nWARN ignored\nERRORS ignored\nERROR last");
+    var source = new MemoryStream(content);
+    Assert.Equal(2, LogCounter.CountByLevel(source, "ERROR"));
+}
+
+[Test]
+void EmptyInputReturnsZero() {
+    var source = new MemoryStream();
+    Assert.Equal(0, LogCounter.CountByLevel(source, "ERROR"));
+}
