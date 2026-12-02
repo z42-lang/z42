@@ -12,6 +12,8 @@ using Std.Encoding;
 /// （0x80）置位。注意本实现是 FIPS 202 SHA-3，不是以太坊用的 legacy Keccak（后者域分隔
 /// 字节为 0x01）。
 public static class Sha3 {
+    private static long[] _RC = Sha3._roundConstants();
+    private static int[] _RHO = Sha3._rotationOffsets();
     // ── Public API ───────────────────────────────────────────────────────────
 
     /// 计算 SHA3-224 原始摘要（28 字节）。
@@ -112,11 +114,15 @@ public static class Sha3 {
     // （FIPS 202 SHA-3 用 0x06，legacy Keccak 用 0x01）。
     static byte[] _sponge(byte[] data, int r, int d, int dsByte) {
         long[] state = new long[25];
+        // Each Keccak round overwrites these per-sponge buffers before reading them.
+        long[] c = new long[5];
+        long[] dColumns = new long[5];
+        long[] b = new long[25];
         // Absorb full-rate blocks.
         int off = 0;
         while (data.Length - off >= r) {
             Sha3._absorbBlock(state, data, off, r);
-            Sha3._keccakF(state);
+            Sha3._keccakF(state, c, dColumns, b);
             off = off + r;
         }
         // Pad final block: copy remaining bytes, append 0x06, zero-fill,
@@ -129,7 +135,7 @@ public static class Sha3 {
         last[rem] = (byte)dsByte;
         last[r - 1] = (byte)((int)last[r - 1] | 0x80);
         Sha3._absorbBlock(state, last, 0, r);
-        Sha3._keccakF(state);
+        Sha3._keccakF(state, c, dColumns, b);
         // Squeeze d bytes. Output drawn from rate portion (lanes 0..r/8).
         byte[] out_ = new byte[d];
         int produced = 0;
@@ -145,7 +151,7 @@ public static class Sha3 {
                 j = j + 1;
             }
             produced = produced + chunk;
-            if (produced < d) { Sha3._keccakF(state); }
+            if (produced < d) { Sha3._keccakF(state, c, dColumns, b); }
         }
         return out_;
     }
@@ -163,19 +169,17 @@ public static class Sha3 {
     // ── Keccak-f[1600] permutation (FIPS 202 §3.2) ───────────────────────────
 
     // 原地执行 24 轮 Keccak-f[1600]。
-    static void _keccakF(long[] state) {
-        long[] rc = Sha3._roundConstants();
-        int[] rho = Sha3._rotationOffsets();
+    static void _keccakF(long[] state, long[] c, long[] d, long[] b) {
+        long[] rc = Sha3._RC;
+        int[] rho = Sha3._RHO;
         int round = 0;
         while (round < 24) {
             // θ: column parity diffusion.
-            long[] c = new long[5];
             int x = 0;
             while (x < 5) {
                 c[x] = state[x] ^ state[x + 5] ^ state[x + 10] ^ state[x + 15] ^ state[x + 20];
                 x = x + 1;
             }
-            long[] d = new long[5];
             x = 0;
             while (x < 5) {
                 int xm1 = (x + 4) % 5;
@@ -190,7 +194,6 @@ public static class Sha3 {
             }
 
             // ρ and π combined: B[y, 2x+3y] = rotl(A[x, y], rho[x, y]).
-            long[] b = new long[25];
             int y = 0;
             while (y < 5) {
                 x = 0;
