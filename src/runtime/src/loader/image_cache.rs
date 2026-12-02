@@ -20,7 +20,7 @@ struct CachedProgram {
     package_name: Option<String>,
     content_id: Option<String>,
     // Package registration consumes the decoded type registry before any
-    // per-VM preparation. PackageImage only carries definitions.
+    // per-VM preparation. These descriptors are templates for that registry.
     type_registry: FxHashMap<String, Arc<crate::object::TypeDesc>>,
 }
 
@@ -40,7 +40,9 @@ impl CachedProgram {
 
     fn instantiate(&self) -> DecodedProgram {
         let mut module = Module::from_image(Arc::clone(&self.image));
-        module.type_registry = self.type_registry.clone();
+        module.type_registry = self.type_registry.iter()
+            .map(|(name, descriptor)| (name.clone(), descriptor.for_new_vm()))
+            .collect();
         DecodedProgram {
             module,
             entry_hint: self.entry_hint.clone(),

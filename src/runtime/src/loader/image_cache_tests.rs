@@ -92,3 +92,27 @@ fn a_panicking_decoder_releases_its_reservation() {
     cache.program_for(&key, || decode_program_bytes(PACKED)).unwrap();
     assert_eq!(cache.len(), 1);
 }
+
+#[test]
+fn cached_types_keep_initializer_state_per_vm() {
+    const SHARED: &str = "Demo.Minimal.Greeter";
+    const INITIALIZED: &str = "Demo.Minimal.Initialized";
+    let cache = ImageCache::default();
+    let key = content_id(PACKED);
+    let first = cache.program_for(&key, || {
+        let mut decoded = decode_program_bytes(PACKED)?;
+        let mut initialized = (*decoded.module.type_registry[SHARED]).clone();
+        initialized.name = INITIALIZED.into();
+        initialized.cold_mut().cctor_func = Some("Demo.Minimal.Initialized.__static_init__".into());
+        decoded.module.type_registry.insert(INITIALIZED.into(), Arc::new(initialized));
+        Ok(decoded)
+    }).unwrap();
+    let generation = crate::metadata::statics::CctorRegistry::default().generation();
+    first.module.type_registry[INITIALIZED].mark_init_done(generation);
+
+    let second = cache.program_for(&key, || panic!("completed image must be reused")).unwrap();
+    let second_type = &second.module.type_registry[INITIALIZED];
+    assert!(!second_type.init_done_in(generation));
+    assert!(first.module.type_registry[INITIALIZED].init_done_in(generation));
+    assert!(Arc::ptr_eq(&first.module.type_registry[SHARED], &second.module.type_registry[SHARED]));
+}
