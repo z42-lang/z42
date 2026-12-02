@@ -136,7 +136,7 @@ pub fn read_zbc(data: &[u8]) -> Result<Module> {
         .transpose()?
         .unwrap_or_default();
 
-    let mut dbug_entries = get_section(data, &dir, b"DBUG")
+    let dbug_entries = get_section(data, &dir, b"DBUG")
         .map(|s| read_dbug(s, &pool_raw))
         .transpose()?
         .unwrap_or_default();
@@ -144,74 +144,23 @@ pub fn read_zbc(data: &[u8]) -> Result<Module> {
     // jit-type-specialization C2 P0 step 0.4 (zbc 1.8): per-
     // function register IrType bytes. Absent (legacy zbc / writer-only-bumped
     // path) → all functions get empty reg_types.
-    let mut regt_entries = get_section(data, &dir, b"REGT")
+    let regt_entries = get_section(data, &dir, b"REGT")
         .map(read_regt)
         .transpose()?
         .unwrap_or_default();
 
-    // Assemble functions from SIGS + FUNC + DBUG + REGT
-    let mut functions: Vec<Function> = func_bodies.into_iter().enumerate().map(|(i, body)| {
-        let sig = sigs.get(i);
-        let dbug = if i < dbug_entries.len() {
-            std::mem::take(&mut dbug_entries[i])
-        } else {
-            DbugFuncEntry::default()
-        };
-        let reg_types = if i < regt_entries.len() {
-            std::mem::take(&mut regt_entries[i])
-        } else {
-            Box::new([])
-        };
-        let cold_inner = crate::ir::FunctionCold {
-            param_types:            sig.map(|s| s.param_types.clone()).unwrap_or_default().into_boxed_slice(),
-            exception_table:        body.exception_table.into_boxed_slice(),
-            line_table:             dbug.line_table.into_boxed_slice(),
-            local_vars:             dbug.local_vars.into_boxed_slice(),
-            type_params:            sig.map(|s| s.type_params.clone()).unwrap_or_default().into_boxed_slice(),
-            type_param_constraints: sig.map(|s| s.type_param_constraints.clone()).unwrap_or_default().into_boxed_slice(),
-            custom_attributes:      sig.map(|s| s.custom_attributes.clone()).unwrap_or_default().into_boxed_slice(),
-            param_attributes:       sig.map(|s| s.param_attributes.clone()).unwrap_or_default().into_boxed_slice(),
-            param_names:            sig.map(|s| s.param_names.clone()).unwrap_or_default().into_boxed_slice(),
-            param_defaults:         sig.map(|s| s.param_defaults.clone()).unwrap_or_default().into_boxed_slice(),
-        };
-        let cold = if cold_inner.param_types.is_empty()
-            && cold_inner.exception_table.is_empty()
-            && cold_inner.line_table.is_empty()
-            && cold_inner.local_vars.is_empty()
-            && cold_inner.type_params.is_empty()
-            && cold_inner.type_param_constraints.is_empty()
-            && cold_inner.custom_attributes.is_empty()
-            && cold_inner.param_attributes.iter().all(|p| p.is_empty())
-            && cold_inner.param_names.is_empty()
-            && cold_inner.param_defaults.is_empty()
-        {
-            None
-        } else {
-            Some(Box::new(cold_inner))
-        };
-        Function {
-            name: sig
-                .map(|s| s.name.clone())
-                .unwrap_or_else(|| format!("func#{i}")),
-            param_count: sig.map(|s| s.param_count).unwrap_or(0),
-            ret_type: sig
-                .map(|s| s.ret_type.clone())
-                .unwrap_or_else(|| "void".to_owned()),
-            exec_mode: sig.map(|s| s.exec_mode).unwrap_or(ExecMode::Interp),
-            blocks: body.blocks,
-            is_static: sig.map(|s| s.is_static).unwrap_or(false),
-            visibility: sig.map(|s| s.visibility).unwrap_or(0),
-            method_flags: sig.map(|s| s.method_flags).unwrap_or(0),
-            min_arg: sig.map(|s| s.min_arg).unwrap_or(0),
-            params_from: sig.map(|s| s.params_from).unwrap_or(0xFF),
-            max_reg: 0,
-            cold,
-            reg_types,
-            block_index: std::collections::HashMap::new(),
-            branch_targets: Vec::new(),
-            frame_meta: None,
-        }
-    }).collect();
+    let mut sigs = sigs.into_iter();
+    let mut dbug_entries = dbug_entries.into_iter();
+    let mut regt_entries = regt_entries.into_iter();
+    let mut functions = func_bodies.into_iter().enumerate().map(|(index, body)| {
+        assemble_function(
+            index,
+            body,
+            sigs.next(),
+            dbug_entries.next().unwrap_or_default(),
+            regt_entries.next().unwrap_or_default(),
+        )
+    }).collect::<Vec<_>>();
 
     let name = if namespace.is_empty() { "unknown".to_owned() } else { namespace };
     let string_pool = rebuild_string_pool(&pool_raw, &mut functions);
