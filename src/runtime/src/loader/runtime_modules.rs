@@ -14,8 +14,13 @@ impl RuntimeLoader<'_> {
                 .set(resolver)
                 .map_err(|_| anyhow::anyhow!("package file resolver is already configured"))?;
         }
+        if let Some(hint) = packages.search.missing_sdk_hint {
+            self.state.missing_sdk_hint
+                .set(hint)
+                .map_err(|_| anyhow::anyhow!("package search diagnostics are already configured"))?;
+        }
         self.install_lazy_loader_with_deps(
-            packages.search_dirs,
+            packages.search.dirs,
             main_pool_len,
             packages.declared_candidates,
             packages.initially_loaded,

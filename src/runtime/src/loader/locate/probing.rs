@@ -296,8 +296,7 @@ fn glob_segment_matches(pat: &str, name: &str) -> bool {
 // `${Z42_HOME}/programs/z42c`），跳过之后用户看到的只是一句泛泛的「找不到符号 / 找不到 zpkg」，
 // 原因（这台机器没装 SDK，或只装了 runtime）离症状很远。
 //
-// 所以启动时把这类条目**原样**记下来，依赖解析失败的报错点（`make_missing_symbol_exception`、
-// `NamespaceCandidate::build_in_dirs`）有记录就附一句提示；没有记录 ⇒ 报错照旧。
+// 启动适配层保留原样条目，用于所属 VM 的符号解析诊断。
 
 /// `patterns` 里含 `${Z42_HOME}`、且用 `z42_home_roots` 展开后**一个存在的目录都没有**的条目（原样字符串）。
 pub fn unresolved_z42_home_patterns_with(
@@ -328,24 +327,4 @@ pub fn format_sdk_missing_hint(unresolved: &[String]) -> Option<String> {
         "probing 路径 {} 无法解析 —— 是否没有安装 z42 SDK？（安装 SDK，或设置 Z42_HOME 指向 SDK 根目录）",
         unresolved.join(", ")
     ))
-}
-
-static UNRESOLVED_SDK_PATTERNS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-
-/// boot 期由 `app.rs` 写入。重复调用忽略。
-pub fn set_unresolved_sdk_patterns(patterns: Vec<String>) {
-    let _ = UNRESOLVED_SDK_PATTERNS.set(patterns);
-}
-
-/// 依赖解析失败时附在报错后的提示；本进程没有解析不到的 `${Z42_HOME}` 条目 ⇒ `None`。
-pub fn sdk_missing_hint() -> Option<String> {
-    format_sdk_missing_hint(UNRESOLVED_SDK_PATTERNS.get().map(|v| v.as_slice()).unwrap_or(&[]))
-}
-
-/// 把提示（若有）接在 `msg` 后面。
-pub fn with_sdk_missing_hint(msg: String) -> String {
-    match sdk_missing_hint() {
-        Some(h) => format!("{msg}\n  {h}"),
-        None => msg,
-    }
 }

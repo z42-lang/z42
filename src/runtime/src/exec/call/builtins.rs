@@ -52,15 +52,15 @@ pub fn exec_builtin(ctx: &VmContext, name: &str, args: &[Value]) -> Result<Optio
     if let Some(result) = native_export(ctx, name, args) {
         return result.map_err(|error| (*error).into_anyhow(ctx));
     }
-    Err(unknown_builtin(name).into_anyhow(ctx))
+    Err(unknown_builtin(ctx, name).into_anyhow(ctx))
 }
 
 /// An unresolvable builtin name at run time — a stdlib built against another VM.
 #[cold]
-fn unknown_builtin(name: &str) -> abi::BuiltinError {
+fn unknown_builtin(ctx: &VmContext, name: &str) -> abi::BuiltinError {
     abi::BuiltinError::Exception {
         class: "Std.MissingSymbolException",
-        message: crate::loader::locate::probing::with_sdk_missing_hint(format!("unknown builtin `{name}`")),
+        message: ctx.loader().annotate_missing_symbol(format!("unknown builtin `{name}`")),
     }
 }
 
@@ -106,7 +106,7 @@ fn invoke_by_name(
     let source = abi::RegArgs::new(this, regs, args);
     let values: Vec<_> = (0..source.argc()).map(|index| *source.arg(index)).collect();
     if let Some(result) = native_export(ctx, name, &values) { return result; }
-    Err(Box::new(unknown_builtin(name)))
+    Err(Box::new(unknown_builtin(ctx, name)))
 }
 
 /// 给**明确期待有返回值**的调用方（`__obj_to_str` 这类）：撞上 void builtin 就报错，

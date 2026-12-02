@@ -557,12 +557,12 @@ JIT 的冷回落和热点提升通过已注册的基线引擎 / `TierApi` 交接
 （侧车随产物分发，不能烤具体路径；候选根 = `$Z42_HOME` →
 `$Z42_PORTABLE_VM` 反推 → 正在跑的 z42vm 自己的位置）。规则全表见
 [runtime-settings.md](https://z42-lang.github.io/z42/reference/toolchain/runtime-settings.html)。
-🔴 待办：占位符目前**只有 support 侧**，z42c 尚未发射它（受 bootstrap-seed 分阶段纪律约束）。
+桌面启动适配层把探测目录和未解析的 SDK 路径提示一起交给程序加载入口。
+提示在启动时固定在所属 VM 的加载状态中，供主线程和 worker 在报告缺失符号时读取。
 
 落点：`LazyLoader.search_dirs: Vec<PathBuf>`；transitive unfold
 用 `ZpkgCandidate::build_in_dirs(dirs, file)`（首个含该文件的目录胜出）。eager BFS 与
-`build_declared_candidates` 同样遍历 search_dirs。FFI/embedded（test-runner）从 bytes 加载、
-无入口目录，search_dirs 退化为 `[libs_dir]`。
+`build_declared_candidates` 同样遍历 search_dirs。嵌入式启动通过 `FileResolver` 按文件名取得托管依赖。
 
 ---
 

@@ -46,7 +46,7 @@
 //! ```
 //! ```compile_fail
 //! use z42::host::LoadedProgram;
-//! let _ = LoadedProgram::load_file_with_search_dirs;
+//! let _ = LoadedProgram::load_file_with_package_search;
 //! ```
 //! C handle consumers import the owning host API rather than implementation files:
 //! ```
