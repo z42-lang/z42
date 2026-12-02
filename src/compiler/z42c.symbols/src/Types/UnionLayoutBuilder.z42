@@ -7,7 +7,6 @@ using Z42.IR;
 internal sealed class UnionLayoutBuilder {
     private StrMap _complete = new StrMap();
     private object _gate = MonitorNative.New();
-    private List<Z42ClassType> _activeOwners = new List<Z42ClassType>();
     private List<string> _active = new List<string>();
     internal string Error;
 
@@ -26,36 +25,72 @@ internal sealed class UnionLayoutBuilder {
     private UnionStorageLayout _layoutValue(Z42Type type) {
         var instance = type as Z42InstantiatedType;
         Z42ClassType owner = instance == null ? type as Z42ClassType : instance.Def;
-        if (owner == null || (instance == null && owner.GenericParamCount != 0)
-            || (instance != null && (instance.ArgCount != owner.GenericParamCount || !IfaceSlotKeys.IsClosed(instance)))) { return null; }
+        if (owner == null || (instance == null && owner.GenericParamCount != 0)) { return null; }
+        if (instance != null && (instance.ArgCount != owner.GenericParamCount
+            || !this._canExpand(instance))) { return null; }
         string key = LayoutKey.Of(type);
         var cached = this._complete.Get(key) as UnionStorageLayout;
         if (cached != null) { return cached; }
-        if (this._layoutCycle(owner, key)) { return null; }
+        if (this._layoutCycle(key)) { return null; }
         this._active.Add(key);
-        this._activeOwners.Add(owner);
         ClassArgsMap arguments = instance == null ? null : new ClassArgsMap(instance);
         UnionStorageLayout layout = owner.UnionCases == null
             ? this._layoutStruct(owner, arguments) : this._layoutUnion(owner, arguments);
         this._active.RemoveAt(this._active.Count - 1);
-        this._activeOwners.RemoveAt(this._activeOwners.Count - 1);
         if (layout != null) { this._complete.Put(key, layout); }
         return layout;
     }
 
-    private bool _layoutCycle(Z42ClassType owner, string key) {
-        for (int i = 0; i < this._active.Count; i = i + 1) {
-            // Projecting a nested type argument may revisit a generic definition
-            // with a shorter closed key. A growing instance cannot terminate.
-            if (this._activeOwners[i] != owner || key.Length < this._active[i].Length) { continue; }
-            if (this.Error == "") {
-                string path = "";
-                for (int j = i; j < this._active.Count; j = j + 1) { path = path + this._active[j] + " -> "; }
-                this.Error = "inline value cycle: " + path + key;
-            }
+    private bool _layoutCycle(string key) {
+        int cycle = this._active.IndexOf(key);
+        if (cycle < 0) { return false; }
+        if (this.Error == "") {
+            string path = "";
+            for (int i = cycle; i < this._active.Count; i = i + 1) { path = path + this._active[i] + " -> "; }
+            this.Error = "inline value cycle: " + path + key;
+        }
+        return true;
+    }
+
+    // A repeated definition may still terminate after substituting different
+    // arguments. Bound the size of a growing expansion before rendering its key.
+    private bool _canExpand(Z42InstantiatedType type) {
+        int remainingNodes = 4096;
+        if (this._active.Count < 256 && UnionLayoutBuilder._closedWithin(type, 100, ref remainingNodes)) {
             return true;
         }
+        if (this.Error == "") { this.Error = "generic value layout does not have a bounded closed expansion"; }
         return false;
+    }
+
+    private static bool _closedWithin(Z42Type type, int depth, ref int remaining) {
+        if (depth < 0 || remaining == 0) { return false; }
+        remaining = remaining - 1;
+        if (type == null || type is Z42GenericParamType || type is Z42UnknownType || type is Z42ErrorType) { return false; }
+        if (type is Z42InstantiatedType) {
+            var instance = type as Z42InstantiatedType;
+            return UnionLayoutBuilder._argsWithin(instance.TypeArgs, instance.ArgCount, depth, ref remaining);
+        }
+        if (type is Z42InstantiatedInterfaceType) {
+            var instance = type as Z42InstantiatedInterfaceType;
+            return UnionLayoutBuilder._argsWithin(instance.TypeArgs, instance.ArgCount, depth, ref remaining);
+        }
+        if (type is Z42ArrayType) {
+            return UnionLayoutBuilder._closedWithin((type as Z42ArrayType).Elem, depth - 1, ref remaining);
+        }
+        if (type is Z42FuncType) {
+            var signature = type as Z42FuncType;
+            return UnionLayoutBuilder._closedWithin(signature.Ret, depth - 1, ref remaining)
+                && UnionLayoutBuilder._argsWithin(signature.ParamTypes, signature.ParamCount, depth, ref remaining);
+        }
+        return true;
+    }
+
+    private static bool _argsWithin(Z42Type[] args, int count, int depth, ref int remaining) {
+        for (int i = 0; i < count; i = i + 1) {
+            if (!UnionLayoutBuilder._closedWithin(args[i], depth - 1, ref remaining)) { return false; }
+        }
+        return true;
     }
 
     private UnionStorageLayout _layoutUnion(Z42ClassType owner, ClassArgsMap arguments) {

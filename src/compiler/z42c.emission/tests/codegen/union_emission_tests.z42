@@ -238,4 +238,7 @@ void test_open_and_recursive_union_values_report_diagnostics() {
     var recursive = IrDump.BuildModuleD("union U<T> { Empty, Next(U<U<T>>) } void F() { var v = default(U<int>); }",
         "cycle.z42", null, null);
     Assert.True(recursive.DiagMsgs[0].Contains("E0511"));
+    var expanding = IrDump.BuildModuleD("class Pair<A, B> {} union U<T> { Next(U<Pair<T, T>>) } "
+        + "void F() { var v = default(U<int>); }", "growing.z42", null, null);
+    Assert.True(expanding.DiagMsgs[0].Contains("E0511"));
 }

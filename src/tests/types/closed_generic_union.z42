@@ -1,9 +1,13 @@
 namespace ClosedGenericUnion;
 
+using Std.Collections;
+
 union Result<T> { Single(T) }
 union Result<T, E> { Missing, Value(T), Error(E) }
 union Envelope<T> { Empty, Part(Result<int, T>) }
 union Tree<T> { Empty, Children(Tree<T>[]) }
+union Echo<T> { Empty, Value(T) }
+union Through<T> { Nested(Echo<List<T>>) }
 
 class Item {
     internal int Id;
@@ -68,6 +72,9 @@ void Main() {
     var tree = Tree<int>.Children(new Tree<int>[] { Tree<int>.Empty });
     if (tree is Tree.Children(children)) { Assert.True(children[0] is Tree.Empty); }
     else { Assert.True(false); }
+
+    var finite = Echo<Through<int>>.Value(Through<int>.Nested(Echo<List<int>>.Empty));
+    Assert.True(finite is Echo.Value(Through.Nested(Echo.Empty)));
 
     var entries = new Envelope<Item>[2];
     var weak = Fill(entries);
