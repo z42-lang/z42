@@ -286,15 +286,18 @@ pub fn read_zpkg_namespaces(data: &[u8]) -> Result<Vec<String>> {
     let sec_count = u16::from_le_bytes([data[10], data[11]]);
     let dir = read_directory(data, sec_count)?;
 
-    let pool = get_section(data, &dir, b"STRS")
-        .map(|s| read_strs(s))
-        .transpose()?
-        .unwrap_or_default();
-
-    get_section(data, &dir, b"NSPC")
-        .map(|s| read_nspc_list(s, &pool))
-        .transpose()
-        .map(|v| v.unwrap_or_default())
+    let indices = match get_section(data, &dir, b"NSPC") {
+        Some(sec) => {
+            let mut cursor = Cursor::new(sec);
+            let count = cursor.read_u32()?;
+            (0..count).map(|_| cursor.read_u32()).collect::<Result<Vec<_>>>()?
+        }
+        None => Vec::new(),
+    };
+    match get_section(data, &dir, b"STRS") {
+        Some(sec) => read_strs_at(sec, &indices),
+        None => indices.into_iter().map(|index| pool_str_owned(&[], index)).collect(),
+    }
 }
 
 

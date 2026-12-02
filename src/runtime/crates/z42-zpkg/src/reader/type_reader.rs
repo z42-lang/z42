@@ -1,34 +1,5 @@
 use super::*;
 
-/// STRS segment-dict (zbc 1.21 / zpkg 0.25): unique `.`-split segments deduped once,
-/// each string = sequence of segment indices, reconstructed via `join('.')`.
-pub(super) fn read_strs(sec: &[u8]) -> Result<Vec<String>> {
-    let mut c = Cursor::new(sec);
-    let seg_count = c.read_u32()? as usize;
-    let mut seg_dict: Vec<&str> = Vec::with_capacity(seg_count);
-    for _ in 0..seg_count {
-        let len = c.read_varint()? as usize;
-        let b = c.read_bytes(len)?;
-        seg_dict.push(std::str::from_utf8(b)?);
-    }
-    let str_count = c.read_u32()? as usize;
-    let mut result = Vec::with_capacity(str_count);
-    for _ in 0..str_count {
-        let seg_n = c.read_varint()? as usize;
-        let mut name = String::new();
-        for j in 0..seg_n {
-            let seg_idx = c.read_varint()? as usize;
-            let seg = seg_dict.get(seg_idx).ok_or_else(|| {
-                anyhow::anyhow!("STRS segment index {} out of range ({})", seg_idx, seg_count)
-            })?;
-            if j > 0 { name.push('.'); }
-            name.push_str(seg);
-        }
-        result.push(name);
-    }
-    Ok(result)
-}
-
 // ── NSPC section ─────────────────────────────────────────────────────────────
 
 pub(super) fn read_nspc(sec: &[u8]) -> Result<String> {

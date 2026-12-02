@@ -26,6 +26,7 @@ use super::ir::ExecMode;
 // Section decoders and sidecar/container readers.
 mod opcodes;
 mod cursor;
+mod string_pool;
 mod type_reader;
 mod union_layout;
 mod func_reader;
@@ -38,6 +39,7 @@ mod zpkg_index;
 // sibling's own `use super::*` resolve all reader helpers uniformly.
 use opcodes::*;
 use cursor::*;
+use string_pool::*;
 use type_reader::*;
 use func_reader::*;
 use instr_decode::*;
