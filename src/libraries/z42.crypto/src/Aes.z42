@@ -18,7 +18,11 @@ public static class Aes {
         if (plaintext.Length != 16) {
             throw new ArgumentException("AES.EncryptBlock: plaintext must be 16 bytes");
         }
-        int[] roundKeys = Aes._keyExpansion(key);
+        return Aes._encryptBlock(Aes._keyExpansion(key), plaintext);
+    }
+
+    // Mode implementations pass a schedule they expand once per operation.
+    static byte[] _encryptBlock(int[] roundKeys, byte[] plaintext) {
         int nr = (roundKeys.Length / 16) - 1;
         int[] state = Aes._bytesToState(plaintext);
         Aes._addRoundKey(state, roundKeys, 0);
@@ -41,7 +45,10 @@ public static class Aes {
         if (ciphertext.Length != 16) {
             throw new ArgumentException("AES.DecryptBlock: ciphertext must be 16 bytes");
         }
-        int[] roundKeys = Aes._keyExpansion(key);
+        return Aes._decryptBlock(Aes._keyExpansion(key), ciphertext);
+    }
+
+    static byte[] _decryptBlock(int[] roundKeys, byte[] ciphertext) {
         int nr = (roundKeys.Length / 16) - 1;
         int[] state = Aes._bytesToState(ciphertext);
         Aes._addRoundKey(state, roundKeys, nr * 16);
@@ -74,6 +81,8 @@ public static class Aes {
         // Counter (bytes 8..15) starts at 0.
         long counter = 0L;
         int blocks = (data.Length + 15) / 16;
+        if (blocks <= 0) { return out_; }
+        int[] roundKeys = Aes._keyExpansion(key);
         int b = 0;
         while (b < blocks) {
             // Write counter big-endian into iv[8..15].
@@ -85,7 +94,7 @@ public static class Aes {
             iv[13] = (byte)((counter >> 16) & 0xFFL);
             iv[14] = (byte)((counter >> 8)  & 0xFFL);
             iv[15] = (byte)(counter & 0xFFL);
-            byte[] keystream = Aes.EncryptBlock(key, iv);
+            byte[] keystream = Aes._encryptBlock(roundKeys, iv);
             int off = b * 16;
             int blockLen = data.Length - off;
             if (blockLen > 16) { blockLen = 16; }
@@ -125,6 +134,7 @@ public static class Aes {
         int k = 0;
         while (k < 16) { prev[k] = iv[k]; k = k + 1; }
         int blocks = totalLen / 16;
+        int[] roundKeys = Aes._keyExpansion(key);
         int b = 0;
         while (b < blocks) {
             // XOR plaintext block with previous ciphertext block (IV for b=0).
@@ -135,7 +145,7 @@ public static class Aes {
                 xored[j] = (byte)((int)padded[off + j] ^ (int)prev[j]);
                 j = j + 1;
             }
-            byte[] enc = Aes.EncryptBlock(key, xored);
+            byte[] enc = Aes._encryptBlock(roundKeys, xored);
             j = 0;
             while (j < 16) { out_[off + j] = enc[j]; prev[j] = enc[j]; j = j + 1; }
             b = b + 1;
@@ -159,13 +169,14 @@ public static class Aes {
         int k = 0;
         while (k < 16) { prev[k] = iv[k]; k = k + 1; }
         int blocks = data.Length / 16;
+        int[] roundKeys = Aes._keyExpansion(key);
         int b = 0;
         while (b < blocks) {
             int off = b * 16;
             byte[] ctBlock = new byte[16];
             int j = 0;
             while (j < 16) { ctBlock[j] = data[off + j]; j = j + 1; }
-            byte[] dec = Aes.DecryptBlock(key, ctBlock);
+            byte[] dec = Aes._decryptBlock(roundKeys, ctBlock);
             j = 0;
             while (j < 16) {
                 plain[off + j] = (byte)((int)dec[j] ^ (int)prev[j]);
@@ -205,13 +216,14 @@ public static class Aes {
     /// AES-CCM 加密 + 认证。`nonce` 长度决定载荷上限，`tagLen` 控制认证 tag 截断。
     public static byte[] EncryptCcm(byte[] key, byte[] nonce, byte[] aad, byte[] plaintext, int tagLen) {
         Aes._ccmValidate(nonce, tagLen, plaintext.Length, aad.Length);
-        byte[] tag = Aes._ccmComputeTag(key, nonce, aad, plaintext, tagLen);
+        int[] roundKeys = Aes._keyExpansion(key);
+        byte[] tag = Aes._ccmComputeTag(roundKeys, nonce, aad, plaintext, tagLen);
         // S_0 = AES(key, CTR0); S_i = AES(key, CTRi) for i >= 1.
         // Ciphertext = plaintext XOR keystream (CTR0 reserved for tag).
-        byte[] ciphertext = Aes._ccmCtrEncrypt(key, nonce, plaintext);
+        byte[] ciphertext = Aes._ccmCtrEncrypt(roundKeys, nonce, plaintext);
         // Encrypted tag = tag XOR S_0[0..tagLen]
         byte[] s0 = Aes._ccmCounterBlock(nonce, 0);
-        byte[] s0enc = Aes.EncryptBlock(key, s0);
+        byte[] s0enc = Aes._encryptBlock(roundKeys, s0);
         byte[] encTag = new byte[tagLen];
         int t = 0;
         while (t < tagLen) {
@@ -235,6 +247,7 @@ public static class Aes {
         }
         int ctLen = ctAndTag.Length - tagLen;
         Aes._ccmValidate(nonce, tagLen, ctLen, aad.Length);
+        int[] roundKeys = Aes._keyExpansion(key);
         byte[] ciphertext = new byte[ctLen];
         int i = 0;
         while (i < ctLen) { ciphertext[i] = ctAndTag[i]; i = i + 1; }
@@ -243,17 +256,17 @@ public static class Aes {
         while (j < tagLen) { encTag[j] = ctAndTag[ctLen + j]; j = j + 1; }
         // Decrypt ciphertext via CTR (same keystream as encrypt — CTR is
         // symmetric).
-        byte[] plaintext = Aes._ccmCtrEncrypt(key, nonce, ciphertext);
+        byte[] plaintext = Aes._ccmCtrEncrypt(roundKeys, nonce, ciphertext);
         // Decrypt tag: expected = encTag XOR S_0[0..tagLen]
         byte[] s0 = Aes._ccmCounterBlock(nonce, 0);
-        byte[] s0enc = Aes.EncryptBlock(key, s0);
+        byte[] s0enc = Aes._encryptBlock(roundKeys, s0);
         byte[] expected = new byte[tagLen];
         int t = 0;
         while (t < tagLen) {
             expected[t] = (byte)((int)encTag[t] ^ (int)s0enc[t]);
             t = t + 1;
         }
-        byte[] actual = Aes._ccmComputeTag(key, nonce, aad, plaintext, tagLen);
+        byte[] actual = Aes._ccmComputeTag(roundKeys, nonce, aad, plaintext, tagLen);
         // Constant-time tag compare via the shared primitive (both tagLen bytes).
         if (!ConstantTime.Equals(expected, actual)) {
             throw new ArgumentException(
@@ -310,13 +323,13 @@ public static class Aes {
     }
 
     // 用 CCM counter 格式做 CTR 加解密。counter 从 1 起（counter 0 留给 tag 加密）。
-    static byte[] _ccmCtrEncrypt(byte[] key, byte[] nonce, byte[] data) {
+    static byte[] _ccmCtrEncrypt(int[] roundKeys, byte[] nonce, byte[] data) {
         byte[] out_ = new byte[data.Length];
         int blocks = (data.Length + 15) / 16;
         int b = 0;
         while (b < blocks) {
             byte[] cb = Aes._ccmCounterBlock(nonce, b + 1);
-            byte[] ks = Aes.EncryptBlock(key, cb);
+            byte[] ks = Aes._encryptBlock(roundKeys, cb);
             int off = b * 16;
             int blockLen = data.Length - off;
             if (blockLen > 16) { blockLen = 16; }
@@ -331,7 +344,7 @@ public static class Aes {
     }
 
     // 对格式化认证块（B_0 || L(aad) || aad || pad || plaintext || pad）做 CBC-MAC，计算未加密的 CCM 认证 tag。
-    static byte[] _ccmComputeTag(byte[] key, byte[] nonce, byte[] aad, byte[] plaintext, int tagLen) {
+    static byte[] _ccmComputeTag(int[] roundKeys, byte[] nonce, byte[] aad, byte[] plaintext, int tagLen) {
         int nLen = nonce.Length;
         int qLen = 15 - nLen;
         // B_0: flags || nonce || Q (qLen bytes, BE plaintext length).
@@ -355,7 +368,7 @@ public static class Aes {
             j = j + 1;
         }
         // CBC-MAC: X_0 = 0; X_{i+1} = AES(key, X_i XOR B_i)
-        byte[] x = Aes.EncryptBlock(key, b0);
+        byte[] x = Aes._encryptBlock(roundKeys, b0);
         // AAD blocks: prefix with length encoding per RFC 3610 §2.2:
         //   - 0 < L < 2^16 - 2^8:    2 bytes BE
         //   - 2^16 - 2^8 ≤ L < 2^32: 6 bytes 0xFFFE || 4-byte BE
@@ -368,7 +381,7 @@ public static class Aes {
             while (ai < abks) {
                 int k = 0;
                 while (k < 16) { x[k] = (byte)((int)x[k] ^ (int)aadBlock[ai * 16 + k]); k = k + 1; }
-                x = Aes.EncryptBlock(key, x);
+                x = Aes._encryptBlock(roundKeys, x);
                 ai = ai + 1;
             }
         }
@@ -382,7 +395,7 @@ public static class Aes {
             int k = 0;
             while (k < remaining) { x[k] = (byte)((int)x[k] ^ (int)plaintext[off + k]); k = k + 1; }
             // Bytes beyond `remaining` XOR with 0 — no-op.
-            x = Aes.EncryptBlock(key, x);
+            x = Aes._encryptBlock(roundKeys, x);
             pi = pi + 1;
         }
         // Truncate to tagLen.
@@ -440,15 +453,16 @@ public static class Aes {
         if (iv.Length == 0) {
             throw new ArgumentException("AES.EncryptGcm: IV must be non-empty");
         }
-        byte[] h = Aes.EncryptBlock(key, new byte[16]);
+        int[] roundKeys = Aes._keyExpansion(key);
+        byte[] h = Aes._encryptBlock(roundKeys, new byte[16]);
         byte[] j0 = Aes._gcmDeriveJ0(h, iv);
         // Encrypt with counter incremented from J0.
         byte[] counter = new byte[16];
         int k = 0;
         while (k < 16) { counter[k] = j0[k]; k = k + 1; }
         Aes._gcmInc32(counter);
-        byte[] ciphertext = Aes._gcmCtr(key, counter, plaintext);
-        byte[] tag = Aes._gcmComputeTag(key, h, j0, aad, ciphertext);
+        byte[] ciphertext = Aes._gcmCtr(roundKeys, counter, plaintext);
+        byte[] tag = Aes._gcmComputeTag(roundKeys, h, j0, aad, ciphertext);
         // Concatenate ciphertext || tag.
         byte[] out_ = new byte[ciphertext.Length + 16];
         int p = 0;
@@ -476,10 +490,11 @@ public static class Aes {
         int j = 0;
         while (j < 16) { expected[j] = ctAndTag[ctLen + j]; j = j + 1; }
 
-        byte[] h = Aes.EncryptBlock(key, new byte[16]);
+        int[] roundKeys = Aes._keyExpansion(key);
+        byte[] h = Aes._encryptBlock(roundKeys, new byte[16]);
         byte[] j0 = Aes._gcmDeriveJ0(h, iv);
 
-        byte[] actual = Aes._gcmComputeTag(key, h, j0, aad, ciphertext);
+        byte[] actual = Aes._gcmComputeTag(roundKeys, h, j0, aad, ciphertext);
         // Constant-time tag compare via the shared primitive (both 16 bytes).
         if (!ConstantTime.Equals(actual, expected)) {
             throw new ArgumentException(
@@ -490,7 +505,7 @@ public static class Aes {
         int m = 0;
         while (m < 16) { counter[m] = j0[m]; m = m + 1; }
         Aes._gcmInc32(counter);
-        return Aes._gcmCtr(key, counter, ciphertext);
+        return Aes._gcmCtr(roundKeys, counter, ciphertext);
     }
 
     // 按 NIST SP 800-38D §7.1 从变长 IV 推导 J0。96 位 IV（12 字节）快路径 J0 = IV || 0x00000001；
@@ -524,7 +539,7 @@ public static class Aes {
     }
 
     // 显式起始 counter 的 GCTR（`counter` 是首个使用的 counter——非 J0，而是 AEAD 中 inc32(J0) 之后的值）。
-    static byte[] _gcmCtr(byte[] key, byte[] counter, byte[] data) {
+    static byte[] _gcmCtr(int[] roundKeys, byte[] counter, byte[] data) {
         byte[] out_ = new byte[data.Length];
         byte[] cb = new byte[16];
         int k = 0;
@@ -532,7 +547,7 @@ public static class Aes {
         int blocks = (data.Length + 15) / 16;
         int b = 0;
         while (b < blocks) {
-            byte[] ks = Aes.EncryptBlock(key, cb);
+            byte[] ks = Aes._encryptBlock(roundKeys, cb);
             int off = b * 16;
             int blockLen = data.Length - off;
             if (blockLen > 16) { blockLen = 16; }
@@ -549,7 +564,7 @@ public static class Aes {
 
     // 计算 GCM 认证 tag：S = GHASH_H(AAD || 0^v || C || 0^u || len(AAD) || len(C))；
     // T = AES_K(J0) XOR S。长度按 64 位大端「位」计数编码。
-    static byte[] _gcmComputeTag(byte[] key, byte[] h, byte[] j0, byte[] aad, byte[] ciphertext) {
+    static byte[] _gcmComputeTag(int[] roundKeys, byte[] h, byte[] j0, byte[] aad, byte[] ciphertext) {
         long[] hLong = Aes._gcmBytesToLongs(h);
         long[] y = new long[2];
         Aes._ghashUpdate(y, hLong, aad);
@@ -558,7 +573,7 @@ public static class Aes {
         Aes._ghashBlock(y, hLong, ((long)aad.Length) * 8L, ((long)ciphertext.Length) * 8L);
         byte[] s = Aes._gcmLongsToBytes(y);
         // T = AES(K, J0) XOR S
-        byte[] ej0 = Aes.EncryptBlock(key, j0);
+        byte[] ej0 = Aes._encryptBlock(roundKeys, j0);
         byte[] tag = new byte[16];
         int t = 0;
         while (t < 16) {
