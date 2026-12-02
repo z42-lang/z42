@@ -1,0 +1,131 @@
+namespace ClosedUnionGenericHosts;
+
+union Flag { Empty, Bits(byte, byte) }
+union Value<T> { Empty, Item(T) }
+
+class Item {
+    internal int Id;
+    internal Item(int id) { Id = id; }
+}
+
+class Watch { internal WeakHandle Weak; }
+
+struct Prefix {
+    internal long Left;
+    internal long Right;
+}
+
+class Host<T> {
+    internal T Prefix;
+    internal Flag Bits;
+    internal Value<int> Count;
+    internal Value<long> Wide { get; set; }
+    internal Value<Item> Current { get; set; }
+    internal Value<string> Seed { get; }
+    internal Value<Item>[] History { get; set; }
+
+    internal Host(int seed) { Seed = seed == 1 ? Value<string>.Item("seed") : Value<string>.Empty; }
+
+    internal void FillPrimitives() {
+        Bits = Flag.Bits(3, 5);
+        Count = Value<int>.Item(17);
+        Wide = Value<long>.Item(0x100000000L);
+    }
+}
+
+struct Slot<T> {
+    internal T Prefix;
+    internal Value<Item> Current { get; set; }
+    internal Flag Bits { get; set; }
+    internal Value<long> Seed { get; }
+    internal Value<int>[] History;
+
+    internal Slot(int seed) { Seed = Value<long>.Item(seed); }
+
+    internal void FillPrimitives() {
+        Bits = Flag.Bits(8, 9);
+        History = new Value<int>[] { Value<int>.Item(59) };
+    }
+}
+
+void RequireItem(Value<Item> value, int id) {
+    if (value is Value.Item(item)) { Assert.Equal(id, item.Id); }
+    else { Assert.True(false); }
+}
+
+void FillHeap(Host<Prefix> target, Watch watch) {
+    var item = new Item(37);
+    watch.Weak = WeakHandle.MakeWeak(item);
+    target.Current = Value<Item>.Item(item);
+    target.History = new Value<Item>[] { target.Current };
+}
+
+void FillArray(Slot<Prefix>[] array, Watch watch) {
+    var item = new Item(41);
+    watch.Weak = WeakHandle.MakeWeak(item);
+    var slot = new Slot<Prefix>(73);
+    slot.Prefix.Left = 67L;
+    slot.Current = Value<Item>.Item(item);
+    slot.FillPrimitives();
+    array[0] = slot;
+}
+
+void RequireHeap(Host<Prefix> host) { RequireItem(host.Current, 37); }
+void RequireHistory(Host<Prefix> host) { RequireItem(host.History[0], 37); }
+
+void CheckArrayCopy(Slot<Prefix>[] slots) {
+    var copy = slots[1];
+    slots[1].Current = Value<Item>.Empty;
+    RequireItem(copy.Current, 41);
+    Assert.True(slots[1].Current is Value.Empty);
+}
+
+void Main() {
+    var shared = new Host<Item>(0);
+    Assert.True(shared.Wide is Value.Empty);
+    Assert.True(shared.Current is Value.Empty);
+    Assert.True(shared.Seed is Value.Empty);
+    Assert.True(shared.History == null);
+    shared.FillPrimitives();
+    Assert.True(shared.Bits is Flag.Bits(3, 5));
+    Assert.True(shared.Count is Value.Item(17));
+    Assert.True(shared.Wide is Value.Item(0x100000000L));
+
+    var specialized = new Host<Prefix>(1);
+    specialized.Prefix.Right = 71L;
+    specialized.FillPrimitives();
+    Assert.True(specialized.Seed is Value.Item("seed"));
+    Assert.True(specialized.Count is Value.Item(17));
+    Assert.True(specialized.Wide is Value.Item(0x100000000L));
+    Assert.Equal(71L, specialized.Prefix.Right);
+    var watch = new Watch();
+    FillHeap(specialized, watch);
+    GC.ForceCollect();
+    RequireHeap(specialized);
+    specialized.Current = Value<Item>.Empty;
+    GC.ForceCollect();
+    RequireHistory(specialized);
+    specialized.History[0] = Value<Item>.Empty;
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) == null);
+
+    var sharedSlot = new Slot<Item>(83);
+    sharedSlot.FillPrimitives();
+    Assert.True(sharedSlot.Seed is Value.Item(83L));
+    Assert.True(sharedSlot.Bits is Flag.Bits(8, 9));
+    Assert.True(sharedSlot.History[0] is Value.Item(59));
+
+    var slots = new Slot<Prefix>[2];
+    Assert.True(slots[1].Current is Value.Empty);
+    FillArray(slots, watch);
+    Array.CopyRange(slots, 0, slots, 1, 1);
+    Array.Clear(slots, 0, 1);
+    GC.ForceCollect();
+    Assert.True(slots[1].Seed is Value.Item(73L));
+    Assert.True(slots[1].History[0] is Value.Item(59));
+    Assert.Equal(67L, slots[1].Prefix.Left);
+    CheckArrayCopy(slots);
+    Array.Clear(slots, 1, 1);
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) == null);
+}

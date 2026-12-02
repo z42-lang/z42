@@ -345,7 +345,7 @@ int value = result switch {
 };
 ```
 
-同包非泛型类和结构体的 `private`、`internal` 字段及自动属性也可使用闭合泛型 union 或其数组。开放型参的 union 值与泛型类型中的 union 成员仍报告 `E0501`。
+同包非泛型类和结构体的 `private`、`internal` 字段及自动属性也可使用闭合泛型 union 或其数组。泛型类和结构体的实例字段及自动属性可以使用在声明处就已确定的 union，例如 `Slot<T>` 中的 `Result<int, string>` 或 `Result<int, string>[]`。`Slot<T>` 中依赖宿主型参的 `Result<T, string>`，以及泛型宿主中的静态 union 成员，仍报告 `E0501`。
 
 泛型容器中的 union 值、包含 union 的公开或跨包签名，以及将内嵌含引用 union 的结构体用于公开声明，仍报告 `E0501`。union 的反射和 union 数组的 `GetValue`、`SetValue` 需要装箱支持。
 

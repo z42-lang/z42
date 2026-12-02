@@ -244,9 +244,10 @@ public sealed partial class StructLayout {
 
     private void _registerMemberUnions(Z42ClassType[] owners) {
         foreach (var owner in owners) {
-            if (owner == null || owner.IsImported || owner.GenericParamCount != 0) { continue; }
+            if (owner == null || owner.IsImported) { continue; }
             for (int i = 0; i < owner.OwnFieldCount; i = i + 1) {
                 Z42Type type = StructLayout.OwnFieldStorageType(owner, i);
+                if (type is Z42ArrayType) { type = (type as Z42ArrayType).Elem; }
                 if (!(type is Z42InstantiatedType) || UnionCaseSymbol.UnionOf(type) == null) { continue; }
                 string key = LayoutKey.Of(type);
                 if (this._memberUnions != null && this._memberUnions.ContainsKey(key)) { continue; }

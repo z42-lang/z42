@@ -273,8 +273,42 @@ void test_closed_union_member_boundaries_remain_checked() {
     string prefix = "union U<T> { Empty, Item(T) } ";
     var exported = IrDump.BuildModuleD(prefix + "class C { public U<int> Value { get; set; } }", "pub.z42", null, null);
     Assert.True(exported.DiagMsgs[0].Contains("E0501"));
-    var generic = IrDump.BuildModuleD(prefix + "class C<T> { internal U<int>[] Values; }", "gen.z42", null, null);
+    var generic = IrDump.BuildModuleD(prefix + "class C<T> { internal U<T>[] Values; }", "gen.z42", null, null);
     Assert.True(generic.DiagMsgs[0].Contains("E0501"));
+    var genericStatic = IrDump.BuildModuleD(prefix + "class C<T> { internal static U<int> Value; }", "static.z42", null, null);
+    Assert.True(genericStatic.DiagMsgs[0].Contains("E0501"));
     var carrier = IrDump.BuildModuleD(prefix + "public struct C { private U<string> Value; }", "carrier.z42", null, null);
     Assert.True(carrier.DiagMsgs[0].Contains("E0501"));
+}
+
+[Test]
+void test_instantiated_host_retains_union_storage_across_files() {
+    string[] sources = new string[]{
+        "namespace Data; union U<T> { Empty, Item(T) }",
+        "namespace Storage; using Data; struct Slot<T> { internal T Prefix; internal U<long> Wide; "
+            + "internal U<string> Current { get; set; } internal U<byte>[] History; }",
+        "namespace App; using Storage; void Run() { var slot = new Slot<int>(); }"
+    };
+    string[] files = new string[]{ "union.z42", "slot.z42", "use.z42" };
+    CompiledModuleZ[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    foreach (var unit in compiled) { Assert.Equal(0, unit.ErrorCount); }
+    IrModule module = compiled[2].Module;
+    Assert.Equal(4, module.ClassCount);
+    IrClassDesc slot = module.Classes[0];
+    Assert.Equal("Storage.Slot<int>", slot.Name);
+    Assert.Equal(48, slot.StructSize);
+    Assert.Equal(8, slot.StructFieldOffsets[1]);
+    Assert.Equal(16, slot.StructFieldSizes[1]);
+    Assert.Equal(16, slot.StructFieldSizes[2]);
+    Assert.Equal(1, slot.StructRefCount);
+    Assert.Equal("$union.Data.U<long>", slot.Fields[1].Type);
+    Assert.Equal("$union.Data.U<string>", slot.Fields[2].Type);
+    Assert.Equal("$union.Data.U<byte>[]", slot.Fields[3].Type);
+    foreach (var field in new string[]{ "$union.Data.U<long>", "$union.Data.U<string>", "$union.Data.U<byte>" }) {
+        bool found = false;
+        for (int i = 1; i < module.ClassCount; i = i + 1) {
+            if (module.Classes[i].Name == field) { found = true; }
+        }
+        Assert.True(found);
+    }
 }

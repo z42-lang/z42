@@ -126,6 +126,19 @@ public sealed partial class ClassDescBuilder {
     // 声明里写的（代换后的）基 / 接口名 → FQ，实例化名只限定基名（同 `_qDecl`）。
     private string _qInst(string name) { return this._qDecl(name); }
 
+    private string _instFieldStorage(string layoutName) {
+        if (this._scope().FirstUnionDeclaration != null) {
+            bool array = layoutName.EndsWith("[]");
+            string element = array ? layoutName.Substring(0, layoutName.Length - 2) : layoutName;
+            Z42Type union = this._g.Layouts.UnionTypeOf(element);
+            if (union != null) {
+                this._g.NoteUnionInstance(union);
+                return PackedUnion.ValueStorageName(union) + (array ? "[]" : "");
+            }
+        }
+        return this._embeddedFieldStorage(layoutName, layoutName);
+    }
+
     // 泛型 class 实例化的合成描述符。
     //
     // complete-generic-class-identity P1：**每个具体实例化都发一条**（此前只在「有内联 struct
@@ -203,7 +216,7 @@ public sealed partial class ClassDescBuilder {
         int oi = 0;
         while (oi < ol.FieldCount) {
             string fieldType = ol.FieldTypeNames[oi];
-            ftypes.Put(ol.FieldNames[oi], new StrBox(this._embeddedFieldStorage(fieldType, fieldType)));
+            ftypes.Put(ol.FieldNames[oi], new StrBox(this._instFieldStorage(fieldType)));
             if (ol.FieldKinds[oi] == StructLeafKind.Struct) { this._g.NoteInstName(fieldType); }
             oi = oi + 1;
         }

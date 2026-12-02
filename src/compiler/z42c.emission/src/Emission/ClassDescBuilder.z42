@@ -715,7 +715,7 @@ public sealed partial class ClassDescBuilder {
         int i = 0;
         while (i < n) {
             string fieldType = li.FieldTypeNames[i];
-            fs[i] = new IrFieldDesc(li.FieldNames[i], this._embeddedFieldStorage(fieldType, fieldType));
+            fs[i] = new IrFieldDesc(li.FieldNames[i], this._instFieldStorage(fieldType));
             if (li.FieldKinds[i] == StructLeafKind.Struct) { this._g.NoteInstName(fieldType); }
             i = i + 1;
         }

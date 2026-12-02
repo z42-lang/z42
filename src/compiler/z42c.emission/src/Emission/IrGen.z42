@@ -386,13 +386,6 @@ public sealed class IrGen {
             // 逐层加深而无限产生新项 ⇒ 报 E0503 并停下，不让编译器 100% CPU 不返回。
             if (SpecializationGuard.Exceeded(this, cu, specDone)) { break; }
         }
-        if (this._unionInstances != null) {
-            foreach (var key in this._unionInstances.Keys()) {
-                types.EmitUnionInstance(key, this._unionInstances.Get(key) as Z42Type);
-            }
-        }
-        IrFunction[] funcs = sink.Funcs; int fc = sink.Fc;
-        IrClassDesc[] classes = sink.Classes; int cc = sink.Cc;
         // generic-struct-erased-slot-value-copy：为本 CU 用到的、命中闸门的泛型实例化追加**合成类描述符**
         // （名 = 实例化规范名，携带该实例化的 struct 布局块）。TYPE 段是 `count + count×描述符`，
         // 追加条目是**格式中立**的（reader 按 count 循环）⇒ 零 bump。
@@ -401,7 +394,6 @@ public sealed class IrGen {
         // 实例化 —— `Sub<int>` 的基是 `Bag<int>`，而基表上的实例化只有在造 `Sub<int>` 的描述符时
         // 才被登记。快照一次 `Keys()` 就会把它漏掉，运行期报
         // `base type Demo…Bag<int> of Demo…SubBag<int> could not be resolved`（实测）。
-        int ilAdded = 0;
         StrMap ilDone = new StrMap();
         bool ilMore = true;
         while (ilMore) {
@@ -413,7 +405,7 @@ public sealed class IrGen {
                     ilDone.Put(ilKeys[ilI], "1"); SpecializationGuard.Note(this, ilKeys[ilI]);
                     ilMore = true;
                     IrClassDesc sd = this._classDescB._instLayoutDesc(ilKeys[ilI]);
-                    if (sd != null) { classes = IrGenFacts._pushClass(classes, cc, sd); cc = cc + 1; ilAdded = ilAdded + 1; }
+                    if (sd != null) { sink.AddClass(sd); }
                 }
                 ilI = ilI + 1;
             }
@@ -421,6 +413,14 @@ public sealed class IrGen {
             if (SpecializationGuard.Exceeded(this, cu, ilDone)) { break; }
         }
         // lift 函数末尾追加（port-z42c-closures；镜像 C# _liftedFunctions AddRange）
+        // Constructed host descriptors can be the first use of a concrete union in this CU.
+        if (this._unionInstances != null) {
+            foreach (var key in this._unionInstances.Keys()) {
+                types.EmitUnionInstance(key, this._unionInstances.Get(key) as Z42Type);
+            }
+        }
+        IrFunction[] funcs = sink.Funcs; int fc = sink.Fc;
+        IrClassDesc[] classes = sink.Classes; int cc = sink.Cc;
         int li2 = 0;
         while (li2 < this.LiftedCount) {
             funcs = IrGenFacts._pushFunc(funcs, fc, this.Lifted[li2]);
