@@ -804,6 +804,12 @@ int v = b.value;        // 字段 value 为 int
 - `IsAssignableTo` / `IsReferenceType` 处理新类型（同 Definition 且 TypeArgs 相等即可赋）
 - zbc / IR / VM 无改动（代码共享不变，IR 层仍是单一未实例化形式）
 
+### 类型引用中的嵌套约束
+
+`ConstraintChecker.Check` 从声明位和表达式中的类型引用接收解析后的类型。
+它递归检查类与接口的类型实参、数组元素、函数形参与返回类型。遇到泛型类实例时，
+先检查实参里的实例，再按类定义的全名查找该实例自身的约束。诊断指向整处源码类型引用。
+
 ### 裸类型参数约束
 
 ```z42

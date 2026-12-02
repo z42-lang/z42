@@ -253,7 +253,7 @@ public sealed class ConstructTyper {
         // （`n.Type == null`，`_chkTypeRef` 那条 else 分支不会跑）用 new 表达式自身 Span 回落。
         // 两条互斥（n.Type 有无），不重叠 ⇒ 零双报。
         if (n.Type == null && t is Z42InstantiatedType) {   // 2B：target-typed 泛型实例化 → 校验型参约束
-            this._tc._constraints.Check(env.GetSymbols(), t as Z42InstantiatedType, n.Span);
+            this._tc._constraints.Check(env.GetSymbols(), t, n.Span);
         }
         // ctor 重载键（镜像 C# ResolveCtorName：单 ctor bare、重载 Name$argCount）
         Z42ClassType cls = null;
