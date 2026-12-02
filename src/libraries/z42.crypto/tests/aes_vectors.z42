@@ -417,6 +417,19 @@ void test_gcm_non96_iv_round_trip_arbitrary_length() {
 }
 
 [Test]
+void test_gcm_full_block_iv_and_aad_with_partial_ciphertext() {
+    // OpenSSL AES-128-GCM reference. The nine-byte ciphertext uses both GHASH lanes.
+    byte[] key = Hex.Decode("000102030405060708090a0b0c0d0e0f");
+    byte[] iv  = Hex.Decode("101112131415161718191a1b1c1d1e1f");
+    byte[] aad = Hex.Decode("202122232425262728292a2b2c2d2e2f");
+    byte[] pt  = Hex.Decode("303132333435363738");
+    byte[] enc = Hex.Decode("f5afc585498712bfeeea2abe1ac669ebb2c54b3f534ffa63a0");
+
+    Assert.Equal(Hex.Encode(enc), Hex.Encode(Aes.EncryptGcm(key, iv, aad, pt)));
+    Assert.Equal(Hex.Encode(pt), Hex.Encode(Aes.DecryptGcm(key, iv, aad, enc)));
+}
+
+[Test]
 void test_gcm_empty_aad_and_plaintext_round_trip() {
     byte[] key  = Hex.Decode("2b7e151628aed2a6abf7158809cf4f3c");
     byte[] iv   = Hex.Decode("f0f1f2f3f4f5f6f7f8f9fafb");
