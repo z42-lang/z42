@@ -234,11 +234,7 @@ pub(crate) fn clear_range(c: &Cells, index: usize, count: usize, size: usize,
     if cursor < size {
         anyhow::ensure!(c.clear_strided_bytes(base + cursor, count, size, size - cursor), "invalid struct primitive tail");
     }
-    for element in 0..count {
-        let start = base + element * size;
-        // Preserve the original reference order, including repeated aliases.
-        for &offset in ref_offsets { ref_word::store_word_recorded(c, start + offset as usize, 0); }
-    }
+    ref_word::clear_struct_refs(c, base, count, size, ref_offsets);
     Ok(())
 }
 
