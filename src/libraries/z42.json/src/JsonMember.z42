@@ -94,10 +94,13 @@ public static class JsonMembers {
     }
 
     private static bool TryKey(MemberInfo member, ref string key) {
+        Attribute[] attributes = member.GetAttributes();
+        key = member.Name;
+        if (attributes.Length == 0) { return true; }
         Type ignoreType = typeof(JsonIgnoreAttribute);
         Type propertyType = typeof(JsonPropertyAttribute);
         JsonPropertyAttribute property = null;
-        foreach (Attribute attribute in member.GetAttributes()) {
+        foreach (Attribute attribute in attributes) {
             if ((object)attribute == null) { continue; }
             Type attributeType = attribute.GetType();
             if (attributeType == ignoreType) { return false; }
@@ -105,7 +108,7 @@ public static class JsonMembers {
                 property = attribute as JsonPropertyAttribute;
             }
         }
-        key = property != null ? property.Name : member.Name;
+        if (property != null) { key = property.Name; }
         return true;
     }
 }
