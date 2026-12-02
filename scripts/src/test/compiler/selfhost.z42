@@ -29,7 +29,7 @@ int _testSelfHostByteIdentical(string root, string vm, string[] members, string 
     // （_buildCompilerViaZ42c）**完全同参**由共用的 _z42cWorkspaceBuild 从结构上保证
     // （不动点 gen1==gen2 的前提）。
     _ensureDriverSelfContained(root, profile, members);
-    int rc = _z42cWorkspaceBuild(vm, driverZpkg, Path.Join(root, "src/compiler"), stdlibFlat, true);   // gen2 必须真编，命中 cache 等于没测
+    int rc = _z42cWorkspaceBuild(vm, driverZpkg, Path.Join(root, "src/compiler"), stdlibFlat, true, "");   // gen2 必须真编，命中 cache 等于没测
     if (rc != 0) { Console.WriteLine("  ✗ gen2 --workspace 构建失败"); return 1; }
     _ensureDriverSelfContained(root, profile, members);
 

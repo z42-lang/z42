@@ -1,0 +1,71 @@
+namespace Z42.Symbols;
+
+using Z42.IR;
+
+public sealed partial class StructLayout {
+    private bool _hasDependentUnionMembers;
+    private StrMap _preparedUnionHosts;
+    private StrMap _projectedMemberUnions;
+
+    public Z42InstantiatedType PreparedUnionHost(string layoutName) {
+        if (!this._hasDependentUnionMembers) { return null; }
+        var instance = this._preparedUnionHosts == null ? null : this._preparedUnionHosts.Get(layoutName) as Z42InstantiatedType;
+        if (instance == null && this._base != null) { return this._base.PreparedUnionHost(layoutName); }
+        return instance;
+    }
+
+    // Layout keys identify storage. The instantiated symbols determine payload types.
+    // Prepare the concrete layout before its owner can enter an object or struct cache.
+    public void PrepareUnionHost(Z42Type type) {
+        if (!this._hasDependentUnionMembers || !(type is Z42InstantiatedType)) { return; }
+        this._prepareUnionHost(type as Z42InstantiatedType);
+    }
+
+    private void _prepareDeclaredUnionHosts(Z42ClassType[] owners) {
+        foreach (var owner in owners) {
+            if (owner == null || owner.IsImported) { continue; }
+            this.PrepareUnionHost(owner.BoundBaseInstance);
+            for (int i = 0; i < owner.OwnFieldCount; i = i + 1) {
+                this.PrepareUnionHost(StructLayout.OwnFieldStorageType(owner, i));
+            }
+        }
+    }
+
+    private void _prepareUnionHost(Z42InstantiatedType instance) {
+        if (instance == null || instance.Def.IsImported || instance.Def.UnionCases != null
+            || !UnionLayoutBuilder.IsBoundedClosed(instance)) { return; }
+        string key = LayoutKey.Of(instance);
+        if (key == "" || this.PreparedUnionHost(key) != null) { return; }
+        if (this._preparedUnionHosts == null) { this._preparedUnionHosts = new StrMap(); }
+        this._preparedUnionHosts.Put(key, instance);
+        ClassArgsMap args = new ClassArgsMap(instance);
+        if (instance.Def.BoundBaseInstance != null) {
+            var baseType = TypeSubst.Apply(instance.Def.BoundBaseInstance, args) as Z42InstantiatedType;
+            this._prepareUnionHost(baseType);
+        }
+        for (int i = 0; i < instance.Def.OwnFieldCount; i = i + 1) {
+            Z42Type declared = StructLayout.OwnFieldStorageType(instance.Def, i);
+            if (!(declared is Z42InstantiatedType) && !(declared is Z42GenericParamType)) { continue; }
+            var member = TypeSubst.Apply(declared, args) as Z42InstantiatedType;
+            if (member == null || !IfaceSlotKeys.IsClosed(member)) { continue; }
+            if (UnionCaseSymbol.UnionOf(member) != null) { this._registerProjectedUnion(member); }
+            else if (member.Def.IsStruct) { this._prepareUnionHost(member); }
+        }
+    }
+
+    private void _registerProjectedUnion(Z42InstantiatedType member) {
+        string key = LayoutKey.Of(member);
+        if (this.UnionTypeOf(key) != null) { return; }
+        UnionStorageLayout storage = UnionStorageLayout.For(member);
+        if (storage == null || !storage.SupportsInlineStorage()) { return; }
+        this.RegisterUnionInstance(key, storage);
+        if (this._projectedMemberUnions == null) { this._projectedMemberUnions = new StrMap(); }
+        this._projectedMemberUnions.Put(key, member);
+    }
+
+    private Z42Type _projectedUnionOf(string name) {
+        var union = this._projectedMemberUnions == null ? null : this._projectedMemberUnions.Get(name) as Z42Type;
+        if (union == null && this._base != null) { return this._base._projectedUnionOf(name); }
+        return union;
+    }
+}

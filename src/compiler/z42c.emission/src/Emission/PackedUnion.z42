@@ -17,14 +17,49 @@ internal static class PackedUnion {
     }
 
     internal static bool IsInlineField(Z42ClassType owner, FieldSymbol field) {
-        return PackedUnion._canStoreField(owner, field) && !field.IsProp && !owner.IsStruct && !field.IsStatic
-            && PackedUnion.HasInlineStorage(field.FieldType);
+        return PackedUnion._canStoreField(owner, field) && !field.IsProp && !owner.IsStruct && !field.IsStatic;
     }
 
     private static bool _canStoreField(Z42ClassType owner, FieldSymbol field) {
         return owner != null && field != null
             && (!field.IsProp || field.PropBackingName != "")
             && !PackedUnion._exported(field.Visibility);
+    }
+
+    internal static bool IsDependentField(Z42ClassType owner, FieldSymbol field) {
+        return PackedUnion._canStoreField(owner, field) && owner.GenericParamCount > 0
+            && !PackedUnion._exported(owner.Visibility) && !field.IsStatic
+            && field.FieldType is Z42InstantiatedType && UnionCaseSymbol.UnionOf(field.FieldType) != null
+            && !IfaceSlotKeys.IsClosed(field.FieldType);
+    }
+
+    internal static bool HasDependentFields(Z42ClassType owner) {
+        if (owner == null || owner.GenericParamCount == 0) { return false; }
+        foreach (var name in owner.Fields.Keys()) {
+            if (PackedUnion.IsDependentField(owner, owner.Fields.Get(name) as FieldSymbol)) { return true; }
+        }
+        return false;
+    }
+
+    internal static bool CheckDependentHost(Z42ClassType owner, Z42InstantiatedType instance, DiagnosticBag diags, Span span) {
+        foreach (var name in owner.Fields.Keys()) {
+            var field = owner.Fields.Get(name) as FieldSymbol;
+            if (!PackedUnion.IsDependentField(owner, field)) { continue; }
+            if (instance == null) {
+                diags.Error(DiagnosticCodes.UnsupportedSyntax, "union member storage requires a concrete generic host", span);
+                return false;
+            }
+            Z42Type type = TypeSubst.Apply(field.FieldType, new ClassArgsMap(instance));
+            if (!PackedUnion.CheckInstance(type, diags, span)) { return false; }
+        }
+        return true;
+    }
+
+    private static bool _needsConcreteHost(Z42Type type) {
+        if (IfaceSlotKeys.IsClosed(type) && type is Z42InstantiatedType) { return false; }
+        var inst = type as Z42InstantiatedType;
+        Z42ClassType owner = inst == null ? type as Z42ClassType : inst.Def;
+        return PackedUnion.HasDependentFields(owner);
     }
 
     private static bool _hasArrayStorage(Z42Type type) {
@@ -51,6 +86,10 @@ internal static class PackedUnion {
 
     internal static bool CheckInstance(Z42Type type, DiagnosticBag diags, Span span) {
         Z42Type value = PackedUnion._elementOrValue(type);
+        if (value is Z42InstantiatedType && PackedUnion._needsConcreteHost(value)) {
+            diags.Error(DiagnosticCodes.UnsupportedSyntax, "union member storage requires a concrete generic host", span);
+            return false;
+        }
         Z42ClassType owner = UnionCaseSymbol.UnionOf(value);
         if (owner == null || owner.GenericParamCount == 0) { return true; }
         if (!(value is Z42InstantiatedType) || !IfaceSlotKeys.IsClosed(value)) {
@@ -85,7 +124,7 @@ internal static class PackedUnion {
             foreach (var name in owner.Fields.Keys()) {
                 var field = owner.Fields.Get(name) as FieldSymbol;
                 if (field != null && PackedUnion.Contains(field.FieldType)
-                    && PackedUnion.FieldStorageName(owner, field) == "") {
+                    && PackedUnion.FieldStorageName(owner, field) == "" && !PackedUnion.IsDependentField(owner, field)) {
                     return "union field storage requires runtime layout support";
                 }
             }
@@ -168,21 +207,26 @@ internal static class PackedUnion {
         return false;
     }
 
-    private static bool _isUnionAutoAccessor(Z42ClassType owner, MethodSymbol method) {
-        if (owner == null || method.Decl != null) { return false; }
+    private static FieldSymbol _autoAccessorField(Z42ClassType owner, MethodSymbol method) {
+        if (owner == null || method.Decl != null) { return null; }
         bool getter = method.Name.StartsWith("get_") && method.Signature.ParamCount == 0;
         bool setter = method.Name.StartsWith("set_") && method.Signature.ParamCount == 1;
-        if (!getter && !setter) { return false; }
+        if (!getter && !setter) { return null; }
         var field = owner.Fields.Get(method.Name.Substring(4)) as FieldSymbol;
-        return field != null && field.IsProp && PackedUnion.FieldStorageName(owner, field) != "";
+        return field != null && field.IsProp && field.PropBackingName != "" ? field : null;
     }
 
     private static bool _unsupportedSignatures(StrMap methods, bool needsMetadata, Z42ClassType owner = null) {
         foreach (var name in methods.Keys()) {
             var method = methods.Get(name) as MethodSymbol;
             if (method == null || !PackedUnion.Contains(method.Signature)) { continue; }
-            if ((needsMetadata && !PackedUnion._isUnionAutoAccessor(owner, method)) || PackedUnion._exported(method.Visibility)
-                || method.TypeParamCount > 0 || (method.Decl != null && Mod.Has(method.Decl.ModFlags, Mod.Extern))) { return true; }
+            if (PackedUnion._exported(method.Visibility) || method.TypeParamCount > 0
+                || (method.Decl != null && Mod.Has(method.Decl.ModFlags, Mod.Extern))) { return true; }
+            if (needsMetadata) {
+                FieldSymbol field = PackedUnion._autoAccessorField(owner, method);
+                if (PackedUnion.IsDependentField(owner, field)) { continue; }
+                if (PackedUnion.FieldStorageName(owner, field) == "") { return true; }
+            }
             Z42FuncType signature = method.Signature;
             if (PackedUnion._unsupportedValueSignature(signature.Ret)) { return true; }
             for (int i = 0; i < signature.ParamCount; i = i + 1) {
@@ -232,13 +276,18 @@ internal static class PackedUnion {
     }
 
     internal static bool NeedsRuntimeMetadata(BoundExpr expr) {
+        if ((expr is BoundNew || expr is BoundArrayNew || expr is BoundArrayLit)
+            && PackedUnion._needsConcreteHost(PackedUnion._elementOrValue(expr.Type()))) { return true; }
         if (PackedUnion._nested(expr.Type())) { return true; }
         if (expr is BoundCall) {
             var call = expr as BoundCall;
             return (call.Receiver != null && PackedUnion.Contains(call.Receiver.Type()))
                 || PackedUnion._any(call.MethodTypeArgs, call.MethodTypeArgCount);
         }
-        if (expr is BoundTypeof) { return PackedUnion.Contains((expr as BoundTypeof).Target); }
+        if (expr is BoundTypeof) {
+            Z42Type target = (expr as BoundTypeof).Target;
+            return PackedUnion.Contains(target) || PackedUnion._needsConcreteHost(PackedUnion._elementOrValue(target));
+        }
         if (expr is BoundIsExpr) {
             var test = expr as BoundIsExpr;
             return PackedUnion._nested(test.TargetType) || PackedUnion._nested(test.E.Type());

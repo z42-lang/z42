@@ -101,6 +101,12 @@ void test_paramref_same_type_satisfied_ok() {
 }
 
 [Test]
+void test_paramref_numeric_widening_does_not_satisfy_bound() {
+    string src = _prelude() + "class Use { void f() { Pair<long, int> p = null; } }";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
 void test_paramref_unresolved_type_param_forward_no_false_positive() {
     // 泛型类内部把自己的型参转发进受约束泛型：此处 X / Y 尚不透明 ⇒ 放行免假红
     // （约束由 Outer 的实例化点校验，与 `_satisfiesBase` / `_satisfiesInterface` 同一口径）。
