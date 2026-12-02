@@ -167,13 +167,28 @@ FlowStep[] _flowJobSteps(FlowConfig cfg, FlowPlan plan, string job) {
 }
 
 FlowStep[] _flowLocalSteps(FlowConfig cfg, FlowPlan plan) {
-    if (!_flowHas(plan.Steps, "green")) { return plan.Steps; }
+    if (!_flowHas(plan.Steps, "green")) { return _flowLocalE2eSteps(cfg, plan.Steps); }
     var result = new List<FlowStep>(); var visited = new List<string>();
     foreach (var step in plan.Steps) { if (step.Id == "green") { _flowOrder(cfg, step, result, visited); } }
     foreach (var step in plan.Steps) {
         if (!step.Prerequisite && cfg.Find(step.Id).Outside) { _flowOrder(cfg, step, result, visited); }
     }
     return result.ToArray();
+}
+
+// Bare `test e2e` already runs both fixture suites. Keep the original plan for CI.
+FlowStep[] _flowLocalE2eSteps(FlowConfig cfg, FlowStep[] steps) {
+    bool full = false;
+    var result = new List<FlowStep>();
+    foreach (var step in steps) {
+        string[] args = _flowArgs(cfg.Find(step.Id), step);
+        if (args.Length >= 2 && args[0] == "test" && args[1] == "e2e") {
+            if (args.Length == 2) { full = true; }
+            if (args.Length == 4 && args[2] == "--dir" && (args[3] == "cross-zpkg" || args[3] == "multi-exe")) { continue; }
+        }
+        result.Add(step);
+    }
+    return full ? result.ToArray() : steps;
 }
 
 string[] _flowLocalCommands(FlowConfig cfg, FlowPlan plan) {

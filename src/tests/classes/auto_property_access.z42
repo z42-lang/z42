@@ -51,6 +51,7 @@ void Main() {
     // 外部 setter 派发不回归
     b.Width = 2;
     Assert.Equal(2, b.Width);
+    Assert.Equal(6, b.Width + b.Height);
     Assert.Equal(8, b.BareArea());
 
     // 继承来的属性：外部读、子类内 this. 读、子类内裸读，三者一致

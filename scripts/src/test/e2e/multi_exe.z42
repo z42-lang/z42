@@ -12,19 +12,20 @@ using Std.Collections;
 using Z42.Project;
 
 // 构建前置与 cross-zpkg 共用 _ensureFixtureToolchain（test/gate.z42）。
-int _testMultiExeCore(string mode, bool noBuild) {
+int _testMultiExeCore(string mode, bool noBuild, string file = "") {
+    string suite = "src/compiler/z42c.pipeline/tests/fixtures/multi-exe";
+    string dir = Path.Join(_root(), suite);
+    if (file.Length == 0 && !Directory.Exists(dir)) { return 0; }
+    string[] names = _e2eFixtureNames(dir, file);
     int c = _ensureFixtureToolchain(noBuild); if (c != 0) { return c; }
-    return _testMultiExeImpl(mode);
+    return _testMultiExeImpl(mode, suite, names, file.Length == 0);
 }
 
 // Returns 0 if every multi-exe case passes, 1 on any failure (or setup error).
-int _testMultiExeImpl(string mode) {
+int _testMultiExeImpl(string mode, string suite, string[] names, bool full) {
     string root = _root();
-    string suite = "src/compiler/z42c.pipeline/tests/fixtures/multi-exe";
-    if (!Directory.Exists(Path.Join(root, suite))) { return 0; }
     // 在 build/ 镜像的拷贝上编 / 跑，源码树零写入（同 cross-zpkg）。
     string testsDir = _stageFixtureTree(root, suite);
-    string[] names = _enumDirsSorted(testsDir);
     if (names.Length == 0) {
         ConsoleError.WriteLine("error: no multi-exe fixture directories in " + testsDir);
         return 1;
@@ -40,7 +41,7 @@ int _testMultiExeImpl(string mode) {
     string runVm      = ts.RunVm;
     string driverZpkg = ts.DriverZpkg;
 
-    if (_selfcheckFixtureRuns(root, ts, mode) != 0) { return 1; }
+    if (full && _selfcheckFixtureRuns(root, ts, mode) != 0) { return 1; }
 
     int pass = 0;
     List<string> failures = new List<string>();
