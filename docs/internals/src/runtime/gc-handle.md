@@ -43,12 +43,13 @@ backing、任一 alias `Free()` 后全体失效」。三条路里只有这条走
 `GC_HANDLE_TYPE_WEAK` / `GC_HANDLE_TYPE_STRONG` 常量硬编码（`corelib/core/gc.rs`），**改枚举顺序
 必须同时改这两个常量**。
 
-## 2. HandleSlab：slab + free list
+## 2. HandleSlab：槽表、空闲表和强句柄位图
 
 ```rust
 struct HandleSlab {
-    entries:   Vec<Option<HandleEntry>>,
-    free_list: Vec<u64>,
+    entries:      Vec<Option<HandleEntry>>,
+    free_list:    Vec<u64>,
+    strong_slots: Vec<u64>,
 }
 
 enum HandleEntry {
@@ -66,6 +67,8 @@ enum HandleEntry {
 
 `entries[0]` 永不读写——它在第一次 `alloc` 时被懒占位成 `None`，好让「slot id 0 = 未分配」
 这个 sentinel 与真实索引不冲突。
+
+强句柄分配和释放在同一把锁内更新位图。收集器按槽位顺序枚举置位项，弱句柄和空槽不需要读取槽内容。只有分配强句柄才会扩展位图，每 64 个槽位最多用一个 64 位字。
 
 分配时的取值分支（`heap/api.rs::handle_alloc`）只有四种结果：
 
@@ -85,8 +88,7 @@ enum HandleEntry {
 
 **这是本页最容易写错的一条。** slab 里存一个 `ObjRef` / `ArrRef` 本身**不**保活：它们是
 「地址 + generation」的 region 句柄，不是引用计数指针，clone 它不改变任何存活判定。强句柄
-之所以是强的，是因为 `HandleSlab::strong_targets()`（只吐 Strong 三种 variant，Weak 两种
-故意排除）被挂进了**每一条标记的根集**：
+之所以是强的，是因为 `HandleSlab::for_each_strong_target()` 通过共用的根遍历进入每一条标记路径。诊断直接访问根，不需要先复制到中间数组。
 
 | 路径 | 文件 | 什么时候跑 |
 |---|---|---|
@@ -153,9 +155,9 @@ sentinel 里 `0` 会与「上限就是 0 字节」混淆、`u64::MAX` 转 i64 �
 这回事；要改 anchor 模式就 `Free()` 后重 `Alloc`。
 
 真要加一种 kind，需要动的点是固定的：`GcHandleKind` 加 variant → `HandleEntry` 加 variant →
-`HandleEntry::kind()` / `target()` / `strong_targets()` 三个 match 补分支（**`strong_targets`
-最容易漏，漏了就是「新 kind 声称保活但不保活」**）→ `handle_alloc` 的取值分支 → `corelib/core/gc.rs`
-的两个常量与两个转换函数 → `GCHandleType` 枚举。
+补齐 `HandleEntry::kind()`、`target()` 和 `HandleSlab::for_each_strong_target()` 中的分支，再更新
+`handle_alloc`、`corelib/core/gc.rs` 的常量与转换函数以及 `GCHandleType` 枚举。增加会保活的句柄时，
+需要同时维护位图并通过根遍历交给收集器。
 
 ## 8. 测试在哪
 
