@@ -213,6 +213,14 @@ pub(crate) fn clear_range(c: &Cells, index: usize, count: usize, size: usize,
             && (base + offset) % 8 == 0 && (count <= 1 || size % 8 == 0), "invalid struct reference offset");
     }
     if size == 0 { return Ok(()); }
+    // Reuse the contiguous reference clear only when the leaves cover the
+    // entire row in address order, preserving the order of SATB deletions.
+    if size % 8 == 0 && ref_offsets.len() == size / 8
+        && ref_offsets.iter().enumerate().all(|(word, &offset)| offset as usize == word * 8)
+    {
+        anyhow::ensure!(ref_word::clear_range(c, base / 8, len / 8), "invalid struct reference clear range");
+        return Ok(());
+    }
     // Layouts are immutable: check/order their gaps once for the complete range.
     let sorted = if ref_offsets.windows(2).all(|pair| pair[0] <= pair[1]) {
         std::borrow::Cow::Borrowed(ref_offsets)
