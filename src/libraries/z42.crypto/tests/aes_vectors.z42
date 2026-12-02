@@ -88,6 +88,12 @@ void test_encrypt_rejects_wrong_plaintext_length() {
 // ── CTR mode round trip (random-ish data) ───────────────────────────────
 
 [Test]
+void test_ctr_empty_input_preserves_no_block_behavior() {
+    byte[] empty = new byte[0];
+    Assert.Equal(0, Aes.EncryptCtr(empty, new byte[8], empty).Length);
+}
+
+[Test]
 void test_aes128_ctr_round_trip() {
     byte[] key   = Hex.Decode("2b7e151628aed2a6abf7158809cf4f3c");
     byte[] nonce = Hex.Decode("f0f1f2f3f4f5f6f7");
@@ -480,6 +486,19 @@ void test_aes128_ccm_rfc3610_packet2() {
         "72c91a36e135f8cf291ca894085c87e3cc15c439c9e43a3ba091d56e10400916",
         Hex.Encode(enc)
     );
+}
+
+[Test]
+void test_aes192_ccm_multiblock_openssl_vector() {
+    // OpenSSL AES-192-CCM with a 12-byte tag, 17-byte AAD and 33-byte message.
+    byte[] key   = Hex.Decode("000102030405060708090a0b0c0d0e0f1011121314151617");
+    byte[] nonce = Hex.Decode("18191a1b1c1d1e1f2021222324");
+    byte[] aad   = Hex.Decode("25262728292a2b2c2d2e2f303132333435");
+    byte[] pt    = Hex.Decode("363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f50515253545556");
+    byte[] enc   = Hex.Decode("beb91cb55d1956f4f279422756f7226f52832fc79920d7b670aab331840e300a77f45dcf55bc92b41e65542c6b");
+
+    Assert.Equal(Hex.Encode(enc), Hex.Encode(Aes.EncryptCcm(key, nonce, aad, pt, 12)));
+    Assert.Equal(Hex.Encode(pt), Hex.Encode(Aes.DecryptCcm(key, nonce, aad, enc, 12)));
 }
 
 [Test]
