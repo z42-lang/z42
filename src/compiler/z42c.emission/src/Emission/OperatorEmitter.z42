@@ -426,11 +426,11 @@ public sealed class OperatorEmitter {
     // symbolic-struct-field-access P2：`off` 累加 → `path` 累积。两个操作数是**同一类型**
     // 的两个 blob（struct 值相等的前提），所以共用一个 rootType 与一条路径。
     private void _emitLeafEqChecks(TypedReg a, TypedReg c, string rootType, int[] path, string structName, string failL) {
-        Z42ClassType owner = this._ctx.Gen.Layouts.OwnerOf(structName);
-        if (owner != null && owner.UnionCases != null) {
+        Z42Type union = this._ctx.Gen.Layouts.UnionTypeOf(structName);
+        if (union != null) {
             TypedReg left = this._ee._copyStructOut(a, rootType, path, structName);
             TypedReg right = this._ee._copyStructOut(c, rootType, path, structName);
-            if (UnionStorageLayout.WideFor(owner) != null) {
+            if (UnionStorageLayout.WideFor(union) != null) {
                 this._requireLeafEqual(this._emitStructEqBuiltin(left, right), failL);
             } else {
                 this._emitLeafEqual(left, right, failL);

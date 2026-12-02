@@ -34,7 +34,6 @@ internal static class PackedUnion {
     internal static string FieldStorageName(Z42ClassType owner, FieldSymbol field) {
         if (!PackedUnion._canStoreField(owner, field)) { return ""; }
         Z42Type type = field.FieldType;
-        if (PackedUnion._isUnionInstance(PackedUnion._elementOrValue(type))) { return ""; }
         if (PackedUnion._hasArrayStorage(type)) {
             return PackedUnion.ValueStorageName((type as Z42ArrayType).Elem) + "[]";
         }
@@ -46,12 +45,8 @@ internal static class PackedUnion {
         return PackedUnion.StorageName(LayoutKey.Of(type));
     }
 
-    private static Z42Type _elementOrValue(Z42Type type) {
+    internal static Z42Type _elementOrValue(Z42Type type) {
         return type is Z42ArrayType ? (type as Z42ArrayType).Elem : type;
-    }
-
-    private static bool _isUnionInstance(Z42Type type) {
-        return type is Z42InstantiatedType && UnionCaseSymbol.UnionOf(type) != null;
     }
 
     internal static bool CheckInstance(Z42Type type, DiagnosticBag diags, Span span) {

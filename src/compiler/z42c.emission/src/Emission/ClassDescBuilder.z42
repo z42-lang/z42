@@ -284,7 +284,7 @@ public sealed partial class ClassDescBuilder {
                         && !(fsy.FieldType is Z42UnknownType)) {
                     tn = SigTypeNames.OfResolved(fsy.FieldType);
                 }
-                string unionStorage = PackedUnion.FieldStorageName(ctd, fsy);
+                string unionStorage = this._noteUnionFieldStorage(ctd, fsy);
                 if (unionStorage != "") { tn = unionStorage; }
                 else if (fsy != null && !fsy.IsStatic) {
                     tn = this._embeddedFieldStorage(LayoutKey.Of(fsy.StorageType != null ? fsy.StorageType : fsy.FieldType), tn);
@@ -330,7 +330,7 @@ public sealed partial class ClassDescBuilder {
                     string bfn = "__prop_" + fpd.Name;
                     string bft = this._typeFieldName(fpd.Type, c.TypeParams);
                     FieldSymbol property = ctd.Fields.Get(fpd.Name) as FieldSymbol;
-                    string unionBacking = PackedUnion.FieldStorageName(ctd, property);
+                    string unionBacking = this._noteUnionFieldStorage(ctd, property);
                     if (unionBacking != "") { bft = unionBacking; }
                     else if (!fpdStatic && property != null) {
                         bft = this._embeddedFieldStorage(LayoutKey.Of(property.FieldType), bft);
@@ -667,11 +667,17 @@ public sealed partial class ClassDescBuilder {
         return cd;
     }
 
+    private string _noteUnionFieldStorage(Z42ClassType owner, FieldSymbol field) {
+        string name = PackedUnion.FieldStorageName(owner, field);
+        if (name != "") { this._g.NoteUnionInstance(PackedUnion._elementOrValue(field.FieldType)); }
+        return name;
+    }
+
     private string _embeddedFieldStorage(string layoutName, string fallback) {
         if (layoutName == "" || this._g.Layouts == null || !this._g.Layouts.IsStructType(layoutName)
             || !this._g.Layouts.LayoutOf(layoutName).HasTaggedReferences) { return fallback; }
-        Z42ClassType owner = this._g.Layouts.OwnerOf(layoutName);
-        if (owner != null && owner.UnionCases != null) { return PackedUnion.ValueStorageName(owner); }
+        Z42Type union = this._g.Layouts.UnionTypeOf(layoutName);
+        if (union != null) { return PackedUnion.ValueStorageName(union); }
         return this._g._qLayout(layoutName);
     }
 

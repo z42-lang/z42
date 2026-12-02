@@ -1,0 +1,161 @@
+namespace ClosedGenericUnionMembers;
+
+union Token<T> { Empty, Value(T) }
+union Pair<T> { Empty, Both(T, T) }
+
+class Item {
+    internal int Id;
+    internal Item(int id) { Id = id; }
+}
+
+class Watch { internal WeakHandle Weak; }
+
+struct Slot {
+    internal byte Marker;
+    internal Token<Item> Field;
+    internal Token<Item> Current { get; set; }
+    internal Token<Item> Seed { get; }
+    internal Pair<byte> Packed;
+    internal Token<Item>[] History { get; set; }
+    internal static Token<long> Shared { get; set; }
+
+    internal Slot(Token<Item> seed) {
+        Marker = 73;
+        Field = seed;
+        Current = seed;
+        Seed = seed;
+    }
+}
+
+struct Bundle {
+    internal Slot Slot;
+    internal string Neighbor;
+}
+
+class Base { internal int Tag; }
+
+class Derived : Base { internal Token<Item> Direct; }
+
+class Holder {
+    internal Bundle Bundle;
+    internal Token<Item> Value;
+    internal Token<Item> Current { get; set; }
+    internal Token<Item> Seed { get; }
+    internal Token<int> Count { get; set; }
+    internal Token<Item>[] Values;
+    internal Token<Item>[] History { get; set; }
+    internal static Token<long> DefaultWide;
+    internal static Token<long> Initial { get; }
+    internal static Slot Boxed;
+
+    static Holder() { Initial = Token<long>.Value(0x100000000L); }
+
+    internal Holder(Token<Item> seed) {
+        this.Seed = seed;
+        Current = seed;
+    }
+
+    internal Token<Item> Read() => Current;
+}
+
+void RequireItem(Token<Item> value, int id) {
+    if (value is Token.Value(item)) { Assert.Equal(id, item.Id); }
+    else { Assert.True(false); }
+}
+
+void CheckProperties() {
+    var holder = new Holder(Token<Item>.Value(new Item(11)));
+    RequireItem(holder.Seed, 11);
+    RequireItem(holder.Read(), 11);
+    var original = holder.Current;
+    holder.Current = Token<Item>.Value(new Item(12));
+    RequireItem(original, 11);
+    RequireItem(holder.Current, 12);
+    holder.Value = holder.Current;
+    RequireItem(holder.Value, 12);
+    holder.Count = Token<int>.Value(77);
+    Assert.True(holder.Count is Token.Value(77));
+    Assert.True(holder.Values == null);
+    Assert.True(holder.History == null);
+    holder.Values = new Token<Item>[] { holder.Seed };
+    holder.History = holder.Values;
+    RequireItem(holder.History[0], 11);
+
+    Assert.True(Holder.Initial is Token.Value(0x100000000L));
+    Assert.True(Holder.DefaultWide is Token.Empty);
+    Holder.DefaultWide = Token<long>.Value(22L);
+    Assert.True(Holder.DefaultWide is Token.Value(22L));
+    Assert.True(Slot.Shared is Token.Empty);
+    Slot.Shared = Token<long>.Value(33L);
+    Assert.True(Slot.Shared is Token.Value(33L));
+
+    var slot = new Slot(holder.Seed);
+    RequireItem(slot.Seed, 11);
+    slot.Current = holder.Current;
+    RequireItem(slot.Current, 12);
+    slot.Packed = Pair<byte>.Both(8, 9);
+    Assert.True(slot.Packed is Pair.Both(8, 9));
+    slot.History = holder.History;
+    RequireItem(slot.History[0], 11);
+    var snapshot = slot;
+    slot.Field = Token<Item>.Empty;
+    RequireItem(snapshot.Field, 11);
+    Assert.Equal(73, (int)snapshot.Marker);
+}
+
+Bundle MakeBundle(Watch watch, int id) {
+    var item = new Item(id);
+    watch.Weak = WeakHandle.MakeWeak(item);
+    var bundle = new Bundle();
+    bundle.Slot.Marker = 39;
+    bundle.Slot.Current = Token<Item>.Value(item);
+    bundle.Neighbor = "neighbor";
+    return bundle;
+}
+
+void FillHeap(Holder holder, Watch watch) { holder.Bundle = MakeBundle(watch, 51); }
+void FillArray(Bundle[] entries, Watch watch) { entries[0] = MakeBundle(watch, 52); }
+void FillBox(Watch watch) { Holder.Boxed = MakeBundle(watch, 53).Slot; }
+void RequireHeap(Holder holder) { RequireItem(holder.Bundle.Slot.Current, 51); }
+void RequireArray(Bundle[] entries) { RequireItem(entries[1].Slot.Current, 52); }
+void RequireBox() { RequireItem(Holder.Boxed.Current, 53); }
+
+void CheckGC() {
+    var watch = new Watch();
+    var holder = new Holder(Token<Item>.Empty);
+    FillHeap(holder, watch);
+    GC.ForceCollect();
+    RequireHeap(holder);
+    holder.Bundle.Slot.Current = Token<Item>.Empty;
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) == null);
+    Assert.Equal("neighbor", holder.Bundle.Neighbor);
+
+    var entries = new Bundle[2];
+    FillArray(entries, watch);
+    Array.CopyRange(entries, 0, entries, 1, 1);
+    Array.Clear(entries, 0, 1);
+    GC.ForceCollect();
+    RequireArray(entries);
+    entries[1].Slot.Current = Token<Item>.Empty;
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) == null);
+
+    FillBox(watch);
+    GC.ForceCollect();
+    RequireBox();
+    Holder.Boxed.Current = Token<Item>.Empty;
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) == null);
+}
+
+void Main() {
+    var derived = new Derived();
+    derived.Tag = 5;
+    derived.Direct = Token<Item>.Value(new Item(66));
+    GC.ForceCollect();
+    RequireItem(derived.Direct, 66);
+    Assert.Equal(5, derived.Tag);
+    CheckProperties();
+    CheckGC();
+}

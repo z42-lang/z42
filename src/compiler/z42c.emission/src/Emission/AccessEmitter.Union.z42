@@ -6,16 +6,16 @@ using Z42.Semantics;
 using Z42.Symbols;
 
 public sealed partial class AccessEmitter {
-    internal TypedReg _readStructUnion(TypedReg owner, string root, int[] path, Z42ClassType type, TypedReg target = null) {
-        int tag = AccessEmitter._unionFieldWordTag(type.UnionStorage);
+    internal TypedReg _readStructUnion(TypedReg owner, string root, int[] path, Z42Type type, TypedReg target = null) {
+        UnionStorageLayout layout = UnionStorageLayout.For(type);
+        int tag = AccessEmitter._unionFieldWordTag(layout);
         if (tag != Tag.Unknown) {
             TypedReg word = this._ctx.Alloc(IrType.I64);
             this._ctx.Emit(new StructFieldGetPrimInstr(word, owner, root, path, tag));
             return word;
         }
-        UnionStorageLayout layout = UnionStorageLayout.WideFor(type);
         TypedReg key = this._emitStructPath(path);
-        if (layout == null) {
+        if (layout.Size <= 8) {
             TypedReg packed = this._ctx.Alloc(IrType.I64);
             this._ctx.Emit(new BuiltinInstr(packed, "__union_struct_read_word",
                 new TypedReg[] { owner, key }, 2));
@@ -27,8 +27,8 @@ public sealed partial class AccessEmitter {
         return value;
     }
 
-    internal void _writeStructUnion(TypedReg owner, string root, int[] path, Z42ClassType type, TypedReg value) {
-        int tag = AccessEmitter._unionFieldWordTag(type.UnionStorage);
+    internal void _writeStructUnion(TypedReg owner, string root, int[] path, Z42Type type, TypedReg value) {
+        int tag = AccessEmitter._unionFieldWordTag(UnionStorageLayout.For(type));
         if (tag != Tag.Unknown) {
             this._ctx.Emit(new StructFieldSetPrimInstr(owner, root, path, tag, value));
             return;

@@ -5,7 +5,7 @@ using Z42.Symbols;
 
 public sealed partial class StubEmitter {
     internal IrFunction _emitUnionAutoProperty(string name, Z42ClassType owner, string backing,
-                                               Z42ClassType type, string typeName, bool isStatic,
+                                               Z42Type type, string typeName, bool isStatic,
                                                bool setter, int line) {
         var ctx = new EmitContext(this._g._symbols, this._g);
         TypedReg receiver = isStatic ? null : ctx.Alloc(IrType.Ref);
