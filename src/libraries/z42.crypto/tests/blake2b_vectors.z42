@@ -103,6 +103,21 @@ void test_blake2b_keyed_rfc7693_a1_1() {
     );
 }
 
+// Reference MACs generated with Python hashlib.
+[Test]
+void test_blake2b_keyed_exactly_one_block() {
+    byte[] key = Hex.Decode("01020304");
+    byte[] msg = new byte[128];
+    Assert.Equal("45c628975cb8b8f23b1a5fe8398c43a1e15e1a440c2a652fb0169e8cb9345a66", Hex.Encode(Blake2b.HashLen(msg, key, 32)));
+}
+
+[Test]
+void test_blake2b_keyed_one_byte_above_block() {
+    byte[] key = Hex.Decode("01020304");
+    byte[] msg = new byte[129];
+    Assert.Equal("3db463d273ea83194c270fbcd4e56b99d8b012edae1e3f003326fad649d53947", Hex.Encode(Blake2b.HashLen(msg, key, 32)));
+}
+
 // ── Block-boundary: input exactly 128 / 129 / 127 bytes ─────────────────
 
 [Test]

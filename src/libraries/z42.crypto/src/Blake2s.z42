@@ -37,35 +37,33 @@ public static class Blake2s {
         int[] h = Blake2s._initHash(key.Length, outLen);
         long counter = 0L;   // 64-bit byte counter, decomposed into hi/lo 32 at use
 
-        byte[] effective;
+        // The padded key is the final block only when the message is empty.
         if (key.Length > 0) {
-            int extra = data.Length;
-            effective = new byte[64 + extra];
+            byte[] keyBlock = new byte[64];
             int i = 0;
-            while (i < key.Length) { effective[i] = key[i]; i = i + 1; }
-            int j = 0;
-            while (j < extra) { effective[64 + j] = data[j]; j = j + 1; }
-        } else {
-            effective = data;
+            while (i < key.Length) { keyBlock[i] = key[i]; i = i + 1; }
+            counter = 64L;
+            Blake2s._compress(h, keyBlock, 0, counter, data.Length == 0);
         }
 
-        int total = effective.Length;
-        if (total == 0) {
-            byte[] emptyBlock = new byte[64];
-            Blake2s._compress(h, emptyBlock, 0, counter, true);
-        } else {
+        if (data.Length > 0 || key.Length == 0) {
             int off = 0;
-            while (off + 64 < total) {
+            // Leave a full or partial block to carry the final flag.
+            while (data.Length - off > 64) {
                 counter = counter + 64L;
-                Blake2s._compress(h, effective, off, counter, false);
+                Blake2s._compress(h, data, off, counter, false);
                 off = off + 64;
             }
-            int remaining = total - off;
-            byte[] lastBlock = new byte[64];
-            int k = 0;
-            while (k < remaining) { lastBlock[k] = effective[off + k]; k = k + 1; }
+            int remaining = data.Length - off;
             counter = counter + (long)remaining;
-            Blake2s._compress(h, lastBlock, 0, counter, true);
+            if (remaining == 64) {
+                Blake2s._compress(h, data, off, counter, true);
+            } else {
+                byte[] lastBlock = new byte[64];
+                int i = 0;
+                while (i < remaining) { lastBlock[i] = data[off + i]; i = i + 1; }
+                Blake2s._compress(h, lastBlock, 0, counter, true);
+            }
         }
 
         byte[] out_ = new byte[outLen];
