@@ -1,0 +1,5 @@
+namespace CleanLines;
+
+public static class Lib {
+    public static int Value() { return 0; }
+}

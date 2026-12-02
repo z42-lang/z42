@@ -1,0 +1,13 @@
+[project]
+name = "clean.lines"
+version = "0.1.0"
+kind = "lib"
+
+[sources]
+include = ["lib.z42"]
+
+[plugins]
+"z42.harness.lint" = false
+
+[lints]
+"style.fileLinesHard" = "error"

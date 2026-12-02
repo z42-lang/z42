@@ -1,0 +1,71 @@
+namespace Z42.Driver;
+
+using Std.Hashing;
+using Std.IO;
+using Z42.Package;
+using Z42.Pipeline;
+using Z42.Project;
+
+// A successful built-in lint pass can be reused when it added no diagnostics.
+// Existing per-file metadata still replays the ordinary compiler warnings.
+sealed class CleanLineLint {
+    private string _path;
+    private string _key;
+
+    private CleanLineLint(string path, string key) {
+        this._path = path;
+        this._key = key;
+    }
+
+    public static CleanLineLint Create(ProjectManifest pm, BuildDirsOut dirs, KnobResult knobs,
+                                       string depsId, string[] files, string[] hashes, bool eligible) {
+        if (!eligible || !dirs.WriteCache || !pm.Build.Incremental || pm.ExeCount != 0
+            || pm.Project.Kind != "lib" || !LineLint.Active(knobs.Lints)) { return null; }
+        string compiler = CacheStore.Fingerprint();
+        if (compiler == "") { return null; }
+        string[] parts = new string[5 + pm.LintCount * 2 + files.Length * 2];
+        int n = 0;
+        parts[n] = "clean-line-lint-v1"; n = n + 1;
+        parts[n] = CleanLineLint._field(compiler); n = n + 1;
+        parts[n] = CleanLineLint._field(depsId); n = n + 1;
+        parts[n] = pm.LintWarningsAsErrors ? "WAE1" : "WAE0"; n = n + 1;
+        parts[n] = CleanLineLint._field(pm.LintCount.ToString()); n = n + 1;
+        for (int i = 0; i < pm.LintCount; i = i + 1) {
+            parts[n] = CleanLineLint._field(pm.LintNames[i]); n = n + 1;
+            parts[n] = CleanLineLint._field(pm.LintSeverities[i]); n = n + 1;
+        }
+        for (int i = 0; i < files.Length; i = i + 1) {
+            parts[n] = CleanLineLint._field(files[i]); n = n + 1;
+            parts[n] = CleanLineLint._field(hashes[i]); n = n + 1;
+        }
+        return new CleanLineLint(Path.Join(dirs.EffCacheDir, "clean-line-lint.key"),
+            Murmur3.Hash128Hex(String.ConcatParts(parts, n)));
+    }
+
+    public bool Matches(string productPath, byte[] product) {
+        if (!File.Exists(this._path)) { return false; }
+        string[] saved = File.ReadAllText(this._path).Split("\n");
+        if (saved.Length != 3 || saved[0] != this._key || saved[1] != Murmur3.Hash128Hex(product)) { return false; }
+        string sidecar = ZpkgWriterZ.SidecarPath(productPath);
+        if (!File.Exists(sidecar)) { return saved[2] == "-"; }
+        return saved[2] == Murmur3.Hash128Hex(File.ReadAllBytes(sidecar));
+    }
+
+    public void Save(CompileArtifacts art, ZpkgWriteResult product) {
+        // The existing snapshot precedes lint and package-level diagnostics.
+        // Any later diagnostic keeps the build on the normal reporting path.
+        if (art.GenCount != 0 || art.CmCount != art.CuDiags.Length) { return; }
+        for (int i = 0; i < art.CmCount; i = i + 1) {
+            if (art.Cms[i].DiagCount != art.CuDiags[i].Count) { return; }
+        }
+        string sidecar = product.HasSidecar ? Murmur3.Hash128Hex(product.Sidecar) : "-";
+        try {
+            Directory.Create(Path.GetDirectoryName(this._path));
+            File.WriteAllTextAtomic(this._path, this._key + "\n" + Murmur3.Hash128Hex(product.Main) + "\n" + sidecar);
+        } catch (Exception e) {
+            // Failure to record the check leaves the ordinary build path available.
+        }
+    }
+
+    private static string _field(string value) { return value.Length.ToString() + ":" + value; }
+}
