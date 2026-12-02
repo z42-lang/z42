@@ -165,7 +165,7 @@ public partial class Command {
         if (this._cmdChildCount > 0) {
             return this._buildRouter().Resolve(argv);
         }
-        ArgParser p = this._buildParser(true);
+        ArgParser p = this._buildParser(this._params(), true);
         ParseResult pr = p.Parse(argv);
         if (pr.ShowHelp()) { return CommandResolution.Help(p.HelpText()); }
         return CommandResolution.Match(pr);
@@ -174,7 +174,7 @@ public partial class Command {
     /// 本命令的帮助文本（有子命令 = 路由帮助，否则 = 参数帮助）。
     public string HelpText() {
         if (this._cmdChildCount > 0) { return this._buildRouter().HelpText(); }
-        return this._buildParser(true).HelpText();
+        return this._buildParser(this._params(), true).HelpText();
     }
 
     // ── 树 ───────────────────────────────────────────────────────────────
@@ -207,11 +207,12 @@ public partial class Command {
 
     private SubcommandRouter _buildRouter() {
         SubcommandRouter r = new SubcommandRouter(this._progName(), this._cmdDescription);
-        this._declareGlobals(r);
+        _CmdParams parameters = this._params();
+        this._declareGlobals(r, parameters);
         if (this._cmdDefaultDesc.Length > 0) {
-            r.SetDefault(this._buildParser(false), this._cmdDefaultDesc);
+            r.SetDefault(this._buildParser(parameters, false), this._cmdDefaultDesc);
         } else {
-            this._requireNoLocals();
+            this._requireNoLocals(parameters);
         }
         int i = 0;
         while (i < this._cmdChildCount) {
@@ -219,7 +220,7 @@ public partial class Command {
             if (c._cmdChildCount > 0) {
                 r.AddRouter(c._cmdName, c._cmdDescription, c._buildRouter(), c._cmdAliases);
             } else {
-                r.Add(c._cmdName, c._cmdDescription, c._buildParser(true), c._cmdAliases);
+                r.Add(c._cmdName, c._cmdDescription, c._buildParser(c._params(), true), c._cmdAliases);
             }
             i = i + 1;
         }
