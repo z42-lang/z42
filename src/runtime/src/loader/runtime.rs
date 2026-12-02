@@ -57,6 +57,14 @@ mod contexts;
 mod modules;
 
 impl RuntimeLoader<'_> {
+    /// Explain a failed symbol lookup with this VM's startup probing result.
+    pub(crate) fn annotate_missing_symbol(&self, mut message: String) -> String {
+        if let Some(hint) = self.state.missing_sdk_hint.get() {
+            message.push_str("\n  ");
+            message.push_str(hint);
+        }
+        message
+    }
 
     /// An already-registered function, or `None`, without loading a package.
     /// Unlike [`Self::try_lookup_function`], this only reads current registrations. For callers that

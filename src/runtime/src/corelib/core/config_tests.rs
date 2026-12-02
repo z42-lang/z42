@@ -2,6 +2,7 @@ use super::search_dirs;
 use crate::{
     vm::VmContext,
     host::{ExecMode, LoadOptions, LoadedProgram},
+    loader::program::PackageSearch,
     object::Value,
 };
 
@@ -25,9 +26,12 @@ fn strings(value: Value) -> Vec<String> {
 fn program(dirs: &[&str]) -> LoadedProgram {
     let vfs = std::sync::Arc::new(crate::pal::fs::MemoryFs::new());
     vfs.mount("/app.zbc", crate::loader::test_support::empty_zbc());
-    LoadedProgram::load_file_with_search_dirs(
+    LoadedProgram::load_file_with_package_search(
         "/app.zbc",
-        dirs.iter().map(std::path::PathBuf::from).collect(),
+        PackageSearch {
+            dirs: dirs.iter().map(std::path::PathBuf::from).collect(),
+            ..Default::default()
+        },
         LoadOptions {
             mode: ExecMode::Interp,
             vfs,
