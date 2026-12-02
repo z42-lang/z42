@@ -24,7 +24,7 @@ use anyhow::Result;
 
 use crate::pal::fs::Vfs;
 use crate::zpkg::format::{ZBC_MAGIC, ZPKG_MAGIC};
-use crate::zpkg::reader::read_zpkg_meta;
+use crate::zpkg::reader::read_zpkg_candidate_namespaces;
 
 /// A declared-but-not-yet-loaded zpkg candidate: absolute file path + the
 /// namespaces it exports (from its NSPC section). Owned — the caller decides
@@ -71,10 +71,10 @@ impl ZpkgCandidate {
         let path_str = file_path.to_str()
             .ok_or_else(|| anyhow::anyhow!("non-UTF8 zpkg path `{}`", file_path.display()))?;
         let data = fs.read(path_str)?;
-        let meta = read_zpkg_meta(&data)?;
+        let namespaces = read_zpkg_candidate_namespaces(&data)?;
         Ok(Self {
             file_path,
-            namespaces: meta.namespaces,
+            namespaces,
         })
     }
 

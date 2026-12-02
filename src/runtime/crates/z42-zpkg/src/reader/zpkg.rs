@@ -127,28 +127,53 @@ pub(super) fn read_nspc_list(sec: &[u8], pool: &[String]) -> Result<Vec<String>>
 }
 
 pub(super) fn read_deps_section(sec: &[u8], pool: &[String]) -> Result<Vec<ZpkgDep>> {
-    let mut c = Cursor::new(sec);
-    let count = c.read_u32()? as usize;
-    let mut deps = Vec::with_capacity(count);
-    for _ in 0..count {
-        let file_idx = c.read_u32()?;
-        let ns_count = c.read_u16()? as usize;
-        let mut namespaces = Vec::with_capacity(ns_count);
-        for _ in 0..ns_count {
-            namespaces.push(pool_str_owned(pool, c.read_u32()?)?);
-        }
-        let sym_count = c.read_u32()? as usize;
-        let mut symbols = Vec::with_capacity(sym_count);
-        for _ in 0..sym_count {
-            symbols.push(pool_str_owned(pool, c.read_u32()?)?);
-        }
+    let records = dependency_records(sec)?;
+    let mut deps = Vec::with_capacity(records.len());
+    for record in records {
+        let record = record?;
         deps.push(ZpkgDep {
-            file: pool_str_owned(pool, file_idx)?,
-            namespaces,
-            symbols,
+            file: pool_str_owned(pool, record.file)?,
+            namespaces: pool_indices(record.namespaces)
+                .map(|index| pool_str_owned(pool, index)).collect::<Result<_>>()?,
+            symbols: pool_indices(record.symbols)
+                .map(|index| pool_str_owned(pool, index)).collect::<Result<_>>()?,
         });
     }
     Ok(deps)
+}
+
+struct DependencyRecord<'a> {
+    file: u32,
+    namespaces: &'a [u8],
+    symbols: &'a [u8],
+}
+
+fn dependency_records(sec: &[u8]) -> Result<impl ExactSizeIterator<Item = Result<DependencyRecord<'_>>>> {
+    let mut c = Cursor::new(sec);
+    let count = c.read_u32()?;
+    Ok((0..count).map(move |_| {
+        let file = c.read_u32()?;
+        let ns_count = u32::from(c.read_u16()?);
+        let namespaces = read_index_bytes(&mut c, ns_count)?;
+        let sym_count = c.read_u32()?;
+        let symbols = read_index_bytes(&mut c, sym_count)?;
+        Ok(DependencyRecord {
+            file,
+            namespaces,
+            symbols,
+        })
+    }))
+}
+
+fn read_index_bytes<'a>(cursor: &mut Cursor<'a>, count: u32) -> Result<&'a [u8]> {
+    if count as usize > cursor.remaining() / 4 {
+        bail!("unexpected end of data");
+    }
+    cursor.read_bytes(count as usize * 4)
+}
+
+fn pool_indices(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
+    bytes.chunks_exact(4).map(|id| u32::from_le_bytes(id.try_into().unwrap()))
 }
 
 /// Decode the MODS section of a packed zpkg into one entry per inner
@@ -285,6 +310,26 @@ func_index: rustc_hash::FxHashMap::default(),
 
 // ── Zpkg namespace fast-scan ──────────────────────────────────────────────────
 
+/// Discover a named candidate with the same version and metadata validation
+/// as the full reader, materializing STRS entries only for its namespaces.
+pub fn read_zpkg_candidate_namespaces(data: &[u8]) -> Result<Vec<String>> {
+    let package = ZpkgReader::new(data)?;
+    package.section(b"META").map(read_meta_section).transpose()?;
+    let mut max_dependency_index = None;
+    if let Some(sec) = package.section(b"DEPS") {
+        for record in dependency_records(sec)? {
+            let record = record?;
+            // All dependency references are valid if their largest index fits.
+            max_dependency_index = max_dependency_index.into_iter()
+                .chain(std::iter::once(record.file))
+                .chain(pool_indices(record.namespaces))
+                .chain(pool_indices(record.symbols))
+                .max();
+        }
+    }
+    read_namespaces(package.section(b"STRS"), package.section(b"NSPC"), max_dependency_index)
+}
+
 /// Read only the namespaces from a binary zpkg (fast path for dependency scanning).
 pub fn read_zpkg_namespaces(data: &[u8]) -> Result<Vec<String>> {
     if data.len() < 16 { bail!("zpkg file too short") }
@@ -292,19 +337,25 @@ pub fn read_zpkg_namespaces(data: &[u8]) -> Result<Vec<String>> {
 
     let sec_count = u16::from_le_bytes([data[10], data[11]]);
     let dir = read_directory(data, sec_count)?;
+    read_namespaces(get_section(data, &dir, b"STRS"), get_section(data, &dir, b"NSPC"), None)
+}
 
-    let indices = match get_section(data, &dir, b"NSPC") {
+fn read_namespaces(strs: Option<&[u8]>, nspc: Option<&[u8]>, max_dep: Option<u32>) -> Result<Vec<String>> {
+    let indices = match nspc {
         Some(sec) => {
             let mut cursor = Cursor::new(sec);
             let count = cursor.read_u32()?;
-            (0..count).map(|_| cursor.read_u32()).collect::<Result<Vec<_>>>()?
+            pool_indices(read_index_bytes(&mut cursor, count)?).collect::<Vec<_>>()
         }
         None => Vec::new(),
     };
-    match get_section(data, &dir, b"STRS") {
-        Some(sec) => read_strs_at(sec, &indices),
-        None => indices.into_iter().map(|index| pool_str_owned(&[], index)).collect(),
+    if let Some(sec) = strs {
+        return read_strs_at(sec, &indices, max_dep);
     }
+    if let Some(index) = indices.first().copied().or(max_dep) {
+        bail!("string pool index {} out of range", index);
+    }
+    Ok(Vec::new())
 }
 
 
