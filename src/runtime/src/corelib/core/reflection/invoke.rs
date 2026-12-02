@@ -1,5 +1,5 @@
 use super::*;
-use super::method_identity::bind_method_identity;
+use super::method_identity::{alloc_method_info, bind_method_identity};
 
 // ── Reflective invocation (add-method-invoke-non-generic, 0.3.12) ────────────
 
@@ -185,13 +185,12 @@ pub fn method_make_generic(ctx: &VmContext, mi: &Value, type_args_arr: &Value) -
     // set __typeArgs, and flip IsGenericMethodDefinition off (IsGenericMethod stays on).
     // The definition's ParameterInfo array is NOT aliased — `reown_params` copies it so
     // each parameter's `__method` owner points at THIS constructed method.
-    let identity = bind_method_identity(&mi, &arguments)?;
+    let identity = bind_method_identity(ctx, &mi, &arguments)?;
     let mut roots = ProjectionRoots::new(ctx);
     let type_args = roots.pin(ctx.heap().alloc_array(arguments));
     let def_params = read_obj_slot(&mi, "__parameters");
-    let constructed = roots.pin(alloc_named_native(
+    let constructed = roots.pin(alloc_method_info(
         ctx,
-        STD_REFLECTION_METHODINFO,
         &[
             ("Name", read_obj_slot(&mi, "Name")),
             ("ReturnType", read_obj_slot(&mi, "ReturnType")),

@@ -207,14 +207,18 @@ fn assembly_function_names_lists_free_functions_only() {
 
 #[test]
 fn reflected_method_retains_its_assembly_context() {
-    use crate::object::{MethodDeclarationKey, NativeData, ReflectedMethodIdentity};
+    use crate::object::{MethodDeclarationKey, MethodProjectionKey};
 
     let mut registry = ContextRegistry::new();
     let context = registry.create_collectible("plugin");
     let assembly = registry.load_into(context, "dep", mk_module(&[]));
-    let method = NativeData::MethodIdentity(ReflectedMethodIdentity::new(
-        MethodDeclarationKey::AssemblyFunction(0), None, assembly,
-    ));
+    let methods = crate::metadata::reflection_methods::ReflectionMethods::default();
+    let method = NativeData::MethodIdentity(methods.intern(MethodProjectionKey {
+        declaration: MethodDeclarationKey::AssemblyFunction(0),
+        declaring_type: None,
+        arguments: None,
+        assembly,
+    }));
     registry.unload(context);
     let snapshot = registry.liveness_snapshot();
     assert_eq!(snapshot.retained_context(0, &method), Some(context));

@@ -1,5 +1,7 @@
 use super::*;
-use crate::object::{identity::AssemblyId, MethodDeclarationKey, ReflectedMethodIdentity};
+use crate::object::{
+    identity::AssemblyId, MethodDeclarationKey, MethodProjectionKey, ReflectedMethodIdentity,
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum MethodOwner {
@@ -44,23 +46,35 @@ impl MethodOwner {
     }
 }
 
-pub(super) fn method_native_identity(
+pub(super) fn method_identity(
+    ctx: &VmContext,
     declaration: MethodDeclarationKey,
     assembly: AssemblyId,
     declaring_type: &Value,
-) -> NativeData {
+) -> ReflectedMethodIdentity {
     let declaring_type = reflected_type_key(declaring_type);
-    NativeData::MethodIdentity(ReflectedMethodIdentity::new(
-        declaration,
-        declaring_type,
-        assembly,
-    ))
+    if declaring_type.is_none() {
+        if let MethodDeclarationKey::Function(id) = declaration {
+            debug_assert_eq!(assembly, AssemblyId::ROOT);
+            return ReflectedMethodIdentity::Function(id);
+        }
+    }
+    ctx.core()
+        .runtime()
+        .reflection_methods
+        .intern(MethodProjectionKey {
+            declaration,
+            declaring_type,
+            arguments: None,
+            assembly,
+        })
 }
 
 pub(super) fn bind_method_identity(
+    ctx: &VmContext,
     method: &Value,
     arguments: &[Value],
-) -> Result<NativeData, BuiltinError> {
+) -> Result<ReflectedMethodIdentity, BuiltinError> {
     let Value::Object(receiver) = method else {
         return Err(BuiltinError::InvalidOperation(
             "MakeGenericMethod: missing method definition".into(),
@@ -79,39 +93,27 @@ pub(super) fn bind_method_identity(
                 BuiltinError::Argument("MakeGenericMethod: expected a type argument".into())
             })
         })
-        .collect::<Result<Box<[_]>, _>>()?;
-    Ok(NativeData::MethodIdentity(identity.bind(arguments)))
+        .collect::<Result<Arc<[_]>, _>>()?;
+    let key = identity.binding_key(arguments);
+    Ok(ctx.core().runtime().reflection_methods.intern(key))
 }
 
-#[z42_macros::builtins]
-pub(crate) mod typed {
-    use super::*;
-
-    #[builtin(name = "__method_identity_equals")]
-    pub fn equals(a: &Value, b: &Value) -> bool {
-        match (a, b) {
-            (Value::Null, Value::Null) => true,
-            (Value::Object(a), Value::Object(b)) => {
-                if crate::object::ObjRef::ptr_eq(a, b) {
-                    return true;
-                }
-                match (a.borrow().native(), b.borrow().native()) {
-                    (NativeData::MethodIdentity(a), NativeData::MethodIdentity(b)) => a == b,
-                    _ => false,
-                }
-            }
-            _ => false,
-        }
-    }
-
-    #[builtin(name = "__method_identity_hash")]
-    pub fn hash(method: &Value) -> i64 {
-        let Value::Object(method) = method else {
-            return 0;
-        };
-        match method.borrow().native() {
-            NativeData::MethodIdentity(identity) => i64::from(identity.hash_code()),
-            _ => 0,
-        }
-    }
+pub(super) fn alloc_method_info(
+    ctx: &VmContext,
+    fields: &[(&str, Value)],
+    identity: ReflectedMethodIdentity,
+) -> Result<Value> {
+    let identity_fields = [
+        ("__identity", Value::I64(identity.id())),
+        (
+            "__identityHash",
+            Value::I64(i64::from(identity.hash_code())),
+        ),
+    ];
+    alloc_named_native(
+        ctx,
+        STD_REFLECTION_METHODINFO,
+        fields.iter().copied().chain(identity_fields),
+        NativeData::MethodIdentity(identity),
+    )
 }

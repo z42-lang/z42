@@ -60,6 +60,11 @@ void Main() {
     Assert.True(plain == plainReference);
     Assert.True(plain.Equals(plainReference));
     Assert.Equal(plain.GetHashCode(), plainReference.GetHashCode());
+    MethodInfo missing = Reflector.Find(rt, "Missing");
+    Assert.True(missing == null);
+    Assert.True(plain != missing);
+    Assert.False(plain.Equals(null));
+    Assert.False(plain.Equals("Plain"));
     Assert.True(methodof(Reflector.Overload(int)) != methodof(Reflector.Overload(string)));
 
     MethodInfo intOwner = Reflector.Find(typeof(MethodIdentityBase<int>), "Value");

@@ -22,6 +22,7 @@ pub use fusion::{CmpOp, SuperInstr};
 mod runtime_tests;
 
 pub(crate) mod reflection_types;
+pub(crate) mod reflection_methods;
 mod state;
 pub use state::{RuntimeState, ThreadRuntimeState};
 

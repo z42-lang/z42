@@ -1,7 +1,7 @@
 use super::*;
-use super::method_identity::{MethodOwner, method_native_identity};
+use super::method_identity::{alloc_method_info, method_identity, MethodOwner};
 use crate::metadata::Function;
-use crate::object::{MethodDeclarationKey, identity::AssemblyId};
+use crate::object::{MethodDeclarationKey, ReflectedMethodIdentity, identity::AssemblyId};
 
 // ── Method reflection ───────────────────────────────────────────────────────
 
@@ -46,7 +46,7 @@ pub fn type_methods(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> 
     for (index, sig) in td.iface_methods().iter().enumerate() {
         let q = format!("{}.{}", td.name, sig.name);
         if seen.insert(q) {
-            let identity = method_native_identity(MethodDeclarationKey::Interface(td.id, index), owner.assembly(), &declaring_type);
+            let identity = method_identity(ctx, MethodDeclarationKey::Interface(td.id, index), owner.assembly(), &declaring_type);
             out.push(build_iface_method_info(ctx, &td.name, sig, declaring_type, identity).map_err(BuiltinError::Legacy)?);
         }
     }
@@ -73,7 +73,7 @@ pub fn type_methods(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> 
                 for (index, sig) in itd.iface_methods().iter().enumerate() {
                     let q = format!("{}.{}", itd.name, sig.name);
                     if seen.insert(q) {
-                        let identity = method_native_identity(MethodDeclarationKey::Interface(itd.id, index), owner.assembly(), &Value::Null);
+                        let identity = method_identity(ctx, MethodDeclarationKey::Interface(itd.id, index), owner.assembly(), &Value::Null);
                         out.push(build_iface_method_info(ctx, &itd.name, sig, Value::Null, identity).map_err(BuiltinError::Legacy)?);
                     }
                 }
@@ -259,7 +259,7 @@ fn build_method_info_ex(
         build_param_infos_ex(ctx, function, qualified, receiverless, subst, type_param_names)?;
     let declaring_type = subst.filter(|scope| scope.applies_to(qualified))
         .map_or(Value::Null, |scope| scope.reflected_type);
-    let identity = method_native_identity(owner.declaration(ctx, qualified, function), owner.assembly(), &declaring_type);
+    let identity = method_identity(ctx, owner.declaration(ctx, qualified, function), owner.assembly(), &declaring_type);
     // add-method-modifiers (unify P1-c): IsVirtual authoritative from the flag
     // (bit0) WHEN a SIGS entry was resolved — z42 lists every method (virtual or
     // not) in the vtable, so vtable-presence alone over-reports. Fall back to the
@@ -285,9 +285,8 @@ fn build_method_info_ex(
         .collect();
     let tp_names_arr = ctx.heap().alloc_array(tp_name_values);
     let params_arr = ctx.heap().alloc_array(params);
-    let method = alloc_named_native(
+    let method = alloc_method_info(
         ctx,
-        STD_REFLECTION_METHODINFO,
         &[
             ("Name", Value::Str(simple.to_string().into())),
             ("ReturnType", signature_type(ctx, &ret_tag, qualified, subst, type_param_names)),
@@ -328,7 +327,7 @@ pub(super) fn build_iface_method_info(
     iface_fqn: &str,
     sig: &crate::zpkg::ir::IfaceMethodSig,
     declaring_type: Value,
-    identity: NativeData,
+    identity: ReflectedMethodIdentity,
 ) -> Result<Value> {
     let simple = sig.name.split('$').next().unwrap_or(&sig.name);
     let qualified = format!("{iface_fqn}.{}", sig.name);
@@ -350,9 +349,8 @@ pub(super) fn build_iface_method_info(
         )?);
     }
     let params_arr = ctx.heap().alloc_array(params);
-    let method = alloc_named_native(
+    let method = alloc_method_info(
         ctx,
-        STD_REFLECTION_METHODINFO,
         &[
             ("Name", Value::Str(simple.to_string().into())),
             ("ReturnType", make_type_from_name(ctx, &sig.ret_type)),

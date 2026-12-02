@@ -28,23 +28,27 @@ public class MethodInfo : MethodBase {
     // __parameters / GetParameters() / __qualified 继承自 MethodBase。
 
     // ── 值相等 ────────────────────────────────────────────────────────────────
-    [Native("__method_identity_equals")]
-    private static extern bool SameIdentity(MethodInfo a, MethodInfo b);
-
-    [Native("__method_identity_hash")]
-    private extern int IdentityHash();
+    // VM 在物化方法时写入身份及哈希。0 表示没有 VM 声明身份。
+    private long __identity;
+    private int __identityHash;
 
     /// 按方法声明、闭合声明类型及方法类型实参比较。
-    public static bool operator ==(MethodInfo a, MethodInfo b) { return MethodInfo.SameIdentity(a, b); }
+    public static bool operator ==(MethodInfo a, MethodInfo b) {
+        if ((object)a == null) { return (object)b == null; }
+        if ((object)b == null) { return false; }
+        long identity = a.__identity;
+        if (identity == 0) { return (object)a == (object)b; }
+        return identity == b.__identity;
+    }
 
     /// 不等运算符，等价于 `!(a == b)`。
-    public static bool operator !=(MethodInfo a, MethodInfo b) { return !MethodInfo.SameIdentity(a, b); }
+    public static bool operator !=(MethodInfo a, MethodInfo b) { return !(a == b); }
 
     /// 按与 `==` 相同的方法身份比较。
-    public override bool Equals(object other) { return MethodInfo.SameIdentity(this, other as MethodInfo); }
+    public override bool Equals(object other) { return this == (other as MethodInfo); }
 
     /// 与方法身份对应的哈希码。
-    public override int GetHashCode() { return this.IdentityHash(); }
+    public override int GetHashCode() { return this.__identityHash; }
 
     // ── 自定义 attribute ─────────────────────────────────────────────────────
     // 缓存骨架与 GetAttribute 循环在 MemberInfo；本类只接 native 通道。
