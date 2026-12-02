@@ -1,8 +1,9 @@
 //! Terminator translation tests that need hand-built IR (shapes z42c never emits).
 
-use crate::jit::test_support::install;
+use crate::jit::compile::vm_interface::JitVm;
+use crate::jit::test_support::{install, invoke_baseline};
 use crate::metadata::{Function, Module};
-use crate::zpkg::ir::{BasicBlock, Instruction, Terminator};
+use crate::zpkg::ir::{BasicBlock, ExceptionEntry, FunctionCold, Instruction, Terminator};
 use crate::zpkg::ir::ExecMode;
 use crate::components::bridge::VmContext;
 
@@ -14,7 +15,7 @@ fn br_cond(cond: u32, t: &str, f: &str) -> Terminator {
     Terminator::BrCond { cond, true_label: t.to_string(), false_label: f.to_string() }
 }
 
-fn function(blocks: Vec<BasicBlock>, max_reg: u32) -> Function {
+fn function(blocks: Vec<BasicBlock>, max_reg: u32, cold: Option<Box<FunctionCold>>) -> Function {
     Function::new(crate::zpkg::ir::Function {
         name: "f".to_string(),
         param_count: 0,
@@ -27,7 +28,7 @@ fn function(blocks: Vec<BasicBlock>, max_reg: u32) -> Function {
         min_arg: 0,
         params_from: 0xFF,
         max_reg,
-        cold: None,
+        cold,
         reg_types: Box::new([]),
         block_index: std::collections::HashMap::new(),
         branch_targets: Vec::new(),
@@ -51,7 +52,7 @@ fn br_cond_on_int() -> Function {
         block("entry", vec![Instruction::ConstI64 { dst: 0, val: 5 }], br_cond(0, "yes", "no")),
         block("yes", Vec::new(), Terminator::Ret { reg: None }),
         block("no", Vec::new(), Terminator::Ret { reg: None }),
-    ], 1)
+    ], 1, None)
 }
 
 #[test]
@@ -61,6 +62,46 @@ fn br_cond_on_non_bool_throws_instead_of_branching() {
     install(&vm, &module, z42::config::runtime_config().jit_config()).expect("install");
     let err = crate::jit::run_fn(&vm, "f").expect_err("a non-Bool condition must throw, not take a branch");
     assert!(err.to_string().contains("expected bool"), "unexpected error: {err}");
+}
+
+#[test]
+fn object_operation_fault_bypasses_wildcard_catch_in_both_engines() {
+    use crate::exec::stack_guard;
+    let _lock = stack_guard::FATAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut module = module(function(vec![
+        block("entry", vec![
+            Instruction::ConstI64 { dst: 0, val: 5 },
+            Instruction::ArrayLen { dst: 1, arr: 0 },
+        ], Terminator::Ret { reg: None }),
+        block("handler", Vec::new(), Terminator::Ret { reg: None }),
+    ], 2, Some(Box::new(FunctionCold {
+        exception_table: Box::new([ExceptionEntry {
+            try_start: "entry".into(),
+            try_end: "handler".into(),
+            catch_label: "handler".into(),
+            catch_type: None,
+            catch_reg: 2,
+        }]),
+        ..Default::default()
+    }))));
+    z42::loader::build_block_indices(&mut module);
+
+    let jit_vm = VmContext::new();
+    let runtime = install(&jit_vm, &module, z42::config::runtime_config().jit_config()).unwrap();
+    assert!(runtime.resolve_fn_by_name(&jit_vm, "f").is_some(), "the test must execute native code");
+    let jit_error = crate::jit::run_fn(&jit_vm, "f").expect_err("internal fault reached the catch handler");
+    assert!(jit_error.to_string().contains("ArrayLen: expected array"), "{jit_error}");
+    assert!(stack_guard::is_fatal(&jit_vm));
+    let jit_report = stack_guard::take_report().expect("missing JIT fatal report");
+
+    let interp_vm = VmContext::new();
+    let interp_error = invoke_baseline(&interp_vm, &module, &module.functions()[0], &[])
+        .expect_err("internal fault reached the catch handler");
+    assert!(interp_error.to_string().contains("ArrayLen: expected array"), "{interp_error}");
+    assert!(stack_guard::is_fatal(&interp_vm));
+    let interp_report = stack_guard::take_report().expect("missing interpreter fatal report");
+    assert_eq!(jit_report.lines().next(), interp_report.lines().next());
+    assert!(jit_report.contains("  at f") && interp_report.contains("  at f"));
 }
 
 /// Read the countdown after running `f` through the JIT.
@@ -82,7 +123,7 @@ fn forward_br_cond() -> Function {
         block("entry", vec![Instruction::ConstBool { dst: 0, val: true }], br_cond(0, "yes", "no")),
         block("yes", Vec::new(), Terminator::Ret { reg: None }),
         block("no", Vec::new(), Terminator::Ret { reg: None }),
-    ], 1)
+    ], 1, None)
 }
 
 /// `r0 = 0; loop: r0 += 1; br_cond r0 < 10 → loop / exit` — the loop's only
@@ -99,7 +140,7 @@ fn br_cond_loop() -> Function {
             Instruction::Lt { dst: 3, a: 0, b: 2 },
         ], br_cond(3, "loop", "exit")),
         block("exit", Vec::new(), Terminator::Ret { reg: None }),
-    ], 4)
+    ], 4, None)
 }
 
 #[test]

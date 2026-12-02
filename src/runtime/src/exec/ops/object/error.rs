@@ -1,6 +1,5 @@
-//! `OpError`：objops 唯一的错误通道。两个引擎各自只做一次映射——
-//! interp 把它变成 `Ok(Some(exc))`（值抛出）或 `Err`（内部错误），
-//! JIT helper 把它塞进 pending 异常槽并返回 1。
+//! `OpError` 是对象操作共用的错误通道。两个引擎在共享的 `into_exception` 中
+//! 物化托管异常或记录致命错误。致命标记使两边都跳过托管处理器。
 //!
 //! 用户可见的异常类与消息文本**只在本文件**定义；任何一侧都不得自己拼一条。
 
@@ -180,7 +179,7 @@ impl OpError {
         Self::throw(OOM_EXC, format!("cannot allocate {what}: heap limit exceeded"))
     }
 
-    /// 物化成引擎要抛出的异常值。`Err` = 内部错误（interp 直接返回，JIT 退化成字符串异常）。
+    /// 物化成引擎要抛出的异常值。对象操作内部错误先记录致命标记与栈迹，随后返回 `Err`。
     ///
     /// stdlib 异常类没加载（裸模块的 Rust 单测）时同样落到 `Err`，文本为 `<类名>: <消息>`，
     /// 两个引擎拿到的是同一条。
@@ -188,7 +187,7 @@ impl OpError {
     pub fn into_exception(self, ctx: &VmContext, module: Option<&Module>) -> anyhow::Result<Value> {
         match self {
             OpError::Thrown(v) => Ok(v),
-            OpError::Internal(e) => Err(e),
+            OpError::Internal(e) => Err(crate::exec::stack_guard::fatal_error(ctx, &e.to_string())),
             OpError::Throw(t) => {
                 let built = match module {
                     Some(m) if t.class == OOM_EXC => {

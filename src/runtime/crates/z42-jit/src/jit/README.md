@@ -25,7 +25,7 @@
 ### `helpers/` 子目录
 | 文件 | 职责 |
 |------|------|
-| `mod.rs` | 共享工具（`vm_ctx_ref` / `jit_rt` / `jit_module` / `set_exception` / `raise`（objops 错误 → pending 异常）/ 数值 helper / `JitFn`）+ `VM_JIT_INTERFACE_VERSION`。每个 helper 的 `ctx` 参数是运行线程自己的 `VmContext` |
+| `mod.rs` | 共享工具（`vm_ctx_ref` / `jit_rt` / `jit_module` / `set_exception` / `raise`（对象操作错误交接）/ 数值 helper / `JitFn`）+ `VM_JIT_INTERFACE_VERSION`。每个 helper 的 `ctx` 参数是运行线程自己的 `VmContext` |
 | `registry.rs` | **中央 helper 注册表**：`HelperIds` 结构、`register_symbols`（→ JITBuilder）、`declare_imports`（→ JITModule） |
 | `value.rs` | 常量加载、Copy、字符串、`get_bool` |
 | `arith.rs` | 算术、比较、逻辑、一元、位运算 |
