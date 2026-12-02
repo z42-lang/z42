@@ -222,6 +222,12 @@ impl<'a> Cells<'a> {
             return self.clear_prims(off / len, count, len);
         }
         if off % 8 == 0 && stride % 8 == 0 && len % 8 == 0 {
+            if stride == len {
+                // SAFETY: adjacent rows form one checked span of aligned
+                // words. Flattening retains the same relaxed stores in order.
+                unsafe { clear_raw::<8>(self.base.add(off), count * (len / 8)); }
+                return true;
+            }
             for row in 0..count {
                 // SAFETY: the last row's end was checked; every row and chunk
                 // is aligned. These are the same relaxed chunks as clear_bytes.
