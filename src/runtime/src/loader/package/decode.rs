@@ -180,8 +180,9 @@ fn load_zpkg(fs: &dyn Vfs, path: &str, fusion_inputs: FusionInputSource) -> Resu
 /// index, then run the same aggregation pipeline as packed. No `.zsym`
 /// pairing — indexed is dev-mode (DBUG inline in each scattered zbc).
 fn load_zpkg_indexed(fs: &dyn Vfs, path: &str, raw: &[u8], fusion_inputs: FusionInputSource) -> Result<DecodedProgram> {
-    let meta = read_zpkg_meta(raw).context("cannot read zpkg metadata")?;
-    let entries = read_zpkg_file_entries(raw).context("cannot read indexed FILE directory")?;
+    let mut package = ZpkgReader::new(raw).context("cannot read zpkg metadata")?;
+    let meta = package.metadata().context("cannot read zpkg metadata")?;
+    let entries = package.file_entries().context("cannot read indexed FILE directory")?;
     let base = Path::new(path)
         .parent()
         .map(|p| p.to_path_buf())
@@ -211,8 +212,10 @@ fn load_zpkg_indexed(fs: &dyn Vfs, path: &str, raw: &[u8], fusion_inputs: Fusion
             .with_context(|| format!("decoding scattered zbc `{}`", zbc_path.display()))?;
         module_pairs.push((Module::from_ir(module), e.namespace.clone()));
     }
+    let impl_pairs = package.impl_pairs().context("cannot read zpkg IMPL section")?;
+    drop(package);
     assemble_zpkg_program(meta.entry, meta.dependencies, module_pairs,
-        crate::zpkg::reader::read_zpkg_impl_pairs(raw).context("cannot read zpkg IMPL section")?,
+        impl_pairs,
         Some(meta.name), fusion_inputs).map(|mut decoded| {
         decoded.content_id = Some(crate::loader::content_id(raw));
         decoded
@@ -237,8 +240,9 @@ fn load_zpkg_bytes_with_sidecar(
         bail!("not a binary zpkg payload: expected ZPKG magic bytes");
     }
 
-    let meta = read_zpkg_meta(raw).context("cannot read zpkg metadata")?;
-    let mut module_pairs = read_zpkg_modules(raw).context("cannot load modules from zpkg")?
+    let mut package = ZpkgReader::new(raw).context("cannot read zpkg metadata")?;
+    let meta = package.metadata().context("cannot read zpkg metadata")?;
+    let mut module_pairs = package.modules().context("cannot load modules from zpkg")?
         .into_iter().map(|(m, ns)| (Module::from_ir(m), ns)).collect::<Vec<_>>();
 
     // Apply sidecar (if present + valid + build_id matches) to per-module
@@ -247,8 +251,10 @@ fn load_zpkg_bytes_with_sidecar(
         apply_zpkg_sidecar(&mut module_pairs, raw, sym, sym_path);
     }
 
+    let impl_pairs = package.impl_pairs().context("cannot read zpkg IMPL section")?;
+    drop(package);
     assemble_zpkg_program(meta.entry, meta.dependencies, module_pairs,
-        crate::zpkg::reader::read_zpkg_impl_pairs(raw).context("cannot read zpkg IMPL section")?,
+        impl_pairs,
         Some(meta.name), fusion_inputs).map(|mut decoded| {
         decoded.content_id = Some(crate::loader::content_id(raw));
         decoded
@@ -345,17 +351,5 @@ fn apply_zpkg_sidecar(
 }
 
 fn load_zpkg_bytes(raw: &[u8], fusion_inputs: FusionInputSource) -> Result<DecodedProgram> {
-    if raw.len() < 4 || &raw[0..4] != ZPKG_MAGIC {
-        bail!("not a binary zpkg payload: expected ZPKG magic bytes");
-    }
-
-    let meta = read_zpkg_meta(raw).context("cannot read zpkg metadata")?;
-    let module_pairs = read_zpkg_modules(raw).context("cannot load modules from zpkg")?
-        .into_iter().map(|(m, ns)| (Module::from_ir(m), ns)).collect::<Vec<_>>();
-    assemble_zpkg_program(meta.entry, meta.dependencies, module_pairs,
-        crate::zpkg::reader::read_zpkg_impl_pairs(raw).context("cannot read zpkg IMPL section")?,
-        Some(meta.name), fusion_inputs).map(|mut decoded| {
-        decoded.content_id = Some(crate::loader::content_id(raw));
-        decoded
-    })
+    load_zpkg_bytes_with_sidecar(raw, None, None, fusion_inputs)
 }

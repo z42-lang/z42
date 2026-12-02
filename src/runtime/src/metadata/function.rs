@@ -94,12 +94,20 @@ impl Function {
         *self.call_init_ready.get_mut() = 0;
         self.sites.take();
     }
-    /// Rebase string literals without invalidating control-flow or frame metadata.
+    /// Rebase string literals while preserving the prepared control-flow and frame metadata.
+    /// Only functions with string operands need a private definition.
     pub(crate) fn remap_string_ids(&mut self, offset: u32) {
         if offset == 0 {
             return;
         }
         self.clear_link_state();
+        if !self.blocks.iter().any(|block| {
+            block.instructions.iter().any(|instruction| {
+                matches!(instruction, ir::Instruction::ConstStr { .. })
+            })
+        }) {
+            return;
+        }
         for block in &mut Arc::make_mut(&mut self.definition).blocks {
             for instr in &mut block.instructions {
                 if let ir::Instruction::ConstStr { idx, .. } = instr {
