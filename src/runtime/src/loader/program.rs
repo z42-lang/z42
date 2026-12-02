@@ -1,5 +1,5 @@
 //! Prepare loaded modules for VM assembly.
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use super::{
@@ -7,7 +7,7 @@ use super::{
     dependency_candidates::build_declared_candidates,
     eager::load_eager_dependencies,
     fusion_inputs::FusionInputSource,
-    package::{build_block_indices_with_fusion, build_func_index, prepare_module},
+    package::{build_block_indices_with_fusion, build_func_index},
     prelude::{load_prelude, PRELUDE_FILE},
     DecodedProgram, ZpkgCandidate,
 };
@@ -85,7 +85,6 @@ pub(crate) fn prepare_startup(
 ) -> Result<PreparedProgram> {
     let search = if file_resolver.is_some() { PackageSearch::default() } else { search };
     let search_dirs = &search.dirs;
-    let file = logical_name.unwrap_or("<memory>");
     // Deps keep their whole decoded (M1 no-eager-merge registers them
     // per-package after construction); the merged path maps them to modules.
     let mut programs: Vec<crate::loader::DecodedProgram> = Vec::new();
@@ -154,27 +153,19 @@ pub(crate) fn prepare_startup(
         }
     }
 
-    // precise-pkg-refs: the entry program's DEPS symbol lists seed the loader's routing table.
-    let eager_deps = entry_program.dependencies.clone();
-    // Build declared-but-not-loaded zpkg candidate set for the lazy loader,
-    // BEFORE moving `entry_program.module` into `modules` (partial-move).
+    // Collect candidates before moving the entry metadata into the prepared program.
     let declared_candidates = if file_resolver.is_none() {
         build_declared_candidates(fs, &entry_program, search_dirs, &initially_loaded_zpkgs)
     } else {
         Vec::new()
     };
 
-    let entry_hint = entry_program.entry_hint.clone();
     let entry_identity = super::package_identity::PackageIdentity::from_program(&entry_program);
-    eager_impl_pairs.extend(entry_program.impl_pairs.iter().cloned());
+    eager_impl_pairs.extend(entry_program.impl_pairs);
 
-    // Dependencies keep their own definitions and are registered after construction.
-    let mut module = entry_program.module;
-    prepare_module(&mut module, fusion)
-        .with_context(|| format!("constraint verification failed for `{file}`"))?;
-
+    // The decoder already prepared the entry. Dependencies are registered separately.
     Ok(PreparedProgram {
-        module,
+        module: entry_program.module,
         packages: StartupPackages {
             entry_identity,
             file_resolver,
@@ -183,10 +174,10 @@ pub(crate) fn prepare_startup(
             declared_candidates,
             initially_loaded: initially_loaded_zpkgs,
             impl_pairs: eager_impl_pairs,
-            entry_dependencies: eager_deps,
+            entry_dependencies: entry_program.dependencies,
             programs,
         },
-        entry_hint,
+        entry_hint: entry_program.entry_hint,
         initial_events: loaded_for_replay,
     })
 }

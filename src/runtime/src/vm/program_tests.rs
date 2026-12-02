@@ -177,6 +177,21 @@ fn fatal_error_keeps_the_report_for_the_cli_adapter() {
 }
 
 #[test]
+fn startup_keeps_the_decoded_type_layout() {
+    let decoded = crate::loader::decode_program_bytes(PACKED_FIXTURE).unwrap();
+    let (name, descriptor) = decoded.module.type_registry.iter().next().unwrap();
+    let name = name.clone();
+    let descriptor = Arc::clone(descriptor);
+
+    let prepared = crate::loader::prepare_startup(
+        decoded, None, Some("demo.minimal.zpkg"), &MemoryFs::new(),
+        PackageSearch::default(), None, false, None, crate::loader::FUSION_INPUTS,
+    ).unwrap();
+
+    assert!(Arc::ptr_eq(&prepared.module.type_registry[&name], &descriptor));
+}
+
+#[test]
 fn malformed_selected_eager_dependency_fails_during_load() {
     let fs = Arc::new(MemoryFs::new());
     fs.mount(std::path::Path::new("/libs").join("broken.zpkg").to_str().unwrap(), b"broken dependency".to_vec());
