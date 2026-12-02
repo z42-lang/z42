@@ -100,6 +100,10 @@ void Main() {
     Assert.False(prop == other.GetProperties()[0]);
     MemberInfo first = closed.GetConstructors()[0];
     MemberInfo second = closed.GetConstructors()[0];
+    MethodBase firstCtor = closed.GetConstructors()[0];
+    MethodBase secondCtor = closed.GetConstructors()[0];
+    Assert.True(firstCtor == secondCtor);
+    Assert.False(firstCtor != secondCtor);
     Assert.True(closed.GetConstructors()[0] == closed.GetConstructors()[0]);
     Assert.True(first == second);
     Assert.True(first.Equals(second));

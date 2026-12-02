@@ -6,6 +6,11 @@ namespace Std.Reflection;
 /// `MethodInfo.Invoke` 调方法，`ConstructorInfo.Invoke` 分配并构造实例。按约定只读，仅由 VM
 /// 反射内建填充。
 public class MethodBase : MemberInfo {
+    /// 比较方法或构造器的运行时身份。两个 null 相等。
+    public static bool operator ==(MethodBase a, MethodBase b) { return MemberInfo.SameHandle(a, b); }
+    /// 判断方法或构造器的运行时身份是否不同。
+    public static bool operator !=(MethodBase a, MethodBase b) { return !MemberInfo.SameHandle(a, b); }
+
     /// 是否为静态方法（无隐式 `this`）。构造器永不静态。
     public bool IsStatic;
 
