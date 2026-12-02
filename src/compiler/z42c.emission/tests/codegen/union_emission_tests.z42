@@ -207,10 +207,11 @@ void test_union_array_field_keeps_the_element_identity_in_one_reference_slot() {
 }
 
 [Test]
-void test_public_and_generic_union_array_fields_require_metadata() {
+void test_union_array_fields_respect_member_visibility() {
     string prefix = "public union U { End, Bytes(int) } ";
     Assert.True(IrDump.BuildModuleD(prefix + "class C { public U[] Values; }", "public.z42", null, null).DiagMsgs[0].Contains("E0501"));
-    Assert.True(IrDump.BuildModuleD(prefix + "struct S<T> { internal U[] Values; }", "generic.z42", null, null).DiagMsgs[0].Contains("E0501"));
+    var local = IrDump.BuildModuleD(prefix + "struct S<T> { internal U[] Values; }", "generic.z42", null, null);
+    Assert.Equal(0, local.ErrorCount);
 }
 
 [Test]
