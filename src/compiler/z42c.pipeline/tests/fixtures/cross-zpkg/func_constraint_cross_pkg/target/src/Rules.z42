@@ -1,0 +1,13 @@
+namespace FuncConstraintLibrary;
+
+public class CallbackHolder<F> where F : () -> void { }
+
+public class CallbackRules {
+    public static void RequireMap<F, T>(F callback, T value) where F : (T) -> int { }
+}
+
+public interface ICallbackRules {
+    void RequireTransform<F>(F callback) where F : (int) -> int;
+}
+
+public void RequireCallback<F>(F callback) where F : (int) -> int { }

@@ -3,6 +3,7 @@ namespace Z42.IR;
 // TYPE 的接口方法没有独立属性块。按方法槽分组，每个类型形参一条记录，顺序与声明一致。
 public static class IrIfaceMethodGenerics {
     private static string _sentinel = "$IfaceMethodGeneric";
+    private static string _funcSentinel = "$IfaceMethodFuncConstraint";
 
     public static IrAttrRef Encode(int slot, string name, IrConstraintDesc desc) {
         var d = desc == null ? new IrConstraintDesc() : desc;
@@ -26,6 +27,12 @@ public static class IrIfaceMethodGenerics {
         return new IrAttrRef(_sentinel, values + "\n" + interfaces + "\n" + associated);
     }
 
+    public static IrAttrRef EncodeFuncConstraint(int slot, string name, IrConstraintDesc desc) {
+        string payload = slot.ToString() + "\n" + name + "\n" + desc.FuncReturnType;
+        foreach (var param in desc.FuncParamTypes) { payload = payload + "\n" + param; }
+        return new IrAttrRef(_funcSentinel, payload);
+    }
+
     public static void Restore(IrAttrRef[] attrs, int count, int slot, ExportedMethodZ method) {
         string prefix = slot.ToString() + "\n";
         int arity = 0;
@@ -47,6 +54,7 @@ public static class IrIfaceMethodGenerics {
                 }
                 names[p] = parts[1];
                 constraints[p] = _constraint(parts);
+                _restoreFuncConstraint(attrs, count, prefix + names[p] + "\n", constraints[p]);
                 p = p + 1;
             }
             i = i + 1;
@@ -58,6 +66,21 @@ public static class IrIfaceMethodGenerics {
 
     private static bool _matches(IrAttrRef attr, string prefix) {
         return attr.TypeName == _sentinel && attr.FactoryFunc.StartsWith(prefix);
+    }
+
+    private static void _restoreFuncConstraint(IrAttrRef[] attrs, int count, string prefix, IrConstraintDesc desc) {
+        for (int i = 0; i < count; i = i + 1) {
+            var attr = attrs[i];
+            if (attr.TypeName == _funcSentinel && attr.FactoryFunc.StartsWith(prefix)) {
+                string[] types = attr.FactoryFunc.Substring(prefix.Length).Split("\n");
+                desc.FuncReturnType = types[0];
+                desc.FuncParamTypes = new string[types.Length - 1];
+                for (int j = 1; j < types.Length; j = j + 1) {
+                    desc.FuncParamTypes[j - 1] = types[j];
+                }
+                return;
+            }
+        }
     }
 
     private static IrConstraintDesc _constraint(string[] parts) {

@@ -203,7 +203,7 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 | 码 | 含义 | 状态 | 触发示例 |
 |---|---|---|---|
 | E0422 | 类型实参不满足函数类型约束 | ✅ ConstraintChecker.z42（`_checkFuncConstraint`） | — |
-| E0423 | 型参把函数类型约束与其他约束混写，或同时要求 `class` + `struct` | ✅ ConstraintChecker.z42（`_fillBundle`） | `where T : (int)->int, IFoo` |
+| E0423 | 型参把函数类型约束与其他约束混写，或函数签名的形参数超过 255 | ✅ ConstraintChecker.z42（`_fillBundle`） | `where T : (int)->int + IFoo` |
 | E0446 | 泛型方法调用 `Foo<...>()` 的类型实参数与声明的类型形参数不符；同名有多个重载时 = 没有一个重载声明这么多个类型形参（含全是非泛型重载：「is not generic」） | ✅ MemberResolver.Generic.z42（`BoundCall`）、OverloadBinder.Candidates.z42（`_resolveOverloadCands`，重载预筛） | `Swap<int, string>(a, b)`，而 `Swap<T>` 只有一个型参；`F<int>(1)`，而 `F` 只有非泛型重载 |
 | E0453 | 关联类型：接口里 `type Item;` 未被实现方绑定；实现方写了不带绑定的 `type Item;`；接口自己写了绑定；`where T : IFoo<Zzz = int>` 里 `Zzz` 不是该接口的关联类型；实参绑定与约束要求不符 | ✅ ConstraintChecker.z42（`_buildSet` / `_checkFuncConstraint`）、InheritanceResolver.z42（`_passSealedEnforce`）、MemberCollector.z42（`_passMembers` / `_fillInterface`） | — |
 | E0454 | 经**接口静态类型**调用形参位含 `Self` 的方法。`Self` 在形参位是逆变方向、没有唯一安全上界，放行即运行期类型混淆。替代写法是型参：`bool f<T>(T a, T b) where T : IEq` | ✅ MemberResolver.z42（`BoundCall`） | `IEq a, b; a.Same(b);` |
