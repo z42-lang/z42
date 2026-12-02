@@ -5,46 +5,130 @@ use super::*;
 /// `__type_methods(typeObj) -> MethodInfo[]` — vtable (virtual/inherited) plus
 /// declared non-virtual methods, deduped by qualified name.
 pub fn type_methods(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
-    let td = match type_handle_of(ty) {
-        Some(t) => t,
-        None => return Ok(ctx.heap().alloc_array(Vec::new())),
-    };
-    let mut seen: HashSet<String> = HashSet::new();
+    let Some(td) = type_handle_of(ty) else { return Ok(ctx.heap().alloc_array(Vec::new())) };
     let mut out = Vec::new();
     let scopes = MemberScopes::new(ctx, ty, &td);
     let owner = MethodOwner::of_type(ty);
     let mut roots = ProjectionRoots::new(ctx);
+    visit_method_candidates(ctx, &td, owner, |candidate| {
+        let info = candidate.materialize(ctx, owner, &scopes)?;
+        out.push(if scopes.has_inherited() { roots.pin(info) } else { info });
+        Ok(())
+    })?;
+    Ok(ctx.heap().alloc_array(out))
+}
+
+pub fn type_get_method(
+    ctx: &VmContext, ty: &Value, name: &str, parameter_types: &Value,
+) -> Result<Value, BuiltinError> {
+    let Value::Array(parameters) = parameter_types else {
+        return Err(BuiltinError::Argument("GetMethod: expected a parameter type array".into()));
+    };
+    let parameter_keys = parameters.borrow().iter_boxed().map(|ty| {
+        reflected_type_key(&ty).ok_or_else(|| BuiltinError::Argument("GetMethod: expected a parameter Type".into()))
+    }).collect::<Result<Vec<_>, _>>()?;
+    let Some(td) = type_handle_of(ty) else { return Ok(Value::Null) };
+    let scopes = MemberScopes::new(ctx, ty, &td);
+    let owner = MethodOwner::of_type(ty);
+    let mut selected = None;
+    visit_method_candidates(ctx, &td, owner, |candidate| {
+        if candidate.source_name() == name && candidate.has_signature(ctx, owner, &scopes, &parameter_keys) {
+            if selected.is_some() {
+                return Err(BuiltinError::InvalidOperation(format!("GetMethod: ambiguous signature for `{name}`")));
+            }
+            selected = Some(candidate);
+        }
+        Ok(())
+    })?;
+    match selected {
+        Some(candidate) => candidate.materialize(ctx, owner, &scopes),
+        None => Ok(Value::Null),
+    }
+}
+
+enum MethodCandidate<'a> {
+    Function { simple: &'a str, qualified: &'a str, is_virtual: bool },
+    Interface { declaration: Arc<TypeDesc>, row: usize },
+}
+
+impl MethodCandidate<'_> {
+    fn source_name(&self) -> &str {
+        let simple = match self {
+            Self::Function { simple, .. } => simple,
+            Self::Interface { declaration, row, .. } => declaration.iface_methods()[*row].name.as_str(),
+        };
+        simple.split('$').next().unwrap_or(simple)
+    }
+
+    fn has_signature(
+        &self, ctx: &VmContext, owner: MethodOwner, scopes: &MemberScopes<'_>, wanted: &[ReflectedTypeKey],
+    ) -> bool {
+        let matches = |tags: &[String], qualified: &str, subst: Option<&MemberSubst>, shadowed: &[String]| {
+            tags.len() == wanted.len() && tags.iter().zip(wanted).all(|(tag, key)| {
+                let ty = signature_type(ctx, tag, qualified, subst, shadowed);
+                reflected_type_key(&ty).as_ref() == Some(key)
+            })
+        };
+        match self {
+            Self::Function { qualified, .. } => owner.with_function(ctx, qualified, |function| {
+                let Some(function) = function else { return false };
+                let start = usize::from(!function.is_static);
+                let Some(tags) = function.param_types().get(start..function.param_count) else { return false };
+                matches(tags, qualified, scopes.for_method(qualified), function.type_params())
+            }),
+            Self::Interface { declaration, row, .. } => {
+                let sig = &declaration.iface_methods()[*row];
+                let subst = scopes.for_class(declaration);
+                let qualified = format!("{}.{}", declaration.name, sig.name);
+                matches(&sig.param_types, &qualified, subst, &[])
+            }
+        }
+    }
+
+    fn materialize(
+        self, ctx: &VmContext, owner: MethodOwner, scopes: &MemberScopes<'_>,
+    ) -> Result<Value, BuiltinError> {
+        match self {
+            Self::Function { simple, qualified, is_virtual } => {
+                let subst = scopes.for_method(qualified).or_else(|| scopes.leaf());
+                build_method_info_ex(ctx, simple, qualified, is_virtual, owner, subst)
+            }
+            Self::Interface { declaration, row } => {
+                let subst = scopes.for_class(&declaration);
+                let declaring_type = subst.map_or(Value::Null, |scope| scope.reflected_type);
+                let identity = method_identity(ctx, MethodDeclarationKey::Interface(declaration.id, row), owner.assembly(), &declaring_type);
+                build_iface_method_info(ctx, &declaration.name, &declaration.iface_methods()[row], subst, identity, owner.assembly())
+            }
+        }.map_err(BuiltinError::Legacy)
+    }
+}
+
+fn visit_method_candidates<'a>(
+    ctx: &VmContext, td: &'a Arc<TypeDesc>, owner: MethodOwner,
+    mut visit: impl FnMut(MethodCandidate<'a>) -> Result<(), BuiltinError>,
+) -> Result<(), BuiltinError> {
+    let mut seen = HashSet::new();
     // Virtual / inherited methods carry their simple name in the vtable.
     for (simple, qualified) in &td.vtable {
         if seen.insert(qualified.clone()) {
-            let subst = scopes.for_method(qualified).or_else(|| scopes.leaf());
-            let info = build_method_info_ex(ctx, simple, qualified, true, owner, subst)
-                .map_err(BuiltinError::Legacy)?;
-            out.push(if scopes.has_inherited() { roots.pin(info) } else { info });
+            visit(MethodCandidate::Function { simple, qualified, is_virtual: true })?;
         }
     }
     // Declared non-virtual methods (qualified names only). Constructors are not among
     // them — `build_type_registry` keeps them out of `own_methods` (fix-nested-ctor-key).
     for qualified in td.own_methods() {
-        let q = qualified.to_string();
-        if seen.insert(q.clone()) {
-            let simple = simple_method_name(&q).to_string();
-            let subst = scopes.for_method(&q).or_else(|| scopes.leaf());
-            let info = build_method_info_ex(ctx, &simple, &q, false, owner, subst)
-                .map_err(BuiltinError::Legacy)?;
-            out.push(if scopes.has_inherited() { roots.pin(info) } else { info });
+        if seen.insert(qualified.to_string()) {
+            visit(MethodCandidate::Function { simple: simple_method_name(qualified), qualified, is_virtual: false })?;
         }
     }
     // add-interface-member-reflection: an interface carries its declared method
     // signatures in `iface_methods` (its vtable/own_methods are empty — interface
     // methods have no backing Function). Build MethodInfo straight from the sigs so
     // `typeof(IFoo).GetMethods()` surfaces the interface contract.
-    let declaring_type = scopes.leaf().map_or(Value::Null, |scope| scope.reflected_type);
     for (index, sig) in td.iface_methods().iter().enumerate() {
         let q = format!("{}.{}", td.name, sig.name);
         if seen.insert(q) {
-            let identity = method_identity(ctx, MethodDeclarationKey::Interface(td.id, index), owner.assembly(), &declaring_type);
-            out.push(build_iface_method_info(ctx, &td.name, sig, declaring_type, identity, owner.assembly()).map_err(BuiltinError::Legacy)?);
+            visit(MethodCandidate::Interface { declaration: td.clone(), row: index })?;
         }
     }
     // add-reflection-transitive-interface-methods: for an interface, also surface
@@ -56,8 +140,10 @@ pub fn type_methods(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> 
     // MethodInfos. BFS the base-interface closure (same walk as GetInterfaces),
     // qualifying each method by its *declaring* interface so dedup is per-source.
     if td.class_flags & crate::zpkg::ir::CLASS_FLAG_INTERFACE != 0 {
-        let resolve = |name: &str| {
-            ctx.loader().resolve_type(name)
+        let module = ctx.loader().assembly_module(owner.assembly());
+        let resolve = |name: &str| match &module {
+            Some(module) => module.type_registry.get(name).cloned(),
+            None => ctx.loader().resolve_type(name),
         };
         let mut queue: VecDeque<String> =
             td.interfaces().iter().map(|s| s.to_string()).collect();
@@ -70,8 +156,7 @@ pub fn type_methods(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> 
                 for (index, sig) in itd.iface_methods().iter().enumerate() {
                     let q = format!("{}.{}", itd.name, sig.name);
                     if seen.insert(q) {
-                        let identity = method_identity(ctx, MethodDeclarationKey::Interface(itd.id, index), owner.assembly(), &Value::Null);
-                        out.push(build_iface_method_info(ctx, &itd.name, sig, Value::Null, identity, owner.assembly()).map_err(BuiltinError::Legacy)?);
+                        visit(MethodCandidate::Interface { declaration: itd.clone(), row: index })?;
                     }
                 }
                 for bi in itd.interfaces() {
@@ -80,7 +165,7 @@ pub fn type_methods(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> 
             }
         }
     }
-    Ok(ctx.heap().alloc_array(out))
+    Ok(())
 }
 
 /// `__type_constructors(typeObj) -> ConstructorInfo[]` enumerates the declaration's
@@ -259,6 +344,15 @@ impl MethodOwner {
                 .assembly_function_index(assembly, name).map(MethodDeclarationKey::AssemblyFunction),
         }.unwrap_or_else(|| MethodDeclarationKey::Symbol(name.into()))
     }
+
+    fn with_function<R>(self, ctx: &VmContext, name: &str, read: impl FnOnce(Option<&Function>) -> R) -> R {
+        if let Some(module) = ctx.loader().assembly_module(self.assembly()) {
+            let function = module.func_index.get(name).and_then(|&row| module.functions.get(row));
+            return read(function);
+        }
+        let linked = ctx.loader().resolve_function(name);
+        read(linked.as_ref().map(AsRef::as_ref))
+    }
 }
 
 pub(super) fn declaration_name(
@@ -303,19 +397,21 @@ pub(super) fn build_method_info_ex(
     owner: MethodOwner,
     subst: Option<&MemberSubst>,
 ) -> Result<Value> {
+    owner.with_function(ctx, qualified, |function| {
+        materialize_function(ctx, simple, qualified, is_virtual, owner, subst, function)
+    })
+}
+
+fn materialize_function(
+    ctx: &VmContext, simple: &str, qualified: &str, is_virtual: bool, owner: MethodOwner,
+    subst: Option<&MemberSubst>, function: Option<&Function>,
+) -> Result<Value> {
     // stabilize-dispatch-keys (方案A): dispatch keys now carry a
     // full `$N$types` mangle suffix for every method (vtable slots + own_methods
     // keys included), so the derived `simple` name may be e.g. `Foo$1$int`.
     // Reflection presents the source-level name — strip the mangle suffix for
     // the user-facing `MethodInfo.Name` (dispatch still uses `qualified`).
     let simple = simple.split('$').next().unwrap_or(simple);
-    let assembly = owner.assembly();
-    let module = ctx.loader().assembly_module(assembly);
-    let linked = if module.is_none() { ctx.loader().resolve_function(qualified) } else { None };
-    let function = match &module {
-        Some(module) => module.func_index.get(qualified).and_then(|&row| module.functions.get(row)),
-        None => linked.as_ref().map(AsRef::as_ref),
-    };
     let type_param_names = function.map_or(&[][..], |f| f.type_params());
     let receiverless = matches!(owner, MethodOwner::FreeFunction(..));
     let (params, is_static, ret_tag, visibility, method_flags, sig_found) =
@@ -389,12 +485,14 @@ pub(super) fn build_iface_method_info(
     ctx: &VmContext,
     iface_fqn: &str,
     sig: &crate::zpkg::ir::IfaceMethodSig,
-    declaring_type: Value,
+    subst: Option<&MemberSubst>,
     identity: i64,
     assembly: AssemblyId,
 ) -> Result<Value> {
     let simple = sig.name.split('$').next().unwrap_or(&sig.name);
-    let legacy_name = || Value::Str(format!("{iface_fqn}.{}", sig.name).into());
+    let qualified = format!("{iface_fqn}.{}", sig.name);
+    let legacy_name = || Value::Str(qualified.as_str().into());
+    let declaring_type = subst.map_or(Value::Null, |scope| scope.reflected_type);
     let mut params = Vec::with_capacity(sig.param_types.len());
     for (i, ptype) in sig.param_types.iter().enumerate() {
         let pos = i as i64;
@@ -403,7 +501,7 @@ pub(super) fn build_iface_method_info(
             STD_REFLECTION_PARAMINFO,
             &[
                 ("Name", Value::Str(format!("arg{pos}").into())),
-                ("ParameterType", make_type_from_name(ctx, ptype)),
+                ("ParameterType", signature_type(ctx, ptype, &qualified, subst, &[])),
                 ("Position", Value::I64(pos)),
                 ("IsOptional", Value::Bool(false)),
                 ("IsParams", Value::Bool(false)),
@@ -419,7 +517,7 @@ pub(super) fn build_iface_method_info(
         STD_REFLECTION_METHODINFO,
         &[
             ("Name", Value::Str(simple.to_string().into())),
-            ("ReturnType", make_type_from_name(ctx, &sig.ret_type)),
+            ("ReturnType", signature_type(ctx, &sig.ret_type, &qualified, subst, &[])),
             ("IsStatic", Value::Bool(false)),
             ("IsVirtual", Value::Bool(true)),
             ("IsAbstract", Value::Bool(true)),

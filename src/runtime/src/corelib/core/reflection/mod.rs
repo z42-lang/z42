@@ -31,7 +31,7 @@ use crate::exec::outcome::ExecOutcome;
 use crate::metadata::{reflection::MemberKey, Function, Module};
 use crate::object::{
     identity::AssemblyId, MethodDeclarationKey, MethodProjectionKey, NativeData,
-    TypeDesc, Value,
+    ReflectedTypeKey, TypeDesc, Value,
 };
 use crate::zpkg::index::well_known_names;
 use crate::vm::VmContext;

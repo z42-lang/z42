@@ -974,6 +974,12 @@ void test_assembly_get_functions_reflects_free_functions() {
     AssemblyLoadContext isolated = AssemblyLoadContext.CreateCollectible("fnreflect-isolated");
     Assembly isolatedAssembly = isolated.Load(zp);
     Assert.True(fs[0] != isolatedAssembly.GetFunctions()[0]);
+    Type isolatedMark = isolatedAssembly.GetTypes()[1];
+    Type defaultMark = asm.GetTypes()[1];
+    Assert.Equal("MarkAttribute", isolatedMark.Name);
+    Assert.True(isolatedAssembly.GetFunctions()[0].HasAttribute(isolatedMark));
+    Assert.False(isolatedAssembly.GetFunctions()[0].HasAttribute(defaultMark));
+    Assert.True(fs[0].HasAttribute(defaultMark));
     MethodInfo rootMethod = asm.GetTypes()[0].GetMethods()[0];
     MethodInfo isolatedMethod = isolatedAssembly.GetTypes()[0].GetMethods()[0];
     Assert.True(rootMethod != isolatedMethod);
