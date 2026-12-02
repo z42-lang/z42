@@ -164,10 +164,13 @@ public sealed class IrGen {
         return this.LocalClasses.Has(owner);
     }
 
-    internal void NoteUnionInstance(Z42Type type) {
+    internal void NoteUnionInstance(Z42Type type, UnionStorageLayout layout = null) {
         if (!(type is Z42InstantiatedType)) { return; }
         if (this._unionInstances == null) { this._unionInstances = new StrMap(); }
         string key = LayoutKey.Of(type);
+        if (this._unionInstances.ContainsKey(key)) { return; }
+        if (layout == null) { layout = UnionStorageLayout.For(type); }
+        this.Layouts.RegisterUnionInstance(key, layout);
         this._unionInstances.Put(key, type);
     }
 

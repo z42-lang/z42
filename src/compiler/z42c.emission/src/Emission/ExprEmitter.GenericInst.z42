@@ -22,7 +22,10 @@ public sealed partial class ExprEmitter {
     // 某静态类型是否 blob 值 struct（多叶子复合，翻转到字节 blob 值语义）。
     internal bool _isBlobStruct(Z42Type t) {
         if (t is Z42InstantiatedType && UnionCaseSymbol.UnionOf(t) != null) {
-            return UnionStorageLayout.WideFor(t) != null;
+            UnionStorageLayout layout = UnionStorageLayout.WideFor(t);
+            if (layout == null || !layout.SupportsInlineStorage()) { return false; }
+            this._ctx.Gen.NoteUnionInstance(t, layout);
+            return true;
         }
         Z42ClassType ct = this._receiverClassType(t);
         if (ct == null) { return false; }
