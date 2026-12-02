@@ -227,6 +227,24 @@ impl<'a> Cells<'a> {
                 // is aligned. These are the same relaxed chunks as clear_bytes.
                 unsafe { clear_raw::<8>(self.base.add(off + row * stride), len / 8); }
             }
+        } else if stride == len && len >= 12 && len % 8 == 4 && off % 4 == 0 {
+            let mut row = off;
+            for _ in 0..count {
+                // SAFETY: the entire range is checked above. Each row starts at
+                // an aligned 4-byte or 8-byte boundary. Clear the 4-byte fringe
+                // on the same side as clear_bytes, and keep the aligned middle.
+                unsafe {
+                    let start = self.base.add(row);
+                    if row % 8 == 0 {
+                        clear_raw::<8>(start, len / 8);
+                        store_raw(start.add(len - 4), 4, 0);
+                    } else {
+                        store_raw(start, 4, 0);
+                        clear_raw::<8>(start.add(4), len / 8);
+                    }
+                }
+                row += len;
+            }
         } else {
             for row in 0..count {
                 if !self.clear_bytes(off + row * stride, len) { return false; }

@@ -77,3 +77,20 @@ void list_clear_reuse_refs(Bencher b) {
         GC.KeepAlive(values);
     });
 }
+
+[Record]
+public struct TripleEntry(int First, int Second, int Third) { }
+
+[Benchmark]
+void array_clear_triple_structs(Bencher b) {
+    TripleEntry[] values = new TripleEntry[16384];
+    b.iter(() => {
+        values[8192] = new TripleEntry(1, 2, 3);
+        Array.Clear<TripleEntry>(values, 0, values.Length);
+        TripleEntry cleared = values[8192];
+        Assert.Equal(0, cleared.First);
+        Assert.Equal(0, cleared.Second);
+        Assert.Equal(0, cleared.Third);
+        GC.KeepAlive(values);
+    });
+}

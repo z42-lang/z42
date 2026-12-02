@@ -400,6 +400,26 @@ fn strided_primitive_gaps_preserve_padding_and_reject_invalid_ranges_before_writ
 }
 
 #[test]
+fn contiguous_twenty_byte_rows_clear_from_either_alignment() {
+    let h = heap(); let _g = HeapGuard::enter(&h);
+    let a = arr(&h, ArrayObj::alloc_filled(&h, ElemType::intern("byte"), ElemKind::Bytes, 128, Value::I64(165)));
+    let _root = h.pin_root(Value::Array(a));
+    let array = a.borrow(); let cells = array.cells();
+    let initial = vec![165; 128];
+    for start in [4, 8] {
+        for count in [1, 2, 3] {
+            assert!(cells.copy_in(0, &initial));
+            assert!(cells.clear_strided_bytes(start, count, 20, 20));
+            let mut expected = initial.clone();
+            expected[start..start + count * 20].fill(0);
+            assert_eq!(array.byte_snapshot().unwrap(), expected);
+            assert!(!cells.clear_strided_bytes(start, usize::MAX, 20, 20));
+            assert_eq!(array.byte_snapshot().unwrap(), expected);
+        }
+    }
+}
+
+#[test]
 fn atomic_zero_bytes_and_invalid_struct_layouts_preserve_neighbors() {
     let h = heap(); let _g = HeapGuard::enter(&h);
     for start in 0..16 {
