@@ -65,8 +65,10 @@ public class MemberInfo {
     private extern Std.Type? __declaringTypeOf { get; }
 
     /// 本成员上应用的 attribute，以活实例返回。每次调用构造一批新实例。
+    public Std.Attribute[] GetAttributes() { return this.__fetchAttributes(); }
+
     [Native("__member_attributes")]
-    public extern Std.Attribute[] GetAttributes();
+    private extern Std.Attribute[] __fetchAttributes();
 
     /// GetAttributes 的兼容入口。
     public virtual Std.Attribute[] GetCustomAttributes() { return this.GetAttributes(); }
