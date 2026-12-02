@@ -10,7 +10,7 @@
 // 已校验：base-class / class / struct / 型参引用 where U:T / **interface**（含继承闭包）/
 //         **enum** / **new()** —— 与运行期 validate_type_arg_constraint 的七项对齐。
 //         **func-type**（validate-func-type-constraint：E0422 签名不符 / E0423 与其它约束并置）——
-//         这一项运行期**没有**对应判定，只在编译期、只对本包声明的约束生效，见 _checkFuncConstraint。
+//         编译期检查本地和导入的函数签名，见 _checkFuncConstraint。
 //
 // **跨包约束（add-associated-types PR-1）**：此前「跨包 100% 不校验」——`ClassConstraints` 的唯一
 // 写入点只遍历本包 CU 的 ClassDecl，导入类型全程不碰，`Check` 第一行 `HasConstraints` 即返回。
@@ -255,10 +255,16 @@ public sealed class ConstraintChecker {
         // 并置本身在今天是**静默无害**的（func 半边根本不校验），补上校验后它就成了一条语义未定义的
         // 写法——`where T : Func<int,int> + IDisposable` 要求 T 同时是结构化函数类型与实现某接口的类，
         // z42 的类型模型里没有这种东西。早报好过让它继续看起来合法。
-        if (report && bundle.HasFuncType && !ConstraintChecker._onlyFuncType(bundle)) {
-            this._diags.Error(DiagnosticCodes.InvalidFuncConstraint,
-                "type parameter `" + wc.TypeParam + "` on `" + ownerName
-                + "` cannot combine a function-type constraint with other constraints", wc.Span);
+        if (report && bundle.HasFuncType) {
+            if ((bundle.FuncType as Z42FuncType).ParamCount > 255) {
+                this._diags.Error(DiagnosticCodes.InvalidFuncConstraint,
+                    "function-type constraints may have at most 255 parameters", wc.Span);
+            }
+            if (!ConstraintChecker._onlyFuncType(bundle)) {
+                this._diags.Error(DiagnosticCodes.InvalidFuncConstraint,
+                    "type parameter `" + wc.TypeParam + "` on `" + ownerName
+                    + "` cannot combine a function-type constraint with other constraints", wc.Span);
+            }
         }
         if (report && bundle.RequiresClass && bundle.RequiresStruct) {
             this._diags.Error(DiagnosticCodes.TypeMismatch,
@@ -455,10 +461,7 @@ public sealed class ConstraintChecker {
     //   ③ 逐位比：形参位**逆变**（约束形参可传给实参形参 ⇒ 实参形参更宽）、返回位**协变**
     //      （实参返回可当约束返回用）。方向照  spec 的四条 Scenario。
     //
-    // 🔴 与其余七项不同，**运行期没有对应判定**（`generics.rs::validate_type_arg_constraint` 只有七项，
-    // zbc 约束 flag 位也没有 func 签名槽）⇒ 本项只在编译期成立，且只对**本包声明**的约束生效：
-    // 导入 bundle 恒无 func 约束（`ImportedSymbolLoader._constraintSetOf` 无从取值）⇒ 跨包天然跳过。
-    // 这是「漏报」而非「假红」，与关联类型跨包同一取舍。
+    // 本地与导入约束使用相同的签名匹配规则。
     private void _checkFuncConstraint(SymbolTable symbols, string[] pnames, int pc, Z42Type[] args,
                                       Z42Type want, Z42Type arg, string pn, string ownerName, Span sp) {
         // 信息不足一律放行（同 _satisfiesInterface / _isEnumArg）。

@@ -156,6 +156,16 @@ void test_wildcard_position_match_reports_nothing() {
 // ── 用户 delegate 作约束（独立解析路径：`SymbolTable.Delegates`）──────────
 
 [Test]
+void test_function_constraint_parameter_limit() {
+    string parameters = "int";
+    for (int i = 1; i < 255; i = i + 1) { parameters = parameters + ", int"; }
+    string prefix = "void Require<F>(F f) where F : (";
+    string suffix = ") -> void { }";
+    Assert.Equal(0, fncDiags(prefix + parameters + suffix).Count());
+    Assert.Equal(1, fncCount(fncDiags(prefix + parameters + ", int" + suffix), "E0423"));
+}
+
+[Test]
 void test_user_delegate_constraint_accepts_structurally_equal() {
     // delegate 约束是**结构性**的：`Func<int,int>` 与 `delegate int Transform(int)` 同形 ⇒ 放行。
     string src = "delegate int Transform(int x); "

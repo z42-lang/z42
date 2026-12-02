@@ -87,11 +87,11 @@ public static partial class ImportedSymbolLoader {
 
     private static ConstraintSet _constraintSetOf(ImportedSymbols r, ExportedClassZ cl) {
         return ImportedSymbolLoader._decodeConstraints(r, cl.TypeParams, cl.TpCount,
-                                                       cl.TypeParamConstraints, cl.TpConstraintCount);
+                                                       cl.TypeParamConstraints, cl.TpConstraintCount, cl.TypeParams);
     }
 
     private static ConstraintSet _decodeConstraints(ImportedSymbols r, string[] names, int pc,
-                                                    IrConstraintDesc[] descs, int count) {
+                                                    IrConstraintDesc[] descs, int count, string[] visibleParams) {
         if (descs == null || count <= 0 || pc <= 0) { return null; }
         ConstraintBundle[] bundles = new ConstraintBundle[pc];
         int i = 0;
@@ -111,6 +111,10 @@ public static partial class ImportedSymbolLoader {
                 b.RequiresCtor = d.RequiresCtor;
                 b.RequiresEnum = d.RequiresEnum;
                 ImportedSymbolLoader._decodeInterfaceConstraints(r, b, d, names, pc);
+                if (d.FuncReturnType != "") {
+                    b.HasFuncType = true;
+                    b.FuncType = ImportedSymbolLoader._decodeFuncConstraint(r, d, visibleParams);
+                }
                 // 关联类型绑定（zbc 1.42，assoc-type-crosspkg）：`where T:IEnum<Item=int>` 经 bit7 恢复
                 // → ConstraintBundle.AssocBinding*，供 ConstraintChecker 使用点跨包匹配（删 IsImported 守卫）。
                 int ab = 0;
@@ -123,6 +127,16 @@ public static partial class ImportedSymbolLoader {
         string[] pnames = names;
         if (pnames == null) { pnames = new string[0]; }
         return new ConstraintSet(pnames, bundles, pc);
+    }
+
+    private static Z42FuncType _decodeFuncConstraint(ImportedSymbols r, IrConstraintDesc desc, string[] visibleParams) {
+        int pc = visibleParams.Length;
+        Z42Type[] paramTypes = new Z42Type[desc.FuncParamTypes.Length];
+        for (int i = 0; i < paramTypes.Length; i = i + 1) {
+            paramTypes[i] = ImportedSymbolLoader._resolve(r, desc.FuncParamTypes[i], visibleParams, pc);
+        }
+        var ret = ImportedSymbolLoader._resolve(r, desc.FuncReturnType, visibleParams, pc);
+        return new Z42FuncType(paramTypes, paramTypes.Length, ret);
     }
 
     private static void _decodeInterfaceConstraints(ImportedSymbols r, ConstraintBundle bundle,
@@ -306,7 +320,7 @@ public static partial class ImportedSymbolLoader {
                 sym.IsDeprecated = me.IsDeprecated; sym.DeprecationMsg = me.DeprecationMsg;   // add-deprecated-directive：跨包方法级弃用
                 sym.TypeParamCount = me.TypeParamCount;   // add-array-paired-sort：跨包方法级泛型形参个数，供 arity 重载过滤
                 sym.TypeParamNames = ImportedSymbolLoader._tpNames(me.TypeParams);   // fix-explicit-type-arg-not-substituted
-                sym.TypeParamConstraints = ImportedSymbolLoader._methodConstraints(r, sym, me.TypeParamConstraints);
+                sym.TypeParamConstraints = ImportedSymbolLoader._methodConstraints(r, sym, me.TypeParamConstraints, etps);
                 ct.Methods.Put(me.Name, sym);
                 if (!me.IsStatic) { ct.AddOwnMethod(me.Name, me.IsVirtual, me.IsAbstract); }
             }
@@ -409,9 +423,10 @@ private static string _fqTrimTypeArgs(string fq) {
     // ⇒ `Conversion._classifyBuiltin` 分支 B「恰一侧泛型形参 → 擦除放行」永不触发。
     // 合并而非替换：类级与方法级可同时在场（`class C<T> { void M<U>(T t, U u) }`）。
     // fix-explicit-type-arg-not-substituted：方法级型参名的**非空**视图。
-    private static ConstraintSet _methodConstraints(ImportedSymbols r, MethodSymbol symbol, IrConstraintDesc[] descs) {
+    private static ConstraintSet _methodConstraints(ImportedSymbols r, MethodSymbol symbol,
+                                                    IrConstraintDesc[] descs, string[] visibleParams) {
         if (descs == null) { return null; }
-        return ImportedSymbolLoader._decodeConstraints(r, symbol.TypeParamNames, symbol.TypeParamCount, descs, descs.Length);
+        return ImportedSymbolLoader._decodeConstraints(r, symbol.TypeParamNames, symbol.TypeParamCount, descs, descs.Length, visibleParams);
     }
 
     // `_tpsWith` 合并的是「类级 ∪ 方法级」（解析签名时的可见型参上下文），而按显式类型实参
@@ -497,7 +512,7 @@ private static string _fqTrimTypeArgs(string fq) {
                 sym.IsDeprecated = m.IsDeprecated; sym.DeprecationMsg = m.DeprecationMsg;   // add-deprecated-directive：跨包方法级弃用
                 sym.TypeParamCount = m.TypeParamCount;   // add-array-paired-sort：跨包方法级泛型形参个数，供 arity 重载过滤
                 sym.TypeParamNames = ImportedSymbolLoader._tpNames(m.TypeParams);   // fix-explicit-type-arg-not-substituted
-                sym.TypeParamConstraints = ImportedSymbolLoader._methodConstraints(r, sym, m.TypeParamConstraints);
+                sym.TypeParamConstraints = ImportedSymbolLoader._methodConstraints(r, sym, m.TypeParamConstraints, mtps);
                 ct.Methods.Put(m.Name, sym);
                 // G18-import：实例方法入 OwnMethod* 有序元数据（TSIG 方法继承展开；static 不入）。
                 if (!m.IsStatic) { ct.AddOwnMethod(m.Name, m.IsVirtual, m.IsAbstract); }

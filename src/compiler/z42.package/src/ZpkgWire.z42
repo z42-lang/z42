@@ -168,11 +168,12 @@ public static class ConstraintCodec {
         bundle.RequiresCtor = (cflags & 0x10) != 0;
         bundle.RequiresEnum = (cflags & 0x20) != 0;
         if ((cflags & 0x40) != 0) {
-            // bit6 funcSig：读而不存（IrConstraintDesc 无承载位；Deferred where-constraint-future-func-constraint）。
             int pc = c.U8();
-            int pi = 0;
-            while (pi < pc) { c.U32(); pi = pi + 1; }
-            c.U32();
+            bundle.FuncParamTypes = new string[pc];
+            for (int pi = 0; pi < pc; pi = pi + 1) {
+                bundle.FuncParamTypes[pi] = WireStr.At(pool, c.U32());
+            }
+            bundle.FuncReturnType = WireStr.At(pool, c.U32());
         }
         if ((cflags & 0x80) != 0) {
             int abc = c.U8();

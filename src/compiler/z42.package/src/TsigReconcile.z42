@@ -849,6 +849,7 @@ public static class TsigReconcile {
                     dst.TypeParamConstraint = src.TypeParamConstraint;
                     dst.RequiresClass = src.RequiresClass; dst.RequiresStruct = src.RequiresStruct;
                     dst.RequiresCtor = src.RequiresCtor;   dst.RequiresEnum = src.RequiresEnum;
+                    dst.FuncParamTypes = src.FuncParamTypes; dst.FuncReturnType = src.FuncReturnType;
                     if (src.BaseClass != "") { dst.BaseClass = TsigReconcile._shortName(src.BaseClass); }
                     // 关联类型绑定（zbc 1.42，assoc-type-crosspkg）：`where T:IEnum<Item=int>` 经 bit7 承载。
                     if (src.AssocBindingCount > 0) {

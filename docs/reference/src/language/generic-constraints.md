@@ -30,7 +30,7 @@ void Sort<T>(T[] xs) where T : IComparable { }                // 方法级
 | 枚举 | `where T : enum` | T 是 `enum` 声明的类型（基元**不**满足） | ✅ |
 | 无参构造 | `where T : new()` | 基元满足；类须**非 abstract** 且可零实参构造 | ✅ |
 | 型参引用 | `where U : T` | U 的实参可赋给 T 的实参：同名 / **子类** / **实现该接口**（含接口继承链）/ 数值拓宽 | ✅ ⚠️ 见下「型参引用的可赋范围」 |
-| 函数类型 | `where T : Func<int, R>` | T 是函数类型，且 arity 相同、**形参逆变 / 返回协变**地匹配 | ✅ **E0422**（签名不符）/ **E0423**（与其它约束并置）；⚠️ 仅编译期、仅本包声明的约束，见下 |
+| 函数类型 | `where T : Func<int, R>` | T 是函数类型，且 arity 相同、**形参逆变 / 返回协变**地匹配 | **E0422**（签名不符）/ **E0423**（与其它约束并置），在编译期检查 |
 
 `class` 与 `struct` 同时出现在一个型参上 → 报错（互斥）。函数类型约束与**其余任何**约束
 并置也报错（`E0423`）——见下「函数类型约束」。
@@ -64,9 +64,7 @@ Pair<IDerived, IBase>   // ❌ 方向反了 —— IBase 不是 IDerived 的子�
 > **同一个出口**（`ConstraintChecker._satisfiesInterface`），两条路的判定一致 —— 本行没有
 > 自己特有的基元规则。
 
-> ⚠️ 上表的「唯一真相源是运行期」对**函数类型约束不成立**：运行期
-> `validate_type_arg_constraint` 只有七项，zbc 的约束 flag 位里也**没有** func 签名槽。
-> 这一项是**纯编译期**规则，且只对本包声明的约束生效（导入 bundle 恒无 func 约束）。
+> 函数类型约束由编译器检查，适用于本包及导入的声明。
 
 ### `new()` 的一条易错规则
 
@@ -146,10 +144,10 @@ string s = new string(cs); // ✗ E0426（提示改用 `String.FromChars(cs)`）
 
 调用泛型方法时，可以从当前泛型函数的实参推断类型形参。两个声明可以使用不同的形参名。
 
-导入类型、泛型方法和自由函数的约束随包传播。可编码的名义约束在显式和推断的类型实参上
-采用同一检查规则。实参违反约束时，编译器在调用处报告 `E0402`。
+导入类型、泛型方法和自由函数的约束随包传播。名义约束和函数类型约束都按相同规则检查显式和推断的类型实参。
+实参违反名义约束时报告 `E0402`，函数类型签名不符时报告 `E0422`。
 
-函数类型约束及方法对所属类型参的细化目前由本包编译器校验。
+方法对所属类型参的细化目前由本包编译器校验。
 
 ## 方法级 `where` 细化类级型参
 
@@ -184,8 +182,8 @@ SymbolTable.ClassConstraints          ← 键 = 类的 FQN（SymbolTable.ClassCo
 IrConstraintDesc[]  ──ZbcWriter──▶  zbc TYPE 段 bundle
                                         flags u8：bit0 class / bit1 struct / bit2 base
                                                   bit3 型参引用 / bit4 new() / bit5 enum
-                                                  bit6 funcSig（尚未产出）
-                                        载荷序：base → 型参引用 → iface_count + 名列表
+                                                  bit6 函数签名 / bit7 关联类型绑定
+                                        载荷序：base → 型参引用 → 接口列表 → 函数签名 → 关联类型绑定
    │  ConstraintCodec.Read（z42.package ZpkgWire.z42：三个读者共用）
    ▼
 IrClassDesc.TypeParamConstraints ──TsigReconcile──▶ ExportedClassZ.TypeParamConstraints
@@ -551,6 +549,8 @@ target-typed `new` 这类延迟位 / `params` 尾位。Deferred：`generic-infer
    类类型走子类判定，其余按规范名相等；**数值拓宽刻意不放行**（间接调用按槽位传值，
    `Func<int,long>` 与 `Func<int,int>` 不是一回事）。
 
+函数类型约束最多声明 255 个形参，超出时报 `E0423`。
+
 ```z42
 void Run<T>(T handler, int x) where T : Action<int> { handler(x); }
 
@@ -568,7 +568,6 @@ Run(g, 3);   // E0422: … parameter 1 is `String`, the constraint requires it t
 
 | 边界 | 为什么 |
 |------|--------|
-| **跨包 class 级 func 约束不校验** | zbc 约束 bundle 的 flag 位没有 func 签名槽（要双格式 bump）；导入 bundle 恒无 func 约束 ⇒ 天然跳过。与关联类型跨包同一取舍 |
 | **推断失败的调用点完全不校验** | `R Apply<T,R>(T f, int x) where T : Func<int,R>` 的 `R` 不出现在任何形参位 ⇒ `TypeArgInference` 边界 ①（任一型参未绑定即整体失败）⇒ `CheckMethod` 根本不跑 |
 | **实参是 lambda / target-typed `new`** | 延迟位类型是 Unknown ⇒ 推断跳过 ⇒ 同上 |
 
