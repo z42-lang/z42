@@ -101,6 +101,11 @@ impl TypeTable {
         (!p.is_null()).then(|| unsafe { &*p })
     }
 
+    pub(crate) fn is_current(&self, descriptor: &TypeDesc) -> bool {
+        self.get(descriptor.id)
+            .is_some_and(|current| std::ptr::eq(current, descriptor))
+    }
+
     /// Clone the current published descriptor without copying its metadata.
     /// Every pointer returned by `get` comes from an Arc retained in `own`.
     pub fn get_arc(&self, id: TypeId) -> Option<Arc<TypeDesc>> {
@@ -137,6 +142,9 @@ impl TypeTable {
         }
         let Some(slot) = self.slots.get_or_init(td.id.0 as usize) else { return false };
         let new = Arc::as_ptr(td) as *mut TypeDesc;
+        if slot.desc.load(Ordering::Acquire) == new {
+            return false;
+        }
         let mut own = self.own.lock();
         // Under `own`'s lock: publishers are serialized, so load → store cannot race.
         let cur = slot.desc.load(Ordering::Relaxed);

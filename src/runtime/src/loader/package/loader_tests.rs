@@ -262,6 +262,67 @@ fn fixup_inherits_base_fields_from_separate_module() {
     assert_eq!(sub_after.field_index.get("flag"), Some(&2), "own.flag at slot 2");
 }
 
+#[test]
+fn lazy_registration_rechecks_a_published_child_when_its_base_changes() {
+    let mut loader = crate::loader::LazyLoader::new(Vec::new(), 0, Vec::new(), Vec::new());
+    let table = std::sync::Arc::new(crate::metadata::ids::type_table::TypeTable::default());
+    loader.set_type_table(table.clone());
+    let register = |loader: &mut crate::loader::LazyLoader, mut module| {
+        crate::metadata::types::build_type_registry(&mut module);
+        loader.register_decoded_program(DecodedProgram {
+            module,
+            entry_hint: None,
+            dependencies: Vec::new(),
+            import_namespaces: Vec::new(),
+            impl_pairs: Vec::new(),
+            package_name: None,
+            content_id: None,
+        }).unwrap();
+    };
+
+    register(&mut loader, module_with_one_class("Leaf", Some("Middle"), vec![("leaf", "i64")]));
+    register(&mut loader, module_with_one_class("Middle", Some("Root"), vec![("middle", "i64")]));
+    let leaf_before = loader.loaded_type("Leaf").unwrap();
+    assert!(leaf_before.base_unmerged());
+    assert_eq!(leaf_before.field_index.get("middle"), Some(&0));
+    assert!(table.is_current(&leaf_before));
+
+    register(&mut loader, module_with_one_class("Root", None, vec![("root", "i64")]));
+    let leaf = loader.loaded_type("Leaf").unwrap();
+    assert_eq!(leaf.id, leaf_before.id);
+    assert!(!leaf.base_unmerged());
+    assert_eq!(leaf.field_index.get("root"), Some(&0));
+    assert_eq!(leaf.field_index.get("middle"), Some(&1));
+    assert_eq!(leaf.field_index.get("leaf"), Some(&2));
+    assert!(table.is_current(&leaf));
+    assert!(!table.is_current(&leaf_before));
+
+    register(&mut loader, module_with_one_class("Later", Some("PublishedBase"), vec![("own", "i64")]));
+    let mut base = module_with_one_class("PublishedBase", None, vec![("inherited", "i64")]);
+    crate::metadata::types::build_type_registry(&mut base);
+    let base = base.type_registry.remove("PublishedBase").unwrap();
+    loader.insert_type("PublishedBase".to_owned(), base);
+    // An ordinary publication can expose a descriptor before its children
+    // have been compared with it.
+    loader.publish_types();
+    assert!(loader.loaded_type("Later").unwrap().base_unmerged());
+
+    register(&mut loader, module_with_one_class("Unrelated", None, vec![]));
+    let later = loader.loaded_type("Later").unwrap();
+    assert!(!later.base_unmerged());
+    assert_eq!(later.field_index.get("inherited"), Some(&0));
+    assert_eq!(later.field_index.get("own"), Some(&1));
+    assert!(table.is_current(&later));
+
+    register(&mut loader, module_with_one_class("AliasedChild", Some("AliasedBase"), vec![]));
+    let published_base = loader.loaded_type("PublishedBase").unwrap();
+    loader.insert_type("AliasedBase".to_owned(), published_base);
+    register(&mut loader, module_with_one_class("AnotherPackage", None, vec![]));
+    let aliased = loader.loaded_type("AliasedChild").unwrap();
+    assert!(!aliased.base_unmerged());
+    assert_eq!(aliased.field_index.get("inherited"), Some(&0));
+}
+
 /// Interned type-arguments: two packages that each register the instantiation
 /// `Demo.Box<Std.Int32>` get one shared handle, and it is the same handle an `ObjNew` site
 /// carrying `["Std.Int32"]` decodes to — so every instance shares one entry, whichever path
