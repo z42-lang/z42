@@ -944,7 +944,7 @@ void test_assembly_get_functions_reflects_free_functions() {
         + "[Mark(\"answer\")] public int answer() { int x = 1; Func<int, int> f = (a) => a + x; return f(41); }\n"
         + "public int helper() { return 1; }\n"
         + "public int helper(int a) { return a; }\n"
-        + "public static class Holder { public static int Method() { return 2; } }\n";
+        + "public static class Holder { public static MarkAttribute Method(MarkAttribute[] xs) { return null; } }\n";
     CompileInputs cin = _inputs(src, "lib");
     cin.Name = "demo.fnreflect";
     string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
@@ -981,8 +981,14 @@ void test_assembly_get_functions_reflects_free_functions() {
     Assert.False(isolatedAssembly.GetFunctions()[0].HasAttribute(defaultMark));
     Assert.True(fs[0].HasAttribute(defaultMark));
     MethodInfo rootMethod = asm.GetTypes()[0].GetMethods()[0];
-    MethodInfo isolatedMethod = isolatedAssembly.GetTypes()[0].GetMethods()[0];
+    Type holder = isolatedAssembly.GetTypes()[0];
+    MethodInfo isolatedMethod = holder.GetMethods()[0];
     Assert.True(rootMethod != isolatedMethod);
+    Type isolatedParam = isolatedMethod.GetParameters()[0].ParameterType;
+    Assert.True(isolatedParam.GetElementType() == isolatedMark);
+    Assert.True(isolatedMethod.ReturnType == isolatedMark);
+    Assert.True(holder.GetMethod("Method", isolatedParam) == isolatedMethod);
+    Assert.True(holder.GetMethod("Method", rootMethod.GetParameters()[0].ParameterType) == null);
     isolated.Unload();
 
     Attribute[] attrs = fs[0].GetCustomAttributes();
