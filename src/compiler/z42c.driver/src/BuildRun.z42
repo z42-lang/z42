@@ -109,10 +109,10 @@ int _build(string tomlPath, bool isRelease, string outputDirOverride, string cac
         bd.EffCacheDir, Path.Join(distDir, pm.Project.Name + ".zpkg"),
         tier == null && isPacked && srcs.Length >= 8 && azPaths == null && !fix && pm.ExeCount == 0
             && !noIncremental && pm.Build.Incremental && (outputDirOverride == "" || cacheDirOverride != ""));
-    string depsId = deps.Files;
+    CleanLineLint cleanLint = CleanLineLint.Create(pm, bd, kn, deps.Files, srcs, sh.Hashes, isPacked && !noIncremental && !fix && internalOf == "" && azPaths == null);
     PrepareOut po = _prepareIncremental(pm, srcs, dispSrcs, sh.Texts, sh.Hashes, scanTier, projectDir, bd.EffCacheDir,
         feats, distDir, isPacked, isExe, azPaths, ld.Closure, libsDirs, libsDirsN, isRelease,
-        outputDirOverride, cacheDirOverride, noIncremental, LineLint.Active(kn.Lints), pl.DepNames, pl.DepNamesN, deps);
+        outputDirOverride, cacheDirOverride, noIncremental, LineLint.Active(kn.Lints), cleanLint, pl.DepNames, pl.DepNamesN, deps);
     if (po.Rc != -1) { return po.Rc; }   // preserved 早退已完成（Ok）或失败（诊断已打印）
     IncrPrep prep = po.Prep;
     // ── ⑨ parse-all（增量复用 prep.Cus / 全量 ParseAllTk）──
@@ -144,12 +144,12 @@ int _build(string tomlPath, bool isRelease, string outputDirOverride, string cac
         int mbc = _finishExeDeployment(pm, ld.Closure, distDir, libsDirs, libsDirsN, tier, pl.DepNames, pl.DepNamesN, isRelease);
         if (mbc != 0) { return mbc; }
         // 多 exe 同样落 cache（cache-dir-layout：此前此分支提前 return，从不写 cache）。
-        if (bd.WriteCache) { _writeBuildCache(pm, projectDir, isRelease, cacheDirOverride, srcs, sh.Texts, sh.Hashes, art.Cms, art.Mods, prep, metaIdents, metaSurfaces, depsId, feats, art.CuDiags); }
+        if (bd.WriteCache) { _writeBuildCache(pm, projectDir, isRelease, cacheDirOverride, srcs, sh.Texts, sh.Hashes, art.Cms, art.Mods, prep, metaIdents, metaSurfaces, deps.Files, feats, art.CuDiags); }
         return ExitCode.Ok;
     }
-    int wor = _writeSingleOutput(pm, art, distDir, isPacked, isRelease, bd.EffCacheDir, projectDir, srcs, prep);
+    int wor = _writeSingleOutput(pm, art, distDir, isPacked, isRelease, bd.EffCacheDir, projectDir, srcs, prep, cleanLint);
     if (wor != 0) { return wor; }
-    if (bd.WriteCache) { _writeBuildCache(pm, projectDir, isRelease, cacheDirOverride, srcs, sh.Texts, sh.Hashes, art.Cms, art.Mods, prep, metaIdents, metaSurfaces, depsId, feats, art.CuDiags); }
+    if (bd.WriteCache) { _writeBuildCache(pm, projectDir, isRelease, cacheDirOverride, srcs, sh.Texts, sh.Hashes, art.Cms, art.Mods, prep, metaIdents, metaSurfaces, deps.Files, feats, art.CuDiags); }
     return _finishSingleBuild(pm, isExe, distDir, ld, tier, pl, isRelease, deps);
 }
 
@@ -444,7 +444,7 @@ PrepareOut _prepareIncremental(ProjectManifest pm, string[] srcs, string[] dispS
                                string distDir, bool isPacked, bool isExe, string[] azPaths,
                                PathClosureOut closure, string[] libsDirs, int libsDirsN, bool isRelease,
                                string outputDirOverride, string cacheDirOverride, bool noIncremental, bool styleLint,
-                               string[] routedDeps, int routedN, CliDependencyState deps) {
+                               CleanLineLint cleanLint, string[] routedDeps, int routedN, CliDependencyState deps) {
     PrepareOut o = new PrepareOut();
     o.Rc = -1;   // -1 = 未 preserved，调用方继续正常编译
     // `[build] incremental = false` 关增量（wire-build-incremental）。此前这个键**被解析进
@@ -469,13 +469,10 @@ PrepareOut _prepareIncremental(ProjectManifest pm, string[] srcs, string[] dispS
         // 于是「全命中但不能 preserved」（dist 被清 / pack 模式切换 / 多 exe）会落进 Main 的全量
         // parse 分支、cachedMods 全 null → **缓存整份作废、全部重编**（实测 xtask 3.7s vs 应有 2.25s；
         // 多 exe 工程更是永远全量）。
-        // fix-analyzer-diags-preserved：挂了编译器侧插件的工程也不走 preserved。analyzer 诊断与
-        // `[lints]` 决策**不进任何缓存**（PackageCompile 每次构建重跑，快照刻意取在它之前），
-        // 早退 = analyzer 没跑 ⇒ 第二次构建警告消失、只改 `[lints]`（升 error / WAE）仍 exit 0。
-        // 内建行数 lint 同理（LineLint 每 build 重跑，不走缓存）。
-        // 代价只落在带 analyzer / style lint 的工程：全命中时多一次装配 + analyzer 遍历（cached CU 不重做 typecheck）。
-        bool canPreserve = pm.ExeCount == 0 && azPaths == null && !styleLint
-            && File.Exists(lastZpkg) && _distModeMatches(lastZpkg, isPacked, deps);
+        // Plugin diagnostics stay live. Built-in line lint can preserve a packed
+        // library when the identical inputs and products have a clean check on disk.
+        bool canPreserve = pm.ExeCount == 0 && azPaths == null && (!styleLint || cleanLint != null)
+            && File.Exists(lastZpkg) && _distModeMatches(lastZpkg, isPacked, deps, cleanLint);
         o.Prep = IncrementalCompilation.Prepare(srcs, dispSrcs, texts, srcHashes, srcs.Length, projectDir, probeCache, deps.Files, canPreserve, feats);
         BuildLog.ProgressErr("cached: " + (srcs.Length - o.Prep.Plan.FreshCount).ToString() + "/" + srcs.Length.ToString() + " files");
         if (canPreserve && o.Prep.Plan.AllCached) {
@@ -850,7 +847,7 @@ int _writeExeTarget(ExeTarget ex, CompileArtifacts art, string distDir, bool isP
 // + FILE 目录主文件。cache 目录供 cached 文件字节原样复制（增量未启时不消费）。
 // packed：strip-symbols —— 主 zpkg（MODS dbug_len=0 + BLID）+ .zsym sidecar（split-debug）。
 int _writeSingleOutput(ProjectManifest pm, CompileArtifacts art, string distDir, bool isPacked, bool isRelease,
-                       string effCacheDir, string projectDir, string[] srcs, IncrPrep prep) {
+                       string effCacheDir, string projectDir, string[] srcs, IncrPrep prep, CleanLineLint cleanLint) {
     string outPath = Path.Join(distDir, pm.Project.Name + ".zpkg");
     // 循环上界同 _writeExeTarget：indexed dist 必须用 union 模块数（art.ModCount），不能 srcs.Length。
     if (!isPacked) {
@@ -859,6 +856,7 @@ int _writeSingleOutput(ProjectManifest pm, CompileArtifacts art, string distDir,
     } else {
         ZpkgWriteResult wres = ZpkgWriterZ.WritePackedWithSidecar(art.Z, isRelease);
         string symPath = BuildSession.WriteZpkgDist(outPath, wres);
+        if (cleanLint != null) { cleanLint.Save(art, wres); }
         BuildLog.Progress("wrote -> " + BuildLayout.Display(outPath));
         if (symPath.Length > 0) {
             BuildLog.Progress("wrote -> " + BuildLayout.Display(symPath));

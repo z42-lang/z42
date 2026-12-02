@@ -1,0 +1,79 @@
+desc = "Clean built-in line lint preserves packed output. Missing sidecars, source edits and lint severity changes retain normal build behavior."
+
+[[step]]
+args = ["build", "clean.lines.z42.toml", "--release"]
+exit = 0
+stdout_contains = ["wrote ->"]
+stdout_not_contains = ["preserved"]
+
+[[step]]
+args = ["build", "clean.lines.z42.toml", "--release"]
+exit = 0
+stdout_contains = ["preserved"]
+stdout_not_contains = ["wrote ->"]
+
+[[step]]
+tool = "remove"
+paths = ["dist/clean.lines.zsym"]
+
+[[step]]
+args = ["build", "clean.lines.z42.toml", "--release"]
+exit = 0
+stdout_contains = ["wrote ->"]
+stdout_not_contains = ["preserved"]
+exists = ["dist/clean.lines.zsym"]
+
+[[step]]
+tool = "copy"
+from = "variants/warn.z42"
+to = "lib.z42"
+
+[[step]]
+args = ["build", "clean.lines.z42.toml", "--release"]
+exit = 0
+stderr_contains = ["style.fnLinesHard"]
+stdout_not_contains = ["preserved"]
+
+[[step]]
+args = ["build", "clean.lines.z42.toml", "--release"]
+exit = 0
+stderr_contains = ["cached: 1/1", "style.fnLinesHard"]
+stdout_not_contains = ["preserved"]
+
+[[step]]
+tool = "copy"
+from = "variants/file-only.toml"
+to = "clean.lines.z42.toml"
+
+[[step]]
+args = ["build", "clean.lines.z42.toml", "--release"]
+exit = 0
+stdout_contains = ["wrote ->"]
+stderr_not_contains = ["style.fnLinesHard"]
+
+[[step]]
+args = ["build", "clean.lines.z42.toml", "--release"]
+exit = 0
+stdout_contains = ["preserved"]
+
+[[step]]
+tool = "copy"
+from = "variants/warning.toml"
+to = "clean.lines.z42.toml"
+
+[[step]]
+args = ["build", "clean.lines.z42.toml", "--release"]
+exit = 0
+stderr_contains = ["style.fnLinesHard"]
+stdout_not_contains = ["preserved"]
+
+[[step]]
+tool = "copy"
+from = "variants/error.toml"
+to = "clean.lines.z42.toml"
+
+[[step]]
+args = ["build", "clean.lines.z42.toml", "--release"]
+exit = "nonzero"
+stderr_contains = ["style.fnLinesHard"]
+stdout_not_contains = ["preserved"]

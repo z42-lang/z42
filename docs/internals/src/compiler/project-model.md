@@ -450,6 +450,12 @@ preserved 早退**（`fix-analyzer-diags-preserved`）。早退路径只能回�
 （cached CU 不重做 typecheck）。门禁是 z42c.driver 的 CLI 夹具 `analyzer-diag-survives-cache`（`xtask test compiler`）：
 冷构建报 / 全命中仍报 / 只改 `[lints]` 立即生效。
 
+仅启用内置行数 lint 的 packed 库可以在全命中时复用产物。成功构建且文件诊断快照之后没有新增诊断时，
+CLI 在 cache 目录记录校验结果，绑定编译器身份、依赖与编译选项、源码路径和内容摘要、lint 配置、
+主包与符号侧车内容。上述输入和产物均匹配时，CLI 跳过 lint 与装配，沿用原有警告回放。
+有后置诊断或校验失配时仍执行正常构建。第三方 analyzer 和 generator 仍逐次运行。
+
+
 ### 缓存条目的完整性（meta v8）
 
 每个源文件的缓存是**一对**文件：`<rel>.zbc`（产物）+ `<rel>.meta`（「这份 zbc 对哪版源码有效」的证明）。
