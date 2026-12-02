@@ -1,7 +1,5 @@
 use super::*;
-use super::method_identity::{alloc_method_info, method_identity, MethodOwner};
 use crate::metadata::Function;
-use crate::object::{MethodDeclarationKey, ReflectedMethodIdentity, identity::AssemblyId};
 
 // ── Method reflection ───────────────────────────────────────────────────────
 
@@ -235,6 +233,50 @@ pub(crate) fn build_free_function_info(
     ctx: &VmContext, simple: &str, qualified: &str, assembly: AssemblyId,
 ) -> Result<Value> {
     build_method_info_ex(ctx, simple, qualified, false, MethodOwner::FreeFunction(assembly), None)
+}
+
+#[derive(Clone, Copy)]
+enum MethodOwner {
+    Root,
+    AssemblyType(AssemblyId),
+    FreeFunction(AssemblyId),
+}
+
+impl MethodOwner {
+    fn of_type(ty: &Value) -> Self {
+        let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(ty));
+        if assembly == AssemblyId::ROOT { Self::Root } else { Self::AssemblyType(assembly) }
+    }
+
+    fn assembly(self) -> AssemblyId {
+        match self {
+            Self::Root => AssemblyId::ROOT,
+            Self::AssemblyType(assembly) | Self::FreeFunction(assembly) => assembly,
+        }
+    }
+
+    fn declaration(self, ctx: &VmContext, name: &str, function: Option<&Function>) -> MethodDeclarationKey {
+        match self {
+            Self::Root => function.and_then(|f| f.id.get()).map(MethodDeclarationKey::Function),
+            Self::AssemblyType(assembly) | Self::FreeFunction(assembly) => ctx.loader()
+                .assembly_function_index(assembly, name).map(MethodDeclarationKey::AssemblyFunction),
+        }.unwrap_or_else(|| MethodDeclarationKey::Symbol(name.into()))
+    }
+}
+
+fn method_identity(
+    ctx: &VmContext, declaration: MethodDeclarationKey, assembly: AssemblyId, declaring_type: &Value,
+) -> ReflectedMethodIdentity {
+    let declaring_type = reflected_type_key(declaring_type);
+    if declaring_type.is_none() {
+        if let MethodDeclarationKey::Function(id) = declaration {
+            debug_assert_eq!(assembly, AssemblyId::ROOT);
+            return ReflectedMethodIdentity::Function(id);
+        }
+    }
+    ctx.core().runtime().reflection_methods.intern(MethodProjectionKey {
+        declaration, declaring_type, arguments: None, assembly,
+    })
 }
 
 fn build_method_info_ex(

@@ -21,8 +21,7 @@ pub use fusion::{CmpOp, SuperInstr};
 #[cfg(all(test, z42_test_facade))]
 mod runtime_tests;
 
-pub(crate) mod reflection_types;
-pub(crate) mod reflection_methods;
+pub(crate) mod reflection;
 mod state;
 pub use state::{RuntimeState, ThreadRuntimeState};
 

@@ -212,7 +212,7 @@ fn reflected_method_retains_its_assembly_context() {
     let mut registry = ContextRegistry::new();
     let context = registry.create_collectible("plugin");
     let assembly = registry.load_into(context, "dep", mk_module(&[]));
-    let methods = crate::metadata::reflection_methods::ReflectionMethods::default();
+    let methods = crate::metadata::reflection::ReflectionMethods::default();
     let method = NativeData::MethodIdentity(methods.intern(MethodProjectionKey {
         declaration: MethodDeclarationKey::AssemblyFunction(0),
         declaring_type: None,

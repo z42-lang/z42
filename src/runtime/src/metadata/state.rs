@@ -15,8 +15,8 @@ pub struct RuntimeState {
     pub types: Arc<TypeTable>,
     /// Per-VM literal identities and interned heap strings (GC roots).
     pub strings: Arc<StrTable>,
-    pub reflection_types: Box<super::reflection_types::ReflectionTypes>,
-    pub(crate) reflection_methods: super::reflection_methods::ReflectionMethods,
+    pub reflection_types: Box<super::reflection::ReflectionTypes>,
+    pub(crate) reflection_methods: super::reflection::ReflectionMethods,
 }
 
 impl RuntimeState {

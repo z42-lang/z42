@@ -28,7 +28,10 @@
 use crate::exec::builtin_abi::BuiltinError;
 use crate::exec::{self, call::args::CallArgs};
 use crate::exec::outcome::ExecOutcome;
-use crate::object::{NativeData, TypeDesc, Value};
+use crate::object::{
+    identity::AssemblyId, MethodDeclarationKey, MethodProjectionKey, NativeData,
+    ReflectedMethodIdentity, TypeDesc, Value,
+};
 use crate::zpkg::index::well_known_names;
 use crate::vm::VmContext;
 use anyhow::{bail, Result};
@@ -44,7 +47,6 @@ const STD_REFLECTION_PROPERTYINFO: &str = "Std.Reflection.PropertyInfo";
 
 mod type_object;
 mod member_types;
-mod method_identity;
 pub(crate) mod enums;
 pub(crate) mod type_query;
 pub(crate) mod fields;

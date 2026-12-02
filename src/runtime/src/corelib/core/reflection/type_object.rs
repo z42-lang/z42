@@ -356,7 +356,20 @@ pub(super) fn alloc_named(ctx: &VmContext, type_name: &str, named: &[(&str, Valu
     alloc_named_native(ctx, type_name, named.iter().copied(), NativeData::None)
 }
 
-pub(super) fn alloc_named_native<'a>(
+pub(super) fn alloc_method_info(
+    ctx: &VmContext, fields: &[(&str, Value)], identity: ReflectedMethodIdentity,
+) -> Result<Value> {
+    let identity_fields = [
+        ("__identity", Value::I64(identity.id())),
+        ("__identityHash", Value::I64(i64::from(identity.hash_code()))),
+    ];
+    alloc_named_native(
+        ctx, STD_REFLECTION_METHODINFO, fields.iter().copied().chain(identity_fields),
+        NativeData::MethodIdentity(identity),
+    )
+}
+
+fn alloc_named_native<'a>(
     ctx: &VmContext, type_name: &str, named: impl IntoIterator<Item = (&'a str, Value)>, native: NativeData,
 ) -> Result<Value> {
     let td = ctx

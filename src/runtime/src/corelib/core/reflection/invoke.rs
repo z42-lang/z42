@@ -1,5 +1,4 @@
 use super::*;
-use super::method_identity::{alloc_method_info, bind_method_identity};
 
 // ── Reflective invocation (add-method-invoke-non-generic, 0.3.12) ────────────
 
@@ -214,6 +213,22 @@ pub fn method_make_generic(ctx: &VmContext, mi: &Value, type_args_arr: &Value) -
     let owned_params = reown_params(ctx, &def_params, &constructed).map_err(BuiltinError::Legacy)?;
     write_published_slot(ctx, &constructed, "__parameters", &owned_params);
     Ok(constructed)
+}
+
+fn bind_method_identity(
+    ctx: &VmContext, method: &Value, arguments: &[Value],
+) -> Result<ReflectedMethodIdentity, BuiltinError> {
+    let identity = match method {
+        Value::Object(receiver) => match receiver.borrow().native() {
+            NativeData::MethodIdentity(identity) => Some(identity),
+            _ => None,
+        },
+        _ => None,
+    }.ok_or_else(|| BuiltinError::InvalidOperation("MakeGenericMethod: missing method definition".into()))?;
+    let arguments = arguments.iter().map(|arg| reflected_type_key(arg).ok_or_else(|| {
+        BuiltinError::Argument("MakeGenericMethod: expected a type argument".into())
+    })).collect::<Result<Arc<[_]>, _>>()?;
+    Ok(ctx.core().runtime().reflection_methods.intern(identity.binding_key(arguments)))
 }
 
 /// Shared reflective-invocation core: resolve `qualified` (main module first,
