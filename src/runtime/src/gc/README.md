@@ -29,7 +29,7 @@ observers / allocation sampling / weak refs / finalizers / strict OOM / ...）�
 | `heap/card_verify.rs` | 记忆集不变量的从头核对（`verify_card_invariant`；`Z42_GC_VERIFY_CARDS` 每次 minor 前跑）——抓漏掉的写屏障。见 [book: GC · 记忆集不变量核对](../../../../docs/internals/src/runtime/gc.md#记忆集不变量核对z42_gc_verify_cards) |
 | `heap/promotion_policy.rs` / `pause_budget.rs` | 自适应晋升判定 / 停顿预算化 nursery |
 | `heap/young_policy.rs` | 年轻代策略：按回收收益（对比上一次 major）判定 minor，不划算时把 minor 换成 **tenure**（年轻代整体晋升、不标记）。机制见 [book: GC 调参 · 年轻代策略](../../../../docs/internals/src/runtime/gc-tuning.md#年轻代策略按收益判定-minor不划算就-tenure) |
-| `heap/roots.rs` | 根快照、marked-context 扫描与锁内基础遍历 |
+| `heap/roots.rs` | 收集与诊断共用的根遍历、根快照和 marked-context 扫描 |
 | `heap/observe.rs` | 观测：barrier observer(test) + 事件分发 + pause 计时 + stats |
 | `heap/footprint.rs` | 真实占用的堆侧：region 的 payload 度量函数、`committed` / `occupied` 读数、软上限的两种单位（`SoftCap`）、sweep 尾部的 chunk 回收 + 侧表重量 |
 | `heap/incremental.rs` | **增量 major**：切片状态机（Marking / Sweeping）、切片预算、pacer、`admit_resurrected`（弱读 / 堆遍历不交出待清扫的死对象）。机制见 [book: 增量 major](../../../../docs/internals/src/runtime/gc-incremental-major.md) |
