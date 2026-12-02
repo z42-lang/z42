@@ -51,7 +51,7 @@
 | 26 | 流式 I/O | `stdlib/streams` | 用 `FileStream` / `StreamReader` 逐行处理输入，用 `using` 释放资源 | 🟢 |
 | 27 | 数据格式 | `stdlib/data-formats` | JSON 值树及序列化，读取 TOML / YAML，解析错误与格式差异 | 🟢 |
 | 28 | 文本处理 | `stdlib/text` | `StringBuilder`、正则 | ✅ |
-| 29 | 命令行程序 | `stdlib/cli` | 参数解析、逐行读取、输出 JSON、退出码，串联测试与发布 | ✅ |
+| 29 | 命令行程序 | `stdlib/cli` | 参数解析、逐行读取、输出 JSON、退出码，串联测试与发布 | 🟢 |
 | 30 | 线程与并发 | `stdlib/concurrency` | `Thread`、`Channel`、同步原语 | 🧪 |
 | 31 | 网络 | `stdlib/networking` | HTTP 客户端 | 🧪（使用本地服务端重放） |
 | — | async / await | — | 等待语言与标准库支持 | ⏸ |
@@ -62,9 +62,9 @@
 |---|------|------|------|------|
 | 32 | 文档注释与 `z42 doc` | `practice/doc-comments` | 文档注释、符号查询、命名空间摘要 | 🟢 |
 | 33 | 写测试 | `practice/testing` | `[Test]`、`Assert`、测试发现与筛选、`[Setup]` / `[Teardown]` | 🟢 |
-| 34 | 给编译器加一条检查：插件 | `practice/plugins` | 编写 analyzer，接入工程并设置诊断等级 | 🟢 |
-| 35 | 发布到别人的机器上 | `practice/publishing` | `z42 publish`、desktop workload、目标 RID 与平台导出 | 🟢 |
-| 36 | 依赖与工作区 | `practice/workspaces` | 库工程、路径依赖、`z42.workspace.toml`、多成员构建 | ✅ |
+| 34 | 依赖与工作区 | `practice/workspaces` | 库工程、路径依赖、`z42.workspace.toml`、多成员构建 | 🟢 |
+| 35 | 给编译器加一条检查：插件 | `practice/plugins` | 编写 analyzer，接入工程并设置诊断等级 | 🟢 |
+| 36 | 发布到别人的机器上 | `practice/publishing` | `z42 publish`、desktop workload、目标 RID 与平台导出 | 🟢 |
 | 37 | 运行时配置 | `practice/runtime-config` | `--mode interp/jit`、`--set`、配置文件、`AppProperties` | ✅ |
 
 ## 第六部分 · 跨平台与嵌入（platforms）

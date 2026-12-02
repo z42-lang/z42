@@ -48,6 +48,7 @@
 - [文件与目录](stdlib/files.md)
 - [流式 I/O](stdlib/streams.md)
 - [数据格式](stdlib/data-formats.md)
+- [命令行程序](stdlib/cli.md)
 
 ---
 
@@ -55,5 +56,6 @@
 
 - [文档注释与 `z42 doc`](practice/doc-comments.md)
 - [写测试](practice/testing.md)
+- [依赖与工作区](practice/workspaces.md)
 - [给编译器加一条检查：插件](practice/plugins.md)
 - [发布到别人的机器上](practice/publishing.md)
