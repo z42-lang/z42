@@ -9,6 +9,16 @@ using Std.Reflection;
 
 class Box { public int V; }
 
+class MethodIdentityBase<T> {
+    public virtual T Value() { return default(T); }
+}
+
+class MethodIdentityChild : MethodIdentityBase<int> {}
+
+interface MethodIdentityContract<T> {
+    T Value();
+}
+
 class Reflector {
     public static string TypeName<T>()    { return typeof(T).Name; }
     public static T      Zero<T>()        { return default(T); }
@@ -16,6 +26,8 @@ class Reflector {
     public static T      Echo<T>(T x)     { return x; }
     public          string InstName<T>()  { return typeof(T).Name; }   // instance generic method
     public int Plain(int a) { return a; }                              // non-generic control
+    public int Overload(int a) { return a; }
+    public string Overload(string a) { return a; }
 
     public static MethodInfo Find(Type t, string name) {
         MethodInfo[] ms = t.GetMethods();
@@ -44,14 +56,50 @@ void Main() {
     Assert.Equal(false, plain.IsGenericMethod);
     Assert.Equal(false, plain.IsGenericMethodDefinition);
     Assert.Equal(0, plain.GetGenericArguments().Length);
+    MethodInfo plainReference = methodof(Reflector.Plain(int));
+    Assert.True(plain == plainReference);
+    Assert.True(plain.Equals(plainReference));
+    Assert.Equal(plain.GetHashCode(), plainReference.GetHashCode());
+    MethodInfo missing = Reflector.Find(rt, "Missing");
+    Assert.True(missing == null);
+    Assert.True(plain != missing);
+    Assert.False(plain.Equals(null));
+    Assert.False(plain.Equals("Plain"));
+    Assert.True(methodof(Reflector.Overload(int)) != methodof(Reflector.Overload(string)));
+
+    MethodInfo intOwner = Reflector.Find(typeof(MethodIdentityBase<int>), "Value");
+    MethodInfo stringOwner = Reflector.Find(typeof(MethodIdentityBase<string>), "Value");
+    MethodInfo inherited = Reflector.Find(typeof(MethodIdentityChild), "Value");
+    Assert.True(intOwner != stringOwner);
+    Assert.True(intOwner == inherited);
+    Assert.Equal(intOwner.GetHashCode(), inherited.GetHashCode());
+    MethodInfo intContract = Reflector.Find(typeof(MethodIdentityContract<int>), "Value");
+    Assert.True(intContract == Reflector.Find(typeof(MethodIdentityContract<int>), "Value"));
+    Assert.True(intContract != Reflector.Find(typeof(MethodIdentityContract<string>), "Value"));
 
     // ── MakeGenericMethod → constructed state ──────────────────────────────
-    MethodInfo made = def.MakeGenericMethod(typeof(Box));
+    Type[] input = new Type[]{ typeof(Box) };
+    MethodInfo made = def.MakeGenericMethod(input);
+    input[0] = typeof(int);
     Assert.True(made.IsGenericMethod);
     Assert.Equal(false, made.IsGenericMethodDefinition);
     Type[] ta = made.GetGenericArguments();         // bound argument, not placeholder
     Assert.Equal(1, ta.Length);
     Assert.Equal("Box", ta[0].Name);
+    Assert.True(made != def);
+    Assert.True(made != def.MakeGenericMethod(typeof(int)));
+    MethodInfo same = Reflector.Find(rt, "TypeName").MakeGenericMethod(typeof(Box));
+    Assert.True(made == same);
+    Assert.True(made.Equals(same));
+    Assert.Equal(made.GetHashCode(), same.GetHashCode());
+    bool rejectedRebinding = false;
+    try {
+        made.MakeGenericMethod(typeof(int));
+    } catch (InvalidOperationException e) {
+        rejectedRebinding = true;
+    }
+    Assert.True(rejectedRebinding);
+    ta[0] = typeof(int);
 
     // ── Static Invoke: typeof(T) reflection == direct call ─────────────────
     object r = made.Invoke(null, new object[]{});

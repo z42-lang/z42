@@ -967,6 +967,18 @@ void test_assembly_get_functions_reflects_free_functions() {
     Assert.Equal("helper", fs[2].Name);
     Assert.Equal(1, fs[2].GetParameters().Length);
 
+    MethodInfo same = asm.GetFunctions()[0];
+    Assert.True(fs[0] == same);
+    Assert.Equal(fs[0].GetHashCode(), same.GetHashCode());
+    Assert.True(fs[1] != fs[2]);
+    AssemblyLoadContext isolated = AssemblyLoadContext.CreateCollectible("fnreflect-isolated");
+    Assembly isolatedAssembly = isolated.Load(zp);
+    Assert.True(fs[0] != isolatedAssembly.GetFunctions()[0]);
+    MethodInfo rootMethod = asm.GetTypes()[0].GetMethods()[0];
+    MethodInfo isolatedMethod = isolatedAssembly.GetTypes()[0].GetMethods()[0];
+    Assert.True(rootMethod != isolatedMethod);
+    isolated.Unload();
+
     Attribute[] attrs = fs[0].GetCustomAttributes();
     Assert.Equal(1, attrs.Length);
     Assert.Equal("MarkAttribute", attrs[0].GetType().Name);

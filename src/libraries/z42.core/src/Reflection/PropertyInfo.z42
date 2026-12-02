@@ -3,7 +3,7 @@ namespace Std.Reflection;
 /// 反射属性，对标 C# `System.Reflection.PropertyInfo`，由 `Type.GetProperties()` 填充。
 ///
 /// 由 `get_<X>` / `set_<X>` 访问器方法约定在运行时派生（auto-property 降解为字段 + get_/set_ 方法）：
-/// getter 使其可读、setter 使其可写，同名 getter + setter 合并为一条。`GetValue` / `SetValue` 经非泛型
+/// 同一声明类型中名称与索引签名相同的 getter 和 setter 合并。`GetValue` / `SetValue` 经非泛型
 /// invoke 路径反射调用访问器。
 public class PropertyInfo : MemberInfo {
     /// 属性类型——getter 的返回类型；只写属性取 setter 的值形参类型。
@@ -21,46 +21,10 @@ public class PropertyInfo : MemberInfo {
     /// 是否有公开的实例 setter。
     public bool CanWritePublicInstance;
 
-    /// getter（`get_<Name>`）的全限定名（VM 在 __type_properties 里盖章）；无 getter 时为 null。
-    ///
-    /// GetValue 据此解析要调的函数。
-    public string __getterQualified;
-    /// setter（`set_<Name>`）的全限定名；无 setter 时为 null。
-    ///
-    /// SetValue 据此解析要调的函数。
-    public string __setterQualified;
-
-    /// 属性的全限定名（`<声明类>.<属性名>`，VM 写入）。值相等的身份判据（见下方 operator ==）。
-    public string __qualified;
-
-    // ── 值相等 ────────────────────────────────────────────────────────────────
-    // 与 MethodInfo / FieldInfo 同款（add-field-property-reference）：身份判据是 __qualified。
-    // 判空必须用 Object.ReferenceEquals：写 `a == null` 会递归派发回本运算符（栈溢出）。
-    /// 按 `__qualified`（声明类全名 + 属性名）判断两个 `PropertyInfo` 是否指向同一属性。
-    public static bool operator ==(PropertyInfo a, PropertyInfo b) {
-        bool an = Object.ReferenceEquals(a, null);
-        bool bn = Object.ReferenceEquals(b, null);
-        if (an || bn) { return an && bn; }
-        return a.__qualified == b.__qualified;
-    }
-
-    /// 不等运算符，等价于 `!(a == b)`。
-    public static bool operator !=(PropertyInfo a, PropertyInfo b) {
-        bool an = Object.ReferenceEquals(a, null);
-        bool bn = Object.ReferenceEquals(b, null);
-        if (an || bn) { return !(an && bn); }
-        return a.__qualified != b.__qualified;
-    }
-
-    /// 值相等：`other` 为 `PropertyInfo` 且 `__qualified` 相同才为真（与 `==` 一致）。
-    public override bool Equals(object other) {
-        PropertyInfo p = other as PropertyInfo;
-        if (Object.ReferenceEquals(p, null)) { return false; }
-        return this.__qualified == p.__qualified;
-    }
-
-    /// 哈希码取自 `__qualified`，与 Equals 的判据一致。
-    public override int GetHashCode() { return this.__qualified.GetHashCode(); }
+    /// 比较运行时属性身份。两个 null 相等。
+    public static bool operator ==(PropertyInfo a, PropertyInfo b) { return MemberInfo.SameHandle(a, b); }
+    /// 判断运行时属性身份是否不同。
+    public static bool operator !=(PropertyInfo a, PropertyInfo b) { return !MemberInfo.SameHandle(a, b); }
 
     /// 经 getter 从 `obj` 读出本属性值。只写属性（无 getter）抛 `Std.Exception`。
     [Native("__property_get_value")]
@@ -91,10 +55,6 @@ public class PropertyInfo : MemberInfo {
     // auto-property 降解为私有后备字段 `__prop_<Name>`，编译器把属性上的 attribute 挂到该字段，故 native
     // 从访问器全限定名（剥掉 get_/set_ 前缀 → 后备字段）解析。纯计算属性（无后备字段）没有 attribute。
 
-    /// native 门面：按访问器全限定名取本属性上的 attribute 实例数组。
-    [Native("__property_custom_attributes")]
-    public extern Std.Attribute[] __customAttributes(string qualified);
-
     /// 覆写：属性的成员种类。
     public override MemberTypes MemberType { get { return MemberTypes.Property; } }
 
@@ -106,15 +66,4 @@ public class PropertyInfo : MemberInfo {
     [Native("__property_set_method")]
     public extern MethodInfo? GetSetMethod();
 
-    /// 覆写：按访问器全限定名（getter 优先，否则 setter）取 attribute 实例。
-    ///
-    /// 无任何访问器时为空数组。缓存骨架在 MemberInfo。
-    public override Std.Attribute[] __fetchCustomAttributes() {
-        string acc = this.__getterQualified;
-        if (acc == null) { acc = this.__setterQualified; }
-        if (acc == null) {
-            return new Std.Attribute[0];
-        }
-        return this.__customAttributes(acc);
-    }
 }

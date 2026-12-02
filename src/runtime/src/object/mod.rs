@@ -51,6 +51,7 @@ pub(crate) mod struct_access;
 mod owned_object;
 mod monitor;
 mod reflected_type;
+mod reflected_method;
 pub mod array;
 pub mod string;
 
@@ -67,6 +68,7 @@ pub use owned_object::OwnedObject;
 pub use monitor::Monitor;
 pub(crate) use monitor::Acquired;
 pub use reflected_type::{ReflectedTypeHandle, ReflectedTypeShape, ReflectedTypeKey};
+pub(crate) use reflected_method::{MethodDeclarationKey, MethodProjectionKey};
 pub use array::*;
 pub use string::Str;
 

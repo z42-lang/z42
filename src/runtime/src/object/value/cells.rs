@@ -185,7 +185,8 @@ impl<'a> Cells<'a> {
     }
 
     /// Zero primitive bytes with the same aligned atomic chunks as copy_in.
-    /// This must not include reference words, which require the SATB barrier.
+    /// The caller must clear any live reference words through the SATB barrier
+    /// before covering their storage with this operation.
     #[inline]
     pub(crate) fn clear_bytes(&self, off: usize, len: usize) -> bool {
         if off.checked_add(len).is_none_or(|end| end > self.len) { return false; }
@@ -286,7 +287,7 @@ impl<'a> Cells<'a> {
 
     /// Clear a checked range of contiguous reference cells. The caller records the
     /// replaced words while marking and does not enter a safepoint inside the range.
-    pub(crate) fn clear_ref_words(&self, index: usize, n: usize, mut record_old: impl FnMut(u64)) -> bool {
+    pub(crate) fn clear_ref_words(&self, index: usize, n: usize, record_old: impl FnMut(u64)) -> bool {
         const WIDTH: usize = std::mem::size_of::<AtomicU64>();
         if index.checked_add(n).and_then(|end| end.checked_mul(WIDTH))
             .is_none_or(|end| end > self.len)
@@ -299,6 +300,35 @@ impl<'a> Cells<'a> {
         let words = unsafe {
             std::slice::from_raw_parts(self.base.add(index * WIDTH).cast::<AtomicU64>(), n)
         };
+        Self::zero_ref_words(words, record_old);
+        true
+    }
+
+    /// Clear the reference words in element and layout order.
+    ///
+    /// # Safety
+    /// Each `base + row * stride + offset` must be an aligned reference word
+    /// fully inside this view. `record_old` must not enter a safepoint.
+    pub(crate) unsafe fn clear_strided_ref_words(&self, base: usize, count: usize, stride: usize,
+        ref_offsets: &[u32], record_old: impl FnMut(u64)) {
+        if count == 0 || ref_offsets.is_empty() { return; }
+        let word_at = |offset| {
+            // SAFETY: each slot passed to this closure is in bounds and aligned by the caller.
+            unsafe { AtomicU64::from_ptr(self.base.add(offset).cast()) }
+        };
+        if let &[offset] = ref_offsets {
+            let start = base + offset as usize;
+            Self::zero_ref_words((0..count).map(|row| word_at(start + row * stride)), record_old);
+            return;
+        }
+        let words = (0..count).flat_map(|row| {
+            let start = base + row * stride;
+            ref_offsets.iter().map(move |&offset| word_at(start + offset as usize))
+        });
+        Self::zero_ref_words(words, record_old);
+    }
+
+    fn zero_ref_words<'w>(words: impl IntoIterator<Item = &'w AtomicU64>, mut record_old: impl FnMut(u64)) {
         // The owning heap starts marking only at a safepoint pause. The loop
         // cannot park, so a mark cannot begin for these cells partway through it.
         if crate::gc::satb::marking_any() {
@@ -311,7 +341,6 @@ impl<'a> Cells<'a> {
                 word.store(0, Ordering::Release);
             }
         }
-        true
     }
 
     /// Element-wise move of `n` packed `w`-byte primitives from `src` (element `si` on) into this

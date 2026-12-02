@@ -127,8 +127,8 @@ pub fn read_zbc(data: &[u8]) -> Result<Module> {
     // Phase 3 S3c: zbc 1.0+ exclusive — IdMap always v1.0.
     let id_map = IdMap::for_v1(
         &pool_raw,
-        sigs.iter().map(|s| s.name.clone()).collect(),
-        classes.iter().map(|c| c.name.clone()).collect(),
+        sigs.iter().map(|s| s.name.as_str()).collect(),
+        classes.iter().map(|c| c.name.as_str()).collect(),
     );
 
     let func_bodies = get_section(data, &dir, b"FUNC")

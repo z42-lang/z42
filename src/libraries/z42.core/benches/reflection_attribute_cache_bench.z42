@@ -7,10 +7,10 @@ class MarkerAttribute : Attribute { public int Value = 7; }
 [Benchmark]
 void reflection_type_attributes_cached(Bencher b) {
     Type t = typeof(Subject);
-    Assert.Equal(1, t.GetCustomAttributes().Length);
+    Assert.Equal(1, t.GetAttributes().Length);
     b.iter(() => {
         for (int i = 0; i < 128; i = i + 1) {
-            GC.KeepAlive(t.GetCustomAttributes());
+            GC.KeepAlive(t.GetAttributes());
         }
     });
 }

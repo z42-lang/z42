@@ -15,7 +15,8 @@ pub struct RuntimeState {
     pub types: Arc<TypeTable>,
     /// Per-VM literal identities and interned heap strings (GC roots).
     pub strings: Arc<StrTable>,
-    pub reflection_types: Box<super::reflection_types::ReflectionTypes>,
+    pub reflection_types: Box<super::reflection::ReflectionTypes>,
+    pub(crate) reflection_members: super::reflection::ReflectionMembers,
 }
 
 impl RuntimeState {
@@ -30,6 +31,7 @@ impl RuntimeState {
             cctors: Arc::new(super::statics::CctorRegistry::default()),
             module, funcs, types, strings,
             reflection_types: Box::default(),
+            reflection_members: Default::default(),
         }
     }
 }

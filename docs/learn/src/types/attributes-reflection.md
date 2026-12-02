@@ -258,7 +258,7 @@
 前面拿到的 `FieldInfo` / `MethodInfo` / `PropertyInfo` / `ConstructorInfo` /
 `ParameterInfo` 全都是同一个基类 **`MemberInfo`** 的子类（`Std.Type` 自己也是）。
 基类上有一张所有成员共通的面孔：`Name`、`MemberType`（种类）、
-`DeclaringContext`（声明上下文）、attribute 查询（`GetCustomAttributes` /
+`DeclaringContext`（声明上下文）、attribute 查询（`GetAttributes` /
 `GetAttribute`，字段那节的用法对所有成员都成立）。
 
 下面这个类贯穿本节：

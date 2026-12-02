@@ -246,7 +246,7 @@ public static class TestDiscovery {
 
     // 读一个函数的 attribute；没有测试 kind attribute 的返回 null。
     static TestCase _fromMethod(MethodInfo m) {
-        Attribute[] attrs = m.GetCustomAttributes();
+        Attribute[] attrs = m.GetAttributes();
         int kind = 0;
         int a = 0;
         while (a < attrs.Length) {
@@ -293,9 +293,11 @@ public static class TestDiscovery {
         return tc;
     }
 
-    // `<所属>.<源码名>`：`__qualified` 的所属部分（剥掉签名改名后缀前的最后一段）+ 源码名。
+    // 显示声明的所属名和源码名。
     static string _displayName(MethodInfo m) {
-        string q = m.__qualified;
+        string q = m.QualifiedName;
+        int suffix = q.IndexOf('$');
+        if (suffix >= 0) { q = q.Substring(0, suffix); }
         int i = q.LastIndexOf('.');
         if (i < 0) { return m.Name; }
         return q.Substring(0, i) + "." + m.Name;

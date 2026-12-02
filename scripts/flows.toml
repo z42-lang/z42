@@ -123,8 +123,11 @@ requires = ["product-tools"]
 outputs = ["stdlib"]
 
 [flows.z42-consumers]
+affects = ["host-z42-consumers", "stdlib-consumer"]
+
+[flows.host-z42-consumers]
 requires = ["host-validation"]
-affects = ["compiler-consumer", "stdlib-consumer"]
+affects = ["compiler-consumer"]
 stages = ["@z42"]
 
 [flows.compiler-source]
@@ -140,6 +143,12 @@ outputs = ["vm", "platform"]
 [flows.library-source]
 affects = ["bench-stdlib", "bench-integration", "library", "e2e", "z42-consumers"]
 outputs = ["stdlib"]
+
+[flows.library-implementation]
+requires = ["product-tools"]
+affects = ["bench-integration", "e2e", "host-z42-consumers"]
+command = ["test", "stdlib", "{owner}"]
+outputs = ["stdlib", "bench_stdlib"]
 
 [flows.platform]
 requires = ["product-tools"]
@@ -370,6 +379,13 @@ workspace = "src/libraries/z42.workspace.toml"
 relative = ["benches/**"]
 select = ["library-bench"]
 publish = false
+
+[[inputs]]
+id = "library-implementation"
+include = ["src/libraries/**"]
+workspace = "src/libraries/z42.workspace.toml"
+relative = ["src/**/*.z42"]
+select = ["library-implementation"]
 
 [[inputs]]
 id = "library-production"

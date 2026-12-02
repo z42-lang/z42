@@ -1,0 +1,127 @@
+namespace Std.Cli;
+
+/// `Command` 的 partial 碎片，负责解析结果的转换与提交。
+public partial class Command {
+    /// 把解析结果绑定到命令路径，返回目标命令。
+    ///
+    /// `res` 必须是 `Resolve` 返回的命中结果（`IsMatch()` 为真）。
+    /// 参数转换与校验通过后才更新字段和参数对象。失败时保留上次绑定状态。
+    public Command Bind(CommandResolution res) {
+        string[] path = res.Path();
+        _CommandBinding[] bindings = new _CommandBinding[path.Length + 1];
+        Command cmd = this;
+        for (int i = 0; i < path.Length; i = i + 1) {
+            bindings[i] = cmd._prepareBinding(res, false);
+            cmd = cmd._findChild(path[i]);
+        }
+        bindings[path.Length] = cmd._prepareBinding(res, true);
+        foreach (_CommandBinding binding in bindings) { binding.Apply(); }
+        return cmd;
+    }
+
+    private _CommandBinding _prepareBinding(CommandResolution res, bool isTarget) {
+        _CmdParams parameters = this._params();
+        _CommandBinding binding = new _CommandBinding(this, parameters, isTarget);
+        bool hasChildren = this._cmdChildCount > 0;
+        for (int i = 0; i < parameters.OptionCount; i = i + 1) {
+            Option option = parameters.Options[i];
+            if (hasChildren && option.Global) {
+                binding.Options[i] = _CommandBinding.PersistentValue(res, option);
+            } else if (isTarget) {
+                binding.Options[i] = _CommandBinding.OptionValue(res.Result(), option);
+            }
+        }
+        if (isTarget) { binding.ReadArguments(res.Result()); }
+        return binding;
+    }
+}
+
+// 空槽跳过。已暂存的槽在提交时恢复对象默认值或写回显式值。
+internal sealed class _PendingValue {
+    internal static readonly _PendingValue Unset = new _PendingValue(false, null);
+    internal static readonly _PendingValue Flag = new _PendingValue(true, true);
+    internal readonly bool IsSet;
+    internal readonly object Value;
+
+    internal _PendingValue(bool isSet, object value) {
+        this.IsSet = isSet;
+        this.Value = value;
+    }
+}
+
+internal sealed class _CommandBinding {
+    private Command _command;
+    private _CmdParams _parameters;
+    internal _PendingValue[] Options;
+    private _PendingValue[] _arguments;
+
+    internal _CommandBinding(Command command, _CmdParams parameters, bool isTarget) {
+        this._command = command;
+        this._parameters = parameters;
+        this.Options = new _PendingValue[parameters.OptionCount];
+        this._arguments = new _PendingValue[isTarget ? parameters.ArgumentCount : 0];
+    }
+
+    internal static _PendingValue OptionValue(ParseResult parsed, Option option) {
+        if (option.Kind == _ParamType.KBool) {
+            return parsed.GetFlag(option.Name) ? _PendingValue.Flag : _PendingValue.Unset;
+        }
+        if (option.Kind == _ParamType.KStrings) {
+            string[] values = parsed.GetRepeatedOption(option.Name);
+            return values.Length > 0 ? new _PendingValue(true, values) : _PendingValue.Unset;
+        }
+        if (parsed.WasOptionSet(option.Name)) {
+            return new _PendingValue(true, option.ConvertRaw(parsed.GetOption(option.Name)));
+        }
+        return _PendingValue.Unset;
+    }
+
+    internal static _PendingValue PersistentValue(CommandResolution res, Option option) {
+        if (option.Kind == _ParamType.KBool) {
+            return res.PersistentFlag(option.Name) ? _PendingValue.Flag : _PendingValue.Unset;
+        }
+        if (res.PersistentOptionSet(option.Name)) {
+            return new _PendingValue(true, option.ConvertRaw(res.PersistentOption(option.Name)));
+        }
+        return _PendingValue.Unset;
+    }
+
+    internal void ReadArguments(ParseResult parsed) {
+        int position = 0;
+        for (int i = 0; i < this._arguments.Length; i = i + 1) {
+            Argument argument = this._parameters.Arguments[i];
+            if (argument.Kind == _ParamType.KStrings) {
+                string[] values = parsed.VariadicValues();
+                this._arguments[i] = values.Length > 0 ? new _PendingValue(true, values) : _PendingValue.Unset;
+            } else {
+                this._arguments[i] = position < parsed.PositionalCount()
+                    ? new _PendingValue(true, argument.ConvertRaw(parsed.GetPositional(position)))
+                    : _PendingValue.Unset;
+                position = position + 1;
+            }
+        }
+    }
+
+    internal void Apply() {
+        _CmdParams p = this._parameters;
+        for (int i = 0; i < this.Options.Length; i = i + 1) {
+            _PendingValue? pending = this.Options[i];
+            if (pending == null) { continue; }
+            if (!pending.IsSet) {
+                p.Options[i].Reset();
+                continue;
+            }
+            p.Options[i].SetValue(pending.Value);
+            if (p.OptionFromField[i]) { p.OptionFields[i].SetValue(this._command, pending.Value); }
+        }
+        for (int i = 0; i < this._arguments.Length; i = i + 1) {
+            _PendingValue pending = this._arguments[i];
+            if (!pending.IsSet) {
+                p.Arguments[i].Reset();
+                continue;
+            }
+            p.Arguments[i].SetValue(pending.Value);
+            if (p.ArgumentFromField[i]) { p.ArgumentFields[i].SetValue(this._command, pending.Value); }
+        }
+    }
+}

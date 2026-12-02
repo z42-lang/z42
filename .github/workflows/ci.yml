@@ -47,6 +47,7 @@ jobs:
       ios: ${{ steps.filter.outputs.ios }}
       wasm: ${{ steps.filter.outputs.wasm }}
       stdlib: ${{ steps.filter.outputs.stdlib }}
+      stdlib_matrix: ${{ steps.filter.outputs.stdlib_matrix }}
       archive_checks: ${{ steps.filter.outputs.archive_checks }}
       # 当前 nightly → 本 commit 的累计改动是否影响 SDK；只在 push to main 上判，其余事件为空（= 照常发布）。
       sdk: ${{ steps.main_scope.outputs.sdk }}
@@ -575,13 +576,7 @@ jobs:
     if: needs.changes.outputs.stdlib == 'true'
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
-      matrix:
-        include:
-          - { os: ubuntu-latest,    platform: linux-x64,   mode: jit,    shard: 1/2 }
-          - { os: ubuntu-latest,    platform: linux-x64,   mode: jit,    shard: 2/2 }
-          - { os: ubuntu-latest,    platform: linux-x64,   mode: interp }
-          - { os: ubuntu-24.04-arm, platform: linux-arm64, mode: interp }
-          - { os: macos-26,         platform: macos-arm64, mode: interp }
+      matrix: ${{ fromJSON(needs.changes.outputs.stdlib_matrix) }}
     steps:
       - uses: actions/checkout@v7
       - name: Refresh queued main obligations

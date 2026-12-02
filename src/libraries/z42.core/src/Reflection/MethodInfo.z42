@@ -25,55 +25,28 @@ public class MethodInfo : MethodBase {
     /// 声明为 private。`protected` 方法两者皆 false（镜像 C#）。
     public bool IsPrivate;
 
-    // __parameters / GetParameters() / __qualified 继承自 MethodBase。
-
-    // ── 值相等 ────────────────────────────────────────────────────────────────
-    // 身份判据是 __qualified（全限定方法名，重载决议后已定）。判空必须用 Object.ReferenceEquals：
-    // 写 `a == null` 会递归派发回本运算符（栈溢出）。不驻留：`ReferenceEquals(methodof(X.M), methodof(X.M))` 仍为假。
-    /// 按 `__qualified`（全限定方法名）判断两个 `MethodInfo` 是否指向同一方法。
+    /// 比较方法声明、闭合声明类型和方法类型实参。两个 null 相等。
     public static bool operator ==(MethodInfo a, MethodInfo b) {
-        bool an = Object.ReferenceEquals(a, null);
-        bool bn = Object.ReferenceEquals(b, null);
-        if (an || bn) { return an && bn; }
-        return a.__qualified == b.__qualified;
+        if ((object)a == null) { return (object)b == null; }
+        if ((object)b == null) { return false; }
+        long handle = a.__handle;
+        if (handle == 0) { return (object)a == (object)b; }
+        return handle == b.__handle;
     }
+    /// 判断运行时方法身份是否不同。
+    public static bool operator !=(MethodInfo a, MethodInfo b) { return !(a == b); }
 
-    /// 不等运算符，等价于 `!(a == b)`。
-    public static bool operator !=(MethodInfo a, MethodInfo b) {
-        bool an = Object.ReferenceEquals(a, null);
-        bool bn = Object.ReferenceEquals(b, null);
-        if (an || bn) { return !(an && bn); }
-        return a.__qualified != b.__qualified;
-    }
+    /// VM 中的限定声明名，含重载签名后缀。
+    [Native("__method_qualified_name")]
+    public extern string QualifiedName { get; }
 
-    /// 值相等：`other` 为 `MethodInfo` 且 `__qualified` 相同才为真（与 `==` 一致）。
-    public override bool Equals(object other) {
-        MethodInfo m = other as MethodInfo;
-        if (Object.ReferenceEquals(m, null)) { return false; }
-        return this.__qualified == m.__qualified;
-    }
-
-    /// 哈希码取自 `__qualified`，与 Equals 的判据一致。
-    public override int GetHashCode() { return this.__qualified.GetHashCode(); }
-
-    // ── 自定义 attribute ─────────────────────────────────────────────────────
-    // 缓存骨架与 GetAttribute 循环在 MemberInfo；本类只接 native 通道。
-
-    /// native 门面：取 `qualified` 全限定名对应方法上的 attribute 实例数组。
-    [Native("__method_custom_attributes")]
-    public extern Std.Attribute[] __customAttributes(string qualified);
-
-    /// 覆写：方法的成员种类。
+    /// 方法的成员种类。
     public override MemberTypes MemberType { get { return MemberTypes.Method; } }
 
-    /// 覆写：按全限定名取本方法的 attribute 实例。
-    public override Std.Attribute[] __fetchCustomAttributes() {
-        return this.__customAttributes(this.__qualified);
-    }
 
     /// 调用本方法：实例方法 `obj` 是接收者（静态方法传 `null` 即可）；`args` 按声明序映射形参。
     ///
-    /// 返回方法返回值（`void` → null）；被调方法内的 `throw` 以原类型传播。仅限非泛型方法。
+    /// 返回方法返回值（`void` → null）；被调方法内的 `throw` 以原类型传播。
     [Native("__method_invoke")]
     public extern object Invoke(object obj, object[] args);
 
@@ -93,7 +66,7 @@ public class MethodInfo : MethodBase {
     /// 构造后 MethodInfo 上由 MakeGenericMethod 绑定的类型实参；定义上为 null。
     ///
     /// Invoke 时传入被调帧。
-    public Std.Type[] __typeArgs;
+    private Std.Type[] __typeArgs;
 
     /// 方法的类型参数（定义上）或绑定的类型实参（构造后）。
     [Native("__method_generic_arguments")]

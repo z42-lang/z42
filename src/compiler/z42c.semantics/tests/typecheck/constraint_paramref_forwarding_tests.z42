@@ -1,0 +1,72 @@
+namespace Z42cSemanticsConstraintParamRefForwardingTests;
+
+using Z42.Semantics;
+using Std.Harness;
+
+string dependentCallPrelude() {
+    return "void Need<Parent, Child>(Parent parent, Child child) where Child : Parent { }\n";
+}
+
+[Test]
+void test_dependent_call_requires_a_relationship_for_explicit_and_inferred_arguments() {
+    string explicitCall = dependentCallPrelude()
+        + "void Forward<T, U>(T parent, U child) { Need<T, U>(parent, child); }";
+    string inferredCall = dependentCallPrelude()
+        + "void Forward<T, U>(T parent, U child) { Need(parent, child); }";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(explicitCall));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(inferredCall));
+    Assert.Equal("2", SemanticDump.FirstErrorPos(inferredCall).Split(":")[0]);
+}
+
+[Test]
+void test_dependent_call_rejects_the_reverse_relationship() {
+    string src = dependentCallPrelude()
+        + "void Forward<T, U>(T parent, U child) where T : U { Need(parent, child); }";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_dependent_call_accepts_the_same_parameter_and_a_transitive_relationship() {
+    string src = dependentCallPrelude()
+        + "void Same<T>(T value) { Need<T, T>(value, value); Need(value, value); }\n"
+        + "void Forward<T, U, V>(T parent, V child) where U : T where V : U {\n"
+        + "    Need<T, V>(parent, child); Need(parent, child);\n"
+        + "}";
+    Assert.Equal("", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_dependent_call_rejects_an_unrelated_target_from_a_cycle() {
+    string src = dependentCallPrelude()
+        + "void Forward<T, U, V>(T parent, U child) where U : V where V : U { Need(parent, child); }";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_dependent_call_combines_class_constraints_with_method_refinements() {
+    string src = dependentCallPrelude()
+        + "class Host<T, U, V> where V : U {\n"
+        + "    void Forward(T parent, V child) where U : T { Need<T, V>(parent, child); }\n"
+        + "}";
+    Assert.Equal("", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_dependent_call_resolves_impl_aliases_in_target_slot_order() {
+    string src = dependentCallPrelude()
+        + "interface IUse { void Use(); }\n"
+        + "class Host<T, U> where U : T { }\n"
+        + "impl<B, A> IUse for Host<A, B> {\n"
+        + "    public void Use() { Need<A, B>(default(A), default(B)); }\n"
+        + "}";
+    Assert.Equal("", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_dependent_call_keeps_class_and_method_parameters_distinct() {
+    string src = dependentCallPrelude() + "interface ICommon { }\n"
+        + "class Host<T> where T : ICommon {\n"
+        + "    void Forward<U>(T parent, U child) where U : ICommon { Need(parent, child); }\n"
+        + "}";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+}

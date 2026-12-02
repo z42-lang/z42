@@ -1,0 +1,121 @@
+namespace Z42Xtask;
+
+using Std.Collections;
+using Std.IO;
+using Z42.Project;
+using Z42.Syntax;
+
+// The build graph covers production visibility. Dev targets can also import
+// installed packages directly, so preserve their explicit and source references.
+string[] _flowLibraryUnitImpact(string root, string[] projects, FlowPlan plan, string[] owners) {
+    if (_strIn(owners, "z42.core") || _strIn(owners, "z42.harness") || plan.Base.Length == 0
+        || _strIn(plan.Files, "src/libraries/z42.workspace.toml")) { return null; }
+    try {
+        string workspace = _libsWsToml(root);
+        WorkspaceGraph graph = ManifestLoader.LoadWorkspace(workspace).Graph;
+        if (graph == null || !_flowStableLibraryNamespaces(root, workspace, plan, owners)) { return null; }
+        WorkspaceMembers members = graph.Bind(_discoverWorkspaceMembers(workspace));
+        foreach (var owner in owners) { if (!_strIn(members.Names, owner)) { return null; } }
+
+        var affected = new List<string>();
+        var references = new List<string>();
+        for (int i = 0; i < members.Count; i++) {
+            if (!_flowLibraryMemberAffected(members, i, owners)) { continue; }
+            affected.Add(members.Names[i]);
+            references.Add(members.Names[i]);
+            string dir = Path.Join(Path.GetDirectoryName(members.Tomls[i]), "src");
+            string[] files = Path.GlobRecursive(dir, "*.z42");
+            if (files.Length == 0) { return null; }
+            foreach (var path in files) {
+                string[] ns = _flowSourceNamespace(File.ReadAllText(path), path).Split(".");
+                if (ns.Length < 2 || ns[0] != "Std") { return null; }
+                if (!references.Contains(ns[1])) { references.Add(ns[1]); }
+            }
+        }
+
+        var selected = new List<string>();
+        foreach (var toml in projects) {
+            ProjectManifest project = ManifestLoader.Load(toml);
+            string name = project.Project.Name;
+            // Compiler-domain and dynamically loaded dependencies do not share the stdlib workspace graph.
+            if (!_strIn(members.Names, name) || affected.Contains(name) || _flowUnitMentions(toml, project, references)) {
+                selected.Add(toml);
+            }
+        }
+        return selected.ToArray();
+    } catch (Exception e) {
+        ConsoleError.WriteLine("stdlib dependency scope unavailable; select all packages: " + e.Message);
+        return null;
+    }
+}
+
+bool _flowLibraryMemberAffected(WorkspaceMembers members, int index, string[] owners) {
+    if (_strIn(owners, members.Names[index])) { return true; }
+    bool[] dependencies = WorkspaceGraph.Prerequisites(members, index);
+    for (int i = 0; i < members.Count; i++) {
+        if (dependencies[i] && _strIn(owners, members.Names[i])) { return true; }
+    }
+    return false;
+}
+
+bool _flowStableLibraryNamespaces(string root, string workspace, FlowPlan plan, string[] owners) {
+    var membership = new FlowOwners(root);
+    foreach (var file in plan.Files) {
+        if (!file.EndsWith(".z42")) { continue; }
+        FlowOwner member = membership.Find(file, workspace);
+        if (member == null || !_strIn(owners, member.Name) || !member.RelativePath.StartsWith("src/")) { continue; }
+        string path = Path.Join(root, file);
+        if (!File.Exists(path)) { return false; }
+        string before = _gitOutput(new string[]{ "-C", root, "show", plan.Base + ":" + file });
+        string ns = _flowSourceNamespace(File.ReadAllText(path), file);
+        if (!ns.StartsWith("Std.") || _flowSourceNamespace(before, file) != ns) { return false; }
+    }
+    return true;
+}
+
+string _flowSourceNamespace(string source, string path) {
+    int start = source.IndexOf("namespace");
+    if (start < 0) { return ""; }
+    int end = source.Substring(start).IndexOf(';');
+    if (end < 0) { return ""; }
+    // z42 has one file-scoped namespace. Only lex the header to keep planning cheap.
+    var lexer = new Lexer(source.Substring(0, start + end + 1), path);
+    lexer.Tokenize();
+    var name = new List<string>();
+    for (int i = 0; i < lexer.TokenCount(); i++) {
+        if (lexer.TokenAt(i).Kind != TokenKind.Namespace) { continue; }
+        int j = i + 1;
+        while (j < lexer.TokenCount() && lexer.TokenAt(j).Kind != TokenKind.Semicolon) {
+            name.Add(lexer.TokenAt(j).Text);
+            j++;
+        }
+        return j < lexer.TokenCount() ? String.Join("", name.ToArray()) : "";
+    }
+    return "";
+}
+
+bool _flowUnitMentions(string toml, ProjectManifest project, List<string> references) {
+    // External source sets are outside the local scan. Preserve their project.
+    if (_flowExternalSources(project.Sources.Include) || _flowExternalSources(project.TestsSection.Include)
+        || _flowExternalSources(project.BenchSection.Include)) { return true; }
+    foreach (var target in project.Tests) { if (_flowExternalSources(target.Sources)) { return true; } }
+    foreach (var target in project.Benches) { if (_flowExternalSources(target.Sources)) { return true; } }
+    if (_flowMentionsAny(File.ReadAllText(toml), references)) { return true; }
+    foreach (var path in Path.GlobRecursive(Path.GetDirectoryName(toml), "*.z42")) {
+        string source = File.ReadAllText(path);
+        if (source.Contains("LoadContext") || _flowMentionsAny(source, references)) { return true; }
+    }
+    return false;
+}
+
+bool _flowExternalSources(string[] sources) {
+    foreach (var source in sources) {
+        if (Path.IsRooted(source) || ("/" + source.Replace("\\", "/") + "/").Contains("/../")) { return true; }
+    }
+    return false;
+}
+
+bool _flowMentionsAny(string source, List<string> references) {
+    foreach (var reference in references) { if (source.Contains(reference)) { return true; } }
+    return false;
+}

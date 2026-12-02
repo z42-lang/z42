@@ -16,11 +16,14 @@ use super::*;
 pub fn type_custom_attributes(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
     let cached = read_type_slot_of(ty, "__attributeCache");
     if matches!(cached, Value::Array(_)) { return Ok(cached); }
+    let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(ty));
     let descriptor = type_handle_of(ty);
     let mut roots = ProjectionRoots::new(ctx);
     let attributes = roots.pin(match &descriptor {
-        Some(td) => call_attribute_factories(ctx, td.custom_attributes()).map_err(BuiltinError::Legacy)?,
-        None => ctx.heap().alloc_array(Vec::new()),
+        Some(td) if !ctx.loader().assembly_is_collectible(assembly) => {
+            call_attribute_factories(ctx, td.custom_attributes()).map_err(BuiltinError::Legacy)?
+        }
+        _ => ctx.heap().alloc_array(Vec::new()),
     });
     let cache = &ctx.core().runtime().reflection_types;
     if let Some(td) = descriptor.as_ref().filter(|td| ctx.types().get(td.id).is_some()) {
@@ -28,6 +31,81 @@ pub fn type_custom_attributes(ctx: &VmContext, ty: &Value) -> Result<Value, Buil
             .unwrap_or(Ok(attributes)).map_err(BuiltinError::Legacy);
     }
     cache.store_attributes(ctx.heap(), ty, None, attributes).map_err(BuiltinError::Legacy)
+}
+
+pub fn member_attributes(ctx: &VmContext, member: &Value) -> Result<Value, BuiltinError> {
+    if reflected_type_key(member).is_some() {
+        return type_custom_attributes(ctx, member);
+    }
+    let empty = || Ok(ctx.heap().alloc_array(Vec::new()));
+    if ctx.loader().assembly_is_collectible(member_assembly_of(member)) {
+        return empty();
+    }
+    let index = &ctx.core().runtime().reflection_members;
+    let handle = member_handle_of(member);
+    if let Some(key) = index.method(handle) {
+        return method_attributes_by_key(ctx, &key, None);
+    }
+    let Some(key) = index.get(handle) else { return empty() };
+    match key.as_ref() {
+        MemberKey::Field { owner, index, is_static } => {
+            let Some(td) = reflected_owner_desc(ctx, member, owner) else { return empty() };
+            let name = if *is_static {
+                td.static_fields().get(*index).map(|f| f.name.as_str())
+            } else {
+                td.own_fields().get(*index).map(|f| f.name.as_ref())
+            };
+            match name {
+                Some(name) => field_attributes_on(ctx, &td, name),
+                None => empty(),
+            }
+        }
+        MemberKey::Property { owner, name, .. } => {
+            let Some(td) = reflected_owner_desc(ctx, member, owner) else { return empty() };
+            field_attributes_on(ctx, &td, &format!("__prop_{name}"))
+        }
+        MemberKey::Parameter { owner, position } => {
+            let Some(key) = index.method(*owner) else { return empty() };
+            let host = read_type_slot_of(member, "__method");
+            let has_receiver = !matches!(read_type_slot_of(&host, "IsStatic"), Value::Bool(true));
+            method_attributes_by_key(ctx, &key, Some(position + usize::from(has_receiver)))
+        }
+        _ => empty(),
+    }
+}
+
+fn field_attributes_on(ctx: &VmContext, td: &TypeDesc, name: &str) -> Result<Value, BuiltinError> {
+    let refs = td.field_attributes().iter()
+        .find(|(field, _)| field.as_ref() == name).map_or(&[][..], |(_, refs)| refs.as_ref());
+    call_attribute_factories(ctx, refs).map_err(BuiltinError::Legacy)
+}
+
+fn method_attributes_by_key(
+    ctx: &VmContext, key: &MethodProjectionKey, position: Option<usize>,
+) -> Result<Value, BuiltinError> {
+    let instantiate = |f: &crate::metadata::Function| {
+        let refs = match position {
+            None => f.custom_attributes(),
+            Some(position) => f.param_attributes().get(position)
+                .map_or(&[][..], |refs| refs.as_ref()),
+        };
+        call_attribute_factories(ctx, refs).map_err(BuiltinError::Legacy)
+    };
+    match &key.declaration {
+        MethodDeclarationKey::Function(id) => {
+            if let Some(f) = ctx.funcs().get(*id) { return instantiate(f); }
+        }
+        MethodDeclarationKey::AssemblyFunction(row) if !ctx.loader().assembly_is_collectible(key.assembly) => {
+            if let Some(module) = ctx.loader().assembly_module(key.assembly) {
+                if let Some(f) = module.functions.get(*row) { return instantiate(f); }
+            }
+        }
+        MethodDeclarationKey::Symbol(name) if key.assembly == AssemblyId::ROOT => {
+            if let Some(f) = ctx.loader().resolve_function(name) { return instantiate(f.as_ref()); }
+        }
+        _ => {}
+    }
+    Ok(ctx.heap().alloc_array(Vec::new()))
 }
 
 /// `__method_custom_attributes(qualified) -> Std.Attribute[]` — live attribute
@@ -194,6 +272,11 @@ pub(super) fn call_attribute_factories(
 #[z42_macros::builtins]
 pub mod typed {
     use super::*;
+
+    #[builtin(name = "__member_attributes", reenters)]
+    pub fn member_attrs(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+        member_attributes(ctx, this)
+    }
 
     #[builtin(name = "__type_custom_attributes", reenters)]
     pub fn type_attrs(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {

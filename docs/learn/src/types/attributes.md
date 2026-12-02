@@ -41,7 +41,7 @@ attribute 就是一个继承 `Std.Attribute` 的普通类，**类名必须以 `A
 {{#include ../../../../examples/types/attributes/custom/custom.z42:apply}}
 ```
 
-读回来靠 `GetAttribute(typeof(...))`（不存在返回 `null`）或 `GetCustomAttributes()`
+读回来靠 `GetAttribute(typeof(...))`（不存在返回 `null`）或 `GetAttributes()`
 （全部，按你贴的顺序）。⚠️ **查询用真实类名 `RouteAttribute`，不是剥了后缀的 `Route`**：
 
 ```z42
@@ -183,7 +183,7 @@ attribute + 反射最典型的用法：让代码**按数据驱动**，而不是�
 ## 小结
 
 - 特性类继承 `Attribute`，类名以 `Attribute` 结尾，标注时可省略后缀，查询时用真实类名。
-- 实参用编译期常量。用 `GetAttribute` 从成员上读取一个特性，或用 `GetCustomAttributes` 枚举。
+- 实参用编译期常量。用 `GetAttribute` 从成员上读取一个特性，或用 `GetAttributes` 枚举。
 - 用反射生成命令表时，把带特性的处理方法放在类上，供反射枚举。
 
 下一部分转向**标准库实战**，从[文件与目录](../stdlib/files.md)开始。

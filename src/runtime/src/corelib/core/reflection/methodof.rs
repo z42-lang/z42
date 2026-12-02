@@ -6,10 +6,8 @@
 //! signature matching: it takes that one name and materialises the reflection
 //! object, exactly as `Instruction::Typeof` materialises a `Std.Type`.
 //!
-//! Deliberately **not cached**: `typeof` allocates a fresh `Std.Type` on every
-//! execution (`typeof(T) == typeof(T)` is `false` today), and `methodof` stays
-//! symmetric with it. Interning reflection objects is a separate optimisation
-//! that has to settle object-identity semantics for both at once.
+//! Each reference materializes a MethodInfo and stamps the resolved declaration's
+//! runtime identity, shared with member enumeration.
 
 use super::*;
 

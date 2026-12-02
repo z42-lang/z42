@@ -7,6 +7,7 @@
 use super::{ContextId, ContextRegistry, ContextState, UnloadOutcome};
 use crate::metadata::Module;
 use crate::metadata::ids::tokens::TypeId;
+use crate::object::identity::AssemblyId;
 use crate::object::{NativeData, TypeDesc};
 use crate::zpkg::NameIndex;
 use std::collections::HashSet;
@@ -100,7 +101,7 @@ fn reclaim_frees_unreferenced_unloading_context() {
 
     // no live references → reclaimed
     let reclaimed = r.reclaim(&HashSet::new());
-    assert_eq!(reclaimed, 1);
+    assert_eq!(reclaimed.0, 1);
     assert_eq!(r.context_state(c), Some(ContextState::Reclaimed));
     assert!(r.assembly_types(aid).is_empty()); // arena (module) freed
     assert_eq!(flag.load(Ordering::Relaxed), 0);
@@ -120,12 +121,12 @@ fn reclaim_keeps_referenced_unloading_context() {
     let mut live = HashSet::new();
     live.insert(c);
     let reclaimed = r.reclaim(&live);
-    assert_eq!(reclaimed, 0);
+    assert_eq!(reclaimed.0, 0);
     assert_eq!(r.context_state(c), Some(ContextState::Unloading));
     assert_eq!(r.assembly_types(aid).len(), 1); // arena still alive
 
     // next cycle, no longer referenced → reclaimed
-    assert_eq!(r.reclaim(&HashSet::new()), 1);
+    assert_eq!(r.reclaim(&HashSet::new()).0, 1);
     assert_eq!(r.context_state(c), Some(ContextState::Reclaimed));
 }
 
@@ -191,10 +192,26 @@ fn assembly_function_names_lists_free_functions_only() {
         "Ns.generic:int",                // generic specialization
         "Ns.C.__static_init__",          // static initializer
     ] {
+        let index = m.functions.len();
+        m.func_index.insert(n.to_string(), index);
         m.functions.push(stub_function(n));
     }
     let mut r = ContextRegistry::new();
     let c = r.create_collectible("x");
     let aid = r.load_into(c, "dep", m);
     assert_eq!(r.assembly_function_names(aid), vec!["Ns.alpha", "Ns.overload$1$int", "Ns.zeta", "top"]);
+    assert_eq!(r.assembly_function_index(aid, "Ns.alpha"), Some(1));
+    assert_eq!(r.assembly_function_index(aid, "Ns.C.Method"), Some(3));
+    assert_eq!(r.assembly_function_index(AssemblyId::ROOT, "Ns.alpha"), None);
+}
+
+#[test]
+fn reflected_member_retains_its_assembly_context() {
+    let mut registry = ContextRegistry::new();
+    let context = registry.create_collectible("plugin");
+    let assembly = registry.load_into(context, "dep", mk_module(&[]));
+    let member = NativeData::MemberAssembly(assembly);
+    registry.unload(context);
+    let snapshot = registry.liveness_snapshot();
+    assert_eq!(snapshot.retained_context(0, &member), Some(context));
 }

@@ -7,6 +7,18 @@ public sealed partial class StructLayout {
     private StrMap _preparedUnionHosts;
     private StrMap _projectedMemberUnions;
 
+    private static bool _hasDependentUnionStatics(Z42ClassType owner) {
+        foreach (var name in owner.Fields.Keys()) {
+            var field = owner.Fields.Get(name) as FieldSymbol;
+            if (field == null || !field.IsStatic) { continue; }
+            Z42Type type = field.FieldType;
+            if (type is Z42ArrayType) { type = (type as Z42ArrayType).Elem; }
+            if (type is Z42InstantiatedType && UnionCaseSymbol.UnionOf(type) != null
+                && !IfaceSlotKeys.IsClosed(type)) { return true; }
+        }
+        return false;
+    }
+
     public Z42InstantiatedType PreparedUnionHost(string layoutName) {
         if (!this._hasDependentUnionMembers) { return null; }
         var instance = this._preparedUnionHosts == null ? null : this._preparedUnionHosts.Get(layoutName) as Z42InstantiatedType;
@@ -45,6 +57,10 @@ public sealed partial class StructLayout {
         }
         for (int i = 0; i < instance.Def.OwnFieldCount; i = i + 1) {
             Z42Type declared = StructLayout.OwnFieldStorageType(instance.Def, i);
+            if (declared is Z42ArrayType) {
+                declared = (declared as Z42ArrayType).Elem;
+                if (UnionCaseSymbol.UnionOf(declared) == null) { continue; }
+            }
             if (!(declared is Z42InstantiatedType) && !(declared is Z42GenericParamType)) { continue; }
             var member = TypeSubst.Apply(declared, args) as Z42InstantiatedType;
             if (member == null || !IfaceSlotKeys.IsClosed(member)) { continue; }

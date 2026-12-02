@@ -69,8 +69,7 @@ public class Option {
     // 绑定一个已转换好的值。
     internal void SetValue(object v) { this._value = v; this._isSet = true; }
 
-    // 绑定一个参数文本（按值类型转换 + choices 校验）。
-    internal void SetRaw(string raw) {
-        this.SetValue(_ParamType.Convert(this.Kind, this.ValueType, raw, this.EffectiveChoices(), this.Display()));
+    internal object ConvertRaw(string raw) {
+        return _ParamType.Convert(this.Kind, this.ValueType, raw, this.EffectiveChoices(), this.Display());
     }
 }

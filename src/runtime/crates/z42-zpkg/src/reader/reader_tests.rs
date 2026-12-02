@@ -19,8 +19,8 @@ fn local_token_uses_local_funcs_table() {
     let pool = pool_for_test();
     let id_map = IdMap::for_v1(
         &pool,
-        vec!["Demo.Main".to_owned(), "Demo.Helper".to_owned()],
-        vec!["Demo.Foo".to_owned()],
+        vec!["Demo.Main", "Demo.Helper"],
+        vec!["Demo.Foo"],
     );
 
     // token < IMPORT_BASE → local index.
@@ -33,7 +33,7 @@ fn import_token_uses_pool() {
     let pool = pool_for_test();
     let id_map = IdMap::for_v1(
         &pool,
-        vec!["Demo.Main".to_owned()],
+        vec!["Demo.Main"],
         vec![],
     );
 
@@ -48,7 +48,7 @@ fn local_class_token_uses_local_classes_table() {
     let id_map = IdMap::for_v1(
         &pool,
         vec![],
-        vec!["Demo.Foo".to_owned(), "Demo.Bar".to_owned()],
+        vec!["Demo.Foo", "Demo.Bar"],
     );
 
     assert_eq!(id_map.resolve_type(0).unwrap(), "Demo.Foo");
@@ -70,7 +70,7 @@ fn local_token_oob_errors() {
     let pool = pool_for_test();
     let id_map = IdMap::for_v1(
         &pool,
-        vec!["only_one".to_owned()],
+        vec!["only_one"],
         vec![],
     );
     assert!(id_map.resolve_method(99).is_err()); // local OOB
@@ -464,6 +464,28 @@ fn packed_reader_loads_metadata_and_modules_from_one_buffer() {
     assert_eq!(modules.len(), 1);
     assert_eq!(modules[0].1, "Demo.Minimal");
     assert!(reader.impl_pairs().unwrap().is_empty());
+}
+
+#[test]
+fn string_pool_remaps_repeated_indices_in_first_use_order() {
+    let bytes = include_bytes!("../../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
+    let (mut module, _) = read_zpkg_modules(bytes).unwrap().pop().unwrap();
+    let block = &mut module.functions[0].blocks[0];
+    block.instructions = [2, 1, 2, 99, 0, 99].into_iter()
+        .map(|idx| Instruction::ConstStr { dst: 0, idx })
+        .collect();
+    let global = ["same", "other", "same"].map(String::from);
+
+    let local = rebuild_string_pool(&global, &mut module.functions);
+    assert_eq!(local, ["same", "other", "", "same"]);
+    let block = &module.functions[0].blocks[0];
+    let indices = block.instructions.iter().map(|instruction| {
+        let Instruction::ConstStr { idx, .. } = instruction else {
+            panic!("expected ConstStr");
+        };
+        *idx
+    }).collect::<Vec<_>>();
+    assert_eq!(indices, [0, 1, 0, 2, 3, 2]);
 }
 
 #[test]

@@ -42,7 +42,7 @@ void Main() {
     Console.WriteLine(route.Method + " " + route.Path);
 
     // 取全部：按应用顺序
-    foreach (Attribute a in t.GetCustomAttributes()) {
+    foreach (Attribute a in t.GetAttributes()) {
         Console.WriteLine("贴着 " + a.GetType().Name);
     }
     // ANCHOR_END: readback

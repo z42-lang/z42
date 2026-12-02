@@ -162,16 +162,6 @@ string _microOwnerNames(string[] projects) {
     return String.Join(",", ordered);
 }
 
-string _microPlanOwners(FlowConfig cfg, FlowPlan plan) {
-    if (!_strIn(_flowOutputs(cfg, plan), "bench_stdlib")) { throw new CliException("plan selects no script benchmarks"); }
-    foreach (var step in plan.Steps) {
-        if (!step.Prerequisite && _strIn(cfg.Find(step.Id).Outputs, "bench_stdlib") && step.Owner.Length == 0) { return ""; }
-    }
-    string[] projects = _flowUnitProjects(cfg, plan, "bench", "");
-    if (projects.Length == 0) { throw new CliException("plan has no benchmark owners"); }
-    return _microOwnerNames(projects);
-}
-
 string _microBenchOwners(BenchCommand cmd) {
     if (cmd.Plan.Length > 0 && cmd.Owners.Length > 0) { throw new CliException("choose --plan or --owners"); }
     string root = _root();

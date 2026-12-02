@@ -6,25 +6,37 @@ pub fn type_full_name(ty: &Value) -> Value {
     read_type_slot_of(ty, "__fullName")
 }
 
-/// `__memberinfo_declaring_type(memberObj) -> Std.Type | null` — the Type of the class
-/// that declared this member. Backs the private `MemberInfo.__declaringTypeOf` helper
-/// (the type-member arm of `MemberInfo.DeclaringContext`). Derived from the
-/// `__qualified` identity slot ("<declaring class FQ>.<member>") every member-info
-/// constructor fills (fields / methods / constructors / properties) — strip the
-/// trailing member segment (its own dots only ever come from overload mangling
-/// `$N$types`, which stays inside the last segment) and resolve the class prefix.
-/// Inherited members carry the DECLARING class's name, so a base-declared member
-/// reached through a derived class reports the base — C# semantics. `Std.Type`
-/// answers via `GetDeclaringType` (nested-type declaring class) instead;
-/// any other receiver without `__qualified` answers null.
+/// Resolve the declaration that owns a member. Closed owners are supplied directly
+/// by MemberInfo from the managed projection stamped during materialization.
 pub fn member_declaring_type(ctx: &VmContext, this: &Value) -> Value {
-    match read_type_slot_of(this, "__qualified") {
-        Value::Str(s) => match s.rfind('.') {
-            Some(i) => make_type_from_name(ctx, &s[..i]),
-            None => Value::Null,
-        },
-        _ => Value::Null,
+    let wrap = |td: Arc<TypeDesc>| {
+        let ty = make_type_object(ctx, td);
+        let assembly = member_assembly_of(this);
+        if assembly != AssemblyId::ROOT {
+            super::super::assemblyloadcontext::set_type_asm_id(&ty, assembly);
+        }
+        ty
+    };
+    let members = &ctx.core().runtime().reflection_members;
+    if let Some(key) = members.get(member_handle_of(this)) {
+        if let MemberKey::Field { owner, .. } | MemberKey::Property { owner, .. } = key.as_ref() {
+            return reflected_owner_desc(ctx, this, owner).map_or(Value::Null, wrap);
+        }
     }
+    let qualified = reflected_method_name(ctx, this).or_else(|| {
+        match read_type_slot_of(this, "__qualified") {
+            Value::Str(name) => Some(name.as_str().into()),
+            _ => None,
+        }
+    });
+    let Some(qualified) = qualified else { return Value::Null };
+    let name = qualified.split('$').next().unwrap_or(&qualified);
+    let Some((owner, _)) = name.rsplit_once('.') else { return Value::Null };
+    let td = match ctx.loader().assembly_module(member_assembly_of(this)) {
+        Some(module) => module.type_registry.get(owner).cloned(),
+        None => ctx.loader().resolve_type(owner),
+    };
+    td.map_or(Value::Null, wrap)
 }
 
 /// The element Type captured when this array Type was built.

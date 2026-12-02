@@ -41,8 +41,8 @@ public sealed partial class MemberResolver {
                 clsName = PrimModel.Wrapper(clsName); sct = env.Symbols.GetClass(clsName);
             }
             // complete-generic-class-identity P5-b：`GBox<int>.Count` —— 泛型类与同名非泛型类
-            // 共存时符号表按 arity 分键（`GBox$1`），裸名查不到就按实参个数补上。
-            if (tid.TypeArgCount > 0 && sct == null) {
+            // 共存时符号表按 arity 分键（`GBox$1`），裸名可能命中另一个声明。
+            if (tid.TypeArgCount > 0 && (sct == null || sct.GenericParamCount != tid.TypeArgCount)) {
                 string mk = clsName + "$" + tid.TypeArgCount.ToString();
                 Z42ClassType mct = env.Symbols.GetClass(mk); if (mct != null) { clsName = mk; sct = mct; }
             }
@@ -55,8 +55,7 @@ public sealed partial class MemberResolver {
                 // P5-b/P3：所有者是闭合泛型 ⇒ 记下解析后的实例化类型，发射端据此拼**按实例化**
                 // 的静态字段键（`Demo.GBox<int>.Count`）。解析不出实例化 → 保持 null ⇒ 回落擦除键。
                 if (sm != null && tid.TypeArgCount > 0 && (sm is BoundStaticGet)) {
-                    Z42Type ot = env.ResolveType(new NamedType(tid.Name, tid.TypeArgs, tid.TypeArgCount, tid.Span));
-                    if (ot is Z42InstantiatedType) { (sm as BoundStaticGet).OwnerType = ot; }
+                    this._bindStaticInstance(sm as BoundStaticGet, tid, env);
                 }
                 if (sm != null) { return sm; }
                 // feat/static-method-group：静态方法组回落——`C.F` 的 F 是静态方法时在此接住
