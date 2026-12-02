@@ -364,10 +364,18 @@ public static class Blake3 {
     // G 混合器——旋转常量与 BLAKE2s 相同。
     static void _G(int[] v, int a, int b, int c, int d, int x, int y) {
         int va = v[a]; int vb = v[b]; int vc = v[c]; int vd = v[d];
-        va = va + vb + x;     vd = Blake3._rotr32(vd ^ va, 16);
-        vc = vc + vd;          vb = Blake3._rotr32(vb ^ vc, 12);
-        va = va + vb + y;     vd = Blake3._rotr32(vd ^ va,  8);
-        vc = vc + vd;          vb = Blake3._rotr32(vb ^ vc,  7);
+        va = va + vb + x;
+        vd = vd ^ va;
+        vd = (vd >>> 16) | (vd << 16);
+        vc = vc + vd;
+        vb = vb ^ vc;
+        vb = (vb >>> 12) | (vb << 20);
+        va = va + vb + y;
+        vd = vd ^ va;
+        vd = (vd >>> 8) | (vd << 24);
+        vc = vc + vd;
+        vb = vb ^ vc;
+        vb = (vb >>> 7) | (vb << 25);
         v[a] = va; v[b] = vb; v[c] = vc; v[d] = vd;
     }
 
@@ -404,25 +412,27 @@ public static class Blake3 {
 
     // ── 32-bit helpers ───────────────────────────────────────────────────────
 
-    static int _rotr32(int x, int n) {
-        return (x >>> n) | (x << (32 - n));
-    }
-
     // Overwrite every word: the final partial block must not retain bytes
     // from the preceding block in the chunk-local scratch array.
     static void _loadBlockWords(byte[] data, int offset, int length, int[] words) {
+        int fullWords = length / 4;
         int i = 0;
-        while (i < 16) {
-            int start = i * 4;
-            if (start + 4 <= length) { words[i] = Blake3._readLE32(data, offset + start); }
-            else {
-                int word = 0; int j = 0;
-                while (j < 4 && start + j < length) {
-                    word = word | (((int)data[offset + start + j] & 0xFF) << (j * 8));
-                    j = j + 1;
-                }
-                words[i] = word;
+        while (i < fullWords) {
+            words[i] = Blake3._readLE32(data, offset + i * 4);
+            i = i + 1;
+        }
+        int remaining = length % 4;
+        if (remaining != 0) {
+            int word = 0;
+            int start = offset + i * 4;
+            for (int j = 0; j < remaining; j = j + 1) {
+                word = word | (((int)data[start + j] & 0xFF) << (j * 8));
             }
+            words[i] = word;
+            i = i + 1;
+        }
+        while (i < 16) {
+            words[i] = 0;
             i = i + 1;
         }
     }
