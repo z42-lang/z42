@@ -503,30 +503,10 @@ public static class Aes {
             j0[15] = (byte)1;
             return j0;
         }
-        // GHASH derivation path. Construct the input: IV padded to
-        // 128-bit boundary || 8 zero bytes || len(IV)_64-bit-BE in bits.
-        int ivPad = (16 - (iv.Length % 16)) % 16;
-        int total = iv.Length + ivPad + 16;
-        byte[] buf = new byte[total];
-        int i = 0;
-        while (i < iv.Length) { buf[i] = iv[i]; i = i + 1; }
-        // Pad bytes already zero.
-        // Length field: bits 0..63 = 0; bits 64..127 = iv length in bits, BE.
-        long ivBits = ((long)iv.Length) * 8L;
-        Aes._gcmWriteBE64(buf, total - 8, ivBits);
-        // Run GHASH over the buffer.
         long[] hLong = Aes._gcmBytesToLongs(h);
         long[] y = new long[2];
-        int blocks = total / 16;
-        int b = 0;
-        while (b < blocks) {
-            long[] x = Aes._gcmBytesToLongs128(buf, b * 16);
-            y[0] = y[0] ^ x[0];
-            y[1] = y[1] ^ x[1];
-            long[] r = Aes._gcmGfMul(y, hLong);
-            y[0] = r[0]; y[1] = r[1];
-            b = b + 1;
-        }
+        Aes._ghashUpdate(y, hLong, iv);
+        Aes._ghashBlock(y, hLong, 0L, ((long)iv.Length) * 8L);
         return Aes._gcmLongsToBytes(y);
     }
 
@@ -570,37 +550,12 @@ public static class Aes {
     // 计算 GCM 认证 tag：S = GHASH_H(AAD || 0^v || C || 0^u || len(AAD) || len(C))；
     // T = AES_K(J0) XOR S。长度按 64 位大端「位」计数编码。
     static byte[] _gcmComputeTag(byte[] key, byte[] h, byte[] j0, byte[] aad, byte[] ciphertext) {
-        // Build the GHASH input — AAD padded to 16 + ciphertext padded to
-        // 16 + length-field block (8 bytes AAD bits BE, 8 bytes CT bits BE).
-        int aadPad = (16 - (aad.Length % 16)) % 16;
-        int ctPad  = (16 - (ciphertext.Length % 16)) % 16;
-        int total  = aad.Length + aadPad + ciphertext.Length + ctPad + 16;
-        byte[] buf = new byte[total];
-        int off = 0;
-        int i = 0;
-        while (i < aad.Length) { buf[off + i] = aad[i]; i = i + 1; }
-        off = off + aad.Length + aadPad;
-        int j = 0;
-        while (j < ciphertext.Length) { buf[off + j] = ciphertext[j]; j = j + 1; }
-        off = off + ciphertext.Length + ctPad;
-        // Length fields (in BITS, 64-bit big-endian).
-        long aadBits = ((long)aad.Length) * 8L;
-        long ctBits  = ((long)ciphertext.Length) * 8L;
-        Aes._gcmWriteBE64(buf, off,      aadBits);
-        Aes._gcmWriteBE64(buf, off + 8,  ctBits);
-        // Chain GHASH over the buffer.
         long[] hLong = Aes._gcmBytesToLongs(h);
-        long[] y = new long[2];   // accumulator, starts at 0
-        int blocks = total / 16;
-        int b = 0;
-        while (b < blocks) {
-            long[] x = Aes._gcmBytesToLongs128(buf, b * 16);
-            y[0] = y[0] ^ x[0];
-            y[1] = y[1] ^ x[1];
-            long[] r = Aes._gcmGfMul(y, hLong);
-            y[0] = r[0]; y[1] = r[1];
-            b = b + 1;
-        }
+        long[] y = new long[2];
+        Aes._ghashUpdate(y, hLong, aad);
+        Aes._ghashUpdate(y, hLong, ciphertext);
+        // Each length is encoded in bits in its own big-endian lane.
+        Aes._ghashBlock(y, hLong, ((long)aad.Length) * 8L, ((long)ciphertext.Length) * 8L);
         byte[] s = Aes._gcmLongsToBytes(y);
         // T = AES(K, J0) XOR S
         byte[] ej0 = Aes.EncryptBlock(key, j0);
@@ -613,22 +568,47 @@ public static class Aes {
         return tag;
     }
 
-    // GF(2^128) 上的 GHASH 多项式乘法，用 x^128 + x^7 + x^2 + x + 1 约减（NIST SP 800-38D §6.3），
-    // 逐位实现（慢但正确）。约定：x[0] 是高 64 位（bit 127 是 x[0] 最高位），x[1] 是低 64 位；
-    // 向 LSB 移位相当于除以 `x`，约减多项式 R = 0xE1 << 120。
-    static long[] _gcmGfMul(long[] x, long[] y) {
+    // Hash each input separately so its last partial block is zero-padded.
+    static void _ghashUpdate(long[] state, long[] h, byte[] data) {
+        int offset = 0;
+        while (data.Length - offset >= 16) {
+            Aes._ghashBlock(state, h, Aes._gcmReadBE64(data, offset), Aes._gcmReadBE64(data, offset + 8));
+            offset = offset + 16;
+        }
+        if (offset < data.Length) {
+            long hi = 0L;
+            long lo = 0L;
+            int remaining = data.Length - offset;
+            int i = 0;
+            while (i < remaining && i < 8) {
+                hi = hi | ((long)((int)data[offset + i] & 0xFF) << (56 - i * 8));
+                i = i + 1;
+            }
+            while (i < remaining) {
+                lo = lo | ((long)((int)data[offset + i] & 0xFF) << (56 - (i - 8) * 8));
+                i = i + 1;
+            }
+            Aes._ghashBlock(state, h, hi, lo);
+        }
+    }
+
+    // GHASH: state = (state XOR block) · H over GF(2^128) (NIST SP 800-38D §6.3).
+    // The high lane holds the first eight bytes. Process bits from MSB to LSB.
+    static void _ghashBlock(long[] state, long[] h, long hi, long lo) {
+        long x0 = state[0] ^ hi;
+        long x1 = state[1] ^ lo;
         long z0 = 0L;
         long z1 = 0L;
-        long v0 = y[0];
-        long v1 = y[1];
+        long v0 = h[0];
+        long v1 = h[1];
         int i = 0;
         while (i < 128) {
             // Test bit i of x in MSB-first order.
             long bit;
             if (i < 64) {
-                bit = (x[0] >>> (63 - i)) & 1L;
+                bit = (x0 >>> (63 - i)) & 1L;
             } else {
-                bit = (x[1] >>> (127 - i)) & 1L;
+                bit = (x1 >>> (127 - i)) & 1L;
             }
             if (bit != 0L) {
                 z0 = z0 ^ v0;
@@ -645,10 +625,8 @@ public static class Aes {
             }
             i = i + 1;
         }
-        long[] out_ = new long[2];
-        out_[0] = z0;
-        out_[1] = z1;
-        return out_;
+        state[0] = z0;
+        state[1] = z1;
     }
 
     // 16 字节块 → (hi64, lo64) 大端。
@@ -656,13 +634,6 @@ public static class Aes {
         long[] out_ = new long[2];
         out_[0] = Aes._gcmReadBE64(b, 0);
         out_[1] = Aes._gcmReadBE64(b, 8);
-        return out_;
-    }
-
-    static long[] _gcmBytesToLongs128(byte[] b, int offset) {
-        long[] out_ = new long[2];
-        out_[0] = Aes._gcmReadBE64(b, offset);
-        out_[1] = Aes._gcmReadBE64(b, offset + 8);
         return out_;
     }
 
