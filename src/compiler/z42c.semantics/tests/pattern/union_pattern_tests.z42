@@ -93,3 +93,9 @@ void test_union_requires_explicit_case_construction() {
     Assert.Equal("E0402", SemanticDump.FirstErrorCode(prefix + "object F() => U.End;"));
     Assert.Equal("E0475", SemanticDump.FirstErrorCode(prefix + "U F() => null;"));
 }
+
+[Test]
+void test_closed_union_arguments_are_part_of_value_identity() {
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(
+        "union U<T> { Empty, Item(T) } U<long> F() => U<int>.Item(1);"));
+}

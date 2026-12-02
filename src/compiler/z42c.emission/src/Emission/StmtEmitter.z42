@@ -22,6 +22,8 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
 
     // ── IBoundStmtVisitor<Unit, Unit>（方法序 = 接口声明序）──
     public Unit VisitVarDecl(BoundVarDeclStmt v, Unit d) {
+        if (this._fe._ctx.Symbols.FirstUnionDeclaration != null
+            && !PackedUnion.CheckInstance(v.VarType, this._fe._gen.Diags, v.Span)) { return d; }
         UnionStorageLayout unionLayout = UnionStorageLayout.WideFor(v.VarType);
         if (unionLayout != null) {
             this._emitWideUnionLocal(v, unionLayout);

@@ -28,6 +28,18 @@ public sealed class IrGenTypeEmitter {
         IrClassDesc storage = layout.ReferenceCount > 0 || layout.Size <= 8
             ? this._opaqueUnionDesc(name, layout) : this._g._classDescB._instLayoutDesc(name);
         if (storage == null) { return; }
+        this._addUnionDesc(name, layout, storage);
+    }
+
+    internal void EmitUnionInstance(string name, Z42Type type) {
+        UnionStorageLayout layout = UnionStorageLayout.For(type);
+        if (layout == null || !layout.SupportsInlineStorage()) { return; }
+        var storage = this._opaqueUnionDesc(name, layout);
+        if (layout.ReferenceCount == 0 && layout.Size > 8) { this._addUnionCells(storage, layout); }
+        this._addUnionDesc(name, layout, storage);
+    }
+
+    private void _addUnionDesc(string name, UnionStorageLayout layout, IrClassDesc storage) {
         storage.Name = PackedUnion.StorageName(name);
         storage.Visibility = 1;
         storage.Flags2 = storage.Flags2 | 4;
@@ -48,6 +60,25 @@ public sealed class IrGenTypeEmitter {
             desc.StructRefKinds[i] = StructLeafKind.GcRef;
         }
         return desc;
+    }
+
+    private void _addUnionCells(IrClassDesc desc, UnionStorageLayout layout) {
+        int width = layout.CellWidth();
+        int count = layout.CellCount();
+        desc.Fields = new IrFieldDesc[count];
+        desc.FieldCount = count;
+        desc.StructFieldOffsets = new int[count];
+        desc.StructFieldSizes = new int[count];
+        desc.StructFieldKinds = new int[count];
+        desc.StructFieldCount = count;
+        string cellType = layout.CellTypeName();
+        for (int i = 0; i < count; i = i + 1) {
+            desc.Fields[i] = new IrFieldDesc("__union_cell_" + i.ToString(), cellType);
+            desc.StructFieldOffsets[i] = i * width;
+            desc.StructFieldSizes[i] = width;
+            desc.StructFieldKinds[i] = StructLeafKind.Prim;
+        }
+        desc.Flags2 = desc.Flags2 | 1;
     }
 
     // class / struct（rawDecl = cu.Decls[i]，带 attribute 包装；emittedPartial = 本 CU 已发 record 的 partial 名）。

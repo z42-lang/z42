@@ -90,7 +90,8 @@ public sealed class PatternEmitter : IBoundPatternVisitor<Unit, PatCtx> {
         return Unit.Value;
     }
     private void _emitUnionPattern(BoundPositionalPattern pp, PatCtx d) {
-        UnionStorageLayout layout = UnionCaseSymbol.UnionOf(pp.Type).UnionStorage;
+        UnionStorageLayout layout = UnionStorageLayout.For(pp.Type);
+        if (layout == null || !layout.SupportsInlineStorage()) { this._ctx.EndBlock(new BrTerm(d.FailL)); return; }
         TypedReg matches = this._ee._emitUnionTagMatch(d.Subj, pp.Type, layout, pp.UnionCase.Tag);
         int fieldsToMatch = 0;
         for (int i = 0; i < pp.ElemCount; i = i + 1) {

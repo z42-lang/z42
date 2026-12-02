@@ -332,6 +332,21 @@ union 按其大小和对齐直接存入结构体，复制结构体会同时复�
 
 同包非泛型类和结构体的 `private` 或 `internal` 字段也可以使用 `U[]`。这两类成员类型同样适用于自动属性，例如 `internal Result Current { get; set; }`。只读自动属性可在所属类型的构造器中赋值。`U[]` 成员默认值为 `null`，赋值及复制所属结构体时会共享数组。
 
+同一包内，闭合泛型 union 也支持构造、默认值、复制、按值传参与返回、匹配以及数组元素。不同实参产生独立的类型和布局。匹配时从被匹配值取得类型实参。
+
+```z42
+union Result<T, E> { Missing, Ok(T), Error(E) }
+
+Result<int, string> result = Result<int, string>.Ok(42);
+int value = result switch {
+    Result.Missing => 0,
+    Result.Ok(n) => n,
+    Result.Error(_) => -1,
+};
+```
+
+开放型参的 union 值以及闭合泛型 union 或其数组作为字段、自动属性，仍报告 `E0501`。
+
 泛型容器中的 union 值、包含 union 的公开或跨包签名，以及将内嵌含引用 union 的结构体用于公开声明，仍报告 `E0501`。union 的反射和 union 数组的 `GetValue`、`SetValue` 需要装箱支持。
 
 ### 运行期：switch **表达式**落空抛 `SwitchExpressionException`

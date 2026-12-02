@@ -116,7 +116,7 @@ public sealed class FunctionEmitter {
             // prim 名→prim tag / array→Ref / 其它非基本 NamedType（class·interface·func·泛型）→Unknown
             // （GetIrType 表只含 prim；体内局部值才走语义 ToIrType→class=Ref。REGT 字节实证两形态）。
             int ptag = IrType.Unknown;
-            if (pt is Z42ClassType && (pt as Z42ClassType).UnionCases != null) { ptag = this._ctx.ToIrType(pt); }
+            if (UnionCaseSymbol.UnionOf(pt) != null) { ptag = this._ctx.ToIrType(pt); }
             else if (pt is Z42ClassType) { int _pc = pt.PrimCode(); if (_pc >= 0) { ptag = PrimModel.IrTagOfCode(_pc); } }   // 内建形参（int→Z42ClassType(Int32)）按名归一到 IR 标签
             else if (pt is Z42ArrayType) { ptag = IrType.Ref; }
             this._ctx.Locals.Put(md.Params[p].Name, new TypedReg(p + paramOffset, ptag));
@@ -132,10 +132,11 @@ public sealed class FunctionEmitter {
                                       // 故 paramTypes 数组 len==totalParams 不越界）。
         if (!md.IsCtor) {
             Z42Type rt = this._symbols.ResolveTypeP(md.RetType, tp, tpc);
-            string rsn = this._blobStructNameT(rt);
-            if (rsn != "") {
+            UnionStorageLayout union = rt is Z42InstantiatedType ? UnionStorageLayout.WideFor(rt) : null;
+            string rsn = union == null ? this._blobStructNameT(rt) : "";
+            if (union != null || rsn != "") {
                 this._ctx.RetIsStruct = true;
-                this._ctx.RetStructSize = this._gen.Layouts.StructSize(rsn);
+                this._ctx.RetStructSize = union != null ? union.Size : this._gen.Layouts.StructSize(rsn);
                 this._ctx.SretReg = new TypedReg(totalParams, IrType.Ref);   // sret reg = 末尾（totalParams）
                 this._ctx.RecordReg(totalParams, IrType.Ref);
                 regCount = totalParams + 1;   // sret 占额外 reg，但不计入 SIGS param count

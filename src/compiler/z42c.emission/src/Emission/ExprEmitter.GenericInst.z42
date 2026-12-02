@@ -21,6 +21,9 @@ public sealed partial class ExprEmitter {
     // ── add-struct-value-semantics A-use：blob 值 struct 字段 access 翻转助手 ────────────
     // 某静态类型是否 blob 值 struct（多叶子复合，翻转到字节 blob 值语义）。
     internal bool _isBlobStruct(Z42Type t) {
+        if (t is Z42InstantiatedType && UnionCaseSymbol.UnionOf(t) != null) {
+            return UnionStorageLayout.WideFor(t) != null;
+        }
         Z42ClassType ct = this._receiverClassType(t);
         if (ct == null) { return false; }
         bool isBlob = this._ctx.Gen.Layouts != null && this._ctx.Gen.Layouts.IsBlobStruct(LayoutKey.OfClass(ct));
@@ -298,6 +301,7 @@ public sealed partial class ExprEmitter {
     // 数组创建与类型测试共用元素名；共享泛型体的元素携带同一套型参标记。
     internal string _arrayElemName(Z42Type elem) {
         if (PackedUnion.HasInlineStorage(elem)) {
+            this._ctx.Gen.NoteUnionInstance(elem);
             return PackedUnion.ValueStorageName(elem);
         }
         string idn = this._instIdentityName(elem);
@@ -468,7 +472,10 @@ public sealed partial class ExprEmitter {
 
     // Register the constructed identity separately from the layout used for byte offsets.
     internal string _blobAllocationName(Z42Type type, string layout) {
-        if (UnionStorageLayout.WideFor(type) != null) { return PackedUnion.StorageName(layout); }
+        if (UnionStorageLayout.WideFor(type) != null) {
+            this._ctx.Gen.NoteUnionInstance(type);
+            return PackedUnion.ValueStorageName(type);
+        }
         string identity = this._instIdentityName(type);
         return this._ctx.QualifyLayout(identity == "" ? layout : identity);
     }
@@ -482,6 +489,7 @@ public sealed partial class ExprEmitter {
     // 与 `_copyRegion` 深拷）；③ `_copyStructOut` 等按名取布局处。
     // 不命中闸门（非实例化 / 无 blob struct 实参）→ 仍是裸名，**逐字节不变**。
     internal string _blobStructName(Z42Type t) {
+        if (t is Z42InstantiatedType && UnionCaseSymbol.UnionOf(t) != null) { return LayoutKey.Of(t); }
         string inst = this._instLayoutName(t);
         if (inst != "") { return inst; }
         Z42ClassType rc = this._receiverClassType(t);

@@ -76,10 +76,18 @@ public sealed class UnionStorageLayout {
         }
     }
 
-    public static UnionStorageLayout WideFor(Z42Type type) {
+    public static UnionStorageLayout For(Z42Type type) {
         Z42ClassType owner = UnionCaseSymbol.UnionOf(type);
-        if (owner == null || owner.UnionStorage == null || owner.UnionStorage.Size <= 8) { return null; }
-        return owner.UnionStorage;
+        if (owner == null) { return null; }
+        var instance = type as Z42InstantiatedType;
+        if (instance == null) { return owner.UnionStorage; }
+        if (owner.SpecializedUnionLayouts == null) { return null; }
+        return owner.SpecializedUnionLayouts.BuildClosed(instance);
+    }
+
+    public static UnionStorageLayout WideFor(Z42Type type) {
+        UnionStorageLayout layout = UnionStorageLayout.For(type);
+        return layout == null || layout.Size <= 8 ? null : layout;
     }
 
     // Packed values use a register. For a wide value, the cell width divides

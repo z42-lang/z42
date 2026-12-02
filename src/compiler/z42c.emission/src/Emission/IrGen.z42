@@ -33,6 +33,7 @@ public sealed class IrGen {
     // 挂在 IrGen 而非 EmitContext：后者是**每方法**一个，这里要的是**每编译单元**的集合。
     // 不用全局静态：z42c 是多线程编译，静态可变集合有竞态。
     public StrMap InstLayouts;
+    private StrMap _unionInstances;
     // 本包泛型 struct/class 的定义声明（短名 → 原始 Decl），供实例化特化时重发其成员。
     public StrMap GenericDecls;
     // complete-generic-instantiation S1：**泛型体的单调化**。
@@ -161,6 +162,13 @@ public sealed class IrGen {
     private bool _isLocalInstDef(string instName) {
         Z42ClassType owner = this.Layouts != null ? this.Layouts.OwnerOf(instName) : null;
         return this.LocalClasses.Has(owner);
+    }
+
+    internal void NoteUnionInstance(Z42Type type) {
+        if (!(type is Z42InstantiatedType)) { return; }
+        if (this._unionInstances == null) { this._unionInstances = new StrMap(); }
+        string key = LayoutKey.Of(type);
+        this._unionInstances.Put(key, type);
     }
 
     public void NoteInstName(string instName) {
@@ -374,6 +382,11 @@ public sealed class IrGen {
             // 上限：工作项理应有限（来自源码中出现的调用×实参组合），但递归泛型能让类型实参
             // 逐层加深而无限产生新项 ⇒ 报 E0503 并停下，不让编译器 100% CPU 不返回。
             if (SpecializationGuard.Exceeded(this, cu, specDone)) { break; }
+        }
+        if (this._unionInstances != null) {
+            foreach (var key in this._unionInstances.Keys()) {
+                types.EmitUnionInstance(key, this._unionInstances.Get(key) as Z42Type);
+            }
         }
         IrFunction[] funcs = sink.Funcs; int fc = sink.Fc;
         IrClassDesc[] classes = sink.Classes; int cc = sink.Cc;

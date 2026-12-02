@@ -1,0 +1,77 @@
+namespace ClosedGenericUnion;
+
+union Result<T, E> { Missing, Value(T), Error(E) }
+union Envelope<T> { Empty, Part(Result<int, T>) }
+union Tree<T> { Empty, Children(Tree<T>[]) }
+
+class Item {
+    internal int Id;
+    internal Item(int id) { Id = id; }
+}
+
+Result<int, int> Advance(Result<int, int> value) {
+    return value switch {
+        Result.Missing => Result<int, int>.Missing,
+        Result.Value(n) => Result<int, int>.Value(n + 1),
+        Result.Error(e) => Result<int, int>.Error(e)
+    };
+}
+
+Result<long, long> MakeWide(long n) => Result<long, long>.Value(n);
+
+class Reader {
+    internal Envelope<Item> Copy(Envelope<Item> value) => value;
+}
+
+WeakHandle Fill(Envelope<Item>[] entries) {
+    var item = new Item(73);
+    entries[0] = new Reader().Copy(Envelope<Item>.Part(Result<int, Item>.Error(item)));
+    return WeakHandle.MakeWeak(item);
+}
+
+int Read(Envelope<Item> value) {
+    return value switch {
+        Envelope.Empty => 0,
+        Envelope.Part(Result.Missing) => 0,
+        Envelope.Part(Result.Value(n)) => n,
+        Envelope.Part(Result.Error(item)) => item.Id
+    };
+}
+
+void RequireStored(Envelope<Item>[] entries, WeakHandle weak) {
+    Assert.Equal(73, Read(entries[1]));
+    Assert.True(WeakHandle.Upgrade(weak) != null);
+}
+
+void Main() {
+    var scalar = Result<int, int>.Value(41);
+    var changed = Advance(scalar);
+    Assert.True(scalar is Result.Value(41));
+    Assert.True(changed is Result.Value(42));
+    Assert.True(default(Result<int, string>) is Result.Missing);
+
+    var wide = MakeWide(0x100000000L);
+    var wideCopy = wide;
+    wide = Result<long, long>.Error(7L);
+    Assert.True(wideCopy is Result.Value(0x100000000L));
+    Assert.True(wide is Result.Error(7L));
+
+    var scalars = new Result<int, int>[] { scalar, changed };
+    Assert.True(scalars[1] is Result.Value(42));
+    scalars[0] = scalars[1];
+    Assert.True(scalars[0] is Result.Value(42));
+
+    var tree = Tree<int>.Children(new Tree<int>[] { Tree<int>.Empty });
+    if (tree is Tree.Children(children)) { Assert.True(children[0] is Tree.Empty); }
+    else { Assert.True(false); }
+
+    var entries = new Envelope<Item>[2];
+    var weak = Fill(entries);
+    Array.CopyRange(entries, 0, entries, 1, 1);
+    entries[0] = Envelope<Item>.Empty;
+    GC.ForceCollect();
+    RequireStored(entries, weak);
+    entries[1] = Envelope<Item>.Empty;
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(weak) == null);
+}

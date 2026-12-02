@@ -94,8 +94,18 @@ void test_layout_is_keyed_by_qualified_type_identity() {
 }
 
 [Test]
-void test_open_generic_layouts_remain_unspecialized() {
-    var symbols = collect("union Box<T> { Empty, Item(T) } union Wrap { Item(Box<int>) }");
+void test_closed_payloads_have_independent_layouts() {
+    var symbols = collect("union Box<T> { Empty, Item(T) } "
+        + "union Wrap { A(Box<int>), B(Box<string>), C(Box<Box<int>>) }");
     Assert.True(layout(symbols, "Box") == null);
-    Assert.True(layout(symbols, "Wrap") == null);
+    var wrap = layout(symbols, "Wrap");
+    var scalar = wrap.Cases[0].Fields[0].Nested;
+    var reference = wrap.Cases[1].Fields[0].Nested;
+    var nested = wrap.Cases[2].Fields[0].Nested;
+    Assert.Equal(8, scalar.Size);
+    Assert.Equal(0, scalar.ReferenceCount);
+    Assert.Equal(16, reference.Size);
+    Assert.Equal(1, reference.ReferenceCount);
+    Assert.Equal(12, nested.Size);
+    Assert.True(nested.Cases[1].Fields[0].Nested == scalar);
 }

@@ -62,6 +62,10 @@ public sealed partial class StubCollector {
                 string fqn = SymbolTable.QualOf(scoped.ScopeNs, this._unionKey(scoped, decl));
                 Z42ClassType owner = table.ClassesByFqn.Get(fqn) as Z42ClassType;
                 if (owner == null || owner.UnionCases == null) { continue; }
+                if (owner.GenericParamCount > 0) {
+                    owner.SpecializedUnionLayouts = builder;
+                    continue;
+                }
                 owner.UnionStorage = builder.Build(owner);
                 if (builder.Error != "") {
                     this._sc.Diags.Error(DiagnosticCodes.InvalidUnionLayout, builder.Error, decl.Span);
