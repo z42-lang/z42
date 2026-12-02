@@ -1,5 +1,6 @@
 namespace ClosedGenericUnion;
 
+union Result<T> { Single(T) }
 union Result<T, E> { Missing, Value(T), Error(E) }
 union Envelope<T> { Empty, Part(Result<int, T>) }
 union Tree<T> { Empty, Children(Tree<T>[]) }
@@ -44,6 +45,9 @@ void RequireStored(Envelope<Item>[] entries, WeakHandle weak) {
 }
 
 void Main() {
+    var single = Result<int>.Single(43);
+    Assert.True(single is Result.Single(43));
+
     var scalar = Result<int, int>.Value(41);
     var changed = Advance(scalar);
     Assert.True(scalar is Result.Value(41));

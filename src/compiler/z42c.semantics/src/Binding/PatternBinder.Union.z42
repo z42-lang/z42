@@ -12,7 +12,12 @@ public sealed partial class PatternBinder {
         int dot = name.Name.LastIndexOf('.');
         if (dot < 0) { return null; }
         string qualifier = name.Name.Substring(0, dot);
-        Z42ClassType owner = env.Symbols.GetClass(qualifier);
+        Z42ClassType subjectUnion = UnionCaseSymbol.UnionOf(subject);
+        Z42ClassType owner = null;
+        if (subjectUnion != null && subjectUnion.HasArityMangle) {
+            owner = env.Symbols.GetClass(qualifier + "$" + subjectUnion.GenericParamCount.ToString());
+        }
+        if (owner == null) { owner = env.Symbols.GetClass(qualifier); }
         if (owner == null || owner.UnionCases == null) { return null; }
 
         this._tc._chkStaticOwnerQualified(env.Symbols, owner, qualifier, span);
@@ -25,7 +30,7 @@ public sealed partial class PatternBinder {
             return new BoundWildcardPattern(span);
         }
         if (subject is Z42ErrorType) { return new BoundWildcardPattern(span); }
-        if (UnionCaseSymbol.UnionOf(subject) != owner) {
+        if (subjectUnion != owner) {
             this._tc._diags.Error(DiagnosticCodes.TypeMismatch,
                 "union case `" + name.Name + "` cannot match a value of type `" + subject.Name() + "`", span);
             return new BoundWildcardPattern(span);
