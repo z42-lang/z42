@@ -999,9 +999,11 @@ MethodInfo _retainOnlyClosedMember(string packagePath) {
     Assembly assembly = context.Load(packagePath);
     Type argument = assembly.GetTypes()[0];
     Type owner = typeof(DeclaringOwner).MakeGenericType(argument);
-    MethodInfo method = owner.GetMethods()[0];
     context.Unload();
-    return method;
+    foreach (MethodInfo method in owner.GetMethods()) {
+        if (method.Name == "Method") { return method; }
+    }
+    throw new InvalidOperationException("Missing closed method");
 }
 
 [Test]
@@ -1022,5 +1024,9 @@ void test_closed_declaring_type_can_be_rebuilt_after_gc() {
     Type argument = declaring.GetGenericArguments()[0];
     Assert.Equal("DeclaringOwnerPlugin.Argument", argument.FullName);
     Assert.True(argument.IsCollectible);
-    Assert.True(declaring.GetMethods()[0] == method);
+    bool found = false;
+    foreach (MethodInfo candidate in declaring.GetMethods()) {
+        if (candidate == method) { found = true; }
+    }
+    Assert.True(found);
 }
