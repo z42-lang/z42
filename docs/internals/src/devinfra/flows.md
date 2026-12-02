@@ -107,6 +107,7 @@ xtask flow plan --event-file "$GITHUB_EVENT_PATH" \
 | 发布归档与索引实现、归档自检 | 四平台种子 SDK 执行 `check release-archives`，覆盖所有 RID / workload 归档与真实解包；生产归档仍保留发布义务，选中 SDK 时由 SDK 验证覆盖 |
 | 私有标准库测试 | 准备工具链，仅执行所属包；不测性能 |
 | 私有 benchmark | 仅所属性能类别；不自动选择正确性 job |
+| 标准库实现文件 | 按依赖选标准库单元与 micro；保留宿主、编译器和整程序性能验证 |
 | Android / iOS / wasm 执行器 | 仅对应平台编译与 smoke；共享设备实现仍保留全部平台契约 |
 | VM / 编译器 / 标准库生产源 | 正确性消费者与对应性能类别；VM 生产源保留完整运行时和平台契约 |
 | 无法识别的输入 | 完整策略，不以“脚本文件”作为自动免测依据 |
@@ -115,7 +116,11 @@ xtask flow plan --event-file "$GITHUB_EVENT_PATH" \
 
 宿主 job 在本机准备工具链；`host-validation` 不额外申请供分片 / 编译器消费者下载的共享工具链产物。仅宿主验证的计划不会启动无消费者的 `compile-toolchain`，发布所需的准备仍由累计发布策略保留。
 
-`test stdlib --plan <文件>` 和 `bench stdlib --plan <文件>` 在计划绑定的工作树中保留 `{owner}`，并与分片取交集；不会把单包选择扩大成全库。A/B 的 base、head 是不同工作树，各自在本树捕获完整的已选性能类别，不向另一棵树套用提交绑定的计划。
+标准库实现文件的 CI 单元与 micro 选择使用标准库 workspace 的生产依赖图，取改动包和传递反向依赖。
+开发目标也可以直接引用已安装的包，因此保留清单或源码引用这些包的工程，以及依赖无法由该图限定的编译器域工程。
+混合改动取并集。核心库、测试框架、清单变更、缺失基线或无法确认命名空间时保留全量。
+
+`test stdlib --plan <文件>` 和 `bench stdlib --plan <文件>` 在计划绑定的工作树中保留 `{owner}`，并与分片取交集。micro A/B 向 base、head 分别传递同一组已验证的包名。
 
 事件名与待验证提交来自 GitHub 环境。PR 从实际测试的合并提交读取两个 parent，验证第二个 parent 等于事件的 PR head SHA，再以第一个 parent 为基线。事件中的 base SHA 可能落后于合并提交，不能据此计算 PR 改动。浅克隆直接读取 commit 的 parent 头，再获取对应的不可变基线。push 默认使用 before SHA；main CI 通过 `ci main-scope` 取得最近成功的 main push CI，并以 `--base` 注入累计验证基线。`--event-file` 仅在 push 上允许覆盖 base，PR 基线不能被显式参数绕过。
 首次 push、无法获取或验证基线时回退全量并打印原因；schedule / workflow_dispatch 使用全量策略。Bench 通过 `ci bench-scope --event-file` 复用同一规划器，输出 `base_sha` 供 A/B checkout、工具链构建与改动判断统一使用；无法建立比较基线时直接报错，避免比较错误的两棵树。
