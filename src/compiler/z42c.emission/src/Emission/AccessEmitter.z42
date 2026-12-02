@@ -739,9 +739,9 @@ public sealed partial class AccessEmitter {
     // 从 srcBase@srcOff 处复制出一个 struct 值副本到新分配的 blob，返回其句柄（complete-struct：模式嵌套
     // struct 字段读复用——把子 struct 字段作独立值副本产出供递归子模式解构，非别名）。
     internal TypedReg _copyStructOut(TypedReg srcBase, string srcRoot, int[] srcPath, string structName, Z42Type fieldType = null) {
-        Z42ClassType owner = this._ctx.Gen.Layouts.OwnerOf(structName);
-        if (owner != null && owner.UnionCases != null) {
-            return this._readStructUnion(srcBase, srcRoot, srcPath, owner);
+        Z42Type union = this._ctx.Gen.Layouts.UnionTypeOf(structName);
+        if (union != null) {
+            return this._readStructUnion(srcBase, srcRoot, srcPath, union);
         }
         StructLayout layouts = this._ctx.Gen.Layouts;
         int size = layouts.StructSize(structName);
@@ -777,10 +777,10 @@ public sealed partial class AccessEmitter {
     // 此前两边各自烘一个和，谁也说不出自己算的是哪个基准；现在各带各的根类型名。
     internal void _copyRegion(TypedReg srcBase, string srcRoot, int[] srcPath,
                               TypedReg dstBase, string dstRoot, int[] dstPath, string structName) {
-        Z42ClassType owner = this._ctx.Gen.Layouts.OwnerOf(structName);
-        if (owner != null && owner.UnionCases != null) {
-            TypedReg value = srcPath.Length == 0 ? srcBase : this._readStructUnion(srcBase, srcRoot, srcPath, owner);
-            this._writeStructUnion(dstBase, dstRoot, dstPath, owner, value);
+        Z42Type union = this._ctx.Gen.Layouts.UnionTypeOf(structName);
+        if (union != null) {
+            TypedReg value = srcPath.Length == 0 ? srcBase : this._readStructUnion(srcBase, srcRoot, srcPath, union);
+            this._writeStructUnion(dstBase, dstRoot, dstPath, union, value);
             return;
         }
         StructLayoutInfo li = this._ctx.Gen.Layouts.LayoutOf(structName);

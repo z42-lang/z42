@@ -9,6 +9,7 @@ using Z42.IR;   // StrMap
 public sealed partial class StructLayout {
     // 某类型名是不是 struct（值类型）。
     public bool IsStructType(string typeName) {
+        if (this._memberUnions != null && this._memberUnions.ContainsKey(typeName)) { return true; }
         if (this._hasClosedUnionLayouts && this._cache.ContainsKey(typeName)) { return true; }
         // generic-struct-erased-slot-value-copy：实例化名（`Pair<P2,int>`）按**基名**判定是不是 struct
         // ——`_defs` 只存定义。基名是 struct ⇒ 其任何实例化也是 struct。

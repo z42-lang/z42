@@ -161,7 +161,7 @@ public sealed class IrGen {
     // 实例化名的泛型定义是否本包声明：布局表知道算出这份布局的类（`OwnerOf`），按它的 FQN 判。
     private bool _isLocalInstDef(string instName) {
         Z42ClassType owner = this.Layouts != null ? this.Layouts.OwnerOf(instName) : null;
-        return this.LocalClasses.Has(owner);
+        return owner != null && owner.UnionCases == null && this.LocalClasses.Has(owner);
     }
 
     internal void NoteUnionInstance(Z42Type type, UnionStorageLayout layout = null) {
