@@ -12,7 +12,7 @@ public class MemberInfo {
     public string Name;
 
     /// VM 分配的成员身份。手工构造的对象没有 handle。
-    private long __handle;
+    protected readonly long __handle;
     // 闭合声明类型及其类型实参随成员存活。
     private Std.Type __declaringType;
 

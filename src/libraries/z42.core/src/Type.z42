@@ -49,13 +49,22 @@ public sealed class Type : MemberInfo, IEquatable {
     public extern string FullName { get; }
 
     /// 比较运行时类型身份（两侧皆 null 时相等）。
-    public static bool operator ==(Type a, Type b) { return MemberInfo.SameHandle(a, b); }
+    public static bool operator ==(Type a, Type b) {
+        if ((object)a == (object)b) { return true; }
+        return MemberInfo.SameHandle(a, b);
+    }
 
     /// 判断运行时类型身份是否不同。
-    public static bool operator !=(Type a, Type b) { return !MemberInfo.SameHandle(a, b); }
+    public static bool operator !=(Type a, Type b) {
+        if ((object)a == (object)b) { return false; }
+        return !MemberInfo.SameHandle(a, b);
+    }
 
     /// 比较同类 Type 的运行时身份。
-    public bool Equals(Type other) { return MemberInfo.SameHandle(this, other); }
+    public bool Equals(Type other) {
+        if ((object)this == (object)other) { return true; }
+        return MemberInfo.SameHandle(this, other);
+    }
 
     /// 返回直接基类。
     ///

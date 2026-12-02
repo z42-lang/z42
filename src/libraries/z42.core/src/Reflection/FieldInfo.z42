@@ -24,8 +24,14 @@ public class FieldInfo : MemberInfo {
     /// 声明为 private。`protected` 字段两者皆 false（镜像 C#）。
     public bool IsPrivate;
 
-    public static bool operator ==(FieldInfo a, FieldInfo b) { return MemberInfo.SameHandle(a, b); }
-    public static bool operator !=(FieldInfo a, FieldInfo b) { return !MemberInfo.SameHandle(a, b); }
+    public static bool operator ==(FieldInfo a, FieldInfo b) {
+        if ((object)a == null) { return (object)b == null; }
+        if ((object)b == null) { return false; }
+        long handle = a.__handle;
+        if (handle == 0) { return (object)a == (object)b; }
+        return handle == b.__handle;
+    }
+    public static bool operator !=(FieldInfo a, FieldInfo b) { return !(a == b); }
 
     /// 覆写：字段的成员种类。
     public override MemberTypes MemberType { get { return MemberTypes.Field; } }
