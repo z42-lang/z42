@@ -840,7 +840,9 @@ fn lazy_load_uses_registered_fusion_input_source_at_preparation() {
         FusionInputs { no_fusion: true, no_typed_fusion: false, fusion_debug: false }
     }
 
-    let mut loader = LazyLoader::with_fusion_inputs(vec![], 0, vec![], vec![], inputs);
+    let mut loader = LazyLoader::with_fusion_inputs(
+        vec![], 0, vec![], vec![], FusionInputSource::Deferred(inputs),
+    );
     let fs = Arc::new(MemoryFs::new());
     loader.set_vfs(fs.clone());
     assert!(loader.load_module_from_path("missing.zbc").is_err());

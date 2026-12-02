@@ -12,7 +12,7 @@
 | `wiring.rs` | Core 构造后连接 GC、上下文回收和观察回调，登记进程注册表，调用 `threads` 登记 VM 根 |
 | `registry.rs` | 进程内活 Core 的注册表：登记时淘汰已销毁项，崩溃报告在信号处理里以 `try_lock` 遍历，诊断工具取快照 |
 | `program.rs` | 程序会话、入口选择与首次调用准备 |
-| `app_state.rs` | 每 VM 应用参数及其快照 |
+| `app_state.rs` | 每 VM 的应用参数、解析后的旋钮和属性 |
 | `assembly.rs` | 已加载程序的统一准备顺序、内部组件输入和失败发布边界 |
 | `defaults.rs` | 捕获默认配置、准备 Core 与上下文输入 |
 | `extensions.rs` | 创建前登记并冻结的扩展状态及逆序释放 |

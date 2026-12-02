@@ -40,7 +40,7 @@ pub(crate) fn freeze(extensions: VmExtensions) -> ExtensionState {
 
 pub(crate) fn report_on_exit(ctx: &VmContext) {
     crate::diagnostics::report_on_exit(ctx, || {
-        let config = crate::config::runtime_config();
+        let config = crate::vm::app_state::runtime_config(ctx);
         (&config.sample_out, config.trace_out.as_deref())
     });
 }
@@ -95,6 +95,8 @@ impl VmContext {
             crate::components::api::engine_registry(),
             freeze,
             Default::default(),
+            crate::config::runtime_config().vm_config(),
+            crate::loader::FUSION_INPUTS,
         )
     }
 
@@ -181,16 +183,17 @@ fn run_isolated(path: &str, entry: Option<&str>, libs: Option<PathBuf>, vfs: &Ar
     let program = LoadedProgram::load_file_with_package_search(
         path,
         search,
+        None,
         LoadOptions { mode: crate::zpkg::ExecMode::Interp, vfs: Arc::clone(vfs), ..Default::default() },
     )?;
     program.run_with_exit_report(|| program.run_entry(entry))
 }
 
-/// Read and apply the entry program's configuration before VM assembly.
-pub(crate) fn install_resolved_app_config(
+/// Resolve the entry program's settings for the VM being assembled.
+pub(crate) fn resolve_app_config(
     name: &str,
     resolver: &dyn crate::loader::FileResolver,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<crate::vm::app_state::Settings> {
     let path = std::path::Path::new(name).with_extension("runtimeconfig.toml");
     let sidecar_name = path.to_str().ok_or_else(|| anyhow::anyhow!("invalid runtimeconfig name"))?;
     let (app, props) = match resolver.resolve(sidecar_name, crate::loader::FileKind::RuntimeConfig)? {
@@ -211,6 +214,5 @@ pub(crate) fn install_resolved_app_config(
     let (config, resolution) =
         crate::config::RuntimeConfig::resolve_with(&getenv, &inputs, &crate::config::BuildCtx::current());
     resolution.into_result(false).map_err(anyhow::Error::msg)?;
-    let _ = crate::config::init_runtime_config(config.with_app_properties(props));
-    Ok(())
+    Ok(crate::vm::app_state::Settings { runtime: Some(config), properties: props })
 }

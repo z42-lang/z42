@@ -257,7 +257,8 @@ Z42HostStatus z42_host_set_stderr_sink(Z42HostRef host, Z42WriteSink sink, void*
 写入成功后返回 `Z42_FILE_FOUND`，找不到返回 `Z42_FILE_NOT_FOUND`，读取或写入失败返回 `Z42_FILE_ERROR`。
 回调负责来源及搜索顺序。回调报告缺失时，该文件保持未解析。读取失败或无效字节会使当前加载失败。
 
-应用侧车在程序准备前读取。现有进程级 RuntimeConfig 只应用一次。
+每次按名称加载程序都会在装配前读取对应的应用侧车。侧车的 `[runtime]` 和 `[properties]` 属于这次创建的 VM，并由它的 worker 共享。
+环境变量和用户配置保持优先级。应由宿主决定的执行模式、原生加载策略与启动来源由宿主设置。
 应用以 packed `.zpkg` 部署。Runtime 按包内 `DEPS` 指定的精确文件名请求依赖。
 应用运行期间显式加载 packed 包时，该包声明的依赖也由同一文件回调提供。
 缺失的可选依赖仍可按原有延迟加载行为诊断。
@@ -273,7 +274,7 @@ Z42HostStatus z42_host_run_app(Z42HostRef host, const char* name,
 
 初始化时注册 `file_resolver`，再以逻辑文件名启动 packed 应用，例如 `app.zpkg`。同一回调会收到应用包、可选的 `app.runtimeconfig.toml` 与包内 `DEPS` 的请求。应用入口由包指定，也可通过 `entry` 覆盖。参数经 `GetCommandLineArgs()` 交付给应用。
 
-运行使用当前会话的执行模式和输出回调。原生 VM 在配置的线程栈上同步执行。Wasm 在调用线程上执行。返回 `Z42HostStatus`，失败详情通过 `z42_host_last_error` 获取。每次启动创建一个程序，返回时释放该程序。应用可再次使用该会话，最后调用 `z42_host_shutdown`。
+运行使用当前会话的执行模式和输出回调。原生 VM 在该应用的 `thread-stack-bytes` 指定的线程栈上同步执行。Wasm 在调用线程上执行。返回 `Z42HostStatus`，失败详情通过 `z42_host_last_error` 获取。每次启动创建一个程序，返回时释放该程序。应用可再次使用该会话，最后调用 `z42_host_shutdown`。
 
 ---
 

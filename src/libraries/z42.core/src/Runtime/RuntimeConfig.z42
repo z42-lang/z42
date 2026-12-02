@@ -2,9 +2,9 @@ namespace Std.Runtime;
 
 /// 运行时设置的**只读**查询面。
 ///
-/// z42vm 把每个旋钮按固定优先级链解析一次，boot 后冻结：`cli (--set / --mode)` >
+/// 每个 VM 在装配时捕获解析后的设置。旋钮按固定优先级链解析：`cli (--set / --mode)` >
 /// `env (Z42_*)` > `用户配置 (Z42_CONFIG)` > `应用侧车 (Z42_APP_CONFIG)` > `内置默认`。
-/// 本类给解析后的生效值与来源。**没有 setter**（boot 后物理不可变）；运行期可调的能力
+/// 本类给当前 VM 的生效值与来源。运行期可调的能力
 /// 走专门 API（`Std.GC`）。
 public static class RuntimeConfig {
     /// 旋钮的生效值（如 "stw"）。

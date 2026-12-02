@@ -80,11 +80,9 @@ Loader 先处理已链接来源。只有运行时装入获得许可后才借用�
 的线程级形态；载荷身份词汇 `ContextId` / `AssemblyId` 由 `object::identity` 拥有，loader 经再导出保持注册表路径。
 `TypeDesc.id` 的 TypeId 仍指 metadata（见缺口表）。
 
-进程级 `runtime_config()` 的消费面已分类钉死：CLI/启动与 host 运行策略（进程语义）、config 自身、
-loader 的融合输入与 native 路径默认（文档钦定的进程装载策略）、corelib 的 `__cfg_*` / 应用属性
-（托管查询面）为合法进程级读取；`vm/defaults` 默认构造按进程快照捕获（每 VM 模型的正确形态）；
-后端生产读取为零。原最后一个裸读取点（worker 线程栈尺寸在 spawn 时查进程配置）改为 `VmConfig`
-构造时捕获进 `VmCore::vm_thread_stack_size`，spawn 只读快照。
+进程级 `runtime_config()` 为 CLI 及无应用来源的低级调用提供默认设置。嵌入式应用通过文件回调解析自己的配置，
+VM 装配将其转换为 GC、JIT、融合和采样输入。托管查询和应用属性借用随 Core 冻结的设置，主运行线程与 worker
+使用 `VmCore::vm_thread_stack_size`。原生加载输入由宿主提供。
 
 token 家族已整族下移 object：`define_token!` 家族（TypeId / FnId / StaticFieldId / BuiltinId /
 TypeKeyCell / `alloc_type_id_block`，零 crate 依赖）从 `metadata/ids/tokens.rs` 迁至
@@ -150,7 +148,7 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 | 一个包的注册编排分散 | `loader/package`、`loader/program.rs`、`vm/assembly.rs`、`loader/runtime_modules.rs`、`loader/lazy`、`metadata/state.rs`、`exec/init.rs`（`register_cctor_of`） | 注册次序没有单一所有者。目标：一个注册漏斗，cctor 登记随描述符 |
 | 内联缓存的填充在 exec | 声明、整体失效和链遍历都在 metadata（`ThreadRuntimeState::invalidate_all`、`metadata::types::chain_reaches`，exec 只传解析器），判定结果的记忆由 `exec/ops/cast.rs`、`exec/ops/object/array.rs` 填 | 判定与记忆不在同一模块。目标：记忆归 `metadata::dispatch`，exec 只传解析器 |
 | 托管异常走旁路通道 | 反射与原生调用先 `exec().set_pending_thrown(..)` 再 `bail!` 魔法串（`corelib/core/reflection/invoke.rs`、`interop/native_call.rs`、`exec/ops/stringify.rs`）；`BuiltinError::Legacy` 把内部错误降成 `Std.Exception` | 隐式的线程局部通道横跨三个模块。目标：`Err(BuiltinError::Thrown(..))`，退役 `Legacy` 与 `reentry` |
-| 组合根分散且成环 | `composition.rs`、`vm/defaults.rs`、`vm/mod.rs`、`vm/wiring.rs`、`vm/assembly.rs` 各有一段构造；`vm` 反向引用 `composition`；每次 load 都调 `init_runtime_config` 并丢弃错误 | 构造与析构次序没有单一所有者。目标：构造入口归 vm，进程配置在会话建立时安装一次 |
+| 组合根分散且成环 | `composition.rs`、`vm/defaults.rs`、`vm/mod.rs`、`vm/wiring.rs`、`vm/assembly.rs` 各有一段构造；`vm` 反向引用 `composition` | 构造与析构次序没有单一所有者。目标：构造入口归 vm |
 | mutator 挂接没有 RAII | `vm/mod.rs` 里 `register_context` 与 `attach_mutator` 是两次调用；`threads/state.rs` 的 `VmContextPtr` 手写 `Send` / `Sync` | 目标：一个守卫完成注册、挂接与撤销 |
 | 编译器发射的 VM 语义 builtin 住在 corelib | `corelib/core/union_frame.rs`、`corelib/core/convert.rs` 里的 `__union_*`、`__box_*` 转发回 `exec::ops` | 调用路径多绕一层 builtin 表。目标：归 exec 自有的描述符模块 |
 | 测试门面进入生产代码 | 解释器经 `#[path]` 编进核心 crate（`lib.rs`），`z42_test_facade`；`components/backends.rs` 的 `cfg(test)` 枚举变体与 `registry()` 预注册 | 单测走的不是生产装配路径。目标：解释器采用 JIT 的测试配方后删除门面 |

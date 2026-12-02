@@ -1898,8 +1898,6 @@ fn app_properties_are_not_knobs() {
     // 而不是悄悄变成一个属性。
     assert!(knob_by_key("my-own-thing").is_none());
     assert!(knob_by_env_name("properties").is_none());
-    // 也不占 RuntimeConfig 的解析链：默认构造时为空。
-    assert!(RuntimeConfig::default().app_properties.is_none());
 }
 
 // ── add-bounded-nursery  ─────────────────────────────────────────

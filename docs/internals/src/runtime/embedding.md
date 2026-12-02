@@ -107,7 +107,8 @@ Rust 和 C 两个适配层共用 `session.rs` 的会话操作。会话持有配�
 
 `loader::FileResolver` 是宿主提供启动文件的契约。C 适配层用借用 writer 将字节同步交付给 loader，
 Rust 和 Wasm 共用同一个 trait。启动先读可选运行配置，再沿 ZPKG 的 `DEPS.file` 遍历依赖。一个加载单元内按精确文件名去重，
-包的命名空间用于符号查找。
+包的命名空间用于符号查找。解析得到的旋钮和应用属性随 VM 装配冻结，包定义仍可通过会话缓存共享。
+加载器按所属设置准备融合侧表，worker 读同一 VM 的配置。
 嵌入宿主在回调里选择启动文件来源。应用执行期间的文件操作继续通过 VFS。独立 CLI 使用显式 VFS 与搜索目录加载文件。
 从文件系统准备惰性候选时，ZPKG 的显式依赖同样按 `DEPS.file` 查找。缺少依赖文件时该依赖保持未解析，
 即使搜索目录里有声明相同命名空间的包。
@@ -220,7 +221,7 @@ facade 的 API 细节由各平台自己定，这里只规定最小语义契约�
   跑同目录下的 `app.zpkg` + `./libs`，`z42 publish --self-contained` 直接拷它，发布时不编译。
 
 `z42_host_run_app` 和 `Host::run_app` 在调用线程收集启动包与配置，再执行 VM。目录与资源的检索只发生在宿主回调中。
-C 入口在启动 VM 线程前解析进程配置，专用栈大小取 `thread-stack-bytes`，默认 16 MiB。
+C 入口从已装配程序取得 `thread-stack-bytes`，默认 16 MiB。程序主线程和 worker 使用所属 VM 的栈尺寸。
 `z42_host_run_app` 在 native 平台上 spawn 一条
 `z42-embedded-run` 线程再 join。原因：解释器在 native 调用栈上递归（一次 z42 调用一个 native 帧），
 而 Android 的 `AndroidJUnitRunner` 和 iOS XCTest 的线程栈只有 ~512 KB–1 MB，

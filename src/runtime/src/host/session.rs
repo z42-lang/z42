@@ -222,7 +222,7 @@ pub(super) fn run_app(
     program.set_program_args(arguments)
         .map_err(|error| Failure::new(Status::Internal, format!("{error:#}")))?;
 
-    let stack = crate::config::runtime_config().vm_thread_stack_size();
+    let stack = program.thread_stack_size();
     match crate::pal::thread::run_with_stack("z42-embedded-run", stack, move || {
         read()?.session(token)?;
         program.run_with_exit_report(|| {

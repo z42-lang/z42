@@ -17,7 +17,6 @@ pub(crate) struct ComponentInputs {
 pub(crate) struct AssemblyOptions<'a> {
     pub native: crate::loader::NativeLoading,
     pub mode: crate::zpkg::ExecMode,
-    pub jit_config: crate::exec::JitConfig,
     pub components: &'a ComponentInputs,
     pub freeze_extensions: fn(crate::vm::VmExtensions) -> crate::vm::ExtensionState,
 }
@@ -30,6 +29,7 @@ pub(crate) fn build(
     options: AssemblyOptions<'_>,
     initial_events: Vec<(String, Option<u64>)>,
 ) -> Result<Pin<Box<VmContext>>> {
+    let jit_config = inputs.settings.runtime().jit_config();
     let ctx = build_context(module, inputs, options.freeze_extensions)?;
     ctx.loader().configure_native(options.native)?;
     if let Some(module) = ctx.module() {
@@ -37,7 +37,7 @@ pub(crate) fn build(
     }
     crate::components::api::prepare_program(
         &ctx, options.mode, &options.components.components, &options.components.backends,
-        &options.components.profiler, &options.jit_config,
+        &options.components.profiler, &jit_config,
     )?;
     crate::diagnostics::prepare_sampling(&ctx)?;
     let events = ctx.core().diagnostics().module_loads();
@@ -51,6 +51,7 @@ pub(crate) fn build(
 pub(crate) struct ProgramInputs {
     pub vfs: std::sync::Arc<dyn crate::pal::fs::Vfs>,
     pub packages: crate::loader::StartupPackages,
+    pub settings: super::app_state::Settings,
     /// The loading host's output sinks; empty for the CLI and the bare constructors.
     pub host_sinks: crate::pal::console::HostSinks,
 }
@@ -66,13 +67,18 @@ fn build_context(mut module: Module, inputs: ProgramInputs,
     }
 
     let string_pool_len = module.string_pool.len();
+    let vm_config = inputs.settings.runtime().vm_config();
+    let mut extensions = crate::vm::VmExtensions::new();
+    inputs.settings.install(&mut extensions)?;
     let ctx = super::defaults::construct(
         Some(module),
         inputs.vfs,
-        Default::default(),
+        extensions,
         crate::exec::EngineRegistry::new(None),
         freeze_extensions,
         inputs.host_sinks,
+        vm_config,
+        inputs.packages.fusion,
     );
     // Entry types register initialization facts before any use. The lazy loader
     // does the same when additional types become visible.

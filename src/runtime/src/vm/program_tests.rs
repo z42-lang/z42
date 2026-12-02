@@ -187,6 +187,7 @@ fn malformed_selected_eager_dependency_fails_during_load() {
     let error = crate::loader::prepare_startup(
         decoded, None, None, &*fs,
         PackageSearch { dirs: vec!["/libs".into()], ..Default::default() }, None, true, None,
+        crate::loader::FUSION_INPUTS,
     )
     .err()
     .expect("must reject a corrupt dependency");
@@ -303,7 +304,7 @@ fn cached_decodes_hand_out_functions_with_their_fused_tails() {
     let bytes = PACKED_FIXTURE;
     let cache = crate::loader::ImageCache::default();
     for round in 0..2 {
-        let decoded = crate::loader::decode_program_bytes_cached(bytes, Some(&cache))
+        let decoded = crate::loader::decode_program_bytes_cached(bytes, Some(&cache), crate::loader::FUSION_INPUTS)
             .expect("decode through the cache");
         assert!(!decoded.module.functions.is_empty(), "fixture carries functions");
         for f in &decoded.module.functions {
@@ -326,6 +327,7 @@ fn no_eager_merge_track_registers_packages_and_runs() {
     let program = LoadedProgram::load_file_with_package_search(
         path.to_str().unwrap(),
         PackageSearch { dirs: vec![libs], ..Default::default() },
+        None,
         LoadOptions { mode: ExecMode::Interp, ..Default::default() },
     ).expect("no-eager-merge track loads");
     // The stdlib must NOT be merged into the entry module on this track: the
@@ -414,6 +416,7 @@ fn file_app_probes_directories_only_when_the_startup_adapter_supplies_them() {
     let error = LoadedProgram::load_file_with_package_search(
         "/virtual/app.zbc",
         PackageSearch { dirs: vec!["/virtual".into()], ..Default::default() },
+        None,
         options(),
     ).err().expect("the desktop startup must load the prelude from the explicit directory");
     assert!(format!("{error:#}").contains("z42.core.zpkg"), "{error:#}");
@@ -429,7 +432,7 @@ fn sdk_probing_diagnostics_belong_to_the_vm_and_its_workers() {
     let load = |probing_paths| {
         let config = crate::config::RuntimeConfig { probing_paths, ..Default::default() };
         let search = crate::composition::resolve_package_search("/app.zbc", None, &*vfs, &config);
-        LoadedProgram::load_file_with_package_search("/app.zbc", search, options()).unwrap()
+        LoadedProgram::load_file_with_package_search("/app.zbc", search, None, options()).unwrap()
     };
     let probe = |name| format!("${{Z42_HOME}}/__z42_test_missing_sdk_{}_{name}", std::process::id());
     let first_pattern = probe("first");
@@ -485,6 +488,7 @@ fn exit_diagnostics_are_scoped_to_the_application_vm() {
         let program = LoadedProgram::load_file_with_package_search(
             file,
             PackageSearch { dirs: search_dirs, ..Default::default() },
+            None,
             LoadOptions { mode: ExecMode::Interp, vfs, ..Default::default() },
         )?;
         program.configure_exit_report(print_stats, true);

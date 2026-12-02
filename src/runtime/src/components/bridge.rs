@@ -211,7 +211,7 @@ pub unsafe fn test_bind_execution(
     };
     components.install_bound(ctx, ExecutionBindings::new(roles)?)?;
     super::api::attach_execution(
-        ctx, mode, &crate::config::runtime_config_snapshot().jit_config(),
+        ctx, mode, &crate::vm::app_state::runtime_config(ctx).jit_config(),
     )
 }
 

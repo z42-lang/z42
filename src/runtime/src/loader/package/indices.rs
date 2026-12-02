@@ -30,7 +30,7 @@ fn compute_fused_tails(blocks: &[BasicBlock], branch_targets: &[BranchTargets], 
     // takes the un-fused path — lets an operator turn the optimization off without a
     // rebuild (e.g. to isolate a suspected regression), and is how the framework's
     // isolated speedup is measured.
-    let cfg = fusion_inputs();
+    let cfg = fusion_inputs.get();
     if cfg.no_fusion {
         return vec![None; blocks.len()];
     }

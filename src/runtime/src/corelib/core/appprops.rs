@@ -18,13 +18,9 @@
 //!
 //! add-app-properties。
 
-use crate::config::runtime_config;
+use crate::vm::app_state::properties;
 use crate::object::Value;
 use crate::vm::VmContext;
-
-fn table() -> Option<&'static toml::Table> {
-    runtime_config().app_properties.as_ref()
-}
 
 /// 顶层标量渲染成字符串。非标量（数组 / 表）→ `None`：那些走 `Raw()` + `Std.Toml`。
 fn scalar(v: &toml::Value) -> Option<String> {
@@ -39,18 +35,18 @@ fn scalar(v: &toml::Value) -> Option<String> {
 }
 
 /// `__app_prop(string key) -> string?` —— 顶层标量属性。不存在 / 非标量 → null。
-pub fn app_prop(key: &str) -> Option<String> {
-    table().and_then(|t| t.get(key)).and_then(scalar)
+pub fn app_prop(ctx: &VmContext, key: &str) -> Option<String> {
+    properties(ctx).and_then(|t| t.get(key)).and_then(scalar)
 }
 
 /// `__app_prop_has(string key) -> bool` —— 顶层是否存在该键（含非标量值）。
-pub fn app_prop_has(key: &str) -> bool {
-    table().is_some_and(|t| t.contains_key(key))
+pub fn app_prop_has(ctx: &VmContext, key: &str) -> bool {
+    properties(ctx).is_some_and(|t| t.contains_key(key))
 }
 
 /// `__app_prop_names() -> string[]` —— 全部顶层键。
 pub fn app_prop_names(ctx: &VmContext) -> Value {
-    let names: Vec<Value> = table()
+    let names: Vec<Value> = properties(ctx)
         .map(|t| t.keys().map(|k| Value::Str(k.clone().into())).collect())
         .unwrap_or_default();
     ctx.heap().alloc_array(names)
@@ -58,8 +54,8 @@ pub fn app_prop_names(ctx: &VmContext) -> Value {
 
 /// `__app_props_toml() -> string?` —— 整段 `[properties]` 的 TOML 文本。
 /// 没有属性时返回 null（而不是空串），让调用方能区分"没有"与"空表"。
-pub fn app_props_toml() -> Option<String> {
-    table().map(|t| toml::to_string(t).unwrap_or_default())
+pub fn app_props_toml(ctx: &VmContext) -> Option<String> {
+    properties(ctx).map(|t| toml::to_string(t).unwrap_or_default())
 }
 
 /// 应用属性面迁 builtin ABI v2(P1-8 批次 12):全查询。
@@ -68,14 +64,14 @@ pub mod typed {
     use super::*;
 
     #[builtin(name = "__app_prop", pure)]
-    pub fn prop(key: &str) -> Option<String> { app_prop(key) }
+    pub fn prop(ctx: &VmContext, key: &str) -> Option<String> { app_prop(ctx, key) }
 
     #[builtin(name = "__app_prop_has", pure)]
-    pub fn prop_has(key: &str) -> bool { app_prop_has(key) }
+    pub fn prop_has(ctx: &VmContext, key: &str) -> bool { app_prop_has(ctx, key) }
 
     #[builtin(name = "__app_prop_names")]
     pub fn prop_names(ctx: &VmContext) -> Value { app_prop_names(ctx) }
 
     #[builtin(name = "__app_props_toml", pure)]
-    pub fn props_toml() -> Option<String> { app_props_toml() }
+    pub fn props_toml(ctx: &VmContext) -> Option<String> { app_props_toml(ctx) }
 }
