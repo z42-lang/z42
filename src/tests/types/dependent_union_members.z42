@@ -15,6 +15,9 @@ class Cache<T> {
     internal Value<T> Current { get; set; }
 }
 
+class DerivedCache<T> : Cache<T> { internal long Marker; }
+class IntCache : Cache<int> { }
+
 struct Slot<T> {
     internal byte Marker;
     internal Value<T> Direct;
@@ -66,6 +69,23 @@ void CheckWide() {
     slot.Direct = snapshot;
     slot.Current = slot.Direct;
     Assert.True(slot.Current is Value.Present(0x100000000L));
+}
+
+void CheckInherited() {
+    var packed = new IntCache();
+    Assert.True(packed.Current is Value.Empty);
+    packed.Current = Value<int>.Present(37);
+    Assert.True(packed.Current is Value.Present(37));
+
+    var cache = new DerivedCache<string>();
+    Assert.True(cache.Current is Value.Empty);
+    cache.Neighbor = 43;
+    cache.Marker = 47L;
+    cache.Direct = Value<string>.Present("inherited");
+    cache.Current = cache.Direct;
+    Assert.True(cache.Current is Value.Present("inherited"));
+    Assert.Equal(43, cache.Neighbor);
+    Assert.Equal(47L, cache.Marker);
 }
 
 void FillCache(Cache<Item> cache, Watch watch) {
@@ -133,5 +153,6 @@ void CheckGC() {
 void Main() {
     CheckPacked();
     CheckWide();
+    CheckInherited();
     CheckGC();
 }
