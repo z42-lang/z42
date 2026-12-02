@@ -34,16 +34,19 @@
 - [值类型与记录](types/structs-records.md)
 - [枚举与模式匹配](types/patterns.md)
 - [泛型](types/generics.md)
-- [Lambda、闭包与委托](types/lambdas.md)
 - [异常处理](types/exceptions.md)
+- [Lambda、闭包与委托](types/lambdas.md)
+    - [回调与多播订阅](types/subscriptions.md)
 - [组织代码](types/organization.md)
-- [特性与反射入门](types/attributes-reflection.md)
+- [反射入门](types/attributes-reflection.md)
+    - [自定义特性](types/attributes.md)
 
 ---
 
 # 标准库实战
 
 - [文件与目录](stdlib/files.md)
+- [流式 I/O](stdlib/streams.md)
 - [数据格式](stdlib/data-formats.md)
 
 ---

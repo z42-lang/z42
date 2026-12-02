@@ -37,6 +37,7 @@ void _ciSelectionChecks(FlowConfig cfg) {
     hostPackage = hostPackage.Substring(0, hostPackage.IndexOf("\n  toolchain-bootstrap:")).Replace("\r\n", "\n");
     _gateAssert(hostPackage.Contains("cache-key: package-host-v4\n          vm: deferred")
         && hostPackage.Contains("xtask package sdk --no-build"), "SDK packaging owns its runtime build without a bootstrap VM");
+    _ciLearnExamplesChecks(cfg, root, workflow);
     _ciWasmArtifactChecks(workflow);
     _ciSchedulingChecks();
     _ciMainScopeChecks();
@@ -57,15 +58,18 @@ void _ciSelectionChecks(FlowConfig cfg) {
         File.WriteAllText(output, ""); _flowWriteOutputs(cfg, empty, output);
         _gateAssert(File.ReadAllText(output).Contains("toolchain_build=true"), "pending cumulative publication retains toolchain preparation");
         foreach (var kind in new string[]{ "pull_request", "push", "schedule", "workflow_dispatch" }) {
-            foreach (var role in new string[]{ "docs", "sdk", "examples", "platform" }) {
-                string file = role == "docs" ? "README.md" : role == "sdk" ? "scripts/src/test/sdk/check.z42" : role == "examples" ? "examples/basics/hello/source.z42" : "src/runtime/src/lib.rs";
+            foreach (var role in new string[]{ "docs", "sdk", "examples", "learn", "platform" }) {
+                string file = role == "docs" ? "README.md" : role == "sdk" ? "scripts/src/test/sdk/check.z42"
+                    : role == "examples" ? "examples/basics/hello/source.z42"
+                    : role == "learn" ? "docs/learn/src/basics/hello.md" : "src/runtime/src/lib.rs";
                 FlowPlan p = _flowSelect(cfg, new string[]{ file }, root);
                 p.Event = kind; p.ReleaseRequired = "false";
                 File.WriteAllText(output, ""); _flowWriteOutputs(cfg, p, output);
                 string text = File.ReadAllText(output);
                 _gateAssert(text.Contains("toolchain_build=true") == (role != "docs"), "only shared-toolchain consumers request artifact build " + kind + "/" + role);
                 _gateAssert(text.Contains("platform_package=true") == (role == "platform"), "platform package selection " + kind + "/" + role);
-                _gateAssert(text.Contains("host_package=true") == (role != "docs"), "host SDK selection " + kind + "/" + role);
+                _gateAssert(text.Contains("host_package=true") == (role == "sdk" || role == "platform"), "host SDK selection " + kind + "/" + role);
+                _gateAssert(text.Contains("examples=true") == (role == "examples" || role == "learn"), "example selection " + kind + "/" + role);
                 p.ReleaseRequired = "";
                 File.WriteAllText(output, ""); _flowWriteOutputs(cfg, p, output); text = File.ReadAllText(output);
                 _gateAssert(text.Contains("platform_package=true") == (kind != "pull_request" || role == "platform"), "unknown cumulative release retains packages");
@@ -73,6 +77,34 @@ void _ciSelectionChecks(FlowConfig cfg) {
         }
     } finally { File.Delete(output); }
     Console.WriteLine("  ✓ CI selection: private/production, rename, cumulative release and package roles");
+}
+
+void _ciLearnExamplesChecks(FlowConfig cfg, string root, string workflow) {
+    int toolchainAt = workflow.IndexOf("\n  toolchain-bootstrap:");
+    int examplesAt = workflow.IndexOf("name: Learn-book examples (Linux dev SDK)");
+    int nextJobAt = workflow.IndexOf("\n  wasm-opt-bootstrap:");
+    _gateAssert(toolchainAt >= 0 && examplesAt > toolchainAt && examplesAt < nextJobAt,
+        "standalone examples run in the Linux toolchain job");
+    string toolchain = workflow.Substring(toolchainAt, nextJobAt - toolchainAt);
+    _gateAssert(toolchain.Contains("runs-on: ubuntu-latest")
+        && toolchain.Contains("needs.changes.outputs.examples == 'true' && needs.changes.outputs.host_package != 'true'")
+        && toolchain.Contains("xtask test docs examples"), "standalone replay stays on Linux and yields to SDK packaging");
+
+    string example = "examples/types/lambdas/basic/basic.z42";
+    FlowPlan standalone = _flowSelect(cfg, new string[]{ example, "docs/learn/src/types/lambdas.md" }, root);
+    standalone.Event = "pull_request";
+    string[] outputs = _flowOutputs(cfg, standalone);
+    _gateAssert(_strIn(outputs, "examples") && _strIn(outputs, "toolchain_build")
+        && !_strIn(outputs, "host_checks") && !_strIn(outputs, "test_assets")
+        && !_flowPackageRequired(standalone, outputs, true), "Learn-only edits only prepare tools and replay examples");
+
+    FlowPlan mixed = _flowSelect(cfg, new string[]{ example, "src/compiler/z42c.optimization/src/IrOpt.z42" }, root);
+    mixed.Event = "pull_request";
+    outputs = _flowOutputs(cfg, mixed);
+    _gateAssert(_strIn(outputs, "host_checks") && !_flowPackageRequired(mixed, outputs, true)
+        && _skipHas(_ciHostSkips(cfg, mixed, "linux-x64"), "examples")
+        && _skipHas(_ciHostSkips(cfg, mixed, "macos-arm64"), "examples"),
+        "explicit Linux replay avoids duplicating examples in mixed host validation");
 }
 
 JsonValue _ciCompareFiles(string file, string previous) {

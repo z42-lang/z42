@@ -1,8 +1,7 @@
 # ANCHOR: readback
 $ z42 run custom.z42
 POST /users
-贴着 RouteAttribute
-贴着 DocAttribute
+注释：用户接口
 # ANCHOR_END: readback
 # ANCHOR: carriers
 字段 Version：接口版本
