@@ -51,7 +51,7 @@ public sealed class TypeChecker {
         TypeRefAccess.CheckTypeRef(t, env.CurrentClass(), this._currentNs, env.Symbols, this._diags, sp);   // access-top-scope：curNs 入参（顶层 protected 判定）
         if (t is Z42ClassType) { this._access.CheckDeprecatedT(t as Z42ClassType, sp); }   // add-deprecated-directive：类级 use-site（new/类型引用）
         this._chkTypeRefPkg(env.Symbols, t, sp);   // report-crosspkg-duplicate-type：E0601 / E0606（使用位）
-        if (t is Z42InstantiatedType) { this._constraints.Check(env.Symbols, t as Z42InstantiatedType, sp); }   // check-constraints-all-type-refs H1：体内类型引用位（局部/cast/is/as/default/typeof）校验 where 约束（声明位走 CheckDeclTypeRefs）
+        this._constraints.Check(env.Symbols, t, sp);
     }
 
     // report-crosspkg-duplicate-type：同 FQN 跨包（E0601）/ 本地遮蔽导入（E0606）的**使用位**判定。

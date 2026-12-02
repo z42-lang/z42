@@ -22,6 +22,7 @@ string _prelude() {
         + "class C : IFoo { }\n"
         + "class D { }\n"
         + "class Box<T> where T : IFoo { }\n"
+        + "interface IWrap<T> { }\n"
         + "class Wrap<T> { }\n";
 }
 
@@ -113,6 +114,42 @@ void test_nested_generic_field_violation_reported() {
 [Test]
 void test_nested_generic_satisfied_ok() {
     string src = _prelude() + "class Use { void f() { Wrap<Box<C>> n = null; } }\n";
+    Assert.Equal("", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_nested_array_element_violation_reported() {
+    string src = _prelude() + "class Use { void f() { Wrap<Box<D>[]> boxes = null; } }\n";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_array_declaration_violation_reported() {
+    string src = _prelude() + "void takes(Box<D>[] boxes) { }\n";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_interface_argument_violation_reported() {
+    string src = _prelude() + "void takes(IWrap<Box<D>> wrapped) { }\n";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_function_parameter_violation_reported() {
+    string src = _prelude() + "void takes((Box<D>) -> int callback) { }\n";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_function_return_violation_reported() {
+    string src = _prelude() + "void takes(() -> Box<D> callback) { }\n";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_constraints_satisfied_across_composite_types() {
+    string src = _prelude() + "void takes((IWrap<Box<C>[]>) -> Box<C>[] callback) { }\n";
     Assert.Equal("", SemanticDump.FirstErrorCode(src));
 }
 
