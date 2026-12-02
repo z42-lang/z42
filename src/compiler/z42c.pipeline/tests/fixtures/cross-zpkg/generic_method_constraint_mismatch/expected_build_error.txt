@@ -1,1 +1,1 @@
-does not satisfy constraint `Demo.MethodRules.IRule` on `Accept`
+type argument `U` for `T` does not satisfy constraint `Demo.MethodRules.IRule` on `Accept`

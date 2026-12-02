@@ -1,0 +1,43 @@
+namespace Z42.Symbols;
+
+public sealed partial class ConstraintChecker {
+    private static bool _satisfiesForwardedInterface(TypeEnv caller, string parameter, Z42InterfaceType required) {
+        SymbolTable symbols = caller.Symbols;
+        var method = symbols.FindMethodConstraints(caller.EnclosingMethod);
+        if (caller.MethodParamIndexOf(parameter) >= 0) {
+            return ConstraintChecker._impliesInterface(symbols,
+                ConstraintChecker._bundleOf(method == null ? null : method.Method, parameter), required);
+        }
+        if (caller.ClassParamIndexOf(parameter) < 0) { return true; }
+
+        string key = symbols.ClassConstraintKey(symbols.ScopeNs, caller.ClassName, caller.ClassTypeParamCount);
+        return ConstraintChecker._impliesInterface(symbols,
+                ConstraintChecker._bundleOf(symbols.GetConstraints(key), parameter), required)
+            || ConstraintChecker._impliesInterface(symbols,
+                ConstraintChecker._bundleOf(method == null ? null : method.Owner, parameter), required);
+    }
+
+    private static ConstraintBundle _bundleOf(ConstraintSet set, string parameter) {
+        if (set == null) { return null; }
+        int index = set.IndexOf(parameter);
+        return index >= 0 ? set.Bundles[index] : null;
+    }
+
+    private static bool _impliesInterface(SymbolTable symbols, ConstraintBundle bounds, Z42InterfaceType required) {
+        if (bounds == null) { return false; }
+        // Parameter references also allow numeric widening. Keep their existing checking policy
+        // until the compiler can distinguish that conversion from a nominal upper bound.
+        if (bounds.HasTypeParamRef) { return true; }
+        if ((bounds.RequiresStruct || bounds.RequiresEnum) && required.Fqn() == "Std.IEquatable"
+            && !(required is Z42InstantiatedInterfaceType)) { return true; }
+        for (int i = 0; i < bounds.InterfaceCount; i = i + 1) {
+            Z42InterfaceType found = bounds.ConstructedInterfaces[i];
+            if (found == null) { found = symbols.GetInterface(bounds.InterfaceNames[i]); }
+            if (found != null && symbols.ImplementsInterfaceType(found, required)) { return true; }
+        }
+        if (!bounds.HasBaseClass) { return false; }
+        var baseType = symbols.GetClass(bounds.BaseClassName);
+        return baseType != null && (baseType.GenericParamCount == 0 || IfaceSlotKeys.IsClosed(required))
+            && symbols.ImplementsInterfaceType(baseType, required);
+    }
+}

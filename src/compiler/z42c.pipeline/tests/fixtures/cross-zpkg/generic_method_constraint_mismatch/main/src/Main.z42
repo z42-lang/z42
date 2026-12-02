@@ -3,6 +3,10 @@ namespace Demo.Consumer;
 public interface IRule {}
 public class Fake : IRule {}
 
+void Forward<U>(U value) where U : IRule {
+    Demo.MethodRules.Rules.Accept(value);
+}
+
 void Main() {
     Demo.MethodRules.Rules.Accept(new Fake());
 }

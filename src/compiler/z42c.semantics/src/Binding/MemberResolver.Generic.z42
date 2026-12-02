@@ -50,7 +50,7 @@ public sealed partial class MemberResolver {
             return bc;
         }
         if (ms.TypeParamNames.Length != call.TypeArgCount) { return bc; }
-        this._tc._constraints.CheckMethod(env.GetSymbols(), ms, targs, call.TypeArgCount, call.Span);
+        this._tc._constraints.CheckMethod(env, ms, targs, call.TypeArgCount, call.Span);
         // 若签名已在绑定实参之前代换，实参已经检查过。
         if (local && ms.MethodErasedSig == null) {
             MethodTypeArgSubst.CheckSubstMethodArgs(this._tc, bc, ms.Signature, ms.TypeParamNames,
@@ -88,7 +88,7 @@ public sealed partial class MemberResolver {
             }
             return bc;
         }
-        this._tc._constraints.CheckMethod(env.GetSymbols(), ms, inf.Args, inf.Count, call.Span);
+        this._tc._constraints.CheckMethod(env, ms, inf.Args, inf.Count, call.Span);
         if (local) {
             MethodTypeArgSubst.CheckSubstMethodArgs(this._tc, bc, esig, ms.TypeParamNames, inf.Count, inf.Args, env);
         }
