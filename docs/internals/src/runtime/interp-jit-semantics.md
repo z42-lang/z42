@@ -174,12 +174,12 @@ JIT helpers/* (extern C) ┘                       └ Err(OpError) → 引擎�
 
   null 检查先于下标检查（`null[-1]` 抛 NRE）。`.Length` 经 `FieldGet` 到达，null 接收者报的是字段读。
 - `Thrown(Value)`：已经构造好的异常（类型初始化失败、缺符号）。
-- `Internal(anyhow)`：编译器发错码、栈句柄失效之类的 VM 内部错误，文本两侧同样相同。
+- `Internal(anyhow)`：对象运算发现的 VM 内部错误，例如操作数与指令要求不符或栈句柄失效。
 
-`OpError::into_exception(ctx, module)` 把它物化成异常值，两个引擎共用：interp 的 `ops::raise` 返回
-`Ok(Some(exc))`（进 `find_handler`）或 `Err`；JIT 的 `helpers::raise` 把它塞进 pending 槽并返回 1，内部错误
-退化为字符串异常（helper 没有别的出口）。stdlib 异常类没加载时（裸模块的 Rust 单测）两侧都得到同一条
-`<类名>: <消息>` 文本。
+`OpError::into_exception(ctx, module)` 为 `Throw` 和 `Thrown` 提供托管异常，为 `Internal` 记录 VM 的致命标记和调用栈。
+解释器把内部错误直接返回。JIT helper 写入错误文本并返回失败状态，编译代码检查致命标记后向上传递。
+两边都跳过托管处理器，包括 `finally`。入口报告记录的失败原因和调用栈。
+裸模块测试缺少标准库异常类时，托管异常物化仍以 `<类名>: <消息>` 文本报告失败。
 
 **快路不自带语义**。JIT 的原生字段 IC 只读站点 `FieldIC` 已缓存的单元位置（守卫不过——null、非对象、别的类型或
 单元种类——就调慢路 helper），数组的循环不变量提升（`jit_array_data_opt`）只向 object 要「存储地址」

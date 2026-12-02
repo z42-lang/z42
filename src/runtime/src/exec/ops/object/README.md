@@ -11,7 +11,7 @@
 
 | 功能 | 入口 |
 |------|------|
-| 错误通道：异常类 + 消息文本的唯一定义，物化成异常值 | `error.rs` 的 `OpError`、`OpError::into_exception` |
+| 托管异常物化与内部错误的致命标记 | `error.rs` 的 `OpError`、`OpError::into_exception` |
 | 调用的 null 接收者（`VCall` 解析、string builtin 的接收者）、builtin 的 null 实参 | `error.rs` 的 `OpError::null_call` / `null_arg` |
 | builtin（返回 `anyhow`）里抛用户异常：`Throw` 原样装进 `anyhow::Error` | `error.rs` 的 `OpError::into_builtin_error`（两引擎出口：`exec::call::builtin_abi::error::raise`；类型化 builtin 经 `From<OpError> for BuiltinError`） |
 | `FieldGet` / `FieldSet`（FieldIC、栈对象、`Length` 伪字段、`PinnedView`、装箱 struct、写屏障） | `field.rs` 的 `field_get` / `field_set` |
@@ -38,11 +38,13 @@ match exec::ops::object::field::field_get(ctx, frame.get(obj)?, name, ic) {
 // JIT 适配（jit/helpers/object_field.rs）
 match exec::ops::object::field::field_get(vm_ctx_ref(ctx), recv, name, ic) {
     Ok(v) => { (*frame).regs[dst as usize] = v; 0 }
-    Err(e) => raise(ctx, e),                       // pending 异常 + 返回 1
+    Err(e) => raise(ctx, e),                       // pending 结果 + 返回 1
 }
 ```
 
 新增一种对象 / 数组操作：在本模块写实现与单测，两个引擎各加一个适配；用户可见的异常类与消息只写在 `error.rs`。
+
+内部错误复用执行层的致命标记与栈迹。解释器直接返回错误，JIT 通过 pending 槽传递错误文本。两边都跳过托管处理器。
 
 ## 如何测试验证
 

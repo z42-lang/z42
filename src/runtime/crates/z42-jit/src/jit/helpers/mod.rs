@@ -93,9 +93,8 @@ pub(super) fn set_exception(ctx: &VmContext, v: Value) {
     ctx.exec().set_exception(v);
 }
 
-/// objops 错误 → JIT 的异常通道：物化成异常值塞进 pending 槽，返回 1（translate 端 `check`
-/// 据此跳异常分支）。与 interp 的 `interp::ops::raise` 共用 `OpError::into_exception`，异常类与
-/// 消息逐字一致；内部错误退化为字符串异常（JIT helper 没有别的出口）。
+/// 对象操作失败后写入 pending 槽并返回 1。共享的 `OpError::into_exception` 为内部错误
+/// 记录致命标记，JIT 只用槽中的错误文本向上传递，派发时跳过托管处理器。
 ///
 /// # Safety
 /// `ctx` 是 helper 收到的线程 `VmContext` 指针（单测的最小 ctx 可能没装 JIT——回落到 VM 自己的 module）。

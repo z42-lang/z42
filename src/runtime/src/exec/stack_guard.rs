@@ -88,9 +88,8 @@ pub fn overflow(ctx: &crate::vm::VmContext) -> anyhow::Error {
     anyhow::anyhow!("stack overflow")
 }
 
-/// Any other fatal VM error — an internal error of a builtin (`BuiltinError::Internal`,
-/// runtime-audit P1-8): same flag, same report (`fatal error: <what>` + the z42 call
-/// stack), same unwinding as a stack overflow. Returns the error the engine propagates.
+/// Record a fatal VM error, such as an internal builtin or object operation error.
+/// Uses the same VM flag, stack report, and unwinding as a stack overflow.
 #[cold]
 #[inline(never)]
 pub fn fatal_error(ctx: &crate::vm::VmContext, what: &str) -> anyhow::Error {
