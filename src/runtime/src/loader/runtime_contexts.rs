@@ -1,8 +1,7 @@
 //! Reflection context operations keep registry guards inside Loader.
-use super::RuntimeLoader;
+use super::{Arc, Module, RuntimeLoader};
 use crate::loader::contexts::{AssemblyId, ContextId, ContextLoadError, ContextState, UnloadOutcome};
 use crate::object::TypeDesc;
-use std::sync::Arc;
 
 impl RuntimeLoader<'_> {
     pub(crate) fn create_collectible_context(&self, name: &str) -> ContextId {
@@ -52,7 +51,7 @@ impl RuntimeLoader<'_> {
     }
 
     pub(crate) fn assembly_is_collectible(&self, assembly: AssemblyId) -> bool {
-        self.state.context_registry.lock().assembly_is_collectible(assembly)
+        assembly != AssemblyId::ROOT && self.state.context_registry.lock().assembly_is_collectible(assembly)
     }
 
     pub(crate) fn assembly_context(&self, assembly: AssemblyId) -> Option<ContextId> {
@@ -69,5 +68,12 @@ impl RuntimeLoader<'_> {
 
     pub(crate) fn assembly_function_index(&self, assembly: AssemblyId, name: &str) -> Option<usize> {
         self.state.context_registry.lock().assembly_function_index(assembly, name)
+    }
+
+    pub(crate) fn assembly_module(&self, assembly: AssemblyId) -> Option<Arc<Module>> {
+        if assembly == AssemblyId::ROOT {
+            return None;
+        }
+        self.state.context_registry.lock().assembly_module(assembly)
     }
 }

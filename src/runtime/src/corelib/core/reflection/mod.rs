@@ -28,9 +28,10 @@
 use crate::exec::builtin_abi::BuiltinError;
 use crate::exec::{self, call::args::CallArgs};
 use crate::exec::outcome::ExecOutcome;
+use crate::metadata::{reflection::MemberKey, Function, Module};
 use crate::object::{
     identity::AssemblyId, MethodDeclarationKey, MethodProjectionKey, NativeData,
-    ReflectedMethodIdentity, TypeDesc, Value,
+    TypeDesc, Value,
 };
 use crate::zpkg::index::well_known_names;
 use crate::vm::VmContext;

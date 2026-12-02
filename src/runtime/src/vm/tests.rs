@@ -7,7 +7,7 @@ fn context_reclaimer_and_snapshot_do_not_retain_core() {
     let weak = Arc::downgrade(ctx.core());
     let context = ctx.loader().create_collectible_context("plugin");
     ctx.loader().unload_context(context);
-    let reclaimer = ctx.core().loader().context_reclaimer();
+    let reclaimer = ctx.core().loader().context_reclaimer(Arc::new(|_, _| {}));
 
     assert!(reclaimer.is_unloading());
     let snapshot = reclaimer.snapshot();

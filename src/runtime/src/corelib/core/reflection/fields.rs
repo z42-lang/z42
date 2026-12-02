@@ -20,23 +20,32 @@ pub fn type_fields(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
     };
     let scopes = MemberScopes::new(ctx, ty, &td);
     let inst = instantiation_desc(ctx, ty);
+    let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(ty));
+    let module = ctx.loader().assembly_module(assembly);
+    let resolve_base = |c: &TypeDesc| {
+        let name = c.base_name.as_deref()?;
+        match &module {
+            Some(module) => module.type_registry.get(name).cloned(),
+            None => ctx.loader().resolve_type(name),
+        }
+    };
     // Field layout is base-first. Use declaration tags for exact substitution,
     // and keep the existing specialized layout fallback for legacy packages.
     let mut field_scopes = Vec::new();
     for scope in scopes.iter().rev() {
-        for declared in scope.definition.own_fields() {
+        for (row, declared) in scope.definition.own_fields().iter().enumerate() {
             if let Some(&index) = td.field_index.get(declared.name.as_ref()) {
                 if field_scopes.is_empty() {
                     field_scopes.resize(td.fields.len(), None);
                 }
                 if field_scopes[index].is_none() {
-                    field_scopes[index] = Some((declared, scope));
+                    field_scopes[index] = Some((declared, scope, row));
                 }
             }
         }
     }
     let field_type = |i: usize, f: &crate::object::FieldSlot| {
-        if let Some(Some((declared, scope))) = field_scopes.get(i) {
+        if let Some(Some((declared, scope, _))) = field_scopes.get(i) {
             if let Some(projected) = projected_member_type(ctx, &declared.type_tag, scope, &[]) {
                 return projected;
             }
@@ -57,19 +66,17 @@ pub fn type_fields(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
     // flattened slot IS the base's; a derived same-name shadow does not retarget
     // it) — mirrors the `field_scopes` base-first first-wins fill above. Statics
     // below already walk the same chain per declaring class.
-    let mut declarers: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut declarers = std::collections::HashMap::new();
     {
         let mut chain: Vec<Arc<TypeDesc>> = Vec::new();
         let mut cur = Some(td.clone());
         while let Some(c) = cur {
             chain.push(c.clone());
-            cur = c.base_name.as_ref().and_then(|b| {
-                ctx.loader().resolve_type(b)
-            });
+            cur = resolve_base(&c);
         }
         for c in chain.iter().rev() {
-            for declared in c.own_fields() {
-                declarers.entry(declared.name.to_string()).or_insert_with(|| c.name.to_string());
+            for (row, declared) in c.own_fields().iter().enumerate() {
+                declarers.entry(declared.name.clone()).or_insert_with(|| (c.clone(), row));
             }
         }
     }
@@ -82,8 +89,14 @@ pub fn type_fields(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
         if is_autoprop_backing(&f.name) {
             continue;
         }
-        let declaring = declarers.get(&*f.name).map(String::as_str).unwrap_or(td.name.as_str());
-        let info = build_field_info(ctx, declaring, &f.name, field_type(i, f), false, f.visibility)
+        let (declaring, row, scope) = match field_scopes.get(i).copied().flatten() {
+            Some((_, scope, row)) => (&scope.definition, row, Some(scope)),
+            None => {
+                let (owner, row) = declarers.get(&f.name).map(|(owner, row)| (owner, *row)).unwrap_or((&td, i));
+                (owner, row, None)
+            }
+        };
+        let info = build_field_info(ctx, declaring, (&f.name, f.visibility), field_type(i, f), (row, false), assembly, scope)
             .map_err(BuiltinError::Legacy)?;
         out.push(if scopes.has_inherited() { roots.pin(info) } else { info });
     }
@@ -91,56 +104,61 @@ pub fn type_fields(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
     // declaring class (no instance-field-style fixup), so walk the base chain
     // and aggregate each ancestor's static fields (most-derived first), matching
     // C# `GetFields()` which includes inherited public statics. Each FieldInfo's
-    // `__qualified` uses the DECLARING class name so attribute resolution targets
-    // the right class. Dedup by name (a derived `new`-style shadow wins).
+    // Dedup by name (a derived `new`-style shadow wins).
     let mut seen = std::collections::HashSet::new();
     let mut cur = Some(td.clone());
     while let Some(c) = cur {
-        for f in c.static_fields() {
+        for (row, f) in c.static_fields().iter().enumerate() {
             if is_autoprop_backing(&f.name) {
                 continue;
             }
             if seen.insert(f.name.clone()) {
-                let projected = scopes.for_class(&c)
+                let scope = scopes.for_class(&c);
+                let projected = scope
                     .and_then(|subst| projected_member_type(ctx, &f.type_tag, subst, &[]));
                 let ftype = projected.unwrap_or_else(|| make_type_from_name(ctx, &f.type_tag));
-                let info = build_field_info(ctx, &c.name, &f.name, ftype, true, f.visibility)
+                let declaring = scope.map_or(&c, |scope| &scope.definition);
+                let info = build_field_info(ctx, declaring, (&f.name, f.visibility), ftype, (row, true), assembly, scope)
                     .map_err(BuiltinError::Legacy)?;
                 out.push(if scopes.has_inherited() { roots.pin(info) } else { info });
             }
         }
-        cur = c.base_name.as_ref().and_then(|b| {
-            ctx.loader().resolve_type(b)
-        });
+        cur = resolve_base(&c);
     }
     Ok(ctx.heap().alloc_array(out))
 }
 
-/// Build a `FieldInfo`. `__qualified` ("<Class>.<Field>") lets
-/// `FieldInfo.GetCustomAttributes()` resolve the field's attribute factories
-/// (add-field-attribute-reflection).
+/// Build a field projection from its declaration row.
 pub(super) fn build_field_info(
     ctx: &VmContext,
-    class: &str,
-    field: &str,
+    class: &TypeDesc,
+    (name, visibility): (&str, u8),
     ftype: Value,
-    is_static: bool,
-    visibility: u8,
+    (index, is_static): (usize, bool),
+    assembly: AssemblyId,
+    scope: Option<&MemberSubst>,
 ) -> Result<Value> {
-    alloc_named(
+    let declaring_type = scope.map_or(Value::Null, |scope| scope.reflected_type);
+    let owner = reflected_type_key(&declaring_type).unwrap_or_else(|| declaration_key(class));
+    let handle = intern_member(ctx, MemberKey::Field { owner, index, is_static });
+    let value = alloc_member(
         ctx,
         STD_REFLECTION_FIELDINFO,
         &[
-            ("Name", Value::Str(field.to_string().into())),
+            ("Name", Value::Str(name.into())),
             ("FieldType", ftype),
             ("IsStatic", Value::Bool(is_static)),
             // add-member-visibility (unify P1-b): 0=public / 1=private /
             // 2=protected. `protected` reports neither (mirrors C# IsFamily).
             ("IsPublic", Value::Bool(visibility == 0)),
             ("IsPrivate", Value::Bool(visibility == 1)),
-            ("__qualified", Value::Str(format!("{class}.{field}").into())),
+            ("__declaringType", declaring_type),
         ],
-    )
+        handle,
+        assembly,
+    )?;
+    write_legacy_name(ctx, &value, "__qualified", || Value::Str(format!("{}.{name}", class.name).into()));
+    Ok(value)
 }
 
 /// Field enumeration can resolve generic ancestors through the lazy loader.
@@ -189,21 +207,21 @@ pub fn fieldof(ctx: &VmContext, qualified: &crate::object::string::vstr::Str) ->
             )));
         }
     };
-    // Instance fields first (already base-first within one td), then statics
+    // Own instance fields first, then statics
     // (stored per declaring class — same ordering as `type_fields`), then up
     // the base chain. Dedup is implicit: first hit wins, most-derived first.
     let mut cur = Some(td);
     while let Some(c) = cur {
-        if let Some(f) = c.fields.iter().find(|f| f.name.as_ref() == field && !is_autoprop_backing(&f.name)) {
+        if let Some((row, f)) = c.own_fields().iter().enumerate().find(|(_, f)| f.name.as_ref() == field && !is_autoprop_backing(&f.name)) {
             // No substitution: fieldof references the definition (no type
             // arguments accepted), mirroring the shared field layout.
             let ftype = make_type_from_name(ctx, &f.type_tag);
-            return build_field_info(ctx, &c.name, &f.name, ftype, false, f.visibility)
+            return build_field_info(ctx, &c, (&f.name, f.visibility), ftype, (row, false), AssemblyId::ROOT, None)
                 .map_err(BuiltinError::Legacy);
         }
-        if let Some(f) = c.static_fields().iter().find(|f| &*f.name == field && !is_autoprop_backing(&f.name)) {
+        if let Some((row, f)) = c.static_fields().iter().enumerate().find(|(_, f)| &*f.name == field && !is_autoprop_backing(&f.name)) {
             let ftype = make_type_from_name(ctx, &f.type_tag);
-            return build_field_info(ctx, &c.name, &f.name, ftype, true, f.visibility)
+            return build_field_info(ctx, &c, (&f.name, f.visibility), ftype, (row, true), AssemblyId::ROOT, None)
                 .map_err(BuiltinError::Legacy);
         }
         cur = c.base_name.as_ref().and_then(|b| {

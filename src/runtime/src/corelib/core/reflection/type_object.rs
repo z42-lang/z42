@@ -259,7 +259,7 @@ fn type_shape(ctx: &VmContext, definition: Option<Arc<TypeDesc>>, key: Reflected
     NativeData::TypeShape(Arc::new(ReflectedTypeShape { definition, key }))
 }
 
-fn declaration_key(td: &TypeDesc) -> ReflectedTypeKey {
+pub(super) fn declaration_key(td: &TypeDesc) -> ReflectedTypeKey {
     use crate::metadata::ids::tokens::TypeId;
     if td.id == TypeId::UNRESOLVED {
         return ReflectedTypeKey::Symbol(td.name.as_str().into());
@@ -356,17 +356,47 @@ pub(super) fn alloc_named(ctx: &VmContext, type_name: &str, named: &[(&str, Valu
     alloc_named_native(ctx, type_name, named.iter().copied(), NativeData::None)
 }
 
-pub(super) fn alloc_method_info(
-    ctx: &VmContext, fields: &[(&str, Value)], identity: ReflectedMethodIdentity,
+pub(super) fn alloc_member(
+    ctx: &VmContext, type_name: &str, fields: &[(&str, Value)], handle: i64, assembly: AssemblyId,
 ) -> Result<Value> {
-    let identity_fields = [
-        ("__identity", Value::I64(identity.id())),
-        ("__identityHash", Value::I64(i64::from(identity.hash_code()))),
-    ];
+    let native = if assembly == AssemblyId::ROOT { NativeData::None } else { NativeData::MemberAssembly(assembly) };
     alloc_named_native(
-        ctx, STD_REFLECTION_METHODINFO, fields.iter().copied().chain(identity_fields),
-        NativeData::MethodIdentity(identity),
+        ctx, type_name, fields.iter().copied().chain([("__handle", Value::I64(handle))]), native,
     )
+}
+
+pub(super) fn intern_member(ctx: &VmContext, key: MemberKey) -> i64 {
+    ctx.core().runtime().reflection_members.intern(key)
+}
+
+pub(super) fn member_handle_of(member: &Value) -> i64 {
+    match read_type_slot_of(member, "__handle") {
+        Value::I64(handle) => handle,
+        _ => 0,
+    }
+}
+
+pub(super) fn member_assembly_of(member: &Value) -> AssemblyId {
+    if let Value::Object(object) = member {
+        if let NativeData::MemberAssembly(assembly) = object.borrow().native() {
+            return *assembly;
+        }
+    }
+    AssemblyId::ROOT
+}
+
+pub(super) fn reflected_owner_desc(ctx: &VmContext, member: &Value, key: &ReflectedTypeKey) -> Option<Arc<TypeDesc>> {
+    if let Some(td) = type_handle_of(&read_type_slot_of(member, "__declaringType")) {
+        return Some(td);
+    }
+    match key {
+        ReflectedTypeKey::Definition(id) => ctx.types().get_arc(*id).or_else(|| {
+            let module = ctx.loader().assembly_module(member_assembly_of(member))?;
+            module.type_registry.values().find(|td| td.id == *id).cloned()
+        }),
+        ReflectedTypeKey::Symbol(name) => ctx.loader().resolve_type(name),
+        _ => None,
+    }
 }
 
 fn alloc_named_native<'a>(
@@ -387,7 +417,9 @@ fn alloc_named_native<'a>(
 /// Derive a method's simple name from a qualified function name
 /// (`"Demo.Point.Foo"` → `"Foo"`).
 pub(super) fn simple_method_name(qualified: &str) -> &str {
-    qualified.rsplit('.').next().unwrap_or(qualified)
+    let short_end = qualified.find('$').unwrap_or(qualified.len());
+    let short_start = qualified[..short_end].rfind('.').map_or(0, |dot| dot + 1);
+    &qualified[short_start..]
 }
 
 /// Overwrite `slot_name` on an already-published heap object, firing the write
@@ -401,6 +433,15 @@ pub(super) fn write_published_slot(ctx: &VmContext, obj: &Value, slot_name: &str
     let Some(slot) = rc.type_desc().field_index.get(slot_name).copied() else { return };
     if let Ok(wrote) = rc.borrow().try_set_field_value(slot, v) {
         wrote.with_barrier_value(v, |stored| ctx.heap().write_barrier_field(obj, slot, stored));
+    }
+}
+
+/// Older Core layouts used a per-object name. Only allocate it for those layouts.
+pub(super) fn write_legacy_name(ctx: &VmContext, obj: &Value, slot: &str, name: impl FnOnce() -> Value) {
+    if let Value::Object(object) = obj {
+        if object.type_desc().field_index.contains_key(slot) {
+            write_published_slot(ctx, obj, slot, &name());
+        }
     }
 }
 

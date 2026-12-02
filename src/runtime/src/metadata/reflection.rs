@@ -1,10 +1,11 @@
 //! Reflection objects and projection identities indexed within one VM.
 use crate::gc::{Heap, WeakRef};
-use crate::object::{MethodProjectionKey, ObjRef, ReflectedMethodIdentity, ReflectedMethodProjection, ReflectedTypeKey, Value};
-use crate::metadata::ids::tokens::TypeId;
+use crate::object::{identity::AssemblyId, MethodDeclarationKey, MethodProjectionKey, ObjRef, ReflectedTypeKey, Value};
+use crate::metadata::ids::tokens::{FnId, TypeId};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
-use std::sync::{Arc, Weak};
+use std::collections::HashSet;
+use std::sync::Arc;
 
 struct CachedType {
     object: WeakRef,
@@ -30,6 +31,12 @@ pub struct ReflectionTypes {
 }
 
 impl ReflectionTypes {
+    pub(crate) fn reclaim(&self, ids: &HashSet<TypeId>) {
+        if !ids.is_empty() {
+            self.types.lock().retain(|key, _| !key.depends_on(ids));
+        }
+    }
+
     /// Called under the type publication lock for registered declarations.
     pub fn store_attributes(
         &self,
@@ -123,53 +130,134 @@ impl ReflectionTypes {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct ReflectionMethods(Mutex<MethodProjections>);
-
-#[derive(Default)]
-struct MethodProjections {
-    entries: FxHashMap<MethodProjectionKey, Weak<ReflectedMethodProjection>>,
-    last_id: i64,
-    prune_at: usize,
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub(crate) enum MemberKey {
+    Type(ReflectedTypeKey),
+    Method(MethodProjectionKey),
+    Constructor(MethodProjectionKey),
+    Field { owner: ReflectedTypeKey, index: usize, is_static: bool },
+    Property {
+        owner: ReflectedTypeKey,
+        name: Arc<str>,
+        getter: Option<MethodDeclarationKey>,
+        setter: Option<MethodDeclarationKey>,
+        assembly: AssemblyId,
+    },
+    Parameter { owner: i64, position: usize },
 }
 
-impl ReflectionMethods {
-    pub(crate) fn intern(&self, key: MethodProjectionKey) -> ReflectedMethodIdentity {
-        let mut cache = self.0.lock();
-        if let Some(projection) = cache.entries.get(&key).and_then(Weak::upgrade) {
-            return ReflectedMethodIdentity::Projection(projection);
+#[derive(Default)]
+pub(crate) struct ReflectionMembers(Mutex<MemberIndex>);
+
+#[derive(Default)]
+struct MemberIndex {
+    by_key: FxHashMap<Arc<MemberKey>, i64>,
+    by_handle: FxHashMap<i64, Arc<MemberKey>>,
+    last_handle: i64,
+}
+
+impl ReflectionMembers {
+    pub(crate) fn intern(&self, key: MemberKey) -> i64 {
+        if let MemberKey::Method(MethodProjectionKey {
+            declaration: MethodDeclarationKey::Function(id),
+            declaring_type: None,
+            arguments: None,
+            assembly: AssemblyId::ROOT,
+        }) = &key {
+            return i64::from(id.0) + 1;
         }
-        if cache.entries.len() >= cache.prune_at {
-            cache.entries.retain(|_, projection| projection.strong_count() != 0);
-            cache.prune_at = cache.entries.len().saturating_mul(2).max(64);
+        let mut index = self.0.lock();
+        if let Some(&handle) = index.by_key.get(&key) {
+            return handle;
         }
-        cache.last_id -= 1;
-        let projection = Arc::new(ReflectedMethodProjection::new(key.clone(), cache.last_id));
-        cache.entries.insert(key, Arc::downgrade(&projection));
-        ReflectedMethodIdentity::Projection(projection)
+        // Positive handles are dense FnIds, zero is reserved for unmanaged objects.
+        let handle = index.last_handle.checked_sub(1).expect("reflection handle space exhausted");
+        index.last_handle = handle;
+        let key = Arc::new(key);
+        index.by_handle.insert(handle, key.clone());
+        index.by_key.insert(key, handle);
+        handle
+    }
+
+    pub(crate) fn get(&self, handle: i64) -> Option<Arc<MemberKey>> {
+        self.0.lock().by_handle.get(&handle).cloned()
+    }
+
+    pub(crate) fn function(handle: i64) -> Option<FnId> {
+        handle.checked_sub(1).and_then(|id| u32::try_from(id).ok()).map(FnId)
+    }
+
+    pub(crate) fn method(&self, handle: i64) -> Option<MethodProjectionKey> {
+        if let Some(id) = Self::function(handle) {
+            return Some(MethodProjectionKey {
+                declaration: MethodDeclarationKey::Function(id),
+                declaring_type: None,
+                arguments: None,
+                assembly: AssemblyId::ROOT,
+            });
+        }
+        match self.get(handle)?.as_ref() {
+            MemberKey::Method(key) | MemberKey::Constructor(key) => Some(key.clone()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn reclaim(&self, assemblies: &HashSet<AssemblyId>, types: &HashSet<TypeId>) {
+        if assemblies.is_empty() && types.is_empty() {
+            return;
+        }
+        let mut index = self.0.lock();
+        let mut retired: HashSet<i64> = index.by_handle.iter().filter_map(|(&handle, key)| {
+            key.depends_on(assemblies, types).then_some(handle)
+        }).collect();
+        let parameters: Vec<_> = index.by_handle.iter().filter_map(|(&handle, key)| {
+            match key.as_ref() {
+                MemberKey::Parameter { owner, .. } if retired.contains(owner) => Some(handle),
+                _ => None,
+            }
+        }).collect();
+        retired.extend(parameters);
+        for handle in retired {
+            if let Some(key) = index.by_handle.remove(&handle) {
+                index.by_key.remove(&key);
+            }
+        }
+    }
+}
+
+impl MemberKey {
+    fn depends_on(&self, assemblies: &HashSet<AssemblyId>, types: &HashSet<TypeId>) -> bool {
+        let uses_type = |key: &ReflectedTypeKey| key.depends_on(types);
+        match self {
+            Self::Type(key) | Self::Field { owner: key, .. } => uses_type(key),
+            Self::Property { owner, assembly, .. } => assemblies.contains(assembly) || uses_type(owner),
+            Self::Method(key) | Self::Constructor(key) => assemblies.contains(&key.assembly)
+                || key.declaring_type.as_ref().is_some_and(uses_type)
+                || key.arguments.as_ref().is_some_and(|args| args.iter().any(uses_type)),
+            Self::Parameter { .. } => false,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::object::{identity::AssemblyId, MethodDeclarationKey};
-
     #[test]
-    fn live_projection_reuses_id_and_rematerialization_preserves_hash() {
-        let methods = ReflectionMethods::default();
-        let key = MethodProjectionKey {
+    fn handles_survive_wrapper_drop_and_expire_with_their_dependencies() {
+        let members = ReflectionMembers::default();
+        let declaration = || MemberKey::Method(MethodProjectionKey {
             declaration: MethodDeclarationKey::AssemblyFunction(0),
             declaring_type: None,
-            arguments: None,
+            arguments: Some(Arc::from([ReflectedTypeKey::Definition(TypeId(17))])),
             assembly: AssemblyId(1),
-        };
-        let first = methods.intern(key.clone());
-        assert_eq!(first.id(), methods.intern(key.clone()).id());
-        let (id, hash) = (first.id(), first.hash_code());
-        drop(first);
-        let again = methods.intern(key);
-        assert_ne!(id, again.id());
-        assert_eq!(hash, again.hash_code());
+        });
+        let handle = members.intern(declaration());
+        assert!(members.get(handle).is_some());
+        assert_eq!(handle, members.intern(declaration()));
+        let parameter = members.intern(MemberKey::Parameter { owner: handle, position: 0 });
+        members.reclaim(&HashSet::new(), &HashSet::from([TypeId(17)]));
+        assert!(members.get(handle).is_none());
+        assert!(members.get(parameter).is_none());
+        assert_ne!(handle, members.intern(declaration()));
     }
 }

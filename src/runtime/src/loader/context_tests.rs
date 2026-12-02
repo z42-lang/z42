@@ -101,7 +101,7 @@ fn reclaim_frees_unreferenced_unloading_context() {
 
     // no live references → reclaimed
     let reclaimed = r.reclaim(&HashSet::new());
-    assert_eq!(reclaimed, 1);
+    assert_eq!(reclaimed.0, 1);
     assert_eq!(r.context_state(c), Some(ContextState::Reclaimed));
     assert!(r.assembly_types(aid).is_empty()); // arena (module) freed
     assert_eq!(flag.load(Ordering::Relaxed), 0);
@@ -121,12 +121,12 @@ fn reclaim_keeps_referenced_unloading_context() {
     let mut live = HashSet::new();
     live.insert(c);
     let reclaimed = r.reclaim(&live);
-    assert_eq!(reclaimed, 0);
+    assert_eq!(reclaimed.0, 0);
     assert_eq!(r.context_state(c), Some(ContextState::Unloading));
     assert_eq!(r.assembly_types(aid).len(), 1); // arena still alive
 
     // next cycle, no longer referenced → reclaimed
-    assert_eq!(r.reclaim(&HashSet::new()), 1);
+    assert_eq!(r.reclaim(&HashSet::new()).0, 1);
     assert_eq!(r.context_state(c), Some(ContextState::Reclaimed));
 }
 
@@ -206,20 +206,12 @@ fn assembly_function_names_lists_free_functions_only() {
 }
 
 #[test]
-fn reflected_method_retains_its_assembly_context() {
-    use crate::object::{MethodDeclarationKey, MethodProjectionKey};
-
+fn reflected_member_retains_its_assembly_context() {
     let mut registry = ContextRegistry::new();
     let context = registry.create_collectible("plugin");
     let assembly = registry.load_into(context, "dep", mk_module(&[]));
-    let methods = crate::metadata::reflection::ReflectionMethods::default();
-    let method = NativeData::MethodIdentity(methods.intern(MethodProjectionKey {
-        declaration: MethodDeclarationKey::AssemblyFunction(0),
-        declaring_type: None,
-        arguments: None,
-        assembly,
-    }));
+    let member = NativeData::MemberAssembly(assembly);
     registry.unload(context);
     let snapshot = registry.liveness_snapshot();
-    assert_eq!(snapshot.retained_context(0, &method), Some(context));
+    assert_eq!(snapshot.retained_context(0, &member), Some(context));
 }

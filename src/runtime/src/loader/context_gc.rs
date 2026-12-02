@@ -1,19 +1,23 @@
 //! Loader-owned context reclamation after GC sweep.
-use super::contexts::{ContextId, ContextLiveness, ContextRegistry};
+use super::contexts::{AssemblyId, ContextId, ContextLiveness, ContextRegistry};
 use super::LoaderState;
 use crate::gc::to_vm::{ContextReclaim, ContextReclaimHook, ContextReclaimSnapshot};
 use crate::object::ScriptObject;
+use crate::object::tokens::TypeId;
 use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 
+type ReclaimObserver = Arc<dyn Fn(&HashSet<AssemblyId>, &HashSet<TypeId>) + Send + Sync>;
+
 impl LoaderState {
     /// Give the heap a reclamation service without extending the loader's lifetime.
-    pub(crate) fn context_reclaimer(&self) -> ContextReclaimHook {
+    pub(crate) fn context_reclaimer(&self, on_reclaim: ReclaimObserver) -> ContextReclaimHook {
         Box::new(ContextReclaimer {
             registry: Arc::downgrade(&self.context_registry),
             unloading: self.context_registry.lock().unloading_flag(),
+            on_reclaim,
         })
     }
 }
@@ -21,6 +25,7 @@ impl LoaderState {
 struct ContextReclaimer {
     registry: Weak<Mutex<ContextRegistry>>,
     unloading: Arc<AtomicUsize>,
+    on_reclaim: ReclaimObserver,
 }
 
 impl ContextReclaim for ContextReclaimer {
@@ -37,6 +42,7 @@ impl ContextReclaim for ContextReclaimer {
             registry: self.registry.clone(),
             associations,
             live: HashSet::new(),
+            on_reclaim: self.on_reclaim.clone(),
         })
     }
 }
@@ -44,6 +50,7 @@ struct ContextSnapshot {
     registry: Weak<Mutex<ContextRegistry>>,
     associations: ContextLiveness,
     live: HashSet<ContextId>,
+    on_reclaim: ReclaimObserver,
 }
 impl ContextReclaimSnapshot for ContextSnapshot {
     fn is_empty(&self) -> bool {
@@ -57,7 +64,8 @@ impl ContextReclaimSnapshot for ContextSnapshot {
     }
     fn reclaim(self: Box<Self>) {
         if let Some(registry) = self.registry.upgrade() {
-            registry.lock().reclaim(&self.live);
+            let (_, assemblies, types) = registry.lock().reclaim(&self.live);
+            (self.on_reclaim)(&assemblies, &types);
         }
     }
 }

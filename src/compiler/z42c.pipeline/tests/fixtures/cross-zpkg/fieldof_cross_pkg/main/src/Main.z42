@@ -10,18 +10,16 @@ void Main() {
     leaf.Own = 6;
     leaf.Label = "lab";
 
-    // ① 🔴 关键用例：跨包**继承**字段。TSIG 把基类实例字段展平进 Leaf 的导出（OwnField*
-    //    一并展平）⇒ 跨包没有「谁声明」的信号，fieldof 以**点名的类**落名——与
-    //    typeof(Leaf).GetFields() 对同一字段的报告口径一致（那里也盖 Leaf 章）。
-    //    存储解析不受影响：Leaf 的字段表已并入 Mark。
+    // 跨包继承字段的编译期名称可能指向 Leaf。VM 沿基类链确认声明行。
     FieldInfo fm = fieldof(Leaf.Mark);
     Assert.Equal(5, (fm.GetValue(leaf) as object));
-    Assert.Equal("Fp.Ext.Leaf.Mark", fm.__qualified);
+    Assert.True((fm.DeclaringContext as Type) == typeof(Tagged));
+    Assert.True(fm == fieldof(Tagged.Mark));
 
     // ② 派生类自己声明的字段
     FieldInfo fo = fieldof(Leaf.Own);
     Assert.Equal(6, (fo.GetValue(leaf) as object));
-    Assert.Equal("Fp.Ext.Leaf.Own", fo.__qualified);
+    Assert.True((fo.DeclaringContext as Type) == typeof(Leaf));
 
     // ③ 跨包属性（auto-property，经访问器往返）
     PropertyInfo pl = propertyof(Leaf.Label);
@@ -31,5 +29,5 @@ void Main() {
 
     // ④ 不经派生直接指代基类自己的成员（对照组：点名 Tagged ⇒ Tagged 章）
     Assert.Equal(5, (fieldof(Tagged.Mark).GetValue(leaf) as object));
-    Assert.Equal("Fp.Base.Tagged.Mark", fieldof(Tagged.Mark).__qualified);
+    Assert.True((fieldof(Tagged.Mark).DeclaringContext as Type) == typeof(Tagged));
 }

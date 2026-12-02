@@ -1,7 +1,7 @@
 //! Runtime package lookup borrows loading state and metadata, never a VM or executor.
 use std::{path::PathBuf, sync::Arc};
 use rustc_hash::FxHashMap;
-use crate::{loader::lazy::{LazyLoader, ZpkgCandidate}, metadata::Function, object::TypeDesc};
+use crate::{loader::lazy::{LazyLoader, ZpkgCandidate}, metadata::{Function, Module}, object::TypeDesc};
 
 pub struct RuntimeLoader<'a> {
     state: &'a super::LoaderState,

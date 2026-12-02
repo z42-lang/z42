@@ -23,8 +23,8 @@ pub enum NativeData {
     TypeHandle(ReflectedTypeHandle),
     /// Constructed, array, or symbolic Type, with its immutable identity snapshot.
     TypeShape(Arc<ReflectedTypeShape>),
-    /// Stable identity of a reflected method and its generic arguments.
-    MethodIdentity(ReflectedMethodIdentity),
+    /// The assembly retained by a live reflected member.
+    MemberAssembly(identity::AssemblyId),
     /// add-load-context-model：`Std.Runtime.LoadContext` 对象携带的
     /// 上下文句柄（root = `ContextId::ROOT`）。`__lctx_*` builtins 据此查
     /// Loader 上下文注册表。

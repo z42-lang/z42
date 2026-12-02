@@ -95,22 +95,27 @@ getter 读取 VM 提供的托管结果，未命中才调用 VM。查询不读取
 与键、后续投影及成员代换互相隔离。`Type` 实现
 `IEquatable`，因此可直接用作 `Dictionary` 和 `HashSet` 的键。
 
-### 反射方法的不可变比较键
+### MemberInfo 的运行时 handle
 
-VM 在物化 `MethodInfo` 时填入数字身份和哈希字段，脚本运算符、`Equals` 和 `GetHashCode` 直接读取字段。
-已登记且无泛型投影的函数从本 VM 的 `FnId` 取得身份。其余方法由本 VM 驻留结构键，活对象共享编号，
-弱缓存可清理失去引用的条目。哈希从结构键计算，方法对象回收后重新物化也一致。
-接口和程序集方法以所属类型或程序集及本地声明编号定位。符号描述符在所属程序集范围内定位。
-继承查询沿声明类的投影取闭合类型身份。
-`MakeGenericMethod` 复制实参数组，类型引用和闭合声明类型由托管字段保持可追踪。
-隔离程序集方法的句柄登记程序集归属，供 collectible context 的回收扫描使用。
+VM 向 `MemberInfo` 的单个 `long` 字段写入 handle。脚本的相等运算符和 `Equals` 比较该字段，
+`GetHashCode` 折叠其高低位。handle 在 VM 内有效。普通已链接方法从 `FnId` 取得 handle。
+其他成员的结构键保存在 VM 的反射索引中，托管包装被回收后重新物化会拿到原编号。
+
+字段键使用声明类型和字段行号，属性键使用声明类型和访问器声明，参数键使用宿主 handle 和位置。
+接口、构造器和程序集中的函数使用各自的声明身份。继承查询按声明类型投影，闭合声明和方法实参进入键。
+`MakeGenericMethod` 复制实参数组，托管字段保留实参和闭合声明 Type。
+collectible context 回收时移除依赖其程序集或 TypeId 的索引项，对应编号永久退休。
+
+`MemberInfo.GetAttributes()` 先读托管缓存，首次读取通过统一的 native 入口按 handle 定位声明。
+Type 的缓存仍按描述符发布协议失效。`GetCustomAttributes()` 是兼容入口。
+索引引用当前解析后的 zpkg 元数据行，包格式保持兼容。
 
 ### 反射构造得到与 `new` 相同的表示
 
 `construction_target(规范名)`：有实例化描述符就分配它（实参取自描述符），否则分配定义 + 规范实参。
 `Activator.CreateInstance`（实参 `typeof(Box<int>)`）与 `new T()`（T = `List<int>`）造出的对象因此 `is Box<int>` /
-`is List<int>`、`GetType()` 等于 `typeof`。`ConstructorInfo` 记下枚举它的那个 Type 的规范名（`__owner`），
-`Invoke` 按它分配；实例化有自己的（布局特化）构造器时用它，否则用定义的。
+`is List<int>`、`GetType()` 等于 `typeof`。`ConstructorInfo.Invoke` 按 handle 查找声明，
+按闭合的声明 Type 分配实例；有布局特化构造器时使用该实现。
 
 > 尚未覆盖：导入的**泛型 struct** 装箱后不带实参（`object o = new Lib.SBox<int>(4)` 的 `GetType()` 是
 > Lib.SBox）。消费方按定义布局分配它，而定义方给自己的实例化另算了一份布局，两边布局对不上之前，

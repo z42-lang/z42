@@ -73,7 +73,7 @@ pub fn type_get_type(ctx: &VmContext, fqn: &crate::object::string::vstr::Str) ->
 }
 
 /// `__method_invoke(method: MethodInfo, obj: object, args: object[]) -> object`.
-/// Reflectively invokes the method named by the MethodInfo's hidden `__qualified`:
+/// Reflectively invokes the declaration carried by MethodInfo:
 /// instance methods take `obj` as receiver (reg 0); static methods ignore it.
 /// `args` (an `object[]`) maps to the remaining parameters in order. Returns the
 /// method's return value (`void` → null). A `throw` inside the invoked method is
@@ -84,10 +84,6 @@ pub fn method_invoke(ctx: &VmContext, mi: &Value, this_obj: &Value, args_arr: &V
     let this_obj = this_obj.clone();
     let args_arr = args_arr.clone();
 
-    let qualified = match read_obj_slot(&mi, "__qualified") {
-        Value::Str(s) => s.to_string(),
-        _ => bail!("MethodInfo.Invoke: receiver is not a MethodInfo (no __qualified)"),
-    };
     let is_static = matches!(read_obj_slot(&mi, "IsStatic"), Value::Bool(true));
 
     // Assemble call args: instance receiver first (reg 0), then the object[] elements.
@@ -107,6 +103,28 @@ pub fn method_invoke(ctx: &VmContext, mi: &Value, this_obj: &Value, args_arr: &V
     // typeof(T)/new T()/default(T) exactly as a direct `Foo<T>()` call. Definition-state
     // or non-generic MethodInfo → empty → byte-identical to the prior non-generic path.
     let method_type_args = read_type_arg_names(&mi);
+    if let Some(key) = ctx.core().runtime().reflection_members.method(member_handle_of(&mi)) {
+        match key.declaration {
+            MethodDeclarationKey::Function(id) => {
+                let function = ctx.funcs().get(id)
+                    .ok_or_else(|| anyhow::anyhow!("MethodInfo.Invoke: invalid function handle"))?;
+                return invoke_function(ctx, function, &call_args, &method_type_args);
+            }
+            MethodDeclarationKey::Interface(..) => bail!("MethodInfo.Invoke: interface method has no executable body"),
+            _ if ctx.loader().assembly_is_collectible(key.assembly) => {
+                bail!("MethodInfo.Invoke: collectible assembly is reflection-only");
+            }
+            declaration => {
+                let name = declaration_name(ctx, &declaration, key.assembly)
+                    .ok_or_else(|| anyhow::anyhow!("MethodInfo.Invoke: missing method declaration"))?;
+                return invoke_qualified(ctx, &name, &call_args, &method_type_args);
+            }
+        }
+    }
+    // A package reflected through the default context can be linked separately for execution.
+    let Value::Str(qualified) = read_obj_slot(&mi, "__qualified") else {
+        bail!("MethodInfo.Invoke: missing method declaration");
+    };
     invoke_qualified(ctx, &qualified, &call_args, &method_type_args)
 }
 
@@ -184,12 +202,13 @@ pub fn method_make_generic(ctx: &VmContext, mi: &Value, type_args_arr: &Value) -
     // set __typeArgs, and flip IsGenericMethodDefinition off (IsGenericMethod stays on).
     // The definition's ParameterInfo array is NOT aliased — `reown_params` copies it so
     // each parameter's `__method` owner points at THIS constructed method.
-    let identity = bind_method_identity(ctx, &mi, &arguments)?;
+    let (handle, assembly) = bind_method_identity(ctx, &mi, &arguments)?;
     let mut roots = ProjectionRoots::new(ctx);
     let type_args = roots.pin(ctx.heap().alloc_array(arguments));
     let def_params = read_obj_slot(&mi, "__parameters");
-    let constructed = roots.pin(alloc_method_info(
+    let constructed = roots.pin(alloc_member(
         ctx,
+        STD_REFLECTION_METHODINFO,
         &[
             ("Name", read_obj_slot(&mi, "Name")),
             ("ReturnType", read_obj_slot(&mi, "ReturnType")),
@@ -207,7 +226,8 @@ pub fn method_make_generic(ctx: &VmContext, mi: &Value, type_args_arr: &Value) -
             ("__declaringType", read_obj_slot(&mi, "__declaringType")),
             ("__qualified", read_obj_slot(&mi, "__qualified")),
         ],
-        identity,
+        handle,
+        assembly,
     )
     .map_err(BuiltinError::Legacy)?);
     let owned_params = reown_params(ctx, &def_params, &constructed).map_err(BuiltinError::Legacy)?;
@@ -217,18 +237,15 @@ pub fn method_make_generic(ctx: &VmContext, mi: &Value, type_args_arr: &Value) -
 
 fn bind_method_identity(
     ctx: &VmContext, method: &Value, arguments: &[Value],
-) -> Result<ReflectedMethodIdentity, BuiltinError> {
-    let identity = match method {
-        Value::Object(receiver) => match receiver.borrow().native() {
-            NativeData::MethodIdentity(identity) => Some(identity),
-            _ => None,
-        },
-        _ => None,
-    }.ok_or_else(|| BuiltinError::InvalidOperation("MakeGenericMethod: missing method definition".into()))?;
+) -> Result<(i64, AssemblyId), BuiltinError> {
+    let mut key = ctx.core().runtime().reflection_members.method(member_handle_of(method))
+        .ok_or_else(|| BuiltinError::InvalidOperation("MakeGenericMethod: missing method definition".into()))?;
     let arguments = arguments.iter().map(|arg| reflected_type_key(arg).ok_or_else(|| {
         BuiltinError::Argument("MakeGenericMethod: expected a type argument".into())
     })).collect::<Result<Arc<[_]>, _>>()?;
-    Ok(ctx.core().runtime().reflection_methods.intern(identity.binding_key(arguments)))
+    key.arguments = Some(arguments);
+    let assembly = key.assembly;
+    Ok((intern_member(ctx, MemberKey::Method(key)), assembly))
 }
 
 /// Shared reflective-invocation core: resolve `qualified` (main module first,
@@ -245,36 +262,37 @@ pub(super) fn invoke_qualified(
     call_args: &[Value],
     method_type_args: &[String],
 ) -> Result<Value> {
-    invoke_qualified_with(ctx, qualified, method_type_args, |_| call_args)
+    let func = ctx.loader().resolve_function(qualified).ok_or_else(|| {
+        anyhow::anyhow!("reflective invoke: function `{qualified}` not found")
+    })?;
+    invoke_function(ctx, func.as_ref(), call_args, method_type_args)
 }
 
 pub(super) fn invoke_property_setter(
-    ctx: &VmContext, qualified: &str, receiver: Value, value: Value,
+    ctx: &VmContext, setter: &Function, receiver: Value, value: Value,
 ) -> Result<()> {
     use crate::zpkg::ir::reg_type::IrType;
 
-    invoke_qualified_with(ctx, qualified, &[], |setter| {
-        let value = if matches!(value, Value::BoxedStruct(_)) {
-            let integer = match setter.reg_types.get(1).copied() {
-                Some(ty) if ty != IrType::Unknown => ty.is_integer(),
-                _ => setter.param_types().get(1)
-                    .and_then(|tag| primitive_fqn(tag))
-                    .and_then(well_known_names::int_wrapper_scalar_spec)
-                    .is_some(),
-            };
-            if integer { unbox_reflective_arg(value) } else { value }
-        } else {
-            value
+    let value = if matches!(value, Value::BoxedStruct(_)) {
+        let integer = match setter.reg_types.get(1).copied() {
+            Some(ty) if ty != IrType::Unknown => ty.is_integer(),
+            _ => setter.param_types().get(1)
+                .and_then(|tag| primitive_fqn(tag))
+                .and_then(well_known_names::int_wrapper_scalar_spec)
+                .is_some(),
         };
-        [receiver, value]
-    }).map(|_| ())
+        if integer { unbox_reflective_arg(value) } else { value }
+    } else {
+        value
+    };
+    invoke_function(ctx, setter, &[receiver, value], &[]).map(|_| ())
 }
 
-fn invoke_qualified_with<A: AsRef<[Value]>>(
+pub(super) fn invoke_function(
     ctx: &VmContext,
-    qualified: &str,
+    func: &crate::metadata::Function,
+    call_args: &[Value],
     method_type_args: &[String],
-    prepare: impl FnOnce(&crate::metadata::Function) -> A,
 ) -> Result<Value> {
     let module_arc = ctx
         .core()
@@ -284,13 +302,7 @@ fn invoke_qualified_with<A: AsRef<[Value]>>(
         .clone();
     let module = module_arc.as_ref();
 
-    let func = ctx.loader().resolve_function(qualified).ok_or_else(|| {
-        anyhow::anyhow!("reflective invoke: function `{qualified}` not found")
-    })?;
-    let func = func.as_ref();
-    let call_args = prepare(func);
-    let call_args = call_args.as_ref();
-    invoke_arity_check(qualified, func.param_count, call_args.len())?;
+    invoke_arity_check(&func.name, func.param_count, call_args.len())?;
     let outcome = exec::invoke_args(ctx, module, func, CallArgs::Values(call_args), method_type_args)?;
 
     match outcome {
@@ -524,31 +536,44 @@ fn boxed_if_struct(td: &crate::object::TypeDesc, obj: Value) -> Value {
 pub fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> anyhow::Result<Value> {
     let ci = ci.clone();
     let args_arr = args_arr.clone();
-    let qualified = match read_obj_slot(&ci, "__qualified") {
-        Value::Str(s) => s.to_string(),
-        _ => bail!("ConstructorInfo.Invoke: receiver is not a ConstructorInfo (no __qualified)"),
-    };
+    let key = ctx.core().runtime().reflection_members.method(member_handle_of(&ci));
+    let linked = key.as_ref().and_then(|key| match &key.declaration {
+        MethodDeclarationKey::Function(id) => ctx.funcs().get(*id),
+        _ => None,
+    });
+    let qualified = linked.map(|f| f.name.as_str().into()).or_else(|| {
+        let key = key.as_ref()?;
+        declaration_name(ctx, &key.declaration, key.assembly)
+    }).or_else(|| match read_obj_slot(&ci, "__qualified") {
+        Value::Str(s) => Some(s.as_str().into()),
+        _ => None,
+    }).ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: missing constructor declaration"))?;
+    let qualified = qualified.to_string();
     // Class FQN = ctor func name minus its last `.` segment (the constructor's own name).
-    let class_name = match qualified.rfind('.') {
+    let class_name = match qualified.split('$').next().unwrap_or(&qualified).rfind('.') {
         Some(i) => qualified[..i].to_string(),
         None => bail!("ConstructorInfo.Invoke: malformed constructor name `{qualified}`"),
     };
     // The type the ConstructorInfo was enumerated from (`__owner`): a constructed Type's
     // constructor builds that instantiation, not the bare definition.
-    let owner = match read_obj_slot(&ci, "__owner") {
-        Value::Str(s) if !s.is_empty() => s.to_string(),
-        _ => class_name.clone(),
-    };
+    let owner = type_value_name(&read_obj_slot(&ci, "__declaringType"))
+        .or_else(|| match read_obj_slot(&ci, "__owner") {
+            Value::Str(s) if !s.is_empty() => Some(s.to_string()),
+            _ => None,
+        }).unwrap_or_else(|| class_name.clone());
     let (td, type_args) = construction_target(ctx, &owner)
         .ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: type `{owner}` not found"))?;
     // An instantiation with its own (layout-specialised) constructor runs that one.
-    let qualified = match qualified.strip_prefix(class_name.as_str()) {
-        Some(member) if td.name != class_name => {
-            let spec = format!("{}{member}", td.name);
-            if ctx.loader().resolve_function(&spec).is_some() { spec } else { qualified }
-        }
-        _ => qualified,
+    let specialized = if td.name != class_name {
+        let name = format!("{}{}", td.name, &qualified[class_name.len()..]);
+        ctx.loader().resolve_function(&name)
+    } else {
+        None
     };
+    let fallback = if specialized.is_none() && linked.is_none() { ctx.loader().resolve_function(&qualified) } else { None };
+    let function = specialized.as_ref().map(AsRef::as_ref).or(linked)
+        .or_else(|| fallback.as_ref().map(AsRef::as_ref))
+        .ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: constructor `{qualified}` not found"))?;
     let obj = alloc_default(ctx, &td, type_args);
     if matches!(obj, Value::Null) {
         bail!("ConstructorInfo.Invoke: allocation failed for `{class_name}`");
@@ -560,29 +585,8 @@ pub fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> anyhow::Res
             call_args.push(unbox_reflective_arg(e));
         }
     }
-    let module_arc = ctx
-        .core()
-        .runtime().module
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: VmCore.module is None"))?
-        .clone();
-    let module = module_arc.as_ref();
-    let outcome = {
-        let f = ctx.loader().resolve_function(&qualified).ok_or_else(|| {
-            anyhow::anyhow!("ConstructorInfo.Invoke: constructor `{qualified}` not found")
-        })?;
-        let f = f.as_ref();
-        invoke_arity_check(&qualified, f.param_count, call_args.len())?;
-        exec::invoke(ctx, module, f, &call_args)?
-    };
-    match outcome {
-        // A constructor returns void; the constructed object is the result.
-        ExecOutcome::Returned(_) => Ok(boxed_if_struct(&td, obj)),
-        ExecOutcome::Thrown(val) => {
-            ctx.exec().set_pending_thrown(val);
-            bail!("__z42_reflected_throw__")
-        }
-    }
+    invoke_function(ctx, function, &call_args, &[])?;
+    Ok(boxed_if_struct(&td, obj))
 }
 
 /// 反射合成类迁 builtin ABI v2(P1-8 批次 5):`GetType`(FQN 解析)、
@@ -590,6 +594,14 @@ pub fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> anyhow::Res
 #[z42_macros::builtins]
 pub mod typed {
     use super::*;
+
+    #[builtin(name = "__method_qualified_name", this = "QualifiedName")]
+    pub fn qualified_name(ctx: &VmContext, method: &Value) -> Value {
+        match reflected_method_name(ctx, method) {
+            Some(name) => Value::Str((&*name).into()),
+            None => read_obj_slot(method, "__qualified"),
+        }
+    }
 
     #[builtin(name = "__type_get_type")]
     pub fn get_type(ctx: &VmContext, fqn: &crate::object::string::vstr::Str) -> Value { type_get_type(ctx, fqn) }

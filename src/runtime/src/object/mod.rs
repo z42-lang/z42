@@ -68,8 +68,7 @@ pub use owned_object::OwnedObject;
 pub use monitor::Monitor;
 pub(crate) use monitor::Acquired;
 pub use reflected_type::{ReflectedTypeHandle, ReflectedTypeShape, ReflectedTypeKey};
-pub use reflected_method::ReflectedMethodIdentity;
-pub(crate) use reflected_method::{MethodDeclarationKey, MethodProjectionKey, ReflectedMethodProjection};
+pub(crate) use reflected_method::{MethodDeclarationKey, MethodProjectionKey};
 pub use array::*;
 pub use string::Str;
 

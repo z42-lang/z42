@@ -3,6 +3,7 @@ using Std.Harness;
 using Std.Reflection;
 
 class MethodIdentityTarget {
+    public int Value;
     public static int Echo(int value) { return value; }
 }
 
@@ -24,6 +25,30 @@ void reflection_method_identity_hash(Bencher b) {
     b.iter(() => {
         for (int i = 0; i < 128; i = i + 1) {
             GC.KeepAlive(a.GetHashCode());
+        }
+    });
+}
+
+[Benchmark]
+void reflection_type_identity_equals(Bencher b) {
+    Type a = typeof(MethodIdentityTarget);
+    Type same = Type.GetType("Z42ReflectionMethodIdentityBench.MethodIdentityTarget");
+    Assert.True(a == same);
+    b.iter(() => {
+        for (int i = 0; i < 128; i = i + 1) {
+            GC.KeepAlive(a == same);
+        }
+    });
+}
+
+[Benchmark]
+void reflection_field_identity_equals(Bencher b) {
+    FieldInfo a = fieldof(MethodIdentityTarget.Value);
+    FieldInfo same = fieldof(MethodIdentityTarget.Value);
+    Assert.True(a == same);
+    b.iter(() => {
+        for (int i = 0; i < 128; i = i + 1) {
+            GC.KeepAlive(a == same);
         }
     });
 }

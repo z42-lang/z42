@@ -25,45 +25,16 @@ public class MethodInfo : MethodBase {
     /// 声明为 private。`protected` 方法两者皆 false（镜像 C#）。
     public bool IsPrivate;
 
-    // __parameters / GetParameters() / __qualified 继承自 MethodBase。
+    public static bool operator ==(MethodInfo a, MethodInfo b) { return MemberInfo.SameHandle(a, b); }
+    public static bool operator !=(MethodInfo a, MethodInfo b) { return !MemberInfo.SameHandle(a, b); }
 
-    // ── 值相等 ────────────────────────────────────────────────────────────────
-    // VM 在物化方法时写入身份及哈希。0 表示没有 VM 声明身份。
-    private long __identity;
-    private int __identityHash;
+    /// VM 中的限定声明名，含重载签名后缀。
+    [Native("__method_qualified_name")]
+    public extern string QualifiedName { get; }
 
-    /// 按方法声明、闭合声明类型及方法类型实参比较。
-    public static bool operator ==(MethodInfo a, MethodInfo b) {
-        if ((object)a == null) { return (object)b == null; }
-        if ((object)b == null) { return false; }
-        long identity = a.__identity;
-        if (identity == 0) { return (object)a == (object)b; }
-        return identity == b.__identity;
-    }
-
-    /// 不等运算符，等价于 `!(a == b)`。
-    public static bool operator !=(MethodInfo a, MethodInfo b) { return !(a == b); }
-
-    /// 按与 `==` 相同的方法身份比较。
-    public override bool Equals(object other) { return this == (other as MethodInfo); }
-
-    /// 与方法身份对应的哈希码。
-    public override int GetHashCode() { return this.__identityHash; }
-
-    // ── 自定义 attribute ─────────────────────────────────────────────────────
-    // 缓存骨架与 GetAttribute 循环在 MemberInfo；本类只接 native 通道。
-
-    /// native 门面：取 `qualified` 全限定名对应方法上的 attribute 实例数组。
-    [Native("__method_custom_attributes")]
-    public extern Std.Attribute[] __customAttributes(string qualified);
-
-    /// 覆写：方法的成员种类。
+    /// 方法的成员种类。
     public override MemberTypes MemberType { get { return MemberTypes.Method; } }
 
-    /// 覆写：按全限定名取本方法的 attribute 实例。
-    public override Std.Attribute[] __fetchCustomAttributes() {
-        return this.__customAttributes(this.__qualified);
-    }
 
     /// 调用本方法：实例方法 `obj` 是接收者（静态方法传 `null` 即可）；`args` 按声明序映射形参。
     ///
@@ -88,9 +59,6 @@ public class MethodInfo : MethodBase {
     ///
     /// Invoke 时传入被调帧。
     private Std.Type[] __typeArgs;
-
-    // VM 投影出来的闭合声明类型，其实参随方法存活。
-    private Std.Type __declaringType;
 
     /// 方法的类型参数（定义上）或绑定的类型实参（构造后）。
     [Native("__method_generic_arguments")]

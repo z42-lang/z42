@@ -85,7 +85,7 @@ pub(super) fn type_asm_id(args: &[Value]) -> AssemblyId {
 
 /// Stamp the `__asmId` slot on a freshly-built `Std.Type` object so its
 /// `IsCollectible` / `Assembly` resolve to this assembly.
-fn set_type_asm_id(tv: &Value, aid: AssemblyId) {
+pub(super) fn set_type_asm_id(tv: &Value, aid: AssemblyId) {
     if let Value::Object(rc) = tv {
         let o = rc.borrow();
         let idx = o.type_desc.field_index.get(ASM_ID_SLOT).copied();

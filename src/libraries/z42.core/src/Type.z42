@@ -48,26 +48,14 @@ public sealed class Type : MemberInfo, IEquatable {
     [Native("__type_full_name")]
     public extern string FullName { get; }
 
-    [Native("__type_identity_equals")]
-    private static extern bool SameIdentity(Type a, Type b);
-
-    [Native("__type_identity_hash")]
-    private extern int IdentityHash();
-
     /// 比较运行时类型身份（两侧皆 null 时相等）。
-    public static bool operator ==(Type a, Type b) { return Type.SameIdentity(a, b); }
+    public static bool operator ==(Type a, Type b) { return MemberInfo.SameHandle(a, b); }
 
     /// 判断运行时类型身份是否不同。
-    public static bool operator !=(Type a, Type b) { return !Type.SameIdentity(a, b); }
-
-    /// 按与 `==` 相同的运行时身份比较。
-    public override bool Equals(object other) { return Type.SameIdentity(this, other as Type); }
+    public static bool operator !=(Type a, Type b) { return !MemberInfo.SameHandle(a, b); }
 
     /// 比较同类 Type 的运行时身份。
-    public bool Equals(Type other) { return Type.SameIdentity(this, other); }
-
-    /// 与运行时类型身份对应的哈希码。
-    public override int GetHashCode() { return this.IdentityHash(); }
+    public bool Equals(Type other) { return MemberInfo.SameHandle(this, other); }
 
     /// 返回直接基类。
     ///
@@ -122,7 +110,7 @@ public sealed class Type : MemberInfo, IEquatable {
     /// 覆写 `MemberInfo.DeclaringContext`：类型的声明上下文是嵌套外围类型。
     ///
     /// vtable 同名 getter 槽：Type 自身也是 MemberInfo，嵌套时报外围类型，
-    /// 否则 null（不从 `__qualified` 派生）。
+    /// 否则 null。
     public override MemberInfo? DeclaringContext { get { return this.GetDeclaringType(); } }
 
     /// 覆写：类型的成员种类——`TypeInfo`，嵌套类型报 `NestedType`（对齐 C#）。
@@ -263,31 +251,5 @@ public sealed class Type : MemberInfo, IEquatable {
     [Native("__type_assembly")]
     public extern Std.Reflection.Assembly Assembly { get; }
 
-    // ── 自定义 attribute ──────────────────────────────────────────────────────
-
-    // Only the VM publishes and invalidates this metadata-dependent result.
-    // 整体覆写 MemberInfo.GetCustomAttributes（不走基类 __attrCache 脚本级缓存）：
-    // 这里的缓存由 VM 按实际描述符失效重物化，元数据更新后重新取活实例。
-    private Attribute[] __attributeCache;
-
-    /// 应用于本类型的用户 attribute（活实例）。VM 按实际描述符缓存，
-    /// 同一描述符下复用实例，类型元数据更新后重新物化。
-    public override Attribute[] GetCustomAttributes() {
-        Attribute[] cached = this.__attributeCache;
-        if (cached != null) { return cached; }
-        return this._fetchAttributes();
-    }
-
-    [Native("__type_custom_attributes")]
-    private extern Attribute[] _fetchAttributes();
-
-    /// 覆写：基类缓存骨架的取数通道。
-    ///
-    /// `--emit-zbc` 子集编译下基类型引用的虚调用会落到基类体（见 MemberInfo
-    /// 类首注释）——此覆写保证该路径也拿到真数据。
-    public override Attribute[] __fetchCustomAttributes() {
-        return this._fetchAttributes();
-    }
-
-    // GetAttribute(attributeType) 继承自 MemberInfo（经本覆写取活实例）。
+    public override Attribute[] GetCustomAttributes() { return this.GetAttributes(); }
 }

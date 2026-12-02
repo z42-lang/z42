@@ -15,6 +15,19 @@ pub enum ReflectedTypeKey {
     },
 }
 
+impl ReflectedTypeKey {
+    pub(crate) fn depends_on(&self, types: &std::collections::HashSet<TypeId>) -> bool {
+        match self {
+            Self::Definition(id) => types.contains(id),
+            Self::Array(Some(element)) => element.depends_on(types),
+            Self::Constructed { definition, arguments } => {
+                definition.depends_on(types) || arguments.iter().any(|arg| arg.depends_on(types))
+            }
+            Self::Symbol(_) | Self::Array(None) => false,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct ReflectedTypeShape {
     pub definition: Option<ReflectedTypeHandle>,
