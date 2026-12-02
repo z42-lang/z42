@@ -22,7 +22,7 @@ internal static class PackedUnion {
     }
 
     private static bool _canStoreField(Z42ClassType owner, FieldSymbol field) {
-        return owner != null && field != null && (!field.IsStatic || owner.GenericParamCount == 0)
+        return owner != null && field != null
             && (!field.IsProp || field.PropBackingName != "")
             && !PackedUnion._exported(field.Visibility);
     }

@@ -568,11 +568,10 @@ public sealed class CallEmitter {
 
     // add-static-properties：静态属性访问器调用（`get_X` / `set_X`），实参是**已发射**的寄存器——
     // 赋值表达式要保住右值寄存器作为表达式值，`++/--` 要复用读出的旧值，故不能经 BoundCall 重发实参。
-    // 调用目标与 `_emitCall` 的 static 分支同一口径（本包类 → QualifyClass；依赖包 → DepIndex）。
-    internal TypedReg _emitStaticAccessor(string ownerClass, Z42ClassType ownerCt, string accessor, TypedReg[] args, int argCount, Z42Type retType) {
-        bool ownerIsLocal = this._ctx.IsLocalClass(ownerCt);
-        if (!ownerIsLocal) {
-            string depFq = this._depStaticTarget(ownerClass, accessor, argCount);
+    // Local calls use the same owner as field access. Dependency calls resolve using DepIndex.
+    internal TypedReg _emitStaticAccessor(BoundStaticGet st, string accessor, string key, TypedReg[] args, int argCount, Z42Type retType) {
+        if (!this._ctx.IsLocalClass(st.OwnerCt)) {
+            string depFq = this._depStaticTarget(st.ClassName, accessor, argCount);
             if (depFq != "") {
                 // fix-crosspkg-static-sret：与上面的静态捷径同一个漏洞（跨包静态**属性** getter
                 // 返回 blob 值 struct 时少传 sret 槽）。本地分支走的就是 `_emitCallSretAware`，
@@ -580,8 +579,7 @@ public sealed class CallEmitter {
                 return this._emitCallSretAware(depFq, null, args, argCount, retType);
             }
         }
-        string q = ownerCt != null ? this._ctx.QualifyType(ownerCt, ownerClass) : this._ctx.QualifyClass(ownerClass);
-        return this._emitCallSretAware(q + "." + accessor, null, args, argCount, retType);
+        return this._emitCallSretAware(key, null, args, argCount, retType);
     }
 
     // make-enum-distinct-type 1.5：静态类型就是 enum 本身？只认 `IsEnum` 标志（唯一置位点

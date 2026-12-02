@@ -276,7 +276,7 @@ void test_closed_union_member_boundaries_remain_checked() {
     Assert.True(exported.DiagMsgs[0].Contains("E0501"));
     var generic = IrDump.BuildModuleD(prefix + "class C<T> { internal U<T>[] Values; }", "gen.z42", null, null);
     Assert.True(generic.DiagMsgs[0].Contains("E0501"));
-    var genericStatic = IrDump.BuildModuleD(prefix + "class C<T> { internal static U<int> Value; }", "static.z42", null, null);
+    var genericStatic = IrDump.BuildModuleD(prefix + "class C<T> { internal static U<T> Value; }", "static.z42", null, null);
     Assert.True(genericStatic.DiagMsgs[0].Contains("E0501"));
     var carrier = IrDump.BuildModuleD(prefix + "public struct C { private U<string> Value; }", "carrier.z42", null, null);
     Assert.True(carrier.DiagMsgs[0].Contains("E0501"));
@@ -312,4 +312,45 @@ void test_instantiated_host_retains_union_storage_across_files() {
         }
         Assert.True(found);
     }
+}
+
+[Test]
+void test_generic_static_union_metadata_follows_closed_owner_across_files() {
+    string[] sources = new string[]{
+        "namespace Data; union U<T> { Empty, Item(T) }",
+        "namespace Storage; using Data; struct Slot<T> { internal static U<string> Value = U<string>.Item(\"seed\"); "
+            + "internal static U<string> Current { get; set; } }",
+        "namespace App; using Storage; void Run() { Slot<int>.Current = Slot<string>.Current; }"
+    };
+    string[] files = new string[]{ "union.z42", "slot.z42", "run.z42" };
+    CompiledModuleZ[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    foreach (var unit in compiled) { Assert.Equal(0, unit.ErrorCount); }
+    IrModule module = compiled[2].Module;
+    int slots = 0;
+    for (int i = 0; i < module.ClassCount; i = i + 1) {
+        IrClassDesc slot = module.Classes[i];
+        if (!slot.Name.StartsWith("Storage.Slot<")) { continue; }
+        Assert.Equal(2, slot.StaticFieldCount);
+        Assert.Equal("Value", slot.StaticFields[0].Name);
+        Assert.Equal("__prop_Current", slot.StaticFields[1].Name);
+        Assert.Equal("$union.Data.U<string>", slot.StaticFields[0].Type);
+        Assert.Equal("$union.Data.U<string>", slot.StaticFields[1].Type);
+        Assert.Equal(1, slot.AttrCount);
+        Assert.Equal(IrStaticCtor.Sentinel, slot.Attrs[0].TypeName);
+        Assert.Equal(slot.Name + "." + IrStaticCtor.MethodKey, slot.Attrs[0].FactoryFunc);
+        slots = slots + 1;
+    }
+    Assert.Equal(2, slots);
+    string ir = module.Dump();
+    Assert.True(ir.Contains("call @Storage.Slot<int>.set_Current"));
+    Assert.True(ir.Contains("call @Storage.Slot<string>.get_Current"));
+}
+
+[Test]
+void test_static_union_access_requires_a_concrete_generic_owner() {
+    string prefix = "union U { End, Value(int) } class C<T> { internal static U Value { get; set; } } ";
+    var read = IrDump.BuildModuleD(prefix + "void F<T>() { var value = C<T>.Value; }", "read.z42", null, null);
+    Assert.True(read.DiagMsgs[0].Contains("static union members need a concrete generic owner"));
+    var write = IrDump.BuildModuleD(prefix + "void F<T>() { C<T>.Value = U.End; }", "write.z42", null, null);
+    Assert.True(write.DiagMsgs[0].Contains("static union members need a concrete generic owner"));
 }
