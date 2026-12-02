@@ -408,3 +408,47 @@ fn decode_struct_copy_dynamic_uses_two_registers_without_a_size() {
     assert_eq!(instructions[0].written_reg(), None);
     assert!(decode_block(&bytes[..5], &pool, &map).is_err());
 }
+
+fn zpkg_with_namespace_indices(pool: &[u8], indices: &[u32]) -> Vec<u8> {
+    let mut data = build_zpkg_header(ZPKG_VERSION_MAJOR, ZPKG_VERSION_MINOR, 0x01);
+    data[10..12].copy_from_slice(&2u16.to_le_bytes());
+    let strs_offset = 16 + 2 * 12;
+    let nspc_offset = strs_offset + pool.len();
+    data.extend_from_slice(b"STRS");
+    data.extend_from_slice(&(strs_offset as u32).to_le_bytes());
+    data.extend_from_slice(&(pool.len() as u32).to_le_bytes());
+    data.extend_from_slice(b"NSPC");
+    data.extend_from_slice(&(nspc_offset as u32).to_le_bytes());
+    data.extend_from_slice(&(4 + 4 * indices.len() as u32).to_le_bytes());
+    data.extend_from_slice(pool);
+    data.extend_from_slice(&(indices.len() as u32).to_le_bytes());
+    for index in indices {
+        data.extend_from_slice(&index.to_le_bytes());
+    }
+    data
+}
+
+// Segments A and B, with entries A, B.A and A.B.
+const NAMESPACE_POOL: &[u8] = &[2, 0, 0, 0, 1, b'A', 1, b'B', 3, 0, 0, 0, 1, 0, 2, 1, 0, 2, 0, 1];
+
+#[test]
+fn namespace_scan_preserves_order_and_duplicates() {
+    let data = zpkg_with_namespace_indices(NAMESPACE_POOL, &[2, 0, 2]);
+    let namespaces = read_zpkg_namespaces(&data).unwrap();
+    assert_eq!(namespaces, ["A.B", "A", "A.B"]);
+    assert_eq!(namespaces, read_zpkg_meta(&data).unwrap().namespaces);
+}
+
+#[test]
+fn namespace_scan_validates_unused_string_entries() {
+    let mut pool = NAMESPACE_POOL.to_vec();
+    *pool.last_mut().unwrap() = 2;
+    let data = zpkg_with_namespace_indices(&pool, &[0]);
+    assert!(read_zpkg_namespaces(&data).is_err());
+}
+
+#[test]
+fn namespace_scan_rejects_out_of_range_indices() {
+    let data = zpkg_with_namespace_indices(NAMESPACE_POOL, &[3]);
+    assert!(read_zpkg_namespaces(&data).is_err());
+}

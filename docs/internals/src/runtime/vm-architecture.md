@@ -711,6 +711,7 @@ struct ZpkgCandidate {
 
 > **解析 vs 生命周期分层**：
 > `loader/locate/namespace_index.rs` 扫描各搜索目录，从 zpkg 的 NSPC 段提取候选。
+> 候选扫描校验 STRS 字符串池的全部段索引，只构造 NSPC 所引用的命名空间字符串。
 > 一次加载中的裸 `.zbc` 命名空间查询共享延迟建立的候选快照，首次查询时扫描，后续按命名空间精确匹配。
 > 搜索目录顺序优先，同目录按文件名排序。快照随本次查询操作释放，后续加载可以发现新包。
 > 已声明的文件依赖按包名定位。按需加载候选由 `declared_zpkgs` 和 `loaded_zpkgs` 管理。
