@@ -51,44 +51,33 @@ public static class Blake2b {
         // which is practically unbounded. High half stays zero throughout.
         long counterLo = 0L;
 
-        // If keyed, prepend a 128-byte block consisting of the key padded with
-        // zeros. The data that follows is processed normally.
-        byte[] effective;
+        // The padded key is the final block only when the message is empty.
         if (key.Length > 0) {
-            // 128 (key block) + ceil(data.Length / 128) * 128 for the rest.
-            // Simpler: just concat key-block + data, then run the loop.
-            int extra = data.Length;
-            effective = new byte[128 + extra];
+            byte[] keyBlock = new byte[128];
             int i = 0;
-            while (i < key.Length) { effective[i] = key[i]; i = i + 1; }
-            // bytes [key.Length .. 127] stay zero.
-            int j = 0;
-            while (j < extra) { effective[128 + j] = data[j]; j = j + 1; }
-        } else {
-            effective = data;
+            while (i < key.Length) { keyBlock[i] = key[i]; i = i + 1; }
+            counterLo = 128L;
+            Blake2b._compress(h, keyBlock, 0, counterLo, data.Length == 0);
         }
 
-        // Process full 128-byte blocks except the last (which is finalised).
-        int total = effective.Length;
-        if (total == 0) {
-            // Special case: empty input + no key → single empty final block.
-            byte[] emptyBlock = new byte[128];
-            Blake2b._compress(h, emptyBlock, 0, counterLo, true);
-        } else {
+        if (data.Length > 0 || key.Length == 0) {
             int off = 0;
-            // Process all blocks up to (but not including) the last.
-            while (off + 128 < total) {
+            // Leave a full or partial block to carry the final flag.
+            while (data.Length - off > 128) {
                 counterLo = counterLo + 128L;
-                Blake2b._compress(h, effective, off, counterLo, false);
+                Blake2b._compress(h, data, off, counterLo, false);
                 off = off + 128;
             }
-            // Final block. May be partial (padded with zeros) or exactly 128 bytes.
-            int remaining = total - off;
-            byte[] lastBlock = new byte[128];
-            int k = 0;
-            while (k < remaining) { lastBlock[k] = effective[off + k]; k = k + 1; }
+            int remaining = data.Length - off;
             counterLo = counterLo + (long)remaining;
-            Blake2b._compress(h, lastBlock, 0, counterLo, true);
+            if (remaining == 128) {
+                Blake2b._compress(h, data, off, counterLo, true);
+            } else {
+                byte[] lastBlock = new byte[128];
+                int i = 0;
+                while (i < remaining) { lastBlock[i] = data[off + i]; i = i + 1; }
+                Blake2b._compress(h, lastBlock, 0, counterLo, true);
+            }
         }
 
         // Emit the first `outLen` bytes of h as little-endian.
