@@ -114,7 +114,7 @@ impl ForwardLookup for CompileLookup<'_> {
             entry,
             ready: &func.call_init_ready,
             epoch: self.vm.core().runtime().cctors.barrier_epoch_ptr(),
-            ambiguous: crate::loader::lazy::ambiguity_seen_ptr(),
+            ambiguous: crate::components::bridge::symbol_ambiguity_ptr(self.vm),
         })
     }
 

@@ -1,4 +1,4 @@
-//! `FuncTable` — the VM's process-level function identity: every function the
+//! `FuncTable` — the VM's function identity: every function the
 //! VM can run gets one dense [`FnId`], and `get(id)` is a lock-free read.
 //!
 //! - **Entry module** (`VmCore.module`): ids `0..n` equal the
@@ -37,7 +37,7 @@
 //! to order the slot's contents — an id seen before its registration is visible
 //! reads as `None` here, never as a half-built slot.
 
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::Arc;
 
 use parking_lot::RwLock;
@@ -61,6 +61,8 @@ pub struct FuncTable {
     entry:   Option<Arc<Module>>,
     /// Lazy functions only: FQ name → id (first-wins).
     by_name: RwLock<FxHashMap<Box<str>, FnId>>,
+    /// Sticky per VM. Generated code embeds its address while the table lives.
+    symbol_ambiguity: AtomicBool,
 }
 
 impl FuncTable {
@@ -76,7 +78,21 @@ impl FuncTable {
             });
             assert_eq!(first, Some(0), "FuncTable: entry module exceeds the FnId space");
         }
-        Self { slots, entry, by_name: RwLock::new(FxHashMap::default()) }
+        Self { slots, entry, by_name: RwLock::new(FxHashMap::default()), symbol_ambiguity: AtomicBool::new(false) }
+    }
+
+    pub(crate) fn note_symbol_ambiguity(&self) {
+        self.symbol_ambiguity.store(true, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn has_symbol_ambiguity(&self) -> bool {
+        self.symbol_ambiguity.load(Ordering::Relaxed)
+    }
+
+    #[cfg(feature = "jit")]
+    pub(crate) fn symbol_ambiguity_ptr(&self) -> *const AtomicBool {
+        &self.symbol_ambiguity
     }
 
     /// Number of registered functions (entry + lazy).

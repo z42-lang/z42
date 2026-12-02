@@ -593,6 +593,7 @@ fn ambiguity_is_not_recorded_until_a_collision_happens() {
     let loader = LazyLoader::new(Vec::new(), 0, Vec::new(), Vec::new());
     assert!(!loader.is_ambiguous_function("A.B.f$0"));
     assert!(!loader.is_ambiguous_type("A.B"));
+    assert!(!loader.funcs.has_symbol_ambiguity());
     // 没碰撞过 ⇒ 集合根本没分配（同 `negative` 的惯例：不付代价）
     assert!(loader.ambiguous.is_none(), "no collision ⇒ nothing allocated");
 }
@@ -612,8 +613,9 @@ fn noting_a_collision_marks_that_name_and_only_that_name() {
     assert!(!loader.is_ambiguous_type("Demo.Shared.W.Who$0"));
     assert!(!loader.is_ambiguous_function("Demo.Shared.W"));
 
-    // 进程级快门置起 —— 派发热路径靠它在常态下零成本短路。
-    assert!(crate::loader::lazy::ambiguity_seen());
+    assert!(loader.funcs.has_symbol_ambiguity());
+    let other = LazyLoader::new(Vec::new(), 0, Vec::new(), Vec::new());
+    assert!(!other.funcs.has_symbol_ambiguity());
 }
 
 #[test]

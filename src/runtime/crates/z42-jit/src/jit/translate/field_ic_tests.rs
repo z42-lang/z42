@@ -196,22 +196,30 @@ fn direct_reader_warms_before_getter_compilation_and_rechecks_its_guards() {
     use crate::jit::helpers::call::CALL_HELPER_HITS;
     use crate::jit::compile::state::install_tuned;
     use crate::zpkg::ir::CallInsn;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use z42::{loader::ZpkgCandidate, pal::fs::MemoryFs};
 
-    struct TestLookup<'a> {
-        vm: CompileLookup<'a>,
-        ambiguous: &'a AtomicBool,
-    }
+    struct TestLookup<'a>(CompileLookup<'a>);
     impl ForwardLookup for TestLookup<'_> {
-        fn builtins(&self) -> &crate::metadata::builtins::BuiltinCatalog { self.vm.builtins() }
+        fn builtins(&self) -> &crate::metadata::builtins::BuiltinCatalog { self.0.builtins() }
         fn forward_of_id(&self, _: u32) -> Option<u32> { None }
         fn forward_of_name(&self, _: &str) -> Option<u32> { None }
         fn direct_field_reader(&self, id: u32) -> Option<DirectFieldReader> {
-            let mut site = self.vm.direct_field_reader(id)?;
-            site.ambiguous = self.ambiguous;
-            Some(site)
+            self.0.direct_field_reader(id)
         }
     }
+
+    let vfs = Arc::new(MemoryFs::new());
+    let package = include_bytes!("../../../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
+    let names = ["first.zpkg", "second.zpkg"];
+    for name in names {
+        vfs.mount(name, package.to_vec());
+    }
+    let install_packages = |vm: &VmContext| {
+        let declared = names.into_iter().map(|name| {
+            (name.to_owned(), ZpkgCandidate { file_path: name.into(), namespaces: vec!["Demo.Minimal".into()] })
+        }).collect();
+        vm.loader().install_lazy_loader_with_deps(Vec::new(), 0, declared, Vec::new());
+    };
 
     let mut getter = func("T.Read", 1, &[IrType::Ref, IrType::I64], vec![
         block("entry", vec![get(1, 0, "n")], ret(1)),
@@ -222,10 +230,9 @@ fn direct_reader_warms_before_getter_compilation_and_rechecks_its_guards() {
             dst: 1, func: "T.Read".into(), args: Box::new([0]), method_type_args: Box::new([]),
         }))], ret(1)),
     ]), getter]);
-    let vm = VmContext::new();
+    let vm = VmContext::with_vfs(vfs.clone());
     let rt = install_tuned(&vm, &m, |rt| rt.jit_threshold = 1);
-    let ambiguous = AtomicBool::new(false);
-    let lookup = TestLookup { vm: CompileLookup { rt, vm: &vm }, ambiguous: &ambiguous };
+    let lookup = TestLookup(CompileLookup { rt, vm: &vm });
     crate::components::bridge::resolve_function_tokens(&m.functions[0], &m, &vm);
     assert!(m.functions[1].resolved.get().is_none(), "getter starts without tokens");
     let entry = rt.compile_with(&m.functions[0], &lookup).expect("compile caller");
@@ -259,8 +266,24 @@ fn direct_reader_warms_before_getter_compilation_and_rechecks_its_guards() {
     assert_eq!(run(oa), (Ok(Value::I64(7)), 0), "the helper settled the new epoch");
     cctors.finish("Other.Type", None);
     assert_eq!(run(oa), (Ok(Value::I64(7)), 0), "unrelated successful init keeps the proof valid");
-    ambiguous.store(true, Ordering::Relaxed);
-    assert_eq!(run(oa), (Ok(Value::I64(7)), 1), "ambiguity leaves the native path");
+    let other = VmContext::with_vfs(vfs);
+    install_packages(&other);
+    other.loader().force_load_all_packages();
+    let ambiguous_type = crate::exec::symbol_resolution::ambiguous_type_exception;
+    assert!(ambiguous_type(&other, &m, "Demo.Minimal.Greeter").is_some());
+    assert!(ambiguous_type(&vm, &m, "Demo.Minimal.Greeter").is_none());
+    assert_eq!(run(oa), (Ok(Value::I64(7)), 0), "another VM's collision leaves this call native");
+
+    install_packages(&vm);
+    vm.loader().force_load_all_packages();
+    assert!(ambiguous_type(&vm, &m, "Demo.Minimal.Greeter").is_some());
+    assert_eq!(run(oa), (Ok(Value::I64(7)), 1), "a collision in this VM leaves the native path");
+    let core = vm.core_arc();
+    let guard = crate::components::bridge::symbol_ambiguity_ptr(&vm) as usize;
+    std::thread::spawn(move || {
+        let worker = VmContext::new_with_core(core);
+        assert_eq!(crate::components::bridge::symbol_ambiguity_ptr(&worker) as usize, guard);
+    }).join().unwrap();
 }
 
 #[test]

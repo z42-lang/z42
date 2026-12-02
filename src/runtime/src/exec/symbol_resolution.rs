@@ -233,13 +233,12 @@ pub fn wrong_arity_exception(
 ///
 /// # 热路径代价
 ///
-/// 常态是一次 relaxed 原子读（`ambiguity_seen()`，进程内从没发生过碰撞时恒 false），
-/// 只有真出现过碰撞才去拿读锁精确查。
+/// 常态只读所属 VM 的原子标记。该 VM 曾登记碰撞时，才拿读锁精确查询。
 #[inline]
 pub fn ambiguous_function_exception(
     ctx: &VmContext, module: &Module, fname: &str,
 ) -> Option<crate::object::Value> {
-    if !crate::loader::lazy::ambiguity_seen() { return None; }
+    if !ctx.funcs().has_symbol_ambiguity() { return None; }
     ambiguous_function_exception_slow(ctx, module, fname)
 }
 
@@ -265,7 +264,7 @@ fn ambiguous_function_exception_slow(
 pub fn ambiguous_type_exception(
     ctx: &VmContext, module: &Module, class_name: &str,
 ) -> Option<crate::object::Value> {
-    if !crate::loader::lazy::ambiguity_seen() { return None; }
+    if !ctx.funcs().has_symbol_ambiguity() { return None; }
     ambiguous_type_exception_slow(ctx, module, class_name)
 }
 
