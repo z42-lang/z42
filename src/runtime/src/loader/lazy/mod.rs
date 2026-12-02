@@ -166,25 +166,6 @@ struct AmbiguousSymbols {
     types:     FxHashSet<String>,
 }
 
-/// runtime-ambiguous-use-site: process-global "has any collision ever been recorded"
-/// flag. The dispatch-path check reads **this** first, so the normal case costs one
-/// relaxed atomic load and never touches the loader lock. Process-global (not
-/// per-loader) because the registries it guards are themselves process-wide — same
-/// reasoning as `tokens::alloc_type_id_block`.
-static AMBIGUITY_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// True once any duplicate FQ name has been recorded. Cheap enough to call on a
-/// dispatch path; callers should gate the (locking) precise query behind it.
-#[inline]
-pub fn ambiguity_seen() -> bool {
-    AMBIGUITY_SEEN.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-#[cfg(feature = "jit")]
-pub fn ambiguity_seen_ptr() -> *const std::sync::atomic::AtomicBool {
-    &AMBIGUITY_SEEN
-}
-
 /// cache-failed-name-resolution: the negative resolve cache, held behind a `Box`
 /// so `LazyLoader` itself stays the size it was. Valid only while
 /// `LazyLoader::registry_fingerprint` is unchanged.
@@ -361,23 +342,22 @@ impl LazyLoader {
     /// which `registry_fingerprint` relies on — nothing is ever removed here either).
     pub(crate) fn note_ambiguous_function(&mut self, name: &str) {
         self.ambiguous.get_or_insert_with(Default::default).functions.insert(name.to_string());
-        AMBIGUITY_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.funcs.note_symbol_ambiguity();
     }
 
     /// Type-side twin of [`Self::note_ambiguous_function`].
     pub(crate) fn note_ambiguous_type(&mut self, name: &str) {
         self.ambiguous.get_or_insert_with(Default::default).types.insert(name.to_string());
-        AMBIGUITY_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.funcs.note_symbol_ambiguity();
     }
 
     /// Was this function name declared by two different loaded zpkgs?
-    /// Callers on hot paths must gate this behind [`ambiguity_seen`].
-    pub fn is_ambiguous_function(&self, name: &str) -> bool {
+    pub(super) fn is_ambiguous_function(&self, name: &str) -> bool {
         match &self.ambiguous { None => false, Some(a) => a.functions.contains(name) }
     }
 
     /// Type-side twin of [`Self::is_ambiguous_function`].
-    pub fn is_ambiguous_type(&self, name: &str) -> bool {
+    pub(super) fn is_ambiguous_type(&self, name: &str) -> bool {
         match &self.ambiguous { None => false, Some(a) => a.types.contains(name) }
     }
 

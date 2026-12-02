@@ -154,14 +154,14 @@ impl RuntimeLoader<'_> {
     }
 
     /// runtime-ambiguous-use-site: 这个函数名是否被两个已加载 zpkg 各自声明过。
-    /// **调用方须先用 `lazy_loader::ambiguity_seen()` 挡一道**——本方法要拿读锁。
-    pub fn is_ambiguous_function(&self, name: &str) -> bool {
+    /// 热路径先检查所属 VM 的符号歧义标记，此查询会获取读锁。
+    pub(crate) fn is_ambiguous_function(&self, name: &str) -> bool {
         let state = self.state.lazy_loader.read();
         match state.as_ref() { Some(l) => l.is_ambiguous_function(name), None => false }
     }
 
     /// 类型侧孪生，见 [`Self::is_ambiguous_function`]。
-    pub fn is_ambiguous_type(&self, name: &str) -> bool {
+    pub(crate) fn is_ambiguous_type(&self, name: &str) -> bool {
         let state = self.state.lazy_loader.read();
         match state.as_ref() { Some(l) => l.is_ambiguous_type(name), None => false }
     }

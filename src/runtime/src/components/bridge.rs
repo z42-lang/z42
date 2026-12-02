@@ -109,6 +109,13 @@ pub fn jit_config(ctx: &VmContext) -> anyhow::Result<JitConfig> {
     ctx.core().exec().engines.jit_config()
 }
 
+/// Address of the ambiguity flag in this VM's shared function table.
+/// Generated code may use it only while the VM is alive.
+#[cfg(feature = "jit")]
+pub fn symbol_ambiguity_ptr(ctx: &VmContext) -> *const std::sync::atomic::AtomicBool {
+    ctx.funcs().symbol_ambiguity_ptr()
+}
+
 /// Borrow the tier installed on this VM, even before this thread's cache is refreshed.
 pub fn installed_tier(ctx: &VmContext) -> Option<&TierApi> {
     ctx.core().exec().engines.tier()

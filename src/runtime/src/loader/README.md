@@ -37,6 +37,8 @@
 
 反射的精确类型名通过 `RuntimeLoader::resolve_type` 查询。入口模块优先，未命中时再解析包依赖。已载探测保留独立入口，适用于只读取现有注册的调用方。函数同理：反射与原生回调按名取函数走 `RuntimeLoader::resolve_function`（入口模块的定义优先，其次是包），`try_lookup_function` 只查包。
 
+按需加载发现同名冲突时记录精确名字，并置位所属 VM 函数表的冲突标记。解释器和 JIT 用该标记筛选需要精确查询的调用。
+
 嵌入 VM 保留宿主的 `FileResolver`。应用显式载入 packed 包后，加载器按包内文件名通过该回调解析依赖。包本身可来自应用指定的 VFS 路径或字节。
 
 常用入口为 `decode_program_file`、`decode_program_bytes`、`merge_modules` 和 `LazyLoader`，从 `z42::loader` 导入。
