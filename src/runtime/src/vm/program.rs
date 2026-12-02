@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     exec::EntryError,
-    loader::{self, ImageCache, NativeLoading},
+    loader::{self, program::PackageSearch, ImageCache, NativeLoading},
     metadata::Module,
     object::Value,
     pal::fs::Vfs,
@@ -13,7 +13,6 @@ use crate::{
 };
 use anyhow::{anyhow, bail, Result};
 use std::{
-    path::PathBuf,
     pin::Pin,
     sync::{Arc, OnceLock},
 };
@@ -21,7 +20,7 @@ use std::{
 enum ProgramSource<'a> {
     File {
         path: &'a str,
-        search_dirs: Vec<PathBuf>,
+        search: PackageSearch,
     },
     Bytes(&'a [u8], Option<&'a str>),
 }
@@ -97,16 +96,16 @@ fn load_program_with_components(
         crate::composition::install_resolved_app_config(name, resolver)?;
     }
 
-    let (decoded, path, search_dirs) = match source {
-        ProgramSource::File { path, search_dirs } => (
+    let (decoded, path, search) = match source {
+        ProgramSource::File { path, search } => (
             loader::decode_program_file(&*request.vfs, path)?,
             Some(path),
-            search_dirs,
+            search,
         ),
         ProgramSource::Bytes(bytes, _) => (
             loader::decode_program_bytes_cached(bytes, image_cache)?,
             None,
-            Vec::new(),
+            PackageSearch::default(),
         ),
     };
     let prepared = loader::prepare_startup(
@@ -114,7 +113,7 @@ fn load_program_with_components(
         path,
         logical_name,
         &*request.vfs,
-        search_dirs,
+        search,
         request.file_resolver,
         matches!(request.mode, ExecMode::Aot),
         image_cache,
@@ -164,15 +163,15 @@ impl LoadedProgram {
     /// Load an explicit entry path and any files belonging to its format on the
     /// supplied VFS. Supply managed dependencies through the file resolver.
     pub fn load_file(path: &str, options: LoadOptions) -> Result<Self> {
-        Self::load_file_with_search_dirs(path, Vec::new(), options)
+        Self::load_file_with_package_search(path, PackageSearch::default(), options)
     }
 
-    pub(crate) fn load_file_with_search_dirs(
+    pub(crate) fn load_file_with_package_search(
         path: &str,
-        search_dirs: Vec<PathBuf>,
+        search: PackageSearch,
         options: LoadOptions,
     ) -> Result<Self> {
-        load_program(ProgramSource::File { path, search_dirs }, options, None, None)
+        load_program(ProgramSource::File { path, search }, options, None, None)
     }
 
     pub fn load_bytes(bytes: &[u8], options: LoadOptions) -> Result<Self> {

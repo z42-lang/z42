@@ -92,11 +92,8 @@ impl ZpkgCandidate {
             }
         }
         anyhow::bail!(
-            "{}",
-            crate::loader::locate::probing::with_sdk_missing_hint(format!(
-                "zpkg `{file_name}` not found in any search dir ({} candidates)",
-                dirs.len()
-            ))
+            "zpkg `{file_name}` not found in any search dir ({} candidates)",
+            dirs.len()
         )
     }
 }

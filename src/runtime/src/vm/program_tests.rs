@@ -1,5 +1,6 @@
 use super::program::{LoadOptions, LoadedProgram};
 use crate::{
+    loader::program::PackageSearch,
     zpkg::{self, BasicBlock, ExecMode, Instruction, Terminator},
     object::Value,
     pal::fs::MemoryFs,
@@ -184,7 +185,8 @@ fn malformed_selected_eager_dependency_fails_during_load() {
         file: "broken.zpkg".into(), namespaces: Vec::new(), symbols: Vec::new(),
     });
     let error = crate::loader::prepare_startup(
-        decoded, None, None, &*fs, vec!["/libs".into()], None, true, None,
+        decoded, None, None, &*fs,
+        PackageSearch { dirs: vec!["/libs".into()], ..Default::default() }, None, true, None,
     )
     .err()
     .expect("must reject a corrupt dependency");
@@ -321,9 +323,9 @@ fn cached_decodes_hand_out_functions_with_their_fused_tails() {
 fn no_eager_merge_track_registers_packages_and_runs() {
     let path = std::path::Path::new(env!("OUT_DIR")).join("embedding_hello.zbc");
     let libs = std::path::PathBuf::from(env!("Z42_EMBEDDING_TEST_LIBS"));
-    let program = LoadedProgram::load_file_with_search_dirs(
+    let program = LoadedProgram::load_file_with_package_search(
         path.to_str().unwrap(),
-        vec![libs],
+        PackageSearch { dirs: vec![libs], ..Default::default() },
         LoadOptions { mode: ExecMode::Interp, ..Default::default() },
     ).expect("no-eager-merge track loads");
     // The stdlib must NOT be merged into the entry module on this track: the
@@ -409,9 +411,69 @@ fn file_app_probes_directories_only_when_the_startup_adapter_supplies_them() {
     let error = program.run_with_exit_report(|| program.run_entry(Some("Missing.Main"))).unwrap_err();
     assert!(error.to_string().contains("function `Missing.Main` not found"), "{error:#}");
 
-    let error = LoadedProgram::load_file_with_search_dirs("/virtual/app.zbc", vec!["/virtual".into()], options())
-        .err().expect("the desktop startup must load the prelude from the explicit directory");
+    let error = LoadedProgram::load_file_with_package_search(
+        "/virtual/app.zbc",
+        PackageSearch { dirs: vec!["/virtual".into()], ..Default::default() },
+        options(),
+    ).err().expect("the desktop startup must load the prelude from the explicit directory");
     assert!(format!("{error:#}").contains("z42.core.zpkg"), "{error:#}");
+}
+
+#[test]
+fn sdk_probing_diagnostics_belong_to_the_vm_and_its_workers() {
+    use crate::exec::call::builtins::{exec_builtin, invoke_builtin};
+
+    let vfs = Arc::new(MemoryFs::new());
+    vfs.mount("/app.zbc", empty_zbc());
+    let options = || LoadOptions { mode: ExecMode::Interp, vfs: vfs.clone(), ..Default::default() };
+    let load = |probing_paths| {
+        let config = crate::config::RuntimeConfig { probing_paths, ..Default::default() };
+        let search = crate::composition::resolve_package_search("/app.zbc", None, &*vfs, &config);
+        LoadedProgram::load_file_with_package_search("/app.zbc", search, options()).unwrap()
+    };
+    let probe = |name| format!("${{Z42_HOME}}/__z42_test_missing_sdk_{}_{name}", std::process::id());
+    let first_pattern = probe("first");
+    let second_pattern = probe("second");
+    let no_probe = load(Vec::new());
+    let first = load(vec![first_pattern.clone().into()]);
+    let second = load(vec![second_pattern.clone().into()]);
+    let embedded = LoadedProgram::load_file("/app.zbc", options()).unwrap();
+
+    fn check(ctx: &VmContext, pattern: Option<&str>) {
+        let Value::Str(exception) = crate::exec::exception::make_missing_symbol_exception(
+            ctx, ctx.module().unwrap(), "missing function".into(),
+        ) else { panic!("fixture has no managed exception types") };
+        let builtin = "__test_missing_sdk_builtin";
+        let slice_error = exec_builtin(ctx, builtin, &[]).unwrap_err().to_string();
+        let register_error = invoke_builtin(
+            ctx, crate::metadata::ids::tokens::UNRESOLVED, builtin, None, &[], &[],
+        ).unwrap_err().to_string();
+        let builtin_message = format!("Std.MissingSymbolException: unknown builtin `{builtin}`");
+        for (message, base) in [
+            (exception.to_string(), "missing function"),
+            (slice_error, builtin_message.as_str()),
+            (register_error, builtin_message.as_str()),
+        ] {
+            match pattern {
+                Some(pattern) => {
+                    assert_eq!(message.lines().next(), Some(base));
+                    assert!(message.contains(&format!("\n  probing 路径 {pattern} 无法解析")), "{message}");
+                    assert_eq!(message.lines().count(), 2, "{message}");
+                }
+                None => assert_eq!(message, base),
+            }
+        }
+    }
+
+    check(no_probe.context(), None);
+    check(first.context(), Some(&first_pattern));
+    check(second.context(), Some(&second_pattern));
+    check(embedded.context(), None);
+    let core = first.context().core_arc();
+    std::thread::spawn(move || {
+        let worker = VmContext::new_with_core(core);
+        check(&worker, Some(&first_pattern));
+    }).join().unwrap();
 }
 
 #[test]
@@ -420,11 +482,11 @@ fn exit_diagnostics_are_scoped_to_the_application_vm() {
 
     const CHILD: &str = "Z42_EXIT_DIAGNOSTICS_TEST_CHILD";
     let run = |vfs, search_dirs, file: &str, entry: Option<&str>, print_stats| {
-        let program = LoadedProgram::load_file_with_search_dirs(file, search_dirs, LoadOptions {
-            mode: ExecMode::Interp,
-            vfs,
-            ..Default::default()
-        })?;
+        let program = LoadedProgram::load_file_with_package_search(
+            file,
+            PackageSearch { dirs: search_dirs, ..Default::default() },
+            LoadOptions { mode: ExecMode::Interp, vfs, ..Default::default() },
+        )?;
         program.configure_exit_report(print_stats, true);
         program.run_with_exit_report(|| program.run_entry(entry))
     };

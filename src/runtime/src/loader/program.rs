@@ -14,11 +14,18 @@ use super::{
 };
 use crate::{metadata::Module, pal::fs::Vfs};
 
+/// Desktop package lookup inputs. Embedding supplies a file resolver instead.
+#[derive(Default)]
+pub(crate) struct PackageSearch {
+    pub(crate) dirs: Vec<PathBuf>,
+    pub(crate) missing_sdk_hint: Option<Box<str>>,
+}
+
 /// Package inputs collected before VM construction.
 pub(crate) struct StartupPackages {
     pub(super) entry_identity: Option<super::package_identity::PackageIdentity>,
     pub(super) file_resolver: Option<Arc<dyn super::FileResolver>>,
-    pub(crate) search_dirs: Vec<std::path::PathBuf>,
+    pub(super) search: PackageSearch,
     pub(crate) declared_candidates: Vec<(String, ZpkgCandidate)>,
     pub(crate) initially_loaded: Vec<String>,
     pub(crate) impl_pairs: Vec<(String, String)>,
@@ -70,12 +77,13 @@ pub(crate) fn prepare_startup(
     source_path: Option<&str>,
     logical_name: Option<&str>,
     fs: &dyn Vfs,
-    search_dirs: Vec<PathBuf>,
+    search: PackageSearch,
     file_resolver: Option<Arc<dyn super::FileResolver>>,
     eager_dependencies: bool,
     image_cache: Option<&super::ImageCache>,
 ) -> Result<PreparedProgram> {
-    let search_dirs = if file_resolver.is_some() { Vec::new() } else { search_dirs };
+    let search = if file_resolver.is_some() { PackageSearch::default() } else { search };
+    let search_dirs = &search.dirs;
     let file = logical_name.unwrap_or("<memory>");
     // Deps keep their whole decoded (M1 no-eager-merge registers them
     // per-package after construction); the merged path maps them to modules.
@@ -109,7 +117,7 @@ pub(crate) fn prepare_startup(
         }
     } else if let Some(prelude) = load_prelude(
         fs,
-        &search_dirs,
+        search_dirs,
         image_cache,
         initially_loaded_zpkgs.iter().any(|name| name == PRELUDE_FILE),
     )? {
@@ -131,7 +139,7 @@ pub(crate) fn prepare_startup(
     if file_resolver.is_none() && eager_dependencies && !search_dirs.is_empty() {
         for decoded in load_eager_dependencies(
             fs,
-            &search_dirs,
+            search_dirs,
             &entry_program,
             image_cache,
             &mut loaded_paths,
@@ -147,7 +155,7 @@ pub(crate) fn prepare_startup(
     // Build declared-but-not-loaded zpkg candidate set for the lazy loader,
     // BEFORE moving `entry_program.module` into `modules` (partial-move).
     let declared_candidates = if file_resolver.is_none() {
-        build_declared_candidates(fs, &entry_program, &search_dirs, &initially_loaded_zpkgs)
+        build_declared_candidates(fs, &entry_program, search_dirs, &initially_loaded_zpkgs)
     } else {
         Vec::new()
     };
@@ -166,7 +174,7 @@ pub(crate) fn prepare_startup(
         packages: StartupPackages {
             entry_identity,
             file_resolver,
-            search_dirs,
+            search,
             declared_candidates,
             initially_loaded: initially_loaded_zpkgs,
             impl_pairs: eager_impl_pairs,

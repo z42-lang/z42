@@ -168,8 +168,8 @@ SDK」无解。占位符由 VM 在**运行期**替换，候选根按此序（都
 存在的目录**才会进搜索序，所以反推错了的档自然落空。
 
 **解析不到时的提示**：含 `${Z42_HOME}` 的条目在所有候选根下都展开不出存在的目录（这台机器没装
-SDK，或只装了 runtime 包、没有 `programs/z42c/`）时，该条照旧跳过；但之后若有依赖解析失败
-（`MissingSymbolException` / 找不到某个 zpkg），报错会多一行：
+SDK，或只装了 runtime 包、没有 `programs/z42c/`）时，该条照旧跳过。同一应用之后报告
+`MissingSymbolException` 时，报错会附上本次启动的探测提示：
 
 ```
 probing 路径 ${Z42_HOME}/programs/z42c 无法解析 —— 是否没有安装 z42 SDK？（安装 SDK，或设置 Z42_HOME 指向 SDK 根目录）

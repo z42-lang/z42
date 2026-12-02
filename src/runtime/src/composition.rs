@@ -1,5 +1,6 @@
 //! Default runtime composition for hosts and low-level VM constructors.
 use crate::corelib;
+use crate::loader::program::PackageSearch;
 use crate::vm::{ExtensionState, VmExtensions, VmContext};
 use std::{path::PathBuf, sync::Arc};
 use crate::pal::fs::Vfs;
@@ -160,23 +161,26 @@ pub fn install_crash_report() {
     });
 }
 
-pub(crate) fn resolve_search_dirs(
+pub(crate) fn resolve_package_search(
     file: &str, libs: Option<&std::path::Path>, vfs: &dyn crate::pal::fs::Vfs,
     config: &crate::config::RuntimeConfig,
-) -> Vec<PathBuf> {
+) -> PackageSearch {
     use crate::loader::locate::{probing, search_paths};
     let entry = search_paths::entry_directory(file);
     let extra = probing::expand_probing_paths(entry, &config.probing_paths);
-    probing::set_unresolved_sdk_patterns(probing::unresolved_z42_home_patterns(entry, &config.probing_paths));
-    search_paths::program_search_dirs(vfs, file, &extra, libs)
+    let unresolved = probing::unresolved_z42_home_patterns(entry, &config.probing_paths);
+    PackageSearch {
+        dirs: search_paths::program_search_dirs(vfs, file, &extra, libs),
+        missing_sdk_hint: probing::format_sdk_missing_hint(&unresolved).map(String::into_boxed_str),
+    }
 }
 
 fn run_isolated(path: &str, entry: Option<&str>, libs: Option<PathBuf>, vfs: &Arc<dyn Vfs>) -> anyhow::Result<()> {
     use crate::vm::program::{LoadOptions, LoadedProgram};
-    let search_dirs = resolve_search_dirs(path, libs.as_deref(), &**vfs, crate::config::runtime_config());
-    let program = LoadedProgram::load_file_with_search_dirs(
+    let search = resolve_package_search(path, libs.as_deref(), &**vfs, crate::config::runtime_config());
+    let program = LoadedProgram::load_file_with_package_search(
         path,
-        search_dirs,
+        search,
         LoadOptions { mode: crate::zpkg::ExecMode::Interp, vfs: Arc::clone(vfs), ..Default::default() },
     )?;
     program.run_with_exit_report(|| program.run_entry(entry))
