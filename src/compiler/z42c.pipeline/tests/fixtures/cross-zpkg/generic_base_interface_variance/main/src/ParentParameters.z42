@@ -1,6 +1,8 @@
+namespace VarianceCases.ParentParameters;
+
 using PerParameterVariance;
 
-void Main() {
+void CheckParentParameters() {
     DualSink dual = new DualSink();
     ISink<int,Cat> exact = dual;
     Assert.Equal("cat", exact.Put(new Cat()));
