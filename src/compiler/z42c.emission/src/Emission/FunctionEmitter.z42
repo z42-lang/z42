@@ -315,6 +315,7 @@ public sealed class FunctionEmitter {
     // 线性展开），于是「A 的初始化器依赖声明在后的 B」会读到未初始化值且**静默**。
     public IrFunction EmitStaticInit(string name, SemanticModel model, string onlyCls) {
         this._ctx = new EmitContext(this._symbols, this._gen);
+        this._ctx.OwnerCt = model.Symbols.GetClass(onlyCls);
         this._ctx.Ns = this._gen.Ns;
         this._ctx.Deps = this._gen.Deps;
         this._ctx.ActiveNs = this._gen.ActiveNs; this._ctx.ActiveNsCount = this._gen.ActiveNsCount;  // path C

@@ -1,0 +1,120 @@
+namespace StaticUnionGenericHosts;
+
+union Token<T> { Empty, Value(T) }
+union Bits { Empty, Pair(byte, byte) }
+
+class Item {
+    internal int Id;
+    internal Item(int id) { Id = id; }
+}
+
+class Watch { internal WeakHandle Weak; }
+
+class Cache<T> {
+    internal static Token<long> Original = Token<long>.Value(0x100000000L);
+    internal static Token<long> Copy = Cache<T>.Original;
+    internal static Bits Packed;
+    internal static Token<Item> Current { get; set; }
+    internal static Token<Item>[] History { get; set; }
+    private static Token<int> Count { get; set; }
+    internal static int Ordinary { get; set; }
+
+    internal bool CheckPrivate() {
+        Count = Token<int>.Value(19);
+        return Count is Token.Value(19);
+    }
+
+    internal int ReadOrdinary() => Ordinary;
+}
+
+struct Register<T> {
+    internal static int InitCount;
+    internal static Token<long> Seed { get; }
+    internal static Token<string> Current { get; set; }
+    internal static Token<int>[] History;
+
+    static Register() {
+        InitCount = InitCount + 1;
+        Seed = Token<long>.Value(0x200000000L);
+        Current = Token<string>.Value("start");
+    }
+}
+
+struct Defaults<T> {
+    internal static Token<string> First { get; } = Token<string>.Value("seed");
+    internal static Token<string> Copy = First;
+}
+
+void Fill(Watch watch) {
+    var item = new Item(71);
+    watch.Weak = WeakHandle.MakeWeak(item);
+    Cache<int>.Current = Token<Item>.Value(item);
+    Cache<int>.History = new Token<Item>[] { Cache<int>.Current };
+}
+
+void ReadActive(bool field) {
+    var value = field ? Cache<int>.Current : Cache<int>.History[0];
+    if (value is Token.Value(item)) { Assert.Equal(71, item.Id); }
+    else { Assert.True(false); }
+}
+
+void CheckGC() {
+    var watch = new Watch();
+    Fill(watch);
+    GC.ForceCollect();
+    ReadActive(true);
+    Assert.True(Cache<string>.Current is Token.Empty);
+    Assert.True(Cache<string>.History == null);
+    Cache<int>.Current = Token<Item>.Empty;
+    GC.ForceCollect();
+    ReadActive(false);
+    Cache<int>.History = null;
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) == null);
+}
+
+void CheckClass() {
+    Assert.True(Cache<int>.Packed is Bits.Empty);
+    Assert.True(Cache<string>.Packed is Bits.Empty);
+    Assert.True(Cache<int>.Current is Token.Empty);
+    Assert.True(Cache<int>.History == null);
+    Assert.True(Cache<int>.Original is Token.Value(0x100000000L));
+    Assert.True(Cache<int>.Copy is Token.Value(0x100000000L));
+    Cache<int>.Original = Token<long>.Value(37L);
+    Assert.True(Cache<int>.Copy is Token.Value(0x100000000L));
+    Assert.True(Cache<string>.Original is Token.Value(0x100000000L));
+    Cache<int>.Packed = Bits.Pair(2, 7);
+    Assert.True(Cache<int>.Packed is Bits.Pair(2, 7));
+    Assert.True(Cache<string>.Packed is Bits.Empty);
+    Cache<int>.Ordinary = 11;
+    Cache<string>.Ordinary = 22;
+    Assert.Equal(11, Cache<int>.Ordinary);
+    Assert.Equal(22, Cache<string>.Ordinary);
+    var host = new Cache<int>();
+    Assert.Equal(11, host.ReadOrdinary());
+    Assert.True(host.CheckPrivate());
+}
+
+void CheckStruct() {
+    Assert.True(Register<int>.Seed is Token.Value(0x200000000L));
+    Assert.True(Register<int>.Current is Token.Value("start"));
+    Assert.True(Register<int>.History == null);
+    Register<int>.Current = Token<string>.Value("new");
+    Register<int>.History = new Token<int>[] { Token<int>.Value(9) };
+    Assert.True(Register<int>.Current is Token.Value("new"));
+    Assert.True(Register<int>.History[0] is Token.Value(9));
+    Assert.True(Register<string>.Current is Token.Value("start"));
+    Assert.True(Register<string>.History == null);
+    Assert.Equal(1, Register<int>.InitCount);
+    Assert.Equal(1, Register<string>.InitCount);
+    Assert.True(Defaults<int>.First is Token.Value("seed"));
+    Assert.True(Defaults<int>.Copy is Token.Value("seed"));
+    Defaults<int>.Copy = Token<string>.Empty;
+    Assert.True(Defaults<string>.Copy is Token.Value("seed"));
+}
+
+void Main() {
+    CheckClass();
+    CheckStruct();
+    CheckGC();
+}

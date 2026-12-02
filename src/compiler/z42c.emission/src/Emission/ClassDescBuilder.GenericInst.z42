@@ -2,7 +2,7 @@
 // 886 行硬限，逻辑逐行未改）。
 //
 // 归在一起的理由：这几个函数共同回答同一个问题 ——「**一个实例化在元数据里长什么样**」。
-// 它们互相调用且判据必须一致：定义 AST 的查找（`_genericRawOf` / `_genericDeclOf`）、
+// 它们互相调用且判据必须一致：定义 AST 的查找（`_genericRawOf`）、
 // 型参→实参代换（`_instSubstOf` / `_substTypeName`）、开放 vs 闭合的判别
 // （`_isClosedTypeExpr`）、实例化名的 FQ 限定（`_qInst`），最后汇进 `_instClassDesc`。
 //
@@ -10,6 +10,7 @@
 // 集合与顺序对不上就是运行期字段槽错位。详见 `_instClassDesc` 的注释。
 namespace Z42.Emission;
 
+using Z42.Semantics;
 using Z42.Symbols;
 
 using Z42.Syntax;
@@ -27,14 +28,6 @@ public sealed partial class ClassDescBuilder {
         }
         if (!(rd is Decl)) { return null; }
         return rd as Decl;
-    }
-
-    private ClassDecl _genericDeclOf(string bareName) {
-        object rd = this._genericRawOf(bareName);
-        if (!(rd is Decl)) { return null; }
-        Decl dd = DeclFacts._unwrap(rd as Decl);
-        if (!(dd is ClassDecl)) { return null; }
-        return dd as ClassDecl;
     }
 
     // 「定义型参名 → 实参规范名」代换表（元数对不上 → 空表 ⇒ 保守退回擦除名）。
@@ -158,54 +151,46 @@ public sealed partial class ClassDescBuilder {
     // 现在改成：调同一个 `_classDesc(定义)`，**只**改名字 / 基 / 接口 / 字段类型名 ——
     // 集合与顺序按构造与定义一致。
     //
-    // ⚠️ **静态字段刻意清空**：发射端今天仍按**擦除名**拼静态字段键（`AccessEmitter`），
-    // 描述符里声明了也没人写 ⇒ 空槽。两侧一起换是 P3（自举敏感，分阶段引入）。
-    private IrClassDesc _instClassDesc(string instName) {
-        StructLayout ly = this._g.Layouts;
+    private IrClassDesc _instClassDesc(string instName, IrClassDesc valueDesc = null) {
         string bareDef = StructLayout.BaseNameOf(instName);
         Decl rawDef = this._genericRawOf(bareDef);
-        ClassDecl cdef = this._genericDeclOf(bareDef);
-        if (cdef == null) { return null; }              // 非本包泛型（闸门已拦，这里兜底）
-        // 定义在别的 CU：它声明里写的名字（基 / 接口 / 约束）按**那个 CU** 的作用域解析（fqn-tables 5d）。
+        if (rawDef == null) { return valueDesc; }
+        ClassDecl cdef = DeclFacts._unwrap(rawDef) as ClassDecl;
+        if (cdef == null) { return valueDesc; }
         SymbolTable prevDecl = this._declSyms;
-        GenericBodySrc dsrc = this._g.GenericDecls.ContainsKey(bareDef) ? null : this._g.GenericTypeDecls.Get(bareDef) as GenericBodySrc;
-        if (dsrc != null && dsrc.Model != null) { this._declSyms = dsrc.Model.Symbols; }
-        IrClassDesc r = this._instClassDescIn(instName, bareDef, rawDef, cdef, ly);
+        var source = this._g.GenericTypeDecls.Get(bareDef) as GenericBodySrc;
+        SemanticModel model = source == null ? null : source.Model;
+        if (model != null) { this._declSyms = model.Symbols; }
+        StrMap subst = ClassDescBuilder._instSubstOf(cdef, instName);
+        IrClassDesc template = this._classDesc(cdef, HandlerRegistry.HasRecord(rawDef), null);
+        IrClassDesc desc = valueDesc == null ? this._instClassDescIn(instName, cdef, subst, template) : valueDesc;
+        this._specializeStatics(desc, template, subst, rawDef, model);
         this._declSyms = prevDecl;
-        return r;
+        return desc;
     }
 
-    [Suppress("style.fnLinesHard", "71 body lines；拆分见 code-organization.md")]
-    private IrClassDesc _instClassDescIn(string instName, string bareDef, Decl rawDef, ClassDecl cdef, StructLayout ly) {
+    private void _specializeStatics(IrClassDesc desc, IrClassDesc template, StrMap subst, Decl rawDef,
+                                    SemanticModel declarationModel) {
+        desc.StaticFields = template.StaticFields;
+        desc.StaticFieldCount = template.StaticFieldCount;
+        for (int i = 0; i < desc.StaticFieldCount; i = i + 1) {
+            IrFieldDesc field = desc.StaticFields[i];
+            var typeArg = subst.Get(field.Type) as StrBox;
+            if (typeArg != null) { field.Type = typeArg.Value; }
+        }
+        // A synthesized constructor in another CU is recorded in its declaration model.
+        if (this._cctorFuncName(rawDef, declarationModel) != "") {
+            desc.Attrs = ClassDescBuilder._appendAttrRef(desc.Attrs, IrStaticCtor.Sentinel,
+                                                       desc.Name + "." + IrStaticCtor.MethodKey);
+            desc.AttrCount = desc.Attrs.Length;
+        }
+    }
+
+    private IrClassDesc _instClassDescIn(string instName, ClassDecl cdef, StrMap subst, IrClassDesc cd) {
+        StructLayout ly = this._g.Layouts;
         StructLayoutInfo ol = ly.ObjectLayoutOf(instName);
         StructLayoutInfo il = ly.InlineLayoutOf(instName);
-        string fqInst = this._qDecl(instName);   // 实例化名的基名已是定义的全名（`LayoutKey`），原样
-        StrMap subst = ClassDescBuilder._instSubstOf(cdef, instName);
-        // ── 定义那条描述符（字段集合与顺序的唯一来源）──────────────────────────
-        IrClassDesc cd = this._classDesc(cdef, HandlerRegistry.HasRecord(rawDef), null);
-        cd.Name = fqInst;
-        // complete-generic-class-identity P3：**静态字段按闭合类型各一份**（对齐 C#）。
-        // P1 期这里是清空的（那时发射端仍按擦除名拼键，声明了也没人写）；P3 让两侧同时换成
-        // 实例化键 ⇒ 描述符必须声明它，否则运行期
-        // `static field Demo.GBox<int>.Count is not declared on type Demo.GBox<int>`（实测）。
-        // 类型名同样要代换：`static T Cur;` 在 `GBox<int>` 上是 `int`。
-        int sfi = 0;
-        while (sfi < cd.StaticFieldCount) {
-            IrFieldDesc sfd = cd.StaticFields[sfi];
-            StrBox sb = subst.ContainsKey(sfd.Type) ? subst.Get(sfd.Type) as StrBox : null;
-            if (sb != null) { sfd.Type = sb.Value; }
-            sfi = sfi + 1;
-        }
-        // 类型初始化器哨兵：定义有 cctor（显式或合成）⇒ 这个实例化也有一份**自己的**
-        // （`EmitInstantiation` 发的 `Demo.GBox<int>.$cctor`）。不挂哨兵运行期就不知道要在首次
-        // 使用前调它 ⇒ `static int Seed = 7;` 恒读出 0。
-        // ⚠️ 哨兵与发射**必须一一对应**（`_cctorFuncName` 注释里的老教训：别在这里重算一遍判据）
-        // —— 故沿用 `_cctorFuncName(定义)` 判「有没有」，只把名字换成实例化前缀。
-        if (rawDef != null && this._cctorFuncName(rawDef) != "") {
-            cd.Attrs = ClassDescBuilder._appendAttrRef(new IrAttrRef[0], IrStaticCtor.Sentinel,
-                                                      fqInst + "." + IrStaticCtor.MethodKey);
-            cd.AttrCount = cd.Attrs.Length;
-        }
+        cd.Name = this._qDecl(instName);
         // ⚠️ **TypeParams 保留定义那份**：反射的 `IsGenericType` 判据就是
         // `!type_params().is_empty() || !type_args().is_empty()`。清空它，`new Box<int>()` 的
         // `GetType().IsGenericType` 会从 true 变 **false**（实测 instance_generic_args 判红）——
@@ -228,6 +213,31 @@ public sealed partial class ClassDescBuilder {
             fi2 = fi2 + 1;
         }
         // ── 基类链 + 接口：定义的基表按实参代换 ────────────────────────────────
+        this._specializeBases(cd, cdef, subst);
+        // ── 两个布局块：从**实例化**的布局覆写掉定义那份 ──────────────────────
+        // `_classDesc` 已按定义的短名填过它们（型参字段一律 8B 句柄）；实例化里型参可能是内联
+        // 字节，size 与引用位图都不同。bit7 要**重算**（定义有、实例化没有，或反过来）。
+        if (il.FieldCount > 0) {
+            if (cd.Flags < 128) { cd.Flags = cd.Flags + 128; }   // bit7 = 有内联 struct 字段
+            cd.InlineSize = il.Size;
+            cd.InlineRefOffsets = il.RefLeafOffsets;
+            cd.InlineRefKinds = il.RefLeafKinds;
+            cd.InlineRefCount = il.RefLeafCount;
+        } else if (cd.Flags >= 128) {
+            cd.Flags = cd.Flags - 128;
+            cd.InlineSize = 0; cd.InlineRefOffsets = new int[0]; cd.InlineRefKinds = new int[0]; cd.InlineRefCount = 0;
+        }
+        // **对象布局块也必须填**（Flags bit2/4/5/6 皆 0 ⇒ writer 会写这一段）。只给内联块不够：
+        // 运行期按**对象布局**决定 ScriptObject 的字节区与引用槽大小，缺了就分配 0 字节
+        // ⇒ 读内联字段报 `struct field read out of blob bounds (off=4, w=4, len=0)`（实测）。
+        cd.ObjectSize = ol.Size;
+        cd.ObjFieldOffsets = ol.FieldOffsets; cd.ObjFieldSizes = ol.FieldSizes;
+        cd.ObjFieldKinds = ol.FieldKinds; cd.ObjFieldCount = ol.FieldCount;
+        cd.ObjRefOffsets = ol.RefLeafOffsets; cd.ObjRefKinds = ol.RefLeafKinds; cd.ObjRefCount = ol.RefLeafCount;
+        return cd;
+    }
+
+    private void _specializeBases(IrClassDesc cd, ClassDecl cdef, StrMap subst) {
         string baseName = "Std.Object";
         string[] ifs = new string[4]; int ifc = 0;
         int bi = 0;
@@ -257,26 +267,5 @@ public sealed partial class ClassDescBuilder {
             int z2 = 0; while (z2 < ifc) { tr[z2] = ifs[z2]; z2 = z2 + 1; }
             cd.Interfaces = tr; cd.InterfaceCount = ifc;
         }
-        // ── 两个布局块：从**实例化**的布局覆写掉定义那份 ──────────────────────
-        // `_classDesc` 已按定义的短名填过它们（型参字段一律 8B 句柄）；实例化里型参可能是内联
-        // 字节，size 与引用位图都不同。bit7 要**重算**（定义有、实例化没有，或反过来）。
-        if (il.FieldCount > 0) {
-            if (cd.Flags < 128) { cd.Flags = cd.Flags + 128; }   // bit7 = 有内联 struct 字段
-            cd.InlineSize = il.Size;
-            cd.InlineRefOffsets = il.RefLeafOffsets;
-            cd.InlineRefKinds = il.RefLeafKinds;
-            cd.InlineRefCount = il.RefLeafCount;
-        } else if (cd.Flags >= 128) {
-            cd.Flags = cd.Flags - 128;
-            cd.InlineSize = 0; cd.InlineRefOffsets = new int[0]; cd.InlineRefKinds = new int[0]; cd.InlineRefCount = 0;
-        }
-        // **对象布局块也必须填**（Flags bit2/4/5/6 皆 0 ⇒ writer 会写这一段）。只给内联块不够：
-        // 运行期按**对象布局**决定 ScriptObject 的字节区与引用槽大小，缺了就分配 0 字节
-        // ⇒ 读内联字段报 `struct field read out of blob bounds (off=4, w=4, len=0)`（实测）。
-        cd.ObjectSize = ol.Size;
-        cd.ObjFieldOffsets = ol.FieldOffsets; cd.ObjFieldSizes = ol.FieldSizes;
-        cd.ObjFieldKinds = ol.FieldKinds; cd.ObjFieldCount = ol.FieldCount;
-        cd.ObjRefOffsets = ol.RefLeafOffsets; cd.ObjRefKinds = ol.RefLeafKinds; cd.ObjRefCount = ol.RefLeafCount;
-        return cd;
     }
 }

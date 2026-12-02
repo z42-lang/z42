@@ -1,0 +1,98 @@
+namespace Z42.Emission;
+
+using Z42.Core;
+using Z42.IR;
+using Z42.Semantics;
+using Z42.Symbols;
+
+public sealed partial class AccessEmitter {
+    // Field access, property calls and backing field writes use the same closed owner.
+    private string _staticKey(BoundStaticGet st, string member) {
+        if (st.OwnerType != null) {
+            string idn = this._ee._instIdentityName(st.OwnerType);
+            if (idn != "") { return this._ee._qualifyInstName(idn) + "." + member; }
+        }
+        IrGen g = this._ctx.Gen;
+        if (g != null && g.SpecInstName != "" && AccessEmitter._isSpecOwner(st, g.SpecOwnerName)) {
+            return this._ee._qualifyInstName(g.SpecInstName) + "." + member;
+        }
+        if (st.OwnerCt != null) {
+            if (st.OwnerCt.GenericParamCount > 0 && this._ctx.Symbols.FirstUnionDeclaration != null
+                && PackedUnion.Contains(st.Type()) && !this._isCurrentStaticUnionOwner(st)) {
+                this._ctx.Gen.Diags.Error(DiagnosticCodes.UnsupportedSyntax,
+                    "static union members need a concrete generic owner", st.Span);
+            }
+            return this._ctx.QualifyType(st.OwnerCt, st.ClassName) + "." + member;
+        }
+        return this._ctx.QualifyClass(st.ClassName) + "." + member;
+    }
+
+    private bool _isCurrentStaticUnionOwner(BoundStaticGet st) {
+        if (this._ctx.OwnerCt != st.OwnerCt) { return false; }
+        if (st.OwnerType == null) { return true; }
+        var instance = st.OwnerType as Z42InstantiatedType;
+        if (instance == null || instance.ArgCount != st.OwnerCt.GenericParamCount) { return false; }
+        for (int i = 0; i < instance.ArgCount; i = i + 1) {
+            Z42Type arg = instance.TypeArgs[i];
+            if (!(arg is Z42GenericParamType) || this._ctx.IsMethodTypeParam(arg)
+                || arg.Name() != st.OwnerCt.GenericParamNames[i]) { return false; }
+        }
+        return true;
+    }
+
+    internal TypedReg _emitStaticAccessor(BoundStaticGet st, string accessor, TypedReg[] args, int argCount, Z42Type retType) {
+        string key = this._staticKey(st, accessor);
+        return this._ee._emitStaticAccessor(st, accessor, key, args, argCount, retType);
+    }
+
+    // 这个静态成员的所有者是不是正在特化的定义。`SpecOwnerName` 是定义的布局键（全名，可能带 `$N`）：
+    // 有所有者类型就按它的布局键比；没有时按源码短名比（去 ns、去 arity mangle，否则恒不相等 ⇒ 静默退回擦除键）。
+    private static bool _isSpecOwner(BoundStaticGet st, string specOwner) {
+        if (st.OwnerCt != null) { return LayoutKey.OfClass(st.OwnerCt) == specOwner; }
+        int dot = specOwner.LastIndexOf('.');
+        string shortOwner = dot >= 0 ? specOwner.Substring(dot + 1) : specOwner;
+        return AccessEmitter._bareOf(st.ClassName) == AccessEmitter._bareOf(shortOwner);
+    }
+
+    // 去掉 arity mangle（`GBox$1` → `GBox`）。
+    private static string _bareOf(string n) {
+        int d = n.LastIndexOf('$');
+        if (d <= 0) { return n; }
+        int i = d + 1;
+        if (i >= n.Length) { return n; }
+        while (i < n.Length) {
+            if (n.CharAt(i) < '0' || n.CharAt(i) > '9') { return n; }
+            i = i + 1;
+        }
+        return n.Substring(0, d);
+    }
+
+    internal void _emitStaticStore(BoundStaticGet st, TypedReg val) {
+        if (st.IsProp) {
+            if (st.PropSetter != "") {
+                TypedReg[] sargs = new TypedReg[1]; sargs[0] = val;
+                this._emitStaticAccessor(st, st.PropSetter, sargs, 1, new Z42VoidType());
+                return;
+            }
+            if (st.PropBacking != "") {
+                this._storeStaticField(this._staticKey(st, st.PropBacking), st.Type(), val);
+            }
+            return;
+        }
+        this._storeStaticField(this._staticKey(st, st.FieldName), st.Type(), val);
+    }
+
+    // add-static-struct-bytecization (PR-2 S)：发 StaticGet 取**原始存储值**（static struct 字段 = 装箱盒
+    // 句柄，不拆箱）。供 Emit 整读（外层再 AsCast 拆箱）与 `_structChainRoot` 叶子根（直接用盒句柄就地读写）复用。
+    internal TypedReg _emitStaticGetRaw(BoundStaticGet sg) {
+        // StaticGet 结果寄存器 = Unknown（C# REGT 字节实证：静态字段读 IR 层擦除）。
+        // G17b：用 QualifyClass（非 Qualify）→ 同包跨-ns 类静态字段限定到声明 ns。
+        string key = this._staticKey(sg, sg.FieldName);
+        if (PackedUnion.HasInlineStorage(sg.Type())) {
+            return this._readStaticUnion(key, sg.Type());
+        }
+        TypedReg dst = this._ctx.Alloc(IrType.Unknown);
+        this._ctx.Emit(new StaticGetInstr(dst, key));
+        return dst;
+    }
+}
