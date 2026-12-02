@@ -56,16 +56,17 @@ z42c 只用当前语言子集写；子集表达不了的写法，补进语言而
 
 ## 构建
 
-`./xtask build compiler` = `_buildCompiler`（`scripts/src/build/compiler.z42`）：确保种子（`_ensureSeed`）→ 建 z42vm → 必要时先建 stdlib → `_buildCompilerViaZ42c` 用种子 driver 跑 `build --workspace --release`。命令面见 `./xtask --help`。
+`./xtask build compiler` = `_buildCompiler`（`scripts/src/build/compiler.z42`）：确保种子（`_ensureSeed`）→ 建 z42vm → 必要时先建 stdlib → `_buildCompilerViaZ42c` 用种子 driver 跑 `build --workspace --workspace-in-process --release`。命令面见 `./xtask --help`。
 
-**z42c driver 自有 `build --workspace`**（`z42c.driver/src/WorkspaceBuild.z42`，规划在 `z42.project/src/WorkspacePlan.z42`）：
+编译器 workspace 在 `src/compiler/z42.workspace.toml` 声明成员与依赖边。驱动按图安排构建，
+每个成员只构建一次，编译期只看其前置闭包和外部依赖。成员使用各自的 dist 与 cache。
+`z42c build --workspace` 构建全部 14 个成员，包含 `z42.doc`。
 
-- **成员发现 + 拓扑序**：`[workspace] members`（缺省 `["*"]`，段内通配）展开、`exclude` 剔除；读各成员 `[project].name` + `[dependencies]`，只保留指向 workspace 内成员的边；按 name Ordinal 逐轮扫描、依赖已发射即发射，环抛异常。z42c 恒编全部成员，`default_members` 归编排器（z42b）。
-- **显式 `--output-dir <flat>`**：全成员产物落该 flat 目录，兼作各成员的兄弟解析目录。
-- **无 `--output-dir`**：按 `[workspace.build].output_dir` 模板展开 per-member 布局，产物落各自 `<output_dir>/dist`；兄弟解析扫全成员 dist + 外部档（`Z42_LIBS`）。先建全部成员 dist（空目录）再按拓扑序逐个 build。
-- **解析分档**（`WsTier`）：成员 dist 只回答**成员**包名，外部档只回答**非成员**包名；拓扑序在后的成员整个不可见（`Hidden`）。成员 dist 同时是 exe 的运行期载荷目录（`z42c build` 会把依赖闭包 colocate 进去），里面的外部包副本是载荷不是解析源；`build stdlib` 的外部档是 flat（全成员 dist 的聚合），里面有每个成员上一轮的副本——分档防止这两种旧副本遮蔽本轮 fresh 产物。
+开发构建与两代自举均传入 `--workspace-in-process`，在同一 VM 内按图构建各包并复用依赖扫描，
+包内仍可并行。手动构建可用 `z42c build --workspace --release --package-jobs 4`，
+由隔离的 worker 并行构建已就绪的包。显式图要求独立的成员输出目录。
 
-**stdlib 由 z42c 构建**：`xtask build stdlib` 用 z42vm `--mode interp` 跑 `z42c.driver.zpkg build --workspace --release`，per-member 落 `artifacts/build/libraries/<name>/<profile>/dist/`，再 verify + 装配 flat view。整个 stdlib 构建同时是 z42c 的 dogfood。
+**stdlib 由 z42c 构建**：`xtask build stdlib` 用 z42vm 跑 `z42c.driver.zpkg build --workspace --workspace-in-process --release`，per-member 落 `artifacts/build/libraries/<name>/<profile>/dist/`，再 verify + 装配 flat view。整个 stdlib 构建同时是 z42c 的 dogfood。
 
 ### 运行 z42c 的库目录
 
