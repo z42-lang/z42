@@ -30,6 +30,9 @@ class Cache<T> {
 
 class DerivedCache<T> : Cache<T> { internal int Marker; }
 
+class AritySlot { internal static int Current; }
+class AritySlot<T> { internal static Value<T> Current { get; set; } }
+
 void CheckClosedStatics() {
     Assert.True(Shared<int>.Field is Value.Empty);
     Assert.True(Shared<int>.Current is Value.Empty);
@@ -48,6 +51,12 @@ void CheckClosedStatics() {
     Assert.True(Shared<int>.Current is Value.Present(19));
     Assert.True(Shared<long>.Field is Value.Empty);
     Assert.True(Shared<long>.Current is Value.Present(0x100000000L));
+
+    AritySlot.Current = 47;
+    Assert.True(AritySlot<int>.Current is Value.Empty);
+    AritySlot<int>.Current = Value<int>.Present(53);
+    Assert.True(AritySlot<int>.Current is Value.Present(53));
+    Assert.Equal(47, AritySlot.Current);
 }
 
 void CheckArrays() {
