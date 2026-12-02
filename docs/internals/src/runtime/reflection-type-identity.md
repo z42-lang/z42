@@ -108,6 +108,9 @@ collectible context 回收时移除依赖其程序集或 TypeId 的索引项，�
 
 `MemberInfo.GetAttributes()` 先读托管缓存，首次读取通过统一的 native 入口按 handle 定位声明。
 Type 的缓存仍按描述符发布协议失效。`GetCustomAttributes()` 是兼容入口。
+`HasAttribute(Type)` 直接读取声明的 attribute 元数据，按程序集中的运行时类型身份比较。
+`Type.GetMethod(name, parameterTypes)` 从声明签名匹配 Type 键，只物化唯一命中的方法。
+`MethodInfo.GetGenericMethodDefinition()` 去掉方法实参，保留闭合的声明类型和程序集归属。
 索引引用当前解析后的 zpkg 元数据行，包格式保持兼容。
 
 ### 反射构造得到与 `new` 相同的表示

@@ -107,6 +107,7 @@ void Demo() {
 | `PropertyInfo` | 同上 | 同上 | `[X] public int P { get; set; }` |
 
 `GetAttributes()` 缓存活实例。`GetCustomAttributes()` 是兼容入口。`GetAttribute(Type)` 按运行时类型身份匹配。
+`HasAttribute(Type)` 按声明上的类型身份查询，适用于可回收程序集，并且不会执行 attribute 构造器。
 
 ```z42
 Type t = typeof(Service);

@@ -136,7 +136,7 @@ pub(super) fn make_array_type(ctx: &VmContext, element_name: &str, element: Valu
     )
 }
 
-fn resolve_named_type(ctx: &VmContext, name: &str) -> Option<Arc<TypeDesc>> {
+pub(super) fn resolve_named_type(ctx: &VmContext, name: &str) -> Option<Arc<TypeDesc>> {
     if let Some(td) = ctx.loader().resolve_type(name) {
         return Some(td);
     }

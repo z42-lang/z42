@@ -63,24 +63,23 @@ impl MethodCandidate<'_> {
     fn has_signature(
         &self, ctx: &VmContext, owner: MethodOwner, scopes: &MemberScopes<'_>, wanted: &[ReflectedTypeKey],
     ) -> bool {
-        let matches = |tags: &[String], qualified: &str, subst: Option<&MemberSubst>, shadowed: &[String]| {
-            tags.len() == wanted.len() && tags.iter().zip(wanted).all(|(tag, key)| {
-                let ty = signature_type(ctx, tag, qualified, subst, shadowed);
-                reflected_type_key(&ty).as_ref() == Some(key)
-            })
+        let matches = |tags: &[String], subst: Option<&MemberSubst>, shadowed: &[String]| {
+            let signature = SignatureScope::new(ctx, owner.assembly(), subst, shadowed);
+            tags.len() == wanted.len()
+                && tags.iter().zip(wanted).all(|(tag, key)| signature.matches(tag, key))
         };
         match self {
             Self::Function { qualified, .. } => owner.with_function(ctx, qualified, |function| {
                 let Some(function) = function else { return false };
                 let start = usize::from(!function.is_static);
                 let Some(tags) = function.param_types().get(start..function.param_count) else { return false };
-                matches(tags, qualified, scopes.for_method(qualified), function.type_params())
+                let subst = scopes.for_method(qualified).or_else(|| scopes.leaf());
+                matches(tags, subst, function.type_params())
             }),
             Self::Interface { declaration, row, .. } => {
                 let sig = &declaration.iface_methods()[*row];
                 let subst = scopes.for_class(declaration);
-                let qualified = format!("{}.{}", declaration.name, sig.name);
-                matches(&sig.param_types, &qualified, subst, &[])
+                matches(&sig.param_types, subst, &[])
             }
         }
     }
@@ -202,8 +201,9 @@ pub(super) fn build_ctor_info(
         arguments: None,
         assembly: AssemblyId::ROOT,
     }));
+    let signature = SignatureScope::new(ctx, AssemblyId::ROOT, subst, &[]);
     let (params, _is_static, _ret, _vis, _mf, _sig_found) =
-        build_param_infos_ex(ctx, function, qualified, false, subst, &[])?;
+        build_param_infos_ex(ctx, function, qualified, false, &signature)?;
     let params_arr = ctx.heap().alloc_array(params);
     let ctor = alloc_member(
         ctx,
@@ -232,8 +232,7 @@ fn build_param_infos_ex(
     function: Option<&Function>,
     qualified: &str,
     receiverless: bool,
-    subst: Option<&MemberSubst>,
-    shadowed: &[String],
+    signature: &SignatureScope<'_>,
 ) -> Result<(Vec<Value>, bool, String, u8, u8, bool)> {
     match function {
         Some(f) => {
@@ -283,7 +282,7 @@ fn build_param_infos_ex(
                     STD_REFLECTION_PARAMINFO,
                     &[
                         ("Name", Value::Str(name.into())),
-                        ("ParameterType", signature_type(ctx, tag, qualified, subst, shadowed)),
+                        ("ParameterType", signature.materialize(tag)),
                         ("Position", Value::I64(pos)),
                         ("IsOptional", Value::Bool(is_optional)),
                         ("IsParams", Value::Bool(is_params)),
@@ -414,8 +413,9 @@ fn materialize_function(
     let simple = simple.split('$').next().unwrap_or(simple);
     let type_param_names = function.map_or(&[][..], |f| f.type_params());
     let receiverless = matches!(owner, MethodOwner::FreeFunction(..));
+    let signature = SignatureScope::new(ctx, owner.assembly(), subst, type_param_names);
     let (params, is_static, ret_tag, visibility, method_flags, sig_found) =
-        build_param_infos_ex(ctx, function, qualified, receiverless, subst, type_param_names)?;
+        build_param_infos_ex(ctx, function, qualified, receiverless, &signature)?;
     let declaring_type = subst.filter(|scope| scope.applies_to(qualified))
         .map_or(Value::Null, |scope| scope.reflected_type);
     let identity = method_identity(ctx, owner.declaration(ctx, qualified, function), owner.assembly(), &declaring_type);
@@ -449,7 +449,7 @@ fn materialize_function(
         STD_REFLECTION_METHODINFO,
         &[
             ("Name", Value::Str(simple.to_string().into())),
-            ("ReturnType", signature_type(ctx, &ret_tag, qualified, subst, type_param_names)),
+            ("ReturnType", signature.materialize(&ret_tag)),
             ("IsStatic", Value::Bool(is_static)),
             ("IsVirtual", Value::Bool(is_virtual_flag)),
             // add-method-modifiers (unify P1-c): abstract methods (bit1).
@@ -493,6 +493,7 @@ pub(super) fn build_iface_method_info(
     let qualified = format!("{iface_fqn}.{}", sig.name);
     let legacy_name = || Value::Str(qualified.as_str().into());
     let declaring_type = subst.map_or(Value::Null, |scope| scope.reflected_type);
+    let signature = SignatureScope::new(ctx, assembly, subst, &[]);
     let mut params = Vec::with_capacity(sig.param_types.len());
     for (i, ptype) in sig.param_types.iter().enumerate() {
         let pos = i as i64;
@@ -501,7 +502,7 @@ pub(super) fn build_iface_method_info(
             STD_REFLECTION_PARAMINFO,
             &[
                 ("Name", Value::Str(format!("arg{pos}").into())),
-                ("ParameterType", signature_type(ctx, ptype, &qualified, subst, &[])),
+                ("ParameterType", signature.materialize(ptype)),
                 ("Position", Value::I64(pos)),
                 ("IsOptional", Value::Bool(false)),
                 ("IsParams", Value::Bool(false)),
@@ -517,7 +518,7 @@ pub(super) fn build_iface_method_info(
         STD_REFLECTION_METHODINFO,
         &[
             ("Name", Value::Str(simple.to_string().into())),
-            ("ReturnType", signature_type(ctx, &sig.ret_type, &qualified, subst, &[])),
+            ("ReturnType", signature.materialize(&sig.ret_type)),
             ("IsStatic", Value::Bool(false)),
             ("IsVirtual", Value::Bool(true)),
             ("IsAbstract", Value::Bool(true)),
