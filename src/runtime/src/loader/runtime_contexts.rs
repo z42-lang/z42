@@ -2,6 +2,7 @@
 use super::{Arc, Module, RuntimeLoader};
 use crate::loader::contexts::{AssemblyId, ContextId, ContextLoadError, ContextState, UnloadOutcome};
 use crate::object::TypeDesc;
+use crate::object::tokens::TypeId;
 
 impl RuntimeLoader<'_> {
     pub(crate) fn create_collectible_context(&self, name: &str) -> ContextId {
@@ -68,6 +69,10 @@ impl RuntimeLoader<'_> {
 
     pub(crate) fn assembly_function_index(&self, assembly: AssemblyId, name: &str) -> Option<usize> {
         self.state.context_registry.lock().assembly_function_index(assembly, name)
+    }
+
+    pub(crate) fn reflection_type_by_id(&self, id: TypeId, assembly: AssemblyId) -> Option<(Arc<TypeDesc>, AssemblyId)> {
+        self.state.context_registry.lock().reflection_type_by_id(id, assembly)
     }
 
     pub(crate) fn assembly_module(&self, assembly: AssemblyId) -> Option<Arc<Module>> {

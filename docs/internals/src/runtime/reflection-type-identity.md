@@ -98,7 +98,8 @@ VM 向 `MemberInfo` 的单个 `long` 字段写入 handle。脚本的相等运算
 
 字段键使用声明类型和字段行号，属性键使用声明类型和访问器声明，参数键使用宿主 handle 和位置。
 接口、构造器和程序集中的函数使用各自的声明身份。继承查询按声明类型投影，闭合声明和方法实参进入键。
-`MakeGenericMethod` 复制实参数组，托管字段保留实参和闭合声明 Type。
+`MakeGenericMethod` 复制并保留方法实参数组。闭合声明类型保存在成员键中，查询按各组成类型的
+TypeId 恢复 Type。成员包装持有可回收类型实参的程序集依赖，GC 卸载时沿这些依赖保留对应上下文。
 collectible context 回收时移除依赖其程序集或 TypeId 的索引项，对应编号永久退休。
 
 `MemberInfo.GetAttributes()` 通过统一的 native 入口按 handle 定位声明，再构造本次查询所需的活实例。`GetCustomAttributes()` 是兼容入口。

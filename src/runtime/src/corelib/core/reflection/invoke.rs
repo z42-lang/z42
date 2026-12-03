@@ -198,8 +198,8 @@ pub fn method_make_generic(ctx: &VmContext, mi: &Value, type_args_arr: &Value) -
     if given != expected {
         return Err(BuiltinError::Argument(format!("MakeGenericMethod: expected {expected} type argument(s), got {given}")));
     }
-    let (handle, assembly) = bind_method_identity(ctx, &mi, &arguments)?;
-    project_generic_method(ctx, &mi, handle, assembly, Some(arguments))
+    let handle = bind_method_identity(ctx, &mi, &arguments)?;
+    project_generic_method(ctx, &mi, handle, Some(arguments))
 }
 
 pub fn method_generic_definition(ctx: &VmContext, mi: &Value) -> Result<Value, BuiltinError> {
@@ -210,19 +210,22 @@ pub fn method_generic_definition(ctx: &VmContext, mi: &Value) -> Result<Value, B
         .filter(|key| key.arguments.is_some())
         .ok_or_else(|| BuiltinError::InvalidOperation("GetGenericMethodDefinition: method is not generic".into()))?;
     key.arguments = None;
-    let assembly = key.assembly;
     let handle = intern_member(ctx, MemberKey::Method(key));
-    project_generic_method(ctx, mi, handle, assembly, None)
+    project_generic_method(ctx, mi, handle, None)
 }
 
 fn project_generic_method(
-    ctx: &VmContext, mi: &Value, handle: i64, assembly: AssemblyId, arguments: Option<Vec<Value>>,
+    ctx: &VmContext, mi: &Value, handle: i64, arguments: Option<Vec<Value>>,
 ) -> Result<Value, BuiltinError> {
+    let native = match mi {
+        Value::Object(object) => object.borrow().native().clone(),
+        _ => NativeData::None,
+    };
     let mut roots = ProjectionRoots::new(ctx);
     let is_definition = arguments.is_none();
     let type_args = arguments.map_or(Value::Null, |args| roots.pin(ctx.heap().alloc_array(args)));
     let def_params = read_obj_slot(&mi, "__parameters");
-    let constructed = roots.pin(alloc_member(
+    let constructed = roots.pin(alloc_member_with_native(
         ctx,
         STD_REFLECTION_METHODINFO,
         &[
@@ -239,11 +242,10 @@ fn project_generic_method(
             ("__typeParamNames", read_obj_slot(&mi, "__typeParamNames")),
             ("__typeArgs", type_args),
             ("__parameters", def_params.clone()),
-            ("__declaringType", read_obj_slot(&mi, "__declaringType")),
             ("__qualified", read_obj_slot(&mi, "__qualified")),
         ],
         handle,
-        assembly,
+        native,
     )
     .map_err(BuiltinError::Legacy)?);
     // Parameter wrappers retain the exact method projection that publishes them.
@@ -254,15 +256,14 @@ fn project_generic_method(
 
 fn bind_method_identity(
     ctx: &VmContext, method: &Value, arguments: &[Value],
-) -> Result<(i64, AssemblyId), BuiltinError> {
+) -> Result<i64, BuiltinError> {
     let mut key = ctx.core().runtime().reflection_members.method(member_handle_of(method))
         .ok_or_else(|| BuiltinError::InvalidOperation("MakeGenericMethod: missing method definition".into()))?;
     let arguments = arguments.iter().map(|arg| reflected_type_key(arg).ok_or_else(|| {
         BuiltinError::Argument("MakeGenericMethod: expected a type argument".into())
     })).collect::<Result<Arc<[_]>, _>>()?;
     key.arguments = Some(arguments);
-    let assembly = key.assembly;
-    Ok((intern_member(ctx, MemberKey::Method(key)), assembly))
+    Ok(intern_member(ctx, MemberKey::Method(key)))
 }
 
 /// Shared reflective-invocation core: resolve `qualified` (main module first,
@@ -567,17 +568,15 @@ pub fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> anyhow::Res
     }).ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: missing constructor declaration"))?;
     let qualified = qualified.to_string();
     // Class FQN = ctor func name minus its last `.` segment (the constructor's own name).
-    let class_name = match qualified.split('$').next().unwrap_or(&qualified).rfind('.') {
-        Some(i) => qualified[..i].to_string(),
-        None => bail!("ConstructorInfo.Invoke: malformed constructor name `{qualified}`"),
-    };
+    let class_name = declaration_owner_name(&qualified)
+        .ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: malformed constructor name {qualified}"))?;
     // The type the ConstructorInfo was enumerated from (`__owner`): a constructed Type's
     // constructor builds that instantiation, not the bare definition.
-    let owner = type_value_name(&read_obj_slot(&ci, "__declaringType"))
+    let owner = projected_declaring_type(ctx, &ci).and_then(|ty| type_value_name(&ty))
         .or_else(|| match read_obj_slot(&ci, "__owner") {
             Value::Str(s) if !s.is_empty() => Some(s.to_string()),
             _ => None,
-        }).unwrap_or_else(|| class_name.clone());
+        }).unwrap_or_else(|| class_name.to_string());
     let (td, type_args) = construction_target(ctx, &owner)
         .ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: type `{owner}` not found"))?;
     // An instantiation with its own (layout-specialised) constructor runs that one.

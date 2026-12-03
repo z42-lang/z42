@@ -58,9 +58,13 @@ impl ContextReclaimSnapshot for ContextSnapshot {
     }
     fn observe_live_object(&mut self, object: &ScriptObject) {
         let ptr = std::ptr::from_ref(&*object.type_desc) as usize;
-        if let Some(id) = self.associations.retained_context(ptr, &object.native()) {
+        let native = object.native();
+        if let Some(id) = self.associations.retained_context(ptr, &native) {
             self.live.insert(id);
         }
+        self.associations.retain_member_dependencies(&native, |context| {
+            self.live.insert(context);
+        });
     }
     fn reclaim(self: Box<Self>) {
         if let Some(registry) = self.registry.upgrade() {

@@ -130,12 +130,24 @@ impl ContextLiveness {
             NativeData::TypeShape(shape) => shape.definition.as_ref()
                 .and_then(|handle| handle.resolve())
                 .and_then(|td| self.td_to_ctx.get(&(Arc::as_ptr(&td) as usize)).copied()),
-            NativeData::MemberAssembly(aid) => self.asm_to_ctx.get(&aid.0).copied(),
+            NativeData::MemberAssembly(aid) | NativeData::MemberProjection { assembly: aid, .. } => {
+                self.asm_to_ctx.get(&aid.0).copied()
+            }
             NativeData::AssemblyHandle(aid) => self.asm_to_ctx.get(&aid.0).copied(),
             NativeData::LoadContextHandle(cid) => {
                 self.collectible.contains(&cid.0).then_some(*cid)
             }
             _ => None,
+        }
+    }
+
+    pub(super) fn retain_member_dependencies(&self, native: &NativeData, mut retain: impl FnMut(ContextId)) {
+        if let NativeData::MemberProjection { dependencies, .. } = native {
+            for assembly in dependencies.iter() {
+                if let Some(&context) = self.asm_to_ctx.get(&assembly.0) {
+                    retain(context);
+                }
+            }
         }
     }
 
@@ -386,6 +398,18 @@ impl ContextRegistry {
     pub(crate) fn assembly_function_index(&self, aid: AssemblyId, name: &str) -> Option<usize> {
         let module = self.assemblies.get(aid.0 as usize)?.module.as_ref()?;
         module.func_index.get(name).copied()
+    }
+
+    pub(crate) fn reflection_type_by_id(&self, id: TypeId, assembly: AssemblyId) -> Option<(Arc<TypeDesc>, AssemblyId)> {
+        let find = |entry: &AssemblyEntry| {
+            entry.module.as_ref()?.type_registry.values().find(|td| td.id == id).cloned()
+        };
+        if let Some(td) = self.assemblies.get(assembly.0 as usize).and_then(find) {
+            return Some((td, assembly));
+        }
+        self.assemblies.iter().enumerate().find_map(|(index, entry)| {
+            find(entry).map(|td| (td, AssemblyId(index as u32)))
+        })
     }
 
     pub(crate) fn assembly_module(&self, aid: AssemblyId) -> Option<Arc<Module>> {

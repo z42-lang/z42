@@ -25,6 +25,8 @@ pub enum NativeData {
     TypeShape(Arc<ReflectedTypeShape>),
     /// The assembly retained by a live reflected member.
     MemberAssembly(identity::AssemblyId),
+    /// Additional collectible assemblies reached through a member's closed declaring type.
+    MemberProjection { assembly: identity::AssemblyId, dependencies: Arc<[identity::AssemblyId]> },
     /// add-load-context-model：`Std.Runtime.LoadContext` 对象携带的
     /// 上下文句柄（root = `ContextId::ROOT`）。`__lctx_*` builtins 据此查
     /// Loader 上下文注册表。

@@ -984,6 +984,9 @@ void test_assembly_get_functions_reflects_free_functions() {
     Type holder = isolatedAssembly.GetTypes()[0];
     MethodInfo isolatedMethod = holder.GetMethods()[0];
     Assert.True(rootMethod != isolatedMethod);
+    Assert.True((rootMethod.DeclaringContext as Type) == asm.GetTypes()[0]);
+    Assert.True((isolatedMethod.DeclaringContext as Type) == isolatedAssembly.GetTypes()[0]);
+    Assert.True(Object.ReferenceEquals(fs[0].DeclaringContext, null));
     Type isolatedParam = isolatedMethod.GetParameters()[0].ParameterType;
     Assert.True(isolatedParam.GetElementType() == isolatedMark);
     Assert.True(isolatedMethod.ReturnType == isolatedMark);
@@ -997,4 +1000,45 @@ void test_assembly_get_functions_reflects_free_functions() {
     Assert.Equal(true, fs[0].IsStatic);
     object r = fs[0].Invoke(null, new object[0]);
     Assert.Equal(42, (int)r);
+}
+
+class DeclaringOwner<T> {
+    public int Method() { return 42; }
+}
+
+MethodInfo _retainOnlyClosedMember(string packagePath) {
+    AssemblyLoadContext context = AssemblyLoadContext.CreateCollectible("declaring-owner");
+    Assembly assembly = context.Load(packagePath);
+    Type argument = assembly.GetTypes()[0];
+    Type owner = typeof(DeclaringOwner).MakeGenericType(argument);
+    context.Unload();
+    foreach (MethodInfo method in owner.GetMethods()) {
+        if (method.Name == "Method") { return method; }
+    }
+    throw new InvalidOperationException("Missing closed method");
+}
+
+[Test]
+void test_closed_declaring_type_can_be_rebuilt_after_gc() {
+    CompileInputs input = _inputs("namespace DeclaringOwnerPlugin; public class Argument {}", "lib");
+    input.Name = "demo.declaringowner";
+    string tmp = _tmpRoot();
+    Directory.Create(tmp);
+    string path = Path.Join(tmp, "demo.declaringowner.zpkg");
+    CompileArtifacts artifacts = PackageCompile.Compile(input);
+    Assert.Equal(0, artifacts.ErrorCount);
+    File.WriteAllBytes(path, ZpkgWriterZ.WritePacked(artifacts.Z, false).ToBytes());
+
+    MethodInfo method = _retainOnlyClosedMember(path);
+    GC.ForceCollect();
+    Type declaring = method.DeclaringContext as Type;
+    Assert.NotNull(declaring);
+    Type argument = declaring.GetGenericArguments()[0];
+    Assert.Equal("DeclaringOwnerPlugin.Argument", argument.FullName);
+    Assert.True(argument.IsCollectible);
+    bool found = false;
+    foreach (MethodInfo candidate in declaring.GetMethods()) {
+        if (candidate == method) { found = true; }
+    }
+    Assert.True(found);
 }

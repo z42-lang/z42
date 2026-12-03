@@ -212,10 +212,10 @@ pub(super) fn build_ctor_info(
             ("Name", Value::Str(simple.to_string().into())),
             ("IsStatic", Value::Bool(false)),
             ("__parameters", params_arr),
-            ("__declaringType", declaring_type),
         ],
         handle,
         AssemblyId::ROOT,
+        &declaring_type,
     )?;
     write_legacy_name(ctx, &ctor, "__qualified", || Value::Str(qualified.into()));
     write_legacy_name(ctx, &ctor, "__owner", || Value::Str(owner.into()));
@@ -465,10 +465,10 @@ fn materialize_function(
             ("IsGenericMethodDefinition", Value::Bool(is_generic_method)),
             ("__typeParamNames", tp_names_arr),
             ("__parameters", params_arr),
-            ("__declaringType", declaring_type),
         ],
         identity,
         owner.assembly(),
+        &declaring_type,
     )?;
     write_legacy_name(ctx, &method, "__qualified", || Value::Str(qualified.into()));
     stamp_param_methods(ctx, &params_arr, &method);
@@ -527,10 +527,10 @@ pub(super) fn build_iface_method_info(
             ("IsPublic", Value::Bool(true)),
             ("IsPrivate", Value::Bool(false)),
             ("__parameters", params_arr),
-            ("__declaringType", declaring_type),
         ],
         identity,
         assembly,
+        &declaring_type,
     )?;
     write_legacy_name(ctx, &method, "__qualified", legacy_name);
     stamp_param_methods(ctx, &params_arr, &method);

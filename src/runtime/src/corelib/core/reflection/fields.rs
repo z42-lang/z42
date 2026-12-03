@@ -152,10 +152,10 @@ pub(super) fn build_field_info(
             // 2=protected. `protected` reports neither (mirrors C# IsFamily).
             ("IsPublic", Value::Bool(visibility == 0)),
             ("IsPrivate", Value::Bool(visibility == 1)),
-            ("__declaringType", declaring_type),
         ],
         handle,
         assembly,
+        &declaring_type,
     )?;
     write_legacy_name(ctx, &value, "__qualified", || Value::Str(format!("{}.{name}", class.name).into()));
     Ok(value)
