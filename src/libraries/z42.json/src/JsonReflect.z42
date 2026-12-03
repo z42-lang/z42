@@ -23,7 +23,7 @@ internal static class JsonReflect {
                 int j = 0;
                 while (matches && j < ps.Length) {
                     Type pt = (Type)ps[j].ParameterType;
-                    matches = pt == parameterTypes[j];
+                    matches = (MemberInfo)pt == parameterTypes[j];
                     j = j + 1;
                 }
                 if (matches) {

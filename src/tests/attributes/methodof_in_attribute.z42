@@ -72,7 +72,7 @@ void Main() {
         fx = fx + 1;
     }
     Assert.NotNull(fi);
-    Attribute[] fattrs = fi.GetCustomAttributes();
+    Attribute[] fattrs = fi.GetAttributes();
     Assert.Equal(1, fattrs.Length);
     HandlerAttribute fh = (HandlerAttribute) fattrs[0];
     Assert.Equal("POST /users", fh.Target.Invoke(api, s) as string);

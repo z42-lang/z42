@@ -209,7 +209,7 @@ class C {
 ```z42
 Attribute[]? __cache;
 
-public Attribute[] GetCustomAttributes() {
+public Attribute[] GetCachedAttributes() {
     Attribute[] c = this.__cache;                 // 快照
     if (c != null) { return c; }                  // ✓ 检查的是局部
     this.__cache = this.__compute();

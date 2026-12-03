@@ -103,8 +103,8 @@ public static class JsonMembers {
         foreach (Attribute attribute in attributes) {
             if ((object)attribute == null) { continue; }
             Type attributeType = attribute.GetType();
-            if (attributeType == ignoreType) { return false; }
-            if (property == null && attributeType == propertyType) {
+            if (attributeType.Equals(ignoreType)) { return false; }
+            if (property == null && attributeType.Equals(propertyType)) {
                 property = attribute as JsonPropertyAttribute;
             }
         }

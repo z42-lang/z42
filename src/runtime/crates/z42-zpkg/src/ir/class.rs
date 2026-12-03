@@ -82,8 +82,7 @@ pub struct ClassDesc {
     /// `type_params` by index. Absent entries in old zbc deserialise as empty box.
     pub type_param_constraints: Box<[ConstraintBundle]>,
     /// C3 add-attribute-reflection: user attributes applied to this class.
-    /// Each points at a synthesized factory function the runtime calls (lazily,
-    /// cached) to build the attribute instance for `Type.GetCustomAttributes()`.
+    /// Each points at a synthesized factory used by `Type.GetAttributes()`.
     pub attributes: Box<[AttributeRef]>,
     /// add-reflection-type-flags (zbc 1.12): class-shape flags (see
     /// CLASS_FLAG_* above). Threaded into `TypeDesc::class_flags` for
@@ -301,7 +300,7 @@ pub struct FieldDesc {
     pub name: String,
     pub type_tag: String,
     /// add-field-attribute-reflection (zbc 1.14): user attributes applied to
-    /// this field. Surfaced by `FieldInfo.GetCustomAttributes()` (the loader
+    /// this field. Surfaced by `FieldInfo.GetAttributes()` (the loader
     /// indexes these into `TypeDescCold::field_attributes`).
     pub attributes: Box<[AttributeRef]>,
     /// add-member-visibility (zbc 1.23): 0=public / 1=private / 2=protected.

@@ -39,7 +39,7 @@ void Main() {
     Type t = typeof(UsersController);
 
     // All attributes — live instances, in application order.
-    Attribute[] attrs = t.GetCustomAttributes();
+    Attribute[] attrs = t.GetAttributes();
     Assert.Equal(2, attrs.Length);
 
     // Typed lookup + field access via downcast.
@@ -64,7 +64,7 @@ void Main() {
     Assert.Null(ht.GetAttribute(typeof(DocAttribute)));
 
     // Each query constructs its own instances.
-    Attribute[] attrs2 = t.GetCustomAttributes();
+    Attribute[] attrs2 = t.GetAttributes();
     Assert.False(Object.ReferenceEquals(attrs[0], attrs2[0]));
     Assert.False(Object.ReferenceEquals(attrs[1], attrs2[1]));
 }

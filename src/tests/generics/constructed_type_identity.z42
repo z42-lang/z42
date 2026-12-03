@@ -191,7 +191,7 @@ void Main() {
     Assert.True(basePair[0].Equals(typeof(string)));
     Assert.True(Object.ReferenceEquals(inner, basePair[1].GetElementType()));
     Assert.True(childDefinition.BaseType.IsGenericTypeDefinition);
-    Assert.Equal(0, childDefinition.GetCustomAttributes().Length);
+    Assert.Equal(0, childDefinition.GetAttributes().Length);
     Type leaf = typeof(MemberLeaf<>).MakeGenericType(inner);
     Type leafExpected = leaf.BaseType.BaseType.GetGenericArguments()[0];
     Assert.True(Object.ReferenceEquals(inner, leafExpected.GetGenericArguments()[1].GetElementType()));

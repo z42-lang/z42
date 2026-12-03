@@ -557,13 +557,13 @@ void test_field_custom_attributes() {
     foreach (var f in fields) {
         if (f.Name == "marked") {
             checkedMarked = true;
-            Std.Attribute[] attrs = f.GetCustomAttributes();
+            Std.Attribute[] attrs = f.GetAttributes();
             Assert.Equal(1, attrs.Length);
             FieldTagAttribute tag = (FieldTagAttribute) f.GetAttribute(typeof(FieldTagAttribute));
             Assert.Equal("hot", tag.Note);
         }
         if (f.Name == "unmarked") {
-            Std.Attribute[] noneAttrs = f.GetCustomAttributes();
+            Std.Attribute[] noneAttrs = f.GetAttributes();
             Assert.Equal(0, noneAttrs.Length);
         }
     }
@@ -582,13 +582,13 @@ void test_param_custom_attributes() {
             Assert.Equal(3, ps.Length);
 
             // param 0 (a): [FieldTag("first")]
-            Std.Attribute[] a0 = ps[0].GetCustomAttributes();
+            Std.Attribute[] a0 = ps[0].GetAttributes();
             Assert.Equal(1, a0.Length);
             FieldTagAttribute g0 = (FieldTagAttribute) ps[0].GetAttribute(typeof(FieldTagAttribute));
             Assert.Equal("first", g0.Note);
 
             // param 1 (b): none
-            Assert.Equal(0, ps[1].GetCustomAttributes().Length);
+            Assert.Equal(0, ps[1].GetAttributes().Length);
 
             // param 2 (c): [FieldTag("third")]
             FieldTagAttribute g2 = (FieldTagAttribute) ps[2].GetAttribute(typeof(FieldTagAttribute));
@@ -808,7 +808,7 @@ void test_parameterinfo_is_memberinfo_declaring_context() {
             Assert.Equal("x", asMember.Name);
             Assert.True(asMember.DeclaringContext is MethodInfo);
             Assert.True(Object.ReferenceEquals(asMember.DeclaringContext, ps[0].Method));
-            Assert.False(Object.ReferenceEquals(ps[0].GetCustomAttributes(), ps[0].GetCustomAttributes()));
+            Assert.False(Object.ReferenceEquals(ps[0].GetAttributes(), ps[0].GetAttributes()));
         }
     }
 }
@@ -850,17 +850,17 @@ void test_memberinfo_attribute_family_on_members() {
     TaggedFields tf = new TaggedFields();
     foreach (var f in tf.GetType().GetFields()) {
         if (f.Name == "marked") {
-            Assert.False(Object.ReferenceEquals(f.GetCustomAttributes(), f.GetCustomAttributes()));
+            Assert.False(Object.ReferenceEquals(f.GetAttributes(), f.GetAttributes()));
             FieldTagAttribute tag = (FieldTagAttribute) f.GetAttribute(typeof(FieldTagAttribute));
             Assert.Equal("hot", tag.Note);
             MemberInfo m = f;
-            Assert.Equal(1, m.GetCustomAttributes().Length);
+            Assert.Equal(1, m.GetAttributes().Length);
             Assert.True(m.GetAttribute(typeof(FieldTagAttribute)) != null);
         }
     }
     foreach (var p in typeof(PropHolder).GetProperties()) {
         if (p.Name == "Size") {
-            Assert.Equal(0, p.GetCustomAttributes().Length);
+            Assert.Equal(0, p.GetAttributes().Length);
             Assert.Null(p.GetAttribute(typeof(FieldTagAttribute)));
         }
     }
@@ -871,7 +871,7 @@ void test_ctor_attributes_via_memberinfo_family() {
     // 构造器是普通函数，attribute 走方法通道（ConstructorInfo 经继承获得 API）。
     ConstructorInfo[] ctors = typeof(CtorHolder).GetConstructors();
     Assert.True(ctors.Length == 1);
-    Assert.False(Object.ReferenceEquals(ctors[0].GetCustomAttributes(), ctors[0].GetCustomAttributes()));
+    Assert.False(Object.ReferenceEquals(ctors[0].GetAttributes(), ctors[0].GetAttributes()));
     FieldTagAttribute tag = (FieldTagAttribute) ctors[0].GetAttribute(typeof(FieldTagAttribute));
     Assert.Equal("ctor", tag.Note);
 }

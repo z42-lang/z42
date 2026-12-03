@@ -312,7 +312,7 @@ pub(super) fn call_attribute_factories(
         // collide with real attribute type names (`$` is not a valid identifier char):
         // `$Deprecated` (PR5), `$Default` (PR6), `$Caller:*` (PR6b). They carry compiler
         // metadata, not user attributes, and have no factory function — skip them so
-        // `GetCustomAttributes()` doesn't surface a bogus `Null` element for each.
+        // `GetAttributes()` doesn't surface a bogus `Null` element for each.
         if !is_user_attribute(a) {
             continue;
         }
