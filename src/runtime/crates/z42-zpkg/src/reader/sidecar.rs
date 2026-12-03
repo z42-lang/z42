@@ -117,7 +117,7 @@ pub fn parse_zpkg_sidecar(data: &[u8]) -> Result<ZpkgSidecarData> {
     Ok(ZpkgSidecarData { build_id, modules })
 }
 
-pub(super) fn read_mdbg_section(sec: &[u8], pool: &[String]) -> Result<Vec<(String, Vec<DbugFuncEntry>)>> {
+pub(super) fn read_mdbg_section(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<(String, Vec<DbugFuncEntry>)>> {
     let mut c = Cursor::new(sec);
     let mod_count = c.read_u32()? as usize;
     let mut result = Vec::with_capacity(mod_count);

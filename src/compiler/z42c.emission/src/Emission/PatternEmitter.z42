@@ -90,9 +90,10 @@ public sealed class PatternEmitter : IBoundPatternVisitor<Unit, PatCtx> {
         return Unit.Value;
     }
     private void _emitUnionPattern(BoundPositionalPattern pp, PatCtx d) {
-        UnionStorageLayout layout = UnionStorageLayout.For(pp.Type);
+        Z42Type type = this._ctx.ConcreteUnionType(pp.Type);
+        UnionStorageLayout layout = UnionStorageLayout.For(type);
         if (layout == null || !layout.SupportsInlineStorage()) { this._ctx.EndBlock(new BrTerm(d.FailL)); return; }
-        TypedReg matches = this._ee._emitUnionTagMatch(d.Subj, pp.Type, layout, pp.UnionCase.Tag);
+        TypedReg matches = this._ee._emitUnionTagMatch(d.Subj, type, layout, pp.UnionCase.Tag);
         int fieldsToMatch = 0;
         for (int i = 0; i < pp.ElemCount; i = i + 1) {
             if (!(pp.Elems[i] is BoundWildcardPattern)) { fieldsToMatch = fieldsToMatch + 1; }
@@ -103,7 +104,11 @@ public sealed class PatternEmitter : IBoundPatternVisitor<Unit, PatCtx> {
         for (int i = 0; i < pp.ElemCount; i = i + 1) {
             if (pp.Elems[i] is BoundWildcardPattern) { continue; }
             this._ctx.StartBlock(hit);
-            TypedReg field = this._ee._emitUnionField(d.Subj, pp.Type, layout, branch.Fields[i]);
+            UnionStorageField shape = branch.Fields[i];
+            TypedReg field = this._ee._emitUnionField(d.Subj, type, layout, shape);
+            if (this._ctx.UnionTypeArgs != null && shape.Nested != null) {
+                field = this._ctx.OwnIfMethodTypeParam(field, pp.FieldTypes[i]);
+            }
             fieldsToMatch = fieldsToMatch - 1;
             hit = fieldsToMatch == 0 ? d.MatchL : this._ctx.Fresh("union_field");
             this.EmitMatch(field, pp.Elems[i], hit, d.FailL);

@@ -22,11 +22,12 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
 
     // ── IBoundStmtVisitor<Unit, Unit>（方法序 = 接口声明序）──
     public Unit VisitVarDecl(BoundVarDeclStmt v, Unit d) {
+        Z42Type type = this._fe._ctx.ConcreteUnionType(v.VarType);
         if (this._fe._ctx.Symbols.FirstUnionDeclaration != null
-            && !PackedUnion.CheckInstance(v.VarType, this._fe._gen.Diags, v.Span)) { return d; }
-        UnionStorageLayout unionLayout = UnionStorageLayout.WideFor(v.VarType);
+            && !PackedUnion.CheckInstance(type, this._fe._gen.Diags, v.Span)) { return d; }
+        UnionStorageLayout unionLayout = UnionStorageLayout.WideFor(type);
         if (unionLayout != null) {
-            this._emitWideUnionLocal(v, unionLayout);
+            this._emitWideUnionLocal(v, type, unionLayout);
             return d;
         }
         // add-const-keyword：登记局部 const 替换表（存储仍正常发射→引用全替换后 dead store 由 DCE 清；
@@ -77,14 +78,14 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
         return d;
     }
 
-    private void _emitWideUnionLocal(BoundVarDeclStmt decl, UnionStorageLayout layout) {
+    private void _emitWideUnionLocal(BoundVarDeclStmt decl, Z42Type type, UnionStorageLayout layout) {
         var constructor = decl.Init as BoundCall;
         TypedReg slot;
         if (constructor != null && constructor.UnionCase != null) {
             // A case constructor writes its entire slot on every execution.
             slot = this._fe._expr.Emit(constructor);
         } else {
-            slot = this._fe._expr._allocWideUnion(decl.VarType, layout);
+            slot = this._fe._expr._allocWideUnion(type, layout);
             if (decl.Init != null) {
                 TypedReg value = this._fe._expr.Emit(decl.Init);
                 this._fe._ctx.Emit(new StructCopyInstr(slot, value, layout.Size));

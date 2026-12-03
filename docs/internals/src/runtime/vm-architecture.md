@@ -603,7 +603,9 @@ for ((module, ns, _tidx), (sym_ns, fns)) in module_pairs.iter_mut().zip(sidecar.
 3. 同一 reader 读取 IMPL 后释放字符串池。`assemble_zpkg_program` 调用 `merge_modules(modules)`（命名空间扁平化 + 函数表合并）
 4. `build_type_registry` / `verify_constraints` / `build_block_indices` / `build_func_index`
 
-Indexed 包的元数据、FILE 和 IMPL 也共享同一份段目录和 STRS。
+Indexed 包的元数据、FILE 和 IMPL 也共享同一份段目录和 STRS。读取 STRS 时，单片段条目
+借用包中已验证的 UTF-8 字节，多片段条目拼接一次。各段解码器共享这些条目，输出模块拥有运行时
+需要保留的名称和签名。
 
 为什么 sidecar 在 merge 之前：sidecar 的 MDBG section 按 module namespace 索引，merge 后 namespace 信息丢失到扁平化 IR；提前 merge 会让 sidecar 的"按 ns 配对"丢失对应关系。
 

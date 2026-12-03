@@ -91,6 +91,24 @@ void test_paramref_class_bound_unrelated_rejected() {
     Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
 }
 
+string paramRefConstructedPrelude() {
+    return "class Box<T> { } class Relay<T> : Box<T> { } class IntBox : Relay<int> { } "
+        + "class Pair<T, U> where U : T { } ";
+}
+
+[Test]
+void test_paramref_accepts_exact_constructed_ancestors() {
+    string src = paramRefConstructedPrelude()
+        + "void F() { Pair<Box<int>, IntBox> value = null; Pair<Box<int>, Relay<int>> relay = null; }";
+    Assert.Equal("", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_paramref_rejects_constructed_ancestors_with_different_arguments() {
+    string src = paramRefConstructedPrelude() + "void F() { Pair<Box<string>, IntBox> value = null; }";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+}
+
 // ── 同型 / 型参转发（既有口径，回归门）────────────────────────────────────
 
 [Test]

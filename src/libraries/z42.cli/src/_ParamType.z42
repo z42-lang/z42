@@ -76,6 +76,10 @@ internal static class _ParamType {
         throw new CliException("internal: enum value '" + raw + "' passed the choice check");
     }
 
+    internal static void CheckChoices(string display, string[] raw, string[] choices) {
+        foreach (string value in raw) { _ParamType.CheckChoice(display, value, choices); }
+    }
+
     private static void CheckChoice(string display, string raw, string[] choices) {
         int i = 0;
         while (i < choices.Length) {

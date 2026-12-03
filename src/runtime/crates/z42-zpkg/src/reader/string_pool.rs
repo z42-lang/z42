@@ -1,4 +1,5 @@
 use super::*;
+use std::borrow::Cow;
 
 /// STRS segment dictionary followed by strings encoded as segment indices.
 struct StringPoolReader<'a> {
@@ -25,18 +26,18 @@ impl<'a> StringPoolReader<'a> {
     }
 
     #[inline(always)]
-    fn read_entry<const MATERIALIZE: bool>(&mut self) -> Result<String> {
+    fn read_entry<const MATERIALIZE: bool>(&mut self) -> Result<Cow<'a, str>> {
         let seg_n = self.cursor.read_varint()?;
+        if seg_n == 0 {
+            return Ok(Cow::Borrowed(""));
+        }
+        if seg_n == 1 {
+            let segment = self.read_segment()?;
+            return Ok(Cow::Borrowed(if MATERIALIZE { segment } else { "" }));
+        }
         let mut name = String::new();
         for j in 0..seg_n {
-            let seg_idx = self.cursor.read_varint()? as usize;
-            let seg = self.segments.get(seg_idx).ok_or_else(|| {
-                anyhow::anyhow!(
-                    "STRS segment index {} out of range ({})",
-                    seg_idx,
-                    self.segments.len()
-                )
-            })?;
+            let seg = self.read_segment()?;
             if MATERIALIZE {
                 if j > 0 {
                     name.push('.');
@@ -44,11 +45,18 @@ impl<'a> StringPoolReader<'a> {
                 name.push_str(seg);
             }
         }
-        Ok(name)
+        Ok(if MATERIALIZE { Cow::Owned(name) } else { Cow::Borrowed("") })
+    }
+
+    fn read_segment(&mut self) -> Result<&'a str> {
+        let index = self.cursor.read_varint()? as usize;
+        self.segments.get(index).copied().ok_or_else(|| {
+            anyhow::anyhow!("STRS segment index {} out of range ({})", index, self.segments.len())
+        })
     }
 }
 
-pub(super) fn read_strs(sec: &[u8]) -> Result<Vec<String>> {
+pub(super) fn read_strs(sec: &[u8]) -> Result<Vec<Cow<'_, str>>> {
     let mut reader = StringPoolReader::new(sec)?;
     let mut result = Vec::with_capacity(reader.count as usize);
     for _ in 0..reader.count {
@@ -76,7 +84,7 @@ pub(super) fn read_strs_at(
     for index in 0..reader.count {
         match wanted.next_if(|&(_, target)| target == index) {
             Some((destination, _)) => {
-                result[destination] = reader.read_entry::<true>()?;
+                result[destination] = reader.read_entry::<true>()?.into_owned();
                 while let Some((duplicate, _)) = wanted.next_if(|&(_, target)| target == index) {
                     result[duplicate] = result[destination].clone();
                 }
@@ -87,4 +95,23 @@ pub(super) fn read_strs_at(
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_segment_entries_point_into_input() {
+        let bytes = [
+            2, 0, 0, 0, 3, b'S', b't', b'd', 1, b'T',
+            3, 0, 0, 0, 0, 1, 1, 2, 0, 1,
+        ];
+        let strings = read_strs(&bytes).unwrap();
+        assert_eq!(strings.len(), 3);
+        assert_eq!(strings[0], "");
+        assert!(matches!(strings[1], Cow::Borrowed(value) if value.as_ptr() == bytes[9..].as_ptr()));
+        assert!(matches!(&strings[2], Cow::Owned(value) if value == "Std.T"));
+        assert_eq!(read_strs_at(&bytes, &[2, 1, 2], None).unwrap(), ["Std.T", "T", "Std.T"]);
+    }
 }

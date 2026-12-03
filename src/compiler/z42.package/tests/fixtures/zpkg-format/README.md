@@ -21,8 +21,8 @@ cargo test lazy_loader                      # packed-minimal 作 colocated-dep �
 cargo test indexed_zpkg                     # 加载 indexed-minimal 的 indexed 主文件 + 散装 zbc
 ```
 
-消费方：`src/runtime/tests/format_fixture_versions.rs`、`src/runtime/src/loader/lazy/lazy_loader_tests.rs`、`src/runtime/src/loader/package/loader_tests.rs`。
-只有 `packed-minimal` 与 `indexed-minimal` 被功能测试消费；`packed-multi-module` / `sym-only-sidecar` 仅由版本防腐门覆盖。
+消费方：`src/runtime/tests/format_fixture_versions.rs`、`src/runtime/src/loader/lazy/lazy_loader_tests.rs`、`src/runtime/src/loader/package/loader_tests.rs` 和 `src/runtime/crates/z42-zpkg/src/reader/reader_tests.rs`。
+`packed-multi-module` 也用于验证同一包内多个模块的签名解析。`sym-only-sidecar` 仅由版本防腐门覆盖。
 
 ## 维护流程
 正当 wire format 变化时（minor bump）：按各 fixture 自带的 `<fixture>.z42.toml` 重新 build、覆写 `source.zpkg`，`git diff` review 后连同 fixture 一起提交。配方入库是为了让重生步骤可复现。

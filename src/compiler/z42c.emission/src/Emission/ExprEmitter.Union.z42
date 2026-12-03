@@ -7,7 +7,8 @@ using Z42.Symbols;
 
 public sealed partial class ExprEmitter {
     internal TypedReg _emitUnionConstruction(BoundCall call, TypedReg storage = null) {
-        UnionStorageLayout layout = UnionStorageLayout.For(call.Type());
+        Z42Type type = this._ctx.ConcreteUnionType(call.Type());
+        UnionStorageLayout layout = UnionStorageLayout.For(type);
         UnionPayloadLayout branch = layout.Cases[call.UnionCase.Tag];
         var parts = new UnionValueParts(layout, branch.ReferenceCount);
         parts.Cells[0] = this._unionI64((long)call.UnionCase.Tag);
@@ -23,7 +24,7 @@ public sealed partial class ExprEmitter {
             }
             this._packUnionField(parts, layout.PayloadOffset + field.Offset, field, value);
         }
-        return this._materializeUnion(parts, call.Type(), layout, storage);
+        return this._materializeUnion(parts, type, layout, storage);
     }
 
     internal TypedReg _emitUnionTagMatch(TypedReg packed, Z42Type type, UnionStorageLayout layout, int tag) {
@@ -142,6 +143,7 @@ public sealed partial class ExprEmitter {
 
     internal TypedReg _snapshotUnion(TypedReg value, Z42Type type) {
         if (UnionCaseSymbol.UnionOf(type) == null) { return value; }
+        type = this._ctx.ConcreteUnionType(type);
         UnionStorageLayout layout = UnionStorageLayout.WideFor(type);
         if (layout != null) {
             TypedReg slot = this._allocWideUnion(type, layout);

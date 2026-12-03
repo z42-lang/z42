@@ -182,13 +182,13 @@ path = "benches/gc_cycle_bench.rs"
 harness = false
 
 [[bench]]
-name = "gc_soft_cap_bench"
-path = "benches/gc_soft_cap_bench.rs"
+name = "gc_handles_bench"
+path = "benches/gc_handles_bench.rs"
 harness = false
 
 [[bench]]
-name = "smoke_bench"
-path = "benches/smoke_bench.rs"
+name = "gc_soft_cap_bench"
+path = "benches/gc_soft_cap_bench.rs"
 harness = false
 
 [[example]]

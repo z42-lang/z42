@@ -179,10 +179,7 @@ impl Heap {
     /// Every root the collector marks first: pinned roots and the targets of strong
     /// handles. The caller must hold a VM pause throughout the visit.
     pub fn for_each_root(&self, visitor: &mut dyn FnMut(&Value)) {
-        let inner = self.inner.lock();
-        for v in inner.roots.values().chain(&inner.handle_slab.strong_targets().collect::<Vec<_>>()) {
-            visitor(v);
-        }
+        self.inner.lock().visit_roots(visitor);
     }
 
     // ── 3. Write barriers ────────────────────────────────────────────────────

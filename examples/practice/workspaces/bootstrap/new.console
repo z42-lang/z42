@@ -1,0 +1,14 @@
+$ z42 new greeting-core --lib
+Created library project `greeting-core` in greeting-core/
+
+  cd greeting-core
+  z42 build
+$ cd greeting-core
+$ cat z42.toml
+[project]
+name = "greeting-core"
+version = "0.1.0"
+kind = "lib"
+
+[sources]
+include = ["src/**/*.z42"]

@@ -11,7 +11,7 @@ pub(super) fn read_nspc(sec: &[u8]) -> Result<String> {
 
 // ── TYPE section ──────────────────────────────────────────────────────────────
 
-pub(super) fn read_type(sec: &[u8], pool: &[String]) -> Result<Vec<ClassDesc>> {
+pub(super) fn read_type(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<ClassDesc>> {
     let mut c = Cursor::new(sec);
     let count = c.read_u32()? as usize;
     let mut classes = Vec::with_capacity(count);
@@ -314,7 +314,7 @@ pub(super) fn read_type(sec: &[u8], pool: &[String]) -> Result<Vec<ClassDesc>> {
 /// (u16 count + (type-name, factory) str-idx pairs).
 pub(super) fn read_attr_refs(
     c: &mut Cursor,
-    pool: &[String],
+    pool: &[impl AsRef<str>],
 ) -> Result<Box<[crate::ir::AttributeRef]>> {
     let count = c.read_u16()? as usize;
     let mut refs = Vec::with_capacity(count);
@@ -329,7 +329,7 @@ pub(super) fn read_attr_refs(
     Ok(refs.into_boxed_slice())
 }
 
-pub(super) fn read_constraint_bundle(c: &mut Cursor, pool: &[String]) -> Result<ConstraintBundle> {
+pub(super) fn read_constraint_bundle(c: &mut Cursor, pool: &[impl AsRef<str>]) -> Result<ConstraintBundle> {
     let flags = c.read_u8()?;
     let requires_class       = (flags & 0x01) != 0;
     let requires_struct      = (flags & 0x02) != 0;
@@ -379,6 +379,7 @@ pub(super) fn read_constraint_bundle(c: &mut Cursor, pool: &[String]) -> Result<
 
 // ── SIGS section ─────────────────────────────────────────────────────────────
 
+#[derive(Clone, Default)]
 pub(super) struct FuncSig {
     pub(super) name: String,
     pub(super) param_count: usize,
@@ -415,7 +416,7 @@ pub(super) struct FuncSig {
     pub(super) param_attributes: Vec<Box<[crate::ir::AttributeRef]>>,
 }
 
-pub(super) fn read_sigs(sec: &[u8], pool: &[String], has_is_static: bool) -> Result<Vec<FuncSig>> {
+pub(super) fn read_sigs(sec: &[u8], pool: &[impl AsRef<str>], has_is_static: bool) -> Result<Vec<FuncSig>> {
     let mut c = Cursor::new(sec);
     let count = c.read_u32()? as usize;
     let mut sigs = Vec::with_capacity(count);

@@ -1,0 +1,46 @@
+namespace LogSummary;
+
+using LogSummary.Counter;
+using Std.Cli;
+using Std.IO;
+using Std.Json;
+
+class LogSummaryCommand : Command {
+    // ANCHOR: parameters
+    [Argument(help: "path to the UTF-8 log file", required: true)]
+    public string Input = "";
+
+    [Option(shortName: "l", help: "level to count", choices: new string[]{ "ERROR", "WARN", "INFO" })]
+    public string Level = "ERROR";
+
+    public LogSummaryCommand() : base("log-summary", "Count log entries by level") {}
+    // ANCHOR_END: parameters
+
+    // ANCHOR: run
+    public override int Run() {
+        try {
+            var source = new FileStream(this.Input);
+            int count;
+            try {
+                count = LogCounter.CountByLevel(source, this.Level);
+            } finally {
+                source.Close();
+            }
+            JsonValue result = JsonValue.OfObject();
+            result.Set("level", JsonValue.OfString(this.Level));
+            result.Set("count", JsonValue.OfLong(count));
+            Console.WriteLine(JsonValue.Stringify(result));
+            return 0;
+        } catch (Exception e) {
+            ConsoleError.WriteLine(e.Message);
+            return 1;
+        }
+    }
+    // ANCHOR_END: run
+}
+
+// ANCHOR: main
+void Main() {
+    Environment.Exit(new LogSummaryCommand().Invoke(Environment.GetCommandLineArgs()));
+}
+// ANCHOR_END: main

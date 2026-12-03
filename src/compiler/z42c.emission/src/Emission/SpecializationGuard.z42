@@ -24,6 +24,14 @@ public static class SpecializationGuard {
 
     public static int DepthCap = 100;
 
+    // Pair<T,T> can double the emitted name on each substitution without approaching DepthCap.
+    internal static bool CheckUnionFunctionKey(IrGen g, string key, string function, Span span) {
+        if (key.Length <= 32768) { return true; }
+        g.Diags.Error(DiagnosticCodes.RecursiveGenericInstantiation,
+            "generic specialization of `" + function + "` exceeds the type argument size limit", span);
+        return false;
+    }
+
     // 工作项入表时调用：记下第一个嵌套超深的项（O(键长)，不扫全表）。
     public static void Note(IrGen g, string key) {
         if (g.SpecDeepKey != "") { return; }

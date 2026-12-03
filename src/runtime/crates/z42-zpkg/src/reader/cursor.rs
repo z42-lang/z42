@@ -2,6 +2,7 @@ use super::*;
 
 // ── Low-level reader helpers ──────────────────────────────────────────────────
 
+#[derive(Clone)]
 pub(super) struct Cursor<'a> {
     data: &'a [u8],
     pos: usize,
@@ -66,9 +67,9 @@ impl<'a> Cursor<'a> {
         if self.pos + n > self.data.len() { bail!("unexpected end of data") }
         Ok(())
     }
-    pub(super) fn pool_str<'p>(&self, pool: &'p [String], idx: u32) -> Result<&'p str> {
+    pub(super) fn pool_str<'p>(&self, pool: &'p [impl AsRef<str>], idx: u32) -> Result<&'p str> {
         pool.get(idx as usize)
-            .map(|s| s.as_str())
+            .map(AsRef::as_ref)
             .ok_or_else(|| anyhow::anyhow!("string pool index {} out of range (pool size {})", idx, pool.len()))
     }
 }
