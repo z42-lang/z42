@@ -26,14 +26,10 @@ public class FieldInfo : MemberInfo {
 
     /// 比较声明字段及其闭合声明类型。两个 null 相等。
     public static bool operator ==(FieldInfo a, FieldInfo b) {
-        if ((object)a == null) { return (object)b == null; }
-        if ((object)b == null) { return false; }
-        long handle = a.__handle;
-        if (handle == 0) { return (object)a == (object)b; }
-        return handle == b.__handle;
+        return MemberInfo.SameHandle(a, b);
     }
     /// 判断运行时字段身份是否不同。
-    public static bool operator !=(FieldInfo a, FieldInfo b) { return !(a == b); }
+    public static bool operator !=(FieldInfo a, FieldInfo b) { return !MemberInfo.SameHandle(a, b); }
 
     /// 覆写：字段的成员种类。
     public override MemberTypes MemberType { get { return MemberTypes.Field; } }

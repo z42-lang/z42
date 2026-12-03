@@ -1,0 +1,26 @@
+class ComparisonBase {
+    public int Key;
+    public ComparisonBase(int key) { this.Key = key; }
+
+    public static bool operator ==(ComparisonBase a, ComparisonBase b) {
+        if ((object)a == null || (object)b == null) { return (object)a == (object)b; }
+        return a.Key == b.Key;
+    }
+
+    public static bool operator !=(ComparisonBase a, ComparisonBase b) { return !(a == b); }
+    public static bool operator !(ComparisonBase a) { return a.Key == 0; }
+}
+
+class ComparisonChild : ComparisonBase {
+    public ComparisonChild(int key) : base(key) {}
+}
+
+void Main() {
+    var first = new ComparisonChild(7);
+    var peer = new ComparisonChild(7);
+    var other = new ComparisonChild(11);
+    var empty = new ComparisonChild(0);
+    Assert.True(first == peer);
+    Assert.True(first != other);
+    Assert.True(!empty);
+}
