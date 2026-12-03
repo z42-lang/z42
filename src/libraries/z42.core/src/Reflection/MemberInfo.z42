@@ -72,6 +72,21 @@ public class MemberInfo {
     [Native("__member_has_attribute")]
     public extern bool HasAttribute(Std.Type attributeType);
 
+    /// 读取当前声明的 attribute 元数据，不实例化 attribute。
+    public AttributeData[] GetAttributesData() {
+        string[] entries = this.__attributeData();
+        var result = new AttributeData[entries.Length / 2];
+        int i = 0;
+        while (i < result.Length) {
+            result[i] = AttributeDataReader.Read(entries[i * 2], entries[i * 2 + 1]);
+            i = i + 1;
+        }
+        return result;
+    }
+
+    [Native("__member_attribute_data")]
+    private extern string[] __attributeData();
+
     /// 按运行时类型身份返回第一个匹配的 attribute，无则返回 null。
     public Std.Attribute? GetAttribute(Std.Type attributeType) {
         Std.Attribute[] all = this.GetAttributes();

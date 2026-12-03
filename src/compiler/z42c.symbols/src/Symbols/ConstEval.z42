@@ -42,16 +42,19 @@ public static class ConstEval {
     }
 
     private static ConstValue _evalUnary(UnaryExpr u, StrMap env) {
-        ConstValue o = ConstEval.Eval(u.Operand, env);
+        return ConstEval.ApplyUnary(u.Op, ConstEval.Eval(u.Operand, env));
+    }
+
+    public static ConstValue ApplyUnary(string op, ConstValue o) {
         if (o == null) { return null; }
-        if (u.Op == "-") {
+        if (op == "-") {
             if (o.Kind == ConstValue.KInt)   { return ConstValue.Int(0 - o.IntVal); }
             if (o.Kind == ConstValue.KFloat) { return ConstValue.Float(ZbcInstr.DoubleToBits(0.0 - ZbcReaderInstr.BitsToDouble(o.IntVal))); }
-        } else if (u.Op == "+") {
+        } else if (op == "+") {
             if (o.Kind == ConstValue.KInt || o.Kind == ConstValue.KFloat) { return o; }
-        } else if (u.Op == "!") {
+        } else if (op == "!") {
             if (o.Kind == ConstValue.KBool) { return ConstValue.Bool(o.IntVal == 0); }
-        } else if (u.Op == "~") {
+        } else if (op == "~") {
             if (o.Kind == ConstValue.KInt) { return ConstValue.Int(~o.IntVal); }
         }
         return null;
@@ -61,11 +64,15 @@ public static class ConstEval {
         ConstValue l = ConstEval.Eval(b.Left, env);
         if (l == null) { return null; }
         ConstValue r = ConstEval.Eval(b.Right, env);
-        if (r == null) { return null; }
-        if (l.Kind == ConstValue.KInt   && r.Kind == ConstValue.KInt)   { return ConstEval._binInt(b.Op, l.IntVal, r.IntVal); }
-        if (l.Kind == ConstValue.KFloat && r.Kind == ConstValue.KFloat) { return ConstEval._binFloat(b.Op, l.IntVal, r.IntVal); }
-        if (l.Kind == ConstValue.KBool  && r.Kind == ConstValue.KBool)  { return ConstEval._binBool(b.Op, l.IntVal != 0, r.IntVal != 0); }
-        if (l.Kind == ConstValue.KStr   && r.Kind == ConstValue.KStr)   { return ConstEval._binStr(b.Op, l.StrVal, r.StrVal); }
+        return ConstEval.ApplyBinary(b.Op, l, r);
+    }
+
+    public static ConstValue ApplyBinary(string op, ConstValue l, ConstValue r) {
+        if (l == null || r == null) { return null; }
+        if (l.Kind == ConstValue.KInt   && r.Kind == ConstValue.KInt)   { return ConstEval._binInt(op, l.IntVal, r.IntVal); }
+        if (l.Kind == ConstValue.KFloat && r.Kind == ConstValue.KFloat) { return ConstEval._binFloat(op, l.IntVal, r.IntVal); }
+        if (l.Kind == ConstValue.KBool  && r.Kind == ConstValue.KBool)  { return ConstEval._binBool(op, l.IntVal != 0, r.IntVal != 0); }
+        if (l.Kind == ConstValue.KStr   && r.Kind == ConstValue.KStr)   { return ConstEval._binStr(op, l.StrVal, r.StrVal); }
         return null;
     }
 

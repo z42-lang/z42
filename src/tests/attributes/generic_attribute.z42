@@ -34,6 +34,12 @@ void Main() {
     Type t = typeof(Holder);
     Attribute[] attrs = t.GetCustomAttributes();
     Assert.Equal(2, attrs.Length);
+    Assert.True(t.HasAttribute(typeof(ExpectsAttribute<Payload>)));
+    Assert.False(t.HasAttribute(typeof(ExpectsAttribute<int>)));
+    Assert.False(t.HasAttribute(typeof(ExpectsAttribute)));
+    AttributeArgument[]? constructorArgs = t.GetAttributesData()[0].ConstructorArguments;
+    if (constructorArgs == null) { throw new InvalidOperationException("Missing generic attribute metadata"); }
+    Assert.Equal("on class", constructorArgs[0].Value as string);
 
     // Class-level generic attribute with a constructor argument.
     ExpectsAttribute<Payload> e = attrs[0] as ExpectsAttribute<Payload>;
