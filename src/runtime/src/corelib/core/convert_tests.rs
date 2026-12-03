@@ -201,7 +201,7 @@ fn boxed_prim(ctx: &VmContext, name: &str, raw: i64) -> Value {
 
 fn struct_eq(ctx: &VmContext, a: &Value, b: &Value) -> bool {
     matches!(
-        crate::exec::call::builtins::exec_builtin_value(ctx, "__struct_eq", &[a.clone(), b.clone()]),
+        crate::exec::builtins::exec_builtin_value(ctx, "__struct_eq", &[a.clone(), b.clone()]),
         Ok(Value::Bool(true))
     )
 }
@@ -238,11 +238,11 @@ fn struct_hash_code_value_eq_implies_hash_eq_and_is_stable() {
     let ctx = ctx();
     let a = boxed_prim(&ctx, "Demo.P", 7);
     let b = boxed_prim(&ctx, "Demo.P", 7);
-    let h = |v: &Value| match crate::exec::call::builtins::exec_builtin_value(
+    let h = |v: &Value| match crate::exec::builtins::exec_builtin_value(
         &ctx, "__struct_hash_code", &[v.clone()],
     ).unwrap() { Value::I64(h) => h, _ => panic!("hash not i64") };
     assert_eq!(h(&a), h(&b));       // 值相等 ⇒ 哈希相等（跨实例）
     assert_eq!(h(&a), h(&a));       // 稳定
     assert!(h(&a) >= 0);            // 非负（Dictionary 契约）
-    assert!(crate::exec::call::builtins::exec_builtin(&ctx, "__struct_hash_code", &[Value::Null]).is_err());
+    assert!(crate::exec::builtins::exec_builtin(&ctx, "__struct_hash_code", &[Value::Null]).is_err());
 }

@@ -63,38 +63,43 @@
 //! ```compile_fail
 //! use z42::host::module::Z42Module;
 //! ```
-pub use crate::{object::Value, pal::fs::Vfs, metadata::Module};
-pub use crate::diagnostics::{prepare_profiler, profiler_loaded, write_heap_snapshot};
-/// Process crash reporting for native and Rust hosts.
-pub mod signal {
-    pub use crate::composition::install_crash_report as install;
-}
-pub mod error;
-// C ABI configuration, marshaling and entry points.
 mod abi_config;
 mod ffi;
 mod marshal;
 pub(crate) mod session;
-pub use z42_zpkg::{ExecMode, image::PackageImage};
-pub use abi_config::{Z42ExecMode, Z42FileRequest, Z42FileResolverFn, Z42FileWriter, Z42_HOST_ABI_VERSION, Z42HostConfig};
-pub use ffi::{
-    Z42Host, Z42Module, Z42Entry, z42_host_initialize, z42_host_shutdown,
-    z42_file_write, z42_host_load_bytes, z42_host_resolve_entry, z42_host_invoke,
-    z42_host_set_stdout_sink, z42_host_set_stderr_sink, z42_host_last_error,
-    install_vfs, z42_host_run_app,
-};
-pub use crate::loader::{FileKind, FileResolver};
-pub use crate::vm::program::{default_mode, execution_available, LoadOptions, LoadedProgram};
-pub use crate::vm::app_state::{program_args, set_program_args};
-#[cfg(test)] mod embedding_tests;
 
-
-pub use crate::vm::VmExtensions;
-
-pub use z42_abi::{Z42Value, Z42_VALUE_TAG_I64};
-
-/// Ergonomic Rust embedding over the shared host services.
+pub mod error;
+/// Rust embedding handles and operations over the shared host session.
 pub mod rust;
 
+/// Process crash reporting for native and Rust hosts.
+pub mod signal {
+    pub use crate::composition::install_crash_report as install;
+}
 
 pub use crate::config::{RuntimeConfig, VmConfig};
+pub use crate::diagnostics::{prepare_profiler, profiler_loaded, write_heap_snapshot};
+pub use crate::loader::{FileKind, FileResolver};
+pub use crate::metadata::Module;
+pub use crate::object::Value;
+pub use crate::pal::fs::Vfs;
+pub use crate::vm::app_state::{program_args, set_program_args};
+pub use crate::vm::program::{default_mode, execution_available, LoadOptions, LoadedProgram};
+pub use crate::vm::VmExtensions;
+pub use z42_zpkg::{image::PackageImage, ExecMode};
+pub use ffi::install_vfs;
+
+// C embedding declarations: src/runtime/include/z42_host.h, included by z42.h.
+pub use abi_config::{
+    Z42ExecMode, Z42FileRequest, Z42FileResolverFn, Z42FileWriter, Z42HostConfig,
+    Z42_HOST_ABI_VERSION,
+};
+pub use ffi::{
+    Z42Entry, Z42Host, Z42Module, z42_file_write, z42_host_initialize, z42_host_invoke,
+    z42_host_last_error, z42_host_load_bytes, z42_host_resolve_entry, z42_host_run_app,
+    z42_host_set_stderr_sink, z42_host_set_stdout_sink, z42_host_shutdown,
+};
+pub use z42_abi::{Z42Value, Z42_VALUE_TAG_I64};
+
+#[cfg(test)]
+mod embedding_tests;

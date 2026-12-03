@@ -76,15 +76,8 @@ fn hash_refs(mut h: u32, refs: &[Value]) -> i64 {
             Value::Char(c) => c as u32,
             Value::Str(s) => hash_bytes(FNV_OFFSET, s.as_bytes()),
             Value::Object(gc) if gc.type_desc().is_zero_payload_struct() => 0,
-            // add-value-hash-ref-leaves：object/array 叶子此前贡献常量 0——Equals 按引用身份比较，
-            // 哈希却全同 ⇒ 引用叶子互异的 struct 全部落进同一个桶（O(n) 探测链）。改贡献地址身份
-            // 哈希（`identity_hash`，fmix64 混合；GC 不移动对象故稳定）：身份相等 ⇒ 哈希相等（契约
-            // 成立），不同身份 → 良好散布。null/委托叶子仍贡献常量：null 相等语义下合法；委托
-            // （FuncRef/Closure）按 id 相等、无稳定地址，保持弱贡献（collision 合法，见 eq 侧）。
-            Value::Object(gc) => crate::corelib::core::object::identity_hash(
-                crate::object::ObjRef::as_ptr(&gc) as *const _ as *const u8 as usize) as u32,
-            Value::Array(gc) => crate::corelib::core::object::identity_hash(
-                crate::object::ArrRef::as_ptr(&gc) as *const _ as *const u8 as usize) as u32,
+            Value::Object(gc) => gc.var_ref().identity_hash() as u32,
+            Value::Array(gc) => gc.var_ref().identity_hash() as u32,
             _ => 0,
         };
         h = (h ^ rh).wrapping_mul(FNV_PRIME);
