@@ -1,7 +1,7 @@
 // z42 launcher CLI 层：命令树（Std.Cli SubcommandRouter）+ 路由。
 //
 // 命令分三类：
-//   - launcher 自己实现：run / version / help / publish / export / workload
+//   - launcher 自己实现：run / publish / export / workload，以及帮助和版本请求
 //   - 原样转发给工具：build → z42c（目标是 workspace 时 → z42b，按 default_members 逐成员建）；
 //     new / test / bench / clean → z42b；repl → z42i；doc → z42d
 //     （转发命令的参数与帮助由对应工具负责；这里注册只为让 `z42 --help` 列出它们）
@@ -16,7 +16,7 @@ void _runLauncher(string[] argv) {
     if (argv.Length == 0) { Console.WriteLine(_launcherRoot().HelpText()); return; }
     string c0 = argv[0];
 
-    if (c0 == "--version" || c0 == "-V" || c0 == "version") { _cmdVersion(); return; }
+    if (c0 == "version") { _cmdVersion(); return; }
     if (c0 == "help") { _cmdHelp(_tail(argv, 1)); return; }
     if (c0.EndsWith(".zpkg") || c0.EndsWith(".zbc") || c0.EndsWith(".z42")) { _cmdRun(argv); return; }
     // run 的 `-- <program args>` 尾巴过不了严格的 ArgParser，走原样解析。
@@ -41,6 +41,7 @@ void _runLauncher(string[] argv) {
         return;
     }
     if (res.IsHelp())    { Console.WriteLine(res.HelpText()); return; }
+    if (res.IsVersion()) { _cmdVersion(); return; }
     if (res.IsUnknown()) {
         ConsoleError.WriteLine(res.ErrorMessage());
         ConsoleError.WriteLine("run `z42 --help` to see all commands");
@@ -62,6 +63,7 @@ void _cmdHelp(string[] cmd) {
 
 SubcommandRouter _launcherRoot() {
     SubcommandRouter root = new SubcommandRouter("z42", "the z42 toolchain");
+    root.EnableVersion();
 
     // 转发命令：只登记名字与一句话说明（参数 / 帮助由工具自己给）。
     root.Add("new", "create a new project", _fwdParser("z42 new", "create a new project"));
@@ -100,8 +102,6 @@ SubcommandRouter _launcherRoot() {
 
     root.AddRouter("workload", "install / list / uninstall platform workloads", _workloadRouter());
 
-    root.Add("version", "show version information", new ArgParser("z42 version", "show version information"));
-    root.Add("help", "show help for a command", _fwdParser("z42 help", "show help for a command"));
     return root;
 }
 

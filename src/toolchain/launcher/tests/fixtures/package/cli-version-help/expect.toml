@@ -8,6 +8,18 @@ stdout_starts_with = "z42 "
 stdout_contains = ["("]   # `z42 <version> (<rid>, <date>)`
 
 [[step]]
+args = ["--help"]
+exit = 0
+stdout_contains = ["USAGE:", "COMMANDS:", "-h, --help", "-V, --version"]
+stdout_not_contains = ["SUBCOMMANDS:", "  version  ", "  help  "]
+stderr_empty = true
+
+[[step]]
+args = ["workload", "install", "--version"]
+exit = 2
+stderr_contains = ["--version"]
+
+[[step]]
 args = ["help", "run"]
 exit = 0
 stdout_contains = ["usage: z42 run"]

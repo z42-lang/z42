@@ -455,6 +455,13 @@ pub mod typed {
     #[builtin(name = "__type_full_name")]
     pub fn full_name(ty: &Value) -> Value { type_full_name(ty) }
 
+    #[builtin(name = "__type_get_method", reenters)]
+    pub fn get_method(
+        ctx: &VmContext, ty: &Value, name: &crate::object::string::vstr::Str, parameters: &Value,
+    ) -> Result<Value, BuiltinError> {
+        type_get_method(ctx, ty, name, parameters)
+    }
+
     #[builtin(name = "__memberinfo_declaring_type", this = "__declaringTypeOf", reenters)]
     pub fn member_declaring_type_of(ctx: &VmContext, this: &Value) -> Value { member_declaring_type(ctx, this) }
 

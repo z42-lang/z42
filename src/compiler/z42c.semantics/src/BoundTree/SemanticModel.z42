@@ -7,6 +7,7 @@ using Z42.Symbols;
 public sealed class SemanticModel {
     public SymbolTable Symbols;
     public StrMap      Bodies;   // key → BoundStmt（object）
+    private StrMap     _unionSpecializations;
     public string[]    SiCls; public string[] SiField; public BoundExpr[] SiInit; public int SiCount;   // 静态字段 init（SA-3，声明序）
     public SemanticModel(SymbolTable symbols) {
         this.Symbols = symbols;
@@ -33,4 +34,13 @@ public sealed class SemanticModel {
     public void      AddBody(string key, BoundStmt body) { this.Bodies.Put(key, body); }
     public bool      HasBody(string key) { return this.Bodies.ContainsKey(key); }
     public BoundStmt GetBody(string key) { return this.Bodies.Get(key) as BoundStmt; }
+
+    internal void MarkUnionSpecialization(string key) {
+        if (this._unionSpecializations == null) { this._unionSpecializations = new StrMap(); }
+        this._unionSpecializations.Put(key, "1");
+    }
+
+    public bool RequiresUnionSpecialization(string key) {
+        return this._unionSpecializations != null && this._unionSpecializations.ContainsKey(key);
+    }
 }

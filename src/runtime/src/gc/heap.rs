@@ -13,6 +13,7 @@ use {
     super::var_region::VarRegion,
     crate::object::header::{BlockType, VarGcRef},
 };
+use super::side_bits;
 use super::types::{
     AllocSamplerFn, GcHandleKind, GcObserver, HeapStats, ObserverId, RootHandle,
 };
@@ -63,12 +64,12 @@ impl HandleEntry {
     }
 }
 
-/// `Vec<Option<HandleEntry>>` slab + `Vec<u64>` free list. Slot id 0 is reserved
-/// as the "unallocated" sentinel — `entries[0]` is never read or written.
+/// Reusable handle slots. Slot zero is the unallocated sentinel.
 #[derive(Default)]
 struct HandleSlab {
-    entries:   Vec<Option<HandleEntry>>,
-    free_list: Vec<u64>,
+    entries:      Vec<Option<HandleEntry>>,
+    free_list:    Vec<u64>,
+    strong_slots: Vec<u64>,
 }
 
 impl HandleSlab {
@@ -77,31 +78,34 @@ impl HandleSlab {
         if self.entries.is_empty() {
             self.entries.push(None);
         }
-        if let Some(slot) = self.free_list.pop() {
+        let strong = matches!(entry.kind(), GcHandleKind::Strong);
+        let slot = if let Some(slot) = self.free_list.pop() {
             self.entries[slot as usize] = Some(entry);
             slot
         } else {
             let slot = self.entries.len() as u64;
             self.entries.push(Some(entry));
             slot
+        };
+        if strong {
+            let index = slot as usize;
+            let words = (index >> 6) + 1;
+            if self.strong_slots.len() < words {
+                self.strong_slots.resize(words, 0);
+            }
+            side_bits::set(&mut self.strong_slots, index);
         }
+        slot
     }
 
-    /// Every **strong** slot's target, as mark roots.
-    ///
-    /// **fix-strong-handles-are-not-roots **: this is what makes
-    /// `GCHandle.AllocStrong` mean anything. `handle_slab` was reachable only from the four
-    /// `handle_*` methods in `heap/interface.rs`; **no mark phase ever scanned it**, so a
-    /// strong handle did not anchor its target and the only observable difference from a weak
-    /// one was whether `downgrade` was possible. Weak slots are deliberately absent — a weak
-    /// handle must *not* keep its target alive.
-    fn strong_targets(&self) -> impl Iterator<Item = Value> + '_ {
-        self.entries.iter().flatten().filter_map(|e| match e {
-            HandleEntry::StrongObject(g) => Some(Value::Object(*g)),
-            HandleEntry::StrongArray(g)  => Some(Value::Array(*g)),
-            HandleEntry::StrongAtomic(v) => Some(v.clone()),
-            HandleEntry::WeakObject(_) | HandleEntry::WeakArray(_) => None,
-        })
+    /// Visit mark roots in slot order. Only occupied strong slots have a bit.
+    fn for_each_strong_target(&self, mut visit: impl FnMut(&Value)) {
+        side_bits::for_each(&self.strong_slots, |index| match &self.entries[index] {
+            Some(HandleEntry::StrongObject(g)) => visit(&Value::Object(*g)),
+            Some(HandleEntry::StrongArray(g)) => visit(&Value::Array(*g)),
+            Some(HandleEntry::StrongAtomic(v)) => visit(v),
+            _ => unreachable!("strong handle bitmap contains a non-strong slot"),
+        });
     }
 
     fn get(&self, slot: u64) -> Option<&HandleEntry> {
@@ -112,7 +116,10 @@ impl HandleSlab {
         if slot == 0 { return; }
         let idx = slot as usize;
         if idx >= self.entries.len() { return; }
-        if self.entries[idx].take().is_some() {
+        if let Some(entry) = self.entries[idx].take() {
+            if matches!(entry.kind(), GcHandleKind::Strong) {
+                side_bits::clear(&mut self.strong_slots, idx);
+            }
             self.free_list.push(slot);
         }
     }

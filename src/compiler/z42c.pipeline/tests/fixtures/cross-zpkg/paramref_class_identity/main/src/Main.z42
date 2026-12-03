@@ -1,0 +1,8 @@
+namespace Demo.Consumer;
+
+public class Node { }
+class Pair<T, U> where U : T { }
+
+void Main() {
+    Pair<Demo.Imported.Node, Node> value = null;
+}

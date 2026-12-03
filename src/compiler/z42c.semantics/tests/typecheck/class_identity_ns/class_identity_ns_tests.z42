@@ -56,3 +56,31 @@ void test_same_class_through_both_spellings_is_assignable() {
     s[1] = "namespace B;\nusing A;\nint F() { A.Base c = new A.Base(); Base d = c; return d.P(); }\n";
     Assert.Equal(0, cidCount(cidDiags(s), "E0402"));
 }
+
+[Test]
+void test_dependent_constraint_distinguishes_classes_with_the_same_short_name() {
+    string[] sources = new string[] { cidLibA(), "namespace B; class Base { } "
+        + "class Pair<T, U> where U : T { } "
+        + "void Use() { Pair<A.Base, Base> value = null; }" };
+    string[] diagnostics = cidDiags(sources);
+    Assert.Equal(1, cidCount(diagnostics, "E0402"));
+    Assert.Equal(1, cidCount(diagnostics, "does not satisfy constraint `T` on `Pair`"));
+}
+
+[Test]
+void test_dependent_constraint_uses_the_resolved_base_under_a_shadowing_name() {
+    string[] sources = new string[] { cidLibA(), "namespace B; class Base { } class Derived : A.Base { } "
+        + "class Pair<T, U> where U : T { } "
+        + "void Use() { Pair<A.Base, Derived> value = null; }" };
+    Assert.Equal(0, cidCount(cidDiags(sources), "E0402"));
+}
+
+[Test]
+void test_dependent_constraint_keeps_namespaces_inside_constructed_arguments() {
+    string[] sources = new string[] { cidLibA(), "namespace B; class Base { } class Box<T> { } "
+        + "void Need<T, U>(U value) where U : T { } "
+        + "void Use(Box<Base> value) { Need<Box<A.Base>, Box<Base>>(value); }" };
+    string[] diagnostics = cidDiags(sources);
+    Assert.Equal(1, cidCount(diagnostics, "E0402"));
+    Assert.Equal(1, cidCount(diagnostics, "does not satisfy constraint `T` on `Need`"));
+}

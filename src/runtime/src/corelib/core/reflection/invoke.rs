@@ -198,17 +198,32 @@ pub fn method_make_generic(ctx: &VmContext, mi: &Value, type_args_arr: &Value) -
     if given != expected {
         return Err(BuiltinError::Argument(format!("MakeGenericMethod: expected {expected} type argument(s), got {given}")));
     }
-    // Clone the definition MethodInfo into a constructed one: preserve identity slots,
-    // set __typeArgs, and flip IsGenericMethodDefinition off (IsGenericMethod stays on).
-    // The definition's ParameterInfo array is NOT aliased — `reown_params` copies it so
-    // each parameter's `__method` owner points at THIS constructed method.
     let handle = bind_method_identity(ctx, &mi, &arguments)?;
+    project_generic_method(ctx, &mi, handle, Some(arguments))
+}
+
+pub fn method_generic_definition(ctx: &VmContext, mi: &Value) -> Result<Value, BuiltinError> {
+    if matches!(read_obj_slot(mi, "IsGenericMethodDefinition"), Value::Bool(true)) {
+        return Ok(*mi);
+    }
+    let mut key = ctx.core().runtime().reflection_members.method(member_handle_of(mi))
+        .filter(|key| key.arguments.is_some())
+        .ok_or_else(|| BuiltinError::InvalidOperation("GetGenericMethodDefinition: method is not generic".into()))?;
+    key.arguments = None;
+    let handle = intern_member(ctx, MemberKey::Method(key));
+    project_generic_method(ctx, mi, handle, None)
+}
+
+fn project_generic_method(
+    ctx: &VmContext, mi: &Value, handle: i64, arguments: Option<Vec<Value>>,
+) -> Result<Value, BuiltinError> {
     let native = match mi {
         Value::Object(object) => object.borrow().native().clone(),
         _ => NativeData::None,
     };
     let mut roots = ProjectionRoots::new(ctx);
-    let type_args = roots.pin(ctx.heap().alloc_array(arguments));
+    let is_definition = arguments.is_none();
+    let type_args = arguments.map_or(Value::Null, |args| roots.pin(ctx.heap().alloc_array(args)));
     let def_params = read_obj_slot(&mi, "__parameters");
     let constructed = roots.pin(alloc_member_with_native(
         ctx,
@@ -223,7 +238,7 @@ pub fn method_make_generic(ctx: &VmContext, mi: &Value, type_args_arr: &Value) -
             ("IsPublic", read_obj_slot(&mi, "IsPublic")),
             ("IsPrivate", read_obj_slot(&mi, "IsPrivate")),
             ("IsGenericMethod", Value::Bool(true)),
-            ("IsGenericMethodDefinition", Value::Bool(false)),
+            ("IsGenericMethodDefinition", Value::Bool(is_definition)),
             ("__typeParamNames", read_obj_slot(&mi, "__typeParamNames")),
             ("__typeArgs", type_args),
             ("__parameters", def_params.clone()),
@@ -233,6 +248,7 @@ pub fn method_make_generic(ctx: &VmContext, mi: &Value, type_args_arr: &Value) -
         native,
     )
     .map_err(BuiltinError::Legacy)?);
+    // Parameter wrappers retain the exact method projection that publishes them.
     let owned_params = reown_params(ctx, &def_params, &constructed).map_err(BuiltinError::Legacy)?;
     write_published_slot(ctx, &constructed, "__parameters", &owned_params);
     Ok(constructed)
@@ -609,6 +625,11 @@ pub mod typed {
     #[builtin(name = "__method_generic_arguments")]
     pub fn generic_args(ctx: &VmContext, mi: &Value) -> Result<Value, BuiltinError> {
         method_generic_arguments(ctx, mi)
+    }
+
+    #[builtin(name = "__method_generic_definition")]
+    pub fn generic_definition(ctx: &VmContext, mi: &Value) -> Result<Value, BuiltinError> {
+        method_generic_definition(ctx, mi)
     }
 
     #[builtin(name = "__method_make_generic")]

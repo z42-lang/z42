@@ -72,6 +72,10 @@ public class MethodInfo : MethodBase {
     [Native("__method_generic_arguments")]
     public extern Std.Type[] GetGenericArguments();
 
+    /// 返回方法的泛型定义，保留当前声明类型。普通方法会抛出 InvalidOperationException。
+    [Native("__method_generic_definition")]
+    public extern MethodInfo GetGenericMethodDefinition();
+
     /// 给泛型方法定义绑定类型实参，返回构造后的 MethodInfo。本方法非泛型定义或实参个数不符时抛
     /// `Std.Exception`。
     [Native("__method_make_generic")]

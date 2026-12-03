@@ -47,8 +47,9 @@ public sealed class FunctionEmitter {
     // owner = 实例方法所属类（裸字段识别）；classTp = 类活跃型参（CG-2，ResolveTypeP）。
     [Suppress("style.fnLinesHard", "107 body lines；拆分见 code-organization.md")]
     public IrFunction EmitFunction(string name, MethodDecl md, BoundStmt body, bool isInstance, bool isStaticMethod,
-                                   Z42ClassType owner, string[] classTp, int classTpCount) {
+                                   Z42ClassType owner, string[] classTp, int classTpCount, ITypeParamMap unionArgs = null) {
         this._ctx = new EmitContext(this._symbols, this._gen);
+        this._ctx.UnionTypeArgs = unionArgs;
         this._finBodies = null; this._finDepth = 0;   // 每函数重置 finally 栈
         this._ctx.Ns = this._gen.Ns;   // BP-0：emitter 侧名字限定（ObjNew/is/as 类引用）
         this._ctx.Deps = this._gen.Deps;   // CI-4：跨包调用索引

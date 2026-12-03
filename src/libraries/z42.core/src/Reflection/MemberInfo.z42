@@ -78,6 +78,10 @@ public class MemberInfo {
     /// GetAttributes 的兼容入口。
     public virtual Std.Attribute[] GetCustomAttributes() { return this.GetAttributes(); }
 
+    /// 查找声明上指定类型的 attribute。查询读取元数据，适用于隔离程序集。
+    [Native("__member_has_attribute")]
+    public extern bool HasAttribute(Std.Type attributeType);
+
     /// 按运行时类型身份返回第一个匹配的 attribute，无则返回 null。
     public Std.Attribute? GetAttribute(Std.Type attributeType) {
         Std.Attribute[] all = this.GetAttributes();
