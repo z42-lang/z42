@@ -14,6 +14,7 @@ rustc-hash = "2"
 # 桌面动态图在 interp 上需要的转发特性聚合（xtask 传 z42-interp/dynamic）。
 dynamic = ["shared-core", "jit", "native-interop"]
 default = []
+debugger-hooks = ["z42/debugger-hooks"]
 shared-core = ["z42/shared-core"]
 jit = ["z42/jit"]
 native-interop = ["z42/native-interop"]

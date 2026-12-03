@@ -422,9 +422,8 @@ impl ThreadExecState {
         self.call_stack.set_top_pc(pc);
     }
 
-    /// Snapshot the entire call stack for stack-trace formatting at a
-    /// `throw` site — names, files and line/column are resolved here.
-    /// Only invoked on the throw / fatal-report path.
+    /// Snapshot the entire call stack for diagnostics. Names, files and
+    /// source positions are resolved here.
     pub(crate) fn snapshot_call_stack(&self) -> Vec<crate::exec::stack::FrameSnapshot> {
         self.call_stack.with_frames(crate::exec::stack::snapshots)
     }
