@@ -34,12 +34,14 @@ void Main() {
     Type bt = typeof(Box);
     Assert.Equal("Demo.Box", DeclaringFullName(bt.GetConstructors()[0].DeclaringContext));
 
-    // ② 继承成员：经派生类取，指向基类声明者（__qualified 是声明类全名）
+    // ② 继承成员：经派生类取，指向基类声明者
     Assert.Equal("Demo.Base", DeclaringFullName(fieldof(Derived.Tag).DeclaringContext));
     Assert.Equal("Demo.Derived", DeclaringFullName(fieldof(Derived.Own).DeclaringContext));
 
     // ③ typeof（Type 自身也是 MemberInfo）：覆写为嵌套外围类型口径
-    Assert.Equal("Demo.Outer", DeclaringFullName(typeof(Outer.Inner).DeclaringContext));
+    MemberInfo nested = typeof(Outer.Inner);
+    Assert.Equal("Demo.Outer", DeclaringFullName(nested.DeclaringContext));
+    Assert.True(nested.MemberType == MemberTypes.NestedType);
     Assert.True(((typeof(Outer.Inner).DeclaringContext as Type) == typeof(Outer)));
     // 非嵌套类型的 Owner 为 null
     Assert.True(Object.ReferenceEquals(typeof(Box).DeclaringContext, null));
@@ -49,9 +51,10 @@ void Main() {
     Assert.True(((methodof(Box.Twice).DeclaringContext as Type) == typeof(Box)));
     Assert.True(((fieldof(Derived.Tag).DeclaringContext as Type) == typeof(Base)));
 
-    // ⑤ 参数：Owner 报声明它的方法（与 Method 同一对象；MemberType 随宿主归 Method）
+    // ⑤ 参数：通过 MemberInfo 访问时仍保留参数的种类和声明上下文
     ParameterInfo px = methodof(Box.Twice).GetParameters()[0];
-    Assert.True(Object.ReferenceEquals(px.DeclaringContext, px.Method));
-    Assert.Equal("Twice", px.DeclaringContext.Name);
-    Assert.True((px.MemberType == MemberTypes.Parameter));
+    MemberInfo parameter = px;
+    Assert.True(Object.ReferenceEquals(parameter.DeclaringContext, px.Method));
+    Assert.Equal("Twice", parameter.DeclaringContext.Name);
+    Assert.True(parameter.MemberType == MemberTypes.Parameter);
 }
