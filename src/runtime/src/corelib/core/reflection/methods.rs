@@ -96,7 +96,7 @@ impl MethodCandidate<'_> {
                 let subst = scopes.for_class(&declaration);
                 let declaring_type = subst.map_or(Value::Null, |scope| scope.reflected_type);
                 let identity = method_identity(ctx, MethodDeclarationKey::Interface(declaration.id, row), owner.assembly(), &declaring_type);
-                build_iface_method_info(ctx, &declaration.iface_methods()[row], subst, identity, owner.assembly())
+                build_iface_method_info(ctx, &declaration.name, &declaration.iface_methods()[row], subst, identity, owner.assembly())
             }
         }.map_err(BuiltinError::Legacy)
     }
@@ -176,9 +176,10 @@ pub fn type_constructors(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinEr
     let Some(td) = td else { return Ok(ctx.heap().alloc_array(Vec::new())); };
 
     let subst = member_subst(ty);
+    let owner = type_value_name(ty).unwrap_or_else(|| td.name.clone());
     let mut out = Vec::with_capacity(td.own_constructors().len());
     for key in td.own_constructors() {
-        out.push(build_ctor_info(ctx, key, subst.as_ref()).map_err(BuiltinError::Legacy)?);
+        out.push(build_ctor_info(ctx, key, &owner, subst.as_ref()).map_err(BuiltinError::Legacy)?);
     }
     Ok(ctx.heap().alloc_array(out))
 }
@@ -187,7 +188,7 @@ pub fn type_constructors(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinEr
 /// (`<ClassFQN>.<SimpleName>[$N]`). Reuses `build_param_infos`; a constructor is never
 /// static, has no return type, and its user-facing `Name` is the class simple name.
 pub(super) fn build_ctor_info(
-    ctx: &VmContext, qualified: &str, subst: Option<&MemberSubst>,
+    ctx: &VmContext, qualified: &str, owner: &str, subst: Option<&MemberSubst>,
 ) -> Result<Value> {
     let simple_full = simple_method_name(qualified);
     let simple = simple_full.split('$').next().unwrap_or(simple_full);
@@ -202,7 +203,7 @@ pub(super) fn build_ctor_info(
     }));
     let signature = SignatureScope::new(ctx, AssemblyId::ROOT, subst, &[]);
     let (params, _is_static, _ret, _vis, _mf, _sig_found) =
-        build_param_infos_ex(ctx, function, false, &signature)?;
+        build_param_infos_ex(ctx, function, qualified, false, &signature)?;
     let params_arr = ctx.heap().alloc_array(params);
     let ctor = alloc_member(
         ctx,
@@ -216,6 +217,8 @@ pub(super) fn build_ctor_info(
         AssemblyId::ROOT,
         &declaring_type,
     )?;
+    write_legacy_name(ctx, &ctor, "__qualified", || Value::Str(qualified.into()));
+    write_legacy_name(ctx, &ctor, "__owner", || Value::Str(owner.into()));
     stamp_param_methods(ctx, &params_arr, &ctor);
     Ok(ctor)
 }
@@ -227,6 +230,7 @@ pub(super) fn build_ctor_info(
 fn build_param_infos_ex(
     ctx: &VmContext,
     function: Option<&Function>,
+    qualified: &str,
     receiverless: bool,
     signature: &SignatureScope<'_>,
 ) -> Result<(Vec<Value>, bool, String, u8, u8, bool)> {
@@ -285,6 +289,7 @@ fn build_param_infos_ex(
                         ("DefaultValue", default_value),
                     ],
                 )?;
+                write_legacy_name(ctx, &parameter, "__qualified", || Value::Str(qualified.into()));
                 params.push(parameter);
             }
             Ok((params, fn_is_static, f.ret_type.clone(), f.visibility, f.method_flags, true))
@@ -410,7 +415,7 @@ fn materialize_function(
     let receiverless = matches!(owner, MethodOwner::FreeFunction(..));
     let signature = SignatureScope::new(ctx, owner.assembly(), subst, type_param_names);
     let (params, is_static, ret_tag, visibility, method_flags, sig_found) =
-        build_param_infos_ex(ctx, function, receiverless, &signature)?;
+        build_param_infos_ex(ctx, function, qualified, receiverless, &signature)?;
     let declaring_type = subst.filter(|scope| scope.applies_to(qualified))
         .map_or(Value::Null, |scope| scope.reflected_type);
     let identity = method_identity(ctx, owner.declaration(ctx, qualified, function), owner.assembly(), &declaring_type);
@@ -465,6 +470,7 @@ fn materialize_function(
         owner.assembly(),
         &declaring_type,
     )?;
+    write_legacy_name(ctx, &method, "__qualified", || Value::Str(qualified.into()));
     stamp_param_methods(ctx, &params_arr, &method);
     Ok(method)
 }
@@ -477,12 +483,15 @@ fn materialize_function(
 /// but no source names (`arg{n}`) — the block records types only.
 pub(super) fn build_iface_method_info(
     ctx: &VmContext,
+    iface_fqn: &str,
     sig: &crate::zpkg::ir::IfaceMethodSig,
     subst: Option<&MemberSubst>,
     identity: i64,
     assembly: AssemblyId,
 ) -> Result<Value> {
     let simple = sig.name.split('$').next().unwrap_or(&sig.name);
+    let qualified = format!("{iface_fqn}.{}", sig.name);
+    let legacy_name = || Value::Str(qualified.as_str().into());
     let declaring_type = subst.map_or(Value::Null, |scope| scope.reflected_type);
     let signature = SignatureScope::new(ctx, assembly, subst, &[]);
     let mut params = Vec::with_capacity(sig.param_types.len());
@@ -500,6 +509,7 @@ pub(super) fn build_iface_method_info(
                 ("DefaultValue", Value::Null),
             ],
         )?;
+        write_legacy_name(ctx, &parameter, "__qualified", legacy_name);
         params.push(parameter);
     }
     let params_arr = ctx.heap().alloc_array(params);
@@ -522,6 +532,7 @@ pub(super) fn build_iface_method_info(
         assembly,
         &declaring_type,
     )?;
+    write_legacy_name(ctx, &method, "__qualified", legacy_name);
     stamp_param_methods(ctx, &params_arr, &method);
     Ok(method)
 }
@@ -568,6 +579,7 @@ pub(super) fn reown_params(ctx: &VmContext, def_params: &Value, method: &Value) 
                 ("IsOptional", read_type_slot_of(&def, "IsOptional")),
                 ("IsParams", read_type_slot_of(&def, "IsParams")),
                 ("DefaultValue", read_type_slot_of(&def, "DefaultValue")),
+                ("__qualified", read_type_slot_of(&def, "__qualified")),
                 ("__method", method.clone()),
             ],
         )?);

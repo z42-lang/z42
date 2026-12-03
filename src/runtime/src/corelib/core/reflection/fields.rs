@@ -141,7 +141,7 @@ pub(super) fn build_field_info(
     let declaring_type = scope.map_or(Value::Null, |scope| scope.reflected_type);
     let owner = reflected_type_key(&declaring_type).unwrap_or_else(|| declaration_key(class));
     let handle = intern_member(ctx, MemberKey::Field { owner, index, is_static });
-    alloc_member(
+    let value = alloc_member(
         ctx,
         STD_REFLECTION_FIELDINFO,
         &[
@@ -156,7 +156,9 @@ pub(super) fn build_field_info(
         handle,
         assembly,
         &declaring_type,
-    )
+    )?;
+    write_legacy_name(ctx, &value, "__qualified", || Value::Str(format!("{}.{name}", class.name).into()));
+    Ok(value)
 }
 
 /// Field enumeration can resolve generic ancestors through the lazy loader.

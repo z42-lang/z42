@@ -28,7 +28,7 @@ pub(super) fn unbox_reflective_arg(v: Value) -> Value {
 }
 
 /// Read a named slot from any ScriptObject `Value` (e.g. a `MethodInfo`'s hidden
-/// `IsStatic`). `Null` if not an object or no such field.
+/// `__qualified` / `IsStatic`). `Null` if not an object or no such field.
 pub(crate) fn read_obj_slot(v: &Value, field: &str) -> Value {
     if let Value::Object(rc) = v {
         if let Some(i) = rc.type_desc().field_index.get(field).copied() {
@@ -121,7 +121,11 @@ pub fn method_invoke(ctx: &VmContext, mi: &Value, this_obj: &Value, args_arr: &V
             }
         }
     }
-    bail!("MethodInfo.Invoke: missing method declaration")
+    // A package reflected through the default context can be linked separately for execution.
+    let Value::Str(qualified) = read_obj_slot(&mi, "__qualified") else {
+        bail!("MethodInfo.Invoke: missing method declaration");
+    };
+    invoke_qualified(ctx, &qualified, &call_args, &method_type_args)
 }
 
 /// add-reflective-invoke: read a constructed generic MethodInfo's `__typeArgs`
@@ -238,6 +242,7 @@ fn project_generic_method(
             ("__typeParamNames", read_obj_slot(&mi, "__typeParamNames")),
             ("__typeArgs", type_args),
             ("__parameters", def_params.clone()),
+            ("__qualified", read_obj_slot(&mi, "__qualified")),
         ],
         handle,
         native,
@@ -541,7 +546,7 @@ fn boxed_if_struct(td: &crate::object::TypeDesc, obj: Value) -> Value {
 
 /// `__ctor_invoke(ci: ConstructorInfo, args: object[]) -> object` (add-reflective-invoke).
 /// Parameterised construction (mirrors C# `ConstructorInfo.Invoke`): resolve the class
-/// from the constructor declaration name (`<ClassFQN>.<SimpleName>[$N]` → strip the
+/// from the constructor's `__qualified` name (`<ClassFQN>.<SimpleName>[$N]` → strip the
 /// last segment), allocate a default-field instance, then run the constructor with the
 /// new object as the reg-0 receiver plus the supplied arguments; return the constructed
 /// object. Arity mismatch → catchable `Std.Exception`; a ctor `throw` propagates with
@@ -557,14 +562,21 @@ pub fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> anyhow::Res
     let qualified = linked.map(|f| f.name.as_str().into()).or_else(|| {
         let key = key.as_ref()?;
         declaration_name(ctx, &key.declaration, key.assembly)
+    }).or_else(|| match read_obj_slot(&ci, "__qualified") {
+        Value::Str(s) => Some(s.as_str().into()),
+        _ => None,
     }).ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: missing constructor declaration"))?;
     let qualified = qualified.to_string();
     // Class FQN = ctor func name minus its last `.` segment (the constructor's own name).
     let class_name = declaration_owner_name(&qualified)
         .ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: malformed constructor name {qualified}"))?;
-    // A constructor projected from a constructed Type builds that instantiation.
+    // The type the ConstructorInfo was enumerated from (`__owner`): a constructed Type's
+    // constructor builds that instantiation, not the bare definition.
     let owner = projected_declaring_type(ctx, &ci).and_then(|ty| type_value_name(&ty))
-        .unwrap_or_else(|| class_name.to_string());
+        .or_else(|| match read_obj_slot(&ci, "__owner") {
+            Value::Str(s) if !s.is_empty() => Some(s.to_string()),
+            _ => None,
+        }).unwrap_or_else(|| class_name.to_string());
     let (td, type_args) = construction_target(ctx, &owner)
         .ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: type `{owner}` not found"))?;
     // An instantiation with its own (layout-specialised) constructor runs that one.
@@ -603,7 +615,7 @@ pub mod typed {
     pub fn qualified_name(ctx: &VmContext, method: &Value) -> Value {
         match reflected_method_name(ctx, method) {
             Some(name) => Value::Str((&*name).into()),
-            None => Value::Null,
+            None => read_obj_slot(method, "__qualified"),
         }
     }
 

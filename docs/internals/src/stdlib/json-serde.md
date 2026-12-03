@@ -114,8 +114,10 @@ serde 需要读属性上的 `[JsonProperty]` / `[JsonIgnore]`，实现方式是*
 1. **AttributeSynth**（`_processMembers`）补 `PropertyDecl` 分支（key 形如 `prop$<Class>$<Name>`）。
    缺了这一步，属性上的 attr 会因 `FactoryFunc == ""` 被 `_attrRefsFromList` 静默跳过。
 2. **ClassDescBuilder** 合成 `__prop_X` 时把该属性的 attr-refs 写进 `ibf.Attrs`。
-3. **运行期** `PropertyInfo.GetAttributes()` 通过成员 handle 找到属性名和声明类型，再查
-   `__prop_<Name>` 的 `field_attributes`。
+3. **运行期** `__property_custom_attributes` 收 `PropertyInfo.__getterQualified`（`"<Class>.get_<Name>"`），
+   在 Rust 侧按最后一个 `.` 切开、剥 `get_` / `set_` 前缀得属性名 → `__prop_<Name>` → 查该类型的
+   `field_attributes`。传 accessor-qualified 名而不是属性名，是为了避免在 z42 侧对跨包字段做字符串
+   操作。
 
 **这条路子的固有限制：计算属性（有 getter 方法体、无背后字段）无处挂 attr。** 于是
 `[JsonIgnore]` / `[JsonProperty]` 加在计算属性上会被**静默忽略**，见 §6。

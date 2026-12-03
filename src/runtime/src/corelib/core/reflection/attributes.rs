@@ -128,7 +128,10 @@ fn function_attribute_refs(function: &Function, position: Option<usize>) -> &[At
 }
 
 /// `__method_custom_attributes(qualified) -> Std.Attribute[]` — live attribute
-/// instances for the method with the given qualified function name.
+/// instances for the method with the given qualified function name. C3b: the
+/// z42 `MethodInfo` passes its hidden `__qualified` name; the builtin resolves
+/// the backing `Function` (`RuntimeLoader::resolve_function`) and calls each
+/// of its attribute factories. Same factory-call mechanism as the class path.
 pub fn method_custom_attributes(ctx: &VmContext, _this: &Value, qualified: &crate::object::string::vstr::Str) -> Result<Value, BuiltinError> {
     let qualified = qualified.to_string();
     let attrs: Vec<crate::zpkg::ir::AttributeRef> = ctx
@@ -139,7 +142,9 @@ pub fn method_custom_attributes(ctx: &VmContext, _this: &Value, qualified: &crat
 }
 
 /// `__field_custom_attributes(qualified) -> Std.Attribute[]` — live attribute
-/// instances for the field named by "<Class>.<Field>".
+/// instances for the field named by "<Class>.<Field>" (FieldInfo passes its
+/// hidden `__qualified`). Instance fields can be listed on a derived class,
+/// so use the declaring class's attribute table before calling each factory.
 pub fn field_custom_attributes(ctx: &VmContext, _this: &Value, qualified: &crate::object::string::vstr::Str) -> Result<Value, BuiltinError> {
     let qualified = qualified.to_string();
     // Split "<Class>.<Field>" at the last dot.
@@ -181,7 +186,9 @@ pub fn field_custom_attributes(ctx: &VmContext, _this: &Value, qualified: &crate
 pub fn property_custom_attributes(ctx: &VmContext, _this: &Value, qualified: &crate::object::string::vstr::Str) -> Result<Value, BuiltinError> {
     let qualified = qualified.to_string();
     // Accept the accessor-qualified name "<Class>.get_<Prop>" / "<Class>.set_<Prop>"
-    // and map it to the backing field `__prop_<Prop>`.
+    // (z42 JsonReflect passes PropertyInfo.__getterQualified directly — avoids z42-side
+    // string manipulation on the cross-package field). Split at the last dot, strip the
+    // get_/set_ accessor prefix → the property name → its backing field `__prop_<Prop>`.
     let dot = match qualified.rfind('.') {
         Some(d) => d,
         None => return Ok(ctx.heap().alloc_array(Vec::new())),
@@ -209,7 +216,8 @@ pub fn property_custom_attributes(ctx: &VmContext, _this: &Value, qualified: &cr
 
 /// `__param_custom_attributes(qualified, position) -> Std.Attribute[]` — live
 /// attribute instances for parameter `position` (source index, excluding the
-/// implicit `this`) of the method/function named by `qualified`. The backing
+/// implicit `this`) of the method/function named by `qualified`. The z42
+/// `ParameterInfo` passes its hidden `__qualified` + `__position`. The backing
 /// `Function`'s `param_attributes` are SIGS-aligned (include the `this` slot),
 /// so the wire index = position + (is_static ? 0 : 1). add-parameter-attribute-reflection.
 pub fn param_custom_attributes(ctx: &VmContext, _this: &Value, qualified: &crate::object::string::vstr::Str, position: i64) -> Result<Value, BuiltinError> {
