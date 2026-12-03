@@ -132,25 +132,14 @@ is_static / ptypes` 五条平行数组）——那个块**没有任何 attr 槽*
 `MemberCollector` 收顶层函数时也得问 `HandlerRegistry.HasDeprecated`，否则连同包调用都不报。
 
 **property 走 backing 字段**：自动属性脱糖出私有 backing 字段 `__prop_<Name>`，编译器把属性上的
-attribute 挂到那个字段上；`__property_custom_attributes(qualified)` 拿 accessor 的限定名
-（优先 getter，否则 setter）、剥掉 `get_` / `set_` 前缀定位 backing 字段，从它的 `field_attributes`
-里取。**零新增 wire、零格式 bump**，代价是**计算属性（无 backing 字段）永远读不到 attribute**。
+attribute 挂到那个字段上。`__member_attributes` 通过属性的 handle 取得声明类型和属性名，
+再从 `field_attributes` 读取 `__prop_<Name>` 的 attribute。计算属性没有 backing 字段，查询返回空。
 
-这个设计还刻意避开了「依赖一个由 VM 写出的 property-qualified 字段」——bootstrap 种子可能没有它。
+## 反射时构造
 
-## 反射时构造 + 缓存
-
-四个（现为五个）builtin 是运行期入口（builtin_table.rs（`nop`））：
-`__type_custom_attributes` / `__method_custom_attributes` / `__field_custom_attributes` /
-`__param_custom_attributes` / `__property_custom_attributes`。
-
-每个 builtin 对拿到的每条 attr-ref 用 `run_returning` 调它的工厂函数取活实例——`exec_function` 的
-每调用状态都在栈局部 `Frame` 里，所以 native→VM 的重入是安全的。跨 zpkg 的工厂函数经 lazy loader
-解析。
-
-z42 一侧（`Type.z42` / `Reflection/*.z42`）把结果缓存在反射对象的 `__attrCache` 字段上，
-所以对同一个反射对象重复调用返回**同一批实例**。这也是 z42 敢返回 `Attribute[]` 而不是 C# 那样
-每次新分配 `object[]` 的前提：实例在 ctor 内一次写定、此后不可变，共享安全。
+`MemberInfo.GetAttributes()` 调用 `__member_attributes`，从成员的声明元数据读取 attribute 引用。
+每次查询通过 VM 执行引擎调用工厂函数，返回一批新实例。每次激活有独立的 `Frame`，跨 zpkg 的工厂函数由
+lazy loader 解析。
 
 ## `#suppress` / `[Suppress]`：两条路，都不写产物
 
