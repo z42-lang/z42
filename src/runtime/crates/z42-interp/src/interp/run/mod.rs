@@ -73,6 +73,8 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
     // above — it never changes), not once per instruction.
     let resolved = func.resolved.get();
     let mut block_idx = 0usize;
+    #[cfg(feature = "debugger-hooks")]
+    let debugger = crate::components::bridge::debugger_backend(ctx);
 
     'exec: loop {
         let block = func
@@ -86,9 +88,15 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
         // dispatch + the bool reload per hot-loop iteration. Empty `fused_tails`
         // (hand-built test fns) ⇒ `None` ⇒ normal execution.
         let fused = func.fused_tails.get(block_idx).and_then(|o| o.as_ref());
+        #[cfg(feature = "debugger-hooks")]
+        let fused = fused.filter(|_| debugger.is_none());
         let n_instr = block.instructions.len() - if fused.is_some() { 1 } else { 0 };
 
         for (instr_idx, instr) in block.instructions[..n_instr].iter().enumerate() {
+            #[cfg(feature = "debugger-hooks")]
+            if let Some(debugger) = debugger {
+                crate::components::bridge::probe_debugger(ctx, debugger, func, block_idx as u32, instr_idx as u32);
+            }
             // exec_instr returns:
             //   Ok(None)       — normal instruction completion
             //   Ok(Some(val))  — a callee threw an exception (value-based propagation)
@@ -138,6 +146,10 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
             continue 'exec;
         }
 
+        #[cfg(feature = "debugger-hooks")]
+        if let Some(debugger) = debugger {
+            crate::components::bridge::probe_debugger(ctx, debugger, func, block_idx as u32, n_instr as u32);
+        }
         match &block.terminator {
             Terminator::Ret { reg: None }      => {
                 run_ref_writebacks(&frame, ctx)?;
