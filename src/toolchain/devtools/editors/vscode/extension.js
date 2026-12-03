@@ -15,6 +15,7 @@ async function start(context) {
     const output = vscode.window.createOutputChannel('z42');
     const open = new Map();
     let active = true;
+    let revision = 0;
     context.subscriptions.push(diagnostics, output, {
         dispose() {
             active = false;
@@ -66,6 +67,7 @@ async function start(context) {
     function didOpen(document) {
         const uri = document.uri.toString();
         if (!active || document.languageId !== 'z42' || open.has(uri)) return;
+        revision++;
         open.set(uri, { document, timer: undefined });
         server.notify('textDocument/didOpen', {
             textDocument: { uri, languageId: 'z42', version: document.version, text: document.getText() }
@@ -83,12 +85,13 @@ async function start(context) {
     }
     async function locations(method, document, position, extra, token) {
         if (!active || token.isCancellationRequested) return [];
+        const snapshot = revision;
         for (const entry of open.values()) flush(entry);
         const hits = await server.request(method, {
             textDocument: { uri: document.uri.toString() },
             position: { line: position.line, character: position.character }, ...extra
         }, 60000);
-        if (token.isCancellationRequested) return [];
+        if (revision !== snapshot || token.isCancellationRequested) return [];
         return (hits || []).map(({ uri, range: { start, end } }) =>
             new vscode.Location(vscode.Uri.parse(uri), new vscode.Range(start.line, start.character, end.line, end.character)));
     }
@@ -109,6 +112,7 @@ async function start(context) {
             const uri = document.uri.toString();
             const entry = open.get(uri);
             if (!active || !entry || !contentChanges.length) return;
+            revision++;
             clearTimeout(entry.timer);
             entry.timer = setTimeout(() => flush(entry), 150);
         }),
@@ -116,6 +120,7 @@ async function start(context) {
             const uri = document.uri.toString();
             const entry = open.get(uri);
             if (!entry) return;
+            revision++;
             clearTimeout(entry.timer);
             open.delete(uri);
             diagnostics.delete(document.uri);

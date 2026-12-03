@@ -5,7 +5,6 @@ using Std.Json;
 
 internal sealed class LspDocuments {
     private Dictionary<string, long> _versions = new Dictionary<string, long>();
-
     private Dictionary<string, string> _texts = new Dictionary<string, string>();
 
     public JsonValue Navigate(string uri, int line, int column, bool references, bool includeDeclaration) {

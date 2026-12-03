@@ -111,6 +111,12 @@ void CheckNavigation(ProcessHandle proc, Stream output, string exe, string root)
     CheckLocation(refs.At(1), dir + "Caller.z42", 2, 30);
     CheckLocation(refs.At(2), dir + "Caller.z42", 2, 43);
     CheckLocation(refs.At(3), dir + "Choices.z42", 1, 22);
+    var overlay = new Process(exe).Arg("query").Arg("definition").Arg(caller).Arg("--line").Arg("0").Arg("--character").Arg("30")
+        .Arg("--stdin").Stdin(Stdio.Pipe()).StdinBytes(Utf8.GetBytes("int First() { return Choices.Pick(\"s\"); }")).Timeout(15000).Run();
+    if (overlay.ExitCode != 0) { throw new Exception("stdin navigation: " + overlay.Stderr); }
+    CheckLocation(JsonValue.Parse(overlay.Stdout).At(0), dir + "Choices.z42", 2, 22);
+    var invalid = new Process(exe).Arg("query").Arg("references").Arg(caller).Arg("--line").Arg("bad").Arg("--character").Arg("0").Run();
+    if (invalid.ExitCode != 2 || invalid.Stdout.Length > 0) { throw new Exception("invalid cursor accepted"); }
     string calleeUri = definition.At(0).Get("uri").AsString();
     string callerUri = refs.At(0).Get("uri").AsString();
     var lspDef = LspLocations(proc, output, "definition", callerUri, 0, 38, false);

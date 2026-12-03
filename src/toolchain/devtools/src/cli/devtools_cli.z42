@@ -1,6 +1,6 @@
 // z42d CLI 路由 —— Std.Cli 嵌套 router（对照 builder_cli.z42 / launcher_cli.z42）。
 //
-// 已实现：doc / symbolicate / install / lsp / query diagnostics。
+// 已实现：doc / symbolicate / install / lsp / query diagnostics / definition / references。
 namespace Z42Devtools;
 
 using Std.IO;

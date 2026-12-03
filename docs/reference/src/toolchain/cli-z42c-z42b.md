@@ -17,7 +17,7 @@ SDK 的 `bin/` 下有三个可以直接敲的可执行文件：
   / `clean` 以及 `z42 publish` 的后半程转发给它。
 
 - **`z42d`** — 开发者工具，提供 `doc`（查询文档）、`install`（安装编辑器集成）、`symbolicate`
-  （还原崩溃栈）、`query diagnostics`（JSON 语法诊断）与 `lsp`（语言服务器会话）。
+  （还原崩溃栈）、`query diagnostics`（JSON 语法诊断）、`query definition|references`（方法导航）与 `lsp`（语言服务器会话）。
 
 z42c 还有一组 `--dump-*` 编译阶段转储开关，面向改编译器本身的人，不在本书范围。
 
@@ -201,12 +201,25 @@ printf 'class Broken {' | z42d query diagnostics --stdin draft.z42
 
 标准输出是一份 JSON 对象。行、列从零开始，列按 UTF-16 代码单元计数，结束位置排他。`severity` 的 1、2、3 分别表示错误、警告和信息。成功完成查询返回 0，调用方检查 `diagnostics` 数组判断是否有诊断。读取失败返回 1，用法错误返回 2，错误说明写入 stderr。项目依赖和类型检查使用 `z42 build`。
 
+## `z42d query definition` 与 `z42d query references`
+
+在源码中的静态方法名上指定光标，查找同一工程内的定义或调用点。参数与 LSP 一致，行和列从零开始，列按 UTF-16 代码单元计数。比如第 1 行为 `int Run() { return Choices.Pick(1); }` 时，`Pick` 的起始列为 27。
+
+```sh
+z42d query definition src/Caller.z42 --line 0 --character 27
+z42d query references src/Caller.z42 --line 0 --character 27 --include-declaration
+```
+
+stdout 返回 JSON 数组，每项含本地文件的 `uri` 与标识符的 `range`。查询从调用或声明出发，按编译器选中的重载匹配。引用默认只包含调用点，按文件路径和源码位置排序。未命中返回 `[]`。添加 `--stdin` 可用完整的 UTF-8 文本覆盖被查询文件的磁盘内容。
+
+查询读取最近工程清单选中的源码，工程外的独立文件按单文件分析。当前覆盖本工程中可绑定的静态方法；外部依赖、实例方法和局部变量的导航尚待支持。
+
 ## `z42d lsp`
 
 编辑器客户端启动 SDK 中的 `bin/z42d lsp`，通过标准输入输出交换 LSP 消息。每条消息带
 `Content-Length`，单位是 JSON 正文的 UTF-8 字节数。日志写入标准错误。
 服务端响应 `initialize` 与 `shutdown`。收到 `exit` 后，已经关闭的会话退出码为 0，
-提前退出为 1。初始化声明全文文档同步。客户端可发送 `textDocument/didOpen`、`didChange` 和 `didClose`，并接收 `textDocument/publishDiagnostics`。常驻模型工具也可使用此接口。
+提前退出为 1。初始化声明全文文档同步。客户端可发送 `textDocument/didOpen`、`didChange` 和 `didClose`，并接收 `textDocument/publishDiagnostics`。客户端通过 `textDocument/definition` 和 `textDocument/references` 获得与 CLI 相同的导航结果。服务端优先读取已打开文档的当前文本。常驻模型工具也可使用此接口。
 
 ## `z42d install <target>`
 
