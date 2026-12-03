@@ -1053,7 +1053,7 @@ void test_get_attribute_matches_legacy_generic_instances() {
         Assert.True(target.HasAttribute(definition));
         Assert.False(target.HasAttribute(wanted));
         var selected = target.GetAttribute(wanted);
-        Assert.NotNull(selected);
+        if (selected == null) { throw new InvalidOperationException("Missing legacy generic attribute"); }
         Assert.True(selected.GetType() == wanted);
         Assert.Null(target.GetAttribute(definition));
     } finally {
