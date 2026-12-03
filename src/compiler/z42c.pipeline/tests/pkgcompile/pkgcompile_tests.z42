@@ -1014,7 +1014,7 @@ void test_assembly_get_functions_reflects_free_functions() {
 void test_get_attribute_matches_legacy_generic_instances() {
     string src = "namespace LegacyAttributeDemo;\nusing Std;\n"
         + "public class TagAttribute<T> : Attribute {}\n"
-        + "public class UnrelatedAttribute : Attribute { public UnrelatedAttribute() { throw new InvalidOperationException(); } }\n"
+        + "public class UnrelatedAttribute : Attribute { public UnrelatedAttribute() { throw new InvalidOperationException(\"unrelated legacy factory\"); } }\n"
         + "[Unrelated] [Tag<int>] [Tag<string>] public class Target {}\n";
     CompileInputs input = _inputs(src, "lib");
     input.Name = "demo.legacyattribute";
