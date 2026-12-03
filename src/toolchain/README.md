@@ -18,6 +18,10 @@
 
 > 语言核心**编译器在 [`../compiler/`](../compiler)**、VM 在 [`../runtime/`](../runtime)、标准库在 [`../libraries/`](../libraries)，不在本目录。
 
+## 工程目录
+
+工具链主工程在根目录用 `z42.toml` 声明包名，生产源码放在 `src/`，测试和基准按需分别放在 `tests/`、`benches/`。独立构建的子工程有自己的清单，例如 `interactive/repl/z42.toml` 和 `builder/benches/package-graph/z42.toml`。Android、iOS 和 WASM 的小型 `appbuilder/` 延用平铺源码和带包名的清单。构建钩子放在工程根的 `hooks/`。编辑器插件在 `devtools/editors/` 独立打包，CLI、LSP 和共享分析位于 `devtools/src/`。
+
 ## 构建
 
 对称于 `xtask build compiler|stdlib`：

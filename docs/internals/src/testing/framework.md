@@ -5,7 +5,7 @@
 > `src/libraries/z42.core/src/Runtime/ModuleLoader.z42`（加载 / 隔离运行）、
 > `src/libraries/z42.harness/src/`（`TestDiscovery` · `Runner` · `BundleRunner` · `TestReport`，以及作者侧 `Bencher` · `BenchStats` · `TestIO`）、
 > `src/compiler/z42c.semantics/src/Testing/`（编译期校验）、
-> `src/toolchain/builder/core/builder_test.z42`（z42b test/bench）、
+> `src/toolchain/builder/src/builder_test.z42`（z42b test/bench）、
 > `scripts/src/test/gate.z42`（GREEN gate）、`scripts/src/test/stdlib/runner.z42`（stdlib 单元编排）。
 >
 > 要查 `[Test]` / `[Benchmark]` / `[Skip]` **怎么写**、`z42 test` **怎么用**、以及

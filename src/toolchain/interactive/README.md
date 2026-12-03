@@ -9,14 +9,14 @@ VM 求值 → 打印结果，维持跨输入的会话状态（已声明的变量
 launcher 命令分发：`z42 repl` → `z42i`。
 
 ```
-src/toolchain/interactive/core/*.z42  →  z42.interactive.zpkg  →  apphost z42i
+src/toolchain/interactive/src/*.z42  →  z42.interactive.zpkg  →  apphost z42i
 ```
 
 ## 功能索引
 
 | 功能 | 入口 / 文件 |
 |------|-----------|
-| 交互循环 / `-c "<expr>"` 单次求值 / `.` 元指令 | `core/interactive_main.z42` 的 `Main` |
+| 交互循环 / `-c "<expr>"` 单次求值 / `.` 元指令 | `src/interactive_main.z42` 的 `Main` |
 | 求值内核（编译 → 加载 → 反射调用，跨轮变量保留） | [`z42.scripting`](../../compiler/z42.scripting)（`Script.Eval`） |
 | 终端行编辑 | [`repl/`](repl)（`Std.Repl`） |
 
@@ -38,12 +38,12 @@ xtask package sdk --verify           # 打包后 smoke 含 `z42 repl -c "1+2"`
 
 - 设计与机制：[REPL](../../../docs/internals/src/toolchain/repl.md)
 
-## 核心文件（`core/`）
+## 核心文件（`src/`）
 
 | 文件 | 职责 |
 |------|------|
-| `core/interactive_main.z42` | REPL 主循环：`Repl.ReadLine` 读入（tty 下整块多行编辑：回车判写完没 / 非 tty 逐行累积 + `Completeness.IsIncomplete`）→ `.` 元指令 / `Script.Eval` 求值；`-c` 单次求值（整块多行 + 完整性机制见 [book](../../../docs/internals/src/toolchain/repl.md)）|
-| `core/z42.interactive.z42.toml` | 包清单（exe / pack / apphost）|
+| `src/interactive_main.z42` | REPL 主循环：`Repl.ReadLine` 读入（tty 下整块多行编辑：回车判写完没 / 非 tty 逐行累积 + `Completeness.IsIncomplete`）→ `.` 元指令 / `Script.Eval` 求值；`-c` 单次求值（整块多行 + 完整性机制见 [book](../../../docs/internals/src/toolchain/repl.md)）|
+| `z42.toml` | 包清单（exe / pack / apphost）|
 
 ## 依赖关系
 

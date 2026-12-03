@@ -19,8 +19,8 @@
 （`z42 doc` → `z42d doc`，同 `z42 test` → `z42b`）。
 
 ```
-src/toolchain/devtools/{cli,core,lsp}/*.z42  →  z42.devtools.zpkg  →  apphost z42d
-（对照 builder/core/*.z42 → z42.builder.zpkg → z42b）
+src/toolchain/devtools/src/{cli,core,lsp}/*.z42  →  z42.devtools.zpkg  →  apphost z42d
+（对照 builder/src/*.z42 → z42.builder.zpkg → z42b）
 ```
 
 **不做**：
@@ -32,9 +32,9 @@ src/toolchain/devtools/{cli,core,lsp}/*.z42  →  z42.devtools.zpkg  →  apphos
 
 | 目录 | 职责 |
 |---|---|
-| `core/` | 按源文本查询诊断，统一生成诊断码和 UTF-16 区间。CLI 与 LSP 都调用这一层 |
-| `cli/` | `z42d` 入口、一次性 JSON 查询、文档查询、符号化和编辑器安装 |
-| `lsp/` | stdio JSON-RPC、会话协商、文档版本和诊断通知 |
+| `src/core/` | 按源文本查询诊断，统一生成诊断码和 UTF-16 区间。CLI 与 LSP 都调用这一层 |
+| `src/cli/` | `z42d` 入口、一次性 JSON 查询、文档查询、符号化和编辑器安装 |
+| `src/lsp/` | stdio JSON-RPC、会话协商、文档版本和诊断通知 |
 | [editors/vscode/](editors/vscode) | VS Code 扩展、语言配置、语法高亮与真实宿主测试 |
 | [rust-index/](rust-index) | 构建 Rust 文档索引的仓库工具 |
 
@@ -81,11 +81,11 @@ xtask check vscode-syntax    # 编辑器 grammar 一致性
 
 | 文件 | 职责 |
 |------|------|
-| `cli/devtools_cli.z42` | **CLI 路由**（对照 `builder_cli.z42`）：`Std.Cli` 嵌套 router 登记全部子命令（每层 `-h`）+ dispatch |
-| `cli/doc_cmd.z42` | `z42d doc`：命令行 → `DocQueryOptions`，定索引根与缓存路径，打印 `DocQuery.Run` 的结果 |
-| `cli/symbolicate.z42` | **离线符号化引擎**：读崩溃栈 + `.zsym`（多目录递归）→ `SidecarReader` 建 frame-name→行表 索引 → `+0x<off>` 解包(block<<16\|instr) → `file:line:col` |
-| `cli/editor_install.z42` | `z42d install <target>`：把 `<sdk>/editors/vscode/` 拷到 `~/.vscode/extensions/z42.z42-lang/` |
-| `z42.devtools.z42.toml` | 包清单（exe / pack / apphost；依赖 z42.package / z42.project，path 依赖 z42.doc）|
+| `src/cli/devtools_cli.z42` | **CLI 路由**（对照 `builder_cli.z42`）：`Std.Cli` 嵌套 router 登记全部子命令（每层 `-h`）+ dispatch |
+| `src/cli/doc_cmd.z42` | `z42d doc`：命令行 → `DocQueryOptions`，定索引根与缓存路径，打印 `DocQuery.Run` 的结果 |
+| `src/cli/symbolicate.z42` | **离线符号化引擎**：读崩溃栈 + `.zsym`（多目录递归）→ `SidecarReader` 建 frame-name→行表 索引 → `+0x<off>` 解包(block<<16\|instr) → `file:line:col` |
+| `src/cli/editor_install.z42` | `z42d install <target>`：把 `<sdk>/editors/vscode/` 拷到 `~/.vscode/extensions/z42.z42-lang/` |
+| `z42.toml` | 包清单（exe / pack / apphost；依赖 z42.package / z42.project，path 依赖 z42.doc）|
 
 ## 依赖关系
 

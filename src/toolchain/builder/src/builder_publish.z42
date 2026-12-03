@@ -452,7 +452,7 @@ int _pubBundleProjectNativeDeps(string tomlPath, TomlValue toml, string distDir,
 }
 
 // Resolve a dep's manifest path: path-deps by their declared `{ path }` (relative to the
-// declaring manifest's dir, filename `<depName>.z42.toml` per _pubLocateDepToml convention),
+// declaring manifest's directory, using ManifestLocator),
 // version-string / no-path deps by name-search under srcRoot (in-repo). Returns "" if
 // unresolvable — the caller conservatively skips (does not abort publish). add-precompiled-native
 // Decision 5.
@@ -599,7 +599,7 @@ string _pubSrcRoot(string tomlPath) {
 }
 
 // 在 src 根下按名定位依赖 toml：先直查常见布局 <area>/<name>/<name>.z42.toml（libraries/compiler），
-// 再递归搜 toolchain（布局多样：scripting/、<comp>/core/），最后递归兜底 libraries/compiler。
+// toolchain 的 z42.toml 按 [project].name 匹配；保留带包名清单的查找规则。
 string _pubLocateDepToml(string srcRoot, string name) {
     string fname = name + ".z42.toml";
     string[] areas = new string[]{ "libraries", "compiler" };
@@ -609,7 +609,7 @@ string _pubLocateDepToml(string srcRoot, string name) {
         if (File.Exists(p)) { return p; }
         a = a + 1;
     }
-    string r = _pubFindFileRec(Path.Join(srcRoot, "toolchain"), fname);
+    string r = _pubFindFileRec(Path.Join(srcRoot, "toolchain"), fname, name);
     if (r.Length > 0) { return r; }
     r = _pubFindFileRec(Path.Join(srcRoot, "libraries"), fname);
     if (r.Length > 0) { return r; }
@@ -617,22 +617,25 @@ string _pubLocateDepToml(string srcRoot, string name) {
 }
 
 // 递归找 dir 下名为 fname 的文件（子目录深度优先）。
-string _pubFindFileRec(string dir, string fname) {
+string _pubFindFileRec(string dir, string fname, string projectName = "") {
     if (!Directory.Exists(dir)) { return ""; }
     string direct = Path.Join(dir, fname);
     if (File.Exists(direct)) { return direct; }
+    if (projectName.Length > 0) {
+        string manifest = Path.Join(dir, "z42.toml");
+        if (File.Exists(manifest) && _pubTomlStr(TomlValue.Parse(File.ReadAllText(manifest)), "project", "name", "") == projectName) {
+            return manifest;
+        }
+    }
     string[] entries = Directory.Enumerate(dir);
-    int i = 0;
-    while (i < entries.Length) {
-        // Directory.Enumerate 返回 **basename**（非全路径）——须与 dir 拼接才能 Directory.Exists /
-        // 递归（否则相对 CWD 判定恒 false，toolchain/ 下的 z42.scripting 永远搜不到 → 其传递依赖
-        // z42c.* 不被 colocate → z42i shipped 求值报 undefined Lexer.Tokenize）。fix-pubfindfilerec-basename。
-        string full = Path.Join(dir, entries[i]);
+    foreach (string entry in entries) {
+        if (projectName.Length > 0 && (entry.StartsWith(".") || entry == "tests" || entry == "template"
+            || entry == "artifacts" || entry == "target" || entry == "node_modules")) { continue; }
+        string full = Path.Join(dir, entry);
         if (Directory.Exists(full)) {
-            string r = _pubFindFileRec(full, fname);
+            string r = _pubFindFileRec(full, fname, projectName);
             if (r.Length > 0) { return r; }
         }
-        i = i + 1;
     }
     return "";
 }

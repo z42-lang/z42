@@ -11,3 +11,30 @@ args = ["publish", "{case}/pnapp/pnapp.z42.toml"]
 env = { Z42_APPHOST_TEMPLATE = "{apphost_template}" }
 exit = 0
 exists = ["pnapp/payload/{native_prefix}pnfoo{native_suffix}"]
+
+# 以已构建的包验证仓内按包名发布。依赖目录名与包名不同，定位依据是 z42.toml 中的 project.name。
+[[step]]
+tool = "copy"
+from = "fake-native"
+to = "tree/libraries/marker"
+
+[[step]]
+tool = "copy"
+from = "pnapp/payload/pnapp.zpkg"
+to = "tree/compiler/app/dist/pnapp.zpkg"
+
+[[step]]
+tool = "copy"
+from = "pnapp/payload/pnlib.zpkg"
+to = "tree/compiler/app/dist/pnlib.zpkg"
+
+[[step]]
+tool = "copy"
+from = "fake-native"
+to = "tree/toolchain/nested/component/prebuilt/{rid}/{native_prefix}pnfoo{native_suffix}"
+
+[[step]]
+args = ["publish", "{case}/tree/compiler/app/z42.toml", "--no-build"]
+env = { Z42_APPHOST_TEMPLATE = "{apphost_template}" }
+exit = 0
+exists = ["tree/compiler/app/payload/pnlib.zpkg", "tree/compiler/app/payload/{native_prefix}pnfoo{native_suffix}"]

@@ -1,8 +1,8 @@
 # 编辑器集成与语法诊断
 
 > 代码：
-> `src/toolchain/devtools/editors/vscode/`（扩展资产）、`src/toolchain/devtools/lsp/transport.z42`、
-> `src/toolchain/devtools/lsp/session.z42`（语言服务器传输与会话）、
+> `src/toolchain/devtools/editors/vscode/`（扩展资产）、`src/toolchain/devtools/src/lsp/transport.z42`、
+> `src/toolchain/devtools/src/lsp/session.z42`（语言服务器传输与会话）、
 > `scripts/src/setup/vscode.z42`（生成器 + 门禁检查）、
 > `src/compiler/z42c.syntax/src/Lexer.z42`（关键字 SoT）、
 > Main.z42（`Main`）（`--dump-keywords` 路由）、
@@ -12,7 +12,7 @@ SDK 的诊断引擎可由一次性 CLI 查询或持续运行的 LSP 会话调用
 
 ## 客户端共用的接口
 
-`src/toolchain/devtools/core/` 接受源码快照与来源名称，复用编译器的解析结果，生成统一的诊断码、严重级别和零基 UTF-16 区间。解析所需的源文本由调用者提供。CLI 在 `cli/` 负责文件、标准输入、JSON 输出与退出码。LSP 在 `lsp/` 负责文档 URI、版本、会话生命周期与通知。两条入口对同一段源码返回相同的诊断数组。
+`src/toolchain/devtools/src/core/` 接受源码快照与来源名称，复用编译器的解析结果，生成统一的诊断码、严重级别和零基 UTF-16 区间。解析所需的源文本由调用者提供。CLI 在 `src/cli/` 负责文件、标准输入、JSON 输出与退出码。LSP 在 `src/lsp/` 负责文档 URI、版本、会话生命周期与通知。两条入口对同一段源码返回相同的诊断数组。
 
 | 调用方 | 接入方式 | 宿主封装与交付状态 |
 |---|---|---|
