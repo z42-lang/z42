@@ -6,7 +6,7 @@ class MyCommand : Command {
     public TypedOption<string> Os;
     public TypedOption<int> Jobs;
     public MyCommand() {
-        this.Os = this.AddOption<string>("os", "", help: "target os");   // 命名实参 → 映射决议
+        this.Os = this.AddOption<string>("os", "", description: "target os");   // 命名实参 → 映射决议
         this.Jobs = this.AddOption<int>("jobs", 4);                      // 省略默认值
         this.AddOption(new Option("plain"));                             // 不写 <> 仍是非泛型那个
     }

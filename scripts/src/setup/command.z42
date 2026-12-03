@@ -10,11 +10,11 @@ using Std.Cli;
 
 // --os 的取值域 = versions.toml [workload] 的跨平台 workload，运行时注入 choices。
 class SetupCommand : Command {
-    [Option(help: "force reinstall")] public bool Force;
+    [Option("force reinstall")] public bool Force;
     public CliOption<string> Os;
 
     public SetupCommand() : base("setup", "prepare this machine") {
-        this.Os = this.AddOption<string>("os", "", help: "platform (default: host base only, no cross stacks)",
+        this.Os = this.AddOption<string>("os", "", "platform (default: host base only, no cross stacks)",
                                          choices: _vCrossWorkloads(_root()));
         this.SetDefaultAction("install the host base / a platform's essential deps");
         this.AddCommand(new SetupVscodeCommand());
@@ -34,7 +34,7 @@ class SetupCheckCommand : Command {
     public CliOption<string> Os;
 
     public SetupCheckCommand() : base("check", "dev deps present? (read-only; strict only with --os)") {
-        this.Os = this.AddOption<string>("os", "", help: "platform (default: all, informational; with --os a missing dep fails)",
+        this.Os = this.AddOption<string>("os", "", "platform (default: all, informational; with --os a missing dep fails)",
                                          choices: _vCrossWorkloads(_root()));
     }
     public override int Run() { return _setupCheck(this.Os.Value); }

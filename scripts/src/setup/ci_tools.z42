@@ -24,9 +24,9 @@ bool _ciToolVersion(CiToolOps ops, string binary, string name, string version) {
 }
 
 class SetupCiToolCommand : Command {
-    [Option(help: "installation directory (default: artifacts/tools/<tool>)")] public string Root = "";
-    [Option(help: "reinstall even when the pinned version is cached")] public bool Force;
-    [Option(help: "validate installed tools without downloading or building")] public bool Check;
+    [Option("installation directory (default: artifacts/tools/<tool>)")] public string Root = "";
+    [Option("reinstall even when the pinned version is cached")] public bool Force;
+    [Option("validate installed tools without downloading or building")] public bool Check;
     public SetupCiToolCommand(string name) : base(name, "install pinned " + name) {}
     public override int Run() {
         if (this.Check && this.Force) { throw new CliException("--check cannot be combined with --force"); }

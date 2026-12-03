@@ -269,7 +269,10 @@ void test_version_flag_is_opt_in_and_terminal() {
     Assert.False(result.IsUnknown());
     Assert.False(result.IsMatch());
     Assert.True(root.Resolve(new string[]{ "-V" }).IsVersion());
-    Assert.True(root.HelpText().Contains("-V, --version"));
+    string help = root.HelpText();
+    Assert.True(help.Contains("\nOPTIONS:\n    -h, --help"));
+    Assert.True(help.Contains("-V, --version"));
+    Assert.False(help.Contains("\nFLAGS:"));
 }
 
 [Test]

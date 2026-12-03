@@ -7,35 +7,35 @@ using Std.Harness;
 public enum ExecMode { Interp, Jit, BothModes }
 
 class Tool : Command {
-    [Option(help: "verbosity level", shortName: "v", global: true)] public string Verbosity = "minimal";
-    [Option(help: "dry run", global: true)] public bool DryRun;
+    [Option(description: "verbosity level", shortName: "v", global: true)] public string Verbosity = "minimal";
+    [Option(description: "dry run", global: true)] public bool DryRun;
     public string Trace = "";
     public Tool() : base("tool", "test tool") {}
     public override void BeforeRun() { this.Trace = this.Trace + "tool;"; }
 }
 
 class TestGroup : Command {
-    [Option(help: "skip rebuild", alias: new string[]{ "no-rebuild" })] public bool NoBuild;
-    [Option(help: "skip stages")] public string Skip = "";
+    [Option(description: "skip rebuild", alias: new string[]{ "no-rebuild" })] public bool NoBuild;
+    [Option(description: "skip stages")] public string Skip = "";
     public int Ran = 0;
     public TestGroup() : base("test", "run tests") { this.SetDefaultAction("the full gate"); }
     public override int Run() { this.Ran = this.Ran + 1; return 10; }
 }
 
 class E2e : Command {
-    [Option(help: "exec mode")] public ExecMode Mode = ExecMode.Jit;
-    [Option(help: "parallel jobs", shortName: "j")] public int Jobs = 1;
-    [Option(help: "category", choices: new string[]{ "classes", "generics" })] public string Dir = "";
-    [Option(help: "extra tags")] public string[] Tag = new string[0];
-    [Argument(help: "case name")] public string File = "";
+    [Option(description: "exec mode")] public ExecMode Mode = ExecMode.Jit;
+    [Option(description: "parallel jobs", shortName: "j")] public int Jobs = 1;
+    [Option(description: "category", choices: new string[]{ "classes", "generics" })] public string Dir = "";
+    [Option(description: "extra tags")] public string[] Tag = new string[0];
+    [Argument(description: "case name")] public string File = "";
     public int Ran = 0;
     public E2e() : base("e2e", "end-to-end") {}
     public override int Run() { this.Ran = this.Ran + 1; return 20; }
 }
 
 class RunCmd : Command {
-    [Argument(help: "app", required: true)] public string Target = "";
-    [Argument(help: "forwarded", passthrough: true)] public string[] Args = new string[0];
+    [Argument(description: "app", required: true)] public string Target = "";
+    [Argument(description: "forwarded", passthrough: true)] public string[] Args = new string[0];
     public RunCmd() : base("run", "run an app") {}
     public override int Run() { return 30; }
 }
@@ -129,6 +129,8 @@ void test_help_exit_0_and_content() {
     Assert.True(h.Contains("{interp|jit|both-modes}"));
     Assert.True(h.Contains("[default: jit]"));
     Assert.True(h.Contains("-j, --jobs"));
+    Assert.True(h.Contains("parallel jobs"));
+    Assert.True(h.Contains("case name"));
     Assert.True(h.Contains("{classes|generics}"));
     string g = t.Test.HelpText();
     Assert.True(g.Contains("e2e (end2end)"));
@@ -152,12 +154,12 @@ void test_kebab_names() {
 }
 
 class BadGroup : Command {
-    [Option(help: "local but no default")] public string Local = "";
+    [Option(description: "local but no default")] public string Local = "";
     public BadGroup() : base("bad", "b") { this.AddCommand(new E2e()); }
 }
 
 class BadField : Command {
-    [Option(help: "x")] public object Thing = null;
+    [Option(description: "x")] public object Thing = null;
     public BadField() : base("badf", "b") {}
     public override int Run() { return 0; }
 }
@@ -169,8 +171,8 @@ void test_declaration_errors_exit_2() {
 }
 
 class HelloApp : Command {
-    [Option(help: "name")] public string Who = "world";
-    [Option(help: "loud", global: true)] public bool Loud;
+    [Option(description: "name")] public string Who = "world";
+    [Option(description: "loud", global: true)] public bool Loud;
     public string Said = "";
     public HelloApp() : base("hello", "single-command app") {}
     public override int Run() { this.Said = (this.Loud ? "HELLO " : "hello ") + this.Who; return 0; }

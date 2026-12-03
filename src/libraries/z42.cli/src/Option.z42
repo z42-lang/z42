@@ -16,7 +16,7 @@ public class Option {
     /// 默认值（未出现时的值）；构造时传 null = 类型默认（空串 / false / 0 / 空数组 / enum 首个成员）。
     public object DefaultValue;
     /// 帮助说明。
-    public string Help;
+    public string Description;
     /// 单字符短名；空 = 无。
     public string ShortName;
     /// 额外的 long 名；null = 无。
@@ -32,15 +32,15 @@ public class Option {
     private bool _isSet;
     internal int Kind;
 
-    /// 全部可选状态走命名实参：`new Option("jobs", typeof(int), 1, help: "parallel jobs")`。
-    public Option(string name, Type valueType, object defaultValue = null, string help = "",
+    /// 全部可选状态走命名实参：`new Option("jobs", typeof(int), 1, description: "parallel jobs")`。
+    public Option(string name, Type valueType, object defaultValue = null, string description = "",
                   string shortName = "", string[] alias = null, string[] choices = null,
                   bool global = false, bool required = false) {
         this.Name = name;
         this.ValueType = valueType;
         this.Kind = _ParamType.KindOf(valueType, "option '--" + name + "'");
         this.DefaultValue = defaultValue != null ? defaultValue : _ParamType.TypeDefault(this.Kind, valueType);
-        this.Help = help;
+        this.Description = description;
         this.ShortName = shortName;
         this.Alias = alias;
         this.Choices = choices;
@@ -60,7 +60,7 @@ public class Option {
 
     internal string[]? EffectiveChoices() { return _ParamType.EffectiveChoices(this.Kind, this.ValueType, this.Choices); }
 
-    internal string HelpLine() { return _ParamType.HelpWithChoices(this.Help, this.EffectiveChoices()); }
+    internal string HelpLine() { return _ParamType.HelpWithChoices(this.Description, this.EffectiveChoices()); }
 
     internal string DefaultText() { return _ParamType.DefaultText(this.Kind, this.ValueType, this.DefaultValue); }
 

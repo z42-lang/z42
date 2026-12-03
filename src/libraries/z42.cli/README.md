@@ -12,7 +12,7 @@ CLI argv 解析器 — flag / option / positional + auto `-h/--help` 文本生�
 | `src/ArgParser.z42`   | `Std.Cli.ArgParser` — 注册 + Parse + HelpText |
 | `src/ParseResult.z42` | `Std.Cli.ParseResult` — GetFlag / GetOption / GetPositional / ShowHelp |
 | `src/CliException.z42`| `Std.CliException`（未知 flag / 缺 value / 缺 positional） |
-| `src/SubcommandRouter.z42` | `Std.Cli.SubcommandRouter` + `SubcommandMatch` — git/cargo 风格 `Add(name, desc, ArgParser)`（叶子）+ `AddRouter(name, desc, child)`（嵌套）+ `Match(argv)`（单层）/ `Resolve(argv)`（嵌套，逐层下钻）派发；`HelpText()` 该层帮助（USAGE / COMMANDS / FLAGS） |
+| `src/SubcommandRouter.z42` | `Std.Cli.SubcommandRouter` + `SubcommandMatch` — git/cargo 风格 `Add(name, desc, ArgParser)`（叶子）+ `AddRouter(name, desc, child)`（嵌套）+ `Match(argv)`（单层）/ `Resolve(argv)`（嵌套，逐层下钻）派发；`HelpText()` 该层帮助（USAGE / COMMANDS / OPTIONS） |
 | `src/Command.z42` / `src/Command.Params.z42` / `src/Command.Bind.z42` | `Std.Cli.Command` — 声明式命令：`AddCommand` 搭层级、`Invoke(argv)` 解析 + 绑定 + 执行；参数表（字段 + 挂上的对象）的声明与绑定 |
 | `src/Option.z42` / `src/Argument.z42` | 参数层最基础的对象：声明 + 解析后的 `Value` / `IsSet`（`AddOption(option)` / `AddArgument(argument)`） |
 | `src/CliOption.z42` | `CliOption<T>` / `CliArgument<T>` — `AddOption<T>` / `AddArgument<T>` 返回的强类型句柄 |
@@ -65,16 +65,16 @@ using Std.IO;
 enum Mode { Interp, Jit, Both }
 
 class E2eCommand : Command {
-    [Option(help: "execution mode")] public Mode Mode = Mode.Both;      // --mode {interp|jit|both}
-    [Option(help: "parallel jobs", shortName: "j")] public int Jobs = 1;
-    [Option(help: "skip rebuild", alias: new string[]{ "no-rebuild" })] public bool NoBuild;  // --no-build
-    [Argument(help: "case name")] public string File = "";
+    [Option(description: "execution mode")] public Mode Mode = Mode.Both;      // --mode {interp|jit|both}
+    [Option(description: "parallel jobs", shortName: "j")] public int Jobs = 1;
+    [Option(description: "skip rebuild", alias: new string[]{ "no-rebuild" })] public bool NoBuild;  // --no-build
+    [Argument(description: "case name")] public string File = "";
     public E2eCommand() : base("e2e", "end-to-end suite") {}
     public override int Run() { /* 用 this.Mode / this.Jobs … */ return 0; }
 }
 
 class TestCommand : Command {
-    [Option(help: "skip named stages")] public string Skip = "";
+    [Option(description: "skip named stages")] public string Skip = "";
     public TestCommand() : base("test", "run tests") {
         this.SetDefaultAction("the full gate");   // 裸 `test` / `test --skip x` 执行本类 Run()
         this.AddCommand(new E2eCommand());
@@ -83,7 +83,7 @@ class TestCommand : Command {
 }
 
 class App : Command {
-    [Option(help: "q|m|n|d", shortName: "v", global: true)] public string Verbosity = "minimal";
+    [Option(description: "q|m|n|d", shortName: "v", global: true)] public string Verbosity = "minimal";
     public App() : base("xtask", "dev CLI") { this.AddCommand(new TestCommand()); }
     public override void BeforeRun() { /* 全局 option 落成副作用 */ }
 }
@@ -107,12 +107,12 @@ void Main() { Environment.Exit(new App().Invoke(Environment.GetCommandLineArgs()
 
 ```z42
 class SetupCommand : Command {
-    [Option(help: "force reinstall")] public bool Force;          // ① 字段：静态参数
+    [Option(description: "force reinstall")] public bool Force;          // ① 字段：静态参数
     private CliOption<string> _os;                                // ② 强类型句柄：运行期 choices
     private Option _level;                                        // ③ 基础对象
     public SetupCommand() : base("setup", "prepare this machine") {
-        this._os = this.AddOption<string>("os", "", help: "platform", choices: Platforms());
-        this._level = new Option("level", typeof(int), 1, help: "detail level");
+        this._os = this.AddOption<string>("os", "", description: "platform", choices: Platforms());
+        this._level = new Option("level", typeof(int), 1, description: "detail level");
         this.AddOption(this._level);
     }
     public override int Run() { return Install(this._os.Value, (int)this._level.Value, this.Force); }

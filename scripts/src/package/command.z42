@@ -32,14 +32,14 @@ int _pkgAfterAssemble(int rc, bool archive, string label) {
 }
 
 class PackageSdkCommand : Command {
-    [Option(help: "build profile", choices: new string[]{ "release", "debug" })] public string Profile = "release";
-    [Option(help: "package variant suffix")] public string Variant = "";
-    [Option(help: "assemble from existing z42c+stdlib artifacts (CI warm)")] public bool NoBuild;
-    [Option(help: "then verify: packages.toml self-checks + package fixtures + goldens on THIS SDK (builds the host desktop workload if missing)")]
+    [Option("build profile", choices: new string[]{ "release", "debug" })] public string Profile = "release";
+    [Option("package variant suffix")] public string Variant = "";
+    [Option("assemble from existing z42c+stdlib artifacts (CI warm)")] public bool NoBuild;
+    [Option("then verify: packages.toml self-checks + package fixtures + goldens on THIS SDK (builds the host desktop workload if missing)")]
     public bool Verify;
-    [Option(help: "also write the release archive next to the package dir (artifacts/packages/z42-…{.tar.gz,.zip}); release profile only")]
+    [Option("also write the release archive next to the package dir (artifacts/packages/z42-…{.tar.gz,.zip}); release profile only")]
     public bool Archive;
-    [Option(help: "--archive: version label in archive names (default: versions.toml version; CI nightly: nightly)")]
+    [Option("--archive: version label in archive names (default: versions.toml version; CI nightly: nightly)")]
     public string Label = "";
 
     public PackageSdkCommand() : base("sdk", "assemble the host SDK package") {}
@@ -54,15 +54,15 @@ class PackageSdkCommand : Command {
 }
 
 class PackageRuntimeCommand : Command {
-    [Option(help: "target RID (default: host)")] public string Rid = "";
-    [Option(help: "build profile", choices: new string[]{ "release", "debug" })] public string Profile = "release";
-    [Option(help: "package variant suffix")] public string Variant = "";
-    [Option(help: "assemble from existing z42c+stdlib artifacts (CI warm)")] public bool NoBuild;
-    [Option(help: "also write the release archive next to the package dir; release profile only")] public bool Archive;
-    [Option(help: "--archive: version label in archive names (default: versions.toml version)")] public string Label = "";
+    [Option("target RID (default: host)")] public string Rid = "";
+    [Option("build profile", choices: new string[]{ "release", "debug" })] public string Profile = "release";
+    [Option("package variant suffix")] public string Variant = "";
+    [Option("assemble from existing z42c+stdlib artifacts (CI warm)")] public bool NoBuild;
+    [Option("also write the release archive next to the package dir; release profile only")] public bool Archive;
+    [Option("--archive: version label in archive names (default: versions.toml version)")] public string Label = "";
 
-    [Option(help: "execution component linkage", choices: new string[]{ "static", "dynamic" })] public string Linkage = "static";
-    [Option(help: "link and run consumers of packaged native/WASM components")] public bool Verify;
+    [Option("execution component linkage", choices: new string[]{ "static", "dynamic" })] public string Linkage = "static";
+    [Option("link and run consumers of packaged native/WASM components")] public bool Verify;
     public PackageRuntimeCommand() : base("runtime", "assemble the runtime package (native+stdlib; --rid for platform)") {}
 
     public override int Run() {
@@ -77,11 +77,11 @@ class PackageRuntimeCommand : Command {
 }
 
 class PackageWorkloadCommand : Command {
-    [Option(help: "desktop workload for this RID (default: host)")] public string Rid = "";
-    [Option(help: "build profile", choices: new string[]{ "release", "debug" })] public string Profile = "release";
-    [Option(help: "also write the release archive next to the package dir; release profile only")] public bool Archive;
-    [Option(help: "--archive: version label in archive names (default: versions.toml version)")] public string Label = "";
-    [Argument(help: "test = the payload-only capability workload (default: per-RID desktop workload)",
+    [Option("desktop workload for this RID (default: host)")] public string Rid = "";
+    [Option("build profile", choices: new string[]{ "release", "debug" })] public string Profile = "release";
+    [Option("also write the release archive next to the package dir; release profile only")] public bool Archive;
+    [Option("--archive: version label in archive names (default: versions.toml version)")] public string Label = "";
+    [Argument("test = the payload-only capability workload (default: per-RID desktop workload)",
               choices: new string[]{ "test" })]
     public string Kind = "";
 
@@ -97,25 +97,25 @@ class PackageWorkloadCommand : Command {
 }
 
 class PackageDevSdkCommand : Command {
-    [Option(help: "output dir (default: artifacts/.z42)")] public string Out = "";
+    [Option("output dir (default: artifacts/.z42)")] public string Out = "";
 
     public PackageDevSdkCommand() : base("dev-sdk", "assemble built z42c + stdlib + z42vm (+ published apphosts) → .z42 layout (--toolchain / learn-book examples consume it)") {}
     public override int Run() { return _packageDevSdk(this.Out); }
 }
 
 class PackageCiCommand : Command {
-    [Argument(help: "destination dir", required: true)] public string Dest = "";
+    [Argument("destination dir", required: true)] public string Dest = "";
 
     public PackageCiCommand() : base("ci", "built-tree zpkg snapshot (z42c + stdlib + xtask + z42b) → <dest>, for the CI toolchain-<os> artifact") {}
     public override int Run() { return _packageCi(this.Dest); }
 }
 
 class PackageReleaseCommand : Command {
-    [Argument(help: "release label, e.g. 0.3.0 or nightly", required: true)] public string Label = "";
-    [Option(help: "archive dir (default: artifacts/packages)")] public string Dir = "";
-    [Option(help: "channel (default: stable)")] public string Channel = "";
-    [Option(help: "tag (default: v<LABEL>)")] public string Tag = "";
-    [Option(help: "version (default: <LABEL>)")] public string Version = "";
+    [Argument("release label, e.g. 0.3.0 or nightly", required: true)] public string Label = "";
+    [Option("archive dir (default: artifacts/packages)")] public string Dir = "";
+    [Option("channel (default: stable)")] public string Channel = "";
+    [Option("tag (default: v<LABEL>)")] public string Tag = "";
+    [Option("version (default: <LABEL>)")] public string Version = "";
 
     public PackageReleaseCommand() : base("release", "CI release aggregate over all RIDs' archives: merge desktop workloads → SHA256SUMS → release-index.json") {}
     public override int Run() { return _packageRelease(this.Label, this.Dir, this.Channel, this.Tag, this.Version); }

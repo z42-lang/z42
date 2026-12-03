@@ -7,7 +7,7 @@ namespace Std.Cli;
 /// 可选值自动取自其成员名（kebab-case），不必写 `choices`。
 public sealed class OptionAttribute : Attribute {
     /// 帮助说明。
-    public string Help;
+    public string Description;
     /// long 名；空 = 由字段名转 kebab-case（`NoBuild` → `no-build`）。
     public string Name;
     /// 单字符短名（`-j`）；空 = 无。
@@ -21,11 +21,11 @@ public sealed class OptionAttribute : Attribute {
     /// argv 里必须出现；可重复 option 至少出现一次。
     public bool Required;
 
-    /// 全部状态走命名实参：`[Option(help: "...", shortName: "j")]`。
-    public OptionAttribute(string help = "", string name = "", string shortName = "",
+    /// 全部状态走命名实参：`[Option(description: "...", shortName: "j")]`。
+    public OptionAttribute(string description = "", string name = "", string shortName = "",
                            string[] alias = null, string[] choices = null,
                            bool global = false, bool required = false) {
-        this.Help = help;
+        this.Description = description;
         this.Name = name;
         this.ShortName = shortName;
         this.Alias = alias;
@@ -41,7 +41,7 @@ public sealed class OptionAttribute : Attribute {
 /// （必须是最后一个）。`passthrough: true`（`string[]`）= 其余 token 原样收集，不再识别选项。
 public sealed class ArgumentAttribute : Attribute {
     /// 帮助说明。
-    public string Help;
+    public string Description;
     /// 帮助里显示的名字；空 = 由字段名转 kebab-case。
     public string Name;
     /// 允许的取值；null = 不限（enum 字段自动注入）。数组逐项检查。
@@ -51,10 +51,10 @@ public sealed class ArgumentAttribute : Attribute {
     /// 原样透传（仅 `string[]`）：固定参数之后的全部 token 不做解析。
     public bool Passthrough;
 
-    /// 全部状态走命名实参：`[Argument(help: "...", required: true)]`。
-    public ArgumentAttribute(string help = "", string name = "", string[] choices = null,
+    /// 全部状态走命名实参：`[Argument(description: "...", required: true)]`。
+    public ArgumentAttribute(string description = "", string name = "", string[] choices = null,
                              bool required = false, bool passthrough = false) {
-        this.Help = help;
+        this.Description = description;
         this.Name = name;
         this.Choices = choices;
         this.Required = required;

@@ -40,7 +40,7 @@ class BuildWorkloadCommand : Command {
 // `build toolchain [z42b]`：不带 component = 全部 apphost；`z42b` = 只按当前 z42c 编 z42b（CI 暂存
 // toolchain artifact 前用，不必付 workload + apphost publish 的代价）。
 class BuildToolchainCommand : Command {
-    [Argument(help: "only (re)build the z42b builder zpkg, no apphost publish (default: all apphosts)",
+    [Argument("only (re)build the z42b builder zpkg, no apphost publish (default: all apphosts)",
               choices: new string[]{ "z42b" })]
     public string Component = "";
 

@@ -142,14 +142,14 @@ internal class _CmdParams {
     // 字段 + `[Option]` → Option（名字缺省 = 字段名 kebab-case，默认值 = 字段当前值）。
     internal static Option OptionOf(FieldInfo f, OptionAttribute oa, Command owner) {
         string name = oa.Name.Length > 0 ? oa.Name : _ParamType.Kebab(f.Name);
-        return new Option(name, f.FieldType, f.GetValue(owner), oa.Help, oa.ShortName, oa.Alias,
+        return new Option(name, f.FieldType, f.GetValue(owner), oa.Description, oa.ShortName, oa.Alias,
             oa.Choices, oa.Global, oa.Required);
     }
 
     // 字段 + `[Argument]` → Argument。
     internal static Argument ArgumentOf(FieldInfo f, ArgumentAttribute aa, Command owner) {
         string name = aa.Name.Length > 0 ? aa.Name : _ParamType.Kebab(f.Name);
-        return new Argument(name, f.FieldType, f.GetValue(owner), aa.Help, aa.Choices, aa.Required, aa.Passthrough);
+        return new Argument(name, f.FieldType, f.GetValue(owner), aa.Description, aa.Choices, aa.Required, aa.Passthrough);
     }
 
     internal static void DeclareOption(ArgParser p, Option o) {

@@ -33,7 +33,7 @@
 | `z42 --version` | 打印版本 | launcher |
 | `z42 [<命令>] --help` | 显示帮助 | launcher |
 
-帮助中的 `COMMANDS` 列出 11 个命令，`FLAGS` 列出帮助与版本。没有 `install` / `uninstall` / `self-update` / `info` / `list` /
+帮助中的 `COMMANDS` 列出 11 个命令，`OPTIONS` 列出帮助与版本。没有 `install` / `uninstall` / `self-update` / `info` / `list` /
 `default` / `link` / `which`——SDK 是单版本的，launcher 不管理多个运行时版本，
 安装与更新由安装脚本负责。
 
