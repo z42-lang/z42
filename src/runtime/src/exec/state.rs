@@ -6,7 +6,7 @@ pub(crate) struct ExecState {
     pub engines: EngineRegistry,
     pub builtins: &'static [super::call::builtin_abi::BuiltinDesc],
     #[cfg(feature = "debugger-hooks")]
-    pub debugger: std::sync::OnceLock<Box<dyn super::debugger::DebuggerBackend>>,
+    pub debugger: std::sync::OnceLock<Box<dyn super::engine::DebuggerBackend>>,
 }
 
 impl ExecState {

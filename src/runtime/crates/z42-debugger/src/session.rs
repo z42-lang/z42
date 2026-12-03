@@ -5,7 +5,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use z42::components::bridge::{install_debugger_backend, DebuggerBackend, VmContext};
 use z42::exec::stack::FrameSnapshot;
-use z42::metadata::Function;
+use z42_zpkg::debug::LineEntry;
 
 /// A breakpoint stop. Consuming it resumes just the mutator that reported it.
 pub struct DebugStop {
@@ -101,8 +101,7 @@ struct State {
 struct Backend(Arc<Session>);
 
 impl DebuggerBackend for Backend {
-    fn should_stop(&self, function: &Function, block: u32, instruction: u32) -> bool {
-        let table = function.line_table();
+    fn should_stop(&self, table: &[LineEntry], block: u32, instruction: u32) -> bool {
         let end = table.partition_point(|entry| (entry.block, entry.instr) <= (block, instruction));
         let Some(index) = end.checked_sub(1) else {
             return false;

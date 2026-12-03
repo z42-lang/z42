@@ -30,7 +30,48 @@ use crate::exec::{Engine, JitConfig, TierApi, TierBackend};
 pub use crate::diagnostics::sampling::{HeapSnapshotWriter, ProfilerBackend, SampleBackend};
 pub use crate::gc::walk::PausedHeap;
 #[cfg(feature = "debugger-hooks")]
-pub use crate::exec::debugger::{debugger_backend, install_debugger_backend, probe_debugger, DebuggerBackend};
+pub use crate::exec::engine::DebuggerBackend;
+
+/// Bind a backend before managed execution starts.
+///
+/// # Safety
+/// The backend and its code must remain valid until the Core is destroyed.
+/// The caller must complete installation before starting any VM worker.
+#[cfg(feature = "debugger-hooks")]
+pub unsafe fn install_debugger_backend(
+    ctx: &VmContext,
+    backend: Box<dyn DebuggerBackend>,
+) -> anyhow::Result<()> {
+    ctx.core()
+        .exec()
+        .debugger
+        .set(backend)
+        .map_err(|_| anyhow::anyhow!("debugger backend already installed"))
+}
+
+#[cfg(feature = "debugger-hooks")]
+#[inline]
+pub fn debugger_backend(ctx: &VmContext) -> Option<&dyn DebuggerBackend> {
+    ctx.core().exec().debugger.get().map(Box::as_ref)
+}
+
+#[cfg(feature = "debugger-hooks")]
+pub fn probe_debugger(
+    ctx: &VmContext,
+    backend: &dyn DebuggerBackend,
+    function: &crate::metadata::Function,
+    block: u32,
+    instruction: u32,
+) {
+    if backend.should_stop(function.line_table(), block, instruction) {
+        ctx.exec()
+            .set_top_frame_pc(function.linear_offset(block, instruction));
+        let stack = ctx.exec().snapshot_call_stack();
+        let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);
+        backend.stopped(stack);
+    }
+}
+
 static CORE_IDENTITY: u8 = 0;
 pub fn core_identity() -> *const core::ffi::c_void { core::ptr::addr_of!(CORE_IDENTITY).cast() }
 pub const CORE_ABI: ExecutionCoreAbi = ExecutionCoreAbi {
