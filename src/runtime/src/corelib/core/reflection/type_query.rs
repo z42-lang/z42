@@ -1,11 +1,6 @@
 use super::*;
 use crate::object::ReflectedTypeKey;
 
-/// `__type_full_name(typeObj) -> string` — fully-qualified name (`Type.FullName`).
-pub fn type_full_name(ty: &Value) -> Value {
-    read_type_slot_of(ty, "__fullName")
-}
-
 /// Resolve the declaration that owns a member.
 pub fn member_declaring_type(ctx: &VmContext, this: &Value) -> Value {
     if let Some(ty) = projected_declaring_type(ctx, this) { return ty; }
@@ -34,7 +29,7 @@ pub fn member_declaring_type(ctx: &VmContext, this: &Value) -> Value {
 
 /// The element Type captured when this array Type was built.
 pub fn type_element(ty: &Value) -> Value {
-    read_type_slot_of(ty, "__elementType")
+    read_obj_slot(ty, "__elementType")
 }
 
 // ── Base type & generic arguments ───────────────────────────────────────────
@@ -72,7 +67,7 @@ pub fn type_base(ctx: &VmContext, ty: &Value) -> Value {
 pub fn type_generic_args(ctx: &VmContext, ty: &Value) -> Value {
     // The backing array also feeds member substitution. Give callers their
     // own array so a write cannot change the type's projected arguments.
-    if let Value::Array(arguments) = read_type_slot_of(ty, "__typeArgs") {
+    if let Value::Array(arguments) = read_obj_slot(ty, "__typeArgs") {
         let snapshot = arguments.borrow().iter_boxed().collect();
         return ctx.heap().alloc_array(snapshot);
     }
@@ -98,7 +93,7 @@ pub fn type_is_generic_definition(ty: &Value) -> bool {
     let is_generic = type_handle_of(ty)
         .map(|td| !td.type_params().is_empty() || !td.type_args().is_empty())
         .unwrap_or(false);
-    let constructed = matches!(read_type_slot_of(ty, "__typeArgs"), Value::Array(_));
+    let constructed = matches!(read_obj_slot(ty, "__typeArgs"), Value::Array(_));
     is_generic && !constructed
 }
 
@@ -403,9 +398,9 @@ pub fn type_is_generic(ty: &Value) -> bool {
 /// `TypeDesc` handle), so read the `Name` / `__fullName` slots written by
 /// `build_type` rather than going through a handle.
 pub fn type_is_primitive(ty: &Value) -> bool {
-    matches!(read_type_slot_of(ty, "Name"),
+    matches!(read_obj_slot(ty, "Name"),
              Value::Str(ref s) if is_primitive_type_name(s))
-        || matches!(read_type_slot_of(ty, "__fullName"),
+        || matches!(type_full_name(ty),
                     Value::Str(ref s) if is_primitive_type_name(s))
 }
 
