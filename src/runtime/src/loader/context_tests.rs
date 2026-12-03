@@ -100,7 +100,7 @@ fn reclaim_frees_unreferenced_unloading_context() {
     assert_eq!(flag.load(Ordering::Relaxed), 1);
 
     // no live references → reclaimed
-    let reclaimed = r.reclaim(&HashSet::new());
+    let reclaimed = r.reclaim(&r.liveness_snapshot(), &HashSet::new());
     assert_eq!(reclaimed.0, 1);
     assert_eq!(r.context_state(c), Some(ContextState::Reclaimed));
     assert!(r.assembly_types(aid).is_empty()); // arena (module) freed
@@ -120,14 +120,55 @@ fn reclaim_keeps_referenced_unloading_context() {
     // c is live this cycle → NOT reclaimed (Erlang: wait for it to die)
     let mut live = HashSet::new();
     live.insert(c);
-    let reclaimed = r.reclaim(&live);
+    let reclaimed = r.reclaim(&r.liveness_snapshot(), &live);
     assert_eq!(reclaimed.0, 0);
     assert_eq!(r.context_state(c), Some(ContextState::Unloading));
     assert_eq!(r.assembly_types(aid).len(), 1); // arena still alive
 
     // next cycle, no longer referenced → reclaimed
-    assert_eq!(r.reclaim(&HashSet::new()).0, 1);
+    assert_eq!(r.reclaim(&r.liveness_snapshot(), &HashSet::new()).0, 1);
     assert_eq!(r.context_state(c), Some(ContextState::Reclaimed));
+}
+
+#[test]
+fn reclaim_considers_only_contexts_unloading_when_marking_finished() {
+    let loader = crate::loader::LoaderState::new(
+        Arc::new(crate::pal::fs::MemoryFs::new()),
+        crate::loader::FUSION_INPUTS,
+    );
+    let (pending, active) = {
+        let mut registry = loader.context_registry.lock();
+        let pending = registry.create_collectible("pending");
+        let active = registry.create_collectible("active");
+        registry.unload(pending);
+        (pending, active)
+    };
+    let reclaimer = loader.context_reclaimer(Arc::new(|_, _| {}));
+    let marked = reclaimer.snapshot();
+
+    let (new_context, new_assembly) = {
+        let mut registry = loader.context_registry.lock();
+        registry.unload(active);
+        let context = registry.create_collectible("created during sweep");
+        let assembly = registry.load_into(context, "dep", mk_module(&["Demo.New"]));
+        registry.unload(context);
+        (context, assembly)
+    };
+    marked.reclaim();
+
+    {
+        let registry = loader.context_registry.lock();
+        assert_eq!(registry.context_state(pending), Some(ContextState::Reclaimed));
+        assert_eq!(registry.context_state(active), Some(ContextState::Unloading));
+        assert_eq!(registry.context_state(new_context), Some(ContextState::Unloading));
+        assert_eq!(registry.assembly_types(new_assembly).len(), 1);
+    }
+
+    reclaimer.snapshot().reclaim();
+    let registry = loader.context_registry.lock();
+    assert_eq!(registry.context_state(active), Some(ContextState::Reclaimed));
+    assert_eq!(registry.context_state(new_context), Some(ContextState::Reclaimed));
+    assert!(registry.assembly_types(new_assembly).is_empty());
 }
 
 #[test]
