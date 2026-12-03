@@ -89,7 +89,7 @@ pub fn make_type_from_name(ctx: &VmContext, name: &str) -> Value {
             return build_type_ex(
                 ctx, "Array", well_known_names::STD_ARRAY,
                 type_shape(ctx, None, ReflectedTypeKey::Array(None)),
-                TypeProjection::Array { element_name: elem, element: Value::Null },
+                TypeProjection::Array { element: Value::Null },
             );
         }
         let element = make_type_from_name(ctx, elem);
@@ -125,7 +125,7 @@ pub fn make_type_from_name(ctx: &VmContext, name: &str) -> Value {
 }
 
 pub(super) fn make_array_type(ctx: &VmContext, element_name: &str, element: Value) -> Value {
-    let name = match read_type_slot_of(&element, "__name") {
+    let name = match read_type_slot_of(&element, "Name") {
         Value::Str(s) => s.to_string(),
         _ => element_name.to_string(),
     };
@@ -136,7 +136,7 @@ pub(super) fn make_array_type(ctx: &VmContext, element_name: &str, element: Valu
     let native = type_shape(ctx, None, ReflectedTypeKey::Array(reflected_type_key(&element).map(Arc::new)));
     build_type_ex(
         ctx, &format!("{name}[]"), &format!("{full}[]"), native,
-        TypeProjection::Array { element_name, element },
+        TypeProjection::Array { element },
     )
 }
 
@@ -433,15 +433,6 @@ pub(super) fn write_published_slot(ctx: &VmContext, obj: &Value, slot_name: &str
     let Some(slot) = rc.type_desc().field_index.get(slot_name).copied() else { return };
     if let Ok(wrote) = rc.borrow().try_set_field_value(slot, v) {
         wrote.with_barrier_value(v, |stored| ctx.heap().write_barrier_field(obj, slot, stored));
-    }
-}
-
-/// Older Core layouts used a per-object name. Only allocate it for those layouts.
-pub(super) fn write_legacy_name(ctx: &VmContext, obj: &Value, slot: &str, name: impl FnOnce() -> Value) {
-    if let Value::Object(object) = obj {
-        if object.type_desc().field_index.contains_key(slot) {
-            write_published_slot(ctx, obj, slot, &name());
-        }
     }
 }
 

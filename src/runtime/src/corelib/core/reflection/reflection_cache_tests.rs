@@ -39,7 +39,6 @@ fn reflection_cache_context() -> std::pin::Pin<Box<VmContext>> {
         bare_td("Std.Type"),
         &[
             "Name",
-            "__name",
             "__fullName",
             "IsArray",
             "__elementType",
@@ -227,7 +226,7 @@ fn array_element_keeps_identity_and_reads_current_metadata() {
     let mut updated = (*initial).clone();
     updated.class_flags |= crate::zpkg::ir::CLASS_FLAG_SEALED;
     publish(&ctx, &Arc::new(updated));
-    let projected = type_element(&ctx, &array);
+    let projected = type_element(&array);
     assert!(same_object(&element, &projected));
     assert!(type_is_sealed(&projected));
 }

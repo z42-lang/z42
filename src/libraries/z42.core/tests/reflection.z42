@@ -940,8 +940,7 @@ void test_makegeneric_param_owner() {
 
 [Test]
 void test_property_accessor_methods() {
-    // PropertyInfo.GetGetMethod/GetSetMethod：从 __getter/__setterQualified 构建
-    // 完整 MethodInfo；Invoke 走的与 GetValue 同一条反射调用路径。
+    // 通过访问器声明取得 MethodInfo，并验证名称解析和反射调用。
     PropHolder ph = new PropHolder();
     foreach (var p in ph.GetType().GetProperties()) {
         if (p.Name == "Size") {
@@ -950,6 +949,8 @@ void test_property_accessor_methods() {
             MethodInfo setter = p.GetSetMethod().Expect("Size is read-write: setter present");
             Assert.Equal("get_Size", getter.Name);
             Assert.Equal("set_Size", setter.Name);
+            Assert.True(getter.QualifiedName.EndsWith(".PropHolder.get_Size"));
+            Assert.True(setter.QualifiedName.EndsWith(".PropHolder.set_Size"));
             // setter 形参就是属性类型一个；getter 零参（不含隐式 this）。
             Assert.Equal(1, setter.GetParameters().Length);
             Assert.Equal(0, getter.GetParameters().Length);

@@ -34,7 +34,7 @@ void Main() {
     Type bt = typeof(Box);
     Assert.Equal("Demo.Box", DeclaringFullName(bt.GetConstructors()[0].DeclaringContext));
 
-    // ② 继承成员：经派生类取，指向基类声明者（__qualified 是声明类全名）
+    // ② 继承成员：经派生类取，指向基类声明者
     Assert.Equal("Demo.Base", DeclaringFullName(fieldof(Derived.Tag).DeclaringContext));
     Assert.Equal("Demo.Derived", DeclaringFullName(fieldof(Derived.Own).DeclaringContext));
 

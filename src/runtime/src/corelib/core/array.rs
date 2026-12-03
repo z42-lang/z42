@@ -55,15 +55,12 @@ fn int_wrapper_fqn(tag: &str) -> Option<&'static str> {
     })
 }
 
-/// Read the element-type name off a reflective `Std.Type` receiver — `__fullName`
-/// (FQ, e.g. "Std.Int32" / "Demo.MyClass") first, then `__name` fallback.
+/// Read the fully qualified element-type name from a reflective `Std.Type`.
 fn type_name_of(v: &Value) -> Option<String> {
-    for slot in ["__fullName", "__name"] {
-        if let Value::Str(s) = read_obj_slot(v, slot) {
-            return Some(s.to_string());
-        }
+    match read_obj_slot(v, "__fullName") {
+        Value::Str(name) => Some(name.to_string()),
+        _ => None,
     }
-    None
 }
 
 #[z42_macros::builtins]
