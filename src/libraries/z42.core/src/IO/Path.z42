@@ -108,7 +108,7 @@ public static class Path {
         while (start > 0 && !Path._isSep(path.CharAt(start - 1))) {
             start = start - 1;
         }
-        return Path.Slice(path, start, end);
+        return path.Substring(start, end - start);
     }
 
     /// 返回 filename 中最后一个 `.` 之后的部分（不含 `.`）。`.bashrc` / `foo` / "" → ""。
@@ -123,7 +123,7 @@ public static class Path {
             }
         }
         if (dot < 0) return "";
-        return Path.Slice(name, dot + 1, n);
+        return name.Substring(dot + 1, n - dot - 1);
     }
 
     /// 返回 filename 去除最后扩展名（保留 leading dot 的整体名）。
@@ -138,7 +138,7 @@ public static class Path {
             }
         }
         if (dot < 0) return name;
-        return Path.Slice(name, 0, dot);
+        return name.Substring(0, dot);
     }
 
     /// 返回路径父目录。无分隔符时返回 ""；根目录返回其分隔符段。
@@ -160,7 +160,7 @@ public static class Path {
             dirEnd = dirEnd - 1;
         }
         if (dirEnd == 0) return "/";
-        return Path.Slice(path, 0, dirEnd);
+        return path.Substring(0, dirEnd);
     }
 
     /// 在 dir 下匹配直接子项（不递归）。pattern 支持 `*`（任意序列）与 `?`（单字符），
@@ -266,15 +266,5 @@ public static class Path {
 
     static bool _strLess(string a, string b) {
         return a.CompareTo(b) < 0;
-    }
-
-    // 内部 helper：切片 [start, end)。
-    static string Slice(string s, int start, int end) {
-        int len = end - start;
-        char[] chars = new char[len];
-        for (int i = 0; i < len; i = i + 1) {
-            chars[i] = s.CharAt(start + i);
-        }
-        return String.FromChars(chars);
     }
 }
