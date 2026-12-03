@@ -16,7 +16,7 @@ pub use registry::{MethodEntry, RegisteredType};
 #[cfg(feature = "native-interop")]
 pub(crate) use tier1::call::call_registered;
 #[cfg(feature = "native-interop")]
-pub(crate) use tier1::exports::install_panic_hook;
+pub(crate) use tier1::error::install_native_panic_forwarder;
 #[cfg(test)]
 mod state_tests;
 

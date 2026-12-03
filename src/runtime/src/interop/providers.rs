@@ -172,7 +172,7 @@ pub(crate) fn registry() -> &'static NativeRegistry {
     static REGISTRY: std::sync::OnceLock<NativeRegistry> = std::sync::OnceLock::new();
     REGISTRY.get_or_init(|| {
         #[cfg(feature = "native-interop")]
-        super::install_panic_hook();
+        super::install_native_panic_forwarder();
         let mut builder = RegistryBuilder::default();
         for &(name, functions) in crate::corelib::builtins::PROVIDERS {
             builder.register(NativeProvider { name, functions })

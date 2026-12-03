@@ -141,7 +141,7 @@ pub(super) fn current() -> Result<Token> {
 
 pub(super) fn initialize(config: SessionConfig, sinks: HostSinks) -> Result<Token> {
     #[cfg(feature = "native-interop")]
-    crate::interop::install_panic_hook();
+    crate::interop::install_native_panic_forwarder();
 
     let mut registry = write()?;
     if registry.session.is_some() {

@@ -11,11 +11,8 @@ use std::os::raw::c_char;
 
 use z42_abi::Z42Error;
 
-// retire-z-codes: the named `Z####` constants formerly declared
-// here (Z0905 / Z0906 / Z0910) were retired alongside the cross-language
-// catalog. Callers now inline the numeric codes locally (see
-// `interop::exports::TYPE_REGISTRATION_FAILURE` etc.). The `Z42Error.code`
-// field stays in the ABI for embedder wire-compat; values are unchanged.
+/// Published Tier 1 error code for type registration and native shim failures.
+pub(super) const TYPE_REGISTRATION_FAILURE: u32 = 905;
 
 thread_local! {
     /// Last-error slot. Cleared by each `z42_*` entry on call; set on
@@ -50,6 +47,15 @@ pub(crate) fn set(code: u32, message: impl Into<String>) {
     LAST_ERROR.with(|c| c.set(Z42Error { code, message: raw }));
 }
 
+/// 将同一链接映像中原生调用适配层捕获的 panic 记入当前线程的 ABI 错误槽。
+pub(crate) fn install_native_panic_forwarder() {
+    z42_abi::panic_hook::install_panic_hook(record_native_panic);
+}
+
+pub(super) fn record_native_panic(message: &str) {
+    set(TYPE_REGISTRATION_FAILURE, format!("native shim panic: {message}"));
+}
+
 /// Read the current thread's last error. Multiple reads return the same
 /// value until the next `z42_*` entry point resets the slot.
 pub fn last() -> Z42Error {
@@ -69,6 +75,20 @@ mod tests {
         assert_eq!(e.code, 906);
         let msg = unsafe { std::ffi::CStr::from_ptr(e.message) }.to_string_lossy();
         assert!(msg.contains("ABI version mismatch"));
+    }
+
+    #[test]
+    fn native_panic_forwarder_reports_on_the_calling_thread() {
+        clear();
+        install_native_panic_forwarder();
+        std::thread::spawn(|| {
+            z42_rs::native_helpers::set_panic("Counter::inc panicked");
+            let error = last();
+            assert_eq!(error.code, TYPE_REGISTRATION_FAILURE);
+            assert_eq!(unsafe { std::ffi::CStr::from_ptr(error.message) }.to_bytes(),
+                       b"native shim panic: Counter::inc panicked");
+        }).join().unwrap();
+        assert_eq!(last().code, 0);
     }
 
     #[test]
