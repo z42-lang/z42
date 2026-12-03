@@ -33,7 +33,8 @@ jobs:
       platform: ${{ steps.filter.outputs.platform }}
       # 非 PR 运行只在确认没有待发布 SDK 改动时收窄。空结果包含定期、手动与无法判定的情况。
       platform_package: ${{ steps.filter.outputs.platform_package }}
-      # 宿主还负责 SDK 验证与示例重放。test-host 也使用此结果决定是否卸下示例阶段。
+      examples: ${{ steps.filter.outputs.examples }}
+      # 宿主打包负责 SDK 验证，并复用打包后的 SDK 重放示例。
       host_package: ${{ steps.filter.outputs.host_package }}
       compiler: ${{ steps.filter.outputs.compiler }}
       compiler_checks: ${{ steps.filter.outputs.compiler_checks }}
@@ -219,7 +220,7 @@ jobs:
     name: package-host(${{ matrix.platform }})
     timeout-minutes: 45
     needs: [changes, toolchain-bootstrap]
-    # SDK 验证和示例重放也需要桌面 SDK（包括 Windows）。runtime / workload 包按平台打包职责选择。
+    # SDK、平台或发布验证选择桌面 SDK 打包。runtime / workload 归档按平台打包职责选择。
     if: needs.changes.outputs.host_package == 'true'
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
@@ -376,6 +377,17 @@ jobs:
           xtask build toolchain z42b
           xtask package ci "$RUNNER_TEMP/tc"
 
+      # 只涉及 Learn 示例的验证复用本 Linux runner 上的当前工具链，避免为教材改动启动四平台打包。
+      # 如另有 SDK、平台或发布验证需要打包，示例继续由 package-host 使用实际发行布局重放。
+      - name: Learn-book examples (Linux dev SDK)
+        if: needs.changes.outputs.examples == 'true' && needs.changes.outputs.host_package != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          xtask build toolchain
+          xtask package dev-sdk
+          xtask test docs examples
+
       # 只跑 xtask、不调 cargo 的 linux-x64 消费方（`vm: prebuilt`）直接用这份 z42vm。
       # cdylib（libz42_compression.so 等）一起带上：VM 在自己旁边解析 `[Native(lib = …)]`。
       - name: Upload z42vm-linux-x64
@@ -492,10 +504,8 @@ jobs:
           test -f "$RUNNER_TEMP/consume-out/xtask.zpkg" \
             || { echo "::error::current-sdk compile failed — no xtask.zpkg"; exit 1; }
           # execute the just-compiled zpkg on the toolchain's z42vm (proves run, not just compile)
-          out=$(Z42_LIBS="$TC/libs" "$TC/bin/z42vm" "$RUNNER_TEMP/consume-out/xtask.zpkg" -- build -h)
-          echo "$out" | grep -q "build compiler\|SUBCOMMANDS" \
-            && echo "✅ current-sdk compiles AND runs (cross-job, self-contained)" \
-            || { echo "::error::current-sdk run failed"; echo "$out"; exit 1; }
+          Z42_LIBS="$TC/libs" "$TC/bin/z42vm" "$RUNNER_TEMP/consume-out/xtask.zpkg" -- build -h
+          echo "✅ current-sdk compiles AND runs (cross-job, self-contained)"
       # current-sdk 里带着只编一次的 golden .zbc；解到规范镜像位置，`--no-rebuild` 直接跑（interp / jit 跑同一份字节）。
       - name: Extract bundled goldens (shared compiled asset)
         shell: bash

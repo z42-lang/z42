@@ -229,6 +229,13 @@ impl<'a> Cells<'a> {
                 unsafe { clear_raw::<8>(self.base.add(off), count * (len / 8)); }
                 return true;
             }
+            if len == 8 {
+                for row in 0..count {
+                    // SAFETY: the last row's end was checked and each row is 8-aligned.
+                    unsafe { store_raw(self.base.add(off + row * stride), 8, 0); }
+                }
+                return true;
+            }
             for row in 0..count {
                 // SAFETY: the last row's end was checked; every row and chunk
                 // is aligned. These are the same relaxed chunks as clear_bytes.

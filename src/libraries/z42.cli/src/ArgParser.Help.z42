@@ -4,6 +4,8 @@ using Std.Text;
 /// `ArgParser` 的 partial 碎片 —— 帮助文本渲染（USAGE / FLAGS / OPTIONS / ARGS）。
 public partial class ArgParser {
 
+    internal const string HelpFlagLine = "    -h, --help    Print this help and exit\n";
+
     // ── HelpText ─────────────────────────────────────────────────────────
 
     /// 生成 USAGE / FLAGS / OPTIONS / ARGS 四段帮助文本。
@@ -15,7 +17,8 @@ public partial class ArgParser {
             sb.Append(this._description);
         }
         sb.Append("\n\n");
-        sb.Append(this._UsageLine());
+        sb.Append("USAGE:\n    ");
+        sb.Append(this.UsageSynopsis(this._programName, false));
         sb.Append("\n\n");
         sb.Append(this.OptionsHelp());
         this._AppendArgsSection(sb);
@@ -23,11 +26,14 @@ public partial class ArgParser {
     }
 
     // USAGE 段：prog [OPTIONS] <必填> [可选] [变长...]。
-    private string _UsageLine() {
+    internal string UsageSynopsis(string programName, bool defaultAction) {
         StringBuilder sb = new StringBuilder();
-        sb.Append("USAGE:\n    ");
-        sb.Append(this._programName);
+        sb.Append(programName);
         sb.Append(" [OPTIONS]");
+        // A default action needs an option-like token to enter its parser.
+        if (defaultAction && (this._positionalCount > 0 || (this._hasVariadic && !this._variadicPassthrough))) {
+            sb.Append(" --");
+        }
         int p = 0;
         while (p < this._positionalCount) {
             if (this._positionalOptional[p]) {
@@ -42,9 +48,8 @@ public partial class ArgParser {
             p = p + 1;
         }
         if (this._hasVariadic) {
-            sb.Append(" [");
-            sb.Append(this._variadicName);
-            sb.Append("...]");
+            sb.Append(" ");
+            this._AppendVariadicLabel(sb);
         }
         return sb.ToString();
     }
@@ -53,10 +58,12 @@ public partial class ArgParser {
     ///
     /// `HelpText` 复用，
     /// 也供 `SubcommandRouter` 的 GLOBAL OPTIONS 段直接展示。
-    public string OptionsHelp() {
+    public string OptionsHelp() { return this.OptionsHelp(true); }
+
+    internal string OptionsHelp(bool includeHelp) {
         StringBuilder sb = new StringBuilder();
         // Flags
-        if (this._flagCount > 0) {
+        if (this._flagCount > 0 || includeHelp) {
             sb.Append("FLAGS:\n");
             int i = 0;
             while (i < this._flagCount) {
@@ -74,9 +81,8 @@ public partial class ArgParser {
                 sb.Append("\n");
                 i = i + 1;
             }
-            sb.Append("    -h, --help    Print this help and exit\n\n");
-        } else {
-            sb.Append("FLAGS:\n    -h, --help    Print this help and exit\n\n");
+            if (includeHelp) { sb.Append(ArgParser.HelpFlagLine); }
+            sb.Append("\n");
         }
         // Options
         if (this._optionCount > 0) {
@@ -129,11 +135,17 @@ public partial class ArgParser {
             i = i + 1;
         }
         if (this._hasVariadic) {
-            sb.Append("    [");
-            sb.Append(this._variadicName);
-            sb.Append("...]    ");
+            sb.Append("    ");
+            this._AppendVariadicLabel(sb);
+            sb.Append("    ");
             sb.Append(this._variadicHelp);
             sb.Append("\n");
         }
+    }
+
+    private void _AppendVariadicLabel(StringBuilder sb) {
+        sb.Append(this._variadicRequired ? "<" : "[");
+        sb.Append(this._variadicName);
+        sb.Append(this._variadicRequired ? "...>" : "...]");
     }
 }

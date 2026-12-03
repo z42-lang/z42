@@ -10,8 +10,8 @@ z42 VM 内部模块的微基准。用 [criterion](https://bheisler.github.io/cri
 
 | 文件 | 内容 |
 |------|------|
-| `smoke_bench.rs` | criterion 框架 sanity check（纯 Rust 基线） |
 | `gc_cycle_bench.rs` | GC 环回收：`cycle_heavy_100`（大量小环）/ `shallow_tree_1k`（纯 mark）/ `large_array_10k`（大数组 mark） |
+| `gc_handles_bench.rs` | 稀疏和密集强句柄的根枚举与整堆回收，以及强弱句柄分配和释放 |
 | `gc_soft_cap_bench.rs` | 批量分配后的 full GC 停顿及软上限下的堆占用 |
 
 ## 运行
@@ -20,6 +20,7 @@ z42 VM 内部模块的微基准。用 [criterion](https://bheisler.github.io/cri
 xtask bench vm                       # Cargo 清单声明的 Criterion targets
 xtask bench vm --quick               # 快速模式
 xtask bench vm --base <base-tree>     # 同 runner 的 base/head 对比
+xtask check bench-vm                 # 用小型 Cargo 夹具验证构建、参数和退出码传播
 ```
 
 ## 结果位置

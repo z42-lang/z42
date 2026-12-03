@@ -1,0 +1,118 @@
+namespace Z42CliCollectionValidationTests;
+
+using Std.Cli;
+using Std.Harness;
+
+class Collect : Command {
+    [Option(shortName: "t", alias: new string[]{ "label" }, required: true,
+        choices: new string[]{ "stable", "preview" })]
+    public string[] Tag = new string[0];
+
+    public CliArgument<string[]> Target;
+
+    public Collect() : base("collect", "") {
+        this.Target = this.AddArgument<string[]>("target", new string[0], required: true,
+            choices: new string[]{ "web", "native", "--local" });
+    }
+}
+
+[Test]
+void test_missing_required_repeatable_option() {
+    var command = new Collect();
+    string error = "";
+    try { command.Resolve(new string[]{ "web" }); }
+    catch (CliException e) { error = e.Message; }
+    Assert.Equal("required option '--tag' missing", error);
+}
+
+[Test]
+void test_missing_required_variadic_argument() {
+    var command = new Collect();
+    string error = "";
+    try { command.Resolve(new string[]{ "--tag", "stable" }); }
+    catch (CliException e) { error = e.Message; }
+    Assert.Equal("missing positional argument: 'target'", error);
+}
+
+[Test]
+void test_help_describes_required_collections() {
+    var command = new Collect();
+    var help = command.Resolve(new string[]{ "--help" });
+    Assert.True(help.IsHelp());
+    Assert.True(help.HelpText().Contains("<target...>"));
+    Assert.True(help.HelpText().Contains("(repeatable, required)"));
+}
+
+[Test]
+void test_collection_values_preserve_order_and_aliases() {
+    var command = new Collect();
+    command.Bind(command.Resolve(new string[]{
+        "--label", "preview", "web", "-tstable", "--", "--local" }));
+    Assert.Equal(2, command.Tag.Length);
+    Assert.Equal("preview", command.Tag[0]);
+    Assert.Equal("stable", command.Tag[1]);
+    Assert.Equal(2, command.Target.Value.Length);
+    Assert.Equal("web", command.Target.Value[0]);
+    Assert.Equal("--local", command.Target.Value[1]);
+    Assert.True(command.Target.IsSet);
+}
+
+[Test]
+void test_choices_check_every_repeated_option_value() {
+    var command = new Collect();
+    var parsed = command.Resolve(new string[]{ "--label", "stble", "--tag", "preview", "web" });
+    string error = "";
+    try { command.Bind(parsed); }
+    catch (CliException e) { error = e.Message; }
+    Assert.True(error.Contains("invalid value 'stble' for '--tag'"));
+    Assert.True(error.Contains("did you mean 'stable'?"));
+}
+
+[Test]
+void test_invalid_variadic_value_preserves_previous_bind() {
+    var command = new Collect();
+    command.Bind(command.Resolve(new string[]{ "--tag", "stable", "web" }));
+    var invalid = command.Resolve(new string[]{ "--tag", "preview", "native", "wbe" });
+    string error = "";
+    try { command.Bind(invalid); }
+    catch (CliException e) { error = e.Message; }
+    Assert.True(error.Contains("invalid value 'wbe' for <target>"));
+    Assert.Equal(1, command.Tag.Length);
+    Assert.Equal("stable", command.Tag[0]);
+    Assert.Equal(1, command.Target.Value.Length);
+    Assert.Equal("web", command.Target.Value[0]);
+    Assert.True(command.Target.IsSet);
+}
+
+class Forward : Command {
+    [Argument(required: true)] public string File = "";
+    [Argument(required: true, passthrough: true,
+        choices: new string[]{ "--", "--help" })]
+    public string[] Rest = new string[0];
+
+    public Forward() : base("forward", "") {}
+}
+
+[Test]
+void test_required_passthrough_accepts_raw_allowed_tokens() {
+    var command = new Forward();
+    string error = "";
+    try { command.Resolve(new string[]{ "script" }); }
+    catch (CliException e) { error = e.Message; }
+    Assert.Equal("missing positional argument: 'rest'", error);
+    command.Bind(command.Resolve(new string[]{ "script", "--", "--help" }));
+    Assert.Equal(2, command.Rest.Length);
+    Assert.Equal("--", command.Rest[0]);
+    Assert.Equal("--help", command.Rest[1]);
+}
+
+[Test]
+void test_required_tail_must_follow_only_required_positionals() {
+    var command = new Command("collect", "");
+    command.AddArgument<string>("first", "");
+    command.AddArgument<string[]>("rest", new string[0], required: true);
+    string error = "";
+    try { command.HelpText(); }
+    catch (CliException e) { error = e.Message; }
+    Assert.Equal("required positional 'rest' cannot follow an optional positional", error);
+}

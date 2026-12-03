@@ -55,14 +55,13 @@ int _assertCopyDoesNotWriteThroughHardLinks(string root) {
 }
 
 // Returns 0 if every cross-zpkg case passes, 1 on any failure (or setup error).
-int _testCrossZpkgImpl(string mode) {
+int _testCrossZpkgImpl(string mode, string suite, string[] act) {
     string root = _root();
     if (_assertCopyDoesNotWriteThroughHardLinks(root) != 0) { return 1; }
 
     // 在 build/ 镜像里的**拷贝**上编 / 跑，源码树零写入（`_stageFixtureTree`）。下面所有路径
     // （`_fixtureDist` / `<pkg>/libs` / expected_*.txt）都相对 testsDir。
-    if (!Directory.Exists(Path.Join(root, "src/compiler/z42c.pipeline/tests/fixtures/cross-zpkg"))) { return 0; }
-    string testsDir = _stageFixtureTree(root, "src/compiler/z42c.pipeline/tests/fixtures/cross-zpkg");
+    string testsDir = _stageFixtureTree(root, suite);
     // Toolset (_resolveToolset, shared with the multi-exe harness). With `--toolchain` active,
     // z42c.driver + stdlib + z42vm come from that `.z42` set, which ships RELEASE z42vm only →
     // compile + run both use it. On the build tree the two roles split:
@@ -78,8 +77,6 @@ int _testCrossZpkgImpl(string mode) {
     string runVm      = ts.RunVm;
     string driverZpkg = ts.DriverZpkg;
 
-    // ── Enumerate test directories ───────────────────────────────────────
-    string[] act = _enumDirsSorted(testsDir);
     if (act.Length == 0) {
         ConsoleError.WriteLine("error: no cross-zpkg fixture directories in " + testsDir);
         return 1;

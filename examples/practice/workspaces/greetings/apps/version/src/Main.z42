@@ -1,0 +1,7 @@
+namespace VersionCli;
+
+using Std.IO;
+
+void Main() {
+    Console.WriteLine("version 0.1.0");
+}

@@ -52,6 +52,7 @@ public sealed class IrGen {
     // 就是「当前是类级通道」的判据 —— `FunctionEmitter._blobStructNameT` 用它把**调用约定**的
     // 代换限定在类级通道（调用约定是两侧协议，见该处注释）。
     public StrMap SpecTypeArgs;
+    private StrMap _unionFunctionArgs;
     // 本 CU（或包的收集期）已有错误。为 true 时 `CuCompile.GenerateIfClean` **根本不调 `Generate`** ——
     // emission 只处理通过检查的程序，内部不再为「绑定器的错误恢复节点」设守卫。
     public bool HasTypeErrors;
@@ -542,6 +543,30 @@ public sealed class IrGen {
         return r;
     }
 
+    internal string NoteUnionFunctionCall(string name, BoundCall call, GenericBodySrc body, ITypeParamMap currentArgs) {
+        Z42Type[] args = new Z42Type[call.MethodTypeArgCount];
+        string key = name;
+        for (int i = 0; i < args.Length; i = i + 1) {
+            Z42Type arg = call.MethodTypeArgs[i];
+            if (currentArgs != null && !IfaceSlotKeys.IsClosed(arg)) { arg = TypeSubst.Apply(arg, currentArgs); }
+            string typeName = IfaceSlotKeys.IsClosed(arg) ? LayoutKey.Of(arg) : "";
+            if (typeName == "") {
+                this.Diags.Error(DiagnosticCodes.UnsupportedSyntax, "this union function needs concrete type arguments", call.Span);
+                return name;
+            }
+            args[i] = arg;
+            key = key + ":" + typeName;
+        }
+        if (!SpecializationGuard.CheckUnionFunctionKey(this, key, name, call.Span)) { return name; }
+        if (!this.GenericFnInsts.ContainsKey(key)) {
+            var decl = DeclFacts._unwrap(body.Raw) as MethodDecl;
+            if (this._unionFunctionArgs == null) { this._unionFunctionArgs = new StrMap(); }
+            this._unionFunctionArgs.Put(key, new NameListMap(decl.TypeParams.Names, decl.TypeParams.Count, args));
+            this.GenericFnInsts.Put(key, new StrBox(name));
+        }
+        return key;
+    }
+
     private void _emitSpecializedFreeFn(string specName, SemanticModel model, IrGenSink sink) {
         StrBox rk = this.GenericFnInsts.Get(specName) as StrBox;
         if (rk == null) { return; }
@@ -559,6 +584,8 @@ public sealed class IrGen {
         Z42ClassType owner = src.OwnerFq == "" ? null : model.Symbols.ClassesByFqn.Get(src.OwnerFq) as Z42ClassType;
 
         StrMap saved = this.SpecTypeArgs;
+        ITypeParamMap unionArgs = this._unionFunctionArgs == null ? null
+            : this._unionFunctionArgs.Get(specName) as ITypeParamMap;
         StrMap m = new StrMap();
         int i = 0;
         while (i < md.TypeParams.Count) { m.Put(md.TypeParams.Names[i], new StrBox(targs[i])); i = i + 1; }
@@ -570,7 +597,7 @@ public sealed class IrGen {
         bool isStaticMethod = isMember && Mod.Has(md.ModFlags, Mod.Static);
         bool isInstance = isMember && !isStaticMethod;
         IrFunction irf = fe.EmitFunction(specName, md, bm.GetBody(src.BodyKey), isInstance, isStaticMethod,
-                                         owner, new string[0], 0);
+                                         owner, new string[0], 0, unionArgs);
         irf.Visibility = DeclFacts._visCode(md.ModFlags, isMember ? 1 : 3);
         irf.MethodFlags = irf.MethodFlags | IrGenFacts._methodFlags(md.ModFlags);
         irf.MethodFlags = irf.MethodFlags | HandlerRegistry.MethodImplFlags(src.Raw);   // [MethodImpl]

@@ -1,6 +1,20 @@
 //! 根快照、marked-context 扫描与锁内基础遍历。
 
+use super::RcHeapInner;
 use crate::object::Value;
+
+impl RcHeapInner {
+    pub(super) fn visit_roots(&self, mut visit: impl FnMut(&Value)) {
+        self.roots.values().for_each(&mut visit);
+        self.handle_slab.for_each_strong_target(visit);
+    }
+
+    pub(super) fn copy_roots(&self) -> Vec<Value> {
+        let mut roots = Vec::with_capacity(self.roots.len());
+        self.visit_roots(|value| roots.push(*value));
+        roots
+    }
+}
 
 impl crate::gc::Heap {
     /// Root snapshot for an incremental major. Walks pinned roots +
@@ -20,13 +34,8 @@ impl crate::gc::Heap {
         // add-incremental-major-gc M1: the cycle's epoch, opened by the caller.
         let kind = self.major_mark();
         let mut count = 0usize;
-        // Pinned roots — cloned under inner.lock() to release the lock
-        // before any potential observer callbacks.
-        let roots: Vec<Value> = {
-            let i = self.inner.lock();
-            // fix-strong-handles-are-not-roots: strong handle targets are roots too.
-            i.roots.values().cloned().chain(i.handle_slab.strong_targets()).collect()
-        };
+        // Release the heap state lock before processing the root snapshot.
+        let roots = self.inner.lock().copy_roots();
         for v in roots {
             if Self::mark_if_unmarked(&v, kind) {
                 queue.push(v);
@@ -82,12 +91,7 @@ impl crate::gc::Heap {
     }
     /// The caller must hold a VM pause throughout the visit, or use a standalone heap.
     pub(crate) unsafe fn walk_diagnostic_roots(&self, visit: &mut dyn FnMut(&Value, crate::gc::walk::RootKind)) {
-        {
-            let inner = self.inner.lock();
-            for value in inner.roots.values().chain(&inner.handle_slab.strong_targets().collect::<Vec<_>>()) {
-                visit(value, crate::gc::walk::RootKind::Pinned);
-            }
-        }
+        self.for_each_root(&mut |value| visit(value, crate::gc::walk::RootKind::Pinned));
         if let Some(scan) = self.external_root_scanner.lock().as_ref() {
             // SAFETY: diagnostic walks hold the VM pause or use a standalone heap.
             unsafe { scan.visit_categorized_roots(visit); }

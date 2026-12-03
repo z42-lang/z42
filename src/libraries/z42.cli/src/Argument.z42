@@ -17,9 +17,9 @@ public class Argument {
     public object DefaultValue;
     /// 帮助说明。
     public string Help;
-    /// 允许的取值；null = 不限（enum 自动注入）。
+    /// 允许的取值；null = 不限（enum 自动注入）。数组逐项检查。
     public string[] Choices;
-    /// 必须给出（必填参数须排在可选参数之前）。
+    /// 必填参数排在可选参数之前；必填尾参至少接收一个值。
     public bool Required;
     /// 原样透传（仅 `string[]`）。
     public bool Passthrough;

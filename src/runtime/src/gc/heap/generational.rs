@@ -127,17 +127,8 @@ impl crate::gc::Heap {
     pub(super) fn mark_phase_minor(&self) -> usize {
         self.maybe_verify_cards_before_minor();
         let threshold = self.promotion_age();
-        let mut queue: Vec<Value> = Vec::new();
-
-        // Pinned roots + strong GC handles + external scanner.
-        {
-            let i = self.inner.lock();
-            queue.extend(i.roots.values().cloned());
-            // fix-strong-handles-are-not-roots: a strong handle anchors its target, so it is a
-            // root here exactly as a pinned root is. Old targets are traced-through rather than
-            // marked, same as any other old root (see the note in the BFS below).
-            queue.extend(i.handle_slab.strong_targets());
-        }
+        // Old strong targets are traced through like any other old root.
+        let mut queue = self.inner.lock().copy_roots();
         // add-incremental-major-gc M2a: a major mark's grey set and SATB records are roots for a
         // minor that runs while that mark is outstanding — otherwise a young object the barrier
         // recorded could be swept here and handed back to the marker as a dangling handle.

@@ -152,22 +152,102 @@ pub(super) fn inherited_member_type(
     make_type_from_name(ctx, &tag)
 }
 
-pub(super) fn signature_type(
-    ctx: &VmContext, tag: &str, qualified: &str, subst: Option<&MemberSubst>, shadowed: &[String],
-) -> Value {
-    if let Some(subst) = subst {
-        if subst.applies_to(qualified) {
-            if let Some(projected) = projected_member_type(ctx, tag, subst, shadowed) {
-                return projected;
+/// Resolve type expressions in the signature's assembly before consulting the
+/// executing VM. Match against the caller's keys without allocating Type wrappers.
+pub(super) struct SignatureScope<'a> {
+    ctx: &'a VmContext,
+    assembly: AssemblyId,
+    module: Option<Arc<Module>>,
+    subst: Option<&'a MemberSubst>,
+    shadowed: &'a [String],
+}
+
+impl<'a> SignatureScope<'a> {
+    pub(super) fn new(
+        ctx: &'a VmContext, assembly: AssemblyId, subst: Option<&'a MemberSubst>, shadowed: &'a [String],
+    ) -> Self {
+        Self { ctx, assembly, module: ctx.loader().assembly_module(assembly), subst, shadowed }
+    }
+
+    fn argument(&self, tag: &str) -> Option<Value> {
+        self.subst.and_then(|scope| scope.argument(tag, self.shadowed))
+    }
+
+    fn resolve(&self, tag: &str) -> Option<Arc<TypeDesc>> {
+        self.module.as_ref().and_then(|module| module.type_registry.get(tag).cloned())
+            .or_else(|| resolve_named_type(self.ctx, tag))
+    }
+
+    pub(super) fn matches(&self, tag: &str, wanted: &ReflectedTypeKey) -> bool {
+        let tag = tag.trim();
+        if let Some(argument) = self.argument(tag) {
+            return reflected_type_key(&argument).as_ref() == Some(wanted);
+        }
+        if let Some(element) = tag.strip_suffix("[]") {
+            return match wanted {
+                ReflectedTypeKey::Array(None) => element.is_empty(),
+                ReflectedTypeKey::Array(Some(key)) => !element.is_empty() && self.matches(element, key),
+                _ => false,
+            };
+        }
+        if let Some((name, args)) = generic_expression(tag) {
+            let ReflectedTypeKey::Constructed { definition, arguments } = wanted else { return false };
+            let tags = split_generic_args(args);
+            return tags.len() == arguments.len()
+                && self.matches_declaration(name, definition)
+                && tags.iter().zip(arguments.iter()).all(|(tag, key)| self.matches(tag, key));
+        }
+        self.matches_declaration(tag, wanted)
+    }
+
+    fn matches_declaration(&self, tag: &str, wanted: &ReflectedTypeKey) -> bool {
+        self.resolve(tag).map_or_else(
+            || matches!(wanted, ReflectedTypeKey::Symbol(name) if name.as_ref() == canonical_type_name(tag)),
+            |td| declaration_key(&td) == *wanted,
+        )
+    }
+
+    pub(super) fn materialize(&self, tag: &str) -> Value {
+        let tag = tag.trim();
+        if let Some(argument) = self.argument(tag) {
+            return argument;
+        }
+        if let Some(element) = tag.strip_suffix("[]").filter(|element| !element.is_empty()) {
+            return make_array_type(self.ctx, element, self.materialize(element));
+        }
+        if let Some((name, tags)) = generic_expression(tag) {
+            let mut roots = ProjectionRoots::new(self.ctx);
+            let arguments = split_generic_args(tags).iter()
+                .map(|tag| roots.pin(self.materialize(tag))).collect();
+            let definition = self.resolve(name);
+            let assembly = self.definition_assembly(name);
+            let base = definition.as_ref().map_or_else(|| canonical_type_name(name), |td| td.name.clone());
+            let ty = build_constructed_type(self.ctx, definition, base, arguments);
+            if assembly != AssemblyId::ROOT {
+                super::super::assemblyloadcontext::set_type_asm_id(&ty, assembly);
             }
-            // Keep the canonical spelling used by name-based substitution when
-            // this signature does not reference a constructed type argument.
-            return make_type_from_name(ctx, &crate::zpkg::index::type_names::canonical(tag));
+            return ty;
+        }
+        if let Some(td) = self.module.as_ref().and_then(|module| module.type_registry.get(tag)) {
+            let ty = make_type_object(self.ctx, td.clone());
+            super::super::assemblyloadcontext::set_type_asm_id(&ty, self.assembly);
+            return ty;
+        }
+        make_type_from_name(self.ctx, tag)
+    }
+
+    fn definition_assembly(&self, name: &str) -> AssemblyId {
+        if self.module.as_ref().is_some_and(|m| m.type_registry.contains_key(name)) {
+            self.assembly
         } else {
-            return inherited_member_type(ctx, tag, subst, shadowed);
+            AssemblyId::ROOT
         }
     }
-    make_type_from_name(ctx, tag)
+}
+
+fn generic_expression(tag: &str) -> Option<(&str, &str)> {
+    let (name, arguments) = tag.strip_suffix('>')?.split_once('<')?;
+    (!name.is_empty()).then_some((name.trim(), arguments))
 }
 
 pub(super) struct ProjectionRoots<'a> {

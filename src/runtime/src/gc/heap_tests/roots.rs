@@ -258,6 +258,33 @@ fn strong_handle_targets_are_enumerated_as_roots() {
     assert_eq!(roots, 1, "pinned roots plus strong handle targets; a weak handle is not a root");
 }
 
+#[test]
+fn reused_handle_slots_are_roots_only_while_strong() {
+    use crate::gc::types::GcHandleKind::{Strong, Weak};
+    let heap = Heap::default();
+    let array = heap.alloc_array(vec![Value::I64(42)]);
+    let slots: Vec<_> = (0..130).map(|_| heap.handle_alloc(&array, Weak)).collect();
+    let indices = [62, 63, 64, 127, 128];
+    for index in indices {
+        heap.handle_free(slots[index]);
+        assert_eq!(heap.handle_alloc(&Value::I64(index as i64), Strong), slots[index]);
+    }
+
+    let mut roots = Vec::new();
+    heap.for_each_root(&mut |value| roots.push(*value));
+    assert_eq!(roots, indices.map(|index| Value::I64(index as i64)));
+
+    heap.handle_free(slots[63]);
+    heap.handle_free(slots[63]);
+    assert_eq!(heap.handle_alloc(&array, Weak), slots[63]);
+    heap.handle_free(slots[127]);
+    roots.clear();
+    heap.for_each_root(&mut |value| roots.push(*value));
+    assert_eq!(roots, [Value::I64(62), Value::I64(64), Value::I64(128)]);
+    heap.force_collect();
+    assert!(heap.handle_target(slots[63]).is_none());
+}
+
 /// The other side of the contract: a **weak** handle must *not* anchor. Without this, "fix the
 /// strong case" could be done by anchoring every slot, which would silently break `AllocWeak`.
 #[test]
