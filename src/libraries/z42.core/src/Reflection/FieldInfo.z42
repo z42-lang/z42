@@ -24,13 +24,6 @@ public class FieldInfo : MemberInfo {
     /// 声明为 private。`protected` 字段两者皆 false（镜像 C#）。
     public bool IsPrivate;
 
-    /// 比较声明字段及其闭合声明类型。两个 null 相等。
-    public static bool operator ==(FieldInfo a, FieldInfo b) {
-        return MemberInfo.SameHandle(a, b);
-    }
-    /// 判断运行时字段身份是否不同。
-    public static bool operator !=(FieldInfo a, FieldInfo b) { return !MemberInfo.SameHandle(a, b); }
-
     /// 覆写：字段的成员种类。
     public override MemberTypes MemberType { get { return MemberTypes.Field; } }
 

@@ -32,7 +32,7 @@ class Holder {
 
 void Main() {
     Type t = typeof(Holder);
-    Attribute[] attrs = t.GetCustomAttributes();
+    Attribute[] attrs = t.GetAttributes();
     Assert.Equal(2, attrs.Length);
     Assert.True(t.HasAttribute(typeof(ExpectsAttribute<Payload>)));
     Assert.False(t.HasAttribute(typeof(ExpectsAttribute<int>)));
@@ -59,7 +59,7 @@ void Main() {
     int i = 0;
     while (i < ms.Length) { if (ms[i].Name == "Run") { run = ms[i]; } i = i + 1; }
     Assert.NotNull(run);
-    Attribute[] mattrs = run.GetCustomAttributes();
+    Attribute[] mattrs = run.GetAttributes();
     Assert.Equal(1, mattrs.Length);
     ExpectsAttribute<InvalidOperationException> me = mattrs[0] as ExpectsAttribute<InvalidOperationException>;
     Assert.NotNull(me);

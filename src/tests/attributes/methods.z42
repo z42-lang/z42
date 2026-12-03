@@ -4,7 +4,7 @@ using Std;
 using Std.Reflection;
 
 // add-attribute-reflection-methods (C3b): user attributes applied to methods,
-// reflected via MethodInfo.GetCustomAttributes() — live instances, same
+// reflected via MethodInfo.GetAttributes() — live instances, same
 // mechanism as class-level (C3a).
 
 class DocAttribute : Attribute {
@@ -46,7 +46,7 @@ void Main() {
 
     // List() has two attributes, in application order.
     MethodInfo listM = findMethod(methods, "List");
-    Attribute[] attrs = listM.GetCustomAttributes();
+    Attribute[] attrs = listM.GetAttributes();
     Assert.Equal(2, attrs.Length);
 
     DocAttribute d = (DocAttribute) listM.GetAttribute(typeof(DocAttribute));
@@ -56,14 +56,14 @@ void Main() {
 
     // Noop() has one.
     MethodInfo noopM = findMethod(methods, "Noop");
-    Assert.Equal(1, noopM.GetCustomAttributes().Length);
+    Assert.Equal(1, noopM.GetAttributes().Length);
 
     // Plain() has none; GetAttribute returns null.
     MethodInfo plainM = findMethod(methods, "Plain");
-    Assert.Equal(0, plainM.GetCustomAttributes().Length);
+    Assert.Equal(0, plainM.GetAttributes().Length);
     Assert.Null(plainM.GetAttribute(typeof(DocAttribute)));
 
     // Each query constructs its own instances.
-    Attribute[] again = listM.GetCustomAttributes();
+    Attribute[] again = listM.GetAttributes();
     Assert.False(Object.ReferenceEquals(attrs[0], again[0]));
 }

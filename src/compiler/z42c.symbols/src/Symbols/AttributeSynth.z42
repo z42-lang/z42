@@ -4,8 +4,8 @@
 //   [Route("/u", method: "POST")] class C { ... }         // 类名 RouteAttribute（D8 后缀约定）
 //     →  public Attribute __attr$cls$C$0() { return new RouteAttribute("/u", method: "POST"); }
 //
-// 并把工厂名记到 Attr.FactoryFunc。反射（GetCustomAttributes）调工厂一次并缓存——产出 live
-// attribute 实例，无需运行期 Activator/Invoke（构造全静态可知）。工厂体是普通 `new Foo(args)`，
+// 并把工厂名记到 Attr.FactoryFunc。反射查询（GetAttributes）调用工厂构造本次的活实例。
+// 工厂体是普通 `new Foo(args)`，
 // 故 TypeChecker（含命名实参重排 + 默认值，见 _adaptArgs）免费解析 ctor。
 //
 // 工厂 key 前缀（镜像 C#）：cls$<C> / mth$<C>$<M> / fld$<C>$<F> / fn$<F> / <prefix>$prm$<j>。

@@ -21,11 +21,6 @@ public class PropertyInfo : MemberInfo {
     /// 是否有公开的实例 setter。
     public bool CanWritePublicInstance;
 
-    /// 比较运行时属性身份。两个 null 相等。
-    public static bool operator ==(PropertyInfo a, PropertyInfo b) { return MemberInfo.SameHandle(a, b); }
-    /// 判断运行时属性身份是否不同。
-    public static bool operator !=(PropertyInfo a, PropertyInfo b) { return !MemberInfo.SameHandle(a, b); }
-
     /// 经 getter 从 `obj` 读出本属性值。只写属性（无 getter）抛 `Std.Exception`。
     [Native("__property_get_value")]
     public extern object GetValue(object obj);

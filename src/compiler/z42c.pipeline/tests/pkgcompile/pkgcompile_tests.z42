@@ -936,7 +936,7 @@ void test_analyzer_sees_generated_code() {
 
 // ── Assembly.GetFunctions()：自由函数可枚举、可读 attribute、可 Invoke ─────────────────
 // 这是测试 runner 改为运行期反射发现的基础路径：ModuleLoader.Load（并入、可执行）+
-// AssemblyLoadContext 投影（枚举）→ GetFunctions → GetCustomAttributes / Invoke。
+// AssemblyLoadContext 投影（枚举）→ GetFunctions → GetAttributes / Invoke。
 [Test]
 void test_assembly_get_functions_reflects_free_functions() {
     string src = "namespace FnReflectDemo;\nusing Std;\n"
@@ -1000,7 +1000,7 @@ void test_assembly_get_functions_reflects_free_functions() {
     Assert.True(holder.GetMethod("Method", rootMethod.GetParameters()[0].ParameterType) == null);
     isolated.Unload();
 
-    Attribute[] attrs = fs[0].GetCustomAttributes();
+    Attribute[] attrs = fs[0].GetAttributes();
     Assert.Equal(1, attrs.Length);
     Assert.Equal("MarkAttribute", attrs[0].GetType().Name);
     Assert.Equal(true, fs[0].IsStatic);

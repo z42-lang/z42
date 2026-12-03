@@ -44,6 +44,8 @@ public sealed class Type : MemberInfo, IEquatable {
     [Native("__type_full_name")]
     public extern string FullName { get; }
 
+    // 种子 SDK 的 TOML / JSON / YAML 包仍引用 Type 的运算符符号。
+    // 等含 Equals 迁移的 nightly 发布后移除这两条转发。
     /// 比较运行时类型身份（两侧皆 null 时相等）。
     public static bool operator ==(Type a, Type b) {
         return MemberInfo.SameHandle(a, b);
@@ -254,7 +256,4 @@ public sealed class Type : MemberInfo, IEquatable {
     /// 定义此类型的 assembly（zpkg 运行期投影，镜像 .NET Type.Assembly）。root 类型报合成 root。
     [Native("__type_assembly")]
     public extern Std.Reflection.Assembly Assembly { get; }
-
-    /// GetAttributes 的兼容入口。
-    public override Attribute[] GetCustomAttributes() { return this.GetAttributes(); }
 }

@@ -4,7 +4,7 @@ using Std;
 using Std.Reflection;
 
 // add-field-attribute-reflection: user attributes applied to fields, reflected
-// via FieldInfo.GetCustomAttributes() — live instances, same factory-thunk
+// via FieldInfo.GetAttributes() — live instances, same factory-thunk
 // mechanism as class-level (C3a) / method-level (C3b).
 
 class DocAttribute : Attribute {
@@ -46,7 +46,7 @@ void Main() {
 
     // Instance field `id` has two attributes.
     FieldInfo idF = findField(fields, "id");
-    Attribute[] attrs = idF.GetCustomAttributes();
+    Attribute[] attrs = idF.GetAttributes();
     Assert.Equal(2, attrs.Length);
     DocAttribute d = (DocAttribute) idF.GetAttribute(typeof(DocAttribute));
     Assert.Equal("the id", d.Text);
@@ -61,10 +61,10 @@ void Main() {
 
     // Plain field has none; GetAttribute returns null.
     FieldInfo plainF = findField(fields, "plain");
-    Assert.Equal(0, plainF.GetCustomAttributes().Length);
+    Assert.Equal(0, plainF.GetAttributes().Length);
     Assert.Null(plainF.GetAttribute(typeof(DocAttribute)));
 
     // Each query constructs its own instances.
-    Attribute[] again = idF.GetCustomAttributes();
+    Attribute[] again = idF.GetAttributes();
     Assert.False(Object.ReferenceEquals(attrs[0], again[0]));
 }

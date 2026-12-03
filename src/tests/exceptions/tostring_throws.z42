@@ -1,7 +1,7 @@
 // A `ToString` that throws while the VM stringifies a value — concatenation,
 // interpolation, `Console.WriteLine(obj)` — propagates its exception with its own
 // type. It used to be swallowed into an "<exception: …>" string, and the program
-// carried on. An attribute constructor that throws inside `GetCustomAttributes`
+// carried on. An attribute constructor that throws inside `GetAttributes`
 // likewise keeps its type instead of turning into a plain `Std.Exception`.
 namespace ExceptionsTest.ToStringThrows;
 
@@ -33,7 +33,7 @@ string Caught(int kind) {
         else if (kind == 2) { s = $"<{g}>"; }
         else if (kind == 3) { Console.WriteLine(g); }
         else if (kind == 4) { object o = new GrumpyPoint(); s = $"<{o}>"; }
-        else if (kind == 5) { s = typeof(Tagged).GetCustomAttributes().Length.ToString(); }
+        else if (kind == 5) { s = typeof(Tagged).GetAttributes().Length.ToString(); }
         // 结果没人读的拼接也必须真的执行：`add str` 会调 ToString，不是可删的纯计算。
         else if (kind == 6) { string unused = "a" + g; }
         else if (kind == 7) { string unused = $"<{g}>"; }

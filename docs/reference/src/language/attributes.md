@@ -104,7 +104,7 @@ void Demo() {
 | `PropertyInfo` | 同上 | 同上 | `[X] public int P { get; set; }` |
 
 `GetAttributes()` 为当次查询构造一批活实例。修改返回的数组或实例只影响当次结果。
-`GetCustomAttributes()` 是兼容入口。`GetAttribute(Type)` 按运行时类型身份匹配。
+`GetAttribute(Type)` 按运行时类型身份匹配。
 
 ```z42
 Type t = typeof(Service);

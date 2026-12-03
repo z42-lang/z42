@@ -320,7 +320,7 @@ public sealed partial class ClassDescBuilder {
                 bool fpdStatic = Mod.Has(fpd.ModFlags, Mod.Static);
                 // add-json-serde：属性 attribute（如 [JsonProperty]/[JsonIgnore]）挂到合成的背后字段
                 // `__prop_X` 的 .Attrs（复用既有 field_attributes 格式，无格式 bump）。`PropertyInfo.
-                // GetCustomAttributes` 经 __property_custom_attributes 查 `__prop_<Name>` 字段 attr。
+                // GetAttributes` 按成员 handle 查 `__prop_<Name>` 字段 attr。
                 // 计算属性（HasGetBody，无背后字段）不承载 attribute（M2 已知限制）。
                 // 属性的 `?` 同样挂在**背后字段**的 attr 块上（`add-json-serde` 建的那条路）。
                 IrAttrRef[] prAttrs = this._withNullableMark(this._attrRefs(c.Members[j]), fpd.Type);

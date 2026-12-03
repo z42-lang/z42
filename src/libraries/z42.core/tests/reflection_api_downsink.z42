@@ -1,6 +1,6 @@
 // add-array-property-reflection-api (2026-08-24): 反射 API 下沉的公开面测试。
 // 覆盖 Std.Array 的 C# 风格反射 API（静态 CreateInstance + 实例 GetValue/SetValue/.Length）
-// 与 Std.Reflection.PropertyInfo 的属性 attribute API（GetCustomAttributes / GetAttribute）。
+// 与 Std.Reflection.PropertyInfo 的属性 attribute API（GetAttributes / GetAttribute）。
 namespace Z42CoreReflApiDownsinkTests;
 
 using Std.Harness;
@@ -87,7 +87,7 @@ void test_property_getcustomattributes_computed_empty() {
     foreach (var p in t.GetProperties()) {
         if (p.Name == "Doubled") {
             // 计算属性无 backing field → 无 attribute（返回空数组，不抛）。
-            Assert.Equal(0, p.GetCustomAttributes().Length);
+            Assert.Equal(0, p.GetAttributes().Length);
         }
     }
 }
@@ -97,7 +97,7 @@ void test_property_getcustomattributes_returns_all() {
     Type t = typeof(TaggedProps);
     foreach (var p in t.GetProperties()) {
         if (p.Name == "Flag") {
-            Std.Attribute[] all = p.GetCustomAttributes();
+            Std.Attribute[] all = p.GetAttributes();
             Assert.Equal(2, all.Length);
             PropTagAttribute pt = (PropTagAttribute) p.GetAttribute(typeof(PropTagAttribute));
             Assert.Equal("multi", pt.Note);

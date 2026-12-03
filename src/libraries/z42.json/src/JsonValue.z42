@@ -288,11 +288,11 @@ public class JsonValue {
         JsonValue v = null;
         if (!this.TryGet(key, ref v)) { return false; }
         Type t = typeof(T);
-        if (t == typeof(string))    { object o = v.AsString(); value = (T)o; return true; }
-        if (t == typeof(long))      { object o = v.AsLong();   value = (T)o; return true; }
-        if (t == typeof(double))    { object o = v.AsDouble(); value = (T)o; return true; }
-        if (t == typeof(bool))      { object o = v.AsBool();   value = (T)o; return true; }
-        if (t == typeof(JsonValue)) { object o = v;            value = (T)o; return true; }
+        if (t.Equals(typeof(string)))    { object o = v.AsString(); value = (T)o; return true; }
+        if (t.Equals(typeof(long)))      { object o = v.AsLong();   value = (T)o; return true; }
+        if (t.Equals(typeof(double)))    { object o = v.AsDouble(); value = (T)o; return true; }
+        if (t.Equals(typeof(bool)))      { object o = v.AsBool();   value = (T)o; return true; }
+        if (t.Equals(typeof(JsonValue))) { object o = v;            value = (T)o; return true; }
         throw new JsonException("TryGetValue<" + t.FullName + "> is not supported — "
             + "use string / long / double / bool / JsonValue");
     }

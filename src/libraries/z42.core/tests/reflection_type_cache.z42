@@ -107,7 +107,7 @@ void test_attribute_queries_build_fresh_instances_and_root_factory_results() {
     GC.ForceCollect();
     attribute.Value = 99;
     first[1] = null;
-    Attribute[] second = t.GetCustomAttributes();
+    Attribute[] second = t.GetAttributes();
     Assert.False(Object.ReferenceEquals(first, second));
     Assert.False(Object.ReferenceEquals(attribute, second[0]));
     Assert.True(second[1] != null);

@@ -34,13 +34,13 @@ pub struct FunctionCold {
     pub type_param_constraints: Box<[ConstraintBundle]>,
     /// C3b add-attribute-reflection-methods: user attributes applied to this
     /// method / top-level function (from the zbc SIGS section). Each points at a
-    /// synthesized factory the runtime calls for `MethodInfo.GetCustomAttributes()`.
+    /// synthesized factory the runtime calls for `MethodInfo.GetAttributes()`.
     pub custom_attributes: Box<[AttributeRef]>,
     /// add-parameter-attribute-reflection (zbc 1.15): per-parameter user
     /// attributes, aligned by index with the SIGS parameter array (length ==
     /// `param_count`, including the implicit `this` slot at index 0 for instance
     /// methods, which is empty). `loader` re-indexes these by source position
-    /// (excluding `this`) for `ParameterInfo.GetCustomAttributes()`.
+    /// (excluding `this`) for `ParameterInfo.GetAttributes()`.
     pub param_attributes: Box<[Box<[AttributeRef]>]>,
     /// add-param-metadata (unify P1-d): per-param source name (SIGS
     /// `name_str_idx`), aligned by index with the SIGS parameter array (this-slot

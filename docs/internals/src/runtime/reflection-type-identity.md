@@ -92,8 +92,10 @@ attribute 实例只影响该次查询的结果。
 
 ### MemberInfo 的运行时 handle
 
-VM 向 `MemberInfo` 的单个 `long` 字段写入 handle。脚本的相等运算符和 `Equals` 比较该字段，
-`GetHashCode` 折叠其高低位。handle 在 VM 内有效。普通已链接方法从 `FnId` 取得 handle。
+VM 向 `MemberInfo` 的单个 `long` 字段写入 handle。反射子类复用 `MemberInfo` 的
+`==`、`!=`、`Equals(object)` 和 `GetHashCode()`。`Type.Equals(Type)` 将
+`IEquatable` 的强类型比较转到同一套 handle 比较逻辑。handle 在 VM 内有效。
+普通已链接方法从 `FnId` 取得 handle。
 其他成员的结构键保存在 VM 的反射索引中，托管包装被回收后重新物化会拿到原编号。
 
 字段键使用声明类型和字段行号，属性键使用声明类型和访问器声明，参数键使用宿主 handle 和位置。
@@ -102,7 +104,7 @@ VM 向 `MemberInfo` 的单个 `long` 字段写入 handle。脚本的相等运算
 TypeId 恢复 Type。成员包装持有可回收类型实参的程序集依赖，GC 卸载时沿这些依赖保留对应上下文。
 collectible context 回收时移除依赖其程序集或 TypeId 的索引项，对应编号永久退休。
 
-`MemberInfo.GetAttributes()` 通过统一的 native 入口按 handle 定位声明，再构造本次查询所需的活实例。`GetCustomAttributes()` 是兼容入口。
+`MemberInfo.GetAttributes()` 通过统一的 native 入口按 handle 定位声明，再构造本次查询所需的活实例。
 索引引用当前解析后的 zpkg 元数据行，包格式保持兼容。
 
 ### 反射构造得到与 `new` 相同的表示
