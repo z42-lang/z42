@@ -16,6 +16,15 @@ public static class Console {
     [Native("__readline")]
     public static extern string ReadLine();
 
+    /// 从进程标准输入读取至多 maxCount 个原始字节。允许短读，正数请求返回空数组表示 EOF。
+    /// @param maxCount 非负上限。零立即返回空数组，负数抛 ArgumentOutOfRangeException。
+    [Native("__console_read_bytes")]
+    public static extern byte[] ReadBytes(int maxCount);
+
+    /// 把缓冲的进程标准输出写给读取方，适用于没有行尾的交互式消息。
+    [Native("__console_flush")]
+    public static extern void Flush();
+
     /// stdout 是否连接 tty（重定向到管道或文件时 false）。
     [Native("__console_is_terminal")]
     public static extern bool IsTerminal();

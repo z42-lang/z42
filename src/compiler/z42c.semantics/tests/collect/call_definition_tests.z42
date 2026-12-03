@@ -1,0 +1,83 @@
+namespace Z42cCallDefinitionTests;
+
+using Std.Harness;
+using Z42.Core;
+using Z42.Semantics;
+using Z42.Symbols;
+using Z42.Syntax;
+
+void CheckCallDefinition(string arg, int expectedLine) {
+    string library = "class Choices {\n"
+        + "  public static int Pick(int x) { return 1; }\n"
+        + "  public static int Pick(string x) { return 2; }\n}";
+    string caller = "int Use() { return Choices.Pick(" + arg + "); }";
+    var declarations = new Parser(library, "choices.z42").ParseCompilationUnit();
+    var calls = new Parser(caller, "use.z42").ParseCompilationUnit();
+    var collector = new SymbolCollector();
+    var symbols = collector.CollectAll(new CompilationUnit[]{declarations, calls},
+        new string[]{"choices.z42", "use.z42"}, 2, null);
+    var diagnostics = new DiagnosticBag();
+    var model = new TypeChecker(diagnostics).Infer(calls, symbols);
+    Assert.Equal(false, diagnostics.HasErrors());
+    var block = model.GetBody("Use") as BoundBlock;
+    var ret = block.Stmts[0] as BoundReturn;
+    var call = ret.Value as BoundCall;
+    var method = call.OwnerCt.Methods.Get(call.MethodName) as MethodSymbol;
+    Span name = method.Decl.NameSpan;
+    Assert.Equal("choices.z42", name.File);
+    Assert.Equal(expectedLine, name.Line);
+    Assert.Equal("Pick", library.Substring(name.Start, name.End - name.Start));
+}
+
+[Test]
+void test_cross_file_overload_definition_range() {
+    CheckCallDefinition("7", 2);
+    CheckCallDefinition("\"seven\"", 3);
+}
+
+[Test]
+void test_call_sites_group_by_selected_overload_across_files() {
+    string[] files = new string[]{"choices.z42", "first.z42", "second.z42"};
+    string[] sources = new string[]{
+        "class Choices {\n  public static int Pick(int x) { return 1; }\n"
+            + "  public static int Pick(string x) { return 2; }\n}",
+        "int A() { return Choices.Pick(7); }\n"
+            + "int B() { return Choices.Pick(\"seven\"); }",
+        "// Choices.Pick(7)\nstring Text() { return \"Choices.Pick(7)\"; }\n"
+            + "int C() { return Choices.Pick(8); }"
+    };
+    var units = new CompilationUnit[files.Length];
+    for (int i = 0; i < files.Length; i++) {
+        units[i] = new Parser(sources[i], files[i]).ParseCompilationUnit();
+    }
+    var table = new SymbolCollector().CollectAll(units, files, files.Length, null);
+    var cls = units[0].Decls[0] as ClassDecl;
+    var intDecl = cls.Members[0] as MethodDecl;
+    var strDecl = cls.Members[1] as MethodDecl;
+    string intSites = "";
+    string strSites = "";
+    for (int i = 1; i < files.Length; i++) {
+        var diagnostics = new DiagnosticBag();
+        var model = new TypeChecker(diagnostics).Infer(units[i], table);
+        Assert.Equal(false, diagnostics.HasErrors());
+        for (int j = 0; j < units[i].DeclCount; j++) {
+            var fn = units[i].Decls[j] as MethodDecl;
+            var body = model.GetBody(fn.Name) as BoundBlock;
+            var ret = body.Stmts[0] as BoundReturn;
+            var call = ret.Value as BoundCall;
+            if (call == null) { continue; }
+            var method = call.OwnerCt.Methods.Get(call.MethodName) as MethodSymbol;
+            var block = fn.Body as BlockStmt;
+            var syntaxReturn = block.Stmts[0] as ReturnStmt;
+            var syntaxCall = syntaxReturn.Value as CallExpr;
+            var member = syntaxCall.Callee as MemberExpr;
+            Span site = member.NameSpan;
+            Assert.Equal("Pick", sources[i].Substring(site.Start, site.End - site.Start));
+            string location = site.File + "#" + site.Line.ToString() + " ";
+            if (Object.ReferenceEquals(method.Decl, intDecl)) { intSites += location; }
+            if (Object.ReferenceEquals(method.Decl, strDecl)) { strSites += location; }
+        }
+    }
+    Assert.Equal("first.z42#1 second.z42#3 ", intSites);
+    Assert.Equal("first.z42#2 ", strSites);
+}

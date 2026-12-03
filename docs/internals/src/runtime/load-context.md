@@ -9,7 +9,7 @@
 
 上下文身份、关联表与回收适配归 Loader。VM 装配时把 Loader 提供的回收服务交给堆。
 标记完成后，GC 将已标记对象交给本轮快照观察；完整清扫或增量 major 的最后一个清扫切片完成后，
-才调用快照回收未保留的 Unloading 上下文。快照及提供方只保存 `Weak<VmCore>`，避免堆与 VM 形成强引用环。
+才调用快照回收标记完成时已进入 Unloading 且未被保留的上下文。快照及提供方只持有注册表的弱引用。
 
 ## 为什么需要
 
@@ -111,7 +111,8 @@ Active ──Unload()──▶ Unloading ──(GC 判定无引用)──▶ Rec
    - **反射对象**：`obj.native` 为 `TypeHandle`/`AssemblyHandle`/`LoadContextHandle` 指向 collectible
      （`typeof(collectibleType)` 的 `Std.Type` 其 `type_desc` 在 root，但 native 句柄钉住 collectible——
      只看 `type_desc` 会漏，提前 free 仍被引用的 arena；这条是正确性关键）。
-3. **reclaim**（sweep 后，STW 内）：`Unloading` 且不在 `live_contexts` 的 context → `drop` 其
+3. **reclaim**（sweep 后，STW 内）：从标记完成时的 `Unloading` 快照中回收不在 `live_contexts` 的 context，
+   清扫切片之间进入 `Unloading` 的 context 由下轮 major 判定。回收时 `drop` 其
    `AssemblyEntry.module`（`Arc<TypeDesc>`/functions/串池 refcount 归零 → **确定性 free**）+ 清反查表 +
    标 `Reclaimed`。回收只在**精确 gate**（无引用）时发生，故 drop 即能全放。
 

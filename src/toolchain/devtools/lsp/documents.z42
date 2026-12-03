@@ -1,0 +1,49 @@
+namespace Z42Devtools;
+
+using Std.Collections;
+using Std.Json;
+
+internal sealed class LspDocuments {
+    private Dictionary<string, long> _versions = new Dictionary<string, long>();
+
+    public void Handle(string method, JsonValue args) {
+        JsonValue doc = null;
+        JsonValue uriValue = null;
+        if (!args.TryGet("textDocument", ref doc) || !doc.TryGet("uri", ref uriValue)
+            || !uriValue.IsString()) { return; }
+        string uri = uriValue.AsString();
+        if (method == "textDocument/didClose") {
+            if (this._versions.Remove(uri)) { this.Publish(uri, null, JsonValue.OfArray()); }
+            return;
+        }
+        JsonValue version = null;
+        if (!doc.TryGet("version", ref version) || !version.IsLong()) { return; }
+        JsonValue text = null;
+        if (method == "textDocument/didOpen") {
+            if (this._versions.ContainsKey(uri) || !doc.TryGet("text", ref text) || !text.IsString()) { return; }
+        } else if (method == "textDocument/didChange") {
+            if (!this._versions.ContainsKey(uri) || version.AsLong() <= this._versions.Get(uri)) { return; }
+            JsonValue changes = null;
+            if (!args.TryGet("contentChanges", ref changes) || !changes.IsArray() || changes.Length() == 0) { return; }
+            for (int i = 0; i < changes.Length(); i++) {
+                var change = changes.At(i);
+                if (change.ContainsKey("range") || !change.TryGet("text", ref text) || !text.IsString()) { return; }
+            }
+        } else { return; }
+        var diagnostics = SyntaxDiagnostics.Collect(text.AsString(), uri);
+        this._versions.Set(uri, version.AsLong());
+        this.Publish(uri, version, diagnostics);
+    }
+
+    private void Publish(string uri, JsonValue version, JsonValue diagnostics) {
+        var args = JsonValue.OfObject();
+        args.Set("uri", JsonValue.OfString(uri));
+        if (version != null) { args.Set("version", version); }
+        args.Set("diagnostics", diagnostics);
+        var msg = JsonValue.OfObject();
+        msg.Set("jsonrpc", JsonValue.OfString("2.0"));
+        msg.Set("method", JsonValue.OfString("textDocument/publishDiagnostics"));
+        msg.Set("params", args);
+        LspTransport.Send(JsonValue.Stringify(msg));
+    }
+}

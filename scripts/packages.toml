@@ -78,7 +78,7 @@ project = "src/toolchain/builder/core/z42.builder.z42.toml"
 
 [component.z42d]
 kind = "apphost"
-project = "src/toolchain/devtools/core/z42.devtools.z42.toml"
+project = "src/toolchain/devtools/z42.devtools.z42.toml"
 # → bin/z42d + programs/z42d/z42.devtools.zpkg
 
 [component.z42i]

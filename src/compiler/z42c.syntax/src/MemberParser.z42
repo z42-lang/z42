@@ -71,7 +71,9 @@ public sealed class MemberParser {
             && this._p._peekAt(1).Kind == TokenKind.LParen) {
             string cname = this._p._peek().Text;
             this._p._advance();
-            return this._parseMethodTail(mods, false, true, this._p._typeP._emptyType(), cname, this._p._typeP._emptyTypeParams(), sp);
+            var ctor = this._parseMethodTail(mods, false, true, this._p._typeP._emptyType(), cname, this._p._typeP._emptyTypeParams(), sp) as MethodDecl;
+            ctor.NameSpan = sp;
+            return ctor;
         }
         // add-user-conversions：用户自定义转换 `public static implicit operator Target(Source s)` /
         // `explicit operator ...` → 方法名 op_Implicit / op_Explicit（镜像 C#）。须先于 _parseType 拦截，
@@ -94,7 +96,8 @@ public sealed class MemberParser {
         if (this._p._peek().Kind == TokenKind.Operator) {
             return this._parseOperator(mods, type, sp, isClass);
         }
-        string name = this._p._peek().Text;
+        Token nameToken = this._p._peek();
+        string name = nameToken.Text;
         if (this._p._peek().Kind == TokenKind.Identifier) { this._p._advance(); }
         else if (this._isWordKeyword(this._p._peek().Kind)) {
             // 同参数名位置的关键字恢复（见 _parseParamList）：报准 + 消费防脱轨。
@@ -110,7 +113,9 @@ public sealed class MemberParser {
         // 泛型方法 `T Make<T>(...)`：成员名后的 `<` 必为类型形参（字段不会有 `<`）。
         TypeParamList mTypeParams = this._p._typeP._parseTypeParams();
         if (this._p._peek().Kind == TokenKind.LParen) {
-            return this._parseMethodTail(mods, false, false, type, name, mTypeParams, sp);
+            var method = this._parseMethodTail(mods, false, false, type, name, mTypeParams, sp) as MethodDecl;
+            if (nameToken.Kind == TokenKind.Identifier) { method.NameSpan = nameToken.Span; }
+            return method;
         }
         if (this._p._peek().Kind == TokenKind.LBrace) {
             return this._parseProperty(mods, type, name, sp);

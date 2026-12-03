@@ -8,7 +8,7 @@
 // (越界 → `IndexOutOfRangeException`,负长度/负下标 → `ArgumentOutOfRangeException`)。
 
 use crate::corelib::core::convert::box_prim_to_heap;
-use crate::corelib::core::reflection::read_obj_slot;
+use crate::corelib::core::reflection::type_full_name;
 use crate::object::ArrRef;
 use crate::object::{default_value_for, ArrayObj};
 use crate::object::Value;
@@ -57,7 +57,7 @@ fn int_wrapper_fqn(tag: &str) -> Option<&'static str> {
 
 /// Read the fully qualified element-type name from a reflective `Std.Type`.
 fn type_name_of(v: &Value) -> Option<String> {
-    match read_obj_slot(v, "__fullName") {
+    match type_full_name(v) {
         Value::Str(name) => Some(name.to_string()),
         _ => None,
     }

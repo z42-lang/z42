@@ -1,6 +1,6 @@
 // z42d CLI 路由 —— Std.Cli 嵌套 router（对照 builder_cli.z42 / launcher_cli.z42）。
 //
-// 已实现：doc / symbolicate / install。fmt / dbg / prof / lint 只登记了命令面，dispatch 打 "planned"。
+// 已实现：doc / symbolicate / install / lsp / query diagnostics。
 namespace Z42Devtools;
 
 using Std.IO;
@@ -30,6 +30,9 @@ int _runDevtools(string[] argv) {
 
 SubcommandRouter _devtoolsRoot() {
     SubcommandRouter root = new SubcommandRouter("z42d", "z42 developer toolchain");
+    root.Add("lsp", "start the language server over stdio",
+        new ArgParser("z42d lsp", "start the language server over stdio"));
+    root.AddRouter("query", "query source code as JSON", QueryCommand.Commands());
 
     // fmt — code formatter（planned）。
     ArgParser fmt = new ArgParser("z42d fmt", "format z42 source (planned)");
@@ -91,6 +94,8 @@ int _dispatchDevtools(CommandResolution res) {
     string[] p = res.Path();
     if (p.Length == 0) { return 0; }
     string top = p[0];
+    if (top == "lsp") { return new LspSession().Run(); }
+    if (top == "query") { return QueryCommand.Run(res.Result()); }
     // symbolicate — first real z42d subcommand (add-offline-symbolication).
     if (top == "symbolicate") {
         ParseResult pr = res.Result();

@@ -68,7 +68,7 @@ impl ContextReclaimSnapshot for ContextSnapshot {
     }
     fn reclaim(self: Box<Self>) {
         if let Some(registry) = self.registry.upgrade() {
-            let (_, assemblies, types) = registry.lock().reclaim(&self.live);
+            let (_, assemblies, types) = registry.lock().reclaim(&self.associations, &self.live);
             (self.on_reclaim)(&assemblies, &types);
         }
     }

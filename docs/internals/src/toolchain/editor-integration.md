@@ -1,30 +1,54 @@
-# 编辑器集成（VSCode 语法高亮）
+# 编辑器集成与语法诊断
 
 > 代码：
-> `src/toolchain/devtools/vscode/`（扩展资产）、
+> `src/toolchain/devtools/editors/vscode/`（扩展资产）、`src/toolchain/devtools/lsp/transport.z42`、
+> `src/toolchain/devtools/lsp/session.z42`（语言服务器传输与会话）、
 > `scripts/src/setup/vscode.z42`（生成器 + 门禁检查）、
 > `src/compiler/z42c.syntax/src/Lexer.z42`（关键字 SoT）、
 > Main.z42（`Main`）（`--dump-keywords` 路由）、
 > `scripts/src/test/gate.z42`（gate 挂接）。
 
-z42 在 VSCode 里的全部语言支持 = **一份声明式 TextMate grammar**，零 node / 零编译依赖，
-没有 LSP、没有 `.vsix`。本页写这份 grammar 是**怎么生成出来的**、关键字凭什么不漂移、
-装在哪以及为什么。加关键字被 GREEN gate 拦住时、或要把语义级能力接上来时读它。
+SDK 的诊断引擎可由一次性 CLI 查询或持续运行的 LSP 会话调用。VS Code 扩展连接 LSP，并用 TextMate grammar 提供语法高亮。
 
-## 1. 能力面（先划清边界）
+## 客户端共用的接口
+
+`src/toolchain/devtools/core/` 接受源码快照与来源名称，复用编译器的解析结果，生成统一的诊断码、严重级别和零基 UTF-16 区间。解析所需的源文本由调用者提供。CLI 在 `cli/` 负责文件、标准输入、JSON 输出与退出码。LSP 在 `lsp/` 负责文档 URI、版本、会话生命周期与通知。两条入口对同一段源码返回相同的诊断数组。
+
+| 调用方 | 接入方式 | 宿主封装与交付状态 |
+|---|---|---|
+| 模型或脚本 | `z42d query diagnostics --stdin [path]` 或文件路径 | SDK 已提供。调用者读取 stdout 上的一份 JSON，也可使用 `z42d doc <名称> --json` 查已有符号 |
+| VS Code | `z42d lsp` | 已实现。扩展注册文件类型和设置，启动服务，把通知映射到诊断面板 |
+| Visual Studio | `z42d lsp` | 规划为独立 VSIX，注册 `.z42` 文档类型，用 Visual Studio 的 LSP 客户端连接 SDK，并在 Windows 实机验收。[Microsoft LSP 扩展](https://learn.microsoft.com/en-us/visualstudio/extensibility/adding-an-lsp-extension) |
+| IntelliJ IDEA | `z42d lsp` | 规划为独立 IntelliJ Platform 插件，按目标 IDE 版本声明平台 LSP 依赖，注册文件类型与服务启动方式。[IntelliJ Platform LSP](https://plugins.jetbrains.com/docs/intellij/language-server-protocol.html) |
+| Xcode | 优先验证当前缓冲区的一次性 JSON 查询 | 规划从 XcodeKit 编辑器命令取得未保存文本。先在 macOS 验证签名、沙箱下与本机 SDK 的通信及结果呈现，再确定可发布的功能。原生实时诊断和工作区导航分别验收。[Apple XcodeKit](https://developer.apple.com/documentation/xcodekit/creating-a-source-editor-extension) |
+| Chrome（可选） | 浏览器扩展经 Native Messaging 转发一次性 JSON 查询 | 网页内出现具体需求后接入。扩展把用户选中的源码交给单独注册的本机桥接程序，由它调用 `z42d query diagnostics --stdin` 并返回结果。桥接程序只接受扩展 ID 和已定义的查询，封装 Chrome 的消息帧。[Chrome Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) |
+
+各插件位于仓库的 `src/toolchain/devtools/editors/<宿主>/`，分别维护清单、用户设置、SDK 定位、界面映射、宿主测试及发布流程。SDK 只打包已交付的插件产物。插件交付后，统一用 `z42d install <宿主>` 安装当前 SDK 对应的版本。当前 `vscode` 将 SDK 自带资产安装到用户扩展目录，再运行同一命令即可更新。新增目标按真实可安装的产物登记，在干净的宿主环境验证首次安装、重复安装与升级。Visual Studio 使用 VSIX，IntelliJ 使用插件 ZIP，Xcode 使用带扩展的签名应用，Chrome 还需要部署本机桥接并完成浏览器授权。每个目标负责调用宿主支持的安装机制和提示所需的确认。
+
+不同 IDE 可以使用各自的 LSP 客户端库。它们从 `initialize` 返回的能力表启用功能，处理未保存文档并丢弃过期结果。
+
+添加按光标跳转定义或查找引用时，先在共享分析层按编译器的符号绑定实现查询，统一项目范围、未保存文档的优先级、位置编码与结果顺序。CLI 适配为一次性 JSON 查询，LSP 适配为标准的 `textDocument/definition` 或 `textDocument/references`。两条入口使用同一组多文件样例核对结果。各插件只需验证宿主能正确打开目标文件、定位或显示引用列表。
+
+## 1. SDK 与 VS Code 已实现的能力
 
 | 能力 | 有没有 | 来自 |
 |---|:-:|---|
 | 语法高亮（注释 / 字符串四形态 / 数字 / 关键字六组 / 属性 / 运算符 / 类型名 / 函数调用） | ✅ | `syntaxes/z42.tmLanguage.json` |
 | 括号匹配、自动闭合、包围对、注释切换、折叠标记、缩进规则 | ✅ | `language-configuration.json` |
-| 诊断 / 跳转 / hover / 重命名 / 语义着色 | ❌ | 需要 LSP server——不存在 |
-| `.vsix` 打包 | ❌ | 需要 vsce/node，仓库不引 node 构建链 |
+| 词法与语法诊断 | ✅ | `z42d query diagnostics` 与 `z42d lsp` 共用 `SyntaxDiagnostics.Collect` |
+| 包级类型检查 / 跳转 / 查找引用 / hover / 重命名 / 语义着色 | ❌ | 后续语义分析与导航工作 |
+| VS Code 独立扩展包 | ✅ | 发布维护者用官方 `vsce package --no-dependencies` 生成通用 VSIX |
 
-`src/toolchain/devtools/` 下的 muxer `z42d` 目前只有 `symbolicate` 一个子命令落地，**没有 `lsp` 子命令**。
-接 LSP 时的形态是既定的：server 作为 `z42d` 的一个子命令调 z42c 的语法/语义 API（对照 `dbg` 与 DAP 的
-「前端 + 协议适配」模式），本扩展升级为 LSP client 宿主，届时才引入 TypeScript 构建链。
+`z42d lsp` 通过标准输入输出承载 JSON-RPC。传输层保留短读剩余的字节，按
+`Content-Length` 收齐正文后解码 UTF-8，写回复后立即刷新 stdout。会话层负责
+`initialize`、`shutdown` 与 `exit`。客户端可从初始化结果的能力表判断可用功能。
 
-扩展本身是**纯声明资产**（`package.json` 无 `main`），所以它不进 `z42d` muxer——它不是 CLI 工具。
+包内静态方法调用可从绑定后的 `BoundCall.OwnerCt` 与 `MethodName` 找到重载对应的
+`MethodSymbol.Decl`。解析器在具名方法声明上保存 `NameSpan`，提供目标文件及标识符区间。
+在同一包的符号表中，指向同一重载的调用共享声明对象。调用端的 `MemberExpr.NameSpan`
+给出成员名的位置，便于按绑定结果归集跨文件调用点。
+
+诊断引擎解析调用者传入的完整源文本。LSP 按 URI 跟踪打开的版本，在打开和全文变更时发布诊断，关闭时清空。解析器的标量偏移在输出边界转换为零基 UTF-16 区间。扩展在可信工作区运行 SDK 进程，只显示与当前文档版本相符的结果。
 
 ## 2. 生成链：关键字只有一个来源
 
@@ -68,7 +92,7 @@ syntaxes/z42.tmLanguage.json              ← 生成产物，入库
 | 命令 | 谁用 | 做什么 |
 |---|---|---|
 | `z42d install vscode` | **SDK 用户** | 从 `<sdk>/editors/vscode/` 拷到 `~/.vscode/extensions/z42.z42-lang/`（用户级，重复执行即更新） |
-| `xtask setup vscode` | **仓库开发者** | 重新生成 grammar 写回入库路径，然后建 symlink `<repo>/.vscode/extensions/z42.z42-lang` → `src/toolchain/devtools/vscode` |
+| `xtask setup vscode` | **仓库开发者** | 重新生成 grammar 写回入库路径，然后建 symlink `<repo>/.vscode/extensions/z42.z42-lang` → `src/toolchain/devtools/editors/vscode` |
 | `xtask check vscode-syntax` | 门禁 | **in-process** 调同一个生成函数渲染到内存，与入库文件做字节 diff（分类穷尽校验顺带跑了）；产物缺失 → 提示去跑 install |
 
 **为什么两条安装路而不是一条**：SDK 里没有生成器（`--dump-keywords` 那套是编译器的调试面），
@@ -87,9 +111,9 @@ CI 的分腿 job 用 `xtask test --skip vscode` 把它挪到别的腿上。
 ## 4. 资产怎么随 SDK 走
 
 `packages.toml` 的 `[component.editor-assets]`（`kind = "editor-assets"`, `dest = "editors/"`）
-在打包时把 `src/toolchain/devtools/vscode/` 拷进 SDK 的 `editors/vscode/`。
+在打包时读取 `src/toolchain/devtools/editors/vscode/package.json` 的 `files` 字段，将列出的文件装进 SDK 的 `editors/vscode/`。独立的 VSIX 由官方打包工具读取同一清单生成。两种产物都包含插件许可、高亮和诊断客户端。
 
-⚠️ **`*.tpl.json` 不进包**——它是生成器的输入，出现在用户扩展目录里只会造成困惑。
+⚠️ 发行包仅包含扩展运行资产与说明。宿主测试留在客户端的 `tests/`，生成器输入 `*.tpl.json` 留在源码仓库。
 这条由 `xtask package sdk --verify` 里 packages.toml 自检的组件安装一层守着（`generator template NOT packaged`）。
 
 `z42d install` 定位 SDK 根用的是与 launcher 同一套优先级：
@@ -100,7 +124,7 @@ CI 的分腿 job 用 `xtask test --skip vscode` 把它挪到别的腿上。
 symlink 落 `<repo>/.vscode/extensions/z42.z42-lang`（**工作区本地扩展**），不是 `~/.vscode/extensions/`：
 
 - 随仓库走——clone 下来跑一条命令就有高亮，不污染 `~`；
-- symlink 用**相对路径**（`ln -sfn ../../src/toolchain/devtools/vscode`），仓库整体移动不破链；
+- symlink 用**相对路径**（`ln -sfn ../../src/toolchain/devtools/editors/vscode`），仓库整体移动不破链；
 - grammar 改动重载窗口即生效（源码目录就是扩展目录，没有拷贝步）；
 - 链接路径已在 `.gitignore`（`.vscode/extensions/z42.z42-lang`）。
 

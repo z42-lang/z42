@@ -17,7 +17,15 @@ void Main() {
     Holder h = new Holder();
     Holder target = new Holder();
     h.item = target;
-    Retainer[] refs = Heap.DirectReferrers(target);
+    Retainer[] refs;
+    try {
+        refs = Heap.DirectReferrers(target);
+    } catch (NotSupportedException e) {
+        // 浏览器与 iOS 静态测试宿主可省略 profiler。装配时仍验证引用图。
+        if (!Platform.IsWasm() && !Platform.IsIos()) { throw e; }
+        Assert.Throws("NotSupportedException", () => { Heap.RetainingRoots(target); });
+        return;
+    }
     bool foundHolder = false;
     int i = 0;
     while (i < refs.Length) {
