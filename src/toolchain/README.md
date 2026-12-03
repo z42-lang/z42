@@ -10,7 +10,7 @@
 |------|------|
 | [launcher/](launcher) | `z42` launcher（muxer）：原生 trampoline + `launcher.zpkg`（run / publish / export / workload / 转发 z42b·z42c·z42i）+ per-app 原生 apphost |
 | [builder/](builder) | `z42b` 构建编排器：读 `z42.toml` / `--rid` 驱动 `z42.build` 管线（compile → trim → assets → workload），launcher 分发调用（`new` / `build` / `publish` / `export` / `test` / `bench`）；兼作 stdlib / 工程 `[Test]` / `[Benchmark]` 的反射运行器 |
-| [devtools/](devtools) | `z42d` 开发者工具（muxer apphost）：已有 `symbolicate`、`install`；`fmt` / `doc` / `dbg` / `prof` / `lint` 为已登记命令面的待办 |
+| [devtools/](devtools) | `z42d` 开发者工具（muxer apphost），提供 `doc`、`symbolicate`、`install` 与 `lsp` 会话入口 |
 | [devtools/vscode/](devtools/vscode) | VSCode 语法高亮资产包 |
 | [interactive/](interactive) | `z42i` 交互式 REPL（apphost，非 muxer）：片段 → 编译 → VM 求值 → 打印 |
 | [interactive/repl/](interactive/repl) | `z42.repl`（`Std.Repl`）：REPL 终端交互层（rustyline 行编辑 + 缩进感知键位） |

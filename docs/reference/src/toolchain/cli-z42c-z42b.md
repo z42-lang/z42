@@ -16,8 +16,8 @@ SDK 的 `bin/` 下有三个可以直接敲的可执行文件：
 - **`z42b`** — 构建编排器。把「编译 → 运行 / 发布」串起来。`z42 new` / `test` / `bench`
   / `clean` 以及 `z42 publish` 的后半程转发给它。
 
-- **`z42d`** — 开发者工具。目前可用的是 `install`（装编辑器集成）与 `symbolicate`
-  （还原崩溃栈）。
+- **`z42d`** — 开发者工具，提供 `doc`（查询文档）、`install`（安装编辑器集成）、`symbolicate`
+  （还原崩溃栈）与 `lsp`（语言服务器会话）。
 
 z42c 还有一组 `--dump-*` 编译阶段转储开关，面向改编译器本身的人，不在本书范围。
 
@@ -183,6 +183,13 @@ z42b 编译为 `z42.builder.zpkg`，用户通过 launcher 到达它的命令：
 
 与 `z42c build` 的差别：z42b 只产出 packed 单产物——显式写 `pack = false` 是用法错误；`[[exe]]` 多入口不认；
 没有增量缓存。编译**警告**以 `warning:` 前缀打到 stderr。
+
+## `z42d lsp`
+
+编辑器客户端启动 SDK 中的 `bin/z42d lsp`，通过标准输入输出交换 LSP 消息。每条消息带
+`Content-Length`，单位是 JSON 正文的 UTF-8 字节数。日志写入标准错误。
+服务端响应 `initialize` 与 `shutdown`。收到 `exit` 后，已经关闭的会话退出码为 0，
+提前退出为 1。当前初始化结果中的能力表为空。
 
 ## `z42d install <target>`
 

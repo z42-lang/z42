@@ -1,14 +1,15 @@
 # 编辑器集成（VSCode 语法高亮）
 
 > 代码：
-> `src/toolchain/devtools/vscode/`（扩展资产）、
+> `src/toolchain/devtools/vscode/`（扩展资产）、`src/toolchain/devtools/core/lsp_transport.z42`、
+> `src/toolchain/devtools/core/lsp_session.z42`（语言服务器传输与会话）、
 > `scripts/src/setup/vscode.z42`（生成器 + 门禁检查）、
 > `src/compiler/z42c.syntax/src/Lexer.z42`（关键字 SoT）、
 > Main.z42（`Main`）（`--dump-keywords` 路由）、
 > `scripts/src/test/gate.z42`（gate 挂接）。
 
-z42 在 VSCode 里的全部语言支持 = **一份声明式 TextMate grammar**，零 node / 零编译依赖，
-没有 LSP、没有 `.vsix`。本页写这份 grammar 是**怎么生成出来的**、关键字凭什么不漂移、
+VSCode 扩展用声明式 TextMate grammar 提供语法高亮和编辑配置。SDK 单独提供
+LSP 会话入口，扩展尚未启动客户端。本页写这份 grammar 是**怎么生成出来的**、关键字凭什么不漂移、
 装在哪以及为什么。加关键字被 GREEN gate 拦住时、或要把语义级能力接上来时读它。
 
 ## 1. 能力面（先划清边界）
@@ -17,12 +18,17 @@ z42 在 VSCode 里的全部语言支持 = **一份声明式 TextMate grammar**�
 |---|:-:|---|
 | 语法高亮（注释 / 字符串四形态 / 数字 / 关键字六组 / 属性 / 运算符 / 类型名 / 函数调用） | ✅ | `syntaxes/z42.tmLanguage.json` |
 | 括号匹配、自动闭合、包围对、注释切换、折叠标记、缩进规则 | ✅ | `language-configuration.json` |
-| 诊断 / 跳转 / hover / 重命名 / 语义着色 | ❌ | 需要 LSP server——不存在 |
+| 诊断 / 跳转 / 查找引用 / hover / 重命名 / 语义着色 | ❌ | 尚待注册对应的 LSP 能力并接入编辑器 |
 | `.vsix` 打包 | ❌ | 需要 vsce/node，仓库不引 node 构建链 |
 
-`src/toolchain/devtools/` 下的 muxer `z42d` 目前只有 `symbolicate` 一个子命令落地，**没有 `lsp` 子命令**。
-接 LSP 时的形态是既定的：server 作为 `z42d` 的一个子命令调 z42c 的语法/语义 API（对照 `dbg` 与 DAP 的
-「前端 + 协议适配」模式），本扩展升级为 LSP client 宿主，届时才引入 TypeScript 构建链。
+`z42d lsp` 通过标准输入输出承载 JSON-RPC。传输层保留短读剩余的字节，按
+`Content-Length` 收齐正文后解码 UTF-8，写回复后立即刷新 stdout。会话层负责
+`initialize`、`shutdown` 与 `exit`。客户端可从初始化结果的能力表判断可用功能。
+
+包内静态方法调用可从绑定后的 `BoundCall.OwnerCt` 与 `MethodName` 找到重载对应的
+`MethodSymbol.Decl`。解析器在具名方法声明上保存 `NameSpan`，提供目标文件及标识符区间。
+在同一包的符号表中，指向同一重载的调用共享声明对象。调用端的 `MemberExpr.NameSpan`
+给出成员名的位置，便于按绑定结果归集跨文件调用点。
 
 扩展本身是**纯声明资产**（`package.json` 无 `main`），所以它不进 `z42d` muxer——它不是 CLI 工具。
 

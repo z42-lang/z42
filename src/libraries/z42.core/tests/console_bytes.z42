@@ -1,0 +1,10 @@
+namespace Z42ConsoleBytesTests;
+
+using Std.IO;
+using Std.Harness;
+
+[Test]
+void test_read_bytes_validates_count_before_waiting_for_input() {
+    Assert.Equal(0, Console.ReadBytes(0).Length);
+    Assert.Throws("ArgumentOutOfRangeException", () => Console.ReadBytes(-1));
+}

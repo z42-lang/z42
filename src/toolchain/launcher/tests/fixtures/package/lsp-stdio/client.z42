@@ -1,0 +1,58 @@
+using Std.IO;
+using Std.Encoding;
+using Std.Json;
+using Std.Threading;
+
+string Frame(string body) {
+    return "Content-Length: " + body.ByteLength.ToString() + "\r\n\r\n" + body;
+}
+
+JsonValue ReadReply(Stream output) {
+    string header = "";
+    while (!header.EndsWith("\r\n\r\n")) {
+        int ch = output.ReadByte();
+        if (ch < 0 || header.Length >= 256) { throw new Exception("invalid reply header"); }
+        header += ((char)ch).ToString();
+    }
+    if (!header.StartsWith("Content-Length: ")) { throw new Exception("missing reply size"); }
+    int size = Int32.Parse(header.Substring(16).Trim());
+    return JsonValue.Parse(String.FromUtf8(output.ReadExactly(size), 0, size));
+}
+
+void Exchange(ProcessHandle proc) {
+    var output = proc.GetStdoutStream();
+    string request = Frame("{\"jsonrpc\":\"2.0\",\"id\":\"中文😀\",\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}");
+    byte[] wire = Utf8.GetBytes(request);
+    for (int i = 0; i < wire.Length; i++) { proc.WriteStdin(new byte[]{wire[i]}); }
+    var reply = ReadReply(output);
+    if (reply.Get("id").AsString() != "中文😀" || !reply.Get("result").Get("capabilities").IsObject()) {
+        throw new Exception("invalid initialize result");
+    }
+    proc.WriteStdinString(Frame("{") + Frame("{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"unknown\"}"));
+    if (ReadReply(output).Get("error").Get("code").AsLong() != -32700
+        || ReadReply(output).Get("error").Get("code").AsLong() != -32601) {
+        throw new Exception("invalid error response");
+    }
+    proc.WriteStdinString(Frame("{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}")
+        + Frame("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"shutdown\"}"));
+    reply = ReadReply(output);
+    if (reply.Get("id").AsLong() != 2 || !reply.Get("result").IsNull()) { throw new Exception("invalid shutdown result"); }
+    proc.WriteStdinString(Frame("{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}"));
+    proc.CloseStdin();
+}
+
+void Main() {
+    string server = Environment.GetCommandLineArgs()[0];
+    var proc = new Process(server).Arg("lsp").Stdin(Stdio.Pipe()).Stdout(Stdio.Pipe()).Spawn();
+    // 让缺少 Flush 的回归在 CI 上表现为失败，避免读端和写端永久互等。
+    var watchdog = Timer.StartOnce(15000, () => proc.Kill());
+    try { Exchange(proc); }
+    finally { watchdog.StopAndJoin(); }
+    if (proc.Wait().ExitCode != 0) { throw new Exception("unexpected server exit code"); }
+    var incomplete = new Process(server).Arg("lsp").Stdin(Stdio.Pipe())
+        .StdinBytes(Utf8.GetBytes("Content-Length: 50\r\n\r\n{")).Timeout(15000).Run();
+    if (incomplete.ExitCode == 0 || !incomplete.Stderr.Contains("incomplete LSP body")) {
+        throw new Exception("truncated message accepted");
+    }
+    Console.WriteLine("LSP session passed");
+}

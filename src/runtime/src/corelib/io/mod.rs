@@ -132,6 +132,31 @@ pub mod typed {
         super::read_line_from(&mut std::io::stdin().lock()).map_err(BuiltinError::from)
     }
 
+    #[builtin(name = "__console_read_bytes", blocking)]
+    pub fn console_read_bytes(max_count: i64) -> Result<Vec<u8>, BuiltinError> {
+        use std::io::Read;
+        if max_count < 0 {
+            return Err(BuiltinError::ArgumentOutOfRange("maxCount must be non-negative".into()));
+        }
+        if max_count == 0 { return Ok(Vec::new()); }
+        let mut buf = vec![0; max_count.min(8192) as usize];
+        let mut input = std::io::stdin().lock();
+        let n = loop {
+            match input.read(&mut buf) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                result => break result?,
+            }
+        };
+        buf.truncate(n);
+        Ok(buf)
+    }
+
+    #[builtin(name = "__console_flush", blocking)]
+    pub fn console_flush() -> Result<(), BuiltinError> {
+        use std::io::Write;
+        std::io::stdout().flush().map_err(BuiltinError::from)
+    }
+
 }
 
 #[z42_macros::builtins]

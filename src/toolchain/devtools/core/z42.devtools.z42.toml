@@ -3,7 +3,7 @@
 # `fmt` / `doc` / `dbg` / `prof` / `lint`. Mirrors z42b (builder): one exe, one
 # router, launcher forwards `z42 fmt` → `z42d fmt`.
 #
-# Implemented: doc / symbolicate / install. fmt / dbg / prof / lint only
+# Implemented: doc / symbolicate / install / lsp. fmt / dbg / prof / lint only
 # register their command face and print "planned" until their engines land
 # (see README.md). Shipped in the SDK via packages.toml [component.z42d].
 [project]
@@ -18,7 +18,7 @@ pack    = true
 "style.fnLinesHard" = "error"
 
 [sources]
-include = ["devtools_cli.z42", "symbolicate.z42", "editor_install.z42", "doc_cmd.z42"]
+include = ["devtools_cli.z42", "symbolicate.z42", "editor_install.z42", "doc_cmd.z42", "lsp_*.z42"]
 
 [dependencies]
 "z42.package"   = { version = "0.1.0", deploy = "shared" }   # SidecarReader (.zsym) + IrLineEntry (add-offline-symbolication)（SDK 库：不复制）
