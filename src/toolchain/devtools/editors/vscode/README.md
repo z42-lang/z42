@@ -1,4 +1,4 @@
-# toolchain/devtools/vscode — VSCode z42 语言扩展
+# toolchain/devtools/editors/vscode — VSCode z42 语言扩展
 
 ## 职责
 
@@ -38,8 +38,8 @@ xtask check vscode-syntax    # 生成器一致性：关键字分类穷尽 + 入�
 从仓库根目录用已安装的 SDK 和 VS Code 运行扩展宿主测试：
 
 ```sh
-code --extensionDevelopmentPath="$PWD/src/toolchain/devtools/vscode" \
-     --extensionTestsPath="$PWD/src/toolchain/devtools/tests/vscode/diagnostics.js"
+code --extensionDevelopmentPath="$PWD/src/toolchain/devtools/editors/vscode" \
+     --extensionTestsPath="$PWD/src/toolchain/devtools/editors/vscode/tests/diagnostics.js"
 ```
 
 视觉验收：安装后打开任意 `.z42`（如 `examples/getting-started/hello-world/greet/src/Main.z42` 或 `src/tests/` 下的用例），核对注释/字符串（普通、raw `"""`、插值 `$"{}"`、
@@ -47,7 +47,7 @@ code --extensionDevelopmentPath="$PWD/src/toolchain/devtools/vscode" \
 
 ## 关联文档
 
-- 机制（SoT 生成链、分类表、安装原理）：[book 编辑器集成](../../../../docs/internals/src/toolchain/editor-integration.md)
+- 机制（SoT 生成链、分类表、安装原理）：[book 编辑器集成](../../../../../docs/internals/src/toolchain/editor-integration.md)
 
 ## 核心文件
 

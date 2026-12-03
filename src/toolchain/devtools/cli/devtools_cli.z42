@@ -32,7 +32,7 @@ SubcommandRouter _devtoolsRoot() {
     SubcommandRouter root = new SubcommandRouter("z42d", "z42 developer toolchain");
     root.Add("lsp", "start the language server over stdio",
         new ArgParser("z42d lsp", "start the language server over stdio"));
-    root.AddRouter("query", "query source code as JSON", SyntaxDiagnostics.Commands());
+    root.AddRouter("query", "query source code as JSON", QueryCommand.Commands());
 
     // fmt — code formatter（planned）。
     ArgParser fmt = new ArgParser("z42d fmt", "format z42 source (planned)");
@@ -95,7 +95,7 @@ int _dispatchDevtools(CommandResolution res) {
     if (p.Length == 0) { return 0; }
     string top = p[0];
     if (top == "lsp") { return new LspSession().Run(); }
-    if (top == "query") { return SyntaxDiagnostics.Run(res.Result()); }
+    if (top == "query") { return QueryCommand.Run(res.Result()); }
     // symbolicate — first real z42d subcommand (add-offline-symbolication).
     if (top == "symbolicate") {
         ParseResult pr = res.Result();

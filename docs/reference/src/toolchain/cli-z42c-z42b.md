@@ -5,7 +5,7 @@
 > `src/compiler/z42c.driver/src/BuildCommand.z42`（`build` 的选项解析）、
 > `src/compiler/z42c.optimization/src/OptSet.z42`（优化名表）、
 > `src/toolchain/builder/core/builder_cli.z42`（z42b 命令树）、
-> `src/toolchain/devtools/core/devtools_cli.z42`（z42d 命令树）
+> `src/toolchain/devtools/cli/devtools_cli.z42`（z42d 命令树）
 >
 > 日常用法走 [`z42` 命令面](cli-z42.md)；这几个二进制是它转发的目标，也可以直接敲。
 

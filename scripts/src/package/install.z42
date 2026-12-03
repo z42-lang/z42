@@ -182,10 +182,10 @@ int _runtimePkgFinish(string root, string pkgDir, string rid, string stepLabel, 
 int _pkgInstallEditorAssets(string root, string pkgDir) {
     string dest = Path.Join(pkgDir, "editors/vscode");
     Directory.Create(dest);
-    string src = Path.Join(root, "src/toolchain/devtools/vscode");
+    string src = Path.Join(root, "src/toolchain/devtools/editors/vscode");
     int n = 0;
     foreach (var name in Directory.Enumerate(src)) {
-        if (name.EndsWith(".tpl.json")) { continue; }
+        if (name == "tests" || name.EndsWith(".tpl.json")) { continue; }
         string from = Path.Join(src, name);
         string to = Path.Join(dest, name);
         if (Directory.Exists(from)) {

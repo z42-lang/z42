@@ -67,7 +67,7 @@ int _testPackagesConfig() {
     // z42d/z42i: apphost kind, same producer path as launcher/z42c/z42b.
     _PkgComponent z42d = _pkgcfgFindComponent(cfg, "z42d");
     _pkgAssertEq("z42d.kind", "apphost", z42d.kind);
-    _pkgAssertEq("z42d.project", "src/toolchain/devtools/core/z42.devtools.z42.toml", z42d.project);
+    _pkgAssertEq("z42d.project", "src/toolchain/devtools/z42.devtools.z42.toml", z42d.project);
     _PkgComponent z42i = _pkgcfgFindComponent(cfg, "z42i");
     _pkgAssertEq("z42i.kind", "apphost", z42i.kind);
     _pkgAssertEq("z42i.project", "src/toolchain/interactive/core/z42.interactive.z42.toml", z42i.project);

@@ -4,13 +4,13 @@ using Std.Collections;
 using Std.Json;
 using Z42.Core;
 
-// Lexer Span.Start/End 按 Unicode 标量计数。LSP 的行内列默认按 UTF-16 代码单元计数。
-internal sealed class LspPositions {
+// Lexer Span.Start/End 按 Unicode 标量计数。CLI 和 LSP 的行内列按 UTF-16 代码单元计数。
+internal sealed class SourcePositions {
     private char[] _chars;
     private List<int> _starts = new List<int>();
     private List<int> _wide = new List<int>();
 
-    public LspPositions(string source) {
+    public SourcePositions(string source) {
         this._chars = source.ToCharArray();
         this._starts.Add(0);
         for (int i = 0; i < this._chars.Length; i++) {
@@ -35,9 +35,9 @@ internal sealed class LspPositions {
         offset = Math.Max(0, Math.Min(offset, this._chars.Length));
         if (offset > 0 && offset < this._chars.Length && this._chars[offset] == '\n'
             && this._chars[offset - 1] == '\r') { offset--; }
-        int line = LspPositions.Before(this._starts, offset + 1) - 1;
+        int line = SourcePositions.Before(this._starts, offset + 1) - 1;
         int start = this._starts[line];
-        int units = offset - start + LspPositions.Before(this._wide, offset) - LspPositions.Before(this._wide, start);
+        int units = offset - start + SourcePositions.Before(this._wide, offset) - SourcePositions.Before(this._wide, start);
         var pos = JsonValue.OfObject();
         pos.Set("line", JsonValue.OfLong((long)line));
         pos.Set("character", JsonValue.OfLong((long)units));

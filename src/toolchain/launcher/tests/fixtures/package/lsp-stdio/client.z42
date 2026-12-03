@@ -31,13 +31,17 @@ JsonValue Published(Stream output, string uri, int count) {
     return args;
 }
 
-void CheckDocuments(ProcessHandle proc, Stream output) {
+void CheckDocuments(ProcessHandle proc, Stream output, string source, JsonValue expected) {
     string uri = "file:///doc%20one.z42";
     string one = "{\"uri\":\"" + uri + "\",\"version\":";
-    string invalid = JsonValue.Stringify(JsonValue.OfString("namespace Demo;\r\n/* 😀 */ }"));
+    string invalid = JsonValue.Stringify(JsonValue.OfString(source));
     Notify(proc, "didOpen", "{\"textDocument\":" + one + "1,\"languageId\":\"z42\",\"text\":" + invalid + "}}");
     var initial = Published(output, uri, 1);
-    var issue = initial.Get("diagnostics").At(0);
+    var diagnostics = initial.Get("diagnostics");
+    if (JsonValue.Stringify(diagnostics) != JsonValue.Stringify(expected)) {
+        throw new Exception("CLI and LSP diagnostics disagree");
+    }
+    var issue = diagnostics.At(0);
     var start = issue.Get("range").Get("start");
     if (issue.Get("code").AsString() != "E0201" || issue.Get("severity").AsLong() != 1
         || start.Get("line").AsLong() != 1 || start.Get("character").AsLong() != 9
@@ -57,7 +61,7 @@ void CheckDocuments(ProcessHandle proc, Stream output) {
     Published(output, uri, 1);
 }
 
-void Exchange(ProcessHandle proc) {
+void Exchange(ProcessHandle proc, string source, JsonValue expected) {
     var output = proc.GetStdoutStream();
     string request = Frame("{\"jsonrpc\":\"2.0\",\"id\":\"中文😀\",\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}");
     byte[] wire = Utf8.GetBytes(request);
@@ -72,7 +76,7 @@ void Exchange(ProcessHandle proc) {
         throw new Exception("invalid error response");
     }
     proc.WriteStdinString(Frame("{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}"));
-    CheckDocuments(proc, output);
+    CheckDocuments(proc, output, source, expected);
     proc.WriteStdinString(Frame("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"shutdown\"}"));
     reply = ReadReply(output);
     if (reply.Get("id").AsLong() != 2 || !reply.Get("result").IsNull()) { throw new Exception("invalid shutdown result"); }
@@ -82,10 +86,15 @@ void Exchange(ProcessHandle proc) {
 
 void Main() {
     string server = Environment.GetCommandLineArgs()[0];
+    string source = "namespace Demo;\r\n/* 😀 */ }";
+    var query = new Process(server).Arg("query").Arg("diagnostics").Arg("--stdin").Stdin(Stdio.Pipe())
+        .StdinBytes(Utf8.GetBytes(source)).Timeout(10000).Run();
+    if (query.ExitCode != 0) { throw new Exception("diagnostics query failed: " + query.Stderr); }
+    var expected = JsonValue.Parse(query.Stdout).Get("diagnostics");
     var proc = new Process(server).Arg("lsp").Stdin(Stdio.Pipe()).Stdout(Stdio.Pipe()).Spawn();
     // 让缺少 Flush 的回归在 CI 上表现为失败，避免读端和写端永久互等。
     var watchdog = Timer.StartOnce(15000, () => proc.Kill());
-    try { Exchange(proc); }
+    try { Exchange(proc, source, expected); }
     finally { watchdog.StopAndJoin(); }
     if (proc.Wait().ExitCode != 0) { throw new Exception("unexpected server exit code"); }
     var incomplete = new Process(server).Arg("lsp").Stdin(Stdio.Pipe())
