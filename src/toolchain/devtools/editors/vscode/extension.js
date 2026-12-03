@@ -45,11 +45,13 @@ async function start(context) {
         output.appendLine(String(error));
         vscode.window.showWarningMessage('z42 diagnostics unavailable. Check z42.serverPath and the z42 output channel.');
     });
+    let capabilities;
     try {
         const info = await server.request('initialize', {
             processId: process.pid, rootUri: null, capabilities: {}
         }, 10000);
-        const sync = info.capabilities.textDocumentSync;
+        capabilities = info.capabilities;
+        const sync = capabilities.textDocumentSync;
         if (!sync || !sync.openClose || sync.change !== 1) {
             vscode.window.showWarningMessage('Update the z42 SDK to enable live diagnostics.');
             await server.stop();
@@ -69,15 +71,46 @@ async function start(context) {
             textDocument: { uri, languageId: 'z42', version: document.version, text: document.getText() }
         });
     }
+    function flush(entry) {
+        if (entry.timer === undefined) return;
+        clearTimeout(entry.timer);
+        entry.timer = undefined;
+        const document = entry.document;
+        server.notify('textDocument/didChange', {
+            textDocument: { uri: document.uri.toString(), version: document.version },
+            contentChanges: [{ text: document.getText() }]
+        });
+    }
+    async function locations(method, document, position, extra, token) {
+        if (!active || token.isCancellationRequested) return [];
+        for (const entry of open.values()) flush(entry);
+        const hits = await server.request(method, {
+            textDocument: { uri: document.uri.toString() },
+            position: { line: position.line, character: position.character }, ...extra
+        }, 60000);
+        if (token.isCancellationRequested) return [];
+        return (hits || []).map(({ uri, range: { start, end } }) =>
+            new vscode.Location(vscode.Uri.parse(uri), new vscode.Range(start.line, start.character, end.line, end.character)));
+    }
+    const selector = { language: 'z42', scheme: 'file' };
+    if (capabilities.definitionProvider) {
+        context.subscriptions.push(vscode.languages.registerDefinitionProvider(selector, {
+            provideDefinition: (doc, pos, token) => locations('textDocument/definition', doc, pos, {}, token)
+        }));
+    }
+    if (capabilities.referencesProvider) {
+        context.subscriptions.push(vscode.languages.registerReferenceProvider(selector, {
+            provideReferences: (doc, pos, context, token) =>
+                locations('textDocument/references', doc, pos, { context }, token)
+        }));
+    }
     context.subscriptions.push(vscode.workspace.onDidOpenTextDocument(didOpen),
         vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
             const uri = document.uri.toString();
             const entry = open.get(uri);
             if (!active || !entry || !contentChanges.length) return;
             clearTimeout(entry.timer);
-            entry.timer = setTimeout(() => server.notify('textDocument/didChange', {
-                textDocument: { uri, version: document.version }, contentChanges: [{ text: document.getText() }]
-            }), 150);
+            entry.timer = setTimeout(() => flush(entry), 150);
         }),
         vscode.workspace.onDidCloseTextDocument(document => {
             const uri = document.uri.toString();

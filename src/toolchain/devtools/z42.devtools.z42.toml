@@ -21,6 +21,8 @@ pack    = true
 include = ["cli/*.z42", "core/*.z42", "lsp/*.z42"]
 
 [dependencies]
+"z42c.semantics" = { version = "0.1.0", deploy = "shared" }
+"z42c.symbols"   = { version = "0.1.0", deploy = "shared" }
 "z42c.core"     = { version = "0.1.0", deploy = "shared" }
 "z42c.syntax"   = { version = "0.1.0", deploy = "shared" }
 "z42.package"   = { version = "0.1.0", deploy = "shared" }   # SidecarReader (.zsym) + IrLineEntry (add-offline-symbolication)（SDK 库：不复制）

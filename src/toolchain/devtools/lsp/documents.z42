@@ -6,6 +6,19 @@ using Std.Json;
 internal sealed class LspDocuments {
     private Dictionary<string, long> _versions = new Dictionary<string, long>();
 
+    private Dictionary<string, string> _texts = new Dictionary<string, string>();
+
+    public JsonValue Navigate(string uri, int line, int column, bool references, bool includeDeclaration) {
+        string path = SourceUri.ToPath(uri);
+        if (path.Length == 0) { return JsonValue.OfArray(); }
+        var overlays = new Dictionary<string, string>();
+        foreach (string key in this._texts.Keys()) {
+            string file = SourceUri.ToPath(key);
+            if (file.Length > 0) { overlays.Set(file, this._texts.Get(key)); }
+        }
+        return new MethodNavigation().Query(path, line, column, references, includeDeclaration, overlays);
+    }
+
     public void Handle(string method, JsonValue args) {
         JsonValue doc = null;
         JsonValue uriValue = null;
@@ -13,7 +26,7 @@ internal sealed class LspDocuments {
             || !uriValue.IsString()) { return; }
         string uri = uriValue.AsString();
         if (method == "textDocument/didClose") {
-            if (this._versions.Remove(uri)) { this.Publish(uri, null, JsonValue.OfArray()); }
+            if (this._versions.Remove(uri)) { this._texts.Remove(uri); this.Publish(uri, null, JsonValue.OfArray()); }
             return;
         }
         JsonValue version = null;
@@ -31,6 +44,7 @@ internal sealed class LspDocuments {
             }
         } else { return; }
         var diagnostics = SyntaxDiagnostics.Collect(text.AsString(), uri);
+        this._texts.Set(uri, text.AsString());
         this._versions.Set(uri, version.AsLong());
         this.Publish(uri, version, diagnostics);
     }

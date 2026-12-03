@@ -9,6 +9,11 @@ using Z42.IR;   // add-user-conversions：StrMap
 using Z42.IR.BinaryFormat;
 using Z42.Symbols;
 
+// Optional consumer of source method identities selected during binding.
+public interface IMethodCallSink {
+    void Record(Span site, Span declaration);
+}
+
 public sealed class TypeChecker {
     internal bool TrackOpenUnionBody;
     internal bool FoundOpenUnion;
@@ -224,6 +229,8 @@ public sealed class TypeChecker {
     }
 
     private static string _qual(string ns, string name) { return ns == "" ? name : ns + "." + name; }
+
+    public IMethodCallSink MethodCalls;
 
     public TypeChecker(DiagnosticBag diags) {
         this._diags = diags;

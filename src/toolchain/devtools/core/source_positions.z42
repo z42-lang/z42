@@ -44,12 +44,29 @@ internal sealed class SourcePositions {
         return pos;
     }
 
-    public JsonValue DiagnosticJson(Diagnostic d) {
+    public int Offset(int line, int character) {
+        if (line < 0 || line >= this._starts.Count || character < 0) { return -1; }
+        int offset = this._starts[line];
+        int col = 0;
+        while (col < character && offset < this._chars.Length) {
+            char c = this._chars[offset];
+            if (c == '\r' || c == '\n') { return -1; }
+            col += (int)c > 65535 ? 2 : 1;
+            offset++;
+        }
+        return col == character ? offset : -1;
+    }
+
+    public JsonValue Range(Span span) {
         var range = JsonValue.OfObject();
-        range.Set("start", this.Position(d.Span.Start));
-        range.Set("end", this.Position(d.Span.End));
+        range.Set("start", this.Position(span.Start));
+        range.Set("end", this.Position(span.End));
+        return range;
+    }
+
+    public JsonValue DiagnosticJson(Diagnostic d) {
         var item = JsonValue.OfObject();
-        item.Set("range", range);
+        item.Set("range", this.Range(d.Span));
         item.Set("severity", JsonValue.OfLong(d.IsError() ? 1 : (d.IsWarning() ? 2 : 3)));
         item.Set("code", JsonValue.OfString(d.Code));
         item.Set("source", JsonValue.OfString("z42c"));

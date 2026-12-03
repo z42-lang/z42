@@ -1,0 +1,28 @@
+namespace Z42Devtools;
+
+using Std.IO;
+using Std.Uri;
+
+internal static class SourceUri {
+    public static string FromPath(string path) {
+        string[] parts = path.Replace("\\", "/").Split("/");
+        string encoded = "";
+        for (int i = 0; i < parts.Length; i++) {
+            if (i > 0) { encoded += "/"; }
+            encoded += Uri.EncodeComponent(parts[i]);
+        }
+        return (path.StartsWith("/") ? "file://" : "file:///") + encoded;
+    }
+
+    public static string ToPath(string uri) {
+        if (!uri.StartsWith("file:")) { return ""; }
+        var u = Uri.Parse(uri);
+        if (u.HasUserInfo() || u.HasPort() || u.HasQuery() || u.HasFragment()
+            || (u.HasHost() && u.GetHost() != "localhost")) { return ""; }
+        string path = Uri.DecodeComponent(u.GetPath().Replace("+", "%2B"));
+        if (Platform.IsWindows() && path.Length >= 3 && path.CharAt(0) == '/' && path.CharAt(2) == ':') {
+            path = path.Substring(1);
+        }
+        return Path.IsRooted(path) ? Path.Normalize(path) : "";
+    }
+}
