@@ -167,6 +167,10 @@ pub(super) fn try_native_exec(_ctx: &VmContext, _func: &Function, _args: &[Value
 pub(super) fn try_osr(ctx: &VmContext, frame: &mut Frame, func: &Function, loop_header: usize)
     -> Option<Result<ExecOutcome>>
 {
+    #[cfg(feature = "debugger-hooks")]
+    if crate::components::bridge::debugger_backend(ctx).is_some() {
+        return None;
+    }
     let tier = crate::exec::current_tier(ctx)?;
     frame.back_edge_count = frame.back_edge_count.wrapping_add(1);
     if frame.back_edge_count != tier.osr_threshold { return None; }

@@ -16,6 +16,21 @@ import Foundation
 @testable import Z42VM
 
 final class Z42EmbeddedTests: XCTestCase {
+    private struct EmbeddedReport: Decodable {
+        struct Summary: Decodable {
+            let total: Int
+            let failed: Int
+        }
+
+        struct Result: Decodable {
+            let name: String
+            let status: String
+            let reason: String?
+        }
+
+        let summary: Summary
+        let results: [Result]
+    }
 
     /// Absolute path of a subdir under the bundled `embedded/` resources.
     private func embeddedDir(_ sub: String) throws -> String {
@@ -40,10 +55,14 @@ final class Z42EmbeddedTests: XCTestCase {
         )
         XCTAssertEqual(code, 0, "embedded run exited non-zero (\(code))")
 
-        let report = try String(contentsOfFile: outPath, encoding: .utf8)
-        XCTAssertTrue(
-            report.contains("\"failed\":0") || report.contains("\"failed\": 0"),
-            "embedded report reports failures:\n\(report)"
-        )
+        let data = try Data(contentsOf: URL(fileURLWithPath: outPath))
+        let report = try JSONDecoder().decode(EmbeddedReport.self, from: data)
+        XCTAssertGreaterThan(report.summary.total, 0, "embedded report contains no cases")
+        // The xcodebuild driver retains only XCTest error lines.
+        let failures = report.results.filter { $0.status == "failed" }.map { result in
+            let reason = (result.reason ?? "failed").split(whereSeparator: \.isNewline).joined(separator: " ")
+            return "\(result.name): \(reason)"
+        }.joined(separator: " | ")
+        XCTAssertEqual(report.summary.failed, 0, "embedded failures: \(failures)")
     }
 }
