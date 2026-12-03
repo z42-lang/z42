@@ -29,6 +29,8 @@ use crate::components::abi::ExecutionCoreAbi;
 use crate::exec::{Engine, JitConfig, TierApi, TierBackend};
 pub use crate::diagnostics::sampling::{HeapSnapshotWriter, ProfilerBackend, SampleBackend};
 pub use crate::gc::walk::PausedHeap;
+#[cfg(feature = "debugger-hooks")]
+pub use crate::exec::debugger::{debugger_backend, install_debugger_backend, probe_debugger, DebuggerBackend};
 static CORE_IDENTITY: u8 = 0;
 pub fn core_identity() -> *const core::ffi::c_void { core::ptr::addr_of!(CORE_IDENTITY).cast() }
 pub const CORE_ABI: ExecutionCoreAbi = ExecutionCoreAbi {
@@ -38,7 +40,8 @@ pub const CORE_ABI: ExecutionCoreAbi = ExecutionCoreAbi {
         | ((cfg!(feature = "component-loading") as u64) << 3)
         | ((cfg!(feature = "net") as u64) << 4)
         | ((cfg!(feature = "mimalloc-alloc") as u64) << 5)
-        | ((cfg!(feature = "profile-contention") as u64) << 6),
+        | ((cfg!(feature = "profile-contention") as u64) << 6)
+        | ((cfg!(feature = "debugger-hooks") as u64) << 7),
     layouts: [
         core::mem::size_of::<crate::vm::VmContext>(),
         core::mem::size_of::<crate::vm::VmCore>(),

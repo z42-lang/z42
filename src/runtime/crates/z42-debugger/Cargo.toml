@@ -6,3 +6,7 @@ publish = false
 
 [dependencies]
 z42-zpkg = { path = "../z42-zpkg" }
+
+[dev-dependencies]
+z42 = { path = "../..", default-features = false, features = ["debugger-hooks"] }
+z42-interp = { path = "../z42-interp", features = ["debugger-hooks"] }

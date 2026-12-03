@@ -106,6 +106,8 @@ pub use call::{
     outcome, stack_alloc, type_param_env,
 };
 pub mod stack;
+#[cfg(feature = "debugger-hooks")]
+pub(crate) mod debugger;
 mod engine;
 pub(crate) use engine::EngineRegistry;
 pub use engine::{Engine, JitConfig, OsrState, TierApi, TierBackend, TierTarget,
