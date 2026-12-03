@@ -1,0 +1,8 @@
+[package]
+name = "z42-debugger"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[dependencies]
+z42-zpkg = { path = "../z42-zpkg" }
