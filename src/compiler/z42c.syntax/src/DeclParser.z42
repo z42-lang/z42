@@ -303,11 +303,14 @@ public sealed partial class DeclParser {
     internal Decl _parseTopLevelFunc(string mods) {
         Span sp = this._p._peek().Span;
         TypeExpr retType = this._p._typeP._parseType();
-        string name = this._p._peek().Text;
+        Token nameToken = this._p._peek();
+        string name = nameToken.Text;
         if (this._p._peek().Kind == TokenKind.Identifier) { this._p._advance(); }
         else { this._p._errorOrIncomplete(DiagnosticCodes.ExpectedToken, "expected function name"); }
         TypeParamList typeParams = this._p._typeP._parseTypeParams();
-        return this._p._memberP._parseMethodTail(mods, true, false, retType, name, typeParams, sp);
+        var method = this._p._memberP._parseMethodTail(mods, true, false, retType, name, typeParams, sp) as MethodDecl;
+        if (nameToken.Kind == TokenKind.Identifier) { method.NameSpan = nameToken.Span; }
+        return method;
     }
 
     public bool _isVisibilityModifier(int k) {

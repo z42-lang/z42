@@ -1,0 +1,68 @@
+namespace Z42Devtools;
+
+using Std.IO;
+
+// stdin 的短读可能切在 UTF-8 标量中间，也可能一次跨过多条消息。
+internal sealed class LspTransport {
+    private byte[] _chunk = new byte[0];
+    private int _pos;
+
+    private bool Available() {
+        if (this._pos == this._chunk.Length) {
+            this._chunk = Console.ReadBytes(8192);
+            this._pos = 0;
+        }
+        return this._pos < this._chunk.Length;
+    }
+
+    public string ReadMessage() {
+        if (!this.Available()) { return null; }
+        byte[] header = new byte[8192];
+        int count = 0;
+        while (true) {
+            if (!this.Available()) { throw new IOException("incomplete LSP header"); }
+            if (count == header.Length) { throw new IOException("LSP header too large"); }
+            byte b = this._chunk[this._pos++];
+            if ((int)b > 127) { throw new IOException("non-ASCII LSP header"); }
+            header[count++] = b;
+            if (count >= 4 && header[count-4] == 13 && header[count-3] == 10
+                && header[count-2] == 13 && header[count-1] == 10) { break; }
+        }
+        int size = LspTransport.BodySize(String.FromUtf8(header, 0, count - 4));
+        byte[] body = new byte[size];
+        int used = 0;
+        while (used < size) {
+            if (!this.Available()) { throw new IOException("incomplete LSP body"); }
+            int take = Math.Min(size - used, this._chunk.Length - this._pos);
+            Array.CopyRange(this._chunk, this._pos, body, used, take);
+            this._pos += take;
+            used += take;
+        }
+        return String.FromUtf8(body, 0, size);
+    }
+
+    private static int BodySize(string header) {
+        int size = -1;
+        foreach (string line in header.Split("\r\n")) {
+            int colon = line.IndexOf(":");
+            if (colon < 1) { throw new IOException("malformed LSP header"); }
+            if (line.Substring(0, colon).ToLower() == "content-length") {
+                string value = line.Substring(colon + 1).Trim();
+                if (size >= 0 || value.Length == 0) { throw new IOException("invalid Content-Length"); }
+                size = 0;
+                foreach (char c in value.ToCharArray()) {
+                    if (c < '0' || c > '9') { throw new IOException("invalid Content-Length"); }
+                    size = size * 10 + ((int)c - (int)'0');
+                    if (size > 64 * 1024 * 1024) { throw new IOException("LSP body too large"); }
+                }
+            }
+        }
+        if (size < 0) { throw new IOException("missing Content-Length"); }
+        return size;
+    }
+
+    public static void Send(string json) {
+        Console.Write("Content-Length: " + json.ByteLength.ToString() + "\r\n\r\n" + json);
+        Console.Flush();
+    }
+}

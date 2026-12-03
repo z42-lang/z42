@@ -1,0 +1,6 @@
+desc = "SDK 的 z42d lsp 在 stdin 保持打开时回复，正确处理短读、连续消息和 UTF-8 ID"
+tags = ["launcher"]
+args = ["run", "client.z42", "--", "{sdk}/bin/z42d{exe}"]
+env = { Z42_CACHE_DIR = "{case}/cache" }
+exit = 0
+stdout_contains = ["LSP session passed"]

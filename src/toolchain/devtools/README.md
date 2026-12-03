@@ -6,6 +6,7 @@
 
 | 子命令 | 职责 |
 |--------|------|
+| `lsp` | 通过标准输入输出处理语言服务器的初始化、关闭与退出 |
 | `doc` | 按名字查符号：签名、doc 注释、`file:line`（`z42 doc` 转发到这里；引擎在 `z42.doc`）|
 | `symbolicate` | 离线还原剥离档崩溃栈（`at <fn> +0x<off>` + `.zsym` → `file:line:col`）|
 | `install` | 把 SDK 自带的编辑器集成装进用户编辑器（`z42d install vscode`）|
