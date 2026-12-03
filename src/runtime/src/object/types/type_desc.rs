@@ -134,15 +134,13 @@ pub struct TypeDescCold {
     pub type_param_constraints: Box<[crate::zpkg::ir::ConstraintBundle]>,
     /// C3 add-attribute-reflection: user attributes applied to this class
     /// (carried from the zbc TYPE section). Each is (attribute-type qualified
-    /// name, factory-func qualified name). `__type_custom_attributes` calls each
-    /// factory once and caches the resulting instances on the Type object.
+    /// name, factory-func qualified name). Reflection invokes the factories
+    /// each time live attribute instances are requested.
     pub custom_attributes: Box<[crate::zpkg::ir::AttributeRef]>,
     /// add-reflection-static-fields (zbc 1.13): the class's static fields
     /// (separate from hot `TypeDesc::fields`, the instance layout). Reflection
     /// only — surfaced by `Type.GetFields()` with `FieldInfo.IsStatic = true`.
     pub static_fields: Box<[crate::zpkg::ir::FieldDesc]>,
-    /// add-field-attribute-reflection (zbc 1.14): per-field user-attribute refs,
-    /// indexed by field name (instance + static fields with attributes).
     /// add-static-constructors：本类静态构造器的**发射函数名**（FQ），来自编译期
     /// `$Cctor` 哨兵的载荷；无静态构造器 → `None`。
     ///
@@ -150,7 +148,7 @@ pub struct TypeDescCold {
     /// [`TypeDesc::cctor_func`] 读——对没有 cctor 的类型，`cold` 多半是 `None`，
     /// 访问器直接返回 `None`，无额外代价。
     pub cctor_func: Option<Box<str>>,
-    /// `__field_custom_attributes` resolves a field's factories here.
+    /// Attribute factory references indexed by field name.
     /// Reflection only; empty for classes with no field attributes.
     pub field_attributes: Box<[(Box<str>, Box<[crate::zpkg::ir::AttributeRef]>)]>,
     /// add-reflection-get-interfaces (zbc 1.17): the interface names this class

@@ -53,14 +53,6 @@ const UNDECLARED_ALLOWLIST: &[(&str, &str)] = &[
     // / `__propertyof("<declaring FQN>.<Name>")` — same shape as `__methodof`.
     ("__fieldof",   "compiler-emitted: add-field-property-reference"),
     ("__propertyof","compiler-emitted: add-field-property-reference"),
-    // Bootstrap Core packages predate the managed handle and shared attribute entry.
-    ("__type_identity_equals", "legacy reflection native used by bootstrap Core"),
-    ("__type_identity_hash", "legacy reflection native used by bootstrap Core"),
-    ("__type_custom_attributes", "legacy reflection native used by bootstrap Core"),
-    ("__method_custom_attributes", "legacy reflection native used by bootstrap Core"),
-    ("__field_custom_attributes", "legacy reflection native used by bootstrap Core"),
-    ("__property_custom_attributes", "legacy reflection native used by bootstrap Core"),
-    ("__param_custom_attributes", "legacy reflection native used by bootstrap Core"),
     // Emitted by the compiler for a **class-level** `typeof(T)` — lowered to
     // `__class_type_arg(this, <classParamIndex>)`, reading the receiver's per-instance
     // `type_args`. Same shape as `__box_prim`/`__methodof`: the name never appears in stdlib

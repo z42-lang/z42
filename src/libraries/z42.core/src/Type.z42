@@ -44,18 +44,6 @@ public sealed class Type : MemberInfo, IEquatable {
     [Native("__type_full_name")]
     public extern string FullName { get; }
 
-    // 种子 SDK 的 TOML / JSON / YAML 包仍引用 Type 的运算符符号。
-    // 等含 Equals 迁移的 nightly 发布后移除这两条转发。
-    /// 比较运行时类型身份（两侧皆 null 时相等）。
-    public static bool operator ==(Type a, Type b) {
-        return MemberInfo.SameHandle(a, b);
-    }
-
-    /// 判断运行时类型身份是否不同。
-    public static bool operator !=(Type a, Type b) {
-        return !MemberInfo.SameHandle(a, b);
-    }
-
     /// IEquatable 的 Self 签名沿用 MemberInfo 的相等语义。
     public bool Equals(Type other) { return MemberInfo.SameHandle(this, other); }
 

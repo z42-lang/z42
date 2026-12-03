@@ -1,31 +1,8 @@
 use super::*;
 use crate::zpkg::ir::AttributeRef;
 
-// ── Attribute reflection (C3 add-attribute-reflection) ──────────────────────
-
-/// `__type_custom_attributes(typeObj) -> Std.Attribute[]` — live attribute
-/// instances for this type's user attributes, in application order.
-///
-/// Each attribute is built by invoking its compiler-synthesized factory
-/// `() => new T(args)` (a normal z42 function) via the registered engine. Attribute
-/// construction is thus fully statically known (known class, known constructor,
-/// constant args baked into the factory body) — no runtime `Activator`/`Invoke`
-/// and no generic instantiation. Re-entering the registered engine keeps each activation in its own frame.
-///
-pub fn type_custom_attributes(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
-    let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(ty));
-    match type_handle_of(ty) {
-        Some(td) if !ctx.loader().assembly_is_collectible(assembly) => {
-            call_attribute_factories(ctx, td.custom_attributes()).map_err(BuiltinError::Legacy)
-        }
-        _ => Ok(ctx.heap().alloc_array(Vec::new())),
-    }
-}
-
+/// Instantiate the user attributes of a reflected declaration in application order.
 pub fn member_attributes(ctx: &VmContext, member: &Value) -> Result<Value, BuiltinError> {
-    if reflected_type_key(member).is_some() {
-        return type_custom_attributes(ctx, member);
-    }
     with_member_attribute_refs(ctx, member, |assembly, refs| {
         let refs = if ctx.loader().assembly_is_collectible(assembly) { &[] } else { refs };
         call_attribute_factories(ctx, refs).map_err(BuiltinError::Legacy)
@@ -132,8 +109,8 @@ pub(super) fn with_member_attribute_refs<T>(
         }
         MemberKey::Parameter { owner, position } => {
             let Some(key) = index.method(*owner) else { return read(assembly, &[]) };
-            let host = read_type_slot_of(member, "__method");
-            let has_receiver = !matches!(read_type_slot_of(&host, "IsStatic"), Value::Bool(true));
+            let host = read_obj_slot(member, "__method");
+            let has_receiver = !matches!(read_obj_slot(&host, "IsStatic"), Value::Bool(true));
             with_method_attribute_refs(ctx, &key, Some(position + usize::from(has_receiver)), read)
         }
         _ => read(assembly, &[]),
@@ -178,123 +155,10 @@ fn function_attribute_refs(function: &Function, position: Option<usize>) -> &[At
     }
 }
 
-/// `__method_custom_attributes(qualified) -> Std.Attribute[]` — live attribute
-/// instances for the method with the given qualified function name. C3b: the
-/// z42 `MethodInfo` passes its hidden `__qualified` name; the builtin resolves
-/// the backing `Function` (`RuntimeLoader::resolve_function`) and calls each
-/// of its attribute factories. Same factory-call mechanism as the class path.
-pub fn method_custom_attributes(ctx: &VmContext, _this: &Value, qualified: &crate::object::string::vstr::Str) -> Result<Value, BuiltinError> {
-    let qualified = qualified.to_string();
-    let attrs: Vec<crate::zpkg::ir::AttributeRef> = ctx
-        .loader().resolve_function(&qualified)
-        .map(|f| f.as_ref().custom_attributes().to_vec())
-        .unwrap_or_default();
-    call_attribute_factories(ctx, &attrs).map_err(BuiltinError::Legacy)
-}
-
-/// `__field_custom_attributes(qualified) -> Std.Attribute[]` — live attribute
-/// instances for the field named by "<Class>.<Field>" (FieldInfo passes its
-/// hidden `__qualified`). Instance fields can be listed on a derived class,
-/// so use the declaring class's attribute table before calling each factory.
-pub fn field_custom_attributes(ctx: &VmContext, _this: &Value, qualified: &crate::object::string::vstr::Str) -> Result<Value, BuiltinError> {
-    let qualified = qualified.to_string();
-    // Split "<Class>.<Field>" at the last dot.
-    let dot = match qualified.rfind('.') {
-        Some(d) => d,
-        None => return Ok(ctx.heap().alloc_array(Vec::new())),
-    };
-    let (class, field) = (&qualified[..dot], &qualified[dot + 1..]);
-    let resolve = |name: &str| {
-        ctx.loader().resolve_type(name)
-    };
-    let mut current = resolve(class);
-    let mut seen = HashSet::new();
-    while let Some(td) = current {
-        if let Some((_, refs)) = td.field_attributes().iter().find(|(name, _)| name.as_ref() == field) {
-            return call_attribute_factories(ctx, refs).map_err(BuiltinError::Legacy);
-        }
-        let Some(base) = td.base_name.as_deref().filter(|name| *name != STD_OBJECT) else {
-            break;
-        };
-        if td.own_fields().iter().any(|slot| slot.name.as_ref() == field)
-            || td.static_fields().iter().any(|slot| slot.name == field)
-            || !seen.insert(td.name.clone())
-        {
-            break;
-        }
-        current = resolve(base);
-    }
-    Ok(ctx.heap().alloc_array(Vec::new()))
-}
-
-/// `__property_custom_attributes(qualified) -> Std.Attribute[]` — live attribute
-/// instances for the property named by "<Class>.<Property>". An auto-property desugars
-/// to a private backing field `__prop_<Property>`; the compiler (ClassDescBuilder)
-/// attaches the property's attributes to that backing field, so this looks them up in
-/// `cold.field_attributes` under the `__prop_<Property>` name (reusing the existing
-/// field-attribute format — no wire-format bump). Computed properties (no backing
-/// field) carry no attributes. add-json-serde.
-pub fn property_custom_attributes(ctx: &VmContext, _this: &Value, qualified: &crate::object::string::vstr::Str) -> Result<Value, BuiltinError> {
-    let qualified = qualified.to_string();
-    // Accept the accessor-qualified name "<Class>.get_<Prop>" / "<Class>.set_<Prop>"
-    // (z42 JsonReflect passes PropertyInfo.__getterQualified directly — avoids z42-side
-    // string manipulation on the cross-package field). Split at the last dot, strip the
-    // get_/set_ accessor prefix → the property name → its backing field `__prop_<Prop>`.
-    let dot = match qualified.rfind('.') {
-        Some(d) => d,
-        None => return Ok(ctx.heap().alloc_array(Vec::new())),
-    };
-    let class = &qualified[..dot];
-    let accessor = &qualified[dot + 1..];
-    let prop = accessor
-        .strip_prefix("get_")
-        .or_else(|| accessor.strip_prefix("set_"))
-        .unwrap_or(accessor);
-    let backing = format!("__prop_{prop}");
-    let td = ctx.loader().resolve_type(class);
-    let attrs: Vec<crate::zpkg::ir::AttributeRef> = td
-        .as_ref()
-        .map(|td| {
-            td.field_attributes()
-                .iter()
-                .find(|(n, _)| n.as_ref() == backing.as_str())
-                .map(|(_, refs)| refs.to_vec())
-                .unwrap_or_default()
-        })
-        .unwrap_or_default();
-    call_attribute_factories(ctx, &attrs).map_err(BuiltinError::Legacy)
-}
-
-/// `__param_custom_attributes(qualified, position) -> Std.Attribute[]` — live
-/// attribute instances for parameter `position` (source index, excluding the
-/// implicit `this`) of the method/function named by `qualified`. The z42
-/// `ParameterInfo` passes its hidden `__qualified` + `__position`. The backing
-/// `Function`'s `param_attributes` are SIGS-aligned (include the `this` slot),
-/// so the wire index = position + (is_static ? 0 : 1). add-parameter-attribute-reflection.
-pub fn param_custom_attributes(ctx: &VmContext, _this: &Value, qualified: &crate::object::string::vstr::Str, position: i64) -> Result<Value, BuiltinError> {
-    let qualified = qualified.to_string();
-    if position < 0 {
-        return Ok(ctx.heap().alloc_array(Vec::new()));
-    }
-    let position = position as usize;
-    // Resolve the backing Function (`RuntimeLoader::resolve_function`) and read
-    // its SIGS-aligned per-param attrs. wire_index = position + (this offset).
-    let lookup = |f: &crate::metadata::Function| {
-        let wire_index = position + if f.is_static { 0 } else { 1 };
-        f.param_attributes().get(wire_index).map(|a| a.to_vec())
-    };
-    let attrs: Vec<crate::zpkg::ir::AttributeRef> = ctx
-        .loader().resolve_function(&qualified)
-        .and_then(|f| lookup(f.as_ref()))
-        .unwrap_or_default();
-    call_attribute_factories(ctx, &attrs).map_err(BuiltinError::Legacy)
-}
-
 /// Build live attribute instances by invoking each synthesized factory function
-/// (`() => new T(args)`) via the registered engine. Shared by the class
-/// (`__type_custom_attributes`) and method (`__method_custom_attributes`) paths.
-/// Cross-zpkg factories resolve via the lazy loader. Re-entering the registered engine keeps each activation in its own frame.
-pub(super) fn call_attribute_factories(
+/// (`() => new T(args)`) via the registered engine. Cross-zpkg factories
+/// resolve via the lazy loader. Each nested activation has its own frame.
+fn call_attribute_factories(
     ctx: &VmContext,
     attrs: &[crate::zpkg::ir::AttributeRef],
 ) -> Result<Value> {
@@ -356,30 +220,5 @@ pub mod typed {
     #[builtin(name = "__member_has_attribute", reenters)]
     pub fn has_attribute(ctx: &VmContext, this: &Value, attribute_type: &Value) -> bool {
         member_has_attribute(ctx, this, attribute_type)
-    }
-
-    #[builtin(name = "__type_custom_attributes", reenters)]
-    pub fn type_attrs(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
-        type_custom_attributes(ctx, ty)
-    }
-
-    #[builtin(name = "__method_custom_attributes", reenters)]
-    pub fn method_attrs(ctx: &VmContext, this: &Value, qualified: &crate::object::string::vstr::Str) -> Result<Value, BuiltinError> {
-        method_custom_attributes(ctx, this, qualified)
-    }
-
-    #[builtin(name = "__field_custom_attributes", reenters)]
-    pub fn field_attrs(ctx: &VmContext, this: &Value, qualified: &crate::object::string::vstr::Str) -> Result<Value, BuiltinError> {
-        field_custom_attributes(ctx, this, qualified)
-    }
-
-    #[builtin(name = "__property_custom_attributes", reenters)]
-    pub fn property_attrs(ctx: &VmContext, this: &Value, qualified: &crate::object::string::vstr::Str) -> Result<Value, BuiltinError> {
-        property_custom_attributes(ctx, this, qualified)
-    }
-
-    #[builtin(name = "__param_custom_attributes", reenters)]
-    pub fn param_attrs(ctx: &VmContext, this: &Value, qualified: &crate::object::string::vstr::Str, position: i64) -> Result<Value, BuiltinError> {
-        param_custom_attributes(ctx, this, qualified, position)
     }
 }

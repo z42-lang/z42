@@ -22,7 +22,7 @@
 //! `reflection.rs` (2840 lines) exceeded the 500-line hard cap. mod.rs is a
 //! thin hub — imports + shared consts + a private re-glob of each concern
 //! module (so siblings see each other via `use super::*`) + `pub use` to keep
-//! the public API (`reflection::builtin_*` / `make_type_*` / `read_obj_slot`).
+//! the public API (`reflection::builtin_*` / `make_type_*`).
 //!
 
 use crate::exec::builtin_abi::BuiltinError;

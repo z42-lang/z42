@@ -3,7 +3,7 @@ namespace Std.Reflection;
 /// 反射方法参数，对标 C# `System.Reflection.ParameterInfo`（只读子集）。
 ///
 /// 由 `MethodBase.GetParameters()` 填充（`MethodInfo` 与 `ConstructorInfo` 共用）。
-/// z42 参数继承 `MemberInfo`，共享名称、handle 与 attribute 缓存。
+/// 参数沿用 `MemberInfo` 的名称、运行时身份和 attribute 查询。
 /// `DeclaringContext` 覆写为声明本参数的**方法**（参数的声明上下文是方法而非
 /// 类型，对标 Clang `getDeclContext()`），`Method` 是其类型化便捷通道。
 public class ParameterInfo : MemberInfo {

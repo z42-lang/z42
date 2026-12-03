@@ -46,10 +46,6 @@ public class PropertyInfo : MemberInfo {
     [Native("__property_index_parameters")]
     public extern ParameterInfo[] GetIndexParameters();
 
-    // ── 自定义 attribute ─────────────────────────────────────────────────────
-    // auto-property 降解为私有后备字段 `__prop_<Name>`，编译器把属性上的 attribute 挂到该字段，故 native
-    // 从访问器全限定名（剥掉 get_/set_ 前缀 → 后备字段）解析。纯计算属性（无后备字段）没有 attribute。
-
     /// 覆写：属性的成员种类。
     public override MemberTypes MemberType { get { return MemberTypes.Property; } }
 

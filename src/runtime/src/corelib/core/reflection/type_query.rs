@@ -1,11 +1,6 @@
 use super::*;
 use crate::object::ReflectedTypeKey;
 
-/// `__type_full_name(typeObj) -> string` — fully-qualified name (`Type.FullName`).
-pub fn type_full_name(ty: &Value) -> Value {
-    read_type_slot_of(ty, "__fullName")
-}
-
 /// Resolve the declaration that owns a member.
 pub fn member_declaring_type(ctx: &VmContext, this: &Value) -> Value {
     if let Some(ty) = projected_declaring_type(ctx, this) { return ty; }
@@ -23,13 +18,7 @@ pub fn member_declaring_type(ctx: &VmContext, this: &Value) -> Value {
             return reflected_owner_desc(ctx, this, owner).map_or(Value::Null, wrap);
         }
     }
-    let qualified = reflected_method_name(ctx, this).or_else(|| {
-        match read_type_slot_of(this, "__qualified") {
-            Value::Str(name) => Some(name.as_str().into()),
-            _ => None,
-        }
-    });
-    let Some(qualified) = qualified else { return Value::Null };
+    let Some(qualified) = reflected_method_name(ctx, this) else { return Value::Null };
     let Some(owner) = declaration_owner_name(&qualified) else { return Value::Null };
     let td = match ctx.loader().assembly_module(member_assembly_of(this)) {
         Some(module) => module.type_registry.get(owner).cloned(),
@@ -40,7 +29,7 @@ pub fn member_declaring_type(ctx: &VmContext, this: &Value) -> Value {
 
 /// The element Type captured when this array Type was built.
 pub fn type_element(ty: &Value) -> Value {
-    read_type_slot_of(ty, "__elementType")
+    read_obj_slot(ty, "__elementType")
 }
 
 // ── Base type & generic arguments ───────────────────────────────────────────
@@ -78,7 +67,7 @@ pub fn type_base(ctx: &VmContext, ty: &Value) -> Value {
 pub fn type_generic_args(ctx: &VmContext, ty: &Value) -> Value {
     // The backing array also feeds member substitution. Give callers their
     // own array so a write cannot change the type's projected arguments.
-    if let Value::Array(arguments) = read_type_slot_of(ty, "__typeArgs") {
+    if let Value::Array(arguments) = read_obj_slot(ty, "__typeArgs") {
         let snapshot = arguments.borrow().iter_boxed().collect();
         return ctx.heap().alloc_array(snapshot);
     }
@@ -104,7 +93,7 @@ pub fn type_is_generic_definition(ty: &Value) -> bool {
     let is_generic = type_handle_of(ty)
         .map(|td| !td.type_params().is_empty() || !td.type_args().is_empty())
         .unwrap_or(false);
-    let constructed = matches!(read_type_slot_of(ty, "__typeArgs"), Value::Array(_));
+    let constructed = matches!(read_obj_slot(ty, "__typeArgs"), Value::Array(_));
     is_generic && !constructed
 }
 
@@ -409,9 +398,9 @@ pub fn type_is_generic(ty: &Value) -> bool {
 /// `TypeDesc` handle), so read the `Name` / `__fullName` slots written by
 /// `build_type` rather than going through a handle.
 pub fn type_is_primitive(ty: &Value) -> bool {
-    matches!(read_type_slot_of(ty, "Name"),
+    matches!(read_obj_slot(ty, "Name"),
              Value::Str(ref s) if is_primitive_type_name(s))
-        || matches!(read_type_slot_of(ty, "__fullName"),
+        || matches!(type_full_name(ty),
                     Value::Str(ref s) if is_primitive_type_name(s))
 }
 
@@ -455,30 +444,6 @@ pub mod typed {
 
     #[builtin(name = "__memberinfo_declaring_type", this = "__declaringTypeOf", reenters)]
     pub fn member_declaring_type_of(ctx: &VmContext, this: &Value) -> Value { member_declaring_type(ctx, this) }
-
-    #[builtin(name = "__type_identity_equals")]
-    pub fn identity_equals(a: &Value, b: &Value) -> bool {
-        match (a, b) {
-            (Value::Null, Value::Null) => true,
-            (Value::Object(a_ref), Value::Object(b_ref)) => {
-                if crate::object::ObjRef::ptr_eq(a_ref, b_ref) { return true; }
-                match (reflected_type_key(a), reflected_type_key(b)) {
-                    (Some(a_key), Some(b_key)) => a_key == b_key,
-                    _ => false,
-                }
-            }
-            _ => false,
-        }
-    }
-
-    #[builtin(name = "__type_identity_hash")]
-    pub fn identity_hash(ty: &Value) -> i64 {
-        use std::hash::{Hash, Hasher};
-        let Some(key) = reflected_type_key(ty) else { return 0 };
-        let mut hash = std::collections::hash_map::DefaultHasher::new();
-        key.hash(&mut hash);
-        (hash.finish() as i32) as i64
-    }
 
     #[builtin(name = "__type_element", reenters)]
     pub fn element(ty: &Value) -> Value { type_element(ty) }

@@ -27,17 +27,6 @@ pub(super) fn unbox_reflective_arg(v: Value) -> Value {
     v
 }
 
-/// Read a named slot from any ScriptObject `Value` (e.g. a `MethodInfo`'s hidden
-/// `__qualified` / `IsStatic`). `Null` if not an object or no such field.
-pub(crate) fn read_obj_slot(v: &Value, field: &str) -> Value {
-    if let Value::Object(rc) = v {
-        if let Some(i) = rc.type_desc().field_index.get(field).copied() {
-            return rc.borrow().field_value(i);
-        }
-    }
-    Value::Null
-}
-
 /// 反射重入类 builtin 的统一错误出口(P1-8 批次 6):被反射调用的 z42 代码抛了
 /// (`invoke_qualified` / `exec::invoke` 已 `set_pending_thrown` + bail 魔法串)→ `Thrown`
 /// 原样传播(raise 侧再 set 回 pending,异常类型与栈不变);其余 anyhow 错误 →
@@ -103,29 +92,24 @@ pub fn method_invoke(ctx: &VmContext, mi: &Value, this_obj: &Value, args_arr: &V
     // typeof(T)/new T()/default(T) exactly as a direct `Foo<T>()` call. Definition-state
     // or non-generic MethodInfo → empty → byte-identical to the prior non-generic path.
     let method_type_args = read_type_arg_names(&mi);
-    if let Some(key) = ctx.core().runtime().reflection_members.method(member_handle_of(&mi)) {
-        match key.declaration {
-            MethodDeclarationKey::Function(id) => {
-                let function = ctx.funcs().get(id)
-                    .ok_or_else(|| anyhow::anyhow!("MethodInfo.Invoke: invalid function handle"))?;
-                return invoke_function(ctx, function, &call_args, &method_type_args);
-            }
-            MethodDeclarationKey::Interface(..) => bail!("MethodInfo.Invoke: interface method has no executable body"),
-            _ if ctx.loader().assembly_is_collectible(key.assembly) => {
-                bail!("MethodInfo.Invoke: collectible assembly is reflection-only");
-            }
-            declaration => {
-                let name = declaration_name(ctx, &declaration, key.assembly)
-                    .ok_or_else(|| anyhow::anyhow!("MethodInfo.Invoke: missing method declaration"))?;
-                return invoke_qualified(ctx, &name, &call_args, &method_type_args);
-            }
+    let key = ctx.core().runtime().reflection_members.method(member_handle_of(&mi))
+        .ok_or_else(|| anyhow::anyhow!("MethodInfo.Invoke: missing method declaration"))?;
+    match key.declaration {
+        MethodDeclarationKey::Function(id) => {
+            let function = ctx.funcs().get(id)
+                .ok_or_else(|| anyhow::anyhow!("MethodInfo.Invoke: invalid function handle"))?;
+            invoke_function(ctx, function, &call_args, &method_type_args)
+        }
+        MethodDeclarationKey::Interface(..) => bail!("MethodInfo.Invoke: interface method has no executable body"),
+        _ if ctx.loader().assembly_is_collectible(key.assembly) => {
+            bail!("MethodInfo.Invoke: collectible assembly is reflection-only");
+        }
+        declaration => {
+            let name = declaration_name(ctx, &declaration, key.assembly)
+                .ok_or_else(|| anyhow::anyhow!("MethodInfo.Invoke: missing method declaration"))?;
+            invoke_qualified(ctx, &name, &call_args, &method_type_args)
         }
     }
-    // A package reflected through the default context can be linked separately for execution.
-    let Value::Str(qualified) = read_obj_slot(&mi, "__qualified") else {
-        bail!("MethodInfo.Invoke: missing method declaration");
-    };
-    invoke_qualified(ctx, &qualified, &call_args, &method_type_args)
 }
 
 /// add-reflective-invoke: read a constructed generic MethodInfo's `__typeArgs`
@@ -242,7 +226,6 @@ fn project_generic_method(
             ("__typeParamNames", read_obj_slot(&mi, "__typeParamNames")),
             ("__typeArgs", type_args),
             ("__parameters", def_params.clone()),
-            ("__qualified", read_obj_slot(&mi, "__qualified")),
         ],
         handle,
         native,
@@ -546,37 +529,29 @@ fn boxed_if_struct(td: &crate::object::TypeDesc, obj: Value) -> Value {
 
 /// `__ctor_invoke(ci: ConstructorInfo, args: object[]) -> object` (add-reflective-invoke).
 /// Parameterised construction (mirrors C# `ConstructorInfo.Invoke`): resolve the class
-/// from the constructor's `__qualified` name (`<ClassFQN>.<SimpleName>[$N]` → strip the
-/// last segment), allocate a default-field instance, then run the constructor with the
-/// new object as the reg-0 receiver plus the supplied arguments; return the constructed
-/// object. Arity mismatch → catchable `Std.Exception`; a ctor `throw` propagates with
+/// from the constructor's declaration, allocate a default-field instance, then run the
+/// constructor with the new object as the reg-0 receiver plus the supplied arguments.
+/// Arity mismatch → catchable `Std.Exception`. A ctor `throw` propagates with
 /// its original type via `ctx.exec().set_pending_thrown`.
 pub fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> anyhow::Result<Value> {
     let ci = ci.clone();
     let args_arr = args_arr.clone();
-    let key = ctx.core().runtime().reflection_members.method(member_handle_of(&ci));
-    let linked = key.as_ref().and_then(|key| match &key.declaration {
-        MethodDeclarationKey::Function(id) => ctx.funcs().get(*id),
+    let key = ctx.core().runtime().reflection_members.method(member_handle_of(&ci))
+        .ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: missing constructor declaration"))?;
+    let linked = match key.declaration {
+        MethodDeclarationKey::Function(id) => ctx.funcs().get(id),
         _ => None,
-    });
-    let qualified = linked.map(|f| f.name.as_str().into()).or_else(|| {
-        let key = key.as_ref()?;
-        declaration_name(ctx, &key.declaration, key.assembly)
-    }).or_else(|| match read_obj_slot(&ci, "__qualified") {
-        Value::Str(s) => Some(s.as_str().into()),
-        _ => None,
-    }).ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: missing constructor declaration"))?;
+    };
+    let qualified = linked.map(|f| f.name.as_str().into())
+        .or_else(|| declaration_name(ctx, &key.declaration, key.assembly))
+        .ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: missing constructor declaration"))?;
     let qualified = qualified.to_string();
     // Class FQN = ctor func name minus its last `.` segment (the constructor's own name).
     let class_name = declaration_owner_name(&qualified)
         .ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: malformed constructor name {qualified}"))?;
-    // The type the ConstructorInfo was enumerated from (`__owner`): a constructed Type's
-    // constructor builds that instantiation, not the bare definition.
+    // A constructor projected from a constructed Type builds that instantiation.
     let owner = projected_declaring_type(ctx, &ci).and_then(|ty| type_value_name(&ty))
-        .or_else(|| match read_obj_slot(&ci, "__owner") {
-            Value::Str(s) if !s.is_empty() => Some(s.to_string()),
-            _ => None,
-        }).unwrap_or_else(|| class_name.to_string());
+        .unwrap_or_else(|| class_name.to_string());
     let (td, type_args) = construction_target(ctx, &owner)
         .ok_or_else(|| anyhow::anyhow!("ConstructorInfo.Invoke: type `{owner}` not found"))?;
     // An instantiation with its own (layout-specialised) constructor runs that one.
@@ -613,10 +588,7 @@ pub mod typed {
 
     #[builtin(name = "__method_qualified_name", this = "QualifiedName")]
     pub fn qualified_name(ctx: &VmContext, method: &Value) -> Value {
-        match reflected_method_name(ctx, method) {
-            Some(name) => Value::Str((&*name).into()),
-            None => read_obj_slot(method, "__qualified"),
-        }
+        reflected_method_name(ctx, method).map_or(Value::Null, |name| Value::Str((&*name).into()))
     }
 
     #[builtin(name = "__type_get_type")]

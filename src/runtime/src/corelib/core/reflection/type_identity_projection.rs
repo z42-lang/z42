@@ -89,8 +89,8 @@ fn collect_assemblies(ty: &Value, owner: AssemblyId, dependencies: &mut Vec<Asse
     if !matches!(ty, Value::Object(_)) {
         return;
     }
-    collect_assemblies(&read_type_slot_of(ty, "__elementType"), owner, dependencies);
-    if let Value::Array(arguments) = read_type_slot_of(ty, "__typeArgs") {
+    collect_assemblies(&read_obj_slot(ty, "__elementType"), owner, dependencies);
+    if let Value::Array(arguments) = read_obj_slot(ty, "__typeArgs") {
         for argument in arguments.borrow().iter_boxed() {
             collect_assemblies(&argument, owner, dependencies);
         }

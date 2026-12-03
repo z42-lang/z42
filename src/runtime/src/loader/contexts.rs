@@ -112,6 +112,7 @@ pub struct ContextLiveness {
     td_to_ctx: HashMap<usize, ContextId>,
     asm_to_ctx: HashMap<u32, ContextId>,
     collectible: HashSet<u32>,
+    unloading: Vec<ContextId>,
 }
 
 impl ContextLiveness {
@@ -251,9 +252,13 @@ impl ContextRegistry {
     pub fn liveness_snapshot(&self) -> ContextLiveness {
         let mut asm_to_ctx = HashMap::new();
         let mut collectible = HashSet::new();
+        let mut unloading = Vec::new();
         for (i, c) in self.contexts.iter().enumerate() {
             if c.is_collectible && c.state != ContextState::Reclaimed {
                 collectible.insert(i as u32);
+            }
+            if c.state == ContextState::Unloading {
+                unloading.push(ContextId(i as u32));
             }
         }
         for (i, a) in self.assemblies.iter().enumerate() {
@@ -265,23 +270,21 @@ impl ContextRegistry {
             td_to_ctx: self.td_to_ctx.clone(),
             asm_to_ctx,
             collectible,
+            unloading,
         }
     }
 
-    /// Reclaim every `Unloading` context NOT in `live`: drop its assemblies'
-    /// `Module` arenas (Arc refcount → 0, deterministic free), purge its
-    /// `td_to_ctx` entries, mark `Reclaimed`, and decrement `unloading_count`.
-    /// Returns the number of contexts reclaimed and their removed identities. Called at GC collect end
-    /// (post-sweep, inside STW).
-    pub fn reclaim(&mut self, live: &HashSet<ContextId>) -> (usize, HashSet<AssemblyId>, HashSet<TypeId>) {
-        let to_reclaim: Vec<u32> = self
-            .contexts
+    /// Reclaim unreferenced contexts that were already unloading when marking finished.
+    /// An unload between sweep slices waits for the next complete liveness scan.
+    pub fn reclaim(
+        &mut self, snapshot: &ContextLiveness, live: &HashSet<ContextId>,
+    ) -> (usize, HashSet<AssemblyId>, HashSet<TypeId>) {
+        let to_reclaim: Vec<ContextId> = snapshot.unloading
             .iter()
-            .enumerate()
-            .filter(|(i, c)| {
-                c.state == ContextState::Unloading && !live.contains(&ContextId(*i as u32))
+            .copied()
+            .filter(|id| {
+                self.context_state(*id) == Some(ContextState::Unloading) && !live.contains(id)
             })
-            .map(|(i, _)| i as u32)
             .collect();
 
         let mut assemblies = HashSet::new();
@@ -290,7 +293,7 @@ impl ContextRegistry {
             // Free each assembly's module + purge its TypeDesc ptrs.
             let aids: Vec<AssemblyId> = self
                 .contexts
-                .get(*cid as usize)
+                .get(cid.0 as usize)
                 .map(|c| c.assemblies.clone())
                 .unwrap_or_default();
             for aid in aids {
@@ -305,7 +308,7 @@ impl ContextRegistry {
                     }
                 }
             }
-            if let Some(c) = self.contexts.get_mut(*cid as usize) {
+            if let Some(c) = self.contexts.get_mut(cid.0 as usize) {
                 c.state = ContextState::Reclaimed;
             }
             self.unloading_count.fetch_sub(1, Ordering::Relaxed);

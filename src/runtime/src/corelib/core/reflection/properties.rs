@@ -70,7 +70,7 @@ pub(super) fn alloc_property_info(
     let handle = intern_member(ctx, MemberKey::Property {
         owner, name: p.name.as_str().into(), assembly, getter: p.getter.clone(), setter: p.setter.clone(),
     });
-    let value = alloc_member(
+    alloc_member(
         ctx,
         STD_REFLECTION_PROPERTYINFO,
         &[
@@ -84,15 +84,7 @@ pub(super) fn alloc_property_info(
         handle,
         assembly,
         &declaring_type,
-    )?;
-    if let Some(name) = &p.getter_qualified {
-        write_legacy_name(ctx, &value, "__getterQualified", || Value::Str(name.as_str().into()));
-    }
-    if let Some(name) = &p.setter_qualified {
-        write_legacy_name(ctx, &value, "__setterQualified", || Value::Str(name.as_str().into()));
-    }
-    write_legacy_name(ctx, &value, "__qualified", || Value::Str(format!("{}.{}", p.declaring, p.name).into()));
-    Ok(value)
+    )
 }
 
 /// Accumulator for merging a property's getter + setter into one PropertyInfo.
@@ -250,11 +242,11 @@ pub mod typed {
 fn property_index_parameters(ctx: &VmContext, pi: &Value) -> Result<Value, BuiltinError> {
     let getter = accessor_method(ctx, pi, true)?;
     if !matches!(getter, Value::Null) {
-        return Ok(read_type_slot_of(&getter, "__parameters"));
+        return Ok(read_obj_slot(&getter, "__parameters"));
     }
     let setter = accessor_method(ctx, pi, false)?;
     let mut params = Vec::new();
-    if let Value::Array(arr) = read_type_slot_of(&setter, "__parameters") {
+    if let Value::Array(arr) = read_obj_slot(&setter, "__parameters") {
         params = arr.borrow().iter_boxed().collect();
         params.pop();
     }
@@ -265,17 +257,11 @@ pub(super) fn property_accessor(
     ctx: &VmContext, prop: &Value, getter: bool,
 ) -> Option<(AssemblyId, MethodDeclarationKey)> {
     let index = &ctx.core().runtime().reflection_members;
-    if let Some(key) = index.get(member_handle_of(prop)) {
-        if let MemberKey::Property { assembly, getter: read, setter: write, .. } = key.as_ref() {
-            return if getter { read } else { write }.clone().map(|key| (*assembly, key));
-        }
-    }
-    // Bootstrap Core stored the accessor names in managed fields.
-    let slot = if getter { "__getterQualified" } else { "__setterQualified" };
-    match read_type_slot_of(prop, slot) {
-        Value::Str(name) => Some((AssemblyId::ROOT, MethodDeclarationKey::Symbol(name.as_str().into()))),
-        _ => None,
-    }
+    let key = index.get(member_handle_of(prop))?;
+    let MemberKey::Property { assembly, getter: read, setter: write, .. } = key.as_ref() else {
+        return None;
+    };
+    if getter { read } else { write }.clone().map(|key| (*assembly, key))
 }
 
 /// Materialize the accessor using the property's declaring type projection.
