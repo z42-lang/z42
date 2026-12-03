@@ -12,15 +12,15 @@ using Std.Cli;
 using Std.Collections;
 
 class TestCommand : Command {
-    [Option(help: "list all gate stages and skip keys without building or running tests")]
+    [Option("list all gate stages and skip keys without building or running tests")]
     public bool List;
-    [Option(help: "skip z42c+stdlib rebuild — consume what the bootstrap/toolchain already built")]
+    [Option("skip z42c+stdlib rebuild — consume what the bootstrap/toolchain already built")]
     public bool NoBuild;
-    [Option(help: "skip named stages (csv; see test-gate.md §5) — CI offloads stages to parallel jobs")]
+    [Option("skip named stages (csv; see test-gate.md §5) — CI offloads stages to parallel jobs")]
     public string Skip = "";
-    [Option(help: "only run the heavy stages affected by changes since <base> (test-changed mapping; static checks always run)")]
+    [Option("only run the heavy stages affected by changes since <base> (test-changed mapping; static checks always run)")]
     public string Changed = "";
-    [Option(help: "use stage selection from a validated flow plan")] public string Plan = "";
+    [Option("use stage selection from a validated flow plan")] public string Plan = "";
 
     public TestCommand() : base("test", "run tests") {
         this.SetDefaultAction("the full GREEN gate");
@@ -54,21 +54,21 @@ class TestCommand : Command {
 }
 
 class TestChangedCommand : Command {
-    [Option(help: "print the plan, don't run")] public bool DryRun;
-    [Argument(help: "git base ref (default: $Z42_TEST_CHANGED_BASE, else HEAD)")] public string Base = "";
+    [Option("print the plan, don't run")] public bool DryRun;
+    [Argument("git base ref (default: $Z42_TEST_CHANGED_BASE, else HEAD)")] public string Base = "";
 
     public TestChangedCommand() : base("changed", "only changed-area tests") {}
     public override int Run() { return _testChanged(this.Base, this.DryRun); }
 }
 
 class TestE2eCommand : Command {
-    [Option(help: "skip rebuild before run")] public bool NoRebuild;
-    [Option(help: "regen goldens only — skip z42c+stdlib rebuild (consume bootstrap output)")] public bool NoBuild;
-    [Option(help: "run only src/tests/<cat> (e.g. classes, cross-zpkg)")] public string Dir = "";
-    [Option(help: "golden name or source-path substring; exact fixture name with --dir cross-zpkg or multi-exe")] public string File = "";
-    [Option(help: "execution mode (default: both)", choices: new string[]{ "interp", "jit" })] public string Mode = "";
-    [Option(help: "parallel jobs")] public string Jobs = "";
-    [Option(help: "k/n: run shard k of n golden cases (for parallel CI)")] public string Shard = "";
+    [Option("skip rebuild before run")] public bool NoRebuild;
+    [Option("regen goldens only — skip z42c+stdlib rebuild (consume bootstrap output)")] public bool NoBuild;
+    [Option("run only src/tests/<cat> (e.g. classes, cross-zpkg)")] public string Dir = "";
+    [Option("golden name or source-path substring; exact fixture name with --dir cross-zpkg or multi-exe")] public string File = "";
+    [Option("execution mode (default: both)", choices: new string[]{ "interp", "jit" })] public string Mode = "";
+    [Option("parallel jobs")] public string Jobs = "";
+    [Option("k/n: run shard k of n golden cases (for parallel CI)")] public string Shard = "";
 
     public TestE2eCommand() : base("e2e", "src/tests end-to-end (goldens + cross-zpkg; --dir/--file to narrow)") {}
     public override int Run() { return _testE2e(this); }
@@ -77,10 +77,10 @@ class TestE2eCommand : Command {
 // read-only catalog of the case-granular corpus: what cases exist, how to run one,
 // which platforms can run it — no source-reading needed.
 class TestListCommand : Command {
-    [Option(help: "only this bucket (src/tests <cat> or stdlib <lib>)")] public string Dir = "";
-    [Option(help: "only cases whose name contains this substring")] public string Filter = "";
-    [Option(help: "case kind", choices: new string[]{ "golden", "test", "all" })] public string Kind = "all";
-    [Option(help: "emit JSON instead of the human table")] public bool Json;
+    [Option("only this bucket (src/tests <cat> or stdlib <lib>)")] public string Dir = "";
+    [Option("only cases whose name contains this substring")] public string Filter = "";
+    [Option("case kind", choices: new string[]{ "golden", "test", "all" })] public string Kind = "all";
+    [Option("emit JSON instead of the human table")] public bool Json;
 
     public TestListCommand() : base("list", "catalog the case-granular corpus (goldens + stdlib [Test])") {}
     public override int Run() { return _testList(this.Dir, this.Filter, this.Kind, this.Json); }
@@ -88,19 +88,19 @@ class TestListCommand : Command {
 
 // `test stdlib` 与 `bench stdlib`：同一个 _testLib 实现、同一组参数，按 kind 区分。
 class LibUnitsCommand : Command {
-    [Option(help: "skip tooling rebuild")] public bool NoBuild;
-    [Option(help: "name filter", shortName: "k")] public string Filter = "";
-    [Option(help: "select package owners from a validated flow plan")] public string Plan = "";
-    [Option(help: "comma-separated exact package owners")] public string Owners = "";
-    [Option(help: "parallel unit batch width")] public string Jobs = "";
-    [Option(help: "execution mode (default: interp; jit forks z42vm)", choices: new string[]{ "interp", "jit" })]
+    [Option("skip tooling rebuild")] public bool NoBuild;
+    [Option("name filter", shortName: "k")] public string Filter = "";
+    [Option("select package owners from a validated flow plan")] public string Plan = "";
+    [Option("comma-separated exact package owners")] public string Owners = "";
+    [Option("parallel unit batch width")] public string Jobs = "";
+    [Option("execution mode (default: interp; jit forks z42vm)", choices: new string[]{ "interp", "jit" })]
     public string Mode = "";
-    [Option(help: "k/n: run shard k of n libs (balanced; for parallel CI)")] public string Shard = "";
-    [Option(help: "override: prebuilt z42vm (with --driver/--libs → skip in-tree build)")] public string Vm = "";
-    [Option(help: "override: prebuilt z42c.driver.zpkg")] public string Driver = "";
-    [Option(help: "override: prebuilt flat libs dir (stdlib + z42c siblings)")] public string Libs = "";
-    [Option(help: "bench: capture aggregated bench_stats to a schema-v1 baseline file")] public string Json = "";
-    [Argument(help: "single lib (default: all)")] public string Lib = "";
+    [Option("k/n: run shard k of n libs (balanced; for parallel CI)")] public string Shard = "";
+    [Option("override: prebuilt z42vm (with --driver/--libs → skip in-tree build)")] public string Vm = "";
+    [Option("override: prebuilt z42c.driver.zpkg")] public string Driver = "";
+    [Option("override: prebuilt flat libs dir (stdlib + z42c siblings)")] public string Libs = "";
+    [Option("bench: capture aggregated bench_stats to a schema-v1 baseline file")] public string Json = "";
+    [Argument("single lib (default: all)")] public string Lib = "";
     private string _kind;   // "test" | "bench"
 
     public LibUnitsCommand(string kind, string description) : base("stdlib", description) { this._kind = kind; }
@@ -113,10 +113,10 @@ class LibUnitsCommand : Command {
 
 // 编译器：不带 part = GREEN 里那三项（自举不动点 + [Test] 单元 + e2e）；其余是按需跑的专项。
 class TestCompilerCommand : Command {
-    [Option(help: "default suite: reuse the release VM, compiler and stdlib; still build gen2")]
+    [Option("default suite: reuse the release VM, compiler and stdlib; still build gen2")]
     public bool NoBuild;
-    [Option(help: "bootstrap: target RID (default: host)")] public string Rid = "";
-    [Argument(help: "one on-demand check (default: fixpoint + units + e2e)",
+    [Option("bootstrap: target RID (default: host)")] public string Rid = "";
+    [Argument("one on-demand check (default: fixpoint + units + e2e)",
               choices: new string[]{ "incremental", "bootstrap" })]
     public string Part = "";
 
@@ -134,10 +134,10 @@ class TestCompilerCommand : Command {
 
 // 工具链组件（test-layout §1）：各工程 tests/ 的 [Test] 单元 + builder 的 manifest 目标夹具。
 class TestToolchainCommand : Command {
-    [Option(help: "skip tooling rebuild")] public bool NoBuild;
-    [Option(help: "name filter", shortName: "k")] public string Filter = "";
-    [Option(help: "builder fixtures: one manifest target by name")] public string Target = "";
-    [Argument(help: "component dir (builder / interactive …) or package name (z42.repl); default: all")]
+    [Option("skip tooling rebuild")] public bool NoBuild;
+    [Option("name filter", shortName: "k")] public string Filter = "";
+    [Option("builder fixtures: one manifest target by name")] public string Target = "";
+    [Argument("component dir (builder / interactive …) or package name (z42.repl); default: all")]
     public string Comp = "";
 
     public TestToolchainCommand() : base("toolchain", "toolchain components' units + builder manifest-target fixtures") {}
@@ -151,11 +151,11 @@ class TestRuntimeCommand : Command {
 
 // 嵌入宿主（test-layout §6）：desktop 也是一个宿主平台（C ABI 宿主），与 wasm / iOS / Android 同一条流水线。
 class TestAppCommand : Command {
-    [Option(help: "only embedded cases whose name contains this substring")] public string Filter = "";
-    [Option(help: "k/n: run shard k of n of the embedded corpus (R1–R7 runs on shard 1 only)")] public string Shard = "";
-    [Option(help: "desktop run report (default: json)", choices: new string[]{ "json", "pretty", "tap" })]
+    [Option("only embedded cases whose name contains this substring")] public string Filter = "";
+    [Option("k/n: run shard k of n of the embedded corpus (R1–R7 runs on shard 1 only)")] public string Shard = "";
+    [Option("desktop run report (default: json)", choices: new string[]{ "json", "pretty", "tap" })]
     public string Format = "";
-    [Option(help: "desktop: run one .zbc or one golden case dir instead of a corpus bundle")] public string Zbc = "";
+    [Option("desktop: run one .zbc or one golden case dir instead of a corpus bundle")] public string Zbc = "";
     public CliArgument<string> Platform;
     public CliArgument<string> Step;
 
@@ -164,9 +164,9 @@ class TestAppCommand : Command {
         List<string> plats = new List<string>();
         plats.AddRange(_vWorkloads(_root()));
         plats.Add("all");
-        this.Platform = this.AddArgument<string>("platform", "", required: true, choices: plats.ToArray(),
-            help: "all = every platform this host supports; others are skipped with a reason");
-        this.Step = this.AddArgument<string>("step", "", help: "one step only (default: the whole pipeline)",
+        this.Platform = this.AddArgument<string>("platform", "", "all = every platform this host supports; others are skipped with a reason",
+            required: true, choices: plats.ToArray());
+        this.Step = this.AddArgument<string>("step", "", "one step only (default: the whole pipeline)",
             choices: new string[]{ "stage", "build", "assets", "bundle", "run" });
     }
     public override int Run() { return _testApp(this); }
@@ -174,15 +174,15 @@ class TestAppCommand : Command {
 
 // 文档（三本书）：不带 kind = 两样都跑。
 class TestDocsCommand : Command {
-    [Option(help: "examples: SDK to run `z42` from (default: artifacts/.z42 — `xtask build toolchain` + `xtask package dev-sdk`)")]
+    [Option("examples: SDK to run `z42` from (default: artifacts/.z42 — `xtask build toolchain` + `xtask package dev-sdk`)")]
     public string Sdk = "";
-    [Option(help: "examples: only check docs/learn ↔ examples references (no SDK needed)")] public bool BookOnly;
-    [Option(help: "examples: rewrite mismatching expected output with the actual output")] public bool Bless;
-    [Option(help: "examples: keep every sandbox directory (failed ones are always kept)")] public bool Keep;
-    [Option(help: "examples: parallel sessions (0 = CPU count; --bless runs serially)")] public int Jobs = 0;
-    [Option(help: "examples: per-step timeout in seconds")] public int Timeout = 120;
-    [Argument(help: "default: both", choices: new string[]{ "links", "examples" })] public string Kind = "";
-    [Argument(help: "examples: only transcripts under examples/<path> (default: all)", name: "path")]
+    [Option("examples: only check docs/learn ↔ examples references (no SDK needed)")] public bool BookOnly;
+    [Option("examples: rewrite mismatching expected output with the actual output")] public bool Bless;
+    [Option("examples: keep every sandbox directory (failed ones are always kept)")] public bool Keep;
+    [Option("examples: parallel sessions (0 = CPU count; --bless runs serially)")] public int Jobs = 0;
+    [Option("examples: per-step timeout in seconds")] public int Timeout = 120;
+    [Argument("default: both", choices: new string[]{ "links", "examples" })] public string Kind = "";
+    [Argument("examples: only transcripts under examples/<path> (default: all)", name: "path")]
     public string Under = "";
 
     public TestDocsCommand() : base("docs", "documentation: links + learn-book examples") {}

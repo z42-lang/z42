@@ -30,7 +30,7 @@ class BenchPrepareOps {
 }
 
 class BenchPrepareCommand : Command {
-    [Option(help: "verified base commit checked out in base-src")] public string Base = "";
+    [Option("verified base commit checked out in base-src")] public string Base = "";
     public BenchPrepareCommand() : base("prepare", "prepare symmetric base/head A/B toolchains") {}
     public override int Run() {
         if (this.Base.Length == 0) { throw new CliException("--base is required"); }

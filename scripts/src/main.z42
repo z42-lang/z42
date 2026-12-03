@@ -20,9 +20,9 @@ void Main() {
 
 // 根命令：全局选项落成环境变量（子进程随之继承）+ 挂全部命令族。
 class XtaskCommand : Command {
-    [Option(help: "use a .z42 SDK layout (programs/z42c + libs + bin)", global: true)]
+    [Option("use a .z42 SDK layout (programs/z42c + libs + bin)", global: true)]
     public string Toolchain = "";
-    [Option(help: "q[uiet] | m[inimal] (default) | n[ormal] | d[etailed] | diag[nostic]", shortName: "v", global: true)]
+    [Option("q[uiet] | m[inimal] (default) | n[ormal] | d[etailed] | diag[nostic]", shortName: "v", global: true)]
     public string Verbosity = "";
 
     public XtaskCommand() : base("xtask", "z42 repo dev CLI") {
@@ -55,7 +55,7 @@ class XtaskCommand : Command {
 
 // `run`：`run` 之后的参数（含 launcher 自己的选项与 `--` 尾巴）原样转给 PATH 上的 `z42 run`。
 class RunCommand : Command {
-    [Argument(help: "<app.zpkg|script.z42> [-- args], forwarded verbatim to `z42 run`", passthrough: true)]
+    [Argument("<app.zpkg|script.z42> [-- args], forwarded verbatim to `z42 run`", passthrough: true)]
     public string[] Args = new string[0];
 
     public RunCommand() : base("run", "run a zpkg / .z42 via the launcher") {}

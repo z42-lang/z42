@@ -401,7 +401,7 @@ LayoutEntriesZ _layoutEntries(string root) {
 // 带参 = 该条目的绝对路径（给 CI / 脚本：`libs=$(xtask flow layout intermediate/libraries/flat/release)`）。
 // 参数就是树里显示的相对路径，尾 / 可有可无。未知 → exit 2 并列出全部路径。
 class LayoutCommand : Command {
-    [Argument(help: "an entry's path relative to artifacts/, e.g. intermediate/libraries/flat/release or reports/benches", name: "path")]
+    [Argument("an entry's path relative to artifacts/, e.g. intermediate/libraries/flat/release or reports/benches", name: "path")]
     public string Entry = "";
 
     public LayoutCommand() : base("layout", "print the artifacts/ tree (no path) or one entry's absolute path") {}

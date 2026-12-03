@@ -20,8 +20,8 @@ class CiCommand : Command {
 }
 
 class CiRetryCommand : Command {
-    [Option(help: "CI run ID (otherwise workflow_run event or RETRY_RUN_ID)")] public string RunId = "";
-    [Option(help: "inspect without requeueing jobs")] public bool DryRun;
+    [Option("CI run ID (otherwise workflow_run event or RETRY_RUN_ID)")] public string RunId = "";
+    [Option("inspect without requeueing jobs")] public bool DryRun;
     public CiRetryCommand() : base("retry-runner", "bounded recovery of unacquired hosted jobs") {}
     public override int Run() {
         try {
@@ -46,8 +46,8 @@ class CiRetryCommand : Command {
 }
 
 class CiUploadCommand : Command {
-    [Argument(help: "release tag")] public string Release = "";
-    [Argument(help: "asset paths", passthrough: true)] public string[] Assets = new string[0];
+    [Argument("release tag")] public string Release = "";
+    [Argument("asset paths", passthrough: true)] public string[] Assets = new string[0];
     public CiUploadCommand() : base("upload-release", "upload and verify assets with bounded retries") {}
     public override int Run() {
         try {
@@ -58,7 +58,7 @@ class CiUploadCommand : Command {
 }
 
 class CiSupersedeCommand : Command {
-    [Option(help: "inspect without cancelling older runs")] public bool DryRun;
+    [Option("inspect without cancelling older runs")] public bool DryRun;
     public CiSupersedeCommand() : base("supersede", "release superseded PR or main asset runs") {}
     public override int Run() {
         try { return _ciSupersede(new CiGitHub(), this.DryRun); }
@@ -75,8 +75,8 @@ class CiMainScopeCommand : Command {
 }
 
 class CiRefreshCommand : Command {
-    [Option(help: "validated local plan")] public string Plan = "artifacts/ci-plan.json";
-    [Option(help: "queued job obligation", choices: new string[]{ "host", "host-package", "stdlib", "ios" })] public string Role = "";
+    [Option("validated local plan")] public string Plan = "artifacts/ci-plan.json";
+    [Option("queued job obligation", choices: new string[]{ "host", "host-package", "stdlib", "ios" })] public string Role = "";
     public CiRefreshCommand() : base("refresh-plan", "recheck queued main work against successful validation and published assets") {}
     public override int Run() {
         try { return _ciRefresh(this.Plan, this.Role, new CiGitHub()); }
@@ -85,14 +85,14 @@ class CiRefreshCommand : Command {
 }
 
 class CiInstallerCheckCommand : Command {
-    [Argument(help: "book | wasm | all", choices: new string[]{ "book", "wasm", "all" })] public string Kind = "all";
+    [Argument("book | wasm | all", choices: new string[]{ "book", "wasm", "all" })] public string Kind = "all";
     public CiInstallerCheckCommand() : base("check-installers", "offline installer regressions") {}
     public override int Run() { return _ciInstallerChecks(this.Kind); }
 }
 
 class CiBenchScopeCommand : Command {
-    [Option(help: "benchmark comparison base")] public string Base = "";
-    [Option(help: "GitHub event JSON; resolve the tested PR merge base")] public string EventFile = "";
+    [Option("benchmark comparison base")] public string Base = "";
+    [Option("GitHub event JSON; resolve the tested PR merge base")] public string EventFile = "";
     public CiBenchScopeCommand() : base("bench-scope", "select benchmark checks from flow ownership") {}
     public override int Run() {
         try { return _ciBenchScope(this.Base, this.EventFile); }
@@ -101,7 +101,7 @@ class CiBenchScopeCommand : Command {
 }
 
 class CiHostTestCommand : Command {
-    [Option(help: "validated flow plan")] public string Plan = "artifacts/ci-plan.json";
+    [Option("validated flow plan")] public string Plan = "artifacts/ci-plan.json";
     public CiHostTestCommand() : base("test-host", "run this host's validation from the shared plan") {}
     public override int Run() {
         try { return _ciTestHost(this.Plan); }

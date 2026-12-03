@@ -16,7 +16,7 @@ public class Argument {
     /// 默认值（未给出时的值）；构造时传 null = 类型默认。
     public object DefaultValue;
     /// 帮助说明。
-    public string Help;
+    public string Description;
     /// 允许的取值；null = 不限（enum 自动注入）。数组逐项检查。
     public string[] Choices;
     /// 必填参数排在可选参数之前；必填尾参至少接收一个值。
@@ -30,8 +30,8 @@ public class Argument {
 
     /// 声明一个位置参数；可选状态走命名实参。
     ///
-    /// 例：`new Argument("target", typeof(string), help: "app", required: true)`。
-    public Argument(string name, Type valueType, object defaultValue = null, string help = "",
+    /// 例：`new Argument("target", typeof(string), description: "app", required: true)`。
+    public Argument(string name, Type valueType, object defaultValue = null, string description = "",
                     string[] choices = null, bool required = false, bool passthrough = false) {
         this.Name = name;
         this.ValueType = valueType;
@@ -43,7 +43,7 @@ public class Argument {
             throw new CliException("argument <" + name + ">: passthrough needs a string[] value type");
         }
         this.DefaultValue = defaultValue != null ? defaultValue : _ParamType.TypeDefault(this.Kind, valueType);
-        this.Help = help;
+        this.Description = description;
         this.Choices = choices;
         this.Required = required;
         this.Passthrough = passthrough;
@@ -61,7 +61,7 @@ public class Argument {
 
     internal string[]? EffectiveChoices() { return _ParamType.EffectiveChoices(this.Kind, this.ValueType, this.Choices); }
 
-    internal string HelpLine() { return _ParamType.HelpWithChoices(this.Help, this.EffectiveChoices()); }
+    internal string HelpLine() { return _ParamType.HelpWithChoices(this.Description, this.EffectiveChoices()); }
 
     internal void Reset() { this._value = this.DefaultValue; this._isSet = false; }
 

@@ -8,7 +8,7 @@ using Std.Harness;
 public enum Plat { Ios, Android, Wasm }
 
 class Setup : Command {
-    [Option(help: "force reinstall")] public bool Force;
+    [Option(description: "force reinstall")] public bool Force;
     public CliOption<string> Os;
     public CliOption<int> Jobs;
     public CliOption<Plat> Target;
@@ -19,15 +19,15 @@ class Setup : Command {
     public int Ran = 0;
 
     public Setup(string[] osDomain) : base("setup", "prepare") {
-        this.Os = this.AddOption<string>("os", "", help: "platform", choices: osDomain);
-        this.Jobs = this.AddOption<int>("jobs", 4, help: "parallel jobs", shortName: "j");
-        this.Target = this.AddOption<Plat>("target", Plat.Wasm, help: "target platform");
-        this.Tag = this.AddOption<string[]>("tag", new string[0], help: "tags");
-        this.Raw = new Option("raw-level", typeof(long), (long)7, help: "basic object form", alias: new string[]{ "level" });
+        this.Os = this.AddOption<string>("os", "", description: "platform", choices: osDomain);
+        this.Jobs = this.AddOption<int>("jobs", 4, description: "parallel jobs", shortName: "j");
+        this.Target = this.AddOption<Plat>("target", Plat.Wasm, description: "target platform");
+        this.Tag = this.AddOption<string[]>("tag", new string[0], description: "tags");
+        this.Raw = new Option("raw-level", typeof(long), (long)7, description: "basic object form", alias: new string[]{ "level" });
         this.AddOption(this.Raw);
-        this.Lib = new Argument("lib", typeof(string), help: "one lib");
+        this.Lib = new Argument("lib", typeof(string), description: "one lib");
         this.AddArgument(this.Lib);
-        this.Rest = this.AddArgument<string[]>("rest", new string[0], help: "the rest");
+        this.Rest = this.AddArgument<string[]>("rest", new string[0], description: "the rest");
     }
     public override int Run() { this.Ran = this.Ran + 1; return 5; }
 }
@@ -37,8 +37,8 @@ class Root : Command {
     public CliOption<bool> Quiet;
     public Setup Child;
     public Root() : base("tool", "t") {
-        this.Verbosity = this.AddOption<string>("verbosity", "minimal", help: "level", shortName: "v", global: true);
-        this.Quiet = this.AddOption<bool>("quiet", false, help: "quiet", global: true);
+        this.Verbosity = this.AddOption<string>("verbosity", "minimal", description: "level", shortName: "v", global: true);
+        this.Quiet = this.AddOption<bool>("quiet", false, description: "quiet", global: true);
         this.Child = new Setup(new string[]{ "ios", "android" });
         this.AddCommand(this.Child);
     }

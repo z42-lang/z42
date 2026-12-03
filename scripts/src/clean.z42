@@ -23,7 +23,7 @@ using Std.Collections;
 // `*.z42.toml` 的工程目录**旁边的这两个名字（不做全树通配，免得碰到 wasm / node 工程的同名目录）；
 // 它们被 .gitignore 忽略、仓库里没有任何入库文件在其下。
 class CleanCommand : Command {
-    [Argument(help: "what to remove (default: production cache/dist)",
+    [Argument("what to remove (default: production cache/dist)",
               choices: new string[]{ "tests", "bench", "intermediate", "all" })]
     public string Target = "";
 
