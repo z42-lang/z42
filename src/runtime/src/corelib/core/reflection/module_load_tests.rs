@@ -4,6 +4,19 @@ use crate::pal::fs::{Vfs, MemoryFs};
 use std::path::PathBuf;
 
 #[test]
+fn loading_a_module_keeps_existing_static_state() {
+    let fs = Arc::new(MemoryFs::new());
+    fs.mount("/extra.zbc", crate::loader::test_support::empty_zbc());
+    let ctx = VmContext::with_vfs(fs);
+    ctx.loader().install_lazy_loader_with_deps(Vec::new(), 0, Vec::new(), Vec::new());
+    ctx.statics().set_named("LoadProbe.Count", Value::I64(5)).unwrap();
+
+    load_module(&ctx, &"/extra.zbc".into()).unwrap();
+
+    assert!(matches!(ctx.statics().get_named("LoadProbe.Count"), Value::I64(5)));
+}
+
+#[test]
 fn application_service_preserves_capture_arguments_error_and_outer_sink() {
     fn run(path: &str, entry: Option<&str>, libs: Option<PathBuf>, vfs: &Arc<dyn Vfs>) -> anyhow::Result<()> {
         assert_eq!(path, "/case.zbc");
