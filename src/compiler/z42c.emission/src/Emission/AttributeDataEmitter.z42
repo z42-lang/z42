@@ -1,0 +1,155 @@
+namespace Z42.Emission;
+
+using Z42.IR;
+using Z42.IR.BinaryFormat;
+using Z42.Semantics;
+using Z42.Symbols;
+using Z42.Syntax;
+
+// The synthesized factory has already gone through overload resolution and argument
+// adaptation. Save the resolved arguments on its SIGS row for metadata-only queries.
+internal static class AttributeDataEmitter {
+    public static IrAttrRef[] Attach(string name, BoundStmt body, SymbolTable symbols, IrAttrRef[] attrs) {
+        if (!name.StartsWith("__attr$")) { return attrs; }
+        BoundBlock block = body as BoundBlock;
+        if (block == null || block.Count != 1) { return attrs; }
+        BoundReturn ret = block.Stmts[0] as BoundReturn;
+        if (ret == null || !ret.HasValue) { return attrs; }
+        BoundExpr returned = ret.Value;
+        while (returned is BoundConvert) { returned = (returned as BoundConvert).E; }
+        BoundNew ctor = returned as BoundNew;
+        if (ctor == null) { return attrs; }
+
+        string typeName = LayoutKey.Of(ctor.Type());
+        if (typeName == "") { typeName = ctor.TypeName; }
+        string blob = "1" + ConstBlob._seg(typeName) + ConstBlob._seg(ctor.CtorName);
+        blob = blob + AttributeDataEmitter.Arguments(ctor.Args, ctor.ArgCount, symbols, 0);
+        IrAttrRef[] result = new IrAttrRef[attrs.Length + 1];
+        int i = 0;
+        while (i < attrs.Length) { result[i] = attrs[i]; i = i + 1; }
+        result[i] = new IrAttrRef("$AttributeData", blob);
+        return result;
+    }
+
+    private static string Arguments(BoundExpr[] args, int count, SymbolTable symbols, int depth) {
+        string blob = ConstBlob._seg(count.ToString());
+        int i = 0;
+        while (i < count) {
+            blob = blob + AttributeDataEmitter.Argument(args[i], symbols, depth);
+            i = i + 1;
+        }
+        return blob;
+    }
+
+    private static string Argument(BoundExpr expr, SymbolTable symbols, int depth) {
+        string typeName = LayoutKey.Of(expr.Type());
+        if (depth >= 64) { return "x" + ConstBlob._seg(typeName); }
+        if (expr is BoundBox) { return AttributeDataEmitter.Argument((expr as BoundBox).E, symbols, depth + 1); }
+        if (expr is BoundLitInt) {
+            BoundLitInt lit = expr as BoundLitInt;
+            if (lit.EnumTypeName != "") { typeName = lit.EnumTypeName; }
+        }
+        ConstValue scalar = AttributeDataEmitter.Scalar(expr, depth);
+        if (scalar != null) {
+            string tag;
+            string data;
+            if (scalar.Kind == ConstValue.KNull) { return "n" + ConstBlob._seg(typeName); }
+            if (scalar.Kind == ConstValue.KStr) { tag = "s"; data = scalar.StrVal; }
+            else {
+                tag = "i";
+                if (scalar.Kind == ConstValue.KBool) { tag = "b"; }
+                if (scalar.Kind == ConstValue.KChar) { tag = "c"; }
+                if (scalar.Kind == ConstValue.KFloat) { tag = "f"; }
+                data = scalar.IntVal.ToString();
+            }
+            return tag + ConstBlob._seg(typeName) + ConstBlob._seg(data);
+        }
+        if (expr is BoundConvert) {
+            BoundConvert conversion = expr as BoundConvert;
+            if (!conversion.CheckedRefCast && typeName == "object") {
+                return AttributeDataEmitter.Argument(conversion.E, symbols, depth + 1);
+            }
+        }
+        string typeSegment = ConstBlob._seg(typeName);
+        if (expr is BoundArrayLit) {
+            BoundArrayLit array = expr as BoundArrayLit;
+            return "a" + typeSegment + AttributeDataEmitter.Arguments(array.Elems, array.ElemCount, symbols, depth + 1);
+        }
+        if (expr is BoundTypeof) {
+            BoundTypeof reference = expr as BoundTypeof;
+            string name = LayoutKey.Of(reference.Target);
+            if (reference.Target is Z42FuncType && reference.TargetName != "") {
+                string key = symbols.DelegateKey(reference.TargetName);
+                if (key != null) { name = key; }
+            }
+            return "t" + typeSegment + ConstBlob._seg(name);
+        }
+        if (expr is BoundMethodOf) {
+            BoundMethodOf method = expr as BoundMethodOf;
+            string owner = method.DeclOwnerFq;
+            if (owner == "") { owner = method.OwnerCt != null ? method.OwnerCt.Fqn() : method.OwnerName; }
+            return "m" + typeSegment + ConstBlob._seg(owner + "." + method.MethodKey);
+        }
+        if (expr is BoundFieldOf) {
+            BoundFieldOf field = expr as BoundFieldOf;
+            string owner = field.DeclOwnerFq;
+            if (owner == "") { owner = field.OwnerCt != null ? field.OwnerCt.Fqn() : field.OwnerName; }
+            return (field.IsProperty ? "p" : "d") + typeSegment + ConstBlob._seg(owner + "." + field.MemberName);
+        }
+        return "x" + typeSegment;
+    }
+
+    private static ConstValue Scalar(BoundExpr expr, int depth) {
+        if (depth >= 64) { return null; }
+        if (expr is BoundLitInt) { return ConstValue.Int(ZbcInstr._parseIntLit((expr as BoundLitInt).Text)); }
+        if (expr is BoundLitBool) { return ConstValue.Bool((expr as BoundLitBool).Value); }
+        if (expr is BoundLitChar) { return ConstValue.Char((long)(int)(expr as BoundLitChar).Value); }
+        if (expr is BoundLitStr) { return ConstValue.Str(Lexer.DecodeString((expr as BoundLitStr).Raw)); }
+        if (expr is BoundLitNull) { return ConstValue.Null(); }
+        if (expr is BoundLitFloat) {
+            BoundLitFloat lit = expr as BoundLitFloat;
+            double value = Convert.ToDouble(ZbcInstr._cleanFloat(lit.Text));
+            return ConstValue.Float(ZbcInstr.DoubleToBits(value));
+        }
+        if (expr is BoundUnary) {
+            BoundUnary unary = expr as BoundUnary;
+            ConstValue operand = AttributeDataEmitter.Scalar(unary.Operand, depth + 1);
+            return ConstEval.ApplyUnary(unary.Op, operand);
+        }
+        if (expr is BoundBinary) {
+            BoundBinary binary = expr as BoundBinary;
+            ConstValue left = AttributeDataEmitter.Scalar(binary.Left, depth + 1);
+            ConstValue right = AttributeDataEmitter.Scalar(binary.Right, depth + 1);
+            // Comparisons and division on unsigned operands need the primitive's width.
+            // Retain an unavailable argument when the scalar evaluator uses signed arithmetic.
+            string leftType = LayoutKey.Of(binary.Left.Type());
+            if (leftType == "uint" || leftType == "ulong") { return null; }
+            return ConstEval.ApplyBinary(binary.Op, left, right);
+        }
+        if (expr is BoundConvert) {
+            BoundConvert conversion = expr as BoundConvert;
+            if (conversion.CheckedRefCast) { return null; }
+            ConstValue inner = AttributeDataEmitter.Scalar(conversion.E, depth + 1);
+            if (inner == null || inner.Kind == ConstValue.KNull) { return inner; }
+            string source = LayoutKey.Of(conversion.E.Type());
+            string target = LayoutKey.Of(conversion.Type());
+            if (source == target) { return inner; }
+            if (inner.Kind == ConstValue.KInt || inner.Kind == ConstValue.KChar) {
+                long bits = inner.IntVal;
+                if (target == "float" || target == "double") {
+                    double value = source == "ulong" ? (double)(ulong)bits : (double)bits;
+                    return ConstValue.Float(ZbcInstr.DoubleToBits(value));
+                }
+                if (target == "sbyte") { return ConstValue.Int((long)(sbyte)bits); }
+                if (target == "byte") { return ConstValue.Int((long)(byte)bits); }
+                if (target == "short") { return ConstValue.Int((long)(short)bits); }
+                if (target == "ushort") { return ConstValue.Int((long)(ushort)bits); }
+                if (target == "int") { return ConstValue.Int((long)(int)bits); }
+                if (target == "uint") { return ConstValue.Int((long)(uint)bits); }
+                if (target == "long" || target == "ulong") { return ConstValue.Int(bits); }
+            }
+            if (inner.Kind == ConstValue.KFloat && (target == "float" || target == "double")) { return inner; }
+        }
+        return null;
+    }
+}

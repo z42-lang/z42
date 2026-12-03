@@ -42,8 +42,59 @@ pub fn member_has_attribute(ctx: &VmContext, member: &Value, attribute_type: &Va
             }
             let declaration = module.as_ref().and_then(|m| m.type_registry.get(&entry.type_name).cloned())
                 .or_else(|| ctx.loader().resolve_type(&entry.type_name));
-            declaration.is_some_and(|declaration| declaration_key(&declaration) == wanted)
+            declaration.is_some_and(|declaration| {
+                if declaration.type_params().is_empty() {
+                    return declaration_key(&declaration) == wanted;
+                }
+                with_attribute_data(ctx, assembly, module.as_deref(), entry, |data| match data.and_then(applied_attribute_type) {
+                    Some(name) => SignatureScope::new(ctx, assembly, None, &[]).matches(name, &wanted),
+                    None => declaration_key(&declaration) == wanted,
+                })
+            })
         })
+    })
+}
+
+fn factory_attribute_data(function: &Function) -> Option<&str> {
+    function.custom_attributes().iter()
+        .find(|entry| entry.type_name == "$AttributeData")
+        .map(|entry| entry.factory_func.as_str())
+}
+
+fn with_attribute_data<T>(
+    ctx: &VmContext, assembly: AssemblyId, module: Option<&Module>, entry: &AttributeRef,
+    read: impl FnOnce(Option<&str>) -> T,
+) -> T {
+    if let Some(module) = module {
+        let function = module.func_index.get(&entry.factory_func).and_then(|row| module.functions.get(*row));
+        return read(function.and_then(factory_attribute_data));
+    }
+    let loader = ctx.loader();
+    let function = (assembly == AssemblyId::ROOT).then(|| loader.resolve_function(&entry.factory_func)).flatten();
+    read(function.as_ref().and_then(|function| factory_attribute_data(function.as_ref())))
+}
+
+fn applied_attribute_type(data: &str) -> Option<&str> {
+    let (length, rest) = data.strip_prefix('1')?.split_once(':')?;
+    let length: usize = length.parse().ok()?;
+    if length == 0 { return None; }
+    let (offset, last) = rest.char_indices().nth(length - 1)?;
+    rest.get(..offset + last.len_utf8())
+}
+
+/// Fetch factory metadata in application order without executing a factory.
+fn member_attribute_data(ctx: &VmContext, member: &Value) -> Value {
+    with_member_attribute_refs(ctx, member, |assembly, refs| {
+        let loader = ctx.loader();
+        let module = loader.assembly_module(assembly);
+        let mut out = Vec::with_capacity(refs.len() * 2);
+        for entry in refs.iter().filter(|entry| is_user_attribute(entry)) {
+            out.push(Value::Str(entry.type_name.as_str().into()));
+            out.push(with_attribute_data(ctx, assembly, module.as_deref(), entry, |data| {
+                data.map_or(Value::Null, |data| Value::Str(data.into()))
+            }));
+        }
+        ctx.heap().alloc_array(out)
     })
 }
 
@@ -295,6 +346,11 @@ pub mod typed {
     #[builtin(name = "__member_attributes", reenters)]
     pub fn member_attrs(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
         member_attributes(ctx, this)
+    }
+
+    #[builtin(name = "__member_attribute_data", reenters)]
+    pub fn attribute_data(ctx: &VmContext, this: &Value) -> Value {
+        member_attribute_data(ctx, this)
     }
 
     #[builtin(name = "__member_has_attribute", reenters)]

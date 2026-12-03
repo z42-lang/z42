@@ -1,0 +1,155 @@
+namespace Std.Reflection;
+
+/// The representation of a constructor argument in attribute metadata.
+public enum AttributeArgumentKind {
+    /// The emitter could not represent the expression as metadata.
+    Unavailable,
+    /// An explicitly recorded null value.
+    Null,
+    /// A primitive, string or enum constant.
+    Scalar,
+    /// An ordered list of argument values.
+    Array,
+    /// The type named by a typeof expression.
+    TypeReference,
+    /// The method selected by a methodof expression.
+    MethodReference,
+    /// The field selected by a fieldof expression.
+    FieldReference,
+    /// The property selected by a propertyof expression.
+    PropertyReference
+}
+
+/// A constructor argument captured when an attribute is compiled.
+public sealed class AttributeArgument {
+    /// The representation of the argument value.
+    public readonly AttributeArgumentKind Kind;
+    /// The type name recorded for this argument.
+    public readonly string TypeName;
+    /// A scalar value or the qualified name of a referenced declaration.
+    ///
+    /// Enum constants are represented by their underlying integer.
+    public readonly object? Value;
+    /// The elements of an array argument.
+    public readonly AttributeArgument[]? Elements;
+
+    internal AttributeArgument(AttributeArgumentKind kind, string typeName, object? value,
+                               AttributeArgument[]? elements) {
+        this.Kind = kind;
+        this.TypeName = typeName;
+        this.Value = value;
+        this.Elements = elements;
+    }
+}
+
+/// The metadata for an attribute applied to a declaration.
+public sealed class AttributeData {
+    /// The qualified name of the applied attribute type.
+    public readonly string TypeName;
+    /// The resolved constructor key, when recorded by the package compiler.
+    public readonly string? ConstructorName;
+    /// Arguments ordered by constructor parameter, including defaults.
+    ///
+    /// Null identifies a package without constructor argument metadata.
+    public readonly AttributeArgument[]? ConstructorArguments;
+
+    internal AttributeData(string typeName, string? constructorName, AttributeArgument[]? arguments) {
+        this.TypeName = typeName;
+        this.ConstructorName = constructorName;
+        this.ConstructorArguments = arguments;
+    }
+}
+
+// Reads the versioned factory metadata written by AttributeDataEmitter.
+internal sealed class AttributeDataReader {
+    private string _data;
+    private int _position;
+
+    private AttributeDataReader(string data) {
+        this._data = data;
+        this._position = 1;
+    }
+
+    /// Decode a factory record or use the type name from an older package.
+    public static AttributeData Read(string typeName, string? data) {
+        if (data == null || data.Length == 0 || data.CharAt(0) != '1') {
+            return new AttributeData(typeName, null, null);
+        }
+        var reader = new AttributeDataReader(data);
+        string appliedType = reader.Segment();
+        string constructor = reader.Segment();
+        AttributeArgument[] args = reader.Arguments(0);
+        if (reader._position != data.Length) {
+            throw new InvalidOperationException("Invalid attribute constructor metadata");
+        }
+        return new AttributeData(appliedType, constructor, args);
+    }
+
+    private string Segment() {
+        int start = this._position;
+        int end = start;
+        while (end < this._data.Length && this._data.CharAt(end) != ':') { end = end + 1; }
+        int size = 0;
+        if (end == this._data.Length ||
+            !Int32.TryParse(this._data.Substring(start, end - start), ref size) ||
+            size < 0 || size > this._data.Length - end - 1) {
+            throw new InvalidOperationException("Invalid attribute metadata segment");
+        }
+        this._position = end + 1 + size;
+        return this._data.Substring(end + 1, size);
+    }
+
+    private AttributeArgument[] Arguments(int depth) {
+        int count = 0;
+        if (depth > 64 || !Int32.TryParse(this.Segment(), ref count) ||
+            count < 0 || count > (this._data.Length - this._position) / 3) {
+            throw new InvalidOperationException("Invalid attribute argument list");
+        }
+        var args = new AttributeArgument[count];
+        int i = 0;
+        while (i < count) {
+            args[i] = this.Argument(depth);
+            i = i + 1;
+        }
+        return args;
+    }
+
+    private AttributeArgument Argument(int depth) {
+        if (this._position >= this._data.Length) {
+            throw new InvalidOperationException("Missing attribute argument");
+        }
+        char tag = this._data.CharAt(this._position);
+        this._position = this._position + 1;
+        string typeName = this.Segment();
+        if (tag == 'x') { return new AttributeArgument(AttributeArgumentKind.Unavailable, typeName, null, null); }
+        if (tag == 'n') { return new AttributeArgument(AttributeArgumentKind.Null, typeName, null, null); }
+        if (tag == 'a') { return new AttributeArgument(AttributeArgumentKind.Array, typeName, null, this.Arguments(depth + 1)); }
+        string data = this.Segment();
+        if (tag == 't') { return new AttributeArgument(AttributeArgumentKind.TypeReference, typeName, data, null); }
+        if (tag == 'm') { return new AttributeArgument(AttributeArgumentKind.MethodReference, typeName, data, null); }
+        if (tag == 'd') { return new AttributeArgument(AttributeArgumentKind.FieldReference, typeName, data, null); }
+        if (tag == 'p') { return new AttributeArgument(AttributeArgumentKind.PropertyReference, typeName, data, null); }
+        return new AttributeArgument(AttributeArgumentKind.Scalar, typeName, AttributeDataReader.Scalar(tag, typeName, data), null);
+    }
+
+    private static object Scalar(char tag, string typeName, string data) {
+        if (tag == 's') { return data; }
+        if (tag == 'b') { return data == "1"; }
+        long bits = Int64.Parse(data);
+        if (tag == 'c') { return (char)(int)bits; }
+        if (tag == 'f') {
+            double value = BitConverter.DoubleFromBits(bits);
+            if (typeName == "float") { return (float)value; }
+            return value;
+        }
+        if (tag != 'i') { throw new InvalidOperationException("Invalid attribute argument tag"); }
+        if (typeName == "sbyte") { return (sbyte)bits; }
+        if (typeName == "byte") { return (byte)bits; }
+        if (typeName == "short") { return (short)bits; }
+        if (typeName == "ushort") { return (ushort)bits; }
+        if (typeName == "int") { return (int)bits; }
+        if (typeName == "uint") { return (uint)bits; }
+        if (typeName == "ulong") { return (ulong)bits; }
+        return bits;
+    }
+}

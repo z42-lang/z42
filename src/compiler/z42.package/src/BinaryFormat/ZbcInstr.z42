@@ -34,7 +34,7 @@ public static class ZbcInstr {
     }
 
     // 浮点字面量文本 → Convert.ToDouble 可解析形（剥后缀 f/F/d/D/m/M + 去 `_` 分隔符）。
-    internal static string _cleanFloat(string text) {
+    public static string _cleanFloat(string text) {
         string s = "";
         int i = 0;
         while (i < text.Length) {

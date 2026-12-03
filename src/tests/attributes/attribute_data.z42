@@ -1,0 +1,65 @@
+namespace MetadataOnly;
+
+using Std;
+using Std.Reflection;
+
+class Target {
+    public int Field;
+    public int Method(int x) { return x; }
+}
+
+class MarkerAttribute : Attribute {
+    public MarkerAttribute() { throw new InvalidOperationException("attribute factory"); }
+}
+
+class ProbeAttribute : Attribute {
+    public ProbeAttribute(string label, int[] numbers, Type type, MethodInfo method,
+                          FieldInfo field, double weight, bool flag = true, int limit = 11) {
+        throw new InvalidOperationException("attribute factory");
+    }
+}
+
+[Probe(field: fieldof(Target.Field), label: "a:界🙂", method: methodof(Target.Method(int)),
+       numbers: new int[] { -3, 2 + 5 }, type: typeof(Target), weight: 6)]
+[Marker]
+class Annotated {}
+
+object Scalar(AttributeArgument arg) {
+    object? value = arg.Value;
+    if (value == null) { throw new InvalidOperationException("Missing scalar value"); }
+    return value;
+}
+
+void Main() {
+    MemberInfo member = typeof(Annotated);
+    AttributeData[] data = member.GetAttributesData();
+    Assert.Equal(2, data.Length);
+    Assert.Equal("MetadataOnly.ProbeAttribute", data[0].TypeName);
+    Assert.NotNull(data[0].ConstructorName);
+    AttributeArgument[]? args = data[0].ConstructorArguments;
+    if (args == null) { throw new InvalidOperationException("Missing constructor arguments"); }
+    Assert.Equal(8, args.Length);
+
+    Assert.Equal("a:界🙂", args[0].Value as string);
+    Assert.Equal(AttributeArgumentKind.Array, args[1].Kind);
+    AttributeArgument[]? numbers = args[1].Elements;
+    if (numbers == null) { throw new InvalidOperationException("Missing array elements"); }
+    Assert.Equal(2, numbers.Length);
+    Assert.Equal(-3, (int)Scalar(numbers[0]));
+    Assert.Equal(7, (int)Scalar(numbers[1]));
+    Assert.Equal(AttributeArgumentKind.TypeReference, args[2].Kind);
+    Assert.Equal("MetadataOnly.Target", args[2].Value as string);
+    Assert.Equal(AttributeArgumentKind.MethodReference, args[3].Kind);
+    Assert.True((args[3].Value as string).StartsWith("MetadataOnly.Target.Method"));
+    Assert.Equal(AttributeArgumentKind.FieldReference, args[4].Kind);
+    Assert.Equal("MetadataOnly.Target.Field", args[4].Value as string);
+    Assert.Equal(6.0, (double)Scalar(args[5]));
+    Assert.True((bool)Scalar(args[6]));
+    Assert.Equal(11, (int)Scalar(args[7]));
+
+    Assert.Equal("MetadataOnly.MarkerAttribute", data[1].TypeName);
+    AttributeArgument[]? markerArgs = data[1].ConstructorArguments;
+    if (markerArgs == null) { throw new InvalidOperationException("Missing marker constructor metadata"); }
+    Assert.Equal(0, markerArgs.Length);
+    Assert.Equal(0, typeof(Target).GetAttributesData().Length);
+}

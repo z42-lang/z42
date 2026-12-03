@@ -9,7 +9,7 @@ fn i(n: i64) -> Value { Value::I64(n) }
 /// Build a fresh VmContext for each test (heap is fully isolated, fast to construct).
 fn ctx() -> std::pin::Pin<Box<VmContext>> { VmContext::new() }
 
-/// A VmContext with a minimal `Std.Type` class seeded (fields `__name` @0,
+/// A VmContext with a minimal `Std.Type` class seeded (fields `Name` @0,
 /// `__fullName` @1). `__obj_get_type` → `make_type_object` → `build_type`
 /// requires `Std.Type` to be loaded (in production it comes from z42.core);
 /// without it `build_type` returns `Value::Null`. Seed it so these unit tests
@@ -22,7 +22,7 @@ fn ctx_with_std_type() -> std::pin::Pin<Box<VmContext>> {
     let c = VmContext::new();
     c.loader().install_lazy_loader(None, 0);
     let mut fi = NameIndex::new();
-    fi.insert("__name".to_string(), 0);
+    fi.insert("Name".to_string(), 0);
     fi.insert("__fullName".to_string(), 1);
     let td = Arc::new(TypeDesc {
         class_flags: 0,
@@ -31,7 +31,7 @@ fn ctx_with_std_type() -> std::pin::Pin<Box<VmContext>> {
         id: TypeId::UNRESOLVED,
         base_name: None,
         fields: vec![
-            FieldSlot { name: "__name".to_string().into(),     type_tag: "str".to_string().into(), visibility: 0 },
+            FieldSlot { name: "Name".to_string().into(),     type_tag: "str".to_string().into(), visibility: 0 },
             FieldSlot { name: "__fullName".to_string().into(), type_tag: "str".to_string().into(), visibility: 0 },
         ],
         field_index: fi,
