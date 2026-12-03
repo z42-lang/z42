@@ -1,62 +1,27 @@
 //! Exercise the debugger bridge with an executing interpreter and a concurrent GC pause.
 #![cfg(not(target_arch = "wasm32"))]
 
-use std::sync::{mpsc, Mutex};
 use std::time::Duration;
-use z42::components::bridge::{install_debugger_backend, DebuggerBackend, VmContext};
-use z42::exec::stack::FrameSnapshot;
+use z42::components::bridge::VmContext;
 use z42::metadata::{Function, Module};
 use z42::object::Value;
 use z42::threads::safepoint::request_gc_pause;
-use z42_debugger::{bind_source_line, BreakpointSite};
+use z42_debugger::DebugSession;
 use z42_zpkg::debug::LineEntry;
 use z42_zpkg::ir::FunctionCold;
 use z42_zpkg::{BasicBlock, ExecMode, Instruction, Terminator};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-struct Breakpoint {
-    sites: Vec<BreakpointSite>,
-    stopped: mpsc::Sender<Vec<FrameSnapshot>>,
-    resume: Mutex<mpsc::Receiver<()>>,
-}
-
-impl DebuggerBackend for Breakpoint {
-    fn should_stop(&self, function: &Function, block: u32, instruction: u32) -> bool {
-        function.name == "Demo.Main"
-            && self.sites.contains(&BreakpointSite { block, instruction })
-    }
-
-    fn stopped(&self, stack: Vec<FrameSnapshot>) {
-        self.stopped.send(stack).unwrap();
-        self.resume.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
-    }
-}
-
 #[test]
 fn source_breakpoints_stop_before_instruction_and_terminator_and_allow_gc() {
     let module = demo_module();
-    let lines = module.functions[0].line_table();
-    let sites = [10, 11]
-        .into_iter()
-        .flat_map(|line| bind_source_line(lines, "demo.z42", line))
-        .collect();
     let owner = VmContext::new();
-    let (stopped, stops) = mpsc::channel();
-    let (resume, resumes) = mpsc::channel();
     // The backend is statically linked and installed before spawning the worker.
-    unsafe {
-        install_debugger_backend(
-            &owner,
-            Box::new(Breakpoint {
-                sites,
-                stopped,
-                resume: Mutex::new(resumes),
-            }),
-        )
-    }
-    .unwrap();
+    let session = unsafe { DebugSession::attach(&owner) }.unwrap();
+    session.set_breakpoints("demo.z42".into(), [10, 11]);
     std::thread::scope(|scope| {
+        let session = session;
         let core = owner.core_arc();
         let worker = scope.spawn(move || {
             let vm = VmContext::new_with_core(core);
@@ -64,7 +29,8 @@ fn source_breakpoints_stop_before_instruction_and_terminator_and_allow_gc() {
         });
 
         for line in [10, 11] {
-            let stack = stops.recv_timeout(TIMEOUT).unwrap();
+            let stop = session.wait_for_stop(TIMEOUT).unwrap();
+            let stack = stop.stack();
             assert_eq!(stack.len(), 1);
             assert_eq!(&*stack[0].func_name, "Demo.Main()");
             assert_eq!(&*stack[0].file, "demo.z42");
@@ -72,9 +38,45 @@ fn source_breakpoints_stop_before_instruction_and_terminator_and_allow_gc() {
             let gc_pause = request_gc_pause(&owner).expect("debugger parked the mutator for GC");
             assert!(owner.heap().collect_full().kind.is_some());
             drop(gc_pause);
-            resume.send(()).unwrap();
+            stop.resume();
         }
         assert_eq!(worker.join().unwrap(), Some(Value::I64(42)));
+    });
+}
+
+#[test]
+fn dropping_session_resumes_all_workers_and_disarms_later_breakpoints() {
+    let module = demo_module();
+    let owner = VmContext::new();
+    // The backend is statically linked and installed before spawning the workers.
+    let session = unsafe { DebugSession::attach(&owner) }.unwrap();
+    session.set_breakpoints("demo.z42".into(), [10, 11]);
+    std::thread::scope(|scope| {
+        let session = session;
+        let workers: Vec<_> = (0..2)
+            .map(|_| {
+                let core = owner.core_arc();
+                let module = &module;
+                scope.spawn(move || {
+                    let vm = VmContext::new_with_core(core);
+                    z42_interp::run_returning(&vm, module, &module.functions[0], &[]).unwrap()
+                })
+            })
+            .collect();
+        let first = session.wait_for_stop(TIMEOUT).unwrap();
+        let second = session.wait_for_stop(TIMEOUT).unwrap();
+        assert_eq!(first.stack()[0].line, 10);
+        assert_eq!(second.stack()[0].line, 10);
+        first.resume();
+        let next = session.wait_for_stop(TIMEOUT).unwrap();
+        assert_eq!(next.stack()[0].line, 11);
+        drop(session);
+        for worker in workers {
+            assert_eq!(worker.join().unwrap(), Some(Value::I64(42)));
+        }
+        // The caller can retain snapshots after the session disconnects.
+        assert_eq!(second.stack()[0].line, 10);
+        assert_eq!(next.stack()[0].line, 11);
     });
 }
 

@@ -1,6 +1,8 @@
 //! Source-level debugging for z42 bytecode.
 
 use z42_zpkg::debug::LineEntry;
+mod session;
+pub use session::{DebugSession, DebugStop};
 
 /// A bytecode position within one function's decoded body.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -16,7 +18,6 @@ pub struct BreakpointSite {
 /// At duplicate bytecode positions, the last entry wins, as in stack traces.
 pub fn bind_source_line(table: &[LineEntry], file: &str, line: u32) -> Vec<BreakpointSite> {
     let mut sites = Vec::new();
-    let mut previous_matching_block = None;
     for (index, entry) in table.iter().enumerate() {
         if table
             .get(index + 1)
@@ -24,16 +25,29 @@ pub fn bind_source_line(table: &[LineEntry], file: &str, line: u32) -> Vec<Break
         {
             continue;
         }
-        let matches = line != 0 && entry.line == line && entry.file.as_deref() == Some(file);
-        if matches && previous_matching_block != Some(entry.block) {
+        if line != 0
+            && entry.line == line
+            && entry.file.as_deref() == Some(file)
+            && starts_line(table, index)
+        {
             sites.push(BreakpointSite {
                 block: entry.block,
                 instruction: entry.instr,
             });
         }
-        previous_matching_block = matches.then_some(entry.block);
     }
     sites
+}
+
+fn starts_line(table: &[LineEntry], index: usize) -> bool {
+    let entry = &table[index];
+    let previous = table[..index]
+        .iter()
+        .rev()
+        .find(|previous| (previous.block, previous.instr) != (entry.block, entry.instr));
+    previous.is_none_or(|previous| {
+        previous.block != entry.block || previous.line != entry.line || previous.file != entry.file
+    })
 }
 
 #[cfg(test)]
