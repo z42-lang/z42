@@ -240,18 +240,9 @@ fn static_fields_accessor_reads_cold() {
 }
 
 #[test]
-fn field_custom_attributes_lenient_for_bad_qualified() {
-    // Non-string / dotless / unknown-class qualified names → empty, never bail.
+fn member_attributes_without_a_declaration_are_empty() {
     let c = ctx();
-    assert_eq!(array_len(&field_custom_attributes(&c, &Value::Null, &"".into()).unwrap()), 0);
-    assert_eq!(
-        array_len(&field_custom_attributes(&c, &Value::Null, &"nodot".into()).unwrap()),
-        0
-    );
-    assert_eq!(
-        array_len(&field_custom_attributes(&c, &Value::Null, &"Unknown.field".into()).unwrap()),
-        0
-    );
+    assert_eq!(array_len(&member_attributes(&c, &Value::Null).unwrap()), 0);
 }
 
 #[test]

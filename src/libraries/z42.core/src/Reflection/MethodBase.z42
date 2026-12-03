@@ -2,7 +2,7 @@ namespace Std.Reflection;
 
 /// `MethodInfo` 与 `ConstructorInfo` 的公共基类，对标 C# `System.Reflection.MethodBase`。
 ///
-/// 持有方法与构造器共享的成员——静态性、限定后备函数名、参数列表。`Invoke` 由各子类定义：
+/// 持有方法与构造器共享的静态性和参数列表。`Invoke` 由各子类定义：
 /// `MethodInfo.Invoke` 调方法，`ConstructorInfo.Invoke` 分配并构造实例。按约定只读，仅由 VM
 /// 反射内建填充。
 public class MethodBase : MemberInfo {

@@ -436,15 +436,6 @@ pub(super) fn write_published_slot(ctx: &VmContext, obj: &Value, slot_name: &str
     }
 }
 
-/// Older Core layouts used a per-object name. Only allocate it for those layouts.
-pub(super) fn write_legacy_name(ctx: &VmContext, obj: &Value, slot: &str, name: impl FnOnce() -> Value) {
-    if let Value::Object(object) = obj {
-        if object.type_desc().field_index.contains_key(slot) {
-            write_published_slot(ctx, obj, slot, &name());
-        }
-    }
-}
-
 /// 单 receiver 读取 string slot —— typed-builtin 形态（P1-8 批次 1）。
 pub(super) fn read_type_slot_of(ty: &Value, field: &str) -> Value {
     if let Value::Object(rc) = ty {
