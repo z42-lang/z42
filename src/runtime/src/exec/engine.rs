@@ -15,6 +15,10 @@ pub trait Engine: Send + Sync {
 
 #[cfg(feature = "debugger-hooks")]
 pub trait DebuggerBackend: Send + Sync {
+    fn open_session(&self) -> Option<Box<dyn DebuggerController>>;
+
+    fn is_enabled(&self) -> bool;
+
     /// Decide whether to stop before executing this bytecode position.
     /// Runs on the mutator and must return without waiting for the tool.
     fn should_stop(
@@ -27,6 +31,17 @@ pub trait DebuggerBackend: Send + Sync {
     /// Called with the current mutator parked for GC. May wait for a resume
     /// request. The snapshot contains only owned Rust data.
     fn stopped(&self, stack: Vec<super::stack::FrameSnapshot>);
+}
+
+#[cfg(feature = "debugger-hooks")]
+pub trait DebuggerController: Send + Sync {
+    fn set_breakpoints(&self, file: String, lines: Vec<u32>);
+    fn wait_for_stop(&self, timeout: std::time::Duration) -> Option<Box<dyn DebuggerStop>>;
+}
+
+#[cfg(feature = "debugger-hooks")]
+pub trait DebuggerStop: Send {
+    fn stack(&self) -> &[super::stack::FrameSnapshot];
 }
 
 /// A call-site resolve counts toward tier-up; an existing-function divert uses

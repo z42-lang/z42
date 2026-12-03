@@ -30,7 +30,9 @@ use crate::exec::{Engine, JitConfig, TierApi, TierBackend};
 pub use crate::diagnostics::sampling::{HeapSnapshotWriter, ProfilerBackend, SampleBackend};
 pub use crate::gc::walk::PausedHeap;
 #[cfg(feature = "debugger-hooks")]
-pub use crate::exec::engine::DebuggerBackend;
+pub use crate::exec::engine::{DebuggerBackend, DebuggerController, DebuggerStop};
+#[cfg(feature = "debugger-hooks")]
+pub use super::api::prepare_debugger;
 
 /// Bind a backend before managed execution starts.
 ///
@@ -274,4 +276,42 @@ pub fn test_host_jit_compiled() -> bool {
     crate::host::session::first_program().is_some_and(|program| {
         crate::diagnostics::capture_counters(program.context()).0.jit_methods_compiled > 0
     })
+}
+
+/// Rust control connection for an installed debugger. Keep the code alive for
+/// the controller's destructor and for any stops retained by the tool.
+#[cfg(feature = "debugger-hooks")]
+pub struct DebugSession {
+    pub(super) controller: Box<dyn DebuggerController>,
+    pub(super) code: std::sync::Arc<dyn Send + Sync>,
+}
+
+#[cfg(feature = "debugger-hooks")]
+impl DebugSession {
+    pub fn set_breakpoints(&self, file: String, lines: impl IntoIterator<Item = u32>) {
+        self.controller.set_breakpoints(file, lines.into_iter().collect());
+    }
+
+    pub fn wait_for_stop(&self, timeout: std::time::Duration) -> Option<DebugStop> {
+        Some(DebugStop {
+            stop: self.controller.wait_for_stop(timeout)?,
+            _code: self.code.clone(),
+        })
+    }
+}
+
+#[cfg(feature = "debugger-hooks")]
+pub struct DebugStop {
+    stop: Box<dyn DebuggerStop>,
+    _code: std::sync::Arc<dyn Send + Sync>,
+}
+
+#[cfg(feature = "debugger-hooks")]
+impl DebugStop {
+    pub fn stack(&self) -> &[crate::exec::stack::FrameSnapshot] {
+        self.stop.stack()
+    }
+
+    /// Release the stopped mutator. Dropping this handle has the same effect.
+    pub fn resume(self) {}
 }

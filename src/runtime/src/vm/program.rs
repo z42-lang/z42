@@ -287,6 +287,15 @@ impl LoadedProgram {
         self.resolve_entry(entry)
     }
 
+    /// Prepare a debugger before running an interpreter-mode program.
+    #[cfg(feature = "debugger-hooks")]
+    pub fn prepare_debugger(&mut self) -> Result<crate::components::bridge::DebugSession> {
+        anyhow::ensure!(self.mode == ExecMode::Interp, "debugging requires interpreter mode");
+        anyhow::ensure!(self.initialized.get().is_none(), "prepare the debugger before executing the program");
+        // This program is exclusively borrowed and managed code has not run.
+        unsafe { crate::components::api::prepare_debugger(&self.ctx) }
+    }
+
     pub fn run_entry(&self, entry: Option<&str>) -> Result<()> {
         self.invoke_index(self.resolve_app_entry(entry)?, &[])
             .map(|_| ())

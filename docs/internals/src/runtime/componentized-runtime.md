@@ -1,7 +1,7 @@
 # 组件化运行时（Componentized Runtime）
 
-运行时主库组合直接编译引用的 VM 模块；解释器、JIT 和 profiler 是 VM component，压缩/终端等是独立运行时库。
-VM 能力经 components 内部门面消费，通用 native 库经自身或 interop 接口消费。profiler 按需准备，debugger 尚未独立实现。
+运行时主库组合直接编译引用的 VM 模块；解释器、JIT、profiler 和 debugger 是 VM component，压缩/终端等是独立运行时库。
+VM 能力经 components 内部门面消费，通用 native 库经自身或 interop 接口消费。profiler 和 debugger 按需准备。
 
 ## 1. 库边界
 
@@ -12,6 +12,7 @@ VM 能力经 components 内部门面消费，通用 native 库经自身或 inter
 | z42-interp | component | 基线 Engine 与工厂，消费同构建 Core 契约，不依赖 JIT 实现 |
 | z42-jit | component | Cranelift、tier/OSR 与工厂，消费同构建 Core 契约，不依赖 interp 实现 |
 | z42-profiler | component | 采样/堆分析与工厂，消费 Core 的诊断/GC 契约 |
+| z42-debugger | component | 解释器源码断点、调试会话与工厂，消费 Core 的停点与调用栈契约 |
 | z42-abi / z42-rs / z42-macros | 直接引用的配套模块 | 共享协议、native SDK 和构建期宏，不依赖 VM 实现；宏按编译阶段使用 |
 | z42-compression | 独立运行时库 | 压缩 API 和通用 native 模块，不依赖 Core/引擎，不实现 VM component 工厂 |
 | z42-repl | 独立运行时库 | 通用输入与编辑器，经 native ABI 接入，不依赖 Core/引擎 |
@@ -155,7 +156,7 @@ compression 不属于核心的必需依赖。原生包中的独立动态库在�
 
 browser-wasm 默认最终模块显式启用 bundled-compression，保持现成 JavaScript 门面的能力。最终 WASM 的 Cargo 输出与静态组件图隔离，避免不同 workspace 的 LTO / bitcode 产物相互覆盖。随包提供的 libz42.a、libz42_interp.a、libz42_compression.a 则用于项目自行组合：选择需要的库，在最终链接阶段登记组件，生成另一份 .wasm。运行时开关只能选择已链接能力，不能凭空加载未链接的原生库。每个组件的原生链接参数记录在包内 manifest.toml 的 [components.<stem>].link_flags（静态链接配方含 init 调用与归档顺序）；静态库必须使用同一批发布产物。
 
-生产与开发使用相同组合方式：开发构建以后可链接 profiler/debugger，生产构建可省略。profiler 已独立提供 rlib/cdylib 和发布用静态归档；debugger 尚未独立实现。
+生产与开发使用相同组合方式：开发构建可以显式加入 profiler 或 debugger。profiler 提供 rlib、cdylib 和发布用静态归档。debugger 提供独立的 rlib 和 cdylib，默认产物省略调试组件与解释器调试钩子。
 
 ## 5. 每 VM 生命周期
 
@@ -190,7 +191,7 @@ LOH 覆盖、native 扩展加载、固定地址登记和 TLAB/SATB 顺序保持�
 
 profiler 的算法与线程位于 z42-profiler，diagnostics 只持有中立契约和按需 provider。关闭采样时不实例化 Sampler；开启时在托管执行前加载并检查身份，堆分析在首次请求时加载。组件装配校验 Core 身份并保留代码，再调用附着回调。profiler 通过 `components::bridge::install_profiler_backend` 登记后端，采样状态由 diagnostics 持有。每 VM 的 provider 先于其组件代码租约释放，租约不反向持有 Core。
 
-后续拆 debugger：core 仅保留观察者、采样和诊断契约，独立组件拥有工具实现、线程和重型状态。AOT 按其后端计划接入。每项都需要完整运行时、SDK、平台与性能验证；不得把通用框架或某一平台通过当作全部组件已交付。
+启用 `debugger-hooks` 的 Rust 宿主通过 `LoadedProgram::prepare_debugger` 显式请求调试。Core 校验组件及 Core 身份，保留组件代码后装配。解释器只在已装配调试会话的 VM 使用带停点的执行循环。调试器发布包、工具链集成和 AOT 执行支持需各自验证。
 
 ## Deferred
 

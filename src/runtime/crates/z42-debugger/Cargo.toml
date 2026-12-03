@@ -4,6 +4,12 @@ version.workspace = true
 edition = "2021"
 publish = false
 
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+shared-core = ["z42/shared-core"]
+
 [dependencies]
 z42-zpkg = { path = "../z42-zpkg" }
 z42 = { path = "../..", default-features = false, features = ["debugger-hooks"] }
