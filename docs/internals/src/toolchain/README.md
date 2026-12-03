@@ -14,4 +14,4 @@
 | [平台 export 与 publish 的动词模型](platform-export.md) | 要加一个平台动词，或搞清楚谁在哪层分叉 |
 | [workload 分发](workload-distribution.md) | 要改 workload 的解析、下载、铺设 |
 | [REPL](repl.md) | 要改 eval 链路、输入完整性判定、行编辑 |
-| [编辑器集成](editor-integration.md) | 要改语法高亮或关键字生成链 |
+| [编辑器集成](editor-integration.md) | CLI 与 LSP 共享接口、各宿主插件的职责、VS Code 集成与语法高亮生成 |

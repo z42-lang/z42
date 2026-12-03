@@ -6,6 +6,7 @@ using Std.Json;
 internal sealed class LspSession {
     private bool _initialized;
     private bool _shutdown;
+    private LspDocuments _documents = new LspDocuments();
 
     public int Run() {
         var input = new LspTransport();
@@ -39,11 +40,22 @@ internal sealed class LspSession {
             return false;
         }
         string method = name.AsString();
-        if (!request) { return method == "exit"; }
+        if (!request) {
+            JsonValue args = null;
+            if (this._initialized && !this._shutdown && msg.TryGet("params", ref args)) {
+                this._documents.Handle(method, args);
+            }
+            return method == "exit";
+        }
         if (!this._initialized && method == "initialize") {
             this._initialized = true;
             var result = JsonValue.OfObject();
-            result.Set("capabilities", JsonValue.OfObject());
+            var caps = JsonValue.OfObject();
+            var sync = JsonValue.OfObject();
+            sync.Set("openClose", JsonValue.OfBool(true));
+            sync.Set("change", JsonValue.OfLong(1));
+            caps.Set("textDocumentSync", sync);
+            result.Set("capabilities", caps);
             LspSession.Reply(id, "result", result);
         } else if (!this._initialized) {
             LspSession.Error(id, -32002, "Server not initialized");

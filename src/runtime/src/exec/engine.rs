@@ -13,6 +13,22 @@ pub trait Engine: Send + Sync {
         args: CallArgs<'_>, type_args: &[String]) -> Result<ExecOutcome>;
 }
 
+#[cfg(feature = "debugger-hooks")]
+pub trait DebuggerBackend: Send + Sync {
+    /// Decide whether to stop before executing this bytecode position.
+    /// Runs on the mutator and must return without waiting for the tool.
+    fn should_stop(
+        &self,
+        lines: &[crate::zpkg::debug::LineEntry],
+        block: u32,
+        instruction: u32,
+    ) -> bool;
+
+    /// Called with the current mutator parked for GC. May wait for a resume
+    /// request. The snapshot contains only owned Rust data.
+    fn stopped(&self, stack: Vec<super::stack::FrameSnapshot>);
+}
+
 /// A call-site resolve counts toward tier-up; an existing-function divert uses
 /// the backend's configured peek policy. Keeping these distinct prevents double counting.
 pub enum TierTarget<'a> { Site(usize), Existing(&'a Function) }
