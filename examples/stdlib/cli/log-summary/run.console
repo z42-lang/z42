@@ -11,11 +11,9 @@ log-summary — Count log entries by level
 USAGE:
     log-summary [OPTIONS] <input>
 
-FLAGS:
-    -h, --help    Print this help and exit
-
 OPTIONS:
     -l, --level <level>    level to count {ERROR|WARN|INFO}  [default: ERROR]
+    -h, --help    Print this help and exit
 
 ARGS:
     <input>    path to the UTF-8 log file

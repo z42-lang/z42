@@ -17,8 +17,8 @@ public class Command {
 
     public void AddOption(Option option) { this.Log = this.Log + "[" + option.Name + "]"; }
 
-    public TypedOption<T> AddOption<T>(string name, T defaultValue, string help = "") {
-        Option o = new Option(name + ":" + typeof(T).Name + ":" + help);
+    public TypedOption<T> AddOption<T>(string name, T defaultValue, string description = "") {
+        Option o = new Option(name + ":" + typeof(T).Name + ":" + description);
         this.AddOption(o);
         return new TypedOption<T>(o);
     }
