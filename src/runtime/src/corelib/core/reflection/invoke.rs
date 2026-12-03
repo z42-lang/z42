@@ -27,17 +27,6 @@ pub(super) fn unbox_reflective_arg(v: Value) -> Value {
     v
 }
 
-/// Read a named slot from any ScriptObject `Value` (e.g. a `MethodInfo`'s
-/// `IsStatic`). `Null` if not an object or no such field.
-pub(crate) fn read_obj_slot(v: &Value, field: &str) -> Value {
-    if let Value::Object(rc) = v {
-        if let Some(i) = rc.type_desc().field_index.get(field).copied() {
-            return rc.borrow().field_value(i);
-        }
-    }
-    Value::Null
-}
-
 /// 反射重入类 builtin 的统一错误出口(P1-8 批次 6):被反射调用的 z42 代码抛了
 /// (`invoke_qualified` / `exec::invoke` 已 `set_pending_thrown` + bail 魔法串)→ `Thrown`
 /// 原样传播(raise 侧再 set 回 pending,异常类型与栈不变);其余 anyhow 错误 →

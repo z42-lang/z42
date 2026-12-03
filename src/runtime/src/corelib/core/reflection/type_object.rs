@@ -125,11 +125,11 @@ pub fn make_type_from_name(ctx: &VmContext, name: &str) -> Value {
 }
 
 pub(super) fn make_array_type(ctx: &VmContext, element_name: &str, element: Value) -> Value {
-    let name = match read_type_slot_of(&element, "Name") {
+    let name = match read_obj_slot(&element, "Name") {
         Value::Str(s) => s.to_string(),
         _ => element_name.to_string(),
     };
-    let full = match read_type_slot_of(&element, "__fullName") {
+    let full = match type_full_name(&element) {
         Value::Str(s) => s.to_string(),
         _ => element_name.to_string(),
     };
@@ -245,7 +245,7 @@ pub(super) fn build_constructed_type(
         reflected_type_key(ty).unwrap_or_else(|| ReflectedTypeKey::Symbol("".into()))
     }).collect::<Vec<_>>();
     let arg_names = arg_types.iter().map(|ty| {
-        match read_type_slot_of(ty, "__fullName") {
+        match type_full_name(ty) {
             Value::Str(name) => name.to_string(),
             _ => String::new(),
         }
@@ -302,12 +302,17 @@ pub(super) fn resolve_dotless_simple(ctx: &VmContext, name: &str) -> Option<Arc<
     ctx.loader().resolve_type(&fq)
 }
 
+/// The display name exposed by `Type.FullName`.
+pub fn type_full_name(ty: &Value) -> Value {
+    read_obj_slot(ty, "__fullName")
+}
+
 /// The canonical runtime name (`type_names::canonical`) of the type a `Std.Type` stands for:
 /// `typeof(List<int>)` → `Std.Collections.List<int>`, `typeof(int)` → `Std.Int32`. Derived from
 /// `FullName`, which is always the display form of that same name — so a Type built from any
 /// spelling (reflection, `typeof`, `GetType`) answers with the one the VM compares by.
 pub(crate) fn type_value_name(ty: &Value) -> Option<String> {
-    match read_type_slot_of(ty, "__fullName") {
+    match type_full_name(ty) {
         Value::Str(s) if !s.is_empty() => Some(crate::zpkg::index::type_names::canonical(&s)),
         _ => None,
     }
@@ -327,7 +332,7 @@ pub(crate) fn type_value_arg_name(ty: &Value) -> Option<String> {
 /// instantiation no loaded package declared (an imported generic the main package instantiated:
 /// its definition's base / interface names are all there is).
 pub(super) fn instantiation_desc(ctx: &VmContext, ty: &Value) -> Option<Arc<TypeDesc>> {
-    if !matches!(read_type_slot_of(ty, "__typeArgs"), Value::Array(_)) {
+    if !matches!(read_obj_slot(ty, "__typeArgs"), Value::Array(_)) {
         return None;
     }
     let name = type_value_name(ty)?;
@@ -380,7 +385,7 @@ pub(super) fn intern_member(ctx: &VmContext, key: MemberKey) -> i64 {
 }
 
 pub(super) fn member_handle_of(member: &Value) -> i64 {
-    match read_type_slot_of(member, "__handle") {
+    match read_obj_slot(member, "__handle") {
         Value::I64(handle) => handle,
         _ => 0,
     }
@@ -436,12 +441,11 @@ pub(super) fn write_published_slot(ctx: &VmContext, obj: &Value, slot_name: &str
     }
 }
 
-/// 单 receiver 读取 string slot —— typed-builtin 形态（P1-8 批次 1）。
-pub(super) fn read_type_slot_of(ty: &Value, field: &str) -> Value {
-    if let Value::Object(rc) = ty {
+/// Read a named slot on a script object. Missing fields and non-objects yield null.
+pub(super) fn read_obj_slot(value: &Value, field: &str) -> Value {
+    if let Value::Object(rc) = value {
         if let Some(i) = rc.type_desc().field_index.get(field).copied() {
-            let obj = rc.borrow();
-            return obj.field_value(i);
+            return rc.borrow().field_value(i);
         }
     }
     Value::Null

@@ -242,11 +242,11 @@ pub mod typed {
 fn property_index_parameters(ctx: &VmContext, pi: &Value) -> Result<Value, BuiltinError> {
     let getter = accessor_method(ctx, pi, true)?;
     if !matches!(getter, Value::Null) {
-        return Ok(read_type_slot_of(&getter, "__parameters"));
+        return Ok(read_obj_slot(&getter, "__parameters"));
     }
     let setter = accessor_method(ctx, pi, false)?;
     let mut params = Vec::new();
-    if let Value::Array(arr) = read_type_slot_of(&setter, "__parameters") {
+    if let Value::Array(arr) = read_obj_slot(&setter, "__parameters") {
         params = arr.borrow().iter_boxed().collect();
         params.pop();
     }

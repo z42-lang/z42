@@ -30,7 +30,7 @@ pub(super) fn member_subst(ty: &Value) -> Option<MemberSubst> {
     if params.is_empty() {
         return None;
     }
-    let Value::Array(arguments) = read_type_slot_of(ty, "__typeArgs") else {
+    let Value::Array(arguments) = read_obj_slot(ty, "__typeArgs") else {
         return None;
     };
     let arguments: Vec<Value> = arguments.borrow().iter_boxed().collect();

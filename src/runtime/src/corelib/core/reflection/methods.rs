@@ -562,12 +562,12 @@ pub(super) fn reown_params(ctx: &VmContext, def_params: &Value, method: &Value) 
             ctx,
             STD_REFLECTION_PARAMINFO,
             &[
-                ("Name", read_type_slot_of(&def, "Name")),
-                ("ParameterType", read_type_slot_of(&def, "ParameterType")),
-                ("Position", read_type_slot_of(&def, "Position")),
-                ("IsOptional", read_type_slot_of(&def, "IsOptional")),
-                ("IsParams", read_type_slot_of(&def, "IsParams")),
-                ("DefaultValue", read_type_slot_of(&def, "DefaultValue")),
+                ("Name", read_obj_slot(&def, "Name")),
+                ("ParameterType", read_obj_slot(&def, "ParameterType")),
+                ("Position", read_obj_slot(&def, "Position")),
+                ("IsOptional", read_obj_slot(&def, "IsOptional")),
+                ("IsParams", read_obj_slot(&def, "IsParams")),
+                ("DefaultValue", read_obj_slot(&def, "DefaultValue")),
                 ("__method", method.clone()),
             ],
         )?);

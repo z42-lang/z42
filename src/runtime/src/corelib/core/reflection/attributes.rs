@@ -109,8 +109,8 @@ pub(super) fn with_member_attribute_refs<T>(
         }
         MemberKey::Parameter { owner, position } => {
             let Some(key) = index.method(*owner) else { return read(assembly, &[]) };
-            let host = read_type_slot_of(member, "__method");
-            let has_receiver = !matches!(read_type_slot_of(&host, "IsStatic"), Value::Bool(true));
+            let host = read_obj_slot(member, "__method");
+            let has_receiver = !matches!(read_obj_slot(&host, "IsStatic"), Value::Bool(true));
             with_method_attribute_refs(ctx, &key, Some(position + usize::from(has_receiver)), read)
         }
         _ => read(assembly, &[]),
