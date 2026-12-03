@@ -39,17 +39,8 @@ pub fn member_declaring_type(ctx: &VmContext, this: &Value) -> Value {
 }
 
 /// The element Type captured when this array Type was built.
-pub fn type_element(ctx: &VmContext, ty: &Value) -> Value {
-    if let Value::Object(rc) = ty {
-        if let Some(&slot) = rc.type_desc().field_index.get("__elementType") {
-            return rc.borrow().field_value(slot);
-        }
-    }
-    // A prebuilt bootstrap seed has only the name slot.
-    match read_type_slot_of(ty, "__elementName") {
-        Value::Str(s) if !s.is_empty() => make_type_from_name(ctx, &s),
-        _ => Value::Null,
-    }
+pub fn type_element(ty: &Value) -> Value {
+    read_type_slot_of(ty, "__elementType")
 }
 
 // ── Base type & generic arguments ───────────────────────────────────────────
@@ -490,7 +481,7 @@ pub mod typed {
     }
 
     #[builtin(name = "__type_element", reenters)]
-    pub fn element(ctx: &VmContext, ty: &Value) -> Value { type_element(ctx, ty) }
+    pub fn element(ty: &Value) -> Value { type_element(ty) }
 
     #[builtin(name = "__type_base", reenters)]
     pub fn base(ctx: &VmContext, ty: &Value) -> Value { type_base(ctx, ty) }

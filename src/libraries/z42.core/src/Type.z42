@@ -11,15 +11,11 @@ using Std.Reflection;
 /// 同一 VM 按稳定类型身份复用仍存活的 Type 对象。VM 仅持有弱引用，
 /// GC 回收后再次查询会重建对象。元数据查询通过稳定句柄读取当前描述符。
 public sealed class Type : MemberInfo, IEquatable {
-    /// VM 写入的短名（优先用继承的 `Name` 属性；此处保留给底层 golden 测试与 z42.harness 直读）。
-    public string __name;
     /// VM 写入的全限定名（优先用 `FullName` 属性）。
     public string __fullName;
 
     /// VM 写入：`typeof(int[])`、数组字段/参数类型、`arr.GetType()` 为 true。
     public bool IsArray;
-    /// VM 种子布局使用的元素名字（非数组为 ""）。
-    public string __elementName;
     // VM 在数组 Type 创建时写入已解析的元素投影。
     private Type? __elementType;
 

@@ -12,10 +12,9 @@ pub(super) fn build_type(ctx: &VmContext, simple: &str, full: &str, native: Nati
     build_type_ex(ctx, simple, full, native, TypeProjection::Plain)
 }
 
-pub(super) enum TypeProjection<'a> {
+pub(super) enum TypeProjection {
     Plain,
     Array {
-        element_name: &'a str,
         element: Value,
     },
     Generic(Vec<Value>),
@@ -26,7 +25,7 @@ pub(super) fn build_type_ex(
     simple: &str,
     full: &str,
     native: NativeData,
-    projection: TypeProjection<'_>,
+    projection: TypeProjection,
 ) -> Value {
     let _initialization_roots = if !ctx.loader().type_load_drain_is_noop(&[]) {
         let mut roots = ProjectionRoots::new(ctx);
@@ -101,13 +100,6 @@ pub(super) fn build_type_ex(
             if let Some(&i) = type_td.field_index.get("IsArray") {
                 slots[i] = Value::Bool(matches!(projection, TypeProjection::Array { .. }));
             }
-            if let Some(&i) = type_td.field_index.get("__elementName") {
-                let name = match &projection {
-                    TypeProjection::Array { element_name, .. } => *element_name,
-                    _ => "",
-                };
-                slots[i] = Value::Str(name.into());
-            }
             match projection {
                 TypeProjection::Array { element, .. } => {
                     if let Some(&i) = type_td.field_index.get("__elementType") {
@@ -124,12 +116,8 @@ pub(super) fn build_type_ex(
             // align-type-memberinfo-hierarchy: `Name` is inherited from
             // `Std.Reflection.MemberInfo` (Type's base) — populate that slot so
             // `typeof(C).Name` / `(MemberInfo)typeof(C)).Name` resolve via the
-            // shared base field (same as FieldInfo/MethodInfo). `__name` retained
-            // for low-level golden / z42.harness direct reads.
+            // shared base field (same as FieldInfo/MethodInfo).
             if let Some(&i) = type_td.field_index.get("Name") {
-                slots[i] = Value::Str(simple.to_string().into());
-            }
-            if let Some(&i) = type_td.field_index.get("__name") {
                 slots[i] = Value::Str(simple.to_string().into());
             }
             if let Some(&i) = type_td.field_index.get("__fullName") {
