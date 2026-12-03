@@ -324,7 +324,7 @@ public sealed class SubcommandRouter {
     ///
     /// programName - description + USAGE 与 COMMANDS 列表（别名括注），
     /// 声明过默认动作时附 `(default)` 行与 DEFAULT ACTION OPTIONS 段（默认 parser 的
-    /// FLAGS / OPTIONS），声明过 persistent 旗标时附 GLOBAL OPTIONS 段。
+    /// 选项），声明过 persistent 旗标时附 GLOBAL OPTIONS 段。
     public string HelpText() {
         this.ValidateVersionFlags();
         string s = this._programName;
@@ -355,14 +355,14 @@ public sealed class SubcommandRouter {
                 s = s + "\nDEFAULT ACTION:\n    " + this._defaultDesc + "\n";
             }
         }
-        s = s + "\nFLAGS:\n" + ArgParser.HelpFlagLine;
+        s = s + "\nOPTIONS:\n" + ArgParser.HelpOptionLine;
         if (this._versionEnabled) { s = s + "    -V, --version    Print version information and exit\n"; }
         if (this._defaultParser != null) {
-            string options = this._defaultParser.OptionsHelp(false);
+            string options = this._defaultParser.OptionRows(false);
             if (options.Length > 0) { s = s + "\nDEFAULT ACTION OPTIONS (no command):\n" + options; }
         }
         if (this._persistent != null) {
-            s = s + "\nGLOBAL OPTIONS (before or after any command):\n" + this._persistent.OptionsHelp(false);
+            s = s + "\nGLOBAL OPTIONS (before or after any command):\n" + this._persistent.OptionRows(false);
         }
         return s;
     }

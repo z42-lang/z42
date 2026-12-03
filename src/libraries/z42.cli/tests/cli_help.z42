@@ -44,12 +44,16 @@ void test_help_text_contains_program_name() {
 }
 
 [Test]
-void test_help_text_lists_flags() {
+void test_help_text_groups_flags_and_value_options() {
     var p = new ArgParser("prog", "test");
     p.AddFlag("verbose", "v", "verbose output");
     p.AddFlag("debug",   "d", "debug mode");
+    p.AddOption("profile", "p", "build profile", "release");
     string h = p.HelpText();
-    Assert.True(h.Contains("--verbose"));
+    Assert.True(h.Contains("\nOPTIONS:\n    -v, --verbose    verbose output"));
+    Assert.True(h.Contains("-p, --profile <profile>"));
+    Assert.True(h.Contains("-h, --help    Print this help and exit"));
+    Assert.False(h.Contains("\nFLAGS:"));
     Assert.True(h.Contains("--debug"));
     Assert.True(h.Contains("-v"));
     Assert.True(h.Contains("verbose output"));

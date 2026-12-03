@@ -1,14 +1,14 @@
 namespace Std.Cli;
 using Std.Text;
 
-/// `ArgParser` 的 partial 碎片 —— 帮助文本渲染（USAGE / FLAGS / OPTIONS / ARGS）。
+/// `ArgParser` 的 partial 碎片 —— 帮助文本渲染（USAGE / OPTIONS / ARGS）。
 public partial class ArgParser {
 
-    internal const string HelpFlagLine = "    -h, --help    Print this help and exit\n";
+    internal const string HelpOptionLine = "    -h, --help    Print this help and exit\n";
 
     // ── HelpText ─────────────────────────────────────────────────────────
 
-    /// 生成 USAGE / FLAGS / OPTIONS / ARGS 四段帮助文本。
+    /// 生成 USAGE / OPTIONS / ARGS 帮助文本。
     public string HelpText() {
         StringBuilder sb = new StringBuilder();
         sb.Append(this._programName);
@@ -54,64 +54,51 @@ public partial class ArgParser {
         return sb.ToString();
     }
 
-    /// 只渲染 FLAGS / OPTIONS 两段（不含 USAGE / ARGS）。
-    ///
-    /// `HelpText` 复用，
-    /// 也供 `SubcommandRouter` 的 GLOBAL OPTIONS 段直接展示。
-    public string OptionsHelp() { return this.OptionsHelp(true); }
+    /// 渲染 OPTIONS 段。
+    public string OptionsHelp() { return "OPTIONS:\n" + this.OptionRows(true) + "\n"; }
 
-    internal string OptionsHelp(bool includeHelp) {
+    internal string OptionRows(bool includeHelp) {
         StringBuilder sb = new StringBuilder();
-        // Flags
-        if (this._flagCount > 0 || includeHelp) {
-            sb.Append("FLAGS:\n");
-            int i = 0;
-            while (i < this._flagCount) {
-                sb.Append("    ");
-                if (this._flagShorts[i].Length > 0) {
-                    sb.Append("-");
-                    sb.Append(this._flagShorts[i]);
-                    sb.Append(", ");
-                }
-                sb.Append("--");
-                sb.Append(this._flagLongs[i]);
-                sb.Append(this.AliasesOf(this._flagLongs[i]));
-                sb.Append("    ");
-                sb.Append(this._flagHelps[i]);
-                sb.Append("\n");
-                i = i + 1;
+        int i = 0;
+        while (i < this._flagCount) {
+            sb.Append("    ");
+            if (this._flagShorts[i].Length > 0) {
+                sb.Append("-");
+                sb.Append(this._flagShorts[i]);
+                sb.Append(", ");
             }
-            if (includeHelp) { sb.Append(ArgParser.HelpFlagLine); }
+            sb.Append("--");
+            sb.Append(this._flagLongs[i]);
+            sb.Append(this.AliasesOf(this._flagLongs[i]));
+            sb.Append("    ");
+            sb.Append(this._flagHelps[i]);
             sb.Append("\n");
+            i = i + 1;
         }
-        // Options
-        if (this._optionCount > 0) {
-            sb.Append("OPTIONS:\n");
-            int i = 0;
-            while (i < this._optionCount) {
-                sb.Append("    ");
-                if (this._optionShorts[i].Length > 0) {
-                    sb.Append("-");
-                    sb.Append(this._optionShorts[i]);
-                    sb.Append(", ");
-                }
-                sb.Append("--");
-                sb.Append(this._optionLongs[i]);
-                sb.Append(this.AliasesOf(this._optionLongs[i]));
-                sb.Append(" <");
-                sb.Append(this._optionLongs[i]);
-                sb.Append(">    ");
-                sb.Append(this._optionHelps[i]);
-                if (this._optionDefaults[i].Length > 0) {   // 空默认 = 无默认，不渲染 `[default: ]`
-                    sb.Append("  [default: ");
-                    sb.Append(this._optionDefaults[i]);
-                    sb.Append("]");
-                }
-                sb.Append("\n");
-                i = i + 1;
+        i = 0;
+        while (i < this._optionCount) {
+            sb.Append("    ");
+            if (this._optionShorts[i].Length > 0) {
+                sb.Append("-");
+                sb.Append(this._optionShorts[i]);
+                sb.Append(", ");
+            }
+            sb.Append("--");
+            sb.Append(this._optionLongs[i]);
+            sb.Append(this.AliasesOf(this._optionLongs[i]));
+            sb.Append(" <");
+            sb.Append(this._optionLongs[i]);
+            sb.Append(">    ");
+            sb.Append(this._optionHelps[i]);
+            if (this._optionDefaults[i].Length > 0) {   // 空默认 = 无默认，不渲染 `[default: ]`
+                sb.Append("  [default: ");
+                sb.Append(this._optionDefaults[i]);
+                sb.Append("]");
             }
             sb.Append("\n");
+            i = i + 1;
         }
+        if (includeHelp) { sb.Append(ArgParser.HelpOptionLine); }
         return sb.ToString();
     }
 
