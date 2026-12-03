@@ -214,6 +214,8 @@ int _testPackagesInstall() {
     // （*.tpl.json 是 xtask 的输入，出现在用户扩展目录里只会造成困惑）。
     string edDir = Path.Join(pkgDir, "editors/vscode");
     _stgAssert("editors/vscode/package.json exists", File.Exists(Path.Join(edDir, "package.json")));
+    _stgAssert("VS Code diagnostic client installed", File.Exists(Path.Join(edDir, "extension.js"))
+        && File.Exists(Path.Join(edDir, "connection.js")));
     _stgAssert("editors/vscode/language-configuration.json exists",
         File.Exists(Path.Join(edDir, "language-configuration.json")));
     _stgAssert("editors/vscode grammar exists",

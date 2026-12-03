@@ -1,0 +1,59 @@
+namespace Z42Devtools;
+
+using Std.Collections;
+using Std.Json;
+using Z42.Core;
+
+// Lexer Span.Start/End 按 Unicode 标量计数。LSP 的行内列默认按 UTF-16 代码单元计数。
+internal sealed class LspPositions {
+    private char[] _chars;
+    private List<int> _starts = new List<int>();
+    private List<int> _wide = new List<int>();
+
+    public LspPositions(string source) {
+        this._chars = source.ToCharArray();
+        this._starts.Add(0);
+        for (int i = 0; i < this._chars.Length; i++) {
+            char c = this._chars[i];
+            if ((int)c > 65535) { this._wide.Add(i); }
+            if (c == '\r' && i + 1 < this._chars.Length && this._chars[i + 1] == '\n') { i++; c = '\n'; }
+            if (c == '\r' || c == '\n') { this._starts.Add(i + 1); }
+        }
+    }
+
+    private static int Before(List<int> sorted, int offset) {
+        int lo = 0;
+        int hi = sorted.Count;
+        while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            if (sorted[mid] < offset) { lo = mid + 1; } else { hi = mid; }
+        }
+        return lo;
+    }
+
+    private JsonValue Position(int offset) {
+        offset = Math.Max(0, Math.Min(offset, this._chars.Length));
+        if (offset > 0 && offset < this._chars.Length && this._chars[offset] == '\n'
+            && this._chars[offset - 1] == '\r') { offset--; }
+        int line = LspPositions.Before(this._starts, offset + 1) - 1;
+        int start = this._starts[line];
+        int units = offset - start + LspPositions.Before(this._wide, offset) - LspPositions.Before(this._wide, start);
+        var pos = JsonValue.OfObject();
+        pos.Set("line", JsonValue.OfLong((long)line));
+        pos.Set("character", JsonValue.OfLong((long)units));
+        return pos;
+    }
+
+    public JsonValue DiagnosticJson(Diagnostic d) {
+        var range = JsonValue.OfObject();
+        range.Set("start", this.Position(d.Span.Start));
+        range.Set("end", this.Position(d.Span.End));
+        var item = JsonValue.OfObject();
+        item.Set("range", range);
+        item.Set("severity", JsonValue.OfLong(d.IsError() ? 1 : (d.IsWarning() ? 2 : 3)));
+        item.Set("code", JsonValue.OfString(d.Code));
+        item.Set("source", JsonValue.OfString("z42c"));
+        item.Set("message", JsonValue.OfString(d.Message));
+        return item;
+    }
+}

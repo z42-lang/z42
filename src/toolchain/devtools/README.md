@@ -6,7 +6,8 @@
 
 | 子命令 | 职责 |
 |--------|------|
-| `lsp` | 通过标准输入输出处理语言服务器的初始化、关闭与退出 |
+| `query diagnostics` | 一次性查询文件或标准输入，返回 JSON 语法诊断，适合脚本和模型工具调用 |
+| `lsp` | 通过标准输入输出同步打开的文档并推送词法、语法诊断 |
 | `doc` | 按名字查符号：签名、doc 注释、`file:line`（`z42 doc` 转发到这里；引擎在 `z42.doc`）|
 | `symbolicate` | 离线还原剥离档崩溃栈（`at <fn> +0x<off>` + `.zsym` → `file:line:col`）|
 | `install` | 把 SDK 自带的编辑器集成装进用户编辑器（`z42d install vscode`）|
@@ -29,8 +30,7 @@ src/toolchain/devtools/core/*.z42  →  z42.devtools.zpkg  →  apphost z42d
 
 ## 编辑器集成（`vscode/` + `z42d install`）
 
-[`vscode/`](vscode) 是 **VSCode 编辑器资产包**：声明式 TextMate 语法高亮 +
-language-configuration，**无 `main`、无需编译**。
+[`vscode/`](vscode) 提供 TextMate 语法高亮、语言配置及连接 `z42d lsp` 的 JavaScript 客户端。SDK 直接分发这些文件。
 
 **两条安装路，服务不同的人，落点故意不同、互不覆盖：**
 

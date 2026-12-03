@@ -1,4 +1,4 @@
-# 编辑器集成（VSCode 语法高亮）
+# 编辑器集成与语法诊断
 
 > 代码：
 > `src/toolchain/devtools/vscode/`（扩展资产）、`src/toolchain/devtools/core/lsp_transport.z42`、
@@ -8,9 +8,7 @@
 > Main.z42（`Main`）（`--dump-keywords` 路由）、
 > `scripts/src/test/gate.z42`（gate 挂接）。
 
-VSCode 扩展用声明式 TextMate grammar 提供语法高亮和编辑配置。SDK 单独提供
-LSP 会话入口，扩展尚未启动客户端。本页写这份 grammar 是**怎么生成出来的**、关键字凭什么不漂移、
-装在哪以及为什么。加关键字被 GREEN gate 拦住时、或要把语义级能力接上来时读它。
+SDK 的诊断引擎可由一次性 CLI 查询或持续运行的 LSP 会话调用。VS Code 扩展连接 LSP，并用 TextMate grammar 提供语法高亮。
 
 ## 1. 能力面（先划清边界）
 
@@ -18,7 +16,8 @@ LSP 会话入口，扩展尚未启动客户端。本页写这份 grammar 是**�
 |---|:-:|---|
 | 语法高亮（注释 / 字符串四形态 / 数字 / 关键字六组 / 属性 / 运算符 / 类型名 / 函数调用） | ✅ | `syntaxes/z42.tmLanguage.json` |
 | 括号匹配、自动闭合、包围对、注释切换、折叠标记、缩进规则 | ✅ | `language-configuration.json` |
-| 诊断 / 跳转 / 查找引用 / hover / 重命名 / 语义着色 | ❌ | 尚待注册对应的 LSP 能力并接入编辑器 |
+| 词法与语法诊断 | ✅ | `z42d query diagnostics` 与 `z42d lsp` 共用 `SyntaxDiagnostics.Collect` |
+| 包级类型检查 / 跳转 / 查找引用 / hover / 重命名 / 语义着色 | ❌ | 后续语义分析与导航工作 |
 | `.vsix` 打包 | ❌ | 需要 vsce/node，仓库不引 node 构建链 |
 
 `z42d lsp` 通过标准输入输出承载 JSON-RPC。传输层保留短读剩余的字节，按
@@ -30,7 +29,7 @@ LSP 会话入口，扩展尚未启动客户端。本页写这份 grammar 是**�
 在同一包的符号表中，指向同一重载的调用共享声明对象。调用端的 `MemberExpr.NameSpan`
 给出成员名的位置，便于按绑定结果归集跨文件调用点。
 
-扩展本身是**纯声明资产**（`package.json` 无 `main`），所以它不进 `z42d` muxer——它不是 CLI 工具。
+诊断引擎解析调用者传入的完整源文本。LSP 按 URI 跟踪打开的版本，在打开和全文变更时发布诊断，关闭时清空。解析器的标量偏移在输出边界转换为零基 UTF-16 区间。扩展在可信工作区运行 SDK 进程，只显示与当前文档版本相符的结果。
 
 ## 2. 生成链：关键字只有一个来源
 

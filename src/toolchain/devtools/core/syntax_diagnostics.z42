@@ -1,0 +1,59 @@
+namespace Z42Devtools;
+
+using Std.Cli;
+using Std.IO;
+using Std.Json;
+using Z42.Syntax;
+
+internal static class SyntaxDiagnostics {
+    public static JsonValue Collect(string source, string name) {
+        var bag = new Parser(source, name).ParseCompilationUnit().ParseDiags;
+        var items = JsonValue.OfArray();
+        if (bag.Count() == 0) { return items; }
+        var positions = new LspPositions(source);
+        for (int i = 0; i < bag.Count(); i++) { items.Add(positions.DiagnosticJson(bag.Get(i))); }
+        return items;
+    }
+
+    public static SubcommandRouter Commands() {
+        var query = new SubcommandRouter("z42d query", "query source code as JSON");
+        var diagnostics = new ArgParser("z42d query diagnostics", "print lexer and parser diagnostics as JSON");
+        diagnostics.AddOptionalPositional("path", "source file, or a virtual filename with --stdin");
+        diagnostics.AddFlag("stdin", "", "read UTF-8 source from standard input");
+        query.Add("diagnostics", "query syntax diagnostics", diagnostics);
+        return query;
+    }
+
+    public static int Run(ParseResult args) {
+        string path = args.GetPositional(0);
+        bool stdin = args.GetFlag("stdin");
+        if (path.Length == 0 && !stdin) {
+            ConsoleError.WriteLine("z42d query diagnostics: supply a file path or --stdin");
+            return 2;
+        }
+        if (path.Length == 0) { path = "<stdin>"; }
+        try {
+            string source = stdin ? SyntaxDiagnostics.ReadStdin() : File.ReadAllText(path);
+            var result = JsonValue.OfObject();
+            result.Set("path", JsonValue.OfString(path));
+            result.Set("positionEncoding", JsonValue.OfString("utf-16"));
+            result.Set("diagnostics", SyntaxDiagnostics.Collect(source, path));
+            Console.WriteLine(JsonValue.Stringify(result));
+            return 0;
+        } catch (Exception e) {
+            ConsoleError.WriteLine("z42d query diagnostics: " + e.Message);
+            return 1;
+        }
+    }
+
+    private static string ReadStdin() {
+        var buffer = new MemoryStream();
+        byte[] chunk = Console.ReadBytes(8192);
+        while (chunk.Length > 0) {
+            buffer.Write(chunk, 0, chunk.Length);
+            chunk = Console.ReadBytes(8192);
+        }
+        byte[] bytes = buffer.ToArray();
+        return String.FromUtf8(bytes, 0, bytes.Length);
+    }
+}

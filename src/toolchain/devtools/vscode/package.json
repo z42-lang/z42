@@ -1,13 +1,32 @@
 {
   "name": "z42-lang",
   "displayName": "z42 Language",
-  "description": "Syntax highlighting for the z42 programming language (declarative TextMate grammar; LSP planned)",
-  "version": "0.1.0",
+  "description": "Syntax highlighting and live compiler diagnostics for z42",
+  "version": "0.2.0",
   "publisher": "z42",
   "license": "SEE LICENSE IN ../../../LICENSE",
   "engines": { "vscode": "^1.75.0" },
   "categories": ["Programming Languages"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:z42"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Syntax highlighting is available in Restricted Mode. Live diagnostics require a trusted workspace."
+    }
+  },
   "contributes": {
+    "configuration": {
+      "title": "z42",
+      "properties": {
+        "z42.serverPath": {
+          "type": "string",
+          "default": "z42d",
+          "scope": "machine",
+          "description": "Path to the SDK z42d executable used for live diagnostics."
+        }
+      }
+    },
     "languages": [
       {
         "id": "z42",
