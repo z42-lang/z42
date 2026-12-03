@@ -220,6 +220,8 @@ z42d install vscode
 |---|---|
 | `vscode` | `~/.vscode/extensions/z42.z42-lang/` |
 
+也可在 VS Code 中选择 **Install from VSIX…** 安装独立扩展包，命令行等价操作为 `code --install-extension <插件文件.vsix>`。语法诊断仍使用本机 SDK 的 `z42d`。
+
 装完**重启编辑器**才生效。重复执行即更新（覆盖同一目录），不会留下多份。
 
 资产来自 SDK 自己的 `editors/` 目录，所以**装了 z42 就能装编辑器集成，不需要 clone 仓库**。

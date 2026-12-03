@@ -4,7 +4,21 @@
   "description": "Syntax highlighting and live compiler diagnostics for z42",
   "version": "0.2.0",
   "publisher": "z42",
-  "license": "SEE LICENSE IN ../../../LICENSE",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/z42-lang/z42.git",
+    "directory": "src/toolchain/devtools/editors/vscode"
+  },
+  "files": [
+    "package.json",
+    "README.md",
+    "LICENSE",
+    "extension.js",
+    "connection.js",
+    "language-configuration.json",
+    "syntaxes/z42.tmLanguage.json"
+  ],
   "engines": { "vscode": "^1.75.0" },
   "categories": ["Programming Languages"],
   "main": "./extension.js",

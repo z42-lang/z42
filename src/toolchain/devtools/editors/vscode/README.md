@@ -16,7 +16,21 @@ VS Code 扩展提供语法高亮、语言编辑配置以及未保存文档的编
 | 生成 + 安装 | `xtask setup vscode`（`scripts/src/setup/vscode.z42`） |
 | 防漂移检查（GREEN gate） | `xtask check vscode-syntax` |
 
-## 基础用法
+## 安装与打包
+
+SDK 用户运行 `z42d install vscode`。拿到独立扩展包后，也可以在 VS Code 的扩展菜单选择 **Install from VSIX…**，或在终端运行以下命令。
+
+```sh
+code --install-extension z42-lang-0.2.0.vsix
+```
+
+实时诊断使用 SDK 的 `z42d`。发布维护者在此目录运行以下命令生成通用 VSIX。SDK 打包与 VSIX 共用 `package.json` 的 `files` 清单，各条目都是相对文件路径。
+
+```sh
+npx --yes --package @vscode/vsce@4.1.1 vsce package --no-dependencies
+```
+
+## 仓库开发
 
 ```bash
 xtask setup vscode   # 重新生成 grammar + symlink 到 <repo>/.vscode/extensions/z42.z42-lang
@@ -47,7 +61,7 @@ code --extensionDevelopmentPath="$PWD/src/toolchain/devtools/editors/vscode" \
 
 ## 关联文档
 
-- 机制（SoT 生成链、分类表、安装原理）：[book 编辑器集成](../../../../../docs/internals/src/toolchain/editor-integration.md)
+- 机制（SoT 生成链、分类表、安装原理）：[编辑器集成设计](https://z42-lang.github.io/z42/internals/toolchain/editor-integration.html)
 
 ## 核心文件
 

@@ -37,7 +37,7 @@ SDK 的诊断引擎可由一次性 CLI 查询或持续运行的 LSP 会话调用
 | 括号匹配、自动闭合、包围对、注释切换、折叠标记、缩进规则 | ✅ | `language-configuration.json` |
 | 词法与语法诊断 | ✅ | `z42d query diagnostics` 与 `z42d lsp` 共用 `SyntaxDiagnostics.Collect` |
 | 包级类型检查 / 跳转 / 查找引用 / hover / 重命名 / 语义着色 | ❌ | 后续语义分析与导航工作 |
-| `.vsix` 打包 | ❌ | 需要 vsce/node，仓库不引 node 构建链 |
+| VS Code 独立扩展包 | ✅ | 发布维护者用官方 `vsce package --no-dependencies` 生成通用 VSIX |
 
 `z42d lsp` 通过标准输入输出承载 JSON-RPC。传输层保留短读剩余的字节，按
 `Content-Length` 收齐正文后解码 UTF-8，写回复后立即刷新 stdout。会话层负责
@@ -111,7 +111,7 @@ CI 的分腿 job 用 `xtask test --skip vscode` 把它挪到别的腿上。
 ## 4. 资产怎么随 SDK 走
 
 `packages.toml` 的 `[component.editor-assets]`（`kind = "editor-assets"`, `dest = "editors/"`）
-在打包时把 `src/toolchain/devtools/editors/vscode/` 拷进 SDK 的 `editors/vscode/`。
+在打包时读取 `src/toolchain/devtools/editors/vscode/package.json` 的 `files` 字段，将列出的文件装进 SDK 的 `editors/vscode/`。独立的 VSIX 由官方打包工具读取同一清单生成。两种产物都包含插件许可、高亮和诊断客户端。
 
 ⚠️ 发行包仅包含扩展运行资产与说明。宿主测试留在客户端的 `tests/`，生成器输入 `*.tpl.json` 留在源码仓库。
 这条由 `xtask package sdk --verify` 里 packages.toml 自检的组件安装一层守着（`generator template NOT packaged`）。
