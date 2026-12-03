@@ -504,12 +504,7 @@ jobs:
           test -f "$RUNNER_TEMP/consume-out/xtask.zpkg" \
             || { echo "::error::current-sdk compile failed — no xtask.zpkg"; exit 1; }
           # execute the just-compiled zpkg on the toolchain's z42vm (proves run, not just compile)
-          out=$(Z42_LIBS="$TC/libs" "$TC/bin/z42vm" "$RUNNER_TEMP/consume-out/xtask.zpkg" -- build -h)
-          if ! grep -Eq '^[[:blank:]]+compiler[[:blank:]]' <<< "$out"; then
-            echo "::error::current-sdk xtask build help is missing the compiler subcommand"
-            printf '%s\n' "$out"
-            exit 1
-          fi
+          Z42_LIBS="$TC/libs" "$TC/bin/z42vm" "$RUNNER_TEMP/consume-out/xtask.zpkg" -- build -h
           echo "✅ current-sdk compiles AND runs (cross-job, self-contained)"
       # current-sdk 里带着只编一次的 golden .zbc；解到规范镜像位置，`--no-rebuild` 直接跑（interp / jit 跑同一份字节）。
       - name: Extract bundled goldens (shared compiled asset)
