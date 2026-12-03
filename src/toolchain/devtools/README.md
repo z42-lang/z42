@@ -6,7 +6,8 @@
 
 | 子命令 | 职责 |
 |--------|------|
-| `lsp` | 通过标准输入输出处理语言服务器的初始化、关闭与退出 |
+| `query diagnostics` | 一次性查询文件或标准输入，返回 JSON 语法诊断，适合脚本和模型工具调用 |
+| `lsp` | 通过标准输入输出同步打开的文档并推送词法、语法诊断 |
 | `doc` | 按名字查符号：签名、doc 注释、`file:line`（`z42 doc` 转发到这里；引擎在 `z42.doc`）|
 | `symbolicate` | 离线还原剥离档崩溃栈（`at <fn> +0x<off>` + `.zsym` → `file:line:col`）|
 | `install` | 把 SDK 自带的编辑器集成装进用户编辑器（`z42d install vscode`）|
@@ -18,7 +19,7 @@
 （`z42 doc` → `z42d doc`，同 `z42 test` → `z42b`）。
 
 ```
-src/toolchain/devtools/core/*.z42  →  z42.devtools.zpkg  →  apphost z42d
+src/toolchain/devtools/{cli,core,lsp}/*.z42  →  z42.devtools.zpkg  →  apphost z42d
 （对照 builder/core/*.z42 → z42.builder.zpkg → z42b）
 ```
 
@@ -27,10 +28,17 @@ src/toolchain/devtools/core/*.z42  →  z42.devtools.zpkg  →  apphost z42d
 - **VM 级钩子** —— `dbg` 的断点/单步、`prof` 的采样都对接 `runtime/` 的 VM 调试/profiling 钩子
   （读 zbc DBUG 源位置）；z42d 侧只做前端 + 协议适配（DAP），不在此实现 VM 钩子本身。
 
-## 编辑器集成（`vscode/` + `z42d install`）
+## 目录分工
 
-[`vscode/`](vscode) 是 **VSCode 编辑器资产包**：声明式 TextMate 语法高亮 +
-language-configuration，**无 `main`、无需编译**。
+| 目录 | 职责 |
+|---|---|
+| `core/` | 按源文本查询诊断，统一生成诊断码和 UTF-16 区间。CLI 与 LSP 都调用这一层 |
+| `cli/` | `z42d` 入口、一次性 JSON 查询、文档查询、符号化和编辑器安装 |
+| `lsp/` | stdio JSON-RPC、会话协商、文档版本和诊断通知 |
+| [editors/vscode/](editors/vscode) | VS Code 扩展、语言配置、语法高亮与真实宿主测试 |
+| [rust-index/](rust-index) | 构建 Rust 文档索引的仓库工具 |
+
+每个插件在 `editors/<宿主>/` 中维护自己的清单、宿主代码、测试与发布方式。后续目录名为 `visual-studio`、`intellij`、`xcode`，有网页查询需求时再加入 `chrome`。目录随第一个可运行的客户端创建。各宿主入口与验收方式见[编辑器集成设计](../../../docs/internals/src/toolchain/editor-integration.md)。
 
 **两条安装路，服务不同的人，落点故意不同、互不覆盖：**
 
@@ -69,17 +77,15 @@ xtask check vscode-syntax    # 编辑器 grammar 一致性
 - 编辑器集成：[editor-integration.md](../../../docs/internals/src/toolchain/editor-integration.md)；`.zsym` 格式：[zpkg.md](../../../docs/internals/src/formats/zpkg.md)
 - `doc`：[文档索引与 `z42 doc`](../../../docs/internals/src/toolchain/doc.md)
 
-## 核心文件（`core/`）
+## 命令与项目入口
 
 | 文件 | 职责 |
 |------|------|
-| `core/devtools_cli.z42` | **CLI 路由**（对照 `builder_cli.z42`）：`Std.Cli` 嵌套 router 登记全部子命令（每层 `-h`）+ dispatch |
-| `core/doc_cmd.z42` | `z42d doc`：命令行 → `DocQueryOptions`，定索引根与缓存路径，打印 `DocQuery.Run` 的结果 |
-| `core/symbolicate.z42` | **离线符号化引擎**：读崩溃栈 + `.zsym`（多目录递归）→ `SidecarReader` 建 frame-name→行表 索引 → `+0x<off>` 解包(block<<16\|instr) → `file:line:col` |
-| `core/editor_install.z42` | `z42d install <target>`：把 `<sdk>/editors/vscode/` 拷到 `~/.vscode/extensions/z42.z42-lang/` |
-| `core/z42.devtools.z42.toml` | 包清单（exe / pack / apphost；依赖 z42.package / z42.project，path 依赖 z42.doc）|
-| `vscode/` | VSCode 编辑器资产包（见其 README）|
-| `rust-index/` | 仓库开发用的 Rust 索引器（独立 Cargo 工程，`xtask build docs index` 构建并运行，不进 SDK）：Rust 条目 + rustdoc → `artifacts/doc/rust.idx`，供 `z42 doc` 查 Rust 符号 |
+| `cli/devtools_cli.z42` | **CLI 路由**（对照 `builder_cli.z42`）：`Std.Cli` 嵌套 router 登记全部子命令（每层 `-h`）+ dispatch |
+| `cli/doc_cmd.z42` | `z42d doc`：命令行 → `DocQueryOptions`，定索引根与缓存路径，打印 `DocQuery.Run` 的结果 |
+| `cli/symbolicate.z42` | **离线符号化引擎**：读崩溃栈 + `.zsym`（多目录递归）→ `SidecarReader` 建 frame-name→行表 索引 → `+0x<off>` 解包(block<<16\|instr) → `file:line:col` |
+| `cli/editor_install.z42` | `z42d install <target>`：把 `<sdk>/editors/vscode/` 拷到 `~/.vscode/extensions/z42.z42-lang/` |
+| `z42.devtools.z42.toml` | 包清单（exe / pack / apphost；依赖 z42.package / z42.project，path 依赖 z42.doc）|
 
 ## 依赖关系
 

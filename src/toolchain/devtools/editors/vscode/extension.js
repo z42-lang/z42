@@ -1,0 +1,96 @@
+'use strict';
+
+const vscode = require('vscode');
+const { connect } = require('./connection');
+
+let server;
+
+function activate(context) {
+    if (vscode.workspace.isTrusted) return start(context);
+    context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(() => start(context)));
+}
+
+async function start(context) {
+    const diagnostics = vscode.languages.createDiagnosticCollection('z42');
+    const output = vscode.window.createOutputChannel('z42');
+    const open = new Map();
+    let active = true;
+    context.subscriptions.push(diagnostics, output, {
+        dispose() {
+            active = false;
+            for (const entry of open.values()) clearTimeout(entry.timer);
+            open.clear();
+        }
+    });
+    const executable = vscode.workspace.getConfiguration('z42').get('serverPath');
+    server = connect(executable, context.extensionPath, output, (method, params) => {
+        if (!active || method !== 'textDocument/publishDiagnostics') return;
+        const entry = open.get(params.uri);
+        if (!entry || params.version !== entry.document.version) return;
+        const severity = [undefined, vscode.DiagnosticSeverity.Error, vscode.DiagnosticSeverity.Warning,
+            vscode.DiagnosticSeverity.Information, vscode.DiagnosticSeverity.Hint];
+        const items = params.diagnostics.map(item => {
+            const { start, end } = item.range;
+            const range = new vscode.Range(start.line, start.character, end.line, end.character);
+            const diag = new vscode.Diagnostic(range, item.message, severity[item.severity]);
+            diag.source = item.source;
+            diag.code = item.code;
+            return diag;
+        });
+        diagnostics.set(entry.document.uri, items);
+    }, error => {
+        if (!active) return;
+        active = false;
+        diagnostics.clear();
+        output.appendLine(String(error));
+        vscode.window.showWarningMessage('z42 diagnostics unavailable. Check z42.serverPath and the z42 output channel.');
+    });
+    try {
+        const info = await server.request('initialize', {
+            processId: process.pid, rootUri: null, capabilities: {}
+        }, 10000);
+        const sync = info.capabilities.textDocumentSync;
+        if (!sync || !sync.openClose || sync.change !== 1) {
+            vscode.window.showWarningMessage('Update the z42 SDK to enable live diagnostics.');
+            await server.stop();
+            return;
+        }
+    } catch (error) {
+        output.appendLine(String(error));
+        await server.stop();
+        return;
+    }
+    server.notify('initialized', {});
+    function didOpen(document) {
+        const uri = document.uri.toString();
+        if (!active || document.languageId !== 'z42' || open.has(uri)) return;
+        open.set(uri, { document, timer: undefined });
+        server.notify('textDocument/didOpen', {
+            textDocument: { uri, languageId: 'z42', version: document.version, text: document.getText() }
+        });
+    }
+    context.subscriptions.push(vscode.workspace.onDidOpenTextDocument(didOpen),
+        vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
+            const uri = document.uri.toString();
+            const entry = open.get(uri);
+            if (!active || !entry || !contentChanges.length) return;
+            clearTimeout(entry.timer);
+            entry.timer = setTimeout(() => server.notify('textDocument/didChange', {
+                textDocument: { uri, version: document.version }, contentChanges: [{ text: document.getText() }]
+            }), 150);
+        }),
+        vscode.workspace.onDidCloseTextDocument(document => {
+            const uri = document.uri.toString();
+            const entry = open.get(uri);
+            if (!entry) return;
+            clearTimeout(entry.timer);
+            open.delete(uri);
+            diagnostics.delete(document.uri);
+            server.notify('textDocument/didClose', { textDocument: { uri } });
+        }));
+    vscode.workspace.textDocuments.forEach(didOpen);
+}
+
+function deactivate() { return server && server.stop(); }
+
+module.exports = { activate, deactivate };

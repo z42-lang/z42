@@ -1,0 +1,6 @@
+desc = "无编辑器进程时查询文件和标准输入，获取相同的 JSON 诊断"
+tags = ["launcher"]
+args = ["run", "client.z42", "--", "{sdk}/bin/z42d{exe}"]
+env = { Z42_CACHE_DIR = "{case}/cache" }
+exit = 0
+stdout_contains = ["diagnostics query passed"]

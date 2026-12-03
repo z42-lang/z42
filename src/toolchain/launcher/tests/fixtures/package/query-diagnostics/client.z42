@@ -1,0 +1,44 @@
+using Std.IO;
+using Std.Json;
+using Std.Encoding;
+
+Process Query(string exe) {
+    return new Process(exe).Arg("query").Arg("diagnostics").Timeout(10000);
+}
+
+void Main() {
+    string exe = Environment.GetCommandLineArgs()[0];
+    string tmp = Directory.CreateTempDir("z42-query");
+    string file = Path.Join(tmp, "source file.z42");
+    try {
+        string invalid = "namespace Demo;\r\n/* 😀 */ }";
+        File.WriteAllText(file, invalid);
+        var disk = Query(exe).Arg(file).Run();
+        var buffer = Query(exe).Arg("--stdin").Arg(file).Stdin(Stdio.Pipe()).StdinBytes(Utf8.GetBytes(invalid)).Run();
+        if (disk.ExitCode != 0 || buffer.ExitCode != 0 || disk.Stdout != buffer.Stdout) {
+            throw new Exception("file/stdin disagree: " + disk.Stdout + disk.Stderr + buffer.Stdout + buffer.Stderr);
+        }
+        var result = JsonValue.Parse(disk.Stdout);
+        var item = result.Get("diagnostics").At(0);
+        if (result.Get("path").AsString() != file || result.Get("positionEncoding").AsString() != "utf-16"
+            || item.Get("code").AsString() != "E0201" || item.Get("range").Get("start").Get("character").AsLong() != 9) {
+            throw new Exception("invalid diagnostic: " + disk.Stdout);
+        }
+        var fixed = Query(exe).Arg(file).Arg("--stdin").Stdin(Stdio.Pipe()).StdinBytes(Utf8.GetBytes("class Fixed {}")).Run();
+        if (fixed.ExitCode != 0 || JsonValue.Parse(fixed.Stdout).Get("diagnostics").Length() != 0
+            || File.ReadAllText(file) != invalid) { throw new Exception("stdin overlay failed"); }
+        string badEscape = "string Value() { return \"\\q\"; }";
+        var lex = Query(exe).Arg("--stdin").Stdin(Stdio.Pipe()).StdinBytes(Utf8.GetBytes(badEscape)).Run();
+        var lexical = JsonValue.Parse(lex.Stdout);
+        if (lex.ExitCode != 0 || lexical.Get("path").AsString() != "<stdin>"
+            || lexical.Get("diagnostics").At(0).Get("code").AsString() != "E0102") {
+            throw new Exception("missing lexer diagnostic: " + lex.Stdout);
+        }
+        var missing = Query(exe).Arg(Path.Join(tmp, "missing.z42")).Run();
+        var usage = Query(exe).Run();
+        if (missing.ExitCode != 1 || usage.ExitCode != 2 || missing.Stdout.Length > 0 || usage.Stdout.Length > 0) {
+            throw new Exception("incorrect CLI error contract");
+        }
+    } finally { Directory.Delete(tmp, true); }
+    Console.WriteLine("diagnostics query passed");
+}
