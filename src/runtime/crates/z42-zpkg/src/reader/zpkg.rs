@@ -226,7 +226,7 @@ fn can_move_packed_signatures(mut cursor: Cursor<'_>, module_count: usize) -> bo
 pub(super) fn read_mods_section(
     sec: &[u8],
     pool: &[impl AsRef<str>],
-    global_sigs: &[FuncSig],
+    mut global_sigs: Vec<FuncSig>,
 ) -> Result<Vec<(Module, String)>> {
     let mut cursor = Cursor::new(sec);
     let module_count = cursor.read_u32()? as usize;
