@@ -2,7 +2,7 @@
 //! apphost run path. Originally a standalone `z42-hostrun` crate (extracted from
 //! the z42 launcher lib, apphost-to-workload) so the apphost stub and
 //! the launcher trampoline could share one impl; the launcher was since rewritten
-//! in z42 (`src/toolchain/launcher/core/*.z42`), leaving the apphost as the sole
+//! in z42 (`src/toolchain/launcher/src/*.z42`), leaving the apphost as the sole
 //! Rust consumer, so this logic was folded back in as an apphost module
 //! (merge-hostrun-into-apphost).
 //!

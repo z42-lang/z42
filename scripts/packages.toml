@@ -68,22 +68,22 @@ manifest = "workload-desktop"   # RID-agnostic 固定模板（见 _buildDesktopW
 # ① z42 组件（自带 [platform.desktop] bin/payload，统一经 `z42 publish` 产出）
 [component.launcher]
 kind = "apphost"
-project = "src/toolchain/launcher/core/z42.launcher.z42.toml"
+project = "src/toolchain/launcher/z42.toml"
 # → z42（根）+ programs/launcher/launcher.zpkg
 
 [component.z42b]
 kind = "apphost"
-project = "src/toolchain/builder/core/z42.builder.z42.toml"
+project = "src/toolchain/builder/z42.toml"
 # → bin/z42b + programs/z42b/z42.builder.zpkg
 
 [component.z42d]
 kind = "apphost"
-project = "src/toolchain/devtools/z42.devtools.z42.toml"
+project = "src/toolchain/devtools/z42.toml"
 # → bin/z42d + programs/z42d/z42.devtools.zpkg
 
 [component.z42i]
 kind = "apphost"
-project = "src/toolchain/interactive/core/z42.interactive.z42.toml"
+project = "src/toolchain/interactive/z42.toml"
 # → bin/z42i + programs/z42i/z42.interactive.zpkg
 
 [component.z42c]

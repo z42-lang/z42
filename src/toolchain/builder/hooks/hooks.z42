@@ -18,10 +18,10 @@ using Z42.Build;
 public class ProjectHooks : BuildHooks {
 
     public override void BeforeCompile(IPipelineContext ctx) {
-        // 仓根：本 toml 在 src/toolchain/builder/core/ → 上溯 4 层（同 z42.repl hooks）。
-        string repo = Path.Join(Path.Join(Path.Join(Path.Join(ctx.Dirs.Source, ".."), ".."), ".."), "..");
+        // 仓根：本 toml 在 src/toolchain/builder/ → 上溯 3 层。
+        string repo = Path.Join(ctx.Dirs.Source, "../../..");
         string versions = Path.Join(repo, "scripts/versions.toml");
-        string pins = Path.Join(ctx.Dirs.Source, "builder_pins.z42");
+        string pins = Path.Join(ctx.Dirs.Source, "src/builder_pins.z42");
         if (!ctx.Exists(versions)) {
             // 脱离仓库的源码副本：没有 SoT 可读。已有生成物就沿用，否则编译必然缺符号——早报清楚。
             if (ctx.Exists(pins)) { ctx.Warn("z42b hooks: " + versions + " not found — keeping existing builder_pins.z42"); return; }

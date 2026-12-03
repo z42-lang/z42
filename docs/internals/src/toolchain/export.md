@@ -1,6 +1,6 @@
 # export：原生工程生成器
 
-> 代码：`src/toolchain/launcher/core/launcher_export.z42`、`src/toolchain/workload/{ios,android,wasm}/appbuilder/export.z42`
+> 代码：`src/toolchain/launcher/src/launcher_export.z42`、`src/toolchain/workload/{ios,android,wasm}/appbuilder/export.z42`
 >
 > `[platform.*]` 有哪些键 → [`z42.toml` 参考](https://z42-lang.github.io/z42/reference/toolchain/z42-toml.html)；
 > export 与其它动词的分工 → [平台发布与导出](platform-export.md)。
@@ -24,7 +24,7 @@
 `launcher_export.z42` 只做四件事：定位工程清单、按优先级解析配置、定位已构建产物与平台 SDK 目录、
 按 RID 类别调对应的 `Generate`。
 
-⚠️ **这三个包是 launcher 的编译期依赖**（`z42.launcher.z42.toml` 的 `[dependencies]`），
+⚠️ **这三个包是 launcher 的编译期依赖**（`z42.toml` 的 `[dependencies]`），
 随 SDK 一起分发（`programs/launcher/z42.workload.*.zpkg`），**不是** `z42 workload install` 之后才被发现的。
 `workload install` 装的是**平台 SDK 载荷**（xcframework / `.so` / wasm 包），不是生成器代码。
 所以「没装 workload 也能 export 出工程」不是降级行为，是设计——工程骨架本身有独立价值
@@ -123,7 +123,7 @@
 
 | 组件 | 位置 |
 |---|---|
-| `export` 入口、RID 类别路由、配置解析、SDK/产物定位 | `src/toolchain/launcher/core/launcher_export.z42` |
+| `export` 入口、RID 类别路由、配置解析、SDK/产物定位 | `src/toolchain/launcher/src/launcher_export.z42` |
 | iOS 工程渲染（pbxproj / AppDelegate.swift / Info.plist） | `src/toolchain/workload/ios/appbuilder/export.z42` |
 | Android 工程渲染（gradle / manifest / MainActivity） | `src/toolchain/workload/android/appbuilder/export.z42` |
 | WASM 页面渲染 + stdlib 铺设 | `src/toolchain/workload/wasm/appbuilder/export.z42` |

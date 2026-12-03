@@ -1,12 +1,12 @@
 # `z42` 命令面
 
 > 代码：
-> `src/toolchain/launcher/core/launcher_cli.z42`（命令树与路由）、
-> `src/toolchain/launcher/core/launcher.z42`（`run` / `version` / SDK 布局）、
-> `src/toolchain/launcher/core/launcher_export.z42`（`publish` / `export`）、
-> `src/toolchain/launcher/core/launcher_workload.z42`（`workload`）、
+> `src/toolchain/launcher/src/launcher_cli.z42`（命令树与路由）、
+> `src/toolchain/launcher/src/launcher.z42`（`run` / `version` / SDK 布局）、
+> `src/toolchain/launcher/src/launcher_export.z42`（`publish` / `export`）、
+> `src/toolchain/launcher/src/launcher_workload.z42`（`workload`）、
 > `src/compiler/z42.project/src/ManifestLocator.z42`（工程定位）、
-> `src/toolchain/devtools/cli/doc_cmd.z42` 与 `src/compiler/z42.doc/src/`（`doc`）
+> `src/toolchain/devtools/src/cli/doc_cmd.z42` 与 `src/compiler/z42.doc/src/`（`doc`）
 >
 > 清单字段（`[project]` / `[[exe]]` / `[platform.*]` / `[profile.*]`…）见
 > [工程清单 z42.toml](z42-toml.md)；`z42c` / `z42b` 的直接命令面见

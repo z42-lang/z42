@@ -16,7 +16,7 @@
 | 功能 | 入口 / 文件 |
 |------|-----------|
 | test-agent（命令 → 跑测试 → 结构化报告） | `agent/src/agent.z42` 的 `Z42.TestHost.Agent.Main` |
-| agent 工程（app.zpkg） | `agent/z42.testagent.z42.toml` |
+| agent 工程（app.zpkg） | `agent/z42.toml` |
 | 单模块执行逻辑（发现/执行/报告） | `Std.Harness.Runner.RunModule`（`src/libraries/z42.harness`）|
 | **bundle 执行逻辑（golden 隔离 + unit 共享 + 聚合）** | `Std.Harness.BundleRunner.RunBundle`（`src/libraries/z42.harness`）——**agent 与 z42b 共用一份核** |
 | 嵌入入口（load app.zpkg + 跑） | `z42::host::rust::Host::run_app`（`src/runtime`） |
@@ -25,7 +25,7 @@
 
 ```bash
 # 编 agent → app.zpkg（z42b/z42c build）
-z42c build src/toolchain/workload/test/agent/z42.testagent.z42.toml --release
+z42c build src/toolchain/workload/test/agent/z42.toml --release
 ```
 
 agent 通过转发的 `-- <args>` 收一条一次性命令，签名（`agent/src/agent.z42` 的 `Main`）：
@@ -95,4 +95,4 @@ publish-nightly）在 macos-arm64 单 host 建一次 + `--archive` 出 `z42-work
 | 文件 | 职责 |
 |------|------|
 | `agent/src/agent.z42` | test-agent：命令 → `Runner.RunModule`（单模块）/ manifest→`BundleRunner.RunBundle`（bundle）→ 报告 |
-| `agent/z42.testagent.z42.toml` | agent app 工程（deps: z42.core/io/test/json） |
+| `agent/z42.toml` | agent app 工程（deps: z42.core/io/test/json） |

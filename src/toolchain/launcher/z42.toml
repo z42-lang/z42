@@ -12,7 +12,7 @@ pack    = true
 "style.fnLinesHard" = "error"
 
 [sources]
-include = ["*.z42"]
+include = ["src/*.z42"]
 
 [dependencies]
 "z42.project"     = { version = "0.1.0", deploy = "shared" }   # ManifestLocator / ManifestLoader / BuildLayout: `z42 run` / publish / export（SDK 库：不复制，运行期经 probing-paths "../z42c"）
@@ -21,18 +21,18 @@ include = ["*.z42"]
 # 随整目录被打进 SDK 的 `libs/`（用户面的标准库表面，workload 不属于那里）。
 # path 依赖让 z42c 直接从源码树建它们；运行期 `ExeDeps` 判「不在 shipped libs ⇒ 私有 ⇒ 拷进
 # dist」，于是它们随 launcher 落在 `programs/launcher/`。同 xtask → `z42.project` 的先例。
-"z42.workload.ios"     = { path = "../../workload/ios/appbuilder", version = "0.1.0" }       # Z42.Workload.Ios.IosExport.Generate
-"z42.workload.android" = { path = "../../workload/android/appbuilder", version = "0.1.0" }   # Z42.Workload.Android.AndroidExport.Generate
-"z42.workload.wasm"    = { path = "../../workload/wasm/appbuilder", version = "0.1.0" }      # Z42.Workload.Wasm.WasmExport.Generate
+"z42.workload.ios"     = { path = "../workload/ios/appbuilder", version = "0.1.0" }       # Z42.Workload.Ios.IosExport.Generate
+"z42.workload.android" = { path = "../workload/android/appbuilder", version = "0.1.0" }   # Z42.Workload.Android.AndroidExport.Generate
+"z42.workload.wasm"    = { path = "../workload/wasm/appbuilder", version = "0.1.0" }      # Z42.Workload.Wasm.WasmExport.Generate
 
 [build]
 # reorg-artifacts-layout (2026-06-04): emit launcher.zpkg into the shared
 # artifacts tree (mirrors src/toolchain/launcher) instead of a dist/ dir
-# inside src/. Relative from this toml's dir (src/toolchain/launcher/core)
-# up 4 levels to the repo root, then into artifacts/build/toolchain/launcher.
+# inside src/. Relative from this toml's dir (src/toolchain/launcher)
+# up 3 levels to the repo root, then into artifacts/build/toolchain/launcher.
 # add-build-toolchain (2026-07-05): output_dir root — dist/cache/publish all
 # cascade from it (${output_dir}/{dist,.cache,publish}).
-output_dir = "../../../../artifacts/build/toolchain/launcher"
+output_dir = "../../../artifacts/build/toolchain/launcher"
 
 [profile.release.runtime]
 mode = "interp"
