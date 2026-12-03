@@ -36,8 +36,6 @@ void Demo() {
     Console.WriteLine(r.Path);     // "/users"
     Console.WriteLine(r.Method);   // "POST"
 
-    // 缓存：对同一个 Type 重复调用返回同一批实例
-    Attribute[] again = t.GetAttributes();
 }
 ```
 
@@ -59,8 +57,7 @@ void Demo() {
 
   拒掉的是**依赖运行期状态**的写法——方法调用（`K.Make()`）、可变静态字段（`K.Mutable`）、
   `new` 出来的对象、lambda。理由不只是「元数据该是常量」：attribute 实例由编译器合成的工厂
-  产出，而那个工厂**在首次反射查询该 attribute 时才执行**，之后缓存 ⇒ 实参若依赖可变状态，
-  读回的「元数据」就取决于谁先查、以及那一刻的状态。
+  产出。限制实参为编译期常量，使每次查询使用相同的构造参数。
 - 应用位剥后缀：`[Route]` 被展开成 `RouteAttribute` 去解析。缺后缀的 `: Attribute` 类
   （`class Route : Attribute`）报
   `E0444: attribute class 'Route' must end with 'Attribute' suffix`。
@@ -106,8 +103,8 @@ void Demo() {
 | `ParameterInfo` | 同上 | 同上 | `void M([X] int p)` |
 | `PropertyInfo` | 同上 | 同上 | `[X] public int P { get; set; }` |
 
-`GetAttributes()` 缓存活实例。`GetCustomAttributes()` 是兼容入口。`GetAttribute(Type)` 按运行时类型身份匹配。
-`HasAttribute(Type)` 按声明上的类型身份查询，适用于可回收程序集，并且不会执行 attribute 构造器。
+`GetAttributes()` 为当次查询构造一批活实例。修改返回的数组或实例只影响当次结果。
+`GetCustomAttributes()` 是兼容入口。`GetAttribute(Type)` 按运行时类型身份匹配。
 
 ```z42
 Type t = typeof(Service);
@@ -137,8 +134,6 @@ foreach (PropertyInfo p in t.GetProperties()) { p.GetAttributes(); }
 |---|---|---|
 | 1 | `Attribute` 后缀**可选** + 双拼法（`[Foo]` 与 `[FooAttribute]` 都行，无后缀类也合法）| **后缀强制、单拼法**：类名必须 `*Attribute`（否则 `E0444`），应用只接受剥后缀的 `[Foo]` |
 | 2 | 双初始化路径（positional → ctor，named → 公开字段直写）| **单一构造器路径**：全部实参走 ctor，复用命名实参 + 默认值 |
-| 3 | 每次 `GetCustomAttributes()` 重新分配实例，返回 `object[]` | **缓存**：首次实例化，之后返回同一批；返回类型是 `Attribute[]` |
-| 4 | 实例可变（正是 #3 必须每次复制的根因）| **实例在 ctor 内一次写定**，缓存因此安全 |
 | 5 | `AttributeUsage` 是自循环的元属性 + 反直觉默认值 | **暂不提供**；将来做成一等声明子句，不做元属性 |
 
 **刻意保留的 C# 约束**：实参限编译期常量（安全 + 「attribute 是数据不是行为」的心智模型，见上；z42 在此之上多收了 member-of 家族：`methodof` / `fieldof` / `propertyof`）；

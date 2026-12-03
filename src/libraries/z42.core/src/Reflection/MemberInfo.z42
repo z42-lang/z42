@@ -64,17 +64,8 @@ public class MemberInfo {
     [Native("__memberinfo_declaring_type")]
     private extern Std.Type? __declaringTypeOf { get; }
 
-    // 类型缓存由 VM 在描述符发布锁内写入和失效。
-    private Std.Attribute[] __attributeCache;
-
-    /// 本成员上应用的 attribute，以活实例返回；首次调用后缓存。
-    public Std.Attribute[] GetAttributes() {
-        Std.Attribute[] cached = this.__attributeCache;
-        if (cached != null) { return cached; }
-        Std.Attribute[] attributes = this.__fetchAttributes();
-        if (!(this is Std.Type)) { this.__attributeCache = attributes; }
-        return attributes;
-    }
+    /// 本成员上应用的 attribute，以活实例返回。每次调用构造一批新实例。
+    public Std.Attribute[] GetAttributes() { return this.__fetchAttributes(); }
 
     [Native("__member_attributes")]
     private extern Std.Attribute[] __fetchAttributes();

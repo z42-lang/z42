@@ -808,7 +808,7 @@ void test_parameterinfo_is_memberinfo_declaring_context() {
             Assert.Equal("x", asMember.Name);
             Assert.True(asMember.DeclaringContext is MethodInfo);
             Assert.True(Object.ReferenceEquals(asMember.DeclaringContext, ps[0].Method));
-            Assert.True(Object.ReferenceEquals(ps[0].GetCustomAttributes(), ps[0].GetCustomAttributes()));
+            Assert.False(Object.ReferenceEquals(ps[0].GetCustomAttributes(), ps[0].GetCustomAttributes()));
         }
     }
 }
@@ -845,12 +845,12 @@ void test_parameterinfo_method_owner_ctor() {
 
 [Test]
 void test_memberinfo_attribute_family_on_members() {
-    // attribute 缓存骨架上提 MemberInfo 后：FieldInfo 走基类缓存（两次调用同实例），
+    // FieldInfo 的活 attribute 查询每次构造新实例。
     // GetAttribute 经基类循环命中；多态视角（MemberInfo 类型变量）同样可用。
     TaggedFields tf = new TaggedFields();
     foreach (var f in tf.GetType().GetFields()) {
         if (f.Name == "marked") {
-            Assert.True(Object.ReferenceEquals(f.GetCustomAttributes(), f.GetCustomAttributes()));
+            Assert.False(Object.ReferenceEquals(f.GetCustomAttributes(), f.GetCustomAttributes()));
             FieldTagAttribute tag = (FieldTagAttribute) f.GetAttribute(typeof(FieldTagAttribute));
             Assert.Equal("hot", tag.Note);
             MemberInfo m = f;
@@ -871,7 +871,7 @@ void test_ctor_attributes_via_memberinfo_family() {
     // 构造器是普通函数，attribute 走方法通道（ConstructorInfo 经继承获得 API）。
     ConstructorInfo[] ctors = typeof(CtorHolder).GetConstructors();
     Assert.True(ctors.Length == 1);
-    Assert.True(Object.ReferenceEquals(ctors[0].GetCustomAttributes(), ctors[0].GetCustomAttributes()));
+    Assert.False(Object.ReferenceEquals(ctors[0].GetCustomAttributes(), ctors[0].GetCustomAttributes()));
     FieldTagAttribute tag = (FieldTagAttribute) ctors[0].GetAttribute(typeof(FieldTagAttribute));
     Assert.Equal("ctor", tag.Note);
 }

@@ -4,10 +4,10 @@ using Std;
 
 // add-attribute-reflection (C3) + attribute-handler-registry PR2 (D8 suffix):
 // user-defined attribute classes applied to a class, read back via reflection as
-// live, cached instances. Naming follows D8: the class carries the `Attribute`
+// live instances. Naming follows D8: the class carries the `Attribute`
 // suffix (`RouteAttribute`) and is applied with the suffix stripped (`[Route]`);
 // z42 enforces the suffix as a hard error (E0444), stricter than C#'s CA1710.
-// Init path stays single (named args + default values); instances are cached.
+// Init path stays single (named args + default values).
 
 class RouteAttribute : Attribute {
     public string Path;
@@ -63,8 +63,8 @@ void Main() {
     // Absent attribute → null.
     Assert.Null(ht.GetAttribute(typeof(DocAttribute)));
 
-    // Cached: repeated calls on the same Type return the same instances.
+    // Each query constructs its own instances.
     Attribute[] attrs2 = t.GetCustomAttributes();
-    Assert.True(attrs[0] == attrs2[0]);
-    Assert.True(attrs[1] == attrs2[1]);
+    Assert.False(Object.ReferenceEquals(attrs[0], attrs2[0]));
+    Assert.False(Object.ReferenceEquals(attrs[1], attrs2[1]));
 }

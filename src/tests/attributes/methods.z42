@@ -4,7 +4,7 @@ using Std;
 using Std.Reflection;
 
 // add-attribute-reflection-methods (C3b): user attributes applied to methods,
-// reflected via MethodInfo.GetCustomAttributes() — live cached instances, same
+// reflected via MethodInfo.GetCustomAttributes() — live instances, same
 // mechanism as class-level (C3a).
 
 class DocAttribute : Attribute {
@@ -63,7 +63,7 @@ void Main() {
     Assert.Equal(0, plainM.GetCustomAttributes().Length);
     Assert.Null(plainM.GetAttribute(typeof(DocAttribute)));
 
-    // Cached: repeated calls return the same instances.
+    // Each query constructs its own instances.
     Attribute[] again = listM.GetCustomAttributes();
-    Assert.True(attrs[0] == again[0]);
+    Assert.False(Object.ReferenceEquals(attrs[0], again[0]));
 }

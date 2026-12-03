@@ -20,13 +20,8 @@ VM 按完整反射身份弱缓存 Type。无关模块加载、函数登记和类
 VM 初始化屏障执行，命中缓存也不能跳过。弱句柄升级使用堆的代数、chunk epoch 和增量 GC 复活检查，
 目标被回收后下次获取重新创建。缓存不以强引用保活 Type、VM 类型表或 collectible context。
 
-Type 的特性结果由 VM 物化并写入托管字段。VM 以弱句柄登记这些结果的类型依赖，只在实际描述符替换时
-清除此类型的相关结果，保持 Type 对象存活及身份稳定。登记包含所有存活的泛型投影对象，不依赖身份缓存中
-最后一次留下的对象。未命中时的结果发布与描述符发布使用同一锁，旧工厂迟到返回时不会重新缓存旧结果。
-
-getter 读取 VM 提供的托管结果，未命中才调用 VM。查询不读取加载器版本，也不在每次命中时重新校验
-描述符。发布通知仅弱引用 VM，结果写入经过写屏障；工厂期间已产生的实例同样钉住，避免后续工厂的 GC
-回收先前结果。JSON 不建立额外的元数据生命周期机制。
+每次活 attribute 查询从当前描述符取工厂，在各工厂执行期间保活已构造的结果。修改托管数组或
+attribute 实例只影响该次查询的结果。
 
 设计参考 [.NET RuntimeType](https://github.com/dotnet/runtime/blob/main/src/coreclr/System.Private.CoreLib/src/System/RuntimeType.CoreCLR.cs)
 中稳定的 `m_handle` 与独立的 RuntimeTypeCache；z42 使用现有 TypeTable 发布协议，不引入 .NET 热更新接口。
@@ -106,11 +101,7 @@ VM 向 `MemberInfo` 的单个 `long` 字段写入 handle。脚本的相等运算
 `MakeGenericMethod` 复制实参数组，托管字段保留实参和闭合声明 Type。
 collectible context 回收时移除依赖其程序集或 TypeId 的索引项，对应编号永久退休。
 
-`MemberInfo.GetAttributes()` 先读托管缓存，首次读取通过统一的 native 入口按 handle 定位声明。
-Type 的缓存仍按描述符发布协议失效。`GetCustomAttributes()` 是兼容入口。
-`HasAttribute(Type)` 直接读取声明的 attribute 元数据，按程序集中的运行时类型身份比较。
-`Type.GetMethod(name, parameterTypes)` 从声明签名匹配 Type 键，只物化唯一命中的方法。
-`MethodInfo.GetGenericMethodDefinition()` 去掉方法实参，保留闭合的声明类型和程序集归属。
+`MemberInfo.GetAttributes()` 通过统一的 native 入口按 handle 定位声明，再构造本次查询所需的活实例。`GetCustomAttributes()` 是兼容入口。
 索引引用当前解析后的 zpkg 元数据行，包格式保持兼容。
 
 ### 反射构造得到与 `new` 相同的表示

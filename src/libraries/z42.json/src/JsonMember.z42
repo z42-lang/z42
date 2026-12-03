@@ -65,8 +65,9 @@ public static class JsonMembers {
         int i = 0;
         while (i < fs.Length) {
             FieldInfo f = fs[i];
-            if (!f.IsStatic && f.IsPublic && !JsonMembers._fieldIgnored(f)) {
-                buf[n] = JsonMember.OfField(f, JsonMembers._fieldKey(f));
+            string key = "";
+            if (!f.IsStatic && f.IsPublic && JsonMembers.TryKey(f, ref key)) {
+                buf[n] = JsonMember.OfField(f, key);
                 n = n + 1;
             }
             i = i + 1;
@@ -76,8 +77,9 @@ public static class JsonMembers {
             PropertyInfo p = ps[i];
             bool canRead = p.CanReadPublicInstance;
             bool canWrite = p.CanWritePublicInstance;
-            if ((canRead || canWrite) && !JsonMembers._propIgnored(p)) {
-                JsonMember member = JsonMember.OfProperty(p, JsonMembers._propKey(p));
+            string key = "";
+            if ((canRead || canWrite) && JsonMembers.TryKey(p, ref key)) {
+                JsonMember member = JsonMember.OfProperty(p, key);
                 member.CanRead = canRead;
                 member.CanWrite = canWrite;
                 buf[n] = member;
@@ -91,20 +93,22 @@ public static class JsonMembers {
         return outm;
     }
 
-    private static bool _fieldIgnored(FieldInfo f) {
-        return f.GetAttribute(typeof(JsonIgnoreAttribute)) != null;
-    }
-    private static bool _propIgnored(PropertyInfo p) {
-        return p.GetAttribute(typeof(JsonIgnoreAttribute)) != null;
-    }
-    private static string _fieldKey(FieldInfo f) {
-        Attribute a = (Attribute)f.GetAttribute(typeof(JsonPropertyAttribute));
-        if (a != null) { return (a as JsonPropertyAttribute).Name; }
-        return f.Name;
-    }
-    private static string _propKey(PropertyInfo p) {
-        Attribute a = (Attribute)p.GetAttribute(typeof(JsonPropertyAttribute));
-        if (a != null) { return (a as JsonPropertyAttribute).Name; }
-        return p.Name;
+    private static bool TryKey(MemberInfo member, ref string key) {
+        Attribute[] attributes = member.GetAttributes();
+        key = member.Name;
+        if (attributes.Length == 0) { return true; }
+        Type ignoreType = typeof(JsonIgnoreAttribute);
+        Type propertyType = typeof(JsonPropertyAttribute);
+        JsonPropertyAttribute property = null;
+        foreach (Attribute attribute in attributes) {
+            if ((object)attribute == null) { continue; }
+            Type attributeType = attribute.GetType();
+            if (attributeType == ignoreType) { return false; }
+            if (property == null && attributeType == propertyType) {
+                property = attribute as JsonPropertyAttribute;
+            }
+        }
+        if (property != null) { key = property.Name; }
+        return true;
     }
 }

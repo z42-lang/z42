@@ -4,7 +4,7 @@ using Std;
 using Std.Reflection;
 
 // add-field-attribute-reflection: user attributes applied to fields, reflected
-// via FieldInfo.GetCustomAttributes() — live cached instances, same factory-thunk
+// via FieldInfo.GetCustomAttributes() — live instances, same factory-thunk
 // mechanism as class-level (C3a) / method-level (C3b).
 
 class DocAttribute : Attribute {
@@ -64,7 +64,7 @@ void Main() {
     Assert.Equal(0, plainF.GetCustomAttributes().Length);
     Assert.Null(plainF.GetAttribute(typeof(DocAttribute)));
 
-    // Cached: repeated calls return the same instances.
+    // Each query constructs its own instances.
     Attribute[] again = idF.GetCustomAttributes();
-    Assert.True(attrs[0] == again[0]);
+    Assert.False(Object.ReferenceEquals(attrs[0], again[0]));
 }

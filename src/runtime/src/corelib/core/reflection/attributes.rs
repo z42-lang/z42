@@ -12,26 +12,14 @@ use crate::zpkg::ir::AttributeRef;
 /// constant args baked into the factory body) — no runtime `Activator`/`Invoke`
 /// and no generic instantiation. Re-entering the registered engine keeps each activation in its own frame.
 ///
-/// The VM publishes and invalidates the managed result under the descriptor's
-/// publication lock. Factories run outside that lock and keep their results rooted.
 pub fn type_custom_attributes(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
-    let cached = read_type_slot_of(ty, "__attributeCache");
-    if matches!(cached, Value::Array(_)) { return Ok(cached); }
     let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(ty));
-    let descriptor = type_handle_of(ty);
-    let mut roots = ProjectionRoots::new(ctx);
-    let attributes = roots.pin(match &descriptor {
+    match type_handle_of(ty) {
         Some(td) if !ctx.loader().assembly_is_collectible(assembly) => {
-            call_attribute_factories(ctx, td.custom_attributes()).map_err(BuiltinError::Legacy)?
+            call_attribute_factories(ctx, td.custom_attributes()).map_err(BuiltinError::Legacy)
         }
-        _ => ctx.heap().alloc_array(Vec::new()),
-    });
-    let cache = &ctx.core().runtime().reflection_types;
-    if let Some(td) = descriptor.as_ref().filter(|td| ctx.types().get(td.id).is_some()) {
-        return ctx.types().with_current(td, || cache.store_attributes(ctx.heap(), ty, Some(td.id), attributes))
-            .unwrap_or(Ok(attributes)).map_err(BuiltinError::Legacy);
+        _ => Ok(ctx.heap().alloc_array(Vec::new())),
     }
-    cache.store_attributes(ctx.heap(), ty, None, attributes).map_err(BuiltinError::Legacy)
 }
 
 pub fn member_attributes(ctx: &VmContext, member: &Value) -> Result<Value, BuiltinError> {
