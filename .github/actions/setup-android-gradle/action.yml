@@ -1,0 +1,14 @@
+name: Set up Android JDK and Gradle cache
+description: Install Temurin 17 and reuse the Android test project's Gradle dependencies
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: '17'
+        cache: gradle
+        cache-dependency-path: |
+          src/toolchain/workload/android/platform/**/*.gradle.kts
+          src/toolchain/workload/android/platform/gradle.properties
+          src/toolchain/workload/android/platform/gradle/wrapper/gradle-wrapper.properties

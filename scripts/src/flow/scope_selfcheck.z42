@@ -90,6 +90,12 @@ void _flowScopeChecks(FlowConfig cfg) {
         _gateAssert(_strIn(flags, platform) && _strIn(flags, "toolchain_build") && !_strIn(flags, "platform")
             && !_strIn(flags, "host_checks") && !_strIn(flags, "bench_integration"), "device executor selects its own platform: " + platform);
     }
+    FlowPlan androidSetup = _flowSelect(cfg, new string[]{ ".github/actions/setup-android-gradle/action.yml" }, root);
+    string[] androidSetupFlags = _flowOutputs(cfg, androidSetup);
+    _gateAssert(!androidSetup.Full && !androidSetup.Publish && _strIn(androidSetupFlags, "android")
+        && _strIn(androidSetupFlags, "toolchain_build") && !_strIn(androidSetupFlags, "platform")
+        && !_strIn(androidSetupFlags, "ios") && !_strIn(androidSetupFlags, "wasm"),
+        "Android Gradle setup selects Android validation without a release");
     foreach (var role in new string[]{ "stdlib", "vm", "integration" }) {
         string file = role == "stdlib" ? "src/libraries/z42.io/benches/micro.z42"
             : role == "vm" ? "src/runtime/benches/gc_cycle_bench.rs" : "src/benches/scenarios/01_sum.z42";
