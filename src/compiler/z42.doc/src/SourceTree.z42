@@ -70,6 +70,8 @@ public sealed class SourceTree {
     private static string _pkgOf(string dir, string inherited) {
         ManifestLocation loc = ManifestLocator.FindIn(dir);
         if (loc.Kind == ManifestLocateKind.NotFound) { return inherited; }
+        // 引导 SDK 也可能返回名为 z42.toml 的包目录，只从文件读取包名。
+        if (Directory.Exists(loc.ManifestPath)) { return inherited; }
         if (loc.Kind == ManifestLocateKind.Project) { return ManifestLoader.Load(loc.ManifestPath).Project.Name; }
         return "";
     }
