@@ -22,6 +22,12 @@ pack    = true
 [sources]
 include = ["src/*.z42"]
 
+[[bench]]
+name = "package-graph"
+include = ["benches/package-graph/*.z42"]
+harness = false
+entry = "PackageGraphBench.Main"
+
 [dependencies]
 # 编译器域库不复制进 builder，运行时通过 ../z42c 共享完整后端闭包。
 "z42c.pipeline" = { version = "0.1.0", deploy = "shared" }

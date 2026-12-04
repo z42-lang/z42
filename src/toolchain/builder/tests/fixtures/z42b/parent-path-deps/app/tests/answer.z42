@@ -1,0 +1,5 @@
+using Std.Harness;
+using ParentApp;
+
+[Test]
+void test_parent_path_dependency() { Assert.Equal(42, Api.Answer()); }

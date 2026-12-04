@@ -1,0 +1,13 @@
+[project]
+name = "parent.app"
+version = "0.1.0"
+kind = "lib"
+
+[dependencies]
+"parent.dep" = { path = "../dep" }
+
+[[bench]]
+name = "check"
+include = ["benches/check.z42"]
+harness = false
+entry = "Check.Main"
