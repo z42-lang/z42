@@ -6,33 +6,41 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::ThreadId;
 use std::time::Duration;
 use z42::components::bridge::{
-    install_debugger_backend, DebugThread, DebuggerBackend, DebuggerController, DebuggerStop,
-    StepMode, VmContext,
+    install_debugger_backend, DebugStopReason, DebugThread, DebuggerBackend, DebuggerController,
+    DebuggerStop, StepMode, VmContext,
 };
 use z42::exec::stack::FrameSnapshot;
 use z42_zpkg::debug::LineEntry;
 
-/// A breakpoint stop. Consuming it resumes just the mutator that reported it.
 struct Stop {
+    pending: PendingStop,
+    session: Arc<Session>,
+}
+
+struct PendingStop {
     id: u64,
     thread: DebugThread,
+    reason: DebugStopReason,
     stack: Vec<FrameSnapshot>,
-    session: Arc<Session>,
 }
 
 impl DebuggerStop for Stop {
     fn stack(&self) -> &[FrameSnapshot] {
-        &self.stack
+        &self.pending.stack
+    }
+
+    fn reason(&self) -> DebugStopReason {
+        self.pending.reason
     }
 
     fn arm_step(&mut self, mode: StepMode) {
         let mut state = self.session.state.lock().unwrap();
-        if state.paused.contains(&self.id) {
+        if state.paused.contains(&self.pending.id) {
             state.steps.insert(
-                self.thread.id,
+                self.pending.thread.id,
                 StepPlan {
                     mode,
-                    depth: self.thread.depth,
+                    depth: self.pending.thread.depth,
                 },
             );
         }
@@ -41,7 +49,12 @@ impl DebuggerStop for Stop {
 
 impl Drop for Stop {
     fn drop(&mut self) {
-        self.session.state.lock().unwrap().paused.remove(&self.id);
+        self.session
+            .state
+            .lock()
+            .unwrap()
+            .paused
+            .remove(&self.pending.id);
         self.session.changed.notify_all();
     }
 }
@@ -50,6 +63,10 @@ impl Drop for Stop {
 struct Controller(Arc<Session>);
 
 impl DebuggerController for Controller {
+    fn request_pause(&self) {
+        self.0.pause_requested.store(true, Ordering::Release);
+    }
+
     /// Replace the breakpoints for one symbol file. An empty set clears it.
     fn set_breakpoints(&self, file: String, lines: Vec<u32>) {
         let lines: BTreeSet<_> = lines.into_iter().filter(|&line| line != 0).collect();
@@ -69,11 +86,8 @@ impl DebuggerController for Controller {
             .changed
             .wait_timeout_while(state, timeout, |state| state.pending.is_empty())
             .unwrap();
-        let (id, thread, stack) = state.pending.pop_front()?;
         Some(Box::new(Stop {
-            id,
-            thread,
-            stack,
+            pending: state.pending.pop_front()?,
             session: Arc::clone(&self.0),
         }))
     }
@@ -83,6 +97,7 @@ impl Drop for Controller {
     fn drop(&mut self) {
         let mut state = self.0.state.lock().unwrap();
         self.0.enabled.store(false, Ordering::Release);
+        self.0.pause_requested.store(false, Ordering::Release);
         state.breakpoints.clear();
         state.steps.clear();
         state.pending.clear();
@@ -94,6 +109,7 @@ impl Drop for Controller {
 #[derive(Default)]
 struct Session {
     enabled: AtomicBool,
+    pause_requested: AtomicBool,
     state: Mutex<State>,
     changed: Condvar,
 }
@@ -103,7 +119,7 @@ struct State {
     opened: bool,
     breakpoints: BTreeMap<String, BTreeSet<u32>>,
     steps: HashMap<ThreadId, StepPlan>,
-    pending: VecDeque<(u64, DebugThread, Vec<FrameSnapshot>)>,
+    pending: VecDeque<PendingStop>,
     paused: BTreeSet<u64>,
     next_stop: u64,
 }
@@ -140,39 +156,44 @@ impl DebuggerBackend for Backend {
         self.0.enabled.load(Ordering::Acquire)
     }
 
-    fn should_stop(
+    fn stop_reason(
         &self,
         thread: DebugThread,
         table: &[LineEntry],
         block: u32,
         instruction: u32,
-    ) -> bool {
+    ) -> Option<DebugStopReason> {
+        if self.0.pause_requested.load(Ordering::Acquire)
+            && self.0.pause_requested.swap(false, Ordering::AcqRel)
+        {
+            return Some(DebugStopReason::Pause);
+        }
         let end = table.partition_point(|entry| (entry.block, entry.instr) <= (block, instruction));
-        let Some(index) = end.checked_sub(1) else {
-            return false;
-        };
+        let index = end.checked_sub(1)?;
         let entry = &table[index];
         if entry.line == 0
             || (entry.block, entry.instr) != (block, instruction)
             || !crate::starts_line(table, index)
         {
-            return false;
+            return None;
         }
-        let Some(file) = entry.file.as_deref() else {
-            return false;
-        };
+        let file = entry.file.as_deref()?;
         let state = self.0.state.lock().unwrap();
-        state
+        if state
             .breakpoints
             .get(file)
             .is_some_and(|lines| lines.contains(&entry.line))
-            || state
-                .steps
-                .get(&thread.id)
-                .is_some_and(|plan| plan.stops_at(thread.depth))
+        {
+            return Some(DebugStopReason::Breakpoint);
+        }
+        state
+            .steps
+            .get(&thread.id)
+            .filter(|plan| plan.stops_at(thread.depth))
+            .map(|_| DebugStopReason::Step)
     }
 
-    fn stopped(&self, thread: DebugThread, stack: Vec<FrameSnapshot>) {
+    fn stopped(&self, thread: DebugThread, reason: DebugStopReason, stack: Vec<FrameSnapshot>) {
         let mut state = self.0.state.lock().unwrap();
         // The tool may have disconnected since the probe elected to stop.
         if !self.is_enabled() {
@@ -182,7 +203,12 @@ impl DebuggerBackend for Backend {
         let id = state.next_stop;
         state.next_stop += 1;
         state.paused.insert(id);
-        state.pending.push_back((id, thread, stack));
+        state.pending.push_back(PendingStop {
+            id,
+            thread,
+            reason,
+            stack,
+        });
         self.0.changed.notify_all();
         drop(
             self.0
