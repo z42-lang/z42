@@ -252,7 +252,7 @@ pub(super) fn read_mods_section(
             func_index: rustc_hash::FxHashMap::default(),
         }, namespace));
     }
-    sigs.finish(pool)?;
+    sigs.finish(pool, &mut signatures)?;
     Ok(result)
 }
 

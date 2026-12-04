@@ -42,7 +42,7 @@ pub(super) fn read_sigs(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<Func
     let count = cursor.read_u32()? as usize;
     let mut signatures = Vec::with_capacity(count);
     for _ in 0..count {
-        signatures.push(read_signature(&mut cursor, pool)?);
+        read_signature(&mut cursor, pool, &mut signatures)?;
     }
     Ok(signatures)
 }
@@ -67,11 +67,21 @@ impl<'a> PackedSignatures<'a> {
         Ok(Self { bytes, cursor, count, offsets: Vec::new() })
     }
 
-    fn advance(&mut self, pool: &[impl AsRef<str>]) -> Result<FuncSig> {
+    fn advance(&mut self, pool: &[impl AsRef<str>], signatures: &mut Vec<FuncSig>) -> Result<()> {
         let offset = self.cursor.position();
-        let signature = read_signature(&mut self.cursor, pool)?;
+        read_signature(&mut self.cursor, pool, signatures)?;
         self.offsets.push(offset);
-        Ok(signature)
+        Ok(())
+    }
+
+    fn skip_to(
+        &mut self, pool: &[impl AsRef<str>], row: usize, signatures: &mut Vec<FuncSig>,
+    ) -> Result<()> {
+        while self.offsets.len() < row {
+            self.advance(pool, signatures)?;
+            signatures.pop();
+        }
+        Ok(())
     }
 
     pub(super) fn read_member(
@@ -85,30 +95,26 @@ impl<'a> PackedSignatures<'a> {
         if start >= end {
             return Ok(());
         }
-        while self.offsets.len() < start {
-            self.advance(pool)?;
-        }
+        self.skip_to(pool, start, signatures)?;
         signatures.reserve(end - start);
         for row in start..end {
-            let signature = match self.offsets.get(row) {
-                Some(&offset) => read_signature(&mut Cursor::new(&self.bytes[offset..]), pool)?,
-                None => self.advance(pool)?,
-            };
-            signatures.push(signature);
+            match self.offsets.get(row) {
+                Some(&offset) => read_signature(&mut Cursor::new(&self.bytes[offset..]), pool, signatures)?,
+                None => self.advance(pool, signatures)?,
+            }
         }
         Ok(())
     }
 
     /// Every declared row is validated, including rows never used by a member.
-    pub(super) fn finish(mut self, pool: &[impl AsRef<str>]) -> Result<()> {
-        while self.offsets.len() < self.count {
-            self.advance(pool)?;
-        }
-        Ok(())
+    pub(super) fn finish(mut self, pool: &[impl AsRef<str>], signatures: &mut Vec<FuncSig>) -> Result<()> {
+        self.skip_to(pool, self.count, signatures)
     }
 }
 
-fn read_signature(cursor: &mut Cursor<'_>, pool: &[impl AsRef<str>]) -> Result<FuncSig> {
+fn read_signature(
+    cursor: &mut Cursor<'_>, pool: &[impl AsRef<str>], signatures: &mut Vec<FuncSig>,
+) -> Result<()> {
     let name_index = cursor.read_u32()?;
     let param_count = cursor.read_u16()? as usize;
     let _return_tag_hint = cursor.read_u8()?;
@@ -122,13 +128,18 @@ fn read_signature(cursor: &mut Cursor<'_>, pool: &[impl AsRef<str>]) -> Result<F
 
     let mut param_types = Vec::with_capacity(param_count);
     let mut param_names = Vec::with_capacity(param_count);
-    let mut param_defaults = Vec::with_capacity(param_count);
-    for _ in 0..param_count {
+    let mut param_defaults = Vec::new();
+    for index in 0..param_count {
         let type_index = cursor.read_u32()?;
         param_types.push(cursor.pool_str(pool, type_index)?.to_owned());
         let name_index = cursor.read_u32()?;
         param_names.push(cursor.pool_str(pool, name_index)?.to_owned());
         let kind = cursor.read_u8()?;
+        if param_defaults.is_empty() {
+            if kind == 0 { continue; }
+            param_defaults.reserve_exact(param_count);
+            param_defaults.resize_with(index, Default::default);
+        }
         let (integer, string) = match kind {
             2 | 3 => (cursor.read_i64()?, String::new()),
             4 => (i64::from(cursor.read_u8()?), String::new()),
@@ -150,11 +161,17 @@ fn read_signature(cursor: &mut Cursor<'_>, pool: &[impl AsRef<str>]) -> Result<F
         type_param_constraints.push(read_constraint_bundle(cursor, pool)?);
     }
     let custom_attributes = read_attr_refs(cursor, pool)?;
-    let mut param_attributes = Vec::with_capacity(param_count);
-    for _ in 0..param_count {
-        param_attributes.push(read_attr_refs(cursor, pool)?);
+    let mut param_attributes = Vec::new();
+    for index in 0..param_count {
+        let attributes = read_attr_refs(cursor, pool)?;
+        if param_attributes.is_empty() {
+            if attributes.is_empty() { continue; }
+            param_attributes.reserve_exact(param_count);
+            param_attributes.resize_with(index, Default::default);
+        }
+        param_attributes.push(attributes);
     }
-    Ok(FuncSig {
+    signatures.push(FuncSig {
         name: cursor.pool_str(pool, name_index)?.to_owned(),
         param_count,
         ret_type: cursor.pool_str(pool, return_type_index)?.to_owned(),
@@ -171,5 +188,69 @@ fn read_signature(cursor: &mut Cursor<'_>, pool: &[impl AsRef<str>]) -> Result<F
         type_param_constraints,
         custom_attributes,
         param_attributes,
-    })
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A function with three parameters. The middle parameter optionally has
+    // a string default and an attribute, so both padding and positions matter.
+    fn parameter_metadata_signature(annotated: bool) -> FuncSig {
+        let pool = ["Example", "void", "string", "value", "Tag", "make_tag"];
+        let mut bytes = Vec::new();
+        bytes.extend(1u32.to_le_bytes()); // one SIGS row
+        bytes.extend(0u32.to_le_bytes()); // function name
+        bytes.extend(3u16.to_le_bytes()); // parameter count
+        bytes.push(0); // return type hint
+        bytes.extend(1u32.to_le_bytes()); // return type
+        bytes.extend([0, 1, 0, 0]); // mode, static, visibility, method flags
+        bytes.extend(3u16.to_le_bytes()); // min args
+        bytes.push(0xff); // no params array
+        for index in 0..3 {
+            bytes.extend(2u32.to_le_bytes()); // parameter type
+            bytes.extend(3u32.to_le_bytes()); // parameter name
+            if annotated && index == 1 {
+                bytes.push(5);
+                bytes.extend(3u32.to_le_bytes());
+            } else {
+                bytes.push(0);
+            }
+        }
+        bytes.push(0); // no generic parameters
+        bytes.extend(0u16.to_le_bytes()); // no method attributes
+        for index in 0..3 {
+            if annotated && index == 1 {
+                bytes.extend(1u16.to_le_bytes());
+                bytes.extend(4u32.to_le_bytes());
+                bytes.extend(5u32.to_le_bytes());
+            } else {
+                bytes.extend(0u16.to_le_bytes());
+            }
+        }
+        read_sigs(&bytes, &pool).unwrap().pop().unwrap()
+    }
+
+    #[test]
+    fn signature_elides_absent_parameter_metadata() {
+        let signature = parameter_metadata_signature(false);
+        assert_eq!(signature.param_count, 3);
+        assert!(signature.param_defaults.is_empty());
+        assert!(signature.param_attributes.is_empty());
+    }
+
+    #[test]
+    fn populated_parameter_metadata_preserves_all_positions() {
+        let signature = parameter_metadata_signature(true);
+        assert_eq!(signature.param_defaults, [
+            (0, 0, String::new()), (5, 0, "value".into()), (0, 0, String::new()),
+        ]);
+        assert_eq!(signature.param_attributes.len(), 3);
+        assert!(signature.param_attributes[0].is_empty());
+        assert_eq!(signature.param_attributes[1][0].type_name, "Tag");
+        assert_eq!(signature.param_attributes[1][0].factory_func, "make_tag");
+        assert!(signature.param_attributes[2].is_empty());
+    }
 }

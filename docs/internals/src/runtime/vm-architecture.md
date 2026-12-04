@@ -608,7 +608,7 @@ Indexed 包的元数据、FILE 和 IMPL 也共享同一份段目录和 STRS。�
 
 Packed 包按 MODS 成员从 SIGS 字节读签名。解码器在模块之间复用临时签名数组，最终函数接管已解码的
 元数据。签名行的字节偏移只在解码期间存活，用于重访被多个成员引用的行及倒序范围。结束前校验未被
-成员引用的行。
+成员引用的行。参数默认值或特性整列为空时省略该列。有内容的列按 SIGS 的参数位置对齐。
 
 为什么 sidecar 在 merge 之前：sidecar 的 MDBG section 按 module namespace 索引，merge 后 namespace 信息丢失到扁平化 IR；提前 merge 会让 sidecar 的"按 ns 配对"丢失对应关系。
 
