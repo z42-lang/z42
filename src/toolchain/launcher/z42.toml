@@ -35,7 +35,6 @@ include = ["src/*.z42"]
 output_dir = "../../../artifacts/build/toolchain/launcher"
 
 [profile.release.runtime]
-mode = "interp"
 # 🔴 relocate-compiler-domain-libs（2026-09-27）：`Z42.Project` / `Z42.Package` / `Z42.Build` 等
 # 编译器域包已不在 shipped `libs/`，改住 `<sdk>/programs/z42c/`。本程序运行期靠这条搜索路径找它们
 # —— **不复制**（`deploy = "shared"` 的效果，与 z42b / z42i 同形态）。

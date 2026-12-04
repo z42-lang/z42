@@ -2,7 +2,7 @@
 // fixture runner. Runs the end-to-end fixtures under
 // src/toolchain/builder/tests/fixtures/manifest-targets/<name>/ — each a real project whose z42.toml
 // declares `[[test]]`/`[[bench]]`/`[[example]]` targets — through the SAME
-// path the stdlib per-lib flow uses (**转发 z42b**). This is where harness=false
+// path the stdlib per-lib flow uses (**转发 z42b**). This is where standalone Main
 // (exit-code) targets, explicit-target overlay, 3-layer dev-deps and named selection
 // get exercised (stdlib libs declare no explicit targets, so they only exercise the
 // convention path); z42b CLI assertions use the shared expect.toml fixture engine.
@@ -227,7 +227,7 @@ int _smokeGoldenBundleHost(string root, TargetTooling tt) {
 }
 
 // 跑一个 fixture 的 `kind` 目标 —— 与 stdlib 那条路一样，**一律转发 z42b**（`--name` 对约定单元、
-// harness=true / false 三种形态是同一个入口）。候选名按完整名字去重（点不中时的提示），
+// 反射和独立 Main 三种形态是同一个入口）。候选名按完整名字去重（点不中时的提示），
 // 按引用累计命中数，返回失败数。filter 语义：name=="" → 全跑；否则精确名。
 int _runFixtureKind(string root, string fixName, string toml,
                     string kind, string label, string name,

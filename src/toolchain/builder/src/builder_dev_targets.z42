@@ -24,14 +24,10 @@ public sealed class DevTarget {
     public int      SrcCount;
     public DepEntry[] Deps;       // 该目标独享的依赖（三层合并的第三层）
     public int      DepCount;
-    public bool     Harness;      // true → z42b 反射跑 [Test]；false → 自驱 Main、退出码判定
-    public bool     HasEntry;     // false → 自动探测（ZpkgBuilder.AutoDetectEntry）
-    public string   Entry;
     public DevTarget(string name, string[] sources, int srcCount,
-                     DepEntry[] deps, int depCount, bool harness, bool hasEntry, string entry) {
+                     DepEntry[] deps, int depCount) {
         this.Name = name; this.Sources = sources; this.SrcCount = srcCount;
         this.Deps = deps; this.DepCount = depCount;
-        this.Harness = harness; this.HasEntry = hasEntry; this.Entry = entry;
     }
 }
 
@@ -69,8 +65,7 @@ DevTarget[] _resolveDevTargets(ProjectManifest m, string kind, string nameFilter
         RunTarget t = explicitT[i];
         if (_dtMatches(t.Name, nameFilter, substrFilter)) {
             if (n == outp.Length) { outp = _dtGrow(outp, n); }
-            outp[n] = new DevTarget(t.Name, t.Sources, t.SrcCount, t.Deps, t.DepCount,
-                                    t.Harness, t.HasEntry, t.Entry);
+            outp[n] = new DevTarget(t.Name, t.Sources, t.SrcCount, t.Deps, t.DepCount);
             n = n + 1;
         }
         i = i + 1;
@@ -105,7 +100,7 @@ DevTarget[] _resolveDevTargets(ProjectManifest m, string kind, string nameFilter
                 if (n == outp.Length) { outp = _dtGrow(outp, n); }
                 string[] one = new string[1];
                 one[0] = isDirUnit ? (_dtJoinSegs(segs, rootDepth + 1) + "/**/*.z42") : rel;
-                outp[n] = new DevTarget(unit, one, 1, new DepEntry[0], 0, true, false, "");
+                outp[n] = new DevTarget(unit, one, 1, new DepEntry[0], 0);
                 n = n + 1;
             }
             f = f + 1;
@@ -148,9 +143,7 @@ void _dtSort(DevTarget[] a, int n) {
 // 否则按清单解析依赖时会撞「未找到 <父包>.zpkg」（add-build-session 起 z42b 与 z42c 一样核验 [dependencies]）。
 ProjectManifest _deriveTargetManifest(ProjectManifest m, DevTarget t, string kind, string outRoot, bool parentDep) {
     string derivedName = m.Project.Name + "." + kind + "." + t.Name;
-    string pkind = t.Harness ? "lib" : "exe";
-    ProjectInfo pi = new ProjectInfo(derivedName, m.Project.Version, pkind,
-                                     t.HasEntry, t.Entry, true, true);
+    ProjectInfo pi = new ProjectInfo(derivedName, m.Project.Version, "lib", false, "", true, true);
 
     Sources src = new Sources(t.Sources, t.SrcCount, new string[0], 0);
 

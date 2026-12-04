@@ -14,6 +14,7 @@ using Std.Cli;
 using Std.Harness;   // Runner / BundleRunner / TestReport（测试执行器）
 using Std.Json;
 using Z42.Build;
+using Z42.Package;
 using Z42.Project;   // ProjectManifest / ManifestLoader（z42b-owns-test-targets：按目标建/跑）
 
 int _cmdTest(ParseResult r)  { return _runModule(r, "test"); }
@@ -59,7 +60,7 @@ int _runModule(ParseResult r, string verb) {
 
     // Already-compiled artifact → run as-is (dep closure resolved from VM search dirs).
     if (target.EndsWith(".zbc") || target.EndsWith(".zpkg")) {
-        return Runner.RunModule(target, format);
+        return _runTestArtifact(target, format, Path.GetFileNameWithoutExtension(target));
     }
     // workspace 根 → 逐成员（default_members / --workspace），见 builder_workspace.z42。
     int wrc = _wsDispatch(r, verb);
@@ -94,6 +95,8 @@ int _runDevTargets(ParseResult r, string verb, string format) {
 [Suppress("style.fnLinesHard", "81 body lines；拆分见 code-organization.md")]
 int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath) {
     ProjectManifest m = ManifestLoader.Load(tomlPath);
+    foreach (var error in m.UnknownKeys) { ConsoleError.WriteLine("z42b: " + tomlPath + ": " + error); }
+    if (m.UnknownKeys.Length > 0) { return 2; }
     string kind = (verb == "bench") ? "bench" : "test";
     // --out-root（z42b-dev-target-out-root）：替换默认的 `<清单目录>/artifacts` 产物根。目标输出落
     // `<out-root>/<kind>-targets/<目标>`；父包若没显式配 `output_dir`，就在内存里给它补一个
@@ -272,28 +275,25 @@ int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
     rc = _stageDevTargetDependencies(derived, sourceDir, parentDist, dirs.Dist, release);
     if (rc != 0) { return rc; }
 
-    if (!t.Harness) {
-        // harness=false：目标自带 Main、**退出码即判定**（无 golden 对比）。
-        //
-        // 必须 fork 子进程而不能 in-process 跑：这类目标的 Main 通常自己调
-        // `Environment.Exit(code)` 表达结论 —— 那会把 z42b 自己一并带走，后面的目标就都不跑了。
-        string vm = _hostVmPath();
-        if (vm.Length == 0) {
-            ConsoleError.WriteLine("z42b " + kind + ": cannot locate z42vm to run harness=false target `"
-                + t.Name + "` (set Z42_PORTABLE_VM or Z42_HOME, or build artifacts/build/runtime)");
-            return 2;
+    return _runTestArtifact(dist, format, t.Name);
+}
+
+int _runTestArtifact(string path, string format, string name) {
+    if (path.EndsWith(".zpkg") && File.Exists(path)) {
+        ZpkgInfo info;
+        try { info = ZpkgReader.Open(File.ReadAllBytes(path), path); }
+        catch (Exception e) { ConsoleError.WriteLine("z42b: cannot read " + path + ": " + e.Message); return 1; }
+        if (info != null && info.PkgKind == PkgKind.Harness && info.Entry.Length > 0) {
+            // Main 可调用 Environment.Exit；子进程确保父运行器仍能处理其余目标。
+            string vm = _hostVmPath();
+            if (vm.Length == 0) { ConsoleError.WriteLine("z42b: cannot locate z42vm to run " + name); return 2; }
+            int rc = new Process(vm).Arg(path).Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
+            string result = name + " (Main, exit " + rc.ToString() + ")";
+            if (rc == 0) { Console.WriteLine("  ✓ " + result); } else { ConsoleError.WriteLine("  ✗ " + result); }
+            return rc;
         }
-        Process p = new Process(vm).Arg(dist);
-        if (t.HasEntry && t.Entry.Length > 0) { p = p.Arg(t.Entry); }
-        // 子进程按同一条 Z42_LIBS 解析依赖；产物目录已 colocate 父包 zpkg（见上）。
-        string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
-        if (libs.Length > 0) { p = p.Env("Z42_LIBS", libs); }
-        int exitCode = p.Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
-        if (exitCode == 0) { Console.WriteLine("  ✓ " + t.Name + " (harness=false, exit 0)"); }
-        else { ConsoleError.WriteLine("  ✗ " + t.Name + " (harness=false, exit " + exitCode.ToString() + ")"); }
-        return exitCode;
     }
-    return Runner.RunModule(dist, format);
+    return Runner.RunModule(path, format);
 }
 
 // Both runners load packages from the target's dist. Use the derived manifest so
@@ -488,7 +488,7 @@ string _buildParentForTargets(ProjectManifest m, Target tgt, string sourceDir, b
     return dirs.Dist;
 }
 
-// 定位可用的 z42vm（跑 harness=false 目标要 fork 子进程）。探测序与 _findCompilerZpkg 同构：
+// 定位可用的 z42vm（跑 Main 目标要 fork 子进程）。探测序与 _findCompilerZpkg 同构：
 //   ① Z42_PORTABLE_VM（apphost 启动时已设）
 //   ② Z42_HOME/bin/z42vm（SDK 安装态）
 //   ③ 开发树 artifacts/build/runtime/release/z42vm

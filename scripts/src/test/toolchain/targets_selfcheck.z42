@@ -20,7 +20,7 @@ int _selfcheckFixtureTargets(string root, TargetTooling tt) {
             + "[tests]\nauto = false\n[benches]\nauto = false\n";
         foreach (var name in new string[]{ "exit_ok", "ok" }) {
             manifest = manifest + "[[" + kind + "]]\nname = \"" + name + "\"\n"
-                + "harness = false\nentry = \"FixtureSelection.Main\"\ninclude = [\"source.z42\"]\n";
+                + "include = [\"source.z42\"]\n";
         }
         File.WriteAllText(toml, manifest);
         int matched = 0;

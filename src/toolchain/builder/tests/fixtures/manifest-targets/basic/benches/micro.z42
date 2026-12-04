@@ -1,4 +1,4 @@
-// Explicit [[bench]] harness=true target — z42b reflects [Benchmark] functions
+// Explicit [[bench]] target — z42b reflects [Benchmark] functions
 // (dispatched via the `bench` verb). Modest sample counts keep the gate fast.
 namespace MtBench;
 

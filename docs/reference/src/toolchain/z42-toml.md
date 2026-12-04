@@ -737,7 +737,7 @@ mode = "interp"
 > 设计参照 Cargo target 模型（`[[test]]`/`[[bench]]`/`[[example]]`
 > + auto-discovery），按 z42 自举子集精简。
 
-声明 test / bench / **example** 运行目标的位置、驱动方式、共享依赖、产物布局。设计原则：**约定优先
+声明 test / bench / **example** 运行目标的位置、执行方式、共享依赖、产物布局。设计原则：**约定优先
 （glob 批量发现）+ 显式覆盖（`[[target]]` 具名）+ dev-deps 隔离**。三类目标结构同构，共用模型
 （`RunTarget` / `TargetSection`，见 `src/compiler/z42.project/`）。
 
@@ -745,19 +745,20 @@ mode = "interp"
 
 - **段配置**（`[tests]`/`[benches]`/`[examples]`）= 约定扫描：一条 `include` glob 把匹配到的每个
   文件/目录变成一个**自动具名**目标（名从路径推导），零配置即批量覆盖。
-- **显式目标**（`[[test]]`/`[[bench]]`/`[[example]]`）= 具名声明：仅当需要多文件合并 / 自定义 entry /
-  独享 dep / `harness` 覆盖时才写；同名时**覆盖**约定扫出的 auto 目标。
+- **显式目标**（`[[test]]`/`[[bench]]`/`[[example]]`）用于指定目标名、文件集或目标独享的依赖。同名时显式声明优先。
 
-### 驱动方式：`harness` 布尔（借 Cargo）
+### 测试与基准的执行方式
 
-| `harness` | 谁驱动 | 判定 |
-|-----------|--------|------|
-| `true`（默认）| z42b 反射跑本单元的 `[Test]` / `[Benchmark]` 自由函数 | assert 失败 / 非零退出 |
-| `false` | 跑目标 `entry`（FQ 函数名）指定的 Main | **退出码**（非零即失败；**无 golden / expected 比对**）|
+| 目标源码 | 执行方式 |
+|----------|----------|
+| 带 `[Test]` 或 `[Benchmark]` 的方法 | 运行器通过反射发现并运行用例。断言失败时返回非零退出码。 |
+| 有唯一可用的 `Main` 或 `main` | 启动子进程执行编译器选出的入口，保留程序退出码。 |
+
+同一个目标同时包含反射用例和程序入口，或包含多个同优先级入口时，编译会报错。可以将它们分为独立目标，并用各自的 `include` 选择源码。
 
 > **golden（`expected_output.txt` stdout 比对）不进本模型**——它由 `src/tests/**` 的独立约定
 > harness（`scripts/src/test/e2e/goldens.z42`）承载，与清单目标正交并存。清单目标一律 exit-code 语义。
-> example 恒 Main 程序，`harness` 对其无意义（发现方一律按 `entry` Main 跑）。
+> example 按可执行程序编译，可用 `[[example]].entry` 指定入口。
 
 ### 约定（自动发现）
 
@@ -780,9 +781,9 @@ mode = "interp"
 
 **约定规则**：
 
-1. `tests/*.z42` 顶层文件 → 各自独立目标（auto 名 = 文件 stem）
-2. `tests/<name>/source.z42` 入口 + 同目录递归 `*.z42` → 合成一个多文件目标（auto 名 = 目录名）
-3. `benches/*` 与 `examples/*` → 同 1/2 规则（默认发现 dir 分别为 `benches/` `examples/`）
+1. 默认匹配 `tests/*.z42` 和 `benches/*.z42`。每个顶层文件是一个目标，名字取不带后缀的文件名。
+2. 多文件测试或基准目录需要显式纳入。例如 `[tests]` 写 `include = ["tests/*.z42", "tests/parser/**/*.z42"]` 可添加名为 `parser` 的目录目标，并保留顶层文件目标。
+3. 用 `z42 test --list` 或 `z42 bench --list` 查看当前工程实际发现的目标名。
 4. 子目录内非 `.z42` 文件（fixture / data）随产物打包，运行时 cwd 切到 `<dir>`，相对路径读取
 5. `_` 前缀的 `.z42` 文件是 dir-mode 内的辅助；不是目标入口
 6. **发现循环必须先按稳定键 sort** 再注册（——
@@ -792,6 +793,16 @@ mode = "interp"
    夹具工程（自带 `z42.toml` 的多包工程、字节基线等）
 
 ### `[tests]` / `[benches]` / `[examples]` 段
+
+在工程根的 `z42.toml` 中可以分别关闭测试和基准的约定发现。显式声明的 `[[test]]`、`[[bench]]` 仍然生效。
+
+```toml
+[tests]
+auto = false
+
+[benches]
+auto = false
+```
 
 共享配置 + dev-deps 隔离（Cargo `[dev-dependencies]` 等价物）。**段名一律复数**——与单数
 `[[test]]`/`[[bench]]`/`[[example]]` array-of-tables key 区分开（同名 key 既是 table 又是 AoT 是
@@ -827,13 +838,11 @@ mode = "interp"
 
 ### `[[test]]` / `[[bench]]` / `[[example]]` 数组（显式覆盖）
 
-字段对齐 `[[exe]]`（`entry` = FQ 函数名，`sources` = glob 集）：
+测试或基准可以用 `include` 指定一个目标的源文件集。下面的 `compile_perf` 目标将两个目录内的文件一起编译。
 
 ```toml
 [[test]]
 name    = "compile_perf"          # 必填；filter 用 + 合成包名
-harness = false                   # 默认 true（反射）；false → 自带 Main 退出码判定
-entry   = "Perf.Runner.Main"      # harness=false 必填（FQ 函数名）
 include = ["tests/perf/*.z42", "tests/perf/_lib/*.z42"]  # 可选；省略=沿用约定单元文件集
 [test.dependencies]               # 该 target 独享 dev-dep（三层合并优先级最高）
 "z42.compression" = "0.1.0"
@@ -920,9 +929,9 @@ artifacts/build/libraries/<lib>/<profile>/
 | 规则 | 实际报错 | 实现 |
 |------|---------|------|
 | `[[test]]` / `[[bench]]` / `[[example]]` 缺 `name` | `[[test]] #1 missing required \`name\`` | `_validateRunTargets` |
-| `harness = false` 的目标缺 `entry`（反射目标 harness=true 无需 entry）| `[[test]] 'x' has harness=false but no \`entry\`` | 同上（example 豁免——它恒按 `entry` 跑 Main）|
+| 测试或基准的入口冲突 | 多个同级 Main 报 `multiple Main candidates`，Main 与反射用例并存时报 `target contains both Main and [Test] or [Benchmark] methods` | 编译目标时 |
 | 同一 kind 内 `name` 重复 | `duplicate [[test]] name 'x'` | 同上 |
-| 目标 `include` glob 无匹配文件 | example 路径：`✗ <目标>: no source files match (sources glob / convention empty)`；test / bench（含 `harness=false`）转发 z42b 的路径：`compile failed: no .z42 sources under <dir>` | `_compileExampleTarget` / z42b |
+| 目标 `include` glob 无匹配文件 | example 路径：`✗ <目标>: no source files match (sources glob / convention empty)`；test / bench转发 z42b 的路径：`compile failed: no .z42 sources under <dir>` | `_compileExampleTarget` / z42b |
 
 三类 kind 的命名 namespace **独立** —— `[[test]] name = "x"` / `[[bench]] name = "x"` /
 `[[example]] name = "x"` 可共存（重名只在同一 kind 内判）。auto 与显式撞名以显式为准，不报错。
@@ -1420,8 +1429,6 @@ auto    = true
 
 [[test]]                         # [[bench]] / [[example]] 同形（见 L5b）
 name    = "compile_perf"
-harness = false
-entry   = "Perf.Runner.Main"
 include = ["tests/perf/*.z42"]
 test    = false                 # 仅 example 有意义
 [test.dependencies]

@@ -113,7 +113,7 @@ RunTarget _normalizeExample(string projDir, RunTarget t) {
         else if (File.Exists(dsrc)) { entry = _fileEntry(dsrc); }
         hasEntry = entry.Length > 0;
     }
-    return new RunTarget(t.Name, t.Harness, hasEntry, entry, t.Sources, t.SrcCount,
+    return new RunTarget(t.Name, false, hasEntry, entry, t.Sources, t.SrcCount,
         t.Deps, t.DepCount, t.RunInTest);
 }
 

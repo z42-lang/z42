@@ -40,7 +40,7 @@ public static class ManifestKeys {
     public static string PluginDepKeys() { return "version/path/deploy/internal/include/exclude"; }
     public static string ExeKeys()       { return "name/entry/include"; }
     public static string SectionKeys()   { return "include/exclude/auto/dependencies"; }
-    public static string RunTargetKeys() { return "name/harness/entry/include/test/dependencies"; }
+    public static string RunTargetKeys() { return "name/include/test/dependencies"; }
     public static string NativeKeys()    { return "dir"; }
     public static string PlatformKeys()  { return "desktop/ios/android/wasm"; }
     public static string DesktopKeys()   { return "apphost/publish_dir/icon/bundle_id/bin/payload/link"; }
@@ -67,7 +67,7 @@ public static class ManifestKeys {
         ManifestKeys._section(a, root, "examples");
         ManifestKeys._array(a, root, "test",    ManifestKeys.RunTargetKeys());
         ManifestKeys._array(a, root, "bench",   ManifestKeys.RunTargetKeys());
-        ManifestKeys._array(a, root, "example", ManifestKeys.RunTargetKeys());
+        ManifestKeys._array(a, root, "example", ManifestKeys.RunTargetKeys() + "/entry");
         TomlValue pf = null;
         if (root.TryGet("platform", ref pf) && pf.IsTable()) {
             a.Check(pf, "[platform]", ManifestKeys.PlatformKeys());

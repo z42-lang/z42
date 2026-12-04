@@ -19,6 +19,3 @@ include = ["src/**/*.z42"]
 # 不再按默认值落进源码树。
 # From this toml's dir (src/toolchain/workload/test/agent) up 5 levels to repo root；dist = ${output_dir}/dist。
 output_dir = "../../../../../artifacts/build/toolchain/workload/test"
-
-[profile.release.runtime]
-mode = "interp"   # embedded on-device baseline is interp (mobile/wasm); desktop may override

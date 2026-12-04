@@ -17,6 +17,6 @@ absent = ["app/app/artifacts"]
 args = ["bench", "app", "--name", "check", "--release"]
 env = { Z42_PORTABLE_VM = "{vm}" }
 exit = 0
-stdout_contains = ["parent answer = 42", "check (harness=false, exit 0)"]
+stdout_contains = ["parent answer = 42", "check (Main, exit 0)"]
 exists = ["app/artifacts/bench-targets/check/dist/parent.dep.zpkg"]
 absent = ["app/app/artifacts"]

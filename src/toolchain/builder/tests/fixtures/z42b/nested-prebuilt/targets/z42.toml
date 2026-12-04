@@ -8,7 +8,5 @@ kind = "lib"
 [[bench]]
 name = "check"
 include = ["benches/check.z42"]
-harness = false
-entry = "PrebuiltBench.Main"
 [bench.dependencies]
 "bd.mid" = { path = "../app/dist/bd.mid.zpkg" }

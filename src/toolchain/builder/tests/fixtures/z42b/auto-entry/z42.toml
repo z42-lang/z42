@@ -1,0 +1,11 @@
+[project]
+name = "entry.targets"
+kind = "lib"
+
+[[test]]
+name = "ambiguous"
+include = ["tests/exit_code.z42", "cases/another.z42"]
+
+[[bench]]
+name = "mixed"
+include = ["tests/exit_code.z42", "cases/reflected.z42"]

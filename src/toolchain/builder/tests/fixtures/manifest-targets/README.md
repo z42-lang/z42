@@ -13,8 +13,8 @@
 ## 功能索引
 | 覆盖点 | 承载 |
 |--------|------|
-| harness=true 反射（[Test]） | `basic/tests/unit_ok.z42`（显式）+ `basic/tests/auto_conv.z42`（约定） |
-| harness=false 退出码与子进程隔离 | `basic/tests/exit_ok.z42` 显式退出 0，`basic/expect.toml` 检查父 runner 的结果确认 |
+| 反射（[Test]） | `basic/tests/unit_ok.z42`（显式）+ `basic/tests/auto_conv.z42`（约定） |
+| Main 退出码与子进程隔离 | `basic/tests/exit_ok.z42` 显式退出 0，`basic/expect.toml` 检查父 runner 的结果确认 |
 | [[bench]] 反射（[Benchmark]） | `basic/benches/micro.z42` |
 | [[example]] 编译门禁 + test=true 执行 | `basic/examples/hello.z42` |
 | [[example]] test=false 只编不跑 | `basic/examples/custom/compile_only.z42`（省略 entry，误运行退出 93） |
@@ -40,5 +40,5 @@
 | `basic/examples/hello.z42` | example（编译门禁 + test=true 执行） |
 | `basic/examples/custom/compile_only.z42` | example（test=false，只编译） |
 | `bundle-host/pass_unit.z42` | bundle 宿主执行用的 [Test] 单元 |
-| `basic/expect.toml` | harness=false 的成功退出与父 runner 确认 |
+| `basic/expect.toml` | Main 的成功退出与父 runner 确认 |
 | `compile-then-test/{z42.toml, src/Tests.z42, expect.toml}` | 多步构建、反射执行与 `--out-root` 产物隔离 |

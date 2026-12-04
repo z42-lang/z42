@@ -564,8 +564,7 @@ public static class ManifestLoader {
     }
 
     // ── [[test]] / [[bench]] / [[example]]（array-of-tables）────────────────────
-    // harness 默认 true（z42b 反射）；harness=false 用 entry Main 退出码判定。
-    // example 忽略 harness（发现方按 entry Main 跑）；test 字段默认 false（仅 example：true→纳入 xtask test 执行）。
+    // test / bench 的入口由编译器判断。example 可以显式指定入口及是否纳入测试。
     private static RunTarget[] _parseRunTargets(TomlValue root, string key) {
         TomlValue arr = null;
         if (!root.TryGet(key, ref arr)) { return new RunTarget[0]; }
@@ -574,13 +573,12 @@ public static class ManifestLoader {
         int i = 0;
         while (i < n) {
             var t = arr.At(i);
-            string name = ""; bool harness = true;
+            string name = "";
             bool hasEntry = false; string entry = "";
             string[] src = new string[0];
             bool runInTest = false;
             t.TryGetValue<string>("name", ref name);
-            t.TryGetValue<bool>("harness", ref harness);   // 未命中保留默认 true
-            hasEntry = t.TryGetValue<string>("entry", ref entry);
+            if (key == "example") { hasEntry = t.TryGetValue<string>("entry", ref entry); }
             // unify-manifest-include-key：源文件清单在**所有**位置统一叫 `include`
             // （`[sources]` / `[tests]` / `[benches]` / `[examples]` 段本来就是它；此前只有
             // 数组形式的 `[[test]]` 叫 `sources`、`[[exe]]` 叫 `src`，同一个概念三种拼法）。
@@ -588,7 +586,7 @@ public static class ManifestLoader {
             if (t.TryGet("include", ref tinc)) { src = ManifestLoader._strArray(tinc); }
             t.TryGetValue<bool>("test", ref runInTest);
             DepEntry[] deps = ManifestLoader._parseDeps(t, "dependencies");
-            r[i] = new RunTarget(name, harness, hasEntry, entry, src, src.Length, deps, deps.Length, runInTest);
+            r[i] = new RunTarget(name, true, hasEntry, entry, src, src.Length, deps, deps.Length, runInTest);
             i = i + 1;
         }
         return r;

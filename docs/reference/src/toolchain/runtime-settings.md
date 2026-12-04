@@ -205,7 +205,7 @@ probing 路径 ${Z42_HOME}/programs/z42c 无法解析 —— 是否没有安装 
 
 | 旋钮 | 环境变量 | 类型 | 默认 |
 |---|---|---|---|
-| `mode` | `Z42_MODE` | enum(`interp`\|`jit`\|`aot`) | build 默认（编进了 jit 就 jit，否则 interp） |
+| `mode` | `Z42_MODE` | enum(`interp`\|`jit`\|`aot`) | build 默认（编进了 jit 就 jit，否则 interp）。SDK 的 launcher、builder、开发者工具与 REPL 采用此默认值。 |
 | `log` | `Z42_LOG` | string | `z42=warn`（`--verbose` 下 `z42=info`） |
 | `libs` | `Z42_LIBS` | path | `<z42vm 所在目录>/../libs/`；开发路径由构建工具通过环境配置注入 |
 | `probing-paths` | `Z42_PROBING_PATHS` | path-list | 无 —— 依赖搜索序就是 `[entry-zpkg 目录, libs]` |
