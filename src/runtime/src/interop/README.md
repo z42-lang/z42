@@ -2,7 +2,7 @@
 
 ## 职责
 
-描述、注册和查询 native 提供方、函数与类型，并实现 Tier 1 C ABI 的编组与调用适配。目录不实现压缩或终端业务，也不负责库路径探测与动态装入。
+`mod.rs` 列出原生模块和原生类型的注册与查询入口。原生模块提供函数表；原生类型由 `ffi.rs` 接收 C 描述符，按方法签名转换参数后通过 libffi 调用。
 
 ## 功能索引
 
@@ -12,9 +12,9 @@
 | `providers.rs` | `NativeProvider`、事务式 `RegistryBuilder` 与不可变 `NativeRegistry`；统一生成 builtin 查询目录和执行表 |
 | `module.rs`、`native_call.rs`、`native_value.rs` | 通用模块描述符校验、每 VM 实例、C 值复制及脚本回调 |
 | `state.rs` | 每 VM 的模块实例、native 类型与 pin buffer；worker 共享所属 VM 的状态 |
-| `tier1/registry.rs` | 校验类型描述符、签名并构建 libffi 调用记录 |
-| `tier1/call.rs`、`dispatch.rs`、`marshal.rs` | 已注册类型方法的参数转换、调用和结果转换 |
-| `tier1/ffi.rs`、`error.rs` | 原生 C 注册、查询与线程错误通道；函数及签名类型从 `interop` 导出，活动 VM 守卫由 `exec::VmGuard` 提供 |
+| `registry.rs` | 校验类型描述符、签名并构建 libffi 调用记录 |
+| `registered_call.rs`、`dispatch.rs`、`marshal.rs` | 已注册类型方法的参数转换、调用和结果转换 |
+| `ffi.rs`、`error.rs` | 原生 C 注册、查询与线程错误通道；函数及签名类型从 `interop` 导出，活动 VM 守卫由 `exec::VmGuard` 提供 |
 
 ## 基础用法
 

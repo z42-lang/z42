@@ -1,13 +1,12 @@
 //! Registered native type dispatch behind the VM's native call contract.
 use crate::object::Value;
 use crate::vm::VmContext;
-use super::NativeCallError;
 use super::{marshal, dispatch as ndisp};
 
 pub(crate) fn call_registered(
     ctx: &VmContext, module_name: &str, type_name: &str, symbol: &str,
     registers: &[Value], args: &[u32],
-) -> Result<Value, NativeCallError> {
+) -> Result<Value, marshal::MarshalErr> {
     let ty = crate::interop::resolve_native_type(ctx, module_name, type_name)?.ok_or_else(|| {
         anyhow::anyhow!(
             "CallNative: unknown native type {module_name}::{type_name}"

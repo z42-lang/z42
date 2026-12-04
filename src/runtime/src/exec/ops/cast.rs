@@ -4,20 +4,12 @@ use crate::vm::VmContext;
 use crate::metadata::dispatch::isa::*;
 use crate::metadata::{ids::tokens::TypeKeyCell, Module};
 
-/// A bound type name can differ on every invocation of a generic instruction.
-/// Only the declared target may reuse the instruction's cached key.
-fn resolve_target<'a>(
-    declared: &'a str, site: &'a TypeKeyCell, bound: Option<&'a str>, fresh: &'a TypeKeyCell,
-) -> (&'a str, &'a TypeKeyCell) {
-    bound.map_or((declared, site), |name| (name, fresh))
-}
-
 /// Test a value against the instruction target after generic substitution.
 pub fn is_instance(
     ctx: &VmContext, module: &Module, value: &Value, declared: &str, site: &TypeKeyCell, bound: Option<&str>,
 ) -> bool {
     let fresh = TypeKeyCell::new();
-    let (target, key) = resolve_target(declared, site, bound, &fresh);
+    let (target, key) = bound.map_or((declared, site), |target| (target, &fresh));
     let receiver;
     let value = if let Value::InterfaceRef(view) = value {
         if view.matches_target(target) { return true; }
@@ -46,7 +38,7 @@ pub fn as_cast(
     bound: Option<&str>, frame_id: impl FnOnce() -> u32,
 ) -> anyhow::Result<Value> {
     let fresh = TypeKeyCell::new();
-    let (target, key) = resolve_target(declared, site, bound, &fresh);
+    let (target, key) = bound.map_or((declared, site), |target| (target, &fresh));
     let value = if let Value::InterfaceRef(view) = value {
         if is_object_root(target) || view.matches_target(target) { return Ok(value); }
         view.receiver()
