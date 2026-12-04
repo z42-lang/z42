@@ -43,6 +43,7 @@
 ```bash
 xtask build toolchain      # 各组件 publish 成功即编译通过
 xtask package sdk --verify            # 打包后 launcher / apphost 冒烟
+xtask test toolchain                 # 运行各工程根清单拥有的测试和 builder 夹具
 xtask test toolchain builder         # z42b 夹具
 ```
 
