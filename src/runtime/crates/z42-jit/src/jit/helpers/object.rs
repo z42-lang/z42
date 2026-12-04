@@ -6,8 +6,7 @@ use std::borrow::Cow;
 
 use crate::metadata::dispatch::ctor::{site_for, instance_type_args};
 use crate::exec::type_param_env::{class_default_value, method_default_value, method_type_value};
-use crate::exec::ops::cast::isa_object;
-use crate::exec::ops::cast::isa_td;
+use crate::exec::ops::cast;
 use crate::metadata::dispatch::ic::ObjNewSite;
 use crate::object::Value;
 
@@ -223,13 +222,6 @@ pub unsafe extern "C" fn jit_convert(
 }
 
 // ── IsInstance / AsCast ──────────────────────────────────────────────────────
-//
-// perf-vm-isa-cache : the JIT-private `is_subclass_or_eq` walk (+ its
-// `iface_reaches_mod` mirror) is gone — both helpers call the shared VM
-// `exec::ops::cast::isa_td` (id-keyed `IsaCache` → shared memo → chain walk), so
-// there is exactly one type-test implementation for interp, JIT and typed `catch`.
-// Arrays, unboxed structs and bound type-parameter targets: `crate::metadata::dispatch::cast::array_isa_in_registry` /
-// `struct_ref_isa` / `bound_param_extra_isa` (one rule for both engines, like `isa_td`).
 
 /// The site's type-test target bound for this JIT frame (receiver in reg 0; no method
 /// arguments), when it carries type-parameter markers — the interp `exec_object_isa::dynamic_target`
@@ -269,41 +261,9 @@ pub unsafe extern "C" fn jit_is_instance(
     // A class-level type-parameter target (`o is T` in a generic class body): bound from the
     // receiver, tested with a key of its own (method-level ones never reach the JIT).
     let dynamic = dynamic_target(frame, ctx, class_name, key);
-    let fresh = crate::metadata::ids::tokens::TypeKeyCell::new();
-    let (class_name, key) = match &dynamic { Some(t) => (&**t, &fresh), None => (class_name, key) };
-    let module = super::jit_module(ctx);
-    let v = &(*frame).regs[obj as usize];
-    let original;
-    let v = if let Value::InterfaceRef(view) = v {
-        if view.matches_target(class_name) {
-            (*frame).regs[dst as usize] = Value::Bool(true);
-            return;
-        }
-        original = view.receiver();
-        &original
-    } else {
-        v
-    };
-    if dynamic.is_some() && crate::exec::ops::cast::bound_param_extra_isa(vm_ctx_ref(ctx), &module.type_registry, v, class_name) {
-        (*frame).regs[dst as usize] = Value::Bool(true);
-        return;
-    }
-    let result = match v {
-        Value::Object(rc) => isa_object(vm_ctx_ref(ctx), &module.type_registry, rc.type_desc(), rc.type_args_handle(), class_name, key),
-        Value::Array(rc)  => crate::exec::ops::cast::array_isa_in_registry(vm_ctx_ref(ctx), Some(module), &rc.borrow().element_type(), class_name),
-        Value::StructRef { idx, frame_id } =>
-            crate::exec::ops::cast::struct_ref_isa(vm_ctx_ref(ctx), &module.type_registry, *idx, *frame_id, class_name),
-        Value::StructRefHeap { idx, frame_id } =>
-            crate::exec::ops::cast::struct_view_isa(vm_ctx_ref(ctx), &module.type_registry, *idx, *frame_id, class_name),
-        // add-struct-object-boxing → unify Phase 2 R3: 装箱值类型（struct 或基元）is-a 精确类型 /
-        // object（镜像 interp is_instance；基元盒 type_desc.name 即精确 wrapper）。
-        Value::BoxedStruct(b) => class_name == "Std.Object" || class_name == "Object"
-            || crate::exec::ops::cast::boxed_struct_exact_type(b, class_name)
-            || isa_object(vm_ctx_ref(ctx), &module.type_registry, b.type_desc(), b.type_args_handle(), class_name, key),
-        // fix-boxed-primitive-is-as: 未装箱裸基元按其 stdlib 类名匹配（Null → None → false）。
-        other => crate::metadata::dispatch::receiver::prim_isa(other, class_name),
-    };
-    (*frame).regs[dst as usize] = Value::Bool(result);
+    let matches = cast::is_instance(vm_ctx_ref(ctx), super::jit_module(ctx), &(*frame).regs[obj as usize],
+        class_name, key, dynamic.as_deref());
+    (*frame).regs[dst as usize] = Value::Bool(matches);
 }
 
 #[unsafe(no_mangle)]
@@ -316,68 +276,10 @@ pub unsafe extern "C" fn jit_as_cast(
     // The instruction's own key cell, baked at translate time (lives as long as the code).
     let key = &*key;
     let dynamic = dynamic_target(frame, ctx, class_name, key);
-    let fresh = crate::metadata::ids::tokens::TypeKeyCell::new();
-    let (class_name, key) = match &dynamic { Some(t) => (&**t, &fresh), None => (class_name, key) };
-    let module = super::jit_module(ctx);
-    let val    = (*frame).regs[obj as usize].clone();
-    let val = if let Value::InterfaceRef(view) = val {
-        if class_name == "Std.Object" || class_name == "Object" || view.matches_target(class_name) {
-            (*frame).regs[dst as usize] = val;
-            return;
-        }
-        view.receiver()
-    } else {
-        val
-    };
-    if dynamic.is_some() && crate::exec::ops::cast::bound_param_extra_isa(vm_ctx_ref(ctx), &module.type_registry, &val, class_name) {
-        (*frame).regs[dst as usize] = val;
-        return;
-    }
-    // add-struct-object-boxing → unify Phase 2 R3: BoxedStruct 特判（struct 或基元装箱统一，镜像
-    // interp as_cast）——精确类型命中 → 拆箱（基元盒 → 裸标量；struct 盒 → 当前帧 arena StructRef 值
-    // 副本，frame_id 由 struct_ops::frame_id_of 惰性分配）；object/base/接口 → 保持 boxed（多态）；否则
-    // Null。基元 vs struct 盒由 boxed_prim_i64 分流。
-    if let Value::BoxedStruct(b) = &val {
-        let is_obj = class_name == "Std.Object" || class_name == "Object";
-        let prim_scalar = b.borrow().boxed_scalar();
-        let out = if crate::exec::ops::cast::boxed_struct_exact_type(b, class_name) {
-            match prim_scalar {
-                Some(scalar) => scalar, // 基元盒精确命中 → 裸标量
-                None => {
-                    let fid = super::struct_ops::frame_id_of(frame, ctx);
-                    crate::exec::ops::structs::unbox_struct(vm_ctx_ref(ctx), fid, b)
-                        .unwrap_or(Value::Null)
-                }
-            }
-        } else if is_obj || isa_object(vm_ctx_ref(ctx), &module.type_registry, b.type_desc(), b.type_args_handle(), class_name, key) {
-            val.clone()
-        } else {
-            Value::Null
-        };
-        (*frame).regs[dst as usize] = out;
-        return;
-    }
-    // add-struct-generic-boxing (P3a): 未装箱值 struct（StructRef）→ `as P` 恒等（镜像 interp as_cast）。
-    if matches!(&val, Value::StructRef { .. }) {
-        (*frame).regs[dst as usize] = val;
-        return;
-    }
-    // A transient struct view becomes an independent value in the current frame.
-    if let Value::StructRefHeap { idx, frame_id } = &val {
-        let fid = super::struct_ops::frame_id_of(frame, ctx);
-        (*frame).regs[dst as usize] =
-            crate::exec::ops::structs::copy_struct_view_out(vm_ctx_ref(ctx), fid, *idx, *frame_id)
-                .unwrap_or(Value::Null);
-        return;
-    }
-    let is_match = match &val {
-        Value::Object(rc) => isa_object(vm_ctx_ref(ctx), &module.type_registry, rc.type_desc(), rc.type_args_handle(), class_name, key),
-        Value::Array(rc)  => crate::exec::ops::cast::array_isa_in_registry(vm_ctx_ref(ctx), Some(module), &rc.borrow().element_type(), class_name),
-        Value::Null => true,
-        // fix-boxed-primitive-is-as: 未装箱裸基元按其 stdlib 类名匹配。
-        other       => crate::metadata::dispatch::receiver::prim_isa(other, class_name),
-    };
-    (*frame).regs[dst as usize] = if is_match { val } else { Value::Null };
+    let value = (*frame).regs[obj as usize].clone();
+    let result = cast::as_cast(vm_ctx_ref(ctx), super::jit_module(ctx), value, class_name, key,
+        dynamic.as_deref(), || super::struct_ops::frame_id_of(frame, ctx));
+    (*frame).regs[dst as usize] = result.unwrap_or(Value::Null);
 }
 
 // ── Static fields ────────────────────────────────────────────────────────────

@@ -133,6 +133,10 @@ C 声明统一维护在 `include/`（宿主声明 `z42_host.h`、组件链接 `z
 在同一改动里至少移除等量的同类引用。基线随代码一起提交；在 `src/runtime` 下用
 `Z42_ARCH_BASELINE_WRITE=1 cargo test --lib arch_scan` 重新生成，产出的差异按代码审查。
 
+解释器和 JIT 通过 `exec::ops::cast` 对值执行 `is` / `as`。后端提供当前指令和帧中绑定的泛型实参，
+由执行层选择类型缓存、匹配接口视图并处理装箱值。需要复制 struct 时才向后端取得目标帧 ID。
+存储复制失败由解释器上抛，JIT 的 `as` helper 沿用返回 null 的约定。
+
 ### 当前可核对的缺口
 
 vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生命周期。缺符号裁决已归 exec/exception，
@@ -142,7 +146,7 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 
 | 缺口 | 代码证据 | 影响与目标 |
 |---|---|---|
-| 两后端各写一份同一语义，且已漂移 | JIT helper 把内部错误降成可捕获的字符串异常（`jit/helpers/mod.rs` 的 `raise`）；歧义判定只在解释器回落路径（`jit/helpers/call.rs`）；`is` / `as` 的外层匹配两后端各一份（`interp/ops/exec_object_isa.rs`、`jit/helpers/object.rs`） | JIT 下内部错误与歧义调用的行为不同于解释器。目标：共用实现归 `exec::ops`，两后端只做寄存器适配，helper 状态能表达内部错误 |
+| 两后端各写一份同一语义，且已漂移 | JIT helper 把内部错误降成可捕获的字符串异常（`jit/helpers/mod.rs` 的 `raise`）；歧义判定只在解释器回落路径（`jit/helpers/call.rs`） | JIT 下内部错误与歧义调用的行为不同于解释器。目标：共用实现归 `exec::ops`，两后端只做寄存器适配，helper 状态能表达内部错误 |
 | 类型名到描述符的映射有三份 | `Module::type_registry`、`LazyLoader::type_registry`、`TypeTable`；消费点先查入口模块、再查 loader、再按 `base_unmerged` 复查（`exec/ops/obj_new.rs`、`exec/ops/cast.rs` 等） | 继承补全只修 loader 那份，漏复查就读到旧 vtable。目标：loader 注册表是唯一的名字到描述符映射 |
 | 一个包的注册编排分散 | `loader/package`、`loader/program.rs`、`vm/assembly.rs`、`loader/runtime/modules.rs`、`loader/lazy`、`metadata/state.rs`、`exec/init.rs`（`register_cctor_of`） | 注册次序没有单一所有者。目标：一个注册漏斗，cctor 登记随描述符 |
 | 内联缓存的填充在 exec | 声明、整体失效和链遍历都在 metadata（`ThreadRuntimeState::invalidate_all`、`metadata::types::chain_reaches`，exec 只传解析器），判定结果的记忆由 `exec/ops/cast.rs`、`exec/ops/object/array.rs` 填 | 判定与记忆不在同一模块。目标：记忆归 `metadata::dispatch`，exec 只传解析器 |

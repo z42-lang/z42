@@ -410,3 +410,31 @@ fn arrays_test_by_element_type_and_are_invariant() {
 }
 
 use crate::metadata::dispatch::ctor::make_fallback_type_desc;
+
+#[test]
+fn substituted_value_tests_leave_the_instruction_key_available_for_the_declared_target() {
+    let ctx = setup();
+    let module = ctx.module().unwrap();
+    let leaf = lazy(&ctx, "Pkg.Leaf");
+    let value = Value::Object(ctx.heap().alloc_instance(leaf, crate::object::TypeArgs::empty()));
+    let site = TypeKeyCell::new();
+    let unused_frame = || panic!("reference casts do not allocate frame storage");
+
+    assert!(is_instance(&ctx, module, &value, "T", &site, Some("Pkg.Base")));
+    assert!(matches!(as_cast(&ctx, module, value.clone(), "T", &site, Some("App.Thing"), unused_frame).unwrap(), Value::Null));
+    assert_eq!(site.get(), None);
+    assert!(matches!(as_cast(&ctx, module, value, "Pkg.Base", &site, None, unused_frame).unwrap(), Value::Object(_)));
+    assert_eq!(site.get(), Some(lazy(&ctx, "Pkg.Base").id.0));
+}
+
+#[test]
+fn null_casts_do_not_need_frame_storage_and_struct_view_copy_errors_reach_the_adapter() {
+    let ctx = setup();
+    let module = ctx.module().unwrap();
+    let key = TypeKeyCell::new();
+    assert!(!is_instance(&ctx, module, &Value::Null, "Std.Object", &key, None));
+    assert!(matches!(as_cast(&ctx, module, Value::Null, "Std.Object", &key, None,
+        || panic!("null casts do not allocate frame storage")).unwrap(), Value::Null));
+    let missing = Value::StructRefHeap { idx: 0, frame_id: 1 };
+    assert!(as_cast(&ctx, module, missing, "App.Thing", &key, None, || 2).is_err());
+}
