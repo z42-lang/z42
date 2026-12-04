@@ -204,7 +204,7 @@ fn substring_out_of_range_is_argument_out_of_range() {
 // immutable input, constant answer, second read O(1) (runtime-audit X-5).
 #[test]
 fn str_hash_code_is_stable_and_memoized() {
-    use crate::object::string::vstr::Str;
+    use crate::object::Str;
     let s = Str::new_leaked("hello, world");
     assert_eq!(s.memoized_hash_code(), None, "fresh block carries no memo");
     let h1 = str_hash_code(&s);

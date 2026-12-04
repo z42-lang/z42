@@ -132,7 +132,7 @@ pub fn copy_struct_view_out(ctx: &VmContext, frame_id: u32, idx: u32, owner_fram
 /// holds when every reference leaf fits its reference word. Any other shape — a union region,
 /// a slot without a remembered type — goes through a snapshot, as before.
 pub fn box_struct_slot(ctx: &VmContext, idx: u32, frame_id: u32) -> Result<Value> {
-    use crate::object::struct_access::{fill_boxed_struct, plain_blob_box, refs_store_as_words, write_plain_blob};
+    use crate::object::{fill_boxed_struct, plain_blob_box, refs_store_as_words, write_plain_blob};
     let Some(descriptor) = ctx.exec().with_struct_slot(idx, frame_id, |slot| slot.descriptor.clone())? else {
         let (name, bytes, refs) = ctx.exec().snapshot_struct(idx, frame_id)?;
         return crate::exec::ops::object::struct_leaf::box_struct_blob(ctx, &name, &bytes, &refs);

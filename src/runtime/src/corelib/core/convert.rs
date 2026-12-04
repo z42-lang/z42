@@ -194,7 +194,7 @@ fn hex_str(bytes: &[u8]) -> String {
 pub mod typed {
     use super::{parse_double, parse_int, try_int, try_store, value_to_str};
     use crate::exec::builtin_abi::{BuiltinError, RefArg};
-    use crate::object::Value;
+    use crate::object::{Str, Value};
     use crate::vm::VmContext;
 
     /// native-hash：字符串（按其 UTF-8 字节）→ MurmurHash3_x86_128 的 32 个小写 hex 字符。
@@ -434,14 +434,14 @@ pub mod typed {
         if args.is_empty() || args.len() != descriptor.type_params().len() {
             return Err(BuiltinError::Internal(format!("invalid type arguments for imported struct `{identity}`")));
         }
-        crate::object::struct_access::box_struct_with_args(ctx.heap(), descriptor, &bytes, &refs, TypeArgs::intern(&args))
+        crate::object::box_struct_with_args(ctx.heap(), descriptor, &bytes, &refs, TypeArgs::intern(&args))
             .map_err(map_error)
     }
 
     /// Adapt an imported value after its exact type identity has been checked.
     #[builtin(name = "__adapt_imported_struct")]
     pub fn adapt_imported_struct(
-        ctx: &VmContext, value: &Value, layout: &crate::object::string::vstr::Str,
+        ctx: &VmContext, value: &Value, layout: &Str,
     ) -> Result<Value, BuiltinError> {
         crate::exec::ops::structs::adapt_imported_struct(ctx, value, &layout.to_string())
             .map_err(|error| BuiltinError::Internal(format!("{error:#}")))
@@ -451,7 +451,7 @@ pub mod typed {
     #[builtin(name = "__struct_field_receiver")]
     pub fn struct_field_receiver(
         ctx: &VmContext, owner: &Value,
-        root: &crate::object::string::vstr::Str, indices: &crate::object::string::vstr::Str,
+        root: &Str, indices: &Str,
     ) -> Result<Value, BuiltinError> {
         if matches!(owner, Value::Null) {
             return Err(BuiltinError::NullReference("inline struct receiver has a null owner".into()));

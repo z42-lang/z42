@@ -214,7 +214,7 @@ pub mod typed {
     }
 
     #[builtin(name = "__propertyof")]
-    pub fn property_of(ctx: &VmContext, qualified: &crate::object::string::vstr::Str) -> Result<Value, BuiltinError> {
+    pub fn property_of(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value, BuiltinError> {
         propertyof(ctx, qualified)
     }
 
@@ -287,7 +287,7 @@ fn accessor_method(ctx: &VmContext, prop: &Value, getter: bool) -> Result<Value,
 /// (a `get_X(args)` regular method doesn't count), getter + setter merged.
 /// A miss (no class, or no accessor pair for that name) is a compiler bug —
 /// loud `Internal`, never a half-populated object.
-pub fn propertyof(ctx: &VmContext, qualified: &crate::object::string::vstr::Str) -> Result<Value, BuiltinError> {
+pub fn propertyof(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value, BuiltinError> {
     let qualified = qualified.to_string();
     let (class, prop) = match qualified.rsplit_once('.') {
         Some((c, p)) => (c, p),

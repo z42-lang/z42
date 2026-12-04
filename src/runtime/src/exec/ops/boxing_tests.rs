@@ -1,6 +1,6 @@
 //! Boxing from an arena slot and unboxing from the box: the direct paths and their fallbacks.
 use super::*;
-use crate::object::types::TypeDescCold;
+use crate::object::TypeDescCold;
 use crate::object::{FieldSlot, StructTypeLayout, TypeDesc};
 use crate::zpkg::index::name::NameIndex;
 
@@ -80,7 +80,7 @@ fn a_boxed_struct_outlives_the_slot_and_a_collection() {
 
 #[test]
 fn only_word_sized_reference_leaves_take_the_direct_copy() {
-    use crate::object::struct_access::refs_store_as_words;
+    use crate::object::refs_store_as_words;
     let ctx = VmContext::new();
     let td = register_struct(&ctx, "Demo.Plain", 4, &[]);
     let object = ctx.heap().alloc_instance(td, ty::TypeArgs::empty());

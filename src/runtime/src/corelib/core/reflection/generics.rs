@@ -178,7 +178,7 @@ pub(super) fn type_has_no_arg_ctor(ctx: &VmContext, name: &str) -> bool {
 /// this change**. Static contexts and type params inherited from a generic base
 /// therefore keep their previous behaviour rather than silently resolving to a
 /// plausible-but-wrong type.
-pub fn class_type_arg(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::object::string::vstr::Str) -> Value {
+pub fn class_type_arg(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::object::Str) -> Value {
     if idx < 0 {
         return make_constructed_type(ctx, "T", &[]);
     }
@@ -197,7 +197,7 @@ pub fn class_type_arg(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::ob
 /// `default(T)` yielded `null` instead of `0` (measured). Widening the instruction would mean
 /// a zbc format bump plus the two-nightly bootstrap dance; a builtin delivers the same
 /// semantics with neither (same precedent as `__class_type_arg`).
-pub fn class_default(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::object::string::vstr::Str) -> Value {
+pub fn class_default(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::object::Str) -> Value {
     if idx < 0 {
         return Value::Null;
     }
@@ -286,12 +286,12 @@ pub mod typed {
     use super::*;
 
     #[builtin(name = "__class_type_arg")]
-    pub fn type_arg_of(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::object::string::vstr::Str) -> Value {
+    pub fn type_arg_of(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::object::Str) -> Value {
         super::class_type_arg(ctx, recv, idx, owner)
     }
 
     #[builtin(name = "__class_default")]
-    pub fn default_of(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::object::string::vstr::Str) -> Value {
+    pub fn default_of(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::object::Str) -> Value {
         super::class_default(ctx, recv, idx, owner)
     }
 

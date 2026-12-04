@@ -365,7 +365,7 @@ impl crate::gc::Heap {
     /// record + auto-collect tail. No drop-glue / OOM-refund: a `Str` block is a POD leaf
     /// (`var_drop_glue` already treats `BlockType::Str` as nothing-to-drop). Exposed via the
     /// `Heap` trait (`alloc_str`) so ambient-heap callers (`Str::new`) reach it.
-    pub(super) fn alloc_str_in_region(&self, s: &str) -> crate::object::string::vstr::Str {
+    pub(super) fn alloc_str_in_region(&self, s: &str) -> crate::object::Str {
         // add-gc-tlab (stage 3): lock-free var TLAB when armed; else locked path.
         let (vref, fast) = self.acquire_var_block(s.len(), BlockType::Str);
         // SAFETY: fresh block sized for exactly `s.len()` bytes; write the UTF-8 bytes
@@ -385,7 +385,7 @@ impl crate::gc::Heap {
             self.record_alloc(&Value::Null, || AllocKind::Object { class: "<string>".to_string() }, size);
             self.maybe_auto_collect();
         }
-        crate::object::string::vstr::Str::from_var_ref(vref)
+        crate::object::Str::from_var_ref(vref)
     }
 
     /// fuse-str-concat-alloc: region-alloc a `BlockType::Str` block sized
@@ -393,7 +393,7 @@ impl crate::gc::Heap {
     /// the fused counterpart of `alloc_str_in_region(&format!("{a}{b}"))` that
     /// skips the intermediate `String`. Same `record_alloc` / `maybe_auto_collect`
     /// bookkeeping as the single-string path (the concatenation is one block).
-    pub(super) fn alloc_str_concat2_in_region(&self, a: &str, b: &str) -> crate::object::string::vstr::Str {
+    pub(super) fn alloc_str_concat2_in_region(&self, a: &str, b: &str) -> crate::object::Str {
         let total = a.len() + b.len();
         // add-gc-tlab (stage 3): lock-free var TLAB when armed; else locked path.
         let (vref, fast) = self.acquire_var_block(total, BlockType::Str);
@@ -414,7 +414,7 @@ impl crate::gc::Heap {
             self.record_alloc(&Value::Null, || AllocKind::Object { class: "<string>".to_string() }, size);
             self.maybe_auto_collect();
         }
-        crate::object::string::vstr::Str::from_var_ref(vref)
+        crate::object::Str::from_var_ref(vref)
     }
 
     /// The array allocation funnel (object model R9 — `Heap::alloc_array_with`): one block of

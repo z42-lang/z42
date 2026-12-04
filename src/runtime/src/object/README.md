@@ -21,6 +21,7 @@
 对象能力契约通过 `object::ObjectProtocol` 消费；`protocol.rs` 为私有实现，调用方不引用其文件路径。
 
 跨模块使用值、类型、数组和托管句柄时，从 `crate::object::{Value, TypeDesc, ScriptObject, ArrayObj, Str, ObjRef, ArrRef}` 等根入口导入。GC 读取区块布局、标志位和载荷指针时使用 crate 内部入口 `crate::object::header`。区块头和句柄的实现文件由该入口管理。
+字符串的字符长度、字符查询和字符区间到字节区间的换算由 `object::string::{char_len, char_at, byte_range}` 提供。64 位 JIT 从 `object::string::jit_layout` 读取字符串块的布局常量。
 格式化与哈希的 crate 内部实现位于 `value/format.rs` 与 `value/boxed_hash.rs`，由执行层和 builtin 共同消费。对象和数组引用的身份哈希由堆块句柄计算，供 `Std.Object` 和 struct 引用字段共用。
 GC 仍负责 chunk 分配、回收、代数及弱句柄的 chunk epoch 校验；需要堆或运行期服务的既有调用由分层基线持续约束。
 协议实现由 corelib 提供并在 VM 装配时注入 Core；worker 共享所属 Core 的表。托管 ToString 调用、异常处理和默认文本的 GC 物化仍归 exec，具体机制见 [VM 总体架构](../../../../docs/internals/src/runtime/vm-architecture.md)。
@@ -33,7 +34,7 @@ GC 仍负责 chunk 分配、回收、代数及弱句柄的 chunk epoch 校验；
 (cd src/runtime && cargo test object:: -- --test-threads=1)
 ```
 
-命名 struct 字段的布局查询在 `types/named_struct_layout.rs`，按类型描述重建字段偏移并核对已交付的布局。
+命名 struct 字段的布局查询通过 `object::named_struct_layout` 调用，按类型描述重建字段偏移并核对已交付的布局。
 
 ## 关联文档
 

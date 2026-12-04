@@ -92,9 +92,9 @@ fn add_str(
 /// `$"{hi}"` 的 ToStr 补丁同口径）；其余（对象 / 装箱 / 其他标量）走 `with_obj_str`。
 /// `scalar_left` 只决定拼接次序。
 fn concat_with_scalar(
-    ctx: &VmContext, module: &Module, s: &crate::object::string::vstr::Str,
+    ctx: &VmContext, module: &Module, s: &crate::object::Str,
     v: &Value, v_u64: bool, scalar_left: bool,
-) -> Result<crate::object::string::vstr::Str> {
+) -> Result<crate::object::Str> {
     let heap = ctx.heap();
     if v_u64 {
         if let Value::I64(_) = v {

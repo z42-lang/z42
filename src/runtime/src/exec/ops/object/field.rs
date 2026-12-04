@@ -115,7 +115,7 @@ pub fn field_get(ctx: &VmContext, recv: &Value, name: &str, ic: Option<&FieldIC>
     match recv {
         Value::Object(rc) => load_heap(ctx, rc, name, ic),
         // `.Length` 落到 FieldGet 的两种常见接收者（词法器之类的热循环）也留在内联路径。
-        Value::Str(s) if name == "Length" => Ok(Value::I64(crate::object::string::str_meta::char_len(s) as i64)),
+        Value::Str(s) if name == "Length" => Ok(Value::I64(crate::object::string::char_len(s) as i64)),
         Value::Array(rc) if name == "Length" => Ok(Value::I64(rc.borrow().len() as i64)),
         _ => field_get_rare(ctx, recv, name, ic),
     }
@@ -126,7 +126,7 @@ fn field_get_rare(ctx: &VmContext, recv: &Value, name: &str, ic: Option<&FieldIC
     match recv {
         Value::Object(rc) => load_heap(ctx, rc, name, ic),
         Value::Str(s) => match name {
-            "Length"     => Ok(Value::I64(crate::object::string::str_meta::char_len(s) as i64)),
+            "Length"     => Ok(Value::I64(crate::object::string::char_len(s) as i64)),
             "ByteLength" => Ok(Value::I64(s.len() as i64)),
             other        => Err(OpError::internal(format!("string has no field `{other}`"))),
         },

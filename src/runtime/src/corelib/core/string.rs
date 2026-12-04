@@ -1,4 +1,4 @@
-use crate::object::Value;
+use crate::object::{string, Str, Value};
 use crate::vm::VmContext;
 use anyhow::Result;
 use crate::exec::builtin_abi::BuiltinError;
@@ -11,7 +11,7 @@ use crate::exec::builtin_abi::BuiltinError;
 /// characters as a single primitive so string algorithms can be written in
 /// SCRIPT over `arr[i]` (the `ArrayGet` opcode) instead of `CharAt` (a builtin
 /// call) — the C# "string ops in managed code over a char buffer" model.
-pub fn str_to_chars(ctx: &VmContext, s: &crate::object::string::vstr::Str) -> Value {
+pub fn str_to_chars(ctx: &VmContext, s: &Str) -> Value {
     let s: &str = s;
     // One PRIM `char[]` block, decoded straight into it (perf-array-alloc-direct: no staging
     // `Vec<Value>`).
@@ -28,7 +28,7 @@ pub fn str_to_chars(ctx: &VmContext, s: &crate::object::string::vstr::Str) -> Va
 /// UTF-8 byte storage — `"你好".ByteLength == 6` — for hot paths that
 /// need O(1) size queries (allocation sizing, network framing, hashing).
 /// args: [this: str]
-pub fn str_byte_length(s: &crate::object::string::vstr::Str) -> i64 {
+pub fn str_byte_length(s: &Str) -> i64 {
     s.len() as i64
 }
 
@@ -38,14 +38,14 @@ pub fn str_byte_length(s: &crate::object::string::vstr::Str) -> i64 {
 pub mod typed {
     use crate::exec::builtin_abi::BuiltinError;
     use crate::vm::VmContext;
-    use crate::object::string::vstr::Str;
+    use crate::object::{string, Str};
 
     /// Number of Unicode scalar values. O(1) amortised via the per-string metadata
     /// cache (`str_meta`, perf-str-char-index): the z42c lexer queries `src.Length` once
     /// per character, which would be O(n²) with a fresh count each time.
     #[builtin(name = "__str_length", this = "get_Length", pure)]
     pub fn str_length(this: &Str) -> i64 {
-        crate::object::string::str_meta::char_len(this) as i64
+        string::char_len(this) as i64
     }
 
     /// The char at scalar index `i`. O(1) amortised: ASCII strings index bytes directly,
@@ -54,19 +54,19 @@ pub mod typed {
     #[builtin(name = "__str_char_at", this = "CharAt", pure)]
     pub fn str_char_at(this: &Str, i: i64) -> Result<char, BuiltinError> {
         usize::try_from(i).ok()
-            .and_then(|i| crate::object::string::str_meta::char_at(this, i))
+            .and_then(|i| string::char_at(this, i))
             .ok_or_else(|| BuiltinError::IndexOutOfRange(format!(
-                "index {i} is out of range for a string of length {}", crate::object::string::str_meta::char_len(this))))
+                "index {i} is out of range for a string of length {}", string::char_len(this))))
     }
     /// `ToCharArray()` — 一个 PRIM char[] 块,解码直写。
     #[builtin(name = "__str_to_chars", this = "ToCharArray")]
-    pub fn to_chars(ctx: &VmContext, s: &crate::object::string::vstr::Str) -> crate::object::Value {
+    pub fn to_chars(ctx: &VmContext, s: &Str) -> crate::object::Value {
         super::str_to_chars(ctx, s)
     }
 
     /// UTF-8 字节数,O(1)(`"你好".ByteLength == 6`)。
     #[builtin(name = "__str_byte_length", this = "get_ByteLength", pure)]
-    pub fn byte_length(s: &crate::object::string::vstr::Str) -> i64 { super::str_byte_length(s) }
+    pub fn byte_length(s: &Str) -> i64 { super::str_byte_length(s) }
 
     #[builtin(name = "__str_index_of_any_ascii", this = "IndexOfAnyAscii", pure)]
     pub fn index_of_any_ascii(text: &str, candidates: &str) -> Result<i64, BuiltinError> {
@@ -89,16 +89,14 @@ pub mod typed {
     }
 
     fn ascii_match(bytes: &[u8], mask: u128) -> Option<usize> {
-        crate::object::string::ascii::find(bytes, mask)
+        string::ascii::find(bytes, mask)
     }
 
     /// Start and result are Unicode scalar indices, even when the scan uses UTF-8 bytes.
     #[builtin(name = "__str_index_of_any_ascii_from", this = "IndexOfAnyAscii", pure)]
     pub fn index_of_any_ascii_from(text: &Str, candidates: &str, start: i64) -> Result<i64, BuiltinError> {
-        use crate::object::string::str_meta;
-
         let mask = ascii_mask(candidates)?;
-        let length = str_meta::char_len(text);
+        let length = string::char_len(text);
         let start = usize::try_from(start).ok().filter(|&i| i <= length).ok_or_else(|| {
             BuiltinError::ArgumentOutOfRange(format!("ASCII search start {start}, string length {length}"))
         })?;
@@ -109,7 +107,7 @@ pub mod typed {
             return Ok(ascii_match(&text.as_bytes()[start..], mask)
                 .map_or(-1, |i| (start + i) as i64));
         }
-        let (start_byte, _) = str_meta::byte_range(text, start, 0)
+        let (start_byte, _) = string::byte_range(text, start, 0)
             .ok_or_else(|| BuiltinError::Internal("ASCII search cursor has no UTF-8 offset".into()))?;
         let suffix = &text[start_byte..];
         Ok(ascii_match(suffix.as_bytes(), mask)
@@ -129,7 +127,7 @@ pub mod typed {
 
     #[builtin(name = "__str_substring", this = "Substring")]
     pub fn substring(
-        s: &crate::object::string::vstr::Str, start: i64, len: i64,
+        s: &Str, start: i64, len: i64,
     ) -> Result<String, BuiltinError> { super::str_substring(s, start, len) }
 
     /// `ConcatParts(parts, count)` — 单分配拼接(StringBuilder.ToString / Join 的地板)。
@@ -179,7 +177,7 @@ pub mod typed {
     }
 
     #[builtin(name = "__str_split", this = "Split")]
-    pub fn split(ctx: &VmContext, s: &crate::object::string::vstr::Str, sep: &str) -> Result<crate::object::Value, BuiltinError> {
+    pub fn split(ctx: &VmContext, s: &Str, sep: &str) -> Result<crate::object::Value, BuiltinError> {
         super::str_split(ctx, s, sep)
     }
 
@@ -195,12 +193,12 @@ pub mod typed {
 
     #[builtin(name = "__str_equals", this = "Equals", pure)]
     pub fn equals(
-        s: &crate::object::string::vstr::Str, other: Option<&crate::object::string::vstr::Str>,
+        s: &Str, other: Option<&Str>,
     ) -> bool { super::str_equals(s, other) }
 
     /// FNV-1a 哈希(UTF-8 字节),31 位截断。
     #[builtin(name = "__str_hash_code", this = "GetHashCode", pure)]
-    pub fn hash_code(s: &crate::object::string::vstr::Str) -> i64 { super::str_hash_code(s) }
+    pub fn hash_code(s: &Str) -> i64 { super::str_hash_code(s) }
 
 }
 
@@ -210,16 +208,16 @@ pub mod typed {
 /// its own message; this is the defensive floor).
 /// args: [this: str, start: int, length: int]
 pub fn str_substring(
-    s: &crate::object::string::vstr::Str, start: i64, len: i64,
+    s: &Str, start: i64, len: i64,
 ) -> Result<String, BuiltinError> {
     let (start, len) = (start as usize, len as usize);
-    match crate::object::string::str_meta::byte_range(s, start, len) {
+    match string::byte_range(s, start, len) {
         Some((b0, b1)) => Ok(s[b0..b1].to_string()),
         // 与旧表同语义:越界 → ArgumentOutOfRangeException(此前 catchable
         // Std.Exception,文案不变)。
         None => Err(BuiltinError::ArgumentOutOfRange(format!(
             "__str_substring: range [{}, {}) out of bounds (length {})",
-            start, start + len, crate::object::string::str_meta::char_len(s)))),
+            start, start + len, string::char_len(s)))),
     }
 }
 
@@ -267,7 +265,6 @@ fn concat_part_storage(arr: &crate::object::ArrRef, count: i64) -> Result<String
 fn str_concat_parts_utf8(
     ctx: &VmContext, arr: &crate::object::ArrRef, count: i64,
 ) -> Result<Value, BuiltinError> {
-    use crate::object::string::vstr::Str;
     use smallvec::SmallVec;
 
     let b = arr.borrow();
@@ -299,7 +296,7 @@ fn str_concat_parts_utf8(
 /// (none inside a builtin) and blocks allocated during marking are born marked.
 /// args: [this: str, sep: str (non-empty — the script side rejects "")]
 pub fn str_split(
-    ctx: &VmContext, s: &crate::object::string::vstr::Str, sep: &str,
+    ctx: &VmContext, s: &Str, sep: &str,
 ) -> Result<crate::object::Value, BuiltinError> {
     if sep.is_empty() {
         return Err(BuiltinError::Argument("__str_split: separator must not be empty".into()));
@@ -369,7 +366,7 @@ pub fn str_from_chars(chars: &Value) -> Result<String, BuiltinError> {
 
 /// string.Equals(other) — value equality.
 /// args: [this: str, other: str | null]
-pub fn str_equals(a: &crate::object::string::vstr::Str, other: Option<&crate::object::string::vstr::Str>) -> bool {
+pub fn str_equals(a: &Str, other: Option<&Str>) -> bool {
     match other {
         Some(b) => a == b,
         None => false,
@@ -379,7 +376,7 @@ pub fn str_equals(a: &crate::object::string::vstr::Str, other: Option<&crate::ob
 /// string.GetHashCode() — FNV-1a hash of the UTF-8 bytes, memoized per string
 /// block (immutable input ⇒ constant answer; see `Str::memoized_hash_code`).
 /// args: [this: str]
-pub fn str_hash_code(s: &crate::object::string::vstr::Str) -> i64 {
+pub fn str_hash_code(s: &Str) -> i64 {
     if let Some(h) = s.memoized_hash_code() { return h; }
     let mut hash: u32 = 2_166_136_261;
     for byte in s.bytes() {

@@ -25,7 +25,7 @@ pub use self::core::{
 mod resource_state_tests;
 pub mod io;
 pub use io::fs;
-pub use crate::object::types::named_struct_layout as struct_reflect;
+pub use crate::object::named_struct_layout as struct_reflect;
 pub mod os;
 pub use os::{platform, process, system};
 pub mod net;

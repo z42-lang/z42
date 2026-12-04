@@ -40,6 +40,9 @@
 //! ```compile_fail
 //! use z42::object::struct_access::box_struct;
 //! ```
+//! ```compile_fail
+//! use z42::object::types::TypeDesc;
+//! ```
 
 mod protocol;
 pub use protocol::ObjectProtocol;
@@ -49,12 +52,12 @@ pub mod identity;
 /// `metadata::ids::tokens` re-exports it as the minting/registry side.
 pub mod tokens;
 pub mod value;
-pub(crate) mod types;
+mod types;
 pub(crate) mod header;
 mod storage;
 mod fields;
 mod heap_access;
-pub(crate) mod struct_access;
+mod struct_access;
 mod owned_object;
 mod monitor;
 mod reflected_type;
@@ -86,6 +89,9 @@ pub use storage::obj_jit_layout;
 pub use fields::FieldWrite;
 pub use heap_access::{store_field_access, store_field_slot, store_struct_leaf, store_struct_element_leaf, store_array_element, try_store_array_element, barrier_array_element, barrier_array_range};
 pub use struct_access::{box_struct, snapshot_struct_box, snapshot_struct_element};
+pub(crate) use struct_access::{
+    box_struct_with_args, fill_boxed_struct, plain_blob_box, refs_store_as_words, write_plain_blob,
+};
 pub use owned_object::OwnedObject;
 pub use monitor::Monitor;
 pub(crate) use monitor::Acquired;

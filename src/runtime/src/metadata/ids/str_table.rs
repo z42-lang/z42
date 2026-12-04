@@ -41,7 +41,7 @@ use parking_lot::Mutex;
 
 use crate::metadata::Module;
 use crate::metadata::ids::seg_vec::SegVec;
-use crate::object::string::vstr::Str;
+use crate::object::Str;
 
 /// One string id.
 struct StrSlot {

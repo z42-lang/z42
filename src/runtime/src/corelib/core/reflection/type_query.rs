@@ -437,7 +437,7 @@ pub mod typed {
 
     #[builtin(name = "__type_get_method", reenters)]
     pub fn get_method(
-        ctx: &VmContext, ty: &Value, name: &crate::object::string::vstr::Str, parameters: &Value,
+        ctx: &VmContext, ty: &Value, name: &crate::object::Str, parameters: &Value,
     ) -> Result<Value, BuiltinError> {
         type_get_method(ctx, ty, name, parameters)
     }

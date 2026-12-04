@@ -34,7 +34,7 @@ pub fn with_obj_str<R>(
 /// perf-str-concat-direct: [`with_obj_str`] as a GC string (`ToStr` / `$"{x}"`). A user
 /// `ToString`'s returned string is used as-is — no copy (the JIT's native `jit_to_str` path
 /// does the same); everything else is formatted straight into one fresh GC block.
-pub fn obj_to_gc_str(ctx: &VmContext, module: &Module, val: &Value) -> Result<crate::object::string::vstr::Str> {
+pub fn obj_to_gc_str(ctx: &VmContext, module: &Module, val: &Value) -> Result<crate::object::Str> {
     use crate::object::value::format::with_value_str;
     let heap = ctx.heap();
     Ok(match tostring_result(ctx, module, val)? {
@@ -136,7 +136,7 @@ pub fn stringify_dispatch(ctx: &VmContext, val: &Value) -> Result<String> {
 }
 
 /// perf-str-concat-direct: [`stringify_dispatch`] as a GC string (see [`obj_to_gc_str`]).
-pub fn stringify_dispatch_gc(ctx: &VmContext, val: &Value) -> Result<crate::object::string::vstr::Str> {
+pub fn stringify_dispatch_gc(ctx: &VmContext, val: &Value) -> Result<crate::object::Str> {
     match ctx.core.runtime.module.as_ref() {
         Some(m) => {
             let m = m.clone();

@@ -3,7 +3,6 @@
 #![allow(unused_imports)]
 use crate::object::*;
 use std::sync::Arc;
-use crate::object::string::vstr::Str;
 use crate::object::ArrRef;
 use crate::object::header::{BlockType, VarGcRef};
 

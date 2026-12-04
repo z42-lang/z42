@@ -108,7 +108,7 @@ impl<'a> FromArg<'a> for &'a str {
 }
 
 /// The string handle itself — for builtins that use its cached metadata (`str_meta`).
-impl<'a> FromArg<'a> for &'a crate::object::string::vstr::Str {
+impl<'a> FromArg<'a> for &'a crate::object::Str {
     const KIND: ParamKind = ParamKind::Str;
     #[inline(always)]
     fn from_arg(v: &'a Value, at: &ArgAt) -> Result<Self, BuiltinError> {
@@ -128,13 +128,13 @@ impl<'a> FromArg<'a> for String {
     }
 }
 
-impl<'a> FromArg<'a> for Option<&'a crate::object::string::vstr::Str> {
+impl<'a> FromArg<'a> for Option<&'a crate::object::Str> {
     const KIND: ParamKind = ParamKind::OptStr;
     #[inline(always)]
     fn from_arg(v: &'a Value, at: &ArgAt) -> Result<Self, BuiltinError> {
         match v {
             Value::Null => Ok(None),
-            other => <&crate::object::string::vstr::Str>::from_arg(other, at).map(Some),
+            other => <&crate::object::Str>::from_arg(other, at).map(Some),
         }
     }
 }

@@ -14,7 +14,7 @@ pub const ADDR_BITS: u32 = 48;
 const ADDR_MASK: usize = (1usize << ADDR_BITS) - 1;
 
 /// [`ADDR_MASK`] for native code: AND a handle's bits with it to get the
-/// [`GcBlockHeader`] address (JIT string intrinsics, `object::string::vstr::jit_layout`).
+/// [`GcBlockHeader`] address (JIT string intrinsics, `object::string::jit_layout`).
 #[cfg(all(feature = "jit", target_pointer_width = "64"))]
 pub const HANDLE_ADDR_MASK: u64 = ADDR_MASK as u64;
 

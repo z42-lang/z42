@@ -39,7 +39,6 @@
 use crate::object::*;
 use std::ptr::NonNull;
 use std::sync::Arc;
-use crate::object::string::vstr::Str;
 use crate::object::ArrRef;
 use crate::object::header::{BlockType, GcBlockHeader, GcWord, VarGcRef};
 use crate::gc::Heap;

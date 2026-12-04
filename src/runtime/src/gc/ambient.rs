@@ -5,7 +5,7 @@
 //!
 //! # Why this exists
 //!
-//! Migrating `Str` (`object/string/vstr.rs`) from a hand-rolled Arc into a GC
+//! Migrating `Str` (`object::Str`) from a hand-rolled Arc into a GC
 //! variable-length block means `Str::new(s)` — reached from ~189 `.into()` /
 //! `From<&str>` sites — must allocate from the GC heap. Those sites do **not**
 //! carry a `&VmContext`/`&Heap` (the whole point of `.into()` is to be
@@ -153,7 +153,7 @@ impl CacheScope {
     /// chunk (payload past the large-object threshold), whose memory goes back to the allocator
     /// the moment `s` dies; `None` for a bump-chunk block (pooled, never handed back while the
     /// region lives), or with no heap installed. `s` must be live. Takes the region lock.
-    pub fn dedicated_chunk_stamp(&self, s: &crate::object::string::vstr::Str) -> Option<(u32, u32)> {
+    pub fn dedicated_chunk_stamp(&self, s: &crate::object::Str) -> Option<(u32, u32)> {
         current_heap()?.dedicated_var_chunk_stamp(s.var_ref(), s.len())
     }
 

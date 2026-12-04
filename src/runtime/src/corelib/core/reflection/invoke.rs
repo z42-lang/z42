@@ -52,7 +52,7 @@ pub(crate) fn reentry<T>(ctx: &VmContext, r: anyhow::Result<T>) -> Result<T, Bui
 /// real `TypeHandle`. Arrays, constructed generics, primitives and unqualified
 /// simple names keep their existing synthetic-Type semantics — those are load-
 /// bearing (e.g. `typeof(int[])`, cross-package generic type-arg names).
-pub fn type_get_type(ctx: &VmContext, fqn: &crate::object::string::vstr::Str) -> Value {
+pub fn type_get_type(ctx: &VmContext, fqn: &crate::object::Str) -> Value {
     let t = make_type_from_name(ctx, fqn);
     let qualified_class = fqn.contains('.') && !fqn.ends_with("[]") && !fqn.contains('<');
     if qualified_class && type_handle_of(&t).is_none() {
@@ -326,7 +326,7 @@ pub(super) fn invoke_function(
 /// `ctx.exec().set_pending_thrown` (consumed by `exec_call::builtin` / `jit_builtin`),
 /// so the runner can `try/catch` the real exception. Returns the function's
 /// return value (`void` → null).
-pub fn invoke_static(ctx: &VmContext, fqn: &crate::object::string::vstr::Str) -> anyhow::Result<Value> {
+pub fn invoke_static(ctx: &VmContext, fqn: &crate::object::Str) -> anyhow::Result<Value> {
     let qualified = fqn.to_string();
     let module_arc = ctx
         .core()
@@ -592,7 +592,7 @@ pub mod typed {
     }
 
     #[builtin(name = "__type_get_type")]
-    pub fn get_type(ctx: &VmContext, fqn: &crate::object::string::vstr::Str) -> Value { type_get_type(ctx, fqn) }
+    pub fn get_type(ctx: &VmContext, fqn: &crate::object::Str) -> Value { type_get_type(ctx, fqn) }
 
     #[builtin(name = "__method_generic_arguments")]
     pub fn generic_args(ctx: &VmContext, mi: &Value) -> Result<Value, BuiltinError> {
@@ -617,7 +617,7 @@ pub mod typed {
     }
 
     #[builtin(name = "__invoke_static", reenters)]
-    pub fn invoke_static_fn(ctx: &VmContext, fqn: &crate::object::string::vstr::Str) -> Result<Value, BuiltinError> {
+    pub fn invoke_static_fn(ctx: &VmContext, fqn: &crate::object::Str) -> Result<Value, BuiltinError> {
         reentry(ctx, invoke_static(ctx, fqn))
     }
 
