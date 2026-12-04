@@ -42,21 +42,21 @@ internal sealed class MethodNavigation : IMethodCallSink {
         return s != null && s.Start <= offset && offset < s.End;
     }
 
-    private static Span DeclarationAt(Decl[] ds, int count, int offset) {
+    private static Span DeclarationAt(Decl[] ds, int count, int offset, bool instanceMethods) {
         for (int i = 0; i < count; i++) {
             Decl d = ds[i];
             while (d is AttributedDecl) { d = (d as AttributedDecl).Inner; }
             var m = d as MethodDecl;
-            if (m != null && Mod.Has(m.ModFlags, Mod.Static) && !m.IsFree
+            if (m != null && !m.IsFree && !m.IsCtor && (instanceMethods || Mod.Has(m.ModFlags, Mod.Static))
                 && MethodNavigation.Contains(m.NameSpan, offset)) { return m.NameSpan; }
             var c = d as ClassDecl;
             if (c != null) {
-                var hit = MethodNavigation.DeclarationAt(c.Members, c.MemberCount, offset);
+                var hit = MethodNavigation.DeclarationAt(c.Members, c.MemberCount, offset, c.Kind != "interface");
                 if (hit != null) { return hit; }
             }
             var implementation = d as ImplDecl;
             if (implementation != null) {
-                var hit = MethodNavigation.DeclarationAt(implementation.Methods, implementation.MethodCount, offset);
+                var hit = MethodNavigation.DeclarationAt(implementation.Methods, implementation.MethodCount, offset, true);
                 if (hit != null) { return hit; }
             }
         }
@@ -83,7 +83,7 @@ internal sealed class MethodNavigation : IMethodCallSink {
         if (offset < 0) { return JsonValue.OfArray(); }
         var table = new SymbolCollector().CollectAll(units, files, files.Length, null);
         var unit = units[selected];
-        Span target = MethodNavigation.DeclarationAt(unit.Decls, unit.DeclCount, offset);
+        Span target = MethodNavigation.DeclarationAt(unit.Decls, unit.DeclCount, offset, false);
         for (int i = 0; i < files.Length; i++) {
             if (!references && (target != null || i != selected)) { continue; }
             var checker = new TypeChecker(new DiagnosticBag());

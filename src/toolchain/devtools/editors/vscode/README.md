@@ -2,7 +2,7 @@
 
 ## 职责
 
-VS Code 扩展提供语法高亮、语言编辑配置、未保存文档的编译器语法诊断，以及静态方法的定义与引用导航。客户端使用扩展宿主内置的 Node.js，无需安装 npm 依赖。脚本和模型可直接使用 SDK 的 `z42d query diagnostics`、`z42d query definition`、`z42d query references` 或 `z42d lsp`。
+VS Code 扩展提供语法高亮、语言编辑配置、未保存文档的编译器语法诊断，以及静态与实例方法的定义与引用导航。客户端使用扩展宿主内置的 Node.js，无需安装 npm 依赖。脚本和模型可直接使用 SDK 的 `z42d query diagnostics`、`z42d query definition`、`z42d query references` 或 `z42d lsp`。
 
 ## 功能索引
 
@@ -47,7 +47,7 @@ Windows：不支持自动 symlink，把本目录复制到 `<repo>\.vscode\extens
 xtask check vscode-syntax    # 生成器一致性：关键字分类穷尽 + 入库 grammar 与重新生成字节一致
 ```
 
-在可信工作区打开或新建 z42 文档。扩展默认使用 PATH 中的 `z42d`，用户设置 `z42.serverPath` 可指定 SDK 可执行文件的绝对路径。诊断显示在源码与「问题」面板中。在本地工程的静态方法名上按 F12 跳转到当前重载的定义，按 Shift+F12 显示引用。查询会包含尚未保存的文档修改。
+在可信工作区打开或新建 z42 文档。扩展默认使用 PATH 中的 `z42d`，用户设置 `z42.serverPath` 可指定 SDK 可执行文件的绝对路径。诊断显示在源码与「问题」面板中。在本地工程的静态或实例方法名上按 F12 跳转到当前重载的定义，按 Shift+F12 显示引用。查询会包含尚未保存的文档修改。
 
 从仓库根目录用已安装的 SDK 和 VS Code 运行扩展宿主测试：
 

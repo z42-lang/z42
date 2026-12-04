@@ -26,6 +26,10 @@ public sealed partial class MemberResolver {
     // `instRecv` = 受者那一层的代换来源（实例化类 / 接口，见 GenericCallRet.Finish），无则 null。
     internal BoundExpr _applyMethodTypeArgs(BoundCall bc, CallExpr call, MethodSymbol ms, TypeEnv env,
                                             Z42Type instRecv) {
+        if (this._tc.MethodCalls != null && bc.Kind == "instance" && ms != null && !ms.IsStatic
+            && ms.Decl != null && bc.IfaceSlot == "") {
+            bc.InstanceDeclaration = ms.Decl.NameSpan;
+        }
         if (bc.MethodTypeArgCount > 0) { return bc; }
         // feat/delegate-object-methods：call=null = 合成调用（无源级 CallExpr，如委托值上 Object
         // 协议方法向族基类的重派发）——没有类型实参可言，推断也无处可做，原样返回。
