@@ -29,7 +29,7 @@ e2e 捕获全管线回归（启动开销 / dispatch / 整体吞吐）；micro �
 
 ## 2. 场景分层：`// tier:` 在源码头部声明
 
-`src/bench/scenarios/<NN>_<name>.z42` 的头部注释声明 `// tier: gate` 或 `// tier: full`
+`src/benches/scenarios/<NN>_<name>.z42` 的头部注释声明 `// tier: gate` 或 `// tier: full`
 （解析只取声明行的第一个词，见 `_benchScenarioTier`；没声明即 `full`）。`xtask bench` 默认 `--tier all`，
 CI 传 `--tier gate`。
 
@@ -39,6 +39,10 @@ CI 传 `--tier gate`。
 
 `full` 层场景目前只在本地跑——没有定期全量的 CI 落点，这是已知取舍；需要时 `xtask bench`
 默认就是全跑。
+
+`xtask bench` 与 `xtask bench --ab` 都接受可重复的 `--file <文件名.z42>`。名称按文件精确匹配，
+未知名称在准备工具链前报错。场景按文件名排序，应用 tier 和 VM 能力筛选。`--quick` 预热 1 次、采样 3 次，
+未点名时选前 2 个符合条件的场景，点名时测量所有符合条件的指定场景。
 
 ## 3. 同-runner A/B：门禁的地基
 

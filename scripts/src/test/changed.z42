@@ -31,7 +31,7 @@ int _testChangedRun(string base_, bool dryRun) {
         Console.WriteLine("[test-changed] --dry-run: not executing");
         return 0;
     }
-    int rc = _flowExecute(cfg, _flowLocalSteps(cfg, plan), false);
+    int rc = _flowExecute(cfg, _flowLocalSteps(cfg, plan), false, plan);
     if (rc == 0) { _procEnd("test changed", sw); }
     return rc;
 }

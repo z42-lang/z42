@@ -79,7 +79,7 @@ int _flowCommand(FlowPlanCommand options, bool run) {
     else { _flowPrint(cfg, plan); }
     FlowStep[] execution = options.Job.Length == 0 ? _flowLocalSteps(cfg, plan) : _flowJobSteps(cfg, plan, options.Job);
     if (!run || options.DryRun) { return 0; }
-    return _flowExecute(cfg, execution, options.Job.Length > 0);
+    return _flowExecute(cfg, execution, options.Job.Length > 0, options.Job.Length == 0 ? plan : null);
 }
 
 void _flowPrint(FlowConfig cfg, FlowPlan plan) {
@@ -128,11 +128,12 @@ string _flowSkipStages(FlowConfig cfg, FlowPlan plan) {
     return String.Join(",", skip.ToArray());
 }
 
-int _flowExecute(FlowConfig cfg, FlowStep[] execution, bool ci) {
+int _flowExecute(FlowConfig cfg, FlowStep[] execution, bool ci, FlowPlan localPlan = null) {
     var commands = new List<string>();
     foreach (var step in execution) {
         FlowNode node = cfg.Find(step.Id);
-        string[] args = ci && node.CiCommand.Length > 0 ? _flowExpandArgs(node.CiCommand, step) : _flowArgs(node, step);
+        string[] args = localPlan != null ? _flowLocalArgs(node, step, localPlan)
+            : _flowExpandArgs(ci && node.CiCommand.Length > 0 ? node.CiCommand : node.Command, step);
         if (args.Length == 0) { continue; }
         string key = JsonValue.StringifyPretty(_jStrs(args));
         if (commands.Contains(key)) { continue; } commands.Add(key);

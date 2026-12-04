@@ -3,6 +3,7 @@ namespace Z42Xtask;
 
 using Std.IO;
 using Std.Collections;
+using Std.Cli;
 
 // ── 场景分层 ──────────────────────────────────────────────────────────────────────────────
 // 每个场景在头部注释里声明 `// tier: gate` 或 `// tier: full`：
@@ -41,6 +42,7 @@ class BenchEnv {
     public int Rc;
     public string Root;
     public string ScenDir;      // src/benches/scenarios
+    public string[] Files = new string[0];
     public string ResultsDir;   // artifacts/reports/benches
     public string Vm;           // release z42vm
     public string Libs;         // 纯 stdlib flat：场景只用 stdlib，z42c.driver 的 dist 自包含 ⇒ 编译与运行的 Z42_LIBS 都是它
@@ -56,16 +58,13 @@ class BenchEnv {
 // _ensureToolchainDeps builds z42vm / stdlib / z42c.driver only if missing — CI bench bootstraps xtask alone
 // (against nightly .z42/libs), so the source-built tree may start empty; a dev who changed z42c runs
 // `build compiler` themselves. Probe the measured VM once and expand --mode.
-BenchEnv _benchEnv(string modeOpt) {
-    return _benchEnvWith(modeOpt, "", "", "");
-}
-
-// 同 _benchEnv，但被测工具链可整套显式给出（`bench --ab --pr-vm/--pr-libs/--pr-driver`）：三项都给 ⇒
+// 被测工具链可整套显式给出（`bench --ab --pr-vm/--pr-libs/--pr-driver`）：三项都给 ⇒
 // 不建树内工具链、直接用它们；都不给 ⇒ 树内那套。只给一部分是用法错误（Rc = 2）。
-BenchEnv _benchEnvWith(string modeOpt, string vm, string libs, string driver) {
+BenchEnv _benchEnv(BenchCommand cmd, string vm = "", string libs = "", string driver = "") {
     BenchEnv e = new BenchEnv();
     e.Root = _root();
-    e.ScenDir = Path.Join(e.Root, "src/benches/scenarios");
+    e.ScenDir = Path.Join(e.Root, _benchScenarioDirectory());
+    e.Files = _benchScenarioFiles(e.ScenDir, cmd.File);
     e.ResultsDir = _benchDir(e.Root);
     Directory.Create(e.ResultsDir);
     int given = (vm.Length > 0 ? 1 : 0) + (libs.Length > 0 ? 1 : 0) + (driver.Length > 0 ? 1 : 0);
@@ -83,7 +82,7 @@ BenchEnv _benchEnvWith(string modeOpt, string vm, string libs, string driver) {
         return e;
     }
     e.Caps = _epProbe(e.Vm, e.Libs, _epEnsureProbe(e.Root, e.Vm, e.Driver, e.Libs));
-    e.Modes = _epModesToSweep(modeOpt);
+    e.Modes = _epModesToSweep(cmd.Mode);
     return e;
 }
 
@@ -96,21 +95,28 @@ class BenchScenario {
     public BenchScenario() { this.Name = ""; this.Ns = ""; this.Src = ""; this.ReportsPause = false; }
 }
 
-// 场景选择：排序枚举（文件系统序跨 OS 不确定，--quick 的「前 2 个」与结果序都依赖它），按 --tier 与
-// `// requires-caps:` 过滤；跳过一律打印理由，不做静默排除。--quick = 枚举序上的前 2 个 .z42（含被跳过的）。
+string _benchScenarioDirectory() { return "src/benches/scenarios"; }
+
+string[] _benchScenarioFiles(string dir, string[] requested) {
+    var found = new List<string>();
+    foreach (var file in _sortedStrings(Directory.Enumerate(dir))) {
+        if (file.EndsWith(".z42") && File.Exists(Path.Join(dir, file))
+            && (requested.Length == 0 || _strIn(requested, file))) { found.Add(file); }
+    }
+    foreach (var file in requested) {
+        if (!found.Contains(file)) { throw new CliException("no benchmark scenario named '" + file + "'"); }
+    }
+    return found.ToArray();
+}
+
+// 按 --tier 和 VM 能力筛选，快速抽样的上限应用于入选场景。
 // 场景缺 namespace 是配置错误：打印并置 e.Rc = 2。
-BenchScenario[] _benchSelectScenarios(BenchEnv e, string tier, bool quick) {
+BenchScenario[] _benchSelectScenarios(BenchEnv e, string tier, bool sample) {
     List<BenchScenario> picked = new List<BenchScenario>();
-    int count = 0;
-    foreach (var f in _sortedStrings(Directory.Enumerate(e.ScenDir))) {
-        if (!f.EndsWith(".z42")) { continue; }
-        if (quick && count >= 2) { break; }
-        count = count + 1;
+    foreach (var f in e.Files) {
         string name = f.Substring(0, f.Length - 4);
         string src = Path.Join(e.ScenDir, f);
         string srcText = File.ReadAllText(src);
-        string ns = _extractNamespace(srcText);
-        if (ns.Length == 0) { ConsoleError.WriteLine("error: no namespace in " + f); e.Rc = 2; break; }
         string stier = _benchScenarioTier(srcText);
         if (!_benchTierWanted(tier, stier)) {
             Console.WriteLine("  ⊘ skip " + name + ": tier=" + stier + " (--tier " + tier + ")");
@@ -122,9 +128,12 @@ BenchScenario[] _benchSelectScenarios(BenchEnv e, string tier, bool quick) {
                 + " (VM caps=" + _epJsonStrArr(e.Caps.Caps) + ")");
             continue;
         }
+        string ns = _extractNamespace(srcText);
+        if (ns.Length == 0) { ConsoleError.WriteLine("error: no namespace in " + f); e.Rc = 2; break; }
         BenchScenario s = new BenchScenario();
         s.Name = name; s.Ns = ns; s.Src = src; s.ReportsPause = _benchScenarioReportsPause(srcText);
         picked.Add(s);
+        if (sample && picked.Count == 2) { break; }
     }
     return picked.ToArray();
 }
@@ -145,9 +154,9 @@ int _bench(BenchCommand cmd) {
     string warmup = quick ? "1" : "3";
     string runs = quick ? "3" : "10";
     string tier = cmd.Tier;
-    BenchEnv e = _benchEnv(cmd.Mode);
+    BenchEnv e = _benchEnv(cmd);
     if (e.Rc != 0) { return e.Rc; }
-    BenchScenario[] scen = _benchSelectScenarios(e, tier, quick);
+    BenchScenario[] scen = _benchSelectScenarios(e, tier, quick && cmd.File.Length == 0);
     if (e.Rc != 0) { return e.Rc; }
     string work = Directory.CreateTempDir("xtask-bench");
 

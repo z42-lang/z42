@@ -9,7 +9,8 @@ using Std.Time;   // Stopwatch — bench 进程计时标记
 class BenchCommand : Command {
     [Option("micro A/B: select owners from a validated flow plan")] public string Plan = "";
     [Option("micro A/B: comma-separated exact package owners")] public string Owners = "";
-    [Option("fewer runs/warmup")] public bool Quick;
+    [Option("fewer runs/warmup; sample two eligible scenarios unless --file is given")] public bool Quick;
+    [Option("exact scenario filename, including .z42 (repeatable)")] public string[] File = new string[0];
     // `both` runs each scenario under interp AND jit (two profile-tagged results).
     [Option("measured-run mode (default: jit)", choices: new string[]{ "interp", "jit", "both" })]
     public string Mode = "";
@@ -60,6 +61,9 @@ class BenchCommand : Command {
 
     public override int Run() {
         if (!this.MicroAb && (this.Plan.Length > 0 || this.Owners.Length > 0)) { throw new CliException("--plan and --owners require --micro-ab"); }
+        if (this.File.Length > 0 && (this.Diff || this.AbSelftest || this.MicroAb || this.MicroDiff)) {
+            throw new CliException("--file selects scenarios for bench or bench --ab");
+        }
         if (this.AbSelftest) { return _abSelfTest(); }
         if (this.MicroAb) { return _benchMicroAbAt(_root(), this, new MicroCapture()); }
         if (this.MicroDiff) { return _benchMicroDiff(this); }
