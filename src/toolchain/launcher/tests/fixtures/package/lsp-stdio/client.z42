@@ -185,8 +185,8 @@ void CheckNavigation(ProcessHandle proc, Stream output, string exe, string root)
 }
 
 void CheckManifestSelection(ProcessHandle proc, Stream output, string exe, string root, string caller, string uri, JsonValue expected) {
-    string project = Path.Join(root, "z42.toml");
-    string workspace = Path.Join(root, "other.z42.toml");
+    string project = Path.Normalize(Path.Join(root, "z42.toml"));
+    string workspace = Path.Normalize(Path.Join(root, "other.z42.toml"));
     File.WriteAllText(workspace, "[workspace]\nmembers=[]\n");
     var query = new Process(exe).Arg("query").Arg("definition").Arg(caller).Arg("--line").Arg("0").Arg("--character").Arg("38");
     var ambiguous = query.Run();
