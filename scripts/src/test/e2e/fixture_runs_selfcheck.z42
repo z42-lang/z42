@@ -12,14 +12,14 @@ int _selfcheckFixtureRuns(string root, ToolsetZ ts, string mode) {
     Directory.Create(main);
     // exe 的 name 故意放在 project.name 前，主产物选择必须按 TOML section 读取。
     File.WriteAllText(Path.Join(main, "z42.toml"),
-        "[[exe]]\nname = \"a_bad\"\nentry = \"FixtureExit.Bad\"\n"
-        + "[[exe]]\nname = \"z_good\"\nentry = \"FixtureExit.Good\"\n"
+        "[[exe]]\nname = \"a_bad\"\ninclude = [\"bad.z42\"]\n"
+        + "[[exe]]\nname = \"z_good\"\ninclude = [\"good.z42\"]\n"
         + "[project]\nname = \"fixture-exit\"\nversion = \"0.1.0\"\npack = true\n"
-        + "[sources]\ninclude = [\"source.z42\"]\n");
-    File.WriteAllText(Path.Join(main, "source.z42"),
-        "namespace FixtureExit;\nusing Std.IO;\n"
-        + "void Bad() { Console.WriteLine(\"fixture-exit\"); Environment.Exit(7); }\n"
-        + "void Good() { Console.WriteLine(\"fixture-exit\"); }\n");
+        + "[sources]\ninclude = [\"*.z42\"]\n");
+    File.WriteAllText(Path.Join(main, "bad.z42"),
+        "namespace FixtureExit.Bad;\nusing Std.IO;\nvoid Main() { Console.WriteLine(\"fixture-exit\"); Environment.Exit(7); }\n");
+    File.WriteAllText(Path.Join(main, "good.z42"),
+        "namespace FixtureExit.Good;\nusing Std.IO;\nvoid Main() { Console.WriteLine(\"fixture-exit\"); }\n");
     File.WriteAllText(Path.Join(main, "expected_output.txt"), "fixture-exit\nfixture-exit\n");
     File.WriteAllText(Path.Join(dir, "case/expected_output.txt"), "fixture-exit\n");
     string why = _runOneMultiExe(ts.CompileVm, ts.RunVm, ts.DriverZpkg, ts.StdlibDist, main, "exit-first", mode);

@@ -162,7 +162,7 @@ void test_known_keys_audit_clean() {
                 + "[dependencies]\n\"z42.core\" = \"0.1.0\"\n\"x\" = { version = \"1\", path = \"../x\", deploy = \"sdk\" }\n"
                 + "[tests]\ninclude = [\"tests/*.z42\"]\nauto = false\n[tests.dependencies]\n\"z42.harness\" = \"0.1.0\"\n"
                 + "[[test]]\nname = \"t\"\ninclude = [\"t.z42\"]\ntest = true\n"
-                + "[[exe]]\nname = \"e\"\nentry = \"M\"\ninclude = [\"e.z42\"]\n"
+                + "[[exe]]\nname = \"e\"\ninclude = [\"e.z42\"]\n"
                 + "[platform.desktop]\napphost = true\npublish_dir = \"p\"\nbin = \"bin/k\"\npayload = \"k.zpkg\"\nlink = \"dynamic\"\n"
                 + "[platform.wasm]\ntitle = \"w\"\n"
                 + "[native.foo]\ndir = \"prebuilt\"\n"
