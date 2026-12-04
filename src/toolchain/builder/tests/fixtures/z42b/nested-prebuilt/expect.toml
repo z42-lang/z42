@@ -1,4 +1,11 @@
-desc = "A source dependency's prebuilt library is deployed with the executable"
+desc = "Executable, test and bench targets can run with their private prebuilt dependencies"
+
+[[step]]
+args = ["bench", "targets", "--list"]
+exit = 0
+stdout_equals = "check"
+absent = ["targets/artifacts", "app/dist"]
+
 [[step]]
 args = ["build", "{case}/leaf"]
 exit = 0
@@ -19,3 +26,37 @@ tool = "run"
 target = "app/dist/bd.app.zpkg"
 exit = 0
 stdout_equals = "42"
+
+[[step]]
+args = ["test", "targets", "--name", "answer"]
+exit = 0
+stdout_contains = ["PASS test_prebuilt_dependency", "1 passed, 0 failed"]
+same_bytes = [["app/dist/bd.mid.zpkg", "targets/artifacts/test-targets/answer/dist/bd.mid.zpkg"], ["app/dist/bd.leaf.zpkg", "targets/artifacts/test-targets/answer/dist/bd.leaf.zpkg"]]
+
+[[step]]
+args = ["bench", "targets", "--name", "check", "--release"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 0
+stdout_contains = ["prebuilt value = 42", "check (harness=false, exit 0)"]
+same_bytes = [["app/dist/bd.leaf.zpkg", "targets/artifacts/bench-targets/check/dist/bd.leaf.zpkg"]]
+
+[[step]]
+tool = "check"
+absent = ["targets/dist", "targets/artifacts/test-targets/answer/dist/bd.app.zpkg", "targets/artifacts/bench-targets/check/dist/bd.app.zpkg"]
+
+[[step]]
+args = ["bench", "targets/shared.z42.toml", "--name", "check", "--release"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 1
+output_contains = ["BoundaryMid.Mid.Value", "check (harness=false, exit 1)"]
+
+[[step]]
+tool = "check"
+absent = ["targets/artifacts/bench-targets/check/dist/bd.mid.zpkg", "targets/artifacts/bench-targets/check/dist/bd.leaf.zpkg"]
+
+[[step]]
+tool = "run"
+target = "targets/artifacts/bench-targets/check/dist/bd.targets.bench.check.zpkg"
+env = { Z42_PROBING_PATHS = "{case}/app/dist" }
+exit = 0
+stdout_equals = "prebuilt value = 42"

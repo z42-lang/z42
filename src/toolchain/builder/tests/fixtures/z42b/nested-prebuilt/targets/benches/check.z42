@@ -1,0 +1,6 @@
+namespace PrebuiltBench;
+
+using Std.IO;
+using BoundaryMid;
+
+void Main() { Console.WriteLine("prebuilt value = " + Mid.Value().ToString()); }

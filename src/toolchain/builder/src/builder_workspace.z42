@@ -140,14 +140,3 @@ int _wsRunVerb(ParseResult r, string verb, string wsToml) {
     }
     return worst;
 }
-
-// 本轮已建的兄弟成员 zpkg 并置到 `destDir`（测试产物旁）：Runner 把测试产物加载进 live VM 后按 VM 搜索目录
-// 解析依赖，兄弟成员的 dist 不在其中（编译期是经 `_initialInputs` 显式供给的）。同父包并置，总是覆盖。
-void _colocateSiblings(string destDir, bool release) {
-    int i = 0;
-    while (i < WsSiblings.Count()) {
-        string z = Path.Join(WsSiblings.Dist(i), WsSiblings.Name(i) + ".zpkg");
-        i = i + 1;
-        if (File.Exists(z)) { _copyBuilderPackage(z, Path.Join(destDir, Path.GetFileName(z)), release); }
-    }
-}
