@@ -1,7 +1,7 @@
 namespace Std.Harness;
 
 using Std.Reflection;   // Assembly / MethodInfo
-using Std.Collections;  // List<object[]> —— data provider 的行容器
+using Std.Collections;
 
 /// 一条被发现的测试 / bench / 生命周期函数。
 public class TestCase {
@@ -180,32 +180,18 @@ public class TestCase {
 /// 一起读成 [`TestCase`]。
 ///
 /// 发现面 = 产物的自由函数（`Assembly.GetFunctions()`）+ 各类型的静态方法（`Type.GetMethods()`）；
-/// 只读 attribute 活实例，不依赖编译器写进产物的测试专用元数据，也不依赖测试专用的 VM 能力。
+/// 先从 attribute 元数据筛出测试、基准和夹具，再读取候选方法的 attribute 实例。
 /// 结果按全限定名排序：同输入同输出，便于比对报告。
 public static class TestDiscovery {
     /// 并入 `path`（.zpkg / .zbc）并发现其中的测试。加载失败抛异常。
     public static TestCase[] Discover(string path) {
         ModuleLoader.Load(path);                                       // 可执行
         Assembly asm = AssemblyLoadContext.Default().Load(path);       // 反射视图（枚举）
-        TestCase[] found = new TestCase[8];
-        int n = 0;
+        List<TestCase> found = new List<TestCase>();
         MethodInfo[] fs = asm.GetFunctions();
         int i = 0;
         while (i < fs.Length) {
-            TestCase tc = TestDiscovery._fromMethod(fs[i]);
-            if (tc != null) {
-                object[] rows = TestDiscovery._rowsOf(tc);
-                if (rows == null) {
-                    found = TestDiscovery._push(found, n, tc); n = n + 1;
-                } else {
-                    int r = 0;
-                    while (r < rows.Length) {
-                        TestCase one = tc.CloneForCase(rows[r] as object[]);
-                        found = TestDiscovery._push(found, n, one); n = n + 1;
-                        r = r + 1;
-                    }
-                }
-            }
+            TestDiscovery._addMethod(found, fs[i]);
             i = i + 1;
         }
         Type[] types = asm.GetTypes();
@@ -217,35 +203,39 @@ public static class TestDiscovery {
                 int k = 0;
                 while (k < ms.Length) {
                     if (ms[k].IsStatic) {
-                        TestCase mc = TestDiscovery._fromMethod(ms[k]);
-                        if (mc != null) {
-                            object[] rows = TestDiscovery._rowsOf(mc);
-                            if (rows == null) {
-                                found = TestDiscovery._push(found, n, mc); n = n + 1;
-                            } else {
-                                int r = 0;
-                                while (r < rows.Length) {
-                                    TestCase one = mc.CloneForCase(rows[r] as object[]);
-                                    found = TestDiscovery._push(found, n, one); n = n + 1;
-                                    r = r + 1;
-                                }
-                            }
-                        }
+                        TestDiscovery._addMethod(found, ms[k]);
                     }
                     k = k + 1;
                 }
             }
             t = t + 1;
         }
-        TestCase[] outp = new TestCase[n];
-        int c = 0;
-        while (c < n) { outp[c] = found[c]; c = c + 1; }
+        TestCase[] outp = found.ToArray();
         TestDiscovery._sortByName(outp);
         return outp;
     }
 
-    // 读一个函数的 attribute；没有测试 kind attribute 的返回 null。
+    static void _addMethod(List<TestCase> found, MethodInfo method) {
+        TestCase tc = TestDiscovery._fromMethod(method);
+        if (tc == null) { return; }
+        object[] rows = TestDiscovery._rowsOf(tc);
+        if (rows == null) {
+            found.Add(tc);
+            return;
+        }
+        int r = 0;
+        while (r < rows.Length) {
+            found.Add(tc.CloneForCase(rows[r] as object[]));
+            r = r + 1;
+        }
+    }
+
+    // 先筛候选，避免发现测试时执行普通方法的 attribute 构造函数。
     static TestCase _fromMethod(MethodInfo m) {
+        if (!m.HasAttribute(typeof(TestAttribute)) && !m.HasAttribute(typeof(BenchmarkAttribute))
+            && !m.HasAttribute(typeof(SetupAttribute)) && !m.HasAttribute(typeof(TeardownAttribute))) {
+            return null;
+        }
         Attribute[] attrs = m.GetAttributes();
         int kind = 0;
         int a = 0;
@@ -336,17 +326,6 @@ public static class TestDiscovery {
     static string? _orNull(string s) {
         if (s == null || s.Length == 0) { return null; }
         return s;
-    }
-
-    static TestCase[] _push(TestCase[] a, int n, TestCase x) {
-        if (n == a.Length) {
-            TestCase[] b = new TestCase[a.Length * 2];
-            int i = 0;
-            while (i < n) { b[i] = a[i]; i = i + 1; }
-            a = b;
-        }
-        a[n] = x;
-        return a;
     }
 
     // 插入排序（用例数小；稳定）。
