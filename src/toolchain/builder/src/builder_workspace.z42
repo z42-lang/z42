@@ -148,6 +148,6 @@ void _colocateSiblings(string destDir, bool release) {
     while (i < WsSiblings.Count()) {
         string z = Path.Join(WsSiblings.Dist(i), WsSiblings.Name(i) + ".zpkg");
         i = i + 1;
-        if (File.Exists(z)) { _copyDevPackage(z, Path.Join(destDir, Path.GetFileName(z)), release); }
+        if (File.Exists(z)) { _copyBuilderPackage(z, Path.Join(destDir, Path.GetFileName(z)), release); }
     }
 }

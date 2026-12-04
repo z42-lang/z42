@@ -9,11 +9,8 @@ using Z42.Build;
 // One isolated worker owns this state. Access through methods before assigning static fields.
 static class BuilderWorkspaceState {
     static WorkspaceCompileDomain _domain = null;
-    static string _sidecar = "";
     public static WorkspaceCompileDomain Current() { return BuilderWorkspaceState._domain; }
-    public static void Set(WorkspaceCompileDomain domain) { BuilderWorkspaceState._domain = domain; BuilderWorkspaceState._sidecar = ""; }
-    public static void Capture(string sidecar) { BuilderWorkspaceState._sidecar = sidecar; }
-    public static string Sidecar() { return BuilderWorkspaceState._sidecar; }
+    public static void Set(WorkspaceCompileDomain domain) { BuilderWorkspaceState._domain = domain; }
 }
 
 WorkspaceLayoutPlan _builderGraphPlan(string ws, string profile, bool all) {
@@ -216,17 +213,9 @@ int _builderBundleCompleted(string payload) {
             string name = domain.Members[i]; string dist = domain.Directories[i];
             string source = Path.Join(dist, name + ".zpkg");
             if (!File.Exists(source)) { ConsoleError.WriteLine("missing completed package: " + name); return 1; }
-            File.Copy(source, Path.Join(payload, name + ".zpkg"));
-            string sym = Path.Join(dist, name + ".zsym"); string dest = Path.Join(payload, name + ".zsym");
-            if (File.Exists(sym)) { File.Copy(sym, dest); } else if (File.Exists(dest)) { File.Delete(dest); }
+            _copyBuilderPackage(source, Path.Join(payload, name + ".zpkg"), true);
         }
         i = i + 1;
     }
     return 0;
-}
-
-void _builderCopySidecar(string dist, string name) {
-    if (BuilderWorkspaceState.Current() == null) { return; }
-    string source = BuilderWorkspaceState.Sidecar(); string dest = Path.Join(dist, name + ".zsym");
-    if (source.Length > 0) { File.Copy(source, dest); } else if (File.Exists(dest)) { File.Delete(dest); }
 }
