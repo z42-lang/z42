@@ -1,0 +1,114 @@
+namespace GenericUnionArrayBodies;
+
+union Choice<T> { Empty, Item(T), Stamp(int) }
+
+struct Pair {
+    internal int First;
+    internal int Second;
+    internal Pair(int first, int second) { First = first; Second = second; }
+}
+
+class Resource {
+    internal int Id;
+    internal Resource(int id) { Id = id; }
+}
+
+class History<T> {
+    internal Choice<T>[] Items = new Choice<T>[2];
+    internal static Choice<T>[] Shared = new Choice<T>[] { Choice<T>.Empty };
+
+    internal void Add(T payload) {
+        Assert.True(this.Items[0] is Choice.Empty);
+        this.Items[1] = Choice<T>.Item(payload);
+        Shared = new Choice<T>[] { this.Items[1] };
+    }
+}
+
+struct Slot<T> {
+    internal Choice<T>[] Items;
+    internal Slot(T value) { this.Items = new Choice<T>[] { Choice<T>.Item(value) }; }
+}
+
+int DefaultCount<T>() {
+    int count = 0;
+    foreach (var element in new Choice<T>[2]) {
+        if (element is Choice.Empty) { count = count + 1; }
+    }
+    return count;
+}
+
+bool HasNoArray<T>() {
+    Choice<T>[] values = null;
+    return values == null;
+}
+
+void CheckValues<T>(T payload) {
+    var values = new Choice<T>[2];
+    Choice<T>[] alias = values;
+    Assert.True(alias == values);
+    Assert.Equal(2, values.Length);
+    Assert.True(values[0] is Choice.Empty);
+    values[1] = Choice<T>.Item(payload);
+    var snapshot = values[1];
+    alias[1] = Choice<T>.Empty;
+    Assert.True(snapshot is Choice.Item(_));
+    Assert.True(values[1] is Choice.Empty);
+
+    var literal = new Choice<T>[] { snapshot, snapshot = Choice<T>.Stamp(7), Choice<T>.Empty };
+    Array.CopyRange(literal, 0, values, 0, 2);
+    Assert.True(values[0] is Choice.Item(_));
+    Assert.True(values[1] is Choice.Stamp(7));
+    int count = 0;
+    foreach (var element in literal) {
+        if (element is Choice.Item(_)) {
+            literal[0] = Choice<T>.Empty;
+            Assert.True(element is Choice.Item(_));
+            count = count + 1;
+        } else if (element is Choice.Stamp(7)) {
+            count = count + 2;
+        } else {
+            Assert.True(element is Choice.Empty);
+            count = count + 4;
+        }
+    }
+    Assert.Equal(7, count);
+    Assert.True(literal[0] is Choice.Empty);
+}
+
+WeakHandle Fill(History<Resource> history) {
+    var value = new Resource(37);
+    history.Add(value);
+    return WeakHandle.MakeWeak(value);
+}
+
+void RequireShared() {
+    if (History<Resource>.Shared[0] is Choice.Item(value)) { Assert.Equal(37, value.Id); }
+    else { Assert.True(false); }
+}
+
+void CheckReference() {
+    var history = new History<Resource>();
+    Assert.True(History<Resource>.Shared[0] is Choice.Empty);
+    var weak = Fill(history);
+    history.Items[1] = Choice<Resource>.Empty;
+    GC.ForceCollect();
+    RequireShared();
+    History<Resource>.Shared[0] = Choice<Resource>.Empty;
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(weak) == null);
+}
+
+void Main() {
+    Assert.Equal(2, DefaultCount<int>());
+    Assert.Equal(2, DefaultCount<Resource>());
+    Assert.True(HasNoArray<int>());
+    CheckValues<int>(11);
+    CheckValues<string>("tagged");
+    CheckValues<Pair>(new Pair(17, 19));
+    var slot = new Slot<Pair>(new Pair(23, 29));
+    if (slot.Items[0] is Choice.Item(pair)) {
+        Assert.Equal(23, pair.First);
+        Assert.Equal(29, pair.Second);
+    } else { Assert.True(false); }
+    CheckReference();
+}

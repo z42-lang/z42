@@ -362,29 +362,7 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
         this._fe._ctx.PushLoop(incrL, endL, this._fe._finDepth, this._fe._finDepth);   // 真循环：break/continue 同底
         this._fe._ctx.StartBlock(bodyL);
         TypedReg idxReg = this._fe._ctx.Locals.Get(idxVar) as TypedReg;
-        TypedReg elemReg = this._fe._ctx.Alloc(this._fe._ctx.ToIrType(fe.VarType));
-        if (fe.IsClassIter) {
-            TypedReg[] idxArgs = new TypedReg[1]; idxArgs[0] = idxReg;
-            this._fe._ctx.Emit(new VCallInstr(elemReg, collReg, "get_Item", idxArgs, 1));
-        } else {
-            this._fe._ctx.Emit(new ArrayGetInstr(elemReg, collReg, idxReg));
-            TypedReg owned = this._fe._ctx.OwnIfMethodTypeParam(elemReg, fe.VarType);
-            if (owned.Id != elemReg.Id) { this._fe._ctx.Emit(new CopyInstr(elemReg, owned)); }
-        }
-        // add-struct-generic-boxing (P3a)：循环变量是值 struct 时对元素发 AsCast——泛型容器（List<P> 迭代
-        // 其 T[] backing / get_Item）元素是**装箱后**的 struct（Add/set 时装箱）→ 拆箱回值 struct；普通 P[]
-        // 元素本就是 StructRef → as_cast 的 StructRef 恒等臂原样返回。两分支静态同为 P[] 不可辨，统一发、由
-        // VM as_cast 按运行期种类分流（BoxedStruct→拆箱 / StructRef→恒等）。用 `.IsStruct` 判定。
-        Z42Type feT = fe.VarType;   // BoundForeach.VarType 已是解析后的 Z42Type（元素类型），直接用
-        Z42ClassType feCt = null;
-        if (feT is Z42ClassType) { feCt = feT as Z42ClassType; }
-        else if (feT is Z42InstantiatedType) { feCt = (feT as Z42InstantiatedType).Def; }
-        if (feCt != null && feCt.IsStruct) {
-            TypedReg ubReg = this._fe._ctx.Alloc(IrType.Ref);
-            this._fe._ctx.Emit(new AsCastInstr(ubReg, elemReg, this._fe._ctx.QualifyType(feCt, feCt.Name())));
-            elemReg = ubReg;
-        }
-        this._writeBack(fe.VarName, elemReg);
+        this._writeBack(fe.VarName, this._emitForeachElement(fe, collReg, idxReg));
         this._emitStmt(fe.Body);
         if (!this._fe._ctx.Ended) { this._fe._ctx.EndBlock(new BrTerm(incrL)); }
         this._fe._ctx.PopLoop();
@@ -397,6 +375,35 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
         this._writeBack(idxVar, nextReg);
         this._fe._ctx.EndBlock(new BrTerm(condL));
         this._fe._ctx.StartBlock(endL);
+    }
+
+    private TypedReg _emitForeachElement(BoundForeach fe, TypedReg collection, TypedReg index) {
+        Z42Type elementType = this._fe._ctx.ConcreteUnionType(fe.VarType);
+        UnionStorageLayout unionLayout = fe.IsClassIter ? null : UnionStorageLayout.WideFor(elementType);
+        if (unionLayout != null) {
+            return this._fe._expr._readWideUnionArrayElement(collection, index, elementType, unionLayout);
+        }
+        TypedReg elemReg = this._fe._ctx.Alloc(this._fe._ctx.ToIrType(elementType));
+        if (fe.IsClassIter) {
+            this._fe._ctx.Emit(new VCallInstr(elemReg, collection, "get_Item", new TypedReg[] { index }, 1));
+        } else {
+            this._fe._ctx.Emit(new ArrayGetInstr(elemReg, collection, index));
+            TypedReg owned = this._fe._ctx.OwnIfMethodTypeParam(elemReg, fe.VarType);
+            if (owned.Id != elemReg.Id) { this._fe._ctx.Emit(new CopyInstr(elemReg, owned)); }
+        }
+        // add-struct-generic-boxing (P3a)：循环变量是值 struct 时对元素发 AsCast——泛型容器（List<P> 迭代
+        // 其 T[] backing / get_Item）元素是**装箱后**的 struct（Add/set 时装箱）→ 拆箱回值 struct；普通 P[]
+        // 元素本就是 StructRef → as_cast 的 StructRef 恒等臂原样返回。两分支静态同为 P[] 不可辨，统一发、由
+        // VM as_cast 按运行期种类分流（BoxedStruct→拆箱 / StructRef→恒等）。用 `.IsStruct` 判定。
+        Z42ClassType feCt = null;
+        if (elementType is Z42ClassType) { feCt = elementType as Z42ClassType; }
+        else if (elementType is Z42InstantiatedType) { feCt = (elementType as Z42InstantiatedType).Def; }
+        if (feCt != null && feCt.IsStruct && feCt.UnionCases == null) {
+            TypedReg ubReg = this._fe._ctx.Alloc(IrType.Ref);
+            this._fe._ctx.Emit(new AsCastInstr(ubReg, elemReg, this._fe._ctx.QualifyType(feCt, feCt.Name())));
+            return ubReg;
+        }
+        return elemReg;
     }
 
     // 块体直循环（镜像 C# EmitBoundBlock：子语句逐条 EmitBoundStmt，块自身不 TrackLine）。

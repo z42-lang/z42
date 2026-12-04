@@ -137,6 +137,13 @@ public sealed partial class ExprEmitter {
         return slot;
     }
 
+    internal TypedReg _readWideUnionArrayElement(TypedReg array, TypedReg index, Z42Type type, UnionStorageLayout layout) {
+        TypedReg value = this._allocWideUnion(type, layout);
+        this._ctx.Emit(new BuiltinInstr(this._ctx.Alloc(IrType.Void), "__union_array_read",
+            new TypedReg[] { value, array, index }, 3));
+        return value;
+    }
+
     internal TypedReg _emitMatchSubject(BoundExpr expr) {
         return this._snapshotUnion(this.Emit(expr), expr.Type());
     }

@@ -26,6 +26,7 @@ public sealed class TypeChecker {
     }
 
     internal static bool IsOpenUnion(Z42Type type) {
+        if (type is Z42ArrayType array) { type = array.Elem; }
         return type is Z42InstantiatedType && UnionCaseSymbol.UnionOf(type) != null && !IfaceSlotKeys.IsClosed(type);
     }
 
