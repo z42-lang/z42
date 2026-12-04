@@ -69,7 +69,8 @@ public sealed class IrGenTypeEmitter {
         string ownerKey = c.Name;
         if (c.TypeParams.Count > 0) { string om = c.Name + "$" + c.TypeParams.Count.ToString(); if (model.Symbols.HasClass(om)) { ownerKey = om; } }
         Z42ClassType owner = model.Symbols.GetClass(ownerKey) as Z42ClassType;
-        if (owner != null && owner.BoundBaseInstance != null && owner.BoundBaseInstance.Def.NeedsConcreteUnionBody()) {
+        bool hasUnion = model.Symbols.FirstUnionDeclaration != null;
+        if (hasUnion && owner != null && owner.BoundBaseInstance != null && owner.BoundBaseInstance.Def.NeedsConcreteUnionBody()) {
             g.Layouts.PrepareUnionHost(owner.BoundBaseInstance);
             if (IfaceSlotKeys.IsClosed(owner.BoundBaseInstance)) { g.NoteInstName(LayoutKey.Of(owner.BoundBaseInstance)); }
         }
@@ -99,7 +100,7 @@ public sealed class IrGenTypeEmitter {
             this._out.AddClass(cdesc);
         }
         int j = 0;
-        bool closedBodies = owner != null && owner.NeedsConcreteUnionBody();
+        bool closedBodies = hasUnion && owner != null && owner.NeedsConcreteUnionBody();
         while (j < c.MemberCount) {
             Decl rawMem = c.Members[j];
             Decl mem = DeclFacts._unwrap(rawMem);
@@ -154,7 +155,8 @@ public sealed class IrGenTypeEmitter {
         SemanticModel savedBM = g.SpecBodyModel;
         StrMap savedTA = g.SpecTypeArgs;
         g.SpecInstName = instName; g.SpecOwnerName = owner != null ? LayoutKey.OfClass(owner) : c.Name;
-        g.SpecUnionHost = owner != null && owner.NeedsConcreteUnionBody() ? g.Layouts.PreparedUnionHost(instName) : null;
+        g.SpecUnionHost = model.Symbols.FirstUnionDeclaration != null && owner != null && owner.NeedsConcreteUnionBody()
+            ? g.Layouts.PreparedUnionHost(instName) : null;
         g.SpecBodyModel = bodyModel;   // S1-f：成员体从**声明所属 CU** 的 model 取
         // complete-generic-class-identity P4：特化通道也要铺**类级**型参代换表。
         //

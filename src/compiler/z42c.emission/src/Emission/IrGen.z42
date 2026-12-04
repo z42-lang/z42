@@ -212,8 +212,8 @@ public sealed class IrGen {
         if (this.Layouts != null && this.Layouts.InstDiffersFromDef(instName)) { return true; }
         if (this.Layouts == null) { return false; }
         Z42ClassType owner = this.Layouts.OwnerOf(instName);
-        return (owner != null && owner.NeedsConcreteUnionBody())
-            || (this._symbols.FirstUnionDeclaration != null && PackedUnion.HasDependentFields(owner, true))
+        return (this._symbols.FirstUnionDeclaration != null
+                && ((owner != null && owner.NeedsConcreteUnionBody()) || PackedUnion.HasDependentFields(owner, true)))
             || IrGen.DefHasStaticState(owner);
     }
 
@@ -325,7 +325,7 @@ public sealed class IrGen {
                         && !this.SynthCctorClasses.ContainsKey(ownerKey)
                         && model.HasStaticInitFor(ownerKey)) {
                         var owner = this._symbols.GetClass(ownerKey);
-                        if (owner == null || !owner.NeedsConcreteUnionBody()) {
+                        if (this._symbols.FirstUnionDeclaration == null || owner == null || !owner.NeedsConcreteUnionBody()) {
                             this.SynthCctorClasses.Put(ownerKey, "1");
                             var sfe = new FunctionEmitter(this._symbols, this);
                             sink.AddFunc(sfe.EmitStaticInit(this._q(ownerKey) + "." + IrStaticCtor.MethodKey, model, ownerKey));

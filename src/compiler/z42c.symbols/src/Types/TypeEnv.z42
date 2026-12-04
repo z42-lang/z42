@@ -222,6 +222,10 @@ public sealed class TypeEnv {
 
     public bool        HasClass()     { return this.ClassFlag; }
     public string      CurrentClass() { return this.ClassName; }
+    public string CurrentClassKey() {
+        if (this.ClassTypeParamCount == 0) { return this.ClassName; }
+        return this.Symbols.LocalClassKeyOf(this.Symbols.ScopeNs, this.ClassName, this.ClassTypeParamCount);
+    }
     public SymbolTable GetSymbols()   { return this.Symbols; }
     public bool        InCtor()       { return this.InCtorThis; }   // add-readonly-fields-opt
 }

@@ -12,7 +12,7 @@ public sealed partial class MemberResolver {
     internal BoundExpr BindBareClassCall(IdentExpr id, CallExpr call, BoundExpr[] args, TypeEnv env) {
         // 同类无限定静态调用（unqualified static call within class body：OSKindValue() inside Platform）。
         if (env.HasClass()) {
-            string cls = env.CurrentClass();
+            string cls = env.CurrentClassKey();
             Z42ClassType sct = env.Symbols.GetClass(cls);
             if (sct != null) {
                 MethodSymbol sms = this._tc._overload._resolveOverload(env.Symbols, sct, id.Name, args, call.ArgCount, MethodTypeArgSubst.ExplicitTypeArgs(call, env), call.Span, call.Args, env);

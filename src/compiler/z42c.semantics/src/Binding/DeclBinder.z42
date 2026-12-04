@@ -419,7 +419,7 @@ public sealed class DeclBinder {
                 FieldDecl fd = mem as FieldDecl;
                 FieldSymbol fsym = ct.Fields.Get(fd.Name) as FieldSymbol;
                 if (fd.HasInit && fsym != null && fsym.IsStatic && !fsym.IsConst) {
-                    Expr tgt = new MemberExpr(new IdentExpr(c.Name, fd.Span), fd.Name, fd.Span);
+                    Expr tgt = new MemberExpr(new IdentExpr(env.CurrentClassKey(), fd.Span), fd.Name, fd.Span);
                     Expr asn = new AssignExpr("=", tgt, fd.Init, fd.Span);
                     inits[ic] = new BoundExprStmt(this._tc._expr._bindExpr(asn, env), fd.Span);
                     ic = ic + 1;

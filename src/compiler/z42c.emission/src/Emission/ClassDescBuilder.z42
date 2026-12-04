@@ -879,7 +879,7 @@ public sealed partial class ClassDescBuilder {
         if (d is AttributedDecl) { d = (d as AttributedDecl).Inner; }
         if (!(d is ClassDecl)) { return ""; }
         ClassDecl c = d as ClassDecl;
-        string ownerKey = this._g._classIrShortName(c);
+        string ownerKey = this._scope().LocalClassKey(this._scope().ScopeNs, c);
         var owner = this._scope().GetClass(ownerKey);
         if (!constructed && owner != null && owner.NeedsConcreteUnionBody()) { return ""; }
         int j = 0;

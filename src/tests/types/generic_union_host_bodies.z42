@@ -85,6 +85,21 @@ class Base<T> {
 class Derived<T> : Base<T> {}
 sealed class Leaf : Base<string> {}
 
+class NamedSlot {
+    internal static int Seed = 5;
+}
+
+class NamedSlot<T> {
+    internal static Result<T> Seed = Result<T>.Code(7);
+    internal static bool Ready() { return Seed is Result.Code(7); }
+}
+
+class NamedSlot<T, E> {
+    internal static Result<E> Seed = Result<E>.Code(8);
+    static NamedSlot() { if (Seed is Result.Code(8)) { Seed = Result<E>.Code(9); } }
+    internal static bool Ready() { return Seed is Result.Code(9); }
+}
+
 void CheckClassAndStatics() {
     var small = new Slot<int>();
     var wide = new Slot<string>();
@@ -105,6 +120,11 @@ void CheckClassAndStatics() {
     Assert.Equal(11, Slot<string>.Code());
     Assert.True(Sequence<int>.Value is Result.Code(12));
     Assert.True(Sequence<string>.Value is Result.Code(12));
+    Assert.Equal(5, NamedSlot.Seed);
+    Assert.True(NamedSlot<int>.Seed is Result.Code(7));
+    Assert.True(NamedSlot<string, string>.Seed is Result.Code(9));
+    Assert.True(NamedSlot<int>.Ready());
+    Assert.True(NamedSlot<string, string>.Ready());
 
     var references = new Slot<Item>();
     references.Set(new Item(29));
