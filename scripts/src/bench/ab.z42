@@ -183,7 +183,7 @@ int _benchAb(BenchCommand cmd) {
     string tier = cmd.Tier;
     // PR（被测）侧工具链 + 探针 + 场景选择与 `_bench` 同一份（门禁只测 gate 层：CI 传 --tier gate）。
     // CI 显式传 --pr-*，与 --base-* 同配方、等长（bench-pr.yml「Prepare head toolchain」）。
-    BenchEnv e = _benchEnvWith(cmd.Mode, cmd.PrVm, cmd.PrLibs, cmd.PrDriver);
+    BenchEnv e = _benchEnv(cmd, cmd.PrVm, cmd.PrLibs, cmd.PrDriver);
     if (e.Rc != 0) { return e.Rc; }
     // 两侧被测进程的输入（`env Z42_LIBS=<libs> <vm> <zbc> …`）字节数不同 ⇒ 内存布局不同 ⇒ 同一份代码也会
     // 测出快慢；libs 目录的内容也要同配方（VM 启动时逐个读 libs 下每个 zpkg 的 NSPC）。这里只能查长度。
@@ -192,7 +192,7 @@ int _benchAb(BenchCommand cmd) {
             + "，libs " + e.Libs.Length.ToString() + " vs " + baseLibs.Length.ToString()
             + "）——比值里混着布局偏差；要可信的结果请用 --pr-vm/--pr-libs/--pr-driver 传同形工具链");
     }
-    BenchScenario[] scen = _benchSelectScenarios(e, tier, quick);
+    BenchScenario[] scen = _benchSelectScenarios(e, tier, quick && cmd.File.Length == 0);
     if (e.Rc != 0) { return e.Rc; }
     string work = Directory.CreateTempDir("xtask-bench-ab");
 

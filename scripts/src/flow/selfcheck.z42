@@ -128,6 +128,16 @@ void _checkChangedPlans(FlowConfig cfg) {
     _gateAssert(_strIn(e2eCommands, "xtask test e2e") && !_strIn(e2eCommands, "xtask test e2e --dir cross-zpkg")
         && !_strIn(e2eCommands, "xtask test e2e --dir multi-exe"), "full local e2e subsumes both fixture commands");
     _gateAssert(_strIn(e2eStages, "cross-zpkg") && _strIn(e2eStages, "multi-exe"), "local deduplication keeps the selected CI fixture stages");
+    string scenarios = _benchScenarioDirectory() + "/";
+    FlowPlan changedBench = _flowSelect(cfg, new string[]{ scenarios + "18_closures_delegates.z42",
+        scenarios + "deleted.z42", scenarios + "03_startup.z42", scenarios + "03_STARTUP.z42",
+        scenarios + "06_thread_scaling.z42" }, root);
+    _gateAssert(String.Join(",", _flowLocalCommands(cfg, changedBench)) ==
+        "xtask bench --quick --file 03_startup.z42 --file 06_thread_scaling.z42 --file 18_closures_delegates.z42",
+        "incremental benchmarks select all surviving changed scenarios once");
+    FlowPlan removedBench = _flowSelect(cfg, new string[]{ scenarios + "deleted.z42" }, root);
+    _gateAssert(String.Join(",", _flowLocalCommands(cfg, removedBench)) == "xtask bench --quick"
+        && _strIn(_flowOutputs(cfg, removedBench), "bench_integration"), "benchmark removal keeps quick discovery and CI integration");
     foreach (var member in new string[]{ "z42c.emission", "z42.package", "z42.scripting" }) {
         FlowPlan plan = _flowSelect(cfg, new string[]{ "src/compiler/" + member + "/tests/unit/a.z42" }, root);
         _gateAssert(String.Join(",", _flowStages(cfg, plan)) == "compiler,stdlib", "compiler private tests keep both discovery formats");

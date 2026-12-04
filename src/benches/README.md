@@ -20,13 +20,14 @@
 ```bash
 xtask bench                 # 全部场景，默认 jit
 xtask bench --tier gate     # 只跑 PR 门禁那几条
-xtask bench --quick         # sanity：前 2 个场景、runs=3，< 1 分钟
+xtask bench --quick         # 按 tier 和能力筛选后抽前 2 个场景，各采样 3 次
+xtask bench --quick --file 18_closures_delegates.z42  # 按文件名点名，--file 可重复
 ```
 
 ## 如何测试验证
 
 ```bash
-xtask bench --quick         # 场景还能编、能跑：每条打印 mean ± σ，退出码 0
+xtask test changed HEAD     # 编译并快速测量本地改动的场景
 ```
 
 判红规则、阈值与「加一条 scenario」的步骤见[性能基准与回归门禁](../../docs/internals/src/devinfra/benchmarking.md)。

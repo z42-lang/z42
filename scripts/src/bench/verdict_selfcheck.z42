@@ -3,6 +3,7 @@ namespace Z42Xtask;
 using Std.IO;
 
 int _checkBenchVerdicts() {
+    _benchScenarioChecks();
     _microAbChecks();
     _benchPrepareChecks();
     _gateAssert(_criterionTag(0.6, 0.005) == "SUSPECT" && _criterionTag(0.4, 0.26) == "REGRESSION", "Criterion needs entire interval above threshold");
@@ -28,6 +29,31 @@ int _checkBenchVerdicts() {
     }
     Console.WriteLine("✓ benchmark verdicts: pure rules, committed fixtures, both thresholds and usage errors");
     return 0;
+}
+
+void _benchScenarioChecks() {
+    var env = new BenchEnv();
+    env.ScenDir = Directory.CreateTempDir("bench-scenarios");
+    env.Caps = new VmCaps();
+    try {
+        string full = "01_full.z42";
+        string threads = "02_threads.z42";
+        string[] gates = new string[]{ "03_gate.z42", "04_gate.z42", "05_gate.z42" };
+        File.WriteAllText(Path.Join(env.ScenDir, full), "// tier: full\nnamespace Scenario;");
+        File.WriteAllText(Path.Join(env.ScenDir, threads), "// tier: gate\n// requires-caps: threads\nnamespace Scenario;");
+        foreach (var file in gates) { File.WriteAllText(Path.Join(env.ScenDir, file), "// tier: gate\nnamespace Scenario;"); }
+        env.Files = _benchScenarioFiles(env.ScenDir, new string[0]);
+        BenchScenario[] quick = _benchSelectScenarios(env, "gate", true);
+        _gateAssert(quick.Length == 2 && quick[0].Name == "03_gate" && quick[1].Name == "04_gate",
+            "quick samples eligible scenarios after tier and capability filtering");
+        env.Files = _benchScenarioFiles(env.ScenDir, new string[]{ gates[2], full, gates[1], full });
+        BenchScenario[] named = _benchSelectScenarios(env, "all", false);
+        _gateAssert(named.Length == 3 && named[0].Name == "01_full" && named[2].Name == "05_gate",
+            "explicit scenario files use corpus order and deduplicate");
+    } finally { Directory.Delete(env.ScenDir, true); }
+    _benchFixtureExpect(new string[]{ "bench", "--file", "../01_fibonacci.z42" }, 2);
+    _benchFixtureExpect(new string[]{ "bench", "--file", "missing-scenario.z42" }, 2);
+    _benchFixtureExpect(new string[]{ "bench", "--file", "01_fibonacci.z42", "--micro-diff" }, 2);
 }
 
 string _benchFixtureRounds(string dir, string name) {

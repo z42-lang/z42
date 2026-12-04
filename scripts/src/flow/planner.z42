@@ -194,10 +194,25 @@ FlowStep[] _flowLocalE2eSteps(FlowConfig cfg, FlowStep[] steps) {
 string[] _flowLocalCommands(FlowConfig cfg, FlowPlan plan) {
     var commands = new List<string>();
     foreach (var step in _flowLocalSteps(cfg, plan)) {
-        string[] args = _flowArgs(cfg.Find(step.Id), step);
+        string[] args = _flowLocalArgs(cfg.Find(step.Id), step, plan);
         if (args.Length == 0) { continue; }
         string command = "xtask " + String.Join(" ", args);
         if (!commands.Contains(command)) { commands.Add(command); }
     }
     return commands.ToArray();
+}
+
+string[] _flowLocalArgs(FlowNode node, FlowStep step, FlowPlan plan) {
+    string[] args = _flowArgs(node, step);
+    if (step.Id != "bench-quick" || args.Length != 2 || args[0] != "bench" || args[1] != "--quick") { return args; }
+    string directory = _benchScenarioDirectory();
+    var selected = new List<string>();
+    selected.AddRange(args);
+    // Intersect with the discovered names, including on case-insensitive hosts.
+    foreach (var name in _benchScenarioFiles(Path.Join(_root(), directory), new string[0])) {
+        if (!_strIn(plan.Files, directory + "/" + name)) { continue; }
+        selected.Add("--file");
+        selected.Add(name);
+    }
+    return selected.ToArray();
 }
