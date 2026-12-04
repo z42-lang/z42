@@ -1,0 +1,8 @@
+[project]
+name = "demo.dependent-type-ref-app"
+version = "0.1.0"
+kind = "exe"
+pack = true
+
+[dependencies]
+"demo.dependent-type-ref" = "0.1.0"

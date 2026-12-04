@@ -25,6 +25,7 @@ public sealed class TypeEnv {
     // 默认 = TypeParamCount（全类级，非方法体 scope 行为不变）。
     public int         ClassTypeParamCount;
     public MethodDecl  EnclosingMethod;
+    public bool        IsInterfaceScope;
     public Z42ClassType ImplTarget;
     public bool        InCtorThis;       // add-readonly-fields-opt：当前在声明类的实例 ctor 体内（接收者 this）。
                                          // readonly 字段仅此上下文可赋值。PushScope 继承（ctor 内嵌套块仍算）；
@@ -73,6 +74,7 @@ public sealed class TypeEnv {
         TypeEnv e = new TypeEnv(this.Symbols, true, this, this.ClassFlag, this.ClassName, this.TypeParamNames, this.TypeParamCount, this.InCtorThis);
         e.ClassTypeParamCount = this.ClassTypeParamCount;   // 嵌套块继承方法级偏移
         e.EnclosingMethod = this.EnclosingMethod;
+        e.IsInterfaceScope = this.IsInterfaceScope;
         e.ImplTarget = this.ImplTarget;
         e.InStaticCtor = this.InStaticCtor;                 // 静态 ctor 内的嵌套块仍算静态 ctor 上下文
         e.FnLocals = this.FnLocals;                         // lambda 内的嵌套块仍登记进同一张表
