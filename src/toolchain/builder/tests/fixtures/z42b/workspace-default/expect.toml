@@ -5,6 +5,14 @@ exit = 0
 output_contains = ["[1/2] ws.greet (dependency)", "[2/2] ws.hello"]
 output_not_contains = ["ws.broken"]
 [[step]]
+desc = "发布构建保留默认成员及其 workspace 依赖各自的调试符号"
+args = ["build", "{case}", "--release"]
+exit = 0
+same_bytes = [
+    ["artifacts/ws.greet/release/build/app.zsym", "artifacts/ws.greet/release/dist/ws.greet.zsym"],
+    ["artifacts/ws.hello/release/build/app.zsym", "artifacts/ws.hello/release/dist/ws.hello.zsym"],
+]
+[[step]]
 args = ["test", "{case}"]
 exit = 0
 output_contains = ["test_line_uses_sibling"]

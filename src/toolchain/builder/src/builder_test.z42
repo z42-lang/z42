@@ -255,7 +255,8 @@ int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
 
     // ② 父包身份：交给进程内编译器 ⇒ 测试可见父包 internal
     //    （Pipeline.ParentPkg → CompileRequest.ParentPkg → CompileInputs.ParentPkg）。
-    int rc = _orchestrate(derived, tgt, sourceDir, m.Project.Name, parentDist);
+    string sidecar;
+    int rc = _orchestrate(derived, tgt, sourceDir, m.Project.Name, new string[] { parentDist }, 1, ref sidecar);
     if (rc != 0) { return rc; }
 
     Dirs dirs = _computeDirs(derived, sourceDir, tgt.Profile);
@@ -267,7 +268,7 @@ int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
     Directory.Create(dirs.Dist);
     string dist = Path.Join(dirs.Dist, derived.Project.Name + ".zpkg");
     bool release = tgt.Profile == "release";
-    _copyDevPackage(built, dist, release);
+    _copyBuilderPackage(built, dist, sidecar);
     // 父包 zpkg **并置**到测试产物旁：Runner 把测试产物加载进 live VM 后，其依赖按 VM 搜索目录
     // 解析 —— 父包的 dist 不在 Z42_LIBS 里，不并置就会在运行期撞 `undefined function <父包>.X`
     // （编译期已通过，因为编译期依赖是经 extraDepDir 显式供给的）。
@@ -279,7 +280,7 @@ int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
         // 在两次运行间清空，于是父包改动后同置副本永远停在第一次拷进来的那份：测试一直跑着旧版父包而
         // 毫无察觉；zbc/zpkg 格式 bump 后更是直接表现为「父包类型解析不到」的假红（#652 实测）。
         // 原生 File.Copy 本就覆盖写（std::fs::copy / 内存后端直接 write），无需先删。
-        _copyDevPackage(parentPkgs[pi], dstp, release);
+        _copyBuilderPackage(parentPkgs[pi], dstp, release);
         pi = pi + 1;
     }
     _colocateSiblings(dirs.Dist, release);
@@ -457,7 +458,8 @@ string _buildParentForTargets(ProjectManifest m, Target tgt, string sourceDir, b
         Dirs rd = _computeDirs(m, sourceDir, tgt.Profile);
         if (File.Exists(Path.Join(rd.Dist, m.Project.Name + ".zpkg"))) { return rd.Dist; }
     }
-    int rc = _orchestrate(m, tgt, sourceDir, "", closure.Dists, closure.Count);
+    string sidecar;
+    int rc = _orchestrate(m, tgt, sourceDir, "", closure.Dists, closure.Count, ref sidecar);
     if (rc != 0) {
         ConsoleError.WriteLine("z42b: failed to build parent package `" + m.Project.Name + "`");
         return "";
@@ -470,23 +472,9 @@ string _buildParentForTargets(ProjectManifest m, Target tgt, string sourceDir, b
     }
     Directory.Create(dirs.Dist);
     string dist = Path.Join(dirs.Dist, m.Project.Name + ".zpkg");
-    _copyDevPackage(built, dist, tgt.Profile == "release");
+    _copyBuilderPackage(built, dist, sidecar);
     WsSiblings.Note(m.Project.Name, dirs.Dist);
     return dirs.Dist;
-}
-
-// VM 按运行包的文件名查找 sidecar；测试目标的 debug 和 release 可共用 dist。
-void _copyDevPackage(string source, string dest, bool release) {
-    File.Copy(source, dest);
-    string destSym = Path.Join(Path.GetDirectoryName(dest), Path.GetFileNameWithoutExtension(dest) + ".zsym");
-    if (release) {
-        string sourceSym = Path.Join(Path.GetDirectoryName(source), Path.GetFileNameWithoutExtension(source) + ".zsym");
-        if (File.Exists(sourceSym)) {
-            File.Copy(sourceSym, destSym);
-            return;
-        }
-    }
-    if (File.Exists(destSym)) { File.Delete(destSym); }
 }
 
 // 定位可用的 z42vm（跑 harness=false 目标要 fork 子进程）。探测序与 _findCompilerZpkg 同构：
