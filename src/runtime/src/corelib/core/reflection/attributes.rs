@@ -13,22 +13,49 @@ pub fn member_has_attribute(ctx: &VmContext, member: &Value, attribute_type: &Va
     let Some(wanted) = reflected_type_key(attribute_type) else { return false };
     with_member_attribute_refs(ctx, member, |assembly, refs| {
         let module = ctx.loader().assembly_module(assembly);
-        refs.iter().any(|entry| {
-            if !is_user_attribute(entry) {
-                return false;
-            }
-            let declaration = module.as_ref().and_then(|m| m.type_registry.get(&entry.type_name).cloned())
-                .or_else(|| ctx.loader().resolve_type(&entry.type_name));
-            declaration.is_some_and(|declaration| {
-                if declaration.type_params().is_empty() {
-                    return declaration_key(&declaration) == wanted;
-                }
-                with_attribute_data(ctx, assembly, module.as_deref(), entry, |data| match data.and_then(applied_attribute_type) {
-                    Some(name) => SignatureScope::new(ctx, assembly, None, &[]).matches(name, &wanted),
-                    None => declaration_key(&declaration) == wanted,
-                })
-            })
-        })
+        refs.iter().any(|entry| attribute_matches(ctx, assembly, module.as_deref(), entry, &wanted, false))
+    })
+}
+
+/// Select candidates from metadata before executing an attribute factory.
+fn member_attribute(ctx: &VmContext, member: &Value, attribute_type: &Value) -> Result<Value, BuiltinError> {
+    let Some(wanted) = reflected_type_key(attribute_type) else { return Ok(Value::Null) };
+    with_member_attribute_refs(ctx, member, |assembly, refs| {
+        if ctx.loader().assembly_is_collectible(assembly) { return Ok(Value::Null); }
+        let Some(call_module) = ctx.module().cloned() else { return Ok(Value::Null) };
+        let module = ctx.loader().assembly_module(assembly);
+        for entry in refs.iter().filter(|entry| attribute_matches(ctx, assembly, module.as_deref(), entry, &wanted, true)) {
+            let instance = call_attribute_factory(ctx, &call_module, entry).map_err(BuiltinError::Legacy)?;
+            if matches!(instance, Value::Null) { continue; }
+            // Old packages can identify the generic declaration without the applied arguments.
+            // Keep the candidate rooted while asking for its precise runtime type.
+            let mut roots = ProjectionRoots::new(ctx);
+            let instance = roots.pin(instance);
+            let actual = super::super::object::obj_get_type(ctx, &instance)?;
+            if reflected_type_key(&actual).as_ref() == Some(&wanted) { return Ok(instance); }
+        }
+        Ok(Value::Null)
+    })
+}
+
+fn attribute_matches(
+    ctx: &VmContext, assembly: AssemblyId, module: Option<&Module>, entry: &AttributeRef,
+    wanted: &ReflectedTypeKey, match_legacy_instances: bool,
+) -> bool {
+    if !is_user_attribute(entry) { return false; }
+    let declaration = module.and_then(|m| m.type_registry.get(&entry.type_name).cloned())
+        .or_else(|| ctx.loader().resolve_type(&entry.type_name));
+    let Some(declaration) = declaration else { return false };
+    let key = declaration_key(&declaration);
+    if declaration.type_params().is_empty() { return &key == wanted; }
+    with_attribute_data(ctx, assembly, module, entry, |data| {
+        if let Some(name) = data.and_then(applied_attribute_type) {
+            return SignatureScope::new(ctx, assembly, None, &[]).matches(name, wanted);
+        }
+        if match_legacy_instances {
+            return matches!(wanted, ReflectedTypeKey::Constructed { definition, .. } if **definition == key);
+        }
+        &key == wanted
     })
 }
 
@@ -158,10 +185,7 @@ fn function_attribute_refs(function: &Function, position: Option<usize>) -> &[At
 /// Build live attribute instances by invoking each synthesized factory function
 /// (`() => new T(args)`) via the registered engine. Cross-zpkg factories
 /// resolve via the lazy loader. Each nested activation has its own frame.
-fn call_attribute_factories(
-    ctx: &VmContext,
-    attrs: &[crate::zpkg::ir::AttributeRef],
-) -> Result<Value> {
+fn call_attribute_factories(ctx: &VmContext, attrs: &[AttributeRef]) -> Result<Value> {
     if attrs.is_empty() {
         return Ok(ctx.heap().alloc_array(Vec::new()));
     }
@@ -171,33 +195,23 @@ fn call_attribute_factories(
     };
     let mut roots = ProjectionRoots::new(ctx);
     let mut out = Vec::with_capacity(attrs.len());
-    for a in attrs {
-        // attribute-handler-registry: internal sentinels use a `$` prefix that cannot
-        // collide with real attribute type names (`$` is not a valid identifier char):
-        // `$Deprecated` (PR5), `$Default` (PR6), `$Caller:*` (PR6b). They carry compiler
-        // metadata, not user attributes, and have no factory function — skip them so
-        // `GetAttributes()` doesn't surface a bogus `Null` element for each.
-        if !is_user_attribute(a) {
-            continue;
-        }
-        let outcome = match ctx.loader().resolve_function(&a.factory_func) {
-            Some(func) => Some(crate::exec::invoke(ctx, &module, func.as_ref(), &[])?),
-            None => None,
-        };
-        let instance = match outcome {
-            Some(crate::exec::outcome::ExecOutcome::Returned(v)) => v,
-            // An attribute constructor threw: propagate it with its own type
-            // through the builtin error channel (`exec_call::builtin` takes it),
-            // instead of flattening it into a `Std.Exception` message.
-            Some(crate::exec::outcome::ExecOutcome::Thrown(v)) => {
-                ctx.exec().set_pending_thrown(v);
-                anyhow::bail!("attribute constructor threw an exception");
-            }
-            None => None,
-        };
-        out.push(roots.pin(instance.unwrap_or(Value::Null)));
+    // Internal `$`-prefixed metadata entries have no user attribute factory.
+    for entry in attrs.iter().filter(|entry| is_user_attribute(entry)) {
+        out.push(roots.pin(call_attribute_factory(ctx, &module, entry)?));
     }
     Ok(ctx.heap().alloc_array(out))
+}
+
+fn call_attribute_factory(ctx: &VmContext, module: &Module, entry: &AttributeRef) -> Result<Value> {
+    let Some(factory) = ctx.loader().resolve_function(&entry.factory_func) else { return Ok(Value::Null) };
+    match crate::exec::invoke(ctx, module, factory.as_ref(), &[])? {
+        crate::exec::outcome::ExecOutcome::Returned(value) => Ok(value.unwrap_or(Value::Null)),
+        crate::exec::outcome::ExecOutcome::Thrown(value) => {
+            // Preserve the exception from the attribute constructor through the builtin boundary.
+            ctx.exec().set_pending_thrown(value);
+            anyhow::bail!("attribute constructor threw an exception");
+        }
+    }
 }
 
 /// 反射 attribute 查询迁 builtin ABI v2(P1-8 批次 5)。attribute factory 是**用户写的
@@ -210,6 +224,11 @@ pub mod typed {
     #[builtin(name = "__member_attributes", reenters)]
     pub fn member_attrs(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
         member_attributes(ctx, this)
+    }
+
+    #[builtin(name = "__member_attribute", reenters)]
+    pub fn single_attribute(ctx: &VmContext, this: &Value, attribute_type: &Value) -> Result<Value, BuiltinError> {
+        member_attribute(ctx, this, attribute_type)
     }
 
     #[builtin(name = "__member_attribute_data", reenters)]

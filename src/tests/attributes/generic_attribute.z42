@@ -37,6 +37,11 @@ void Main() {
     Assert.True(t.HasAttribute(typeof(ExpectsAttribute<Payload>)));
     Assert.False(t.HasAttribute(typeof(ExpectsAttribute<int>)));
     Assert.False(t.HasAttribute(typeof(ExpectsAttribute)));
+    var selected = t.GetAttribute(typeof(ExpectsAttribute<Payload>)) as ExpectsAttribute<Payload>;
+    Assert.NotNull(selected);
+    Assert.Equal("on class", selected.Note);
+    Assert.Null(t.GetAttribute(typeof(ExpectsAttribute<int>)));
+    Assert.Null(t.GetAttribute(typeof(ExpectsAttribute)));
     AttributeArgument[]? constructorArgs = t.GetAttributesData()[0].ConstructorArguments;
     if (constructorArgs == null) { throw new InvalidOperationException("Missing generic attribute metadata"); }
     Assert.Equal("on class", constructorArgs[0].Value as string);
