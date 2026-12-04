@@ -14,11 +14,8 @@ include = ["*.z42"]
 
 [[exe]]
 name  = "probe"
-entry = "Alpha.Main"
+include = ["a.z42"]
 
 [[exe]]
 name  = "probe_nousing"
-entry = "Gamma.Main"
-
-[profile.debug.runtime]
-mode = "interp"
+include = ["c.z42"]

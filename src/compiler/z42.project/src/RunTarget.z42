@@ -2,7 +2,7 @@ namespace Z42.Project;
 
 /// 一个 test / bench / example 运行目标（三类共用；`[[test]]` / `[[bench]]` / `[[example]]`）。
 ///
-/// 测试和基准根据编译产物的入口运行；`HasEntry` / `Entry` 只用于 example。
+/// 入口由编译器从目标源码识别。
 ///
 /// `SrcCount == 0` 表示沿用约定单元的文件集（对齐 `ExeTarget` 的 `Src` 省略语义）。
 /// `Deps` 是该目标独享的 dev-dependency（三层合并中优先级最高，见 ManifestLoader / design D6）。
@@ -11,18 +11,16 @@ namespace Z42.Project;
 /// 受限自举子集写法：sealed class + 构造函数、bool HasX 替 nullable、array+count 替泛型。
 public sealed class RunTarget {
     public string    Name;
-    public bool      HasEntry;
-    public string    Entry;
     public string[]  Sources;
     public int       SrcCount;
     public DepEntry[] Deps;
     public int       DepCount;
     public bool      RunInTest;
-    public RunTarget(string name, bool harness, bool hasEntry, string entry,
+    public RunTarget(string name, bool reservedHarness, bool reservedHasEntry, string reservedEntry,
                      string[] sources, int srcCount,
                      DepEntry[] deps, int depCount, bool runInTest) {
         // 构造参数的形状也供使用已发布 SDK 编译的 xtask 调用。
-        this.Name = name; this.HasEntry = hasEntry; this.Entry = entry;
+        this.Name = name;
         this.Sources = sources; this.SrcCount = srcCount;
         this.Deps = deps; this.DepCount = depCount; this.RunInTest = runInTest;
     }

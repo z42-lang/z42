@@ -44,11 +44,6 @@ include = ["src/**/*.z42"]
 output_dir = "../artifacts/xtask"
 dist_dir   = "${output_dir}"
 
-[profile.release.runtime]
-mode = "interp"
-# 运行期的 `Z42.Project` / `Z42.Build` 来自所在 SDK（`deploy = "sdk"` ⇒ z42c 在侧车自动追加
-# `probing-paths = "${Z42_HOME}/programs/z42c"`，见上面 [dependencies]）。这里不必手写。
-
 # `z42 publish scripts/xtask.z42.toml` (--rid
 # defaults to host) reads [platform.desktop] and emits a native `./xtask` apphost that runs the
 # built xtask.zpkg directly. z42c does NOT consume this section — it's read by

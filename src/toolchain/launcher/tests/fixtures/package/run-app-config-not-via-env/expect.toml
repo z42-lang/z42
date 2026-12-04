@@ -5,4 +5,4 @@ tags = ["launcher"]
 args = ["run"]
 cwd = "app"
 exit = 0
-stdout_contains = ["APPCFG_ENV=[]", "MODE_SRC=app-config"]
+stdout_contains = ["APPCFG_ENV=[]", "GC_SRC=app-config"]

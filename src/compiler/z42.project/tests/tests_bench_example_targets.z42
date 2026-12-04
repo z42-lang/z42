@@ -24,6 +24,16 @@ void test_target_sections_default_when_absent() {
     Assert.Equal(0, m.ExampleCount);
 }
 
+[Test]
+void test_executable_entry_and_runtime_mode_rejected() {
+    string toml = "[[exe]]\nname = \"tool\"\nentry = \"Tool.Main\"\n"
+                + "[profile.release.runtime]\nmode = \"interp\"\n";
+    ProjectManifest m = ManifestLoader.ParseText(toml);
+    Assert.Equal(2, m.UnknownKeys.Length);
+    Assert.True(m.UnknownKeys[0].Contains("[[exe]]"));
+    Assert.True(m.UnknownKeys[1].Contains("Z42_MODE"));
+}
+
 // [tests] include/exclude/auto + [tests.dependencies] dev-deps。
 [Test]
 void test_tests_section_include_exclude_auto_deps() {
@@ -45,7 +55,6 @@ void test_named_target_defaults() {
     ProjectManifest m = ManifestLoader.ParseText(toml);
     Assert.Equal(1, m.TestCount);
     Assert.Equal("unit_math", m.Tests[0].Name);
-    Assert.Equal(false, m.Tests[0].HasEntry);
     Assert.Equal(0, m.Tests[0].SrcCount);
     Assert.Equal(false, m.Tests[0].RunInTest);
 }
@@ -57,7 +66,6 @@ void test_target_sources_and_rejected_runner_keys() {
     Assert.Equal(1, m.TestCount);
     Assert.Equal("perf", m.Tests[0].Name);
     Assert.Equal(2, m.UnknownKeys.Length);
-    Assert.False(m.Tests[0].HasEntry);
     Assert.Equal(2, m.Tests[0].SrcCount);
     Assert.Equal("tests/perf/*.z42", m.Tests[0].Sources[0]);
     Assert.Equal("tests/perf/_lib/*.z42", m.Tests[0].Sources[1]);
@@ -72,9 +80,8 @@ void test_bench_and_example_targets() {
     Assert.Equal("throughput", m.Benches[0].Name);
     Assert.Equal(1, m.ExampleCount);
     Assert.Equal("streaming", m.Examples[0].Name);
-    Assert.Equal("Ex.Streaming.Main", m.Examples[0].Entry);
+    Assert.Equal(1, m.UnknownKeys.Length);
     Assert.Equal(true, m.Examples[0].RunInTest);
-    Assert.Equal(true, m.Examples[0].HasEntry);
 }
 
 // per-target dev-dep：[test.dependencies] 绑定到最后一个 [[test]] 元素。

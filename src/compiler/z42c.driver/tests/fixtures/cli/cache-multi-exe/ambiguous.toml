@@ -1,0 +1,12 @@
+[project]
+name = "selection"
+
+[sources]
+include = ["*.z42"]
+
+[[exe]]
+name = "a"
+include = ["a.z42"]
+
+[[exe]]
+name = "both"

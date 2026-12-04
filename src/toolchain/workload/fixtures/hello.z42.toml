@@ -2,21 +2,10 @@
 # 平台 facade R1 smoke test 用；产物 hello.zpkg 被 host build.sh 拷进各平台 test bundle。
 
 [project]
+name = "hello"
+kind = "exe"
 version     = "0.1.0"
 description = "Embedding facade smoke fixture (single-line stdout)"
 
 [sources]
 include = ["hello.z42"]
-
-[[exe]]
-name  = "hello"
-entry = "Hello.Main"
-
-[build]
-# Cascade defaults: dist_dir = ${output_dir}/dist (== ./dist)
-
-[profile.debug.runtime]
-mode = "interp"
-
-[profile.release.runtime]
-mode = "interp"

@@ -212,7 +212,7 @@ kind = "exe"
 include = ["src/**/*.z42"]
 ```
 
-**测试不单设模板**：任何工程的 `tests/*.z42` 都会被 `z42 test` 自动发现。
+`z42 test` 默认发现 `tests/*.z42`，`z42 bench` 默认发现 `benches/*.z42`。可分别用 `[tests].auto = false` 和 `[benches].auto = false` 关闭。 [工程清单](z42-toml.md#约定自动发现)
 
 ## `z42 build [<manifest>] [options]`
 
@@ -220,8 +220,7 @@ include = ["src/**/*.z42"]
 用法行也写作 `z42c build`。
 
 目标是工作区（定位到工作区清单、给出工作区目录或清单，或带 `--workspace`）时改由 z42b
-逐成员构建，规则见[工作区](#工作区)；这时只接受 `--release` / `--workspace` / `--rid`，
-下表其余旗标属于 z42c 单工程构建。
+逐成员构建，规则见[工作区](#工作区)；工作区的并行构建选项见同一节。
 
 | 旗标 | 作用 |
 |---|---|

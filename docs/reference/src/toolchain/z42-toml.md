@@ -1,24 +1,29 @@
-# z42 工程文件规范（`<name>.z42.toml`）
+# 工程清单 z42.toml
 
-z42 使用 **`<name>.z42.toml`** 作为工程配置文件，格式为 TOML。
-一个目录下最多一个 `*.z42.toml`，支持单工程和多工程工作区两种形态。
+一个工程在根目录放一份 `z42.toml`。`z42 new hello` 创建可执行工程，`z42 new hello --lib` 创建库工程。常见布局如下，测试和基准目录按需添加。
 
-> **本文档的边界**：描述用户 manifest 字段（`[build]` / `[[exe]]` / `[dependencies]` / `[workspace]` 等）与构建编排语义。**不描述** `.zbc` / `.zpkg` 二进制格式（归 `compilation.md`）。
+```text
+hello/
+├── z42.toml
+├── src/
+│   └── Main.z42
+├── tests/
+│   └── greeting.z42
+└── benches/
+    └── formatting.z42
+```
 
----
+从工程目录或其子目录运行 `z42 build`，工具会逐层向上查找清单。每一层先选 `z42.toml`，其次选唯一的 `*.z42.toml`，最后查找 `z42.workspace.toml`。同层没有 `z42.toml` 且有多个具名工程清单时，可以直接传入要构建的清单路径。 [工程定位](cli-z42.md#工程定位)
 
-## 层次概览
-
-本文档按复杂度递进，分六个层次描述完整的 manifest 语义：
-
-| 层次 | 内容 | 场景 |
-|------|------|------|
-| L1 | 包身份 + 入口 | 最小可构建工程 |
-| L2 | 源文件配置 | 多文件工程 |
-| L3 | 构建产物配置 | 控制输出格式和目录 |
-| L4 | 运行时 Profile | debug / release 分离 |
-| L5 | 依赖管理 | 引用外部库 |
-| L6 | 工作区 | monorepo |
+| 要配置的内容 | 清单位置 |
+|---|---|
+| 包名、类型和多个可执行目标 | [包身份](#l1--包身份最小工程) |
+| 源码目录和排除规则 | [源文件配置](#l2--源文件配置) |
+| 输出目录、增量编译与打包布局 | [构建产物](#l3--构建产物配置) |
+| 应用属性和 VM 设置 | [运行时 Profile](#l4--运行时-profile) |
+| 依赖库与部署方式 | [依赖管理](#l5--依赖管理) |
+| 自动发现、显式测试与基准 | [约定与开关](#约定自动发现) |
+| 工作区成员、默认成员与构建图 | [工作区](#l6--工作区workspace) |
 
 ### 键校验：本页没列的键一律报错
 
@@ -41,7 +46,7 @@ z42 使用 **`<name>.z42.toml`** 作为工程配置文件，格式为 TOML。
 
 ## L1 — 包身份（最小工程）
 
-每个工程必须有唯一标识和产物类型。
+用 `[project]` 声明包名、版本和产物类型。
 
 ```toml
 [project]
@@ -55,15 +60,15 @@ kind    = "exe"        # exe | lib | plugin
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|------|------|
 | `name` | string | ✅ | 全小写；作为输出文件基名和依赖引用键。命名规则见下节 |
-| `version` | string | ✅ | SemVer，如 `"0.1.0"` |
-| `kind` | `"exe"` \| `"lib"` \| `"plugin"` | 单目标必填；多目标用 `[[exe]]` 时省略 | 可执行程序 / 类库 / 插件（analyzer、generator、hook 都用这个 kind，一个插件包可同时提供几类）。旧名 `"analyzer"` 已删除。写其它值 → 构建报用法错误 `unknown kind` |
+| `version` | string | 可省略 | 发布版本，例如 `"0.1.0"`。插件工程省略时取 `"0.1.0"` |
+| `kind` | string | 可省略 | `lib`（默认，类库）、`exe`（可执行程序）或 `plugin`（编译期插件） |
 | `pack` | bool | ❌ 可选 | packed / indexed 布局，见 [L3](#l3--构建产物配置) |
 | `description` / `authors` / `license` | string / string[] / string | ❌ 可选 | 纯元数据（`authors` 是字符串数组，`license` 建议写 SPDX 标识）；构建不使用 |
 
 **入口不在清单里配**：`kind = "exe"` 的入口由编译器从编译后的 module 里找 `Main`——自由函数 `Main()` 或类里的
-静态无参方法 `Main()`（优先带命名空间的 `Main`，再小写 `main`，再无命名空间的 `Main` / `main`）；实例方法不算。
-找不到或不止一个都是**编译期报错**。`[project]` 里写 `entry` 是清单错误；
-同一工程要多个入口，用下文的 `[[exe]]`（那里的 `entry` 必填，用来在共享的源里挑 Main）。
+静态无参方法 `Main()`（优先限定名 `.Main`，其次为裸 `Main`、限定名 `.main`、裸 `main`）；实例方法不算。
+缺少入口或同优先级有多个候选都会在编译时报错。`[project]` 里写 `entry` 是清单错误；
+同一工程有多个入口时，用下文的 `[[exe]].include` 为各目标选取含入口的源文件。
 
 ### 包名命名规则
 
@@ -83,50 +88,9 @@ version = "0.1.0"
 - **`.` 表示层级**，通常是"组织.功能"（`z42.io` / `acme.payments` / `unity.physics`）。
 - **`-` 只在单段名内部用**（`my-utils` / `hello-world`），不要拿它当层级分隔符。
 - **不用 `_`**，不用大写字母。
-- **stdlib 命名族**是 `z42.<topic>`（`z42.core` / `z42.io` / `z42.numerics` / `z42.harness` …）。
-  `z42.*` 是官方保留前缀——它们随工具链分发、**始终可用**，`[dependencies]` 里
-  **只写第三方包**（Rust-std 模型），也不要给自己的包起 `z42.` 开头的名字。
-  声明 `z42.*` 是冗余；其中「同 workspace 成员」这条子集会被 **WS032** 逐条提示（见
-  [L6.2](#l62-顶层结构)），其余静默无害。
+- SDK 自带的标准库使用 `z42.core`、`z42.io` 等包名，工程可以直接使用其中的类型。第三方依赖和 SDK 编译器库的声明方式见[依赖管理](#l5--依赖管理)。
 
-- **第三方包必须声明**，漏写会在编译期报 [`E0497`](../appendix/error-codes.md)，
-  消息里直接给出要加的那一行。判据是**类型的归属包**，不是 `using` 的命名空间。
-
-> **包名不受[命名约定](../conventions/naming.md)的 PascalCase 规则约束。** 包名出现在
-> 命令行、TOML、文件系统路径里，按发布层世界的公约（npm / Cargo / pip 都小写）；命名空间
-> 出现在源代码里，按代码层世界的公约（C# / Java 的 PascalCase）。两套规则各管一层。
-
-| 维度 | 包名 | 命名空间 |
-|------|------|---------|
-| 出现位置 | manifest、CLI、文件系统目录 | 源码 `namespace` / `using` |
-| 作用 | 分发 / 依赖管理（构建系统的"地址"）| 类型查找 / 符号路径（编译期的"路径"）|
-| 形态 | `z42.collections`、`my-utils` | `Std.Collections`、`Demo.Web.Api` |
-| 对照 | npm `@org/lib`、Cargo `tokio`、Maven `com.acme:lib` | C# / Java namespace |
-
-**`name` 与命名空间的关系：**
-
-`name` 是包的文件标识符，与命名空间**无关**。命名空间完全由源文件中的 `namespace xxx;` 声明决定，编译器在构建时从源文件中收集并写入 zpkg 的 `namespaces` 字段。`[dependencies]` 中填写的是包名（用于找文件），`using` 语句中填写的是命名空间（由源文件决定），两者无需一致。包 `z42.collections` 里装的是 `namespace Std.Collections`——名字**刻意**不一样，一个说"谁拥有"，另一个说"代码住哪儿"。
-
-**一个 zpkg 可包含多个命名空间（C# 风格）：**
-
-一个 zpkg 不限定只含单一命名空间。像 C# 程序集一样，一个 lib 包内不同 `.z42` 源文件可以属于不同命名空间，所有命名空间都会被收集到 zpkg 的 `namespaces` 字段中。
-
-```
-# 包 my-sdk 的源文件结构：
-my-sdk/src/
-  Client.z42       → namespace Company.Sdk;
-  ClientBuilder.z42 → namespace Company.Sdk;
-  Internal.z42     → namespace Company.Sdk.Internal;
-  Testing.z42      → namespace Company.Sdk.Testing;
-
-# 构建产物：
-dist/my-sdk.zpkg  namespaces = ["Company.Sdk", "Company.Sdk.Internal", "Company.Sdk.Testing"]
-```
-
-命名空间解析规则：
-- 编译器的依赖加载：读 zpkg 的 `namespaces` 列表，所有列出的命名空间均可见（无需在 `[dependencies]` 中逐一声明）
-- VM 的 lazy loader：通过 `namespaces.iter().any(|n| n == requested_ns)` 判断 zpkg 是否提供某命名空间
-- 同一命名空间不允许被两个不同 zpkg 同时提供（`AmbiguousNamespaceError`）
+`[dependencies]` 引用包名，源文件的 `using` 引用命名空间。一个包可以包含多个命名空间。例如 `z42.collections` 提供 `Std.Collections`。 [命名约定](../conventions/naming.md)
 
 **各 `kind` 的产物：**
 
@@ -140,52 +104,23 @@ packed / indexed 两种布局由 `pack` 决定，见 [L3 — 构建产物配置]
 
 **多可执行目标（`[[exe]]`）：**
 
-当一个工程需要产出多个可执行文件时，用 `[[exe]]` 数组表代替 `[project] kind = "exe"`：
+同一个工程可以从一组共享源码生成多个可执行包。每个 `[[exe]]` 的 `name` 决定产物名，`include` 从工程的 `[sources]` 中选出参与入口识别的文件。所有目标共享编译好的代码和依赖。省略 `include` 时在全部源码中查找。如果未找到入口或有多个同优先级候选，构建会指明出错的目标。
 
 ```toml
 [project]
+name = "tools"
 version = "0.1.0"
-# kind 省略 — 由 [[exe]] 推断
-
-[sources]
-include = ["src/**/*.z42"]   # 所有 exe 默认共享
 
 [[exe]]
-name  = "hello"              # 产物：dist/hello.zpkg
-entry = "Hello.main"
+name = "greet"
+include = ["src/greet.z42"]
 
 [[exe]]
-name  = "tool"               # 产物：dist/tool.zpkg
-entry = "Tool.main"
-include = ["src/tool/**/*.z42"] # 可选：覆盖共享 [sources]
+name = "farewell"
+include = ["src/farewell.z42"]
 ```
 
-| 字段 | 类型 | 必填 | 说明 |
-|------|------|------|------|
-| `name` | string | ✅ | exe 名，同时作为产物文件基名 |
-| `entry` | string | ✅ | 完全限定入口函数——各 exe 共享源，靠它挑各自的 Main |
-| `include` | string[] | ❌ | 独立 glob，覆盖 `[sources]`；省略则继承 `[sources]` |
-
-```bash
-z42c build               # 构建所有 [[exe]]
-z42c build --exe hello   # 只构建名为 hello 的目标
-```
-
-> `[[exe]]` 与 `[project] kind = "exe"` 不能共存，二选一。
-
-**两种编译模式（职责分离）：**
-
-```bash
-# 项目模式 — 读取 <name>.z42.toml，用于正式构建和交付
-z42c build                      # 自动发现 *.z42.toml，profile.debug
-z42c build --release            # profile.release
-z42c build hello.z42.toml       # 显式指定工程文件
-
-# 单文件模式 — 不读取任何 .z42.toml，用于快速编译和调试
-z42c hello.z42                  # 编译单文件，默认 --emit ir
-z42c hello.z42 --emit zbc       # 指定产物格式
-z42c hello.z42 --dump-ast       # 调试：查看 AST
-```
+`z42 build` 构建所有目标，`z42 run --bin greet` 选择要执行的目标。运行单个源文件可用 `z42 run hello.z42`。 [运行命令](cli-z42.md)
 
 ---
 
@@ -211,7 +146,7 @@ exclude = ["src/**/*_test.z42"]      # 排除测试文件
 | `include` | string[] | `["src/**/*.z42"]` | glob 模式列表 |
 | `exclude` | string[] | `[]` | 排除模式；优先于 include |
 
-**Glob 语法（基于 `Microsoft.Extensions.FileSystemGlobbing.Matcher`）：**
+**常用 glob 模式**
 
 | 模式 | 含义 |
 |------|------|
@@ -221,28 +156,7 @@ exclude = ["src/**/*_test.z42"]      # 排除测试文件
 | `src/**/foo.z42` | 子树中所有名为 `foo.z42` 的文件 |
 | `src/lib/*.z42` | `src/lib/` 下单层匹配 |
 
-**常见用法示例：**
-
-```toml
-# A) 默认 — 整个 src/ 树
-[sources]
-include = ["src/**/*.z42"]
-
-# B) 多目录合并
-[sources]
-include = ["src/**/*.z42", "vendor/included/**/*.z42"]
-
-# C) include + exclude 组合（exclude 优先）
-[sources]
-include = ["src/**/*.z42"]
-exclude = ["src/internal/**", "src/**/_*.z42"]
-
-# D) per-target 覆盖（[[exe]] 内的 include 字段独立 glob，无视顶层 [sources]）
-[[exe]]
-name  = "tool"
-entry = "Tool.Main"
-include = ["src/tool/**/*.z42"]   # 仅这些文件参与 tool 编译
-```
+要编译其他目录，把它们加入同一个 `include` 数组，例如 `["src/**/*.z42", "shared/**/*.z42"]`。路径相对当前清单目录。
 
 **不支持的语法**：
 
@@ -254,17 +168,7 @@ include = ["src/tool/**/*.z42"]   # 仅这些文件参与 tool 编译
 不含 `**` 的模式按**任意深度的路径后缀**匹配：`_skip.z42`、`tests/_skip/*` 出现在哪一层都算；
 段边界严格——`**/a.z42` 不会误中 `ba.z42`。`dist/`、`.cache/` 下的文件总是被排除。
 
-**默认 exclude 为空**：构建按 `include` 命中即编译。若需排除测试 / examples / 缓存目录，按需显式声明（项目级 `exclude` 字段）。
-
-**目录布局约定（无 `[sources]` 时的默认行为）：**
-
-```
-my-app/
-├── z42.toml
-└── src/
-    ├── main.z42      ← exe 默认入口文件
-    └── lib.z42       ← lib 默认根文件
-```
+省略 `[sources]` 时，编译器递归选取 `src/` 下的 `.z42` 文件。文件可自行命名，可执行工程从源码中的入口函数启动。
 
 ---
 
@@ -297,9 +201,7 @@ incremental = true     # 启用增量编译，默认 true
 | `dist_dir` | string? | 未配 `output_dir` 时 **`<清单目录>/dist`**；配了则 `${output_dir}/dist` | `${output_dir}/dist` | 最终分发产物（`.zpkg` + `.zsym`）。 |
 | `generated_dir` | string? | `${output_dir}/generated`（显式 `""` = 不落盘） | 同左 | generator 生成的源码。 |
 | `incremental` | bool | `true` | `true` | 基于 source hash 跳过未改动文件。CLI `--no-incremental` 是一次性覆盖，**永远压过本键**；两者任一为「关」即关。 |
-| ~~`hooks`~~ | — | — | — | **已删除**（unify-plugin-packages 1b）：hook 改为插件，经 [`[plugins]`](#plugins--加载进工具链进程运行不链入产物) 引用（零依赖 hook 直接写免清单条目 `"x.hooks" = { path = "hooks/hook.z42" }` 或 `{ path = "hooks/" }`；要依赖/版本控制写插件工程 `"x.hooks" = { path = "hooks" }` + `kind = "plugin"` 清单）。写了旧键按未知键报错。 |
-
-发布目录不在 `[build]`：它是 `[platform.desktop].publish_dir`（见下文 publish 一节），默认 `${output_dir}/publish`。
+发布目录不在 `[build]`：它是 `[platform.desktop].publish_dir`，可由 `z42 publish --output` 覆盖。
 
 **模板变量（`${...}`）**：
 
@@ -311,30 +213,7 @@ incremental = true     # 启用增量编译，默认 true
 | `${profile}` | 当前 build profile（`debug` / `release`） |
 | `${output_dir}` | 经展开后的 `output_dir` 绝对路径 |
 
-**三字段级联示例：**
-
-```toml
-# A) 全部不设 → 全部默认
-[build]
-# output_dir = ${workspace_dir}/artifacts/${profile}；cache = ${output_dir}/.cache；dist = ./dist（见 z42.project BuildLayout）
-
-# B) 只设顶层 → cache / dist 跟随
-[build]
-output_dir = "/build/myproj"
-# → cache = /build/myproj/.cache; dist = /build/myproj/dist
-
-# C) 单独把 cache 放 RAM disk
-[build]
-output_dir = "/build/myproj"
-cache_dir  = "/dev/shm/myproj-cache"
-# → dist 仍然 = /build/myproj/dist；cache 解耦
-
-# D) 三字段都显式 → 三者独立
-[build]
-output_dir = "/a"
-cache_dir  = "/b"
-dist_dir   = "/c"
-```
+例如，只写 `[build] output_dir = "out"`，缓存和分发产物会分别落在 `out/.cache/` 和 `out/dist/`。
 
 **workspace 成员继承规则**（对所有构建方式一致）：成员清单的 `[build]` **既没配
 `output_dir` 也没配 `dist_dir`** ⇒ 整套走上表「workspace 成员」一列 —— 无论是 `z42c build --workspace`、
@@ -346,13 +225,7 @@ dist_dir   = "/c"
 「成员」的判定：从清单目录向上找**最近**的 `z42.workspace.toml`，其 `members`（缺省 `["*"]`）命中该目录
 相对 workspace 根的路径、且 `exclude` 不命中。最近的那个 workspace 不收它 ⇒ 按单工程处理（不越级）。
 
-**`z42c build` / `z42c publish` 行为**：
-
-| 命令 | lib | exe |
-|------|-----|-----|
-| `z42c build` | 编译到 `dist_dir`，**不**复制到 `publish_dir` | 编译到 `dist_dir`，自动复制产物 + 非 stdlib 依赖到 `publish_dir` |
-| `z42c build --no-publish` | 同上（不复制） | 只编译到 `dist_dir`，跳过 publish 步骤 |
-| `z42c publish` | 编译 + 复制产物到 `publish_dir` | 编译 + 复制产物 + 非 stdlib 依赖到 `publish_dir` |
+`z42 build` 把编译产物写入 `dist_dir`。要生成可部署的桌面启动器，设置 `[platform.desktop] apphost = true`，然后运行 `z42 publish --rid <rid>`。 [发布命令](cli-z42.md)
 
 **`pack`（packed / indexed 布局）**：`[project].pack` 显式值优先；未写时按 profile 取默认——
 `debug` → `false`（indexed），`release` → `true`（packed）。`pack` 只能写在 `[project]`。
@@ -372,118 +245,20 @@ dist_dir   = "/c"
 > indexed 的散装 `<rel>.zbc` 会在成员之间按同名相对路径互相覆盖。所以这种构建下成员**总是** packed
 > （debug 也一样）；成员显式写了 `pack = false` 则报错。per-member 布局（不带 `--output-dir`）不受影响。
 
-**增量编译工作方式：**
+**增量编译**默认启用。连续构建同一工程时可以复用缓存。用 `z42 build --no-incremental` 强制本次全量编译，或在 `[build]` 设置 `incremental = false`。工作区构建同样支持这个开关。
 
-判定与组装 SoT = **cache**（`<cache>/<rel>.zbc` fullMode + 同名 `.meta`），不再读上次 zpkg
-MODS。粒度是**文件级**：只重编「变化文件 + 包内传递依赖方」，其余文件的 IrModule 从
-cache zbc 读回（ZbcReader）。其关键特性是**无跨代元数据合并**
-——TSIG/符号每次由当前源 AST 全包重算（每文件 TSIG 天然全包耦合：自由函数兄弟泄漏 +
-全包 AST 依赖），zbc 来自 hash 校验一致的 cache，两来源不一致的根因被结构性消除。
-
-```
-z42c build <toml> [--release] [--no-incremental]      （单工程模式；workspace/flat 不走）
-  ├─ IncrementalBuild.ProbeFiles（z42c.pipeline）
-  │    ├─ 种子：源 hash != meta / 条目缺失·版本 pin 不符 / 包级源清单不一致（增删文件→全量）
-  │    └─ 全命中 ∧ dist zpkg 在盘 → 完全跳过（preserved；exe 仍复制非 stdlib 依赖）
-  ├─ IrDump.ParseAll（全包 parse，恒做——TSIG/符号全包耦合）
-  ├─ IncrementalBuild.Close：token 保守边闭包（文件 i 标识符 token ∩ 文件 j 包内定义名
-  │    （类型+自由函数+成员名）→ 边 i→j；j fresh → i fresh；边每次从当前源重算）
-  ├─ cached 读回：ZbcReader.Read(cache zbc) + meta 残留回填（块 label 原文改名（含终结符/
-  │    异常表引用）、模块池原序——wire 不携带的 writer 残留，见 D5a）；失败→降级 fresh
-  ├─ IrDump.BuildPackageCus：仅失效子集跑 typecheck/codegen；TSIG 全包重算
-  ├─ fresh 落 cache（zbc + meta）+ 包级源清单
-  └─ BuildPackedD(全部 IrModule 同构组装) → dist/<name>.zpkg（任一变更即整包重写）
-```
-
-**编译日志输出**：`cached: N/M files`（stderr）；全命中时 `no changes; preserved -> <zpkg>`。
-`--no-incremental` 强制全量。**硬验收 = 暴力对账器 `xtask test compiler incremental`**：语料逐文件
-touch，断言增量产物与全量产物**逐字节相等** + D8 计时（增量 vs 全量墙钟）。
-
-**cache 条目格式**：`<rel>.zbc`（fullMode，与 `--emit-zbc` 同一 `ZbcWriter.Write` 产出）+
-`<rel>.meta`（z42c 内部行式文本，带 metaVersion/**z42c-fp 编译器语义指纹**/zbc/zpkg 四重版本
-pin：源 hash、ns、usedDepNs、模块池原序（hex）、每函数块 label 表（hex）——后两者是 zbc wire
-不携带、但参与 STRS 字节的 writer 残留）+ 包级 `package.meta`（上次源清单 + **`deps` 依赖身份**：编译扫描到的
-全部依赖 zpkg 的 BLID/内容哈希，任一变化 ⇒ 整包全量；依赖重编但输出不变时 BLID 不变 ⇒ 下游照常命中）。任何 pin 不符/损坏
-→ 条目作废按 fresh 处理（宁 fresh 不误命中）。`z42c-fp`（`CacheStore.CompilerFingerprint`）堵住
-「源没变 + 格式没 bump 但编译器 codegen/优化/typecheck 变了」的误命中漏洞（bump 纪律见格式 bump 清单）。cache 可整目录删除。
-indexed 模式（stripped zbc = `<dist>/<rel>.zbc`）自举重写未实现，见
-self-hosting.md Deferred。
-
-**调试**：`Z42_INCR_DEBUG=1` 打印失效种子原因（no-entry / hash-diff / src-list）与传播链
-（`A invalidated-by B`）。
-
-### incremental-future-tsig-level-invalidation
-
-- **触发原因**：失效边取保守粒度（token ∩ 定义名；被引用文件任何变化即失效引用方），
-  过近似只多编不错编；「B 的导出签名（TSIG）不变则不失效 A」的细化需 TSIG 结构化 diff
-- **前置依赖**：per-file TSIG 规范化比较（剥全包自由函数泄漏段）
-- **触发条件**：实测大包增量命中率低 / 对账器计时显示闭包过宽成为主要成本
-- **当前 workaround**：无需——保守边正确性优先
-
-### workspace 增量
-
-workspace 成员（`--workspace`，per-member 与 flat 两种布局）与单工程一样 probe cache；`--no-incremental` 透传到每个成员。
-正确性由三道键保证：编译器身份（加载包的内容身份与格式版本）、依赖身份
-（`package.meta` 的 `deps` 行）、源哈希。自举不动点 gen2 与 CI 两代自举显式 `--no-incremental`。
-
-**成员可见性是封闭的**：编译第 i 个成员时，拓扑序排在它之后的成员（它们的 dist 与 `Z42_LIBS` 里的同名副本）一律不可见，
-依赖身份口径相同。否则后序成员上一轮的旧产物会参与编译（依赖索引会因同名方法出现歧义键），构建结果随可见性漂移，
-依赖身份也会让前序成员每轮白编一次。
-
-实测（stdlib 25 包，release）：全量 12.4s；无改动 0.6s；z42.core 只改注释 1.3s（24/25 命中）；拓扑序第 5 的 z42.text
-改实现 10.5s；靠后的 z42.yaml 改实现 7.2s。各场景增量产物与全量逐字节一致；`xtask test compiler incremental` 含 stdlib 整体读回对账。
-
-**目录结构（含产物，单工程默认）：**
-
-```
-my-app/
-├── z42.toml
-├── src/
-│   └── main.z42
-└── artifacts/
-    └── debug/              ← output_dir（默认 artifacts/${profile}）
-        ├── dist/           ← dist_dir（默认 ${output_dir}/dist；加入 .gitignore）
-        │   └── my-app.zpkg ← indexed 或 packed，取决于 pack 设置
-        ├── .cache/         ← cache_dir（默认 ${output_dir}/.cache；加入 .gitignore）
-        │   └── src/main.zbc ← 仅 pack=false 时生成
-        └── publish/        ← publish_dir（exe 时 z42c build 自动填充）
-            └── my-app.zpkg
-```
-
----
-
-## 跨包类型签名：从 TYPE/SIGS/IMPL 重建
-
-> zpkg 的类型元数据只有一份**运行时段**（`TYPE` ClassDesc + `SIGS` FuncSig + `IMPL`），VM 执行、反射、
-> z42c 跨包解析都读它。`DepScan` 跨包解析走 `TsigReconcile.Rebuild`（从 TYPE/SIGS/IMPL 重建
-> ExportedModuleZ），它是跨包类型签名的**唯一来源**；zpkg 不再有独立的 TSIG / EXPT 段。
-
-**机制**（`src/compiler/z42.package/src/TsigReconcile.z42`）：`Rebuild(z, world)` 从 TYPE/SIGS/IMPL
-重建 ExportedModuleZ；`world` = 全部相关 zpkg（跨包 base 链：imported 祖先字段/方法从 dep 包 TYPE/SIGS 取）。
-
-**Rebuild 的口径**（镜像 `ExportedTypeExtractor`）：
-
-- **类**：TYPE 每条（跳 interface bit4 / delegate bit6 / enum bit5 / 隐式根 `Std.Object`）→ 裸名
-  （剥 ns + 尾部 arity-mangle `$N`）；base 链 topmost-first 展平字段；方法 = Object 四方法（非
-  struct）+ 链实例方法合并（override 替换祖先位、`IsVirtual:=false`）+ 本类 static append。
-  祖先 SIGS 用 **world 全包 (pkg, mod) 精确定位**（非 ns 首中——同 ns 多模块会错配）。
-- **enum**：恒 = 内建 `GCHandleType{Weak,Strong}`（本地 enum 不进跨包签名）。
-- **自由函数**：全包 SIGS 中 ns 剥离后**不含 `.`** 的条目（类方法为 `<Class$N>.<m>`——用 `_stripNs`
-  保 `.` 判别，勿用剥 `$N` 的 `_bare` 否则 `Foo$1.Bar` 误判为自由函数）；排除 `__static_init__` /
-  `__lambda` / `__local_` / `[Native]`。
-
-**IMPL 段**：跨包 `impl Trait for Type` 关联，`Rebuild` 经 `ReadImplInto` 读进 `Impls`——跨包 impl 方法传播 / 反射靠它。`Rebuild` 是编译热路径，每次跨包编译都经它。
+对于使用默认目录的独立工程，`z42 build` 将包写到 `dist/<name>.zpkg`，调试缓存写到 `artifacts/debug/.cache/`。工作区成员使用后文的[集中产物目录](#l65-workspacebuild-集中产物)。
 
 ---
 
 ## L4 — 运行时 Profile
 
-`z42c build` 用 `debug` profile，`z42c build --release` 用 `release` profile。`[profile.<n>]` 本身
+`z42c build` 用 `debug` profile，`z42c build --release` 用 `release` profile。解释器或 JIT 由宿主选择，工程清单中的 `mode` 会报错。单次运行使用 `z42 run --mode interp` 或 `z42 run --mode jit`，也可在启动进程时设置 `Z42_MODE`。`[profile.<n>]` 本身
 **不接受任何直接写的键**，内容只能放进两个子表：
 
 ```toml
-[profile.release.runtime]      # 运行时旋钮 → 烤进 dist/<name>.runtimeconfig.toml 的 [runtime]
-mode = "interp"
+[profile.release.runtime]
+gc-mode = "generational"
 
 [profile.debug.properties]     # 应用自定义配置 → 侧车 [properties]，逐 key 浅覆盖顶层 [properties]
 api-endpoint = "http://localhost:8080"
@@ -534,9 +309,7 @@ kind    = "exe"
 判据是**扩展名**（`.zpkg`），不是「这个路径上有没有文件」—— 否则把路径写错会被静默当成工程
 引用，然后报一句「那里没有工程清单」，一条指向错误方向的诊断。
 
-> **「工程目录」的判据与 `z42c build <dir>` 完全一致**（同一个 `ManifestLocator.FindIn`）：
-> 先认裸 `z42.toml`，再认唯一一份 `*.z42.toml`，多份则报歧义并列出候选。
-> 所以 `z42 new` 造出来的工程（它写的是**裸 `z42.toml`**）可以直接当 path 依赖。
+依赖目录按清单定位规则选取 `z42.toml` 或唯一的具名工程清单。`path` 相对于声明依赖的工程清单。
 
 #### SDK 库：按名声明即可引用编译器域的库
 
@@ -620,132 +393,19 @@ kind    = "exe"
 > 「运行期够不够得着」：那需要把 VM 的 probing-paths 展开规则（相对 entry、通配符、去重）
 > 在构建侧重做一遍，两份规则必然漂移。
 
-**设计原则：命名空间与包名解耦**
+不属于标准库的包不能声明 `Std` 或 `Std.*` 命名空间，否则构建报 `E0605`。引用未声明的第三方包时报 `E0497`。 [错误码](../appendix/error-codes.md)
 
-`[dependencies]` 中填写的是 **zpkg 的 `[project] name` 字段**，而非命名空间名称。编译器在 libs/ 搜索路径中找到对应 zpkg 后，读取其 `namespaces` 字段，将导出的命名空间注册为可用。
-
-```
-[dependencies] "my-http" = "*"
-  → 编译器在 libs/ 找 name="my-http" 的 .zpkg
-  → 读该 zpkg 的 namespaces: ["Http", "Http.Client"]
-  → 源码中 using Http; / using Http.Client; 均可解析
-```
-
-这意味着 `using` 语句中的命名空间名称与 `[dependencies]` 中的包名**无需一致**，由 zpkg 自身的 manifest 决定。
-
-**stdlib 自动可用，永不声明（Rust-std 模型）：**
-
-标准库（`Std.*` 命名空间 / `z42.*` 包）跟工具链一起分发，**始终可用，无需在任何 manifest section 声明**——就像 Rust 从不在 `Cargo.toml` 写 `std`，`use std::...` 直接可用。机制：编译器对 `meta.Name` 以 `z42.` 开头的包**无条件可见**（`ScanLibsForNamespaces` / `BuildDepIndex` 的 isStdlib 旁路），与是否声明无关；版本跟工具链走。
-
-由此确立的约定：
-
-- **`[dependencies]` / `[tests.dependencies]` / `[benches.dependencies]` 只用于第三方依赖。** stdlib（`z42.*`）出现在其中纯属冗余。
-- **声明 `z42.*` 静默冗余**；唯一有执行的子集：成员清单按名声明**同 workspace 成员**（无 `path` /
-  `deploy` 键）→ workspace 构建（`z42c build --workspace` / z42b 工作区动词）按 **WS032** 逐条提示、
-  构建照常。SDK 库（`z42.project` / `z42.build` / `z42c.*`）在普通工程里**仍须按名声明**——那是
-  可见性种子，不是冗余。
-- **第三方包漏写会报 [`E0497`](../appendix/error-codes.md)**（编译期）——这是本节约定里
-  真正有执行的那一半。
-- **`Std.*` 命名空间保留（E0605，硬错误）**：非 `z42.*` 包在源码声明 `namespace Std.*`（或裸 `Std`）→ **编译错误**。`Std` / `Std.*` 专属官方 stdlib（同 Rust 保留 `std`/`core`/`alloc`），保证程序里任何 `Std.*` 一定解析到官方、自动可用的 stdlib，永不被第三方 shadow。（消费一个已构建的、占用 `Std.*` 的第三方 zpkg 时另有 W0603 warning 作软网。）
-
-**有 `[dependencies]` vs 无 `[dependencies]`：**
-
-| 情况 | 编译器行为 |
-|------|-----------|
-| 有 `[dependencies]` | 只扫描声明的包，libs/ 中其他 zpkg 不参与 `using` 解析 |
-| 无 `[dependencies]`（脚本/单文件模式）| 自动扫描 libs/ 全部 zpkg 和 Z42_PATH 全部 zbc |
-
-**依赖解析后的编译器行为：**
-
-- TypeChecker：可见依赖库导出的类型和函数签名
-- IR Codegen：生成跨库调用的 `call` 指令（含模块引用）
-- 输出 zpkg 的 `dependencies` 字段：记录编译期实际解析到的文件名和命名空间（不是 `[dependencies]` 的原样复制）
-
-**版本管理：** 目前不做 semver 比较，也不生成 lockfile。用户通过控制 libs/ 中实际存放的文件版本来锁定依赖。
-
-**完整示例（含依赖）：**
-
-```toml
-[project]
-name    = "hello"
-version = "0.1.0"
-kind    = "exe"
-
-[sources]
-include = ["src/**/*.z42"]
-
-[build]
-# Cascade defaults — dist = ./dist, cache = ./artifacts/<profile>/.cache.
-# Override only when needed:
-#   dist_dir = "/build/hello"
-#   cache_dir = "/dev/shm/hello-cache"
-
-[dependencies]
-"my-utils" = "*"
-
-[profile.release.runtime]
-mode = "interp"
-```
+当前依赖版本不进行 SemVer 比较，也不生成锁文件。需要固定版本时，可以指定已构建的 `.zpkg` 或固定源码依赖的版本。
 
 ### 依赖必须无环（No Circular Dependencies）
 
-**硬规则**：z42 包之间的依赖关系**必须形成有向无环图（DAG）**。任何包不得直接或间接依赖自身。该约束在所有依赖层级一致生效，没有运行时延迟 import 等后门。
-
-**适用范围与强制状态**：
-
-| 层级 | 约束 | 当前强制 |
-|------|------|----------|
-| zpkg `[dependencies]` 之间 | A 依赖 B → B 不得（直接或传递）依赖 A | 🔄 编译期解析时检测（错误码待 RFC，建议 `E0610 CircularPackageDependency`） |
-| Workspace member 之间 | 同上，DFS 三色检测 | ✅ `WS006 CircularDependency`（见 [error-codes.md](../appendix/error-codes.md)） |
-| stdlib 包之间 | 同上，且 `z42.core` 在所有库之下 | ✅ 约定（无固定层级，只要求无环） |
-
-**为什么禁止循环依赖**：
-
-1. **构建顺序确定**：DAG 给出唯一拓扑序，编译器、增量构建、链接器能并行/缓存；环会要求"同时编译两个包"或人工切环
-2. **初始化语义清晰**：循环依赖会把"模块初始化顺序"暴露成运行时竞态；DAG 保证下层先初始化
-3. **工具链可推理**：类型解析、增量编译、IDE 跳转、文档生成在 DAG 下都是良定义问题
-4. **大型工程已被验证**：Rust crate、Go module、.NET assembly、Java JPMS module、Swift module 一律强制 DAG —— z42 沿用同一边界
-
-**破环手法（推荐）**：
-
-当两个包"看起来"必须互引时，几乎总能用以下手法之一拆开：
-
-- **下沉公共抽象**：把双方共享的接口/协议下沉到更底层的包，双方都依赖它（典型：`z42.core` 沉淀 `IComparable` / `IEquatable` / `IComparer`，让 `z42.collections` 的 `Sort` 与 `z42.core` 的 `List` 都能用）
-- **接口反转**：抽象在下层定义，实现在上层；下层无需感知具体实现（Rust trait 跨 crate 实现、Go "接口归消费者所有" 都是这个套路）
-- **跨包扩展**（cross-zpkg `impl Trait for Type`，L3-Impl2 已支持）：在外部包给已有类型挂方法，不必把方法塞回类型所在包
-- **再导出（re-export）**：用户使用路径扁平化，但物理依赖图保持 DAG（参考 Rust `pub use`、.NET `[TypeForwardedTo]`）
-- **拆 domain 后合或分**：发现 A、B 互相依赖，往往说明它们是同一概念被错拆（→ 合并），或可以抽出共享部分 C 让 A → C ← B
-
-**禁止手法（反模式）**：
-
-- ❌ 运行时延迟 import / 函数体内 import（Python 风格） —— z42 不提供此后门
-- ❌ "源码引用"打洞（Haskell `{-# SOURCE #-}` 风格） —— z42 不引入此机制
-- ❌ 新旧 zpkg 共存 + 灰度迁移以"绕开"循环 —— pre-1.0 不留兼容
-
-**编译器报错要求**（待实现时遵守）：
-
-- 在依赖闭包解析阶段构建依赖图，发现环立即终止，**不进入 TypeChecker**
-- 错误信息**必须列出完整环路**（如 `A → B → C → A`），并标注每条边来自哪个包的 `[dependencies]` 字段
-- 同一构建中存在多条独立环 → 各报一次，不合并
-
-> **同包内不受此规则约束**：单个 zpkg 内部的文件 / 类型 / 函数互相引用是允许的（同 Rust crate 内 module、Java 同 package、Swift 同 module）。本规则的最小切割单位是 **zpkg（分发单元）**。
+包之间的依赖必须无环。源码路径依赖出现循环时，构建会报告 `circular path dependency` 和清单路径。工作区成员依赖出现循环时，会在编译前报告 `circular member dependency`。可以把双方共用的类型提到第三个库，或把紧密关联的源码放回同一包。
 
 ---
 
 ## L5b — 测试 / Bench / Example 目标配置
 
-> 设计参照 Cargo target 模型（`[[test]]`/`[[bench]]`/`[[example]]`
-> + auto-discovery），按 z42 自举子集精简。
-
-声明 test / bench / **example** 运行目标的位置、执行方式、共享依赖、产物布局。设计原则：**约定优先
-（glob 批量发现）+ 显式覆盖（`[[target]]` 具名）+ dev-deps 隔离**。三类目标结构同构，共用模型
-（`RunTarget` / `TargetSection`，见 `src/compiler/z42.project/`）。
-
-### 两层模型（批量 vs 逐个）
-
-- **段配置**（`[tests]`/`[benches]`/`[examples]`）= 约定扫描：一条 `include` glob 把匹配到的每个
-  文件/目录变成一个**自动具名**目标（名从路径推导），零配置即批量覆盖。
-- **显式目标**（`[[test]]`/`[[bench]]`/`[[example]]`）用于指定目标名、文件集或目标独享的依赖。同名时显式声明优先。
+`[tests]`、`[benches]`、`[examples]` 设置一类目标的发现规则和共享依赖。用 `[[test]]`、`[[bench]]` 或 `[[example]]` 声明单个目标的名字、源码和专用依赖。同类目标同名时采用显式声明。
 
 ### 测试与基准的执行方式
 
@@ -754,11 +414,9 @@ mode = "interp"
 | 带 `[Test]` 或 `[Benchmark]` 的方法 | 运行器通过反射发现并运行用例。断言失败时返回非零退出码。 |
 | 有唯一可用的 `Main` 或 `main` | 启动子进程执行编译器选出的入口，保留程序退出码。 |
 
-同一个目标同时包含反射用例和程序入口，或包含多个同优先级入口时，编译会报错。可以将它们分为独立目标，并用各自的 `include` 选择源码。
+如果目标既有标注用例又有 `Main`，`z42 test` 和 `z42 bench` 运行标注用例。这样同一份基准源码也能保留单独分析性能时使用的 `Main`。只有没有标注用例时才选择程序入口，此时同优先级有多个入口会报错。
 
-> **golden（`expected_output.txt` stdout 比对）不进本模型**——它由 `src/tests/**` 的独立约定
-> harness（`scripts/src/test/e2e/goldens.z42`）承载，与清单目标正交并存。清单目标一律 exit-code 语义。
-> example 按可执行程序编译，可用 `[[example]].entry` 指定入口。
+示例也按可执行程序编译，从所选源码自动识别入口。
 
 ### 约定（自动发现）
 
@@ -797,36 +455,18 @@ auto = false
 auto = false
 ```
 
-共享配置 + dev-deps 隔离（Cargo `[dev-dependencies]` 等价物）。**段名一律复数**——与单数
-`[[test]]`/`[[bench]]`/`[[example]]` array-of-tables key 区分开（同名 key 既是 table 又是 AoT 是
-非法 TOML）。
+要在默认文件目标之外增加多文件目录，可以这样写。`exclude` 作用于自动发现的目标，显式目标仍使用自己的 `include`。
 
 ```toml
 [tests]
-# 字段全可省 → 走约定：tests/*.z42（**一文件一单元**，仅此一条）
-# include = ["tests/*.z42"]
-# exclude = ["tests/_skip/*"]
-# auto    = true          # false → 关闭约定扫描，只认 [[test]]
-#
-# **目录单元必须显式配**，约定不认领它：
-#   include = ["tests/*.z42", "tests/secp256k1/**/*.z42"]   # → 单元名 `secp256k1`，整目录一起编
-# 为什么不默认扫 `tests/*/source.z42`：本仓 `<lib>/tests/` 下同时住着反射 [Test] 用例和 VM
-# golden 用例（`main()` + `expected_output.txt`），**两者都长成 `<name>/source.z42`，glob 分不开**
-# （要分得靠扫目录里有没有 `[Test]` 标注，那不是 glob 能表达的）。猜错的代价是把 golden 目录
-# 当测试目标编，编不过或跑出零用例 —— 所以不猜。
-[tests.dependencies]       # 仅测试合入；release zpkg 元数据不含（z42.harness 等标准库不用写，总是可用）
+include = ["tests/*.z42", "tests/parser/**/*.z42"]
+exclude = ["tests/parser/generated/**"]
+
+[tests.dependencies]
 "test-fixtures" = { path = "../test-fixtures" }
-
-[benches]
-[benches.dependencies]
-"bench-data" = { path = "../bench-data" }
-
-[examples]
-# 默认发现 examples/*.z42（同上：目录单元显式配）
 ```
 
-> 源文件集统一使用 `include`。`[tests].exclude` 和 `[benches].exclude` 限定对应的自动目标；
-> 显式目标使用自身的 `include`，因此可以单独声明并运行一个已从自动发现中排除的文件。
+`[benches]` 的字段与 `[tests]` 相同。仓库的示例运行器默认收集 `examples/*.z42` 和 `examples/<名称>/source.z42`。可以用 `[examples].auto = false` 关闭约定发现，用 `[[example]].include` 指定源文件。
 
 ### `[[test]]` / `[[bench]]` / `[[example]]` 数组（显式覆盖）
 
@@ -834,29 +474,29 @@ auto = false
 
 ```toml
 [[test]]
-name    = "compile_perf"          # 必填；filter 用 + 合成包名
-include = ["tests/perf/*.z42", "tests/perf/_lib/*.z42"]  # 可选；省略=沿用约定单元文件集
+name    = "compile_perf"
+include = ["tests/perf/*.z42", "tests/perf/_lib/*.z42"]
 [test.dependencies]               # 该 target 独享 dev-dep（三层合并优先级最高）
 "z42.compression" = "0.1.0"
 
 [[example]]
 name = "streaming"
-entry = "Ex.Streaming.Main"
+include = ["examples/streaming.z42"]
 test = true                       # 破例纳入 xtask test 执行（默认 example 只编不跑）
 ```
 
-### example 的执行语义（借 Cargo）
+示例默认只编译，`[[example]]` 中的 `test = true` 可将该示例纳入仓库的测试流程。
 
-- `xtask test`（targets stage，`xtask test toolchain builder` 单跑）：**编译**所有 example 当门禁（确保永远编得过），**默认不执行**。
-- 目标写 `test = true` → 纳入该 stage 执行（编 + 跑，退出码判定）。
-- 注意与仓库根 `examples/`（学习手册配套示例，`xtask test docs examples`）无关。
+### 选择测试和基准
 
-### 具名选择运行
+```bash
+z42 test --list
+z42 test --name compile_perf
+z42 bench --list
+z42 bench --name throughput
+```
 
-`xtask test toolchain builder <name>` / `xtask bench targets <name>` 只跑一个
-（裸 `test`/`bench` 是全量 gate / e2e 默认动作，故 test/bench 走 `targets <name>` 子动作）。名不存在
-→ 报错列出可用目标名，非零退出（不静默）。**注**：自定义段 `include` glob 运行期暂只扫约定目录
-（`tests/`·`benches/`·`examples/`）。
+`--name` 精确选择目标。指定的名称不存在时，命令报告可用名称并返回非零退出码。`--list` 只列名称。
 
 ### 三层依赖合并
 
@@ -872,71 +512,16 @@ final_deps = [dependencies]
 
 测试或基准的依赖可以用 `path` 指向已有的 `.zpkg`。`z42 test` 和 `z42 bench` 按部署策略把私有包及其所需文件放进所选目标的产物目录，运行时可以直接加载。
 
-**Release 产物**：`xtask build`（非 test 路径）忽略所有 `[tests]`/`[benches]`/`[examples]`/
+**Release 产物**：`z42 build`忽略所有 `[tests]`/`[benches]`/`[examples]`/
 `[[test]]`/`[[bench]]`/`[[example]]` 字段；release zpkg 元数据只含 `[dependencies]`。
 
 ### 编译产物布局
 
-测试 / bench 产物在每个 package 的 `output_dir` 下并列两个独立子树，与 L3 [build] 的 `output_dir` / `cache_dir` / `dist_dir` 三字段模型对齐：
-
-```
-artifacts/build/libraries/<lib>/<profile>/
-├── cache/                          ← 生产中间产物
-├── dist/<lib>.zpkg                 ← 生产分发产物（只放生产 zpkg）
-├── tests/                          ← 测试子树
-│   ├── cache/<test_name>/          ← 每测试独立 cache
-│   └── dist/                       ← 测试可执行
-│       ├── <lib>.test.<name>.zbc               ← 单文件（emit-zbc 路径；runner 直接吃 .zbc）
-│       └── <lib>.test.<dir_name>.zpkg          ← dir-mode（合成 manifest → z42c build → packed zpkg）
-└── benches/                         ← bench 子树（与 tests 同构）
-    ├── cache/<bench_name>/
-    └── dist/
-        ├── <lib>.bench.<name>.zbc              ← 单文件
-        └── <lib>.bench.<dir_name>.zpkg         ← dir-mode
-```
-
-> 单文件单元走轻量 `z42c --emit zbc` 产 `.zbc`；dir-mode 单元(多文件)合成 mini-manifest 跑 `z42c build` 产 packed `.zpkg`。两者都由 z42b（z42.builder.zpkg）经运行期反射发现 + 调度，落同一 `<subtree>/dist/`。
-
-**zpkg 命名硬约束**：`.test.` / `.bench.` infix 是文件名硬规则（也是 CI 守门正则的 anchor）。`tests_dir` / `bench_dir` 字段**不暴露** — 强制 `<output_dir>/tests/` 和 `<output_dir>/benches/`；改路径走 `output_dir`，两子树一并变。
-
-### xtask 命令 ↔ 目录
-
-| 命令 | 写入 | 读取 deps |
-|------|------|----------|
-| `./xtask test stdlib [lib]`  | `<lib>/<profile>/tests/{cache/<unit>,dist}/` | `[dependencies]` + `[tests.dependencies]` |
-| `./xtask bench stdlib [lib]` | `<lib>/<profile>/benches/{cache/<unit>,dist}/` | `[dependencies]` + `[benches.dependencies]` |
-| `./xtask test toolchain builder <name>` / `bench targets <name>` / `example <name>` | 同上（具名单目标）| 三层合并 |
-| `./xtask clean`              | 删每个 `<lib>/<profile>/{cache,dist}` + 扁平视图 `intermediate/libraries/flat/`（**保留** tests/benches） | — |
-| `./xtask clean tests`        | 删每个 `<lib>/<profile>/tests/` | — |
-| `./xtask clean bench`        | 删每个 `<lib>/<profile>/benches/` | — |
-| `./xtask clean all`          | 删整个 `artifacts/build/`（全量重置） | — |
-
-`bench`（无 `stdlib` 子参）仍是 e2e hyperfine 场景跑器，与 per-lib micro-bench 分流。[Benchmark] 单元由 z42b 与 [Test] 同调度（zero-arg 调用 + Bencher 采样）。
+默认情况下，`z42 test` 将目标编译到 `artifacts/test-targets/<目标名>/dist/<包名>.test.<目标名>.zpkg`。`z42 bench` 使用 `artifacts/bench-targets/<目标名>/dist/<包名>.bench.<目标名>.zpkg`。`--out-root <目录>` 可替换这里的 `artifacts/`。生成的 `.zpkg` 可以交给 `z42 test` 或 `z42 bench` 直接运行。
 
 ### 清单校验（构建期，**不是诊断码**）
 
-写错 dev-target 声明会被拦下。校验在 **xtask 发现层**做（`ManifestLoader` 只忠实解析、不校验
-语义），报的是构建工具的错误行、**不走 `E`/`WS` 诊断码** —— 下表是实际会打印的文案：
-
-| 规则 | 实际报错 | 实现 |
-|------|---------|------|
-| `[[test]]` / `[[bench]]` / `[[example]]` 缺 `name` | `[[test]] #1 missing required \`name\`` | `_validateRunTargets` |
-| 测试或基准的入口冲突 | 多个同级 Main 报 `multiple Main candidates`，Main 与反射用例并存时报 `target contains both Main and [Test] or [Benchmark] methods` | 编译目标时 |
-| 同一 kind 内 `name` 重复 | `duplicate [[test]] name 'x'` | 同上 |
-| 目标 `include` glob 无匹配文件 | example 路径：`✗ <目标>: no source files match (sources glob / convention empty)`；test / bench转发 z42b 的路径：`compile failed: no .z42 sources under <dir>` | `_compileExampleTarget` / z42b |
-
-三类 kind 的命名 namespace **独立** —— `[[test]] name = "x"` / `[[bench]] name = "x"` /
-`[[example]] name = "x"` 可共存（重名只在同一 kind 内判）。auto 与显式撞名以显式为准，不报错。
-
-> 四条都是**干净的错误退出**（非零退出码 + 一条说明），不是未捕获异常。
-
-> 📌 这几条规则**不用** `WS` 诊断码（`WS012` / `WS040`–`WS043` 码号不存在，另见
-> [错误码全表](../appendix/error-codes.md)的 WSxxx 节），由 xtask 侧独立实现（上表）。
->
-> 「test-only dep 出现在 `[dependencies]`」**不做校验**：这类判据只能靠按名字写死的 curated set
->（`{ "z42.harness" }`）加 `.test.` / `.bench.` infix 豁免，而 `z42.harness` 是个普通的运行期库、
-> **无法自证**自己"只该在测试里出现"——机制化不了。dev-dependency 的正确表达是
-> `[tests.dependencies]` / `[benches.dependencies]`（三层合并，见上文）。
+在同一类目标中为每个显式声明使用唯一的 `name`。测试与基准可以使用相同的名字。入口冲突在编译该目标时报告。 [错误码与清单错误](../appendix/error-codes.md)
 
 ---
 
@@ -954,12 +539,7 @@ artifacts/build/libraries/<lib>/<profile>/
 "noisy.lint"        = false                   # 关闭携带进来的插件（见 [plugins.export]）
 ```
 
-旧段名 `[analyzers]` 已删除：写了按未知段报错，把条目改写到 `[plugins]`。
-同理，**引用现成插件产物（按名 `"x" = "0.1.0"` / `{ path = "x.zpkg" }`）已删除**：改写到
-`[dependencies]`——deps-plugin-routing 读 zpkg 头自述包类型自动分流（插件包加载进工具链、不链入
-产物），行为不变。**免清单源码 path 形态（`path` 指单个 `.z42` 源文件 / 无清单源目录）也已删除**：
-改写成源集条目（`include`）。两类超期写法都按清单错误报，不留观察期。
-值的写法与 `[dependencies]` 相同，**语义不同**：
+源码插件使用 `[plugins]` 的工程路径或源文件集。已编译插件通过 `[dependencies]` 按名或 `.zpkg` 路径引用，构建工具会识别并加载插件。
 
 | | `[dependencies]` | `[plugins]` |
 |---|---|---|
@@ -1037,7 +617,6 @@ warnings_as_errors = true        # 特殊布尔键（不是规则名）
 
 键是规则 ID，值是 severity 串。**精确 ID 优先于 `pkg.*` 前缀通配**。
 `warnings_as_errors` 是**保留的布尔键**，不当规则名解析。
-旧拼写 `warnings-as-errors` 已删除，写了按未知键报错。
 `DiagRule.EnabledByDefault` 为 `false` 的规则默认不报，要在这里显式打开。
 
 接受的 severity 串只有五个：
@@ -1097,14 +676,7 @@ using_stmt    = false     # 关掉 `using` **语句**（import / 别名**指令*
 | 粒度 | 一般是**整个语法构造**；`pattern_match` 例外，它只关「进模式引擎」的那几条路 —— **`x is T` / `x is T v` 是类型测试，仍然可用** |
 | 缓存 | 特性集折进包级缓存身份（`depsId`）⇒ 只改 toml 不碰源码也会重编，不会「全量生效、增量被忽略」|
 
-> ⚠️ **上面这 6 个是今天真的关得掉东西的全部。**
-> `LanguageFeatures` 里还有 10 个名字（`oop` / `generics` / `lambda` / `tuples` / `delegates` /
-> `reflection` / `nullable` / `cast` / `arrays` / `interpolated_str`）—— 它们已登记、可以写进
-> `[syntax]` 而不报「未知名」，但**关掉它们不会挡住任何语法**。这是有意暴露的现状而不是承诺：
-> 后续接线见 `docs/internals/src/compiler/syntax-customization.md` 的「实施路径」。
->
-> ⚠️ **`pattern_match = false` 的连带后果**：`switch` **语句**本身归 `control_flow`（仍解析），
-> 但它的每个 `case` 会报 E0301 ⇒ 实际不可用；只有 `default:` 分支不受影响。
+以上六项可禁用相应语法。`pattern_match = false` 时，`switch` 语句的 `case` 分支会报告 E0301，`default` 分支仍可使用。
 
 ---
 
@@ -1117,7 +689,7 @@ using_stmt    = false     # 关掉 `using` **语句**（import / 别名**指令*
 | 文件 | 数量 | 角色 |
 |---|---|---|
 | `z42.workspace.toml` | workspace 根目录唯一一份 | virtual manifest：成员清单 + 产物布局 |
-| `<name>.z42.toml` | 每个 member 一份 | member 自身配置（普通工程清单） |
+| `z42.toml` 或具名 `*.z42.toml` | 每个成员选一份 | 与独立工程相同的字段 |
 
 `z42.workspace.toml` 是 **virtual manifest**：顶层只认 `[workspace]`（及其子表 `build` / `dependencies`）。
 写 `[project]`、`[profile.*]` 或其它任何段都按[未知键](#键校验本页没列的键一律报错)报错。
@@ -1143,36 +715,15 @@ output_dir = "artifacts/${project_name}/${profile}"
 |---|---|
 | `members` | 成员目录（glob / 显式路径），缺省 `["*"]` |
 | `exclude` | 从展开结果中剔除的成员路径 |
-| `default_members` | 默认成员子集：编排器（`z42 build` / `test` / `bench` / `clean` 在工作区上）缺省只对它们执行，`--workspace` 才覆盖全部；`run` / `publish` / `export` 在工作区上要求它恰好选中一个成员（见 [`z42` · 工作区](cli-z42.md#工作区)）。条目写成员目录（相对工作区根）或成员的 `[project].name`；没写或写 `[]` = 全部成员；有条目匹配不到成员 → WS031。**声明序同时是构建序优先级**：`z42c build --workspace` 恒编全部成员，但按这份序逐个发射（未列成员殿后、名字序决胜；成员声明了依赖边时边优先）——成员 import 了谁，谁就得排在它前面，排错是当场「找不到依赖」的硬错误。旧拼写 `default-members` 已删除，写了按未知键报错 |
+| `default_members` | 省略或为空时选择全部成员。条目可用成员名或相对工作区根的目录。`z42 build` 构建选中的成员及其依赖，`--workspace` 选择全部。`run`、`publish` 和 `export` 需要选定一个成员。依赖优先构建，无依赖约束时采用声明顺序，未知成员报 WS031。 [工作区命令](cli-z42.md#工作区) |
 | `dependencies` | 中央依赖声明，条目写法同 `[dependencies]`。当前只解析与校验键名，构建不消费 |
 | `build` | 接受 `output_dir`、`cache_dir` 和可选的 `graph` 子表，见 [L6.5](#l65-workspacebuild-集中产物) |
 
-**成员发现规则**（z42c `build --workspace`）：
+### L6.3 成员发现
 
-- `members` 逐条展开，缺省等价于 `["*"]`。路径相对 workspace 根，段内可用 `*` / `?` 通配（`libs/*`）。
-- **显式路径**（不含通配）必须存在且目录里恰有一份清单，否则构建报错；**通配**展开出的目录没有清单就跳过
-  （`["*"]` 会扫到 `artifacts/` 这类目录）。
-- 成员目录里的清单可以是 `<name>.z42.toml`，也可以是裸名 `z42.toml`（`z42 new` 生成的形态）；同一目录多份
-  `*.z42.toml` 报错（WS005）。
-- `exclude` 按成员相对根的路径做段级 glob（`**` 跨段，`*` / `?` 段内），从展开结果里剔除。
-- **同 workspace 成员依赖不声明、自动解析**：包间依赖走「成员 dist 进解析域 + WsTier 分档」，与
-  `[dependencies]` 无关；成员清单按名声明同 workspace 成员（无 `path` / `deploy` 键）→ **WS032**
-  逐条提示（非致命）。构建顺序由此改由 `default_members` 声明序决定（见上表），成员声明了依赖边
-  （`path` 条目）时边仍优先。
-- 成员间依赖成环直接报错。
+`members` 可以混用成员目录和 glob，例如 `["libs/*", "apps/greet"]`。缺省为 `["*"]`。`exclude` 匹配相对工作区根的路径，优先于 `members`。工具跳过没有工程清单的目录。显式给出的路径不存在时报错。
 
-### L6.3 Members 展开
-
-```toml
-members = ["libs/*", "apps/main", "experiments/foo"]
-exclude = ["libs/sandbox-*"]
-```
-
-- glob 仅匹配**目录**，目录内必须恰好一份 `*.z42.toml`（多份 → `WS005`）
-- 显式路径与 glob 可混用
-- exclude 优先于 members
-
----
+和独立工程一样，成员目录优先使用 `z42.toml`。没有这份清单时，唯一的 `*.z42.toml` 也可作为成员清单。多个具名清单产生 `WS005`。同一工作区内，按名字重复声明已可见的成员会得到 `WS032` 提示。用 `path` 表达源码依赖时，被依赖成员会先构建。
 
 ### L6.4 z42c workspace 模式
 
@@ -1216,15 +767,6 @@ z42c build --workspace --output-dir out   # flat 产物：全部成员写进同�
 源码 path 依赖必须纳入工作区图；插件须预先编译，不能在 worker 内代建插件源码。
 builder 图模式的外部运行期依赖还须预先位于 `Z42_LIBS`；普通无图构建不受这些图模式限制。
 
-#### 拓扑编译顺序
-
-```
-core ← utils ← hello
-```
-
-`z42c build --workspace` 编译顺序：先 `core`，后 `utils`，最后 `hello`（成员之间串行；成员内部按 `--jobs` 并行）。
-**任一成员失败即停止**（打印 `z42c build --workspace: member build failed: <清单>`，返回该成员的退出码），后面的成员不再编译。
-
 #### 规划期错误
 
 规划期（还没编任何成员）发现的问题一律报错退出、一个成员都不建：
@@ -1238,59 +780,16 @@ core ← utils ← hello
 | 成员间依赖成环 | `workspace: circular member dependency` |
 
 
-#### 新建 / 清理（编排器 `z42` / `z42b`，不是 z42c）
-
-```bash
-z42 new hello                   # 在当前目录（或 --path 指定的目录）下建 hello/：z42.toml + .gitignore + README + src/；--lib 建库
-z42 clean [<manifest|dir>]      # 删工程构建产物（debug + release 的 dist / cache / generated；
-                                # output_dir 未显式配置时整个 <工程>/artifacts/）
-```
-
-> z42c 是纯编译器（`build` / `--emit-zbc` / `--dump-*`）；产物生命周期（clean）与 test / bench 一样归编排器。
-> 文档曾列的 `-p` / `--exclude` / `--no-workspace`、`z42c check` / `info` / `metadata` / `tree` / `lint-manifest` /
-> `new --workspace` / `init` / `fmt` 均**未实现**，已从本页删除。
-
----
-
 ### L6.5 `[workspace.build]` 集中产物
 
-workspace 模式下，所有 member 产物**集中**到 workspace 根下的 `artifacts/` 子树：
-
-```
-<workspace_root>/
-└── artifacts/
-    ├── foo/
-    │   └── debug/               ← output_dir (默认 artifacts/${project_name}/${profile})
-    │       ├── dist/            ← dist_dir (默认 ${output_dir}/dist)
-    │       │   ├── foo.zpkg
-    │       │   └── foo.zsym
-    │       ├── .cache/
-    │       │   └── foo/         ← 防碰撞：cache 追加 member 子目录
-    │       │       └── src/Foo.zbc
-    │       └── publish/         ← [platform.desktop].publish_dir (默认 ${output_dir}/publish)
-    │           ├── foo.zpkg     （exe 才自动填充；lib 需 z42c publish）
-    │           └── dep.zpkg     （exe 的非 stdlib 依赖）
-    ├── bar/
-    │   └── debug/ ...
-    └── hello/
-        └── debug/ ...
-```
+默认按 `artifacts/<包名>/<profile>/` 分开各成员的缓存和分发产物。例如，`greet` 成员的 debug 包位于工作区根下的 `artifacts/greet/debug/dist/greet.zpkg`。
 
 ```toml
-# z42.workspace.toml
 [workspace.build]
-# 省略即等价于以下设置：
-# output_dir  = "artifacts/${project_name}/${profile}"
-# cache_dir   = "${output_dir}/.cache"    (+ member 子目录防碰撞)
-# 成员 dist = ${output_dir}/dist；成员 publish = ${output_dir}/publish（[platform.desktop].publish_dir 未配时）
-
-output_dir = "out/${project_name}/${profile}"   # 模板示例：按成员名 + profile 分流
+output_dir = "out/${project_name}/${profile}"
 ```
 
-`[workspace.build]` 接受目录键 `output_dir` / `cache_dir` 和可选的 `graph` 子表；成员的 dist / publish 目录跟随 `${output_dir}`，
-不能在 workspace 层单独设置（写 `dist_dir` / `publish_dir` 报未知键）。
-
----
+`[workspace.build]` 可设置 `output_dir`、`cache_dir` 和可选的 `graph` 子表。成员的分发目录为 `${output_dir}/dist`。
 
 ### L6.6 Member 清单
 
@@ -1308,142 +807,25 @@ Member 清单就是普通工程清单（L1–L5 的全部键都可用，包括 `
 output_dir = "artifacts/${project_name}/${profile}"   # 展开 → artifacts/hello/release
 ```
 
-### L6.8 配置生效顺序
+### 工作区示例
 
-```
-最终 member 配置：
-
-1. member 自身 *.z42.toml 字段
-2. 产物目录：member 未配 output_dir / dist_dir 时取 [workspace.build]（见 L3「workspace 成员继承规则」）
-3. CLI flag（--release / --no-incremental 等）                                         (最终覆盖)
-```
-
-### L6.9 错误码
-
-WSxxx 码见[错误码全表](../appendix/error-codes.md)（该组目前整体未接线）；清单键错误不走诊断码，
-见[键校验](#键校验本页没列的键一律报错)。
-
-### L6.10 目录结构样板
-
-```
-monorepo/
+```text
+greetings/
 ├── z42.workspace.toml
-├── libs/
-│   ├── greeter/
-│   │   ├── greeter.z42.toml          ← member（kind=lib）
-│   │   └── src/
-│   └── ...
-└── apps/
-    └── hello/
-        ├── hello.z42.toml            ← member（kind=exe）
-        └── src/
+├── libs/greeting/z42.toml
+├── apps/greet/z42.toml
+└── apps/version/z42.toml
 ```
 
-面向用户的工作区教程与可运行示例见学习手册「依赖与工作区」一章（`examples/engineering/workspaces/`，该章节尚未提供）。
+在这个工作区中，可以用 `members = ["libs/*", "apps/*"]` 收纳三个工程，用 `default_members = ["apps/greet"]` 选择默认应用。在根目录执行 `z42 build` 会先构建它的路径依赖，再构建 `greet`。`z42 build --workspace` 将另外的成员也纳入构建。 [可运行的工作区示例](https://github.com/z42-lang/z42/tree/main/examples/practice/workspaces/greetings)
 
----
+## 随包提供的原生库
 
-## 产物文件汇总
-
-| 文件 | 含义 | 谁写 | 纳入 VCS |
-|------|------|------|---------|
-| `<name>.z42.toml` | 工程 / 工作区配置 | 开发者 | ✅ |
-| `.cache/*.zbc` | 单文件增量字节码（pack=false 时生成）| 编译器 | ❌ |
-| `dist/*.zpkg` | 工程包（indexed 或 packed）| 编译器 | ❌ |
-
-`.cache/` 和 `dist/` 加入 `.gitignore`。
-
----
-
-## 完整字段速查
-
-下面是清单里**能写的全部键**；没列出的键报错（见[键校验](#键校验本页没列的键一律报错)）。
+`[native.<库名>]` 中的 `dir` 指定预编译动态库的基目录，相对工程清单解析。把不同平台的二进制放进 `<dir>/<rid>/`，例如 `native/linux-x64/libmylib.so`。
 
 ```toml
-# ── 工程清单 <name>.z42.toml ───────────────────────────────────────────────
-[project]
-name        = "my-app"          # 必填
-version     = "0.1.0"           # 必填，SemVer（例外：kind = "plugin" 可省，默认 "0.1.0"）
-kind        = "exe"             # exe | lib | analyzer；多目标用 [[exe]] 时省略
-pack        = false             # 可选；省略 → debug indexed / release packed
-description = ""                # 可选，纯元数据
-authors     = []                # 可选，纯元数据
-license     = "MIT"             # 可选，纯元数据（SPDX）
-
-[sources]
-include = ["src/**/*.z42"]      # 默认值
-exclude = []                    # 默认值
-
-[build]                          # 全部可选，未设走级联默认（见 L3）
-# output_dir    = "/build/myproj"
-# cache_dir     = "/dev/shm/myproj"
-# dist_dir      = "/build/myproj/dist"
-# generated_dir = "${output_dir}/generated"
-incremental = true              # 默认 true
-
-[[exe]]                          # 多可执行目标；与 [project] kind = "exe" 二选一
-name    = "tool"
-entry   = "Tool.Main"
-include = ["src/tool/**/*.z42"] # 可选，覆盖 [sources]
-
-[dependencies]
-# "pkg-name" = "*"                                       # 按名：zpkg 包名
-# "pkg-name" = { version = "1.0", path = "...", deploy = "copy" }   # 表形式只认这三个键
-# stdlib 无需声明
-
-[plugins]                        # 插件 zpkg；写法同 [dependencies]，不接受 deploy
-"demo.noemptycatch" = "0.1.0"
-
-[lints]                          # 键是规则 ID，值是 severity：none|hidden|info|warning|error
-DEMO001            = "error"
-warnings_as_errors = true       # 保留布尔键
-
-[optimize]                       # 逐 pass 开关，名字见 L5d
-inline = true
-
-[syntax]                         # 语法特性开关，名字见 L5d
-exceptions = false
-
-[properties]                     # 应用自定义配置（键自由）
-app-name = "demo"
-
-[profile.release.runtime]        # 运行时旋钮（见 L4）
-mode = "interp"
-[profile.debug.properties]       # 按 profile 覆盖 [properties]
-app-name = "demo-dev"
-
-[tests]                          # [benches] / [examples] 同形（见 L5b）
-include = ["tests/*.z42"]
-exclude = []
-auto    = true
-[tests.dependencies]            # 测试专用依赖（标准库不用写）
-"test-fixtures" = { path = "../test-fixtures" }
-
-[[test]]                         # [[bench]] / [[example]] 同形（见 L5b）
-name    = "compile_perf"
-include = ["tests/perf/*.z42"]
-test    = false                 # 仅 example 有意义
-[test.dependencies]
-"z42.compression" = "0.1.0"
-
-[native.mylib]                   # 本包携带的私有 native 库（逻辑名 mylib）
-dir = "native"                  # 预编译库基目录（相对清单），按 <dir>/<rid>/ 定位
-
-[platform.desktop]               # 及 ios / android / wasm，见下节
-apphost = true
-
-# ── 工作区清单 z42.workspace.toml（顶层只认 [workspace]）──────────────────────
-[workspace]
-members         = ["libs/*", "apps/*"]
-exclude         = []
-default_members = []
-
-[workspace.dependencies]         # 表形式只认 version / path / deploy
-# "pkg-name" = { path = "...", version = "0.1.0" }
-
-[workspace.build]                # 目录键；可选 graph 子表见 L6.4
-# output_dir = "artifacts/${project_name}/${profile}"
-# cache_dir  = "${output_dir}/.cache"
+[native.mylib]
+dir = "native"
 ```
 
 ## `[platform.*]` 平台配置段
@@ -1492,75 +874,12 @@ title = "My App"   # optional: HTML &lt;title&gt;（默认 = project name）
 
 ```toml
 [platform.desktop]
-apphost     = true   # GATE：唯有 apphost = true，`z42 publish <toml> --rid <desktop-rid>` 才产 apphost。
-                     # 缺省 / false → publish 报 "not configured to publish a desktop apphost" 并退出。
-publish_dir = ".."   # 仅输出位置（部署根，相对 toml 所在目录，同 [build].output_dir 基准）。
-                     # 不充当 gate；缺省 = ${output_dir}/publish（对齐 [build] 目录默认，
-                     # output_dir 未设→workspace 继承→<项目目录>/publish）。
-                     # --output 可覆盖。
-# 部署布局（可选）：apphost 二进制与 payload zpkg 在
-# 部署根（publish_dir）下的相对路径。缺省 → 扁平：apphost = publish_dir/<name>，
-# payload 原地内嵌（不复制）。
-bin     = "bin/myapp"                 # apphost 二进制落点（相对部署根）
-payload = "programs/myapp/myapp.zpkg" # payload zpkg 落点；publish 把已编译 zpkg 复制到此
+apphost = true
+publish_dir = "published"
+bin = "bin/myapp"
+payload = "programs/myapp/myapp.zpkg"
 ```
 
-桌面平台的输出是 **apphost**（per-app 原生可执行）：`z42 publish <toml> --rid <desktop-rid>` 在
-`apphost = true` 时，读 `publish_dir`（部署根）+ 从 `[build]`/`[project]` 推出已编译 zpkg，patch 原生 apphost
-stub 产出 exe。与 ios/android/wasm export 对称——apphost 不是独立命令。
+`apphost = true` 启用桌面启动器发布。`publish_dir` 相对工程目录解析，命令行的 `--output` 优先。`bin` 和 `payload` 是发布目录内的相对路径，分别指定启动器和程序包的位置。自包含发布使用 `link = "static"` 或 `"dynamic"` 选择运行时链接方式。 [发布命令](cli-z42.md)
 
-> **部署布局 `bin` / `payload`**：apphost 应用天生两部分——原生启动器
-> 二进制 + payload zpkg。两个可选字段把它们放到部署根下的**完整相对路径**：
-> - `bin`：apphost 二进制路径（如 `bin/myapp`；不写则 `<name>` 落部署根，即扁平布局）。
-> - `payload`：payload zpkg 路径（如 `programs/myapp/myapp.zpkg`）。设了 → publish 把已编译 zpkg
->   **复制**到此处，使部署子树自洽；不设 → 原地内嵌已编译 zpkg（不复制）。
->
-> apphost 内嵌的 payload 相对路径（从 `bin` 目录到 `payload`）由 publish **自动计算**，用户不手算。
-> 这是面向用户的通用旋钮——用户发布自己的 app 与 z42 SDK 内部布置 z42c/z42b/z42d **共用同一套字段**。
-> 解析见 `z42.project` 的 `DesktopConfig.Bin` / `.Payload`；消费见 `launcher_export.z42` 的 `_cmdPublishDesktop`。
-
-> **gate 与位置分离**：`apphost = true` 是唯一 gate，`publish_dir` 只是输出位置
->（不会把"输出目录"与"是否启用"耦合在一个键上）。解析见 `z42.project` 的 `DesktopConfig.Apphost`；gate 实现见 `launcher_export.z42`
-> 的 `_cmdPublishDesktop`。apphost 的打桩与签名属实现细节，本书不展开。
-
-### CLI 覆盖
-
-所有 toml 值可通过 CLI 标志覆盖：
-
-```
-z42 export ios     <project.z42.toml> [--bundle-id com.x.y] [--output ./MyApp] [--sdk-ver 0.3.0]
-z42 export android <project.z42.toml> [--app-id  com.x.y] [--output ./MyApp] [--sdk-ver 0.3.0]
-z42 export wasm    <project.z42.toml>                       [--output ./MyApp] [--sdk-ver 0.3.0]
-z42 publish <project.z42.toml>                             [--output <publish_dir>]
-```
-
-工程生成的实现细节本书不展开。
-
-## `build/` 构建扩展目录（z42b 自定义流程，build-orchestrator）
-
-> ⚠️ 前瞻设计（未实施）。完整设计属实现细节，本书不展开。
-
-项目可选地用一个 **`build/` 目录**（与 `src/` 平级）放构建流程的**自定义扩展** z42 源；
-`z42b` 编排器发现并编译它们进一次性 driver（约定优于配置，类比 `build.rs`）。
-
-```
-myapp/
-  z42.toml
-  src/                       # 应用代码
-  build/                     # ← 可选；构建扩展（z42b 编译进自定义 driver）
-    ProjectHooks.z42         #   class ProjectHooks : BuildHooks   —— 平台无关编译前后 hook
-    iOSBuild.z42             #   class iOSBuild : iOSWorkload      —— 平台尾相位 override
-```
-
-- **固定类名约定**（静态绑定、不需反射）：
-  - `ProjectHooks`（`: BuildHooks`）→ 注入 `Pipeline.Hooks`；
-  - `<Family>Build`（如 `iOSBuild` / `DesktopBuild`，`: <Platform>Workload`）→ 覆盖该平台标准 workload。
-  - 缺则用默认（空 Hooks / 标准 workload）。
-- **编译前 / 编译后**自定义 = `ProjectHooks` override `BeforeCompile` / `AfterCompile`
-  （及 `Before/After` × `Trim` / `Assets`，共 6 个 hook）；平台专属定制走 `<Family>Build`
-  override + `base.X(ctx)`。
-- **`build/` 不存在或为空** → 标准路径（z42b 进程内组合，无 driver 生成）。
-- **相位封闭**（八个，线性，不可增删改序）：所有自定义只落在 Hooks / Workload override 上，
-  不开放注册新相位（保证构建确定性与缓存模型）。
-
-扩展点基类（`BuildHooks` / `WorkloadBase`）住 [`src/compiler/z42.build/`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42.build)。
+发布当前平台的桌面程序可以用 `z42 publish`。导出其他平台的工程时，用 `--rid` 指定目标，例如 `z42 export --rid browser-wasm --output web`。 [平台导出](cli-z42.md)

@@ -6,6 +6,7 @@ namespace Z42.Driver;
 
 using Z42.Core;      // LanguageFeatures —— [syntax] 解出的语法特性开关
 using Std.IO;
+using Std.Collections;
 using Z42.Syntax;
 using Z42.Package;
 using Z42.IR;
@@ -134,12 +135,8 @@ int _build(string tomlPath, bool isRelease, string outputDirOverride, string cac
     if (isPacked) { _stabilizeSourceIdentity(art.Z, projectDir); }   // 可复现 build_id（BuildPaths.z42）
     Directory.Create(distDir);
     if (pm.ExeCount > 0) {
-        int xi = 0;
-        while (xi < pm.ExeCount) {
-            int xr = _writeExeTarget(pm.Exes[xi], art, distDir, isPacked, isRelease, bd.EffCacheDir, projectDir, srcs, prep);
-            if (xr != 0) { return xr; }
-            xi = xi + 1;
-        }
+        int xr = _writeExeTargets(pm, art, bd, isPacked, isRelease, projectDir, srcs, prep);
+        if (xr != 0) { return xr; }
         // 依赖 bundling 一次（各 exe 共享同一 dist）。
         int mbc = _finishExeDeployment(pm, ld.Closure, distDir, libsDirs, libsDirsN, tier, pl.DepNames, pl.DepNamesN, isRelease);
         if (mbc != 0) { return mbc; }
@@ -752,10 +749,10 @@ int _reportWarningsAndEntry(CompileArtifacts art, string[] dispSrcs, bool isExe,
             wi = wi + 1;
         }
     }
-    // entry 校验（单产物 exe 专属）。多目标（ExeCount>0）用各自 [[exe]].entry 显式指定，
+    // entry 校验（单产物 exe 专属）。多目标（ExeCount>0）在各自所选模块中识别入口，
     // 共享编译的自动探测 ambiguous/missing 与其无关 → 跳过（unify-run-modes P3）。
     if (isExe && pm.ExeCount == 0 && art.EntryStatus == "ambiguous") {
-        ConsoleError.WriteLine("z42c build: multiple Main candidates; set [project].entry explicitly");
+        ConsoleError.WriteLine("z42c build: multiple Main candidates; select one with [sources].include or separate [[exe]] targets");
         return ExitCode.BuildError;
     }
     if (isExe && pm.ExeCount == 0 && art.EntryStatus == "missing") {
@@ -807,24 +804,57 @@ int _writeGeneratedSources(ProjectManifest pm, string projectDir, bool isRelease
 }
 
 // ── ⑬a 单个 [[exe]] 目标的产物写出（多 exe 循环体；unify-run-modes P3）──────────
-// 一个 manifest 声明 N 个 [[exe]] → N 个 dist/<name>.zpkg。[sources] 已在上方编译一次；
-// 此处按 exe 重烤 name/entry（共享字节，只改 META）后各写一份，复用现有单入口烘焙链。
-// 非破坏：ExeCount==0 落到单产物路径（z42c 自身源无 [[exe]] → 自举 gen1==gen2 不受扰）。
-// 首切：exe 专属 src 子集 + 增量 preserved 后置，多 exe 一律全量、共享 [sources]。
-int _writeExeTarget(ExeTarget ex, CompileArtifacts art, string distDir, bool isPacked, bool isRelease,
+int _writeExeTargets(ProjectManifest pm, CompileArtifacts art, BuildDirsOut dirs, bool packed, bool release,
+                     string projectDir, string[] srcs, IncrPrep prep) {
+    string[] entries = _resolveExeEntries(pm, art, srcs, projectDir);
+    if (entries == null) { return ExitCode.BuildError; }
+    for (int i = 0; i < pm.ExeCount; i++) {
+        int rc = _writeExeTarget(pm.Exes[i], entries[i], art, dirs.DistDir, packed, release,
+                                 dirs.EffCacheDir, projectDir, srcs, prep);
+        if (rc != 0) { return rc; }
+    }
+    return ExitCode.Ok;
+}
+
+// Each target selects entry candidates from the shared compilation. Resolve every
+// target before writing the first package so an invalid selection produces no partial set.
+string[] _resolveExeEntries(ProjectManifest pm, CompileArtifacts art, string[] srcs, string projectDir) {
+    string[] entries = new string[pm.ExeCount];
+    for (int i = 0; i < pm.ExeCount; i++) {
+        ExeTarget ex = pm.Exes[i];
+        ZbcFileZ[] mods = art.Mods;
+        int count = art.ModCount;
+        if (ex.SrcCount > 0) {
+            string[] paths = SourceDiscovery.DiscoverWithExclude(projectDir, ex.Src, ex.SrcCount, new string[0], 0);
+            mods = new ZbcFileZ[srcs.Length];
+            count = 0;
+            HashSet<string> selected = new HashSet<string>();
+            foreach (var path in paths) { selected.Add(Path.Normalize(path)); }
+            for (int k = 0; k < srcs.Length; k++) {
+                if (selected.Contains(Path.Normalize(srcs[k]))) {
+                    mods[count] = art.Mods[k]; count++;
+                }
+            }
+        }
+        string entry = ZpkgBuilder.DetectModuleEntry(mods, count);
+        if (entry == "" || entry == "<ambiguous>") {
+            string reason = entry == "" ? "no Main candidate" : "multiple Main candidates";
+            ConsoleError.WriteLine("z42c build: [[exe]] `" + ex.Name + "`: " + reason
+                + "; select sources with one Main using include");
+            return null;
+        }
+        entries[i] = entry;
+    }
+    return entries;
+}
+
+int _writeExeTarget(ExeTarget ex, string entry, CompileArtifacts art, string distDir, bool isPacked, bool isRelease,
                     string effCacheDir, string projectDir, string[] srcs, IncrPrep prep) {
-    if (ex.SrcCount > 0) {
-        ConsoleError.WriteLine("z42c build: [[exe]] `" + ex.Name + "` 声明了独立 `src` 子集——per-exe 源集尚未支持（当前所有 exe 共享 [sources]）；移除 `src` 或拆成独立工程");
-        return ExitCode.UsageError;
-    }
-    if (ex.Entry.Length == 0) {
-        ConsoleError.WriteLine("z42c build: [[exe]] `" + ex.Name + "` 缺少 `entry`（全限定 Main 函数名）");
-        return ExitCode.UsageError;
-    }
     ZpkgFileZ z = art.Z;      // 产物文件名 + 包内标识；循环内逐 exe 重烤
     z.Name = ex.Name;
     z.IsExe = true;
-    z.Entry = ex.Entry;    // 重烤 baked entry
+    z.Entry = entry;
+    z.PkgKind = PkgKind.Exe;
     // indexed dist 的循环上界必须用 union 模块数（art.ModCount，含 generator 产出的 CU），
     // 不能用 srcs.Length——否则带 generator 的工程崩在 WriteIndexedMain 的越界上（IndexedDist.z42 头注）。
     if (!isPacked) {

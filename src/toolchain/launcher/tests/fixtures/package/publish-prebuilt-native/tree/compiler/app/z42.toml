@@ -13,5 +13,3 @@ dist_dir = "dist"
 apphost = true
 publish_dir = "."
 payload = "payload/pnapp.zpkg"
-[profile.release.runtime]
-mode = "interp"

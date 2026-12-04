@@ -63,7 +63,7 @@ $ echo $?
 
 ### 更早一层：构建期的名字校验
 
-侧车里的旋钮名来自工程清单的 `[profile.<n>.runtime]`。`z42c build` 在编译前先查一遍
+`mode` 由宿主默认值、`z42 run --mode interp|jit` 或 `Z42_MODE` 选择。把它写进工程清单的 `[profile.<n>.runtime]` 会导致构建失败。其他侧车旋钮名来自工程清单的 `[profile.<n>.runtime]`。`z42c build` 在编译前先查一遍
 **两个 profile** 的全部旋钮名：
 
 ```console
@@ -303,7 +303,7 @@ z42: knob `jit-profile` (Z42_JIT_PROFILE, from [env]) is unavailable in this bui
 ```toml
 # 工程清单
 [profile.debug.runtime]
-mode = "interp"
+gc-mode = "stw"
 ```
 
 ```toml
@@ -312,12 +312,12 @@ mode = "interp"
 # source: [profile.debug] of <name>
 
 [runtime]
-mode = "interp"
+gc-mode = "stw"
 ```
 
 三条边界：
 
-- profile 里没声明运行时旋钮 → **不产这个文件**；
+- 构建无需写入运行时旋钮、依赖搜索路径或应用属性时，省略侧车；
 - 目标路径已存在且不含生成标记头 → build 报错，不覆盖手写的侧车；
 - `[profile.<n>]` 下**直接写键**（不放进 `.runtime` / `.properties` 子表）是清单结构错误，
   build 直接失败。

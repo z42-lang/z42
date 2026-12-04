@@ -73,8 +73,7 @@ shared 供给下 vm 是外部进程，这条轴不存在。非法取值直接报
 
 ### E — 执行模式
 
-`[profile.<n>.runtime] mode`，或运行时 `--mode`：`interp`（默认、最稳）/ `jit`（热路径编到原生）/
-`aot`（规划：zbc 提前编译到独立 native）。
+宿主支持 JIT 时默认使用 JIT，否则使用解释器。启动时可用 `z42 run --mode interp`、`z42 run --mode jit` 或 `Z42_MODE` 选择。工程清单拒绝声明执行模式。
 
 **AOT 终局会塌缩 A/C/D**——一个纯 native 二进制天然自包含、单文件、无 vm/zpkg。
 所以它不与 A–D 并列，而是「编译到另一种产物形态」。

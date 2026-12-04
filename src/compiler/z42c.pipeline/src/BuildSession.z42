@@ -259,13 +259,12 @@ public sealed class BuildSession {
         }
         if (art.ErrorCount > 0) { return BuildSession._fail(BuildExit.BuildError); }
         bool isExe = pm.Project.Kind == "exe";
-        if (o.HarnessUnit && art.EntryStatus != "ok") {
-            rep.Fail(art.EntryStatus == "ambiguous" ? "multiple Main candidates in test or benchmark target"
-                : "target contains both Main and [Test] or [Benchmark] methods; split them into separate targets");
+        if (o.HarnessUnit && art.EntryStatus == "ambiguous") {
+            rep.Fail("multiple Main candidates in test or benchmark target");
             return BuildSession._fail(BuildExit.BuildError);
         }
         if (isExe && art.EntryStatus == "ambiguous") {
-            rep.Fail("multiple Main candidates; set [project].entry explicitly");
+            rep.Fail("multiple Main candidates; select sources containing one Main");
             return BuildSession._fail(BuildExit.BuildError);
         }
         if (isExe && art.EntryStatus == "missing") {

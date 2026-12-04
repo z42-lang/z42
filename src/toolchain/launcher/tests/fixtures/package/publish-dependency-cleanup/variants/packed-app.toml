@@ -15,4 +15,4 @@ bin = "bin/app"
 payload = "programs/app.zpkg"
 
 [profile.release.runtime]
-mode = "interp"
+gc-mode = "stw"

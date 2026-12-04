@@ -7,8 +7,8 @@ include = ["*.z42"]
 
 [[exe]]
 name  = "a"
-entry = "CacheMulti.A.Main"
+include = ["a.z42"]
 
 [[exe]]
 name  = "b"
-entry = "CacheMulti.B.Main"
+include = ["b.z42"]

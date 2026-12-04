@@ -514,13 +514,12 @@ public static class ManifestLoader {
         int i = 0;
         while (i < n) {
             var e = arr.At(i);
-            string name = ""; string entry = "";
+            string name = "";
             string[] src = new string[0];
             e.TryGetValue<string>("name",  ref name);
-            e.TryGetValue<string>("entry", ref entry);
             TomlValue inc2 = null;
             if (e.TryGet("include", ref inc2)) { src = ManifestLoader._strArray(inc2); }  // 统一键名，见 _parseRunTargets
-            r[i] = new ExeTarget(name, entry, src, src.Length);
+            r[i] = new ExeTarget(name, src, src.Length);
             i = i + 1;
         }
         return r;
@@ -564,7 +563,7 @@ public static class ManifestLoader {
     }
 
     // ── [[test]] / [[bench]] / [[example]]（array-of-tables）────────────────────
-    // test / bench 的入口由编译器判断。example 可以显式指定入口及是否纳入测试。
+    // 目标入口由编译器识别。example 可指定是否纳入测试。
     private static RunTarget[] _parseRunTargets(TomlValue root, string key) {
         TomlValue arr = null;
         if (!root.TryGet(key, ref arr)) { return new RunTarget[0]; }
@@ -574,11 +573,9 @@ public static class ManifestLoader {
         while (i < n) {
             var t = arr.At(i);
             string name = "";
-            bool hasEntry = false; string entry = "";
             string[] src = new string[0];
             bool runInTest = false;
             t.TryGetValue<string>("name", ref name);
-            if (key == "example") { hasEntry = t.TryGetValue<string>("entry", ref entry); }
             // unify-manifest-include-key：源文件清单在**所有**位置统一叫 `include`
             // （`[sources]` / `[tests]` / `[benches]` / `[examples]` 段本来就是它；此前只有
             // 数组形式的 `[[test]]` 叫 `sources`、`[[exe]]` 叫 `src`，同一个概念三种拼法）。
@@ -586,7 +583,7 @@ public static class ManifestLoader {
             if (t.TryGet("include", ref tinc)) { src = ManifestLoader._strArray(tinc); }
             t.TryGetValue<bool>("test", ref runInTest);
             DepEntry[] deps = ManifestLoader._parseDeps(t, "dependencies");
-            r[i] = new RunTarget(name, true, hasEntry, entry, src, src.Length, deps, deps.Length, runInTest);
+            r[i] = new RunTarget(name, false, false, "", src, src.Length, deps, deps.Length, runInTest);
             i = i + 1;
         }
         return r;

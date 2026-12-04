@@ -1,4 +1,4 @@
-desc = "约定单元自动识别静态 Main；冲突在运行用户代码前报错"
+desc = "自动识别静态 Main，优先运行显式标注的用例"
 
 [[step]]
 args = ["test", ".", "--list"]
@@ -24,5 +24,5 @@ output_contains = ["multiple Main candidates"]
 
 [[step]]
 args = ["bench", ".", "--name", "mixed"]
-exit = 1
-output_contains = ["both Main and [Test] or [Benchmark]"]
+exit = 0
+output_contains = ["test_answer", "1 passed, 0 failed"]

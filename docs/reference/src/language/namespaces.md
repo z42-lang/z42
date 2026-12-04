@@ -154,10 +154,7 @@ Row r = new Row();                        // 泛型别名可作 new 的类型
 
 ## 入口函数
 
-**优先看清单**：`[project].entry` 或 `[[exe]].entry` 写的全限定名直接生效。
-`[[exe]]` 目标**必须**写 `entry`，否则报 `[[exe]] <name> 缺少 entry（全限定 Main 函数名）`。
-
-清单没写时才自动探测导出函数，按以下四级优先取第一个命中的层级：
+编译器从目标源码的导出函数中自动识别入口。多个可执行目标共享源码时，各个 `[[exe]].include` 选择参与该目标入口识别的文件。编译器按以下顺序选取第一个含有候选的层级。
 
 1. 以 `.Main` 结尾的全限定名
 2. 裸 `Main`
@@ -167,7 +164,7 @@ Row r = new Row();                        // 泛型别名可作 new 的类型
 **同一层级出现多个候选即为歧义**，编译失败：
 
 ```
-z42c build: multiple Main candidates; set [project].entry explicitly
+z42c build: multiple Main candidates; select one with [sources].include or separate [[exe]] targets
 ```
 
 `kind = exe` 但一个候选都没有：

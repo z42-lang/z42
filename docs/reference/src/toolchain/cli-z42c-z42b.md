@@ -35,7 +35,7 @@ z42c 还有一组 `--dump-*` 编译阶段转储开关，面向改编译器本身
 
 ## `z42c build [<manifest>] [options]`
 
-编译一个包，产出 packed `.zpkg` 到 dist 目录。不给清单时按[工程定位](cli-z42.md#工程定位)
+编译工程并将 `.zpkg` 写入分发目录。debug 默认使用 indexed 布局，release 默认使用 packed 布局。不给清单时按[工程定位](cli-z42.md#工程定位)
 规则从当前目录向上找；定位到工作区清单时等价 `--workspace`。z42c 的工作区构建恒编**全部**成员、
 不看 `default_members`——按 `default_members` 选成员是编排器 z42b 的事（`z42 build` 在工作区上就走 z42b，
 见 [`z42` · 工作区](cli-z42.md#工作区)）。

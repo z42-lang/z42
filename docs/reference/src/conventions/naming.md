@@ -198,7 +198,7 @@ namespace Demo.Web.Api;
 
 ```
 my-lib/
-├── my-lib.z42.toml
+├── z42.toml
 ├── src/
 │   ├── Calculator.z42
 │   ├── Collections/
@@ -212,7 +212,7 @@ my-lib/
 
 **约定**：
 
-- `src/` 顶层目录强制叫 `src/`（工程结构，见 [工程文件规范](../toolchain/z42-toml.md)）；
+- 工程默认从 `src/` 递归收集源码，可用清单中的 `[sources].include` 指定其他位置。[工程清单](../toolchain/z42-toml.md)；
 - 子目录 PascalCase，可嵌套多层（`src/Net/Http/Server/`）；
 - 子目录**常常**对应一段子命名空间（`src/Collections/` → `namespace Std.Collections`），
   但**不强制**——目录只是文件系统组织，不是命名空间边界。`namespace X;` 声明才是权威，

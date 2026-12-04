@@ -9,11 +9,8 @@ include = ["*.z42"]
 
 [[exe]]
 name  = "greet"
-entry = "App.Greet.Main"
+include = ["greet.z42"]
 
 [[exe]]
 name  = "farewell"
-entry = "App.Farewell.Main"
-
-[profile.debug.runtime]
-mode = "interp"
+include = ["farewell.z42"]

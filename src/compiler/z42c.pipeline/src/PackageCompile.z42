@@ -580,7 +580,8 @@ public static class PackageCompile {
         while (ci < srcCount) { irms[ci] = cms[ci].Module; ci = ci + 1; }
         CtorKnownFixup.Apply(irms, srcCount, depIndex);
 
-        bool detectEntry = inp.Kind == "exe" || inp.HarnessUnit;
+        // Benchmarks may also expose a standalone Main for profiling. The annotated cases own a harness invocation.
+        bool detectEntry = inp.HarnessUnit ? !PackageCompile._hasHarnessCases(irms) : inp.Kind == "exe";
         ZbcFileZ[] mods = new ZbcFileZ[srcCount];
         int i = 0;
         while (i < srcCount) {
@@ -622,10 +623,7 @@ public static class PackageCompile {
         string entryStatus = "ok";
         if (detectEntry) {
             if (z.Entry == "<ambiguous>") { entryStatus = "ambiguous"; }
-            else if (inp.HarnessUnit) {
-                z.IsExe = z.Entry != "";
-                if (z.IsExe && PackageCompile._hasHarnessCases(irms)) { entryStatus = "mixed"; }
-            }
+            else if (inp.HarnessUnit) { z.IsExe = z.Entry != ""; }
             else if (z.Entry == "") { entryStatus = "missing"; }
         }
         CompileArtifacts okArt = new CompileArtifacts(z, mods, srcCount, cms, srcCount, 0, entryStatus);

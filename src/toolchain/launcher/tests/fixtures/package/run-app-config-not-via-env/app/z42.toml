@@ -7,7 +7,7 @@ kind    = "exe"
 include = ["src/*.z42"]
 
 [profile.debug.runtime]
-mode = "interp"
+gc-mode = "stw"
 
 [profile.release.runtime]
-mode = "interp"
+gc-mode = "stw"
