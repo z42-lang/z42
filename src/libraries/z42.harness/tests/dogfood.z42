@@ -45,6 +45,26 @@ void test_assert_contains_pass() {
     Assert.Contains("ell", "hello");
 }
 
+class UnrelatedDiscoveryAttribute : Attribute {
+    public UnrelatedDiscoveryAttribute() {
+        throw new InvalidOperationException("discovery ran an unrelated attribute constructor");
+    }
+}
+
+[UnrelatedDiscovery]
+int ordinary_function() { return 1; }
+
+static class OrdinaryDiscoveryMethods {
+    [UnrelatedDiscovery]
+    public static int ordinary_method() { return 2; }
+}
+
+[Test]
+void test_discovery_leaves_non_test_attributes_unconstructed() {
+    Assert.Equal(1, ordinary_function());
+    Assert.Equal(2, OrdinaryDiscoveryMethods.ordinary_method());
+}
+
 // ── Fail-path 验证（R4.B [ShouldThrow] + A2 runner runtime check）───────
 
 [Test]
