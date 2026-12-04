@@ -82,7 +82,10 @@ pub mod rust;
 
 /// Process crash reporting for native and Rust hosts.
 pub mod signal {
-    pub use crate::composition::install_crash_report as install;
+    /// Install the process fatal-signal reporter using the configured crash directory.
+    pub fn install() {
+        crate::diagnostics::install_crash_report(|| crate::config::runtime_config().crash_dir.as_deref());
+    }
 }
 
 pub use crate::config::{RuntimeConfig, VmConfig};

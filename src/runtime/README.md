@@ -24,7 +24,7 @@ native 安装器将其聚合成既有统一头，workload 不增加逐模块 inc
 | 文件 | 职责 |
 |------|------|
 | `main.rs` | 唯一 z42vm 启动器；按部署路径动态加载 Core 的 z42_main_v1 入口 |
-| `main_startup.rs` | 命令行宿主的私有启动策略。main_command.rs 解析参数和搜包目录，交给 VM 的文件启动入口 |
+| `cli.rs` / `cli/` | Core 的命令行进程入口、参数解析和启动环境，调用 VM 的文件启动入口 |
 | `corelib/builtins.rs` | 核心库导出自身描述符，经 interop 的通用目录提供 builtin 查询与执行服务 |
 | `corelib/mod.rs` | 核心库提供 GetType 和默认 ToString 的对象协议绑定；宿主将其注入 VM |
 | `loader/decode.rs` | 门面在函数融合准备时读取进程配置，为公开加载入口与每 VM loader 提供同一惰性输入 |
@@ -34,7 +34,7 @@ native 安装器将其聚合成既有统一头，workload 不增加逐模块 inc
 | `metadata/state.rs` | `RuntimeState` 组合入口 module 与运行时身份表，保留每 VM 链接隔离 |
 | `loader/state.rs` | `LoaderState` 组合每 VM 加载上下文、初始化队列与 VFS |
 | `metadata/statics/` / `exec/init.rs` | 静态存储/初始化事实与执行/等待的职责边界 |
-| `composition.rs` | 库组合根组装嵌入扩展、崩溃报告和退出报告 |
+| `vm/composition.rs` | 默认 VM 构造入口、扩展服务装配和程序配置 |
 | `vm/app_state.rs` | 每 VM 的应用参数，经核心库服务接口提供快照 |
 | `exec/thread_state.rs` | `ThreadExecState` 组合每线程帧、arena、异常槽和中立 JIT 头 |
 | `exec/state.rs` | `ExecState` 组合每 VM 的引擎注册与代码寿命 |
@@ -45,7 +45,7 @@ native 安装器将其聚合成既有统一头，workload 不增加逐模块 inc
 | `loader/program.rs` | resolver、prelude 与依赖包准备 |
 | `exec/call/entry.rs` | 入口参数与根保护、引擎调用、错误映射 |
 | `lib.rs` | 库入口，re-export 公开 API |
-| `arch_scan.rs` | 架构棘轮（仅 lib 测试构建）：按语法树统计生产代码里模块间引用的文件数与按名识别类型的次数，对照 `arch_scan_baseline.txt` 只许下降；规则见[运行时模块边界](../../docs/internals/src/runtime/module-boundaries.md#架构棘轮) |
+| `tests/architecture/` | 由库测试运行的[架构检查](../../docs/internals/src/runtime/module-boundaries.md#架构棘轮)，覆盖根目录布局、模块引用和按名识别类型 |
 | `config/mod.rs` + `config/` | `RuntimeConfig`（每个 `Z42_*` 旋钮的单一登记处）：`config/mod.rs` 为 hub（Default / from_env / toml 加载 / 全局单例）；`config/knob_table.rs` 的 `KNOWN_KNOBS` 旋钮表、`knobs.rs`、`parse.rs`（各 `parse_*`）、`resolve.rs`（四层输入 + 默认的分层解析与 provenance）、`subsystem_inputs.rs`（转换为子系统拥有的 `GcConfig` / `JitConfig` / `VmConfig`）、`source.rs`（`Z42_CONFIG` / `Z42_APP_CONFIG` 文件层）、`cli.rs`（`--set key=value`）、`availability.rs`（旋钮可用性）、`render.rs`（`--info` / `--list-knobs` / `--show-config` 渲染）；单测在 `config/config_tests.rs` |
 | `diagnostics/counters.rs` | `RuntimeCounters`：VM 可观测性原子计数器 |
 | `diagnostics/observer.rs` | `RuntimeObserver`：非 GC 运行时事件的 push 流（与 `gc::GcObserver` 对称） |
@@ -152,7 +152,7 @@ GC 的 chunk 分配、代数与弱句柄 epoch 校验仍由 `gc/var_region` 管�
 ```bash
 xtask build runtime                           # cargo build z42vm + libz42（--release）
 (cd src/runtime && cargo test --workspace)   # 全部 Rust 单测与集成测试
-(cd src/runtime && cargo test --lib arch_scan)   # 架构棘轮：模块引用与按名查找不超过 arch_scan_baseline.txt
+(cd src/runtime && cargo test --lib arch_scan)   # 运行时目录布局与架构棘轮
 xtask test runtime                            # 同上（xtask 串行封装）
 xtask test e2e                                # VM golden 端到端（interp + jit）
 ```

@@ -446,7 +446,7 @@ fn sdk_probing_diagnostics_belong_to_the_vm_and_its_workers() {
     let options = || LoadOptions { mode: ExecMode::Interp, vfs: vfs.clone(), ..Default::default() };
     let load = |probing_paths| {
         let config = crate::config::RuntimeConfig { probing_paths, ..Default::default() };
-        let search = crate::composition::resolve_package_search("/app.zbc", None, &*vfs, &config);
+        let search = super::composition::resolve_package_search("/app.zbc", None, &*vfs, &config);
         LoadedProgram::load_file_with_package_search("/app.zbc", search, None, options()).unwrap()
     };
     let probe = |name| format!("${{Z42_HOME}}/__z42_test_missing_sdk_{}_{name}", std::process::id());
@@ -524,8 +524,8 @@ fn exit_diagnostics_are_scoped_to_the_application_vm() {
             let outer = crate::vm::VmContext::new();
             crate::diagnostics::configure_exit_report(&outer, true, true);
             let _ = run(vfs, Vec::new(), "/empty.zbc", Some("Missing.Main"), false);
-            crate::composition::report_on_exit(&outer);
-            crate::composition::report_on_exit(&outer);
+            super::composition::report_on_exit(&outer);
+            super::composition::report_on_exit(&outer);
             return;
         }
         #[cfg(z42_have_embedding_hello)]

@@ -2,7 +2,10 @@
 use anyhow::Result;
 use clap::{Parser, ValueEnum};
 
-use super::*;
+use super::startup::{
+    build_feature_tag, init_tracing, install_crash_reports, libs_env_to_publish, log_libs,
+    print_build_info, resolve_libs_dir,
+};
 
 #[derive(Parser)]
 #[command(name = "z42vm", about = "z42 Virtual Machine", version)]
@@ -118,14 +121,14 @@ fn exec_mode_name(m: &ExecMode) -> &'static str {
 /// unify-run-modes P2). Sits below the `--mode` CLI flag and above the build
 /// default. Returns `None` to fall through to the build default when: unset, an
 /// unrecognized value, or AOT not compiled into this build — each non-empty invalid case warns once on stderr so it isn't silent.
-fn resolve_config_mode(mode: Option<&str>) -> Option<z42::host::ExecMode> {
+fn resolve_config_mode(mode: Option<&str>) -> Option<crate::host::ExecMode> {
     match mode {
         None => None,
-        Some("interp") => Some(z42::host::ExecMode::Interp),
-        Some("jit") => Some(z42::host::ExecMode::Jit),
+        Some("interp") => Some(crate::host::ExecMode::Interp),
+        Some("jit") => Some(crate::host::ExecMode::Jit),
         Some("aot") => {
             #[cfg(feature = "aot")]
-            { Some(z42::host::ExecMode::Aot) }
+            { Some(crate::host::ExecMode::Aot) }
             #[cfg(not(feature = "aot"))]
             { eprintln!("z42: Z42_MODE/[runtime].mode=aot but this build has no aot feature; using build default"); None }
         }
@@ -138,16 +141,16 @@ fn resolve_config_mode(mode: Option<&str>) -> Option<z42::host::ExecMode> {
 
 // The backend selector and RuntimeConfig queries must observe the same CLI layer.
 fn cli_knob_inputs(cli: &Cli) -> std::result::Result<std::collections::BTreeMap<&'static str, String>, String> {
-    let mut knobs = z42::config::parse_set_args(&cli.set)?;
+    let mut knobs = crate::config::parse_set_args(&cli.set)?;
     let mode = cli.mode.as_ref().map(exec_mode_name);
-    z42::config::reject_flag_conflict(&knobs, "Z42_MODE", "--mode", mode)?;
+    crate::config::reject_flag_conflict(&knobs, "Z42_MODE", "--mode", mode)?;
     if let Some(mode) = mode {
         knobs.insert("Z42_MODE", mode.to_string());
     }
     Ok(knobs)
 }
 
-pub(crate) fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()> {
+pub(super) fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<()> {
     // Heap profiling (script-profiling P0, `xtask profile --heap`): the dhat
     // profiler must outlive the whole run — held here so it flushes `dhat-heap.json`
     // (in cwd) when it drops at main() exit. Only present in the `dhat-heap` build.
@@ -186,14 +189,14 @@ pub(crate) fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Re
         std::process::exit(2);
     }
 
-    let runtime_table = z42::config::load_runtime_toml(&getenv)
+    let runtime_table = crate::config::load_runtime_toml(&getenv)
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     // app-config 层：显式 `Z42_APP_CONFIG` 优先，解析不出内容则回落到 app 自己旁边的
     // 侧车（app-config-follows-the-app）。推导必须发生在**装配**期——配置在
     // OnceLock 在 boot 后冻结，先读应用配置再加载程序。
     // app 侧车同时携带 `[runtime]`（旋钮）与 `[properties]`（应用自定义配置）。
     // 桌面侧车的查找与回落规则见 `config::load_app_config_tables`。
-    let (app_table, app_props) = z42::config::load_app_config_tables(
+    let (app_table, app_props) = crate::config::load_app_config_tables(
         &getenv,
         cli.file.as_deref().map(std::path::Path::new),
     )
@@ -202,33 +205,33 @@ pub(crate) fn run_from(args: impl IntoIterator<Item = std::ffi::OsString>) -> Re
     // debug 半天（add-app-properties）。
     if runtime_table.is_some() {
         if let Ok(p) = getenv("Z42_CONFIG").ok_or(()) {
-            if let Ok((_, Some(_))) = z42::config::load_config_tables(
+            if let Ok((_, Some(_))) = crate::config::load_config_tables(
                 std::path::Path::new(p.trim()), "Z42_CONFIG") {
                 eprintln!("z42: [properties] in Z42_CONFIG is ignored — application properties \
 belong to the app and come only from its <app>.runtimeconfig.toml sidecar.");
             }
         }
     }
-    let build_ctx = z42::config::BuildCtx::current();
-    let inputs = z42::config::Inputs {
+    let build_ctx = crate::config::BuildCtx::current();
+    let inputs = crate::config::Inputs {
         cli: cli_knobs,
         user_config: runtime_table.as_ref(),
         app_config: app_table.as_ref(),
     };
     let (cfg, mut resolution) =
-        z42::config::RuntimeConfig::resolve_with(&getenv, &inputs, &build_ctx);
+        crate::config::RuntimeConfig::resolve_with(&getenv, &inputs, &build_ctx);
 
     // Unknown keys are only reported for layers whose namespace z42vm owns — the
     // `[runtime]` table here, and `--set` keys (P2). Environment variables are NOT
     // scanned: the `Z42_` prefix is shared with the launcher, the test harness and
     // embedders, so "unknown knob Z42_HOME" would fire on every single run.
     for (table, layer) in [
-        (runtime_table.as_ref(), z42::config::Layer::UserConfig),
-        (app_table.as_ref(), z42::config::Layer::AppConfig),
+        (runtime_table.as_ref(), crate::config::Layer::UserConfig),
+        (app_table.as_ref(), crate::config::Layer::AppConfig),
     ] {
         let Some(table) = table else { continue };
-        for key in z42::config::unknown_table_keys(table) {
-            resolution.diagnostics.push(z42::config::unknown_key_diagnostic(layer, &key));
+        for key in crate::config::unknown_table_keys(table) {
+            resolution.diagnostics.push(crate::config::unknown_key_diagnostic(layer, &key));
         }
     }
 
@@ -237,19 +240,19 @@ belong to the app and come only from its <app>.runtimeconfig.toml sidecar.");
     // mode is on. Exit code 2 distinguishes "your configuration is wrong" from a
     // normal runtime failure (1).
     let strict = cli.strict_config
-        || getenv("Z42_STRICT_CONFIG").and_then(|s| z42::config::parse_bool(&s)).unwrap_or(false);
+        || getenv("Z42_STRICT_CONFIG").and_then(|s| crate::config::parse_bool(&s)).unwrap_or(false);
     if let Err(msg) = resolution.into_result(strict) {
         eprintln!("{msg}");
         std::process::exit(2);
     }
     let resolution = resolution;
 
-    if z42::config::init_runtime_config(cfg.clone()).is_err() {
+    if crate::config::init_runtime_config(cfg.clone()).is_err() {
         eprintln!("z42: runtime config already initialised before main(); [runtime] layer may be ignored");
     }
 
     init_tracing(cli.verbose, &cfg);
-    crate::composition::install_cli_crash_reports();
+    install_crash_reports();
 
     // Verbose-mode startup banner (docs/review.md D5 item 2).
     // One-line tracing::info — gated by EnvFilter / `--verbose` so the
@@ -266,17 +269,17 @@ belong to the app and come only from its <app>.runtimeconfig.toml sidecar.");
     // before any module loading and do not need a <FILE>.
     if cli.list_knobs {
         print!("{}", if cli.json {
-            z42::config::list_knobs_json(cli.all, &build_ctx)
+            crate::config::list_knobs_json(cli.all, &build_ctx)
         } else {
-            z42::config::list_knobs_text(cli.all, &build_ctx)
+            crate::config::list_knobs_text(cli.all, &build_ctx)
         });
         return Ok(());
     }
     if cli.show_config {
         print!("{}", if cli.json {
-            z42::config::show_config_json(&resolution, cli.all)
+            crate::config::show_config_json(&resolution, cli.all)
         } else {
-            z42::config::show_config_text(&resolution, cli.all)
+            crate::config::show_config_text(&resolution, cli.all)
         });
         return Ok(());
     }
@@ -323,25 +326,25 @@ belong to the app and come only from its <app>.runtimeconfig.toml sidecar.");
     // config-driven (`Z42_MODE` / `[runtime].mode`, unify-run-modes P2); else the
     // build default (jit if compiled in, else interp). Feature-gated arms must
     // themselves be gated (constructor absent when the feature is off).
-    let effective_mode: z42::host::ExecMode = match cli.mode {
-        Some(ExecMode::Jit) => z42::host::ExecMode::Jit,
+    let effective_mode: crate::host::ExecMode = match cli.mode {
+        Some(ExecMode::Jit) => crate::host::ExecMode::Jit,
         #[cfg(feature = "aot")]
-        Some(ExecMode::Aot) => z42::host::ExecMode::Aot,
-        Some(ExecMode::Interp) => z42::host::ExecMode::Interp,
-        None => resolve_config_mode(z42::config::runtime_config().mode.as_deref())
+        Some(ExecMode::Aot) => crate::host::ExecMode::Aot,
+        Some(ExecMode::Interp) => crate::host::ExecMode::Interp,
+        None => resolve_config_mode(crate::config::runtime_config().mode.as_deref())
             .unwrap_or_else(|| {
                 #[cfg(all(feature = "jit", z42_jit_supported))]
-                { z42::host::ExecMode::Jit }
+                { crate::host::ExecMode::Jit }
                 #[cfg(not(all(feature = "jit", z42_jit_supported)))]
-                { z42::host::ExecMode::Interp }
+                { crate::host::ExecMode::Interp }
             }),
     };
 
     use crate::vm::program::{LoadOptions, LoadedProgram};
-    let vfs = z42::pal::fs::default_vfs();
+    let vfs = crate::pal::fs::default_vfs();
     let result = LoadedProgram::load_file_with_package_search(
         file,
-        crate::composition::resolve_package_search(file, libs_dir.as_deref(), &*vfs, &cfg),
+        crate::vm::resolve_package_search(file, libs_dir.as_deref(), &*vfs, &cfg),
         app_props,
         LoadOptions {
             mode: effective_mode,
@@ -358,14 +361,13 @@ belong to the app and come only from its <app>.runtimeconfig.toml sidecar.");
     });
     // runtime-audit P0-4: a fatal VM error (stack overflow) — whatever the run
     // returned — is reported with the z42 call stack and a fixed exit code.
-    if let Some(report) = z42::exec::stack_guard::take_report() {
+    if let Some(report) = crate::exec::stack_guard::take_report() {
         eprintln!("{report}");
-        std::process::exit(z42::exec::stack_guard::EXIT_CODE);
+        std::process::exit(crate::exec::stack_guard::EXIT_CODE);
     }
     result
 }
 
 #[cfg(test)]
-#[path = "main_command_tests.rs"]
+#[path = "command_tests.rs"]
 mod tests;
-

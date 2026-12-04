@@ -96,7 +96,7 @@ fn load_program_with_components(
         ProgramSource::Bytes(_, name) => *name,
     };
     let mut settings = match (logical_name, request.file_resolver.as_deref()) {
-        (Some(name), Some(resolver)) => crate::composition::resolve_app_config(name, resolver)?,
+        (Some(name), Some(resolver)) => super::composition::resolve_app_config(name, resolver)?,
         _ => Default::default(),
     };
     let fusion = settings.runtime.as_ref().map_or(loader::FUSION_INPUTS, |config| {
@@ -140,7 +140,7 @@ fn load_program_with_components(
             native: request.native,
             mode: request.mode,
             components,
-            freeze_extensions: crate::composition::freeze,
+            freeze_extensions: super::composition::freeze,
         },
         prepared.initial_events,
     )?;
@@ -306,7 +306,7 @@ impl LoadedProgram {
 
     pub(crate) fn run_with_exit_report<T>(&self, run: impl FnOnce() -> T) -> T {
         let result = run();
-        crate::composition::report_on_exit(&self.ctx);
+        super::composition::report_on_exit(&self.ctx);
         result
     }
 

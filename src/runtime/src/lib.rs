@@ -5,7 +5,7 @@
 //! use z42::host::cli::run_from;
 //! ```
 //! ```compile_fail
-//! use z42::cli::run_from;
+//! use z42::cli;
 //! ```
 //! ```compile_fail
 //! use z42::host::entry_api::RuntimeEntry;
@@ -17,7 +17,8 @@
 //! ```
 extern crate self as z42;
 pub use z42_zpkg as zpkg;
-mod composition;
+#[cfg(feature = "cli")]
+mod cli;
 pub mod vm;
 pub mod exec;
 pub mod loader;
@@ -53,21 +54,6 @@ pub(crate) const LINKED_NATIVE_MODULES: &[(&str, z42_abi::module::ModuleEntry)] 
     ("z42_compression", z42_compression::z42_compression_module_v1),
 ];
 
-/// Architecture ratchet over the production sources; exists in lib test builds only.
 #[cfg(all(test, z42_test_facade))]
+#[path = "../tests/architecture/mod.rs"]
 mod arch_scan;
-
-#[cfg(feature = "cli")]
-mod main_startup;
-
-/// Process entry used by the dynamically loaded executable. Reads the original
-/// OS argument vector; no Rust values or allocations cross this C boundary.
-#[cfg(feature = "cli")]
-#[no_mangle]
-extern "C" fn z42_main_v1() -> i32 {
-    match std::panic::catch_unwind(|| main_startup::run_from(std::env::args_os())) {
-        Ok(Ok(())) => 0,
-        Ok(Err(error)) => { eprintln!("Error: {error:?}"); 1 }
-        Err(_) => { eprintln!("z42vm: runtime panicked"); 1 }
-    }
-}
