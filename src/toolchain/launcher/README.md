@@ -13,13 +13,13 @@ payload=`programs/launcher/launcher.zpkg`；本目录只有 launcher 核心的 z
 
 | 功能 | 入口 / 文件 |
 |------|-----------|
-| 命令树、路由、转发 z42b / z42c / z42i / z42d、`help` | `core/launcher_cli.z42` 的 `_runLauncher` / `_launcherRoot` |
-| SDK 布局解析（`_home` / `_sdkVm` / `_sdkLibs` / `_sdkBin`） | `core/launcher.z42` |
-| `run`（定位工程 → `z42c build --quiet` → 按 `BuildLayout` 找产物 → z42vm） | `core/launcher.z42` 的 `_cmdRun` |
-| `version` | `core/launcher.z42` 的 `_cmdVersion` |
-| `publish` / `export`（含工程定位 `_resolveDeployManifest`） | `core/launcher_export.z42` |
-| `workload install / list / uninstall` | `core/launcher_workload.z42` |
-| release-index 下载 / 校验 / 解压（workload 网络安装用） | `core/launcher_network.z42` |
+| 命令树、路由、转发 z42b / z42c / z42i / z42d、`help` | `src/launcher_cli.z42` 的 `_runLauncher` / `_launcherRoot` |
+| SDK 布局解析（`_home` / `_sdkVm` / `_sdkLibs` / `_sdkBin`） | `src/launcher.z42` |
+| `run`（定位工程 → `z42c build --quiet` → 按 `BuildLayout` 找产物 → z42vm） | `src/launcher.z42` 的 `_cmdRun` |
+| `version` | `src/launcher.z42` 的 `_cmdVersion` |
+| `publish` / `export`（含工程定位 `_resolveDeployManifest`） | `src/launcher_export.z42` |
+| `workload install / list / uninstall` | `src/launcher_workload.z42` |
+| release-index 下载 / 校验 / 解压（workload 网络安装用） | `src/launcher_network.z42` |
 
 ## 基础用法
 
@@ -57,10 +57,10 @@ README）：新手路径（new → run → build → clean / 版本 / 帮助 / �
 
 | 文件 | 职责 |
 |------|------|
-| `core/launcher.z42` | Main、SDK 布局、`run`、`version` |
-| `core/launcher_cli.z42` | 命令树、路由、转发 |
-| `core/launcher_export.z42` | `publish` / `export` |
-| `core/launcher_workload.z42` | `workload` 子命令 |
-| `core/launcher_network.z42` | 下载辅助 |
-| `core/z42.launcher.z42.toml` | launcher 工程清单（产出 `launcher.zpkg` + 根 `z42` apphost） |
+| `src/launcher.z42` | Main、SDK 布局、`run`、`version` |
+| `src/launcher_cli.z42` | 命令树、路由、转发 |
+| `src/launcher_export.z42` | `publish` / `export` |
+| `src/launcher_workload.z42` | `workload` 子命令 |
+| `src/launcher_network.z42` | 下载辅助 |
+| `z42.toml` | launcher 工程清单（产出 `launcher.zpkg` + 根 `z42` apphost） |
 | `tests/fixtures/package/` | 发行包夹具（`xtask package sdk --verify` 在打包出的 SDK 上跑；格式见该目录 README） |

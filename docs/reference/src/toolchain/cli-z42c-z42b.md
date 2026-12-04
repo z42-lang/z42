@@ -4,8 +4,8 @@
 > `src/compiler/z42c.driver/src/Main.z42`（z42c 入口与退出码契约）、
 > `src/compiler/z42c.driver/src/BuildCommand.z42`（`build` 的选项解析）、
 > `src/compiler/z42c.optimization/src/OptSet.z42`（优化名表）、
-> `src/toolchain/builder/core/builder_cli.z42`（z42b 命令树）、
-> `src/toolchain/devtools/core/devtools_cli.z42`（z42d 命令树）
+> `src/toolchain/builder/src/builder_cli.z42`（z42b 命令树）、
+> `src/toolchain/devtools/src/cli/devtools_cli.z42`（z42d 命令树）
 >
 > 日常用法走 [`z42` 命令面](cli-z42.md)；这几个二进制是它转发的目标，也可以直接敲。
 
@@ -17,7 +17,7 @@ SDK 的 `bin/` 下有三个可以直接敲的可执行文件：
   / `clean` 以及 `z42 publish` 的后半程转发给它。
 
 - **`z42d`** — 开发者工具，提供 `doc`（查询文档）、`install`（安装编辑器集成）、`symbolicate`
-  （还原崩溃栈）与 `lsp`（语言服务器会话）。
+  （还原崩溃栈）、`query diagnostics`（JSON 语法诊断）、`query definition|references`（方法导航）与 `lsp`（语言服务器会话）。
 
 z42c 还有一组 `--dump-*` 编译阶段转储开关，面向改编译器本身的人，不在本书范围。
 
@@ -184,12 +184,42 @@ z42b 编译为 `z42.builder.zpkg`，用户通过 launcher 到达它的命令：
 与 `z42c build` 的差别：z42b 只产出 packed 单产物——显式写 `pack = false` 是用法错误；`[[exe]]` 多入口不认；
 没有增量缓存。编译**警告**以 `warning:` 前缀打到 stderr。
 
+## `z42d query diagnostics`
+
+从终端、脚本或模型工具检查单个文件的词法和语法。SDK 的 `bin/` 在 PATH 中即可运行。
+
+```sh
+z42d query diagnostics src/Main.z42
+printf 'class Broken {' | z42d query diagnostics --stdin draft.z42
+```
+
+`--stdin` 接受完整的 UTF-8 源文本。可选的路径用于标识这份输入，磁盘文件保持原样。第二条命令的结果如下。
+
+```json
+{"path":"draft.z42","positionEncoding":"utf-16","diagnostics":[{"range":{"start":{"line":0,"character":14},"end":{"line":0,"character":14}},"severity":1,"code":"E0203","source":"z42c","message":"unexpected end of input, expected '}'"}]}
+```
+
+标准输出是一份 JSON 对象。行、列从零开始，列按 UTF-16 代码单元计数，结束位置排他。`severity` 的 1、2、3 分别表示错误、警告和信息。成功完成查询返回 0，调用方检查 `diagnostics` 数组判断是否有诊断。读取失败返回 1，用法错误返回 2，错误说明写入 stderr。项目依赖和类型检查使用 `z42 build`。
+
+## `z42d query definition` 与 `z42d query references`
+
+在源码中的静态方法名上指定光标，查找同一工程内的定义或调用点。参数与 LSP 一致，行和列从零开始，列按 UTF-16 代码单元计数。比如第 1 行为 `int Run() { return Choices.Pick(1); }` 时，`Pick` 的起始列为 27。
+
+```sh
+z42d query definition src/Caller.z42 --line 0 --character 27
+z42d query references src/Caller.z42 --line 0 --character 27 --include-declaration
+```
+
+stdout 返回 JSON 数组，每项含本地文件的 `uri` 与标识符的 `range`。查询从调用或声明出发，按编译器选中的重载匹配。引用默认只包含调用点，按文件路径和源码位置排序。未命中返回 `[]`。添加 `--stdin` 可用完整的 UTF-8 文本覆盖被查询文件的磁盘内容。
+
+查询读取最近工程清单选中的源码，工程外的独立文件按单文件分析。当前覆盖本工程中可绑定的静态方法；外部依赖、实例方法和局部变量的导航尚待支持。
+
 ## `z42d lsp`
 
 编辑器客户端启动 SDK 中的 `bin/z42d lsp`，通过标准输入输出交换 LSP 消息。每条消息带
 `Content-Length`，单位是 JSON 正文的 UTF-8 字节数。日志写入标准错误。
 服务端响应 `initialize` 与 `shutdown`。收到 `exit` 后，已经关闭的会话退出码为 0，
-提前退出为 1。当前初始化结果中的能力表为空。
+提前退出为 1。初始化声明全文文档同步。客户端可发送 `textDocument/didOpen`、`didChange` 和 `didClose`，并接收 `textDocument/publishDiagnostics`。客户端通过 `textDocument/definition` 和 `textDocument/references` 获得与 CLI 相同的导航结果。服务端优先读取已打开文档的当前文本。常驻模型工具也可使用此接口。
 
 ## `z42d install <target>`
 
@@ -203,6 +233,8 @@ z42d install vscode
 |---|---|
 | `vscode` | `~/.vscode/extensions/z42.z42-lang/` |
 
+也可在 VS Code 中选择 **Install from VSIX…** 安装独立扩展包，命令行等价操作为 `code --install-extension <插件文件.vsix>`。语法诊断仍使用本机 SDK 的 `z42d`。
+
 装完**重启编辑器**才生效。重复执行即更新（覆盖同一目录），不会留下多份。
 
 资产来自 SDK 自己的 `editors/` 目录，所以**装了 z42 就能装编辑器集成，不需要 clone 仓库**。
@@ -215,8 +247,7 @@ z42d install vscode
 | `1` | 这个 SDK 打包时没带编辑器资产，或找不到 home 目录 |
 | `2` | 目标名不认识（会打印已知目标列表） |
 
-> 当前只提供 VSCode 的**语法高亮与括号/注释配置**（声明式 TextMate grammar）。
-> 没有语言服务器，因此没有跳转定义、补全、实时诊断。
+> 在可信工作区打开 z42 文件即可获得实时语法诊断。扩展默认从 PATH 启动 `z42d`，也可以在用户设置 `z42.serverPath` 中填写 SDK 可执行文件的绝对路径。
 
 ## `z42d symbolicate`
 

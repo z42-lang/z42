@@ -1,0 +1,29 @@
+# z42-debugger
+
+## 职责
+
+crate 类型为 VM component，拥有源码行断点和每 VM 调试会话，输入是 `z42-zpkg` 已解码的函数行表。启用 `debugger-hooks` 的 Rust 宿主在解释器模式下调用 `LoadedProgram::prepare_debugger`，经组件目录按需装配并校验同构建 Core 身份。静态宿主登记 `DEBUGGER_COMPONENT` 与 `z42_debugger_init`。动态宿主通过现有原生库搜索路径发现同构建的共享库。默认运行时构建不链接本 crate，也不编译调试钩子。
+
+编译器当前在行表中记录文件 basename。调用方应提供符号中记录的文件名，工程内同名文件的消歧需要更完整的源码身份。
+
+断点在指定文件和行号上精确绑定。同一基本块中连续属于同一源码行的指令只绑定首个位置。跨基本块保留各自的绑定位置，以覆盖不同控制流路径。无匹配符号时返回空结果。
+
+VM 装配调试组件后，解释器在进入函数时选择带停点的执行循环，并在指令和终结指令前询问后端。普通执行循环不做逐指令调试检查。命中时复制当前线程调用栈，再进入 GC 可扫描的停驻状态，直到后端返回继续执行。该桥提供单线程停驻。全 VM 暂停的协调由后续会话实现负责。
+
+工具通过 `wait_for_stop` 获取带有独立栈快照的 `DebugStop`。显式恢复或释放该对象会唤醒对应线程。释放会话会清除断点并恢复所有已停驻的线程，包括尚未交付给工具的停点。
+
+`DebugStop::step` 恢复当前线程，并根据 `z42::host::StepMode` 选择下一处源码停点。进入允许停在被调函数，越过等待当前帧或更外层帧，跳出等待更外层帧。没有源码映射的指令会跳过。命中常规断点会结束这次单步，线程执行结束或会话断开时也会清理计划。
+
+## 如何测试验证
+
+在 `src/runtime` 运行 `cargo test -p z42-debugger`。
+
+使用真实共享库验证动态加载时，在 `src/runtime` 运行：
+
+```sh
+cargo z42-dyn -p z42-debugger -p z42-interp --no-default-features \
+  --features z42-debugger/shared-core,z42-interp/shared-core,z42-interp/debugger-hooks --lib
+Z42_TEST_DYNAMIC_DEBUGGER=1 Z42_NATIVE_PATH="$(realpath ../../artifacts/build/runtime/debug)" \
+  cargo z42-test-dyn -p z42-debugger --features z42-debugger/shared-core,z42-interp/shared-core \
+  --test interpreter_stop
+```

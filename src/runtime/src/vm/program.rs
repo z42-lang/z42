@@ -1,4 +1,6 @@
 //! Program lifetime, loading and first-call preparation.
+#[cfg(feature = "debugger-hooks")]
+pub use crate::components::bridge::StepMode;
 use super::{
     assembly::{self, ComponentInputs},
     VmContext,
@@ -285,6 +287,15 @@ impl LoadedProgram {
             anyhow!("no entry point: pass the function name or rebuild with an entry in the zpkg")
         })?;
         self.resolve_entry(entry)
+    }
+
+    /// Prepare a debugger before running an interpreter-mode program.
+    #[cfg(feature = "debugger-hooks")]
+    pub fn prepare_debugger(&mut self) -> Result<crate::components::bridge::DebugSession> {
+        anyhow::ensure!(self.mode == ExecMode::Interp, "debugging requires interpreter mode");
+        anyhow::ensure!(self.initialized.get().is_none(), "prepare the debugger before executing the program");
+        // This program is exclusively borrowed and managed code has not run.
+        unsafe { crate::components::api::prepare_debugger(&self.ctx) }
     }
 
     pub fn run_entry(&self, entry: Option<&str>) -> Result<()> {

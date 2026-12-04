@@ -50,13 +50,13 @@ int _setupVscode() {
     // 相对 symlink → 仓库整体移动不破链。
     if (Platform.IsWindows()) {
         ConsoleError.WriteLine("error: auto-install is symlink-based (macOS/Linux only). On Windows copy");
-        ConsoleError.WriteLine("       src\\toolchain\\devtools\\vscode to .vscode\\extensions\\z42.z42-lang (repo-local)");
+        ConsoleError.WriteLine("       src\\toolchain\\devtools\\editors\\vscode to .vscode\\extensions\\z42.z42-lang (repo-local)");
         return 1;
     }
     string extDir = Path.Join(root, ".vscode/extensions");
     Directory.Create(extDir);
     string linkPath = Path.Join(extDir, "z42.z42-lang");
-    int lc = _exec(new Process("ln").Arg("-sfn").Arg("../../src/toolchain/devtools/vscode").Arg(linkPath));
+    int lc = _exec(new Process("ln").Arg("-sfn").Arg("../../src/toolchain/devtools/editors/vscode").Arg(linkPath));
     if (lc != 0) { return lc; }
     Console.WriteLine("  installed → " + linkPath + " (workspace extension; reload VSCode window,");
     Console.WriteLine("  first time VSCode asks to trust/enable workspace extensions)");
@@ -89,7 +89,7 @@ int _testVscodeSyntax() {
 // ── 生成核心 ─────────────────────────────────────────────────────────────────
 
 string _vscodeGrammarPath(string root) {
-    return Path.Join(root, "src/toolchain/devtools/vscode/syntaxes/z42.tmLanguage.json");
+    return Path.Join(root, "src/toolchain/devtools/editors/vscode/syntaxes/z42.tmLanguage.json");
 }
 
 // 渲染 grammar 文本；失败（dump 失败 / 分类不穷尽）返回 ""（错误已打印）。
@@ -99,7 +99,7 @@ string _vscodeRenderGrammar(string root) {
     if (dump.Length == 0) { return ""; }
     string[] kws = _vscodeSplitKeywords(dump);
     if (!_vscodeValidateCategories(kws)) { return ""; }
-    string tplPath = Path.Join(root, "src/toolchain/devtools/vscode/syntaxes/z42.tmLanguage.tpl.json");
+    string tplPath = Path.Join(root, "src/toolchain/devtools/editors/vscode/syntaxes/z42.tmLanguage.tpl.json");
     if (!File.Exists(tplPath)) { ConsoleError.WriteLine("error: template missing: " + tplPath); return ""; }
     string outText = File.ReadAllText(tplPath);
     string[] names = _kwGroupNames();

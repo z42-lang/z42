@@ -1,0 +1,726 @@
+// z42b publish — desktop apphost publish (moved from launcher_export.z42 by
+// move-publish-to-z42b). z42b owns the deploy verb; the launcher only forwards
+// `z42 publish` here (mirroring test/bench), pre-resolving the desktop workload
+// apphost stub and passing it via `Z42_APPHOST_TEMPLATE` (Decision 3.5) so this
+// module needs NO installed-runtime/workload resolution.
+//
+// Layout: `[platform.desktop]` `bin`/`payload` place the apphost binary + payload
+// zpkg at explicit relative paths under the deploy root (add-package-layout-config);
+// unset → legacy flat (apphost at root/<name>, embed built zpkg in place).
+//
+// build-always (fix-publish-stale-payload): `_pubEnsureBuilt` (builder_publish_build.z42)
+// hands every publish through `z42c build`, whose content-hash incremental cache is the
+// only thing that actually knows whether a source changed — so `z42 publish` alone does
+// build+deploy AND picks up edits (it used to skip the compile whenever the zpkg merely
+// existed, re-signing a stale payload). `--no-build` keeps the bytes caller-controlled.
+namespace Z42Builder;
+
+using Std.IO;
+using Std.Toml;
+using Std.Cli;
+using Z42.Build;
+using Z42.Project;   // ManifestLocator —— 「工程清单在哪」的单一判据
+// apphost patching is inlined in builder_apphost.z42 (_pubProduceApphost) so z42b
+// stays on stdlib-only deps and still builds in the test-runner context. NOT
+// `using Z42.Workload.Desktop` (that workload wasn't in Z42_LIBS there — and as of
+// the package is gone: this inline copy was its only live reader).
+
+// Entry from builder_cli dispatch (`z42b publish <toml> [--rid <rid>] [--output <dir>]`).
+int _cmdPublishZ42b(ParseResult r) {
+    string rid = r.GetOption("rid");
+    if (rid.Length == 0) {
+        ConsoleError.WriteLine("z42b publish: --rid required (run via `z42 publish` to default to host)");
+        return 2;
+    }
+    if (_pubRidCategory(rid) != "desktop") {
+        ConsoleError.WriteLine("z42b publish: " + _pubRidCategory(rid)
+            + " deployable not yet implemented (B5) — only desktop (apphost) is supported.");
+        return 2;
+    }
+    return _pubDesktop(r, rid);
+}
+
+// desktop apphost publish for `rid`. Emits <root>/<bin> (apphost) + optional
+// <root>/<payload> (copied zpkg); the apphost embeds the zpkg path relative to itself.
+[Suppress("style.fnLinesHard", "90 body lines；拆分见 code-organization.md")]
+int _pubDesktop(ParseResult r, string rid) {
+    string tomlPath = r.GetPositional(0);
+    if (tomlPath.Length == 0 || !tomlPath.EndsWith(".toml")) {
+        ConsoleError.WriteLine("usage: z42b publish <project.z42.toml> [--rid <rid>] [--output <dir>]");
+        return 2;
+    }
+    if (!File.Exists(tomlPath)) {
+        ConsoleError.WriteLine("z42b publish: not found: " + tomlPath);
+        return 1;
+    }
+    TomlValue toml = TomlValue.Parse(File.ReadAllText(tomlPath));
+    string projName = _pubTomlStr(toml, "project", "name", "");
+    if (projName.Length == 0) {
+        ConsoleError.WriteLine("z42b publish: [project].name missing in " + tomlPath);
+        return 1;
+    }
+    // apphost-gate (gate-apphost-on-config): only `[platform.desktop] apphost = true`
+    // makes publish emit an apphost. publish_dir / --output are output LOCATION only.
+    if (!_pubPlatform(toml, "desktop", "apphost", false)) {
+        ConsoleError.WriteLine("z42b publish: " + tomlPath + " is not configured to publish a desktop apphost — "
+            + "add `apphost = true` under [platform.desktop]");
+        return 2;
+    }
+
+    // --self-contained (embed-workload-publish): produce a SELF-CONTAINED app that
+    // embeds the z42 runtime (links libz42, runs in-process via z42_host_run_app),
+    // vs the default apphost that spawns an external z42vm. Static/dynamic link per
+    // `[platform.desktop] link`. Distinct output shape (app dir: exe + app.zpkg +
+    // libs/), so it takes its own path and returns before the spawn-stub logic.
+    if (r.GetFlag("self-contained")) {
+        return _pubDesktopSelfContained(r, toml, tomlPath, projName, rid);
+    }
+
+    // apphost stub 解析序（wire-z42b build-hook 终章）：
+    //   ① 项目 hook 产出：`[build] hooks` 声明 → 动态注入 ProjectHooks → BeforeAssets
+    //      登记 kind="apphost-stub" 的 Output（如本仓 xtask：hook 现场 cargo 编 apphost
+    //      → 免装 desktop workload，去掉下载依赖）
+    //   ② Z42_APPHOST_TEMPLATE：launcher 解析已装 workload 传入（Decision 3.5）
+    //   ③ 皆无 → 报错提示 workload install / hook 两条路。
+    string stub = _pubHookApphostStub(toml, tomlPath, projName, rid);
+    if (stub == null) { return 1; }   // 声明了 hooks 却失败：诊断已打印，不回落 ②（fail-build-on-hooks-error）
+    if (stub.Length == 0) {
+        stub = Environment.GetEnvironmentVariable("Z42_APPHOST_TEMPLATE", "");
+    }
+    if (stub.Length == 0 || !File.Exists(stub)) {
+        ConsoleError.WriteLine("z42b publish: desktop apphost not available (the apphost ships with the desktop workload).");
+        ConsoleError.WriteLine("       run: z42 workload install desktop");
+        ConsoleError.WriteLine("       (publish via `z42 publish` so the launcher resolves the installed workload apphost;");
+        ConsoleError.WriteLine("        or declare `[build] hooks` with a ProjectHooks that registers an apphost-stub output.)");
+        return 1;
+    }
+
+    string publishDir = r.GetOption("output");
+    if (publishDir.Length == 0) { publishDir = _pubPlatform(toml, "desktop", "publish_dir", ""); }
+    // --no-build：不经 z42c、直接部署现成字节（xtask 的 SDK 组装 / 自举不动点路径）。
+    // 缺省（false）下每次 publish 都过一遍 z42c 的增量编译，源码变了就重出产物。
+    bool noBuild = r.GetFlag("no-build");
+    bool isWin = rid.StartsWith("windows-");
+    string projDir = Path.GetDirectoryName(tomlPath);
+    // `root` = the deploy root that bin/payload are relative to.
+    // unset → ${output_dir}/publish (project.md [build] defaults; keeps publish
+    // out of the source tree — the old project-dir default leaked z42/programs/).
+    string root;
+    if (publishDir.Length == 0) { root = _pubDefaultPublishDir(tomlPath, toml, projName); }
+    else { root = (projDir.Length > 0) ? Path.Join(projDir, publishDir) : publishDir; }
+
+    // (unify-run-modes P5) multi-exe publish: a manifest with N `[[exe]]` targets
+    // → N apphosts, each embedding `dist/<exe.name>.zpkg` (produced by P3) and named
+    // `<exe.name>`. Reuses the per-zpkg apphost patcher (D-exe5 — payload unchanged;
+    // one apphost ↔ one zpkg). The first `_pubEnsureBuilt` compiles the whole project
+    // (every exe's zpkg); the rest just resolve. Multi-exe ignores `[platform.desktop]`
+    // bin/payload (a single-value layout can't name N apps) → emit to `root/<exe.name>`.
+    // No `[[exe]]` → falls through to the existing single-app path below (non-breaking).
+    string[] exeNames = _pubExes(toml);
+    if (exeNames.Length > 0) {
+        int xi = 0;
+        while (xi < exeNames.Length) {
+            string exName = exeNames[xi];
+            string exZpkg = _pubEnsureBuilt(tomlPath, toml, exName, noBuild);
+            if (exZpkg.Length == 0) { return 1; }
+            string exOut = Path.Join(root, isWin ? (exName + ".exe") : exName);
+            string exOutDir = Path.GetDirectoryName(exOut);
+            if (exOutDir.Length > 0) { Directory.Create(exOutDir); }
+            Console.WriteLine("z42 publish (" + rid + ") → " + exOut);
+            int prc2 = _pubProduceApphost(exZpkg, exOut, stub, rid);
+            if (prc2 != 0) { return prc2; }
+            Console.WriteLine("✅ apphost ready: " + exOut);
+            xi = xi + 1;
+        }
+        return 0;
+    }
+
+    // build-always: ensure the zpkg is built AND current (z42c decides via its incremental cache).
+    string zpkgSrc = _pubEnsureBuilt(tomlPath, toml, projName, noBuild);
+    if (zpkgSrc.Length == 0) { return 1; }   // ensure failed (compile error / still missing)
+
+    // 依赖 zpkg 已由 z42c 的 `_bundleExeDeps` colocate 进 dist —— 复制判据与传递闭包只有那一份
+    // （批 2.3：这里曾有第二份，实测是死重，见 `_pubPlanDistDeps` 头注）。
+    string distDir = Path.GetDirectoryName(zpkgSrc);
+    // Colocate transitive private native deps beside the zpkg (add-native-dep-config):
+    // run each native-carrying dep's ProvideNative, flatten its target-rid artifact here.
+    int nrc = _pubBundleProjectNativeDeps(tomlPath, toml, distDir, rid);
+    if (nrc != 0) { return nrc; }
+
+    // deploy layout (add-package-layout-config): optional bin/payload.
+    string binRel     = _pubPlatform(toml, "desktop", "bin", "");
+    string payloadRel = _pubPlatform(toml, "desktop", "payload", "");
+
+    string outPath;
+    if (binRel.Length > 0) {
+        outPath = Path.Join(root, binRel);
+        if (isWin && !outPath.EndsWith(".exe")) { outPath = outPath + ".exe"; }
+    } else {
+        outPath = Path.Join(root, isWin ? (projName + ".exe") : projName);
+    }
+
+    // payload zpkg: if set, copy the built zpkg + colocated deps into the layout
+    // so the subtree is self-contained. If unset, embed the built zpkg in place.
+    string appZpkg = zpkgSrc;
+    if (payloadRel.Length > 0) {
+        appZpkg = Path.Join(root, payloadRel);
+        string payloadDir = Path.GetDirectoryName(appZpkg);
+        if (payloadDir.Length > 0) { Directory.Create(payloadDir); }
+        DeploymentCopies appPlan = _pubPlanApp(zpkgSrc, appZpkg);
+        DeploymentCopies depsPlan = _pubPlanDistDeps(distDir, projName, payloadDir, Path.GetFileName(appZpkg));
+        _pubApplyPayload(appPlan, depsPlan);
+    }
+
+    string outDir = Path.GetDirectoryName(outPath);
+    if (outDir.Length > 0) { Directory.Create(outDir); }
+    Console.WriteLine("z42 publish (" + rid + ") → " + outPath);
+    int prc = _pubProduceApphost(appZpkg, outPath, stub, rid);
+    if (prc != 0) { return prc; }
+    Console.WriteLine("✅ apphost ready: " + outPath);
+    return 0;
+}
+
+// Self-contained desktop publish (embed-workload-publish): copy the PREBUILT
+// embed apphost + stage app.zpkg + libs so the app embeds the z42 runtime
+// (runs in-process via z42_host_run_app), no external z42vm. `link` (static |
+// dynamic, from [platform.desktop] link) selects which prebuilt host; dynamic
+// also ships libz42.<dyn> beside the exe. The embed apphost + stdlib + (dynamic)
+// shared lib are provisioned by the desktop workload; this repo's dev flow
+// supplies them via env (Z42_EMBED_APPHOST / Z42_EMBED_LIBS / Z42_EMBED_DYLIB),
+// mirroring the spawn stub's Z42_APPHOST_TEMPLATE.
+//
+// Output app dir layout: <appDir>/{<projName>[.exe], app.zpkg, libs/*.zpkg
+// [, libz42.<dyn>]}. The embed apphost resolves these relative to its own path.
+// ── helpers (minimal toml/path set, mirrored from launcher; Decision 4) ─────────
+
+// rid → platform category (desktop / ios / android / wasm); "" if unknown.
+string _pubRidCategory(string rid) {
+    if (rid.StartsWith("macos-") || rid.StartsWith("linux-") || rid.StartsWith("windows-")) { return "desktop"; }
+    if (rid.StartsWith("ios-") || rid.StartsWith("iossim-")) { return "ios"; }
+    if (rid.StartsWith("android-")) { return "android"; }
+    if (rid == "browser-wasm") { return "wasm"; }
+    return "";
+}
+
+// Read root.[section].[key] as a string (string and long values).
+// `[[exe]]` target names (unify-run-modes P5). Mirrors ManifestLoader._parseExes
+// but TomlValue-direct to keep builder_publish stdlib-only (no z42.project dep).
+// Empty array if no `[[exe]]`. Two passes → exact-size array (no trim helper).
+string[] _pubExes(TomlValue toml) {
+    // `TryGet` 对非 table 收者本身就返回 false ⇒ 原来的 `!toml.IsTable() ||` 守卫由它吸收。
+    TomlValue arr = null;
+    if (!toml.TryGet("exe", ref arr) || !arr.IsArray()) { return new string[0]; }
+    int n = arr.Length();
+    int cnt = 0;
+    int i = 0;
+    while (i < n) {
+        TomlValue e = arr.At(i);
+        TomlValue nv = null;
+        if (e.TryGet("name", ref nv) && nv.IsString()) { cnt = cnt + 1; }
+        i = i + 1;
+    }
+    string[] names = new string[cnt];
+    int k = 0;
+    i = 0;
+    while (i < n) {
+        TomlValue e = arr.At(i);
+        TomlValue nv = null;
+        if (e.TryGet("name", ref nv) && nv.IsString()) {
+            names[k] = nv.AsString();
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return names;
+}
+
+string _pubTomlStr(TomlValue root, string section, string key, string dflt) {
+    TomlValue s = null;
+    if (!root.TryGet(section, ref s)) { return dflt; }
+    TomlValue v = null;
+    if (!s.TryGet(key, ref v)) { return dflt; }
+    if (v.IsString()) { return v.AsString(); }
+    if (v.IsLong())   { return v.AsLong().ToString(); }
+    return dflt;
+}
+
+// Read root.platform.[platform].[key] as a string.
+// free-function-overloads 阶段 2（use）：`_pubPlatform` 的 string 重载；bool 重载在下方（末参
+// 类型 string vs bool 区分）。此前因不支持自由函数重载而分名 _pubPlatformStr/_pubPlatformBool。
+string _pubPlatform(TomlValue root, string platform, string key, string dflt) {
+    TomlValue pt = null;
+    TomlValue p = null;
+    TomlValue v = null;
+    if (!root.TryGet("platform", ref pt)) { return dflt; }
+    if (!pt.TryGet(platform, ref p))      { return dflt; }
+    if (!p.TryGet(key, ref v))            { return dflt; }
+    if (v.IsString()) { return v.AsString(); }
+    if (v.IsLong())   { return v.AsLong().ToString(); }
+    return dflt;
+}
+
+// Read a bool key under [platform.<platform>] (e.g. `apphost = true`).
+// free-function-overloads 阶段 2（use）：`_pubPlatform` 的 bool 重载（末参 bool 与上方 string 重载区分）。
+bool _pubPlatform(TomlValue root, string platform, string key, bool dflt) {
+    TomlValue pt = null;
+    TomlValue p = null;
+    TomlValue v = null;
+    if (!root.TryGet("platform", ref pt)) { return dflt; }
+    if (!pt.TryGet(platform, ref p))      { return dflt; }
+    if (!p.TryGet(key, ref v))            { return dflt; }
+    if (v.IsBool()) { return v.AsBool(); }
+    return dflt;
+}
+
+// publish 相关的产物位置一律取 z42.project 的 `BuildLayout.Resolve`（profile = release —— publish 恒编 release），
+// 与 z42c 写产物、launcher 找产物同一份答案（unify-build-layout）。此前这里手抄了一份级联（`_pubWorkspaceOutputDir`
+// 等），默认值与 z42c 不一致：裸工程的默认发布目录是 `<projDir>/publish`，而文档与其它路径都是 `${output_dir}/publish`。
+BuildLayout _pubLayout(string tomlPath) {
+    string projDir = Path.GetDirectoryName(tomlPath);
+    if (projDir.Length == 0) { projDir = "."; }
+    return BuildLayout.Resolve(ManifestLoader.Load(tomlPath), projDir, true);
+}
+
+// 未给 --output、也没配 [platform.desktop].publish_dir 时的发布根：${output_dir}/publish。
+string _pubDefaultPublishDir(string tomlPath, TomlValue toml, string name) {
+    return Path.Join(_pubLayout(tomlPath).OutputDir, "publish");
+}
+
+// 已构建产物：<dist_dir>/<name>.zpkg（workspace 成员 → 成员布局，见 BuildLayout）。
+string _pubResolveZpkg(string tomlPath, TomlValue toml, string name) {
+    return Path.Join(_pubLayout(tomlPath).DistDir, name + ".zpkg");
+}
+
+// This project's own `[dependencies]` key names ("" if the section is missing).
+string[] _pubDepNames(TomlValue toml) {
+    TomlValue deps = null;
+    if (!toml.TryGet("dependencies", ref deps) || !deps.IsTable()) { return new string[0]; }
+    return deps.Keys();
+}
+
+bool _pubContains(string[] xs, int count, string v) {
+    int i = 0;
+    while (i < count) {
+        if (xs[i] == v) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+
+
+// build (via z42c, incremental) each workspace-sibling dependency of `tomlPath`, then copy its
+// zpkg into `payloadDir`. 0 on success.
+//
+// .zsym sidecars are intentionally NOT bundled here (User decision
+// add-package-layout-config task ④): the desktop SDK's programs/z42c/ tree has
+// never shipped debug-symbol sidecars for the driver's siblings, and this bundler
+// backs xtask's byte/file-identical packaging refactor — adding new files would
+// break that hard acceptance bar. Offline symbolication of the SDK's own bundled
+// z42c.* is not a served use case today; revisit as a deliberate opt-in if that
+// changes.
+// 通用「间接依赖复制」（fix-repl-sdk-layout）：把本组件声明依赖的**传递闭包**中「**不在 shipped
+// `libs/`（框架）**」的 zpkg colocate 进 payloadDir（app 的 entry-dir），使运行期无需扫散落目录即
+// 解析间接依赖（参 .NET `dotnet publish` 复制非-framework 闭包）。框架（stdlib + 一切已 ship 进 libs/
+// 的库）不复制——由共享 libs/ 提供、省体积。
+//
+// 关键分类（勿混）：
+//  · **复制判定** = 「不在 shipped libs/」（Z42_LIBS 目录无同名 zpkg）。**不能**用「是否 src/libraries
+//    成员」——否则 launcher 的 z42.workload.*（非 src/libraries、也不在 libs/）会漏拷。
+//  · **递归穿透** = 除**真·stdlib 成员**（src/libraries 下有同名目录，只依赖框架）外，一律递归——
+//    这样才能穿透「已 ship 进 libs/ 却越界依赖非框架」的 lib（如 z42.scripting 在 libs/ 却依赖 z42c.*），
+//    触达其隐藏的传递非框架依赖（z42c.*）。
+//
+// 取代原「仅同-workspace 成员」逻辑（跟不进跨-workspace 传递链，z42i 因此丢 z42c.*）。
+//
+// 🔴 **唯一调用方 = `builder_commands.z42` 的 `z42b build` 编排路**（批 2.3 起；publish 三处已删，
+// 那边由 z42c 的 dist 供给）。而那条路的问题比「闭包搬不全」更靠前：**它根本不解析 path 依赖**
+// （闭包解析住在 z42c driver 的 `_build` 里）⇒ repo 外对着一个有 path 依赖的工程连编译都过不了
+// （实测 `E0494: 命名空间 ... 不存在`）。repo 内看着能用，只是因为依赖早已预建进 libs。
+// ⇒ 这里**不值得**照 z42c 那份去改（读 DEPS 段建闭包）：先要裁的是这条比 `z42c build` 弱的编排路
+// 存在的意义（`z42 build` 是转发给 z42c 的，构建系统里也没有谁用 `z42b build`）。
+// 记在 add-deployment-model/tasks.md 批 2.3。
+int _pubBundleProjectDeps(string tomlPath, TomlValue toml, ProjectManifest manifest, string payloadDir, bool noBuild) {
+    if (BuilderWorkspaceState.Current() != null) { return _builderBundleCompleted(payloadDir); }
+    string srcRoot = _pubSrcRoot(tomlPath);
+    string libsDir = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    string ownName = _pubTomlStr(toml, "project", "name", "");
+    string[] seen  = new string[1024]; int seenN = 0;
+    string[] queue = new string[1024]; int qh = 0; int qt = 0;
+    // seed：直接声明依赖。
+    string[] direct = _pubDepNames(toml);
+    int di = 0;
+    while (di < direct.Length) {
+        string d = direct[di]; di = di + 1;
+        if (d != ownName && !_pubContains(seen, seenN, d)) { seen[seenN] = d; seenN = seenN + 1; queue[qt] = d; qt = qt + 1; }
+    }
+    while (qh < qt) {
+        string name = queue[qh]; qh = qh + 1;
+        string policy = _builderPrebuiltDeploy(manifest, name + ".zpkg");
+        if (policy == "shared" || policy == "sdk" || _builderIsFileReference(manifest, name)) { continue; }
+        // 真·stdlib 成员：框架、只依赖框架 → 不复制、不递归（省遍历）。
+        if (srcRoot.Length > 0 && Directory.Exists(Path.Join(Path.Join(srcRoot, "libraries"), name))) { continue; }
+        // 定位依赖 toml（读它的依赖以递归 + resolve zpkg）。
+        string depTomlPath = (srcRoot.Length > 0) ? _pubLocateDepToml(srcRoot, name) : "";
+        if (depTomlPath.Length == 0) { continue; }   // 无源 toml → 保守跳过，不阻断 publish。
+        TomlValue depToml = TomlValue.Parse(File.ReadAllText(depTomlPath));
+        // 复制判定：不在 shipped libs/ 才复制。
+        bool inLibs = (libsDir.Length > 0) && File.Exists(Path.Join(libsDir, name + ".zpkg"));
+        if (!inLibs) {
+            string depZpkg = _pubEnsureBuilt(depTomlPath, depToml, name, noBuild);
+            if (depZpkg.Length == 0) { return 1; }
+            string dst = Path.Join(payloadDir, name + ".zpkg");
+            if (depZpkg != dst) { File.Copy(depZpkg, dst); }   // overwrite：dst 已存在 = 上一次的旧字节（fix-publish-stale-payload）
+        }
+        // 递归本依赖的依赖（穿透越界 lib）。
+        string[] sub = _pubDepNames(depToml);
+        int si = 0;
+        while (si < sub.Length) {
+            string s = sub[si]; si = si + 1;
+            ProjectManifest member = ManifestLoader.Load(depTomlPath);
+            string subPolicy = _builderPrebuiltDeploy(member, s + ".zpkg");
+            if (subPolicy == "shared" || subPolicy == "sdk") { continue; }
+            if (s != ownName && !_pubContains(seen, seenN, s)) { seen[seenN] = s; seenN = seenN + 1; queue[qt] = s; qt = qt + 1; }
+        }
+    }
+    return 0;
+}
+
+// Colocate a project's *private native* deps flat beside its zpkg (add-native-dep-config,
+// supersedes the add-path-dependencies D9/D10 no-op skeleton). Walk the dep closure; for
+// each dep declaring `[native.*]` with a `[build] hooks` producer, run its ProvideNative
+// in a dep-scoped ctx (Target.Rid = publish rid, Dirs.Dist = distDir) so it emits the
+// native into `distDir/<rid>/<prefix><name><suffix>`, then flatten each registered
+// "native" output beside the zpkg (`distDir/<file>`). Runtime resolve_native_beside
+// resolves it by name; the payload copy (_pubPlanDistDeps) carries it into the payload
+// dir. This replaces the deleted xtask _pkgStageReplCdylib special-case: z42.interactive
+// discovers z42.repl's native purely from the closure + `[native]` declaration.
+//
+// Deps declaring `[native]` with NO `[build] hooks` (committed prebuilt) are copied by
+// _pubCopyPrebuiltNative from `[native.<name>].dir` (add-precompiled-native — the no-hook
+// sibling of ProvideNative). hooks take precedence when both are present.
+//
+// Closure resolution (add-precompiled-native Decision 5): each dep is resolved by its declared
+// `{ path }` (relative to the DECLARING manifest's dir), falling back to name-search under
+// srcRoot only for version-string / no-path deps. This is NOT gated on srcRoot — an out-of-repo
+// consumer (srcRoot == "") still bundles the native of its path-deps. PR-1 located everything by
+// name under the repo tree and bailed when srcRoot was empty, so native only reached in-repo,
+// name-locatable deps; path-based resolution makes it work for real out-of-repo path-dep
+// consumers (and self-contained fixtures). The BFS queue carries (name, tomlPath) so each dep's
+// own path-deps resolve relative to its own directory (transitively correct).
+int _pubBundleProjectNativeDeps(string tomlPath, TomlValue toml, string distDir, string rid) {
+    string srcRoot = _pubSrcRoot(tomlPath);   // may be "" for out-of-repo; path-deps still resolve
+    string ownName = _pubTomlStr(toml, "project", "name", "");
+    string[] seen  = new string[1024]; int seenN = 0;
+    string[] qName = new string[1024];
+    string[] qToml = new string[1024];   // resolved dep toml path (parallel to qName)
+    int qh = 0; int qt = 0;
+    string[] direct = _pubDepNames(toml);
+    int di = 0;
+    while (di < direct.Length) {
+        string d = direct[di]; di = di + 1;
+        if (d == ownName || _pubContains(seen, seenN, d)) { continue; }
+        seen[seenN] = d; seenN = seenN + 1;
+        qName[qt] = d; qToml[qt] = _pubResolveDepToml(tomlPath, toml, d, srcRoot); qt = qt + 1;
+    }
+    while (qh < qt) {
+        string name = qName[qh]; string depTomlPath = qToml[qh]; qh = qh + 1;
+        if (depTomlPath.Length == 0) { continue; }
+        TomlValue depToml = TomlValue.Parse(File.ReadAllText(depTomlPath));
+        if (_pubHasNative(depToml)) {
+            // hook 优先：有 hook 来源（[build] hooks 或 [plugins]）→ 现场产出（PR-1）；否则 [native.<name>].dir
+            // 指向的已提交预编译文件按目标 rid 复制（add-precompiled-native）。
+            int rc = 0;
+            if (_pubHasHooks(depToml, depTomlPath)) {
+                rc = _pubRunDepProvideNative(depTomlPath, depToml, name, distDir, rid);
+            } else {
+                rc = _pubCopyPrebuiltNative(depTomlPath, depToml, name, distDir, rid);
+            }
+            if (rc != 0) { return rc; }
+        }
+        // recurse into this dep's deps, resolved relative to depTomlPath (transitive path-deps).
+        string[] sub = _pubDepNames(depToml);
+        int si = 0;
+        while (si < sub.Length) {
+            string s = sub[si]; si = si + 1;
+            if (s == ownName || _pubContains(seen, seenN, s)) { continue; }
+            seen[seenN] = s; seenN = seenN + 1;
+            qName[qt] = s; qToml[qt] = _pubResolveDepToml(depTomlPath, depToml, s, srcRoot); qt = qt + 1;
+        }
+    }
+    return 0;
+}
+
+// Resolve a dep's manifest path: path-deps by their declared `{ path }` (relative to the
+// declaring manifest's directory, using ManifestLocator),
+// version-string / no-path deps by name-search under srcRoot (in-repo). Returns "" if
+// unresolvable — the caller conservatively skips (does not abort publish). add-precompiled-native
+// Decision 5.
+string _pubResolveDepToml(string parentTomlPath, TomlValue parentToml, string depName, string srcRoot) {
+    string path = _pubDepPath(parentToml, depName);
+    if (path.Length > 0) {
+        string base = Path.GetDirectoryName(parentTomlPath);
+        if (base.Length == 0) { base = "."; }
+        // 判据委托 `ManifestLocator.FindIn`（同 `PathDepPlan._resolveDepToml` /
+        // `BuildPaths._handlerFromPath`）。此前这里硬编码 `<depName>.z42.toml` —— 三处判据里
+        // **最严的一份**：既漏掉裸 `z42.toml`（`z42 new` 写的就是它），也要求文件名等于依赖名。
+        // 而失败是 `return ""` + 调用方静默 skip ⇒ 该带的 native 依赖没带上，且零提示。
+        ManifestLocation dloc = ManifestLocator.FindIn(Path.Join(base, path));
+        if (dloc.Kind == ManifestLocateKind.Project) { return dloc.ManifestPath; }
+        return "";   // declared path but no single project manifest there → conservative skip
+    }
+    if (srcRoot.Length > 0) { return _pubLocateDepToml(srcRoot, depName); }
+    return "";
+}
+
+// The `path` of a `{ path = "..." }` dep entry, or "" for a plain version-string dep.
+string _pubDepPath(TomlValue toml, string name) {
+    TomlValue deps = null;
+    TomlValue d = null;
+    TomlValue pv = null;
+    if (!toml.TryGet("dependencies", ref deps)) { return ""; }
+    if (!deps.TryGet(name, ref d))              { return ""; }
+    if (d.TryGet("path", ref pv) && pv.IsString()) { return pv.AsString(); }
+    return "";
+}
+
+// True if `[native.*]` declares ≥1 lib.
+bool _pubHasNative(TomlValue toml) {
+    TomlValue nat = null;
+    if (!toml.TryGet("native", ref nat)) { return false; }
+    return nat.Keys().Length > 0;
+}
+
+// Load a native-carrying dep's hooks, run ProvideNative (dep-scoped ctx), and flatten
+// each registered "native" output into distDir (beside the consumer zpkg). Hook load/run failure
+// → diagnostic + 1 (fail-build-on-hooks-error: the app would otherwise ship without its native lib).
+int _pubRunDepProvideNative(string depTomlPath, TomlValue depToml, string depName, string distDir, string rid) {
+    string depDir = Path.GetDirectoryName(depTomlPath);
+    if (depDir.Length == 0) { depDir = "."; }
+    // 依赖的 hook 中间目录跟随**依赖自己的** [build].output_dir（此前硬编码 `<depDir>/artifacts/<dep>/hooks`，
+    // 无视配置 ⇒ z42.repl 这类配了 output_dir 的依赖照样往源码树写）。
+    string interDir = _pubHooksInterDir(depToml, depTomlPath, depName);
+    HookLoad hl = _loadHooks(ManifestLoader.Load(depTomlPath), depDir, interDir, new string[0], 0);
+    if (!hl.Ok) {
+        ConsoleError.WriteLine("z42b publish: native dep '" + depName + "' hooks failed to load — native not colocated");
+        return 1;
+    }
+    // `[plugins]` 里全是编译器侧插件、没有任何 hook ⇒ 与「没声明 hook」同：走预编译文件复制。
+    if (hl.Hooks == null) { return _pubCopyPrebuiltNative(depTomlPath, depToml, depName, distDir, rid); }
+    BuildHooks h = hl.Hooks;
+    PipelineContext ctx = new PipelineContext();
+    ctx.Target = new Target(rid, TargetFamily.Desktop, "release", BuildMode.Publish);
+    ctx.Dirs   = new Dirs(depDir, "", interDir, distDir);   // Dist = consumer distDir → native lands here
+    try { h.ProvideNative(ctx); }
+    catch (Exception e) {
+        ConsoleError.WriteLine("z42b publish: native dep '" + depName + "' ProvideNative failed (" + e.Message + ")");
+        return 1;
+    }
+    Output[] outs = ctx.Outputs();
+    int i = 0;
+    while (i < outs.Length) {
+        if (outs[i].Kind == "native" && File.Exists(outs[i].Path)) {
+            string dst = Path.Join(distDir, Path.GetFileName(outs[i].Path));   // flatten (strip <rid>/)
+            if (outs[i].Path != dst) { File.Copy(outs[i].Path, dst); }   // overwrite（同上）
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Copy a committed prebuilt native (dep declares `[native.<name>].dir` but NO `[build] hooks`)
+// into distDir (add-precompiled-native — the no-hook sibling of _pubRunDepProvideNative). For
+// each declared native carrying a `dir`, resolve `<depDir>/<dir>/<rid>/<prefix><name><suffix>`
+// (rid-derived filename) and flatten it beside the consumer zpkg; the payload copy
+// (_pubPlanDistDeps) then carries it into the payload dir. Best-effort: a native with no `dir`,
+// or a missing file for this rid, warns and continues (mirrors _pubRunDepProvideNative).
+int _pubCopyPrebuiltNative(string depTomlPath, TomlValue depToml, string depName, string distDir, string rid) {
+    string depDir = Path.GetDirectoryName(depTomlPath);
+    if (depDir.Length == 0) { depDir = "."; }
+    TomlValue nat = depToml.Get("native");
+    string[] keys = nat.Keys();
+    // stable name order (load-order determinism rule: no reliance on TOML/container incidental order).
+    int a = 0;
+    while (a < keys.Length) {
+        int min = a; int b = a + 1;
+        while (b < keys.Length) { if (keys[b].CompareTo(keys[min]) < 0) { min = b; } b = b + 1; }
+        if (min != a) { string t = keys[a]; keys[a] = keys[min]; keys[min] = t; }
+        a = a + 1;
+    }
+    int i = 0;
+    while (i < keys.Length) {
+        string name = keys[i]; i = i + 1;
+        TomlValue sub = nat.Get(name);
+        string dir = "";
+        TomlValue dv = null;
+        if (sub.TryGet("dir", ref dv) && dv.IsString()) { dir = dv.AsString(); }
+        if (dir.Length == 0) {
+            ConsoleError.WriteLine("z42b publish: native dep '" + depName + "' lib '" + name + "' has no [build] hooks and no dir — skipped");
+            continue;
+        }
+        string fname = _pubNativeFileName(name, rid);
+        string src = Path.Join(Path.Join(Path.Join(depDir, dir), rid), fname);
+        if (!File.Exists(src)) {
+            ConsoleError.WriteLine("z42b publish: prebuilt native missing: " + src + " (rid=" + rid + ") — skipped");
+            continue;
+        }
+        string dst = Path.Join(distDir, fname);   // flatten (strip <rid>/), same as _pubRunDepProvideNative
+        if (src != dst) { File.Copy(src, dst); }   // overwrite（同上）
+    }
+    return 0;
+}
+
+// Platform-derived native filename by TARGET rid (add-precompiled-native): <prefix><name><suffix>
+// — windows-* → <name>.dll (empty prefix); macos-*/ios-*/iossim-* → lib<name>.dylib; else
+// (linux/android) → lib<name>.so. Mirrors builder.z42 _familyOfRid and Rust DLL_PREFIX/DLL_SUFFIX.
+// Unlike the repl hook's host-based _nativeFileName, this derives from the target rid so prebuilt
+// libs can be cross-targeted (publishing linux-x64 from a macOS host picks lib<name>.so).
+string _pubNativeFileName(string name, string rid) {
+    if (rid.StartsWith("windows-")) { return name + ".dll"; }
+    if (rid.StartsWith("macos-") || rid.StartsWith("ios-") || rid.StartsWith("iossim-")) { return "lib" + name + ".dylib"; }
+    return "lib" + name + ".so";
+}
+
+// Native dynamic lib by platform suffix (add-native-dep-config). Flat colocated file.
+bool _pubIsNativeLib(string name) {
+    return name.EndsWith(".dylib") || name.EndsWith(".so") || name.EndsWith(".dll");
+}
+
+// src 根：从 tomlPath 上溯，找同时含 libraries/ 与 compiler/ 的目录。
+string _pubSrcRoot(string tomlPath) {
+    string dir = Path.GetDirectoryName(tomlPath);
+    while (dir.Length > 0) {
+        if (Directory.Exists(Path.Join(dir, "libraries")) && Directory.Exists(Path.Join(dir, "compiler"))) { return dir; }
+        string parent = Path.GetDirectoryName(dir);
+        if (parent.Length == 0 || parent == dir) { return ""; }
+        dir = parent;
+    }
+    return "";
+}
+
+// 在 src 根下按名定位依赖 toml：先直查常见布局 <area>/<name>/<name>.z42.toml（libraries/compiler），
+// toolchain 的 z42.toml 按 [project].name 匹配；保留带包名清单的查找规则。
+string _pubLocateDepToml(string srcRoot, string name) {
+    string fname = name + ".z42.toml";
+    string[] areas = new string[]{ "libraries", "compiler" };
+    int a = 0;
+    while (a < areas.Length) {
+        string p = Path.Join(Path.Join(Path.Join(srcRoot, areas[a]), name), fname);
+        if (File.Exists(p)) { return p; }
+        a = a + 1;
+    }
+    string r = _pubFindFileRec(Path.Join(srcRoot, "toolchain"), fname, name);
+    if (r.Length > 0) { return r; }
+    r = _pubFindFileRec(Path.Join(srcRoot, "libraries"), fname);
+    if (r.Length > 0) { return r; }
+    return _pubFindFileRec(Path.Join(srcRoot, "compiler"), fname);
+}
+
+// 递归找 dir 下名为 fname 的文件（子目录深度优先）。
+string _pubFindFileRec(string dir, string fname, string projectName = "") {
+    if (!Directory.Exists(dir)) { return ""; }
+    string direct = Path.Join(dir, fname);
+    if (File.Exists(direct)) { return direct; }
+    if (projectName.Length > 0) {
+        string manifest = Path.Join(dir, "z42.toml");
+        if (File.Exists(manifest) && _pubTomlStr(TomlValue.Parse(File.ReadAllText(manifest)), "project", "name", "") == projectName) {
+            return manifest;
+        }
+    }
+    string[] entries = Directory.Enumerate(dir);
+    foreach (string entry in entries) {
+        if (projectName.Length > 0 && (entry.StartsWith(".") || entry == "tests" || entry == "template"
+            || entry == "artifacts" || entry == "target" || entry == "node_modules")) { continue; }
+        string full = Path.Join(dir, entry);
+        if (Directory.Exists(full)) {
+            string r = _pubFindFileRec(full, fname, projectName);
+            if (r.Length > 0) { return r; }
+        }
+    }
+    return "";
+}
+
+// ── 项目 hook 产出 apphost stub（wire-z42b build-hook 终章）─────────────────────
+//
+// `[build] hooks = "<dir>"` 或 `[plugins]` 里的 hook 插件 → _loadHooks（builder_hooks.z42：编译 / 加载 + 动态
+// 注入 + 组合）→ 构造受限 ctx → BeforeAssets(ctx) → 取 ctx.Outputs() 中
+// kind=="apphost-stub" 的登记路径。无 hooks 声明 / hook 未登记 / 文件不存在 → ""
+// （调用方落回 Z42_APPHOST_TEMPLATE）；声明了 hooks 却加载失败或 BeforeAssets 抛异常 → null（调用方判
+// 构建失败，不回落——fail-build-on-hooks-error）。
+//
+// hook 中间产物落点：见 `_pubHooksInterDir`。
+string _pubHookApphostStub(TomlValue toml, string tomlPath, string projName, string rid) {
+    if (!_pubHasHooks(toml, tomlPath)) { return ""; }
+    string projDir = Path.GetDirectoryName(tomlPath);
+    if (projDir.Length == 0) { projDir = "."; }
+    string interDir = _pubHooksInterDir(toml, tomlPath, projName);
+
+    HookLoad hl = _loadHooks(ManifestLoader.Load(tomlPath), projDir, interDir, new string[0], 0);
+    if (!hl.Ok) { return null; }
+    if (hl.Hooks == null) { return ""; }   // `[plugins]` 全是编译器侧插件：与无 hook 同
+    BuildHooks h = hl.Hooks;
+
+    PipelineContext ctx = new PipelineContext();
+    ctx.Target = new Target(rid, TargetFamily.Desktop, "release", BuildMode.Publish);
+    ctx.Dirs   = new Dirs(projDir, "", interDir, interDir);
+    try { h.BeforeAssets(ctx); }
+    catch (Exception e) {
+        ConsoleError.WriteLine("z42b publish: project hook BeforeAssets failed (" + e.Message + ")");
+        return null;
+    }
+    Output[] outs = ctx.Outputs();
+    int i = 0;
+    while (i < outs.Length) {
+        if (outs[i].Kind == "apphost-stub" && File.Exists(outs[i].Path)) { return outs[i].Path; }
+        i = i + 1;
+    }
+    ConsoleError.WriteLine("z42b publish: project hooks ran but registered no usable apphost-stub output — falling back to the workload apphost");
+    return "";
+}
+
+// 本工程有没有 hook 来源：[plugins] 条目（是否带 hook 位要加载后才知道）。
+bool _pubHasHooks(TomlValue toml, string tomlPath) {
+    return ManifestLoader.Load(tomlPath).PluginCount > 0;
+}
+
+// hook 中间产物目录（本工程与 native 依赖三处共用）：`<output_dir>/hooks`，output_dir 取 `BuildLayout.Resolve`
+// （release；含 workspace 成员继承、全部模板变量）。
+string _pubHooksInterDir(TomlValue toml, string tomlPath, string projName) {
+    return Path.Join(_pubLayout(tomlPath).OutputDir, "hooks");
+}
+
+// Run the project's [build] hooks BeforeAssets and return ALL registered outputs
+// (embed-workload-publish). Same load+run as _pubHookApphostStub, but returns
+// the full output set so --self-contained can harvest its embed-* kinds. Empty
+// array if no [build] hooks; null on hook load/run failure (caller fails the publish).
+// 只有 --self-contained 走这里 ⇒ `Target.Mode = PublishSelfContained`：hook 据此才去准备 embed 产物
+// （普通 publish 的 `_pubHookApphostStub` 传 `Publish`，hook 不必白编 libz42.a）。
+Output[] _pubRunHooks(TomlValue toml, string tomlPath, string projName, string rid) {
+    if (!_pubHasHooks(toml, tomlPath)) { return new Output[0]; }
+    string projDir = Path.GetDirectoryName(tomlPath);
+    if (projDir.Length == 0) { projDir = "."; }
+    string interDir = _pubHooksInterDir(toml, tomlPath, projName);
+    HookLoad hl = _loadHooks(ManifestLoader.Load(tomlPath), projDir, interDir, new string[0], 0);
+    if (!hl.Ok) { return null; }
+    if (hl.Hooks == null) { return new Output[0]; }   // `[plugins]` 全是编译器侧插件：与无 hook 同
+    BuildHooks h = hl.Hooks;
+    PipelineContext ctx = new PipelineContext();
+    ctx.Target = new Target(rid, TargetFamily.Desktop, "release", BuildMode.PublishSelfContained);
+    ctx.Dirs   = new Dirs(projDir, "", interDir, interDir);
+    try { h.BeforeAssets(ctx); }
+    catch (Exception e) {
+        ConsoleError.WriteLine("z42b publish: project hook BeforeAssets failed (" + e.Message + ")");
+        return null;
+    }
+    return ctx.Outputs();
+}
+
+// First hook output of `kind` (raw path; caller validates file-vs-dir existence).
+string _pubFindOutput(Output[] outs, string kind) {
+    int i = 0;
+    while (i < outs.Length) {
+        if (outs[i].Kind == kind) { return outs[i].Path; }
+        i = i + 1;
+    }
+    return "";
+}

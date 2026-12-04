@@ -13,6 +13,56 @@ pub trait Engine: Send + Sync {
         args: CallArgs<'_>, type_args: &[String]) -> Result<ExecOutcome>;
 }
 
+#[cfg(feature = "debugger-hooks")]
+#[derive(Clone, Copy)]
+pub struct DebugThread {
+    pub id: std::thread::ThreadId,
+    pub depth: usize,
+}
+
+#[cfg(feature = "debugger-hooks")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StepMode {
+    Into,
+    Over,
+    Out,
+}
+
+#[cfg(feature = "debugger-hooks")]
+pub trait DebuggerBackend: Send + Sync {
+    fn open_session(&self) -> Option<Box<dyn DebuggerController>>;
+
+    fn is_enabled(&self) -> bool;
+
+    /// Decide whether to stop before executing this bytecode position.
+    /// Runs on the mutator and must return without waiting for the tool.
+    fn should_stop(
+        &self,
+        thread: DebugThread,
+        lines: &[crate::zpkg::debug::LineEntry],
+        block: u32,
+        instruction: u32,
+    ) -> bool;
+
+    /// Called with the current mutator parked for GC. May wait for a resume
+    /// request. The snapshot contains only owned Rust data.
+    fn stopped(&self, thread: DebugThread, stack: Vec<super::stack::FrameSnapshot>);
+
+    fn execution_finished(&self, thread: std::thread::ThreadId);
+}
+
+#[cfg(feature = "debugger-hooks")]
+pub trait DebuggerController: Send + Sync {
+    fn set_breakpoints(&self, file: String, lines: Vec<u32>);
+    fn wait_for_stop(&self, timeout: std::time::Duration) -> Option<Box<dyn DebuggerStop>>;
+}
+
+#[cfg(feature = "debugger-hooks")]
+pub trait DebuggerStop: Send {
+    fn stack(&self) -> &[super::stack::FrameSnapshot];
+    fn arm_step(&mut self, mode: StepMode);
+}
+
 /// A call-site resolve counts toward tier-up; an existing-function divert uses
 /// the backend's configured peek policy. Keeping these distinct prevents double counting.
 pub enum TierTarget<'a> { Site(usize), Existing(&'a Function) }

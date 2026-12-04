@@ -1,0 +1,17 @@
+[project]
+name = "pnapp"
+version = "0.1.0"
+kind = "exe"
+pack = true
+[sources]
+include = ["*.z42"]
+[dependencies]
+"pnlib" = "0.1.0"
+[build]
+dist_dir = "dist"
+[platform.desktop]
+apphost = true
+publish_dir = "."
+payload = "payload/pnapp.zpkg"
+[profile.release.runtime]
+mode = "interp"

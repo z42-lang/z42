@@ -69,11 +69,43 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
         crate::components::bridge::resolve_function_tokens(func, module, ctx);
     }
 
-    // Read once per activation (a `OnceLock`: once set — at the latest by the resolve
-    // above — it never changes), not once per instruction.
+    #[cfg(feature = "debugger-hooks")]
+    if let Some(debugger) = crate::components::bridge::debugger_backend(ctx)
+        .filter(|debugger| debugger.is_enabled())
+    {
+        let thread = crate::components::bridge::debugger_thread(ctx);
+        let result = execute_blocks::<true>(ctx, module, func, &mut frame, Some((debugger, thread)));
+        if thread.depth == 1 {
+            debugger.execution_finished(thread.id);
+        }
+        return result;
+    }
+    execute_blocks::<false>(
+        ctx,
+        module,
+        func,
+        &mut frame,
+        #[cfg(feature = "debugger-hooks")]
+        None,
+    )
+}
+
+// Specialize the dispatch loop so the ordinary path contains no debugger
+// probes, even when the runtime was built with debugger support.
+#[cfg_attr(not(feature = "debugger-hooks"), inline(always))]
+fn execute_blocks<const DEBUG: bool>(
+    ctx: &VmContext,
+    module: &Module,
+    func: &Function,
+    frame: &mut Frame,
+    #[cfg(feature = "debugger-hooks")] debugger: Option<(
+        &dyn crate::components::bridge::DebuggerBackend,
+        crate::components::bridge::DebugThread,
+    )>,
+) -> Result<ExecOutcome> {
+    // The resolved metadata is fixed for this activation.
     let resolved = func.resolved.get();
     let mut block_idx = 0usize;
-
     'exec: loop {
         let block = func
             .blocks
@@ -86,9 +118,15 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
         // dispatch + the bool reload per hot-loop iteration. Empty `fused_tails`
         // (hand-built test fns) ⇒ `None` ⇒ normal execution.
         let fused = func.fused_tails.get(block_idx).and_then(|o| o.as_ref());
+        let fused = if DEBUG { None } else { fused };
         let n_instr = block.instructions.len() - if fused.is_some() { 1 } else { 0 };
 
         for (instr_idx, instr) in block.instructions[..n_instr].iter().enumerate() {
+            #[cfg(feature = "debugger-hooks")]
+            if DEBUG {
+                let (backend, thread) = debugger.expect("debug execution requires an attached backend");
+                crate::components::bridge::probe_debugger(ctx, backend, thread, func, block_idx as u32, instr_idx as u32);
+            }
             // exec_instr returns:
             //   Ok(None)       — normal instruction completion
             //   Ok(Some(val))  — a callee threw an exception (value-based propagation)
@@ -98,12 +136,12 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
             // introduce-method-token Phase 4 dispatch fast path: helpers
             // that need cache lookup index `resolved.site_index[block_idx]
             // [instr_idx]` to find their per-kind cache slot.
-            match exec_instr::exec_instr(ctx, module, &mut frame, func, resolved, block_idx, instr_idx, instr) {
+            match exec_instr::exec_instr(ctx, module, frame, func, resolved, block_idx, instr_idx, instr) {
                 Ok(None) => {}
                 Ok(Some(thrown_val)) => {
                     // User exception from a callee: an unwind of exactly 1 frame (the callee)
                     // if a local handler catches it.
-                    match callee_threw(ctx, module, func, &mut frame, block_idx, thrown_val)? {
+                    match callee_threw(ctx, module, func, frame, block_idx, thrown_val)? {
                         Unwind::Catch(target) => { block_idx = target; continue 'exec; }
                         Unwind::Propagate(val) => return Ok(ExecOutcome::Thrown(val)),
                     }
@@ -130,7 +168,7 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
             let target = if cond { *t_blk } else { *f_blk };
             if target <= block_idx {
                 crate::threads::safepoint::check_safepoint(ctx);
-                if let Some(outcome) = try_osr(ctx, &mut frame, func, target) {
+                if let Some(outcome) = try_osr::<DEBUG>(ctx, frame, func, target) {
                     return outcome;
                 }
             }
@@ -138,14 +176,19 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
             continue 'exec;
         }
 
+        #[cfg(feature = "debugger-hooks")]
+        if DEBUG {
+            let (backend, thread) = debugger.expect("debug execution requires an attached backend");
+            crate::components::bridge::probe_debugger(ctx, backend, thread, func, block_idx as u32, n_instr as u32);
+        }
         match &block.terminator {
             Terminator::Ret { reg: None }      => {
-                run_ref_writebacks(&frame, ctx)?;
+                run_ref_writebacks(frame, ctx)?;
                 return Ok(ExecOutcome::Returned(None));
             }
             Terminator::Ret { reg: Some(r) }   => {
                 let ret_val = frame.get(*r)?.clone();
-                run_ref_writebacks(&frame, ctx)?;
+                run_ref_writebacks(frame, ctx)?;
                 return Ok(ExecOutcome::Returned(Some(ret_val)));
             }
             Terminator::Br  { label }          => {
@@ -162,7 +205,7 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
                 if target <= block_idx {
                     crate::threads::safepoint::check_safepoint(ctx);
                     // add-osr-loop-tiering: hot loop → hand off to native (OSR).
-                    if let Some(outcome) = try_osr(ctx, &mut frame, func, target) {
+                    if let Some(outcome) = try_osr::<DEBUG>(ctx, frame, func, target) {
                         return outcome;
                     }
                 }
@@ -180,7 +223,7 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
                 if target <= block_idx {
                     crate::threads::safepoint::check_safepoint(ctx);
                     // add-osr-loop-tiering: hot loop → hand off to native (OSR).
-                    if let Some(outcome) = try_osr(ctx, &mut frame, func, target) {
+                    if let Some(outcome) = try_osr::<DEBUG>(ctx, frame, func, target) {
                         return outcome;
                     }
                 }
@@ -188,7 +231,7 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
             }
             Terminator::Throw { reg } => {
                 let val = frame.get(*reg)?.clone();
-                match throw_here(ctx, module, func, &mut frame, block_idx, val)? {
+                match throw_here(ctx, module, func, frame, block_idx, val)? {
                     Unwind::Catch(target) => block_idx = target,
                     Unwind::Propagate(val) => return Ok(ExecOutcome::Thrown(val)),
                 }

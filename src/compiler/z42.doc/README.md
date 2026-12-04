@@ -47,4 +47,4 @@ Rust 运行时的索引）一并并入。命令行与打印在 z42d（`src/toolc
 | `src/DocQuery.z42` | 查询编排 |
 
 ## 依赖关系
-`z42c.core`、`z42c.syntax`。被 z42d（`src/toolchain/devtools/core`）以 path 依赖引用并复制进其程序目录。
+`z42c.core`、`z42c.syntax`。被 z42d（`src/toolchain/devtools`）以 path 依赖引用并复制进其程序目录。

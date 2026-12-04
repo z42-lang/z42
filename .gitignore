@@ -21,7 +21,7 @@ src/runtime/target/
 
 # IDE
 .vscode/settings.json
-# workspace 本地扩展 symlink（`xtask deps install vscode` 生成，指向 src/toolchain/devtools/vscode）
+# workspace 本地扩展 symlink（`xtask deps install vscode` 生成，指向 src/toolchain/devtools/editors/vscode）
 .vscode/extensions/z42.z42-lang
 .idea/
 *.swp
@@ -67,8 +67,8 @@ src/compiler/z42c.pipeline/tests/fixtures/cross-zpkg/*/*/libs/
 # explicit publish into a component dir must never get committed.
 src/**/programs/
 src/**/publish/
-src/toolchain/*/core/z42
-src/toolchain/*/core/bin/
+src/toolchain/*/z42
+src/toolchain/*/bin/
 
 # Synthetic per-test mini-manifests written next to sources by the test
 # runners (`test lib` dir-mode + `test embedded` dir-units); self-deleted after
@@ -76,7 +76,7 @@ src/toolchain/*/core/bin/
 **/.xtask-*.z42.toml
 
 # xtask 生成的 z42b 构建期常量（自 scripts/versions.toml；见 scripts/src/common/versions.z42 _syncBuilderPins）
-src/toolchain/builder/core/builder_pins.z42
+src/toolchain/builder/src/builder_pins.z42
 
 # reference 的 stdlib 包页由 `xtask build docs` 从源码 `///` 生成（发布书时 deploy-book.yml 现生成），不入库。
 docs/reference/src/stdlib/*.md

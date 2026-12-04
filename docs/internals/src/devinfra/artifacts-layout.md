@@ -38,7 +38,7 @@
 | `src/runtime/` 与 `src/toolchain/` 的全部 Rust crate | `build/runtime/<profile>/`、`build/runtime/<triple>/<profile>/` | 唯一的 cargo target-dir：`z42vm`、`libz42.*`、`z42` trampoline，以及 apphost stub、wasm / ios / android 平台 crate（产物名互不重名，依赖按 hash 区分） |
 | `src/libraries/<lib>/` | `build/libraries/<lib>/<profile>/{dist,cache}/` | **per-lib** 编译，构建私有 |
 | `src/compiler/<member>/` | `build/compiler/<member>/<profile>/{dist,cache}/` | 编译器后端各成员 |
-| `src/toolchain/<comp>/` | `build/toolchain/<comp>/{dist,.cache,publish}/` | launcher / builder / devtools / interactive 等：清单只配 `output_dir`，三个子目录走级联默认。`<comp>/core` 的输出就是 `<comp>/`，其余子工程镜像自己的路径（`interactive/repl` → `toolchain/interactive/repl/`，`workload/test/agent` → `toolchain/workload/test/`）|
+| `src/toolchain/<comp>/` | `build/toolchain/<comp>/{dist,.cache,publish}/` | launcher / builder / devtools / interactive 等：清单只配 `output_dir`，三个子目录走级联默认。各组件根清单的输出目录是 `<comp>/`，其余子工程镜像自己的路径（`interactive/repl` → `toolchain/interactive/repl/`，`workload/test/agent` → `toolchain/workload/test/`）|
 | `src/<组件>/` 的测试 | `build/<组件>/<profile>/tests/…`、`build/tests/<rel>` | 测试的**编译产物**（见 §3）。成员内一律 **profile 在外、`tests` 在内**，与 `build/runtime/<profile>/` 同形；`src/tests` 不属于任何包，没有 profile 层 |
 
 **成员目录的第一层只有 profile**（`debug/`、`release/`）：正式产物 `dist/` `cache/`、z42b 的测试 / bench 目标、

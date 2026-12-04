@@ -89,7 +89,7 @@ int _buildWorkload() {
 
 // Build the shared z42 test-agent → app.zpkg (idempotent: skip if present).
 string _ensureTestAgent(string root) {
-    string toml = Path.Join(root, "src/toolchain/workload/test/agent/z42.testagent.z42.toml");
+    string toml = Path.Join(root, "src/toolchain/workload/test/agent/z42.toml");
     string zpkg = _toolchainZpkg(root, toml);   // 按 toml 的 [build] 解析，不写死
     if (File.Exists(zpkg)) { return zpkg; }
     Console.WriteLine("  build test-agent → z42.testagent.zpkg");

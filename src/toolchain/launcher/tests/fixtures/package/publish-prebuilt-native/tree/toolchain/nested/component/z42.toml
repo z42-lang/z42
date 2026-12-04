@@ -1,0 +1,8 @@
+[project]
+name = "pnlib"
+version = "0.1.0"
+kind = "lib"
+[sources]
+include = ["*.z42"]
+[native.pnfoo]
+dir = "prebuilt"

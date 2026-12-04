@@ -78,3 +78,33 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
 pub(crate) fn engine_registry() -> crate::exec::EngineRegistry {
     super::backends::registry()
 }
+/// Resolve an explicitly registered debugger or load the colocated component.
+///
+/// # Safety
+/// The caller must ensure that managed execution and VM workers have not started.
+#[cfg(feature = "debugger-hooks")]
+pub unsafe fn prepare_debugger(ctx: &VmContext) -> anyhow::Result<super::bridge::DebugSession> {
+    use super::abi::{ComponentStatus, DebuggerApi, DEBUGGER_COMPONENT};
+    use super::backends::{select, BackendSource};
+    use super::bridge::{debugger_backend, validate_core, DebugSession};
+    anyhow::ensure!(debugger_backend(ctx).is_none(), "debugger backend already installed");
+    let policy = ctx.loader().native_loading();
+    let components = select(
+        super::options::ComponentOptions::default(),
+        &BackendSource::Auto,
+        DEBUGGER_COMPONENT,
+        "debugger",
+        policy,
+    )?.create(ctx.heap().heap_epoch(), policy)?;
+    let interface = components.lease::<DebuggerApi>(DEBUGGER_COMPONENT, ctx.core_arc())?
+        .ok_or_else(|| anyhow::anyhow!("debugger component does not provide its debugging interface"))?;
+    validate_core(unsafe { (interface.core_identity)() }, "debugger")?;
+    let code = components.code_lease(DEBUGGER_COMPONENT)
+        .ok_or_else(|| anyhow::anyhow!("debugger component has no code lease"))?;
+    ctx.core().exec().engines.retain_code(code.clone());
+    let status = unsafe { (interface.attach)((ctx as *const VmContext).cast()) };
+    anyhow::ensure!(status == ComponentStatus::OK, "debugger attachment failed: status {}", status.0);
+    let controller = debugger_backend(ctx).and_then(|backend| backend.open_session())
+        .ok_or_else(|| anyhow::anyhow!("debugger component did not open a session"))?;
+    Ok(DebugSession { controller, code })
+}

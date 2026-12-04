@@ -2,13 +2,13 @@
 
 > 代码：
 > `src/compiler/z42.scripting/src/`（eval-core）、
-> `src/toolchain/interactive/core/interactive_main.z42`（宿主主循环）、
+> `src/toolchain/interactive/src/interactive_main.z42`（宿主主循环）、
 > `src/toolchain/interactive/repl/src/`（tty 行编辑绑定 + 键位策略）、
 > `src/compiler/z42c.pipeline/src/Contracts/IReplCompiler.z42`（编译门面）、
 > `src/compiler/z42c.pipeline/src/Z42cReplCompiler.z42`（门面实现）、
 > `src/runtime/crates/z42-repl/`（行编辑 cdylib）、
 > `src/runtime/crates/z42-repl/src/registration.rs`（脚本描述符、每 VM 会话和通用 C 回调）、
-> `src/toolchain/launcher/core/launcher_cli.z42`（`z42 repl` 转发）。
+> `src/toolchain/launcher/src/launcher_cli.z42`（`z42 repl` 转发）。
 >
 > 要查**怎么用** `z42 repl`（旗标、元指令）→ 敲 `z42 repl -h`，或语言参考的工具链部分。
 
@@ -34,7 +34,7 @@ z42 repl                                  launcher（特判命令，不走生成
 |---|---|---|---|---|
 | `z42.scripting` | `Z42.Scripting` | `src/libraries/` | `libs/z42.scripting.zpkg` | 纯计算，无 tty 依赖；playground / wasm 复用同一份 eval-core（`Playground.z42` 的 `evalFromVfs` 就是它的 VFS 入口） |
 | `z42.repl` | `Std.Repl` | `src/toolchain/interactive/repl/` | `programs/z42i/z42.repl.zpkg` | 绑 tty / rustyline，host-only |
-| `z42.interactive` | `Z42Interactive` | `src/toolchain/interactive/core/` | `programs/z42i/z42.interactive.zpkg`（apphost `z42i`） | 交互入口本体 |
+| `z42.interactive` | `Z42Interactive` | `src/toolchain/interactive/src/` | `programs/z42i/z42.interactive.zpkg`（apphost `z42i`） | 交互入口本体 |
 | `libz42_repl` | — | `src/runtime/crates/z42-repl/` | `programs/z42i/`（挨着 z42i） | 行编辑后端，见 §5 |
 
 依赖是**单向**的：`z42.repl` → `z42.scripting`（用 `Completeness`），反向没有边。会话变量活值的成员名
@@ -465,14 +465,14 @@ park 期间它的 z42 根是冻结的，收集器可以安全扫描。Tab 补全
 
 | 想改什么 | 落点 |
 |---|---|
-| 加 / 改元指令 | `interactive/core/interactive_main.z42`（`.` 分支 + `_help`）；同时同步 launcher 的 `_printReplHelp` |
+| 加 / 改元指令 | `interactive/src/interactive_main.z42`（`.` 分支 + `_help`）；同时同步 launcher 的 `_printReplHelp` |
 | 输入怎么分类（新的声明形态） | `z42.scripting/src/Classifier.z42`（`Classify` / `_typeRefEnd`） |
 | 续读判定 | `z42.scripting/src/Completeness.z42` + parser 的置位点（`Parser.z42` 的 `_expect` / `_expectSemi` / `_errorOrIncomplete`） |
 | 每轮生成源的形状（prelude / wrapper / carry-forward） | `z42.scripting/src/Script.z42` |
 | 编译器侧的增量世界 / 回退重试 / 补全遍历 | `z42c.pipeline/src/Z42cReplCompiler.z42`（改门面签名要同步 `z42c.pipeline/src/Contracts/IReplCompiler.z42`） |
 | 键位行为 | `interactive/repl/src/ReplEditing.z42`（策略）+ `crates/z42-repl/src/editing.rs`（`parse_action` 译码）+ `lib.rs`（键绑定） |
 | 补全候选来源 | `z42.scripting/src/Completer.z42`（过滤/上下文）+ 门面三个查询方法（世界遍历） |
-| `z42 repl` 的旗标 | `launcher/core/launcher_cli.z42` 的 `_forwardRepl` / `_printReplHelp` |
+| `z42 repl` 的旗标 | `launcher/src/launcher_cli.z42` 的 `_forwardRepl` / `_printReplHelp` |
 
 ## 相关
 

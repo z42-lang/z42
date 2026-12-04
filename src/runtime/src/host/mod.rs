@@ -85,6 +85,8 @@ pub use crate::object::Value;
 pub use crate::pal::fs::Vfs;
 pub use crate::vm::app_state::{program_args, set_program_args};
 pub use crate::vm::program::{default_mode, execution_available, LoadOptions, LoadedProgram};
+#[cfg(feature = "debugger-hooks")]
+pub use crate::vm::program::StepMode;
 pub use crate::vm::VmExtensions;
 pub use z42_zpkg::{image::PackageImage, ExecMode};
 pub use ffi::install_vfs;

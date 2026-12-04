@@ -175,11 +175,11 @@ string _desktopPieceName(string label, string rid) { return "z42-workload-" + la
 string _wlArchiveName(string label, string wl)     { return "z42-workload-" + label + "-" + wl + ".tar.gz"; }
 
 // ── z42b 构建期常量（生成物，不入库）─────────────────────────────────────────
-// 正主是 z42b 自己的 build hook（src/toolchain/builder/core/hooks/hooks.z42，BeforeCompile 生成）——
+// 正主是 z42b 自己的 build hook（src/toolchain/builder/hooks/hooks.z42，BeforeCompile 生成）——
 // 用户 `z42 build` 编 z42b 不需要 xtask。但 xtask 自举 z42b 走 z42c driver 直编，**driver 不执行 hook**
 // （hooks 只由 z42b 编排读），所以这里替它渲染同样内容（文本须与 hook 的 _render 逐字一致）。
 // 无条件重生成、内容不变不写盘 ⇒ 不会与 versions.toml 漂移，无需 drift 检查。
-string _builderPinsPath(string root) { return Path.Join(root, "src/toolchain/builder/core/builder_pins.z42"); }
+string _builderPinsPath(string root) { return Path.Join(root, "src/toolchain/builder/src/builder_pins.z42"); }
 
 void _syncBuilderPins(string root) {
     TomlValue toml = _vparse(root);

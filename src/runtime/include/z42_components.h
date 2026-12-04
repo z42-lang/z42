@@ -22,6 +22,7 @@ static const Z42ComponentId Z42_COMPONENT_PROFILER = {{0x7a, 0x34, 0x32, 0x2e, 0
 const Z42ComponentDescriptor* z42_interp_init(void);
 const Z42ComponentDescriptor* z42_jit_init(void);
 const Z42ComponentDescriptor* z42_profiler_init(void);
+const Z42ComponentDescriptor* z42_debugger_init(void);
 
 /* Call before creating a host. init and its callbacks must be trusted and remain
  * loaded for the process lifetime. Repeating the same registration is idempotent;

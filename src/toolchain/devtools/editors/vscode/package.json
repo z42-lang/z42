@@ -1,0 +1,60 @@
+{
+  "name": "z42-lang",
+  "displayName": "z42 Language",
+  "description": "Language support for z42 with diagnostics, method definitions and references",
+  "version": "0.3.0",
+  "publisher": "z42",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/z42-lang/z42.git",
+    "directory": "src/toolchain/devtools/editors/vscode"
+  },
+  "files": [
+    "package.json",
+    "README.md",
+    "LICENSE",
+    "extension.js",
+    "connection.js",
+    "language-configuration.json",
+    "syntaxes/z42.tmLanguage.json"
+  ],
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:z42"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Syntax highlighting is available in Restricted Mode. Live diagnostics require a trusted workspace."
+    }
+  },
+  "contributes": {
+    "configuration": {
+      "title": "z42",
+      "properties": {
+        "z42.serverPath": {
+          "type": "string",
+          "default": "z42d",
+          "scope": "machine",
+          "description": "Path to the SDK z42d executable used for live diagnostics."
+        }
+      }
+    },
+    "languages": [
+      {
+        "id": "z42",
+        "aliases": ["z42"],
+        "extensions": [".z42"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "z42",
+        "scopeName": "source.z42",
+        "path": "./syntaxes/z42.tmLanguage.json"
+      }
+    ]
+  }
+}

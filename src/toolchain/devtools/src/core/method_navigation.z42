@@ -1,0 +1,124 @@
+namespace Z42Devtools;
+
+using Std.Collections;
+using Std.IO;
+using Std.Json;
+using Z42.Core;
+using Z42.Project;
+using Z42.Semantics;
+using Z42.Symbols;
+using Z42.Syntax;
+
+// The binder supplies the name token and the exact declaration selected for that call.
+internal sealed class MethodNavigation : IMethodCallSink {
+    private List<Span> _sites = new List<Span>();
+    private List<Span> _targets = new List<Span>();
+    private Dictionary<string, SourcePositions> _positions = new Dictionary<string, SourcePositions>();
+
+    public void Record(Span site, Span declaration) {
+        if (site != null) {
+            this._sites.Add(site);
+            this._targets.Add(declaration);
+        }
+    }
+
+    public static string Absolute(string path) {
+        return Path.Normalize(Path.Join(Environment.GetCurrentDirectory(), path));
+    }
+
+    private static string[] Files(string path) {
+        var loc = ManifestLocator.FindUp(Path.GetDirectoryName(path));
+        if (loc.Kind == ManifestLocateKind.Ambiguous) {
+            throw new Exception(ManifestLocator.ErrorText(loc, Path.GetDirectoryName(path)));
+        }
+        if (loc.Kind != ManifestLocateKind.Project) { return new string[]{path}; }
+        var pm = ManifestLoader.Load(loc.ManifestPath);
+        string[] excludes = pm.EffectiveSourceExcludes();
+        return SourceDiscovery.DiscoverWithExclude(Path.GetDirectoryName(loc.ManifestPath),
+            pm.Sources.Include, pm.Sources.IncludeCount, excludes, excludes.Length);
+    }
+
+    private static bool Contains(Span s, int offset) {
+        return s != null && s.Start <= offset && offset < s.End;
+    }
+
+    private static Span DeclarationAt(Decl[] ds, int count, int offset) {
+        for (int i = 0; i < count; i++) {
+            Decl d = ds[i];
+            while (d is AttributedDecl) { d = (d as AttributedDecl).Inner; }
+            var m = d as MethodDecl;
+            if (m != null && Mod.Has(m.ModFlags, Mod.Static) && !m.IsFree
+                && MethodNavigation.Contains(m.NameSpan, offset)) { return m.NameSpan; }
+            var c = d as ClassDecl;
+            if (c != null) {
+                var hit = MethodNavigation.DeclarationAt(c.Members, c.MemberCount, offset);
+                if (hit != null) { return hit; }
+            }
+            var implementation = d as ImplDecl;
+            if (implementation != null) {
+                var hit = MethodNavigation.DeclarationAt(implementation.Methods, implementation.MethodCount, offset);
+                if (hit != null) { return hit; }
+            }
+        }
+        return null;
+    }
+
+    public JsonValue Query(string path, int line, int character, bool references, bool includeDeclaration,
+                           Dictionary<string, string> overlays) {
+        string[] files = MethodNavigation.Files(path);
+        var units = new CompilationUnit[files.Length];
+        int selected = -1;
+        for (int i = 0; i < files.Length; i++) {
+            files[i] = MethodNavigation.Absolute(files[i]);
+            if (files[i] == path) { selected = i; }
+        }
+        if (selected < 0) { return JsonValue.OfArray(); }
+        for (int i = 0; i < files.Length; i++) {
+            string file = files[i];
+            string source = overlays.ContainsKey(file) ? overlays.Get(file) : File.ReadAllText(file);
+            units[i] = new Parser(source, file).ParseCompilationUnit();
+            this._positions.Set(file, new SourcePositions(source));
+        }
+        int offset = this._positions.Get(path).Offset(line, character);
+        if (offset < 0) { return JsonValue.OfArray(); }
+        var table = new SymbolCollector().CollectAll(units, files, files.Length, null);
+        var unit = units[selected];
+        Span target = MethodNavigation.DeclarationAt(unit.Decls, unit.DeclCount, offset);
+        for (int i = 0; i < files.Length; i++) {
+            if (!references && (target != null || i != selected)) { continue; }
+            var checker = new TypeChecker(new DiagnosticBag());
+            checker.MethodCalls = this;
+            checker.Infer(units[i], table);
+        }
+        if (target == null) {
+            for (int i = 0; i < this._sites.Count; i++) {
+                var site = this._sites[i];
+                if (site.File == path && MethodNavigation.Contains(site, offset)) { target = this._targets[i]; break; }
+            }
+        }
+        return this.Locations(target, references, includeDeclaration);
+    }
+
+    private JsonValue Locations(Span target, bool references, bool includeDeclaration) {
+        var result = JsonValue.OfArray();
+        if (target == null) { return result; }
+        var matches = new List<Span>();
+        if (!references || includeDeclaration) { matches.Add(target); }
+        if (references) {
+            for (int i = 0; i < this._sites.Count; i++) {
+                var decl = this._targets[i];
+                if (decl.File == target.File && decl.Start == target.Start) { matches.Add(this._sites[i]); }
+            }
+        }
+        matches.Sort((Span a, Span b) => a.File == b.File ? a.Start.CompareTo(b.Start) : a.File.CompareTo(b.File));
+        for (int i = 0; i < matches.Count; i++) {
+            var s = matches[i];
+            if (i > 0 && s.File == matches[i-1].File && s.Start == matches[i-1].Start) { continue; }
+            var item = JsonValue.OfObject();
+            item.Set("uri", JsonValue.OfString(SourceUri.FromPath(s.File)));
+            item.Set("range", this._positions.Get(s.File).Range(s));
+            result.Add(item);
+        }
+        return result;
+    }
+}

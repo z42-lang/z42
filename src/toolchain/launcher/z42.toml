@@ -1,0 +1,54 @@
+# z42 launcher core — z42 program compiled to launcher.zpkg (Exe-mode).
+# The SDK-root `z42` apphost runs it on the colocated bin/z42vm.
+[project]
+name    = "z42.launcher"
+version = "0.1.0"
+kind    = "exe"
+pack    = true
+
+[lints]
+# 内建行数 lint（style.*，默认关；见 compile-time-extensions.md「内建规则」）。硬限升 error =
+# 拦编译；软限不动。豁免走源内抑制：方法级 [Suppress]、文件顶部 #suppress。
+"style.fnLinesHard" = "error"
+
+[sources]
+include = ["src/*.z42"]
+
+[dependencies]
+"z42.project"     = { version = "0.1.0", deploy = "shared" }   # ManifestLocator / ManifestLoader / BuildLayout: `z42 run` / publish / export（SDK 库：不复制，运行期经 probing-paths "../z42c"）
+# 🔴 三个 workload 包走 **path 依赖**（2026-09-28）：它们不在任何 `libs/` 里。
+# 原先靠「把 workload 的 dist_dir 指向 stdlib flat」让这里的名字依赖解析得到，代价是它们
+# 随整目录被打进 SDK 的 `libs/`（用户面的标准库表面，workload 不属于那里）。
+# path 依赖让 z42c 直接从源码树建它们；运行期 `ExeDeps` 判「不在 shipped libs ⇒ 私有 ⇒ 拷进
+# dist」，于是它们随 launcher 落在 `programs/launcher/`。同 xtask → `z42.project` 的先例。
+"z42.workload.ios"     = { path = "../workload/ios/appbuilder", version = "0.1.0" }       # Z42.Workload.Ios.IosExport.Generate
+"z42.workload.android" = { path = "../workload/android/appbuilder", version = "0.1.0" }   # Z42.Workload.Android.AndroidExport.Generate
+"z42.workload.wasm"    = { path = "../workload/wasm/appbuilder", version = "0.1.0" }      # Z42.Workload.Wasm.WasmExport.Generate
+
+[build]
+# reorg-artifacts-layout (2026-06-04): emit launcher.zpkg into the shared
+# artifacts tree (mirrors src/toolchain/launcher) instead of a dist/ dir
+# inside src/. Relative from this toml's dir (src/toolchain/launcher)
+# up 3 levels to the repo root, then into artifacts/build/toolchain/launcher.
+# add-build-toolchain (2026-07-05): output_dir root — dist/cache/publish all
+# cascade from it (${output_dir}/{dist,.cache,publish}).
+output_dir = "../../../artifacts/build/toolchain/launcher"
+
+[profile.release.runtime]
+mode = "interp"
+# 🔴 relocate-compiler-domain-libs（2026-09-27）：`Z42.Project` / `Z42.Package` / `Z42.Build` 等
+# 编译器域包已不在 shipped `libs/`，改住 `<sdk>/programs/z42c/`。本程序运行期靠这条搜索路径找它们
+# —— **不复制**（`deploy = "shared"` 的效果，与 z42b / z42i 同形态）。
+# ⚠️ **只能配一条**：`probing-paths` 按**平台分隔符**分隔（unix `:` / windows `;`），跨平台清单里
+# 写两条必在一个平台上错（#816 的教训，z42i 那边踩过一次）。
+probing-paths = "../z42c"
+
+# apphost-as-config: this binary publishes a native desktop apphost.
+#   apphost = true  → gate（无此则 `z42 publish` 不产 apphost）。
+#   publish_dir 缺省 = ${output_dir}/publish（仅输出位置，非 gate）。
+#   bin/payload（add-package-layout-config）：根 launcher 特例——bin 落部署根 `z42`。
+
+[platform.desktop]
+apphost = true
+bin     = "z42"
+payload = "programs/launcher/launcher.zpkg"

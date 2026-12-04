@@ -1,0 +1,15 @@
+namespace Z42Devtools;
+
+using Std.Json;
+using Z42.Syntax;
+
+internal static class SyntaxDiagnostics {
+    public static JsonValue Collect(string source, string name) {
+        var bag = new Parser(source, name).ParseCompilationUnit().ParseDiags;
+        var items = JsonValue.OfArray();
+        if (bag.Count() == 0) { return items; }
+        var positions = new SourcePositions(source);
+        for (int i = 0; i < bag.Count(); i++) { items.Add(positions.DiagnosticJson(bag.Get(i))); }
+        return items;
+    }
+}

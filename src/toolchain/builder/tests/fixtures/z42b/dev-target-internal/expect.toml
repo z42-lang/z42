@@ -1,6 +1,29 @@
+desc = "列目标与运行测试目标"
+
+[[step]]
 desc = "只列目标名，不编译、执行或写产物"
 args = ["test", "{case}/z42.toml", "--list"]
 exit = 0
 stdout_equals = "dirunit\ninternals_tests"
 stdout_not_contains = ["compiled:", "PASS"]
 absent = ["artifacts", "dist"]
+
+[[step]]
+desc = "release 测试目标和并置父包都携带调试符号"
+args = ["test", "{case}/z42.toml", "--name", "internals_tests", "--release"]
+exit = 0
+stdout_contains = ["3 passed, 0 failed"]
+exists = [
+    "artifacts/test-targets/internals_tests/dist/dt.internal.test.internals_tests.zsym",
+    "artifacts/test-targets/internals_tests/dist/dt.internal.zsym",
+]
+
+[[step]]
+desc = "debug 重用测试目标目录时清除旧 release 符号"
+args = ["test", "{case}/z42.toml", "--name", "internals_tests"]
+exit = 0
+stdout_contains = ["3 passed, 0 failed"]
+absent = [
+    "artifacts/test-targets/internals_tests/dist/dt.internal.test.internals_tests.zsym",
+    "artifacts/test-targets/internals_tests/dist/dt.internal.zsym",
+]

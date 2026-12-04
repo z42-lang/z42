@@ -272,3 +272,19 @@ unsafe impl ComponentInterface for ProfilerApi {
 #[cfg(test)]
 #[path = "abi_tests.rs"]
 mod tests;
+
+/// Optional debugger factory. The C ABI borrows the VM only for the attach call.
+pub const DEBUGGER_COMPONENT: ComponentId = ComponentId::new(0x7a34322e64656275676765722e763100);
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DebuggerApi {
+    pub header: ApiHeader,
+    pub core_identity: unsafe extern "C" fn() -> ExecutionIdentity,
+    pub attach: unsafe extern "C" fn(*const c_void) -> ComponentStatus,
+}
+
+unsafe impl ComponentInterface for DebuggerApi {
+    const ID: InterfaceId = InterfaceId::new(0x7a34322e64656275672e6170692e7631);
+    const VERSION: u32 = 2;
+}

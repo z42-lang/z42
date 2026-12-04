@@ -10,44 +10,38 @@ using Std.Harness;
 
 [Test]
 [Skip(platform: "android", reason: "内存而非能力：嵌入 runner 共享一个 VM，跑到这里时堆已很大，整堆快照膨胀到数 GB，模拟器的 low-memory-killer 直接杀掉 app")]
-void test_write_snapshot_creates_nonempty_file() {
+void test_write_snapshot_creates_v8_file() {
     string base = File.CreateTempDir("z42snap");
-    string path = base + "/snapshot.heapsnapshot";
-    long bytes = GC.WriteHeapSnapshot(path);
+    try {
+        string path = base + "/snapshot.heapsnapshot";
+        long bytes;
+        try {
+            bytes = GC.WriteHeapSnapshot(path);
+        } catch (NotSupportedException e) {
+            // iOS 静态测试宿主可省略 profiler。此时不能留下半写入的快照。
+            if (!Platform.IsIos()) { throw e; }
+            Assert.False(File.Exists(path));
+            return;
+        }
 
-    Assert.True(bytes > 100);
-    Assert.True(File.Exists(path));
+        Assert.True(bytes > 100);
+        Assert.True(File.Exists(path));
+        Assert.Equal(bytes, File.GetSize(path));
+        string content = File.ReadAllText(path);
 
-    string content = File.ReadAllText(path);
-    Assert.True(content.Length > 0);
-
-    // V8 top-level keys — none of these should be missing.
-    Assert.Contains("\"snapshot\"",             content);
-    Assert.Contains("\"nodes\"",                content);
-    Assert.Contains("\"edges\"",                content);
-    Assert.Contains("\"trace_function_infos\"", content);
-    Assert.Contains("\"trace_tree\"",           content);
-    Assert.Contains("\"samples\"",              content);
-    Assert.Contains("\"locations\"",            content);
-    Assert.Contains("\"strings\"",              content);
-
-    // Meta layout sanity.
-    Assert.Contains("\"node_fields\"", content);
-    Assert.Contains("\"edge_fields\"", content);
-
-    // Synthetic root must be present.
-    Assert.Contains("(GC roots)", content);
-
-    Directory.Delete(base, true);
-}
-
-[Test]
-[Skip(platform: "android", reason: "内存而非能力：嵌入 runner 共享一个 VM，跑到这里时堆已很大，整堆快照膨胀到数 GB，模拟器的 low-memory-killer 直接杀掉 app")]
-void test_returned_bytes_equal_file_length() {
-    string base = File.CreateTempDir("z42snap");
-    string path = base + "/snapshot-len.heapsnapshot";
-    long bytes = GC.WriteHeapSnapshot(path);
-    string content = File.ReadAllText(path);
-    Assert.Equal(bytes, content.Length);
-    Directory.Delete(base, true);
+        // V8 top-level keys and metadata arrays.
+        Assert.Contains("\"snapshot\"",             content);
+        Assert.Contains("\"nodes\"",                content);
+        Assert.Contains("\"edges\"",                content);
+        Assert.Contains("\"trace_function_infos\"", content);
+        Assert.Contains("\"trace_tree\"",           content);
+        Assert.Contains("\"samples\"",              content);
+        Assert.Contains("\"locations\"",            content);
+        Assert.Contains("\"strings\"",              content);
+        Assert.Contains("\"node_fields\"", content);
+        Assert.Contains("\"edge_fields\"", content);
+        Assert.Contains("(GC roots)", content);
+    } finally {
+        Directory.Delete(base, true);
+    }
 }
