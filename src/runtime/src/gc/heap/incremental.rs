@@ -451,8 +451,11 @@ impl crate::gc::Heap {
                             stack.push(c);
                         }
                     }
-                    // Hand the rest back: the queue is a minor's root set between slices.
-                    self.mark_queue.lock().append(&mut stack);
+                    // Mutators are parked, and only this slice writes the grey queue.
+                    // Return its buffer for the next slice and for minors' root scans.
+                    let mut queue = self.mark_queue.lock();
+                    debug_assert!(queue.is_empty());
+                    *queue = stack;
                     return false;
                 }
             }
