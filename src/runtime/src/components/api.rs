@@ -76,7 +76,11 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
 }
 
 pub(crate) fn engine_registry() -> crate::exec::EngineRegistry {
-    super::backends::registry()
+    #[cfg(test)]
+    let baseline = Some(&crate::interp::engine::ENGINE as &'static dyn crate::exec::Engine);
+    #[cfg(not(test))]
+    let baseline = None;
+    crate::exec::EngineRegistry::new(baseline)
 }
 /// Resolve an explicitly registered debugger or load the colocated component.
 ///

@@ -95,6 +95,10 @@ pub mod ops;
 pub mod native;
 #[cfg(feature = "native-interop")]
 pub mod active_vm;
+#[cfg(feature = "native-interop")]
+pub use active_vm::VmGuard;
+#[cfg(feature = "native-interop")]
+pub(crate) use active_vm::current_vm;
 /// Engine-shared activation and call machinery. The stable vocabulary is
 /// re-exported at the exec root (frames / stack allocation policy / arguments /
 /// outcome / forwarding / builtin ABI and dispatch). The frame stack, register

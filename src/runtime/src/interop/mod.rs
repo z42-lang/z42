@@ -1,6 +1,21 @@
 //! Interop-owned per-VM buffers and optional Tier 1 native ABI support.
 //! Buffer pinning is available on every target. External type registration,
 //! libffi dispatch and dynamic loading require `native-interop`.
+//!
+//! ```
+//! # #[cfg(feature = "native-interop")] {
+//! use std::ffi::c_char;
+//! use z42::interop::{z42_last_error, z42_register_type, z42_resolve_type,
+//!     z42_set_panic_message, Z42Error, Z42TypeDescriptor_v1, Z42TypeRef};
+//! let _: unsafe extern "C" fn(*const Z42TypeDescriptor_v1) -> Z42TypeRef = z42_register_type;
+//! let _: unsafe extern "C" fn(*const c_char, *const c_char) -> Z42TypeRef = z42_resolve_type;
+//! let _: extern "C" fn() -> Z42Error = z42_last_error;
+//! let _: extern "C" fn(*const c_char) = z42_set_panic_message;
+//! # }
+//! ```
+//! ```compile_fail
+//! use z42::interop::tier1::ffi::z42_last_error;
+//! ```
 mod state;
 pub use state::{pin_owned_buffer, release_owned_buffer, pinned_owned_buffer_count};
 #[cfg(feature = "native-interop")]
@@ -11,6 +26,10 @@ mod tier1;
 
 #[cfg(feature = "native-interop")]
 pub use tier1::{dispatch, error, exports, marshal, registry};
+#[cfg(feature = "native-interop")]
+pub use tier1::ffi::{z42_last_error, z42_register_type, z42_resolve_type, z42_set_panic_message};
+#[cfg(feature = "native-interop")]
+pub use z42_abi::{Z42Error, Z42TypeDescriptor_v1, Z42TypeRef};
 #[cfg(feature = "native-interop")]
 pub use registry::{MethodEntry, RegisteredType};
 #[cfg(feature = "native-interop")]

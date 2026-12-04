@@ -30,6 +30,8 @@ const NAME_UTILS: &[&str] = &["type_names", "type_param_markers"];
 pub(super) struct FileRefs {
     /// Modules named through crate paths, with the number of paths naming each.
     pub modules: BTreeMap<String, usize>,
+    /// A caller reached through the compatibility namespace for Tier 1 C exports.
+    pub legacy_interop_exports: bool,
     /// Identity decided through type-name strings.
     pub by_name: ByName,
 }
@@ -111,7 +113,11 @@ impl Kind {
 /// Scan one source file. `rel` is relative to the runtime directory.
 pub(super) fn scan_source(rel: &str, src: &str) -> FileRefs {
     let file = syn::parse_file(src).unwrap_or_else(|e| panic!("arch_scan: cannot parse `{rel}`: {e}"));
-    let mut c = Collector { kind: Kind::of(rel).unwrap_or(Kind::Core), refs: FileRefs::default() };
+    let mut c = Collector {
+        kind: Kind::of(rel).unwrap_or(Kind::Core),
+        in_interop: owner_of(rel) == "interop",
+        refs: FileRefs::default(),
+    };
     c.visit_file(&file);
     c.refs
 }
@@ -161,17 +167,24 @@ fn item_attrs(i: &syn::Item) -> &[Attribute] {
 
 struct Collector {
     kind: Kind,
+    in_interop: bool,
     refs: FileRefs,
 }
 
 impl Collector {
-    fn note(&mut self, lead: [&str; 2]) {
-        if let Some(t) = self.kind.target(lead) {
+    fn note(&mut self, root: &str, domain: &str, child: Option<&str>) {
+        if self.in_interop && matches!(root, "self" | "super") && domain == "exports" {
+            self.refs.legacy_interop_exports = true;
+        }
+        if let Some(t) = self.kind.target([root, domain]) {
+            if t == "interop" && child == Some("exports") {
+                self.refs.legacy_interop_exports = true;
+            }
             *self.refs.modules.entry(t.to_owned()).or_default() += 1;
         }
     }
 
-    /// Macro bodies are token streams: only the `crate::a` / `z42::a` heads are recognizable.
+    /// Macro bodies expose literal path heads as token sequences.
     fn scan_tokens(&mut self, tokens: &TokenStream) {
         let trees: Vec<TokenTree> = tokens.clone().into_iter().collect();
         for (i, tree) in trees.iter().enumerate() {
@@ -182,7 +195,11 @@ impl Collector {
                     let next = (colon(trees.get(i + 1)), colon(trees.get(i + 2)), trees.get(i + 3));
                     if let (true, true, Some(TokenTree::Ident(second))) = next {
                         let (first, second) = (id.to_string(), second.to_string());
-                        self.note([first.as_str(), second.as_str()]);
+                        let child = match (colon(trees.get(i + 4)), colon(trees.get(i + 5)), trees.get(i + 6)) {
+                            (true, true, Some(TokenTree::Ident(name))) => Some(name.to_string()),
+                            _ => None,
+                        };
+                        self.note(&first, &second, child.as_deref());
                     }
                 }
                 _ => {}
@@ -237,17 +254,16 @@ impl<'ast> Visit<'ast> for Collector {
         let mut paths = Vec::new();
         flatten_use(&u.tree, &mut Vec::new(), &mut paths);
         for path in paths {
-            let head: Vec<&str> = path.iter().map(String::as_str).take(2).collect();
-            if let [first, second] = head.as_slice() {
-                self.note([first, second]);
+            if let [root, domain, rest @ ..] = path.as_slice() {
+                self.note(root, domain, rest.first().map(String::as_str));
             }
         }
     }
 
     fn visit_path(&mut self, p: &'ast syn::Path) {
-        let head: Vec<String> = p.segments.iter().take(2).map(|s| s.ident.to_string()).collect();
-        if head.len() == 2 {
-            self.note([head[0].as_str(), head[1].as_str()]);
+        let mut segments = p.segments.iter().map(|s| s.ident.to_string());
+        if let (Some(root), Some(domain)) = (segments.next(), segments.next()) {
+            self.note(&root, &domain, segments.next().as_deref());
         }
         if p.segments.iter().any(|s| NAME_UTILS.iter().any(|n| s.ident == *n)) {
             self.refs.by_name.name_utils += 1;

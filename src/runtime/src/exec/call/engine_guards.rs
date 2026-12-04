@@ -34,7 +34,7 @@ use crate::vm::VmContext;
 struct Installed {
     // Field order = drop order: restore `CURRENT_VM`, then the heap.
     #[cfg(feature = "native-interop")]
-    _vm: crate::exec::active_vm::VmGuard<'static>,
+    _vm: crate::exec::VmGuard<'static>,
     _heap: HeapGuard,
 }
 
@@ -64,7 +64,7 @@ impl EngineGuards {
         let ctx_static: &'static VmContext = unsafe { &*(ctx as *const VmContext) };
         let installed = Installed {
             #[cfg(feature = "native-interop")]
-            _vm: crate::exec::active_vm::VmGuard::enter(ctx_static),
+            _vm: crate::exec::VmGuard::enter(ctx_static),
             _heap: HeapGuard::enter(ctx.heap()),
         };
         // SAFETY: owner-thread access.

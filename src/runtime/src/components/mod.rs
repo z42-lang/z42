@@ -8,6 +8,7 @@ mod instance;
 mod options;
 mod linked;
 mod backends;
+mod backend_library;
 mod profiling;
 
 

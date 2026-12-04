@@ -14,7 +14,7 @@
 | `state.rs` | 每 VM 的模块实例、native 类型与 pin buffer；worker 共享所属 VM 的状态 |
 | `tier1/registry.rs` | 校验类型描述符、签名并构建 libffi 调用记录 |
 | `tier1/call.rs`、`dispatch.rs`、`marshal.rs` | 已注册类型方法的参数转换、调用和结果转换 |
-| `tier1/exports.rs`、`error.rs` | C 注册/查询入口、活动 VM 和线程错误通道 |
+| `tier1/ffi.rs`、`error.rs` | 原生 C 注册、查询与线程错误通道；函数及签名类型从 `interop` 导出，活动 VM 守卫由 `exec::VmGuard` 提供 |
 
 ## 基础用法
 
@@ -24,7 +24,7 @@
 
 同一链接映像内，Rust 原生方法的 C 适配层捕获 panic 后，把方法名与失败信息转发到当前线程的 Tier 1 错误槽，C 调用者通过 `z42_last_error()` 读取。CLI 的 Rust panic 报告和操作系统致命信号报告见[诊断机制](../../../../docs/internals/src/runtime/diagnostics.md)。
 
-Tier 1 外部类型仍按 `(module, name)` 在每 VM 注册。`loader::native::load_library` 装入库并在指定 VM 上调用注册入口；PAL 负责操作系统原语。
+Tier 1 外部类型仍按 `(module, name)` 在每 VM 注册。`interop::load_library` 装入库并在指定 VM 上调用注册入口；PAL 负责操作系统原语。
 
 ## 如何测试验证
 

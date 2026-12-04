@@ -44,6 +44,30 @@ fn paths_are_counted_wherever_the_syntax_tree_holds_them() {
 }
 
 #[test]
+fn interop_consumers_name_the_domain_api() {
+    let offenders: Vec<_> = production().into_iter()
+        .filter_map(|(path, refs)| refs.legacy_interop_exports.then_some(path))
+        .collect();
+    assert!(offenders.is_empty(),
+        "use interop for native C entries and exec for VmGuard: {offenders:?}");
+}
+
+#[test]
+fn interop_path_check_distinguishes_compatibility_imports_from_the_domain_api() {
+    let file = "crates/z42-jit/src/lib.rs";
+    for source in [
+        "use z42::{interop::{exports as native}};",
+        "fn f() { crate::interop::exports::z42_last_error(); }",
+        "macro_rules! read { () => { z42::interop::exports::z42_last_error() }; }",
+    ] {
+        assert!(scan_source(file, source).legacy_interop_exports, "{source}");
+    }
+    assert!(scan_source("src/interop/install.rs", "use super::exports::VmGuard;").legacy_interop_exports);
+    assert!(!scan_source("src/host/ffi.rs", "use super::exports::host;").legacy_interop_exports);
+    assert!(!scan_source(file, "use z42::{interop::z42_last_error, exec::VmGuard};").legacy_interop_exports);
+}
+
+#[test]
 fn test_only_items_are_not_production_code() {
     let src = r#"
         #[cfg(test)] use crate::gc::Heap;
