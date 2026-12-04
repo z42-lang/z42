@@ -1,0 +1,55 @@
+desc = "测试和基准在发现、编译目录单元和检查未认领源码时使用相同的排除规则"
+
+[[step]]
+tool = "copy"
+from = "tests/group/ignored.z42"
+to = "tests/ignored.z42"
+
+[[step]]
+tool = "copy"
+from = "tests"
+to = "benches"
+
+[[step]]
+args = ["test", ".", "--list"]
+exit = 0
+stdout_equals = "group"
+
+[[step]]
+args = ["bench", ".", "--list"]
+exit = 0
+stdout_equals = "group"
+
+[[step]]
+args = ["test", ".", "--name", "group"]
+exit = 0
+stdout_contains = ["test_included_helper", "1 passed, 0 failed"]
+
+[[step]]
+args = ["bench", ".", "--name", "group", "--release"]
+exit = 0
+stdout_contains = ["test_included_helper", "1 passed, 0 failed"]
+
+[[step]]
+tool = "remove"
+paths = ["tests/group/source.z42", "tests/group/helper.z42", "benches/group/source.z42", "benches/group/helper.z42"]
+
+[[step]]
+args = ["test", "."]
+exit = 0
+stdout_contains = ["无事可做"]
+
+[[step]]
+args = ["bench", "."]
+exit = 0
+stdout_contains = ["无事可做"]
+
+[[step]]
+tool = "copy"
+from = "tests/ignored.z42"
+to = "tests/group/unclaimed.z42"
+
+[[step]]
+args = ["test", "."]
+exit = 1
+output_contains = ["一个 test 目标都没发现"]

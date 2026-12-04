@@ -148,16 +148,16 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath)
         // ── 孤儿源守卫 ─────────────────────────────────────────────────────────
         // 零目标**且**段指向的目录里躺着 .z42 源 ⇒ 判红。不判红的话下面那条回落会编本包自己
         // 再跑，报出「0 passed, 0 failed」的绿色 —— 「没跑」与「全过」不可区分（#571）。
-        // 豁免见 _dtOrphanSourceDir：子目录自带 toml（独立工程）/ `auto = false`（显式声明无约定单元）。
-        string orphan = _dtOrphanSourceDir(m, kind, projDir);
-        if (orphan.Length > 0) {
-            ConsoleError.WriteLine("z42b " + verb + ": " + orphan
+        TargetSection section = (kind == "bench") ? m.BenchSection : m.TestsSection;
+        string rootRel = section == null ? "" : _dtSectionRoot(section.Include, section.IncCount);
+        int unclaimed = _dtUnclaimedSourceDirs(projDir, rootRel, section);
+        if (unclaimed > 0 && section.Auto) {
+            ConsoleError.WriteLine("z42b " + verb + ": " + Path.Join(projDir, rootRel)
                 + "/ 下有 .z42 源，却一个 " + kind + " 目标都没发现");
             // 回显**本包实际生效的 glob**（而不是复述默认值）—— 诊断要指向读者能改的那行配置。
-            TargetSection osec = (kind == "bench") ? m.BenchSection : m.TestsSection;
             string pats = "";
             int pi = 0;
-            while (pi < osec.IncCount) { pats = pats + (pi > 0 ? ", " : "") + "`" + osec.Include[pi] + "`"; pi = pi + 1; }
+            while (pi < section.IncCount) { pats = pats + (pi > 0 ? ", " : "") + "`" + section.Include[pi] + "`"; pi = pi + 1; }
             ConsoleError.WriteLine("  生效的发现 glob：" + pats
                 + "（一文件一单元；目录单元须显式配，如 `<dir>/<name>/**/*.z42`）");
             ConsoleError.WriteLine("  确实不该有约定单元 → 在清单里写 `auto = false` 显式声明（欠债记在你自己的清单里）");
@@ -166,9 +166,7 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath)
         // 已知欠债（`auto = false` 但目录里有源）：不判红，但每轮响亮打印 —— 豁免不等于消音。
         // ⚠️ **要把欠债的规模也说出来**：只说「跳过约定发现」是一句配置说明，读者不会知道底下躺着
         // 多少个从没跑过的目录（z42.scripting 就有 11 个 REPL driver）。消音一半也是消音。
-        TargetSection qs = (kind == "bench") ? m.BenchSection : m.TestsSection;
-        if (qs != null && !qs.Auto) {
-            int unclaimed = _dtUnclaimedSourceDirs(m, kind, projDir);
+        if (section != null && !section.Auto) {
             if (unclaimed > 0) {
                 Console.WriteLine("  ⚠ z42b " + verb + ": 本清单 `auto = false`，跳过约定发现 —— "
                     + unclaimed.ToString() + " 处有源目录无人认领，一个单元都没跑");

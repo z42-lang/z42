@@ -783,7 +783,7 @@ mode = "interp"
 
 1. 默认匹配 `tests/*.z42` 和 `benches/*.z42`。每个顶层文件是一个目标，名字取不带后缀的文件名。
 2. 多文件测试或基准目录需要显式纳入。例如 `[tests]` 写 `include = ["tests/*.z42", "tests/parser/**/*.z42"]` 可添加名为 `parser` 的目录目标，并保留顶层文件目标。
-3. 用 `z42 test --list` 或 `z42 bench --list` 查看当前工程实际发现的目标名。
+3. 用 `z42 test --list` 或 `z42 bench --list` 查看当前工程实际发现的目标名。段上的 `exclude` 同时作用于发现和目录目标的编译。若候选源码全部被显式排除，运行时会跳过这些文件；仍有未排除且无人认领的源码时会报错。
 4. 子目录内非 `.z42` 文件（fixture / data）随产物打包，运行时 cwd 切到 `<dir>`，相对路径读取
 5. `_` 前缀的 `.z42` 文件是 dir-mode 内的辅助；不是目标入口
 6. **发现循环必须先按稳定键 sort** 再注册（——
@@ -834,9 +834,8 @@ auto = false
 # 默认发现 examples/*.z42（同上：目录单元显式配）
 ```
 
-> **源文件清单统一叫 `include`**——`[sources]` / `[tests]` / `[benches]` / `[examples]` 段与
-> `[[exe]]` / `[[test]]` / `[[bench]]` / `[[example]]` 数组**全部同一个键名**。选 `include` 而非
-> `sources` 是因为它自带搭档 `exclude`，数组形式同样可以排除文件。
+> 源文件集统一使用 `include`。`[tests].exclude` 和 `[benches].exclude` 限定对应的自动目标；
+> 显式目标使用自身的 `include`，因此可以单独声明并运行一个已从自动发现中排除的文件。
 
 ### `[[test]]` / `[[bench]]` / `[[example]]` 数组（显式覆盖）
 

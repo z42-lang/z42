@@ -1,0 +1,4 @@
+using Std.Harness;
+
+[Test]
+void test_excluded_file() { Assert.Equal(0, 1); }
