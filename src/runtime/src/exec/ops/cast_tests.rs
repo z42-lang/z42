@@ -416,7 +416,7 @@ fn substituted_value_tests_leave_the_instruction_key_available_for_the_declared_
     let ctx = setup();
     let module = ctx.module().unwrap();
     let leaf = lazy(&ctx, "Pkg.Leaf");
-    let value = Value::Object(ctx.heap().alloc_instance(leaf, crate::object::TypeArgs::empty()));
+    let value = ctx.heap().alloc_instance(leaf, crate::object::TypeArgs::empty());
     let site = TypeKeyCell::new();
     let unused_frame = || panic!("reference casts do not allocate frame storage");
 
