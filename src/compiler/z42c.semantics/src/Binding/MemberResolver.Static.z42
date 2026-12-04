@@ -92,7 +92,7 @@ public sealed partial class MemberResolver {
     // `x` 是基类的静态字段 / 属性 ⇒ E0401 点名声明类；C 及其基类上都没有叫 `x` 的成员 ⇒ E0401 no static member。
     internal BoundExpr StaticMemberMiss(Z42ClassType sct, string clsName, MemberExpr m, TypeEnv env) {
         if (env.HasClass() && env.Symbols.HasClass(env.CurrentClass())) {
-            Z42ClassType cur = env.Symbols.GetClass(env.CurrentClass());
+            Z42ClassType cur = env.Symbols.GetClass(env.CurrentClassKey());
             if (MemberResolver._staticMemberOf(cur, clsName)) { return null; }
         }
         if (env.Symbols.HasClass(clsName + "+" + m.Name) || env.Symbols.HasInterface(clsName + "+" + m.Name)
@@ -144,7 +144,7 @@ public sealed partial class MemberResolver {
     // 经派生类名限定的 `Derived.x` 不走这里，仍报 E0401（StaticMemberMiss）。
     internal BoundExpr BindBareStatic(string name, Span sp, TypeEnv env) {
         if (!env.HasClass()) { return null; }
-        string scope = env.CurrentClass();
+        string scope = env.CurrentClassKey();
         while (scope != "") {
             if (env.Symbols.HasClass(scope)) {
                 Z42ClassType ct = env.Symbols.GetClass(scope);
@@ -209,7 +209,7 @@ public sealed partial class MemberResolver {
     // 局部 / 形参 / 实例字段 / 静态字段属性都在它之前命中，自由函数在它之后（成员作用域更内层）。
     internal BoundExpr BindBareStaticMethodGroup(string name, Span sp, TypeEnv env) {
         if (!env.HasClass()) { return null; }
-        string scope = env.CurrentClass();
+        string scope = env.CurrentClassKey();
         while (scope != "") {
             if (env.Symbols.HasClass(scope)) {
                 Z42ClassType ct = env.Symbols.GetClass(scope);

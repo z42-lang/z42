@@ -18,7 +18,8 @@ public sealed partial class AccessEmitter {
         }
         if (st.OwnerCt != null) {
             if (st.OwnerCt.GenericParamCount > 0 && this._ctx.Symbols.FirstUnionDeclaration != null
-                && PackedUnion.Contains(st.Type()) && !this._isCurrentStaticUnionOwner(st)) {
+                && (st.OwnerCt.NeedsConcreteUnionBody()
+                    || (PackedUnion.Contains(st.Type()) && !this._isCurrentStaticUnionOwner(st)))) {
                 this._ctx.Gen.Diags.Error(DiagnosticCodes.UnsupportedSyntax,
                     "static union members need a concrete generic owner", st.Span);
             }
@@ -27,7 +28,7 @@ public sealed partial class AccessEmitter {
         return this._ctx.QualifyClass(st.ClassName) + "." + member;
     }
 
-    private bool _isCurrentStaticUnionOwner(BoundStaticGet st) {
+    internal bool _isCurrentStaticUnionOwner(BoundStaticGet st) {
         if (this._ctx.OwnerCt != st.OwnerCt) { return false; }
         if (st.OwnerType == null) { return true; }
         var instance = st.OwnerType as Z42InstantiatedType;
@@ -42,7 +43,7 @@ public sealed partial class AccessEmitter {
 
     internal TypedReg _emitStaticAccessor(BoundStaticGet st, string accessor, TypedReg[] args, int argCount, Z42Type retType) {
         string key = this._staticKey(st, accessor);
-        return this._ee._emitStaticAccessor(st, accessor, key, args, argCount, retType);
+        return this._ee._emitStaticAccessor(st, accessor, key, args, argCount, this._ctx.ConcreteUnionType(retType));
     }
 
     // 这个静态成员的所有者是不是正在特化的定义。`SpecOwnerName` 是定义的布局键（全名，可能带 `$N`）：
@@ -88,8 +89,9 @@ public sealed partial class AccessEmitter {
         // StaticGet 结果寄存器 = Unknown（C# REGT 字节实证：静态字段读 IR 层擦除）。
         // G17b：用 QualifyClass（非 Qualify）→ 同包跨-ns 类静态字段限定到声明 ns。
         string key = this._staticKey(sg, sg.FieldName);
-        if (PackedUnion.HasInlineStorage(sg.Type())) {
-            return this._readStaticUnion(key, sg.Type());
+        Z42Type type = this._ctx.ConcreteUnionType(sg.Type());
+        if (PackedUnion.HasInlineStorage(type)) {
+            return this._readStaticUnion(key, type);
         }
         TypedReg dst = this._ctx.Alloc(IrType.Unknown);
         this._ctx.Emit(new StaticGetInstr(dst, key));

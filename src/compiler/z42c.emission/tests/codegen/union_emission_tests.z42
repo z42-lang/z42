@@ -523,3 +523,40 @@ void test_union_free_function_bodies_bound_expanding_recursion() {
     var compiled = IrDump.BuildModuleD(src, "expanding.z42", null, null);
     Assert.True(compiled.DiagMsgs[0].Contains("E0503"));
 }
+
+[Test]
+void test_union_host_bodies_and_static_initializers_specialize_across_sources() {
+    string[] sources = new string[]{
+        "namespace Data; union U<T> { Empty, Code(int), Item(T) } class Slot<T> { "
+            + "internal static U<T> State = U<T>.Code(11); "
+            + "internal U<T> Current = U<T>.Code(7); "
+            + "internal bool Match() { return this.Current is U.Code(7); } "
+            + "internal static bool Ready() { return State is U.Code(11); } }",
+        "namespace Use; using Data; bool Run() { "
+            + "return new Slot<int>().Match() && new Slot<string>().Match() && Slot<string>.Ready(); }"
+    };
+    string[] files = new string[]{ "data.z42", "use.z42" };
+    CompiledModuleZ[] units = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    foreach (var unit in units) { Assert.Equal(0, unit.ErrorCount); }
+    Assert.True(!units[0].Module.Dump().Contains("fn @Data.Slot.Match("));
+    string ir = units[1].Module.Dump();
+    Assert.True(ir.Contains("fn @Data.Slot<int>.Match("));
+    Assert.True(ir.Contains("fn @Data.Slot<string>.Match("));
+    Assert.True(ir.Contains("fn @Data.Slot<string>." + IrStaticCtor.MethodKey + "("));
+    Assert.True(ir.Contains("__union_static_write"));
+}
+
+[Test]
+void test_union_host_body_calls_require_concrete_storage() {
+    string prefix = "union U<T> { Empty, Item(T) } class Slot<T> { "
+        + "internal static bool Ready() { var local = U<T>.Empty; return local is U.Empty; } } ";
+    var opened = IrDump.BuildModuleD(prefix
+        + "bool Forward<T>() { return Slot<T>.Ready(); }", "open.z42", null, null);
+    Assert.True(opened.DiagMsgs[0].Contains("union member calls require a concrete generic host"));
+    var created = IrDump.BuildModuleD(prefix
+        + "void Make<T>() { var unused = new Slot<T>(); }", "new.z42", null, null);
+    Assert.True(created.DiagMsgs[0].Contains("E0501"));
+    var exported = IrDump.BuildModuleD("union U<T> { Empty, Item(T) } public class Slot<T> { "
+        + "public bool Has() { var value = U<T>.Empty; return value is U.Empty; } }", "public.z42", null, null);
+    Assert.True(exported.DiagMsgs[0].Contains("E0501"));
+}

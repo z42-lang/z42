@@ -197,7 +197,7 @@ public sealed partial class ClassDescBuilder {
             if (typeArg != null) { field.Type = typeArg.Value; }
         }
         // A synthesized constructor in another CU is recorded in its declaration model.
-        if (this._cctorFuncName(rawDef, declarationModel) != "") {
+        if (this._cctorFuncName(rawDef, declarationModel, true) != "") {
             desc.Attrs = ClassDescBuilder._appendAttrRef(desc.Attrs, IrStaticCtor.Sentinel,
                                                        desc.Name + "." + IrStaticCtor.MethodKey);
             desc.AttrCount = desc.Attrs.Length;

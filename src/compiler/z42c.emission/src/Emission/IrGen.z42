@@ -89,6 +89,7 @@ public sealed class IrGen {
     //    按**实例化布局**烘焙（这正是 B1 的全部意义——布局特化了，代码必须跟着特化）。
     // 单字段而非参数透传：EmitMethod → FunctionEmitter → EmitContext 链路太长，且本 CU 内单线程。
     public string SpecInstName;
+    internal Z42InstantiatedType SpecUnionHost;
     // 与 SpecInstName 配对：正在特化的那个泛型**定义**的短名（`Pair` 或 arity-mangle 的 `Pair$2`）。
     // 特化体内一切指向该定义类型的静态类型（典型是 `this`）都代表**那个实例化**——
     // `ExprEmitter._blobStructName` 据此把 `cont` 换成实例化名，否则 `this.f = a` 会按定义布局
@@ -211,7 +212,8 @@ public sealed class IrGen {
         if (this.Layouts != null && this.Layouts.InstDiffersFromDef(instName)) { return true; }
         if (this.Layouts == null) { return false; }
         Z42ClassType owner = this.Layouts.OwnerOf(instName);
-        return (this._symbols.FirstUnionDeclaration != null && PackedUnion.HasDependentFields(owner, true))
+        return (this._symbols.FirstUnionDeclaration != null
+                && ((owner != null && owner.NeedsConcreteUnionBody()) || PackedUnion.HasDependentFields(owner, true)))
             || IrGen.DefHasStaticState(owner);
     }
 
@@ -318,13 +320,16 @@ public sealed class IrGen {
                 Decl sd = DeclFacts._unwrap(cu.Decls[sidx]);
                 if (sd is ClassDecl) {
                     ClassDecl sc = sd as ClassDecl;
+                    string ownerKey = this._classIrShortName(sc);
                     if ((sc.Kind == "class" || sc.Kind == "struct")
-                        && !this.SynthCctorClasses.ContainsKey(sc.Name)
-                        && model.HasStaticInitFor(sc.Name)) {
-                        this.SynthCctorClasses.Put(sc.Name, "1");
-                        var sfe = new FunctionEmitter(this._symbols, this);
-                        sink.AddFunc(sfe.EmitStaticInit(
-                            this._q(this._classIrShortName(sc)) + "." + IrStaticCtor.MethodKey, model, sc.Name));
+                        && !this.SynthCctorClasses.ContainsKey(ownerKey)
+                        && model.HasStaticInitFor(ownerKey)) {
+                        var owner = this._symbols.GetClass(ownerKey);
+                        if (this._symbols.FirstUnionDeclaration == null || owner == null || !owner.NeedsConcreteUnionBody()) {
+                            this.SynthCctorClasses.Put(ownerKey, "1");
+                            var sfe = new FunctionEmitter(this._symbols, this);
+                            sink.AddFunc(sfe.EmitStaticInit(this._q(ownerKey) + "." + IrStaticCtor.MethodKey, model, ownerKey));
+                        }
                     }
                 }
                 sidx = sidx + 1;
@@ -557,7 +562,7 @@ public sealed class IrGen {
             args[i] = arg;
             key = key + ":" + typeName;
         }
-        if (!SpecializationGuard.CheckUnionFunctionKey(this, key, name, call.Span)) { return name; }
+        if (!SpecializationGuard.CheckUnionKey(this, key, name, call.Span)) { return name; }
         if (!this.GenericFnInsts.ContainsKey(key)) {
             var decl = DeclFacts._unwrap(body.Raw) as MethodDecl;
             if (this._unionFunctionArgs == null) { this._unionFunctionArgs = new StrMap(); }

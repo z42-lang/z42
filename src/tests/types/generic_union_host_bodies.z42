@@ -1,0 +1,168 @@
+namespace GenericUnionHostBodies;
+
+union Result<T> { Empty, Code(int), Value(T) }
+
+class Item {
+    internal int Id;
+    internal Item(int id) { Id = id; }
+}
+
+struct Point {
+    internal int X;
+    internal int Y;
+}
+
+sealed class Slot<T> {
+    internal Result<T> Field = Result<T>.Code(3);
+    internal Result<T> Prop { get; set; } = Result<T>.Code(5);
+    internal static Result<T> State = Result<T>.Code(11);
+    internal static Result<T> Copy { get; set; } = State;
+    internal void Set(T value) { Field = Result<T>.Value(value); this.Prop = Field; }
+    internal void Reset() { this.Field = Result<T>.Empty; }
+    internal bool Has() { var snapshot = Prop; return snapshot is Result.Value(_); }
+    internal static int Code() {
+        return State switch {
+            Result.Empty => 0, Result.Code(value) => value, Result.Value(_) => -1
+        };
+    }
+    internal static T Read(T input) {
+        var value = Result<T>.Value(input);
+        if (value is Result.Value(payload)) { return payload; }
+        return default(T);
+    }
+}
+
+struct Storage<T> {
+    internal int Guard;
+    internal Result<T> Field;
+    internal Storage(T value) { Guard = 7; this.Field = Result<T>.Value(value); }
+    internal bool Has() { var snapshot = this.Field; return snapshot is Result.Value(_); }
+    internal void Clear() { Field = Result<T>.Empty; }
+}
+
+class Local<T> {
+    internal int Code {
+        get {
+            var local = Result<T>.Code(51);
+            if (local is Result.Code(code)) { return code; }
+            return -1;
+        }
+    }
+    internal int this[int index] {
+        get {
+            var local = Result<T>.Code(index);
+            if (local is Result.Code(code)) { return code; }
+            return -1;
+        }
+    }
+    internal bool Has(T input) {
+        Result<T> value = default(Result<T>);
+        value = Result<T>.Value(input);
+        return value is Result.Value(_);
+    }
+}
+
+class Sequence<T> {
+    internal static Result<T> Value { get; set; } = Result<T>.Code(5);
+
+    static Sequence() {
+        if (Value is Result.Code(code)) { SetCode(code + 7); }
+    }
+
+    private static void SetCode(int code) { Value = Result<T>.Code(code); }
+}
+
+class Base<T> {
+    internal Result<T> Current;
+    internal Base() { Current = Result<T>.Code(23); }
+
+    internal virtual int Read() {
+        if (Current is Result.Code(code)) { return code; }
+        return -1;
+    }
+}
+
+class Derived<T> : Base<T> {}
+sealed class Leaf : Base<string> {}
+
+class NamedSlot {
+    internal static int Seed = 5;
+}
+
+class NamedSlot<T> {
+    internal static Result<T> Seed = Result<T>.Code(7);
+    internal static bool Ready() { return Seed is Result.Code(7); }
+}
+
+class NamedSlot<T, E> {
+    internal static Result<E> Seed = Result<E>.Code(8);
+    static NamedSlot() { if (Seed is Result.Code(8)) { Seed = Result<E>.Code(9); } }
+    internal static bool Ready() { return Seed is Result.Code(9); }
+}
+
+void CheckClassAndStatics() {
+    var small = new Slot<int>();
+    var wide = new Slot<string>();
+    Assert.True(small.Field is Result.Code(3));
+    Assert.True(wide.Prop is Result.Code(5));
+    small.Set(13);
+    wide.Set("kept");
+    wide.Reset();
+    GC.ForceCollect();
+    Assert.True(wide.Prop is Result.Value("kept"));
+    Assert.True(wide.Field is Result.Empty);
+    Assert.True(small.Has());
+    Assert.True(wide.Has());
+    Assert.True(Slot<int>.Copy is Result.Code(11));
+    Assert.Equal(11, Slot<string>.Code());
+    Slot<int>.State = Result<int>.Code(19);
+    Assert.Equal(19, Slot<int>.Code());
+    Assert.Equal(11, Slot<string>.Code());
+    Assert.True(Sequence<int>.Value is Result.Code(12));
+    Assert.True(Sequence<string>.Value is Result.Code(12));
+    Assert.Equal(5, NamedSlot.Seed);
+    Assert.True(NamedSlot<int>.Seed is Result.Code(7));
+    Assert.True(NamedSlot<string, string>.Seed is Result.Code(9));
+    Assert.True(NamedSlot<int>.Ready());
+    Assert.True(NamedSlot<string, string>.Ready());
+
+    var references = new Slot<Item>();
+    references.Set(new Item(29));
+    references.Reset();
+    GC.ForceCollect();
+    if (references.Prop is Result.Value(item)) {
+        Assert.Equal(29, item.Id);
+    } else {
+        Assert.True(false);
+    }
+}
+
+void CheckStructs() {
+    var wideValue = new Storage<string>("value");
+    var smallValue = new Storage<int>(99);
+    Assert.True(wideValue.Has());
+    Assert.True(smallValue.Has());
+    var copy = wideValue;
+    wideValue.Clear();
+    Assert.True(wideValue.Field is Result.Empty);
+    Assert.True(copy.Field is Result.Value("value"));
+    Assert.Equal(7, copy.Guard);
+    var point = new Point();
+    point.X = 31;
+    point.Y = 41;
+    var received = Slot<Point>.Read(point);
+    Assert.Equal(31, received.X);
+    Assert.Equal(41, received.Y);
+}
+
+void Main() {
+    CheckClassAndStatics();
+    CheckStructs();
+    Assert.True(new Local<int>().Has(42));
+    Assert.True(new Local<string>().Has("yes"));
+    var local = new Local<string>();
+    Assert.Equal(51, local.Code);
+    Assert.Equal(61, local[61]);
+    Assert.Equal(23, new Derived<int>().Read());
+    Assert.Equal(23, new Leaf().Read());
+}
