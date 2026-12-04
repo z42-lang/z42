@@ -3,9 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use super::abi_config::Z42ExecMode;
-use super::error::Z42HostStatus as Status;
-use super::LoadedProgram;
+use super::{ExecMode, LoadedProgram, Z42HostStatus as Status};
 use crate::exec::EntryError;
 use crate::loader::ImageCache;
 use crate::object::Value;
@@ -38,9 +36,18 @@ impl Failure {
 
 /// Owned configuration for a host session.
 pub(super) struct SessionConfig {
-    pub(super) exec_mode: Z42ExecMode,
+    pub(super) exec_mode: Option<ExecMode>,
     pub(super) file_resolver: Option<Arc<dyn super::FileResolver>>,
     pub(super) vfs: Arc<dyn Vfs>,
+}
+
+/// Build-time eligibility at host initialization. Components are prepared on load.
+pub(super) fn mode_supported(mode: Option<ExecMode>) -> bool {
+    match mode {
+        None | Some(ExecMode::Interp) => true,
+        Some(ExecMode::Jit) => cfg!(all(feature = "jit", z42_jit_supported)),
+        Some(ExecMode::Aot) => cfg!(feature = "aot"),
+    }
 }
 
 impl SessionConfig {
@@ -48,12 +55,7 @@ impl SessionConfig {
         crate::host::LoadOptions {
             native: Default::default(),
             allow_profiling: true,
-            mode: match self.exec_mode {
-                Z42ExecMode::Default => crate::host::default_mode(),
-                Z42ExecMode::Interp => crate::zpkg::ExecMode::Interp,
-                Z42ExecMode::Jit => crate::zpkg::ExecMode::Jit,
-                Z42ExecMode::Aot => crate::zpkg::ExecMode::Aot,
-            },
+            mode: self.exec_mode.unwrap_or_else(super::default_mode),
             vfs: Arc::clone(&self.vfs),
             file_resolver: self.file_resolver.clone(),
         }
@@ -320,7 +322,7 @@ pub(super) fn sinks_for_test(token: Token) -> Result<HostSinks> {
 }
 
 #[cfg(feature = "jit-test-support")]
-pub(crate) fn first_program() -> Option<Arc<LoadedProgram>> {
+pub(crate) fn first_loaded_program() -> Option<Arc<LoadedProgram>> {
     read()
         .ok()?
         .session

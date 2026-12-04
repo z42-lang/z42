@@ -11,6 +11,7 @@
 | 一次性运行应用 | `z42_host_run_app` 或 `Host::run_app`。会话的文件回调提供入口包、依赖与配置 |
 | Rust 嵌入 | `host::rust::{Host, HostConfig, HostError, MapResolver}` |
 | C 嵌入 | [`z42_host.h`](../../include/z42_host.h) 声明会话、句柄、回调与状态码。宿主统一包含 [`z42.h`](../../include/z42.h) |
+| 从 Rust 调用宿主 C 接口 | 函数、句柄和签名类型从 `z42::host` 导入，包括 `Z42WriteSink`、`Z42HostStatus` 和 `Z42Error` |
 | 直接加载并持有程序 | `host::{LoadOptions, LoadedProgram, execution_available}`。程序实现见 [`vm/program.rs`](../vm/program.rs) |
 | 文件读取 | `host::{FileResolver, FileKind}`。loader 请求文件名与类型，C 入口适配 writer 与线程局部错误 |
 | 崩溃报告和 profiler | `host::signal::install`。profiler 的准备、查询和快照函数由 [diagnostics](../diagnostics/README.md) 提供，经宿主根导出 |
@@ -53,9 +54,9 @@
 |---|---|
 | [`mod.rs`](mod.rs) | 宿主根导出，包括 VM 程序接口、文件回调和 `signal` |
 | [`rust.rs`](rust.rs) | 安全 Rust 宿主接口、类型化错误与内置包解析器 |
-| [`ffi.rs`](ffi.rs) | C 导出函数、指针校验与不透明句柄 |
+| [`ffi.rs`](ffi.rs) | C 导出函数、指针校验与不透明句柄。[`ffi/last_error.rs`](ffi/last_error.rs) 保存当前线程最近一次宿主错误 |
 | [`abi_config.rs`](abi_config.rs) | C 配置布局、校验和回调适配 |
 | [`session.rs`](session.rs) | 共享会话、句柄注册表和加载、解析、调用事务 |
 | [`marshal.rs`](marshal.rs) | 宿主值与运行时值转换 |
-| [`error.rs`](error.rs) | 宿主状态码和 C API 的线程局部错误 |
+| [`error.rs`](error.rs) | 宿主 C 状态码及其数值 |
 | [`embedding_tests.rs`](embedding_tests.rs) | 嵌入接口、共享会话和一次性启动 |

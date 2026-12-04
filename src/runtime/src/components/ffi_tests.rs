@@ -10,20 +10,14 @@ unsafe extern "C" fn conflicting() -> *const super::super::abi::ComponentDescrip
 #[test]
 fn c_registration_is_lazy_idempotent_and_independent_of_host_errors() {
     let id = ComponentId::new(0x1796c0ffee);
-    crate::host::error::set_error(crate::host::error::Z42HostStatus::BadConfig, "host sentinel");
-    let before = crate::host::error::snapshot_last_error();
-    unsafe {
+    crate::host::assert_preserves_last_error(|| unsafe {
         assert_eq!(z42_component_register_static(id, None), ComponentStatus::INVALID_ARGUMENT);
         assert!(super::super::linked::find(id).is_none());
         assert_eq!(z42_component_register_static(id, Some(first)), ComponentStatus::OK);
         assert_eq!(z42_component_register_static(id, Some(first)), ComponentStatus::OK);
         assert_eq!(z42_component_register_static(id, Some(conflicting)), ComponentStatus::ERROR);
-    }
+    });
     assert_eq!(CALLS.load(Ordering::SeqCst), 0);
-    let after = crate::host::error::snapshot_last_error();
-    assert_eq!(before.code, after.code);
-    assert_eq!(before.message, after.message);
-    crate::host::error::clear_error();
 }
 
 #[cfg(unix)]

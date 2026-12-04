@@ -1,5 +1,5 @@
 use std::{ffi::{CStr, c_void}, io, path::{Path, PathBuf}};
-use z42::host::{FileKind, Z42FileRequest, Z42FileWriter, error::Z42HostStatus};
+use z42::host::{FileKind, Z42FileRequest, Z42FileWriter, Z42HostStatus};
 
 pub struct TestFileResolver {
     pub directory: PathBuf,

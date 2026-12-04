@@ -1,5 +1,7 @@
 //! C ABI for host sessions, program loading and managed invocation.
 
+mod last_error;
+
 use super::{abi_config, marshal, session};
 
 use std::os::raw::{c_char, c_void};
@@ -7,9 +9,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::Arc;
 
-use super::abi_config::{Z42FileWriter, Z42HostConfig};
-use crate::host::error::{Z42HostStatus, clear_error, set_error, snapshot_last_error};
-use z42_abi::{Z42Error, Z42Value};
+use self::last_error::{clear_error, set_error, snapshot_last_error};
+use super::{Z42Error, Z42FileWriter, Z42HostConfig, Z42HostStatus, Z42Value, Z42WriteSink};
 
 /// Opaque token for the currently initialized embedding session.
 #[repr(C)]
@@ -255,7 +256,7 @@ pub unsafe extern "C" fn z42_host_invoke(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn z42_host_set_stdout_sink(
     host: *mut Z42Host,
-    sink: abi_config::Z42WriteSink,
+    sink: Z42WriteSink,
     user_data: *mut c_void,
 ) -> Z42HostStatus {
     guard(|| {
@@ -270,7 +271,7 @@ pub unsafe extern "C" fn z42_host_set_stdout_sink(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn z42_host_set_stderr_sink(
     host: *mut Z42Host,
-    sink: abi_config::Z42WriteSink,
+    sink: Z42WriteSink,
     user_data: *mut c_void,
 ) -> Z42HostStatus {
     guard(|| {
@@ -285,6 +286,18 @@ pub unsafe extern "C" fn z42_host_set_stderr_sink(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn z42_host_last_error(_host: *mut Z42Host) -> Z42Error {
     snapshot_last_error()
+}
+
+#[cfg(test)]
+pub(crate) fn assert_preserves_last_error(operation: impl FnOnce()) {
+    let status = unsafe { z42_host_initialize(ptr::null(), ptr::null_mut()) };
+    assert_eq!(status, Z42HostStatus::BadConfig);
+    let before = unsafe { z42_host_last_error(ptr::null_mut()) };
+    assert_eq!(before.code, status.as_code());
+    operation();
+    let after = unsafe { z42_host_last_error(ptr::null_mut()) };
+    assert_eq!((after.code, after.message), (before.code, before.message));
+    clear_error();
 }
 
 /// Replace the application's VFS for subsequent loads.

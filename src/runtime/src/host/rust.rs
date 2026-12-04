@@ -35,7 +35,7 @@ use z42_abi::{
     Z42_VALUE_TAG_BOOL, Z42_VALUE_TAG_F64, Z42_VALUE_TAG_I64, Z42_VALUE_TAG_NULL, Z42Value,
 };
 
-use super::{abi_config, error::Z42HostStatus, marshal, session};
+use super::{marshal, session, Z42HostStatus};
 use crate::pal::console::{HostSinks, OutputSink};
 
 pub use super::{FileKind, FileResolver};
@@ -57,12 +57,12 @@ pub enum ExecMode {
 }
 
 impl ExecMode {
-    fn session_mode(self) -> abi_config::Z42ExecMode {
+    fn session_mode(self) -> Option<super::ExecMode> {
         match self {
-            Self::Default => abi_config::Z42ExecMode::Default,
-            Self::Interp => abi_config::Z42ExecMode::Interp,
-            Self::Jit => abi_config::Z42ExecMode::Jit,
-            Self::Aot => abi_config::Z42ExecMode::Aot,
+            Self::Default => None,
+            Self::Interp => Some(super::ExecMode::Interp),
+            Self::Jit => Some(super::ExecMode::Jit),
+            Self::Aot => Some(super::ExecMode::Aot),
         }
     }
 }
@@ -243,9 +243,11 @@ pub struct Entry {
 impl Host {
     pub fn new(cfg: HostConfig) -> Result<Self, HostError> {
         let mode = cfg.exec_mode.session_mode();
-        abi_config::check_feature_available(mode).map_err(|_| {
-            HostError::FeatureOff(format!("z42_host_initialize: exec_mode {mode:?} requires a feature disabled at compile time"))
-        })?;
+        if !session::mode_supported(mode) {
+            return Err(HostError::FeatureOff(format!(
+                "z42_host_initialize: exec_mode {:?} requires a feature disabled at compile time", cfg.exec_mode
+            )));
+        }
         let config = session::SessionConfig {
             exec_mode: mode,
             file_resolver: cfg.file_resolver,
