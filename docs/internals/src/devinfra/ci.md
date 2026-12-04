@@ -408,6 +408,9 @@ Swatinem `rust-cache` 用 `shared-key` 跨 job 共享；**一个 key 命中后�
 `workspaces` 都要写 `src/runtime -> ../../artifacts/build/runtime`——写裸 `src/runtime` 缓存的是
 一个空目录。
 
+Android 模拟器 job 在启动模拟器前通过 `setup-android-gradle` 恢复 Gradle 缓存。依赖缓存键取自宿主工程的
+Gradle 构建文件、属性和 wrapper 配置。改动该 action 会选中 Android 验证。
+
 ## 3.1 自举种子从哪来
 
 **每个**跑 xtask 的 job（`ci-bootstrap` 与 `xtask-bootstrap-artifact` 两条路径都一样）都要先经
