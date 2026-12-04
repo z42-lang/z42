@@ -1,4 +1,4 @@
-desc = "测试和基准从源码构建各自选中的路径依赖"
+desc = "测试和基准从源码构建各自的路径依赖，反射目标各自加载同名依赖"
 
 [[step]]
 args = ["test", "targets", "--list"]
@@ -9,7 +9,8 @@ absent = ["targets/artifacts", "default/artifacts", "override/artifacts", "leaf/
 args = ["test", "targets"]
 env = { Z42_PORTABLE_VM = "{vm}" }
 exit = 0
-stdout_contains = ["PASS reads_default_fixture", "override fixture = 7", "override (Main, exit 0)"]
+stdout_contains = ["PASS reads_default_fixture", "PASS reads_override_fixture"]
+stdout_count = [["1 passed, 0 failed, 0 skipped", "2"]]
 exists = ["targets/artifacts/test-targets/answer/dist/dev.leaf.zpkg"]
 absent = ["targets/dist", "targets/artifacts/test-targets/override/dist/dev.leaf.zpkg"]
 

@@ -1,0 +1,27 @@
+namespace Z42Builder;
+
+using Std.IO;
+
+string _builderWorkerProgram() {
+    foreach (var dir in ModuleSearch.Dirs()) {
+        string path = Path.Join(dir, "z42.builder.zpkg");
+        if (File.Exists(path)) { return path; }
+    }
+    throw new Exception("cannot locate the builder worker program");
+}
+
+string _builderWorkerVm() {
+    string vm = OperatingSystem.ExecutablePath();
+    string name = Path.GetFileName(vm);
+    if ((name == "z42vm" || name == "z42vm.exe") && File.Exists(vm)) { return vm; }
+    vm = _hostVmPath();
+    if (vm.Length == 0) { throw new Exception("cannot locate the builder worker VM"); }
+    return vm;
+}
+
+Process _builderWorkerProcess(string vm, string program) {
+    Process command = new Process(vm);
+    string? mode = RuntimeConfig.Get("mode");
+    if (mode != null) { command.Arg("--mode").Arg(mode); }
+    return command.Arg(program).Arg("--");
+}

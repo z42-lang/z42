@@ -260,9 +260,9 @@ golden 走隔离 VM + 比对 stdout，unit 走共享 VM + `Runner.RunModuleResul
   成员输出目录下的 `tests/` | `bench/`（`_devTargetOutRoot`）——**不能**是输出目录本身，理由同上。
   没声明任何目标、回落到「编项目自身再跑」时同样生效（回落路径也必须透传 `--out-root`，不能从磁盘重读清单）。
 
-**执行模式不是 runner 的参数**：runner 与被加载的测试函数在同一个 VM、同一模式下跑，模式由承载
-z42b 的 `z42vm --mode <mode>` 决定。所以"stdlib 测试在 JIT 下跑"就是拿 `--mode jit` 的 z42vm 跑 z42b，
-不需要 per-test fork。
+反射 runner 与目标内的测试函数在同一个 VM 中执行，执行模式由承载 z42b 的 `z42vm --mode <mode>` 决定。
+一次命令选择多个目标或工作区成员时，z42b 给每个反射目标启动独立的执行进程并传递当前模式。
+各目标使用自己的包解析域，目标内各用例共享一个 VM。
 
 ## 6. GREEN gate 的组成
 
