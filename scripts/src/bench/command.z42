@@ -75,7 +75,7 @@ class BenchTargetsCommand : Command {
     [Argument("single target name (default: all)")] public string Name = "";
 
     public BenchTargetsCommand() : base("targets", "manifest [[bench]] target fixtures (src/toolchain/builder/tests/fixtures/manifest-targets)") {}
-    public override int Run() { return _testTargetsCore("bench", this.Name, this.NoBuild); }
+    public override int Run() { return _testTargetsCore(_root(), "bench", this.Name, this.NoBuild); }
 }
 
 class BenchVerdictCheckCommand : Command {

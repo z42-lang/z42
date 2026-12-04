@@ -33,6 +33,9 @@
 | 文档 | `xtask test docs [links\|examples]` | 相对链接可解析（死链一律红，无基线）+ 学习手册会话脚本用真实 SDK 重放 |
 | 查询 | `xtask test list` | 用例目录（只读） |
 
+`xtask test toolchain --target <name>` 点名一个 builder 夹具，组件参数可省略或指定 `builder`。
+`--filter` 筛选工程测试单元，不能和 `--target` 同用。点名夹具时，目标或 `--no-build` 所需的产物缺失会报错。
+
 裸 `test` 先确保 debug VM，再自建 z42c / stdlib 并重生 golden `.zbc` 基线。
 `--no-build` 复用已有 z42c / stdlib，仍确保 debug VM 并重生 golden，不是跳过整个构建波。
 GREEN 包含 Rust lib 单测（与 `xtask test runtime` 同一执行器）与全部测试 target 的编译检查；

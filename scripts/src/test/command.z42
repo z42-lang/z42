@@ -135,8 +135,8 @@ class TestCompilerCommand : Command {
 // 工具链组件（test-layout §1）：各工程 tests/ 的 [Test] 单元 + builder 的 manifest 目标夹具。
 class TestToolchainCommand : Command {
     [Option("skip tooling rebuild")] public bool NoBuild;
-    [Option("name filter", shortName: "k")] public string Filter = "";
-    [Option("builder fixtures: one manifest target by name")] public string Target = "";
+    [Option("unit name filter (incompatible with --target)", shortName: "k")] public string Filter = "";
+    [Option("one builder fixture target; omit component or select builder")] public string Target = "";
     [Argument("component dir (builder / interactive …) or package name (z42.repl); default: all")]
     public string Comp = "";
 
