@@ -55,12 +55,16 @@ internal sealed class LspSession {
             sync.Set("openClose", JsonValue.OfBool(true));
             sync.Set("change", JsonValue.OfLong(1));
             caps.Set("textDocumentSync", sync);
+            caps.Set("definitionProvider", JsonValue.OfBool(true));
+            caps.Set("referencesProvider", JsonValue.OfBool(true));
             result.Set("capabilities", caps);
             LspSession.Reply(id, "result", result);
         } else if (!this._initialized) {
             LspSession.Error(id, -32002, "Server not initialized");
         } else if (this._shutdown || method == "initialize") {
             LspSession.Error(id, -32600, "Invalid Request");
+        } else if (method == "textDocument/definition" || method == "textDocument/references") {
+            this.Navigate(id, msg, method == "textDocument/references");
         } else if (method == "shutdown") {
             this._shutdown = true;
             LspSession.Reply(id, "result", JsonValue.OfNull());
@@ -68,6 +72,23 @@ internal sealed class LspSession {
             LspSession.Error(id, -32601, "Method not found");
         }
         return false;
+    }
+
+    private void Navigate(JsonValue id, JsonValue msg, bool refs) {
+        JsonValue args = null; JsonValue doc = null; JsonValue uri = null; JsonValue pos = null;
+        JsonValue line = null; JsonValue col = null; JsonValue ctx = null; JsonValue decl = null;
+        if (!msg.TryGet("params", ref args) || !args.TryGet("textDocument", ref doc) || !doc.TryGet("uri", ref uri)
+            || !uri.IsString() || !args.TryGet("position", ref pos) || !pos.TryGet("line", ref line)
+            || !pos.TryGet("character", ref col) || !line.IsLong() || !col.IsLong()
+            || line.AsLong() < 0 || line.AsLong() > 2147483647 || col.AsLong() < 0 || col.AsLong() > 2147483647
+            || (refs && (!args.TryGet("context", ref ctx) || !ctx.TryGet("includeDeclaration", ref decl) || !decl.IsBool()))) {
+            LspSession.Error(id, -32602, "Invalid navigation parameters");
+            return;
+        }
+        try {
+            var hits = this._documents.Navigate(uri.AsString(), (int)line.AsLong(), (int)col.AsLong(), refs, refs && decl.AsBool());
+            LspSession.Reply(id, "result", hits);
+        } catch (Exception e) { LspSession.Error(id, -32603, e.Message); }
     }
 
     private static void Reply(JsonValue id, string key, JsonValue value) {
