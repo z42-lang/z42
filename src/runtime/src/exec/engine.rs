@@ -16,8 +16,20 @@ pub trait Engine: Send + Sync {
 #[cfg(feature = "debugger-hooks")]
 #[derive(Clone, Copy)]
 pub struct DebugThread {
-    pub id: std::thread::ThreadId,
+    pub id: DebugThreadId,
     pub depth: usize,
+}
+
+/// A stable identity of one VM execution context.
+#[cfg(feature = "debugger-hooks")]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct DebugThreadId(pub(crate) u64);
+
+#[cfg(feature = "debugger-hooks")]
+impl DebugThreadId {
+    pub fn get(self) -> u64 {
+        self.0
+    }
 }
 
 #[cfg(feature = "debugger-hooks")]
@@ -56,13 +68,16 @@ pub trait DebuggerBackend: Send + Sync {
     /// request. The snapshot contains only owned Rust data.
     fn stopped(&self, thread: DebugThread, reason: DebugStopReason, stack: Vec<super::stack::FrameSnapshot>);
 
-    fn execution_finished(&self, thread: std::thread::ThreadId);
+    fn execution_started(&self, thread: DebugThreadId);
+    fn execution_finished(&self, thread: DebugThreadId);
 }
 
 #[cfg(feature = "debugger-hooks")]
 pub trait DebuggerController: Send + Sync {
     fn set_breakpoints(&self, file: String, lines: Vec<u32>);
     fn request_pause(&self);
+    fn threads(&self) -> Vec<DebugThreadId>;
+    fn request_thread_pause(&self, thread: DebugThreadId) -> bool;
     fn wait_for_stop(&self, timeout: std::time::Duration) -> Option<Box<dyn DebuggerStop>>;
 }
 
@@ -70,6 +85,7 @@ pub trait DebuggerController: Send + Sync {
 pub trait DebuggerStop: Send {
     fn stack(&self) -> &[super::stack::FrameSnapshot];
     fn reason(&self) -> DebugStopReason;
+    fn thread_id(&self) -> DebugThreadId;
     fn arm_step(&mut self, mode: StepMode);
 }
 

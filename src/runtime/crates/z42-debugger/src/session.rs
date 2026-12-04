@@ -1,13 +1,12 @@
 //! Per-VM breakpoint configuration and stop delivery.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread::ThreadId;
 use std::time::Duration;
 use z42::components::bridge::{
-    install_debugger_backend, DebugStopReason, DebugThread, DebuggerBackend, DebuggerController,
-    DebuggerStop, StepMode, VmContext,
+    install_debugger_backend, DebugStopReason, DebugThread, DebugThreadId, DebuggerBackend,
+    DebuggerController, DebuggerStop, StepMode, VmContext,
 };
 use z42::exec::stack::FrameSnapshot;
 use z42_zpkg::debug::LineEntry;
@@ -31,6 +30,10 @@ impl DebuggerStop for Stop {
 
     fn reason(&self) -> DebugStopReason {
         self.pending.reason
+    }
+
+    fn thread_id(&self) -> DebugThreadId {
+        self.pending.thread.id
     }
 
     fn arm_step(&mut self, mode: StepMode) {
@@ -67,6 +70,27 @@ impl DebuggerController for Controller {
         self.0.pause_requested.store(true, Ordering::Release);
     }
 
+    fn threads(&self) -> Vec<DebugThreadId> {
+        self.0
+            .state
+            .lock()
+            .unwrap()
+            .threads
+            .iter()
+            .copied()
+            .collect()
+    }
+
+    fn request_thread_pause(&self, thread: DebugThreadId) -> bool {
+        let mut state = self.0.state.lock().unwrap();
+        if !state.threads.contains(&thread) {
+            return false;
+        }
+        state.thread_pauses.insert(thread);
+        self.0.thread_pause_requested.store(true, Ordering::Release);
+        true
+    }
+
     /// Replace the breakpoints for one symbol file. An empty set clears it.
     fn set_breakpoints(&self, file: String, lines: Vec<u32>) {
         let lines: BTreeSet<_> = lines.into_iter().filter(|&line| line != 0).collect();
@@ -98,7 +122,12 @@ impl Drop for Controller {
         let mut state = self.0.state.lock().unwrap();
         self.0.enabled.store(false, Ordering::Release);
         self.0.pause_requested.store(false, Ordering::Release);
+        self.0
+            .thread_pause_requested
+            .store(false, Ordering::Release);
         state.breakpoints.clear();
+        state.threads.clear();
+        state.thread_pauses.clear();
         state.steps.clear();
         state.pending.clear();
         state.paused.clear();
@@ -110,6 +139,7 @@ impl Drop for Controller {
 struct Session {
     enabled: AtomicBool,
     pause_requested: AtomicBool,
+    thread_pause_requested: AtomicBool,
     state: Mutex<State>,
     changed: Condvar,
 }
@@ -118,7 +148,9 @@ struct Session {
 struct State {
     opened: bool,
     breakpoints: BTreeMap<String, BTreeSet<u32>>,
-    steps: HashMap<ThreadId, StepPlan>,
+    threads: BTreeSet<DebugThreadId>,
+    thread_pauses: BTreeSet<DebugThreadId>,
+    steps: BTreeMap<DebugThreadId, StepPlan>,
     pending: VecDeque<PendingStop>,
     paused: BTreeSet<u64>,
     next_stop: u64,
@@ -140,6 +172,20 @@ impl StepPlan {
 }
 
 struct Backend(Arc<Session>);
+
+impl Backend {
+    fn take_thread_pause(&self, thread: DebugThreadId) -> bool {
+        if !self.0.thread_pause_requested.load(Ordering::Acquire) {
+            return false;
+        }
+        let mut state = self.0.state.lock().unwrap();
+        let requested = state.thread_pauses.remove(&thread);
+        self.0
+            .thread_pause_requested
+            .store(!state.thread_pauses.is_empty(), Ordering::Release);
+        requested
+    }
+}
 
 impl DebuggerBackend for Backend {
     fn open_session(&self) -> Option<Box<dyn DebuggerController>> {
@@ -163,8 +209,9 @@ impl DebuggerBackend for Backend {
         block: u32,
         instruction: u32,
     ) -> Option<DebugStopReason> {
-        if self.0.pause_requested.load(Ordering::Acquire)
-            && self.0.pause_requested.swap(false, Ordering::AcqRel)
+        if self.take_thread_pause(thread.id)
+            || (self.0.pause_requested.load(Ordering::Acquire)
+                && self.0.pause_requested.swap(false, Ordering::AcqRel))
         {
             return Some(DebugStopReason::Pause);
         }
@@ -218,8 +265,21 @@ impl DebuggerBackend for Backend {
         );
     }
 
-    fn execution_finished(&self, thread: ThreadId) {
-        self.0.state.lock().unwrap().steps.remove(&thread);
+    fn execution_started(&self, thread: DebugThreadId) {
+        let mut state = self.0.state.lock().unwrap();
+        if self.is_enabled() {
+            state.threads.insert(thread);
+        }
+    }
+
+    fn execution_finished(&self, thread: DebugThreadId) {
+        let mut state = self.0.state.lock().unwrap();
+        state.steps.remove(&thread);
+        state.threads.remove(&thread);
+        state.thread_pauses.remove(&thread);
+        self.0
+            .thread_pause_requested
+            .store(!state.thread_pauses.is_empty(), Ordering::Release);
     }
 }
 
