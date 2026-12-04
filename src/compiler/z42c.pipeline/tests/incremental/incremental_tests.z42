@@ -110,6 +110,23 @@ void test_probe_missing_entry_seed() {
 }
 
 [Test]
+void test_parallel_probe_retains_previous_metadata_for_changed_file() {
+    string proj = _setupProj("fp-parallel");
+    File.Delete(CacheStore.MetaPath(Path.Join(proj, "cache"), "b.z42"));
+    ParallelConfig.SetJobs(2);
+    try {
+        IncrFilePlan plan = _probe(proj, _src() + "// touch\n", _src2());
+        Assert.Equal(2, plan.FreshCount);
+        Assert.True(plan.Fresh[0] && plan.Fresh[1]);
+        Assert.True(plan.Metas[0] == null && plan.Metas[1] == null);
+        Assert.Equal(_surf("a.z42:Add"), plan.Prev[0].NsHashes[0]);
+        Assert.True(plan.Prev[1] == null);
+    } finally {
+        ParallelConfig.SetJobs(1);
+    }
+}
+
+[Test]
 void test_probe_srclist_mismatch_full() {
     string proj = _setupProj("fp-list");
     string[] rels = new string[1];
