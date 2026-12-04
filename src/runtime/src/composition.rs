@@ -156,11 +156,19 @@ fn native_candidates(name: &str, policy: &crate::loader::NativeLoading) -> Vec<s
 #[path = "composition_tests.rs"]
 mod tests;
 
-/// Install the process crash reporter using the configured crash directory.
+fn configured_crash_dir() -> Option<&'static std::path::Path> {
+    crate::config::runtime_config().crash_dir.as_deref()
+}
+
+/// Install the process fatal-signal reporter using the configured crash directory.
 pub fn install_crash_report() {
-    crate::diagnostics::install_crash_report(|| {
-        crate::config::runtime_config().crash_dir.as_deref()
-    });
+    crate::diagnostics::install_crash_report(configured_crash_dir);
+}
+
+#[cfg(feature = "cli")]
+pub(crate) fn install_cli_crash_reports() {
+    crate::diagnostics::install_panic_report(configured_crash_dir());
+    install_crash_report();
 }
 
 pub(crate) fn resolve_package_search(
