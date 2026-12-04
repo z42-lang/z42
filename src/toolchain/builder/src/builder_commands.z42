@@ -20,23 +20,17 @@ using Z42.Project;
 // 命令给出的工程清单：给了就用（须存在；给目录则看该目录）；没给就从当前目录向上找
 // （ManifestLocator，与 z42 run / z42c build 同一规则）。失败打印原因并返回 ""。
 // 落到 workspace 清单 → `default_members` 恰选中的那一个成员（逐成员跑的动词在此之前已被
-// `_wsTarget` 分流走，到这里的只有单工程动词）。
+// `_wsDispatch` 分流走，到这里的只有单工程动词）。
 string _locateManifest(string verb, string given) {
-    if (given.Length > 0 && !Directory.Exists(given)) {
-        if (given.EndsWith("z42.workspace.toml") && File.Exists(given)) { return _singleMember(verb, given); }
-        if (File.Exists(given)) { return given; }
-        ConsoleError.WriteLine("z42 " + verb + ": manifest not found: " + given);
-        return "";
-    }
-    string start = given.Length > 0 ? given : ".";
-    ManifestLocation loc = given.Length > 0 ? ManifestLocator.FindIn(given) : ManifestLocator.FindUp(".");
+    ManifestLocation loc = ManifestLocator.FromArgument(given);
     if (loc.Kind == ManifestLocateKind.Project) { return loc.ManifestPath; }
     if (loc.Kind == ManifestLocateKind.Workspace) { return _singleMember(verb, loc.ManifestPath); }
-    ConsoleError.WriteLine(ManifestLocator.ErrorText(loc, start));
+    ConsoleError.WriteLine(ManifestLocator.ArgumentError(loc, given));
     return "";
 }
 
 string _singleMember(string verb, string wsToml) {
+    WorkspaceLayout.SelectWorkspace(wsToml);
     try { return WorkspacePlan.SingleDefault(wsToml); }
     catch (Exception e) { ConsoleError.WriteLine("z42 " + verb + ": " + e.Message); return ""; }
 }

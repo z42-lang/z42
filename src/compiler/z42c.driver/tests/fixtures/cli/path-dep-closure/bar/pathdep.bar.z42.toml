@@ -8,4 +8,4 @@ pack    = true
 include = ["*.z42"]
 
 [dependencies]
-"pathdep.foo" = { path = "../foo" }
+"pathdep.foo" = { path = "../foo/pathdep.foo.z42.toml" }

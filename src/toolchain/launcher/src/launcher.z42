@@ -182,7 +182,7 @@ void _cmdRun(string[] rest) {
     }
     // 源码工程（目录 / 清单 / 未给目标）：先构建，再运行产物。
     else if (app.Length == 0 || _isSourceProject(app)) {
-        string manifest = _resolveRunManifest(app);
+        string manifest = _resolveSingleManifest("run", app);
         if (manifest.Length == 0) { Environment.Exit(2); return; }
         string binArg = binOpt;
         if (binArg == null) { binArg = ""; }
@@ -230,7 +230,7 @@ void _cmdRun(string[] rest) {
 // 单文件（`.z42`）走 `_synthSingleFileManifest`，不经过这里。
 bool _isSourceProject(string app) {
     if (app.EndsWith(".zpkg") || app.EndsWith(".zbc")) { return false; }
-    if (app.EndsWith("z42.toml")) { return true; }
+    if (app.EndsWith(".toml")) { return true; }
     return Directory.Exists(app);
 }
 
@@ -307,21 +307,6 @@ string _synthSingleFileManifest(string srcPath) {
     return manifest;
 }
 
-// 目标 → 工程清单路径。未给目标：从当前目录向上找；给了目录：只看该目录。
-// 失败时打印原因并返回 ""。
-string _resolveRunManifest(string app) {
-    if (app.EndsWith("z42.toml")) {
-        if (File.Exists(app)) { return app; }
-        ConsoleError.WriteLine("z42 run: manifest not found: " + app);
-        return "";
-    }
-    string start = app.Length > 0 ? app : ".";
-    ManifestLocation loc = app.Length > 0 ? ManifestLocator.FindIn(app) : ManifestLocator.FindUp(start);
-    if (loc.Kind == ManifestLocateKind.Project) { return loc.ManifestPath; }
-    if (loc.Kind == ManifestLocateKind.Workspace) { return _singleDefaultMember("run", loc.ManifestPath); }
-    ConsoleError.WriteLine(ManifestLocator.ErrorText(loc, start));
-    return "";
-}
 
 // 构建工程（z42c build --quiet：只留诊断，进度行不混进程序输出），再定位要运行的 zpkg：
 //   - 无 [[exe]]        → <dist>/<project.name>.zpkg

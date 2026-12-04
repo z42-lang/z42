@@ -26,12 +26,16 @@ internal sealed class MethodNavigation : IMethodCallSink {
         return Path.Normalize(Path.Join(Environment.GetCurrentDirectory(), path));
     }
 
-    private static string[] Files(string path) {
-        var loc = ManifestLocator.FindUp(Path.GetDirectoryName(path));
+    private static string[] Files(string path, string manifest) {
+        var loc = manifest.Length == 0 ? ManifestLocator.FindUp(Path.GetDirectoryName(path))
+                                       : ManifestLocator.FromArgument(MethodNavigation.Absolute(manifest));
         if (loc.Kind == ManifestLocateKind.Ambiguous) {
             throw new Exception(ManifestLocator.ErrorText(loc, Path.GetDirectoryName(path)));
         }
-        if (loc.Kind != ManifestLocateKind.Project) { return new string[]{path}; }
+        if (loc.Kind != ManifestLocateKind.Project) {
+            if (manifest.Length > 0) { throw new Exception("expected a project manifest: " + manifest); }
+            return new string[]{path};
+        }
         var pm = ManifestLoader.Load(loc.ManifestPath);
         string[] excludes = pm.EffectiveSourceExcludes();
         return SourceDiscovery.DiscoverWithExclude(Path.GetDirectoryName(loc.ManifestPath),
@@ -64,8 +68,8 @@ internal sealed class MethodNavigation : IMethodCallSink {
     }
 
     public JsonValue Query(string path, int line, int character, bool references, bool includeDeclaration,
-                           Dictionary<string, string> overlays) {
-        string[] files = MethodNavigation.Files(path);
+                           Dictionary<string, string> overlays, string manifest) {
+        string[] files = MethodNavigation.Files(path, manifest);
         var units = new CompilationUnit[files.Length];
         int selected = -1;
         for (int i = 0; i < files.Length; i++) {

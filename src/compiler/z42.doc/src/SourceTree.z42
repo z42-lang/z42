@@ -3,6 +3,7 @@
 namespace Z42.Doc;
 
 using Std.IO;
+using Z42.Project;
 
 public sealed class SourceFile {
     public string Abs;   // 绝对路径
@@ -27,13 +28,9 @@ public sealed class SourceTree {
             if (up == d || up.Length == 0) { break; }
             d = up;
         }
-        d = start;
-        while (d.Length > 0) {
-            if (SourceTree._manifestIn(d).Length > 0 || File.Exists(Path.Join(d, "z42.workspace.toml"))) { return d; }
-            string up = Path.GetDirectoryName(d);
-            if (up == d || up.Length == 0) { break; }
-            d = up;
-        }
+        ManifestLocation loc = ManifestLocator.FindUp(start);
+        if (loc.IsFound()) { return Path.GetDirectoryName(loc.ManifestPath); }
+        if (loc.Candidates.Length > 0) { return Path.GetDirectoryName(loc.Candidates[0]); }
         return start;
     }
 
@@ -71,40 +68,10 @@ public sealed class SourceTree {
 
     // 目录里有工程清单就换成它的包名，否则沿用上层的。
     private static string _pkgOf(string dir, string inherited) {
-        string m = SourceTree._manifestIn(dir);
-        if (m.Length == 0) { return inherited; }
-        if (m != "z42.toml") { return m.Substring(0, m.Length - ".z42.toml".Length); }
-        return SourceTree._projectName(Path.Join(dir, m), inherited);
-    }
-
-    // `<name>.z42.toml` 或 `z42.toml`（工作区清单不算）；没有返回 ""。只认文件：目录也可能叫这个名字
-    // （stdlib 的 TOML 包目录就叫 `z42.toml`）。
-    private static string _manifestIn(string dir) {
-        if (SourceTree._isFile(Path.Join(dir, "z42.toml"))) { return "z42.toml"; }
-        string[] ms = Path.Glob(dir, "*.z42.toml");   // 已排序
-        int i = 0;
-        while (i < ms.Length) { if (SourceTree._isFile(ms[i])) { return Path.GetFileName(ms[i]); } i = i + 1; }
+        ManifestLocation loc = ManifestLocator.FindIn(dir);
+        if (loc.Kind == ManifestLocateKind.NotFound) { return inherited; }
+        if (loc.Kind == ManifestLocateKind.Project) { return ManifestLoader.Load(loc.ManifestPath).Project.Name; }
         return "";
-    }
-
-    private static bool _isFile(string p) { return File.Exists(p) && !Directory.Exists(p); }
-
-    // `z42.toml` 里 `[project]` 段的 `name = "…"`；取不到沿用上层包名。
-    private static string _projectName(string manifest, string fallback) {
-        string[] lines = File.ReadAllText(manifest).Split("\n");
-        bool inProject = false;
-        int i = 0;
-        while (i < lines.Length) {
-            string t = lines[i].Trim();
-            if (t.StartsWith("[")) { inProject = t == "[project]"; }
-            else if (inProject && t.StartsWith("name")) {
-                int q1 = t.IndexOf("\"");
-                int q2 = t.LastIndexOf("\"");
-                if (q1 >= 0 && q2 > q1) { return t.Substring(q1 + 1, q2 - q1 - 1); }
-            }
-            i = i + 1;
-        }
-        return fallback;
     }
 
     private void _add(SourceFile f) {

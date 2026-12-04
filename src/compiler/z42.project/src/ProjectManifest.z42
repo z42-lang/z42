@@ -156,6 +156,7 @@ public sealed class ProjectManifest {
     // path 条目若指向工程目录内的一个目录 → 规范化后的相对目录（去掉 `./` 前缀与尾 `/`）；否则 ""。
     private static string _inProjectDir(string path) {
         string d = path.Replace("\\", "/");
+        if (d.EndsWith(".toml")) { d = Path.GetDirectoryName(d); }
         while (d.StartsWith("./")) { d = d.Substring(2); }
         while (d.EndsWith("/")) { d = d.Substring(0, d.Length - 1); }
         if (d.Length == 0 || d == "." || d.StartsWith("/") || d.StartsWith("..") || d.EndsWith(".zpkg")) { return ""; }

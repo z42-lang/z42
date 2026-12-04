@@ -1,0 +1,6 @@
+[project]
+name = "standalone.lib"
+kind = "lib"
+
+[sources]
+include = ["member/src/*.z42"]

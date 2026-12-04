@@ -186,6 +186,7 @@ bool _buildTargetsWorkspace(string[] argv) {
     string target = "";
     for (int i = 1; i < argv.Length; i++) {
         string a = argv[i];
+        if (a == "-h" || a == "--help") { return false; }
         if (a == "--workspace") { return true; }
         if (a == "--output-dir" || a == "--opt" || a == "--no-opt" || a == "--internal-of"
             || a == "--jobs" || a == "--package-jobs" || a == "--rid") { i++; continue; }

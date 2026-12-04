@@ -145,7 +145,7 @@ interface dispatch、`using` 的跨包 namespace 解析、同名 namespace 冲�
 ```
 
 默认库枚举包含 stdlib 与编译器域；采用独立 `tests/<unit>/` 工程的编译器包由 `test compiler` 跑，不重复进入 `test stdlib`。
-清单选择复用 `ManifestLocator`：支持标准 `z42.toml` 与唯一命名清单，标准名优先，命名清单歧义报错。
+清单选择复用 `ManifestLocator`：同一层有多份候选时列出路径，唯一候选按顶层表判断类型。
 编译后按工程的 `BuildLayout` 与 `project.name` 执行主 zpkg，不扫描执行目录里的旧包或依赖包。
 这项测试归属规则不用于 benchmark：`bench stdlib` 仍发现这些包的 `benches/`，并按基准 unit 数估算分片负载。
 

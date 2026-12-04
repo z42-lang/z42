@@ -15,16 +15,32 @@ using Std.Toml;
 
 public static class ManifestLoader {
 
+    /// 通过解析后的顶层 TOML 表判定清单类型。
+    public static int KindOf(string path) {
+        try {
+            var root = TomlValue.Parse(File.ReadAllText(path));
+            TomlValue section = null;
+            bool hasProject = root.TryGet("project", ref section);
+            bool hasWorkspace = root.TryGet("workspace", ref section);
+            if (hasProject == hasWorkspace) { throw new TomlException("expected exactly one of [project] or [workspace]"); }
+            string key = hasProject ? "project" : "workspace";
+            if (!root.Get(key).IsTable()) { throw new TomlException("expected [" + key + "] to be a table"); }
+            return hasProject ? ManifestLocateKind.Project : ManifestLocateKind.Workspace;
+        } catch (TomlException e) { throw ManifestLoader._atPath(path, e); }
+    }
+
+    private static TomlException _atPath(string path, TomlException e) {
+        string at = e.Line > 0 ? ":" + e.Line.ToString() + ":" + e.Column.ToString() : "";
+        return new TomlException(path + at + ": " + e.Message, e.Line, e.Column);
+    }
+
     /// 从文件路径加载单项目清单。
     /// 清单写错（TOML 语法 / 值类型）抛 `TomlException`，消息前缀 `<路径>[:行:列]: `——各 CLI 入口接住后
     /// 原样打印一行，用户不必再从未捕获异常的栈里猜是哪个文件。
     public static ProjectManifest Load(string tomlPath) {
         string text = File.ReadAllText(tomlPath);
         try { return ManifestLoader.ParseText(text); }
-        catch (TomlException e) {
-            string at = e.Line > 0 ? ":" + e.Line.ToString() + ":" + e.Column.ToString() : "";
-            throw new TomlException(tomlPath + at + ": " + e.Message, e.Line, e.Column);
-        }
+        catch (TomlException e) { throw ManifestLoader._atPath(tomlPath, e); }
     }
 
     /// 从 TOML 文本解析单项目清单（fs-free —— REPL / playground 可复用）。
@@ -199,10 +215,7 @@ public static class ManifestLoader {
     public static WorkspaceManifest LoadWorkspace(string tomlPath) {
         string text = File.ReadAllText(tomlPath);
         try { return ManifestLoader.ParseWorkspaceText(text); }
-        catch (TomlException e) {
-            string at = e.Line > 0 ? ":" + e.Line.ToString() + ":" + e.Column.ToString() : "";
-            throw new TomlException(tomlPath + at + ": " + e.Message, e.Line, e.Column);
-        }
+        catch (TomlException e) { throw ManifestLoader._atPath(tomlPath, e); }
     }
 
     /// 从 TOML 文本解析 workspace 清单（`[workspace]`）。

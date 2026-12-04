@@ -32,7 +32,7 @@ void test_finds_project_in_ancestor() {
 [Skip(platform: "wasm", reason: "wasm 沙箱没有真实文件系统")]
 void test_nearest_wins_over_workspace() {
     string root = Directory.CreateTempDir("z42-locate");
-    _touch(root, "z42.workspace.toml");
+    File.WriteAllText(Path.Join(root, "z42.toml"), "# [project] is a comment\n[workspace]\n");
     string member = _mkdir(root, "app");
     _touch(member, "z42.toml");
     ManifestLocation loc = ManifestLocator.FindUp(_mkdir(root, "app/src"));
@@ -43,10 +43,10 @@ void test_nearest_wins_over_workspace() {
     Assert.True(atRoot.Kind == ManifestLocateKind.Workspace);
 }
 
-// z42.toml 优先于同层的 <name>.z42.toml；单个 <name>.z42.toml 也算工程。
+// 唯一候选按内容识别；同目录的多份清单须按路径消歧。
 [Test]
 [Skip(platform: "wasm", reason: "wasm 沙箱没有真实文件系统")]
-void test_bare_manifest_preferred_and_named_accepted() {
+void test_manifest_names_have_equal_priority() {
     string root = Directory.CreateTempDir("z42-locate");
     _touch(root, "app.z42.toml");
     ManifestLocation named = ManifestLocator.FindIn(root);
@@ -55,7 +55,13 @@ void test_bare_manifest_preferred_and_named_accepted() {
 
     _touch(root, "z42.toml");
     ManifestLocation bare = ManifestLocator.FindIn(root);
-    Assert.Equal(Path.Join(root, "z42.toml"), bare.ManifestPath);
+    Assert.True(bare.Kind == ManifestLocateKind.Ambiguous);
+    Assert.Equal(2, bare.Candidates.Length);
+    Assert.Equal(Path.Join(root, "app.z42.toml"), bare.Candidates[0]);
+    Assert.Equal(Path.Join(root, "z42.toml"), bare.Candidates[1]);
+    _touch(root, "z42.workspace.toml");
+    Assert.True(ManifestLocator.FromArgument(Path.Join(root, "z42.workspace.toml")).Kind == ManifestLocateKind.Project);
+    Assert.Equal(3, ManifestLocator.FindUp(root).Candidates.Length);
 }
 
 // 同层多个 <name>.z42.toml：歧义，候选按字典序列出，不猜。

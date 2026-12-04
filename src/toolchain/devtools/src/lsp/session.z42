@@ -85,8 +85,14 @@ internal sealed class LspSession {
             LspSession.Error(id, -32602, "Invalid navigation parameters");
             return;
         }
+        JsonValue manifest = null;
+        if (args.TryGet("z42Manifest", ref manifest) && !manifest.IsString()) {
+            LspSession.Error(id, -32602, "z42Manifest must be a project manifest path");
+            return;
+        }
         try {
-            var hits = this._documents.Navigate(uri.AsString(), (int)line.AsLong(), (int)col.AsLong(), refs, refs && decl.AsBool());
+            var hits = this._documents.Navigate(uri.AsString(), (int)line.AsLong(), (int)col.AsLong(), refs, refs && decl.AsBool(),
+                                                manifest == null ? "" : manifest.AsString());
             LspSession.Reply(id, "result", hits);
         } catch (Exception e) { LspSession.Error(id, -32603, e.Message); }
     }

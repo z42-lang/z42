@@ -49,3 +49,19 @@ exit = 0
 absent = ["hello/dist", "hello/artifacts"]
 stdout_contains = ["removed ./dist", "removed ./artifacts"]
 stdout_not_contains = ["{case}", "/./"]
+
+[[step]]
+tool = "copy"
+from = "hello/z42.toml"
+to = "hello/alternative.z42.toml"
+
+[[step]]
+cwd = "hello/src"
+args = ["run"]
+exit = 2
+stderr_contains = ["multiple manifests found", "../alternative.z42.toml", "../z42.toml"]
+
+[[step]]
+args = ["run", "hello/alternative.z42.toml"]
+exit = 0
+stdout_equals = "Hello, World!"

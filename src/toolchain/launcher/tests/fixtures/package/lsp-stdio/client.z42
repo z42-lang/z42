@@ -70,10 +70,11 @@ JsonValue CliLocations(string exe, string method, string path, int line, int col
     return JsonValue.Parse(result.Stdout);
 }
 
-JsonValue LspLocations(ProcessHandle proc, Stream output, string method, string uri, int line, int col, bool decl) {
+JsonValue LspLocations(ProcessHandle proc, Stream output, string method, string uri, int line, int col, bool decl, string manifest = "") {
     string param = "{\"textDocument\":{\"uri\":" + JsonValue.Stringify(JsonValue.OfString(uri)) + "},"
         + "\"position\":{\"line\":" + line.ToString() + ",\"character\":" + col.ToString() + "}";
     if (method == "references") { param += ",\"context\":{\"includeDeclaration\":" + (decl ? "true" : "false") + "}"; }
+    if (manifest.Length > 0) { param += ",\"z42Manifest\":" + JsonValue.Stringify(JsonValue.OfString(manifest)); }
     proc.WriteStdinString(Frame("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"textDocument/" + method + "\",\"params\":" + param + "}}"));
     var reply = ReadReply(output);
     if (!reply.ContainsKey("result")) { throw new Exception("navigation reply: " + JsonValue.Stringify(reply)); }
@@ -180,6 +181,25 @@ void CheckNavigation(ProcessHandle proc, Stream output, string exe, string root)
     Published(output, callerUri, 0);
     if (LspLocations(proc, output, "references", calleeUri, 1, 23, false).Length() != 3) { throw new Exception("close lost disk contents"); }
     CheckInstanceNavigation(proc, output, exe, src);
+    CheckManifestSelection(proc, output, exe, root, caller, callerUri, definition);
+}
+
+void CheckManifestSelection(ProcessHandle proc, Stream output, string exe, string root, string caller, string uri, JsonValue expected) {
+    string project = Path.Join(root, "z42.toml");
+    string workspace = Path.Join(root, "other.z42.toml");
+    File.WriteAllText(workspace, "[workspace]\nmembers=[]\n");
+    var query = new Process(exe).Arg("query").Arg("definition").Arg(caller).Arg("--line").Arg("0").Arg("--character").Arg("38");
+    var ambiguous = query.Run();
+    if (ambiguous.ExitCode == 0 || !ambiguous.Stderr.Contains(project) || !ambiguous.Stderr.Contains(workspace)) {
+        throw new Exception("expected both manifest paths: " + ambiguous.Stderr);
+    }
+    var selected = query.Arg("--manifest").Arg(project).Run();
+    if (selected.ExitCode != 0 || JsonValue.Stringify(JsonValue.Parse(selected.Stdout)) != JsonValue.Stringify(expected)) {
+        throw new Exception("explicit project navigation: " + selected.Stderr);
+    }
+    if (JsonValue.Stringify(LspLocations(proc, output, "definition", uri, 0, 38, false, project)) != JsonValue.Stringify(expected)) {
+        throw new Exception("LSP did not use the selected manifest");
+    }
 }
 
 void Exchange(ProcessHandle proc, string source, JsonValue expected, string exe) {

@@ -83,19 +83,9 @@ int _cmdBuild(string[] argv) {
 }
 
 string _resolveBuildManifest(string target, ref bool workspace) {
-    if (workspace && target.Length == 0) {
-        string cwd = Environment.GetCurrentDirectory();
-        string ws = _findWorkspaceToml(cwd);
-        if (ws.Length == 0) { ConsoleError.WriteLine("z42c build --workspace: no z42.workspace.toml from CWD upward (" + cwd + ")"); }
-        return ws;
-    }
     ManifestLocation loc = ManifestLocator.FromArgument(target);
     if (!loc.IsFound()) {
-        if (target.Length > 0 && !Directory.Exists(target)) {
-            ConsoleError.WriteLine("z42c build: target not found: " + target);
-        } else {
-            ConsoleError.WriteLine(ManifestLocator.ErrorText(loc, target.Length == 0 ? "." : target, target.Length == 0));
-        }
+        ConsoleError.WriteLine(ManifestLocator.ArgumentError(loc, target));
         return "";
     }
     if (loc.Kind == ManifestLocateKind.Workspace) { workspace = true; return loc.ManifestPath; }

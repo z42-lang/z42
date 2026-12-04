@@ -36,7 +36,7 @@ z42c 还有一组 `--dump-*` 编译阶段转储开关，面向改编译器本身
 ## `z42c build [<目标>] [options]`
 
 编译工程并将 `.zpkg` 写入分发目录。debug 默认使用 indexed 布局，release 默认使用 packed 布局。目标可以是目录或清单文件。省略目标时按[工程定位](cli-z42.md#工程定位)规则从当前目录向上找。显式指定目录时只在该目录查找清单。
-`z42c build path/to/workspace` 和 `z42c build path/to/workspace/z42.workspace.toml` 构建指定的工作区。`z42c build --workspace path/to/member` 从指定成员确定所属工作区。z42c 的工作区构建恒编**全部**成员、
+`z42c build path/to/workspace` 和 `z42c build path/to/workspace/suite.z42.toml` 构建指定的工作区。`z42c build --workspace path/to/member` 从指定成员确定所属工作区。z42c 的工作区构建恒编**全部**成员、
 不看 `default_members`——按 `default_members` 选成员是编排器 z42b 的事（`z42 build` 在工作区上就走 z42b，
 见 [`z42` · 工作区](cli-z42.md#工作区)）。
 
@@ -172,7 +172,7 @@ z42b 编译为 `z42.builder.zpkg`，用户通过 launcher 到达它的命令：
 
 | 段 / 键 | 效果 |
 |---|---|
-| `[project] version` / `entry` | 写进产物（exe 按 `entry` 找入口，不再只认 `Main`） |
+| `[project].version` | 版本写入产物。可执行目标从其源码中识别 `Main` 入口。 |
 | `[optimize]` | 与 `z42c build` 同口径；未知优化名是用法错误 |
 | `[syntax]` | 关掉的特性在源码里出现即报 **E0301** |
 | `[lints]` / `[plugins]` | analyzer 照常加载运行、严重度按 `[lints]` 调整 |
@@ -208,9 +208,12 @@ printf 'class Broken {' | z42d query diagnostics --stdin draft.z42
 ```sh
 z42d query definition src/Caller.z42 --line 0 --character 27
 z42d query references src/Caller.z42 --line 0 --character 27 --include-declaration
+z42d query references src/Caller.z42 --line 0 --character 27 --manifest app.z42.toml
 ```
 
 stdout 返回 JSON 数组，每项含本地文件的 `uri` 与标识符的 `range`。查询从调用或声明出发，按编译器选中的重载匹配。引用默认只包含调用点，按文件路径和源码位置排序。未命中返回 `[]`。添加 `--stdin` 可用完整的 UTF-8 文本覆盖被查询文件的磁盘内容。
+
+多份候选会随查询错误列出。`--manifest` 可直接选择工程清单。编辑器的 LSP 客户端可在定义或引用请求的 `params.z42Manifest` 传工程清单的绝对路径。VS Code 可按工作区文件夹设置 `z42.projectManifest`。
 
 查询读取最近工程清单选中的源码，工程外的独立文件按单文件分析。对于类和结构体的实例方法，查询按接收者的编译期类型定位。例如，子类继承的方法指向基类声明，子类重写的方法有独立的引用列表。接口派发、外部依赖和局部变量的导航尚待支持。
 

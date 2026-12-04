@@ -53,7 +53,7 @@ public static class PluginEntry {
             return new PluginEntryResolution("", "[plugins] `" + aname + "` 的源码 path 形态已删除——改写为"
                 + " { include = [\"<相对本清单目录的源文件>\"] }（对齐 [tests]，可加 exclude），行为不变。");
         }
-        ManifestLocation aloc = ManifestLocator.FindIn(adir);
+        ManifestLocation aloc = ManifestLocator.FromArgument(adir);
         if (aloc.Kind == ManifestLocateKind.Project) { return new PluginEntryResolution(aloc.ManifestPath, ""); }
         if (aloc.Kind == ManifestLocateKind.NotFound && Directory.Exists(adir)) {
             return new PluginEntryResolution("", "[plugins] `" + aname + "` 的源码 path 形态已删除——改写为"
@@ -61,7 +61,7 @@ public static class PluginEntry {
         }
         return new PluginEntryResolution("", "[plugins] `" + aname + "` 的 path 指向 " + adir
             + "，那里没有单个工程清单"
-            + (aloc.Kind == ManifestLocateKind.Ambiguous ? "（同层有多份 *.z42.toml）"
+            + (aloc.Kind == ManifestLocateKind.Ambiguous ? "（请指定清单路径：" + String.Join(", ", aloc.Candidates) + "）"
                : (aloc.Kind == ManifestLocateKind.Workspace ? "（那是一个 workspace）" : "（目录不存在）")) + "。");
     }
 }

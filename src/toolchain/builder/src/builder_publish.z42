@@ -461,11 +461,8 @@ string _pubResolveDepToml(string parentTomlPath, TomlValue parentToml, string de
     if (path.Length > 0) {
         string base = Path.GetDirectoryName(parentTomlPath);
         if (base.Length == 0) { base = "."; }
-        // 判据委托 `ManifestLocator.FindIn`（同 `PathDepPlan._resolveDepToml` /
-        // `BuildPaths._handlerFromPath`）。此前这里硬编码 `<depName>.z42.toml` —— 三处判据里
-        // **最严的一份**：既漏掉裸 `z42.toml`（`z42 new` 写的就是它），也要求文件名等于依赖名。
-        // 而失败是 `return ""` + 调用方静默 skip ⇒ 该带的 native 依赖没带上，且零提示。
-        ManifestLocation dloc = ManifestLocator.FindIn(Path.Join(base, path));
+        if (path.EndsWith(".zpkg") || path.EndsWith(".ZPKG")) { return ""; }
+        ManifestLocation dloc = ManifestLocator.FromArgument(Path.Join(base, path));
         if (dloc.Kind == ManifestLocateKind.Project) { return dloc.ManifestPath; }
         return "";   // declared path but no single project manifest there → conservative skip
     }

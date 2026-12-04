@@ -11,31 +11,50 @@
 namespace Z42.Project;
 
 using Std.IO;
+using Std.Collections;
+using Std.Toml;
 
 public static class WorkspaceLayout {
 
+    // 工作区命令可能启动成员编译子进程。成员的产物与依赖解析都须沿用调用方选中的工作区。
+    public static void SelectWorkspace(string path) {
+        Environment.SetEnvironmentVariable("Z42_BUILD_WORKSPACE_MANIFEST", WorkspaceLayout._absNorm(path));
+    }
+
     /// `memberDir`（清单所在目录）所属的 workspace 清单路径；不是任何 workspace 的成员 → ""。
     ///
-    /// 只看**最近**的一个 `z42.workspace.toml`（向上逐级找）：最近的那个不收它，就不算成员 —— 不越过它
+    /// 只看最近的工作区（从父目录向上查找含 [workspace] 的清单）：最近的工作区不收它，就不算成员，不越过它
     /// 去找更外层的（嵌套 workspace 不支持，`WorkspacePlan.DiscoverMembers` 同样跳过嵌套）。
     /// 成员判定：成员目录相对 workspace 根的路径命中 `members`（缺省 `["*"]`）之一、且不命中 `exclude`。
     /// 与 `DiscoverMembers` 的展开结果一致（那边逐段展开目录，这边拿同一组模式匹配单个路径）。
     public static string FindWorkspaceFor(string memberDir) {
         string abs = WorkspaceLayout._absNorm(memberDir);
-        string dir = abs;
-        while (true) {
-            string cand = Path.Join(dir, "z42.workspace.toml");
-            if (File.Exists(cand)) {
-                if (dir == abs) { return ""; }   // 清单与 workspace 同目录：workspace 根本身不是成员
-                string rel = WorkspaceLayout._rel(dir, abs);
-                if (rel.Length == 0) { return ""; }
-                WorkspaceManifest ws = ManifestLoader.LoadWorkspace(cand);
-                return WorkspaceLayout.IsMember(ws, rel) ? cand : "";
+        string selected = Environment.GetEnvironmentVariable("Z42_BUILD_WORKSPACE_MANIFEST", "");
+        string dir = Path.GetDirectoryName(abs);
+        while (dir.Length > 0 && dir != abs) {
+            string rel = WorkspaceLayout._rel(dir, abs);
+            if (selected.Length > 0 && dir == Path.GetDirectoryName(selected)) {
+                return WorkspaceLayout.IsMember(ManifestLoader.LoadWorkspace(selected), rel) ? selected : "";
             }
+            var owners = new List<string>();
+            bool foundWorkspace = false;
+            foreach (string path in ManifestLocator.CandidatesIn(dir)) {
+                // 显式构建的子工程不因上层无关工程清单写错而失败。
+                try { if (ManifestLoader.KindOf(path) != ManifestLocateKind.Workspace) { continue; } }
+                catch (TomlException e) { continue; }
+                foundWorkspace = true;
+                if (WorkspaceLayout.IsMember(ManifestLoader.LoadWorkspace(path), rel)) { owners.Add(path); }
+            }
+            if (owners.Count > 1) {
+                throw new TomlException("multiple workspace manifests include " + abs + "; specify one:\n  "
+                    + String.Join("\n  ", owners.ToArray()));
+            }
+            if (foundWorkspace) { return owners.Count == 1 ? owners[0] : ""; }
             string parent = Path.GetDirectoryName(dir);
             if (parent.Length == 0 || parent == dir) { return ""; }
             dir = parent;
         }
+        return "";
     }
 
     /// 相对 workspace 根的成员目录 `rel`（`/` 分隔）是否被 `members` 收录且未被 `exclude` 排除。
