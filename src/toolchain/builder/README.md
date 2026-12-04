@@ -47,13 +47,14 @@ z42 build / z42 publish / z42 test     # 经 launcher 转发到 z42b
 
 ```bash
 xtask test toolchain builder      # tests/fixtures/{manifest-targets,z42b}/ 夹具：[[test]] / [[example]] / [[bench]] target、清单段、build hook、孤儿源守卫
+z42 bench src/toolchain/builder --name package-graph
 xtask test stdlib       # z42b 作为 [Test] 运行器跑全部 stdlib 单元
 ```
 
-`benches/package-graph/z42.toml` 是独立的真实四包菱形构建基准，规范产物目录为
-`artifacts/build/toolchain/builder/<profile>/benches/package-graph/`。夹具与串行参考构建不计时；每次测量包含
-父进程及 worker 启动，full-reset 场景还包含清除夹具产物。通过 `Z42_PACKAGE_BENCH_BUILDER` 可固定被测 builder；
-未设置时从当前模块搜索目录定位。基准按串行参考核对主包及 release sidecar 哈希，不代替真实工程整体 A/B。
+`builder/z42.toml` 中的 `[[bench]]` 声明了四包菱形构建基准 `package-graph`。
+从仓库根运行 `z42 bench src/toolchain/builder --list` 可列出该目标。
+测试夹具和串行参考构建在计时前准备。每次测量包含父进程及 worker 启动，full-reset 场景还包含清除夹具产物。
+默认测量本次构建的 builder，也可以用 `Z42_PACKAGE_BENCH_BUILDER` 指定被测的 `z42.builder.zpkg`。基准按串行参考核对主包及 release sidecar 哈希，不代替真实工程整体 A/B。
 
 `tests/fixtures/` 放 harness 驱动的夹具工程，不是 `[Test]` 单元。常规 CLI 断言用
 [z42b 夹具](tests/fixtures/z42b/README.md)的 `expect.toml`，复用通用引擎；状态构造与插件顺序检查保留专用代码。约定见

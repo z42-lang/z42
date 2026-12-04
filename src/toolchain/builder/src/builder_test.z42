@@ -235,7 +235,10 @@ int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
     // 每目标独立的产物/缓存根 —— 防两个目标的 source.zbc 互相覆盖（xtask 旧路径同款隔离）。
     // 产物根默认 `<清单目录>/artifacts`，`--out-root` 覆盖（见 `_runDevTargets`）。
     string artBase = r.GetOption("out-root");
-    if (artBase.Length == 0) { artBase = Path.Join(sourceDir, "artifacts"); }
+    if (artBase.Length == 0) {
+        // BuildLayout resolves a relative output_dir against sourceDir. Anchor the default only once.
+        artBase = Path.Normalize(Path.Join(Environment.GetCurrentDirectory(), sourceDir, "artifacts"));
+    }
     string outRoot = Path.Join(artBase, kind + "-targets");
     ProjectManifest derived = _deriveTargetManifest(m, t, kind, outRoot, _parentHasSources(m, sourceDir));
 
@@ -244,7 +247,10 @@ int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
     //    所有目标共用它的产物。
     // "" 有两种含义：父包没有源（纯测试工程，正常）或建失败（已打诊断）。用 _parentHasSources
     // 区分 —— 前者继续、目标独立编译；后者才算失败。
-    string parentDist = _buildParentForTargets(m, tgt, sourceDir, reuseParent);
+    // A fresh --reuse-parent process also needs the path packages for target compilation and execution.
+    ClosurePlan closure = _buildPathDepClosure(tomlPath, m, tgt);
+    if (closure.Rc != 0) { return closure.Rc; }
+    string parentDist = _buildParentForTargets(m, tgt, sourceDir, reuseParent, closure);
     if (parentDist.Length == 0 && _parentHasSources(m, sourceDir)) { return 1; }
 
     // ② 父包身份：交给进程内编译器 ⇒ 测试可见父包 internal
@@ -440,7 +446,7 @@ string[] _sortedDir(string dir) {
 
 // 建父包本体一次（多目标共用），返回其 dist 目录；失败返 ""。
 // 返回父包 dist 目录；**父包没有任何源时返回 ""**（不是失败）—— 见下。
-string _buildParentForTargets(ProjectManifest m, Target tgt, string sourceDir, bool reuse) {
+string _buildParentForTargets(ProjectManifest m, Target tgt, string sourceDir, bool reuse, ClosurePlan closure) {
     // 纯测试工程：整个包只有 `[[test]]` 目标、没有自己的源（如 src/toolchain/builder/tests/fixtures/manifest-targets/basic）。
     // 这类工程没有「父包」可建，也就没有 internal 可暴露 —— 无条件建父包会撞
     // 「no .z42 sources under <projdir>」而整个目标跑不起来。跳过它，让目标独立编译。
@@ -453,7 +459,7 @@ string _buildParentForTargets(ProjectManifest m, Target tgt, string sourceDir, b
         if (File.Exists(Path.Join(rd.Dist, m.Project.Name + ".zpkg"))) { return rd.Dist; }
     }
     string sidecar;
-    int rc = _orchestrate(m, tgt, sourceDir, "", new string[0], 0, ref sidecar);
+    int rc = _orchestrate(m, tgt, sourceDir, "", closure.Dists, closure.Count, ref sidecar);
     if (rc != 0) {
         ConsoleError.WriteLine("z42b: failed to build parent package `" + m.Project.Name + "`");
         return "";

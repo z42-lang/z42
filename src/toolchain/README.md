@@ -20,7 +20,7 @@
 
 ## 工程目录
 
-工具链主工程在根目录用 `z42.toml` 声明包名，生产源码放在 `src/`，测试和基准按需分别放在 `tests/`、`benches/`。独立构建的子工程有自己的清单，例如 `interactive/repl/z42.toml` 和 `builder/benches/package-graph/z42.toml`。Android、iOS 和 WASM 的小型 `appbuilder/` 延用平铺源码和带包名的清单。构建钩子放在工程根的 `hooks/`。编辑器插件在 `devtools/editors/` 独立打包，CLI、LSP 和共享分析位于 `devtools/src/`。
+工具链主工程在根目录用 `z42.toml` 声明包名，生产源码放在 `src/`，测试和基准按需分别放在 `tests/`、`benches/`。常规测试和基准由所属工程的清单发现；例如 `interactive/repl/tests/*.z42` 按约定发现，builder 的 `package-graph` 由 `builder/z42.toml` 的 `[[bench]]` 声明。Android、iOS 和 WASM 的小型 `appbuilder/` 延用平铺源码和带包名的清单。构建钩子放在工程根的 `hooks/`。编辑器插件在 `devtools/editors/` 独立打包，CLI、LSP 和共享分析位于 `devtools/src/`。
 
 ## 构建
 

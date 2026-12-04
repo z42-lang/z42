@@ -1,0 +1,22 @@
+desc = "父包的传递路径依赖可用于反射测试与独立基准进程"
+
+[[step]]
+args = ["bench", "app", "--list"]
+exit = 0
+stdout_equals = "check"
+absent = ["app/artifacts", "dep/artifacts", "leaf/artifacts"]
+
+[[step]]
+args = ["test", "app", "--name", "answer"]
+exit = 0
+stdout_contains = ["1 passed, 0 failed"]
+exists = ["app/artifacts/test-targets/answer/dist/parent.leaf.zpkg"]
+absent = ["app/app/artifacts"]
+
+[[step]]
+args = ["bench", "app", "--name", "check", "--release"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 0
+stdout_contains = ["parent answer = 42", "check (harness=false, exit 0)"]
+exists = ["app/artifacts/bench-targets/check/dist/parent.dep.zpkg"]
+absent = ["app/app/artifacts"]

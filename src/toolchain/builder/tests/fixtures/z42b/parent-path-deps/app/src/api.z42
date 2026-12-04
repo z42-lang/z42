@@ -1,0 +1,7 @@
+namespace ParentApp;
+
+using ParentDep;
+
+public class Api {
+    public static int Answer() { return Dependency.Read() + 1; }
+}
