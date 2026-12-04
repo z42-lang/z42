@@ -1,4 +1,4 @@
-# 编辑器集成与语法诊断
+# 编辑器集成、语法诊断与方法导航
 
 > 代码：
 > `src/toolchain/devtools/editors/vscode/`（扩展资产）、`src/toolchain/devtools/src/lsp/transport.z42`、
@@ -8,7 +8,7 @@
 > Main.z42（`Main`）（`--dump-keywords` 路由）、
 > `scripts/src/test/gate.z42`（gate 挂接）。
 
-SDK 的诊断引擎可由一次性 CLI 查询或持续运行的 LSP 会话调用。VS Code 扩展连接 LSP，并用 TextMate grammar 提供语法高亮。
+SDK 的语法诊断与方法导航可由一次性 CLI 查询或持续运行的 LSP 会话调用。VS Code 扩展连接 LSP，并用 TextMate grammar 提供语法高亮。
 
 ## 客户端共用的接口
 
@@ -16,8 +16,8 @@ SDK 的诊断引擎可由一次性 CLI 查询或持续运行的 LSP 会话调用
 
 | 调用方 | 接入方式 | 宿主封装与交付状态 |
 |---|---|---|
-| 模型或脚本 | `z42d query diagnostics --stdin [path]` 或文件路径 | SDK 已提供。调用者读取 stdout 上的一份 JSON，也可使用 `z42d doc <名称> --json` 查已有符号 |
-| VS Code | `z42d lsp` | 已实现。扩展注册文件类型和设置，启动服务，把通知映射到诊断面板 |
+| 模型或脚本 | `z42d query diagnostics --stdin [path]` 或 `query definition`、`query references` 加文件与位置 | SDK 已提供。调用者读取 stdout 上的一份 JSON，也可使用 `z42d doc <名称> --json` 查已有符号 |
+| VS Code | `z42d lsp` | 已实现。扩展注册文件类型和设置，启动服务，把诊断映射到问题面板，注册定义和引用提供程序 |
 | Visual Studio | `z42d lsp` | 规划为独立 VSIX，注册 `.z42` 文档类型，用 Visual Studio 的 LSP 客户端连接 SDK，并在 Windows 实机验收。[Microsoft LSP 扩展](https://learn.microsoft.com/en-us/visualstudio/extensibility/adding-an-lsp-extension) |
 | IntelliJ IDEA | `z42d lsp` | 规划为独立 IntelliJ Platform 插件，按目标 IDE 版本声明平台 LSP 依赖，注册文件类型与服务启动方式。[IntelliJ Platform LSP](https://plugins.jetbrains.com/docs/intellij/language-server-protocol.html) |
 | Xcode | 优先验证当前缓冲区的一次性 JSON 查询 | 规划从 XcodeKit 编辑器命令取得未保存文本。先在 macOS 验证签名、沙箱下与本机 SDK 的通信及结果呈现，再确定可发布的功能。原生实时诊断和工作区导航分别验收。[Apple XcodeKit](https://developer.apple.com/documentation/xcodekit/creating-a-source-editor-extension) |
@@ -27,7 +27,7 @@ SDK 的诊断引擎可由一次性 CLI 查询或持续运行的 LSP 会话调用
 
 不同 IDE 可以使用各自的 LSP 客户端库。它们从 `initialize` 返回的能力表启用功能，处理未保存文档并丢弃过期结果。
 
-添加按光标跳转定义或查找引用时，先在共享分析层按编译器的符号绑定实现查询，统一项目范围、未保存文档的优先级、位置编码与结果顺序。CLI 适配为一次性 JSON 查询，LSP 适配为标准的 `textDocument/definition` 或 `textDocument/references`。两条入口使用同一组多文件样例核对结果。各插件只需验证宿主能正确打开目标文件、定位或显示引用列表。
+静态方法导航在 `src/core/method_navigation.z42` 内读取最近清单选中的源码，构建包内符号表。类型检查器把调用处的方法名区间和选中重载的声明区间交给查询。CLI 用 `--stdin` 覆盖当前文件，LSP 用会话里已打开的文档覆盖对应文件。两者返回相同的文件 URI 和 UTF-16 区间，按路径与源码顺序排列。
 
 ## 1. SDK 与 VS Code 已实现的能力
 
@@ -36,7 +36,8 @@ SDK 的诊断引擎可由一次性 CLI 查询或持续运行的 LSP 会话调用
 | 语法高亮（注释 / 字符串四形态 / 数字 / 关键字六组 / 属性 / 运算符 / 类型名 / 函数调用） | ✅ | `syntaxes/z42.tmLanguage.json` |
 | 括号匹配、自动闭合、包围对、注释切换、折叠标记、缩进规则 | ✅ | `language-configuration.json` |
 | 词法与语法诊断 | ✅ | `z42d query diagnostics` 与 `z42d lsp` 共用 `SyntaxDiagnostics.Collect` |
-| 包级类型检查 / 跳转 / 查找引用 / hover / 重命名 / 语义着色 | ❌ | 后续语义分析与导航工作 |
+| 包内静态方法定义与引用 | ✅ | CLI 的 `query definition`、`query references`，LSP 的标准请求，以及 VS Code 的 F12、Shift+F12 |
+| 包级类型诊断 / 更多符号导航 / hover / 重命名 / 语义着色 | ❌ | 后续语义分析与导航工作 |
 | VS Code 独立扩展包 | ✅ | 发布维护者用官方 `vsce package --no-dependencies` 生成通用 VSIX |
 
 `z42d lsp` 通过标准输入输出承载 JSON-RPC。传输层保留短读剩余的字节，按

@@ -1,8 +1,8 @@
 {
   "name": "z42-lang",
   "displayName": "z42 Language",
-  "description": "Syntax highlighting and live compiler diagnostics for z42",
-  "version": "0.2.0",
+  "description": "Language support for z42 with diagnostics, method definitions and references",
+  "version": "0.3.0",
   "publisher": "z42",
   "license": "MIT",
   "repository": {

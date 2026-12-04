@@ -58,7 +58,10 @@ function connect(executable, cwd, output, onNotification, onFailure) {
         const id = nextId++;
         let timer;
         return new Promise((resolve, reject) => {
-            timer = setTimeout(() => fail(new Error(method + ' timed out')), timeout);
+            timer = setTimeout(() => {
+                pending.delete(id);
+                reject(new Error(method + ' timed out'));
+            }, timeout);
             pending.set(id, { resolve, reject });
             send({ id, method, params });
         }).finally(() => clearTimeout(timer));

@@ -61,7 +61,82 @@ void CheckDocuments(ProcessHandle proc, Stream output, string source, JsonValue 
     Published(output, uri, 1);
 }
 
-void Exchange(ProcessHandle proc, string source, JsonValue expected) {
+JsonValue CliLocations(string exe, string method, string path, int line, int col, bool decl) {
+    var query = new Process(exe).Arg("query").Arg(method).Arg(path).Arg("--line").Arg(line.ToString())
+        .Arg("--character").Arg(col.ToString()).Timeout(15000);
+    if (decl) { query.Arg("--include-declaration"); }
+    var result = query.Run();
+    if (result.ExitCode != 0) { throw new Exception("navigation query failed: " + result.Stderr); }
+    return JsonValue.Parse(result.Stdout);
+}
+
+JsonValue LspLocations(ProcessHandle proc, Stream output, string method, string uri, int line, int col, bool decl) {
+    string param = "{\"textDocument\":{\"uri\":" + JsonValue.Stringify(JsonValue.OfString(uri)) + "},"
+        + "\"position\":{\"line\":" + line.ToString() + ",\"character\":" + col.ToString() + "}";
+    if (method == "references") { param += ",\"context\":{\"includeDeclaration\":" + (decl ? "true" : "false") + "}"; }
+    proc.WriteStdinString(Frame("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"textDocument/" + method + "\",\"params\":" + param + "}}"));
+    var reply = ReadReply(output);
+    if (!reply.ContainsKey("result")) { throw new Exception("navigation reply: " + JsonValue.Stringify(reply)); }
+    return reply.Get("result");
+}
+
+void CheckLocation(JsonValue hit, string suffix, int line, int col) {
+    var start = hit.Get("range").Get("start");
+    var end = hit.Get("range").Get("end");
+    if (!hit.Get("uri").AsString().EndsWith(suffix) || start.Get("line").AsLong() != line
+        || start.Get("character").AsLong() != col || end.Get("line").AsLong() != line || end.Get("character").AsLong() != col + 4) {
+        throw new Exception("incorrect Pick location: " + JsonValue.Stringify(hit));
+    }
+}
+
+void CheckNavigation(ProcessHandle proc, Stream output, string exe, string root) {
+    string src = Path.Join(root, "space + files");
+    Directory.Create(src);
+    File.WriteAllText(Path.Join(root, "z42.toml"),
+        "[project]\nname=\"example\"\nversion=\"0.1.0\"\nkind=\"lib\"\n[sources]\ninclude=[\"space + files/*.z42\"]\n");
+    string choices = Path.Join(src, "Choices.z42");
+    string caller = Path.Join(src, "Caller.z42");
+    File.WriteAllText(choices, "class Choices {\r\n    public static int Pick(int n) { return n; }\r\n"
+        + "    public static int Pick(string s) { return 2; }\r\n}");
+    File.WriteAllText(caller, "/* 😀 */ int First() { return Choices.Pick(3); }\r\n"
+        + "int Second() { return Choices.Pick(\"s\"); }\r\nint Nested() { return Choices.Pick(Choices.Pick(4)); }\r\n// Choices.Pick(3)");
+    File.WriteAllText(Path.Join(root, "Excluded.z42"), "int Excluded() { return Choices.Pick(3); }");
+
+    var definition = CliLocations(exe, "definition", caller, 0, 38, false);
+    var refs = CliLocations(exe, "references", choices, 1, 23, true);
+    if (definition.Length() != 1 || refs.Length() != 4) { throw new Exception("missing definition or wrong overload references"); }
+    string dir = "space%20%2B%20files/";
+    CheckLocation(definition.At(0), dir + "Choices.z42", 1, 22);
+    CheckLocation(refs.At(0), dir + "Caller.z42", 0, 38);
+    CheckLocation(refs.At(1), dir + "Caller.z42", 2, 30);
+    CheckLocation(refs.At(2), dir + "Caller.z42", 2, 43);
+    CheckLocation(refs.At(3), dir + "Choices.z42", 1, 22);
+    var overlay = new Process(exe).Arg("query").Arg("definition").Arg(caller).Arg("--line").Arg("0").Arg("--character").Arg("30")
+        .Arg("--stdin").Stdin(Stdio.Pipe()).StdinBytes(Utf8.GetBytes("int First() { return Choices.Pick(\"s\"); }")).Timeout(15000).Run();
+    if (overlay.ExitCode != 0) { throw new Exception("stdin navigation: " + overlay.Stderr); }
+    CheckLocation(JsonValue.Parse(overlay.Stdout).At(0), dir + "Choices.z42", 2, 22);
+    var invalid = new Process(exe).Arg("query").Arg("references").Arg(caller).Arg("--line").Arg("bad").Arg("--character").Arg("0").Run();
+    if (invalid.ExitCode != 2 || invalid.Stdout.Length > 0) { throw new Exception("invalid cursor accepted"); }
+    string calleeUri = definition.At(0).Get("uri").AsString();
+    string callerUri = refs.At(0).Get("uri").AsString();
+    var lspDef = LspLocations(proc, output, "definition", callerUri, 0, 38, false);
+    var lspRefs = LspLocations(proc, output, "references", calleeUri, 1, 23, true);
+    if (JsonValue.Stringify(lspDef) != JsonValue.Stringify(definition) || JsonValue.Stringify(lspRefs) != JsonValue.Stringify(refs)) {
+        throw new Exception("CLI and LSP locations disagree");
+    }
+    CheckLocation(LspLocations(proc, output, "definition", callerUri, 1, 31, false).At(0), dir + "Choices.z42", 2, 22);
+    if (LspLocations(proc, output, "definition", callerUri, 3, 12, false).Length() != 0
+        || LspLocations(proc, output, "definition", callerUri, 0, 42, false).Length() != 0) { throw new Exception("non-name matched"); }
+
+    Notify(proc, "didOpen", "{\"textDocument\":{\"uri\":\"" + callerUri + "\",\"version\":1,\"text\":\"class Empty {}\"}}");
+    Published(output, callerUri, 0);
+    if (LspLocations(proc, output, "references", calleeUri, 1, 23, false).Length() != 0) { throw new Exception("stale references"); }
+    Notify(proc, "didClose", "{\"textDocument\":{\"uri\":\"" + callerUri + "\"}}");
+    Published(output, callerUri, 0);
+    if (LspLocations(proc, output, "references", calleeUri, 1, 23, false).Length() != 3) { throw new Exception("close lost disk contents"); }
+}
+
+void Exchange(ProcessHandle proc, string source, JsonValue expected, string exe) {
     var output = proc.GetStdoutStream();
     string request = Frame("{\"jsonrpc\":\"2.0\",\"id\":\"中文😀\",\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}");
     byte[] wire = Utf8.GetBytes(request);
@@ -76,7 +151,12 @@ void Exchange(ProcessHandle proc, string source, JsonValue expected) {
         throw new Exception("invalid error response");
     }
     proc.WriteStdinString(Frame("{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}"));
+    var caps = reply.Get("result").Get("capabilities");
+    if (!caps.Get("definitionProvider").AsBool() || !caps.Get("referencesProvider").AsBool()) { throw new Exception("missing navigation capabilities"); }
     CheckDocuments(proc, output, source, expected);
+    string tmp = Directory.CreateTempDir("z42-navigation");
+    try { CheckNavigation(proc, output, exe, tmp); }
+    finally { Directory.Delete(tmp, true); }
     proc.WriteStdinString(Frame("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"shutdown\"}"));
     reply = ReadReply(output);
     if (reply.Get("id").AsLong() != 2 || !reply.Get("result").IsNull()) { throw new Exception("invalid shutdown result"); }
@@ -93,8 +173,8 @@ void Main() {
     var expected = JsonValue.Parse(query.Stdout).Get("diagnostics");
     var proc = new Process(server).Arg("lsp").Stdin(Stdio.Pipe()).Stdout(Stdio.Pipe()).Spawn();
     // 让缺少 Flush 的回归在 CI 上表现为失败，避免读端和写端永久互等。
-    var watchdog = Timer.StartOnce(15000, () => proc.Kill());
-    try { Exchange(proc, source, expected); }
+    var watchdog = Timer.StartOnce(45000, () => proc.Kill());
+    try { Exchange(proc, source, expected, server); }
     finally { watchdog.StopAndJoin(); }
     if (proc.Wait().ExitCode != 0) { throw new Exception("unexpected server exit code"); }
     var incomplete = new Process(server).Arg("lsp").Stdin(Stdio.Pipe())
