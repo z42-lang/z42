@@ -10,4 +10,4 @@ dist_dir = "."
 apphost = true
 publish_dir = "."
 [profile.release.runtime]
-mode = "interp"
+gc-mode = "stw"

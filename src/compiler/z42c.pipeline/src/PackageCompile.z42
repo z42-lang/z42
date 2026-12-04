@@ -580,7 +580,8 @@ public static class PackageCompile {
         while (ci < srcCount) { irms[ci] = cms[ci].Module; ci = ci + 1; }
         CtorKnownFixup.Apply(irms, srcCount, depIndex);
 
-        bool isExe = inp.Kind == "exe";
+        // Benchmarks may also expose a standalone Main for profiling. The annotated cases own a harness invocation.
+        bool detectEntry = inp.HarnessUnit ? !PackageCompile._hasHarnessCases(irms) : inp.Kind == "exe";
         ZbcFileZ[] mods = new ZbcFileZ[srcCount];
         int i = 0;
         while (i < srcCount) {
@@ -613,15 +614,16 @@ public static class PackageCompile {
         // 确保每个声明依赖都成为运行时候选（lazy_loader 按 dep.file 发现候选、读候选自身导出 ns
         // 匹配，故 Namespaces 字段惰性路径不读；填空即可、确定性）。
         depList = PackageCompile._unionDeclaredDeps(depList, inp.DeclaredDeps, inp.DepCount, inp.Name + ".zpkg");
-        ZpkgFileZ z = ZpkgBuilder.BuildPackedD(inp.Name, inp.Version, isExe, inp.HasEntry, inp.Entry,
+        ZpkgFileZ z = ZpkgBuilder.BuildPackedD(inp.Name, inp.Version, detectEntry, inp.HasEntry, inp.Entry,
                                                mods, srcCount, depList.Items, depList.Count);
         z.Exported = exported;
         z.ExportedCount = srcCount;
         z.PluginCaps = pluginCaps; if (inp.CarriedCount > 0) { z.Carried = inp.CarriedPlugins; z.CarriedCount = inp.CarriedCount; }   // 能力位 + 1c PLGS（count 0 不写段）
         z.PkgKind = PackageCompile._pkgKindOf(inp);   // 类型位（bit6–7）：lib/exe/plugin/harness
         string entryStatus = "ok";
-        if (isExe) {
+        if (detectEntry) {
             if (z.Entry == "<ambiguous>") { entryStatus = "ambiguous"; }
+            else if (inp.HarnessUnit) { z.IsExe = z.Entry != ""; }
             else if (z.Entry == "") { entryStatus = "missing"; }
         }
         CompileArtifacts okArt = new CompileArtifacts(z, mods, srcCount, cms, srcCount, 0, entryStatus);
@@ -629,5 +631,19 @@ public static class PackageCompile {
         okArt.CuDiags = snap;
         okArt.Scan = scan;   // perf ②：回显 scan 供调用方缓存 + 后续 ExtendWithPackage
         return okArt;
+    }
+
+    // 检查本目标编译后的方法元数据，不加载模块，也不调用用户的属性构造函数。
+    private static bool _hasHarnessCases(IrModule[] modules) {
+        foreach (var module in modules) {
+            for (int i = 0; i < module.FuncCount; i++) {
+                IrFunction fn = module.Functions[i];
+                for (int j = 0; j < fn.AttrCount; j++) {
+                    string name = fn.Attrs[j].TypeName;
+                    if (name == "Std.Harness.TestAttribute" || name == "Std.Harness.BenchmarkAttribute") { return true; }
+                }
+            }
+        }
+        return false;
     }
 }

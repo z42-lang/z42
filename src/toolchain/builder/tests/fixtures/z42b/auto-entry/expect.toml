@@ -1,0 +1,28 @@
+desc = "自动识别静态 Main，优先运行显式标注的用例"
+
+[[step]]
+args = ["test", ".", "--list"]
+exit = 0
+stdout_equals = "ambiguous\nexit_code"
+absent = ["artifacts"]
+
+[[step]]
+args = ["test", ".", "--name", "exit_code"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 7
+output_contains = ["exit_code (Main, exit 7)"]
+
+[[step]]
+args = ["test", "artifacts/test-targets/exit_code/dist/entry.targets.test.exit_code.zpkg"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 7
+
+[[step]]
+args = ["test", ".", "--name", "ambiguous"]
+exit = 1
+output_contains = ["multiple Main candidates"]
+
+[[step]]
+args = ["bench", ".", "--name", "mixed"]
+exit = 0
+output_contains = ["test_answer", "1 passed, 0 failed"]

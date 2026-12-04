@@ -25,8 +25,6 @@ include = ["src/*.z42"]
 [[bench]]
 name = "package-graph"
 include = ["benches/package-graph/*.z42"]
-harness = false
-entry = "PackageGraphBench.Main"
 
 [dependencies]
 # 编译器域库不复制进 builder，运行时通过 ../z42c 共享完整后端闭包。
@@ -52,7 +50,6 @@ entry = "PackageGraphBench.Main"
 output_dir = "../../../artifacts/build/toolchain/builder"
 
 [profile.release.runtime]
-mode = "interp"
 # add-deployment-model 批 5 use：编译器组件的位置**声明在这里**，不再硬编码进代码。
 # `_findCompilerZpkg` 读 `ModuleSearch.Dirs()`（= VM 已解析的搜索序）在其中找 `z42c.pipeline.zpkg`。
 #

@@ -8,15 +8,11 @@ kind = "lib"
 [[test]]
 name = "override"
 include = ["tests/override.z42"]
-entry = "OverrideTest.Main"
-harness = false
 [test.dependencies]
 "dev.fixture" = { path = "../override" }
 
 [[bench]]
 name = "check"
 include = ["benches/check.z42"]
-entry = "Bench.Main"
-harness = false
 [bench.dependencies]
 "dev.fixture" = { path = "../default" }

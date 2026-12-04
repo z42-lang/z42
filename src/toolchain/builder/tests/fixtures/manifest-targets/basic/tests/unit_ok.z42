@@ -1,4 +1,4 @@
-// Explicit [[test]] harness=true target — z42b reflects these [Test] functions.
+// Explicit [[test]] target — z42b reflects these [Test] functions.
 namespace MtUnit;
 
 using Std.Harness;

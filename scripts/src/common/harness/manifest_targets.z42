@@ -50,17 +50,13 @@ RunTarget[] _explicitTargets(ProjectManifest m, string kind) {
 // ── explicit-target validation ───────────────────────────────────────────────
 
 // Returns "" when the kind's explicit targets are valid, else an error message.
-// Rules: [[target]] missing name → error; harness=false missing entry → error;
-// duplicate name within a kind → error. (example ignores harness — always Main.)
+// Each target needs a name, unique within its kind.
 string _validateRunTargets(RunTarget[] t, int n, string kind) {
     int i = 0;
     while (i < n) {
         RunTarget x = t[i];
         if (x.Name.Length == 0) {
             return "[[" + kind + "]] #" + (i + 1).ToString() + " missing required `name`";
-        }
-        if (kind != "example" && !x.Harness && !x.HasEntry) {
-            return "[[" + kind + "]] '" + x.Name + "' has harness=false but no `entry`";
         }
         int j = i + 1;
         while (j < n) {
@@ -74,7 +70,7 @@ string _validateRunTargets(RunTarget[] t, int n, string kind) {
 
 // ── per-package driver (called by _testPkgsCore, test/stdlib/runner.z42) ───────────
 
-// 跑一个 lib 的 test/bench：**一律转发 z42b**——发现规则、孤儿源守卫、harness=false、
+// 跑一个 lib 的 test/bench：**一律转发 z42b**——发现规则、孤儿源守卫、独立 Main、
 // 「本包压根没有测试」的分流只在 z42b 一处，xtask 不另起一套（两套规则必然各自漂移）。
 // 返回该 lib 的失败数，或 -1 表示目标声明有误（调用方中止整个 stage）。
 // totalFiles / libsTested 按引用更新。
@@ -86,7 +82,7 @@ int _runLibKind(string root, string projDir, string kind, string filter,
     ManifestLocation found = _findManifest(projDir);
     if (found.Kind != ManifestLocateKind.Project) { return 0; }
     string parentToml = found.ManifestPath;
-    // 清单 lint（名字缺失 / 重名 / harness=false 缺 entry）留在 xtask 侧：z42b 对
+    // 清单 lint（名字缺失 / 重名）留在 xtask 侧：z42b 对
     // HasEntry=false 是「自动探测入口」而不是错误，这条 lint 它不复制。
     ProjectManifest man = ManifestLoader.Load(parentToml);
     string lib = man.Project.Name;

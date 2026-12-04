@@ -2,8 +2,7 @@
 // 与仓库根 `examples/`（学习手册配套示例，见 test/docs/examples.z42）无关。
 //
 // example target 默认「只编不跑」：GREEN 的 targets stage 编译每个声明的 example
-// （必须能编过），只运行标了 `test = true` 的，退出码判定。entry 取 `[[example]].entry`，约定文件则取
-// 源文件 `namespace` + ".Main"。
+// （必须能编过），只运行标了 `test = true` 的，退出码判定。编译器从目标源码中识别入口。
 //
 // 发现：扫描声明了 examples 的工程（stdlib 各库 + manifest-target fixtures）：`[examples]` 段自动 glob
 // （约定目录 `examples/`）+ 显式 `[[example]]`。复用 example 构建器（test/toolchain/example_build.z42）与 fixture 工具准备（_prepFixtureTooling）。
@@ -67,22 +66,20 @@ void _exampleRunProject(string root, string projDir, string projName, string tom
 }
 
 // All example targets for a project: convention auto (section [examples] auto,
-// dir `examples/`) overlaid by explicit [[example]] (same name overrides). Auto
-// examples derive entry = <namespace>.Main from their source file.
+// dir `examples/`) overlaid by explicit [[example]] (same name overrides).
 RunTarget[] _discoverExamples(string projDir, ProjectManifest man, RunTarget[] explicitTgts) {
     List<RunTarget> acc = new List<RunTarget>();
     if (_sectionAuto(man, "example")) { acc.AddRange(_autoExamples(projDir)); }
     foreach (var t in explicitTgts) {
-        RunTarget norm = _normalizeExample(projDir, t);
         int at = 0;
         while (at < acc.Count && acc[at].Name != t.Name) { at = at + 1; }
-        if (at < acc.Count) { acc[at] = norm; } else { acc.Add(norm); }
+        if (at < acc.Count) { acc[at] = t; } else { acc.Add(t); }
     }
     return acc.ToArray();
 }
 
 // Convention examples under <projDir>/examples/: single-file *.z42 (name=stem)
-// and dir */source.z42 (name=dir). Entry = source namespace + ".Main".
+// and dir */source.z42 (name=dir).
 RunTarget[] _autoExamples(string projDir) {
     string dir = Path.Join(projDir, "examples");
     if (!Directory.Exists(dir)) { return new RunTarget[0]; }
@@ -92,41 +89,16 @@ RunTarget[] _autoExamples(string projDir) {
         if (Directory.Exists(full)) {
             string src = Path.Join(full, "source.z42");
             if (File.Exists(src)) {
-                r.Add(_mkExample(e, _fileEntry(src), new string[] { "examples/" + e + "/**/*.z42" }));
+                r.Add(_mkExample(e, new string[] { "examples/" + e + "/**/*.z42" }));
             }
         } else if (e.EndsWith(".z42")) {
             string stem = e.Substring(0, e.Length - 4);
-            r.Add(_mkExample(stem, _fileEntry(full), new string[] { "examples/" + e }));
+            r.Add(_mkExample(stem, new string[] { "examples/" + e }));
         }
     }
     return r.ToArray();
 }
 
-// Keep the project model; derive a missing entry without mutating the manifest target.
-RunTarget _normalizeExample(string projDir, RunTarget t) {
-    string entry = t.Entry;
-    bool hasEntry = t.HasEntry;
-    if (!hasEntry) {
-        string single = Path.Join(Path.Join(projDir, "examples"), t.Name + ".z42");
-        string dsrc = Path.Join(Path.Join(Path.Join(projDir, "examples"), t.Name), "source.z42");
-        if (File.Exists(single)) { entry = _fileEntry(single); }
-        else if (File.Exists(dsrc)) { entry = _fileEntry(dsrc); }
-        hasEntry = entry.Length > 0;
-    }
-    return new RunTarget(t.Name, t.Harness, hasEntry, entry, t.Sources, t.SrcCount,
-        t.Deps, t.DepCount, t.RunInTest);
-}
-
-// A convention example unit: Main program, harness ignored, entry derived.
-RunTarget _mkExample(string name, string entry, string[] inc) {
-    return new RunTarget(name, false, entry.Length > 0, entry, inc, inc.Length,
-        new DepEntry[0], 0, false);
-}
-
-// <namespace>.Main from a source file (or "Main" when no namespace is declared).
-string _fileEntry(string file) {
-    string ns = "";
-    try { ns = _extractNamespace(File.ReadAllText(file)); } catch (Exception e) { ns = ""; }
-    if (ns.Length > 0) { return ns + ".Main"; }
-    return "Main";
+RunTarget _mkExample(string name, string[] inc) {
+    return new RunTarget(name, false, false, "", inc, inc.Length, new DepEntry[0], 0, false);
 }

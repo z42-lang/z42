@@ -1,0 +1,11 @@
+[project]
+name = "discovery.exclude"
+kind = "lib"
+
+[tests]
+include = ["tests/*.z42", "tests/*/source.z42"]
+exclude = ["**/ignored.z42"]
+
+[benches]
+include = ["benches/*.z42", "benches/*/source.z42"]
+exclude = ["**/ignored.z42"]

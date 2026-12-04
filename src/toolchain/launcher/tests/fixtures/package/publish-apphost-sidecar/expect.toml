@@ -24,4 +24,4 @@ tool = "exec"
 target = "app/app{exe}"
 args = ["x"]
 env = { Z42_HOME = "{case}/ahome" }
-stdout_contains = ["APPHOST_OK", "MODE_SRC=app-config"]
+stdout_contains = ["APPHOST_OK", "GC_SRC=app-config"]

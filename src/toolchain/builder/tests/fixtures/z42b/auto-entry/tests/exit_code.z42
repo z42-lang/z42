@@ -1,0 +1,6 @@
+namespace EntryOne;
+using Std.IO;
+
+public class Program {
+    public static void Main() { Environment.Exit(7); }
+}

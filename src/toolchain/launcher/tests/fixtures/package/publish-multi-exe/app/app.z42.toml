@@ -11,7 +11,7 @@ apphost = true
 publish_dir = "."
 [[exe]]
 name = "aexe"
-entry = "App.A.Main"
+include = ["a.z42"]
 [[exe]]
 name = "bexe"
-entry = "App.B.Main"
+include = ["b.z42"]

@@ -11,16 +11,8 @@ include = ["*.z42"]
 
 [[exe]]
 name  = "greet"
-entry = "App.Greet.Main"
+include = ["greet.z42"]
 
 [[exe]]
 name  = "farewell"
-entry = "App.Farewell.Main"
-
-# complete-runtime-settings P5: `z42c build` bakes this profile's runtime knobs into
-# dist/<exe>.runtimeconfig.toml; `z42 run` hands it to z42vm via Z42_APP_CONFIG
-# (the app-config layer, below the user's Z42_CONFIG). Build knobs (optimize/pack/
-# strip/debug) stay compiler-side and are not written to the sidecar.
-# Here the debug run defaults to interp.
-[profile.debug.runtime]
-mode = "interp"
+include = ["farewell.z42"]

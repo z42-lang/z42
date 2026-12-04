@@ -1,4 +1,18 @@
-desc = "多 [[exe]] 的工程也落同一份 cache"
+desc = "多个可执行目标以共享源码中的不同文件选择入口，在写入产物前诊断歧义"
+
+[[step]]
+args = ["build", "ambiguous.toml"]
+exit = 1
+stderr_contains = ["[[exe]] `both`", "multiple Main candidates"]
+absent = ["dist/a.zpkg", "dist/both.zpkg"]
+
+[[step]]
+args = ["build", "empty.toml"]
+exit = 1
+stderr_contains = ["[[exe]] `empty`", "no Main candidate"]
+absent = ["dist/empty.zpkg"]
+
+[[step]]
 args = ["build", "cache.multi.z42.toml"]
 exit = 0
-exists = ["artifacts/debug/.cache/package.meta"]
+exists = ["artifacts/debug/.cache/package.meta", "dist/a.zpkg", "dist/b.zpkg"]

@@ -20,18 +20,12 @@ using Z42.Project;
 /// 派生 manifest 的 `[sources] include` 直接带着它们，由 `_orchestrate` 统一展开）。
 public sealed class DevTarget {
     public string   Name;         // `[[test]] name`，或 glob 单元名
-    public string[] Sources;      // glob 模式
-    public int      SrcCount;
+    public Sources  Sources;
     public DepEntry[] Deps;       // 该目标独享的依赖（三层合并的第三层）
     public int      DepCount;
-    public bool     Harness;      // true → z42b 反射跑 [Test]；false → 自驱 Main、退出码判定
-    public bool     HasEntry;     // false → 自动探测（ZpkgBuilder.AutoDetectEntry）
-    public string   Entry;
-    public DevTarget(string name, string[] sources, int srcCount,
-                     DepEntry[] deps, int depCount, bool harness, bool hasEntry, string entry) {
-        this.Name = name; this.Sources = sources; this.SrcCount = srcCount;
+    public DevTarget(string name, Sources sources, DepEntry[] deps, int depCount) {
+        this.Name = name; this.Sources = sources;
         this.Deps = deps; this.DepCount = depCount;
-        this.Harness = harness; this.HasEntry = hasEntry; this.Entry = entry;
     }
 }
 
@@ -69,8 +63,8 @@ DevTarget[] _resolveDevTargets(ProjectManifest m, string kind, string nameFilter
         RunTarget t = explicitT[i];
         if (_dtMatches(t.Name, nameFilter, substrFilter)) {
             if (n == outp.Length) { outp = _dtGrow(outp, n); }
-            outp[n] = new DevTarget(t.Name, t.Sources, t.SrcCount, t.Deps, t.DepCount,
-                                    t.Harness, t.HasEntry, t.Entry);
+            Sources src = new Sources(t.Sources, t.SrcCount, new string[0], 0);
+            outp[n] = new DevTarget(t.Name, src, t.Deps, t.DepCount);
             n = n + 1;
         }
         i = i + 1;
@@ -105,7 +99,8 @@ DevTarget[] _resolveDevTargets(ProjectManifest m, string kind, string nameFilter
                 if (n == outp.Length) { outp = _dtGrow(outp, n); }
                 string[] one = new string[1];
                 one[0] = isDirUnit ? (_dtJoinSegs(segs, rootDepth + 1) + "/**/*.z42") : rel;
-                outp[n] = new DevTarget(unit, one, 1, new DepEntry[0], 0, true, false, "");
+                Sources src = new Sources(one, 1, sec.Exclude, sec.ExcCount);
+                outp[n] = new DevTarget(unit, src, new DepEntry[0], 0);
                 n = n + 1;
             }
             f = f + 1;
@@ -148,11 +143,7 @@ void _dtSort(DevTarget[] a, int n) {
 // 否则按清单解析依赖时会撞「未找到 <父包>.zpkg」（add-build-session 起 z42b 与 z42c 一样核验 [dependencies]）。
 ProjectManifest _deriveTargetManifest(ProjectManifest m, DevTarget t, string kind, string outRoot, bool parentDep) {
     string derivedName = m.Project.Name + "." + kind + "." + t.Name;
-    string pkind = t.Harness ? "lib" : "exe";
-    ProjectInfo pi = new ProjectInfo(derivedName, m.Project.Version, pkind,
-                                     t.HasEntry, t.Entry, true, true);
-
-    Sources src = new Sources(t.Sources, t.SrcCount, new string[0], 0);
+    ProjectInfo pi = new ProjectInfo(derivedName, m.Project.Version, "lib", false, "", true, true);
 
     TargetSection sec = (kind == "bench") ? m.BenchSection : m.TestsSection;
     DepEntry[] merged = new DepEntry[m.DepCount + (sec == null ? 0 : sec.DepCount) + t.DepCount + 1];
@@ -167,7 +158,7 @@ ProjectManifest _deriveTargetManifest(ProjectManifest m, DevTarget t, string kin
     BuildConfig bc = new BuildConfig(true, tOut, true, Path.Join(tOut, "cache"),
                                      false, "", m.Build.Incremental);
 
-    ProjectManifest dm = new ProjectManifest(pi, src, bc,
+    ProjectManifest dm = new ProjectManifest(pi, t.Sources, bc,
                                new Profile[0], 0, merged, mc,
                                new ExeTarget[0], 0, m.Platform,
                                null, null, null,
@@ -265,72 +256,26 @@ string _stripStringLiterals(string ln) {
     return o;
 }
 
-/// 孤儿源守卫（fix-silent-gates 的 z42b 版）：本包一个目标都没解析出来，但 `[tests]` / `[bench]`
-/// 段指向的目录里**确实躺着 .z42 源**。返回该目录路径（判红用），无问题返 ""。
-///
-/// 为什么非有不可：零目标时 `_runDevTargets` 会**回落到「编译本包自己再跑」** —— 于是「有源却零
-/// 单元」报出的是「0 passed, 0 failed」的**绿色**，与「这个包真的没有测试」不可区分。这正是 #571
-/// 要根除的「没跑 == 全过」；真实事故是 z42.package / z42c.core / z42c.syntax 静默数月。
-///
-///   ① 子目录自带工程清单时，其源码由子工程认领。
-///   ② **`auto = false` ⇒ 本包显式声明「这里没有约定单元」**。欠债记在**债主自己的清单**里
-///      （可见、可 grep），而不是工具里一张硬编码名单。豁免**不等于消音**：调用方仍会响亮打印
-///      一行 ⚠（形态同 `check lines` 的棘轮基线）。
-///   ③ **段根下名为 `fixtures` 的子目录 ⇒ harness 驱动的夹具工程**（多包编译、清单解析、字节基线
-///      这类「先构建再比对」的用例），由各自的 harness 跑，不是 `[Test]` 单元。保留名而非名单：
-///      同 Go 的 `testdata/`，约定写在测试布局规范与 z42.toml 参考页里。
-string _dtOrphanSourceDir(ProjectManifest m, string kind, string sourceDir) {
-    TargetSection sec = (kind == "bench") ? m.BenchSection : m.TestsSection;
-    if (sec == null || sec.IncCount == 0) { return ""; }
-    if (!sec.Auto) { return ""; }            // 豁免 ②：显式声明「这里没有约定单元」
-    string rootRel = _dtSectionRoot(sec.Include, sec.IncCount);
-    if (rootRel.Length == 0) { return ""; }
-    string root = Path.Join(sourceDir, rootRel);
-    if (!Directory.Exists(root)) { return ""; }
-    // 段根直下的 .z42 → 一定是本包该认领的（一文件一单元），有就是孤儿。
-    if (Path.Glob(root, "*.z42").Length > 0) { return root; }
-    // 子目录：自带 toml 的、`fixtures/` 跳过（豁免 ① ③）；其余只要有 .z42 就是孤儿。
-    string[] entries = Path.Glob(root, "*");
-    int i = 0;
-    while (i < entries.Length) {
-        if (_dtIsUnclaimedSubdir(entries[i])) { return root; }
-        i = i + 1;
-    }
-    return "";
-}
-
-// 段根下的一个条目是不是「有 .z42 源却没人认领」的子目录：是目录、不叫 `fixtures`（豁免 ③）、
-// 不自带工程清单（豁免 ①）、递归下去有 `.z42`。孤儿守卫与欠债计数共用这一个判据。
-bool _dtIsUnclaimedSubdir(string entry) {
-    if (!Directory.Exists(entry) || Path.GetFileName(entry) == "fixtures") { return false; }
-    int kind = ManifestLocator.FindIn(entry).Kind;
-    // 多份具名清单也足以确认归属，父工程无须选择其中一份。
-    if (kind == ManifestLocateKind.Project || kind == ManifestLocateKind.Ambiguous) { return false; }
-    return Path.GlobRecursive(entry, "*.z42").Length > 0;
-}
-
-// `auto = false` 豁免掉的欠债**规模**：段根下有几处「有 .z42 源却没有任何目标认领」。
-//
-// 为什么要数：豁免那条路径只打「本清单 `auto = false`，跳过约定发现」——那是一句**配置说明**，
-// 不是欠债提醒。读者看完不知道底下躺着 11 个从没跑过的测试目录，而清单注释自称的是「欠债不消音」。
-// 说出数字，那行 ⚠ 才真的在报欠债。判据与 `_dtOrphanSourceDir` 同一套（自带 toml 的子目录 =
-// 独立工程，不算），差别只是它返回「第一处」用于判红、这里返回「共几处」用于报数。
-int _dtUnclaimedSourceDirs(ProjectManifest m, string kind, string sourceDir) {
-    TargetSection sec = (kind == "bench") ? m.BenchSection : m.TestsSection;
-    if (sec == null || sec.IncCount == 0) { return 0; }
-    string rootRel = _dtSectionRoot(sec.Include, sec.IncCount);
+// 零目标时，剩余未认领目录用于自动发现的错误或 auto=false 的计数提示。
+// 顶层散文件合计一处，各子目录分别计数。保留夹具和独立子工程归各自的运行器。
+int _dtUnclaimedSourceDirs(string sourceDir, string rootRel, TargetSection section) {
     if (rootRel.Length == 0) { return 0; }
     string root = Path.Join(sourceDir, rootRel);
     if (!Directory.Exists(root)) { return 0; }
-    int n = 0;
-    if (Path.Glob(root, "*.z42").Length > 0) { n = n + 1; }   // 段根直下的散文件算一处
-    string[] entries = Path.Glob(root, "*");
-    int i = 0;
-    while (i < entries.Length) {
-        if (_dtIsUnclaimedSubdir(entries[i])) { n = n + 1; }
-        i = i + 1;
+    int count = _dtHasSources(sourceDir, rootRel + "/*.z42", section) ? 1 : 0;
+    foreach (var entry in Path.Glob(root, "*")) {
+        string name = Path.GetFileName(entry);
+        if (!Directory.Exists(entry) || name == "fixtures") { continue; }
+        int kind = ManifestLocator.FindIn(entry).Kind;
+        if (kind == ManifestLocateKind.Project || kind == ManifestLocateKind.Ambiguous) { continue; }
+        if (_dtHasSources(sourceDir, rootRel + "/" + name + "/**/*.z42", section)) { count++; }
     }
-    return n;
+    return count;
+}
+
+bool _dtHasSources(string sourceDir, string pattern, TargetSection section) {
+    return SourceDiscovery.DiscoverWithExclude(sourceDir, new string[] { pattern }, 1,
+        section.Exclude, section.ExcCount).Length > 0;
 }
 
 // 段根 = 各 include pattern 首个通配段之前的公共字面前缀（`tests/*.z42` → `tests`）。

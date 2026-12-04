@@ -13,4 +13,4 @@ include = ["Main.z42"]
 output_dir = "build/${profile}"
 
 [profile.release.runtime]
-mode = "interp"
+gc-mode = "stw"

@@ -20,7 +20,7 @@ int _selfcheckFixtureTargets(string root, TargetTooling tt) {
             + "[tests]\nauto = false\n[benches]\nauto = false\n";
         foreach (var name in new string[]{ "exit_ok", "ok" }) {
             manifest = manifest + "[[" + kind + "]]\nname = \"" + name + "\"\n"
-                + "harness = false\nentry = \"FixtureSelection.Main\"\ninclude = [\"source.z42\"]\n";
+                + "include = [\"source.z42\"]\n";
         }
         File.WriteAllText(toml, manifest);
         int matched = 0;
@@ -103,13 +103,11 @@ void _selfcheckExampleTargets(string root) {
         targetDeps[0] = new DepEntry("shared", "1.0.0", ""); targetDeps[1] = new DepEntry("target.empty", "", "");
         for (int i = 2; i < targetDeps.Length; i = i + 1) { targetDeps[i] = new DepEntry("dep" + i.ToString(), "*", ""); }
         RunTarget target = new RunTarget("demo", true, false, "", new string[0], 0, targetDeps, 32, true);
-        RunTarget normalized = _normalizeExample(dir, target);
-        _gateAssert(!target.HasEntry && normalized.HasEntry && normalized.Entry == "ExampleShape.Main" && normalized.RunInTest, "example normalization keeps the project model and leaves the manifest unchanged");
         ProjectManifest manifest = ManifestLoader.ParseText("[project]\nname = \"example-test\"\n[dependencies]\nshared = \"3.0.0\"\nproject = \"3.0.0\"\n[examples.dependencies]\nshared = \"2.0.0\"\nsection = \"2.0.0\"\n");
-        Dictionary<string, string> merged = _exampleDeps(manifest, normalized.Deps, normalized.DepCount);
+        Dictionary<string, string> merged = _exampleDeps(manifest, target.Deps, target.DepCount);
         string[] keys = merged.Keys();
         _gateAssert(merged.Count == 34 && merged["shared"] == "1.0.0" && merged["target.empty"] == "*" && keys[0] == "shared" && keys[32] == "section" && keys[33] == "project", "example dependencies keep first-wins precedence and insertion order beyond initial capacity");
-        string text = _renderExampleManifest("example-test", normalized.Entry, true, new string[]{ "examples/demo.z42" }, "out", merged);
+        string text = _renderExampleManifest("example-test", new string[]{ "examples/demo.z42" }, "out", merged);
         _gateAssert(ManifestLoader.ParseText(text).DepCount == 34, "example manifest retains every merged dependency");
     } finally { Directory.Delete(dir, true); }
 }

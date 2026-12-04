@@ -1,8 +1,8 @@
 # add-tests-bench-manifest-config P4 — end-to-end fixture exercising every
 # manifest-declared dev-target shape in one project:
-#   [[test]] harness=true  (unit_ok)  → z42b reflection over [Test]
-#   [[test]] harness=false (exit_ok)  → z42vm <zpkg> <entry>, exit-code judged
-#   [[bench]] harness=true (micro)    → z42b reflection over [Benchmark]
+#   [[test]]  (unit_ok)  → z42b reflection over [Test]
+#   [[test]] (exit_ok)  → z42vm <zpkg>, exit-code judged
+#   [[bench]] (micro)    → z42b reflection over [Benchmark]
 #   [[example]] test=true  (hello)    → compile gate + run (exit-code)
 #   [[example]] test=false (compile_only) → compile only; running exits 93
 # Plus tests/auto_conv.z42 — NOT declared explicitly → auto convention discovery
@@ -18,16 +18,14 @@ kind    = "lib"
 
 [dependencies]
 
-# harness defaults true → reflective [Test] run via z42b.
+# Reflective [Test] run via z42b.
 [[test]]
 name    = "unit_ok"
 include = ["tests/unit_ok.z42"]
 
-# harness=false → self-driving Main, exit code is the verdict (no golden).
+# Self-driving Main, exit code is the verdict (no golden).
 [[test]]
 name    = "exit_ok"
-harness = false
-entry   = "MtExit.Main"
 include = ["tests/exit_ok.z42"]
 
 [[bench]]
@@ -37,7 +35,6 @@ include = ["benches/micro.z42"]
 [[example]]
 name    = "hello"
 test    = true
-entry   = "MtHello.Main"
 include = ["examples/hello.z42"]
 
 [[example]]

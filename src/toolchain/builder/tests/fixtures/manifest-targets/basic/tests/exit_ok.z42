@@ -1,4 +1,4 @@
-// Explicit [[test]] harness=false target — a self-driving Main whose exit code is
+// Explicit [[test]] target — a self-driving Main whose exit code is
 // the verdict (non-zero = failure). Run as `z42vm <zpkg> MtExit.Main`.
 namespace MtExit;
 

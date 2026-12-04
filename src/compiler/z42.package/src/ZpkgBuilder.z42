@@ -16,7 +16,6 @@ public static class ZpkgBuilder {
     }
 
     // 带 DEPS 条目（CI-4）。
-    [Suppress("style.fnLinesHard", "62 body lines；拆分见 code-organization.md")]
     public static ZpkgFileZ BuildPackedD(string name, string version, bool isExe, bool hasExplicitEntry,
                                          string explicitEntry, ZbcFileZ[] modules, int moduleCount,
                                          ZpkgDepZ[] deps, int depCount) {
@@ -58,36 +57,28 @@ public static class ZpkgBuilder {
             }
             i = i + 1;
         }
-        // entry：用**原始函数名**检测（限定前——C# AutoDetectEntry 输入是 unit.Exports 原始名；
-        // 字节实证：no-ns 单元 entry="Main" 短名而 EXPT="main.Main"）
         string entry = "";
-        if (isExe) {
-            if (hasExplicitEntry) { entry = explicitEntry; }
-            else {
-                ZpkgExportZ[] raw = new ZpkgExportZ[ec];
-                int rc = 0;
-                i = 0;
-                while (i < moduleCount) {
-                    IrModule im = modules[i].Module;
-                    bool aligned = im != null && im.FuncCount == modules[i].ExportCount;
-                    int x = 0;
-                    while (x < modules[i].ExportCount) {
-                        // 实例方法不能当入口（VM 以零实参调用入口，`this` 会是 null）。认法是首参槽名 `this`：
-                        // IR 名认不出（实例 `C.Main` 与自由函数 `C.Main` 同形），IsStatic 也不行（自由函数同样是 false）。
-                        bool instance = aligned && ZpkgBuilder._hasThis(im.Functions[x]);
-                        if (!instance) {
-                            raw[rc] = new ZpkgExportZ(modules[i].Exports[x], "func");
-                            rc = rc + 1;
-                        }
-                        x = x + 1;
-                    }
-                    i = i + 1;
-                }
-                entry = ZpkgBuilder.AutoDetectEntry(raw, rc);
-            }
-        }
+        if (isExe) { entry = hasExplicitEntry ? explicitEntry : ZpkgBuilder.DetectModuleEntry(modules, moduleCount); }
         return new ZpkgFileZ(name, version, isExe, entry, nss, nsc, exps, ec,
                              deps, depCount, modules, moduleCount);
+    }
+
+    // Use raw exported names for the VM entry, including unqualified Main in a global module.
+    public static string DetectModuleEntry(ZbcFileZ[] modules, int count) {
+        int capacity = 0;
+        for (int i = 0; i < count; i++) { capacity += modules[i].ExportCount; }
+        ZpkgExportZ[] candidates = new ZpkgExportZ[capacity];
+        int n = 0;
+        for (int i = 0; i < count; i++) {
+            ZbcFileZ mod = modules[i];
+            IrModule ir = mod.Module;
+            bool aligned = ir != null && ir.FuncCount == mod.ExportCount;
+            for (int j = 0; j < mod.ExportCount; j++) {
+                if (aligned && ZpkgBuilder._hasThis(ir.Functions[j])) { continue; }
+                candidates[n++] = new ZpkgExportZ(mod.Exports[j], "func");
+            }
+        }
+        return ZpkgBuilder.AutoDetectEntry(candidates, n);
     }
 
     // DEPS 条目（镜像 C# BuildDependencyMap）：每单元 usings → usedDepNs 顺序 AddDepNs；

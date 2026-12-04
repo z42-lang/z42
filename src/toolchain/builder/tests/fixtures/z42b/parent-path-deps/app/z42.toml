@@ -9,5 +9,3 @@ kind = "lib"
 [[bench]]
 name = "check"
 include = ["benches/check.z42"]
-harness = false
-entry = "Check.Main"

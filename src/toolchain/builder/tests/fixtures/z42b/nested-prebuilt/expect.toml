@@ -37,7 +37,7 @@ same_bytes = [["app/dist/bd.mid.zpkg", "targets/artifacts/test-targets/answer/di
 args = ["bench", "targets", "--name", "check", "--release"]
 env = { Z42_PORTABLE_VM = "{vm}" }
 exit = 0
-stdout_contains = ["prebuilt value = 42", "check (harness=false, exit 0)"]
+stdout_contains = ["prebuilt value = 42", "check (Main, exit 0)"]
 same_bytes = [["app/dist/bd.leaf.zpkg", "targets/artifacts/bench-targets/check/dist/bd.leaf.zpkg"]]
 
 [[step]]
@@ -48,7 +48,7 @@ absent = ["targets/dist", "targets/artifacts/test-targets/answer/dist/bd.app.zpk
 args = ["bench", "targets/shared.z42.toml", "--name", "check", "--release"]
 env = { Z42_PORTABLE_VM = "{vm}" }
 exit = 1
-output_contains = ["BoundaryMid.Mid.Value", "check (harness=false, exit 1)"]
+output_contains = ["BoundaryMid.Mid.Value", "check (Main, exit 1)"]
 
 [[step]]
 tool = "check"

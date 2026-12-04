@@ -4,7 +4,7 @@
 > `src/libraries/z42.core/src/Assert.z42`、`src/libraries/z42.harness/src/TestAttributes.z42`、`src/compiler/z42c.symbols/src/Symbols/TestAttrEnforcer.z42`、
 > `src/toolchain/builder/src/builder_test.z42`
 >
-> 测试文件放在哪、`[tests]` / `[[test]]` / `[benches]` 怎么配、`harness = false` 是什么，
+> 测试文件放在哪、`[tests]` / `[[test]]` / `[benches]` 怎么配、怎样自动选择目标入口，
 > 见[工程清单 z42.toml](toolchain/z42-toml.md) 的「测试 / Bench / Example 目标配置」一节。
 
 z42 的测试单元是**贴了 `[Test]` 的零参 `void` 自由函数**；`z42 test` 编译工程后把它们逐个跑掉，
@@ -535,7 +535,7 @@ bench[addition] min=375ns median=417ns max=3583ns mean=432ns stddev=109ns sample
 
 - [`z42` 命令面](toolchain/cli-z42.md)——`z42 test` / `z42 bench` 的旗标全表、产物位置、通用退出码
 - [工程清单 z42.toml](toolchain/z42-toml.md)——`[tests]` / `[[test]]` / `[benches]` 字段、
-  `harness = false` 的退出码目标、三层依赖合并
+  由 Main 退出码判定的目标、三层依赖合并
 - [平台与宿主信息](stdlib/core.Platform.md)——`Platform.OS()` / `Capabilities()` 的完整取值与谓词
 - [闭包与捕获](language/closures.md)——lambda 按值快照捕获的完整规则
 - [异常](language/exceptions.md)——`Exception` 层次与 `catch` 语义

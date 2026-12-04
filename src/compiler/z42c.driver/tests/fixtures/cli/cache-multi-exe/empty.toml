@@ -1,0 +1,9 @@
+[project]
+name = "selection"
+
+[sources]
+include = ["*.z42"]
+
+[[exe]]
+name = "empty"
+include = ["missing.z42"]
