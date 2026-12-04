@@ -30,26 +30,6 @@ int _builderPackageJobs(ParseResult r) {
     return jobs;
 }
 
-string _builderWorkerProgram() {
-    string[] dirs = ModuleSearch.Dirs();
-    int i = 0;
-    while (i < dirs.Length) {
-        string path = Path.Join(dirs[i], "z42.builder.zpkg");
-        if (File.Exists(path)) { return path; }
-        i = i + 1;
-    }
-    throw new Exception("cannot locate this builder's package worker program");
-}
-
-string _builderWorkerVm() {
-    string vm = OperatingSystem.ExecutablePath();
-    string name = Path.GetFileName(vm);
-    if ((name == "z42vm" || name == "z42vm.exe") && File.Exists(vm)) { return vm; }
-    vm = _hostVmPath();
-    if (vm.Length == 0) { throw new Exception("cannot locate package worker VM"); }
-    return vm;
-}
-
 int _builderGraphRun(ParseResult r, string ws, string profile) {
     try {
         WorkspaceLayoutPlan plan = _builderGraphPlan(ws, profile, r.GetFlag("workspace"));
@@ -61,10 +41,8 @@ int _builderGraphRun(ParseResult r, string ws, string profile) {
         PackageWorker[] workers = new PackageWorker[plan.Count];
         int i = 0;
         while (i < plan.Count) {
-            Process command = new Process(vm);
-            string? mode = RuntimeConfig.Get("mode");
-            if (mode != null) { command.Arg("--mode").Arg(mode); }
-            command.Arg(program).Arg("--").Arg("--package-worker").Arg("builder-workspace-v1")
+            Process command = _builderWorkerProcess(vm, program);
+            command.Arg("--package-worker").Arg("builder-workspace-v1")
                 .Arg(absolute).Arg(pin).Arg(plan.Names[i]).Arg(profile).Arg(r.GetOption("rid"));
             workers[i] = new PackageWorker(command); i = i + 1;
         }

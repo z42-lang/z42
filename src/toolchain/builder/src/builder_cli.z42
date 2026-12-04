@@ -15,6 +15,7 @@ using Z42.Project;   // ManifestLoader / BuildLayout（clean）
 void Main() {
     string[] args = Environment.GetCommandLineArgs();
     if (args.Length > 0 && args[0] == "--package-worker") { Environment.Exit(_builderWorkspaceWorker(args)); return; }
+    if (args.Length > 0 && args[0] == "--reflective-worker") { Environment.Exit(_runReflectiveWorker(args)); return; }
     Environment.Exit(_runBuilderGuarded(args));
 }
 

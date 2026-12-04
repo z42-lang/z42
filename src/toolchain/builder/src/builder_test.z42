@@ -93,7 +93,7 @@ int _runDevTargets(ParseResult r, string verb, string format) {
 }
 
 [Suppress("style.fnLinesHard", "81 body lines；拆分见 code-organization.md")]
-int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath) {
+int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath, bool isolate = false) {
     ProjectManifest m = ManifestLoader.Load(tomlPath);
     foreach (var error in m.UnknownKeys) { ConsoleError.WriteLine("z42b: " + tomlPath + ": " + error); }
     if (m.UnknownKeys.Length > 0) { return 2; }
@@ -201,10 +201,11 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath)
             ConsoleError.WriteLine("z42b " + verb + ": build produced no runnable artifact");
             return 1;
         }
-        return Runner.RunModule(b0.Dist, format);
+        return _runReflectiveArtifact(b0.Dist, format, isolate);
     }
 
     int worst = 0;
+    bool isolateTargets = isolate || targets.Length > 1;
     int ti = 0;
     while (ti < targets.Length) {
         DevTarget t = targets[ti];
@@ -214,7 +215,7 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath)
         // 父包只在第一个目标时建；同一进程里后续目标复用它的 dist（进程内编译器无增量，
         // 每个目标都建一遍 = 父包全量重编 N 遍）。`--reuse-parent` 让第一个也复用（编排方已建好）。
         bool reuseParent = r.GetFlag("reuse-parent") || ti > 0;
-        int rc = _runOneDevTarget(r, m, t, kind, tomlPath, format, reuseParent);
+        int rc = _runOneDevTarget(r, m, t, kind, tomlPath, format, reuseParent, isolateTargets);
         if (rc != 0 && worst == 0) { worst = rc; }
         ti = ti + 1;
     }
@@ -225,7 +226,7 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath)
 // 建一个目标并跑它。派生 manifest 只活在内存里 —— 不写任何临时 toml（这正是本变更要消除的
 // 那条「伪造文件 → 落盘 → 读回来」往返；身份就是在那一步丢的）。
 int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
-                     string tomlPath, string format, bool reuseParent) {
+                     string tomlPath, string format, bool reuseParent, bool isolate) {
     string sourceDir = Path.GetDirectoryName(tomlPath);
     if (sourceDir.Length == 0) { sourceDir = "."; }
     Target tgt = _makeTarget(r, "");
@@ -279,10 +280,10 @@ int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
     rc = _stageDevTargetDependencies(derived, sourceDir, parentDist, dirs.Dist, release, targetClosure, depDirs);
     if (rc != 0) { return rc; }
 
-    return _runTestArtifact(dist, format, t.Name);
+    return _runTestArtifact(dist, format, t.Name, isolate);
 }
 
-int _runTestArtifact(string path, string format, string name) {
+int _runTestArtifact(string path, string format, string name, bool isolate = false) {
     if (path.EndsWith(".zpkg") && File.Exists(path)) {
         ZpkgInfo info;
         try { info = ZpkgReader.Open(File.ReadAllBytes(path), path); }
@@ -297,7 +298,29 @@ int _runTestArtifact(string path, string format, string name) {
             return rc;
         }
     }
-    return Runner.RunModule(path, format);
+    return _runReflectiveArtifact(path, format, isolate);
+}
+
+int _runReflectiveArtifact(string path, string format, bool isolate) {
+    if (!isolate) { return Runner.RunModule(path, format); }
+    // ModuleLoader binds executable packages by name for the lifetime of a VM.
+    // Independently built targets may resolve that name to different packages.
+    try {
+        return _builderWorkerProcess(_builderWorkerVm(), _builderWorkerProgram())
+            .Arg("--reflective-worker").Arg(path).Arg(format)
+            .Stdin(Stdio.Inherit()).Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
+    } catch (Exception e) {
+        ConsoleError.WriteLine("z42b: cannot run " + path + ": " + e.Message);
+        return 1;
+    }
+}
+
+int _runReflectiveWorker(string[] args) {
+    if (args.Length != 3) {
+        ConsoleError.WriteLine("z42b: expected an artifact path and format for the reflective worker");
+        return 2;
+    }
+    return Runner.RunModule(args[1], args[2]);
 }
 
 // Both runners load packages from the target's dist. Use the derived manifest so

@@ -1,0 +1,8 @@
+desc = "逐成员运行反射测试时隔离相同的类型全名"
+
+[[step]]
+args = ["test", "."]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 0
+stdout_contains = ["PASS SharedTests.Cases.runs_first", "PASS SharedTests.Cases.runs_second"]
+stdout_count = [["1 passed, 0 failed, 0 skipped", "2"]]
