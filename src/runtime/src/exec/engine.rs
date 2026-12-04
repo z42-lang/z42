@@ -44,6 +44,7 @@ pub enum StepMode {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DebugStopReason {
     Pause,
+    PauseAll,
     Breakpoint,
     Step,
 }
@@ -76,6 +77,9 @@ pub trait DebuggerBackend: Send + Sync {
 pub trait DebuggerController: Send + Sync {
     fn set_breakpoints(&self, file: String, lines: Vec<u32>);
     fn request_pause(&self);
+    fn request_pause_all(&self);
+    fn wait_until_all_paused(&self, timeout: std::time::Duration) -> bool;
+    fn resume_all(&self);
     fn threads(&self) -> Vec<DebugThreadId>;
     fn request_thread_pause(&self, thread: DebugThreadId) -> bool;
     fn wait_for_stop(&self, timeout: std::time::Duration) -> Option<Box<dyn DebuggerStop>>;

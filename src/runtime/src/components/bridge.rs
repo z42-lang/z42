@@ -323,6 +323,22 @@ impl DebugSession {
         self.controller.request_pause();
     }
 
+    /// Ask each active or newly entering interpreter thread to park at a bytecode boundary.
+    pub fn request_pause_all(&self) {
+        self.controller.request_pause_all();
+    }
+
+    /// Wait for all active interpreter threads to park or finish. An armed
+    /// pause with no active threads is complete and still holds future entrants.
+    pub fn wait_until_all_paused(&self, timeout: std::time::Duration) -> bool {
+        self.controller.wait_until_all_paused(timeout)
+    }
+
+    /// Release all stopped interpreter threads and cancel outstanding pause requests.
+    pub fn resume_all(&self) {
+        self.controller.resume_all();
+    }
+
     /// Snapshot of the interpreter threads currently executing or stopped.
     pub fn threads(&self) -> Vec<DebugThreadId> {
         self.controller.threads()

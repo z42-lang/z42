@@ -38,7 +38,9 @@ impl DebuggerStop for Stop {
 
     fn arm_step(&mut self, mode: StepMode) {
         let mut state = self.session.state.lock().unwrap();
-        if state.paused.contains(&self.pending.id) {
+        if !self.session.pause_all_requested.load(Ordering::Relaxed)
+            && state.paused.get(&self.pending.thread.id) == Some(&self.pending.id)
+        {
             state.steps.insert(
                 self.pending.thread.id,
                 StepPlan {
@@ -52,13 +54,13 @@ impl DebuggerStop for Stop {
 
 impl Drop for Stop {
     fn drop(&mut self) {
-        self.session
-            .state
-            .lock()
-            .unwrap()
-            .paused
-            .remove(&self.pending.id);
-        self.session.changed.notify_all();
+        let mut state = self.session.state.lock().unwrap();
+        if !self.session.pause_all_requested.load(Ordering::Relaxed)
+            && state.paused.get(&self.pending.thread.id) == Some(&self.pending.id)
+        {
+            state.paused.remove(&self.pending.thread.id);
+            self.session.changed.notify_all();
+        }
     }
 }
 
@@ -68,6 +70,29 @@ struct Controller(Arc<Session>);
 impl DebuggerController for Controller {
     fn request_pause(&self) {
         self.0.pause_requested.store(true, Ordering::Release);
+    }
+
+    fn request_pause_all(&self) {
+        let _state = self.0.state.lock().unwrap();
+        self.0.pause_all_requested.store(true, Ordering::Release);
+    }
+
+    fn wait_until_all_paused(&self, timeout: Duration) -> bool {
+        let state = self.0.state.lock().unwrap();
+        let requested = || self.0.pause_all_requested.load(Ordering::Relaxed);
+        let (state, _) = self
+            .0
+            .changed
+            .wait_timeout_while(state, timeout, |state| {
+                requested() && !state.all_threads_paused()
+            })
+            .unwrap();
+        requested() && state.all_threads_paused()
+    }
+
+    fn resume_all(&self) {
+        let mut state = self.0.state.lock().unwrap();
+        self.0.clear_stops(&mut state);
     }
 
     fn threads(&self) -> Vec<DebugThreadId> {
@@ -121,27 +146,34 @@ impl Drop for Controller {
     fn drop(&mut self) {
         let mut state = self.0.state.lock().unwrap();
         self.0.enabled.store(false, Ordering::Release);
-        self.0.pause_requested.store(false, Ordering::Release);
-        self.0
-            .thread_pause_requested
-            .store(false, Ordering::Release);
         state.breakpoints.clear();
         state.threads.clear();
-        state.thread_pauses.clear();
-        state.steps.clear();
-        state.pending.clear();
-        state.paused.clear();
-        self.0.changed.notify_all();
+        self.0.clear_stops(&mut state);
     }
 }
 
 #[derive(Default)]
 struct Session {
     enabled: AtomicBool,
+    pause_all_requested: AtomicBool,
     pause_requested: AtomicBool,
     thread_pause_requested: AtomicBool,
     state: Mutex<State>,
     changed: Condvar,
+}
+
+impl Session {
+    // Pause-all and paused entries change together under the state lock.
+    fn clear_stops(&self, state: &mut State) {
+        self.pause_all_requested.store(false, Ordering::Release);
+        self.pause_requested.store(false, Ordering::Release);
+        self.thread_pause_requested.store(false, Ordering::Release);
+        state.thread_pauses.clear();
+        state.steps.clear();
+        state.pending.clear();
+        state.paused.clear();
+        self.changed.notify_all();
+    }
 }
 
 #[derive(Default)]
@@ -152,8 +184,16 @@ struct State {
     thread_pauses: BTreeSet<DebugThreadId>,
     steps: BTreeMap<DebugThreadId, StepPlan>,
     pending: VecDeque<PendingStop>,
-    paused: BTreeSet<u64>,
+    paused: BTreeMap<DebugThreadId, u64>,
     next_stop: u64,
+}
+
+impl State {
+    fn all_threads_paused(&self) -> bool {
+        self.threads
+            .iter()
+            .all(|thread| self.paused.contains_key(thread))
+    }
 }
 
 struct StepPlan {
@@ -209,6 +249,9 @@ impl DebuggerBackend for Backend {
         block: u32,
         instruction: u32,
     ) -> Option<DebugStopReason> {
+        if self.0.pause_all_requested.load(Ordering::Acquire) {
+            return Some(DebugStopReason::PauseAll);
+        }
         if self.take_thread_pause(thread.id)
             || (self.0.pause_requested.load(Ordering::Acquire)
                 && self.0.pause_requested.swap(false, Ordering::AcqRel))
@@ -246,10 +289,16 @@ impl DebuggerBackend for Backend {
         if !self.is_enabled() {
             return;
         }
+        // A bulk resume can cancel a pause between the probe and parking.
+        if reason == DebugStopReason::PauseAll
+            && !self.0.pause_all_requested.load(Ordering::Relaxed)
+        {
+            return;
+        }
         state.steps.remove(&thread.id);
         let id = state.next_stop;
         state.next_stop += 1;
-        state.paused.insert(id);
+        state.paused.insert(thread.id, id);
         state.pending.push_back(PendingStop {
             id,
             thread,
@@ -260,7 +309,7 @@ impl DebuggerBackend for Backend {
         drop(
             self.0
                 .changed
-                .wait_while(state, |state| state.paused.contains(&id))
+                .wait_while(state, |state| state.paused.get(&thread.id) == Some(&id))
                 .unwrap(),
         );
     }
@@ -280,6 +329,7 @@ impl DebuggerBackend for Backend {
         self.0
             .thread_pause_requested
             .store(!state.thread_pauses.is_empty(), Ordering::Release);
+        self.0.changed.notify_all();
     }
 }
 

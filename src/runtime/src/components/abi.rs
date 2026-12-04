@@ -279,5 +279,5 @@ pub struct DebuggerApi {
 
 unsafe impl ComponentInterface for DebuggerApi {
     const ID: InterfaceId = InterfaceId::new(0x7a34322e64656275672e6170692e7631);
-    const VERSION: u32 = 4;
+    const VERSION: u32 = 5;
 }
