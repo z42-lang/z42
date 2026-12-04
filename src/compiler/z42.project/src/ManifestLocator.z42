@@ -37,6 +37,15 @@ public sealed class ManifestLocation {
 
 public static class ManifestLocator {
 
+    /// 命令行省略目标时向上查找；显式目录只查这一层，显式文件按原路径使用。
+    public static ManifestLocation FromArgument(string target) {
+        if (target.Length == 0) { return ManifestLocator.FindUp("."); }
+        if (Directory.Exists(target)) { return ManifestLocator.FindIn(target); }
+        if (!File.Exists(target)) { return ManifestLocator._notFound(); }
+        int kind = Path.GetFileName(target) == "z42.workspace.toml" ? ManifestLocateKind.Workspace : ManifestLocateKind.Project;
+        return new ManifestLocation(kind, target, new string[0]);
+    }
+
     /// 从 `startDir` 逐级向上查找（规则见文件头）。
     /// `startDir` 为相对路径（通常就是 "."）时，返回的路径也相对它表达（"./z42.toml"、"../z42.toml"），
     /// 于是编译诊断里的源文件路径是用户熟悉的 `./src/Main.z42`，而不是一长串绝对路径。
@@ -85,6 +94,10 @@ public static class ManifestLocator {
     /// 未找到 / 歧义时给用户看的错误文本（多行，不含结尾换行）。各工具共用，措辞一致。
     /// `startDir` 为 "." 时说「当前目录」。
     public static string ErrorText(ManifestLocation loc, string startDir) {
+        return ManifestLocator.ErrorText(loc, startDir, true);
+    }
+
+    public static string ErrorText(ManifestLocation loc, string startDir, bool searchedParents) {
         if (loc.Kind == ManifestLocateKind.Ambiguous) {
             string s = "error: multiple manifests found; specify one:";
             int i = 0;
@@ -95,7 +108,7 @@ public static class ManifestLocator {
             return s;
         }
         string place = startDir == "." ? "the current directory" : "`" + startDir + "`";
-        return "error: could not find z42.toml in " + place + " or any parent directory\n"
+        return "error: could not find z42.toml in " + place + (searchedParents ? " or any parent directory" : "") + "\n"
              + "  (create a project with: z42 new <name>)";
     }
 

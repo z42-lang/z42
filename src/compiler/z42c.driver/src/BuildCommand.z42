@@ -73,7 +73,7 @@ int _cmdBuild(string[] argv) {
         }
         else if (toml.Length == 0) { toml = a; }
         else {
-            ConsoleError.WriteLine("z42c build: unexpected argument `" + a + "` (only one manifest may be given)");
+            ConsoleError.WriteLine("z42c build: unexpected argument `" + a + "` (only one build target may be given)");
             return ExitCode.UsageError;
         }
         ai = ai + 1;
@@ -82,17 +82,33 @@ int _cmdBuild(string[] argv) {
         noIncremental, isFix, internalOf, jobsSet, packageJobs, workspaceInProcess);
 }
 
-int _dispatchBuildOptions(string toml, bool isWorkspace, bool isRelease, string outputDir,
-    int cliAdd, int cliRemove, bool noIncremental, bool isFix, string internalOf, bool jobsSet, int packageJobs, bool workspaceInProcess) {
-    if (toml.Length == 0 && !isWorkspace) {
-        ManifestLocation loc = ManifestLocator.FindUp(".");
-        if (!loc.IsFound()) {
-            ConsoleError.WriteLine(ManifestLocator.ErrorText(loc, "."));
-            return ExitCode.UsageError;
-        }
-        if (loc.Kind == ManifestLocateKind.Workspace) { isWorkspace = true; }
-        else { toml = loc.ManifestPath; }
+string _resolveBuildManifest(string target, ref bool workspace) {
+    if (workspace && target.Length == 0) {
+        string cwd = Environment.GetCurrentDirectory();
+        string ws = _findWorkspaceToml(cwd);
+        if (ws.Length == 0) { ConsoleError.WriteLine("z42c build --workspace: no z42.workspace.toml from CWD upward (" + cwd + ")"); }
+        return ws;
     }
+    ManifestLocation loc = ManifestLocator.FromArgument(target);
+    if (!loc.IsFound()) {
+        if (target.Length > 0 && !Directory.Exists(target)) {
+            ConsoleError.WriteLine("z42c build: target not found: " + target);
+        } else {
+            ConsoleError.WriteLine(ManifestLocator.ErrorText(loc, target.Length == 0 ? "." : target, target.Length == 0));
+        }
+        return "";
+    }
+    if (loc.Kind == ManifestLocateKind.Workspace) { workspace = true; return loc.ManifestPath; }
+    if (!workspace) { return loc.ManifestPath; }
+    string memberWorkspace = WorkspaceLayout.FindWorkspaceFor(Path.GetDirectoryName(loc.ManifestPath));
+    if (memberWorkspace.Length == 0) { ConsoleError.WriteLine("z42c build --workspace: no workspace for " + loc.ManifestPath); }
+    return memberWorkspace;
+}
+
+int _dispatchBuildOptions(string target, bool isWorkspace, bool isRelease, string outputDir,
+    int cliAdd, int cliRemove, bool noIncremental, bool isFix, string internalOf, bool jobsSet, int packageJobs, bool workspaceInProcess) {
+    string toml = _resolveBuildManifest(target, ref isWorkspace);
+    if (toml.Length == 0) { return ExitCode.UsageError; }
     // 解析 optSet：无 CLI 覆盖 → -1（PackageCompile 取 profile 默认：release=All/debug=None）。
     // wire-optimize-manifest：**不在这里 resolve**。此前这里算出 optSet 再透下去，等于把
     // 「CLI 说了什么」压成一个结果值 —— 信息有损，深处再也没法与 toml `[optimize]` 正确复合
@@ -111,7 +127,7 @@ int _dispatchBuildOptions(string toml, bool isWorkspace, bool isRelease, string 
         }
         // --fix 暂不作用于 workspace（多成员批量），单包路径生效
         int fileJobs = jobsSet ? Z42.Package.ParallelConfig.Jobs(int.MaxValue) : 1;
-        return _buildWorkspace(isRelease, outputDir, cliAdd, cliRemove, noIncremental, packageJobs, fileJobs, workspaceInProcess);
+        return _buildWorkspace(toml, isRelease, outputDir, cliAdd, cliRemove, noIncremental, packageJobs, fileJobs, workspaceInProcess);
     }
     if (workspaceInProcess) { ConsoleError.WriteLine("z42c build: --workspace-in-process requires a workspace"); return ExitCode.UsageError; }
     if (packageJobs != 1) { ConsoleError.WriteLine("z42c build: --package-jobs requires an explicit workspace graph"); return ExitCode.UsageError; }
@@ -124,10 +140,10 @@ int _unknownOpt(string name) {
 }
 
 void _buildUsage() {
-    Console.WriteLine("usage: z42c build [<manifest>] [options]");
+    Console.WriteLine("usage: z42c build [<directory> | <manifest>] [options]");
     Console.WriteLine("");
-    Console.WriteLine("Compile a project. Without <manifest>, the nearest z42.toml (or z42.workspace.toml)");
-    Console.WriteLine("in the current directory or its parents is used.");
+    Console.WriteLine("Compile a project or workspace. An explicit directory is searched at that level only.");
+    Console.WriteLine("Without a target, the nearest manifest in the current directory or its parents is used.");
     Console.WriteLine("");
     Console.WriteLine("options:");
     Console.WriteLine("  --release              release profile (default: debug)");

@@ -214,10 +214,9 @@ include = ["src/**/*.z42"]
 
 `z42 test` 默认发现 `tests/*.z42`，`z42 bench` 默认发现 `benches/*.z42`。可分别用 `[tests].auto = false` 和 `[benches].auto = false` 关闭。 [工程清单](z42-toml.md#约定自动发现)
 
-## `z42 build [<manifest>] [options]`
+## `z42 build [<目标>] [options]`
 
-编译工程（增量：只重编改动过的文件），产物写入 dist 目录。单工程原样转发给 z42c，帮助里的
-用法行也写作 `z42c build`。
+目标可以是工程目录或清单文件。例如在父目录运行 `z42 build greeter`，会按[工程定位](#工程定位)规则在 `greeter/` 中查找清单，再增量编译。目录中有多份具名清单时，可以直接指定 `z42 build greeter/app.z42.toml`。单工程的帮助用法行写作 `z42c build`。
 
 目标是工作区（定位到工作区清单、给出工作区目录或清单，或带 `--workspace`）时改由 z42b
 逐成员构建，规则见[工作区](#工作区)；工作区的并行构建选项见同一节。

@@ -181,20 +181,17 @@ int _forwardProgram(string tool, string rel, string[] argv, string extraKey, str
 }
 
 // `z42 build` 的目标是不是 workspace（是 → 交 z42b 按 default_members 逐成员建；z42c 的 workspace 构建
-// 恒编全部成员）。判定看 argv 里第一个指向已存在清单 / 目录的参数；都没有 → 从当前目录向上找最近的清单。
-// `--workspace` 一律算 workspace。
+// 恒编全部成员）。仅位置参数指定构建目标；选项的值也可能是已存在的目录。
 bool _buildTargetsWorkspace(string[] argv) {
-    int w = 1;
-    while (w < argv.Length) { if (argv[w] == "--workspace") { return true; } w = w + 1; }
-    int i = 1;
-    while (i < argv.Length) {
+    string target = "";
+    for (int i = 1; i < argv.Length; i++) {
         string a = argv[i];
-        i = i + 1;
-        if (a.StartsWith("-")) { continue; }
-        if (Directory.Exists(a)) { return ManifestLocator.FindIn(a).Kind == ManifestLocateKind.Workspace; }
-        if (File.Exists(a)) { return a.EndsWith("z42.workspace.toml"); }
+        if (a == "--workspace") { return true; }
+        if (a == "--output-dir" || a == "--opt" || a == "--no-opt" || a == "--internal-of"
+            || a == "--jobs" || a == "--package-jobs" || a == "--rid") { i++; continue; }
+        if (target.Length == 0 && !a.StartsWith("-")) { target = a; }
     }
-    return ManifestLocator.FindUp(".").Kind == ManifestLocateKind.Workspace;
+    return ManifestLocator.FromArgument(target).Kind == ManifestLocateKind.Workspace;
 }
 
 // build → SDK 的 bin/z42c（apphost，自带兄弟包与 stdlib 解析）。argv 以 "build" 开头。

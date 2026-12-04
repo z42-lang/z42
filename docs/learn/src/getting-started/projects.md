@@ -21,6 +21,12 @@
 {{#include ../../../../examples/getting-started/projects/new/new.console:new}}
 ```
 
+在父目录可以直接构建刚创建的工程。`--quiet` 省略构建进度，编译诊断仍会显示。
+
+```console
+{{#include ../../../../examples/getting-started/projects/new/new.console:build-dir}}
+```
+
 > 工程名只能由小写字母、数字、`-`、`_`、`.` 组成，并以字母或数字开头，例如 `greeter`、`my-app`。
 
 > `z42 new` 还能建库工程等其它形态，全部选项见语言参考的

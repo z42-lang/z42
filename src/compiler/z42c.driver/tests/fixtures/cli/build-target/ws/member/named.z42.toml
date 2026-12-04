@@ -1,0 +1,6 @@
+[project]
+name = "target.member"
+kind = "lib"
+
+[sources]
+include = ["src/*.z42"]

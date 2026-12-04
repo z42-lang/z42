@@ -14,13 +14,8 @@ using Z42.Pipeline;
 // 兄弟解析扫全成员 dist 列表 + Z42_LIBS（外部 stdlib）。镜像 C# WorkspaceBuildOrchestrator
 // 的 workspaceLibDirs（成员 EffectiveDistDir 透传）。
 // noIncremental：CLI `--no-incremental` 透传到每个成员（此前 workspace 恒全量，现在默认读 cache）。
-int _buildWorkspace(bool isRelease, string outputDir, int cliAdd, int cliRemove, bool noIncremental, int packageJobs, int fileJobs, bool inProcess) {
-    string cwd = Environment.GetCurrentDirectory();
-    string wsToml = _findWorkspaceToml(cwd);
-    if (wsToml == "") {
-        ConsoleError.WriteLine("z42c build --workspace: no z42.workspace.toml from CWD upward (" + cwd + ")");
-        return ExitCode.UsageError;
-    }
+int _buildWorkspace(string wsToml, bool isRelease, string outputDir, int cliAdd, int cliRemove, bool noIncremental, int packageJobs, int fileJobs, bool inProcess) {
+    if (!Path.IsRooted(wsToml)) { wsToml = Path.Normalize(Path.Join(Environment.GetCurrentDirectory(), wsToml)); }
     if (outputDir != "") {
         if (inProcess || packageJobs != 1 || ManifestLoader.LoadWorkspace(wsToml).Graph != null) {
             ConsoleError.WriteLine("z42c build: explicit package graphs require isolated per-member output directories");

@@ -7,6 +7,17 @@ exit = 0
 exists = ["hello/z42.toml", "hello/src/Main.z42"]
 stdout_contains = ["z42 run"]
 
+[[step]]
+args = ["build", "--output-dir", "output", "hello", "--release"]
+exit = 0
+exists = ["output/hello.zpkg"]
+
+[[step]]
+args = ["build", "hello/src"]
+exit = 2
+stderr_contains = ["could not find z42.toml", "hello/src"]
+stderr_not_contains = ["parent directory", "uncaught exception"]
+
 # 构建进度行（cached: / wrote -> / cache ->）不得混进程序输出
 [[step]]
 args = ["run"]
