@@ -94,9 +94,7 @@ public static class TestReport {
             + "}";
     }
 
-    /// 最小 JSON 字符串转义：引号、反斜杠及异常消息里常见的控制字符。
-    ///
-    /// 对本报告携带的字符串（名字、状态、原因文本）已足够。
+    /// 转义 JSON 字符串中的双引号、反斜杠和 U+0000–U+001F 控制字符。
     public static string esc(string str) {
         string outp = "";
         int i = 0;
@@ -107,6 +105,11 @@ public static class TestReport {
             else if (c == "\n")  { outp = outp + "\\n"; }
             else if (c == "\r")  { outp = outp + "\\r"; }
             else if (c == "\t")  { outp = outp + "\\t"; }
+            else if ((int)c.CharAt(0) < 32) {
+                int code = (int)c.CharAt(0);
+                string hex = "0123456789abcdef";
+                outp = outp + "\\u00" + hex.Substring(code / 16, 1) + hex.Substring(code % 16, 1);
+            }
             else                 { outp = outp + c; }
             i = i + 1;
         }

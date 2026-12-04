@@ -1,0 +1,4 @@
+using Std.Harness;
+
+[Test]
+void reports_pass() { Assert.True(true); }
