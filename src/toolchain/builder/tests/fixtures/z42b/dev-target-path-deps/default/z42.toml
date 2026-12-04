@@ -1,0 +1,6 @@
+[project]
+name = "dev.fixture"
+kind = "lib"
+
+[dependencies]
+"dev.leaf" = { path = "../leaf" }

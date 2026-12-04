@@ -1,0 +1,7 @@
+namespace DevFixture;
+
+using DevLeaf;
+
+public static class DefaultFixture {
+    public static int Value() { return Leaf.Value(); }
+}

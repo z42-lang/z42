@@ -19,7 +19,7 @@ using Z42.Project;
 // ⇒ 加载父包时按同包待遇（其 internal 可见）。
 // extraDepDirs：已建的父包或 path 依赖闭包的 dist，闭包成员按依赖在前排列。
 int _orchestrate(ProjectManifest manifest, Target target, string sourceDir,
-                 string parentPkg, string[] extraDepDirs, int extraN, ref string sidecar) {
+                 string parentPkg, string[] extraDepDirs, int extraN, ref string sidecar, int preferredN = 0) {
     sidecar = "";
     Pipeline p = new Pipeline();
     p.WorkspaceDomain = BuilderWorkspaceState.Current();
@@ -39,7 +39,7 @@ int _orchestrate(ProjectManifest manifest, Target target, string sourceDir,
     ctx.Manifest    = manifest;
     ctx.Target      = target;
     ctx.Dirs        = dirs;
-    Inputs inputs = _initialInputs(manifest, extraDepDirs, extraN);
+    Inputs inputs = _initialInputs(manifest, extraDepDirs, extraN, preferredN);
     string[] prebuilt = _builderPrebuiltLibs(manifest, sourceDir);
     if (prebuilt == null || !_builderCheckPrebuiltDomain(prebuilt, p.WorkspaceDomain, inputs.Deps)) { return 1; }
     if (p.WorkspaceDomain == null && prebuilt.Length > 0) { inputs.Deps = _concat(prebuilt, inputs.Deps); }
@@ -145,10 +145,14 @@ Inputs _initialInputs(ProjectManifest m) { return _initialInputs(m, ""); }
 // **多个**额外目录，而 1 参版只收一个（那是「父包 dist」一个用例留下的形状）。
 // workspace 逐成员构建：本轮已建成员的 dist（WsSiblings）排在 Z42_LIBS 前，后续成员按名依赖兄弟成员
 // 时从这里解析（同 z42c workspace 构建「成员 dist 在前」）；已在 extraDepDirs 里的不重复加。
-Inputs _initialInputs(ProjectManifest m, string[] extraDepDirs, int extraN) {
+Inputs _initialInputs(ProjectManifest m, string[] extraDepDirs, int extraN, int preferredN = 0) {
     WorkspaceCompileDomain domain = BuilderWorkspaceState.Current();
     if (domain != null) { return _builderDomainInputs(domain); }
     string[] acc = new string[0];
+    // The dev target's resolved source paths take precedence over registered siblings.
+    for (int i = 0; i < preferredN; i++) {
+        acc = _concat(acc, Path.Glob(extraDepDirs[i], "*.zpkg"));
+    }
     int s = 0;
     while (s < WsSiblings.Count()) {
         string sd = WsSiblings.Dist(s);
@@ -157,7 +161,7 @@ Inputs _initialInputs(ProjectManifest m, string[] extraDepDirs, int extraN) {
     }
     string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
     if (libs.Length > 0) { acc = _concat(acc, Path.Glob(libs, "*.zpkg")); }
-    int k = 0;
+    int k = preferredN;
     while (k < extraN) {
         string d = extraDepDirs[k];
         k = k + 1;

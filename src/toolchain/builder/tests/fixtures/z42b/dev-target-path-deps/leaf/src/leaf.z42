@@ -1,0 +1,5 @@
+namespace DevLeaf;
+
+public static class Leaf {
+    public static int Value() { return 42; }
+}

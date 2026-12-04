@@ -1,0 +1,5 @@
+namespace DevFixture;
+
+public static class OverrideFixture {
+    public static int Value() { return 7; }
+}

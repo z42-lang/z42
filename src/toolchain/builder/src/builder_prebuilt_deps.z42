@@ -223,11 +223,11 @@ string[] _builderPlanPrebuiltCopy(BuilderPrebuiltCopies copies, string dir, stri
 }
 
 void _builderPlanPrebuilt(BuilderPrebuiltCopies copies, ProjectManifest manifest, string sourceDir,
-                         string[] extraDirs, int extraCount) {
+                         string[] extraDirs, int extraCount, int preferredN = 0) {
     string[] paths = _builderPrebuiltLibs(manifest, sourceDir);
     if (paths == null) { throw new Exception("cannot plan prebuilt dependencies for " + manifest.Project.Name); }
     if (paths.Length == 0) { return; }
-    string[] dirs = _builderInputDirectories(_concat(paths, _initialInputs(manifest, extraDirs, extraCount).Deps));
+    string[] dirs = _builderInputDirectories(_concat(paths, _initialInputs(manifest, extraDirs, extraCount, preferredN).Deps));
     StrMap seen = new StrMap();
     string[] queue = new string[paths.Length];
     int i = 0;
