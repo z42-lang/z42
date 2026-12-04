@@ -2,6 +2,85 @@
 use crate::object::{TypeDesc, Value};
 use crate::vm::VmContext;
 use crate::metadata::dispatch::isa::*;
+use crate::metadata::{ids::tokens::TypeKeyCell, Module};
+
+/// Test a value against the instruction target after generic substitution.
+pub fn is_instance(
+    ctx: &VmContext, module: &Module, value: &Value, declared: &str, site: &TypeKeyCell, bound: Option<&str>,
+) -> bool {
+    let fresh = TypeKeyCell::new();
+    let (target, key) = bound.map_or((declared, site), |target| (target, &fresh));
+    let receiver;
+    let value = if let Value::InterfaceRef(view) = value {
+        if view.matches_target(target) { return true; }
+        receiver = view.receiver();
+        &receiver
+    } else {
+        value
+    };
+    if bound.is_some() && bound_param_extra_isa(ctx, &module.type_registry, value, target) {
+        return true;
+    }
+    match value {
+        Value::StructRef { idx, frame_id } => struct_ref_isa(ctx, &module.type_registry, *idx, *frame_id, target),
+        Value::StructRefHeap { idx, frame_id } => struct_view_isa(ctx, &module.type_registry, *idx, *frame_id, target),
+        Value::BoxedStruct(b) => is_object_root(target) || boxed_struct_exact_type(b, target)
+            || isa_object(ctx, &module.type_registry, b.type_desc(), b.type_args_handle(), target, key),
+        Value::Null => false,
+        other => reference_or_primitive_matches(ctx, module, other, target, key),
+    }
+}
+
+/// Cast a value for the current frame. Only materializing a struct copy needs the
+/// destination frame ID. A type mismatch returns null; storage failures propagate.
+pub fn as_cast(
+    ctx: &VmContext, module: &Module, value: Value, declared: &str, site: &TypeKeyCell,
+    bound: Option<&str>, frame_id: impl FnOnce() -> u32,
+) -> anyhow::Result<Value> {
+    let fresh = TypeKeyCell::new();
+    let (target, key) = bound.map_or((declared, site), |target| (target, &fresh));
+    let value = if let Value::InterfaceRef(view) = value {
+        if is_object_root(target) || view.matches_target(target) { return Ok(value); }
+        view.receiver()
+    } else {
+        value
+    };
+    if bound.is_some() && bound_param_extra_isa(ctx, &module.type_registry, &value, target) {
+        return Ok(value);
+    }
+    match &value {
+        Value::BoxedStruct(b) => {
+            if boxed_struct_exact_type(b, target) {
+                if let Some(scalar) = b.borrow().boxed_scalar() {
+                    return Ok(scalar);
+                }
+                return super::structs::unbox_struct(ctx, frame_id(), b);
+            }
+            let matches = is_object_root(target)
+                || isa_object(ctx, &module.type_registry, b.type_desc(), b.type_args_handle(), target, key);
+            Ok(if matches { value } else { Value::Null })
+        }
+        Value::StructRefHeap { idx, frame_id: owner } =>
+            super::structs::copy_struct_view_out(ctx, frame_id(), *idx, *owner),
+        Value::StructRef { .. } | Value::Null => Ok(value),
+        other if reference_or_primitive_matches(ctx, module, other, target, key) => Ok(value),
+        _ => Ok(Value::Null),
+    }
+}
+
+fn is_object_root(target: &str) -> bool {
+    matches!(target, "Object" | "Std.Object")
+}
+
+fn reference_or_primitive_matches(
+    ctx: &VmContext, module: &Module, value: &Value, target: &str, key: &TypeKeyCell,
+) -> bool {
+    match value {
+        Value::Object(rc) => isa_object(ctx, &module.type_registry, rc.type_desc(), rc.type_args_handle(), target, key),
+        Value::Array(rc) => array_isa_in_registry(ctx, Some(module), &rc.borrow().element_type(), target),
+        other => crate::metadata::dispatch::receiver::prim_isa(other, target),
+    }
+}
 
 /// Array type tests consult the declaring module and its loader only when a
 /// mismatching bare name could be an erased type argument.

@@ -1,4 +1,4 @@
-//! Interop-owned per-VM buffers and optional Tier 1 native ABI support.
+//! Per-VM native resources, module calls and optional native type registration.
 //! Buffer pinning is available on every target. External type registration,
 //! libffi dispatch and dynamic loading require `native-interop`.
 //!
@@ -14,28 +14,45 @@
 //! # }
 //! ```
 //! ```compile_fail
-//! use z42::interop::tier1::ffi::z42_last_error;
+//! use z42::interop::ffi::z42_last_error;
 //! ```
 mod state;
 pub use state::{pin_owned_buffer, release_owned_buffer, pinned_owned_buffer_count};
 #[cfg(feature = "native-interop")]
 pub use state::{register_native_type, resolve_native_type, native_type_count};
 
+// Keep the original public module name for consumers that import the C entries directly.
 #[cfg(feature = "native-interop")]
-mod tier1;
-
+#[path = "ffi.rs"]
+pub mod exports;
 #[cfg(feature = "native-interop")]
-pub use tier1::{dispatch, error, exports, marshal, registry};
-#[cfg(feature = "native-interop")]
-pub use tier1::ffi::{z42_last_error, z42_register_type, z42_resolve_type, z42_set_panic_message};
+pub use exports::{z42_last_error, z42_register_type, z42_resolve_type, z42_set_panic_message};
 #[cfg(feature = "native-interop")]
 pub use z42_abi::{Z42Error, Z42TypeDescriptor_v1, Z42TypeRef};
+
+#[cfg(feature = "native-interop")]
+pub mod dispatch;
+#[cfg(feature = "native-interop")]
+pub mod error;
+#[cfg(feature = "native-interop")]
+pub mod marshal;
+#[cfg(feature = "native-interop")]
+pub mod registry;
+#[cfg(feature = "native-interop")]
+mod registered_call;
 #[cfg(feature = "native-interop")]
 pub use registry::{MethodEntry, RegisteredType};
 #[cfg(feature = "native-interop")]
-pub(crate) use tier1::call::call_registered;
+pub(crate) use registered_call::call_registered;
 #[cfg(feature = "native-interop")]
-pub(crate) use tier1::error::install_native_panic_forwarder;
+pub(crate) use error::install_native_panic_forwarder;
+
+#[cfg(all(test, feature = "native-interop"))]
+mod dispatch_tests;
+#[cfg(all(test, feature = "native-interop"))]
+mod marshal_tests;
+#[cfg(all(test, feature = "native-interop"))]
+mod registry_tests;
 #[cfg(test)]
 mod state_tests;
 

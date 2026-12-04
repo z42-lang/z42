@@ -14,7 +14,6 @@ use super::frame::Frame;
 use super::run::{exec_function, exec_function_from_regs, exec_function_from_receiver_regs};
 use super::run::exec_support::{has_forwarded_mta, resolve_forwarded_mta};
 use crate::exec::outcome::ExecOutcome;
-use crate::metadata::dispatch::receiver::prim_isa;
 
 /// Register-level helper operations for the interpreter execution loop.
 ///

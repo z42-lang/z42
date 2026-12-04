@@ -19,6 +19,7 @@ use super::registry::RegisteredType;
 const ABI_VERSION_MISMATCH: u32 = 906;
 
 use crate::exec::current_vm;
+pub use crate::exec::VmGuard;
 
 // ── Z42TypeRef sentinels ────────────────────────────────────────────────
 
@@ -71,7 +72,7 @@ pub unsafe extern "C" fn z42_register_type(
     };
 
     let arc = Arc::new(registered);
-    let inserted = match super::super::state::register_native_type(vm, arc.clone()) {
+    let inserted = match super::register_native_type(vm, arc.clone()) {
         Ok(inserted) => inserted,
         Err(e) => {
             error::set(TYPE_REGISTRATION_FAILURE, format!("{e:#}"));
@@ -113,7 +114,7 @@ pub unsafe extern "C" fn z42_resolve_type(
         Err(_) => return NULL_TYPE_REF,
     };
 
-    match super::super::state::resolve_native_type(vm, m, n) {
+    match super::resolve_native_type(vm, m, n) {
         Ok(Some(rc)) => type_ref_from_rc(&rc),
         Ok(None) => NULL_TYPE_REF,
         Err(e) => {
