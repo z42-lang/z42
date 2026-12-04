@@ -68,20 +68,9 @@ public class MemberInfo {
     [Native("__member_attribute_data")]
     private extern string[] __attributeData();
 
-    /// 按运行时类型身份返回第一个匹配的 attribute，无则返回 null。
-    public Std.Attribute? GetAttribute(Std.Type attributeType) {
-        Std.Attribute[] all = this.GetAttributes();
-        int i = 0;
-        while (i < all.Length) {
-            Std.Attribute a = all[i];
-            if ((object)a != null) {
-                Std.Type at = a.GetType();
-                if (at == attributeType) { return a; }
-            }
-            i = i + 1;
-        }
-        return null;
-    }
+    /// 按运行时类型身份构造首个匹配的 attribute，无则返回 null。
+    [Native("__member_attribute")]
+    public extern Std.Attribute? GetAttribute(Std.Type attributeType);
 
     /// 此成员的种类。类型报告 `TypeInfo`，嵌套类型报告 `NestedType`。
     public virtual MemberTypes MemberType {

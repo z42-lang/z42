@@ -1,8 +1,8 @@
 //! Source-level debugging for z42 bytecode.
 
 use z42_zpkg::debug::LineEntry;
+pub mod component;
 mod session;
-pub use session::{DebugSession, DebugStop};
 
 /// A bytecode position within one function's decoded body.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

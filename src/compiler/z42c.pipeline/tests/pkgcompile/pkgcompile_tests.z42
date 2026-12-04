@@ -7,6 +7,7 @@ using Std.Reflection;   // Activator（PR4d VM 执行 golden：外部 generator 
 using Z42.Pipeline;
 using Z42.Analyzers;   // LintConfig
 using Z42.Package;
+using Z42.IR;
 using Z42.Emission;
 using Std.Harness;
 
@@ -979,6 +980,7 @@ void test_assembly_get_functions_reflects_free_functions() {
     Assert.Equal("MarkAttribute", isolatedMark.Name);
     Assert.True(isolatedAssembly.GetFunctions()[0].HasAttribute(isolatedMark));
     Assert.False(isolatedAssembly.GetFunctions()[0].HasAttribute(defaultMark));
+    Assert.Null(isolatedAssembly.GetFunctions()[0].GetAttribute(isolatedMark));
     Assert.True(fs[0].HasAttribute(defaultMark));
     AttributeData[] isolatedData = isolatedAssembly.GetFunctions()[0].GetAttributesData();
     Assert.Equal(1, isolatedData.Length);
@@ -1006,6 +1008,57 @@ void test_assembly_get_functions_reflects_free_functions() {
     Assert.Equal(true, fs[0].IsStatic);
     object r = fs[0].Invoke(null, new object[0]);
     Assert.Equal(42, (int)r);
+}
+
+[Test]
+void test_get_attribute_matches_legacy_generic_instances() {
+    string src = "namespace LegacyAttributeDemo;\nusing Std;\n"
+        + "public class TagAttribute<T> : Attribute {}\n"
+        + "public class UnrelatedAttribute : Attribute { public UnrelatedAttribute() { throw new InvalidOperationException(\"unrelated legacy factory\"); } }\n"
+        + "[Unrelated] [Tag<int>] [Tag<string>] public class Target {}\n";
+    CompileInputs input = _inputs(src, "lib");
+    input.Name = "demo.legacyattribute";
+    string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    if (libs != "") { string[] dirs = _depDirs(libs); input.LibsDirs = dirs; input.LibsDirsN = dirs.Length; }
+    CompileArtifacts artifacts = PackageCompile.Compile(input);
+    Assert.Equal(0, artifacts.ErrorCount);
+
+    // Older packages have the same factories and declaration references but no constructor data.
+    IrModule module = artifacts.Z.Modules[0].Module;
+    int removed = 0;
+    for (int i = 0; i < module.FuncCount; i = i + 1) {
+        IrFunction function = module.Functions[i];
+        int keep = 0;
+        for (int j = 0; j < function.AttrCount; j = j + 1) {
+            IrAttrRef attribute = function.Attrs[j];
+            if (attribute.TypeName == "$AttributeData") {
+                removed = removed + 1;
+            } else {
+                function.Attrs[keep] = attribute;
+                keep = keep + 1;
+            }
+        }
+        function.AttrCount = keep;
+    }
+    Assert.Equal(3, removed);
+
+    string temp = File.CreateTempDir("z42-legacy-attribute");
+    try {
+        string path = Path.Join(temp, "demo.legacyattribute.zpkg");
+        File.WriteAllBytes(path, ZpkgWriterZ.WritePacked(artifacts.Z, false).ToBytes());
+        ModuleLoader.Load(path);
+        Type target = Type.GetType("LegacyAttributeDemo.Target");
+        Type definition = Type.GetType("LegacyAttributeDemo.TagAttribute");
+        Type wanted = definition.MakeGenericType(new Type[] { typeof(string) });
+        Assert.True(target.HasAttribute(definition));
+        Assert.False(target.HasAttribute(wanted));
+        var selected = target.GetAttribute(wanted);
+        if (selected == null) { throw new InvalidOperationException("Missing legacy generic attribute"); }
+        Assert.True(selected.GetType() == wanted);
+        Assert.Null(target.GetAttribute(definition));
+    } finally {
+        Directory.Delete(temp, true);
+    }
 }
 
 class DeclaringOwner<T> {

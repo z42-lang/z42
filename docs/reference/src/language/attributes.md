@@ -104,7 +104,9 @@ void Demo() {
 | `PropertyInfo` | 同上 | 同上 | `[X] public int P { get; set; }` |
 
 `GetAttributes()` 为当次查询构造一批活实例。修改返回的数组或实例只影响当次结果。
-`GetAttribute(Type)` 按运行时类型身份匹配。
+`GetAttribute(Type)` 按运行时类型身份筛选应用记录，构造第一个匹配项。无匹配时返回 null。
+所选构造函数抛出的异常会传播给调用方。旧包若缺少泛型应用的类型实参，查询会在同一泛型定义的
+候选中构造实例来核对实参。
 
 ```z42
 Type t = typeof(Service);

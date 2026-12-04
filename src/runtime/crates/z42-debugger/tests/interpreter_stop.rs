@@ -2,11 +2,12 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::time::Duration;
-use z42::components::bridge::VmContext;
+use z42::components::abi::{register_static_component, DEBUGGER_COMPONENT, INTERP_COMPONENT};
+use z42::components::bridge::{debugger_backend, prepare_debugger, VmContext};
+use z42::host::{LoadOptions, LoadedProgram};
 use z42::metadata::{Function, Module};
 use z42::object::Value;
 use z42::threads::safepoint::request_gc_pause;
-use z42_debugger::DebugSession;
 use z42_zpkg::debug::LineEntry;
 use z42_zpkg::ir::FunctionCold;
 use z42_zpkg::{BasicBlock, ExecMode, Instruction, Terminator};
@@ -14,11 +15,41 @@ use z42_zpkg::{BasicBlock, ExecMode, Instruction, Terminator};
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[test]
+fn interpreter_runs_in_a_debugger_capable_build_without_a_session() {
+    let vm = VmContext::new();
+    let module = demo_module();
+    let result = z42_interp::run_returning(&vm, &module, &module.functions[0], &[]).unwrap();
+    assert_eq!(result, Some(Value::I64(42)));
+}
+
+#[test]
+fn interpreter_program_explicitly_prepares_one_debugger() {
+    use z42_zpkg::format::{ZBC_MAGIC, ZBC_VERSION_MAJOR, ZBC_VERSION_MINOR};
+    register_debugger();
+    let mut bytes = [0; 16];
+    bytes[..4].copy_from_slice(&ZBC_MAGIC);
+    bytes[4..6].copy_from_slice(&ZBC_VERSION_MAJOR.to_le_bytes());
+    bytes[6..8].copy_from_slice(&ZBC_VERSION_MINOR.to_le_bytes());
+    let mut program = LoadedProgram::load_bytes(
+        &bytes,
+        LoadOptions {
+            mode: ExecMode::Interp,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let session = program.prepare_debugger().unwrap();
+    assert!(session.wait_for_stop(Duration::ZERO).is_none());
+    assert!(program.prepare_debugger().is_err());
+}
+
+#[test]
 fn source_breakpoints_stop_before_instruction_and_terminator_and_allow_gc() {
     let module = demo_module();
     let owner = VmContext::new();
     // The backend is statically linked and installed before spawning the worker.
-    let session = unsafe { DebugSession::attach(&owner) }.unwrap();
+    register_debugger();
+    let session = unsafe { prepare_debugger(&owner) }.unwrap();
     session.set_breakpoints("demo.z42".into(), [10, 11]);
     std::thread::scope(|scope| {
         let session = session;
@@ -49,7 +80,8 @@ fn dropping_session_resumes_all_workers_and_disarms_later_breakpoints() {
     let module = demo_module();
     let owner = VmContext::new();
     // The backend is statically linked and installed before spawning the workers.
-    let session = unsafe { DebugSession::attach(&owner) }.unwrap();
+    register_debugger();
+    let session = unsafe { prepare_debugger(&owner) }.unwrap();
     session.set_breakpoints("demo.z42".into(), [10, 11]);
     std::thread::scope(|scope| {
         let session = session;
@@ -71,12 +103,29 @@ fn dropping_session_resumes_all_workers_and_disarms_later_breakpoints() {
         let next = session.wait_for_stop(TIMEOUT).unwrap();
         assert_eq!(next.stack()[0].line, 11);
         drop(session);
+        assert!(!debugger_backend(&owner).unwrap().is_enabled());
         for worker in workers {
             assert_eq!(worker.join().unwrap(), Some(Value::I64(42)));
         }
         // The caller can retain snapshots after the session disconnects.
         assert_eq!(second.stack()[0].line, 10);
         assert_eq!(next.stack()[0].line, 11);
+    });
+}
+
+fn register_debugger() {
+    if std::env::var_os("Z42_TEST_DYNAMIC_DEBUGGER").is_some() {
+        return;
+    }
+    static REGISTRATION: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    REGISTRATION.get_or_init(|| unsafe {
+        register_static_component(INTERP_COMPONENT, z42_interp::component::z42_interp_init)
+            .unwrap();
+        register_static_component(
+            DEBUGGER_COMPONENT,
+            z42_debugger::component::z42_debugger_init,
+        )
+        .unwrap();
     });
 }
 

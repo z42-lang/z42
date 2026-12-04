@@ -1,30 +1,29 @@
 //! Per-VM breakpoint configuration and stop delivery.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
-use z42::components::bridge::{install_debugger_backend, DebuggerBackend, VmContext};
+use z42::components::bridge::{
+    install_debugger_backend, DebuggerBackend, DebuggerController, DebuggerStop, VmContext,
+};
 use z42::exec::stack::FrameSnapshot;
 use z42_zpkg::debug::LineEntry;
 
 /// A breakpoint stop. Consuming it resumes just the mutator that reported it.
-pub struct DebugStop {
+struct Stop {
     id: u64,
     stack: Vec<FrameSnapshot>,
     session: Arc<Session>,
 }
 
-impl DebugStop {
-    pub fn stack(&self) -> &[FrameSnapshot] {
+impl DebuggerStop for Stop {
+    fn stack(&self) -> &[FrameSnapshot] {
         &self.stack
-    }
-
-    pub fn resume(self) {
-        // Dropping the stop releases its mutator.
     }
 }
 
-impl Drop for DebugStop {
+impl Drop for Stop {
     fn drop(&mut self) {
         self.session.state.lock().unwrap().paused.remove(&self.id);
         self.session.changed.notify_all();
@@ -32,22 +31,11 @@ impl Drop for DebugStop {
 }
 
 /// The tool's connection to one VM. Dropping it releases every stopped mutator.
-pub struct DebugSession(Arc<Session>);
+struct Controller(Arc<Session>);
 
-impl DebugSession {
-    /// Bind the debugger before beginning managed execution.
-    ///
-    /// # Safety
-    /// The debugger library must remain loaded until this Core is destroyed.
-    /// Install before starting the VM or any of its workers.
-    pub unsafe fn attach(ctx: &VmContext) -> anyhow::Result<Self> {
-        let session = Arc::new(Session::default());
-        unsafe { install_debugger_backend(ctx, Box::new(Backend(Arc::clone(&session))))? };
-        Ok(Self(session))
-    }
-
+impl DebuggerController for Controller {
     /// Replace the breakpoints for one symbol file. An empty set clears it.
-    pub fn set_breakpoints(&self, file: String, lines: impl IntoIterator<Item = u32>) {
+    fn set_breakpoints(&self, file: String, lines: Vec<u32>) {
         let lines: BTreeSet<_> = lines.into_iter().filter(|&line| line != 0).collect();
         let mut state = self.0.state.lock().unwrap();
         if lines.is_empty() {
@@ -58,7 +46,7 @@ impl DebugSession {
     }
 
     /// Receive the next stop, waiting up to the supplied timeout.
-    pub fn wait_for_stop(&self, timeout: Duration) -> Option<DebugStop> {
+    fn wait_for_stop(&self, timeout: Duration) -> Option<Box<dyn DebuggerStop>> {
         let state = self.0.state.lock().unwrap();
         let (mut state, _) = self
             .0
@@ -66,17 +54,18 @@ impl DebugSession {
             .wait_timeout_while(state, timeout, |state| state.pending.is_empty())
             .unwrap();
         let (id, stack) = state.pending.pop_front()?;
-        Some(DebugStop {
+        Some(Box::new(Stop {
             id,
             stack,
             session: Arc::clone(&self.0),
-        })
+        }))
     }
 }
 
-impl Drop for DebugSession {
+impl Drop for Controller {
     fn drop(&mut self) {
         let mut state = self.0.state.lock().unwrap();
+        self.0.enabled.store(false, Ordering::Release);
         state.breakpoints.clear();
         state.pending.clear();
         state.paused.clear();
@@ -86,12 +75,14 @@ impl Drop for DebugSession {
 
 #[derive(Default)]
 struct Session {
+    enabled: AtomicBool,
     state: Mutex<State>,
     changed: Condvar,
 }
 
 #[derive(Default)]
 struct State {
+    opened: bool,
     breakpoints: BTreeMap<String, BTreeSet<u32>>,
     pending: VecDeque<(u64, Vec<FrameSnapshot>)>,
     paused: BTreeSet<u64>,
@@ -101,6 +92,20 @@ struct State {
 struct Backend(Arc<Session>);
 
 impl DebuggerBackend for Backend {
+    fn open_session(&self) -> Option<Box<dyn DebuggerController>> {
+        let mut state = self.0.state.lock().unwrap();
+        if state.opened {
+            return None;
+        }
+        state.opened = true;
+        self.0.enabled.store(true, Ordering::Release);
+        Some(Box::new(Controller(Arc::clone(&self.0))))
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.0.enabled.load(Ordering::Acquire)
+    }
+
     fn should_stop(&self, table: &[LineEntry], block: u32, instruction: u32) -> bool {
         let end = table.partition_point(|entry| (entry.block, entry.instr) <= (block, instruction));
         let Some(index) = end.checked_sub(1) else {
@@ -140,4 +145,8 @@ impl DebuggerBackend for Backend {
                 .unwrap(),
         );
     }
+}
+
+pub(super) unsafe fn install(ctx: &VmContext) -> anyhow::Result<()> {
+    unsafe { install_debugger_backend(ctx, Box::new(Backend(Arc::new(Session::default())))) }
 }

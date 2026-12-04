@@ -32,6 +32,19 @@ fn explicit_disable_and_missing_dynamic_library_fail() {
         assert!(failure(ExecMode::Jit, off).contains("JIT backend is disabled"));
     }
 }
+
+#[test]
+fn missing_debugger_library_reports_the_debugger_source() {
+    let missing = std::env::temp_dir().join("z42-backend-missing-test").join("libz42_debugger.so");
+    let error = super::backends::select(
+        ComponentOptions::default(),
+        &BackendSource::Dynamic(missing),
+        DEBUGGER_COMPONENT,
+        "debugger",
+        &Default::default(),
+    ).err().expect("missing debugger must fail");
+    assert!(error.to_string().contains("debugger backend unavailable"));
+}
 #[cfg(not(all(feature = "jit", z42_jit_supported)))]
 #[test]
 fn absent_static_jit_is_an_error_without_fallback() {

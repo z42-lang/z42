@@ -38,8 +38,19 @@ pub(super) fn linked(id: ComponentId) -> Option<ComponentInit> {
     None
 }
 
+fn backend_library(id: ComponentId) -> (&'static str, &'static str) {
+    if id == INTERP_COMPONENT {
+        ("z42_interp", "z42_interp_init")
+    } else if id == PROFILER_COMPONENT {
+        ("z42_profiler", "z42_profiler_init")
+    } else if id == DEBUGGER_COMPONENT {
+        ("z42_debugger", "z42_debugger_init")
+    } else {
+        ("z42_jit", "z42_jit_init")
+    }
+}
 fn dynamic_paths(id: ComponentId, policy: &crate::loader::NativeLoading) -> Vec<PathBuf> {
-    let stem = if id == INTERP_COMPONENT { "z42_interp" } else if id == PROFILER_COMPONENT { "z42_profiler" } else { "z42_jit" };
+    let (stem, _) = backend_library(id);
     crate::pal::dynlib::candidate_paths(stem, policy.search_dirs.clone())
 }
 fn auto_available(id: ComponentId) -> bool {
@@ -83,7 +94,7 @@ pub(super) fn select(options: ComponentOptions, source: &BackendSource, id: Comp
             if !path.is_file() && !crate::pal::dynlib::is_loader_name(&path) {
                 bail!("{name} backend unavailable: no linked selection and dynamic library `{}` was not found", path.display());
             }
-            let symbol = if id == INTERP_COMPONENT { "z42_interp_init" } else if id == PROFILER_COMPONENT { "z42_profiler_init" } else { "z42_jit_init" };
+            let (_, symbol) = backend_library(id);
             Ok(unsafe { options.with_dynamic(id, path, symbol) })
         }
     }
