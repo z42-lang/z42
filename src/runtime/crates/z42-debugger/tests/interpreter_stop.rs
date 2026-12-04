@@ -15,6 +15,80 @@ use z42_zpkg::{BasicBlock, CallInsn, ExecMode, Instruction, Terminator};
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[test]
+fn pause_all_holds_existing_stops_and_threads_that_enter_later() {
+    register_debugger();
+    let owner = VmContext::new();
+    let module = demo_module();
+    let session = unsafe { prepare_debugger(&owner) }.unwrap();
+    session.set_breakpoints("demo.z42".into(), [10]);
+    let (done, results) = std::sync::mpsc::channel();
+    let run = |core| {
+        let vm = VmContext::new_with_core(core);
+        let value = z42_interp::run_returning(&vm, &module, &module.functions[0], &[]).unwrap();
+        done.send(value).unwrap();
+    };
+
+    std::thread::scope(|scope| {
+        let session = session;
+        let core = owner.core_arc();
+        scope.spawn(move || run(core));
+        let breakpoint = session.wait_for_stop(TIMEOUT).unwrap();
+        assert_eq!(breakpoint.reason(), DebugStopReason::Breakpoint);
+        session.request_pause_all();
+        assert!(session.wait_until_all_paused(Duration::ZERO));
+
+        let core = owner.core_arc();
+        scope.spawn(move || run(core));
+        let entrant = session.wait_for_stop(TIMEOUT).unwrap();
+        assert_eq!(entrant.reason(), DebugStopReason::PauseAll);
+        assert_ne!(breakpoint.thread_id(), entrant.thread_id());
+        assert_eq!(session.threads().len(), 2);
+        assert!(session.wait_until_all_paused(TIMEOUT));
+        breakpoint.resume();
+        entrant.step(StepMode::Into);
+        assert_eq!(session.threads().len(), 2);
+        assert!(session.wait_until_all_paused(Duration::ZERO));
+        assert_eq!(
+            results.recv_timeout(Duration::from_millis(50)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout),
+        );
+
+        let gc_pause = request_gc_pause(&owner).expect("both stopped workers are GC-safe");
+        assert!(owner.heap().collect_full().kind.is_some());
+        drop(gc_pause);
+        session.resume_all();
+        for _ in 0..2 {
+            assert_eq!(results.recv_timeout(TIMEOUT).unwrap(), Some(Value::I64(42)));
+        }
+        assert!(session.threads().is_empty());
+        assert!(!session.wait_until_all_paused(Duration::ZERO));
+    });
+}
+
+#[test]
+fn disconnect_releases_a_worker_from_pause_all() {
+    register_debugger();
+    let owner = VmContext::new();
+    let module = demo_module();
+    let session = unsafe { prepare_debugger(&owner) }.unwrap();
+    session.request_pause_all();
+    assert!(session.wait_until_all_paused(Duration::ZERO));
+    std::thread::scope(|scope| {
+        let session = session;
+        let core = owner.core_arc();
+        let worker = scope.spawn(move || {
+            let vm = VmContext::new_with_core(core);
+            z42_interp::run_returning(&vm, &module, &module.functions[0], &[]).unwrap()
+        });
+        let stop = session.wait_for_stop(TIMEOUT).unwrap();
+        assert_eq!(stop.reason(), DebugStopReason::PauseAll);
+        drop(session);
+        assert_eq!(worker.join().unwrap(), Some(Value::I64(42)));
+        assert_eq!(stop.reason(), DebugStopReason::PauseAll);
+    });
+}
+
+#[test]
 fn thread_pause_only_stops_the_selected_interpreter_context() {
     register_debugger();
     let owner = VmContext::new();
