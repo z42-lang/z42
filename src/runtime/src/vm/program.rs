@@ -1,4 +1,6 @@
 //! Program lifetime, loading and first-call preparation.
+#[cfg(feature = "debugger-hooks")]
+pub use crate::components::bridge::StepMode;
 use super::{
     assembly::{self, ComponentInputs},
     VmContext,

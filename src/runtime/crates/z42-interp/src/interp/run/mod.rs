@@ -73,7 +73,12 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
     if let Some(debugger) = crate::components::bridge::debugger_backend(ctx)
         .filter(|debugger| debugger.is_enabled())
     {
-        return execute_blocks::<true>(ctx, module, func, &mut frame, Some(debugger));
+        let thread = crate::components::bridge::debugger_thread(ctx);
+        let result = execute_blocks::<true>(ctx, module, func, &mut frame, Some((debugger, thread)));
+        if thread.depth == 1 {
+            debugger.execution_finished(thread.id);
+        }
+        return result;
     }
     execute_blocks::<false>(
         ctx,
@@ -93,7 +98,10 @@ fn execute_blocks<const DEBUG: bool>(
     module: &Module,
     func: &Function,
     frame: &mut Frame,
-    #[cfg(feature = "debugger-hooks")] debugger: Option<&dyn crate::components::bridge::DebuggerBackend>,
+    #[cfg(feature = "debugger-hooks")] debugger: Option<(
+        &dyn crate::components::bridge::DebuggerBackend,
+        crate::components::bridge::DebugThread,
+    )>,
 ) -> Result<ExecOutcome> {
     // The resolved metadata is fixed for this activation.
     let resolved = func.resolved.get();
@@ -116,7 +124,8 @@ fn execute_blocks<const DEBUG: bool>(
         for (instr_idx, instr) in block.instructions[..n_instr].iter().enumerate() {
             #[cfg(feature = "debugger-hooks")]
             if DEBUG {
-                crate::components::bridge::probe_debugger(ctx, debugger.expect("debug execution requires an attached backend"), func, block_idx as u32, instr_idx as u32);
+                let (backend, thread) = debugger.expect("debug execution requires an attached backend");
+                crate::components::bridge::probe_debugger(ctx, backend, thread, func, block_idx as u32, instr_idx as u32);
             }
             // exec_instr returns:
             //   Ok(None)       — normal instruction completion
@@ -169,7 +178,8 @@ fn execute_blocks<const DEBUG: bool>(
 
         #[cfg(feature = "debugger-hooks")]
         if DEBUG {
-            crate::components::bridge::probe_debugger(ctx, debugger.expect("debug execution requires an attached backend"), func, block_idx as u32, n_instr as u32);
+            let (backend, thread) = debugger.expect("debug execution requires an attached backend");
+            crate::components::bridge::probe_debugger(ctx, backend, thread, func, block_idx as u32, n_instr as u32);
         }
         match &block.terminator {
             Terminator::Ret { reg: None }      => {
