@@ -1,6 +1,6 @@
 //! Program lifetime, loading and first-call preparation.
 #[cfg(feature = "debugger-hooks")]
-pub use crate::components::bridge::{DebugStopReason, DebugThreadId, StepMode};
+pub use crate::components::bridge::{DebugRegisterValue, DebugRegisters, DebugStopReason, DebugThreadId, StepMode};
 use super::{
     assembly::{self, ComponentInputs},
     VmContext,

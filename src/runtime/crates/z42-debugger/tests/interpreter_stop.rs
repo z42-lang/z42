@@ -4,15 +4,76 @@
 use std::time::Duration;
 use z42::components::abi::{register_static_component, DEBUGGER_COMPONENT, INTERP_COMPONENT};
 use z42::components::bridge::{debugger_backend, prepare_debugger, VmContext};
-use z42::host::{DebugStopReason, LoadOptions, LoadedProgram, StepMode};
+use z42::host::{DebugRegisterValue, DebugStopReason, LoadOptions, LoadedProgram, StepMode};
 use z42::metadata::{Function, Module};
 use z42::object::Value;
 use z42::threads::safepoint::request_gc_pause;
 use z42_zpkg::debug::LineEntry;
-use z42_zpkg::ir::FunctionCold;
+use z42_zpkg::ir::{ArrayNewLitInsn, FunctionCold};
 use z42_zpkg::{BasicBlock, CallInsn, ExecMode, Instruction, Terminator};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+
+#[test]
+fn stop_registers_are_bounded_owned_and_captured_before_execution() {
+    use DebugRegisterValue::*;
+
+    register_debugger();
+    let owner = VmContext::new();
+    let prefix = "x".repeat(255);
+    let function = function(
+        "Demo.Main",
+        vec![
+            Instruction::ConstI64 { dst: 0, val: 42 },
+            Instruction::ConstStr { dst: 1, idx: 0 },
+            Instruction::ArrayNewLit(Box::new(ArrayNewLitInsn {
+                dst: 2,
+                elems: Box::new([0]),
+                element_type: "long".into(),
+                stack_alloc: false,
+            })),
+        ],
+        &[(0, 10), (3, 11)],
+        300,
+    );
+    let module = module_with_strings(vec![function], vec![format!("{prefix}界")]);
+    let session = unsafe { prepare_debugger(&owner) }.unwrap();
+    session.set_breakpoints("demo.z42".into(), [10, 11]);
+    std::thread::scope(|scope| {
+        let session = session;
+        let core = owner.core_arc();
+        let worker = scope.spawn(move || {
+            let vm = VmContext::new_with_core(core);
+            z42_interp::run_returning(&vm, &module, &module.functions[0], &[]).unwrap()
+        });
+        let before = session.wait_for_stop(TIMEOUT).unwrap();
+        assert_eq!(before.stack()[0].line, 10);
+        assert_eq!(&before.registers().values[..3], &[Null, Null, Null]);
+        before.resume();
+
+        let after = session.wait_for_stop(TIMEOUT).unwrap();
+        assert_eq!(after.stack()[0].line, 11);
+        let registers = after.registers();
+        assert_eq!(registers.total, 300);
+        assert_eq!(registers.values.len(), 256);
+        let gc_pause = request_gc_pause(&owner).expect("the stopped worker is GC-safe");
+        assert!(owner.heap().collect_full().kind.is_some());
+        drop(gc_pause);
+        drop(session);
+        assert_eq!(worker.join().unwrap(), Some(Value::I64(42)));
+        assert_eq!(
+            &registers.values[..3],
+            &[
+                I64(42),
+                String {
+                    text: prefix,
+                    truncated: true
+                },
+                Opaque
+            ],
+        );
+    });
+}
 
 #[test]
 fn pause_all_holds_existing_stops_and_threads_that_enter_later() {
@@ -260,11 +321,13 @@ fn steps_into_out_of_and_over_calls() {
                 call(),
             ],
             &[(0, 10), (2, 11), (3, 12), (4, 13)],
+            1,
         ),
         function(
             "Demo.Callee",
             vec![Instruction::ConstI64 { dst: 0, val: 42 }],
             &[(0, 20), (1, 21)],
+            1,
         ),
     ]);
     register_debugger();
@@ -314,6 +377,7 @@ fn pause_requests_coalesce_and_stop_unsymbolicated_execution() {
         "Demo.Main",
         vec![Instruction::ConstI64 { dst: 0, val: 42 }],
         &[],
+        1,
     )]);
     let session = unsafe { prepare_debugger(&owner) }.unwrap();
     session.request_pause();
@@ -404,10 +468,16 @@ fn demo_module() -> Module {
         "Demo.Main",
         vec![Instruction::ConstI64 { dst: 0, val: 42 }],
         &[(0, 10), (1, 11)],
+        1,
     )])
 }
 
-fn function(name: &str, instructions: Vec<Instruction>, lines: &[(u32, u32)]) -> Function {
+fn function(
+    name: &str,
+    instructions: Vec<Instruction>,
+    lines: &[(u32, u32)],
+    max_reg: u32,
+) -> Function {
     Function::new(z42_zpkg::ir::Function {
         name: name.into(),
         param_count: 0,
@@ -423,7 +493,7 @@ fn function(name: &str, instructions: Vec<Instruction>, lines: &[(u32, u32)]) ->
         method_flags: 0,
         min_arg: 0,
         params_from: 0xff,
-        max_reg: 1,
+        max_reg,
         cold: Some(Box::new(FunctionCold {
             line_table: lines
                 .iter()
@@ -445,6 +515,10 @@ fn function(name: &str, instructions: Vec<Instruction>, lines: &[(u32, u32)]) ->
 }
 
 fn module(functions: Vec<Function>) -> Module {
+    module_with_strings(functions, Vec::new())
+}
+
+fn module_with_strings(functions: Vec<Function>, string_pool: Vec<String>) -> Module {
     let func_index = functions
         .iter()
         .enumerate()
@@ -453,7 +527,7 @@ fn module(functions: Vec<Function>) -> Module {
     Module::new(
         z42_zpkg::image::ModuleData {
             name: "Demo".into(),
-            string_pool: Vec::new(),
+            string_pool,
             classes: Vec::new(),
             func_index,
         },

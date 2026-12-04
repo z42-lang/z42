@@ -30,7 +30,10 @@ use crate::exec::{Engine, JitConfig, TierApi, TierBackend};
 pub use crate::diagnostics::sampling::{HeapSnapshotWriter, ProfilerBackend, SampleBackend};
 pub use crate::gc::walk::PausedHeap;
 #[cfg(feature = "debugger-hooks")]
-pub use crate::exec::engine::{DebugStopReason, DebugThread, DebugThreadId, DebuggerBackend, DebuggerController, DebuggerStop, StepMode};
+pub use crate::exec::engine::{
+    DebugRegisterValue, DebugRegisters, DebugSnapshot, DebugStopReason, DebugThread, DebugThreadId,
+    DebuggerBackend, DebuggerController, DebuggerStop, StepMode,
+};
 #[cfg(feature = "debugger-hooks")]
 pub use super::api::prepare_debugger;
 
@@ -91,15 +94,21 @@ pub fn probe_debugger(
     backend: &dyn DebuggerBackend,
     thread: DebugThread,
     function: &crate::metadata::Function,
+    registers: &[crate::object::Value],
     block: u32,
     instruction: u32,
 ) {
     if let Some(reason) = backend.stop_reason(thread, function.line_table(), block, instruction) {
         ctx.exec()
             .set_top_frame_pc(function.linear_offset(block, instruction));
-        let stack = ctx.exec().snapshot_call_stack();
+        // Copy while this frame is still a mutator-owned GC root. The parked
+        // backend only receives owned bytes and scalars, never VM handles.
+        let snapshot = DebugSnapshot {
+            stack: ctx.exec().snapshot_call_stack(),
+            registers: DebugRegisters::capture(registers),
+        };
         let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);
-        backend.stopped(thread, reason, stack);
+        backend.stopped(thread, reason, snapshot);
     }
 }
 
@@ -379,7 +388,12 @@ impl DebugStop {
     }
 
     pub fn stack(&self) -> &[crate::exec::stack::FrameSnapshot] {
-        self.stop.stack()
+        &self.stop.snapshot().stack
+    }
+
+    /// The raw bytecode registers of the innermost frame at this stop.
+    pub fn registers(&self) -> &DebugRegisters {
+        &self.stop.snapshot().registers
     }
 
     /// Release the stopped mutator. Dropping this handle has the same effect.

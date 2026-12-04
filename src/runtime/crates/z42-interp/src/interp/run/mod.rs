@@ -122,7 +122,7 @@ fn execute_blocks<const DEBUG: bool>(
             #[cfg(feature = "debugger-hooks")]
             if DEBUG {
                 let (backend, thread) = debugger.expect("debug execution requires an attached backend");
-                crate::components::bridge::probe_debugger(ctx, backend, thread, func, block_idx as u32, instr_idx as u32);
+                crate::components::bridge::probe_debugger(ctx, backend, thread, func, &frame.regs, block_idx as u32, instr_idx as u32);
             }
             // exec_instr returns:
             //   Ok(None)       — normal instruction completion
@@ -176,7 +176,7 @@ fn execute_blocks<const DEBUG: bool>(
         #[cfg(feature = "debugger-hooks")]
         if DEBUG {
             let (backend, thread) = debugger.expect("debug execution requires an attached backend");
-            crate::components::bridge::probe_debugger(ctx, backend, thread, func, block_idx as u32, n_instr as u32);
+            crate::components::bridge::probe_debugger(ctx, backend, thread, func, &frame.regs, block_idx as u32, n_instr as u32);
         }
         match &block.terminator {
             Terminator::Ret { reg: None }      => {

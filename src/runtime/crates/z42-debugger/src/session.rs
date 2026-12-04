@@ -5,10 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use z42::components::bridge::{
-    install_debugger_backend, DebugStopReason, DebugThread, DebugThreadId, DebuggerBackend,
-    DebuggerController, DebuggerStop, StepMode, VmContext,
+    install_debugger_backend, DebugSnapshot, DebugStopReason, DebugThread, DebugThreadId,
+    DebuggerBackend, DebuggerController, DebuggerStop, StepMode, VmContext,
 };
-use z42::exec::stack::FrameSnapshot;
 use z42_zpkg::debug::LineEntry;
 
 struct Stop {
@@ -20,12 +19,12 @@ struct PendingStop {
     id: u64,
     thread: DebugThread,
     reason: DebugStopReason,
-    stack: Vec<FrameSnapshot>,
+    snapshot: DebugSnapshot,
 }
 
 impl DebuggerStop for Stop {
-    fn stack(&self) -> &[FrameSnapshot] {
-        &self.pending.stack
+    fn snapshot(&self) -> &DebugSnapshot {
+        &self.pending.snapshot
     }
 
     fn reason(&self) -> DebugStopReason {
@@ -283,7 +282,7 @@ impl DebuggerBackend for Backend {
             .map(|_| DebugStopReason::Step)
     }
 
-    fn stopped(&self, thread: DebugThread, reason: DebugStopReason, stack: Vec<FrameSnapshot>) {
+    fn stopped(&self, thread: DebugThread, reason: DebugStopReason, snapshot: DebugSnapshot) {
         let mut state = self.0.state.lock().unwrap();
         // The tool may have disconnected since the probe elected to stop.
         if !self.is_enabled() {
@@ -303,7 +302,7 @@ impl DebuggerBackend for Backend {
             id,
             thread,
             reason,
-            stack,
+            snapshot,
         });
         self.0.changed.notify_all();
         drop(
