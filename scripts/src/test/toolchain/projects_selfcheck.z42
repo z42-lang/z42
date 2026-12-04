@@ -34,9 +34,41 @@ int _selfcheckTestProjects(string root, TargetTooling tt) {
         _checkTestProjectRun(root, tt, bare);
         _checkTestProjectRun(root, tt, named);
         _checkTestProjectAmbiguity(named);
+        _checkManifestTestSources(root, tt, Path.Join(dir, "manifest-cases"));
     } finally { Directory.Delete(dir, true); }
     Console.WriteLine("  test projects: canonical/named manifests, declared names and real runner passed");
     return 0;
+}
+
+void _checkManifestTestSources(string root, TargetTooling tt, string dir) {
+    string tc = Path.Join(dir, "src/toolchain");
+    string explicitTarget = Path.Join(tc, "explicit");
+    string section = Path.Join(tc, "section");
+    string named = "[[test]]\nname = \"contract\"\ninclude = [\"validation/check.z42\"]\n";
+    string glob = "[tests]\ninclude = [\"validation/*.z42\"]\n";
+    _writeManifestTestSource(explicitTarget, "[tests]\nauto = false\n" + named);
+    _writeManifestTestSource(section, glob);
+    _writeManifestTestSource(Path.Join(tc, "excluded"), glob + "exclude = [\"validation/check.z42\"]\n");
+    _writeManifestTestSource(Path.Join(tc, "disabled"), glob + "auto = false\n");
+    _writeManifestTestSource(Path.Join(section, "artifacts/copy"), named);
+    string[] dirs = _toolchainTestPkgs(dir);
+    _requireLibDiscovery(dirs.Length == 2 && dirs[0] == explicitTarget && dirs[1] == section,
+        "discover explicit and glob targets outside tests/, respecting auto, exclude and build outputs");
+    _checkTestProjectRun(root, tt, explicitTarget);
+    _checkTestProjectRun(root, tt, section);
+    File.Move(Path.Join(section, "z42.toml"), Path.Join(section, "custom.z42.toml"));
+    File.WriteAllText(Path.Join(section, "other.z42.toml"), "[project]\nname = \"other\"\n");
+    bool rejected = false;
+    try { _toolchainTestPkgs(dir); }
+    catch (Exception e) { rejected = e.Message.Contains("custom.z42.toml") && e.Message.Contains("other.z42.toml"); }
+    _requireLibDiscovery(rejected, "ambiguous custom test manifests must name both candidates");
+}
+
+void _writeManifestTestSource(string dir, string config) {
+    Directory.Create(Path.Join(dir, "validation"));
+    File.WriteAllText(Path.Join(dir, "z42.toml"), "[project]\nname = \"test.manifest.sources\"\n" + config);
+    File.WriteAllText(Path.Join(dir, "validation/check.z42"),
+        "using Std.Harness;\n[Test] void test_manifest_source() { Assert.Equal(42, 6 * 7); }\n");
 }
 
 void _writeTestProject(string dir, string file, string name) {

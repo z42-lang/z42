@@ -1,8 +1,7 @@
 // `xtask test toolchain [<comp>]` —— 工具链组件自己的用例（test-layout.md §1）：`src/toolchain/<comp>/` 下
 // 每个工程的 `tests/`，与库、编译器成员同一套 `[Test]` runner（_testPkgsCore → z42b）。
 //
-// 只收 `tests/` 里有 `fixtures/` 以外内容的工程：`tests/fixtures/` 是各 harness 的私有地盘（builder 的
-// manifest-targets / z42b 两套归 `xtask test toolchain builder`），不算单元。工具链用例从不进 app 语料，天然 host-only。
+// 工程可在清单中声明测试源码位置。tests/fixtures/ 由各组件的夹具执行器管理。
 namespace Z42Xtask;
 
 using Std.IO;
@@ -46,8 +45,7 @@ int _testToolchainCore(string comp, bool noBuild, string filter, bool noUnitsOk)
     return _testPkgsCore("test", "toolchain", dirs.ToArray(), noBuild, filter, "4", "interp", null, "", "", "");
 }
 
-// `src/toolchain/` 下有单元用例的工程目录（排序稳定）：目录里有工程清单，且 `tests/` 下有
-// `fixtures/` 以外的条目。不进 `tests/` 内部找工程 —— fixture 工程不是被测对象。
+// 工程选择只决定哪些清单交给 z42b。单元名、过滤、孤儿源诊断及执行仍归 z42b。
 string[] _toolchainTestPkgs(string root) {
     List<string> found = new List<string>();
     _tcCollect(Path.Join(root, "src/toolchain"), found);
@@ -55,12 +53,29 @@ string[] _toolchainTestPkgs(string root) {
 }
 
 void _tcCollect(string dir, List<string> found) {
-    if (_tcHasUnits(dir) && _toolchainPkgName(dir).Length > 0) { found.Add(dir); }
+    if (_tcIsTestProject(dir)) { found.Add(dir); }
     foreach (var e in _sortedStrings(Directory.Enumerate(dir))) {
-        if (e == "tests" || e.StartsWith(".")) { continue; }
+        if (e == "tests" || e == "artifacts" || e == "dist" || e == "node_modules" || e.StartsWith(".")) { continue; }
         string sub = Path.Join(dir, e);
         if (Directory.Exists(sub)) { _tcCollect(sub, found); }
     }
+}
+
+bool _tcIsTestProject(string dir) {
+    ManifestLocation loc = ManifestLocator.FindIn(dir);
+    if (loc.Kind != ManifestLocateKind.Project && loc.Kind != ManifestLocateKind.Ambiguous) { return false; }
+    bool conventional = _tcHasUnits(dir);
+    string[] candidates = loc.Kind == ManifestLocateKind.Project ? new string[] { loc.ManifestPath } : loc.Candidates;
+    foreach (var toml in candidates) {
+        ProjectManifest manifest = ManifestLoader.Load(toml);
+        TargetSection tests = manifest.TestsSection;
+        bool hasTests = conventional || manifest.TestCount > 0 || (tests.Auto
+            && SourceDiscovery.DiscoverWithExclude(dir, tests.Include, tests.IncCount, tests.Exclude, tests.ExcCount).Length > 0);
+        if (!hasTests) { continue; }
+        if (loc.Kind == ManifestLocateKind.Ambiguous) { throw new Exception(ManifestLocator.ErrorText(loc, dir)); }
+        return manifest.Project.Name.Length > 0;
+    }
+    return false;
 }
 
 bool _tcHasUnits(string dir) {
