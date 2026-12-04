@@ -809,6 +809,8 @@ int v = b.value;        // 字段 value 为 int
 `ConstraintChecker.Check` 从声明位和表达式中的类型引用接收解析后的类型。
 它递归检查类与接口的类型实参、数组元素、函数形参与返回类型。遇到泛型类实例时，
 先检查实参里的实例，再按类定义的全名查找该实例自身的约束。诊断指向整处源码类型引用。
+声明的类型引用携带所属类、接口或方法的类型环境，体内引用沿用绑定环境。
+依赖约束两侧都是形参时，复用泛型调用的依赖遍历，并按声明位置识别形参。
 
 ### 导入函数类型约束
 
@@ -833,13 +835,13 @@ var x = new Container<Animal, Vehicle>(...);      // ❌ E0402
 - `GenericConstraintBundle.TypeParamConstraint: string?` 存另一 type-param 名
 - `ResolveWhereConstraints` 优先识别 NamedType ∈ active type params（早于 class/interface 分派）
 - 体内成员查找：`SymbolTable.LookupEffectiveConstraints` 做"一跳"合并 — U 查找命中不了走 T 的 bundle
-- 调用点 `ValidateGenericConstraints`：拿到 typeArgs 映射后，比较 `typeArg[U]` 与 `typeArg[T]` 的子类型关系（IsSubclassOf；非 class 退回相等）
+- `ConstraintChecker` 将依赖的两侧映射到本次实例化的实参。两侧都是当前作用域的形参时，
+  从子项沿类或方法声明的依赖边查找上界，访问集合用于终止循环。
 - bundle flag bit3 + 条件 `type_param_name_idx`
 - Rust VM `verify_constraints` 对裸 type-param 引用跳过（本地即解）
 
 **限制**：
-- 一跳策略：`U: V, V: T` 的两跳不支持（实际场景少）
-- primitive / interface 作 typeArg 时只认相等性（不做 primitive 子类型）
+- 体内成员查找的约束合并目前只走一跳。
 
 ### 约束的 zbc / 运行期布局
 

@@ -1,0 +1,5 @@
+namespace Demo.DependentTypeConsumer;
+
+void Forward<T, U>(Demo.DependentTypes.Pair<T, U> value) { }
+
+void Main() { }

@@ -1,0 +1,66 @@
+namespace Z42cSemanticsConstraintParamRefTypeRefTests;
+
+using Z42.Semantics;
+using Std.Harness;
+
+string dependentTypePrelude() {
+    return "class Pair<Parent, Child> where Child : Parent { }\n"
+        + "interface IWrap<T> { }\n";
+}
+
+[Test]
+void test_type_ref_body_rejects_missing_dependency() {
+    string src = dependentTypePrelude()
+        + "void Use<T, U>() { var value = default(Pair<T, U>); }";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+    Assert.Equal("3", SemanticDump.FirstErrorPos(src).Split(":")[0]);
+}
+
+[Test]
+void test_nested_type_ref_field_requires_a_dependency_in_the_right_direction() {
+    string start = dependentTypePrelude();
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start
+        + "class Outer<T, U> where T : U { IWrap<Pair<T, U>[]> field; }"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start
+        + "class Outer<T, U> { IWrap<Pair<T, U>[]> field; } "
+        + "class Use { Outer<long, int> value; }"));
+}
+
+[Test]
+void test_type_ref_signature_requires_a_declared_dependency() {
+    string start = dependentTypePrelude();
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + "void Use<T, U>(Pair<T, U> value) { }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start + "void Use<T, U>(Pair<T, U> value) where U : T { }"));
+}
+
+[Test]
+void test_type_ref_body_accepts_same_parameter_and_transitive_dependency() {
+    string src = dependentTypePrelude()
+        + "void Use<T, V, U>() where U : V where V : T { "
+        + "var same = default(Pair<T, T>); var chain = default(Pair<T, U>); }";
+    Assert.Equal("", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_type_ref_signature_uses_enclosing_type_and_method_constraints() {
+    string start = dependentTypePrelude();
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "class Owner<T, U> { Pair<T, U> Get() where U : T { return null; } }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "interface IBound<T, U> where U : T { Pair<T, U> Get(); }"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start
+        + "interface IBound<T, U> { Pair<T, U> Get(); }"));
+}
+
+[Test]
+void test_type_ref_body_preserves_impl_target_parameter_order() {
+    string head = dependentTypePrelude() + "interface IUse { void Use(); }\n"
+        + "class Owner<T, U> where U : T { }\n"
+        + "impl<B, A> IUse for Owner<A, B> { public void Use() { var value = default(";
+    Assert.Equal("", SemanticDump.FirstErrorCode(head + "Pair<A, B>); } }"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(head + "Pair<B, A>); } }"));
+    string signature = "interface ICopy { Self Copy(); }\n"
+        + "class Owner<T, U> where U : T { }\n"
+        + "impl<B, A> ICopy for Owner<A, B> { public Owner<A, B> Copy() { return null; } }";
+    Assert.Equal("", SemanticDump.FirstErrorCode(signature));
+}

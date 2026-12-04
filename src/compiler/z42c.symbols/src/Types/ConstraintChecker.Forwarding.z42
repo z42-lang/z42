@@ -33,7 +33,9 @@ public sealed partial class ConstraintChecker {
 
         string key = caller.ImplTarget != null ? caller.ImplTarget.Fqn()
             : symbols.ClassConstraintKey(symbols.ScopeNs, caller.ClassName, classCount);
-        ConstraintSet owner = symbols.GetConstraints(key);
+        ConstraintSet owner = caller.IsInterfaceScope
+            ? symbols.GetIfaceConstraints(SymbolTable.IfaceConstraintKey(symbols.ScopeNs, caller.ClassName))
+            : symbols.GetConstraints(key);
         ITypeParamMap aliases = owner == null || required == null ? null : ConstraintChecker._implAliases(caller, owner);
         return ConstraintChecker._walkForwardedBounds(symbols, owner, method == null ? null : method.Owner,
             slot, upperSlot, required, aliases);
