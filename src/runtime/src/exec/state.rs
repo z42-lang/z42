@@ -3,10 +3,10 @@ use super::engine::EngineRegistry;
 
 pub(crate) struct ExecState {
     pub stack_alloc: super::call::stack_alloc::StackAllocPolicy,
-    pub engines: EngineRegistry,
     pub builtins: &'static [super::call::builtin_abi::BuiltinDesc],
     #[cfg(feature = "debugger-hooks")]
     pub debugger: std::sync::OnceLock<Box<dyn super::engine::DebuggerBackend>>,
+    pub engines: EngineRegistry,
 }
 
 impl ExecState {

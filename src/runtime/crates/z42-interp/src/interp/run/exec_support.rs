@@ -164,13 +164,10 @@ pub(super) fn try_native_exec(_ctx: &VmContext, _func: &Function, _args: &[Value
 /// interpreter loop and only the hand-off itself stays out of line.
 #[cfg(feature = "jit")]
 #[inline(always)]
-pub(super) fn try_osr(ctx: &VmContext, frame: &mut Frame, func: &Function, loop_header: usize)
+pub(super) fn try_osr<const DEBUG: bool>(ctx: &VmContext, frame: &mut Frame, func: &Function, loop_header: usize)
     -> Option<Result<ExecOutcome>>
 {
-    #[cfg(feature = "debugger-hooks")]
-    if crate::components::bridge::debugger_backend(ctx).is_some() {
-        return None;
-    }
+    if DEBUG { return None; }
     let tier = crate::exec::current_tier(ctx)?;
     frame.back_edge_count = frame.back_edge_count.wrapping_add(1);
     if frame.back_edge_count != tier.osr_threshold { return None; }
@@ -183,7 +180,7 @@ pub(super) fn try_osr(ctx: &VmContext, frame: &mut Frame, func: &Function, loop_
 
 #[cfg(not(feature = "jit"))]
 #[inline]
-pub(super) fn try_osr(_ctx: &VmContext, _frame: &mut Frame, _func: &Function, _loop_header: usize)
+pub(super) fn try_osr<const DEBUG: bool>(_ctx: &VmContext, _frame: &mut Frame, _func: &Function, _loop_header: usize)
     -> Option<Result<ExecOutcome>> { None }
 
 /// perf-vm-iteration Phase 1 (Decision 3): hot direct-call entry that fills the
