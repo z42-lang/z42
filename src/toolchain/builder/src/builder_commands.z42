@@ -97,7 +97,8 @@ ClosurePlan _buildPathDepClosure(string tomlPath, ProjectManifest consumer, Targ
         }
         string depDir = Path.GetDirectoryName(depToml);
         if (depDir.Length == 0) { depDir = "."; }
-        int drc = _orchestrate(depPm, t, depDir, "", dists, dn);
+        string sidecar;
+        int drc = _orchestrate(depPm, t, depDir, "", dists, dn, ref sidecar);
         if (drc != 0) { r.Rc = drc; return r; }
         // 落 dist（下一个成员与消费方都从这里解析它）。
         Dirs dd = _computeDirs(depPm, depDir, t.Profile);
@@ -109,7 +110,7 @@ ClosurePlan _buildPathDepClosure(string tomlPath, ProjectManifest consumer, Targ
             return r;
         }
         Directory.Create(dd.Dist);
-        File.Copy(depBuilt, Path.Join(dd.Dist, depPm.Project.Name + ".zpkg"));
+        _copyBuilderPackage(depBuilt, Path.Join(dd.Dist, depPm.Project.Name + ".zpkg"), sidecar);
         dists[dn] = dd.Dist; names[dn] = depPm.Project.Name; dn = dn + 1;
         WsSiblings.Note(depPm.Project.Name, dd.Dist);
     }
@@ -182,7 +183,8 @@ BuildOutcome _buildProjectAt(ParseResult r, string mode, string outRoot, string 
     if (cp.Rc != 0) { o.Rc = cp.Rc; return o; }
     closureDists = cp.Dists; closureDistN = cp.Count;
 
-    int rc = _orchestrate(m, t, sourceDir, "", closureDists, closureDistN);
+    string sidecar;
+    int rc = _orchestrate(m, t, sourceDir, "", closureDists, closureDistN, ref sidecar);
     if (rc != 0) { o.Rc = rc; return o; }
     if (mode != BuildMode.Export) {
         Dirs dirs = _computeDirs(m, sourceDir, t.Profile);
@@ -190,8 +192,7 @@ BuildOutcome _buildProjectAt(ParseResult r, string mode, string outRoot, string 
         if (File.Exists(builtZpkg)) {
             Directory.Create(dirs.Dist);
             string distZpkg = Path.Join(dirs.Dist, m.Project.Name + ".zpkg");
-            File.Copy(builtZpkg, distZpkg);
-            _builderCopySidecar(dirs.Dist, m.Project.Name);
+            _copyBuilderPackage(builtZpkg, distZpkg, sidecar);
             // The build closure supplies compiler inputs. Runtime planning owns
             // only members reachable through private dependency paths.
             // fix-call-arity-skew 抓出的调用点 bug：此处一直少传第 4 个实参 `noBuild`（无默认值），编译器却没报
