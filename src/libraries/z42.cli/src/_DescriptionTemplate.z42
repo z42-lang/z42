@@ -1,0 +1,58 @@
+namespace Std.Cli;
+using Std.Text;
+
+internal sealed class _DescriptionTemplate {
+    internal string Text;
+    internal bool IncludesDefault;
+
+    internal _DescriptionTemplate(string description, string name, string defaultText, string[]? choices) {
+        StringBuilder result = new StringBuilder();
+        bool includesChoices = false;
+        int start = 0;
+        while (start < description.Length) {
+            if (description.CharAt(start) != '{') {
+                result.Append(description.CharAt(start));
+                start = start + 1;
+                continue;
+            }
+            bool escaped = start + 1 < description.Length && description.CharAt(start + 1) == '{';
+            int tokenStart = start + (escaped ? 2 : 1);
+            int end = FindEnd(description, tokenStart);
+            if (end < 0) {
+                result.Append('{');
+                start = start + 1;
+                continue;
+            }
+            if (escaped && (end + 1 == description.Length || description.CharAt(end + 1) != '}')) {
+                result.Append(description.Substring(start, end - start + 1));
+                start = end + 1;
+                continue;
+            }
+            string token = description.Substring(tokenStart, end - tokenStart);
+            if (escaped) {
+                result.Append(description.Substring(start + 1, end - start));
+            } else if (token == "name") {
+                result.Append(name);
+            } else if (token == "default" && defaultText.Length > 0) {
+                result.Append(defaultText);
+                this.IncludesDefault = true;
+            } else if (token == "choices" && choices != null) {
+                result.Append(string.Join(" | ", choices));
+                includesChoices = true;
+            } else {
+                result.Append(description.Substring(start, end - start + 1));
+            }
+            start = end + (escaped ? 2 : 1);
+        }
+        this.Text = _ParamType.HelpWithChoices(result.ToString(), includesChoices ? null : choices);
+    }
+
+    private static int FindEnd(string description, int start) {
+        for (int i = start; i < description.Length; i = i + 1) {
+            char c = description.CharAt(i);
+            if (c == '}') { return i; }
+            if (c == '{') { return -1; }
+        }
+        return -1;
+    }
+}

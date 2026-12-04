@@ -56,14 +56,7 @@ public partial class Command {
             if (!o.Global) { continue; }
             if (o.Kind == _ParamType.KStrings) { throw new CliException("option " + o.Display() + ": a global option cannot be repeatable"); }
             if (o.Required) { throw new CliException("option " + o.Display() + ": a global option cannot be required"); }
-            if (o.Kind == _ParamType.KBool) {
-                r.AddPersistentFlag(o.Name, o.ShortName, o.HelpLine());
-            } else {
-                r.AddPersistentOption(o.Name, o.ShortName, o.HelpLine(), o.DefaultText());
-            }
-            string[] al = o.Alias == null ? new string[0] : o.Alias;
-            int k = 0;
-            while (k < al.Length) { r.AddPersistentAlias(o.Name, al[k]); k = k + 1; }
+            _CmdParams.DeclareOption(r.PersistentParser(), o);
         }
     }
 
@@ -153,15 +146,21 @@ internal class _CmdParams {
     }
 
     internal static void DeclareOption(ArgParser p, Option o) {
+        string defaultText = o.Required ? "" : o.DefaultText();
+        _DescriptionTemplate? template = o.Description.Contains("{")
+            ? new _DescriptionTemplate(o.Description, "--" + o.Name, defaultText, o.EffectiveChoices())
+            : null;
+        string help = template == null ? o.HelpLine() : template.Text;
         if (o.Kind == _ParamType.KBool) {
             if (o.Required) { throw new CliException("option " + o.Display() + ": a flag (bool) cannot be required"); }
-            p.AddFlag(o.Name, o.ShortName, o.HelpLine());
+            p.AddFlag(o.Name, o.ShortName, help);
         } else if (o.Kind == _ParamType.KStrings) {
-            p.AddRepeatedOption(o.Name, o.ShortName, o.HelpLine(), o.Required);
+            p.AddRepeatedOption(o.Name, o.ShortName, help, o.Required);
         } else if (o.Required) {
-            p.AddRequiredOption(o.Name, o.ShortName, o.HelpLine());
+            p.AddRequiredOption(o.Name, o.ShortName, help);
         } else {
-            p.AddOption(o.Name, o.ShortName, o.HelpLine(), o.DefaultText());
+            p.AddOption(o.Name, o.ShortName, help, defaultText);
+            if (template != null && template.IncludesDefault) { p.HideLastOptionDefault(); }
         }
         string[] al = o.Alias == null ? new string[0] : o.Alias;
         int i = 0;
@@ -169,12 +168,15 @@ internal class _CmdParams {
     }
 
     internal static void DeclareArgument(ArgParser p, Argument a) {
+        string help = a.Description.Contains("{")
+            ? new _DescriptionTemplate(a.Description, a.Name, a.Required ? "" : a.DefaultText(), a.EffectiveChoices()).Text
+            : a.HelpLine();
         if (a.Kind == _ParamType.KStrings) {
-            p.AddVariadicPositional(a.Name, a.HelpLine(), a.Required, a.Passthrough);
+            p.AddVariadicPositional(a.Name, help, a.Required, a.Passthrough);
             return;
         }
-        if (a.Required) { p.AddPositional(a.Name, a.HelpLine()); }
-        else { p.AddOptionalPositional(a.Name, a.HelpLine()); }
+        if (a.Required) { p.AddPositional(a.Name, help); }
+        else { p.AddOptionalPositional(a.Name, help); }
     }
 
 }

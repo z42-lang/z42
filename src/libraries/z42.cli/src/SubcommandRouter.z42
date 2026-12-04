@@ -93,22 +93,19 @@ public sealed class SubcommandRouter {
     /// 多层可各自声明（各管各的子树，根层优先取值）。
     /// 取值用 `CommandResolution.PersistentFlag` / `PersistentOption`。
     public void AddPersistentFlag(string longName, string shortName, string help) {
-        this.EnsurePersistent();
-        this._persistent.AddFlag(longName, shortName, help);
+        this.PersistentParser().AddFlag(longName, shortName, help);
     }
 
     /// 声明本层跨子命令全局 option（`--name v` / `--name=v` / `-s v` / `-sv`）。
     ///
     /// 作用域与取值语义同 `AddPersistentFlag`。
     public void AddPersistentOption(string longName, string shortName, string help, string defaultValue) {
-        this.EnsurePersistent();
-        this._persistent.AddOption(longName, shortName, help, defaultValue);
+        this.PersistentParser().AddOption(longName, shortName, help, defaultValue);
     }
 
     /// 给已声明的全局 flag / option 再挂一个 long 名（语义同 `ArgParser.AddAlias`）。
     public void AddPersistentAlias(string longName, string alias) {
-        this.EnsurePersistent();
-        this._persistent.AddAlias(longName, alias);
+        this.PersistentParser().AddAlias(longName, alias);
     }
 
     /// 给本层挂默认动作。
@@ -139,10 +136,11 @@ public sealed class SubcommandRouter {
         }
     }
 
-    private void EnsurePersistent() {
+    internal ArgParser PersistentParser() {
         if (this._persistent == null) {
             this._persistent = new ArgParser(this._programName + " global options", "");
         }
+        return this._persistent;
     }
 
     // 新名字 + 别名与现有槽位（名字 / 别名）及彼此互撞的注册期校验。

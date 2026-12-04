@@ -63,6 +63,8 @@ public class Argument {
 
     internal string HelpLine() { return _ParamType.HelpWithChoices(this.Description, this.EffectiveChoices()); }
 
+    internal string DefaultText() { return _ParamType.DefaultText(this.Kind, this.ValueType, this.DefaultValue); }
+
     internal void Reset() { this._value = this.DefaultValue; this._isSet = false; }
 
     internal void SetValue(object v) { this._value = v; this._isSet = true; }

@@ -1,0 +1,99 @@
+namespace Z42CliDescriptionTemplateTests;
+
+using Std.Cli;
+using Std.Harness;
+
+enum ExecutionMode { Fast, SlowMode }
+
+class TemplateCommand : Command {
+    [Option(name: "engine", alias: new string[]{ "mode" },
+        description: "{name} runs {choices} (initial: {default})")]
+    public ExecutionMode Engine = ExecutionMode.SlowMode;
+
+    [Argument(description: "{name}: {default}")] public string Input = "source.z42";
+
+    public TemplateCommand() : base("run", "") {}
+}
+
+[Test]
+void test_field_description_uses_the_parameter_declaration() {
+    var command = new TemplateCommand();
+    string help = command.HelpText();
+    Assert.True(help.Contains("--engine runs fast | slow-mode (initial: slow-mode)"));
+    Assert.False(help.Contains("{fast|slow-mode}"));
+    Assert.False(help.Contains("[default: slow-mode]"));
+    Assert.True(help.Contains("input: source.z42"));
+
+    var omitted = command.Resolve(new string[0]);
+    Assert.Equal("slow-mode", omitted.Result().GetOption("engine"));
+    command.Bind(command.Resolve(new string[]{ "--mode", "fast", "app.z42" }));
+    Assert.True(command.Engine == ExecutionMode.Fast);
+    Assert.Equal("app.z42", command.Input);
+}
+
+[Test]
+void test_templates_escape_braces_and_do_not_expand_inserted_values() {
+    var command = new Command("test", "");
+    command.AddOption<string>("pattern", "{name}",
+        description: "{{name}} {name} {unknown} {choices} {default}");
+    string help = command.HelpText();
+    Assert.True(help.Contains("{name} --pattern {unknown} {choices} {name}"));
+    Assert.False(help.Contains("[default: {name}]"));
+}
+
+[Test]
+void test_unclosed_template_keeps_the_source_text() {
+    var command = new Command("test", "");
+    command.AddOption<int>("jobs", 4, description: "Unclosed {{name} or {default");
+    Assert.True(command.HelpText().Contains("Unclosed {{name} or {default  [default: 4]"));
+}
+
+[Test]
+void test_escaped_default_keeps_the_automatic_default() {
+    var command = new Command("test", "");
+    command.AddOption<int>("jobs", 4, description: "Print {{default}} verbatim");
+    command.AddOption<int>("limit", 9, description: "Default is {default}");
+    string help = command.HelpText();
+    Assert.True(help.Contains("Print {default} verbatim  [default: 4]"));
+    Assert.True(help.Contains("Default is 9"));
+    Assert.False(help.Contains("[default: 9]"));
+}
+
+[Test]
+void test_root_persistent_options_use_the_same_template_and_default() {
+    var root = new Command("app", "");
+    root.AddCommand(new TemplateCommand());
+    var threads = root.AddOption<int>("threads", 2, description: "{name} starts at {default}", global: true);
+    string help = root.Resolve(new string[]{ "--help" }).HelpText();
+    Assert.True(help.Contains("GLOBAL OPTIONS"));
+    Assert.True(help.Contains("--threads starts at 2"));
+    Assert.False(help.Contains("[default: 2]"));
+    var resolved = root.Resolve(new string[]{ "run" });
+    Assert.Equal("2", resolved.PersistentOption("threads"));
+    root.Bind(root.Resolve(new string[]{ "run", "--threads", "8" }));
+    Assert.Equal(8, threads.Value);
+}
+
+[Test]
+void test_repeated_and_variadic_choices_keep_their_help_and_binding() {
+    var command = new Command("copy", "");
+    var labels = new string[]{ "red", "blue" };
+    var tags = command.AddOption<string[]>("tag", new string[0], description: "{choices}",
+        choices: labels, required: true);
+    var files = command.AddArgument<string[]>("file", new string[0], description: "{name}: {choices}",
+        choices: new string[]{ "left", "right" }, required: true);
+    string help = command.HelpText();
+    Assert.True(help.Contains("red | blue (repeatable, required)"));
+    Assert.True(help.Contains("<file...>    file: left | right"));
+    Assert.False(help.Contains("{left|right}"));
+    command.Bind(command.Resolve(new string[]{ "--tag", "blue", "right" }));
+    Assert.Equal("blue", tags.Value[0]);
+    Assert.Equal("right", files.Value[0]);
+}
+
+[Test]
+void test_plain_low_level_help_is_literal() {
+    var parser = new ArgParser("test", "");
+    parser.AddOption("jobs", "j", "Use {default} literally", "4");
+    Assert.True(parser.HelpText().Contains("Use {default} literally  [default: 4]"));
+}
