@@ -18,7 +18,7 @@ use super::*;
 /// GC 的六个比例旋钮是给调优者的，普通用户看到只增噪音与误调风险；三个元旋钮是
 /// 机制内部件；`Z42_STRESS_ITERS` 是测试脚手架；`Z42_TARGET` 是占位。CoreCLR 的
 /// `INTERNAL_/UNSUPPORTED_` 前缀正是这个作用。
-pub fn visible_knobs(all: bool) -> impl Iterator<Item = &'static KnobSpec> {
+pub(super) fn visible_knobs(all: bool) -> impl Iterator<Item = &'static KnobSpec> {
     KNOWN_KNOBS.iter().filter(move |k| all || k.tier == Tier::Public)
 }
 
