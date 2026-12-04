@@ -9,7 +9,7 @@ class Rect : IShape {
     public int Area() { return this.w * this.h; }
 }
 
-// 没有约束的话，T 上什么成员都调不了；`where T : IShape` 之后 Area() 可用。
+// 接口约束保证每个元素都提供 Area()。
 int totalArea<T>(T[] shapes) where T : IShape {
     int sum = 0;
     int i = 0;
