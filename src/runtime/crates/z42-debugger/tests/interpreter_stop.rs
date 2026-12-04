@@ -4,7 +4,7 @@
 use std::time::Duration;
 use z42::components::abi::{register_static_component, DEBUGGER_COMPONENT, INTERP_COMPONENT};
 use z42::components::bridge::{debugger_backend, prepare_debugger, VmContext};
-use z42::host::{LoadOptions, LoadedProgram, StepMode};
+use z42::host::{DebugStopReason, LoadOptions, LoadedProgram, StepMode};
 use z42::metadata::{Function, Module};
 use z42::object::Value;
 use z42::threads::safepoint::request_gc_pause;
@@ -61,6 +61,7 @@ fn source_breakpoints_stop_before_instruction_and_terminator_and_allow_gc() {
 
         for line in [10, 11] {
             let stop = session.wait_for_stop(TIMEOUT).unwrap();
+            assert_eq!(stop.reason(), DebugStopReason::Breakpoint);
             let stack = stop.stack();
             assert_eq!(stack.len(), 1);
             assert_eq!(&*stack[0].func_name, "Demo.Main()");
@@ -166,14 +167,63 @@ fn steps_into_out_of_and_over_calls() {
         }
         let stop = session.wait_for_stop(TIMEOUT).unwrap();
         assert_eq!(stop.stack()[0].line, 12);
+        assert_eq!(stop.reason(), DebugStopReason::Step);
         session.set_breakpoints("demo.z42".into(), [20]);
         stop.step(StepMode::Over);
         let stop = session.wait_for_stop(TIMEOUT).unwrap();
         assert_eq!(stop.stack()[1].line, 20);
+        assert_eq!(stop.reason(), DebugStopReason::Breakpoint);
         session.set_breakpoints("demo.z42".into(), []);
         stop.resume();
         assert_eq!(results.recv_timeout(TIMEOUT).unwrap(), Some(Value::I64(42)));
         worker.join().unwrap();
+    });
+}
+
+#[test]
+fn pause_requests_coalesce_and_stop_unsymbolicated_execution() {
+    register_debugger();
+    let owner = VmContext::new();
+    let module = module(vec![function(
+        "Demo.Main",
+        vec![Instruction::ConstI64 { dst: 0, val: 42 }],
+        &[],
+    )]);
+    let session = unsafe { prepare_debugger(&owner) }.unwrap();
+    session.request_pause();
+    session.request_pause();
+    let (done, results) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let session = session;
+        for _ in 0..2 {
+            let core = owner.core_arc();
+            let module = &module;
+            let done = done.clone();
+            scope.spawn(move || {
+                let vm = VmContext::new_with_core(core);
+                let result =
+                    z42_interp::run_returning(&vm, module, &module.functions[0], &[]).unwrap();
+                done.send(result).unwrap();
+            });
+        }
+        let first = session.wait_for_stop(TIMEOUT).unwrap();
+        assert_eq!(first.reason(), DebugStopReason::Pause);
+        assert_eq!(first.stack()[0].line, 0);
+        assert_eq!(first.stack()[0].offset, 0);
+        // The other worker completes while the request's winner is parked.
+        assert_eq!(results.recv_timeout(TIMEOUT).unwrap(), Some(Value::I64(42)));
+        let gc_pause = request_gc_pause(&owner).expect("manually stopped thread is GC-safe");
+        assert!(owner.heap().collect_full().kind.is_some());
+        drop(gc_pause);
+
+        // A new request during execution can stop at the next boundary.
+        session.request_pause();
+        first.resume();
+        let second = session.wait_for_stop(TIMEOUT).unwrap();
+        assert_eq!(second.reason(), DebugStopReason::Pause);
+        assert_eq!(second.stack()[0].offset, 1);
+        second.resume();
+        assert_eq!(results.recv_timeout(TIMEOUT).unwrap(), Some(Value::I64(42)));
     });
 }
 

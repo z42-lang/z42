@@ -30,7 +30,7 @@ use crate::exec::{Engine, JitConfig, TierApi, TierBackend};
 pub use crate::diagnostics::sampling::{HeapSnapshotWriter, ProfilerBackend, SampleBackend};
 pub use crate::gc::walk::PausedHeap;
 #[cfg(feature = "debugger-hooks")]
-pub use crate::exec::engine::{DebugThread, DebuggerBackend, DebuggerController, DebuggerStop, StepMode};
+pub use crate::exec::engine::{DebugStopReason, DebugThread, DebuggerBackend, DebuggerController, DebuggerStop, StepMode};
 #[cfg(feature = "debugger-hooks")]
 pub use super::api::prepare_debugger;
 
@@ -71,12 +71,12 @@ pub fn probe_debugger(
     block: u32,
     instruction: u32,
 ) {
-    if backend.should_stop(thread, function.line_table(), block, instruction) {
+    if let Some(reason) = backend.stop_reason(thread, function.line_table(), block, instruction) {
         ctx.exec()
             .set_top_frame_pc(function.linear_offset(block, instruction));
         let stack = ctx.exec().snapshot_call_stack();
         let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);
-        backend.stopped(thread, stack);
+        backend.stopped(thread, reason, stack);
     }
 }
 
@@ -294,6 +294,12 @@ pub struct DebugSession {
 
 #[cfg(feature = "debugger-hooks")]
 impl DebugSession {
+    /// Request a stop at the next bytecode boundary reached by an interpreter thread.
+    /// Multiple outstanding requests coalesce into one stop.
+    pub fn request_pause(&self) {
+        self.controller.request_pause();
+    }
+
     pub fn set_breakpoints(&self, file: String, lines: impl IntoIterator<Item = u32>) {
         self.controller.set_breakpoints(file, lines.into_iter().collect());
     }
@@ -314,6 +320,10 @@ pub struct DebugStop {
 
 #[cfg(feature = "debugger-hooks")]
 impl DebugStop {
+    pub fn reason(&self) -> DebugStopReason {
+        self.stop.reason()
+    }
+
     pub fn stack(&self) -> &[crate::exec::stack::FrameSnapshot] {
         self.stop.stack()
     }
