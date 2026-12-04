@@ -1,0 +1,10 @@
+namespace Bench;
+
+using DevFixture;
+using Std.IO;
+
+int Main() {
+    int value = DefaultFixture.Value();
+    Console.WriteLine("source fixture = " + value.ToString());
+    return value == 42 ? 0 : 1;
+}

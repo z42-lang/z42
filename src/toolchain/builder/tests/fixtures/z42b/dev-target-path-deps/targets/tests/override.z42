@@ -1,0 +1,10 @@
+namespace OverrideTest;
+
+using DevFixture;
+using Std.IO;
+
+int Main() {
+    int value = OverrideFixture.Value();
+    Console.WriteLine("override fixture = " + value.ToString());
+    return value == 7 ? 0 : 1;
+}

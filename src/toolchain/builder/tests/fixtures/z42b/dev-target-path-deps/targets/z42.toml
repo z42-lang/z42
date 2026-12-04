@@ -1,0 +1,18 @@
+[project]
+name = "dev.targets"
+kind = "lib"
+
+[tests.dependencies]
+"dev.fixture" = { path = "../default" }
+
+[[test]]
+name = "override"
+include = ["tests/override.z42"]
+[test.dependencies]
+"dev.fixture" = { path = "../override" }
+
+[[bench]]
+name = "check"
+include = ["benches/check.z42"]
+[bench.dependencies]
+"dev.fixture" = { path = "../default" }
