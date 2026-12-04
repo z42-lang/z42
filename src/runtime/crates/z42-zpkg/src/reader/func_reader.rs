@@ -31,7 +31,7 @@ pub(super) fn assemble_function(
         local_vars: debug.local_vars.into_boxed_slice(),
         type_params: signature.type_params.into_boxed_slice(),
         type_param_constraints: signature.type_param_constraints.into_boxed_slice(),
-        custom_attributes: signature.custom_attributes.into_boxed_slice(),
+        custom_attributes: signature.custom_attributes,
         param_attributes: signature.param_attributes.into_boxed_slice(),
         param_names: signature.param_names.into_boxed_slice(),
         param_defaults: signature.param_defaults.into_boxed_slice(),

@@ -7,3 +7,7 @@ description = "z42 artifact formats, decoded IR and immutable package definition
 [dependencies]
 anyhow = "1"
 rustc-hash = "2"
+
+[[bench]]
+name = "packed_decode"
+harness = false
