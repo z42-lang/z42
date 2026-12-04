@@ -9,6 +9,7 @@ public sealed class PackageGraphFixture {
     public string Root;
     private string _vm;
     private string _builder;
+    private string _probingPaths;
     private int _jobs;
     private bool _release;
 
@@ -17,13 +18,23 @@ public sealed class PackageGraphFixture {
         string name = Path.GetFileName(this._vm);
         if (name != "z42vm" && name != "z42vm.exe") { this._vm = Environment.GetEnvironmentVariable("Z42_PORTABLE_VM", ""); }
         if (!File.Exists(this._vm)) { throw new Exception("package benchmark requires the executing z42vm"); }
-        this._builder = PackageGraphFixture._program();
+        string pin = Environment.GetEnvironmentVariable("Z42_PACKAGE_BENCH_BUILDER", "");
+        this._builder = PackageGraphFixture._program(pin);
+        this._probingPaths = "";
+        // The target carries the freshly built builder. Its shared compiler packages live in the SDK.
+        if (pin.Length == 0) {
+            string sdk = Environment.GetEnvironmentVariable("Z42_HOME", Path.GetDirectoryName(Path.GetDirectoryName(this._vm)));
+            string compiler = Path.Join(sdk, "programs/z42c");
+            if (Directory.Exists(compiler)) {
+                string paths = Environment.GetEnvironmentVariable("Z42_PROBING_PATHS", "");
+                this._probingPaths = paths.Length == 0 ? compiler : paths + (Platform.IsWindows() ? ";" : ":") + compiler;
+            }
+        }
         this._jobs = jobs; this._release = release;
         this.Root = File.CreateTempDir("package-graph-bench");
     }
 
-    private static string _program() {
-        string programPath = Environment.GetEnvironmentVariable("Z42_PACKAGE_BENCH_BUILDER", "");
+    private static string _program(string programPath) {
         if (programPath.Length > 0) {
             if (!File.Exists(programPath)) { throw new Exception("missing pinned package benchmark builder: " + programPath); }
             return programPath;
@@ -58,6 +69,7 @@ public sealed class PackageGraphFixture {
 
     private void _run(int jobs) {
         Process command = new Process(this._vm);
+        if (this._probingPaths.Length > 0) { command.Env("Z42_PROBING_PATHS", this._probingPaths); }
         string? mode = RuntimeConfig.Get("mode");
         if (mode != null) { command.Arg("--mode").Arg(mode); }
         command.Arg(this._builder).Arg("--").Arg("build").Arg(Path.Join(this.Root, "z42.workspace.toml"))

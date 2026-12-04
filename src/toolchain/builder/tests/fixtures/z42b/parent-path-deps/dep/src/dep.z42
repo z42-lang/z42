@@ -1,0 +1,7 @@
+namespace ParentDep;
+
+using ParentLeaf;
+
+public class Dependency {
+    public static int Read() { return Leaf.Value(); }
+}

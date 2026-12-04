@@ -1,0 +1,4 @@
+[project]
+name = "parent.leaf"
+version = "0.1.0"
+kind = "lib"

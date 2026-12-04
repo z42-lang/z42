@@ -1,0 +1,6 @@
+namespace Check;
+
+using ParentApp;
+using Std.IO;
+
+void Main() { Console.WriteLine(Api.Answer()); }

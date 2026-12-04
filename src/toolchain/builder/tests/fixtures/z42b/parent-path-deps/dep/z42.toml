@@ -1,0 +1,7 @@
+[project]
+name = "parent.dep"
+version = "0.1.0"
+kind = "lib"
+
+[dependencies]
+"parent.leaf" = { path = "../leaf" }

@@ -1,0 +1,5 @@
+namespace ParentLeaf;
+
+public class Leaf {
+    public static int Value() { return 41; }
+}
