@@ -203,7 +203,7 @@ printf 'class Broken {' | z42d query diagnostics --stdin draft.z42
 
 ## `z42d query definition` 与 `z42d query references`
 
-在源码中的静态方法名上指定光标，查找同一工程内的定义或调用点。参数与 LSP 一致，行和列从零开始，列按 UTF-16 代码单元计数。比如第 1 行为 `int Run() { return Choices.Pick(1); }` 时，`Pick` 的起始列为 27。
+在源码中的静态或实例方法名上指定光标，查找同一工程内的定义或调用点。参数与 LSP 一致，行和列从零开始，列按 UTF-16 代码单元计数。比如第 1 行为 `int Run() { return Choices.Pick(1); }` 时，`Pick` 的起始列为 27。
 
 ```sh
 z42d query definition src/Caller.z42 --line 0 --character 27
@@ -212,7 +212,7 @@ z42d query references src/Caller.z42 --line 0 --character 27 --include-declarati
 
 stdout 返回 JSON 数组，每项含本地文件的 `uri` 与标识符的 `range`。查询从调用或声明出发，按编译器选中的重载匹配。引用默认只包含调用点，按文件路径和源码位置排序。未命中返回 `[]`。添加 `--stdin` 可用完整的 UTF-8 文本覆盖被查询文件的磁盘内容。
 
-查询读取最近工程清单选中的源码，工程外的独立文件按单文件分析。当前覆盖本工程中可绑定的静态方法；外部依赖、实例方法和局部变量的导航尚待支持。
+查询读取最近工程清单选中的源码，工程外的独立文件按单文件分析。对于类和结构体的实例方法，查询按接收者的编译期类型定位。例如，子类继承的方法指向基类声明，子类重写的方法有独立的引用列表。接口派发、外部依赖和局部变量的导航尚待支持。
 
 ## `z42d lsp`
 
