@@ -278,5 +278,5 @@ impl ArrayObj {
 }
 
 #[cfg(all(test, z42_test_facade))]
-#[path = "array_elems_tests.rs"]
-mod array_elems_tests;
+#[path = "elements_tests.rs"]
+mod elements_tests;

@@ -85,5 +85,5 @@ impl ArrayObj {
 }
 
 #[cfg(all(test, z42_test_facade))]
-#[path = "array_sort_tests.rs"]
-mod array_sort_tests;
+#[path = "sort_tests.rs"]
+mod sort_tests;

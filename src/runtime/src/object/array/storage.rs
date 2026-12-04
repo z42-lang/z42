@@ -1,5 +1,5 @@
-//! ArrayObj / ArrayDesc + construction. Element reads and writes are in `array_elems`, views /
-//! GC / copies in `array_access`.
+//! ArrayObj / ArrayDesc + construction. Element reads and writes are in `elements`, views /
+//! GC / copies in `access`.
 //!
 //! An array is **one** block of the GC's variable-length region (object model R9), laid out like
 //! an object: the 16 B block header — GC word, then the kind word, which holds the array's

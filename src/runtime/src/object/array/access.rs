@@ -1,5 +1,5 @@
-//! ArrayObj 视图 / GC 遍历 / 批量拷贝 / 深拷贝 / JIT 快路数据（构造在 `array.rs`，元素读写在
-//! `array_elems.rs`）。
+//! ArrayObj 视图 / GC 遍历 / 批量拷贝 / 深拷贝 / JIT 快路数据（构造在 `storage.rs`，元素读写在
+//! `elements.rs`）。
 
 #![allow(unused_imports)]
 use crate::object::*;
