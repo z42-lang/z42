@@ -28,6 +28,7 @@ using Std.Reflection;   // MethodInfo —— 声明式专属 fixture（[Test(set
 namespace Std.Harness;
 
 using Std.IO;
+using Std.Collections;
 
 /// 一次调用的结果（z42 无 out 参数，用字段带出）。
 ///
@@ -61,37 +62,23 @@ public static class Runner {
     /// 可跑的测试都没发现（拼错 attribute、glob 漏文件都算事故，不与「全过」等价）。
     public static int RunModule(string path, string format) {
         bool json = (format == "json");
-        TestCase[] entries = TestDiscovery.Discover(path);
-
-        int runnable = 0;
-        int c = 0;
-        while (c < entries.Length) {
-            if (entries[c].IsTest() || entries[c].IsBenchmark()) { runnable = runnable + 1; }
-            c = c + 1;
+        List<TestResult> results = new List<TestResult>();
+        if (json) {
+            // Discovery and fixtures can print outside the test body's own capture.
+            string output = TestIO.captureStdout(() => { Runner._runModuleTests(path, true, results); });
+            if (output.Length > 0) { ConsoleError.Write(output); }
+        } else {
+            Runner._runModuleTests(path, false, results);
         }
-        TestResult[] results = new TestResult[runnable];
 
         int passed = 0; int failed = 0; int skipped = 0;
-        int ri = 0;
-        int i = 0;
-        while (i < entries.Length) {
-            TestCase e = entries[i];
-            // [Test] and [Benchmark] are dispatched identically (zero-arg
-            // invocation); the benchmark body constructs its own Bencher and
-            // self-reports — mirrors the retired Rust runner, which ran both.
-            if (e.IsTest() || e.IsBenchmark()) {
-                TestResult tr = Runner._runOne(e, entries, json);
-                results[ri] = tr;
-                ri = ri + 1;
-                if (tr.Status == "passed")      { passed = passed + 1; }
-                else if (tr.Status == "failed") { failed = failed + 1; }
-                else                            { skipped = skipped + 1; }
-            }
-            i = i + 1;
+        foreach (var result in results) {
+            if (result.Status == "passed")      { passed = passed + 1; }
+            else if (result.Status == "failed") { failed = failed + 1; }
+            else                               { skipped = skipped + 1; }
         }
-
         if (json) {
-            Console.WriteLine(TestReport.toJson(path, results));
+            Console.WriteLine(TestReport.toJson(path, results.ToArray()));
         } else {
             Console.WriteLine("");
             Console.WriteLine("  Result: " + passed.ToString() + " passed, "
@@ -102,13 +89,13 @@ public static class Runner {
         // 在退出码上不可区分。能触发它的都是真事故：attribute 拼错（[Tests]/[test]）、[sources] glob
         // 漏掉文件、测试函数被改名/误删、或调用方把一个根本没有测试的目录当成了测试单元。
         // 报告照常打印（json 消费方不受影响），错误另走 stderr，退出码非零。
-        if (runnable == 0) {
+        if (results.Count == 0) {
             ConsoleError.WriteLine("error: no [Test] or [Benchmark] found in `" + path + "`");
             ConsoleError.WriteLine("  a test artifact with zero discovered tests is treated as a failure —");
             ConsoleError.WriteLine("  check the attribute spelling, the package's [sources] globs, and that");
             ConsoleError.WriteLine("  the test functions still exist in the compiled artifact.");
         }
-        return Runner.ExitCodeFor(runnable, failed);
+        return Runner.ExitCodeFor(results.Count, failed);
     }
 
     /// 退出码决策（纯函数，可直接单测）：一条可跑的测试都没有 → 1（「测试没跑」
@@ -123,25 +110,18 @@ public static class Runner {
     ///
     /// 供跨模块聚合：调用方收集多个模块的结果后统一渲染一份合并报告。
     public static TestResult[] RunModuleResults(string path) {
+        List<TestResult> results = new List<TestResult>();
+        Runner._runModuleTests(path, true, results);
+        return results.ToArray();
+    }
+
+    static void _runModuleTests(string path, bool json, List<TestResult> results) {
         TestCase[] entries = TestDiscovery.Discover(path);
-        int runnable = 0;
-        int c = 0;
-        while (c < entries.Length) {
-            if (entries[c].IsTest() || entries[c].IsBenchmark()) { runnable = runnable + 1; }
-            c = c + 1;
-        }
-        TestResult[] results = new TestResult[runnable];
-        int ri = 0;
-        int i = 0;
-        while (i < entries.Length) {
-            TestCase e = entries[i];
+        foreach (var e in entries) {
             if (e.IsTest() || e.IsBenchmark()) {
-                results[ri] = Runner._runOne(e, entries, true);   // json=true → no pretty print
-                ri = ri + 1;
+                results.Add(Runner._runOne(e, entries, json));
             }
-            i = i + 1;
         }
-        return results;
     }
 
     // Run one [Test]/[Benchmark]. Returns its TestResult; prints pretty lines only

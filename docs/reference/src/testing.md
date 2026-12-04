@@ -482,8 +482,8 @@ bench[addition] min=375ns median=417ns max=3583ns mean=432ns stddev=109ns sample
 
 ### `json` 输出
 
-`--format json` 下 **stdout 只有一个 JSON 对象**，编译进度那些行改走 stderr——
-`z42 test --format json > report.json` 拿到的就是干净的报告。
+使用 `--format json` 运行反射测试时，stdout 输出一个 JSON 对象。编译进度和测试夹具的日志走 stderr。
+运行单个反射目标时，报告记录实际运行的产物和用例结果。
 
 ```json
 {
@@ -515,6 +515,11 @@ bench[addition] min=375ns median=417ns max=3583ns mean=432ns stddev=109ns sample
 
 `bench_stats` 的字段：`label`、`min_ns`、`median_ns`、`max_ns`、`mean_ns`、`stddev_ns`、`samples`
 （全是整数，`label` 是字符串）。`mean_ns` / `stddev_ns` 为 `-1` 表示汇总行里没有这两项。
+
+同一工程选中多个目标时，stdout 输出一个 `{"tool":"z42b","targets":[...]}` 对象。
+每项含目标名 `target`、退出码 `exit_code` 和 `report`。
+`report` 是上面的单目标报告。执行独立入口或未生成报告的目标时，该字段为 `null`，
+其结果由 `exit_code` 表示。批量执行独立入口时，入口的 stdout 转发到 stderr。
 
 ## 不支持 / 当前不生效
 

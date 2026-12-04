@@ -1,0 +1,19 @@
+desc = "JSON 报告保留各目标结果，夹具和独立入口的日志走 stderr"
+
+[[step]]
+args = ["test", ".", "--name", "fail_case", "--format", "json"]
+exit = 1
+stdout_starts_with = '{"tool":"z42b","module":'
+stdout_contains = ['"name":"reports_failure","status":"failed"', 'failure details \u001b']
+stdout_not_contains = ["setup diagnostics", "teardown diagnostics"]
+stderr_contains = ["setup diagnostics", "teardown diagnostics"]
+
+[[step]]
+args = ["test", ".", "--format", "json"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 1
+stdout_starts_with = '{"tool":"z42b","targets":['
+stdout_contains = ['"target":"fail_case","exit_code":1', '"name":"reports_failure","status":"failed"', '"target":"pass_case","exit_code":0', '"name":"reports_pass","status":"passed"', '"target":"standalone","exit_code":0,"report":null']
+stdout_count = [['"tool":"z42b"', "3"]]
+stdout_not_contains = ["setup diagnostics", "teardown diagnostics", "standalone diagnostics"]
+stderr_contains = ["setup diagnostics", "teardown diagnostics", "standalone diagnostics"]

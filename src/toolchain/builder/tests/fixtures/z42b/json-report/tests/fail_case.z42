@@ -1,0 +1,13 @@
+using Std.Harness;
+using Std.IO;
+
+[Setup]
+void before_case() { Console.WriteLine("setup diagnostics"); }
+
+[Teardown]
+void after_case() { Console.WriteLine("teardown diagnostics"); }
+
+[Test]
+void reports_failure() {
+    throw new Exception("failure details " + String.FromChars(new char[] { (char)27 }));
+}

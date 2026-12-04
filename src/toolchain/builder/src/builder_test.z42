@@ -206,6 +206,7 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath,
 
     int worst = 0;
     bool isolateTargets = isolate || targets.Length > 1;
+    JsonValue batch = format == "json" && targets.Length > 1 ? JsonValue.OfArray() : null;
     int ti = 0;
     while (ti < targets.Length) {
         DevTarget t = targets[ti];
@@ -215,9 +216,25 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath,
         // 父包只在第一个目标时建；同一进程里后续目标复用它的 dist（进程内编译器无增量，
         // 每个目标都建一遍 = 父包全量重编 N 遍）。`--reuse-parent` 让第一个也复用（编排方已建好）。
         bool reuseParent = r.GetFlag("reuse-parent") || ti > 0;
-        int rc = _runOneDevTarget(r, m, t, kind, tomlPath, format, reuseParent, isolateTargets);
+        JsonValue targetReport = batch == null ? null : JsonValue.OfObject();
+        if (targetReport != null) {
+            targetReport.Set("target", JsonValue.OfString(t.Name));
+            targetReport.Set("exit_code", JsonValue.OfLong(0));
+            targetReport.Set("report", JsonValue.OfNull());
+        }
+        int rc = _runOneDevTarget(r, m, t, kind, tomlPath, format, reuseParent, isolateTargets, targetReport);
+        if (targetReport != null) {
+            targetReport.Set("exit_code", JsonValue.OfLong(rc));
+            batch.Add(targetReport);
+        }
         if (rc != 0 && worst == 0) { worst = rc; }
         ti = ti + 1;
+    }
+    if (batch != null) {
+        JsonValue report = JsonValue.OfObject();
+        report.Set("tool", JsonValue.OfString("z42b"));
+        report.Set("targets", batch);
+        Console.WriteLine(JsonValue.Stringify(report));
     }
     return worst;
 }
@@ -226,7 +243,7 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath,
 // 建一个目标并跑它。派生 manifest 只活在内存里 —— 不写任何临时 toml（这正是本变更要消除的
 // 那条「伪造文件 → 落盘 → 读回来」往返；身份就是在那一步丢的）。
 int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
-                     string tomlPath, string format, bool reuseParent, bool isolate) {
+                     string tomlPath, string format, bool reuseParent, bool isolate, JsonValue targetReport) {
     string sourceDir = Path.GetDirectoryName(tomlPath);
     if (sourceDir.Length == 0) { sourceDir = "."; }
     Target tgt = _makeTarget(r, "");
@@ -280,10 +297,10 @@ int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
     rc = _stageDevTargetDependencies(derived, sourceDir, parentDist, dirs.Dist, release, targetClosure, depDirs);
     if (rc != 0) { return rc; }
 
-    return _runTestArtifact(dist, format, t.Name, isolate);
+    return _runTestArtifact(dist, format, t.Name, isolate, targetReport);
 }
 
-int _runTestArtifact(string path, string format, string name, bool isolate = false) {
+int _runTestArtifact(string path, string format, string name, bool isolate = false, JsonValue targetReport = null) {
     if (path.EndsWith(".zpkg") && File.Exists(path)) {
         ZpkgInfo info;
         try { info = ZpkgReader.Open(File.ReadAllBytes(path), path); }
@@ -292,23 +309,43 @@ int _runTestArtifact(string path, string format, string name, bool isolate = fal
             // Main 可调用 Environment.Exit；子进程确保父运行器仍能处理其余目标。
             string vm = _hostVmPath();
             if (vm.Length == 0) { ConsoleError.WriteLine("z42b: cannot locate z42vm to run " + name); return 2; }
-            int rc = new Process(vm).Arg(path).Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
+            Process command = new Process(vm).Arg(path).Stderr(Stdio.Inherit());
+            if (targetReport != null) {
+                ProcessResult result = command.Stdout(Stdio.Pipe()).Run();
+                ConsoleError.Write(result.Stdout);
+                return result.ExitCode;
+            }
+            int rc = command.Stdout(Stdio.Inherit()).Run().ExitCode;
             string result = name + " (Main, exit " + rc.ToString() + ")";
             if (rc == 0) { Console.WriteLine("  ✓ " + result); } else { ConsoleError.WriteLine("  ✗ " + result); }
             return rc;
         }
     }
-    return _runReflectiveArtifact(path, format, isolate);
+    return _runReflectiveArtifact(path, format, isolate, targetReport);
 }
 
-int _runReflectiveArtifact(string path, string format, bool isolate) {
+int _runReflectiveArtifact(string path, string format, bool isolate, JsonValue targetReport = null) {
     if (!isolate) { return Runner.RunModule(path, format); }
     // ModuleLoader binds executable packages by name for the lifetime of a VM.
     // Independently built targets may resolve that name to different packages.
     try {
-        return _builderWorkerProcess(_builderWorkerVm(), _builderWorkerProgram())
+        Process command = _builderWorkerProcess(_builderWorkerVm(), _builderWorkerProgram())
             .Arg("--reflective-worker").Arg(path).Arg(format)
-            .Stdin(Stdio.Inherit()).Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
+            .Stdin(Stdio.Inherit()).Stderr(Stdio.Inherit());
+        if (targetReport == null) { return command.Stdout(Stdio.Inherit()).Run().ExitCode; }
+        ProcessResult result = command.Stdout(Stdio.Pipe()).Run();
+        try {
+            JsonValue report = JsonValue.Parse(result.Stdout);
+            if (!report.IsObject() || !report.Get("results").IsArray()) {
+                throw new Exception("expected a test results object");
+            }
+            targetReport.Set("report", report);
+        } catch (Exception e) {
+            ConsoleError.WriteLine("z42b: invalid JSON report for " + path + ": " + e.Message);
+            if (result.Stdout.Length > 0) { ConsoleError.Write(result.Stdout); }
+            if (result.ExitCode == 0) { return 1; }
+        }
+        return result.ExitCode;
     } catch (Exception e) {
         ConsoleError.WriteLine("z42b: cannot run " + path + ": " + e.Message);
         return 1;

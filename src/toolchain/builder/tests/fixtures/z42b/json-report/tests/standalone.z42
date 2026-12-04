@@ -1,0 +1,8 @@
+namespace JsonReportEntry;
+
+using Std.IO;
+
+int Main() {
+    Console.WriteLine("standalone diagnostics");
+    return 0;
+}
