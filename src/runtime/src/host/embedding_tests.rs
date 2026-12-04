@@ -21,13 +21,8 @@ use std::sync::{Mutex, OnceLock};
 mod file_resolver;
 
 
-use super::abi_config::{Z42HostConfig, Z42_HOST_ABI_VERSION};
 use super::{abi_config, session};
-use super::error::Z42HostStatus;
 use super::*;
-use super::Z42Module;
-#[cfg(z42_have_embedding_hello)]
-use super::Z42Entry;
 
 /// Serializes all host-API tests in this binary so they don't trip over
 /// each other's singleton state.
@@ -58,7 +53,7 @@ fn default_config() -> Z42HostConfig {
     Z42HostConfig {
         abi_version: Z42_HOST_ABI_VERSION,
         struct_size: std::mem::size_of::<Z42HostConfig>() as u32,
-        exec_mode: abi_config::Z42ExecMode::Interp as i32,
+        exec_mode: Z42ExecMode::Interp as i32,
         stdout_sink: None,
         stderr_sink: None,
         sink_user_data: ptr::null_mut(),
@@ -330,7 +325,7 @@ fn jit_mode_when_feature_off_returns_feature_off() {
     reset_host();
 
     let mut cfg = default_config();
-    cfg.exec_mode = abi_config::Z42ExecMode::Jit as i32;
+    cfg.exec_mode = Z42ExecMode::Jit as i32;
     let mut h: *mut Z42Host = ptr::null_mut();
     let status = unsafe { z42_host_initialize(&cfg, &mut h) };
 
@@ -346,6 +341,34 @@ fn jit_mode_when_feature_off_returns_feature_off() {
     {
         assert_eq!(status, Z42HostStatus::FeatureOff);
         assert!(h.is_null());
+    }
+}
+
+#[test]
+fn rust_and_c_accept_the_same_execution_modes() {
+    use super::rust::{ExecMode as RustMode, Host, HostConfig, HostError};
+    let _guard = test_lock();
+    reset_host();
+    for (wire, rust, expected, supported) in [
+        (Z42ExecMode::Default, RustMode::Default, None, true),
+        (Z42ExecMode::Interp, RustMode::Interp, Some(ExecMode::Interp), true),
+        (Z42ExecMode::Jit, RustMode::Jit, Some(ExecMode::Jit), cfg!(all(feature = "jit", z42_jit_supported))),
+        (Z42ExecMode::Aot, RustMode::Aot, Some(ExecMode::Aot), cfg!(feature = "aot")),
+    ] {
+        let mut config = default_config();
+        config.exec_mode = wire as i32;
+        let c_config = unsafe { abi_config::validate(&config) };
+        let host = Host::new(HostConfig { exec_mode: rust, ..Default::default() });
+        if supported {
+            let (validated, _) = c_config.unwrap();
+            assert_eq!(validated.exec_mode, expected);
+            assert_eq!(validated.load_options().mode, expected.unwrap_or_else(default_mode));
+            host.unwrap();
+        } else {
+            assert!(matches!(c_config, Err(abi_config::ConfigError::FeatureOff { mode }) if mode == wire));
+            assert!(matches!(host, Err(HostError::FeatureOff(message))
+                if message == format!("z42_host_initialize: exec_mode {rust:?} requires a feature disabled at compile time")));
+        }
     }
 }
 
@@ -517,12 +540,12 @@ fn with_hello_session<R>(
     capture: &Mutex<Vec<u8>>,
     body: impl FnOnce(*mut Z42Host, *mut Z42Module) -> R,
 ) -> R {
-    with_hello_session_mode(capture, abi_config::Z42ExecMode::Interp, body)
+    with_hello_session_mode(capture, Z42ExecMode::Interp, body)
 }
 
 #[cfg(z42_have_embedding_hello)]
 fn with_hello_session_mode<R>(
-    capture: &Mutex<Vec<u8>>, mode: abi_config::Z42ExecMode,
+    capture: &Mutex<Vec<u8>>, mode: Z42ExecMode,
     body: impl FnOnce(*mut Z42Host, *mut Z42Module) -> R,
 ) -> R {
     let user_data = capture as *const Mutex<Vec<u8>> as *mut c_void;
@@ -1016,7 +1039,7 @@ fn rust_host_uses_the_shared_session_and_its_own_error_channel() {
     assert_eq!(unsafe { z42_host_initialize(&default_config(), &mut c_host) }, Z42HostStatus::AlreadyInit);
     let module = host.load_zbc(&crate::loader::test_support::empty_zbc()).unwrap();
     assert!(matches!(host.resolve_entry(&module, "Missing.Main"), Err(HostError::EntryNotFound(_))));
-    let c_error = super::error::snapshot_last_error();
+    let c_error = unsafe { z42_host_last_error(ptr::null_mut()) };
     assert_eq!(c_error.code, Z42HostStatus::AlreadyInit.as_code());
     drop(host);
     let new = start_host(&default_config());

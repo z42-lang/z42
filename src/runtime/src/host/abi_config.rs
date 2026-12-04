@@ -7,7 +7,7 @@ use std::ffi::CString;
 use std::os::raw::{c_char, c_void};
 use std::sync::Arc;
 
-use super::{FileKind, FileResolver, session::SessionConfig};
+use super::{ExecMode, FileKind, FileResolver, session::{self, SessionConfig}};
 
 /// Wire-compatible version of `Z42_HOST_ABI_VERSION` from the C header.
 pub const Z42_HOST_ABI_VERSION: u32 = 5;
@@ -95,6 +95,15 @@ pub enum Z42ExecMode {
 }
 
 impl Z42ExecMode {
+    fn session_mode(self) -> Option<ExecMode> {
+        match self {
+            Self::Default => None,
+            Self::Interp => Some(ExecMode::Interp),
+            Self::Jit => Some(ExecMode::Jit),
+            Self::Aot => Some(ExecMode::Aot),
+        }
+    }
+
     /// Convert from a raw C enum value (`i32`). Unknown values → `None`.
     pub fn from_raw(raw: i32) -> Option<Self> {
         match raw {
@@ -169,7 +178,10 @@ pub(super) unsafe fn validate(
     let exec_mode = Z42ExecMode::from_raw(raw)
         .ok_or(ConfigError::UnknownExecMode { raw })?;
 
-    check_feature_available(exec_mode)?;
+    let mode = exec_mode.session_mode();
+    if !session::mode_supported(mode) {
+        return Err(ConfigError::FeatureOff { mode: exec_mode });
+    }
 
     let file_resolver_end = std::mem::offset_of!(Z42HostConfig, file_resolver_user_data)
         + size_of::<*mut c_void>();
@@ -184,7 +196,7 @@ pub(super) unsafe fn validate(
         None
     };
     let resolved = SessionConfig {
-        exec_mode,
+        exec_mode: mode,
         file_resolver,
         vfs: crate::pal::fs::default_vfs(),
     };
@@ -194,23 +206,6 @@ pub(super) unsafe fn validate(
         output_sink(unsafe { addr_of!((*cfg).stderr_sink).read() }, sink_user_data),
     );
     Ok((resolved, sinks))
-}
-
-pub(super) fn check_feature_available(mode: Z42ExecMode) -> Result<(), ConfigError> {
-    match mode {
-        Z42ExecMode::Default | Z42ExecMode::Interp => Ok(()),
-        Z42ExecMode::Jit => if cfg!(all(feature = "jit", z42_jit_supported)) { Ok(()) } else { Err(ConfigError::FeatureOff { mode }) },
-        Z42ExecMode::Aot => {
-            #[cfg(feature = "aot")]
-            {
-                Ok(())
-            }
-            #[cfg(not(feature = "aot"))]
-            {
-                Err(ConfigError::FeatureOff { mode })
-            }
-        }
-    }
 }
 
 pub(super) fn output_sink(

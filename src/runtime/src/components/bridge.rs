@@ -233,7 +233,7 @@ pub unsafe fn install_profiler_backend(
 /// Inspect a loaded program in the packaged-component and JIT verification harnesses.
 #[cfg(any(feature = "shared-core", feature = "jit-test-support"))]
 #[doc(hidden)]
-pub fn verification_context(program: &crate::vm::program::LoadedProgram) -> &VmContext {
+pub fn verification_context(program: &crate::host::LoadedProgram) -> &VmContext {
     program.context()
 }
 
@@ -302,7 +302,7 @@ pub fn test_embedding_hello() -> Option<(&'static [u8], &'static str)> {
 #[cfg(feature = "jit-test-support")]
 #[doc(hidden)]
 pub fn test_host_jit_compiled() -> bool {
-    crate::host::session::first_program().is_some_and(|program| {
+    crate::host::first_loaded_program().is_some_and(|program| {
         crate::diagnostics::capture_counters(program.context()).0.jit_methods_compiled > 0
     })
 }

@@ -11,6 +11,7 @@
 | 一次性运行应用 | `z42_host_run_app` 或 `Host::run_app`。会话的文件回调提供入口包、依赖与配置 |
 | Rust 嵌入 | `host::rust::{Host, HostConfig, HostError, MapResolver}` |
 | C 嵌入 | [`z42_host.h`](../../include/z42_host.h) 声明会话、句柄、回调与状态码。宿主统一包含 [`z42.h`](../../include/z42.h) |
+| 从 Rust 调用宿主 C 接口 | 函数、句柄和签名类型从 `z42::host` 导入，包括 `Z42WriteSink`、`Z42HostStatus` 和 `Z42Error` |
 | 直接加载并持有程序 | `host::{LoadOptions, LoadedProgram, execution_available}`。程序实现见 [`vm/program.rs`](../vm/program.rs) |
 | 文件读取 | `host::{FileResolver, FileKind}`。loader 请求文件名与类型，C 入口适配 writer 与线程局部错误 |
 | 崩溃报告和 profiler | `host::signal::install`。profiler 的准备、查询和快照函数由 [diagnostics](../diagnostics/README.md) 提供，经宿主根导出 |
