@@ -1,0 +1,5 @@
+using Std.Harness;
+using DevFixture;
+
+[Test]
+void reads_default_fixture() { Assert.Equal(42, DefaultFixture.Value()); }

@@ -869,7 +869,7 @@ final_deps = [dependencies]
 
 冲突解决优先级：`[[target]]` > `[<plural>]` > `[dependencies]`（精确覆盖广泛）。
 
-测试或基准的依赖可以用 `path` 指向已有的 `.zpkg`。`z42 test` 和 `z42 bench` 按部署策略把私有包及其所需文件放进所选目标的产物目录，运行时可以直接加载。
+测试或基准的依赖可以用 `path` 指向源码工程或已有的 `.zpkg`。源码工程按合并后的依赖配置构建，并携带传递源码依赖。`z42 test` 和 `z42 bench` 按部署策略把私有预编译包及其所需文件放进所选目标的产物目录，运行时可以直接加载。
 
 **Release 产物**：`xtask build`（非 test 路径）忽略所有 `[tests]`/`[benches]`/`[examples]`/
 `[[test]]`/`[[bench]]`/`[[example]]` 字段；release zpkg 元数据只含 `[dependencies]`。

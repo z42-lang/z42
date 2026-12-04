@@ -1,0 +1,21 @@
+desc = "测试和基准从源码构建各自选中的路径依赖"
+
+[[step]]
+args = ["test", "targets", "--list"]
+exit = 0
+absent = ["targets/artifacts", "default/artifacts", "override/artifacts", "leaf/artifacts"]
+
+[[step]]
+args = ["test", "targets"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 0
+stdout_contains = ["PASS reads_default_fixture", "override fixture = 7", "override (harness=false, exit 0)"]
+exists = ["targets/artifacts/test-targets/answer/dist/dev.leaf.zpkg"]
+absent = ["targets/dist", "targets/artifacts/test-targets/override/dist/dev.leaf.zpkg"]
+
+[[step]]
+args = ["bench", "targets", "--name", "check", "--release"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 0
+stdout_contains = ["source fixture = 42", "check (harness=false, exit 0)"]
+exists = ["targets/artifacts/bench-targets/check/dist/dev.leaf.zpkg"]

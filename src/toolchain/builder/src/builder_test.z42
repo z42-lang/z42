@@ -253,10 +253,16 @@ int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
     string parentDist = _buildParentForTargets(m, tgt, sourceDir, reuseParent, closure);
     if (parentDist.Length == 0 && _parentHasSources(m, sourceDir)) { return 1; }
 
+    // The derived manifest may add or override paths. Keep this closure local to
+    // the target so another target or workspace member resolves its own paths.
+    ClosurePlan targetClosure = _buildPathDepClosure(tomlPath, derived, tgt, true);
+    if (targetClosure.Rc != 0) { return targetClosure.Rc; }
+    string[] depDirs = _concat(targetClosure.Dists, new string[] { parentDist });
+
     // ② 父包身份：交给进程内编译器 ⇒ 测试可见父包 internal
     //    （Pipeline.ParentPkg → CompileRequest.ParentPkg → CompileInputs.ParentPkg）。
     string sidecar;
-    int rc = _orchestrate(derived, tgt, sourceDir, m.Project.Name, new string[] { parentDist }, 1, ref sidecar);
+    int rc = _orchestrate(derived, tgt, sourceDir, m.Project.Name, depDirs, depDirs.Length, ref sidecar, targetClosure.Count);
     if (rc != 0) { return rc; }
 
     Dirs dirs = _computeDirs(derived, sourceDir, tgt.Profile);
@@ -269,7 +275,7 @@ int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
     string dist = Path.Join(dirs.Dist, derived.Project.Name + ".zpkg");
     bool release = tgt.Profile == "release";
     _copyBuilderPackage(built, dist, sidecar);
-    rc = _stageDevTargetDependencies(derived, sourceDir, parentDist, dirs.Dist, release);
+    rc = _stageDevTargetDependencies(derived, sourceDir, parentDist, dirs.Dist, release, targetClosure, depDirs);
     if (rc != 0) { return rc; }
 
     if (!t.Harness) {
@@ -298,10 +304,14 @@ int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
 
 // Both runners load packages from the target's dist. Use the derived manifest so
 // section-wide and per-target file references have the same precedence as during compilation.
-int _stageDevTargetDependencies(ProjectManifest target, string sourceDir, string parentDist, string dist, bool release) {
+int _stageDevTargetDependencies(ProjectManifest target, string sourceDir, string parentDist, string dist, bool release,
+                                ClosurePlan closure, string[] depDirs) {
     var copies = new BuilderPrebuiltCopies(dist, target.Project.Name + ".zpkg");
     try {
-        _builderPlanPrebuilt(copies, target, sourceDir, new string[] { parentDist }, 1);
+        _builderPlanPrebuilt(copies, target, sourceDir, depDirs, depDirs.Length, closure.Count);
+        for (int i = 0; i < closure.Count; i++) {
+            copies.CopyTargetSibling(target, closure.Dists[i], closure.Names[i] + ".zpkg", release);
+        }
         for (int i = 0; i < WsSiblings.Count(); i++) {
             string dir = WsSiblings.Dist(i);
             string file = WsSiblings.Name(i) + ".zpkg";
