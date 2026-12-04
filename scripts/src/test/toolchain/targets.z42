@@ -13,6 +13,7 @@ namespace Z42Xtask;
 
 using Std.IO;
 using Std.Collections;
+using Std.Cli;
 using Z42.Project;
 
 // Root dir holding the e2e manifest-target fixtures.
@@ -34,9 +35,7 @@ bool _smokeBegin(string toml, string title) {
 }
 
 // True when the release build-tree stdlib exists (z42.core.zpkg present). The
-// noBuild gate stages need it (same assumption as the stdlib stage); when absent
-// (e.g. a CI leg that offloaded stdlib / consumes a --toolchain elsewhere) the
-// stage skips cleanly rather than failing the z42b build.
+// A gate leg that offloaded stdlib can skip its unnamed fixture sweep.
 bool _releaseStdlibReady(string root) {
     return File.Exists(Path.Join(_libsDir(root), "z42.core.zpkg"));
 }
@@ -45,15 +44,14 @@ bool _releaseStdlibReady(string root) {
 // "test" | "bench". name = "" → run every matching target in every fixture;
 // otherwise only the target(s) whose name == name (across fixtures); a name that
 // matches nothing → error listing the available names, non-zero exit.
-int _testTargetsCore(string kind, string name, bool noBuild) {
-    string root = _root();
+int _testTargetsCore(string root, string kind, string name, bool noBuild) {
     string fixRoot = _fixturesRoot(root);
-    if (!Directory.Exists(fixRoot)) {
-        Console.WriteLine("(no manifest-target fixtures)");
-        return 0;
-    }
-    if (noBuild && !_releaseStdlibReady(root)) {
-        Console.WriteLine("(skip manifest targets: release stdlib not built on this leg)");
+    string unavailable = "";
+    if (!Directory.Exists(fixRoot)) { unavailable = "no manifest-target fixtures"; }
+    else if (noBuild && !_releaseStdlibReady(root)) { unavailable = "release stdlib not built (--no-build)"; }
+    if (unavailable.Length > 0) {
+        if (name.Length > 0) { throw new CliException("cannot run " + kind + " target '" + name + "': " + unavailable); }
+        Console.WriteLine("(skip manifest targets: " + unavailable + ")");
         return 0;
     }
     TargetTooling tt = _prepFixtureTooling(root, noBuild);

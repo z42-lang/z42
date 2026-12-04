@@ -229,7 +229,7 @@ int _gateBuildWave(bool noBuild) {
 }
 
 int _gateTargets() {
-    int rc = _testTargetsCore("test", "", true);
+    int rc = _testTargetsCore(_root(), "test", "", true);
     return rc != 0 ? rc : _testManifestExamples(true);
 }
 

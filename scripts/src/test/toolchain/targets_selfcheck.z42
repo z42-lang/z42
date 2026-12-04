@@ -3,9 +3,11 @@ namespace Z42Xtask;
 
 using Std.IO;
 using Std.Collections;
+using Std.Cli;
 using Z42.Project;
 
 int _selfcheckFixtureTargets(string root, TargetTooling tt) {
+    _selfcheckNamedFixtureRequests(root);
     _selfcheckFixtureManifest(root);
     _selfcheckExampleTargets(root);
     string dir = _xtaskWork(root, "fixture-target-selection");
@@ -34,6 +36,31 @@ int _selfcheckFixtureTargets(string root, TargetTooling tt) {
     Directory.Delete(dir, true);
     Console.WriteLine("  ✅ fixture targets: test/bench, exact names, deduplication, missing selection");
     return 0;
+}
+
+void _selfcheckNamedFixtureRequests(string root) {
+    foreach (var comp in new string[]{ "interactive", "z42.repl", "missing-component" }) {
+        _requireFixtureCommandFailure(() => { _testToolchain(comp, true, "", "unit_ok"); }, "--target selects builder fixtures");
+    }
+    _requireFixtureCommandFailure(() => { _testToolchain("builder", true, "unit", "unit_ok"); }, "--filter cannot be combined with --target");
+
+    string dir = _xtaskWork(root, "named-fixture-prerequisites");
+    _resetDir(dir);
+    try {
+        _requireFixtureCommandFailure(() => { _testTargetsCore(dir, "test", "unit_ok", true); }, "no manifest-target fixtures");
+        Directory.Create(_fixturesRoot(dir));
+        _requireFixtureCommandFailure(() => { _testTargetsCore(dir, "test", "unit_ok", true); }, "release stdlib not built");
+        _requireFixtureCommandFailure(() => { _testTargetsCore(dir, "bench", "micro", true); }, "release stdlib not built");
+        _gateAssert(_testTargetsCore(dir, "test", "", true) == 0, "unnamed fixture sweeps may skip an offloaded stdlib");
+    } finally { Directory.Delete(dir, true); }
+    Console.WriteLine("  ✓ named fixture requests: option conflicts and unavailable prerequisites fail");
+}
+
+void _requireFixtureCommandFailure(Action run, string message) {
+    bool rejected = false;
+    try { run(); }
+    catch (CliException e) { rejected = e.Message.Contains(message); }
+    _gateAssert(rejected, "named fixture request must report " + message);
 }
 
 void _selfcheckFixtureManifest(string root) {

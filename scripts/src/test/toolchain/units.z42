@@ -7,19 +7,26 @@ namespace Z42Xtask;
 using Std.IO;
 using Std.Time;
 using Std.Collections;
+using Std.Cli;
 using Z42.Project;
 
 // `xtask test toolchain [<comp>] [--target <name>]`：各工程的 [Test] 单元；comp 为空或是 builder 时再跑 builder 的
 // manifest 目标夹具（`[[test]]` / `[[example]]` / `[[bench]]` 与 z42b 自身的清单 / hook / 发现规则，
 // test-layout §3 的 fixtures 表）。GREEN 里两者是两个 stage（`toolchain [Test]`、`manifest targets`）。
 int _testToolchain(string comp, bool noBuild, string filter, string target) {
+    bool builder = comp == "builder" || comp == "z42.builder";
+    bool runFixtures = comp.Length == 0 || builder;
+    if (target.Length > 0) {
+        if (!runFixtures) { throw new CliException("--target selects builder fixtures and requires builder or no component"); }
+        if (filter.Length > 0) { throw new CliException("--filter cannot be combined with --target"); }
+    }
     Stopwatch sw = _procStart("test toolchain");
     int rc = 0;
     if (target.Length == 0) {
-        rc = _testToolchainCore(comp, noBuild, filter, comp == "builder" || comp == "z42.builder");
+        rc = _testToolchainCore(comp, noBuild, filter, builder);
     }
-    if (rc == 0 && (comp.Length == 0 || comp == "builder" || comp == "z42.builder")) {
-        rc = _testTargetsCore("test", target, noBuild);
+    if (rc == 0 && runFixtures) {
+        rc = _testTargetsCore(_root(), "test", target, noBuild);
     }
     if (rc == 0) { _procEnd("test toolchain", sw); }
     return rc;

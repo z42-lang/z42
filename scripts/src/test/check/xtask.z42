@@ -11,6 +11,7 @@ int _checkXtask() {
             || _selfcheckRidDerivation() != 0 || _selfcheckDiagCodes(root) != 0
             || _selfcheckBundleSelection(root) != 0
             || _selfcheckSelfHostSections() != 0) { return 1; }
+        _selfcheckNamedFixtureRequests(root);
         _selfcheckFixtureManifest(root);
         if (_checkCiShell() != 0 || _checkVersions() != 0 || _checkProcEnv() != 0) { return 1; }
         Console.WriteLine("✓ xtask: planner, execution, manifests, discovery, workflow and process contracts");
