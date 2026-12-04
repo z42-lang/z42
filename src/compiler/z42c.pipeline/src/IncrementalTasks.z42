@@ -8,6 +8,21 @@ using Z42.Core;
 using Z42.Package;
 using Z42.Emission;
 
+// Workers only load metadata. ProbeFiles classifies the results in source order.
+sealed class ProbeMetaTask : IParallelTask {
+    private string _cacheDir;
+    private string[] _rels;
+    private CacheMeta[] _previous;
+    public ProbeMetaTask(string cacheDir, string[] rels, CacheMeta[] previous) {
+        this._cacheDir = cacheDir;
+        this._rels = rels;
+        this._previous = previous;
+    }
+    public void Run(int i) {
+        this._previous[i] = CacheStore.Load(this._cacheDir, this._rels[i]);
+    }
+}
+
 // 第 i 个文件的解析（ParseAllTk 的并行体）。只读输入、只写第 i 个槽；`SurfaceHash.Of` 不碰静态状态。
 sealed class ParseFileTask : IParallelTask {
     private string[] _texts; private string[] _names; private bool[] _want; private LanguageFeatures _feats;

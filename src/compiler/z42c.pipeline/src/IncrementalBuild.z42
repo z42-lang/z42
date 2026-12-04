@@ -81,19 +81,23 @@ public static class IncrementalBuild {
             plan.FreshCount = n;
             return plan;
         }
+        int jobs = ParallelConfig.Jobs(n);
+        if (jobs > 1) {
+            ParallelFor.Run(n, jobs, new ProbeMetaTask(cacheDir, last, plan.Prev));
+        }
         int fi = 0;
         while (fi < n) {
-            string rel = IncrementalBuild.Rel(projectDir, srcs[fi]);
-            CacheMeta m = CacheStore.Load(cacheDir, rel);
+            string rel = last[fi];
+            CacheMeta m = jobs > 1 ? plan.Prev[fi] : CacheStore.Load(cacheDir, rel);
+            plan.Prev[fi] = m;
             if (m == null) {
                 plan.Fresh[fi] = true; plan.FreshCount = plan.FreshCount + 1;
                 if (debug) { ConsoleError.WriteLine("  [seed/no-entry] " + rel); }
             } else if (hashes[fi] != m.SourceHash) {
-                plan.Prev[fi] = m;   // 种子失效行留着比对名字级指纹（Metas 仍置 null）
+                // 种子失效行留着比对名字级指纹（Metas 仍置 null）。
                 plan.Fresh[fi] = true; plan.FreshCount = plan.FreshCount + 1;
                 if (debug) { ConsoleError.WriteLine("  [seed/hash-diff] " + rel); }
             } else {
-                plan.Prev[fi] = m;
                 plan.Metas[fi] = m;
             }
             fi = fi + 1;
