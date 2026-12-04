@@ -15,6 +15,7 @@
 | `retention.rs` | 堆引用和保活根查询、目标识别与 GC 暂停 |
 | `observer.rs` | 运行时事件、观察者注册及回调快照 |
 | `exit_report.rs` | 普通返回和托管退出共享的进程级统计输出与采样刷盘 |
+| `install_panic_report` | CLI 在配置解析后安装 Rust panic hook，诊断模块负责 stderr 输出及可选的报告文件 |
 | `crash_report.rs` | 通过 PAL 安装信号处理，遍历 `vm::registry` 登记的活 Core 并报告 VM 栈 |
 | `mod.rs` 的 `DiagnosticsState` | 六个共享诊断字段与其生命周期 |
 | `DiagnosticsState::snapshot` | 在同一线程注册表锁下汇总存活与已退出线程计数 |

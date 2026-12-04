@@ -3,8 +3,8 @@
 //! signals only: elsewhere (Windows, wasm) registration reports `false`, the
 //! writers and the reset are no-ops, so the crash reporter compiles unchanged.
 //!
-//! OS primitives are provided by `pal/sys/`; the VM crash reporter remains in
-//! `host/signal.rs`. The generic formatting helpers never allocate.
+//! The VM diagnostics module uses these primitives to write fatal-signal reports.
+//! The generic formatting helpers never allocate.
 //!
 //! # Async-signal safety
 //!

@@ -64,7 +64,7 @@ pub const KNOWN_KNOBS: &[KnobSpec] = &[
         value: ValueKind::Path,
         description: "directory for panic + signal crash report files",
         default_hint: "unset; reports go to stderr only",
-        consumed_by: "main_startup.rs (panic hook) + host/signal.rs",
+        consumed_by: "diagnostics (CLI panic and fatal signal reports)",
         ..PUBLIC
     },
     KnobSpec {

@@ -155,3 +155,46 @@ fn jit_mode_request_survives_parsing_independently_of_static_linkage() {
     assert!(matches!(parsed.mode, Some(ExecMode::Jit)));
     assert_eq!(resolve_config_mode(Some("jit")), Some(z42::host::ExecMode::Jit));
 }
+
+#[test]
+fn cli_panic_report_chains_the_hook_and_persists_the_stderr_report() {
+    const CHILD: &str = "Z42_TEST_CLI_PANIC_REPORT";
+    const PREVIOUS: &str = "previous panic hook ran";
+    const PAYLOAD: &str = "panic report test payload";
+    if std::env::var_os(CHILD).is_some() {
+        std::panic::set_hook(Box::new(|_| eprintln!("{PREVIOUS}")));
+        super::run_from(["z42vm".into(), "--info".into()]).unwrap();
+        assert!(std::panic::catch_unwind(|| panic!("{PAYLOAD}")).is_err());
+        return;
+    }
+
+    let dir = std::env::temp_dir().join(format!("z42-cli-panic-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
+        .env(CHILD, "1")
+        .env("Z42_CRASH_DIR", &dir)
+        .output().unwrap();
+    let mut reports = Vec::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let entry = entry.unwrap();
+        let report = std::fs::read_to_string(entry.path()).unwrap();
+        // The signal handler can also open an empty file during startup.
+        if !report.is_empty() {
+            reports.push((entry.file_name(), report));
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let [(filename, report)] = reports.as_slice() else { panic!("expected one panic report: {stderr}") };
+    let filename = filename.to_string_lossy();
+    assert!(filename.starts_with("z42vm-crash-") && filename.ends_with(".txt"));
+    let (_, after_previous) = stderr.split_once(PREVIOUS).expect("previous hook was called");
+    assert!(after_previous.contains(report.as_str()), "{stderr}");
+    assert!(report.contains("=== z42vm internal panic ==="));
+    assert!(report.contains(&format!("payload: {PAYLOAD}")));
+    assert!(report.contains("panic location:"));
+    assert!(report.contains("rust backtrace:"));
+}

@@ -249,7 +249,7 @@ belong to the app and come only from its <app>.runtimeconfig.toml sidecar.");
     }
 
     init_tracing(cli.verbose, &cfg);
-    install_panic_hook();
+    crate::diagnostics::install_panic_report(z42::config::runtime_config().crash_dir.as_deref());
     z42::host::signal::install();
 
     // Verbose-mode startup banner (docs/review.md D5 item 2).
