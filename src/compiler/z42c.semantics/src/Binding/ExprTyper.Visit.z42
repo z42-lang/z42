@@ -42,17 +42,22 @@ public sealed partial class ExprTyper {
         if (this._tc.MethodCalls == null) { return this._tc._member._bindCall(n, env); }
         int before = this._tc._diags.Count();
         var result = this._tc._member._bindCall(n, env);
-        var call = result as BoundCall;
-        if (call == null || call.Kind != "static" || call.OwnerCt == null) { return result; }
+        var inner = result;
+        while (inner is BoundConvert) { inner = (inner as BoundConvert).E; }
+        var call = inner as BoundCall;
+        if (call == null) { return result; }
+        var declaration = call.InstanceDeclaration;
+        if (call.Kind == "static" && call.OwnerCt != null) {
+            var method = call.OwnerCt.Methods.Get(call.MethodName) as MethodSymbol;
+            if (method != null && method.Decl != null) { declaration = method.Decl.NameSpan; }
+        }
+        if (declaration == null) { return result; }
         for (int i = before; i < this._tc._diags.Count(); i++) {
             if (this._tc._diags.Get(i).IsError()) { return result; }
         }
-        var method = call.OwnerCt.Methods.Get(call.MethodName) as MethodSymbol;
-        if (method != null && method.Decl != null && method.Decl.NameSpan != null) {
-            var member = n.Callee as MemberExpr;
-            if (member != null) { this._tc.MethodCalls.Record(member.NameSpan, method.Decl.NameSpan); }
-            else if (n.Callee is IdentExpr) { this._tc.MethodCalls.Record(n.Callee.Span, method.Decl.NameSpan); }
-        }
+        var member = n.Callee as MemberExpr;
+        if (member != null) { this._tc.MethodCalls.Record(member.NameSpan, declaration); }
+        else if (n.Callee is IdentExpr) { this._tc.MethodCalls.Record(n.Callee.Span, declaration); }
         return result;
     }
     public BoundExpr VisitTernaryExpr(TernaryExpr n, TypeEnv env) { return this._bindTernary(n, env); }

@@ -13,7 +13,7 @@ internal static class QueryCommand {
         diagnostics.AddFlag("stdin", "", "read UTF-8 source from standard input");
         query.Add("diagnostics", "query syntax diagnostics", diagnostics);
         foreach (string name in new string[]{"definition", "references"}) {
-            var command = new ArgParser("z42d query " + name, "locate a static method in the current source project");
+            var command = new ArgParser("z42d query " + name, "locate a static or instance method in the current source project");
             command.AddPositional("path", "source file");
             command.AddRequiredOption("line", "", "zero-based line");
             command.AddRequiredOption("character", "", "zero-based UTF-16 column");

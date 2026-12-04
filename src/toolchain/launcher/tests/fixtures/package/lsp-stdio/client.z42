@@ -89,6 +89,51 @@ void CheckLocation(JsonValue hit, string suffix, int line, int col) {
     }
 }
 
+void CheckInstanceNavigation(ProcessHandle proc, Stream output, string exe, string src) {
+    string models = Path.Join(src, "Models.z42");
+    string uses = Path.Join(src, "Uses.z42");
+    File.WriteAllText(models, "class Parent {\n"
+        + "    public virtual int Pick(int n) { return n; }\n"
+        + "    public int Pick(string s) { return 2; }\n"
+        + "    public int Self() { return Pick(1) + this.Pick(2); }\n"
+        + "}\n"
+        + "class Child : Parent {}\n"
+        + "class Replacement : Parent { public override int Pick(int n) { return n; } }\n"
+        + "class Other { public int Pick(int n) { return n; } }\n"
+        + "struct Pair { public int X; }\n"
+        + "class Box<T> { public T Pick(T item) { return item; } }");
+    File.WriteAllText(uses, "int ViaChild(Child c) { return c.Pick(1); }\n"
+        + "int ViaBase(Parent p) { return p.Pick(2); }\n"
+        + "int Text(Parent p) { return p.Pick(\"x\"); }\n"
+        + "int ViaOverride(Replacement r) { return r.Pick(3); }\n"
+        + "int ViaOther(Other o) { return o.Pick(4); }\n"
+        + "int Bad(Parent p) { return p.Pick(); }\n"
+        + "Pair ViaBox(Box<Pair> b, Pair p) { return b.Pick(p); }");
+
+    var def = CliLocations(exe, "definition", uses, 0, 33, false);
+    if (def.Length() != 1) { throw new Exception("missing inherited instance method"); }
+    CheckLocation(def.At(0), "/Models.z42", 1, 23);
+    var refs = CliLocations(exe, "references", uses, 0, 33, false);
+    if (refs.Length() != 4) { throw new Exception("instance references: " + JsonValue.Stringify(refs)); }
+    CheckLocation(refs.At(0), "/Models.z42", 3, 31);
+    CheckLocation(refs.At(1), "/Models.z42", 3, 46);
+    CheckLocation(refs.At(2), "/Uses.z42", 0, 33);
+    CheckLocation(refs.At(3), "/Uses.z42", 1, 33);
+
+    string modelUri = def.At(0).Get("uri").AsString();
+    string useUri = refs.At(2).Get("uri").AsString();
+    var viaDeclaration = LspLocations(proc, output, "references", modelUri, 1, 23, false);
+    var viaCall = LspLocations(proc, output, "definition", useUri, 0, 33, false);
+    if (JsonValue.Stringify(viaDeclaration) != JsonValue.Stringify(refs) || JsonValue.Stringify(viaCall) != JsonValue.Stringify(def)) {
+        throw new Exception("CLI and LSP disagree on inherited method");
+    }
+    CheckLocation(LspLocations(proc, output, "definition", useUri, 2, 30, false).At(0), "/Models.z42", 2, 15);
+    CheckLocation(LspLocations(proc, output, "definition", useUri, 3, 42, false).At(0), "/Models.z42", 6, 49);
+    CheckLocation(LspLocations(proc, output, "definition", useUri, 4, 33, false).At(0), "/Models.z42", 7, 25);
+    if (LspLocations(proc, output, "definition", useUri, 5, 29, false).Length() != 0) { throw new Exception("unresolved call matched"); }
+    CheckLocation(LspLocations(proc, output, "definition", useUri, 6, 44, false).At(0), "/Models.z42", 9, 24);
+}
+
 void CheckNavigation(ProcessHandle proc, Stream output, string exe, string root) {
     string src = Path.Join(root, "space + files");
     Directory.Create(src);
@@ -134,6 +179,7 @@ void CheckNavigation(ProcessHandle proc, Stream output, string exe, string root)
     Notify(proc, "didClose", "{\"textDocument\":{\"uri\":\"" + callerUri + "\"}}");
     Published(output, callerUri, 0);
     if (LspLocations(proc, output, "references", calleeUri, 1, 23, false).Length() != 3) { throw new Exception("close lost disk contents"); }
+    CheckInstanceNavigation(proc, output, exe, src);
 }
 
 void Exchange(ProcessHandle proc, string source, JsonValue expected, string exe) {

@@ -29,8 +29,9 @@
 | `context_gc.rs` | 用弱引用访问上下文注册表，提供 GC 快照和清扫后的回收 |
 | `image_cache.rs` | 会话级 zpkg 解码缓存，同一内容的并发加载共享解码与包定义，分发时为静态构造器准备每 VM 初始化状态 |
 | `contexts.rs` | ContextRegistry、assembly 身份和惰性卸载关联 |
-| `runtime.rs` | 包和符号查询，通过装配注入的入口发布加载事件 |
-| `runtime_contexts.rs` | RuntimeLoader 的上下文生命周期和反射查询，内部管理注册表锁 |
+| `runtime/mod.rs` | 包和符号查询，通过装配注入的入口发布加载事件 |
+| `runtime/modules.rs` | 安装启动包、登记依赖与惰性加载候选 |
+| `runtime/contexts.rs` | RuntimeLoader 的上下文生命周期和反射查询，内部管理注册表锁 |
 | `availability.rs` | 加载期可用性折叠 |
 
 ## 基础用法

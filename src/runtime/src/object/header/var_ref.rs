@@ -112,6 +112,17 @@ impl VarGcRef {
         self.header_ptr().as_ptr() as usize
     }
 
+    /// 对非移动堆块的稳定地址做 fmix64 混合，让字典选桶的低位也包含地址信息。
+    pub(crate) fn identity_hash(&self) -> i64 {
+        let mut x = self.addr() as u64;
+        x ^= x >> 33;
+        x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        x ^= x >> 33;
+        x = x.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+        x ^= x >> 33;
+        (x & 0x7fff_ffff) as i64
+    }
+
     /// True iff the block is still alive and its generation matches this handle (not
     /// tombstoned/reused): the snapshot is a live (odd) generation, so equality says both. Reads
     /// only the 16-byte header (always chunk-mapped), so it's safe even when the payload was

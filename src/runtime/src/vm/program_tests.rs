@@ -439,7 +439,7 @@ fn file_app_probes_directories_only_when_the_startup_adapter_supplies_them() {
 
 #[test]
 fn sdk_probing_diagnostics_belong_to_the_vm_and_its_workers() {
-    use crate::exec::call::builtins::{exec_builtin, invoke_builtin};
+    use crate::exec::builtins::{exec_builtin, invoke_builtin};
 
     let vfs = Arc::new(MemoryFs::new());
     vfs.mount("/app.zbc", empty_zbc());
