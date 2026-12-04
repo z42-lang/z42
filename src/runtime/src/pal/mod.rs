@@ -19,8 +19,8 @@
 //! - [`random`] — OS entropy.
 //! - [`dynlib`] — shared-library file names, open, symbol lookup.
 //! - [`signal`] — fatal-signal registration + async-signal-safe write
-//!   primitives + signal-name table. The z42 crash *reporter*
-//!   (`host/signal.rs`) drives these; pal owns only the OS primitives.
+//!   primitives + signal-name table. The runtime diagnostics module uses these
+//!   primitives to write the fatal-signal report.
 
 pub mod system;
 pub mod fs;

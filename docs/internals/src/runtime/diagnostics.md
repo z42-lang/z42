@@ -46,6 +46,12 @@ V8 堆快照在暂停窗口内生成自有图数据，恢复 VM 后序列化并�
 
 Rust 宿主通过 diagnostics 的功能入口查询或准备 profiler、写堆快照。宿主根直接导出这些函数。写快照的内部入口区分后端不可用和文件写入错误，托管内建据此映射异常。
 
+### 崩溃报告
+
+CLI 在配置解析后请求安装崩溃报告。`composition` 通过 `diagnostics::install_panic_report` 将生效的 `crash-dir` 传给 Rust panic hook，再安装致命信号报告。hook 先调用先前安装的处理器，再将 panic 位置、消息和 Rust 回溯写入 stderr，并按配置保存同一份报告。安装进程级 hook 的时机由 CLI 决定。
+
+POSIX 致命信号由 diagnostics 的信号处理器通过 PAL 报告。native shim 捕获的 panic 则经 `interop` 转发到调用线程的 Tier 1 错误槽，C 调用方用 `z42_last_error()` 读取。崩溃报告的输出示例见[调试与运行时诊断](../devinfra/debugging.md)。
+
 ## 2. Safepoint 采样 profiler（P2）—— 核心
 
 ### 2.1 动机

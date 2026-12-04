@@ -1,7 +1,8 @@
 # 调试与运行时诊断
 
 > 代码：`src/runtime/src/main_startup.rs`
-> （`--info` / panic hook）、`src/runtime/src/diagnostics/crash_report.rs`、`src/runtime/src/pal/signal.rs`、
+> （`--info`）、`src/runtime/src/diagnostics/panic_report.rs`（Rust panic）、
+> `src/runtime/src/diagnostics/crash_report.rs`（致命信号）、`src/runtime/src/pal/signal.rs`、
 > `src/runtime/src/diagnostics/exit_report.rs`（`--stats`）、`src/runtime/src/diagnostics/observer.rs`、
 > `src/runtime/src/config/`、`src/runtime/crates/z42-zpkg/src/format/build_id.rs`、`scripts/src/bench/profile.z42`
 >
@@ -51,8 +52,8 @@ target 就是各个 mod 自己的路径：`z42` / `z42::interp` / `z42::jit` / `
 
 ## 3. 崩溃抓盘：`Z42_CRASH_DIR`
 
-VM 内部 panic（`unwrap` / 越界 / `debug_assert!` 失败）**和** OS 信号默认都把诊断打到 stderr
-然后 abort。设了 `Z42_CRASH_DIR` 会**额外**把报告落到 `<dir>/z42vm-crash-<ts_ns>.txt`：
+CLI 启动时安装 Rust panic 报告和 OS 致命信号报告，两者都写到 stderr。Rust panic 先调用原有 hook，再报告并按构建的 panic 策略继续处理。致命信号报告完成后恢复默认处理并重新投递信号。
+设置 `Z42_CRASH_DIR` 后，报告还会写入 `<dir>/z42vm-crash-<ts_ns>.txt`。
 
 ```bash
 mkdir -p /var/log/z42
