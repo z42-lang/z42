@@ -4,9 +4,15 @@ args = ["build", "{case}/leaf"]
 exit = 0
 
 [[step]]
+args = ["build", "{case}/app", "--release"]
+exit = 0
+exists = ["app/dist/bd.app.zsym", "mid/dist/bd.mid.zsym"]
+
+[[step]]
 args = ["build", "{case}/app"]
 exit = 0
 exists = ["app/dist/bd.mid.zpkg", "app/dist/bd.leaf.zpkg"]
+absent = ["app/dist/bd.app.zsym", "mid/dist/bd.mid.zsym"]
 
 [[step]]
 tool = "run"
