@@ -7,7 +7,7 @@ use crate::zpkg::ir::{BasicBlock, Instruction, Terminator};
 use crate::loader::package::DecodedProgram;
 use crate::metadata::ids::tokens::FnId;
 use crate::zpkg::ir::ExecMode;
-use crate::object::string::vstr::Str;
+use crate::object::Str;
 use crate::object::Value;
 use crate::vm::VmContext;
 

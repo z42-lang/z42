@@ -90,7 +90,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         &mut self, k: StrIntrinsic, dst: u32, operands: &[u32], gated: bool,
         slow: impl FnOnce(&mut Self),
     ) {
-        use crate::object::string::vstr::jit_layout as sl;
+        use crate::object::string::jit_layout as sl;
         let flags = MemFlagsData::trusted();
         let slow_blk = self.builder.create_block();
         let done_blk = self.builder.create_block();
@@ -151,7 +151,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     }
 }
 
-/// The inline layout (`vstr::jit_layout`) is spelled for 64-bit handles only.
+/// The inline layout (`object::string::jit_layout`) is spelled for 64-bit handles only.
 const STR_INTRINSICS_SUPPORTED: bool = cfg!(target_pointer_width = "64");
 
 #[cfg(test)]

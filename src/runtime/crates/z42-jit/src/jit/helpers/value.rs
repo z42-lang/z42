@@ -148,7 +148,7 @@ pub unsafe extern "C" fn jit_to_str(
                     NativeOutcome::Threw => return 1,
                 };
                 let heap = vm_ctx_ref(ctx).heap();
-                let s: crate::object::string::vstr::Str = match ret {
+                let s: crate::object::Str = match ret {
                     Some(Value::Str(s)) => s,
                     Some(ref other)     => with_value_str(other, |t| heap.alloc_str(t)),
                     None                => heap.alloc_str(""),

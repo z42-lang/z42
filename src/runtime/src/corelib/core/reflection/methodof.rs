@@ -19,7 +19,7 @@ use super::*;
 /// lenient (a missing SIGS entry just yields `sig_found = false` and an empty
 /// parameter list), which would turn "emitted a name nobody can resolve" into a
 /// silent wrong answer — precisely the failure mode this feature exists to kill.
-pub fn methodof(ctx: &VmContext, qualified: &crate::object::string::vstr::Str) -> Result<Value, BuiltinError> {
+pub fn methodof(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value, BuiltinError> {
     let qualified = qualified.to_string();
 
     // The existence check is the lookup every reflective invoke resolves through.
@@ -43,7 +43,7 @@ pub mod typed {
     use super::*;
 
     #[builtin(name = "__methodof")]
-    pub fn method_of(ctx: &VmContext, qualified: &crate::object::string::vstr::Str) -> Result<Value, BuiltinError> {
+    pub fn method_of(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value, BuiltinError> {
         methodof(ctx, qualified)
     }
 }

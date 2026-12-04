@@ -1,5 +1,5 @@
 //! Materialize literal metadata into GC-managed strings for execution.
-use crate::{vm::VmContext, metadata::Module, object::string::vstr::Str};
+use crate::{vm::VmContext, metadata::Module, object::Str};
 #[inline]
 pub fn load(ctx: &VmContext, module: &Module, idx: u32) -> Option<Str> {
     let strings = &ctx.core().runtime().strings;

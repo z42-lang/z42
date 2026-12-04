@@ -27,7 +27,7 @@ use crate::object::{ArrayObj, Cells, FieldWrite, Value};
 use crate::object::ObjRef;
 use crate::object::header::VarGcRef;
 use crate::object::ArrRef;
-use crate::object::string::vstr::Str;
+use crate::object::Str;
 
 /// 低 3 位：种类。
 pub const KIND_MASK: u64 = 7;

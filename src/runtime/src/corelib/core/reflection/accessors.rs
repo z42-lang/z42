@@ -1,5 +1,6 @@
 use super::*;
 use anyhow::ensure;
+use crate::object::named_struct_layout;
 
 /// `__property_get_value(prop: PropertyInfo, target: object) -> object`.
 /// Reflectively invokes the property's getter. A write-only property raises a
@@ -120,7 +121,7 @@ pub(super) fn object_inline_struct_field_get(
     let resolve = |n: &str| ctx.loader().try_lookup_type(n);
     // `struct_field_fq` returns the field type's **fully-qualified** struct name (or
     // `None` for a primitive / reference field → ordinary slot path).
-    let struct_type = match crate::object::types::named_struct_layout::struct_field_fq(&resolve, &class_name, name) {
+    let struct_type = match named_struct_layout::struct_field_fq(&resolve, &class_name, name) {
         Some(fq) => fq,
         None => return Ok(None),
     };
@@ -140,7 +141,7 @@ pub(super) fn object_inline_struct_field_get(
     let fa = *col.field_access.get(slot).ok_or_else(|| {
         anyhow::anyhow!("FieldInfo.GetValue: field `{name}` slot {slot} not in object layout")
     })?;
-    let nested = crate::object::types::named_struct_layout::compute(&resolve, &struct_type)?;
+    let nested = named_struct_layout::compute(&resolve, &struct_type)?;
     // The inline struct keeps its standalone blob layout: reference leaves are reference words
     // at `fa.offset + nested.ref_offsets` (all of them in the composed `ref_cells`).
     if let Some(&nro) = nested.ref_offsets.iter().find(|&&nro| !col.is_ref_cell(fa.offset + nro)) {
@@ -208,7 +209,7 @@ pub(super) fn object_inline_struct_field_set(
     let class_name = rc.type_desc().name.to_string();
     let resolve = |n: &str| ctx.loader().try_lookup_type(n);
     // `struct_field_fq` returns the field type's fully-qualified struct name.
-    let struct_type = match crate::object::types::named_struct_layout::struct_field_fq(&resolve, &class_name, name) {
+    let struct_type = match named_struct_layout::struct_field_fq(&resolve, &class_name, name) {
         Some(fq) => fq,
         None => return Ok(None), // primitive / reference field → ordinary slot
     };
@@ -253,7 +254,7 @@ pub(super) fn object_inline_struct_field_set(
     let fa = *col.field_access.get(slot).ok_or_else(|| {
         anyhow::anyhow!("FieldInfo.SetValue: field `{name}` slot {slot} not in object layout")
     })?;
-    let nested = crate::object::types::named_struct_layout::compute(&resolve, &struct_type)?;
+    let nested = named_struct_layout::compute(&resolve, &struct_type)?;
     if nested.ref_offsets.iter().any(|&nro| !col.is_ref_cell(fa.offset + nro)) {
         bail!("FieldInfo.SetValue: inline struct `{name}` ref leaf not in the composed layout");
     }
@@ -283,15 +284,15 @@ pub(super) fn object_inline_struct_field_set(
 pub(super) fn write_struct_leaf(
     ctx: &VmContext, base_val: &Value,
     gc: &crate::object::ObjRef,
-    parent: &crate::object::types::named_struct_layout::ComputedLayout,
-    leaf: &crate::object::types::named_struct_layout::FieldLeaf,
+    parent: &named_struct_layout::ComputedLayout,
+    leaf: &named_struct_layout::FieldLeaf,
     src: &crate::object::ObjRef,
 ) -> Result<()> {
     if crate::object::value::union_blob::is_storage_name(&leaf.type_name) {
         bail!("FieldInfo.SetValue: union field reflection requires runtime type metadata");
     }
     let resolve = |n: &str| ctx.loader().try_lookup_type(n);
-    let nested = crate::object::types::named_struct_layout::compute(&resolve, &leaf.type_name)?;
+    let nested = named_struct_layout::compute(&resolve, &leaf.type_name)?;
     if nested.ref_offsets.iter().any(|&nro| parent.ref_index(leaf.byte_off + nro).is_none()) {
         bail!("struct field reflection: nested ref leaf offset not in parent bitmap");
     }
@@ -338,7 +339,7 @@ pub(super) fn boxed_struct_field_set(
     use crate::object::prim_width;
     let type_name = gc.type_desc().name.to_string();
     let resolve = |n: &str| ctx.loader().try_lookup_type(n);
-    let comp = crate::object::types::named_struct_layout::compute(&resolve, &type_name)?;
+    let comp = named_struct_layout::compute(&resolve, &type_name)?;
     if let Some(sl) = gc.type_desc().struct_layout() {
         comp.validate_against(&sl, &type_name)?;
     } else {
@@ -361,7 +362,7 @@ pub(super) fn boxed_struct_field_set(
         // `Std.Int32`（一个合法的 `BoxedStruct`）⇒ 通过该门后按叶子宽度拷字节，
         // 实测把 `Line.a` 从 `(11,22)` **静默改成 `(42,22)`**。
         // 期望类型经同一个 `struct_field_fq` 取（`FieldLeaf` 只有 `is_struct`、不带类型名）。
-        let want = crate::object::types::named_struct_layout::struct_field_fq(&resolve, &type_name, name)
+        let want = named_struct_layout::struct_field_fq(&resolve, &type_name, name)
             .ok_or_else(|| anyhow::anyhow!(
                 "FieldInfo.SetValue: field `{name}` on `{type_name}` is a value struct but its \
                  type could not be resolved"

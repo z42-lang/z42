@@ -15,7 +15,7 @@ use crate::jit::test_support::install;
 use crate::metadata::{Function, Module};
 use crate::zpkg::ir::{BasicBlock, BuiltinInsn, CallInsn, Instruction, Terminator, VCallInsn};
 use crate::zpkg::ir::ExecMode;
-use crate::object::string::vstr::{jit_layout, Str};
+use crate::object::{string::jit_layout, Str};
 use crate::{zpkg::IrType, object::Value};
 use crate::components::bridge::VmContext;
 
@@ -228,7 +228,7 @@ fn recognition_is_by_forwarded_builtin() {
     assert_eq!(StrIntrinsic::of_builtin(id("__str_byte_length"), crate::interop::providers::test_catalog()), None);
 }
 
-/// The native view of a handle (`vstr::jit_layout`) reads what the Rust accessors do.
+/// The native view of a handle (`object::string::jit_layout`) reads what the Rust accessors do.
 #[test]
 fn jit_layout_matches_the_str_accessors() {
     for text in ["", "abc", "héllo", "x".repeat(300).as_str()] {

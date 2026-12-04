@@ -2,7 +2,7 @@
 
 use super::{alloc_from_snapshot, struct_type};
 use crate::gc::PinnedRoots;
-use crate::object::types::named_struct_layout::{self, FieldLeaf};
+use crate::object::named_struct_layout::{self, FieldLeaf};
 use crate::object::{StructTypeLayout, Value, decode_prim, encode_prim};
 use crate::vm::VmContext;
 use crate::zpkg::index::type_names::erased;

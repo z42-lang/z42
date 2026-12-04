@@ -117,11 +117,11 @@ impl Heap {
         self.alloc_closure_in_region(data)
     }
 
-    pub fn alloc_str(&self, s: &str) -> crate::object::string::vstr::Str {
+    pub fn alloc_str(&self, s: &str) -> crate::object::Str {
         self.alloc_str_in_region(s)
     }
 
-    pub fn alloc_str_concat2(&self, a: &str, b: &str) -> crate::object::string::vstr::Str {
+    pub fn alloc_str_concat2(&self, a: &str, b: &str) -> crate::object::Str {
         self.alloc_str_concat2_in_region(a, b)
     }
 

@@ -228,7 +228,7 @@ JIT 虚调用在选择目标函数后检查形状，符合条件时直接写入�
 ## 字符串原语内联
 
 > `jit/translate/str_intrinsics.rs`（识别 + 发射）、`jit/compile/lookup.rs`（`StrIntrinsic` / `ForwardLookup`）、
-> `object/string/vstr.rs::jit_layout`（生成码读字符串块的唯一布局出口）。
+> `object::string::jit_layout`（生成码读取字符串块的布局接口）。
 
 上一节的短路之后，`s.Length` / `s[i]` / `s.CharAt(i)` 每次仍是一次 helper 调用：把实参克隆进
 `SmallVec`、按 id 派发 builtin、把结果装回 `Value`。字符串处理循环（逐字符扫描、`StringBuilder`

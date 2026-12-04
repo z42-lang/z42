@@ -120,7 +120,7 @@ fn gc_block_covers_exactly_the_block_owning_values() {
         Value::Array(crate::object::ArrayObj::leaked(vec![Value::I64(1)])),
         view,
         closure,
-        Value::Str(crate::object::string::vstr::Str::new_leaked("s")),
+        Value::Str(crate::object::Str::new_leaked("s")),
     ];
     for v in &owning {
         assert!(v.is_heap_ref(), "{v:?} is a heap edge");
@@ -502,7 +502,7 @@ fn value_discriminants_pinned() {
     assert_eq!(tag(&Value::F64(0.0)),                          1, "F64 tag");
     assert_eq!(tag(&Value::Bool(false)),                       2, "Bool tag");
     assert_eq!(tag(&Value::Char('\0')),                        3, "Char tag");
-    assert_eq!(tag(&Value::Str(crate::object::string::vstr::Str::from(""))),     4, "Str tag");
+    assert_eq!(tag(&Value::Str(crate::object::Str::from(""))),     4, "Str tag");
     assert_eq!(tag(&Value::Null),                              5, "Null tag");
     let array = Value::Array(crate::object::ArrayObj::leaked(vec![]));
     assert_eq!(tag(&array), 6, "Array tag");

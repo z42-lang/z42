@@ -16,7 +16,7 @@
 
 use crate::exec::call::transient_arena::StructView;
 use crate::exec::ops::structs::{erased_layout, erased_payload, snapshot_struct_view};
-use crate::object::types::named_struct_layout;
+use crate::object::named_struct_layout;
 use crate::object::{
     decode_prim, encode_prim, is_ref_tag, prim_width, StructTypeLayout, Value,
 };

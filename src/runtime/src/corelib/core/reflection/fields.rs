@@ -170,7 +170,7 @@ pub mod typed {
     }
 
     #[builtin(name = "__fieldof")]
-    pub fn field_of(ctx: &VmContext, qualified: &crate::object::string::vstr::Str) -> Result<Value, BuiltinError> {
+    pub fn field_of(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value, BuiltinError> {
         fieldof(ctx, qualified)
     }
 }
@@ -189,7 +189,7 @@ pub mod typed {
 /// belt-and-suspenders: the compiler already names the declaring class
 /// (inherited instance fields arrive in a derived class's `Fields` map as
 /// flattened copies), so the walk normally ends at the first class.
-pub fn fieldof(ctx: &VmContext, qualified: &crate::object::string::vstr::Str) -> Result<Value, BuiltinError> {
+pub fn fieldof(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value, BuiltinError> {
     let qualified = qualified.to_string();
     let (class, field) = match qualified.rsplit_once('.') {
         Some((c, f)) => (c, f),

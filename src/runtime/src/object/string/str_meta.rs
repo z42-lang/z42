@@ -68,7 +68,7 @@
 //! set the bit.
 
 use std::cell::{Cell, RefCell};
-use crate::object::string::vstr::Str;
+use crate::object::Str;
 
 struct StrMeta {
     /// Non-root handle for the identity key and the bytes used by `CharAt`.
@@ -191,8 +191,6 @@ pub fn char_len(s: &Str) -> usize {
     with_meta(s, Query::Length, |m| m.char_len)
 }
 
-/// O(1) (amortised) char at scalar index `i` — backs `Std.String.CharAt`.
-/// Returns `None` when `i >= char_len`.
 /// Byte range `[b0, b1)` of the character range `[start, start+len)`; `None` when the
 /// range is out of bounds. ASCII strings map 1:1; non-ASCII use the cached offsets table.
 /// perf-stdlib-hot-paths: backs `Std.String.Substring` (one slice copy instead of a
@@ -213,6 +211,8 @@ pub fn byte_range(s: &Str, start: usize, len: usize) -> Option<(usize, usize)> {
     })
 }
 
+/// O(1) (amortised) char at scalar index `i` — backs `Std.String.CharAt`.
+/// Returns `None` when `i >= char_len`.
 pub fn char_at(s: &Str, i: usize) -> Option<char> {
     if s.is_known_ascii() { return s.as_bytes().get(i).map(|&b| b as char); }
     with_meta(s, Query::Index, |m| {

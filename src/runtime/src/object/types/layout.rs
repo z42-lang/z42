@@ -5,7 +5,6 @@ use crate::object::*;
 use std::ops::Range;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Arc, OnceLock};
-use crate::object::string::vstr::Str;
 use crate::object::ArrRef;
 use crate::object::header::{BlockType, VarGcRef};
 

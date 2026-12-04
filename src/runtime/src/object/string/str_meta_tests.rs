@@ -1,5 +1,5 @@
 use super::*;
-use crate::object::string::vstr::Str;
+use crate::object::Str;
 
 #[test]
 fn ascii_char_len_and_char_at() {
