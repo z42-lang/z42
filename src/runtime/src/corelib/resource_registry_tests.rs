@@ -1,5 +1,5 @@
 use super::{ResourceRegistry, state};
-use crate::{vm::VmContext, exec::call::builtin_abi::BuiltinError};
+use crate::{vm::VmContext, exec::builtin_abi::BuiltinError};
 use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
 
 #[test]

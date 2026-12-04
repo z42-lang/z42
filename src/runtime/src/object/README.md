@@ -21,7 +21,7 @@
 对象能力契约通过 `object::ObjectProtocol` 消费；`protocol.rs` 为私有实现，调用方不引用其文件路径。
 
 公共值词汇可从 `crate::object::{Value, TypeDesc, ScriptObject, ArrayObj, Str, ObjRef, ArrRef}` 导入；区块布局从 `z42::object::header` 导入。
-格式化与哈希的 crate 内部实现位于 `value/format.rs` 与 `value/boxed_hash.rs`，由执行层和 builtin 共同消费。
+格式化与哈希的 crate 内部实现位于 `value/format.rs` 与 `value/boxed_hash.rs`，由执行层和 builtin 共同消费。对象和数组引用的身份哈希由堆块句柄计算，供 `Std.Object` 和 struct 引用字段共用。
 GC 仍负责 chunk 分配、回收、代数及弱句柄的 chunk epoch 校验；需要堆或运行期服务的既有调用由分层基线持续约束。
 协议实现由 corelib 提供并在 VM 装配时注入 Core；worker 共享所属 Core 的表。托管 ToString 调用、异常处理和默认文本的 GC 物化仍归 exec，具体机制见 [VM 总体架构](../../../../docs/internals/src/runtime/vm-architecture.md)。
 

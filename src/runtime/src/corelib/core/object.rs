@@ -243,24 +243,6 @@ pub fn delegate_hash(delegate: &Value) -> i64 {
     }
 }
 
-/// Identity hash of a heap address: non-negative 31 bits, stable because the
-/// GC never moves objects. The address itself is a poor hash — allocations
-/// are aligned, so its low bits are constant, and `Dictionary` picks the
-/// bucket from the low bits (`h & mask`). The 64-bit finalizer of MurmurHash3
-/// (`fmix64`) lets every address bit reach every result bit: a single Fibonacci
-/// multiply kept only the top bits of the product, whose lowest few barely move
-/// when consecutive blocks sit a small power of two apart (16 / 32 B — what the
-/// smallest objects and arrays are).
-pub(crate) fn identity_hash(addr: usize) -> i64 {
-    let mut x = addr as u64;
-    x ^= x >> 33;
-    x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
-    x ^= x >> 33;
-    x = x.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
-    x ^= x >> 33;
-    (x & 0x7fff_ffff) as i64
-}
-
 /// Identity-based hash code derived from the object's address.
 pub fn obj_hash_code(this: &Value) -> Result<i64, BuiltinError> {
     obj_hash_code_impl(this)
@@ -269,9 +251,9 @@ pub fn obj_hash_code(this: &Value) -> Result<i64, BuiltinError> {
 fn obj_hash_code_impl(this: &Value) -> Result<i64, BuiltinError> {
     match this {
         Value::InterfaceRef(view) => obj_hash_code_impl(&view.receiver()),
-        Value::Object(gc) => Ok(identity_hash(crate::object::ObjRef::as_ptr(gc) as *const _ as *const u8 as usize)),
+        Value::Object(gc) => Ok(gc.var_ref().identity_hash()),
         // add-array-base-class: identity hash for Value::Array
-        Value::Array(gc) => Ok(identity_hash(crate::object::ArrRef::as_ptr(gc) as *const _ as *const u8 as usize)),
+        Value::Array(gc) => Ok(gc.var_ref().identity_hash()),
         Value::Null => Ok(0),
         other => Err(BuiltinError::Internal(format!(
             "__obj_hash_code: expected an object, got {other:?}"))),

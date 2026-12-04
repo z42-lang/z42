@@ -51,9 +51,7 @@ impl<'a> RuntimeLoader<'a> {
             .or_else(|| self.package_function(func_name).map(NamedFunction::Loaded))
     }
 }
-#[path = "runtime_contexts.rs"]
 mod contexts;
-#[path = "runtime_modules.rs"]
 mod modules;
 
 impl RuntimeLoader<'_> {
@@ -394,5 +392,4 @@ impl RuntimeLoader<'_> {
 }
 
 #[cfg(test)]
-#[path = "runtime_tests.rs"]
 mod tests;
