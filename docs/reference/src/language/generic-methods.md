@@ -49,16 +49,13 @@ new Box<int>().full()    // → "Std.Int32"
 new Box<int>().isInt()   // → true
 ```
 
-🔴 **两种场景没有实例可问，退回占位名 `"T"`**（不抛、不报诊断）：
+在 `class Derived : Box<int>` 的实例上调用基类方法时，运行时沿继承链解析 `Box` 的类型实参。
+此时 `typeof(T).FullName` 是 `"Std.Int32"`，`default(T)` 是 `0`。派生类自身的类型实参与基类的类型实参分别解析。
 
-| 场景 | 结果 | 为什么 |
-|---|---|---|
-| `static` 方法里的类级 `typeof(T)` | `"T"` | 静态帧没有 `this`，无实例可读 |
-| `class Derived : Box<int>` 的实例上、基类体内的 `typeof(T)` | `"T"` | `Derived` 非泛型，实例不携带基类的类型实参；同一实例上 `default(T)` 也取不到（得 `null`） |
+静态方法缺少接收者实例，类级 `typeof(T).FullName` 返回占位名 `"T"`，`default(T)` 返回 `null`。
+静态方法需要具化类型实参时，可以改用方法级类型参数，例如 `Convert<U>()`。
 
-这两格要具化就把型参挪到**方法级**（`Convert<U>()`）——方法级不依赖实例。
-
-类级 `typeof(T)` 的载体是 `__class_type_arg` builtin：读实例 `type_args`，与类级 `default(T)` 同一个载体。
+类级 `typeof(T)` 通过 `__class_type_arg` builtin 取值，与类级 `default(T)` 共用类型实参解析逻辑。
 机制见 [internals / 泛型](https://z42-lang.github.io/z42/internals/compiler/generics.html)。
 
 ## `<` 的歧义消解
