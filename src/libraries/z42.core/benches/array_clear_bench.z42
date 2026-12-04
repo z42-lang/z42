@@ -178,3 +178,49 @@ void array_clear_mixed_structs(Bencher b) {
         GC.KeepAlive(values);
     });
 }
+
+class ArrayDefaults<T> {
+    public static void Reset(T[] values, int index) {
+        values[index] = default(T);
+    }
+}
+
+[Benchmark]
+void array_store_default_struct(Bencher b) {
+    Entry[] values = new Entry[3];
+    values[0] = new Entry(7, "keep");
+    Entry input = new Entry(1, "test");
+    b.iter(() => {
+        for (int i = 0; i < 1024; i++) {
+            values[1] = input;
+            ArrayDefaults<Entry>.Reset(values, 1);
+        }
+        Assert.Equal(0, values[1].Count);
+        Assert.True(values[1].Name == null);
+        Assert.Equal(7, values[0].Count);
+        GC.KeepAlive(values);
+    });
+}
+
+[Benchmark]
+void array_store_default_embedded_union_struct(Bencher b) {
+    UnionEntry[] values = new UnionEntry[3];
+    values[0].Marker = 7;
+    values[0].Packet = ClearPacket.Wrapped(ClearPayload.Number(42L), "keep");
+    UnionEntry input = new UnionEntry();
+    input.Marker = 1;
+    input.Packet = ClearPacket.Wrapped(ClearPayload.Text("payload"), "tag");
+    input.Neighbor = "name";
+    b.iter(() => {
+        for (int i = 0; i < 1024; i++) {
+            values[1] = input;
+            ArrayDefaults<UnionEntry>.Reset(values, 1);
+        }
+        Assert.Equal(0, values[1].Marker);
+        Assert.True(values[1].Packet is ClearPacket.Empty);
+        Assert.True(values[1].Neighbor == null);
+        Assert.Equal(7, values[0].Marker);
+        Assert.True(values[0].Packet is ClearPacket.Wrapped(ClearPayload.Number(42L), "keep"));
+        GC.KeepAlive(values);
+    });
+}

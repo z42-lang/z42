@@ -23,19 +23,24 @@ impl ArrayObj {
                 anyhow::ensure!(ref_word::clear_range(&self.cells(), index, length), "invalid reference clear range");
             }
             ArrayMode::Struct => {
-                let (cells, layout) = self.struct_cells()
-                    .ok_or_else(|| anyhow::anyhow!("missing struct array layout"))?;
-                if self.inline_union_layout().is_some() {
-                    self.clear_inline_unions(index, length, layout)?;
-                } else if layout.embedded_unions.is_empty() {
-                    struct_blob::clear_range(&cells, index, length, layout.size, &layout.ref_offsets)?;
-                } else {
-                    struct_blob::clear_embedded_range(&cells, index, length, layout)?;
-                }
+                self.clear_struct_range(index, length)?;
             }
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    /// Clear struct elements in a range whose indices the caller has checked.
+    pub(crate) fn clear_struct_range(&self, index: usize, length: usize) -> anyhow::Result<()> {
+        let (cells, layout) = self.struct_cells()
+            .ok_or_else(|| anyhow::anyhow!("missing struct array layout"))?;
+        if layout.union_layout.is_some() {
+            self.clear_inline_unions(index, length, layout)
+        } else if layout.embedded_unions.is_empty() {
+            struct_blob::clear_range(&cells, index, length, layout.size, &layout.ref_offsets)
+        } else {
+            struct_blob::clear_embedded_range(&cells, index, length, layout)
+        }
     }
 
     /// Search a checked range with string/null equality. The caller checks the
