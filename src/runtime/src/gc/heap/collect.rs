@@ -2,9 +2,7 @@
 //! 编排/控制 API 见 `control.rs`（refactor-arc-heap-modularization）。
 
 use crate::object::header::marks::MarkKind;
-use crate::object::Value;
-use crate::object::ArrRef;
-use crate::object::header::obj_ref::ObjRef;
+use crate::object::{ArrRef, ObjRef, Value};
 
 impl crate::gc::Heap {
     /// **add-mark-sweep-collector P3 **: mark phase of the
