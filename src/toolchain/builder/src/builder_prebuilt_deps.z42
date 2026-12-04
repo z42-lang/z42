@@ -125,6 +125,20 @@ sealed class BuilderPrebuiltCopies {
         this._claim(file, _builderAbsolute(Path.Join(dir, file)));
     }
 
+    // A manifest file reference takes precedence over a copy left in a parent's dist.
+    public void CopyTargetSibling(ProjectManifest target, string dir, string file, bool release) {
+        string name = Path.GetFileNameWithoutExtension(file);
+        if (_builderIsFileReference(target, name) || !this._selected.TryAdd(file, "")) { return; }
+        string source = _builderAbsolute(Path.Join(dir, file));
+        this._claim(file, source);
+        // These two files follow the builder's profile and sidecar rules, including
+        // old target directories with no deployment receipt.
+        this._copies.Keep(file);
+        this._copies.Keep(name + ".zsym");
+        string dest = Path.Join(this._dist, file);
+        if (source != dest) { _copyBuilderPackage(source, dest, release); }
+    }
+
     private void _claim(string rel, string source) {
         if (this._owners.TryAdd(rel, source)) { return; }
         if ((this._owners.Get(rel) as string) != source) {
@@ -145,6 +159,9 @@ sealed class BuilderPrebuiltCopies {
 
     public void Copy() {
         this._copies.Apply();
+    }
+
+    public void WriteRuntimeSelection() {
         RuntimeDeployment.Write(this._dist, this._main, this._packages.ToArray());
     }
 }
@@ -256,6 +273,7 @@ int _builderBundleRuntime(ProjectManifest manifest, string sourceDir, string dis
             i = i + 1;
         }
         copies.Copy();
+        copies.WriteRuntimeSelection();
     } catch (Exception ex) {
         ConsoleError.WriteLine("z42b: " + ex.Message);
         return 1;

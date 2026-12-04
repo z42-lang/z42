@@ -1,0 +1,5 @@
+using Std.Harness;
+using BoundaryMid;
+
+[Test]
+void test_prebuilt_dependency() { Assert.Equal(42, Mid.Value()); }

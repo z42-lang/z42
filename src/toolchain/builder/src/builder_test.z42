@@ -269,21 +269,8 @@ int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
     string dist = Path.Join(dirs.Dist, derived.Project.Name + ".zpkg");
     bool release = tgt.Profile == "release";
     _copyBuilderPackage(built, dist, sidecar);
-    // 父包 zpkg **并置**到测试产物旁：Runner 把测试产物加载进 live VM 后，其依赖按 VM 搜索目录
-    // 解析 —— 父包的 dist 不在 Z42_LIBS 里，不并置就会在运行期撞 `undefined function <父包>.X`
-    // （编译期已通过，因为编译期依赖是经 extraDepDir 显式供给的）。
-    string[] parentPkgs = Path.Glob(parentDist, "*.zpkg");
-    int pi = 0;
-    while (pi < parentPkgs.Length) {
-        string dstp = Path.Join(dirs.Dist, Path.GetFileName(parentPkgs[pi]));
-        // fix-devtarget-parent-copy-stale：**总是**覆盖。此前是 `if (!File.Exists(dstp))` —— 目标 dist 不会
-        // 在两次运行间清空，于是父包改动后同置副本永远停在第一次拷进来的那份：测试一直跑着旧版父包而
-        // 毫无察觉；zbc/zpkg 格式 bump 后更是直接表现为「父包类型解析不到」的假红（#652 实测）。
-        // 原生 File.Copy 本就覆盖写（std::fs::copy / 内存后端直接 write），无需先删。
-        _copyBuilderPackage(parentPkgs[pi], dstp, release);
-        pi = pi + 1;
-    }
-    _colocateSiblings(dirs.Dist, release);
+    rc = _stageDevTargetDependencies(derived, sourceDir, parentDist, dirs.Dist, release);
+    if (rc != 0) { return rc; }
 
     if (!t.Harness) {
         // harness=false：目标自带 Main、**退出码即判定**（无 golden 对比）。
@@ -307,6 +294,30 @@ int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
         return exitCode;
     }
     return Runner.RunModule(dist, format);
+}
+
+// Both runners load packages from the target's dist. Use the derived manifest so
+// section-wide and per-target file references have the same precedence as during compilation.
+int _stageDevTargetDependencies(ProjectManifest target, string sourceDir, string parentDist, string dist, bool release) {
+    var copies = new BuilderPrebuiltCopies(dist, target.Project.Name + ".zpkg");
+    try {
+        _builderPlanPrebuilt(copies, target, sourceDir, new string[] { parentDist }, 1);
+        for (int i = 0; i < WsSiblings.Count(); i++) {
+            string dir = WsSiblings.Dist(i);
+            string file = WsSiblings.Name(i) + ".zpkg";
+            if (File.Exists(Path.Join(dir, file))) { copies.CopyTargetSibling(target, dir, file, release); }
+        }
+        if (parentDist.Length > 0) {
+            foreach (var path in Path.Glob(parentDist, "*.zpkg")) {
+                copies.CopyTargetSibling(target, parentDist, Path.GetFileName(path), release);
+            }
+        }
+        copies.Copy();
+    } catch (Exception ex) {
+        ConsoleError.WriteLine("z42b: " + ex.Message);
+        return 1;
+    }
+    return 0;
 }
 
 // Slice 1 (host): run a test-bundle manifest IN-PROCESS. Parse manifest.json →
