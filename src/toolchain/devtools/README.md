@@ -7,7 +7,7 @@
 | 子命令 | 职责 |
 |--------|------|
 | `query diagnostics` | 一次性查询文件或标准输入，返回 JSON 语法诊断，适合脚本和模型工具调用 |
-| `query definition`、`query references` | 按文件与光标查询同一工程中静态方法的定义和引用，按重载区分调用点 |
+| `query definition`、`query references` | 按文件与光标查询同一工程中静态与实例方法的定义和引用，按接收者类型和重载区分调用点 |
 | `lsp` | 同步打开的文档，推送语法诊断，响应标准定义与引用请求 |
 | `doc` | 按名字查符号：签名、doc 注释、`file:line`（`z42 doc` 转发到这里；引擎在 `z42.doc`）|
 | `symbolicate` | 离线还原剥离档崩溃栈（`at <fn> +0x<off>` + `.zsym` → `file:line:col`）|
@@ -33,7 +33,7 @@ src/toolchain/devtools/src/{cli,core,lsp}/*.z42  →  z42.devtools.zpkg  →  ap
 
 | 目录 | 职责 |
 |---|---|
-| `src/core/` | 查询语法诊断和包内静态方法位置，统一生成 UTF-16 区间。CLI 与 LSP 都调用这一层 |
+| `src/core/` | 查询语法诊断和包内静态与实例方法的位置，统一生成 UTF-16 区间。CLI 与 LSP 都调用这一层 |
 | `src/cli/` | `z42d` 入口、一次性 JSON 查询、文档查询、符号化和编辑器安装 |
 | `src/lsp/` | stdio JSON-RPC、会话协商、文档版本和诊断通知 |
 | [editors/vscode/](editors/vscode) | VS Code 扩展、语言配置、语法高亮与真实宿主测试 |

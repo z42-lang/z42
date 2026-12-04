@@ -27,7 +27,7 @@ SDK 的语法诊断与方法导航可由一次性 CLI 查询或持续运行的 L
 
 不同 IDE 可以使用各自的 LSP 客户端库。它们从 `initialize` 返回的能力表启用功能，处理未保存文档并丢弃过期结果。
 
-静态方法导航在 `src/core/method_navigation.z42` 内读取最近清单选中的源码，构建包内符号表。类型检查器把调用处的方法名区间和选中重载的声明区间交给查询。CLI 用 `--stdin` 覆盖当前文件，LSP 用会话里已打开的文档覆盖对应文件。两者返回相同的文件 URI 和 UTF-16 区间，按路径与源码顺序排列。
+方法导航在 `src/core/method_navigation.z42` 内读取最近清单选中的源码，构建包内符号表。类型检查器把调用处的方法名区间和选中重载的声明区间交给查询。CLI 用 `--stdin` 覆盖当前文件，LSP 用会话里已打开的文档覆盖对应文件。两者返回相同的文件 URI 和 UTF-16 区间，按路径与源码顺序排列。
 
 ## 1. SDK 与 VS Code 已实现的能力
 
@@ -36,7 +36,7 @@ SDK 的语法诊断与方法导航可由一次性 CLI 查询或持续运行的 L
 | 语法高亮（注释 / 字符串四形态 / 数字 / 关键字六组 / 属性 / 运算符 / 类型名 / 函数调用） | ✅ | `syntaxes/z42.tmLanguage.json` |
 | 括号匹配、自动闭合、包围对、注释切换、折叠标记、缩进规则 | ✅ | `language-configuration.json` |
 | 词法与语法诊断 | ✅ | `z42d query diagnostics` 与 `z42d lsp` 共用 `SyntaxDiagnostics.Collect` |
-| 包内静态方法定义与引用 | ✅ | CLI 的 `query definition`、`query references`，LSP 的标准请求，以及 VS Code 的 F12、Shift+F12 |
+| 包内静态与实例方法的定义和引用 | ✅ | CLI 的 `query definition`、`query references`，LSP 的标准请求，以及 VS Code 的 F12、Shift+F12 |
 | 包级类型诊断 / 更多符号导航 / hover / 重命名 / 语义着色 | ❌ | 后续语义分析与导航工作 |
 | VS Code 独立扩展包 | ✅ | 发布维护者用官方 `vsce package --no-dependencies` 生成通用 VSIX |
 
@@ -44,8 +44,7 @@ SDK 的语法诊断与方法导航可由一次性 CLI 查询或持续运行的 L
 `Content-Length` 收齐正文后解码 UTF-8，写回复后立即刷新 stdout。会话层负责
 `initialize`、`shutdown` 与 `exit`。客户端可从初始化结果的能力表判断可用功能。
 
-包内静态方法调用可从绑定后的 `BoundCall.OwnerCt` 与 `MethodName` 找到重载对应的
-`MethodSymbol.Decl`。解析器在具名方法声明上保存 `NameSpan`，提供目标文件及标识符区间。
+静态调用通过 `BoundCall.OwnerCt` 与 `MethodName` 找到选中的重载。实例调用在绑定时从选中的 `MethodSymbol.Decl` 取得声明区间，因此继承和重写都按编译期接收者类型定位。解析器在具名方法声明上保存 `NameSpan`，提供目标文件及标识符区间。
 在同一包的符号表中，指向同一重载的调用共享声明对象。调用端的 `MemberExpr.NameSpan`
 给出成员名的位置，便于按绑定结果归集跨文件调用点。
 
