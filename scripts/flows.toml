@@ -530,7 +530,7 @@ select = ["xtask", "runtime", "vm", "bench-measure"]
 
 [[inputs]]
 id = "android-executor"
-include = ["scripts/src/test/app/android*.z42"]
+include = ["scripts/src/test/app/android*.z42", ".github/actions/setup-android-gradle/**"]
 select = ["xtask", "android"]
 publish = false
 

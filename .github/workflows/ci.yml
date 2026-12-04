@@ -1055,11 +1055,7 @@ jobs:
         with:
           tool: cargo-ndk@4.1.2
           fallback: cargo-install
-      - name: Setup JDK 17
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '17'
+      - uses: ./.github/actions/setup-android-gradle
       - name: Setup Android NDK r30
         uses: nttld/setup-ndk@v1
         id: setup-ndk
