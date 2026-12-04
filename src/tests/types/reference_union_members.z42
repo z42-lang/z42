@@ -128,12 +128,20 @@ void CheckHeap(Watch watch) {
     Assert.Equal(73, holder.Value.Slot.Marker);
 }
 
+class ArrayDefaults<T> {
+    public static void Reset(T[] values, int index) {
+        values[index] = default(T);
+    }
+}
+
 void CheckArray(Watch watch) {
     var entries = new Bundle[2];
     FillArray(entries, watch);
     Array.CopyRange(entries, 0, entries, 1, 1);
-    Array.Clear(entries, 0, 1);
+    ArrayDefaults<Bundle>.Reset(entries, 0);
+    Assert.Equal(0, entries[0].Slot.Marker);
     Assert.True(entries[0].Slot.Field is Packet.Empty);
+    Assert.True(entries[0].Neighbor == null);
     var clone = (Bundle[])entries.Clone();
     Array.Clear(entries, 1, 1);
     GC.ForceCollect();

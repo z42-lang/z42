@@ -617,6 +617,7 @@ blob 紧凑排列，每个元素就是独立 blob 的布局，引用叶子是元
   索引读取和反射读取均跳过构造器；向该类型的槽写入同型值时无需复制字段。
 - **清零**：含内嵌 union 的结构体在整个区间复用基元间隙，固定引用槽通过 SATB 记录旧值。
   每个 union 在自己的分片锁内记录旧分支的活动引用，并将标签和载荷清零。
+  泛型默认值以擦除后的空值写回结构体数组时，复用 `Array.Clear` 的结构体清零路径。
 - **codegen（AccessEmitter）**：`_emitArrayElemHandle`（ArrayGet 直发句柄不拷贝）；`_emitIndex` 对 struct[] 出
   `StructAlloc`+`_copyRegion` 拷出（standalone `arr[i]` 值副本）；`_structChainRoot` 对 BoundIndex struct[] 根=句柄
   （`arr[i].x` 原地叶子读写复用嵌套链发 `StructFieldGetPrim/SetPrim`）；`arr[i] = p` 走句柄+`_copyRegion` 拷入。**无新 opcode、格式中立。**

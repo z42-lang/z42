@@ -97,7 +97,7 @@ pub fn array_set(ctx: &VmContext, arr: &Value, idx: &Value, v: &Value) -> OpResu
             }
             // Erased default(T) in existing bytecode can be Null for a value struct.
             if matches!(v, Value::Null) && a.mode() == ArrayMode::Struct {
-                return Ok(a.clear_struct_elem(i)?);
+                return Ok(a.clear_struct_range(i, 1)?);
             }
             i
         };

@@ -208,16 +208,6 @@ impl ArrayObj {
         Ok(())
     }
 
-    /// Reset an erased IR store of default(T). Missing source refs clear the leaves via SATB.
-    pub(crate) fn clear_struct_elem(&self, i: usize) -> anyhow::Result<()> {
-        if let Some(layout) = self.inline_union_layout() {
-            return self.clear_inline_unions(i, 1, layout);
-        }
-        let (cells, layout) = self.struct_cells()
-            .ok_or_else(|| anyhow::anyhow!("default store on a non-struct array"))?;
-        struct_blob::write_layout(&cells, i * layout.size, layout, &vec![0; layout.size], &[], &mut |_| {})
-    }
-
     /// A zero-width struct array stores no field values. Its object-form values
     /// still carry a runtime type, including arguments on erased descriptors.
     pub(crate) fn accepts_empty_struct(&self, value: &Value) -> bool {
