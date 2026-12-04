@@ -12,11 +12,9 @@
 use std::ptr::NonNull;
 use std::sync::Arc;
 
-use crate::object::header::obj_ref::ObjRef;
 use crate::gc::types::{AllocKind, GcEvent};
 use crate::object::header::{BlockType, GcBlockHeader, KIND_WORD_OFFSET};
-use crate::object::{ObjHeader, OwnedObject, ScriptObject, TypeArgs};
-use crate::object::{TypeDesc, Value};
+use crate::object::{ObjHeader, ObjRef, OwnedObject, ScriptObject, TypeArgs, TypeDesc, Value};
 
 /// Bytes of the meta word a generic / native-backed object carries at the end of its payload.
 const META_BYTES: usize = std::mem::size_of::<*const ()>();

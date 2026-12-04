@@ -157,7 +157,7 @@ mark bit 用 `Relaxed` 原子仍然安全：
 
 > 代码：`gc/heap/mark_ring.rs`；用在 `mark_phase`（STW / 一次性 major）、`drain_mark_queue`、
 > `mark_phase_minor`、增量 major 的 `mark_slice`。标记、查标记、取年龄与写屏障读被存值的年龄，都经
-> `Value::gc_block()`（`object/value/value.rs`）拿到值背后的堆块：拥有堆块的五种值只在那里枚举一次。
+> `Value::gc_block()`（`object/value/representation.rs`）拿到值背后的堆块：拥有堆块的五种值只在那里枚举一次。
 
 标记是指针追逐：读到一个对象的头（标记 CAS、类型、引用字段）之前，它指向谁都不知道。一次只处理一个对象 ——
 弹出、标记、追踪、再弹出刚压进去的孩子 —— 每一步都要等一次缓存缺失；全是长链的堆（`09_alloc_ctorless`：
@@ -310,7 +310,7 @@ drop glue 只对类型掩码里的块调用（`drop_type_bit`：`Object`、`Arra
 空洞复用（M12）把块填进同 size class 的死槽，不管原来是哪种块：填洞时把种类字清空（对象的种类字 drop glue 已清，
 数组的描述符是不计数的 `&'static`、tombstone 时原样留在死头里）。
 
-**数组直接在块里构造**（[`object/array/array.rs`](https://github.com/z42-lang/z42/blob/main/src/runtime/src/object/array/array.rs)）：
+**数组直接在块里构造**（[`object/array/storage.rs`](https://github.com/z42-lang/z42/blob/main/src/runtime/src/object/array/storage.rs)）：
 所有构造器（`alloc_filled` / `alloc_from_iter` / `alloc_typed_iter` / `alloc_struct` / `alloc_frozen` / `alloc_bytes` / `deep_copy`）
 都经一条 `Heap::alloc_array_with(desc, len, layout, init)`：按 `desc.payload_bytes(len)` 取一个清零块、写入描述符（与 STRUCT 的布局字）、
 在**未发布**的数组上跑 `init` 写元素，然后 `publish` 并记账——与对象的漏斗同形。`ArrayNew`（interp + JIT `jit_array_new`）/

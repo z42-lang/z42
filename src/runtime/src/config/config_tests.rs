@@ -1,5 +1,7 @@
 //! `config.rs` 的单测（测试独立成文件；refactor-split-config 自内联 `mod tests` 搬出）。
 use super::*;
+#[cfg(feature = "cli")]
+use super::{cli::suggest_key, render::visible_knobs};
 use std::collections::{BTreeMap, HashMap};
 
 /// Build a fake env getter from a static map — avoids global env-var

@@ -9,10 +9,6 @@ use crate::gc::GcMode;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-// refactor-split-config：旋钮表 → `config/knobs.rs`，解析函数 → `config/parse.rs`，
-// 单测 → `config_tests.rs`；本文件留 RuntimeConfig 本体 / 默认值 / from_env / toml 加载 / 全局单例。
-// complete-runtime-settings P0：schema 类型层 → `config/knobs.rs`，
-// 旋钮登记表 → `config/knob_table.rs`，可用性求值 → `config/availability.rs`。
 mod availability;
 /// The launcher's command-line parsing and rendering: only a build with the launcher has them.
 #[cfg(feature = "cli")]
@@ -25,15 +21,27 @@ mod render;
 mod source;
 mod resolve;
 mod subsystem_inputs;
-pub use availability::*;
+mod vm_config;
+
+pub use availability::{
+    current_os, evaluate, feature_enabled, is_available, BuildCtx, Rejection, KNOWN_FEATURES,
+};
 #[cfg(feature = "cli")]
-pub(crate) use cli::*;
+pub(crate) use cli::{parse_set_args, reject_flag_conflict};
 pub use knob_table::{knob_by_env_name, knob_by_key, KNOWN_KNOBS};
-pub use knobs::*;
+pub use knobs::{BuildAvail, KnobSpec, Layer, LayerMask, PlatformAvail, Tier, ValueKind};
 #[cfg(feature = "cli")]
-pub(crate) use render::*;
-pub use resolve::*;
-pub use source::*;
+pub(crate) use render::{list_knobs_json, list_knobs_text, show_config_json, show_config_text};
+pub use resolve::{
+    parse_bool, resolve_knobs, unknown_key_diagnostic, unknown_table_keys, validate, Diagnostic,
+    IgnoreReason, IgnoredValue, Inputs, Resolution, ResolvedKnob,
+};
+pub use source::{
+    load_app_config, load_app_config_tables, load_config_file, load_config_tables, load_layer,
+    load_layer_lenient, load_runtime_toml, sidecar_for,
+};
+pub(crate) use source::parse_config_tables;
+pub use vm_config::VmConfig;
 use parse::*;
 
 /// Resolved values of **every `Z42_*` runtime knob the runtime consumes**.
@@ -490,8 +498,3 @@ fn split_paths(s: &str) -> Vec<PathBuf> {
 #[cfg(test)]
 #[path = "config_tests.rs"]
 mod tests;
-
-mod vm_config;
-pub use vm_config::VmConfig;
-
-pub(crate) use source::parse_config_tables;

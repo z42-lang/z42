@@ -1,11 +1,21 @@
 //! Managed block headers, mark bits and tagged handles.
 
 pub mod marks;
-pub mod obj_ref;
-pub mod arr_ref;
-pub mod block;
-pub mod var_ref;
+mod obj_ref;
+mod arr_ref;
+mod block;
+mod var_ref;
 pub use obj_ref::{ObjRef, WeakObjRef};
 pub use arr_ref::{ArrRef, WeakArrRef};
-pub use block::*;
-pub use var_ref::*;
+pub use block::{
+    drop_type_bit, BlockType, GcBlockHeader, GcWord, PayloadDropGlue, ALIVE_GEN_BIT, FIRST_GEN,
+    KIND_WORD_OFFSET, MAX_GEN_AGE,
+};
+pub(crate) use block::payload_ptr_of;
+pub use var_ref::VarGcRef;
+#[cfg(all(feature = "jit", target_pointer_width = "64"))]
+pub use block::{
+    AGE_MASK, AGE_SHIFT, ASCII_STR_BIT, HEADER_SIZE_OFFSET, HEADER_TYPE_TAG_OFFSET, REMEMBERED_BIT,
+};
+#[cfg(all(feature = "jit", target_pointer_width = "64"))]
+pub use var_ref::{ADDR_BITS, HANDLE_ADDR_MASK};

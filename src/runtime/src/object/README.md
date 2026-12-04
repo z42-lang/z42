@@ -20,7 +20,7 @@
 
 对象能力契约通过 `object::ObjectProtocol` 消费；`protocol.rs` 为私有实现，调用方不引用其文件路径。
 
-公共值词汇可从 `crate::object::{Value, TypeDesc, ScriptObject, ArrayObj, Str, ObjRef, ArrRef}` 导入；区块布局从 `z42::object::header` 导入。
+跨模块使用值、类型、数组和托管句柄时，从 `crate::object::{Value, TypeDesc, ScriptObject, ArrayObj, Str, ObjRef, ArrRef}` 等根入口导入。GC 读取区块布局、标志位和载荷指针时使用 crate 内部入口 `crate::object::header`。区块头和句柄的实现文件由该入口管理。
 格式化与哈希的 crate 内部实现位于 `value/format.rs` 与 `value/boxed_hash.rs`，由执行层和 builtin 共同消费。对象和数组引用的身份哈希由堆块句柄计算，供 `Std.Object` 和 struct 引用字段共用。
 GC 仍负责 chunk 分配、回收、代数及弱句柄的 chunk epoch 校验；需要堆或运行期服务的既有调用由分层基线持续约束。
 协议实现由 corelib 提供并在 VM 装配时注入 Core；worker 共享所属 Core 的表。托管 ToString 调用、异常处理和默认文本的 GC 物化仍归 exec，具体机制见 [VM 总体架构](../../../../docs/internals/src/runtime/vm-architecture.md)。
@@ -47,4 +47,4 @@ GC 仍负责 chunk 分配、回收、代数及弱句柄的 chunk epoch 校验；
 `store_field_access/store_field_slot`、`store_array_element/try_store_array_element` 和 struct 叶子写入接口完成存储与插入屏障；批量拷贝使用 `barrier_array_range`。typed 与 untyped 数组写入保持不同的校验契约。
 `box_struct` 接收 Heap 和已解析的 TypeDesc；`snapshot_struct_box/snapshot_struct_element` 返回独立快照。字段缓存、类型加载、初始化与托管异常仍由执行层处理，不向对象接口传入整个 VM。
 
-`mod.rs` 汇总公共词汇；各 concern 的 `mod.rs` 汇总对应叶子实现。原有 ABI 布局、对象访问、引用字、数组及字符串测试与实现同目录。
+`object/mod.rs` 按名称列出跨模块接口。移动实现时，只需在所属子目录的 `mod.rs` 更新同名导出。新增公开项时，在预期暴露它的入口显式列名。`object::value::Value` 与 `object::Value` 指向同一类型，`object::array::ArrayObj` 与 `object::ArrayObj` 同理。ABI 布局、对象访问、引用字、数组及字符串测试与实现同目录。

@@ -65,7 +65,7 @@ fn unknown_key_error(key: &str) -> String {
 
 /// 最近的已知 key——编辑距离 ≤ 3 且不超过 key 长度的一半（够抓 typo，
 /// 又不至于把风马牛不相及的输入配对成"你是不是想输…"）。
-pub fn suggest_key(key: &str) -> Option<&'static str> {
+pub(super) fn suggest_key(key: &str) -> Option<&'static str> {
     let mut best: Option<(usize, &'static str)> = None;
     for spec in KNOWN_KNOBS {
         let candidates = std::iter::once(spec.toml_key).chain(spec.aliases.iter().copied());
