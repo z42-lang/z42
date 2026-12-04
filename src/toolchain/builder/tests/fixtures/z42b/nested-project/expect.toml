@@ -1,0 +1,46 @@
+desc = "子工程拥有自己的测试；移除清单后父工程仍检查无人认领的源文件"
+
+[[step]]
+tool = "copy"
+from = "tests/child"
+to = "benches/child"
+
+[[step]]
+args = ["test", "."]
+exit = 0
+stdout_contains = ["无事可做"]
+absent = ["tests/child/artifacts"]
+
+[[step]]
+args = ["bench", "."]
+exit = 0
+stdout_contains = ["无事可做"]
+absent = ["benches/child/artifacts"]
+
+[[step]]
+args = ["test", "tests/child", "--name", "answer"]
+exit = 0
+stdout_contains = ["1 passed, 0 failed"]
+
+[[step]]
+tool = "copy"
+from = "benches/child/z42.toml"
+to = "benches/child/child.z42.toml"
+
+[[step]]
+tool = "remove"
+paths = ["benches/child/z42.toml"]
+
+[[step]]
+args = ["bench", "."]
+exit = 0
+stdout_contains = ["无事可做"]
+
+[[step]]
+tool = "remove"
+paths = ["benches/child/child.z42.toml"]
+
+[[step]]
+args = ["bench", "."]
+exit = "nonzero"
+output_contains = ["一个 bench 目标都没发现"]
