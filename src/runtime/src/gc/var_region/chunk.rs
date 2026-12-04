@@ -6,10 +6,11 @@ use std::alloc::{alloc, dealloc, handle_alloc_error, Layout};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::object::header::block::{
+use crate::object::header::{
     payload_ptr_of, BlockType, GcBlockHeader, ALIVE_GEN_BIT, FIRST_GEN,
 };
-use {super::VarRegion, crate::object::header::VarGcRef};
+use crate::object::VarGcRef;
+use super::VarRegion;
 
 /// Size-class sentinel ([`class_for`]) for a block that exceeds the largest in-chunk class and
 /// gets its own dedicated, exactly-sized chunk.
@@ -308,7 +309,7 @@ pub struct VarChunkClaim {
     cap: usize,
     off: usize,
     /// Generation stamped on every block filled from this claim (the chunk's `reuse_gen` at
-    /// borrow time, odd). Fresh chunks → [`FIRST_GEN`](super::block::FIRST_GEN); recycled chunks
+    /// borrow time, odd). Fresh chunks → [`FIRST_GEN`]; recycled chunks
     /// → the value right past every prior occupant's generation (ABA guard).
     base_gen: u16,
     /// Start bits of the blocks filled from this claim (one bit per 8-byte granule) — merged

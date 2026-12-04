@@ -191,7 +191,7 @@ pub fn sidecar_for(app_file: &Path) -> Option<PathBuf> {
 }
 
 /// Resolve an explicit app config before deriving the app's sidecar name.
-pub(crate) fn load_explicit_app_config_tables<F>(
+fn load_explicit_app_config_tables<F>(
     get: &F,
 ) -> Result<Option<(Option<toml::Table>, Option<toml::Table>)>, String>
 where

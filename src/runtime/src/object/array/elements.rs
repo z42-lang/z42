@@ -3,6 +3,29 @@
 #![allow(unused_imports)]
 use crate::object::*;
 
+/// 一个 `Value` 与它要写进的**基元数组**类型不符时的信号（make-silent-fallbacks-signal）。
+///
+/// 「类型不符」回落存 0：`0` 是程序**完全无法与合法写入区分**的答案 —— 一个 `int[]` 里的 `0`
+/// 既可能是用户写的，也可能是这里吞掉的一次类型错误。取 `debug_assert!` 而不是 `bail!`：
+/// - golden 语料默认跑 debug VM ⇒ **CI 本身就是探测器**；
+/// - 「类型不符」是编译器该在 `ArraySet` / `ArrayNewLit` 站点转换/拆箱掉的事，**不是用户的错**，
+///   所以 release 放行（不拿用户崩溃换诊断能力）。
+///
+/// ⚠️ 这只对 IR 站点（`ArraySet` / `ArrayNewLit`）成立。**无类型 API**（`Std.Array.SetValue(Object,
+/// int)`、跨元素类型的 `Array.CopyRange`）的值是用户给的、没有编译器站点能转换，它们改走
+/// [`ArrayObj::try_set_boxed`] / 前置逐元素校验，**两个 profile 都报错**。
+#[inline]
+fn prim_value_mismatch(val: &Value, backing: &str, site: &str) {
+    debug_assert!(false,
+        "array {site}: {backing} array got a non-matching Value ({val:?}) — stored a zero. \
+         A silent zero is indistinguishable from a legitimate write.\n\
+         → From an IR `ArraySet` / `ArrayNewLit`: the COMPILER should have converted/unboxed at \
+         that site — that is the bug to fix.\n\
+         → From an UNTYPED API (`Std.Array.SetValue(Object, int)`, or `Array.CopyRange` across \
+         element types): those paths validate up front and raise instead (`try_set_boxed`) — \
+         reaching here from them means a validation path was bypassed.");
+}
+
 impl ArrayObj {
     /// Bounds-checked read as owned `Value`.
     #[inline]
@@ -255,5 +278,5 @@ impl ArrayObj {
 }
 
 #[cfg(all(test, z42_test_facade))]
-#[path = "array_elems_tests.rs"]
-mod array_elems_tests;
+#[path = "elements_tests.rs"]
+mod elements_tests;

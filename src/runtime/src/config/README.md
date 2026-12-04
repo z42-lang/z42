@@ -9,7 +9,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| `mod.rs` | RuntimeConfig 和全局配置入口 |
+| `mod.rs` | RuntimeConfig、全局配置和按名称列出的跨模块入口 |
 | `vm_config.rs` | VmConfig：捕获后的 VM 构造输入 |
 | `subsystem_inputs.rs` | 将门面设置转换为 VM、GC 和 JIT 输入 |
 | `subsystem_inputs_tests.rs` | 配置转换、捕获与默认值回归 |

@@ -9,7 +9,7 @@
 ---
 
 ## 1. 现状（已成形，但隐式且脆弱）
-- **Value = Rust tagged enum**（[object/value/value.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/src/object/value/value.rs)），`#[repr(C, u8)]` + 显式判别值：`I64=0/F64=1/Bool=2/Char=3`（内联值）、`Str(Str)=4`、`Null=5`、`Array(ArrRef)=6`、`Object(ObjRef)=7`、`PinnedView=8`、`FuncRef(FnId)=9`、`Closure(VarGcRef)=10`、`Ref=12`、`StackObject=14`、`StackArray=15`、`StructRef=16`、`BoxedStruct(ObjRef)=17`、`StructRefHeap=18`（11、13 空号）。`{idx, frame_id}` 形的变体都是 8B arena 句柄（瞬态的 3 个见 §2.2）。**`Value` 是 `Copy`（16B POD，无 `Drop` glue）**。
+- **Value = Rust tagged enum**（[object/value/representation.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/src/object/value/representation.rs)），`#[repr(C, u8)]` + 显式判别值：`I64=0/F64=1/Bool=2/Char=3`（内联值）、`Str(Str)=4`、`Null=5`、`Array(ArrRef)=6`、`Object(ObjRef)=7`、`PinnedView=8`、`FuncRef(FnId)=9`、`Closure(VarGcRef)=10`、`Ref=12`、`StackObject=14`、`StackArray=15`、`StructRef=16`、`BoxedStruct(ObjRef)=17`、`StructRefHeap=18`（11、13 空号）。`{idx, frame_id}` 形的变体都是 8B arena 句柄（瞬态的 3 个见 §2.2）。**`Value` 是 `Copy`（16B POD，无 `Drop` glue）**。
 - **对象** = 变长 GC 区（`region_var`）里的**一个** `BlockType::Object` 块，一次分配、**一个 16 B 头**（对象模型 R6 / R8）：
 
   ```
@@ -68,7 +68,7 @@
 > 采用**路 A（标记指针）**，`Value` 为 **16B**：
 > - `ObjRef`（对象）、`ArrRef`（数组）、`VarGcRef`（其余变长块）都是 8B 单标记指针（低 48 位块头地址、高 16 位窄 generation，deref mask）。**保留非移动 region GC**（generation 变窄，ABA 窗口 2^16 已接受，见 §4）。wasm32（usize 32 位）按 `target_pointer_width` cfg-gate 成 `{ptr:NonNull(4B), generation:u32(4B)}` 仍 8B。
 > - `Value::Str` 是 8B 细指针 `Str`（[`object/string/vstr.rs`](https://github.com/z42-lang/z42/blob/main/src/runtime/src/object/string/vstr.rs)，长度进块头；GC 化见 §5）。
-> - `Value::FuncRef` 是目标函数的 `FnId`（4B，P1-2 PR 8；此前是 8B 的 `Str` 名字）。每个 payload ≤ 8B → `#[repr(C,u8)]` 给出 tag(1B padded to 8) + 8B = **16B**。由 [`object/value/value.rs`](https://github.com/z42-lang/z42/blob/main/src/runtime/src/object/value/value.rs) 的 `const _: () = assert!(size_of::<Value>()==16)` 编译期锁死；JIT 的 `VALUE_STRIDE` 取 `size_of::<Value>()`（单一真相，[`jit/translate/reg_access.rs`](https://github.com/z42-lang/z42/blob/main/src/runtime/crates/z42-jit/src/jit/translate/reg_access.rs)）。
+> - `Value::FuncRef` 是目标函数的 `FnId`（4B，P1-2 PR 8；此前是 8B 的 `Str` 名字）。每个 payload ≤ 8B → `#[repr(C,u8)]` 给出 tag(1B padded to 8) + 8B = **16B**。由 [`object/value/representation.rs`](https://github.com/z42-lang/z42/blob/main/src/runtime/src/object/value/representation.rs) 的 `const _: () = assert!(size_of::<Value>()==16)` 编译期锁死；JIT 的 `VALUE_STRIDE` 取 `size_of::<Value>()`（单一真相，[`jit/translate/reg_access.rs`](https://github.com/z42-lang/z42/blob/main/src/runtime/crates/z42-jit/src/jit/translate/reg_access.rs)）。
 >
 > payload 偏移固定（tag@0、payload@8）。native FFI 的 `Z42Value` 是**独立冻结的 16B ABI struct**（`{tag:u32, reserved:u32, payload:u64}`，[z42-abi](https://github.com/z42-lang/z42/tree/main/src/runtime/crates/z42-abi)），与内部 `Value` enum 表示解耦，marshal 显式转换。
 
@@ -131,7 +131,7 @@ local / ref return，这套表示要连同 §2.2 一起重做。
 
 #### 表示
 
-- `Value::Ref { idx: u32, frame_id: u32 } = 12`（[`object/value/value.rs`](https://github.com/z42-lang/z42/blob/main/src/runtime/src/object/value/value.rs)），
+- `Value::Ref { idx: u32, frame_id: u32 } = 12`（[`object/value/representation.rs`](https://github.com/z42-lang/z42/blob/main/src/runtime/src/object/value/representation.rs)），
   8B 句柄指向 `TransientArena` 中的 `RefKind` payload。
 - `RefKind` 三变体（[`object/value/payloads.rs`](https://github.com/z42-lang/z42/blob/main/src/runtime/src/object/value/payloads.rs)）：
   `Stack { frame_idx, slot }` / `Array { gc_ref, idx }` / `Field { gc_ref, field_name }`。
@@ -320,8 +320,8 @@ MIXED 的零种类（3 位）：读写元素、求长度、JIT 取元素基址�
 由 drop glue 释放；它的长度 = (payload − 8) ÷ 布局大小。payload 长度是 `u32`，超过的数组按内存不足拒绝。
 
 元素的存法（**模式**）在分配时由元素类型定下、之后不变，块类型就是模式
-（[object/array/array.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/src/object/array/array.rs)；
-读写在 `array_elems.rs`，GC / 拷贝在 `array_access.rs`）。每个元素单元同样 ≤ 8 B、同宽原子访问：
+（[object/array/storage.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/src/object/array/storage.rs)；
+读写在 `elements.rs`，GC / 拷贝在 `access.rs`）。每个元素单元同样 ≤ 8 B、同宽原子访问：
 
 | 模式 | 块类型 | 元素 | 哪些数组 | 读 / 写 |
 |---|---|---|---|---|

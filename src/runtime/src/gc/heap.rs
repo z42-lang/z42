@@ -4,15 +4,9 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::object::{ScriptObject, Value};
-use crate::object::ArrayObj;
-
-use crate::object::header::obj_ref::{ObjRef, WeakObjRef};
-use crate::object::header::arr_ref::{ArrRef, WeakArrRef};
-use {
-    super::var_region::VarRegion,
-    crate::object::header::{BlockType, VarGcRef},
-};
+use crate::object::{ArrRef, ArrayObj, ObjRef, ScriptObject, Value, VarGcRef, WeakArrRef, WeakObjRef};
+use crate::object::header::BlockType;
+use super::var_region::VarRegion;
 use super::side_bits;
 use super::types::{
     AllocSamplerFn, GcHandleKind, GcObserver, HeapStats, ObserverId, RootHandle,

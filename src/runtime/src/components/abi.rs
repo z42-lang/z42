@@ -204,11 +204,6 @@ pub struct ComponentDescriptor {
 // spans/callbacks to satisfy the contract above. They retain no mutable VM state.
 unsafe impl Sync for ComponentDescriptor {}
 
-mod execution {
-//! Same-build execution registration. The VM is borrowed for attach only; all
-//! persistent execution state is created inside the shared runtime core.
-use super::{ApiHeader, ComponentId, ComponentInterface, ComponentStatus, InterfaceId};
-use core::ffi::c_void;
 pub const INTERP_COMPONENT: ComponentId = ComponentId::new(0x7a34322e696e746572702e7631000000);
 pub const JIT_COMPONENT: ComponentId = ComponentId::new(0x7a34322e6a69742e7631000000000000);
 #[repr(C)]
@@ -235,8 +230,9 @@ pub struct ExecutionIdentity {
     pub image: *const c_void,
     pub abi: ExecutionCoreAbi,
 }
-/// attach must only register the advertised backend, without executing managed
-/// code. Host checks core_identity before passing any borrowed VM address.
+/// The host checks core_identity before lending the VM to attach. Attach registers
+/// the advertised backend without executing managed code. Persistent execution
+/// state is created inside the shared runtime core.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ExecutionApi {
@@ -248,9 +244,6 @@ unsafe impl ComponentInterface for ExecutionApi {
     const ID: InterfaceId = InterfaceId::new(0x7a34322e657865632e76310000000000);
     const VERSION: u32 = 1;
 }
-
-}
-pub use execution::*;
 
 /// Optional diagnostics implementation. Attach borrows the same-build shared core
 /// and installs a provider through its internal Rust contract; no Rust ownership
