@@ -15,7 +15,11 @@ public class Option {
     public Type ValueType;
     /// 默认值（未出现时的值）；构造时传 null = 类型默认（空串 / false / 0 / 空数组 / enum 首个成员）。
     public object DefaultValue;
-    /// 帮助说明。
+    /// 帮助说明，可用 `{name}`、`{default}` 和 `{choices}` 引用参数声明。
+    ///
+    /// `{name}` 显示含 `--` 的规范长名。`{default}` 显示非空的可选标量默认值，
+    /// `{choices}` 用 ` | ` 分隔候选值。已填入的默认值和候选值省去自动附注。
+    /// 双花括号显示字面值。未知或缺少元数据的占位符原样保留。
     public string Description;
     /// 单字符短名；空 = 无。
     public string ShortName;

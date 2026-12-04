@@ -6,7 +6,7 @@ namespace Std.Cli;
 /// enum = 单值 option；`string[]` = 可重复 option。字段初始值即默认值。enum 字段的
 /// 可选值自动取自其成员名（kebab-case），不必写 `choices`。
 public sealed class OptionAttribute : Attribute {
-    /// 帮助说明。
+    /// 帮助说明，使用 `Option.Description` 的占位符规则。
     public string Description;
     /// long 名；空 = 由字段名转 kebab-case（`NoBuild` → `no-build`）。
     public string Name;
@@ -40,7 +40,7 @@ public sealed class OptionAttribute : Attribute {
 /// 字段类型：`string` / `int` / `long` / `double` / enum = 单个参数；`string[]` = 变长尾参
 /// （必须是最后一个）。`passthrough: true`（`string[]`）= 其余 token 原样收集，不再识别选项。
 public sealed class ArgumentAttribute : Attribute {
-    /// 帮助说明。
+    /// 帮助说明，使用 `Argument.Description` 的占位符规则。
     public string Description;
     /// 帮助里显示的名字；空 = 由字段名转 kebab-case。
     public string Name;

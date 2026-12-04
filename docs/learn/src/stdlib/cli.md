@@ -26,7 +26,8 @@
 ```
 
 这里需要一个必填的 `Input`。字段 `Level` 自动得到长选项 `--level`，短选项是 `-l`。
-`choices` 将输入限制在三种级别，并把可选值列在自动生成的帮助里。
+`choices` 将输入限制在三种级别。说明中的 `{choices}` 和 `{default}`
+从参数声明填入可选值与默认值，修改级别或默认值时帮助会随之更新。
 
 ```console
 {{#include ../../../../examples/stdlib/cli/log-summary/run.console:help}}

@@ -1,10 +1,19 @@
 namespace Std.Cli;
+using Std.Collections;
 using Std.Text;
 
 /// `ArgParser` 的 partial 碎片 —— 帮助文本渲染（USAGE / OPTIONS / ARGS）。
 public partial class ArgParser {
 
     internal const string HelpOptionLine = "    -h, --help    Print this help and exit\n";
+    private HashSet<int>? _defaultsInDescription;
+
+    internal void HideLastOptionDefault() {
+        var defaults = this._defaultsInDescription;
+        if (defaults == null) { defaults = new HashSet<int>(); }
+        defaults.Add(this._optionCount - 1);
+        this._defaultsInDescription = defaults;
+    }
 
     // ── HelpText ─────────────────────────────────────────────────────────
 
@@ -59,6 +68,7 @@ public partial class ArgParser {
 
     internal string OptionRows(bool includeHelp) {
         StringBuilder sb = new StringBuilder();
+        var defaultsInDescription = this._defaultsInDescription;
         int i = 0;
         while (i < this._flagCount) {
             sb.Append("    ");
@@ -90,7 +100,8 @@ public partial class ArgParser {
             sb.Append(this._optionLongs[i]);
             sb.Append(">    ");
             sb.Append(this._optionHelps[i]);
-            if (this._optionDefaults[i].Length > 0) {   // 空默认 = 无默认，不渲染 `[default: ]`
+            if (this._optionDefaults[i].Length > 0 &&
+                (defaultsInDescription == null || !defaultsInDescription.Contains(i))) {
                 sb.Append("  [default: ");
                 sb.Append(this._optionDefaults[i]);
                 sb.Append("]");
