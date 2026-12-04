@@ -560,3 +560,12 @@ void test_union_host_body_calls_require_concrete_storage() {
         + "public bool Has() { var value = U<T>.Empty; return value is U.Empty; } }", "public.z42", null, null);
     Assert.True(exported.DiagMsgs[0].Contains("E0501"));
 }
+
+[Test]
+void test_union_host_static_lookup_checks_the_declaring_arity() {
+    var result = IrDump.BuildModuleD("union U<T> { Empty, Item(T) } "
+        + "class Slot { internal static bool Call() { return Slot<int>.Ready(); } } "
+        + "class Slot<T> { private static bool Ready() { return U<T>.Empty is U.Empty; } }",
+        "access.z42", null, null);
+    Assert.True(result.DiagMsgs[0].Contains("E0404"));
+}

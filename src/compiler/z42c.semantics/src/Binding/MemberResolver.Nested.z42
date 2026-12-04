@@ -118,7 +118,8 @@ public sealed partial class MemberResolver {
         if (MemberResolver.IsBaseStaticMethod(ct, ms)) { return this.ErrBaseStaticCall(recvName, ms, mem.Name, args, argCount, rawArgs, env, sp); }   // reject-derived-static-access
         if (ms != null) {
             ms = MethodTypeArgSubst.ForExplicitTypeArgs(ms, call, env);   // 显式 `<T>` → 先代换签名再绑实参
-            this._tc._access.CheckAccess(ms.Visibility, ms.ContainingTypeName, env, env.Symbols, "method", mem.Name, sp);   // enforce-access-control
+            this._tc._access.CheckAccess(ms.Visibility, ms.ContainingTypeName, env, env.Symbols, "method", mem.Name, sp,
+                instance == null ? null : instance.Def);
             this._tc._access.CheckDeprecatedM(ms, mem.Name, sp);   // add-deprecated-directive
             BoundExpr[] fa = this._tc._overload._withDefaults(ms, args, rawArgs, argCount, env, sp, true);
             BoundCall bc = BoundCall.WithOwner(BoundCall.Marked(new BoundCall("static", false, null, ct.Name(), ms.CallKey(), fa, fa.Length, ms.Signature.Ret, sp), ms.Signature), ct);
