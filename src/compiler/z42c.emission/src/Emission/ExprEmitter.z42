@@ -54,7 +54,7 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
         this._ctx.TrackLine(e.Span);
         if (this._ctx.Symbols.FirstUnionDeclaration != null) {
             Z42Type type = e.Type();
-            if (this._ctx.UnionTypeArgs != null && ExprEmitter._hasLocalUnionStorage(e)) {
+            if (this._ctx.UnionTypeArgs != null && this._canProjectUnion(e)) {
                 type = this._ctx.ConcreteUnionType(type);
             }
             if (!PackedUnion.CheckInstance(type, this._ctx.Gen.Diags, e.Span)) {
@@ -70,10 +70,16 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
         return e.Accept<TypedReg, Unit>(this, Unit.Value);
     }
 
-    private static bool _hasLocalUnionStorage(BoundExpr expression) {
-        if (expression is BoundMember || expression is BoundStaticGet || expression is BoundIndex) { return false; }
-        var assignment = expression as BoundAssign;
-        return assignment == null || assignment.Target is BoundIdent;
+    private bool _canProjectUnion(BoundExpr expression) {
+        if (expression is BoundAssign assign) { return this._canProjectUnion(assign.Target); }
+        if (expression is BoundIndex) { return false; }
+        if (expression is BoundMember member) {
+            return this._ctx.Gen.SpecUnionHost != null && member.Target.Type() == this._ctx.OwnerCt;
+        }
+        if (expression is BoundStaticGet field) {
+            return this._ctx.Gen.SpecUnionHost != null && this._access._isCurrentStaticUnionOwner(field);
+        }
+        return true;
     }
 
     // ── IBoundExprVisitor<TypedReg, Unit>（方法序 = 接口声明序）：

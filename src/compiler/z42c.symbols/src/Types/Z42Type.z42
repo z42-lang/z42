@@ -86,6 +86,22 @@ public sealed class Z42ClassType : Z42Type {
     public TypeExpr BaseRef;
     public StrMap Fields;    // name → FieldSymbol（1A-3 收集时回填）
     public StrMap Methods;   // name → MethodSymbol
+    public bool RequiresUnionBodySpecialization;
+
+    // A constructor on an open derived type may have to call a closed base body.
+    public bool NeedsConcreteUnionBody() {
+        if (this.GenericParamCount == 0) { return false; }
+        Z42ClassType owner = this;
+        int hops = 0;
+        while (owner != null) {
+            if (owner.RequiresUnionBodySpecialization) { return true; }
+            var baseType = owner.BoundBaseInstance;
+            if (baseType == null || Z42.Symbols.IfaceSlotKeys.IsClosed(baseType)) { return false; }
+            hops = SymbolTable.NextBaseHop(hops);
+            owner = baseType.Def;
+        }
+        return false;
+    }
     public string[] InterfaceNames; public int InterfaceCount;   // 实现的接口（port-z42c-interface）
     // enforce-fqn-name-identity **B3**：实现的接口的**名义身份句柄**（`TypeRef` = `TypeIntern` 的 id）。
     // 与 `InterfaceNames` **平行同长**、共用 `InterfaceCount`。`InterfaceNames` 自此降级为

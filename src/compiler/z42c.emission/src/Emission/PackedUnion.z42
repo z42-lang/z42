@@ -61,7 +61,7 @@ internal static class PackedUnion {
         if (IfaceSlotKeys.IsClosed(type) && type is Z42InstantiatedType) { return false; }
         var inst = type as Z42InstantiatedType;
         Z42ClassType owner = inst == null ? type as Z42ClassType : inst.Def;
-        return PackedUnion.HasDependentFields(owner, true);
+        return (owner != null && owner.NeedsConcreteUnionBody()) || PackedUnion.HasDependentFields(owner, true);
     }
 
     private static bool _hasArrayStorage(Z42Type type) {

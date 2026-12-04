@@ -59,6 +59,7 @@ public sealed partial class AccessEmitter {
     }
 
     internal void _storeStaticField(string key, Z42Type type, TypedReg value) {
+        type = this._ctx.ConcreteUnionType(type);
         if (UnionStorageLayout.WideFor(type) != null) {
             this._emitStaticUnionAccess("__union_static_write", key, value);
             return;
@@ -86,6 +87,7 @@ public sealed partial class AccessEmitter {
     }
 
     private TypedReg _tryReadUnionField(BoundExpr receiver, string name, Z42Type type) {
+        type = this._ctx.ConcreteUnionType(type);
         if (!PackedUnion.HasInlineStorage(type)) { return null; }
         Z42ClassType owner = receiver == null ? this._ctx.OwnerCt : this._ee._receiverClassType(receiver.Type());
         var field = owner == null ? null : owner.Fields.Get(name) as FieldSymbol;
@@ -113,6 +115,7 @@ public sealed partial class AccessEmitter {
     }
 
     private TypedReg _tryReadWideUnionProperty(TypedReg receiver, string accessor, Z42Type type) {
+        type = this._ctx.ConcreteUnionType(type);
         UnionStorageLayout layout = UnionStorageLayout.WideFor(type);
         if (layout == null) { return null; }
         TypedReg value = this._ee._allocWideUnion(type, layout);

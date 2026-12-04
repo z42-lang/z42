@@ -17,13 +17,22 @@ public interface IMethodCallSink {
 public sealed class TypeChecker {
     internal bool TrackOpenUnionBody;
     internal bool FoundOpenUnion;
+    internal bool TrackUnionHostBody;
+
+    internal void StartUnionBody(bool track, bool host = false) {
+        this.TrackOpenUnionBody = track;
+        this.TrackUnionHostBody = track && host;
+        this.FoundOpenUnion = false;
+    }
 
     internal static bool IsOpenUnion(Z42Type type) {
         return type is Z42InstantiatedType && UnionCaseSymbol.UnionOf(type) != null && !IfaceSlotKeys.IsClosed(type);
     }
 
     internal void NoteOpenUnion(Z42Type type) {
-        if (!this._lambdaActive && TypeChecker.IsOpenUnion(type)) { this.FoundOpenUnion = true; }
+        if (this.TrackOpenUnionBody && !this._lambdaActive && TypeChecker.IsOpenUnion(type)) {
+            this.FoundOpenUnion = true;
+        }
     }
 
     public DiagnosticBag      _diags;

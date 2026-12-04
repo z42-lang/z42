@@ -360,7 +360,22 @@ var slot = new Slot<int>();
 slot.History = new Result<int, string>[2];
 ```
 
-每个闭合宿主的静态联合值独立初始化为首分支。依赖型参的数组成员默认值为 `null`，赋值及复制所属结构体时共享数组。开放成员体和初始化器中依赖尚未确定的联合布局的操作仍报告 `E0501`。
+每个闭合宿主的静态联合值独立初始化。省略初始化器时，默认联合值选择首分支。依赖型参的数组成员默认值为 `null`，赋值及复制所属结构体时共享数组。
+
+同包内部的非分部泛型类和结构体可以在普通成员体、构造器和字段或自动属性初始化器中，读写依赖宿主型参的联合值。构造闭合宿主时，联合字段和局部值使用该宿主实参对应的布局。
+
+```z42
+class Remembered<T> {
+    internal Result<T, string> Current { get; private set; } = Result<T, string>.Missing;
+
+    internal void Save(T value) { Current = Result<T, string>.Ok(value); }
+    internal bool HasValue() { return Current is Result.Ok(_); }
+}
+
+var saved = new Remembered<int>();
+saved.Save(42);
+bool present = saved.HasValue();
+```
 
 同包的 `internal` 或 `private` 泛型自由函数可以构造、复制和匹配依赖函数型参的联合局部值。调用时需要有具体类型实参，编译器据此确定每份函数体的联合布局。
 
@@ -373,7 +388,7 @@ internal bool HasValue<T>(T input) {
 bool found = HasValue<int>(42);
 ```
 
-在泛型函数签名、开放成员体与初始化器或数组元素中使用依赖泛型参数的联合，仍需相应的布局支持。闭包捕获联合值需要装箱支持。在尚未确定类型实参的函数体中调用上述函数，或直接将它用作委托，报告 `E0501`。
+在泛型签名、依赖方法自身型参的成员体或数组元素中使用依赖泛型参数的联合，仍需相应的布局支持。闭包捕获联合值需要装箱支持。布局仅在闭合调用时确定的自由函数和静态成员通过直接调用使用。缺少具体类型实参的调用或直接委托引用报告 `E0501`。
 
 泛型容器中的 union 值、包含 union 的公开或跨包签名，以及将内嵌含引用 union 的结构体用于公开声明，仍报告 `E0501`。union 的反射和 union 数组的 `GetValue`、`SetValue` 需要装箱支持。
 

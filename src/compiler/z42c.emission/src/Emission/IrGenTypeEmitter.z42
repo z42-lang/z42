@@ -69,6 +69,10 @@ public sealed class IrGenTypeEmitter {
         string ownerKey = c.Name;
         if (c.TypeParams.Count > 0) { string om = c.Name + "$" + c.TypeParams.Count.ToString(); if (model.Symbols.HasClass(om)) { ownerKey = om; } }
         Z42ClassType owner = model.Symbols.GetClass(ownerKey) as Z42ClassType;
+        if (owner != null && owner.BoundBaseInstance != null && owner.BoundBaseInstance.Def.NeedsConcreteUnionBody()) {
+            g.Layouts.PrepareUnionHost(owner.BoundBaseInstance);
+            if (IfaceSlotKeys.IsClosed(owner.BoundBaseInstance)) { g.NoteInstName(LayoutKey.Of(owner.BoundBaseInstance)); }
+        }
         // generic-struct-erased-slot-value-copy：记下本包**泛型**类型的声明，供实例化特化时重发成员。
         // 键 = 布局键（全名，即实例化名的基名）：同包两个 ns 的同名泛型各是各的。
         if (c.TypeParams.Count > 0 && owner != null && !g.GenericDecls.ContainsKey(LayoutKey.OfClass(owner))) {
@@ -95,12 +99,17 @@ public sealed class IrGenTypeEmitter {
             this._out.AddClass(cdesc);
         }
         int j = 0;
+        bool closedBodies = owner != null && owner.NeedsConcreteUnionBody();
         while (j < c.MemberCount) {
             Decl rawMem = c.Members[j];
             Decl mem = DeclFacts._unwrap(rawMem);
-            if (mem is MethodDecl) { this._members.EmitMethod(c, owner, ownerKey, rawMem, mem as MethodDecl); }
-            else if (mem is PropertyDecl) { this._members.EmitProperty(c, owner, ownerKey, rawMem, mem as PropertyDecl); }
-            else if (mem is IndexerDecl) { this._members.EmitIndexer(c, owner, ownerKey, mem as IndexerDecl); }
+            if (mem is MethodDecl md && (!closedBodies || md.TypeParams.Count > 0 || !md.HasBody)) {
+                this._members.EmitMethod(c, owner, ownerKey, rawMem, md);
+            }
+            else if (mem is PropertyDecl pd && (!closedBodies || (!pd.HasGetBody && !pd.HasSetBody))) {
+                this._members.EmitProperty(c, owner, ownerKey, rawMem, pd);
+            }
+            else if (mem is IndexerDecl idx && !closedBodies) { this._members.EmitIndexer(c, owner, ownerKey, idx); }
             j = j + 1;
         }
         this._emitStructEquals(c, owner);
@@ -141,9 +150,11 @@ public sealed class IrGenTypeEmitter {
             && !PackedUnion.CheckDependentHost(owner, g.Layouts.PreparedUnionHost(instName), g.Diags, c.Span)) { return; }
         string ownerKey = owner != null ? SymbolTable.ClassKeyOf(owner) : c.Name;
         string saved = g.SpecInstName; string savedOwner = g.SpecOwnerName;
+        Z42InstantiatedType savedUnionHost = g.SpecUnionHost;
         SemanticModel savedBM = g.SpecBodyModel;
         StrMap savedTA = g.SpecTypeArgs;
         g.SpecInstName = instName; g.SpecOwnerName = owner != null ? LayoutKey.OfClass(owner) : c.Name;
+        g.SpecUnionHost = owner != null && owner.NeedsConcreteUnionBody() ? g.Layouts.PreparedUnionHost(instName) : null;
         g.SpecBodyModel = bodyModel;   // S1-f：成员体从**声明所属 CU** 的 model 取
         // complete-generic-class-identity P4：特化通道也要铺**类级**型参代换表。
         //
@@ -185,12 +196,13 @@ public sealed class IrGenTypeEmitter {
         // 显式 `static GBox() {}` 走上面的成员循环（emitKey 就是 `$cctor`），自动带上实例化前缀；
         // 这里补的是**合成**的那份（由静态字段初始化器生成）。判据用 `bodyModel.HasStaticInitFor`
         // 而不是 `g.SynthCctorClasses` —— 后者是**按 CU** 的，泛型声明在别的文件时恒落空（S1-f 同款坑）。
-        if (bodyModel != null && bodyModel.SiCount > 0 && bodyModel.HasStaticInitFor(c.Name)
+        if (bodyModel != null && bodyModel.SiCount > 0 && bodyModel.HasStaticInitFor(ownerKey)
             && !this._declaresExplicitCctor(c)) {
             var cfe = new FunctionEmitter(bodyModel.Symbols, g);
-            this._out.AddFunc(cfe.EmitStaticInit(g._qLayout(instName) + "." + IrStaticCtor.MethodKey, bodyModel, c.Name));
+            this._out.AddFunc(cfe.EmitStaticInit(g._qLayout(instName) + "." + IrStaticCtor.MethodKey, bodyModel, ownerKey));
         }
         g.SpecInstName = saved; g.SpecOwnerName = savedOwner; g.SpecBodyModel = savedBM;
+        g.SpecUnionHost = savedUnionHost;
         g.SpecTypeArgs = savedTA;
     }
 

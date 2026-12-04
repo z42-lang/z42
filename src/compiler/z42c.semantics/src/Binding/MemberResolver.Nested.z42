@@ -102,6 +102,13 @@ public sealed partial class MemberResolver {
     // （诊断用）与发射端的类键。
     internal BoundExpr _bindClassStaticCall(Z42ClassType ct, string recvName, MemberExpr mem, BoundExpr[] args, int argCount,
                                             Expr[] rawArgs, TypeEnv env, Span sp, CallExpr call) {
+        var target = mem.Target as IdentExpr;
+        Z42InstantiatedType instance = null;
+        if (target != null && target.TypeArgCount > 0 && env.Symbols.FirstUnionDeclaration != null) {
+            instance = env.ResolveType(new NamedType(target.Name, target.TypeArgs, target.TypeArgCount, target.Span))
+                as Z42InstantiatedType;
+            if (instance != null) { ct = instance.Def; }
+        }
         // report-crosspkg-duplicate-type 的**覆盖漏洞**（本 change 补）：E0601/E0606 挂在
         // `_chkTypeRef` 上，而**静态调用根本不走它** —— `Util.go()` 里的 `Util` 只经
         // `GetClass` 取类、不作类型引用检查。实测两个包各声明 `Demo.FnNs.Util` 时
@@ -115,6 +122,20 @@ public sealed partial class MemberResolver {
             this._tc._access.CheckDeprecatedM(ms, mem.Name, sp);   // add-deprecated-directive
             BoundExpr[] fa = this._tc._overload._withDefaults(ms, args, rawArgs, argCount, env, sp, true);
             BoundCall bc = BoundCall.WithOwner(BoundCall.Marked(new BoundCall("static", false, null, ct.Name(), ms.CallKey(), fa, fa.Length, ms.Signature.Ret, sp), ms.Signature), ct);
+            bc.StaticOwnerInstance = instance;
+            if (instance != null && !ct.IsImported && ms.TypeParamCount == 0) {
+                Z42FuncType signature = MemberResolver._substGenericSig(ms.Signature, instance);
+                this._tc._overload.CheckSubstitutedArgs(fa, rawArgs, argCount, ms.Signature, signature, env);
+                if (ms.Signature.Ret is Z42GenericParamType) {
+                    Z42Type unbox = this._tc.StructUnboxTarget(ms.Signature.Ret, instance);
+                    if (unbox != null) {
+                        bc.InstRetType = unbox;
+                        bc.Retype(new Z42UnknownType());
+                        return new BoundConvert(bc, unbox, sp);
+                    }
+                    bc.Retype(signature.Ret);
+                }
+            }
             return this._applyMethodTypeArgs(bc, call, ms, env);   // add-generic-methods：静态泛型方法（serde 招牌路径）
         }
         BoundExpr dsc = this.TryBindDelegateMemberCall(mem, ct, true, args, argCount, rawArgs, env, sp); if (dsc != null) { return dsc; }   // 委托静态字段 / 属性

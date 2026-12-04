@@ -874,11 +874,14 @@ public sealed partial class ClassDescBuilder {
     // 名字必须与 FunctionEmitter 实际发射的一致：`_q(_classIrShortName(c)) + "." + md.RegKey`。
     // RegKey 是注册键的单一真相（SymbolCollector.RegisterMethod 写、OverloadResolver.MethodKeyOf 读），
     // **不另拼一份**——同 available! 的 D2.1 教训：手抄第二份键推导迟早漂移。
-    private string _cctorFuncName(Decl rawMem, SemanticModel declarationModel = null) {
+    private string _cctorFuncName(Decl rawMem, SemanticModel declarationModel = null, bool constructed = false) {
         Decl d = rawMem;
         if (d is AttributedDecl) { d = (d as AttributedDecl).Inner; }
         if (!(d is ClassDecl)) { return ""; }
         ClassDecl c = d as ClassDecl;
+        string ownerKey = this._g._classIrShortName(c);
+        var owner = this._scope().GetClass(ownerKey);
+        if (!constructed && owner != null && owner.NeedsConcreteUnionBody()) { return ""; }
         int j = 0;
         while (j < c.MemberCount) {
             Decl m = c.Members[j];
@@ -886,7 +889,7 @@ public sealed partial class ClassDescBuilder {
             if (m is MethodDecl) {
                 MethodDecl md = m as MethodDecl;
                 if (md.IsCtor && Mod.Has(md.ModFlags, Mod.Static) && md.HasBody) {
-                    return this._g._q(this._g._classIrShortName(c)) + "." + IrStaticCtor.MethodKey;
+                    return this._g._q(ownerKey) + "." + IrStaticCtor.MethodKey;
                 }
             }
             j = j + 1;
@@ -894,10 +897,10 @@ public sealed partial class ClassDescBuilder {
         // unify-static-init-into-cctor：没写显式静态 ctor、但有静态字段/静态 auto 属性初始化器的类，
         // 由 IrGen 合成了类型初始化器 → 同样要挂哨兵，否则运行期不知道该在首次使用前调它。
         // 判据取自 IrGen 的**实际发射记录**（SynthCctorClasses），而非在此重算一遍"有没有静态初始化器"。
-        bool synthesized = declarationModel != null ? declarationModel.HasStaticInitFor(c.Name)
-            : this._g.SynthCctorClasses != null && this._g.SynthCctorClasses.ContainsKey(c.Name);
+        bool synthesized = declarationModel != null ? declarationModel.HasStaticInitFor(ownerKey)
+            : this._g.SynthCctorClasses != null && this._g.SynthCctorClasses.ContainsKey(ownerKey);
         if (synthesized) {
-            return this._g._q(this._g._classIrShortName(c)) + "." + IrStaticCtor.MethodKey;
+            return this._g._q(ownerKey) + "." + IrStaticCtor.MethodKey;
         }
         return "";
     }
