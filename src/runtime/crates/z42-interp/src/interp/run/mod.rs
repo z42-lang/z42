@@ -48,6 +48,8 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
     // reads, and `resolve_function_tokens` (which *can* run z42 static initialisers, and
     // therefore reach a safepoint) is deliberately below.
     crate::threads::safepoint::check_safepoint(ctx);
+    #[cfg(feature = "debugger-hooks")]
+    let debugger = crate::components::bridge::debugger_activation(ctx);
 
     // perf-lazy-resolve-tokens : populate this function's per-site dispatch caches
     // on first execution. `resolve_module` (host::LoadedProgram::run_entry) only walks the *entry* module; lazily
@@ -70,15 +72,10 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
     }
 
     #[cfg(feature = "debugger-hooks")]
-    if let Some(debugger) = crate::components::bridge::debugger_backend(ctx)
-        .filter(|debugger| debugger.is_enabled())
-    {
-        let thread = crate::components::bridge::debugger_thread(ctx);
-        let result = execute_blocks::<true>(ctx, module, func, &mut frame, Some((debugger, thread)));
-        if thread.depth == 1 {
-            debugger.execution_finished(thread.id);
-        }
-        return result;
+    if let Some(debugger) = debugger.as_ref() {
+        return execute_blocks::<true>(
+            ctx, module, func, &mut frame, Some((debugger.backend, debugger.thread)),
+        );
     }
     execute_blocks::<false>(
         ctx,

@@ -30,7 +30,7 @@ use crate::exec::{Engine, JitConfig, TierApi, TierBackend};
 pub use crate::diagnostics::sampling::{HeapSnapshotWriter, ProfilerBackend, SampleBackend};
 pub use crate::gc::walk::PausedHeap;
 #[cfg(feature = "debugger-hooks")]
-pub use crate::exec::engine::{DebugStopReason, DebugThread, DebuggerBackend, DebuggerController, DebuggerStop, StepMode};
+pub use crate::exec::engine::{DebugStopReason, DebugThread, DebugThreadId, DebuggerBackend, DebuggerController, DebuggerStop, StepMode};
 #[cfg(feature = "debugger-hooks")]
 pub use super::api::prepare_debugger;
 
@@ -58,8 +58,31 @@ pub fn debugger_backend(ctx: &VmContext) -> Option<&dyn DebuggerBackend> {
 }
 
 #[cfg(feature = "debugger-hooks")]
-pub fn debugger_thread(ctx: &VmContext) -> DebugThread {
-    DebugThread { id: std::thread::current().id(), depth: ctx.exec().frame_stack_depth() }
+pub struct DebuggerActivation<'vm> {
+    pub backend: &'vm dyn DebuggerBackend,
+    pub thread: DebugThread,
+}
+
+#[cfg(feature = "debugger-hooks")]
+impl Drop for DebuggerActivation<'_> {
+    fn drop(&mut self) {
+        if self.thread.depth == 1 {
+            self.backend.execution_finished(self.thread.id);
+        }
+    }
+}
+
+#[cfg(feature = "debugger-hooks")]
+pub fn debugger_activation(ctx: &VmContext) -> Option<DebuggerActivation<'_>> {
+    let backend = debugger_backend(ctx).filter(|backend| backend.is_enabled())?;
+    let thread = DebugThread {
+        id: DebugThreadId(ctx.threads.debug_id),
+        depth: ctx.exec().frame_stack_depth(),
+    };
+    if thread.depth == 1 {
+        backend.execution_started(thread.id);
+    }
+    Some(DebuggerActivation { backend, thread })
 }
 
 #[cfg(feature = "debugger-hooks")]
@@ -300,6 +323,17 @@ impl DebugSession {
         self.controller.request_pause();
     }
 
+    /// Snapshot of the interpreter threads currently executing or stopped.
+    pub fn threads(&self) -> Vec<DebugThreadId> {
+        self.controller.threads()
+    }
+
+    /// Pause this active thread at its next bytecode boundary. Returns false
+    /// for an unknown or finished thread.
+    pub fn request_thread_pause(&self, thread: DebugThreadId) -> bool {
+        self.controller.request_thread_pause(thread)
+    }
+
     pub fn set_breakpoints(&self, file: String, lines: impl IntoIterator<Item = u32>) {
         self.controller.set_breakpoints(file, lines.into_iter().collect());
     }
@@ -320,6 +354,10 @@ pub struct DebugStop {
 
 #[cfg(feature = "debugger-hooks")]
 impl DebugStop {
+    pub fn thread_id(&self) -> DebugThreadId {
+        self.stop.thread_id()
+    }
+
     pub fn reason(&self) -> DebugStopReason {
         self.stop.reason()
     }

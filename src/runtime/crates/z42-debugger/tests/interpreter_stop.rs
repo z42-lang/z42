@@ -15,6 +15,58 @@ use z42_zpkg::{BasicBlock, CallInsn, ExecMode, Instruction, Terminator};
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[test]
+fn thread_pause_only_stops_the_selected_interpreter_context() {
+    register_debugger();
+    let owner = VmContext::new();
+    let module = demo_module();
+    let session = unsafe { prepare_debugger(&owner) }.unwrap();
+    assert!(session.threads().is_empty());
+    session.set_breakpoints("demo.z42".into(), [10]);
+    let (done, results) = std::sync::mpsc::channel();
+
+    std::thread::scope(|scope| {
+        let session = session;
+        for _ in 0..2 {
+            let core = owner.core_arc();
+            let module = &module;
+            let done = done.clone();
+            scope.spawn(move || {
+                let vm = VmContext::new_with_core(core);
+                let result =
+                    z42_interp::run_returning(&vm, module, &module.functions[0], &[]).unwrap();
+                done.send(result).unwrap();
+            });
+        }
+
+        let target = session.wait_for_stop(TIMEOUT).unwrap();
+        let other = session.wait_for_stop(TIMEOUT).unwrap();
+        let target_id = target.thread_id();
+        let other_id = other.thread_id();
+        assert_ne!(target_id, other_id);
+        let mut expected = [target_id, other_id];
+        expected.sort();
+        assert_eq!(session.threads(), expected);
+
+        assert!(session.request_thread_pause(target_id));
+        assert!(session.request_thread_pause(target_id));
+        other.resume();
+        assert_eq!(results.recv_timeout(TIMEOUT).unwrap(), Some(Value::I64(42)));
+        assert_eq!(session.threads(), [target_id]);
+        assert!(!session.request_thread_pause(other_id));
+
+        target.resume();
+        let stop = session.wait_for_stop(TIMEOUT).unwrap();
+        assert_eq!(stop.thread_id(), target_id);
+        assert_eq!(stop.reason(), DebugStopReason::Pause);
+        assert_eq!(stop.stack()[0].line, 11);
+        stop.resume();
+        assert_eq!(results.recv_timeout(TIMEOUT).unwrap(), Some(Value::I64(42)));
+        assert!(session.threads().is_empty());
+        assert!(!session.request_thread_pause(target_id));
+    });
+}
+
+#[test]
 fn interpreter_runs_in_a_debugger_capable_build_without_a_session() {
     let vm = VmContext::new();
     let module = demo_module();

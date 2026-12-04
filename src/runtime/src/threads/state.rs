@@ -62,6 +62,8 @@ impl ThreadState {
 pub struct ThreadLocalState {
     pub(super) parked_tlab: crate::gc::tlab::ParkedTlabSlot,
     pub(super) safepoint_skip: std::sync::atomic::AtomicU32,
+    #[cfg(feature = "debugger-hooks")]
+    pub(crate) debug_id: u64,
 }
 
 pub(crate) const SAFEPOINT_SKIP_OFFSET: usize =
@@ -69,9 +71,13 @@ pub(crate) const SAFEPOINT_SKIP_OFFSET: usize =
 
 impl ThreadLocalState {
     fn new(safepoint_throttle: u32) -> Self {
+        #[cfg(feature = "debugger-hooks")]
+        static NEXT_DEBUG_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self {
             parked_tlab: Default::default(),
             safepoint_skip: std::sync::atomic::AtomicU32::new(safepoint_throttle),
+            #[cfg(feature = "debugger-hooks")]
+            debug_id: NEXT_DEBUG_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
     }
 
