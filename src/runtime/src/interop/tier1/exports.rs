@@ -14,15 +14,10 @@ use std::sync::Arc;
 
 use z42_abi::{Z42Error, Z42TypeDescriptor_v1, Z42TypeOpaque, Z42TypeRef};
 
-use super::error;
+use super::error::{self, TYPE_REGISTRATION_FAILURE};
 use super::registry::RegisteredType;
 
-/// Categorical error codes mirrored into the last-error slot for embedder
-/// consumption via `z42_last_error()`.  retire-z-codes: named
-/// `Z####` constants retired, but the numeric values stay for ABI compat
-/// — embedder hosts may still pattern-match on them.
-const TYPE_REGISTRATION_FAILURE: u32 = 905;
-const ABI_VERSION_MISMATCH:      u32 = 906;
+const ABI_VERSION_MISMATCH: u32 = 906;
 
 pub use crate::exec::active_vm::VmGuard;
 pub(crate) use crate::exec::active_vm::current_vm;
@@ -137,28 +132,7 @@ pub extern "C" fn z42_last_error() -> Z42Error {
     error::last()
 }
 
-// ── z42_set_panic_message (used by z42-rs shim panic recovery) ──────────
-
-/// Store a shim panic message in the VM's per-thread last-error slot.
-/// Both the C entry below and the `z42-abi` panic hook installed at boot
-/// ([`install_panic_hook`]) land here; see `z42-rs`'s `native_helpers` for
-/// why the Rust side reaches this through a hook pointer instead of the
-/// link-time symbol.
-fn forward_panic_message(msg: &str) {
-    error::set(TYPE_REGISTRATION_FAILURE, format!("native shim panic: {msg}"));
-}
-
-/// Install the `z42-abi` panic hook pointing at [`forward_panic_message`].
-/// Idempotent (first install wins). Called from native registry init and
-/// host initialization so any image that runs native shims also owns the
-/// forwarding path.
-pub(crate) fn install_panic_hook() {
-    z42_abi::panic_hook::install_panic_hook(forward_panic_message);
-}
-
-/// Forward a panic message from a Rust `extern "C"` shim into the VM's
-/// thread-local last-error slot. Called from the `catch_unwind` recovery
-/// branch emitted by `#[z42::methods]`.
+/// Copy a native shim's panic message to the calling thread's ABI error slot.
 ///
 /// # Safety
 /// `msg` must be either NULL or a NUL-terminated string valid for the
@@ -173,5 +147,5 @@ pub extern "C" fn z42_set_panic_message(msg: *const c_char) {
     let owned = unsafe { CStr::from_ptr(msg) }
         .to_string_lossy()
         .into_owned();
-    forward_panic_message(&owned);
+    error::record_native_panic(&owned);
 }
