@@ -30,7 +30,7 @@ use crate::exec::{Engine, JitConfig, TierApi, TierBackend};
 pub use crate::diagnostics::sampling::{HeapSnapshotWriter, ProfilerBackend, SampleBackend};
 pub use crate::gc::walk::PausedHeap;
 #[cfg(feature = "debugger-hooks")]
-pub use crate::exec::engine::{DebuggerBackend, DebuggerController, DebuggerStop};
+pub use crate::exec::engine::{DebugThread, DebuggerBackend, DebuggerController, DebuggerStop, StepMode};
 #[cfg(feature = "debugger-hooks")]
 pub use super::api::prepare_debugger;
 
@@ -58,19 +58,25 @@ pub fn debugger_backend(ctx: &VmContext) -> Option<&dyn DebuggerBackend> {
 }
 
 #[cfg(feature = "debugger-hooks")]
+pub fn debugger_thread(ctx: &VmContext) -> DebugThread {
+    DebugThread { id: std::thread::current().id(), depth: ctx.exec().frame_stack_depth() }
+}
+
+#[cfg(feature = "debugger-hooks")]
 pub fn probe_debugger(
     ctx: &VmContext,
     backend: &dyn DebuggerBackend,
+    thread: DebugThread,
     function: &crate::metadata::Function,
     block: u32,
     instruction: u32,
 ) {
-    if backend.should_stop(function.line_table(), block, instruction) {
+    if backend.should_stop(thread, function.line_table(), block, instruction) {
         ctx.exec()
             .set_top_frame_pc(function.linear_offset(block, instruction));
         let stack = ctx.exec().snapshot_call_stack();
         let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);
-        backend.stopped(stack);
+        backend.stopped(thread, stack);
     }
 }
 
@@ -314,4 +320,9 @@ impl DebugStop {
 
     /// Release the stopped mutator. Dropping this handle has the same effect.
     pub fn resume(self) {}
+
+    /// Resume this thread and stop at the next source position selected by the mode.
+    pub fn step(mut self, mode: StepMode) {
+        self.stop.arm_step(mode);
+    }
 }

@@ -4,13 +4,13 @@
 use std::time::Duration;
 use z42::components::abi::{register_static_component, DEBUGGER_COMPONENT, INTERP_COMPONENT};
 use z42::components::bridge::{debugger_backend, prepare_debugger, VmContext};
-use z42::host::{LoadOptions, LoadedProgram};
+use z42::host::{LoadOptions, LoadedProgram, StepMode};
 use z42::metadata::{Function, Module};
 use z42::object::Value;
 use z42::threads::safepoint::request_gc_pause;
 use z42_zpkg::debug::LineEntry;
 use z42_zpkg::ir::FunctionCold;
-use z42_zpkg::{BasicBlock, ExecMode, Instruction, Terminator};
+use z42_zpkg::{BasicBlock, CallInsn, ExecMode, Instruction, Terminator};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -82,7 +82,7 @@ fn dropping_session_resumes_all_workers_and_disarms_later_breakpoints() {
     // The backend is statically linked and installed before spawning the workers.
     register_debugger();
     let session = unsafe { prepare_debugger(&owner) }.unwrap();
-    session.set_breakpoints("demo.z42".into(), [10, 11]);
+    session.set_breakpoints("demo.z42".into(), [10]);
     std::thread::scope(|scope| {
         let session = session;
         let workers: Vec<_> = (0..2)
@@ -99,7 +99,7 @@ fn dropping_session_resumes_all_workers_and_disarms_later_breakpoints() {
         let second = session.wait_for_stop(TIMEOUT).unwrap();
         assert_eq!(first.stack()[0].line, 10);
         assert_eq!(second.stack()[0].line, 10);
-        first.resume();
+        first.step(StepMode::Into);
         let next = session.wait_for_stop(TIMEOUT).unwrap();
         assert_eq!(next.stack()[0].line, 11);
         drop(session);
@@ -110,6 +110,100 @@ fn dropping_session_resumes_all_workers_and_disarms_later_breakpoints() {
         // The caller can retain snapshots after the session disconnects.
         assert_eq!(second.stack()[0].line, 10);
         assert_eq!(next.stack()[0].line, 11);
+    });
+}
+
+#[test]
+fn steps_into_out_of_and_over_calls() {
+    let call = || {
+        Instruction::Call(Box::new(CallInsn {
+            dst: 0,
+            func: "Demo.Callee".into(),
+            args: Box::new([]),
+            method_type_args: Box::new([]),
+        }))
+    };
+    let module = module(vec![
+        function(
+            "Demo.Main",
+            vec![
+                call(),
+                Instruction::ConstI64 { dst: 0, val: 0 },
+                call(),
+                call(),
+            ],
+            &[(0, 10), (2, 11), (3, 12), (4, 13)],
+        ),
+        function(
+            "Demo.Callee",
+            vec![Instruction::ConstI64 { dst: 0, val: 42 }],
+            &[(0, 20), (1, 21)],
+        ),
+    ]);
+    register_debugger();
+    let owner = VmContext::with_module(module);
+    let core = owner.core_arc();
+    let session = unsafe { prepare_debugger(&owner) }.unwrap();
+    session.set_breakpoints("demo.z42".into(), [10]);
+    let (done, results) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let session = session;
+        let worker = scope.spawn(move || {
+            let vm = VmContext::new_with_core(core);
+            let module = vm.module().unwrap();
+            let result = z42_interp::run_returning(&vm, module, &module.functions[0], &[]).unwrap();
+            done.send(result).unwrap();
+        });
+        for (line, depth, mode) in [
+            (10, 1, StepMode::Into),
+            (20, 2, StepMode::Out),
+            (11, 1, StepMode::Over),
+        ] {
+            let stop = session.wait_for_stop(TIMEOUT).unwrap();
+            assert_eq!(stop.stack().len(), depth);
+            assert_eq!(stop.stack()[depth - 1].line, line);
+            stop.step(mode);
+        }
+        let stop = session.wait_for_stop(TIMEOUT).unwrap();
+        assert_eq!(stop.stack()[0].line, 12);
+        session.set_breakpoints("demo.z42".into(), [20]);
+        stop.step(StepMode::Over);
+        let stop = session.wait_for_stop(TIMEOUT).unwrap();
+        assert_eq!(stop.stack()[1].line, 20);
+        session.set_breakpoints("demo.z42".into(), []);
+        stop.resume();
+        assert_eq!(results.recv_timeout(TIMEOUT).unwrap(), Some(Value::I64(42)));
+        worker.join().unwrap();
+    });
+}
+
+#[test]
+fn finished_execution_clears_the_step_before_the_next_invocation() {
+    register_debugger();
+    let owner = VmContext::new();
+    let core = owner.core_arc();
+    let session = unsafe { prepare_debugger(&owner) }.unwrap();
+    session.set_breakpoints("demo.z42".into(), [11]);
+    let (done, results) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let session = session;
+        let worker = scope.spawn(move || {
+            let vm = VmContext::new_with_core(core);
+            let module = demo_module();
+            for _ in 0..2 {
+                let result =
+                    z42_interp::run_returning(&vm, &module, &module.functions[0], &[]).unwrap();
+                done.send(result).unwrap();
+            }
+        });
+        let stop = session.wait_for_stop(TIMEOUT).unwrap();
+        assert_eq!(stop.stack()[0].line, 11);
+        session.set_breakpoints("demo.z42".into(), []);
+        stop.step(StepMode::Into);
+        for _ in 0..2 {
+            assert_eq!(results.recv_timeout(TIMEOUT).unwrap(), Some(Value::I64(42)));
+        }
+        worker.join().unwrap();
     });
 }
 
@@ -130,14 +224,22 @@ fn register_debugger() {
 }
 
 fn demo_module() -> Module {
-    let function = Function::new(z42_zpkg::ir::Function {
-        name: "Demo.Main".into(),
+    module(vec![function(
+        "Demo.Main",
+        vec![Instruction::ConstI64 { dst: 0, val: 42 }],
+        &[(0, 10), (1, 11)],
+    )])
+}
+
+fn function(name: &str, instructions: Vec<Instruction>, lines: &[(u32, u32)]) -> Function {
+    Function::new(z42_zpkg::ir::Function {
+        name: name.into(),
         param_count: 0,
         ret_type: "i64".into(),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
             label: "entry".into(),
-            instructions: vec![Instruction::ConstI64 { dst: 0, val: 42 }],
+            instructions,
             terminator: Terminator::Ret { reg: Some(0) },
         }],
         is_static: true,
@@ -147,12 +249,11 @@ fn demo_module() -> Module {
         params_from: 0xff,
         max_reg: 1,
         cold: Some(Box::new(FunctionCold {
-            line_table: [10, 11]
-                .into_iter()
-                .enumerate()
-                .map(|(instr, line)| LineEntry {
+            line_table: lines
+                .iter()
+                .map(|&(instr, line)| LineEntry {
                     block: 0,
-                    instr: instr as u32,
+                    instr,
                     line,
                     file: Some("demo.z42".into()),
                     column: 1,
@@ -164,15 +265,23 @@ fn demo_module() -> Module {
         block_index: Default::default(),
         branch_targets: Vec::new(),
         frame_meta: None,
-    });
+    })
+}
+
+fn module(functions: Vec<Function>) -> Module {
+    let func_index = functions
+        .iter()
+        .enumerate()
+        .map(|(index, function)| (function.name.clone(), index))
+        .collect();
     Module::new(
         z42_zpkg::image::ModuleData {
             name: "Demo".into(),
             string_pool: Vec::new(),
             classes: Vec::new(),
-            func_index: Default::default(),
+            func_index,
         },
-        vec![function],
+        functions,
         Default::default(),
     )
 }
