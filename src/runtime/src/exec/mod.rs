@@ -99,7 +99,7 @@ pub mod active_vm;
 /// re-exported at the exec root (frames / stack allocation policy / arguments /
 /// outcome / forwarding / builtin ABI and dispatch). The frame stack, register
 /// pool, arenas and activation guards are private to execution.
-pub(crate) mod call;
+mod call;
 pub(crate) use call::{invoke_entry, EntryError};
 pub use call::{
     args, builtin_abi, builtins, forward, frames, indirect_return,

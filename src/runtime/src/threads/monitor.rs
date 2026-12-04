@@ -2,7 +2,7 @@
 //! exceptions around its ownership transitions.
 use std::{sync::Arc, thread::ThreadId, time::Duration};
 use crate::object::Monitor;
-use crate::{vm::VmContext, exec::call::builtin_abi::{Blocking, BuiltinError, IntoRet}};
+use crate::{vm::VmContext, exec::builtin_abi::{Blocking, BuiltinError, IntoRet}};
 /// `enter` 慢路径 park 之前的自旋轮数：前 `SPIN_BUSY_ROUNDS` 轮忙等，其余轮 `yield_now`。
 const SPIN_ROUNDS: u32 = 40;
 const SPIN_BUSY_ROUNDS: u32 = 32;

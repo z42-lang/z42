@@ -66,7 +66,7 @@ fn member_name_of(v: &Value) -> Option<String> {
 
 #[z42_macros::builtins]
 pub mod typed {
-    use crate::{vm::VmContext, exec::call::builtin_abi::BuiltinError, object::Value};
+    use crate::{vm::VmContext, exec::builtin_abi::BuiltinError, object::Value};
     // The script declaration remains a core ModuleLoader operation.
     #[builtin(name = "__repl_member_names", reenters)]
     pub fn member_names(ctx: &VmContext, fqn: &str) -> Result<Value, BuiltinError> {

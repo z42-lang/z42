@@ -26,7 +26,7 @@
 //!
 
 use crate::exec::builtin_abi::BuiltinError;
-use crate::exec::{self, call::args::CallArgs};
+use crate::exec::{self, args::CallArgs};
 use crate::exec::outcome::ExecOutcome;
 use crate::metadata::{reflection::MemberKey, Function, Module};
 use crate::object::{

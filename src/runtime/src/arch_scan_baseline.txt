@@ -74,7 +74,6 @@ cell loader z42-zpkg 18
 cell metadata gc 3
 cell metadata object 20
 cell metadata z42-zpkg 16
-cell object corelib 1
 cell object gc 15
 cell object metadata 1
 cell object z42-zpkg 8
