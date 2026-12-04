@@ -265,10 +265,7 @@ string _stripStringLiterals(string ln) {
 /// 单元」报出的是「0 passed, 0 failed」的**绿色**，与「这个包真的没有测试」不可区分。这正是 #571
 /// 要根除的「没跑 == 全过」；真实事故是 z42.package / z42c.core / z42c.syntax 静默数月。
 ///
-/// 两条豁免，都不是硬编码名单：
-///   ① **子目录自带 `*.z42.toml` ⇒ 它是独立工程**，不是本包的孤儿源。这不是新规则 —— 编译器
-///      测试单元的发现条件就是它（`scripts/src/build/compiler.z42`：无 toml 即 skip）。z42c.semantics/tests
-///      的 19 个、z42c.pipeline/tests 的 4 个全走这条。
+///   ① 子目录自带工程清单时，其源码由子工程认领。
 ///   ② **`auto = false` ⇒ 本包显式声明「这里没有约定单元」**。欠债记在**债主自己的清单**里
 ///      （可见、可 grep），而不是工具里一张硬编码名单。豁免**不等于消音**：调用方仍会响亮打印
 ///      一行 ⚠（形态同 `check lines` 的棘轮基线）。
@@ -296,12 +293,13 @@ string _dtOrphanSourceDir(ProjectManifest m, string kind, string sourceDir) {
 }
 
 // 段根下的一个条目是不是「有 .z42 源却没人认领」的子目录：是目录、不叫 `fixtures`（豁免 ③）、
-// 不自带 `*.z42.toml`（豁免 ①）、递归下去有 `.z42`。孤儿守卫与欠债计数共用这一个判据。
+// 不自带工程清单（豁免 ①）、递归下去有 `.z42`。孤儿守卫与欠债计数共用这一个判据。
 bool _dtIsUnclaimedSubdir(string entry) {
-    return Directory.Exists(entry)
-        && Path.GetFileName(entry) != "fixtures"
-        && Path.Glob(entry, "*.z42.toml").Length == 0
-        && Path.GlobRecursive(entry, "*.z42").Length > 0;
+    if (!Directory.Exists(entry) || Path.GetFileName(entry) == "fixtures") { return false; }
+    int kind = ManifestLocator.FindIn(entry).Kind;
+    // 多份具名清单也足以确认归属，父工程无须选择其中一份。
+    if (kind == ManifestLocateKind.Project || kind == ManifestLocateKind.Ambiguous) { return false; }
+    return Path.GlobRecursive(entry, "*.z42").Length > 0;
 }
 
 // `auto = false` 豁免掉的欠债**规模**：段根下有几处「有 .z42 源却没有任何目标认领」。

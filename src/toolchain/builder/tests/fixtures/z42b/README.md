@@ -21,6 +21,7 @@
 | `empty-glob`、`manifest-sections`、`orphan-source` | 编译失败的收尾、配置继承和未发现测试的错误 |
 | `no-tests`、`dev-target-internal` | 无测试正常退出；只列目标、不编译执行 |
 | `auto-entry` | 自动发现静态 Main、保留退出码、报告入口歧义和混合反射用例 |
+| `nested-project` | 父工程检查测试和基准时识别子工程清单；子工程可以单独运行 |
 | `parent-path-deps` | 从零构建父包的传递路径依赖，验证反射测试和独立进程基准 |
 | `nested-prebuilt` | 验证可执行工程、反射测试和独立进程基准能加载预编译包及其传递依赖 |
 | `build-hooks`、`hook-*` | hook 输入、源集编译加载、依赖携带与插件构建失败 |
