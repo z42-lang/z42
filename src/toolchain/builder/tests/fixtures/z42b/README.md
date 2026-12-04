@@ -24,10 +24,11 @@
 | `discovery-exclude` | 目录目标保留辅助源码并排除指定文件，全排除时正常退出，有剩余未认领源码时报错 |
 | `nested-project` | 父工程检查测试和基准时识别子工程清单；子工程可以单独运行 |
 | `parent-path-deps` | 从零构建父包的传递路径依赖，验证反射测试和独立进程基准 |
-| `dev-target-path-deps` | 从零构建测试和基准的路径依赖，验证传递依赖和目标级覆盖 |
+| `dev-target-path-deps` | 从零构建测试和基准的路径依赖，批量运行使用同名依赖的反射目标 |
 | `nested-prebuilt` | 验证可执行工程、反射测试和独立进程基准能加载预编译包及其传递依赖 |
 | `build-hooks`、`hook-*` | hook 输入、源集编译加载、依赖携带与插件构建失败 |
 | `workspace-default` | 默认成员、依赖顺序与 `--workspace` 全成员构建 |
+| `workspace-reflective-targets` | 工作区多个成员的测试可以包含相同全名的类型 |
 | `workspace-parallel` | 完整菱形图、共享叶子一次、预算、串并行字节一致、失败阻断与环图拒绝 |
 
 ## 如何测试验证

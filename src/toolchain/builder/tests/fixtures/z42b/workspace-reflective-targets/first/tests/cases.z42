@@ -1,0 +1,8 @@
+namespace SharedTests;
+
+using Std.Harness;
+
+class Cases {
+    [Test]
+    public static void runs_first() { Assert.Equal(1, 1); }
+}
