@@ -1,6 +1,7 @@
 'use strict';
 
 const vscode = require('vscode');
+const path = require('path');
 const { connect } = require('./connection');
 
 let server;
@@ -87,7 +88,10 @@ async function start(context) {
         if (!active || token.isCancellationRequested) return [];
         const snapshot = revision;
         for (const entry of open.values()) flush(entry);
+        const manifest = vscode.workspace.getConfiguration('z42', document.uri).get('projectManifest');
+        const folder = vscode.workspace.getWorkspaceFolder(document.uri);
         const hits = await server.request(method, {
+            ...(manifest ? { z42Manifest: path.resolve(folder ? folder.uri.fsPath : path.dirname(document.uri.fsPath), manifest) } : {}),
             textDocument: { uri: document.uri.toString() },
             position: { line: position.line, character: position.character }, ...extra
         }, 60000);

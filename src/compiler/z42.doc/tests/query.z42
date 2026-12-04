@@ -80,7 +80,7 @@ void test_query_on_temp_tree_with_cache() {
     string root = Directory.CreateTempDir("z42doc");
     Directory.Create(Path.Join(root, "lib/src"));
     Directory.Create(Path.Join(root, "lib/tests"));
-    File.WriteAllText(Path.Join(root, "lib/mylib.z42.toml"), "[project]\nname = \"mylib\"\n");
+    File.WriteAllText(Path.Join(root, "lib/variant.z42.toml"), "[project]\nname = \"mylib\"\n");
     File.WriteAllText(Path.Join(root, "lib/src/A.z42"), "namespace L;\n/// 甲。\npublic class A { public void M() { } }\n");
     File.WriteAllText(Path.Join(root, "lib/tests/t.z42"), "namespace T;\npublic class Hidden { }\n");
     File.WriteAllText(Path.Join(root, "loose.z42"), "namespace Loose;\npublic class B { }\n");

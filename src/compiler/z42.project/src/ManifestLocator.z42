@@ -1,16 +1,13 @@
 // 清单定位 —— 「用户说的是哪个工程」的唯一答案（launcher / z42b / z42c 共用）。
 //
 // 命令不带工程路径时（`z42 build` / `z42 run` / `z42 test` …），从起点目录逐级向上找，
-// 每一层按顺序判定：
-//   1. `z42.toml`                → 工程清单
-//   2. 恰好一个 `*.z42.toml`      → 工程清单；多于一个 → 歧义（列出候选，由用户指定）
-//   3. `z42.workspace.toml`       → 工作区清单
-// 最近者优先；到文件系统根仍没有 → NotFound。
+// 最近一层的所有候选同级；唯一时按顶层表判断种类，多份时由调用者选择。
 //
 // 种类用 int 常量而非 enum：z42c 消费本库，而 z42c 源码约定不使用 enum（compiler-z42c.md）。
 namespace Z42.Project;
 
 using Std.IO;
+using Std.Collections;
 
 public static class ManifestLocateKind {
     public static int NotFound  = 0;
@@ -37,6 +34,14 @@ public sealed class ManifestLocation {
 
 public static class ManifestLocator {
 
+    /// 命令行省略目标时向上查找；显式目录只查这一层，显式文件按原路径使用。
+    public static ManifestLocation FromArgument(string target) {
+        if (target.Length == 0) { return ManifestLocator.FindUp("."); }
+        if (Directory.Exists(target)) { return ManifestLocator.FindIn(target); }
+        if (!File.Exists(target)) { return ManifestLocator._notFound(); }
+        return new ManifestLocation(ManifestLoader.KindOf(target), target, new string[0]);
+    }
+
     /// 从 `startDir` 逐级向上查找（规则见文件头）。
     /// `startDir` 为相对路径（通常就是 "."）时，返回的路径也相对它表达（"./z42.toml"、"../z42.toml"），
     /// 于是编译诊断里的源文件路径是用户熟悉的 `./src/Main.z42`，而不是一长串绝对路径。
@@ -61,41 +66,57 @@ public static class ManifestLocator {
 
     /// 只看 `dir` 这一层（不向上）。`z42 run <dir>` 这类显式给出目录的命令用它。
     public static ManifestLocation FindIn(string dir) {
-        if (!Directory.Exists(dir)) { return ManifestLocator._notFound(); }
-        string bare = Path.Join(dir, "z42.toml");
-        if (File.Exists(bare)) {
-            return new ManifestLocation(ManifestLocateKind.Project, bare, new string[0]);
+        string[] paths = ManifestLocator.CandidatesIn(dir);
+        if (paths.Length == 0) { return ManifestLocator._notFound(); }
+        if (paths.Length > 1) { return new ManifestLocation(ManifestLocateKind.Ambiguous, "", paths); }
+        return new ManifestLocation(ManifestLoader.KindOf(paths[0]), paths[0], new string[0]);
+    }
+
+    /// 可自动发现的清单文件名。显式文件路径无需遵循发现命名。
+    public static bool IsManifestName(string name) {
+        return name == "z42.toml" || name.EndsWith(".z42.toml") || name == "z42.workspace.toml";
+    }
+
+    /// 按文件名字典序返回目录内的清单路径，不读取候选内容。
+    public static string[] CandidatesIn(string dir) {
+        var paths = new List<string>();
+        if (Directory.Exists(dir)) {
+            foreach (string path in Path.Glob(dir, "*.toml")) {
+                string name = Path.GetFileName(path);
+                if (!ManifestLocator.IsManifestName(name)) { continue; }
+                string full = Path.Join(dir, name);
+                if (File.Exists(full) && !Directory.Exists(full)) { paths.Add(full); }
+            }
         }
-        string[] named = Path.Glob(dir, "*.z42.toml");   // 已按字典序排好
-        int ni = 0;
-        while (ni < named.Length) { named[ni] = Path.Join(dir, Path.GetFileName(named[ni])); ni = ni + 1; }
-        if (named.Length == 1) {
-            return new ManifestLocation(ManifestLocateKind.Project, named[0], new string[0]);
+        return paths.ToArray();
+    }
+
+    /// 显式目标不存在、目录缺少清单或同层出现多份时的命令行诊断。
+    public static string ArgumentError(ManifestLocation loc, string target) {
+        if (target.Length > 0 && loc.Kind == ManifestLocateKind.NotFound && !Directory.Exists(target)) {
+            return "error: target not found: " + target;
         }
-        if (named.Length > 1) {
-            return new ManifestLocation(ManifestLocateKind.Ambiguous, "", named);
-        }
-        string ws = Path.Join(dir, "z42.workspace.toml");
-        if (File.Exists(ws)) {
-            return new ManifestLocation(ManifestLocateKind.Workspace, ws, new string[0]);
-        }
-        return ManifestLocator._notFound();
+        return ManifestLocator.ErrorText(loc, target.Length == 0 ? "." : target, target.Length == 0);
     }
 
     /// 未找到 / 歧义时给用户看的错误文本（多行，不含结尾换行）。各工具共用，措辞一致。
     /// `startDir` 为 "." 时说「当前目录」。
     public static string ErrorText(ManifestLocation loc, string startDir) {
+        return ManifestLocator.ErrorText(loc, startDir, true);
+    }
+
+    public static string ErrorText(ManifestLocation loc, string startDir, bool searchedParents) {
         if (loc.Kind == ManifestLocateKind.Ambiguous) {
             string s = "error: multiple manifests found; specify one:";
             int i = 0;
             while (i < loc.Candidates.Length) {
-                s = s + "\n  " + Path.GetFileName(loc.Candidates[i]);
+                s = s + "\n  " + loc.Candidates[i];
                 i = i + 1;
             }
             return s;
         }
         string place = startDir == "." ? "the current directory" : "`" + startDir + "`";
-        return "error: could not find z42.toml in " + place + " or any parent directory\n"
+        return "error: could not find z42.toml in " + place + (searchedParents ? " or any parent directory" : "") + "\n"
              + "  (create a project with: z42 new <name>)";
     }
 

@@ -28,3 +28,7 @@ void Main() {
     Console.WriteLine("Hello, World!");
 }
 # ANCHOR_END: files
+$ cd ..
+# ANCHOR: build-dir
+$ z42 build --quiet greeter
+# ANCHOR_END: build-dir

@@ -46,13 +46,19 @@
 
 ### 工程定位
 
-命令不带工程路径时，从当前目录逐级向上找，每一层**按顺序**判定：
+省略目标时，工具从当前目录向上找到最近的含清单目录。显式给目录时只查该目录，给文件时直接读取该文件。`z42.toml`、`*.z42.toml` 和已有的 `z42.workspace.toml` 都是同级候选。
 
-1. `z42.toml` → 工程清单；
-2. 恰好一个 `*.z42.toml` → 工程清单；**多于一个**报歧义并列出候选，由用户指定；
-3. `z42.workspace.toml` → 工作区清单。
+只有一份时，顶层 `[project]` 表示工程，`[workspace]` 表示工作区，两者必须恰有一个。出现多份时，工具按文件名顺序列出路径，并以状态码 2 退出。复制想用的路径重跑即可，脚本也可以从一开始就传路径。
 
-最近者优先；到文件系统根仍无：
+```console
+$ z42 build demo
+error: multiple manifests found; specify one:
+  demo/app.z42.toml
+  demo/z42.toml
+$ z42 build demo/app.z42.toml
+```
+
+查到文件系统根仍无清单时会得到提示：
 
 ```console
 $ z42 build
@@ -60,14 +66,9 @@ error: could not find z42.toml in the current directory or any parent directory
   (create a project with: z42 new <name>)
 ```
 
-**显式给出目录时只看该目录、不向上。** 起点是相对路径时，报出的清单路径也相对表达
-（`./z42.toml`、`../z42.toml`），于是编译诊断里是 `./src/Main.z42` 而不是一长串绝对路径。
-
-规则只有一处实现（`ManifestLocator`），launcher / z42b / z42c 共用。
-
 ### 工作区
 
-定位到（或显式给出）工作区清单 `z42.workspace.toml` 时，按命令分两类。
+定位到含 `[workspace]` 的清单后，按命令选择成员。
 
 **`build` / `test` / `bench` / `clean`：逐成员执行。** 成员集合是 `default_members`
 （没写或写成 `[]` = 全部成员）；加 `--workspace` 改为全部成员，在成员目录里加也成立
@@ -214,10 +215,9 @@ include = ["src/**/*.z42"]
 
 `z42 test` 默认发现 `tests/*.z42`，`z42 bench` 默认发现 `benches/*.z42`。可分别用 `[tests].auto = false` 和 `[benches].auto = false` 关闭。 [工程清单](z42-toml.md#约定自动发现)
 
-## `z42 build [<manifest>] [options]`
+## `z42 build [<目标>] [options]`
 
-编译工程（增量：只重编改动过的文件），产物写入 dist 目录。单工程原样转发给 z42c，帮助里的
-用法行也写作 `z42c build`。
+目标可以是工程目录或清单文件。例如在父目录运行 `z42 build greeter`，会按[工程定位](#工程定位)规则在 `greeter/` 中查找清单，再增量编译。目录中有多份清单时，可以直接指定 `z42 build greeter/app.z42.toml`。单工程的帮助用法行写作 `z42c build`。
 
 目标是工作区（定位到工作区清单、给出工作区目录或清单，或带 `--workspace`）时改由 z42b
 逐成员构建，规则见[工作区](#工作区)；工作区的并行构建选项见同一节。

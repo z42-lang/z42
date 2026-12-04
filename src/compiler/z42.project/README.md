@@ -40,7 +40,7 @@ schema 以 [z42-toml.md](../../../docs/reference/src/toolchain/z42-toml.md) 为�
 |------|------|
 | `src/ManifestLoader.z42` | TOML → 模型 加载器；解析全段含 `[profile.*]`/`[[exe]]`/`[platform.*]`/`[optimize]`/`[plugins]`（旧名 `[analyzers]`）/`[lints]`/`[native.*]`/`[tests]`·`[benches]`·`[examples]`/`[[test]]`·`[[bench]]`·`[[example]]` |
 | `src/ManifestKeys.z42` | 各段合法键表（清单契约的唯一真相源）+ `KeyAudit` 审计；loader 构造后调用，结果挂到 `UnknownKeys` |
-| `src/ManifestLocator.z42` | 清单定位：`FindUp`（从目录向上找 `z42.toml` → 唯一 `*.z42.toml` → `z42.workspace.toml`）/ `FindIn`（只看一层）/ `ErrorText`；launcher / z42b / z42c 共用 |
+| `src/ManifestLocator.z42` | 清单定位：`FindUp`（向上找最近的含清单目录，唯一候选按顶层表分类，多份列出路径）/ `FindIn`（只看一层）/ `ErrorText`；launcher / z42b / z42c 共用 |
 | `src/SourceDiscovery.z42` | `[sources].include` glob → 绝对路径列表（递归/单层，排除 dist/.cache，去重 + Ordinal 排序；`exclude` 走 `PathGlob`）|
 | `src/PathGlob.z42` | 按路径段的 glob 匹配（`**` 跨段、`*`/`?` 段内），`[sources].exclude` 与 `[workspace] members/exclude` 共用 |
 | `src/PathTemplate.z42` | 路径模板展开（`${project_name}`/`${profile}`/`${output_dir}` 等）+ `TemplateContext` |

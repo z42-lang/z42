@@ -2,6 +2,12 @@ desc = "Executable, test and bench targets can run with their private prebuilt d
 
 [[step]]
 args = ["bench", "targets", "--list"]
+exit = 2
+stderr_contains = ["multiple manifests found", "shared.z42.toml", "z42.toml"]
+absent = ["targets/artifacts"]
+
+[[step]]
+args = ["bench", "targets/z42.toml", "--list"]
 exit = 0
 stdout_equals = "check"
 absent = ["targets/artifacts", "app/dist"]
@@ -28,13 +34,13 @@ exit = 0
 stdout_equals = "42"
 
 [[step]]
-args = ["test", "targets", "--name", "answer"]
+args = ["test", "targets/z42.toml", "--name", "answer"]
 exit = 0
 stdout_contains = ["PASS test_prebuilt_dependency", "1 passed, 0 failed"]
 same_bytes = [["app/dist/bd.mid.zpkg", "targets/artifacts/test-targets/answer/dist/bd.mid.zpkg"], ["app/dist/bd.leaf.zpkg", "targets/artifacts/test-targets/answer/dist/bd.leaf.zpkg"]]
 
 [[step]]
-args = ["bench", "targets", "--name", "check", "--release"]
+args = ["bench", "targets/z42.toml", "--name", "check", "--release"]
 env = { Z42_PORTABLE_VM = "{vm}" }
 exit = 0
 stdout_contains = ["prebuilt value = 42", "check (Main, exit 0)"]

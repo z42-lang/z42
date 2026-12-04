@@ -266,8 +266,7 @@ int _dtUnclaimedSourceDirs(string sourceDir, string rootRel, TargetSection secti
     foreach (var entry in Path.Glob(root, "*")) {
         string name = Path.GetFileName(entry);
         if (!Directory.Exists(entry) || name == "fixtures") { continue; }
-        int kind = ManifestLocator.FindIn(entry).Kind;
-        if (kind == ManifestLocateKind.Project || kind == ManifestLocateKind.Ambiguous) { continue; }
+        if (ManifestLocator.CandidatesIn(entry).Length > 0) { continue; }
         if (_dtHasSources(sourceDir, rootRel + "/" + name + "/**/*.z42", section)) { count++; }
     }
     return count;

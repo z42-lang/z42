@@ -13,6 +13,8 @@
 | `symbolicate` | 离线还原剥离档崩溃栈（`at <fn> +0x<off>` + `.zsym` → `file:line:col`）|
 | `install` | 把 SDK 自带的编辑器集成装进用户编辑器（`z42d install vscode`）|
 
+当源码目录有多份清单时，`z42d query definition|references` 可用 `--manifest <工程清单>` 指定源码范围。LSP 同一请求可传 `params.z42Manifest`，VS Code 通过资源设置 `z42.projectManifest` 提供该路径。
+
 待办：`fmt`（源码格式化）、`dbg`（调试器 / DAP）、`prof`（性能剖析）、`lint`（静态检查）四个子命令已登记命令面，
 运行时只打印 "planned" 并返回 1。
 

@@ -7,6 +7,7 @@
 namespace Z42.Project;
 
 using Std.IO;
+using Std.Toml;
 
 public static class WorkspaceMemberDeps {
 
@@ -67,7 +68,9 @@ public static class WorkspaceMemberDeps {
     public static string[] EnclosingMemberNames(string sourceDir) {
         string dir = sourceDir;
         while (dir.Length > 0) {
-            string wsToml = WorkspaceLayout.FindWorkspaceFor(dir);
+            string wsToml;
+            try { wsToml = WorkspaceLayout.FindWorkspaceFor(dir); }
+            catch (TomlException e) { return new string[0]; }
             if (wsToml.Length > 0) {
                 if (wsToml != WorkspaceMemberDeps._memoWsToml) {
                     WorkspaceMemberDeps._memoNames  = WorkspaceMemberDeps._discoverNames(wsToml);

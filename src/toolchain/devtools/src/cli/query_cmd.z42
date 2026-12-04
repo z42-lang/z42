@@ -15,6 +15,7 @@ internal static class QueryCommand {
         foreach (string name in new string[]{"definition", "references"}) {
             var command = new ArgParser("z42d query " + name, "locate a static or instance method in the current source project");
             command.AddPositional("path", "source file");
+            command.AddOption("manifest", "", "project manifest to use for this source file", "");
             command.AddRequiredOption("line", "", "zero-based line");
             command.AddRequiredOption("character", "", "zero-based UTF-16 column");
             command.AddFlag("stdin", "", "replace the queried file's text with stdin");
@@ -61,7 +62,8 @@ internal static class QueryCommand {
             if (args.GetFlag("stdin")) { overlays.Set(path, QueryCommand.ReadStdin()); }
             else if (!File.Exists(path)) { throw new Exception("source file not found: " + path); }
             bool refs = name == "references";
-            var hits = new MethodNavigation().Query(path, line, column, refs, refs && args.GetFlag("include-declaration"), overlays);
+            var hits = new MethodNavigation().Query(path, line, column, refs, refs && args.GetFlag("include-declaration"),
+                                                   overlays, args.GetOption("manifest"));
             Console.WriteLine(JsonValue.Stringify(hits));
             return 0;
         } catch (Exception e) {

@@ -95,7 +95,4 @@ void _checkTestProjectAmbiguity(string dir) {
     try { _toolchainPkgName(dir); }
     catch (Exception e) { rejected = e.Message.Contains("other.z42.toml") && e.Message.Contains("second.z42.toml"); }
     _requireLibDiscovery(rejected, "ambiguous toolchain manifests must name both candidates");
-    // 标准清单优先于多个命名清单，且不从文件名推导工程名。
-    _writeTestProject(dir, "z42.toml", "preferred.project");
-    _requireLibDiscovery(_toolchainPkgName(dir) == "preferred.project", "canonical manifest lost priority");
 }

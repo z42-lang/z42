@@ -7,7 +7,7 @@ internal sealed class LspDocuments {
     private Dictionary<string, long> _versions = new Dictionary<string, long>();
     private Dictionary<string, string> _texts = new Dictionary<string, string>();
 
-    public JsonValue Navigate(string uri, int line, int column, bool references, bool includeDeclaration) {
+    public JsonValue Navigate(string uri, int line, int column, bool references, bool includeDeclaration, string manifest) {
         string path = SourceUri.ToPath(uri);
         if (path.Length == 0) { return JsonValue.OfArray(); }
         var overlays = new Dictionary<string, string>();
@@ -15,7 +15,7 @@ internal sealed class LspDocuments {
             string file = SourceUri.ToPath(key);
             if (file.Length > 0) { overlays.Set(file, this._texts.Get(key)); }
         }
-        return new MethodNavigation().Query(path, line, column, references, includeDeclaration, overlays);
+        return new MethodNavigation().Query(path, line, column, references, includeDeclaration, overlays, manifest);
     }
 
     public void Handle(string method, JsonValue args) {

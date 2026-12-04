@@ -16,6 +16,8 @@ VS Code 扩展提供语法高亮、语言编辑配置、未保存文档的编译
 | 生成 + 安装 | `xtask setup vscode`（`scripts/src/setup/vscode.z42`） |
 | 防漂移检查（GREEN gate） | `xtask check vscode-syntax` |
 
+多份工程清单共存时，在工作区设置中填写 `z42.projectManifest`，例如 `app.z42.toml`。相对路径从当前文档所属的工作区文件夹解析，设置对后续定义和引用查询生效。
+
 ## 安装与打包
 
 SDK 用户运行 `z42d install vscode`。拿到独立扩展包后，也可以在 VS Code 的扩展菜单选择 **Install from VSIX…**，或在终端运行以下命令。

@@ -55,7 +55,7 @@ cache_dir  = "${output_dir}/cache"
 # 依赖包名来自成员的实际导入，源码 path 依赖同时由规划器校验。
 [workspace.build.graph]
 "z42.build" = ["z42.project", "z42c.pipeline"]
-"z42.doc" = ["z42c.syntax", "z42c.core"]
+"z42.doc" = ["z42c.syntax", "z42c.core", "z42.project"]
 "z42.package" = []
 "z42.project" = []
 "z42.scripting" = ["z42c.syntax", "z42c.core", "z42c.pipeline"]

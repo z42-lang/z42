@@ -50,42 +50,25 @@ static class WsSiblings {
 // 逐成员动词（build / test / bench / clean）的入口分流：目标不是 workspace → -1（调用方走单工程）；
 // 是 → 逐成员跑的退出码。`--workspace` 却找不到 workspace → 报错（不静默退回单工程）。
 int _wsDispatch(ParseResult r, string verb) {
-    string ws = _wsTarget(r);
-    if (ws.Length > 0) { return _wsRunVerb(r, verb, ws); }
-    if (r.GetFlag("workspace")) {
-        ConsoleError.WriteLine("z42 " + verb + ": --workspace: no enclosing z42.workspace.toml");
+    string given = r.GetPositional(0);
+    ManifestLocation loc = ManifestLocator.FromArgument(given);
+    if (!loc.IsFound()) {
+        ConsoleError.WriteLine(ManifestLocator.ArgumentError(loc, given));
         return 2;
     }
-    return -1;
-}
-
-// 命令目标是不是 workspace：返回 z42.workspace.toml 路径，不是 → ""（不打印任何东西）。
-//   · 给了目标：workspace 清单文件本身，或「目录里就是 workspace 清单」的目录；
-//   · 没给目标：从当前目录向上找，**最近的**清单是 workspace（在成员目录里仍是单工程）；
-//   · `--workspace`：从目标（缺省当前目录）所在成员向上找它所属的 workspace，在成员目录里也成立。
-string _wsTarget(ParseResult r) {
-    string given = r.GetPositional(0);
-    bool all = r.GetFlag("workspace");
-    if (given.EndsWith("z42.workspace.toml") && File.Exists(given)) { return given; }
-    string memberDir;
-    if (given.Length > 0 && !Directory.Exists(given) && File.Exists(given)) {
-        if (!all) { return ""; }
-        memberDir = Path.GetDirectoryName(given);
-    } else {
-        if (given.Length > 0 && !Directory.Exists(given)) { return ""; }
-        ManifestLocation loc = given.Length > 0 ? ManifestLocator.FindIn(given) : ManifestLocator.FindUp(".");
-        if (loc.Kind == ManifestLocateKind.Workspace) { return loc.ManifestPath; }
-        if (!all || loc.Kind != ManifestLocateKind.Project) { return ""; }
-        memberDir = Path.GetDirectoryName(loc.ManifestPath);
-    }
-    if (memberDir.Length == 0) { memberDir = "."; }
-    return WorkspaceLayout.FindWorkspaceFor(memberDir);
+    if (loc.Kind == ManifestLocateKind.Workspace) { return _wsRunVerb(r, verb, loc.ManifestPath); }
+    if (!r.GetFlag("workspace")) { return -1; }
+    string ws = WorkspaceLayout.FindWorkspaceFor(Path.GetDirectoryName(loc.ManifestPath));
+    if (ws.Length > 0) { return _wsRunVerb(r, verb, ws); }
+    ConsoleError.WriteLine("z42 " + verb + ": --workspace: no workspace for " + loc.ManifestPath);
+    return 2;
 }
 
 // 逐成员跑 `verb`（计划按拓扑序，依赖在前）。计划里「只因被依赖而入」的成员（Selected = false）：
 // build / test / bench 先把它建出来（后续成员按名依赖它），clean 跳过。build 遇到失败即停（后续成员
 // 可能依赖它）；test / bench / clean 跑完全部目标、任一非零即非零。
 int _wsRunVerb(ParseResult r, string verb, string wsToml) {
+    WorkspaceLayout.SelectWorkspace(wsToml);
     // clean 不分 profile（两个都删），没注册 --release；只有 test / bench 注册了 --format。
     string profile = (verb != "clean" && r.GetFlag("release")) ? "release" : "debug";
     WorkspaceLayoutPlan plan;

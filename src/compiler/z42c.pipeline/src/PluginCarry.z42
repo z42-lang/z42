@@ -69,10 +69,10 @@ public static class PluginCarry {
     // （在、能力位非零、名/版本与清单一致——#11 防把坏件钉进发布件）。失败 → null（诊断已打印）。
     static string _fromProject(DepEntry e, string name, string projectDir, bool isRelease) {
         string dir = Path.IsRooted(e.Path) ? e.Path : Path.Join(projectDir, e.Path);
-        ManifestLocation loc = ManifestLocator.FindIn(dir);
+        ManifestLocation loc = ManifestLocator.FromArgument(dir);
         if (loc.Kind != ManifestLocateKind.Project) {
             ConsoleError.WriteLine("z42c build: [plugins.export] `" + name + "` 的 path 指向 " + dir
-                + "，那里没有单个工程清单。");
+                + "，那里没有单个工程清单。" + (loc.Kind == ManifestLocateKind.Ambiguous ? " " + String.Join(", ", loc.Candidates) : ""));
             return null;
         }
         ProjectManifest cpm = ManifestLoader.Load(loc.ManifestPath);
@@ -84,7 +84,7 @@ public static class PluginCarry {
         string version = cpm.Project.Version;
         // internal 条目（宿主授权）跳过 release 前置验产物：它以宿主为 ParentPkg 编译，构造上必须
         // 宿主先建——dist 在宿主构建前不存在。验证负担转移到插件自己的构建（internal 对不上自然编译失败）。
-        if (isRelease && !e.Internal && !PluginCarry._verifyDist(name, dir, cpm, version)) { return null; }
+        if (isRelease && !e.Internal && !PluginCarry._verifyDist(name, Path.GetDirectoryName(loc.ManifestPath), cpm, version)) { return null; }
         return version;
     }
 

@@ -21,6 +21,12 @@
 {{#include ../../../../examples/getting-started/projects/new/new.console:new}}
 ```
 
+在父目录可以直接构建刚创建的工程。`--quiet` 省略构建进度，编译诊断仍会显示。
+
+```console
+{{#include ../../../../examples/getting-started/projects/new/new.console:build-dir}}
+```
+
 > 工程名只能由小写字母、数字、`-`、`_`、`.` 组成，并以字母或数字开头，例如 `greeter`、`my-app`。
 
 > `z42 new` 还能建库工程等其它形态，全部选项见语言参考的
@@ -47,6 +53,8 @@
 
 清单能写的远不止这两段——依赖、构建选项、测试目标、各平台配置都在里面。本章只用到最少的几个字段，
 **完整字段表**见语言参考的 [工程清单 z42.toml](https://z42-lang.github.io/z42/reference/toolchain/z42-toml.html)。
+
+同一目录可以保存多份清单，例如 `z42.toml` 和 `demo.z42.toml`。这时命令会列出候选并退出，指定文件重跑即可，例如 `z42 run demo.z42.toml`。工具读取顶层的 `[project]` 或 `[workspace]` 判断类型。
 
 ## 运行
 

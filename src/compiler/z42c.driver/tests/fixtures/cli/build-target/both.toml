@@ -1,0 +1,4 @@
+[project]
+name = "invalid"
+[workspace]
+members = []

@@ -1,4 +1,4 @@
-// z42c driver —— workspace 构建编排（`_buildWorkspace*` / `_findWorkspaceToml`）。
+// z42c driver —— workspace 构建编排。
 // refactor-split-driver-main（complete-runtime-settings P5 前置）：
 // `Main.z42` 长期 636 行、在 line-limit 棘轮基线上，任何增长都会让 `xtask check lines`
 // 变红。本文件是从它逐行搬出的**纯移动**（无逻辑改动），同包同 namespace，调用方
@@ -14,13 +14,9 @@ using Z42.Pipeline;
 // 兄弟解析扫全成员 dist 列表 + Z42_LIBS（外部 stdlib）。镜像 C# WorkspaceBuildOrchestrator
 // 的 workspaceLibDirs（成员 EffectiveDistDir 透传）。
 // noIncremental：CLI `--no-incremental` 透传到每个成员（此前 workspace 恒全量，现在默认读 cache）。
-int _buildWorkspace(bool isRelease, string outputDir, int cliAdd, int cliRemove, bool noIncremental, int packageJobs, int fileJobs, bool inProcess) {
-    string cwd = Environment.GetCurrentDirectory();
-    string wsToml = _findWorkspaceToml(cwd);
-    if (wsToml == "") {
-        ConsoleError.WriteLine("z42c build --workspace: no z42.workspace.toml from CWD upward (" + cwd + ")");
-        return ExitCode.UsageError;
-    }
+int _buildWorkspace(string wsToml, bool isRelease, string outputDir, int cliAdd, int cliRemove, bool noIncremental, int packageJobs, int fileJobs, bool inProcess) {
+    WorkspaceLayout.SelectWorkspace(wsToml);
+    if (!Path.IsRooted(wsToml)) { wsToml = Path.Normalize(Path.Join(Environment.GetCurrentDirectory(), wsToml)); }
     if (outputDir != "") {
         if (inProcess || packageJobs != 1 || ManifestLoader.LoadWorkspace(wsToml).Graph != null) {
             ConsoleError.WriteLine("z42c build: explicit package graphs require isolated per-member output directories");
@@ -149,17 +145,4 @@ string[] _laterMemberNames(string[] names, int count, int i) {
     int j = i + 1;
     while (j < count) { r[k] = names[j]; k = k + 1; j = j + 1; }
     return r;
-}
-
-// 从 startDir 向上找 z42.workspace.toml；返回路径或 ""（镜像 C# DiscoverWorkspaceRoot）。
-string _findWorkspaceToml(string startDir) {
-    string dir = startDir;
-    while (dir.Length > 0) {
-        string cand = Path.Join(dir, "z42.workspace.toml");
-        if (File.Exists(cand)) { return cand; }
-        string parent = Path.GetDirectoryName(dir);
-        if (parent == dir || parent == "") { break; }
-        dir = parent;
-    }
-    return "";
 }

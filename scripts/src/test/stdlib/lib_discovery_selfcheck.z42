@@ -104,7 +104,6 @@ void _checkCompilerProjectAmbiguity(string dir) {
     string unit = Path.Join(dir, "tests/interface");
     File.WriteAllText(Path.Join(unit, "a.z42.toml"), "");
     File.WriteAllText(Path.Join(unit, "b.z42.toml"), "");
-    _requireLibDiscovery(_isCompilerFormatTests(dir), "canonical compiler test manifest lost priority");
     File.Delete(Path.Join(unit, "z42.toml"));
     bool rejected = false;
     try { _isCompilerFormatTests(dir); }

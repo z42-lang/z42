@@ -33,6 +33,12 @@
     "configuration": {
       "title": "z42",
       "properties": {
+        "z42.projectManifest": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "description": "Project manifest for definition and reference queries. Relative paths start at the workspace folder."
+        },
         "z42.serverPath": {
           "type": "string",
           "default": "z42d",

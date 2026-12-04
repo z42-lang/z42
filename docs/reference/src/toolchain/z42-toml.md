@@ -13,7 +13,7 @@ hello/
     └── formatting.z42
 ```
 
-从工程目录或其子目录运行 `z42 build`，工具会逐层向上查找清单。每一层先选 `z42.toml`，其次选唯一的 `*.z42.toml`，最后查找 `z42.workspace.toml`。同层没有 `z42.toml` 且有多个具名工程清单时，可以直接传入要构建的清单路径。 [工程定位](cli-z42.md#工程定位)
+在父目录运行 `z42 build hello`，工具只在 `hello/` 中查找清单。省略目标时逐层向上，找到最近的含清单目录就停止。只有一份时按顶层表识别工程或工作区，多份时列出候选，重跑时指定路径，例如 `z42 build hello/app.z42.toml`。 [工程定位](cli-z42.md#工程定位)
 
 | 要配置的内容 | 清单位置 |
 |---|---|
@@ -222,7 +222,7 @@ incremental = true     # 启用增量编译，默认 true
 ⇒ 单独构建与 path 依赖代建按成员自己的配置（单工程规则）；`--workspace` 构建始终用 workspace 布局。
 `cache_dir` 模板若不含 `${member_name}` / `${project_name}`，会自动追加成员子目录，避免不同成员缓存碰撞。
 
-「成员」的判定：从清单目录向上找**最近**的 `z42.workspace.toml`，其 `members`（缺省 `["*"]`）命中该目录
+「成员」的判定：从清单目录的父目录向上找最近一层含 `[workspace]` 的清单，其 `members`（缺省 `["*"]`）命中该目录
 相对 workspace 根的路径、且 `exclude` 不命中。最近的那个 workspace 不收它 ⇒ 按单工程处理（不越级）。
 
 `z42 build` 把编译产物写入 `dist_dir`。要生成可部署的桌面启动器，设置 `[platform.desktop] apphost = true`，然后运行 `z42 publish --rid <rid>`。 [发布命令](cli-z42.md)
@@ -297,7 +297,7 @@ kind    = "exe"
 
 | `path` 指向 | 语义 | 对标 |
 |---|---|---|
-| **工程目录**（其中恰一份工程清单） | z42c 先建该依赖闭包再解析 —— 私有组件跟随工程走 | `<ProjectReference>` / Cargo `{ path = … }` |
+| 工程清单文件或只含一份清单的工程目录 | z42c 先建该依赖闭包再解析 —— 私有组件跟随工程走 | `<ProjectReference>` / Cargo `{ path = … }` |
 | **`.zpkg` 文件** | 已经是产物：**不代建**，直接引用 | `<Reference HintPath="….dll">` |
 
 ```toml
@@ -309,7 +309,7 @@ kind    = "exe"
 判据是**扩展名**（`.zpkg`），不是「这个路径上有没有文件」—— 否则把路径写错会被静默当成工程
 引用，然后报一句「那里没有工程清单」，一条指向错误方向的诊断。
 
-依赖目录按清单定位规则选取 `z42.toml` 或唯一的具名工程清单。`path` 相对于声明依赖的工程清单。
+目录内有多份候选时，在 `path` 中指定文件，例如 `path = "../mylib/core.z42.toml"`。`path` 相对于声明依赖的工程清单。
 
 #### SDK 库：按名声明即可引用编译器域的库
 
@@ -547,7 +547,7 @@ final_deps = [dependencies]
 | 进不进产物 | 进 | **不进** |
 | 在哪找（按名） | 依赖目录（`Z42_LIBS` / SDK `libs/`）；命中插件包（读头分流）则认领进工具链 | **插件目录**（`Z42_PLUGINS` / `Z42_HOME/plugins`）——仅供携带链与 deps 分流解析，查找域刻意分开，插件不污染运行期解析域 |
 | `include = [...]` | 不支持 | **源集条目（推荐）**：相对本工程目录的源码 glob（须以文件模式收尾），`exclude` 同语义——与 `[tests]` 同键同配置法 |
-| `path = "..."` | 支持，z42c 代建整个**闭包**；`.zpkg` 文件 = 现成产物直连（读头分流） | 只支持指**工程目录**（代建**那一个工程**，它的依赖由它自己解析）；指 `.z42` 源文件 / 无清单源目录已删除（改用源集条目），指 `.zpkg` 已删除（改写 [dependencies]）|
+| `path = "..."` | 支持，z42c 代建整个**闭包**；`.zpkg` 文件 = 现成产物直连（读头分流） | 支持工程目录或清单文件（代建**那一个工程**，它的依赖由它自己解析）；指 `.z42` 源文件 / 无清单源目录已删除（改用源集条目），指 `.zpkg` 已删除（改写 [dependencies]）|
 | 被引工程的 `kind` | `lib`；**独立分发的插件包例外**（deps-plugin-routing）：zpkg 头自述包类型（lib/exe/plugin/harness，flags bit6–7）——插件包按名（插件目录）或 `.zpkg` path 声明即**自动分流**进工具链，不链入产物；插件**工程目录**经 `[dependencies]` 仍拒绝（源码引用属 `[plugins]`）；libs 里出现插件包 = 硬错 | 必须是 `plugin`（引普通库会在定位阶段被拒：头里没有插件能力位）|
 
 **源集条目（include/exclude，推荐）**：与 `[tests]` 同键同语义——`include` 是相对本工程目录的
@@ -562,8 +562,8 @@ vs 独立测试工程。
 `[plugins.export]` 不收源集条目：携带钉**精确版本**并按 dist 验发布件，插件须是有 `version`
 的完整工程。
 
-**path 条目（工程目录）**：判据同 `[dependencies]` 的 path（裸 `z42.toml` 优先，否则唯一一份
-`*.z42.toml`），且 `[project].name` 与条目名一致。工具链会定位它 → 校验 `kind = "plugin"` →
+**工程路径**可以指向工程清单文件，或只有一份清单的目录。
+插件的 `[project].name` 与条目名一致。工具链会定位它 → 校验 `kind = "plugin"` →
 **代为构建**（用消费方的优化档）→ 把产出的 zpkg 按能力位交给对应宿主（analyzer / generator 进 z42c，
 hook 进 z42b）。改了插件的源码，消费方下次构建会重编（指纹含该 zpkg 内容——`[dependencies]`
 引用的插件产物同理，产物**字节**变了就失效缓存）。住在工程目录里的 path 插件目录会自动排除出
@@ -686,18 +686,12 @@ using_stmt    = false     # 关掉 `using` **语句**（import / 别名**指令*
 
 ### L6.1 文件名与角色
 
-| 文件 | 数量 | 角色 |
-|---|---|---|
-| `z42.workspace.toml` | workspace 根目录唯一一份 | virtual manifest：成员清单 + 产物布局 |
-| `z42.toml` 或具名 `*.z42.toml` | 每个成员选一份 | 与独立工程相同的字段 |
-
-`z42.workspace.toml` 是 **virtual manifest**：顶层只认 `[workspace]`（及其子表 `build` / `dependencies`）。
-写 `[project]`、`[profile.*]` 或其它任何段都按[未知键](#键校验本页没列的键一律报错)报错。
+工具按顶层表识别清单类型。`[project]` 描述单个包，`[workspace]` 描述一组成员和产物布局。两者必须恰有一个。两种清单都可以叫 `z42.toml`、`<名称>.z42.toml` 或 `z42.workspace.toml`。例如，工作区根和每个成员都可以各有一份 `z42.toml`。
 
 ### L6.2 顶层结构
 
 ```toml
-# z42.workspace.toml — virtual manifest
+# 工作区根的 z42.toml
 
 [workspace]
 members         = ["libs/*", "apps/*"]   # glob 与显式路径混用
@@ -723,7 +717,7 @@ output_dir = "artifacts/${project_name}/${profile}"
 
 `members` 可以混用成员目录和 glob，例如 `["libs/*", "apps/greet"]`。缺省为 `["*"]`。`exclude` 匹配相对工作区根的路径，优先于 `members`。工具跳过没有工程清单的目录。显式给出的路径不存在时报错。
 
-和独立工程一样，成员目录优先使用 `z42.toml`。没有这份清单时，唯一的 `*.z42.toml` 也可作为成员清单。多个具名清单产生 `WS005`。同一工作区内，按名字重复声明已可见的成员会得到 `WS032` 提示。用 `path` 表达源码依赖时，被依赖成员会先构建。
+成员目录需要一份工程清单。同一成员目录有多份候选时，工作区规划报 `WS005` 并列出路径。按名字重复声明已可见的成员会得到 `WS032` 提示。用 `path` 表达源码依赖时，被依赖成员会先构建。
 
 ### L6.4 z42c workspace 模式
 
@@ -731,8 +725,8 @@ output_dir = "artifacts/${project_name}/${profile}"
 
 | 写法 | 行为 |
 |---|---|
-| `z42c build <manifest>` | 单工程：只编这一个清单（依赖按 `[dependencies]` 解析，path 依赖闭包先建） |
-| `z42c build`（不给清单） | 从 CWD 向上找**最近的** `z42.toml` 或 `z42.workspace.toml`：找到工程清单 → 同上；找到 workspace 清单 → 同 `--workspace` |
+| `z42c build <manifest>` | 工程清单构建该工程，工作区清单构建其成员（工程依赖按 `[dependencies]` 解析，path 依赖闭包先建） |
+| `z42c build`（不给清单） | 从 CWD 向上找最近的含清单目录：找到工程清单 → 同上；找到 workspace 清单 → 同 `--workspace` |
 | `z42c build --workspace` | 按拓扑序编**全部**成员（`members` 展开结果；发射优先级 = `default_members` 声明序，见 L6.2） |
 
 ```bash

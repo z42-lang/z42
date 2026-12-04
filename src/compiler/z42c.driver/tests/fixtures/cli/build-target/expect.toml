@@ -1,0 +1,104 @@
+desc = "按显式目录或清单选择构建目标，工作区选择不受调用者目录影响"
+outside_repo = true
+
+[[step]]
+args = ["build", "ws/member", "--output-dir", "single"]
+exit = 0
+exists = ["single/target.member.zpkg"]
+stdout_not_contains = ["workspace:"]
+
+[[step]]
+args = ["build", "ws", "--output-dir", "from-dir"]
+exit = 0
+exists = ["from-dir/target.member.zpkg"]
+stdout_contains = ["workspace:"]
+
+[[step]]
+args = ["build", "ws/tools.z42.toml", "--output-dir", "from-file"]
+exit = 0
+exists = ["from-file/target.member.zpkg"]
+
+[[step]]
+args = ["build", "--workspace", "ws/member/named.z42.toml", "--output-dir", "from-member"]
+exit = 0
+exists = ["from-member/target.member.zpkg"]
+
+[[step]]
+tool = "copy"
+from = "ws/member/named.z42.toml"
+to = "standalone.toml"
+
+[[step]]
+cwd = "ws"
+args = ["build", "../standalone.toml", "--workspace"]
+exit = 2
+stderr_contains = ["no workspace for", "standalone.toml"]
+stdout_not_contains = ["workspace:"]
+
+[[step]]
+cwd = "ws"
+args = ["build", "--workspace", "missing.toml"]
+exit = 2
+stderr_contains = ["target not found", "missing.toml"]
+stdout_not_contains = ["workspace:"]
+
+[[step]]
+args = ["build", "ws/member/src"]
+exit = 2
+stderr_contains = ["could not find z42.toml"]
+stderr_not_contains = ["parent directory", "uncaught exception"]
+
+[[step]]
+tool = "copy"
+from = "ws/tools.z42.toml"
+to = "ws/z42.toml"
+
+[[step]]
+tool = "copy"
+from = "app.toml"
+to = "ws/z42.workspace.toml"
+
+[[step]]
+args = ["build", "ws"]
+exit = 2
+stderr_contains = ["multiple manifests found", "ws/tools.z42.toml", "ws/z42.toml", "ws/z42.workspace.toml"]
+
+[[step]]
+args = ["build", "ws/z42.toml", "--output-dir", "by-workspace"]
+exit = 0
+exists = ["by-workspace/target.member.zpkg"]
+
+[[step]]
+args = ["build", "ws/z42.workspace.toml", "--output-dir", "by-project"]
+exit = 0
+exists = ["by-project/standalone.lib.zpkg"]
+
+[[step]]
+tool = "remove"
+paths = ["ws/z42.toml"]
+
+[[step]]
+tool = "copy"
+from = "ws/member/named.z42.toml"
+to = "ws/member/z42.toml"
+
+[[step]]
+args = ["build", "ws/member"]
+exit = 2
+stderr_contains = ["multiple manifests found", "named.z42.toml", "z42.toml"]
+
+[[step]]
+args = ["build", "ws/member/named.z42.toml", "--output-dir", "selected"]
+exit = 0
+exists = ["selected/target.member.zpkg"]
+
+[[step]]
+args = ["build", "both.toml"]
+exit = 1
+stderr_contains = ["both.toml", "exactly one of [project] or [workspace]"]
+stderr_not_contains = ["uncaught exception"]
+
+[[step]]
+args = ["build", "neither.toml"]
+exit = 1
+stderr_contains = ["neither.toml", "exactly one of [project] or [workspace]"]

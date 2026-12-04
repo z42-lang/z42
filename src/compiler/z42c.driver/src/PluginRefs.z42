@@ -76,12 +76,6 @@ int _checkPluginZpkg(string name, string zpkgPath) {
     return pi.Caps;
 }
 
-// path 条目 → 插件工程清单路径（带清单目录 = 定位；免清单单文件/目录 = PluginSynth 合成，落消费方
-// cache 目录）；失败打印诊断返回 ""。三形态：`.z42` 单文件（include = 源文件绝对路径）、无清单目录
-//（include = <abs>/**/*.z42 递归全收；一个源都没有 ⇒ 明确报错，不静默合成出「no sources matched」）、
-// 带清单目录（判据委托 `ManifestLocator.FindIn`——裸 `z42.toml` 优先，同 `PathDepPlan._resolveDepToml`）。
-// path 条目（工程目录 / 免清单目录 / 单文件源码）+ 源集条目（include/exclude）→ 插件工程清单路径
-//（带清单目录 = 定位；免清单 = PluginSynth 合成，落消费方 cache 目录）；失败打印诊断返回 ""。
 string _pluginToml(ProjectManifest pm, DepEntry e, string projectDir, bool isRelease) {
     // 条目形态判定与消息统一在 Z42.Project 的 PluginEntry.Resolve（unify-plugin-entry-resolver：
     // driver / BuildSession / z42b 三宿主共一份——deps-plugin-routing 三刀每次同步编辑三处的漂移源）；
