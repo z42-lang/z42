@@ -49,6 +49,61 @@ pub enum DebugStopReason {
     Step,
 }
 
+/// Owned register contents. GC and frame-arena references remain opaque.
+#[cfg(feature = "debugger-hooks")]
+#[derive(Clone, Debug, PartialEq)]
+pub enum DebugRegisterValue {
+    Null,
+    I64(i64),
+    F64(f64),
+    Bool(bool),
+    Char(char),
+    String { text: String, truncated: bool },
+    Opaque,
+}
+
+/// A bounded snapshot of the current interpreter frame's bytecode registers.
+#[cfg(feature = "debugger-hooks")]
+pub struct DebugRegisters {
+    /// The full register count, including entries omitted from the snapshot.
+    pub total: usize,
+    /// The captured prefix. The index is the bytecode register number.
+    pub values: Vec<DebugRegisterValue>,
+}
+
+#[cfg(feature = "debugger-hooks")]
+impl DebugRegisters {
+    pub(crate) fn capture(registers: &[Value]) -> Self {
+        const MAX_REGISTERS: usize = 256;
+        const MAX_STRING_BYTES: usize = 256;
+        let values = registers.iter().take(MAX_REGISTERS).map(|value| {
+            match value {
+                Value::Null => DebugRegisterValue::Null,
+                Value::I64(value) => DebugRegisterValue::I64(*value),
+                Value::F64(value) => DebugRegisterValue::F64(*value),
+                Value::Bool(value) => DebugRegisterValue::Bool(*value),
+                Value::Char(value) => DebugRegisterValue::Char(*value),
+                Value::Str(value) => {
+                    let text = value.as_str();
+                    let end = text.floor_char_boundary(MAX_STRING_BYTES);
+                    DebugRegisterValue::String {
+                        text: text[..end].to_owned(),
+                        truncated: end < text.len(),
+                    }
+                }
+                _ => DebugRegisterValue::Opaque,
+            }
+        }).collect();
+        Self { total: registers.len(), values }
+    }
+}
+
+#[cfg(feature = "debugger-hooks")]
+pub struct DebugSnapshot {
+    pub stack: Vec<super::stack::FrameSnapshot>,
+    pub registers: DebugRegisters,
+}
+
 #[cfg(feature = "debugger-hooks")]
 pub trait DebuggerBackend: Send + Sync {
     fn open_session(&self) -> Option<Box<dyn DebuggerController>>;
@@ -67,7 +122,7 @@ pub trait DebuggerBackend: Send + Sync {
 
     /// Called with the current mutator parked for GC. May wait for a resume
     /// request. The snapshot contains only owned Rust data.
-    fn stopped(&self, thread: DebugThread, reason: DebugStopReason, stack: Vec<super::stack::FrameSnapshot>);
+    fn stopped(&self, thread: DebugThread, reason: DebugStopReason, snapshot: DebugSnapshot);
 
     fn execution_started(&self, thread: DebugThreadId);
     fn execution_finished(&self, thread: DebugThreadId);
@@ -87,7 +142,7 @@ pub trait DebuggerController: Send + Sync {
 
 #[cfg(feature = "debugger-hooks")]
 pub trait DebuggerStop: Send {
-    fn stack(&self) -> &[super::stack::FrameSnapshot];
+    fn snapshot(&self) -> &DebugSnapshot;
     fn reason(&self) -> DebugStopReason;
     fn thread_id(&self) -> DebugThreadId;
     fn arm_step(&mut self, mode: StepMode);
