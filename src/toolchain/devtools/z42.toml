@@ -18,7 +18,7 @@ pack    = true
 "style.fnLinesHard" = "error"
 
 [sources]
-include = ["cli/*.z42", "core/*.z42", "lsp/*.z42"]
+include = ["src/**/*.z42"]
 
 [dependencies]
 "z42c.core"     = { version = "0.1.0", deploy = "shared" }

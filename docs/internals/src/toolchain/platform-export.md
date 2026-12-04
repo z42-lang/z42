@@ -1,6 +1,6 @@
 # 平台发布与导出：动词模型
 
-> 代码：`src/toolchain/launcher/core/launcher_export.z42`、`src/toolchain/builder/core/builder_publish.z42`、`src/toolchain/builder/core/builder_device.z42`
+> 代码：`src/toolchain/launcher/src/launcher_export.z42`、`src/toolchain/builder/src/builder_publish.z42`、`src/toolchain/builder/src/builder_device.z42`
 >
 > 命令与旗标怎么敲 → [工具链参考](https://z42-lang.github.io/z42/reference/toolchain/index.html)；
 > 产物形态的坐标系 → [部署模型](deployment-model.md)；工程生成细节 → [export](export.md)。

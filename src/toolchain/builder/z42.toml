@@ -20,9 +20,7 @@ pack    = true
 "style.fnLinesHard" = "error"
 
 [sources]
-include = ["builder_cli.z42", "builder_test.z42", "builder_device.z42", "builder_device_ios.z42", "builder_device_android.z42", "builder_publish.z42", "builder_publish_selfcontained.z42", "builder_publish_sidecar.z42", "builder_publish_deps.z42", "builder_publish_build.z42", "builder_apphost.z42",
-           "builder.z42", "builder_commands.z42", "builder_new.z42", "builder_hooks.z42", "builder_prebuilt_deps.z42", "builder_runtime_sources.z42",
-           "builder_dev_targets.z42", "builder_workspace.z42", "builder_workspace_worker.z42", "builder_pins.z42"]   # builder_pins.z42 = xtask 生成（gitignore）
+include = ["src/*.z42"]
 
 [dependencies]
 # 编译器域库不复制进 builder，运行时通过 ../z42c 共享完整后端闭包。
@@ -30,7 +28,7 @@ include = ["builder_cli.z42", "builder_test.z42", "builder_device.z42", "builder
 "z42.build"   = { version = "0.1.0", deploy = "shared" }   # Pipeline 八相位及编译后端静态依赖
 "z42.package" = { version = "0.1.0", deploy = "shared" }   # ZpkgReader（1c 携带解析沿依赖闭包读 PLGS / DEPS；SDK 库同款按名声明）
 "z42.project" = { version = "0.1.0", deploy = "shared" }   # ProjectManifest / ManifestLoader（build/new/export 动词读清单）
-"z42.workload.ios" = { path = "../../workload/ios/appbuilder", version = "0.1.0" }   # 组装 SwiftPM 的 Runtime XCFramework
+"z42.workload.ios" = { path = "../workload/ios/appbuilder", version = "0.1.0" }   # 组装 SwiftPM 的 Runtime XCFramework
 
 [plugins]
 # hook 插件（unify-plugin-packages 1b）：编译前由 hooks/ 从 versions.toml 生成 builder_pins.z42
@@ -41,11 +39,11 @@ include = ["builder_cli.z42", "builder_test.z42", "builder_device.z42", "builder
 
 [build]
 # 产物落共享 artifacts 树：artifacts/build/toolchain/builder/{dist,.cache,publish}
-# （From this toml's dir src/toolchain/builder/core up 4 levels to repo root）。
+# （From this toml's dir src/toolchain/builder up 3 levels to repo root）。
 # 只配 output_dir —— dist / cache / publish 都走级联默认（${output_dir}/dist 等），与 launcher 同形。
 # simplify-toolchain-output-dirs（2026-09-30）：此前另配 `dist_dir = output_dir`（平铺），
 # 让 zpkg 与 .cache/ build/ publish/ 挤在同一层，`xtask package ci` 还得专门跳子目录。
-output_dir = "../../../../artifacts/build/toolchain/builder"
+output_dir = "../../../artifacts/build/toolchain/builder"
 
 [profile.release.runtime]
 mode = "interp"

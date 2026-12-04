@@ -104,7 +104,7 @@ Repl 和 compression 分别注册提供方，复用 loader 的命名路径服务
   → 对声明 `[native]` 的 dep：有 hooks 跑其 `ProvideNative`、无 hooks 从 `dir` 复制预编译文件 → 取**目标
   rid** 那份、平铺（去 rid 子目录）进消费方 dist → `_pubPlanDistDeps → 预检 → Apply` 带进 payload（如 `programs/z42i/`）。
   运行期 `resolve_native_beside` 按名解析，不变。
-- **消费者**：`z42.repl.z42.toml` 声明 `[build] hooks` + `[native.z42_repl]`，hook 编 `crates/z42-repl`——**hook 路径**的实例。**预编译路径**由合成夹具
+- **消费者**：`z42.toml` 声明 `[build] hooks` + `[native.z42_repl]`，hook 编 `crates/z42-repl`——**hook 路径**的实例。**预编译路径**由合成夹具
   （发行包夹具 `src/toolchain/launcher/tests/fixtures/package/publish-prebuilt-native/`）覆盖，暂无仓内真实预编译消费者。
 
 **待办**：① 显式 per-rid 任意路径覆盖（`files."rid"="path"`，破 `<dir>/<rid>/<派生名>` 约定的 vendor

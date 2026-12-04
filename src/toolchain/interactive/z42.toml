@@ -21,11 +21,11 @@ pack    = true
 "style.fnLinesHard" = "error"
 
 [sources]
-include = ["interactive_main.z42"]
+include = ["src/*.z42"]
 
 [dependencies]
 "z42.scripting" = { version = "0.1.0", deploy = "shared" }   # Script.Eval / Completeness / Completer（REPL eval-core）
-"z42.repl" = { path = "../repl" }   # Std.Repl.Repl 行编辑 + ReplEditing 键位（tty 交互）。私有组件 = path 依赖（add-path-dependencies）：z42c 建闭包 + colocate z42.repl.zpkg 进 z42i payload，不入 <sdk>/libs
+"z42.repl" = { path = "repl" }   # Std.Repl.Repl 行编辑 + ReplEditing 键位（tty 交互）。私有组件 = path 依赖（add-path-dependencies）：z42c 建闭包 + colocate z42.repl.zpkg 进 z42i payload，不入 <sdk>/libs
 "z42.package" = { version = "0.1.0", deploy = "shared" }   # ZbcVersion / ZpkgWriterZ 格式版本常量（`.version` 元指令）——add-package-roles 批 0 自 z42.scripting 迁入
 # 编译器域（SDK 库）一律 `deploy = "shared"`：不复制，运行期经下面的 `probing-paths = "../z42c"` 解析（drop-alllibs）。
 # 下面四个本工程不直接用，是 `z42.repl`（私有 path 依赖，会被复制进 payload）DEPS 段里的 SDK 库——复制 z42.repl 时
@@ -38,9 +38,9 @@ include = ["interactive_main.z42"]
 
 [build]
 # 产物落共享 artifacts 树：artifacts/build/toolchain/interactive/{dist,.cache,publish}
-# （From this toml's dir src/toolchain/interactive/core up 4 levels to repo root）。
+# （From this toml's dir src/toolchain/interactive up 3 levels to repo root）。
 # 只配 output_dir，其余走级联默认 —— 同 builder / launcher（simplify-toolchain-output-dirs）。
-output_dir = "../../../../artifacts/build/toolchain/interactive"
+output_dir = "../../../artifacts/build/toolchain/interactive"
 
 [profile.release.runtime]
 # add-deployment-model 批 5 use：编译器组件的位置**声明在这里**，不再硬编码进代码。

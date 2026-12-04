@@ -11,8 +11,8 @@ z42 项目「编译 → 发布」**全流程的构建编排器**：读 `z42.toml
 类比关系（沿用 launcher 的「z42 源 → zpkg → apphost」模式）：
 
 ```
-src/toolchain/builder/core/*.z42  →  z42b.zpkg  →  apphost z42b
-（同 launcher 模式：launcher/core/*.z42 → launcher.zpkg → z42）
+src/toolchain/builder/src/*.z42  →  z42b.zpkg  →  apphost z42b
+（同 launcher 模式：launcher/src/*.z42 → launcher.zpkg → z42）
 ```
 
 **不做**：
@@ -26,14 +26,14 @@ src/toolchain/builder/core/*.z42  →  z42b.zpkg  →  apphost z42b
 
 | 功能 | 入口 / 文件 |
 |------|-----------|
-| 命令路由（new / test / bench / clean / publish / build / export） | `core/builder_cli.z42` |
-| 工作区根逐成员 build / test / bench / clean（`default_members`，`--workspace` = 全部） | `core/builder_workspace.z42` |
-| 显式图 build 的隔离 worker 与完成产物复用 | `core/builder_workspace_worker.z42`，`--package-jobs` |
-| 私有源码运行期闭包 | `core/builder_runtime_sources.z42`；只沿私有边选择成员，shared 分支不额外播种其子树 |
-| 管线编排与编译器注入 | `core/builder.z42` 的 `_orchestrate` / `_hostCompiler` |
-| 反射式 `[Test]` / `[Benchmark]` 运行 | `core/builder_test.z42` |
-| desktop publish（apphost + payload；应用与依赖先预检再复制；按主包 DEPS 选择 dist 中的托管依赖） | `core/builder_publish.z42`、`core/builder_apphost.z42` |
-| 设备 RID 构建 + 部署 + 运行 | `core/builder_device*.z42` |
+| 命令路由（new / test / bench / clean / publish / build / export） | `src/builder_cli.z42` |
+| 工作区根逐成员 build / test / bench / clean（`default_members`，`--workspace` = 全部） | `src/builder_workspace.z42` |
+| 显式图 build 的隔离 worker 与完成产物复用 | `src/builder_workspace_worker.z42`，`--package-jobs` |
+| 私有源码运行期闭包 | `src/builder_runtime_sources.z42`；只沿私有边选择成员，shared 分支不额外播种其子树 |
+| 管线编排与编译器注入 | `src/builder.z42` 的 `_orchestrate` / `_hostCompiler` |
+| 反射式 `[Test]` / `[Benchmark]` 运行 | `src/builder_test.z42` |
+| desktop publish（apphost + payload；应用与依赖先预检再复制；按主包 DEPS 选择 dist 中的托管依赖） | `src/builder_publish.z42`、`src/builder_apphost.z42` |
+| 设备 RID 构建 + 部署 + 运行 | `src/builder_device*.z42` |
 
 ## 基础用法
 
@@ -50,7 +50,7 @@ xtask test toolchain builder      # tests/fixtures/{manifest-targets,z42b}/ 夹�
 xtask test stdlib       # z42b 作为 [Test] 运行器跑全部 stdlib 单元
 ```
 
-`benches/z42.builder.bench.package-graph.z42.toml` 是独立的真实四包菱形构建基准，规范产物目录为
+`benches/package-graph/z42.toml` 是独立的真实四包菱形构建基准，规范产物目录为
 `artifacts/build/toolchain/builder/<profile>/benches/package-graph/`。夹具与串行参考构建不计时；每次测量包含
 父进程及 worker 启动，full-reset 场景还包含清除夹具产物。通过 `Z42_PACKAGE_BENCH_BUILDER` 可固定被测 builder；
 未设置时从当前模块搜索目录定位。基准按串行参考核对主包及 release sidecar 哈希，不代替真实工程整体 A/B。
@@ -63,26 +63,26 @@ xtask test stdlib       # z42b 作为 [Test] 运行器跑全部 stdlib 单元
 
 - 设计与机制：[z42b 构建编排器](../../../docs/internals/src/toolchain/z42b.md)、[launcher](../../../docs/internals/src/toolchain/launcher.md)
 
-## 核心文件（`core/`）
+## 核心文件（`src/`）
 
 | 文件 | 职责 |
 |------|------|
-| `core/builder_cli.z42` | **CLI 路由**（对照 `launcher_cli.z42`）：`Std.Cli` 嵌套 router + dispatch。verbs：new / test / bench / clean / publish（用户经 `z42` 到达，帮助名写 `z42 <verb>`）+ build / export（编排方直接调用）|
-| `core/builder.z42` | **编排核心**：`_orchestrate` 选路径 → 构造 `Pipeline`（注入 `ICompiler` + workload + hooks）+ `PipelineContext` → `Run`；`_hostCompiler` 直接构造静态依赖的 `Z42cCompiler`，部署须包含编译器闭包|
-| `core/builder_commands.z42` | **命令处理**：build / export / publish 共用 `_runVerb`（ManifestLoader → Target → `_orchestrate`）|
-| `core/builder_hooks.z42` | 项目 build hook 注入：`[plugins]` 里带 hook 位的插件（工程条目经 ICompiler 代建）反射全部 `BuildHooks` 具体类，多者经 `CompositeBuildHooks` 按声明序调用；`[dependencies]` 的预构建包先按包类型分流，普通库进入编译解析域，exe 按 deploy 策略装配其产物与 DEPS 闭包，插件候选仍经严格检查；旧 `[build] hooks` 目录写法已删除（1b） |
-| `core/builder_prebuilt_deps.z42` | 普通预构建依赖按声明所在工程解析。构建独立 exe 时，根工程和源码 path 闭包成员的预构建运行依赖共同装配，使用各自的 deploy 策略与同一份目标路径冲突检查。 |
-| `core/builder_new.z42` | **`new` 脚手架**：生成 z42.toml + src 模板（exe/lib）+ .gitignore + README；工程名校验、`--path` 为父目录 |
-| `core/builder_test.z42` | **test / bench**：反射式 `[Test]`/`[Benchmark]` 运行器。target 双形态：已编译 `.zbc/.zpkg` 直跑 / 工程 `z42.toml`（或无 target）→ compile-then-test |
-| `core/builder_workspace.z42` | **工作区根**：`_wsDispatch` 判目标、按 `WorkspacePlan.PlanDefault` / `PlanLayout` 逐成员跑；`WsSiblings` 登记本轮已建成员（编译期排在 Z42_LIBS 前、path 闭包复用、测试产物旁并置）|
-| `core/builder_dev_targets.z42` | test / bench 目标从真 manifest 解析并在内存派生 `ProjectManifest`（保留父包身份）|
-| `core/builder_publish.z42` | **desktop publish**：产 apphost + `[platform.desktop]` `bin`/`payload` 布局 + 依赖/native/payload 落位；launcher 转发 `z42 publish` 至此 |
-| `core/builder_publish_build.z42` | publish 前每次经 z42c 增量编一遍；`--no-build` 保留「就用现成字节」供 xtask 的 SDK 组装 / 自举不动点路径 |
-| `core/builder_publish_sidecar.z42` | publish 时把 `<name>.runtimeconfig.toml` 侧车随 zpkg 一起搬进部署布局 |
-| `core/builder_apphost.z42` | **apphost patcher 的唯一实现**（`_pubProduceApphost`）；xtask 打包经 `z42b publish` 复用。MAGIC 须与 Rust stub 同步 |
-| `core/builder_device{,_ios,_android}.z42` | 设备 RID 的 build + deploy + run 驱动（wasm / iOS 模拟器 / Android 模拟器），`xtask test app` 委托于此 |
-| `core/builder_pins.z42` | 由 `scripts/versions.toml` 生成的平台版本常量（xtask 生成、不入库）|
-| `core/hooks/hooks.z42` | z42b 自身的 build hook：编译前把 `versions.toml` 常量渲染成 `builder_pins.z42` |
+| `src/builder_cli.z42` | **CLI 路由**（对照 `launcher_cli.z42`）：`Std.Cli` 嵌套 router + dispatch。verbs：new / test / bench / clean / publish（用户经 `z42` 到达，帮助名写 `z42 <verb>`）+ build / export（编排方直接调用）|
+| `src/builder.z42` | **编排核心**：`_orchestrate` 选路径 → 构造 `Pipeline`（注入 `ICompiler` + workload + hooks）+ `PipelineContext` → `Run`；`_hostCompiler` 直接构造静态依赖的 `Z42cCompiler`，部署须包含编译器闭包|
+| `src/builder_commands.z42` | **命令处理**：build / export / publish 共用 `_runVerb`（ManifestLoader → Target → `_orchestrate`）|
+| `src/builder_hooks.z42` | 项目 build hook 注入：`[plugins]` 里带 hook 位的插件（工程条目经 ICompiler 代建）反射全部 `BuildHooks` 具体类，多者经 `CompositeBuildHooks` 按声明序调用；`[dependencies]` 的预构建包先按包类型分流，普通库进入编译解析域，exe 按 deploy 策略装配其产物与 DEPS 闭包，插件候选仍经严格检查；旧 `[build] hooks` 目录写法已删除（1b） |
+| `src/builder_prebuilt_deps.z42` | 普通预构建依赖按声明所在工程解析。构建独立 exe 时，根工程和源码 path 闭包成员的预构建运行依赖共同装配，使用各自的 deploy 策略与同一份目标路径冲突检查。 |
+| `src/builder_new.z42` | **`new` 脚手架**：生成 z42.toml + src 模板（exe/lib）+ .gitignore + README；工程名校验、`--path` 为父目录 |
+| `src/builder_test.z42` | **test / bench**：反射式 `[Test]`/`[Benchmark]` 运行器。target 双形态：已编译 `.zbc/.zpkg` 直跑 / 工程 `z42.toml`（或无 target）→ compile-then-test |
+| `src/builder_workspace.z42` | **工作区根**：`_wsDispatch` 判目标、按 `WorkspacePlan.PlanDefault` / `PlanLayout` 逐成员跑；`WsSiblings` 登记本轮已建成员（编译期排在 Z42_LIBS 前、path 闭包复用、测试产物旁并置）|
+| `src/builder_dev_targets.z42` | test / bench 目标从真 manifest 解析并在内存派生 `ProjectManifest`（保留父包身份）|
+| `src/builder_publish.z42` | **desktop publish**：产 apphost + `[platform.desktop]` `bin`/`payload` 布局 + 依赖/native/payload 落位；launcher 转发 `z42 publish` 至此 |
+| `src/builder_publish_build.z42` | publish 前每次经 z42c 增量编一遍；`--no-build` 保留「就用现成字节」供 xtask 的 SDK 组装 / 自举不动点路径 |
+| `src/builder_publish_sidecar.z42` | publish 时把 `<name>.runtimeconfig.toml` 侧车随 zpkg 一起搬进部署布局 |
+| `src/builder_apphost.z42` | **apphost patcher 的唯一实现**（`_pubProduceApphost`）；xtask 打包经 `z42b publish` 复用。MAGIC 须与 Rust stub 同步 |
+| `src/builder_device{,_ios,_android}.z42` | 设备 RID 的 build + deploy + run 驱动（wasm / iOS 模拟器 / Android 模拟器），`xtask test app` 委托于此 |
+| `src/builder_pins.z42` | 由 `scripts/versions.toml` 生成的平台版本常量（xtask 生成、不入库）|
+| `hooks/hooks.z42` | z42b 自身的 build hook：编译前把 `versions.toml` 常量渲染成 `builder_pins.z42` |
 | `tests/fixtures/` | harness 驱动的夹具工程（`manifest-targets/`、`z42b/`）|
 
 ## 依赖关系

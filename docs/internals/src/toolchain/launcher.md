@@ -1,6 +1,6 @@
 # launcher：`z42` 命令怎么落到进程上
 
-> 代码：`src/toolchain/launcher/core/`、`src/toolchain/workload/desktop/platform/apphost/src/`
+> 代码：`src/toolchain/launcher/src/`、`src/toolchain/workload/desktop/platform/apphost/src/`
 >
 > 命令与旗标怎么敲 → [工具链参考](https://z42-lang.github.io/z42/reference/toolchain/index.html)。
 
@@ -184,11 +184,11 @@ launcher 自己不解析旋钮，只负责把两个文件路径交给 z42vm，�
 
 | 组件 | 位置 |
 |---|---|
-| SDK 布局解析、`run`、单文件清单合成、`version` | `src/toolchain/launcher/core/launcher.z42` |
-| 命令树、dispatch、三个转发函数 | `src/toolchain/launcher/core/launcher_cli.z42` |
-| `export` 入口、`publish` 转发、apphost stub 解析、清单/产物定位 | `src/toolchain/launcher/core/launcher_export.z42` |
-| `workload install/list/uninstall` | `src/toolchain/launcher/core/launcher_workload.z42` |
-| `release-index.json` 读取、下载校验、解包 | `src/toolchain/launcher/core/launcher_network.z42` |
+| SDK 布局解析、`run`、单文件清单合成、`version` | `src/toolchain/launcher/src/launcher.z42` |
+| 命令树、dispatch、三个转发函数 | `src/toolchain/launcher/src/launcher_cli.z42` |
+| `export` 入口、`publish` 转发、apphost stub 解析、清单/产物定位 | `src/toolchain/launcher/src/launcher_export.z42` |
+| `workload install/list/uninstall` | `src/toolchain/launcher/src/launcher_workload.z42` |
+| `release-index.json` 读取、下载校验、解包 | `src/toolchain/launcher/src/launcher_network.z42` |
 | apphost stub（MAGIC 占位区、运行时探测、exec） | `src/toolchain/workload/desktop/platform/apphost/src/{main.rs,hostrun.rs}` |
 
 ## 边界与限制
