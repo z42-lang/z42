@@ -205,27 +205,8 @@ impl Str {
     }
 }
 
-/// How native code reads a `Str` without a helper call (perf-str-jit-intrinsics: the
-/// JIT's inline `String.Length` / `CharAt`). A `Value::Str` payload is the handle's
-/// 8 bytes; `handle & HANDLE_ADDR_MASK` is the block header, which holds the byte
-/// length (`u32` at [`LEN_OFFSET`]) and the all-ASCII flag ([`ASCII_BIT`] of the byte
-/// at [`FLAGS_OFFSET`], see [`Str::is_known_ascii`]); the UTF-8 bytes start at
-/// [`DATA_OFFSET`]. The single place this layout is spelled for generated code —
-/// pinned against the Rust accessors by `jit::translate::str_intrinsics_tests`.
 #[cfg(all(feature = "jit", target_pointer_width = "64"))]
-pub mod jit_layout {
-    use crate::object::header as vr;
-    /// Mask turning a handle's bits into its block-header address.
-    pub const HANDLE_ADDR_MASK: u64 = vr::HANDLE_ADDR_MASK;
-    /// Header offset of the payload byte length (`u32`).
-    pub const LEN_OFFSET: i32 = vr::HEADER_SIZE_OFFSET as i32;
-    /// Header offset of the flag byte carrying [`ASCII_BIT`].
-    pub const FLAGS_OFFSET: i32 = vr::HEADER_TYPE_TAG_OFFSET as i32;
-    /// Set ⇔ every byte is ASCII (char index == byte index). Clear = unknown.
-    pub const ASCII_BIT: u8 = vr::ASCII_STR_BIT;
-    /// Header offset of the first UTF-8 byte.
-    pub const DATA_OFFSET: i32 = vr::GcBlockHeader::DATA_OFFSET as i32;
-}
+pub mod jit_layout;
 
 impl std::ops::Deref for Str {
     type Target = str;
@@ -332,62 +313,4 @@ impl std::fmt::Display for Str {
 }
 
 #[cfg(all(test, z42_test_facade))]
-mod tests {
-    use super::*;
-
-    // These tests run without a VM → `Str::new` takes the leaked-block fallback
-    // (no ambient heap). They validate content/identity semantics, not GC lifetime
-    // (that is covered by `gc::var_region` + e2e). The Miri gate is `gc::var_region`,
-    // so the intentional leaks here are not leak-checked.
-
-    #[test]
-    fn round_trips_content_and_len() {
-        let s = Str::new("hello 世界");
-        assert_eq!(s.as_str(), "hello 世界");
-        assert_eq!(s.len(), "hello 世界".len());
-        assert_eq!(&*s, "hello 世界");
-        assert_eq!(s, Str::from("hello 世界"));
-    }
-
-    #[test]
-    fn empty_string_is_valid() {
-        let s = Str::new("");
-        assert!(s.is_empty());
-        assert_eq!(s.len(), 0);
-        assert_eq!(s.as_str(), "");
-    }
-
-    #[test]
-    fn clone_shares_same_block() {
-        let a = Str::new("shared");
-        let b = a.clone();
-        // Clone copies the handle → same backing block (allocation identity).
-        assert_eq!(a.as_ptr(), b.as_ptr());
-        assert_eq!(a.as_str(), b.as_str());
-    }
-
-    #[test]
-    fn distinct_allocs_have_distinct_identity() {
-        let a = Str::new("dup");
-        let b = Str::new("dup");
-        // Equal content, but separate allocations → distinct identity pointers.
-        assert_eq!(a, b);
-        assert_ne!(a.as_ptr(), b.as_ptr());
-    }
-
-    #[test]
-    fn equality_and_ordering_by_content() {
-        assert_eq!(Str::new("abc"), Str::new("abc"));
-        assert_ne!(Str::new("abc"), Str::new("abd"));
-        assert!(Str::new("abc") < Str::new("abd"));
-    }
-
-    #[test]
-    fn hashes_like_str() {
-        use std::collections::HashMap;
-        let mut m: HashMap<Str, i32> = HashMap::new();
-        m.insert(Str::new("key"), 42);
-        // Borrow<str> lets `&str` look up a `Str` key.
-        assert_eq!(m.get("key"), Some(&42));
-    }
-}
+mod tests;
