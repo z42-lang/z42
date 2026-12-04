@@ -27,6 +27,10 @@ crate 类型：VM 独立模块。由消费方直接通过 Cargo/Rust API 引用�
 
 在 `src/runtime/` 运行 `cargo test -p z42-zpkg`。本库是 workspace 默认成员，原有测试随实现迁入，完整 `./xtask test` 会执行其单元测试。
 
+在 `src/runtime/` 运行 `cargo bench -p z42-zpkg --bench packed_decode -- <包路径>` 可以测量
+完整 packed 解码。此基准分别记录解码并释放的耗时、单次解码的分配调用、峰值存活申请字节和输出
+存活申请字节。包输入缓冲在采样开始前读取。
+
 ## 关联文档
 
 - [VM 架构](../../../../docs/internals/src/runtime/vm-architecture.md)

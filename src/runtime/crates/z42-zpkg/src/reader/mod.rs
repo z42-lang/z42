@@ -28,6 +28,7 @@ mod opcodes;
 mod cursor;
 mod string_pool;
 mod type_reader;
+mod signature_reader;
 mod union_layout;
 mod func_reader;
 mod instr_decode;
@@ -41,6 +42,7 @@ use opcodes::*;
 use cursor::*;
 use string_pool::*;
 use type_reader::*;
+use signature_reader::*;
 use func_reader::*;
 use instr_decode::*;
 use zpkg::*;
@@ -100,7 +102,6 @@ pub fn read_zbc(data: &[u8]) -> Result<Module> {
              not a loadable module"
         );
     }
-    let has_is_static = true;  // v1.0+ always has is_static in SIGS
     let dir = read_directory(data, sec_count)?;
 
     let namespace = get_section(data, &dir, b"NSPC")
@@ -120,7 +121,7 @@ pub fn read_zbc(data: &[u8]) -> Result<Module> {
         .unwrap_or_default();
 
     let sigs = get_section(data, &dir, b"SIGS")
-        .map(|s| read_sigs(s, &pool_raw, has_is_static))
+        .map(|s| read_sigs(s, &pool_raw))
         .transpose()?
         .unwrap_or_default();
 

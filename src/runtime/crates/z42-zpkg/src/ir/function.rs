@@ -37,10 +37,8 @@ pub struct FunctionCold {
     /// synthesized factory the runtime calls for `MethodInfo.GetAttributes()`.
     pub custom_attributes: Box<[AttributeRef]>,
     /// add-parameter-attribute-reflection (zbc 1.15): per-parameter user
-    /// attributes, aligned by index with the SIGS parameter array (length ==
-    /// `param_count`, including the implicit `this` slot at index 0 for instance
-    /// methods, which is empty). `loader` re-indexes these by source position
-    /// (excluding `this`) for `ParameterInfo.GetAttributes()`.
+    /// attributes, aligned by index with the SIGS parameter array, including
+    /// the implicit `this` slot. Empty if no parameter has attributes.
     pub param_attributes: Box<[Box<[AttributeRef]>]>,
     /// add-param-metadata (unify P1-d): per-param source name (SIGS
     /// `name_str_idx`), aligned by index with the SIGS parameter array (this-slot
@@ -48,7 +46,8 @@ pub struct FunctionCold {
     pub param_names: Box<[String]>,
     /// add-param-metadata (unify P1-d): per-param default value `(kind, i64, str)`
     /// (kind 0=none/1=null/2=i64/3=f64bits/4=bool/5=str). Backs
-    /// `ParameterInfo.DefaultValue`. Aligned by SIGS param index.
+    /// `ParameterInfo.DefaultValue`. Aligned by SIGS param index when populated.
+    /// Empty if every parameter has kind 0.
     pub param_defaults: Box<[(u8, i64, String)]>,
 }
 
@@ -160,7 +159,7 @@ impl Function {
     /// C3b add-attribute-reflection-methods: user attributes applied to this function.
     #[inline] pub fn custom_attributes(&self)       -> &[AttributeRef]     { self.cold_slice(|c| &c.custom_attributes) }
     /// add-parameter-attribute-reflection: per-parameter attributes (SIGS-aligned,
-    /// incl. `this` slot). Empty slice when the cold side-table is absent.
+    /// including the `this` slot). An empty slice means no parameter attributes.
     #[inline] pub fn param_attributes(&self)        -> &[Box<[AttributeRef]>] { self.cold_slice(|c| &c.param_attributes) }
     #[inline] pub fn param_names(&self)             -> &[String]           { self.cold_slice(|c| &c.param_names) }
     #[inline] pub fn param_defaults(&self)          -> &[(u8, i64, String)] { self.cold_slice(|c| &c.param_defaults) }

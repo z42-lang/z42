@@ -466,29 +466,67 @@ fn packed_reader_loads_metadata_and_modules_from_one_buffer() {
     assert!(reader.impl_pairs().unwrap().is_empty());
 }
 
-#[test]
-fn packed_members_can_share_signature_ranges() {
-    let fixture = include_bytes!("../../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-multi-module/source.zpkg");
+fn packed_member_signature_offsets(fixture: &[u8]) -> Vec<usize> {
     let count = u16::from_le_bytes([fixture[10], fixture[11]]);
     let (mods_start, mods_len) = read_directory(fixture, count).unwrap()[b"MODS"];
-    let modules = read_zpkg_modules(fixture).unwrap();
-    assert_eq!(modules.len(), 2);
+    let mut cursor = Cursor::new(&fixture[mods_start..mods_start + mods_len]);
+    let member_count = cursor.read_u32().unwrap();
+    (0..member_count).map(|_| {
+        cursor.read_bytes(14).unwrap();
+        let offset = mods_start + cursor.position();
+        cursor.read_u32().unwrap();
+        for _ in 0..4 {
+            let len = cursor.read_u32().unwrap() as usize;
+            cursor.read_bytes(len).unwrap();
+        }
+        offset
+    }).collect()
+}
+
+const PACKED_TWO_MODULES: &[u8] = include_bytes!(
+    "../../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-multi-module/source.zpkg"
+);
+
+#[test]
+fn packed_members_can_share_signature_ranges() {
+    let offsets = packed_member_signature_offsets(PACKED_TWO_MODULES);
+    let modules = read_zpkg_modules(PACKED_TWO_MODULES).unwrap();
     assert_ne!(modules[0].0.functions[0].name, modules[1].0.functions[0].name);
 
-    let mods = &fixture[mods_start..mods_start + mods_len];
-    let mut cursor = Cursor::new(mods);
-    assert_eq!(cursor.read_u32().unwrap(), 2);
-    // Skip the first member's header and its four sized sections.
-    cursor.read_bytes(18).unwrap();
-    for _ in 0..4 {
-        let len = cursor.read_u32().unwrap() as usize;
-        cursor.read_bytes(len).unwrap();
-    }
-    let second_first_sig = mods_start + mods_len - cursor.remaining() + 14;
-    let mut shared = fixture.to_vec();
-    shared[second_first_sig..second_first_sig + 4].copy_from_slice(&0u32.to_le_bytes());
+    let mut shared = PACKED_TWO_MODULES.to_vec();
+    shared[offsets[1]..offsets[1] + 4].copy_from_slice(&0u32.to_le_bytes());
     let modules = read_zpkg_modules(&shared).unwrap();
     assert_eq!(modules[0].0.functions[0].name, modules[1].0.functions[0].name);
+}
+
+#[test]
+fn packed_members_can_read_signatures_out_of_order() {
+    let offsets = packed_member_signature_offsets(PACKED_TWO_MODULES);
+    let expected = read_zpkg_modules(PACKED_TWO_MODULES).unwrap();
+    let mut reversed = PACKED_TWO_MODULES.to_vec();
+    reversed[offsets[0]..offsets[0] + 4].copy_from_slice(&1u32.to_le_bytes());
+    reversed[offsets[1]..offsets[1] + 4].copy_from_slice(&0u32.to_le_bytes());
+    let actual = read_zpkg_modules(&reversed).unwrap();
+    assert_eq!(actual[0].0.functions[0].name, expected[1].0.functions[0].name);
+    assert_eq!(actual[1].0.functions[0].name, expected[0].0.functions[0].name);
+}
+
+#[test]
+fn packed_reader_handles_missing_signatures_and_validates_unreferenced_rows() {
+    let mut bytes = PACKED_TWO_MODULES.to_vec();
+    let offsets = packed_member_signature_offsets(&bytes);
+    let section_count = u16::from_le_bytes([bytes[10], bytes[11]]);
+    let (sigs, _) = read_directory(&bytes, section_count).unwrap()[b"SIGS"];
+    let count = u32::from_le_bytes(bytes[sigs..sigs + 4].try_into().unwrap());
+    bytes[offsets[0]..offsets[0] + 4].copy_from_slice(&(count + 1).to_le_bytes());
+    bytes[offsets[1]..offsets[1] + 4].copy_from_slice(&0u32.to_le_bytes());
+    let modules = read_zpkg_modules(&bytes).unwrap();
+    assert_eq!(modules[0].0.functions[0].name, "func#0");
+    assert_ne!(modules[1].0.functions[0].name, "func#0");
+
+    // Declaring one more row leaves the referenced row intact and truncates an unused row.
+    bytes[sigs..sigs + 4].copy_from_slice(&(count + 1).to_le_bytes());
+    assert!(read_zpkg_modules(&bytes).is_err());
 }
 
 #[test]

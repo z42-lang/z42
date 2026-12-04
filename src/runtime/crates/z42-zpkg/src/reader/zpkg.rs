@@ -87,10 +87,6 @@ impl<'a> ZpkgReader<'a> {
             );
         }
 
-        let sigs = sigs
-            .map(|sec| read_sigs(sec, pool, true)) // zpkg 0.2+ always has is_static in SIGS
-            .transpose()?
-            .unwrap_or_default();
         let mods = mods.ok_or_else(|| anyhow::anyhow!("packed zpkg missing MODS section"))?;
         read_mods_section(mods, pool, sigs)
     }
@@ -206,39 +202,23 @@ impl<'a> PackedMember<'a> {
     }
 }
 
-fn can_move_packed_signatures(mut cursor: Cursor<'_>, module_count: usize) -> bool {
-    // Writer-produced member ranges are ordered and disjoint. Keep the shared
-    // signature path for other ranges so a later member can still resolve them.
-    let mut previous_end = 0;
-    for _ in 0..module_count {
-        let Ok(member) = PackedMember::read(&mut cursor) else { return false };
-        if member.signature_start < previous_end {
-            return false;
-        }
-        let Some(end) = member.signature_start.checked_add(member.function_count) else { return false };
-        previous_end = end;
-    }
-    true
-}
-
 /// Decode the MODS section of a packed zpkg into one entry per inner
 /// module, returning `(Module, namespace)` pairs.
 pub(super) fn read_mods_section(
     sec: &[u8],
     pool: &[impl AsRef<str>],
-    mut global_sigs: Vec<FuncSig>,
+    signature_section: Option<&[u8]>,
 ) -> Result<Vec<(Module, String)>> {
     let mut cursor = Cursor::new(sec);
     let module_count = cursor.read_u32()? as usize;
     let mut result = Vec::with_capacity(module_count);
-    let move_signatures = can_move_packed_signatures(cursor.clone(), module_count);
+    let mut sigs = PackedSignatures::new(signature_section)?;
+    let mut signatures = Vec::new();
 
     for _ in 0..module_count {
         let member = PackedMember::read(&mut cursor)?;
         let namespace = pool_str_owned(pool, member.namespace_index)?;
-        let signature_start = member.signature_start;
-        let signature_count = member.function_count.min(global_sigs.len().saturating_sub(signature_start));
-        let signatures = &mut global_sigs[signature_start..signature_start + signature_count];
+        sigs.read_member(pool, member.signature_start, member.function_count, &mut signatures)?;
 
         let classes = if member.types.is_empty() { Vec::new() } else { read_type(member.types, pool)? };
         let id_map = IdMap::for_v1(
@@ -251,15 +231,12 @@ pub(super) fn read_mods_section(
         let registers = if member.registers.is_empty() { Vec::new() } else { read_regt(member.registers)? };
         let mut debug = debug.into_iter();
         let mut registers = registers.into_iter();
-        let mut signatures = signatures.iter_mut();
+        let mut member_signatures = signatures.drain(..);
         let mut functions = bodies.into_iter().enumerate().map(|(index, body)| {
-            let signature = signatures.next().map(|signature| {
-                if move_signatures { std::mem::take(signature) } else { signature.clone() }
-            });
             assemble_function(
                 index,
                 body,
-                signature,
+                member_signatures.next(),
                 debug.next().unwrap_or_default(),
                 registers.next().unwrap_or_default(),
             )
@@ -275,6 +252,7 @@ pub(super) fn read_mods_section(
             func_index: rustc_hash::FxHashMap::default(),
         }, namespace));
     }
+    sigs.finish(pool, &mut signatures)?;
     Ok(result)
 }
 
