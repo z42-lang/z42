@@ -1,18 +1,9 @@
 //! Compile-time OS backend selection. No runtime dispatch or VM types.
-#[cfg(all(unix, not(target_arch = "wasm32")))]
-mod unix;
-#[cfg(all(unix, not(target_arch = "wasm32")))]
-pub use unix::*;
-#[cfg(windows)]
-mod windows;
-#[cfg(windows)]
-pub use windows::*;
-#[cfg(target_arch = "wasm32")]
-mod wasm;
-#[cfg(target_arch = "wasm32")]
-pub use wasm::*;
-#[cfg(not(any(unix, windows, target_arch = "wasm32")))]
-mod fallback;
-#[cfg(not(any(unix, windows, target_arch = "wasm32")))]
-pub use fallback::*;
+#[cfg_attr(all(unix, not(target_arch = "wasm32")), path = "unix/mod.rs")]
+#[cfg_attr(windows, path = "windows/mod.rs")]
+#[cfg_attr(target_arch = "wasm32", path = "wasm/mod.rs")]
+#[cfg_attr(not(any(unix, windows, target_arch = "wasm32")), path = "fallback/mod.rs")]
+mod backend;
 mod common;
+
+pub(super) use backend::{fs, mem, net, process, random, signal, system, thread, time};

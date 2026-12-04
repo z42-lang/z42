@@ -9,9 +9,10 @@
 use std::alloc::{alloc, dealloc, handle_alloc_error, Layout};
 use std::ptr::NonNull;
 
-use crate::object::header::block::{payload_ptr_of, BlockType, GcBlockHeader, FIRST_GEN};
+use crate::object::header::{payload_ptr_of, BlockType, GcBlockHeader, FIRST_GEN};
+use crate::object::VarGcRef;
 use super::chunk::{class_for, CHUNK_ALIGN};
-use {super::VarRegion, crate::object::header::VarGcRef};
+use super::VarRegion;
 
 /// What a minor sweep of the region ([`VarRegion::sweep_young_with`]) did, with the details the
 /// heap's generational bookkeeping needs.
@@ -33,7 +34,7 @@ pub struct VarMinorSweep {
 
 impl VarRegion {
     /// Hand over (and forget) the addresses of every flagged block tombstoned since the last
-    /// call — see `block::SIDE_BIT`. The heap must drain this before any chunk is pooled or
+    /// call (the block's side-table bit is set). The heap must drain this before any chunk is pooled or
     /// freed: until then a listed address still holds the dead block's header.
     pub fn take_flagged_dead(&mut self) -> Vec<usize> {
         std::mem::take(&mut self.flagged_dead)

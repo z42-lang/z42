@@ -21,7 +21,7 @@
 //!
 //! Object model R8: the header records the payload length but not the size class (derived from
 //! it, `chunk::payload_class`) nor the owning chunk (sweeps know it; `chunk_of` finds it from an
-//! address), and the alive flag is the low bit of the generation (`block::ALIVE_GEN_BIT`) — that
+//! address), and the alive flag is the low bit of the generation (`ALIVE_GEN_BIT`) — that
 //! is what leaves the kind word free for an object's type descriptor.
 //!
 //! A [`VarGcRef`] handle is a single 8-byte tagged `NonNull<GcBlockHeader>` (low 48 bits =
@@ -65,7 +65,11 @@
 //! - [`holes`] — the TLAB's batched reuse of dead slots in partially-live chunks (M12).
 //! - this file — the `VarRegion` allocator itself (alloc / resolve / tombstone / sweep).
 
-use crate::object::header::block;
+use crate::object::header::{
+    drop_type_bit, payload_ptr_of, BlockType, GcBlockHeader, PayloadDropGlue,
+    ALIVE_GEN_BIT, FIRST_GEN, MAX_GEN_AGE,
+};
+use crate::object::VarGcRef;
 use std::alloc::dealloc;
 use std::collections::BTreeMap;
 use std::ptr::NonNull;
@@ -76,18 +80,14 @@ mod generation;
 mod holes;
 mod objects;
 
-use crate::object::header::block::{BlockType, GcBlockHeader, PayloadDropGlue};
 pub use objects::{DetachedBlock, VarMinorSweep};
-use crate::object::header::block::payload_ptr_of;
 pub(crate) use chunk::{class_for, class_for_with_limit, dedicated_free_count, resolve_loh_bytes, OVERSIZED_CLASS};
-use crate::object::header::block::{ALIVE_GEN_BIT, FIRST_GEN};
 use chunk::payload_class;
 pub use chunk::VarChunkClaim;
 #[cfg(test)]
 pub use chunk::VarChunkReclaim;
 pub use holes::VarHoleStash;
 pub(crate) use holes::prefetch_write;
-use crate::object::header::var_ref::VarGcRef;
 
 use chunk::{Chunk, FreeEntry, FreeSlot, NUM_CLASSES};
 
@@ -95,7 +95,7 @@ use chunk::{Chunk, FreeEntry, FreeSlot, NUM_CLASSES};
 // promotion age has to fit in it. `Z42_GC_PROMOTION_AGE` is clamped to the same ceiling at
 // construction (`gc::GcConfig::promotion_age`); this guards the compile-time default.
 const _: () = assert!(
-    crate::gc::PROMOTION_THRESHOLD <= block::MAX_GEN_AGE,
+    crate::gc::PROMOTION_THRESHOLD <= MAX_GEN_AGE,
     "PROMOTION_THRESHOLD exceeds the gen_age bits packed into GcBlockHeader::type_tag"
 );
 
@@ -193,7 +193,7 @@ pub struct VarRegion {
     /// region drops with the block still alive. `None` = all payloads POD (PR-1). Consumers
     /// storing non-POD payloads (e.g. closure `ClosureData` with an owned `String`) supply it.
     drop_glue: Option<PayloadDropGlue>,
-    /// Which block types `drop_glue` runs for (`block::drop_type_bit` mask). Checked before the
+    /// Which block types `drop_glue` runs for (`drop_type_bit` mask). Checked before the
     /// indirect call, so a reclaimed POD block (a string, a packed array) costs one branch.
     drop_types: u8,
     /// Object model R6: addresses of blocks tombstoned while carrying `SIDE_BIT` /
@@ -334,7 +334,7 @@ impl VarRegion {
     }
 
     /// Construct a region whose non-POD payloads — blocks of the types in the `types` mask
-    /// (`block::drop_type_bit`) — are finalized by `glue` on reclaim.
+    /// (`drop_type_bit`) — are finalized by `glue` on reclaim.
     pub fn with_drop_glue(glue: PayloadDropGlue, types: u8) -> Self {
         let mut r = Self::default();
         r.drop_glue = Some(glue);
@@ -360,7 +360,7 @@ impl VarRegion {
                 let h = unsafe { header.as_ref() };
                 (h.block_type(), h.size())
             };
-            if self.drop_types & block::drop_type_bit(bt) == 0 {
+            if self.drop_types & drop_type_bit(bt) == 0 {
                 return;
             }
             let freed = unsafe { glue(bt, header, size) };

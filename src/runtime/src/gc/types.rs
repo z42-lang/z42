@@ -12,7 +12,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use crate::object::header::arr_ref::WeakArrRef;
+use crate::object::WeakArrRef;
 
 // ── Handles ──────────────────────────────────────────────────────────────────
 

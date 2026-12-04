@@ -16,11 +16,8 @@
 //! - **weak references** record the owning chunk's reuse epoch (`WeakObjRef`), so an upgrade
 //!   never reads memory that was re-carved or handed back to the allocator.
 
-use crate::object::header::arr_ref::{ArrRef, WeakArrRef};
-use crate::object::header::obj_ref::{ObjRef, WeakObjRef};
 use crate::gc::types::FinalizerFn;
-use crate::object::header::VarGcRef;
-use crate::object::Value;
+use crate::object::{ArrRef, ObjRef, Value, VarGcRef, WeakArrRef, WeakObjRef};
 
 impl crate::gc::Heap {
     /// The block of an object or array `Value` — what side tables and the remembered set key on.

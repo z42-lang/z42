@@ -3,7 +3,7 @@
 //! (raw slot pointers, in-place header rewrites): run under
 //! `cargo +nightly miri test -p z42 --lib gc::var_region::holes`.
 
-use super::super::block::{BlockType, FIRST_GEN};
+use crate::object::header::{BlockType, FIRST_GEN};
 use super::super::chunk::class_for;
 use super::super::{VarGcRef, VarRegion};
 use super::{VarHoleStash, GEN_REUSE_SPAN, HOLE_BATCH};
