@@ -10,7 +10,8 @@ class LogSummaryCommand : Command {
     [Argument(description: "path to the UTF-8 log file", required: true)]
     public string Input = "";
 
-    [Option(shortName: "l", description: "level to count", choices: new string[]{ "ERROR", "WARN", "INFO" })]
+    [Option(shortName: "l", description: "Count {choices} entries. Default: {default}.",
+        choices: new string[]{ "ERROR", "WARN", "INFO" })]
     public string Level = "ERROR";
 
     public LogSummaryCommand() : base("log-summary", "Count log entries by level") {}

@@ -12,7 +12,7 @@ USAGE:
     log-summary [OPTIONS] <input>
 
 OPTIONS:
-    -l, --level <level>    level to count {ERROR|WARN|INFO}  [default: ERROR]
+    -l, --level <level>    Count ERROR | WARN | INFO entries. Default: ERROR.
     -h, --help    Print this help and exit
 
 ARGS:

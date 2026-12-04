@@ -15,7 +15,9 @@ public class Argument {
     public Type ValueType;
     /// 默认值（未给出时的值）；构造时传 null = 类型默认。
     public object DefaultValue;
-    /// 帮助说明。
+    /// 帮助说明，可用 `{name}`、`{default}` 和 `{choices}` 引用参数声明。
+    ///
+    /// `{name}` 显示位置参数名。默认值、候选值与转义规则见 `Option.Description`。
     public string Description;
     /// 允许的取值；null = 不限（enum 自动注入）。数组逐项检查。
     public string[] Choices;
