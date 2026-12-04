@@ -3,6 +3,7 @@
 //! real fields/methods into populated `FieldInfo`/`MethodInfo` objects is
 //! covered by the z42 `[Test]` + golden tests (they run with z42.core present).
 
+use super::generics::class_type_arg_name;
 use super::*;
 use crate::{
     zpkg::NameIndex,

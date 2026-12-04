@@ -1,6 +1,3 @@
-// 各子模块都自带 `pub mod typed`（typed-builtin 惯例）：glob 再导出必然同名，
-// 消费方一律走完整路径（如 `reflection::accessors::typed`），不在此消歧。
-#![allow(ambiguous_glob_reexports)]
 //! Reflection builtins — read-only type introspection backing `Std.Type` and
 //! `Std.Reflection.{FieldInfo,MethodInfo,ParameterInfo}` (add-reflection-mvp).
 //!
@@ -18,14 +15,10 @@
 //!   - Method signatures (params/return/static) are read on demand from the
 //!     method's `Function` via `ctx.try_lookup_function` — no persisted
 //!     per-type method table, no wire-format change.
-//! Split into concern submodules (refactor-reflection-split): the single
-//! `reflection.rs` (2840 lines) exceeded the 500-line hard cap. mod.rs is a
-//! thin hub — imports + shared consts + a private re-glob of each concern
-//! module (so siblings see each other via `use super::*`) + `pub use` to keep
-//! the public API (`reflection::builtin_*` / `make_type_*`).
-//!
+//! Rust callers use the operations exported here. The core provider registers
+//! the reflection builtins through a single, ordered descriptor slice.
 
-use crate::exec::builtin_abi::BuiltinError;
+use crate::exec::builtin_abi::{self as abi, BuiltinError};
 use crate::exec::{self, args::CallArgs};
 use crate::exec::outcome::ExecOutcome;
 use crate::metadata::{reflection::MemberKey, Function, Module};
@@ -46,43 +39,88 @@ const STD_REFLECTION_CONSTRUCTORINFO: &str = "Std.Reflection.ConstructorInfo";
 const STD_REFLECTION_PARAMINFO: &str = "Std.Reflection.ParameterInfo";
 const STD_REFLECTION_PROPERTYINFO: &str = "Std.Reflection.PropertyInfo";
 
-mod type_object;
+mod accessors;
+mod attributes;
+mod enums;
+mod fields;
+mod generics;
+mod invoke;
 mod member_types;
-pub(crate) mod enums;
-pub(crate) mod type_query;
-pub(crate) mod fields;
-pub(crate) mod methods;
-pub(crate) mod properties;
-pub(crate) mod attributes;
-pub(crate) mod generics;
-pub(crate) mod methodof;
-pub(crate) mod invoke;
-// accept-boxed-struct-field-get: `field_get` 的 BoxedStruct 臂复用 `boxed_struct_field_get`
-// （按名取装箱 struct 的叶子）⇒ 模块对 crate 内可见，函数仍是 `pub(crate)`。
-pub(crate) mod accessors;
-pub(crate) mod module_load;
+mod methodof;
+mod methods;
+mod module_load;
+mod properties;
+mod static_value;
+mod type_object;
+mod type_query;
 
-pub use self::type_object::*;
-use self::member_types::*;
-pub use self::fields::*;
-pub use self::attributes::*;
-pub use self::methods::*;
-pub use self::properties::*;
-pub use self::generics::*;
-pub use self::enums::*;
-pub use self::type_query::*;
-pub use self::invoke::*;
-pub use self::accessors::*;
-pub use self::module_load::*;
-pub use self::methodof::*;
+pub use accessors::{
+    field_get_value, field_set_value, property_get_value, property_get_value_indexed,
+    property_set_value, property_set_value_indexed,
+};
+pub use attributes::{member_attributes, member_has_attribute};
+pub use enums::{enum_is_defined, enum_name, enum_names, enum_parse, enum_values, type_enum_underlying};
+pub use fields::{fieldof, type_fields};
+pub use generics::{class_default, class_type_arg, type_make_generic};
+pub use invoke::{
+    activator_create, ctor_invoke, invoke_static, method_generic_arguments,
+    method_generic_definition, method_invoke, method_make_generic, type_get_type,
+};
+pub use methodof::methodof;
+pub use methods::{type_constructors, type_get_method, type_methods};
+pub use module_load::{load_bytecode_in_memory, load_module, run_goldens_isolated};
+pub use properties::{propertyof, type_properties};
+pub use static_value::member_names_of_static_value;
+pub use type_object::{
+    make_constructed_type, make_type_from_name, make_type_object, type_full_name, type_simple_name,
+};
+pub use type_query::{
+    member_declaring_type, type_base, type_declaring_type, type_element, type_generic_args,
+    type_generic_definition, type_interfaces, type_is_abstract, type_is_assignable_from,
+    type_is_class, type_is_delegate, type_is_enum, type_is_generic, type_is_generic_definition,
+    type_is_interface, type_is_nested, type_is_primitive, type_is_record, type_is_sealed,
+    type_is_value_type, type_members, type_nested_types, type_visibility,
+};
+
+pub(crate) use invoke::reentry;
+pub(crate) use methods::{build_free_function_info, build_method_info};
+pub(crate) use type_object::{type_value_arg_name, type_value_name};
+
+use invoke::{invoke_function, invoke_property_setter, unbox_reflective_arg};
+use member_types::{
+    inherited_member_type, member_subst, projected_base_type, projected_member_type, MemberScopes,
+    MemberSubst, ProjectionRoots, SignatureScope,
+};
+use methods::{build_method_info_ex, declaration_name, reflected_method_name, reown_params, MethodOwner};
+use properties::property_accessor;
+use type_object::{
+    alloc_member, alloc_member_with_native, alloc_named, build_constructed_type, canonical_type_name,
+    declaration_key, declaration_owner_name, instantiation_desc, intern_member, make_array_type,
+    make_constructed_type_from_values, member_assembly_of, member_handle_of,
+    primitive_fqn, projected_declaring_type, read_obj_slot, reflected_owner_desc, reflected_type_key,
+    resolve_named_type, simple_method_name, split_generic_args, type_handle, type_handle_of,
+    write_published_slot,
+};
+
+// The core provider assigns builtin IDs in descriptor order.
+const PARTS: &[&[abi::BuiltinDesc]] = &[
+    enums::typed::DESCS,
+    type_query::typed::DESCS,
+    fields::typed::DESCS,
+    methods::typed::DESCS,
+    properties::typed::DESCS,
+    attributes::typed::DESCS,
+    generics::typed::DESCS,
+    methodof::typed::DESCS,
+    invoke::typed::DESCS,
+    accessors::typed::DESCS,
+    module_load::typed::DESCS,
+    static_value::typed::DESCS,
+];
+pub(crate) const DESCS: &[abi::BuiltinDesc] = &abi::concat_descs::<{ abi::descs_len(PARTS) }>(PARTS);
 
 #[cfg(test)]
-#[path = "reflection_tests.rs"]
 mod reflection_tests;
 
 #[cfg(test)]
 mod reflection_cache_tests;
-
-mod static_value;
-pub use static_value::member_names_of_static_value;
-pub(crate) use static_value::typed as static_value_builtins;
