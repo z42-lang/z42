@@ -10,6 +10,11 @@
 //! ```compile_fail
 //! use z42::host::entry_api::RuntimeEntry;
 //! ```
+//!
+//! Backend path discovery is private to component management.
+//! ```compile_fail
+//! use z42::components::backend_library::resolve;
+//! ```
 extern crate self as z42;
 pub use z42_zpkg as zpkg;
 mod composition;

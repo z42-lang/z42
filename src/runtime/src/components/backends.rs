@@ -1,9 +1,10 @@
-//! Backend source selection and registration before any managed execution.
-use super::options::ComponentOptions;
+//! Backend selection policy and required components for each execution mode.
+use super::{backend_library, linked, options::ComponentOptions};
 use anyhow::{bail, Result};
+#[cfg(test)]
 use std::path::PathBuf;
-use crate::components::abi::*;
-use crate::{zpkg::ExecMode, exec::EngineRegistry};
+use super::abi::{ComponentId, INTERP_COMPONENT, JIT_COMPONENT};
+use crate::zpkg::ExecMode;
 
 #[derive(Clone, Debug, Default)]
 pub enum BackendSource {
@@ -27,35 +28,11 @@ pub fn jit_supported() -> bool {
     // target matrix (build.rs); this named wrapper keeps call sites readable.
     cfg!(z42_jit_supported)
 }
-pub(super) fn linked(id: ComponentId) -> Option<ComponentInit> {
-    if let Some(init) = super::linked::find(id) { return Some(init); }
-    if id == INTERP_COMPONENT {
-        #[cfg(test)]
-        { return Some(crate::interp::component::z42_interp_init); }
-    }
-    #[cfg(test)]
-    if id == PROFILER_COMPONENT { return Some(crate::profiler::component::z42_profiler_init); }
-    None
-}
-
-fn backend_library(id: ComponentId) -> (&'static str, &'static str) {
-    if id == INTERP_COMPONENT {
-        ("z42_interp", "z42_interp_init")
-    } else if id == PROFILER_COMPONENT {
-        ("z42_profiler", "z42_profiler_init")
-    } else if id == DEBUGGER_COMPONENT {
-        ("z42_debugger", "z42_debugger_init")
-    } else {
-        ("z42_jit", "z42_jit_init")
-    }
-}
-fn dynamic_paths(id: ComponentId, policy: &crate::loader::NativeLoading) -> Vec<PathBuf> {
-    let (stem, _) = backend_library(id);
-    crate::pal::dynlib::candidate_paths(stem, policy.search_dirs.clone())
-}
 fn auto_available(id: ComponentId) -> bool {
-    if linked(id).is_some() { return true; }
-    cfg!(feature = "component-loading") && dynamic_paths(id, &Default::default()).iter().any(|path| known_source(path))
+    if linked::backend(id).is_some() { return true; }
+    cfg!(feature = "component-loading")
+        && backend_library::candidates(id, crate::loader::NativeLoading::default().search_dirs)
+            .iter().any(|path| known_source(path))
 }
 pub(super) fn known_source(path: &std::path::Path) -> bool {
     if path.is_file() { return true; }
@@ -67,34 +44,26 @@ pub(super) fn known_source(path: &std::path::Path) -> bool {
 pub fn jit_available() -> bool { cfg!(feature = "jit") && jit_supported() && auto_available(INTERP_COMPONENT) && auto_available(JIT_COMPONENT) }
 pub fn interp_available() -> bool { auto_available(INTERP_COMPONENT) }
 pub(super) fn select(options: ComponentOptions, source: &BackendSource, id: ComponentId, name: &str, policy: &crate::loader::NativeLoading) -> Result<ComponentOptions> {
-    let init = linked(id);
+    let init = linked::backend(id);
     match source {
         BackendSource::Disabled => bail!("{name} backend is disabled"),
         #[cfg(test)]
         BackendSource::Linked => {
             let init = init.ok_or_else(|| anyhow::anyhow!("{name} backend is not statically linked"))?;
-            Ok(unsafe { options.with_linked(id, init, super::linked::origin(id)) })
+            Ok(unsafe { options.with_linked(id, init, linked::origin(id)) })
         }
-        BackendSource::Auto if init.is_some() && policy.allows(super::linked::origin(id)) => {
+        BackendSource::Auto if init.is_some() && policy.allows(linked::origin(id)) => {
             let init = init.ok_or_else(|| anyhow::anyhow!("{name} backend is not statically linked"))?;
-            Ok(unsafe { options.with_linked(id, init, super::linked::origin(id)) })
+            Ok(unsafe { options.with_linked(id, init, linked::origin(id)) })
         }
         _ => {
             policy.check(crate::loader::NativeOrigin::RuntimeLoad)?;
-            let path = match source {
+            let requested = match source {
                 #[cfg(test)]
-                BackendSource::Dynamic(path) => path.clone(),
-                _ => {
-                    let paths = dynamic_paths(id, policy);
-                    paths.iter().find(|p| p.is_file() || crate::pal::dynlib::is_loader_name(p)).cloned().ok_or_else(|| anyhow::anyhow!(
-                        "{name} backend unavailable: no linked selection and dynamic library was not found; searched {}",
-                        paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")))?
-                },
+                BackendSource::Dynamic(path) => Some(path.as_path()),
+                _ => None,
             };
-            if !path.is_file() && !crate::pal::dynlib::is_loader_name(&path) {
-                bail!("{name} backend unavailable: no linked selection and dynamic library `{}` was not found", path.display());
-            }
-            let (_, symbol) = backend_library(id);
+            let (path, symbol) = backend_library::resolve(id, requested, &policy.search_dirs, name)?;
             Ok(unsafe { options.with_dynamic(id, path, symbol) })
         }
     }
@@ -107,13 +76,4 @@ impl BackendOptions {
         let extra = if mode == ExecMode::Jit { select(extra, &self.jit, JIT_COMPONENT, "JIT", policy)? } else { extra };
         Ok(user.merged(&extra))
     }
-}
-
-pub(crate) fn registry() -> EngineRegistry {
-    #[cfg(test)]
-    let baseline = Some(&crate::interp::engine::ENGINE as &'static dyn crate::exec::Engine);
-    #[cfg(not(test))]
-    let baseline = None;
-    let registry = EngineRegistry::new(baseline);
-    registry
 }

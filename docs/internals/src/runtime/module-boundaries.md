@@ -150,7 +150,7 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 | 组合根分散且成环 | `composition.rs`、`vm/defaults.rs`、`vm/mod.rs`、`vm/wiring.rs`、`vm/assembly.rs` 各有一段构造；`vm` 反向引用 `composition` | 构造与析构次序没有单一所有者。目标：构造入口归 vm |
 | mutator 挂接没有 RAII | `vm/mod.rs` 里 `register_context` 与 `attach_mutator` 是两次调用；`threads/state.rs` 的 `VmContextPtr` 手写 `Send` / `Sync` | 目标：一个守卫完成注册、挂接与撤销 |
 | 编译器发射的 VM 语义 builtin 住在 corelib | `corelib/core/union_frame.rs`、`corelib/core/convert.rs` 里的 `__union_*`、`__box_*` 转发回 `exec::ops` | 调用路径多绕一层 builtin 表。目标：归 exec 自有的描述符模块 |
-| 测试门面进入生产代码 | 解释器经 `#[path]` 编进核心 crate（`lib.rs`），`z42_test_facade`；`components/backends.rs` 的 `cfg(test)` 枚举变体与 `registry()` 预注册 | 单测走的不是生产装配路径。目标：解释器采用 JIT 的测试配方后删除门面 |
+| 测试门面进入生产代码 | 解释器经 `#[path]` 编进核心 crate（`lib.rs`），`z42_test_facade`；`components/backends.rs` 的 `cfg(test)` 来源选项与 `components::api::engine_registry` 测试预注册 | 单测走的不是生产装配路径。目标：解释器采用 JIT 的测试配方后删除门面 |
 | AOT 只广告 | AOT 在 CLI、C ABI、平台能力上报可用但未实现（`components/backends.rs`、`exec/engine.rs`） | 目标：AOT 停止广告 |
 | 泛型在运行期按名字识别 | 导入的泛型实例化没有 TypeId，`is` / `as` 首次判定仍走字符串比较与名字链遍历，之后按 (定义, 实参条目, 目标) 记忆（`exec/ops/cast.rs`）；类型实参是 `String`（`object/types/type_args.rs`）；标记靠字符串替换（`exec/call/type_param_env.rs`；类型判定站点按站点分类一次，整个名字是一个标记的目标借用驻留实参，其余拼写仍每次替换；槽键是模板的接口调用点按（接收者类型，绑定后的实参）记住被调方）；泛型祖先是属性里的字符串模板（`object/types/type_desc.rs`） | 目标：实例化惰性物化身份，类型实参改成驻留的结构化句柄 |
 | 对外面没有区分宿主与后端 | 领域根全部 `pub mod`，`#[doc(hidden)]` 只标组件与测试钩子 | 目标：后端所需事实集中到 bridge，其余按模块收 `pub(crate)` |
@@ -228,7 +228,7 @@ C initialize 当前建立进程单例宿主会话，不等于创建一个承载�
 | host/session.rs、interop/state.rs | Rust/C 嵌入会话；原生模块/类型/buffer 状态 | 宿主会话命名已收口；interop 候选为 native_resources.rs |
 | threads/state.rs、loader/state.rs、exec/state.rs、metadata/state.rs | mutator、加载、执行、链接状态 | mutator_state.rs、loader_state.rs、execution_state.rs、link_state.rs |
 | 四处 builtins.rs | 组装提供方、声明导出、名称目录、执行派发 | builtin_registry_builder.rs、core_builtin_descriptors.rs、builtin_symbol_catalog.rs、builtin_dispatch.rs |
-| components/backends.rs | 来源选择、平台发现、初始引擎注册表 | source/discovery 按职责拆分；装配协调由内部 api 拥有，同构建协议位于 components::abi |
+| components/backends.rs、backend_library.rs、linked.rs | 执行模式与来源策略、动态库发现、链接工厂登记与查找 | 初始引擎注册表由内部 api 构造，后端协议位于 components::abi |
 | loader/native.rs、exec/native.rs | 原生库装入/注册；native 调用服务 | native_library_loader.rs、native_module_registration.rs、native_call_services.rs |
 | host/mod.rs、diagnostics/mod.rs、diagnostics/exit_report.rs、components/profiling.rs | 功能级诊断请求、退出报告与 profiler 装配 | host 导出功能入口，diagnostics 负责观察与输出，components 负责能力绑定 |
 | object/protocol.rs、exec/ops/stringify.rs | 对象能力契约；托管调用/默认文本物化 | 定义与执行桥已按所有者分开；继续检查 exec/ops 中布局/存储事实与执行编排的混合 |
@@ -261,7 +261,7 @@ SATB 删除屏障留在底层存储原语，插入屏障由对象写入接口补
 
 ## 边界与限制
 
-本页描述当前缺口和目标，不表示公开面已被封闭；架构棘轮只覆盖模块引用与按名查找，可见性层面尚无检查。当前 host、组件模块和后端仍有上表所列公开路径。
+本页描述当前缺口和目标，不表示公开面已被封闭；架构扫描检查模块引用、按名查找和显式指向 `interop::exports` 的旧导入。公开签名与私有模块边界由编译示例覆盖。当前 host、组件模块和后端仍有上表所列公开路径。
 普通宿主 API 收口涉及 Rust 签名、C 静态装配头、launcher/workload 胶水与真实 SDK 消费者，需同轮迁移和验证。
 GC/对象、线程/执行及元数据共享的数据契约需要单独建模，不能通过把全部目录改为私有或抽一个万能 trait 修复。
 

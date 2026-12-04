@@ -109,7 +109,7 @@ impl Drop for HeapGuard {
 /// (heap-less contexts: pre-VM module load, unit tests without a VM).
 ///
 /// The returned reference's lifetime is unbounded (`'static`) — matching
-/// `exec::active_vm::current_vm`'s pattern — and is sound only for **transient**
+/// `exec::current_vm`'s pattern — and is sound only for **transient**
 /// use that completes before the installing [`HeapGuard`] drops. Callers
 /// (`Str::new`) allocate and return an owned handle without letting the borrow
 /// escape.

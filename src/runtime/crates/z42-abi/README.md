@@ -18,7 +18,7 @@ z42 Tier 1 native interop ABI 的 Rust 镜像。是 [`z42_abi.h`](../../include/
 
 C 协议头 `z42_abi.h`、`z42_native.h` 位于 `runtime/include/`，与 Rust 镜像同仓维护；发布时展开为平铺头文件。
 
-本 crate 只声明 `extern "C"` 签名；函数实现在 VM 主 crate `z42` 的 `src/interop/`（`exports.rs` 等，见 [`src/interop/README.md`](../../src/interop/README.md)）。
+本 crate 只声明 `extern "C"` 签名；函数实现在 VM 主 crate `z42` 的 `src/interop/`（见 [`src/interop/README.md`](../../src/interop/README.md)）。
 
 ## 依赖关系
 

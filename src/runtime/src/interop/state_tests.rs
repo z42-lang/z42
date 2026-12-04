@@ -70,10 +70,10 @@ fn registered_types_share_with_workers_preserve_duplicates_and_isolate_vms() {
 fn c_abi_duplicate_registration_retains_its_error_contract() {
     let desc = descriptor();
     let ctx = VmContext::new();
-    let _guard = super::exports::VmGuard::enter(&ctx);
-    let first = unsafe { super::exports::z42_register_type(&*desc) };
+    let _guard = crate::exec::VmGuard::enter(&ctx);
+    let first = unsafe { super::z42_register_type(&*desc) };
     assert!(!first.0.is_null());
-    let duplicate = unsafe { super::exports::z42_register_type(&*desc) };
+    let duplicate = unsafe { super::z42_register_type(&*desc) };
     assert!(duplicate.0.is_null());
     let error = super::error::last();
     assert_eq!(error.code, 905);

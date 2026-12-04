@@ -39,6 +39,17 @@ pub(super) fn find(id: ComponentId) -> Option<ComponentInit> {
     providers().read().get(&id).map(|p| p.0)
 }
 
+pub(super) fn backend(id: ComponentId) -> Option<ComponentInit> {
+    if let Some(init) = find(id) { return Some(init); }
+    #[cfg(test)]
+    {
+        use super::abi::{INTERP_COMPONENT, PROFILER_COMPONENT};
+        if id == INTERP_COMPONENT { return Some(crate::interp::component::z42_interp_init); }
+        if id == PROFILER_COMPONENT { return Some(crate::profiler::component::z42_profiler_init); }
+    }
+    None
+}
+
 #[cfg(test)]
 #[path = "linked_tests.rs"]
 mod tests;

@@ -4,8 +4,7 @@
 //! the z42 host (or links statically against the test binary) and calls
 //! these to register and resolve native types.
 //!
-//! Native callbacks find the active context through VM execution's
-//! `active_vm` slot. [`VmGuard`] re-exports its activation guard.
+//! Native callbacks access the context installed by [`crate::exec::VmGuard`] on this thread.
 
 use std::ffi::CStr;
 use std::os::raw::c_char;
@@ -19,8 +18,7 @@ use super::registry::RegisteredType;
 
 const ABI_VERSION_MISMATCH: u32 = 906;
 
-pub use crate::exec::active_vm::VmGuard;
-pub(crate) use crate::exec::active_vm::current_vm;
+use crate::exec::current_vm;
 
 // ── Z42TypeRef sentinels ────────────────────────────────────────────────
 

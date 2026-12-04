@@ -11,12 +11,13 @@
 
 | 文件 | 职责 |
 |---|---|
-| `api.rs` | 内部准备协调、执行角色绑定/附着/查询及 profiler 来源配置 |
+| `api.rs` | 内部准备协调、执行角色绑定/附着/查询、初始引擎注册表及 profiler 来源配置 |
 | `catalog.rs` | 按启用根准备工厂依赖闭包、缓存与描述符校验、实例依赖排序和 loader 代码句柄 |
 | `options.rs` | 启用根与可用提供方配置、事务装配入口和带租约的只读查询 |
 | `instance.rs` | 每 VM 创建/销毁、核心与依赖服务、接口租约和反序清理 |
 | `profiling.rs` | profiler 按需装配、同核心身份检查与代码寿命 |
-| `backends.rs` | interp/JIT 来源选择、候选发现、目标能力和初始引擎注册表 |
+| `backends.rs` | interp/JIT 来源选择、目标能力和执行模式所需组件 |
+| `backend_library.rs` | 各后端的动态库名称、入口符号与候选路径 |
 | `ffi.rs` | 最终链接组合的 C 登记契约（声明在 `../../include/z42_components.h`）；返回组件状态，不访问 host 错误槽 |
 | `linked.rs` | 进程寿命的静态链接与共享链接工厂登记；不保存 VM 实例 |
 | `execution_roles.rs` | 基线/优化角色到提供方的不可变绑定，实例创建前验证接口 |

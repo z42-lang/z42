@@ -58,9 +58,9 @@ pub fn load_library(ctx: &VmContext, path: &Path) -> Result<()> {
         })?;
 
     // Call the entry. The library is expected to invoke `z42_register_type`
-    // for each of its types; those calls flow through `exports::z42_register_type`
+    // for each of its types; those calls flow through `interop::z42_register_type`
     // → `interop::register_native_type` on the current thread.
-    let _guard = super::exports::VmGuard::enter(ctx);
+    let _guard = crate::exec::VmGuard::enter(ctx);
     unsafe { register() };
 
     Ok(())

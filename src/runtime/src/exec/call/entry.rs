@@ -42,7 +42,7 @@ pub(crate) fn invoke_entry(
         )));
     }
     #[cfg(feature = "native-interop")]
-    let _vm_guard = crate::exec::active_vm::VmGuard::enter(ctx);
+    let _vm_guard = crate::exec::VmGuard::enter(ctx);
     let _heap_guard = crate::gc::ambient::HeapGuard::enter(ctx.heap());
     let _roots = ctx.heap().pin_all(args.iter().copied());
     prepare();

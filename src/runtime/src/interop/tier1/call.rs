@@ -1,7 +1,7 @@
 //! Registered native type dispatch behind the VM's native call contract.
 use crate::object::Value;
 use crate::vm::VmContext;
-use crate::exec::native::NativeCallError;
+use super::NativeCallError;
 use super::{marshal, dispatch as ndisp};
 
 pub(crate) fn call_registered(
