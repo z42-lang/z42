@@ -9,8 +9,7 @@
 //! 组成：
 //!
 //! - 声明：`TestAttributes.z42` 的 attribute 族（作者与 runner 共享的契约）；
-//! - 发现：[`TestDiscovery`]——`Assembly.GetFunctions()` + 各类型静态方法，只读 attribute
-//!   活实例，不依赖产物里的测试专用元数据或 VM 测试能力；
+//! - 发现：[`TestDiscovery`]——扫描自由函数和静态方法的 attribute 元数据，再读取测试、基准和夹具的 attribute 实例；
 //! - 运行：[`Runner`]（pretty / json 两种输出；`RunModuleResults` 供跨模块聚合）；
 //! - 基准：[`Bencher`] 计时采样与摘要行，`BenchStats` 把摘要行解析成结构化数据；
 //! - 输出捕获：`TestIO`——捕获被测代码的 stdout / stderr，嵌套按栈组合；
