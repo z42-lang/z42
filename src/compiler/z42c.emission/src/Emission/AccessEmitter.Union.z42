@@ -75,15 +75,12 @@ public sealed partial class AccessEmitter {
     }
 
     private TypedReg _tryReadWideUnionElement(BoundIndex index) {
-        if (!PackedUnion.HasInlineStorage(index.Type())) { return null; }
-        UnionStorageLayout layout = UnionStorageLayout.WideFor(index.Type());
-        if (layout == null) { return null; }
+        Z42Type type = this._ctx.ConcreteUnionType(index.Type());
+        UnionStorageLayout layout = UnionStorageLayout.WideFor(type);
+        if (layout == null || !layout.SupportsInlineStorage()) { return null; }
         TypedReg array = this._ee.Emit(index.Target);
         TypedReg subscript = this._ee.Emit(index.Index);
-        TypedReg value = this._ee._allocWideUnion(index.Type(), layout);
-        this._ctx.Emit(new BuiltinInstr(this._ctx.Alloc(IrType.Void), "__union_array_read",
-            new TypedReg[] { value, array, subscript }, 3));
-        return value;
+        return this._ee._readWideUnionArrayElement(array, subscript, type, layout);
     }
 
     private TypedReg _tryReadUnionField(BoundExpr receiver, string name, Z42Type type) {

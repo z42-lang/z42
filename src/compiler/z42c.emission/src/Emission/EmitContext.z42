@@ -771,8 +771,10 @@ public sealed class EmitContext {
 
     internal ITypeParamMap UnionTypeArgs;
     internal Z42Type ConcreteUnionType(Z42Type type) {
-        if (this.UnionTypeArgs == null || !(type is Z42InstantiatedType)
-            || UnionCaseSymbol.UnionOf(type) == null || IfaceSlotKeys.IsClosed(type)) { return type; }
+        if (this.UnionTypeArgs == null) { return type; }
+        Z42Type value = PackedUnion._elementOrValue(type);
+        if (!(value is Z42InstantiatedType) || UnionCaseSymbol.UnionOf(value) == null
+            || IfaceSlotKeys.IsClosed(value)) { return type; }
         return TypeSubst.Apply(type, this.UnionTypeArgs);
     }
 

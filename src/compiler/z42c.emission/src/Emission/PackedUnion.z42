@@ -277,10 +277,10 @@ internal static class PackedUnion {
         return false;
     }
 
-    internal static bool NeedsRuntimeMetadata(BoundExpr expr) {
+    internal static bool NeedsRuntimeMetadata(BoundExpr expr, Z42Type type) {
         if ((expr is BoundNew || expr is BoundArrayNew || expr is BoundArrayLit)
             && PackedUnion._needsConcreteHost(PackedUnion._elementOrValue(expr.Type()))) { return true; }
-        if (PackedUnion._nested(expr.Type())) { return true; }
+        if (PackedUnion._nested(type)) { return true; }
         if (expr is BoundCall) {
             var call = expr as BoundCall;
             return (call.Receiver != null && PackedUnion.Contains(call.Receiver.Type()))
@@ -319,11 +319,15 @@ internal static class PackedUnion {
             Z42Type right = binary.Right.Type();
             if (binary.Op == "==" || binary.Op == "!=") {
                 // Array comparisons use the identity of the array reference.
-                return (PackedUnion.Contains(left) && !PackedUnion._hasArrayStorage(left))
-                    || (PackedUnion.Contains(right) && !PackedUnion._hasArrayStorage(right));
+                return (PackedUnion.Contains(left) && !PackedUnion._isUnionArray(left))
+                    || (PackedUnion.Contains(right) && !PackedUnion._isUnionArray(right));
             }
             return PackedUnion.Contains(left) || PackedUnion.Contains(right);
         }
         return false;
+    }
+
+    private static bool _isUnionArray(Z42Type type) {
+        return type is Z42ArrayType array && UnionCaseSymbol.UnionOf(array.Elem) != null;
     }
 }

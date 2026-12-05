@@ -62,7 +62,7 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
                 this._ctx.Emit(new ConstNullInstr(error));
                 return error;
             }
-            if (PackedUnion.NeedsRuntimeMetadata(e)) {
+            if (PackedUnion.NeedsRuntimeMetadata(e, type)) {
                 this._ctx.Gen.Diags.Error(DiagnosticCodes.UnsupportedSyntax, "this union use requires runtime type metadata", e.Span);
                 return this._emitConcreteDefault(e.Type());
             }
@@ -72,7 +72,9 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
 
     private bool _canProjectUnion(BoundExpr expression) {
         if (expression is BoundAssign assign) { return this._canProjectUnion(assign.Target); }
-        if (expression is BoundIndex) { return false; }
+        if (expression is BoundIndex index) {
+            return index.Target.Type() is Z42ArrayType && this._canProjectUnion(index.Target);
+        }
         if (expression is BoundMember member) {
             return this._ctx.Gen.SpecUnionHost != null && member.Target.Type() == this._ctx.OwnerCt;
         }
@@ -332,7 +334,7 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
         // 元素类型名须与 C# Z42TypeName 一致：prim / 泛型形参保留短名；类·实例化用 FQ
         // （镜像 add-reflection-array-element-type：数组运行期非擦除，elem 名须可解析）。
         string elemName = an.ElemName;
-        Z42ArrayType at = an.Type() as Z42ArrayType;
+        Z42ArrayType at = this._ctx.ConcreteUnionType(an.Type()) as Z42ArrayType;
         if (at != null && !(at.Elem is Z42GenericParamType)) {
             // 元素名出自 `_arrayElemName`（数组类型测试目标同一函数）。不能用 `an.ElemName`：它来自
             // `Z42Type.Name()`，渲染成 `Pair<P2, Int32>`——wrapper 名 + 空格；实例化 struct 元素名对不上
@@ -360,7 +362,7 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
         return dst;
     }
     public TypedReg VisitArrayLit(BoundArrayLit al, Unit d) {
-        Z42ArrayType at = al.Type() as Z42ArrayType;
+        Z42ArrayType at = this._ctx.ConcreteUnionType(al.Type()) as Z42ArrayType;
         bool inlineUnion = at != null && PackedUnion.HasInlineStorage(at.Elem);
         TypedReg[] elemRegs = new TypedReg[al.ElemCount];
         int ei = 0;

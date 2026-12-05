@@ -432,7 +432,8 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
         BoundExpr expression = e.Accept<BoundExpr, TypeEnv>(this, env);
         if (this._tc.TrackOpenUnionBody && !this._tc.FoundOpenUnion) {
             var call = expression as BoundCall;
-            if (this._tc.TrackUnionHostBody || expression is BoundDefault || (call != null && call.UnionCase != null)) {
+            if (this._tc.TrackUnionHostBody || expression is BoundDefault || expression is BoundArrayNew
+                || expression is BoundArrayLit || (call != null && call.UnionCase != null)) {
                 this._tc.NoteOpenUnion(expression.Type());
             }
         }

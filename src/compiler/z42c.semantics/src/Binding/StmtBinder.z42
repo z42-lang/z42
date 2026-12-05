@@ -582,7 +582,9 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
         BoundStmt statement = this._bindVarDecl(n, d.Env, d.Ret);
         if (this._tc.TrackOpenUnionBody && !this._tc.FoundOpenUnion && statement is BoundVarDeclStmt) {
             var variable = statement as BoundVarDeclStmt;
-            if (variable.Init == null) { this._tc.NoteOpenUnion(variable.VarType); }
+            if (variable.Init == null || variable.VarType is Z42ArrayType) {
+                this._tc.NoteOpenUnion(variable.VarType);
+            }
         }
         return statement;
     }
