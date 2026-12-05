@@ -452,6 +452,28 @@ fn an_incremental_cycle_spans_several_slices_and_collects_garbage() {
     heap.debug_validate_invariants();
 }
 
+#[test]
+fn incremental_mark_slices_keep_pending_queue_storage() {
+    let heap = generational_heap();
+    let leaves = (0..256).map(|_| obj(&heap, "Leaf")).collect();
+    heap.pin_root(heap.alloc_array(leaves));
+
+    assert!(!heap.run_major_slice_for_test(1));
+    let first_buffer = {
+        let queue = heap.mark_queue_for_test_mut();
+        assert_eq!(queue.len(), 256);
+        queue.as_ptr()
+    };
+
+    assert!(!heap.run_major_slice_for_test(1));
+    {
+        let queue = heap.mark_queue_for_test_mut();
+        assert_eq!(queue.len(), 255);
+        assert_eq!(queue.as_ptr(), first_buffer);
+    }
+    assert!(heap.finish_major_cycle_for_test());
+}
+
 /// Root → holder → x. The first slice traces only the root (holder is grey, unscanned); between
 /// slices the mutator moves `x` out of holder into a register and clears the field.
 fn run_satb_across_slices(barrier_on: bool) -> bool {
