@@ -23,26 +23,46 @@ public sealed class AccessChecker {
     // 校验从 env 当前上下文访问「declClass 的 vis 成员」是否允许；违规 emit E0404。
     // vis: 成员 Visibility；declClass: 声明该成员的类短名；kind: "field"/"method"/"property"（消息用）。
     public void CheckAccess(string vis, string declClass, TypeEnv env, SymbolTable symbols,
-                            string kind, string name, Span sp) {
+                            string kind, string name, Span sp, Z42ClassType owner = null) {
         if (vis == "public") { return; }
         if (declClass == "") { return; }   // 声明类未知（prim/接口/泛型形参松绑路径不入此函数，兜底放行不误报）
         if (vis == "private") {
             // 声明类自身，或嵌套在它里面的类型（任意深度，`Outer+Inner` 访问 `Outer` 的 private —— 同 C#）。
             string pc = env.CurrentClass();
-            if (pc == declClass || pc.StartsWith(declClass + "+")) { return; }
+            if (owner == null ? pc == declClass || pc.StartsWith(declClass + "+")
+                : AccessChecker._inOwnerScope(owner, env, symbols, false)) { return; }
             this._deny("private", kind, name, declClass, false, sp);
             return;
         }
         if (vis == "protected") {
-            if (this._currentDerivesFrom(declClass, env, symbols)) { return; }
+            if (owner == null ? this._currentDerivesFrom(declClass, env, symbols)
+                : AccessChecker._inOwnerScope(owner, env, symbols, true)) { return; }
             this._deny("protected", kind, name, declClass, false, sp);
             return;
         }
         // internal（含无修饰符默认）：声明类本包 → OK；imported（跨包）→ deny。
-        Z42ClassType dc = symbols.GetClass(declClass);
+        Z42ClassType dc = owner != null ? owner : symbols.GetClass(declClass);
         if (dc == null) { return; }          // 未知声明类 → 保守当本地，放行（绝不误报）
         if (!dc.IsImported) { return; }      // 本包声明 → 同包可访问
         this._deny("internal", kind, name, declClass, true, sp);
+    }
+
+    private static bool _inOwnerScope(Z42ClassType owner, TypeEnv env, SymbolTable symbols, bool allowDerived) {
+        string scope = env.CurrentClassKey();
+        while (scope != "") {
+            string qualified = SymbolTable.QualOf(symbols.ScopeNs, scope);
+            var current = symbols.ClassesByFqn.Get(qualified) as Z42ClassType;
+            int hops = 0;
+            while (current != null) {
+                if (current == owner) { return true; }
+                if (!allowDerived) { break; }
+                current = symbols.BaseOf(current);
+                hops = SymbolTable.NextBaseHop(hops);
+            }
+            int outer = scope.LastIndexOf('+');
+            scope = outer < 0 ? "" : scope.Substring(0, outer);
+        }
+        return false;
     }
 
     // CurrentClass() 或它的任一外层类型（嵌套类型共享外层的访问权，同 C#）==declClass，或沿其基链上溯能到
