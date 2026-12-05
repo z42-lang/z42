@@ -1,10 +1,8 @@
 //! Source scan behind the architecture ratchet: which production files of one module name
 //! another module, and where execution code still identifies types by name.
 //!
-//! The ratchet itself lives in `arch_scan_tests.rs`: the counts are compared with
-//! `arch_scan_baseline.txt` and may only go down. The scan is syntactic, so grouped imports,
-//! aliases, paths inside macros and test-only items are classified exactly where a text scan
-//! cannot. This module exists only in lib test builds.
+//! The test compares these counts with `baseline.txt`. The scan
+//! recognizes grouped imports, literal paths inside macros and test-only items.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use proc_macro2::{TokenStream, TokenTree};
@@ -13,15 +11,11 @@ use syn::{Attribute, Expr, Meta, UnOp, UseTree};
 
 /// The core crate's top-level modules; the first segment after the crate root names one.
 pub(super) const CORE_MODULES: &[&str] = &[
-    "components", "config", "corelib", "diagnostics", "exec", "gc", "host", "interop", "loader",
+    "cli", "components", "config", "corelib", "diagnostics", "exec", "gc", "host", "interop", "loader",
     "metadata", "object", "pal", "threads", "vm",
 ];
-/// Modules declared in `lib.rs` beside the domain roots; `root` owns them and `lib.rs`.
-const ROOT_MODULES: &[&str] = &["composition", "main_command", "main_startup"];
-/// Backend crates reach the core through the domains rebound at their crate root.
-pub(super) const BACKENDS: &[&str] = &["z42-interp", "z42-jit", "z42-profiler"];
-/// Each backend's own root module, parallel to `BACKENDS`.
-const BACKEND_ROOTS: &[&str] = &["interp", "jit", "profiler"];
+/// Component crates name core domains directly or rebind them at their crate root.
+const BACKENDS: &[&str] = &["z42-interp", "z42-jit", "z42-profiler", "z42-debugger"];
 const LOADER_LOOKUPS: &[&str] = &["try_lookup_type", "try_lookup_function"];
 const NAME_UTILS: &[&str] = &["type_names", "type_param_markers"];
 
@@ -52,7 +46,8 @@ pub(super) fn owner_of(rel: &str) -> &'static str {
         return b;
     }
     let first = rel.strip_prefix("src/").and_then(|rest| rest.split('/').next()).unwrap_or("");
-    CORE_MODULES.iter().chain(ROOT_MODULES).find(|m| **m == first).copied().unwrap_or("root")
+    let module = first.strip_suffix(".rs").unwrap_or(first);
+    CORE_MODULES.iter().find(|m| **m == module).copied().unwrap_or("root")
 }
 
 /// Test sources are not production code: `<mod>_tests.rs`, `tests.rs`, and anything under a
@@ -70,7 +65,7 @@ fn backend_of(rel: &str) -> Option<&'static str> {
 /// How a file names the core.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// The core crate: modules are `crate::<module>`.
+    /// The core crate: `crate` and the `extern crate self as z42` alias name Core.
     Core,
     /// A backend crate: `z42::<module>`, or `crate::<module>` through the crate-root rebinding.
     Backend(&'static str),
@@ -81,7 +76,7 @@ enum Kind {
 impl Kind {
     fn of(rel: &str) -> Option<Kind> {
         match backend_of(rel) {
-            Some(b) => Some(Kind::Backend(BACKEND_ROOTS[BACKENDS.iter().position(|x| *x == b)?])),
+            Some(b) => Some(Kind::Backend(b.strip_prefix("z42-")?)),
             None if rel == "src/main.rs" => Some(Kind::Bin),
             None if rel.starts_with("src/") => Some(Kind::Core),
             None => None,
@@ -91,7 +86,7 @@ impl Kind {
     /// The owner a path's two leading segments name, when they name a module of the core.
     fn target(&self, [root, second]: [&str; 2]) -> Option<&'static str> {
         let names_core = match self {
-            Kind::Core => root == "crate",
+            Kind::Core => matches!(root, "crate" | "z42"),
             // The rebinding covers the core domains only: `crate::<own root>` is the backend itself.
             Kind::Backend(own) => root == "z42" || (root == "crate" && second != *own),
             Kind::Bin => false,
@@ -104,7 +99,6 @@ impl Kind {
         }
         match second {
             "zpkg" => Some("z42-zpkg"),
-            s if ROOT_MODULES.contains(&s) => Some("root"),
             _ => None,
         }
     }
@@ -371,7 +365,3 @@ fn names_a_name(expr: &Expr) -> bool {
         _ => false,
     }
 }
-
-#[cfg(test)]
-#[path = "arch_scan_tests.rs"]
-mod arch_scan_tests;

@@ -18,7 +18,7 @@ fn repl_override_is_first_and_other_libraries_use_the_vm_policy() {
         return;
     }
     let result = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "composition::tests::repl_override_is_first_and_other_libraries_use_the_vm_policy"])
+        .args(["--exact", std::thread::current().name().unwrap()])
         .env(CHILD, "1")
         .env("Z42_REPL_NATIVE", "/z42-test/repl-override")
         .output().unwrap();

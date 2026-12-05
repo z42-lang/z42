@@ -1,15 +1,15 @@
 //! Command-line host startup policy; explicit inputs and deployed relative paths only.
 use std::path::{Path, PathBuf};
-use z42::config::KNOWN_KNOBS;
+use crate::config::KNOWN_KNOBS;
 
 /// Resolve explicit settings or the deployed SDK layout. Development paths
 /// are supplied by the build tool through the same configuration interface.
-pub fn resolve_libs_dir() -> Option<PathBuf> {
+pub(super) fn resolve_libs_dir() -> Option<PathBuf> {
     let executable = std::env::current_exe().ok();
-    resolve_libs_dir_from(z42::config::runtime_config().libs_dir.as_deref(), executable.as_deref())
+    resolve_libs_dir_from(crate::config::runtime_config().libs_dir.as_deref(), executable.as_deref())
 }
 
-pub fn resolve_libs_dir_from(configured: Option<&Path>, executable: Option<&Path>) -> Option<PathBuf> {
+pub(super) fn resolve_libs_dir_from(configured: Option<&Path>, executable: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = configured.filter(|path| !path.as_os_str().is_empty()) {
         // Preserve even a missing explicit path: silently using another SDK
         // would give the VM and its child compiler different library worlds.
@@ -28,7 +28,7 @@ pub fn resolve_libs_dir_from(configured: Option<&Path>, executable: Option<&Path
 /// value is left untouched (a valid one is already what `resolve_libs_dir`
 /// returns; an explicit-but-broken one is the caller's deliberate choice).
 /// Empty string counts as unset (mirrors `RuntimeConfig` env handling).
-pub fn libs_env_to_publish(current: Option<&str>, resolved: Option<&std::path::Path>) -> Option<String> {
+pub(super) fn libs_env_to_publish(current: Option<&str>, resolved: Option<&Path>) -> Option<String> {
     let unset = current.map_or(true, |v| v.trim().is_empty());
     if unset {
         resolved.map(|p| p.to_string_lossy().into_owned())
@@ -38,7 +38,7 @@ pub fn libs_env_to_publish(current: Option<&str>, resolved: Option<&std::path::P
 }
 
 /// Log discovered stdlib modules in libs_dir (verbose mode only).
-pub fn log_libs(libs_dir: &PathBuf) {
+pub(super) fn log_libs(libs_dir: &Path) {
     tracing::info!("libs dir: {}", libs_dir.display());
     match std::fs::read_dir(libs_dir) {
         Ok(entries) => {
@@ -74,7 +74,7 @@ pub fn log_libs(libs_dir: &PathBuf) {
 ///
 /// docs/review.md Part 4 D2  + D1 RuntimeConfig migration
 /// : env var consumed via `RuntimeConfig` not inline read.
-pub fn init_tracing(verbose: bool, cfg: &z42::config::RuntimeConfig) {
+pub(super) fn init_tracing(verbose: bool, cfg: &crate::config::RuntimeConfig) {
     use tracing_subscriber::EnvFilter;
 
     let filter = match cfg.log_filter.as_deref() {
@@ -88,14 +88,14 @@ pub fn init_tracing(verbose: bool, cfg: &z42::config::RuntimeConfig) {
         .try_init();
 }
 
-pub fn default_filter(verbose: bool) -> &'static str {
+fn default_filter(verbose: bool) -> &'static str {
     if verbose { "z42=info" } else { "z42=warn" }
 }
 
 /// Compact comma-separated list of enabled build features for the verbose
 /// startup banner — e.g. `"interp"`, `"interp,jit"`, `"interp,jit,native"`.
 /// Mirrors the `features:` line in `--info` but in one short tag.
-pub fn build_feature_tag() -> String {
+pub(super) fn build_feature_tag() -> String {
     let mut tags: Vec<&str> = vec!["interp"];
     #[cfg(all(feature = "jit", z42_jit_supported))]            tags.push("jit");
     #[cfg(feature = "aot")]            tags.push("aot");
@@ -108,7 +108,7 @@ pub fn build_feature_tag() -> String {
 /// per line). docs/review.md Part 4 D5  + D1 RuntimeConfig
 /// migration : enumerates `config::KNOWN_KNOBS` so adding a
 /// new knob is one table edit instead of also updating this function.
-pub fn print_build_info(resolution: &z42::config::Resolution, ctx: &z42::config::BuildCtx) {
+pub(super) fn print_build_info(resolution: &crate::config::Resolution, ctx: &crate::config::BuildCtx) {
     println!("z42vm {}", env!("CARGO_PKG_VERSION"));
     println!("target: {}", std::env::consts::OS);
     println!("arch: {}", std::env::consts::ARCH);
@@ -123,8 +123,8 @@ pub fn print_build_info(resolution: &z42::config::Resolution, ctx: &z42::config:
 
     // Exec modes actually available (function of feature flags)
     let mut modes: Vec<&str> = Vec::new();
-    if z42::host::execution_available(z42::host::ExecMode::Interp) { modes.push("interp"); }
-    if z42::host::execution_available(z42::host::ExecMode::Jit) { modes.push("jit"); }
+    if crate::host::execution_available(crate::host::ExecMode::Interp) { modes.push("interp"); }
+    if crate::host::execution_available(crate::host::ExecMode::Jit) { modes.push("jit"); }
     #[cfg(feature = "aot")] modes.push("aot");
     println!("exec modes: {}", modes.join(", "));
 
@@ -141,10 +141,10 @@ pub fn print_build_info(resolution: &z42::config::Resolution, ctx: &z42::config:
     // environment here and re-derive provenance, which meant the precedence chain
     // had two implementations that could drift (complete-runtime-settings P3).
     println!("--- runtime knobs ({}) ---", KNOWN_KNOBS.len());
-    print!("{}", z42::config::show_config_text(resolution, true));
+    print!("{}", crate::config::show_config_text(resolution, true));
     println!("---");
     let unavailable: Vec<&str> = KNOWN_KNOBS.iter()
-        .filter(|k| !z42::config::is_available(k, ctx))
+        .filter(|k| !crate::config::is_available(k, ctx))
         .map(|k| if k.toml_key.is_empty() { k.name } else { k.toml_key })
         .collect();
     if !unavailable.is_empty() {
@@ -158,6 +158,7 @@ pub fn print_build_info(resolution: &z42::config::Resolution, ctx: &z42::config:
     }
 }
 
-#[path = "main_command.rs"]
-mod command;
-pub(crate) use command::run_from;
+pub(super) fn install_crash_reports() {
+    crate::diagnostics::install_panic_report(crate::config::runtime_config().crash_dir.as_deref());
+    crate::host::signal::install();
+}

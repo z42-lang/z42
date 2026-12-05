@@ -1,15 +1,17 @@
 //! The architecture ratchet: production-code counts may only go down.
 //!
-//! `arch_scan_baseline.txt` holds the current counts. A new file that makes one module name
+//! `baseline.txt` holds the current counts. A new file that makes one module name
 //! another, or new by-name identity work on an execution path, fails here. Put the reference
 //! behind its owner (see `docs/internals/src/runtime/module-boundaries.md`), or — when that
 //! page lists the edge as open debt — remove at least as much of it elsewhere. Regenerate with
 //! `Z42_ARCH_BASELINE_WRITE=1 cargo test --lib arch_scan` and review the diff like code.
-use super::*;
+mod scan;
+
+use scan::*;
 use std::collections::BTreeMap;
 
-const BASELINE: &str = include_str!("arch_scan_baseline.txt");
-/// When set, the ratchet rewrites `src/arch_scan_baseline.txt` instead of checking it.
+const BASELINE: &str = include_str!("baseline.txt");
+/// When set, the ratchet rewrites the baseline instead of checking it.
 const WRITE: &str = "Z42_ARCH_BASELINE_WRITE";
 const HEADER: &str = "\
 // Architecture ratchet baseline; regenerate with `Z42_ARCH_BASELINE_WRITE=1 cargo test --lib arch_scan`.
@@ -31,7 +33,7 @@ fn paths_are_counted_wherever_the_syntax_tree_holds_them() {
         use crate::zpkg::index::type_names;
         fn f(x: crate::object::Value, h: &crate::gc::Heap) -> crate::loader::Module { todo!() }
         pub(crate) fn g() { let _ = crate::exec::invoke(); let _ = crate::vm::VmContext::core(); }
-        pub(crate) use crate::composition::freeze;
+        pub(crate) use z42::cli::run_from;
         macro_rules! m { () => { crate::corelib::x() }; }
         const K: usize = crate::config::N;
         fn h() { let _ = std::sync::Arc::new(crate::host::Z42_HOST_ABI_VERSION); }
@@ -39,7 +41,7 @@ fn paths_are_counted_wherever_the_syntax_tree_holds_them() {
         #[doc = "crate::threads::x"] struct S;
     "#;
     assert_eq!(names("src/exec/ops/x.rs", src), [
-        "config", "corelib", "exec", "gc", "host", "loader", "metadata", "object", "root", "vm", "z42-zpkg",
+        "cli", "config", "corelib", "exec", "gc", "host", "loader", "metadata", "object", "vm", "z42-zpkg",
     ]);
 }
 
@@ -90,8 +92,25 @@ fn backends_and_the_launcher_name_the_core_by_their_own_rules() {
     let src = "use crate::jit::compile::state::JitRuntime; use crate::exec::ops::scalar;
                fn f() { crate::metadata::Function::new(); z42::object::Value::Null; crate::jit::helpers::call::jit_call(); }";
     assert_eq!(names("crates/z42-jit/src/jit/x.rs", src), ["exec", "metadata", "object"]);
+    let debugger = "use z42::components::bridge; use crate::debugger::x;";
+    assert_eq!(owner_of("crates/z42-debugger/src/component.rs"), "z42-debugger");
+    assert_eq!(names("crates/z42-debugger/src/component.rs", debugger), ["components"]);
     let launcher = "fn f() { crate::vm::x(); z42::gc::Heap::new(); }";
     assert!(names("src/main.rs", launcher).is_empty());
+}
+
+#[test]
+fn runtime_source_root_contains_only_entry_files() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files: Vec<_> = src.read_dir().unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "rs"))
+        .map(|path| path.file_name().unwrap().to_str().unwrap().to_owned())
+        .collect();
+    files.sort();
+    assert_eq!(files, ["cli.rs", "lib.rs", "main.rs"]);
+    assert_eq!(owner_of("src/cli.rs"), "cli");
+    assert_eq!(owner_of("src/cli/command.rs"), "cli");
 }
 
 #[test]
@@ -163,7 +182,7 @@ fn baseline_text(files: &[(String, FileRefs)]) -> String {
 /// The records of one kind (`cell` / `byname`) may not exceed the baseline.
 fn ratchet(kind: &str, actual: Records, files: &[(String, FileRefs)]) {
     if std::env::var_os(WRITE).is_some() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/arch_scan_baseline.txt");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/architecture/baseline.txt");
         std::fs::write(&path, baseline_text(files)).unwrap();
         return;
     }

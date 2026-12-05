@@ -41,7 +41,7 @@ VM 程序准备、执行角色查询和分析请求通过内部 `components::api
 默认 native 路径归 loader/native_paths，host 为独立库提供路径时不再经过 components。
 PAL 保留底层开库与符号原语；组件层只持有 loader 代码句柄和组件契约/实例依赖。
 
-main.rs 只依赖 std/libloading，加载 libz42 的 z42_main_v1。命令行参数和环境由 Core 中 cli feature 下的私有 main_command/main_startup 处理，再经 VM 的 LoadedProgram 运行程序。入口无 Rust 参数，由库读取本进程 OS 参数并返回退出码。SDK 只有 bin/z42vm，native 不安装额外 exe。
+`main.rs` 只依赖 std/libloading，加载 libz42 的 `z42_main_v1`。启用 `cli` feature 时，Core 的私有 `cli.rs` 提供该入口，`cli/` 处理参数和环境，再经 VM 的 `LoadedProgram` 运行程序。入口读取本进程 OS 参数并返回退出码。SDK 从 `bin/z42vm` 启动。
 Rust 和 C 的一次性宿主入口通过会话的 FileResolver 按逻辑文件名提供应用、配置与依赖。
 CLI 和隔离运行由来源适配层解析路径和目录，经 VM 的内部文件启动入口传给加载器。公开 `LoadOptions` 通过 `FileResolver` 接收托管包依赖。VM 负责执行与退出报告。
 
@@ -122,8 +122,9 @@ C 声明统一维护在 `include/`（宿主声明 `z42_host.h`、组件链接 `z
 
 ### 架构棘轮
 
-`src/arch_scan.rs` 把 `src/` 与三个后端 crate 的生产代码解析成语法树（测试文件与 `cfg(test)` 项不计），
-统计两类数字并对照 `src/arch_scan_baseline.txt`：
+`tests/architecture/` 由运行时的库测试运行。扫描器把 `src/` 和 interp、JIT、profiler、debugger
+组件的生产代码解析成语法树，识别 Core 的 `crate::` 和 `z42::` 路径。测试文件与 `cfg(test)` 项不计，
+统计两类数字并对照 `tests/architecture/baseline.txt`：
 
 - `cell <owner> <target>`：owner 下有多少个生产文件通过 crate 路径命名 target 模块。
 - `byname <owner> <kind>`：按名字识别类型的次数，即 `try_lookup_type` / `try_lookup_function` 调用、
@@ -151,7 +152,7 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 | 一个包的注册编排分散 | `loader/package`、`loader/program.rs`、`vm/assembly.rs`、`loader/runtime/modules.rs`、`loader/lazy`、`metadata/state.rs`、`exec/init.rs`（`register_cctor_of`） | 注册次序没有单一所有者。目标：一个注册漏斗，cctor 登记随描述符 |
 | 内联缓存的填充在 exec | 声明、整体失效和链遍历都在 metadata（`ThreadRuntimeState::invalidate_all`、`metadata::types::chain_reaches`，exec 只传解析器），判定结果的记忆由 `exec/ops/cast.rs`、`exec/ops/object/array.rs` 填 | 判定与记忆不在同一模块。目标：记忆归 `metadata::dispatch`，exec 只传解析器 |
 | 托管异常走旁路通道 | 反射与原生调用先 `exec().set_pending_thrown(..)` 再 `bail!` 魔法串（`corelib/core/reflection/invoke.rs`、`interop/native_call.rs`、`exec/ops/stringify.rs`）；`BuiltinError::Legacy` 把内部错误降成 `Std.Exception` | 隐式的线程局部通道横跨三个模块。目标：`Err(BuiltinError::Thrown(..))`，退役 `Legacy` 与 `reentry` |
-| 组合根分散且成环 | `composition.rs`、`vm/defaults.rs`、`vm/mod.rs`、`vm/wiring.rs`、`vm/assembly.rs` 各有一段构造；`vm` 反向引用 `composition` | 构造与析构次序没有单一所有者。目标：构造入口归 vm |
+| VM 构造跨多个入口 | `vm/composition.rs` 的默认构造入口和 `vm/program.rs` 的程序加载分别选择配置及装配输入 | 核对两条路径对配置快照、服务绑定与失败回滚的共同契约 |
 | mutator 挂接没有 RAII | `vm/mod.rs` 里 `register_context` 与 `attach_mutator` 是两次调用；`threads/state.rs` 的 `VmContextPtr` 手写 `Send` / `Sync` | 目标：一个守卫完成注册、挂接与撤销 |
 | 编译器发射的 VM 语义 builtin 住在 corelib | `corelib/core/union_frame.rs`、`corelib/core/convert.rs` 里的 `__union_*`、`__box_*` 转发回 `exec::ops` | 调用路径多绕一层 builtin 表。目标：归 exec 自有的描述符模块 |
 | 测试门面进入生产代码 | 解释器经 `#[path]` 编进核心 crate（`lib.rs`），`z42_test_facade`；`components/backends.rs` 的 `cfg(test)` 来源选项与 `components::api::engine_registry` 测试预注册 | 单测走的不是生产装配路径。目标：解释器采用 JIT 的测试配方后删除门面 |

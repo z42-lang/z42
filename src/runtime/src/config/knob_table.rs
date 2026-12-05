@@ -24,7 +24,7 @@ const GC_MODES: &[&str] = &[
 ];
 
 /// `Z42_MODE` 的合法取值。jit / aot 的**逐值** feature 门控由
-/// `main_command.rs::resolve_config_mode` 负责（interp 在任何 build 都可用），
+/// `cli/command.rs::resolve_config_mode` 负责（interp 在任何 build 都可用），
 /// 故本旋钮的 `requires` 为空——见 design.md Decision 2 的例外说明。
 const EXEC_MODES: &[&str] = &["interp", "jit", "aot"];
 
@@ -422,7 +422,7 @@ pub const KNOWN_KNOBS: &[KnobSpec] = &[
         platforms: NOT_WASM,
         description: "override path to the REPL line-editor cdylib (libz42_repl); accepts the file or its directory",
         default_hint: "unset; searched relative to the z42vm binary",
-        consumed_by: "composition.rs",
+        consumed_by: "vm/composition.rs",
         ..DEBUG_KNOB
     },
     KnobSpec {

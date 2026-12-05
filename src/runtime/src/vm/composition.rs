@@ -1,7 +1,7 @@
 //! Default runtime composition for hosts and low-level VM constructors.
 use crate::corelib;
 use crate::loader::program::PackageSearch;
-use crate::vm::{ExtensionState, VmExtensions, VmContext};
+use super::{ExtensionState, VmExtensions, VmContext};
 use std::{path::PathBuf, sync::Arc};
 use crate::pal::fs::Vfs;
 
@@ -23,7 +23,7 @@ pub(crate) fn freeze(extensions: VmExtensions) -> ExtensionState {
     add(&mut defaults, crate::loader::native::SearchPaths(native_candidates));
     add(&mut defaults, corelib::application::Services { run_isolated, report_on_exit });
     // The service owns only Rust arguments, never the core, so this sharing cannot form a cycle.
-    let application = crate::vm::app_state::state_for_vm();
+    let application = super::app_state::state_for_vm();
     add(&mut defaults, application.clone());
     add(&mut defaults, corelib::os::process::State::default());
     add(&mut defaults, corelib::core::threading::State::default());
@@ -40,7 +40,7 @@ pub(crate) fn freeze(extensions: VmExtensions) -> ExtensionState {
 
 pub(crate) fn report_on_exit(ctx: &VmContext) {
     crate::diagnostics::report_on_exit(ctx, || {
-        let config = crate::vm::app_state::runtime_config(ctx);
+        let config = super::app_state::runtime_config(ctx);
         (&config.sample_out, config.trace_out.as_deref())
     });
 }
@@ -86,9 +86,9 @@ impl VmContext {
     pub fn with_extensions(
         module: Option<crate::metadata::Module>,
         vfs: Arc<dyn crate::pal::fs::Vfs>,
-        extensions: crate::vm::VmExtensions,
+        extensions: VmExtensions,
     ) -> std::pin::Pin<Box<Self>> {
-        crate::vm::defaults::construct(
+        super::defaults::construct(
             module,
             vfs,
             extensions,
@@ -156,21 +156,6 @@ fn native_candidates(name: &str, policy: &crate::loader::NativeLoading) -> Vec<s
 #[path = "composition_tests.rs"]
 mod tests;
 
-fn configured_crash_dir() -> Option<&'static std::path::Path> {
-    crate::config::runtime_config().crash_dir.as_deref()
-}
-
-/// Install the process fatal-signal reporter using the configured crash directory.
-pub fn install_crash_report() {
-    crate::diagnostics::install_crash_report(configured_crash_dir);
-}
-
-#[cfg(feature = "cli")]
-pub(crate) fn install_cli_crash_reports() {
-    crate::diagnostics::install_panic_report(configured_crash_dir());
-    install_crash_report();
-}
-
 pub(crate) fn resolve_package_search(
     file: &str, libs: Option<&std::path::Path>, vfs: &dyn crate::pal::fs::Vfs,
     config: &crate::config::RuntimeConfig,
@@ -186,7 +171,7 @@ pub(crate) fn resolve_package_search(
 }
 
 fn run_isolated(path: &str, entry: Option<&str>, libs: Option<PathBuf>, vfs: &Arc<dyn Vfs>) -> anyhow::Result<()> {
-    use crate::vm::program::{LoadOptions, LoadedProgram};
+    use super::program::{LoadOptions, LoadedProgram};
     let search = resolve_package_search(path, libs.as_deref(), &**vfs, crate::config::runtime_config());
     let program = LoadedProgram::load_file_with_package_search(
         path,
@@ -201,7 +186,7 @@ fn run_isolated(path: &str, entry: Option<&str>, libs: Option<PathBuf>, vfs: &Ar
 pub(crate) fn resolve_app_config(
     name: &str,
     resolver: &dyn crate::loader::FileResolver,
-) -> anyhow::Result<crate::vm::app_state::Settings> {
+) -> anyhow::Result<super::app_state::Settings> {
     let path = std::path::Path::new(name).with_extension("runtimeconfig.toml");
     let sidecar_name = path.to_str().ok_or_else(|| anyhow::anyhow!("invalid runtimeconfig name"))?;
     let (app, props) = match resolver.resolve(sidecar_name, crate::loader::FileKind::RuntimeConfig)? {
@@ -222,5 +207,5 @@ pub(crate) fn resolve_app_config(
     let (config, resolution) =
         crate::config::RuntimeConfig::resolve_with(&getenv, &inputs, &crate::config::BuildCtx::current());
     resolution.into_result(false).map_err(anyhow::Error::msg)?;
-    Ok(crate::vm::app_state::Settings { runtime: Some(config), properties: props })
+    Ok(super::app_state::Settings { runtime: Some(config), properties: props })
 }

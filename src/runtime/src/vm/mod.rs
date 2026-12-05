@@ -20,6 +20,11 @@ use std::marker::PhantomPinned;
 use std::sync::Arc;
 use crate::gc::Heap;
 
+mod composition;
+#[cfg(feature = "cli")]
+pub(crate) use composition::resolve_package_search;
+#[cfg(test)]
+pub(crate) use composition::freeze;
 mod extensions;
 pub(crate) mod registry;
 mod wiring;
