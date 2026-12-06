@@ -75,7 +75,9 @@ skip 键与 banner 名可能不同（如 `vscode` 对应 `vscode-syntax`）；�
 
 `--changed <base>` 是 `--skip` 的自动版：按 §7 映射表的「gate stage」列，把相对 `<base>` 的改动**用不到**的
 重 stage（§2 里标了改动分流类别的那些）追加进 skip。build wave、`e2e goldens` 与全部静态检查恒跑（后者守全仓不变量，秒级）；
-任一文件判成 full、base 不可解析或 Git 读取失败 ⇒ 一个都不跳。判定打印在开头（`[test --changed] …`）。CI 的
+任一文件判成 full、base 不可解析或 Git 读取失败 ⇒ 一个都不跳。判定打印在开头（`[test --changed] …`）。
+`--changed` / `--plan` 还把 `stdlib`、`bench` 两个 stage 收窄到计划点名的包及其反向依赖（`[test scope] …`），
+没点名时跑全集。CI 的
 `test-host` 消费共享计划中的已验证基线与 stage 选择；PR 与 main 的基线来源见[流程规划](flows.md)。无法取得基线时全跑，
 schedule / dispatch 保留全量。测试差异基线不替代 nightly 发布的累计 SDK 差异判定。
 
@@ -120,7 +122,8 @@ stage 元数据，保留必跑的构建波、golden 与静态检查。前者只�
 完整 `test` 未覆盖的 SDK 验证、完整 Rust harness 和整程序 benchmark 义务仍保留，不能被 GREEN 吞掉。
 本地命令以参数数组重入 CLI，首败短路。普通文档选择真实的文档校验，学习手册与示例保留会话重放。
 
-CI 用 `xtask test --plan artifacts/ci-plan.json` 消费 detect-changes 的同一份、经过提交与配置校验的计划。
+CI 的宿主 job 经 `xtask ci test-host --plan artifacts/ci-plan.json` 消费 detect-changes 的同一份、经过提交与配置校验的计划；
+`xtask test --plan <计划>` 是同一份计划的本地入口。
 `flows` 是完整 GREEN 的必跑 stage，执行配置、Git、计划及 CI 控制回归。
 
 ## 8. 反射 runner 的输出格式（`z42b test` / `z42b bench`）
