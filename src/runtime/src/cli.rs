@@ -3,6 +3,7 @@
 use anyhow::Result;
 use clap::{Parser, ValueEnum};
 use std::path::{Path, PathBuf};
+use tracing::{level_filters::LevelFilter, Metadata};
 use crate::config::KNOWN_KNOBS;
 
 /// Reads the original OS argument vector and returns the process exit code.
@@ -448,29 +449,110 @@ fn log_libs(libs_dir: &Path) {
 
 /// Initialize the tracing subscriber. Precedence (highest wins):
 ///   1. `cfg.log_filter` (sourced from `Z42_LOG` env var via `RuntimeConfig`)
-///      — `tracing-subscriber` directive syntax
-///      (e.g. `Z42_LOG=z42::jit=debug,z42::gc=trace,z42=warn`)
+///      — comma-separated `target=level` directives
+///      (e.g. `Z42_LOG=z42::jit=debug,z42::gc=trace,z42=warn`); a string `LogFilter`
+///      cannot read falls back to 2 / 3 and says so
 ///   2. `--verbose` CLI flag — defaults to `z42=info`
 ///   3. Otherwise: `z42=warn` (errors + warnings only; quiet boot)
 ///
 /// docs/review.md Part 4 D2  + D1 RuntimeConfig migration
 /// : env var consumed via `RuntimeConfig` not inline read.
 fn init_tracing(verbose: bool, cfg: &crate::config::RuntimeConfig) {
-    use tracing_subscriber::EnvFilter;
+    use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-    let filter = match cfg.log_filter.as_deref() {
-        Some(s) => EnvFilter::try_new(s)
-            .unwrap_or_else(|_| EnvFilter::new(default_filter(verbose))),
-        None => EnvFilter::new(default_filter(verbose)),
-    };
+    let (filter, rejected) = log_filter_for(verbose, cfg.log_filter.as_deref());
+    let max_level = filter.max_level();
     let _ = tracing_subscriber::fmt()
-        .with_env_filter(filter)
         .with_writer(std::io::stderr)
+        .finish()
+        .with(tracing_subscriber::filter::filter_fn(move |metadata| filter.allows(metadata))
+            .with_max_level_hint(max_level))
         .try_init();
+    if let Some(s) = rejected {
+        tracing::warn!("Z42_LOG `{s}` is not a `target=level` list; using {} instead", default_filter(verbose));
+    }
+}
+
+/// The filter to install, and the `Z42_LOG` it replaces when that string cannot be read.
+fn log_filter_for(verbose: bool, log_filter: Option<&str>) -> (LogFilter, Option<&str>) {
+    let fallback = || LogFilter::parse(default_filter(verbose)).expect("the default filter is a valid directive list");
+    match log_filter.map(LogFilter::parse) {
+        Some(Ok(filter)) => (filter, None),
+        Some(Err(_)) => (fallback(), log_filter),
+        None => (fallback(), None),
+    }
 }
 
 fn default_filter(verbose: bool) -> &'static str {
     if verbose { "z42=info" } else { "z42=warn" }
+}
+
+/// The `target=level` directives of `Z42_LOG`, read the way tracing-subscriber's `EnvFilter`
+/// reads them. Span and field filters are what `EnvFilter` needs a regex for; they are rejected
+/// here so the library ships without that parser.
+#[derive(Debug)]
+struct LogFilter {
+    /// Longest target first, because the first one that prefixes an event's target decides;
+    /// the directive without a target is the default and comes last.
+    directives: Vec<(Option<String>, LevelFilter)>,
+}
+
+impl LogFilter {
+    fn parse(directives: &str) -> Result<Self, &'static str> {
+        let mut parsed: Vec<(Option<String>, LevelFilter)> = Vec::new();
+        for directive in directives.split(',').filter(|s| !s.is_empty()) {
+            let directive = Self::directive(directive)?;
+            match parsed.iter_mut().find(|(target, _)| *target == directive.0) {
+                // A later directive for the same target replaces the earlier one.
+                Some(earlier) => *earlier = directive,
+                None => parsed.push(directive),
+            }
+        }
+        // Longest target first; the directive without a target has length zero and comes last.
+        let length = |target: &Option<String>| target.as_ref().map_or(0, String::len);
+        parsed.sort_by(|(a, _), (b, _)| length(b).cmp(&length(a)));
+        Ok(Self { directives: parsed })
+    }
+
+    fn directive(directive: &str) -> Result<(Option<String>, LevelFilter), &'static str> {
+        let first = directive.chars().next();
+        if first.is_some_and(|c| !c.is_alphanumeric() && !matches!(c, '-' | ':' | '_')) {
+            return Err("a directive starts with a target or a level");
+        }
+        // Span and field filters are what `EnvFilter` needs a regex for.
+        if directive.contains('[') {
+            return Err("span and field filters are not supported");
+        }
+        let mut parts = directive.split('=');
+        let head = parts.next().unwrap_or("");
+        match (parts.next(), parts.next()) {
+            (Some(level), None) if !head.is_empty() => {
+                let level = if level.is_empty() { Ok(LevelFilter::TRACE) } else { level.parse() };
+                Ok((Some(head.to_owned()), level.map_err(|_| "unknown level")?))
+            }
+            (None, None) => Ok(match head.parse() {
+                Ok(level) => (None, level),
+                // A bare word that is not a level is a target opened to `trace`.
+                Err(_) => (Some(head.to_owned()), LevelFilter::TRACE),
+            }),
+            _ => Err("a directive is `target=level` or a level"),
+        }
+    }
+
+    /// The level a target may log at; `None` silences it.
+    fn limit(&self, target: &str) -> Option<LevelFilter> {
+        self.directives.iter()
+            .find(|(prefix, _)| prefix.as_ref().map_or(true, |prefix| target.starts_with(prefix)))
+            .map(|(_, level)| *level)
+    }
+
+    fn allows(&self, metadata: &Metadata<'_>) -> bool {
+        self.limit(metadata.target()).is_some_and(|level| *metadata.level() <= level)
+    }
+
+    fn max_level(&self) -> LevelFilter {
+        self.directives.iter().map(|(_, level)| *level).max().unwrap_or(LevelFilter::OFF)
+    }
 }
 
 /// Compact comma-separated list of enabled build features for the verbose
@@ -546,9 +628,10 @@ fn install_crash_reports() {
 
 #[cfg(test)]
 mod tests {
-    use super::{libs_env_to_publish, resolve_config_mode, resolve_libs_dir_from, Cli, ExecMode};
+    use super::{libs_env_to_publish, log_filter_for, resolve_config_mode, resolve_libs_dir_from, Cli, ExecMode, LogFilter};
     use clap::Parser;
     use std::path::Path;
+    use tracing::Level;
 
     #[test]
     fn explicit_libs_never_silently_switch_to_the_sdk_directory() {
@@ -745,5 +828,155 @@ mod tests {
         assert!(report.contains(&format!("payload: {PAYLOAD}")));
         assert!(report.contains("panic location:"));
         assert!(report.contains("rust backtrace:"));
+    }
+
+    #[test]
+    fn log_filter_keeps_the_most_specific_directive_per_target() {
+        use tracing::level_filters::LevelFilter as L;
+        let filter = LogFilter::parse("z42=info,z42::jit=debug,z42=debug,warn").unwrap();
+        assert_eq!(filter.directives, [
+            (Some("z42::jit".to_owned()), L::DEBUG),
+            (Some("z42".to_owned()), L::DEBUG),
+            (None, L::WARN),
+        ]);
+        assert_eq!(filter.limit("z42::jit::compile"), Some(L::DEBUG));
+        assert_eq!(filter.limit("z42::gc"), Some(L::DEBUG));
+        assert_eq!(filter.limit("other"), Some(L::WARN));
+        assert_eq!(filter.max_level(), L::DEBUG);
+        // A bare word that is not a level is a target opened to `trace`.
+        assert_eq!(LogFilter::parse("warn,z42::gc").unwrap().directives, [
+            (Some("z42::gc".to_owned()), L::TRACE),
+            (None, L::WARN),
+        ]);
+        // An empty string silences everything, as `EnvFilter::try_new("")` does.
+        let empty = LogFilter::parse("").unwrap();
+        assert_eq!(empty.limit("z42"), None);
+        assert_eq!(empty.max_level(), L::OFF);
+    }
+
+    #[test]
+    fn log_filter_rejects_what_it_cannot_read() {
+        use tracing::level_filters::LevelFilter as L;
+        for directives in ["z42[mark]=debug", "[{field=value}]=debug", "=warn", "z42=a=b", "z42=nope", "=debug"] {
+            assert!(!LogFilter::parse(directives).unwrap_err().is_empty(), "{directives}");
+        }
+        // A level left empty is `trace`, and whitespace is part of the target, as in `EnvFilter`.
+        assert_eq!(LogFilter::parse("z42=").unwrap().limit("z42::gc"), Some(L::TRACE));
+        assert_eq!(LogFilter::parse("z42 =debug").unwrap().limit("z42"), None);
+        assert_eq!(LogFilter::parse("z42=OFF,z42::gc=2").unwrap().limit("z42::gc"), Some(L::WARN));
+    }
+
+    #[test]
+    fn unreadable_log_filter_falls_back_to_the_default() {
+        use tracing::level_filters::LevelFilter as L;
+        let (filter, rejected) = log_filter_for(true, Some("z42[mark]=debug"));
+        assert_eq!(rejected, Some("z42[mark]=debug"));
+        assert_eq!(filter.directives, [(Some("z42".to_owned()), L::INFO)]);
+        let (filter, rejected) = log_filter_for(false, Some("z42::gc"));
+        assert_eq!(rejected, None);
+        assert_eq!(filter.directives, [(Some("z42::gc".to_owned()), L::TRACE)]);
+        let (filter, rejected) = log_filter_for(false, None);
+        assert_eq!(rejected, None);
+        assert_eq!(filter.directives, [(Some("z42".to_owned()), L::WARN)]);
+    }
+
+    /// Captures what one subscriber writes, so a probe event can be observed.
+    #[derive(Clone, Default)]
+    struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Sink {
+        type Writer = &'a Sink;
+        fn make_writer(&'a self) -> Self::Writer { self }
+    }
+
+    impl std::io::Write for &Sink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+
+    /// Emits one probe under a scoped default dispatcher and reports whether the sink got it.
+    macro_rules! lets_through {
+        ($subscriber:expr, $target:literal, $level:ident, $sink:expr) => {{
+            $sink.0.lock().unwrap().clear();
+            tracing::subscriber::with_default($subscriber.clone(), || {
+                tracing::event!(target: $target, Level::$level, "probe")
+            });
+            !$sink.0.lock().unwrap().is_empty()
+        }};
+    }
+
+    /// Compares the two subscribers on one level at every target.
+    macro_rules! compare_target {
+        ($directives:literal, $level:ident, $reference:expr, $installed:expr, $theirs:expr, $mine:expr,
+         $compared:expr, $passed:expr; [$($target:literal),*]) => {{
+            $(
+                {
+                    let expected = lets_through!($reference, $target, $level, $theirs);
+                    let actual = lets_through!($installed, $target, $level, $mine);
+                    assert_eq!(actual, expected, "{} @ {} {}", $directives, $target, stringify!($level));
+                    $compared += 1;
+                    $passed += expected as usize;
+                }
+            )*
+        }};
+    }
+
+    /// Compares the two subscribers on every target and level. A call site caches the interest
+    /// the first dispatcher shows in it, so each set of directives gets its own expansion.
+    macro_rules! compare_on {
+        ($directives:literal, $reference:expr, $installed:expr, $theirs:expr, $mine:expr,
+         $compared:expr, $passed:expr; $targets:tt, [$($level:ident),*]) => {
+            $(compare_target!($directives, $level, $reference, $installed, $theirs, $mine,
+                             $compared, $passed; $targets);)*
+        };
+    }
+
+    /// `Z42_LOG` used to be handed to `EnvFilter` verbatim. For the `target=level` part of its
+    /// syntax the installed filter must keep making the same decisions.
+    #[test]
+    fn log_filter_agrees_with_env_filter() {
+        use tracing_subscriber::{filter::filter_fn, layer::SubscriberExt};
+        type Shared = std::sync::Arc<dyn tracing::Subscriber + Send + Sync>;
+        let (mut compared, mut passed) = (0, 0);
+        macro_rules! agree {
+            ($directives:literal) => {{
+                let ours = LogFilter::parse($directives).unwrap();
+                let max_level = ours.max_level();
+                let (theirs, mine) = (Sink::default(), Sink::default());
+                let reference: Shared = std::sync::Arc::new(
+                    tracing_subscriber::fmt().with_writer(theirs.clone()).finish()
+                        .with(tracing_subscriber::EnvFilter::try_new($directives).unwrap()));
+                let installed: Shared = std::sync::Arc::new(
+                    tracing_subscriber::fmt().with_writer(mine.clone()).finish()
+                        .with(filter_fn(move |metadata| ours.allows(metadata)).with_max_level_hint(max_level)));
+                compare_on!($directives, reference, installed, theirs, mine, compared, passed;
+                    ["z42", "z42::jit", "z42::jit::compile", "z42::jitty", "z42::gc", "z42::gc::mark", "z42_zpkg",
+                     "z42_zpkg::index", "other", "a"],
+                    [TRACE, DEBUG, INFO, WARN, ERROR]);
+            }};
+        }
+        agree!("z42::jit=debug,z42=warn");
+        agree!("z42=debug");
+        agree!("z42::gc=trace,z42=off");
+        agree!("warn");
+        agree!("z42::jit");
+        agree!("z42=info,z42=debug");
+        agree!("z42=");
+        agree!("3");
+        agree!("z42::gc=off,z42=trace");
+        agree!("z42_zpkg=debug,z42=off");
+        agree!("z42::a=debug,z42::a::b=off");
+        agree!("z42=OFF");
+        agree!("z42::jit=Debug,z42=INFO");
+        agree!("z42=debug,,z42::gc=info");
+        agree!("");
+        agree!("a=debug");
+        agree!("z42 =debug");
+        agree!("z42=0");
+        assert_eq!(compared, 18 * 10 * 5);
+        assert!(passed > 100, "the probes must reach both subscribers: {passed}");
     }
 }
