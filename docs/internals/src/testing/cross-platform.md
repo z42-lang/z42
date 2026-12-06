@@ -4,8 +4,9 @@
 > `scripts/src/test/app/platform.z42`（三阶段框架 + `IPlatformBackend`）、
 > `scripts/src/test/app/{desktop,wasm,ios,android}.z42`（四个 backend）、
 > `src/runtime/src/corelib/os/platform.rs`（能力集）、`src/libraries/z42.harness/src/BundleRunner.z42`（设备上的能力门）、
-> `src/toolchain/workload/platform-contract.md`（状态码 ↔ 平台异常映射）、
 > `.github/workflows/ci.yml`（`test-desktop` / `test-wasm` / `test-ios` / `test-android`）。
+>
+> 状态码到各平台异常的映射见[平台嵌入契约](../toolchain/platform-contract.md)。
 >
 > VM 自身的构建矩阵（各平台怎么编出来）见 [跨平台构建](../runtime/cross-platform.md)。
 > runner 本身的协议见 [测试框架机制](framework.md)。
@@ -81,8 +82,7 @@ public class AssetLayout {
 | R6 | 生命周期：重复 init 3× | 3 段输出 |
 | R7 | 多行 stdout | 保序（`a\nb\nc`） |
 
-状态码到各平台异常类型的映射表在 `src/toolchain/workload/platform-contract.md`
-的「错误码 → 平台异常映射」一节。
+状态码到各平台异常类型的映射表见[平台嵌入契约](../toolchain/platform-contract.md)。
 
 > 这里的 `R1–R7` 是**平台冒烟场景编号**，与测试框架自身的阶段编号无关，别混。
 
@@ -180,6 +180,6 @@ junit / logcat / crash-diagnostics 这些 artifact 均按 `${{ matrix.shard }}` 
 |---|---|
 | 加一个平台 | 新 backend class 实现 `IPlatformBackend` + `_platformDispatch` 注册一行 |
 | 某平台的原生构建 / runner | 对应 `scripts/src/test/app/<plat>.z42` |
-| R1–R7 场景或状态码 | 本页 §3.1 + `src/toolchain/workload/platform-contract.md` + 三份宿主语言测试 |
+| R1–R7 场景或状态码 | 本页 §3.1 + [平台嵌入契约](../toolchain/platform-contract.md) + 三份宿主语言测试 |
 | 某用例在某平台跑不了 | 能力缺口 → 用例源码声明 `// requires-caps:`（新能力名：`platform.rs` + [规范页 §4](../devinfra/test-layout.md)）；可移植性缺陷 → 改用例 |
 | 分片数 / 超时 / 触发条件 | `.github/workflows/ci.yml` 对应 job |

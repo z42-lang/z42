@@ -6,7 +6,7 @@
 
 立柱（见 [platform-export-lifecycle.md](../../../docs/internals/src/toolchain/platform-export.md)）：**`z42 build` 一次产平台无关 `app.zpkg`，零 workload；`export`/`publish`/on-platform `test` 才分叉并门控对应平台 workload。**
 
-Runtime 提供 VM、宿主接口和各目标的原生库。workload 提供平台绑定、发布管线、脚手架及 R1–R7 契约测试。各平台 README 记录实际支持的执行模式和组装方式。 [统一 C SDK](../../runtime/include/README.md) · [平台嵌入契约](platform-contract.md)
+Runtime 提供 VM、宿主接口和各目标的原生库。workload 提供平台绑定、发布管线、脚手架及 R1–R7 契约测试。各平台 README 记录实际支持的执行模式和组装方式。 [统一 C SDK](../../runtime/include/README.md) · [平台嵌入契约](../../../docs/internals/src/toolchain/platform-contract.md)
 与 `launcher/`（SDK）的区别：launcher = `z42` CLI core（install/build/run...），引导关键、baked-in；本模块 = 平台命令（publish/export/工程生成），目录发现、按需装。
 
 不做：VM 执行引擎（归 `runtime/`）；CLI core（归 `launcher/`）。
@@ -19,7 +19,6 @@ Runtime 提供 VM、宿主接口和各目标的原生库。workload 提供平台
 | [desktop/](desktop) | 桌面 workload：apphost stub + C-ABI 契约测试 |
 | [test/](test) | 能力 workload：on-device test-agent |
 | `fixtures/` | 各平台测试共用夹具 |
-| `platform-contract.md` | 平台契约 |
 
 ## 目录结构
 
@@ -60,7 +59,7 @@ xtask test app desktop                   # 经 test-agent 跑嵌入语料
 
 ## 关联文档
 
-- 设计与机制：[platform-export.md](../../../docs/internals/src/toolchain/platform-export.md)、[workload-distribution.md](../../../docs/internals/src/toolchain/workload-distribution.md)、[platform-contract.md](platform-contract.md)
+- 设计与机制：[platform-export.md](../../../docs/internals/src/toolchain/platform-export.md)、[workload-distribution.md](../../../docs/internals/src/toolchain/workload-distribution.md)、[platform-contract.md](../../../docs/internals/src/toolchain/platform-contract.md)
 
 ## 依赖关系
 
