@@ -183,6 +183,8 @@ SDK 的 `[component.docs]` 从同版本源码生成标准库旁挂文件并安�
 
 - 语法索引保留源码中的类型拼写。跨包符号链接、继承文档和实现者查询需要语义索引。
 - `z42 doc` 查询用的 Rust 索引不会自己更新：手动 `xtask build docs index`（过期会提示）。
+- 在仓库里查当前源码，直接用种子 SDK 的 `.z42/z42 doc …`；要用当前源码构建的 `z42 doc` 本身，先 `xtask package dev-sdk`，
+  再用 `artifacts/.z42/z42`。
 
 ## Deferred
 

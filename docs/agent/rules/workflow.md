@@ -185,7 +185,7 @@ User 授权一组 PR / 计划时，记录目标、清单、依赖与授权依据
 
 ## 阶段 6：合并（Merge）
 
-1. **同步文档**：按 [doc-system 三问与 doc-check](doc-system.md)检查；根 README 的维护触发见
+1. **同步文档**：读 [doc-system.md](doc-system.md)，按三问与 doc-check 清单检查；根 README 的维护触发见
    [readme-writing.md](readme-writing.md)。协作流程变化更新 agent，延后事项更新对应机制页。
    文档与代码同 PR 落地，不在合并后补推 main。
 2. **定稿描述**：记录最终目标、实际范围、关键决策、Deferred 与验证结果，合并后作为档案。
