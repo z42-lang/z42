@@ -116,7 +116,7 @@ sealed class DocScan {
     public DocScan(int checkedCount, string[] dead) { this.Checked = checkedCount; this.Dead = dead; }
 }
 
-// 参与检查的 markdown：docs/ 全部 + 根 README + src/**/README.md + scripts/README.md。
+// 参与检查的 markdown：docs/ 全部 + 根 README + src/**/README.md + scripts/README.md + examples/**/README.md。
 string[] _docMarkdownFiles(string root) {
     var acc = new List<string>();
     // EnumerateRecursive 返回的是**相对传入目录**的子路径，须自行拼回。
@@ -127,7 +127,11 @@ string[] _docMarkdownFiles(string root) {
     }
     _addIfFile(acc, Path.Join(root, "README.md"));
     _addIfFile(acc, Path.Join(root, "scripts/README.md"));
-    _addIfFile(acc, Path.Join(root, "examples/README.md"));
+    string examplesRoot = Path.Join(root, "examples");
+    foreach (var f in Directory.EnumerateRecursive(examplesRoot)) {
+        string rel = f.Replace("\\", "/");
+        if (rel.EndsWith("README.md")) { _addIfFile(acc, Path.Join(examplesRoot, rel)); }
+    }
     string srcRoot = Path.Join(root, "src");
     foreach (var f in Directory.EnumerateRecursive(srcRoot)) {
         string rel = f.Replace("\\", "/");

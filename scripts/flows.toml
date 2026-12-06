@@ -224,6 +224,13 @@ outputs = ["wasm"]
 outside = true
 
 [[inputs]]
+id = "example-readmes"
+include = ["examples/**/README.md"]
+select = ["docs"]
+docs = true
+publish = false
+
+[[inputs]]
 id = "examples"
 include = ["examples/**"]
 select = ["chapter"]
@@ -265,6 +272,12 @@ publish = false
 id = "runtime-benchmarks"
 include = ["src/runtime/benches/**"]
 select = ["bench-vm"]
+publish = false
+
+[[inputs]]
+id = "runtime-test-code"
+include = ["src/runtime/**/*_tests.rs", "src/runtime/crates/*/tests/**"]
+select = ["runtime"]
 publish = false
 
 [[inputs]]
@@ -362,6 +375,14 @@ include = ["src/libraries/z42.workspace.toml"]
 select = ["stdlib", "e2e", "z42-consumers"]
 
 [[inputs]]
+id = "library-test-directories"
+include = ["src/libraries/**"]
+workspace = "src/libraries/z42.workspace.toml"
+relative = ["tests/*/*", "tests/*/*/**"]
+select = ["e2e", "vm", "layout", "library"]
+publish = false
+
+[[inputs]]
 id = "library-tests"
 include = ["src/libraries/**"]
 workspace = "src/libraries/z42.workspace.toml"
@@ -395,6 +416,12 @@ select = ["library-source"]
 id = "compiler-workspace"
 include = ["src/compiler/z42.workspace.toml"]
 select = ["compiler-source", "stdlib"]
+
+[[inputs]]
+id = "format-baselines"
+include = ["src/compiler/z42.package/tests/fixtures/zbc-format/**", "src/compiler/z42.package/tests/fixtures/zpkg-format/**"]
+select = ["compiler", "stdlib", "runtime"]
+publish = false
 
 [[inputs]]
 id = "compiler-private"
