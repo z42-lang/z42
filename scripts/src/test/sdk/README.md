@@ -14,6 +14,7 @@
 | 回归真实退出 0 / 7、输出不符与编译失败 | `test/sdk/goldens_selfcheck.z42` 的 `_selfcheckDistGoldens` |
 | 验证 Cargo 消息转发、元数据透传与子进程退出码 | `test/sdk/cargo_capture_selfcheck.z42` |
 | 校验 Cargo 产物路径和生产方 Rust std 的拷贝边界 | `test/sdk/cargo_artifacts_selfcheck.z42` |
+| 回归 runtime 各构建图的 target-dir 由 packages.toml `[runtime.output]` 决定 | `test/sdk/runtime_output_selfcheck.z42` 的 `_testRuntimeOutput` |
 | 独立验证全部 RID 归档与真实解包 | `check release-archives` → `test/sdk/release_selfcheck.z42` |
 | 校验包配置、组件安装与发布归档 | `test/sdk/package_selfcheck.z42` 的 `_pkgSelfCheck` |
 

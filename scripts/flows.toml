@@ -571,8 +571,16 @@ select = ["xtask", "wasm"]
 publish = false
 
 [[inputs]]
+# versions.toml 的读取器：发行归档的名字、RID → 编译目标的映射和编进 z42b 的版本钉子都由它产出，
+# 改它就可能改变 nightly 资产，所以 main 上要重发（不写 publish 即为 true）。
+# 验证面仍然只有 xtask 自己的契约（RID 推导、版本对账），不选产品消费者。
+id = "versions-reader"
+include = ["scripts/src/common/versions.z42"]
+select = ["xtask"]
+
+[[inputs]]
 id = "xtask-control"
-include = ["scripts/src/main.z42", "scripts/src/clean.z42", "scripts/src/hooks.z42", "scripts/src/build/docs/*.z42", "scripts/src/test/catalog.z42", "scripts/xtask.z42.toml", "scripts/src/**/command.z42", "scripts/src/common/git.z42", "scripts/src/common/text.z42", "scripts/src/common/versions.z42", "scripts/src/test/changed*.z42", "scripts/src/test/gate*.z42", "scripts/src/test/check/**", "scripts/src/test/docs/examples_selfcheck.z42"]
+include = ["scripts/src/main.z42", "scripts/src/clean.z42", "scripts/src/hooks.z42", "scripts/src/build/docs/*.z42", "scripts/src/test/catalog.z42", "scripts/xtask.z42.toml", "scripts/src/**/command.z42", "scripts/src/common/git.z42", "scripts/src/common/text.z42", "scripts/src/test/changed*.z42", "scripts/src/test/gate*.z42", "scripts/src/test/check/**", "scripts/src/test/docs/examples_selfcheck.z42"]
 select = ["xtask"]
 publish = false
 

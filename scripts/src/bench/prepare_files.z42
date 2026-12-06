@@ -11,8 +11,9 @@ void _benchRequireFile(string path) {
     if (!File.Exists(path) || File.GetSize(path) <= 0L) { throw new CliException("missing A/B toolchain artifact: " + path); }
 }
 
+// A/B 别名建在 workspace 图（z42vm 所在那张图）的 target-dir 下；该目录归 packages.toml [runtime.output]。
 string _benchAliasVm(string tree) {
-    string runtime = Path.Join(tree, "artifacts/build/runtime");
+    string runtime = _rtTargetDir(tree, "workspace");
     string profile = File.Exists(Path.Join(runtime, "release-dynamic/z42vm")) ? "release-dynamic" : "release";
     _benchRequireFile(Path.Join(runtime, profile + "/z42vm"));
     string alias = Path.Join(runtime, "ab");

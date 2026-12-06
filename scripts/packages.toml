@@ -131,6 +131,7 @@ dest = "docs/"
 #   lib.*   —— 组件注册表：cargo 包名（缺省 = stem）/ kind / rids（缺省 *）/
 #              requires（同包依赖，拓扑序推导）。
 #   naming  —— stem → 平台文件名模板（{stem} 占位）。
+#   output  —— 各构建图的 cargo target-dir（表在文件末尾）。
 #   jit 矩阵 / 移动 preset 等由 rids + kind 推导；包形态归 [package.*] 既有机制。
 # ══════════════════════════════════════════════════════════════════════════
 [runtime.lib.host]
@@ -214,3 +215,17 @@ rid_class = "wasm"
 components = ["host", "interp", "profiler", "compression"]
 forms = ["static"]
 app = { file = "native/z42_wasm_bg.wasm", js = ["pkg-web", "pkg-nodejs"] }
+
+# ── 输出布局：runtime 各构建图的 cargo target-dir ────────────────────────────
+# 值相对 artifacts/build/runtime（src/runtime 的编译产物镜像，即 src/runtime/.cargo/config.toml
+# 的 target-dir）。表里只写 target-dir；其下的 <profile>/ 或 <triple>/<profile>/ 由 cargo 决定
+# （桌面动态图的 release 落在 release-dynamic/）。xtask 一律经 package/runtime_index.z42 的
+# _rtTargetDir 取路径，代码里不写这些目录名；没有这张表的树（bench 的 base-src 等）按同样的默认布局。
+# 约束：static 必须在 dynamic 之下 —— 打包是从动态图的产物目录推出静态归档位置的。
+# 读者之外的两处例外：hooks.z42 调不到 xtask，自己读 workspace；.github/ 的缓存路径按默认布局写死。
+[runtime.output]
+workspace = "."                          # 默认图：z42vm 工具图、apphost / wasm / ios / android 平台 crate、iOS / Android 的静态图；`.` 即镜像根
+dynamic   = "components"                 # 动态组件图（桌面与移动端）
+static    = "components/static"          # 静态组件图（桌面与 browser-wasm）
+entry     = "components/entry"           # 入口图：独立编译的 z42vm
+tests     = "components/tests/runtime"   # Rust 单测图（`xtask test runtime`）

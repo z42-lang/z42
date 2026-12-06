@@ -3,6 +3,7 @@ namespace Z42Xtask;
 
 using Std.Collections;
 using Std.IO;
+using Std.Json;
 
 void _flowScopeChecks(FlowConfig cfg) {
     string root = _root();
@@ -22,7 +23,7 @@ void _flowScopeChecks(FlowConfig cfg) {
             && _flowPackageRequired(p, flags, true) && !_strIn(flags, "platform") && !_strIn(flags, "bench_vm"), "example executor validates SDK sessions without unrelated platforms: " + file);
     }
     string[] control = new string[]{ "scripts/src/flow/planner.z42", "scripts/src/ci/bench.z42",
-        "scripts/src/test/changed.z42", "scripts/src/test/gate.z42", "scripts/src/common/versions.z42",
+        "scripts/src/test/changed.z42", "scripts/src/test/gate.z42",
         "scripts/src/clean.z42", "scripts/src/hooks.z42", "scripts/src/test/catalog.z42",
         "scripts/src/build/docs/generate.z42", "scripts/src/build/docs/index.z42",
         ".github/workflows/ci.yml", "scripts/flows.toml" };
@@ -33,6 +34,17 @@ void _flowScopeChecks(FlowConfig cfg) {
         _gateAssert(_strIn(_flowLocalCommands(cfg, p), "xtask check xtask") && _ciBenchOnly(cfg, new string[]{ file }, root),
             "control keeps its own contracts without A/B: " + file);
     }
+    // 发行归档的名字、RID 映射与 builder 版本钉子由这个读取器产出：改它要重发 nightly，
+    // 但验证面仍只是 xtask 自己的契约。
+    FlowPlan versions = _flowSelect(cfg, new string[]{ "scripts/src/common/versions.z42" }, root);
+    _gateAssert(!versions.Full && versions.Publish && _flowOutputs(cfg, versions).Length == 0
+        && _strIn(_flowLocalCommands(cfg, versions), "xtask check xtask"),
+        "the versions reader is a publishing input without product consumers");
+    var published = JsonValue.OfObject();
+    published.Set("filename", JsonValue.OfString("scripts/src/common/versions.z42"));
+    var changed = JsonValue.OfArray();
+    changed.Add(published);
+    _gateAssert(_ciSdkFiles(cfg, root, changed), "main publication scope treats the versions reader as an SDK input");
     foreach (var file in new string[]{ "scripts/src/test/e2e/goldens.z42", "scripts/src/test/e2e/goldens_selfcheck.z42" }) {
         FlowPlan p = _flowSelect(cfg, new string[]{ file }, root);
         string[] flags = _flowOutputs(cfg, p);
