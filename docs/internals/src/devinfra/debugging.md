@@ -38,8 +38,9 @@ z42vm --info
 
 ## 2. 日志：`Z42_LOG`
 
-`tracing-subscriber` 的 directive 语法，`=` 定 level，逗号分隔多条规则。默认 `z42=warn`；
-`--verbose` 等价于 `--set log=z42=info`；`Z42_LOG` 覆盖前两者。
+逗号分隔的 `target=level` 列表。一个事件按前缀匹配到的最长 target 定级；只写 target 等于把它开到 `trace`，
+不写 target 的级别是其余 target 的默认。默认 `z42=warn`；`--verbose` 等价于 `--set log=z42=info`；
+`Z42_LOG` 覆盖前两者。
 
 ```bash
 Z42_LOG=z42::jit=debug,z42::gc=trace,z42=warn ./z42vm script.zbc
@@ -49,6 +50,9 @@ Z42_LOG=z42=warn ./z42vm --verbose script.zbc      # 即便 --verbose 也安静
 
 target 就是各个 mod 自己的路径：`z42` / `z42::interp` / `z42::jit` / `z42::gc` /
 `z42::interop::*` / `z42_zpkg::*` …
+
+级别是 `trace` / `debug` / `info` / `warn` / `error` / `off`。带 `[...]` 的 span 和字段过滤不受支持，
+读不了的 `Z42_LOG` 整串回退默认并告警。
 
 ## 3. 崩溃抓盘：`Z42_CRASH_DIR`
 

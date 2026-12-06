@@ -308,7 +308,7 @@ pub const KNOWN_KNOBS: &[KnobSpec] = &[
         name: "Z42_LOG",
         toml_key: "log",
         value: ValueKind::Str,
-        description: "tracing-subscriber EnvFilter directive (e.g. z42::jit=debug,z42=warn)",
+        description: "log directives `target=level`, comma-separated (e.g. z42::jit=debug,z42=warn)",
         default_hint: "unset; defaults to z42=warn (or z42=info under --verbose)",
         consumed_by: "main.rs (init_tracing)",
         ..PUBLIC

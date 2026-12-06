@@ -54,7 +54,8 @@ webpki-roots = { version = "1", optional = true }
 clap = { version = "4", features = ["derive"], optional = true }
 
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
+# No `env-filter`: Z42_LOG is matched by the cli's own LogFilter, so no regex parser ships in the library.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi"], optional = true }
 
 libffi     = { version = "5.1", optional = true }
 libloading = { version = "0.9", optional = true }
@@ -112,6 +113,8 @@ syn = { version = "2", features = ["full", "visit"] }
 proc-macro2 = "1"
 # Tests read JSON reports and knob listings; the library itself needs it for the cli feature only.
 serde_json = "1"
+# The cli's Z42_LOG filter is held to EnvFilter's decisions by a comparison test.
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [target.'cfg(loom)'.dev-dependencies]
 loom = "0.7"
