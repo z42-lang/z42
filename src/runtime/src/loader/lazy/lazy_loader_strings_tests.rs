@@ -5,7 +5,7 @@ use super::*;
 use crate::metadata::{Function, Module};
 use crate::zpkg::ir::{BasicBlock, Instruction, Terminator};
 use crate::loader::package::DecodedProgram;
-use crate::metadata::ids::tokens::FnId;
+use crate::object::tokens::FnId;
 use crate::zpkg::ir::ExecMode;
 use crate::object::Str;
 use crate::object::Value;

@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use crate::metadata::dispatch::ic::{ctorless_hit, ctorless_note, fn_registration_mark, ObjNewSite};
-use crate::metadata::ids::tokens::UNRESOLVED;
+use crate::object::tokens::UNRESOLVED;
 use crate::metadata::{Function, Module};
 use crate::object::{TypeArgs, TypeDesc, Value};
 use crate::exec::symbol_resolution;

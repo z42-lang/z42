@@ -25,7 +25,7 @@ use crate::metadata::dispatch::{
     isa::has_erased_array_type_argument,
     receiver::{prim_isa, primitive_class_name},
 };
-use crate::metadata::ids::tokens::TypeKeyCell;
+use crate::object::tokens::TypeKeyCell;
 use crate::object::{ArrayMode, ArrayObj, ElemType};
 use crate::object::Value;
 use crate::vm::VmContext;

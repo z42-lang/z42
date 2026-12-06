@@ -30,7 +30,7 @@
 use super::*;
 use super::ctx::TxCtx;
 use cranelift_codegen::ir::{Block, Value as CValue};
-use crate::metadata::ids::tokens::UNRESOLVED;
+use crate::object::tokens::UNRESOLVED;
 use crate::object::{ref_word, tparam_cell};
 use crate::metadata::statics::StaticCell;
 

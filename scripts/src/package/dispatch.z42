@@ -127,10 +127,9 @@ string _workloadPkgHeader(string name, string version, string rid, string profil
 void _pkgEmitBinReadmePlaceholder(string pkgDir, string targetLabel) {
     Directory.Create(Path.Join(pkgDir, "bin"));
     string content = "# bin/\n\n"
-        + "Reserved for future cross tools targeting **" + targetLabel + "**\n"
-        + "(e.g. z42-aotcross). Mobile / wasm packages do NOT ship the host compiler\n"
-        + "(z42c); embed prebuilt .zbc from your host build pipeline.\n"
-        + "See memory: project_mobile_no_compiler.\n";
+        + "Reserved for future cross tools targeting **" + targetLabel + "**.\n"
+        + "Mobile / wasm packages do NOT ship the host compiler (z42c);\n"
+        + "embed prebuilt .zbc from your host build pipeline.\n";
     File.WriteAllText(Path.Join(pkgDir, "bin/README.md"), content);
 }
 

@@ -4,7 +4,7 @@ use super::method_id_at;
 use crate::metadata::Function;
 use crate::zpkg::ir::{BasicBlock, Terminator};
 use crate::metadata::resolve::ResolvedTokens;
-use crate::metadata::ids::tokens::UNRESOLVED;
+use crate::object::tokens::UNRESOLVED;
 use crate::zpkg::ir::ExecMode;
 use std::sync::atomic::AtomicU32;
 

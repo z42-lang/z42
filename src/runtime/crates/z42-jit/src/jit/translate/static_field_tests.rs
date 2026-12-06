@@ -9,7 +9,7 @@ use crate::jit::runtime::invoke::{call_entry, NativeOutcome};
 use crate::jit::test_support::install;
 use crate::metadata::{Function, Module};
 use crate::zpkg::ir::{BasicBlock, FieldDesc, Instruction, StaticGetInsn, StaticSetInsn, Terminator};
-use crate::metadata::ids::tokens::TypeId;
+use crate::object::tokens::TypeId;
 use crate::zpkg::ir::ExecMode;
 use crate::object::{NativeData, ObjectLayout, TypeDesc, TypeDescCold};
 use crate::{zpkg::IrType, object::Value};

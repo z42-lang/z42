@@ -42,7 +42,7 @@ fn class_td(name: &str, fields: &[(&str, &str)]) -> Arc<TypeDesc> {
         class_flags: 0, visibility: 0, name: name.to_string(), base_name: None,
         fields, field_index, vtable: Vec::new(),
         vtable_index: crate::zpkg::NameIndex::new(),
-        cold: None, id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        cold: None, id: crate::object::tokens::TypeId::UNRESOLVED,
     })
 }
 
@@ -157,7 +157,7 @@ fn struct_s() -> (Arc<TypeDesc>, Arc<StructTypeLayout>) {
         fields: Vec::new(), field_index: crate::zpkg::NameIndex::new(), vtable: Vec::new(),
         vtable_index: crate::zpkg::NameIndex::new(),
         cold: Some(Box::new(TypeDescCold { struct_layout: Some(layout.clone()), ..Default::default() })),
-        id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
     });
     (td, layout)
 }

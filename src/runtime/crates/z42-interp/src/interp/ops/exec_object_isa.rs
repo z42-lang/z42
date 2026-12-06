@@ -1,7 +1,7 @@
 //! Interpreter register adapters for `IsInstance` and `AsCast`.
 
 use std::borrow::Cow;
-use crate::metadata::ids::tokens::TypeKeyCell;
+use crate::object::tokens::TypeKeyCell;
 use crate::metadata::Module;
 use crate::object::Value;
 use crate::components::bridge::VmContext;

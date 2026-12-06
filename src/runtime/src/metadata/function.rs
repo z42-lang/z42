@@ -2,7 +2,7 @@
 use super::sites::CodeSites;
 use super::SuperInstr;
 use crate::metadata::resolve::ResolvedTokens;
-use crate::metadata::ids::tokens::{FnIdCell, ForwardCell, TypeKeyCell};
+use crate::object::tokens::{FnIdCell, ForwardCell, TypeKeyCell};
 use crate::{zpkg::ir, object::TypeDesc};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::AtomicU32;

@@ -10,7 +10,7 @@ on:
   # 手动全量运行 / 重发 nightly（格式 bump 后旧 nightly 让下载自举的门暂时红时用）：gh workflow run CI --ref main。
   # 救不了 nightly 本身损坏（publish 的 needs 全靠 nightly 自举）——那靠 ci-bootstrap 的种子回退链（ci.md §3.1）。
   workflow_dispatch:
-  # 每日全量：补上 push 时被路径过滤跳过的 job，并跑只在这里跑的 Tier-2 平台测试。16:00 UTC = 00:00 UTC+8。
+  # 每日全量：补上 push 时按累计规划跳过的 job，并把 Tier-2 平台测试跑成全量语料（相关 PR 只跑冒烟）。16:00 UTC = 00:00 UTC+8。
   schedule:
     - cron: '0 16 * * *'
 

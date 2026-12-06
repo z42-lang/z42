@@ -10,7 +10,7 @@
 //! arena, store-through writing back to the underlying location, and the three bail
 //! paths (wrong receiver kind, missing field, out-of-range index).
 use super::*;
-use crate::metadata::ids::tokens::TypeId;
+use crate::object::tokens::TypeId;
 use crate::object::{RefKind, TypeDesc};
 use crate::{zpkg::NameIndex, object::FieldSlot};
 use crate::object::NativeData;

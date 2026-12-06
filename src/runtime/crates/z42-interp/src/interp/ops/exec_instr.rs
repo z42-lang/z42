@@ -31,7 +31,7 @@ use crate::zpkg::{
 #[cfg(feature = "native-interop")]
 use crate::zpkg::CallNativeInsn;
 use crate::metadata::resolve::ResolvedTokens;
-use crate::metadata::ids::tokens::UNRESOLVED;
+use crate::object::tokens::UNRESOLVED;
 use crate::components::bridge::VmContext;
 use anyhow::Result;
 

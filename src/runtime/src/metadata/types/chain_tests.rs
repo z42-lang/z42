@@ -1,6 +1,6 @@
 //! The inheritance-chain walk, with a resolver that reads a fixed table and loads nothing.
 use super::*;
-use crate::metadata::ids::tokens::{alloc_type_id_block, TypeId};
+use crate::object::tokens::{alloc_type_id_block, TypeId};
 use crate::object::TypeDescCold;
 use crate::zpkg::index::name::NameIndex;
 use std::sync::Arc;

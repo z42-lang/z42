@@ -1002,7 +1002,7 @@ fn allocated_type_ids_stay_below_import_base() {
     crate::metadata::types::build_type_registry(&mut m);
     for td in m.type_registry.values() {
         assert!(
-            td.id.0 < crate::metadata::ids::tokens::IMPORT_BASE,
+            td.id.0 < crate::object::tokens::IMPORT_BASE,
             "type id {} escaped the intra-module band", td.id.0
         );
         assert!(td.id.is_resolved());

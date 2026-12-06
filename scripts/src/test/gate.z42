@@ -63,10 +63,10 @@ int _testE2e(TestE2eCommand c) {
         // default (no --dir/--file narrowing, and NOT sharded) also runs the cross-zpkg +
         // multi-exe harnesses once; the golden run above already built the toolchain (or --no-rebuild
         // was set), so cross-zpkg consumes it (noBuild=true) rather than rebuilding.
-        // When sharded (CI vm-jit `--shard N/4`), skip it here: cross-zpkg is a fixed
-        // multi-package set, NOT sharded, so running it per-shard is Nx redundant — the
-        // CI drives it once via an explicit `--dir cross-zpkg` step. Local full runs
-        // (`xtask test e2e`, unsharded) still get it.
+        // When sharded (the CI vm-jit legs), skip it here: cross-zpkg is a fixed
+        // multi-package set, NOT sharded, so running it per-shard is Nx redundant — CI
+        // covers it through the gate's own `cross-zpkg` stage on linux-x64. Local full
+        // runs (`xtask test e2e`, unsharded) still get it.
         if (__rc == 0 && dir.Length == 0 && file.Length == 0 && shard[1] == 0) {
             __rc = _testCrossZpkgCore(xmode, true);
             if (__rc == 0) { __rc = _testMultiExeCore(xmode, true); }
@@ -165,10 +165,10 @@ int _testCrossZpkgCore(string mode, bool noBuild, string file = "") {
 // ── xtask test (unified GREEN gate) ───────────────────────────────────────────
 
 // True if the comma/space-separated `skip` list names `stage`. Lets CI decompose
-// the monolithic gate: test-host legs run `test --skip stdlib,cross-zpkg` while
-// dedicated parallel jobs (stdlib-interp shards / cross-zpkg-interp) cover those
-// stages — cutting the per-leg critical path. Local `xtask test` passes skip="" →
-// full gate.
+// the monolithic gate: test-host legs skip the stages covered by dedicated jobs
+// (stdlib-consistency / compiler-checks / vm-jit-consistency; the set lives in
+// _ciHostSkips), cutting the per-leg critical path. Local `xtask test` passes
+// skip="" → full gate.
 bool _skipHas(string skip, string stage) {
     return skip.Length > 0 && _strIn(_splitWords(skip.Replace(",", " ")), stage);
 }

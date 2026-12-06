@@ -27,7 +27,7 @@ use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 use z42::gc::{Heap, GcMode};
 use z42::{
     object::{NativeData, TypeDesc, Value},
-    metadata::ids::tokens::TypeId,
+    object::tokens::TypeId,
 };
 use z42::vm::VmContext;
 

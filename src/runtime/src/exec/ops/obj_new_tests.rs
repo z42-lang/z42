@@ -6,7 +6,7 @@ use crate::metadata::dispatch::ctor::site_for;
 use crate::interp::frame::Frame;
 use crate::zpkg::ir::{BasicBlock, Instruction, ObjNewInsn, Terminator};
 use crate::zpkg::index::name::NameIndex;
-use crate::metadata::ids::tokens::{alloc_type_id_block, FnId, TypeId};
+use crate::object::tokens::{alloc_type_id_block, FnId, TypeId};
 use crate::zpkg::ir::ExecMode;
 use crate::object::TypeDescCold;
 

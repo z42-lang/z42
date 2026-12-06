@@ -45,7 +45,7 @@ use rustc_hash::FxHashMap;
 
 use crate::metadata::Module;
 use crate::metadata::ids::seg_vec::SparseSegTable;
-use crate::metadata::ids::tokens::{alloc_type_id_block, TypeId};
+use crate::object::tokens::{alloc_type_id_block, TypeId};
 use crate::object::TypeDesc;
 
 /// One id's slot: null until the id is registered in this table.

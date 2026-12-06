@@ -422,7 +422,7 @@ fn names(rel: &str, src: &str) -> Vec<String> {
 fn paths_are_counted_wherever_the_syntax_tree_holds_them() {
     let src = r#"
         use crate::{exec::{Engine, ops}, gc::Heap};
-        use crate::metadata::ids::tokens as tokens;
+        use crate::metadata::ids::func_table as func_table;
         use crate::zpkg::index::type_names;
         fn f(x: crate::object::Value, h: &crate::gc::Heap) -> crate::loader::Module { todo!() }
         pub(crate) fn g() { let _ = crate::exec::invoke(); let _ = crate::vm::VmContext::core(); }
@@ -529,7 +529,7 @@ fn paths_reaching_a_third_level_are_deep() {
     let src = r#"
         use crate::exec::{ops, Engine};
         use crate::gc::heap::Heap;
-        use crate::metadata::ids::tokens as tokens;
+        use crate::metadata::ids::func_table as func_table;
         use crate::object::value::types::Value;
         use crate::pal::fs::*;
         fn f(x: crate::exec::ops::Value, h: &crate::gc::heap::Heap) -> crate::vm::VmContext { todo!() }

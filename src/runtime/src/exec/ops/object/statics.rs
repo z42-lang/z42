@@ -7,7 +7,7 @@
 //! （`metadata::statics`）。JIT 生成码内联屏障的稳态判定与常见形态的单元读写
 //! （`jit::translate::static_field`），其余情况经 helper 调这里。
 
-use crate::metadata::ids::tokens::StaticFieldId;
+use crate::object::tokens::StaticFieldId;
 use crate::metadata::Module;
 use crate::object::Value;
 use crate::exec::init::make_type_init_exception;

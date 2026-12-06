@@ -10,7 +10,7 @@
 use super::*;
 use crate::metadata::{Function, Module};
 use crate::zpkg::ir::{BasicBlock, ClassDesc, Terminator};
-use crate::metadata::ids::tokens::TypeId;
+use crate::object::tokens::TypeId;
 use crate::{zpkg::NameIndex, object::TypeDesc};
 use crate::zpkg::ir::ExecMode;
 use std::sync::Arc;

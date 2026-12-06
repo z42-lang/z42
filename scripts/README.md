@@ -111,7 +111,7 @@ CI 调度使用 `ci supersede` 按资产差异取消旧 main 运行，`ci check-
 | `package release <label> [--dir D] …` | 发布汇总：合并 desktop workload → SHA256SUMS → release-index.json → release-notes.md | 9 个 RID 的归档（默认在 `artifacts/packages/`） | 合并后的 desktop workload + `SHA256SUMS` + `release-index.json` + `release-notes.md`（release 页正文：安装命令 + 下载表，按 versions.toml 生成，不作附件） |
 | `bench prepare --base <commit>` | 为已检出到 `base-src` 的基线准备 Linux/macOS A/B 工具链 | 当前 PR 工具链 + git + ln | 同形 base/head 库目录、VM 与 driver 路径；输出可供本地和 CI 测量复用 |
 | `bench [--tier T] [--diff\|--ab]` | 性能基准 / 回归对比（场景在 `src/benches/`） | z42c + hyperfine | 各场景编译/执行耗时；`--diff` 比对两组结果，`--ab` 同 runner A/B 判红 |
-| `profile <script> [--cpu\|--heap\|--threads\|--e2e\|--all]` | 深挖某个 `.z42` 脚本的性能 | z42c +（可选）samply/dhat/hyperfine | `artifacts/reports/profile/<name>/`：CPU 火焰图 / dhat 堆报告 / peak-RSS / counter 摘要 + `report.md` |
+| `profile <script> [--cpu\|--heap\|--threads\|--e2e]` | 深挖某个 `.z42` 脚本的性能（不带维度 = 四项全跑） | z42c +（可选）samply/dhat/hyperfine | `artifacts/reports/profile/<name>/`：CPU 火焰图 / dhat 堆报告 / peak-RSS / counter 摘要 + `report.md` |
 | `test` | **每次 commit / 合并前必跑** | 下面各 stage | 串联全部验证 stage（`test --list` 查询清单；机制见 internals/devinfra/test-gate.md；完整 runtime 测试独立运行） |
 | `test runtime` | 改了 Rust VM (`src/runtime/`) | `cargo` | Rust VM 单测/集成（`cargo test --test-threads=1`；含 zbc/zpkg format 基线）。**不在 `test` gate 内**（signal 测试在受限沙箱会挂）；CI 每腿单独一步 + 按需本地跑 |
 | `test e2e [--dir <cat>] [--file <p>] [--mode interp\|jit]` | 跑 `src/tests/` 端到端（golden + cross-zpkg；最常用） | `cargo build` + golden 产物 | 默认全跑；`--dir`/`--file` narrow |
@@ -121,7 +121,7 @@ CI 调度使用 `ci supersede` 按资产差异取消旧 main 运行，`ci check-
 | `package sdk --verify` | 改打包系统 / 发行版相关后，验证打包出的 SDK 能独立工作 | 组装出的这份 SDK（缺本机桌面 workload 就先打） | packages.toml 自检（解析 / 组件安装 / 发布归档）+ 发行包夹具 + packaged z42c/z42vm 跑 golden |
 | `flow plan / run / graph / check / layout` | 本地与 CI 按改动选择流程；`layout` 打印 `artifacts/` 树或某项绝对路径 | `flows.toml` + Git | 可解释计划、JSON 与 Mermaid；详见[流程规划](../docs/internals/src/devinfra/flows.md) |
 | `test changed [base]` | 增量自测（按改动文件挑 stage） | 上述各命令（in-process 调度） | 仅跑受影响的 stage |
-| `test docs` / `examples` / `targets` / `embedded` / `platform` / `packages` / `bootstrap` 等 | 各专项门（完整清单 `xtask test -h`） | 视 stage | 文档死链、学习手册示例、manifest target、设备嵌入测试、平台 3 段测试…… |
+| `test app [platform] [step]` / `test docs [links\|examples]` / `test toolchain [comp]` 等 | 各专项门（完整清单 `xtask test -h`） | 视 stage | 嵌入宿主（desktop / wasm / iOS / Android）测试、文档死链、学习手册示例、工具链工程单测与 manifest target 夹具…… |
 | `clean [tests\|bench\|all]` / `run <zpkg\|.z42>` | 清产物 / 经 launcher 直跑 | — | — |
 
 > **构建输出约定**：
@@ -283,6 +283,7 @@ scripts/
     │   ├── publish.z42           共用的 z42c build / z42b publish 调用（含编译模式与成员产物校验）
     │   ├── golden.z42            golden 枚举 / 测试单元识别 / 入口推导 / --dir、--file 选择（多 test stage + build test 复用）
     │   ├── toolset.z42           外部工具（cargo/gh/tar/... 与 Android NDK）的存在性与定位
+    │   ├── cargo_artifacts.z42   Cargo JSON 构建日志 → 中间产物 / native 输入的搜索路径（配套 cargo_capture.rs：转发 Cargo 输出的子进程捕获器）
     │   ├── fs.z42                文件系统原语（_resetDir/_copyAll/_linkAll/_copyFile/_copyIfExists/_cleanGlob/_makeExe；写入前先断链）
     │   └── harness/              test 与 bench 共用的执行机制（只被 test/、bench/ 调用，不进发布判定）
     │       ├── fixtures.z42          声明式夹具（`expect.toml`）的通用引擎：z42c / z42b 命令行夹具与发行包夹具共用
@@ -315,24 +316,27 @@ scripts/
     │   ├── changed_selfcheck.z42 真实 Git 的工作区归属、重命名、SDK 职责与读取失败回归，由必跑 flows stage 执行
     │   ├── catalog.z42           `test list`：只读语料目录（pretty / json）
     │   ├── runtime/
-    │   │   └── runner.z42        Rust runtime 完整 / 窄版测试的共用执行器与 GC 模式回归
+    │   │   ├── runner.z42              Rust runtime 完整 / 窄版测试的共用执行器与 GC 模式回归
+    │   │   ├── cargo_selfcheck.z42     `check runtime-cargo`：真实 cargo + 微型 workspace 验证目录 / 配置发现
+    │   │   └── loader_selfcheck.z42    macOS 动态库加载优先级回归（同名双库）
     │   ├── e2e/                  `test e2e`
     │   │   ├── goldens.z42             golden 跑分（+ --dir/--file 子选择）
+    │   │   ├── goldens_selfcheck.z42   golden 跑分器的输出比对回归，随 stage 编排自检跑
     │   │   ├── cross_zpkg.z42          cross-zpkg 多包
+    │   │   ├── cross_discovery_selfcheck.z42  cross-zpkg 夹具发现回归，随 stage 编排自检跑
     │   │   ├── multi_exe.z42           multi-exe（一工程 → N 个 exe zpkg）
     │   │   └── fixture_runs_selfcheck.z42  真实进程退出码与主产物选择回归，随 multi-exe 跑
     │   ├── stdlib/               `test stdlib` / `bench stdlib`
     │   │   ├── runner.z42              stdlib / 编译器域 [Test]/[Benchmark] 命令与编排；共用 runner `_testPkgsCore`
     │   │   ├── shards_selfcheck.z42    分片参数、冲突选择与空分片零构建 / 空 benchmark 报告回归，随 stage 自检跑
     │   │   └── lib_discovery_selfcheck.z42  workspace members/exclude、声明包名、非默认成员与 test / bench 分片回归
-    │   ├── compiler/             `test compiler`（含 bootstrap / fingerprint / incremental 子命令）
+    │   ├── compiler/             `test compiler`（默认 = GREEN 的三项；按需专项 `incremental` / `bootstrap`）
     │   │   ├── runner.z42              编排与独立测试工程（统一清单定位、工程布局和主产物选择）
     │   │   ├── e2e.z42                 z42c 命令行与构建夹具套件（用例在 `src/compiler/z42c.driver/tests/fixtures/cli/`）
     │   │   ├── selfhost.z42            自举不动点重建与包比较（包头字段、段集合 / 数据、BLID 排除、目录范围校验）
     │   │   ├── selfhost_selfcheck.z42  不动点比较的 BLID 排除、包头 / 业务段差异与损坏目录回归，随 compiler 测试跑
     │   │   ├── projects_selfcheck.z42  真实编译器测试工程的标准清单、自定义 dist 与旧包干扰回归
     │   │   ├── bootstrap.z42           上一版 nightly z42c 能否编当前源（分阶段纪律边界检查）
-    │   │   ├── fingerprint{,_entries,_selfcheck}.z42  编译器语义指纹检查（真实 Lexer 解析条目）及其回归
     │   │   └── incremental{,_workspace}.z42  增量编译暴力对账（逐文件 touch：增量产物 == 全量，逐字节；`_workspace` 为 stdlib 整体读回）
     │   ├── toolchain/            `test toolchain`
     │   │   ├── units.z42               src/toolchain/<comp>/ 下各工程的 [Test] unit
@@ -355,13 +359,14 @@ scripts/
     │   │   ├── links.z42               相对链接死链 + 文档分层 / README 关联文档检查
     │   │   ├── examples.z42            `test docs examples`：学习手册配套示例门
     │   │   ├── examples_{book,run,transcript}.z42  书↔examples 引用校验、`*.console` 会话重放与改写
+    │   │   ├── examples_parallel.z42  examples 会话的并行 worker 队列（每个 worker 独占结果槽；报告与 --bless 留在调用方）
     │   │   ├── examples_selfcheck.z42  examples stage 跳过与显式 SDK 消费回归，随 stage 自检跑
     │   │   └── learn-prose-diag-allow.txt  学习手册正文里可不配演示的诊断码（examples_book 读）
-    │   ├── check/                `check <name>`：静态检查与引用报告（也是 GREEN 的 stage）
+    │   ├── check/                `check <name>`：静态检查与 xtask 自身契约回归（也是 GREEN 的 stage）
     │   │   ├── command.z42             检查名称、说明与处理函数的统一登记和 CLI
     │   │   ├── {diagcodes,layout,ci_shell,proc_env,versions}.z42  诊断码 / 测试布局 / CI shell / 子进程环境 / 版本一致性
     │   │   ├── doc_lints.z42           stdlib 文档注释 W08xx 检查
-    │   │   ├── doc_refs.z42            符号引用与旧行号的只读报告
+    │   │   ├── xtask.z42               `check xtask`：只依赖种子 SDK 的 xtask 契约回归（规划器、stage 编排、夹具清单、workflow 文本）
     │   │   └── checks_selfcheck.z42    诊断码检查与 ci-shell 扫描器回归，随 builder 夹具跑
     │   └── sdk/                  桌面 SDK 验证：`package sdk --verify` 的执行器与自检（README 有功能索引）
     │       ├── verify.z42              入口 + 发行包夹具套件（用例在 `src/toolchain/launcher/tests/fixtures/package/`）+ golden 腿
@@ -369,6 +374,7 @@ scripts/
     │       ├── goldens_selfcheck.z42   真实退出 0 / 7、输出不符和编译失败回归
     │       ├── package_selfcheck.z42   packages.toml 自检的聚合（`--verify` 的第一步）
     │       ├── {packages_config,install,release,payload}_selfcheck.z42  清单解析 / 组件安装 / 发布归档 / 发布闭包各自的自检层
+    │       ├── {cargo_artifacts,cargo_capture}_selfcheck.z42  Cargo 产物输入定位 / 捕获传输（stdout 逐字节一致、保留子进程退出码）的回归
     │       └── installer_selfcheck.z42 install-z42.{sh,ps1,bat,command} 的默认值 / 参数 / 转发 / 离线安装回归
     ├── package/            package 各 RID 类别 + 开发态组装 + 发行档组装
     │   ├── command.z42           `package` 族的命令类
@@ -378,13 +384,53 @@ scripts/
     │   ├── install.z42           组件安装：按 packages.toml 安装产物，将所有者 C 声明聚合为 native 统一头
     │   ├── layout.z42            包结构门（`_pkgLayoutCheck`）
     │   ├── components.z42        桌面 runtime 组件的构建与安装（SDK 与 runtime 包共用）
+    │   ├── runtime_index.z42     packages.toml `[runtime]` 域读取器：组件登记、命名模板、pack 形态
+    │   ├── runtime_copier.z42    统一复制器：pack × rid → 源 → 目标清单（runtime 包、SDK 闭包、自检共用）
+    │   ├── manifest.z42          runtime 包的 manifest.toml（嵌入者可机读的链接配方）
     │   ├── component_{platform,static,link}.z42  按目标的组件图 / 静态归档组装 / 同构建共享库闭包的重定位与签名
     │   ├── component_verify{,_c,_ios,_wasm}.z42  组件校验：Rust 宿主 / 纯 C 宿主 / iOS 导出 / WASM 重链接（`--verify` 与 bundle 校验）
     │   ├── fixtures/             组件校验用的 WASM 宿主夹具
     │   ├── test_workload.z42     **`package workload test`**：打 payload-only 的 test workload（`test` 是 workload 名，不是「测试」）
     │   └── release.z42           `--archive`（包目录 → 归档）/ `package release`（desktop 合并 → SHA256SUMS → index → release-notes）
-    ├── flow/               配置、workspace 成员归属（owners.z42）、所属包与分片交集（unit_projects.z42）、影响图与执行图、计划校验与导出
-    ├── ci/                 GitHub 控制策略、main 累计规划（main_scope.z42）、宿主验证（host.z42）、离线回归与自举命令探针
+    ├── flow/               `flow plan / run / graph / check / layout`：按改动文件选择要跑的流程（机制见 flows.md）
+    │   ├── command.z42           `flow` 族的命令类
+    │   ├── config.z42            flows.toml 解析与校验（键白名单、环检测、命令与输出名）
+    │   ├── owners.z42            workspace 成员发现（改动选测与单包 runner 共用同一份结果）
+    │   ├── unit_projects.z42     计划涉及的 stdlib / bench 工程与分片交集
+    │   ├── planner.z42           归属匹配、影响传播、执行序、stage / 输出 / 本地命令推导
+    │   ├── git.z42               PR base 解析、diff 与快照摘要（`flow plan` 建计划的输入）
+    │   ├── library_impact.z42    stdlib 成员 → 引用它的测试 / bench 工程的影响面
+    │   ├── serialization.z42     计划的 JSON 读写、GitHub Outputs、`flow plan / run` 入口与执行
+    │   ├── graph.z42             输入、影响与前提边的 Mermaid 导出
+    │   ├── selfcheck.z42         `check flows` / `flow check`：规划器回归入口
+    │   ├── scope_selfcheck.z42   归属范围、库影响与发布准备条件的回归
+    │   ├── git_selfcheck.z42     真实 Git 下的计划创建与消费方回归
+    │   └── merge_selfcheck.z42   PR 合并基线与 bench 拒绝条件的回归
+    ├── ci/                 `ci <op>`：GitHub Actions 上的控制策略（验证范围、重试、发布、取消被取代的运行）
+    │   ├── command.z42           `ci` 族的命令类
+    │   ├── github.z42            GitHub API 传输层（可注入，离线自检用假实现）
+    │   ├── host.z42              `ci test-host`：按共享计划选本机要跑的 stage 与 stdlib 矩阵
+    │   ├── host_selfcheck.z42    宿主验证策略回归
+    │   ├── main_scope.z42        `ci main-scope`：main 累计验证范围与是否需要发布
+    │   ├── main_scope_selfcheck.z42  main-scope 回归
+    │   ├── refresh.z42           `ci refresh-plan`：排队中的 main 任务对照已验证祖先 / 已发布资产刷新计划
+    │   ├── refresh_selfcheck.z42 refresh-plan 回归
+    │   ├── publication.z42       `ci check-publication`：拒绝过期或未校验的 nightly 发布
+    │   ├── published.z42         nightly 应有资产清单与已发布清单的核对
+    │   ├── nightly.z42           nightly release 的建立、上传与校验（传输可注入）
+    │   ├── nightly_files.z42     `ci publish-nightly`：nightly 资产清单与发行说明
+    │   ├── nightly_selfcheck.z42 nightly 发布回归
+    │   ├── upload.z42            `ci upload-release`：发行资产上传（瞬态错误有界重试 + 回执校验）
+    │   ├── upload_selfcheck.z42  upload-release 回归
+    │   ├── retry.z42             `ci retry-runner`：hosted runner 未分配时的有界重试判定
+    │   ├── retry_selfcheck.z42   retry-runner 回归
+    │   ├── pr_supersede.z42      `ci supersede` 入口 + PR 上被新提交取代的旧运行取消
+    │   ├── main_supersede.z42    main 上资产已被取代的旧运行取消
+    │   ├── {pr,main}_supersede_selfcheck.z42  supersede 回归
+    │   ├── bench.z42             `ci bench-scope`：bench-pr.yml 的基准检查范围
+    │   ├── selection_selfcheck.z42  改动选择与工作流文本的回归
+    │   ├── shell_selfcheck.z42   对 ci-bootstrap / ci.yml 内联 shell 的实跑探针
+    │   └── testdata/bootstrap-probe.sh  探针用的 z42c / z42vm / xtask 替身脚本
     ├── setup/              `setup`：各平台依赖 / 编辑器资产
     │   ├── command.z42           `setup` 族的命令类（不带子命令 = 安装）
     │   ├── install.z42           `setup [--os]`：按 versions.toml 装开发依赖
@@ -397,9 +443,12 @@ scripts/
         ├── command.z42           `bench` 族的命令类（不带子命令 = e2e；stdlib / vm / targets）
         ├── bench.z42 / baseline.z42  e2e 场景捕获 / 离线 baseline 对比
         ├── ab.z42 / statistics.z42  同 runner e2e A/B 编排 / 两层共用的判定数学（`--ab-selftest`）
+        ├── statistics_selfcheck.z42  判定数学的纯函数夹具（`--ab-selftest` 的执行体）
+        ├── prepare.z42 / prepare_files.z42 / prepare_selfcheck.z42  `bench prepare`：同形 base/head A/B 工具链准备（VM 别名、包拷贝、driver 回执）及其回归
         ├── micro_diff.z42         micro 报告匹配与跨轮判定
         ├── gc_pause.z42          GC 停顿指标解析（bench 场景头 `// gc-pause: report`）
         ├── micro.z42 / micro_selfcheck.z42  脚本 micro A/B 整轮捕获、可疑复测与失败传播（本地 / CI 共用）
+        ├── micro_scope_selfcheck.z42  micro A/B 的 owner 范围回归，随 micro 自检跑
         ├── micro_report.z42      每次捕获的计时、范围与结果报告
         ├── vm.z42 / vm_selfcheck.z42  Rust VM Criterion runner 与真实 Cargo 夹具
         ├── criterion.z42         Criterion 置信区间报告
@@ -460,14 +509,15 @@ xtask 的计划 / 调度回归作为 `*_selfcheck.z42` 与被测模块放在一�
   `xtask.zpkg`，再跑 GREEN gate。
 
 
-**commit 前验证**（GREEN 标准）：
+**commit 前验证**（GREEN 标准，按改动选范围）：
 
 ```bash
-xtask test                # 完整 gate（stage 组成见 internals/devinfra/test-gate.md）
+xtask test changed --dry-run      # 计划：本地命令 + gate 取舍（见 internals/devinfra/flows.md）
+xtask test --changed origin/main  # 按改动范围的 GREEN（stage 组成见 internals/devinfra/test-gate.md）
 ```
 
-iteration 期可用 `test changed`（按改动挑 stage）或单跑某 stage（`test e2e --dir/--file` /
-`test stdlib <lib>` / `--no-build`）缩窄加速，但 **commit 前必须完整 gate**。改打包系统时
+开发中反复跑 `test changed`（按改动挑命令）或单跑某 stage（`test e2e --dir/--file` /
+`test stdlib <lib>` / `--no-build`）；完整 gate 用于冷验证与改门禁自身。改打包系统时
 另跑 `package sdk --verify`（packages.toml 自检 + 打包出的 SDK 端到端）；改增量编译
 （IncrementalBuild / CacheStore / ZbcReader / IncrementalDriver）时另跑
 `test compiler incremental`（暴力对账器：语料逐文件 touch，断言增量产物 == 全量产物逐字节 + 计时）。
