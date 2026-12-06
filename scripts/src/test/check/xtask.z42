@@ -13,8 +13,8 @@ int _checkXtask() {
             || _selfcheckSelfHostSections() != 0) { return 1; }
         _selfcheckNamedFixtureRequests(root);
         _selfcheckFixtureManifest(root);
-        if (_checkCiShell() != 0 || _checkVersions() != 0 || _checkProcEnv() != 0) { return 1; }
-        Console.WriteLine("✓ xtask: planner, execution, manifests, discovery, workflow and process contracts");
+        if (_checkCiShell() != 0 || _checkVersions() != 0 || _checkProcEnv() != 0 || _checkReadmeTree() != 0) { return 1; }
+        Console.WriteLine("✓ xtask: planner, execution, manifests, discovery, workflow, process and README-tree contracts");
         return 0;
     } catch (Exception e) { ConsoleError.WriteLine("xtask: " + e.Message); return 1; }
 }
