@@ -1,5 +1,5 @@
 // IR 容器（port-z42c-codegen CG-1A）。镜像 C# z42.IR/IrModule.cs 的内存模型。
-// 受限写法：class（非 record）；集合 = typed array + int count（类字段不能带泛型）。
+// 写法：class（非 record）；集合 = typed array + int count。
 // Dump 出 .zasm-like 文本（镜像 ir.md），供 [Test] 断言（非 byte-identical .zbc）。
 // CG-1A 起步字段；ExceptionTable/LineTable/TypeParams 等延后（byte-identical 才需）。
 //

@@ -16,7 +16,7 @@ using Z42.Syntax;
 using Z42.Semantics;
 
 // 进程 exit code 契约（compiler-review §三/P2-4：原 0/1/2 魔数无契约、语义靠各函数自觉）。
-// z42 受限写法：static class + int 常量（同 TokenKind 模式）。
+// 写成 static class + int 常量（同 TokenKind 模式）。
 static class ExitCode {
     public static int Ok = 0;          // 成功
     public static int BuildError = 1;  // 编译/构建失败（诊断已输出）

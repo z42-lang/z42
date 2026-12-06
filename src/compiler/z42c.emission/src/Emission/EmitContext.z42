@@ -1,7 +1,7 @@
 // 共享 codegen 状态 + 低层助手（port-z42c-codegen，CG-1E 前 refactor）。
 // 发射器按关注点拆成 FunctionEmitter（函数入口/语句/控制流）与 ExprEmitter 及其子簇（表达式 / 调用 / 访问 /
 // 运算 / 模式 / 类型操作），全部共用同一个 ctx 而非把状态散在各发射器上；各文件控制在行数限内。
-// 受限写法：public 字段 + 集合 typed array+count。
+// 各发射器共用：public 字段 + 集合 typed array+count。
 namespace Z42.Emission;
 
 using Z42.Syntax;

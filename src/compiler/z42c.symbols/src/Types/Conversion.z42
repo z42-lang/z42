@@ -9,7 +9,7 @@
 // + 插 ConvertInstr + 迁移调用点）→ PR3 加 UserImplicit/UserExplicit 两种类 + 方法查找。
 namespace Z42.Symbols;
 
-// 转换种类常量（z42c 受限写法：static class + int，不用 enum；同 TokenKind / DiagnosticCodes）。
+// 转换种类常量（写成 static class + int；同 TokenKind / DiagnosticCodes）。
 public static class ConvKind {
     public static int None            = 0;   // 不存在任何转换
     public static int Absorb          = 1;   // 任一侧 error/unknown（防级联）

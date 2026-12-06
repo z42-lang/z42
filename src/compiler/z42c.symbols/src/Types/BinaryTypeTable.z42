@@ -1,5 +1,5 @@
 // 二元/一元运算类型规则表（port-z42c-semantics 1B-1）。镜像 C# BinaryTypeTable + Z42Type 数值谓词。
-// 受限写法：z42 无 Func 委托 / 无泛型 Dictionary 字段 →
+// 与 C# 原版的写法差异：
 //   ① 操作数约束 / 结果计算用 **int tag**（OperandKind / ResultKind）替代 C# 的 Func<Z42Type,bool> / Func<...,Z42Type>；
 //   ② 规则查表用 **if-else 串**（BinaryTypeTable.Lookup）替代 Dictionary 字面量；
 //   ③ 规则记录用 **class BinaryRule** 替代 C# record BinaryTypeRule。

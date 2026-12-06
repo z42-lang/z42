@@ -1,5 +1,5 @@
 // 语义类型（port-z42c-semantics 1A-1）。解析后类型（≠ syntax TypeExpr：那是语法层文本结构）。
-// 受限写法：class 继承 + virtual（z42 无 abstract）。起步：Prim/Class/Void/Error/Unknown。
+// 写法：class 继承 + virtual。起步：Prim/Class/Void/Error/Unknown。
 // 后续增量：Array/Func/Interface/GenericParam/Instantiated/Option/Enum。
 // Z42ClassType 的 Fields/Methods（StrMap 符号）待 1A-2/1A-3（符号就绪后回填）。
 
@@ -166,7 +166,7 @@ public sealed class Z42ClassType : Z42Type {
     // （T→string），修复 `list.ToArray()` 返回 `T[]` 不替换致 E0402（导入泛型「方法返回轴」缺陷）。
     public string[] GenericParamNames; public int GenericParamCount;
     // add-associated-types PR-3：本类给出的**关联类型绑定**（`class C : IEnum { type Item = int; }`）。
-    // 两条平行数组 + count（类字段不能带泛型）。存**已解析类型的 Name()**（而非 AST 拼写）——
+    // 两条平行数组 + count。存**已解析类型的 Name()**（而非 AST 拼写）——
     // 与约束侧 `ConstraintBundle.AssocBindingTypeNames` 同一口径，比对才有意义；也直接就是 3D 要
     // 持久化进 zbc 的形态。
     public string[] AssocBindingNames; public string[] AssocBindingTypeNames; public int AssocBindingCount;
@@ -594,7 +594,7 @@ public class Z42InterfaceType : Z42Type {
     // complete-where-constraints PR-1：`SymbolTable.Implements` 此前只扫类的**直接**接口名单、
     // 不走接口继承链 → `class C : IDerived` 问 `Implements("C","IBase")` 返回 false。传递闭包
     // 此前只在 IR 发射期由 `ClassDescBuilder._expandIfaces` 算，符号表里没有 → 本字段补上。
-    // 受限写法：typed array + int count（类字段不能带泛型）。
+    // 写法：typed array + int count。
     public string[] BaseNames;
     public int      BaseCount;
     // enforce-fqn-name-identity **B3**：父接口的**名义身份句柄**（`TypeIntern` 的 id）。

@@ -121,8 +121,8 @@ public static class ModuleInitScan {
     // 不让用户先改完签名（E0486）才看见这条。
     //
     // ⚠️ 判据是 manifest 的 `kind`，semantics 看不到 ⇒ 调用点在 pipeline 的 `PackageCompile`
-    // ——**所有**编译路径（driver 的 IncrementalDriver / z42b / REPL）都经过它。
-    // 🔴 别挂在 `Z42cCompiler.Compile`（ICompiler 实现）：`z42c build` 走的是 IncrementalDriver，
+    // ——**所有**编译路径（driver 的 BuildRun / z42b / REPL）都经过它。
+    // 🔴 别挂在 `Z42cCompiler.Compile`（ICompiler 实现）：`z42c build` 走的是 driver 的 `BuildRun`，
     // 根本不经过那里（实测：校验一次也没触发）。也别挂到 driver 层 —— semantics→pipeline→driver
     // 是两层符号引用，自建首遍失败只重试一次 ⇒ 一层能自愈、两层必红。
     public static void CheckExePackage(CompilationUnit[] cus, int count, DiagnosticBag diags) {

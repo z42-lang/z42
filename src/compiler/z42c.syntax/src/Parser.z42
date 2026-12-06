@@ -425,7 +425,7 @@ public sealed class Parser {
             int depth = 0;
             bool sawBlock = false;
             while (this._peek().Kind != TokenKind.Eof) {
-                int k2 = this._peek().Kind;   // TokenKind 是 static class + int 常量（z42 暂无 enum）
+                int k2 = this._peek().Kind;   // TokenKind 是 static class + int 常量
                 if (k2 == TokenKind.LParen) { depth = depth + 1; this._advance(); continue; }
                 if (k2 == TokenKind.LBrace) { depth = depth + 1; sawBlock = true; this._advance(); continue; }
                 if (k2 == TokenKind.RParen || k2 == TokenKind.RBrace) {

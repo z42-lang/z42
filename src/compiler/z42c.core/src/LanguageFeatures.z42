@@ -1,11 +1,11 @@
-// 语言特性开关。受限写法：无 enum（特性名用 snake_case 字符串）；无泛型类字段
-// （Dict<...> 被丢弃）→ 并行数组 string[] names + bool[] enabled + count。
+// 语言特性开关。特性名用 snake_case 字符串；表存成并行数组 string[] names + bool[] enabled + count。
 // IsEnabled(未知名) = false（拼写错误被发现，不静默启用）。
 //
 // ✅ **已接线**（add-l0-protocol-table 批 1）：`z42.toml` 的 `[syntax]` 段 →
-// `ManifestLoader._parseSyntax`（只搬中性 name/value）→ `z42c.driver` 的 `Main._build` 建表
-// （`Phase1Profile` 起底 + 按 toml 覆盖，**未知名报错退出**）→ `CompileInput.Features` →
-// `IncrementalDriver` 的**两处** `new Parser` → `Parser._requireFeature` 发 **E0301**。
+// `ManifestLoader._parseSyntax`（只搬中性 name/value）→ `z42c.pipeline` 的 `ManifestKnobs.Resolve`
+// 建表（`Phase1Profile` 起底 + 按 toml 覆盖，**未知名报错退出**）→ `CompileInput.Features` →
+// `IncrementalTasks` / `IncrementalCompilation` / `BuildSession` 的 `new Parser`
+// → `Parser._requireFeature` 发 **E0301**。
 // 特性集同时折进 `depsId`（否则「全量生效、增量被忽略」）。
 //
 // ⚠️ **但只有 6 个名字今天真的关得掉东西**（add-l2-parse-table 批 2 起 + 批 3 的 `using_stmt`）：
@@ -93,7 +93,7 @@ public sealed class LanguageFeatures {
     //
     // 只有一个。`MinimalProfile()`（仅 interpolated_str/ternary/cast/bitwise）已于
     // add-l2-parse-table 批 2 删除：它**零生产调用方**（只有自己的单测），而且 `[syntax]`
-    // 语法里**选不到 profile**（`Main._build` 固定从 `Phase1Profile()` 起底、只能逐项覆盖）
+    // 语法里**选不到 profile**（`ManifestKnobs.Resolve` 固定从 `Phase1Profile()` 起底、只能逐项覆盖）
     // ⇒ 它不是「能用而没人用」，是「用不上」。真要按 profile 裁剪，得先加 manifest 键，
     // 那是独立一条（届时它的 4 个名字里已有 3 个真能裁掉语法了）。
 

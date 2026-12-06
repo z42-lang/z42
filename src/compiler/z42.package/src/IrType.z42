@@ -1,5 +1,5 @@
 // IR 基本类型标签（port-z42c-codegen CG-1A）。镜像 C# `enum IrType : byte`。
-// 受限写法：z42 无 enum → static class + int 常量（同 BinaryTypeTable.OperandKind 模式）。
+// 写成 static class + int 常量（同 BinaryTypeTable.OperandKind 模式）。
 // 所有堆对象（class / 实例化泛型 / 数组）在 IR 层塌缩为 Ref（镜像 C# Z42ClassType/ArrayType → Ref）。
 // 注：Z42Type → IrType 的映射不在此（z42c.ir 是无依赖叶子，不能引用 z42c.semantics 的 Z42Type）——
 //     映射助手在 FunctionEmitter（semantics 侧）。本文件只持标签常量 + 名字。

@@ -157,7 +157,7 @@ analyzer **只读、只产诊断**，不参与编译主线：
   后续阶段照旧只看到干净的 Token 序列。
 - 关键字：`_initKeywords()` 注册到并行数组 `_kwNames` / `_kwKinds`（注册序供 DumpTool / vscode-syntax 生成），`_kwLookup()` 走首字符分桶链 `_kwHead` / `_kwNext`；标识符 lex 后查表，命中即关键字。
 - 符号：`_lexSymbol()` 做**最长匹配**（`==` 胜 `=`，`>>>` 胜 `>>` 胜 `>`）。
-- Token 类型在 `TokenKind.z42`：`static class` + `int` 常量（无 enum），值仅需互异、顺序沿用既有排列；`Token`（`Token.z42`）= `Kind` + `Text` + `Span`。
+- Token 类型在 `TokenKind.z42`：`static class` + `int` 常量，值仅需互异、顺序沿用既有排列；`Token`（`Token.z42`）= `Kind` + `Text` + `Span`。
 
 ### 语法（Parser）
 

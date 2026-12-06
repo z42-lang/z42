@@ -193,7 +193,7 @@ public sealed class BoundCall : BoundExpr {
     }
 }
 
-// 二元运算（1B）。Op 留原始运算符文本（z42 无 enum；codegen 自行映射 opcode）。
+// 二元运算（1B）。Op 留原始运算符文本（codegen 自行映射 opcode）。
 public sealed class BoundBinary : BoundExpr {
     public string    Op;
     public BoundExpr Left;

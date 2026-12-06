@@ -17,7 +17,7 @@
 // > `Z42InterfaceType` 是独立类型、`SymbolTable.Implements` 早被 Conversion/DeclBinder 消费；
 // > ctor 也早已由 MemberCollector 收集为方法（名=类名）。接口约束因此是**接线**而非造能力。
 //
-// 受限写法：class + public 字段；约束集用 typed array + int count（类字段不能带泛型）。
+// 写法：class + public 字段；约束集用 typed array + int count。
 namespace Z42.Symbols;
 
 // 单个型参（如 T）的约束集合。
@@ -31,7 +31,7 @@ public sealed class ConstraintBundle {
     public bool   RequiresEnum;    // where T : enum
     public bool   RequiresCtor;    // where T : new()
     // where T : IFoo —— **裸名**（去 `<...>`，见 design D1）。一个型参可有多条接口约束
-    // （`where T : IFoo + IBar`），故用 typed array + count（类字段不能带泛型）。
+    // （`where T : IFoo + IBar`），故用 typed array + count。
     public string[] InterfaceNames;
     public int      InterfaceCount;
     public Z42InstantiatedInterfaceType[] ConstructedInterfaces;

@@ -9,7 +9,7 @@
 namespace Z42.Symbols;
 using Z42.IR;   // StrMap
 
-// 叶子/字段的存储种类（z42 无 enum → static class + int 常量）。
+// 叶子/字段的存储种类（static class + int 常量）。
 public static class StructLeafKind {
     public static int Prim      = 0;   // 纯字节基元（可 memcpy，无 clone/drop/屏障）
     public static int ArcString = 1;   // string（Arc<str> 16B）：copy=Arc::clone 计数+1、drop=计数-1

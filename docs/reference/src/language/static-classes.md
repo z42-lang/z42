@@ -2,7 +2,7 @@
 
 `static class` 声明一个**只容纳静态成员**的类——它不能被实例化、不持有实例状态。语义与 C# 一致，
 用途是把一组无状态的相关函数 / 常量组织到一个命名容器里（stdlib 的 `Std.Math`、`Std.Convert`、
-`Std.Path`，以及 z42c 内部「无 enum → static class + int 常量」的 `TokenKind` / `SyntaxKind` 皆如此）。
+`Std.Path`，以及 z42c 内部的 `TokenKind` / `SyntaxKind` 皆如此）。
 
 ## 语法
 
