@@ -18,6 +18,7 @@ int _checkFlows() {
         _ciGoldenChecks();
         if (_ciInstallerChecks("all") != 0) { return 1; }
         _checkChangedPlans(cfg);
+        _checkSelectionGapPlans(cfg);
         _checkOutsideGatePlans(cfg);
         _selfcheckChangedGit();
         Console.WriteLine("✓ flows: configuration, ownership, impact, prerequisites, fallback");
@@ -153,6 +154,60 @@ void _checkChangedPlans(FlowConfig cfg) {
     }
     FlowPlan native = _flowSelect(cfg, new string[]{ "src/runtime/tests/data/numz42-c/numz42.c" }, root);
     _gateAssert(_strIn(_flowStages(cfg, native), "stdlib"), "build.rs C input changes consumers");
+}
+
+// 选测漏选与过选的回归：这些路径的真实消费者不看目录名，看谁读它。
+void _checkSelectionGapPlans(FlowConfig cfg) {
+    string root = _root();
+    // 库的 tests/<name>/ 既可能是 golden（test e2e 跑），也可能是带 [Test] 的目录型 unit；路径分不出来，取并集。
+    foreach (var file in new string[]{ "src/libraries/z42.text/tests/case/source.z42",
+        "src/libraries/z42.text/tests/case/expected_output.txt", "src/libraries/z42.crypto/tests/secp256k1/vectors.z42" }) {
+        FlowPlan golden = _flowSelect(cfg, new string[]{ file }, root);
+        string[] commands = _flowLocalCommands(cfg, golden);
+        string owner = file.Contains("/z42.crypto/") ? "z42.crypto" : "z42.text";
+        _gateAssert(!golden.Full && _strIn(_flowOutputs(cfg, golden), "host_checks") && _strIn(_flowOutputs(cfg, golden), "test_assets")
+            && _strIn(_flowOutputs(cfg, golden), "vm") && _strIn(commands, "xtask test e2e")
+            && _strIn(commands, "xtask test stdlib " + owner),
+            "library test directories select golden replay, JIT consistency and the owner's units: " + file);
+    }
+    _gateAssert(String.Join(";", _flowLocalCommands(cfg,
+        _flowSelect(cfg, new string[]{ "src/libraries/z42.text/tests/case.z42" }, root))) == "xtask test stdlib z42.text",
+        "top-level library test files stay unit-only");
+    // 入库字节基线的读者是 Rust 的 strict-pin 测试，规划要带上完整 Rust harness。
+    foreach (var file in new string[]{ "src/compiler/z42.package/tests/fixtures/zbc-format/empty/source.zbc",
+        "src/compiler/z42.package/tests/fixtures/zpkg-format/sym-only-sidecar/source.zpkg" }) {
+        FlowPlan baseline = _flowSelect(cfg, new string[]{ file }, root);
+        string[] stages = _flowStages(cfg, baseline);
+        _gateAssert(_strIn(stages, "compiler") && _strIn(stages, "stdlib") && _strIn(stages, "rust-units")
+            && _strIn(_flowLocalCommands(cfg, baseline), "xtask test runtime"),
+            "committed format baselines keep their Rust reader tests: " + file);
+    }
+    // 同级单测与组件 crate 的集成测试只在 cfg(test) 下编译，不触发 z42 消费者。
+    foreach (var file in new string[]{ "src/runtime/src/threads/roots_tests.rs", "src/runtime/crates/z42-macros/tests/fail/case.rs",
+        "src/runtime/crates/z42-macros/tests/fail/case.stderr" }) {
+        FlowPlan unit = _flowSelect(cfg, new string[]{ file }, root);
+        _gateAssert(String.Join(",", _flowStages(cfg, unit)) == "rust-units"
+            && _strIn(_flowLocalCommands(cfg, unit), "xtask test runtime")
+            && !_strIn(_flowOutputs(cfg, unit), "platform") && !_strIn(_flowOutputs(cfg, unit), "vm"),
+            "Rust test code stays in the Rust harness: " + file);
+    }
+    // examples 下的 README 是文档，不是章节。
+    foreach (var file in new string[]{ "examples/README.md", "examples/getting-started/projects/greeter/README.md" }) {
+        _gateAssert(String.Join(";", _flowLocalCommands(cfg, _flowSelect(cfg, new string[]{ file }, root))) == "xtask check docs",
+            "example READMEs are documentation, not chapters: " + file);
+    }
+    // 按改动范围的 gate 只收窄到计划点名的包；没点名或全量回退时返回 null，stage 跑全集。
+    FlowPlan docs = _flowSelect(cfg, new string[]{ "README.md" }, root);
+    _gateAssert(_scopedUnitProjects(cfg, docs, "test") == null && _scopedUnitProjects(cfg, docs, "bench") == null,
+        "scopes without unit owners keep every package");
+    FlowPlan unitOnly = _flowSelect(cfg, new string[]{ "src/libraries/z42.io/tests/private.z42" }, root);
+    string io = _selectUnitProject(_allUnitProjects(root, "test"), "z42.io");
+    _gateAssert(String.Join(";", _scopedUnitProjects(cfg, unitOnly, "test")) == io
+        && _scopedUnitProjects(cfg, unitOnly, "bench") == null, "scoped gate runs only the changed library's units");
+    FlowPlan unknown = _flowSelect(cfg, new string[]{ "unknown.production" }, root);
+    _gateAssert(_scopedUnitProjects(cfg, unknown, "test") == null && _scopedUnitProjects(cfg, unknown, "bench") == null,
+        "full fallback keeps every package");
+    Console.WriteLine("  ✓ selection gaps: library test directories, format baselines, Rust test code, example READMEs, scoped packages");
 }
 
 void _checkOutsideGatePlans(FlowConfig cfg) {

@@ -37,19 +37,19 @@ class TestCommand : Command {
 
     public override int Run() {
         if (this.List) { return _listGateStages(); }
-        string skip = this.Skip;
-        if (this.Changed.Length > 0) {
-            string extra = _changedGateSkips(this.Changed);
-            if (extra.Length > 0) { skip = skip.Length == 0 ? extra : skip + "," + extra; }
+        if (this.Changed.Length > 0 && this.Plan.Length > 0) {
+            throw new CliException("--plan and --changed are mutually exclusive");
         }
+        if (this.Changed.Length > 0) { return _testChangedGate(this.Changed, this.NoBuild, this.Skip); }
         if (this.Plan.Length > 0) {
-            if (this.Changed.Length > 0) { throw new CliException("--plan and --changed are mutually exclusive"); }
             FlowConfig cfg = _flowConfigFor(_root());
-            string extra = _flowSkipStages(cfg, _flowReadPlan(cfg, this.Plan, _root()));
+            FlowPlan plan = _flowReadPlan(cfg, this.Plan, _root());
+            string extra = _flowSkipStages(cfg, plan);
+            string skip = this.Skip;
             if (extra.Length > 0) { skip = skip.Length == 0 ? extra : skip + "," + extra; }
+            return _testScopedGate(cfg, plan, this.NoBuild, skip);
         }
-        return _testAll(this.NoBuild, skip);
-
+        return _testAll(this.NoBuild, this.Skip);
     }
 }
 
