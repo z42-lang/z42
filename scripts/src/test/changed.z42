@@ -36,38 +36,36 @@ int _testChangedRun(string base_, bool dryRun) {
     return rc;
 }
 
-// Explicit change runs fail on unreadable Git inputs; incremental GREEN retains every stage.
-string _changedGateSkips(string base_) {
-    FlowPlan plan = _changedGatePlan(base_);
-    return plan == null ? "" : _changedStageSkips(_flowConfigFor(_changedGitRoot()), plan);
+// `test --changed <base>` 的推导结果：要跳过的 stage 与计划点名的包。
+// Git 读不了时打印原因，Skip 为空、Plan 为 null，调用方保留全部 stage。
+class ChangedGateScope {
+    public string Skip = "";
+    public FlowPlan Plan;
 }
 
-// 读得到改动就返回规划结果；Git 读不了时打印原因并返回 null，调用方保留全部 stage。
-FlowPlan _changedGatePlan(string base_) {
+ChangedGateScope _changedGateScope(string base_) {
+    var scope = new ChangedGateScope();
     Console.WriteLine("[test --changed] base = " + base_);
     string root;
-    string[] changed;
     try {
         root = _changedGitRoot();
         _flowCommit(root, base_);
-        changed = _changedFiles(base_, root);
+        scope.Plan = _flowSelect(_flowConfigFor(root), _changedFiles(base_, root), root);
     } catch (Exception e) {
         Console.WriteLine("[test --changed] 无法读取改动 —— 全跑: " + e.Message);
-        return null;
+        return scope;
     }
-    FlowPlan plan = _flowSelect(_flowConfigFor(root), changed, root);
-    plan.Base = base_;
-    return plan;
+    scope.Plan.Base = base_;
+    scope.Skip = _changedStageSkips(_flowConfigFor(root), scope.Plan);
+    return scope;
 }
 
-// `test --changed <base>`：stage 取舍与 stdlib / bench 的包范围取自同一份计划，调用方的 --skip 与推导结果合并。
+// 调用方的 --skip 与推导出的跳过合并；stdlib / bench 的包范围取自同一份计划。
 int _testChangedGate(string base_, bool noBuild, string skip) {
-    FlowPlan plan = _changedGatePlan(base_);
-    if (plan == null) { return _testAll(noBuild, skip); }
-    FlowConfig cfg = _flowConfigFor(_changedGitRoot());
-    string extra = _changedStageSkips(cfg, plan);
-    if (extra.Length > 0) { skip = skip.Length == 0 ? extra : skip + "," + extra; }
-    return _testScopedGate(cfg, plan, noBuild, skip);
+    ChangedGateScope scope = _changedGateScope(base_);
+    if (scope.Skip.Length > 0) { skip = skip.Length == 0 ? scope.Skip : skip + "," + scope.Skip; }
+    if (scope.Plan == null) { return _testAll(noBuild, skip); }
+    return _testScopedGate(_flowConfigFor(_changedGitRoot()), scope.Plan, noBuild, skip);
 }
 
 // 计划点名的包只在这里收窄；没点名或解析不了时 stage 跑全集。
