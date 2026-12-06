@@ -82,7 +82,7 @@ int _iosCargoTargets(string manifest, string targetDir, string[] targets, string
     return 0;
 }
 
-// 只编 `test app desktop --rid <ios>` 需要的切片 —— macOS host（`swift test` 要用）+ rid 对应的部署切片
+// 只编 `test app ios` 需要的切片 —— macOS host（`swift test` 要用）+ rid 对应的部署切片
 // （ios-arm64 → 真机，iossim-arm64 → 模拟器，空 → 两者）—— 再拼成 `<rtDir>/native/Z42VM.xcframework`
 // （runtime pack 的同形布局）；z42b 把它铺进宿主工程（SwiftPM 的 binaryTarget 在那里找它）。
 // IPHONEOS_DEPLOYMENT_TARGET 取 versions.toml 的 platform.ios.min_ios：C 依赖（zlib-ng）要和 rlib 的

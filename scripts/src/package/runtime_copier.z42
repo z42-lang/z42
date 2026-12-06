@@ -1,7 +1,7 @@
 // 统一复制器：pack × rid → 源→目标文件清单。所有安装路径（runtime 包、SDK 闭包、
 // 自检）共用这一个入口；包形态的「该有什么」归 [runtime.pack]，「叫什么名字」归
-// [runtime.naming]，「从哪拿」由调用方传入（生产 = [runtime.output] 模板渲染，
-// 自检 = 假目录 —— 同一函数，不同源）。
+// [runtime.naming]，「从哪拿」由调用方传入（生产 = 组件输出目录 helper
+// `_componentCargoOut` / `_componentStaticArchive`，自检 = 假目录 —— 同一函数，不同源）。
 //
 // CMake 类比：≈ install(TARGETS ... RUNTIME/ARCHIVE DESTINATION) 的数据化。
 namespace Z42Xtask;
