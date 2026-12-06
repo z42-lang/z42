@@ -31,8 +31,6 @@ public sealed class UnionCaseSymbol {
     public Z42FuncType ForType(Z42Type ownerType) {
         if (!(ownerType is Z42InstantiatedType)) { return this.Signature; }
         Z42FuncType signature = TypeSubst.ApplySig(this.Signature, new ClassArgsMap(ownerType as Z42InstantiatedType));
-        var closed = new Z42FuncType(signature.ParamTypes, signature.ParamCount, ownerType);
-        closed.ParamNames = signature.ParamNames;
-        return closed;
+        return signature.WithTypes(signature.ParamTypes, signature.ParamCount, ownerType);
     }
 }

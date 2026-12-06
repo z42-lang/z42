@@ -30,6 +30,27 @@ public static class DocSig {
             + "(" + DocSig.Params(d.Params, d.ParamCount) + ")" + DocSig._wheres(d.Wheres, d.WhereCount);
     }
 
+    public static string Union(UnionDecl u) {
+        return DocSig._mods(u.Mods) + "union " + u.Name + u.TypeParams.Dump() + DocSig._wheres(u.Wheres, u.WhereCount);
+    }
+
+    // 分支：`Missing` / `Ok(T)` / `Stamp(int count)`（载荷按源码写法）。
+    public static string UnionCase(UnionCaseDecl c) {
+        if (c.FieldCount == 0) { return c.Name; }
+        return c.Name + "(" + DocSig.Fields(c.Fields, c.FieldCount) + ")";
+    }
+
+    public static string Fields(UnionPayloadField[] fs, int n) {
+        string s = "";
+        int i = 0;
+        while (i < n) {
+            if (i > 0) { s = s + ", "; }
+            s = s + fs[i].Dump();
+            i = i + 1;
+        }
+        return s;
+    }
+
     public static string Method(MethodDecl m) {
         string s = DocSig._mods(m.Mods);
         if (!m.IsCtor) { s = s + m.RetType.Dump() + " "; }

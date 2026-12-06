@@ -61,6 +61,8 @@ outside = true
 `workspace` 指向现有 workspace 清单，`relative` 匹配成员内路径。成员及其排除规则复用项目发现器，
 命令中的 `{owner}` 使用 `[project].name`，不从目录名猜测。`{chapter}` 用于 examples 的章节参数。
 删除、排除或无法发现的成员不提供 owner 上下文，继续匹配后续规则；没有显式目录归属时仍全量回退。
+全量回退只留给有意保留的文件：每个入库文件都要被某条规则认领，或登记在 `flow/scope_selfcheck.z42`
+的 `_flowDeliberatelyUnowned` 里；两样都不占的新文件会让 `xtask check flows` 报红，登记项一旦有了归属同样报红。
 编译器私有测试与基准按当前成员细分，整个编译器目录另有生产归属：成员移除后仍验证编译器及其消费者，
 不执行已移除成员，也不因失去成员信息而额外选择 VM 性能、SDK 验证和平台流程。
 `docs` 标记普通文档快速通道，`publish` 独立标记发布输入。性能范围由流程节点的 `bench_stdlib`、`bench_vm`、`bench_integration` 信号决定，不再另列输入白名单。
@@ -144,7 +146,7 @@ main 排队任务可通过 `xtask ci refresh-plan` 基于更新的成功祖先�
 
 ## 验证与限制
 
-`xtask check flows` 验证配置、影响与前提的隔离、workspace 归属、真实 Git 事件基线、重命名、计划过期、
+`xtask check flows` 验证配置、入库文件的归属对账、影响与前提的隔离、workspace 归属、真实 Git 事件基线、重命名、计划过期、
 资源与三类 benchmark 选择、所属包和分片交集、发布范围、runner 恢复、上传重试、自举边界、golden 归档和安装器。它也作为完整 GREEN 的必跑 stage；选测与真实 Git 回归只由此 stage 执行一次。
 `xtask bench check` 验证性能判定的入库夹具；`xtask ci check-installers book|wasm` 可单独运行原生安装器的离线回归。
 `xtask setup book-tools` / `xtask setup wasm-opt` 共用于本地与 CI，从 `scripts/versions.toml` 读取固定版本；

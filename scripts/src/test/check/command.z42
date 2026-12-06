@@ -15,7 +15,7 @@ class CheckSpec {
 
 CheckSpec[] _checks() {
     return new CheckSpec[]{
-        new CheckSpec("docs", "documentation links, diagnostic registration and test layout", () => _checkDocs()),
+        new CheckSpec("docs", "documentation links, diagnostic registration, test layout and scripts README tree", () => _checkDocs()),
         new CheckSpec("release-archives", "release archive contracts without product builds", () => _testPackagesRelease()),
         new CheckSpec("bench-vm", "native VM benchmark runner contracts on tiny Rust fixtures", () => _selfcheckVmBenchRunner()),
         new CheckSpec("xtask", "xtask control and execution-contract regressions without product builds", () => _checkXtask()),
@@ -34,7 +34,8 @@ CheckSpec[] _checks() {
 int _checkDocs() {
     int c = _testDocs(_root()); if (c != 0) { return c; }
     c = _checkDiagCodes(); if (c != 0) { return c; }
-    return _checkLayout();
+    c = _checkLayout(); if (c != 0) { return c; }
+    return _checkReadmeTree();
 }
 
 class CheckCommand : Command {

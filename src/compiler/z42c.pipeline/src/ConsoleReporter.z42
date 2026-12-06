@@ -1,0 +1,18 @@
+// 呈现到 stderr 的 reporter：构建级错误 / 告警带调用方给定的前缀，诊断与进度原样逐行输出。
+// 供没有会话调用方的入口使用（如 PluginCarry 的 CLI 重载）；构建会话一律接收调用方的 reporter，
+// 不替 z42c / z42b 任何一方决定通道。
+namespace Z42.Pipeline;
+
+using Std.IO;
+
+public sealed class ConsoleReporter : IBuildReporter {
+    private string _prefix;
+    public ConsoleReporter(string prefix) { this._prefix = prefix; }
+    public void Progress(string line) { ConsoleError.WriteLine(line); }
+    public void Diags(bool isError, string origin, string[] msgs, int count) {
+        int i = 0;
+        while (i < count) { ConsoleError.WriteLine(msgs[i]); i = i + 1; }
+    }
+    public void Fail(string line) { ConsoleError.WriteLine(this._prefix + line); }
+    public void Warn(string line) { ConsoleError.WriteLine(this._prefix + "warning: " + line); }
+}

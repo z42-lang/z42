@@ -111,6 +111,31 @@ void test_impl_methods_join_target_type() {
 }
 
 [Test]
+void test_union_and_cases() {
+    // union 是类型，分支是它的成员：Id = `Ns.Union<T,E>.Case`，可见性随 union。
+    string src = "namespace App;\n"
+        + "/// 结果。\npublic union Result<T, E> {\n"
+        + "    /// 没有值。\n    Missing,\n"
+        + "    Ok(T),\n"
+        + "    Stamp(int count)\n"
+        + "}\n";
+    DocItem[] it = SyntaxIndexer.IndexSource(src, "a.z42");
+    DocItem u = _find(it, "App.Result<T,E>");
+    _eq("union", u.Kind);
+    _eq("public union Result<T,E>", u.Sig);
+    _eq("结果。", u.Doc);
+    Assert.True(u.IsType());
+    DocItem ok = _find(it, "App.Result<T,E>.Ok");
+    _eq("union-case", ok.Kind);
+    _eq("App.Result<T,E>", ok.Parent);
+    _eq("public", ok.Vis);
+    _eq("Ok(T)", ok.Sig);
+    _eq("Missing", _find(it, "App.Result<T,E>.Missing").Sig);
+    _eq("没有值。", _find(it, "App.Result<T,E>.Missing").Doc);
+    _eq("Stamp(int count)", _find(it, "App.Result<T,E>.Stamp").Sig);
+}
+
+[Test]
 void test_no_namespace_and_broken_source() {
     // 没有命名空间：Id 不带前缀；语法错误的文件照样产出能解析出来的那部分。
     DocItem[] it = SyntaxIndexer.IndexSource("class A { int x; }\nclass B { void M( }\n", "a.z42");

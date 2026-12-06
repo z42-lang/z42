@@ -85,7 +85,7 @@ public static class PluginSynth {
         return abs.Replace("\\", "/");
     }
 
-    // include 模式指纹（与 z42c `_bytesFp` 同款散列强度，够选目录用）：长度 + 字符串哈希。
+    // include 模式指纹（长度 + 字符串哈希，够选目录用）。
     private static string _pathFp(string s) {
         int h = 0;
         int i = 0;

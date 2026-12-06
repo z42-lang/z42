@@ -255,14 +255,14 @@ public sealed partial class MemberResolver {
                 // → 返回装箱值 → 包 BoundConvert 拆箱回值 struct（内层 call 类型 Unknown 触发 _emitConvert AsCast 拆箱臂）。
                 Z42Type ubR = this._tc.StructUnboxTarget(itms.Signature.Ret, instRecv);
                 if (ubR != null) {
-                    BoundCall rawM = new BoundCall("instance", true, recv, itDef2.Name(), itms.CallKey(), fa, fa.Length, new Z42UnknownType(), sp);
+                    BoundCall rawM = BoundCall.Marked(new BoundCall("instance", true, recv, itDef2.Name(), itms.CallKey(), fa, fa.Length, new Z42UnknownType(), sp), itms.Signature);
                     this._applyMethodTypeArgs(rawM, call, itms, env);
                     // complete-generic-class-identity P4：把代换后的返回类型交给发射端。成员**已特化**时 callee 走 sret（返回值写进 caller 预留的槽），调用侧必须一致，
                     // 否则 callee 在自己帧里 struct_alloc 再交出句柄 ⇒ use-after-free（本 change 的用例 A）。
                     rawM.InstRetType = ubR;
                     return new BoundConvert(rawM, ubR, sp);
                 }
-                BoundCall gbc = new BoundCall("instance", true, recv, itDef2.Name(), itms.CallKey(), fa, fa.Length, itRet, sp);
+                BoundCall gbc = BoundCall.Marked(new BoundCall("instance", true, recv, itDef2.Name(), itms.CallKey(), fa, fa.Length, itRet, sp), itms.Signature);
                 return this._applyMethodTypeArgs(gbc, call, itms, env, instRecv);   // 泛型受者上的实例泛型方法同款
             }
             BoundExpr dgc = this.TryBindDelegateMemberCall(mem, itDef2, false, args, argCount, rawArgs, env, sp); if (dgc != null) { return dgc; }   // `Box<F>` 上类型为 T 的委托字段
@@ -470,7 +470,7 @@ public sealed partial class MemberResolver {
                 BoundExpr tpg = this._instTypeParamGetter(target, itDef, itGetter, instT, m.Span);
                 if (tpg != null) { return tpg; }
                 Z42Type gret = MemberResolver._substGeneric(itGetter.Signature.Ret, instT);
-                return new BoundCall("instance", true, target, itDef.Name(), "get_" + m.Name, new BoundExpr[0], 0, gret, m.Span);
+                return BoundCall.Marked(new BoundCall("instance", true, target, itDef.Name(), "get_" + m.Name, new BoundExpr[0], 0, gret, m.Span), itGetter.Signature);
             }
             // 无字段、无 getter：同非泛型类收者报 E0401（此前一律松绑定 Unknown ⇒ 后续成员全按裸名派发）。
             // 仍松绑定的两种：成员表为空的 stub（候选集不完整）；名字其实是方法（方法组取值不归这里管）。
@@ -601,8 +601,8 @@ public sealed partial class MemberResolver {
         if (def.IsStruct) { return null; }
         Z42Type ubR = this._tc.StructUnboxTarget(getter.Signature.Ret, instT);
         if (ubR == null) { return null; }
-        BoundCall raw = new BoundCall("instance", true, target, def.Name(), getter.CallKey(),
-                                      new BoundExpr[0], 0, new Z42UnknownType(), sp);
+        BoundCall raw = BoundCall.Marked(new BoundCall("instance", true, target, def.Name(), getter.CallKey(),
+                                      new BoundExpr[0], 0, new Z42UnknownType(), sp), getter.Signature);
         raw.InstRetType = ubR;
         return new BoundConvert(raw, ubR, sp);
     }

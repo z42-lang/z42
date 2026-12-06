@@ -330,14 +330,17 @@ public sealed class MemberCollector {
                 if (pd.SetMods != "") { pfsym.SetterVis = psetVis; }
                 Z42Type[] getPs0 = new Z42Type[0];
                 if (pd.HasGet) {
-                    ct.Methods.Put("get_" + pd.Name, new MethodSymbol("get_" + pd.Name, pgetVis,
-                        new Z42FuncType(getPs0, 0, pft), pfstatic, c.Name, false, null));
+                    var gsig0 = new Z42FuncType(getPs0, 0, pft);
+                    gsig0.RetIsNullable = (pd.Type is NullableType);   // carry-iface-null-marks：类侧访问器同款
+                    ct.Methods.Put("get_" + pd.Name, new MethodSymbol("get_" + pd.Name, pgetVis, gsig0, pfstatic, c.Name, false, null));
                 }
                 if (pd.HasSet) {
                     Z42Type[] setPs0 = new Z42Type[1];
                     setPs0[0] = pft;
-                    ct.Methods.Put("set_" + pd.Name, new MethodSymbol("set_" + pd.Name, psetVis,
-                        new Z42FuncType(setPs0, 1, new Z42VoidType()), pfstatic, c.Name, false, null));
+                    var ssig0 = new Z42FuncType(setPs0, 1, new Z42VoidType());
+                    bool[] snull0 = new bool[1]; snull0[0] = (pd.Type is NullableType);   // value 参
+                    ssig0.ParamIsNullable = snull0;
+                    ct.Methods.Put("set_" + pd.Name, new MethodSymbol("set_" + pd.Name, psetVis, ssig0, pfstatic, c.Name, false, null));
                 }
             } else if (mem is IndexerDecl) {
                 // get_Item / set_Item accessor 方法符号（IndexerDecl lowering；镜像 C# IndexerDecl → get_Item/set_Item）。
@@ -348,18 +351,31 @@ public sealed class MemberCollector {
                 string idvis = this._sc._vis(id.ModFlags, "private");
                 if (id.HasGet) {
                     Z42Type[] getPs1 = new Z42Type[id.ParamCount];
+                    bool[] getNull = new bool[id.ParamCount];   // carry-iface-null-marks：类侧访问器同款
                     int qi0 = 0;
-                    while (qi0 < id.ParamCount) { getPs1[qi0] = table.ResolveTypeP(id.Params[qi0].Type, tp, tpc); qi0 = qi0 + 1; }
-                    ct.Methods.Put("get_Item", new MethodSymbol("get_Item", idvis,
-                        new Z42FuncType(getPs1, id.ParamCount, idRet), idStatic, c.Name, false, null));
+                    while (qi0 < id.ParamCount) {
+                        getPs1[qi0] = table.ResolveTypeP(id.Params[qi0].Type, tp, tpc);
+                        getNull[qi0] = (id.Params[qi0].Type is NullableType);
+                        qi0 = qi0 + 1;
+                    }
+                    var gisig = new Z42FuncType(getPs1, id.ParamCount, idRet);
+                    gisig.ParamIsNullable = getNull; gisig.RetIsNullable = (id.RetType is NullableType);
+                    ct.Methods.Put("get_Item", new MethodSymbol("get_Item", idvis, gisig, idStatic, c.Name, false, null));
                 }
                 if (id.HasSet) {
                     Z42Type[] setPs1 = new Z42Type[id.ParamCount + 1];
+                    bool[] setNull = new bool[id.ParamCount + 1];
                     int qi1 = 0;
-                    while (qi1 < id.ParamCount) { setPs1[qi1] = table.ResolveTypeP(id.Params[qi1].Type, tp, tpc); qi1 = qi1 + 1; }
+                    while (qi1 < id.ParamCount) {
+                        setPs1[qi1] = table.ResolveTypeP(id.Params[qi1].Type, tp, tpc);
+                        setNull[qi1] = (id.Params[qi1].Type is NullableType);
+                        qi1 = qi1 + 1;
+                    }
                     setPs1[id.ParamCount] = idRet;
-                    ct.Methods.Put("set_Item", new MethodSymbol("set_Item", idvis,
-                        new Z42FuncType(setPs1, id.ParamCount + 1, new Z42VoidType()), idStatic, c.Name, false, null));
+                    setNull[id.ParamCount] = (id.RetType is NullableType);   // 末位 value 参 = 索引器类型
+                    var sisig = new Z42FuncType(setPs1, id.ParamCount + 1, new Z42VoidType());
+                    sisig.ParamIsNullable = setNull;
+                    ct.Methods.Put("set_Item", new MethodSymbol("set_Item", idvis, sisig, idStatic, c.Name, false, null));
                 }
             } else if (mem is MethodDecl) {
                 MethodDecl md = mem as MethodDecl;

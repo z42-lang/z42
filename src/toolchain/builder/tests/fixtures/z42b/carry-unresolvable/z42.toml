@@ -1,0 +1,10 @@
+[project]
+name = "carry-unresolvable"
+version = "0.1.0"
+kind = "lib"
+
+[sources]
+include = ["src/**/*.z42"]
+
+[plugins.export]
+"some.plugin" = { path = "plugins/missing" }

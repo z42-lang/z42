@@ -198,13 +198,13 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
                 // 包 BoundConvert 拆箱回值 struct（内层 call 类型 Unknown 触发 _emitConvert 的 AsCast 拆箱臂）。
                 Z42Type ubT = this._tc.StructUnboxTarget(gm.Signature.Ret, tt);
                 if (ubT != null) {
-                    BoundCall rawGet = new BoundCall("instance", true, target, ixCls.Name(), "get_Item",
-                                                     ia, n, new Z42UnknownType(), ix.Span);
+                    BoundCall rawGet = BoundCall.Marked(new BoundCall("instance", true, target, ixCls.Name(), "get_Item",
+                                                     ia, n, new Z42UnknownType(), ix.Span), gm.Signature);
                     rawGet.InstRetType = ubT;
                     return new BoundConvert(rawGet, ubT, ix.Span);
                 }
                 if (gret is Z42GenericParamType) { gret = new Z42UnknownType(); }
-                return new BoundCall("instance", true, target, ixCls.Name(), "get_Item", ia, n, gret, ix.Span);
+                return BoundCall.Marked(new BoundCall("instance", true, target, ixCls.Name(), "get_Item", ia, n, gret, ix.Span), gm.Signature);
             }
             // fix-iface-self-completeness-gaps A3：接口静态类型收者的索引器 `IBox b; b[i]` → get_Item 虚调用。
             // 此前 `_bindIndex` 只认数组 + Z42ClassType/Z42InstantiatedType（经 get_Item），接口收者落到下面
@@ -228,7 +228,7 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
                         i = i + 1;
                     }
                     if (gret is Z42GenericParamType) { gret = new Z42UnknownType(); }
-                    return new BoundCall("instance", true, target, ixIf.Name(), "get_Item", ia, n, gret, ix.Span);
+                    return BoundCall.Marked(new BoundCall("instance", true, target, ixIf.Name(), "get_Item", ia, n, gret, ix.Span), gm.Signature);
                 }
             }
             BoundExpr index0 = this._bindExpr(ix.Indices[0], env);

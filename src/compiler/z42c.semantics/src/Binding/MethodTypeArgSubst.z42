@@ -60,14 +60,8 @@ public static class MethodTypeArgSubst {
             np[p] = MethodTypeArgSubst.ByName(sig.ParamTypes[p], ms.TypeParamNames, n, targs);
             p = p + 1;
         }
-        Z42FuncType subst = new Z42FuncType(np, sig.ParamCount,
+        Z42FuncType subst = sig.WithTypes(np, sig.ParamCount,
             MethodTypeArgSubst.ByName(sig.Ret, ms.TypeParamNames, n, targs));
-        subst.ParamsFrom = sig.ParamsFrom;
-        subst.ParamDefaults = sig.ParamDefaults;
-        subst.ParamCallers = sig.ParamCallers;
-        subst.ParamNames = sig.ParamNames;
-        subst.ParamIsRef = sig.ParamIsRef;
-        subst.RefInfoKnown = sig.RefInfoKnown;
         MethodSymbol r = ms.WithSignature(subst);
         r.MethodErasedSig = MethodTypeArgSubst.ErasedSig(ms);
         return r;
@@ -113,13 +107,7 @@ public static class MethodTypeArgSubst {
             p = p + 1;
         }
         if (!anyFunc) { return ms; }
-        Z42FuncType subst = new Z42FuncType(np, sig.ParamCount, sig.Ret);   // Ret 不在这里代换（见 GenericCallRet）
-        subst.ParamsFrom = sig.ParamsFrom;
-        subst.ParamDefaults = sig.ParamDefaults;
-        subst.ParamCallers = sig.ParamCallers;
-        subst.ParamNames = sig.ParamNames;
-        subst.ParamIsRef = sig.ParamIsRef;
-        subst.RefInfoKnown = sig.RefInfoKnown;
+        Z42FuncType subst = sig.WithTypes(np, sig.ParamCount, sig.Ret);   // Ret 不在这里代换（见 GenericCallRet）
         MethodSymbol r = ms.WithSignature(subst);
         r.MethodErasedSig = MethodTypeArgSubst.ErasedSig(ms);
         return r;
@@ -160,12 +148,8 @@ public static class MethodTypeArgSubst {
             }
             i = i + 1;
         }
-        Z42FuncType subst = new Z42FuncType(np, sig.ParamCount,
+        Z42FuncType subst = sig.WithTypes(np, sig.ParamCount,
             MethodTypeArgSubst.ByName(sig.Ret, names, nameCount, targs));
-        subst.ParamsFrom = sig.ParamsFrom;
-        subst.ParamDefaults = sig.ParamDefaults;
-        subst.ParamCallers = sig.ParamCallers;
-        subst.ParamNames = sig.ParamNames;
         // rawArgs 传 null：本方法在 BoundCall 构造之后，原始实参表达式已不可得；
         // `_checkOneArg` 的 span 会回落到 args[i].Span（仍指向实参本身，够用）。
         tc._overload.CheckSubstitutedArgs(bc.Args, null, bc.ArgCount, sig, subst, env);

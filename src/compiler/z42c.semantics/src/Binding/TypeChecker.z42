@@ -53,15 +53,9 @@ public sealed class TypeChecker {
     public ConstraintChecker _constraints;  // 泛型 where 约束解析 + call-site 校验（2B）
     public NsUseRecorder UsedNs;            // using-csharp-rules PR-2：本文件用到的命名空间（Infer 期间记录；见 NsUseRecorder）
     public string _currentNs;               // 当前 CU 命名空间（namespace-qualified free call 用；PR6b module_path!() 注入源）
-    // fix-ns-qualified-static-call（欠债表 bug B7）：本 CU 的 `using` 命名空间集（含 global using）。
-    // `Std.IO.Console.WriteLine(...)` 这类**ns 限定静态调用**要判「点串前缀是不是一个命名空间」，
-    // 唯一可靠依据就是本文件 import 了哪些 ns（与 DependencyIndex.GetStaticScoped 的活跃 ns 集同思路，
-    // 见加载顺序确定性规则的根治说明）。语义内构造 → F2 安全。
-    public string[] _currentUsings; public int _currentUsingCount;
     public string _curMemberName;           // PR6b：当前 enclosing 成员名（DeclBinder._bindMethodBody 设）；caller_member!() 注入源。语义内、F2 安全
     // Declaration identity for constraint lookup while binding a method body.
     public MethodDecl _curMethodDecl;
-    public CompilationUnit _curCu;          // add-deprecated-directive：当前检查中的 CU（use-site 弃用告警的 #suppress 源）
     public SuppressionSet  _curSuppress;    // add-deprecated-directive：本 CU 的 #suppress 区间集（cu.SuppressRegions，PR3c）；语义内、F2 安全
     public OverloadBinder _overload;      // review P1-1：重载决议子绑定器（backref mediator）
     public MemberResolver _member;         // God-Class 拆分 step2：成员解析子绑定器
@@ -123,25 +117,6 @@ public sealed class TypeChecker {
         string name = symbols.FirstAmbiguousBareName(src);   // 含嵌套位置（泛型实参 / 数组元素…）；限定名跳过
         if (name != "") { this.ChkAmbiguousBareName(symbols, name, sp); }
         NullableValueTypes.Check(src, symbols, new string[0], 0, this._diags);   // E0476：值类型写 `?`（struct / enum）
-    }
-    // fix-ns-qualified-static-call（bug B7）：扫本 CU 的 `using`（含 global using——它们已被注入进
-    // 每个 CU，见 add-global-using）填 _currentUsings。`using A = B;`（UsingAliasDecl）不算 ns。
-    private void _collectUsings(CompilationUnit cu) {
-        string[] buf = new string[8];
-        int n = 0;
-        int i = 0;
-        while (i < cu.DeclCount) {
-            if (cu.Decls[i] is UsingDecl) {
-                if (n == buf.Length) {
-                    string[] bigger = new string[buf.Length * 2];
-                    int z = 0; while (z < n) { bigger[z] = buf[z]; z = z + 1; }
-                    buf = bigger;
-                }
-                buf[n] = (cu.Decls[i] as UsingDecl).Name; n = n + 1;
-            }
-            i = i + 1;
-        }
-        this._currentUsings = buf; this._currentUsingCount = n;
     }
 
     // add-bare-name-ambiguity-diagnostic（E0456）：**非限定**短名同时匹配多个可见 ns 里的类型 → 报歧义。
@@ -250,10 +225,9 @@ public sealed class TypeChecker {
         this._noInitLocals = new StrMap();
         this._constraints = new ConstraintChecker(diags);
         this._currentNs = "";
-        this._currentUsings = new string[0]; this._currentUsingCount = 0;
         this._curMemberName = "";   // PR6b：caller_member!() 注入源，进 method body 前由 _bindMethodBody 设
         this._curMethodDecl = null; // fix-generic-operator-constraint-dispatch：型参运算符约束查找源
-        this._curCu = null; this._curSuppress = null;   // add-deprecated-directive
+        this._curSuppress = null;   // add-deprecated-directive
         this._overload = new OverloadBinder(this);
         this._member = new MemberResolver(this);
         this._access = new AccessChecker(this);
@@ -581,7 +555,6 @@ public sealed class TypeChecker {
         this.UsedNs = new NsUseRecorder();
         view.UseRecorder = this.UsedNs;
         var model = new SemanticModel(view);
-        this._curCu = cu;   // add-deprecated-directive：use-site 弃用告警的 #suppress 源
         // 建本 CU 的 #suppress 区间集（cu.SuppressRegions 是 PR3c 既有字段）。语义内构造 → F2 安全。
         this._curSuppress = new SuppressionSet();
         int _sr = 0;
@@ -591,7 +564,6 @@ public sealed class TypeChecker {
             _sr = _sr + 1;
         }
         this._currentNs = cu.HasNamespace ? cu.Namespace : "";
-        this._collectUsings(cu);   // fix-ns-qualified-static-call：本 CU 的 using ns 集（bug B7）
         if (resolveConstraints) { this._constraints.Resolve(cu, view); }   // Pass 0.5：泛型 where 约束解析（单文件路径）
         this._constraints.CheckDeclTypeRefs(cu, view);   // check-constraints-all-type-refs H1：声明位（字段/属性/索引器/形参·返回/基类）泛型约束校验（约束此时已 resolve/hoist）
         // free-function-overloads：自由函数**同签名**判重已移入 MemberCollector._passMembers（包级、全签名键，

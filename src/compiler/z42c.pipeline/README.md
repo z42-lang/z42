@@ -12,7 +12,7 @@
 | REPL 增量编译（`IReplCompiler` 实现） | `Z42cReplCompiler` |
 | 清单驱动的一次包编译 | `BuildSession` / `BuildOptions` |
 | 单包编译编排 | `PackageCompile.Compile` |
-| 依赖扫描 / 跨包类型世界 | `DepScan.Scan` / `ScanDirs` / `ScanDirsLazy` |
+| 依赖扫描 / 跨包类型世界 | `DepScan.ScanDirs` / `ScanDirsLazy` |
 | 文件级增量 probe / 失效闭包 | `IncrementalBuild.ProbeFiles` / `Close` |
 
 ## 如何测试验证
@@ -44,6 +44,7 @@
 | `src/Z42cReplCompiler.z42` | `IReplCompiler` 实现：REPL 增量编译路径（累积声明 + 惰性符号世界）|
 | `src/SourceReader.z42` | CLI 与 BuildSession 共用的源读取、插件指纹混合和源哈希；调用方显式传入并行度 |
 | `src/BuildSession.z42` | 清单驱动的**一次包编译**：`BuildOptions`（清单 / 源根 / `BuildRole` / 解析域 / 产物路径）→ 旋钮决议 → 源发现 → `[plugins]` 解析（path 条目代建为 `AnalyzerChild`）→ `PackageCompile.Compile` → 写 packed + `.zsym`。**从不打印**，消息经 `IBuildReporter`（`CollectingReporter` 收集型实现）。目前由 z42b（`HostTarget`）使用；driver 共用其中的 `ManifestKnobs` 与 `CompilerDomain`，其余步骤仍在 driver 的 `Main._build`。同文件含 `CompilerDomain`（编译器域解析域）|
+| `src/ConsoleReporter.z42` | `IBuildReporter` 的 stderr 呈现实现：构建级错误 / 告警带调用方给定的前缀，诊断与进度原样输出。供没有会话调用方的入口使用（如 `PluginCarry` 的 CLI 重载）|
 | `src/PackageCompile.z42` | 单包编译核心的**顺序骨架**：② 依赖解析 → ③④ 前置线 → ⑤ 包级编译 → ⑥⑦ 诊断收口 + 错误门 → ⑧ 组装（编号同 source-compile.md）|
 | `src/FrontLine.z42` | **前置线**：③ generator（`z42c.plugin`（generator 面），含内建 `[Forward]`）→ ④ analyzer（`z42c.plugin`（analyzer 面））；只动 AST，产出 union CU + 暂存诊断（`FrontLineResult`，`HasErrors()` ⇒ 主编译线跳过代码生成）|
 | `src/CtorKnownFixup.z42` | 整包装配后的 `ObjNew.CtorKnown` 置位（区分「零构造器类」与「构造器名解析不到」）|
@@ -54,7 +55,7 @@
 ### 依赖扫描
 | 文件 | 职责 |
 |------|------|
-| `src/DepScan.z42` | **扫描编排 hub**：公开扫描 API（`Scan`/`ScanDirs`/`ScanDirsLazy`/`ExtendWithPackage`/`EnsurePackageLoaded`/`ReconcileCandidatesInNs`）+ 共享叶子辅助。DependencyIndex / nsMap / 跨包类型世界（prelude-first + Ordinal 排序）；`ScanDirsLazy` 为 REPL 惰性路径——`LazyReconWorld` 按包懒填、基类链按 ns 路由只解析引用闭包。`ScanDirs` 的 `ZpkgReader.Open` + `TsigReconcile.Rebuild` 经 `DepScanCache` memo。`Z42C_TRACE_DEPSCAN=1` 把 open / sigs / tsig 三段耗时打到 stderr |
+| `src/DepScan.z42` | **扫描编排 hub**：公开扫描 API（`ScanDirs`/`ScanDirsLazy`/`ExtendWithPackage`/`EnsurePackageLoaded`/`ReconcileCandidatesInNs`）+ 共享叶子辅助。DependencyIndex / nsMap / 跨包类型世界（prelude-first + Ordinal 排序）；`ScanDirsLazy` 为 REPL 惰性路径——`LazyReconWorld` 按包懒填、基类链按 ns 路由只解析引用闭包。`ScanDirs` 的 `ZpkgReader.Open` + `TsigReconcile.Rebuild` 经 `DepScanCache` memo。`Z42C_TRACE_DEPSCAN=1` 把 open / sigs / tsig 三段耗时打到 stderr |
 | `src/DepScanTypes.z42` | 产物数据类：`DepScanResult`（Index/nsMap/Exported/惰性 world/惰性 libOpened/类型→ns 索引）+ `NsIndexEntry`。纯数据无逻辑 |
 | `src/NsIndexCache.z42` | ns 索引 sidecar 缓存：落盘缓存「每包→命名空间/类型」，命中免 open-all。指纹 + 读/写索引 + 从索引建 scan + 类型→ns 提取/回填 |
 | `src/ZpkgPathSort.z42` | zpkg 路径确定性枚举 + 排序：多目录合并 + prelude-first + Ordinal 排序 + 同名去重（`_dedupByBasename`）+ DepIndex 准入（`_allowedForIndex`）|
