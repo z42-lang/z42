@@ -20,8 +20,8 @@
 
 | 类别 | 命令 | 测什么 |
 |---|---|---|
-| 门禁 | `xtask test [--no-build] [--skip <csv>]` / `--list` | 完整 GREEN gate；`--list` 只读列出执行顺序与 skip 键 |
-| | `xtask test changed [--dry-run] [<base>]` | 按改动推导该跑的命令（§3） |
+| 门禁 | `xtask test [--no-build] [--skip <csv>] [--changed <base>]` / `--list` | 完整 GREEN gate；`--changed <base>` 按改动跳过用不到的重 stage；`--list` 只读列出执行顺序与 skip 键 |
+| | `xtask test changed [--dry-run] [<base>]` | 按改动推导本地命令（§4） |
 | 语言 / VM | `xtask test e2e` | `src/tests/**` 的 golden，interp + JIT 双模；`--dir cross-zpkg` / `multi-exe` 是多包夹具 |
 | 库 | `xtask test stdlib [<lib>]` | `src/libraries/<lib>/tests/` 与编译器域库的 `[Test]`，由 `z42b` 调度 |
 | 编译器 | `xtask test compiler` | 自举不动点（gen1 == gen2 逐字节）+ 编译器 `[Test]` 单元 + 编译器 e2e |
@@ -197,7 +197,7 @@ CI 只在 Windows 腿跑 `cargo test`，容易静默腐烂——改 ClassDesc / 
 |---|---|---|
 | `src/tests/<category>/<name>/` | `source.z42`，输出契约可附 `expected_output.txt` | `xtask test e2e` |
 | `src/compiler/z42c.pipeline/tests/fixtures/cross-zpkg/<name>/` | target / ext / main 三个 toml 工程 | `xtask test e2e --dir cross-zpkg` |
-| `src/tests/{zbc,zpkg}-format/<name>/` | 入库的 `.zbc` / `.zpkg` 字节基线 | `xtask test runtime`（`git diff` 即格式漂移探针） |
+| `src/compiler/z42.package/tests/fixtures/{zbc,zpkg}-format/<name>/` | 入库的 `.zbc` / `.zpkg` 字节基线 | `xtask test runtime`（`git diff` 即格式漂移探针） |
 | `src/benches/` | 计时场景 | `xtask bench` |
 | `src/compiler/z42c.<member>/tests/` | 按阶段分（lexer / parser / decl / stmt / dump…） | `xtask test compiler` |
 | `src/libraries/<lib>/tests/` | 顶层 `*.z42` 是 `[Test]`；`<name>/source.z42` 是 golden | `test stdlib` / `test e2e` |
@@ -260,22 +260,34 @@ golden 用例的文件约定：
 
 ## 4. 缩窄迭代范围
 
-下面三种手段都**不构成 GREEN**，commit 前必须跑完整 `xtask test`。
+本地与 CI 共用同一个规划器（[流程规划](flows.md)）。两条命令互补，合起来是本次改动的完整本地验证：
 
-| 手段 | 命令 |
-|---|---|
-| 按 `git diff` 挑 stage | `xtask test changed [base] [--dry-run]` |
-| 单跑一个用例 / 类别 / 库 | `xtask test e2e --file <name>` / `--dir <cat>` / `xtask test stdlib <lib> -k <name>` |
-| 跳过重建波 | `--no-build`（或 golden 那边的 `--no-rebuild`） |
+| 命令 | 跑什么 | 用于 |
+|---|---|---|
+| `xtask test changed [<base>] [--dry-run]` | 计划里的本地命令，首败即停；含 GREEN 之外的义务（`test runtime` 完整 harness、`package sdk --verify`、`bench --quick`） | 开发中反复跑 |
+| `xtask test --changed <base>` | 完整 gate 减去本次改动用不到的重 stage；构建波、goldens 与全部静态检查恒跑 | 提交 / 合并前 |
 
-标准姿势：先完整跑一次 `xtask test`（或 `build`）备好工具链，之后
-`xtask test e2e --file <name> --no-build` 反复迭代——只重编 + 跑那一个用例。
+`<base>` 默认 `HEAD`（工作区对最近提交），也可以给 ref 或用 `Z42_TEST_CHANGED_BASE`；分支上取分叉点
+`git merge-base origin/main HEAD`，并入最新 main 后即 `origin/main`。收集范围是 `git diff --name-only <BASE>` 的
+tracked 改动加 `git ls-files --others --exclude-standard` 的 untracked。`--dry-run` 一次打印两条命令的结果：
+本地命令表，以及 `--changed` 需要与跳过的重 stage。
 
-`test changed` 的完整路径→命令映射见[测试门禁 §7](test-gate.md)。用它之前要知道三件事：
-base 默认 `HEAD`，也可以给 ref 或用 `Z42_TEST_CHANGED_BASE`；收集范围是
-`git diff --name-only <BASE>` 的 tracked 改动加 `git ls-files --others --exclude-standard`
-的 untracked；它不理解跨文件的语义依赖（改 stdlib 内部 helper 不会触发依赖它的 cross-zpkg 用例），
-靠「未识别路径一律坍缩为 `test`」保守弥补。
+谁都有看不到的一半，不单独代替对方：
+
+- **`test changed` 只执行带本地命令的节点**。编译器 / 标准库 / 运行时生产源改动经 `@z42` 聚合节点登记的消费者
+  stage（stdlib、toolchain、gcgen 等）没有本地命令，由 `test --changed` 跑。
+- **`test --changed` 不执行 GREEN 之外的义务**。Rust 集成测试（`src/runtime/tests/*.rs`）只在 `test runtime` 里运行，
+  `rust-units` stage 只编译它们；改这些文件必须跑 `test changed`。
+- 规划按目录归属，不理解跨文件的语义依赖（改 stdlib 内部 helper 不会触发依赖它的 cross-zpkg 用例）；
+  未识别路径回退全量策略（完整 gate 加 SDK、Rust harness 与 bench 义务）。发现消费者没被选中时补跑对应命令，
+  并在 `scripts/flows.toml` 补上归属。
+
+计划只选中静态检查（`xtask check …`）或为空时——纯文档、纯元数据改动——`test --changed` 多跑的构建波与 goldens
+和改动无关，可以省略；CI 对这类改动同样只跑文档快速通道。
+
+更小的内循环：单跑一个用例 / 类别 / 库（`xtask test e2e --file <name>`、`--dir <cat>`、`xtask test stdlib <lib> -k <name>`），
+或跳过重建波（`--no-build`，golden 那边是 `--no-rebuild`）。标准姿势是先完整跑一次 `xtask test`（或 `build`）备好工具链，
+之后 `xtask test e2e --file <name> --no-build` 反复迭代——只重编 + 跑那一个用例。
 
 ### 冷跑一轮
 
@@ -289,7 +301,8 @@ xtask test
 
 ## 5. 我改了 X，该验什么
 
-通用前提：commit 前完整 `xtask test` 全绿。下表「快速迭代」列不构成 GREEN。
+通用前提：提交前按 §4 跑完本次改动的计划——`test changed` 加 `test --changed`。下表给每类改动的窄命令、
+规划器选不到的额外必跑项，以及 CI 另有的覆盖。
 
 | 改动 | 快速迭代 | commit 前额外必跑 | CI 替你验的 |
 |---|---|---|---|
@@ -297,15 +310,15 @@ xtask test
 | **stdlib（加 API / 改实现）** | `test stdlib <lib> -k <kw>` 或 `test changed` | — | `test-stdlib-interp` ×3 OS、`test-stdlib-jit` ×2 shard、`test-host` |
 | **stdlib（删 / 改 xtask 或 z42c 在用的 API）** | 同上 + 迁调用点 | ⚠️ 两步舞，见 §6 | 每腿 `ci-bootstrap`（用**种子** stdlib 编 xtask / z42c 源） |
 | **VM `src/runtime/`** | `xtask test runtime` + `test e2e` | — | `test-host`、`test-vm-jit`、`test-stdlib-*`、`package-*`（feature 组合）|
-| **只改用例 `src/tests/`** | `test e2e` | — | `test-host`（`test-vm-jit` / `stdlib-*` 不跑） |
-| **xtask 源 `scripts/`** | `z42 publish scripts/xtask.z42.toml` 重建后随便跑条命令冒烟 | changed 映射对 `scripts/**` = 全套 | 每腿 `ci-bootstrap` 的种子编 xtask 步 |
+| **只改用例 `src/tests/`** | `test e2e` | — | `test-host`、`test-vm-jit`（`stdlib-*` 不跑） |
+| **xtask 源 `scripts/`** | `z42 publish scripts/xtask.z42.toml` 重建后随便跑条命令冒烟 | 未登记的 `scripts/**` 路径回退全量；改 `gate*.z42`、`flows.toml` 跑完整 gate | 每腿 `ci-bootstrap` 的种子编 xtask 步 |
 | **新语法 / zbc·zpkg 格式** | 阶段一只落 support（仓库源码不用）→ `test compiler bootstrap` | 格式 bump 另跑 [格式 bump 清单](format-bump.md)；等 nightly 发布后才 use | 全腿 `ci-bootstrap`（种子编当前源）+ `compiler-checks` |
 | **打包 `scripts/src/package/` / `packages.toml`** | `xtask package sdk --verify` | 同左 | `package-host` + `package-{ios,android,wasm}` |
 | **codegen / 优化 / typecheck / IR writer（会改产物字节）** | `test compiler` | 运行自举与受影响的回归用例 | 编译器与宿主门禁 |
 | **增量编译（IncrementalBuild / CacheStore / ZbcReader）** | `test compiler` | `test compiler incremental`（逐文件 touch 对账，增量 == 全量逐字节） | `compiler-checks` |
 | **学习手册 / `examples/`** | `test docs examples <part>/<chapter>`（只改页面加 `--book-only`）；输出确实该变则 `--bless` 后审 diff | `xtask package dev-sdk` + `test docs examples` | `test-host` 的 examples stage、`package-host`（用打包 SDK 重放，含 Windows）、`deploy-book` |
 | **launcher / z42b 的命令行输出** | `test docs examples`（手册会话脚本记录了这些输出） | 同上 | 同上 |
-| **纯文档** | 无 | 无 | `docs/**` 会触发 `test docs links` 死链门 |
+| **纯文档** | `test changed`（只选中 `check docs`） | 无 | 文档快速通道 `check docs` |
 
 ## 6. 自举边界：什么会断链
 

@@ -520,7 +520,8 @@ minor 不一致就会把所有 job 推进两代自举那条已知会挂的路。
 
 ## 5. 本地镜像 CI
 
-CI 的分解只为并行，**本地永远整跑**：
+CI 的分解只为并行；本地默认按改动选范围（[怎么跑测试 §4](testing.md#4-缩窄迭代范围)），
+完整 gate 用于冷验证与改门禁自身：
 
 ```bash
 ./xtask test                 # 完整 GREEN gate（= CI 各腿 --skip 之前的全集）
@@ -535,5 +536,5 @@ CI 的分解只为并行，**本地永远整跑**：
 ./xtask test --no-build      # 消费上面两者，不重编
 ```
 
-`xtask test changed` 按 `git diff` 只跑受影响的 stage，适合内循环；**它不构成 GREEN**，
-push 前仍须完整 `xtask test` 全绿。任何测试失败（含 pre-existing）都不得 commit / push。
+`xtask test changed` / `test --changed` 与 CI 消费同一份规划，是提交前的默认验证。
+任何测试失败（含 pre-existing）都不得 commit / push。

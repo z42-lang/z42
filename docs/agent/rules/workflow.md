@@ -41,8 +41,8 @@ User 要求持续迭代或自动推进时，记录目标、范围与完成条件
   再关闭多余 PR 并取消被取代提交仍在运行的 CI。
 - 有独立兼容性风险，或需要分阶段发布、单独审批、独立回滚的改动单独开 PR。完整模式仍按阶段 2 记录本批的方案与验证计划。
 - PR 描述按改动说明原因、范围和验证。实施提交按可审查的改动组织，便于合并前移出单项。
-- 最终合批内容须通过完整 `xtask test` 和所需 CI，并保留各项适用的回归或性能证据。移出未就绪项后，
-  对新的组合重新验证。合并仍按阶段 6 处理。
+- 最终合批内容须通过按改动范围的 GREEN（[阶段 5](#阶段-5验证verify)）和所需 CI，并保留各项适用的回归或性能证据。
+  移出未就绪项后，对新的组合重新取计划并验证。合并仍按阶段 6 处理。
 
 ## PR 即在制品账本
 
@@ -150,17 +150,30 @@ User 授权一组 PR / 计划时，记录目标、清单、依赖与授权依据
 
 ## 阶段 5：验证（Verify）
 
-**最终 GREEN 只认完整 `xtask test`，任一必跑阶段失败都不得标 ready 或合并。**
-在仓库根执行：
+**GREEN 按改动范围取得，不默认全量。** 验证范围由本次改动推导，本地与 CI 共用同一个规划器；
+两条命令合起来是本次改动的完整本地验证（命令细节、取舍与「改了 X 该验什么」见
+[怎么跑测试](../../internals/src/devinfra/testing.md)）：
 
-```bash
-./xtask test
-```
+- **开发中**：`./xtask test changed` 只跑计划里的窄命令，含 GREEN 之外的义务（`test runtime`、`package sdk --verify`、`bench` 等）。
+- **提交 / 合并前**：`./xtask test --changed <base>` 跑按改动范围的 GREEN——构建波、goldens 与静态检查恒跑，
+  只跳过本次改动用不到的重 stage。`<base>` 取分叉点，并入最新 main 后即 `origin/main`。
+  `test changed` 在最后一次相关改动后跑过即可，不因提交重跑。
+- **计划只选中静态检查时**（纯文档 / 纯元数据改动，dry-run 只列出 `xtask check …` 或为空）只需 `test changed`，
+  与 CI 的文档快速通道一致。
 
-- 开发时可用 `test changed`、单 stage 或 `--no-build` 缩窄验证，但不能代替最终 GREEN。
-- stage 组成与执行机制见 [GREEN gate](../../internals/src/devinfra/test-gate.md)；按改动选择附加验证见
-  [怎么跑测试](../../internals/src/devinfra/testing.md)。发行版 / 跨平台 / 嵌入接口变更追加 `xtask package sdk --verify`。
-- **最终提交前通过 GREEN**；草稿 PR 可推送明确标为未完成的过程提交，用于 CI 定位和协作。
+任一必跑项失败都不得标 ready 或合并；「验证与结果」写明验证命令与跳过的 stage。
+发行版 / 跨平台 / 嵌入接口变更追加 `xtask package sdk --verify`。
+
+**完整 `xtask test` 只在下列情况跑**：
+
+- 改动影响编译产物（编译器 / 清单解析 / 发现规则）：合并前清掉热产物冷跑一轮，做法见
+  [怎么跑测试](../../internals/src/devinfra/testing.md)。
+- 改了门禁与选测自身：`scripts/src/test/gate*.z42`、`scripts/src/test/changed*.z42`、`scripts/flows.toml`、`scripts/src/flow/`。
+- 规划器回退全量（未识别路径、读不到 base）：此时 `--changed` 本身就是全量，不手工缩窄。
+- 格式 bump 与自举链变更：另按 [version-bumping](version-bumping.md)、[bootstrap-seed](bootstrap-seed.md) 的清单。
+
+本地与 CI 共用规划器，规划漏选两边都看不到：发现某类改动的消费者没被选中，当轮补跑，并在同一 PR 修规划配置。
+草稿 PR 可推送明确标为未完成的过程提交，用于 CI 定位和协作。
 
 | 失败类型 | 处置 |
 |---|---|
@@ -182,7 +195,7 @@ User 授权一组 PR / 计划时，记录目标、清单、依赖与授权依据
    ```bash
    git fetch origin
    git merge --no-edit origin/main
-   ./xtask test
+   ./xtask test --changed origin/main           # 纯文档等只选中静态检查的改动用 ./xtask test changed
    git push origin <branch>
    gh pr ready                             # 仅 draft 需要
    gh pr merge --squash --delete-branch --match-head-commit <验证head>
@@ -190,7 +203,7 @@ User 授权一组 PR / 计划时，记录目标、清单、依赖与授权依据
    有冲突时保留双方有效意图，处理文件移动、编号碰撞与可由现有规范确定的语义适配，更新调用点与测试；
    不整片选 ours / theirs 丢弃另一方改动。解决后提交冲突修复、重跑 GREEN、推送并跟进 CI。
    远端 head 必须与验证提交一致，所需 CI / 审查已通过；**base、代码或产物前提变化使验证失效时重跑**，
-   最新 main 未变化且同一最终内容已通过完整 GREEN 时无需重复执行。合并前确认 main 未前进，不绕过分支保护。
+   最新 main 未变化且同一最终内容已通过按改动范围的 GREEN 时无需重复执行。合并前确认 main 未前进，不绕过分支保护。
    squash 后 main 一个 PR 一个提交，正文写 ≤ 10 行 Why / What 与关键决策，完整记录留 PR。
 5. **合并后清理（必做，默认授权）**：确认 PR 已合并、应交付的内容已落地后，清理本轮本地工作文件、
    远程 / 本地分支与专用 worktree；清理完成才算本轮收尾。
@@ -206,7 +219,7 @@ User 授权一组 PR / 计划时，记录目标、清单、依赖与授权依据
    git push origin --delete <branch>        # 远程分支（用 --delete-branch 合并时已删）
    ```
    清理自己这条已合并 PR 的临时工作文件、分支与 worktree 属**默认授权**，无需逐项询问；完成后简报清理结果与保留项。
-   force-push / 删他人分支仍需单独确认（阶段 3 边界）。
+   force-push / 删他人分支仍需单独确认（见[越界防护](#越界防护)）。
 6. **继续或交接**：有已授权后续项就进入下一轮；需中断时才保存 memory 与简短续推口令。
    memory 写目标与授权、已合并 PR / 决策、未完成项 / 阻塞、工作区与种子位置、验证配方和下一步。
 
@@ -226,12 +239,12 @@ PR 的 CI 排队或运行时，保留正在验证的提交，等这一轮结束�
 ### 并行与合并顺序（多 PR in-flight）
 
 - 按 [PR 合批与拆分](#pr-合批与拆分) 确认边界后，再并行推进各条 PR。
-- **先就绪先合，不预先排队。** 文本冲突在同步 main 时解决，语义耦合靠同步后的完整 GREEN 验证；
+- **先就绪先合，不预先排队。** 文本冲突在同步 main 时解决，语义耦合靠同步后按改动范围的 GREEN 验证；
   深度耦合的 PR 在描述中标明依赖，不能靠文件不重叠判断互不影响。
 - 改动影响编译产物时，合并前至少一轮冷验证，避免热缓存掩盖错误；做法见[怎么跑测试](../../internals/src/devinfra/testing.md)。
 - 测试工具若要拿新 runner 检查旧 base，所需源码修复须独立先合，避免本地新树全绿而旧 base 无法执行。
 - 全局唯一编号按合并顺序让号：先入 main 者保留，后者更新登记与引用。诊断码见
-  [错误码全表](../../reference/src/appendix/error-codes.md)；diagcodes 检查不替代同步 main 与完整 GREEN。
+  [错误码全表](../../reference/src/appendix/error-codes.md)；diagcodes 检查不替代同步 main 与重跑 GREEN。
 
 ## 会话恢复协议
 
@@ -272,5 +285,6 @@ force-push、删他人分支等未授权动作需确认；本轮合并与清理�
 新增用例必须先按[测试用例组织规范 §1](../../internals/src/devinfra/test-layout.md#1-用例放哪)确定被测对象、归属和执行器，
 复用已有工程源集与夹具 harness；不为单条用例新增 CI 名单、逐用例 tier 配置或独立 gate 登记表。
 验证必须确认用例实际被发现并执行（负向夹具确认预期错误或退出码），编译成功或零用例退出 0 不能代替测试通过。
+按改动选范围时还包括：执行它的命令或 stage 被计划选中——被跳过的 stage 里的用例等于没跑。
 修改 CI 路由时分别核对[构建前提、测试范围与发布范围](../../internals/src/devinfra/ci.md#构建测试与发布的选择边界)，
 不能因为调用了 xtask 就选择全部产品测试，也不能在收窄时漏掉相关契约的验证。
