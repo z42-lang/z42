@@ -1,15 +1,13 @@
 // z42c driver 的两个编译命令体（自 Main.z42 拆出，Pc3 大文件拆分）：
 // SingleFileCommand = --emit-zbc / --dump-ir / dump-* 的单文件路径；BuildRun = `z42c build`
-// 的整包编译本体（清单校验 → 源发现 → 依赖扫描 → 增量 → 编译 → 诊断 → 产物写）。与
+// 的整包编译本体（清单校验 → 源发现 → 依赖扫描 → 增量 → 编译 → 诊断）；产物写
+//（generator 落盘 / exe 目标 / 单产物）在 BuildOutputs.z42。与
 // BuildCommand.z42（参数解析与清单定位）、Main.z42（CLI 分发 + usage）分片同一命名空间自由函数。
-
-#suppress style.fileLinesHard "迁移自棘轮基线：存量 914 行，拆分随结构战役按职责进行"
 
 namespace Z42.Driver;
 
 using Z42.Core;      // LanguageFeatures —— [syntax] 解出的语法特性开关
 using Std.IO;
-using Std.Collections;
 using Z42.Syntax;
 using Z42.Package;
 using Z42.Project;
@@ -759,139 +757,6 @@ int _reportWarningsAndEntry(CompileArtifacts art, string[] dispSrcs, bool isExe,
         return ExitCode.BuildError;
     }
     return 0;
-}
-
-// ── ⑫ generator 产出的源码落盘（wire-generated-dir）─────────────────────────────
-// 选 Generator 路线（生成**源码**而非直接造 AST/IR）的理由就是「以后可以支持调试」——
-// 栈帧里出现 `__gen$…z42` 时背后得有一个真文件可以打开。配的是「写到哪」不是「写不写」，
-// 故默认恒落盘；没用 generator 的包 GenCount==0，一个字节都不写。
-int _writeGeneratedSources(ProjectManifest pm, string projectDir, bool isRelease, string outputDirOverride, WsTier tier, CompileArtifacts art) {
-    if (art.GenCount > 0) {
-        string genDir = BuildLayout.Resolve(pm, projectDir, isRelease).GeneratedDir;
-        // fix-output-dir-aux-outputs：单工程 `--output-dir <dir>` 把 generated 一并收进 `<dir>/generated/<name>`
-        // （此前按 manifest 解析 ⇒ 落工程目录旁）。显式 `generated_dir = ""`（不落盘）照旧尊重。
-        // workspace 构建（tier != null）不在此列：per-member / flat 两种布局的 generated 归属另议。
-        if (genDir != "" && outputDirOverride.Length > 0 && tier == null) {
-            genDir = Path.Join(Path.Join(outputDirOverride, "generated"), pm.Project.Name);
-        }
-        if (genDir != "") {
-            // 🔴 落盘目录**必须在 `[sources] include` 扫描范围之外**：否则下一次构建会把生成的
-            // partial 碎片当成**用户源码再编一遍** —— 同一个类出现两份带同名成员的碎片，直接踩
-            // 「跨碎片重载 → 静默覆盖」（partial-types.md）：用户自己的方法被吃掉、调用点报出
-            // 一条看不懂的假类型错。这个配置配错的后果是「你的方法静默消失」，所以**报错拒绝**、
-            // 不只是 warn。默认值在 artifacts/ 之下，天然安全。
-            string absProjG = Path.IsRooted(projectDir) ? projectDir
-                : Path.Join(Environment.GetCurrentDirectory(), projectDir);
-            if (genDir.StartsWith(Path.Join(absProjG, "src"))) {
-                ConsoleError.WriteLine("z42c build: [build] generated_dir (" + genDir
-                    + ") is inside the source tree; generated fragments would be re-compiled as user "
-                    + "sources on the next build and silently shadow your own members. Point it outside "
-                    + "[sources].include (the default is <output_dir>/generated)");
-                return ExitCode.BuildError;
-            }
-            Directory.Create(genDir);
-            int gi = 0;
-            while (gi < art.GenCount) {
-                if (art.GenTexts[gi] != "") {
-                    File.WriteAllText(Path.Join(genDir, art.GenFiles[gi]), art.GenTexts[gi]);
-                }
-                gi = gi + 1;
-            }
-        }
-    }
-    return 0;
-}
-
-// ── ⑬a 单个 [[exe]] 目标的产物写出（多 exe 循环体；unify-run-modes P3）──────────
-int _writeExeTargets(ProjectManifest pm, CompileArtifacts art, BuildDirsOut dirs, bool packed, bool release,
-                     string projectDir, string[] srcs, IncrPrep prep) {
-    string[] entries = _resolveExeEntries(pm, art, srcs, projectDir);
-    if (entries == null) { return ExitCode.BuildError; }
-    for (int i = 0; i < pm.ExeCount; i++) {
-        int rc = _writeExeTarget(pm.Exes[i], entries[i], art, dirs.DistDir, packed, release,
-                                 dirs.EffCacheDir, projectDir, srcs, prep);
-        if (rc != 0) { return rc; }
-    }
-    return ExitCode.Ok;
-}
-
-// Each target selects entry candidates from the shared compilation. Resolve every
-// target before writing the first package so an invalid selection produces no partial set.
-string[] _resolveExeEntries(ProjectManifest pm, CompileArtifacts art, string[] srcs, string projectDir) {
-    string[] entries = new string[pm.ExeCount];
-    for (int i = 0; i < pm.ExeCount; i++) {
-        ExeTarget ex = pm.Exes[i];
-        ZbcFileZ[] mods = art.Mods;
-        int count = art.ModCount;
-        if (ex.SrcCount > 0) {
-            string[] paths = SourceDiscovery.DiscoverWithExclude(projectDir, ex.Src, ex.SrcCount, new string[0], 0);
-            mods = new ZbcFileZ[srcs.Length];
-            count = 0;
-            HashSet<string> selected = new HashSet<string>();
-            foreach (var path in paths) { selected.Add(Path.Normalize(path)); }
-            for (int k = 0; k < srcs.Length; k++) {
-                if (selected.Contains(Path.Normalize(srcs[k]))) {
-                    mods[count] = art.Mods[k]; count++;
-                }
-            }
-        }
-        string entry = ZpkgBuilder.DetectModuleEntry(mods, count);
-        if (entry == "" || entry == "<ambiguous>") {
-            string reason = entry == "" ? "no Main candidate" : "multiple Main candidates";
-            ConsoleError.WriteLine("z42c build: [[exe]] `" + ex.Name + "`: " + reason
-                + "; select sources with one Main using include");
-            return null;
-        }
-        entries[i] = entry;
-    }
-    return entries;
-}
-
-int _writeExeTarget(ExeTarget ex, string entry, CompileArtifacts art, string distDir, bool isPacked, bool isRelease,
-                    string effCacheDir, string projectDir, string[] srcs, IncrPrep prep) {
-    ZpkgFileZ z = art.Z;      // 产物文件名 + 包内标识；循环内逐 exe 重烤
-    z.Name = ex.Name;
-    z.IsExe = true;
-    z.Entry = entry;
-    z.PkgKind = PkgKind.Exe;
-    // indexed dist 的循环上界必须用 union 模块数（art.ModCount，含 generator 产出的 CU），
-    // 不能用 srcs.Length——否则带 generator 的工程崩在 WriteIndexedMain 的越界上（IndexedDist.z42 头注）。
-    if (!isPacked) {
-        int ircX = _writeIndexedDist(distDir, effCacheDir, projectDir, srcs, z, art.Mods, art.ModCount, prep);
-        if (ircX != 0) { return ircX; }
-    } else {
-        ZpkgWriteResult wresX = ZpkgWriterZ.WritePackedWithSidecar(z, isRelease);
-        string outX = Path.Join(distDir, ex.Name + ".zpkg");
-        string symX = BuildSession.WriteZpkgDist(outX, wresX);
-        BuildLog.Progress("wrote -> " + BuildLayout.Display(outX));
-        if (symX.Length > 0) {
-            BuildLog.Progress("wrote -> " + BuildLayout.Display(symX));
-        }
-    }
-    return ExitCode.Ok;
-}
-
-// ── ⑬b 单产物写出（zpkg 主文件 + 符号侧车）──────────────────────────────────────────
-// indexed（开发态，add-indexed-zpkg-min-patch）：散装自包含 zbc（字节稳定投影）
-// + FILE 目录主文件。cache 目录供 cached 文件字节原样复制（增量未启时不消费）。
-// packed：strip-symbols —— 主 zpkg（MODS dbug_len=0 + BLID）+ .zsym sidecar（split-debug）。
-int _writeSingleOutput(ProjectManifest pm, CompileArtifacts art, string distDir, bool isPacked, bool isRelease,
-                       string effCacheDir, string projectDir, string[] srcs, IncrPrep prep, CleanLineLint cleanLint) {
-    string outPath = Path.Join(distDir, pm.Project.Name + ".zpkg");
-    // 循环上界同 _writeExeTarget：indexed dist 必须用 union 模块数（art.ModCount），不能 srcs.Length。
-    if (!isPacked) {
-        int irc = _writeIndexedDist(distDir, effCacheDir, projectDir, srcs, art.Z, art.Mods, art.ModCount, prep);
-        if (irc != 0) { return irc; }
-    } else {
-        ZpkgWriteResult wres = ZpkgWriterZ.WritePackedWithSidecar(art.Z, isRelease);
-        string symPath = BuildSession.WriteZpkgDist(outPath, wres);
-        if (cleanLint != null) { cleanLint.Save(art, wres); }
-        BuildLog.Progress("wrote -> " + BuildLayout.Display(outPath));
-        if (symPath.Length > 0) {
-            BuildLog.Progress("wrote -> " + BuildLayout.Display(symPath));
-        }
-    }
-    return ExitCode.Ok;
 }
 
 // 1c/PR2：携带闭包解析（两阶段，见 PluginRefs 头注）并进显式集，刷 azPaths。
