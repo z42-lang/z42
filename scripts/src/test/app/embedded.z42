@@ -197,7 +197,7 @@ int _runIosTesthost(string root, string rid) {
     if (here.Length == 0) { return 1; }
     string manifest = Path.Join(here, "Tests/Z42VMTests/Resources/embedded/bundle/manifest.json");
     if (!File.Exists(manifest)) {
-        ConsoleError.WriteLine("error: ios test-host not built — run `test app desktop --rid " + rid + "` first (missing " + manifest + ")");
+        ConsoleError.WriteLine("error: ios test-host not built — run `test app ios bundle` first (missing " + manifest + ")");
         return 1;
     }
     // --run only spawns xcodebuild (build/deploy already done); out unused.
@@ -232,7 +232,7 @@ int _runAndroidTesthost(string root, string rid) {
     if (here.Length == 0) { return 1; }
     string manifest = Path.Join(here, "z42vm/src/androidTest/assets/embedded/bundle/manifest.json");
     if (!File.Exists(manifest)) {
-        ConsoleError.WriteLine("error: android test-host not built — run `test app desktop --rid " + rid + "` first (missing " + manifest + ")");
+        ConsoleError.WriteLine("error: android test-host not built — run `test app android bundle` first (missing " + manifest + ")");
         return 1;
     }
     // z42b 不认仓库布局：NDK / SDK 位置由这里解好经环境交给 z42b 与 gradle（CI 的 setup-android 已导出则原样沿用）。
