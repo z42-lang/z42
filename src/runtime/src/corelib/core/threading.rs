@@ -37,7 +37,7 @@ use std::sync::Arc;
 pub fn thread_spawn(ctx: &VmContext, action: &Value) -> Result<i64, crate::exec::builtin_abi::BuiltinError> {
     // P1-2 PR 8: the target is the value's bound `FnId` — a plain integer that crosses to
     // the worker as is (the worker shares this VM's `FuncTable`).
-    let (fn_id, env_vec): (crate::metadata::ids::tokens::FnId, Option<Vec<Value>>) = match action {
+    let (fn_id, env_vec): (crate::object::tokens::FnId, Option<Vec<Value>>) = match action {
         Value::FuncRef(id) => (*id, None),
         Value::Closure(c) => {
             let data = crate::object::closure_data_of(c);
@@ -207,7 +207,7 @@ pub mod typed {
 
 fn run_spawned_action(
     thread_ctx: &VmContext,
-    fn_id:      crate::metadata::ids::tokens::FnId,
+    fn_id:      crate::object::tokens::FnId,
     env_vec:    Option<Vec<Value>>,
 ) -> Result<()> {
     let module_arc = thread_ctx.core().runtime().module.as_ref()

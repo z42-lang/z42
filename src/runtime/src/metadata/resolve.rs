@@ -29,7 +29,7 @@
 //! orchestration (`settle_type_loads`), so this module neither receives a
 //! `VmContext` nor drives the loader itself.
 
-use crate::metadata::ids::tokens::UNRESOLVED;
+use crate::object::tokens::UNRESOLVED;
 use crate::metadata::Function;
 use std::sync::atomic::AtomicU32;
 
@@ -289,7 +289,7 @@ pub fn resolve_function_tokens(
                 // can run at JIT compile time, where a panic aborts the VM); the call
                 // site then resolves it by name and throws `MissingSymbolException`.
                 svc.builtins().id_of(name)
-                    .map_or(crate::metadata::ids::tokens::UNRESOLVED, |b| b.0)
+                    .map_or(crate::object::tokens::UNRESOLVED, |b| b.0)
             })
             .collect();
 

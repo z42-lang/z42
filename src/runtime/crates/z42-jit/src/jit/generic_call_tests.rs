@@ -340,7 +340,7 @@ fn method_struct_module() -> Module {
 }
 
 fn install_method_struct_types(vm: &VmContext) {
-    use crate::metadata::ids::tokens::TypeId;
+    use crate::object::tokens::TypeId;
     use crate::object::{StructFieldLayout, StructTypeLayout, TypeDesc, TypeDescCold};
     use crate::zpkg::index::name::NameIndex;
     use std::sync::Arc;

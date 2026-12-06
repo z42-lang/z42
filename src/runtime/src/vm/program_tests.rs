@@ -464,7 +464,7 @@ fn sdk_probing_diagnostics_belong_to_the_vm_and_its_workers() {
         let builtin = "__test_missing_sdk_builtin";
         let slice_error = exec_builtin(ctx, builtin, &[]).unwrap_err().to_string();
         let register_error = invoke_builtin(
-            ctx, crate::metadata::ids::tokens::UNRESOLVED, builtin, None, &[], &[],
+            ctx, crate::object::tokens::UNRESOLVED, builtin, None, &[], &[],
         ).unwrap_err().to_string();
         let builtin_message = format!("Std.MissingSymbolException: unknown builtin `{builtin}`");
         for (message, base) in [

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use crate::metadata::{Function, Module};
 use crate::zpkg::ir::{BasicBlock, BuiltinInsn, CallInsn, Instruction, Terminator};
-use crate::metadata::ids::tokens::TypeId;
+use crate::object::tokens::TypeId;
 use crate::zpkg::ir::ExecMode;
 use crate::object::{FieldSlot, TypeDesc};
 use crate::object::Value;

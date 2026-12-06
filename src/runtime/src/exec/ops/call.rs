@@ -3,7 +3,7 @@ use anyhow::Result;
 use std::sync::Arc;
 use crate::object::Value;
 use crate::metadata::{Function, Module};
-use crate::metadata::ids::tokens::FnId;
+use crate::object::tokens::FnId;
 use crate::metadata::dispatch::functions::lazy_call_id;
 use crate::vm::VmContext;
 
@@ -65,7 +65,7 @@ pub fn fn_ref_id(
 ) -> Result<FnId, Value> {
     if let Some(t) = token {
         let id = t.load(std::sync::atomic::Ordering::Relaxed);
-        if id != crate::metadata::ids::tokens::UNRESOLVED { return Ok(FnId(id)); }
+        if id != crate::object::tokens::UNRESOLVED { return Ok(FnId(id)); }
     }
     bind_fn_ref(ctx, module, name, token)
 }

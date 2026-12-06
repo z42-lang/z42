@@ -1,6 +1,6 @@
 //! Lazy VM-local operand caches. Definitions contain names and source positions only.
 use crate::zpkg::ir::{Function, Instruction};
-use crate::metadata::ids::tokens::{TypeKeyCell, UNRESOLVED};
+use crate::object::tokens::{TypeKeyCell, UNRESOLVED};
 use crate::object::{ElemType, StructTypeCell, TypeArgs};
 use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Debug)]

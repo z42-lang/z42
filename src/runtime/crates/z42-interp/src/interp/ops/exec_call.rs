@@ -8,7 +8,7 @@ use crate::exec::ops::call::{bind_callee, fn_ref_id};
 use crate::metadata::dispatch::functions::fn_by_id;
 use crate::metadata::{Function, Module};
 use crate::object::Value;
-use crate::metadata::ids::tokens::FnId;
+use crate::object::tokens::FnId;
 use crate::components::bridge::VmContext;
 use anyhow::{bail, Result};
 use std::sync::Arc;
@@ -90,9 +90,9 @@ pub(super) fn call(
     // package is what loads it, and loading is what registers its types' static constructors
     // (`LazyLoader::insert_type`). `callee_id` = the callee's JIT id (= the bound token),
     // which routes it to native code when compiled.
-    let token = method_token.map_or(crate::metadata::ids::tokens::UNRESOLVED, |s| s.load(Ordering::Relaxed));
+    let token = method_token.map_or(crate::object::tokens::UNRESOLVED, |s| s.load(Ordering::Relaxed));
     let mut lazy_holder: Option<Arc<Function>> = None;
-    let hit = if token != crate::metadata::ids::tokens::UNRESOLVED { fn_by_id((ctx).funcs(), module, token) } else { None };
+    let hit = if token != crate::object::tokens::UNRESOLVED { fn_by_id((ctx).funcs(), module, token) } else { None };
     let (target, callee_id): (&Function, Option<usize>) = match hit {
         Some(f) => (f, Some(token as usize)),
         None => match bind_callee(ctx, module, fname, args.len(), method_token, &mut lazy_holder) {
@@ -170,7 +170,7 @@ pub(super) fn builtin(
     frame: &mut Frame, dst: u32, name: &str, args: &[u32],
     builtin_id: Option<u32>,
 ) -> Result<Option<Value>> {
-    let id = builtin_id.unwrap_or(crate::metadata::ids::tokens::UNRESOLVED);
+    let id = builtin_id.unwrap_or(crate::object::tokens::UNRESOLVED);
     match crate::exec::builtins::invoke_builtin(ctx, id, name, None, &frame.regs, args) {
         Ok(Some(v)) => {
             frame.set(dst, v);

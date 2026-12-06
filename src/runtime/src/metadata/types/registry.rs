@@ -82,7 +82,7 @@ fn build_registry(module: &mut Module, regions: &super::embedded_unions::Regions
     // on the bare u32 and nothing renumbers a TypeDesc when it crosses a zpkg
     // boundary, so per-module numbering made two zpkgs' classes collide and
     // dispatch into each other. See `tokens::alloc_type_id_block`.
-    let mut next_type_id: u32 = crate::metadata::ids::tokens::alloc_type_id_block(order.len() as u32);
+    let mut next_type_id: u32 = crate::object::tokens::alloc_type_id_block(order.len() as u32);
 
     let class_by_name: FxHashMap<&str, &crate::zpkg::ClassDesc> =
         module.classes.iter().map(|c| (c.name.as_str(), c)).collect();
@@ -183,7 +183,7 @@ fn build_registry(module: &mut Module, regions: &super::embedded_unions::Regions
             merge_with_base(&own_fields, &own_methods, &own_static, &own_iface_slots, class_name,
                 desc.base_class.as_deref().and_then(|name| registry.get(name).map(Arc::as_ref)));
 
-        let type_id = crate::metadata::ids::tokens::TypeId(next_type_id);
+        let type_id = crate::object::tokens::TypeId(next_type_id);
         next_type_id += 1;
         // add-field-attribute-reflection: index per-field attr refs (instance +
         // static fields with attributes) by field name for reflection.

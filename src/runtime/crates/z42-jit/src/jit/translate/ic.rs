@@ -12,7 +12,7 @@ use super::*;
 pub(super) fn method_id_at(func: &Function, block_idx: usize, instr_idx: usize) -> u32 {
     method_token_at(func, block_idx, instr_idx)
         .map(|atom| atom.load(std::sync::atomic::Ordering::Relaxed))
-        .unwrap_or(crate::metadata::ids::tokens::UNRESOLVED)
+        .unwrap_or(crate::object::tokens::UNRESOLVED)
 }
 
 /// Stable raw pointer to the `Call` site's `method_tokens` cell — the per-site
@@ -104,8 +104,8 @@ pub(super) fn static_field_id_at(func: &Function, block_idx: usize, instr_idx: u
             r.static_field_tokens.get(site as usize)
         })
         .map(|atom| atom.load(std::sync::atomic::Ordering::Relaxed))
-        .filter(|&id| id != crate::metadata::ids::tokens::UNRESOLVED)
-        .unwrap_or(crate::metadata::ids::tokens::UNRESOLVED)
+        .filter(|&id| id != crate::object::tokens::UNRESOLVED)
+        .unwrap_or(crate::object::tokens::UNRESOLVED)
 }
 
 #[cfg(test)]

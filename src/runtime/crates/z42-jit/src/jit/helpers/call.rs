@@ -80,7 +80,7 @@ unsafe fn call_impl(
 ) -> u8 {
     #[cfg(test)]
     CALL_HELPER_HITS.with(|hits| hits.set(hits.get() + 1));
-    use crate::metadata::ids::tokens::UNRESOLVED;
+    use crate::object::tokens::UNRESOLVED;
     let rt        = super::jit_rt(ctx);
     let frame_ref = &mut *frame;
     let arg_regs  = std::slice::from_raw_parts(args_ptr, argc);
@@ -251,7 +251,7 @@ pub unsafe extern "C" fn jit_builtin(
     let frame_ref = &mut *frame;
     let arg_regs  = std::slice::from_raw_parts(args_ptr, argc);
     let vm = vm_ctx_ref(ctx);
-    let name = if builtin_id != crate::metadata::ids::tokens::UNRESOLVED { "" } else {
+    let name = if builtin_id != crate::object::tokens::UNRESOLVED { "" } else {
         std::str::from_utf8(std::slice::from_raw_parts(name_ptr, name_len)).unwrap_or("<invalid>")
     };
     match crate::exec::builtins::invoke_builtin(vm, builtin_id, name, None, &frame_ref.regs, arg_regs) {

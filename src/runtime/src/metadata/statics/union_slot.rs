@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicU64;
 
 use anyhow::{Context, Result, ensure};
 
-use crate::metadata::ids::tokens::StaticFieldId;
+use crate::object::tokens::StaticFieldId;
 use crate::object::value::union_blob;
 use crate::object::{Cells, TypeDesc, Value};
 use crate::zpkg::ir::UnionLayoutDesc;

@@ -6,7 +6,7 @@
 
 use super::{ContextId, ContextRegistry, ContextState, UnloadOutcome};
 use crate::metadata::Module;
-use crate::metadata::ids::tokens::TypeId;
+use crate::object::tokens::TypeId;
 use crate::object::identity::AssemblyId;
 use crate::object::{NativeData, TypeDesc};
 use crate::zpkg::NameIndex;

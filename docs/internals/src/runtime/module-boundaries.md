@@ -78,7 +78,7 @@ Loader 先处理已链接来源。只有运行时装入获得许可后才借用�
 
 对象表示的两条反向边已收口：环境堆附着（HeapGuard / current_heap / epoch）归 `gc::ambient`——它是 GC 分配服务
 的线程级形态；载荷身份词汇 `ContextId` / `AssemblyId` 由 `object::identity` 拥有，loader 经再导出保持注册表路径。
-`TypeDesc.id` 的 TypeId 仍指 metadata（见缺口表）。
+`TypeDesc.id` 的 TypeId 由 `object::tokens` 定义，号码仍由 metadata 的类型注册表分配。
 
 进程级 `runtime_config()` 为 CLI 及无应用来源的低级调用提供默认设置。嵌入式应用通过文件回调解析自己的配置，
 VM 装配将其转换为 GC、JIT、融合和采样输入。托管查询和应用属性借用随 Core 冻结的设置，主运行线程与 worker
@@ -87,7 +87,7 @@ VM 装配将其转换为 GC、JIT、融合和采样输入。托管查询和应�
 token 家族已整族下移 object：`define_token!` 家族（TypeId / FnId / StaticFieldId / BuiltinId /
 TypeKeyCell / `alloc_type_id_block`，零 crate 依赖）从 `metadata/ids/tokens.rs` 迁至
 `object/tokens.rs`——身份原语归表示层，与 `object::identity` 的 ContextId / AssemblyId 汇成完整的
-跨域身份词汇家；`metadata::ids::tokens` 以模块再导出保活铸造/注册侧路径（全仓引用零改动）。
+跨域身份词汇家。铸造与注册侧直接引用 `object::tokens`，`metadata::ids` 不再转出它。
 对象表示对 metadata 的身份依赖就此归零，缺口表清空。
 
 C 适配归能力所有者转长期留档：C 适配五文件已拍平回 host 根（与 Rust 宿主面同层，单一 C 面、集中可发现）；
@@ -134,10 +134,12 @@ C 声明统一维护在 `include/`（宿主声明 `z42_host.h`、组件链接 `z
 - `dir src`：`src/` 下有多少个子目录。
 
 任一记录只许下降。新增跨模块引用或按名查找时，先把它移到所属模块；确属下表未收口的债务时，
-在同一改动里至少移除等量的同类引用。依赖方最多写到语义子模块（`crate::target::sub::项`），再往下的路径
-由 target 在领域根或语义子模块里导出入口。新增 `pub` 项先确认 crate 外的使用方，没有就写 `pub(crate)`；
-新建目录前先看它能否并成同名单文件。基线随代码一起提交；在 `src/runtime` 下用
-`Z42_ARCH_BASELINE_WRITE=1 cargo test --test architecture` 重新生成，产出的差异按代码审查。
+在同一改动里至少移除等量的同类引用。引用换目标时（退役再导出、定义搬家），新目标一侧的 `cell` 记录会上升：
+原先经旧目标到达的文件改为直接点名新目标，这类上升要与旧目标一侧的下降出现在同一份差异里。
+依赖方最多写到语义子模块（`crate::target::sub::项`），再往下的路径由 target 在领域根或语义子模块里导出入口。
+新增 `pub` 项先确认 crate 外的使用方，没有就写 `pub(crate)`；新建目录前先看它能否并成同名单文件。
+基线随代码一起提交；在 `src/runtime` 下用 `Z42_ARCH_BASELINE_WRITE=1 cargo test --test architecture`
+重新生成，产出的差异按代码审查。
 
 解释器和 JIT 通过 `exec::ops::cast` 对值执行 `is` / `as`。后端提供当前指令和帧中绑定的泛型实参，
 由执行层选择类型缓存、匹配接口视图并处理装箱值。需要复制 struct 时才向后端取得目标帧 ID。

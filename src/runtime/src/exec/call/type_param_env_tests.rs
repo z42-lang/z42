@@ -63,7 +63,7 @@ fn object(ctx: &VmContext, name: &str, targs: &[&str]) -> Value {
         vtable: Vec::new(),
         vtable_index: crate::zpkg::index::name::NameIndex::new(),
         cold: None,
-        id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
     });
     let mut object = crate::object::OwnedObject::of_type(td);
     object.set_type_args(TypeArgs::intern(&args(targs)));
