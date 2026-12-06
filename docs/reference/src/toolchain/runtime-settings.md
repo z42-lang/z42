@@ -228,7 +228,9 @@ probing 路径 ${Z42_HOME}/programs/z42c 无法解析 —— 是否没有安装 
 - **`mode`** — 默认执行模式。命令行 `--mode` 压过它，它压过 build 默认。值 `aot` 会被
   收下，但没有 `aot` feature 的 build 会警告并回落 build 默认；`--mode` 旗标本身只接受
   `interp` / `jit`。
-- **`log`** — `tracing-subscriber` 的 EnvFilter 指令串，如 `z42::jit=debug,z42=warn`。
+- **`log`** — 逗号分隔的 `target=level` 列表，如 `z42::jit=debug,z42=warn`。事件按前缀匹配到的最长
+  target 定级；只写 target 等于开到 `trace`，不写 target 的级别是其余 target 的默认。带 `[...]` 的
+  span / 字段过滤不支持，读不了时整串回退默认。
 - **`libs`** — 标准库 zpkg 的搜索目录。**单个路径**，不是路径列表。设了它就压过所有内置
   探测档，**经 apphost 启动的程序也一样**——这包括 SDK 自己的 `bin/z42c` / `bin/z42b` 等
   （它们都是 apphost）。`Z42_PORTABLE_VM` 只改 apphost 强制成哪个 libs，不影响 `Z42_LIBS` 的优先级。
