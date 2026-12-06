@@ -5,10 +5,9 @@
 // 编出来并登记 kind="apphost-stub"，publish 的 stub 解析序取①（见 builder_publish.z42），
 // 去掉 `z42 workload install desktop` 的下载依赖。
 //
-// 注入约定（builder_hooks.z42）：`namespace Build;` + `class ProjectHooks : BuildHooks`，
-// 由 z42b 用注入的同一 ICompiler 编译本目录 → ModuleLoader.Load → 反射实例化。
-// 注意：本文件也会被 xtask 自身的 [sources] `**/*.z42` glob 扫进 xtask.zpkg（多一个
-// 不被调用的类，无害）；hook 生效路径只经 manifest `[build] hooks` 显式声明。
+// 注入约定（builder_hooks.z42）：`namespace Build;` + `class ProjectHooks : BuildHooks`。接线 =
+// manifest [plugins] 的源集条目 `xtask.hooks` 只圈本文件，z42b 用注入的同一 ICompiler 代建
+// → ModuleLoader.Load → 反射实例化；源集条目自动排除出 [sources]，本文件不进 xtask.zpkg。
 namespace Build;
 
 using Std.IO;
