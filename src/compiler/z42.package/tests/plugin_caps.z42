@@ -5,7 +5,6 @@ namespace Z42PackagePluginCapsTests;
 
 using Z42.Package;
 using Z42.IR;
-using Z42.IR.BinaryFormat;
 using Std.Harness;
 
 ZbcFileZ _pmod() {

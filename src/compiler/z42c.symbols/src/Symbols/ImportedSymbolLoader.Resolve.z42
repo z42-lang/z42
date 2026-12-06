@@ -6,7 +6,6 @@
 // 「把 TSIG 里那一串名字变回类型」。
 namespace Z42.Symbols;
 using Z42.IR;   // StrMap（裸名回落的 *NsAll 表）
-using Z42.Package;
 
 
 

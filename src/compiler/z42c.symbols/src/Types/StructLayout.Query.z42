@@ -4,7 +4,6 @@
 // _compute* / ForkView）；与主文件同一个类、共享其 private 面。
 namespace Z42.Symbols;
 
-using Z42.IR;   // StrMap
 
 public sealed partial class StructLayout {
     // 某类型名是不是 struct（值类型）。
