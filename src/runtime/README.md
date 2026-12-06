@@ -45,7 +45,7 @@ native 安装器将其聚合成既有统一头，workload 不增加逐模块 inc
 | `loader/program.rs` | resolver、prelude 与依赖包准备 |
 | `exec/call/entry.rs` | 入口参数与根保护、引擎调用、错误映射 |
 | `lib.rs` | 库入口，re-export 公开 API |
-| `tests/architecture.rs` | [架构检查]（集成测试）(../../docs/internals/src/runtime/module-boundaries.md#架构棘轮)，覆盖根目录布局、模块引用和按名识别类型 |
+| `tests/architecture.rs` | [架构检查]（集成测试）(../../docs/internals/src/runtime/module-boundaries.md#架构棘轮)，覆盖根目录布局、模块引用、深层路径、按名识别类型、`pub` 定义和子目录数 |
 | `config/mod.rs` + `config/` | `RuntimeConfig`（每个 `Z42_*` 旋钮的单一登记处）：`config/mod.rs` 为 hub（Default / from_env / toml 加载 / 全局单例）；`config/knob_table.rs` 的 `KNOWN_KNOBS` 旋钮表、`knobs.rs`、`parse.rs`（各 `parse_*`）、`resolve.rs`（四层输入 + 默认的分层解析与 provenance）、`subsystem_inputs.rs`（转换为子系统拥有的 `GcConfig` / `JitConfig` / `VmConfig`）、`source.rs`（`Z42_CONFIG` / `Z42_APP_CONFIG` 文件层）、`cli.rs`（`--set key=value`）、`availability.rs`（旋钮可用性）、`render.rs`（`--info` / `--list-knobs` / `--show-config` 渲染）；单测在 `config/config_tests.rs` |
 | `diagnostics/counters.rs` | `RuntimeCounters`：VM 可观测性原子计数器 |
 | `diagnostics/observer.rs` | `RuntimeObserver`：非 GC 运行时事件的 push 流（与 `gc::GcObserver` 对称） |

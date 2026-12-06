@@ -1,10 +1,13 @@
 // Architecture ratchet baseline; regenerate with `Z42_ARCH_BASELINE_WRITE=1 cargo test --test architecture`.
 // cell <owner> <target> <n>: n production files of <owner> name <target>.
+// deep <owner> <target> <n>: n paths in <owner>'s production code reach a third level or deeper into <target>.
 // byname <owner> <kind> <n>: n occurrences in <owner>'s production code of by-name identity work.
-cell cli config 2
+// pub <owner> <n>: n definitions in <owner>'s production code of the core crate carry a plain `pub`.
+// dir src <n>: n directories under src/.
+cell cli config 1
 cell cli diagnostics 1
 cell cli exec 1
-cell cli host 2
+cell cli host 1
 cell cli pal 1
 cell cli vm 1
 cell components diagnostics 1
@@ -119,6 +122,50 @@ cell z42-profiler diagnostics 3
 cell z42-profiler gc 3
 cell z42-profiler object 4
 cell z42-profiler pal 2
+deep components threads 1
+deep config exec 3
+deep corelib exec 42
+deep corelib metadata 10
+deep corelib object 6
+deep corelib pal 1
+deep corelib threads 1
+deep corelib z42-zpkg 30
+deep diagnostics gc 1
+deep diagnostics threads 1
+deep exec gc 1
+deep exec metadata 55
+deep exec object 16
+deep exec threads 2
+deep exec z42-zpkg 23
+deep gc object 20
+deep host pal 3
+deep interop exec 2
+deep interop metadata 1
+deep interop threads 2
+deep loader metadata 14
+deep loader object 1
+deep loader pal 1
+deep loader z42-zpkg 9
+deep metadata object 3
+deep metadata z42-zpkg 9
+deep object gc 2
+deep object metadata 2
+deep object z42-zpkg 14
+deep threads diagnostics 1
+deep threads gc 1
+deep vm components 1
+deep vm corelib 2
+deep vm loader 1
+deep vm metadata 6
+deep z42-interp exec 89
+deep z42-interp metadata 17
+deep z42-interp object 5
+deep z42-interp z42-zpkg 3
+deep z42-jit exec 68
+deep z42-jit gc 1
+deep z42-jit metadata 39
+deep z42-jit object 10
+deep z42-jit z42-zpkg 4
 byname config name_cmps 2
 byname corelib lookups 13
 byname corelib name_cmps 15
@@ -137,3 +184,18 @@ byname object name_utils 6
 byname z42-interp name_utils 3
 byname z42-jit lookups 2
 byname z42-jit name_utils 2
+pub components 102
+pub config 76
+pub corelib 591
+pub diagnostics 38
+pub exec 363
+pub gc 231
+pub host 52
+pub interop 62
+pub loader 114
+pub metadata 190
+pub object 538
+pub pal 199
+pub threads 16
+pub vm 58
+dir src 50
