@@ -100,6 +100,8 @@ int _smokeBuilderContracts(string root, TargetTooling tt) {
     failed = failed + _smokeReuseParentMissing(root, tt);
     failed = failed + _smokeBundleHost(root, tt);
     failed = failed + _smokeGoldenBundleHost(root, tt);
+    // 要编 bundle、走 bundle 宿主，缺 release VM 就跑不了：它属于这一组，不属于种子 SDK 的契约回归。
+    failed = failed + _selfcheckBundleCompileFailure(root);
     failed = failed + _selfcheckTestProjects(root, tt);
     failed = failed + _smokeHookPlugin(root, tt);
     if (failed > 0) {

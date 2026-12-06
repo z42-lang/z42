@@ -57,7 +57,8 @@ CheckSpec[] _checks() {
 }
 
 // 只依赖种子 SDK 的 xtask 契约回归。它们不是子命令：GREEN 把这一份名单合成一个恒跑的 stage，
-// `check xtask` 也从这里取，所以每个回归只有一个挂载点。需要构建产物的冒烟随构建它的 stage 跑，不在这里。
+// `check xtask` 也从这里取，所以每个回归只有一个挂载点。进名单的前提是真的只需要种子 SDK——CI 的
+// planner job 上没有任何构建产物，要 release VM 的回归放进来会在 detect-changes 里红；那种随构建它的 stage 跑。
 CheckSpec[] _xtaskContracts() {
     return new CheckSpec[]{
         new CheckSpec("check-registry", "the check registry is unique, grouped and mirrored by the GREEN stages", () => _selfcheckCheckRegistry()),
@@ -67,7 +68,6 @@ CheckSpec[] _xtaskContracts() {
         new CheckSpec("rid-derivation", "host RID detection and workflow projection parsing", () => _selfcheckRidDerivation()),
         new CheckSpec("diagcodes-scanner", "the diagnostic registration checks on an isolated fixture repository", () => _selfcheckDiagCodes(_root())),
         new CheckSpec("bundle-selection", "embedded bundle RID category sampling and full shard coverage", () => _selfcheckBundleSelection(_root())),
-        new CheckSpec("bundle-compile-failure", "a compile failure in an embedded bundle fails the host and publishes no stale manifest", () => _selfcheckBundleCompileFailure(_root())),
         new CheckSpec("self-host-sections", "fixpoint comparison ignores BLID and compares every other section", () => _selfcheckSelfHostSections()),
         new CheckSpec("runtime-output", "runtime build graph target directories follow the packages.toml table", () => _testRuntimeOutput()),
         new CheckSpec("junit-report", "JUnit report escapes attribute values", () => _selfcheckJUnitReport()),
