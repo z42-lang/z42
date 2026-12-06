@@ -19,8 +19,8 @@ inputs:
     description: >
       "true" = stop after [2/5] (SDK z42c → current xtask.zpkg); skip cargo and build compiler /
       stdlib, including product-format seed staging and bridging. xtask runs on the SDK either way,
-      so no product build tree is needed. For jobs that only run
-      xtask's pure source/doc checks (docs-check). Default "false".
+      so no product build tree is needed. For steps that only run
+      xtask's source/doc checks (e.g. the planner job's `xtask check docs`). Default "false".
     required: false
     default: "false"
 runs:
