@@ -188,6 +188,24 @@ public static class AnalyzerDriver {
             if (m.HasBody) { AnalyzerDriver._walkStmt(m.Body, a, kinds, sink); }
             return;
         }
+        if (inner is ImplDecl) {
+            ImplDecl im = inner as ImplDecl;
+            int i = 0;
+            while (i < im.MethodCount) { AnalyzerDriver._walkDecl(im.Methods[i], a, kinds, sink, supp); i = i + 1; }
+            return;
+        }
+        if (inner is PropertyDecl) {
+            PropertyDecl p = inner as PropertyDecl;
+            if (p.HasGetBody) { AnalyzerDriver._walkStmt(p.GetBody, a, kinds, sink); }
+            if (p.HasSetBody) { AnalyzerDriver._walkStmt(p.SetBody, a, kinds, sink); }
+            return;
+        }
+        if (inner is IndexerDecl) {
+            IndexerDecl x = inner as IndexerDecl;
+            if (x.HasGet) { AnalyzerDriver._walkStmt(x.GetBody, a, kinds, sink); }
+            if (x.HasSet) { AnalyzerDriver._walkStmt(x.SetBody, a, kinds, sink); }
+            return;
+        }
     }
 
     // 剥 AttributedDecl 外壳（`[X]` 应用），拿内层真声明——镜像 SymbolCollector._unwrap。
@@ -253,18 +271,9 @@ public static class AnalyzerDriver {
             AnalyzerDriver._walkSwitch(s as SwitchStmt, a, kinds, sink);
             return;
         }
-        if (s is TryCatchStmt) {
-            TryCatchStmt t = s as TryCatchStmt;
-            AnalyzerDriver._dispatch(SyntaxKind.TryCatchStmt, t, a, kinds, sink);
-            AnalyzerDriver._walkStmt(t.TryBody, a, kinds, sink);
-            int i = 0;
-            while (i < t.CatchCount) {
-                CatchClause cc = t.Catches[i];
-                AnalyzerDriver._dispatch(SyntaxKind.CatchClause, cc, a, kinds, sink);
-                AnalyzerDriver._walkStmt(cc.Body, a, kinds, sink);
-                i = i + 1;
-            }
-            if (t.HasFinally) { AnalyzerDriver._walkStmt(t.Finally, a, kinds, sink); }
+        if (s is TryCatchStmt) { AnalyzerDriver._walkTry(s as TryCatchStmt, a, kinds, sink); return; }
+        if (s is UsingStmt) {
+            AnalyzerDriver._walkStmt((s as UsingStmt).Body, a, kinds, sink);
             return;
         }
         if (s is LocalFunctionStmt) {
@@ -278,6 +287,20 @@ public static class AnalyzerDriver {
         }
         // 其余语句（Expr/Return/VarDecl/Throw/Break/Continue/Deconstruct）无子语句 → 无需深入。
     }
+    // try-catch-finally 遍历（从 _walkStmt 抽出——fnlines 硬限）。
+    private static void _walkTry(TryCatchStmt t, Analyzer a, int[] kinds, DiagSink sink) {
+        AnalyzerDriver._dispatch(SyntaxKind.TryCatchStmt, t, a, kinds, sink);
+        AnalyzerDriver._walkStmt(t.TryBody, a, kinds, sink);
+        int i = 0;
+        while (i < t.CatchCount) {
+            CatchClause cc = t.Catches[i];
+            AnalyzerDriver._dispatch(SyntaxKind.CatchClause, cc, a, kinds, sink);
+            AnalyzerDriver._walkStmt(cc.Body, a, kinds, sink);
+            i = i + 1;
+        }
+        if (t.HasFinally) { AnalyzerDriver._walkStmt(t.Finally, a, kinds, sink); }
+    }
+
     // Switch 分支遍历（从 _walkStmt 抽出——fnlines 硬限；z42c-plugin-merge 搬包触发重计）。
     private static void _walkSwitch(SwitchStmt sw, Analyzer a, int[] kinds, DiagSink sink) {
         int i = 0;

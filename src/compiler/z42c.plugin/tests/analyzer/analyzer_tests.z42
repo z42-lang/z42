@@ -154,6 +154,32 @@ void test_empty_catch_inside_local_function_reported() {
 }
 
 [Test]
+void test_empty_catch_inside_using_reported() {
+    // using 块体内的空 catch —— analyzer 必须能看到（修前 _walkStmt 不认 UsingStmt，整块跳过）。
+    var bag = _run(new NoEmptyCatchAnalyzer(),
+        "class C { void M() { using (res) { try { risky(); } catch (Error e) { } } } }");
+    Assert.Equal(true, _hasCode(bag, "Z9002"));
+}
+
+[Test]
+void test_empty_catch_inside_impl_method_reported() {
+    // impl 块里的方法体同样要遍历（修前 _walkDeclInner 只认 ClassDecl / MethodDecl）。
+    var bag = _run(new NoEmptyCatchAnalyzer(),
+        "class T { } interface I { void M(); } impl I for T { void M() { try { risky(); } catch (Error e) { } } }");
+    Assert.Equal(true, _hasCode(bag, "Z9002"));
+}
+
+[Test]
+void test_empty_catch_inside_accessors_reported() {
+    // 属性 getter / setter 与索引器 getter 的体各一处，三处都要报到。
+    var bag = _run(new NoEmptyCatchAnalyzer(),
+        "class C { int P { get { try { risky(); } catch (Error e) { } return 1; } "
+        + "set { try { risky(); } catch (Error e) { } } } "
+        + "int this[int i] { get { try { risky(); } catch (Error e) { } return 0; } } }");
+    Assert.Equal(3, _countCode(bag, "Z9002"));
+}
+
+[Test]
 void test_nonempty_catch_not_reported() {
     // 非空 catch → 不报
     var bag = _run(new NoEmptyCatchAnalyzer(),
