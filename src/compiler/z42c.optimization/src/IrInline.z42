@@ -32,7 +32,9 @@
 //   ④ 单块：CallInstr 被上述序列原地取代；⑤ reg_types 同步扩（callee.RegTypes[r] → caller.RegTypes[r+offset]，
 //      否则内联后 typed 指令 / JIT i64 特化失效）；⑥ 稳定序（Phase B 唯一标签前缀 `__il<ctr>_` 按处理序
 //      递增）→ 输出确定（自举不动点前提，D7）；⑦ per-caller 预算（INLINE_CALLER_BUDGET）防爆炸；curated
-//      体无嵌套调用 → 内联深度天然 = 1。
+//      体无嵌套调用 → 内联深度天然 = 1；
+//   ⑧ 源码行：克隆体、形参 copy、返回值绑定的 IrInstr.LineRef 一律取调用点——栈回溯报调用行，与不内联时
+//      调用方那一帧一致（行表回写见 IrLineTable）。
 //   **多块展开（Phase B，inline-multiblock）**：拆 caller 块为 head（前半 + 被写形参 copy + `br entry`）与
 //      cont（后半 + 原终结子）；中间插 callee 各块（relabel `prefix+label`、指令 clone+remap、Br/BrCond 目标
 //      relabel、每 Ret → 绑返回值 + `br cont`）。形参 copy 放 head → 只执行一次（loop 安全）。
@@ -50,9 +52,10 @@ public sealed class InlineCtx {
     public int        ArgCount;
     public bool[]     WrittenParam;   // 形参 p 是否在 callee body 中被写（被写 → 不能直代入）
     public int        Offset;
-    public InlineCtx(IrFunction callee, TypedReg[] args, int argCount, bool[] writtenParam, int offset) {
+    public int        LineRef;        // 调用点所在行表条目（IrInstr.LineRef）：内联产生的指令都归到它
+    public InlineCtx(IrFunction callee, TypedReg[] args, int argCount, bool[] writtenParam, int offset, int lineRef) {
         this.Callee = callee; this.Args = args; this.ArgCount = argCount;
-        this.WrittenParam = writtenParam; this.Offset = offset;
+        this.WrittenParam = writtenParam; this.Offset = offset; this.LineRef = lineRef;
     }
 }
 
@@ -125,13 +128,13 @@ public sealed class IrInline {
                     IrBlock cb = callee.Blocks[0];
                     int offset = st.RunningMax;
                     bool[] written = IrInline._writtenParamsAll(callee);
-                    InlineCtx ctx = new InlineCtx(callee, call.Args, call.ArgCount, written, offset);
+                    InlineCtx ctx = new InlineCtx(callee, call.Args, call.ArgCount, written, offset, call.LineRef);
                     // ① 形参绑定：只对**被写**形参 emit `copy (p+offset)=arg[p]`；只读形参 body 中直接代入实参。
                     int p = 0;
                     while (p < callee.ParamCount) {
                         if (written[p]) {
                             TypedReg np = new TypedReg(p + offset, IrInline._calleeRegType(callee, p));
-                            outI = IrInline._push(outI, oc, new CopyInstr(np, call.Args[p])); oc = oc + 1;
+                            outI = IrInline._push(outI, oc, IrInline._atCall(new CopyInstr(np, call.Args[p]), ctx)); oc = oc + 1;
                         }
                         p = p + 1;
                     }
@@ -144,7 +147,7 @@ public sealed class IrInline {
                     // ③ Ret 绑定：有值 → copy call.Dst = 重映射后 retReg
                     RetTerm rt = cb.Term as RetTerm;
                     if (rt.HasReg) {
-                        outI = IrInline._push(outI, oc, new CopyInstr(call.Dst, IrInline._rr(rt.Reg, ctx))); oc = oc + 1;
+                        outI = IrInline._push(outI, oc, IrInline._atCall(new CopyInstr(call.Dst, IrInline._rr(rt.Reg, ctx)), ctx)); oc = oc + 1;
                     }
                     IrInline._record(st, offset, callee, cb.InstrCount);
                     blkChanged = true;
@@ -190,7 +193,7 @@ public sealed class IrInline {
         IrBlock orig = caller.Blocks[blockIdx];
         int offset = st.RunningMax;
         bool[] written = IrInline._writtenParamsAll(callee);
-        InlineCtx ctx = new InlineCtx(callee, call.Args, call.ArgCount, written, offset);
+        InlineCtx ctx = new InlineCtx(callee, call.Args, call.ArgCount, written, offset, call.LineRef);
         int idNum = st.LabelCtr; st.LabelCtr = st.LabelCtr + 1;   // 唯一标签前缀（确定序 → 自举不动点）
         string prefix = "__il" + idNum.ToString() + "_";
         string contLabel = "__ilc" + idNum.ToString();
@@ -205,7 +208,7 @@ public sealed class IrInline {
         while (p < callee.ParamCount) {
             if (written[p]) {
                 TypedReg np = new TypedReg(p + offset, IrInline._calleeRegType(callee, p));
-                headI[hc] = new CopyInstr(np, call.Args[p]); hc = hc + 1;
+                headI[hc] = IrInline._atCall(new CopyInstr(np, call.Args[p]), ctx); hc = hc + 1;
             }
             p = p + 1;
         }
@@ -255,7 +258,7 @@ public sealed class IrInline {
         IrTerminator nt = null;
         if (cbk.Term is RetTerm) {
             RetTerm rt = cbk.Term as RetTerm;
-            if (rt.HasReg) { ni[nc] = new CopyInstr(callDst, IrInline._rr(rt.Reg, ctx)); nc = nc + 1; }
+            if (rt.HasReg) { ni[nc] = IrInline._atCall(new CopyInstr(callDst, IrInline._rr(rt.Reg, ctx)), ctx); nc = nc + 1; }
             nt = new BrTerm(contLabel);
         } else if (cbk.Term is BrTerm) {
             BrTerm bt = cbk.Term as BrTerm;
@@ -470,6 +473,13 @@ public sealed class IrInline {
         int n = c.ReadCount();
         int i = 0;
         while (i < n) { c.SetReadAt(i, IrInline._rr(c.ReadAt(i), ctx)); i = i + 1; }
+        return IrInline._atCall(c, ctx);
+    }
+
+    // 内联产生的指令（克隆体、形参 copy、返回值绑定）一律归调用点所在行：栈回溯报调用行，与不内联时
+    // 调用方那一帧一致——被调方那一帧随内联消失，行表只有一份、给不出两层。
+    private static IrInstr _atCall(IrInstr c, InlineCtx ctx) {
+        c.LineRef = ctx.LineRef;
         return c;
     }
 

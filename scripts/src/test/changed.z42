@@ -3,27 +3,46 @@ namespace Z42Xtask;
 
 using Std.IO;
 using Std.Time;
+using Std.Cli;
 
-int _testChangedRun(string base_, bool dryRun) {
+// 改动检测只有 flow 的 `_flowCreate` 这一处：不带 head 是 base 到工作区（含未跟踪文件），
+// `--merge-base` 从分叉点算，`--head` 是两个提交之间。本地命令与 gate 的取舍读的是同一份计划。
+FlowPlan _changedPlan(FlowConfig cfg, string base_, string head, bool mergeBase, string root) {
+    var options = new FlowPlanCommand("plan");
+    options.Base = base_; options.Head = head; options.MergeBase = mergeBase;
+    return _flowCreate(cfg, options, root);
+}
+
+string _changedRange(string base_, string head, bool mergeBase) {
+    string text = "base = " + base_;
+    if (mergeBase) { text = text + "（分叉点）"; }
+    if (head.Length > 0) { text = text + ", head = " + head; }
+    return text;
+}
+
+int _testChangedRun(string base_, string head, bool mergeBase, bool dryRun) {
     Stopwatch sw = _procStart("test changed");
-    Console.WriteLine("[test-changed] base = " + base_);
+    Console.WriteLine("[test-changed] " + _changedRange(base_, head, mergeBase));
     string root;
-    string[] changed;
+    FlowConfig cfg;
+    FlowPlan plan;
     try {
         root = _changedGitRoot();
-        changed = _changedFiles(base_, root);
+        cfg = _flowConfigFor(root);
+        plan = _changedPlan(cfg, base_, head, mergeBase, root);
+        // flow 读不了 diff 时回退完整策略；这里要执行的是重命令，基线不可信就不执行。
+        if (plan.Full) { throw new Exception(plan.Fallback); }
+        if (!dryRun) { _flowRequireCurrent(plan, root); }
     } catch (Exception e) {
         ConsoleError.WriteLine("[test-changed] error: " + e.Message);
         return 2;
     }
-    if (changed.Length == 0) {
+    if (plan.Files.Length == 0) {
         Console.WriteLine("[test-changed] no changed files; nothing to run");
         return 0;
     }
-    FlowConfig cfg = _flowConfigFor(root);
-    FlowPlan plan = _flowSelect(cfg, changed, root);
-    Console.WriteLine("[test-changed] changed files (" + changed.Length.ToString() + "):");
-    foreach (var file in changed) { Console.WriteLine("  " + file); }
+    Console.WriteLine("[test-changed] changed files (" + plan.Files.Length.ToString() + "):");
+    foreach (var file in plan.Files) { Console.WriteLine("  " + file); }
     Console.WriteLine("[test-changed] plan:");
     foreach (var command in _flowLocalCommands(cfg, plan)) { Console.WriteLine("  → " + command); }
     if (dryRun) {
@@ -43,29 +62,37 @@ class ChangedGateScope {
     public FlowPlan Plan;
 }
 
-ChangedGateScope _changedGateScope(string base_) {
+ChangedGateScope _changedGateScope(string base_, string head, bool mergeBase) {
     var scope = new ChangedGateScope();
-    Console.WriteLine("[test --changed] base = " + base_);
+    Console.WriteLine("[test --changed] " + _changedRange(base_, head, mergeBase));
     string root;
     try {
         root = _changedGitRoot();
-        _flowCommit(root, base_);
-        scope.Plan = _flowSelect(_flowConfigFor(root), _changedFiles(base_, root), root);
+        scope.Plan = _changedPlan(_flowConfigFor(root), base_, head, mergeBase, root);
+        if (scope.Plan.Full) {
+            Console.WriteLine("[test --changed] 无法读取改动 —— 全跑: " + scope.Plan.Fallback);
+            scope.Plan = null;
+            return scope;
+        }
+        scope.Skip = _changedStageSkips(_flowConfigFor(root), scope.Plan);
     } catch (Exception e) {
         Console.WriteLine("[test --changed] 无法读取改动 —— 全跑: " + e.Message);
+        scope.Plan = null;
         return scope;
     }
-    scope.Plan.Base = base_;
-    scope.Skip = _changedStageSkips(_flowConfigFor(root), scope.Plan);
     return scope;
 }
 
 // 调用方的 --skip 与推导出的跳过合并；stdlib / bench 的包范围取自同一份计划。
-int _testChangedGate(string base_, bool noBuild, string skip) {
-    ChangedGateScope scope = _changedGateScope(base_);
+int _testChangedGate(string base_, string head, bool mergeBase, bool noBuild, string skip) {
+    ChangedGateScope scope = _changedGateScope(base_, head, mergeBase);
     if (scope.Skip.Length > 0) { skip = skip.Length == 0 ? scope.Skip : skip + "," + scope.Skip; }
     if (scope.Plan == null) { return _testAll(noBuild, skip); }
-    return _testScopedGate(_flowConfigFor(_changedGitRoot()), scope.Plan, noBuild, skip);
+    string root = _changedGitRoot();
+    // 按提交区间选出的 stage 只对应那个提交；工作区另有改动时，被跳过的可能正是它们。
+    try { _flowRequireCurrent(scope.Plan, root); }
+    catch (Exception e) { throw new CliException(e.Message); }
+    return _testScopedGate(_flowConfigFor(root), scope.Plan, noBuild, skip);
 }
 
 // 计划点名的包只在这里收窄；没点名或解析不了时 stage 跑全集。
@@ -95,7 +122,7 @@ string _changedStageSkips(FlowConfig cfg, FlowPlan plan) {
     return skip;
 }
 
-int _testChanged(string baseArg, bool dryRun) {
+int _testChanged(string baseArg, string head, bool mergeBase, bool dryRun) {
     string base_ = baseArg.Length > 0 ? baseArg : Environment.GetEnvironmentVariable("Z42_TEST_CHANGED_BASE", "HEAD");
-    return _testChangedRun(base_.Length == 0 ? "HEAD" : base_, dryRun);
+    return _testChangedRun(base_.Length == 0 ? "HEAD" : base_, head, mergeBase, dryRun);
 }

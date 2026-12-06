@@ -4,8 +4,8 @@
 >
 > 怎么写 `[Test]`、`z42 test` 怎么用 → 语言参考；本页写 gate 的编排机制、各类检查的职责与 CI 分工。
 
-裸 `xtask test` 串联全部 stage，任一失败即停；`--changed <base>` 按改动跳过用不到的重 stage，
-是日常提交前跑的那一次（[怎么跑测试 §4](testing.md#4-缩窄迭代范围)）。
+裸 `xtask test` 串联全部 stage，任一失败即停；`--changed <base> [--merge-base | --head <ref>]` 按改动跳过用不到的
+重 stage，是日常提交前跑的那一次（[怎么跑测试 §4](testing.md#4-缩窄迭代范围)）。
 
 ## 1. 查看完整 gate 的 stage 流水
 
@@ -73,8 +73,8 @@ CI 的 `vm` 过滤也包含此执行器文件，执行器改动由完整 Runtime
 skip 键与 banner 名可能不同（如 `vscode` 对应 `vscode-syntax`）；完整键表用 `xtask test --list` 查询。
 逗号或空格均可分隔，未知键在构建前报错。skip 只影响在哪跑，不改变完整 stage 表。
 
-`--changed <base>` 是 `--skip` 的自动版：按 §7 映射表的「gate stage」列，把相对 `<base>` 的改动**用不到**的
-重 stage（§2 里标了改动分流类别的那些）追加进 skip。build wave、`e2e goldens` 与全部静态检查恒跑（后者守全仓不变量，秒级）；
+`--changed <base> [--merge-base | --head <ref>]` 是 `--skip` 的自动版：按 §7 映射表的「gate stage」列，把所选范围内的改动**用不到**的
+重 stage（§2 里标了改动分流类别的那些）追加进 skip；范围的三种写法见[怎么跑测试 §4](testing.md#4-缩窄迭代范围)。build wave、`e2e goldens` 与全部静态检查恒跑（后者守全仓不变量，秒级）；
 任一文件判成 full、base 不可解析或 Git 读取失败 ⇒ 一个都不跳。判定打印在开头（`[test --changed] …`）。
 `--changed` / `--plan` 还把 `stdlib`、`bench` 两个 stage 收窄到计划点名的包及其反向依赖（`[test scope] …`），
 没点名时跑全集。CI 的
@@ -112,13 +112,15 @@ verbosity ≥ 4 才输出，而 CI 跑的是默认 verbosity——于是 `xtask 
 
 ## 7. 按改动挑测试
 
-`test changed [BASE]` 对工作区差异与未跟踪文件生成窄命令；`test --changed <base>` 消费同一配置中的
-stage 元数据，保留必跑的构建波、golden 与静态检查。前者只执行带本地命令的节点，后者只执行 gate stage：
+两条命令的改动检测与规划都走 `flow plan` 的同一份实现（`_flowCreate`）：默认比 `<base>` 到工作区（含未跟踪文件），
+`--merge-base` 从分叉点算，`--head <ref>` 只比两个提交。`test changed [BASE]` 据此生成窄命令；`test --changed <base>`
+消费同一配置中的 stage 元数据，保留必跑的构建波、golden 与静态检查。前者只执行带本地命令的节点，后者只执行 gate stage：
 `@z42` 聚合节点登记的消费者 stage 与 GREEN 之外的义务分属两边。目录归属、影响传播和执行前提的唯一配置是
 `scripts/flows.toml`，完整用法见[按改动规划流程](flows.md)。
 
 重命名计算旧、新路径。workspace 成员通过实际清单发现，使用声明的工程名；被删除、排除或未知的归属回退全量。
-`test changed` 读取 Git 失败时返回 2；`test --changed` 保留全部 stage 并打印回退原因。
+`test changed` 读取 Git 失败时返回 2；`test --changed` 保留全部 stage 并打印回退原因。按提交区间（`--head`）选出的
+范围只对应那个提交：`HEAD` 不是 `<head>` 或工作区不干净时两条命令都拒绝执行，与 `flow run` 是同一条前提。
 完整 `test` 未覆盖的 SDK 验证、完整 Rust harness 和整程序 benchmark 义务仍保留，不能被 GREEN 吞掉。
 本地命令以参数数组重入 CLI，首败短路。普通文档选择真实的文档校验，学习手册与示例保留会话重放。
 
