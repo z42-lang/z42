@@ -216,7 +216,7 @@ int _buildRuntimePackage(string root, string rid, string version, string profile
 
     c = _componentRelocate(Path.Join(pkgDir, "native")); if (c != 0) { return c; }
     _rtEmitRuntimeManifest(pkgDir, rid, profile, version, "static",
-        Path.GetDirectoryName(Path.GetDirectoryName(_componentStaticArchive(_componentCargoOut(root, profile)))));
+        Path.GetDirectoryName(Path.GetDirectoryName(_componentStaticArchive(root, _componentCargoOut(root, profile)))));
     Console.WriteLine("  ✓ runtime package (native/ + libs): " + pkgDir);
     // 自己跑 source-identity 门：_packageRuntime 的 desktop 分支不经 _pkgFinish，而本包装的正是
     // 规则表前两类（libs/ + native/include）。

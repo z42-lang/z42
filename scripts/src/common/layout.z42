@@ -139,10 +139,12 @@ string _libsFlatDist(string root, string profile) {
     return _workOut(root, "src/libraries", "flat/" + profile);
 }
 
-// artifacts/build/runtime — cargo's target-dir for every Rust crate: the runtime workspace
-// (z42vm / native libs) and the toolchain platform crates (apphost, wasm / ios / android).
-// Governed by `target-dir` in src/runtime/.cargo/config.toml, not a z42 workspace.toml —
-// keep the two in sync. Host builds land in <profile>/, cross builds in <triple>/<profile>/.
+// artifacts/build/runtime — the runtime build mirror: cargo's default target-dir for every Rust
+// crate, i.e. the runtime workspace (z42vm / native libs) and the toolchain platform crates
+// (apphost, wasm / ios / android). Governed by `target-dir` in src/runtime/.cargo/config.toml,
+// not a z42 workspace.toml — keep the two in sync. Host builds land in <profile>/, cross builds
+// in <triple>/<profile>/. The component graphs live in subdirectories of it, declared by
+// packages.toml [runtime.output] and resolved through _rtTargetDir (package/runtime_index.z42).
 string _cargoTargetDir(string root) { return Path.Join(_buildDir(root), "runtime"); }
 
 // The cargo output dir matching _cargoTargetFor: <profile> for host (no triple),
@@ -154,11 +156,11 @@ string _cargoOutFor(string root, string rid, string profile) {
 }
 
 
-// artifacts/build/runtime/<profile> — host cargo output dir for z42vm / native libs。
+// [runtime.output].workspace 那张图的 <profile>/ — host cargo output dir for z42vm / native libs。
 // R0：动态图走 [profile.release-dynamic]，目录名随 cargo profile（release → release-dynamic）；
 // apphost stub / rust-index 等其它 cargo 工程仍用 --release 原名（_cargoOutFor）。
 string _runtimeOut(string root, string profile) {
-    return Path.Join(_cargoTargetDir(root), _componentDirName(root, profile));
+    return Path.Join(_rtTargetDir(root, "workspace"), _componentDirName(root, profile));
 }
 
 // ── build/ 与 intermediate/：都逐路径镜像 src/ ──────────────────────────────────
@@ -351,6 +353,13 @@ string _layoutBuildDesc(string d) {
     return "";
 }
 
+string _layoutGraphDesc(string kind) {
+    if (kind == "dynamic") { return "动态组件图"; }
+    if (kind == "static") { return "静态组件图"; }
+    if (kind == "entry") { return "入口图（独立编译的 z42vm）"; }
+    return "Rust 单测图";
+}
+
 LayoutEntriesZ _layoutEntries(string root) {
     LayoutEntriesZ e = new LayoutEntriesZ();
     string build = _layoutRel(root, _buildDir(root), true);
@@ -363,6 +372,12 @@ LayoutEntriesZ _layoutEntries(string root) {
             string vm = _builtVm(root, "release");
             string vrel = _layoutRel(root, vm, false);
             e.Add(vrel, _layoutName(rel, vrel), 2, "VM 二进制", vm);
+            // 组件图的 target-dir 归 packages.toml [runtime.output]；列进树里，`xtask flow layout <路径>` 才查得到。
+            foreach (var graph in new string[]{ "dynamic", "static", "entry", "tests" }) {
+                string target = _rtTargetDir(root, graph);
+                string grel = _layoutRel(root, target, true);
+                e.Add(grel, _layoutName(rel, grel), 2, _layoutGraphDesc(graph), target);
+            }
         }
     }
     string im = _layoutRel(root, _intermediateDir(root), true);
@@ -425,7 +440,9 @@ int _layoutCmd(string keyIn) {
     Console.WriteLine("artifacts: " + _artifactsDir(root));
     foreach (LayoutEntryZ it in e.Items) {
         string label = "".PadRight(it.Depth * 2) + it.Name;
-        Console.WriteLine(it.Desc.Length > 0 ? label.PadRight(28) + it.Desc : label);
+        // 名字占满列宽时 PadRight 不再补空格，说明会贴在名字后面。
+        string padded = label.Length < 28 ? label.PadRight(28) : label + " ";
+        Console.WriteLine(it.Desc.Length > 0 ? padded + it.Desc : label);
     }
     return 0;
 }

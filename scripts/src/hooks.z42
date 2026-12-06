@@ -11,6 +11,7 @@
 namespace Build;
 
 using Std.IO;
+using Std.Toml;
 using Z42.Build;
 
 public class ProjectHooks : BuildHooks {
@@ -54,6 +55,8 @@ public class ProjectHooks : BuildHooks {
     // dist (= dev Z42_LIBS); dynamic (bonus) only when libz42.dylib already exists
     // (no forced cdylib build per publish).
     void _embedArtifacts(IPipelineContext ctx, string repo) {
+        // 这份静态归档是 hook 自己的图（特性集与 LTO 都不同于组件静态图），target-dir 固定在镜像根的
+        // static/ 下，与 packages.toml [runtime.output].static 那张组件静态图无关。
         string libA = Path.Join(repo, "artifacts/build/runtime/static/release/examples/libz42.a");
         if (!ctx.Exists(libA)) {
             ctx.Log("xtask hooks: building static embedding archive…");
@@ -82,9 +85,21 @@ public class ProjectHooks : BuildHooks {
         string flat = Path.Join(repo, "artifacts/intermediate/libraries/flat/release");
         if (ctx.Exists(flat)) { ctx.AddOutput("embed-libs", flat); }
 
-        // R0：动态图目录名随 [profile.release-dynamic]；旧树回退 release/。
-        string cargo = Path.Join(repo, "artifacts/build/runtime/release-dynamic");
-        if (!ctx.Exists(Path.Join(cargo, "libz42.dylib"))) { cargo = Path.Join(repo, "artifacts/build/runtime/release"); }
+        // 动态库跟 z42vm 住在同一张图（workspace 图）的产物目录里。该图的 target-dir 归 packages.toml 的
+        // [runtime.output].workspace，与 xtask 的 `_rtTargetDir`（package/runtime_index.z42）是同一条；hook
+        // 工程调不到 xtask，自己读，没有这张表的树按默认（镜像根）。R0 起目录名随 [profile.release-dynamic]；旧树回退 release/。
+        string workspace = ".";
+        string table = Path.Join(repo, "scripts/packages.toml");
+        if (ctx.Exists(table)) {
+            TomlValue doc = TomlValue.Parse(File.ReadAllText(table));
+            if (doc.ContainsKey("runtime") && doc.Get("runtime").ContainsKey("output")
+                && doc.Get("runtime").Get("output").ContainsKey("workspace")) {
+                workspace = doc.Get("runtime").Get("output").Get("workspace").AsString();
+            }
+        }
+        string mirror = Path.Join(repo, "artifacts/build/runtime");
+        string cargo = Path.Join(workspace == "." ? mirror : Path.Join(mirror, workspace), "release-dynamic");
+        if (!ctx.Exists(Path.Join(cargo, "libz42.dylib"))) { cargo = Path.Join(Path.GetDirectoryName(cargo), "release"); }
         string dylib = Path.Join(cargo, "libz42.dylib");
         if (ctx.Exists(dylib)) {
             foreach (var name in new string[]{ "libz42.dylib", "libz42_interp.dylib", "libz42_jit.dylib", "libz42_compression.dylib" }) {

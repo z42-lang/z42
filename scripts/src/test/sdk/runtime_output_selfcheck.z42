@@ -1,0 +1,98 @@
+// xtask — packages.toml [runtime.output] 的回归：runtime 各构建图的 target-dir 真的由表决定。
+//
+// 这张表曾经是个死键：读者零调用，生产代码照旧写死目录名，后来被删。现在接上了，这里锁住三件事 ——
+//   ① 没有 packages.toml 或缺键的树（bench 的 base-src、夹具）回落到内置默认，与写死时逐字节一致；
+//   ② 写了表，各图的 target-dir 与产物目录跟着走；表里出现未知键会报错，不静默回落；
+//   ③ 静态图不在动态图之下时，从动态产物目录推静态归档的做法不成立 —— 必须报错，不能装错文件。
+// 只依赖种子 SDK：由 `check xtask` 与 `package sdk --verify` 的自检聚合执行。
+namespace Z42Xtask;
+
+using Std.IO;
+
+// 一棵只带（可选的）scripts/packages.toml 的夹具树。
+string _rtOutputFixture(string root, string name, string toml) {
+    string tree = _xtaskWork(root, name);
+    if (Directory.Exists(tree)) { Directory.Delete(tree, true); }
+    if (toml.Length > 0) {
+        Directory.Create(Path.Join(tree, "scripts"));
+        File.WriteAllText(Path.Join(tree, "scripts/packages.toml"), toml);
+    }
+    return tree;
+}
+
+// 夹具树的镜像根下 rel 的绝对路径（`.` 即镜像根）。
+string _rtOutputExpect(string tree, string rel) {
+    string mirror = Path.Join(tree, "artifacts/build/runtime");
+    return rel == "." ? mirror : Path.Join(mirror, rel);
+}
+
+// ① 没有 packages.toml：五张图都是内置默认，生产 helper 落在与写死时相同的位置。
+void _rtOutputCheckBuiltin(string root, string staticName) {
+    string bare = _rtOutputFixture(root, "rt-output-bare", "");
+    string[] kinds = new string[]{ "workspace", "dynamic", "static", "entry", "tests" };
+    string[] builtins = new string[]{ ".", "components", "components/static", "components/entry", "components/tests/runtime" };
+    for (int i = 0; i < kinds.Length; i = i + 1) {
+        _gateAssert(_rtTargetDir(bare, kinds[i]) == _rtOutputExpect(bare, builtins[i]),
+            "a tree without packages.toml keeps the builtin layout: " + kinds[i]);
+    }
+    _gateAssert(_runtimeOut(bare, "release") == _rtOutputExpect(bare, "release"), "the workspace graph hosts z42vm");
+    _gateAssert(_componentCargoOut(bare, "debug") == _rtOutputExpect(bare, "components/debug"), "the dynamic graph hosts the components");
+    _gateAssert(_componentEntryOut(bare, "debug") == _rtOutputExpect(bare, "components/entry/debug"), "the entry graph hosts the standalone z42vm");
+    _gateAssert(_componentStaticDir(bare, _detectHostRid()) == _rtOutputExpect(bare, "components/static"), "the static graph hosts the desktop archives");
+    _gateAssert(_componentStaticArchive(bare, _componentCargoOut(bare, "release")) == _rtOutputExpect(bare, "components/static/release/examples/" + staticName),
+        "the static archive sits under the static graph, beside the dynamic output dir");
+}
+
+// ② 写了表：各图跟着走；缺键回落；未知键与「静态图不在动态图之下」都报错。
+void _rtOutputCheckTable(string root, string staticName) {
+    string custom = _rtOutputFixture(root, "rt-output-custom",
+        "[runtime.output]\nworkspace = \"out/host\"\ndynamic = \"out/graph\"\nstatic = \"out/graph/libs\"\nentry = \"out/graph/z42vm\"\ntests = \"out/graph/test\"\n");
+    _gateAssert(_rtTargetDir(custom, "workspace") == _rtOutputExpect(custom, "out/host")
+        && _runtimeOut(custom, "debug") == _rtOutputExpect(custom, "out/host/debug"), "z42vm follows the workspace entry");
+    _gateAssert(_componentCargoOut(custom, "debug") == _rtOutputExpect(custom, "out/graph/debug"), "the dynamic graph follows the table");
+    _gateAssert(_componentStaticDir(custom, _detectHostRid()) == _rtOutputExpect(custom, "out/graph/libs"), "the static graph follows the table");
+    _gateAssert(_componentEntryOut(custom, "debug") == _rtOutputExpect(custom, "out/graph/z42vm/debug"), "the entry graph follows the table");
+    _gateAssert(_rtTargetDir(custom, "tests") == _rtOutputExpect(custom, "out/graph/test"), "the unit-test graph follows the table");
+    _gateAssert(_componentStaticArchive(custom, _componentCargoOut(custom, "release")) == _rtOutputExpect(custom, "out/graph/libs/release/examples/" + staticName),
+        "the static archive is located from the dynamic output dir under a custom table");
+
+    string partialTable = _rtOutputFixture(root, "rt-output-partial", "[runtime.output]\ntests = \"unit\"\n");
+    _gateAssert(_rtTargetDir(partialTable, "tests") == _rtOutputExpect(partialTable, "unit")
+        && _rtTargetDir(partialTable, "dynamic") == _rtOutputExpect(partialTable, "components"), "keys the table omits keep the builtin layout");
+
+    bool rejected = false;
+    try { _rtTargetDir(_rtOutputFixture(root, "rt-output-typo", "[runtime.output]\nstatik = \"x\"\n"), "dynamic"); }
+    catch (Exception e) { rejected = true; }
+    _gateAssert(rejected, "an unknown key in the table is an error, not a silent fallback");
+
+    string apart = _rtOutputFixture(root, "rt-output-apart", "[runtime.output]\nstatic = \"elsewhere\"\n");
+    _gateAssert(_rtTargetDir(apart, "dynamic") == _rtOutputExpect(apart, "components"), "a misplaced static graph does not break the dynamic graph");
+    rejected = false;
+    try { _componentStaticArchive(apart, _componentCargoOut(apart, "release")); }
+    catch (Exception e) { rejected = true; }
+    _gateAssert(rejected, "a static graph outside the dynamic graph is rejected instead of packaging a missing archive");
+}
+
+// ③ 真树：仓库里的表自洽，生产 helper 与它说的是同一条路径，布局树里也查得到各张图。
+void _rtOutputCheckRepository(string root, string staticName) {
+    string[] kinds = new string[]{ "workspace", "dynamic", "static", "entry", "tests" };
+    LayoutEntriesZ entries = _layoutEntries(root);
+    foreach (var kind in kinds) {
+        string dir = _rtTargetDir(root, kind);
+        bool listed = false;
+        foreach (LayoutEntryZ it in entries.Items) { if (it.Abs == dir) { listed = true; } }
+        _gateAssert(listed, "the layout tree lists the " + kind + " graph");
+    }
+    _gateAssert(_componentStaticArchive(root, _componentCargoOut(root, "release"))
+        == Path.Join(_componentStaticDir(root, _detectHostRid()), "release/examples/" + staticName),
+        "the repository table agrees with the desktop static graph");
+    _gateAssert(_runtimeTestTarget() == _rtTargetDir(root, "tests"), "the Rust unit-test graph reads the table");
+}
+
+int _testRuntimeOutput() {
+    string staticName = Platform.IsWindows() ? "z42.lib" : "libz42.a";
+    _rtOutputCheckBuiltin(_root(), staticName);
+    _rtOutputCheckTable(_root(), staticName);
+    _rtOutputCheckRepository(_root(), staticName);
+    return 0;
+}
