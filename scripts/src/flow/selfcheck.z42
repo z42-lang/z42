@@ -205,6 +205,23 @@ void _checkSelectionGapPlans(FlowConfig cfg) {
             && String.Join(",", _flowStages(cfg, doc)) == "rust-units",
             "documents read by Rust tests select their reader: " + file);
     }
+    // xtask 里被多个执行器共用的助手：选的是全部消费者，不是第一个用它的执行器。
+    string[] corpus = _flowLocalCommands(cfg, _flowSelect(cfg, new string[]{ "scripts/src/common/golden.z42" }, root));
+    _gateAssert(String.Join(";", corpus) == "xtask check xtask;xtask test e2e;xtask package sdk --verify"
+        && _strIn(_flowOutputs(cfg, _flowSelect(cfg, new string[]{ "scripts/src/common/golden.z42" }, root)), "vm"),
+        "the shared golden walk selects every executor that walks the corpus");
+    FlowPlan discovery = _flowSelect(cfg, new string[]{ "scripts/src/common/projects.z42" }, root);
+    string[] discoveryFlags = _flowOutputs(cfg, discovery);
+    _gateAssert(_flowHas(discovery.Steps, "xtask") && _flowHas(discovery.Steps, "green") && _flowHas(discovery.Steps, "bench-verdict")
+        && _strIn(discoveryFlags, "bench_stdlib") && _strIn(discoveryFlags, "bench_integration"),
+        "project discovery selects the planner, the whole gate and benchmark preparation");
+    FlowPlan units = _flowSelect(cfg, new string[]{ "scripts/src/common/harness/unit_projects.z42" }, root);
+    _gateAssert(String.Join(";", _flowLocalCommands(cfg, units))
+        == "xtask check xtask;xtask test stdlib;xtask test compiler;xtask bench check"
+        && _strIn(_flowOutputs(cfg, units), "bench_stdlib"), "unit project discovery selects the planner, unit runners and micro benchmarks");
+    FlowPlan fixtureEngine = _flowSelect(cfg, new string[]{ "scripts/src/common/harness/fixtures.z42" }, root);
+    _gateAssert(_flowHas(fixtureEngine.Steps, "sdk") && _flowHas(fixtureEngine.Steps, "compiler")
+        && _flowHas(fixtureEngine.Steps, "toolchain"), "the fixture engine selects SDK, compiler and builder fixtures");
     // 按改动范围的 gate 只收窄到计划点名的包；没点名或全量回退时返回 null，stage 跑全集。
     FlowPlan docs = _flowSelect(cfg, new string[]{ "README.md" }, root);
     _gateAssert(_scopedUnitProjects(cfg, docs, "test") == null && _scopedUnitProjects(cfg, docs, "bench") == null,
@@ -216,7 +233,7 @@ void _checkSelectionGapPlans(FlowConfig cfg) {
     FlowPlan unknown = _flowSelect(cfg, new string[]{ "unknown.production" }, root);
     _gateAssert(_scopedUnitProjects(cfg, unknown, "test") == null && _scopedUnitProjects(cfg, unknown, "bench") == null,
         "full fallback keeps every package");
-    Console.WriteLine("  ✓ selection gaps: library test directories, format baselines, Rust test code, example READMEs, Rust-read documents, scoped packages");
+    Console.WriteLine("  ✓ selection gaps: library test directories, format baselines, Rust test code, example READMEs, Rust-read documents, shared xtask helpers, scoped packages");
 }
 
 void _checkOutsideGatePlans(FlowConfig cfg) {
