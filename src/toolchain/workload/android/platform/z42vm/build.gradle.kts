@@ -43,8 +43,8 @@ android {
         }
 
         ndk {
-            // Mirror the cargo-ndk targets driven by xtask (32-bit ABI 已退场；
-            // 见 memory project_supported_platforms 与 versions.toml [platform.android].abis)。
+            // Mirror the cargo-ndk targets driven by xtask (32-bit ABIs are gone;
+            // the list lives in versions.toml [platform.android].abis).
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
     }
