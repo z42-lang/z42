@@ -33,7 +33,7 @@ Process _runtimeTestCargoFor(string verb, string targetDir) {
     return cargo.Arg("--workspace").Arg("--features").Arg("z42/z42-test-fixtures");
  }
 
-string _runtimeTestTarget() { return Path.Join(_componentBuildDir(_root()), "tests/runtime"); }
+string _runtimeTestTarget() { return _rtTargetDir(_root(), "tests"); }
 
 bool _runtimeBackendCrate(string name) {
     return name == "z42-interp" || name == "z42-jit";

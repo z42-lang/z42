@@ -27,7 +27,8 @@ public class IosBackend : IPlatformBackend {
         // rust crate 在源码位置编；xcframework 输出到宿主副本（SwiftPM 的 binaryTarget 在那里找它）。
         string manifest = Path.Join(root, _runtimeManifest());
         string here = _deviceHost(root, "ios");
-        string targetDir = _cargoTargetDir(root);
+        // iOS 的静态图落在 workspace 图下（[runtime.output]）；libtool 合并出的切片写进同一产物目录。
+        string targetDir = _rtTargetDir(root, "workspace");
         string libName = "examples/libz42-default.a";
 
         TomlValue toml = _vparse(root);
@@ -91,7 +92,7 @@ int _buildIosXcframework(string root, string rid, string rtDir) {
     if (!_requireTool("xcodebuild", "Xcode required for iOS build")) { return 1; }
     if (!_requireTool("cargo", "https://rustup.rs")) { return 1; }
     string manifest = Path.Join(root, _runtimeManifest());
-    string targetDir = _cargoTargetDir(root);
+    string targetDir = _rtTargetDir(root, "workspace");
     string libName = "examples/libz42-default.a";
     // 切片按 [platform.ios].rust_targets 选：rid 留空 = 全部（ios 域登记了真机 + 模拟器两个 triple），
     // 否则只留与该 rid 的 triple 同 OS 的目标（真机 rid 只编真机切片，模拟器 rid 只编模拟器切片）。

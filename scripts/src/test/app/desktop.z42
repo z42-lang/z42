@@ -27,7 +27,7 @@ public class DesktopBackend : IPlatformBackend {
         return new AssetLayout(Path.Join(_workOut(root, "src/toolchain/workload/desktop", ""), "fixtures"), noStdlib, false);
     }
 
-    // ① runtime staticlib → artifacts/build/runtime/release/libz42.a
+    // ① runtime staticlib → 静态组件图的 examples/libz42.a（_componentStaticArchive）
     public int BuildProject(string root) {
         string rt = _desktopRuntimeDir();
         if (rt.Length > 0) {
@@ -52,9 +52,9 @@ public class DesktopBackend : IPlatformBackend {
         string fixtures = Path.Join(outDir, "fixtures");
         string rt = _desktopRuntimeDir();
         if (rt.Length == 0) {
-            string libA = Path.Join(_componentBuildDir(root), "static/release/examples/libz42.a");
+            string libA = _componentStaticArchive(root, _componentCargoOut(root, "release"));
             if (!File.Exists(libA)) {
-                ConsoleError.WriteLine("error: libz42.a not found at " + libA + "; run `test app desktop build` first");
+                ConsoleError.WriteLine("error: static runtime archive not found at " + libA + "; run `test app desktop build` first");
                 return 1;
             }
             _DesktopLeg leg = this._runLeg(root, outDir, fixtures, "r1_r7", "",

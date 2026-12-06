@@ -77,7 +77,7 @@ BenchPrepared _benchPrepare(string root, string reference, BenchPrepareOps ops) 
     result.Code = _benchBuildBase(root, tree, pr, result.Base, ops);
     if (result.Code != 0) { return result; }
     result.Code = ops.Head(head); if (result.Code != 0) { return result; }
-    result.Head.Vm = result.Base.Vm == pr.Vm ? pr.Vm : Path.Join(head, "artifacts/build/runtime/ab/z42vm");
+    result.Head.Vm = result.Base.Vm == pr.Vm ? pr.Vm : Path.Join(_rtTargetDir(head, "workspace"), "ab/z42vm");
     result.Head.Libs = Path.Join(root, ".ab-head-alllibs"); _resetDir(result.Head.Libs);
     _benchCopyPackages(_buildMirror(root, "src/compiler"), true, result.Head.Libs, null);
     _benchCopyPackages(_libsDir(root), false, result.Head.Libs, null);
