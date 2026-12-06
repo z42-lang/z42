@@ -62,8 +62,6 @@ pub struct ThreadDiagnosticsState {
     pub counters: crate::diagnostics::RuntimeCounters,
 }
 
-pub(crate) mod contention;
-
 impl DiagnosticsState {
     pub(crate) fn new(pause_window: usize, sampler: sampling::Sampling) -> Self {
         Self {
@@ -82,12 +80,12 @@ impl DiagnosticsState {
         self.runtime_observers.module_loads()
     }
 
-    /// Exact totals across living and departed contexts; base is read under the
-    /// same registry lock used to transfer a departing shard into it.
+    /// Exact totals across living and departed contexts, read under the registry
+    /// lock that also guards the transfer of a departing shard into the base.
     pub fn snapshot(&self, threads: &crate::threads::ThreadState) -> CounterSnapshot {
-        threads.with_counter_shards(|shards| {
-            shards.fold(self.counters.snapshot(), |total, shard| total.add(shard.snapshot()))
-        })
+        let mut total = self.counters.snapshot();
+        threads.visit_contexts(|ctx| total = total.add(ctx.diagnostics.counters.snapshot()));
+        total
     }
 }
 
@@ -100,6 +98,14 @@ pub fn add_runtime_observer(ctx: &VmContext, observer: Arc<dyn RuntimeObserver>)
 #[inline]
 pub fn emit_runtime_event(ctx: &VmContext, build: impl FnOnce() -> RuntimeEvent) {
     ctx.core().diagnostics().runtime_observers.fire_with(build);
+}
+
+/// Report a native module call; bound into the exec state as its module-call hook,
+/// so the engine does not name this module.
+pub(crate) fn native_call_entered(ctx: &VmContext, module: &str, symbol: &str) {
+    emit_runtime_event(ctx, || RuntimeEvent::NativeCallEntered {
+        module: module.to_owned(), symbol: symbol.to_owned(),
+    });
 }
 
 /// Report a managed throw, limiting the UTF-8 message prefix read by observers.

@@ -4,6 +4,8 @@ use super::engine::EngineRegistry;
 pub(crate) struct ExecState {
     pub stack_alloc: super::call::stack_alloc::StackAllocPolicy,
     pub builtins: &'static [super::call::builtin_abi::BuiltinDesc],
+    /// Reports a native module call to whoever observes this VM; bound by the composition root.
+    pub native_call_entered: super::call::builtins::NativeCallObserver,
     #[cfg(feature = "debugger-hooks")]
     pub debugger: std::sync::OnceLock<Box<dyn super::engine::DebuggerBackend>>,
     pub engines: EngineRegistry,
@@ -14,11 +16,13 @@ impl ExecState {
         engines: EngineRegistry,
         builtins: &'static [super::call::builtin_abi::BuiltinDesc],
         stack_alloc: super::call::stack_alloc::StackAllocPolicy,
+        native_call_entered: super::call::builtins::NativeCallObserver,
     ) -> Self {
         Self {
             engines,
             builtins,
             stack_alloc,
+            native_call_entered,
             #[cfg(feature = "debugger-hooks")]
             debugger: std::sync::OnceLock::new(),
         }

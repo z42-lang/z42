@@ -34,5 +34,3 @@ pub mod safepoint;
 mod state;
 pub use state::{ThreadState, ThreadLocalState};
 pub(crate) use state::SAFEPOINT_SKIP_OFFSET;
-
-mod monitor;

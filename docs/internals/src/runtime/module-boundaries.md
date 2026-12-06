@@ -37,6 +37,10 @@ VM 程序准备、执行角色查询和分析请求通过内部 `components::api
 每 VM 的协议表由 Core 保存，worker 借用同一份不可变服务；exec 只保留托管 ToString 调用、异常与字符串物化。
 独立执行组件经同构建 bridge 读取服务，协议表不拥有 VM/托管值，也不增加逐指令注册表查询。
 
+`threads`、`exec` 不点名 `diagnostics`，后者只向下读取：safepoint 慢路径末尾的观测轮询和原生模块调用的上报，
+是 `vm` 构造 Core 时绑定的函数指针。线程注册表不伸进执行层，帧根由 `ThreadExecState::scan_frame_roots` 枚举；
+上下文注销时要在注册表锁内做的事由调用方以回调传入。Monitor 的阻塞适配和争用探针与它的 builtin 同在 corelib。
+
 通用代码映像由 loader/code 装入、缓存与保活，组件和独立 native 库共用，不解释消费者 ABI。
 默认 native 路径归 loader/native_paths，host 为独立库提供路径时不再经过 components。
 PAL 保留底层开库与符号原语；组件层只持有 loader 代码句柄和组件契约/实例依赖。
