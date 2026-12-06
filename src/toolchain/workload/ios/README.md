@@ -64,7 +64,7 @@ JUnit → `artifacts/reports/tests/ios/junit.xml`。
 
 ## 关联文档
 
-- 跨平台契约：[`../platform-contract.md`](../platform-contract.md)（含错误码映射）
+- 跨平台契约：[平台嵌入契约](../../../../docs/internals/src/toolchain/platform-contract.md)（含错误码映射）
 - 嵌入机制：[embedding.md](../../../../docs/internals/src/runtime/embedding.md)
 - 构建与故障排查：[build-platforms.md](../../../../docs/internals/src/devinfra/build-platforms.md)
 

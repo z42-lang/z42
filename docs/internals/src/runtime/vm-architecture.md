@@ -464,7 +464,7 @@ sequenceDiagram
 ```
 
 `main.rs` 只保留一个 `z42vm` 启动器，通过 `Z42_RUNTIME_LIBRARY` 或部署相对路径定位 Core，
-将映像保活至进程退出。Core 的私有 `cli.rs` 定义进程入口，`cli/` 处理参数与启动。
+将映像保活至进程退出。Core 的私有 `cli.rs` 定义进程入口并处理参数与启动。
 `cli::startup::resolve_libs_dir` 使用显式配置或可执行文件旁的 `../libs`，不搜索仓库 artifacts；
 开发产物路径由 xtask 通过环境传入。CLI 将搜索目录交给 host，普通 host 不替 CLI 推断路径。
 
@@ -521,7 +521,7 @@ JIT 的冷回落和热点提升通过已注册的基线引擎 / `TierApi` 交接
 
 | 写入方 | 函数 | 写什么 |
 |---|---|---|
-| z42vm 自己 | `libs_env_to_publish`（`cli/startup.rs`）| `resolve_libs_dir()` 的结果，给**进程内**运行的程序看 |
+| z42vm 自己 | `libs_env_to_publish`（`cli.rs`）| `resolve_libs_dir()` 的结果，给**进程内**运行的程序看 |
 | apphost | `libs_env_for_child`（`hostrun.rs`）| 它定位到的 `<runtime>/libs`，给它 exec 的**子** z42vm 看 |
 
 ⚠️ **apphost 那格不能简化成「不设」**：安装布局下 z42vm 在 `<dir>/z42vm`，VM 自己的第 ②

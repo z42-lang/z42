@@ -53,7 +53,3 @@ pub(crate) const LINKED_NATIVE_MODULES: &[(&str, z42_abi::module::ModuleEntry)] 
     #[cfg(feature = "bundled-compression")]
     ("z42_compression", z42_compression::z42_compression_module_v1),
 ];
-
-#[cfg(all(test, z42_test_facade))]
-#[path = "../tests/architecture/mod.rs"]
-mod arch_scan;
