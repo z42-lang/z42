@@ -12,7 +12,6 @@ namespace Z42Xtask;
 
 using Std.Collections;
 using Std.IO;
-using Std.Regex;
 
 int _checkReadmeTree() {
     try {

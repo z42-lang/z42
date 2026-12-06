@@ -118,7 +118,7 @@ CI 调度使用 `ci supersede` 按资产差异取消旧 main 运行，`ci check-
 | `test stdlib [lib]` | stdlib 源 / 编译器变动 | `build stdlib` + z42b（z42.builder.zpkg） | 各 stdlib lib 的 `[Test]` 通过率 |
 | `test compiler [--no-build]` | z42c 编译器变动 | 自建工具链，或通过 `--no-build` 使用已构建的工具链 | 全成员自举不动点（gen1==gen2）+ [Test] units + e2e |
 | `check docs` / `check release-archives` | 文档契约 / 发布归档实现或自检改动 | 种子 SDK，归档检查另需系统归档工具 | 链接、诊断码、布局 / 全 RID 归档与真实解包，不构建产品 |
-| `package sdk --verify` | 改打包系统 / 发行版相关后，验证打包出的 SDK 能独立工作 | 组装出的这份 SDK（缺本机桌面 workload 就先打） | packages.toml 自检（解析 / 组件安装 / 发布归档）+ 发行包夹具 + packaged z42c/z42vm 跑 golden |
+| `package sdk --verify` | 改打包系统 / 发行版相关后，验证打包出的 SDK 能独立工作 | 组装出的这份 SDK（缺本机桌面 workload 就先打） | packages.toml 自检（解析 / 组件安装 / 发布归档 / 构建图输出布局）+ 发行包夹具 + packaged z42c/z42vm 跑 golden |
 | `flow plan / run / graph / check / layout` | 本地与 CI 按改动选择流程；`layout` 打印 `artifacts/` 树或某项绝对路径 | `flows.toml` + Git | 可解释计划、JSON 与 Mermaid；详见[流程规划](../docs/internals/src/devinfra/flows.md) |
 | `test changed [base]` | 增量自测（按改动文件挑 stage） | 上述各命令（in-process 调度） | 仅跑受影响的 stage |
 | `test app [platform] [step]` / `test docs [links\|examples]` / `test toolchain [comp]` 等 | 各专项门（完整清单 `xtask test -h`） | 视 stage | 嵌入宿主（desktop / wasm / iOS / Android）测试、文档死链、学习手册示例、工具链工程单测与 manifest target 夹具…… |
@@ -261,7 +261,7 @@ scripts/
 ├── flows.toml             目录归属、影响图、执行前提与 CI 选择的单一配置
 ├── xtask.z42.toml          工程清单（源集 src/**/*.z42；output → artifacts/xtask/）
 ├── versions.toml           版本与平台承诺、workload / RID 登记（数据，见头注）
-├── packages.toml           发行包内容清单（数据，见头注）
+├── packages.toml           发行包内容清单 + runtime 组件打包知识与构建图输出布局（数据，见头注）
 ├── install-z42.{sh,ps1,bat,command}   SDK 安装器（见上文）
 └── src/
     ├── main.z42            **根命令**：Main → XtaskCommand（全局选项 + 挂各命令族）+ `run` 直通；各族的 `Command` 类住在各自目录的 `command.z42`
@@ -368,7 +368,7 @@ scripts/
     │   │   ├── {diagcodes,layout,ci_shell,proc_env,versions}.z42  诊断码 / 测试布局 / CI shell / 子进程环境 / 版本一致性
     │   │   ├── doc_lints.z42           stdlib 文档注释 W08xx 检查
     │   │   ├── readme_tree.z42         本 README「源码结构」树 ↔ `scripts/` 下入库文件的双向对账
-    │   │   ├── xtask.z42               `check xtask`：只依赖种子 SDK 的 xtask 契约回归（规划器、stage 编排、夹具清单、workflow 文本）
+    │   │   ├── xtask.z42               `check xtask`：只依赖种子 SDK 的 xtask 契约回归（规划器、stage 编排、夹具清单、workflow 文本、runtime 构建图布局）
     │   │   └── checks_selfcheck.z42    诊断码检查与 ci-shell 扫描器回归，随 builder 夹具跑
     │   └── sdk/                  桌面 SDK 验证：`package sdk --verify` 的执行器与自检（README 有功能索引）
     │       ├── verify.z42              入口 + 发行包夹具套件（用例在 `src/toolchain/launcher/tests/fixtures/package/`）+ golden 腿
@@ -377,6 +377,7 @@ scripts/
     │       ├── package_selfcheck.z42   packages.toml 自检的聚合（`--verify` 的第一步）
     │       ├── {packages_config,install,release,payload}_selfcheck.z42  清单解析 / 组件安装 / 发布归档 / 发布闭包各自的自检层
     │       ├── {cargo_artifacts,cargo_capture}_selfcheck.z42  Cargo 产物输入定位 / 捕获传输（stdout 逐字节一致、保留子进程退出码）的回归
+    │       ├── runtime_output_selfcheck.z42  packages.toml `[runtime.output]` 的回归：各构建图 target-dir 由表决定、缺表回落、静态图须在动态图之下
     │       └── installer_selfcheck.z42 install-z42.{sh,ps1,bat,command} 的默认值 / 参数 / 转发 / 离线安装回归
     ├── package/            package 各 RID 类别 + 开发态组装 + 发行档组装
     │   ├── command.z42           `package` 族的命令类
@@ -386,7 +387,7 @@ scripts/
     │   ├── install.z42           组件安装：按 packages.toml 安装产物，将所有者 C 声明聚合为 native 统一头
     │   ├── layout.z42            包结构门（`_pkgLayoutCheck`）
     │   ├── components.z42        桌面 runtime 组件的构建与安装（SDK 与 runtime 包共用）
-    │   ├── runtime_index.z42     packages.toml `[runtime]` 域读取器：组件登记、命名模板、pack 形态
+    │   ├── runtime_index.z42     packages.toml `[runtime]` 域读取器：组件登记、命名模板、pack 形态、各构建图的 target-dir（`_rtTargetDir`）
     │   ├── runtime_copier.z42    统一复制器：pack × rid → 源 → 目标清单（runtime 包、SDK 闭包、自检共用）
     │   ├── manifest.z42          runtime 包的 manifest.toml（嵌入者可机读的链接配方）
     │   ├── component_{platform,static,link}.z42  按目标的组件图 / 静态归档组装 / 同构建共享库闭包的重定位与签名
@@ -541,7 +542,7 @@ xtask test --changed origin/main  # 按改动范围的 GREEN（stage 组成见 i
 
 ## 按改动选择 CI 资源
 
-`flows.toml` 是目录归属、资源前提与正确性 / 性能消费者的配置入口。`check xtask` 用种子 SDK 验证规划、执行、清单和工作流契约；`check bench-vm` 用小型 Rust 夹具验证 VM benchmark runner。`check docs` 聚合链接、诊断码与布局；`check release-archives` 独立验证发布归档，不需要产品构建。控制层改动不因同属 xtask 而触发所有产品测试。
+`flows.toml` 是目录归属、资源前提与正确性 / 性能消费者的配置入口。`check xtask` 用种子 SDK 验证规划、执行、清单、工作流契约与 runtime 构建图布局；`check bench-vm` 用小型 Rust 夹具验证 VM benchmark runner。`check docs` 聚合链接、诊断码与布局；`check release-archives` 独立验证发布归档，不需要产品构建。控制层改动不因同属 xtask 而触发所有产品测试。
 `test stdlib --plan` 与 `bench stdlib --plan` 保留计划所属包及分片；`bench vm --base <树>` 直接对两棵 Rust 树做 Criterion A/B。完整配置说明见[流程规划](../docs/internals/src/devinfra/flows.md)。
 
 CI 文档工具安装使用 `xtask setup book-tools`，Binaryen 静态构建使用 `xtask setup wasm-opt`。

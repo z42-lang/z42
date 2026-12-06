@@ -95,7 +95,7 @@ int _pkgInstallZ42vm(_PkgInstallCtx ctx, string pkgDir) {
 int _pkgInstallNative(string root, string cargoOut, string pkgDir) {
     if (cargoOut.Length == 0) { ConsoleError.WriteLine("error: native: no cargo output dir"); return 1; }
     string rid = _detectHostRid();
-    string staticDir = Path.GetDirectoryName(Path.GetDirectoryName(_componentStaticArchive(cargoOut)));
+    string staticDir = Path.GetDirectoryName(Path.GetDirectoryName(_componentStaticArchive(root, cargoOut)));
     string native = Path.Join(pkgDir, "native");
     _rtExecuteCopies(_rtResolveCopies(root, "desktop_runtime", rid, cargoOut, staticDir), pkgDir, true);
     _rtCopyThirdPartyLibs(staticDir, native, _rtStems(root, rid));

@@ -1,5 +1,6 @@
 // runtime 域读取器：packages.toml [runtime] 是 runtime 组件打包知识的单一来源
-// （R1）。xtask 的 stem 清单 / 命名分叉 / jit 矩阵全部经这里取，不再各处手抄。
+// （R1）。xtask 的 stem 清单 / 命名分叉 / jit 矩阵 / 各构建图的 target-dir 全部经这里取，
+// 不再各处手抄。
 // 旧树（bench base-src 等）没有该域 —— 回落到与既有硬编码逐字节一致的内置默认。
 namespace Z42Xtask;
 
@@ -204,4 +205,37 @@ string[] _rtPackStems(string root, string packName, string rid) {
         }
     }
     return xs.ToArray();
+}
+
+// ── 输出布局：[runtime.output] ───────────────────────────────────────────────
+// runtime 各构建图的 cargo target-dir，相对 artifacts/build/runtime（src/runtime 的编译产物镜像）。
+// 图之下按 cargo 惯例再分 <profile>/ 或 <triple>/<profile>/。没有 packages.toml 或缺键的树
+// （bench 的 base-src、自检夹具）回落到内置默认，与写死时逐字节一致。
+
+// kind 的内置 target-dir；`.` 即镜像根。未登记的 kind 一律报错：拼错键名不该静默回落。
+string _rtOutputBuiltin(string kind) {
+    if (kind == "workspace") { return "."; }
+    if (kind == "dynamic") { return "components"; }
+    if (kind == "static") { return "components/static"; }
+    if (kind == "entry") { return "components/entry"; }
+    if (kind == "tests") { return "components/tests/runtime"; }
+    throw new CliException("[runtime.output]: unknown runtime build graph: " + kind);
+}
+
+// 某张图在 [runtime.output] 里的值（相对镜像根）。
+string _rtOutputTarget(string root, string kind) {
+    string builtin = _rtOutputBuiltin(kind);
+    string path = Path.Join(root, "scripts/packages.toml");
+    if (!File.Exists(path)) { return builtin; }
+    TomlValue doc = TomlValue.Parse(File.ReadAllText(path));
+    if (!doc.ContainsKey("runtime") || !doc.Get("runtime").ContainsKey("output")) { return builtin; }
+    TomlValue output = doc.Get("runtime").Get("output");
+    foreach (var key in output.Keys()) { _rtOutputBuiltin(key); }
+    return output.ContainsKey(kind) ? output.Get(kind).AsString() : builtin;
+}
+
+// 某张图的 cargo target-dir（绝对路径）。xtask 里凡是 runtime 构建图的落点都从这里取。
+string _rtTargetDir(string root, string kind) {
+    string target = _rtOutputTarget(root, kind);
+    return target == "." ? _cargoTargetDir(root) : Path.Join(_cargoTargetDir(root), target);
 }

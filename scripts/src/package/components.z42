@@ -4,7 +4,8 @@ using Std.IO;
 using Std.Toml;
 using Std.Cli;
 
-string _componentBuildDir(string root) { return Path.Join(_buildMirror(root, Path.Join(root, "src/runtime")), "components"); }
+// 各组件图的 target-dir 归 packages.toml [runtime.output]（runtime_index.z42 的 _rtTargetDir）。
+string _componentBuildDir(string root) { return _rtTargetDir(root, "dynamic"); }
 // 命名归 [runtime.naming] 模板（packages.toml）；rid 空 = 宿主 RID。
 string _componentLibrary(string stem, string rid = "") {
     if (rid.Length == 0) { rid = _detectHostRid(); }
@@ -150,7 +151,7 @@ void _componentInstallLibraries(string cargo, string pkg, bool importLibs = fals
 
 // The static-std entry has an isolated compile graph, but one public output:
 // publish the executable beside Core so artifact consumers need no build cache.
-string _componentEntryDir(string root) { return Path.Join(_componentBuildDir(root), "entry"); }
+string _componentEntryDir(string root) { return _rtTargetDir(root, "entry"); }
 string _componentEntryOut(string root, string profile) { return Path.Join(_componentEntryDir(root), profile); }
 int _componentBuildEntry(string root, string profile, string output) {
     // Historical A/B trees already produce their direct host in the runtime graph.
@@ -200,8 +201,17 @@ int _componentBuildStatic(string root, string profile) {
 }
 
 // 静态图仍走 --release（目录名不带 -dynamic 后缀）；从动态图目录名推导时映射回去。
+// 归档位置从**动态图的产物目录**相对推出：安装器只拿到那一个目录，自检还会传假目录进来，
+// 所以不在这里按根重新解析路径 —— 这也是 [runtime.output] 要求 static 在 dynamic 之下的原因。
 string _componentStaticProfileName(string cargoProfile) { return cargoProfile == "release-dynamic" ? "release" : cargoProfile; }
-string _componentStaticArchive(string cargo) {
+string _componentStaticArchive(string root, string cargo) {
+    string dynamic = _rtOutputTarget(root, "dynamic");
+    string target = _rtOutputTarget(root, "static");
+    if (!target.StartsWith(dynamic + "/")) {
+        throw new CliException("[runtime.output]: static must be a subdirectory of dynamic, because the static "
+            + "archive is located from the dynamic output dir (static = '" + target + "', dynamic = '" + dynamic + "')");
+    }
     string name = Platform.IsWindows() ? "z42.lib" : "libz42.a";
-    return Path.Join(Path.GetDirectoryName(cargo), "static/" + _componentStaticProfileName(Path.GetFileName(cargo)) + "/examples/" + name);
+    return Path.Join(Path.GetDirectoryName(cargo),
+        target.Substring(dynamic.Length + 1) + "/" + _componentStaticProfileName(Path.GetFileName(cargo)) + "/examples/" + name);
 }

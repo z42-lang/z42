@@ -8,7 +8,7 @@
 >
 > **Strategic decision**: 路径 2b —— pre-1.0 host-only；1.0 自举完成后 z42-written compiler 作为 zpkg 自然随 VM 全平台分发
 >
-> **Related**: memory project_mobile_no_compiler · [`stdlib/organization.md`](../stdlib/organization.md) · [`runtime/embedding.md`](../runtime/embedding.md) · [`runtime/hot-reload.md`](../runtime/hot-reload.md)
+> **Related**: [`stdlib/organization.md`](../stdlib/organization.md) · [`runtime/embedding.md`](../runtime/embedding.md) · [`runtime/hot-reload.md`](../runtime/hot-reload.md)
 
 ---
 
@@ -39,7 +39,7 @@ z42 设计目标是"全栈系统语言"，host-equivalent 动态编译能力（�
 - z42-written compiler 体积估 2–5 MB（z42 字节码 + 元数据），跟随 VM 走
 - 不引入额外 toolchain（zpkg 是 VM 已经能加载的产物）
 - 自举产出的编译器包可以用同一种格式分发到各平台
-- 与 project_supported_platforms "只支持厂商官方维护的架构" 兼容
+- 与平台支持面一致：只支持厂商官方维护的架构
 
 ---
 
@@ -215,7 +215,7 @@ ScriptOptions opts = ScriptOptions.Default;
 2. NativeAOT iOS / Android matured 到可行 + 出现可复用社区方案
 3. 用户在 1.0 前明确需要 mobile dynamic eval（非 host-only 开发期工具）
 
-重新评估时回到 memory project_mobile_no_compiler 的"How to apply"部分调整。
+重新评估时逐条核对上面的触发条件：成立的才把 2a 作为过渡方案排进路线图，并对照第 2 节的理由更新决策与第 4 节的依赖关系。
 
 ---
 

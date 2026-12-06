@@ -35,7 +35,7 @@
 
 | `src/` | `artifacts/build/` | 内容 |
 |---|---|---|
-| `src/runtime/` 与 `src/toolchain/` 的全部 Rust crate | `build/runtime/<profile>/`、`build/runtime/<triple>/<profile>/` | 唯一的 cargo target-dir：`z42vm`、`libz42.*`、`z42` trampoline，以及 apphost stub、wasm / ios / android 平台 crate（产物名互不重名，依赖按 hash 区分） |
+| `src/runtime/` 与 `src/toolchain/` 的全部 Rust crate | `build/runtime/<profile>/`、`build/runtime/<triple>/<profile>/`；组件图在 `build/runtime/components/` 下 | cargo 的 target-dir：`z42vm`、`libz42.*`、`z42` trampoline，以及 apphost stub、wasm / ios / android 平台 crate（产物名互不重名，依赖按 hash 区分）；动态 / 静态 / 入口 / 单测四张组件图各有自己的 target-dir（见下） |
 | `src/libraries/<lib>/` | `build/libraries/<lib>/<profile>/{dist,cache}/` | **per-lib** 编译，构建私有 |
 | `src/compiler/<member>/` | `build/compiler/<member>/<profile>/{dist,cache}/` | 编译器后端各成员 |
 | `src/toolchain/<comp>/` | `build/toolchain/<comp>/{dist,.cache,publish}/` | launcher / builder / devtools / interactive 等：清单只配 `output_dir`，三个子目录走级联默认。各组件根清单的输出目录是 `<comp>/`，其余子工程镜像自己的路径（`interactive/repl` → `toolchain/interactive/repl/`，`workload/test/agent` → `toolchain/workload/test/`）|
@@ -54,8 +54,16 @@ profile 直接挂在 `runtime/` 下。cargo 只从 cwd 向上找配置、不看 
 不在 `src/runtime` 之下，所以 xtask 的每个 cargo 调用（含在平台 crate 目录里跑的 wasm-pack / cargo-ndk）
 都显式传 `--config`。
 
+runtime 的组件图各有自己的 cargo target-dir，都落在镜像根之下：动态图 `build/runtime/components/`、
+静态图 `components/static/`、入口图 `components/entry/`、Rust 单测图 `components/tests/runtime/`。
+这四个位置只在 `scripts/packages.toml` 的 `[runtime.output]` 里声明（值相对镜像根；同表的
+`workspace = "."` 指上面的默认图，z42vm、平台 crate 和 iOS / Android 的静态图都在它下面），xtask 一律经
+`scripts/src/package/runtime_index.z42` 的 `_rtTargetDir` 取路径。表里只有 target-dir，其下的 `<profile>/`、
+`<triple>/<profile>/` 和 `release-dynamic/` 由 cargo 决定。一条约束：`static` 必须在 `dynamic` 之下 ——
+打包是从动态图的产物目录推出静态归档位置的。
+
 xtask 自己发明、没有 toml 归属的路径，**全部在 `scripts/src/common/layout.z42` 里各有一个单一定义**：
-扁平 stdlib dist（`_libsFlatDist`）、cargo target 目录（`_cargoTargetDir` / `_runtimeOut`）、driver 的 home
+扁平 stdlib dist（`_libsFlatDist`）、镜像根与其下的 VM 产物目录（`_cargoTargetDir` / `_runtimeOut`）、driver 的 home
 （`_driverHome` = driver 自己的 release dist，自包含）、两种镜像（编译产物 `_buildMirror`；中间物 `_workMirror` /
 `_workOut` / `_workRootOf` / `_xtaskWork` / `_compilerWsWork`，见 §3），以及 §1 的每个顶层桶（`_intermediateDir` /
 `_toolsDir` / `_devSdkDir` / `_packagesDir` / `_testReportsDir` / `_benchDir` / `_profileDir`）。
@@ -73,8 +81,9 @@ xtask flow layout intermediate/libraries/flat/release   # 只打印一条的绝�
 树里的名字就是磁盘上的目录名（`build/` 下的子目录直接枚举 `src/` 的一级目录），查询参数就是树里显示的
 相对路径（尾 `/` 可有可无）。路径由 `scripts/src/common/layout.z42` 里各自的单一定义函数算出，布局整理时树自动跟上。
 仍然写死在 xtask 之外的有：`.github/ci/xtask`（CI 垫片，跑在 `.z42` SDK 上、要先能启动 xtask，鸡生蛋）、
-`scripts/src/hooks.z42`（z42b publish 时单独编译的 hooks 工程，调不到 xtask 的函数）、
-Rust 测试里的若干 cwd 相对路径。
+`.github/` 里几处缓存的 `build/runtime/release-dynamic/`（按默认布局写死，改 `[runtime.output].workspace` 要同步）、
+Rust 测试里的若干 cwd 相对路径。`scripts/src/hooks.z42`（z42b publish 时单独编译的 hooks 工程，调不到
+xtask 的函数）自己读 `[runtime.output].workspace`，它用到的其余路径仍是字面量。
 
 ### `intermediate/libraries/flat/<profile>` 为什么必须存在
 
