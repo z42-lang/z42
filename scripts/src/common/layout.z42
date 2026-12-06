@@ -144,7 +144,7 @@ string _libsFlatDist(string root, string profile) {
 // (apphost, wasm / ios / android). Governed by `target-dir` in src/runtime/.cargo/config.toml,
 // not a z42 workspace.toml — keep the two in sync. Host builds land in <profile>/, cross builds
 // in <triple>/<profile>/. The component graphs live in subdirectories of it, declared by
-// packages.toml [runtime.output] and resolved through _rtTargetDir (package/runtime_index.z42).
+// packages.toml [runtime.output] and resolved through _rtTargetDir (common/runtime_index.z42).
 string _cargoTargetDir(string root) { return Path.Join(_buildDir(root), "runtime"); }
 
 // The cargo output dir matching _cargoTargetFor: <profile> for host (no triple),

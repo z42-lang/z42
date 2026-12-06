@@ -203,6 +203,8 @@ source-identity 只比「拷进来的东西和源一不一致」，管不到「�
 | 包结构门 | `scripts/src/package/layout.z42` | `_pkgLayoutCheck(root, pkgDir, kind, rid)`，见 §5.1 |
 | 清单解析 | `scripts/src/common/packages_config.z42` | `[package.*]` + `[component.*]` 读取、include 名解析 |
 | 组件与共享调用 | `scripts/src/common/components.z42` / `scripts/src/common/process.z42` / `scripts/src/common/publish.z42` | 构建/打包共用组件列表、路径与工具进程参数 |
+| runtime 组件图 | `scripts/src/common/runtime_index.z42` / `runtime_graph.z42` / `runtime_build.z42` / `runtime_static.z42` | `[runtime]` 域读取；各构建图的 target-dir 与 cargo 配方；动态 / 入口 / 移动端 / compression 图与静态图的构建、共享 std 暂存（`build runtime`、打包、设备测试共用）|
+| runtime 组件装包 | `scripts/src/package/components.z42` | 从产物目录拷进包内 `native/`：桌面动态闭包、移动端动态组件、静态归档与它们点名的第三方导入库 |
 | 组件安装 | `scripts/src/package/install.z42` | `_pkgInstallPackage`：按 include 逐组件、按 kind 分派直接装进包目录（cargo-bin / cargo-native / cargo-native-ext / stdlib-glob / editor-assets 拷贝；apphost `z42b publish --output`）|
 | desktop 管道 | `scripts/src/package/desktop.z42` | SDK 分段组装 |
 | 移动 / 浏览器管道 | `scripts/src/package/{ios,android,wasm}.z42` | native 产物 + 平台 facade（SwiftPM / Gradle / npm）|

@@ -287,6 +287,10 @@ scripts/
     │   ├── cargo_capture.rs      转发 Cargo 输出的子进程捕获器（外层 Cargo 插件消费前先留存消息）
     │   ├── fs.z42                文件系统原语（_resetDir/_copyAll/_linkAll/_copyFile/_copyIfExists/_cleanGlob/_makeExe；写入前先断链）
     │   ├── selfcheck.z42         各族 `*_selfcheck.z42` 共用的断言 `_gateAssert`（条件，说明）与夹具助手（写夹具文件、临时仓库跑 git、造假进程结果）
+    │   ├── runtime_index.z42     packages.toml `[runtime]` 域读取器：组件登记、命名模板、pack 形态、各构建图的 target-dir（`_rtTargetDir`）
+    │   ├── runtime_graph.z42     runtime 组件图的定位与 cargo 配方：target-dir、profile 目录名、按 RID 的进程构造（动态 / 静态 / 入口 / 移动端）
+    │   ├── runtime_build.z42     runtime 组件图的构建：动态 / 入口 / 移动端动态 / compression 图与共享 std 暂存（build runtime、package、test 共用）
+    │   ├── runtime_static.z42    静态组件图的构建：Cargo 配方与旧树两条路径、rlib 重组归档、剔除 core 闭包成员、MSVC 导入库暂存
     │   └── harness/              test 与 bench 共用的执行机制（只被 test/、bench/ 调用，不进发布判定）
     │       ├── fixtures.z42          声明式夹具（`expect.toml`）的通用引擎：z42c / z42b 命令行夹具与发行包夹具共用
     │       ├── tooling.z42           共享工具路径与 z42b unit 进程工厂
@@ -388,11 +392,10 @@ scripts/
     │   ├── dev.z42               `package dev-sdk` / `package ci`（只组装已编好的产物）
     │   ├── install.z42           组件安装：按 packages.toml 安装产物，将所有者 C 声明聚合为 native 统一头
     │   ├── layout.z42            包结构门（`_pkgLayoutCheck`）
-    │   ├── components.z42        桌面 runtime 组件的构建与安装（SDK 与 runtime 包共用）
-    │   ├── runtime_index.z42     packages.toml `[runtime]` 域读取器：组件登记、命名模板、pack 形态、各构建图的 target-dir（`_rtTargetDir`）
+    │   ├── components.z42        runtime 组件装包：桌面动态闭包、移动端动态组件、静态归档与第三方导入库拷进包内 native/（SDK 与 runtime 包共用）
     │   ├── runtime_copier.z42    统一复制器：pack × rid → 源 → 目标清单（runtime 包、SDK 闭包、自检共用）
     │   ├── manifest.z42          runtime 包的 manifest.toml（嵌入者可机读的链接配方）
-    │   ├── component_{platform,static,link}.z42  按目标的组件图 / 静态归档组装 / 同构建共享库闭包的重定位与签名
+    │   ├── component_link.z42    同构建共享库闭包的重定位与签名
     │   ├── component_verify{,_c,_ios,_wasm}.z42  组件校验：Rust 宿主 / 纯 C 宿主 / iOS 导出 / WASM 重链接（`--verify` 与 bundle 校验）
     │   ├── fixtures/             组件校验用的 WASM 宿主夹具
     │   │   ├── wasm_components.rs    链接发行 .a 的 C-ABI 消费者（no_std，不经 Cargo 依赖）

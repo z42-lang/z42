@@ -1,0 +1,219 @@
+// xtask — runtime 组件图的定位与 cargo 配方（build / package / test / bench 共用）。
+//
+// runtime 的组件分几张构建图：workspace（z42vm、平台 crate、iOS / Android 的静态图）、动态、
+// 静态、入口、单测。图落在哪由 packages.toml [runtime.output] 决定（runtime_index.z42 的
+// _rtTargetDir）；这里只回答两件事——某个 profile / RID 的产物目录在哪，以及启动这张图的
+// cargo 进程怎么拼。编译参数的家在 runtime 自身：rustflags 默认在 .cargo/config.toml，LTO 与
+// features 预设在 Cargo 的命名别名，xtask 只传名。实际执行在 runtime_build.z42 / runtime_static.z42。
+namespace Z42Xtask;
+
+using Std.IO;
+using Std.Toml;
+using Std.Cli;
+
+string _componentBuildDir(string root) { return _rtTargetDir(root, "dynamic"); }
+// 命名归 [runtime.naming] 模板（packages.toml）；rid 空 = 宿主 RID。
+string _componentLibrary(string stem, string rid = "") {
+    if (rid.Length == 0) { rid = _detectHostRid(); }
+    return _rtDynamicName(_root(), stem, rid);
+}
+// R0：编译参数的家在 runtime 自身——rustflags 默认 = .cargo/config.toml（按平台），
+// LTO 关闭 = [profile.release-dynamic]，features 预设 = Cargo 命名别名；xtask 只传名。
+// 静态图 / 启动器图仍以 RUSTFLAGS env（prefer-dynamic=no）整体覆盖 config 默认。
+// R0 树探测：config-dynamic.toml 是新机制（独立 rustflags 配置 + release-dynamic profile）
+// 的标志物。bench A/B 等场景里 PR 的新 xtask 会构建 base-src 的**旧树**（无该文件、
+// Cargo.toml 无 [profile.release-dynamic]）—— 此时整套回退 R0 前的旧机制
+// （--release + RUSTFLAGS/LTO env），两代树的产物目录与调用形态各自成立。
+bool _componentR0Tree(string root) {
+    return File.Exists(Path.Join(root, "src/runtime/.cargo/config-dynamic.toml")) || _componentAliasTree(root);
+}
+// R1f：单文件 config.toml 的 [alias] 图配方（≈ CMakePresets）存在与否。旧树（bench base-src
+// 等）没有配方 —— 回退 R0 前的 env 调用形态。alias 仅经目录发现生效，调用方 cwd 须在 src/runtime。
+bool _componentHasAlias(string root, string name) {
+    string path = Path.Join(root, "src/runtime/.cargo/config.toml");
+    if (!File.Exists(path)) { return false; }
+    TomlValue config = TomlValue.Parse(File.ReadAllText(path));
+    return config.ContainsKey("alias") && config.Get("alias").ContainsKey(name);
+}
+bool _componentAliasTree(string root) { return _componentHasAlias(root, "z42-dynamic"); }
+// alias 进程基座：cwd=src/runtime（alias 发现条件），阻断继承的 rustflags 环境通道。
+Process _componentAliasProc(string root, string alias) {
+    return new Process("cargo").Arg(alias)
+        .WorkingDirectory(Path.Join(root, "src/runtime"))
+        .EnvRemove("RUSTFLAGS").EnvRemove("CARGO_ENCODED_RUSTFLAGS").Env("CARGO_TERM_COLOR", "never");
+}
+// cargo --profile 名（dev 的产物目录叫 debug）与产物目录名分开，勿混用。
+string _componentCargoProfile(string root, string profile) {
+    if (profile == "debug") { return "dev"; }
+    return (_componentR0Tree(root) && profile == "release") ? "release-dynamic" : profile;
+}
+
+string _componentDirName(string root, string profile) { return (_componentR0Tree(root) && profile == "release") ? "release-dynamic" : profile; }
+string _componentCargoOut(string root, string profile) { return Path.Join(_componentBuildDir(root), _componentDirName(root, profile)); }
+Process _componentCargo(string verb, string root, string profile, string targetDir = "") {
+    if (targetDir.Length == 0) { targetDir = _componentBuildDir(root); }
+    // R1f：配方树走 cargo z42-dynamic（参数全在 src/runtime/.cargo/config.toml 的 [alias]）。
+    if (_componentAliasTree(root)) {
+        return _componentAliasProc(root, "z42-dynamic")
+            .Arg("--target-dir").Arg(targetDir)
+            .Arg("--profile").Arg(_componentCargoProfile(root, profile));
+    }
+    Process p = new Process("cargo").Arg(verb).Arg("--config").Arg(Path.Join(root, _runtimeCargoConfig()))
+        .WorkingDirectory(root).Arg("--locked")
+        .Arg("--manifest-path").Arg(Path.Join(root, _runtimeManifest()))
+        .Arg("--target-dir").Arg(targetDir);
+    if (_componentR0Tree(root)) {
+        p = p.Arg("--config").Arg(Path.Join(root, "src/runtime/.cargo/config-dynamic.toml"))
+            .Arg("--profile").Arg(_componentCargoProfile(root, profile));
+        return p;
+    }
+    // 旧树：R0 前的调用形态（env flags + --release）。
+    string flags = "-C prefer-dynamic -C rpath";
+    if (Platform.IsMacOS()) { flags = flags + " -C link-arg=-Wl,-rpath,@loader_path -C link-arg=-Wl,-headerpad_max_install_names"; }
+    else if (Platform.IsLinux()) { flags = flags + " -C link-arg=-Wl,-rpath,$ORIGIN -C link-arg=-Wl,-rpath,$ORIGIN/../native"; }
+    p = p.EnvRemove("CARGO_ENCODED_RUSTFLAGS").Env("RUSTFLAGS", flags).Env("CARGO_PROFILE_RELEASE_LTO", "false");
+    if (profile == "release") { p = p.Arg("--release"); }
+    return p;
+}
+Process _componentTargets(Process build, string root) {
+    if (_componentAliasTree(root)) { return build; }   // 配方已含 -p/features
+    Process p = build
+        .Arg("-p").Arg("z42")
+        .Arg("-p").Arg("z42-interp").Arg("-p").Arg("z42-jit")
+        .Arg("--no-default-features");
+    string profiler = "";
+    if (File.Exists(Path.Join(root, "src/runtime/crates/z42-profiler/Cargo.toml"))) {
+        p = p.Arg("-p").Arg("z42-profiler");
+        profiler = ",z42-profiler/shared-core";
+    }
+    // 旧树（bench base-src 等）没有 R0 的命名别名，回退展开串。
+    if (_componentR0Tree(root)) { return p.Arg("--features").Arg("z42/desktop-dynamic,z42-interp/dynamic,z42-jit/dynamic" + profiler); }
+    return p.Arg("--features").Arg("z42/cli,z42/interp,z42/jit,z42/shared-core,z42/native-interop,z42/net,z42/tls"
+        + ",z42-interp/shared-core,z42-interp/jit,z42-interp/native-interop,z42-jit/shared-core" + profiler);
+}
+
+// 入口图（独立编译的 z42vm）与静态归档的位置。
+string _componentEntryDir(string root) { return _rtTargetDir(root, "entry"); }
+string _componentEntryOut(string root, string profile) { return Path.Join(_componentEntryDir(root), profile); }
+
+// 静态图仍走 --release（目录名不带 -dynamic 后缀）；从动态图目录名推导时映射回去。
+// 归档位置从**动态图的产物目录**相对推出：安装器只拿到那一个目录，自检还会传假目录进来，
+// 所以不在这里按根重新解析路径 —— 这也是 [runtime.output] 要求 static 在 dynamic 之下的原因。
+string _componentStaticProfileName(string cargoProfile) { return cargoProfile == "release-dynamic" ? "release" : cargoProfile; }
+string _componentStaticArchive(string root, string cargo) {
+    string dynamic = _rtOutputTarget(root, "dynamic");
+    string target = _rtOutputTarget(root, "static");
+    if (!target.StartsWith(dynamic + "/")) {
+        throw new CliException("[runtime.output]: static must be a subdirectory of dynamic, because the static "
+            + "archive is located from the dynamic output dir (static = '" + target + "', dynamic = '" + dynamic + "')");
+    }
+    string name = Platform.IsWindows() ? "z42.lib" : "libz42.a";
+    return Path.Join(Path.GetDirectoryName(cargo),
+        target.Substring(dynamic.Length + 1) + "/" + _componentStaticProfileName(Path.GetFileName(cargo)) + "/examples/" + name);
+}
+
+// ── 按 RID 的图：预置、目录与 cargo 进程 ─────────────────────────────────────
+// Android 64-bit targets can select the JIT backend.
+string _componentPlatformPreset(string rid) {
+    if (rid.StartsWith("iossim-")) { return "ios,jit"; }
+    if (rid.StartsWith("ios")) { return "ios"; }
+    if (rid.StartsWith("android-")) { return "android"; }
+    if (rid == "browser-wasm") { return "wasm"; }
+    return "interp,jit,native-interop,net,tls";
+}
+// jit 矩阵归 [runtime.lib.jit].rids（packages.toml 单一来源）。
+bool _componentTargetHasJit(string rid) {
+    return _rtRidHasJit(_root(), rid);
+}
+string _componentPlatformWorkingDirectory(string root, string rid) {
+    return rid.StartsWith("android-") ? Path.Join(root, "src/runtime") : root;
+}
+// 命名归 [runtime.naming] 模板（packages.toml）。
+string _componentStaticName(string stem, string rid) {
+    return _rtStaticName(_root(), stem, rid);
+}
+string _componentStaticDir(string root, string rid) {
+    // Final WASM uses a separate Cargo workspace and LTO profile. Its rlibs
+    // must not be overwritten by the composable static graph.
+    // 桌面与 browser-wasm 的静态图归 [runtime.output].static；iOS / Android 的静态图用镜像根
+    // （[runtime.output].workspace），产物按 <triple>/<profile>/ 区分。
+    return (_ridCategory(rid) == "desktop" || rid == "browser-wasm")
+        ? _rtTargetDir(root, "static") : _rtTargetDir(root, "workspace");
+}
+string _componentPlatformOut(string root, string rid, string profile, bool shared) {
+    string dir = shared ? _componentBuildDir(root) : _componentStaticDir(root, rid);
+    if (_ridCategory(rid) == "desktop") {
+        // R0：桌面动态图产物目录随 [profile.release-dynamic] 命名；静态图仍走 --release 原名。
+        string name = shared ? _componentDirName(root, profile) : profile;
+        return Path.Join(dir, name);
+    }
+    // iOS 动态 alias 会把 release 产物放在 release-dynamic 目录。
+    string dirProfile = shared && rid.StartsWith("ios") && _componentAliasTree(root)
+        ? _componentDirName(root, profile) : profile;
+    return Path.Join(dir, _ridToCargo(rid) + "/" + dirProfile);
+}
+
+// 静态图配方名（rid → [alias] 键）。android 走 cargo-ndk（env 通道），不用 alias。
+string _componentStaticAlias(string rid) {
+    if (rid.StartsWith("iossim-")) { return "z42-static-iossim"; }
+    if (rid.StartsWith("ios")) { return "z42-static-ios"; }
+    if (rid.StartsWith("android-")) { return ""; }
+    if (rid == "browser-wasm") { return "z42-static-wasm"; }
+    return "z42-static-desktop";
+}
+// 移动动态图配方名（ios/iossim；android/wasm 不适用）。
+string _componentMobileDynamicAlias(string rid) {
+    if (rid.StartsWith("iossim-")) { return "z42-mobile-dynamic-iossim"; }
+    if (rid.StartsWith("ios")) { return "z42-mobile-dynamic-ios"; }
+    return "";
+}
+Process _componentPlatformCargo(string verb, string root, string rid, string profile, bool shared, string targetDir = "", string artifactLog = "") {
+
+    Process p = new Process("cargo");
+    if (rid.StartsWith("android-")) {
+        if (artifactLog.Length > 0) {
+            string ndk = Process.Which("cargo-ndk");
+            string cargo = Environment.GetEnvironmentVariable("CARGO", "");
+            if (cargo.Length == 0) { cargo = Process.Which("cargo"); }
+            if (ndk == null || cargo == null) { throw new CliException("Cargo and cargo-ndk must be on PATH"); }
+            p = new Process(ndk).Arg("ndk")
+                .Env("CARGO", _cargoArtifactProxy(root, artifactLog))
+                .Env("Z42_CARGO_EXECUTABLE", cargo).Env("Z42_CARGO_ARTIFACT_LOG", artifactLog);
+        } else { p = p.Arg("ndk"); }
+        p = p.Arg("-t").Arg(_ridToAndroidAbi(rid));
+    }
+    // cargo-ndk queries workspace metadata before forwarding Cargo arguments.
+    string working = _componentPlatformWorkingDirectory(root, rid);
+    if (targetDir.Length == 0) { targetDir = shared ? _componentBuildDir(root) : _componentStaticDir(root, rid); }
+    p = p.Arg(verb).Arg("--locked").WorkingDirectory(working)
+        .Arg("--config").Arg(Path.Join(root, _runtimeCargoConfig()))
+        .Arg("--manifest-path").Arg(Path.Join(root, _runtimeManifest()))
+        .Arg("--target-dir").Arg(targetDir)
+        .EnvRemove("CARGO_ENCODED_RUSTFLAGS").Env("CARGO_TERM_COLOR", "never")
+        .Env("CARGO_PROFILE_RELEASE_LTO", "false");
+    if (_ridCategory(rid) != "desktop" && !rid.StartsWith("android-")) { p = p.Arg("--target").Arg(_ridToCargo(rid)); }
+    if (profile == "release") { p = p.Arg("--release"); }
+    string flags = "-C prefer-dynamic=no";
+    if (shared) {
+        flags = "-C prefer-dynamic -C rpath";
+        if (rid.StartsWith("ios") || rid.StartsWith("macos-")) { flags = flags + " -C link-arg=-Wl,-rpath,@loader_path"; }
+        else if (!rid.StartsWith("windows-")) { flags = flags + " -C link-arg=-Wl,-rpath,$ORIGIN"; }
+        p = p.Env("CARGO_PROFILE_RELEASE_LTO", "false");
+    }
+    p = p.Env("RUSTFLAGS", flags);
+    if (rid.StartsWith("ios")) { p = p.Env("IPHONEOS_DEPLOYMENT_TARGET", _vReadOr(root, "platform.ios.min_ios", "16.0")); }
+    if (rid.StartsWith("android-")) {
+        string ndk = _androidNdkDir(root);
+        p = p.Env("ANDROID_NDK_HOME", ndk).Env("ANDROID_NDK", ndk).Env("ANDROID_NDK_ROOT", ndk);
+    }
+    return p;
+}
+
+string _componentRidForTarget(string root, string target) {
+    foreach (var rid in _vRidNames(root)) { if (_ridToCargo(rid) == target) { return rid; } }
+    throw new CliException("no registered runtime RID for " + target);
+}
+string _componentAndroidRid(string root, string abi) {
+    foreach (var rid in _vRidsOfCategory(root, "android")) { if (_ridToAndroidAbi(rid) == abi) { return rid; } }
+    throw new CliException("no published runtime RID for Android ABI " + abi);
+}

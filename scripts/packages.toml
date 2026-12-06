@@ -219,7 +219,7 @@ app = { file = "native/z42_wasm_bg.wasm", js = ["pkg-web", "pkg-nodejs"] }
 # ── 输出布局：runtime 各构建图的 cargo target-dir ────────────────────────────
 # 值相对 artifacts/build/runtime（src/runtime 的编译产物镜像，即 src/runtime/.cargo/config.toml
 # 的 target-dir）。表里只写 target-dir；其下的 <profile>/ 或 <triple>/<profile>/ 由 cargo 决定
-# （桌面动态图的 release 落在 release-dynamic/）。xtask 一律经 package/runtime_index.z42 的
+# （桌面动态图的 release 落在 release-dynamic/）。xtask 一律经 common/runtime_index.z42 的
 # _rtTargetDir 取路径，代码里不写这些目录名；没有这张表的树（bench 的 base-src 等）按同样的默认布局。
 # 约束：static 必须在 dynamic 之下 —— 打包是从动态图的产物目录推出静态归档位置的。
 # 读者之外的两处例外：hooks.z42 调不到 xtask，自己读 workspace；.github/ 的缓存路径按默认布局写死。
