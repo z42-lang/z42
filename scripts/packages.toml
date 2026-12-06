@@ -214,12 +214,3 @@ rid_class = "wasm"
 components = ["host", "interp", "profiler", "compression"]
 forms = ["static"]
 app = { file = "native/z42_wasm_bg.wasm", js = ["pkg-web", "pkg-nodejs"] }
-
-# 输出路径布局：一切复制的源路径从这里解析（{root}/{profile}/{triple} 模板）。
-# CMake 类比：≈ CMAKE_RUNTIME_OUTPUT_DIRECTORY 等 per-config 输出目录。
-[runtime.output]
-root = "components"
-dynamic = "{root}/{profile}"                    # 桌面；移动加 {triple}/ 前缀
-launcher = "{root}/launcher/{profile}"
-static = "{root}/static/{profile}"              # 桌面/wasm；移动走默认 target-dir 的 {triple}/{profile}
-headers = "src/runtime/include"

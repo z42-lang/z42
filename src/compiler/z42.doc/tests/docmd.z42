@@ -262,6 +262,26 @@ void test_package_page_delegate_and_enum() {
 }
 
 [Test]
+void test_package_page_union() {
+    // union 成节：签名总览块列出全部分支；有公开文档的分支另成一节。
+    DocIndex ix = _index(
+        "namespace App;\n"
+        + "/// 结果。\npublic union Result<T, E> {\n"
+        + "    /// 没有值。\n    Missing,\n"
+        + "    Ok(T),\n"
+        + "    Error(E)\n"
+        + "}\n");
+    string page = DocMd.PackagePage("z42.shapes", "src", ix);
+    Assert.Contains("## Result", page);
+    Assert.Contains("public union Result<T,E> {", page);
+    Assert.Contains("    Ok(T)", page);
+    Assert.Contains("    Error(E)", page);
+    Assert.Contains("### Missing", page);
+    Assert.Contains("没有值。", page);
+    Assert.True(!page.Contains("### Ok"));
+}
+
+[Test]
 void test_hidden_member_is_absent_from_book() {
     DocIndex ix = _index("namespace App; public class Visible {\n"
         + "/// Internal convenience.\n/// @hidden\npublic int Shortcut() { return 1; }\n"

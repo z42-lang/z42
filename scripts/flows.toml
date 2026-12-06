@@ -381,14 +381,14 @@ publish = false
 id = "library-implementation"
 include = ["src/libraries/**"]
 workspace = "src/libraries/z42.workspace.toml"
-relative = ["src/**/*.z42"]
+relative = ["src/**/*.z42", "plugins/**/*.z42"]
 select = ["library-implementation"]
 
 [[inputs]]
 id = "library-production"
 include = ["src/libraries/**"]
 workspace = "src/libraries/z42.workspace.toml"
-relative = ["src/**", "*.toml"]
+relative = ["src/**", "plugins/**/*.toml", "*.toml"]
 select = ["library-source"]
 
 [[inputs]]
@@ -527,7 +527,7 @@ select = ["xtask", "runtime", "vm", "bench-measure"]
 
 [[inputs]]
 id = "android-executor"
-include = ["scripts/src/test/app/android*.z42", ".github/actions/setup-android-gradle/**"]
+include = ["scripts/src/test/app/android*.z42", ".github/actions/setup-android-gradle/**", ".github/scripts/android-emulator-test.sh"]
 select = ["xtask", "android"]
 publish = false
 
@@ -545,13 +545,19 @@ publish = false
 
 [[inputs]]
 id = "xtask-control"
-include = ["scripts/src/main.z42", "scripts/xtask.z42.toml", "scripts/src/**/command.z42", "scripts/src/common/git.z42", "scripts/src/common/text.z42", "scripts/src/common/versions.z42", "scripts/src/test/changed*.z42", "scripts/src/test/gate*.z42", "scripts/src/test/check/**", "scripts/src/test/docs/examples_selfcheck.z42"]
+include = ["scripts/src/main.z42", "scripts/src/clean.z42", "scripts/src/hooks.z42", "scripts/src/build/docs/*.z42", "scripts/src/test/catalog.z42", "scripts/xtask.z42.toml", "scripts/src/**/command.z42", "scripts/src/common/git.z42", "scripts/src/common/text.z42", "scripts/src/common/versions.z42", "scripts/src/test/changed*.z42", "scripts/src/test/gate*.z42", "scripts/src/test/check/**", "scripts/src/test/docs/examples_selfcheck.z42"]
 select = ["xtask"]
 publish = false
 
 [[inputs]]
+id = "docs-links-executor"
+include = ["scripts/src/test/docs/links.z42"]
+select = ["xtask", "docs"]
+publish = false
+
+[[inputs]]
 id = "example-executor"
-include = ["scripts/src/test/docs/examples.z42", "scripts/src/test/docs/examples_parallel.z42", "scripts/src/test/docs/examples_run.z42", "scripts/src/test/docs/examples_transcript.z42"]
+include = ["scripts/src/test/docs/examples.z42", "scripts/src/test/docs/examples_parallel.z42", "scripts/src/test/docs/examples_run.z42", "scripts/src/test/docs/examples_transcript.z42", "scripts/src/test/docs/examples_book.z42", "scripts/src/test/docs/learn-prose-diag-allow.txt"]
 select = ["xtask", "examples"]
 publish = false
 
@@ -575,7 +581,7 @@ publish = false
 
 [[inputs]]
 id = "stdlib-executor"
-include = ["scripts/src/test/stdlib/**", "scripts/src/common/harness/package_units.z42", "scripts/src/common/harness/manifest_targets.z42", "scripts/src/common/harness/unit_projects.z42", "scripts/src/common/projects.z42", "scripts/src/common/golden.z42"]
+include = ["scripts/src/test/stdlib/**", "scripts/src/common/harness/unit_projects.z42", "scripts/src/common/projects.z42", "scripts/src/common/golden.z42"]
 select = ["stdlib", "compiler"]
 publish = false
 
@@ -592,7 +598,7 @@ select = ["archive-checks"]
 
 [[inputs]]
 id = "packaging"
-include = ["scripts/src/package/**", "scripts/packages.toml", "scripts/src/common/cargo_artifacts.z42", "scripts/src/common/cargo_capture.rs", "scripts/src/common/packages_config.z42", "scripts/src/common/publish.z42", "scripts/src/common/process.z42", "scripts/src/common/versions.z42", "scripts/src/common/layout.z42", "scripts/src/setup/**", "scripts/src/test/app/**", "scripts/versions.toml"]
+include = ["scripts/src/package/**", "scripts/packages.toml", "scripts/src/common/cargo_artifacts.z42", "scripts/src/common/cargo_capture.rs", "scripts/src/common/packages_config.z42", "scripts/src/common/publish.z42", "scripts/src/common/process.z42", "scripts/src/common/layout.z42", "scripts/src/setup/**", "scripts/src/test/app/**", "scripts/versions.toml"]
 select = ["green", "platform", "sdk"]
 
 [[inputs]]

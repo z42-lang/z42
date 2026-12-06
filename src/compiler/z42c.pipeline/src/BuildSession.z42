@@ -39,11 +39,12 @@ public static class BuildExit {
     public static int UsageError = 2;   // 清单用法错误（未知旋钮名 / pack 冲突）
 }
 
-// 呈现通道。isError=false 的 Diags 是警告；Fail 是不属于某个源文件的构建级错误行。
+// 呈现通道。isError=false 的 Diags 是警告；Fail / Warn 是不属于某个源文件的构建级错误行 / 告警行。
 public interface IBuildReporter {
     void Progress(string line);
     void Diags(bool isError, string origin, string[] msgs, int count);
     void Fail(string line);
+    void Warn(string line);
 }
 
 // 收集型 reporter：z42b 路径用它把错误 / 警告回填进 CompileResult。
@@ -63,6 +64,7 @@ public sealed class CollectingReporter : IBuildReporter {
         }
     }
     public void Fail(string line) { this._addErr(line); }
+    public void Warn(string line) { this._addWarn(line); }
     public string ErrorsText() { return CollectingReporter._join(this.ErrorLines, this.ErrorCount); }
     public string WarningsText() { return CollectingReporter._join(this.WarningLines, this.WarningCount); }
     private void _addErr(string s) {
@@ -157,8 +159,6 @@ public sealed class BuildSession {
             while (ke < kn.ErrorCount) { rep.Fail(kn.Errors[ke]); ke = ke + 1; }
             return BuildSession._fail(BuildExit.UsageError);
         }
-        int kw = 0;
-        while (kw < kn.WarningCount) { rep.Progress("warning: " + kn.Warnings[kw]); kw = kw + 1; }
         // ② 源发现（include 缺省 `**/*.z42`；exclude 由调用方给出时以调用方为准——z42b 已并入 hooks 目录）。
         string[] incs = pm.Sources.Include;
         int incN = pm.Sources.IncludeCount;
@@ -246,7 +246,7 @@ public sealed class BuildSession {
         inp.EnforceDeclaredDeps = true;          // 真的读了一份清单 ⇒ 执行依赖契约（E0497），同 z42c build
         inp.ParentPkg = o.ParentPkg;
         inp.HarnessUnit = o.HarnessUnit;
-        if (!_attachCarried(inp, pm, o, azPaths)) { return null; }   // 显式插件挂载 + 1c 携带（失败即构建失败）
+        if (!_attachCarried(inp, pm, o, azPaths)) { return BuildSession._fail(BuildExit.BuildError); }   // 显式插件挂载 + 携带；失败即构建失败
         inp.Lints = kn.Lints;
         CompileArtifacts art = PackageCompile.Compile(inp);
         // ⑦ 诊断：逐 CU（上界 art.CmCount——generator 产出的 CU 排在用户 CU 之后，标 <generated>）。
@@ -598,11 +598,11 @@ public static class CompilerDomain {
     }
 }
 
-// 显式插件挂载 + 1c 携带（[plugins.export] → PLGS 段条目）。解析失败（诊断已打印）→ false（构建失败）。
+// 显式插件挂载 + 携带（[plugins.export] → PLGS 段条目）。解析失败（错误已经 reporter 呈现）→ false，调用方判构建失败。
 bool _attachCarried(CompileInputs inp, ProjectManifest pm, BuildOptions o, string[] azPaths) {
     if (azPaths != null) { inp.AnalyzerZpkgs = azPaths; inp.AnalyzerZpkgCount = azPaths.Length; }
     if (pm.PluginExportCount == 0) { return true; }
-    PluginCarryZ[] carried = PluginCarry.Resolve(pm, o.ProjectDir, o.IsRelease);
+    PluginCarryZ[] carried = PluginCarry.Resolve(pm, o.ProjectDir, o.IsRelease, o.Reporter);
     if (carried == null) { return false; }
     inp.CarriedPlugins = carried; inp.CarriedCount = carried.Length;
     return true;

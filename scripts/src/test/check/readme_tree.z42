@@ -1,0 +1,172 @@
+// xtask — `scripts/README.md`「源码结构」树 ↔ `scripts/` 下入库文件的双向对账（漂移即红）。
+//
+// 那棵树是 xtask 分层规则的唯一出处，靠人手维护，曾经漂到 2 条幻影条目、漏列 53 个文件而无人发现。
+// 这里把树解析成相对 `scripts/` 的路径，与 `git ls-files` 逐项比对：
+//   · 入库文件不在树里 → 红：新文件要在树里补一行说明；
+//   · 树里的条目没有对应文件 → 红：删文件要同步删条目。
+// 一行可以列多个名字（`a.z42 / b.z42`），名字里可以有一组花括号（`x{,_b}.z42`、`{p,q}.z42`、
+// `install-z42.{sh,ps1}`），也可以带目录段。名字与说明之间至少一个空格。
+// 目录下的 `README.md` 是文档，不要求入树。
+// 挂在 check docs（改 README）与 check xtask（改 xtask 源码）两条路径上。
+namespace Z42Xtask;
+
+using Std.Collections;
+using Std.IO;
+using Std.Regex;
+
+int _checkReadmeTree() {
+    try {
+        if (_selfcheckReadmeTree() != 0) { return 1; }
+        string root = _root();
+        string[] tree = _rtTreePaths(_rtTreeBlock(File.ReadAllText(Path.Join(root, "scripts/README.md"))));
+        var tracked = new List<string>();
+        // 含未跟踪的新文件：加文件的人还没 git add 也能看到「树里缺一行」。
+        string[] listed = _dedupeNonEmpty(_gitOutput(new string[]{ "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "scripts" }).Split("\0"));
+        foreach (var path in listed) {
+            // 目录 README 是文档，不是源码结构的一环，不要求入树。
+            if (!path.EndsWith("/README.md") && path != "README.md") { tracked.Add(path.Substring("scripts/".Length)); }
+        }
+        string[] missing = _sortedStrings(_rtMissing(tracked.ToArray(), tree));
+        string[] stale = _sortedStrings(_rtMissing(tree, tracked.ToArray()));
+        foreach (var p in missing) { ConsoleError.WriteLine("error: tracked file is missing from the scripts/README.md source tree: scripts/" + p); }
+        foreach (var p in stale) { ConsoleError.WriteLine("error: scripts/README.md source tree lists a file that does not exist: scripts/" + p); }
+        if (missing.Length > 0 || stale.Length > 0) { return 1; }
+        Console.WriteLine("✓ scripts/README.md source tree matches " + tree.Length.ToString() + " tracked files under scripts/");
+        return 0;
+    } catch (Exception e) { ConsoleError.WriteLine("error: scripts/README.md source tree: " + e.Message); return 1; }
+}
+
+// 「## 源码结构」标题后的第一个代码块。标题或围栏不见了直接抛：那是文档结构被动过，不是树漂了。
+string _rtTreeBlock(string readme) {
+    int heading = readme.IndexOf("\n## 源码结构");
+    if (heading < 0) { throw new Exception("scripts/README.md: heading 「## 源码结构」 not found"); }
+    int open = readme.Substring(heading).IndexOf("```");
+    if (open < 0) { throw new Exception("scripts/README.md: code fence after 「## 源码结构」 not found"); }
+    open = heading + open;
+    int close = readme.Substring(open + 3).IndexOf("```");
+    if (close < 0) { throw new Exception("scripts/README.md: closing code fence of the source tree not found"); }
+    return readme.Substring(open + 3, close);
+}
+
+// 深度由前缀定：每个 `    ` 或 `│   ` 是一级，其后跟 `├── ` / `└── `。目录行压栈，文件行用栈里
+// 的目录拼出完整路径。前缀后面不是条目的行（续行）跳过。
+string[] _rtTreePaths(string block) {
+    var paths = new List<string>();
+    var dirs = new List<string>();
+    bool rooted = false;
+    foreach (var raw in block.Replace("\r\n", "\n").Split("\n")) {
+        if (raw.Trim().Length == 0) { continue; }
+        if (!rooted) {
+            if (raw.Trim() != "scripts/") { throw new Exception("source tree must start with scripts/, got: " + raw.Trim()); }
+            rooted = true;
+            continue;
+        }
+        string rest = raw;
+        int depth = 0;
+        while (true) {
+            if (rest.StartsWith("│   ")) { rest = rest.Substring("│   ".Length); depth = depth + 1; }
+            else if (rest.StartsWith("    ")) { rest = rest.Substring(4); depth = depth + 1; }
+            else { break; }
+        }
+        if (rest.StartsWith("├── ")) { rest = rest.Substring("├── ".Length); }
+        else if (rest.StartsWith("└── ")) { rest = rest.Substring("└── ".Length); }
+        else { continue; }
+        depth = depth + 1;
+
+        // 名字 = 行首第一个像文件名的词；其后只有 ` / 名字` 才继续追加（多名一行）。说明里即使出现
+        // 像文件名的词，只要前面不是 ` / `，就不会被当成名字。
+        string[] toks = rest.Split(" ");
+        if (!_rtIsEntryName(toks[0])) { throw new Exception("source tree entry is not a file name: " + raw.Trim()); }
+        var names = new List<string>();
+        names.Add(toks[0]);
+        int t = 1;
+        while (t + 1 < toks.Length && toks[t] == "/" && _rtIsEntryName(toks[t + 1])) {
+            names.Add(toks[t + 1]);
+            t = t + 2;
+        }
+        while (dirs.Count >= depth) { dirs.RemoveAt(dirs.Count - 1); }
+        if (dirs.Count != depth - 1) { throw new Exception("source tree nesting mismatch at: " + raw.Trim()); }
+
+        if (names[0].EndsWith("/")) {
+            if (names.Count > 1) { throw new Exception("source tree directory line lists several names: " + raw.Trim()); }
+            dirs.Add(names[0].Substring(0, names[0].Length - 1));
+            continue;
+        }
+        string prefix = dirs.Count > 0 ? String.Join("/", dirs.ToArray()) + "/" : "";
+        foreach (var name in names) {
+            foreach (var expanded in _rtExpand(name)) { paths.Add(prefix + expanded); }
+        }
+    }
+    if (!rooted) { throw new Exception("source tree block is empty"); }
+    return _dedupeNonEmpty(paths.ToArray());
+}
+
+// 文件名 / 目录名：只含 ASCII 字母数字与 `_ . { } , * - /`，文件名带扩展名，目录名以 `/` 结尾。
+// 名字里可以有目录段（`testdata/bootstrap-probe.sh`）。说明文字里的中文、反引号、括号都不在这个
+// 字符集里，所以不会被当成名字。
+bool _rtIsEntryName(string tok) {
+    bool dir = tok.EndsWith("/");
+    string name = dir ? tok.Substring(0, tok.Length - 1) : tok;
+    if (name.Length == 0 || (!dir && !name.Contains("."))) { return false; }
+    for (int i = 0; i < name.Length; i = i + 1) {
+        char ch = name.CharAt(i);
+        bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+            || ch == '_' || ch == '.' || ch == '{' || ch == '}' || ch == ',' || ch == '*' || ch == '-' || ch == '/';
+        if (!ok) { return false; }
+    }
+    return true;
+}
+
+// 展开名字里的一组花括号：`x{,_b}.z42` → x.z42、x_b.z42；其余花括号递归处理。
+string[] _rtExpand(string tok) {
+    int open = tok.IndexOf("{");
+    if (open < 0) { return new string[]{ tok }; }
+    int close = tok.IndexOf("}");
+    if (close < open) { throw new Exception("unbalanced braces in source tree entry: " + tok); }
+    string head = tok.Substring(0, open);
+    var xs = new List<string>();
+    foreach (var alt in tok.Substring(open + 1, close - open - 1).Split(",")) {
+        foreach (var tail in _rtExpand(tok.Substring(close + 1))) { xs.Add(head + alt + tail); }
+    }
+    return xs.ToArray();
+}
+
+string[] _rtMissing(string[] xs, string[] ys) {
+    var missing = new List<string>();
+    foreach (var x in xs) { if (!_strIn(ys, x)) { missing.Add(x); } }
+    return missing.ToArray();
+}
+
+// 解析器自己的夹具：多名一行、空备选的花括号、末位目录的缩进、单空格说明，以及差集的方向。
+int _selfcheckReadmeTree() {
+    string block = "scripts/\n"
+        + "├── a.toml            说明\n"
+        + "├── install.{sh,ps1}   说明\n"
+        + "└── src/\n"
+        + "    ├── main.z42 **根**\n"
+        + "    ├── pkg{,_extra}.z42\n"
+        + "    ├── last/\n"
+        + "    │   └── x.z42 / y.z42 两个文件\n"
+        + "    │       续行说明\n"
+        + "    ├── {p,q}.z42\n"
+        + "    ├── testdata/probe.sh  名字里带目录段\n"
+        + "    └── d/\n"
+        + "        ├── e.z42 单空格说明 tier × caps\n"
+        + "        ├── f.rs  说明\n"
+        + "        └── installer.z42 install.{sh,ps1} 的说明里也有像文件名的词\n";
+    string[] got = _rtTreePaths(block);
+    string[] want = new string[]{ "a.toml", "install.ps1", "install.sh", "src/d/e.z42", "src/d/f.rs", "src/d/installer.z42",
+        "src/last/x.z42", "src/last/y.z42", "src/main.z42", "src/p.z42", "src/pkg.z42", "src/pkg_extra.z42", "src/q.z42",
+        "src/testdata/probe.sh" };
+    if (_rtMissing(want, got).Length > 0 || _rtMissing(got, want).Length > 0) {
+        ConsoleError.WriteLine("readme tree parser selfcheck: got " + String.Join(", ", got));
+        return 1;
+    }
+    string[] left = new string[]{ "a", "b", "c" };
+    string[] right = new string[]{ "b", "d" };
+    if (_rtMissing(left, right).Length != 2 || _rtMissing(right, left).Length != 1) {
+        ConsoleError.WriteLine("readme tree parser selfcheck: set difference is not directional");
+        return 1;
+    }
+    return 0;
+}

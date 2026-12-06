@@ -58,8 +58,7 @@ public sealed class IncrFilePlan {
 public static class IncrementalBuild {
 
     // ① 失效种子（hash/条目/清单级；闭包由 ② Close 在 parse 后补）。
-    // hashes[i] = 源文本 SHA-256（调用方算一次三处复用——probe/ZbcFileZ/meta；解释执行的
-    // SHA-256 每遍 ~3-4s/42 文件，重复计算曾是 D8 差价主项之一）。
+    // hashes[i] = 源文本指纹（`ZpkgBuilder.SourceHashHex`；调用方算一次三处复用——probe/ZbcFileZ/meta）。
     public static IncrFilePlan ProbeFiles(string[] srcs, string[] hashes, int n,
                                           string projectDir, string cacheDir, string depsId) {
         bool debug = (Environment.GetEnvironmentVariable("Z42_INCR_DEBUG", "")) == "1";

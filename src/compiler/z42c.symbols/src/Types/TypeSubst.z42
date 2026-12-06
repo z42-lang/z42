@@ -50,20 +50,12 @@ public static class TypeSubst {
         return t;
     }
 
-    // 整条签名（形参位 + 返回位）。`ParamsFrom` / `ParamDefaults` / `ParamCallers` / `ParamNames` 必须
-    // **原样搬运**：ctor 只设 ParamsFrom = -1，漏搬会让 params 变长形参退化成定长。
+    // 整条签名（形参位 + 返回位）。旁路元数据经 `WithTypes` 整体随行。
     public static Z42FuncType ApplySig(Z42FuncType sig, ITypeParamMap m) {
         Z42Type[] np = new Z42Type[sig.ParamCount];
         int i = 0;
         while (i < sig.ParamCount) { np[i] = TypeSubst.Apply(sig.ParamTypes[i], m); i = i + 1; }
-        Z42FuncType r = new Z42FuncType(np, sig.ParamCount, TypeSubst.Apply(sig.Ret, m));
-        r.ParamsFrom = sig.ParamsFrom;
-        r.ParamDefaults = sig.ParamDefaults;
-        r.ParamCallers = sig.ParamCallers;
-        r.ParamNames = sig.ParamNames;
-        r.ParamIsRef = sig.ParamIsRef;
-        r.RefInfoKnown = sig.RefInfoKnown;
-        return r;
+        return sig.WithTypes(np, sig.ParamCount, TypeSubst.Apply(sig.Ret, m));
     }
 }
 

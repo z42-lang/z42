@@ -43,10 +43,7 @@ public static class ImplTargets {
     }
 
     internal static Z42FuncType NormalizeSignature(Z42FuncType signature, string[] aliases, Z42ClassType target) {
-        Z42FuncType normalized = TypeSubst.ApplySig(signature, new ImplParamNames(aliases, target.GenericParamNames));
-        normalized.ParamIsNullable = signature.ParamIsNullable;
-        normalized.RetIsNullable = signature.RetIsNullable;
-        return normalized;
+        return TypeSubst.ApplySig(signature, new ImplParamNames(aliases, target.GenericParamNames));
     }
 }
 

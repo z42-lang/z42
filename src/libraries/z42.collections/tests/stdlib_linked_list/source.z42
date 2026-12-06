@@ -10,8 +10,8 @@ void Main() {
     lst.AddLast(3);
     lst.AddFirst(0);
     Assert.Equal(4, lst.Count());      // 4
-    Assert.Equal(0, lst.First().Value); // 0
-    Assert.Equal(3, lst.Last().Value);  // 3
+    Assert.Equal(0, lst.First().Expect("four nodes were just added").Value); // 0
+    Assert.Equal(3, lst.Last().Expect("four nodes were just added").Value);  // 3
 
     int a = lst.RemoveFirst();
     Assert.Equal(0, a);                 // 0
@@ -26,14 +26,14 @@ void Main() {
     lst.AddLast(5);
     Assert.True(lst.Remove(2));    // true (removes middle)
     Assert.Equal(3, lst.Count());      // 3
-    Assert.Equal(1, lst.First().Value); // 1
-    Assert.Equal(5, lst.Last().Value);  // 5
+    Assert.Equal(1, lst.First().Expect("three nodes remain").Value); // 1
+    Assert.Equal(5, lst.Last().Expect("three nodes remain").Value);  // 5
     Assert.False(lst.Remove(99));   // false
 
-    var node = lst.Find(4);
+    var node = lst.Find(4).Expect("4 was added above and never removed");
     Assert.Equal(4, node.Value);        // 4
-    Assert.Equal(5, node.Next().Value); // 5
-    Assert.Equal(1, node.Previous().Value); // 1
+    Assert.Equal(5, node.Next().Expect("4 sits before 5").Value); // 5
+    Assert.Equal(1, node.Previous().Expect("1 sits before 4").Value); // 1
 
     lst.Clear();
     Assert.Equal(0, lst.Count());      // 0
@@ -46,5 +46,5 @@ void Main() {
     Assert.Equal("a", ls.RemoveFirst()); // a
     Assert.Equal("b", ls.RemoveFirst()); // b
     Assert.Equal(1, ls.Count());       // 1
-    Assert.Equal("c", ls.First().Value); // c
+    Assert.Equal("c", ls.First().Expect("one node remains").Value); // c
 }

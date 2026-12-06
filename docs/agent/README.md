@@ -6,8 +6,8 @@
 > z42 是一门融合 C#、Rust、Python 优点的系统编程语言：编译器 z42c 用 z42 自举（`src/compiler`，编译为 zpkg），
 > 虚拟机用 Rust（Interpreter / JIT / AOT）。当前迭代的范围与进度记在对应 PR。
 
-**每次会话先读**：本文件 · [workflow.md](rules/workflow.md)（流程主线）· [philosophy.md](rules/philosophy.md)（判断准则）·
-[doc-system.md](rules/doc-system.md)（文档规则）。其余按下方索引「什么时候读」进。
+**每次会话先读**：本文件 · [workflow.md](rules/workflow.md)（流程主线）· [philosophy.md](rules/philosophy.md)（判断准则）。
+动任何文档（README / 书页 / 本目录）之前先读 [doc-system.md](rules/doc-system.md)（文档规则）；其余按下方索引「什么时候读」进。
 
 规范去重与冲突处理见 [philosophy.md](rules/philosophy.md#规范冲突检测必须遵守)。
 
@@ -20,23 +20,14 @@
 **读代码前，先按这个顺序找资料**——README 是入口，书是细节，别从源码盲搜：
 
 1. **定位目录**：查下表，或根 [README](../../README.md#repository-structure) 的 Repository Structure。
-2. **读目录 README（必须）**：「功能索引」找入口，「如何测试验证」拿验证命令，「关联文档」指向书里的深入页。
-   读某目录的代码前必须先读它的 README（如果存在），再决定读哪些文件。
-3. **进书**：要理解机制、决策、在哪改 → internals 对应页（页头「代码」行回指源码）；
-   要确认对外行为（语法、API、CLI、诊断）→ reference 对应页。**reference 的标准库包页（`stdlib/` 下除
-   `README.md` 外）由源码 `///` 生成、不入库：读之前先在仓库根跑 `xtask build docs`**（秒级；目录里缺页或是旧的
-   都靠它补齐）。
-4. **定位符号优先用 `z42 doc`**（z42 与 Rust 都行；Rust 先跑过 `xtask build docs index`，过期它会提示）：
-   `z42 doc <名字>` 给签名、doc 与 `file:line`，`--members` 给类型 / 模块轮廓，
-   `--search` 按名字与摘要找；读完一页书后跑 `z42 doc --page <页.md>` 把页里引用的符号一次解析成当前位置
-   （反查用 `--docs <符号>`）；索引不可用或需要全文 / 路径搜索时用 `rg`。仓库里跑种子 SDK 的 `.z42/z42 doc …`
-   （要当前源码的版本：`xtask package dev-sdk` 后用 `artifacts/.z42/z42`）。用法见
-   [`z42 doc`](../reference/src/toolchain/cli-z42.md)。
-5. **构建 / 测试 / 调试命令** → [internals · 开发基础设施](../internals/src/devinfra/README.md)
-   （[开发环境](../internals/src/devinfra/dev-setup.md) · [怎么跑测试](../internals/src/devinfra/testing.md) ·
-   [GREEN gate](../internals/src/devinfra/test-gate.md) · [调试手法](../internals/src/devinfra/debugging.md)）。
-6. **找不到**：按子系统翻 [internals 目录](../internals/src/SUMMARY.md)；某目录 README 的「关联文档」链得不对，
-   修正它属于本次的文档同步。
+2. **读目录 README（必须）**：「功能索引」找入口，「如何测试验证」拿验证命令；读某目录的代码前必须先读它的 README
+   （如果存在），再决定读哪些文件。
+3. **进书**：要理解机制、决策、在哪改 → internals 对应页；要确认对外行为（语法、API、CLI、诊断）→ reference 对应页。
+   标准库的 reference 页由源码生成，读之前先 `xtask build docs`（见[文档地图](../README.md)）。
+4. **定位符号优先用 [`z42 doc`](../reference/src/toolchain/cli-z42.md)**，需要全文 / 路径搜索时用 `rg`；
+   构建 / 测试 / 调试命令 → [开发基础设施](../internals/src/devinfra/README.md)。
+
+某目录 README 的「关联文档」链得不对，修正它属于本次的文档同步。
 
 | 要动什么 | 目录 README | internals | reference | 规则 |
 |---|---|---|---|---|
