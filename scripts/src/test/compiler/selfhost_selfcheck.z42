@@ -7,29 +7,29 @@ int _selfcheckSelfHostSections() {
     byte[] first = _selfHostSectionFixture(true, 11);
     byte[] second = _selfHostSectionFixture(true, 22);
     byte[] noBlid = _selfHostSectionFixture(false, 0);
-    _selfHostAssert(_sectionsEqualIgnoreBlid(first, second), "different BLID payloads");
-    _selfHostAssert(_sectionsEqualIgnoreBlid(first, noBlid), "BLID only in got");
-    _selfHostAssert(_sectionsEqualIgnoreBlid(noBlid, first), "BLID only in want");
-    _selfHostAssert(_sectionsEqualIgnoreBlid(noBlid, noBlid), "identical section payloads");
+    _gateAssert(_sectionsEqualIgnoreBlid(first, second), "different BLID payloads");
+    _gateAssert(_sectionsEqualIgnoreBlid(first, noBlid), "BLID only in got");
+    _gateAssert(_sectionsEqualIgnoreBlid(noBlid, first), "BLID only in want");
+    _gateAssert(_sectionsEqualIgnoreBlid(noBlid, noBlid), "identical section payloads");
 
     second[40] = 99;
-    _selfHostAssert(!_sectionsEqualIgnoreBlid(first, second), "changed non-BLID payload");
+    _gateAssert(!_sectionsEqualIgnoreBlid(first, second), "changed non-BLID payload");
     second[40] = 7;
     second[24] = 0;
-    _selfHostAssert(!_sectionsEqualIgnoreBlid(first, second), "changed non-BLID size");
+    _gateAssert(!_sectionsEqualIgnoreBlid(first, second), "changed non-BLID size");
 
     // 将第二段变成普通段，锁住两个方向的段集合检查。
     byte[] extra = _selfHostSectionFixture(true, 11);
     extra[28] = 77; extra[29] = 79; extra[30] = 82; extra[31] = 69;
-    _selfHostAssert(!_sectionsEqualIgnoreBlid(extra, noBlid), "extra section in got");
-    _selfHostAssert(!_sectionsEqualIgnoreBlid(noBlid, extra), "extra section in want");
-    _selfHostAssert(!_sectionsEqualIgnoreBlid(new byte[0], first), "missing got header");
-    _selfHostAssert(!_sectionsEqualIgnoreBlid(first, new byte[0]), "missing want header");
+    _gateAssert(!_sectionsEqualIgnoreBlid(extra, noBlid), "extra section in got");
+    _gateAssert(!_sectionsEqualIgnoreBlid(noBlid, extra), "extra section in want");
+    _gateAssert(!_sectionsEqualIgnoreBlid(new byte[0], first), "missing got header");
+    _gateAssert(!_sectionsEqualIgnoreBlid(first, new byte[0]), "missing want header");
     foreach (var offset in new int[]{ 0, 3, 4, 6, 8, 9, 12 }) {
         byte[] changed = _selfHostSectionFixture(true, 11);
         changed[offset] = 64;
-        _selfHostAssert(!_sectionsEqualIgnoreBlid(first, changed), "changed header byte " + offset.ToString());
-        _selfHostAssert(!_sectionsEqualIgnoreBlid(changed, first), "changed got header byte " + offset.ToString());
+        _gateAssert(!_sectionsEqualIgnoreBlid(first, changed), "changed header byte " + offset.ToString());
+        _gateAssert(!_sectionsEqualIgnoreBlid(changed, first), "changed got header byte " + offset.ToString());
     }
     foreach (var offset in new int[]{ 10, 20, 24, 32 }) {
         byte[] broken = _selfHostSectionFixture(true, 11);
@@ -53,9 +53,9 @@ int _selfcheckSelfHostSections() {
 }
 
 void _selfHostRejectMalformed(byte[] broken, byte[] good, string why) {
-    _selfHostAssert(!_sectionsEqualIgnoreBlid(broken, good), why + " (got)");
-    _selfHostAssert(!_sectionsEqualIgnoreBlid(good, broken), why + " (want)");
-    _selfHostAssert(!_sectionsEqualIgnoreBlid(broken, broken), why + " (both)");
+    _gateAssert(!_sectionsEqualIgnoreBlid(broken, good), why + " (got)");
+    _gateAssert(!_sectionsEqualIgnoreBlid(good, broken), why + " (want)");
+    _gateAssert(!_sectionsEqualIgnoreBlid(broken, broken), why + " (both)");
 }
 
 byte[] _selfHostSectionFixture(bool withBlid, byte buildId) {
@@ -74,8 +74,4 @@ byte[] _selfHostSectionFixture(bool withBlid, byte buildId) {
         for (int i = 41; i < 57; i = i + 1) { data[i] = buildId; }
     }
     return data;
-}
-
-void _selfHostAssert(bool condition, string what) {
-    if (!condition) { throw new Exception("self-host sections: " + what); }
 }

@@ -18,7 +18,6 @@ namespace Z42Xtask;
 
 using Std.Collections;
 using Std.IO;
-using Std.Cli;
 // ⚠️ 这个命名空间**不能随手改名**：xtask 是**两头都挂在上一代 SDK 上**的消费者 —— CI 用下载的
 // nightly SDK libs **编译** xtask.zpkg，之后又用**本轮新建的 flat** 当 `Z42_LIBS` **运行**它。
 // 抹掉旧 FQN 的改名会让其中一头必炸。
@@ -144,7 +143,7 @@ string _libsFlatDist(string root, string profile) {
 // (apphost, wasm / ios / android). Governed by `target-dir` in src/runtime/.cargo/config.toml,
 // not a z42 workspace.toml — keep the two in sync. Host builds land in <profile>/, cross builds
 // in <triple>/<profile>/. The component graphs live in subdirectories of it, declared by
-// packages.toml [runtime.output] and resolved through _rtTargetDir (package/runtime_index.z42).
+// packages.toml [runtime.output] and resolved through _rtTargetDir (common/runtime_index.z42).
 string _cargoTargetDir(string root) { return Path.Join(_buildDir(root), "runtime"); }
 
 // The cargo output dir matching _cargoTargetFor: <profile> for host (no triple),
@@ -306,145 +305,12 @@ string[] _legacyReportDirs(string root) {
                          Path.Join(_artifactsDir(root), "profile") };
 }
 
-// ── `xtask layout`：artifacts/ 的目录树 ───────────────────────────────────────
-//
-// 条目 = 相对 artifacts/ 的路径（它同时是查询用的 key）+ 层级 + 一句说明。名字就是磁盘上的目录名：
-// build/ 下的子目录直接枚举 src/ 的一级目录（build/ 逐路径镜像 src/，新组件自动出现），不另起
-// `vm` / `compiler-build` 这类别名。路径由各自的单一定义函数算出，改布局时这里自动跟上。
-public sealed class LayoutEntryZ {
-    public string Rel;     // 相对 artifacts/ 的路径（目录带尾 /）；不在 artifacts/ 下时是绝对路径
-    public string Name;    // 显示名：相对父条目的那一段
-    public int Depth;
-    public string Desc;
-    public string Abs;
-    public LayoutEntryZ(string rel, string name, int depth, string desc, string abs) {
-        Rel = rel; Name = name; Depth = depth; Desc = desc; Abs = abs;
-    }
-}
-
-public sealed class LayoutEntriesZ {
-    public List<LayoutEntryZ> Items;
-    public LayoutEntriesZ() { Items = new List<LayoutEntryZ>(); }
-    public void Add(string rel, string name, int depth, string desc, string abs) {
-        Items.Add(new LayoutEntryZ(rel, name, depth, desc, abs));
-    }
-}
-
 // abs 相对 artifacts/ 的路径；dir = true 加尾 /。不在 artifacts/ 下（如 --toolchain 指向外部 SDK）原样返回。
 string _layoutRel(string root, string abs, bool dir) {
     string a = _cleanPath(_artifactsDir(root).Replace("\\", "/"));
     string p = _cleanPath(abs.Replace("\\", "/"));
     string rel = p.StartsWith(a + "/") ? p.Substring(a.Length + 1) : p;
     return dir ? rel + "/" : rel;
-}
-
-// child 相对 parent 的显示名（parent 不是它的前缀时用完整 rel）。
-string _layoutName(string parentRel, string rel) {
-    return (parentRel.Length > 0 && rel.StartsWith(parentRel)) ? rel.Substring(parentRel.Length) : rel;
-}
-
-string _layoutBuildDesc(string d) {
-    if (d == "runtime")   { return "cargo target-dir"; }
-    if (d == "libraries") { return "stdlib 各成员 <lib>/<profile>/"; }
-    if (d == "compiler")  { return "编译器各成员 <member>/<profile>/"; }
-    if (d == "toolchain") { return "工具链各组件（含 workload 的 appbuilder 与 test agent）"; }
-    if (d == "tests")     { return "src/tests golden 的 .zbc"; }
-    if (d == "benches")   { return "性能场景探针的 .zbc"; }
-    return "";
-}
-
-string _layoutGraphDesc(string kind) {
-    if (kind == "dynamic") { return "动态组件图"; }
-    if (kind == "static") { return "静态组件图"; }
-    if (kind == "entry") { return "入口图（独立编译的 z42vm）"; }
-    return "Rust 单测图";
-}
-
-LayoutEntriesZ _layoutEntries(string root) {
-    LayoutEntriesZ e = new LayoutEntriesZ();
-    string build = _layoutRel(root, _buildDir(root), true);
-    e.Add(build, build, 0, "编译产物（含测试的 .zbc / z42b 测试目标），逐路径镜像 src/", _buildDir(root));
-    foreach (var d in _enumDirsSorted(Path.Join(root, "src"))) {
-        string abs = Path.Join(_buildDir(root), d);
-        string rel = _layoutRel(root, abs, true);
-        e.Add(rel, _layoutName(build, rel), 1, _layoutBuildDesc(d), abs);
-        if (d == "runtime") {
-            string vm = _builtVm(root, "release");
-            string vrel = _layoutRel(root, vm, false);
-            e.Add(vrel, _layoutName(rel, vrel), 2, "VM 二进制", vm);
-            // 组件图的 target-dir 归 packages.toml [runtime.output]；列进树里，`xtask flow layout <路径>` 才查得到。
-            foreach (var graph in new string[]{ "dynamic", "static", "entry", "tests" }) {
-                string target = _rtTargetDir(root, graph);
-                string grel = _layoutRel(root, target, true);
-                e.Add(grel, _layoutName(rel, grel), 2, _layoutGraphDesc(graph), target);
-            }
-        }
-    }
-    string im = _layoutRel(root, _intermediateDir(root), true);
-    e.Add(im, im, 0, "中间物：夹具暂存拷贝、harness 工作目录、设备测试 bundle / 宿主副本 …，逐路径镜像 src/", _intermediateDir(root));
-    string flat = _libsDir(root);
-    string frel = _layoutRel(root, flat, true);
-    e.Add(frel, _layoutName(im, frel), 1, "扁平 stdlib 视图 = Z42_LIBS（各成员 dist 硬链汇聚）", flat);
-    string ic = _layoutRel(root, _workMirror(root, "src/compiler"), true);
-    e.Add(ic, _layoutName(im, ic), 1, "编译器 workspace 级自举中间物（selfhost-gen1 / seed-run-libs / stdlib-run）", _workMirror(root, "src/compiler"));
-    string ix = _layoutRel(root, Path.GetDirectoryName(_xtaskWork(root, "x")), true);
-    e.Add(ix, _layoutName(im, ix), 1, "xtask 自检的工作目录", Path.GetDirectoryName(_xtaskWork(root, "x")));
-    string xz = _xtaskZpkg(root);
-    string xdir = Path.GetDirectoryName(xz);
-    string xrel = _layoutRel(root, xdir, true);
-    e.Add(xrel, xrel, 0, "xtask 自身（xtask.zpkg）", xdir);
-    string sdk = _layoutRel(root, _devSdkDir(root), true);
-    e.Add(sdk, sdk, 0, "dev SDK（package dev-sdk）", _devSdkDir(root));
-    string pk = _layoutRel(root, _packagesDir(root), true);
-    e.Add(pk, pk, 0, "组装好的发行包 + 发布归档（--archive）+ SHA256SUMS / release-index.json", _packagesDir(root));
-    string dx = _layoutRel(root, _docIndexDir(root), true);
-    e.Add(dx, dx, 0, "z42 doc 的外部索引（xtask build docs index 写的 rust.idx）", _docIndexDir(root));
-    string tl = _layoutRel(root, _toolsDir(root), true);
-    e.Add(tl, tl, 0, "下载的第三方工具（node / android-sdk / playwright-browsers …）", _toolsDir(root));
-    string rp = _layoutRel(root, _reportsDir(root), true);
-    e.Add(rp, rp, 0, "给人与 CI 看的结果", _reportsDir(root));
-    string rt = _layoutRel(root, _testReportsDir(root), true);
-    e.Add(rt, _layoutName(rp, rt), 1, "平台测试 junit：<platform>/junit.xml", _testReportsDir(root));
-    string rb = _layoutRel(root, _benchDir(root), true);
-    e.Add(rb, _layoutName(rp, rb), 1, "bench 结果 JSON", _benchDir(root));
-    string rf = _layoutRel(root, _profileDir(root), true);
-    e.Add(rf, _layoutName(rp, rf), 1, "profile 报告：<script>/", _profileDir(root));
-    return e;
-}
-
-// `xtask flow layout [path]`：无参 = 打印 artifacts/ 的目录树（首行是 artifacts/ 的绝对路径，其余相对它、按层级缩进）；
-// 带参 = 该条目的绝对路径（给 CI / 脚本：`libs=$(xtask flow layout intermediate/libraries/flat/release)`）。
-// 参数就是树里显示的相对路径，尾 / 可有可无。未知 → exit 2 并列出全部路径。
-class LayoutCommand : Command {
-    [Argument("an entry's path relative to artifacts/, e.g. intermediate/libraries/flat/release or reports/benches", name: "path")]
-    public string Entry = "";
-
-    public LayoutCommand() : base("layout", "print the artifacts/ tree (no path) or one entry's absolute path") {}
-    public override int Run() { return _layoutCmd(this.Entry); }
-}
-
-int _layoutCmd(string keyIn) {
-    string root = _root();
-    string key = keyIn.Replace("\\", "/");
-    LayoutEntriesZ e = _layoutEntries(root);
-    if (key.Length > 0) {
-        string k = key.EndsWith("/") ? key.Substring(0, key.Length - 1) : key;
-        foreach (LayoutEntryZ it in e.Items) {
-            string rel = it.Rel.EndsWith("/") ? it.Rel.Substring(0, it.Rel.Length - 1) : it.Rel;
-            if (rel == k) { Console.WriteLine(it.Abs); return 0; }
-        }
-        ConsoleError.WriteLine("xtask flow layout: unknown path '" + key + "'. paths:");
-        foreach (LayoutEntryZ it in e.Items) { ConsoleError.WriteLine("  " + it.Rel); }
-        return 2;
-    }
-    Console.WriteLine("artifacts: " + _artifactsDir(root));
-    foreach (LayoutEntryZ it in e.Items) {
-        string label = "".PadRight(it.Depth * 2) + it.Name;
-        // 名字占满列宽时 PadRight 不再补空格，说明会贴在名字后面。
-        string padded = label.Length < 28 ? label.PadRight(28) : label + " ";
-        Console.WriteLine(it.Desc.Length > 0 ? padded + it.Desc : label);
-    }
-    return 0;
 }
 
 // ── artifact paths (absolute, repo-root-relative) ────────────────────────────

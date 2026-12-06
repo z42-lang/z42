@@ -15,7 +15,6 @@
 namespace Z42Xtask;
 
 using Std.IO;
-using Std.Cli;
 using Std.Json;
 
 // Compiled artifact + shared paths handed to each dimension handler.
@@ -33,20 +32,6 @@ class ProfileCtx {
         this.root = ""; this.vm = ""; this.libs = ""; this.zbc = "";
         this.entry = ""; this.mode = ""; this.outDir = ""; this.name = "";
     }
-}
-
-// `profile <script>` entry. Resolves + compiles the script, then dispatches the
-// selected dimensions. No dimension flag → all four + report.md.
-class ProfileCommand : Command {
-    [Option("native CPU flamegraph via samply")] public bool Cpu;
-    [Option("heap profile via dhat (builds a throwaway dhat-heap VM)")] public bool Heap;
-    [Option("concurrency counters + per-thread timeline hint")] public bool Threads;
-    [Option("wall-clock (hyperfine) + peak-RSS + counters")] public bool E2e;
-    [Option("measured mode", choices: new string[]{ "interp", "jit" })] public string Mode = "jit";
-    [Argument("<script.z42> to profile", required: true)] public string Script = "";
-
-    public ProfileCommand() : base("profile", "profile a .z42 script (cpu/heap/threads/e2e; no dimension flag = all four → report.md)") {}
-    public override int Run() { return _profile(this); }
 }
 
 int _profile(ProfileCommand c) {

@@ -45,6 +45,11 @@ void _flowScopeChecks(FlowConfig cfg) {
     var changed = JsonValue.OfArray();
     changed.Add(published);
     _gateAssert(_ciSdkFiles(cfg, root, changed), "main publication scope treats the versions reader as an SDK input");
+    // `xtask profile` 是手动剖析工具：改它编得出 xtask 就够，不背 bench 的判定与测量义务。
+    FlowPlan profiler = _flowSelect(cfg, new string[]{ "scripts/src/profile/profile.z42" }, root);
+    _gateAssert(!profiler.Full && !profiler.Publish && _flowOutputs(cfg, profiler).Length == 0
+        && _strIn(_flowLocalCommands(cfg, profiler), "xtask check xtask"),
+        "the profiler is a manual tool without benchmark obligations");
     foreach (var file in new string[]{ "scripts/src/test/e2e/goldens.z42", "scripts/src/test/e2e/goldens_selfcheck.z42" }) {
         FlowPlan p = _flowSelect(cfg, new string[]{ file }, root);
         string[] flags = _flowOutputs(cfg, p);

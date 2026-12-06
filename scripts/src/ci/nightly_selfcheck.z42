@@ -17,21 +17,21 @@ class CiNightlyFake : CiNightlyTransport {
         if (args[0] == "api" && args.Length == 2) {
             if (args[1].EndsWith("/git/ref/tags/nightly")) {
                 this.Calls.Add("verify-tag");
-                return _ciResult(0, "{\"object\":{\"sha\":\"" + (this.Mode == "wrong-tag" ? "other" : "head") + "\"}}");
+                return _scResult(0, "{\"object\":{\"sha\":\"" + (this.Mode == "wrong-tag" ? "other" : "head") + "\"}}");
             }
             _gateAssert(args[1] == "repos/owner/repo/releases/tags/nightly", "release lookup uses the expected repository and tag");
             this.Reads = this.Reads + 1; this.Calls.Add("read");
-            if (this.Reads == 1 && (this.Mode == "create" || this.Mode == "create-fail")) { return _ciResult(1, "gh: Not Found (HTTP 404)"); }
+            if (this.Reads == 1 && (this.Mode == "create" || this.Mode == "create-fail")) { return _scResult(1, "gh: Not Found (HTTP 404)"); }
             if (this.Reads == 1 && _strIn(new string[]{ "403", "500", "network" }, this.Mode)) {
-                return _ciResult(1, this.Mode == "network" ? "connection reset" : "HTTP " + this.Mode);
+                return _scResult(1, this.Mode == "network" ? "connection reset" : "HTTP " + this.Mode);
             }
-            if (this.Mode == "invalid") { return _ciResult(0, "not JSON"); }
-            if (this.Reads > 1 && this.Mode == "read-after-upload") { return _ciResult(1, "HTTP 403"); }
-            return _ciResult(0, this.Receipt());
+            if (this.Mode == "invalid") { return _scResult(0, "not JSON"); }
+            if (this.Reads > 1 && this.Mode == "read-after-upload") { return _scResult(1, "HTTP 403"); }
+            return _scResult(0, this.Receipt());
         }
         if (args[0] == "api") {
             _gateAssert(String.Join("|", args) == "api|-X|PATCH|repos/owner/repo/git/refs/tags/nightly|-f|sha=head|-F|force=true", "tag moves in place to the tested commit");
-            this.Calls.Add("tag"); return _ciResult(this.Mode == "tag" ? 1 : 0, "tag result");
+            this.Calls.Add("tag"); return _scResult(this.Mode == "tag" ? 1 : 0, "tag result");
         }
         _gateAssert(args[0] == "release" && args[2] == "nightly", "mutations address nightly");
         string op = args[1]; this.Calls.Add(op);
@@ -45,7 +45,7 @@ class CiNightlyFake : CiNightlyTransport {
             _gateAssert(args[3] == "--prerelease" && args[4] == "--target" && args[5] == "head" && args[6] == "--title" && args[7] == "title with spaces" && args[8] == "--notes-file", "creation preserves metadata arguments");
             for (int i = 0; i < this.Assets.Length; i = i + 1) { _gateAssert(args[10 + i] == this.Assets[i], "creation preserves every asset argument"); }
         }
-        return _ciResult(this.Mode == op && op != "create" || this.Mode == "create-fail" ? 1 : 0, op + " result");
+        return _scResult(this.Mode == op && op != "create" || this.Mode == "create-fail" ? 1 : 0, op + " result");
     }
     public string Receipt() {
         JsonValue release = JsonValue.OfObject(); JsonValue assets = JsonValue.OfArray();

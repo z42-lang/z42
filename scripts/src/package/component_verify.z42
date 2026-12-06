@@ -2,7 +2,6 @@
 namespace Z42Xtask;
 using Std.IO;
 using Std.Cli;
-using Std.Json;
 
 Process _componentTestProcess(string exe, string native) {
     return new Process(exe).WorkingDirectory(native)
@@ -16,16 +15,6 @@ Process _componentFixtureProcess(string exe, string native, string probe, string
     return _componentTestProcess(exe, native)
         .Env("Z42_TEST_ENGINE_COMPONENT_DIR", native).Env("Z42_TEST_ENGINE_BYTECODE", probe)
         .Env("Z42_TEST_ENGINE_LIBS", libs);
-}
-string _componentArtifactExecutable(string json) {
-    foreach (var line in json.Split("\n")) {
-        if (line.Trim().Length == 0) { continue; }
-        JsonValue artifact = JsonValue.Parse(line);
-        if (artifact.Get("reason").AsString() != "compiler-artifact") { continue; }
-        JsonValue exe = artifact.Get("executable");
-        if (!exe.IsNull() && artifact.Get("target").Get("name").AsString() == "engine_components") { return exe.AsString(); }
-    }
-    throw new CliException("Cargo did not produce the component integration test executable");
 }
 string _componentTestExecutable(string root, string profile) {
     return File.ReadAllText(Path.Join(_componentCargoOut(root, profile), "component-test-executable.txt")).Trim();

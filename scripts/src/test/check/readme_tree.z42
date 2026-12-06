@@ -7,7 +7,7 @@
 // 一行可以列多个名字（`a.z42 / b.z42`），名字里可以有一组花括号（`x{,_b}.z42`、`{p,q}.z42`、
 // `install-z42.{sh,ps1}`），也可以带目录段。名字与说明之间至少一个空格。
 // 目录下的 `README.md` 是文档，不要求入树。
-// 挂在 check docs（改 README）与 check xtask（改 xtask 源码）两条路径上。
+// 挂在 check docs（改 README）与 check xtask（改 xtask 源码）两条路径上；解析器与「未暂存的删除」各有回归。
 namespace Z42Xtask;
 
 using Std.Collections;
@@ -16,23 +16,61 @@ using Std.IO;
 int _checkReadmeTree() {
     try {
         if (_selfcheckReadmeTree() != 0) { return 1; }
-        string root = _root();
-        string[] tree = _rtTreePaths(_rtTreeBlock(File.ReadAllText(Path.Join(root, "scripts/README.md"))));
-        var tracked = new List<string>();
-        // 含未跟踪的新文件：加文件的人还没 git add 也能看到「树里缺一行」。
-        string[] listed = _dedupeNonEmpty(_gitOutput(new string[]{ "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "scripts" }).Split("\0"));
-        foreach (var path in listed) {
-            // 目录 README 是文档，不是源码结构的一环，不要求入树。
-            if (!path.EndsWith("/README.md") && path != "README.md") { tracked.Add(path.Substring("scripts/".Length)); }
-        }
-        string[] missing = _sortedStrings(_rtMissing(tracked.ToArray(), tree));
-        string[] stale = _sortedStrings(_rtMissing(tree, tracked.ToArray()));
-        foreach (var p in missing) { ConsoleError.WriteLine("error: tracked file is missing from the scripts/README.md source tree: scripts/" + p); }
-        foreach (var p in stale) { ConsoleError.WriteLine("error: scripts/README.md source tree lists a file that does not exist: scripts/" + p); }
-        if (missing.Length > 0 || stale.Length > 0) { return 1; }
-        Console.WriteLine("✓ scripts/README.md source tree matches " + tree.Length.ToString() + " tracked files under scripts/");
-        return 0;
+        _selfcheckReadmeTreeDeletion();
+        return _rtCheckTree(_root(), false);
     } catch (Exception e) { ConsoleError.WriteLine("error: scripts/README.md source tree: " + e.Message); return 1; }
+}
+
+// scripts/ 下「在树里该有一行」的文件：git 列出的入库与未跟踪文件里，此刻还在磁盘上的那些
+// （已从工作区删除、尚未暂存的不算——树里不该再有它），目录下的 README.md 除外。
+string[] _rtTrackedFiles(string root) {
+    var tracked = new List<string>();
+    // 含未跟踪的新文件：加文件的人还没 git add 也能看到「树里缺一行」。
+    string[] listed = _dedupeNonEmpty(_gitOutput(new string[]{ "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "scripts" }).Split("\0"));
+    foreach (var path in listed) {
+        // 目录 README 是文档，不是源码结构的一环，不要求入树。
+        if (path.EndsWith("/README.md") || path == "README.md") { continue; }
+        if (!File.Exists(Path.Join(root, path))) { continue; }
+        tracked.Add(path.Substring("scripts/".Length));
+    }
+    return tracked.ToArray();
+}
+
+// 对账一次：0 = 一致，1 = 有漂移（quiet 时不打印，供自检断言退出码）。
+int _rtCheckTree(string root, bool quiet) {
+    string[] tree = _rtTreePaths(_rtTreeBlock(File.ReadAllText(Path.Join(root, "scripts/README.md"))));
+    string[] tracked = _rtTrackedFiles(root);
+    string[] missing = _sortedStrings(_rtMissing(tracked, tree));
+    string[] stale = _sortedStrings(_rtMissing(tree, tracked));
+    if (quiet) { return (missing.Length > 0 || stale.Length > 0) ? 1 : 0; }
+    foreach (var p in missing) { ConsoleError.WriteLine("error: tracked file is missing from the scripts/README.md source tree: scripts/" + p); }
+    foreach (var p in stale) { ConsoleError.WriteLine("error: scripts/README.md source tree lists a file that does not exist: scripts/" + p); }
+    if (missing.Length > 0 || stale.Length > 0) { return 1; }
+    Console.WriteLine("✓ scripts/README.md source tree matches " + tree.Length.ToString() + " tracked files under scripts/");
+    return 0;
+}
+
+// 真实 Git 下的对账：文件从工作区删掉、删除还没暂存时，索引里仍有它——这时它不算「树里缺一行」，
+// 而树里留着它的条目算「条目已失效」。
+void _selfcheckReadmeTreeDeletion() {
+    string root = _root();
+    string tree = _xtaskWork(root, "readme-tree-deletion");
+    _resetDir(tree);
+    _scGit(tree, new string[]{ "init", "-q" });
+    string both = "# scripts\n\n## 源码结构\n\n```\nscripts/\n└── src/\n    ├── a.z42  甲\n    └── b.z42  乙\n```\n";
+    string one = "# scripts\n\n## 源码结构\n\n```\nscripts/\n└── src/\n    └── a.z42  甲\n```\n";
+    _scWrite(tree, "scripts/README.md", both);
+    _scWrite(tree, "scripts/src/a.z42", "// a\n");
+    _scWrite(tree, "scripts/src/b.z42", "// b\n");
+    _scGit(tree, new string[]{ "add", "." });
+    _scGit(tree, new string[]{ "commit", "-qm", "init" });
+    _gateAssert(_rtCheckTree(tree, true) == 0, "a committed tree matches its files");
+    File.Delete(Path.Join(tree, "scripts/src/b.z42"));
+    string[] tracked = _rtTrackedFiles(tree);
+    _gateAssert(tracked.Length == 1 && tracked[0] == "src/a.z42", "an unstaged deletion is not a tracked file");
+    _gateAssert(_rtCheckTree(tree, true) == 1, "a tree entry for a deleted file is stale until the README drops it");
+    _scWrite(tree, "scripts/README.md", one);
+    _gateAssert(_rtCheckTree(tree, true) == 0, "dropping the deleted file from the README is green before the deletion is staged");
 }
 
 // 「## 源码结构」标题后的第一个代码块。标题或围栏不见了直接抛：那是文档结构被动过，不是树漂了。

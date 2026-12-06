@@ -526,6 +526,13 @@ select = ["bench-verdict", "bench-measure"]
 publish = false
 
 [[inputs]]
+# `xtask profile` 是手动剖析工具，不属于 bench 的判定链：编得出 xtask 即可，不背基准测量义务。
+id = "profiler"
+include = ["scripts/src/profile/**"]
+select = ["xtask"]
+publish = false
+
+[[inputs]]
 id = "fixture-executor"
 include = ["scripts/src/common/harness/fixtures.z42"]
 select = ["sdk", "platform"]
@@ -580,7 +587,7 @@ select = ["xtask"]
 
 [[inputs]]
 id = "xtask-control"
-include = ["scripts/src/main.z42", "scripts/src/clean.z42", "scripts/src/hooks.z42", "scripts/src/build/docs/*.z42", "scripts/src/test/catalog.z42", "scripts/xtask.z42.toml", "scripts/src/**/command.z42", "scripts/src/common/git.z42", "scripts/src/common/text.z42", "scripts/src/test/changed*.z42", "scripts/src/test/gate*.z42", "scripts/src/test/check/**", "scripts/src/test/docs/examples_selfcheck.z42"]
+include = ["scripts/src/main.z42", "scripts/src/clean.z42", "scripts/src/hooks.z42", "scripts/src/build/docs/*.z42", "scripts/src/test/catalog.z42", "scripts/xtask.z42.toml", "scripts/src/**/command.z42", "scripts/src/common/git.z42", "scripts/src/common/text.z42", "scripts/src/common/selfcheck.z42", "scripts/src/test/changed*.z42", "scripts/src/test/gate*.z42", "scripts/src/test/check/**", "scripts/src/test/docs/examples_selfcheck.z42"]
 select = ["xtask"]
 publish = false
 
@@ -633,7 +640,7 @@ select = ["archive-checks"]
 
 [[inputs]]
 id = "packaging"
-include = ["scripts/src/package/**", "scripts/packages.toml", "scripts/src/common/cargo_artifacts.z42", "scripts/src/common/cargo_capture.rs", "scripts/src/common/packages_config.z42", "scripts/src/common/publish.z42", "scripts/src/common/process.z42", "scripts/src/common/layout.z42", "scripts/src/setup/**", "scripts/src/test/app/**", "scripts/versions.toml"]
+include = ["scripts/src/package/**", "scripts/packages.toml", "scripts/src/common/cargo_artifacts.z42", "scripts/src/common/cargo_capture.rs", "scripts/src/common/packages_config.z42", "scripts/src/common/publish.z42", "scripts/src/common/process.z42", "scripts/src/common/layout.z42", "scripts/src/common/runtime_index.z42", "scripts/src/common/runtime_graph.z42", "scripts/src/common/runtime_build.z42", "scripts/src/common/runtime_static.z42", "scripts/src/setup/**", "scripts/src/test/app/**", "scripts/versions.toml"]
 select = ["green", "platform", "sdk"]
 
 [[inputs]]

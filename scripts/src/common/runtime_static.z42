@@ -1,4 +1,6 @@
-// Assemble C archives from rlibs belonging to one static core/engine graph.
+// xtask — runtime 静态组件图的构建（package 与设备测试共用）：走 Cargo 配方或旧树的 env 路径，
+// 把 rlib 重组为 C 归档，桌面端再从组件归档里剔除 libz42.a 已提供的 core 闭包成员。
+// 图的落点与 cargo 配方在 runtime_graph.z42；把归档装进包是 package/ 的事。
 namespace Z42Xtask;
 using Std.Collections;
 using Std.IO;
@@ -186,22 +188,4 @@ string _componentRegistryImportLib(string name) {
         }
     }
     return "";
-}
-
-void _componentCopyStaticLibraries(string root, string native, string rid, string profile) {
-    _componentCopyStaticFiles(_componentPlatformOut(root, rid, profile, false), native, rid);
-}
-
-// R1：stem 集归 [runtime.lib]（jit 自动进出）；第三方导入库名单归统一复制器。
-// link.txt 不再随包：flags 由 _rtEmitRuntimeManifest 写进包内 manifest.toml 的
-// [components.<stem>].link_flags。
-void _componentCopyStaticFiles(string cargo, string native, string rid) {
-    List<string> stems = new List<string>();
-    foreach (var stem in _rtStems(_root(), rid)) {
-        if (stem == "z42") { continue; }   // host 归档由各平台打包器自行放置
-        stems.Add(stem);
-        string name = _componentStaticName(stem, rid);
-        _componentCopyRequired(Path.Join(cargo, name), Path.Join(native, name));
-    }
-    _rtCopyThirdPartyLibs(cargo, native, stems.ToArray());
 }

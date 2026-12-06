@@ -86,7 +86,7 @@ public class ProjectHooks : BuildHooks {
         if (ctx.Exists(flat)) { ctx.AddOutput("embed-libs", flat); }
 
         // 动态库跟 z42vm 住在同一张图（workspace 图）的产物目录里。该图的 target-dir 归 packages.toml 的
-        // [runtime.output].workspace，与 xtask 的 `_rtTargetDir`（package/runtime_index.z42）是同一条；hook
+        // [runtime.output].workspace，与 xtask 的 `_rtTargetDir`（common/runtime_index.z42）是同一条；hook
         // 工程调不到 xtask，自己读，没有这张表的树按默认（镜像根）。R0 起目录名随 [profile.release-dynamic]；旧树回退 release/。
         string workspace = ".";
         string table = Path.Join(repo, "scripts/packages.toml");

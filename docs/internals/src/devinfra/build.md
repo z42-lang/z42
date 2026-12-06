@@ -1,6 +1,6 @@
 # 构建编排（`xtask build`）
 
-> 代码：`scripts/src/build/`（`stdlib.z42` / `compiler.z42` / `golden_assets.z42` / `toolchain.z42`）、`scripts/src/test/compiler/bootstrap.z42`、`scripts/src/common/layout.z42`、`scripts/src/common/components.z42`、`scripts/src/common/process.z42`、`scripts/src/common/publish.z42`
+> 代码：`scripts/src/build/`（`stdlib.z42` / `compiler.z42` / `golden_assets.z42` / `runtime.z42` / `toolchain.z42`）、`scripts/src/test/compiler/bootstrap.z42`、`scripts/src/common/layout.z42`、`scripts/src/common/components.z42`、`scripts/src/common/process.z42`、`scripts/src/common/publish.z42`；`build runtime` 的组件图在 `scripts/src/common/runtime_{index,graph,build,static}.z42`
 >
 > 产物落在哪、哪个目录归谁，见[产物目录布局](artifacts-layout.md)；命令面见 `xtask build -h`。
 

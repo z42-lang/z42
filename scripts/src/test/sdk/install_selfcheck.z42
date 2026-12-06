@@ -14,10 +14,6 @@ namespace Z42Xtask;
 
 using Std.IO;
 
-void _stgAssert(string what, bool cond) {
-    if (!cond) { throw new Exception("packages-install: " + what + ": failed"); }
-}
-
 _PkgComponent _instComp(string name, string kind, string project) {
     _PkgComponent comp = new _PkgComponent();
     comp.name = name;
@@ -75,97 +71,97 @@ int _testPackagesInstall() {
         new string[]{ "z42vm", "native", "stdlib", "editor-assets" }, comps);
     _PkgInstallCtx ctx = new _PkgInstallCtx();
     ctx.CargoOut = fakeCargoOut;
-    _stgAssert("install ok", _pkgInstallPackage(cfg, root, "install-test-pkg", pkgDir, ctx) == 0);
+    _gateAssert(_pkgInstallPackage(cfg, root, "install-test-pkg", pkgDir, ctx) == 0, "install ok");
 
     // z42vm: bin/z42vm at the exact dest packages.toml declares, content matches the source (a real copy).
     string vmBin = Path.Join(pkgDir, "bin", vmName);
-    _stgAssert("bin/z42vm exists", File.Exists(vmBin));
-    _stgAssert("bin/z42vm content", File.ReadAllText(vmBin) == "fake-z42vm-binary");
+    _gateAssert(File.Exists(vmBin), "bin/z42vm exists");
+    _gateAssert(File.ReadAllText(vmBin) == "fake-z42vm-binary", "bin/z42vm content");
     // The repl cdylib is NOT put into bin/ (kept out of the
     // shared dir the ext scanner walks). It is colocated into programs/z42i/ by z42.repl's
     // ProvideNative build hook during `z42b publish` — covered by the publish e2e.
-    _stgAssert("bin/libz42_repl absent", !File.Exists(Path.Join(pkgDir, "bin/libz42_repl.dylib")));
+    _gateAssert(!File.Exists(Path.Join(pkgDir, "bin/libz42_repl.dylib")), "bin/libz42_repl absent");
 
-    _stgAssert("producer-owned Rust std", File.ReadAllText(Path.Join(pkgDir, "native/" + stdName)) == "producer std");
+    _gateAssert(File.ReadAllText(Path.Join(pkgDir, "native/" + stdName)) == "producer std", "producer-owned Rust std");
 
     // Runtime installer includes the complete closure, final static archive and canonical headers.
     string staticName = Platform.IsWindows() ? "z42.lib" : "libz42.a";
-    _stgAssert("runtime static archive", File.ReadAllText(Path.Join(pkgDir, "native/" + staticName)) == "fake-static-lib");
+    _gateAssert(File.ReadAllText(Path.Join(pkgDir, "native/" + staticName)) == "fake-static-lib", "runtime static archive");
     foreach (var stem in new string[]{ "z42", "z42_interp", "z42_jit", "z42_profiler", "z42_compression" }) {
-        _stgAssert("runtime component " + stem, File.ReadAllText(Path.Join(pkgDir, "native/" + _componentLibrary(stem))) == "fake-" + stem);
+        _gateAssert(File.ReadAllText(Path.Join(pkgDir, "native/" + _componentLibrary(stem))) == "fake-" + stem, "runtime component " + stem);
         if (Platform.IsWindows()) {
-            _stgAssert("runtime import lib " + stem, File.ReadAllText(Path.Join(pkgDir, "native/" + stem + ".dll.lib")) == "fake-import-lib");
+            _gateAssert(File.ReadAllText(Path.Join(pkgDir, "native/" + stem + ".dll.lib")) == "fake-import-lib", "runtime import lib " + stem);
         }
     }
     foreach (var stem in new string[]{ "z42_interp", "z42_jit", "z42_profiler", "z42_compression" }) {
-        _stgAssert("runtime static " + stem, File.ReadAllText(Path.Join(pkgDir, "native/" + _componentStaticName(stem, _detectHostRid()))) == "static-" + stem);
+        _gateAssert(File.ReadAllText(Path.Join(pkgDir, "native/" + _componentStaticName(stem, _detectHostRid()))) == "static-" + stem, "runtime static " + stem);
         // link.txt 不再随包：flags 进包内 manifest.toml（manifest 的生成在包 builder，不经本自检的裸 install）。
-        _stgAssert("runtime link.txt not shipped " + stem, !File.Exists(Path.Join(pkgDir, "native/" + stem + "-link.txt")));
+        _gateAssert(!File.Exists(Path.Join(pkgDir, "native/" + stem + "-link.txt")), "runtime link.txt not shipped " + stem);
     }
-    _stgAssert("native/include/z42_abi.h exists", File.Exists(Path.Join(pkgDir, "native/include/z42_abi.h")));
-    _stgAssert("native/include/z42.h exists", File.Exists(Path.Join(pkgDir, "native/include/z42.h")));
+    _gateAssert(File.Exists(Path.Join(pkgDir, "native/include/z42_abi.h")), "native/include/z42_abi.h exists");
+    _gateAssert(File.Exists(Path.Join(pkgDir, "native/include/z42.h")), "native/include/z42.h exists");
     string umbrella = File.ReadAllText(Path.Join(pkgDir, "native/include/z42.h"));
     string hostHeader = File.ReadAllText(Path.Join(pkgDir, "native/include/z42_host.h"));
-    _stgAssert("native umbrella includes component linkage", umbrella.Contains("z42_component_register_static"));
-    _stgAssert("native umbrella includes the host API", umbrella.Contains("#include \"z42_host.h\""));
-    _stgAssert("host header owns host configuration", hostHeader.Contains("typedef struct Z42HostConfig"));
-    _stgAssert("host header includes shared ABI types", hostHeader.Contains("#include \"z42_abi.h\""));
-    _stgAssert("no extra component header for consumers", !File.Exists(Path.Join(pkgDir, "native/include/z42_components.h")));
+    _gateAssert(umbrella.Contains("z42_component_register_static"), "native umbrella includes component linkage");
+    _gateAssert(umbrella.Contains("#include \"z42_host.h\""), "native umbrella includes the host API");
+    _gateAssert(hostHeader.Contains("typedef struct Z42HostConfig"), "host header owns host configuration");
+    _gateAssert(hostHeader.Contains("#include \"z42_abi.h\""), "host header includes shared ABI types");
+    _gateAssert(!File.Exists(Path.Join(pkgDir, "native/include/z42_components.h")), "no extra component header for consumers");
     foreach (var header in _runtimePublicHeaders()) {
         string published = File.ReadAllText(Path.Join(pkgDir, "native/include/" + header));
-        _stgAssert("published header has no repository-relative includes " + header, !published.Contains("#include \"../"));
-        _stgAssert("published header matches owner " + header,
-            published == _runtimeHeaderText(Path.Join(root, "src/runtime/include/" + header)));
+        _gateAssert(!published.Contains("#include \"../"), "published header has no repository-relative includes " + header);
+        _gateAssert(published == _runtimeHeaderText(Path.Join(root, "src/runtime/include/" + header)),
+            "published header matches owner " + header);
     }
 
-    _stgAssert("mobile facade excluded", !File.Exists(Path.Join(pkgDir, "native/libunrelated_platform.a")));
-    _stgAssert("REPL excluded", !File.Exists(Path.Join(pkgDir, "native/libz42_repl.dylib")));
+    _gateAssert(!File.Exists(Path.Join(pkgDir, "native/libunrelated_platform.a")), "mobile facade excluded");
+    _gateAssert(!File.Exists(Path.Join(pkgDir, "native/libz42_repl.dylib")), "REPL excluded");
 
     // R1：native-ext 退役 —— SDK 的 native/ 由 z42vm 的 native_closure 装出（同一闭包内容）。
     string sdkDir = _xtaskWork(root, "install-test-sdk");
     _resetDir(sdkDir);
     _PackagesConfig extCfg = _instConfig("install-test-sdk", new string[]{ "z42vm" },
         new _PkgComponent[]{ _instComp("z42vm", "cargo-bin", "") });
-    _stgAssert("SDK z42vm+closure install", _pkgInstallPackage(extCfg, root, "install-test-sdk", sdkDir, ctx) == 0);
+    _gateAssert(_pkgInstallPackage(extCfg, root, "install-test-sdk", sdkDir, ctx) == 0, "SDK z42vm+closure install");
     foreach (var stem in _rtStems(root, _detectHostRid())) {
-        _stgAssert("SDK component " + stem, File.Exists(Path.Join(sdkDir, "native/" + _componentLibrary(stem))));
+        _gateAssert(File.Exists(Path.Join(sdkDir, "native/" + _componentLibrary(stem))), "SDK component " + stem);
     }
-    _stgAssert("SDK static archive excluded", !File.Exists(Path.Join(sdkDir, "native/" + staticName)));
-    _stgAssert("SDK C headers excluded", !Directory.Exists(Path.Join(sdkDir, "native/include")));
-    _stgAssert("SDK import lib excluded", !File.Exists(Path.Join(sdkDir, "native/z42.dll.lib"))
-        && !File.Exists(Path.Join(sdkDir, "native/z42_compression.dll.lib")));
-    _stgAssert("SDK build and publication use their producer VM", _pkgHostVm(fakeCargoOut) == Path.Join(fakeCargoOut, vmName));
+    _gateAssert(!File.Exists(Path.Join(sdkDir, "native/" + staticName)), "SDK static archive excluded");
+    _gateAssert(!Directory.Exists(Path.Join(sdkDir, "native/include")), "SDK C headers excluded");
+    _gateAssert(!File.Exists(Path.Join(sdkDir, "native/z42.dll.lib"))
+        && !File.Exists(Path.Join(sdkDir, "native/z42_compression.dll.lib")), "SDK import lib excluded");
+    _gateAssert(_pkgHostVm(fakeCargoOut) == Path.Join(fakeCargoOut, vmName), "SDK build and publication use their producer VM");
     // Consume only the public runtime artifact: no private entry build directory.
-    _stgAssert("no native executable", !File.Exists(Path.Join(sdkDir, "native/z42vm.exe"))
-        && !File.Exists(Path.Join(sdkDir, "native/z42vm")));
-    _stgAssert("Core only in native", !File.Exists(Path.Join(sdkDir, "bin/" + _componentLibrary("z42"))));
-    _stgAssert("no shared std in bin", Path.Glob(Path.Join(sdkDir, "bin"), _componentStdPattern()).Length == 0);
+    _gateAssert(!File.Exists(Path.Join(sdkDir, "native/z42vm.exe"))
+        && !File.Exists(Path.Join(sdkDir, "native/z42vm")), "no native executable");
+    _gateAssert(!File.Exists(Path.Join(sdkDir, "bin/" + _componentLibrary("z42"))), "Core only in native");
+    _gateAssert(Path.Glob(Path.Join(sdkDir, "bin"), _componentStdPattern()).Length == 0, "no shared std in bin");
     File.Delete(Path.Join(fakeCargoOut, vmName));
     bool missingProducerRejected = false;
     try { _pkgHostVm(fakeCargoOut); } catch (Exception e) { missingProducerRejected = true; }
-    _stgAssert("missing producer entry never falls back to an unrelated host VM", missingProducerRejected);
+    _gateAssert(missingProducerRejected, "missing producer entry never falls back to an unrelated host VM");
     File.WriteAllText(Path.Join(fakeCargoOut, vmName), "");
     missingProducerRejected = false;
     try { _pkgHostVm(fakeCargoOut); } catch (Exception e) { missingProducerRejected = true; }
-    _stgAssert("empty producer entry is rejected", missingProducerRejected);
+    _gateAssert(missingProducerRejected, "empty producer entry is rejected");
     File.Delete(Path.Join(fakeCargoOut, vmName));
     bool missingMainRejected = false;
     try { missingMainRejected = _pkgInstallZ42vm(ctx, sdkDir) != 0; } catch (Exception e) { missingMainRejected = true; }
-    _stgAssert("stale destination cannot hide missing source main", missingMainRejected);
+    _gateAssert(missingMainRejected, "stale destination cannot hide missing source main");
     File.WriteAllText(Path.Join(fakeCargoOut, vmName), "fake-z42vm-binary");
     File.Delete(Path.Join(fakeCargoOut, _componentLibrary("z42_jit")));
     bool rejected = false;
     _PkgInstallCtx jitCtx = new _PkgInstallCtx();
     jitCtx.CargoOut = fakeCargoOut;
     try { rejected = _pkgInstallZ42vm(jitCtx, sdkDir) != 0; } catch (Exception e) { rejected = true; }
-    _stgAssert("missing required JIT library rejects the package", rejected);
+    _gateAssert(rejected, "missing required JIT library rejects the package");
 
     // stdlib: reuses the repo's real built dist — at least one zpkg lands at the declared libs/ dest.
     bool anyZpkg = false;
     foreach (var f in Directory.Enumerate(Path.Join(pkgDir, "libs"))) {
         if (f.EndsWith(".zpkg")) { anyZpkg = true; }
     }
-    _stgAssert("stdlib libs/ has zpkg", anyZpkg);
+    _gateAssert(anyZpkg, "stdlib libs/ has zpkg");
 
     // 🔴 **装 libs 必须按成员清单，而不是「flat 里有什么拷什么」**。
     //
@@ -186,17 +182,17 @@ int _testPackagesInstall() {
     File.WriteAllText(Path.Join(fakeLibs, "totally.random.zpkg"), "INTRUDER");     // 随便什么
     string hermetic = _xtaskWork(root, "install-test-hermetic");
     _resetDir(hermetic);
-    _stgAssert("污染过的 libs 也能装成功", _pkgCopyLibsOf(root, fakeLibs, hermetic) == 0);
+    _gateAssert(_pkgCopyLibsOf(root, fakeLibs, hermetic) == 0, "污染过的 libs 也能装成功");
     foreach (var f in Directory.Enumerate(Path.Join(hermetic, "libs"))) {
-        _stgAssert("入侵者没被带进 libs/ (" + f + ")",
-            f != "z42c.core.zpkg" && f != "z42.workload.ios.zpkg" && f != "totally.random.zpkg");
+        _gateAssert(f != "z42c.core.zpkg" && f != "z42.workload.ios.zpkg" && f != "totally.random.zpkg",
+            "入侵者没被带进 libs/ (" + f + ")");
     }
 
     // 🔴 **编译器域一个都不许出现在 shipped `libs/`**。
     // 清单读 `_compilerMembers`（compiler workspace 的 default_members）：拆出新编译器包时本门自动跟上，
     // 不留「名单在自检里手抄一份」的漂移面。
     foreach (var m in _compilerMembers(root)) {
-        _stgAssert(m + " NOT in shipped libs/", !File.Exists(Path.Join(pkgDir, Path.Join("libs", m + ".zpkg"))));
+        _gateAssert(!File.Exists(Path.Join(pkgDir, Path.Join("libs", m + ".zpkg"))), m + " NOT in shipped libs/");
     }
 
     // 🔴 **workload 包一个都不许出现在 shipped `libs/`**。
@@ -207,34 +203,32 @@ int _testPackagesInstall() {
     // 按**前缀**判而不是列四个名字：下一个 workload 加进来时这门自动管得住它
     // （列名字的门只在有人想起来改它时才成立 —— 那正是「靠约定」）。
     foreach (var f in Directory.Enumerate(Path.Join(pkgDir, "libs"))) {
-        _stgAssert("no workload zpkg in shipped libs/ (" + f + ")", !f.StartsWith("z42.workload."));
+        _gateAssert(!f.StartsWith("z42.workload."), "no workload zpkg in shipped libs/ (" + f + ")");
     }
 
     // editor-assets: 资产从仓库源码树拷到 editors/<target>/；生成器模板不得进包
     // （*.tpl.json 是 xtask 的输入，出现在用户扩展目录里只会造成困惑）。
     string edDir = Path.Join(pkgDir, "editors/vscode");
-    _stgAssert("extension uses the repository license",
-        File.ReadAllText(Path.Join(edDir, "LICENSE")) == File.ReadAllText(Path.Join(root, "LICENSE")));
-    _stgAssert("host tests excluded", !Directory.Exists(Path.Join(edDir, "tests")));
-    _stgAssert("editors/vscode/package.json exists", File.Exists(Path.Join(edDir, "package.json")));
-    _stgAssert("VS Code diagnostic client installed", File.Exists(Path.Join(edDir, "extension.js"))
-        && File.Exists(Path.Join(edDir, "connection.js")));
-    _stgAssert("editors/vscode/language-configuration.json exists",
-        File.Exists(Path.Join(edDir, "language-configuration.json")));
-    _stgAssert("editors/vscode grammar exists",
-        File.Exists(Path.Join(edDir, "syntaxes/z42.tmLanguage.json")));
-    _stgAssert("generator template NOT packaged",
-        !File.Exists(Path.Join(edDir, "syntaxes/z42.tmLanguage.tpl.json")));
+    _gateAssert(File.ReadAllText(Path.Join(edDir, "LICENSE")) == File.ReadAllText(Path.Join(root, "LICENSE")),
+        "extension uses the repository license");
+    _gateAssert(!Directory.Exists(Path.Join(edDir, "tests")), "host tests excluded");
+    _gateAssert(File.Exists(Path.Join(edDir, "package.json")), "editors/vscode/package.json exists");
+    _gateAssert(File.Exists(Path.Join(edDir, "extension.js")) && File.Exists(Path.Join(edDir, "connection.js")),
+        "VS Code diagnostic client installed");
+    _gateAssert(File.Exists(Path.Join(edDir, "language-configuration.json")),
+        "editors/vscode/language-configuration.json exists");
+    _gateAssert(File.Exists(Path.Join(edDir, "syntaxes/z42.tmLanguage.json")), "editors/vscode grammar exists");
+    _gateAssert(!File.Exists(Path.Join(edDir, "syntaxes/z42.tmLanguage.tpl.json")), "generator template NOT packaged");
 
     // 失败要响亮（不留半个包当成功）：① kind 装不了（apphost-stub 归 desktop workload）；② apphost 组件缺 z42b 上下文。
     string badDir = _xtaskWork(root, "install-test-bad");
     _resetDir(badDir);
     _PackagesConfig stubCfg = _instConfig("install-test-stub", new string[]{ "apphost-stub" },
         new _PkgComponent[]{ _instComp("apphost-stub", "cargo-bin", "") });
-    _stgAssert("apphost-stub 不能装进普通包", _pkgInstallPackage(stubCfg, root, "install-test-stub", badDir, ctx) != 0);
+    _gateAssert(_pkgInstallPackage(stubCfg, root, "install-test-stub", badDir, ctx) != 0, "apphost-stub 不能装进普通包");
     _PackagesConfig appCfg = _instConfig("install-test-app", new string[]{ "z42b" },
         new _PkgComponent[]{ _instComp("z42b", "apphost", _z42bToml()) });
-    _stgAssert("apphost 组件缺 z42b 上下文必须报错", _pkgInstallPackage(appCfg, root, "install-test-app", badDir, ctx) != 0);
+    _gateAssert(_pkgInstallPackage(appCfg, root, "install-test-app", badDir, ctx) != 0, "apphost 组件缺 z42b 上下文必须报错");
     // ③ native-ext 一个 ext 动态库都没有（compression 没建出来）⇒ 报错，而不是装出一个空 native/。
     string emptyCargoOut = _xtaskWork(root, "install-test-empty-cargo");
     _resetDir(emptyCargoOut);
@@ -242,7 +236,7 @@ int _testPackagesInstall() {
     emptyCtx.CargoOut = emptyCargoOut;
     rejected = false;
     try { rejected = _pkgInstallPackage(extCfg, root, "install-test-sdk", badDir, emptyCtx) != 0; } catch (Exception e) { rejected = true; }
-    _stgAssert("empty runtime output rejects package installation", rejected);
+    _gateAssert(rejected, "empty runtime output rejects package installation");
 
     Directory.Delete(fakeCargoOut, true);
     Directory.Delete(emptyCargoOut, true);

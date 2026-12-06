@@ -1,0 +1,20 @@
+// xtask — JUnit 报告生成的回归：用例名、套件名与失败消息都落在 XML 属性里，特殊字符必须转义，
+// 否则报告本身不是良构的 XML，CI 的结果收集会整份丢掉。只依赖种子 SDK，随 `check xtask` 执行。
+namespace Z42Xtask;
+
+int _selfcheckJUnitReport() {
+    JUnitCase[] cases = new JUnitCase[]{
+        new JUnitCase("R1", true, ""),
+        new JUnitCase("a < b & \"c\"", false, "expected <ok> & \"got\"") };
+    string xml = _junitXml("suite <\"name\"> & co", cases);
+    _gateAssert(xml.Contains("<testcase name=\"R1\" classname=\"suite &lt;&quot;name&quot;&gt; &amp; co\"/>"),
+        "class names are escaped in attributes");
+    _gateAssert(xml.Contains("<testcase name=\"a &lt; b &amp; &quot;c&quot;\" classname=\"suite &lt;&quot;name&quot;&gt; &amp; co\">"),
+        "case names are escaped in attributes");
+    _gateAssert(xml.Contains("<failure message=\"expected &lt;ok&gt; &amp; &quot;got&quot;\"/>"),
+        "failure messages are escaped in attributes");
+    _gateAssert(xml.Contains("<testsuite name=\"suite &lt;&quot;name&quot;&gt; &amp; co\" tests=\"2\" failures=\"1\">"),
+        "the suite name is escaped and the counters are computed once");
+    _gateAssert(!xml.Contains("<b &") && !xml.Contains("<ok>"), "no raw angle bracket or ampersand survives");
+    return 0;
+}

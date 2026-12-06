@@ -19,20 +19,20 @@ int _testCargoCaptureTransport() {
             string[] flags = joined ? new string[]{ "--message-format=json-render-diagnostics" } : new string[]{ "--message-format", "json-render-diagnostics" };
             ProcessResult r = _captureFixture(exe, child, record, "payload", flags);
             string payload = "{\"reason\":\"compiler-artifact\",\"filenames\":[\"unit/lib.rlib\"]}\n";
-            _captureAssert(r.ExitCode == 0 && r.Stdout == payload && r.Stderr == "diagnostic", "structured stdout and diagnostics: exit=" + r.ExitCode.ToString() + ", stderr=" + r.Stderr);
-            _captureAssert(File.ReadAllText(record) == payload, "artifact records survive outer plugin consumption");
+            _gateAssert(r.ExitCode == 0 && r.Stdout == payload && r.Stderr == "diagnostic", "structured stdout and diagnostics: exit=" + r.ExitCode.ToString() + ", stderr=" + r.Stderr);
+            _gateAssert(File.ReadAllText(record) == payload, "artifact records survive outer plugin consumption");
         }
         File.Delete(record);
         ProcessResult metadata = _captureFixture(exe, child, record, "metadata", new string[]{ "--format-version=1" });
-        _captureAssert(metadata.ExitCode == 0 && metadata.Stdout == "metadata\n" && !File.Exists(record), "metadata preflight does not create records");
+        _gateAssert(metadata.ExitCode == 0 && metadata.Stdout == "metadata\n" && !File.Exists(record), "metadata preflight does not create records");
         File.WriteAllText(record, "existing build records");
         _captureFixture(exe, child, record, "metadata", new string[]{ "--format-version=1" }).EnsureSuccess();
-        _captureAssert(File.ReadAllText(record) == "existing build records", "metadata followup preserves build records");
+        _gateAssert(File.ReadAllText(record) == "existing build records", "metadata followup preserves build records");
         ProcessResult failure = _captureFixture(exe, child, record, "failure", new string[]{ "--message-format=json" });
-        _captureAssert(failure.ExitCode == 7 && failure.Stdout == "build failed\n" && File.ReadAllText(record) == failure.Stdout, "child failure remains a failure");
+        _gateAssert(failure.ExitCode == 7 && failure.Stdout == "build failed\n" && File.ReadAllText(record) == failure.Stdout, "child failure remains a failure");
         ProcessResult large = _captureFixture(exe, child, record, "large", new string[]{ "--message-format=json" });
-        _captureAssert(large.ExitCode == 0 && large.StdoutBytes.Length == 100000 && large.Stdout.Replace("x", "").Length == 0, "output exceeds one transport buffer");
-        _captureAssert(File.ReadAllText(record) == large.Stdout, "large output tee is byte-identical");
+        _gateAssert(large.ExitCode == 0 && large.StdoutBytes.Length == 100000 && large.Stdout.Replace("x", "").Length == 0, "output exceeds one transport buffer");
+        _gateAssert(File.ReadAllText(record) == large.Stdout, "large output tee is byte-identical");
         Console.WriteLine("  ✓ Cargo transport: stdout/stderr, both flag forms, metadata, child exits and large output");
         return 0;
     } finally { Directory.Delete(dir, true); }
@@ -42,5 +42,3 @@ ProcessResult _captureFixture(string exe, string child, string record, string mo
     return new Process(exe).Arg(mode).Args(flags)
         .Env("Z42_CARGO_EXECUTABLE", child).Env("Z42_CARGO_ARTIFACT_LOG", record).Run();
 }
-
-void _captureAssert(bool ok, string what) { if (!ok) { throw new Exception("Cargo transport: " + what); } }

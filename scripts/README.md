@@ -273,9 +273,9 @@ scripts/
     │   ├── repository.z42        仓库根（git）、源码里的常量、zpkg 文件头
     │   ├── toolchain.z42         用哪套工具链：运行中的 z42vm、`--toolchain` 选择器、Rust runtime 的 cargo 调用
     │   ├── logging.z42           verbosity 与流程的开始 / 结束 / 耗时标记
-    │   ├── text.z42              通用的字符串 / 集合小工具
+    │   ├── text.z42              通用的字符串 / 集合小工具 + 字符串数组转 JSON 数组（`_jStrs`）
     │   ├── projects.z42          共享目录 / workspace 成员定位，复用项目模型并拒绝歧义 / 包名冲突
-    │   ├── layout.z42            构建树布局路径（per-member 读 workspace.toml 单源 + flat/runtime/build-root 约定 + 已建产物路径）+ `flow layout` 命令
+    │   ├── layout.z42            构建树布局路径（per-member 读 workspace.toml 单源 + flat/runtime/build-root 约定 + 已建产物路径）
     │   ├── versions.z42          versions.toml 读取器 + RID / cargo target 映射 + 发布归档命名 + 版本号比较
     │   ├── packages_config.z42   packages.toml 读取器（package/component 注册表）
     │   ├── components.z42        workspace 成员、工具链组件与 TOML 产物/发布路径
@@ -286,6 +286,11 @@ scripts/
     │   ├── cargo_artifacts.z42   Cargo JSON 构建日志 → 中间产物 / native 输入的搜索路径
     │   ├── cargo_capture.rs      转发 Cargo 输出的子进程捕获器（外层 Cargo 插件消费前先留存消息）
     │   ├── fs.z42                文件系统原语（_resetDir/_copyAll/_linkAll/_copyFile/_copyIfExists/_cleanGlob/_makeExe；写入前先断链）
+    │   ├── selfcheck.z42         各族 `*_selfcheck.z42` 共用的断言 `_gateAssert`（条件，说明）与夹具助手（写夹具文件、临时仓库跑 git、造假进程结果）
+    │   ├── runtime_index.z42     packages.toml `[runtime]` 域读取器：组件登记、命名模板、pack 形态、各构建图的 target-dir（`_rtTargetDir`）
+    │   ├── runtime_graph.z42     runtime 组件图的定位与 cargo 配方：target-dir、profile 目录名、按 RID 的进程构造（动态 / 静态 / 入口 / 移动端）
+    │   ├── runtime_build.z42     runtime 组件图的构建：动态 / 入口 / 移动端动态 / compression 图与共享 std 暂存（build runtime、package、test 共用）
+    │   ├── runtime_static.z42    静态组件图的构建：Cargo 配方与旧树两条路径、rlib 重组归档、剔除 core 闭包成员、MSVC 导入库暂存
     │   └── harness/              test 与 bench 共用的执行机制（只被 test/、bench/ 调用，不进发布判定）
     │       ├── fixtures.z42          声明式夹具（`expect.toml`）的通用引擎：z42c / z42b 命令行夹具与发行包夹具共用
     │       ├── tooling.z42           共享工具路径与 z42b unit 进程工厂
@@ -355,7 +360,8 @@ scripts/
     │   │   ├── embedded.z42            嵌入式 test-host 调度（desktop/wasm/ios/android）
     │   │   ├── embedded_corpus.z42     语料枚举 SoT（`test app desktop` 与 `test list` 共用）
     │   │   ├── embedded_golden.z42     golden / 单元语料的 zbc/zpkg 发射
-    │   │   └── embedded_selfcheck.z42  bundle 回归（RID 类别采样 / 分片全覆盖 / 编译失败 / 旧 manifest），随 builder 夹具跑
+    │   │   ├── embedded_selfcheck.z42  bundle 回归（RID 类别采样 / 分片全覆盖 / 编译失败 / 旧 manifest），随 builder 夹具跑
+    │   │   └── platform_selfcheck.z42  JUnit 报告的属性转义回归，随 `check xtask` 跑
     │   ├── docs/                 `test docs`
     │   │   ├── links.z42               相对链接死链 + 文档分层 / README 关联文档检查
     │   │   ├── examples.z42            `test docs examples`：学习手册配套示例门
@@ -386,11 +392,10 @@ scripts/
     │   ├── dev.z42               `package dev-sdk` / `package ci`（只组装已编好的产物）
     │   ├── install.z42           组件安装：按 packages.toml 安装产物，将所有者 C 声明聚合为 native 统一头
     │   ├── layout.z42            包结构门（`_pkgLayoutCheck`）
-    │   ├── components.z42        桌面 runtime 组件的构建与安装（SDK 与 runtime 包共用）
-    │   ├── runtime_index.z42     packages.toml `[runtime]` 域读取器：组件登记、命名模板、pack 形态、各构建图的 target-dir（`_rtTargetDir`）
+    │   ├── components.z42        runtime 组件装包：桌面动态闭包、移动端动态组件、静态归档与第三方导入库拷进包内 native/（SDK 与 runtime 包共用）
     │   ├── runtime_copier.z42    统一复制器：pack × rid → 源 → 目标清单（runtime 包、SDK 闭包、自检共用）
     │   ├── manifest.z42          runtime 包的 manifest.toml（嵌入者可机读的链接配方）
-    │   ├── component_{platform,static,link}.z42  按目标的组件图 / 静态归档组装 / 同构建共享库闭包的重定位与签名
+    │   ├── component_link.z42    同构建共享库闭包的重定位与签名
     │   ├── component_verify{,_c,_ios,_wasm}.z42  组件校验：Rust 宿主 / 纯 C 宿主 / iOS 导出 / WASM 重链接（`--verify` 与 bundle 校验）
     │   ├── fixtures/             组件校验用的 WASM 宿主夹具
     │   │   ├── wasm_components.rs    链接发行 .a 的 C-ABI 消费者（no_std，不经 Cargo 依赖）
@@ -407,6 +412,7 @@ scripts/
     │   ├── library_impact.z42    stdlib 成员 → 引用它的测试 / bench 工程的影响面
     │   ├── serialization.z42     计划的 JSON 读写、GitHub Outputs、`flow plan / run` 入口与执行
     │   ├── graph.z42             输入、影响与前提边的 Mermaid 导出
+    │   ├── layout.z42            `flow layout`：artifacts/ 的目录树与按路径查询（条目的路径取自 common/layout.z42 的单一定义）
     │   ├── selfcheck.z42         `check flows` / `flow check`：规划器回归入口
     │   ├── scope_selfcheck.z42   归属范围、库影响与发布准备条件的回归
     │   ├── git_selfcheck.z42     真实 Git 下的计划创建与消费方回归
@@ -444,7 +450,7 @@ scripts/
     │   ├── ci_tools.z42 / book_tools.z42 / wasm_opt.z42  固定版本的文档工具与 Binaryen 安装
     │   ├── ci_installers_selfcheck.z42  原生安装器离线回归（进程替身，无 Shell 探针）
     │   └── vscode.z42            生成 z42.tmLanguage.json + **`check vscode-syntax` 门**
-    └── bench/              性能测量：bench / profile
+    ├── bench/              性能测量：bench
         ├── command.z42           `bench` 族的命令类（不带子命令 = e2e；stdlib / vm / targets）
         ├── bench.z42 / baseline.z42  e2e 场景捕获 / 离线 baseline 对比
         ├── ab.z42 / statistics.z42  同 runner e2e A/B 编排 / 两层共用的判定数学（`--ab-selftest`）
@@ -457,8 +463,10 @@ scripts/
         ├── micro_report.z42      每次捕获的计时、范围与结果报告
         ├── vm.z42 / vm_selfcheck.z42  Rust VM Criterion runner 与真实 Cargo 夹具
         ├── criterion.z42         Criterion 置信区间报告
-        ├── verdict_selfcheck.z42  `bench check`：入库判定夹具与退出码
-        └── profile.z42           profile 单脚本性能（cpu/heap/threads/e2e；samply/dhat/hyperfine + counter JSON）
+        └── verdict_selfcheck.z42  `bench check`：入库判定夹具与退出码
+    └── profile/            `profile`：单脚本性能剖析（cpu / heap / threads / e2e；samply / dhat / hyperfine + counter JSON）
+        ├── command.z42           `profile` 族的命令类
+        └── profile.z42           编译被测脚本并按维度剖析，四个维度的执行与 report.md 汇总
 ```
 
 每个命令的详细 Usage 见 `xtask -h`（每层子命令 `-h` 自动生成）与各源文件顶部注释。
@@ -470,9 +478,10 @@ scripts/
 
 `src/common/` 提供路径、进程、文件系统与共享索引操作，不反调命令实现；其中 `common/harness/` 是 test 与
 bench 共用的执行机制，只被这两族调用。命令入口负责解析参数，具体处理函数按职责放在 `build/`、`test/`、
-`package/`、`setup/`、`bench/`、`flow/`、`ci/`。`test/` 负责组合构建、执行与静态检查（静态检查在 `test/check/`，对外仍是
+`package/`、`setup/`、`bench/`、`profile/`、`flow/`、`ci/`。`test/` 负责组合构建、执行与静态检查（静态检查在 `test/check/`，对外仍是
 `xtask check <name>`；VSCode 检查复用 `setup/` 的生成逻辑）。`test/` 下按被测对象分子目录：产品用例放回所属组件，
-xtask 的计划 / 调度回归作为 `*_selfcheck.z42` 与被测模块放在一起、接入对应自检。新增用例的位置、执行器和确认步骤见
+xtask 的计划 / 调度回归作为 `*_selfcheck.z42` 与被测模块放在一起、接入对应自检；断言统一用 `common/selfcheck.z42` 的
+`_gateAssert`（条件，说明），不在各自检文件里另写一份。新增用例的位置、执行器和确认步骤见
 [测试用例组织规范](../docs/internals/src/devinfra/test-layout.md#1-用例放哪)。
 
 被两个以上族用到的东西，就该上移到 `src/common/`——最底层的文件系统原语在

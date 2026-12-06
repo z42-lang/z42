@@ -149,6 +149,7 @@ string[] _stdoutLines(string s) {
     return s.Replace("\r\n", "\n").Split("\n");
 }
 
+// JUnit 报告里的值都落在属性里（用例名、套件名、失败消息）：先转 `&`，再转尖括号与引号。
 string _xmlEscape(string s) {
     string o = s;
     o = o.Replace("&", "&amp;");
@@ -158,27 +159,36 @@ string _xmlEscape(string s) {
     return o;
 }
 
+int _junitFailures(JUnitCase[] cases) {
+    int failures = 0;
+    foreach (var tc in cases) { if (!tc.passed) { failures = failures + 1; } }
+    return failures;
+}
+
+// JUnit XML：每个用例一条 testcase；`suite` 同时是 testsuite 的 name 与每个 testcase 的 classname。
+string _junitXml(string suite, JUnitCase[] cases) {
+    int failures = _junitFailures(cases);
+    string body = "";
+    foreach (var tc in cases) {
+        string open = "  <testcase name=\"" + _xmlEscape(tc.name) + "\" classname=\"" + _xmlEscape(suite) + "\"";
+        if (tc.passed) {
+            body = body + open + "/>\n";
+        } else {
+            body = body + open + ">\n"
+                 + "    <failure message=\"" + _xmlEscape(tc.failMsg) + "\"/>\n  </testcase>\n";
+        }
+    }
+    return "<testsuites tests=\"" + cases.Length + "\" failures=\"" + failures + "\">\n"
+         + "<testsuite name=\"" + _xmlEscape(suite) + "\" tests=\"" + cases.Length + "\" failures=\"" + failures + "\">\n"
+         + body + "</testsuite>\n</testsuites>\n";
+}
+
 // Build a JUnit report from parsed cases and write it to the uniform report dir
 // (artifacts/reports/tests/<platform>/junit.xml). `suite` doubles as the testsuite
 // name and each testcase's classname.
 void _writeJUnitReport(string root, string platform, string suite, JUnitCase[] cases) {
-    int tests = cases.Length;
-    int failures = 0;
-    string body = "";
-    foreach (var tc in cases) {
-        if (tc.passed) {
-            body = body + "  <testcase name=\"" + tc.name + "\" classname=\"" + suite + "\"/>\n";
-        } else {
-            failures = failures + 1;
-            body = body + "  <testcase name=\"" + tc.name + "\" classname=\"" + suite + "\">\n"
-                 + "    <failure message=\"" + _xmlEscape(tc.failMsg) + "\"/>\n  </testcase>\n";
-        }
-    }
-    string xml = "<testsuites tests=\"" + tests + "\" failures=\"" + failures + "\">\n"
-               + "<testsuite name=\"" + suite + "\" tests=\"" + tests + "\" failures=\"" + failures + "\">\n"
-               + body + "</testsuite>\n</testsuites>\n";
-    File.WriteAllText(Path.Join(_reportDir(root, platform), "junit.xml"), xml);
-    Console.WriteLine("  junit.xml (" + tests + " cases, " + failures + " failed)");
+    File.WriteAllText(Path.Join(_reportDir(root, platform), "junit.xml"), _junitXml(suite, cases));
+    Console.WriteLine("  junit.xml (" + cases.Length + " cases, " + _junitFailures(cases) + " failed)");
 }
 
 int _compileFixture(string vm, string driverZpkg, string stdlibDist, string root, string name, string destDir) {

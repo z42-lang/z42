@@ -120,7 +120,7 @@ void _installerCommand(string root, string work) {
     ProcessResult r = _installerEnv(new Process("bash").Arg(Path.Join(Path.Join(repo, "scripts"), "install-z42.command"))
         .Arg("--dry-run").Arg("--dest").Arg(custom), home, new string[0]).WorkingDirectory(work).Run();
     string o = r.Stdout + r.Stderr;
-    _installerAssert(r.ExitCode == 0, "install-z42.command exits 0\n" + o);
+    _gateAssert(r.ExitCode == 0, "install-z42.command exits 0\n" + o);
     _installerHas(o, "mode: repository", "install-z42.command keeps repository defaults");
     _installerHasPath(o, "install: ", custom, "install-z42.command forwards arguments with spaces");
 }
@@ -134,12 +134,12 @@ void _installerBat(string root, string work) {
     ProcessResult r = _installerEnv(new Process(bat).Arg("-DryRun").Arg("-Dest").Arg(custom), home, new string[0])
         .WorkingDirectory(work).Run();
     string o = r.Stdout + r.Stderr;
-    _installerAssert(r.ExitCode == 0, "install-z42.bat exits 0\n" + o);
+    _gateAssert(r.ExitCode == 0, "install-z42.bat exits 0\n" + o);
     _installerHas(o, "mode: repository", "install-z42.bat keeps repository defaults");
     _installerHasPath(o, "install: ", custom, "install-z42.bat forwards arguments with spaces");
     File.Delete(Path.Join(Path.Join(repo, "scripts"), "versions.toml"));
     r = _installerEnv(new Process(bat).Arg("-DryRun"), home, new string[0]).WorkingDirectory(work).Run();
-    _installerAssert(r.ExitCode != 0, "install-z42.bat propagates a failing exit code\n" + r.Stdout + r.Stderr);
+    _gateAssert(r.ExitCode != 0, "install-z42.bat propagates a failing exit code\n" + r.Stdout + r.Stderr);
 }
 
 // 假 SDK 归档离线装进仓库 .z42：整项替换归档带的顶层条目，保留 runtimes/ 等本地状态，不写用户 profile。
@@ -153,7 +153,7 @@ void _installerOfflineSh(string root, string work) {
     File.WriteAllText(Path.Join(Path.Join(fixture, "bin"), "z42vm"), "vm\n");
     string archive = Path.Join(work, "sdk fixture.tar.gz");
     ProcessResult t = new Process("tar").Arg("-czf").Arg(archive).Arg("-C").Arg(fixture).Arg("z42").Arg("bin").Run();
-    _installerAssert(t.ExitCode == 0, "fixture archive\n" + t.Stderr);
+    _gateAssert(t.ExitCode == 0, "fixture archive\n" + t.Stderr);
 
     string dest = Path.Join(repo, ".z42");
     Directory.Create(Path.Join(dest, "runtimes"));
@@ -164,12 +164,12 @@ void _installerOfflineSh(string root, string work) {
     string o = _installerOk(sh, Path.Join(Path.Join(repo, "scripts"), "install-z42.sh"), work, home, new string[0],
         new string[]{ "--archive", archive }, "offline archive install");
     _installerHas(o, "installed z42 0.0.0-fixture", "offline install runs the installed launcher");
-    _installerAssert(File.Exists(Path.Join(Path.Join(dest, "bin"), "z42vm")), "offline install places bin/z42vm");
-    _installerAssert(!File.Exists(Path.Join(Path.Join(dest, "bin"), "stale")), "offline install replaces bin/ as a whole");
-    _installerAssert(File.ReadAllText(Path.Join(Path.Join(dest, "runtimes"), "keep")) == "workload\n",
+    _gateAssert(File.Exists(Path.Join(Path.Join(dest, "bin"), "z42vm")), "offline install places bin/z42vm");
+    _gateAssert(!File.Exists(Path.Join(Path.Join(dest, "bin"), "stale")), "offline install replaces bin/ as a whole");
+    _gateAssert(File.ReadAllText(Path.Join(Path.Join(dest, "runtimes"), "keep")) == "workload\n",
         "offline install keeps runtimes/");
     _installerHas(File.ReadAllText(Path.Join(dest, "install.toml")), "version = \"1.2.3\"", "install.toml records the pin");
-    _installerAssert(Directory.Enumerate(home).Length == 0, "repository install leaves the user profile alone");
+    _gateAssert(Directory.Enumerate(home).Length == 0, "repository install leaves the user profile alone");
 }
 
 // 临时 checkout（路径带空格）：scripts/ 下放真实安装器入口、xtask.z42.toml 标记与 1.2.3 固定版本，另有 src/compiler/。
@@ -233,7 +233,7 @@ string _installerOk(_InstallerShell shell, string script, string cwd, string hom
                     string what, bool pipe) {
     ProcessResult r = _installerRun(shell, script, cwd, home, env, args, pipe);
     string o = (r.Stdout + r.Stderr).Replace("\r", "");
-    _installerAssert(r.ExitCode == 0, what + " exits 0\n" + o);
+    _gateAssert(r.ExitCode == 0, what + " exits 0\n" + o);
     return o;
 }
 
@@ -241,23 +241,19 @@ void _installerFails(_InstallerShell shell, string script, string cwd, string ho
                      string what) {
     ProcessResult r = _installerRun(shell, script, cwd, home, new string[0], args, false);
     string o = (r.Stdout + r.Stderr).Replace("\r", "");
-    _installerAssert(r.ExitCode != 0, what + " must fail\n" + o);
+    _gateAssert(r.ExitCode != 0, what + " must fail\n" + o);
     _installerHas(o, message, what + " reports the cause");
 }
 
 void _installerHas(string output, string text, string what) {
-    _installerAssert(output.Contains(text), what + ": missing `" + text.Trim() + "`\n" + output);
+    _gateAssert(output.Contains(text), what + ": missing `" + text.Trim() + "`\n" + output);
 }
 
 void _installerLacks(string output, string text, string what) {
-    _installerAssert(!output.Contains(text), what + ": unexpected `" + text + "`\n" + output);
+    _gateAssert(!output.Contains(text), what + ": unexpected `" + text + "`\n" + output);
 }
 
 // `<prefix><path>` 一行；比较前统一分隔符（PowerShell 在 Windows 上写反斜杠）。
 void _installerHasPath(string output, string prefix, string path, string what) {
     _installerHas(output.Replace("\\", "/"), prefix + path.Replace("\\", "/") + "\n", what);
-}
-
-void _installerAssert(bool condition, string what) {
-    if (!condition) { throw new Exception("installer: " + what); }
 }

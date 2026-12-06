@@ -1,0 +1,31 @@
+// xtask — throw-on-mismatch 自检共用的断言与夹具助手。
+//
+// test / bench / ci / flow / setup 各族的 `*_selfcheck.z42` 都靠这里。断言不成立即抛异常，
+// 由挂载点（stage、`xtask check`、`package sdk --verify`）转成非零退出。断言只有
+// `_gateAssert` 一个，参数顺序固定为（条件，说明），模块不再各留一份私有副本；
+// 夹具助手负责在临时树里写文件、跑 git、造假的进程结果。
+namespace Z42Xtask;
+
+using Std.IO;
+
+void _gateAssert(bool condition, string what) {
+    if (!condition) { throw new Exception("selfcheck failed: " + what); }
+}
+
+// 在夹具树 root 下写一个文件，父目录不存在就一并建出来。
+void _scWrite(string root, string relative, string text) {
+    string path = Path.Join(root, relative);
+    Directory.Create(Path.GetDirectoryName(path)); File.WriteAllText(path, text);
+}
+
+// 在夹具仓库里跑 git：身份固定、不签名；失败即抛，返回去掉首尾空白的 stdout。
+string _scGit(string root, string[] args) {
+    return new Process("git").Arg("-C").Arg(root).Arg("-c").Arg("user.name=xtask")
+        .Arg("-c").Arg("user.email=xtask@example.invalid").Arg("-c").Arg("commit.gpgsign=false")
+        .Args(args).Run().EnsureSuccess().Stdout.Trim();
+}
+
+// 造假进程的结果：只有退出码与 stdout，stderr 和原始字节为空。
+ProcessResult _scResult(int code, string output) {
+    return new ProcessResult("gh", code, output, "", new byte[0], new byte[0]);
+}
