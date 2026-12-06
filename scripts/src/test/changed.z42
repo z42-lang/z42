@@ -38,6 +38,12 @@ int _testChangedRun(string base_, bool dryRun) {
 
 // Explicit change runs fail on unreadable Git inputs; incremental GREEN retains every stage.
 string _changedGateSkips(string base_) {
+    FlowPlan plan = _changedGatePlan(base_);
+    return plan == null ? "" : _changedStageSkips(_flowConfigFor(_changedGitRoot()), plan);
+}
+
+// 读得到改动就返回规划结果；Git 读不了时打印原因并返回 null，调用方保留全部 stage。
+FlowPlan _changedGatePlan(string base_) {
     Console.WriteLine("[test --changed] base = " + base_);
     string root;
     string[] changed;
@@ -47,10 +53,40 @@ string _changedGateSkips(string base_) {
         changed = _changedFiles(base_, root);
     } catch (Exception e) {
         Console.WriteLine("[test --changed] 无法读取改动 —— 全跑: " + e.Message);
-        return "";
+        return null;
     }
-    FlowConfig cfg = _flowConfigFor(root);
-    return _changedStageSkips(cfg, _flowSelect(cfg, changed, root));
+    FlowPlan plan = _flowSelect(_flowConfigFor(root), changed, root);
+    plan.Base = base_;
+    return plan;
+}
+
+// `test --changed <base>`：stage 取舍与 stdlib / bench 的包范围取自同一份计划，调用方的 --skip 与推导结果合并。
+int _testChangedGate(string base_, bool noBuild, string skip) {
+    FlowPlan plan = _changedGatePlan(base_);
+    if (plan == null) { return _testAll(noBuild, skip); }
+    FlowConfig cfg = _flowConfigFor(_changedGitRoot());
+    string extra = _changedStageSkips(cfg, plan);
+    if (extra.Length > 0) { skip = skip.Length == 0 ? extra : skip + "," + extra; }
+    return _testScopedGate(cfg, plan, noBuild, skip);
+}
+
+// 计划点名的包只在这里收窄；没点名或解析不了时 stage 跑全集。
+int _testScopedGate(FlowConfig cfg, FlowPlan plan, bool noBuild, string skip) {
+    return _testAll(noBuild, skip, _scopedUnitProjects(cfg, plan, "bench"), _scopedUnitProjects(cfg, plan, "test"));
+}
+
+string[] _scopedUnitProjects(FlowConfig cfg, FlowPlan plan, string kind) {
+    string label = kind == "bench" ? "stdlib [Benchmark]" : "stdlib [Test]";
+    try {
+        if (!_strIn(_flowOutputs(cfg, plan), kind == "bench" ? "bench_stdlib" : "stdlib")) { return null; }
+        string[] projects = _flowUnitProjects(cfg, plan, kind, "");
+        if (projects.Length == 0 || projects.Length == _allUnitProjects(_root(), kind).Length) { return null; }
+        Console.WriteLine("[test scope] " + label + " 收窄到 " + _microOwnerNames(projects));
+        return projects;
+    } catch (Exception e) {
+        Console.WriteLine("[test scope] " + label + " 的包范围解析不了，跑全集: " + e.Message);
+        return null;
+    }
 }
 
 string _changedStageSkips(FlowConfig cfg, FlowPlan plan) {
