@@ -73,6 +73,31 @@ fn internal_descriptors_follow_their_declared_provider() {
         Some(Value::Str("".into())));
 }
 
+#[test]
+fn module_calls_reach_runtime_observers() {
+    use crate::diagnostics::{RuntimeEvent, RuntimeObserver};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Debug)]
+    struct Seen(Mutex<Vec<String>>);
+    impl RuntimeObserver for Seen {
+        fn on_event(&self, event: &RuntimeEvent) {
+            if let RuntimeEvent::NativeCallEntered { module, symbol } = event {
+                self.0.lock().unwrap().push(format!("{module}/{symbol}"));
+            }
+        }
+    }
+
+    let ctx = VmContext::new(); register(&ctx);
+    let seen = Arc::new(Seen(Mutex::new(Vec::new())));
+    crate::diagnostics::add_runtime_observer(&ctx, seen.clone());
+    invoke_module(&ctx, "qualified.first", "__qualified_same", &[], &[]).unwrap();
+    let error = invoke_module(&ctx, "missing.provider", "__qualified_same", &[], &[]).unwrap_err();
+    assert!(matches!(*error, BuiltinError::Exception { .. }));
+    assert_eq!(*seen.0.lock().unwrap(),
+        ["qualified.first/__qualified_same", "missing.provider/__qualified_same"]);
+}
+
 fn script(provider: &str, symbol: &str) -> Module {
     use crate::zpkg::{BasicBlock, CallNativeInsn, ExecMode, Instruction, Terminator};
     let function = Function::new(crate::zpkg::ir::Function {

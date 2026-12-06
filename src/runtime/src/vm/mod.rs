@@ -196,7 +196,9 @@ impl VmContext {
         let core: Arc<VmCore> = Arc::new(VmCore {
             components: std::sync::OnceLock::new(),
             profiling: Default::default(),
-            threads: crate::threads::ThreadState::new(config.safepoint_throttle),
+            threads: crate::threads::ThreadState::new(
+                config.safepoint_throttle, crate::diagnostics::poll_sampling,
+            ),
             vm_thread_stack_size: config.vm_thread_stack_size,
             loader: crate::loader::LoaderState::new(vfs, fusion),
             heap:                 Box::new(Heap::new(config.gc)),
@@ -204,7 +206,7 @@ impl VmContext {
 
             diagnostics: crate::diagnostics::DiagnosticsState::new(config.gc.pause_window, sampler),
             exec: crate::exec::ExecState::new(
-                engines, builtins, config.stack_alloc,
+                engines, builtins, config.stack_alloc, crate::diagnostics::native_call_entered,
             ),
             object_protocol,
             ext_state,
@@ -251,7 +253,10 @@ impl Drop for VmContext {
     /// the pinned allocation.
     fn drop(&mut self) {
         crate::threads::detach_mutator(self);
-        self.core.threads.deregister_context(self, &self.core.diagnostics.counters);
+        let retained = &self.core.diagnostics.counters;
+        self.core.threads.deregister_context(self, |leaving| {
+            retained.absorb(&leaving.diagnostics.counters);
+        });
     }
 }
 

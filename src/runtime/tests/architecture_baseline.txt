@@ -41,9 +41,8 @@ cell diagnostics gc 4
 cell diagnostics object 1
 cell diagnostics pal 1
 cell diagnostics threads 1
-cell diagnostics vm 6
+cell diagnostics vm 5
 cell diagnostics z42-zpkg 1
-cell exec diagnostics 1
 cell exec gc 3
 cell exec metadata 23
 cell exec object 46
@@ -83,11 +82,9 @@ cell metadata z42-zpkg 16
 cell object gc 15
 cell object metadata 1
 cell object z42-zpkg 8
-cell threads diagnostics 3
-cell threads exec 2
 cell threads gc 4
-cell threads object 2
-cell threads vm 5
+cell threads object 1
+cell threads vm 4
 cell vm components 5
 cell vm config 5
 cell vm corelib 3
@@ -150,7 +147,6 @@ deep metadata z42-zpkg 9
 deep object gc 2
 deep object metadata 1
 deep object z42-zpkg 14
-deep threads diagnostics 1
 deep threads gc 1
 deep vm components 1
 deep vm corelib 2
@@ -195,6 +191,6 @@ pub loader 114
 pub metadata 190
 pub object 538
 pub pal 199
-pub threads 16
+pub threads 10
 pub vm 58
 dir src 50

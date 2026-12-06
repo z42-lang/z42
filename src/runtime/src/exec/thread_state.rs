@@ -497,6 +497,19 @@ impl ThreadExecState {
         // SAFETY: the caller's contract.
         unsafe { self.call_stack.scan_parked(f) }
     }
+
+    /// Visit every register of this context's frames as a GC root. Same contract as
+    /// [`Self::scan_frames_parked`].
+    ///
+    /// # Safety
+    /// The caller owns the frames, or the owner stays parked throughout the
+    /// scan. The visitor must keep the frame borrow scoped to the call.
+    pub(crate) unsafe fn scan_frame_roots(
+        &self, collector_active: bool, visit: &mut dyn FnMut(&Value),
+    ) {
+        // SAFETY: the caller's contract.
+        unsafe { self.scan_frames_parked(collector_active, |frames| super::stack::visit_roots(frames, visit)) }
+    }
 }
 
 /// An arena length as a frame's `u32` truncation base. Arena slot indices are

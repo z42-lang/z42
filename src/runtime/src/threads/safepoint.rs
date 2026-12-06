@@ -131,8 +131,8 @@ pub(crate) fn check_safepoint_slow(ctx: &VmContext) {
         ctx.heap().collect_cycles_with_vm(ctx);
     }
 
-    // Poll on the throttled slow path after releasing the collection phase lock.
-    crate::diagnostics::poll_sampling(ctx);
+    // Observation polls on the throttled slow path, after the collection phase lock is released.
+    (ctx.core.threads.slow_path_poll)(ctx);
 }
 
 /// Slow path — the mutator parks on the Condvar until the collector

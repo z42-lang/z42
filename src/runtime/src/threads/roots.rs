@@ -41,14 +41,15 @@ fn scan_roots(c: &VmCore, visit: &mut (impl FnMut(&Value, RootKind) + ?Sized)) {
         // SAFETY (frame stack): the scanner runs only inside a GC
         // pause (`request_gc_pause` → `Marking`), where every
         // other registered context is parked and this one is the
-        // collector's own — `scan_frames_parked`'s contract.
+        // collector's own — `scan_frame_roots`'s contract.
         // SAFETY (frame.regs): raw ptr valid for the
         // lifetime of the owning Rust frame (FrameGuard RAII for
         // interp; `enter_compiled` for JIT), which outlives the park.
         unsafe {
-            ctx.exec().scan_frames_parked(ctx.core().threads().collector_active.load(std::sync::atomic::Ordering::Acquire), |frames| {
-                crate::exec::stack::visit_roots(frames, &mut visit_stack);
-            });
+            ctx.exec().scan_frame_roots(
+                ctx.core().threads().collector_active.load(std::sync::atomic::Ordering::Acquire),
+                &mut visit_stack,
+            );
         }
         ctx.exec().scan_stack_alloc_roots(&mut visit_stack);
         ctx.exec().scan_struct_roots(&mut visit_stack);

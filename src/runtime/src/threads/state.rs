@@ -21,10 +21,13 @@ pub struct ThreadState {
     pub(super) collector_active: AtomicBool,
     /// Heap pressure publishes a sticky request; only a successful collector clears it.
     pub(super) needs_auto_collect: Arc<AtomicBool>,
+    /// Observation work run on the mutator's own thread at the end of the safepoint slow
+    /// path, with no lock of this module held.
+    pub(super) slow_path_poll: fn(&VmContext),
 }
 
 impl ThreadState {
-    pub(crate) fn new(safepoint_throttle: u32) -> Self {
+    pub(crate) fn new(safepoint_throttle: u32, slow_path_poll: fn(&VmContext)) -> Self {
         assert!(safepoint_throttle > 0, "safepoint throttle must be positive");
         Self {
             safepoint_throttle,
@@ -35,6 +38,7 @@ impl ThreadState {
             parked_count: AtomicUsize::new(0),
             collector_active: AtomicBool::new(false),
             needs_auto_collect: Arc::new(AtomicBool::new(false)),
+            slow_path_poll,
         }
     }
 
@@ -120,14 +124,16 @@ impl ThreadState {
         self.vm_contexts.lock().push(VmContextPtr(std::ptr::from_ref(context.get_ref())));
     }
 
+    /// `retain` runs under the registry lock, so a concurrent walk sees the departing
+    /// context's state exactly once: either in the registry or already retained.
     pub(crate) fn deregister_context(
         &self,
         context: &VmContext,
-        retained: &crate::diagnostics::RuntimeCounters,
+        retain: impl FnOnce(&VmContext),
     ) {
         {
             let mut registry = self.vm_contexts.lock();
-            retained.absorb(&context.diagnostics.counters);
+            retain(context);
             registry.retain(|p| !std::ptr::eq(p.0, context));
         }
         // Avoid missed wakeups when removal lowers the required parked count.
@@ -156,16 +162,6 @@ impl ThreadState {
             visit(index, context);
         }
         Some(registry.len())
-    }
-
-    /// Keep every shard alive during the callback. References cannot escape.
-    pub(crate) fn with_counter_shards<R>(
-        &self,
-        inspect: impl for<'a> FnOnce(&mut dyn Iterator<Item = &'a crate::diagnostics::RuntimeCounters>) -> R,
-    ) -> R {
-        let registry = self.vm_contexts.lock();
-        let mut shards = registered_contexts(&registry).map(|ctx| &ctx.diagnostics.counters);
-        inspect(&mut shards)
     }
 }
 

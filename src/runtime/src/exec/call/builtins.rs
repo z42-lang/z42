@@ -8,9 +8,18 @@ pub struct NativeProviderServices {
     pub invoke: fn(&VmContext, Option<&str>, &str, &[Value]) -> Option<abi::CallResult>,
 }
 
+/// Reports a native module call to whoever observes the VM; bound by the composition root.
+pub(crate) type NativeCallObserver = fn(&VmContext, module: &str, symbol: &str);
+
 fn native_export(ctx: &VmContext, name: &str, args: &[Value]) -> Option<abi::CallResult> {
     let services = ctx.ext::<NativeProviderServices>()?;
     (services.invoke)(ctx, None, name, args)
+}
+
+/// Report a native module call to this VM's observers.
+#[inline]
+fn native_call_entered(ctx: &VmContext, module: &str, symbol: &str) {
+    (ctx.core.exec.native_call_entered)(ctx, module, symbol)
 }
 
 /// Invoke only the named provider. A miss never falls back to a bare builtin.
@@ -18,9 +27,7 @@ pub fn invoke_module(
     ctx: &VmContext, provider: &str, name: &str, regs: &[Value], args: &[u32],
 ) -> abi::CallResult {
     ctx.counters().native_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    crate::diagnostics::emit_runtime_event(ctx, || crate::diagnostics::RuntimeEvent::NativeCallEntered {
-        module: provider.to_owned(), symbol: name.to_owned(),
-    });
+    native_call_entered(ctx, provider, name);
     let values: Result<Vec<_>, _> = args.iter().map(|&index| {
         regs.get(index as usize).copied().ok_or_else(|| Box::new(
             abi::BuiltinError::Internal(format!("undefined native argument register %{index}"))))
