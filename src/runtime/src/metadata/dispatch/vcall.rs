@@ -3,7 +3,7 @@ use anyhow::{bail, Result};
 use crate::object::Value;
 use crate::metadata::{Function, Module};
 use crate::metadata::dispatch::ic::{vcall_ic_lookup, VCallIC};
-use crate::metadata::ids::tokens::{IMPORT_BASE, PRIM_TYPE_BASE, UNRESOLVED};
+use crate::object::tokens::{IMPORT_BASE, PRIM_TYPE_BASE, UNRESOLVED};
 use crate::metadata::dispatch::receiver::value_synthetic_type_id;
 
 /// PIC receiver key. Boxes and ordinary objects use distinct ranges because their

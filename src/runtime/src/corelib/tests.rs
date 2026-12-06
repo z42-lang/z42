@@ -17,7 +17,7 @@ fn ctx() -> std::pin::Pin<Box<VmContext>> { VmContext::new() }
 /// add-attribute-reflection C3 made this path z42.core-dependent.)
 fn ctx_with_std_type() -> std::pin::Pin<Box<VmContext>> {
     use crate::{
-        zpkg::index::name::NameIndex, object::FieldSlot, metadata::ids::tokens::TypeId,
+        zpkg::index::name::NameIndex, object::FieldSlot, object::tokens::TypeId,
     };
     let c = VmContext::new();
     c.loader().install_lazy_loader(None, 0);
@@ -59,7 +59,7 @@ fn obj(ctx: &VmContext, class_name: &str) -> Value {
         vtable: Vec::new(),
         vtable_index: crate::zpkg::NameIndex::new(),
         cold: None,
-        id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
     });
     ctx.heap().alloc_object(type_desc, Vec::new(), NativeData::None)
 }
@@ -274,11 +274,11 @@ fn obj_hash_code_non_object_errors() {
 use crate::object::ArrRef;
 
 /// P1-2 PR 8: callables hold their target's `FnId`.
-fn fn_ref(id: u32) -> Value { Value::FuncRef(crate::metadata::ids::tokens::FnId(id)) }
+fn fn_ref(id: u32) -> Value { Value::FuncRef(crate::object::tokens::FnId(id)) }
 
 fn closure_of(env: ArrRef, id: u32) -> Value {
     Value::Closure(crate::object::header::VarGcRef::leak_for_test(
-        crate::object::ClosureData { env, fn_id: crate::metadata::ids::tokens::FnId(id) },
+        crate::object::ClosureData { env, fn_id: crate::object::tokens::FnId(id) },
         crate::object::header::BlockType::Closure,
     ))
 }
@@ -507,7 +507,7 @@ fn make_closure_constructs_value_closure() {
     match cl {
         Value::Closure(cd) => {
             let data = crate::object::closure_data_of(&cd);
-            assert_eq!(data.fn_id, crate::metadata::ids::tokens::FnId(1), "the name binds to its FnId");
+            assert_eq!(data.fn_id, crate::object::tokens::FnId(1), "the name binds to its FnId");
             // env[0] 应是同一 receiver
             let env_ref = data.env.borrow();
             assert_eq!(env_ref.len(), 1);

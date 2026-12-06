@@ -99,8 +99,8 @@ fn protocol_type(name: &str) -> Arc<TypeDesc> {
         class_flags: 0, visibility: 0, name: name.into(), base_name: None,
         fields: vec![], field_index: Default::default(), vtable: vec![],
         vtable_index: Default::default(), cold: None,
-        id: crate::metadata::ids::tokens::TypeId(
-            crate::metadata::ids::tokens::alloc_type_id_block(1)),
+        id: crate::object::tokens::TypeId(
+            crate::object::tokens::alloc_type_id_block(1)),
     })
 }
 

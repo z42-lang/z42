@@ -229,7 +229,7 @@ pub unsafe extern "C" fn jit_convert(
 /// read on the first execution only.
 pub(super) unsafe fn dynamic_target<'s>(
     frame: *mut JitFrame, ctx: *const VmContext, class_name: &'s str,
-    key: &crate::metadata::ids::tokens::TypeKeyCell,
+    key: &crate::object::tokens::TypeKeyCell,
 ) -> Option<Cow<'s, str>> {
     if !key.is_dynamic(|| crate::zpkg::index::type_param_markers::has_markers(class_name)) {
         return None;
@@ -253,7 +253,7 @@ pub(super) unsafe fn bind_forwarded_mta(frame: *mut JitFrame, ctx: *const VmCont
 pub unsafe extern "C" fn jit_is_instance(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, obj: u32, cls_ptr: *const u8, cls_len: usize,
-    key: *const crate::metadata::ids::tokens::TypeKeyCell,
+    key: *const crate::object::tokens::TypeKeyCell,
 ) {
     let class_name = super::baked_str(cls_ptr, cls_len);
     // The instruction's own key cell, baked at translate time (lives as long as the code).
@@ -270,7 +270,7 @@ pub unsafe extern "C" fn jit_is_instance(
 pub unsafe extern "C" fn jit_as_cast(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, obj: u32, cls_ptr: *const u8, cls_len: usize,
-    key: *const crate::metadata::ids::tokens::TypeKeyCell,
+    key: *const crate::object::tokens::TypeKeyCell,
 ) {
     let class_name = super::baked_str(cls_ptr, cls_len);
     // The instruction's own key cell, baked at translate time (lives as long as the code).
@@ -311,7 +311,7 @@ pub unsafe extern "C" fn jit_static_get(
 ) -> i32 {
     note_static_helper_call();
     let field = super::baked_str(field_ptr, field_len);
-    let id = (field_id != crate::metadata::ids::tokens::UNRESOLVED).then_some(field_id);
+    let id = (field_id != crate::object::tokens::UNRESOLVED).then_some(field_id);
     match crate::exec::ops::object::statics::static_get(vm_ctx_ref(ctx), super::jit_module(ctx), field, id) {
         Ok(v) => { (*frame).regs[dst as usize] = v; 0 }
         Err(e) => super::raise(ctx, e) as i32,
@@ -327,7 +327,7 @@ pub unsafe extern "C" fn jit_static_set(
 ) -> i32 {
     note_static_helper_call();
     let field = super::baked_str(field_ptr, field_len);
-    let id = (field_id != crate::metadata::ids::tokens::UNRESOLVED).then_some(field_id);
+    let id = (field_id != crate::object::tokens::UNRESOLVED).then_some(field_id);
     let v = (*frame).regs[val as usize];
     match crate::exec::ops::object::statics::static_set(vm_ctx_ref(ctx), super::jit_module(ctx), field, id, v) {
         Ok(()) => 0,

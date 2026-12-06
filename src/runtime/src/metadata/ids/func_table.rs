@@ -45,7 +45,7 @@ use rustc_hash::FxHashMap;
 
 use crate::metadata::{Function, Module};
 use crate::metadata::ids::seg_vec::SegVec;
-use crate::metadata::ids::tokens::FnId;
+use crate::object::tokens::FnId;
 
 /// One registered function.
 struct FnSlot {

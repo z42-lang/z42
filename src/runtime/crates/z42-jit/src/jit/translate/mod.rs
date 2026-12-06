@@ -17,7 +17,7 @@ use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData};
 use cranelift_codegen::ir::types;
 use cranelift_codegen::ir::condcodes::IntCC;
 use crate::zpkg::IrType;
-use crate::metadata::ids::tokens::TypeKeyCell;
+use crate::object::tokens::TypeKeyCell;
 use cranelift_codegen::Context;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{FuncId, Module as CraneliftModule};

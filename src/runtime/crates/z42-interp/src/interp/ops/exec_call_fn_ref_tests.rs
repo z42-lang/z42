@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::zpkg::ir::{BasicBlock, Instruction, LoadFnInsn, MkClosInsn, Terminator};
-use crate::metadata::ids::tokens::{FnId, UNRESOLVED};
+use crate::object::tokens::{FnId, UNRESOLVED};
 use crate::zpkg::ir::ExecMode;
 use std::sync::atomic::{AtomicU32, Ordering};
 

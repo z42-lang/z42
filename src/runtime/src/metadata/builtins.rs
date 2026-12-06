@@ -1,6 +1,6 @@
 //! Pure name/id and folding facts. Callable ABI entries belong to execution.
 use std::{collections::HashMap, sync::OnceLock};
-use super::ids::tokens::BuiltinId;
+use crate::object::tokens::BuiltinId;
 
 #[derive(Clone, Copy)]
 pub struct BuiltinInfo {

@@ -12,7 +12,7 @@ use crate::jit::runtime::invoke::{call_entry, NativeOutcome};
 use crate::jit::test_support::install;
 use crate::metadata::{Function, Module};
 use crate::zpkg::ir::{BasicBlock, FieldGetInsn, FieldSetInsn, Instruction, Terminator};
-use crate::metadata::ids::tokens::TypeId;
+use crate::object::tokens::TypeId;
 use crate::object::{
     FieldAccess, NativeData, ObjectLayout, TypeDesc, TypeDescCold, STRUCT_LEAF_GCREF,
     STRUCT_LEAF_PRIM, TAG_I32, TAG_I64, TAG_OBJECT,

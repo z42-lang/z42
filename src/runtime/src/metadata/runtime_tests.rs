@@ -4,7 +4,7 @@ use crate::zpkg::image::PackageImage;
 use crate::zpkg::ir::{
     self, BasicBlock, ClassDesc, ExceptionEntry, FunctionCold, Instruction, Terminator,
 };
-use crate::metadata::ids::tokens::FnId;
+use crate::object::tokens::FnId;
 use crate::vm::VmContext;
 use std::sync::Arc;
 

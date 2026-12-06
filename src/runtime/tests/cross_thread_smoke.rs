@@ -115,7 +115,7 @@ fn spawn_via_builtin_then_join_runs_action_on_worker_thread() {
     unsafe { z42::components::bridge::register_baseline_engine(&ctx, &z42_interp::engine::ENGINE).unwrap() };
 
     // P1-2 PR 8: a `FuncRef` holds its target's `FnId` — the entry module's index 0.
-    let action = Value::FuncRef(z42::metadata::ids::tokens::FnId(0));
+    let action = Value::FuncRef(z42::object::tokens::FnId(0));
     // Drive the builtin through the table, as the stdlib's `[Native]` wrapper does.
     let spawn_result = z42::exec::builtins::exec_builtin_value(&ctx, "__thread_spawn", &[action])
         .expect("__thread_spawn should succeed for a valid FuncRef");
@@ -388,6 +388,6 @@ fn dummy_type_desc(name: &str) -> Arc<z42::object::TypeDesc> {
         vtable: Vec::new(),
         vtable_index: z42_zpkg::NameIndex::new(),
         cold: None,
-        id: z42::metadata::ids::tokens::TypeId::UNRESOLVED,
+        id: z42::object::tokens::TypeId::UNRESOLVED,
     })
 }

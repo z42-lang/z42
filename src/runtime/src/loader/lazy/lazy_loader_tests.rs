@@ -649,7 +649,7 @@ fn type_desc_with_cctor(name: &str, cctor: Option<&str>) -> Arc<TypeDesc> {
         vtable: Vec::new(),
         vtable_index: crate::zpkg::NameIndex::new(),
         cold,
-        id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
     })
 }
 
@@ -698,7 +698,7 @@ fn td_shape(name: &str, class_flags: u8, field_count: usize) -> TypeDesc {
         vtable: Vec::new(),
         vtable_index: crate::zpkg::index::name::NameIndex::new(),
         cold: None,
-        id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
     }
 }
 
@@ -782,7 +782,7 @@ fn ll_zpkg_with_functions(
 #[test]
 fn package_registration_appends_fn_ids_first_wins() {
     use crate::metadata::ids::func_table::FuncTable;
-    use crate::metadata::ids::tokens::FnId;
+    use crate::object::tokens::FnId;
     let table = Arc::new(FuncTable::new(None));
     let mut loader = LazyLoader::new(Vec::new(), 0, Vec::new(), Vec::new());
     loader.set_func_table(Arc::clone(&table));
@@ -807,7 +807,7 @@ fn package_registration_appends_fn_ids_first_wins() {
 
 #[test]
 fn vm_core_registers_entry_functions_and_the_loader_appends() {
-    use crate::metadata::ids::tokens::FnId;
+    use crate::object::tokens::FnId;
     let mut module = ll_empty_module("Entry");
     for (i, n) in ["Entry.Main$0", "Entry.Helper$0"].iter().enumerate() {
         module.functions.push(ll_stub_function(n));

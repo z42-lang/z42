@@ -57,7 +57,7 @@ fn holder() -> Value {
         fields: Vec::new(), field_index, vtable: Vec::new(),
         vtable_index: crate::zpkg::NameIndex::new(),
         cold: Some(Box::new(TypeDescCold { composed_object_layout: Some(layout), ..Default::default() })),
-        id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
     });
     Value::Object(crate::object::ObjRef::leak(crate::object::OwnedObject::new(td, 16)))
 }
