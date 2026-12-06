@@ -249,6 +249,17 @@ select = ["layout", "docs"]
 docs = true
 publish = false
 
+# Rust 测试把这几份文档当输入读：config_tests、format_fixture_versions、manifest_schema_validation。
+[[inputs]]
+id = "runtime-verified-docs"
+include = [
+    "docs/reference/src/toolchain/runtime-settings.md",
+    "docs/internals/src/devinfra/format-bump.md",
+    "docs/internals/src/formats/manifest-schema.json",
+]
+select = ["runtime", "docs"]
+publish = false
+
 [[inputs]]
 id = "documentation"
 include = ["docs/**", "**/*.md", "LICENSE*", "README*"]
