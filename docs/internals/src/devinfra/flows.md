@@ -35,7 +35,8 @@ tracked diff 与未跟踪文件的内容。配置在解析时将 CRLF 规范为 
 改动整程序 benchmark 时，本地流程用一条 `bench --quick` 命令点名所有当前存在的改动场景。仅删除场景时抽样剩余语料。
 配置按每次操作读取；workspace 归属缓存仅存活于本次规划中。Git 读取由 `common/git.z42` 共用，成员归属在 `flow/owners.z42`，stage 键从 GREEN 执行注册表取得。
 两者互补：本地命令只含带 `command` 的节点，仅以 `stages` 登记的聚合节点（`@z42` 消费者）由 `test --changed` 执行；
-`outside` 义务只出现在本地命令里。
+`outside` 义务只出现在本地命令里。`test --changed` / `test --plan` 另把 gate 的 `stdlib`、`bench` 两个 stage 收窄到
+计划点名的包（改动包及其反向依赖，与 CI 的 `test stdlib --plan` 同一份归属）；没点名、全量回退或解析不了时跑全集。
 
 ## 配置与两种边
 
@@ -111,9 +112,13 @@ xtask flow plan --event-file "$GITHUB_EVENT_PATH" \
 | toolchain 私有执行器 | 宿主 toolchain / manifest target 验证 |
 | 发布归档与索引实现、归档自检 | 四平台种子 SDK 执行 `check release-archives`，覆盖所有 RID / workload 归档与真实解包；生产归档仍保留发布义务，选中 SDK 时由 SDK 验证覆盖 |
 | 私有标准库测试 | 准备工具链，仅执行所属包；不测性能 |
+| 标准库 `tests/<name>/` 目录 | golden 重放、JIT 一致性，加所属包的单测——该目录可能是 golden，也可能是带 `[Test]` 的目录型 unit，路径分不出来，取并集 |
+| 运行时同级单测、组件 crate 的集成测试 | 仅完整 Rust harness；`*_tests.rs` 只在 `cfg(test)` 下编译 |
 | 私有 benchmark | 仅所属性能类别；不自动选择正确性 job |
 | 标准库实现文件 | 按依赖选标准库单元与 micro；保留宿主、编译器和整程序性能验证 |
+| 入库字节基线夹具（`{zbc,zpkg}-format/`） | 编译器、标准库单测，加读取它们的 Rust strict-pin 测试 |
 | Android / iOS / wasm 执行器 | 仅对应平台编译与 smoke；共享设备实现仍保留全部平台契约 |
+| `examples/**/README.md` | 文档链接检查；不当成章节重放 |
 | VM / 编译器 / 标准库生产源 | 正确性消费者与对应性能类别；VM 生产源保留完整运行时和平台契约 |
 | 无法识别的输入 | 完整策略，不以“脚本文件”作为自动免测依据 |
 
