@@ -9,38 +9,38 @@ void _flowPrGitChecks(FlowConfig cfg) {
     string eventSha = Environment.GetEnvironmentVariable("GITHUB_SHA", "");
     string release = Environment.GetEnvironmentVariable("XTASK_RELEASE_REQUIRED", "");
     try {
-        _ciGit(dir, new string[]{ "init", "-q" });
-        _ciWrite(dir, ".gitignore", "artifacts/\n");
-        _ciWrite(dir, "scripts/flows.toml", File.ReadAllText(Path.Join(_root(), "scripts/flows.toml")));
-        _ciWrite(dir, "README.md", "base\n");
-        _ciGit(dir, new string[]{ "add", "." }); _ciGit(dir, new string[]{ "commit", "-qm", "base" });
+        _scGit(dir, new string[]{ "init", "-q" });
+        _scWrite(dir, ".gitignore", "artifacts/\n");
+        _scWrite(dir, "scripts/flows.toml", File.ReadAllText(Path.Join(_root(), "scripts/flows.toml")));
+        _scWrite(dir, "README.md", "base\n");
+        _scGit(dir, new string[]{ "add", "." }); _scGit(dir, new string[]{ "commit", "-qm", "base" });
         string oldBase = _flowCommit(dir, "HEAD");
-        _ciWrite(dir, "src/runtime/src/upstream.rs", "main production change\n");
-        _ciGit(dir, new string[]{ "add", "." }); _ciGit(dir, new string[]{ "commit", "-qm", "new main" });
+        _scWrite(dir, "src/runtime/src/upstream.rs", "main production change\n");
+        _scGit(dir, new string[]{ "add", "." }); _scGit(dir, new string[]{ "commit", "-qm", "new main" });
         string main = _flowCommit(dir, "HEAD");
         Environment.SetEnvironmentVariable("GITHUB_EVENT_NAME", "pull_request");
         Environment.SetEnvironmentVariable("XTASK_RELEASE_REQUIRED", "false");
         foreach (var kind in new string[]{ "control", "empty", "runtime" }) {
-            _ciGit(dir, new string[]{ "checkout", "-qB", "pr", oldBase });
+            _scGit(dir, new string[]{ "checkout", "-qB", "pr", oldBase });
             string file = kind == "control" ? "scripts/src/ci/refresh.z42" : "src/runtime/src/pr.rs";
-            if (kind != "empty") { _ciWrite(dir, file, "PR change\n"); }
-            _ciGit(dir, new string[]{ "add", "." }); _ciGit(dir, new string[]{ "commit", "--allow-empty", "-qm", "PR" });
+            if (kind != "empty") { _scWrite(dir, file, "PR change\n"); }
+            _scGit(dir, new string[]{ "add", "." }); _scGit(dir, new string[]{ "commit", "--allow-empty", "-qm", "PR" });
             string pr = _flowCommit(dir, "HEAD");
-            _ciGit(dir, new string[]{ "checkout", "-qB", "tested", main });
-            _ciGit(dir, new string[]{ "merge", "--no-ff", "-qm", "tested merge", pr });
+            _scGit(dir, new string[]{ "checkout", "-qB", "tested", main });
+            _scGit(dir, new string[]{ "merge", "--no-ff", "-qm", "tested merge", pr });
             string head = _flowCommit(dir, "HEAD");
             string client = Path.Join(dir, "artifacts/" + kind); Directory.Create(client);
-            _ciGit(client, new string[]{ "init", "-q" });
-            _ciGit(client, new string[]{ "remote", "add", "origin", dir });
-            _ciGit(client, new string[]{ "fetch", "--quiet", "--depth=1", "origin", head });
-            _ciGit(client, new string[]{ "checkout", "--quiet", "--detach", "FETCH_HEAD" });
+            _scGit(client, new string[]{ "init", "-q" });
+            _scGit(client, new string[]{ "remote", "add", "origin", dir });
+            _scGit(client, new string[]{ "fetch", "--quiet", "--depth=1", "origin", head });
+            _scGit(client, new string[]{ "checkout", "--quiet", "--detach", "FETCH_HEAD" });
             bool parentMissing = false;
             try { _flowCommit(client, "HEAD^1"); } catch (Exception e) { parentMissing = true; }
             _gateAssert(parentMissing, "PR fixture has a genuine depth-one merge checkout");
             Environment.SetEnvironmentVariable("GITHUB_SHA", head);
             string path = Path.Join(client, "artifacts/event.json");
             string ev = "{\"pull_request\":{\"base\":{\"sha\":\"" + oldBase + "\"},\"head\":{\"sha\":\"" + pr + "\"}}}";
-            _ciWrite(client, "artifacts/event.json", ev);
+            _scWrite(client, "artifacts/event.json", ev);
             var options = new FlowPlanCommand("plan"); options.EventFile = path;
             FlowPlan plan = _flowCreate(cfg, options, client);
             _gateAssert(!plan.Full && plan.Base == main && plan.Head == head, "CI uses the tested merge's actual base");
@@ -72,7 +72,7 @@ void _flowPrGitChecks(FlowConfig cfg) {
             _gateAssert(_flowCreate(cfg, options, client).Full, "a non-merge checkout cannot narrow PR validation");
             _flowBenchRejects(cfg, client, path);
             Environment.SetEnvironmentVariable("GITHUB_SHA", head);
-            _ciGit(client, new string[]{ "remote", "remove", "origin" });
+            _scGit(client, new string[]{ "remote", "remove", "origin" });
             _gateAssert(_flowCreate(cfg, options, client).Full, "unavailable merge base cannot suppress CI");
             _flowBenchRejects(cfg, client, path);
         }

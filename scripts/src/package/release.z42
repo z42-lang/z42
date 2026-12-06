@@ -179,11 +179,6 @@ JsonValue _jWorkload(string label, string sums, string name, JsonValue host, Jso
     o.Set("runtimes", rts);
     return o;
 }
-JsonValue _jStrs(string[] xs) {
-    JsonValue r = JsonValue.OfArray();
-    foreach (var x in xs) { r.Add(JsonValue.OfString(x)); }
-    return r;
-}
 
 // ── `--archive` / `xtask package release` ──────────────────────────────────────────────────
 //

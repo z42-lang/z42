@@ -112,17 +112,17 @@ void _ciQueuedGitChecks(FlowConfig cfg) {
     string[] saved = new string[keys.Length];
     for (int i = 0; i < keys.Length; i = i + 1) { saved[i] = Environment.GetEnvironmentVariable(keys[i], ""); }
     try {
-        _ciGit(dir, new string[]{ "init", "-q" });
-        _ciWrite(dir, ".gitignore", "artifacts/\n");
-        foreach (var file in new string[]{ "scripts/flows.toml", "scripts/versions.toml" }) { _ciWrite(dir, file, File.ReadAllText(Path.Join(root, file))); }
-        _ciWrite(dir, "src/runtime/src/lib.rs", "old\n");
-        _ciGit(dir, new string[]{ "add", "." }); _ciGit(dir, new string[]{ "commit", "-qm", "old" });
+        _scGit(dir, new string[]{ "init", "-q" });
+        _scWrite(dir, ".gitignore", "artifacts/\n");
+        foreach (var file in new string[]{ "scripts/flows.toml", "scripts/versions.toml" }) { _scWrite(dir, file, File.ReadAllText(Path.Join(root, file))); }
+        _scWrite(dir, "src/runtime/src/lib.rs", "old\n");
+        _scGit(dir, new string[]{ "add", "." }); _scGit(dir, new string[]{ "commit", "-qm", "old" });
         string old = _flowCommit(dir, "HEAD");
-        _ciWrite(dir, "src/runtime/src/lib.rs", "validated\n");
-        _ciGit(dir, new string[]{ "add", "." }); _ciGit(dir, new string[]{ "commit", "-qm", "validated" });
+        _scWrite(dir, "src/runtime/src/lib.rs", "validated\n");
+        _scGit(dir, new string[]{ "add", "." }); _scGit(dir, new string[]{ "commit", "-qm", "validated" });
         string validated = _flowCommit(dir, "HEAD");
-        _ciWrite(dir, "src/runtime/tests/private.rs", "remaining private test\n");
-        _ciGit(dir, new string[]{ "add", "." }); _ciGit(dir, new string[]{ "commit", "-qm", "private" });
+        _scWrite(dir, "src/runtime/tests/private.rs", "remaining private test\n");
+        _scGit(dir, new string[]{ "add", "." }); _scGit(dir, new string[]{ "commit", "-qm", "private" });
         string head = _flowCommit(dir, "HEAD");
         FlowPlan original = _flowSelect(cfg, _flowDiff(dir, old, head), dir);
         original.Base = old; original.Head = head; original.Policy = "ci"; original.Event = "push"; original.ReleaseRequired = "true";

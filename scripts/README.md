@@ -273,7 +273,7 @@ scripts/
     │   ├── repository.z42        仓库根（git）、源码里的常量、zpkg 文件头
     │   ├── toolchain.z42         用哪套工具链：运行中的 z42vm、`--toolchain` 选择器、Rust runtime 的 cargo 调用
     │   ├── logging.z42           verbosity 与流程的开始 / 结束 / 耗时标记
-    │   ├── text.z42              通用的字符串 / 集合小工具
+    │   ├── text.z42              通用的字符串 / 集合小工具 + 字符串数组转 JSON 数组（`_jStrs`）
     │   ├── projects.z42          共享目录 / workspace 成员定位，复用项目模型并拒绝歧义 / 包名冲突
     │   ├── layout.z42            构建树布局路径（per-member 读 workspace.toml 单源 + flat/runtime/build-root 约定 + 已建产物路径）+ `flow layout` 命令
     │   ├── versions.z42          versions.toml 读取器 + RID / cargo target 映射 + 发布归档命名 + 版本号比较
@@ -286,6 +286,7 @@ scripts/
     │   ├── cargo_artifacts.z42   Cargo JSON 构建日志 → 中间产物 / native 输入的搜索路径
     │   ├── cargo_capture.rs      转发 Cargo 输出的子进程捕获器（外层 Cargo 插件消费前先留存消息）
     │   ├── fs.z42                文件系统原语（_resetDir/_copyAll/_linkAll/_copyFile/_copyIfExists/_cleanGlob/_makeExe；写入前先断链）
+    │   ├── selfcheck.z42         各族 `*_selfcheck.z42` 共用的断言 `_gateAssert`（条件，说明）与夹具助手（写夹具文件、临时仓库跑 git、造假进程结果）
     │   └── harness/              test 与 bench 共用的执行机制（只被 test/、bench/ 调用，不进发布判定）
     │       ├── fixtures.z42          声明式夹具（`expect.toml`）的通用引擎：z42c / z42b 命令行夹具与发行包夹具共用
     │       ├── tooling.z42           共享工具路径与 z42b unit 进程工厂
@@ -473,7 +474,8 @@ scripts/
 bench 共用的执行机制，只被这两族调用。命令入口负责解析参数，具体处理函数按职责放在 `build/`、`test/`、
 `package/`、`setup/`、`bench/`、`flow/`、`ci/`。`test/` 负责组合构建、执行与静态检查（静态检查在 `test/check/`，对外仍是
 `xtask check <name>`；VSCode 检查复用 `setup/` 的生成逻辑）。`test/` 下按被测对象分子目录：产品用例放回所属组件，
-xtask 的计划 / 调度回归作为 `*_selfcheck.z42` 与被测模块放在一起、接入对应自检。新增用例的位置、执行器和确认步骤见
+xtask 的计划 / 调度回归作为 `*_selfcheck.z42` 与被测模块放在一起、接入对应自检；断言统一用 `common/selfcheck.z42` 的
+`_gateAssert`（条件，说明），不在各自检文件里另写一份。新增用例的位置、执行器和确认步骤见
 [测试用例组织规范](../docs/internals/src/devinfra/test-layout.md#1-用例放哪)。
 
 被两个以上族用到的东西，就该上移到 `src/common/`——最底层的文件系统原语在

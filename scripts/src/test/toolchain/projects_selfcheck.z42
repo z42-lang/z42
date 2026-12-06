@@ -25,11 +25,11 @@ int _selfcheckTestProjects(string root, TargetTooling tt) {
         File.WriteAllText(Path.Join(samples, "a.z42.toml"), "");
         File.WriteAllText(Path.Join(samples, "b.z42.toml"), "");
         string[] dirs = _toolchainTestPkgs(dir);
-        _requireLibDiscovery(dirs.Length == 2 && dirs[0] == bare && dirs[1] == named,
+        _gateAssert(dirs.Length == 2 && dirs[0] == bare && dirs[1] == named,
             "toolchain discovery must select only real test projects in stable order");
-        _requireLibDiscovery(_toolchainPkgName(bare) == "test.project.canonical"
+        _gateAssert(_toolchainPkgName(bare) == "test.project.canonical"
             && _toolchainPkgName(named) == "test.project.named", "project names inferred from file names");
-        _requireLibDiscovery(_toolchainPkgMatches(dir, named, "nested")
+        _gateAssert(_toolchainPkgMatches(dir, named, "nested")
             && _toolchainPkgMatches(dir, named, "test.project.named"), "component or package selection lost");
         _checkTestProjectRun(root, tt, bare);
         _checkTestProjectRun(root, tt, named);
@@ -52,7 +52,7 @@ void _checkManifestTestSources(string root, TargetTooling tt, string dir) {
     _writeManifestTestSource(Path.Join(tc, "disabled"), glob + "auto = false\n");
     _writeManifestTestSource(Path.Join(section, "artifacts/copy"), named);
     string[] dirs = _toolchainTestPkgs(dir);
-    _requireLibDiscovery(dirs.Length == 2 && dirs[0] == explicitTarget && dirs[1] == section,
+    _gateAssert(dirs.Length == 2 && dirs[0] == explicitTarget && dirs[1] == section,
         "discover explicit and glob targets outside tests/, respecting auto, exclude and build outputs");
     _checkTestProjectRun(root, tt, explicitTarget);
     _checkTestProjectRun(root, tt, section);
@@ -61,7 +61,7 @@ void _checkManifestTestSources(string root, TargetTooling tt, string dir) {
     bool rejected = false;
     try { _toolchainTestPkgs(dir); }
     catch (Exception e) { rejected = e.Message.Contains("custom.z42.toml") && e.Message.Contains("other.z42.toml"); }
-    _requireLibDiscovery(rejected, "ambiguous custom test manifests must name both candidates");
+    _gateAssert(rejected, "ambiguous custom test manifests must name both candidates");
 }
 
 void _writeManifestTestSource(string dir, string config) {
@@ -85,7 +85,7 @@ void _checkTestProjectRun(string root, TargetTooling tt, string dir) {
     int files = 0;
     int tested = 0;
     int failed = _runLibKind(root, dir, "test", "", 1, "interp", tt, null, ref files, ref tested);
-    _requireLibDiscovery(failed == 0 && files == 1 && tested == 1,
+    _gateAssert(failed == 0 && files == 1 && tested == 1,
         "valid test project silently skipped or failed: " + dir);
 }
 
@@ -94,5 +94,5 @@ void _checkTestProjectAmbiguity(string dir) {
     bool rejected = false;
     try { _toolchainPkgName(dir); }
     catch (Exception e) { rejected = e.Message.Contains("other.z42.toml") && e.Message.Contains("second.z42.toml"); }
-    _requireLibDiscovery(rejected, "ambiguous toolchain manifests must name both candidates");
+    _gateAssert(rejected, "ambiguous toolchain manifests must name both candidates");
 }

@@ -2,6 +2,7 @@
 namespace Z42Xtask;
 
 using Std.Collections;
+using Std.Json;
 
 // ── string / collection helpers (shared across modules) ─────────────────────
 
@@ -64,4 +65,11 @@ string[] _dedupeNonEmpty(string[] xs) {
     string[] tight = r.ToArray();
     _sortStrings(tight);
     return tight;
+}
+
+// 字符串数组 → JSON 字符串数组（计划序列化、发行索引与 micro 报告共用）。
+JsonValue _jStrs(string[] xs) {
+    JsonValue r = JsonValue.OfArray();
+    foreach (var x in xs) { r.Add(JsonValue.OfString(x)); }
+    return r;
 }

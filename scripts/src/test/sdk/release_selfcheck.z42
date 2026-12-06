@@ -18,10 +18,6 @@ using Std.Collections;
 using Std.IO;
 using Std.Json;
 
-void _relAssert(string what, bool cond) {
-    if (!cond) { throw new Exception("package-release: " + what + ": failed"); }
-}
-
 void _relFakePkg(string from, string name, string file) {
     string d = Path.Join(from, name);
     Directory.Create(d);
@@ -42,24 +38,24 @@ int _testPackagesRelease() {
         _relTarRoundtrip(work);
         _relZipRoundtrip(work);
         // ── 命名映射（纯函数）──
-        _relAssert("sdk", _relArchiveName("z42-" + ver + "-linux-x64-release", ver, label) == "z42-sdk-" + label + "-linux-x64.tar.gz");
-        _relAssert("sdk (windows → zip)", _relArchiveName("z42-" + ver + "-windows-x64-release", ver, label) == "z42-sdk-" + label + "-windows-x64.zip");
-        _relAssert("platform tooling (primary)", _relArchiveName("z42-" + ver + "-android-arm64-release", ver, label) == "z42-workload-" + label + "-android.tar.gz");
-        _relAssert("platform tooling (non-primary → none)", _relArchiveName("z42-" + ver + "-android-x64-release", ver, label) == "");
-        _relAssert("debug profile → none", _relArchiveName("z42-" + ver + "-linux-x64-debug", ver, label) == "");
-        _relAssert("other version → none", _relArchiveName("z42-0.0.1-linux-x64-release", ver, label) == "");
-        _relAssert("desktop piece (windows → zip)", _relArchiveName("z42-workload-" + ver + "-desktop-windows-x64", ver, label) == "z42-workload-" + label + "-desktop-windows-x64.zip");
-        _relAssert("windows ext", _relArchiveExt("windows-x64") == ".zip");
-        _relAssert("unix ext", _relArchiveExt("macos-arm64") == ".tar.gz");
-        _relAssert("index sdk name = archive name", _sdkName(label, "windows-x64") == _relArchiveName("z42-" + ver + "-windows-x64-release", ver, label));
-        _relAssert("index runtime name = archive name", _rtName(label, "macos-arm64") == _relArchiveName("z42-runtime-" + ver + "-macos-arm64", ver, label));
+        _gateAssert(_relArchiveName("z42-" + ver + "-linux-x64-release", ver, label) == "z42-sdk-" + label + "-linux-x64.tar.gz", "sdk");
+        _gateAssert(_relArchiveName("z42-" + ver + "-windows-x64-release", ver, label) == "z42-sdk-" + label + "-windows-x64.zip", "sdk (windows → zip)");
+        _gateAssert(_relArchiveName("z42-" + ver + "-android-arm64-release", ver, label) == "z42-workload-" + label + "-android.tar.gz", "platform tooling (primary)");
+        _gateAssert(_relArchiveName("z42-" + ver + "-android-x64-release", ver, label) == "", "platform tooling (non-primary → none)");
+        _gateAssert(_relArchiveName("z42-" + ver + "-linux-x64-debug", ver, label) == "", "debug profile → none");
+        _gateAssert(_relArchiveName("z42-0.0.1-linux-x64-release", ver, label) == "", "other version → none");
+        _gateAssert(_relArchiveName("z42-workload-" + ver + "-desktop-windows-x64", ver, label) == "z42-workload-" + label + "-desktop-windows-x64.zip", "desktop piece (windows → zip)");
+        _gateAssert(_relArchiveExt("windows-x64") == ".zip", "windows ext");
+        _gateAssert(_relArchiveExt("macos-arm64") == ".tar.gz", "unix ext");
+        _gateAssert(_sdkName(label, "windows-x64") == _relArchiveName("z42-" + ver + "-windows-x64-release", ver, label), "index sdk name = archive name");
+        _gateAssert(_rtName(label, "macos-arm64") == _relArchiveName("z42-runtime-" + ver + "-macos-arm64", ver, label), "index runtime name = archive name");
 
         // ── 端到端：假包目录 → 逐个出归档 → index ──
         string[] rids = _relRids();
         int nD = _vRidsOfCategory(root, "desktop").Length;   // 桌面 RID：sdk + runtime + desktop 零件
         int nP = rids.Length - nD;                            // 平台 RID：runtime
         int nW = _vCrossWorkloads(root).Length;               // 平台 workload：每个恰由一个主 RID 出（`check versions` 守）
-        _relAssert("rid table non-empty", nD > 0 && nP > 0 && nW > 0);
+        _gateAssert(nD > 0 && nP > 0 && nW > 0, "rid table non-empty");
         foreach (var rid in rids) {
             _relFakePkg(dist, "z42-" + ver + "-" + rid + "-release", "manifest.toml");
             _relFakePkg(dist, "z42-runtime-" + ver + "-" + rid, "manifest.toml");
@@ -69,56 +65,56 @@ int _testPackagesRelease() {
         _relFakePkg(dist, "z42-" + ver + "-linux-x64-debug", "manifest.toml");   // 噪声
 
         foreach (var d in _sortedStrings(Directory.Enumerate(dist))) {
-            _relAssert("archive " + d, _pkgArchiveDir(Path.Join(dist, d), ver, label, dist) >= 0);
+            _gateAssert(_pkgArchiveDir(Path.Join(dist, d), ver, label, dist) >= 0, "archive " + d);
         }
         // nD × (sdk + runtime + desktop 零件) + nP 平台 runtime + nW 平台 workload + test
         int wantArch = nD * 3 + nP + nW + 1;
         int nArch = Path.Glob(dist, "z42-*.tar.gz").Length + Path.Glob(dist, "z42-*.zip").Length;
-        _relAssert("archive count " + wantArch.ToString() + " (got " + nArch.ToString() + ")", nArch == wantArch);
-        _relAssert("windows sdk is zip", File.Exists(Path.Join(dist, "z42-sdk-" + label + "-windows-x64.zip")));
-        _relAssert("no non-primary workload", !File.Exists(Path.Join(dist, "z42-workload-" + label + "-iossim.tar.gz")));
+        _gateAssert(nArch == wantArch, "archive count " + wantArch.ToString() + " (got " + nArch.ToString() + ")");
+        _gateAssert(File.Exists(Path.Join(dist, "z42-sdk-" + label + "-windows-x64.zip")), "windows sdk is zip");
+        _gateAssert(!File.Exists(Path.Join(dist, "z42-workload-" + label + "-iossim.tar.gz")), "no non-primary workload");
         foreach (var archive in Path.Glob(dist, "z42-*.tar.gz")) { _relCanonicalEntries(archive); }
         foreach (var archive in Path.Glob(dist, "z42-*.zip")) { _relCanonicalEntries(archive); }
 
-        _relAssert("release rc", _packageRelease(label, dist, "nightly", "nightly", "nightly") == 0);
+        _gateAssert(_packageRelease(label, dist, "nightly", "nightly", "nightly") == 0, "release rc");
         string merged = Path.Join(dist, "z42-workload-" + label + "-desktop.tar.gz");
-        _relAssert("merged desktop workload", File.Exists(merged));
+        _gateAssert(File.Exists(merged), "merged desktop workload");
         _relCanonicalEntries(merged);
-        _relAssert("per-RID desktop pieces removed", Path.Glob(dist, "z42-workload-" + label + "-desktop-*").Length == 0);
+        _gateAssert(Path.Glob(dist, "z42-workload-" + label + "-desktop-*").Length == 0, "per-RID desktop pieces removed");
         string x = Path.Join(work, "x");
         Directory.Create(x);
-        _relAssert("extract merged", _exec(_relTarTool().Arg("-xzf").Arg(merged).Arg("-C").Arg(x)) == 0);
-        _relAssert("merged has " + nD.ToString() + " apphosts", Path.Glob(x, "apphost-*").Length == nD);
+        _gateAssert(_exec(_relTarTool().Arg("-xzf").Arg(merged).Arg("-C").Arg(x)) == 0, "extract merged");
+        _gateAssert(Path.Glob(x, "apphost-*").Length == nD, "merged has " + nD.ToString() + " apphosts");
         // 合并后：nD × (sdk + runtime) + desktop + nP runtime + nW workload + test
         int wantSums = nD * 2 + nP + nW + 2;
         string sums = File.ReadAllText(Path.Join(dist, "SHA256SUMS"));
         int lines = sums.Trim().Split("\n").Length;
-        _relAssert("SHA256SUMS has " + wantSums.ToString() + " lines (got " + lines.ToString() + ")", lines == wantSums);
-        _relAssert("release-index.json", File.Exists(Path.Join(dist, "release-index.json")));
+        _gateAssert(lines == wantSums, "SHA256SUMS has " + wantSums.ToString() + " lines (got " + lines.ToString() + ")");
+        _gateAssert(File.Exists(Path.Join(dist, "release-index.json")), "release-index.json");
         JsonValue wls = JsonValue.Parse(File.ReadAllText(Path.Join(dist, "release-index.json"))).Get("workloads");
         foreach (var wl in _vWorkloads(root)) {
             JsonValue e = wls.Get(wl);
-            _relAssert("index " + wl + " host = [workload.hosts]",
-                _relJoin(e.Get("host")) == String.Join(",", _vWorkloadHosts(root, wl)));
+            _gateAssert(_relJoin(e.Get("host")) == String.Join(",", _vWorkloadHosts(root, wl)),
+                "index " + wl + " host = [workload.hosts]");
             string want = wl == "desktop" ? "" : String.Join(",", _vRidsOfCategory(root, wl));
-            _relAssert("index " + wl + " runtimes = its category's RIDs", _relJoin(e.Get("runtimes")) == want);
+            _gateAssert(_relJoin(e.Get("runtimes")) == want, "index " + wl + " runtimes = its category's RIDs");
         }
-        _relAssert("index test workload", _relJoin(wls.Get("test").Get("host")) == "*" && wls.Get("test").Get("runtimes").Count() == 0);
+        _gateAssert(_relJoin(wls.Get("test").Get("host")) == "*" && wls.Get("test").Get("runtimes").Count() == 0, "index test workload");
         // release-notes.md：每个 RID / workload 的归档都在表里；nightly 的安装命令不带版本，其它渠道带上版本。
         string notes = File.ReadAllText(Path.Join(dist, "release-notes.md"));
         foreach (var rid in _vRidNames(root)) {
-            _relAssert("notes list " + rid, notes.Contains("| " + _vRidTitle(root, rid) + " |")
-                && notes.Contains("`" + _rtName(label, rid) + "`"));
-            if (_relIsDesktop(rid)) { _relAssert("notes list SDK " + rid, notes.Contains("`" + _sdkName(label, rid) + "`")); }
+            _gateAssert(notes.Contains("| " + _vRidTitle(root, rid) + " |")
+                && notes.Contains("`" + _rtName(label, rid) + "`"), "notes list " + rid);
+            if (_relIsDesktop(rid)) { _gateAssert(notes.Contains("`" + _sdkName(label, rid) + "`"), "notes list SDK " + rid); }
         }
         foreach (var wl in _vWorkloads(root)) {
-            _relAssert("notes list workload " + wl, notes.Contains("`" + _wlArchiveName(label, wl) + "`"));
+            _gateAssert(notes.Contains("`" + _wlArchiveName(label, wl) + "`"), "notes list workload " + wl);
         }
-        _relAssert("nightly install command", notes.Contains("install-z42.sh | sh\n") && !notes.Contains("--version"));
-        _relAssert("stable notes", _releaseGenNotes(label, dist, "stable", "1.2.3") == 0);
+        _gateAssert(notes.Contains("install-z42.sh | sh\n") && !notes.Contains("--version"), "nightly install command");
+        _gateAssert(_releaseGenNotes(label, dist, "stable", "1.2.3") == 0, "stable notes");
         notes = File.ReadAllText(Path.Join(dist, "release-notes.md"));
-        _relAssert("stable install pins its version", notes.Contains("| sh -s -- --version 1.2.3\n")
-            && notes.Contains("$env:Z42_VERSION = \"1.2.3\"; irm "));
+        _gateAssert(notes.Contains("| sh -s -- --version 1.2.3\n")
+            && notes.Contains("$env:Z42_VERSION = \"1.2.3\"; irm "), "stable install pins its version");
     } catch (Exception e) {
         ConsoleError.WriteLine("  ✗ " + e.Message);
         return 1;
@@ -131,8 +127,8 @@ int _testPackagesRelease() {
 void _relCanonicalEntries(string archive) {
     Process list = archive.EndsWith(".zip") ? new Process("unzip").Arg("-Z1") : _relTarTool().Arg("-tf");
     foreach (var entry in list.Arg(archive).Run().EnsureSuccess().Stdout.Split("\n")) {
-        _relAssert("canonical archive entry " + entry, entry != "." && !entry.StartsWith("./") && !entry.Contains("/./")
-            && (!archive.EndsWith(".zip") || !entry.Contains("\\")));
+        _gateAssert(entry != "." && !entry.StartsWith("./") && !entry.Contains("/./")
+            && (!archive.EndsWith(".zip") || !entry.Contains("\\")), "canonical archive entry " + entry);
     }
 }
 
@@ -143,14 +139,14 @@ void _relZipRoundtrip(string work) {
     File.WriteAllBytes(Path.Join(source, "libs/nested/payload"), _relBinaryPayload());
     File.WriteAllText(Path.Join(source, ".hidden"), "hidden bytes");
     string archive = Path.Join(work, "zip output's archive.zip");
-    _relAssert("zip roundtrip", _relZipDir(source, archive) == 0);
+    _gateAssert(_relZipDir(source, archive) == 0, "zip roundtrip");
     _relCanonicalEntries(archive);
     string target = Path.Join(work, "zip output"); Directory.Create(target);
     new Process("unzip").Arg("-q").Arg(archive).Arg("-d").Arg(target).Run().EnsureSuccess();
-    _relAssert("zip preserves nested paths", File.ReadAllText(Path.Join(target, "libs/nested/with spaces.zpkg")) == "nested bytes");
+    _gateAssert(File.ReadAllText(Path.Join(target, "libs/nested/with spaces.zpkg")) == "nested bytes", "zip preserves nested paths");
     _relCheckBinary(Path.Join(target, "libs/nested/payload"));
-    _relAssert("zip preserves hidden files", File.ReadAllText(Path.Join(target, ".hidden")) == "hidden bytes");
-    _relAssert("zip preserves empty directories", Directory.Exists(Path.Join(target, "empty")));
+    _gateAssert(File.ReadAllText(Path.Join(target, ".hidden")) == "hidden bytes", "zip preserves hidden files");
+    _gateAssert(Directory.Exists(Path.Join(target, "empty")), "zip preserves empty directories");
 }
 
 void _relTarRoundtrip(string work) {
@@ -166,34 +162,34 @@ void _relTarRoundtrip(string work) {
         File.SymLink("bin/tool", Path.Join(source, "current"));
     }
     string archive = Path.Join(work, "tar roundtrip.tar.gz");
-    _relAssert("tar roundtrip", _exec(_relTar(source, archive)) == 0);
+    _gateAssert(_exec(_relTar(source, archive)) == 0, "tar roundtrip");
     _relCanonicalEntries(archive);
     string target = Path.Join(work, "tar output"); Directory.Create(target);
     _relTarTool().Arg("-xf").Arg(archive).Arg("-C").Arg(target).Run().EnsureSuccess();
-    _relAssert("tar preserves nested file bytes", File.ReadAllText(Path.Join(target, "bin/tool")) == File.ReadAllText(tool));
+    _gateAssert(File.ReadAllText(Path.Join(target, "bin/tool")) == File.ReadAllText(tool), "tar preserves nested file bytes");
     _relCheckBinary(Path.Join(target, "bin/payload"));
     foreach (var name in names) {
         string file = Path.Join(target, name);
-        _relAssert("tar contains " + name + " (entries: " + String.Join(", ", Directory.Enumerate(target)) + ")", File.Exists(file));
-        _relAssert("tar preserves " + name, File.ReadAllText(file) == name);
+        _gateAssert(File.Exists(file), "tar contains " + name + " (entries: " + String.Join(", ", Directory.Enumerate(target)) + ")");
+        _gateAssert(File.ReadAllText(file) == name, "tar preserves " + name);
     }
-    _relAssert("tar preserves empty directories", Directory.Exists(Path.Join(target, "empty")));
+    _gateAssert(Directory.Exists(Path.Join(target, "empty")), "tar preserves empty directories");
     if (!Platform.IsWindows()) {
-        _relAssert("tar preserves executability", _exec(new Process(Path.Join(target, "bin/tool"))) == 0);
-        _relAssert("tar preserves symlinks", new Process("readlink").Arg(Path.Join(target, "current")).Run().EnsureSuccess().Stdout.Trim() == "bin/tool");
+        _gateAssert(_exec(new Process(Path.Join(target, "bin/tool"))) == 0, "tar preserves executability");
+        _gateAssert(new Process("readlink").Arg(Path.Join(target, "current")).Run().EnsureSuccess().Stdout.Trim() == "bin/tool", "tar preserves symlinks");
     }
     string empty = Path.Join(work, "empty input"); Directory.Create(empty);
     string emptyArchive = Path.Join(work, "empty.tar.gz");
-    _relAssert("empty tar", _exec(_relTar(empty, emptyArchive)) == 0);
-    _relAssert("empty tar has no synthetic root", _relTarTool().Arg("-tf").Arg(emptyArchive).Run().EnsureSuccess().Stdout.Length == 0);
+    _gateAssert(_exec(_relTar(empty, emptyArchive)) == 0, "empty tar");
+    _gateAssert(_relTarTool().Arg("-tf").Arg(emptyArchive).Run().EnsureSuccess().Stdout.Length == 0, "empty tar has no synthetic root");
 }
 
 byte[] _relBinaryPayload() { return new byte[]{ 0, 255, 128, 10, 13, 0, 42 }; }
 
 void _relCheckBinary(string path) {
     byte[] expected = _relBinaryPayload(); byte[] actual = File.ReadAllBytes(path);
-    _relAssert("binary payload length", actual.Length == expected.Length);
-    for (int i = 0; i < expected.Length; i = i + 1) { _relAssert("binary payload byte", actual[i] == expected[i]); }
+    _gateAssert(actual.Length == expected.Length, "binary payload length");
+    for (int i = 0; i < expected.Length; i = i + 1) { _gateAssert(actual[i] == expected[i], "binary payload byte"); }
 }
 
 // JSON 字符串数组 → "a,b"（与 String.Join 的期望值对比）。
