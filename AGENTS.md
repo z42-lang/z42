@@ -19,7 +19,7 @@
    （见 [CI 期间的基线同步](docs/agent/rules/workflow.md#ci-期间的基线同步)）。
 2. **PR 冲突自动解决**：保留双方有效意图、适配调用点与测试、重新验证并推送；仅未授权的设计取舍需要裁决
    （workflow.md 阶段 6）。
-3. **验证按改动选范围，不默认全量**：开发中 `xtask test changed`，提交前 `xtask test --changed <base>`；
+3. **验证按改动选范围，不默认全量**：开发中 `xtask test changed`，提交前 `xtask test --changed origin/main --merge-base`；
    完整 `xtask test` 只用于冷验证、改门禁自身等情况（见 [workflow.md 阶段 5](docs/agent/rules/workflow.md#阶段-5验证verify)）。
 4. **没问题自动合并并清理**：并入最新 main 后按改动范围的 GREEN 全绿，即 squash 合并并清理本轮临时工作文件、
    分支与 worktree，无需等 User 确认（范围与保护条件见 workflow.md 阶段 6 第 5 步）。

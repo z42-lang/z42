@@ -20,8 +20,8 @@
 
 | 类别 | 命令 | 测什么 |
 |---|---|---|
-| 门禁 | `xtask test [--no-build] [--skip <csv>] [--changed <base>]` / `--list` | 完整 GREEN gate；`--changed <base>` 按改动跳过用不到的重 stage；`--list` 只读列出执行顺序与 skip 键 |
-| | `xtask test changed [--dry-run] [<base>]` | 按改动推导本地命令（§4） |
+| 门禁 | `xtask test [--no-build] [--skip <csv>] [--changed <base> [--merge-base \| --head <ref>]]` / `--list` | 完整 GREEN gate；`--changed <base>` 按改动跳过用不到的重 stage（范围写法见 §4）；`--list` 只读列出执行顺序与 skip 键 |
+| | `xtask test changed [<base>] [--merge-base] [--head <ref>] [--dry-run]` | 按改动推导本地命令（§4） |
 | 语言 / VM | `xtask test e2e` | `src/tests/**` 的 golden，interp + JIT 双模；`--dir cross-zpkg` / `multi-exe` 是多包夹具 |
 | 库 | `xtask test stdlib [<lib>]` | `src/libraries/<lib>/tests/` 与编译器域库的 `[Test]`，由 `z42b` 调度 |
 | 编译器 | `xtask test compiler` | 自举不动点（gen1 == gen2 逐字节）+ 编译器 `[Test]` 单元 + 编译器 e2e |
@@ -265,13 +265,19 @@ golden 用例的文件约定：
 
 | 命令 | 跑什么 | 用于 |
 |---|---|---|
-| `xtask test changed [<base>] [--dry-run]` | 计划里的本地命令，首败即停；含 GREEN 之外的义务（`test runtime` 完整 harness、`package sdk --verify`、`bench --quick`） | 开发中反复跑 |
-| `xtask test --changed <base>` | 完整 gate 减去本次改动用不到的重 stage；构建波、goldens 与全部静态检查恒跑，`stdlib` / `bench` 只跑计划点名的包及其反向依赖 | 提交 / 合并前 |
+| `xtask test changed [<base>] [--merge-base] [--head <ref>] [--dry-run]` | 计划里的本地命令，首败即停；含 GREEN 之外的义务（`test runtime` 完整 harness、`package sdk --verify`、`bench --quick`） | 开发中反复跑 |
+| `xtask test --changed <base> [--merge-base] [--head <ref>]` | 完整 gate 减去本次改动用不到的重 stage；构建波、goldens 与全部静态检查恒跑，`stdlib` / `bench` 只跑计划点名的包及其反向依赖 | 提交 / 合并前 |
 
-`<base>` 默认 `HEAD`（工作区对最近提交），也可以给 ref 或用 `Z42_TEST_CHANGED_BASE`；分支上取分叉点
-`git merge-base origin/main HEAD`，并入最新 main 后即 `origin/main`。收集范围是 `git diff --name-only <BASE>` 的
-tracked 改动加 `git ls-files --others --exclude-standard` 的 untracked。`--dry-run` 一次打印两条命令的结果：
-本地命令表，以及 `--changed` 需要与跳过的重 stage。
+两条命令的改动检测与 `flow plan` 是同一份实现，三种范围的写法一致：
+
+| 范围 | 写法 | 比的是什么 |
+|---|---|---|
+| 工作区（默认） | 不带 `--head` | `<base>` 到工作区：tracked 改动（暂存与未暂存）加 untracked 文件 |
+| 分叉点 | `--merge-base` | 先取 `<base>` 与 `HEAD` 的 merge-base，再比到工作区；main 前进后不用先并入，别人的提交不算进来 |
+| 提交区间 | `--head <ref>` | 只比 `<base>..<head>` 两个提交，不含工作区；执行时要求 `HEAD` 就是 `<head>` 且工作区干净 |
+
+`<base>` 默认 `HEAD`（工作区对最近提交），也可以给 ref 或用 `Z42_TEST_CHANGED_BASE`。`--dry-run` 一次打印两条命令的结果：
+本地命令表，以及 `--changed` 需要与跳过的重 stage。读不到改动时 `test changed` 返回 2，`test --changed` 一个 stage 都不跳。
 
 谁都有看不到的一半，不单独代替对方：
 

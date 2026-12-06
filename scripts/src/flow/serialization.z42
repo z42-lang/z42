@@ -70,8 +70,7 @@ int _flowCommand(FlowPlanCommand options, bool run) {
     }
     if (options.Out.Length > 0) { _flowPlanDestination(root, options.Out); }
     FlowPlan plan = options.Plan.Length > 0 ? _flowReadPlan(cfg, options.Plan, root) : _flowCreate(cfg, options, root);
-    if (run && plan.Head != _flowCommit(root, "HEAD")) { throw new Exception("check out the planned HEAD before executing flows"); }
-    if (run && plan.Policy != "local" && _changedFiles("HEAD", root).Length > 0) { throw new Exception("commit plans require a clean worktree"); }
+    if (run) { _flowRequireCurrent(plan, root); }
     string json = JsonValue.StringifyPretty(_flowJson(cfg, plan));
     if (options.Out.Length > 0) { Directory.Create(Path.GetDirectoryName(Path.IsRooted(options.Out) ? options.Out : Path.Join(Environment.GetCurrentDirectory(), options.Out))); File.WriteAllText(options.Out, json + "\n"); }
     if (options.GithubOutput.Length > 0) { _flowWriteOutputs(cfg, plan, options.GithubOutput); }
