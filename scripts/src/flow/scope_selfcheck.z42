@@ -1,18 +1,20 @@
 // Resource preparation, correctness and performance are independent configuration contracts.
 namespace Z42Xtask;
 
+using Std.Collections;
 using Std.IO;
 
 void _flowScopeChecks(FlowConfig cfg) {
     string root = _root();
     _flowReleasePreparationChecks(cfg, root);
+    _flowUnownedChecks(cfg, root);
     FlowPlan process = _flowSelect(cfg, new string[]{ "scripts/src/common/process.z42" }, root);
     string[] processFlags = _flowOutputs(cfg, process);
     _gateAssert(!process.Full && _strIn(processFlags, "sdk_checks") && _strIn(processFlags, "platform")
         && _strIn(processFlags, "host_checks") && !_strIn(processFlags, "bench_vm")
         && !_strIn(processFlags, "bench_stdlib") && !_strIn(processFlags, "bench_integration"),
         "shared process infrastructure retains build, package and host contracts without unknown-path performance fallback");
-    foreach (var file in new string[]{ "scripts/src/test/docs/examples.z42", "scripts/src/test/docs/examples_parallel.z42", "scripts/src/test/docs/examples_run.z42", "scripts/src/test/docs/examples_transcript.z42" }) {
+    foreach (var file in new string[]{ "scripts/src/test/docs/examples.z42", "scripts/src/test/docs/examples_parallel.z42", "scripts/src/test/docs/examples_run.z42", "scripts/src/test/docs/examples_transcript.z42", "scripts/src/test/docs/examples_book.z42", "scripts/src/test/docs/learn-prose-diag-allow.txt" }) {
         FlowPlan p = _flowSelect(cfg, new string[]{ file }, root);
         string[] flags = _flowOutputs(cfg, p);
         _gateAssert(!p.Full && !p.Publish && _strIn(flags, "examples") && !_strIn(flags, "runtime_checks")
@@ -21,6 +23,8 @@ void _flowScopeChecks(FlowConfig cfg) {
     }
     string[] control = new string[]{ "scripts/src/flow/planner.z42", "scripts/src/ci/bench.z42",
         "scripts/src/test/changed.z42", "scripts/src/test/gate.z42", "scripts/src/common/versions.z42",
+        "scripts/src/clean.z42", "scripts/src/hooks.z42", "scripts/src/test/catalog.z42",
+        "scripts/src/build/docs/generate.z42", "scripts/src/build/docs/index.z42",
         ".github/workflows/ci.yml", "scripts/flows.toml" };
     foreach (var file in control) {
         FlowPlan p = _flowSelect(cfg, new string[]{ file }, root);
@@ -96,6 +100,35 @@ void _flowScopeChecks(FlowConfig cfg) {
         && _strIn(androidSetupFlags, "toolchain_build") && !_strIn(androidSetupFlags, "platform")
         && !_strIn(androidSetupFlags, "ios") && !_strIn(androidSetupFlags, "wasm"),
         "Android Gradle setup selects Android validation without a release");
+    FlowPlan androidScript = _flowSelect(cfg, new string[]{ ".github/scripts/android-emulator-test.sh" }, root);
+    string[] androidScriptFlags = _flowOutputs(cfg, androidScript);
+    _gateAssert(!androidScript.Full && !androidScript.Publish && _strIn(androidScriptFlags, "android")
+        && !_strIn(androidScriptFlags, "platform") && !_strIn(androidScriptFlags, "ios")
+        && _strIn(_flowLocalCommands(cfg, androidScript), "xtask test app android"),
+        "Android emulator script selects Android validation without a release");
+    FlowPlan links = _flowSelect(cfg, new string[]{ "scripts/src/test/docs/links.z42" }, root);
+    string[] linksFlags = _flowOutputs(cfg, links);
+    string[] linksCommands = _flowLocalCommands(cfg, links);
+    _gateAssert(!links.Full && !links.Publish && linksFlags.Length == 1 && linksFlags[0] == "docs_checks"
+        && _strIn(linksCommands, "xtask check xtask") && _strIn(linksCommands, "xtask check docs"),
+        "link checker selects the documentation check without product consumers");
+    foreach (var plugin in new string[]{ "src/libraries/z42.cli/plugins/help/src/CliHelpHooks.z42",
+        "src/libraries/z42.cli/plugins/help/z42.z42.toml",
+        "src/libraries/z42.harness/plugins/lint/src/HarnessLintAnalyzer.z42",
+        "src/libraries/z42.harness/plugins/lint/z42.z42.toml" }) {
+        FlowPlan p = _flowSelect(cfg, new string[]{ plugin }, root);
+        bool source = plugin.EndsWith(".z42");
+        _gateAssert(!p.Full && p.Publish && _flowHas(p.Steps, source ? "library-implementation" : "library-source"),
+            "library plugin sources keep their member's production ownership: " + plugin);
+        if (source) {
+            string member = plugin.Contains("/z42.cli/") ? "z42.cli" : "z42.harness";
+            bool owned = false;
+            foreach (var step in p.Steps) {
+                if (step.Id == "library-implementation" && step.Owner == member) { owned = true; }
+            }
+            _gateAssert(owned, "library plugin source resolves its member owner: " + plugin);
+        }
+    }
     foreach (var role in new string[]{ "stdlib", "vm", "integration" }) {
         string file = role == "stdlib" ? "src/libraries/z42.io/benches/micro.z42"
             : role == "vm" ? "src/runtime/benches/gc_cycle_bench.rs" : "src/benches/scenarios/01_sum.z42";
@@ -299,4 +332,36 @@ void _flowPreflightChecks(FlowConfig cfg) {
     _gateAssert(docsAt >= 0 && docsAt < workflow.IndexOf("name: Share immutable flow plan"), "lightweight documentation failures stop dependent jobs before plan publication");
     _gateAssert(workflow.Contains("outputs.archive_checks == 'true' && needs.changes.outputs.host_package != 'true'"), "archive matrix does not repeat full SDK archive validation");
     _gateAssert(workflow.Replace("\r\n", "\n").Contains("shell: bash\n        run: xtask flow run --plan artifacts/ci-plan.json --job archive-checks"), "Windows archive checks execute the Bash shim instead of opening it through file association");
+}
+
+// 入库文件要么被某条 input 认领，要么在 _flowDeliberatelyUnowned 里登记。没被认领的改动会落回全量
+// 策略（最贵的一档，main 上还会重发），所以新文件两样都不占时在这里报红，而不是悄悄扩大无归属集合。
+// 这里只放「改了就该全量验证」的跨族基建；有自己的验证面的文件应当补 input 规则，不要往这里加。
+string[] _flowDeliberatelyUnowned() {
+    return new string[]{
+        "scripts/src/build/golden_assets.z42", "scripts/src/build/seed.z42", "scripts/src/build/toolchain.z42",
+        "scripts/src/common/components.z42", "scripts/src/common/fs.z42", "scripts/src/common/logging.z42",
+        "scripts/src/common/repository.z42", "scripts/src/common/toolchain.z42", "scripts/src/common/toolset.z42",
+        "scripts/src/common/harness/execution_profile.z42", "scripts/src/common/harness/fixture_build.z42",
+        "scripts/src/common/harness/fixture_tools.z42"
+    };
+}
+
+void _flowUnownedChecks(FlowConfig cfg, string root) {
+    string[] tracked = _dedupeNonEmpty(_gitOutput(new string[]{ "-C", root, "ls-files", "-z" }).Split("\0"));
+    var owners = new FlowOwners(root);
+    var unowned = new List<string>();
+    foreach (var file in tracked) {
+        if (_flowInput(cfg, file, owners) == null) { unowned.Add(file); }
+    }
+    string[] allowed = _flowDeliberatelyUnowned();
+    var unexpected = new List<string>();
+    foreach (var file in unowned) {
+        if (!_strIn(allowed, file)) { unexpected.Add(file); }
+    }
+    _gateAssert(unexpected.Count == 0,
+        "tracked files need a flow owner or a deliberately-unowned entry: " + String.Join(", ", unexpected.ToArray()));
+    foreach (var file in allowed) {
+        _gateAssert(unowned.Contains(file), "deliberately-unowned entry now has an owner; drop it: " + file);
+    }
 }
