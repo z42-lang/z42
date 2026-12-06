@@ -1,6 +1,6 @@
 //! Constructor-site ownership, type arguments and module-local descriptor facts.
 use crate::zpkg::ClassDesc;
-use crate::object::{TypeDesc, FieldSlot};
+use crate::object::{tokens::TypeId, TypeDesc, FieldSlot};
 use crate::metadata::{Module, ids::func_table::FuncTable};
 use crate::metadata::dispatch::ic::ObjNewSite;
 
@@ -80,6 +80,6 @@ pub fn make_fallback_type_desc(module: &Module, class_name: &str) -> TypeDesc {
             own_fields: own_fields.into(),
             ..Default::default()
         })),
-        id: crate::object::tokens::TypeId::UNRESOLVED,
+        id: TypeId::UNRESOLVED,
     }
 }

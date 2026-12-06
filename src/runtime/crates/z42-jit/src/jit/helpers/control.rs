@@ -2,7 +2,7 @@
 //! Exception-flow helpers: `throw`, `install_catch`, `match_catch_type`.
 //! Mirror the interpreter's `Terminator::Throw` and `find_handler` paths.
 
-use crate::object::Value;
+use crate::object::{tokens::TypeKeyCell, Value};
 use crate::jit::runtime::frame::JitFrame;
 use crate::components::bridge::VmContext;
 use super::{set_exception, take_exception, vm_ctx_ref};
@@ -62,7 +62,7 @@ pub unsafe extern "C" fn jit_match_catch_type(
     let module = super::jit_module(ctx);
     // `catch (Err<T>)` in a generic class body: bound from the receiver, own key.
     let dynamic = super::object::dynamic_target(_frame, ctx, target, &*key);
-    let fresh = crate::object::tokens::TypeKeyCell::new();
+    let fresh = TypeKeyCell::new();
     // `key` is the exception-table row's key cell, baked into the JIT code with `target`.
     let (target, key) = match &dynamic { Some(t) => (&**t, &fresh), None => (target, &*key) };
     // The thrown object's own type arguments count, as in `is` (`catch (Err<int>)` vs `Err<string>`).

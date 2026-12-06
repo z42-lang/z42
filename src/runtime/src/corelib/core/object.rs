@@ -1,4 +1,4 @@
-use crate::object::{NativeData, TypeDesc, Value};
+use crate::object::{tokens::TypeId, NativeData, TypeDesc, Value};
 use crate::vm::VmContext;
 use anyhow::{bail, Result};
 use crate::exec::builtin_abi::BuiltinError;
@@ -197,7 +197,7 @@ fn weak_handle_type_desc() -> Arc<TypeDesc> {
         vtable: Vec::new(),
         vtable_index: crate::zpkg::NameIndex::new(),
         cold: None,
-        id: crate::object::tokens::TypeId::UNRESOLVED,
+        id: TypeId::UNRESOLVED,
     })).clone()
 }
 

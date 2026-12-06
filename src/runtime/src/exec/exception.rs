@@ -23,7 +23,7 @@
 
 use anyhow::{anyhow, Result};
 
-use crate::object::{NativeData, TypeDesc};
+use crate::object::{tokens::TypeKeyCell, NativeData, TypeDesc};
 use crate::metadata::Module;
 use crate::object::{default_value_for, Value};
 use crate::vm::VmContext;
@@ -55,7 +55,7 @@ pub fn make_missing_symbol_exception(
 /// the fields. Goes through the shared type test (`isa_td`), so a base class
 /// that lives in a lazily loaded package is found too.
 pub fn is_exception_subclass(desc: &TypeDesc, ctx: &VmContext, module: &Module) -> bool {
-    static KEY: crate::object::tokens::TypeKeyCell = crate::object::tokens::TypeKeyCell::new();
+    static KEY: TypeKeyCell = TypeKeyCell::new();
     crate::exec::ops::cast::isa_td(ctx, &module.type_registry, desc, "Std.Exception", &KEY)
 }
 

@@ -43,7 +43,7 @@
 use std::sync::Arc;
 
 use crate::exec::builtin_abi::BuiltinError;
-use crate::object::{NativeData, TypeDesc};
+use crate::object::{tokens::TypeId, NativeData, TypeDesc};
 use crate::object::Value;
 
 pub use crate::object::Monitor;
@@ -138,7 +138,7 @@ fn monitor_handle_type_desc() -> Arc<TypeDesc> {
         vtable: Vec::new(),
         vtable_index: crate::zpkg::NameIndex::new(),
         cold: None,
-        id: crate::object::tokens::TypeId::UNRESOLVED,
+        id: TypeId::UNRESOLVED,
     })).clone()
 }
 
