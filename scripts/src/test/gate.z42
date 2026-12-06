@@ -207,7 +207,7 @@ GateStage[] _gateStages(bool noBuild, string[] benchProjects = null, string[] te
         new GateStage("bench", "stdlib [Benchmark]", "z42",
             () => _testLibCore("bench", benchProjects == null ? _allUnitProjects(_root(), "bench") : benchProjects,
                 true, "", "4", "interp", null, "", "", "")),
-        new GateStage("targets", "manifest targets ([[test]] + [[example]])", "z42", () => _gateTargets()),
+        new GateStage("targets", "manifest targets + z42b contract smokes", "z42", () => _gateTargets()),
         new GateStage("examples", "examples (learn book transcripts)", "z42", () => _gateExamples()),
         new GateStage("docs", "docs (relative links)", () => _testDocs(_root())),
         new GateStage("compiler", "compiler", "z42", () => _testCompiler(true)),
@@ -219,7 +219,9 @@ GateStage[] _gateStages(bool noBuild, string[] benchProjects = null, string[] te
         new GateStage("proc-env", "proc-env", () => _checkProcEnv()),
         new GateStage("layout", "layout", () => _checkLayout()),
         new GateStage("versions", "versions", () => _checkVersions()),
-        new GateStage("doc-lints", "doc-lints", () => _checkDocLints())
+        new GateStage("doc-lints", "doc-lints", () => _checkDocLints()),
+        // 只依赖种子 SDK 的 xtask 契约回归：名单在 check/registry.z42，`check xtask` 用的是同一份。
+        new GateStage("xtask-contracts", "xtask contracts (seed SDK)", () => _runChecks(_xtaskContracts(), "xtask contracts"))
     };
 }
 
@@ -255,7 +257,8 @@ string _unknownGateSkip(GateStage[] stages, string skip) {
     return "";
 }
 
-int _runGateStages(GateStage[] stages, string skip, List<StageTiming> log) {
+// announce=false 时不打 stage 首尾行：stage 编排的自检会嵌套调用它，假的 `=== stage:` 行会混进真实日志。
+int _runGateStages(GateStage[] stages, string skip, List<StageTiming> log, bool announce = true) {
     string bad = _unknownGateSkip(stages, skip);
     if (bad.Length > 0) {
         ConsoleError.WriteLine("error: unknown gate stage in --skip: " + bad + " (see xtask test --list)");
@@ -263,13 +266,13 @@ int _runGateStages(GateStage[] stages, string skip, List<StageTiming> log) {
     }
     foreach (var stage in stages) {
         if (stage.Key.Length > 0 && _skipHas(skip, stage.Key)) { continue; }
-        Console.WriteLine("\n=== stage: " + stage.Name + " ===");
+        if (announce) { Console.WriteLine("\n=== stage: " + stage.Name + " ==="); }
         Stopwatch sw = Stopwatch.StartNew();
         int rc = stage.Body();
         if (rc != 0) { return rc; }
         long ms = sw.Elapsed().TotalMilliseconds();
         log.Add(new StageTiming(stage.Name, ms));
-        Console.WriteLine("--- stage: " + stage.Name + " — " + _fmtDur(ms) + " ---");
+        if (announce) { Console.WriteLine("--- stage: " + stage.Name + " — " + _fmtDur(ms) + " ---"); }
     }
     return 0;
 }

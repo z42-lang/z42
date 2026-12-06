@@ -317,7 +317,7 @@ scripts/
     │   ├── command.z42           `test` 族的命令类 + LibUnitsCommand（test stdlib / bench stdlib 共用）
     │   ├── tooling.z42           stdlib / 目标 / example 共用的工具链准备与显式工具链覆盖
     │   ├── gate.z42              GREEN / e2e 编排 + stage 单源登记 / 只读列表 / 计时
-    │   ├── gate_selfcheck.z42    stage 编排回归（skip / 必跑 / 首败 / 退出码），随 builder 夹具跑
+    │   ├── gate_selfcheck.z42    stage 编排回归（skip / 必跑 / 首败 / 退出码），随 `check xtask` 与 GREEN 的 `xtask contracts` stage 跑
     │   ├── changed.z42           `test changed` / `test --changed`：直接消费 flow 计划的命令与 stage
     │   ├── changed_selfcheck.z42 真实 Git 的工作区归属、重命名、SDK 职责与读取失败回归，由必跑 flows stage 执行
     │   ├── catalog.z42           `test list`：只读语料目录（pretty / json）
@@ -340,7 +340,7 @@ scripts/
     │   │   ├── runner.z42              编排与独立测试工程（统一清单定位、工程布局和主产物选择）
     │   │   ├── e2e.z42                 z42c 命令行与构建夹具套件（用例在 `src/compiler/z42c.driver/tests/fixtures/cli/`）
     │   │   ├── selfhost.z42            自举不动点重建与包比较（包头字段、段集合 / 数据、BLID 排除、目录范围校验）
-    │   │   ├── selfhost_selfcheck.z42  不动点比较的 BLID 排除、包头 / 业务段差异与损坏目录回归，随 compiler 测试跑
+    │   │   ├── selfhost_selfcheck.z42  不动点比较的 BLID 排除、包头 / 业务段差异与损坏目录回归，随 `check xtask` 与 GREEN 的 `xtask contracts` stage 跑
     │   │   ├── projects_selfcheck.z42  真实编译器测试工程的标准清单、自定义 dist 与旧包干扰回归
     │   │   ├── bootstrap.z42           上一版 nightly z42c 能否编当前源（分阶段纪律边界检查）
     │   │   └── incremental{,_workspace}.z42  增量编译暴力对账（逐文件 touch：增量产物 == 全量，逐字节；`_workspace` 为 stdlib 整体读回）
@@ -348,7 +348,7 @@ scripts/
     │   │   ├── units.z42               src/toolchain/<comp>/ 下各工程的 [Test] unit
     │   │   ├── targets.z42             `test toolchain builder` / `bench targets` 入口（_testTargetsCore）+ fixture 工程与 tooling 准备
     │   │   ├── builder_fixtures.z42    builder 命令行与 manifest 目标声明式夹具套件；损坏状态与插件顺序检查留在 targets
-    │   │   ├── targets_selfcheck.z42   夹具清单定位、真实 z42b 发现链路的候选名去重与缺失选择回归
+    │   │   ├── targets_selfcheck.z42   真实 z42b 发现链路的候选名去重与缺失选择回归，随 manifest targets 跑
     │   │   ├── projects_selfcheck.z42  工具链工程发现、声明包名与标准 / 命名清单的真实 runner 回归
     │   │   ├── example.z42             工程清单 `[[example]]` 发现与测试编排
     │   │   └── example_build.z42       example 依赖合并、合成清单与编译 / 执行
@@ -360,8 +360,8 @@ scripts/
     │   │   ├── embedded.z42            嵌入式 test-host 调度（desktop/wasm/ios/android）
     │   │   ├── embedded_corpus.z42     语料枚举 SoT（`test app desktop` 与 `test list` 共用）
     │   │   ├── embedded_golden.z42     golden / 单元语料的 zbc/zpkg 发射
-    │   │   ├── embedded_selfcheck.z42  bundle 回归（RID 类别采样 / 分片全覆盖 / 编译失败 / 旧 manifest），随 builder 夹具跑
-    │   │   └── platform_selfcheck.z42  JUnit 报告的属性转义回归，随 `check xtask` 跑
+    │   │   ├── embedded_selfcheck.z42  bundle 回归（RID 类别采样 / 分片全覆盖 / 编译失败 / 旧 manifest），随 `check xtask` 与 GREEN 的 `xtask contracts` stage 跑
+    │   │   └── platform_selfcheck.z42  JUnit 报告的属性转义回归，随 `check xtask` 与 GREEN 的 `xtask contracts` stage 跑
     │   ├── docs/                 `test docs`
     │   │   ├── links.z42               相对链接死链 + 文档分层 / README 关联文档检查
     │   │   ├── examples.z42            `test docs examples`：学习手册配套示例门
@@ -374,8 +374,9 @@ scripts/
     │   │   ├── {diagcodes,layout,ci_shell,proc_env,versions}.z42  诊断码 / 测试布局 / CI shell / 子进程环境 / 版本一致性
     │   │   ├── doc_lints.z42           stdlib 文档注释 W08xx 检查
     │   │   ├── readme_tree.z42         本 README「源码结构」树 ↔ `scripts/` 下入库文件的双向对账
-    │   │   ├── xtask.z42               `check xtask`：只依赖种子 SDK 的 xtask 契约回归（规划器、stage 编排、夹具清单、workflow 文本、runtime 构建图布局）
-    │   │   └── checks_selfcheck.z42    诊断码检查与 ci-shell 扫描器回归，随 builder 夹具跑
+    │   │   ├── registry.z42            只依赖种子 SDK 的 xtask 契约回归名单与执行器：GREEN 的 `xtask contracts` stage 与 `check xtask` 共用这一份
+    │   │   ├── xtask.z42               `check xtask`：种子 SDK 契约回归加上 xtask 自己的静态检查（flows、ci-shell、proc-env、versions、README 源码树）
+    │   │   └── checks_selfcheck.z42    诊断码检查与 ci-shell 扫描器回归，随 `check xtask` 与 GREEN 的 `xtask contracts` stage 跑
     │   └── sdk/                  桌面 SDK 验证：`package sdk --verify` 的执行器与自检（README 有功能索引）
     │       ├── verify.z42              入口 + 发行包夹具套件（用例在 `src/toolchain/launcher/tests/fixtures/package/`）+ golden 腿
     │       ├── goldens.z42             发行包 golden 编译 / 分模式运行，输出与退出码共同判定

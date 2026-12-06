@@ -18,17 +18,17 @@ int _selfcheckGateStages() {
         new GateStage("later", "selfcheck later", () => _recordGateCall(calls, "later", 0))
     };
     List<StageTiming> log = new List<StageTiming>();
-    int rc = _runGateStages(stages, "skip-me", log);
+    int rc = _runGateStages(stages, "skip-me", log, false);
     _gateAssert(rc == 17, "first failure exit code");
     _gateAssert(String.Join(",", calls.ToArray()) == "required,failed", "skip and short circuit");
     _gateAssert(log.Count == 1 && log[0].Name == "selfcheck required", "successful stage timing");
 
     calls.Clear();
-    rc = _runGateStages(stages, "skip-me,fail later,fail", new List<StageTiming>());
+    rc = _runGateStages(stages, "skip-me,fail later,fail", new List<StageTiming>(), false);
     _gateAssert(rc == 0 && calls.Count == 1 && calls[0] == "required", "required stage and skip separators");
 
     calls.Clear();
-    rc = _runGateStages(stages, "not-a-stage", new List<StageTiming>());
+    rc = _runGateStages(stages, "not-a-stage", new List<StageTiming>(), false);
     _gateAssert(rc == 2 && calls.Count == 0, "unknown skip rejected before any work");
     Console.WriteLine("  ✅ stage runner: registry, required, skip, short circuit, exit codes");
     return 0;

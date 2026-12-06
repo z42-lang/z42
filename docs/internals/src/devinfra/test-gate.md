@@ -26,6 +26,9 @@ xtask test --list
 改动分流类别决定 `--changed` 能否跳过该 stage：不标 = 恒跑（构建波、goldens、秒级的全仓静态检查）；
 `rust` = 只随 Rust 运行时改动；`z42` = 执行 z42 代码，编译器 / stdlib / 运行时的改动都会选中它。
 
+自检的挂载点只有两种：需要构建产物的随构建它的 stage 跑（manifest targets 的 z42b 冒烟）；只依赖种子 SDK 的
+进 `scripts/src/test/check/registry.z42` 的契约回归名单，GREEN 把它跑成恒跑的 `xtask-contracts` stage，`check xtask` 用同一份名单。每个自检只挂一处。
+
 `_runGateStages` 在任何构建或测试开始前校验 `--skip`，未知键直接报错；随后按表顺序执行，
 成功的 stage 记录耗时，第一个非零退出码原样向上传播，后续 stage 不执行。
 

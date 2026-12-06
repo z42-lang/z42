@@ -1,4 +1,5 @@
-// 夹具清单定位与实际 z42b 发现链路：候选名完整匹配去重，缺失名称不执行目标。
+// 实际 z42b 发现链路：候选名完整匹配去重，缺失名称不执行目标。同目录里只需要种子 SDK 的三个回归
+// （点名请求、清单定位、示例目标）登记在 check/registry.z42，不在这里重复挂载。
 namespace Z42Xtask;
 
 using Std.IO;
@@ -7,9 +8,6 @@ using Std.Cli;
 using Z42.Project;
 
 int _selfcheckFixtureTargets(string root, TargetTooling tt) {
-    _selfcheckNamedFixtureRequests(root);
-    _selfcheckFixtureManifest(root);
-    _selfcheckExampleTargets(root);
     string dir = _xtaskWork(root, "fixture-target-selection");
     _resetDir(dir);
     File.WriteAllText(Path.Join(dir, "source.z42"),
@@ -38,7 +36,7 @@ int _selfcheckFixtureTargets(string root, TargetTooling tt) {
     return 0;
 }
 
-void _selfcheckNamedFixtureRequests(string root) {
+int _selfcheckNamedFixtureRequests(string root) {
     foreach (var comp in new string[]{ "interactive", "z42.repl", "missing-component" }) {
         _requireFixtureCommandFailure(() => { _testToolchain(comp, true, "", "unit_ok"); }, "--target selects builder fixtures");
     }
@@ -54,6 +52,7 @@ void _selfcheckNamedFixtureRequests(string root) {
         _gateAssert(_testTargetsCore(dir, "test", "", true) == 0, "unnamed fixture sweeps may skip an offloaded stdlib");
     } finally { Directory.Delete(dir, true); }
     Console.WriteLine("  ✓ named fixture requests: option conflicts and unavailable prerequisites fail");
+    return 0;
 }
 
 void _requireFixtureCommandFailure(Action run, string message) {
@@ -63,7 +62,7 @@ void _requireFixtureCommandFailure(Action run, string message) {
     _gateAssert(rejected, "named fixture request must report " + message);
 }
 
-void _selfcheckFixtureManifest(string root) {
+int _selfcheckFixtureManifest(string root) {
     string dir = _xtaskWork(root, "fixture-manifest-selection");
     _resetDir(dir);
     if (_findManifest(Path.Join(dir, "missing")).ManifestPath != "" || _findManifest(dir).ManifestPath != "") {
@@ -91,9 +90,10 @@ void _selfcheckFixtureManifest(string root) {
     if (_findManifest(dir).ManifestPath != workspace) { throw new Exception("fixture manifest: workspace not selected"); }
     Directory.Delete(dir, true);
     Console.WriteLine("  ✅ fixture manifest: missing, unrelated TOML, named, ambiguous, bare, workspace");
+    return 0;
 }
 
-void _selfcheckExampleTargets(string root) {
+int _selfcheckExampleTargets(string root) {
     string dir = _xtaskWork(root, "example-targets"); _resetDir(dir);
     try {
         Directory.Create(Path.Join(dir, "examples/one/deep"));
@@ -111,4 +111,6 @@ void _selfcheckExampleTargets(string root) {
         string text = _renderExampleManifest("example-test", new string[]{ "examples/demo.z42" }, "out", merged);
         _gateAssert(ManifestLoader.ParseText(text).DepCount == 34, "example manifest retains every merged dependency");
     } finally { Directory.Delete(dir, true); }
+    Console.WriteLine("  ✅ example targets: dependency merge keeps first-wins order and the rendered manifest retains every entry");
+    return 0;
 }
