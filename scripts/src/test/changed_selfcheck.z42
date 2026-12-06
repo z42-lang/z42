@@ -17,7 +17,7 @@ int _selfcheckChangedGit() {
         string fixtureIndex = Path.Join(dir, "fixture-index");
         Environment.SetEnvironmentVariable("GIT_INDEX_FILE", fixtureIndex);
         _gateAssert(_testChangedRun("HEAD", true) == 2, "explicit changed command rejects a non-repository");
-        _gateAssert(_changedGateSkips("HEAD").Length == 0, "non-repository retains every GREEN stage");
+        _gateAssert(_changedGateScope("HEAD").Skip.Length == 0, "non-repository retains every GREEN stage");
         _gitOutput(new string[]{ "init", "--quiet" });
         File.WriteAllText(Path.Join(dir, ".gitignore"), "fixture-index*\n");
         File.WriteAllText(Path.Join(dir, "README.md"), "base\n");
@@ -26,7 +26,7 @@ int _selfcheckChangedGit() {
         _gitOutput(new string[]{ "-c", "user.name=xtask", "-c", "user.email=xtask@example.invalid",
             "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "fixture" });
         _gateAssert(_changedFiles("HEAD").Length == 0, "clean Git diff remains empty");
-        _gateAssert(_changedGateSkips("HEAD") == String.Join(",", _gateStageKeys()), "clean diff skips scoped stages");
+        _gateAssert(_changedGateScope("HEAD").Skip == String.Join(",", _gateStageKeys()), "clean diff skips scoped stages");
 
         _checkWorkspaceChangedGit(dir);
 
@@ -35,18 +35,18 @@ int _selfcheckChangedGit() {
         File.WriteAllText(Path.Join(dir, "src/runtime/tests/new.rs"), "// untracked\n");
         string[] files = _changedFiles("HEAD");
         _gateAssert(String.Join(",", files) == "README.md,src/runtime/tests/new.rs", "tracked and untracked Git changes");
-        _gateAssert(!_skipHas(_changedGateSkips("HEAD"), "rust-units"), "untracked runtime test keeps Rust units");
+        _gateAssert(!_skipHas(_changedGateScope("HEAD").Skip, "rust-units"), "untracked runtime test keeps Rust units");
 
         _checkSdkChangedGit(dir);
 
         // rev-parse 仍成功，但 diff / ls-files 会因损坏索引失败。
         File.WriteAllText(fixtureIndex, "bad index");
         _gateAssert(_testChangedRun("HEAD", true) == 2, "bad index must fail explicit changed command");
-        _gateAssert(_changedGateSkips("HEAD").Length == 0, "bad index must keep every stage");
+        _gateAssert(_changedGateScope("HEAD").Skip.Length == 0, "bad index must keep every stage");
         File.Delete(fixtureIndex);
 
         _gateAssert(_testChangedRun("xtask-missing-base", true) == 2, "invalid base must fail explicit changed command");
-        _gateAssert(_changedGateSkips("xtask-missing-base").Length == 0, "invalid base must keep every stage");
+        _gateAssert(_changedGateScope("xtask-missing-base").Skip.Length == 0, "invalid base must keep every stage");
     } finally {
         Environment.SetCurrentDirectory(cwd);
         if (index == null) { Environment.UnsetEnvironmentVariable("GIT_INDEX_FILE"); }
@@ -73,7 +73,7 @@ void _checkWorkspaceChangedGit(string root) {
     _gateAssert(String.Join(";", _changedFiles("HEAD")) == newTest, "Git preserves literal paths");
     _gateAssert(String.Join(";", _flowTestCommands(_changedFiles("HEAD"), root)) == "xtask test stdlib lib.declared",
         "nested member uses the declared name");
-    string skip = _changedGateSkips("HEAD");
+    string skip = _changedGateScope("HEAD").Skip;
     _gateAssert(!_skipHas(skip, "stdlib") && _skipHas(skip, "compiler") && _skipHas(skip, "rust-units"),
         "private library tests stay narrow even under a workspace directory named src");
     File.Delete(Path.Join(root, newTest));
@@ -114,7 +114,7 @@ void _checkSdkChangedGit(string dir) {
     File.WriteAllText(Path.Join(fixture, "expect.toml"), "# SDK fixture\n");
     _gateAssert(String.Join(";", _flowTestCommands(_changedFiles("HEAD"))) == "xtask package sdk --verify",
         "real Git SDK roles select one verification command");
-    _gateAssert(_changedGateSkips("HEAD") == String.Join(",", _gateStageKeys()),
+    _gateAssert(_changedGateScope("HEAD").Skip == String.Join(",", _gateStageKeys()),
         "SDK verification does not claim GREEN stages");
     Directory.Create(Path.Join(dir, "scripts/src/common"));
     File.WriteAllText(Path.Join(dir, "scripts/src/common/shared.z42"), "// untracked shared script\n");
