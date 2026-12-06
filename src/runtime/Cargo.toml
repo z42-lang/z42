@@ -30,7 +30,7 @@ z42-zpkg = { path = "crates/z42-zpkg" }
 # Custom allocators belong to final static embedding executables.
 mimalloc = { version = "0.1", optional = true }
 dhat = { version = "0.3", optional = true }
-serde_json = "1"   # --list-knobs / --show-config JSON output (config/render.rs)
+serde_json = { version = "1", optional = true }   # --list-knobs / --show-config JSON output (config/render.rs), cli feature
 toml = "1"         # runtime config files: `[runtime]` tables, app sidecars (config/)
 
 smallvec = "1"
@@ -62,7 +62,7 @@ z42-abi    = { path = "crates/z42-abi" }
 z42-macros = { path = "crates/z42-macros" }
 
 [features]
-cli = ["dep:clap", "dep:tracing-subscriber"]
+cli = ["dep:clap", "dep:tracing-subscriber", "dep:serde_json"]
 # 桌面打包图的命名预设（xtask 只传名，内容归 runtime 自身；R0）。
 desktop-dynamic = ["cli", "interp", "jit", "shared-core", "native-interop", "net", "tls"]
 desktop-static  = ["static-embedding", "interp", "jit", "native-interop", "net", "tls"]
@@ -110,6 +110,8 @@ criterion  = { version = "0.8", default-features = false, features = ["cargo_ben
 # Architecture tests parse the production sources as a syntax tree.
 syn = { version = "2", features = ["full", "visit"] }
 proc-macro2 = "1"
+# Tests read JSON reports and knob listings; the library itself needs it for the cli feature only.
+serde_json = "1"
 
 [target.'cfg(loom)'.dev-dependencies]
 loom = "0.7"
