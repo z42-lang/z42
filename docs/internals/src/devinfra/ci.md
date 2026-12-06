@@ -336,7 +336,7 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 有明确重放任务时，`test-host` 跳过 examples 阶段，避免重复组装 SDK；其他宿主检查及本地完整
 `xtask test` 按各自的计划执行。任一路径的失败都由 `ci-ok` 汇总。
 
-`xtask ci test-host` 把 stage 卸给并行 job：linux-x64 跳 `stdlib,compiler,vscode`，
+`xtask ci test-host` 把 stage 卸给并行 job：linux-x64 跳 `stdlib,compiler,vscode-syntax`，
 其余 OS 再多跳 `cross-zpkg,bench`（这两者 host 无关，一条腿够了）。各腿下载 `ci-plan` artifact，
 用 `xtask ci test-host --plan artifacts/ci-plan.json` 消费统一 stage 选择，执行前核对提交、配置与工作区。
 PR 同时选择宿主和标准库验证时，规划器从独立矩阵移出 macOS 解释器项，由 macOS 宿主在已有工具链上执行同一计划选出的标准库用例。

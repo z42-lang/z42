@@ -1,46 +1,12 @@
-// 静态检查与引用报告的入口；名称、说明与处理函数只在此登记。
+// `xtask check` 的命令面：聚合与叶子都从登记表生成，这里不放任何名单。
 namespace Z42Xtask;
 
-using Std.IO;
 using Std.Cli;
-
-class CheckSpec {
-    public string Name;
-    public string Description;
-    public Func<int> Body;
-    public CheckSpec(string name, string description, Func<int> body) {
-        this.Name = name; this.Description = description; this.Body = body;
-    }
-}
-
-CheckSpec[] _checks() {
-    return new CheckSpec[]{
-        new CheckSpec("docs", "documentation links, diagnostic registration, test layout and scripts README tree", () => _checkDocs()),
-        new CheckSpec("release-archives", "release archive contracts without product builds", () => _testPackagesRelease()),
-        new CheckSpec("bench-vm", "native VM benchmark runner contracts on tiny Rust fixtures", () => _selfcheckVmBenchRunner()),
-        new CheckSpec("xtask", "xtask control and execution-contract regressions without product builds", () => _checkXtask()),
-        new CheckSpec("flows", "flow configuration and planner regressions", () => _checkFlows()),
-        new CheckSpec("vscode-syntax", "VSCode grammar agrees with Lexer keywords", () => _testVscodeSyntax()),
-        new CheckSpec("runtime-cargo", "runtime Cargo aliases and legacy trees execute from their own directories", () => _selfcheckRuntimeCargo()),
-        new CheckSpec("diagcodes", "diagnostic registration, documentation, liveness and test coverage", () => _checkDiagCodes()),
-        new CheckSpec("ci-shell", "CI shell variables are assigned before use", () => _checkCiShell()),
-        new CheckSpec("proc-env", "z42 child-process environments use the shared factories", () => _checkProcEnv()),
-        new CheckSpec("layout", "test categories, capabilities and artifact layout agree", () => _checkLayout()),
-        new CheckSpec("versions", "versions.toml agrees with its projections", () => _checkVersions()),
-        new CheckSpec("doc-lints", "stdlib doc comments have no W08xx findings", () => _checkDocLints())
-    };
-}
-
-int _checkDocs() {
-    int c = _testDocs(_root()); if (c != 0) { return c; }
-    c = _checkDiagCodes(); if (c != 0) { return c; }
-    c = _checkLayout(); if (c != 0) { return c; }
-    return _checkReadmeTree();
-}
 
 class CheckCommand : Command {
     public CheckCommand() : base("check", "static checks and code-reference reports") {
-        this.SetDefaultAction("run all checks and report every failure");
+        this.SetDefaultAction("run every registered check once and report every failure");
+        foreach (var group in _checkGroups()) { this.AddCommand(new CheckGroupCommand(group)); }
         foreach (var check in _checks()) { this.AddCommand(new CheckOneCommand(check)); }
     }
     public override int Run() { return _checkAll(); }
@@ -52,13 +18,8 @@ class CheckOneCommand : Command {
     public override int Run() { return this._check.Body(); }
 }
 
-int _checkAll() {
-    string failed = "";
-    foreach (var check in _checks()) {
-        Console.WriteLine("\n── check " + check.Name + " ──");
-        if (check.Body() != 0) { failed = failed.Length == 0 ? check.Name : failed + ", " + check.Name; }
-    }
-    if (failed.Length > 0) { ConsoleError.WriteLine("❌ check: " + failed); return 1; }
-    Console.WriteLine("✅ check: all passed");
-    return 0;
+class CheckGroupCommand : Command {
+    private CheckGroup _group;
+    public CheckGroupCommand(CheckGroup group) : base(group.Name, group.Description) { this._group = group; }
+    public override int Run() { return _runChecks(_checkGroup(this._group.Name), "check " + this._group.Name); }
 }

@@ -340,7 +340,7 @@ void _flowPreflightChecks(FlowConfig cfg) {
         "documentation-only validation preserves cumulative SDK preparation without host suites");
     mixed = _flowSelect(cfg, new string[]{ "README.md", "src/runtime/src/lib.rs" }, root);
     string skip = _ciHostSkips(cfg, mixed, "linux-x64");
-    foreach (var key in new string[]{ "docs", "diagcodes", "layout" }) {
+    foreach (var key in new string[]{ "doc-links", "diagcodes", "layout", "readme-tree" }) {
         _gateAssert(!_skipHas(skip, key), "host validation covers the deferred documentation contract " + key);
     }
     string workflow = File.ReadAllText(Path.Join(root, ".github/workflows/ci.yml"));

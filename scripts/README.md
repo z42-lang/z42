@@ -117,7 +117,7 @@ CI 调度使用 `ci supersede` 按资产差异取消旧 main 运行，`ci check-
 | `test e2e [--dir <cat>] [--file <p>] [--mode interp\|jit]` | 跑 `src/tests/` 端到端（golden + cross-zpkg；最常用） | `cargo build` + golden 产物 | 默认全跑；`--dir`/`--file` narrow |
 | `test stdlib [lib]` | stdlib 源 / 编译器变动 | `build stdlib` + z42b（z42.builder.zpkg） | 各 stdlib lib 的 `[Test]` 通过率 |
 | `test compiler [--no-build]` | z42c 编译器变动 | 自建工具链，或通过 `--no-build` 使用已构建的工具链 | 全成员自举不动点（gen1==gen2）+ [Test] units + e2e |
-| `check docs` / `check release-archives` | 文档契约 / 发布归档实现或自检改动 | 种子 SDK，归档检查另需系统归档工具 | 链接、诊断码、布局 / 全 RID 归档与真实解包，不构建产品 |
+| `check [<name>]`（`check -h` 列出全部；`check docs` / `check xtask` 是聚合） | 静态检查与 xtask 自身契约回归 | 种子 SDK；`release-archives` 另需系统归档工具，`bench-vm` / `runtime-cargo` 另需 cargo | 裸 `check` 把每项各跑一次并汇总；进 GREEN 的项同时也是 stage（`test --list`） |
 | `package sdk --verify` | 改打包系统 / 发行版相关后，验证打包出的 SDK 能独立工作 | 组装出的这份 SDK（缺本机桌面 workload 就先打） | packages.toml 自检（解析 / 组件安装 / 发布归档 / 构建图输出布局）+ 发行包夹具 + packaged z42c/z42vm 跑 golden |
 | `flow plan / run / graph / check / layout` | 本地与 CI 按改动选择流程；`layout` 打印 `artifacts/` 树或某项绝对路径 | `flows.toml` + Git | 可解释计划、JSON 与 Mermaid；详见[流程规划](../docs/internals/src/devinfra/flows.md) |
 | `test changed [base] [--merge-base] [--head <ref>]` | 增量自测（按改动文件挑命令；范围的写法与 `flow plan` 相同） | 上述各命令（in-process 调度） | 仅跑受影响的 |
@@ -370,12 +370,12 @@ scripts/
     │   │   ├── examples_selfcheck.z42  examples stage 跳过与显式 SDK 消费回归，随 stage 自检跑
     │   │   └── learn-prose-diag-allow.txt  学习手册正文里可不配演示的诊断码（examples_book 读）
     │   ├── check/                `check <name>`：静态检查与 xtask 自身契约回归（也是 GREEN 的 stage）
-    │   │   ├── command.z42             检查名称、说明与处理函数的统一登记和 CLI
+    │   │   ├── command.z42             `check` 的命令类：聚合与叶子都从登记表生成，这里不放名单
+    │   │   ├── registry.z42            检查登记表（单源）：叶子名 = `check` 子命令 = GREEN 的 skip 键；docs、xtask 两个聚合，以及种子 SDK 契约回归的名单与执行器
+    │   │   ├── registry_selfcheck.z42 登记表自身的回归：名字唯一、聚合有效、GREEN 与叶子一一对应、契约回归只有一个挂载点
     │   │   ├── {diagcodes,layout,ci_shell,proc_env,versions}.z42  诊断码 / 测试布局 / CI shell / 子进程环境 / 版本一致性
     │   │   ├── doc_lints.z42           stdlib 文档注释 W08xx 检查
     │   │   ├── readme_tree.z42         本 README「源码结构」树 ↔ `scripts/` 下入库文件的双向对账
-    │   │   ├── registry.z42            只依赖种子 SDK 的 xtask 契约回归名单与执行器：GREEN 的 `xtask contracts` stage 与 `check xtask` 共用这一份
-    │   │   ├── xtask.z42               `check xtask`：种子 SDK 契约回归加上 xtask 自己的静态检查（flows、ci-shell、proc-env、versions、README 源码树）
     │   │   └── checks_selfcheck.z42    诊断码检查与 ci-shell 扫描器回归，随 `check xtask` 与 GREEN 的 `xtask contracts` stage 跑
     │   └── sdk/                  桌面 SDK 验证：`package sdk --verify` 的执行器与自检（README 有功能索引）
     │       ├── verify.z42              入口 + 发行包夹具套件（用例在 `src/toolchain/launcher/tests/fixtures/package/`）+ golden 腿
@@ -472,8 +472,8 @@ scripts/
 
 每个命令的详细 Usage 见 `xtask -h`（每层子命令 `-h` 自动生成）与各源文件顶部注释。
 
-上面这棵树与 `scripts/` 下的入库文件由 `test/check/readme_tree.z42` 双向对账（随 `check docs` 与
-`check xtask` 执行）：在 `scripts/` 下增删文件要同步改树，否则检查报红；目录下的 `README.md` 不计入。
+上面这棵树与 `scripts/` 下的入库文件由 `test/check/readme_tree.z42` 双向对账（`xtask check readme-tree`，
+也随 `check docs`、`check xtask` 与 GREEN 执行）：在 `scripts/` 下增删文件要同步改树，否则检查报红；目录下的 `README.md` 不计入。
 
 ### 目录分层规则
 
@@ -552,7 +552,7 @@ xtask test --changed origin/main --merge-base     # 按改动范围的 GREEN（s
 
 ## 按改动选择 CI 资源
 
-`flows.toml` 是目录归属、资源前提与正确性 / 性能消费者的配置入口。`check xtask` 用种子 SDK 验证规划、执行、清单、工作流契约与 runtime 构建图布局；`check bench-vm` 用小型 Rust 夹具验证 VM benchmark runner。`check docs` 聚合链接、诊断码与布局；`check release-archives` 独立验证发布归档，不需要产品构建。控制层改动不因同属 xtask 而触发所有产品测试。
+`flows.toml` 是目录归属、资源前提与正确性 / 性能消费者的配置入口。`check xtask` 用种子 SDK 验证规划、执行、清单、工作流契约与 runtime 构建图布局；`check bench-vm` 用小型 Rust 夹具验证 VM benchmark runner。`check docs` 聚合链接、诊断码、布局与 README 源码树；`check release-archives` 独立验证发布归档，不需要产品构建。检查登记在 `src/test/check/registry.z42`，一个检查只登记一次：叶子名就是 `check` 的子命令名，也是它作为 GREEN stage 时的 skip 键。控制层改动不因同属 xtask 而触发所有产品测试。
 `test stdlib --plan` 与 `bench stdlib --plan` 保留计划所属包及分片；`bench vm --base <树>` 直接对两棵 Rust 树做 Criterion A/B。完整配置说明见[流程规划](../docs/internals/src/devinfra/flows.md)。
 
 CI 文档工具安装使用 `xtask setup book-tools`，Binaryen 静态构建使用 `xtask setup wasm-opt`。

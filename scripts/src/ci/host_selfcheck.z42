@@ -10,7 +10,7 @@ void _ciHostChecks(FlowConfig cfg) {
         _gateAssert(_strIn(_flowOutputs(cfg, full), flag), "full policy selects the jobs without workflow event fallbacks: " + flag);
     }
     string linux = _ciHostSkips(cfg, full, "linux-x64");
-    _gateAssert(_skipHas(linux, "stdlib") && _skipHas(linux, "compiler") && _skipHas(linux, "vscode") && _skipHas(linux, "rust-units") && _skipHas(linux, "examples"), "host delegates dedicated jobs, full runtime and packaged examples");
+    _gateAssert(_skipHas(linux, "stdlib") && _skipHas(linux, "compiler") && _skipHas(linux, "vscode-syntax") && _skipHas(linux, "rust-units") && _skipHas(linux, "examples"), "host delegates dedicated jobs, full runtime and packaged examples");
     _gateAssert(!_skipHas(linux, "cross-zpkg") && !_skipHas(linux, "bench"), "linux retains required fixture and benchmark lanes");
     string mac = _ciHostSkips(cfg, full, "macos-arm64");
     _gateAssert(_skipHas(mac, "cross-zpkg") && _skipHas(mac, "bench") && _unknownGateSkip(_gateStages(true), mac).Length == 0, "other hosts omit linux-only work with valid skip keys");

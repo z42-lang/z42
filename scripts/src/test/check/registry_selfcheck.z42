@@ -1,0 +1,61 @@
+// 登记表自身的回归：名字唯一、聚合名有效、进 GREEN 的叶子与静态 stage 一一对应、契约回归只挂在 `xtask` 聚合下。
+namespace Z42Xtask;
+
+using Std.IO;
+using Std.Collections;
+
+string[] _checkNames(CheckSpec[] specs) {
+    var names = new List<string>();
+    foreach (var spec in specs) { names.Add(spec.Name); }
+    return names.ToArray();
+}
+
+int _selfcheckCheckRegistry() {
+    var groups = new List<string>();
+    foreach (var group in _checkGroups()) {
+        _gateAssert(group.Name.Length > 0 && group.Description.Length > 0 && !groups.Contains(group.Name), "aggregate names are unique and described");
+        groups.Add(group.Name);
+    }
+    var taken = new List<string>();
+    foreach (var group in groups) { taken.Add(group); }
+    foreach (var check in _checks()) {
+        _gateAssert(check.Name.Length > 0 && check.Description.Length > 0 && check.Body != null, "leaf is named, described and has a body");
+        _gateAssert(!taken.Contains(check.Name), "leaf names do not shadow aggregates or other leaves");
+        taken.Add(check.Name);
+        foreach (var group in _splitWords(check.Groups)) {
+            _gateAssert(groups.Contains(group), "leaf names a registered aggregate: " + check.Name);
+        }
+    }
+    // 进 GREEN 的叶子在 stage 表里各有一条镜像：skip 键就是叶子名，恒跑。
+    GateStage[] all = _gateStages(true);
+    foreach (var check in _checks()) {
+        if (check.Stage.Length == 0) { continue; }
+        int hits = 0;
+        foreach (var stage in all) {
+            if (stage.Key != check.Name) { continue; }
+            hits = hits + 1;
+            _gateAssert(stage.Name == check.Stage && stage.Changes == "", "GREEN stage mirrors its leaf: " + check.Name);
+        }
+        _gateAssert(hits == 1, "each staged leaf owns exactly one GREEN stage: " + check.Name);
+    }
+    bool contractsStage = false;
+    foreach (var stage in all) {
+        if (stage.Key == "xtask-contracts") { contractsStage = stage.Changes == ""; }
+    }
+    _gateAssert(contractsStage, "the seed-SDK contracts form one always-run stage");
+    // 契约回归不是子命令，只能经 `xtask` 聚合到达；聚合里的叶子另由自己的 stage 覆盖。
+    string[] xtaskNames = _checkNames(_checkGroup("xtask"));
+    foreach (var contract in _xtaskContracts()) {
+        _gateAssert(contract.Body != null && !taken.Contains(contract.Name), "contract is named and has a body");
+        taken.Add(contract.Name);
+        _gateAssert(_strIn(xtaskNames, contract.Name), "check xtask reaches " + contract.Name);
+    }
+    foreach (var check in _checks()) {
+        _gateAssert(check.InGroup("xtask") == _strIn(xtaskNames, check.Name), "check xtask holds exactly the xtask-tagged leaves");
+    }
+    foreach (var group in groups) {
+        _gateAssert(_checkGroup(group).Length > 0, "aggregate has members: " + group);
+    }
+    Console.WriteLine("  ✅ check registry: unique names, valid aggregates, GREEN mirrors, single contract mount");
+    return 0;
+}

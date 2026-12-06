@@ -36,7 +36,7 @@ JsonValue _ciStdlibLeg(string os, string platform, string mode, string shard) {
 string _ciHostSkips(FlowConfig cfg, FlowPlan plan, string rid) {
     var skip = new List<string>();
     skip.AddRange(_splitWords(_flowSkipStages(cfg, plan).Replace(",", " ")));
-    skip.AddRange(new string[]{ "stdlib", "compiler", "vscode" });
+    skip.AddRange(new string[]{ "stdlib", "compiler", "vscode-syntax" });
     if (rid != "linux-x64") { skip.AddRange(new string[]{ "cross-zpkg", "bench" }); }
     string[] outputs = _flowOutputs(cfg, plan);
     if (_strIn(outputs, "runtime_checks")) { skip.Add("rust-units"); }
