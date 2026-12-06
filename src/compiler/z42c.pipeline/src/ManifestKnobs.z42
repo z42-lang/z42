@@ -34,17 +34,6 @@ public sealed class KnobResult {
     public bool             Strip;
     public string[]         Errors;      // 用法错误（未知键 / kind / 旋钮名 / pack 冲突）；非空 ⇒ 不得继续编译
     public int              ErrorCount;
-    /// 非致命告警（deps-plugin-routing 收尾的超期形态提示等）；调用方呈现、不拦构建。
-    /// body 字段（种子 ABI：ctor 签名不动）。
-    public string[]         Warnings = new string[0];
-    public int              WarningCount;
-    public void AddWarn(string line) {
-        string[] g = new string[this.WarningCount + 1];
-        int i = 0;
-        while (i < this.WarningCount) { g[i] = this.Warnings[i]; i = i + 1; }
-        g[this.WarningCount] = line;
-        this.Warnings = g; this.WarningCount = this.WarningCount + 1;
-    }
     public KnobResult() {
         this.OptSet = 0; this.Features = null; this.Lints = null; this.Packed = true; this.Strip = false;
         this.Errors = new string[0]; this.ErrorCount = 0;

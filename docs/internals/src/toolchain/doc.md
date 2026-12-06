@@ -39,7 +39,8 @@ z42 doc <args>                      launcher：`doc` 原样转发
   在参数表里分不开。语义级索引落地后由它给出全限定的 ID。
 - 嵌套类型记作 `Outer+Inner`（与编译器展平嵌套类型的命名一致）；构造器记作 `Type.ctor(...)`，索引器
   `Type.this[...]`；`impl I for T` 的方法并入 `T`，目标写短名时按本文件命名空间补全。
-- **可见性**：显式修饰符优先；否则接口成员 public、命名空间级 internal、类成员 private；枚举成员随枚举。
+- **可见性**：显式修饰符优先；否则接口成员 public、命名空间级 internal、类成员 private；枚举成员随枚举，
+  union 分支随 union（分支记作 `Ns.Union<T,E>.Case`）。
 - 签名只用 AST 渲染；参数默认值只写出字面量、负数字面量、名字与成员链，其余记 `…`。
 - 摘要 = doc 首段，遇空行或首个 `@` 行即止。
 - `DocParser.Parse` 把 doc 原文拆成 `DocComment{Summary, Body, Tags[], Links[], Examples[], Hidden}`：

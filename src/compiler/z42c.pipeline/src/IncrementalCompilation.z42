@@ -333,7 +333,7 @@ public static class IncrementalCompilation {
                              || (prevH.Get(cur.Names[k]) as string) != cur.Hashes[k];
                     if (diff && !seen.ContainsKey(cur.Names[k])) {
                         seen.Put(cur.Names[k], cur);
-                        cnt = IncrementalCompilation._add(items, cnt, cur.Names[k]); items = IncrementalCompilation._last;
+                        cnt = IncrementalCompilation._add(ref items, cnt, cur.Names[k]);
                         if (debug) {
                             ConsoleError.WriteLine("  [name-changed] " + IncrementalBuild.Rel(projectDir, srcs[i])
                                 + " :: " + cur.Names[k]);
@@ -346,7 +346,7 @@ public static class IncrementalCompilation {
                     while (q < prev.NsCount) {
                         if (!curH.ContainsKey(prev.NsNames[q]) && !seen.ContainsKey(prev.NsNames[q])) {
                             seen.Put(prev.NsNames[q], cur);
-                            cnt = IncrementalCompilation._add(items, cnt, prev.NsNames[q]); items = IncrementalCompilation._last;
+                            cnt = IncrementalCompilation._add(ref items, cnt, prev.NsNames[q]);
                             if (debug) {
                                 ConsoleError.WriteLine("  [name-removed] " + IncrementalBuild.Rel(projectDir, srcs[i])
                                     + " :: " + prev.NsNames[q]);
@@ -399,16 +399,14 @@ public static class IncrementalCompilation {
 
 
 
-    // 追加（扩容经 _last 旁路返回新数组；z42 无 ref 参）。
-    private static string[] _last = null;
-    private static int _add(string[] items, int n, string v) {
+    // 追加（容量不够时扩容，经 ref 交回新数组）。
+    private static int _add(ref string[] items, int n, string v) {
         if (n == items.Length) {
             string[] b = new string[items.Length * 2];
             int k = 0; while (k < n) { b[k] = items[k]; k = k + 1; }
             items = b;
         }
         items[n] = v;
-        IncrementalCompilation._last = items;
         return n + 1;
     }
     public static string WriteCacheZbc(string cacheDir, string projectDir, string src, IrModule irm) {

@@ -24,17 +24,11 @@ public static class DepScan {
     // 否则非声明的同名 instance 方法（如 flat 目录里 z42c.semantics 的 IrGen.Intern 撞 z42c.ir 的
     // ZbcStringPool.Intern）会让键歧义被 Seal 剔除 → bare VCall（应 FQ call）。nsMap/TSIG 不过滤
     // （DEPS 用全名单 first-wins；ImportedSymbols 由 using 激活过滤）。
-    public static DepScanResult Scan(string libsDir, string excludeName, string[] declaredDeps, int declaredCount) {
-        // 单目录 = 多目录的退化形态（Milestone 1 flat dist / 单工程 Z42_LIBS 走这里）。
-        string[] one = new string[1];
-        one[0] = libsDir;
-        return DepScan.ScanDirs(one, 1, excludeName, declaredDeps, declaredCount, null);
-    }
-
+    //
+    // 单目录（flat dist / 单工程 Z42_LIBS）是多目录的退化形态：dirCount=1，扫描序与旧 _sortedZpkgs 一致 → 产物 byte-identical。
     // Milestone 2（per-member 布局）：成员产物落各自 dist 目录，故兄弟解析需扫**多个** libsDir。
     // dirs[0..dirCount) 全部 *.zpkg 合并后**prelude-first + Ordinal**（按 basename）排序——
-    // first-wins 跨目录确定（加载顺序确定性规则：成员名唯一，无跨目录同名碰撞）。单目录调用方
-    // 经 Scan 退化到此（dirCount=1），扫描序与旧 _sortedZpkgs 一致 → 产物 byte-identical。
+    // first-wins 跨目录确定（加载顺序确定性规则：成员名唯一，无跨目录同名碰撞）。
     // tier：解析分档 + 不可见包名（见 WsTier.z42 / ZpkgPathSort._sortedZpkgsMulti）；null = 全可见。
     [Suppress("style.fnLinesHard", "118 body lines；拆分见 code-organization.md")]
     public static DepScanResult ScanDirs(string[] dirs, int dirCount, string excludeName, string[] declaredDeps, int declaredCount,

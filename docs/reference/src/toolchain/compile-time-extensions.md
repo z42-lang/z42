@@ -209,13 +209,17 @@ public sealed class NoEmptyCatchAnalyzer : Analyzer {
 
 **契约刻意没有 delegate**（z42c 规避 delegate；命名 delegate 跨 zpkg 会丢全限定名）。
 
-### ⚠️ `SyntaxKind` 目前只有 6 种
+### ⚠️ `SyntaxKind` 目前只有 7 种
 
 ```
-CatchClause=1  TryCatchStmt=2  ClassDecl=3  MethodDecl=4  WhileStmt=5  ForStmt=6
+CatchClause=1  TryCatchStmt=2  ClassDecl=3  MethodDecl=4  WhileStmt=5  ForStmt=6  AttributedMethod=7
 ```
 
 观察面就这么宽 —— 想在表达式、字段、属性上做 lint，现在还挂不上去。
+
+驱动的遍历范围：类成员、方法体、局部函数体、`impl` 块里的方法、属性与索引器的访问器体，以及方法体里的
+各控制流语句（`if` / 循环 / `using` 块 / `switch` 分支 / `try` / `catch` / `finally`）；表达式与 lambda 体不入，
+写在里面的语句不会被观察到。
 
 ### `AnalyzerSeverity`
 

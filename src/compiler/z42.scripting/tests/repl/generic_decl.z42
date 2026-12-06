@@ -26,4 +26,8 @@ void test_generic_decl() {
     // var 仍走推断路径
     Assert.Equal("2", _step(s, "var v = a.Count"));
     Assert.Equal("2", _step(s, "v"));
+    // 三层嵌套的闭合 `>>>` 是单个 token：深度要按 -3 记，否则判不成声明、`deep` 不入会话。
+    Assert.Equal("List", _step(s, "List<List<List<int>>> deep = new()"));
+    Assert.Equal("ok", _step(s, "deep.Add(new List<List<int>>())"));
+    Assert.Equal("1", _step(s, "deep.Count"));
 }

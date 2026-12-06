@@ -275,7 +275,7 @@ public static class DocMd {
             DocMd._memberIndex(sb, ms);
         }
 
-        // 每个 public 成员一节；有公开说明的枚举成员也可直接从索引跳转。
+        // 每个 public 成员一节；有公开说明的枚举成员 / union 分支也可直接从索引跳转。
         int j = 0;
         while (j < ms.Length) {
             if (DocMd._hasMemberSection(ms[j])) { DocMd._member(sb, ms[j]); }
@@ -284,8 +284,8 @@ public static class DocMd {
     }
 
     private static bool _hasMemberSection(DocItem m) {
-        return DocMd._isPublic(m) && !m.IsType()
-            && (m.Kind != DocKind.EnumMember || DocMd._hasPublicDoc(m));
+        bool needsDoc = m.Kind == DocKind.EnumMember || m.Kind == DocKind.UnionCase;
+        return DocMd._isPublic(m) && !m.IsType() && (!needsDoc || DocMd._hasPublicDoc(m));
     }
 
     private static bool _isPublic(DocItem item) {

@@ -1,0 +1,5 @@
+desc = "携带条目解析不了：构建失败并给出原因，不以未捕获异常收场"
+args = ["build", "{case}/z42.toml"]
+exit = "nonzero"
+output_contains = ["compile failed", "[plugins.export]", "plugins/missing"]
+output_not_contains = ["uncaught exception", "NullReferenceException"]

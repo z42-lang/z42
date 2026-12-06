@@ -23,7 +23,8 @@ public class Z42cCompiler : ICompiler {
         return new PluginCheck(pi.Error, PluginCaps.ForBuild(pi.Caps), PluginCaps.Describe(pi.Caps));
     }
 
-    // HostTarget：packed 单产物、不解析 path 闭包（z42b 自己编排闭包）、不增量。解析域 = req.Deps 各 zpkg 的父目录集。
+    // HostTarget：packed 单产物、不解析 path 闭包（z42b 自己编排闭包）、增量按请求（req.Incremental）。
+    // 解析域 = req.Deps 各 zpkg 的父目录集。
     private static CompileResult _viaSession(CompileRequest req) {
         string[] libs = new string[req.Deps.Length];
         int libsN = 0;

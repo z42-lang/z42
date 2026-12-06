@@ -63,7 +63,7 @@ public sealed class ParseAllOut {
 
 
 // `z42c build <toml>`：manifest → 源发现 → 逐文件编译 → packed zpkg → dist/<name>.zpkg。
-// MVP：单工程/packed/无增量（镜像 C# PackageCompiler.BuildTarget 关键路径）。
+// 单工程与 workspace 成员共用本路径（成员经 memberDomain / tier 区分，见下）。
 // cacheDirOverride：workspace 构建由 WorkspaceLayoutPlan 给出成员 cache 目录（成员 toml 通常无 [build]，按单工程解析会落进
 // 源码树）；"" = 按本工程 manifest 解析（BuildLayout）。
 // tier：解析**分档**（见 z42c.pipeline 的 WsTier.z42）——成员 dist 只答成员包、外部档只答
@@ -343,12 +343,12 @@ PluginSetupOut _resolvePluginSetup(ProjectManifest pm, string projectDir, string
     o.AzPaths = azPaths;
     // 插件身份指纹并入增量指纹（「产物纳入指纹」）——揉进每个文件源 hash，则「换 generator 但源没变」也令
     // 所有缓存失效。空 → `""` → `text+""==text` → 源 hash 不变 → 自举 byte-identical。
-    o.HandlerFp = _pluginFingerprint(azPaths, azPaths);
+    o.HandlerFp = _pluginFingerprint(azPaths);
     return o;
 }
 
-// ── ④ 源文本读入 + 源 hash（probe / ZbcFileZ / meta 三处复用；SHA-256 解释执行曾是
-//    D8 增量差价主项）。parallelize-package-compile ★①：per-file 读+哈希并行（各写独立槽，确定性）。
+// ── ④ 源文本读入 + 源 hash（probe / ZbcFileZ / meta 三处复用）。
+//    per-file 读+哈希并行（各写独立槽，确定性）。
 SourceInputs _readAndHashSources(string[] srcs, string handlerFp) {
     return SourceReader.Read(srcs, handlerFp, ParallelConfig.Jobs(srcs.Length));
 }
@@ -422,8 +422,6 @@ KnobResult _resolveKnobs(ProjectManifest pm, string tomlPath, bool isRelease, in
         while (ke < kn.ErrorCount) { ConsoleError.WriteLine("z42c: " + kn.Errors[ke]); ke = ke + 1; }
         return null;
     }
-    int kw = 0;
-    while (kw < kn.WarningCount) { ConsoleError.WriteLine("z42c: " + kn.Warnings[kw]); kw = kw + 1; }
     return kn;
 }
 
