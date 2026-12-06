@@ -34,6 +34,11 @@ using Z42.IR.BinaryFormat;   // ZbcEncoder（Write 编码）
 public class IrInstr {
     public virtual string Dump() { return "?instr"; }
 
+    // 源码行表条目下标（1-based，指向所属函数**优化前**的 LineTable；0 = 未标注）。只在编译期优化管线
+    // 期间有意义：z42c.optimization 的 IrLineTable 在管线入口标注、出口据此回写条目位置；pass 搬动指令对象
+    // 时标注跟着走，新造或替换指令的 pass 须自己给值。不写入 zbc。
+    public int LineRef;
+
     // 定义寄存器；无定义者 null。
     public virtual TypedReg DefReg() { return null; }
     // 改写定义寄存器；无定义者忽略。

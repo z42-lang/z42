@@ -1,0 +1,94 @@
+// IrLineTable —— 让 DBUG 行表跟上优化后的指令流。
+//
+// 行表条目按 (blockIdx, instrIdx) 定位源码行，运行期取「不越过当前位置的最后一条」。优化 pass 删指令、移块、
+// 外提、内联都会挪动指令下标，条目却留在原处：temp-DCE 删掉 throw 之前的几条死指令，throw 就落进上一行的
+// 区间，release 构建的栈回溯报错行。
+//
+// 管线入口 Annotate：每条指令记下自己所在的条目（IrInstr.LineRef）。pass 搬动指令对象，标注跟着走；新造的
+// 指令没有来源，由产出它的 pass 给——替换某条指令的继承被替换者（const-fold、循环内分配复用），内联体连同
+// 形参 copy 归调用点（栈回溯报调用行，与不内联时调用方那一帧一致）。
+// 管线出口 Rebuild：按最终指令序重扫，标注变化处落一条条目；未标注的指令落在前一条的区间里。
+// Opt.None 不进这套机制，debug 构建的行表逐字节不变。
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+public sealed class IrLineTable {
+
+    // 管线入口：须早于第一个改写指令流的 pass（含 IrInline）。
+    public static void Annotate(IrModule m) {
+        int fi = 0;
+        while (fi < m.FuncCount) { IrLineTable._annotate(m.Functions[fi]); fi = fi + 1; }
+    }
+
+    // 管线出口：所有 pass 跑完后按最终指令序回写。
+    public static void Rebuild(IrModule m) {
+        int fi = 0;
+        while (fi < m.FuncCount) { IrLineTable._rebuild(m.Functions[fi]); fi = fi + 1; }
+    }
+
+    // 无体、无行表、[MethodImpl(NoOptimization)] 的函数不进任何改写指令流的 pass，行表原样保留。
+    private static bool _tracked(IrFunction f) {
+        return f.BlockCount > 0 && f.LineCount > 0 && !IrMethodImpl.Has(f, IrMethodImpl.NoOptimization);
+    }
+
+    // 每条指令记下「不越过它的最后一条条目」（下标 +1；0 = 首条条目之前）。行表按 (block, instr) 非降序——
+    // 与运行期二分查表同一前提——一趟归并即可。
+    private static void _annotate(IrFunction f) {
+        if (!IrLineTable._tracked(f)) { return; }
+        IrLineEntry[] table = f.LineTable;
+        int t = 0;
+        int bi = 0;
+        while (bi < f.BlockCount) {
+            IrInstr[] ins = f.Blocks[bi].Instrs;
+            int ii = 0;
+            while (ii < f.Blocks[bi].InstrCount) {
+                while (t < f.LineCount && IrLineTable._covers(table[t], bi, ii)) { t = t + 1; }
+                ins[ii].LineRef = t;
+                ii = ii + 1;
+            }
+            bi = bi + 1;
+        }
+    }
+
+    // 条目 e 是否覆盖位置 (bi, ii)。
+    private static bool _covers(IrLineEntry e, int bi, int ii) {
+        return e.BlockIdx < bi || (e.BlockIdx == bi && e.InstrIdx <= ii);
+    }
+
+    private static void _rebuild(IrFunction f) {
+        if (!IrLineTable._tracked(f)) { return; }
+        // 先数后写：落下的条目数没有「不超过原条目数」的上界——外提把高行号的指令提到低行号指令之前，
+        // 标注先升后降，同一条目会在两处各落一次。
+        int count = IrLineTable._emit(f, null);
+        IrLineEntry[] table = new IrLineEntry[count];
+        IrLineTable._emit(f, table);
+        f.LineTable = table; f.LineCount = count;
+    }
+
+    // 按最终指令序扫一遍，标注变化处落一条条目，返回落下的条目数。table 为 null 时只数不写。
+    private static int _emit(IrFunction f, IrLineEntry[] table) {
+        IrLineEntry[] old = f.LineTable;
+        int k = 0;
+        int last = 0;
+        int bi = 0;
+        while (bi < f.BlockCount) {
+            IrInstr[] ins = f.Blocks[bi].Instrs;
+            int ii = 0;
+            while (ii < f.Blocks[bi].InstrCount) {
+                int r = ins[ii].LineRef;
+                if (r != 0 && r != last) {
+                    if (table != null) {
+                        IrLineEntry e = old[r - 1];
+                        table[k] = new IrLineEntry(bi, ii, e.Line, e.HasFile, e.File, e.Column);
+                    }
+                    k = k + 1;
+                    last = r;
+                }
+                ii = ii + 1;
+            }
+            bi = bi + 1;
+        }
+        return k;
+    }
+}

@@ -1,0 +1,167 @@
+// 行表随优化后的指令流重排（IrLineTable）：源 → IrGen → 优化管线 → 行表断言。
+// 查法与运行期 resolve_line 相同——取不越过当前位置的最后一条条目；断言的是「优化后落在某个位置的
+// 指令，报的是它自己的源码行」。位置下标取自确定性 IR，与同目录其它 dump 断言同一前提。
+namespace LineTableTests;
+
+using Z42.IR;
+using Z42.Optimization;
+using Z42.Emission;
+using Std.Harness;
+
+IrFunction _fn(IrModule m, string name) {
+    int i = 0;
+    while (i < m.FuncCount) {
+        if (m.Functions[i].Name == name) { return m.Functions[i]; }
+        i = i + 1;
+    }
+    return null;
+}
+
+IrModule _build(string src, int optSet) {
+    return IrDump.BuildModuleDOpt(src, "<input>", null, null, optSet).Module;
+}
+
+// 不越过 (bi, ii) 的最后一条条目的行号；之前没有条目 → 0。
+int _lineAt(IrFunction f, int bi, int ii) {
+    int line = 0;
+    int i = 0;
+    while (i < f.LineCount) {
+        IrLineEntry e = f.LineTable[i];
+        if (e.BlockIdx > bi || (e.BlockIdx == bi && e.InstrIdx > ii)) { break; }
+        line = e.Line;
+        i = i + 1;
+    }
+    return line;
+}
+
+// 首块里对 func 的 CallInstr 下标；没有 → -1。
+int _callAt(IrFunction f, string func) {
+    int ii = 0;
+    while (ii < f.Blocks[0].InstrCount) {
+        if (f.Blocks[0].Instrs[ii] is CallInstr && (f.Blocks[0].Instrs[ii] as CallInstr).Func == func) { return ii; }
+        ii = ii + 1;
+    }
+    return -1;
+}
+
+bool _sameBody(IrFunction a, IrFunction b) {
+    if (a.BlockCount != b.BlockCount) { return false; }
+    int bi = 0;
+    while (bi < a.BlockCount) {
+        if (a.Blocks[bi].InstrCount != b.Blocks[bi].InstrCount) { return false; }
+        int ii = 0;
+        while (ii < a.Blocks[bi].InstrCount) {
+            if (a.Blocks[bi].Instrs[ii].Dump() != b.Blocks[bi].Instrs[ii].Dump()) { return false; }
+            ii = ii + 1;
+        }
+        bi = bi + 1;
+    }
+    return true;
+}
+
+bool _sameTable(IrFunction a, IrFunction b) {
+    if (a.LineCount != b.LineCount) { return false; }
+    int i = 0;
+    while (i < a.LineCount) {
+        IrLineEntry x = a.LineTable[i];
+        IrLineEntry y = b.LineTable[i];
+        if (x.BlockIdx != y.BlockIdx || x.InstrIdx != y.InstrIdx || x.Line != y.Line || x.Column != y.Column) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+[Test]
+void test_removed_instructions_do_not_shift_later_lines() {
+    // 两条死局部被消掉，Helper 调用从 (0,6) 前移；行表没跟上时它落进第 4 行的区间。
+    // Helper 体含调用 → 不在内联白名单，调用点留得住。
+    string src = "int Helper(int n) { return n.ToString().Length; }\n"
+        + "int Work(int n) {\n"
+        + "    int unused1 = n + 1;\n"
+        + "    int unused2 = n * 2;\n"
+        + "    return Helper(n);\n"
+        + "}";
+    Assert.Equal(6, _callAt(_fn(_build(src, Opt.None), "Work"), "Helper"));
+
+    IrFunction dce = _fn(_build(src, Opt.Dce), "Work");
+    Assert.Equal(4, _callAt(dce, "Helper"));
+    Assert.Equal(5, _lineAt(dce, 0, 4));
+
+    IrFunction all = _fn(_build(src, Opt.All), "Work");
+    Assert.Equal(2, _callAt(all, "Helper"));
+    Assert.Equal(5, _lineAt(all, 0, 2));
+}
+
+[Test]
+void test_const_folded_instruction_keeps_the_replaced_line() {
+    // then 块首的 `2 + 3` 折成一条新 const，两个操作数常量随后被 DCE 删光——折出的 const 成了块里第一条
+    // 指令。它得带着被折的 add 的行，否则块首落在前一条条目（if 那行）的区间里。
+    string src = "int Work(int n, int m) {\n"
+        + "    int x = n + m;\n"
+        + "    if (n > 0) {\n"
+        + "        int unused1 = 2 + 3;\n"
+        + "        int unused2 = m * 2;\n"
+        + "        return x;\n"
+        + "    }\n"
+        + "    return 0;\n"
+        + "}";
+    IrFunction f = _fn(_build(src, Opt.ConstFold | Opt.Dce), "Work");
+    Assert.True(f.Blocks[1].Instrs[0] is ConstI64Instr);
+    Assert.Equal(4, _lineAt(f, 1, 0));
+    Assert.Equal(5, _lineAt(f, 1, 1));
+}
+
+[Test]
+void test_inlined_body_reports_the_call_line() {
+    // Leaf 的体克隆到调用点：行表里只该有调用方的行（第 5、6 行），Leaf 自己的第 2 行不出现。
+    string src = "int Leaf(int n) {\n    return n + 1;\n}\n"
+        + "int Caller(int x) {\n    int y = x * 2;\n    return Leaf(y);\n}";
+    IrFunction f = _fn(_build(src, Opt.Inline), "Caller");
+    Assert.Equal(6, f.Blocks[0].InstrCount);
+    Assert.Equal(2, f.LineCount);
+    Assert.Equal(5, f.LineTable[0].Line);
+    Assert.Equal(0, f.LineTable[0].InstrIdx);
+    Assert.Equal(6, f.LineTable[1].Line);
+    Assert.Equal(3, f.LineTable[1].InstrIdx);
+}
+
+[Test]
+void test_hoisted_instruction_keeps_its_line() {
+    // 循环不变量 `n * 2` 的 const 提到 pre-header 末尾（第 4 行），其后 cond 块（第 3 行）、循环体（第 4 行）
+    // 照旧——同一条源码行落在两处，落下的条目数（6）超过原条目数（5）。
+    string src = "int Work(int n) {\n"
+        + "    int x = n + 1;\n"
+        + "    while (n > 0) {\n"
+        + "        int y = n * 2;\n"
+        + "        x = x + y;\n"
+        + "    }\n"
+        + "    return x;\n"
+        + "}";
+    Assert.Equal(5, _fn(_build(src, Opt.None), "Work").LineCount);
+
+    IrFunction f = _fn(_build(src, Opt.Licm), "Work");
+    Assert.Equal(6, f.LineCount);
+    Assert.Equal(4, _lineAt(f, 0, 4));
+    Assert.Equal(3, _lineAt(f, 1, 0));
+    Assert.Equal(4, _lineAt(f, 2, 0));
+    Assert.Equal(5, _lineAt(f, 2, 2));
+}
+
+[Test]
+void test_nooptimization_body_keeps_its_table() {
+    // [MethodImpl(NoOptimization)] 的体不进任何 pass：指令与行表同 -O0 逐条一致（同模块的 Work 已被优化）。
+    string src = "[MethodImpl(MethodImplOptions.NoOptimization)]\n"
+        + "int Frozen(int n) {\n"
+        + "    int unused = n * 2;\n"
+        + "    return n + 1;\n"
+        + "}\n"
+        + "int Work(int n) {\n"
+        + "    int unused = n * 2;\n"
+        + "    return Frozen(n) + 1;\n"
+        + "}";
+    IrModule raw = _build(src, Opt.None);
+    IrModule opt = _build(src, Opt.All);
+    Assert.True(_sameBody(_fn(raw, "Frozen"), _fn(opt, "Frozen")));
+    Assert.True(_sameTable(_fn(raw, "Frozen"), _fn(opt, "Frozen")));
+    Assert.False(_sameBody(_fn(raw, "Work"), _fn(opt, "Work")));
+}
