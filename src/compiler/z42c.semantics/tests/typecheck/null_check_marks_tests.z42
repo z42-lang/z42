@@ -189,6 +189,60 @@ void test_reassign_clears_obligation() {
     Assert.Equal("", SemanticDump.FirstErrorCode(src));
 }
 
+// ── 返回值标记随签名走（`Z42FuncType.WithTypes`）─────────────────────
+//
+// `?` 是签名上的旁路字段（不进 `Name()` / `Dump()`）。代换型参得到的签名必须把它一起带走，
+// 手搓的访问器签名也要填上，调用点手里有已解析签名就要经 `BoundCall.Marked` 打标——
+// 这三处漏任何一处，被调方标了 `?` 都无人检查。
+
+// 显式类型实参：`First<string>(xs)` 的结果照样受检。
+[Test]
+void test_explicit_type_arg_keeps_return_mark_errors() {
+    string src = "namespace N; class C { static T? First<T>(T[] xs) { return xs.Length > 0 ? xs[0] : null; }"
+        + " static int M(string[] xs) { return C.First<string>(xs).Length; } }";
+    Assert.Equal("E0478", SemanticDump.FirstErrorCode(src));
+}
+
+// 泛型类的成员：`H<string>.Get` 的结果照样受检。
+[Test]
+void test_generic_class_member_keeps_return_mark_errors() {
+    string src = "namespace N; class H<T> { public T? Get() { return null; } }"
+        + " class C { static int M(H<string> h) { return h.Get().Length; } }";
+    Assert.Equal("E0478", SemanticDump.FirstErrorCode(src));
+}
+
+// 索引器访问器是手搓的签名（`IndexerDecl` → `get_Item`），标记要跟着填。
+[Test]
+void test_indexer_keeps_return_mark_errors() {
+    string src = "namespace N; class K { public string? this[int i] { get { return null; } } }"
+        + " class C { static int M(K k) { return k[0].Length; } }";
+    Assert.Equal("E0478", SemanticDump.FirstErrorCode(src));
+}
+
+[Test]
+void test_generic_class_indexer_keeps_return_mark_errors() {
+    string src = "namespace N; class H<T> { public T? this[int i] { get { return null; } } }"
+        + " class C { static int M(H<string> h) { return h[0].Length; } }";
+    Assert.Equal("E0478", SemanticDump.FirstErrorCode(src));
+}
+
+// 修法不变：存进局部再检查。
+[Test]
+void test_substituted_return_mark_via_local_checked_ok() {
+    string src = "namespace N; class C { static T? First<T>(T[] xs) { return xs.Length > 0 ? xs[0] : null; }"
+        + " static int M(string[] xs) { string v = C.First<string>(xs);"
+        + " if (v == null) { return 0; } return v.Length; } }";
+    Assert.Equal("", SemanticDump.FirstErrorCode(src));
+}
+
+// 装箱模型下 `T?` 以 struct 实例化：交出的是句柄，拆箱就是对它的解引用 ⇒ 照报。
+[Test]
+void test_substituted_return_mark_unboxed_from_struct_errors() {
+    string src = "namespace N; struct S { public int V; } class H<T> { public T? Get() { return null; } }"
+        + " class C { static int M(H<S> h) { return h.Get().V; } }";
+    Assert.Equal("E0478", SemanticDump.FirstErrorCode(src));
+}
+
 // ⭐ 回归：**没标 `?` 的局部赋 `null` 不得建立义务**。
 // 实施时这里误报过——`z42.net/HttpClient` 的 `TcpClient client = null;`（随后在循环里赋真值）。
 // 让 `null` 字面量本身建立事实，等于偷偷开了**悲观档**，而那是设计里明确不做的一档。

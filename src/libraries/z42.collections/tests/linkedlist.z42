@@ -47,7 +47,7 @@ void test_first_after_add_last() {
     var list = new LinkedList<int>();
     list.AddLast(10);
     list.AddLast(20);
-    var head = list.First();
+    var head = list.First().Expect("two nodes were just added");
     Assert.Equal(10, head.Value);
 }
 
@@ -57,7 +57,7 @@ void test_last_after_add_last() {
     list.AddLast(10);
     list.AddLast(20);
     list.AddLast(30);
-    var tail = list.Last();
+    var tail = list.Last().Expect("three nodes were just added");
     Assert.Equal(30, tail.Value);
 }
 
@@ -66,7 +66,7 @@ void test_first_after_add_first() {
     var list = new LinkedList<int>();
     list.AddLast(1);
     list.AddFirst(0);
-    var head = list.First();
+    var head = list.First().Expect("AddFirst(0) puts 0 at the head");
     Assert.Equal(0, head.Value);
 }
 

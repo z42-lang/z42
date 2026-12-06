@@ -818,6 +818,22 @@ public sealed class Z42FuncType : Z42Type {
         if (i < 0 || i >= this.ParamIsRef.Length) { return false; }
         return this.ParamIsRef[i];
     }
+    // 同一条签名换了形参 / 返回类型之后的新签名，旁路元数据整体随行：变长起点、默认值、caller、
+    // 形参名、ref 与 `?` 标记。代换型参得到的签名必须经这里构造——这些字段都不进 Name()/Dump()，
+    // 逐字段手搬漏掉一个不会报错：构造函数只给初值（ParamsFrom = -1、标记全空），漏搬的下游表现是
+    // params 形参退化成定长、`ref` / `?` 标记静默丢失。
+    public Z42FuncType WithTypes(Z42Type[] paramTypes, int paramCount, Z42Type ret) {
+        Z42FuncType r = new Z42FuncType(paramTypes, paramCount, ret);
+        r.ParamsFrom = this.ParamsFrom;
+        r.ParamDefaults = this.ParamDefaults;
+        r.ParamCallers = this.ParamCallers;
+        r.ParamNames = this.ParamNames;
+        r.ParamIsRef = this.ParamIsRef;
+        r.RefInfoKnown = this.RefInfoKnown;
+        r.ParamIsNullable = this.ParamIsNullable;
+        r.RetIsNullable = this.RetIsNullable;
+        return r;
+    }
     // C# TypeToString 镜像（TSIG/SIGS 串字节实证）：void 返回 → "Action[<p,…>]"；否则 "Func<p,…,ret>"（", " 分隔）。
     public override string Name() {
         bool isVoid = this.Ret is Z42VoidType;
