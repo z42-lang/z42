@@ -1,4 +1,4 @@
-// Architecture ratchet baseline; regenerate with `Z42_ARCH_BASELINE_WRITE=1 cargo test --lib arch_scan`.
+// Architecture ratchet baseline; regenerate with `Z42_ARCH_BASELINE_WRITE=1 cargo test --test architecture`.
 // cell <owner> <target> <n>: n production files of <owner> name <target>.
 // byname <owner> <kind> <n>: n occurrences in <owner>'s production code of by-name identity work.
 cell cli config 2

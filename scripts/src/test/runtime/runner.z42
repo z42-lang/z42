@@ -65,7 +65,7 @@ int _verifyRuntimeBackendDependencies() {
 // 完整 harness 与 GREEN 窄版共用的执行器。harness 依赖共享 Rust std（`-C prefer-dynamic`），组件测试还会
 // dlopen 现编的探针库，所以两者都这样跑：一次 Cargo 图编出要的 target → std 拷到组件旁 → 带组件 / deps / std
 // 的库搜索路径逐个运行 harness。直接 `cargo test` 没有这套布局，组件探针库在 Linux 上 dlopen 失败。
-// libOnly（窄版）：只编 `cargo test --no-run` 那组 target、只跑 lib 单测，不跑 doctest。
+// libOnly（窄版）：只编 `cargo test --no-run` 那组 target，运行 lib 单测与源码架构检查。
 int _runtimeTestRunHarnesses(bool libOnly) {
     int dependencies = _verifyRuntimeBackendDependencies(); if (dependencies != 0) { return dependencies; }
     // Build every harness and production dependency in one Cargo graph. A subsequent
@@ -79,19 +79,24 @@ int _runtimeTestRunHarnesses(bool libOnly) {
     _componentCopyStd(native);
     List<string> executables = new List<string>();
     List<string> directories = new List<string>();
+    bool architectureFound = false;
     foreach (var line in build.Stdout.Split("\n")) {
         if (line.Trim().Length == 0) { continue; }
         JsonValue artifact = JsonValue.Parse(line);
         if (artifact.Get("reason").AsString() != "compiler-artifact") { continue; }
         JsonValue exe = artifact.Get("executable");
         if (exe.IsNull() || !artifact.Get("profile").Get("test").AsBool()) { continue; }
-        string kind = artifact.Get("target").Get("kind").At(0).AsString();
+        JsonValue target = artifact.Get("target");
+        string kind = target.Get("kind").At(0).AsString();
         if (kind == "bench" || kind == "example") { continue; }
-        if (libOnly && (kind == "test" || kind == "bin")) { continue; }
+        bool architecture = kind == "test" && target.Get("name").AsString() == "architecture";
+        if (libOnly && !architecture && (kind == "test" || kind == "bin")) { continue; }
+        if (architecture) { architectureFound = true; }
         executables.Add(exe.AsString());
         directories.Add(Path.GetDirectoryName(artifact.Get("manifest_path").AsString()));
     }
     if (executables.Count == 0) { throw new CliException("Cargo produced no runtime test harnesses"); }
+    if (!architectureFound) { throw new CliException("Cargo produced no runtime architecture test harness"); }
     string std = _cmdOut("rustc", new string[]{ "--print", "target-libdir" });
     int index = 0;
     foreach (var exe in executables) {
@@ -140,10 +145,8 @@ int _testRuntime() {
 // 在限制信号的沙箱里**挂住**。但「本地全绿、CI test-host 红」的典型事故都落在 lib 单测与编译失败
 // （公共 struct 加字段后 `tests/` 里的字面构造点没补）上，不需要跑那批。
 //
-// ⇒ 本 stage = lib 单测（跑）+ `cargo test --no-run` 的那组 target（只编不跑），执行方式同完整版。
-// 🔴 **排除 `tests/` 是按 target 种类结构性排除，不是靠过滤器**：signal / loom 那几个都是 `tests/` 下的
-// 集成测试 target，lib 单测 harness 根本到不了它们。**不用 `--skip <名字>` 这类过滤**——那种写法会随
-// 文件改名悄悄失效（本仓库踩过「带过滤器跑 cargo test = 等于没跑全局门」）。
+// 本 stage 编译全部 test target，运行 lib 单测和只读源码的 architecture target。
+// signal / loom 等其它集成测试由完整版运行，窄版按 Cargo target 选取 harness。
 //
 // 完整版仍保留为 `xtask test runtime` / CI 的独立 leg / `test changed`。
 int _testRuntimeUnits() {

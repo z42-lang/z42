@@ -9,7 +9,7 @@
 | 目录 | 唯一职责 | 边界 |
 |---|---|---|
 | `host/` | 嵌入与应用宿主服务 | CLI、Rust、C 共用加载和调用；组件管理与 VM 机制留在内部 |
-| `cli.rs` / `cli/` | 命令行宿主实现 | `cli` feature 下的私有进程入口将参数、环境和相对路径转换成 VM 启动请求 |
+| `cli.rs` | 命令行宿主实现 | `cli` feature 下的私有进程入口将参数、环境和相对路径转换成 VM 启动请求 |
 | `components/abi.rs` / `components/bridge.rs` | 同构建跨库协议与最小桥 | C 布局表、构建身份及核心布局，独立组件使用，不经 host 转出 |
 | `components/` | VM 内部能力访问与生命周期 | 内部 api、角色绑定、工厂、发现、依赖、实例与租约；不实现具体后端 |
 | `config/` | 配置声明、解析与构造快照 | 汇总旋钮和来源优先级，转换为各子系统的显式输入 |
@@ -45,4 +45,4 @@
 
 ## 核心文件
 
-`lib.rs` 声明库模块，`cli.rs` 定义 Core 的 `z42_main_v1` 入口，`main.rs` 装入 Core 并调用该入口。参数与启动策略在 `cli/`，架构检查在 `../tests/architecture/`。
+`lib.rs` 声明库模块，`cli.rs` 定义 Core 的 `z42_main_v1` 入口，`main.rs` 装入 Core 并调用该入口。参数与启动策略同在 `cli.rs`，架构检查在 `../tests/architecture.rs`。

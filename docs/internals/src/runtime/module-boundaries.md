@@ -41,7 +41,7 @@ VM 程序准备、执行角色查询和分析请求通过内部 `components::api
 默认 native 路径归 loader/native_paths，host 为独立库提供路径时不再经过 components。
 PAL 保留底层开库与符号原语；组件层只持有 loader 代码句柄和组件契约/实例依赖。
 
-`main.rs` 只依赖 std/libloading，加载 libz42 的 `z42_main_v1`。启用 `cli` feature 时，Core 的私有 `cli.rs` 提供该入口，`cli/` 处理参数和环境，再经 VM 的 `LoadedProgram` 运行程序。入口读取本进程 OS 参数并返回退出码。SDK 从 `bin/z42vm` 启动。
+`main.rs` 只依赖 std/libloading，加载 libz42 的 `z42_main_v1`。启用 `cli` feature 时，Core 的私有 `cli.rs` 提供该入口并处理参数和环境，再经 VM 的 `LoadedProgram` 运行程序。入口读取本进程 OS 参数并返回退出码。SDK 从 `bin/z42vm` 启动。
 Rust 和 C 的一次性宿主入口通过会话的 FileResolver 按逻辑文件名提供应用、配置与依赖。
 CLI 和隔离运行由来源适配层解析路径和目录，经 VM 的内部文件启动入口传给加载器。公开 `LoadOptions` 通过 `FileResolver` 接收托管包依赖。VM 负责执行与退出报告。
 
@@ -122,9 +122,9 @@ C 声明统一维护在 `include/`（宿主声明 `z42_host.h`、组件链接 `z
 
 ### 架构棘轮
 
-`tests/architecture/` 由运行时的库测试运行。扫描器把 `src/` 和 interp、JIT、profiler、debugger
+`tests/architecture.rs` 是运行时的集成测试，完整 Runtime 测试与 GREEN 的窄版都运行它。扫描器把 `src/` 和 interp、JIT、profiler、debugger
 组件的生产代码解析成语法树，识别 Core 的 `crate::` 和 `z42::` 路径。测试文件与 `cfg(test)` 项不计，
-统计两类数字并对照 `tests/architecture/baseline.txt`：
+统计各类数字并对照 `tests/architecture_baseline.txt`：
 
 - `cell <owner> <target>`：owner 下有多少个生产文件通过 crate 路径命名 target 模块。
 - `byname <owner> <kind>`：按名字识别类型的次数，即 `try_lookup_type` / `try_lookup_function` 调用、
@@ -132,7 +132,7 @@ C 声明统一维护在 `include/`（宿主声明 `z42_host.h`、组件链接 `z
 
 任一记录只许下降。新增跨模块引用或按名查找时，先把它移到所属模块；确属下表未收口的债务时，
 在同一改动里至少移除等量的同类引用。基线随代码一起提交；在 `src/runtime` 下用
-`Z42_ARCH_BASELINE_WRITE=1 cargo test --lib arch_scan` 重新生成，产出的差异按代码审查。
+`Z42_ARCH_BASELINE_WRITE=1 cargo test --test architecture` 重新生成，产出的差异按代码审查。
 
 解释器和 JIT 通过 `exec::ops::cast` 对值执行 `is` / `as`。后端提供当前指令和帧中绑定的泛型实参，
 由执行层选择类型缓存、匹配接口视图并处理装箱值。需要复制 struct 时才向后端取得目标帧 ID。
