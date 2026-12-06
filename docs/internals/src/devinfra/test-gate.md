@@ -4,7 +4,8 @@
 >
 > 怎么写 `[Test]`、`z42 test` 怎么用 → 语言参考；本页写 gate 的编排机制、各类检查的职责与 CI 分工。
 
-裸 `xtask test` 就是提交门禁：串联全部必跑 stage，任一失败即停；全绿是 commit / push 的先决条件。
+裸 `xtask test` 串联全部 stage，任一失败即停；`--changed <base>` 按改动跳过用不到的重 stage，
+是日常提交前跑的那一次（[怎么跑测试 §4](testing.md#4-缩窄迭代范围)）。
 
 ## 1. 查看完整 gate 的 stage 流水
 
@@ -82,7 +83,8 @@ schedule / dispatch 保留全量。测试差异基线不替代 nightly 发布的
 专项 e2e 在指定 `--toolchain <sdk>` 时直接使用该工具链的 VM。examples stage 实际执行时仍负责构建 apphost、
 组装当前开发 SDK（已有 z42c / stdlib 不重建）；`--toolchain <sdk>` 则直接在指定 SDK 上重放，不准备开发 SDK。
 显式 skip、改动分流跳过 examples 或只列 stage 时，均不准备 SDK。
-**这些都不构成 GREEN**：提交判定只认完整 `xtask test`。
+GREEN 的口径是「这一次执行到的 stage 全部通过」：被 `--skip` / `--changed` 跳过的 stage 不在其中，
+完整 stage 表的覆盖来自不带 skip 的 `xtask test`（冷验证、改门禁自身）与 CI 的定期全量。
 
 ## 6. stage 耗时归因（无条件输出）
 
@@ -109,7 +111,8 @@ verbosity ≥ 4 才输出，而 CI 跑的是默认 verbosity——于是 `xtask 
 ## 7. 按改动挑测试
 
 `test changed [BASE]` 对工作区差异与未跟踪文件生成窄命令；`test --changed <base>` 消费同一配置中的
-stage 元数据，保留必跑的构建波、golden 与静态检查。目录归属、影响传播和执行前提的唯一配置是
+stage 元数据，保留必跑的构建波、golden 与静态检查。前者只执行带本地命令的节点，后者只执行 gate stage：
+`@z42` 聚合节点登记的消费者 stage 与 GREEN 之外的义务分属两边。目录归属、影响传播和执行前提的唯一配置是
 `scripts/flows.toml`，完整用法见[按改动规划流程](flows.md)。
 
 重命名计算旧、新路径。workspace 成员通过实际清单发现，使用声明的工程名；被删除、排除或未知的归属回退全量。
@@ -139,7 +142,8 @@ pretty 模式不捕获、逐字节不变。
 
 ## 9. 边界与限制
 
-- 单 stage / `--no-build` / `test changed` 均**不构成 GREEN**——提交判定只认完整 `xtask test`。
+- 单 stage / `--no-build` / `test changed` 都不跑完整 stage 表；`--changed` 跳过的 stage 不计入 GREEN，
+  完整覆盖靠不带 skip 的 `xtask test` 与 CI 定期全量。
 - `test changed` 使用显式目录与契约图，不代替编译器语义依赖分析；未知输入保守全量。
 - JIT 一致性不在本地默认路径内，由 CI 专腿覆盖（本地可 `test e2e --mode jit` 手动跑）。
 - stage 全串行；无依赖的 stage（compiler ∥ stdlib 等）并发执行尚未实施。

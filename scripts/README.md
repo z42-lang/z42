@@ -460,14 +460,15 @@ xtask 的计划 / 调度回归作为 `*_selfcheck.z42` 与被测模块放在一�
   `xtask.zpkg`，再跑 GREEN gate。
 
 
-**commit 前验证**（GREEN 标准）：
+**commit 前验证**（GREEN 标准，按改动选范围）：
 
 ```bash
-xtask test                # 完整 gate（stage 组成见 internals/devinfra/test-gate.md）
+xtask test changed --dry-run      # 计划：本地命令 + gate 取舍（见 internals/devinfra/flows.md）
+xtask test --changed origin/main  # 按改动范围的 GREEN（stage 组成见 internals/devinfra/test-gate.md）
 ```
 
-iteration 期可用 `test changed`（按改动挑 stage）或单跑某 stage（`test e2e --dir/--file` /
-`test stdlib <lib>` / `--no-build`）缩窄加速，但 **commit 前必须完整 gate**。改打包系统时
+开发中反复跑 `test changed`（按改动挑命令）或单跑某 stage（`test e2e --dir/--file` /
+`test stdlib <lib>` / `--no-build`）；完整 gate 用于冷验证与改门禁自身。改打包系统时
 另跑 `package sdk --verify`（packages.toml 自检 + 打包出的 SDK 端到端）；改增量编译
 （IncrementalBuild / CacheStore / ZbcReader / IncrementalDriver）时另跑
 `test compiler incremental`（暴力对账器：语料逐文件 touch，断言增量产物 == 全量产物逐字节 + 计时）。
