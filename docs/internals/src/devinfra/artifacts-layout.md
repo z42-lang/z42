@@ -142,7 +142,7 @@ z42c 写产物同样是就地写 ⇒ 穿透到 `libraries/z42.core/release/dist/
 | `intermediate/toolchain/builder/tests/fixtures/{manifest-targets,z42b}` | `test toolchain builder` | z42b 夹具的暂存拷贝；它们的目标产物在组件工作根下的 `targets/`、`dev-targets/` |
 | `intermediate/toolchain/workload/test/` | `test app desktop` / `test toolchain builder` | golden → `[Test]` 归一的 bundle、语料 bundle、bundle-host smoke |
 | `intermediate/toolchain/workload/desktop/` | `test app desktop` | C ABI R1–R7 的夹具 zbc 与链接出的 `r1_r7` |
-| `intermediate/toolchain/workload/{wasm,ios,android}/host` | `test app <p>` / `test app desktop --rid …` | 平台宿主工程（Playwright 页面 / SwiftPM 包 / Gradle 工程）的**暂存副本**：git 跟踪的文件增量同步过来，R1–R7 夹具、stdlib、嵌入 bundle、pkg-web / xcframework / .so 都放这里，平台构建与运行也在这里（`_stageDeviceHost`）。可直接用 Xcode / Android Studio 打开调试 |
+| `intermediate/toolchain/workload/{wasm,ios,android}/host` | `test app <p>`（整条流水线或 `stage` 单步） | 平台宿主工程（Playwright 页面 / SwiftPM 包 / Gradle 工程）的**暂存副本**：git 跟踪的文件增量同步过来，R1–R7 夹具、stdlib、嵌入 bundle、pkg-web / xcframework / .so 都放这里，平台构建与运行也在这里（`_stageDeviceHost`）。可直接用 Xcode / Android Studio 打开调试 |
 | `intermediate/toolchain/workload/wasm/deploy` | `test app wasm bundle` | wasm 嵌入 deployable（agent + bundle + libs + harness）；`--run` 由 z42b 经 `Z42_WASM_DEPLOY` 交给 Playwright |
 | `intermediate/runtime/gc-modes` | gate 的 `gc modes` | 各 GC 模式下重编 `z42c.semantics` 的输出 |
 | `intermediate/runtime/{dhat,contention}-target` | `xtask profile` | 一次性特性 VM 的 cargo target 目录（跨脚本复用缓存） |

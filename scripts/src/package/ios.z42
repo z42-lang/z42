@@ -109,14 +109,3 @@ int _packageIos(string root, string pkgDir, string rid, string version, string p
     _procEnd("package ios", sw);
     return 0;
 }
-
-// cargo rustc for an iOS target with the `ios` feature + IPHONEOS_DEPLOYMENT_TARGET.
-Process _iosEmbeddingBuild(string root, bool rel, string cargoTarget, string iosMin) {
-    Process p = _cargoCmd("build", _runtimeCargoConfig());
-    if (rel) { p = p.Arg("--release"); }
-    return p.Arg("-p").Arg("z42").Arg("--example").Arg("z42")
-        .Arg("--manifest-path").Arg(Path.Join(root, _runtimeManifest()))
-        .Arg("--target").Arg(cargoTarget).Arg("--no-default-features")
-        .Arg("--features").Arg("ios,static-embedding").Arg("--quiet")
-        .Env("IPHONEOS_DEPLOYMENT_TARGET", iosMin);
-}

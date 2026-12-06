@@ -13,7 +13,7 @@ include = ["src/**/*.z42"]
 # z42c 从那儿解析每个 `using Std.*`（Cli/IO/Toml/Json/Regex；z42.core 是 prelude）——
 # 对这个 dev 工具来说显式列表是冗余的。（库/SDK 工程仍然显式声明依赖。）
 #
-# 编译器域的两个包（`Z42.Project`：读清单 / 布局解析；`Z42.Build`：构建编排）是 **SDK 库**：按名声明、
+# 编译器域的 SDK 包（`Z42.Package`、`Z42.Syntax`、`Z42.Project`：读清单 / 布局解析；`Z42.Build`：构建编排）是 **SDK 库**：按名声明、
 # `deploy = "sdk"`。xtask 本就强依赖 SDK —— 本地 `./xtask` 与 CI 垫片都用仓库根 `.z42/`
 # 这份 SDK 编它、跑它 ⇒ 编译期从这份 SDK 的编译器目录（`programs/z42c/`）解析，**不复制**进 artifacts/xtask/；
 # 运行期侧车自动带 `${Z42_HOME}/programs/z42c`，VM 由自己的位置（`.z42/bin/z42vm` ⇒ `.z42`）展开，取的是同一份。
@@ -29,7 +29,7 @@ include = ["src/**/*.z42"]
 
 [dependencies]
 "z42.package" = { version = "*", deploy = "sdk" }
-"z42c.syntax" = { version = "*", deploy = "sdk" } # 指纹门禁复用真实词法器
+"z42c.syntax" = { version = "*", deploy = "sdk" } # 流程规划读 stdlib 源码的 namespace 声明（真实词法器）
 "z42.project" = { version = "*", deploy = "sdk" }
 "z42.build"   = { version = "*", deploy = "sdk" }
 "z42.doc"     = { path = "../src/compiler/z42.doc" }   # `xtask build docs` 的渲染引擎；path 依赖由 z42c 代建

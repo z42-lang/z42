@@ -205,35 +205,3 @@ string[] _rtPackStems(string root, string packName, string rid) {
     }
     return xs.ToArray();
 }
-
-// [runtime.output] 模板渲染（{root}/{profile}/{triple}）。
-string _rtOutputPath(string root, string kind, string profile, string rid = "") {
-    TomlValue doc = TomlValue.Parse(File.ReadAllText(Path.Join(root, "scripts/packages.toml")));
-    string dflt = "components";
-    if (kind == "dynamic") { dflt = "components/{profile}"; }
-    else if (kind == "launcher") { dflt = "components/launcher/{profile}"; }
-    else if (kind == "static") { dflt = "components/static/{profile}"; }
-    else if (kind == "headers") { return Path.Join(root, "src/runtime/include"); }
-    string tmpl = dflt;
-    if (doc.ContainsKey("runtime") && doc.Get("runtime").ContainsKey("output")) {
-        TomlValue o = doc.Get("runtime").Get("output");
-        if (o.ContainsKey(kind)) { tmpl = o.Get(kind).AsString(); }
-    }
-    string profileDir = profile == "release" ? _rtProfileDir(root, profile) : profile;
-    string triple = rid.Length > 0 ? _rtRidTriple(root, rid) : "";
-    string result = tmpl.Replace("{root}", "components").Replace("{profile}", profileDir).Replace("{triple}", triple);
-    return Path.Join(Path.Join(root, "artifacts/build/runtime"), result);
-}
-
-// 桌面动态图的 profile 名（era 容错：旧树无 config-dynamic 时为 release）。
-string _rtProfileDir(string root, string profile) {
-    if (File.Exists(Path.Join(root, "src/runtime/.cargo/config-dynamic.toml")) && profile == "release") {
-        return "release-dynamic";
-    }
-    return profile;
-}
-
-// rid → cargo triple（versions.toml [rid.*] 单一来源）。
-string _rtRidTriple(string root, string rid) {
-    return _vRidTriple(root, rid);
-}

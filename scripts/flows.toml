@@ -109,9 +109,6 @@ command = ["check", "layout"]
 outputs = ["docs_checks"]
 command = ["check", "docs"]
 
-[flows.flow-check]
-command = ["check", "flows"]
-
 [flows.compiler-consumer]
 requires = ["product-tools"]
 job = "compiler-checks"
@@ -520,7 +517,7 @@ select = ["xtask", "build-stdlib"]
 
 [[inputs]]
 id = "compiler-build"
-include = ["scripts/src/build/compiler*.z42", "scripts/src/build/fingerprint*.z42"]
+include = ["scripts/src/build/compiler*.z42"]
 select = ["xtask", "build-compiler"]
 
 [[inputs]]
