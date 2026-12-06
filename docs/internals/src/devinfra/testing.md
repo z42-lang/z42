@@ -266,7 +266,7 @@ golden 用例的文件约定：
 | 命令 | 跑什么 | 用于 |
 |---|---|---|
 | `xtask test changed [<base>] [--dry-run]` | 计划里的本地命令，首败即停；含 GREEN 之外的义务（`test runtime` 完整 harness、`package sdk --verify`、`bench --quick`） | 开发中反复跑 |
-| `xtask test --changed <base>` | 完整 gate 减去本次改动用不到的重 stage；构建波、goldens 与全部静态检查恒跑 | 提交 / 合并前 |
+| `xtask test --changed <base>` | 完整 gate 减去本次改动用不到的重 stage；构建波、goldens 与全部静态检查恒跑，`stdlib` / `bench` 只跑计划点名的包及其反向依赖 | 提交 / 合并前 |
 
 `<base>` 默认 `HEAD`（工作区对最近提交），也可以给 ref 或用 `Z42_TEST_CHANGED_BASE`；分支上取分叉点
 `git merge-base origin/main HEAD`，并入最新 main 后即 `origin/main`。收集范围是 `git diff --name-only <BASE>` 的
@@ -312,6 +312,9 @@ xtask test
 | **stdlib（删 / 改 xtask 或 z42c 在用的 API）** | 同上 + 迁调用点 | ⚠️ 两步舞，见 §6 | 每腿 `ci-bootstrap`（用**种子** stdlib 编 xtask / z42c 源） |
 | **VM `src/runtime/`** | `xtask test runtime` + `test e2e` | — | `test-host`、`test-vm-jit`、`test-stdlib-*`、`package-*`（feature 组合）|
 | **只改用例 `src/tests/`** | `test e2e` | — | `test-host`、`test-vm-jit`（`stdlib-*` 不跑） |
+| **库 golden（`src/libraries/<lib>/tests/<name>/`）** | `test e2e --file <name>` | — | `test-host`、`test-vm-jit`、所属包的 `test-stdlib-*` |
+| **只改运行时测试（`*_tests.rs`、`src/runtime/tests/`、组件 crate 的 `tests/`）** | `(cd src/runtime && cargo test <substr>)` | — | `test-host` 的 `test runtime` |
+| **格式字节基线夹具（`{zbc,zpkg}-format/`）** | `test compiler` + `test runtime` | — | `compiler-checks`、`test-stdlib-*`、`test-host` 的 `test runtime` |
 | **xtask 源 `scripts/`** | `z42 publish scripts/xtask.z42.toml` 重建后随便跑条命令冒烟 | 未登记的 `scripts/**` 路径回退全量；改 `gate*.z42`、`flows.toml` 跑完整 gate | 每腿 `ci-bootstrap` 的种子编 xtask 步 |
 | **新语法 / zbc·zpkg 格式** | 阶段一只落 support（仓库源码不用）→ `test compiler bootstrap` | 格式 bump 另跑 [格式 bump 清单](format-bump.md)；等 nightly 发布后才 use | 全腿 `ci-bootstrap`（种子编当前源）+ `compiler-checks` |
 | **打包 `scripts/src/package/` / `packages.toml`** | `xtask package sdk --verify` | 同左 | `package-host` + `package-{ios,android,wasm}` |
@@ -320,6 +323,7 @@ xtask test
 | **学习手册 / `examples/`** | `test docs examples <part>/<chapter>`（只改页面加 `--book-only`）；输出确实该变则 `--bless` 后审 diff | `xtask package dev-sdk` + `test docs examples` | `test-host` 的 examples stage、`package-host`（用打包 SDK 重放，含 Windows）、`deploy-book` |
 | **launcher / z42b 的命令行输出** | `test docs examples`（手册会话脚本记录了这些输出） | 同上 | 同上 |
 | **纯文档** | `test changed`（只选中 `check docs`） | 无 | 文档快速通道 `check docs` |
+| **`examples/**/README.md`** | `test changed`（只选中 `check docs`） | 无 | 文档快速通道 `check docs` |
 
 ## 6. 自举边界：什么会断链
 

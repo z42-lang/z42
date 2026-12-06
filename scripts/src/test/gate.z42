@@ -176,6 +176,7 @@ bool _skipHas(string skip, string stage) {
 // stage 的名称、skip 键、改动分流类别与执行函数只在此登记；列表只读元数据，不调用 Body。
 // Changes 是 `test changed` 跳过它的依据："" = 恒跑（构建波、goldens、秒级的全仓静态检查）；
 // "rust" = 只随 Rust 运行时改动；"z42" = 执行 z42 代码，编译器 / stdlib / 运行时的改动都影响它。
+// benchProjects / testProjects 为 null 时对应 stage 跑全部单元工程；按改动范围的 gate 传入计划点名的包。
 class GateStage {
     public string Key;
     public string Name;
@@ -189,7 +190,7 @@ class GateStage {
     }
 }
 
-GateStage[] _gateStages(bool noBuild, string[] benchProjects = null) {
+GateStage[] _gateStages(bool noBuild, string[] benchProjects = null, string[] testProjects = null) {
     return new GateStage[]{
         new GateStage("", "build wave (debug vm + regen)", () => _gateBuildWave(noBuild)),
         new GateStage("rust-units", "rust units (lib tests + test-target build)", "rust", () => _testRuntimeUnits()),
@@ -199,7 +200,8 @@ GateStage[] _gateStages(bool noBuild, string[] benchProjects = null) {
         new GateStage("cross-zpkg", "e2e cross-zpkg", "z42", () => _testCrossZpkgCore("interp", true)),
         new GateStage("multi-exe", "e2e multi-exe", "z42", () => _testMultiExeCore("interp", true)),
         new GateStage("stdlib", "stdlib [Test]", "z42",
-            () => _testLibCore("test", _allUnitProjects(_root(), "test"), true, "", "4", "interp", null, "", "", "")),
+            () => _testLibCore("test", testProjects == null ? _allUnitProjects(_root(), "test") : testProjects,
+                true, "", "4", "interp", null, "", "", "")),
         new GateStage("toolchain", "toolchain [Test]", "z42", () => _testToolchainCore("", true, "", false)),
         // 只验 benchmark 语料能跑；时间回归由 bench-pr.yml 的 A/B 判定。
         new GateStage("bench", "stdlib [Benchmark]", "z42",
@@ -273,10 +275,10 @@ int _runGateStages(GateStage[] stages, string skip, List<StageTiming> log) {
 }
 
 // 顺序、首败短路、skip 与只读列表均消费同一张 stage 表。
-int _testAll(bool noBuild, string skip, string[] benchProjects = null) {
+int _testAll(bool noBuild, string skip, string[] benchProjects = null, string[] testProjects = null) {
     Stopwatch sw = _procStart("test");
     List<StageTiming> log = new List<StageTiming>();
-    int rc = _runGateStages(_gateStages(noBuild, benchProjects), skip, log);
+    int rc = _runGateStages(_gateStages(noBuild, benchProjects, testProjects), skip, log);
     if (rc != 0) { return rc; }
     Console.WriteLine("\n✅ GREEN — all stages passed");
     _stageSummary(log, sw.Elapsed().TotalMilliseconds());
