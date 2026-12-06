@@ -38,7 +38,7 @@ public sealed class SyntaxIndexer {
     }
 
     // parent = 所属条目的 Id；top = 是否命名空间级（决定默认可见性）；inIface = 接口成员（默认 public）。
-    [Suppress("style.fnLinesHard", "78 body lines；拆分见 code-organization.md")]
+    [Suppress("style.fnLinesHard", "79 body lines；拆分见 code-organization.md")]
     private void _decl(Decl d0, string parent, bool top, bool inIface) {
         Decl d = d0;
         if (d is AttributedDecl) { d = (d as AttributedDecl).Inner; }
@@ -69,6 +69,7 @@ public sealed class SyntaxIndexer {
             }
             return;
         }
+        if (d is UnionDecl) { this._union(d as UnionDecl, parent, top, inIface, doc, line); return; }
         if (d is DelegateDecl) {
             DelegateDecl dg = d as DelegateDecl;
             string did = SyntaxIndexer._typeId(parent, top, dg.Name) + dg.TypeParams.Dump();
@@ -120,6 +121,21 @@ public sealed class SyntaxIndexer {
             return;
         }
         // using / using 别名：不是可查的符号
+    }
+
+    // union 及其分支：分支随 union 的可见性（同枚举成员），Id = `Ns.Union<T>.Case`。
+    private void _union(UnionDecl u, string parent, bool top, bool inIface, string doc, int line) {
+        string uid = SyntaxIndexer._typeId(parent, top, u.Name) + u.TypeParams.Dump();
+        string uvis = SyntaxIndexer._vis(u.Mods, top, inIface);
+        this._add(new DocItem(uid, DocKind.Union, u.Name, parent, DocSig.Union(u), line, uvis, doc));
+        int k = 0;
+        while (k < u.CaseCount) {
+            UnionCaseDecl c = u.Cases[k];
+            string cdoc = (c.Doc == null) ? "" : c.Doc.Text;
+            this._add(new DocItem(uid + "." + c.Name, DocKind.UnionCase, c.Name, uid, DocSig.UnionCase(c),
+                c.Span.Line, uvis, cdoc));
+            k = k + 1;
+        }
     }
 
     // 类型的 Id：顶层 = `Ns.Name`，嵌套 = `Outer+Inner`（与编译器展平嵌套类型的命名一致）。

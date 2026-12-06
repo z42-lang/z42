@@ -68,7 +68,8 @@ public sealed class DocItem {
 
     public bool IsType() {
         return this.Kind == DocKind.Class || this.Kind == DocKind.Struct || this.Kind == DocKind.Interface
-            || this.Kind == DocKind.Enum || this.Kind == DocKind.Delegate || this.Kind == DocKind.Trait;
+            || this.Kind == DocKind.Enum || this.Kind == DocKind.Delegate || this.Kind == DocKind.Trait
+            || this.Kind == DocKind.Union;
     }
 
     // 能列成员轮廓的条目：类型、命名空间与 Rust 模块。
@@ -84,6 +85,8 @@ public static class DocKind {
     public static string Interface  = "interface";
     public static string Enum       = "enum";
     public static string EnumMember = "enum-member";
+    public static string Union      = "union";
+    public static string UnionCase  = "union-case";
     public static string Delegate   = "delegate";
     public static string Method     = "method";
     public static string Ctor       = "ctor";
