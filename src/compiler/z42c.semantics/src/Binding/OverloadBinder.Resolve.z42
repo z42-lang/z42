@@ -1,0 +1,172 @@
+// OverloadBinder 的 **决议核心** 这一半（partial 拆分只为守 code-organization 的 886 行硬限，逻辑逐行未改）：
+// `_resolveOverloadCore`（类方法与自由函数共用）与 params 形态的 `_resolveParamsOverload`。输入是
+// 已聚合、类型实参已代换的候选集（OverloadBinder.Candidates.z42）；实参检查与适配（CheckArgTypes /
+// `_withDefaults` / `_adaptArgs` 等）留在 OverloadBinder.z42。
+namespace Z42.Semantics;
+
+using Z42.Syntax;
+using Z42.Core;
+using Z42.Symbols;
+
+public sealed partial class OverloadBinder {
+    // 决议核心（类方法 + 自由函数共用）：接收已聚合的候选集 all，与来源（类基链 / 自由函数候选表）无关。
+    // 显式类型实参的预筛与代换在它前面一层（`_resolveOverloadCands`，OverloadBinder.Candidates.z42），
+    // 进到这里的候选签名里已没有调用点写出了实参的方法级型参。
+    [Suppress("style.fnLinesHard", "64 body lines；拆分见 code-organization.md")]
+    private MethodSymbol _resolveOverloadCore(SymbolTable symbols, MethodSymbol[] all, string name,
+                                          BoundExpr[] args, int argCount, Span sp,
+                                          Expr[] rawArgs, TypeEnv env) {
+        this.LastReported = false;        // 每次决议独立，别让上一次的歧义把这次的「找不到」吞掉
+        if (all.Length == 0) { return null; }
+        // fix-overload-defaults-named-args：命名实参 + 多个重载 ⇒ 按「实参映射」决议。此前命名实参在 `_bindCall` 里
+        // 是延迟占位（null），被下面当成 target-typed `new` 的延迟位 ⇒ 报 E0437「需要显式类型」、再报 undefined。
+        // fix-crosspkg-named-args：**单个 params 候选**同样要走映射——下面的 arity 过滤只收非 params 候选，
+        // 命名实参的延迟占位（null）又会被当成 target-typed `new`，于是 `P(head: "h")` 对唯一的
+        // `P(string head, params int[] xs)` 报 E0437 + undefined。`Map` 本就处理 params 的两种形态。
+        bool anyParamsCand = all.Length == 1 && all[0].Signature != null && all[0].Signature.ParamsFrom >= 0;
+        if ((all.Length > 1 || anyParamsCand) && rawArgs != null && env != null && this._hasNamedArg(rawArgs, argCount, env)) {
+            return this._resolveMappedOrReport(all, this._argShape(args, rawArgs, argCount, env), name, sp,
+                                               env == null ? null : env.Symbols);
+        }
+        bool hasOverloads = all.Length > 1;
+        if (hasOverloads) {
+            all = RefArgCheck.MatchingOverloads(all, args, argCount);
+        }
+        // add-target-typed-new：延迟绑定的 target-typed new 实参（null 位）无类型 → 无法参与基于类型的重载决议。
+        // arity 唯一时（下方 na==1）不需类型可直接选中；否则报 E0437 让用户写显式类名。
+        bool anyDeferred = false;
+        { int d = 0; while (d < argCount) { if (args[d] == null) { anyDeferred = true; } d = d + 1; } }
+        // 按 arity 过滤（仅非 params 候选）
+        MethodSymbol[] byArity = new MethodSymbol[all.Length];
+        int na = 0;
+        int i = 0;
+        while (i < all.Length) {
+            if (all[i].Signature.ParamsFrom < 0 && all[i].Signature.ParamCount == argCount) {
+                byArity[na] = all[i]; na = na + 1;
+            }
+            i = i + 1;
+        }
+        if (na == 0) {
+            // deferred 位无类型 → 跳过基于类型的 params 决议（否则 null.Type() 崩）。
+            MethodSymbol viaParams = null;
+            if (!anyDeferred) {
+                viaParams = this._resolveParamsOverload(all, args, argCount, sp, symbols);
+            }
+            // fix-overload-defaults-named-args：没有形参个数恰好相等的非 params 候选时，还有「少给实参、靠默认值
+            // 才适用」的候选。此前它们从不进候选集 ⇒ 要么「找不到方法」，要么静默选中能接住的 params 重载
+            // （`Q(string a, int n = 2)` + `Q(params object[] xs)` 的 `Q("a")` 选了后者）。与 params 结果一起按 C# 规则比较。
+            if (hasOverloads && env != null && this._anyNeedsDefaults(all, argCount)) {
+                MethodSymbol[] pool = new MethodSymbol[all.Length];
+                int pn = 0;
+                int pi = 0;
+                while (pi < all.Length) {
+                    MethodSymbol cm = all[pi];
+                    if ((cm.Signature.ParamsFrom < 0 && cm.Signature.ParamCount > argCount) || cm == viaParams) { pool[pn] = cm; pn = pn + 1; }
+                    pi = pi + 1;
+                }
+                OverloadResult mr = OverloadResolver.ResolveMapped(pool, pn, this._argShape(args, rawArgs, argCount, env),
+                                                                   env == null ? null : env.Symbols);
+                if (mr.IsResolved()) { return mr.Method; }
+                if (mr.IsAmbiguous()) {
+                    this._tc._diags.Error(DiagnosticCodes.AmbiguousOverload,
+                        "ambiguous call to overloaded `" + name + "`; add an explicit cast to disambiguate", sp);
+                    return null;
+                }
+            }
+            if (viaParams != null) { return viaParams; }
+            // 无 arity 匹配但全类只有一个同名非 params 方法 → 返回它（镜像旧 _overloadKey 的 bare 兜底：
+            // 忽略 arity，如 `Int32.ToString(cp)` 静态形式调用实例 arity-0 ToString，接收者作首参）。
+            if (!hasOverloads && all[0].Signature.ParamsFrom < 0) { return all[0]; }
+            if (anyDeferred) {
+                this._tc._diags.Error(DiagnosticCodes.TargetTypedNewNeedsType,
+                    "target-typed `new` argument to overloaded `" + name + "` needs an explicit type", sp);
+            }
+            return null;
+        }
+        if (na == 1) { return byArity[0]; }   // 单 arity 候选 → 行为保持（deferred 位稍后按形参类型回填）
+        // 同 arity ≥2 → type-based 决议；deferred 位无类型无法决议 → 报 E0437 让用户写显式类名。
+        if (anyDeferred) {
+            this._tc._diags.Error(DiagnosticCodes.TargetTypedNewNeedsType,
+                "target-typed `new` argument to overloaded `" + name + "` needs an explicit type", sp);
+            return null;
+        }
+        Z42Type[] argTypes = new Z42Type[argCount];
+        int k = 0;
+        while (k < argCount) { argTypes[k] = args[k].Type(); k = k + 1; }
+        OverloadResult res = OverloadResolver.Resolve(byArity, na, argTypes, argCount, symbols);
+        if (res.IsResolved()) { return res.Method; }
+        if (res.IsAmbiguous()) {
+            this._tc._diags.Error(DiagnosticCodes.AmbiguousOverload,
+                "ambiguous call to overloaded `" + name + "`; add an explicit cast to disambiguate", sp);
+            this.LastReported = true;
+        }
+        return null;
+    }
+
+    private MethodSymbol _resolveParamsOverload(MethodSymbol[] all, BoundExpr[] args, int argCount, Span sp, SymbolTable symbols) {
+        MethodSymbol[] cand = new MethodSymbol[all.Length];
+        int nc = 0;
+        int i = 0;
+        while (i < all.Length) {
+            Z42FuncType sig = all[i].Signature;
+            if (sig.ParamsFrom >= 0 && argCount >= sig.ParamsFrom) { cand[nc] = all[i]; nc = nc + 1; }
+            i = i + 1;
+        }
+        if (nc == 0) { return null; }
+        // normal form
+        MethodSymbol[] normalCand = new MethodSymbol[nc];
+        int nn = 0;
+        i = 0;
+        while (i < nc) {
+            Z42FuncType sig = cand[i].Signature;
+            if (argCount == sig.ParamCount && args[sig.ParamsFrom].Type().IsAssignableTo(sig.ParamTypes[sig.ParamsFrom])) {
+                normalCand[nn] = cand[i]; nn = nn + 1;
+            }
+            i = i + 1;
+        }
+        if (nn == 1) { return normalCand[0]; }
+        if (nn > 1) {
+            this._tc._diags.Error(DiagnosticCodes.AmbiguousOverload,
+                "ambiguous call to overloaded params method; add an explicit cast to disambiguate", sp);
+            return null;
+        }
+        // expanded form：非 object element type 胜 object（更具体优先）
+        MethodSymbol[] specific = new MethodSymbol[nc];
+        int ns = 0;
+        MethodSymbol[] objectTier = new MethodSymbol[nc];
+        int no = 0;
+        i = 0;
+        while (i < nc) {
+            Z42FuncType sig = cand[i].Signature;
+            Z42ArrayType at = sig.ParamTypes[sig.ParamsFrom] as Z42ArrayType;
+            if (at != null) {
+                bool ok = true;
+                int t = sig.ParamsFrom;
+                while (t < argCount) {
+                    if (!TypeFactsTc._isAssignable(args[t].Type(), at.Elem, symbols)) { ok = false; }
+                    t = t + 1;
+                }
+                if (ok) {
+                    // unify-value-types Phase 1：params object[] 泛化层判别（翻转后 object→Z42ClassType(Object)，Canon 归一）。
+                    if (at.Elem.CanonName() == "object") { objectTier[no] = cand[i]; no = no + 1; }
+                    else { specific[ns] = cand[i]; ns = ns + 1; }
+                }
+            }
+            i = i + 1;
+        }
+        if (ns == 1) { return specific[0]; }
+        if (ns > 1) {
+            this._tc._diags.Error(DiagnosticCodes.AmbiguousOverload,
+                "ambiguous call to overloaded params method; add an explicit cast to disambiguate", sp);
+            return null;
+        }
+        if (no == 1) { return objectTier[0]; }
+        if (no > 1) {
+            this._tc._diags.Error(DiagnosticCodes.AmbiguousOverload,
+                "ambiguous call to overloaded params method; add an explicit cast to disambiguate", sp);
+            return null;
+        }
+        return null;
+    }
+
+}
