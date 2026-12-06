@@ -161,3 +161,36 @@ void test_manifest_request_release_writes_sidecar() {
     Assert.Equal(true, File.Exists(res.Zsym));
     Assert.Equal("", res.Warnings);
 }
+
+// ── 构建级失败与告警的回传 ───────────────────────────────────────────────────
+
+// 携带条目解析不了 ⇒ Ok=false、原因在 Diagnostics 里。会话在失败处必须交回失败结果：
+// 此前这里返回 null，调用方取 OutZpkg 即未捕获的空引用。
+[Test]
+void test_unresolvable_plugin_export_reports_failure() {
+    string dir = _mkProj("carry-missing", "lib.z42", "int Helper() { return 1; }\n");
+    CompileRequest req = _req(dir, Path.Join(dir, "app.zpkg"), "debug", "lib");
+    req.Manifest = ManifestLoader.ParseText("[project]\nname = \"carry.missing\"\nversion = \"0.1.0\"\nkind = \"lib\"\n\n[sources]\ninclude = [\"*.z42\"]\n\n[plugins.export]\n\"some.plugin\" = { path = \"plugins/missing\" }\n");
+    CompileResult res = new Z42cCompiler().Compile(req);
+    Assert.Equal(false, res.Ok);
+    Assert.Equal("", res.Zpkg);
+    Assert.Equal(true, res.Diagnostics.Contains("[plugins.export]"));
+    Assert.Equal(true, res.Diagnostics.Contains("plugins/missing"));
+    Assert.Equal(false, File.Exists(Path.Join(dir, "app.zpkg")));
+}
+
+// 增量缓存写不进去是告警、不是失败：构建照常成功，原因经 Warnings 回传。
+[Test]
+void test_cache_write_failure_surfaces_as_warning() {
+    string dir = _mkProj("cache-unwritable", "lib.z42", "int Helper() { return 1; }\n");
+    // 缓存目录的位置放一个普通文件 ⇒ 建目录失败。
+    string cacheDir = Path.Join(dir, "artifacts/debug/.cache/host-target");
+    Directory.Create(Path.GetDirectoryName(cacheDir));
+    File.WriteAllText(cacheDir, "not a directory");
+    CompileRequest req = new CompileRequest(dir, Path.Join(dir, "app.zpkg"), new string[0], "debug", false, true, "lib", new string[0], 0);
+    req.Manifest = ManifestLoader.ParseText("[project]\nname = \"cache.unwritable\"\nversion = \"0.1.0\"\nkind = \"lib\"\n\n[sources]\ninclude = [\"*.z42\"]\n");
+    CompileResult res = new Z42cCompiler().Compile(req);
+    Assert.Equal(true, res.Ok);
+    Assert.Equal("", res.Diagnostics);
+    Assert.Equal(true, res.Warnings.Contains("cache write skipped"));
+}

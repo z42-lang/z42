@@ -43,6 +43,6 @@ public sealed class BuildSessionIncremental {
         string error = IncrementalCacheWriter.Write(this._cacheDir, this._options.ProjectDir,
             this._sources, this._texts, this._hashes, art.Cms, art.Mods, this.Prep,
             this.Prep.Idents, this.Prep.Surfaces, this._identity, this._knobs.Features, art.CuDiags);
-        if (error != "") { reporter.Progress("cache write skipped (non-fatal): " + error); }
+        if (error != "") { reporter.Warn("cache write skipped (non-fatal): " + error); }
     }
 }

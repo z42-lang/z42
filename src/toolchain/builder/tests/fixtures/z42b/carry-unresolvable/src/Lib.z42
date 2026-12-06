@@ -1,0 +1,5 @@
+namespace CarryUnresolvable;
+
+public static class Lib {
+    public static int Twice(int x) { return x * 2; }
+}
