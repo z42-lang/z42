@@ -82,7 +82,7 @@ build + assets + pkg-nodejs Node smoke + headless chromium 的 Playwright R1–R
 
 ## 关联文档
 
-- 跨平台契约：[`../platform-contract.md`](../platform-contract.md)
+- 跨平台契约：[平台嵌入契约](../../../../docs/internals/src/toolchain/platform-contract.md)
 - 嵌入机制：[embedding.md](../../../../docs/internals/src/runtime/embedding.md) §6.2 / §11
 - 构建与故障排查：[build-platforms.md](../../../../docs/internals/src/devinfra/build-platforms.md)
 

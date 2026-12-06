@@ -13,5 +13,6 @@
 | [`z42 export` 的工程生成](export.md) | 要改 iOS / Android / wasm 工程的生成 |
 | [平台 export 与 publish 的动词模型](platform-export.md) | 要加一个平台动词，或搞清楚谁在哪层分叉 |
 | [workload 分发](workload-distribution.md) | 要改 workload 的解析、下载、铺设 |
+| [平台嵌入契约](platform-contract.md) | 要改某个平台 facade、加一个平台，或查同形 API、FileResolver 协议与错误码映射 |
 | [REPL](repl.md) | 要改 eval 链路、输入完整性判定、行编辑 |
 | [编辑器集成](editor-integration.md) | CLI 与 LSP 共享接口、各宿主插件的职责、VS Code 集成与语法高亮生成 |

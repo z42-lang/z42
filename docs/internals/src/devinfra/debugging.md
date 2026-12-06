@@ -1,6 +1,6 @@
 # 调试与运行时诊断
 
-> 代码：`src/runtime/src/cli/startup.rs`
+> 代码：`src/runtime/src/cli.rs`
 > （`--info`）、`src/runtime/src/diagnostics/panic_report.rs`（Rust panic）、
 > `src/runtime/src/diagnostics/crash_report.rs`（致命信号）、`src/runtime/src/pal/signal.rs`、
 > `src/runtime/src/diagnostics/exit_report.rs`（`--stats`）、`src/runtime/src/diagnostics/observer.rs`、
