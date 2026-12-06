@@ -355,7 +355,8 @@ scripts/
     │   │   ├── embedded.z42            嵌入式 test-host 调度（desktop/wasm/ios/android）
     │   │   ├── embedded_corpus.z42     语料枚举 SoT（`test app desktop` 与 `test list` 共用）
     │   │   ├── embedded_golden.z42     golden / 单元语料的 zbc/zpkg 发射
-    │   │   └── embedded_selfcheck.z42  bundle 回归（RID 类别采样 / 分片全覆盖 / 编译失败 / 旧 manifest），随 builder 夹具跑
+    │   │   ├── embedded_selfcheck.z42  bundle 回归（RID 类别采样 / 分片全覆盖 / 编译失败 / 旧 manifest），随 builder 夹具跑
+    │   │   └── platform_selfcheck.z42  JUnit 报告的属性转义回归，随 `check xtask` 跑
     │   ├── docs/                 `test docs`
     │   │   ├── links.z42               相对链接死链 + 文档分层 / README 关联文档检查
     │   │   ├── examples.z42            `test docs examples`：学习手册配套示例门
