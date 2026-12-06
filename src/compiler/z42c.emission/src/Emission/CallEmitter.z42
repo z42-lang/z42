@@ -2,6 +2,9 @@
 // 承载 Bound{Call,New,MethodGroup} → IR 的发射簇（含 struct-aware 实参 copy-in、sret 约定、
 // devirt/DepIndex/VCall 派发、泛型方法类型实参）。共享 EmitContext（与 ExprEmitter 同一 ctx）；
 // 递归发射子表达式与 struct/typeof/cast 谓词经父反向引用 _ee 委回 ExprEmitter。
+
+#suppress style.fileLinesHard "迁移自棘轮基线：存量 948 行，拆分随结构战役按职责进行"
+
 namespace Z42.Emission;
 
 using Z42.Core;

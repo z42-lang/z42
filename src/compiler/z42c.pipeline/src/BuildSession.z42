@@ -1,7 +1,7 @@
 // 包构建会话（add-build-session）：「读清单 → 决议全部旋钮 → 组 CompileInputs → PackageCompile → 写产物」
-// 这一层的唯一实现。今天它服务 z42b 的 `ICompiler` 路径（`Z42cCompiler`，Role = HostTarget）；第二步
-// `unify-driver-on-build-session` 让 z42c CLI 的 `Main._build` 也变成它的薄封装，届时补齐其余角色
-// （indexed dist / path 闭包 / 多 exe 目标）。文件级增量由 pipeline 共享引擎承载。
+// 这一层在 z42b 侧的实现，服务 `ICompiler` 路径（`Z42cCompiler`，Role = HostTarget）。`z42c build` 不经
+// 这里：driver 的 `BuildRun.z42` 与它共用 `ManifestKnobs` / `PackageCompile`，另承担 indexed dist /
+// path 闭包 / 多 exe 目标。文件级增量由 pipeline 共享引擎承载。
 //
 // 两条纪律：
 //   · **不打印**：诊断、进度一律经 `IBuildReporter`。z42c 与 z42b 的呈现通道不同（stderr + `z42c build:` 前缀
@@ -10,14 +10,13 @@
 namespace Z42.Pipeline;
 
 using Std.IO;
-using Z42.Core;
 using Z42.Syntax;
 using Z42.Symbols;
 using Z42.Package;
 using Z42.Project;
 using Z42.Emission;
 
-// 调用方角色。本 change 只实现 HostTarget / AnalyzerChild；其余在第二步随 driver 迁移补齐。
+// 调用方角色。BuildSession 目前只构造 HostTarget / AnalyzerChild；其余角色还没有构造点。
 public static class BuildRole {
     public static int Root          = 0;   // z42c build <toml>（顶层）
     public static int WsFlat        = 1;   // workspace flat 成员（共用 --output-dir）

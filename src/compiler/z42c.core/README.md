@@ -30,7 +30,7 @@
 | 文件 | 职责 |
 |------|------|
 | `src/Span.z42` | 源码位置范围 `[Start,End)` + 行列 + File |
-| `src/DiagnosticSeverity.z42` | Error/Warning/Info（int 常量；z42 暂无 enum）|
+| `src/DiagnosticSeverity.z42` | Error/Warning/Info（static class + int 常量）|
 | `src/Diagnostic.z42` | 单条诊断（Severity/Code/Message/Span + IsError + Format + 工厂）|
 | `src/DiagnosticBag.z42` | 诊断收集器（typed array + count）|
 | `src/DiagnosticCodes.z42` | E01xx–E10xx 错误码常量 |

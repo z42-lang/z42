@@ -1,5 +1,8 @@
 // 类/接口/属性描述符子构建器（compiler-review P1-3 step2）。类元数据 + attr 引用。
 // 持 IrGen 反向引用 _g：_g._symbols/IfaceDecls + 助手 _q/_qClass/_visCode/_unwrap/_classIrShortName。
+
+#suppress style.fileLinesHard "迁移自棘轮基线：存量 1027 行，拆分随结构战役按职责进行"
+
 namespace Z42.Emission;
 
 using Z42.Semantics;

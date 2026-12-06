@@ -16,29 +16,27 @@ class CiFakeUpload : CiUploadTransport {
         if (args[1] == "upload") {
             this.Uploads = this.Uploads + 1; this.Asset = args[3]; this.Names.Add(Path.GetFileName(args[3]));
             _gateAssert(args.Length == 5 && args[4] == "--clobber", "re-resolve and clobber on each attempt");
-            if (this.Mode == "client") { return _ciResult(1, "HTTP 403: denied (EOF)"); }
-            if (this.Mode == "always" || (this.Mode == "eof" && this.Uploads == 1)) { return _ciResult(1, "EOF"); }
-            if (this.Mode == "deleted" && this.Uploads == 1) { return _ciResult(1, "HTTP 500: delete committed"); }
-            return _ciResult(0, "");
+            if (this.Mode == "client") { return _scResult(1, "HTTP 403: denied (EOF)"); }
+            if (this.Mode == "always" || (this.Mode == "eof" && this.Uploads == 1)) { return _scResult(1, "EOF"); }
+            if (this.Mode == "deleted" && this.Uploads == 1) { return _scResult(1, "HTTP 500: delete committed"); }
+            return _scResult(0, "");
         }
         _gateAssert(args[1] == "view" && args[3] == "--json" && args[4] == "assets", "verify upload via remote assets");
         this.Views = this.Views + 1;
-        if (this.Mode == "receipt-client") { return _ciResult(1, "HTTP 403: denied"); }
-        if (this.Mode == "receipt-500" && this.Views == 1) { return _ciResult(1, "HTTP 500: unavailable"); }
-        if (this.Mode == "invalid") { return _ciResult(0, "not JSON"); }
-        if (this.Mode == "always-missing" || (this.Mode == "missing" && this.Views == 1)) { return _ciResult(0, "{\"assets\":[]}"); }
+        if (this.Mode == "receipt-client") { return _scResult(1, "HTTP 403: denied"); }
+        if (this.Mode == "receipt-500" && this.Views == 1) { return _scResult(1, "HTTP 500: unavailable"); }
+        if (this.Mode == "invalid") { return _scResult(0, "not JSON"); }
+        if (this.Mode == "always-missing" || (this.Mode == "missing" && this.Views == 1)) { return _scResult(0, "{\"assets\":[]}"); }
         JsonValue receipt = JsonValue.OfObject(); JsonValue items = JsonValue.OfArray(); JsonValue a = JsonValue.OfObject();
         a.Set("name", JsonValue.OfString(Path.GetFileName(this.Asset)));
         a.Set("size", JsonValue.OfLong(File.GetSize(this.Asset)));
         a.Set("state", JsonValue.OfString("uploaded"));
         a.Set("digest", JsonValue.OfString(this.Mode == "mismatch" && this.Views == 1 ? "sha256:wrong" : "sha256:" + _sha256Hex(this.Asset)));
         items.Add(a); receipt.Set("assets", items);
-        return _ciResult(0, JsonValue.StringifyPretty(receipt));
+        return _scResult(0, JsonValue.StringifyPretty(receipt));
     }
     public override void Delay(int seconds) { this.Delays.Add(seconds); }
 }
-
-ProcessResult _ciResult(int code, string output) { return new ProcessResult("gh", code, output, "", new byte[0], new byte[0]); }
 
 void _ciUploadChecks() {
     string dir = _xtaskWork(_root(), "ci-upload"); _resetDir(dir);

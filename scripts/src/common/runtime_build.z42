@@ -1,0 +1,182 @@
+// xtask — runtime 组件图的构建：动态 / 入口 / 移动端动态 / compression 图与共享 std 的暂存
+// （`build runtime`、package、test 共用）。图的落点与 cargo 配方在 runtime_graph.z42，
+// 静态图在 runtime_static.z42；把产物装进包是 package/ 的事。
+namespace Z42Xtask;
+
+using Std.IO;
+using Std.Cli;
+using Std.Json;
+
+void _componentCopyRequired(string source, string destination) {
+    if (!File.Exists(source)) { throw new CliException("dynamic runtime artifact is missing: " + source); }
+    File.Copy(source, destination);
+}
+
+// cargo 的 JSON 构建消息里，组件集成测试的可执行文件（engine_components 目标）落在哪。
+string _componentArtifactExecutable(string json) {
+    foreach (var line in json.Split("\n")) {
+        if (line.Trim().Length == 0) { continue; }
+        JsonValue artifact = JsonValue.Parse(line);
+        if (artifact.Get("reason").AsString() != "compiler-artifact") { continue; }
+        JsonValue exe = artifact.Get("executable");
+        if (!exe.IsNull() && artifact.Get("target").Get("name").AsString() == "engine_components") { return exe.AsString(); }
+    }
+    throw new CliException("Cargo did not produce the component integration test executable");
+}
+
+int _componentBuild(string root, string profile) {
+    // One graph unifies the shared core's features for both dynamic backends and host.
+    Process build = _componentTargets(_componentCargo("build", root, profile), root)
+        .Arg("--all-targets").Arg("--message-format=json-render-diagnostics");
+    // Development targets and every library are in one graph, so transitive
+    // dependency features cannot produce a second, incompatible core image.
+    ProcessResult result = build.Stderr(Stdio.Inherit()).Run();
+    if (result.ExitCode != 0) { return result.ExitCode; }
+    File.WriteAllText(Path.Join(_componentCargoOut(root, profile), "component-test-executable.txt"),
+        _componentArtifactExecutable(result.Stdout));
+    int c = _componentBuildCompression(root, _detectHostRid(), profile, true);
+    if (c == 0) { _componentCopyStd(_componentCargoOut(root, profile)); }
+    if (c == 0) { c = _componentBuildEntry(root, profile, _componentCargoOut(root, profile)); }
+    return c;
+}
+
+// The static-std entry has an isolated compile graph, but one public output:
+// publish the executable beside Core so artifact consumers need no build cache.
+int _componentBuildEntry(string root, string profile, string output) {
+    // Historical A/B trees already produce their direct host in the runtime graph.
+    if (!_componentHasAlias(root, "z42-entry")) { return 0; }
+    Process build = _componentAliasProc(root, "z42-entry")
+        .Arg("--target-dir").Arg(_componentEntryDir(root));
+    if (profile == "release") { build = build.Arg("--release"); }
+    else if (profile != "debug") { build = build.Arg("--profile").Arg(profile); }
+    int c = _execIn(build, Path.Join(root, "src/runtime"));
+    if (c != 0) { return c; }
+    Directory.Create(output);
+    string executable = Platform.IsWindows() ? "z42vm.exe" : "z42vm";
+    _componentCopyRequired(Path.Join(_componentEntryOut(root, profile), executable), Path.Join(output, executable));
+    return 0;
+}
+
+void _componentCopyStd(string native, string target = "") {
+    string[] args = target.Length == 0 ? new string[]{ "--print", "target-libdir" } : new string[]{ "--print", "target-libdir", "--target", target };
+    string stdDir = _cmdOut("rustc", args);
+    _componentStageStd(stdDir, native, _componentStdPattern(target));
+}
+
+string _componentStdPattern(string target = "") {
+    bool windows = target.Length == 0 ? Platform.IsWindows() : target.Contains("windows");
+    bool apple = target.Length == 0 ? Platform.IsMacOS() : target.Contains("apple");
+    string suffix = windows ? ".dll" : (apple ? ".dylib" : ".so");
+    return (windows ? "std-*" : "libstd-*") + suffix;
+}
+
+void _componentStageStd(string source, string destination, string pattern) {
+    string[] std = Path.Glob(source, pattern);
+    if (std.Length != 1) { throw new CliException("expected one matching shared Rust std in " + source); }
+    Directory.Create(destination);
+    string name = Path.GetFileName(std[0]);
+    foreach (var stale in Path.Glob(destination, pattern)) {
+        if (Path.GetFileName(stale) != name) { File.Delete(stale); }
+    }
+    File.Copy(std[0], Path.Join(destination, name));
+}
+
+void _componentCopyStagedStd(string cargo, string native, string target = "") {
+    _componentStageStd(cargo, native, _componentStdPattern(target));
+}
+
+int _componentBuildStatic(string root, string profile) {
+    return _componentBuildStaticLibraries(root, _detectHostRid(), profile);
+}
+
+int _componentBuildPlatform(string root, string rid, string profile) {
+    if (_ridCategory(rid) == "desktop") { return _componentBuild(root, profile); }
+    if (rid == "browser-wasm") { throw new CliException("browser WASM uses static components; native dynamic loading is unavailable"); }
+    string alias = _componentMobileDynamicAlias(rid);
+    if (alias.Length > 0 && _componentAliasTree(root)) {
+        // R1f：配方树走 [alias]（ios/iossim 动态图）。android 走 cargo-ndk（env 通道）→ 回退。
+        Process a = _componentAliasProc(root, alias)
+            .Arg("--target").Arg(_ridToCargo(rid))
+            .Arg("--target-dir").Arg(_componentBuildDir(root))
+            .Arg("--profile").Arg(_componentCargoProfile(root, profile))
+            .Env("IPHONEOS_DEPLOYMENT_TARGET", _vReadOr(root, "platform.ios.min_ios", "16.0"));
+        int c = _execIn(a, Path.Join(root, "src/runtime"));
+        if (c != 0) { return c; }
+        _componentCopyStd(_componentPlatformOut(root, rid, profile, true), _ridToCargo(rid));
+        return _componentBuildCompression(root, rid, profile, true);
+    }
+    string features = "z42/" + _componentPlatformPreset(rid).Replace(",", ",z42/") + ",z42/shared-core,z42-profiler/shared-core,z42-interp/shared-core,z42-interp/native-interop";
+    Process build = _componentPlatformCargo("build", root, rid, profile, true)
+        .Arg("-p").Arg("z42").Arg("-p").Arg("z42-profiler").Arg("-p").Arg("z42-interp").Arg("--lib")
+        .Arg("--no-default-features");
+    if (_componentTargetHasJit(rid)) {
+        build = build.Arg("-p").Arg("z42-jit");
+        features = features + ",z42-jit/shared-core,z42-interp/jit";
+    }
+    int c = _execIn(build.Arg("--features").Arg(features), _componentPlatformWorkingDirectory(root, rid));
+    if (c != 0) { return c; }
+    _componentCopyStd(_componentPlatformOut(root, rid, profile, true), _ridToCargo(rid));
+    return _componentBuildCompression(root, rid, profile, true);
+}
+
+// Pure C modules have their own graph: enabling algorithms must not change the
+// declaration-only dependency linked into the shared core or static core archive.
+// Build with the package's DEFAULT features instead of naming `z42-compression/backend`
+// on the command line: the current xtask also builds merge-base trees (bench A/B's
+// `cd base-src && xtask build runtime`), and older trees have no [features] table —
+// a hard-coded flag name would abort with "does not contain this feature". Defaults
+// are the package's own data: current trees map default → backend (algorithms on),
+// older trees had the algorithms as unconditional deps.
+int _componentBuildCompression(string root, string rid, string profile, bool shared, string destination = "") {
+    string target = Path.Join(shared ? _componentBuildDir(root) : _componentStaticDir(root, rid), "compression");
+    string dirProfile = shared && _componentAliasTree(root)
+        && (_ridCategory(rid) == "desktop" || rid.StartsWith("ios"))
+        ? _componentDirName(root, profile) : profile;
+    string cargo = _ridCategory(rid) == "desktop"
+        ? Path.Join(target, dirProfile)
+        : Path.Join(target, _ridToCargo(rid) + "/" + dirProfile);
+    if (destination.Length == 0) { destination = _componentPlatformOut(root, rid, profile, shared); }
+    int c;
+    if (!rid.StartsWith("android-") && _componentAliasTree(root)) {
+        // R1f：配方树走 [alias]（动态/静态 compression 同默认特性，差异仅 flags）。
+        Process a = _componentAliasProc(root, shared ? "z42-compression-dynamic" : "z42-compression-static")
+            .Arg("--target-dir").Arg(target);
+        if (_ridCategory(rid) != "desktop") { a = a.Arg("--target").Arg(_ridToCargo(rid)); }
+        if (shared && _componentAliasTree(root)) { a = a.Arg("--profile").Arg(_componentCargoProfile(root, profile)); }
+        if (!shared && profile == "release") { a = a.Arg("--release"); }
+        if (rid.StartsWith("ios")) { a = a.Env("IPHONEOS_DEPLOYMENT_TARGET", _vReadOr(root, "platform.ios.min_ios", "16.0")); }
+        c = shared ? _execIn(a, Path.Join(root, "src/runtime")) : _cargoBuildArtifactLog(a, cargo);
+    } else {
+        Process build = _componentPlatformCargo("build", root, rid, profile, shared, target,
+            shared ? "" : Path.Join(cargo, "cargo-artifacts.jsonl"))
+            .Arg("-p").Arg("z42-compression").Arg("--lib");
+        c = shared ? _execIn(build, _componentPlatformWorkingDirectory(root, rid))
+            : _cargoBuildArtifactLog(build, cargo);
+    }
+
+    if (c != 0) { return c; }
+    Directory.Create(destination);
+    if (shared) {
+        string file = _componentLibrary("z42_compression", rid);
+        _componentCopyRequired(Path.Join(cargo, file), Path.Join(destination, file));
+        // Windows 导入库随 dll 暂存：runtime 包的 importLibs=true 要求四个组件的 .dll.lib 齐全，
+        // compression 单独图的 import lib 不在组件输出目录里（只有 dll 被拷过来）。
+        if (rid.StartsWith("windows-")) {
+            _componentCopyRequired(Path.Join(cargo, "z42_compression.dll.lib"), Path.Join(destination, "z42_compression.dll.lib"));
+        }
+    } else {
+        c = _componentStaticArchiveFromRlib(root, rid, profile, "z42_compression", cargo);
+        if (c != 0) { return c; }
+        string file = _componentStaticName("z42_compression", rid);
+        _componentCopyRequired(Path.Join(cargo, file), Path.Join(destination, file));
+        _componentCopyRequired(Path.Join(cargo, "z42_compression-link.txt"), Path.Join(destination, "z42_compression-link.txt"));
+        // 第三方导入库（_componentStaticArchiveFromRlib 已暂存于 cargo/）随档案进平台目录，
+        // 否则 _componentCopyStaticFiles 在平台目录找不到它们。
+        foreach (var flag in File.ReadAllText(Path.Join(cargo, "z42_compression-link.txt")).Split(" ")) {
+            if (flag.EndsWith(".lib") && File.Exists(Path.Join(cargo, flag))) {
+                File.Copy(Path.Join(cargo, flag), Path.Join(destination, flag));
+            }
+        }
+    }
+    return 0;
+}

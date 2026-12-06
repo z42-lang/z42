@@ -194,7 +194,7 @@ public static class ManifestLoader {
     // ── [syntax] ─────────────────────────────────────────────────────────────
     // `[syntax]` 段逐项 bool（`control_flow = false` / `pattern_match = true` …）→ 中性 name/value 对。
     // z42.project 不认识特性名的语义（避免与 `LanguageFeatures` 的名单耦合）；消费方
-    // （z42c.driver 的 `Main._build`）喂给 `LanguageFeatures`，**未知名在那里报错**。
+    // （z42c.pipeline 的 `ManifestKnobs.Resolve`）喂给 `LanguageFeatures`，**未知名在那里报错**。
     private static void _parseSyntax(TomlValue root, ProjectManifest pm) {
         TomlValue sy = null;
         if (!root.TryGet("syntax", ref sy)) { return; }

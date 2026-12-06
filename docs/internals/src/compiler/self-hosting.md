@@ -15,13 +15,18 @@ z42c 是用 z42 写的编译器，由上一代 z42c 编译自己。结论：**�
 | `z42c.syntax` | lib | Lexer + Parser + AST | core |
 | `z42.package` | lib | IR 模型 + zbc/zpkg 读写后端 | — |
 | `z42.project` | lib | 工程清单模型 | — |
-| `z42.build` | lib | 构建编排与进程调度 | project, pipeline |
+| `z42c.symbols` | lib | 符号收集、符号表、类型模型（`Z42Type` 家族）、导入符号装载 | syntax, core, package |
 | `z42c.optimization` | lib | IR → IR 优化管线 + `Opt` 开关 | package |
-| `z42c.semantics` | lib | 符号收集 + 绑定 + TypeCheck（不含代码生成）| core, syntax, package |
-| `z42c.emission` | lib | Codegen（Bound → IR）+ 单文件 / 包编译编排 | core, syntax, package, optimization, semantics |
-| `z42c.pipeline` | lib | 编排（workspace 构建、依赖扫描、缓存）| core, syntax, semantics, emission, optimization, package, project |
-| `z42c.driver` | exe | `z42c` 命令入口 | pipeline, semantics, emission, optimization, syntax, core, package, project, build |
-| `z42.scripting` | lib | eval 内核 | core, syntax, pipeline |
+| `z42c.plugin` | lib | 编译期扩展：analyzer / generator 的契约与引擎、`[lints]` 决策（`LintConfig`） | core, syntax, symbols, package |
+| `z42c.semantics` | lib | 绑定 + TypeCheck + bound 树（不含代码生成） | symbols, core, syntax, package |
+| `z42c.emission` | lib | Codegen（Bound → IR）+ 单文件 / 包编译编排 | semantics, core, symbols, syntax, package, optimization |
+| `z42c.pipeline` | lib | 编排（单包编译、workspace 构建、依赖扫描、缓存） | project, package, syntax, emission, symbols, core, plugin, optimization |
+| `z42.build` | lib | 项目「编译 → 发布」管线的框架库（相位流程引擎、workload / build 脚本基类） | project, pipeline |
+| `z42c.driver` | exe | `z42c` 命令入口 | project, emission, package, pipeline, core, optimization, syntax, build, symbols, semantics |
+| `z42.scripting` | lib | eval 内核 | syntax, core, pipeline |
+| `z42.doc` | lib | `z42 doc` 的引擎（doc 注释 → 符号索引与文档页） | syntax, core, project |
+
+依赖列与 `z42.workspace.toml` 的 `[workspace.build.graph]` 逐边一致（短名省 `z42c.` 前缀）。
 
 各包另依赖 stdlib（`z42.core` / `z42.io` / `z42.toml` 等，自动可用）。`z42.package` / `z42.project` / `z42c.core` / `z42c.syntax` 与 `z42.core` 合称**自依赖库**：z42c 运行期与编译期都要用它们，而它们又由 z42c 构建（见轴 ④）。普通工程的解析域只有 shipped `libs/`，要用编译器域库须在 `[dependencies]` 按名声明。
 
@@ -43,16 +48,29 @@ include 是按原根目录与排除规则展开的精确绝对源列表，诊断
 
 ## 受限写法约定
 
-z42c 只用当前语言子集写；子集表达不了的写法，补进语言而不是在编译器里绕。目前的受限写法：
+z42c 只用**种子编译器**（上一个 nightly）编得过的语言子集写；子集表达不了的写法，补进语言而不是在编译器里绕，
+新语法晚一个 nightly 再用（轴 ①，见「自举：环与破环」）。
 
-| 限制 | 受限写法 |
+语言侧早已补齐的能力，新代码直接用。存量代码里的旧写法是迁移欠账，不是限制本身：
+
+| 早期限制（已不成立） | 现状 | 存量写法 |
+|---|---|---|
+| 类字段的泛型参数被 parser 丢弃 | `List<T>` / `Dictionary<K, V>` 字段可用 | 早期集合是 typed array + count + 手动扩容；热路径上保留 typed array 是有剖面依据的刻意选择 |
+| 无 `enum` | 有 `enum`（如 `InterfaceVariance`） | `TokenKind` / `DiagnosticCodes` 等「枚举」仍是 `static class` + `int` 常量 |
+| 无 `abstract` / `partial` | `abstract class`（bound tree）、`partial` 拆片都可用 | — |
+
+仍然成立的限制：
+
+| 限制 | 写法 |
 |---|---|
-| 类字段的泛型参数被 parser 丢弃（`private List<X> f;` 取元素退化为 `<unknown>`，无法调其方法）| **typed array + count**：`Diagnostic[] _items; int _count;` + 手动 `Grow()`，故编译器内集合一律是并行数组 |
 | `new T[n][]` 不能创建交错数组 | 平铺单数组 + 偏移，或平行数组 + 线性查（如 `WorkspaceMembers.DepFlat/DepOff/DepLen`）|
+
+与语言限制无关、有意的约定：
+
+| 场景 | 约定 |
+|---|---|
 | AST / IR 节点 | `class` 继承层级 + `virtual`。IR 指令的操作数 / 编码 / 头部 tag / 可删性是指令类上的虚方法（基类给安全默认）；AST 与 bound tree 的穷举遍历一律走 visitor 接口（`Accept<R, D>` 双分派），完备性由编译器保证。bound tree 有 visitor 接口 `IBoundExprVisitor<R, D>` / `IBoundStmtVisitor<R, D>` / `IBoundPatternVisitor<R, D>`（节点上抽象的 `R Accept<R, D>(v, d)`，用不上的 R / D 填 `Unit`），实现接口的遍历由编译器保证完备（新节点必须加 Visit 方法；`DepUseCollector`、三个发射器、`FlowAnalyzer` 与语法树侧的三个 binder / `MethodTypeParamUse` 都走这条）。按设计只看部分节点的遍历（ConstEval / MacroRegistry / DocSig …）不实现接口，照旧 `is` 分派 |
 | 错误路径 | `throw` / `try-catch` + Exception 子类 |
-
-`TokenKind` 等「枚举」是 `static class` + `int` 常量。
 
 ## 构建
 

@@ -4,7 +4,7 @@
 
 ## Design Goals
 
-- Typed SSA form — every value has an explicit type
+- Typed — every value has an explicit type
 - Register-based — maps efficiently to JIT and native codegen
 - Ownership annotations preserved — enables Rust VM to enforce safety
 - Compact binary serialisation — `.zbc` bytecode files (see [zbc.md](zbc.md))

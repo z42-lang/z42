@@ -1,4 +1,4 @@
-// Token 类型常量。镜像 C# z42.Syntax `enum TokenKind`（z42 无 enum → static class + int）。
+// Token 类型常量。镜像 C# z42.Syntax `enum TokenKind`（写成 static class + int 常量）。
 // 值仅需互异（token 是编译器内部、不入 zbc）；顺序沿用 C# 枚举便于对照。
 namespace Z42.Syntax;
 

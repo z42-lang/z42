@@ -4,6 +4,9 @@
 // Object 四方法注入（非 struct）、base 链 topmost-first 合并（override 保留祖先位）、参数名
 // "p{i}"、可见性 u8→串、enum 恒=内建 GCHandleType、自由函数=全包 SIGS、IMPL 段→Impls。
 // （P2 期另有对账器 Compare 与 TSIG oracle 逐字段验证 29 包 0-DIFF，P3 删 TSIG 后随之移除。）
+
+#suppress style.fileLinesHard "迁移自棘轮基线：存量 988 行，拆分随结构战役按职责进行"
+
 namespace Z42.Package;
 
 using Std.Collections;

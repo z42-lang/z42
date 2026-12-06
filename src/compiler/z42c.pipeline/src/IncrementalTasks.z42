@@ -1,6 +1,5 @@
 // Independent per-file parsing and metadata persistence tasks.
 namespace Z42.Pipeline;
-using Std.IO;
 using Z42.Syntax;
 using Z42.Symbols;
 using Z42.IR;

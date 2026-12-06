@@ -1,6 +1,9 @@
 // 成员解析 + 调用子绑定器（compiler-review P1-1：拆 TypeChecker God-Class step 2）。
 // 持 TypeChecker 反向引用 _tc：跨界经 _tc._bindExpr（ExprTyper）/_tc._overload（重载决议）/
 // _tc._diags / _tc._currentNs；prim 谓词走 TypeChecker 静态。同组方法互调仍 this._X。
+
+#suppress style.fileLinesHard "迁移自棘轮基线：存量 924 行，拆分随结构战役按职责进行"
+
 namespace Z42.Semantics;
 
 using Z42.Syntax;

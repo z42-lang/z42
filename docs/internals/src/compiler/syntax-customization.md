@@ -8,7 +8,7 @@
 >
 > | 设计物 | 现状 |
 > |--------|------|
-> | `LanguageFeatures` 类 | **已接线**。`z42.toml [syntax]` → `ManifestLoader._parseSyntax` → `Main._build`（唯一一次 resolve，未知名报错退出）→ `CompileInput.Features` → `IncrementalDriver` 两处 `new Parser` → `Parser._requireFeature` 发 **E0301** |
+> | `LanguageFeatures` 类 | **已接线**。`z42.toml [syntax]` → `ManifestLoader._parseSyntax` → `ManifestKnobs.Resolve`（唯一一次 resolve，未知名报错退出）→ `CompileInput.Features` → 解析入口喂给 `Parser`（`IncrementalTasks` / `IncrementalCompilation` / `BuildSession`）→ `Parser._requireFeature` 发 **E0301** |
 > | `ParseTable` 类 | **已存在**：`src/compiler/z42c.syntax/src/ParseTable.z42` —— 绑定力 / led 角色 / 特性名 + 语句步骤顺序 `StmtRules` |
 > | `z42.toml` 的 `[syntax]` 节 | **已存在**；字段见[清单参考](https://z42-lang.github.io/z42/reference/toolchain/z42-toml.html) |
 > | `using syntax` 指令（配置来源②）| **不存在** |
@@ -59,7 +59,7 @@
 
 `src/compiler/z42c.core/src/LanguageFeatures.z42` 定义 `Z42.Core.LanguageFeatures`：
 
-- 受语言限制（无 enum、类字段不支持泛型），内部是**并行数组** `string[] _names` + `bool[] _enabled` + `int _count`，而非字典；
+- 内部是**并行数组** `string[] _names` + `bool[] _enabled` + `int _count`；
 - `Set(name, on)` 为 upsert；
 - **`IsEnabled(未知名) = false`** —— 拼错的特性名不会静默启用，这是刻意的安全默认；
 - 另有 `int Phase` 字段（1 = Phase1，2 保留）；
@@ -366,8 +366,9 @@ var x = 2 ** 10;   // 展开为 Math.Pow(2, 10)
 顺序不可换：批 3 的表格化是批 4 运行时插入的前提，没有批 1 则任何特性门都无从验证。
 
 > **批 1（特性门接线）**：`z42.toml [syntax]` →
-> `ManifestLoader._parseSyntax`（只搬中性 name/value）→ `Main._build` **唯一一次** resolve
-> （未知特性名报错退出）→ `CompileInput.Features` → `IncrementalDriver` 的**两处** `new Parser`
+> `ManifestLoader._parseSyntax`（只搬中性 name/value）→ `ManifestKnobs.Resolve` **唯一一次** resolve
+> （未知特性名报错退出）→ `CompileInput.Features` → `IncrementalTasks` / `IncrementalCompilation` /
+> `BuildSession` 的 `new Parser`
 > → `Parser._requireFeature` 发 **E0301**。特性集折进 `depsId`，
 > 否则旋钮「全量生效、增量被忽略」。门：z42c.driver 的 CLI 夹具 `syntax-knob-control-flow`（`xtask test compiler`）。
 >

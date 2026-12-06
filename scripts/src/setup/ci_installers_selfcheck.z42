@@ -11,9 +11,9 @@ class CiToolFixture : CiToolOps {
     public List<string> Calls = new List<string>();
     public override ProcessResult Run(string exe, string[] args) {
         this.Calls.Add(exe + " " + String.Join(" ", args));
-        if (this.FailAt > 0 && this.Calls.Count == this.FailAt) { return _ciResult(23, "failed fixture process"); }
+        if (this.FailAt > 0 && this.Calls.Count == this.FailAt) { return _scResult(23, "failed fixture process"); }
         if (exe == "curl") {
-            if (this.Mode == "http" || this.Mode == "failure") { return _ciResult(22, ""); }
+            if (this.Mode == "http" || this.Mode == "failure") { return _scResult(22, ""); }
             string path = args[args.Length - 2];
             if (this.Mode == "html") { File.WriteAllText(path, "<html>unavailable</html>"); }
             else { File.Copy(this.Archive, path); }
@@ -22,16 +22,16 @@ class CiToolFixture : CiToolOps {
         } else if (exe == "install") {
             File.Copy(args[2], args[3]);
         } else if (exe == "cargo") {
-            if (this.Mode == "failure") { return _ciResult(37, ""); }
-            _ciWrite(args[6], "bin/" + args[1], args[1] + " v" + args[3]);
+            if (this.Mode == "failure") { return _scResult(37, ""); }
+            _scWrite(args[6], "bin/" + args[1], args[1] + " v" + args[3]);
         } else if (exe == "cmake" && args[0] == "--build") {
-            if (this.Mode == "failed-build") { return _ciResult(27, ""); }
-            _ciWrite(args[1], "bin/wasm-opt", "wasm-opt version " + (this.Mode == "wrong-version" ? "129" : _vRead(_root(), "toolchain.binaryen.version")));
+            if (this.Mode == "failed-build") { return _scResult(27, ""); }
+            _scWrite(args[1], "bin/wasm-opt", "wasm-opt version " + (this.Mode == "wrong-version" ? "129" : _vRead(_root(), "toolchain.binaryen.version")));
         } else if (exe != "git" && exe != "cmake") {
             _gateAssert(args.Length == 1 && args[0] == "--version", "version probe has no shell arguments");
-            return _ciResult(0, File.ReadAllText(exe));
+            return _scResult(0, File.ReadAllText(exe));
         }
-        return _ciResult(0, "");
+        return _scResult(0, "");
     }
 }
 
@@ -47,7 +47,7 @@ void _ciBookInstallerChecks() {
     string dir = _xtaskWork(_root(), "ci book installer"); _resetDir(dir);
     try {
         foreach (var name in new string[]{ "mdbook", "mdbook-mermaid" }) {
-            _ciWrite(dir, "archive/" + name, name + " v" + _vRead(_root(), "toolchain." + name + ".version"));
+            _scWrite(dir, "archive/" + name, name + " v" + _vRead(_root(), "toolchain." + name + ".version"));
         }
         string archive = Path.Join(dir, "valid.tgz");
         new Process("tar").Args(new string[]{ "-czf", archive, "-C", Path.Join(dir, "archive"), "mdbook", "mdbook-mermaid" }).Run().EnsureSuccess();
@@ -82,7 +82,7 @@ void _ciWasmInstallerChecks() {
         foreach (var mode in new string[]{ "build", "failed-build", "wrong-version", "stale-cache" }) {
             string target = Path.Join(dir, mode); string stage = Path.Join(dir, mode + " stage"); Directory.Create(stage);
             var ops = new CiToolFixture(); ops.Mode = mode;
-            if (mode == "stale-cache") { _ciWrite(target, "bin/wasm-opt", "wasm-opt version 129"); }
+            if (mode == "stale-cache") { _scWrite(target, "bin/wasm-opt", "wasm-opt version 129"); }
             int code = _ciInstallWasm(_root(), target, stage, false, ops);
             int expected = mode == "failed-build" ? 27 : mode == "wrong-version" ? 1 : 0;
             _gateAssert(code == expected, "wasm installer propagates " + mode);
@@ -93,7 +93,7 @@ void _ciWasmInstallerChecks() {
                 _gateAssert(_ciToolsReady(_root(), target, "wasm-opt", ops) && ops.Calls.Count == verified + 1, "artifact consumers only probe the binary without source builds");
                 int before = ops.Calls.Count;
                 _gateAssert(_ciInstallWasm(_root(), target, stage, false, ops) == 0 && ops.Calls.Count == before + 1, "validated revision cache avoids rebuild");
-                _ciWrite(target, "revision", "stale revision"); before = ops.Calls.Count;
+                _scWrite(target, "revision", "stale revision"); before = ops.Calls.Count;
                 _gateAssert(_ciInstallWasm(_root(), target, stage, false, ops) == 0 && ops.Calls.Count > before + 1, "wrong revision rebuilds even with matching version");
             } else { _gateAssert(!File.Exists(Path.Join(target, "revision")), "failed installs never publish a cache receipt"); }
         }
@@ -106,11 +106,11 @@ void _ciToolCheckModeChecks() {
     try {
         var ops = new CiToolFixture(); string target = Path.Join(dir, "restored tool");
         _gateAssert(!_ciToolsReady(_root(), target, "wasm-opt", ops) && ops.Calls.Count == 0, "missing artifacts fail without downloads or builds");
-        _ciWrite(target, "revision", _vRead(_root(), "toolchain.binaryen.revision"));
-        _ciWrite(target, "bin/wasm-opt", "wasm-opt version 129");
+        _scWrite(target, "revision", _vRead(_root(), "toolchain.binaryen.revision"));
+        _scWrite(target, "bin/wasm-opt", "wasm-opt version 129");
         _gateAssert(!_ciToolsReady(_root(), target, "wasm-opt", ops) && ops.Calls.Count == 1, "wrong artifact version fails without rebuilding");
-        _ciWrite(target, "bin/wasm-opt", "wasm-opt version " + _vRead(_root(), "toolchain.binaryen.version"));
-        _ciWrite(target, "revision", "unrelated commit"); int before = ops.Calls.Count;
+        _scWrite(target, "bin/wasm-opt", "wasm-opt version " + _vRead(_root(), "toolchain.binaryen.version"));
+        _scWrite(target, "revision", "unrelated commit"); int before = ops.Calls.Count;
         _gateAssert(!_ciToolsReady(_root(), target, "wasm-opt", ops) && ops.Calls.Count == before, "mismatched revision fails before executing the artifact");
         var command = new SetupCiToolCommand("wasm-opt"); command.Check = true; command.Force = true; command.Root = Path.Join(dir, "missing root");
         bool rejected = false;
@@ -120,7 +120,7 @@ void _ciToolCheckModeChecks() {
         _gateAssert(command.Run() == 1 && !Directory.Exists(command.Root), "CLI check fails on missing tools without creating the target");
         string suffix = Platform.OS() == "windows" ? ".exe" : "";
         foreach (var name in new string[]{ "mdbook", "mdbook-mermaid" }) {
-            _ciWrite(target, "bin/" + name + suffix, name + " v" + _vRead(_root(), "toolchain." + name + ".version"));
+            _scWrite(target, "bin/" + name + suffix, name + " v" + _vRead(_root(), "toolchain." + name + ".version"));
         }
         before = ops.Calls.Count;
         _gateAssert(_ciToolsReady(_root(), target, "book-tools", ops) && ops.Calls.Count == before + 2, "book check validates both versions without installing");

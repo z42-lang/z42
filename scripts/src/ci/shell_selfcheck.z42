@@ -24,20 +24,9 @@ string _ciShellBody(string text, string marker) {
     return body;
 }
 
-void _ciWrite(string root, string relative, string text) {
-    string path = Path.Join(root, relative);
-    Directory.Create(Path.GetDirectoryName(path)); File.WriteAllText(path, text);
-}
-
 void _ciProbe(string root, string relative, string fixture) {
-    _ciWrite(root, relative, File.ReadAllText(Path.Join(_root(), fixture)));
+    _scWrite(root, relative, File.ReadAllText(Path.Join(_root(), fixture)));
     new Process("chmod").Arg("+x").Arg(Path.Join(root, relative)).Run().EnsureSuccess();
-}
-
-string _ciGit(string root, string[] args) {
-    return new Process("git").Arg("-C").Arg(root).Arg("-c").Arg("user.name=xtask")
-        .Arg("-c").Arg("user.email=xtask@example.invalid").Arg("-c").Arg("commit.gpgsign=false")
-        .Args(args).Run().EnsureSuccess().Stdout.Trim();
 }
 
 void _ciBootstrapChecks() {
@@ -45,16 +34,16 @@ void _ciBootstrapChecks() {
     _gateAssert(!script.Contains("${{"), "bootstrap fixtures resolve all action inputs");
     string dir = _xtaskWork(_root(), "ci bootstrap");
     foreach (var scenario in new string[]{ "tool", "gap-tool", "missing-format-tool", "compiler-failed", "full", "bridge", "missing-format-full" }) {
-        _resetDir(dir); _ciGit(dir, new string[]{ "init", "-q" });
+        _resetDir(dir); _scGit(dir, new string[]{ "init", "-q" });
         foreach (var file in new string[]{ ".z42/programs/z42c/z42c.driver.zpkg", ".z42/libs/z42.core.zpkg" }) {
             Directory.Create(Path.GetDirectoryName(Path.Join(dir, file)));
             File.WriteAllBytes(Path.Join(dir, file), new byte[]{ 90, 80, 75, 71, 0, 0, 1, 0 });
         }
-        _ciWrite(dir, ".z42/seed-id.txt", "fixture-seed\n");
+        _scWrite(dir, ".z42/seed-id.txt", "fixture-seed\n");
         foreach (var file in new string[]{ ".z42/bin/z42c", ".z42/bin/z42vm", ".github/ci/xtask" }) { _ciProbe(dir, file, "scripts/src/ci/testdata/bootstrap-probe.sh"); }
         int minor = scenario == "bridge" || scenario == "gap-tool" ? 2 : 1;
         if (scenario != "missing-format-tool") {
-            _ciWrite(dir, "src/compiler/z42.package/src/ZpkgWriter.z42", scenario == "missing-format-full" ? "// missing\n" : "public static int Minor = " + minor.ToString() + ";\n");
+            _scWrite(dir, "src/compiler/z42.package/src/ZpkgWriter.z42", scenario == "missing-format-full" ? "// missing\n" : "public static int Minor = " + minor.ToString() + ";\n");
         }
         Directory.Create(Path.Join(dir, "src/libraries"));
         bool full = scenario == "full" || scenario == "bridge" || scenario == "missing-format-full";
@@ -85,9 +74,9 @@ void _ciGoldenChecks() {
             _resetDir(dir);
             string language = "tests/basic/hello/source.zbc";
             string library = "libraries/z42.core/release/tests/ordering/source.zbc";
-            _ciWrite(dir, "artifacts/build/" + language, "language bytes");
-            if (includeLibrary) { _ciWrite(dir, "artifacts/build/" + library, "library bytes"); }
-            _ciWrite(dir, "artifacts/build/libraries/z42.core/release/dist/z42.core.zpkg", "not a golden");
+            _scWrite(dir, "artifacts/build/" + language, "language bytes");
+            if (includeLibrary) { _scWrite(dir, "artifacts/build/" + library, "library bytes"); }
+            _scWrite(dir, "artifacts/build/libraries/z42.core/release/dist/z42.core.zpkg", "not a golden");
             string temp = Path.Join(dir, "runner temp");
             new Process("bash").Arg("-c").Arg("xtask() { mkdir -p \"$4\"; }\n" + producer).WorkingDirectory(dir)
                 .Env("RUNNER_TEMP", temp).Run().EnsureSuccess();

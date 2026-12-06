@@ -20,7 +20,7 @@
 | 有错不生成 | `CuCompile.GenerateIfClean(gen, cu, model, optSet)` |
 | Bound → IR 模块 | `new IrGen().Generate(cu, model, optSet)`（末尾调 `IrOptPipeline.Run`）|
 | 单态化不收敛诊断 | `SpecializationGuard`（E0503）|
-| 包级 `global using` 告警 | `GlobalUsingLint.Check`（W0607）|
+| 包级 `global using` 告警 | `GlobalUsingLint.Check`（W0607；级别由调用方传入）|
 
 ## 目录结构
 
@@ -76,7 +76,7 @@
 | `src/Emission/CallEmitter.z42` / `AccessEmitter.z42` / `StmtEmitter.z42` / `OperatorEmitter.z42` / `TypeOpEmitter.z42` / `StubEmitter.z42` | 调用 / 成员访问 / 语句 / 运算符（含 record `==` 拦截脱糖）/ is·as·cast / 桩函数 的 IR 发射 |
 | `src/Emission/ClassDescBuilder.z42`（+ `.GenericInst`）/ `ExprEmitter.GenericInst.z42` / `GenericBodySrc.z42` / `IrGenFacts.z42` | 类描述构建 / 泛型实例化发射 / 泛型体源 / 发射期 IR 助手（类型标签、方法标志、形参元数据）|
 | `src/Lowering/IfaceBridgeSynth.z42` / `ModuleInitSynth.z42` / `RecordSynth.z42` | 接口桥合成 / 模块初始化合成 / record 值语义合成 |
-| `src/Compilation/GlobalUsingLint.z42` | 包级告警：全包没有文件用到的 `global using X;` ⇒ W0607（作用于编译产物，与 `CuPreprocess._enforceFileScope` 同层）|
+| `src/Compilation/GlobalUsingLint.z42` | 包级告警：全包没有文件用到的 `global using X;` ⇒ W0607（作用于编译产物，与 `CuPreprocess._enforceFileScope` 同层）。由 `z42c.pipeline` 的 `UsingLintGate` 调用并传入级别，本包不判 `[lints]` |
 
 ## 依赖关系
 `z42c.core`（Diagnostic/Span/DiagnosticCodes）、`z42c.syntax`（AST）、`z42.package`（IR 模型 + zbc/zpkg 写出）、

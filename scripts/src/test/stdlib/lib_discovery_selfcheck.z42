@@ -7,9 +7,6 @@ bool _projectListHas(string[] projects, string name) {
     foreach (var toml in projects) { if (ManifestLoader.Load(toml).Project.Name == name) { return true; } }
     return false;
 }
-void _requireLibDiscovery(bool condition, string why) {
-    if (!condition) { throw new Exception("lib discovery: " + why); }
-}
 
 int _selfcheckLibDiscovery() {
     string dir = _xtaskWork(_root(), "lib-discovery");
@@ -18,28 +15,28 @@ int _selfcheckLibDiscovery() {
         _writeDiscoveryProjects(dir);
         string[] tests = _allUnitProjects(dir, "test");
         string[] benches = _allUnitProjects(dir, "bench");
-        _requireLibDiscovery(tests.Length == 4 && benches.Length == 6, "non-members or non-project entries included");
-        _requireLibDiscovery(_projectListHas(tests, "z42.core"), "nested canonical stdlib member omitted");
-        _requireLibDiscovery(_projectListHas(tests, "z42.extra") && _projectListHas(tests, "z42.doc"),
+        _gateAssert(tests.Length == 4 && benches.Length == 6, "non-members or non-project entries included");
+        _gateAssert(_projectListHas(tests, "z42.core"), "nested canonical stdlib member omitted");
+        _gateAssert(_projectListHas(tests, "z42.extra") && _projectListHas(tests, "z42.doc"),
             "default_members must not narrow the test collection");
-        _requireLibDiscovery(!_projectListHas(tests, "z42c.pipeline") && !_projectListHas(tests, "z42c.symbols"),
+        _gateAssert(!_projectListHas(tests, "z42c.pipeline") && !_projectListHas(tests, "z42c.symbols"),
             "independent compiler tests routed to stdlib runner");
-        _requireLibDiscovery(_projectListHas(benches, "z42c.pipeline") && _projectListHas(benches, "z42c.optimization"),
+        _gateAssert(_projectListHas(benches, "z42c.pipeline") && _projectListHas(benches, "z42c.optimization"),
             "compiler test layout hid its benchmarks");
         string doc = Path.Join(dir, "src/compiler/renamed-doc/custom.z42.toml");
-        _requireLibDiscovery(_selectUnitProject(tests, "z42.doc") == doc, "package identity inferred from directory or manifest name");
+        _gateAssert(_selectUnitProject(tests, "z42.doc") == doc, "package identity inferred from directory or manifest name");
         bool missing = false;
         try { _selectUnitProject(tests, "renamed-doc"); } catch (Exception e) { missing = true; }
-        _requireLibDiscovery(missing, "unknown package name must be rejected");
+        _gateAssert(missing, "unknown package name must be rejected");
         string pipe = Path.Join(dir, "src/compiler/z42c.pipeline/z42.toml");
-        _requireLibDiscovery(_projectUnitCount(pipe, "test") == 0 && _projectUnitCount(pipe, "bench") == 2,
+        _gateAssert(_projectUnitCount(pipe, "test") == 0 && _projectUnitCount(pipe, "bench") == 2,
             "unit estimate must use the selected kind");
         string[] first = _shardUnitProjects(dir, "bench", 1, 2);
         string[] second = _shardUnitProjects(dir, "bench", 2, 2);
-        _requireLibDiscovery(first.Length + second.Length == benches.Length, "shards lost projects");
-        _requireLibDiscovery(_projectListHas(first, "z42c.pipeline"), "largest benchmark project not balanced first");
+        _gateAssert(first.Length + second.Length == benches.Length, "shards lost projects");
+        _gateAssert(_projectListHas(first, "z42c.pipeline"), "largest benchmark project not balanced first");
         foreach (var toml in first) {
-            foreach (var other in second) { _requireLibDiscovery(toml != other, "duplicate shard project"); }
+            foreach (var other in second) { _gateAssert(toml != other, "duplicate shard project"); }
         }
         _checkWorkspaceMirrorOwners(dir);
         _checkDuplicateProjectNames(dir);
@@ -94,7 +91,7 @@ void _checkDuplicateProjectNames(string dir) {
                 bool rejected = false;
                 try { _allUnitProjects(dir, kind); }
                 catch (Exception e) { rejected = e.Message.Contains(name); }
-                _requireLibDiscovery(rejected, "duplicate identity hidden by " + kind + " routing");
+                _gateAssert(rejected, "duplicate identity hidden by " + kind + " routing");
             }
         } finally { File.WriteAllText(extra, saved); }
     }
@@ -108,18 +105,18 @@ void _checkCompilerProjectAmbiguity(string dir) {
     bool rejected = false;
     try { _isCompilerFormatTests(dir); }
     catch (Exception e) { rejected = e.Message.Contains("a.z42.toml") && e.Message.Contains("b.z42.toml"); }
-    _requireLibDiscovery(rejected, "ambiguous compiler test project must name both candidates");
+    _gateAssert(rejected, "ambiguous compiler test project must name both candidates");
 }
 
 void _checkWorkspaceMirrorOwners(string root) {
     string build = _buildDir(root);
     Directory.Create(Path.Join(build, "libraries/z42.core"));
     Directory.Create(Path.Join(build, "compiler/z42.doc"));
-    _requireLibDiscovery(_tlCheckBuildMirror(root) == 0, "valid workspace identity rejected as an output owner");
-    _requireLibDiscovery(!_tlHasBuildOwner(root, "libraries", "ignored"), "excluded member accepted as a logical owner");
+    _gateAssert(_tlCheckBuildMirror(root) == 0, "valid workspace identity rejected as an output owner");
+    _gateAssert(!_tlHasBuildOwner(root, "libraries", "ignored"), "excluded member accepted as a logical owner");
     string stale = Path.Join(build, "libraries/stale-project");
     Directory.Create(stale);
     Console.WriteLine("  (expected stale workspace output rejection follows)");
-    _requireLibDiscovery(_tlCheckBuildMirror(root) == 1, "unowned output accepted");
+    _gateAssert(_tlCheckBuildMirror(root) == 1, "unowned output accepted");
     Directory.Delete(stale, true);
 }

@@ -4,12 +4,9 @@
 // BuildCommand.z42（参数解析与清单定位）、Main.z42（CLI 分发 + usage）分片同一命名空间自由函数。
 namespace Z42.Driver;
 
-using Z42.Core;      // LanguageFeatures —— [syntax] 解出的语法特性开关
 using Std.IO;
-using Z42.Syntax;
 using Z42.Symbols;
 using Z42.IR;
-using Z42.Project;
 using Z42.Pipeline;
 using Z42.Optimization;
 using Z42.Emission;

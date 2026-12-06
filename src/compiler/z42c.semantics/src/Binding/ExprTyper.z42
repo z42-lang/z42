@@ -10,6 +10,9 @@
 // 的 hub-and-spoke 模型）：_coll=CollectionTyper（[..]/{..} 脱糖）、_assign=AssignTyper（赋值 +
 // const·readonly 检查）、_construct=ConstructTyper（new C(args)/new C{...}）、_typeop=TypeOpTyper
 // （(T)x/as/typeof/is）。
+
+#suppress style.fileLinesHard "迁移自棘轮基线：存量 946 行，拆分随结构战役按职责进行"
+
 namespace Z42.Semantics;
 
 using Z42.Syntax;
