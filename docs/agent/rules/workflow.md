@@ -155,8 +155,9 @@ User 授权一组 PR / 计划时，记录目标、清单、依赖与授权依据
 [怎么跑测试](../../internals/src/devinfra/testing.md)）：
 
 - **开发中**：`./xtask test changed` 只跑计划里的窄命令，含 GREEN 之外的义务（`test runtime`、`package sdk --verify`、`bench` 等）。
-- **提交 / 合并前**：`./xtask test --changed <base>` 跑按改动范围的 GREEN——构建波、goldens 与静态检查恒跑，
-  只跳过本次改动用不到的重 stage。`<base>` 取分叉点，并入最新 main 后即 `origin/main`。
+- **提交 / 合并前**：`./xtask test --changed origin/main --merge-base` 跑按改动范围的 GREEN——构建波、goldens 与
+  静态检查恒跑，只跳过本次改动用不到的重 stage。`--merge-base` 从分支分叉点算到工作区，main 前进后不必先并入；
+  改动已全部提交时可用 `--changed <base> --head HEAD` 只看提交区间。
   `test changed` 在最后一次相关改动后跑过即可，不因提交重跑。
 - **计划只选中静态检查时**（纯文档 / 纯元数据改动，dry-run 只列出 `xtask check …` 或为空）只需 `test changed`，
   与 CI 的文档快速通道一致。
@@ -195,7 +196,7 @@ User 授权一组 PR / 计划时，记录目标、清单、依赖与授权依据
    ```bash
    git fetch origin
    git merge --no-edit origin/main
-   ./xtask test --changed origin/main           # 纯文档等只选中静态检查的改动用 ./xtask test changed
+   ./xtask test --changed origin/main --merge-base   # 纯文档等只选中静态检查的改动用 ./xtask test changed
    git push origin <branch>
    gh pr ready                             # 仅 draft 需要
    gh pr merge --squash --delete-branch --match-head-commit <验证head>

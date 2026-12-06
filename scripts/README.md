@@ -120,7 +120,7 @@ CI 调度使用 `ci supersede` 按资产差异取消旧 main 运行，`ci check-
 | `check docs` / `check release-archives` | 文档契约 / 发布归档实现或自检改动 | 种子 SDK，归档检查另需系统归档工具 | 链接、诊断码、布局 / 全 RID 归档与真实解包，不构建产品 |
 | `package sdk --verify` | 改打包系统 / 发行版相关后，验证打包出的 SDK 能独立工作 | 组装出的这份 SDK（缺本机桌面 workload 就先打） | packages.toml 自检（解析 / 组件安装 / 发布归档）+ 发行包夹具 + packaged z42c/z42vm 跑 golden |
 | `flow plan / run / graph / check / layout` | 本地与 CI 按改动选择流程；`layout` 打印 `artifacts/` 树或某项绝对路径 | `flows.toml` + Git | 可解释计划、JSON 与 Mermaid；详见[流程规划](../docs/internals/src/devinfra/flows.md) |
-| `test changed [base]` | 增量自测（按改动文件挑 stage） | 上述各命令（in-process 调度） | 仅跑受影响的 stage |
+| `test changed [base] [--merge-base] [--head <ref>]` | 增量自测（按改动文件挑命令；范围的写法与 `flow plan` 相同） | 上述各命令（in-process 调度） | 仅跑受影响的 |
 | `test app [platform] [step]` / `test docs [links\|examples]` / `test toolchain [comp]` 等 | 各专项门（完整清单 `xtask test -h`） | 视 stage | 嵌入宿主（desktop / wasm / iOS / Android）测试、文档死链、学习手册示例、工具链工程单测与 manifest target 夹具…… |
 | `clean [tests\|bench\|all]` / `run <zpkg\|.z42>` | 清产物 / 经 launcher 直跑 | — | — |
 
@@ -519,8 +519,8 @@ xtask 的计划 / 调度回归作为 `*_selfcheck.z42` 与被测模块放在一�
 **commit 前验证**（GREEN 标准，按改动选范围）：
 
 ```bash
-xtask test changed --dry-run      # 计划：本地命令 + gate 取舍（见 internals/devinfra/flows.md）
-xtask test --changed origin/main  # 按改动范围的 GREEN（stage 组成见 internals/devinfra/test-gate.md）
+xtask test changed --dry-run                      # 计划：本地命令 + gate 取舍（见 internals/devinfra/flows.md）
+xtask test --changed origin/main --merge-base     # 按改动范围的 GREEN（stage 组成见 internals/devinfra/test-gate.md）
 ```
 
 开发中反复跑 `test changed`（按改动挑命令）或单跑某 stage（`test e2e --dir/--file` /

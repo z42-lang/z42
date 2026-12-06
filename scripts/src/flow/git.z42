@@ -91,6 +91,14 @@ FlowPlan _flowCreate(FlowConfig cfg, FlowPlanCommand options, string root) {
     return plan;
 }
 
+// 命令跑的是当前工作区；按提交规划的计划只有在 HEAD 就是计划的提交、工作区也没有计划外的改动时才能执行。
+void _flowRequireCurrent(FlowPlan plan, string root) {
+    if (plan.Head != _flowCommit(root, "HEAD")) { throw new Exception("check out the planned head before running: the commands test the working tree"); }
+    if (plan.Policy != "local" && _changedFiles("HEAD", root).Length > 0) {
+        throw new Exception("a commit range (--head) needs a clean worktree: commit the local changes or drop --head");
+    }
+}
+
 // A shared plan names commits, but every consuming job has its own shallow clone.
 // Fetch the verified base there as well; the planner job's object database is not shared.
 void _flowEnsureCommit(string root, string sha) {

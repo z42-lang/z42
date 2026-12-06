@@ -16,8 +16,8 @@ int _selfcheckChangedGit() {
         Environment.SetCurrentDirectory(dir);
         string fixtureIndex = Path.Join(dir, "fixture-index");
         Environment.SetEnvironmentVariable("GIT_INDEX_FILE", fixtureIndex);
-        _gateAssert(_testChangedRun("HEAD", true) == 2, "explicit changed command rejects a non-repository");
-        _gateAssert(_changedGateScope("HEAD").Skip.Length == 0, "non-repository retains every GREEN stage");
+        _gateAssert(_testChangedRun("HEAD", "", false, true) == 2, "explicit changed command rejects a non-repository");
+        _gateAssert(_changedGateScope("HEAD", "", false).Skip.Length == 0, "non-repository retains every GREEN stage");
         _gitOutput(new string[]{ "init", "--quiet" });
         File.WriteAllText(Path.Join(dir, ".gitignore"), "fixture-index*\n");
         File.WriteAllText(Path.Join(dir, "README.md"), "base\n");
@@ -26,7 +26,7 @@ int _selfcheckChangedGit() {
         _gitOutput(new string[]{ "-c", "user.name=xtask", "-c", "user.email=xtask@example.invalid",
             "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "fixture" });
         _gateAssert(_changedFiles("HEAD").Length == 0, "clean Git diff remains empty");
-        _gateAssert(_changedGateScope("HEAD").Skip == String.Join(",", _gateStageKeys()), "clean diff skips scoped stages");
+        _gateAssert(_changedGateScope("HEAD", "", false).Skip == String.Join(",", _gateStageKeys()), "clean diff skips scoped stages");
 
         _checkWorkspaceChangedGit(dir);
 
@@ -35,26 +35,86 @@ int _selfcheckChangedGit() {
         File.WriteAllText(Path.Join(dir, "src/runtime/tests/new.rs"), "// untracked\n");
         string[] files = _changedFiles("HEAD");
         _gateAssert(String.Join(",", files) == "README.md,src/runtime/tests/new.rs", "tracked and untracked Git changes");
-        _gateAssert(!_skipHas(_changedGateScope("HEAD").Skip, "rust-units"), "untracked runtime test keeps Rust units");
+        _gateAssert(!_skipHas(_changedGateScope("HEAD", "", false).Skip, "rust-units"), "untracked runtime test keeps Rust units");
 
         _checkSdkChangedGit(dir);
 
         // rev-parse 仍成功，但 diff / ls-files 会因损坏索引失败。
         File.WriteAllText(fixtureIndex, "bad index");
-        _gateAssert(_testChangedRun("HEAD", true) == 2, "bad index must fail explicit changed command");
-        _gateAssert(_changedGateScope("HEAD").Skip.Length == 0, "bad index must keep every stage");
+        _gateAssert(_testChangedRun("HEAD", "", false, true) == 2, "bad index must fail explicit changed command");
+        _gateAssert(_changedGateScope("HEAD", "", false).Skip.Length == 0, "bad index must keep every stage");
         File.Delete(fixtureIndex);
 
-        _gateAssert(_testChangedRun("xtask-missing-base", true) == 2, "invalid base must fail explicit changed command");
-        _gateAssert(_changedGateScope("xtask-missing-base").Skip.Length == 0, "invalid base must keep every stage");
+        _gateAssert(_testChangedRun("xtask-missing-base", "", false, true) == 2, "invalid base must fail explicit changed command");
+        _gateAssert(_changedGateScope("xtask-missing-base", "", false).Skip.Length == 0, "invalid base must keep every stage");
+
+        _checkChangedRanges(dir);
     } finally {
         Environment.SetCurrentDirectory(cwd);
         if (index == null) { Environment.UnsetEnvironmentVariable("GIT_INDEX_FILE"); }
         else { Environment.SetEnvironmentVariable("GIT_INDEX_FILE", index); }
         Directory.Delete(dir, true);
     }
-    Console.WriteLine("  ✅ changed Git: workspace owners, rename, tracked/untracked, bad index, invalid base");
+    Console.WriteLine("  ✅ changed Git: workspace owners, rename, tracked/untracked, bad index, invalid base, merge-base, commit range");
     return 0;
+}
+
+// 三种检测与 flow 是同一份实现：工作区（base 到工作区）、分叉点（--merge-base）、提交区间（--head）。
+// 主干在分叉之后又前进了一个生产改动，topic 上有一个已提交的测试改动和一个未提交的测试文件。
+void _checkChangedRanges(string dir) {
+    FlowConfig cfg = _flowConfigFor(dir);
+    foreach (var path in new string[]{ "scripts/src/test/sdk", "src/toolchain", "scripts/src/common" }) {
+        Directory.Delete(Path.Join(dir, path), true);
+    }
+    // 上一步删掉了索引文件；提交区间用例需要一份真实索引。
+    _gitOutput(new string[]{ "reset", "--quiet" });
+    _gateAssert(_changedFiles("HEAD").Length == 0, "range fixture starts clean");
+    string trunk = _gitOutput(new string[]{ "rev-parse", "--abbrev-ref", "HEAD" }).Trim();
+    _gitOutput(new string[]{ "checkout", "--quiet", "-b", "topic" });
+    _gitOutput(new string[]{ "checkout", "--quiet", trunk });
+    Directory.Create(Path.Join(dir, "src/runtime/src"));
+    File.WriteAllText(Path.Join(dir, "src/runtime/src/trunk.rs"), "// landed on main\n");
+    _changedCommit("trunk production change");
+    string landed = _gitOutput(new string[]{ "rev-parse", "HEAD" }).Trim();
+    _gitOutput(new string[]{ "checkout", "--quiet", "topic" });
+    string libTest = "src/libraries/groups/src/renamed/tests/case.z42";
+    string local = "src/runtime/tests/local.rs";
+    File.WriteAllText(Path.Join(dir, libTest), "// test input\n");
+    _changedCommit("topic test change");
+    Directory.Create(Path.Join(dir, "src/runtime/tests"));
+    File.WriteAllText(Path.Join(dir, local), "// uncommitted\n");
+
+    _gateAssert(String.Join(";", _changedPlan(cfg, "HEAD", "", false, dir).Files) == local, "working tree compares the base with uncommitted changes");
+    string[] twoPoint = _changedPlan(cfg, trunk, "", false, dir).Files;
+    _gateAssert(_strIn(twoPoint, "src/runtime/src/trunk.rs") && _strIn(twoPoint, libTest),
+        "two-point diff counts the base branch's own commits");
+    string[] merged = _changedPlan(cfg, trunk, "", true, dir).Files;
+    _gateAssert(String.Join(";", merged) == libTest + ";" + local, "merge-base starts at the fork point and keeps the working tree");
+    string[] commits = _changedPlan(cfg, trunk, "HEAD", true, dir).Files;
+    _gateAssert(String.Join(";", commits) == libTest, "commit range stops at HEAD and excludes the working tree");
+
+    string narrow = _changedGateScope(trunk, "", true).Skip;
+    _gateAssert(!_skipHas(narrow, "stdlib") && !_skipHas(narrow, "rust-units") && _skipHas(narrow, "compiler"),
+        "merge-base keeps only the stages this branch needs");
+    _gateAssert(_changedGateScope(trunk, "", false).Skip.Length == 0, "a moved base branch keeps every stage without merge-base");
+
+    _gateAssert(_testChangedRun(trunk, "HEAD", true, true) == 0, "commit range dry run needs no clean worktree");
+    _gateAssert(_testChangedRun(trunk, "HEAD", true, false) == 2, "commit range refuses to run over a dirty worktree");
+    bool refused = false;
+    try { _testChangedGate(trunk, "HEAD", true, true, ""); } catch (Exception) { refused = true; }
+    _gateAssert(refused, "the gate refuses a commit range over a dirty worktree");
+    refused = false;
+    try { _flowRequireCurrent(_changedPlan(cfg, trunk, landed, true, dir), dir); } catch (Exception) { refused = true; }
+    _gateAssert(refused, "a commit range must name the checked-out HEAD");
+
+    File.Delete(Path.Join(dir, local));
+    _flowRequireCurrent(_changedPlan(cfg, trunk, "HEAD", true, dir), dir);
+}
+
+void _changedCommit(string message) {
+    _gitOutput(new string[]{ "add", "." });
+    _gitOutput(new string[]{ "-c", "user.name=xtask", "-c", "user.email=xtask@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", message });
 }
 
 void _writeChangedWorkspaces(string root) {
@@ -73,7 +133,7 @@ void _checkWorkspaceChangedGit(string root) {
     _gateAssert(String.Join(";", _changedFiles("HEAD")) == newTest, "Git preserves literal paths");
     _gateAssert(String.Join(";", _flowTestCommands(_changedFiles("HEAD"), root)) == "xtask test stdlib lib.declared",
         "nested member uses the declared name");
-    string skip = _changedGateScope("HEAD").Skip;
+    string skip = _changedGateScope("HEAD", "", false).Skip;
     _gateAssert(!_skipHas(skip, "stdlib") && _skipHas(skip, "compiler") && _skipHas(skip, "rust-units"),
         "private library tests stay narrow even under a workspace directory named src");
     File.Delete(Path.Join(root, newTest));
@@ -114,11 +174,11 @@ void _checkSdkChangedGit(string dir) {
     File.WriteAllText(Path.Join(fixture, "expect.toml"), "# SDK fixture\n");
     _gateAssert(String.Join(";", _flowTestCommands(_changedFiles("HEAD"))) == "xtask package sdk --verify",
         "real Git SDK roles select one verification command");
-    _gateAssert(_changedGateScope("HEAD").Skip == String.Join(",", _gateStageKeys()),
+    _gateAssert(_changedGateScope("HEAD", "", false).Skip == String.Join(",", _gateStageKeys()),
         "SDK verification does not claim GREEN stages");
     Directory.Create(Path.Join(dir, "scripts/src/common"));
     File.WriteAllText(Path.Join(dir, "scripts/src/common/shared.z42"), "// untracked shared script\n");
     _gateAssert(_strIn(_flowTestCommands(_changedFiles("HEAD")), "xtask package sdk --verify") && _strIn(_flowTestCommands(_changedFiles("HEAD")), "xtask test"),
         "real Git full fallback preserves SDK verification");
-    _gateAssert(_testChangedRun("HEAD", true) == 0, "mixed SDK dry run");
+    _gateAssert(_testChangedRun("HEAD", "", false, true) == 0, "mixed SDK dry run");
 }

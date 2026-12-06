@@ -1,5 +1,5 @@
 // xtask `test` 命令族，按「契约属于谁」归类（test-layout.md §1 的 owner 表）：
-//   (无子命令)  完整 GREEN gate [--no-build] [--skip <csv>] [--changed <base>]（默认动作）
+//   (无子命令)  完整 GREEN gate [--no-build] [--skip <csv>] [--changed <base> [--merge-base | --head <ref>]]（默认动作）
 //   changed     按改动推导该跑的命令
 //   e2e / stdlib / compiler / toolchain / runtime   各 owner 的用例
 //   app         嵌入宿主里跑（desktop / wasm / ios / android）
@@ -20,6 +20,10 @@ class TestCommand : Command {
     public string Skip = "";
     [Option("only run the heavy stages affected by changes since <base> (test-changed mapping; static checks always run)")]
     public string Changed = "";
+    [Option("with --changed: compare from the merge-base of <base> and HEAD (branch fork point)")]
+    public bool MergeBase;
+    [Option("with --changed: compare the <base>..<head> commits only, excluding worktree changes; the worktree must be clean")]
+    public string Head = "";
     [Option("use stage selection from a validated flow plan")] public string Plan = "";
 
     public TestCommand() : base("test", "run tests") {
@@ -37,10 +41,13 @@ class TestCommand : Command {
 
     public override int Run() {
         if (this.List) { return _listGateStages(); }
-        if (this.Changed.Length > 0 && this.Plan.Length > 0) {
-            throw new CliException("--plan and --changed are mutually exclusive");
+        if (this.Plan.Length > 0 && (this.Changed.Length > 0 || this.MergeBase || this.Head.Length > 0)) {
+            throw new CliException("--plan cannot be combined with --changed, --merge-base or --head");
         }
-        if (this.Changed.Length > 0) { return _testChangedGate(this.Changed, this.NoBuild, this.Skip); }
+        if ((this.MergeBase || this.Head.Length > 0) && this.Changed.Length == 0) {
+            throw new CliException("--merge-base and --head narrow the range of --changed <base>");
+        }
+        if (this.Changed.Length > 0) { return _testChangedGate(this.Changed, this.Head, this.MergeBase, this.NoBuild, this.Skip); }
         if (this.Plan.Length > 0) {
             FlowConfig cfg = _flowConfigFor(_root());
             FlowPlan plan = _flowReadPlan(cfg, this.Plan, _root());
@@ -55,10 +62,13 @@ class TestCommand : Command {
 
 class TestChangedCommand : Command {
     [Option("print the plan, don't run")] public bool DryRun;
+    [Option("compare from the merge-base of the base ref and HEAD (branch fork point)")] public bool MergeBase;
+    [Option("compare the base..<head> commits only, excluding worktree changes; the worktree must be clean")]
+    public string Head = "";
     [Argument("git base ref (default: $Z42_TEST_CHANGED_BASE, else HEAD)")] public string Base = "";
 
     public TestChangedCommand() : base("changed", "only changed-area tests") {}
-    public override int Run() { return _testChanged(this.Base, this.DryRun); }
+    public override int Run() { return _testChanged(this.Base, this.Head, this.MergeBase, this.DryRun); }
 }
 
 class TestE2eCommand : Command {
