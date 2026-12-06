@@ -526,6 +526,13 @@ select = ["bench-verdict", "bench-measure"]
 publish = false
 
 [[inputs]]
+# `xtask profile` 是手动剖析工具，不属于 bench 的判定链：编得出 xtask 即可，不背基准测量义务。
+id = "profiler"
+include = ["scripts/src/profile/**"]
+select = ["xtask"]
+publish = false
+
+[[inputs]]
 id = "fixture-executor"
 include = ["scripts/src/common/harness/fixtures.z42"]
 select = ["sdk", "platform"]

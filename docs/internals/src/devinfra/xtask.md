@@ -91,9 +91,11 @@ scripts/src/clean.z42               clean
 scripts/src/package/command.z42     package 族
 scripts/src/test/command.z42        test 族 + LibUnitsCommand（test stdlib / bench stdlib 共用）
 scripts/src/test/check/command.z42  check（静态检查的单跑入口；GREEN 里它们仍各是一个 stage）
+scripts/src/flow/command.z42        flow 族（`flow layout` → flow/layout.z42）
+scripts/src/ci/command.z42          ci 族
 scripts/src/setup/command.z42       setup 族
-scripts/src/bench/command.z42       bench 族（profile → bench/profile.z42）
-scripts/src/common/layout.z42       layout
+scripts/src/bench/command.z42       bench 族
+scripts/src/profile/command.z42     profile 族（实现 → profile/profile.z42）
 ```
 
 **加一个命令** = 在领域目录写一个 `Command` 子类，并在父命令的构造器里 `AddCommand` 一行。
