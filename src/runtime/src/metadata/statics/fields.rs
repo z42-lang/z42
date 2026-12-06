@@ -22,7 +22,7 @@ impl StaticFields<'_> {
     /// Resolve (or lazy-allocate) a `StaticFieldId` for the given full-qualified
     /// static-field name. Idempotent. Called by `metadata::resolve` at module
     /// load and by hot paths on cache miss (cross-zpkg lazy fields).
-    pub fn resolve(&self, name: &str) -> crate::metadata::ids::tokens::StaticFieldId {
+    pub fn resolve(&self, name: &str) -> crate::object::tokens::StaticFieldId {
         self.table.resolve(name)
     }
 
@@ -48,7 +48,7 @@ impl StaticFields<'_> {
     /// Hot-path read by id: one acquire load of the cell's tag word (and a relaxed load of
     /// its payload for a primitive). `Value::Null` for an id never allocated.
     #[inline]
-    pub fn get(&self, id: crate::metadata::ids::tokens::StaticFieldId) -> Value {
+    pub fn get(&self, id: crate::object::tokens::StaticFieldId) -> Value {
         self.table.get(id)
     }
 
@@ -56,7 +56,7 @@ impl StaticFields<'_> {
     /// boxed into it (`tparam_cell`), which needs the thread's active heap — the only way this
     /// fails (a context with no frame running).
     #[inline]
-    pub fn set(&self, id: crate::metadata::ids::tokens::StaticFieldId, val: Value) -> anyhow::Result<()> {
+    pub fn set(&self, id: crate::object::tokens::StaticFieldId, val: Value) -> anyhow::Result<()> {
         self.table.set(id, &val)
     }
 
@@ -73,7 +73,7 @@ impl StaticFields<'_> {
     pub fn jit_cell(
         &self, id: u32,
     ) -> Option<(*const crate::metadata::statics::StaticCell, *const std::sync::atomic::AtomicU32)> {
-        let cell = self.table.cell(crate::metadata::ids::tokens::StaticFieldId(id))?;
+        let cell = self.table.cell(crate::object::tokens::StaticFieldId(id))?;
         Some((cell as *const _, self.cctors.barrier_epoch_ptr()))
     }
 
@@ -81,7 +81,7 @@ impl StaticFields<'_> {
     /// install `zero` unless something was written meanwhile, and return the field's value
     /// (`StaticTable::init_default`). `field_id` `None` = by name (allocating the id).
     pub fn init_default(
-        &self, field: &str, field_id: Option<crate::metadata::ids::tokens::StaticFieldId>, zero: &Value,
+        &self, field: &str, field_id: Option<crate::object::tokens::StaticFieldId>, zero: &Value,
     ) -> anyhow::Result<Value> {
         let id = field_id.unwrap_or_else(|| self.resolve(field));
         self.table.init_default(id, zero)

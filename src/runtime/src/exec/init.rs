@@ -119,7 +119,7 @@ impl Initialization<'_> {
     #[inline]
     pub fn ensure_static_owner_init(&self, field: &str, field_id: Option<u32>) -> Result<(), String> {
         use crate::metadata::statics::StaticOwner;
-        use crate::metadata::ids::tokens::StaticFieldId;
+        use crate::object::tokens::StaticFieldId;
         if !self.ctx.core.runtime.cctors.any_pending() { return Ok(()); }
         if let Some(cell) = field_id.and_then(|id| self.ctx.core.runtime.statics.cell(StaticFieldId(id))) {
             match cell.owner() {
@@ -134,7 +134,7 @@ impl Initialization<'_> {
     /// The owner answer is not cached yet: derive it from the name, cache it, apply it.
     #[inline(never)]
     fn resolve_static_owner_init(&self, field: &str, field_id: Option<u32>) -> Result<(), String> {
-        use crate::metadata::ids::tokens::StaticFieldId;
+        use crate::object::tokens::StaticFieldId;
         let owner = self.static_field_owner(field);
         if let Some(id) = field_id {
             // 基类链未合并的类型不缓存（加载器要 `Arc::get_mut` 原地补布局）。
@@ -408,7 +408,7 @@ impl Initialization<'_> {
     /// (re)load) moves the epoch on, and the next access re-runs the full barrier.
     #[inline]
     pub fn ensure_static_field_init(&self, field: &str, field_id: Option<u32>) -> Result<(), String> {
-        let cell = field_id.and_then(|id| self.ctx.core.runtime.statics.cell(crate::metadata::ids::tokens::StaticFieldId(id)));
+        let cell = field_id.and_then(|id| self.ctx.core.runtime.statics.cell(crate::object::tokens::StaticFieldId(id)));
         if let Some(c) = cell {
             if c.barrier_ready(self.ctx.core.runtime.cctors.barrier_epoch()) {
                 return Ok(());

@@ -1,6 +1,6 @@
 use super::*;
 use crate::zpkg::index::name::NameIndex;
-use crate::metadata::ids::tokens::UNRESOLVED;
+use crate::object::tokens::UNRESOLVED;
 
 fn desc(name: &str, id: TypeId) -> Arc<TypeDesc> {
     Arc::new(TypeDesc {

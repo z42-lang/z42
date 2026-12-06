@@ -5,7 +5,7 @@ use super::*;
 use crate::metadata::dispatch::vcall::vcall_ic_hit;
 use crate::zpkg::ir::{BasicBlock, Instruction, Terminator};
 use crate::zpkg::index::name::NameIndex;
-use crate::metadata::ids::tokens::{alloc_type_id_block, FnId, TypeId};
+use crate::object::tokens::{alloc_type_id_block, FnId, TypeId};
 use crate::zpkg::ir::ExecMode;
 use crate::object::{NativeData, TypeDesc};
 use crate::metadata::Function;

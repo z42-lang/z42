@@ -8,7 +8,7 @@ use super::*;
 use crate::{
     zpkg::NameIndex,
     object::{NativeData, TypeDesc, Value},
-    metadata::ids::tokens::TypeId,
+    object::tokens::TypeId,
 };
 use crate::vm::VmContext;
 use std::sync::Arc;

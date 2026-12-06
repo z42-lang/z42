@@ -6,7 +6,7 @@ use super::*;
 mod make_stdlib_exception_tests {
     use super::*;
     use crate::metadata::Module;
-    use crate::metadata::ids::tokens::TypeId;
+    use crate::object::tokens::TypeId;
     use crate::object::FieldSlot;
     use crate::vm::VmContext;
     

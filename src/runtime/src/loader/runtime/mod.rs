@@ -175,7 +175,7 @@ impl RuntimeLoader<'_> {
     /// The `TypeId` of the type the lazy loader has registered under `class_name`, without
     /// loading anything (`None` if no loader / not registered / no id). Type-test target keys
     /// (`exec::ops::cast::target_key`) use it.
-    pub(crate) fn loaded_type_id(&self, class_name: &str) -> Option<crate::metadata::ids::tokens::TypeId> {
+    pub(crate) fn loaded_type_id(&self, class_name: &str) -> Option<crate::object::tokens::TypeId> {
         let state = self.state.lazy_loader.read();
         let id = state.as_ref()?.loaded_type(class_name)?.id;
         id.is_resolved().then_some(id)

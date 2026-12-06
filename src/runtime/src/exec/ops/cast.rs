@@ -1,8 +1,8 @@
 //! Type-test execution and on-demand resolution; pure predicates live in runtime/dispatch.
-use crate::object::{TypeDesc, Value};
+use crate::object::{tokens::TypeKeyCell, TypeDesc, Value};
 use crate::vm::VmContext;
 use crate::metadata::dispatch::isa::*;
-use crate::metadata::{ids::tokens::TypeKeyCell, Module};
+use crate::metadata::Module;
 
 /// Test a value against the instruction target after generic substitution.
 pub fn is_instance(
@@ -164,7 +164,7 @@ fn constructed_name_isa(
 
 /// Type test for a **receiver descriptor** — the single entry used by interp `is` / `as` /
 /// typed `catch` and their JIT helpers. `key` is the site's cached target key
-/// ([`TypeKeyCell`](crate::metadata::ids::tokens::TypeKeyCell): instruction / exception-table row /
+/// ([`TypeKeyCell`](crate::object::tokens::TypeKeyCell): instruction / exception-table row /
 /// a `static`), resolved here on first use. Then: `ctx.runtime.isa_cache` keyed by
 /// `(td.id, key)` (one load on a hit) → `subclass_memo` → base/interface chain walk.
 ///
@@ -176,7 +176,7 @@ pub fn isa_td(
     registry: &rustc_hash::FxHashMap<String, std::sync::Arc<TypeDesc>>,
     td: &TypeDesc,
     target: &str,
-    key: &crate::metadata::ids::tokens::TypeKeyCell,
+    key: &crate::object::tokens::TypeKeyCell,
 ) -> bool {
     if !td.id.is_resolved() {
         return td.name == target || is_subclass_or_eq_td_walk(ctx, registry, &td.name, target, &[]);
@@ -208,7 +208,7 @@ pub fn isa_object(
     td: &TypeDesc,
     inst_args: crate::object::TypeArgs,
     target: &str,
-    key: &crate::metadata::ids::tokens::TypeKeyCell,
+    key: &crate::object::tokens::TypeKeyCell,
 ) -> bool {
     if inst_args.is_empty() {
         return isa_td(ctx, registry, td, target, key);
@@ -243,7 +243,7 @@ fn instance_isa(
     td: &TypeDesc,
     inst_args: &[String],
     target: &str,
-    key: &crate::metadata::ids::tokens::TypeKeyCell,
+    key: &crate::object::tokens::TypeKeyCell,
 ) -> bool {
     if let Some(v) = erased_instance_matches(&td.name, inst_args, target, |name| {
         registry.contains_key(name) || array_type_is_registered(ctx, None, name)

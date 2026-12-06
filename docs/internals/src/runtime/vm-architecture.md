@@ -1535,7 +1535,7 @@ mixed-type sites 调用，删除会让那些 sites 慢一档。
 
 ## Method token system
 
-位置：`src/runtime/src/metadata/ids/tokens.rs` + `metadata/resolve.rs`（+ `resolver/ic.rs`）+ `metadata/statics/fields.rs::resolve_static_field_id` + 各 `interp/ops/exec_*.rs` 热路径
+位置：`src/runtime/src/object/tokens.rs` + `metadata/resolve.rs`（+ `dispatch/ic.rs`）+ `metadata/statics/fields.rs` 的 `resolve` + 各 `interp/ops/exec_*.rs` 热路径
 
 **问题**: z42 IR 所有跨引用 dispatch 用 `String` + `HashMap.get()` 做身份。每次虚调用一次 hash + 字符串等价比较；IR 内存表示膨胀；反射 R-series 设计无 token 锚点。
 
@@ -1544,7 +1544,7 @@ mixed-type sites 调用，删除会让那些 sites 慢一档。
 ### 数据结构
 
 ```rust
-// metadata/ids/tokens.rs — 7 个 newtype + UNRESOLVED sentinel
+// object/tokens.rs — 7 个 newtype + UNRESOLVED sentinel
 pub const UNRESOLVED: u32 = u32::MAX;
 pub struct MethodId(pub u32);     // → Module.functions[id]
 pub struct FnId(pub u32);         // → VmCore.funcs（FuncTable）；入口函数 = Module.functions 下标

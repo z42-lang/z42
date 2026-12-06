@@ -99,7 +99,7 @@ fn heap_object_inline_struct_field_roundtrips() {
     use crate::components::bridge::VmContext;
     use crate::object::{NativeData, TypeDesc, TypeDescCold};
     use crate::zpkg::NameIndex;
-    use crate::metadata::ids::tokens::TypeId;
+    use crate::object::tokens::TypeId;
 
     // The object stores the inline struct's leaves in its `bytes` at their composed offsets,
     // the reference leaf as an 8 B reference word (listed in `ref_cells`).
@@ -225,7 +225,7 @@ fn stack_object_inline_struct_field_roundtrips() {
     use crate::components::bridge::VmContext;
     use crate::object::{TypeDesc, TypeDescCold};
     use crate::zpkg::NameIndex;
-    use crate::metadata::ids::tokens::TypeId;
+    use crate::object::tokens::TypeId;
 
     // Same shape as the heap test: Point{x:i32@0, y:i32@4, tag:str@8}, size 16,
     // one reference leaf (a reference word) at offset 8.
@@ -309,7 +309,7 @@ fn stack_object_inline_struct_field_roundtrips() {
 #[ignore]
 fn symbolization_cost_by_path_depth() {
     use crate::zpkg::index::name::NameIndex;
-    use crate::metadata::ids::tokens::TypeId;
+    use crate::object::tokens::TypeId;
     use crate::object::{FieldSlot, StructFieldLayout, StructTypeLayout, TypeDesc, TypeDescCold};
     use std::sync::Arc;
     use std::time::Instant;

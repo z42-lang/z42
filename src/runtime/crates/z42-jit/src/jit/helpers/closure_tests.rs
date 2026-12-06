@@ -7,7 +7,7 @@ use crate::jit::test_support::install;
 use crate::metadata::{Function, Module};
 use crate::zpkg::ir::{BasicBlock, Instruction, LoadFnInsn, Terminator};
 use crate::metadata::resolve::ResolvedTokens;
-use crate::metadata::ids::tokens::UNRESOLVED;
+use crate::object::tokens::UNRESOLVED;
 use crate::zpkg::ir::ExecMode;
 use crate::components::bridge::VmContext;
 use std::sync::atomic::{AtomicU32, Ordering};

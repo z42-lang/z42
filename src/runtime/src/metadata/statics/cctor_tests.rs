@@ -69,7 +69,7 @@ fn pending_module_init_owns_the_static_fields_of_its_types() {
         class_flags: 0, visibility: 0, name: "Demo.MiPending.$Module".to_string(), base_name: None,
         fields: Vec::new(), field_index: crate::zpkg::NameIndex::new(), vtable: Vec::new(),
         vtable_index: crate::zpkg::NameIndex::new(), cold: None,
-        id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
     });
     let owned: FxHashSet<String> = ["Demo.MiPending.Counter", "Demo.MiPending.Ping$0"]
         .iter().map(|s| s.to_string()).collect();
@@ -276,7 +276,7 @@ fn barrier_epoch_moves_on_every_invalidating_event() {
         class_flags: 0, visibility: 0, name: "Demo.$Module".to_string(), base_name: None,
         fields: Vec::new(), field_index: crate::zpkg::NameIndex::new(), vtable: Vec::new(),
         vtable_index: crate::zpkg::NameIndex::new(), cold: None,
-        id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
     });
     assert!(moved(&|| r.register_module_init(&m, FxHashSet::default())), "a package initializer registered");
     r.register("Demo.$Module", "Demo.$Module.$init");
@@ -312,7 +312,7 @@ fn static_field_barrier_records_only_a_settled_verdict() {
         class_flags: 0, visibility: 0, name: "Demo.$Module".to_string(), base_name: None,
         fields: Vec::new(), field_index: crate::zpkg::NameIndex::new(), vtable: Vec::new(),
         vtable_index: crate::zpkg::NameIndex::new(), cold: None,
-        id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
     });
     ctx.core.runtime.cctors.register_module_init(&m, FxHashSet::default());
     ctx.core.runtime.cctors.register("Demo.$Module", "Demo.$Module.$init");
@@ -344,7 +344,7 @@ fn callee_barrier_settled_tracks_the_same_events_as_the_epoch() {
         class_flags: 0, visibility: 0, name: "Demo.$Module".to_string(), base_name: None,
         fields: Vec::new(), field_index: crate::zpkg::NameIndex::new(), vtable: Vec::new(),
         vtable_index: crate::zpkg::NameIndex::new(), cold: None,
-        id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
     });
     ctx.core.runtime.cctors.register_module_init(&m, FxHashSet::default());
     assert!(!ctx.initialization().callee_barrier_settled(&owner));

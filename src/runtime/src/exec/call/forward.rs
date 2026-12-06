@@ -46,7 +46,7 @@ use crate::exec::stack::FrameSnapshot;
 use crate::exec::call::frames::VmFrame;
 use crate::zpkg::ir::{Instruction, Terminator};
 use crate::metadata::Function;
-use crate::metadata::ids::tokens::UNRESOLVED;
+use crate::object::tokens::UNRESOLVED;
 use crate::metadata::Module;
 use crate::object::Value;
 use crate::vm::VmContext;

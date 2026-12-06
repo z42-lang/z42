@@ -15,7 +15,7 @@ fn td(name: &str) -> Arc<crate::object::TypeDesc> {
     Arc::new(crate::object::TypeDesc {
         class_flags: 0, visibility: 0, name: name.to_string(), base_name: None, fields, field_index,
         vtable: Vec::new(), vtable_index: crate::zpkg::NameIndex::new(), cold: None,
-        id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
     })
 }
 

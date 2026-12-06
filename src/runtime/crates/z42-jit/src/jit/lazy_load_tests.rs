@@ -17,7 +17,7 @@ use crate::jit::test_support::install;
 use crate::metadata::{Function, Module};
 use crate::zpkg::ir::{BasicBlock, Terminator};
 use crate::zpkg::ir::ExecMode;
-use crate::metadata::ids::tokens::UNRESOLVED;
+use crate::object::tokens::UNRESOLVED;
 use std::sync::Arc;
 use crate::components::bridge::VmContext;
 

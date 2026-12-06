@@ -326,7 +326,7 @@ pub(super) fn find_handler(
                 if let Some((td, inst_args)) = thrown_obj {
                     let hit = if crate::zpkg::index::type_param_markers::has_markers(target) {
                         let t = tp_env.test_target(ctx, target);
-                        let key = crate::metadata::ids::tokens::TypeKeyCell::new();
+                        let key = crate::object::tokens::TypeKeyCell::new();
                         crate::exec::ops::cast::isa_object(ctx, type_registry, td, inst_args, &t, &key)
                     } else {
                         crate::exec::ops::cast::isa_object(ctx, type_registry, td, inst_args, target, func.catch_key(i))

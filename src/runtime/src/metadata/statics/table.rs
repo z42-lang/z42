@@ -27,7 +27,7 @@ use parking_lot::{Mutex, RwLock};
 use rustc_hash::FxHashMap;
 
 use crate::metadata::ids::seg_vec::SegVec;
-use crate::metadata::ids::tokens::StaticFieldId;
+use crate::object::tokens::StaticFieldId;
 use crate::object::{tparam_cell, Cells};
 use crate::object::{TypeDesc, Value};
 use super::StaticUnionSlot;

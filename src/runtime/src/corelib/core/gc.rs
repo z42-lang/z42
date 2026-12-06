@@ -130,7 +130,7 @@ fn gc_handle_type_desc() -> Arc<TypeDesc> {
             field_index,
             vtable: Vec::new(),
             vtable_index: crate::zpkg::NameIndex::new(),
-            id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+            id: crate::object::tokens::TypeId::UNRESOLVED,
         })
     }).clone()
 }
@@ -166,7 +166,7 @@ fn heap_stats_type_desc() -> Arc<TypeDesc> {
             field_index,
             vtable: Vec::new(),
             vtable_index: crate::zpkg::NameIndex::new(),
-            id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+            id: crate::object::tokens::TypeId::UNRESOLVED,
         })
     }).clone()
 }
@@ -363,7 +363,7 @@ fn soft_handle_type_desc() -> Arc<TypeDesc> {
             field_index,
             vtable: Vec::new(),
             vtable_index: crate::zpkg::NameIndex::new(),
-            id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+            id: crate::object::tokens::TypeId::UNRESOLVED,
         })
     }).clone()
 }

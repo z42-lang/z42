@@ -24,7 +24,7 @@ const PAIR: &str = "Demo.Pair";
 
 fn register_pair(vm: &VmContext) {
     use crate::object::{FieldSlot, StructFieldLayout, StructTypeLayout, TypeDesc, TypeDescCold};
-    use crate::metadata::ids::tokens::TypeId;
+    use crate::object::tokens::TypeId;
     use crate::zpkg::index::name::NameIndex;
     let layout = StructTypeLayout { union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
         size: 8,

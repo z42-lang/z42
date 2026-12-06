@@ -78,7 +78,7 @@ Loader 先处理已链接来源。只有运行时装入获得许可后才借用�
 
 对象表示的两条反向边已收口：环境堆附着（HeapGuard / current_heap / epoch）归 `gc::ambient`——它是 GC 分配服务
 的线程级形态；载荷身份词汇 `ContextId` / `AssemblyId` 由 `object::identity` 拥有，loader 经再导出保持注册表路径。
-`TypeDesc.id` 的 TypeId 仍指 metadata（见缺口表）。
+`TypeDesc.id` 的 TypeId 由 `object::tokens` 定义，号码仍由 metadata 的类型注册表分配。
 
 进程级 `runtime_config()` 为 CLI 及无应用来源的低级调用提供默认设置。嵌入式应用通过文件回调解析自己的配置，
 VM 装配将其转换为 GC、JIT、融合和采样输入。托管查询和应用属性借用随 Core 冻结的设置，主运行线程与 worker
@@ -87,7 +87,7 @@ VM 装配将其转换为 GC、JIT、融合和采样输入。托管查询和应�
 token 家族已整族下移 object：`define_token!` 家族（TypeId / FnId / StaticFieldId / BuiltinId /
 TypeKeyCell / `alloc_type_id_block`，零 crate 依赖）从 `metadata/ids/tokens.rs` 迁至
 `object/tokens.rs`——身份原语归表示层，与 `object::identity` 的 ContextId / AssemblyId 汇成完整的
-跨域身份词汇家；`metadata::ids::tokens` 以模块再导出保活铸造/注册侧路径（全仓引用零改动）。
+跨域身份词汇家。铸造与注册侧直接引用 `object::tokens`，`metadata::ids` 不再转出它。
 对象表示对 metadata 的身份依赖就此归零，缺口表清空。
 
 C 适配归能力所有者转长期留档：C 适配五文件已拍平回 host 根（与 Rust 宿主面同层，单一 C 面、集中可发现）；

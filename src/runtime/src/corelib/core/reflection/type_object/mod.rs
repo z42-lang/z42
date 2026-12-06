@@ -262,7 +262,7 @@ fn type_shape(ctx: &VmContext, definition: Option<Arc<TypeDesc>>, key: Reflected
 }
 
 pub(super) fn declaration_key(td: &TypeDesc) -> ReflectedTypeKey {
-    use crate::metadata::ids::tokens::TypeId;
+    use crate::object::tokens::TypeId;
     if td.id == TypeId::UNRESOLVED {
         return ReflectedTypeKey::Symbol(td.name.as_str().into());
     }

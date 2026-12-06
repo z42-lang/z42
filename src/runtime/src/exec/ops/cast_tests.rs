@@ -5,7 +5,7 @@
 use super::*;
 use crate::metadata::Module;
 use crate::zpkg::ir::ClassDesc;
-use crate::metadata::ids::tokens::{TypeId, TypeKeyCell};
+use crate::object::tokens::{TypeId, TypeKeyCell};
 use std::sync::Arc;
 
 fn class(name: &str, base: Option<&str>, interfaces: &[&str]) -> ClassDesc {

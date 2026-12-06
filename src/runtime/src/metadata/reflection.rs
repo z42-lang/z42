@@ -1,7 +1,7 @@
 //! Reflection objects and projection identities indexed within one VM.
 use crate::gc::{Heap, WeakRef};
 use crate::object::{identity::AssemblyId, MethodDeclarationKey, MethodProjectionKey, ObjRef, ReflectedTypeKey, Value};
-use crate::metadata::ids::tokens::{FnId, TypeId};
+use crate::object::tokens::{FnId, TypeId};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use std::collections::HashSet;

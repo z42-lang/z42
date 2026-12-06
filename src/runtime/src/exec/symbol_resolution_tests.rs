@@ -144,7 +144,7 @@ use crate::exec::ops::object::static_defaults::static_zero_value;
 use crate::metadata::Module;
 use crate::zpkg::ir::{FieldDesc, CLASS_FLAG_ENUM, CLASS_FLAG_STRUCT};
 use crate::zpkg::index::name::NameIndex;
-use crate::metadata::ids::tokens::TypeId;
+use crate::object::tokens::TypeId;
 use crate::object::{StructFieldLayout, StructTypeLayout, TypeDesc, TypeDescCold};
 use crate::object::Value;
 use crate::vm::VmContext;

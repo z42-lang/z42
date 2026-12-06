@@ -9,7 +9,7 @@
 
 use crate::metadata::Module;
 use crate::loader::contexts::{AssemblyId, ContextId, ContextRegistry};
-use crate::metadata::ids::tokens::TypeId;
+use crate::object::tokens::TypeId;
 use crate::object::TypeDesc;
 use crate::zpkg::NameIndex;
 use std::sync::Arc;

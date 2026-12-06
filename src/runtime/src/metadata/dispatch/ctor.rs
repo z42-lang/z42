@@ -80,6 +80,6 @@ pub fn make_fallback_type_desc(module: &Module, class_name: &str) -> TypeDesc {
             own_fields: own_fields.into(),
             ..Default::default()
         })),
-        id: crate::metadata::ids::tokens::TypeId::UNRESOLVED,
+        id: crate::object::tokens::TypeId::UNRESOLVED,
     }
 }

@@ -50,7 +50,7 @@ pub fn primitive_class_name(obj: &Value) -> Option<&'static str> {
 /// Returns None for objects (which use real `type_desc.id.0`) and `Value::Null`.
 #[inline]
 pub fn value_synthetic_type_id(obj: &Value) -> Option<u32> {
-    use crate::metadata::ids::tokens::*;
+    use crate::object::tokens::*;
     match obj {
         Value::I64(_)   => Some(PRIM_TYPE_I64),
         Value::F64(_)   => Some(PRIM_TYPE_F64),

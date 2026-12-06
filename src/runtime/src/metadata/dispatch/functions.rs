@@ -18,7 +18,7 @@ use crate::metadata::{Function, Module, ids::func_table::FuncTable};
 #[inline]
 pub fn fn_by_id<'m>(funcs: &'m FuncTable, module: &'m Module, id: u32) -> Option<&'m Function> {
     if funcs.is_entry(module) {
-        funcs.get(crate::metadata::ids::tokens::FnId(id))
+        funcs.get(crate::object::tokens::FnId(id))
     } else {
         module.functions.get(id as usize)
     }

@@ -1,10 +1,8 @@
 use super::reflection_tests::bare_td;
 use super::*;
 use crate::object::{FieldSlot, ReflectedTypeHandle, TypeDescCold};
-use crate::metadata::ids::{
-    tokens::{alloc_type_id_block, TypeId},
-    type_table::TypeTable,
-};
+use crate::metadata::ids::type_table::TypeTable;
+use crate::object::tokens::{alloc_type_id_block, TypeId};
 
 fn declaration(name: &str) -> Arc<TypeDesc> {
     let mut td = bare_td(name);
