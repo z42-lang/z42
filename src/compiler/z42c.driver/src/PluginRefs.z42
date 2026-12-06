@@ -22,20 +22,8 @@ using Z42.Package;
 using Z42.Pipeline;
 using Z42.Project;
 
-// 解析结果：Code==0 → 编译器侧插件的 Names / Paths（并行、按清单顺序，供指纹与 CompileInputs 共用）；
-// Code!=0 → 解析失败，诊断已打印，调用方直接返回该退出码。
-public sealed class PluginZpkgs {
-    public string[] Names;
-    public string[] Paths;
-    public int      Count;
-    public int      Code;
-    public PluginZpkgs(string[] names, string[] paths, int count, int code) {
-        this.Names = names; this.Paths = paths; this.Count = count; this.Code = code;
-    }
-}
-
 // 返回 false = 失败（诊断已打印）；成功 → names/paths 填编译器侧插件（并行、清单序）。数组输出而非
-// PluginZpkgs 类型：进程内一旦加载过插件（probing 目录扫描把 driver dist 副本注册成重名包），任何
+// 自定义结果类型：进程内一旦加载过插件（probing 目录扫描把 driver dist 副本注册成重名包），任何
 // 自定义类型的按名实例化都会被 VM 拒——显式与携带两条路径统一走数组（E0601 同源的混合域防御）。
 bool _resolvePluginZpkgs(ProjectManifest pm, string projectDir, string consumerToml,
                          string[] libsDirs, int libsDirsN,
@@ -237,28 +225,21 @@ string _pluginLookup(string aname, string[] libsDirs, int libsDirsN, bool quiet)
     return "";
 }
 
-// 插件身份指纹：按插件名稳定序（禁依赖清单声明顺序碰巧）拼「名:zpkg 内容指纹」，揉进每个文件的源 hash ⇒
+// 插件身份指纹：按 zpkg 路径稳定序（禁依赖清单声明顺序碰巧）拼「路径:zpkg 内容指纹」，揉进每个文件的源 hash ⇒
 // 「换了 generator 但源没变」也令所有缓存失效（产物纳入指纹）。只含编译器侧插件——hook 不影响编译产物。
-// 无编译器侧插件 → `""`（源 hash 不揉入 → 自举 byte-identical）。
-string _pluginFingerprint(string[] names, string[] paths) {
-    if (names == null || names.Length == 0) { return ""; }
-    int p = 0;
-    while (p < names.Length) {
-        int min = p; int q = p + 1;
-        while (q < names.Length) { if (names[q].CompareTo(names[min]) < 0) { min = q; } q = q + 1; }
-        if (min != p) {
-            string t = names[p]; names[p] = names[min]; names[min] = t;
-            string tp = paths[p]; paths[p] = paths[min]; paths[min] = tp;
-        }
-        p = p + 1;
-    }
+// 无编译器侧插件 → `""`（源 hash 不揉入 → 自举 byte-identical）。排的是副本，入参顺序不动。
+string _pluginFingerprint(string[] paths) {
+    if (paths == null || paths.Length == 0) { return ""; }
+    string[] sorted = new string[paths.Length];
+    Array.Copy(paths, sorted, paths.Length);
+    Array.Sort<string>(sorted);
     string acc = "";
     int i = 0;
-    while (i < names.Length) {
-        if (File.Exists(paths[i])) {
-            acc = acc + names[i] + ":" + _bytesFp(File.ReadAllBytes(paths[i])) + ";";
+    while (i < sorted.Length) {
+        if (File.Exists(sorted[i])) {
+            acc = acc + sorted[i] + ":" + Std.Hashing.Murmur3.Hash128Hex(File.ReadAllBytes(sorted[i])) + ";";
         } else {
-            acc = acc + names[i] + ":missing;";
+            acc = acc + sorted[i] + ":missing;";
         }
         i = i + 1;
     }
@@ -273,10 +254,9 @@ string _pluginFingerprint(string[] names, string[] paths) {
 //   · `[plugins] "x" = false` 把携带的 x 摘掉；
 //   · 按名在插件目录解析；找到但版本与携带钉的不符 → 报错点名携带者（不静默用旧版）；
 //     找不到 → 报错点名携带者（携带是发布承诺，缺件即失败）。
-// 返回与 _resolvePluginZpkgs 同形：编译器侧（analyzer / generator 位）插件；无携带 → Count == 0。
-// 失败 → Code != 0（诊断已打印）。
-// 返回 false = 失败（诊断已打印）；成功且无携带 → names 置 null。数组输出避免在 Main 的新路径上
-// 使用 PluginZpkgs 类型（夹具域里 driver 双载时自定义类型按名实例化会被拒——E0601 同源）。
+// 返回 false = 失败（诊断已打印）；成功 → names/paths 为编译器侧（analyzer / generator 位）插件，与
+// `_resolvePluginZpkgs` 同形；无携带 → names 置 null。数组输出避免自定义结果类型（夹具域里 driver 双载时
+// 自定义类型按名实例化会被拒——E0601 同源）。
 bool _resolveCarriedPlugins(ProjectManifest pm, string[] libsDirs, int libsDirsN, ref string[] names, ref string[] paths,
                             bool wsMember) {
     // workspace 成员构建（仓库自举）不做携带解析：受众是测试单元与用户工程；自举进程的解析域

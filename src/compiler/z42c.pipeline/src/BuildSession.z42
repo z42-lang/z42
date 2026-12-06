@@ -159,8 +159,6 @@ public sealed class BuildSession {
             while (ke < kn.ErrorCount) { rep.Fail(kn.Errors[ke]); ke = ke + 1; }
             return BuildSession._fail(BuildExit.UsageError);
         }
-        int kw = 0;
-        while (kw < kn.WarningCount) { rep.Progress("warning: " + kn.Warnings[kw]); kw = kw + 1; }
         // ② 源发现（include 缺省 `**/*.z42`；exclude 由调用方给出时以调用方为准——z42b 已并入 hooks 目录）。
         string[] incs = pm.Sources.Include;
         int incN = pm.Sources.IncludeCount;
