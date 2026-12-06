@@ -7,6 +7,7 @@
 // null/非数组在 ABI 层报 `NullReference`/`InvalidCast`),错误按 C# 口径类型化
 // (越界 → `IndexOutOfRangeException`,负长度/负下标 → `ArgumentOutOfRangeException`)。
 
+use crate::exec::ops::object::array::ElemMode;
 use crate::corelib::core::convert::box_prim_to_heap;
 use crate::corelib::core::reflection::type_full_name;
 use crate::object::ArrRef;
@@ -91,8 +92,8 @@ pub mod typed {
         let et = crate::object::ElemType::intern(tag);
         // Same mode choice as `ArrayNew` (REF for a class / interface element type, …).
         Ok(match crate::exec::ops::object::array::elem_mode(ctx, et, false) {
-            crate::exec::ops::object::array::ElemMode::Struct(layout) => ArrayObj::alloc_struct(heap, et, n, layout),
-            crate::exec::ops::object::array::ElemMode::Kind(kind) => ArrayObj::alloc_filled(heap, et, kind, n, default),
+            ElemMode::Struct(layout) => ArrayObj::alloc_struct(heap, et, n, layout),
+            ElemMode::Kind(kind) => ArrayObj::alloc_filled(heap, et, kind, n, default),
         })
     }
 

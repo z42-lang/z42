@@ -1,4 +1,5 @@
 //! Type initialization barriers, execution, parked waits and exception construction.
+use crate::threads::safepoint::NativeParkGuard;
 use std::sync::Arc;
 use crate::metadata::statics::{CctorRegistry, CctorState,
     owner_class_of_static_field, owner_class_of_static_func};
@@ -316,7 +317,7 @@ impl Initialization<'_> {
         let class_fq = td.name.clone();
         self.ctx.core.runtime.cctors.register(&class_fq, func);
 
-        let claimed = match claim_with(&self.ctx.core.runtime.cctors, &class_fq, || crate::threads::safepoint::NativeParkGuard::enter(self.ctx))
+        let claimed = match claim_with(&self.ctx.core.runtime.cctors, &class_fq, || NativeParkGuard::enter(self.ctx))
         {
             Ok(None) => return Ok(()),           // 已完成 / 本线程重入 / 他线程在跑
             Ok(Some(f)) => f,

@@ -1,3 +1,4 @@
+use crate::exec::outcome::ExecOutcome;
 use super::*;
 use crate::zpkg::ir::AttributeRef;
 
@@ -205,8 +206,8 @@ fn call_attribute_factories(ctx: &VmContext, attrs: &[AttributeRef]) -> Result<V
 fn call_attribute_factory(ctx: &VmContext, module: &Module, entry: &AttributeRef) -> Result<Value> {
     let Some(factory) = ctx.loader().resolve_function(&entry.factory_func) else { return Ok(Value::Null) };
     match crate::exec::invoke(ctx, module, factory.as_ref(), &[])? {
-        crate::exec::outcome::ExecOutcome::Returned(value) => Ok(value.unwrap_or(Value::Null)),
-        crate::exec::outcome::ExecOutcome::Thrown(value) => {
+        ExecOutcome::Returned(value) => Ok(value.unwrap_or(Value::Null)),
+        ExecOutcome::Thrown(value) => {
             // Preserve the exception from the attribute constructor through the builtin boundary.
             ctx.exec().set_pending_thrown(value);
             anyhow::bail!("attribute constructor threw an exception");

@@ -1,3 +1,4 @@
+use crate::exec::ops::object::OpError;
 use super::*;
 use anyhow::ensure;
 use crate::object::named_struct_layout;
@@ -114,7 +115,7 @@ pub(super) fn object_inline_struct_field_get(
             access.cell == crate::object::FieldCell::Struct && access.width == 0
         }) {
             return crate::exec::ops::object::field::load_named(ctx, rc, name)
-                .map(Some).map_err(crate::exec::ops::object::OpError::into_anyhow);
+                .map(Some).map_err(OpError::into_anyhow);
         }
     }
     let class_name = rc.type_desc().name.to_string();

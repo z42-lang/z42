@@ -3,6 +3,7 @@
 //! Mirrors `Z42HostConfig` / `Z42WriteSink` / `Z42ExecMode` from
 //! `src/runtime/include/z42_host.h`. Spec: docs/internals/src/runtime/embedding.md §4.2.
 
+use crate::pal::console::HostSinks;
 use std::ffi::CString;
 use std::os::raw::{c_char, c_void};
 use std::sync::Arc;
@@ -201,7 +202,7 @@ pub(super) unsafe fn validate(
         vfs: crate::pal::fs::default_vfs(),
     };
     let sink_user_data = unsafe { addr_of!((*cfg).sink_user_data).read() };
-    let sinks = crate::pal::console::HostSinks::new(
+    let sinks = HostSinks::new(
         output_sink(unsafe { addr_of!((*cfg).stdout_sink).read() }, sink_user_data),
         output_sink(unsafe { addr_of!((*cfg).stderr_sink).read() }, sink_user_data),
     );

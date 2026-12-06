@@ -1,6 +1,7 @@
 //! Program lifetime, loading and first-call preparation.
 #[cfg(feature = "debugger-hooks")]
 pub use crate::components::bridge::{DebugRegisterValue, DebugRegisters, DebugStopReason, DebugThreadId, StepMode};
+use crate::components::api::BackendSource;
 use super::{
     assembly::{self, ComponentInputs},
     VmContext,
@@ -76,7 +77,7 @@ fn load_program(
         profiler: if request.allow_profiling {
             Default::default()
         } else {
-            crate::components::api::BackendSource::Disabled
+            BackendSource::Disabled
         },
         ..Default::default()
     };

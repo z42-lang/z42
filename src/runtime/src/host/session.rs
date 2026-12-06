@@ -1,5 +1,6 @@
 //! Shared transactions for the process-wide embedding session.
 
+use crate::pal::thread::RunError;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
@@ -232,10 +233,10 @@ pub(super) fn run_app(
         })
     }) {
         Ok(outcome) => outcome,
-        Err(crate::pal::thread::RunError::Panicked) => {
+        Err(RunError::Panicked) => {
             Err(Failure::new(Status::Internal, "application VM thread panicked"))
         }
-        Err(crate::pal::thread::RunError::Spawn(error)) => {
+        Err(RunError::Spawn(error)) => {
             Err(Failure::new(Status::Internal, format!("starting application VM thread: {error}")))
         }
     }

@@ -27,6 +27,9 @@
 //!
 //! A loader belongs to one VmCore and is shared by its VmContexts. Lookup
 //! methods delegate here; tests can construct the loader directly.
+use crate::metadata::ids::func_table::FuncTable;
+use crate::metadata::ids::str_table::StrTable;
+use crate::metadata::ids::type_table::TypeTable;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -287,7 +290,7 @@ impl LazyLoader {
             .into_iter()
             .filter(|(k, _)| !loaded_zpkgs.contains(k))
             .collect();
-        let strings = crate::metadata::ids::str_table::StrTable::new(None);
+        let strings = StrTable::new(None);
         strings.reserve(main_pool_len);
         Self {
             entry_identity: None,
@@ -306,8 +309,8 @@ impl LazyLoader {
             cctors: None,
             symbol_owners: FxHashMap::default(),
             short_symbols: FxHashMap::default(),
-            funcs: Arc::new(crate::metadata::ids::func_table::FuncTable::new(None)),
-            types: Arc::new(crate::metadata::ids::type_table::TypeTable::default()),
+            funcs: Arc::new(FuncTable::new(None)),
+            types: Arc::new(TypeTable::default()),
             strings: Arc::new(strings),
         }
     }

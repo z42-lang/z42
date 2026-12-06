@@ -5,6 +5,7 @@
 //! (see `VarRegion::young_bits`), plus a per-chunk count and a one-bit-per-chunk summary so a
 //! walk visits only chunks that hold something young.
 
+use crate::object::header::marks::MarkKind;
 use super::chunk::young_words;
 use super::*;
 use crate::gc::side_bits;
@@ -225,7 +226,7 @@ impl VarRegion {
             }
             let bt = header.block_type();
             let unit = bt.is_object_or_array();
-            let marked = header.is_marked(crate::object::header::marks::MarkKind::Minor);
+            let marked = header.is_marked(MarkKind::Minor);
             if unit && header.gen_age() == observed_age {
                 observe(marked);
             }

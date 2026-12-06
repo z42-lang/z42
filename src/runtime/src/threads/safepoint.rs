@@ -25,6 +25,7 @@
 //! point — covered by follow-up `add-gc-safepoint-jit` (see Decision 5 in
 //! `变更 add-gc-safepoint/design.md`).
 
+use crate::gc::walk::PausedHeap;
 use crate::vm::{VmContext, VmCore};
 use std::sync::atomic::Ordering;
 
@@ -316,7 +317,7 @@ impl GcPauseGuard<'_> {
         // Collection observers may have allocated in the collector's TLAB.
         self.ctx.heap().retire_thread_tlab();
         // SAFETY: this guard stops this heap's mutators and outlives the inspection.
-        unsafe { crate::gc::walk::PausedHeap::new(self.ctx.heap()) }
+        unsafe { PausedHeap::new(self.ctx.heap()) }
     }
 }
 

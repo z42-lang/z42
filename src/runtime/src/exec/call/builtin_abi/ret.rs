@@ -1,6 +1,7 @@
 //! Result side of the builtin ABI: how a Rust result becomes the call's value
 //! ([`IntoRet`]), and [`Blocking`] — the parked part of a builtin.
 
+use crate::threads::safepoint::NativeParkGuard;
 use super::{BuiltinError, CallResult, RetKind};
 use crate::object::Value;
 use crate::vm::VmContext;
@@ -146,7 +147,7 @@ impl<R: Send + 'static> Blocking<R> {
         match self.body {
             BlockingBody::Ready(r) => Ok(r),
             BlockingBody::Run(body) => {
-                let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);
+                let _park = NativeParkGuard::enter(ctx);
                 body()
             }
         }

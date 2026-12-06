@@ -16,6 +16,7 @@
 //! ```compile_fail
 //! use z42::vm::VM_CORES;
 //! ```
+use crate::metadata::statics::StaticFields;
 use std::marker::PhantomPinned;
 use std::sync::Arc;
 use crate::gc::Heap;
@@ -270,7 +271,7 @@ impl VmContext {
     }
     #[inline]
     pub fn statics(&self) -> crate::metadata::statics::StaticFields<'_> {
-        crate::metadata::statics::StaticFields::new(&self.core.runtime.statics, &self.core.runtime.cctors)
+        StaticFields::new(&self.core.runtime.statics, &self.core.runtime.cctors)
     }
     #[inline]
     pub fn initialization(&self) -> crate::exec::Initialization<'_> {
@@ -307,7 +308,7 @@ impl crate::metadata::resolve::ResolveServices for VmResolveServices<'_> {
     fn funcs(&self) -> &crate::metadata::ids::func_table::FuncTable { self.funcs }
     fn builtins(&self) -> &crate::metadata::builtins::BuiltinCatalog { self.builtins }
     fn statics(&self) -> crate::metadata::statics::StaticFields<'_> {
-        crate::metadata::statics::StaticFields::new(self.static_table, self.cctors)
+        StaticFields::new(self.static_table, self.cctors)
     }
     fn has_loaded_type(&self, class_fq: &str) -> bool { self.loader.has_loaded_type(class_fq) }
     fn settle_type_loads(&self, owners: &[String]) {

@@ -1,4 +1,6 @@
 //! Default runtime composition for hosts and low-level VM constructors.
+#[cfg(any(feature = "native-interop", feature = "component-loading"))]
+use crate::loader::native::Libraries;
 use crate::corelib;
 use crate::loader::program::PackageSearch;
 use super::{ExtensionState, VmExtensions, VmContext};
@@ -9,7 +11,7 @@ pub(crate) fn freeze(extensions: VmExtensions) -> ExtensionState {
     let mut defaults = VmExtensions::new();
     // Cache logical resolutions per VM; loader/code retains images independently.
     #[cfg(any(feature = "native-interop", feature = "component-loading"))]
-    add(&mut defaults, crate::loader::native::Libraries::default());
+    add(&mut defaults, Libraries::default());
     // Interop providers must outlive heap, engines, user state and core-library resources.
     add(&mut defaults, crate::interop::state_for_vm(crate::interop::providers::registry()));
     add(&mut defaults, crate::exec::builtins::NativeProviderServices { invoke: crate::interop::invoke_export });

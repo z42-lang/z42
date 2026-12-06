@@ -194,6 +194,7 @@ fn hex_str(bytes: &[u8]) -> String {
 pub mod typed {
     use super::{parse_double, parse_int, try_int, try_store, value_to_str};
     use crate::exec::builtin_abi::{BuiltinError, RefArg};
+    use crate::exec::ops::object::OpError;
     use crate::object::{Str, Value};
     use crate::vm::VmContext;
 
@@ -333,7 +334,7 @@ pub mod typed {
         };
         crate::object::InterfaceRef::project(ctx.heap(), *value, *source, *legacy, *target)
             .map(Value::InterfaceRef)
-            .ok_or_else(|| crate::exec::ops::object::OpError::oom("projected interface reference".into()).into())
+            .ok_or_else(|| OpError::oom("projected interface reference".into()).into())
     }
 
     /// Box an integer primitive into a heap `ScriptObject` with reference identity (C#

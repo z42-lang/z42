@@ -1,4 +1,5 @@
 //! Execute a program entry at the managed call boundary.
+use crate::gc::ambient::HeapGuard;
 use super::outcome::ExecOutcome;
 use crate::{metadata::Module, object::Value, vm::VmContext, zpkg::ExecMode};
 use anyhow::{Error, anyhow};
@@ -43,7 +44,7 @@ pub(crate) fn invoke_entry(
     }
     #[cfg(feature = "native-interop")]
     let _vm_guard = crate::exec::VmGuard::enter(ctx);
-    let _heap_guard = crate::gc::ambient::HeapGuard::enter(ctx.heap());
+    let _heap_guard = HeapGuard::enter(ctx.heap());
     let _roots = ctx.heap().pin_all(args.iter().copied());
     prepare();
     let outcome = crate::exec::invoke_mode(ctx, mode, module, func, args);

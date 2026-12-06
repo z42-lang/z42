@@ -1,4 +1,5 @@
 //! Process-lifetime native code images, independent of any consumer ABI or VM.
+use crate::pal::dynlib::Library;
 use std::{collections::BTreeMap, path::{Path, PathBuf}, sync::{Arc, OnceLock}};
 
 /// A retained image owns code, not component factories or per-VM native state.
@@ -31,7 +32,7 @@ pub(crate) unsafe fn open(path: &Path, policy: &super::NativeLoading) -> std::io
     let path = key(path)?;
     if let Some(image) = images().lock().get(&path).cloned() { return Ok(image); }
     // Native initializers may reenter the loader. Never hold the cache lock here.
-    let image = Arc::new(CodeImage(unsafe { crate::pal::dynlib::Library::open_image(&path) }?));
+    let image = Arc::new(CodeImage(unsafe { Library::open_image(&path) }?));
     // Concurrent opens converge on one retained handle; dropping an extra OS
     // reference cannot unload the image retained in the map.
     let retained = {

@@ -1,4 +1,5 @@
 //! Package installation and explicit reload invalidate thread lookup caches.
+use crate::metadata::statics::StaticFields;
 use super::*;
 use crate::loader::{eager, package, DecodedProgram};
 impl RuntimeLoader<'_> {
@@ -205,7 +206,7 @@ impl RuntimeLoader<'_> {
         // Invalidate lookup caches after resolution and before registration,
         // including when the new module or its dependencies were rejected.
         self.cache.invalidate_all();
-        crate::metadata::statics::StaticFields::new(&self.metadata.statics, &self.metadata.cctors).forget_owners();
+        StaticFields::new(&self.metadata.statics, &self.metadata.cctors).forget_owners();
         let result = prepared.and_then(|prepared| {
             let mut state = self.state.lazy_loader.write();
             let loader = state.as_mut().ok_or_else(|| {
