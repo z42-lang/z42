@@ -26,6 +26,18 @@
 8. 否则                          → None
 ```
 
+> 上表编号沿用旧序。后来补进 `_classifyBuiltin` 的几段短路**插在表里的这些位置**（编号不重排）：
+>
+> - **1 与 2 之间——任一侧是 union**：`from.IsAssignableTo(to)` 为真记 `Identity`，否则 `None`，判定到此为止，
+>   union 不再往下走数值矩阵与类分支。
+> - **2 与 3 之间——enum ↔ 整数、异种 enum**：`ExplicitEnum`（只显式；同名 enum 留给步 5 判 `Identity`）。
+> - **3 与 4 之间**：数组 → 基类 `Array`、委托 → 族基类 `Delegate` 记 `ImplicitRef`（`Delegate` → 具体委托是 `ExplicitRef`）；
+>   值类型 → 其基类（`ValueType` / `Enum`）记 `Boxing`，反向 `Unboxing`。
+>
+> 另有两处与表序不同：**步 7（拆箱）实际排在步 6 之前**——翻转后 object 与值基元都是 `Z42ClassType`，
+> 先走 class→class 会误返 `None`；**步 8 的「否则」**先是内建 `None`，`Classify` 再回退查用户自定义转换
+> （见下文「用户自定义转换的实现」），仍未命中才是 `None`。
+
 > **步 6e（F2）** 补的是 iface→iface 这条边（class→iface（F）、inst→iface（G）、class→class（E）之外）：
 > 缺它时 `IBase b = derivedIface` 落到步 8 报 E0402。该缺口会在五个消费点各露一次面（赋值 / 实参 /
 > 返回 / 函数位约束 `ConstraintChecker._funcPosOk` / 接口实现的返回协变

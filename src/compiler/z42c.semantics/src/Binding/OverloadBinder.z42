@@ -6,6 +6,9 @@
 // `_overloadKey` / `_sameArityOverloadCount` / `_hasAnyOverload` / `_overloadSigKey`），partial
 // 拆分只为守 code-organization 的 886 行硬限。⚠️ 本文件抬头原先写着「z42 无 partial class → 抽独立类
 // 拆文件」——那句**已经过时**（`MemberResolver` 早就是 partial 的），照它去抽新类会白折腾。
+
+#suppress style.fileLinesHard "迁移自棘轮基线：存量 898 行，拆分随结构战役按职责进行"
+
 namespace Z42.Semantics;
 
 using Z42.Syntax;

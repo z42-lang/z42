@@ -40,12 +40,12 @@ graph TD
     core[core·基础设施]
     ir[ir·IR+zbc/zpkg]
     syntax[syntax·Lexer/Parser/AST] --> core
-    analyzers[analyzers·analyzer 契约/加载/驱动] --> core & syntax
+    analyzers[z42c.plugin·analyzer 契约/加载/驱动] --> core & syntax
     project[project·manifest] --> ir
     optimization[optimization·IR→IR 优化] --> ir
     symbols[symbols·符号收集/符号表/类型模型/布局] --> core & syntax & ir
     semantics[semantics·绑定/TypeCheck/校验] --> core & syntax & ir & symbols
-    generators[generators·generator 契约/引擎] --> core & syntax & symbols & semantics
+    generators[z42c.plugin·generator 契约/引擎] --> core & syntax & symbols & semantics
     emission[emission·IrGen/编译编排] --> core & syntax & ir & optimization & symbols & semantics
     pipeline[pipeline·管线编排] --> core & syntax & analyzers & symbols & semantics & generators & emission & optimization & ir & project
     driver[driver·exe·z42c 命令] --> pipeline & emission & semantics & symbols & optimization & ir & core
@@ -99,12 +99,12 @@ graph LR
     S[source.z42] --> Lexer --> Parser/AST --> TypeCheck --> IrGen --> W[Zbc/ZpkgWriter → .zpkg]
 ```
 
-**B · 项目构建编排**（z42b 的构建阶段，详见[项目构建与发布编排](../toolchain/z42b.md)）：即上文的构建流水线，其中 **Compile 阶段**经 `ICompiler` 接口调用流程 A 完成编译、产出 zpkg，随后继续裁剪与打包等阶段。z42b 把整份清单随请求传入，编译器侧由 `z42c.pipeline` 的 `BuildSession` 按清单决议全部编译旋钮——与 `z42c build` 读同一组清单段（`z42c build` 自身迁到 `BuildSession` 是后续一步）。
+**B · 项目构建编排**（z42b 的构建阶段，详见[项目构建与发布编排](../toolchain/z42b.md)）：即上文的构建流水线，其中 **Compile 阶段**经 `ICompiler` 接口调用流程 A 完成编译、产出 zpkg，随后继续裁剪与打包等阶段。z42b 把整份清单随请求传入，编译器侧由 `z42c.pipeline` 的 `BuildSession` 按清单决议全部编译旋钮——与 `z42c build` 读同一组清单段（`z42c build` 走 driver 自己的 `BuildRun.z42`，不并入 `BuildSession`；两者共用 `ManifestKnobs.Resolve` 与 `PackageCompile.Compile`）。
 
-## 迭代计划
+## 现状
 
-- z42.build 框架接口先行，部分实现体为桩，按 spec-first 落地。
-- z42b CLI：`test` / `bench` / `clean` / `publish` 已可用；`new` / `build` / `export` 待接入。
+- z42.build 框架：接口已落地，管线里只有 `Compile` 阶段有实现，`_selectWorkload` 仍返回 no-op 的基类（各阶段现状见 [z42b](../toolchain/z42b.md)）。
+- z42b CLI：`new` / `build` / `publish` / `export` / `test` / `bench` / `clean` 均已接入（`builder_cli.z42` 注册；各动词进哪条路径见 z42b 页「定位与进入方式」）。
 
 ## 编译服务契约边界
 

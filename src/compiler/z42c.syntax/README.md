@@ -1,7 +1,7 @@
 # z42c.syntax
 
 ## 职责
-语法层（Lexer 词法 + Parser 语法 → AST）。命名空间 `Z42.Syntax`。手写 Lexer + Pratt 表达式 + 递归下降语句/声明（class 继承 + virtual `Dump()` 出 s-expression，受限写法）。依赖 `z42c.core`（Span/Diagnostic）。**不做**语义分析（在 `z42c.semantics`）。
+语法层（Lexer 词法 + Parser 语法 → AST）。命名空间 `Z42.Syntax`。手写 Lexer + Pratt 表达式 + 递归下降语句/声明（class 继承 + virtual `Dump()` 出 s-expression）。依赖 `z42c.core`（Span/Diagnostic）。**不做**语义分析（在 `z42c.semantics`）。
 
 本包是 **host-platform-independent 可移植前端**，供 z42c 编译器与 scripting / playground / runtime 共享；不属于 `Std.*` 标准库 API 面，只是恰好与 stdlib 同处 build + ship。冷启动破环预建见 [self-hosting.md](../../../docs/internals/src/compiler/self-hosting.md) 轴 ④。
 

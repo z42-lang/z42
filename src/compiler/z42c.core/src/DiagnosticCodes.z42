@@ -162,6 +162,7 @@ public static class DiagnosticCodes {
     // using-csharp-rules PR-3（对标 C# CS8019 / IDE0005 与 CS0105）：
     //   W0607 不必要的 `using`：本文件没有任何地方用到它；或它指向本来就可见的 prelude / 本文件 ns 及其外围；
     //   W0608 重复的 `using`：同一文件里写了两次，或包里已有同名 `global using`。
+    // 这两条是内建规则：清单 `[lints]` 可按码调级（决策在 z42c.pipeline 的 UsingLintGate），默认 warning。
     public static string UnnecessaryUsing = "W0607";
     public static string DuplicateUsing   = "W0608";
     // 【Warning】清单 `[dependencies]` 声明了标准库包（从框架目录 = 编译期外部档解析到的包）。stdlib 总是可用，声明是多余的；

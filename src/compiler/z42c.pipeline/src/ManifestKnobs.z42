@@ -1,6 +1,6 @@
 // 清单编译旋钮的决议（add-build-session）：未知键 + `[project] kind` 校验 + `[optimize]` / `[syntax]` / `[lints]` / pack / strip。
 //
-// **唯一实现**：`z42c build`（driver `Main._build`）与 z42b（BuildSession）都调它（unify-driver-knobs 起；此前两份
+// **唯一实现**：`z42c build`（driver `BuildRun.z42` 的 `_build`）与 z42b（BuildSession）都调它（unify-driver-knobs 起；此前两份
 // 逐项相同的实现并存）。这里**不打印**：出错时把消息行收进 `KnobResult.Errors`，由调用方经自己的呈现通道输出
 // （driver 前缀 `z42c: `、z42b 经 `ctx.Warn`）。
 //

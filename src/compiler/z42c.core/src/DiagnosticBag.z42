@@ -1,9 +1,7 @@
 // 编译期诊断收集器：累积多条 error/warning 再统一报告。镜像 C# `DiagnosticBag`。
 //
-// z42 暂不支持「类字段带泛型参数」—— `private List<Diagnostic> items;` 的类型参数
-// 会被 parser 静默丢弃（取出元素退化为无约束 T，无法调 .IsError()）。沿用 stdlib
-// 既有模式（TomlValue._arrayItems / Process._args）：`T[] + int count` 并行数组
-// （typed array 的元素访问会正确单态化为 Diagnostic）。详见 self-hosting.md 受限写法。
+// 内部存储沿用 stdlib 既有模式（TomlValue._arrayItems / Process._args）：`T[] + int count`
+// 并行数组（typed array 的元素访问会正确单态化为 Diagnostic）。详见 self-hosting.md 受限写法。
 //
 // 渲染（PrintAll / Pretty / 颜色 / 文件读取）暂不移植——driver 子系统需要时补。
 namespace Z42.Core;

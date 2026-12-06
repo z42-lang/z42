@@ -11,7 +11,7 @@ namespace Z42.Symbols;
 using Z42.Syntax;
 using Z42.IR;
 
-// attribute 应用 `[X]` 的三路 kind。z42 无 enum → static class + int 常量（同 StructLayout）。
+// attribute 应用 `[X]` 的三路 kind。static class + int 常量（同 StructLayout）。
 public static class AttrKind {
     public static int StoreMeta = 0;   // 普通 : Attribute 类 → 反射 blob
     public static int Directive = 1;   // 编译器原生封闭集（Native/…）→ 烘进 descriptor
@@ -26,7 +26,8 @@ public sealed class DeclId {
 }
 
 public static class HandlerRegistry {
-    // ── AST-phase 单一入口（挂载点：IncrementalDriver / IrDump ×3）──────────────────────────
+    // ── AST-phase 单一入口（挂载点：IncrementalTasks / BuildSession / GeneratorDriver / IrDump /
+    //    SemanticDump / FrontEnd）─────────────────────────────────────────────────────────────
     // store-meta 合成（AttributeSynth）：给自定义 attribute 合成反射工厂。
     public static CompilationUnit RunAst(CompilationUnit cu) {
         return AttributeSynth.Run(cu);

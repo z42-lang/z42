@@ -1,0 +1,74 @@
+// 内建 `using` 规则的 `[lints]` 决策与报告点：W0607 不必要的 using、W0608 重复的 using。
+//
+// 这两条是编译器自带的诊断，默认 warning；清单可以按诊断码调级——
+//
+//     [lints]
+//     "W0607" = "error"     # 多余 using 拦编译；"none" 关掉；`warnings_as_errors = true` 同样生效
+//
+// 决策走与 analyzer 规则、`style.*` 行数规则同一条链（LintConfig：精确码 / `W06*` 通配 / warnings_as_errors）。
+//
+// 住编排层、紧跟 `IrDump.EnforceFileScopeAll`（E0436）之后：三条判的是同一份用法集合（`CompiledModuleZ.UsedNs`），
+// 都要等整包编译与 cached meta 回填之后才齐。逐文件那半原先在并行体 `_compileCu` 里直接发 warning——够不着
+// `[lints]`，而且 cached 文件只能靠 meta 重放；挪到这里之后每次构建都照判。有编译错误的文件不判：解析不全，
+// 用法集合不可信，会把用得着的 using 报成多余。
+namespace Z42.Pipeline;
+
+using Z42.Analyzers;
+using Z42.Core;
+using Z42.Emission;
+using Z42.Semantics;
+using Z42.Syntax;
+
+public static class UsingLintGate {
+    // 规则对象在首次使用时建：Id 取 DiagnosticCodes 的常量（诊断码的登记处是唯一真相）。
+    private static DiagRule _unnecessary;
+    private static DiagRule _duplicate;
+
+    public static void Check(CompilationUnit[] cus, CompiledModuleZ[] cms, int n, LintConfig cfg) {
+        if (cfg == null) { cfg = LintConfig.Empty(); }
+        int unnecessary = UsingLintGate._diagnosticSev(cfg.Resolve(UsingLintGate._unnecessaryRule()));
+        int duplicate = UsingLintGate._diagnosticSev(cfg.Resolve(UsingLintGate._duplicateRule()));
+        if (unnecessary < 0 && duplicate < 0) { return; }
+        // 逐文件的发现先收着、最后落盘：全包那一半见「包里有错」就整体不判，不能被这里刚升成 error 的发现挡住。
+        DiagnosticBag[] found = new DiagnosticBag[n];
+        int i = 0;
+        while (i < n) {
+            if (cus[i] != null && cms[i] != null && cms[i].ErrorCount == 0) {
+                DiagnosticBag bag = new DiagnosticBag();
+                UsingLint.Check(cus[i], cms[i].UsedNs, bag, unnecessary, duplicate);
+                if (bag.Count() > 0) { found[i] = bag; }
+            }
+            i = i + 1;
+        }
+        GlobalUsingLint.Check(cus, cms, n, unnecessary);
+        i = 0;
+        while (i < n) {
+            if (found[i] != null) { cms[i].AddAll(found[i]); }
+            i = i + 1;
+        }
+    }
+
+    private static DiagRule _unnecessaryRule() {
+        if (UsingLintGate._unnecessary == null) {
+            UsingLintGate._unnecessary = new DiagRule(DiagnosticCodes.UnnecessaryUsing, "不必要的 using",
+                "unnecessary using directive", "Style", AnalyzerSeverity.Warning, true);
+        }
+        return UsingLintGate._unnecessary;
+    }
+
+    private static DiagRule _duplicateRule() {
+        if (UsingLintGate._duplicate == null) {
+            UsingLintGate._duplicate = new DiagRule(DiagnosticCodes.DuplicateUsing, "重复的 using",
+                "duplicate using directive", "Style", AnalyzerSeverity.Warning, true);
+        }
+        return UsingLintGate._duplicate;
+    }
+
+    // 规则级别（AnalyzerSeverity）→ 诊断级别（DiagnosticSeverity）；抑制与 Hidden 都不发。
+    private static int _diagnosticSev(int sev) {
+        if (sev == AnalyzerSeverity.Error) { return DiagnosticSeverity.Error; }
+        if (sev == AnalyzerSeverity.Warning) { return DiagnosticSeverity.Warning; }
+        if (sev == AnalyzerSeverity.Info) { return DiagnosticSeverity.Info; }
+        return 0 - 1;
+    }
+}

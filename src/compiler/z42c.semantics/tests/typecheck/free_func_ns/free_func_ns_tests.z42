@@ -137,9 +137,9 @@ void enclosing_ns_wins_over_using() {
         ffTwo("namespace Alpha;\nusing Beta;\nint g(int x) { return x; }\nint Main() { return g(1); }",
               "namespace Beta;\nstring g() { return \"b\"; }"),
         ffTwo("a.z42", "b.z42"));
-    // 外围的 `g` 胜出 ⇒ `using Beta` 在本文件确实没用到 ⇒ 恰一条 W0607（using-csharp-rules PR-3），无其它诊断。
-    Assert.Equal(1, ffDiags(cms));
-    Assert.Equal(1, ffCode(cms, "W0607"));
+    // 外围的 `g` 胜出 ⇒ 绑到 `(int)` 那一份（绑错会报实参类型错）、发 `@Alpha.g`。胜出后 `using Beta` 成了多余的，
+    // 那条 W0607 归管线层的 `UsingLintGate` 判（见 z42c.pipeline 的 usinggate 测试）；`IrDump.BuildPackage` 这条路不判。
+    Assert.Equal(0, ffDiags(cms));
     Assert.Equal(true, ffDump(cms, "Alpha.Main").Contains("call @Alpha.g("));
 }
 

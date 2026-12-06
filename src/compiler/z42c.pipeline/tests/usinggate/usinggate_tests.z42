@@ -4,10 +4,12 @@
 // 此前 E0436 只看代码生成期记下的**跨包依赖** ns（`UsedDepNs`）：同包跨 ns 从不检查；跨包那一半也只在
 // 发生调用 / 虚调用时才记 —— 纯类型注解（字段类型、局部变量类型）用到依赖包的类型不算。
 //
-// 走完整管线（`PackageCompile`）：E0436 在 `EnforceFileScopeAll` 里判，`IrDump.BuildPackage` 那条路不判。
+// 走完整管线（`PackageCompile`）：E0436 在 `EnforceFileScopeAll` 里判，W0607 / W0608 在紧随其后的 `UsingLintGate`
+// 里判（级别走清单 `[lints]`）；`IrDump.BuildPackage` 那条路两者都不判。
 namespace Z42cPipelineUsingGateTests;
 
 using Std.IO;
+using Z42.Analyzers;
 using Z42.Pipeline;
 using Z42.IR;
 using Z42.Emission;
@@ -240,6 +242,18 @@ void test_prelude_and_enclosing_using_warn_W0607() {
 }
 
 [Test]
+void test_using_shadowed_by_enclosing_ns_warns_W0607() {
+    // 外围 ns 的同名函数胜出于 using 引入的那一个 ⇒ 这条 using 没被用到。判「用到」得按解析结果算：
+    // 照字面在源码里搜名字会把它当成用到而漏报。整包恰一条 W0607，调用发往外围 ns 的那一份。
+    if (!ugHasLibs()) { return; }
+    CompileArtifacts art = ugCompile(ug2("namespace Alpha;\nusing Beta;\nint g(int x) { return x; }\nint Run() { return g(1); }\n",
+        "namespace Beta;\nstring g() { return \"b\"; }\n"));
+    Assert.Equal(0, art.ErrorCount);
+    Assert.Equal(1, ugCount(art, "W0607"));
+    Assert.True(ugFuncDump(art, "Alpha.Run").Contains("call @Alpha.g("));
+}
+
+[Test]
 void test_duplicate_using_warns_W0608() {
     if (!ugHasLibs()) { return; }
     CompileArtifacts art = ugCompile(ug2(ugLibA(), "namespace B;\nusing A;\nusing A;\nint F() { return Helper.Who(); }\n"));
@@ -347,4 +361,137 @@ void test_global_using_used_by_another_file_does_not_warn() {
     CompileArtifacts art = ugCompile(ug2("global using A;\n" + ugLibA(), "namespace B;\nint F() { return Helper.Who(); }\n"));
     Assert.Equal(0, art.ErrorCount);
     Assert.Equal(0, ugCount(art, "W0607"));
+}
+
+// ── [lints] 调级：W0607 / W0608 是内建规则，清单里写诊断码即可升 error、关掉，也听 warnings_as_errors ──
+
+string[] ugOne(string k) { string[] a = new string[1]; a[0] = k; return a; }
+
+// 带 `[lints]`（及可选 cached 条目）的变体。keys / sevs 平行数组，wae = warnings_as_errors。
+CompileArtifacts ugCompileLints(string[] srcs, IrModule[] cachedMods, CachedNsMeta[] cachedMetas,
+                                string[] keys, string[] sevs, bool wae) {
+    string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    string[] dirs = libs.Split(":");
+    int n = srcs.Length;
+    string[] files = new string[n];
+    string[] hashes = new string[n];
+    int i = 0;
+    while (i < n) { files[i] = "f" + i.ToString() + ".z42"; hashes[i] = "H" + i.ToString(); i = i + 1; }
+    CompileInputs cin = new CompileInputs();
+    cin.Texts = srcs; cin.Files = files; cin.SrcHashes = hashes; cin.SrcCount = n;
+    cin.Cus = IrDump.ParseAll(srcs, files, n);
+    cin.CachedMods = cachedMods; cin.CachedMetas = cachedMetas;
+    cin.Name = "demo.ug"; cin.Version = "0.1.0"; cin.Kind = "lib";
+    cin.HasEntry = false; cin.Entry = "";
+    cin.IsRelease = false;
+    cin.Lints = new LintConfig(keys, sevs, keys.Length, wae);
+    cin.LibsDirs = dirs; cin.LibsDirsN = dirs.Length;
+    cin.DeclaredDeps = new string[0]; cin.DepCount = 0;
+    return PackageCompile.Compile(cin);
+}
+
+[Test]
+void test_lints_raise_W0607_to_error() {
+    if (!ugHasLibs()) { return; }
+    CompileArtifacts art = ugCompileLints(ug2(ugLibA(), "namespace B;\nusing A;\nint F() { return 1; }\n"),
+        null, null, ugOne("W0607"), ugOne("error"), false);
+    Assert.Equal(1, ugCount(art, "W0607"));
+    Assert.Equal(1, art.ErrorCount);   // 升成 error：拦编译
+}
+
+[Test]
+void test_lints_none_silences_W0607() {
+    if (!ugHasLibs()) { return; }
+    CompileArtifacts art = ugCompileLints(ug2(ugLibA(), "namespace B;\nusing A;\nusing Std;\nint F() { return 1; }\n"),
+        null, null, ugOne("W0607"), ugOne("none"), false);
+    Assert.Equal(0, ugCount(art, "W0607"));
+    Assert.Equal(0, art.ErrorCount);
+}
+
+[Test]
+void test_lints_wildcard_and_warnings_as_errors_cover_using_rules() {
+    // `W06*` 通配连 W0608 一起升；`warnings_as_errors` 与 analyzer 规则同一条决策链。
+    if (!ugHasLibs()) { return; }
+    string dup = "namespace B;\nusing A;\nusing A;\nint F() { return Helper.Who(); }\n";
+    CompileArtifacts wild = ugCompileLints(ug2(ugLibA(), dup), null, null, ugOne("W06*"), ugOne("error"), false);
+    Assert.Equal(1, ugCount(wild, "W0608"));
+    Assert.Equal(1, wild.ErrorCount);
+
+    CompileArtifacts wae = ugCompileLints(ug2(ugLibA(), "namespace B;\nusing A;\nint F() { return 1; }\n"),
+        null, null, new string[0], new string[0], true);
+    Assert.Equal(1, ugCount(wae, "W0607"));
+    Assert.Equal(1, wae.ErrorCount);
+}
+
+[Test]
+void test_lints_raise_global_using_W0607_to_error() {
+    // 全包那一半（没人用的 `global using`）报的也是 W0607，同样听 [lints]。
+    if (!ugHasLibs()) { return; }
+    CompileArtifacts art = ugCompileLints(ug2(ugLibA(), "namespace B;\nglobal using A;\nint F() { return 1; }\n"),
+        null, null, ugOne("W0607"), ugOne("error"), false);
+    Assert.Equal(1, ugCount(art, "no file in the package uses it"));
+    Assert.Equal(1, art.ErrorCount);
+}
+
+[Test]
+void test_lints_report_both_halves_in_one_build() {
+    // 升成 error 之后，逐文件与全包两半的发现一次报全：后跑的那半不能被先落盘的 error 挡掉。
+    if (!ugHasLibs()) { return; }
+    CompileArtifacts art = ugCompileLints(ug2("global using A;\n" + ugLibA(),
+        "namespace B;\nusing Std;\nint F() { return 1; }\n"),
+        null, null, ugOne("W0607"), ugOne("error"), false);
+    Assert.Equal(1, ugCount(art, "no file in the package uses it"));   // 全包那一半
+    Assert.Equal(1, ugCount(art, "always visible"));                   // 逐文件那一半
+    Assert.Equal(2, art.ErrorCount);
+}
+
+string ugFuncDump(CompileArtifacts art, string fname) {
+    int i = 0;
+    while (i < art.Cms.Length) {
+        IrModule m = art.Cms[i].Module;
+        int f = 0;
+        while (m != null && f < m.FuncCount) {
+            if (m.Functions[f].Name == fname) { return m.Functions[f].Dump(); }
+            f = f + 1;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+int _ugCountIn(string[] msgs, int n, string needle) {
+    int k = 0;
+    int i = 0;
+    while (i < n) { if (msgs[i].Contains(needle)) { k = k + 1; } i = i + 1; }
+    return k;
+}
+
+[Test]
+void test_suppress_region_silences_one_using() {
+    // `#suppress W0607 "理由"` 区间盖住的那条 using 不报，区间外的照报——与其他规则同款的源内抑制。
+    if (!ugHasLibs()) { return; }
+    CompileArtifacts art = ugCompile(ug2(ugLibA(),
+        "namespace B;\n#suppress W0607 \"保留给读者看依赖\"\nusing A;\n#restore W0607\nusing Std;\nint F() { return 1; }\n"));
+    Assert.Equal(1, ugCount(art, "W0607"));
+    Assert.Equal(1, ugCount(art, "always visible"));            // 留下的是 `using Std;`
+    Assert.Equal(0, ugCount(art, "nothing in this file uses it"));   // `using A;` 被盖住
+}
+
+[Test]
+void test_lints_error_on_cached_file_is_judged_again() {
+    // 第一次按默认编过并缓存；第二次源码不动、只把 W0607 升 error。判定每次构建重做（UsedNs 由 meta 回填），
+    // 不能因为 cached 文件只重放旧 warning 而放行；第一次的快照里也不该存 W0607，否则重放加重判会报两遍。
+    if (!ugHasLibs()) { return; }
+    string f1 = "namespace B;\nusing A;\nint F() { return 1; }\n";
+    CompileArtifacts a1 = ugCompile(ug2(ugLibA(), f1));
+    Assert.Equal(0, a1.ErrorCount);
+    Assert.Equal(1, ugCount(a1, "W0607"));
+    Assert.Equal(0, _ugCountIn(a1.CuDiags[1].Msgs, a1.CuDiags[1].Count, "W0607"));
+    IrModule[] cm = new IrModule[2]; cm[1] = a1.Cms[1].Module;
+    CachedNsMeta[] meta = new CachedNsMeta[2];
+    meta[1] = new CachedNsMeta(a1.Cms[1].UsedDepNs, a1.Cms[1].UsedDepNsCount);
+    meta[1].UsedNs = a1.Cms[1].UsedNs;
+    CompileArtifacts a2 = ugCompileLints(ug2(ugLibA(), f1), cm, meta, ugOne("W0607"), ugOne("error"), false);
+    Assert.Equal(1, ugCount(a2, "W0607"));
+    Assert.Equal(1, a2.ErrorCount);
 }

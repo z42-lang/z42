@@ -2,7 +2,7 @@
 // + 签名装配 + 局部函数 lift + 共享状态（EmitContext/ExprEmitter/finally 栈）。
 // **语句 & 控制流**（_emitStmt 调度 + if/for/while/switch/foreach + try/finally）已分出到 StmtEmitter，
 // 经 _stmt 委派、经共享 internal 状态回流（同 ExprEmitter/ExprTyper 分解模型：hub 持状态、簇单向委回）。
-// 表达式 lowering 在 ExprEmitter，共享状态在 EmitContext（z42 无 partial class，故抽多类拆文件）。
+// 表达式 lowering 在 ExprEmitter，共享状态在 EmitContext（按职责抽成多个类分文件）。
 namespace Z42.Emission;
 
 using Z42.Semantics;

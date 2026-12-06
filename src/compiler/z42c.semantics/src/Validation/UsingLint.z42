@@ -7,8 +7,11 @@
 //   W0608 重复（C# CS0105）：同一文件写了两次；或包里已有同名 `global using`（注入时打的 `CoveredByGlobal`）。
 //
 // 不判：编译器注入的 global using 副本（`Injected`）；`global using` 声明本身「全包都没用到」—— 那要全包每个文件的
-// 用法集合，而 cached 文件跳过类型检查拿不到（见 tasks）；别名 `using Id = T;`（另一个类）。
-// 本文件已有编译错误时整个跳过：解析不全，用法集合不可信，会把用得着的 using 报成多余。
+// 用法集合，归 z42c.emission 的 `GlobalUsingLint`；别名 `using Id = T;`（另一个类）。
+//
+// 调用方（z42c.pipeline 的 `UsingLintGate`）负责两件事：本文件已有编译错误时不调（解析不全，用法集合不可信，
+// 会把用得着的 using 报成多余）；按清单 `[lints]` 定好的级别传入——-1 = 不报，其余取 `DiagnosticSeverity.*`。
+// 源内抑制 `#suppress W0607 "理由"`（区间盖住那条 using）与其他规则同款，在这里判。
 namespace Z42.Semantics;
 
 using Z42.Syntax;
@@ -17,8 +20,7 @@ using Z42.Symbols;
 
 public static class UsingLint {
 
-    public static void Check(CompilationUnit cu, string[] used, DiagnosticBag diags) {
-        if (diags.ErrorCount() > 0) { return; }
+    public static void Check(CompilationUnit cu, string[] used, DiagnosticBag diags, int unnecessarySev, int duplicateSev) {
         string fileNs = cu.HasNamespace ? cu.Namespace : "";
         string[] seen = new string[cu.DeclCount];
         int sn = 0;
@@ -30,25 +32,44 @@ public static class UsingLint {
             UsingDecl u = d as UsingDecl;
             if (u.Injected) { continue; }
             if (UsingLint._has(seen, sn, u.Name)) {
-                diags.Warning(DiagnosticCodes.DuplicateUsing, "duplicate `using " + u.Name + ";` — it is already imported above in this file", u.Span);
+                UsingLint._report(cu, diags, duplicateSev, DiagnosticCodes.DuplicateUsing,
+                    "duplicate `using " + u.Name + ";` — it is already imported above in this file", u.Span);
                 continue;
             }
             seen[sn] = u.Name; sn = sn + 1;
             if (u.CoveredByGlobal) {
-                diags.Warning(DiagnosticCodes.DuplicateUsing, "`using " + u.Name + ";` is redundant — `global using " + u.Name
+                UsingLint._report(cu, diags, duplicateSev, DiagnosticCodes.DuplicateUsing, "`using " + u.Name + ";` is redundant — `global using " + u.Name
                     + ";` already imports it into every file of the package", u.Span);
             } else if (PreludeNs.Contains(u.Name)) {
-                diags.Warning(DiagnosticCodes.UnnecessaryUsing, "unnecessary `using " + u.Name + ";` — `" + u.Name
+                UsingLint._report(cu, diags, unnecessarySev, DiagnosticCodes.UnnecessaryUsing, "unnecessary `using " + u.Name + ";` — `" + u.Name
                     + "` is part of the prelude and always visible", u.Span);
             } else if (!u.IsGlobal && NsScope.IsEnclosing(fileNs, u.Name)) {
                 // ↑ `global using` 不适用：它对**声明它的文件**本来就可见没关系，它是给全包别的文件用的
-                //   （`namespace A;` 的文件里写 `global using A;` 是常见写法）。全包没人用到另由 CheckGlobalUsings 判。
-                diags.Warning(DiagnosticCodes.UnnecessaryUsing, "unnecessary `using " + u.Name + ";` — `" + u.Name
+                //   （`namespace A;` 的文件里写 `global using A;` 是常见写法）。全包没人用到另由 GlobalUsingLint 判。
+                UsingLint._report(cu, diags, unnecessarySev, DiagnosticCodes.UnnecessaryUsing, "unnecessary `using " + u.Name + ";` — `" + u.Name
                     + "` is this file's namespace or encloses it, so it is visible without `using`", u.Span);
             } else if (!u.IsGlobal && !UsingLint._has(used, used.Length, u.Name)) {
-                diags.Warning(DiagnosticCodes.UnnecessaryUsing, "unnecessary `using " + u.Name + ";` — nothing in this file uses it", u.Span);
+                UsingLint._report(cu, diags, unnecessarySev, DiagnosticCodes.UnnecessaryUsing, "unnecessary `using " + u.Name + ";` — nothing in this file uses it", u.Span);
             }
         }
+    }
+
+    // 按 sev 发一条；sev < 0 或落在本码的 `#suppress` 区间内则丢弃。
+    private static void _report(CompilationUnit cu, DiagnosticBag diags, int sev, string code, string msg, Span sp) {
+        if (sev < 0) { return; }
+        if (UsingLint._suppressed(cu, code, sp)) { return; }
+        diags.Add(new Diagnostic(sev, code, msg, sp));
+    }
+
+    public static bool _suppressed(CompilationUnit cu, string ruleId, Span at) {
+        if (at == null) { return false; }
+        int i = 0;
+        while (i < cu.SuppressRegionCount) {
+            SuppressRegion rg = cu.SuppressRegions[i];
+            if (rg.RuleId == ruleId && at.Start >= rg.Start && at.Start < rg.End) { return true; }
+            i = i + 1;
+        }
+        return false;
     }
 
     public static bool _has(string[] a, int n, string s) {

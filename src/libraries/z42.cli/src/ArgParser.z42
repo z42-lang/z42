@@ -47,8 +47,6 @@
 //! `ArgParser.Parse.z42`（解析主循环）、`ArgParser.Help.z42`（帮助文本）、
 //! `ArgParser.Persistent.z42`（persistent 剥离，供 SubcommandRouter）。
 namespace Std.Cli;
-using Std.Text;
-using Std.IO;
 
 /// 声明参数并解析 argv。所有 Add* 方法按调用顺序记录；Parse 可对同一 parser 重复调用。
 public partial class ArgParser {

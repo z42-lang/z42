@@ -1,5 +1,5 @@
 // OptSet —— 可独立开关的具名编译期优化集（add-compiler-inlining）。
-// 受限写法：static class + int 常量（同 TokenKind / DiagnosticCodes 模式，无 enum/const）。
+// 写成 static class + int 常量（同 TokenKind / DiagnosticCodes 模式）。
 //
 // 用户自助勾选任意优化子集（不是"高档含低档"的单调档位）。每个优化 pass 必须**自洽、
 // 不依赖其它 pass 才正确**（design D2）——OptSet 只决定"开哪些"，IrOptPipeline 按固定

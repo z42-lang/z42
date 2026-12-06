@@ -612,10 +612,12 @@ z42b 反射出全部继承 `: BuildHooks` 的具体类——包提供哪几类�
 [lints]
 DEMO001            = "error"     # warning → error：编译失败、不产产物
 "webgen.*"         = "none"      # 支持通配前缀
+"W0607"            = "error"     # 内建诊断（多余的 using）同样按码调级
 warnings_as_errors = true        # 特殊布尔键（不是规则名）
 ```
 
 键是规则 ID，值是 severity 串。**精确 ID 优先于 `pkg.*` 前缀通配**。
+内建诊断里只有多余 / 重复的 `using`（`W0607` / `W0608`）是规则，能在这里调级；其余 E/W 码的级别固定。
 `warnings_as_errors` 是**保留的布尔键**，不当规则名解析。
 `DiagRule.EnabledByDefault` 为 `false` 的规则默认不报，要在这里显式打开。
 

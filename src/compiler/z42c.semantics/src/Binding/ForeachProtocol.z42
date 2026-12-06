@@ -239,7 +239,7 @@ public sealed class ForeachProtocol {
 // 刻意是**一个类而不是 out 形参**：z42 的 `ref`/`out` 当前是静默失败特性
 // （见 add-ref-borrow-system-program）。同 `OptSet.z42` 的 `OptTomlResult`。
 public sealed class ForeachPlan {
-    // 路径常量（z42 暂无 enum —— 同 `DiagnosticSeverity` 的 static class + int 常量做法）。
+    // 路径常量（同 `DiagnosticSeverity` 的 static class + int 常量做法）。
     public static int ArrayPath  = 0;   // 发射端数组臂
     public static int Index      = 1;   // 整数索引面 + 计数成员
     public static int Enumerator = 2;   // GetEnumerator/MoveNext/Current（+ 条件 Dispose）
