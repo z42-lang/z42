@@ -198,9 +198,9 @@ public static class PackageCompile {
                                                             fl.HasErrors());
         // cached meta 回填（warnings-survive-cache / UsedDepNs / UsedNs，叙事见 `_backfillCached` 头注）。
         PackageCompile._backfillCached(cms, cachedMods, inp);
-        // per-CU typecheck 诊断快照 —— **必须在下面两层之前**取：`EnforceFileScopeAll`（E0436）
-        // 与 `_runAnalyzers` 每次构建都重新发（analyzer 跑在 AST 上，cached CU 的 AST 是在的），
-        // 把它们也存进 meta 就会在 cached 命中时**重复打印**。
+        // per-CU typecheck 诊断快照 —— **必须在下面两层之前**取：`EnforceFileScopeAll`（E0436）、`UsingLintGate`
+        // （W0607 / W0608）与 `_runAnalyzers` 每次构建都重新发（analyzer 跑在 AST 上，cached CU 的 AST 是在的；
+        // using 判据由 meta 回填），把它们也存进 meta 就会在 cached 命中时**重复打印**。
         CuDiagSnapshot[] snap = new CuDiagSnapshot[srcCount];
         int si = 0;
         while (si < srcCount) {
@@ -214,6 +214,8 @@ public static class PackageCompile {
         // 上界用 `srcCount` 而非 `cms.Length` —— 与紧邻的 `ModuleInitScan.CheckExePackage(cus, srcCount, …)`
         // 同口径：generator 路径下 `cus`/`files`/`srcCount` 是三者一起被替换的（见上方 ro.Cus 那一支）。
         IrDump.EnforceFileScopeAll(cus, files, cms, srcCount);
+        // 多余 / 重复 using（W0607 / W0608）：同一层、同一份用法集合；级别走 [lints]。
+        UsingLintGate.Check(cus, cms, srcCount, inp.Lints);
 
         // 诊断收口三源合入 + 零发现判红（gen 护栏 E0448 / exe ModuleInit E0487 / analyzer ⑥ + E0496，
         // 叙事见 `_mergePhaseDiags` 头注）。

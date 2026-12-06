@@ -12,6 +12,7 @@
 | REPL 增量编译（`IReplCompiler` 实现） | `Z42cReplCompiler` |
 | 清单驱动的一次包编译 | `BuildSession` / `BuildOptions` |
 | 单包编译编排 | `PackageCompile.Compile` |
+| 内建 `using` 规则（W0607 / W0608）的 `[lints]` 调级 | `UsingLintGate.Check` |
 | 依赖扫描 / 跨包类型世界 | `DepScan.ScanDirs` / `ScanDirsLazy` |
 | 文件级增量 probe / 失效闭包 | `IncrementalBuild.ProbeFiles` / `Close` |
 
@@ -48,6 +49,7 @@
 | `src/PackageCompile.z42` | 单包编译核心的**顺序骨架**：② 依赖解析 → ③④ 前置线 → ⑤ 包级编译 → ⑥⑦ 诊断收口 + 错误门 → ⑧ 组装（编号同 source-compile.md）|
 | `src/FrontLine.z42` | **前置线**：③ generator（`z42c.plugin`（generator 面），含内建 `[Forward]`）→ ④ analyzer（`z42c.plugin`（analyzer 面））；只动 AST，产出 union CU + 暂存诊断（`FrontLineResult`，`HasErrors()` ⇒ 主编译线跳过代码生成）|
 | `src/CtorKnownFixup.z42` | 整包装配后的 `ObjNew.CtorKnown` 置位（区分「零构造器类」与「构造器名解析不到」）|
+| `src/UsingLintGate.z42` | **多余 / 重复 `using`（W0607 / W0608）的 `[lints]` 决策与报告点**：紧跟 `EnforceFileScopeAll`（E0436）之后，对整包编译与 cached 回填后的 `CompiledModuleZ.UsedNs` 判；逐文件那半调 `z42c.semantics` 的 `UsingLint`、全包 `global using` 那半调 `z42c.emission` 的 `GlobalUsingLint`，级别由 `LintConfig` 按诊断码定（默认 warning）|
 | `src/ManifestKnobs.z42` | `[optimize]` / `[syntax]` / `[lints]` / pack / strip 决议为 `KnobResult`（错误行收集、不打印）。**唯一实现**：driver 与 BuildSession 共用 |
 | `src/SdkLibs.z42` | **SDK 库的可见性**：`Plan` 算放行集（exe / lib = 按名声明的 SDK 库 + DEPS 传递闭包；plugin = 编译器目录里基础解析域中没有的全部包），不放行的经 `MergeTier` 并入扫描 tier 的 `Hidden`；`ExtendDeclared` 把放行集并进声明白名单；`HiddenProviderOf` 给 E0494 点名未声明的 SDK 库。driver 与 BuildSession 共用；放行集为空 ⇒ 什么都不动 |
 | `src/ZpkgDeps.z42` | zpkg **DEPS 段**计算（含每个依赖的符号表，供运行期精确路由）：每个模块 `UsedDepNs` 里带归属包的条目只记那个包，归属不明的按 ns 保守回落为全部提供包（`Z42C_TRACE_DEPS=1` 打印）；`using` 本身不贡献依赖；测试 / bench 目标加父包。规则见 internals `formats/zpkg.md` 的 DEPS 小节 |

@@ -283,6 +283,23 @@ private static void _classDesc(...) { ... }
 
 豁免是**显式且带理由**的：条目可见、可 grep；拆完后删掉标记即收口。
 
+### 内建规则：多余 / 重复的 `using`（`W0607` / `W0608`）
+
+这两条是编译器自带的诊断，默认 warning；清单可以按诊断码调级，决策链与 analyzer 规则、`style.*` 规则
+是同一条（精确码、通配前缀、`warnings_as_errors`）。全包没人用的 `global using` 报的也是 W0607，一并生效。
+
+```toml
+[lints]
+"W0607" = "error"     # 多余的 using 拦编译；写 "none" 关掉
+```
+
+```z42
+// 只豁免某一条：区间抑制与其他规则同款
+#suppress W0607 "保留给读者看依赖"
+using A;
+#restore W0607
+```
+
 ## 让诊断自带修复（`--fix`）
 
 analyzer 可以在报诊断的同时给出修复：把 `diags` 下转成 `FixSink`，调 `ReportFix(rule, at, fix)`

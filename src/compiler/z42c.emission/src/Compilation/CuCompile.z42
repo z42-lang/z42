@@ -189,7 +189,6 @@ public static class CuCompile {
         gen.Diags = diags;   // diag-recursive-generic：单态化不收敛报 E0503
         IrModule irm = CuCompile.GenerateIfClean(gen, cu, model, optSet);
         string[] depRefs = CuCompile._depRefsOf(binding.UsedNs, model);
-        UsingLint.Check(cu, binding.UsedNs.ToArray(), diags);   // using-csharp-rules PR-3：W0607 / W0608
         string[] usings = new string[8];
         int uc = 0;
         int i = 0;
