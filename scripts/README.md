@@ -283,7 +283,8 @@ scripts/
     │   ├── publish.z42           共用的 z42c build / z42b publish 调用（含编译模式与成员产物校验）
     │   ├── golden.z42            golden 枚举 / 测试单元识别 / 入口推导 / --dir、--file 选择（多 test stage + build test 复用）
     │   ├── toolset.z42           外部工具（cargo/gh/tar/... 与 Android NDK）的存在性与定位
-    │   ├── cargo_artifacts.z42   Cargo JSON 构建日志 → 中间产物 / native 输入的搜索路径（配套 cargo_capture.rs：转发 Cargo 输出的子进程捕获器）
+    │   ├── cargo_artifacts.z42   Cargo JSON 构建日志 → 中间产物 / native 输入的搜索路径
+    │   ├── cargo_capture.rs      转发 Cargo 输出的子进程捕获器（外层 Cargo 插件消费前先留存消息）
     │   ├── fs.z42                文件系统原语（_resetDir/_copyAll/_linkAll/_copyFile/_copyIfExists/_cleanGlob/_makeExe；写入前先断链）
     │   └── harness/              test 与 bench 共用的执行机制（只被 test/、bench/ 调用，不进发布判定）
     │       ├── fixtures.z42          声明式夹具（`expect.toml`）的通用引擎：z42c / z42b 命令行夹具与发行包夹具共用
@@ -366,6 +367,7 @@ scripts/
     │   │   ├── command.z42             检查名称、说明与处理函数的统一登记和 CLI
     │   │   ├── {diagcodes,layout,ci_shell,proc_env,versions}.z42  诊断码 / 测试布局 / CI shell / 子进程环境 / 版本一致性
     │   │   ├── doc_lints.z42           stdlib 文档注释 W08xx 检查
+    │   │   ├── readme_tree.z42         本 README「源码结构」树 ↔ `scripts/` 下入库文件的双向对账
     │   │   ├── xtask.z42               `check xtask`：只依赖种子 SDK 的 xtask 契约回归（规划器、stage 编排、夹具清单、workflow 文本）
     │   │   └── checks_selfcheck.z42    诊断码检查与 ci-shell 扫描器回归，随 builder 夹具跑
     │   └── sdk/                  桌面 SDK 验证：`package sdk --verify` 的执行器与自检（README 有功能索引）
@@ -390,6 +392,8 @@ scripts/
     │   ├── component_{platform,static,link}.z42  按目标的组件图 / 静态归档组装 / 同构建共享库闭包的重定位与签名
     │   ├── component_verify{,_c,_ios,_wasm}.z42  组件校验：Rust 宿主 / 纯 C 宿主 / iOS 导出 / WASM 重链接（`--verify` 与 bundle 校验）
     │   ├── fixtures/             组件校验用的 WASM 宿主夹具
+    │   │   ├── wasm_components.rs    链接发行 .a 的 C-ABI 消费者（no_std，不经 Cargo 依赖）
+    │   │   └── wasm_components.mjs   Node 侧加载 wasm 组件并执行探针的驱动脚本
     │   ├── test_workload.z42     **`package workload test`**：打 payload-only 的 test workload（`test` 是 workload 名，不是「测试」）
     │   └── release.z42           `--archive`（包目录 → 归档）/ `package release`（desktop 合并 → SHA256SUMS → index → release-notes）
     ├── flow/               `flow plan / run / graph / check / layout`：按改动文件选择要跑的流程（机制见 flows.md）
@@ -457,6 +461,9 @@ scripts/
 ```
 
 每个命令的详细 Usage 见 `xtask -h`（每层子命令 `-h` 自动生成）与各源文件顶部注释。
+
+上面这棵树与 `scripts/` 下的入库文件由 `test/check/readme_tree.z42` 双向对账（随 `check docs` 与
+`check xtask` 执行）：在 `scripts/` 下增删文件要同步改树，否则检查报红；目录下的 `README.md` 不计入。
 
 ### 目录分层规则
 
