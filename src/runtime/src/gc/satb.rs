@@ -48,7 +48,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use parking_lot::Mutex;
 
-use crate::object::header::marks::MarkKind;
+use crate::object::header::MarkKind;
 use crate::object::Value;
 
 /// Heaps with a major mark in progress. The hot path reads only this.

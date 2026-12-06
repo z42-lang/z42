@@ -80,7 +80,7 @@ impl RuntimeLoader<'_> {
         *state = Some(loader);
         drop(state);
         // cache-ctorless-objnew: a loader swap can make an absent ctor present.
-        crate::metadata::dispatch::ic::note_fn_registration();
+        crate::metadata::dispatch::note_fn_registration();
     }
 
     /// M1 no-eager-merge track: register an already-decoded dependency
@@ -113,7 +113,7 @@ impl RuntimeLoader<'_> {
         self.metadata.funcs.reset_lazy_names();
         *state = None;
         drop(state);
-        crate::metadata::dispatch::ic::note_fn_registration();
+        crate::metadata::dispatch::note_fn_registration();
     }
 
     /// fix-cross-pkg-subclass-fields : seed the lazy loader's

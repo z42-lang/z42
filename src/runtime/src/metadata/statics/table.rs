@@ -134,9 +134,9 @@ impl StaticCell {
     fn reset(&self) {
         let old = self.words[0].swap(0, Ordering::AcqRel);
         self.words[1].store(0, Ordering::Relaxed);
-        if old & crate::object::value::ref_word::KIND_MASK != 0 {
+        if old & crate::object::value::KIND_MASK != 0 {
             // SAFETY: `old` was this cell's tag word an instant ago — a live reference word.
-            crate::gc::satb::record_overwrite(&unsafe { crate::object::value::ref_word::decode_for_trace(old) });
+            crate::gc::satb::record_overwrite(&unsafe { crate::object::value::decode_for_trace(old) });
         }
     }
 }

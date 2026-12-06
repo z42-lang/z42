@@ -102,8 +102,8 @@ fn apply_zbc_sidecar(
         tracing::warn!(
             "{} build_id mismatch: main={} sidecar={}; ignored",
             sym_path.display(),
-            crate::zpkg::format::build_id::short_hex(&main_blid),
-            crate::zpkg::format::build_id::short_hex(&sidecar.build_id),
+            crate::zpkg::format::short_hex(&main_blid),
+            crate::zpkg::format::short_hex(&sidecar.build_id),
         );
         return;
     }
@@ -315,8 +315,8 @@ fn apply_zpkg_sidecar(
     if sidecar.build_id != main_blid {
         tracing::warn!(
             "{display_path} build_id mismatch: main={} sidecar={}; ignored",
-            crate::zpkg::format::build_id::short_hex(&main_blid),
-            crate::zpkg::format::build_id::short_hex(&sidecar.build_id),
+            crate::zpkg::format::short_hex(&main_blid),
+            crate::zpkg::format::short_hex(&sidecar.build_id),
         );
         return;
     }

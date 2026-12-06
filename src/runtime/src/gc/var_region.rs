@@ -82,6 +82,7 @@ mod objects;
 
 pub use objects::{DetachedBlock, VarMinorSweep};
 pub(crate) use chunk::{class_for, class_for_with_limit, dedicated_free_count, resolve_loh_bytes, OVERSIZED_CLASS};
+pub use chunk::CHUNK_ALIGN;
 use chunk::payload_class;
 pub use chunk::VarChunkClaim;
 #[cfg(test)]
@@ -654,7 +655,7 @@ impl VarRegion {
     /// **fix-var-sweep-accounting**: the byte figure must mirror exactly what `used_bytes`
     /// was *charged* at alloc, or the auto-collect budget reads a number that drifts from
     /// the heap. See [`Self::alloc_charge_bytes`] for the per-`BlockType` rule.
-    pub fn sweep(&mut self, major: crate::object::header::marks::MarkKind) -> (usize, u64) {
+    pub fn sweep(&mut self, major: crate::object::header::MarkKind) -> (usize, u64) {
         let (reclaimed, credited, _) = self.sweep_buckets(major, 0, usize::MAX);
         (reclaimed, credited)
     }
@@ -663,7 +664,7 @@ impl VarRegion {
     /// starting at chunk `from`. Returns `(reclaimed, credited bytes, next chunk)`; `next ==
     /// bucket_count()` means done. Resumable across STW slices for the same reason as
     /// the cycle's epoch: blocks allocated between slices carry it.
-    pub fn sweep_buckets(&mut self, major: crate::object::header::marks::MarkKind, from: usize, max_buckets: usize) -> (usize, u64, usize) {
+    pub fn sweep_buckets(&mut self, major: crate::object::header::MarkKind, from: usize, max_buckets: usize) -> (usize, u64, usize) {
         let mut reclaimed = 0;
         let mut credited: u64 = 0;
         let end = from.saturating_add(max_buckets).min(self.chunks.len());

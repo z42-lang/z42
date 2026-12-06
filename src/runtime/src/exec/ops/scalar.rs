@@ -47,7 +47,7 @@
 use crate::object::value_kind_name;
 use crate::object::Value;
 use crate::metadata::CmpOp;
-use crate::zpkg::ir::reg_type::IrType;
+use crate::zpkg::IrType;
 use anyhow::{bail, Result};
 
 /// 整数移位量 mask（低 6 位）—— interp `shl`/`shr` 与 JIT 内联 `Shl`/`Shr` 共用此常量。

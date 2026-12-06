@@ -2,7 +2,7 @@
 //! 编排/控制 API 见 `control.rs`（refactor-arc-heap-modularization）。
 
 use crate::object::header::BlockType;
-use crate::object::header::marks::MarkKind;
+use crate::object::header::MarkKind;
 use crate::object::{ArrRef, ObjRef, Value};
 
 impl crate::gc::Heap {
@@ -258,7 +258,7 @@ impl crate::gc::Heap {
     /// epoch, so advancing it whitens the whole heap at once. Why that is safe is on
     /// [`MarkKind`].
     pub(super) fn begin_major_mark(&self) -> MarkKind {
-        let epoch = crate::object::header::marks::next_epoch(self.mark_epoch.load(std::sync::atomic::Ordering::Relaxed));
+        let epoch = crate::object::header::next_epoch(self.mark_epoch.load(std::sync::atomic::Ordering::Relaxed));
         self.mark_epoch.store(epoch, std::sync::atomic::Ordering::Relaxed);
         MarkKind::Major(epoch)
     }

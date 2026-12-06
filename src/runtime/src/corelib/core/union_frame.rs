@@ -24,19 +24,19 @@ pub(crate) mod typed {
 
     #[builtin(name = "__union_array_read")]
     pub fn array_read(ctx: &VmContext, target: &Value, array: &Value, index: i64) -> Result<(), abi::BuiltinError> {
-        crate::exec::ops::object::array::read_union_into(ctx, target, array, index)?;
+        crate::exec::ops::read_union_into(ctx, target, array, index)?;
         Ok(())
     }
 
     #[builtin(name = "__union_static_read", reenters)]
     pub fn static_read(ctx: &VmContext, field: &str, target: &Value) -> Result<(), abi::BuiltinError> {
-        crate::exec::ops::object::statics::read_union(ctx, field, target)?;
+        crate::exec::ops::read_union(ctx, field, target)?;
         Ok(())
     }
 
     #[builtin(name = "__union_static_write", reenters)]
     pub fn static_write(ctx: &VmContext, field: &str, value: &Value) -> Result<(), abi::BuiltinError> {
-        crate::exec::ops::object::statics::write_union(ctx, field, value)?;
+        crate::exec::ops::write_union(ctx, field, value)?;
         Ok(())
     }
 

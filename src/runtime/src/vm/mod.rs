@@ -140,13 +140,13 @@ impl VmContext {
 
     /// The VM's function table (per-VM `FnId`s; see `metadata::ids::func_table`).
     #[inline]
-    pub fn funcs(&self) -> &crate::metadata::ids::func_table::FuncTable {
+    pub fn funcs(&self) -> &crate::metadata::ids::FuncTable {
         &self.core.runtime.funcs
     }
 
     /// The VM's type table (process-global `TypeId`s; see `metadata::ids::type_table`).
     #[inline]
-    pub fn types(&self) -> &crate::metadata::ids::type_table::TypeTable {
+    pub fn types(&self) -> &crate::metadata::ids::TypeTable {
         &self.core.runtime.types
     }
 
@@ -297,7 +297,7 @@ impl VmContext {
 /// The borrowed tables and loader used during token resolution.
 /// Pending owners are enqueued and drained before resolved tokens are published.
 pub(crate) struct VmResolveServices<'a> {
-    funcs: &'a crate::metadata::ids::func_table::FuncTable,
+    funcs: &'a crate::metadata::ids::FuncTable,
     builtins: &'a crate::metadata::builtins::BuiltinCatalog,
     static_table: &'a crate::metadata::statics::StaticTable,
     cctors: &'a crate::metadata::statics::CctorRegistry,
@@ -305,7 +305,7 @@ pub(crate) struct VmResolveServices<'a> {
 }
 
 impl crate::metadata::resolve::ResolveServices for VmResolveServices<'_> {
-    fn funcs(&self) -> &crate::metadata::ids::func_table::FuncTable { self.funcs }
+    fn funcs(&self) -> &crate::metadata::ids::FuncTable { self.funcs }
     fn builtins(&self) -> &crate::metadata::builtins::BuiltinCatalog { self.builtins }
     fn statics(&self) -> crate::metadata::statics::StaticFields<'_> {
         StaticFields::new(self.static_table, self.cctors)

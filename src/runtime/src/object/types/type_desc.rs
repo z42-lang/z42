@@ -33,14 +33,14 @@ pub struct TypeDesc {
     /// `NameIndex` replaces `HashMap<String, usize>` because typical class
     /// field counts ≤16, where `Vec<(Box<str>, usize)>` scan beats hash +
     /// string compare). Same cross-zpkg fixup semantics as `fields`.
-    pub field_index: crate::zpkg::index::name::NameIndex,
+    pub field_index: crate::zpkg::NameIndex,
     /// Virtual method table: slot → (simple_method_name, qualified_func_name).
     /// Derived class overrides replace base entries at the same slot index.
     /// Same cross-zpkg fixup semantics as `fields`.
     pub vtable: Vec<(String, String)>,
     /// `method_name → vtable slot index` — linear scan (review.md C5 P1).
     /// Same rationale as `field_index`.
-    pub vtable_index: crate::zpkg::index::name::NameIndex,
+    pub vtable_index: crate::zpkg::NameIndex,
     /// add-reflection-type-flags (zbc 1.12): class-shape flags byte
     /// (`bytecode::CLASS_FLAG_*` — abstract/sealed/struct/record). Reflection
     /// only; backs `Type.IsAbstract` / `Type.IsSealed`. A single byte kept hot
@@ -400,7 +400,7 @@ impl TypeDesc {
     /// Language base type used for type tests and reflection. Value shapes do not
     /// use inherited fields or vtables for their storage.
     pub fn nominal_base_name(&self) -> Option<&str> {
-        use crate::zpkg::index::well_known_names::{STD_ENUM, STD_VALUE_TYPE};
+        use crate::zpkg::index::{STD_ENUM, STD_VALUE_TYPE};
         if self.is_enum() {
             return Some(STD_ENUM);
         }

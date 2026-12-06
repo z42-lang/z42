@@ -76,7 +76,7 @@ impl ErasedSoftEntry {
 
     /// Re-mark the target if it is alive and currently unmarked.
     /// Returns `true` if the entry was successfully revived.
-    pub(crate) fn revive_if_unmarked(&self, major: crate::object::header::marks::MarkKind) -> bool {
+    pub(crate) fn revive_if_unmarked(&self, major: crate::object::header::MarkKind) -> bool {
         self.is_alive() && self.block.mark(major)
     }
 }
@@ -128,7 +128,7 @@ impl SoftRegistry {
         used_bytes: u64,
         max_bytes: u64,
         threshold: f64,
-        major: crate::object::header::marks::MarkKind,
+        major: crate::object::header::MarkKind,
         mut on_revived: impl FnMut(&ErasedSoftEntry),
     ) -> usize {
         let ratio = if max_bytes == 0 {

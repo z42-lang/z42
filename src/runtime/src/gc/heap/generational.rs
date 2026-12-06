@@ -1,7 +1,7 @@
 //! `Heap` 分代 GC：minor / major / promotion + gen_age（写屏障在 `barrier.rs`，记忆集在
 //! `remembered.rs`）。从 `heap.rs` 拆出（refactor-arc-heap-modularization）。
 
-use crate::object::header::marks::MarkKind;
+use crate::object::header::MarkKind;
 use crate::object::Value;
 
 /// What one minor collection reclaimed. `reclaimed_entries` is what the escalation heuristic

@@ -19,11 +19,11 @@ pub fn member_names_of_static_value(ctx: &VmContext, fqn: &str) -> anyhow::Resul
         // so member reflection returns the real member set (string.Length/CharAt,
         // int.ToString, …). Mirrors `object::builtin_obj_get_type` so the names actually
         // resolve in `make_type_from_name` (hardcoding "string"/"int" would not).
-        Value::Str(_) => crate::zpkg::index::well_known_names::STD_STRING.to_string(),
+        Value::Str(_) => crate::zpkg::index::STD_STRING.to_string(),
         // unify Phase 2 R3: 装箱值类型（struct 或基元）→ 精确类型名（type_desc.name）。
         Value::BoxedStruct(b) => b.type_desc().name.to_string(),
         v @ (Value::I64(_) | Value::F64(_) | Value::Bool(_) | Value::Char(_)) => {
-            match crate::metadata::dispatch::receiver::primitive_class_name(v) {
+            match crate::metadata::dispatch::primitive_class_name(v) {
                 Some(cn) => cn.to_string(),
                 None => return Ok(ctx.heap().alloc_array(Vec::new())),
             }

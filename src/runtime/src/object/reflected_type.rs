@@ -1,6 +1,6 @@
 //! Stable reflected identities, separate from replaceable metadata descriptors.
 use crate::object::{tokens::TypeId, TypeDesc};
-use crate::metadata::ids::type_table::TypeTable;
+use crate::metadata::ids::TypeTable;
 use std::sync::{Arc, Weak};
 
 /// Stable reflection identity. The shape contains no managed object references.

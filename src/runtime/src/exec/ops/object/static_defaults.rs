@@ -17,7 +17,7 @@ use crate::vm::VmContext;
 /// 泛型类实例化上的静态字段，`tag` 已是代换后的实参（`Demo.Holder<int>` 上 `static T V` 的 tag 是
 /// `int`），无需在这里解析型参。
 pub(crate) fn static_zero_value(ctx: &VmContext, tag: &str) -> crate::object::Value {
-    if crate::object::value::union_blob::is_storage_name(tag) {
+    if crate::object::value::is_storage_name(tag) {
         return match ctx.loader().try_lookup_type(tag).as_deref().and_then(TypeDesc::struct_layout_ref) {
             Some(layout) if layout.size <= 8 && layout.ref_count() == 0 => Value::I64(0),
             _ => Value::Null,

@@ -343,7 +343,7 @@ impl Initialization<'_> {
                 // 直接 value_to_str 会得到 `Std.Exception{...}` 这种对象转储，不是消息。
                 Ok(crate::exec::outcome::ExecOutcome::Thrown(v)) => Some(
                     crate::exec::exception::read_message(&v, self.ctx, module)
-                        .unwrap_or_else(|| crate::object::value::format::value_to_str(&v))),
+                        .unwrap_or_else(|| crate::object::value::value_to_str(&v))),
                 Err(e) => Some(format!("{e:#}")),
             }
         };

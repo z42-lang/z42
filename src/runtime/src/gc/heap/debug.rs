@@ -2,7 +2,7 @@
 //! 从 `heap.rs` 拆出（refactor-arc-heap-modularization）。
 
 use crate::object::header::BlockType;
-use crate::object::header::marks::MarkKind;
+use crate::object::header::MarkKind;
 use crate::object::Value;
 
 impl crate::gc::Heap {
@@ -36,7 +36,7 @@ impl crate::gc::Heap {
 
     /// add-incremental-major-gc M1: the major kind in force, for tests that inspect marks.
     #[cfg(all(test, z42_test_facade))]
-    pub(crate) fn major_mark_for_test(&self) -> crate::object::header::marks::MarkKind {
+    pub(crate) fn major_mark_for_test(&self) -> crate::object::header::MarkKind {
         self.major_mark()
     }
 

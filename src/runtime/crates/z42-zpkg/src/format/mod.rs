@@ -25,6 +25,7 @@ pub struct ZpkgDep {
 
 
 pub mod build_id;
+pub use build_id::short_hex;
 mod versions;
 
 pub use versions::{

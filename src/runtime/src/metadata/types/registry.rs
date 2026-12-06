@@ -310,7 +310,7 @@ fn build_registry(module: &mut Module, regions: &super::embedded_unions::Regions
                         base_composed.as_deref(), own, &fields, &desc.type_params,
                     );
                     attach_union_refs(&mut composed, &fields, own.field_offsets.len(), |name| {
-                        let direct = crate::object::value::union_blob::is_storage_name(name)
+                        let direct = crate::object::value::is_storage_name(name)
                             .then(|| class_by_name.get(name).and_then(|child| child.union_layout.as_ref()))
                             .flatten();
                         (direct, regions.get(name).map_or(&[], Box::as_ref))

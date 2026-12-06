@@ -563,7 +563,7 @@ impl ScriptObject {
         {
             (8usize, true)
         } else {
-            crate::zpkg::index::well_known_names::int_wrapper_scalar_spec(&self.type_desc.name)?
+            crate::zpkg::index::int_wrapper_scalar_spec(&self.type_desc.name)?
         };
         if self.payload_len() < width {
             return None;
@@ -580,7 +580,7 @@ impl ScriptObject {
 
     /// Read a scalar box while preserving the scalar kind used by the evaluator.
     pub fn boxed_scalar(&self) -> Option<Value> {
-        if self.type_desc.name == crate::zpkg::index::well_known_names::STD_SINGLE {
+        if self.type_desc.name == crate::zpkg::index::STD_SINGLE {
             return self.cells().load_bits(0, 8).map(|bits| Value::F64(f64::from_bits(bits)));
         }
         self.boxed_prim_i64().map(Value::I64)

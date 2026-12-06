@@ -7,6 +7,7 @@ mod block;
 mod var_ref;
 pub use obj_ref::{ObjRef, WeakObjRef};
 pub use arr_ref::{ArrRef, WeakArrRef};
+pub use marks::{MarkKind, next_epoch};
 pub use block::{
     drop_type_bit, BlockType, GcBlockHeader, GcWord, PayloadDropGlue, ALIVE_GEN_BIT, FIRST_GEN,
     KIND_WORD_OFFSET, MAX_GEN_AGE,
