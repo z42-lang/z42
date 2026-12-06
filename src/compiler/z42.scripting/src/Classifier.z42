@@ -103,8 +103,8 @@ public static class Classifier {
 
     // 从 token `start` 起跳过一个完整类型引用，返回类型之后第一个 token 的下标；
     // `start` 处不是合法类型起始（非标识符 / 非内建类型关键字）→ 返回 -1。
-    // 语法：限定名 `A.B.C` + 可选泛型实参 `<...>`（含嵌套，`>>` 记 -2）+ 可选数组 `[]`（多维）
-    // + 可选可空 `?`。保守启发式——只跟踪尖括号深度跳过泛型实参，不校验实参内部合法性；
+    // 语法：限定名 `A.B.C` + 可选泛型实参 `<...>`（含嵌套，闭合的 `>>` / `>>>` 各按字符数记深度）+ 可选数组 `[]`
+    // （多维）+ 可选可空 `?`。保守启发式——只跟踪尖括号深度跳过泛型实参，不校验实参内部合法性；
     // 尖括号不闭合 / 跨越外层 → 返回 -1（上层随即退回表达式路径，安全）。
     private static int _typeRefEnd(Lexer lx, int cnt, int start) {
         if (start >= cnt) { return -1; }
@@ -115,7 +115,7 @@ public static class Classifier {
                && lx.TokenAt(i + 1).Kind == TokenKind.Identifier) {
             i = i + 2;
         }
-        // 泛型实参 <...>（尖括号深度；GtGt=`>>` 记 -2，词法器无三重 `>>>`）
+        // 泛型实参 <...>（尖括号深度；闭合的 `>>` / `>>>` 是单个 token，各记 -2 / -3）
         if (i < cnt && lx.TokenAt(i).Kind == TokenKind.Lt) {
             int depth = 1;
             i = i + 1;
@@ -124,9 +124,10 @@ public static class Classifier {
                 if (k == TokenKind.Lt) { depth = depth + 1; }
                 else if (k == TokenKind.Gt) { depth = depth - 1; }
                 else if (k == TokenKind.GtGt) { depth = depth - 2; }
+                else if (k == TokenKind.GtGtGt) { depth = depth - 3; }
                 i = i + 1;
             }
-            if (depth != 0) { return -1; }   // 未闭合，或 `>>` 越过外层边界 → 非合法类型前缀
+            if (depth != 0) { return -1; }   // 未闭合，或 `>>` / `>>>` 越过外层边界 → 非合法类型前缀
         }
         // 数组 []（可多维 [][]）
         while (i + 1 < cnt && lx.TokenAt(i).Kind == TokenKind.LBracket
