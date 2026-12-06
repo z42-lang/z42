@@ -275,14 +275,16 @@ public sealed class IrLoopAllocReuse {
     }
 
     // ── 变换构造 ─────────────────────────────────────────────────────────────────────
-    // 裸分配：空 ctor 名 + 无 args，保留 StackAlloc / TypeArgs（泛型 type_args）。
+    // 裸分配：空 ctor 名 + 无 args，保留 StackAlloc / TypeArgs（泛型 type_args）与源码行标注。
     private static ObjNewInstr _bareObjNew(ObjNewInstr o) {
         ObjNewInstr b = new ObjNewInstr(o.Dst, o.ClassName, "", o.TypeArgs, o.TypeArgCount, new TypedReg[0], 0);
         b.StackAlloc = o.StackAlloc;
+        b.LineRef = o.LineRef;
         return b;
     }
 
     // ctor 重初始化：Call ctor(%r, [args...])，this=%r 前置；dummy dst（ctor 返回 void，不得覆写 %r）。
+    // 顶替循环体内原来的 ObjNew，源码行标注照搬。
     private static IrInstr _ctorCall(IrFunction f, ObjNewInstr o) {
         TypedReg[] callArgs = new TypedReg[o.ArgCount + 1];
         callArgs[0] = o.Dst;
@@ -290,7 +292,9 @@ public sealed class IrLoopAllocReuse {
         while (a < o.ArgCount) { callArgs[a + 1] = o.Args[a]; a = a + 1; }
         f.MaxReg = f.MaxReg + 1;
         TypedReg dummy = new TypedReg(f.MaxReg, IrType.Ref);
-        return new CallInstr(dummy, o.CtorName, callArgs, o.ArgCount + 1);
+        CallInstr c = new CallInstr(dummy, o.CtorName, callArgs, o.ArgCount + 1);
+        c.LineRef = o.LineRef;
+        return c;
     }
 
     // reg → const 文本（ConstI32/I64 的 Text；非 const 为 null）。

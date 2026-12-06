@@ -314,6 +314,19 @@ IrModule = 单 CU，callee 在同模块内解析（函数共享 StringPool → �
 > （interp 因 frame.set 自动扩容免疫）。故 `translate.rs` 的 max_reg 补扫 catch_reg 并折入 func.max_reg。
 > **教训：任何从指令流反推寄存器集的运行时分析，遇到 IR 优化都可能暴露不完整 —— 以编译器权威 reg 数/显式表为准。**
 
+> **行号表随指令流重排（`IrLineTable`）**：DBUG 行表条目按 `(blockIdx, instrIdx)` 定位源码行，运行期取
+> 「不越过当前位置的最后一条」。优化挪动指令下标（DCE 删指令、DeadBranch 移块、LICM 外提、内联展开），
+> 条目却停在原处 ⇒ release 构建的栈回溯报错行（死代码消除挪走 throw 之前的几条指令，throw 就落进上一行的
+> 区间）。`IrOptPipeline.Run` 首尾各一趟：入口 `Annotate` 让每条指令记下自己所在的条目（`IrInstr.LineRef`），
+> pass 搬动指令对象时标注跟着走；出口 `Rebuild` 按最终指令序重扫回写。
+> **新增 pass 的两条规矩**：搬动、删除既有指令对象不用管行表；**新造或替换指令**必须给 `LineRef`——替换某条
+> 指令的继承被替换者（const-fold、循环内分配复用），展开另一个函数体的归调用点（`IrInline`：栈回溯报调用行，
+> 与不内联时调用方那一帧一致）。回写的条目数没有「不超过原条目数」的上界（外提让同一条目在 pre-header 与
+> 循环体各落一次），原表里落在空位置上的条目（语句没发出指令）会消失。无体 / 无行表 /
+> `[MethodImpl(NoOptimization)]` 的函数跳过；`Opt.None` 不进这套机制，debug 构建的行表逐字节不变。
+> **正确性主门** `src/tests/optimization/stack_trace_lines.z42`（`--opt-all` 下栈回溯行号与未优化时一致）+
+> `z42c.emission/tests/codegen/line_table_tests.z42`。
+
 > 待办：分层升级触发条件与旧表示回收路径（准则 2 运行时面）。
 
 ### z42c 寄存器模型对优化的影响（关键前提）

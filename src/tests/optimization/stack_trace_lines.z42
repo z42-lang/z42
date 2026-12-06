@@ -1,0 +1,36 @@
+// The line table is rebuilt from the optimized instruction order, so a stack trace
+// reports the throwing line even when the statements before it were optimized away.
+// The `opt_all` sidecar compiles this with the full release optimization set.
+namespace Demo;
+
+// 源码行号取自 `(file:line:col)` 的 line 段；栈回溯里没有这一帧 → -1。
+int LineOf(string trace, string frame) {
+    string[] rows = trace.Split("\n");
+    for (int i = 0; i < rows.Length; i = i + 1) {
+        if (rows[i].Contains(frame)) {
+            string head = rows[i].Substring(0, rows[i].LastIndexOf(":"));
+            return Int32.Parse(head.Substring(head.LastIndexOf(":") + 1));
+        }
+    }
+    return -1;
+}
+
+int Helper(int n) { return n + 1; }
+
+void Work(int n) {
+    int unused1 = n + 1;
+    int unused2 = Helper(n);
+    int unused3 = unused2 * 2;
+    throw new Exception("boom");
+}
+
+void Main() {
+    string captured = "";
+    try {
+        Work(1);
+    } catch (Exception e) {
+        captured = e.StackTrace;
+    }
+    Assert.Equal(24, LineOf(captured, "Demo.Work(int)"));
+    Assert.Equal(30, LineOf(captured, "Demo.Main()"));
+}
