@@ -14,7 +14,7 @@
 | [devtools/editors/vscode/](devtools/editors/vscode) | VS Code 语法高亮、实时语法诊断与静态与实例方法导航 |
 | [interactive/](interactive) | `z42i` 交互式 REPL（apphost，非 muxer）：片段 → 编译 → VM 求值 → 打印 |
 | [interactive/repl/](interactive/repl) | `z42.repl`（`Std.Repl`）：REPL 终端交互层（rustyline 行编辑 + 缩进感知键位） |
-| [workload/](workload) | 平台 / 能力 workload：`{ios,android,wasm,desktop}/`（appbuilder · platform · template）+ `test/`（on-device test-agent）+ `platform-contract.md`；按需 `z42 workload install` |
+| [workload/](workload) | 平台 / 能力 workload：`{ios,android,wasm,desktop}/`（appbuilder · platform · template）+ `test/`（on-device test-agent）；按需 `z42 workload install` |
 
 > 语言核心**编译器在 [`../compiler/`](../compiler)**、VM 在 [`../runtime/`](../runtime)、标准库在 [`../libraries/`](../libraries)，不在本目录。
 

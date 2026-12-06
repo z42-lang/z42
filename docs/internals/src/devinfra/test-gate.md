@@ -57,10 +57,10 @@ panic「unknown builtin」→ 全体 golden 假失败，且 regen 返回 1 早�
 计数快照或到期日期。测试面中的代码注释不算断言，检查器自身也不算覆盖来源。
 
 文档符号引用用 `z42 doc --page <页>` 逐页查看（原 `check doc-refs` 报告已在引用清零后退役——#1749）。运行时的分层设计由
-[运行时模块边界](../runtime/module-boundaries.md)描述，依赖方向通过代码审查维护。
+[运行时模块边界](../runtime/module-boundaries.md)描述，跨模块引用由集成测试 `src/runtime/tests/architecture.rs` 的架构棘轮守住。
 
 完整 Rust 测试的 signal-crash helper 不进入本地常跑门禁；完整版本由 CI 独立步骤与 `xtask test runtime` 覆盖。
-GREEN 中保留 lib 单测与全部测试 target 的编译检查。两种入口及 GC 模式回归归属
+GREEN 中保留 lib 单测、架构集成测试与全部测试 target 的编译检查。两种入口及 GC 模式回归归属
 `scripts/src/test/runtime/runner.z42`，共用同一执行器：一次 Cargo 图编出 target，把共享 Rust std 拷到组件旁，
 再带组件 / deps / std 的库搜索路径运行 harness（组件测试会 dlopen 现编的探针库，直接 `cargo test` 在 Linux 上加载失败）；
 Cargo workspace、feature 与 manifest 配置由同一 helper 提供。

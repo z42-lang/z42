@@ -24,7 +24,7 @@ const GC_MODES: &[&str] = &[
 ];
 
 /// `Z42_MODE` 的合法取值。jit / aot 的**逐值** feature 门控由
-/// `cli/command.rs::resolve_config_mode` 负责（interp 在任何 build 都可用），
+/// `cli.rs::resolve_config_mode` 负责（interp 在任何 build 都可用），
 /// 故本旋钮的 `requires` 为空——见 design.md Decision 2 的例外说明。
 const EXEC_MODES: &[&str] = &["interp", "jit", "aot"];
 

@@ -139,6 +139,7 @@
 - [`z42 export` 的工程生成](toolchain/export.md)
 - [平台 export 与 publish 的动词模型](toolchain/platform-export.md)
 - [workload 分发](toolchain/workload-distribution.md)
+- [平台嵌入契约（跨平台 facade）](toolchain/platform-contract.md)
 
 # 工具链 · 交互
 

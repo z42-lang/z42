@@ -2,12 +2,12 @@
 
 > 代码：
 > `src/toolchain/workload/{wasm,ios,android,desktop}/platform/`、
-> `src/toolchain/workload/platform-contract.md`、
 > `scripts/src/test/app/{platform,wasm,ios,android,desktop}.z42`、
 > `scripts/src/setup/{install,android}.z42`、`scripts/versions.toml`
 >
 > 嵌入宿主的**契约**（C ABI、三层架构）见[嵌入宿主](../runtime/embedding.md)与
-> [语言参考 · C ABI](https://z42-lang.github.io/z42/reference/embedding/c-abi.html)；打发行包见[打包与发版](release.md)。
+> [语言参考 · C ABI](https://z42-lang.github.io/z42/reference/embedding/c-abi.html)；三个平台 facade 的同形契约、
+> FileResolver 协议与错误码映射见[平台嵌入契约](../toolchain/platform-contract.md)；打发行包见[打包与发版](release.md)。
 
 把 z42 VM 编进浏览器 / iOS / Android 宿主，并在那些宿主上跑 R1–R7 嵌入契约测试。三个平台统一
 三段结构：**① host 环境准备 → ② 编 facade → ③ 跑测试**。要读这页的场景：改
@@ -209,7 +209,7 @@ host-package 在 macOS / Linux 上每个 RID 都跑；Windows 没有 `cc`，只�
 
 ## 5. 跨平台契约
 
-三个 facade 遵循同一份契约（`src/toolchain/workload/platform-contract.md`）：同样的
+三个 facade 遵循同一份契约（[平台嵌入契约](../toolchain/platform-contract.md)）：同样的
 resolver 抽象、同样的 stdout sink 语义、同样的 R1–R7 用例编号。加一个新平台就是再实现一次
 `IPlatformBackend`（`scripts/src/test/app/<plat>.z42`）并补齐这三段。
 

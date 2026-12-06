@@ -739,7 +739,9 @@ const TEST_ONLY_ENV_NAMES: &[&str] = &[
     "Z42_EMBEDDING_TEST_LIBS", // build-time embedding fixture path
     "Z42_DEFINITELY_NOT_SET_XYZZY_KEY",
     "Z42_PARENT_VAR",
+    "Z42_STARTUP_REPOSITORY_TRAP", // cli.rs 的内联测试用这两个名字让子进程重入测试二进制
     "Z42_STRESS_SEED", // 压力测试种子，与 Z42_STRESS_ITERS 成对；仅测试代码消费
+    "Z42_TEST_CLI_PANIC_REPORT",
     "Z42_TEST_VAR",
     "Z42_X",
 ];
