@@ -57,7 +57,7 @@ int _writeExeTargets(ProjectManifest pm, CompileArtifacts art, BuildDirsOut dirs
     if (entries == null) { return ExitCode.BuildError; }
     for (int i = 0; i < pm.ExeCount; i++) {
         int rc = _writeExeTarget(pm.Exes[i], entries[i], art, dirs.DistDir, packed, release,
-                                 dirs.EffCacheDir, projectDir, srcs, prep);
+                                 dirs.WriteCache ? dirs.EffCacheDir : "", projectDir, srcs, prep);
         if (rc != 0) { return rc; }
     }
     return ExitCode.Ok;

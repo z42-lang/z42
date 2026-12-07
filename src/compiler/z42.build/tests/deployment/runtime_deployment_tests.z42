@@ -63,3 +63,17 @@ void test_selection_rejects_changed_app_dependency_and_corrupt_record() {
         Assert.Equal(1, RuntimeDeployment.Read(dir, "app.zpkg").Length);
     } finally { Directory.Delete(dir, true); }
 }
+
+[Test]
+void test_selection_record_is_identical_with_memoized_digests() {
+    string dir = File.CreateTempDir("runtime-selection-memo");
+    try {
+        File.WriteAllText(Path.Join(dir, "app.zpkg"), "app");
+        File.WriteAllText(Path.Join(dir, "dep.zpkg"), "dep");
+        RuntimeDeployment.Write(dir, "app.zpkg", ["dep.zpkg"]);
+        string plain = File.ReadAllText(_record(dir));
+        RuntimeDeployment.Write(dir, "app.zpkg", ["dep.zpkg"], Blake3Memo.Ephemeral());
+        Assert.Equal(plain, File.ReadAllText(_record(dir)));
+        Assert.Equal(1, RuntimeDeployment.Read(dir, "app.zpkg").Length);
+    } finally { Directory.Delete(dir, true); }
+}

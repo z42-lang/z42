@@ -10,6 +10,11 @@ using Std.Crypto;
 public static class RuntimeDeployment {
     private static string _hash(byte[] bytes) { return Hex.Encode(Blake3.HashLen(bytes, 16)); }
 
+    // Write may reuse memoized digests; Read always recomputes so that it stays an independent check.
+    private static string _contentHash(Blake3Memo hashes, byte[] bytes) {
+        return hashes != null ? hashes.Of(bytes) : RuntimeDeployment._hash(bytes);
+    }
+
     private static bool _package(string name) {
         return DeploymentCopies.IsRelativePath(name) && Path.GetFileName(name) == name && name.EndsWith(".zpkg");
     }
@@ -19,9 +24,9 @@ public static class RuntimeDeployment {
         return Path.Join(dist, ".z42-runtime-" + RuntimeDeployment._hash(Utf8.GetBytes(app)));
     }
 
-    public static void Write(string dist, string app, string[] packages) {
+    public static void Write(string dist, string app, string[] packages, Blake3Memo hashes = null) {
         string path = RuntimeDeployment._path(dist, app);
-        string body = "Z42-RUNTIME1\n" + app + "\t" + RuntimeDeployment._hash(File.ReadAllBytes(Path.Join(dist, app))) + "\n";
+        string body = "Z42-RUNTIME1\n" + app + "\t" + RuntimeDeployment._contentHash(hashes, File.ReadAllBytes(Path.Join(dist, app))) + "\n";
         Dictionary<string, string> seen = new Dictionary<string, string>();
         foreach (var name in packages) {
             if (!RuntimeDeployment._package(name) || name == app) {
@@ -29,7 +34,7 @@ public static class RuntimeDeployment {
             }
             if (seen.ContainsKey(name)) { continue; }
             seen[name] = "";
-            body = body + name + "\t" + RuntimeDeployment._hash(File.ReadAllBytes(Path.Join(dist, name))) + "\n";
+            body = body + name + "\t" + RuntimeDeployment._contentHash(hashes, File.ReadAllBytes(Path.Join(dist, name))) + "\n";
         }
         if (!File.Exists(path) || File.ReadAllText(path) != body) { File.WriteAllTextAtomic(path, body); }
     }

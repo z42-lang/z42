@@ -9,6 +9,13 @@ DeploymentCopies _plan(string dir, string owner) {
     return new DeploymentCopies(dir, owner, ".z42-publish-");
 }
 
+string _receipt(string dir) {
+    foreach (var name in Directory.Enumerate(dir)) {
+        if (name.StartsWith(".z42-publish-")) { return File.ReadAllText(Path.Join(dir, name)); }
+    }
+    throw new Exception("missing dependency copy receipt");
+}
+
 [Test]
 void test_retire_owned_files_keeps_modified_unowned_and_other_owners() {
     string dir = File.CreateTempDir("deployment-owners");
@@ -223,3 +230,29 @@ void test_existing_receipt_compares_snapshot_even_if_caller_changes_array() {
         Assert.Equal("new", File.ReadAllText(output));
     } finally { Directory.Delete(dir, true); }
 }
+
+[Test]
+void test_receipt_and_payload_match_with_and_without_memoized_digests() {
+    string plain = File.CreateTempDir("deployment-plain");
+    string memo = File.CreateTempDir("deployment-memo");
+    try {
+        string source = Path.Join(plain, "source");
+        File.WriteAllText(source, "payload");
+        File.WriteAllText(Path.Join(memo, "source"), "payload");
+        DeploymentCopies a = _plan(plain, "a");
+        a.Add("dep.zpkg", Path.Join(plain, "source"), Utf8.GetBytes("payload"));
+        a.Apply();
+        Blake3Memo hashes = Blake3Memo.Open(memo);
+        DeploymentCopies b = new DeploymentCopies(memo, "a", ".z42-publish-", hashes);
+        b.Add("dep.zpkg", Path.Join(memo, "source"), Utf8.GetBytes("payload"));
+        b.Apply();
+        hashes.Save();
+        Assert.Equal(_receipt(plain), _receipt(memo));
+        Assert.Equal("payload", File.ReadAllText(Path.Join(memo, "dep.zpkg")));
+        Blake3Memo reopened = Blake3Memo.Open(memo);
+        Assert.Equal(_digest(Utf8.GetBytes("payload")), reopened.Of(Utf8.GetBytes("payload")));
+        Assert.Equal(0, reopened.Added);
+    } finally { Directory.Delete(plain, true); Directory.Delete(memo, true); }
+}
+
+string _digest(byte[] bytes) { return Std.Crypto.Blake3.HashHex(bytes).Substring(0, 32); }

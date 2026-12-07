@@ -4,6 +4,12 @@ using Std.IO;
 using Std.Harness;
 using Z42.Build;
 
+byte[] _payload() {
+    byte[] payload = new byte[256 * 1024];
+    for (int i = 0; i < payload.Length; i = i + 1) { payload[i] = (byte)(i & 255); }
+    return payload;
+}
+
 [Benchmark]
 void bench_verify_unchanged_deployment_payload(Bencher b) {
     string dir = File.CreateTempDir("deployment-verify-bench");
@@ -11,8 +17,7 @@ void bench_verify_unchanged_deployment_payload(Bencher b) {
         string source = Path.Join(dir, "source");
         string dist = Path.Join(dir, "dist");
         Directory.Create(dist);
-        byte[] payload = new byte[256 * 1024];
-        for (int i = 0; i < payload.Length; i = i + 1) { payload[i] = (byte)(i & 255); }
+        byte[] payload = _payload();
         File.WriteAllBytes(source, payload);
 
         var first = new DeploymentCopies(dist, "payload-bench", ".z42-deps-");
@@ -23,6 +28,34 @@ void bench_verify_unchanged_deployment_payload(Bencher b) {
             var plan = new DeploymentCopies(dist, "payload-bench", ".z42-deps-");
             plan.Add("dependency.zpkg", source, payload);
             plan.Apply();
+        });
+    } finally { Directory.Delete(dir, true); }
+}
+
+// CLI 的无改动重建走的是这一条：记忆从缓存目录读回，BLAKE3 一次都不算。
+[Benchmark]
+void bench_verify_unchanged_deployment_payload_memoized(Bencher b) {
+    string dir = File.CreateTempDir("deployment-verify-memo-bench");
+    try {
+        string source = Path.Join(dir, "source");
+        string dist = Path.Join(dir, "dist");
+        string cache = Path.Join(dir, "cache");
+        Directory.Create(dist);
+        byte[] payload = _payload();
+        File.WriteAllBytes(source, payload);
+
+        Blake3Memo warm = Blake3Memo.Open(cache);
+        var first = new DeploymentCopies(dist, "payload-bench", ".z42-deps-", warm);
+        first.Add("dependency.zpkg", source, payload);
+        first.Apply();
+        warm.Save();
+
+        b.iter(() => {
+            Blake3Memo hashes = Blake3Memo.Open(cache);
+            var plan = new DeploymentCopies(dist, "payload-bench", ".z42-deps-", hashes);
+            plan.Add("dependency.zpkg", source, payload);
+            plan.Apply();
+            hashes.Save();
         });
     } finally { Directory.Delete(dir, true); }
 }

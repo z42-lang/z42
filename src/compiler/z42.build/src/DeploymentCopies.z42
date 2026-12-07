@@ -22,13 +22,15 @@ public sealed class DeploymentCopies {
     private string _prefix;
     private Dictionary<string, DeploymentCopy> _planned;
     private Dictionary<string, string> _protected;
+    private Blake3Memo _hashes;
 
-    public DeploymentCopies(string dist, string project, string prefix) {
+    public DeploymentCopies(string dist, string project, string prefix, Blake3Memo hashes = null) {
         this._dist = dist;
         this._prefix = prefix;
         this._receipt = prefix + Hex.Encode(Blake3.HashLen(Utf8.GetBytes(project), 16));
         this._planned = new Dictionary<string, DeploymentCopy>();
         this._protected = new Dictionary<string, string>();
+        this._hashes = hashes;
     }
 
     public void Add(string rel, string source, byte[] bytes) {
@@ -52,7 +54,9 @@ public sealed class DeploymentCopies {
 
     public void Keep(string rel) { this._protected[rel] = ""; }
 
-    private string _hash(byte[] bytes) { return Hex.Encode(Blake3.HashLen(bytes, 16)); }
+    private string _hash(byte[] bytes) {
+        return this._hashes != null ? this._hashes.Of(bytes) : Hex.Encode(Blake3.HashLen(bytes, 16));
+    }
 
     private string _fileHash(string path) {
         if (!File.Exists(path) || Directory.Exists(path)) { return ""; }

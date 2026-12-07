@@ -100,6 +100,8 @@ int _build(string tomlPath, bool isRelease, string outputDirOverride, string cac
     // ── ⑥ 输出目录与 cache 布局（dist / 生效 cache 目录 / 是否写 cache）──
     BuildDirsOut bd = _resolveBuildDirs(pm, projectDir, isRelease, outputDirOverride, cacheDirOverride);
     string distDir = bd.DistDir;
+    // 不使用缓存目录的构建（单工程 `--output-dir`）不在解析出的 cache 目录里留任何文件。
+    string hashCacheDir = bd.WriteCache ? bd.EffCacheDir : "";
     // ── ⑦ 旋钮决议（optimize / syntax / lints；CLI > toml > profile）──
     KnobResult kn = _resolveKnobs(pm, tomlPath, isRelease, cliAdd, cliRemove);
     if (kn == null) { return ExitCode.UsageError; }
@@ -141,23 +143,24 @@ int _build(string tomlPath, bool isRelease, string outputDirOverride, string cac
         int xr = _writeExeTargets(pm, art, bd, isPacked, isRelease, projectDir, srcs, prep);
         if (xr != 0) { return xr; }
         // 依赖 bundling 一次（各 exe 共享同一 dist）。
-        int mbc = _finishExeDeployment(pm, ld.Closure, distDir, libsDirs, libsDirsN, tier, pl.DepNames, pl.DepNamesN, isRelease);
+        int mbc = _finishExeDeployment(pm, ld.Closure, distDir, libsDirs, libsDirsN, tier, pl.DepNames, pl.DepNamesN, isRelease,
+            hashCacheDir);
         if (mbc != 0) { return mbc; }
         // 多 exe 同样落 cache（cache-dir-layout：此前此分支提前 return，从不写 cache）。
         if (bd.WriteCache) { _writeBuildCache(pm, projectDir, isRelease, cacheDirOverride, srcs, sh.Texts, sh.Hashes, art.Cms, art.Mods, prep, metaIdents, metaSurfaces, deps.Files, feats, art.CuDiags); }
         return ExitCode.Ok;
     }
-    int wor = _writeSingleOutput(pm, art, distDir, isPacked, isRelease, bd.EffCacheDir, projectDir, srcs, prep, cleanLint);
+    int wor = _writeSingleOutput(pm, art, distDir, isPacked, isRelease, hashCacheDir, projectDir, srcs, prep, cleanLint);
     if (wor != 0) { return wor; }
     if (bd.WriteCache) { _writeBuildCache(pm, projectDir, isRelease, cacheDirOverride, srcs, sh.Texts, sh.Hashes, art.Cms, art.Mods, prep, metaIdents, metaSurfaces, deps.Files, feats, art.CuDiags); }
-    return _finishSingleBuild(pm, isExe, distDir, ld, tier, pl, isRelease, deps);
+    return _finishSingleBuild(pm, isExe, distDir, ld, tier, pl, isRelease, deps, hashCacheDir);
 }
 
 int _finishSingleBuild(ProjectManifest pm, bool isExe, string distDir, LibsDomainOut ld, WsTier tier,
-                       PluginSetupOut pl, bool isRelease, CliDependencyState deps) {
+                       PluginSetupOut pl, bool isRelease, CliDependencyState deps, string hashCacheDir) {
     if (isExe) {
         int rc = _finishExeDeployment(pm, ld.Closure, distDir, ld.LibsDirs, ld.LibsDirsN,
-            tier, pl.DepNames, pl.DepNamesN, isRelease);
+            tier, pl.DepNames, pl.DepNamesN, isRelease, hashCacheDir);
         if (rc != 0) { return rc; }
     }
     deps.SaveProduct();
@@ -475,7 +478,7 @@ PrepareOut _prepareIncremental(ProjectManifest pm, string[] srcs, string[] dispS
         BuildLog.ProgressErr("cached: " + (srcs.Length - o.Prep.Plan.FreshCount).ToString() + "/" + srcs.Length.ToString() + " files");
         if (canPreserve && o.Prep.Plan.AllCached) {
             if (isExe) {
-                int sbc = _finishExeDeployment(pm, closure, distDir, libsDirs, libsDirsN, tier, routedDeps, routedN, isRelease);
+                int sbc = _finishExeDeployment(pm, closure, distDir, libsDirs, libsDirsN, tier, routedDeps, routedN, isRelease, effCacheDir);
                 if (sbc != 0) { o.Rc = sbc; return o; }
             }
             // 🔴 警告必须在 preserved 路径上也打印（warnings-survive-cache），理由与上面侧车
