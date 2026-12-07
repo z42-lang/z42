@@ -67,7 +67,7 @@ pub trait RuntimeObserver: std::fmt::Debug + Send + Sync {
 /// under its own lock before firing so callbacks may re-enter
 /// [`RuntimeObserverRegistry::add`] without deadlocking.
 #[derive(Debug, Default)]
-pub struct RuntimeObserverRegistry {
+pub(crate) struct RuntimeObserverRegistry {
     inner: parking_lot::Mutex<Vec<Arc<dyn RuntimeObserver>>>,
     /// Mirror of `inner.len()`, readable without the lock. Nearly every run has
     /// no observer; this lets `fire` — and callers that would allocate to build
@@ -76,12 +76,12 @@ pub struct RuntimeObserverRegistry {
 }
 
 impl RuntimeObserverRegistry {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
     /// Append an observer. Subsequent `fire(...)` calls will deliver to it.
-    pub fn add(&self, obs: Arc<dyn RuntimeObserver>) {
+    pub(crate) fn add(&self, obs: Arc<dyn RuntimeObserver>) {
         let mut g = self.inner.lock();
         g.push(obs);
         self.count.store(g.len(), std::sync::atomic::Ordering::Release);
@@ -90,13 +90,13 @@ impl RuntimeObserverRegistry {
     /// Whether any observer is registered. Check it before building an event
     /// that costs something (strings, allocations).
     #[inline]
-    pub fn has_observers(&self) -> bool {
+    pub(crate) fn has_observers(&self) -> bool {
         self.count.load(std::sync::atomic::Ordering::Relaxed) != 0
     }
 
     /// Snapshot + dispatch. Returns the count of observers that received
     /// the event — useful for unit tests; non-test callers ignore.
-    pub fn fire(&self, event: &RuntimeEvent) -> usize {
+    pub(crate) fn fire(&self, event: &RuntimeEvent) -> usize {
         if !self.has_observers() { return 0; }
         self.dispatch(event)
     }
@@ -121,11 +121,13 @@ impl RuntimeObserverRegistry {
     }
 
     /// Number of currently-registered observers (test introspection).
-    pub fn len(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
         self.inner.lock().len()
     }
 
-    pub fn is_empty(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
         self.len() == 0
     }
 }

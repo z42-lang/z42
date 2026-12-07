@@ -14,7 +14,7 @@ pub(crate) const BLOCK_ALIGN: usize = 16;
 /// array's descriptor, the elements follow); its block type is its mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub enum BlockType {
+pub(crate) enum BlockType {
     /// UTF-8 string bytes (immutable leaf — no outgoing references).
     Str = 0,
     /// A FROZEN array: `[Value; n]`, written once before publication (closure environments, the
@@ -42,7 +42,7 @@ impl BlockType {
     /// An object or an array — the blocks that count as allocation units of the generational
     /// policy (the promotion policy's survival sample, the promoted-byte budget).
     #[inline]
-    pub fn is_object_or_array(self) -> bool {
+    pub(crate) fn is_object_or_array(self) -> bool {
         !matches!(self, Self::Str | Self::Closure)
     }
 
@@ -50,7 +50,7 @@ impl BlockType {
     /// (every array mode but PRIM). Strings are leaves, and a closure's only edge is its
     /// environment array, which is never younger than the closure.
     #[inline]
-    pub fn may_be_remembered(self) -> bool {
+    pub(crate) fn may_be_remembered(self) -> bool {
         !matches!(self, Self::Str | Self::Closure | Self::ArrayPrim)
     }
 
@@ -58,7 +58,7 @@ impl BlockType {
     /// unknown tag (corruption guard — a valid block always carries one of the variants
     /// above). Callers pass the already-masked low [`TAG_BITS`]; all eight values are in use.
     #[inline]
-    pub fn from_u8(v: u8) -> Option<Self> {
+    pub(crate) fn from_u8(v: u8) -> Option<Self> {
         match v {
             0 => Some(Self::Str),
             1 => Some(Self::ArrayValue),
@@ -79,9 +79,9 @@ const TAG_BITS: u32 = 3;
 const TAG_MASK: u8 = (1 << TAG_BITS) - 1;
 /// Bit offset of the packed `gen_age` inside a `type_tag` byte. Compiled code reads
 /// these three constants through `obj_jit_layout`; they are defined here only.
-pub const AGE_SHIFT: u32 = TAG_BITS;
+pub(crate) const AGE_SHIFT: u32 = TAG_BITS;
 /// Mask (post-shift) selecting the `gen_age` bits. **Two bits — ages above 3 do not fit.**
-pub const AGE_MASK: u8 = 0b11;
+pub(crate) const AGE_MASK: u8 = 0b11;
 const _: () = assert!(AGE_MASK.count_ones() as u32 + AGE_SHIFT <= 8);
 
 /// `BlockType::Str` only: the string's bytes are all ASCII (so char index == byte index
@@ -89,21 +89,21 @@ const _: () = assert!(AGE_MASK.count_ones() as u32 + AGE_SHIFT <= 8);
 /// (`set_ascii_str`) before the handle escapes; clear means *unknown*, never "not ASCII",
 /// so a path that does not set it only loses the fast path. The STW age updates below
 /// preserve it.
-pub const ASCII_STR_BIT: u8 = 1 << 6;
+pub(crate) const ASCII_STR_BIT: u8 = 1 << 6;
 
 /// Objects and arrays ([`BlockType::may_be_remembered`]): the block is in the heap's
 /// **remembered set** — it is old and a write barrier (or promotion) saw it receive a young
 /// reference, so the next minor re-roots from it (object model R6 / R9; the region has no card
 /// table). Set by an atomic or on the mutator path (`try_set_remembered`), cleared by the
 /// collector when the owner no longer reaches anything young.
-pub const REMEMBERED_BIT: u8 = 1 << 5;
+pub(crate) const REMEMBERED_BIT: u8 = 1 << 5;
 
 /// The heap keeps side-table state keyed by this block's address (a finalizer, a soft
 /// reference). Tombstoning a block with this bit — or [`REMEMBERED_BIT`] — records its address
 /// in the region's flagged-dead list, so the heap can drop those entries before the chunk is
 /// pooled or freed (`VarRegion::take_flagged_dead`). Sweep never has to look anything up for an
 /// unflagged block.
-pub const SIDE_BIT: u8 = 1 << 7;
+pub(crate) const SIDE_BIT: u8 = 1 << 7;
 
 /// The `type_tag` bits a GC age update must preserve (everything but the age).
 const KEEP_MASK: u8 = TAG_MASK | ASCII_STR_BIT | REMEMBERED_BIT | SIDE_BIT;
@@ -114,22 +114,22 @@ const KEEP_MASK: u8 = TAG_MASK | ASCII_STR_BIT | REMEMBERED_BIT | SIDE_BIT;
 /// now **3**, i.e. exactly this ceiling — the spare bits are full. `Z42_GC_PROMOTION_AGE`
 /// can still be lowered but no longer raised; a higher age needs a bit the 16-byte header no
 /// longer has (object model R8 spent the last spare bytes on the object's type word).
-pub const MAX_GEN_AGE: u8 = AGE_MASK;
+pub(crate) const MAX_GEN_AGE: u8 = AGE_MASK;
 
 /// `BlockType::Object` only: the payload ends in the object's 8-byte meta word (generic
 /// type-arguments / native backing, `object::ScriptObject`). Same bit as
 /// [`ASCII_STR_BIT`] — the two never meet on one block (arrays use neither). Set before the block is published,
 /// never changed; age updates preserve it.
-pub const OBJ_META_BIT: u8 = ASCII_STR_BIT;
+pub(crate) const OBJ_META_BIT: u8 = ASCII_STR_BIT;
 
 /// The live occupant of a block always has an **odd** generation; tombstoning moves it to the
 /// next (even) value and reusing the slot to the next odd one. So "alive" is one bit of the
 /// generation, and the stale-handle guard (`generation == snapshot`) rejects dead blocks and
 /// reused slots in one compare (object model R8 — the header has no separate alive byte).
-pub const ALIVE_GEN_BIT: u16 = 1;
+pub(crate) const ALIVE_GEN_BIT: u16 = 1;
 
 /// Generation of a block carved fresh (a new chunk, a detached block).
-pub const FIRST_GEN: u16 = ALIVE_GEN_BIT;
+pub(crate) const FIRST_GEN: u16 = ALIVE_GEN_BIT;
 
 /// The first 8 bytes of every block header — what the GC owns: generation (alive bit),
 /// mark, packed type tag, payload length. `#[repr(C)]` and shared by name with the object
@@ -142,14 +142,14 @@ pub const FIRST_GEN: u16 = ALIVE_GEN_BIT;
 /// step over the (dead) slot — both values name the same size class, so the walk sees the same
 /// footprint either way.
 #[repr(C)]
-pub struct GcWord {
+pub(crate) struct GcWord {
     /// Generation counter (ABA guard) whose low bit is the alive flag ([`ALIVE_GEN_BIT`]):
     /// odd while a block lives, bumped to even by its tombstone, bumped to odd again when the
     /// slot is reused. A [`VarGcRef`] snapshots it (16 bits — the whole field) at construction; a
     /// mismatch on resolve means the block died or the slot was reused.
-    pub generation: AtomicU16,
+    pub(crate) generation: AtomicU16,
     /// Mark bits (0 = unmarked): minor bit + major epoch (`object::header::marks::MarkKind`).
-    pub marked: AtomicU8,
+    pub(crate) marked: AtomicU8,
     /// Packed payload kind + generation age + flags. Low [`TAG_BITS`] hold the [`BlockType`]
     /// (tells the tracer how to scan the payload); the next two bits hold `gen_age`; bit 5 is
     /// [`REMEMBERED_BIT`] (objects), bit 6 [`ASCII_STR_BIT`] (strings) / [`OBJ_META_BIT`]
@@ -157,11 +157,11 @@ pub struct GcWord {
     ///
     /// `AtomicU8` because the write barrier reads `gen_age` lock-free on the mutator hot path
     /// while promotion writes it during STW sweep.
-    pub type_tag: AtomicU8,
+    pub(crate) type_tag: AtomicU8,
     /// Payload byte length — the bytes after the 16-byte header (an object's field cells plus
     /// its meta word, a string's UTF-8 bytes, …). The block's size class and footprint are a
     /// function of it (`chunk::payload_class`), so it is also what a chunk walk steps by.
-    pub size: AtomicU32,
+    pub(crate) size: AtomicU32,
 }
 
 /// Fixed header preceding a variable-length block's inline payload: the GC word and one
@@ -174,14 +174,14 @@ pub struct GcWord {
 /// knows which chunk it walks, and the few callers that start from a handle ask the region
 /// (`VarRegion::chunk_of`). The size class is derived from `size`.
 #[repr(C, align(8))]
-pub struct GcBlockHeader {
-    pub word: GcWord,
+pub(crate) struct GcBlockHeader {
+    pub(crate) word: GcWord,
     /// Per-kind word, owned by the payload layer: an object's type descriptor (a
     /// data pointer owning a strong reference, released by the drop glue), an
     /// array's interned descriptor (`object::ArrayDesc`, object model R9). Written before
     /// the block is published; null in strings and closures. The region writes it null when it
     /// carves a block and never reads it.
-    pub kind_word: AtomicPtr<()>,
+    pub(crate) kind_word: AtomicPtr<()>,
 }
 
 impl std::ops::Deref for GcBlockHeader {
@@ -201,23 +201,23 @@ const _: () = assert!(std::mem::align_of::<GcBlockHeader>() == 8);
 /// Byte offset of [`GcWord::size`] (the payload byte length, `u32`) — read by JIT-emitted code
 /// that inspects a string block without a helper call (`object::string::jit_layout`).
 #[cfg(feature = "jit")]
-pub const HEADER_SIZE_OFFSET: usize = std::mem::offset_of!(GcWord, size);
+pub(crate) const HEADER_SIZE_OFFSET: usize = std::mem::offset_of!(GcWord, size);
 /// Byte offset of [`GcWord::type_tag`] (block type, age, remembered / ASCII bits) — see
 /// [`HEADER_SIZE_OFFSET`].
 #[cfg(feature = "jit")]
-pub const HEADER_TYPE_TAG_OFFSET: usize = std::mem::offset_of!(GcWord, type_tag);
+pub(crate) const HEADER_TYPE_TAG_OFFSET: usize = std::mem::offset_of!(GcWord, type_tag);
 /// Byte offset of [`GcBlockHeader::kind_word`] (an object's type descriptor, an array's
 /// descriptor).
-pub const KIND_WORD_OFFSET: usize = std::mem::offset_of!(GcBlockHeader, kind_word);
+pub(crate) const KIND_WORD_OFFSET: usize = std::mem::offset_of!(GcBlockHeader, kind_word);
 
 impl GcBlockHeader {
     /// Byte offset of the inline payload within the allocation = the (padded) header size.
-    pub const DATA_OFFSET: usize = std::mem::size_of::<GcBlockHeader>();
+    pub(crate) const DATA_OFFSET: usize = std::mem::size_of::<GcBlockHeader>();
 
     /// A fresh header: generation `generation` (odd = alive, even = not yet published), no mark,
     /// age 0, no flags, null kind word. The single place a header is built.
     #[inline]
-    pub fn fresh(generation: u16, payload: usize, block_type: BlockType) -> Self {
+    pub(crate) fn fresh(generation: u16, payload: usize, block_type: BlockType) -> Self {
         debug_assert!(payload <= u32::MAX as usize, "block payload {payload} exceeds u32");
         GcBlockHeader {
             word: GcWord {
@@ -271,7 +271,7 @@ impl GcBlockHeader {
 impl GcWord {
     /// Payload byte length.
     #[inline]
-    pub fn size(&self) -> usize {
+    pub(crate) fn size(&self) -> usize {
         self.size.load(Ordering::Relaxed) as usize
     }
 
@@ -285,7 +285,7 @@ impl GcWord {
 
     /// Payload kind.
     #[inline]
-    pub fn block_type(&self) -> BlockType {
+    pub(crate) fn block_type(&self) -> BlockType {
         let tag = self.type_tag.load(Ordering::Relaxed) & TAG_MASK;
         // A live block always carries a valid tag (set at alloc); fall back to `Str` only to
         // avoid a panic on a corrupted read (debug builds assert instead).
@@ -297,7 +297,7 @@ impl GcWord {
     /// Read `Relaxed` from the write barrier's cross-generation check — promotion writes
     /// happen under STW, so there is nothing to synchronize with.
     #[inline]
-    pub fn gen_age(&self) -> u8 {
+    pub(crate) fn gen_age(&self) -> u8 {
         (self.type_tag.load(Ordering::Relaxed) >> AGE_SHIFT) & AGE_MASK
     }
 
@@ -318,7 +318,7 @@ impl GcWord {
     ///
     /// Used by tenure (every young block straight to the promotion age) and tests.
     #[inline]
-    pub fn raise_gen_age_to(&self, age: u8) {
+    pub(crate) fn raise_gen_age_to(&self, age: u8) {
         let cur = self.type_tag.load(Ordering::Relaxed);
         let now = (cur >> AGE_SHIFT) & AGE_MASK;
         let want = age.min(MAX_GEN_AGE);
@@ -373,7 +373,7 @@ impl GcWord {
 
     /// Whether [`REMEMBERED_BIT`] is set.
     #[inline]
-    pub fn is_remembered(&self) -> bool {
+    pub(crate) fn is_remembered(&self) -> bool {
         self.type_tag.load(Ordering::Relaxed) & REMEMBERED_BIT != 0
     }
 
@@ -394,38 +394,38 @@ impl GcWord {
     /// acquire load pairs with the release store that publishes a block filled into a reused
     /// slot (`VarGcRef::publish`).
     #[inline]
-    pub fn is_alive(&self) -> bool {
+    pub(crate) fn is_alive(&self) -> bool {
         self.generation.load(Ordering::Acquire) & ALIVE_GEN_BIT != 0
     }
 
     /// Mark this block for `kind` (see [`crate::object::header::marks::MarkKind`]). Returns `true` iff this
     /// call made the transition.
     #[inline]
-    pub fn mark(&self, kind: crate::object::header::marks::MarkKind) -> bool {
+    pub(crate) fn mark(&self, kind: crate::object::header::marks::MarkKind) -> bool {
         crate::object::header::marks::mark_cell(&self.marked, kind)
     }
 
     /// Whether this block carries `kind`'s mark.
     #[inline]
-    pub fn is_marked(&self, kind: crate::object::header::marks::MarkKind) -> bool {
+    pub(crate) fn is_marked(&self, kind: crate::object::header::marks::MarkKind) -> bool {
         crate::object::header::marks::is_marked_cell(&self.marked, kind)
     }
 
     /// Clear the minor mark only (the minor sweep on a survivor).
     #[inline]
-    pub fn clear_minor_mark(&self) {
+    pub(crate) fn clear_minor_mark(&self) {
         crate::object::header::marks::clear_minor_cell(&self.marked);
     }
 
     /// The stored major epoch (0 = never major-marked). Invariant checks only.
     #[inline]
-    pub fn major_epoch(&self) -> u8 {
+    pub(crate) fn major_epoch(&self) -> u8 {
         crate::object::header::marks::major_epoch_of_cell(&self.marked)
     }
 
     /// Current generation (odd = alive).
     #[inline]
-    pub fn generation(&self) -> u16 {
+    pub(crate) fn generation(&self) -> u16 {
         self.generation.load(Ordering::Acquire)
     }
 }
@@ -464,11 +464,11 @@ pub(crate) unsafe fn payload_ptr_of(header: NonNull<GcBlockHeader>) -> *mut u8 {
 /// The glue is called exactly once per block reclaim, with a valid pointer to that block's
 /// header and its initialized `size`-byte payload; it must not touch the `VarRegion` (called
 /// while borrowed). It may write the header's kind word (an object's glue nulls it).
-pub type PayloadDropGlue = unsafe fn(BlockType, NonNull<GcBlockHeader>, usize) -> u64;
+pub(crate) type PayloadDropGlue = unsafe fn(BlockType, NonNull<GcBlockHeader>, usize) -> u64;
 
 /// Bit of `bt` in a drop-type mask (`VarRegion::drop_types`): which block types the drop glue
 /// runs for.
 #[inline]
-pub const fn drop_type_bit(bt: BlockType) -> u8 {
+pub(crate) const fn drop_type_bit(bt: BlockType) -> u8 {
     1 << (bt as u8)
 }

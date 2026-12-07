@@ -105,7 +105,7 @@ impl VmContext {
 
     /// [`with_module`](Self::with_module) on the file system `vfs`: every path-based file
     /// builtin and every package load of this VM goes through it.
-    pub fn with_module_and_vfs(
+    pub(crate) fn with_module_and_vfs(
         module: crate::metadata::Module,
         vfs: Arc<dyn crate::pal::fs::Vfs>,
     ) -> std::pin::Pin<Box<Self>> {
@@ -133,14 +133,16 @@ impl VmContext {
     }
 
     /// Instantiate shared package definitions with fresh per-VM types and caches.
-    pub fn with_image(
+    #[cfg(test)]
+    pub(crate) fn with_image(
         image: Arc<crate::zpkg::image::PackageImage>,
     ) -> anyhow::Result<std::pin::Pin<Box<Self>>> {
         Self::with_image_and_vfs(image, crate::pal::fs::default_vfs())
     }
 
     /// Instantiate an image using this VM's file system for subsequent loads.
-    pub fn with_image_and_vfs(
+    #[cfg(test)]
+    pub(crate) fn with_image_and_vfs(
         image: Arc<crate::zpkg::image::PackageImage>,
         vfs: Arc<dyn crate::pal::fs::Vfs>,
     ) -> anyhow::Result<std::pin::Pin<Box<Self>>> {

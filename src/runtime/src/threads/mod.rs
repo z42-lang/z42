@@ -25,6 +25,9 @@
 //! ```compile_fail
 //! use z42::threads::roots::CoreRoots;
 //! ```
+//! ```compile_fail
+//! use z42::threads::safepoint::NativeParkGuard;
+//! ```
 mod gc;
 pub(crate) use gc::{attach_mutator, detach_mutator, wire_gc_pressure};
 mod roots;

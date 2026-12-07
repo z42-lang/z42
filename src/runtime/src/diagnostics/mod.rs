@@ -22,6 +22,12 @@
 //! ```compile_fail
 //! use z42::diagnostics::observer::RuntimeEvent;
 //! ```
+//! ```compile_fail
+//! use z42::diagnostics::Sampling;
+//! ```
+//! ```compile_fail
+//! use z42::diagnostics::RuntimeObserverRegistry;
+//! ```
 mod counters;
 pub use counters::{RuntimeCounters, Snapshot as CounterSnapshot, ProfileSnapshot};
 mod crash_report;
@@ -33,10 +39,10 @@ pub(crate) use panic_report::install_panic_report;
 mod exit_report;
 pub(crate) use exit_report::{configure_exit_report, report_on_exit};
 mod observer;
-pub(crate) use observer::ModuleLoadEvents;
-pub use observer::{RuntimeEvent, RuntimeObserver, RuntimeObserverRegistry};
+pub(crate) use observer::{ModuleLoadEvents, RuntimeObserverRegistry};
+pub use observer::{RuntimeEvent, RuntimeObserver};
 pub(crate) mod sampling;
-pub use sampling::Sampling;
+pub(crate) use sampling::Sampling;
 pub mod retention;
 
 use crate::gc::types::PauseHistogram;
@@ -49,11 +55,11 @@ use crate::vm::VmContext;
 /// thread registry lock before their context is removed from that registry.
 /// Fields retain their own synchronization; the aggregate adds no lock.
 pub struct DiagnosticsState {
-    pub counters: Arc<crate::diagnostics::RuntimeCounters>,
+    pub(crate) counters: Arc<crate::diagnostics::RuntimeCounters>,
     runtime_observers: RuntimeObserverRegistry,
-    pub park_histogram: Mutex<crate::gc::types::PauseHistogram>,
-    pub lock_contentions: AtomicU64,
-    pub lock_wait_us: AtomicU64,
+    pub(crate) park_histogram: Mutex<crate::gc::types::PauseHistogram>,
+    pub(crate) lock_contentions: AtomicU64,
+    pub(crate) lock_wait_us: AtomicU64,
     pub(crate) sampler: Sampling,
     exit_report: exit_report::ExitReport,
 }
