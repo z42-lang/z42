@@ -9,7 +9,7 @@
 //     wasm    = rust targets + wasm-pack + hermetic node（wasm 测试面必备）
 //   用到才装 — 重型/兜底依赖，消费步骤检测缺失后自动装，零命令面：
 //     android emulator tier（emulator + system-image + AVD + Gradle，~4GB）
-//       → `test app android run`（AndroidBackend.RunTests）自动装
+//       → `test app android run`（`_runAndroidTesthost`）自动装
 //     node 兜底 → wasm RunTests hermetic+PATH 均缺时自动装
 //
 // 只读的在场校验在 `setup check`（setup/check.z42）；versions.toml ↔ 投影文件的漂移是

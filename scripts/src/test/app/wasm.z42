@@ -6,7 +6,7 @@ namespace Z42Xtask;
 
 using Std.IO;
 
-public class WasmBackend : IPlatformBackend {
+public class WasmBackend : IPlatformBackend, ITestRunnerBackend {
     public string Name() { return "wasm"; }
 
     public AssetLayout Assets(string root) {

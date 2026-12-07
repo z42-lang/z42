@@ -1,14 +1,18 @@
 // xtask — cross-platform test framework. Unifies desktop / wasm / iOS / Android behind one
-// interface so the three-phase flow (① build project ② build test assets ③ run tests) is
-// expressed once, with only the platform-specific bits delegated to a backend.
+// interface so the shared phases (① build project ② build test assets) are expressed once,
+// with only the platform-specific bits delegated to a backend.
 //
 // Phase ② (compile R1–R7 fixtures → .zpkg + gather stdlib zpkgs) is SHARED here
 // (_platformAssets) — the part most prone to drift. Backends only declare WHERE assets
 // land (AssetLayout).
 //
+// Phase ③ (run tests) is part of the three-phase driver only for desktop and wasm
+// (ITestRunnerBackend). The device platforms run one combined device test from app.z42
+// (`test app ios / android run` → z42b's device drivers, builder_device*.z42), so they
+// implement no runner here.
+//
 // Backends live in test/app/{wasm,ios,android,desktop}.z42; entry is `test app <p> [step]`
-// (TestAppCommand). The device backends' `run` goes through z42b's device drivers
-// (builder_device*.z42).
+// (TestAppCommand).
 namespace Z42Xtask;
 
 using Std.IO;
@@ -17,12 +21,16 @@ using Std.Collections;
 
 // ── Backend contract ──────────────────────────────────────────────────────
 
-// One per platform. The shared driver calls these in the three phases.
+// One per platform. The shared driver calls these in phases ① and ②.
 public interface IPlatformBackend {
     string      Name();                 // "desktop" | "wasm" | "ios" | "android"
     int         BuildProject(string root);  // ① native build (cargo + wasm-pack/xcframework/AAR)
     AssetLayout Assets(string root);         // ② where fixture and stdlib packages go
-    int         RunTests(string root);       // ③ platform runner
+}
+
+// ③ platform runner — only the backends the three-phase driver reaches (desktop, wasm).
+public interface ITestRunnerBackend {
+    int         RunTests(string root);
 }
 
 // Declares phase ② destinations. stdlibDirs may hold >1 (e.g. iOS main + test
@@ -42,43 +50,52 @@ public class AssetLayout {
 // ── Dispatch (called from TestAppCommand via _testApp) ─────────────────────
 
 // name ∈ desktop|wasm|ios|android ; step ∈ ""(=all three phases)|stage|build|assets|run.
+// 只有 desktop 与 wasm 走三段式驱动的 ③；ios / android 的 run 由 app.z42 直接交给设备 testhost。
 int _platformDispatch(string name, string step, string root) {
     Stopwatch sw = _procStart("test app (platform pipeline)");
-    int __rc;
-    if (name == "desktop") { __rc = _platformStep(new DesktopBackend(), step, root); }
-    else if (name == "wasm")    { __rc = _platformStep(new WasmBackend(), step, root); }
-    else if (name == "ios")     { __rc = _platformStep(new IosBackend(), step, root); }
-    else if (name == "android") { __rc = _platformStep(new AndroidBackend(), step, root); }
+    IPlatformBackend b;
+    ITestRunnerBackend runner = null;
+    if (name == "desktop") { var d = new DesktopBackend(); b = d; runner = d; }
+    else if (name == "wasm") { var w = new WasmBackend(); b = w; runner = w; }
+    else if (name == "ios") { b = new IosBackend(); }
+    else if (name == "android") { b = new AndroidBackend(); }
     else {
         ConsoleError.WriteLine("error: unknown platform '" + name + "' (desktop|wasm|ios|android)");
         return 2;
     }
+    int __rc = _platformStep(b, runner, step, root);
     if (__rc == 0) { _procEnd("test app (platform pipeline)", sw); }
     return __rc;
 }
 
-int _platformStep(IPlatformBackend b, string step, string root) {
+int _platformStep(IPlatformBackend b, ITestRunnerBackend runner, string step, string root) {
     // 设备平台的宿主工程先同步到 build/ 下的副本（test/app/device_host.z42）：后面每一步的
     // 读写都落在副本里，源码树零写入。desktop 的 C 壳没有宿主工程（直接编进 tests/ 输出）。
     if (b.Name() != "desktop" && _stageDeviceHost(root, b.Name()).Length == 0) { return 1; }
     if (step == "stage") { return 0; }   // 只同步宿主工程副本（上面已做）——CI 预装 node 依赖前用
-    if (step == "") { return _platformAll(b, root); }
     if (step == "build")  { return b.BuildProject(root); }
     if (step == "assets") { return _platformAssets(b, root); }
-    if (step == "run")    { return b.RunTests(root); }
+    if (step == "" || step == "run") {
+        if (runner == null) {
+            ConsoleError.WriteLine("error: platform '" + b.Name() + "' has no three-phase run step; use `test app "
+                + b.Name() + " run`");
+            return 2;
+        }
+        return step == "" ? _platformAll(b, runner, root) : runner.RunTests(root);
+    }
     ConsoleError.WriteLine("error: unknown step '" + step + "' (stage|build|assets|run)");
     return 2;
 }
 
 // ── Three-phase driver ─────────────────────────────────────────────────────
 
-int _platformAll(IPlatformBackend b, string root) {
+int _platformAll(IPlatformBackend b, ITestRunnerBackend runner, string root) {
     Console.WriteLine("=== platform " + b.Name() + " ① build project ===");
     int c = b.BuildProject(root);     if (c != 0) { return c; }
     Console.WriteLine("=== platform " + b.Name() + " ② build test assets ===");
     c = _platformAssets(b, root);     if (c != 0) { return c; }
     Console.WriteLine("=== platform " + b.Name() + " ③ run tests ===");
-    return b.RunTests(root);
+    return runner.RunTests(root);
 }
 
 // ② SHARED: compile R1–R7 fixtures + gather stdlib zpkgs into the backend's

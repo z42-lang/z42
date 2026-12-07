@@ -57,11 +57,8 @@ public class AndroidBackend : IPlatformBackend {
             .Env("ANDROID_NDK_HOME", ndk).Env("ANDROID_HOME", sdk).Env("ANDROID_SDK_ROOT", sdk), here);
     }
 
-    // ③ z42b runs the staged host project on a device (the embedded bundle must be built —
-    // `xtask test app android` does the whole pipeline).
-    public int RunTests(string root) {
-        return _runAndroidTesthost(root, _androidHostRid());
-    }
+    // ③ 不属于这个 backend：`test app android run` 是 app.z42 直接交给 _runAndroidTesthost（embedded.z42）
+    // 的一次性设备运行，z42b 在设备上跑已经建好的宿主工程（嵌入语料要先 `test app android bundle`）。
 }
 
 // ANDROID_HOME / ANDROID_SDK_ROOT env, else auto from versions.toml install_root.
