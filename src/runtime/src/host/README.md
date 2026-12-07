@@ -54,7 +54,8 @@
 |---|---|
 | [`mod.rs`](mod.rs) | 宿主根导出，包括 VM 程序接口、文件回调和 `signal` |
 | [`rust.rs`](rust.rs) | 安全 Rust 宿主接口、类型化错误与内置包解析器 |
-| [`ffi.rs`](ffi.rs) | C 导出函数、指针校验与不透明句柄。[`ffi/last_error.rs`](ffi/last_error.rs) 保存当前线程最近一次宿主错误 |
+| [`ffi.rs`](ffi.rs) | C 导出函数、指针校验与不透明句柄 |
+| [`last_error.rs`](last_error.rs) | 保存当前线程最近一次宿主错误 |
 | [`abi_config.rs`](abi_config.rs) | C 配置布局、校验和回调适配 |
 | [`session.rs`](session.rs) | 共享会话、句柄注册表和加载、解析、调用事务 |
 | [`marshal.rs`](marshal.rs) | 宿主值与运行时值转换 |

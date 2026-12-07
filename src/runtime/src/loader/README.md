@@ -16,7 +16,7 @@
 | `eager.rs` | 沿包声明和命名空间读取传递依赖，复用启动期去重登记 |
 | `program.rs` | 根据文件回调或显式目录准备 prelude、启动依赖和惰性候选，在 availability 折叠后更新执行索引 |
 | `prelude.rs` | 按显式搜索路径读取首个可用的标准前奏包 |
-| `ffi.rs` | static/shared native 链接登记，不操作 host 会话或错误槽 |
+| `ffi.rs` | static/shared native 链接登记（声明在 `../../include/z42_native.h`，经 `loader` 根再导出），不操作 host 会话或错误槽 |
 | `code.rs` | 通用原生映像装入、规范路径缓存、符号访问和进程代码保活；不解析消费者 ABI、不创建 VM 实例 |
 | `native_paths.rs` | 组件和独立运行时库共用的通用搜索目录策略；运行时目录在前，程序私有 native 目录排最后 |
 | `native.rs` | 宿主注入的按名称路径服务、通用模块及 Tier 1 注册入口，调用 code 装入映像 |

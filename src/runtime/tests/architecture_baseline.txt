@@ -154,11 +154,11 @@ pub diagnostics 38
 pub exec 363
 pub gc 231
 pub host 52
-pub interop 60
+pub interop 59
 pub loader 114
 pub metadata 188
 pub object 537
 pub pal 198
 pub threads 10
 pub vm 58
-dir src 50
+dir src 48

@@ -67,8 +67,9 @@ outside = true
 的 `_flowDeliberatelyUnowned` 里；两样都不占的新文件会让 `xtask check flows` 报红，登记项一旦有了归属同样报红。
 编译器私有测试与基准按当前成员细分，整个编译器目录另有生产归属：成员移除后仍验证编译器及其消费者，
 不执行已移除成员，也不因失去成员信息而额外选择 VM 性能、SDK 验证和平台流程。
-被代码当输入读的文档不算纯文档：Rust 测试会读的 `runtime-settings.md`、`format-bump.md`、`manifest-schema.json` 选 `runtime`，
-`test-layout.md` 选 `layout`；新增这类页面时同步加规则，否则它们只走文档快速通道。
+被代码当输入读的文件不算纯文档或普通源码：Rust 测试会读的 `runtime-settings.md`、`format-bump.md`、`manifest-schema.json` 选 `runtime`，
+`test-layout.md` 选 `layout`，按文本读版本常量的 `ZbcFormat.z42`、`ZpkgWriter.z42` 在编译器义务之外加 `runtime`；
+新增这类文件时同步加规则，否则它们只走快速通道。
 xtask 里被多个执行器共用的助手（`scripts/src/common/`）同理，而且不靠人记：`flow/consumers_selfcheck.z42` 按标识符引用
 找出每个助手的全部消费者，核对助手的规则产出了消费者那条规则要跑的 CI 产出，随 `xtask check flows` 报红，
 点名缺哪个产出、因为谁。基准测量是独立的义务，不随助手继承；有意窄选的助手（`versions.z42`、`selfcheck.z42`、

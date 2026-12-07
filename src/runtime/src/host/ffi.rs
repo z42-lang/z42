@@ -1,7 +1,5 @@
 //! C ABI for host sessions, program loading and managed invocation.
 
-mod last_error;
-
 use super::{abi_config, marshal, session};
 
 use std::os::raw::{c_char, c_void};
@@ -9,7 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::Arc;
 
-use self::last_error::{clear_error, set_error, snapshot_last_error};
+use super::last_error::{clear_error, set_error, snapshot_last_error};
 use super::{Z42Error, Z42FileWriter, Z42HostConfig, Z42HostStatus, Z42Value, Z42WriteSink};
 
 /// Opaque token for the currently initialized embedding session.

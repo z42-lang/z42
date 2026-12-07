@@ -451,6 +451,13 @@ select = ["library-bench"]
 publish = false
 
 [[inputs]]
+# Rust 的版本钉测试按文本读这两个源文件里的格式版本常量（format_fixture_versions）：
+# 与读提交字节基线的夹具是同一族，改它们要带上完整的 Rust harness。
+id = "format-version-pins"
+include = ["src/compiler/z42.package/src/BinaryFormat/ZbcFormat.z42", "src/compiler/z42.package/src/ZpkgWriter.z42"]
+select = ["compiler-source", "runtime"]
+
+[[inputs]]
 id = "compiler-production"
 include = ["src/compiler/**"]
 select = ["compiler-source"]
