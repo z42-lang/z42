@@ -153,7 +153,7 @@ byname z42-interp name_utils 3
 byname z42-jit lookups 2
 byname z42-jit name_utils 2
 pub components 102
-pub config 7
+pub config 9
 pub corelib 591
 pub diagnostics 38
 pub exec 363

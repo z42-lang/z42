@@ -24,7 +24,7 @@ impl RuntimeConfig {
     }
 
     /// Capture the resolved JIT inputs; the backend never interprets facade settings.
-    pub(crate) fn jit_config(&self) -> crate::exec::JitConfig {
+    pub fn jit_config(&self) -> crate::exec::JitConfig {
         crate::exec::JitConfig {
             threshold: self.jit_threshold,
             osr_threshold: self.osr_threshold,
@@ -35,7 +35,7 @@ impl RuntimeConfig {
     }
 
     /// Capture this runtime's heap policy without exposing the facade to GC.
-    pub(crate) fn gc_config(&self) -> GcConfig {
+    pub fn gc_config(&self) -> GcConfig {
         GcConfig {
             mode: self.gc_mode,
             minor_threshold: self.gc_minor_threshold,
