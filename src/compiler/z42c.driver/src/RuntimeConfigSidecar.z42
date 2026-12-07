@@ -25,6 +25,7 @@ namespace Z42.Driver;
 
 using Std.IO;
 using Std.Toml;
+using Z42.Build;
 using Z42.Project;
 using Z42.Pipeline;
 
@@ -36,9 +37,11 @@ static class RcSidecar {
 // All exe outputs share one dependency bundle. Apply its probing requirements on
 // fresh and preserved builds alike, with a separate sidecar per entry point.
 int _finishExeDeployment(ProjectManifest pm, PathClosureOut closure, string distDir, string[] libsDirs, int libsDirsN,
-                         WsTier tier, string[] routedDeps, int routedN, bool isRelease) {
+                         WsTier tier, string[] routedDeps, int routedN, bool isRelease, string hashCacheDir) {
+    Blake3Memo hashes = Blake3Memo.Open(hashCacheDir);
     BundleSeed seed = _bundleSeed(pm, distDir, closure, routedDeps, routedN);
-    int rc = _bundleExeDeps(seed, closure, pm, distDir, libsDirs, libsDirsN, tier);
+    int rc = _bundleExeDeps(seed, closure, pm, distDir, libsDirs, libsDirsN, tier, hashes);
+    hashes.Save();
     if (rc != ExitCode.Ok) { return rc; }
     bool sdkDeploy = seed.NeedsSdk || _hasSdkDeploy(pm);
     if (pm.ExeCount == 0) {

@@ -1,0 +1,2 @@
+namespace WmsTool.P2;
+int Padding() { return 2; }

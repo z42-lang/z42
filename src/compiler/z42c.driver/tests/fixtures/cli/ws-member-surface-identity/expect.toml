@@ -1,0 +1,48 @@
+desc = "workspace 成员按上游的导入面识别依赖（见 README）：上游只改函数体 ⇒ 下游 lib 的文件 IR 全命中、产物原样沿用，下游 exe 重新装配并刷新部署的依赖副本；上游新增声明 ⇒ 下游全部重编"
+
+[[step]]
+args = ["build", "--workspace", "--release"]
+exit = 0
+
+[[step]]
+tool = "run"
+target = "out/wms.tool/release/dist/wms.tool.zpkg"
+exit = 0
+stdout_equals = "42"
+
+# ① 上游只改函数体：导入面没变
+[[step]]
+tool = "copy"
+from = "variants/up.body.z42"
+to = "wms.up/lib.z42"
+
+[[step]]
+args = ["build", "--workspace", "--release"]
+exit = 0
+stderr_contains = ["cached: 0/1 files", "cached: 8/8 files"]
+stderr_not_contains = ["cached: 0/8 files"]
+stdout_count = [["no changes; preserved", "1"]]
+
+# exe 沿用的判据是上游的完整身份：dist 里部署的 wms.up 副本必须跟上（漏刷新时仍打 42）
+[[step]]
+tool = "run"
+target = "out/wms.tool/release/dist/wms.tool.zpkg"
+exit = 0
+stdout_equals = "43"
+
+# ② 上游新增声明（下游谁都没调用）：导入面变了 ⇒ 下游 lib 与 exe 都重编
+[[step]]
+tool = "copy"
+from = "variants/up.decl.z42"
+to = "wms.up/lib.z42"
+
+[[step]]
+args = ["build", "--workspace", "--release"]
+exit = 0
+stderr_contains = ["cached: 0/8 files"]
+stdout_count = [["no changes; preserved", "0"]]
+
+[[step]]
+args = ["build", "--workspace", "--release"]
+exit = 0
+stdout_count = [["no changes; preserved", "3"]]

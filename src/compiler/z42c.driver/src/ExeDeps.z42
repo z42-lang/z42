@@ -16,11 +16,11 @@ using Z42.Pipeline;    // CompilerDomain（编译器域解析域，与 BuildSess
 // Keep the compile domain unchanged. Resolve deployment edges of source members
 // with vendored inputs in the same domain that compiled the member.
 int _bundleExeDeps(BundleSeed seed, PathClosureOut closure, ProjectManifest pm, string distDir,
-                   string[] libsDirs, int libsDirsN, WsTier tier) {
+                   string[] libsDirs, int libsDirsN, WsTier tier, Blake3Memo hashes) {
     string[] frameworkDirs = _extLibDirs();
     StrMap ownZbc = _ownLooseZbc(pm, distDir);
     StrMap copiedZbc = new StrMap();
-    DeploymentCopies copies = new DeploymentCopies(distDir, pm.Project.Name, ".z42-deps-");
+    DeploymentCopies copies = new DeploymentCopies(distDir, pm.Project.Name, ".z42-deps-", hashes);
     foreach (var rel in ownZbc.Keys()) { copies.Keep(rel); }
     copies.Keep(pm.Project.Name + ".zpkg");
     copies.Keep(pm.Project.Name + ".zsym");
@@ -75,15 +75,15 @@ int _bundleExeDeps(BundleSeed seed, PathClosureOut closure, ProjectManifest pm, 
         }
     }
     copies.Apply();
-    _writeRuntimeSelections(pm, distDir, selected.ToArray());
+    _writeRuntimeSelections(pm, distDir, selected.ToArray(), hashes);
     return ExitCode.Ok;
 }
 
-void _writeRuntimeSelections(ProjectManifest pm, string distDir, string[] selected) {
-    if (pm.ExeCount == 0) { RuntimeDeployment.Write(distDir, pm.Project.Name + ".zpkg", selected); return; }
+void _writeRuntimeSelections(ProjectManifest pm, string distDir, string[] selected, Blake3Memo hashes) {
+    if (pm.ExeCount == 0) { RuntimeDeployment.Write(distDir, pm.Project.Name + ".zpkg", selected, hashes); return; }
     int ex = 0;
     while (ex < pm.ExeCount) {
-        RuntimeDeployment.Write(distDir, pm.Exes[ex].Name + ".zpkg", selected);
+        RuntimeDeployment.Write(distDir, pm.Exes[ex].Name + ".zpkg", selected, hashes);
         ex = ex + 1;
     }
 }

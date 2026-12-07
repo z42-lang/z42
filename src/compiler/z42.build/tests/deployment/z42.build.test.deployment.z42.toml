@@ -1,0 +1,16 @@
+# z42.build 部署记录、内容哈希记忆与包调度单测。
+[project]
+name    = "z42.build.test.deployment"
+version = "0.1.0"
+kind    = "lib"
+
+[sources]
+include = ["**/*.z42"]
+
+[dependencies]
+"z42.build" = "0.1.0"
+
+[build]
+# Build output → artifacts mirror (mirror-build-output-per-component):
+# src/compiler/z42.build/tests/deployment → artifacts/build/compiler/z42.build/${profile}/tests/deployment
+output_dir = "../../../../../artifacts/build/compiler/z42.build/${profile}/tests/deployment"

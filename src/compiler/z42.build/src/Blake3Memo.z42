@@ -1,0 +1,94 @@
+namespace Z42.Build;
+
+using Std.IO;
+using Std.Collections;
+using Std.Crypto;
+using Std.Encoding;
+using Std.Hashing;
+
+// 归属收据、运行期选择记录和 indexed 主文件记的都是文件字节的 BLAKE3-128，而标准库的 BLAKE3 是纯脚本实现。
+// 同一段字节一次构建里会被问到几次（Add 的源、Apply 读回的 dist 副本、选择记录），无改动重建时又与上一次
+// 构建完全相同：这里以原生 Murmur3-128 为键记住算过的 BLAKE3，键相同即字节相同，直接复用。
+// 记忆只省重算，不改判据：读回校验（`RuntimeDeployment.Read`）不经它，一律现算。
+public sealed class Blake3Memo {
+    private const string Header = "Z42-HASHES1";
+    private Dictionary<string, string> _values;
+    private Dictionary<string, string> _used;
+    private string _path;
+    // 本次现算的条数：0 = 全部复用。
+    public int Added;
+
+    private Blake3Memo(string path) {
+        this._path = path;
+        this._values = new Dictionary<string, string>();
+        this._used = new Dictionary<string, string>();
+        this.Added = 0;
+    }
+
+    // 只在进程内有效。
+    public static Blake3Memo Ephemeral() { return new Blake3Memo(""); }
+
+    // 记进缓存目录的 `blake3-memo.key`。文件损坏或不认识 ⇒ 当空记忆，全部现算。
+    public static Blake3Memo Open(string cacheDir) {
+        if (cacheDir.Length == 0) { return Blake3Memo.Ephemeral(); }
+        Blake3Memo memo = new Blake3Memo(Path.Join(cacheDir, "blake3-memo.key"));
+        try { memo._load(); }
+        catch (Exception e) { memo._values = new Dictionary<string, string>(); }
+        return memo;
+    }
+
+    public string Of(byte[] bytes) {
+        string key = Murmur3.Hash128Hex(bytes);
+        if (!this._values.ContainsKey(key)) {
+            this._values[key] = Hex.Encode(Blake3.HashLen(bytes, 16));
+            this.Added = this.Added + 1;
+        }
+        this._used[key] = this._values[key];
+        return this._values[key];
+    }
+
+    // 只保留本次给过答案的条目，文件大小跟着当前的部署闭包走；落不了盘只影响下一次多重算一遍。
+    public void Save() {
+        if (this._path.Length == 0 || this.Added == 0) { return; }
+        string body = "";
+        foreach (var key in this._used.Keys()) { body = body + key + "\t" + this._used[key] + "\n"; }
+        string content = Blake3Memo.Header + "\n" + body + Murmur3.Hash128Hex(body) + "\n";
+        try {
+            Directory.Create(Path.GetDirectoryName(this._path));
+            File.WriteAllTextAtomic(this._path, content);
+        } catch (Exception e) { }
+    }
+
+    private void _load() {
+        if (!File.Exists(this._path)) { return; }
+        string[] lines = File.ReadAllText(this._path).Split("\n");
+        if (lines.Length < 3 || lines[0] != Blake3Memo.Header || lines[lines.Length - 1] != "") {
+            throw new Exception("invalid content hash memo");
+        }
+        string body = "";
+        int i = 1;
+        while (i < lines.Length - 2) {
+            string[] row = lines[i].Split("\t");
+            if (row.Length != 2 || !Blake3Memo._hex32(row[0]) || !Blake3Memo._hex32(row[1])) {
+                throw new Exception("invalid content hash memo entry");
+            }
+            this._values[row[0]] = row[1];
+            body = body + lines[i] + "\n";
+            i = i + 1;
+        }
+        if (lines[lines.Length - 2] != Murmur3.Hash128Hex(body)) {
+            throw new Exception("invalid content hash memo checksum");
+        }
+    }
+
+    private static bool _hex32(string s) {
+        if (s.Length != 32) { return false; }
+        int i = 0;
+        while (i < s.Length) {
+            char c = s.CharAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) { return false; }
+            i = i + 1;
+        }
+        return true;
+    }
+}

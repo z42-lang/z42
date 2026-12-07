@@ -8,11 +8,12 @@ using Std.Hashing;
 sealed class CliDependencyState {
     public string Files;
     private string _full;
+    private string _productKey;
     private string _product;
     private string _stamp;
 
     public static CliDependencyState Observe(ProjectManifest pm, int opt, bool release, string[] dirs,
-        int count, WsTier tier, string cacheDir, string product, bool useSurface) {
+        int count, WsTier tier, string cacheDir, string product, bool useSurface, bool productEmbedsDeps) {
         var state = new CliDependencyState();
         if (!useSurface) {
             state.Files = BuildCacheIdentity.Of(pm, opt, release, dirs, count, tier);
@@ -22,6 +23,10 @@ sealed class CliDependencyState {
         state.Files = BuildCacheIdentity.ForCliFiles(pm, opt, release, dirs, count, tier, cacheDir, state._full);
         state._product = product;
         state._stamp = Path.Join(cacheDir, "cli-product-deps.key");
+        // 产物沿用的判据（与 `cli-product-deps.key` 里存的那一行比）。exe 的 dist 里带着依赖的副本，依赖的
+        // 可执行身份一变就得重新部署 ⇒ 按完整身份；lib 的产物只经导入面依赖上游 ⇒ 与文件缓存同一个身份，
+        // 上游只改方法体时不必为了写出一字节不差的产物而重新装配。
+        state._productKey = productEmbedsDeps ? state._full : state.Files;
         return state;
     }
 
@@ -30,13 +35,13 @@ sealed class CliDependencyState {
         try {
             if (!File.Exists(this._stamp)) { return false; }
             string[] parts = File.ReadAllText(this._stamp).Split("\n");
-            return parts.Length == 2 && parts[0] == this._full && parts[1] == Murmur3.Hash128Hex(product);
+            return parts.Length == 2 && parts[0] == this._productKey && parts[1] == Murmur3.Hash128Hex(product);
         } catch (Exception ex) { return false; }
     }
 
     public void SaveProduct() {
         if (this._stamp == null) { return; }
-        try { File.WriteAllTextAtomic(this._stamp, this._full + "\n" + this._productHash()); }
+        try { File.WriteAllTextAtomic(this._stamp, this._productKey + "\n" + this._productHash()); }
         catch (Exception ex) { }
     }
 

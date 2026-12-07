@@ -1,0 +1,7 @@
+namespace WmsDown;
+
+using WmsUp;
+
+public static class Down {
+    public static int Four() { return Calc.Twice(2); }
+}

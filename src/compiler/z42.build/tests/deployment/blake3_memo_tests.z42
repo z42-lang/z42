@@ -1,0 +1,73 @@
+namespace Z42Blake3MemoTests;
+
+using Std.IO;
+using Std.Encoding;
+using Std.Harness;
+using Std.Crypto;
+using Z42.Build;
+
+string _digest(byte[] bytes) { return Hex.Encode(Blake3.HashLen(bytes, 16)); }
+
+[Test]
+void test_memo_answers_blake3_128_and_reuses_equal_bytes() {
+    byte[] a = Utf8.GetBytes("same bytes");
+    byte[] b = Utf8.GetBytes("same bytes");
+    Blake3Memo memo = Blake3Memo.Ephemeral();
+    Assert.Equal(_digest(a), memo.Of(a));
+    Assert.Equal(1, memo.Added);
+    Assert.Equal(_digest(a), memo.Of(b));
+    Assert.Equal(1, memo.Added);
+    Assert.Equal(_digest(Utf8.GetBytes("other")), memo.Of(Utf8.GetBytes("other")));
+    Assert.Equal(2, memo.Added);
+}
+
+[Test]
+void test_memo_persists_and_treats_damaged_files_as_empty() {
+    string dir = File.CreateTempDir("blake3-memo");
+    try {
+        byte[] a = Utf8.GetBytes("payload a");
+        byte[] b = Utf8.GetBytes("payload b");
+        Blake3Memo first = Blake3Memo.Open(dir);
+        first.Of(a); first.Of(b);
+        first.Save();
+        string path = Path.Join(dir, "blake3-memo.key");
+
+        Blake3Memo reopened = Blake3Memo.Open(dir);
+        Assert.Equal(_digest(a), reopened.Of(a));
+        Assert.Equal(0, reopened.Added);
+
+        string body = File.ReadAllText(path);
+        File.WriteAllText(path, body.Substring(0, body.Length / 2));
+        Blake3Memo truncated = Blake3Memo.Open(dir);
+        Assert.Equal(_digest(b), truncated.Of(b));
+        Assert.Equal(1, truncated.Added);
+
+        File.WriteAllText(path, "Z42-HASHES1\ngarbage\n");
+        Blake3Memo alien = Blake3Memo.Open(dir);
+        Assert.Equal(_digest(a), alien.Of(a));
+        Assert.Equal(1, alien.Added);
+    } finally { Directory.Delete(dir, true); }
+}
+
+[Test]
+void test_memo_save_keeps_only_entries_used_by_that_build() {
+    string dir = File.CreateTempDir("blake3-memo-window");
+    try {
+        byte[] a = Utf8.GetBytes("payload a");
+        byte[] b = Utf8.GetBytes("payload b");
+        Blake3Memo first = Blake3Memo.Open(dir);
+        first.Of(a); first.Of(b);
+        first.Save();
+
+        Blake3Memo second = Blake3Memo.Open(dir);
+        second.Of(b);
+        second.Of(Utf8.GetBytes("payload c"));
+        second.Save();
+
+        Blake3Memo third = Blake3Memo.Open(dir);
+        Assert.Equal(_digest(b), third.Of(b));
+        Assert.Equal(0, third.Added);
+        Assert.Equal(_digest(a), third.Of(a));
+        Assert.Equal(1, third.Added);
+    } finally { Directory.Delete(dir, true); }
+}

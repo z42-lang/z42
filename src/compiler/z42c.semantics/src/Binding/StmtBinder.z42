@@ -141,10 +141,22 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
             // 毫无关系。这里在唯一的判定点收口，说清楚缺的是哪一样。
             // 只在**成员面可得**（类 / 接口）时报——型参、Unknown、Error 类型的成员面是 null，
             // 那些场合判据本就不足以断言「不可迭代」，保守放过（诊断宁可漏，不可误）。
-            if (fePlan.Path == ForeachPlan.None && fePlan.HasMemberFace) {
-                this._tc._diags.Error(DiagnosticCodes.NotIterable,
-                    "`" + ct0.Name() + "` is not iterable — `foreach` needs an array, an integer"
-                    + " indexer plus a `Count`/`Length`, or a `GetEnumerator()`", fe.Span);
+            // 方法组与委托没有成员面，但同样可以断言不可迭代：最常见的是漏了调用括号
+            // （`foreach (var x in obj.Names)`），不报的话运行期 `ArrayLen` 拿到的是闭包，VM 直接 fatal。
+            bool feIsMethodGroup = feIter is BoundMethodGroup;
+            if (fePlan.Path == ForeachPlan.None && (fePlan.HasMemberFace || feIsMethodGroup || ct0 is Z42FuncType)) {
+                if (feIsMethodGroup) {
+                    string mn = (feIter as BoundMethodGroup).MethodName;
+                    this._tc._diags.Error(DiagnosticCodes.NotIterable,
+                        "`" + mn + "` is a method group, not a collection — call it: `" + mn + "()`", fe.Span);
+                } else if (ct0 is Z42FuncType) {
+                    this._tc._diags.Error(DiagnosticCodes.NotIterable,
+                        "`" + ct0.Name() + "` is a delegate, not a collection — call it before iterating", fe.Span);
+                } else {
+                    this._tc._diags.Error(DiagnosticCodes.NotIterable,
+                        "`" + ct0.Name() + "` is not iterable — `foreach` needs an array, an integer"
+                        + " indexer plus a `Count`/`Length`, or a `GetEnumerator()`", fe.Span);
+                }
             }
             return new BoundForeach(fe.Name, feElem, feIter, febody, feIsClassIter,
                 fePlan.CountIsField, fePlan.CountMember, fe.Span);

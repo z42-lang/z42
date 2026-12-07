@@ -3,8 +3,8 @@
 namespace Z42.Driver;
 
 using Std.IO;
-using Std.Crypto;
 using Z42.Package;
+using Z42.Build;
 using Z42.IR;
 using Z42.IR.BinaryFormat;
 using Z42.Pipeline;
@@ -28,6 +28,8 @@ int _writeIndexedDist(string distDir, string cacheDir, string projectDir, string
     string[] rels = new string[n];
     string[] srcRels = new string[n];
     int srcN = srcs.Length;
+    // 空 cacheDir = 这次构建不使用缓存目录，记忆只在进程内有效。
+    Blake3Memo hashes = Blake3Memo.Open(cacheDir);
     int i = 0;
     while (i < n) {
         string relSrc = IncrementalBuild.Rel(projectDir, mods[i].SourceFile);
@@ -42,7 +44,7 @@ int _writeIndexedDist(string distDir, string cacheDir, string projectDir, string
         } else {
             bytes = ZbcWriter.Write(mods[i].Module).ToBytes();
         }
-        zbcHashes[i] = _bytesHexZ(Blake3.HashLen(bytes, 16));
+        zbcHashes[i] = hashes.Of(bytes);
         string dst = Path.Join(distDir, rels[i]);
         bool needWrite = true;
         if (File.Exists(dst)) {
@@ -56,6 +58,7 @@ int _writeIndexedDist(string distDir, string cacheDir, string projectDir, string
         }
         i = i + 1;
     }
+    hashes.Save();
     byte[] main = ZpkgIndexedWriter.WriteIndexedMain(z, zbcHashes, srcRels).ToBytes();
     string output = Path.Join(distDir, z.Name + ".zpkg");
     _cleanOrphanZbc(output, distDir, rels);
@@ -78,18 +81,6 @@ void _cleanOrphanZbc(string output, string distDir, string[] rels) {
         string path = Path.Join(distDir, rel);
         if (File.Exists(path) && !Directory.Exists(path)) { File.Delete(path); }
     }
-}
-
-string _bytesHexZ(byte[] b) {
-    string ds = "0123456789abcdef";
-    string r = "";
-    int i = 0;
-    while (i < b.Length) {
-        int v = (int)b[i];
-        r = r + ds.Substring((v >> 4) & 0xF, 1) + ds.Substring(v & 0xF, 1);
-        i = i + 1;
-    }
-    return r;
 }
 
 bool _bytesEqZ(byte[] a, byte[] b) {

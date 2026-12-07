@@ -15,6 +15,7 @@ z42 项目「编译 → 发布」管线的**框架库**（全 z42 实现）。�
 - `IPipelineContext` —— 相位与外界交互的唯一契约
 - `DeploymentCopies.Validate()` —— 只读检查计划源文件内容及其他项目归属冲突；不创建输出目录，不替代 Apply 写入时的复检。
 - `DeploymentCopies` —— 按路径、内容指纹及项目归属同步复制文件，保留外部修改和其他项目使用的文件；同一归属记录空间中不同项目的同路径内容冲突会在写入前拒绝
+- `Blake3Memo` —— 以原生 Murmur3-128 为键记住文件字节的 BLAKE3-128（部署收据 / 选择记录 / indexed 主文件要的摘要）；可落进缓存目录（`blake3-memo.key`），读回校验不经它
 - `PackageScheduler` / `PackageWorker` —— 显式图的有界隔离进程运行器与确定日志收尾
 
 ## 设计要点（三层继承链）
@@ -32,8 +33,11 @@ class iOSBuild         class iOSWorkload            class WorkloadBase
   pipeline 不反向依赖构建框架。宿主可显式替换 `Pipeline.Compiler`。
 
 ## 如何测试验证
-`tests/deployment_copies_tests.z42` 覆盖部署文件的归属、路径检查、失败重试及共享目录内的异内容覆盖冲突。
-`tests/package_scheduler_tests.z42` 覆盖进程预算、共享节点一次执行、失败阻断和启动失败收尾；`ICompiler` 的实现由 `z42c.pipeline` 的测试覆盖：
+单测工程是 `tests/deployment/`（`xtask test compiler` 逐成员跑带清单的 `tests/<unit>/`）。
+`deployment_copies_tests.z42` 覆盖部署文件的归属、路径检查、失败重试及共享目录内的异内容覆盖冲突；
+`runtime_deployment_tests.z42` 覆盖运行期选择记录的读回校验；`blake3_memo_tests.z42` 覆盖内容哈希记忆的复用、落盘与损坏处理。
+`package_scheduler_tests.z42` 覆盖进程预算、共享节点一次执行、失败阻断和启动失败收尾；`ICompiler` 的实现由 `z42c.pipeline` 的测试覆盖。
+`benches/deployment_verification_bench.z42` 是无改动部署校验的基准（带 / 不带 `Blake3Memo` 两条，`xtask bench stdlib`）。
 ```bash
 ./xtask build compiler        # 编译器域全部包（含本库）
 ./xtask test compiler         # z42c 自举不动点 + smoke
@@ -51,6 +55,7 @@ class iOSBuild         class iOSWorkload            class WorkloadBase
 | 文件 | 职责 |
 |------|------|
 | `src/DeploymentCopies.z42` | 驱动与发布器共用的复制计划、原子记录与失效文件清理 |
+| `src/Blake3Memo.z42` | 文件字节的 BLAKE3-128 记忆（原生 Murmur3-128 为键）；`Open(cacheDir)` 落盘复用，`Ephemeral()` 只在进程内有效 |
 | `src/Pipeline.z42` | 管线驱动 —— **流程**：八相位顺序，head（z42.build 拥有）+ tail（workload 拥有） |
 | `src/WorkloadBase.z42` | 平台尾相位扩展点（Preflight/Configure/GenerateProject/NativeBuild/Package） |
 | `src/BuildHooks.z42` | 平台无关头相位 hook 扩展点（Before/After × Compile/Trim/Assets）+ `ProvideNative`（专用窄相位：产本包私有 native 库） |
