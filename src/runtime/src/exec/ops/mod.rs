@@ -14,17 +14,18 @@ pub mod const_string;
 
 // Dependents outside `exec` name these entries here; the submodules stay the owners.
 pub use call::fn_ref_id;
-pub use cast::is_subclass_or_eq_td;
-pub use object::array::{ElemMode, elem_mode};
+pub(crate) use cast::is_subclass_or_eq_td;
+pub(crate) use object::array::{ElemMode, elem_mode};
 pub(crate) use object::array::read_union_into;
-pub use object::array_bulk::{check_untyped_store, copy_range, elem_get_boxed};
-pub use object::field::load_named;
+pub(crate) use object::array_bulk::{check_untyped_store, copy_range, elem_get_boxed};
+pub(crate) use object::field::load_named;
 pub(crate) use object::statics::{read_union, write_union};
-pub use object::struct_leaf::{
-    box_struct_blob, boxed_struct_field_get, struct_value_eq, struct_value_hash, value_type_equals,
+pub use object::struct_leaf::struct_value_eq;
+pub(crate) use object::struct_leaf::{
+    box_struct_blob, boxed_struct_field_get, same_typed_struct_value_eq, struct_value_hash,
+    value_type_equals,
 };
-pub(crate) use object::struct_leaf::same_typed_struct_value_eq;
 pub use object::OpError;
 pub use stringify::stringify_dispatch;
-pub use structs::{box_struct_slot, project_inline_struct, snapshot_struct_view};
+pub(crate) use structs::{box_struct_slot, project_inline_struct, snapshot_struct_view};
 pub(crate) use structs::adapt_imported_struct;

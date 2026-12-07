@@ -33,7 +33,7 @@ use std::sync::Arc;
 
 /// A live projection of a value struct stored outside the struct arena.
 #[derive(Clone)]
-pub enum StructView {
+pub(crate) enum StructView {
     Element(StructArrayElem),
     Inline { owner: Value, offset: u32, descriptor: Arc<TypeDesc> },
 }
@@ -68,13 +68,13 @@ pub(in crate::exec) struct TransientArena {
 impl TransientArena {
     /// Current length — captured by `push_frame` as a frame's truncation base.
     #[inline]
-    pub fn base(&self) -> usize {
+    pub(crate) fn base(&self) -> usize {
         self.slots.len()
     }
 
     /// LIFO free: drop every payload a frame allocated (called by `pop_frame`).
     #[inline]
-    pub fn truncate(&mut self, base: usize) {
+    pub(crate) fn truncate(&mut self, base: usize) {
         if base < self.slots.len() {
             self.slots.truncate(base);
         }
@@ -83,7 +83,7 @@ impl TransientArena {
     /// Allocate a payload for `frame_id`; returns its arena index (paired with
     /// `frame_id` into a `Value::Variant { idx, frame_id }` handle by the caller).
     #[inline]
-    pub fn alloc(&mut self, frame_id: u32, payload: TransientPayload) -> u32 {
+    pub(crate) fn alloc(&mut self, frame_id: u32, payload: TransientPayload) -> u32 {
         let idx = self.slots.len() as u32;
         self.slots.push(TransientSlot { frame_id, payload });
         self.allocs += 1;
@@ -102,14 +102,14 @@ impl TransientArena {
 
     /// Clone the `RefKind` behind a `Value::Ref` handle (payload is `Clone`), so the
     /// caller can release the arena lock before touching heap / other locks.
-    pub fn ref_kind(&self, idx: u32, frame_id: u32) -> Result<RefKind> {
+    pub(crate) fn ref_kind(&self, idx: u32, frame_id: u32) -> Result<RefKind> {
         self.with(idx, frame_id, |p| match p {
             TransientPayload::Ref(k) => Ok(k.clone()),
             _ => Err(stale_err(idx, frame_id)),
         })?
     }
 
-    pub fn pinned_view(&self, idx: u32, frame_id: u32) -> Result<PinnedViewData> {
+    pub(crate) fn pinned_view(&self, idx: u32, frame_id: u32) -> Result<PinnedViewData> {
         self.with(idx, frame_id, |payload| match payload {
             TransientPayload::PinView(view) => Ok(view.clone()),
             _ => Err(stale_err(idx, frame_id)),
@@ -117,7 +117,7 @@ impl TransientArena {
     }
 
     /// Release the arena lock before touching the view's storage.
-    pub fn struct_view(&self, idx: u32, frame_id: u32) -> Result<StructView> {
+    pub(crate) fn struct_view(&self, idx: u32, frame_id: u32) -> Result<StructView> {
         self.with(idx, frame_id, |p| match p {
             TransientPayload::Struct(view) => Ok(view.clone()),
             _ => Err(stale_err(idx, frame_id)),
@@ -127,7 +127,7 @@ impl TransientArena {
     /// GC root scan: visit every heap `Value` reachable from a live transient
     /// payload (a `Ref`'s Array/Field target, a `StructRefHeap`'s backing array).
     /// `Ref::Stack` / `PinView` hold no GC leaves.
-    pub fn scan_roots(&self, visit: &mut dyn FnMut(&Value)) {
+    pub(crate) fn scan_roots(&self, visit: &mut dyn FnMut(&Value)) {
         for slot in &self.slots {
             match &slot.payload {
                 TransientPayload::Ref(RefKind::Array { gc_ref, .. }) => {

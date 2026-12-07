@@ -260,7 +260,7 @@ pub unsafe extern "C" fn jit_builtin(
         Err(e) => {
             let module = super::jit_module(ctx);
             let who = if name.is_empty() { vm.core().runtime().builtins.name(builtin_id, "?") } else { name };
-            raised_into_exception(vm, crate::exec::builtin_abi::error::raise(vm, module, who, *e, &[]))
+            raised_into_exception(vm, crate::exec::builtin_abi::raise(vm, module, who, *e, &[]))
         }
     }
 }
@@ -281,7 +281,7 @@ pub unsafe extern "C" fn jit_native_module(
     match crate::exec::builtins::invoke_module(vm, provider, name, &frame.regs, args) {
         Ok(Some(value)) => { frame.regs[dst as usize] = value; 0 }
         Ok(None) => 0,
-        Err(error) => raised_into_exception(vm, crate::exec::builtin_abi::error::raise(
+        Err(error) => raised_into_exception(vm, crate::exec::builtin_abi::raise(
             vm, super::jit_module(ctx), &format!("{provider}::{name}"), *error, &[],
         )),
     }
@@ -293,9 +293,9 @@ pub unsafe extern "C" fn jit_native_module(
 /// leaves the error text: while the fatal flag is set the catch dispatch declines every
 /// handler, so it unwinds to the entry, which reports it.
 pub(crate) fn raised_into_exception(
-    vm: &crate::components::bridge::VmContext, r: crate::exec::builtin_abi::error::Raised,
+    vm: &crate::components::bridge::VmContext, r: crate::exec::builtin_abi::Raised,
 ) -> u8 {
-    use crate::exec::builtin_abi::error::Raised;
+    use crate::exec::builtin_abi::Raised;
     let exc = match r {
         Raised::Throw(v) => v,
         Raised::Fatal(e) | Raised::Raw(e) => Value::Str(e.to_string().into()),

@@ -44,15 +44,15 @@ use std::sync::Arc;
 /// is one — boxing takes the type from there instead of looking the name up again.
 pub(in crate::exec) struct StructSlot {
     frame_id: u32,
-    pub type_name: Arc<str>,
-    pub bytes: StructBytes,
-    pub refs: Box<[Value]>,
-    pub layout: Arc<StructTypeLayout>,
-    pub descriptor: Option<Arc<TypeDesc>>,
+    pub(crate) type_name: Arc<str>,
+    pub(crate) bytes: StructBytes,
+    pub(crate) refs: Box<[Value]>,
+    pub(crate) layout: Arc<StructTypeLayout>,
+    pub(crate) descriptor: Option<Arc<TypeDesc>>,
 }
 
 impl StructSlot {
-    pub fn is_reference_union(&self) -> bool {
+    pub(crate) fn is_reference_union(&self) -> bool {
         !self.refs.is_empty() && self.type_name.starts_with("$union.")
     }
 }
@@ -81,7 +81,8 @@ impl StructBytes {
         }
     }
 
-    pub fn is_inline(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_inline(&self) -> bool {
         matches!(self, Self::Inline(..))
     }
 }
@@ -128,13 +129,13 @@ pub(in crate::exec) struct StructArena {
 impl StructArena {
     /// Current length — captured by `push_frame` as a frame's truncation base.
     #[inline]
-    pub fn base(&self) -> usize {
+    pub(crate) fn base(&self) -> usize {
         self.slots.len()
     }
 
     /// LIFO free: drop every blob a frame allocated (called by `pop_frame`).
     #[inline]
-    pub fn truncate(&mut self, base: usize) {
+    pub(crate) fn truncate(&mut self, base: usize) {
         if base < self.slots.len() {
             self.slots.truncate(base);
             self.with_refs.truncate(self.with_refs.partition_point(|&idx| idx < base as u32));
@@ -144,7 +145,7 @@ impl StructArena {
     /// Start from zero bytes and null reference leaves. Initialize the payload
     /// before publishing the slot.
     #[inline]
-    pub fn alloc(
+    pub(crate) fn alloc(
         &mut self, frame_id: u32, descriptor: Option<Arc<TypeDesc>>, type_name: Arc<str>,
         layout: Arc<StructTypeLayout>, initialize: impl FnOnce(&mut [u8], &mut [Value]),
     ) -> u32 {
@@ -161,7 +162,7 @@ impl StructArena {
     }
 
     /// Validated shared access to a blob.
-    pub fn with<R>(&self, idx: u32, frame_id: u32, f: impl FnOnce(&StructSlot) -> R) -> Result<R> {
+    pub(crate) fn with<R>(&self, idx: u32, frame_id: u32, f: impl FnOnce(&StructSlot) -> R) -> Result<R> {
         let slot = self.slots.get(idx as usize)
             .ok_or_else(|| stale_err(idx, frame_id))?;
         if slot.frame_id != frame_id {
@@ -171,7 +172,7 @@ impl StructArena {
     }
 
     /// Validated mutable access to a blob.
-    pub fn with_mut<R>(&mut self, idx: u32, frame_id: u32, f: impl FnOnce(&mut StructSlot) -> R) -> Result<R> {
+    pub(crate) fn with_mut<R>(&mut self, idx: u32, frame_id: u32, f: impl FnOnce(&mut StructSlot) -> R) -> Result<R> {
         let slot = self.slots.get_mut(idx as usize)
             .ok_or_else(|| stale_err(idx, frame_id))?;
         if slot.frame_id != frame_id {
@@ -182,7 +183,7 @@ impl StructArena {
 
     /// Read a reference leaf (`string`/object/array field) at `byte_off` of blob
     /// `idx`, returning a clone of the held `Value` (`Arc::clone` / handle copy).
-    pub fn get_ref(&self, idx: u32, frame_id: u32, byte_off: u32) -> Result<Value> {
+    pub(crate) fn get_ref(&self, idx: u32, frame_id: u32, byte_off: u32) -> Result<Value> {
         self.with(idx, frame_id, |s| {
             let ri = s.layout.ref_index(byte_off).ok_or_else(|| {
                 anyhow::anyhow!("struct ref leaf at byte offset {byte_off} not in type layout")
@@ -193,7 +194,7 @@ impl StructArena {
 
     /// Write a reference leaf at `byte_off` of blob `idx` (in place; the lvalue
     /// write). No write barrier: the arena is a GC root (see module docs).
-    pub fn set_ref(&mut self, idx: u32, frame_id: u32, byte_off: u32, val: Value) -> Result<()> {
+    pub(crate) fn set_ref(&mut self, idx: u32, frame_id: u32, byte_off: u32, val: Value) -> Result<()> {
         self.with_mut(idx, frame_id, |s| {
             let ri = s.layout.ref_index(byte_off).ok_or_else(|| {
                 anyhow::anyhow!("struct ref leaf at byte offset {byte_off} not in type layout")
@@ -211,7 +212,7 @@ impl StructArena {
     /// `size` is the **compiler-computed** blob size carried by the `StructCopy`
     /// instruction. It does not drive the copy — the two blobs' own layouts do
     /// (see [`Self::check_copy_invariant`] for why it is still worth passing).
-    pub fn copy_slots(&mut self, dst_idx: u32, dst_frame_id: u32,
+    pub(crate) fn copy_slots(&mut self, dst_idx: u32, dst_frame_id: u32,
                   src_idx: u32, src_frame_id: u32, static_size: Option<usize>) -> Result<()> {
         // Two indices into the same Vec. `split_at_mut` hands out two disjoint
         // borrows, so the copy is in-place — **no allocation**.
@@ -338,7 +339,7 @@ impl StructArena {
     /// GC root scan: visit every reference leaf of every live blob that has any, so heap
     /// refs held in value structs stay marked. Primitive blobs are not in `with_refs` and
     /// are never visited.
-    pub fn scan_roots(&self, visit: &mut dyn FnMut(&Value)) {
+    pub(crate) fn scan_roots(&self, visit: &mut dyn FnMut(&Value)) {
         for &idx in &self.with_refs {
             let slot = &self.slots[idx as usize];
             if slot.is_reference_union() {

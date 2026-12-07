@@ -16,7 +16,8 @@ pub mod struct_leaf;
 pub(crate) mod union_field;
 pub(crate) mod union_struct;
 
-pub use error::{ArrayOp, OpError, OpResult, Throw};
+pub use error::{OpError, Throw};
+pub(crate) use error::{ArrayOp, OpResult};
 
 #[cfg(all(test, z42_test_facade))]
 #[path = "object_ops_tests.rs"]

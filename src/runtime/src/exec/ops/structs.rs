@@ -90,7 +90,7 @@ fn size_only_layout(size: usize) -> Arc<StructTypeLayout> {
 
 
 /// Copy the boxed struct into independent current-frame arena storage.
-pub fn unbox_struct(
+pub(crate) fn unbox_struct(
     ctx: &VmContext, frame_id: u32, gc: &crate::object::ObjRef,
 ) -> Result<Value> {
     // add-boxed-struct-identity (P4b, 路 B2): the box is a shared struct-typed
@@ -121,7 +121,7 @@ pub fn unbox_struct(
 
 
 /// Snapshot a transient struct view into current-frame storage by value.
-pub fn copy_struct_view_out(ctx: &VmContext, frame_id: u32, idx: u32, owner_frame: u32) -> Result<Value> {
+pub(crate) fn copy_struct_view_out(ctx: &VmContext, frame_id: u32, idx: u32, owner_frame: u32) -> Result<Value> {
     let (src_bytes, src_refs, layout, tname) = snapshot_struct_view(ctx, idx, owner_frame)?;
     Ok(alloc_from_snapshot(ctx, frame_id, None, tname, layout, &src_bytes, &src_refs))
 }
@@ -131,7 +131,7 @@ pub fn copy_struct_view_out(ctx: &VmContext, frame_id: u32, idx: u32, owner_fram
 /// straight from the slot: the copy runs under the arena lock, so it must not allocate, which
 /// holds when every reference leaf fits its reference word. Any other shape — a union region,
 /// a slot without a remembered type — goes through a snapshot, as before.
-pub fn box_struct_slot(ctx: &VmContext, idx: u32, frame_id: u32) -> Result<Value> {
+pub(crate) fn box_struct_slot(ctx: &VmContext, idx: u32, frame_id: u32) -> Result<Value> {
     use crate::object::{fill_boxed_struct, plain_blob_box, refs_store_as_words, write_plain_blob};
     let Some(descriptor) = ctx.exec().with_struct_slot(idx, frame_id, |slot| slot.descriptor.clone())? else {
         let (name, bytes, refs) = ctx.exec().snapshot_struct(idx, frame_id)?;
@@ -311,7 +311,7 @@ fn resolve_struct_path(
     Ok((off, cur))
 }
 
-pub fn project_inline_struct(
+pub(crate) fn project_inline_struct(
     ctx: &VmContext, owner: &Value, root: &str, path: &[u16],
 ) -> Result<Value> {
     let Some(&first) = path.first() else { anyhow::bail!("empty struct field path") };
@@ -354,7 +354,7 @@ pub(crate) fn struct_view_type_name(ctx: &VmContext, idx: u32, frame_id: u32) ->
     })
 }
 
-pub fn snapshot_struct_view(
+pub(crate) fn snapshot_struct_view(
     ctx: &VmContext, idx: u32, frame_id: u32,
 ) -> Result<(Vec<u8>, Vec<Value>, Arc<StructTypeLayout>, Arc<str>)> {
     match ctx.exec().struct_view(idx, frame_id)? {

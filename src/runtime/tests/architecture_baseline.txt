@@ -119,11 +119,11 @@ deep exec z42-zpkg 20
 deep loader z42-zpkg 4
 deep metadata z42-zpkg 6
 deep object z42-zpkg 8
-deep z42-interp exec 89
+deep z42-interp exec 85
 deep z42-interp metadata 10
 deep z42-interp object 5
 deep z42-interp z42-zpkg 3
-deep z42-jit exec 68
+deep z42-jit exec 64
 deep z42-jit gc 1
 deep z42-jit metadata 16
 deep z42-jit object 10
@@ -149,7 +149,7 @@ byname z42-jit name_utils 2
 pub components 83
 pub config 9
 pub diagnostics 38
-pub exec 363
+pub exec 250
 pub gc 117
 pub host 52
 pub interop 46

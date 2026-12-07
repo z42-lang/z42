@@ -87,6 +87,12 @@
 //!     let _ = &ctx.exec().reg_pool;
 //! }
 //! ```
+//! ```compile_fail
+//! use z42::exec::builtin_abi::error::Raised;
+//! ```
+//! ```compile_fail
+//! use z42::exec::builtin_abi::ParamKind;
+//! ```
 pub mod exception;
 pub mod symbol_resolution;
 pub mod stack_guard;
