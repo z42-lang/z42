@@ -12,8 +12,6 @@ use crate::object::{decode_prim, encode_prim, prim_width};
 use crate::object as ty;
 
 #[inline(never)] // 热循环布局：留在 exec_function_body 之外（见 exec_instr.rs 模块注释）
-
-#[inline(never)] // 热循环布局：留在 exec_function_body 之外（见 exec_instr.rs 模块注释）
 pub(super) fn struct_copy(
     ctx: &VmContext, frame: &mut Frame, dst: u32, src: u32, size: u32,
 ) -> Result<()> {

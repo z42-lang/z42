@@ -39,3 +39,11 @@ unsafe impl GcToVm for VmContext {
         request_gc_pause(self).map(|guard| Box::new(guard) as Box<dyn GcPause + '_>)
     }
 }
+
+impl VmContext {
+    /// Run one coordinated GC cycle using this context's pause/root adapter (benches).
+    #[doc(hidden)]
+    pub fn collect_gc(&self) {
+        self.heap().collect_cycles_with_vm(self);
+    }
+}

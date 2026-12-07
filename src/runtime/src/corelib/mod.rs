@@ -18,18 +18,11 @@ pub(crate) mod application;
 pub(crate) mod core;
 pub(crate) use self::core::reflection;
 #[cfg(test)]
-pub(crate) use self::core::{
-    appprops, array, assemblyloadcontext, bench, char, config, convert, crypto,
-    diagnostics, gc, math, monitor, object, string, threading,
-};
+pub(crate) use self::core::threading;
 #[cfg(test)]
 mod resource_state_tests;
 pub(crate) mod io;
-#[cfg(test)]
-pub(crate) use io::fs;
 pub(crate) mod os;
-#[cfg(test)]
-pub(crate) use os::{platform, process, system};
 pub(crate) mod net;
 
 

@@ -191,6 +191,7 @@ impl VarRegion {
     /// reachable as minor roots only through the remembered set.
     /// Only what this minor marked survives, whatever epoch a block carries; `promote_black` is
     /// the debug check that whatever leaves the set while a major cycle sweeps carries its epoch.
+    #[cfg(test)]
     pub(crate) fn sweep_young(&mut self, promote_black: Option<crate::object::header::MarkKind>) -> (usize, u64) {
         let out = self.sweep_young_with(promote_black, u8::MAX, |_| {});
         (out.reclaimed, out.credited)

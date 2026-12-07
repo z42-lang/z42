@@ -252,18 +252,11 @@ unsafe fn var_drop_glue(bt: BlockType, header: std::ptr::NonNull<crate::object::
             }
             0
         }
-        BlockType::ArrayValue => {
-            let n = size / std::mem::size_of::<Value>();
-            // SAFETY: the payload follows the header in the same allocation.
-            let base = unsafe { crate::object::header::payload_ptr_of(header) } as *mut Value;
-            for i in 0..n {
-                // SAFETY: `base[i]` is one of `n` initialized `Value`s in the block payload.
-                unsafe { std::ptr::drop_in_place(base.add(i)) }
-            }
+        BlockType::ArrayValue | BlockType::Str | BlockType::ArrayPrim | BlockType::Closure
+        | BlockType::ArrayRef | BlockType::ArrayCell => {
+            const _: () = assert!(!std::mem::needs_drop::<Value>());
             0
         }
-        BlockType::Str | BlockType::ArrayPrim | BlockType::Closure
-        | BlockType::ArrayRef | BlockType::ArrayCell => 0,
     }
 }
 

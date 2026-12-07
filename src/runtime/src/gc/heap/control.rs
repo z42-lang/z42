@@ -202,7 +202,7 @@ impl crate::gc::Heap {
         CollectStats { freed_bytes, pause_us, kind: Some(kind) }
     }
 
-    pub fn collect_cycles_with_vm(&self, vm: &dyn crate::gc::to_vm::GcToVm) {
+    pub(crate) fn collect_cycles_with_vm(&self, vm: &dyn crate::gc::to_vm::GcToVm) {
         match self.mode() {
             crate::gc::GcMode::StwMarkSweep => {
                 if let Some(_pause) = vm.suspend_all() {
