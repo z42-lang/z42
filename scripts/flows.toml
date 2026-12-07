@@ -249,6 +249,17 @@ select = ["layout", "docs"]
 docs = true
 publish = false
 
+# Rust 测试把这几份文档当输入读：config_tests、format_fixture_versions、manifest_schema_validation。
+[[inputs]]
+id = "runtime-verified-docs"
+include = [
+    "docs/reference/src/toolchain/runtime-settings.md",
+    "docs/internals/src/devinfra/format-bump.md",
+    "docs/internals/src/formats/manifest-schema.json",
+]
+select = ["runtime", "docs"]
+publish = false
+
 [[inputs]]
 id = "documentation"
 include = ["docs/**", "**/*.md", "LICENSE*", "README*"]
@@ -535,7 +546,7 @@ publish = false
 [[inputs]]
 id = "fixture-executor"
 include = ["scripts/src/common/harness/fixtures.z42"]
-select = ["sdk", "platform"]
+select = ["sdk", "platform", "compiler", "toolchain"]
 publish = false
 
 [[inputs]]
@@ -603,6 +614,25 @@ include = ["scripts/src/test/docs/examples.z42", "scripts/src/test/docs/examples
 select = ["xtask", "examples"]
 publish = false
 
+# xtask 里被多个执行器共用的助手按全部消费者选，不按第一个用它的执行器。
+[[inputs]]
+id = "golden-corpus-walk"
+include = ["scripts/src/common/golden.z42"]
+select = ["xtask", "e2e", "vm", "sdk"]
+publish = false
+
+[[inputs]]
+id = "project-discovery"
+include = ["scripts/src/common/projects.z42"]
+select = ["xtask", "green", "bench-verdict", "bench-stdlib", "bench-integration"]
+publish = false
+
+[[inputs]]
+id = "unit-project-discovery"
+include = ["scripts/src/common/harness/unit_projects.z42"]
+select = ["xtask", "stdlib", "compiler", "bench-verdict", "bench-stdlib"]
+publish = false
+
 [[inputs]]
 id = "unit-harness-executor"
 include = ["scripts/src/common/harness/tooling.z42", "scripts/src/common/harness/manifest_targets.z42", "scripts/src/common/harness/package_units.z42", "scripts/src/test/tooling.z42"]
@@ -623,7 +653,7 @@ publish = false
 
 [[inputs]]
 id = "stdlib-executor"
-include = ["scripts/src/test/stdlib/**", "scripts/src/common/harness/unit_projects.z42", "scripts/src/common/projects.z42", "scripts/src/common/golden.z42"]
+include = ["scripts/src/test/stdlib/**"]
 select = ["stdlib", "compiler"]
 publish = false
 
