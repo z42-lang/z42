@@ -13,7 +13,6 @@ cell cli vm 1
 cell components diagnostics 1
 cell components exec 2
 cell components gc 1
-cell components host 1
 cell components loader 5
 cell components metadata 1
 cell components object 1
@@ -24,7 +23,6 @@ cell components z42-zpkg 3
 cell config exec 2
 cell config gc 5
 cell config pal 3
-cell corelib components 1
 cell corelib config 1
 cell corelib diagnostics 2
 cell corelib exec 30
@@ -35,7 +33,7 @@ cell corelib object 34
 cell corelib pal 11
 cell corelib threads 2
 cell corelib vm 24
-cell corelib z42-zpkg 17
+cell corelib z42-zpkg 16
 cell diagnostics exec 1
 cell diagnostics gc 4
 cell diagnostics object 1
@@ -61,7 +59,6 @@ cell host metadata 1
 cell host object 3
 cell host pal 5
 cell host vm 1
-cell interop corelib 1
 cell interop exec 6
 cell interop loader 3
 cell interop metadata 1
@@ -70,7 +67,6 @@ cell interop pal 2
 cell interop threads 1
 cell interop vm 7
 cell loader config 3
-cell loader diagnostics 1
 cell loader gc 1
 cell loader metadata 14
 cell loader object 9
@@ -80,7 +76,6 @@ cell metadata gc 2
 cell metadata object 23
 cell metadata z42-zpkg 16
 cell object gc 15
-cell object metadata 1
 cell object z42-zpkg 8
 cell threads gc 4
 cell threads object 1
@@ -91,7 +86,7 @@ cell vm corelib 3
 cell vm diagnostics 5
 cell vm exec 5
 cell vm gc 1
-cell vm interop 2
+cell vm interop 1
 cell vm loader 5
 cell vm metadata 5
 cell vm object 3
@@ -157,10 +152,10 @@ pub diagnostics 38
 pub exec 363
 pub gc 231
 pub host 52
-pub interop 48
+pub interop 46
 pub loader 80
-pub metadata 190
-pub object 538
+pub metadata 188
+pub object 537
 pub pal 198
 pub threads 10
 pub vm 58

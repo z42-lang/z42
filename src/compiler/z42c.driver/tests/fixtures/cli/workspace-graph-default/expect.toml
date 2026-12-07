@@ -1,0 +1,57 @@
+desc = "显式图缺省在进程内构建（没有编译器插件、没给 --package-jobs）；--package-jobs 1 或 --workspace-in-process 显式选择；带插件的图仍走隔离 worker（见 README）"
+
+# 缺省：进程内。只在「缺省落到进程内」时打一行提示，说明怎么回到隔离 worker。
+[[step]]
+args = ["build", "--workspace", "--release"]
+exit = 0
+stdout_contains = ["building in this VM"]
+exists = ["out/gd.app/release/dist/gd.app.zpkg"]
+
+[[step]]
+tool = "run"
+target = "out/gd.app/release/dist/gd.app.zpkg"
+exit = 0
+stdout_equals = "42"
+
+[[step]]
+args = ["build", "--workspace", "--release"]
+exit = 0
+stdout_contains = ["building in this VM"]
+stdout_count = [["no changes; preserved", "2"]]
+
+# 显式给包级预算（哪怕是 1）⇒ 隔离 worker
+[[step]]
+args = ["build", "--workspace", "--release", "--package-jobs", "1"]
+exit = 0
+stdout_not_contains = ["building in this VM"]
+stdout_count = [["no changes; preserved", "2"]]
+
+# 显式要求进程内 ⇒ 与缺省同一条路径，但不打「缺省」提示
+[[step]]
+args = ["build", "--workspace", "--release", "--workspace-in-process"]
+exit = 0
+stdout_not_contains = ["building in this VM"]
+stdout_count = [["no changes; preserved", "2"]]
+
+# 那行提示是进度行：-q 下不打
+[[step]]
+args = ["build", "--workspace", "--release", "-q"]
+exit = 0
+stdout_not_contains = ["building in this VM", "no changes; preserved"]
+
+# 成员声明了编译器插件 ⇒ 缺省仍是隔离 worker（进程内不支持插件）
+[[step]]
+tool = "copy"
+from = "variants/AppSourcePlugin.toml"
+to = "app/z42.toml"
+
+[[step]]
+args = ["build", "--workspace", "--release"]
+exit = "nonzero"
+output_contains = ["require prebuilt plugin inputs"]
+output_not_contains = ["building in this VM"]
+
+[[step]]
+args = ["build", "--workspace", "--release", "--workspace-in-process"]
+exit = "nonzero"
+output_contains = ["does not support compiler plugins"]

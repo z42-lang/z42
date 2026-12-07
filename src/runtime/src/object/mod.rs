@@ -96,6 +96,7 @@ pub use owned_object::OwnedObject;
 pub use monitor::Monitor;
 pub(crate) use monitor::Acquired;
 pub use reflected_type::{ReflectedTypeHandle, ReflectedTypeShape, ReflectedTypeKey};
+pub(crate) use reflected_type::TypeDescriptorTable;
 pub(crate) use reflected_method::{MethodDeclarationKey, MethodProjectionKey};
 pub use array::{
     packed_array_data, reference_array_data, ArrayDesc, ArrayMode, ArrayObj, ElemKind,

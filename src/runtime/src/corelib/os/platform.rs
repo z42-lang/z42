@@ -9,13 +9,15 @@
 //!
 //!  add-platform-os-stdlib.
 
-use crate::components::api::{execution_available, execution_registered, ExecutionRole};
 use crate::object::Value;
 use crate::vm::VmContext;
-use crate::zpkg::ExecMode;
+
+fn interp_available(ctx: &VmContext) -> bool {
+    crate::corelib::application::state(ctx).is_ok_and(|services| (services.interp_available)(ctx))
+}
 
 fn jit_available(ctx: &VmContext) -> bool {
-    execution_registered(ctx, ExecMode::Jit) || execution_available(ExecutionRole::Optimizing)
+    crate::corelib::application::state(ctx).is_ok_and(|services| (services.jit_available)(ctx))
 }
 
 /// 宿主 OS 名。wasm32 报 `"wasm"` 而不是 `consts::OS`（见 [`crate::pal::system::os_name`]），
@@ -111,7 +113,7 @@ pub(crate) fn platform_caps(ctx: &VmContext) -> Value {
 /// `skipped-not-yet` (M9), independent of this list.
 pub(crate) fn platform_exec_modes(ctx: &VmContext) -> Value {
     let mut modes: Vec<&str> = Vec::new();
-    if execution_registered(ctx, ExecMode::Interp) { modes.push("interp"); }
+    if interp_available(ctx) { modes.push("interp"); }
     if jit_available(ctx) { modes.push("jit"); }
     #[cfg(feature = "aot")] modes.push("aot");
     let list: Vec<Value> = modes.into_iter().map(|s| Value::Str(s.to_string().into())).collect();
