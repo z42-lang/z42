@@ -29,6 +29,7 @@
 | `nested-prebuilt` | 验证可执行工程、反射测试和独立进程基准能加载预编译包及其传递依赖 |
 | `build-hooks`、`hook-*` | hook 输入、源集编译加载、依赖携带与插件构建失败 |
 | `carry-unresolvable` | 携带条目解析不了时构建失败并给出原因，不以未捕获异常收场 |
+| `runtime-pack-latest` | 装了多个运行时版本时 runtime pack 与 test agent 都取版本号最高的那个；bundle 清单可以写成裸文件名 |
 | `workspace-default` | 默认成员、依赖顺序与 `--workspace` 全成员构建 |
 | `workspace-reflective-targets` | 工作区多个成员的测试可以包含相同全名的类型 |
 | `workspace-parallel` | 完整菱形图、共享叶子一次、预算、串并行字节一致、失败阻断与环图拒绝 |
