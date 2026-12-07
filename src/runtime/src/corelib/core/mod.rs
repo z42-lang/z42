@@ -1,20 +1,19 @@
 //! Foundation builtins shared by the standard library capability groups.
 
-pub mod convert;
-pub mod string;
-pub mod math;
-pub mod object;
-pub mod reflection;
-pub mod assemblyloadcontext;
-pub mod diagnostics;
-pub mod appprops;
-pub mod array;
-pub mod config;
-pub mod char;
-pub mod gc;
-pub mod bench;
-pub mod threading;
-pub mod monitor;
-pub mod crypto;
-pub(crate) mod union_frame;
+pub(crate) mod convert;
+pub(crate) mod string;
+pub(crate) mod math;
+pub(crate) mod object;
+pub(crate) mod reflection;
+pub(crate) mod assemblyloadcontext;
+pub(crate) mod diagnostics;
+pub(crate) mod appprops;
+pub(crate) mod array;
+pub(crate) mod config;
+pub(crate) mod char;
+pub(crate) mod gc;
+pub(crate) mod bench;
+pub(crate) mod threading;
+pub(crate) mod monitor;
+pub(crate) mod crypto;
 pub(crate) mod symavail;

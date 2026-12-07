@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 ///
 /// `pub` since add-gc-phase-timing: the phase breakdown prints byte counts in the
 /// same shape, and two spellings of `118.7M` in one stderr stream would be one too many.
-pub fn human(bytes: u64) -> String {
+pub(crate) fn human(bytes: u64) -> String {
     const K: f64 = 1024.0;
     let b = bytes as f64;
     if b < K { return format!("{bytes}B"); }
@@ -45,7 +45,7 @@ fn kind_str(k: &GcKind) -> &'static str {
 /// `AfterCollect` line can show the before → after transition; a collection is
 /// bracketed by exactly one of each on the collecting thread.
 #[derive(Debug, Default)]
-pub struct GcTracer {
+pub(crate) struct GcTracer {
     used_before: AtomicU64,
     cycles: AtomicU64,
     /// `OutOfMemory` fires **per allocation** once the budget is exceeded (the

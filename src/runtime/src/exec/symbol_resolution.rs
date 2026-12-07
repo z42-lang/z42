@@ -299,7 +299,7 @@ fn ambiguous_type_exception_slow(
 /// - 没有，且名字**不带点** → 编译器合成的本地类（闭包类等），沿用既有行为放行。
 /// - 没有，且名字**带点** → 跨包引用没解析到 ⇒ 定案缺失。
 ///
-/// 最后这条此前是一条 `tracing::warn!`：合成出来的空壳没有字段槽，构造器的 `FieldSet`
+/// 最后这条此前是一条 `crate::tracing::warn!`：合成出来的空壳没有字段槽，构造器的 `FieldSet`
 /// 被**丢弃**、后续 `FieldGet` 全读 Null，错误现场离根因十万八千里（实测：`Std.IO.Process`
 /// 被合成空壳后，崩在 `AppendString` 的 `arr.Length`）。日志挡不住这种静默数据损坏——
 /// 判据既然已经确定，就该抛。

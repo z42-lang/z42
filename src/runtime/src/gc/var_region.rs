@@ -75,19 +75,22 @@ use std::collections::BTreeMap;
 use std::ptr::NonNull;
 use std::sync::atomic::Ordering;
 
-pub mod chunk;
+pub(crate) mod chunk;
 mod generation;
 mod holes;
 mod objects;
 
-pub use objects::{DetachedBlock, VarMinorSweep};
-pub(crate) use chunk::{class_for, class_for_with_limit, dedicated_free_count, resolve_loh_bytes, OVERSIZED_CLASS};
-pub use chunk::CHUNK_ALIGN;
-use chunk::payload_class;
-pub use chunk::VarChunkClaim;
+pub(crate) use objects::{DetachedBlock, VarMinorSweep};
+pub(crate) use chunk::{class_for_with_limit, dedicated_free_count, resolve_loh_bytes, OVERSIZED_CLASS};
 #[cfg(test)]
-pub use chunk::VarChunkReclaim;
-pub use holes::VarHoleStash;
+pub(crate) use chunk::class_for;
+#[cfg(not(test))]
+use chunk::class_for;
+use chunk::payload_class;
+pub(crate) use chunk::VarChunkClaim;
+#[cfg(test)]
+pub(crate) use chunk::VarChunkReclaim;
+pub(crate) use holes::VarHoleStash;
 pub(crate) use holes::prefetch_write;
 
 use chunk::{Chunk, FreeEntry, FreeSlot, NUM_CLASSES};
@@ -102,7 +105,7 @@ const _: () = assert!(
 
 /// Variable-length GC block allocator. See the module docs for the block / allocation /
 /// sweep model.
-pub struct VarRegion {
+pub(crate) struct VarRegion {
     /// Owned chunk memory. Chunks never move, so header addresses stay stable for
     /// [`VarGcRef`] identity until the region drops.
     chunks: Vec<Chunk>,
@@ -309,7 +312,7 @@ impl Default for VarRegion {
 }
 
 impl VarRegion {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
@@ -320,7 +323,7 @@ impl VarRegion {
     /// **perf-skip-pod-drop-glue **: `glue` is optional because an embedding whose
     /// payloads are all POD has nothing for it to do, and a `None` here is what removes the
     /// indirect call from the reclaim path — see [`Self::finalize_payload`].
-    pub fn with_drop_glue_for_mode(
+    pub(crate) fn with_drop_glue_for_mode(
         glue: Option<(PayloadDropGlue, u8)>,
         generational: bool,
         promotion_age: u8,
@@ -336,7 +339,7 @@ impl VarRegion {
 
     /// Construct a region whose non-POD payloads — blocks of the types in the `types` mask
     /// (`drop_type_bit`) — are finalized by `glue` on reclaim.
-    pub fn with_drop_glue(glue: PayloadDropGlue, types: u8) -> Self {
+    pub(crate) fn with_drop_glue(glue: PayloadDropGlue, types: u8) -> Self {
         let mut r = Self::default();
         r.drop_glue = Some(glue);
         r.drop_types = types;
@@ -566,7 +569,7 @@ impl VarRegion {
     /// # Safety
     /// `handle` must have been produced by *this* region (typestate — enforced by the heap
     /// wrapping exactly one region kind per handle kind).
-    pub fn resolve(&self, handle: VarGcRef) -> Option<&GcBlockHeader> {
+    pub(crate) fn resolve(&self, handle: VarGcRef) -> Option<&GcBlockHeader> {
         // SAFETY: a live handle from this region points at a chunk-owned header whose memory
         // outlives `&self`; the generation check below rejects reused slots.
         let header = unsafe { handle.header_ptr().as_ref() };
@@ -578,7 +581,7 @@ impl VarRegion {
     /// young set, push its slot to the size-class free list. No-op (returns `false`) on a
     /// stale/already-dead handle or one outside this region. Finds the block's chunk by address
     /// ([`Self::chunk_of`]); sweeps, which know it, call [`Self::tombstone_in`].
-    pub fn tombstone(&mut self, handle: VarGcRef) -> bool {
+    pub(crate) fn tombstone(&mut self, handle: VarGcRef) -> bool {
         match self.chunk_of(handle.addr()) {
             Some(ci) => self.tombstone_in(handle.header_ptr(), handle.gen16(), ci),
             None => false,
@@ -636,7 +639,7 @@ impl VarRegion {
 
     /// Iterate every currently-alive block, passing its handle + header to `visit`. Skips
     /// tombstoned slots. Order: chunk order, address order within a chunk.
-    pub fn iterate_alive(&self, mut visit: impl FnMut(VarGcRef, &GcBlockHeader)) {
+    pub(crate) fn iterate_alive(&self, mut visit: impl FnMut(VarGcRef, &GcBlockHeader)) {
         for ci in 0..self.chunks.len() {
             self.for_each_block_in(ci, |ptr| {
                 // SAFETY: `for_each_block_in` yields carved headers of a chunk this region owns.
@@ -655,7 +658,7 @@ impl VarRegion {
     /// **fix-var-sweep-accounting**: the byte figure must mirror exactly what `used_bytes`
     /// was *charged* at alloc, or the auto-collect budget reads a number that drifts from
     /// the heap. See [`Self::alloc_charge_bytes`] for the per-`BlockType` rule.
-    pub fn sweep(&mut self, major: crate::object::header::MarkKind) -> (usize, u64) {
+    pub(crate) fn sweep(&mut self, major: crate::object::header::MarkKind) -> (usize, u64) {
         let (reclaimed, credited, _) = self.sweep_buckets(major, 0, usize::MAX);
         (reclaimed, credited)
     }
@@ -664,7 +667,7 @@ impl VarRegion {
     /// starting at chunk `from`. Returns `(reclaimed, credited bytes, next chunk)`; `next ==
     /// bucket_count()` means done. Resumable across STW slices for the same reason as
     /// the cycle's epoch: blocks allocated between slices carry it.
-    pub fn sweep_buckets(&mut self, major: crate::object::header::MarkKind, from: usize, max_buckets: usize) -> (usize, u64, usize) {
+    pub(crate) fn sweep_buckets(&mut self, major: crate::object::header::MarkKind, from: usize, max_buckets: usize) -> (usize, u64, usize) {
         let mut reclaimed = 0;
         let mut credited: u64 = 0;
         let end = from.saturating_add(max_buckets).min(self.chunks.len());
@@ -693,7 +696,7 @@ impl VarRegion {
 
     /// Number of chunks a major sweep walks ([`Self::sweep_buckets`] cursor bound).
     #[inline]
-    pub fn bucket_count(&self) -> usize {
+    pub(crate) fn bucket_count(&self) -> usize {
         self.chunks.len()
     }
 
@@ -707,7 +710,7 @@ impl VarRegion {
 
     /// Number of live blocks (diagnostics).
     #[inline]
-    pub fn live_count(&self) -> usize {
+    pub(crate) fn live_count(&self) -> usize {
         self.live_count
     }
 

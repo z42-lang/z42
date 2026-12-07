@@ -112,12 +112,14 @@ z42b 从**自己所在的 SDK** 解析它（`_ensureAgent`，`builder_device.z42
 
 ```
 1. home = Z42_HOME | reverse(Z42_PORTABLE_VM)            # <sdk>/bin/z42vm → <sdk>
-2. 扫 <home>/runtimes/<ver>/workloads/test/z42.testagent.zpkg（版本目录排序，任一命中即用）
+2. 扫 <home>/runtimes/<ver>/workloads/test/z42.testagent.zpkg（按版本号从高到低，取装有它的最高版本）
 3. 缺 → spawn `<home>/z42 workload install test [--from $Z42_WORKLOAD_SRC]` 后重扫
 ```
 
 - **真实已装 SDK**：`z42 workload install test` 已把 agent 放进 workload 目录（步骤 2 命中），
-  首次缺失走步骤 3 的 install-if-missing。
+  首次缺失走步骤 3 的 install-if-missing。装了多个版本时取最高版本——agent 与 runtime pack
+  （同样取 `<home>/runtimes/<rid>/` 下的最高版本）是同一代发布的，要配对使用；版本按数值比
+  （`0.10.0` 高于 `0.9.0`），`dev` 这类不是版本号的目录名低于任何版本号，只在别无选择时命中。
 - **CI 的设备 job（dev-tree，没有 launcher）**：编译时把现编 agent 直接输出到 z42b 所属 SDK home
   的同一 workload 目录——`package workload test dev` 产出后拷进 `<home>/runtimes/dev/workloads/test/`
   （`<home>` 由 `Z42_PORTABLE_VM` 反推）。步骤 2 直接命中 ⇒ **无需 launcher spawn、无需下载归档**。

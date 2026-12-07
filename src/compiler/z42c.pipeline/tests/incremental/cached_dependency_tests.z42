@@ -26,8 +26,8 @@ void _assertFreshCompilation(CacheFixture f, IncrPrep prep, bool expectErrors) {
     int errors = 0; int i = 0;
     while (i < fresh.Length) {
         Assert.Equal(fresh[i].ErrorCount, actual[i].ErrorCount);
-        Assert.Equal(String.ConcatParts(fresh[i].DiagMsgs, fresh[i].DiagCount),
-            String.ConcatParts(actual[i].DiagMsgs, actual[i].DiagCount));
+        Assert.Equal(String.ConcatParts(fresh[i].DiagMsgs(), fresh[i].DiagCount),
+            String.ConcatParts(actual[i].DiagMsgs(), actual[i].DiagCount));
         errors = errors + fresh[i].ErrorCount;
         if (!expectErrors) {
             string expected = Std.Hashing.Murmur3.Hash128Hex(ZbcWriter.Write(fresh[i].Module).ToBytes());

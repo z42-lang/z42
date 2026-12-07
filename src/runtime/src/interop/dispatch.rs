@@ -15,7 +15,7 @@ use z42_abi::Z42Value;
 /// blittable subset only; the source generator (C5) is responsible for
 /// rejecting non-blittable signatures during compile-time validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SigType {
+pub(crate) enum SigType {
     Void,
     I8, I16, I32, I64,
     U8, U16, U32, U64,
@@ -33,7 +33,7 @@ pub enum SigType {
 }
 
 impl SigType {
-    pub fn ffi_type(&self) -> Type {
+    pub(crate) fn ffi_type(&self) -> Type {
         match self {
             SigType::Void => Type::void(),
             SigType::I8   => Type::i8(),
@@ -51,7 +51,7 @@ impl SigType {
         }
     }
 
-    pub fn size_bytes(&self) -> usize {
+    pub(crate) fn size_bytes(&self) -> usize {
         match self {
             SigType::Void => 0,
             SigType::I8 | SigType::U8 | SigType::Bool => 1,
@@ -68,7 +68,7 @@ impl SigType {
 /// Recognised types: `i8..i64`, `u8..u64`, `f32`, `f64`, `bool`, `usize`,
 /// `isize`, `CStr`, `*const T`, `*mut T`, `Self`, `&Self`, `&mut Self`,
 /// `void` (or `()` for the return type).
-pub fn parse_signature(s: &str) -> Result<(Vec<SigType>, SigType)> {
+pub(crate) fn parse_signature(s: &str) -> Result<(Vec<SigType>, SigType)> {
     let s = s.trim();
     let arrow = s.find("->").ok_or_else(|| anyhow!("signature missing '->': {s:?}"))?;
     let lhs = s[..arrow].trim();
@@ -119,7 +119,7 @@ fn parse_type(s: &str) -> Result<SigType> {
 }
 
 /// Build a libffi `Cif` from parsed parameter / return types.
-pub fn build_cif(params: &[SigType], ret: &SigType) -> Cif {
+pub(crate) fn build_cif(params: &[SigType], ret: &SigType) -> Cif {
     let arg_types: Vec<Type> = params.iter().map(SigType::ffi_type).collect();
     Cif::new(arg_types, ret.ffi_type())
 }
@@ -155,7 +155,7 @@ fn write_slot(z: &Z42Value, ty: &SigType, slot: &mut Slot) {
 /// - `args.len() == params.len()`
 /// - `fn_ptr` is a valid function pointer alive for the call duration
 /// - The caller establishes the active VM and panic guard for the native call.
-pub unsafe fn call(
+pub(crate) unsafe fn call(
     cif: &Cif,
     fn_ptr: *mut c_void,
     args: &[Z42Value],
@@ -257,8 +257,7 @@ pub(crate) fn z42_native_ptr(v: *mut c_void) -> Z42Value {
 // callers in this module. New consumers should import from `z42_abi`
 // directly.
 
-pub use z42_abi::{
+pub(crate) use z42_abi::{
     Z42_VALUE_TAG_BOOL, Z42_VALUE_TAG_F64, Z42_VALUE_TAG_I64, Z42_VALUE_TAG_NATIVEPTR,
-    Z42_VALUE_TAG_NULL, Z42_VALUE_TAG_OBJECT, Z42_VALUE_TAG_PINNED_VIEW, Z42_VALUE_TAG_STR,
-    Z42_VALUE_TAG_TYPEREF,
+    Z42_VALUE_TAG_NULL,
 };

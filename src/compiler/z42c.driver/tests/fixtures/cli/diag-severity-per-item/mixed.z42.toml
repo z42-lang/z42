@@ -1,0 +1,11 @@
+[project]
+name    = "diag.severity"
+version = "0.1.0"
+kind    = "lib"
+
+[sources]
+include = ["*.z42"]
+
+# 不让携带的 lint 插件掺进诊断。
+[plugins]
+"z42.harness.lint" = false

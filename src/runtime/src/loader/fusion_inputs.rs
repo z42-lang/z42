@@ -1,14 +1,14 @@
 //! Load preparation samples these inputs only when computing fused tails.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FusionInputs {
-    pub no_fusion: bool,
-    pub no_typed_fusion: bool,
-    pub fusion_debug: bool,
+pub(crate) struct FusionInputs {
+    pub(crate) no_fusion: bool,
+    pub(crate) no_typed_fusion: bool,
+    pub(crate) fusion_debug: bool,
 }
 
 #[derive(Clone, Copy)]
-pub enum FusionInputSource {
+pub(crate) enum FusionInputSource {
     Fixed(FusionInputs),
     Deferred(fn() -> FusionInputs),
 }

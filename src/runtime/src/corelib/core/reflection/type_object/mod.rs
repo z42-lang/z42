@@ -12,7 +12,7 @@ use identity_projection::descriptor_from_key;
 /// reflection methods dispatch via the class vtable) and carrying `td` as
 /// `NativeData::TypeHandle`. Falls back to a handle-less synthetic only if
 /// z42.core's `Std.Type` isn't loaded (shouldn't happen in practice).
-pub fn make_type_object(ctx: &VmContext, td: Arc<TypeDesc>) -> Value {
+pub(crate) fn make_type_object(ctx: &VmContext, td: Arc<TypeDesc>) -> Value {
     // An instantiation descriptor (`Demo.Box<int>`, the compiler's own name for a closed
     // instantiation) is a constructed type: same Type as `typeof(Box<int>)` — definition handle
     // plus `__typeArgs`, FullName with arguments (see `make_constructed_type`).
@@ -33,7 +33,7 @@ pub fn make_type_object(ctx: &VmContext, td: Arc<TypeDesc>) -> Value {
 /// then, for nested types, the declaring-type prefix (`+`) — so
 /// `Nest.Outer+Inner` → `Inner`, mirroring C#. add-nested-types.
 /// Instantiation args are FQ (`Demo.Pair<Demo.A.P>`) and get the same treatment → `Pair<P>`.
-pub fn type_simple_name(full: &str) -> String {
+pub(crate) fn type_simple_name(full: &str) -> String {
     crate::zpkg::index::type_names::simple(full)
 }
 
@@ -69,7 +69,7 @@ pub(super) fn split_generic_args(inner: &str) -> Vec<String> {
 /// (primitives like `"int"`, arrays, unresolved). Used for
 /// `FieldType` / `ReturnType` / `ParameterType` and `GetType` on
 /// primitives/arrays.
-pub fn make_type_from_name(ctx: &VmContext, name: &str) -> Value {
+pub(crate) fn make_type_from_name(ctx: &VmContext, name: &str) -> Value {
     // add-reflection-array-element-type: an array type name carries a `[]` suffix
     // (`typeof(int[])` emits "int[]"; array field/param type tags are "int[]").
     // Build a synthetic array `Type` (Name "Array", FullName "Std.Array" —
@@ -208,7 +208,7 @@ pub(super) fn primitive_fqn(name: &str) -> Option<&'static str> {
 /// resolved arg `Std.Type`s are attached to the `__typeArgs` slot so
 /// `GetGenericArguments()` returns them and `IsGenericTypeDefinition` is false.
 /// Empty `type_args` → the plain definition / non-generic Type.
-pub fn make_constructed_type(ctx: &VmContext, type_name: &str, type_args: &[String]) -> Value {
+pub(crate) fn make_constructed_type(ctx: &VmContext, type_name: &str, type_args: &[String]) -> Value {
     if type_args.is_empty() {
         return make_type_from_name(ctx, type_name);
     }
@@ -301,7 +301,7 @@ pub(super) fn resolve_dotless_simple(ctx: &VmContext, name: &str) -> Option<Arc<
 }
 
 /// The display name exposed by `Type.FullName`.
-pub fn type_full_name(ty: &Value) -> Value {
+pub(crate) fn type_full_name(ty: &Value) -> Value {
     read_obj_slot(ty, "__fullName")
 }
 

@@ -121,7 +121,7 @@ impl LazyLoader {
                     // dep lists but nothing loads it. Must stay off stdout/stderr —
                     // it otherwise pollutes golden-comparison test output for every
                     // module that transitively references the merged package.
-                    Err(e) => tracing::debug!(
+                    Err(e) => crate::tracing::debug!(
                         "transitive dep zpkg `{}` not prefetched (resolves lazily / merged away): {e}",
                         dep.file
                     ),
@@ -129,7 +129,7 @@ impl LazyLoader {
             }
         }
 
-        tracing::debug!("lazy-loaded zpkg `{file_name}` from {path_str}");
+        crate::tracing::debug!("lazy-loaded zpkg `{file_name}` from {path_str}");
         Ok(())
     }
 
@@ -211,7 +211,7 @@ impl LazyLoader {
                     Ok(cand) => {
                         self.declared_zpkgs.insert(dep.file.clone(), cand);
                     }
-                    Err(e) => tracing::warn!(
+                    Err(e) => crate::tracing::warn!(
                         "ModuleLoader: cannot read dep zpkg meta `{}`: {e}", dep.file
                     ),
                 }
@@ -344,14 +344,14 @@ impl LazyLoader {
             // runtime-ambiguous-use-site: remember it for the use site; registration stays first-wins.
             Redefined::Ambiguous => {
                 self.note_ambiguous_function(name);
-                tracing::warn!(
+                crate::tracing::warn!(
                     "duplicate function `{name}` from `{source}`: already provided by an \
                      earlier-loaded package; keeping the first-loaded one. Which package wins is \
                      decided by load order — remove or rename one of them (a stale copy of a \
                      renamed package in a libs dir is the usual cause)."
                 );
             }
-            Redefined::Expected => tracing::debug!(
+            Redefined::Expected => crate::tracing::debug!(
                 "function `{name}` from `{source}` already registered; keeping the resident one \
                  (ad-hoc module load — redefinition is expected here)"
             ),
@@ -362,14 +362,14 @@ impl LazyLoader {
         match redefined {
             Redefined::Ambiguous => {
                 self.note_ambiguous_type(name);   // runtime-ambiguous-use-site：同上
-                tracing::warn!(
+                crate::tracing::warn!(
                     "duplicate type `{name}` from `{source}`: already provided by an \
                      earlier-loaded package; keeping the first-loaded one. Which package wins is \
                      decided by load order — remove or rename one of them (a stale copy of a \
                      renamed package in a libs dir is the usual cause)."
                 );
             }
-            Redefined::Expected => tracing::debug!(
+            Redefined::Expected => crate::tracing::debug!(
                 "type `{name}` from `{source}` already registered; keeping the resident one \
                  (ad-hoc module load — redefinition is expected here)"
             ),
@@ -393,7 +393,7 @@ impl LazyLoader {
                 break;
             }
             if round >= fixup_cap {
-                tracing::error!(
+                crate::tracing::error!(
                     "inheritance fixup did not converge after {fixup_cap} rounds while \
                      loading `{source}` (still fixing {n}/round); likely duplicate \
                      field names or a base-class cycle. Unconverged: {:?}",

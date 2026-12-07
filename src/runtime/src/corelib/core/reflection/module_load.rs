@@ -5,7 +5,7 @@ use super::*;
 /// (component injection, project hooks, `[analyzers]` zpkgs, and the test runner, which then
 /// discovers tests by reflection): merge the program (+ dependency closure) into the live
 /// registries. Returns Null.
-pub fn load_module(ctx: &VmContext, path: &crate::object::Str) -> anyhow::Result<Value> {
+pub(crate) fn load_module(ctx: &VmContext, path: &crate::object::Str) -> anyhow::Result<Value> {
     let path = path.to_string();
     // Static fields of the loaded closure need nothing here: their initializers are
     // per-type and run lazily at first use, and `load_module_into_vm` already drains
@@ -24,7 +24,7 @@ pub fn load_module(ctx: &VmContext, path: &crate::object::Str) -> anyhow::Result
 /// called via `MethodInfo.Invoke`. Idempotent per module name (first-wins merge,
 /// like `__load_module`). Returns `true` on success; a malformed/empty buffer or
 /// missing lazy loader throws. (add-z42-repl)
-pub fn load_bytecode_in_memory(ctx: &VmContext, bytes_arr: &Value) -> anyhow::Result<Value> {
+pub(crate) fn load_bytecode_in_memory(ctx: &VmContext, bytes_arr: &Value) -> anyhow::Result<Value> {
     let args = [*bytes_arr];
     let args: &[Value] = &args;
     let bytes = match args.first() {
@@ -76,7 +76,7 @@ pub fn load_bytecode_in_memory(ctx: &VmContext, bytes_arr: &Value) -> anyhow::Re
 /// AFTER join. `jobs <= 0` → auto (available cores); `1` → sequential. Order is
 /// preserved. On a run error the captured stdout gets a `<z42-run-error: …>`
 /// marker so the caller's comparison fails visibly.
-pub fn run_goldens_isolated(
+pub(crate) fn run_goldens_isolated(
     ctx: &VmContext, paths_arr: &Value, entries_arr: &Value,
     libs_dir: &crate::object::Str, jobs: i64,
 ) -> anyhow::Result<Value> {
@@ -202,21 +202,21 @@ pub(super) fn run_one_golden_isolated(
 /// 收进来:仍是桩,但失败是类型化的 `NotImplementedException`(实参收 `&Value`,
 /// 保证无论传什么先报「未实现」而不是先卡在参数校验上)。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__load_module", reenters)]
-    pub fn load(ctx: &VmContext, path: &crate::object::Str) -> Result<Value, BuiltinError> {
+    pub(crate) fn load(ctx: &VmContext, path: &crate::object::Str) -> Result<Value, BuiltinError> {
         reentry(ctx, load_module(ctx, path))
     }
 
     #[builtin(name = "__load_bytecode_in_memory", reenters)]
-    pub fn load_bytes(ctx: &VmContext, bytes: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn load_bytes(ctx: &VmContext, bytes: &Value) -> Result<Value, BuiltinError> {
         reentry(ctx, load_bytecode_in_memory(ctx, bytes))
     }
 
     #[builtin(name = "__run_goldens_isolated", reenters)]
-    pub fn run_goldens(
+    pub(crate) fn run_goldens(
         ctx: &VmContext, paths: &Value, entries: &Value,
         libs_dir: &crate::object::Str, jobs: i64,
     ) -> Result<Value, BuiltinError> {
@@ -233,14 +233,14 @@ pub mod typed {
     /// `Std.Runtime.Runtime.LoadZpkg(string)` — DEFERRED 桩:按逻辑名动态加载 zpkg
     /// 的 VM 入口尚未实现，workload 由宿主解析与派发。
     #[builtin(name = "__load_zpkg")]
-    pub fn load_zpkg(_name: &Value) -> Result<(), BuiltinError> {
+    pub(crate) fn load_zpkg(_name: &Value) -> Result<(), BuiltinError> {
         Err(not_implemented("__load_zpkg"))
     }
 
     /// `Std.Runtime.Runtime.CallStatic(string, string[])` — DEFERRED 桩:按全限定名
     /// 驱动 `(string[]) -> int` 入口点的 VM 侧派发尚未实现。
     #[builtin(name = "__call_static")]
-    pub fn call_static(_fqn: &Value, _args: &Value) -> Result<i64, BuiltinError> {
+    pub(crate) fn call_static(_fqn: &Value, _args: &Value) -> Result<i64, BuiltinError> {
         Err(not_implemented("__call_static"))
     }
 }

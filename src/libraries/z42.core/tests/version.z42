@@ -41,6 +41,25 @@ void test_compare_ordering() {
 }
 
 [Test]
+void test_compare_strings_by_version_not_lexically() {
+    // string order puts "0.10.0" before "0.9.0"
+    Assert.Equal(-1, Version.Compare("0.9.0", "0.10.0"));
+    Assert.Equal(1, Version.Compare("0.10.0", "0.9.0"));
+    Assert.Equal(0, Version.Compare("0.10.0", "0.10.0"));
+    // fewer components sorts first, same as CompareTo
+    Assert.Equal(-1, Version.Compare("0.8", "0.8.0"));
+}
+
+[Test]
+void test_compare_strings_unparsable_sort_before_versions() {
+    Assert.Equal(-1, Version.Compare("nightly", "0.8.0"));
+    Assert.Equal(1, Version.Compare("0.8.0", "nightly"));
+    // neither is a version: string order
+    Assert.Equal(-1, Version.Compare("alpha", "beta"));
+    Assert.Equal(0, Version.Compare("alpha", "alpha"));
+}
+
+[Test]
 void test_equals() {
     Assert.True(new Version(1, 2, 3).Equals(new Version(1, 2, 3)));
     Assert.False(new Version(1, 2, 3).Equals(new Version(1, 2, 4)));

@@ -4,6 +4,10 @@
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicPtr, AtomicU16, AtomicU32, AtomicU8, Ordering};
 
+/// Alignment of GC block chunks and standalone leaked blocks (16 B satisfies every 8-byte header
+/// and bumped block start with margin).
+pub(crate) const BLOCK_ALIGN: usize = 16;
+
 /// Payload kind of a variable-length GC block. Since a `VarRegion` mixes payload types in
 /// one allocator, the block header records which kind it holds so the GC tracer knows how to
 /// scan the payload. Every array is one block (object model R9: the header's kind word holds the

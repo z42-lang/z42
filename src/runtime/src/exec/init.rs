@@ -76,7 +76,7 @@ impl Initialization<'_> {
     /// 初始化器）不执行，且结果随「之前有没有别的类型被查过」而变。
     pub fn register_cctor_of(&self, td: &crate::object::TypeDesc) {
         if let Some(f) = td.cctor_func() {
-            tracing::debug!("cctor-register: type `{}` -> `{}`", td.name, f);
+            crate::tracing::debug!("cctor-register: type `{}` -> `{}`", td.name, f);
             self.ctx.core.runtime.cctors.register(&td.name, f);
         }
     }
@@ -327,7 +327,7 @@ impl Initialization<'_> {
             )),
         };
 
-        tracing::debug!("running static ctor `{claimed}` for type `{class_fq}`");
+        crate::tracing::debug!("running static ctor `{claimed}` for type `{class_fq}`");
         // 跑 cctor。
         //
         // ⚠️ 查找必须**先走主模块的 func_index、再回落惰性加载器**。

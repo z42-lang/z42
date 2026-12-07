@@ -60,7 +60,7 @@ bool _cmsHasCode(CompileArtifacts art, string code) {
         CompiledModuleZ cm = art.Cms[i];
         int di = 0;
         while (di < cm.DiagCount) {
-            if (cm.DiagMsgs[di].Contains(code)) { return true; }
+            if (cm.DiagMsgs()[di].Contains(code)) { return true; }
             di = di + 1;
         }
         i = i + 1;

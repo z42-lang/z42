@@ -706,12 +706,8 @@ int _reportCompileErrors(CompileArtifacts art, string[] dispSrcs) {
         int ei = 0;
         bool claimed = false;
         while (ei < art.CmCount) {
-            CompiledModuleZ cm = cms[ei];
-            if (cm.ErrorCount > 0) {
-                string origin = ei < dispSrcs.Length ? dispSrcs[ei] : "<generated>";
-                ConsoleError.WriteLine("z42c build: " + cm.ErrorCount.ToString() + " error(s) in " + origin);
-                int di = 0;
-                while (di < cm.DiagCount) { ConsoleError.WriteLine("  " + cm.DiagMsgs[di]); di = di + 1; }
+            if (cms[ei].ErrorCount > 0) {
+                _reportDiagGroup(cms[ei], _cuOrigin(dispSrcs, ei), true);
                 claimed = true;
             }
             ei = ei + 1;
@@ -721,38 +717,45 @@ int _reportCompileErrors(CompileArtifacts art, string[] dispSrcs) {
             ConsoleError.WriteLine("z42c build: " + art.ErrorCount.ToString()
                 + " error(s), but no compilation unit reported them (this is a z42c bug)");
         }
+        _reportWarnings(cms, art.CmCount, dispSrcs);
         return ExitCode.BuildError;
     }
     return 0;
 }
 
-// ── ⑪b 警告呈现（report-crosspkg-duplicate-type）+ entry 校验 ─────────────────────
-int _reportWarningsAndEntry(CompileArtifacts art, string[] dispSrcs, bool isExe, ProjectManifest pm) {
-    // 🔴 在此前，**两个诊断打印点都被 `ErrorCount > 0` 罩着** ⇒ z42c 从不单独打印任何 warning：
-    // 一个文件若只有 warning 没有 error，`DiagMsgs` 里装着它、却一个字也不会出现在终端。
-    // 于是 W0700（switch 不穷尽）/ W0603 / W0604 / deprecated 这些码**一直是哑的**——
-    // 「从不打印的门 = 没有门」，与本 change 要修的是同一族毛病。
-    //
-    // 打开它的代价实测为 **0**：stdlib 25 个包 + z42c 自建全跑一遍，共 0 条 warning
-    // （量法是临时给这里加打印再全量构建）。warning 不改退出码，只出 stderr。
-    // 🔴 循环上界与错误循环同口径：**`art.CmCount` 而不是 `srcs.Length`**
-    // （warnings-survive-cache）。错误那格在 fix-generated-cu-errors-invisible 里已经改过并写明
-    // 理由，这一条当时没跟着改 ⇒ **generator 产出的 CU 里的警告一条也不会打印**。
-    // 少一格不像错误那格会崩（越界读），所以它更安静、也更容易一直留着。
-    // 生成 CU 没有真实源文件名 → 标 `<generated>`，与错误那格逐字一致。
-    if (art.ErrorCount == 0) {
-        int wi = 0;
-        while (wi < art.CmCount) {
-            CompiledModuleZ wcm = art.Cms[wi];
-            if (wcm.DiagCount > 0) {
-                string worigin = wi < dispSrcs.Length ? dispSrcs[wi] : "<generated>";
-                ConsoleError.WriteLine("z42c build: " + wcm.DiagCount.ToString() + " warning(s) in " + worigin);
-                int wd = 0;
-                while (wd < wcm.DiagCount) { ConsoleError.WriteLine("  " + wcm.DiagMsgs[wd]); wd = wd + 1; }
-            }
-            wi = wi + 1;
-        }
+// 第 i 个 CU 的呈现名；generator 产出的 CU 排在用户 CU 之后，没有源文件 ⇒ <generated>。
+string _cuOrigin(string[] dispSrcs, int i) {
+    return i < dispSrcs.Length ? dispSrcs[i] : "<generated>";
+}
+
+// 一个 CU 的一类诊断（错误或警告）成段：段头的条数与段内的行数一致——同文件的警告不属于错误段。
+void _reportDiagGroup(CompiledModuleZ cm, string origin, bool errors) {
+    int n = cm.ErrorCount;
+    if (!errors) { n = cm.DiagCount - cm.ErrorCount; }
+    if (n <= 0) { return; }
+    string kind = errors ? " error(s) in " : " warning(s) in ";
+    ConsoleError.WriteLine("z42c build: " + n.ToString() + kind + origin);
+    int di = 0;
+    while (di < cm.DiagCount) {
+        if (cm.DiagAt(di).IsError() == errors) { ConsoleError.WriteLine("  " + cm.DiagText(di)); }
+        di = di + 1;
     }
+}
+
+// 警告逐文件成段。不看 `ErrorCount`：有错的构建同样打——修完错再构建，不该才第一次看到别的文件的警告。
+// warning 不改退出码，只出 stderr。
+void _reportWarnings(CompiledModuleZ[] cms, int count, string[] dispSrcs) {
+    int wi = 0;
+    while (wi < count) {
+        _reportDiagGroup(cms[wi], _cuOrigin(dispSrcs, wi), false);
+        wi = wi + 1;
+    }
+}
+
+// ── ⑪b 警告呈现 + entry 校验 ───────────────────────────────────────────────────────
+// 无错的构建在这里打警告；有错的构建在 `_reportCompileErrors` 里已经打过，两条路同一个 `_reportWarnings`。
+int _reportWarningsAndEntry(CompileArtifacts art, string[] dispSrcs, bool isExe, ProjectManifest pm) {
+    _reportWarnings(art.Cms, art.CmCount, dispSrcs);
     // entry 校验（单产物 exe 专属）。多目标（ExeCount>0）在各自所选模块中识别入口，
     // 共享编译的自动探测 ambiguous/missing 与其无关 → 跳过（unify-run-modes P3）。
     if (isExe && pm.ExeCount == 0 && art.EntryStatus == "ambiguous") {

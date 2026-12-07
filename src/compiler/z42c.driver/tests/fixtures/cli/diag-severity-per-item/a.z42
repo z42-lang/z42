@@ -1,0 +1,11 @@
+namespace Mixed;
+
+public enum Color { Red, Green, Blue }
+
+public static class A {
+    // E0401：调用不存在的函数
+    public static int Broken() { return Missing(); }
+
+    // W0700：对 enum 不穷尽的 switch 表达式。不能加 `_` 兜底，那会让警告消失
+    public static int Rank(Color c) { return c switch { Color.Red => 1, Color.Green => 2 }; }
+}
