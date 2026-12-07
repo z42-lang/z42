@@ -11,10 +11,9 @@ fn input(name: &str) -> PathBuf {
     std::env::var_os(name).map(PathBuf::from).expect("component verification must supply packaged fixture paths")
 }
 fn native_loading() -> z42::loader::NativeLoading {
-    z42::loader::NativeLoading {
-        search_dirs: vec![input("Z42_TEST_ENGINE_COMPONENT_DIR")],
-        ..Default::default()
-    }
+    let mut native = z42::loader::NativeLoading::default();
+    native.search_dirs = vec![input("Z42_TEST_ENGINE_COMPONENT_DIR")];
+    native
 }
 
 struct DirectoryResolver(PathBuf);
