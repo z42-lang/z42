@@ -44,6 +44,15 @@
 //! use z42::host::LoadOptions;
 //! let _ = LoadOptions::default().search_dirs;
 //! ```
+//! The directory of the loaded program is registered by `LoadedProgram::load_file`, not by the host:
+//! ```compile_fail
+//! use z42::host::LoadOptions;
+//! let _ = LoadOptions::default().native.program_dirs;
+//! ```
+//! ```compile_fail
+//! use z42::host::LoadOptions;
+//! let _ = LoadOptions::default().native.with_program_directory(std::path::Path::new(""));
+//! ```
 //! ```compile_fail
 //! use z42::host::LoadedProgram;
 //! let _ = LoadedProgram::load_file_with_package_search;

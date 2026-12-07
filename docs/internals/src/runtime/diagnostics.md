@@ -135,8 +135,9 @@ chrome/perfetto trace 常见于「每帧 enter/exit 精确计时」的 **span �
 
 - **park 直方图**（常开）：`VmCore.diagnostics.park_histogram` 在 `threads::safepoint::park_until_idle` 计时——只 GC 暂停
   slow path 跑，热 `check_safepoint` 零成本。surface `park_count`/`park_us_total`/`park_max_us`。
-- **用户锁争用**（`profile-contention` feature）：`corelib::sync` 的 `Std.Threading.Mutex`/`RwLock` acquire
-  经 `try_lock` miss 判争用 → `lock_contentions`/`lock_wait_us`；默认构建 `#[cfg(not)]` 零分支。
+- **用户锁争用**（`profile-contention` feature）：`Std.Threading.Mutex`/`RwLock` 都建在 `Monitor` 上
+  （`corelib/core/monitor.rs`），`enter` 确认被别的线程持有后由私有的 `ContentionProbe` 计一次争用并计时
+  「自旋 + park 等待」整段 → `lock_contentions`/`lock_wait_us`；默认构建下探针是零大小类型，两个调用内联成空。
 - **`Std.Diagnostics.RuntimeStats.Counters()`**：11 只读属性（7 counter + allocations + 3 分代）暴露给 z42
   脚本；backing `__diag_counters` builtin 按名投影。**注意命名**：新 stdlib 简名须先 grep `src/libraries/`
   确认不撞 prelude（尤 `z42.core`）——冲突可能不报编译错，而在 inline 语境**静默误绑 Null**（P1c 大坑）。

@@ -138,7 +138,7 @@ GC 的 chunk 分配、代数与弱句柄 epoch 校验仍由 `gc/var_region` 管�
 | `crates/z42-rs/` | Rust 类型与模块编写辅助；不链接 VM | 在用（高层能力待 C5） |
 | `crates/z42-macros/` | proc macro 入口（`methods`、`module!`；`Z42Type` derive / `trait_impl` 待 C5，现报 `compile_error!`） | 在用 |
 | `crates/z42-compression/` | 压缩后端 cdylib（`z42.compression` 的 native 侧） | 在用 |
-| `crates/z42-repl/` | host-only REPL 行编辑器 cdylib（`z42i`，被 `z42vm` 懒 dlopen） | 在用 |
+| `crates/z42-repl/` | REPL 脚本模块（Core 经 `repl` feature 静态链接）与 host-only 行编辑器 cdylib（`z42i`，被 `z42vm` 懒 dlopen） | 在用 |
 
 > apphost 的**进程外**运行时解析在桌面 apphost 桩的 `hostrun` 模块
 > （`src/toolchain/workload/desktop/platform/apphost/src/hostrun.rs`），不是本 workspace 的 crate。
@@ -159,7 +159,7 @@ xtask test e2e                                # VM golden 端到端（interp + j
 
 ### Cargo features
 
-`default = ["cli", "interp", "jit", "native-interop", "net", "tls"]`（桌面）。平台预设经
+`default = ["cli", "interp", "jit", "native-interop", "net", "tls", "repl"]`（桌面）。平台预设经
 `--no-default-features --features <wasm|ios|android>` 裁剪。
 
 | feature | 作用 |
@@ -170,6 +170,7 @@ xtask test e2e                                # VM golden 端到端（interp + j
 | `native-interop` | Tier 1 类型注册与 libffi 调用；启用 component-loading 与 SDK types |
 | `net` | `Std.Net` socket（TCP / UDP / DNS，Rust 标准库 net 模块 + `socket2`）。关掉时网络 builtin 抛 `NetUnsupportedException` |
 | `tls` | 在 `net` 之上加 rustls TLS 客户端（`ring` 后端 + `webpki-roots`）。关掉时 `__tls_*` 抛 `NetUnsupportedException` |
+| `repl` | 静态链接 REPL 脚本模块（`z42_repl`，供 `z42i` 使用）；两个桌面预设启用，`ios` / `android` / `wasm` 不含 |
 | `mimalloc-alloc` | 最终静态宿主 `z42vm_static` 选择 mimalloc；动态 SDK 使用共享 std 的 System 分配器 |
 
 ## 关联文档

@@ -9,7 +9,7 @@ interop 校验、注册和查询 native 描述符，并负责脚本值与 C 值�
 | 提供方 | 实现 | 注册方式 |
 |---|---|---|
 | `z42.core` | `src/corelib/` | `NativeProvider` 提交内部 `BuiltinDesc` |
-| `z42_repl` | `crates/z42-repl/src/registration.rs` | `z42_repl_module_v1` 返回 C 描述符 |
+| `z42_repl` | `crates/z42-repl/src/registration.rs` | `z42_repl_module_v1` 返回 C 描述符；Core 经 `repl` feature 静态链接（桌面预设启用） |
 | `z42_compression` | `crates/z42-compression/src/registration.rs` | `z42_compression_module_v1` 返回 C 描述符 |
 
 `RegistryBuilder` 在发布前校验整个提供方，拒绝空名、重复提供方和同一提供方内重复函数。`freeze` 产生不可变快照，同时生成内部 builtin 执行表及 metadata 名称/ID 目录。不同提供方可以导出同名函数，裸名歧义不会按注册顺序选择胜者。BuiltinId 只在当前执行实例内有效，字节码仍保存名称。

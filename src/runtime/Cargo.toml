@@ -44,7 +44,7 @@ parking_lot = "0.12"
 blake3 = "1"
 
 z42-compression = { path = "crates/z42-compression", default-features = false, optional = true }
-z42-repl = { path = "crates/z42-repl", default-features = false }
+z42-repl = { path = "crates/z42-repl", default-features = false, optional = true }
 z42-rs = { path = "crates/z42-rs", default-features = false }
 
 socket2 = { version = "0.6", features = ["all"], optional = true }
@@ -65,13 +65,13 @@ z42-macros = { path = "crates/z42-macros" }
 [features]
 cli = ["dep:clap", "dep:tracing-subscriber", "dep:serde_json"]
 # 桌面打包图的命名预设（xtask 只传名，内容归 runtime 自身；R0）。
-desktop-dynamic = ["cli", "interp", "jit", "shared-core", "native-interop", "net", "tls"]
-desktop-static  = ["static-embedding", "interp", "jit", "native-interop", "net", "tls"]
+desktop-dynamic = ["cli", "interp", "jit", "shared-core", "native-interop", "net", "tls", "repl"]
+desktop-static  = ["static-embedding", "interp", "jit", "native-interop", "net", "tls", "repl"]
 ios-static      = ["ios", "static-embedding"]
 iossim-static   = ["ios", "jit", "static-embedding"]
 android-static  = ["android", "static-embedding"]
 wasm-static     = ["wasm", "static-embedding"]
-default              = ["cli", "interp", "jit", "native-interop", "net", "tls"]
+default              = ["cli", "interp", "jit", "native-interop", "net", "tls", "repl"]
 mimalloc-alloc       = ["dep:mimalloc"]
 dhat-heap            = ["dep:dhat"]
 profile-contention = []
@@ -89,6 +89,8 @@ tls                  = ["net", "dep:rustls", "dep:webpki-roots"]
 aot                  = []
 interp-only          = ["interp"]
 bundled-compression  = ["z42-compression/backend"]
+# 静态链接 REPL 脚本模块（z42i 用）；没有 REPL 的移动端 / wasm 图不启用。
+repl                 = ["dep:z42-repl"]
 wasm                 = ["interp", "interp-only"]
 ios                  = ["interp", "aot", "native-interop", "net", "tls"]
 android              = ["interp", "jit", "aot", "native-interop", "net", "tls"]
@@ -104,6 +106,8 @@ signal-hook-registry = "1.4"
 # the production runtime has no dependency on a concrete execution backend.
 [dev-dependencies]
 z42-compression = { path = "crates/z42-compression", default-features = false }
+# Tests audit the script descriptors of the independent libraries in every feature graph.
+z42-repl = { path = "crates/z42-repl", default-features = false }
 z42-profiler = { path = "crates/z42-profiler", default-features = false }
 z42-interp = { path = "crates/z42-interp", default-features = false }
 jsonschema = { version = "0.56", default-features = false }

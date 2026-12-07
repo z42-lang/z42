@@ -9,7 +9,7 @@
 | 入口 | 职责 |
 |---|---|
 | `native.rs` | 原生库开库、路径策略、每 VM 映像缓存与符号解析；装载事务归 interop::install |
-| `native_policy.rs` | 每 VM 原生代码来源许可与搜索目录，拒绝发生在探测、入口调用和缓存复用之前 |
+| `native_policy.rs` | 每 VM 原生代码来源许可、搜索目录与程序私有 native 目录（入口程序所在目录，只供程序按名请求的库），拒绝发生在探测、入口调用和缓存复用之前 |
 | `decode.rs` | Z42 程序解码、会话缓存入口与 LazyLoader 默认构造 |
 | `file_resolver.rs` | 宿主按逻辑文件名读取代码与启动配置 |
 | `dependency_candidates.rs` | 按包声明与导入命名空间发现惰性加载候选 |
@@ -18,7 +18,7 @@
 | `prelude.rs` | 按显式搜索路径读取首个可用的标准前奏包 |
 | `ffi.rs` | static/shared native 链接登记，不操作 host 会话或错误槽 |
 | `code.rs` | 通用原生映像装入、规范路径缓存、符号访问和进程代码保活；不解析消费者 ABI、不创建 VM 实例 |
-| `native_paths.rs` | 组件和独立运行时库共用的通用搜索目录策略 |
+| `native_paths.rs` | 组件和独立运行时库共用的通用搜索目录策略；运行时目录在前，程序私有 native 目录排最后 |
 | `native.rs` | 宿主注入的按名称路径服务、通用模块及 Tier 1 注册入口，调用 code 装入映像 |
 | `linked.rs` | 任意合法逻辑库名的已链接符号解析器与组合根入口查询，先于动态候选；不维护具体库白名单 |
 | `state.rs` | `LoaderState`：每 VM 惰性加载器、上下文、初始化队列与 VFS 依赖 |
