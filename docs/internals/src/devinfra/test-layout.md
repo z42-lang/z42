@@ -182,7 +182,8 @@ Rust 侧的 `*_tests.rs` 与 `tests/*.rs` 按 cargo 惯例，不在此列。
 （`Std.Platform.Capabilities()`），未知名字一律视为「缺」（deny-by-default）。
 
 **`// requires-caps:` 的写法**：源码里**单独一行** `// requires-caps: fs, env`（trim 后以 `// requires-caps:` 开头；
-散文里提到这个词不算声明）。单文件用例写在文件里，目录用例写在任一 `.z42` 里（取并集）。谁读它：
+散文里提到这个词不算声明）。一个文件只写一行——运行期每个文件只读第一行。单文件用例写在文件里，目录用例写在
+任一 `.z42` 里（取并集）。谁读它：
 
 - app 语料：xtask 写进 bundle manifest 的 `requires`，设备上的 `BundleRunner` 在**加载模块之前**对照，
   缺能力 → skipped、不加载（判定细节见[跨平台测试 §4](../testing/cross-platform.md)）；
@@ -191,7 +192,8 @@ Rust 侧的 `*_tests.rs` 与 `tests/*.rs` 按 cargo 惯例，不在此列。
 
 **能力词表**。只能使用「已生效」的名字：deny-by-default 下，运行期不报告的名字会让用例在**所有平台**上
 被静默跳过。`xtask check layout` 检查两件事：「已生效」区与 `platform.rs` 的 `builtin_platform_caps` 双向相等；
-`src/**/*.z42` 里的能力声明只用「已生效」的名字。
+`src/**/*.z42` 里的能力声明只用「已生效」的名字，且一个文件里不出现第二条声明（校验过了运行期也不读）。
+解析只有一份（`common/harness/execution_profile.z42`），门禁与运行期读同一个函数。
 
 已生效（运行期报告）：
 

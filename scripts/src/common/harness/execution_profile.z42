@@ -94,26 +94,29 @@ string _epProfileJson(string[] tiers, string[] aotPkgs, VmCaps vm) {
         + _epNormArch(vm.Arch) + "\"}, \"caps\": " + _epJsonStrArr(vm.Caps) + "}";
 }
 
-// ── scenario capability gating ───────────────────────────────────────────────
+// ── capability declarations ─────────────────────────────────────────────────
+
+// 一行 `// requires-caps: a, b` 声明（trim 过）：冒号之后的全部内容按逗号切开，去空白、去空项。
+// 运行期跳过与 `check layout` 的能力名校验共用这一份解析。
+bool _isCapsDecl(string line) { return line.StartsWith("// requires-caps:"); }
+string[] _capsDeclNames(string decl) {
+    List<string> res = new List<string>();
+    foreach (var raw in decl.Substring(decl.IndexOf(":") + 1).Split(",")) {
+        string c = raw.Trim();
+        if (c.Length > 0) { res.Add(c); }
+    }
+    return res.ToArray();
+}
 
 // Parse a scenario's `// requires-caps: a, b` declaration → the capability names
 // it needs. Empty if none declared. Lets the harness skip a scenario on a VM
 // that lacks a capability (e.g. `threads` on wasm) instead of crashing.
+// 只读第一行声明，且只认「整行就是声明」。散文里提到这个词不算——宽松匹配会把一句说明解析成
+// 能力名，让整个用例在所有平台上被静默跳过。同一文件里的第二条声明由 `check layout` 报错。
 string[] _epScenarioRequiredCaps(string src) {
     foreach (var line in src.Split("\n")) {
         string ln = line.Trim();
-        // 只认「整行就是声明」：trim 后以 `// requires-caps:` 开头。散文里提到这个词不算——
-        // 宽松匹配会把一句说明解析成能力名，让整个用例在所有平台上被静默跳过。
-        if (ln.StartsWith("// requires-caps:")) {
-            string[] kv = ln.Split(":");
-            if (kv.Length < 2) { return new string[0]; }
-            List<string> res = new List<string>();
-            foreach (var raw in kv[1].Split(",")) {
-                string c = raw.Trim();
-                if (c.Length > 0) { res.Add(c); }
-            }
-            return res.ToArray();
-        }
+        if (_isCapsDecl(ln)) { return _capsDeclNames(ln); }
     }
     return new string[0];
 }
