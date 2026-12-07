@@ -79,18 +79,18 @@ string _desktopPublishDir(string root, string tomlPath) {
     string abs = _absToml(root, tomlPath);
     string pub = _tomlField(abs, "platform.desktop.publish_dir", "");
     if (pub.Length > 0) { return _resolveFromToml(abs, pub); }
-    return _cleanPath(Path.Join(_tomlLayout(root, tomlPath).OutputDir, "publish"));
+    return Path.Normalize(Path.Join(_tomlLayout(root, tomlPath).OutputDir, "publish"));
 }
 
 // built zpkg path = dist dir + [project].name + ".zpkg".
 string _toolchainZpkg(string root, string tomlPath) {
-    return _cleanPath(Path.Join(_toolchainDistDir(root, tomlPath),
+    return Path.Normalize(Path.Join(_toolchainDistDir(root, tomlPath),
         _tomlField(_absToml(root, tomlPath), "project.name", "") + ".zpkg"));
 }
 
 // dist 目录（`_toolchainZpkg` 与 payload 完整性门共用）。
 string _toolchainDistDir(string root, string tomlPath) {
-    return _cleanPath(_tomlLayout(root, tomlPath).DistDir);
+    return Path.Normalize(_tomlLayout(root, tomlPath).DistDir);
 }
 
 // self-contained z42c.driver dist (driver + compiler siblings colocated). Usable directly as the z42c seed

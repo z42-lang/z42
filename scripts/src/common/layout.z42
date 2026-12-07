@@ -16,7 +16,6 @@
 //      artifacts/ 布局就得逐个找。`xtask layout` 把它们打印成目录树，也按相对路径给 CI / 脚本查询。
 namespace Z42Xtask;
 
-using Std.Collections;
 using Std.IO;
 // ⚠️ 这个命名空间**不能随手改名**：xtask 是**两头都挂在上一代 SDK 上**的消费者 —— CI 用下载的
 // nightly SDK libs **编译** xtask.zpkg，之后又用**本轮新建的 flat** 当 `Z42_LIBS` **运行**它。
@@ -38,36 +37,24 @@ string _compilerWsToml(string root) { return Path.Join(root, "src/compiler/z42.w
 
 // ── per-member dist (READ FROM workspace.toml — single source with z42c) ──────
 
-// Collapse `x/..` segments. z42 stdlib has no Path.Normalize, and the output_dir
-// templates use `../../` to ascend from the workspace dir to the repo root; without
-// this the joined path keeps literal `..`, which is filesystem-equivalent but breaks
-// xtask's textual path handling (e.g. prefix-strip staging) and muddies diffs.
-string _cleanPath(string p) {
-    bool rooted = p.Length > 0 && (p.CharAt(0) == '/');
-    List<string> stack = new List<string>();
-    foreach (var s in p.Split("/")) {
-        if (s.Length == 0 || s == ".") { continue; }
-        if (s == ".." && stack.Count > 0 && stack[stack.Count - 1] != "..") { stack.RemoveAt(stack.Count - 1); }
-        else { stack.Add(s); }
-    }
-    string r = String.Join("/", stack.ToArray());
-    return rooted ? "/" + r : r;
-}
-
-// Per-member dist / cache directory — 委托 z42.project 的 `WorkspaceLayout`（z42c 的 `PlanLayout` 与
-// `BuildLayout.Resolve` 的成员布局用的同一份实现）。
+// Per-member dist / cache directory — delegated to z42.project's `WorkspaceLayout`, the same
+// implementation z42c's `PlanLayout` and `BuildLayout.Resolve` use for member layout. The
+// output_dir templates use `../../` to ascend from the workspace dir to the repo root; the joined
+// path keeps literal `..`, which is filesystem-equivalent but breaks xtask's textual path handling
+// (e.g. prefix-strip staging) and muddies diffs — hence `Path.Normalize`, the same call
+// `BuildLayout.Resolve` makes on the same values.
 string _memberDist(string wsToml, string member, string profile) {
-    return _cleanPath(Path.Join(_memberOutputDir(wsToml, member, profile), "dist"));
+    return Path.Normalize(Path.Join(_memberOutputDir(wsToml, member, profile), "dist"));
 }
 string _memberCache(string wsToml, string member, string profile) {
     WorkspaceManifest ws = ManifestLoader.LoadWorkspace(wsToml);
     string wsDir = Path.GetDirectoryName(wsToml);
     string outAbs = _memberOutputDir(wsToml, member, profile);
-    return _cleanPath(WorkspaceLayout.MemberCacheDir(ws, wsDir, "", member, profile, outAbs));
+    return Path.Normalize(WorkspaceLayout.MemberCacheDir(ws, wsDir, "", member, profile, outAbs));
 }
 string _memberOutputDir(string wsToml, string member, string profile) {
     WorkspaceManifest ws = ManifestLoader.LoadWorkspace(wsToml);
-    return _cleanPath(WorkspaceLayout.MemberOutputDir(ws, Path.GetDirectoryName(wsToml), "", member, profile));
+    return Path.Normalize(WorkspaceLayout.MemberOutputDir(ws, Path.GetDirectoryName(wsToml), "", member, profile));
 }
 
 // Workspace build root = the output_dir template's literal prefix (everything before the first
@@ -78,14 +65,14 @@ string _wsBuildRoot(string wsToml) {
     int k = tpl.IndexOf("${");
     string prefix = k >= 0 ? tpl.Substring(0, k) : tpl;
     string wsDir = Path.GetDirectoryName(wsToml);
-    return _cleanPath(Path.IsRooted(prefix) ? prefix : Path.Join(wsDir, prefix));
+    return Path.Normalize(Path.IsRooted(prefix) ? prefix : Path.Join(wsDir, prefix));
 }
 
-// `p` relative to the repo root (both cleaned); "" when `p` is not under root. Used to mirror
+// `p` relative to the repo root (both normalized); "" when `p` is not under root. Used to mirror
 // a toml-resolved product dir into a staging tree at the same relative location.
 string _rootRel(string root, string p) {
-    string r = _cleanPath(root.Replace("\\", "/"));
-    string u = _cleanPath(p.Replace("\\", "/"));
+    string r = Path.Normalize(root);
+    string u = Path.Normalize(p);
     if (u.StartsWith(r + "/")) { return u.Substring(r.Length + 1, u.Length - r.Length - 1); }
     return "";
 }
@@ -182,10 +169,10 @@ string _workMirror(string root, string path) {
 }
 
 string _mirrorUnder(string root, string path, string base, string who) {
-    string p = _cleanPath(path.Replace("\\", "/"));
-    string b = _cleanPath(base);
+    string p = Path.Normalize(path);
+    string b = Path.Normalize(base);
     if (p == b || p.StartsWith(b + "/")) { return p; }
-    string srcRoot = _cleanPath(Path.Join(root, "src"));
+    string srcRoot = Path.Normalize(Path.Join(root, "src"));
     if (p.StartsWith(srcRoot + "/")) { return Path.Join(b, p.Substring(srcRoot.Length + 1)); }
     if (p.StartsWith("src/")) { return Path.Join(b, p.Substring(4)); }
     throw new Exception(who + ": path is under neither src/ nor " + b + ": " + path);
@@ -201,7 +188,7 @@ string _workOut(string root, string componentSrc, string name) {
 // （夹具拷贝住在 `<组件>/tests/fixtures/…`）就截到它之前，即组件本身；否则就是该工程的镜像。
 string _workRootOf(string root, string path) {
     string m = _workMirror(root, path);
-    string base = _cleanPath(_intermediateDir(root));
+    string base = Path.Normalize(_intermediateDir(root));
     string rel = m.Length > base.Length ? m.Substring(base.Length + 1) : "";
     string acc = base;
     foreach (var seg in rel.Split("/")) {
@@ -237,14 +224,14 @@ string _xtaskZpkg(string root) { return _toolchainZpkg(root, "scripts/xtask.z42.
 string _devTargetOutRoot(string root, string toml, string kind) {
     string sub = (kind == "bench") ? "benches" : "tests";
     string name = ManifestLoader.Load(toml).Project.Name;
-    string tu = _cleanPath(toml.Replace("\\", "/"));
-    if (tu.StartsWith(_cleanPath(Path.Join(root, "src/libraries")) + "/")) {
+    string tu = Path.Normalize(toml);
+    if (tu.StartsWith(Path.Normalize(Path.Join(root, "src/libraries")) + "/")) {
         return Path.Join(Path.GetDirectoryName(_memberDist(_libsWsToml(root), name, "debug")), sub);
     }
-    if (tu.StartsWith(_cleanPath(Path.Join(root, "src/compiler")) + "/")) {
+    if (tu.StartsWith(Path.Normalize(Path.Join(root, "src/compiler")) + "/")) {
         return Path.Join(Path.GetDirectoryName(_memberDist(_compilerWsToml(root), name, "debug")), sub);
     }
-    if (tu.StartsWith(_cleanPath(Path.Join(root, "src/toolchain")) + "/")) {
+    if (tu.StartsWith(Path.Normalize(Path.Join(root, "src/toolchain")) + "/")) {
         return Path.Join(Path.Join(_buildMirror(root, Path.GetDirectoryName(toml)), "debug"), sub);
     }
     return Path.Join(Path.Join(_workRootOf(root, Path.GetDirectoryName(toml)), "dev-targets/" + name), sub);
@@ -306,9 +293,11 @@ string[] _legacyReportDirs(string root) {
 }
 
 // abs 相对 artifacts/ 的路径；dir = true 加尾 /。不在 artifacts/ 下（如 --toolchain 指向外部 SDK）原样返回。
+// abs 为空（如还没建出来的 VM）返回空：Path.Normalize("") 给的是 "."。
 string _layoutRel(string root, string abs, bool dir) {
-    string a = _cleanPath(_artifactsDir(root).Replace("\\", "/"));
-    string p = _cleanPath(abs.Replace("\\", "/"));
+    if (abs.Length == 0) { return ""; }
+    string a = Path.Normalize(_artifactsDir(root));
+    string p = Path.Normalize(abs);
     string rel = p.StartsWith(a + "/") ? p.Substring(a.Length + 1) : p;
     return dir ? rel + "/" : rel;
 }

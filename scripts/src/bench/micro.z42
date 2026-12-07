@@ -119,7 +119,7 @@ int _countLines(string text) {
 string[] _microAllBenchOwnerNames() {
     var names = new List<string>();
     foreach (var project in _allUnitProjects(_root(), "bench")) { names.Add(ManifestLoader.Load(project).Project.Name); }
-    string[] ordered = names.ToArray(); _sortStrings(ordered);
+    string[] ordered = names.ToArray(); Array.Sort(ordered);
     return ordered;
 }
 
@@ -149,7 +149,7 @@ string _microSuspectOwners(string[] ownerNames, string suspects) {
         if (owner.Length == 0) { return ""; }
         if (!matched.Contains(owner)) { matched.Add(owner); }
     }
-    string[] ordered = matched.ToArray(); _sortStrings(ordered);
+    string[] ordered = matched.ToArray(); Array.Sort(ordered);
     return String.Join(",", ordered);
 }
 
@@ -158,7 +158,7 @@ string _microPath(string root, string path) { return Path.IsRooted(path) ? path 
 string _microOwnerNames(string[] projects) {
     var names = new List<string>();
     foreach (var project in projects) { names.Add(ManifestLoader.Load(project).Project.Name); }
-    string[] ordered = names.ToArray(); _sortStrings(ordered);
+    string[] ordered = names.ToArray(); Array.Sort(ordered);
     return String.Join(",", ordered);
 }
 
