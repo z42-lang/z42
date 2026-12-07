@@ -182,6 +182,14 @@ void _checkSelectionGapPlans(FlowConfig cfg) {
             && _strIn(_flowLocalCommands(cfg, baseline), "xtask test runtime"),
             "committed format baselines keep their Rust reader tests: " + file);
     }
+    // 同一个测试还按文本读这两个源文件里的版本常量：挪动或改名常量也要让它跑到。
+    foreach (var file in new string[]{ "src/compiler/z42.package/src/BinaryFormat/ZbcFormat.z42", "src/compiler/z42.package/src/ZpkgWriter.z42" }) {
+        FlowPlan pin = _flowSelect(cfg, new string[]{ file }, root);
+        string[] pinFlags = _flowOutputs(cfg, pin);
+        _gateAssert(pin.Publish && _strIn(pinFlags, "compiler_checks") && _strIn(pinFlags, "bench_stdlib")
+            && _strIn(_flowLocalCommands(cfg, pin), "xtask test runtime"),
+            "format version pins keep every compiler consumer and their Rust reader test: " + file);
+    }
     // 同级单测与组件 crate 的集成测试只在 cfg(test) 下编译，不触发 z42 消费者。
     foreach (var file in new string[]{ "src/runtime/src/threads/roots_tests.rs", "src/runtime/crates/z42-macros/tests/fail/case.rs",
         "src/runtime/crates/z42-macros/tests/fail/case.stderr" }) {
