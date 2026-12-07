@@ -122,6 +122,19 @@ public sealed class Version {
         return 0;
     }
 
+    /// 比较两个版本字符串，返回 -1 / 0 / 1：都能解析时按版本号比较（`"0.10.0"` 大于 `"0.9.0"`）。
+    ///
+    /// 给「按名字给版本目录排序 / 取最高版本」用——字符串序会把 `0.10.0` 排在 `0.9.0` 前面。
+    /// 解析不了的名字排在所有版本号之前，彼此之间按字符串序。
+    public static int Compare(string left, string right) {
+        Version? a = Version.TryParse(left);
+        Version? b = Version.TryParse(right);
+        if (a == null && b == null) { return left.CompareTo(right); }
+        if (a == null) { return -1; }
+        if (b == null) { return 1; }
+        return a.CompareTo(b);
+    }
+
     /// 四段全等比较。
     public bool Equals(Version other) {
         return _major == other.Major

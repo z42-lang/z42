@@ -43,7 +43,7 @@ int ugCount(CompileArtifacts art, string needle) {
     int ci = 0;
     while (ci < art.Cms.Length) {
         int di = 0;
-        while (di < art.Cms[ci].DiagCount) { if (art.Cms[ci].DiagMsgs[di].Contains(needle)) { n = n + 1; } di = di + 1; }
+        while (di < art.Cms[ci].DiagCount) { if (art.Cms[ci].DiagMsgs()[di].Contains(needle)) { n = n + 1; } di = di + 1; }
         ci = ci + 1;
     }
     return n;

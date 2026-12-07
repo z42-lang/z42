@@ -16,7 +16,7 @@ use std::sync::Arc;
 /// Immutable component selection. Clones share the factory load result; each VM
 /// receives new instances. Rebuild these options to retry a failed library load.
 #[derive(Clone, Default)]
-pub struct ComponentOptions {
+pub(crate) struct ComponentOptions {
     registrations: Vec<Registration>,
     roots: Vec<ComponentId>,
 }
@@ -28,7 +28,7 @@ impl ComponentOptions {
     /// init and every returned descriptor span/table/callback must satisfy the
     /// component ABI, concurrency and lifetime contracts. No unwinding is allowed.
     #[cfg(test)]
-    pub unsafe fn with_static(mut self, id: ComponentId, init: ComponentInit) -> Self {
+    pub(crate) unsafe fn with_static(mut self, id: ComponentId, init: ComponentInit) -> Self {
         self = unsafe { self.with_static_provider(id, init) };
         self.roots.push(id);
         self
@@ -44,7 +44,7 @@ impl ComponentOptions {
     /// # Safety
     /// The factory obeys the same ABI and lifetime contract as [`Self::with_static`].
     #[cfg(test)]
-    pub unsafe fn with_static_provider(mut self, id: ComponentId, init: ComponentInit) -> Self {
+    pub(crate) unsafe fn with_static_provider(mut self, id: ComponentId, init: ComponentInit) -> Self {
         self.registrations.push(Registration::Linked { id, init, origin: crate::loader::NativeOrigin::StaticLink, cache: Default::default() });
         self
     }
@@ -53,7 +53,7 @@ impl ComponentOptions {
     /// # Safety
     /// The library and symbol must implement the component ABI. Loading native code
     /// executes its initializers; its descriptors/callbacks obey with_static's contract.
-    pub unsafe fn with_dynamic(
+    pub(crate) unsafe fn with_dynamic(
         mut self,
         id: ComponentId,
         path: impl Into<PathBuf>,
@@ -68,7 +68,7 @@ impl ComponentOptions {
     ///
     /// # Safety
     /// The library and symbol obey [`Self::with_dynamic`]'s native-code contract.
-    pub unsafe fn with_dynamic_provider(
+    pub(crate) unsafe fn with_dynamic_provider(
         mut self,
         id: ComponentId,
         path: impl Into<PathBuf>,
@@ -122,7 +122,7 @@ impl ComponentOptions {
 /// Query a registered component without transferring its state or library ownership.
 /// The returned lease keeps the VM alive until all calls through the table finish.
 #[cfg(test)]
-pub fn component_interface<T: ComponentInterface>(
+pub(crate) fn component_interface<T: ComponentInterface>(
     ctx: &VmContext,
     id: ComponentId,
 ) -> Result<Option<ComponentLease<T>>> {
@@ -137,7 +137,7 @@ pub fn component_interface<T: ComponentInterface>(
 }
 /// Registered components in deterministic dependency order. Disabled components are absent.
 #[cfg(test)]
-pub fn component_ids(ctx: &VmContext) -> Vec<ComponentId> {
+pub(crate) fn component_ids(ctx: &VmContext) -> Vec<ComponentId> {
     let mut ids = ctx.core().components().get().map_or_else(Vec::new, VmComponents::ids);
     if let Some(components) = ctx.core().profiling().components() {
         for id in components.ids() { if !ids.contains(&id) { ids.push(id); } }

@@ -6,8 +6,8 @@ fn assert_installed(ctx: &VmContext) {
     assert!(ctx.ext::<super::io::fs::State>().is_some());
     #[cfg(feature = "net")]
     {
-        assert!(ctx.ext::<super::network::tcp::State>().is_some());
-        assert!(ctx.ext::<super::network::udp::State>().is_some());
+        assert!(ctx.ext::<super::net::tcp::State>().is_some());
+        assert!(ctx.ext::<super::net::udp::State>().is_some());
     }
     #[cfg(feature = "tls")]
     assert!(ctx.ext::<super::net::tls::State>().is_some());
@@ -48,7 +48,7 @@ fn resource_state_is_shared_by_workers_and_isolated_between_vms() {
     check!(super::threading::State);
     check!(super::io::fs::State);
     #[cfg(feature = "net")]
-    { check!(super::network::tcp::State); check!(super::network::udp::State); }
+    { check!(super::net::tcp::State); check!(super::net::udp::State); }
     #[cfg(feature = "tls")]
     check!(super::net::tls::State);
     assert_installed(&worker);

@@ -65,13 +65,13 @@ fn type_name_of(v: &Value) -> Option<String> {
 }
 
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
     use crate::exec::builtin_abi::BuiltinError;
 
     /// Conservative storage query: only packed primitive arrays are known reference-free.
     #[builtin(name = "__array_may_contain_refs", pure)]
-    pub fn may_contain_refs(array: ArrRef) -> bool {
+    pub(crate) fn may_contain_refs(array: ArrRef) -> bool {
         !array.borrow().mode().is_prim()
     }
 
@@ -81,7 +81,7 @@ pub mod typed {
     /// carries its short element tag so `GetType().GetElementType()` round-trips.
     /// add-json-serde.
     #[builtin(name = "__array_create")]
-    pub fn create(ctx: &VmContext, elem_type: &Value, length: i64) -> Result<Value, BuiltinError> {
+    pub(crate) fn create(ctx: &VmContext, elem_type: &Value, length: i64) -> Result<Value, BuiltinError> {
         let n = usize::try_from(length).map_err(|_| BuiltinError::ArgumentOutOfRange(format!(
             "Array.CreateInstance: length must be non-negative, got {length}")))?;
         let name = type_name_of(elem_type).ok_or_else(|| BuiltinError::Argument(
@@ -101,7 +101,7 @@ pub mod typed {
     /// boxed to the matching wrapper (`BoxedStruct`); double / bool / char / reference
     /// elements are already object-representation. add-json-serde.
     #[builtin(name = "__array_get", this = "GetValue")]
-    pub fn get(ctx: &VmContext, this: ArrRef, index: i64) -> Result<Value, BuiltinError> {
+    pub(crate) fn get(ctx: &VmContext, this: ArrRef, index: i64) -> Result<Value, BuiltinError> {
         let i = index.try_into().map_err(|_| index_oob("__array_get", index, &this))?;
         let tag = {
             let a = this.borrow();
@@ -123,7 +123,7 @@ pub mod typed {
     /// unboxing a boxed primitive into the packed slot. Arg order mirrors C# as an
     /// instance method (`this` = array).
     #[builtin(name = "__array_set", this = "SetValue")]
-    pub fn set(ctx: &VmContext, this: ArrRef, value: &Value, index: i64) -> Result<(), BuiltinError> {
+    pub(crate) fn set(ctx: &VmContext, this: ArrRef, value: &Value, index: i64) -> Result<(), BuiltinError> {
         let i = index.try_into().map_err(|_| index_oob("__array_set", index, &this))?;
         let raw = {
             let a = this.borrow();
@@ -162,7 +162,7 @@ pub mod typed {
     /// type checks (`ArrayTypeMismatchException` / `InvalidCastException`), overlap, write
     /// barrier — live in `crate::exec::ops::copy_range`; this only parses the arguments.
     #[builtin(name = "__array_copy")]
-    pub fn copy(
+    pub(crate) fn copy(
         ctx: &VmContext, src: ArrRef, src_index: i64, dst: ArrRef, dst_index: i64, length: i64,
     ) -> Result<(), BuiltinError> {
         let si = non_negative("__array_copy", "sourceIndex", src_index)?;
@@ -173,7 +173,7 @@ pub mod typed {
     }
 
     #[builtin(name = "__array_try_clear_range")]
-    pub fn try_clear_range(array: &Value, index: i64, length: i64) -> Result<bool, BuiltinError> {
+    pub(crate) fn try_clear_range(array: &Value, index: i64, length: i64) -> Result<bool, BuiltinError> {
         let Value::Array(array) = array else { return Ok(false) };
         let index = non_negative("__array_try_clear_range", "index", index)?;
         let length = non_negative("__array_try_clear_range", "length", length)?;
@@ -196,7 +196,7 @@ pub mod typed {
     /// (a box, when a MIXED cell had fixed another primitive kind) goes to the write
     /// barrier.
     #[builtin(name = "__array_sort_prims")]
-    pub fn sort_prims(ctx: &VmContext, array: ArrRef, count: i64) -> Result<bool, BuiltinError> {
+    pub(crate) fn sort_prims(ctx: &VmContext, array: ArrRef, count: i64) -> Result<bool, BuiltinError> {
         let n = usize::try_from(count).map_err(|_| BuiltinError::ArgumentOutOfRange(format!(
             "__array_sort_prims: count must be non-negative, got {count}")))?;
         let sorted = array.borrow().sort_prims_prefix(n);
@@ -210,7 +210,7 @@ pub mod typed {
     /// Search built-in equality representations without issuing per-element virtual calls.
     /// -2 leaves custom equality and exceptional ranges to the script loop.
     #[builtin(name = "__array_search_prims")]
-    pub fn search_prims(array: &Value, value: &Value, start: i64, stop: i64, backwards: bool) -> i64 {
+    pub(crate) fn search_prims(array: &Value, value: &Value, start: i64, stop: i64, backwards: bool) -> i64 {
         const DECLINED: i64 = -2;
         let Value::Array(array) = array else { return DECLINED };
         let array = array.borrow();
@@ -246,7 +246,7 @@ pub mod typed {
     /// are shared (the new array's slots reference the same heap objects). Empty arrays
     /// return another empty array (not the same reference).
     #[builtin(name = "__array_clone", this = "Clone")]
-    pub fn clone(ctx: &VmContext, this: ArrRef) -> Value {
+    pub(crate) fn clone(ctx: &VmContext, this: ArrRef) -> Value {
         // `deep_copy` allocates a fresh array block with the same bytes (reference
         // elements stay shared: a copied reference word names the same referent).
         this.borrow().deep_copy(ctx.heap())

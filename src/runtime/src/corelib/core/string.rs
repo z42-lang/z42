@@ -11,7 +11,7 @@ use crate::exec::builtin_abi::BuiltinError;
 /// characters as a single primitive so string algorithms can be written in
 /// SCRIPT over `arr[i]` (the `ArrayGet` opcode) instead of `CharAt` (a builtin
 /// call) — the C# "string ops in managed code over a char buffer" model.
-pub fn str_to_chars(ctx: &VmContext, s: &Str) -> Value {
+pub(crate) fn str_to_chars(ctx: &VmContext, s: &Str) -> Value {
     let s: &str = s;
     // One PRIM `char[]` block, decoded straight into it (perf-array-alloc-direct: no staging
     // `Vec<Value>`).
@@ -28,14 +28,14 @@ pub fn str_to_chars(ctx: &VmContext, s: &Str) -> Value {
 /// UTF-8 byte storage — `"你好".ByteLength == 6` — for hot paths that
 /// need O(1) size queries (allocation sizing, network framing, hashing).
 /// args: [this: str]
-pub fn str_byte_length(s: &Str) -> i64 {
+pub(crate) fn str_byte_length(s: &Str) -> i64 {
     s.len() as i64
 }
 
 /// The string access builtins on ABI v2 (`string.Length`, `s[i]` / `CharAt`): typed, no
 /// frame when folded — the hottest `[Native]` calls of string-processing code.
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use crate::exec::builtin_abi::BuiltinError;
     use crate::vm::VmContext;
     use crate::object::{string, Str};
@@ -44,7 +44,7 @@ pub mod typed {
     /// cache (`str_meta`, perf-str-char-index): the z42c lexer queries `src.Length` once
     /// per character, which would be O(n²) with a fresh count each time.
     #[builtin(name = "__str_length", this = "get_Length", pure)]
-    pub fn str_length(this: &Str) -> i64 {
+    pub(crate) fn str_length(this: &Str) -> i64 {
         string::char_len(this) as i64
     }
 
@@ -52,7 +52,7 @@ pub mod typed {
     /// others use a cached char → byte offset table (`str_meta`). Out of range (negative
     /// included) → `IndexOutOfRangeException`, as .NET's `s[i]`.
     #[builtin(name = "__str_char_at", this = "CharAt", pure)]
-    pub fn str_char_at(this: &Str, i: i64) -> Result<char, BuiltinError> {
+    pub(crate) fn str_char_at(this: &Str, i: i64) -> Result<char, BuiltinError> {
         usize::try_from(i).ok()
             .and_then(|i| string::char_at(this, i))
             .ok_or_else(|| BuiltinError::IndexOutOfRange(format!(
@@ -60,16 +60,16 @@ pub mod typed {
     }
     /// `ToCharArray()` — 一个 PRIM char[] 块,解码直写。
     #[builtin(name = "__str_to_chars", this = "ToCharArray")]
-    pub fn to_chars(ctx: &VmContext, s: &Str) -> crate::object::Value {
+    pub(crate) fn to_chars(ctx: &VmContext, s: &Str) -> crate::object::Value {
         super::str_to_chars(ctx, s)
     }
 
     /// UTF-8 字节数,O(1)(`"你好".ByteLength == 6`)。
     #[builtin(name = "__str_byte_length", this = "get_ByteLength", pure)]
-    pub fn byte_length(s: &Str) -> i64 { super::str_byte_length(s) }
+    pub(crate) fn byte_length(s: &Str) -> i64 { super::str_byte_length(s) }
 
     #[builtin(name = "__str_index_of_any_ascii", this = "IndexOfAnyAscii", pure)]
-    pub fn index_of_any_ascii(text: &str, candidates: &str) -> Result<i64, BuiltinError> {
+    pub(crate) fn index_of_any_ascii(text: &str, candidates: &str) -> Result<i64, BuiltinError> {
         let mask = ascii_mask(candidates)?;
         if mask == 0 { return Ok(-1); }
         // A matched ASCII byte is always on a scalar boundary.
@@ -94,7 +94,7 @@ pub mod typed {
 
     /// Start and result are Unicode scalar indices, even when the scan uses UTF-8 bytes.
     #[builtin(name = "__str_index_of_any_ascii_from", this = "IndexOfAnyAscii", pure)]
-    pub fn index_of_any_ascii_from(text: &Str, candidates: &str, start: i64) -> Result<i64, BuiltinError> {
+    pub(crate) fn index_of_any_ascii_from(text: &Str, candidates: &str, start: i64) -> Result<i64, BuiltinError> {
         let mask = ascii_mask(candidates)?;
         let length = string::char_len(text);
         let start = usize::try_from(start).ok().filter(|&i| i <= length).ok_or_else(|| {
@@ -115,29 +115,29 @@ pub mod typed {
     }
 
     #[builtin(name = "__str_copy_utf8", this = "CopyUtf8To")]
-    pub fn copy_utf8(s: &str, source_byte_index: i64, destination: crate::object::ArrRef,
+    pub(crate) fn copy_utf8(s: &str, source_byte_index: i64, destination: crate::object::ArrRef,
         destination_index: i64, byte_count: i64) -> Result<(), BuiltinError> {
         super::str_copy_utf8(s, source_byte_index, destination, destination_index, byte_count)
     }
 
     #[builtin(name = "__str_from_utf8")]
-    pub fn from_utf8(source: crate::object::ArrRef, offset: i64, count: i64) -> Result<String, BuiltinError> {
+    pub(crate) fn from_utf8(source: crate::object::ArrRef, offset: i64, count: i64) -> Result<String, BuiltinError> {
         super::str_from_utf8(source, offset, count)
     }
 
     #[builtin(name = "__str_substring", this = "Substring")]
-    pub fn substring(
+    pub(crate) fn substring(
         s: &Str, start: i64, len: i64,
     ) -> Result<String, BuiltinError> { super::str_substring(s, start, len) }
 
     /// `ConcatParts(parts, count)` — 单分配拼接(StringBuilder.ToString / Join 的地板)。
     #[builtin(name = "__str_concat_parts")]
-    pub fn concat_parts(ctx: &VmContext, parts: &crate::object::Value, count: i64) -> Result<String, BuiltinError> {
+    pub(crate) fn concat_parts(ctx: &VmContext, parts: &crate::object::Value, count: i64) -> Result<String, BuiltinError> {
         super::str_concat_parts(ctx, parts, count)
     }
 
     #[builtin(name = "__str_concat_parts_utf8")]
-    pub fn concat_parts_utf8(ctx: &VmContext, parts: crate::object::ArrRef, count: i64) -> Result<crate::object::Value, BuiltinError> {
+    pub(crate) fn concat_parts_utf8(ctx: &VmContext, parts: crate::object::ArrRef, count: i64) -> Result<crate::object::Value, BuiltinError> {
         super::str_concat_parts_utf8(ctx, &parts, count)
     }
 
@@ -145,60 +145,60 @@ pub mod typed {
     /// 命中才构建新串。z42 侧 `String.Replace` 的单字符分支唯一消费（消除 POSIX 路径
     /// `Replace("\\","/")` 每调一次物化整串的 4.3% jobs1 热点）。
     #[builtin(name = "__str_replace_char", pure)]
-    pub fn replace_char(s: &str, old: char, new: char) -> String {
+    pub(crate) fn replace_char(s: &str, old: char, new: char) -> String {
         if !s.contains(old) { return s.to_string(); }
         s.replace(old, &new.to_string())
     }
 
     /// native-str-indexof：`IndexOf(char)` —— Rust `find`，零物化。未命中 -1（标量下标）。
     #[builtin(name = "__str_index_of_char", this = "_nativeIndexOfChar", pure)]
-    pub fn index_of_char(s: &str, c: char) -> i64 {
+    pub(crate) fn index_of_char(s: &str, c: char) -> i64 {
         match s.find(c) { Some(at) => s[..at].chars().count() as i64, None => -1 }
     }
 
     /// `LastIndexOf(char)` —— Rust `rfind`。未命中 -1。
     #[builtin(name = "__str_last_index_of_char", this = "_nativeLastIndexOfChar", pure)]
-    pub fn last_index_of_char(s: &str, c: char) -> i64 {
+    pub(crate) fn last_index_of_char(s: &str, c: char) -> i64 {
         match s.rfind(c) { Some(at) => s[..at].chars().count() as i64, None => -1 }
     }
 
     /// `IndexOf(string)` —— 空针 0、未命中 -1（标量下标）。Rust `find`，零物化。
     #[builtin(name = "__str_index_of", this = "_nativeIndexOf", pure)]
-    pub fn index_of(s: &str, needle: &str) -> i64 {
+    pub(crate) fn index_of(s: &str, needle: &str) -> i64 {
         if needle.is_empty() { return 0; }
         match s.find(needle) { Some(at) => s[..at].chars().count() as i64, None => -1 }
     }
 
     /// `LastIndexOf(string)` —— 空针 Length、未命中 -1（标量下标）。
     #[builtin(name = "__str_last_index_of", this = "_nativeLastIndexOf", pure)]
-    pub fn last_index_of(s: &str, needle: &str) -> i64 {
+    pub(crate) fn last_index_of(s: &str, needle: &str) -> i64 {
         if needle.is_empty() { return s.chars().count() as i64; }
         match s.rfind(needle) { Some(at) => s[..at].chars().count() as i64, None => -1 }
     }
 
     #[builtin(name = "__str_split", this = "Split")]
-    pub fn split(ctx: &VmContext, s: &Str, sep: &str) -> Result<crate::object::Value, BuiltinError> {
+    pub(crate) fn split(ctx: &VmContext, s: &Str, sep: &str) -> Result<crate::object::Value, BuiltinError> {
         super::str_split(ctx, s, sep)
     }
 
     #[builtin(name = "__str_join")]
-    pub fn join(sep: &str, values: &crate::object::Value) -> Result<String, BuiltinError> {
+    pub(crate) fn join(sep: &str, values: &crate::object::Value) -> Result<String, BuiltinError> {
         super::str_join(sep, values)
     }
 
     #[builtin(name = "__str_from_chars")]
-    pub fn from_chars(chars: &crate::object::Value) -> Result<String, BuiltinError> {
+    pub(crate) fn from_chars(chars: &crate::object::Value) -> Result<String, BuiltinError> {
         super::str_from_chars(chars)
     }
 
     #[builtin(name = "__str_equals", this = "Equals", pure)]
-    pub fn equals(
+    pub(crate) fn equals(
         s: &Str, other: Option<&Str>,
     ) -> bool { super::str_equals(s, other) }
 
     /// FNV-1a 哈希(UTF-8 字节),31 位截断。
     #[builtin(name = "__str_hash_code", this = "GetHashCode", pure)]
-    pub fn hash_code(s: &Str) -> i64 { super::str_hash_code(s) }
+    pub(crate) fn hash_code(s: &Str) -> i64 { super::str_hash_code(s) }
 
 }
 
@@ -207,7 +207,7 @@ pub mod typed {
 /// string. Bails on an out-of-range request (the script side checks first and reports
 /// its own message; this is the defensive floor).
 /// args: [this: str, start: int, length: int]
-pub fn str_substring(
+pub(crate) fn str_substring(
     s: &Str, start: i64, len: i64,
 ) -> Result<String, BuiltinError> {
     let (start, len) = (start as usize, len as usize);
@@ -226,7 +226,7 @@ pub fn str_substring(
 /// / `Join` floor. Elements must be strings (null is rejected: a StringBuilder never
 /// stores null parts, so a null here is a caller bug worth surfacing).
 /// args: [parts: string[], count: int]
-pub fn str_concat_parts(
+pub(crate) fn str_concat_parts(
     _ctx: &VmContext, parts: &Value, count: i64,
 ) -> Result<String, BuiltinError> {
     let Value::Array(arr) = parts else {
@@ -295,7 +295,7 @@ fn str_concat_parts_utf8(
 /// the same reason as every multi-allocation builtin: collections run at safepoints
 /// (none inside a builtin) and blocks allocated during marking are born marked.
 /// args: [this: str, sep: str (non-empty — the script side rejects "")]
-pub fn str_split(
+pub(crate) fn str_split(
     ctx: &VmContext, s: &Str, sep: &str,
 ) -> Result<crate::object::Value, BuiltinError> {
     if sep.is_empty() {
@@ -313,7 +313,7 @@ pub fn str_split(
 /// the `2n − 1` interleaved `string[]` in script first. Elements must be strings (same
 /// rule and message shape as `__str_concat_parts`).
 /// args: [sep: str, values: string[]]
-pub fn str_join(sep: &str, values: &Value) -> Result<String, BuiltinError> {
+pub(crate) fn str_join(sep: &str, values: &Value) -> Result<String, BuiltinError> {
     let Value::Array(arr) = values else {
         return Err(BuiltinError::Internal("__str_join: expected string[]".into()));
     };
@@ -337,7 +337,7 @@ pub fn str_join(sep: &str, values: &Value) -> Result<String, BuiltinError> {
 /// args: [chars: Array<Char>]
 /// New in simplify-string-stdlib : enables script-side string
 /// construction (Substring / Replace / ToLower / ToUpper etc.).
-pub fn str_from_chars(chars: &Value) -> Result<String, BuiltinError> {
+pub(crate) fn str_from_chars(chars: &Value) -> Result<String, BuiltinError> {
     let Value::Array(arr) = chars else {
         return Err(BuiltinError::Internal("__str_from_chars: expected char[]".into()));
     };
@@ -366,7 +366,7 @@ pub fn str_from_chars(chars: &Value) -> Result<String, BuiltinError> {
 
 /// string.Equals(other) — value equality.
 /// args: [this: str, other: str | null]
-pub fn str_equals(a: &Str, other: Option<&Str>) -> bool {
+pub(crate) fn str_equals(a: &Str, other: Option<&Str>) -> bool {
     match other {
         Some(b) => a == b,
         None => false,
@@ -376,7 +376,7 @@ pub fn str_equals(a: &Str, other: Option<&Str>) -> bool {
 /// string.GetHashCode() — FNV-1a hash of the UTF-8 bytes, memoized per string
 /// block (immutable input ⇒ constant answer; see `Str::memoized_hash_code`).
 /// args: [this: str]
-pub fn str_hash_code(s: &Str) -> i64 {
+pub(crate) fn str_hash_code(s: &Str) -> i64 {
     if let Some(h) = s.memoized_hash_code() { return h; }
     let mut hash: u32 = 2_166_136_261;
     for byte in s.bytes() {
@@ -404,7 +404,7 @@ fn utf8_range(start: i64, count: i64, len: usize) -> Result<std::ops::Range<usiz
     Ok(start..end)
 }
 
-pub fn str_copy_utf8(s: &str, source_byte_index: i64, destination: crate::object::ArrRef,
+pub(crate) fn str_copy_utf8(s: &str, source_byte_index: i64, destination: crate::object::ArrRef,
     destination_index: i64, byte_count: i64) -> Result<(), BuiltinError> {
     let source = utf8_range(source_byte_index, byte_count, s.len())?;
     let dst = destination.borrow();
@@ -419,7 +419,7 @@ pub fn str_copy_utf8(s: &str, source_byte_index: i64, destination: crate::object
     Ok(())
 }
 
-pub fn str_from_utf8(source: crate::object::ArrRef, offset: i64, count: i64) -> Result<String, BuiltinError> {
+pub(crate) fn str_from_utf8(source: crate::object::ArrRef, offset: i64, count: i64) -> Result<String, BuiltinError> {
     let src = source.borrow();
     let range = utf8_range(offset, count, src.len())?;
     if src.mode() != crate::object::ArrayMode::Bytes {

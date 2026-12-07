@@ -18,6 +18,15 @@
 //! ```compile_fail
 //! use z42::interop::exports::z42_last_error;
 //! ```
+//! ```compile_fail
+//! use z42::interop::dispatch::SigType;
+//! ```
+//! ```compile_fail
+//! use z42::interop::install::load_library;
+//! ```
+//! ```compile_fail
+//! use z42::interop::registry::MethodEntry;
+//! ```
 mod state;
 pub use state::{pin_owned_buffer, release_owned_buffer, pinned_owned_buffer_count};
 #[cfg(feature = "native-interop")]
@@ -32,13 +41,13 @@ pub use ffi::{z42_last_error, z42_register_type, z42_resolve_type};
 pub use z42_abi::{Z42Error, Z42TypeDescriptor_v1, Z42TypeRef};
 
 #[cfg(feature = "native-interop")]
-pub mod dispatch;
+pub(crate) mod dispatch;
 #[cfg(feature = "native-interop")]
-pub mod error;
+pub(crate) mod error;
 #[cfg(feature = "native-interop")]
-pub mod marshal;
+pub(crate) mod marshal;
 #[cfg(feature = "native-interop")]
-pub mod registry;
+pub(crate) mod registry;
 #[cfg(feature = "native-interop")]
 mod registered_call;
 #[cfg(feature = "native-interop")]
@@ -60,11 +69,11 @@ mod state_tests;
 pub(crate) fn state_for_vm(providers: &'static providers::NativeRegistry) -> state::State { state::State::new(providers) }
 
 pub mod providers;
-pub mod module;
+pub(crate) mod module;
 pub use module::{register_native_module, resolve_native_module};
 
 #[cfg(any(feature = "native-interop", feature = "component-loading"))]
-pub mod install;
+pub(crate) mod install;
 #[cfg(feature = "native-interop")]
 pub use install::{load_library, guess_register_symbol};
 #[cfg(feature = "component-loading")]

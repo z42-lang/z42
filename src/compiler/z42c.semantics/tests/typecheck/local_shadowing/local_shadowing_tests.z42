@@ -17,7 +17,7 @@ string[] lsDiags(string src) {
     CompiledModuleZ[] cms = IrDump.BuildPackage(srcs, files, 1, null, null, false);
     string[] r = new string[cms[0].DiagCount];
     int j = 0;
-    while (j < cms[0].DiagCount) { r[j] = cms[0].DiagMsgs[j]; j = j + 1; }
+    while (j < cms[0].DiagCount) { r[j] = cms[0].DiagMsgs()[j]; j = j + 1; }
     return r;
 }
 

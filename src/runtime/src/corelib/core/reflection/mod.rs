@@ -54,32 +54,47 @@ mod static_value;
 mod type_object;
 mod type_query;
 
-pub use accessors::{
+pub(crate) use methods::type_get_method;
+pub(crate) use type_object::{make_constructed_type, make_type_from_name, make_type_object, type_full_name};
+pub(crate) use type_query::type_members;
+
+#[cfg(test)]
+pub(crate) use accessors::{
     field_get_value, field_set_value, property_get_value, property_get_value_indexed,
     property_set_value, property_set_value_indexed,
 };
-pub use attributes::{member_attributes, member_has_attribute};
-pub use enums::{enum_is_defined, enum_name, enum_names, enum_parse, enum_values, type_enum_underlying};
-pub use fields::{fieldof, type_fields};
-pub use generics::{class_default, class_type_arg, type_make_generic};
-pub use invoke::{
+#[cfg(test)]
+pub(crate) use attributes::{member_attributes, member_has_attribute};
+#[cfg(test)]
+pub(crate) use enums::{enum_is_defined, enum_name, enum_names, enum_parse, enum_values, type_enum_underlying};
+#[cfg(test)]
+pub(crate) use fields::{fieldof, type_fields};
+#[cfg(test)]
+pub(crate) use generics::{class_default, class_type_arg, type_make_generic};
+#[cfg(test)]
+pub(crate) use invoke::{
     activator_create, ctor_invoke, invoke_static, method_generic_arguments,
     method_generic_definition, method_invoke, method_make_generic, type_get_type,
 };
-pub use methodof::methodof;
-pub use methods::{type_constructors, type_get_method, type_methods};
-pub use module_load::{load_bytecode_in_memory, load_module, run_goldens_isolated};
-pub use properties::{propertyof, type_properties};
-pub use static_value::member_names_of_static_value;
-pub use type_object::{
-    make_constructed_type, make_type_from_name, make_type_object, type_full_name, type_simple_name,
-};
-pub use type_query::{
+#[cfg(test)]
+pub(crate) use methodof::methodof;
+#[cfg(test)]
+pub(crate) use methods::{type_constructors, type_methods};
+#[cfg(test)]
+pub(crate) use module_load::{load_bytecode_in_memory, load_module, run_goldens_isolated};
+#[cfg(test)]
+pub(crate) use properties::{propertyof, type_properties};
+#[cfg(test)]
+pub(crate) use static_value::member_names_of_static_value;
+#[cfg(test)]
+pub(crate) use type_object::type_simple_name;
+#[cfg(test)]
+pub(crate) use type_query::{
     member_declaring_type, type_base, type_declaring_type, type_element, type_generic_args,
     type_generic_definition, type_interfaces, type_is_abstract, type_is_assignable_from,
     type_is_class, type_is_delegate, type_is_enum, type_is_generic, type_is_generic_definition,
     type_is_interface, type_is_nested, type_is_primitive, type_is_record, type_is_sealed,
-    type_is_value_type, type_members, type_nested_types, type_visibility,
+    type_is_value_type, type_nested_types, type_visibility,
 };
 
 pub(crate) use invoke::reentry;

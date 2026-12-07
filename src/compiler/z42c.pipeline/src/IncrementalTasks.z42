@@ -103,7 +103,7 @@ sealed class WriteMetaTask : IParallelTask {
         }
         m.FnLabels = fl; m.FnLabelsCount = irm.FuncCount;
         // per-CU typecheck 诊断（warnings-survive-cache）。取 **pipeline 的快照**，不是
-        // `cms[i].DiagMsgs` —— 后者到这一步已经被 E0436 与 analyzer 那两层追加过，
+        // `cms[i].DiagMsgs()` —— 后者到这一步已经被 E0436 与 analyzer 那两层追加过，
         // 而那两层每次构建都会重新发，存进来会在 cached 命中时重复打印。
         if (this._cuDiags != null && i < this._cuDiags.Length && this._cuDiags[i] != null) {
             m.Diags = this._cuDiags[i].Msgs; m.DiagCount = this._cuDiags[i].Count;

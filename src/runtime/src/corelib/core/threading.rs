@@ -35,7 +35,7 @@ use std::sync::Arc;
 ///
 /// `action` must be a callable z42 value (`Value::FuncRef` for zero-capture
 /// lambdas, `Value::Closure` for capturing lambdas).
-pub fn thread_spawn(ctx: &VmContext, action: &Value) -> Result<i64, crate::exec::builtin_abi::BuiltinError> {
+pub(crate) fn thread_spawn(ctx: &VmContext, action: &Value) -> Result<i64, crate::exec::builtin_abi::BuiltinError> {
     // P1-2 PR 8: the target is the value's bound `FnId` — a plain integer that crosses to
     // the worker as is (the worker shares this VM's `FuncTable`).
     let (fn_id, env_vec): (crate::object::tokens::FnId, Option<Vec<Value>>) = match action {
@@ -151,7 +151,7 @@ impl Drop for SpawnedEnvRoot {
 /// The blocking thread builtins (builtin ABI v2): their waits run with the context
 /// parked, so a collection another thread starts meanwhile does not wait for them.
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use crate::exec::builtin_abi::{Blocking, BuiltinError};
     use crate::vm::VmContext;
 
@@ -160,7 +160,7 @@ pub mod typed {
     /// cannot hold up a collection for the length of its sleep (`Thread.Sleep(60000)`
     /// would otherwise stall every other thread's GC for a minute).
     #[builtin(name = "__thread_sleep", blocking)]
-    pub fn thread_sleep(millis: i64) {
+    pub(crate) fn thread_sleep(millis: i64) {
         std::thread::sleep(std::time::Duration::from_millis(millis.max(0) as u64));
     }
 
@@ -168,7 +168,7 @@ pub mod typed {
     /// `Std.Threading.ThreadException`(与 `__thread_wait` 的失败同类);非 callable 实参 →
     /// `ArgumentException`。spawn 本身不等(worker 跑在别的线程上,不占调用线程)。
     #[builtin(name = "__thread_spawn")]
-    pub fn thread_spawn(ctx: &VmContext, action: &crate::object::Value) -> Result<i64, BuiltinError> {
+    pub(crate) fn thread_spawn(ctx: &VmContext, action: &crate::object::Value) -> Result<i64, BuiltinError> {
         super::thread_spawn(ctx, action)
     }
 
@@ -179,7 +179,7 @@ pub mod typed {
     /// failure of its own (an unhandled worker exception ends the process there), so the
     /// z42 class stays; there is no timed join, hence no `TimeoutException`.
     #[builtin(name = "__thread_wait")]
-    pub fn thread_wait(ctx: &VmContext, slot: i64) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn thread_wait(ctx: &VmContext, slot: i64) -> Result<Blocking<()>, BuiltinError> {
         let fail = |message: String| BuiltinError::Exception {
             class: "Std.Threading.ThreadException", message,
         };

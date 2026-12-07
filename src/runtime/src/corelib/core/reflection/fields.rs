@@ -13,7 +13,7 @@ pub(super) fn is_autoprop_backing(name: &str) -> bool {
 /// `__type_fields(typeObj) -> FieldInfo[]` — instance fields (incl. inherited;
 /// base-first), each `FieldInfo { Name, FieldType: Type }`. Auto-property
 /// backing fields (`__prop_*`) are excluded.
-pub fn type_fields(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn type_fields(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
     let td = match type_handle_of(ty) {
         Some(t) => t,
         None => return Ok(ctx.heap().alloc_array(Vec::new())),
@@ -161,16 +161,16 @@ pub(super) fn build_field_info(
 
 /// Field enumeration can resolve generic ancestors through the lazy loader.
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__type_fields", reenters)]
-    pub fn fields_of(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn fields_of(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
         type_fields(ctx, ty)
     }
 
     #[builtin(name = "__fieldof")]
-    pub fn field_of(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value, BuiltinError> {
+    pub(crate) fn field_of(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value, BuiltinError> {
         fieldof(ctx, qualified)
     }
 }
@@ -189,7 +189,7 @@ pub mod typed {
 /// belt-and-suspenders: the compiler already names the declaring class
 /// (inherited instance fields arrive in a derived class's `Fields` map as
 /// flattened copies), so the walk normally ends at the first class.
-pub fn fieldof(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value, BuiltinError> {
+pub(crate) fn fieldof(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value, BuiltinError> {
     let qualified = qualified.to_string();
     let (class, field) = match qualified.rsplit_once('.') {
         Some((c, f)) => (c, f),

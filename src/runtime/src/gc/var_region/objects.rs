@@ -17,26 +17,26 @@ use super::VarRegion;
 /// What a minor sweep of the region ([`VarRegion::sweep_young_with`]) did, with the details the
 /// heap's generational bookkeeping needs.
 #[derive(Debug, Default)]
-pub struct VarMinorSweep {
+pub(crate) struct VarMinorSweep {
     /// Blocks tombstoned.
-    pub reclaimed: usize,
+    pub(crate) reclaimed: usize,
     /// `used_bytes` the tombstoned blocks were charged at allocation (see
     /// `VarRegion::alloc_charge_bytes`).
-    pub credited: u64,
+    pub(crate) credited: u64,
     /// Owners ([`BlockType::may_be_remembered`]) that crossed the promotion age in this sweep —
     /// old objects / arrays that may still point at young ones, so the heap decides whether to
     /// remember them.
-    pub newly_old: Vec<VarGcRef>,
+    pub(crate) newly_old: Vec<VarGcRef>,
     /// Bytes the objects and arrays that crossed the line carry into the old generation (their
     /// allocation charge).
-    pub promoted_bytes: u64,
+    pub(crate) promoted_bytes: u64,
 }
 
 impl VarRegion {
     /// Hand over (and forget) the addresses of every flagged block tombstoned since the last
     /// call (the block's side-table bit is set). The heap must drain this before any chunk is pooled or
     /// freed: until then a listed address still holds the dead block's header.
-    pub fn take_flagged_dead(&mut self) -> Vec<usize> {
+    pub(crate) fn take_flagged_dead(&mut self) -> Vec<usize> {
         std::mem::take(&mut self.flagged_dead)
     }
 
@@ -44,14 +44,14 @@ impl VarRegion {
     /// to be re-bumped from offset 0) or freed. A weak reference records it at creation: while
     /// it is unchanged, the referent's address is still a block header of this chunk, so the
     /// header's generation guard is meaningful. `None` for an out-of-range index.
-    pub fn chunk_epoch(&self, ci: u32) -> Option<u32> {
+    pub(crate) fn chunk_epoch(&self, ci: u32) -> Option<u32> {
         let ci = ci as usize;
         (ci < self.chunks.len() && !self.chunks[ci].is_freed()).then(|| self.pool_epoch[ci])
     }
 
     /// Visit every alive block of type `bt` (diagnostics, heap iteration). Read-only; same order
     /// as [`Self::iterate_alive`].
-    pub fn iterate_alive_of(&self, bt: BlockType, mut visit: impl FnMut(VarGcRef, &GcBlockHeader)) {
+    pub(crate) fn iterate_alive_of(&self, bt: BlockType, mut visit: impl FnMut(VarGcRef, &GcBlockHeader)) {
         self.iterate_alive(|h, header| {
             if header.block_type() == bt {
                 visit(h, header);
@@ -67,7 +67,7 @@ impl VarRegion {
     /// `O(young set)`, not `O(heap)`: the young set is exact (every alive block younger than the
     /// old line, nothing else), so it holds the whole cohort. Outside generational mode there is no
     /// young set; every alive old owner is returned instead.
-    pub fn owners_past_lowered_line(&self) -> Vec<VarGcRef> {
+    pub(crate) fn owners_past_lowered_line(&self) -> Vec<VarGcRef> {
         let threshold = self.promotion_age;
         let mut out = Vec::new();
         let mut visit = |h: VarGcRef, header: &GcBlockHeader| {
@@ -84,7 +84,7 @@ impl VarRegion {
     }
 
     /// Whether chunk `ci` is currently lent to a TLAB (its blocks are invisible to the region).
-    pub fn is_chunk_borrowed(&self, ci: u32) -> bool {
+    pub(crate) fn is_chunk_borrowed(&self, ci: u32) -> bool {
         (ci as usize) < self.borrowed.len() && self.borrowed[ci as usize]
     }
 }
@@ -98,7 +98,7 @@ impl VarRegion {
 ///
 /// The payload is zeroed. Dropping a `DetachedBlock` releases the memory only — whoever wrote a
 /// non-POD payload drops it first.
-pub struct DetachedBlock {
+pub(crate) struct DetachedBlock {
     header: NonNull<GcBlockHeader>,
     layout: Layout,
 }
@@ -111,7 +111,7 @@ unsafe impl Sync for DetachedBlock {}
 impl DetachedBlock {
     /// A fresh, zeroed block of `payload` bytes tagged `block_type` (alive, generation
     /// `FIRST_GEN`, in no region chunk).
-    pub fn new(payload: usize, block_type: BlockType) -> Self {
+    pub(crate) fn new(payload: usize, block_type: BlockType) -> Self {
         let (footprint, _) = class_for(payload);
         let layout = Layout::from_size_align(footprint, CHUNK_ALIGN).expect("detached block layout");
         // SAFETY: non-zero layout (footprint >= MIN_BLOCK).
@@ -128,33 +128,33 @@ impl DetachedBlock {
     /// The block's header (whole-allocation provenance) — object model R8 writes an object's
     /// type descriptor into its kind word and reads the object over the whole block from here.
     #[inline]
-    pub fn header_ptr(&self) -> NonNull<GcBlockHeader> {
+    pub(crate) fn header_ptr(&self) -> NonNull<GcBlockHeader> {
         self.header
     }
 
     /// The payload's start (whole-allocation provenance).
     #[inline]
-    pub fn payload_ptr(&self) -> *mut u8 {
+    pub(crate) fn payload_ptr(&self) -> *mut u8 {
         // SAFETY: the header heads this block's own allocation.
         unsafe { payload_ptr_of(self.header) }
     }
 
     /// A handle to the block, valid while `self` lives (no ownership transfer).
     #[cfg(all(test, z42_test_facade))]
-    pub fn handle(&self) -> VarGcRef {
+    pub(crate) fn handle(&self) -> VarGcRef {
         VarGcRef::pack(self.header, FIRST_GEN)
     }
 
     /// The payload's byte length (from the block header).
     #[inline]
-    pub fn payload_size(&self) -> usize {
+    pub(crate) fn payload_size(&self) -> usize {
         // SAFETY: the header heads this block's own allocation and was written in `new`.
         unsafe { self.header.as_ref() }.size()
     }
 
     /// Give the memory up for good and return a handle to it — a block no region knows about,
     /// alive forever (tests and heap-less fallbacks; see `VarGcRef::alloc_leaked`).
-    pub fn leak(self) -> VarGcRef {
+    pub(crate) fn leak(self) -> VarGcRef {
         let h = VarGcRef::pack(self.header, FIRST_GEN);
         std::mem::forget(self);
         h

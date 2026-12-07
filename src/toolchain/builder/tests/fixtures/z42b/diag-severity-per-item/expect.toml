@@ -1,0 +1,12 @@
+desc = "同一个文件既有错又有警告时，警告仍是警告：带 warning: 前缀，不进 compile failed 那一段"
+args = ["build", "."]
+exit = "nonzero"
+output_contains = [
+    "warning: ./a.z42(",
+    "W0700",
+    "warning: ./b.z42(",
+    "W0607",
+    "compile failed:\n./a.z42(",
+]
+# compile failed 段只有 E0401 那一行：它后面不再跟 a.z42 的诊断
+output_not_contains = ["undefined function: Missing\n./a.z42("]

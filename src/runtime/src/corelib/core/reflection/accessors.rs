@@ -6,21 +6,21 @@ use crate::object::named_struct_layout;
 /// `__property_get_value(prop: PropertyInfo, target: object) -> object`.
 /// Reflectively invokes the property's getter. A write-only property raises a
 /// catchable exception.
-pub fn property_get_value(ctx: &VmContext, pi: &Value, target: &Value) -> anyhow::Result<Value> {
+pub(crate) fn property_get_value(ctx: &VmContext, pi: &Value, target: &Value) -> anyhow::Result<Value> {
     with_accessor(ctx, pi, true, |getter| invoke_function(ctx, getter, &[*target], &[]))
 }
 
 /// `__property_set_value(prop: PropertyInfo, target: object, value: object)`.
 /// Reflectively invokes the property's setter. A read-only property raises a
 /// catchable exception.
-pub fn property_set_value(ctx: &VmContext, pi: &Value, target: &Value, value: &Value) -> anyhow::Result<()> {
+pub(crate) fn property_set_value(ctx: &VmContext, pi: &Value, target: &Value, value: &Value) -> anyhow::Result<()> {
     with_accessor(ctx, pi, false, |setter| invoke_property_setter(ctx, setter, *target, *value))
 }
 
 /// `__property_get_value_indexed(prop, target, index: object[]) -> object` — the
 /// indexer arm of `GetValue`: invoke `get_Item(idx..)` with the index arguments
 /// appended after the receiver, mirroring `__property_get_value`.
-pub fn property_get_value_indexed(ctx: &VmContext, pi: &Value, target: &Value, index: &Value) -> anyhow::Result<Value> {
+pub(crate) fn property_get_value_indexed(ctx: &VmContext, pi: &Value, target: &Value, index: &Value) -> anyhow::Result<Value> {
     let mut args = vec![target.clone()];
     if let Value::Array(a) = index {
         for e in a.borrow().iter_boxed() {
@@ -34,7 +34,7 @@ pub fn property_get_value_indexed(ctx: &VmContext, pi: &Value, target: &Value, i
 /// the indexer arm of `SetValue`: invoke `set_Item(idx.., value)`. The plain arm
 /// keeps its boxed-struct value coercion (invoke_property_setter); the indexed
 /// arm passes arguments through verbatim.
-pub fn property_set_value_indexed(ctx: &VmContext, pi: &Value, target: &Value, index: &Value, value: &Value) -> anyhow::Result<()> {
+pub(crate) fn property_set_value_indexed(ctx: &VmContext, pi: &Value, target: &Value, index: &Value, value: &Value) -> anyhow::Result<()> {
     let mut args = vec![target.clone()];
     if let Value::Array(a) = index {
         for e in a.borrow().iter_boxed() {
@@ -73,7 +73,7 @@ fn with_accessor<T>(
 /// instance field's value straight off the target object's slot (by the field's
 /// `Name` → the object's own `field_index`). Unlike `PropertyInfo.GetValue`
 /// there is no accessor: a field IS a slot. Powers reflective (de)serialization.
-pub fn field_get_value(ctx: &VmContext, fi: &Value, target: &Value) -> anyhow::Result<Value> {
+pub(crate) fn field_get_value(ctx: &VmContext, fi: &Value, target: &Value) -> anyhow::Result<Value> {
     let fi = fi.clone();
     let target = target.clone();
     let name = match read_obj_slot(&fi, "Name") {
@@ -158,7 +158,7 @@ pub(super) fn object_inline_struct_field_get(
 /// `__field_set_value(field: FieldInfo, target: object, value: object)` — write
 /// an instance field's slot directly (by `Name` → `field_index`). Powers
 /// reflective deserialization (binding JSON members onto plain public fields).
-pub fn field_set_value(ctx: &VmContext, fi: &Value, target: &Value, value: &Value) -> anyhow::Result<()> {
+pub(crate) fn field_set_value(ctx: &VmContext, fi: &Value, target: &Value, value: &Value) -> anyhow::Result<()> {
     let fi = fi.clone();
     let target = target.clone();
     let value = value.clone();
@@ -406,36 +406,36 @@ pub(super) fn boxed_struct_field_set(
 /// 反射字段 / 属性读写迁 builtin ABI v2(P1-8 批次 6):getter / setter 是用户 z42
 /// 代码,标 `reenters`;其抛出的 z42 异常经 `BuiltinError::Thrown` 原样传播。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__property_get_value_indexed", reenters)]
-    pub fn prop_get_at(ctx: &VmContext, this: &Value, obj: &Value, index: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn prop_get_at(ctx: &VmContext, this: &Value, obj: &Value, index: &Value) -> Result<Value, BuiltinError> {
         reentry(ctx, property_get_value_indexed(ctx, this, obj, index))
     }
 
     #[builtin(name = "__property_set_value_indexed", reenters)]
-    pub fn prop_set_at(ctx: &VmContext, this: &Value, obj: &Value, index: &Value, value: &Value) -> Result<(), BuiltinError> {
+    pub(crate) fn prop_set_at(ctx: &VmContext, this: &Value, obj: &Value, index: &Value, value: &Value) -> Result<(), BuiltinError> {
         reentry(ctx, property_set_value_indexed(ctx, this, obj, index, value))
     }
 
     #[builtin(name = "__property_get_value", reenters)]
-    pub fn prop_get(ctx: &VmContext, this: &Value, obj: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn prop_get(ctx: &VmContext, this: &Value, obj: &Value) -> Result<Value, BuiltinError> {
         reentry(ctx, property_get_value(ctx, this, obj))
     }
 
     #[builtin(name = "__property_set_value", reenters)]
-    pub fn prop_set(ctx: &VmContext, this: &Value, obj: &Value, value: &Value) -> Result<(), BuiltinError> {
+    pub(crate) fn prop_set(ctx: &VmContext, this: &Value, obj: &Value, value: &Value) -> Result<(), BuiltinError> {
         reentry(ctx, property_set_value(ctx, this, obj, value))
     }
 
     #[builtin(name = "__field_get_value", reenters)]
-    pub fn field_get(ctx: &VmContext, this: &Value, obj: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn field_get(ctx: &VmContext, this: &Value, obj: &Value) -> Result<Value, BuiltinError> {
         reentry(ctx, field_get_value(ctx, this, obj))
     }
 
     #[builtin(name = "__field_set_value", reenters)]
-    pub fn field_set(ctx: &VmContext, this: &Value, obj: &Value, value: &Value) -> Result<(), BuiltinError> {
+    pub(crate) fn field_set(ctx: &VmContext, this: &Value, obj: &Value, value: &Value) -> Result<(), BuiltinError> {
         reentry(ctx, field_set_value(ctx, this, obj, value))
     }
 }

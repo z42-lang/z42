@@ -20,7 +20,7 @@ string[] icDiags(string[] srcs) {
     m = 0;
     while (m < cms.Length) {
         int j = 0;
-        while (j < cms[m].DiagCount) { r[k] = cms[m].DiagMsgs[j]; k = k + 1; j = j + 1; }
+        while (j < cms[m].DiagCount) { r[k] = cms[m].DiagMsgs()[j]; k = k + 1; j = j + 1; }
         m = m + 1;
     }
     return r;

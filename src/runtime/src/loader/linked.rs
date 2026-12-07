@@ -61,14 +61,14 @@ fn providers() -> &'static Providers {
 /// # Safety
 /// Register before creating hosts or invoking code. The resolver and every returned
 /// C function must remain valid for the process lifetime and support concurrent calls.
-pub unsafe fn register_static_library(name: &str, resolver: NativeSymbolResolver) -> Result<()> {
+pub(crate) unsafe fn register_static_library(name: &str, resolver: NativeSymbolResolver) -> Result<()> {
     providers().register(name, resolver)
 }
 
 /// Register symbols supplied by a shared-library link dependency.
 /// # Safety
 /// The resolver and library must remain valid through process exit.
-pub unsafe fn register_shared_library(name: &str, resolver: NativeSymbolResolver) -> Result<()> {
+pub(crate) unsafe fn register_shared_library(name: &str, resolver: NativeSymbolResolver) -> Result<()> {
     providers().register_source(name, resolver, super::NativeOrigin::SharedLink)
 }
 

@@ -16,7 +16,7 @@ use super::dispatch::{
     Z42_VALUE_TAG_NATIVEPTR, Z42_VALUE_TAG_NULL,
 };
 
-pub use crate::exec::native::NativeCallError as MarshalErr;
+pub(crate) use crate::exec::native::NativeCallError as MarshalErr;
 
 /// Per-call scratch storage owning temporary buffers (currently
 /// NUL-terminated `CString`s) whose raw pointers were handed to a native
@@ -25,12 +25,12 @@ pub use crate::exec::native::NativeCallError as MarshalErr;
 /// `(Value::Str, SigType::CStr)` marshal possible without leaking memory
 /// or relying on thread-local storage.
 #[derive(Default)]
-pub struct Arena {
+pub(crate) struct Arena {
     cstrings: Vec<CString>,
 }
 
 impl Arena {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
@@ -43,7 +43,8 @@ impl Arena {
     }
 
     /// Total number of stored temporaries — exposed for tests.
-    pub fn temps_len(&self) -> usize { self.cstrings.len() }
+    #[cfg(test)]
+    pub(crate) fn temps_len(&self) -> usize { self.cstrings.len() }
 }
 
 /// Convert a z42 [`Value`] into a [`Z42Value`] suitable for passing to a
@@ -54,7 +55,7 @@ impl Arena {
 /// `Err(MarshalErr::InvalidMarshal)` indicates a user-recoverable failure
 /// (interior NUL etc.) that the caller surfaces as
 /// `Std.InvalidMarshalException`. All other errors are `Internal`.
-pub fn value_to_z42(v: &Value, target: &SigType, arena: &mut Arena) -> Result<Z42Value, MarshalErr> {
+pub(crate) fn value_to_z42(v: &Value, target: &SigType, arena: &mut Arena) -> Result<Z42Value, MarshalErr> {
     match (v, target) {
         // Integer-family targets accept Value::I64 (any narrowing happens
         // at libffi cif level — only the low N bytes are read).
@@ -113,7 +114,7 @@ fn truncate_for_msg(s: &str) -> String {
 }
 
 /// Convert the [`Z42Value`] returned from a native method into a z42 [`Value`].
-pub fn z42_to_value(z: &Z42Value, source: &SigType) -> Result<Value> {
+pub(crate) fn z42_to_value(z: &Z42Value, source: &SigType) -> Result<Value> {
     match (z.tag, source) {
         (Z42_VALUE_TAG_NULL, SigType::Void) => Ok(Value::Null),
         (Z42_VALUE_TAG_NULL, _) => Ok(Value::Null),

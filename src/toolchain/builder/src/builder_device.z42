@@ -107,14 +107,22 @@ string _resolveRuntimeDir(string rid) {
     string home = _sdkHome();
     if (home.Length == 0) { return ""; }
     string byRid = Path.Join(Path.Join(home, "runtimes"), rid);
-    if (!Directory.Exists(byRid)) { return ""; }
-    string[] vers = Directory.Enumerate(byRid);
-    Array.Sort(vers);
-    for (int i = vers.Length - 1; i >= 0; i = i - 1) {
-        string d = Path.Join(byRid, vers[i]);
-        if (Directory.Exists(d)) { return d; }
+    string ver = _highestVersionDir(byRid, (name) => Directory.Exists(Path.Join(byRid, name)));
+    return ver.Length == 0 ? "" : Path.Join(byRid, ver);
+}
+
+// The highest-version entry of `dir` that `accept`s (the version directories under an SDK's
+// runtimes/). Versions compare numerically — in string order "0.10.0" sorts before "0.9.0" — and
+// names that are not version numbers lose to every real one. The result depends only on the set of
+// names, never on enumeration order (load-order determinism rule). "" when none accepts.
+string _highestVersionDir(string dir, Func<string, bool> accept) {
+    if (!Directory.Exists(dir)) { return ""; }
+    string best = "";
+    foreach (var name in Directory.Enumerate(dir)) {
+        if (!accept(name)) { continue; }
+        if (best.Length == 0 || Version.Compare(best, name) < 0) { best = name; }
     }
-    return "";
+    return best;
 }
 
 // Bed the prebuilt runtime pack into where the platform driver expects it. Layout contract = the
@@ -140,7 +148,7 @@ int _bedRuntime(string rid, string rt, string project, string outDir) {
         string xcf = Path.Join(Path.Join(rt, "native"), "Z42VM.xcframework");
         string dst = Path.Join(project, "Z42VM.xcframework");
         if (Directory.Exists(dst)) { Directory.Delete(dst, true); }
-        if (Directory.Exists(xcf)) { _copyDirTree(xcf, dst); }
+        if (Directory.Exists(xcf)) { Directory.Copy(xcf, dst, true); }
         else {
             int c = IosRuntime.BuildSwiftPackageFramework(Path.Join(rt, "native"), dst);
             if (c != 0) { return c; }
@@ -174,17 +182,6 @@ string _androidRidAbi(string rid) {
     return "";
 }
 
-// Recursive directory copy (stdlib has no Directory.Copy). Every entry is copied, so enumeration
-// order doesn't matter.
-void _copyDirTree(string src, string dst) {
-    Directory.Create(dst);
-    foreach (var name in Directory.Enumerate(src)) {
-        string s = Path.Join(src, name);
-        string d = Path.Join(dst, name);
-        if (Directory.Exists(s)) { _copyDirTree(s, d); } else { File.Copy(s, d); }
-    }
-}
-
 // stage-only path for any device rid (delegates to the shared Slice 2 assembler).
 int _stageFor(ParseResult r, string manifestPath, string rid, string outDir, string libs) {
     if (outDir.Length == 0) {
@@ -195,7 +192,10 @@ int _stageFor(ParseResult r, string manifestPath, string rid, string outDir, str
     if (libs.Length == 0 || !Directory.Exists(libs)) {
         ConsoleError.WriteLine("z42b test --rid " + rid + ": Z42_LIBS (flat stdlib dir) required"); return 2;
     }
-    return _stageDeployable(Path.GetDirectoryName(manifestPath), agent, libs, outDir, (rid == "browser-wasm"));
+    // A bare file name (`z42b test bundle.json` with the manifest in the cwd) has no directory part.
+    string bundleDir = Path.GetDirectoryName(manifestPath);
+    if (bundleDir.Length == 0) { bundleDir = "."; }
+    return _stageDeployable(bundleDir, agent, libs, outDir, (rid == "browser-wasm"));
 }
 
 // ── test-agent resolution: dogfood `z42 workload install test` (design D4) ────
@@ -204,7 +204,7 @@ int _stageFor(ParseResult r, string manifestPath, string rid, string outDir, str
 // handed over by xtask; it is the PUBLISHED `test` workload payload (Change C).
 // z42b resolves it from the installed workload, dogfooding the install mechanism:
 //   1. home = Z42_HOME | reverse(Z42_PORTABLE_VM) (<sdk>/bin/z42vm → <sdk>).
-//   2. scan <home>/runtimes/<ver>/workloads/test/z42.testagent.zpkg (any version).
+//   2. scan <home>/runtimes/<ver>/workloads/test/z42.testagent.zpkg, highest version first.
 //   3. absent → spawn `<home>/z42 workload install test [--from Z42_WORKLOAD_SRC]`
 //      (offline archive dir in CI; omit --from for a network install), then re-scan.
 // Returns the agent zpkg path, or "" (error already reported) on failure.
@@ -257,20 +257,15 @@ string _sdkHome() {
     return "";
 }
 
-// Scan <home>/runtimes/<ver>/workloads/test/z42.testagent.zpkg for any installed
-// version. Versions sorted (load-order determinism rule: deterministic first-match, no
-// reliance on FS enumeration order). "" if none installed.
+// Scan <home>/runtimes/<ver>/workloads/test/z42.testagent.zpkg for the highest installed version
+// that has it: the agent ships with a runtime generation, so it has to come from the same version
+// `_resolveRuntimeDir` takes the runtime pack from. "" if none installed.
 string _findInstalledAgent(string home) {
     string runtimes = Path.Join(home, "runtimes");
-    if (!Directory.Exists(runtimes)) { return ""; }
-    string[] vers = Directory.Enumerate(runtimes);
-    // 数组没有实例方法 Sort()；`vers.Sort()` 会被编成对数组接收者的虚调用，运行期即
-    // `VCall: expected object, got Array`（装了 test workload、runtimes/ 存在时才走到这里）。
-    Array.Sort(vers);
-    for (int i = 0; i < vers.Length; i = i + 1) {
-        string cand = Path.Join(Path.Join(Path.Join(Path.Join(runtimes, vers[i]),
-            "workloads"), "test"), "z42.testagent.zpkg");
-        if (File.Exists(cand)) { return cand; }
-    }
-    return "";
+    string ver = _highestVersionDir(runtimes, (name) => File.Exists(_testAgentIn(runtimes, name)));
+    return ver.Length == 0 ? "" : _testAgentIn(runtimes, ver);
+}
+
+string _testAgentIn(string runtimes, string ver) {
+    return Path.Join(Path.Join(Path.Join(Path.Join(runtimes, ver), "workloads"), "test"), "z42.testagent.zpkg");
 }

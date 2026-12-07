@@ -6,12 +6,11 @@ using Std.Json;
 
 // ── string / collection helpers (shared across modules) ─────────────────────
 
-/// Non-mutating sort: copy then sort the copy in place via `_sortStrings`
-/// (common/golden.z42). Deterministic ascending (load-order determinism rule).
+/// Non-mutating sort: a sorted copy of `src`（`Array.Sort`：稳定、按 `CompareTo` 升序，load-order determinism rule）。
 string[] _sortedStrings(string[] src) {
     string[] arr = new string[src.Length];
     Array.Copy(src, arr, src.Length);
-    _sortStrings(arr);
+    Array.Sort(arr);
     return arr;
 }
 
@@ -63,7 +62,7 @@ string[] _dedupeNonEmpty(string[] xs) {
     var r = new List<string>();
     foreach (var x in xs) { if (x.Length > 0 && !r.Contains(x)) { r.Add(x); } }
     string[] tight = r.ToArray();
-    _sortStrings(tight);
+    Array.Sort(tight);
     return tight;
 }
 
