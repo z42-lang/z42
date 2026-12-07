@@ -8,7 +8,7 @@ use crate::vm::VmContext;
 
 /// A Rust result type a builtin can return. `None` = void (the destination register is
 /// left alone).
-pub trait IntoRet {
+pub(crate) trait IntoRet {
     const KIND: RetKind;
     fn into_ret(self, ctx: &VmContext) -> CallResult;
 }
@@ -87,7 +87,7 @@ impl IntoRet for Vec<String> {
 
 /// Result types a parked body may produce: plain Rust data, turned into a `Value` only
 /// after the context is unparked (a `String` result is a GC allocation).
-pub trait PlainRet: IntoRet {}
+pub(crate) trait PlainRet: IntoRet {}
 impl PlainRet for () {}
 impl PlainRet for i64 {}
 impl PlainRet for f64 {}

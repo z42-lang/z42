@@ -38,7 +38,7 @@ unsafe impl Sync for RegPool {}
 impl RegPool {
     /// Owner only. A register file of `need` `Null` slots.
     #[inline]
-    pub fn take(&self, need: usize) -> Vec<Value> {
+    pub(crate) fn take(&self, need: usize) -> Vec<Value> {
         // SAFETY: owner-thread access; the borrow ends here.
         let mut regs = unsafe { &mut *self.free.get() }.pop().unwrap_or_default();
         debug_assert!(regs.is_empty(), "pooled register file not cleared");
@@ -48,7 +48,7 @@ impl RegPool {
 
     /// Owner only. Return a register file once no frame points at it any more.
     #[inline]
-    pub fn give(&self, mut regs: Vec<Value>) {
+    pub(crate) fn give(&self, mut regs: Vec<Value>) {
         if regs.capacity() == 0 {
             return;
         }

@@ -30,7 +30,7 @@ use crate::vm::VmContext;
 use super::error::{OpError, OpResult, INVALID_CAST_EXC};
 
 /// `Array.CopyRange(src, si, dst, di, n)`：`src[si..si+n]` → `dst[di..di+n]`，同一数组内重叠按 memmove。
-pub fn copy_range(
+pub(crate) fn copy_range(
     ctx: &VmContext, src: &ArrRef, si: usize, dst: &ArrRef, di: usize, n: usize,
 ) -> OpResult<()> {
     if n == 0 {
@@ -75,7 +75,7 @@ pub fn copy_range(
 
 /// `Array.GetValue(i)` 的元素：值 struct 数组的元素装箱成一份快照（独立于数组），其余同 `get_boxed`。
 /// 调用方已检查下标。
-pub fn elem_get_boxed(ctx: &VmContext, arr: &ArrRef, i: usize) -> OpResult<Value> {
+pub(crate) fn elem_get_boxed(ctx: &VmContext, arr: &ArrRef, i: usize) -> OpResult<Value> {
     let (et, elem) = {
         let a = arr.borrow();
         if a.inline_union_layout().is_some() {
@@ -95,7 +95,7 @@ pub fn elem_get_boxed(ctx: &VmContext, arr: &ArrRef, i: usize) -> OpResult<Value
 /// 无类型写入（`Array.SetValue`）前的校验，不符 → `InvalidCastException`（同 C#），数组不动：
 /// 值 struct 数组只收该 struct 的装箱（null 也不行）；基元数组只收同种值（`prim_backing_accepts`，
 /// 不拓宽）；引用数组按声明的元素类型校验。
-pub fn check_untyped_store(ctx: &VmContext, arr: &ArrayObj, v: &Value) -> OpResult<()> {
+pub(crate) fn check_untyped_store(ctx: &VmContext, arr: &ArrayObj, v: &Value) -> OpResult<()> {
     if arr.inline_union_layout().is_some() {
         return Err(OpError::untyped_union_element("SetValue"));
     }

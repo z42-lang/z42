@@ -146,7 +146,7 @@ impl<'m, 't> TypeParamEnv<'m, 't> {
 /// Borrowed from the receiver's interned arguments whenever they are the answer
 /// ([`own_type_arg`]); an owned spelling when the receiver's name has to be parsed or the
 /// argument comes from a base class.
-pub fn class_type_arg(ctx: &VmContext, recv: &Value, idx: usize, owner: Option<&str>) -> Option<Cow<'static, str>> {
+pub(crate) fn class_type_arg(ctx: &VmContext, recv: &Value, idx: usize, owner: Option<&str>) -> Option<Cow<'static, str>> {
     use crate::zpkg::index::type_names::erased;
 
     if let Some(arg) = own_type_arg(recv, idx, owner) {
