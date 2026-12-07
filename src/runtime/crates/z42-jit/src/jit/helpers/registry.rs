@@ -3,9 +3,9 @@
 //! Single source of truth for the helper set. Two responsibilities:
 //!
 //! 1. **`register_symbols`** — called by `jit/mod.rs::compile_module` against
-//!    the `JITBuilder` *before* JITModule construction; binds every helper's
-//!    `#[unsafe(no_mangle)]` symbol name to its function pointer so Cranelift's
-//!    linker can resolve calls.
+//!    the `JITBuilder` *before* JITModule construction; binds each helper's
+//!    Cranelift import name to its `extern "C"` function pointer directly (no
+//!    global `no_mangle` symbol exports needed).
 //!
 //! 2. **`declare_imports`** — called by `jit/translate.rs` against the
 //!    `JITModule` to declare each helper's Cranelift signature, returning
@@ -106,7 +106,7 @@ pub struct HelperIds {
 
 // ─── register_symbols ───────────────────────────────────────────────────────
 
-/// Bind every helper's `#[unsafe(no_mangle)]` symbol name to its function pointer
+/// Bind every helper's Cranelift import name to its `extern "C"` function pointer
 /// in the given `JITBuilder`. Must be called once during `compile_module`
 /// before constructing the `JITModule`.
 pub fn register_symbols(builder: &mut JITBuilder) {

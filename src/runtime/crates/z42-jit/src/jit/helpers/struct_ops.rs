@@ -46,8 +46,7 @@ pub(super) unsafe fn frame_id_of(frame: *mut JitFrame, ctx: *const VmContext) ->
 /// `StructAlloc dst, type_name, size` — allocate a zero-initialized blob in the
 /// per-context struct arena; `regs[dst]` = `StructRef` handle. Infallible
 /// (arena allocation cannot fail), so no u8 return / exception path.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_struct_alloc(
+pub(crate) unsafe extern "C" fn jit_struct_alloc(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, type_ptr: *const u8, type_len: usize, size: u32,
     site: *const crate::object::StructTypeCell,
@@ -61,8 +60,7 @@ pub unsafe extern "C" fn jit_struct_alloc(
 }
 
 /// Allocate a blob for a method type argument, sharing the interpreter's layout lookup.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_method_struct_alloc(
+pub(crate) unsafe extern "C" fn jit_method_struct_alloc(
     frame: *mut JitFrame, ctx: *const VmContext, dst: u32, param_index: u32,
 ) -> u8 {
     let frame_id = frame_id_of(frame, ctx);
@@ -76,8 +74,7 @@ pub unsafe extern "C" fn jit_method_struct_alloc(
 
 /// `StructCopy dst, src, size` — value-semantics blob copy (assign/param/return).
 /// Returns 0 on success, 1 (+ pending exception) on a stale/mismatched handle.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_struct_copy(
+pub(crate) unsafe extern "C" fn jit_struct_copy(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, src: u32, size: u32,
 ) -> u8 {
@@ -90,8 +87,7 @@ pub unsafe extern "C" fn jit_struct_copy(
 }
 
 /// Copy between same-type arena slots whose layout is only known at runtime.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_struct_copy_dynamic(
+pub(crate) unsafe extern "C" fn jit_struct_copy_dynamic(
     frame: *mut JitFrame, ctx: *const VmContext, dst: u32, src: u32,
 ) -> u8 {
     let vm = vm_ctx_ref(ctx);
@@ -121,8 +117,7 @@ unsafe fn root_and_path<'a>(
 /// symbolic-struct-field-access P2：解析走 `structs::resolve_field_path` ——
 /// 与 interp **同一个**实现。struct 路径上「判据两侧各抄一份」正是本 change 要消掉的东西，
 /// 所以这里不重写一份解析。
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_struct_field_get_prim(
+pub(crate) unsafe extern "C" fn jit_struct_field_get_prim(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, base: u32,
     root_ptr: *const u8, root_len: u64, path_ptr: *const u16, path_len: u64,
@@ -142,8 +137,7 @@ pub unsafe extern "C" fn jit_struct_field_get_prim(
 /// `StructFieldSetPrim base, (root_type, path), kind, val` — write the named leaf in
 /// place (heap bases route reference-leaf writes through a write barrier). Returns 0
 /// on success, 1 (+ exception) on a bad base / layout / path.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_struct_field_set_prim(
+pub(crate) unsafe extern "C" fn jit_struct_field_set_prim(
     frame: *mut JitFrame, ctx: *const VmContext,
     base: u32,
     root_ptr: *const u8, root_len: u64, path_ptr: *const u16, path_len: u64,

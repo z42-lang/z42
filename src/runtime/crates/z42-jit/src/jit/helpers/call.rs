@@ -29,8 +29,7 @@ thread_local! {
 /// (`Function::linear_offset`, a codegen constant). Stamped onto the caller's
 /// `VmFrame::pc` before descending so a downstream throw's snapshot shows the
 /// call site.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_call(
+pub(crate) unsafe extern "C" fn jit_call(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32,
     method_id: u32,
@@ -45,8 +44,7 @@ pub unsafe extern "C" fn jit_call(
 /// `jit_call` for a method-level generic call site. `mta_ptr/len` is the site's
 /// `method_type_args` (type names baked by codegen from the Module-owned
 /// instruction). The callee receives the bound arguments in either tier.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_call_mta(
+pub(crate) unsafe extern "C" fn jit_call_mta(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32,
     method_id: u32,
@@ -240,8 +238,7 @@ unsafe fn call_barriers(
 /// resolve now — which re-checks the ext registry, as the interpreter does). The
 /// arguments are read in place from this frame's registers (`exec::call::builtins::invoke_builtin`);
 /// a void builtin leaves `dst` alone (same as interp `exec_call::builtin`).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_builtin(
+pub(crate) unsafe extern "C" fn jit_builtin(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32,
     builtin_id: u32,
@@ -266,8 +263,7 @@ pub unsafe extern "C" fn jit_builtin(
 }
 
 /// Qualified module calls share the interpreter's provider and typed exception semantics.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_native_module(
+pub(crate) unsafe extern "C" fn jit_native_module(
     frame: *mut JitFrame, ctx: *const VmContext, dst: u32,
     module_ptr: *const u8, module_len: usize, name_ptr: *const u8, name_len: usize,
     args_ptr: *const u32, argc: usize,
