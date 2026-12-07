@@ -29,7 +29,7 @@ pub fn fn_by_id<'m>(funcs: &'m FuncTable, module: &'m Module, id: u32) -> Option
 /// module and the table holds exactly this function under the id (see
 /// `ResolvedTokens::method_tokens`).
 #[inline]
-pub fn lazy_call_id(funcs: &FuncTable, module: &Module, f: &Function) -> Option<usize> {
+pub(crate) fn lazy_call_id(funcs: &FuncTable, module: &Module, f: &Function) -> Option<usize> {
     let id = f.id.get()?;
     (funcs.is_entry(module) && funcs.get(id).is_some_and(|g| std::ptr::eq(g, f))).then_some(id.0 as usize)
 }
@@ -37,22 +37,22 @@ pub fn lazy_call_id(funcs: &FuncTable, module: &Module, f: &Function) -> Option<
 /// 被调函数可接受的**物理**实参数区间：含 `this`（实例方法 / 构造器的 `param_count` 本就含它）、
 /// 含 sret 隐藏返回槽。`max == u16::MAX` ⇒ `params` 变长，无上界。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CallArity {
-    pub min: u16,
-    pub max: u16,
+pub(crate) struct CallArity {
+    pub(crate) min: u16,
+    pub(crate) max: u16,
 }
 
 impl CallArity {
     /// 调用方传入 `phys` 个值（含 `this`、含 sret 槽）时是否可接受。
     #[inline]
-    pub fn accepts(&self, phys: usize) -> bool {
+    pub(crate) fn accepts(&self, phys: usize) -> bool {
         let phys = phys.min(u16::MAX as usize) as u16;
         phys >= self.min && phys <= self.max
     }
 }
 
 /// Physical arguments include this and sret; defaults are filled by the compiler.
-pub fn call_arity(f: &crate::metadata::Function) -> CallArity {
+pub(crate) fn call_arity(f: &crate::metadata::Function) -> CallArity {
     let sret = (f.method_flags & crate::zpkg::ir::METHOD_FLAG_SRET) != 0;
     let expected = f.param_count.saturating_add(sret as usize).min(u16::MAX as usize) as u16;
     let max = if f.params_from != 0xFF { u16::MAX } else { expected };

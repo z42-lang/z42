@@ -28,7 +28,7 @@ pub fn instance_type_args(
 
 /// Build a minimal TypeDesc from the ClassDesc chain — used when the registry
 /// is absent (merged stdlib modules arrive without pre-built TypeDesc).
-pub fn make_fallback_type_desc(module: &Module, class_name: &str) -> TypeDesc {
+pub(crate) fn make_fallback_type_desc(module: &Module, class_name: &str) -> TypeDesc {
     let mut fields: Vec<FieldSlot> = Vec::new();
     let mut base_name: Option<String> = None;
     let mut cur = class_name;

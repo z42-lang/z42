@@ -94,7 +94,7 @@ impl Default for VCallIC {
 
 impl VCallIC {
     /// The cell of a site whose key is a template.
-    pub fn for_template_site() -> Self {
+    pub(crate) fn for_template_site() -> Self {
         Self { template_site: true, ..Self::default() }
     }
 
@@ -105,7 +105,7 @@ impl VCallIC {
     }
 
     /// The callee remembered for a template-key site: this receiver type, these bound arguments.
-    pub fn template_hit(&self, receiver: u32, bound: &str) -> Option<usize> {
+    pub(crate) fn template_hit(&self, receiver: u32, bound: &str) -> Option<usize> {
         self.template.lock().entries.iter()
             .find(|(r, b, _)| *r == receiver && b.as_ref() == bound)
             .map(|(_, _, id)| *id)
@@ -113,7 +113,7 @@ impl VCallIC {
 
     /// Remember a template-key dispatch. A binding seen again replaces its entry; past
     /// `TEMPLATE_SLOTS` the oldest-chosen one is reused, round-robin like the receiver entries.
-    pub fn template_install(&self, receiver: u32, bound: &str, fn_id: usize) {
+    pub(crate) fn template_install(&self, receiver: u32, bound: &str, fn_id: usize) {
         let mut cache = self.template.lock();
         if let Some((_, _, id)) = cache.entries.iter_mut().find(|(r, b, _)| *r == receiver && b.as_ref() == bound) {
             *id = fn_id;
@@ -203,7 +203,7 @@ const fn unpack(v: u64) -> (u32, u32) {
 /// PIC lookup for `FieldIC`. Returns the cached cell on hit; `None` on miss
 /// (caller resolves through `field_index` + the layout, then `field_ic_install`).
 #[inline]
-pub fn field_ic_lookup(ic: &FieldIC, recv_type: u32) -> Option<FieldLoc> {
+pub(crate) fn field_ic_lookup(ic: &FieldIC, recv_type: u32) -> Option<FieldLoc> {
     use std::sync::atomic::Ordering::Relaxed;
     if recv_type == UNRESOLVED { return None; }
     for entry in &ic.entries {
@@ -238,7 +238,7 @@ impl FieldICEntry {
 /// filled, picks the round-robin victim. Idempotent for the same
 /// `(recv_type, loc)` pair (just re-writes the same data).
 #[inline]
-pub fn field_ic_install(ic: &FieldIC, recv_type: u32, loc: FieldLoc) {
+pub(crate) fn field_ic_install(ic: &FieldIC, recv_type: u32, loc: FieldLoc) {
     use std::sync::atomic::Ordering::Relaxed;
     if recv_type == UNRESOLVED { return; }
     let packed = pack(recv_type, loc.to_bits());
@@ -263,7 +263,7 @@ pub fn field_ic_install(ic: &FieldIC, recv_type: u32, loc: FieldLoc) {
 /// contents. A reader that sees the id before the registration is visible gets `None`
 /// from the table and takes the slow path. Keep `FuncTable::get` Acquire.
 #[inline]
-pub fn vcall_ic_lookup(ic: &VCallIC, recv_type: u32) -> Option<u32> {
+pub(crate) fn vcall_ic_lookup(ic: &VCallIC, recv_type: u32) -> Option<u32> {
     use std::sync::atomic::Ordering::Relaxed;
     if recv_type == UNRESOLVED { return None; }
     for entry in &ic.entries {
@@ -276,7 +276,7 @@ pub fn vcall_ic_lookup(ic: &VCallIC, recv_type: u32) -> Option<u32> {
 
 /// PIC install for `VCallIC`. Same protocol as [`field_ic_install`].
 #[inline]
-pub fn vcall_ic_install(ic: &VCallIC, recv_type: u32, fn_id: u32) {
+pub(crate) fn vcall_ic_install(ic: &VCallIC, recv_type: u32, fn_id: u32) {
     use std::sync::atomic::Ordering::Relaxed;
     if recv_type == UNRESOLVED { return; }
     for entry in &ic.entries {
@@ -343,7 +343,7 @@ static FN_REGISTRATIONS: std::sync::atomic::AtomicUsize =
 /// The current registration mark. A site that proved "no constructor" at value
 /// `n` may reuse that answer while this still reads `n`.
 #[inline]
-pub fn fn_registration_mark() -> usize {
+pub(crate) fn fn_registration_mark() -> usize {
     FN_REGISTRATIONS.load(std::sync::atomic::Ordering::Acquire)
 }
 
@@ -351,7 +351,7 @@ pub fn fn_registration_mark() -> usize {
 /// install/uninstall, calls this. An absent ctor can only become present through
 /// one of those, so equality of the mark proves the negative answer still holds.
 #[inline]
-pub fn note_fn_registration() {
+pub(crate) fn note_fn_registration() {
     FN_REGISTRATIONS.fetch_add(1, std::sync::atomic::Ordering::Release);
 }
 
@@ -361,7 +361,7 @@ pub fn note_fn_registration() {
 /// `live` is `fn_registration_mark()`. `0` is the never-proved
 /// sentinel (the live counter starts at 1), so a fresh slot never hits.
 #[inline]
-pub fn ctorless_hit(mark: Option<&std::sync::atomic::AtomicUsize>, live: usize) -> bool {
+pub(crate) fn ctorless_hit(mark: Option<&std::sync::atomic::AtomicUsize>, live: usize) -> bool {
     match mark {
         Some(slot) => {
             let seen = slot.load(std::sync::atomic::Ordering::Acquire);
@@ -376,7 +376,7 @@ pub fn ctorless_hit(mark: Option<&std::sync::atomic::AtomicUsize>, live: usize) 
 /// during the resolve, the stored mark is already stale and the next visit
 /// re-resolves — conservative, never the other way round.
 #[inline]
-pub fn ctorless_note(mark: Option<&std::sync::atomic::AtomicUsize>, mark_before: usize) {
+pub(crate) fn ctorless_note(mark: Option<&std::sync::atomic::AtomicUsize>, mark_before: usize) {
     if let Some(slot) = mark {
         slot.store(mark_before, std::sync::atomic::Ordering::Release);
     }
@@ -403,7 +403,7 @@ pub fn ctorless_note(mark: Option<&std::sync::atomic::AtomicUsize>, mark_before:
 /// 的载荷（典型形态 kind `0xff`，即 `UNRESOLVED`）。② 已由 fix-field-ic-publication-race
 /// 用单原子打包修掉；这条断言留着守这两条不变量。
 #[cfg(debug_assertions)]
-pub fn assert_field_ic_loc(
+pub(crate) fn assert_field_ic_loc(
     td: &crate::object::TypeDesc, field_name: &str, cached: FieldLoc, expected: Option<FieldLoc>,
 ) {
     if expected == Some(cached) {
@@ -420,6 +420,6 @@ pub fn assert_field_ic_loc(
 
 #[cfg(not(debug_assertions))]
 #[inline(always)]
-pub fn assert_field_ic_loc(
+pub(crate) fn assert_field_ic_loc(
     _td: &crate::object::TypeDesc, _field_name: &str, _cached: FieldLoc, _expected: Option<FieldLoc>,
 ) {}

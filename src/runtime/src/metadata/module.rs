@@ -20,7 +20,7 @@ impl Module {
             type_registry,
         }
     }
-    pub fn from_ir(module: ir::Module) -> Self {
+    pub(crate) fn from_ir(module: ir::Module) -> Self {
         Self::new(
             ModuleData {
                 name: module.name,
@@ -32,7 +32,7 @@ impl Module {
             Default::default(),
         )
     }
-    pub fn from_image(image: Arc<PackageImage>) -> Self {
+    pub(crate) fn from_image(image: Arc<PackageImage>) -> Self {
         Self {
             data: image.data(),
             functions: image
@@ -71,7 +71,7 @@ impl Module {
         };
         (strings, self.functions, self.type_registry)
     }
-    pub fn clear_link_state(&mut self) {
+    pub(crate) fn clear_link_state(&mut self) {
         for function in &mut self.functions {
             function.clear_link_state();
         }

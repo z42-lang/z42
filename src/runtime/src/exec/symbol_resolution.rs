@@ -195,7 +195,7 @@ pub fn missing_ctor_exception(
 ///
 /// 新异常类要先进 stdlib，而冷启动种子的 stdlib 里没有它 ⇒ 得走两-nightly。语义上也说得通：
 /// 调用点指名的那个签名**确实不在**，撞上的是同键下的另一个。
-pub fn wrong_arity_exception(
+pub(crate) fn wrong_arity_exception(
     ctx: &VmContext, module: &Module, callee: &str, arity: CallArity, phys: usize,
 ) -> Option<crate::object::Value> {
     if arity.accepts(phys) { return None; }

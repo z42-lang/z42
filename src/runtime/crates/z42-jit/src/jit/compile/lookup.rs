@@ -39,7 +39,7 @@ impl StrIntrinsic {
 /// package or binds a site.
 /// Stable VM linkage addresses used by the caller's native field-reader guard.
 pub(crate) struct DirectFieldReader {
-    pub entry: *const crate::metadata::dispatch::ic::FieldICEntry,
+    pub entry: *const crate::metadata::dispatch::FieldICEntry,
     pub ready: *const std::sync::atomic::AtomicU32,
     pub epoch: *const std::sync::atomic::AtomicU32,
     pub ambiguous: *const std::sync::atomic::AtomicBool,

@@ -9,7 +9,7 @@
 //! whose inline guard misses — null or non-object receiver, a type or cell kind entry 0
 //! does not cache yet — calls them, and they install the site's IC.
 
-use crate::metadata::dispatch::ic::FieldIC;
+use crate::metadata::dispatch::FieldIC;
 
 use crate::jit::runtime::frame::JitFrame;
 use crate::components::bridge::VmContext;

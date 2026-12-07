@@ -1,27 +1,29 @@
 //! Dispatch cache representation and publication primitives.
-pub mod ic;
-pub mod vcall;
-pub mod ctor;
-pub mod isa;
-pub mod receiver;
-pub mod functions;
-pub mod isa_cache;
+pub(crate) mod ic;
+pub(crate) mod vcall;
+pub(crate) mod ctor;
+pub(crate) mod isa;
+pub(crate) mod receiver;
+pub(crate) mod functions;
+pub(crate) mod isa_cache;
 
 // Dependents outside `metadata` name these entries here; the submodules stay the owners.
-pub use ctor::make_fallback_type_desc;
-pub use functions::{call_arity, fn_by_id, lazy_call_id, CallArity};
-pub use ic::{
-    field_ic_install, field_ic_lookup, note_fn_registration, FieldIC, FieldICEntry, ObjNewSite,
-    VCallIC, assert_field_ic_loc, ctorless_hit, ctorless_note, fn_registration_mark,
-    vcall_ic_install,
+pub use ctor::{instance_type_args, site_for};
+pub(crate) use ctor::make_fallback_type_desc;
+pub use functions::fn_by_id;
+pub(crate) use functions::{call_arity, lazy_call_id, CallArity};
+pub use ic::{FieldIC, FieldICEntry, FIELD_IC_GUARD_MASK, ObjNewSite, VCallIC};
+pub(crate) use ic::{
+    assert_field_ic_loc, ctorless_hit, ctorless_note, field_ic_install, field_ic_lookup,
+    fn_registration_mark, note_fn_registration, vcall_ic_install,
 };
 pub(crate) use isa::has_erased_array_type_argument;
 pub(crate) use isa_cache::pair_key;
-pub use receiver::{prim_isa, primitive_class_name, value_synthetic_type_id};
-pub use vcall::resolve_virtual;
+pub(crate) use receiver::{prim_isa, primitive_class_name, value_synthetic_type_id};
+pub use vcall::vcall_ic_hit;
 pub(crate) use vcall::{
     erased_iface_slot_key, iface_slot_implementation, iface_slot_method,
-    iface_slot_method_template, receiver_type_id,
+    iface_slot_method_template, receiver_type_id, resolve_virtual,
 };
 
 #[cfg(all(test, z42_test_facade))]

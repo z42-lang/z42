@@ -4,10 +4,10 @@
 
 use std::borrow::Cow;
 
-use crate::metadata::dispatch::ctor::{site_for, instance_type_args};
+use crate::metadata::dispatch::{site_for, instance_type_args};
 use crate::exec::type_param_env::{class_default_value, method_default_value, method_type_value};
 use crate::exec::ops::cast;
-use crate::metadata::dispatch::ic::ObjNewSite;
+use crate::metadata::dispatch::ObjNewSite;
 use crate::object::Value;
 
 use crate::jit::runtime::frame::JitFrame;

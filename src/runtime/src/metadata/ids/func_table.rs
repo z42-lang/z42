@@ -68,7 +68,7 @@ pub struct FuncTable {
 impl FuncTable {
     /// Build the table and register every entry-module function as `0..n`
     /// (one lock acquisition, one store of `Function.id` per function).
-    pub fn new(entry: Option<Arc<Module>>) -> Self {
+    pub(crate) fn new(entry: Option<Arc<Module>>) -> Self {
         let slots = SegVec::new();
         if let Some(m) = &entry {
             let first = slots.extend_with(m.functions.len(), |i| {
@@ -97,17 +97,20 @@ impl FuncTable {
 
     /// Number of registered functions (entry + lazy).
     #[inline]
-    pub fn len(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
         self.slots.len()
     }
 
     #[inline]
-    pub fn is_empty(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
         self.slots.is_empty()
     }
 
     /// Number of entry-module functions (ids `0..entry_len`).
-    pub fn entry_len(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn entry_len(&self) -> usize {
         self.entry.as_ref().map_or(0, |m| m.functions.len())
     }
 
@@ -144,13 +147,13 @@ impl FuncTable {
 
     /// The registered lazily loaded function named `name`, as the owning `Arc`
     /// (the loader's probes hand it out).
-    pub fn lazy_fn(&self, name: &str) -> Option<Arc<Function>> {
+    pub(crate) fn lazy_fn(&self, name: &str) -> Option<Arc<Function>> {
         let id = self.lazy_id(name)?;
         self.slots.get(id.0 as usize)?.own.clone()
     }
 
     /// Number of registered lazy names (the loader's registry size).
-    pub fn lazy_name_count(&self) -> usize {
+    pub(crate) fn lazy_name_count(&self) -> usize {
         self.by_name.read().len()
     }
 
@@ -174,7 +177,7 @@ impl FuncTable {
 
     /// A new lazy loader is being installed: forget the previous loader's names
     /// (see the module doc). Slots and ids are untouched.
-    pub fn reset_lazy_names(&self) {
+    pub(crate) fn reset_lazy_names(&self) {
         self.by_name.write().clear();
     }
 }

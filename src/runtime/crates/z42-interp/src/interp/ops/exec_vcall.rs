@@ -13,8 +13,8 @@ use crate::components::bridge::VmContext;
 use anyhow::Result;
 
 use crate::exec::ops::vcall::resolve_frame_vcall;
-use crate::metadata::dispatch::ic::{FieldICEntry, VCallIC};
-use crate::metadata::dispatch::vcall::vcall_ic_hit;
+use crate::metadata::dispatch::{FieldICEntry, VCallIC};
+use crate::metadata::dispatch::vcall_ic_hit;
 use crate::exec::ops::vcall::VCallTarget;
 use super::{ExecOutcome, Frame};
 
@@ -87,7 +87,7 @@ pub(crate) fn vcall(
     // while another thread's registration of the cached id is not yet visible here (see
     // `vcall_ic_hit`) — then the slow path below resolves by name, as on a miss.
     if let Some(id) = vcall_ic_hit(vcall_ic, &obj_val) {
-        if let Some(func) = crate::metadata::dispatch::functions::fn_by_id((ctx).funcs(), module, id as u32) {
+        if let Some(func) = crate::metadata::dispatch::fn_by_id((ctx).funcs(), module, id as u32) {
             crate::exec::ops::vcall::assert_pic_target(ctx, module, &obj_val, method, func);
             return invoke(ctx, module, frame, dst, func, Some(id), &obj_val, args, method_type_args, reader_site);
         }

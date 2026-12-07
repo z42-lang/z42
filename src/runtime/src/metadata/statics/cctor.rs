@@ -10,16 +10,16 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 /// 类级 attr-ref 哨兵名。**必须与编译器侧 `IrStaticCtor.Sentinel` 逐字一致**
 /// （`src/compiler/z42.package/src/IrModule.z42`）——两处手写同一个字符串是漂移源，
 /// 故各自只写一次、并在此标明对应关系。
-pub const CCTOR_SENTINEL: &str = "$Cctor";
+pub(crate) const CCTOR_SENTINEL: &str = "$Cctor";
 
 /// 包级初始化伪类型的**短名**（add-module-init-hook）。FQ 名 = `<ns>.$Module`。
 /// **必须与编译器侧 `ModuleInitScan.PseudoTypeName` 逐字一致**
 /// （`src/compiler/z42c.semantics/src/Validation/ModuleInitScan.z42`）——同 `CCTOR_SENTINEL`，
 /// 两处手写同一个字符串是漂移源，故各自只写一次并互相标明。
-pub const MODULE_PSEUDO_TYPE: &str = "$Module";
+pub(crate) const MODULE_PSEUDO_TYPE: &str = "$Module";
 
 /// 这个类型 FQ 名是不是包级初始化伪类型。
-pub fn is_module_pseudo_type(type_fq: &str) -> bool {
+pub(crate) fn is_module_pseudo_type(type_fq: &str) -> bool {
     match type_fq.rsplit_once('.') {
         Some((_, last)) => last == MODULE_PSEUDO_TYPE,
         None => type_fq == MODULE_PSEUDO_TYPE,
@@ -58,7 +58,7 @@ pub fn is_module_pseudo_type(type_fq: &str) -> bool {
 ///
 /// ⚠️ 泛型实例化名里含 `.`（`Std.List<Std.IO.Foo>`）时剥段会剥出无意义的中间串 —— 那只会
 /// **查不中**（集合里没有这种串），不会误判；类型 FQN 本来就走第一步的精确匹配。
-pub fn module_owns_symbol(owned: &FxHashSet<String>, sym_fq: &str) -> bool {
+pub(crate) fn module_owns_symbol(owned: &FxHashSet<String>, sym_fq: &str) -> bool {
     if owned.contains(sym_fq) {
         return true;
     }
@@ -74,7 +74,7 @@ pub fn module_owns_symbol(owned: &FxHashSet<String>, sym_fq: &str) -> bool {
 
 /// 单个类型的 cctor 状态。
 #[derive(Debug, Clone)]
-pub enum CctorState {
+pub(crate) enum CctorState {
     /// 尚未运行。
     NotRun,
     /// 正在运行（记住是哪个线程，用于**重入放行**：C# 允许 cctor 递归触发自身，
@@ -93,7 +93,7 @@ pub struct CctorEntry {
     /// cctor 的发射函数名（FQ）——来自编译期 `$Cctor` 哨兵的载荷。
     /// 带着它就不必在运行期按约定拼名，避免编译期命名与运行期拼名两处规则漂移。
     pub func: String,
-    pub state: CctorState,
+    pub(crate) state: CctorState,
 }
 
 /// Package initializer and the exact set of symbols its package owns.
@@ -194,14 +194,14 @@ impl CctorRegistry {
 
     /// 当前初始化代际。快路比对用；一次 relaxed load。
     #[inline(always)]
-    pub fn generation(&self) -> u32 { self.generation.load(Ordering::Relaxed) }
+    pub(crate) fn generation(&self) -> u32 { self.generation.load(Ordering::Relaxed) }
 
     /// `static_fields_clear()` 专用：静态槽被清空 ⇒ 已跑过的类型初始化器**必须重跑**。
     /// 递增代际使全部快路标记失效，并把 map 里的终态条目复位成 `NotRun`。
     ///
     /// ⚠️ `Failed` 也复位：槽位既已清空，之前那次失败的结论不再适用于新一代；
     /// 若它仍会失败，重跑时会再次失败并重新登记。
-    pub fn reset_for_rerun(&self) {
+    pub(crate) fn reset_for_rerun(&self) {
         {
             let mut m = self.map.lock().unwrap_or_else(|e| e.into_inner());
             let mut revived = 0usize;
@@ -223,7 +223,7 @@ impl CctorRegistry {
 
     /// 热路径的门。`false` ⇒ 全程序没有任何待初始化的 cctor，屏障可直接跳过。
     #[inline(always)]
-    pub fn any_pending(&self) -> bool {
+    pub(crate) fn any_pending(&self) -> bool {
         self.pending.load(Ordering::Relaxed) != 0
     }
 
@@ -231,7 +231,7 @@ impl CctorRegistry {
     /// 热路径的门。`false` ⇒ 所有已加载包的初始化器都已跑完（或一个都没有），
     /// 屏障是一次 relaxed load。
     #[inline(always)]
-    pub fn any_module_init_pending(&self) -> bool {
+    pub(crate) fn any_module_init_pending(&self) -> bool {
         self.module_pending.load(Ordering::Relaxed) != 0
     }
 
@@ -243,7 +243,7 @@ impl CctorRegistry {
     /// 🔴 它是**必填参数**，不是可选项：这样「某条加载路径忘了供」在**编译期**就过不去，
     /// 不存在「漏供 ⇒ 静默退回按命名空间猜」这种形态（本仓库反复吃亏的正是这类静默失效）。
     /// 调用方必须在**整包**视野下算它 —— 逐类型漏斗（`insert_type`）那时类型表还没填完。
-    pub fn register_module_init(
+    pub(crate) fn register_module_init(
         &self,
         desc: &Arc<crate::object::TypeDesc>,
         owned: FxHashSet<String>,
@@ -258,7 +258,7 @@ impl CctorRegistry {
     }
 
     /// 当前登记的全部包初始化伪类型（快照；遍历时不持锁，避免初始化器重入时自锁）。
-    pub fn module_init_snapshot(&self) -> Vec<Arc<crate::object::TypeDesc>> {
+    pub(crate) fn module_init_snapshot(&self) -> Vec<Arc<crate::object::TypeDesc>> {
         self.module_inits
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -275,7 +275,7 @@ impl CctorRegistry {
     /// fix-module-init-failure-scope：`Failed` 是**终态**，从 `module_pending` 移到
     /// `module_failed`。两者驱动的是两件不同的事（见字段注释）——前者「把还没跑的跑掉」，
     /// 后者「触达失败包时重抛」，后者必须带归属判定（[`Self::failed_module_owning`]）。
-    pub fn refresh_module_pending(&self) {
+    pub(crate) fn refresh_module_pending(&self) {
         let names: Vec<String> = {
             let v = self.module_inits.lock().unwrap_or_else(|e| e.into_inner());
             v.iter().map(|e| e.desc.name.clone()).collect()
@@ -300,12 +300,12 @@ impl CctorRegistry {
 
     /// 热路径的门（失败侧）。`false` ⇒ 没有任何包处于初始化失败终态。
     #[inline(always)]
-    pub fn any_module_init_failed(&self) -> bool {
+    pub(crate) fn any_module_init_failed(&self) -> bool {
         self.module_failed.load(Ordering::Relaxed) != 0
     }
 
     /// 这个包初始化伪类型当前是不是失败终态。
-    pub fn is_module_init_failed(&self, type_fq: &str) -> bool {
+    pub(crate) fn is_module_init_failed(&self, type_fq: &str) -> bool {
         let m = self.map.lock().unwrap_or_else(|e| e.into_inner());
         matches!(m.get(type_fq).map(|e| &e.state), Some(CctorState::Failed(_)))
     }
@@ -330,7 +330,7 @@ impl CctorRegistry {
     /// symbol set holds functions and types, so ownership is decided by
     /// [`module_owns_symbol`] (trailing segments stripped), the same rule as
     /// [`Self::failed_module_owning`].
-    pub fn pending_module_owns(&self, init_name: &str, sym_fq: &str) -> bool {
+    pub(crate) fn pending_module_owns(&self, init_name: &str, sym_fq: &str) -> bool {
         self.module_inits
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -338,7 +338,7 @@ impl CctorRegistry {
             .any(|e| e.desc.name == init_name && module_owns_symbol(&e.owned, sym_fq))
     }
 
-    pub fn failed_module_owning(&self, sym_fq: &str) -> Option<Arc<crate::object::TypeDesc>> {
+    pub(crate) fn failed_module_owning(&self, sym_fq: &str) -> Option<Arc<crate::object::TypeDesc>> {
         if !self.any_module_init_failed() { return None; }
         // 先取快照再拿 map 锁：初始化器是用户代码，遍历时持 module_inits 锁会在重入时自锁。
         let entries: Vec<(Arc<crate::object::TypeDesc>, FxHashSet<String>)> = self
@@ -401,13 +401,15 @@ impl CctorRegistry {
     }
 
     /// 该类型是否已进入终态（测试用）。
-    pub fn is_done(&self, class_fq: &str) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_done(&self, class_fq: &str) -> bool {
         let m = self.map.lock().unwrap_or_else(|e| e.into_inner());
         matches!(m.get(class_fq).map(|e| &e.state), Some(CctorState::Done))
     }
 
     /// 登记的 cctor 类型总数（测试用——「屏障是否真的只对有 cctor 的类型生效」要可断言）。
-    pub fn registered_count(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn registered_count(&self) -> usize {
         self.map.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 }
@@ -416,14 +418,14 @@ impl CctorRegistry {
 
 /// 从静态字段的全限定名取所属类 FQ：`A.B.C.Field` → `A.B.C`。
 /// 无点 → `None`（全局静态字段，不属于任何类）。
-pub fn owner_class_of_static_field(field_fq: &str) -> Option<&str> {
+pub(crate) fn owner_class_of_static_field(field_fq: &str) -> Option<&str> {
     field_fq.rfind('.').map(|i| &field_fq[..i])
 }
 
 /// 从静态方法的全限定名取所属类 FQ。与静态字段同构，但方法名可能带 `$N` mangle，
 /// 那部分在最后一段里，不影响按最后一个 `.` 切分。特化名的实参是全名
 /// （`Demo.C.Echo:Demo.A.P`）、实例化 owner 的实参也是（`Demo.G<Demo.A.P>.M`）——只看顶层的点。
-pub fn owner_class_of_static_func(func_fq: &str) -> Option<&str> {
+pub(crate) fn owner_class_of_static_func(func_fq: &str) -> Option<&str> {
     crate::zpkg::index::type_names::last_top_dot(func_fq).map(|i| &func_fq[..i])
 }
 
