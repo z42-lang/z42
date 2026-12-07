@@ -330,8 +330,10 @@ z42c 父进程将已规划的成员顺序、图边、dist 和 cache 路径写入
 
 标准库构建、编译器构建及两代自举向 z42c 传入 `--workspace-in-process`。显式图仍约束构建顺序、
 成员产物的所有权和依赖可见性。包级串行让成员复用同一进程的依赖扫描缓存，包内仍可使用文件级并行。
-此模式拒绝加载编译器插件，因为模块加载器的状态由整个进程共享。其他显式图构建默认使用隔离 worker，
-可用 `--package-jobs` 设置包级并行度。
+此模式拒绝加载编译器插件，因为模块加载器的状态由整个进程共享。没有成员声明编译器插件、命令行也没给
+`--package-jobs` 时，`z42c build --workspace` 缺省就走进程内路径并打一行进度提示；判定并在
+`_validateWorkspaceGraphBuild` 里，与前置校验同一趟读清单。显式给了 `--package-jobs <n>`（含 `1`）或图里
+有编译器插件时使用隔离 worker，`n` 是包级并行度。
 
 builder 将完整 `WorkspaceCompileDomain` 经 `Pipeline`、`CompileRequest` 传给 HostTarget：全成员身份包含
 未选中成员，只有前置闭包可见。`WsTier.OwnedMembers` 将每个成员目录限定为该成员的主包，运行期并置的

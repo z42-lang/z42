@@ -14,7 +14,8 @@ using Z42.Pipeline;
 // 兄弟解析扫全成员 dist 列表 + Z42_LIBS（外部 stdlib）。镜像 C# WorkspaceBuildOrchestrator
 // 的 workspaceLibDirs（成员 EffectiveDistDir 透传）。
 // noIncremental：CLI `--no-incremental` 透传到每个成员（此前 workspace 恒全量，现在默认读 cache）。
-int _buildWorkspace(string wsToml, bool isRelease, string outputDir, int cliAdd, int cliRemove, bool noIncremental, int packageJobs, int fileJobs, bool inProcess) {
+int _buildWorkspace(string wsToml, bool isRelease, string outputDir, int cliAdd, int cliRemove, bool noIncremental, int packageJobs, int fileJobs, bool inProcess,
+                    bool packageJobsSet) {
     WorkspaceLayout.SelectWorkspace(wsToml);
     if (!Path.IsRooted(wsToml)) { wsToml = Path.Normalize(Path.Join(Environment.GetCurrentDirectory(), wsToml)); }
     if (outputDir != "") {
@@ -24,7 +25,7 @@ int _buildWorkspace(string wsToml, bool isRelease, string outputDir, int cliAdd,
         }
         return _buildWorkspaceFlat(wsToml, isRelease, outputDir, cliAdd, cliRemove, noIncremental);
     }
-    return _buildWorkspacePerMember(wsToml, isRelease, cliAdd, cliRemove, noIncremental, packageJobs, fileJobs, inProcess);
+    return _buildWorkspacePerMember(wsToml, isRelease, cliAdd, cliRemove, noIncremental, packageJobs, fileJobs, inProcess, packageJobsSet);
 }
 
 // Milestone 1：flat dist（显式 --output-dir）。
@@ -65,13 +66,14 @@ int _buildWorkspaceFlat(string wsToml, bool isRelease, string outputDir, int cli
 }
 
 // Milestone 2：per-member 布局（drop-in 替代 C# stdlib build）。
-int _buildWorkspacePerMember(string wsToml, bool isRelease, int cliAdd, int cliRemove, bool noIncremental, int packageJobs, int fileJobs, bool inProcess) {
+int _buildWorkspacePerMember(string wsToml, bool isRelease, int cliAdd, int cliRemove, bool noIncremental, int packageJobs, int fileJobs, bool inProcess,
+                             bool packageJobsSet) {
     string profile = isRelease ? "release" : "debug";
     WorkspaceLayoutPlan plan;
     try { plan = WorkspacePlan.PlanLayout(wsToml, profile); }   // 同 flat：抛出的消息直接呈现
     catch (Exception pe) { ConsoleError.WriteLine("z42c build --workspace: " + pe.Message); return ExitCode.BuildError; }
     if (plan.Graph != null) {
-        return _runWorkspaceGraph(wsToml, plan, isRelease, cliAdd, cliRemove, noIncremental, packageJobs, fileJobs, inProcess);
+        return _runWorkspaceGraph(wsToml, plan, isRelease, cliAdd, cliRemove, noIncremental, packageJobs, fileJobs, inProcess, packageJobsSet);
     }
     if (inProcess) {
         ConsoleError.WriteLine("z42c build: --workspace-in-process requires workspace.build.graph");
