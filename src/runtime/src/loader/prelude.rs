@@ -44,7 +44,7 @@ pub(crate) fn load_prelude(
         let path_str = path.to_string_lossy();
         match decode_program_file_cached(fs, &path_str, cache, fusion) {
             Ok(decoded) => {
-                tracing::debug!("loaded stdlib z42.core from {path_str}");
+                crate::tracing::debug!("loaded stdlib z42.core from {path_str}");
                 return Ok(Some(LoadedPrelude {
                     path,
                     canonical_path,
@@ -55,7 +55,7 @@ pub(crate) fn load_prelude(
                 Some(hint) => {
                     version_error.get_or_insert(hint);
                 }
-                None => tracing::warn!("failed to load z42.core from {path_str}: {error:#}"),
+                None => crate::tracing::warn!("failed to load z42.core from {path_str}: {error:#}"),
             },
         }
     }
@@ -63,7 +63,7 @@ pub(crate) fn load_prelude(
         anyhow::bail!("{hint}");
     }
     if !tried_candidate {
-        tracing::debug!("z42.core.zpkg not found in any of {:?}", search_dirs);
+        crate::tracing::debug!("z42.core.zpkg not found in any of {:?}", search_dirs);
     }
     Ok(None)
 }

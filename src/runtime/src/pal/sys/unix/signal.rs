@@ -17,7 +17,7 @@ mod unix {
                 if let Err(e) =
                     signal_hook_registry::register_signal_unchecked(sig, move || handler(sig))
                 {
-                    tracing::warn!(
+                    crate::tracing::warn!(
                         "failed to register signal handler for {}: {e}",
                         std::str::from_utf8(super::signal_name(sig)).unwrap_or("?")
                     );

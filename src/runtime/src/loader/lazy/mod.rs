@@ -425,7 +425,7 @@ impl LazyLoader {
             self.inheritance_snapshot_exact = false;
         }
         if let (Some(reg), Some(func)) = (self.cctors.as_ref(), desc.cctor_func()) {
-            tracing::debug!("cctor-register (load): type `{}` -> `{}`", desc.name, func);
+            crate::tracing::debug!("cctor-register (load): type `{}` -> `{}`", desc.name, func);
             reg.register(&desc.name, func);
             // add-module-init-hook: a package initializer is just this pseudo-type's
             // type initializer. **Register only** — running it here is impossible: we

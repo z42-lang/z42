@@ -32,7 +32,7 @@ pub(crate) fn build_declared_candidates(
             Ok(candidate) => declared.push((dep.file.clone(), candidate)),
             Err(error) => {
                 if let Some(hint) = version_mismatch_hint(&dep.file, &error) {
-                    tracing::warn!("{hint}");
+                    crate::tracing::warn!("{hint}");
                 }
             }
         }
@@ -56,8 +56,8 @@ pub(crate) fn build_declared_candidates(
                 // still names the remedy when it is a version mismatch rather
                 // than a corrupt / unrelated file.
                 Err(e)   => match version_mismatch_hint(&file_name, &e) {
-                    Some(hint) => tracing::warn!("{hint}"),
-                    None => tracing::warn!("cannot read zpkg meta `{}`: {e}", file_name),
+                    Some(hint) => crate::tracing::warn!("{hint}"),
+                    None => crate::tracing::warn!("cannot read zpkg meta `{}`: {e}", file_name),
                 },
             }
         }
