@@ -10,6 +10,7 @@
 //! The method set mirrors [`ObjRef`](crate::object::ObjRef). Weak references record the chunk's
 //! reuse epoch and are upgraded by the heap ([`WeakArrRef`]), exactly as for objects.
 
+#[cfg(test)]
 use crate::object::header::marks::MarkKind;
 use crate::object::header::VarGcRef;
 use crate::object::ArrayObj;
@@ -85,13 +86,15 @@ impl ArrRef {
 
     /// Mark the array for `kind`. Returns `true` iff this call made the transition.
     #[inline]
-    pub fn mark(this: &Self, kind: MarkKind) -> bool {
+    #[cfg(test)]
+    pub(crate) fn mark(this: &Self, kind: MarkKind) -> bool {
         this.0.mark(kind)
     }
 
     /// Whether the array carries `kind`'s mark.
     #[inline]
-    pub fn is_marked(this: &Self, kind: MarkKind) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_marked(this: &Self, kind: MarkKind) -> bool {
         this.0.is_marked(kind)
     }
 

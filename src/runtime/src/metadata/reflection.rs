@@ -36,7 +36,7 @@ impl ReflectionTypes {
         }
     }
 
-    pub fn get(
+    pub(crate) fn get(
         &self,
         heap: &Heap,
         key: &ReflectedTypeKey,
@@ -53,7 +53,7 @@ impl ReflectionTypes {
         value
     }
 
-    pub fn publish(
+    pub(crate) fn publish(
         &self,
         heap: &Heap,
         key: ReflectedTypeKey,

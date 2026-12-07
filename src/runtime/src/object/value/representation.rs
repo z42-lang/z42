@@ -283,7 +283,7 @@ impl Value {
     /// is scanned directly by the external root scanner, so walking here would double-count).
     /// [`Value::is_heap_ref`] is the matching predicate; this is the traversal.
     #[inline]
-    pub fn visit_gc_children(&self, marking: Option<crate::object::header::marks::MarkKind>, visit: &mut dyn FnMut(&Value)) {
+    pub(crate) fn visit_gc_children(&self, marking: Option<crate::object::header::marks::MarkKind>, visit: &mut dyn FnMut(&Value)) {
         match self {
             Value::Object(rc) => {
                 // Every 8 B reference word plus the type-parameter cells' tag words.
@@ -338,7 +338,7 @@ impl Value {
     /// `kind` (array backings are marked with the same kind). `#[inline]` so the constant
     /// folds away on the hot mark loop.
     #[inline]
-    pub fn trace_children(&self, kind: crate::object::header::marks::MarkKind, visit: &mut dyn FnMut(&Value)) {
+    pub(crate) fn trace_children(&self, kind: crate::object::header::marks::MarkKind, visit: &mut dyn FnMut(&Value)) {
         self.visit_gc_children(Some(kind), visit);
     }
 }

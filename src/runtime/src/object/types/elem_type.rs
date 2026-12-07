@@ -28,7 +28,7 @@ use crate::object::{ArrayDesc, ArrayMode, ElemKind, Value};
 /// 一个解析成基元实参的型参（M13）：数组按 `kind` 的宽度打包，`zero` 是每个元素的默认值。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TypeParamElem {
-    pub kind: ElemKind,
+    pub(crate) kind: ElemKind,
     pub zero: Value,
 }
 
@@ -103,7 +103,7 @@ impl ElemType {
 
     /// 这个元素类型选哪种 backing（驻留时算好）。
     #[inline]
-    pub fn kind(self) -> ElemKind {
+    pub(crate) fn kind(self) -> ElemKind {
         self.0.kind
     }
 
@@ -121,7 +121,7 @@ impl ElemType {
     /// 这个元素类型在模式 `mode`（MIXED 带零种类 `zero`，其余模式传 0）下的数组描述符——数组块头的
     /// 种类字。命中是一次 acquire 读；首次建一个泄漏的描述符，CAS 发布（输家丢掉自己那份）。
     #[inline]
-    pub fn array_desc(self, mode: ArrayMode, zero: u8) -> &'static ArrayDesc {
+    pub(crate) fn array_desc(self, mode: ArrayMode, zero: u8) -> &'static ArrayDesc {
         let slot = &self.0.descs[ArrayDesc::slot(mode, zero)];
         let p = slot.load(Ordering::Acquire);
         if !p.is_null() {

@@ -73,7 +73,7 @@ fn tag(bits: u64, kind: u64) -> u64 {
 
 /// `Value` → 字。`None` = 这个值装不进 8 B（基元、栈上句柄），调用方要先装箱（[`encode_boxed`]）。
 #[inline(always)]
-pub fn encode(v: &Value) -> Option<u64> {
+pub(crate) fn encode(v: &Value) -> Option<u64> {
     Some(match v {
         Value::Null => 0,
         Value::Object(r) => tag(r.to_tagged_bits(), RK_OBJECT),
@@ -89,14 +89,14 @@ pub fn encode(v: &Value) -> Option<u64> {
 
 /// 装箱逃生口的字：`boxed` 是一个只装了原值的单元素数组。
 #[inline]
-pub fn encode_boxed(boxed: &ArrRef) -> u64 {
+pub(crate) fn encode_boxed(boxed: &ArrRef) -> u64 {
     tag(boxed.to_tagged_bits(), RK_BOXED_VALUE)
 }
 
 /// 用当前线程的环境堆（`gc::ambient`）分配逃生盒子：只读的单元素数组，元素是原样的 16 B `Value`
 /// （FROZEN 模式 —— 盒子里可以是栈句柄，不能再按单元编码，否则会无限装箱）。
 /// 没有活动堆（不带 VM 的单测）时报内部错误。
-pub fn alloc_box_ambient(v: &Value) -> anyhow::Result<ArrRef> {
+pub(crate) fn alloc_box_ambient(v: &Value) -> anyhow::Result<ArrRef> {
     let heap = crate::gc::ambient::current_heap().ok_or_else(|| {
         anyhow::anyhow!("cannot store {v:?} into a reference cell: no active heap to box it")
     })?;
@@ -108,7 +108,7 @@ pub fn alloc_box_ambient(v: &Value) -> anyhow::Result<ArrRef> {
 
 /// 字 → 句柄的原始位（去掉种类）。
 #[inline(always)]
-pub fn handle_bits(w: u64) -> u64 {
+pub(crate) fn handle_bits(w: u64) -> u64 {
     w & !KIND_MASK
 }
 
@@ -118,7 +118,7 @@ pub fn handle_bits(w: u64) -> u64 {
 /// `w` 是 [`encode`] / [`encode_boxed`] 写下、且所指对象仍活着的字（GC 追踪与刚从活对象里读出
 /// 这个字、中间没过 safepoint 的读者都满足：字里的引用是对象的强边）。
 #[inline(always)]
-pub unsafe fn decode_for_trace(w: u64) -> Value {
+pub(crate) unsafe fn decode_for_trace(w: u64) -> Value {
     let h = handle_bits(w);
     // SAFETY（下面每个 from_*）：`h` 来自同一种句柄的 `to_*bits`，调用方保证对象仍活着。
     unsafe {
@@ -142,7 +142,7 @@ pub unsafe fn decode_for_trace(w: u64) -> Value {
 /// # Safety
 /// 同 [`decode_for_trace`]。
 #[inline(always)]
-pub unsafe fn decode(w: u64) -> Value {
+pub(crate) unsafe fn decode(w: u64) -> Value {
     if w & KIND_MASK == RK_BOXED_VALUE {
         return unsafe { unbox(w) };
     }
@@ -163,7 +163,7 @@ unsafe fn unbox(w: u64) -> Value {
 
 /// 读 `off` 处的引用单元（种类 7 取出盒子里的原值）。
 #[inline(always)]
-pub fn load(c: &Cells, off: usize) -> Value {
+pub(crate) fn load(c: &Cells, off: usize) -> Value {
     // SAFETY: the word was written by `store` (or is the zero-initialised `null`); its referent is
     // kept alive by the owner, which the caller holds.
     unsafe { decode(c.load_ref_word(off)) }
@@ -172,7 +172,7 @@ pub fn load(c: &Cells, off: usize) -> Value {
 /// 写 `off` 处的引用单元：能编码就写引用字，否则装箱（种类 7）。被覆盖的旧字交给 SATB；返回值告诉
 /// 调用方该给写屏障哪个引用（[`FieldWrite::with_barrier_value`]）。
 #[inline(always)]
-pub fn store(c: &Cells, off: usize, v: &Value) -> anyhow::Result<FieldWrite> {
+pub(crate) fn store(c: &Cells, off: usize, v: &Value) -> anyhow::Result<FieldWrite> {
     match encode(v) {
         Some(w) => {
             store_word_recorded(c, off, w);
@@ -192,7 +192,7 @@ fn store_boxed(c: &Cells, off: usize, v: &Value) -> anyhow::Result<FieldWrite> {
 
 /// 写引用字，把它替换掉的字交给 SATB 删除屏障（进行中的 major 标记必须仍看得见被切断的对象）。
 #[inline(always)]
-pub fn store_word_recorded(c: &Cells, off: usize, w: u64) {
+pub(crate) fn store_word_recorded(c: &Cells, off: usize, w: u64) {
     let old = c.store_ref_word(off, w);
     if old != 0 {
         record_old_word(old);
@@ -225,7 +225,7 @@ fn record_old_word(old: u64) {
 
 /// GC 追踪：`off` 处的引用单元若非 null，交出它（种类 7 交出盒子）。
 #[inline(always)]
-pub fn visit(c: &Cells, off: usize, visit: &mut dyn FnMut(&Value)) {
+pub(crate) fn visit(c: &Cells, off: usize, visit: &mut dyn FnMut(&Value)) {
     let w = c.load_ref_word(off);
     if w != 0 {
         // SAFETY: a reference word of a reachable owner names a live referent.
@@ -235,7 +235,8 @@ pub fn visit(c: &Cells, off: usize, visit: &mut dyn FnMut(&Value)) {
 
 /// 断开 `off` 处的引用（GC 清扫死对象，不过屏障）。
 #[inline(always)]
-pub fn clear(c: &Cells, off: usize) {
+#[cfg(test)]
+pub(crate) fn clear(c: &Cells, off: usize) {
     c.store_word(off, 0, std::sync::atomic::Ordering::Relaxed);
 }
 

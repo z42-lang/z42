@@ -117,7 +117,7 @@ impl TypeArgs {
 
     /// 第 `i` 个实参的打包种类（M13;越界 → `Mixed`）。驻留时算好,分配点一次数组读。
     #[inline]
-    pub fn elem_kind(self, i: usize) -> ElemKind {
+    pub(crate) fn elem_kind(self, i: usize) -> ElemKind {
         self.0.kinds.get(i).copied().unwrap_or(ElemKind::Mixed)
     }
 

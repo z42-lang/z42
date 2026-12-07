@@ -61,12 +61,12 @@ pub const fn prim_word(k: u64) -> u64 {
 
 /// 标签字：`null`，种类 `k` 已定。
 #[inline(always)]
-pub const fn null_word(k: u64) -> u64 {
+pub(crate) const fn null_word(k: u64) -> u64 {
     (k << 4) | NULL_FLAG
 }
 
 /// 标签字：装箱的 `null`（种类 7、空句柄）——单元可能存过基元、又不知道是哪种时的 `null`。
-pub const BOXED_NULL: u64 = RK_BOXED_VALUE;
+pub(crate) const BOXED_NULL: u64 = RK_BOXED_VALUE;
 
 /// `PRIM(k)` / `NULL(k)`：种类已定的标记字。
 #[inline(always)]
@@ -102,7 +102,7 @@ fn prim_value(k: u64, bits: u64) -> Value {
 
 /// 读单元。
 #[inline]
-pub fn load(st: &Cells, w0_off: usize, w1_off: usize) -> Value {
+pub(crate) fn load(st: &Cells, w0_off: usize, w1_off: usize) -> Value {
     let (w0, w1) = st.load_tparam(w0_off, w1_off);
     decode_words(w0, w1)
 }
@@ -126,7 +126,7 @@ fn decode_words(w0: u64, w1: u64) -> Value {
 /// 读单元；标签字为 `0`（从未写过）时读作种类 `zero` 的基元零值（`zero == 0` = `null`）——
 /// MIXED 数组按实参零值分配时不写任何字（`ArrayDesc::zero`）。
 #[inline]
-pub fn load_or_zero(st: &Cells, w0_off: usize, w1_off: usize, zero: u8) -> Value {
+pub(crate) fn load_or_zero(st: &Cells, w0_off: usize, w1_off: usize, zero: u8) -> Value {
     let (w0, w1) = st.load_tparam(w0_off, w1_off);
     if w0 == 0 && zero != 0 {
         return prim_value(zero as u64, 0);
@@ -136,7 +136,7 @@ pub fn load_or_zero(st: &Cells, w0_off: usize, w1_off: usize, zero: u8) -> Value
 
 /// `v` 是基元零值（位全 0：`0` / `+0.0` / `false` / `'\0'`）时它的种类，否则 `0`。
 #[inline]
-pub fn zero_kind_of(v: &Value) -> u8 {
+pub(crate) fn zero_kind_of(v: &Value) -> u8 {
     match prim_parts(v) {
         Some((k, 0)) => k as u8,
         _ => 0,
@@ -145,7 +145,7 @@ pub fn zero_kind_of(v: &Value) -> u8 {
 
 /// 写单元。返回值交给调用方发写屏障（见模块文档）。
 #[inline]
-pub fn store(st: &Cells, w0_off: usize, w1_off: usize, v: &Value) -> anyhow::Result<FieldWrite> {
+pub(crate) fn store(st: &Cells, w0_off: usize, w1_off: usize, v: &Value) -> anyhow::Result<FieldWrite> {
     store_or_zero(st, w0_off, w1_off, v, 0)
 }
 
@@ -155,7 +155,7 @@ pub fn store(st: &Cells, w0_off: usize, w1_off: usize, v: &Value) -> anyhow::Res
 /// another kind out of `0` there, a primitive of another kind is boxed instead), so the payload
 /// still only ever holds `zero`-kind bits.
 #[inline]
-pub fn store_or_zero(st: &Cells, w0_off: usize, w1_off: usize, v: &Value, zero: u8) -> anyhow::Result<FieldWrite> {
+pub(crate) fn store_or_zero(st: &Cells, w0_off: usize, w1_off: usize, v: &Value, zero: u8) -> anyhow::Result<FieldWrite> {
     let prim = prim_parts(v);
     if let Some((k, bits)) = prim {
         // Fast path: the cell already holds a `k` primitive — only the payload changes.
@@ -189,7 +189,7 @@ pub fn store_or_zero(st: &Cells, w0_off: usize, w1_off: usize, v: &Value, zero: 
 ///
 /// A cell caught mid-claim by another writer (`NULL(k)`, its value not published yet) reads as
 /// `null`; that answers `v` — the zero is what the cell held before that write lands.
-pub fn init_if_unwritten(st: &Cells, w0_off: usize, w1_off: usize, v: &Value) -> anyhow::Result<Value> {
+pub(crate) fn init_if_unwritten(st: &Cells, w0_off: usize, w1_off: usize, v: &Value) -> anyhow::Result<Value> {
     let won = match prim_parts(v) {
         // Claim the variant out of `0`, then publish (same order as `store_transition`).
         Some((k, bits)) => match st.cas_word(w0_off, 0, null_word(k)) {
@@ -295,7 +295,7 @@ fn store_transition(
 /// one `store` into a zeroed cell would leave, written without the CAS protocol because no other
 /// thread can see the cell yet. `None` = the value needs a box (a stack handle).
 #[inline]
-pub fn init_words(v: &Value) -> Option<(u64, u64)> {
+pub(crate) fn init_words(v: &Value) -> Option<(u64, u64)> {
     if let Some((k, bits)) = prim_parts(v) {
         return Some((prim_word(k), bits));
     }
@@ -342,7 +342,7 @@ fn record(old: u64) {
 /// The cell's reference edge for GC tracing, if its tag word holds one (a boxed value yields
 /// its box). The payload word never holds a reference.
 #[inline]
-pub fn visit(st: &Cells, w0_off: usize, visit: &mut dyn FnMut(&Value)) {
+pub(crate) fn visit(st: &Cells, w0_off: usize, visit: &mut dyn FnMut(&Value)) {
     let w0 = st.load_word(w0_off, Ordering::Acquire);
     if w0 & KIND_MASK != 0 && ref_word::handle_bits(w0) != 0 {
         // SAFETY: a reference word of a reachable object names a live referent.
@@ -352,7 +352,8 @@ pub fn visit(st: &Cells, w0_off: usize, visit: &mut dyn FnMut(&Value)) {
 
 /// Break the cell's reference edge (GC sweeping a dead object — no barrier).
 #[inline]
-pub fn clear(st: &Cells, w0_off: usize) {
+#[cfg(test)]
+pub(crate) fn clear(st: &Cells, w0_off: usize) {
     let w0 = st.load_word(w0_off, Ordering::Relaxed);
     if w0 & KIND_MASK != 0 {
         st.store_word(w0_off, 0, Ordering::Relaxed);

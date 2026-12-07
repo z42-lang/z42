@@ -28,7 +28,7 @@ impl FieldWrite {
     /// Fire `barrier` with the heap reference that now sits in the cell, if any. `v` is the
     /// value that was written. By reference, so the hot path copies no `Value`.
     #[inline(always)]
-    pub fn with_barrier_value(&self, v: &Value, barrier: impl FnOnce(&Value)) {
+    pub(crate) fn with_barrier_value(&self, v: &Value, barrier: impl FnOnce(&Value)) {
         match self {
             FieldWrite::Ref if v.is_heap_ref() => barrier(v),
             FieldWrite::Boxed(b) => barrier(&Value::Array(*b)),
@@ -42,7 +42,7 @@ impl ScriptObject {
     /// Reads the type's composed object layout; falls back to on-the-fly synthesis for a
     /// layout-less type (rare — synthetic / Rust-constructed).
     #[inline(always)]
-    pub fn field_access_of(&self, slot: usize) -> Option<FieldAccess> {
+    pub(crate) fn field_access_of(&self, slot: usize) -> Option<FieldAccess> {
         if let Some(col) = self.type_desc.composed_object_layout_ref() {
             return col.field_access.get(slot).copied();
         }
@@ -119,7 +119,7 @@ impl ScriptObject {
     /// A rejected primitive store (`null` into an `int`, a wrong-typed value) is an error,
     /// never silently dropped: reflection's `SetValue` reaches this.
     #[inline]
-    pub fn try_set_field_value(&self, slot: usize, v: &Value) -> anyhow::Result<FieldWrite> {
+    pub(crate) fn try_set_field_value(&self, slot: usize, v: &Value) -> anyhow::Result<FieldWrite> {
         match self.field_access_of(slot) {
             Some(fa) => self.store_access(fa, v),
             None => Ok(FieldWrite::NotRef),
@@ -128,7 +128,7 @@ impl ScriptObject {
 
     /// Write the cell `fa` describes (see [`Self::try_set_field_value`]).
     #[inline(always)]
-    pub fn store_access(&self, fa: FieldAccess, v: &Value) -> anyhow::Result<FieldWrite> {
+    pub(crate) fn store_access(&self, fa: FieldAccess, v: &Value) -> anyhow::Result<FieldWrite> {
         let c = self.cells();
         match fa.cell() {
             FieldCell::Ref => ref_word::store(&c, fa.offset as usize, v),
@@ -193,7 +193,8 @@ impl ScriptObject {
 
     /// Break every strong reference edge of a dead object so no tombstoned entry keeps a handle
     /// into the region. GC-only: no barrier.
-    pub fn clear_refs_for_sweep(&self) {
+    #[cfg(test)]
+    pub(crate) fn clear_refs_for_sweep(&self) {
         // `type_desc` and `storage` are disjoint fields: the layout stays borrowed across the
         // writes (this runs once per dead object).
         let c = self.cells();
@@ -242,7 +243,7 @@ impl ScriptObject {
 
     /// Store a leaf and report its new heap edge. Stack owners need no insertion
     /// barrier; heap owners use object::store_struct_leaf to complete the write.
-    pub fn store_struct_leaf(&self, off: u32, kind: u8, value: &Value) -> anyhow::Result<FieldWrite> {
+    pub(crate) fn store_struct_leaf(&self, off: u32, kind: u8, value: &Value) -> anyhow::Result<FieldWrite> {
         if is_ref_tag(kind) { self.set_struct_ref_leaf(off, value) }
         else {
             self.set_prim_leaf(off as usize, prim_width(kind)?, kind, value)?;
@@ -252,7 +253,7 @@ impl ScriptObject {
 
     /// Read the struct reference leaf at byte `off` — a composed offset for an inline struct of a
     /// class instance, a blob offset for a boxed struct.
-    pub fn struct_ref_leaf(&self, off: u32) -> anyhow::Result<Value> {
+    pub(crate) fn struct_ref_leaf(&self, off: u32) -> anyhow::Result<Value> {
         if !self.is_struct_ref_leaf(off) {
             return Err(self.not_a_ref_leaf(off));
         }
@@ -261,7 +262,7 @@ impl ScriptObject {
 
     /// Write the struct reference leaf at byte `off` (see [`Self::struct_ref_leaf`]). The result
     /// tells the caller which reference to hand to its write barrier.
-    pub fn set_struct_ref_leaf(&self, off: u32, v: &Value) -> anyhow::Result<FieldWrite> {
+    pub(crate) fn set_struct_ref_leaf(&self, off: u32, v: &Value) -> anyhow::Result<FieldWrite> {
         if !self.is_struct_ref_leaf(off) {
             return Err(self.not_a_ref_leaf(off));
         }
@@ -270,14 +271,14 @@ impl ScriptObject {
 
     /// Read the primitive leaf at byte `off` (width `w`, `ty::TAG_*` `kind`).
     #[inline]
-    pub fn prim_leaf(&self, off: usize, w: usize, kind: u8) -> anyhow::Result<Value> {
+    pub(crate) fn prim_leaf(&self, off: usize, w: usize, kind: u8) -> anyhow::Result<Value> {
         self.cells().load_prim(off, w, kind)
     }
 
     /// Write the primitive leaf at byte `off`. Never a reference cell (that would plant raw bits
     /// where GC expects a reference word).
     #[inline]
-    pub fn set_prim_leaf(&self, off: usize, w: usize, kind: u8, v: &Value) -> anyhow::Result<()> {
+    pub(crate) fn set_prim_leaf(&self, off: usize, w: usize, kind: u8, v: &Value) -> anyhow::Result<()> {
         debug_assert!(!self.is_struct_ref_leaf((off & !7) as u32),
             "primitive store over a reference cell at {off} of `{}`", self.type_desc.name);
         self.cells().store_prim(off, w, kind, v)
@@ -286,7 +287,7 @@ impl ScriptObject {
     /// Snapshot the value struct of `size` bytes at `base` (an inline field; `0` for a boxed
     /// struct) into the frame-arena form — bytes with the reference slots zeroed, reference leaves
     /// at `base + ref_offsets` decoded in order (`struct_blob::read`).
-    pub fn read_blob(&self, base: usize, size: usize, ref_offsets: &[u32]) -> (Vec<u8>, Vec<Value>) {
+    pub(crate) fn read_blob(&self, base: usize, size: usize, ref_offsets: &[u32]) -> (Vec<u8>, Vec<Value>) {
         struct_blob::read(&self.cells(), base, size, ref_offsets)
     }
 
@@ -298,7 +299,7 @@ impl ScriptObject {
 
     /// Copy an arena-form value struct into the blob at `base` (`struct_blob::write`); each stored
     /// reference (a box, for a value that did not fit) goes to `barrier`.
-    pub fn write_blob(
+    pub(crate) fn write_blob(
         &self, base: usize, size: usize, bytes: &[u8], refs: &[Value], ref_offsets: &[u32],
         barrier: &mut dyn FnMut(&Value),
     ) -> anyhow::Result<()> {
@@ -308,7 +309,7 @@ impl ScriptObject {
     /// A boxed struct's whole blob in the arena form (bytes with the reference slots zeroed + the
     /// reference leaves in `ref_offsets` order). A box of a type without a struct layout (a boxed
     /// primitive) yields its bytes and no references.
-    pub fn boxed_blob(&self) -> (Vec<u8>, Vec<Value>) {
+    pub(crate) fn boxed_blob(&self) -> (Vec<u8>, Vec<Value>) {
         match self.type_desc.struct_layout_ref() {
             Some(sl) if !sl.embedded_unions.is_empty() || sl.union_layout.is_some() => self.read_struct_blob(0, sl),
             Some(sl) => self.read_blob(0, self.payload_len(), &sl.ref_offsets),

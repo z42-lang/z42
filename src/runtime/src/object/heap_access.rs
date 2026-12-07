@@ -5,27 +5,27 @@ use super::{ArrRef, ObjRef, FieldAccess, FieldWrite, StructArrayElem, Value, is_
 /// Store a resolved heap field and complete its insertion barrier. SATB deletion
 /// is performed by the storage primitive; callers retain their own error policy.
 #[inline]
-pub fn store_field_access(heap: &Heap, object: &ObjRef, access: FieldAccess, value: &Value) -> anyhow::Result<()> {
+pub(crate) fn store_field_access(heap: &Heap, object: &ObjRef, access: FieldAccess, value: &Value) -> anyhow::Result<()> {
     let wrote = object.borrow().store_access(access, value)?;
     wrote.with_barrier_value(value, |stored| heap.write_barrier_field(&Value::Object(*object), access.offset as usize, stored));
     Ok(())
 }
 
 /// Store a heap field by slot; absent storage retains its no-op behavior.
-pub fn store_field_slot(heap: &Heap, object: &ObjRef, slot: usize, value: &Value) -> anyhow::Result<()> {
+pub(crate) fn store_field_slot(heap: &Heap, object: &ObjRef, slot: usize, value: &Value) -> anyhow::Result<()> {
     let Some(access) = object.borrow().field_access_of(slot) else { return Ok(()) };
     store_field_access(heap, object, access, value)
 }
 
 /// Store a heap struct leaf using the reference that actually reaches storage.
-pub fn store_struct_leaf(heap: &Heap, object: &ObjRef, byte_off: u32, kind: u8, value: &Value) -> anyhow::Result<()> {
+pub(crate) fn store_struct_leaf(heap: &Heap, object: &ObjRef, byte_off: u32, kind: u8, value: &Value) -> anyhow::Result<()> {
     let wrote = object.borrow().store_struct_leaf(byte_off, kind, value)?;
     wrote.with_barrier_value(value, |stored| heap.write_barrier_field(&Value::Object(*object), byte_off as usize, stored));
     Ok(())
 }
 
 /// Store a leaf in a struct array element, after execution has resolved its handle.
-pub fn store_struct_element_leaf(heap: &Heap, element: &StructArrayElem, byte_off: u32, kind: u8, value: &Value) -> anyhow::Result<()> {
+pub(crate) fn store_struct_element_leaf(heap: &Heap, element: &StructArrayElem, byte_off: u32, kind: u8, value: &Value) -> anyhow::Result<()> {
     let array = element.arr.borrow();
     let i = element.index as usize;
     if is_ref_tag(kind) {
@@ -40,14 +40,14 @@ pub fn store_struct_element_leaf(heap: &Heap, element: &StructArrayElem, byte_of
 /// Store a typed element and complete the insertion barrier. The caller has
 /// checked bounds and the typed IL site's representation contract.
 #[inline]
-pub fn store_array_element(heap: &Heap, array: &ArrRef, index: usize, value: &Value) {
+pub(crate) fn store_array_element(heap: &Heap, array: &ArrRef, index: usize, value: &Value) {
     let wrote = array.borrow().set_boxed(index, *value);
     barrier_array_element(heap, array, index, wrote, value);
 }
 
 /// Store an untyped element; representation rejection leaves storage unchanged.
 /// Language-level assignability and index validation remain the caller's policy.
-pub fn try_store_array_element(heap: &Heap, array: &ArrRef, index: usize, value: &Value) -> anyhow::Result<()> {
+pub(crate) fn try_store_array_element(heap: &Heap, array: &ArrRef, index: usize, value: &Value) -> anyhow::Result<()> {
     let wrote = array.borrow().try_set_boxed(index, *value)?;
     barrier_array_element(heap, array, index, wrote, value);
     Ok(())
@@ -61,7 +61,7 @@ pub fn try_store_array_element(heap: &Heap, array: &ArrRef, index: usize, value:
 /// 不是盒子。拿盒子判龄的话，老盒子、年轻叶子就漏了卡（叶子此后只靠数组可达，下一次 minor 把它扫掉），
 /// 所以这种写入对元素的每个引用叶子发屏障（`barrier_array_range`）。
 #[inline]
-pub fn barrier_array_element(heap: &Heap, arr: &ArrRef, i: usize, wrote: FieldWrite, v: &Value) {
+pub(crate) fn barrier_array_element(heap: &Heap, arr: &ArrRef, i: usize, wrote: FieldWrite, v: &Value) {
     if matches!(v, Value::BoxedStruct(_)) && arr.borrow().struct_layout().is_some() {
         return barrier_array_range(heap, arr, i, 1);
     }
@@ -72,7 +72,7 @@ pub fn barrier_array_element(heap: &Heap, arr: &ArrRef, i: usize, wrote: FieldWr
 /// struct[] 元素的每个引用叶子）里的堆引用各发一次 `write_barrier_array_elem`——槽里实际落下的引用，
 /// 装箱的值给盒子（`ArrayObj::visit_elem_refs`；只收集真正的引用，`List<int>` 的扩容拷贝不分配）。
 /// 并发模式要逐个染色新值，所以不能只发一次。调用时数组的借用必须已经放掉。
-pub fn barrier_array_range(heap: &Heap, dst: &ArrRef, di: usize, n: usize) {
+pub(crate) fn barrier_array_range(heap: &Heap, dst: &ArrRef, di: usize, n: usize) {
     let mut hits: Vec<(usize, Value)> = Vec::new();
     dst.borrow().visit_elem_refs(di, n, |i, v| hits.push((i, *v)));
     if hits.is_empty() {

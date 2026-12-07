@@ -43,6 +43,15 @@
 //! ```compile_fail
 //! use z42::object::types::TypeDesc;
 //! ```
+//! ```compile_fail
+//! use z42::object::Cells;
+//! ```
+//! ```compile_fail
+//! use z42::object::store_field_slot;
+//! ```
+//! ```compile_fail
+//! use z42::object::ReflectedTypeKey;
+//! ```
 
 mod protocol;
 pub use protocol::ObjectProtocol;
@@ -66,14 +75,14 @@ pub mod array;
 pub mod string;
 
 pub use value::{
-    boxed_hash, closure_data_of, decode_prim, encode_prim, format, is_ref_tag, prim_from_bits,
-    prim_to_bits, prim_width, ref_word, struct_blob, tparam_cell, value_kind_name, Cells,
+    closure_data_of, decode_prim, encode_prim, format, prim_from_bits,
+    prim_to_bits, prim_width, ref_word, tparam_cell,
     ClosureData, InterfaceRef, PinSourceKind, PinnedViewData, RefKind, StructArrayElem, Value,
 };
+pub(crate) use value::{is_ref_tag, struct_blob, value_kind_name, Cells};
 pub use types::{
-    compose_object_layout, default_value_for, default_value_for_tag, generic_field_zero_overrides,
-    is_prim_tag, named_struct_layout, prim_cell_width, resolve_prim_tag, synthesize_object_layout,
-    tag_from_type_name, type_args_from_name, ElemType, ElemTypeInfo, EmbeddedUnion, FieldAccess,
+    compose_object_layout, default_value_for, default_value_for_tag,
+    ElemType, ElemTypeInfo, EmbeddedUnion, FieldAccess,
     FieldCell, FieldLoc, FieldSlot, ObjectLayout, StructFieldLayout, StructTypeCell, StructTypeLayout,
     TypeArgs, TypeArgsInfo, TypeDesc, TypeDescCold, TypeParamElem, STRUCT_LEAF_ARCSTRING,
     STRUCT_LEAF_GCREF, STRUCT_LEAF_GCREF_ARRAY, STRUCT_LEAF_GCREF_CLOSURE, STRUCT_LEAF_PRIM,
@@ -81,27 +90,31 @@ pub use types::{
     TAG_F32, TAG_F64, TAG_I8, TAG_I16, TAG_I32, TAG_I64, TAG_OBJECT, TAG_STR, TAG_U8, TAG_U16,
     TAG_U32, TAG_U64, TAG_UNKNOWN,
 };
-pub(crate) use types::empty_struct_matches;
+pub(crate) use types::{
+    empty_struct_matches, generic_field_zero_overrides, is_prim_tag, named_struct_layout,
+    prim_cell_width, synthesize_object_layout, tag_from_type_name,
+    type_args_from_name,
+};
 pub use header::{ArrRef, ObjRef, VarGcRef, WeakArrRef, WeakObjRef};
-pub use storage::{NativeData, ScriptObject, ObjHeader};
+pub use storage::{NativeData, ScriptObject};
+pub use storage::ObjHeader;
 #[cfg(all(feature = "jit", target_pointer_width = "64"))]
 pub use storage::obj_jit_layout;
 pub use fields::FieldWrite;
-pub use heap_access::{store_field_access, store_field_slot, store_struct_leaf, store_struct_element_leaf, store_array_element, try_store_array_element, barrier_array_element, barrier_array_range};
-pub use struct_access::{box_struct, snapshot_struct_box, snapshot_struct_element};
+pub(crate) use heap_access::{store_field_access, store_field_slot, store_struct_leaf, store_struct_element_leaf, store_array_element, try_store_array_element, barrier_array_range};
 pub(crate) use struct_access::{
-    box_struct_with_args, fill_boxed_struct, plain_blob_box, refs_store_as_words, write_plain_blob,
+    box_struct, box_struct_with_args, fill_boxed_struct, plain_blob_box, refs_store_as_words,
+    snapshot_struct_box, snapshot_struct_element, write_plain_blob,
 };
 pub use owned_object::OwnedObject;
 pub use monitor::Monitor;
 pub(crate) use monitor::Acquired;
-pub use reflected_type::{ReflectedTypeHandle, ReflectedTypeShape, ReflectedTypeKey};
-pub(crate) use reflected_type::TypeDescriptorTable;
-pub(crate) use reflected_method::{MethodDeclarationKey, MethodProjectionKey};
-pub use array::{
-    packed_array_data, reference_array_data, ArrayDesc, ArrayMode, ArrayObj, ElemKind,
-    CELL_STRIDE, REF_STRIDE,
+pub(crate) use reflected_type::{
+    ReflectedTypeHandle, ReflectedTypeKey, ReflectedTypeShape, TypeDescriptorTable,
 };
+pub(crate) use reflected_method::{MethodDeclarationKey, MethodProjectionKey};
+pub use array::{packed_array_data, reference_array_data, ArrayMode, ArrayObj};
+pub(crate) use array::{ArrayDesc, ElemKind, CELL_STRIDE, REF_STRIDE};
 #[cfg(all(feature = "jit", target_pointer_width = "64"))]
 pub use array::jit_layout;
 pub use string::Str;

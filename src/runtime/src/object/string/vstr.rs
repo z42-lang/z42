@@ -104,13 +104,15 @@ impl Str {
     /// call won the mark CAS. Strings are leaves (no outgoing references), so
     /// nothing more is traced. Called from `heap`'s `Value::Str` mark arm.
     #[inline]
-    pub fn mark(&self, kind: crate::object::header::marks::MarkKind) -> bool {
+    #[cfg(test)]
+    pub(crate) fn mark(&self, kind: crate::object::header::marks::MarkKind) -> bool {
         self.block.mark(kind)
     }
 
     /// Whether this string's block carries `kind`'s mark.
     #[inline]
-    pub fn is_marked(&self, kind: crate::object::header::marks::MarkKind) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_marked(&self, kind: crate::object::header::marks::MarkKind) -> bool {
         self.block.is_marked(kind)
     }
 

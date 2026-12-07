@@ -15,6 +15,7 @@
 //! offset 0, a dedicated chunk is freed), so a weak handle also records its chunk's reuse epoch
 //! and is upgraded by the heap ([`WeakObjRef`], `Heap::upgrade_weak_object`).
 
+#[cfg(test)]
 use crate::object::header::marks::MarkKind;
 use crate::object::header::VarGcRef;
 use crate::object::{ObjHeader, OwnedObject, ScriptObject};
@@ -108,13 +109,15 @@ impl ObjRef {
 
     /// Mark the object for `kind`. Returns `true` iff this call made the transition.
     #[inline]
-    pub fn mark(this: &Self, kind: MarkKind) -> bool {
+    #[cfg(test)]
+    pub(crate) fn mark(this: &Self, kind: MarkKind) -> bool {
         this.0.mark(kind)
     }
 
     /// Whether the object carries `kind`'s mark.
     #[inline]
-    pub fn is_marked(this: &Self, kind: MarkKind) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_marked(this: &Self, kind: MarkKind) -> bool {
         this.0.is_marked(kind)
     }
 

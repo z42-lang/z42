@@ -102,7 +102,7 @@ impl Heap {
         self.alloc_boxed_bytes_in_region(type_desc, &scalar_bytes)
     }
 
-    pub fn alloc_array_with(
+    pub(crate) fn alloc_array_with(
         &self,
         desc: &'static crate::object::ArrayDesc,
         len: usize,

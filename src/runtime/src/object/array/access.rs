@@ -10,7 +10,7 @@ use crate::object::value::union_blob;
 // ── 批量拷贝 ──
 impl ArrayObj {
     /// Clear a checked range. MIXED and FROZEN use the caller's ordinary stores.
-    pub fn try_clear_elems(&self, index: usize, length: usize) -> anyhow::Result<bool> {
+    pub(crate) fn try_clear_elems(&self, index: usize, length: usize) -> anyhow::Result<bool> {
         let mode = self.mode();
         if mode.is_prim() {
             let cells = self.cells();
@@ -45,7 +45,7 @@ impl ArrayObj {
 
     /// Search a checked range with string/null equality. The caller checks the
     /// declared element type; a non-string value declines to custom equality.
-    pub fn search_string_elems(&self, value: &Value, range: std::ops::Range<usize>,
+    pub(crate) fn search_string_elems(&self, value: &Value, range: std::ops::Range<usize>,
         backwards: bool) -> Result<Option<usize>, ()> {
         let mode = self.mode();
         if !matches!(mode, ArrayMode::Ref | ArrayMode::Mixed)
@@ -81,7 +81,7 @@ impl ArrayObj {
 
     /// Iterate all elements as owned `Value`s.
     #[inline]
-    pub fn iter_boxed(&self) -> impl Iterator<Item = Value> + '_ {
+    pub(crate) fn iter_boxed(&self) -> impl Iterator<Item = Value> + '_ {
         (0..self.len()).map(move |i| self.get_boxed(i))
     }
 
@@ -93,7 +93,7 @@ impl ArrayObj {
     /// different mode needs boxing / unboxing and type checks — the heap-aware bulk path's job
     /// (debug-asserted here). Caller bounds-checks both ranges and fires the write barrier over
     /// the written range.
-    pub fn copy_elems_from(&self, src: &ArrayObj, si: usize, di: usize, n: usize) {
+    pub(crate) fn copy_elems_from(&self, src: &ArrayObj, si: usize, di: usize, n: usize) {
         let (sm, dm) = (src.mode(), self.mode());
         // Same packed mode: element-wise relaxed atomics of exactly the element width (no plain
         // `memcpy` — another thread may be writing either array).
@@ -142,7 +142,7 @@ impl ArrayObj {
 
     /// Same-array bulk move with `memmove` semantics: copies backward when the destination
     /// range starts above the source range. `di == si` is a no-op.
-    pub fn copy_elems_within(&self, si: usize, di: usize, n: usize) {
+    pub(crate) fn copy_elems_within(&self, si: usize, di: usize, n: usize) {
         if di == si || n == 0 {
             return;
         }
@@ -275,7 +275,7 @@ impl ArrayObj {
     /// Visit the references held in elements `[i, i+n)` — `(element index, reference decoded for
     /// tracing)`, skipping `null` and primitives — without materialising the slots (what a bulk
     /// store's write barrier walks; a `List<int>` growth copy visits nothing and allocates nothing).
-    pub fn visit_elem_refs(&self, i: usize, n: usize, mut f: impl FnMut(usize, &Value)) {
+    pub(crate) fn visit_elem_refs(&self, i: usize, n: usize, mut f: impl FnMut(usize, &Value)) {
         use std::sync::atomic::Ordering;
         let word = |f: &mut dyn FnMut(usize, &Value), k: usize, w: u64| if w & ref_word::KIND_MASK != 0 && ref_word::handle_bits(w) != 0 {
             // SAFETY: a reference word of a live array names a live referent.
@@ -317,7 +317,7 @@ impl ArrayObj {
     /// bytes — reference words copied verbatim share their referents, exactly a shallow element
     /// copy. The source is read with atomic chunked loads (another thread may be writing it); the
     /// copy is unreachable until it is published, so no barrier is owed.
-    pub fn deep_copy(&self, heap: &Heap) -> Value {
+    pub(crate) fn deep_copy(&self, heap: &Heap) -> Value {
         let src = self.cells();
         heap.alloc_array_with(self.desc(), self.len(), self.struct_layout(), &mut |a| {
             let n = src.len();
@@ -353,7 +353,7 @@ impl ArrayObj {
     /// Snapshot `n` elements of a packed `byte[]` from element `off` on — an atomic chunked copy
     /// ([`Cells::copy_out`]), never a plain slice over memory another thread may be writing.
     /// `None` when this is not a `byte[]` or the range is out of bounds (FFI / I/O send paths).
-    pub fn byte_range(&self, off: usize, n: usize) -> Option<Vec<u8>> {
+    pub(crate) fn byte_range(&self, off: usize, n: usize) -> Option<Vec<u8>> {
         if self.mode() != ArrayMode::Bytes { return None; }
         let mut out = vec![0u8; n];
         self.cells().copy_out(off, &mut out).then_some(out)
@@ -368,7 +368,7 @@ impl ArrayObj {
     /// Copy `src` into a packed `byte[]` from element `off` on (relaxed atomic chunked stores,
     /// [`Cells::copy_in`]). `false` (nothing written) when this is not a `byte[]` or the range is
     /// out of bounds (I/O receive paths).
-    pub fn write_byte_range(&self, off: usize, src: &[u8]) -> bool {
+    pub(crate) fn write_byte_range(&self, off: usize, src: &[u8]) -> bool {
         self.mode() == ArrayMode::Bytes && self.cells().copy_in(off, src)
     }
 
@@ -378,7 +378,7 @@ impl ArrayObj {
     /// access when the array is not loop-invariant. The block is fixed-size and non-moving, so the
     /// JIT may cache the pointer across the function.
     #[inline(always)]
-    pub fn jit_packed(&self) -> (*const u8, i64, i64) {
+    pub(crate) fn jit_packed(&self) -> (*const u8, i64, i64) {
         let m = self.mode();
         match m {
             ArrayMode::I32 | ArrayMode::Chars | ArrayMode::I64 | ArrayMode::F64 => {
@@ -398,7 +398,7 @@ impl ArrayObj {
     /// `tparam_cell::PRIM_KIND_TO_VALUE_TAG` plus the payload word; a box (kind 7) falls back to
     /// the helper. Like [`Self::jit_packed`], from the header alone.
     #[inline(always)]
-    pub fn jit_refs(&self) -> (*const u8, i64, i64) {
+    pub(crate) fn jit_refs(&self) -> (*const u8, i64, i64) {
         let m = self.mode();
         match m {
             ArrayMode::Ref | ArrayMode::Mixed => {
