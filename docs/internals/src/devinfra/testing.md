@@ -332,6 +332,7 @@ xtask test
 | **launcher / z42b 的命令行输出** | `test docs examples`（手册会话脚本记录了这些输出） | 同上 | 同上 |
 | **纯文档** | `test changed`（只选中 `check docs`） | 无 | 文档快速通道 `check docs` |
 | **`examples/**/README.md`** | `test changed`（只选中 `check docs`） | 无 | 文档快速通道 `check docs` |
+| **Rust 测试会读的文档**（`runtime-settings.md`、`format-bump.md`、`manifest-schema.json`） | `test changed`（`check docs` + `test runtime`） | — | `test-host` 的 `test runtime` |
 
 ## 6. 自举边界：什么会断链
 

@@ -67,6 +67,10 @@ outside = true
 的 `_flowDeliberatelyUnowned` 里；两样都不占的新文件会让 `xtask check flows` 报红，登记项一旦有了归属同样报红。
 编译器私有测试与基准按当前成员细分，整个编译器目录另有生产归属：成员移除后仍验证编译器及其消费者，
 不执行已移除成员，也不因失去成员信息而额外选择 VM 性能、SDK 验证和平台流程。
+被代码当输入读的文档不算纯文档：Rust 测试会读的 `runtime-settings.md`、`format-bump.md`、`manifest-schema.json` 选 `runtime`，
+`test-layout.md` 选 `layout`；新增这类页面时同步加规则，否则它们只走文档快速通道。
+xtask 里被多个执行器共用的助手同理（`common/golden.z42`、`common/projects.z42`、`harness/unit_projects.z42`、
+`harness/fixtures.z42`），按全部消费者选；新增共用助手时登记到对应规则，别只挂在第一个用它的执行器上。
 `docs` 标记普通文档快速通道，`publish` 独立标记发布输入。性能范围由流程节点的 `bench_stdlib`、`bench_vm`、`bench_integration` 信号决定，不再另列输入白名单。
 
 流程节点的字段：
