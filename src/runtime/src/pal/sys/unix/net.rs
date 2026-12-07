@@ -2,43 +2,43 @@ use std::io;
 use std::net::TcpListener;
 
 mod wsa {
-    pub const EINTR: i32 = 10004;
-    pub const EACCES: i32 = 10013;
-    pub const EFAULT: i32 = 10014;
-    pub const EINVAL: i32 = 10022;
-    pub const EMFILE: i32 = 10024;
-    pub const EINPROGRESS: i32 = 10036;
-    pub const EALREADY: i32 = 10037;
-    pub const ENOTSOCK: i32 = 10038;
-    pub const EDESTADDRREQ: i32 = 10039;
-    pub const EMSGSIZE: i32 = 10040;
-    pub const EPROTOTYPE: i32 = 10041;
-    pub const ENOPROTOOPT: i32 = 10042;
-    pub const EPROTONOSUPPORT: i32 = 10043;
-    pub const EOPNOTSUPP: i32 = 10045;
-    pub const EPFNOSUPPORT: i32 = 10046;
-    pub const EAFNOSUPPORT: i32 = 10047;
-    pub const EADDRINUSE: i32 = 10048;
-    pub const EADDRNOTAVAIL: i32 = 10049;
-    pub const ENETDOWN: i32 = 10050;
-    pub const ENETUNREACH: i32 = 10051;
-    pub const ENETRESET: i32 = 10052;
-    pub const ECONNABORTED: i32 = 10053;
-    pub const ECONNRESET: i32 = 10054;
-    pub const ENOBUFS: i32 = 10055;
-    pub const EISCONN: i32 = 10056;
-    pub const ENOTCONN: i32 = 10057;
-    pub const ESHUTDOWN: i32 = 10058;
-    pub const ETIMEDOUT: i32 = 10060;
-    pub const ECONNREFUSED: i32 = 10061;
-    pub const EHOSTDOWN: i32 = 10064;
-    pub const EHOSTUNREACH: i32 = 10065;
+    pub(crate) const EINTR: i32 = 10004;
+    pub(crate) const EACCES: i32 = 10013;
+    pub(crate) const EFAULT: i32 = 10014;
+    pub(crate) const EINVAL: i32 = 10022;
+    pub(crate) const EMFILE: i32 = 10024;
+    pub(crate) const EINPROGRESS: i32 = 10036;
+    pub(crate) const EALREADY: i32 = 10037;
+    pub(crate) const ENOTSOCK: i32 = 10038;
+    pub(crate) const EDESTADDRREQ: i32 = 10039;
+    pub(crate) const EMSGSIZE: i32 = 10040;
+    pub(crate) const EPROTOTYPE: i32 = 10041;
+    pub(crate) const ENOPROTOOPT: i32 = 10042;
+    pub(crate) const EPROTONOSUPPORT: i32 = 10043;
+    pub(crate) const EOPNOTSUPP: i32 = 10045;
+    pub(crate) const EPFNOSUPPORT: i32 = 10046;
+    pub(crate) const EAFNOSUPPORT: i32 = 10047;
+    pub(crate) const EADDRINUSE: i32 = 10048;
+    pub(crate) const EADDRNOTAVAIL: i32 = 10049;
+    pub(crate) const ENETDOWN: i32 = 10050;
+    pub(crate) const ENETUNREACH: i32 = 10051;
+    pub(crate) const ENETRESET: i32 = 10052;
+    pub(crate) const ECONNABORTED: i32 = 10053;
+    pub(crate) const ECONNRESET: i32 = 10054;
+    pub(crate) const ENOBUFS: i32 = 10055;
+    pub(crate) const EISCONN: i32 = 10056;
+    pub(crate) const ENOTCONN: i32 = 10057;
+    pub(crate) const ESHUTDOWN: i32 = 10058;
+    pub(crate) const ETIMEDOUT: i32 = 10060;
+    pub(crate) const ECONNREFUSED: i32 = 10061;
+    pub(crate) const EHOSTDOWN: i32 = 10064;
+    pub(crate) const EHOSTUNREACH: i32 = 10065;
 }
 
 #[cfg(feature = "net")]
-pub use super::super::common::net::set_tcp_keepalive;
+pub(crate) use super::super::common::net::set_tcp_keepalive;
 
-pub fn winsock_code(errno: i32) -> Option<i32> {
+pub(crate) fn winsock_code(errno: i32) -> Option<i32> {
     use libc::*;
     Some(match errno {
         EINTR => wsa::EINTR,
@@ -81,7 +81,7 @@ pub(crate) fn timed_out_raw() -> Option<i32> {
     Some(libc::ETIMEDOUT)
 }
 
-pub fn wait_readable(listener: &TcpListener, timeout_ms: i32) -> io::Result<bool> {
+pub(crate) fn wait_readable(listener: &TcpListener, timeout_ms: i32) -> io::Result<bool> {
     use std::os::fd::AsRawFd;
     let mut pfd = libc::pollfd {
         fd: listener.as_raw_fd(),

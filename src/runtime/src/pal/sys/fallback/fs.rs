@@ -1,10 +1,10 @@
 use std::io::Result;
 
-pub const HAS_FS: bool = true;
+pub(crate) const HAS_FS: bool = true;
 
-pub const PATH_LIST_SEP: char = ':';
+pub(crate) const PATH_LIST_SEP: char = ':';
 
-pub fn is_name_too_long(_: &std::io::Error) -> bool {
+pub(crate) fn is_name_too_long(_: &std::io::Error) -> bool {
     true
 }
 
@@ -12,12 +12,12 @@ pub(crate) fn sync_before_rename(file: &std::fs::File) -> Result<()> {
     file.sync_all()
 }
 
-pub fn make_executable(path: &str) -> Result<()> {
+pub(crate) fn make_executable(path: &str) -> Result<()> {
     let _ = path;
     Ok(())
 }
 
-pub fn symlink(src: &str, dst: &str) -> Result<()> {
+pub(crate) fn symlink(src: &str, dst: &str) -> Result<()> {
     let _ = (src, dst);
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,

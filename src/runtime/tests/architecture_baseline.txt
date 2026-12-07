@@ -147,7 +147,7 @@ byname z42-interp name_utils 3
 byname z42-jit lookups 2
 byname z42-jit name_utils 2
 pub components 83
-pub config 76
+pub config 9
 pub diagnostics 38
 pub exec 361
 pub gc 116
@@ -156,7 +156,7 @@ pub interop 46
 pub loader 80
 pub metadata 186
 pub object 336
-pub pal 198
+pub pal 24
 pub threads 10
 pub vm 58
 dir src 48

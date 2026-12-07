@@ -20,7 +20,7 @@
 
 ## 基础用法
 
-消费者继续从 `z42::config` 使用原有入口。后端支持状态直接查询 `components`，不经宿主门面再导出。
+外部消费者从 `z42::config` 使用 `RuntimeConfig`、`VmConfig`、`runtime_config` 与 `init_runtime_config`；旋钮表、解析器与配置文件来源加载保持 crate 内可见。后端支持状态直接查询 `components`，不经宿主门面再导出。
 
 ## 如何测试验证
 

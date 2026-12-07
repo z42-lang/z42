@@ -10,8 +10,8 @@ use std::sync::{Arc, RwLock};
 /// the host alone owns its lifetime; the runtime only passes it back to the callback.
 #[derive(Clone, Copy)]
 pub(crate) struct HostSink {
-    pub callback: unsafe extern "C" fn(bytes: *const c_char, length: usize, user_data: *mut c_void),
-    pub user_data: *mut c_void,
+    pub(crate) callback: unsafe extern "C" fn(bytes: *const c_char, length: usize, user_data: *mut c_void),
+    pub(crate) user_data: *mut c_void,
 }
 unsafe impl Send for HostSink {}
 unsafe impl Sync for HostSink {}
@@ -51,31 +51,31 @@ pub(crate) struct HostSinks(Arc<RwLock<[Option<OutputSink>; 2]>>);
 
 impl HostSinks {
     /// `[stdout, stderr]`; the stderr slot is index 1.
-    pub fn new(stdout: Option<OutputSink>, stderr: Option<OutputSink>) -> Self {
+    pub(crate) fn new(stdout: Option<OutputSink>, stderr: Option<OutputSink>) -> Self {
         Self(Arc::new(RwLock::new([stdout, stderr])))
     }
 
     /// The sink for one stream, cloned out so host code runs without the lock held.
-    pub fn get(&self, stderr: bool) -> Option<OutputSink> {
+    pub(crate) fn get(&self, stderr: bool) -> Option<OutputSink> {
         self.0.read().unwrap_or_else(|e| e.into_inner())[usize::from(stderr)].clone()
     }
 
     /// Replace one stream's sink and return the previous one.
-    pub fn replace(&self, stderr: bool, sink: Option<OutputSink>) -> Option<OutputSink> {
+    pub(crate) fn replace(&self, stderr: bool, sink: Option<OutputSink>) -> Option<OutputSink> {
         std::mem::replace(&mut self.0.write().unwrap_or_else(|e| e.into_inner())[usize::from(stderr)], sink)
     }
 
     /// Empty both slots and return what they held.
-    pub fn clear(&self) -> (Option<OutputSink>, Option<OutputSink>) {
+    pub(crate) fn clear(&self) -> (Option<OutputSink>, Option<OutputSink>) {
         let mut slots = self.0.write().unwrap_or_else(|e| e.into_inner());
         (slots[0].take(), slots[1].take())
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Capabilities {
-    pub input: bool,
-    pub terminal: bool,
+pub(crate) struct Capabilities {
+    pub(crate) input: bool,
+    pub(crate) terminal: bool,
 }
 
 const fn classify(platform: bool, valid_input: bool, terminal: bool) -> Capabilities {
@@ -88,7 +88,7 @@ const fn classify(platform: bool, valid_input: bool, terminal: bool) -> Capabili
 
 /// Inspect handles without reading input or opening terminal/history resources.
 /// Mobile/browser/fallback hosts provide their own UI and scripting input loop.
-pub fn capabilities() -> Capabilities {
+pub(crate) fn capabilities() -> Capabilities {
     use std::io::IsTerminal;
     let platform = super::system::OS_CAPS.tty;
     if !platform {

@@ -4,18 +4,18 @@
 use std::process::{Child, Command, ExitStatus};
 
 /// Decode the child status, including Unix 128+signal exits.
-pub fn exit_code(status: ExitStatus) -> i64 { super::sys::process::exit_code(status) }
+pub(crate) fn exit_code(status: ExitStatus) -> i64 { super::sys::process::exit_code(status) }
 /// Arrange for the child to own its process group, where supported.
-pub fn own_process_group(cmd: &mut Command) { super::sys::process::own_process_group(cmd) }
+pub(crate) fn own_process_group(cmd: &mut Command) { super::sys::process::own_process_group(cmd) }
 /// OS handle used to terminate a child and its own process tree on timeout.
-pub struct ProcessTree(super::sys::process::ProcessTree);
+pub(crate) struct ProcessTree(super::sys::process::ProcessTree);
 impl ProcessTree {
     /// `own_group` must match the value used at spawn; never kill the caller's group.
-    pub fn attach(child: &Child, own_group: bool) -> Self { Self(super::sys::process::ProcessTree::attach(child, own_group)) }
-    pub fn kill(&self, child: &mut Child) { self.0.kill(child) }
+    pub(crate) fn attach(child: &Child, own_group: bool) -> Self { Self(super::sys::process::ProcessTree::attach(child, own_group)) }
+    pub(crate) fn kill(&self, child: &mut Child) { self.0.kill(child) }
 }
 use super::sys::process::{contains_path_separator, candidates_in_dir, check_candidate};
-pub fn find_executable(name: &str) -> Option<String> {
+pub(crate) fn find_executable(name: &str) -> Option<String> {
     if name.is_empty() {
         return None;
     }

@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 /// - `.json` 后缀 → `Err`（迁移提示；**不**静默忽略）。
 /// - 非法 TOML，或 `runtime` 存在但不是表 → `Err`（显式，绝不静默降级为默认）。
 /// - 合法但没有 `[runtime]` 段 → `Ok(None)`。
-pub fn load_config_file(path: &Path, var: &str) -> Result<Option<toml::Table>, String> {
+pub(crate) fn load_config_file(path: &Path, var: &str) -> Result<Option<toml::Table>, String> {
     load_config_tables(path, var).map(|(rt, _)| rt)
 }
 
@@ -38,7 +38,7 @@ pub fn load_config_file(path: &Path, var: &str) -> Result<Option<toml::Table>, S
 /// **应用自定义配置**——VM 不理解也不校验，只原样搬运给 `Std.Runtime.AppProperties`
 /// （add-app-properties）。分成两张表而不是靠前缀区分：否则 `gc-mdoe` 这种 typo 会被
 /// 当成一个合法的用户属性静默收下，「未知旋钮就明确报出来」那道诊断就死了。
-pub fn load_config_tables(
+pub(crate) fn load_config_tables(
     path: &Path,
     var: &str,
 ) -> Result<(Option<toml::Table>, Option<toml::Table>), String> {
@@ -83,7 +83,7 @@ pub(crate) fn parse_config_tables(
 }
 
 /// 读 `var` 命名的配置文件层。变量未设 / 空 → `Ok(None)`（该层不存在）。
-pub fn load_layer<F>(get: &F, var: &str) -> Result<Option<toml::Table>, String>
+pub(crate) fn load_layer<F>(get: &F, var: &str) -> Result<Option<toml::Table>, String>
 where
     F: Fn(&str) -> Option<String>,
 {
@@ -94,7 +94,7 @@ where
 }
 
 /// 用户配置层（`Z42_CONFIG`）。历史名字，保留给既有调用方。
-pub fn load_runtime_toml<F>(get: F) -> Result<Option<toml::Table>, String>
+pub(crate) fn load_runtime_toml<F>(get: F) -> Result<Option<toml::Table>, String>
 where
     F: Fn(&str) -> Option<String>,
 {
@@ -103,7 +103,8 @@ where
 
 /// 应用侧车层的**原始读取**（只看 `Z42_APP_CONFIG`，不做回落）。
 /// 装配 app-config 层请用 [`load_app_config_tables`]——回落判据在那里。
-pub fn load_app_config<F>(get: &F) -> Result<Option<toml::Table>, String>
+#[cfg(test)]
+pub(crate) fn load_app_config<F>(get: &F) -> Result<Option<toml::Table>, String>
 where
     F: Fn(&str) -> Option<String>,
 {
@@ -126,7 +127,7 @@ where
 ///
 /// 嵌入入口（`z42-host::install_app_config`）本来就是按「解析出了内容」判的 —— 同一件事
 /// 有过**两份实现、两种语义**，这里把它们收敛成一份。
-pub fn load_app_config_tables<F>(
+pub(crate) fn load_app_config_tables<F>(
     get: &F,
     app_file: Option<&Path>,
 ) -> Result<(Option<toml::Table>, Option<toml::Table>), String>
@@ -149,7 +150,7 @@ where
 /// `Result`，把同样的问题当致命处理。
 ///
 /// [`RuntimeConfig::from_env`]: super::RuntimeConfig::from_env
-pub fn load_layer_lenient<F>(get: &F, var: &str) -> Option<toml::Table>
+pub(crate) fn load_layer_lenient<F>(get: &F, var: &str) -> Option<toml::Table>
 where
     F: Fn(&str) -> Option<String>,
 {
@@ -182,7 +183,7 @@ where
 /// [`load_config_file`] 仍会 warn。
 ///
 /// app-config-follows-the-app。
-pub fn sidecar_for(app_file: &Path) -> Option<PathBuf> {
+pub(crate) fn sidecar_for(app_file: &Path) -> Option<PathBuf> {
     // `with_extension` 替换最后一个扩展名：app.zpkg → app.runtimeconfig.toml
     //（不是追加），与 z42c 的产出名、launcher 的 `_runtimeConfigPath`、
     // publish 的 `_pubSidecarOf` 一致。

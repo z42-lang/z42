@@ -16,13 +16,13 @@ use std::net::TcpListener;
 /// code itself (`WSAEWOULDBLOCK` → `WSAETIMEDOUT` likewise; 995 / 997 are the
 /// overlapped-I/O pair). `None` = no socket-level equivalent (callers fall back to
 /// `io::ErrorKind`).
-pub fn winsock_code(raw: i32) -> Option<i32> {
+pub(crate) fn winsock_code(raw: i32) -> Option<i32> {
     super::sys::net::winsock_code(raw)
 }
 
 /// The OS's own "connection timed out" error (`ETIMEDOUT` / `WSAETIMEDOUT`), for its
 /// message text. `None` where the target has no such OS error.
-pub fn timed_out_error() -> Option<io::Error> {
+pub(crate) fn timed_out_error() -> Option<io::Error> {
     super::sys::net::timed_out_raw().map(io::Error::from_raw_os_error)
 }
 
@@ -30,7 +30,7 @@ pub fn timed_out_error() -> Option<io::Error> {
 /// `Ok(true)` = ready, `Ok(false)` = timed out (an interrupted wait counts as a
 /// timeout; the caller loops). Borrowing `listener` keeps its descriptor alive for
 /// the whole wait. Pure std data — safe to call while parked.
-pub fn wait_readable(listener: &TcpListener, timeout_ms: i32) -> io::Result<bool> {
+pub(crate) fn wait_readable(listener: &TcpListener, timeout_ms: i32) -> io::Result<bool> {
     super::sys::net::wait_readable(listener, timeout_ms)
 }
 
@@ -38,7 +38,7 @@ pub fn wait_readable(listener: &TcpListener, timeout_ms: i32) -> io::Result<bool
 /// giving up after `retries` unanswered probes. Each knob is applied where the OS
 /// exposes it (`interval` / `retries` are silently skipped elsewhere).
 #[cfg(feature = "net")]
-pub fn set_tcp_keepalive(
+pub(crate) fn set_tcp_keepalive(
     stream: &std::net::TcpStream,
     idle: std::time::Duration,
     interval: std::time::Duration,
