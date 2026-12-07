@@ -225,13 +225,9 @@ pub fn array_elem_for_activation<'a>(
             _ => None,
         } {
             if id.is_resolved() && args.is_concrete() {
-                let key = (element.as_raw() as usize, id.0, args.id());
-                if let Some(bound) = ctx.runtime.array_elem_memo.lock().get(&key) {
-                    return *bound;
-                }
-                let bound = substituted_elem(ctx, element, method_args, receiver);
-                ctx.runtime.array_elem_memo.lock().insert(key, bound);
-                return bound;
+                return ctx.runtime.cached_array_elem(element.as_raw() as usize, id.0, args.id(), || {
+                    substituted_elem(ctx, element, method_args, receiver)
+                });
             }
         }
     }
@@ -267,28 +263,11 @@ pub fn class_type_param_array_args(
     // owner, index): memoised by ids, leaving the name walk to the first time. The owner
     // rides beside the answer and is compared on a hit, so the key holds no string.
     if id.is_resolved() && args.is_concrete() {
-        let key = (id.0, args.id(), hash_owner(owner), index as u32);
-        let mut memo = ctx.runtime.type_param_elem_memo.lock();
-        if let Some((seen, bound)) = memo.get(&key) {
-            if seen.as_deref() == owner {
-                return *bound;
-            }
-        }
-        let bound = class_type_param_array_args_slow(ctx, receiver, &args, index, owner);
-        memo.insert(key, (owner.map(str::to_owned).map(Into::into), bound));
-        return bound;
+        return ctx.runtime.cached_type_param_elem(id.0, args.id(), owner, index as u32, || {
+            class_type_param_array_args_slow(ctx, receiver, &args, index, owner)
+        });
     }
     class_type_param_array_args_slow(ctx, receiver, &args, index, owner)
-}
-
-/// The owner's hash narrows the memo; the owner stored beside the answer makes a hit exact.
-fn hash_owner(owner: Option<&str>) -> u64 {
-    use std::hash::{Hash, Hasher};
-    owner.map_or(0, |o| {
-        let mut h = rustc_hash::FxHasher::default();
-        o.hash(&mut h);
-        h.finish()
-    })
 }
 
 fn class_type_param_array_args_slow(

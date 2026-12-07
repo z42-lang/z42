@@ -114,7 +114,7 @@ impl RuntimeLoader<'_> {
 
     fn package_function(&self, func_name: &str) -> Option<Arc<Function>> {
         // parallel-parse-and-cache：线程本地前置缓存，命中不碰共享锁（见 `fn_lookup_cache`）。
-        if let Some(f) = self.cache.fn_lookup_cache.lock().get(func_name).cloned() {
+        if let Some(f) = self.cache.cached_fn_lookup(func_name) {
             if !self.type_load_drain_is_noop(&[]) {
                 self.drain_pending_type_loads();
             }
@@ -141,7 +141,7 @@ impl RuntimeLoader<'_> {
         };
         // `resolved` 已经是最终答案（`Some` = 命中，`None` = 负缓存里的确定性「否」）。
         if let Some(resolved) = fast {
-            if let Some(f) = &resolved { self.cache.fn_lookup_cache.lock().insert(func_name.into(), Arc::clone(f)); }
+            if let Some(f) = &resolved { self.cache.cache_fn_lookup(func_name, Arc::clone(f)); }
             if !self.type_load_drain_is_noop(&[]) {
                 self.drain_pending_type_loads();
             }
@@ -198,7 +198,7 @@ impl RuntimeLoader<'_> {
     /// Same `ModuleLoaded` emit semantics as `try_lookup_function`.
     pub fn try_lookup_type(&self, class_name: &str) -> Option<Arc<TypeDesc>> {
         // parallel-parse-and-cache：线程本地前置缓存，命中不碰共享锁（见 `type_lookup_cache`）。
-        let cached = self.cache.type_lookup_cache.lock().get(class_name).cloned();
+        let cached = self.cache.cached_type_lookup(class_name);
         if let Some(td) = cached {
             if !self.type_load_drain_is_noop(&[]) {
                 self.drain_pending_type_loads();
@@ -226,7 +226,7 @@ impl RuntimeLoader<'_> {
         if let Some(resolved) = fast {
             // 只缓存基类链已合并的完整描述符（`probe_type` 只交出完整的，这里再守一道）。
             if let Some(td) = &resolved {
-                if !td.base_unmerged() { self.cache.type_lookup_cache.lock().insert(class_name.into(), Arc::clone(td)); }
+                if !td.base_unmerged() { self.cache.cache_type_lookup(class_name, Arc::clone(td)); }
             }
             if !self.type_load_drain_is_noop(&[]) {
                 self.drain_pending_type_loads();
