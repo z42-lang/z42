@@ -7,11 +7,20 @@
 //! assert_eq!(string::char_at(&text, 1), Some('界'));
 //! assert_eq!(string::byte_range(&text, 1, 1), Some((1, 4)));
 //! ```
+//! ```compile_fail
+//! use z42::object::string::vstr::Str;
+//! ```
+//! ```compile_fail
+//! use z42::object::string::str_meta::char_len;
+//! ```
 
-pub mod vstr;
-pub mod str_meta;
-pub mod ascii;
+mod vstr;
+mod str_meta;
+pub(crate) mod ascii;
+#[cfg(all(feature = "jit", target_pointer_width = "64"))]
+pub mod jit_layout;
 pub use str_meta::{byte_range, char_at, char_len};
 pub use vstr::Str;
-#[cfg(all(feature = "jit", target_pointer_width = "64"))]
-pub use vstr::jit_layout;
+
+#[cfg(all(test, z42_test_facade))]
+mod vstr_tests;

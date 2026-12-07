@@ -205,9 +205,6 @@ impl Str {
     }
 }
 
-#[cfg(all(feature = "jit", target_pointer_width = "64"))]
-pub mod jit_layout;
-
 impl std::ops::Deref for Str {
     type Target = str;
     #[inline]
@@ -311,6 +308,3 @@ impl std::fmt::Display for Str {
         f.write_str(self.as_str())
     }
 }
-
-#[cfg(all(test, z42_test_facade))]
-mod tests;

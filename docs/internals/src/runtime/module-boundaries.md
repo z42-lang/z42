@@ -146,6 +146,12 @@ C 声明统一维护在 `include/`（宿主声明 `z42_host.h`、组件链接 `z
 基线随代码一起提交；在 `src/runtime` 下用 `Z42_ARCH_BASELINE_WRITE=1 cargo test --test architecture`
 重新生成，产出的差异按代码审查。
 
+除五类计数外，`tests/architecture.rs` 还强制 C ABI 导出规则：所有生产 `no_mangle` 函数统一使用
+`#[unsafe(no_mangle)]`；Core 的公开 `z42_*` 符号一律位于所属领域的私有 `src/<domain>/ffi.rs` 并由领域根具名再导出
+（不再保留 `interop::exports` 兼容模块），组件入口位于 `component.rs`；公开 `z42_*` 导出集合须与
+`include/{z42_abi,z42_host,z42_native,z42_components}.h` 声明一一对应，私有动态入口（`cli.rs` 的 `z42_main_v1`）
+单独登记白名单。
+
 解释器和 JIT 通过 `exec::ops::cast` 对值执行 `is` / `as`。后端提供当前指令和帧中绑定的泛型实参，
 由执行层选择类型缓存、匹配接口视图并处理装箱值。需要复制 struct 时才向后端取得目标帧 ID。
 存储复制失败由解释器上抛，JIT 的 `as` helper 沿用返回 null 的约定。
