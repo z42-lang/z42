@@ -26,7 +26,7 @@ string[] _cargoArtifactSearchPaths(string json) {
         }
     }
     string[] result = paths.ToArray();
-    _sortStrings(result);
+    Array.Sort(result);
     return result;
 }
 

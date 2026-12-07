@@ -77,7 +77,7 @@ FlowConfig _flowParse(string text) {
     cfg.Full = _flowList(doc, "full");
     TomlValue table = doc.Get("flows");
     string[] keys = table.Keys();
-    _sortStrings(keys);
+    Array.Sort(keys);
     var nodes = new List<FlowNode>();
     foreach (var key in keys) { nodes.Add(_flowParseNode(key, table.Get(key))); }
     cfg.Nodes = nodes.ToArray();

@@ -15,23 +15,8 @@ string[] _enumDirsSorted(string dir) {
         if (Directory.Exists(Path.Join(dir, e))) { subs.Add(e); }
     }
     string[] arr = subs.ToArray();
-    _sortStrings(arr);
+    Array.Sort(arr);
     return arr;
-}
-
-// In-place insertion sort (deterministic; load-order determinism rule).
-void _sortStrings(string[] arr) {
-    int i = 1;
-    while (i < arr.Length) {
-        string key = arr[i];
-        int j = i - 1;
-        while (j >= 0 && key.CompareTo(arr[j]) < 0) {
-            arr[j + 1] = arr[j];
-            j = j - 1;
-        }
-        arr[j + 1] = key;
-        i = i + 1;
-    }
 }
 
 // ── unified golden-corpus walk ───────────────────────────────────────────────
