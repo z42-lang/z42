@@ -14,5 +14,5 @@ pub mod type_param_env;
 pub mod args;
 pub mod indirect_return;
 pub mod builtin_abi;
-pub mod engine_guards;
+pub(crate) mod engine_guards;
 pub mod builtins;

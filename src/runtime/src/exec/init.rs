@@ -118,7 +118,7 @@ impl Initialization<'_> {
     /// 属主所在的包——跨包读静态字段时它确实可能还没加载），之后一次 acquire load 命中；无 cctor 的
     /// 属主记为免检，有 cctor 的交给 `ensure_type_init`（已初始化的类型在那里两次 relaxed load 返回）。
     #[inline]
-    pub fn ensure_static_owner_init(&self, field: &str, field_id: Option<u32>) -> Result<(), String> {
+    pub(crate) fn ensure_static_owner_init(&self, field: &str, field_id: Option<u32>) -> Result<(), String> {
         use crate::metadata::statics::StaticOwner;
         use crate::object::tokens::StaticFieldId;
         if !self.ctx.core.runtime.cctors.any_pending() { return Ok(()); }
@@ -305,7 +305,7 @@ impl Initialization<'_> {
     /// Ensure a type's initializer has completed before its first use.
     /// The slow-path registration is idempotent; visibility-time registration is
     /// still required to arm the global pending gate before any caller checks it.
-    pub fn ensure_type_init(&self, td: &crate::object::TypeDesc) -> Result<(), String> {
+    pub(crate) fn ensure_type_init(&self, td: &crate::object::TypeDesc) -> Result<(), String> {
         let Some(func) = td.cctor_func() else { return Ok(()) };
         // unify-static-init-into-cctor（7.3）：无锁快路。`register` + `claim` 各要一次
         // mutex + 一次哈希查表，而「该类型早就初始化完了」是绝对多数情形。

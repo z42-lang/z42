@@ -216,7 +216,7 @@ pub fn check_field_addr(recv: &Value, name: &str) -> OpResult<crate::object::Obj
 }
 
 /// 经 `ref` 读字段（`RefKind::Field`）：字段必须存在。
-pub fn load_named(ctx: &VmContext, gc: &crate::object::ObjRef, name: &str) -> OpResult<Value> {
+pub(crate) fn load_named(ctx: &VmContext, gc: &crate::object::ObjRef, name: &str) -> OpResult<Value> {
     let o = gc.borrow();
     let slot = *o.type_desc.field_index.get(name).ok_or_else(|| OpError::internal(format!(
         "ref field `{name}` not found on type `{}`", o.type_desc.name)))?;
@@ -227,7 +227,7 @@ pub fn load_named(ctx: &VmContext, gc: &crate::object::ObjRef, name: &str) -> Op
 }
 
 /// 经 `ref` 写字段：与 `FieldSet` 同一条写入 + 写屏障规则。
-pub fn store_named(ctx: &VmContext, gc: &crate::object::ObjRef, name: &str, v: &Value) -> OpResult<()> {
+pub(crate) fn store_named(ctx: &VmContext, gc: &crate::object::ObjRef, name: &str, v: &Value) -> OpResult<()> {
     let o = gc.borrow();
     if !o.type_desc.field_index.contains_key(name) {
         return Err(OpError::internal(format!(

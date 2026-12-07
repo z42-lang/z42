@@ -34,7 +34,7 @@ use crate::exec::stack::{FrameSnapshot, format_stack_trace};
 /// 必须是**类型化**异常：裸 `Value::Str` 只能被无类型 `catch {}` 捕获，永远匹配不上
 /// `catch (MissingSymbolException e)` 甚至 `catch (Exception e)`。逐级回落保证 stdlib
 /// 缺任一类时仍把错误传出去，而不是静默吞掉。
-pub fn make_missing_symbol_exception(
+pub(crate) fn make_missing_symbol_exception(
     ctx: &crate::vm::VmContext,
     module: &crate::metadata::Module,
     msg: String,
@@ -54,7 +54,7 @@ pub fn make_missing_symbol_exception(
 /// gate StackTrace / Message access — only Exception-derived classes have
 /// the fields. Goes through the shared type test (`isa_td`), so a base class
 /// that lives in a lazily loaded package is found too.
-pub fn is_exception_subclass(desc: &TypeDesc, ctx: &VmContext, module: &Module) -> bool {
+pub(crate) fn is_exception_subclass(desc: &TypeDesc, ctx: &VmContext, module: &Module) -> bool {
     static KEY: TypeKeyCell = TypeKeyCell::new();
     crate::exec::ops::cast::isa_td(ctx, &module.type_registry, desc, "Std.Exception", &KEY)
 }
@@ -73,7 +73,7 @@ pub fn populate_stack_trace(value: &Value, ctx: &VmContext, module: &Module) {
 /// [`populate_stack_trace`] with `extra` appended as the innermost rows — the
 /// `[Native]` wrapper rows of a builtin call that skipped the wrapper's activation
 /// (`exec::call::forward`), so the trace reads as if the wrapper had run.
-pub fn populate_stack_trace_with(value: &Value, ctx: &VmContext, module: &Module, extra: &[FrameSnapshot]) {
+pub(crate) fn populate_stack_trace_with(value: &Value, ctx: &VmContext, module: &Module, extra: &[FrameSnapshot]) {
     let rc = match value {
         Value::Object(rc) => rc,
         _ => return,
@@ -194,7 +194,7 @@ pub fn make_stdlib_exception(
 /// [`make_stdlib_exception`] plus public fields besides `Message` (a package exception's
 /// own data, `ProcessTimeoutException.TimeoutMs`). A field the class does not declare is
 /// skipped — the caller may be building a fallback base class.
-pub fn make_stdlib_exception_with(
+pub(crate) fn make_stdlib_exception_with(
     ctx: &VmContext, module: &Module, type_fq: &str, message: String, fields: &[(&str, Value)],
 ) -> Result<Value> {
     let type_desc = module
@@ -236,7 +236,7 @@ pub fn make_stdlib_exception_with(
 /// same limit. Returns the exception `Value` (or `Value::Null` if even the
 /// exception type is unavailable), ready to hand up through `exec_instr`'s
 /// `Ok(Some(value))` throw channel.
-pub fn make_oom_exception(ctx: &VmContext, module: &Module, message: String) -> Value {
+pub(crate) fn make_oom_exception(ctx: &VmContext, module: &Module, message: String) -> Value {
     ctx.heap().set_strict_oom(false);
     let exc = make_stdlib_exception(ctx, module, "Std.OutOfMemoryException", message)
         .unwrap_or(Value::Null);

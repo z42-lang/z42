@@ -84,7 +84,7 @@ pub enum StaticNullVerdict {
 }
 
 /// 读静态字段得到 `Null` 后的裁决。见 [`StaticNullVerdict`]。
-pub fn verify_static_field(
+pub(crate) fn verify_static_field(
     ctx: &VmContext, module: &Module, field_fq: &str,
 ) -> StaticNullVerdict {
     let Some((owner, name)) = field_fq.rsplit_once('.') else {
@@ -151,7 +151,7 @@ pub fn verify_static_field(
 /// * 空名（`IrLoopAllocReuse._bareObjNew` 的裸分配）永远不是缺失 —— 它压根没指名任何构造器。
 /// * `ctor_known`（zbc 1.39 正向位）：编译期在「本包已发射函数 ∪ Deps」里看见过它。
 /// * `argc > 0`：没有构造器的类不可能接受实参。与正向位取**并集**，只增不减。
-pub fn ctor_missing_is_definite(ctor_name: &str, argc: usize, ctor_known: bool) -> bool {
+pub(crate) fn ctor_missing_is_definite(ctor_name: &str, argc: usize, ctor_known: bool) -> bool {
     if ctor_name.is_empty() { return false; }
     ctor_known || argc > 0
 }
@@ -195,7 +195,7 @@ pub fn missing_ctor_exception(
 ///
 /// 新异常类要先进 stdlib，而冷启动种子的 stdlib 里没有它 ⇒ 得走两-nightly。语义上也说得通：
 /// 调用点指名的那个签名**确实不在**，撞上的是同键下的另一个。
-pub fn wrong_arity_exception(
+pub(crate) fn wrong_arity_exception(
     ctx: &VmContext, module: &Module, callee: &str, arity: CallArity, phys: usize,
 ) -> Option<crate::object::Value> {
     if arity.accepts(phys) { return None; }
@@ -303,7 +303,7 @@ fn ambiguous_type_exception_slow(
 /// 被**丢弃**、后续 `FieldGet` 全读 Null，错误现场离根因十万八千里（实测：`Std.IO.Process`
 /// 被合成空壳后，崩在 `AppendString` 的 `arr.Length`）。日志挡不住这种静默数据损坏——
 /// 判据既然已经确定，就该抛。
-pub fn missing_type_exception(
+pub(crate) fn missing_type_exception(
     ctx: &VmContext, module: &Module, class_name: &str,
 ) -> Option<crate::object::Value> {
     if !class_name.contains('.') { return None; }
@@ -335,7 +335,7 @@ pub fn missing_type_exception(
 /// 所以调用方必须先走完 `try_lookup_type`（内部会 `ensure_base_chain_loaded` + 把继承
 /// fixup 跑到不动点），拿回来的描述符**仍然**带着 `base_unmerged` 旗子，才算定案。
 /// 详见 [`crate::object::TypeDescCold::base_unmerged`]。
-pub fn missing_base_exception(
+pub(crate) fn missing_base_exception(
     ctx: &VmContext, module: &Module, td: &TypeDesc,
 ) -> Option<crate::object::Value> {
     if !td.base_unmerged() { return None; }
