@@ -89,12 +89,9 @@ public class Z42cReplCompiler : IReplCompiler {
         byte[] bytes;
         if (art.ErrorCount == 0) { bytes = ZpkgWriterZ.WritePacked(art.Z, false).ToBytes(); }
         else { bytes = new byte[0]; }
-        int dc = 0;
-        if (art.CmCount > 0) { dc = art.Cms[0].DiagCount; }
-        string[] diags = new string[dc];
-        int di = 0;
-        while (di < dc) { diags[di] = art.Cms[0].DiagMsgs[di]; di = di + 1; }
-        return new ReplCompileResult(bytes, art.ErrorCount, diags, dc);
+        string[] diags = new string[0];
+        if (art.CmCount > 0) { diags = art.Cms[0].DiagMsgs(); }
+        return new ReplCompileResult(bytes, art.ErrorCount, diags, diags.Length);
     }
 
     private static CompileArtifacts _compileOnce(ReplWorld w, string name, string src) {

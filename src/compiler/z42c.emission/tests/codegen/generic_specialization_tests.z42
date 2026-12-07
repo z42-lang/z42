@@ -35,13 +35,13 @@ void test_recursive_generic_does_not_hang() {
 
 bool gsHasCode(CompiledModuleZ cm, string code) {
     int i = 0;
-    while (i < cm.DiagCount) { if (cm.DiagMsgs[i].Contains(code)) { return true; } i = i + 1; }
+    while (i < cm.DiagCount) { if (cm.DiagMsgs()[i].Contains(code)) { return true; } i = i + 1; }
     return false;
 }
 
 string gsMsg(CompiledModuleZ cm, string code) {
     int i = 0;
-    while (i < cm.DiagCount) { if (cm.DiagMsgs[i].Contains(code)) { return cm.DiagMsgs[i]; } i = i + 1; }
+    while (i < cm.DiagCount) { if (cm.DiagMsgs()[i].Contains(code)) { return cm.DiagMsgs()[i]; } i = i + 1; }
     return "";
 }
 

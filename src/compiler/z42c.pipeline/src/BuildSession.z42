@@ -38,10 +38,10 @@ public static class BuildExit {
     public static int UsageError = 2;   // 清单用法错误（未知旋钮名 / pack 冲突）
 }
 
-// 呈现通道。isError=false 的 Diags 是警告；Fail / Warn 是不属于某个源文件的构建级错误行 / 告警行。
+// 呈现通道。isError=false 的 Diag 是警告；Fail / Warn 是不属于某个源文件的构建级错误行 / 告警行。
 public interface IBuildReporter {
     void Progress(string line);
-    void Diags(bool isError, string origin, string[] msgs, int count);
+    void Diag(bool isError, string line);
     void Fail(string line);
     void Warn(string line);
 }
@@ -55,12 +55,8 @@ public sealed class CollectingReporter : IBuildReporter {
         this.WarningLines = new string[4]; this.WarningCount = 0;
     }
     public void Progress(string line) { }
-    public void Diags(bool isError, string origin, string[] msgs, int count) {
-        int i = 0;
-        while (i < count) {
-            if (isError) { this._addErr(msgs[i]); } else { this._addWarn(msgs[i]); }
-            i = i + 1;
-        }
+    public void Diag(bool isError, string line) {
+        if (isError) { this._addErr(line); } else { this._addWarn(line); }
     }
     public void Fail(string line) { this._addErr(line); }
     public void Warn(string line) { this._addWarn(line); }
@@ -248,12 +244,13 @@ public sealed class BuildSession {
         if (!_attachCarried(inp, pm, o, azPaths)) { return BuildSession._fail(BuildExit.BuildError); }   // 显式插件挂载 + 携带；失败即构建失败
         inp.Lints = kn.Lints;
         CompileArtifacts art = PackageCompile.Compile(inp);
-        // ⑦ 诊断：逐 CU（上界 art.CmCount——generator 产出的 CU 排在用户 CU 之后，标 <generated>）。
+        // ⑦ 诊断：逐 CU、逐条按自己的级别交给 reporter（上界 art.CmCount——generator 产出的 CU 排在
+        // 用户 CU 之后）。同一个文件既有错又有警告时，警告仍是警告。
         int ci2 = 0;
         while (ci2 < art.CmCount) {
             CompiledModuleZ cm = art.Cms[ci2];
-            string origin = ci2 < srcs.Length ? srcs[ci2] : "<generated>";
-            if (cm.DiagCount > 0) { rep.Diags(cm.ErrorCount > 0, origin, cm.DiagMsgs, cm.DiagCount); }
+            int di = 0;
+            while (di < cm.DiagCount) { rep.Diag(cm.DiagAt(di).IsError(), cm.DiagText(di)); di = di + 1; }
             ci2 = ci2 + 1;
         }
         if (art.ErrorCount > 0) { return BuildSession._fail(BuildExit.BuildError); }

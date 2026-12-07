@@ -291,7 +291,7 @@ void test_derived_assigns_to_own_namespace_base_despite_same_named_base_elsewher
     int i = 0;
     while (i < cms.Length) {
         int j = 0;
-        while (j < cms[i].DiagCount) { if (cms[i].DiagMsgs[j].IndexOf("E0402") >= 0) { n = n + 1; } j = j + 1; }
+        while (j < cms[i].DiagCount) { if (cms[i].DiagMsgs()[j].IndexOf("E0402") >= 0) { n = n + 1; } j = j + 1; }
         i = i + 1;
     }
     Assert.Equal(0, n);

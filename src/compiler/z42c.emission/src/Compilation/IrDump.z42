@@ -56,7 +56,6 @@ sealed class CompileCuTask : IParallelTask {
             string nsReal = this._cus[i].HasNamespace ? this._cus[i].Namespace : "";
             string[] us = IrDump.UsingsOf(this._cus[i]);
             this._r[i] = new CompiledModuleZ(this._cached[i], nsReal, us, us.Length, new string[0], 0, 0);
-            this._r[i].DiagMsgs = new string[0]; this._r[i].DiagCount = 0;
         } else {
             this._r[i] = CuCompile._compileCu(this._cus[i], this._files[i], this._symbols, this._deps,
                 this._imported, this._localClasses, this._isRelease, this._partialMerged,
