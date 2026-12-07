@@ -170,7 +170,7 @@ fn inline_leaf_offset(offset: u32, leaf: u32, kind: u8, td: &crate::object::Type
     offset.checked_add(leaf).ok_or_else(|| anyhow::anyhow!("inline struct leaf offset overflow"))
 }
 
-pub fn as_struct_ref(v: &Value, what: &str) -> Result<(u32, u32)> {
+pub(crate) fn as_struct_ref(v: &Value, what: &str) -> Result<(u32, u32)> {
     match v {
         Value::StructRef { idx, frame_id } => Ok((*idx, *frame_id)),
         other => bail!("{what}: expected a struct value (StructRef), got {other:?}"),

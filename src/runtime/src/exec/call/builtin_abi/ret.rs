@@ -116,7 +116,7 @@ type ParkedBody<R> = Box<dyn FnOnce() -> Result<R, BuiltinError> + Send + 'stati
 ///   (an opened `File`, a spawned `Child`, bytes to copy into the caller's buffer); the
 ///   `then` step runs **unparked**, with the context, and builds the result (inserts the
 ///   handle into its registry, writes the GC array, allocates).
-pub struct Blocking<R> {
+pub(crate) struct Blocking<R> {
     body: BlockingBody<R>,
 }
 
@@ -126,17 +126,17 @@ enum BlockingBody<R> {
 }
 
 impl<R: Send + 'static> Blocking<R> {
-    pub fn new(body: impl FnOnce() -> Result<R, BuiltinError> + Send + 'static) -> Self {
+    pub(crate) fn new(body: impl FnOnce() -> Result<R, BuiltinError> + Send + 'static) -> Self {
         Blocking { body: BlockingBody::Run(Box::new(body)) }
     }
 
     /// Already done: the call does not park.
-    pub fn ready(r: R) -> Self {
+    pub(crate) fn ready(r: R) -> Self {
         Blocking { body: BlockingBody::Ready(r) }
     }
 
     /// Run the parked part, then `then` unparked with the context (see the type docs).
-    pub fn then<V: IntoRet>(
+    pub(crate) fn then<V: IntoRet>(
         self, then: impl FnOnce(&VmContext, R) -> Result<V, BuiltinError> + 'static,
     ) -> Then<V> {
         Then { run: Box::new(move |ctx| then(ctx, self.run(ctx)?)) }
@@ -162,7 +162,7 @@ impl<R: PlainRet + Send + 'static> IntoRet for Blocking<R> {
 }
 
 /// A [`Blocking`] part followed by an unparked step ([`Blocking::then`]).
-pub struct Then<V> {
+pub(crate) struct Then<V> {
     run: Box<dyn FnOnce(&VmContext) -> Result<V, BuiltinError>>,
 }
 

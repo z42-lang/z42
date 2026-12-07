@@ -104,7 +104,7 @@ pub(crate) fn vcall(
         // 寄存器（arity 1 由解析路保证），与 receiver（resolved.this，装箱）做 payload 级比较。
         VCallTarget::StructValueEq => {
             let other = frame.get(args[0])?.clone();
-            let eq = crate::exec::ops::object::struct_leaf::struct_value_eq(ctx, &resolved.this, &other)?;
+            let eq = crate::exec::ops::object::struct_value_eq(ctx, &resolved.this, &other)?;
             frame.set(dst, Value::Bool(eq));
             Ok(None)
         }

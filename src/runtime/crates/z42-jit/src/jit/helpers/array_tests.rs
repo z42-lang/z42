@@ -16,7 +16,7 @@ use crate::components::bridge::VmContext;
 
 /// 在 ctx 的栈 arena 里放一个 `int[]`，返回对应的 `Value::StackArray` 句柄。
 fn stack_int_array(vm: &VmContext, frame_id: u32, elems: Vec<i64>) -> Value {
-    crate::exec::ops::object::array::array_new_lit(
+    crate::exec::ops::object::array_new_lit(
         vm, elems.into_iter().map(Value::I64), crate::object::ElemType::intern("int"),
         Some(|| frame_id),
     ).unwrap()
