@@ -1,0 +1,7 @@
+[project]
+name    = "gd.app"
+version = "0.1.0"
+kind    = "exe"
+
+[plugins]
+"gd.plugin" = { path = "../plugin" }
