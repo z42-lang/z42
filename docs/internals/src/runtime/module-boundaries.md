@@ -129,32 +129,17 @@ C 声明统一维护在 `include/`（宿主声明 `z42_host.h`、组件链接 `z
 打包将只聚合、不单独安装的声明内联进伞头，输出平铺的 `native/include/z42.h`；workload 的 include 与 modulemap 不随实现目录变化。
 这个发布聚合入口不等于 Rust host 的组件管理 API。
 
-### 架构棘轮
+### 架构检查
 
 `tests/architecture.rs` 是运行时的集成测试，完整 Runtime 测试与 GREEN 的窄版都运行它。扫描器把 `src/` 和 interp、JIT、profiler、debugger
-组件的生产代码解析成语法树，识别 Core 的 `crate::` 和 `z42::` 路径。测试文件与 `cfg(test)` 项不计，
-统计五类数字并对照 `tests/architecture_baseline.txt`：
+组件的生产代码解析成语法树，跳过测试文件与 `cfg(test)` 项，直接验证四类无基线文件的硬不变量（不维护数值快照）：
 
-- `cell <owner> <target>`：owner 下有多少个生产文件通过 crate 路径命名 target 模块。
-- `deep <owner> <target>`：owner 的生产代码里有多少条路径伸进 target 三层或更深，即 `crate::target::sub::subsub::…`。
-- `byname <owner> <kind>`：按名字识别类型的次数，即 `try_lookup_type` / `try_lookup_function` 调用、
-  `x.name ==` / `!=` 比较，以及 `type_names::*` / `type_param_markers::*` 的使用。
-- `pub <owner>`：Core 里 owner 的生产代码定义了多少个 `pub` 项，不含 `pub mod` 与 `pub use`。
-- `dir src`：`src/` 下有多少个子目录。
+- **根目录布局**：`src/` 根目录只允许入口文件 `cli.rs`、`lib.rs`、`main.rs`。
+- **静态分层禁止边**：按 `FORBIDDEN_RULES` 锁定已清零的逆向依赖——`pal` 为纯叶层；`gc` / `object` / `metadata` 不向上依赖执行、VM 或宿主层（且 `gc` / `object` 不依赖 `metadata`）；`loader` 不依赖 `interop` / `components` / `diagnostics` / `exec` / `vm` / `corelib` / `host`；`exec` / `threads` 不依赖 `diagnostics` / `corelib` / `components` / `host` / `interop` / `loader`（且 `threads` 不依赖 `exec`）；`host` 与 `components`、`interop` 与 `corelib`、`corelib` 与 `components` 互相隔离；独立后端不依赖 `vm` / `host` / `cli` / `corelib` / `interop` / `loader` / `config`；任何模块不依赖 `cli`。
+- **领域路径约定**：禁止经已退役的 `interop::exports` 兼容路径访问。
+- **C ABI 导出与头文件一致性**：所有生产 `no_mangle` 函数统一使用 `#[unsafe(no_mangle)]`；Core 的公开 `z42_*` 符号一律位于所属领域的私有 `src/<domain>/ffi.rs` 并由领域根具名再导出，组件入口位于 `component.rs`；公开 `z42_*` 导出集合须与 `include/{z42_abi,z42_host,z42_native,z42_components}.h` 声明一一对应，私有动态入口（`cli.rs` 的 `z42_main_v1`）单独登记白名单。
 
-任一记录只许下降。新增跨模块引用或按名查找时，先把它移到所属模块；确属下表未收口的债务时，
-在同一改动里至少移除等量的同类引用。引用换目标时（退役再导出、定义搬家），新目标一侧的 `cell` 记录会上升：
-原先经旧目标到达的文件改为直接点名新目标，这类上升要与旧目标一侧的下降出现在同一份差异里。
-依赖方最多写到语义子模块（`crate::target::sub::项`），再往下的路径由 target 在领域根或语义子模块里导出入口。
-新增 `pub` 项先确认 crate 外的使用方，没有就写 `pub(crate)`；新建目录前先看它能否并成同名单文件。
-基线随代码一起提交；在 `src/runtime` 下用 `Z42_ARCH_BASELINE_WRITE=1 cargo test --test architecture`
-重新生成，产出的差异按代码审查。
-
-除五类计数外，`tests/architecture.rs` 还强制 C ABI 导出规则：所有生产 `no_mangle` 函数统一使用
-`#[unsafe(no_mangle)]`；Core 的公开 `z42_*` 符号一律位于所属领域的私有 `src/<domain>/ffi.rs` 并由领域根具名再导出
-（不再保留 `interop::exports` 兼容模块），组件入口位于 `component.rs`；公开 `z42_*` 导出集合须与
-`include/{z42_abi,z42_host,z42_native,z42_components}.h` 声明一一对应，私有动态入口（`cli.rs` 的 `z42_main_v1`）
-单独登记白名单。
+可见性边界由 Rust 编译期模块私有化与 `compile_fail` doctest 直接锁定，不维护计数快照基线文件。
 
 解释器和 JIT 通过 `exec::ops::cast` 对值执行 `is` / `as`。后端提供当前指令和帧中绑定的泛型实参，
 由执行层选择类型缓存、匹配接口视图并处理装箱值。需要复制 struct 时才向后端取得目标帧 ID。
@@ -183,8 +168,8 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 | 对外面没有区分宿主与后端 | 领域根全部 `pub mod`，`#[doc(hidden)]` 只标组件与测试钩子 | 目标：后端所需事实集中到 bridge，其余按模块收 `pub(crate)` |
 
 这些是源码中的具体依赖，不是 Cargo 生产依赖环的证明。生产 core 不依赖具体后端，测试 dev-dependency 和
-测试门面的内联路径另行统计。模块引用、深层路径、按名识别类型、`pub` 定义和子目录的数量由架构棘轮守住；
-`pub` 项的实际消费者仍靠评审。
+测试门面的内联路径另行统计。根目录布局、分层禁止边、领域路径与 C ABI 导出由 `tests/architecture.rs` 守住；
+`pub` 项的实际消费者由模块私有化、`compile_fail` doctest 与代码评审把关。
 
 ### 目标访问关系（未全部实施）
 
