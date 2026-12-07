@@ -9,13 +9,7 @@
 //! | `net/unsupported.rs` | stubs of the ABI v2 builtins for builds without the `net` / `tls` feature (e.g. wasm32): throw `NetUnsupportedException` |
 //!
 //! TLS (`__tls_*`) is in `corelib/net/tls.rs`; it shares `net/error.rs`.
-//! TLS state and builtin adapters are internal to the network domain:
-//! ```compile_fail
-//! use z42::corelib::net::tls::State;
-//! ```
-//! ```compile_fail
-//! use z42::corelib::tls::State;
-//! ```
+//! `corelib` and its network/TLS submodules are crate-private (enforced by `lib.rs` doctests).
 
 pub(crate) mod error;
 

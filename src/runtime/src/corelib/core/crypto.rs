@@ -14,7 +14,7 @@ use anyhow::Result;
 
 const NAME: &str = "__crypto_random_bytes";
 
-pub fn crypto_random_bytes(ctx: &VmContext, n: i64) -> Result<crate::object::Value, BuiltinError> {
+pub(crate) fn crypto_random_bytes(ctx: &VmContext, n: i64) -> Result<crate::object::Value, BuiltinError> {
     if n < 0 {
         return Err(BuiltinError::Argument(format!("{}: n must be non-negative, got {}", NAME, n)));
     }
@@ -36,11 +36,11 @@ pub fn crypto_random_bytes(ctx: &VmContext, n: i64) -> Result<crate::object::Val
 
 /// CSPRNG 迁 builtin ABI v2(P1-8 批次 12)。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__crypto_random_bytes")]
-    pub fn random_bytes(ctx: &VmContext, n: i64) -> Result<crate::object::Value, crate::exec::builtin_abi::BuiltinError> {
+    pub(crate) fn random_bytes(ctx: &VmContext, n: i64) -> Result<crate::object::Value, crate::exec::builtin_abi::BuiltinError> {
         crypto_random_bytes(ctx, n)
     }
 }

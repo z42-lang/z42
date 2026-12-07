@@ -7,7 +7,7 @@ use super::abi::{ComponentId, INTERP_COMPONENT, JIT_COMPONENT};
 use crate::zpkg::ExecMode;
 
 #[derive(Clone, Debug, Default)]
-pub enum BackendSource {
+pub(crate) enum BackendSource {
     /// Prefer an explicitly linked implementation, then a colocated component.
     #[default]
     Auto,
@@ -18,12 +18,12 @@ pub enum BackendSource {
     Disabled,
 }
 #[derive(Clone, Debug, Default)]
-pub struct BackendOptions {
-    pub interp: BackendSource,
-    pub jit: BackendSource,
+pub(crate) struct BackendOptions {
+    pub(crate) interp: BackendSource,
+    pub(crate) jit: BackendSource,
 }
 /// The native backend supports only desktop x64 and arm64 targets.
-pub fn jit_supported() -> bool {
+pub(crate) fn jit_supported() -> bool {
     // Single source: the build script derives `z42_jit_supported` from the
     // target matrix (build.rs); this named wrapper keeps call sites readable.
     cfg!(z42_jit_supported)
@@ -41,8 +41,8 @@ pub(super) fn known_source(path: &std::path::Path) -> bool {
     false
 }
 /// Default sources present in this runtime pack; actual loading still validates ABI and identity.
-pub fn jit_available() -> bool { cfg!(feature = "jit") && jit_supported() && auto_available(INTERP_COMPONENT) && auto_available(JIT_COMPONENT) }
-pub fn interp_available() -> bool { auto_available(INTERP_COMPONENT) }
+pub(crate) fn jit_available() -> bool { cfg!(feature = "jit") && jit_supported() && auto_available(INTERP_COMPONENT) && auto_available(JIT_COMPONENT) }
+pub(crate) fn interp_available() -> bool { auto_available(INTERP_COMPONENT) }
 pub(super) fn select(options: ComponentOptions, source: &BackendSource, id: ComponentId, name: &str, policy: &crate::loader::NativeLoading) -> Result<ComponentOptions> {
     let init = linked::backend(id);
     match source {

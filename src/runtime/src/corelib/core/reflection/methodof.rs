@@ -19,7 +19,7 @@ use super::*;
 /// lenient (a missing SIGS entry just yields `sig_found = false` and an empty
 /// parameter list), which would turn "emitted a name nobody can resolve" into a
 /// silent wrong answer — precisely the failure mode this feature exists to kill.
-pub fn methodof(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value, BuiltinError> {
+pub(crate) fn methodof(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value, BuiltinError> {
     let qualified = qualified.to_string();
 
     // The existence check is the lookup every reflective invoke resolves through.
@@ -39,11 +39,11 @@ pub fn methodof(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value
 /// `__methodof` 迁 builtin ABI v2(P1-8 批次 5)。名字解析按需查表,
 /// 不执行 z42 代码;名字解析失败是编译器缺陷 → `Internal`(致命)。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__methodof")]
-    pub fn method_of(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value, BuiltinError> {
+    pub(crate) fn method_of(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value, BuiltinError> {
         methodof(ctx, qualified)
     }
 }

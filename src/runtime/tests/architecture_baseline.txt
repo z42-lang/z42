@@ -27,14 +27,14 @@ cell config pal 3
 cell corelib components 1
 cell corelib config 1
 cell corelib diagnostics 2
-cell corelib exec 31
+cell corelib exec 30
 cell corelib gc 4
 cell corelib loader 1
 cell corelib metadata 5
-cell corelib object 35
+cell corelib object 34
 cell corelib pal 11
 cell corelib threads 2
-cell corelib vm 25
+cell corelib vm 24
 cell corelib z42-zpkg 17
 cell diagnostics exec 1
 cell diagnostics gc 4
@@ -119,7 +119,6 @@ cell z42-profiler diagnostics 3
 cell z42-profiler gc 3
 cell z42-profiler object 4
 cell z42-profiler pal 2
-deep corelib exec 5
 deep corelib z42-zpkg 22
 deep exec z42-zpkg 20
 deep loader z42-zpkg 4
@@ -152,15 +151,14 @@ byname object name_utils 6
 byname z42-interp name_utils 3
 byname z42-jit lookups 2
 byname z42-jit name_utils 2
-pub components 102
+pub components 83
 pub config 76
-pub corelib 591
 pub diagnostics 38
 pub exec 363
 pub gc 231
 pub host 52
-pub interop 61
-pub loader 114
+pub interop 48
+pub loader 80
 pub metadata 190
 pub object 538
 pub pal 198

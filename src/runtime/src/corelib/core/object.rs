@@ -11,7 +11,7 @@ use std::sync::Arc;
 /// Reflected objects use stable declaration handles and current metadata for
 /// `GetFields()` / `GetMethods()` / `BaseType` / `GetGenericArguments()`.
 /// Primitive wrappers use their declarations; arrays preserve their element Type.
-pub fn obj_get_type(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn obj_get_type(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
     obj_get_type_impl(ctx, this).map_err(BuiltinError::Legacy)
 }
 
@@ -68,7 +68,7 @@ fn instance_type(ctx: &VmContext, td: std::sync::Arc<crate::object::TypeDesc>, a
 
 /// Reference equality: true iff both arguments point to the same heap allocation,
 /// or both are null.
-pub fn obj_ref_eq(a: &Value, b: &Value) -> bool {
+pub(crate) fn obj_ref_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::InterfaceRef(view), value) => obj_ref_eq(&view.receiver(), value),
         (value, Value::InterfaceRef(view)) => obj_ref_eq(value, &view.receiver()),
@@ -85,7 +85,7 @@ pub fn obj_ref_eq(a: &Value, b: &Value) -> bool {
 /// stdlib。Object/Array 弱化返回 WeakHandle（包装 NativeData::WeakRef 的
 /// ScriptObject）；原子值（I64 / Str / Bool / Char / FuncRef / Closure 等）
 /// 不可弱化，返回 Null。
-pub fn obj_make_weak(ctx: &VmContext, target: &Value) -> Value {
+pub(crate) fn obj_make_weak(ctx: &VmContext, target: &Value) -> Value {
     let target = target;
     let Some(weak) = ctx.heap().make_weak(target) else {
         return Value::Null;
@@ -104,7 +104,7 @@ pub fn obj_make_weak(ctx: &VmContext, target: &Value) -> Value {
 /// - `Closure { env: [] }` / `env[0]` 非 Object（如基础类型 / Null）→ Null
 /// - `FuncRef` → Null（free function 无 receiver）
 /// - 非 delegate / Null → Null
-pub fn delegate_target(delegate: &Value) -> Value {
+pub(crate) fn delegate_target(delegate: &Value) -> Value {
     match delegate {
         Value::Closure(c) => {
             let env_ref = crate::object::closure_data_of(c).env.borrow();
@@ -128,7 +128,7 @@ pub fn delegate_target(delegate: &Value) -> Value {
 /// 语义：
 /// - `Closure` / `FuncRef` → 目标函数的全限定名
 /// - 其他 → Null
-pub fn delegate_fn_name(ctx: &VmContext, delegate: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn delegate_fn_name(ctx: &VmContext, delegate: &Value) -> Result<Value, BuiltinError> {
     let Some(id) = delegate.callable_id() else { return Ok(Value::Null) };
     match ctx.core().runtime().callable_fn(id) {
         Some(f) => Ok(Value::Str(ctx.heap().alloc_str(&f.name))),
@@ -148,7 +148,7 @@ pub fn delegate_fn_name(ctx: &VmContext, delegate: &Value) -> Result<Value, Buil
 /// - 非 string / 非 array / Null → Null（lenient）
 /// - P1-2 PR 8：名字在这里解析成 `FnId`（与 `MkClos` 同一条 `bind_fn_ref`），解析不到就抛
 ///   （`MissingSymbolException`，与 `MkClos` 相同）
-pub fn make_closure(ctx: &VmContext, fn_name: &Value, env: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn make_closure(ctx: &VmContext, fn_name: &Value, env: &Value) -> Result<Value, BuiltinError> {
     let Value::Str(fn_name) = fn_name else { return Ok(Value::Null) };
     let Value::Array(env_arr) = env else { return Ok(Value::Null) };
     let Some(module) = ctx.module() else {
@@ -169,7 +169,7 @@ pub fn make_closure(ctx: &VmContext, fn_name: &Value, env: &Value) -> Result<Val
 /// expose-weak-ref-builtin (D-1a)：升格 WeakHandle 弱引用。
 /// 目标存活返回原 Object/Array；目标已被回收 / 输入非 WeakHandle / Null →
 /// 返回 Null（lenient 处理，与 `__delegate_eq` 同款）。
-pub fn obj_upgrade_weak(ctx: &VmContext, handle: &Value) -> Value {
+pub(crate) fn obj_upgrade_weak(ctx: &VmContext, handle: &Value) -> Value {
     let Value::Object(o) = handle else {
         return Value::Null;
     };
@@ -208,7 +208,7 @@ fn weak_handle_type_desc() -> Arc<TypeDesc> {
 /// 语义参见 `delegates-events.md` 与本 spec design.md：
 /// - `FuncRef(id)` —— 目标 `FnId` 相等（P1-2 PR 8 起；一个函数一个 id，等价于此前的名字相等）
 /// - `Closure { env, fn_id }` —— fn_id 相等且 env ArrRef::ptr_eq
-pub fn delegate_eq(a: &Value, b: &Value) -> bool {
+pub(crate) fn delegate_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
         // fix-delegate-equality-operator: FuncRef / Closure identity now lives in
         // `Value`'s `PartialEq` (the `==` operator reaches the same rule), so defer to it
@@ -224,7 +224,7 @@ pub fn delegate_eq(a: &Value, b: &Value) -> bool {
 /// textual form is its target function's qualified name (same source as `FnName`;
 /// a callable has no more meaningful spelling). Non-delegate / Null → Null, the
 /// same lenient contract as `delegate_fn_name`.
-pub fn delegate_to_str(ctx: &VmContext, delegate: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn delegate_to_str(ctx: &VmContext, delegate: &Value) -> Result<Value, BuiltinError> {
     delegate_fn_name(ctx, delegate)
 }
 
@@ -232,7 +232,7 @@ pub fn delegate_to_str(ctx: &VmContext, delegate: &Value) -> Result<Value, Built
 /// consistent with `delegate_eq`: `FuncRef` folds the target `FnId`, `Closure`
 /// mixes the id with the env handle address (same fn **and** same env ⇒ equal ⇒
 /// same hash). Non-delegate → 0, mirroring `delegate_eq`'s lenient `false`.
-pub fn delegate_hash(delegate: &Value) -> i64 {
+pub(crate) fn delegate_hash(delegate: &Value) -> i64 {
     match delegate {
         Value::FuncRef(id) => id.0 as i64,
         Value::Closure(c) => {
@@ -244,7 +244,7 @@ pub fn delegate_hash(delegate: &Value) -> i64 {
 }
 
 /// Identity-based hash code derived from the object's address.
-pub fn obj_hash_code(this: &Value) -> Result<i64, BuiltinError> {
+pub(crate) fn obj_hash_code(this: &Value) -> Result<i64, BuiltinError> {
     obj_hash_code_impl(this)
 }
 
@@ -262,7 +262,7 @@ fn obj_hash_code_impl(this: &Value) -> Result<i64, BuiltinError> {
 
 /// Value equality — defaults to reference equality.
 /// args: [this, other]
-pub fn obj_equals(this: &Value, other: &Value) -> bool {
+pub(crate) fn obj_equals(this: &Value, other: &Value) -> bool {
     let result = match (this, other) {
         (Value::InterfaceRef(_), _) | (_, Value::InterfaceRef(_)) => obj_ref_eq(this, other),
         (Value::Object(a), Value::Object(b)) => crate::object::ObjRef::ptr_eq(a, b),
@@ -277,7 +277,7 @@ pub fn obj_equals(this: &Value, other: &Value) -> bool {
 
 /// Human-readable representation — returns the unqualified type name.
 /// args: [this]
-pub fn obj_to_str(this: &Value) -> Result<String, BuiltinError> {
+pub(crate) fn obj_to_str(this: &Value) -> Result<String, BuiltinError> {
     match this {
         Value::InterfaceRef(view) => obj_to_str(&view.receiver()),
         Value::Object(rc) | Value::BoxedStruct(rc) => {
@@ -307,54 +307,54 @@ mod object_tests;
 /// (PURE);`fn_name` / `make_closure` 分配 GC 串 / 闭包,`make_closure` 绑定失败时抛
 /// `MkClos` 同款的 `MissingSymbolException`(`Thrown` 原样传播)。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__obj_get_type", this = "GetType")]
-    pub fn get_type(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn get_type(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
         obj_get_type(ctx, this)
     }
 
     #[builtin(name = "__obj_ref_eq", pure)]
-    pub fn ref_eq(a: &Value, b: &Value) -> bool { obj_ref_eq(a, b) }
+    pub(crate) fn ref_eq(a: &Value, b: &Value) -> bool { obj_ref_eq(a, b) }
 
     #[builtin(name = "__obj_hash_code", this = "GetHashCode", pure)]
-    pub fn hash_code(this: &Value) -> Result<i64, BuiltinError> { obj_hash_code(this) }
+    pub(crate) fn hash_code(this: &Value) -> Result<i64, BuiltinError> { obj_hash_code(this) }
 
     #[builtin(name = "__obj_equals", this = "Equals", pure)]
-    pub fn equals(this: &Value, other: &Value) -> bool { obj_equals(this, other) }
+    pub(crate) fn equals(this: &Value, other: &Value) -> bool { obj_equals(this, other) }
 
     #[builtin(name = "__obj_to_str", this = "ToString")]
-    pub fn to_str(this: &Value) -> Result<String, BuiltinError> { obj_to_str(this) }
+    pub(crate) fn to_str(this: &Value) -> Result<String, BuiltinError> { obj_to_str(this) }
 
     #[builtin(name = "__obj_make_weak")]
-    pub fn make_weak(ctx: &VmContext, target: &Value) -> Value { obj_make_weak(ctx, target) }
+    pub(crate) fn make_weak(ctx: &VmContext, target: &Value) -> Value { obj_make_weak(ctx, target) }
 
     #[builtin(name = "__obj_upgrade_weak")]
-    pub fn upgrade_weak(ctx: &VmContext, handle: &Value) -> Value { obj_upgrade_weak(ctx, handle) }
+    pub(crate) fn upgrade_weak(ctx: &VmContext, handle: &Value) -> Value { obj_upgrade_weak(ctx, handle) }
 
     #[builtin(name = "__delegate_eq", pure)]
-    pub fn delegate_eq(a: &Value, b: &Value) -> bool { super::delegate_eq(a, b) }
+    pub(crate) fn delegate_eq(a: &Value, b: &Value) -> bool { super::delegate_eq(a, b) }
 
     #[builtin(name = "__delegate_target", pure)]
-    pub fn delegate_target(delegate: &Value) -> Value { super::delegate_target(delegate) }
+    pub(crate) fn delegate_target(delegate: &Value) -> Value { super::delegate_target(delegate) }
 
     #[builtin(name = "__delegate_fn_name")]
-    pub fn delegate_fn_name(ctx: &VmContext, delegate: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn delegate_fn_name(ctx: &VmContext, delegate: &Value) -> Result<Value, BuiltinError> {
         super::delegate_fn_name(ctx, delegate)
     }
 
     #[builtin(name = "__make_closure")]
-    pub fn make_closure(ctx: &VmContext, fn_name: &Value, env: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn make_closure(ctx: &VmContext, fn_name: &Value, env: &Value) -> Result<Value, BuiltinError> {
         super::make_closure(ctx, fn_name, env)
     }
 
     #[builtin(name = "__delegate_to_str", this = "ToString")]
-    pub fn delegate_to_str(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn delegate_to_str(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
         super::delegate_to_str(ctx, this)
     }
 
     #[builtin(name = "__delegate_hash", this = "GetHashCode", pure)]
-    pub fn delegate_hash(this: &Value) -> i64 { super::delegate_hash(this) }
+    pub(crate) fn delegate_hash(this: &Value) -> i64 { super::delegate_hash(this) }
 
 }

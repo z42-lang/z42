@@ -4,7 +4,7 @@ use super::*;
 
 /// `__type_methods(typeObj) -> MethodInfo[]` — vtable (virtual/inherited) plus
 /// declared non-virtual methods, deduped by qualified name.
-pub fn type_methods(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn type_methods(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
     let Some(td) = type_handle_of(ty) else { return Ok(ctx.heap().alloc_array(Vec::new())) };
     let mut out = Vec::new();
     let scopes = MemberScopes::new(ctx, ty, &td);
@@ -18,7 +18,7 @@ pub fn type_methods(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> 
     Ok(ctx.heap().alloc_array(out))
 }
 
-pub fn type_get_method(
+pub(crate) fn type_get_method(
     ctx: &VmContext, ty: &Value, name: &str, parameter_types: &Value,
 ) -> Result<Value, BuiltinError> {
     let Value::Array(parameters) = parameter_types else {
@@ -169,7 +169,7 @@ fn visit_method_candidates<'a>(
 
 /// `__type_constructors(typeObj) -> ConstructorInfo[]` enumerates the declaration's
 /// constructor keys from its runtime descriptor, including lazily loaded root packages.
-pub fn type_constructors(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn type_constructors(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
     // Only types registered in the executing VM may use its qualified function lookup.
     // A Type from a collectible assembly can share a name with an unrelated root type.
     let td = type_handle_of(ty).and_then(|td| ctx.types().get(td.id));
@@ -656,16 +656,16 @@ fn decode_const_blob_scalar(blob: &str) -> Option<Value> {
 /// 成员列举迁 builtin ABI v2(P1-8 批次 5):纯合成(FieldInfo / MethodInfo /
 /// ConstructorInfo / PropertyInfo 数组),不执行 z42 代码,不压轻帧。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__type_methods", reenters)]
-    pub fn methods_of(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn methods_of(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
         type_methods(ctx, ty)
     }
 
     #[builtin(name = "__type_constructors")]
-    pub fn ctors_of(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn ctors_of(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
         type_constructors(ctx, ty)
     }
 }

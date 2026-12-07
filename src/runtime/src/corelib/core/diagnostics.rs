@@ -37,7 +37,7 @@ fn alloc_named(ctx: &VmContext, type_name: &str, named: &[(&str, Value)]) -> Res
 }
 
 /// `Std.Diagnostics.Heap.DirectReferrers(object target)` (static) → `Retainer[]`.
-pub fn heap_direct_referrers(ctx: &VmContext, target: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn heap_direct_referrers(ctx: &VmContext, target: &Value) -> Result<Value, BuiltinError> {
     let referrers = crate::diagnostics::retention::direct_referrers(ctx, target)
         .map_err(|error| BuiltinError::NotSupported(format!("profiler unavailable: {error:#}")))?;
     let mut out = Vec::with_capacity(referrers.len());
@@ -55,7 +55,7 @@ pub fn heap_direct_referrers(ctx: &VmContext, target: &Value) -> Result<Value, B
 }
 
 /// `Std.Diagnostics.Heap.RetainingRoots(object target)` (static) → `RootRef[]`.
-pub fn heap_retaining_roots(ctx: &VmContext, target: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn heap_retaining_roots(ctx: &VmContext, target: &Value) -> Result<Value, BuiltinError> {
     let roots = crate::diagnostics::retention::retaining_roots(ctx, target)
         .map_err(|error| BuiltinError::NotSupported(format!("profiler unavailable: {error:#}")))?;
     let mut out = Vec::with_capacity(roots.len());
@@ -80,7 +80,7 @@ pub fn heap_retaining_roots(ctx: &VmContext, target: &Value) -> Result<Value, Bu
 /// sees values consistent with the exit JSON (modulo the natural sampling-instant
 /// skew). `allocations` reuses `HeapStats.allocations` (the SoT) — never
 /// re-counted on the hot path.
-pub fn diag_counters(ctx: &VmContext) -> Result<Value, BuiltinError> {
+pub(crate) fn diag_counters(ctx: &VmContext) -> Result<Value, BuiltinError> {
     let (c, h) = crate::diagnostics::capture_counters(ctx);
     alloc_named(
         ctx,
@@ -112,21 +112,21 @@ fn root_kind_ord(k: RootKind) -> i64 {
 /// 堆滞留诊断 / 计数器投影迁 builtin ABI v2(P1-8 批次 12b)。两个 retention 查询
 /// 停世界但不执行 z42 代码;非堆目标按 lenient 约定回空数组。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__heap_direct_referrers")]
-    pub fn direct_referrers(ctx: &VmContext, target: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn direct_referrers(ctx: &VmContext, target: &Value) -> Result<Value, BuiltinError> {
         heap_direct_referrers(ctx, target)
     }
 
     #[builtin(name = "__heap_retaining_roots")]
-    pub fn retaining_roots(ctx: &VmContext, target: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn retaining_roots(ctx: &VmContext, target: &Value) -> Result<Value, BuiltinError> {
         heap_retaining_roots(ctx, target)
     }
 
     #[builtin(name = "__diag_counters")]
-    pub fn diag_counters(ctx: &VmContext) -> Result<Value, BuiltinError> {
+    pub(crate) fn diag_counters(ctx: &VmContext) -> Result<Value, BuiltinError> {
         super::diag_counters(ctx)
     }
 }

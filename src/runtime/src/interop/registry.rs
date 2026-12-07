@@ -22,12 +22,12 @@ pub struct MethodEntry {
     pub name: String,
     pub signature: String,
     pub fn_ptr: *mut c_void,
-    pub params: Vec<SigType>,
-    pub return_type: SigType,
+    pub(crate) params: Vec<SigType>,
+    pub(crate) return_type: SigType,
     /// Prebuilt libffi cif. Cif is `!Send` / `!Sync` by Rust default, but
     /// after construction the cif is treated as immutable look-up data; see
     /// `unsafe impl Send + Sync for MethodEntry` below.
-    pub cif: Cif,
+    pub(crate) cif: Cif,
 }
 
 // SAFETY (add-multithreading-foundation Phase 3):

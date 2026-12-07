@@ -62,19 +62,16 @@ pub(crate) const STDIO_FILE:    i64 = 3;
 /// *outside* the process-table lock — any thread waiting on that shared lock is unparked,
 /// so one blocked read would stall every collection. Callers clone the `Arc` under the
 /// table lock, drop it, then lock the pipe parked.
-pub struct ProcessSlot {
+pub(crate) struct ProcessSlot {
     /// The program the slot was spawned from (exception messages / `Program` fields).
-    pub program:       String,
-    pub child:         Option<Child>,
-    pub stdin_writer:  Option<Pipe<ChildStdin>>,
-    pub stdout_reader: Option<Pipe<ChildStdout>>,
-    pub stderr_reader: Option<Pipe<ChildStderr>>,
-    /// Total wall-clock timeout for run paths; `None` for spawned children (timeouts
-    /// apply only to the synchronous Run).
-    pub timeout:       Option<std::time::Duration>,
+    pub(crate) program:       String,
+    pub(crate) child:         Option<Child>,
+    pub(crate) stdin_writer:  Option<Pipe<ChildStdin>>,
+    pub(crate) stdout_reader: Option<Pipe<ChildStdout>>,
+    pub(crate) stderr_reader: Option<Pipe<ChildStderr>>,
 }
 
-pub type Pipe<T> = std::sync::Arc<parking_lot::Mutex<T>>;
+pub(crate) type Pipe<T> = std::sync::Arc<parking_lot::Mutex<T>>;
 
 pub(crate) fn pipe<T>(end: Option<T>) -> Option<Pipe<T>> {
     end.map(|e| std::sync::Arc::new(parking_lot::Mutex::new(e)))
@@ -89,7 +86,6 @@ impl ProcessSlot {
             stdout_reader: pipe(child.stdout.take()),
             stderr_reader: pipe(child.stderr.take()),
             child:         Some(child),
-            timeout:       None,
         }
     }
 }
@@ -98,18 +94,18 @@ impl ProcessSlot {
 
 /// The field bundle a z42 `Process` builder passes (`Process.Run` / `Spawn`).
 pub(crate) struct CommandSpec {
-    pub program:     String,
-    pub argv:        Vec<String>,
-    pub env_keys:    Vec<String>,
-    pub env_vals:    Vec<String>,
-    pub env_remove:  Vec<String>,
-    pub env_clear:   bool,
-    pub cwd:         Option<String>,
-    pub stdin_mode:  i64,
-    pub stdout_mode: i64,
-    pub stdout_path: Option<String>,
-    pub stderr_mode: i64,
-    pub stderr_path: Option<String>,
+    pub(crate) program:     String,
+    pub(crate) argv:        Vec<String>,
+    pub(crate) env_keys:    Vec<String>,
+    pub(crate) env_vals:    Vec<String>,
+    pub(crate) env_remove:  Vec<String>,
+    pub(crate) env_clear:   bool,
+    pub(crate) cwd:         Option<String>,
+    pub(crate) stdin_mode:  i64,
+    pub(crate) stdout_mode: i64,
+    pub(crate) stdout_path: Option<String>,
+    pub(crate) stderr_mode: i64,
+    pub(crate) stderr_path: Option<String>,
 }
 
 impl CommandSpec {
@@ -174,10 +170,10 @@ fn stdio_for_output(mode: i64, path: Option<&str>, which: &str) -> Result<Stdio,
 
 /// An exited child's status and captured output — plain data, built into the result
 /// array `[exitCode, stdout, stderr, stdoutBytes, stderrBytes]` only after unparking.
-pub struct RunOutput {
-    pub status: ExitStatus,
-    pub stdout: Vec<u8>,
-    pub stderr: Vec<u8>,
+pub(crate) struct RunOutput {
+    pub(crate) status: ExitStatus,
+    pub(crate) stdout: Vec<u8>,
+    pub(crate) stderr: Vec<u8>,
 }
 
 impl IntoRet for RunOutput {
@@ -194,7 +190,7 @@ impl IntoRet for RunOutput {
 impl PlainRet for RunOutput {}
 
 /// `TryWait`: `None` = still running (→ null).
-pub struct MaybeExited(pub Option<RunOutput>);
+pub(crate) struct MaybeExited(pub Option<RunOutput>);
 
 impl IntoRet for MaybeExited {
     const KIND: RetKind = RetKind::Any;
@@ -396,7 +392,7 @@ fn read_pipe<R: Read + Send + 'static>(
 
 /// The process builtins (builtin ABI v2): failures throw (module docs), waits run parked.
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::{handle_invalid, start_error, timeout_error, CommandSpec, MaybeExited, ProcessSlot, RunFail, RunOutput};
     use crate::exec::builtin_abi::{Blocking, BuiltinError, Then};
     use crate::object::Value;
@@ -407,7 +403,7 @@ pub mod typed {
     /// `[exitCode, stdout, stderr, stdoutBytes, stderrBytes]`.
     #[allow(clippy::too_many_arguments)]
     #[builtin(name = "__process_run_sync", blocking)]
-    pub fn process_run_sync(
+    pub(crate) fn process_run_sync(
         program: String, args: Vec<String>, env_keys: Vec<String>, env_vals: Vec<String>,
         env_remove: Vec<String>, env_clear: bool, cwd: Option<String>, stdin_mode: i64,
         stdin_bytes: Option<Vec<u8>>, stdout_mode: i64, stdout_path: Option<String>,
@@ -428,7 +424,7 @@ pub mod typed {
     /// the slot is registered after unparking.
     #[allow(clippy::too_many_arguments)]
     #[builtin(name = "__process_start")]
-    pub fn process_start(
+    pub(crate) fn process_start(
         program: String, args: Vec<String>, env_keys: Vec<String>, env_vals: Vec<String>,
         env_remove: Vec<String>, env_clear: bool, cwd: Option<String>, stdin_mode: i64,
         stdout_mode: i64, stdout_path: Option<String>, stderr_mode: i64, stderr_path: Option<String>,
@@ -445,7 +441,7 @@ pub mod typed {
 
     /// `ProcessHandle.Wait()` — consumes the slot; the wait + drain run parked.
     #[builtin(name = "__process_wait")]
-    pub fn process_wait(ctx: &VmContext, slot: i64) -> Result<Blocking<RunOutput>, BuiltinError> {
+    pub(crate) fn process_wait(ctx: &VmContext, slot: i64) -> Result<Blocking<RunOutput>, BuiltinError> {
         let mut s = super::state(ctx)?.slots.take(slot as u64).ok_or_else(|| handle_invalid(None, slot))?;
         let child = s.child.take().ok_or_else(|| handle_invalid(Some(&s.program), slot))?;
         // Close our stdin end first — a child reading its stdin to EOF would deadlock us.
@@ -456,7 +452,7 @@ pub mod typed {
 
     /// `TryWait()` — null while the child runs; once it exited, consumes the slot.
     #[builtin(name = "__process_try_wait")]
-    pub fn process_try_wait(ctx: &VmContext, slot: i64) -> Result<Blocking<MaybeExited>, BuiltinError> {
+    pub(crate) fn process_try_wait(ctx: &VmContext, slot: i64) -> Result<Blocking<MaybeExited>, BuiltinError> {
         let polled = super::state(ctx)?.slots.with_mut(slot as u64, |s| match s.child.as_mut() {
             None => Err(handle_invalid(Some(&s.program), slot)),
             Some(c) => c.try_wait().map_err(BuiltinError::from),
@@ -473,7 +469,7 @@ pub mod typed {
 
     /// `Kill()` / `KillForce()` — both SIGKILL / TerminateProcess today (`force` is reserved).
     #[builtin(name = "__process_kill")]
-    pub fn process_kill(ctx: &VmContext, slot: i64, force: bool) -> Result<(), BuiltinError> {
+    pub(crate) fn process_kill(ctx: &VmContext, slot: i64, force: bool) -> Result<(), BuiltinError> {
         let _ = force;
         super::state(ctx)?.slots.with_mut(slot as u64, |s| match s.child.as_mut() {
             None => Err(handle_invalid(Some(&s.program), slot)),
@@ -488,7 +484,7 @@ pub mod typed {
     /// Write to the child's stdin (parked: a full pipe blocks). Stdin not piped, or
     /// already closed → `InvalidOperationException` (the handle stays valid).
     #[builtin(name = "__process_stdin_write")]
-    pub fn process_stdin_write(ctx: &VmContext, slot: i64, bytes: Vec<u8>) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn process_stdin_write(ctx: &VmContext, slot: i64, bytes: Vec<u8>) -> Result<Blocking<()>, BuiltinError> {
         let writer = super::state(ctx)?.slots.with_mut(slot as u64, |s| s.stdin_writer.clone())
             .ok_or_else(|| handle_invalid(None, slot))?
             .ok_or_else(|| BuiltinError::InvalidOperation(
@@ -498,7 +494,7 @@ pub mod typed {
 
     /// Close our end of the child's stdin (the child sees EOF). Idempotent.
     #[builtin(name = "__process_stdin_close")]
-    pub fn process_stdin_close(ctx: &VmContext, slot: i64) -> Result<(), BuiltinError> {
+    pub(crate) fn process_stdin_close(ctx: &VmContext, slot: i64) -> Result<(), BuiltinError> {
         let writer = super::state(ctx)?.slots.with_mut(slot as u64, |s| s.stdin_writer.take())
             .ok_or_else(|| handle_invalid(None, slot))?;
         // The descriptor closes outside the table lock, once no in-flight write holds a clone.
@@ -507,7 +503,7 @@ pub mod typed {
     }
 
     #[builtin(name = "__process_pid")]
-    pub fn process_pid(ctx: &VmContext, slot: i64) -> Result<i64, BuiltinError> {
+    pub(crate) fn process_pid(ctx: &VmContext, slot: i64) -> Result<i64, BuiltinError> {
         super::state(ctx)?.slots.with_mut(slot as u64, |s| match &s.child {
             Some(c) => Ok(c.id() as i64),
             None => Err(handle_invalid(Some(&s.program), slot)),
@@ -516,7 +512,7 @@ pub mod typed {
 
     /// `Dispose()` — idempotent; a live child is killed and reaped (parked).
     #[builtin(name = "__process_close")]
-    pub fn process_close(ctx: &VmContext, slot: i64) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn process_close(ctx: &VmContext, slot: i64) -> Result<Blocking<()>, BuiltinError> {
         Ok(match super::state(ctx)?.slots.take(slot as u64).and_then(|mut s| s.child.take()) {
             None => Blocking::ready(()),
             Some(mut child) => Blocking::new(move || {
@@ -529,19 +525,19 @@ pub mod typed {
 
     /// `ReadStdout(buffer, offset, count) -> int` — 0 = EOF.
     #[builtin(name = "__process_stdout_read")]
-    pub fn process_stdout_read(ctx: &VmContext, slot: i64, buffer: Value, offset: i64, count: i64) -> Result<Then<i64>, BuiltinError> {
+    pub(crate) fn process_stdout_read(ctx: &VmContext, slot: i64, buffer: Value, offset: i64, count: i64) -> Result<Then<i64>, BuiltinError> {
         super::read_pipe(ctx, slot, buffer, offset, count, |s| s.stdout_reader.clone())
     }
 
     #[builtin(name = "__process_stderr_read")]
-    pub fn process_stderr_read(ctx: &VmContext, slot: i64, buffer: Value, offset: i64, count: i64) -> Result<Then<i64>, BuiltinError> {
+    pub(crate) fn process_stderr_read(ctx: &VmContext, slot: i64, buffer: Value, offset: i64, count: i64) -> Result<Then<i64>, BuiltinError> {
         super::read_pipe(ctx, slot, buffer, offset, count, |s| s.stderr_reader.clone())
     }
 
     /// `Process.Which(name)` — the resolved path, or null (rules at `pal::process::find_executable`).
     /// Stat-only (one `stat` per `PATH` entry): unparked, like `File.Exists`.
     #[builtin(name = "__process_which")]
-    pub fn process_which(name: &str) -> Option<String> {
+    pub(crate) fn process_which(name: &str) -> Option<String> {
         crate::pal::process::find_executable(name)
     }
 }

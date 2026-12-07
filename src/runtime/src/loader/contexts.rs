@@ -32,11 +32,11 @@ use crate::object::tokens::TypeId;
 // Payload identity vocabulary (`ContextId` / `AssemblyId`) is owned by
 // `object::identity` — the representation carrying it — and re-exported here as
 // the registry owner's stable path.
-pub use crate::object::identity::{AssemblyId, ContextId};
+pub(crate) use crate::object::identity::{AssemblyId, ContextId};
 
 /// Lifecycle state of a load context (add-lazy-context-unload).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ContextState {
+pub(crate) enum ContextState {
     /// Normal — accepts `Load`, resolvable.
     Active,
     /// `Unload()` called — no new `Load`; awaiting GC reclamation.
@@ -54,7 +54,7 @@ pub(crate) enum ContextLoadError {
 
 /// Outcome of [`ContextRegistry::unload`], mapped to a z42 result by the builtin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnloadOutcome {
+pub(crate) enum UnloadOutcome {
     /// Transitioned Active → Unloading.
     Marked,
     /// Already Unloading / Reclaimed — no-op (idempotent).
@@ -90,7 +90,7 @@ struct AssemblyEntry {
 /// `Mutex` on `VmCore`. Root context (id 0) + root assembly (id 0) are
 /// pre-populated by [`ContextRegistry::new`].
 #[derive(Debug)]
-pub struct ContextRegistry {
+pub(crate) struct ContextRegistry {
     contexts: Vec<ContextEntry>,
     assemblies: Vec<AssemblyEntry>,
     /// Reverse map: collectible `*const TypeDesc` (as usize) → owning context.
@@ -108,7 +108,7 @@ pub struct ContextRegistry {
 /// when an unload is in flight) so the mark loop can resolve object→context
 /// without locking the registry per object.
 #[derive(Debug, Default)]
-pub struct ContextLiveness {
+pub(crate) struct ContextLiveness {
     td_to_ctx: HashMap<usize, ContextId>,
     asm_to_ctx: HashMap<u32, ContextId>,
     collectible: HashSet<u32>,
@@ -121,7 +121,7 @@ impl ContextLiveness {
     /// (`TypeHandle`/`AssemblyHandle`/`LoadContextHandle`). Returns `None` for
     /// root/unrelated objects. (Phase 2 D4: reflection handles are retention
     /// edges too — a `Std.Type` of a collectible type pins it via `TypeHandle`.)
-    pub fn retained_context(&self, type_desc_ptr: usize, native: &NativeData) -> Option<ContextId> {
+    pub(crate) fn retained_context(&self, type_desc_ptr: usize, native: &NativeData) -> Option<ContextId> {
         if let Some(&c) = self.td_to_ctx.get(&type_desc_ptr) {
             return Some(c);
         }
@@ -153,7 +153,7 @@ impl ContextLiveness {
     }
 
     /// True when there is nothing collectible to track (skip the hook).
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.td_to_ctx.is_empty() && self.collectible.is_empty()
     }
 }
@@ -166,7 +166,7 @@ impl Default for ContextRegistry {
 
 impl ContextRegistry {
     /// Fresh registry with the root context + root assembly pre-populated.
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             contexts: vec![ContextEntry {
                 name: "root".to_string(),
@@ -186,12 +186,12 @@ impl ContextRegistry {
 
     /// Shared unloading-count flag for the GC to read without locking (clone
     /// the `Arc` once at VM setup).
-    pub fn unloading_flag(&self) -> Arc<AtomicUsize> {
+    pub(crate) fn unloading_flag(&self) -> Arc<AtomicUsize> {
         Arc::clone(&self.unloading_count)
     }
 
     /// Create a new collectible context, returning its id.
-    pub fn create_collectible(&mut self, name: &str) -> ContextId {
+    pub(crate) fn create_collectible(&mut self, name: &str) -> ContextId {
         let id = ContextId(self.contexts.len() as u32);
         self.contexts.push(ContextEntry {
             name: name.to_string(),
@@ -205,7 +205,7 @@ impl ContextRegistry {
     /// Register a loaded module as an assembly in `ctx`, returning its id.
     /// For a collectible `ctx`, registers each `TypeDesc` ptr in `td_to_ctx`.
     /// Callers must reject `Load` into a non-`Active` context beforehand.
-    pub fn load_into(&mut self, ctx: ContextId, name: &str, module: Module) -> AssemblyId {
+    pub(crate) fn load_into(&mut self, ctx: ContextId, name: &str, module: Module) -> AssemblyId {
         let aid = AssemblyId(self.assemblies.len() as u32);
         if ctx != ContextId::ROOT {
             for td in module.type_registry.values() {
@@ -224,12 +224,12 @@ impl ContextRegistry {
     }
 
     /// The lifecycle state of `ctx`, or `None` if unknown.
-    pub fn context_state(&self, ctx: ContextId) -> Option<ContextState> {
+    pub(crate) fn context_state(&self, ctx: ContextId) -> Option<ContextState> {
         self.contexts.get(ctx.0 as usize).map(|c| c.state)
     }
 
     /// Mark a collectible context for unloading (idempotent). Root is refused.
-    pub fn unload(&mut self, ctx: ContextId) -> UnloadOutcome {
+    pub(crate) fn unload(&mut self, ctx: ContextId) -> UnloadOutcome {
         if ctx == ContextId::ROOT {
             return UnloadOutcome::RootRejected;
         }
@@ -249,7 +249,7 @@ impl ContextRegistry {
     /// Take a liveness snapshot for the GC mark loop. Only maps collectible
     /// contexts; cheap to build (few collectible types). Empty when nothing is
     /// collectible.
-    pub fn liveness_snapshot(&self) -> ContextLiveness {
+    pub(crate) fn liveness_snapshot(&self) -> ContextLiveness {
         let mut asm_to_ctx = HashMap::new();
         let mut collectible = HashSet::new();
         let mut unloading = Vec::new();
@@ -276,7 +276,7 @@ impl ContextRegistry {
 
     /// Reclaim unreferenced contexts that were already unloading when marking finished.
     /// An unload between sweep slices waits for the next complete liveness scan.
-    pub fn reclaim(
+    pub(crate) fn reclaim(
         &mut self, snapshot: &ContextLiveness, live: &HashSet<ContextId>,
     ) -> (usize, HashSet<AssemblyId>, HashSet<TypeId>) {
         let to_reclaim: Vec<ContextId> = snapshot.unloading
@@ -318,19 +318,20 @@ impl ContextRegistry {
 
     // ── Context accessors ───────────────────────────────────────────────────
 
-    pub fn context_exists(&self, ctx: ContextId) -> bool {
+    #[cfg(test)]
+    pub(crate) fn context_exists(&self, ctx: ContextId) -> bool {
         (ctx.0 as usize) < self.contexts.len()
     }
 
-    pub fn context_name(&self, ctx: ContextId) -> Option<String> {
+    pub(crate) fn context_name(&self, ctx: ContextId) -> Option<String> {
         self.contexts.get(ctx.0 as usize).map(|c| c.name.clone())
     }
 
-    pub fn context_is_collectible(&self, ctx: ContextId) -> Option<bool> {
+    pub(crate) fn context_is_collectible(&self, ctx: ContextId) -> Option<bool> {
         self.contexts.get(ctx.0 as usize).map(|c| c.is_collectible)
     }
 
-    pub fn context_assemblies(&self, ctx: ContextId) -> Vec<AssemblyId> {
+    pub(crate) fn context_assemblies(&self, ctx: ContextId) -> Vec<AssemblyId> {
         self.contexts
             .get(ctx.0 as usize)
             .map(|c| c.assemblies.clone())
@@ -339,17 +340,17 @@ impl ContextRegistry {
 
     // ── Assembly accessors ──────────────────────────────────────────────────
 
-    pub fn assembly_name(&self, aid: AssemblyId) -> Option<String> {
+    pub(crate) fn assembly_name(&self, aid: AssemblyId) -> Option<String> {
         self.assemblies.get(aid.0 as usize).map(|a| a.name.clone())
     }
 
-    pub fn assembly_context(&self, aid: AssemblyId) -> Option<ContextId> {
+    pub(crate) fn assembly_context(&self, aid: AssemblyId) -> Option<ContextId> {
         self.assemblies.get(aid.0 as usize).map(|a| a.context)
     }
 
     /// Whether the assembly's owning context is collectible. `false` for the
     /// root assembly and any unknown id (degrade to not-collectible).
-    pub fn assembly_is_collectible(&self, aid: AssemblyId) -> bool {
+    pub(crate) fn assembly_is_collectible(&self, aid: AssemblyId) -> bool {
         self.assemblies
             .get(aid.0 as usize)
             .and_then(|a| self.context_is_collectible(a.context))
@@ -359,7 +360,7 @@ impl ContextRegistry {
     /// The `Arc<TypeDesc>`s defined by this assembly, sorted by FQ name for a
     /// stable, deterministic `GetTypes()` order (load-order determinism rule). Empty for
     /// the root assembly and reclaimed assemblies (module = `None`).
-    pub fn assembly_types(&self, aid: AssemblyId) -> Vec<Arc<TypeDesc>> {
+    pub(crate) fn assembly_types(&self, aid: AssemblyId) -> Vec<Arc<TypeDesc>> {
         let Some(entry) = self.assemblies.get(aid.0 as usize) else {
             return Vec::new();
         };
@@ -375,7 +376,7 @@ impl ContextRegistry {
     /// sorted. A function is free when its owner prefix (everything before the last `.`) is
     /// not a type of this assembly. Compiler-synthesized functions are left out (see
     /// [`is_synthesized_fn`]); signature-overload keys (`f$1$int`) are real functions and stay.
-    pub fn assembly_function_names(&self, aid: AssemblyId) -> Vec<String> {
+    pub(crate) fn assembly_function_names(&self, aid: AssemblyId) -> Vec<String> {
         let Some(entry) = self.assemblies.get(aid.0 as usize) else {
             return Vec::new();
         };

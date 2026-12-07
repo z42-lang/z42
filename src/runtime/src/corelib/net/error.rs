@@ -28,23 +28,23 @@ const NET_UNSUPPORTED: &[&str] = &[
 /// `System.Net.Sockets.SocketError` values used by name here (the z42 enum
 /// `Std.Net.Sockets.SocketError` has them all).
 pub(crate) mod code {
-    pub const SOCKET_ERROR: i64 = -1;
-    pub const INTERRUPTED: i64 = 10004;
-    pub const ACCESS_DENIED: i64 = 10013;
-    pub const INVALID_ARGUMENT: i64 = 10022;
-    pub const OPERATION_NOT_SUPPORTED: i64 = 10045;
-    pub const ADDRESS_ALREADY_IN_USE: i64 = 10048;
-    pub const ADDRESS_NOT_AVAILABLE: i64 = 10049;
-    pub const NETWORK_DOWN: i64 = 10050;
-    pub const NETWORK_UNREACHABLE: i64 = 10051;
-    pub const CONNECTION_ABORTED: i64 = 10053;
-    pub const CONNECTION_RESET: i64 = 10054;
-    pub const NOT_CONNECTED: i64 = 10057;
-    pub const SHUTDOWN: i64 = 10058;
-    pub const TIMED_OUT: i64 = 10060;
-    pub const CONNECTION_REFUSED: i64 = 10061;
-    pub const HOST_UNREACHABLE: i64 = 10065;
-    pub const HOST_NOT_FOUND: i64 = 11001;
+    pub(crate) const SOCKET_ERROR: i64 = -1;
+    pub(crate) const INTERRUPTED: i64 = 10004;
+    pub(crate) const ACCESS_DENIED: i64 = 10013;
+    pub(crate) const INVALID_ARGUMENT: i64 = 10022;
+    pub(crate) const OPERATION_NOT_SUPPORTED: i64 = 10045;
+    pub(crate) const ADDRESS_ALREADY_IN_USE: i64 = 10048;
+    pub(crate) const ADDRESS_NOT_AVAILABLE: i64 = 10049;
+    pub(crate) const NETWORK_DOWN: i64 = 10050;
+    pub(crate) const NETWORK_UNREACHABLE: i64 = 10051;
+    pub(crate) const CONNECTION_ABORTED: i64 = 10053;
+    pub(crate) const CONNECTION_RESET: i64 = 10054;
+    pub(crate) const NOT_CONNECTED: i64 = 10057;
+    pub(crate) const SHUTDOWN: i64 = 10058;
+    pub(crate) const TIMED_OUT: i64 = 10060;
+    pub(crate) const CONNECTION_REFUSED: i64 = 10061;
+    pub(crate) const HOST_UNREACHABLE: i64 = 10065;
+    pub(crate) const HOST_NOT_FOUND: i64 = 11001;
 }
 
 /// The `SocketError` code of an OS error — the Winsock code the OS error maps to

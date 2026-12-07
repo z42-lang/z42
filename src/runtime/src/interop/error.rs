@@ -22,7 +22,7 @@ thread_local! {
     static LAST_ERROR: Cell<Z42Error> = const { Cell::new(NO_ERROR) };
 }
 
-pub const NO_ERROR: Z42Error = Z42Error {
+pub(crate) const NO_ERROR: Z42Error = Z42Error {
     code: 0,
     message: std::ptr::null(),
 };
@@ -58,7 +58,7 @@ pub(super) fn record_native_panic(message: &str) {
 
 /// Read the current thread's last error. Multiple reads return the same
 /// value until the next `z42_*` entry point resets the slot.
-pub fn last() -> Z42Error {
+pub(crate) fn last() -> Z42Error {
     LAST_ERROR.with(|c| c.get())
 }
 

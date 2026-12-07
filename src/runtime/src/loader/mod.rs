@@ -1,37 +1,63 @@
 //! Package loading, dependency discovery and load-context lifetime.
 //!
-//! Public C registration entries are re-exported at the domain root while `ffi` stays private:
+//! Public C registration entries are re-exported at the domain root while `ffi` and internal modules stay private:
 //! ```
 //! use std::ffi::c_char;
-//! use z42::loader::{linked::NativeSymbolResolver, z42_native_register_shared, z42_native_register_static};
+//! use z42::loader::{NativeSymbolResolver, z42_native_register_shared, z42_native_register_static};
 //! let _: unsafe extern "C" fn(*const c_char, Option<NativeSymbolResolver>) -> u32 =
 //!     z42_native_register_static;
 //! let _: unsafe extern "C" fn(*const c_char, Option<NativeSymbolResolver>) -> u32 =
 //!     z42_native_register_shared;
 //! ```
+//! ```
+//! use z42::loader::{
+//!     build_block_indices, decode_program_bytes, decode_program_file, merge_modules,
+//!     DecodedProgram, FileKind, FileResolver, ImageCache, NativeLoading, ZpkgCandidate,
+//! };
+//! let _ = (build_block_indices, decode_program_bytes, merge_modules);
+//! let _: NativeLoading = NativeLoading::default();
+//! let _ = FileKind::Zpkg;
+//! let _: Option<&dyn FileResolver> = None;
+//! let _: Option<DecodedProgram> = None;
+//! let _: Option<ImageCache> = None;
+//! let _: Option<ZpkgCandidate> = None;
+//! ```
 //! ```compile_fail
 //! use z42::loader::ffi::z42_native_register_static;
 //! ```
-pub mod package;
-pub mod locate;
-pub mod lazy;
+//! ```compile_fail
+//! use z42::loader::package::DecodedProgram;
+//! ```
+//! ```compile_fail
+//! use z42::loader::native::Libraries;
+//! ```
+//! ```compile_fail
+//! use z42::loader::contexts::ContextRegistry;
+//! ```
+//! ```compile_fail
+//! use z42::loader::lazy::LazyLoader;
+//! ```
+pub(crate) mod package;
+pub(crate) mod locate;
+pub(crate) mod lazy;
 mod package_identity;
-pub mod contexts;
-pub mod availability;
+pub(crate) mod contexts;
+pub(crate) mod availability;
 pub use package::DecodedProgram;
 pub use locate::{extract_import_namespaces, resolve_dependency, resolve_namespace};
 pub use locate::namespace_index::ZpkgCandidate;
 pub use lazy::LazyLoader;
 
 mod context_gc;
-pub mod fusion_inputs;
+pub(crate) mod fusion_inputs;
 
 mod state;
 pub use state::LoaderState;
 
-pub mod image_cache;
-pub mod native;
-pub mod linked;
+pub(crate) mod image_cache;
+pub(crate) mod native;
+pub(crate) mod linked;
+pub use linked::NativeSymbolResolver;
 #[cfg(any(feature = "native-interop", feature = "component-loading"))]
 pub(crate) mod code;
 pub(crate) mod native_paths;
