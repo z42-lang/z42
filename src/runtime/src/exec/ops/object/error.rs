@@ -7,7 +7,7 @@ use crate::metadata::Module;
 use crate::object::Value;
 use crate::vm::VmContext;
 
-pub const NULL_REF_EXC: &str = crate::exec::ops::scalar::NULL_REF_EXC;
+pub(crate) const NULL_REF_EXC: &str = crate::exec::ops::scalar::NULL_REF_EXC;
 pub(crate) const INVALID_CAST_EXC: &str = crate::exec::ops::scalar::INVALID_CAST_EXC;
 pub(crate) const INDEX_OOR_EXC: &str = "Std.IndexOutOfRangeException";
 pub(crate) const OVERFLOW_EXC: &str = "Std.OverflowException";

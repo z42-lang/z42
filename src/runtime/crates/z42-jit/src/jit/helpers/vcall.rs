@@ -127,7 +127,7 @@ unsafe fn vcall_impl(
         // 级比较（镜像 interp exec_vcall 的同臂）。
         VCallTarget::StructValueEq => {
             let other = frame_ref.regs[arg_regs[0] as usize].clone();
-            match crate::exec::ops::object::struct_leaf::struct_value_eq(vm_ctx, &resolved.this, &other) {
+            match crate::exec::ops::object::struct_value_eq(vm_ctx, &resolved.this, &other) {
                 Ok(eq) => { frame_ref.regs[dst as usize] = Value::Bool(eq); 0 }
                 Err(e) => { set_exception(vm_ctx, Value::Str(e.to_string().into())); 1 }
             }

@@ -6,18 +6,24 @@
 //!
 //! 机制见 `docs/internals/src/runtime/interp-jit-semantics.md`「对象操作：objops」。
 
-pub mod array;
-pub mod array_bulk;
-pub mod error;
-pub mod field;
-pub mod statics;
+pub(crate) mod array;
+pub(crate) mod array_bulk;
+pub(crate) mod error;
+pub(crate) mod field;
+pub(crate) mod statics;
 pub(crate) mod static_defaults;
-pub mod struct_leaf;
+pub(crate) mod struct_leaf;
 pub(crate) mod union_field;
 pub(crate) mod union_struct;
 
+pub use array::{
+    TypeParamElem, array_elem_for_activation, array_get, array_len, array_new, array_new_lit,
+    array_set, check_elem_addr, class_type_param_array_args, method_type_param_array_args,
+};
 pub use error::{OpError, Throw};
-pub(crate) use error::{ArrayOp, OpResult};
+pub use field::{check_field_addr, field_get, field_set};
+pub use statics::{static_get, static_set};
+pub use struct_leaf::{struct_field_get_val, struct_field_set_val, struct_value_eq};
 
 #[cfg(all(test, z42_test_facade))]
 #[path = "object_ops_tests.rs"]

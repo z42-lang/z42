@@ -6,7 +6,7 @@ use crate::object::Value;
 use crate::vm::VmContext;
 
 /// The arguments of one builtin call.
-pub trait ArgSource {
+pub(crate) trait ArgSource {
     fn argc(&self) -> usize;
     /// Argument `i` (`i < argc()`).
     fn arg(&self, i: usize) -> &Value;
@@ -25,7 +25,7 @@ static NULL_ARG: Value = Value::Null;
 /// Arguments read in place from the caller's register file: an optional receiver that is
 /// not in a register (the vcall short-circuit already holds it), then `regs[idx[i]]`.
 /// Nothing is copied until a parameter asks for an owned value.
-pub struct RegArgs<'a> {
+pub(crate) struct RegArgs<'a> {
     this: Option<Value>,
     regs: &'a [Value],
     idx: &'a [u32],
@@ -33,7 +33,7 @@ pub struct RegArgs<'a> {
 
 impl<'a> RegArgs<'a> {
     #[inline(always)]
-    pub fn new(this: Option<Value>, regs: &'a [Value], idx: &'a [u32]) -> Self {
+    pub(crate) fn new(this: Option<Value>, regs: &'a [Value], idx: &'a [u32]) -> Self {
         RegArgs { this, regs, idx }
     }
 }
@@ -58,20 +58,20 @@ impl ArgSource for RegArgs<'_> {
 /// Where an argument sits — for the error text.
 pub(crate) struct ArgAt {
     /// The builtin's name (`__int32_parse`).
-    pub builtin: &'static str,
+    pub(crate) builtin: &'static str,
     #[allow(dead_code)]
     pub(crate) index: usize,
     /// The Rust parameter name — the name .NET's `ArgumentNullException` reports.
-    pub param: &'static str,
+    pub(crate) param: &'static str,
     /// `Some(member)` when this argument is the receiver of instance member `member`.
-    pub receiver: Option<&'static str>,
+    pub(crate) receiver: Option<&'static str>,
 }
 
 impl ArgAt {
     /// Null where a value is required: a null receiver is a `NullReferenceException`
     /// (same text as a `VCall` on null), any other argument an `ArgumentNullException`.
     #[cold]
-    pub fn null(&self) -> BuiltinError {
+    pub(crate) fn null(&self) -> BuiltinError {
         match self.receiver {
             Some(member) => match crate::exec::ops::object::OpError::null_call(member) {
                 crate::exec::ops::object::OpError::Throw(t) => BuiltinError::NullReference(t.msg),
@@ -83,7 +83,7 @@ impl ArgAt {
 
     /// The argument is of another kind than the parameter takes.
     #[cold]
-    pub fn mismatch(&self, expected: &str, got: &Value) -> BuiltinError {
+    pub(crate) fn mismatch(&self, expected: &str, got: &Value) -> BuiltinError {
         BuiltinError::InvalidCast(format!(
             "{}: argument `{}` expects {expected}, got {}",
             self.builtin, self.param, crate::object::value_kind_name(got)))
@@ -295,13 +295,13 @@ impl<'a> FromArg<'a> for crate::object::ArrRef {
 /// no `ref` locations — and a store then goes nowhere, exactly as an unfolded wrapper
 /// could not have written it back either.
 #[derive(Clone, Copy)]
-pub struct RefArg<'a> {
+pub(crate) struct RefArg<'a> {
     handle: Option<&'a Value>,
 }
 
 impl RefArg<'_> {
     /// Store `val` into the location the caller passed (nothing, when it passed none).
-    pub fn store(&self, ctx: &VmContext, val: Value) -> Result<(), BuiltinError> {
+    pub(crate) fn store(&self, ctx: &VmContext, val: Value) -> Result<(), BuiltinError> {
         let Some(&Value::Ref { idx, frame_id }) = self.handle else { return Ok(()) };
         let kind = ctx.exec().ref_kind(idx, frame_id)
             .map_err(|e| BuiltinError::Internal(e.to_string()))?;

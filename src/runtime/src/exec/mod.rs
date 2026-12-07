@@ -64,6 +64,15 @@
 //! }
 //! ```
 //! ```compile_fail
+//! use z42::exec::ops::object::array::array_new;
+//! ```
+//! ```compile_fail
+//! use z42::exec::ops::object::field::field_get;
+//! ```
+//! ```compile_fail
+//! use z42::exec::builtin_abi::BuiltinDesc;
+//! ```
+//! ```compile_fail
 //! use z42::exec::stack_alloc::StackArena;
 //! ```
 //! ```compile_fail
