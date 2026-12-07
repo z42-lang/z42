@@ -140,7 +140,7 @@ _ = try vm.invoke(try vm.resolveEntry(m, fqn: "App.Main"))
 ## 3. Android
 
 ```bash
-# JDK 17+ 与 rust target
+# JDK（下限是 versions.toml 的 [build.android].jdk_min）与 rust target
 rustup target add aarch64-linux-android x86_64-linux-android
 cargo install cargo-ndk
 

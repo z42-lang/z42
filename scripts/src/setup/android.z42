@@ -9,9 +9,9 @@
 //                ~10-15 min. Auto-installed by `test app android run`
 //                (`_runAndroidTesthost`) — no user command exposes it.
 //
-// POSIX-only (downloads mac/linux tarballs); Windows → Android Studio. Prereqs:
-// JDK 17+, curl, unzip. NOT used by CI (CI installs cargo-ndk inline) — this is
-// the dev path. Same Z42Xtask namespace.
+// POSIX-only (downloads mac/linux tarballs); Windows → Android Studio. Prereqs: a JDK
+// no older than `[build.android].jdk_min` (versions.toml), curl, unzip. NOT used by CI (CI
+// installs cargo-ndk inline) — this is the dev path. Same Z42Xtask namespace.
 namespace Z42Xtask;
 
 using Std.IO;
@@ -42,7 +42,8 @@ int _installAndroidSdk(bool force, string tier) {
     string avdDevice = _vget(toml, "build.android.sdk.avd_device");
 
     string toolsDir = _toolsDir(root);
-    string sdkDir = Path.Join(toolsDir, "android-sdk");
+    // 装进 install_root：读它的那几处（_androidSdkDir、setup check、打包）都按这个键找 SDK。
+    string sdkDir = Path.Join(root, _vget(toml, "build.android.install_root"));
     string ndkDirLink = Path.Join(toolsDir, "android-ndk");
     string gradleDir = Path.Join(toolsDir, "gradle");
 
@@ -60,8 +61,8 @@ int _installAndroidSdk(bool force, string tier) {
     if (cmdlineHost.Length == 0) { return 1; }
     string cmdlineSha = _vget(toml, "build.android.sdk.cmdline_tools_sha256_" + cmdlineHost);
 
-    // ── JDK 17+ ──────────────────────────────────────────────────────────
-    string javaHome = _androidResolveJdk();
+    // ── JDK ──────────────────────────────────────────────────────────────
+    string javaHome = _androidResolveJdk(_androidJdkMin(toml));
     if (javaHome.Length == 0) { return 1; }
 
     if (!_have("curl") || !_have("unzip")) { ConsoleError.WriteLine("error: curl + unzip required."); return 1; }
@@ -98,22 +99,25 @@ int _installAndroidSdk(bool force, string tier) {
     return 0;
 }
 
-// Resolve a JDK 17+ home (JAVA_HOME, else macOS java_home). Logs the version and
-// returns it, or prints an error and returns "" when none is found / too old.
-string _androidResolveJdk() {
+// [build.android].jdk_min：安装器与 `setup check` 共用的 JDK 版本下限。
+int _androidJdkMin(TomlValue toml) { return _parseIntOr(_vget(toml, "build.android.jdk_min"), 0); }
+
+// Resolve a JDK home that is at least jdkMin old (JAVA_HOME, else macOS java_home). Logs the
+// version and returns it, or prints an error and returns "" when none is found / too old.
+string _androidResolveJdk(int jdkMin) {
     string javaHome = Environment.GetEnvironmentVariable("JAVA_HOME", "");
     if (javaHome.Length == 0 && File.Exists("/usr/libexec/java_home")) {
-        javaHome = _cmdOut("/usr/libexec/java_home", new string[]{ "-v", "17+" });
+        javaHome = _cmdOut("/usr/libexec/java_home", new string[]{ "-v", jdkMin.ToString() + "+" });
         if (javaHome.Length == 0) { javaHome = _cmdOut("/usr/libexec/java_home", new string[0]); }
     }
     if (javaHome.Length == 0 || !Directory.Exists(javaHome)) {
-        ConsoleError.WriteLine("error: JDK 17+ not found (set JAVA_HOME; macOS: brew install --cask temurin@17).");
+        ConsoleError.WriteLine("error: JDK " + jdkMin.ToString() + "+ not found (set JAVA_HOME; macOS: brew install --cask temurin).");
         return "";
     }
     string javaBin = Path.Join(javaHome, "bin/java");
     int javaMajor = _javaMajor(_cmdOutStderr(javaBin, new string[]{ "-version" }));
-    if (javaMajor < 17) {
-        ConsoleError.WriteLine("error: JDK " + javaMajor.ToString() + " at " + javaHome + "; need 17+.");
+    if (javaMajor < jdkMin) {
+        ConsoleError.WriteLine("error: JDK " + javaMajor.ToString() + " at " + javaHome + "; need " + jdkMin.ToString() + "+.");
         return "";
     }
     Console.WriteLine("using JDK " + javaMajor.ToString() + " at " + javaHome);

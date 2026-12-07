@@ -238,7 +238,7 @@ int _setupAndroid(string root, TomlValue toml, string mode, bool force) {
 // Verify-only: JDK + NDK + the build SDK packages (platforms / build-tools) present.
 int _checkAndroidBuildSdk(string root, TomlValue toml) {
     int rc = 0;
-    int jdkMin = _parseIntOr(_vget(toml, "build.android.jdk_min"), 0);
+    int jdkMin = _androidJdkMin(toml);
     if (_have("javac")) {
         int jdkMajor = _parseIntOr(_nthDot(_nthWord(_cmdOut("javac", new string[]{ "-version" }), 1), 0), 0);
         if (jdkMajor < jdkMin) { ConsoleError.WriteLine("  ✗ JDK " + jdkMajor.ToString() + " < required " + jdkMin.ToString()); rc = 1; }
