@@ -1,0 +1,6 @@
+[workspace]
+members = ["*"]
+default_members = ["wms.up", "wms.down", "wms.tool"]
+
+[workspace.build]
+output_dir = "out/${member_name}/${profile}"

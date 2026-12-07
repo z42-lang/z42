@@ -105,10 +105,14 @@ int _build(string tomlPath, bool isRelease, string outputDirOverride, string cac
     if (kn == null) { return ExitCode.UsageError; }
     int effOptSet = kn.OptSet; LanguageFeatures feats = kn.Features;
     // ── ⑧ 依赖身份（缓存键扩展）+ 增量 probe；全命中 → preserved 早退 ──
+    // 文件 IR 的缓存键按依赖的**导入面**算（TYPE / SIGS / 命名空间 / 依赖名的投影，不是依赖的字节），workspace
+    // 成员同样适用：成员的 IR 只经导入面依赖上游，上游只改方法体时下游成员的缓存照用。小于 8 个文件的包
+    // （摊不平一次依赖面归一）、带插件 / `--fix` / 多 exe 的构建仍用完整身份。产物能否原样沿用另有一道闸，
+    // 见 `CliDependencyState`。
     CliDependencyState deps = CliDependencyState.Observe(pm, effOptSet, isRelease, libsDirs, libsDirsN, scanTier,
         bd.EffCacheDir, Path.Join(distDir, pm.Project.Name + ".zpkg"),
-        tier == null && isPacked && srcs.Length >= 8 && azPaths == null && !fix && pm.ExeCount == 0
-            && !noIncremental && pm.Build.Incremental && (outputDirOverride == "" || cacheDirOverride != ""));
+        isPacked && srcs.Length >= 8 && azPaths == null && !fix && pm.ExeCount == 0
+            && !noIncremental && pm.Build.Incremental && (outputDirOverride == "" || cacheDirOverride != ""), isExe);
     CleanLineLint cleanLint = CleanLineLint.Create(pm, bd, kn, deps.Files, srcs, sh.Hashes, isPacked && !noIncremental && !fix && internalOf == "" && azPaths == null);
     PrepareOut po = _prepareIncremental(pm, srcs, dispSrcs, sh.Texts, sh.Hashes, scanTier, projectDir, bd.EffCacheDir,
         feats, distDir, isPacked, isExe, azPaths, ld.Closure, libsDirs, libsDirsN, isRelease,

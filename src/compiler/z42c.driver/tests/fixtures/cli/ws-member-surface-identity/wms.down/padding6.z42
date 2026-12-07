@@ -1,0 +1,2 @@
+namespace WmsDown.P6;
+int Padding() { return 6; }

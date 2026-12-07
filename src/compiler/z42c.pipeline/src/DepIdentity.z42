@@ -1,6 +1,6 @@
 // Both identities observe the complete deterministic dependency scan set, excluding self.
-// CLI preserved products require executable identity (BLID, or complete bytes without BLID).
-// HostTarget only substitutes file IR, and may use its validated import-surface projection.
+// CLI preserved exe products embed dependency copies and require executable identity (BLID, or complete bytes without BLID).
+// CLI library products, CLI file IR and HostTarget file IR substitute by the validated import-surface projection.
 namespace Z42.Pipeline;
 
 using Std.IO;

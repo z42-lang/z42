@@ -1,0 +1,6 @@
+namespace WmsUp;
+
+public static class Calc {
+    public static int Twice(int x) { return x * 2 + 1; }
+    public static int Thrice(int x) { return x * 3; }
+}
