@@ -164,6 +164,22 @@ impl TypeTable {
     }
 }
 
+impl std::fmt::Debug for TypeTable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TypeTable").field("len", &self.len()).finish()
+    }
+}
+
+impl crate::object::TypeDescriptorTable for TypeTable {
+    fn contains_type(&self, id: TypeId) -> bool {
+        self.get(id).is_some()
+    }
+
+    fn get_type_arc(&self, id: TypeId) -> Option<Arc<TypeDesc>> {
+        self.get_arc(id)
+    }
+}
+
 #[cfg(all(test, z42_test_facade))]
 #[path = "type_table_tests.rs"]
 mod type_table_tests;

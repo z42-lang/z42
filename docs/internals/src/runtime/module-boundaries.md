@@ -93,7 +93,11 @@ token 家族已整族下移 object：`define_token!` 家族（TypeId / FnId / St
 TypeKeyCell / `alloc_type_id_block`，零 crate 依赖）从 `metadata/ids/tokens.rs` 迁至
 `object/tokens.rs`——身份原语归表示层，与 `object::identity` 的 ContextId / AssemblyId 汇成完整的
 跨域身份词汇家。铸造与注册侧直接引用 `object::tokens`，`metadata::ids` 不再转出它。
-对象表示对 metadata 的身份依赖就此归零，缺口表清空。
+反射类型句柄通过 `object::TypeDescriptorTable` 窄 trait 隔离 `TypeTable` 实现，对象表示对 metadata 的依赖彻底归零。
+同时已切断四条越层反向边：`components::bridge` 直接引用 `vm::LoadedProgram` 与 `vm_cores_snapshot`（不再依赖 `host`）；
+`interop::providers` 退回纯泛型注册器，核心 builtin 冻结归 `vm::composition`（不再依赖 `corelib`）；
+`corelib::os::platform` 经 `corelib::application::Services` 读取注入的执行后端可用性回调（不再依赖 `components`）；
+`loader::RuntimeLoader` 经 `loader::ModuleLoadObserver` 窄 trait 通知加载事件，由 `vm` 绑定 `diagnostics`（不再依赖 `diagnostics`）。
 
 C 适配归能力所有者转长期留档：C 适配五文件已拍平回 host 根（与 Rust 宿主面同层，单一 C 面、集中可发现）；
 分域搬移的触发条件为出现第二个 C 面（per-domain 头文件）或适配规模显著超出五文件，届时随真实

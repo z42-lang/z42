@@ -25,6 +25,7 @@ pub(crate) mod native_paths;
 
 mod runtime;
 pub use runtime::RuntimeLoader;
+pub(crate) use runtime::ModuleLoadObserver;
 
 mod decode;
 mod dependency_candidates;

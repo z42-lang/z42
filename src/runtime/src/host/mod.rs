@@ -82,8 +82,6 @@ mod abi_config;
 mod ffi;
 mod marshal;
 mod session;
-#[cfg(feature = "jit-test-support")]
-pub(crate) use session::first_loaded_program;
 
 pub mod error;
 /// Rust embedding handles and operations over the shared host session.
