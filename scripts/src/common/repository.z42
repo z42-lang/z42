@@ -53,9 +53,9 @@ string _root() {
     return RepoRoot.Value;
 }
 
-// resolve a possibly-relative path under the repo root (absolute paths unchanged).
+// resolve a possibly-relative path under the repo root (rooted paths unchanged — `C:\x` too, not just `/…`).
 string _absUnder(string root, string p) {
-    if (p.StartsWith("/")) { return p; }
+    if (Path.IsRooted(p)) { return p; }
     return Path.Join(root, p);
 }
 
