@@ -5,6 +5,23 @@
 //! Capability queries use temporary snapshots until the host publishes its value.
 //! Knob metadata provides discovery, validation and configuration diagnostics.
 
+//! External consumers use `RuntimeConfig`, `VmConfig`, `runtime_config`, and `init_runtime_config`;
+//! knob tables, parsers, and layered resolution internals stay crate-private:
+//! ```
+//! use z42::config::{init_runtime_config, runtime_config, RuntimeConfig, VmConfig};
+//! let cfg = RuntimeConfig::from_getter(|_| None);
+//! let _ = (cfg, runtime_config, init_runtime_config, std::any::type_name::<VmConfig>());
+//! ```
+//! ```compile_fail
+//! use z42::config::KnobSpec;
+//! ```
+//! ```compile_fail
+//! use z42::config::resolve_knobs;
+//! ```
+//! ```compile_fail
+//! use z42::config::load_config_file;
+//! ```
+
 use crate::gc::GcMode;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -23,23 +40,28 @@ mod resolve;
 mod subsystem_inputs;
 mod vm_config;
 
-pub use availability::{
-    current_os, evaluate, feature_enabled, is_available, BuildCtx, Rejection, KNOWN_FEATURES,
-};
+pub(crate) use availability::{evaluate, is_available, BuildCtx, Rejection};
+#[cfg(test)]
+pub(crate) use availability::{feature_enabled, KNOWN_FEATURES};
 #[cfg(feature = "cli")]
 pub(crate) use cli::{parse_set_args, reject_flag_conflict};
-pub use knob_table::{knob_by_env_name, knob_by_key, KNOWN_KNOBS};
-pub use knobs::{BuildAvail, KnobSpec, Layer, LayerMask, PlatformAvail, Tier, ValueKind};
+pub(crate) use knob_table::{knob_by_env_name, knob_by_key, KNOWN_KNOBS};
+pub(crate) use knobs::{KnobSpec, Layer, ValueKind};
+#[cfg(test)]
+pub(crate) use knobs::{LayerMask, PlatformAvail, Tier};
 #[cfg(feature = "cli")]
 pub(crate) use render::{list_knobs_json, list_knobs_text, show_config_json, show_config_text};
-pub use resolve::{
-    parse_bool, resolve_knobs, unknown_key_diagnostic, unknown_table_keys, validate, Diagnostic,
-    IgnoreReason, IgnoredValue, Inputs, Resolution, ResolvedKnob,
+pub(crate) use resolve::{
+    parse_bool, resolve_knobs, unknown_key_diagnostic, unknown_table_keys,
+    IgnoreReason, Inputs, Resolution, ResolvedKnob,
 };
-pub use source::{
-    load_app_config, load_app_config_tables, load_config_file, load_config_tables, load_layer,
-    load_layer_lenient, load_runtime_toml, sidecar_for,
+#[cfg(test)]
+pub(crate) use resolve::{validate, IgnoredValue};
+pub(crate) use source::{
+    load_app_config_tables, load_config_tables, load_layer_lenient, load_runtime_toml,
 };
+#[cfg(test)]
+pub(crate) use source::{load_app_config, load_config_file, sidecar_for};
 pub(crate) use source::parse_config_tables;
 pub use vm_config::VmConfig;
 use parse::*;
@@ -251,7 +273,7 @@ pub struct RuntimeConfig {
     /// 每个旋钮的生效值 + 来源层 + 被丢弃的值。由 [`RuntimeConfig::resolve_with`]
     /// 一次产出，`--info` / `--show-config` / `__cfg_*` builtin 纯读——优先级链
     /// 只有一份实现。用 `Default::default()` 直接构造时为空。
-    pub resolved: Vec<ResolvedKnob>,
+    pub(crate) resolved: Vec<ResolvedKnob>,
 }
 
 impl Default for RuntimeConfig {
@@ -355,7 +377,7 @@ impl RuntimeConfig {
     /// — the non-breaking guarantee.
     ///
     /// [`from_getter`]: RuntimeConfig::from_getter
-    pub fn resolve<F>(get: F, runtime_table: Option<&toml::Table>) -> Self
+    pub(crate) fn resolve<F>(get: F, runtime_table: Option<&toml::Table>) -> Self
     where
         F: Fn(&str) -> Option<String>,
     {
@@ -368,7 +390,7 @@ impl RuntimeConfig {
     /// Returns the typed config **and** the [`Resolution`] that produced it —
     /// the caller decides what to do with `resolution.diagnostics` (see
     /// [`Resolution::into_result`] for the CLI-fatal / else-warn split).
-    pub fn resolve_with<F>(get: &F, inputs: &Inputs, ctx: &BuildCtx) -> (Self, Resolution)
+    pub(crate) fn resolve_with<F>(get: &F, inputs: &Inputs, ctx: &BuildCtx) -> (Self, Resolution)
     where
         F: Fn(&str) -> Option<String>,
     {

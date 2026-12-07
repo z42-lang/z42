@@ -28,7 +28,7 @@ use std::sync::OnceLock;
 /// `AppConfig` = `Z42_APP_CONFIG` 指向的应用侧车（build 生成，随产物分发）。
 /// 两者格式与解析器相同，区别只在**谁写的**，所以逐 key 叠加而非互斥。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Layer {
+pub(crate) enum Layer {
     Cli,
     Env,
     UserConfig,
@@ -38,7 +38,7 @@ pub enum Layer {
 
 impl Layer {
     /// 渲染 / `__cfg_source` 用的稳定标签。
-    pub const fn label(self) -> &'static str {
+    pub(crate) const fn label(self) -> &'static str {
         match self {
             Layer::Cli => "cli",
             Layer::Env => "env",
@@ -50,7 +50,7 @@ impl Layer {
 
     /// 该层在 [`LayerMask`] 里的位。`Default` 不参与掩码（它不是"输入"，
     /// 是所有输入都缺席时的兜底），返回空掩码。
-    pub const fn mask(self) -> LayerMask {
+    pub(crate) const fn mask(self) -> LayerMask {
         match self {
             Layer::Cli => LayerMask::CLI,
             Layer::Env => LayerMask::ENV,
@@ -61,7 +61,7 @@ impl Layer {
     }
 
     /// 按优先级从高到低的四个**输入**层（不含 `Default`）。
-    pub const INPUT_ORDER: &'static [Layer] =
+    pub(crate) const INPUT_ORDER: &'static [Layer] =
         &[Layer::Cli, Layer::Env, Layer::UserConfig, Layer::AppConfig];
 }
 
@@ -72,30 +72,28 @@ impl Layer {
 /// **诊断有多严格**，写在配置文件里会自指（一个文件指定要读哪个文件，或把自身
 /// 的错误从 error 降成 warn）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LayerMask(u8);
+pub(crate) struct LayerMask(u8);
 
 impl LayerMask {
-    pub const NONE: LayerMask = LayerMask(0);
-    pub const CLI: LayerMask = LayerMask(1 << 0);
-    pub const ENV: LayerMask = LayerMask(1 << 1);
-    pub const USER_CONFIG: LayerMask = LayerMask(1 << 2);
-    pub const APP_CONFIG: LayerMask = LayerMask(1 << 3);
+    pub(crate) const NONE: LayerMask = LayerMask(0);
+    pub(crate) const CLI: LayerMask = LayerMask(1 << 0);
+    pub(crate) const ENV: LayerMask = LayerMask(1 << 1);
+    pub(crate) const USER_CONFIG: LayerMask = LayerMask(1 << 2);
+    pub(crate) const APP_CONFIG: LayerMask = LayerMask(1 << 3);
 
     /// 四层全收——绝大多数旋钮。
-    pub const ALL: LayerMask = LayerMask(0b1111);
+    pub(crate) const ALL: LayerMask = LayerMask(0b1111);
     /// 只从命令行 / 环境变量——元旋钮（不能写进它自己指向的文件）。
-    pub const CLI_ENV: LayerMask = LayerMask(0b0011);
+    pub(crate) const CLI_ENV: LayerMask = LayerMask(0b0011);
     /// 只从环境变量——测试脚手架（不进用户 CLI 表面，也不随产物分发）。
-    pub const ENV_ONLY: LayerMask = LayerMask(0b0010);
-    /// 两个配置文件层。
-    pub const FILES: LayerMask = LayerMask(0b1100);
+    pub(crate) const ENV_ONLY: LayerMask = LayerMask(0b0010);
 
-    pub const fn contains(self, other: LayerMask) -> bool {
+    pub(crate) const fn contains(self, other: LayerMask) -> bool {
         self.0 & other.0 == other.0 && other.0 != 0
     }
 
     /// 渲染用：按优先级顺序列出该掩码允许的层标签。
-    pub fn labels(self) -> Vec<&'static str> {
+    pub(crate) fn labels(self) -> Vec<&'static str> {
         Layer::INPUT_ORDER
             .iter()
             .filter(|l| self.contains(l.mask()))
@@ -112,13 +110,14 @@ impl LayerMask {
 /// 注意：这里的范围是**声明**，各 `parse_*` 函数仍持有自己的钳制/回落逻辑
 /// （历史行为，非破坏）；两者应一致，由单测守。
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ValueKind {
+pub(crate) enum ValueKind {
     Bool,
     /// **存在即启用**：任何值（含 `0` / `false`）都算开。与 [`Bool`] 的区别是
     /// 语义不同、不是宽松版——`Z42_NO_FUSION=0` 今天是**关闭 fusion**，不是开启。
     /// 只用于历史上以 `env::var(..).is_ok()` 实现的旋钮，登记时如实标注。
     ///
     /// [`Bool`]: ValueKind::Bool
+    #[allow(dead_code)]
     Flag,
     Int { min: i64, max: i64 },
     Float { min: f64, max: f64 },
@@ -132,7 +131,7 @@ pub enum ValueKind {
 
 impl ValueKind {
     /// `--list-knobs` 的类型列。
-    pub fn label(self) -> String {
+    pub(crate) fn label(self) -> String {
         match self {
             ValueKind::Bool => "bool".to_string(),
             ValueKind::Flag => "flag (presence enables)".to_string(),
@@ -154,7 +153,7 @@ impl ValueKind {
 /// [`Always`]: BuildAvail::Always
 /// [`DebugOnly`]: BuildAvail::DebugOnly
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BuildAvail {
+pub(crate) enum BuildAvail {
     Always,
     DebugOnly,
 }
@@ -163,8 +162,9 @@ pub enum BuildAvail {
 /// 表达是"除了 wasm"（采样 profiler 要后台线程、native 扩展要 dlopen）；列正面
 /// 清单会在每加一个目标三元组时漏掉。取值用 `std::env::consts::OS` 的字符串。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlatformAvail {
+pub(crate) enum PlatformAvail {
     All,
+    #[allow(dead_code)]
     Only(&'static [&'static str]),
     Except(&'static [&'static str]),
 }
@@ -174,7 +174,7 @@ pub enum PlatformAvail {
 ///
 /// [`Public`]: Tier::Public
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tier {
+pub(crate) enum Tier {
     /// 公开、有文档、面向所有用户。
     Public,
     /// 可用但不保证稳定——调优旋钮，可能随版本改语义/默认值。
@@ -184,7 +184,7 @@ pub enum Tier {
 }
 
 impl Tier {
-    pub const fn label(self) -> &'static str {
+    pub(crate) const fn label(self) -> &'static str {
         match self {
             Tier::Public => "public",
             Tier::Unsupported => "unsupported",
@@ -199,47 +199,41 @@ impl Tier {
 /// 表里加一行 + 在 `consumed_by` 处读它；CLI / env / 两个文件层 / 查询表面 /
 /// 脚本表面全部自动跟随。
 #[derive(Debug, Clone, Copy)]
-pub struct KnobSpec {
+pub(crate) struct KnobSpec {
     /// 环境变量名（如 `"Z42_LIBS"`）。表按此字段字母序排列。
-    pub name: &'static str,
+    pub(crate) name: &'static str,
     /// `[runtime]` 表里的 key，也是 `--set` 的 key——kebab-case、去 `Z42_`
     /// 前缀小写（`Z42_GC_MODE` → `"gc-mode"`）。空串 = 元旋钮，不是配置文件里
     /// 的值键（如 `Z42_CONFIG` 命名文件本身，装不进它自己）。
-    pub toml_key: &'static str,
+    pub(crate) toml_key: &'static str,
     /// `--set` 额外接受的短名。**首切全空**——不发明短名，也不把 `Z42_*` env
     /// 名当作隐式等价写法（那会在 env 名与 kebab key 将来不同步时产生歧义）。
-    pub aliases: &'static [&'static str],
+    pub(crate) aliases: &'static [&'static str],
     /// 值类型与取值域。
-    pub value: ValueKind,
+    pub(crate) value: ValueKind,
     /// 允许从哪些层设置。
-    pub sources: LayerMask,
+    pub(crate) sources: LayerMask,
     /// 在哪种 build profile 下存在。
-    pub build: BuildAvail,
+    pub(crate) build: BuildAvail,
     /// 需要的 cargo feature——**全部**启用才可用。名字须在
     /// [`super::availability::KNOWN_FEATURES`] 内（单测守）。
-    pub requires: &'static [&'static str],
+    pub(crate) requires: &'static [&'static str],
     /// 平台约束。
-    pub platforms: PlatformAvail,
+    pub(crate) platforms: PlatformAvail,
     /// 支持级别。
-    pub tier: Tier,
+    pub(crate) tier: Tier,
     /// 一行人类描述，`--info` / `--list-knobs` / `RuntimeConfig.Describe` 共用。
-    pub description: &'static str,
+    pub(crate) description: &'static str,
     /// 未设时的默认说明（如 `"unset; falls back to ..."`）。
-    pub default_hint: &'static str,
+    pub(crate) default_hint: &'static str,
     /// 真正消费该旋钮的位置——`src/runtime/src/` 下的文件路径。
-    pub consumed_by: &'static str,
+    pub(crate) consumed_by: &'static str,
 }
 
 impl KnobSpec {
-    /// `--set` / `[runtime]` 表里指代该旋钮的 key（即 `toml_key`）。元旋钮返回
-    /// 空串——它们只能从 CLI/env 设，没有配置文件 key。
-    pub const fn cli_key(&self) -> &'static str {
-        self.toml_key
-    }
-
     /// `key` 是否指代本旋钮（完整 key 或显式声明的 alias）。
     /// **不**接受 `Z42_*` env 名形式——那是 env 层的写法。
-    pub fn matches_key(&self, key: &str) -> bool {
+    pub(crate) fn matches_key(&self, key: &str) -> bool {
         if !self.toml_key.is_empty() && self.toml_key == key {
             return true;
         }
@@ -247,7 +241,8 @@ impl KnobSpec {
     }
 
     /// 元旋钮（命名文件 / 控制诊断严重度本身，不能写进配置文件）。
-    pub const fn is_meta(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) const fn is_meta(&self) -> bool {
         self.toml_key.is_empty()
     }
 }
