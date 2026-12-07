@@ -75,7 +75,7 @@ cell loader z42-zpkg 18
 cell metadata gc 2
 cell metadata object 23
 cell metadata z42-zpkg 16
-cell object gc 15
+cell object gc 14
 cell object z42-zpkg 8
 cell threads gc 4
 cell threads object 1
@@ -150,7 +150,7 @@ pub components 83
 pub config 76
 pub diagnostics 38
 pub exec 363
-pub gc 231
+pub gc 117
 pub host 52
 pub interop 46
 pub loader 80

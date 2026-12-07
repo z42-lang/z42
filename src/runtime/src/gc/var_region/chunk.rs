@@ -7,14 +7,14 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::object::header::{
-    payload_ptr_of, BlockType, GcBlockHeader, ALIVE_GEN_BIT, FIRST_GEN,
+    payload_ptr_of, BlockType, GcBlockHeader, ALIVE_GEN_BIT, BLOCK_ALIGN, FIRST_GEN,
 };
 use crate::object::VarGcRef;
 use super::VarRegion;
 
 /// Size-class sentinel ([`class_for`]) for a block that exceeds the largest in-chunk class and
 /// gets its own dedicated, exactly-sized chunk.
-pub const OVERSIZED_CLASS: u8 = u8::MAX;
+pub(crate) const OVERSIZED_CLASS: u8 = u8::MAX;
 
 /// Smallest total block footprint (header + payload), a power of two: a header-only block — a
 /// field-less object, an empty string. Object model R8: with one 16 B header per object the old
@@ -27,7 +27,7 @@ pub(super) const CHUNK_BYTES: usize = 64 * 1024;
 
 /// Chunk alignment — 16 so every block start (bumped to 8) and the header (align 8) are
 /// satisfied with margin.
-pub const CHUNK_ALIGN: usize = 16;
+pub(crate) const CHUNK_ALIGN: usize = BLOCK_ALIGN;
 
 /// Sub-classes per octave, as a log2. `0` would be plain powers of two; `2` splits every
 /// octave into four (32/40/48/56, 64/80/96/112, …) — the mimalloc / jemalloc shape. The octave
@@ -69,7 +69,7 @@ pub(crate) fn resolve_loh_bytes(bytes: Option<u64>) -> usize {
 
 /// Default size classification for detached blocks and region tests.
 #[inline]
-pub fn class_for(payload: usize) -> (usize, u8) {
+pub(crate) fn class_for(payload: usize) -> (usize, u8) {
     class_for_with_limit(payload, CHUNK_BYTES)
 }
 
@@ -303,7 +303,7 @@ impl Chunk {
 ///   writer / no reader discipline makes the un-synchronized `fill` writes sound.
 /// - Only non-oversized blocks (`footprint ≤ CHUNK_BYTES`) go through the TLAB; oversized and
 ///   free-list reuse stay on the locked `VarRegion::alloc` path.
-pub struct VarChunkClaim {
+pub(crate) struct VarChunkClaim {
     chunk_idx: usize,
     base: *mut u8,
     cap: usize,
@@ -329,7 +329,7 @@ impl VarChunkClaim {
     /// Owner-thread-exclusive (see the type's safety contract); the chunk is `borrowed` so no
     /// concurrent reader exists. `footprint`/`size_class` come from `class_for(payload)`.
     #[inline]
-    pub fn fill(&mut self, payload: usize, footprint: usize, size_class: u8, block_type: BlockType) -> Option<VarGcRef> {
+    pub(crate) fn fill(&mut self, payload: usize, footprint: usize, size_class: u8, block_type: BlockType) -> Option<VarGcRef> {
         if self.off + footprint > self.cap {
             return None;
         }
@@ -448,7 +448,7 @@ impl VarRegion {
     /// already bumped past every prior occupant) or grows a fresh `CHUNK_BYTES` one. Marks the
     /// chunk `borrowed`; the returned claim carries the chunk base pointer (stable — chunk
     /// memory never moves) and the generation to stamp on filled blocks.
-    pub fn borrow_chunk(&mut self) -> VarChunkClaim {
+    pub(crate) fn borrow_chunk(&mut self) -> VarChunkClaim {
         let ci = match self.var_free_chunk_pool.pop() {
             Some(ci) => {
                 self.take_pooled(ci);
@@ -473,7 +473,7 @@ impl VarRegion {
     /// walk), add them to the census and the young set, and clear the chunk's `borrowed` flag so
     /// it rejoins sweep/reclaim. The chunk's unused tail is abandoned until the whole chunk dies
     /// and is reclaimed (bounded ≤ CHUNK_BYTES per safepoint retire).
-    pub fn retire_chunk(&mut self, claim: &mut VarChunkClaim) {
+    pub(crate) fn retire_chunk(&mut self, claim: &mut VarChunkClaim) {
         let ci = claim.chunk_idx;
         let n = claim.filled;
         self.hwm[ci] = claim.off as u32;
@@ -529,7 +529,7 @@ impl VarRegion {
     /// i.e. unreachable from every root — no live structure can still hold a handle to it. It
     /// does mean a marking bug that used to surface as a `None` (a `Null` where a `Str` was
     /// expected) now surfaces as memory corruption, for oversized blocks only.
-    pub fn reclaim_dead_var_chunks(&mut self) -> VarChunkReclaim {
+    pub(crate) fn reclaim_dead_var_chunks(&mut self) -> VarChunkReclaim {
         let (pool, free) = self.partition_dead_chunks();
         if pool.is_empty() && free.is_empty() {
             return VarChunkReclaim::default();
@@ -699,7 +699,7 @@ impl VarRegion {
     /// the callers that start from a bare handle (weak references, an explicit tombstone);
     /// sweeps and allocation always know the chunk they work in. The index is kept by
     /// `push_chunk` and the dedicated-chunk free in `reclaim_dead_var_chunks`.
-    pub fn chunk_of(&self, addr: usize) -> Option<usize> {
+    pub(crate) fn chunk_of(&self, addr: usize) -> Option<usize> {
         let (&base, &ci) = self.chunk_index.range(..=addr).next_back()?;
         let c = &self.chunks[ci as usize];
         (!c.is_freed() && addr < base + c.cap).then_some(ci as usize)
@@ -710,19 +710,19 @@ impl VarRegion {
 /// memory (it is handed back to a TLAB); `freed_*` counts memory actually returned to the
 /// global allocator.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct VarChunkReclaim {
+pub(crate) struct VarChunkReclaim {
     /// Fully-dead bump chunks moved into `var_free_chunk_pool`.
-    pub pooled: usize,
+    pub(crate) pooled: usize,
     /// Dedicated (oversized) chunks `dealloc`'d.
-    pub freed_chunks: usize,
+    pub(crate) freed_chunks: usize,
     /// Bytes those dedicated chunks gave back to the allocator.
-    pub freed_bytes: u64,
+    pub(crate) freed_bytes: u64,
 }
 
 impl VarRegion {
     /// Account into the heap's `footprint` from now on (`gc::footprint`). Must run before the
     /// first allocation — the heap calls it at construction.
-    pub fn attach_footprint(&mut self, footprint: std::sync::Arc<crate::gc::footprint::Footprint>) {
+    pub(crate) fn attach_footprint(&mut self, footprint: std::sync::Arc<crate::gc::footprint::Footprint>) {
         debug_assert!(self.chunks.is_empty(), "attach the footprint before allocating");
         self.footprint = footprint;
     }
@@ -730,7 +730,7 @@ impl VarRegion {
     /// Re-measure the variable-size side tables — the young bitmaps, the size-class free lists
     /// and the chunk lists — and charge the difference since the last reading.
     /// `O(chunks + classes)`; runs at the sweep tail beside [`Self::reclaim_dead_var_chunks`].
-    pub fn refresh_side_tables(&mut self) {
+    pub(crate) fn refresh_side_tables(&mut self) {
         let young: usize = self.young_bits.iter().map(|b| crate::gc::footprint::malloc_size(b.len() * 8) as usize).sum();
         let free: usize = self.free_lists.iter().map(|l| l.capacity()).sum();
         let now = (young
@@ -757,7 +757,7 @@ impl VarRegion {
 
     /// Decommit pooled chunks, oldest first, until about `budget` bytes have been given back.
     /// Returns the bytes given back. Runs at the sweep tail (STW).
-    pub fn decommit_pool(&mut self, budget: u64) -> u64 {
+    pub(crate) fn decommit_pool(&mut self, budget: u64) -> u64 {
         if !crate::pal::mem::CAN_DECOMMIT {
             return 0;
         }

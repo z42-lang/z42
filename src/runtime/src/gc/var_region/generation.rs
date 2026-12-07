@@ -13,7 +13,7 @@ use crate::gc::side_bits;
 impl VarRegion {
     /// **adaptive-promotion **: re-point the region at a new promotion age (at the end
     /// of a major, right before the aging pass — see `Heap::apply_promotion_age`).
-    pub fn set_promotion_age(&mut self, age: u8) {
+    pub(crate) fn set_promotion_age(&mut self, age: u8) {
         self.promotion_age = age;
     }
 
@@ -34,7 +34,7 @@ impl VarRegion {
     /// sees a complete young set. Turning it **off** frees the bitmaps.
     ///
     /// No-op when already in the requested state.
-    pub fn set_generational(&mut self, generational: bool) {
+    pub(crate) fn set_generational(&mut self, generational: bool) {
         if self.generational == generational {
             return;
         }
@@ -155,7 +155,7 @@ impl VarRegion {
 
     /// Visit every block currently in the young set (skipping slots out in a hole stash). Read-only;
     /// chunk order, address order within a chunk.
-    pub fn iterate_young(&self, mut visit: impl FnMut(VarGcRef, &GcBlockHeader)) {
+    pub(crate) fn iterate_young(&self, mut visit: impl FnMut(VarGcRef, &GcBlockHeader)) {
         for (wi, &cw) in self.young_chunks.iter().enumerate() {
             side_bits::for_each(&[cw], |b| {
                 let ci = wi * 64 + b;
@@ -175,7 +175,7 @@ impl VarRegion {
 
     /// How many entries the young set holds — exact: every alive young block, plus the slots out in
     /// hole stashes, which are counted live and young from the moment they are taken.
-    pub fn young_count(&self) -> usize {
+    pub(crate) fn young_count(&self) -> usize {
         self.young_len
     }
 
@@ -191,7 +191,7 @@ impl VarRegion {
     /// reachable as minor roots only through the remembered set.
     /// Only what this minor marked survives, whatever epoch a block carries; `promote_black` is
     /// the debug check that whatever leaves the set while a major cycle sweeps carries its epoch.
-    pub fn sweep_young(&mut self, promote_black: Option<crate::object::header::MarkKind>) -> (usize, u64) {
+    pub(crate) fn sweep_young(&mut self, promote_black: Option<crate::object::header::MarkKind>) -> (usize, u64) {
         let out = self.sweep_young_with(promote_black, u8::MAX, |_| {});
         (out.reclaimed, out.credited)
     }
@@ -201,7 +201,7 @@ impl VarRegion {
     /// young one at `observed_age` before it is aged (the adaptive promotion policy's survival
     /// sample), the owners that cross the promotion age in this sweep (they may need
     /// remembering), and the bytes objects and arrays carry into the old generation.
-    pub fn sweep_young_with(
+    pub(crate) fn sweep_young_with(
         &mut self,
         promote_black: Option<crate::object::header::MarkKind>,
         observed_age: u8,
@@ -261,7 +261,7 @@ impl VarRegion {
     /// and stays young. Returns how many blocks left, and the allocation charge of the **objects
     /// and arrays** among them (they count towards the heap's promoted-byte budget; strings and
     /// closures never did).
-    pub fn tenure_young(&mut self, doomed_unless: Option<crate::object::header::MarkKind>) -> (usize, u64) {
+    pub(crate) fn tenure_young(&mut self, doomed_unless: Option<crate::object::header::MarkKind>) -> (usize, u64) {
         let threshold = self.promotion_age;
         let (mut tenured, mut object_bytes) = (0usize, 0u64);
         self.for_each_young(|r, ptr, ci| {
@@ -283,7 +283,7 @@ impl VarRegion {
     /// The promotion line was just lowered **between collections** (`Heap::lower_line_after_minor`):
     /// take every young block the new line makes old out of the set, without aging anything.
     /// Returns the objects and arrays among them (the heap remembers those with a young child).
-    pub fn delist_past_line(&mut self) -> Vec<VarGcRef> {
+    pub(crate) fn delist_past_line(&mut self) -> Vec<VarGcRef> {
         let threshold = self.promotion_age;
         let mut newly_old = Vec::new();
         self.for_each_young(|r, ptr, ci| {
@@ -308,7 +308,7 @@ impl VarRegion {
     /// and the *next* minor re-marks the entire heap. The blocks were already swept by
     /// [`Self::sweep`] (which took the dead out of the set); this only walks the survivors' ages.
     /// Returns the objects and arrays that crossed the line (the heap may have to remember them).
-    pub fn age_young_survivors(&mut self) -> Vec<VarGcRef> {
+    pub(crate) fn age_young_survivors(&mut self) -> Vec<VarGcRef> {
         let threshold = self.promotion_age;
         let mut newly_old = Vec::new();
         self.for_each_young(|r, ptr, ci| {
