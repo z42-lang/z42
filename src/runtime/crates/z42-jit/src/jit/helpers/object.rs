@@ -22,8 +22,7 @@ use super::{set_exception, vm_ctx_ref};
 /// site cache — no name hashing, no locks, a cross-package class / ctor included. The
 /// ctor runs natively once compiled (counted toward its tier-up by `FnId`), else on the
 /// interpreter.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_obj_new(
+pub(crate) unsafe extern "C" fn jit_obj_new(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32,
     cls_name_ptr: *const u8, cls_name_len: usize,
@@ -113,8 +112,7 @@ pub unsafe extern "C" fn jit_obj_new(
 /// the FQ name + structured generic instantiation args. `type_args_ptr` is a
 /// `*const String` into the IR `Instruction::Typeof { type_args }` storage
 /// (valid for module lifetime; count = 0 for non-generic typeof).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_typeof(
+pub(crate) unsafe extern "C" fn jit_typeof(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32,
     type_name_ptr: *const u8, type_name_len: usize,
@@ -130,8 +128,7 @@ pub unsafe extern "C" fn jit_typeof(
 }
 
 /// Read the receiver's own class parameter for legacy `DefaultOf` bytecode.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_default_of(
+pub(crate) unsafe extern "C" fn jit_default_of(
     frame: *mut JitFrame, ctx: *const VmContext, dst: u32, param_index: u32,
 ) -> u8 {
     let frame = &mut *frame;
@@ -144,8 +141,7 @@ pub unsafe extern "C" fn jit_default_of(
 }
 
 /// Materialize the method type argument in the destination register.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_method_type_arg(
+pub(crate) unsafe extern "C" fn jit_method_type_arg(
     frame: *mut JitFrame, ctx: *const VmContext, dst: u32, param_index: u32,
 ) {
     let frame = &mut *frame;
@@ -153,8 +149,7 @@ pub unsafe extern "C" fn jit_method_type_arg(
 }
 
 /// Materialize a compiler-selected static interface witness as a function reference.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_load_method_witness(
+pub(crate) unsafe extern "C" fn jit_load_method_witness(
     frame: *mut JitFrame, ctx: *const VmContext, dst: u32, slot: u32,
 ) -> u8 {
     let frame = &mut *frame;
@@ -167,8 +162,7 @@ pub unsafe extern "C" fn jit_load_method_witness(
 }
 
 /// Store the method type argument's default value in the destination register.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_method_default(
+pub(crate) unsafe extern "C" fn jit_method_default(
     frame: *mut JitFrame, ctx: *const VmContext, dst: u32, param_index: u32,
 ) {
     let frame = &mut *frame;
@@ -181,8 +175,7 @@ pub unsafe extern "C" fn jit_method_default(
 ///   - `to_tag` (u32 from JIT calling convention; really TypeTag byte) gives target
 ///   - On conversion failure (e.g. invalid Unicode scalar) sets pending
 ///     exception via `set_exception` and returns 1
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_convert(
+pub(crate) unsafe extern "C" fn jit_convert(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, src: u32, to_tag: u32,
 ) -> u8 {
@@ -249,8 +242,7 @@ pub(super) unsafe fn bind_forwarded_mta(frame: *mut JitFrame, ctx: *const VmCont
     Some(mta.iter().map(|s| env.substitute(vm_ctx_ref(ctx), s)).collect())
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_is_instance(
+pub(crate) unsafe extern "C" fn jit_is_instance(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, obj: u32, cls_ptr: *const u8, cls_len: usize,
     key: *const crate::object::tokens::TypeKeyCell,
@@ -266,8 +258,7 @@ pub unsafe extern "C" fn jit_is_instance(
     (*frame).regs[dst as usize] = Value::Bool(matches);
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_as_cast(
+pub(crate) unsafe extern "C" fn jit_as_cast(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, obj: u32, cls_ptr: *const u8, cls_len: usize,
     key: *const crate::object::tokens::TypeKeyCell,
@@ -303,8 +294,7 @@ fn note_static_helper_call() {
 /// `field_id` = pre-resolved `StaticFieldId`, or `UNRESOLVED` for a lazily-loaded
 /// function compiled without its token table — then the field resolves by NAME
 /// (`field_ptr`/`field_len`, always passed).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_static_get(
+pub(crate) unsafe extern "C" fn jit_static_get(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, field_id: u32,
     field_ptr: *const u8, field_len: usize,
@@ -319,8 +309,7 @@ pub unsafe extern "C" fn jit_static_get(
 }
 
 /// `StaticSet` helper — adapter over [`crate::exec::ops::object::static_set`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_static_set(
+pub(crate) unsafe extern "C" fn jit_static_set(
     frame: *mut JitFrame, ctx: *const VmContext,
     field_id: u32, val: u32,
     field_ptr: *const u8, field_len: usize,

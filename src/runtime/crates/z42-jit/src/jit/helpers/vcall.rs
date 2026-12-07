@@ -28,8 +28,7 @@ use super::{set_exception, vm_ctx_ref};
 ///
 /// `ic_ptr` may be null when the resolver hasn't run (only happens in
 /// tests bypassing `host::LoadedProgram::run_entry`); helper degrades gracefully to slow path.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_vcall(
+pub(crate) unsafe extern "C" fn jit_vcall(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, obj: u32, method_ptr: *const u8, method_len: usize,
     args_ptr: *const u32, argc: usize,
@@ -44,8 +43,7 @@ pub unsafe extern "C" fn jit_vcall(
 /// in either tier, as with `jit_call_mta`.
 /// Resolution and the PIC are the same as the non-generic site: generics are erased,
 /// one `FnId` serves every instantiation.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_vcall_mta(
+pub(crate) unsafe extern "C" fn jit_vcall_mta(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, obj: u32, method_ptr: *const u8, method_len: usize,
     args_ptr: *const u32, argc: usize,

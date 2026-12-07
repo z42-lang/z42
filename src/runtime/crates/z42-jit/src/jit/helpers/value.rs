@@ -12,56 +12,49 @@ use super::{set_exception, vm_ctx_ref};
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_const_i32(
+pub(crate) unsafe extern "C" fn jit_const_i32(
     frame: *mut JitFrame, _ctx: *const VmContext,
     dst: u32, val: i32,
 ) {
     (*frame).regs[dst as usize] = Value::I64(val as i64);
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_const_i64(
+pub(crate) unsafe extern "C" fn jit_const_i64(
     frame: *mut JitFrame, _ctx: *const VmContext,
     dst: u32, val: i64,
 ) {
     (*frame).regs[dst as usize] = Value::I64(val);
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_const_f64(
+pub(crate) unsafe extern "C" fn jit_const_f64(
     frame: *mut JitFrame, _ctx: *const VmContext,
     dst: u32, val: f64,
 ) {
     (*frame).regs[dst as usize] = Value::F64(val);
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_const_bool(
+pub(crate) unsafe extern "C" fn jit_const_bool(
     frame: *mut JitFrame, _ctx: *const VmContext,
     dst: u32, val: u8,
 ) {
     (*frame).regs[dst as usize] = Value::Bool(val != 0);
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_const_char(
+pub(crate) unsafe extern "C" fn jit_const_char(
     frame: *mut JitFrame, _ctx: *const VmContext,
     dst: u32, val: i32,
 ) {
     (*frame).regs[dst as usize] = Value::Char(char::from_u32(val as u32).unwrap_or('\0'));
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_const_null(
+pub(crate) unsafe extern "C" fn jit_const_null(
     frame: *mut JitFrame, _ctx: *const VmContext,
     dst: u32,
 ) {
     (*frame).regs[dst as usize] = Value::Null;
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_const_str(
+pub(crate) unsafe extern "C" fn jit_const_str(
     frame: *mut JitFrame,
     ctx:   *const VmContext,
     dst:   u32,
@@ -79,8 +72,7 @@ pub unsafe extern "C" fn jit_const_str(
 
 // ── Copy ─────────────────────────────────────────────────────────────────────
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_copy(
+pub(crate) unsafe extern "C" fn jit_copy(
     frame: *mut JitFrame, _ctx: *const VmContext,
     dst: u32, src: u32,
 ) {
@@ -90,8 +82,7 @@ pub unsafe extern "C" fn jit_copy(
 
 // ── String ───────────────────────────────────────────────────────────────────
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_str_concat(
+pub(crate) unsafe extern "C" fn jit_str_concat(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
 ) -> u8 {
@@ -113,8 +104,7 @@ pub unsafe extern "C" fn jit_str_concat(
 /// `reg_types[src] == U64` 路由，镜像 interp `to_str` 的 u64 分支）——
 /// `Value::I64` 载荷按 u64 格式化（`$"{hi}"` 打 `18446744073709551615` 而非
 /// `-1`）。非 I64 载荷（静态 U64 寄存器不该出现）按通用 signed 视图兜底。
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_to_str_u64(
+pub(crate) unsafe extern "C" fn jit_to_str_u64(
     ctx: *const VmContext, psrc: *const Value, pdst: *mut Value,
 ) -> u8 {
     let heap = super::vm_ctx_ref(ctx).heap();
@@ -130,8 +120,7 @@ pub unsafe extern "C" fn jit_to_str_u64(
     0
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_to_str(
+pub(crate) unsafe extern "C" fn jit_to_str(
     frame: *mut JitFrame, ctx: *const VmContext, dst: u32, src: u32,
 ) -> u8 {
     let val = &(*frame).regs[src as usize];
@@ -181,8 +170,7 @@ pub unsafe extern "C" fn jit_to_str(
 /// The BrCond translation tests for it before branching.
 pub(crate) const JIT_GET_BOOL_ERR: u8 = 255;
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_get_bool(
+pub(crate) unsafe extern "C" fn jit_get_bool(
     frame: *mut JitFrame, ctx: *const VmContext,
     reg: u32,
 ) -> u8 {

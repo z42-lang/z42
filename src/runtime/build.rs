@@ -108,12 +108,19 @@ fn host_build() -> Result<(), Box<dyn Error>> {
     // add-platform-wasm Stage 0: the last two are auto-detection
     // so contributors building for wasm don't have to remember the env var.
     let native_interop_off = env::var("CARGO_FEATURE_NATIVE_INTEROP").is_err();
+    let static_embedding = env::var("CARGO_FEATURE_STATIC_EMBEDDING").is_ok();
     let wasm_target = env::var("CARGO_CFG_TARGET_ARCH")
         .map(|a| a == "wasm32")
         .unwrap_or(false);
-    if env::var_os("Z42_SKIP_NATIVE_POC").is_some() || native_interop_off || wasm_target {
+    if env::var_os("Z42_SKIP_NATIVE_POC").is_some()
+        || native_interop_off
+        || static_embedding
+        || wasm_target
+    {
         let reason = if env::var_os("Z42_SKIP_NATIVE_POC").is_some() {
             "Z42_SKIP_NATIVE_POC set"
+        } else if static_embedding {
+            "static-embedding library build"
         } else if wasm_target {
             "target is wasm32"
         } else {
