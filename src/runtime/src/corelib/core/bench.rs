@@ -6,7 +6,7 @@
 //! `BenchHelpers.blackBox` needs no native: it is a plain z42 identity marked
 //! `[MethodImpl(NoInlining | NoOptimization)]`, which the compiler's optimizer honours.
 
-pub fn time_now_mono_ns() -> i64 {
+pub(crate) fn time_now_mono_ns() -> i64 {
     mono_ns()
 }
 
@@ -22,9 +22,9 @@ mod bench_tests;
 
 /// bench 计时迁 builtin ABI v2(P1-8 批次 12):PURE。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__time_now_mono_ns", pure)]
-    pub fn now_mono_ns() -> i64 { time_now_mono_ns() }
+    pub(crate) fn now_mono_ns() -> i64 { time_now_mono_ns() }
 }

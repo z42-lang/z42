@@ -15,21 +15,22 @@
 
 mod resource_registry;
 pub(crate) mod application;
-pub mod core;
-pub use self::core::{
-    convert, string, math, object, reflection, assemblyloadcontext,
-    diagnostics, appprops, array, config, char, gc, bench,
-    threading, monitor, crypto,
+pub(crate) mod core;
+pub(crate) use self::core::reflection;
+#[cfg(test)]
+pub(crate) use self::core::{
+    appprops, array, assemblyloadcontext, bench, char, config, convert, crypto,
+    diagnostics, gc, math, monitor, object, string, threading,
 };
 #[cfg(test)]
 mod resource_state_tests;
-pub mod io;
-pub use io::fs;
-pub use crate::object::named_struct_layout as struct_reflect;
-pub mod os;
-pub use os::{platform, process, system};
-pub mod net;
-pub use net as network;
+pub(crate) mod io;
+#[cfg(test)]
+pub(crate) use io::fs;
+pub(crate) mod os;
+#[cfg(test)]
+pub(crate) use os::{platform, process, system};
+pub(crate) mod net;
 
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 pub(crate) mod buffer;
-pub mod fs;
+pub(crate) mod fs;
 pub(crate) use fs::ProgramArgs;
 
 use crate::exec::builtin_abi::Blocking;
@@ -94,7 +94,7 @@ fn read_line_from(r: &mut impl std::io::BufRead) -> std::io::Result<String> {
 /// The TestIO sinks push / pop this thread's capture stack ([`push_stdout_sink`] and
 /// friends): no heap access, no blocking.
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::{route, Stream};
     use crate::exec::builtin_abi::{Blocking, BuiltinError};
     use crate::object::Value;
@@ -108,33 +108,33 @@ pub mod typed {
     }
 
     #[builtin(name = "__println", reenters)]
-    pub fn println(ctx: &VmContext, value: &Value) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn println(ctx: &VmContext, value: &Value) -> Result<Blocking<()>, BuiltinError> {
         Ok(route(ctx, Stream::Stdout, stringify(ctx, value)?, true))
     }
 
     #[builtin(name = "__print", reenters)]
-    pub fn print(ctx: &VmContext, value: &Value) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn print(ctx: &VmContext, value: &Value) -> Result<Blocking<()>, BuiltinError> {
         Ok(route(ctx, Stream::Stdout, stringify(ctx, value)?, false))
     }
 
     #[builtin(name = "__eprintln", reenters)]
-    pub fn eprintln(ctx: &VmContext, value: &Value) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn eprintln(ctx: &VmContext, value: &Value) -> Result<Blocking<()>, BuiltinError> {
         Ok(route(ctx, Stream::Stderr, stringify(ctx, value)?, true))
     }
 
     #[builtin(name = "__eprint", reenters)]
-    pub fn eprint(ctx: &VmContext, value: &Value) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn eprint(ctx: &VmContext, value: &Value) -> Result<Blocking<()>, BuiltinError> {
         Ok(route(ctx, Stream::Stderr, stringify(ctx, value)?, false))
     }
 
     /// `Console.ReadLine()` — one line without its terminator; `""` at end of input.
     #[builtin(name = "__readline", blocking)]
-    pub fn readline() -> Result<String, BuiltinError> {
+    pub(crate) fn readline() -> Result<String, BuiltinError> {
         super::read_line_from(&mut std::io::stdin().lock()).map_err(BuiltinError::from)
     }
 
     #[builtin(name = "__console_read_bytes", blocking)]
-    pub fn console_read_bytes(max_count: i64) -> Result<Vec<u8>, BuiltinError> {
+    pub(crate) fn console_read_bytes(max_count: i64) -> Result<Vec<u8>, BuiltinError> {
         use std::io::Read;
         if max_count < 0 {
             return Err(BuiltinError::ArgumentOutOfRange("maxCount must be non-negative".into()));
@@ -153,7 +153,7 @@ pub mod typed {
     }
 
     #[builtin(name = "__console_flush", blocking)]
-    pub fn console_flush() -> Result<(), BuiltinError> {
+    pub(crate) fn console_flush() -> Result<(), BuiltinError> {
         use std::io::Write;
         std::io::stdout().flush().map_err(BuiltinError::from)
     }
@@ -163,18 +163,18 @@ pub mod typed {
 #[z42_macros::builtins]
 pub(crate) mod harness {
     #[builtin(name = "__test_io_install_stdout_sink")]
-    pub fn test_io_install_stdout_sink() { super::push_stdout_sink() }
+    pub(crate) fn test_io_install_stdout_sink() { super::push_stdout_sink() }
 
     #[builtin(name = "__test_io_take_stdout_buffer")]
-    pub fn test_io_take_stdout_buffer() -> String {
+    pub(crate) fn test_io_take_stdout_buffer() -> String {
         String::from_utf8_lossy(&super::take_stdout_sink()).into_owned()
     }
 
     #[builtin(name = "__test_io_install_stderr_sink")]
-    pub fn test_io_install_stderr_sink() { super::push_stderr_sink() }
+    pub(crate) fn test_io_install_stderr_sink() { super::push_stderr_sink() }
 
     #[builtin(name = "__test_io_take_stderr_buffer")]
-    pub fn test_io_take_stderr_buffer() -> String {
+    pub(crate) fn test_io_take_stderr_buffer() -> String {
         String::from_utf8_lossy(&super::take_stderr_sink()).into_owned()
     }
 }
@@ -188,7 +188,7 @@ pub(crate) mod harness {
 /// this thread routes into the buffer instead of process stdout. Stack
 /// semantics: pushing while one is already active nests — the inner
 /// captures only its own output.
-pub fn push_stdout_sink() {
+pub(crate) fn push_stdout_sink() {
     STDOUT_SINKS.with(|s| s.borrow_mut().push(Vec::new()));
 }
 
@@ -196,17 +196,17 @@ pub fn push_stdout_sink() {
 /// most-recent stdout sink. Returns the captured bytes (empty Vec when
 /// no sink was installed). Caller may re-emit to process stdout if it
 /// wants the user to still see the output in their terminal.
-pub fn take_stdout_sink() -> Vec<u8> {
+pub(crate) fn take_stdout_sink() -> Vec<u8> {
     STDOUT_SINKS.with(|s| s.borrow_mut().pop().unwrap_or_default())
 }
 
 /// The stderr counterpart of [`push_stdout_sink`].
-pub fn push_stderr_sink() {
+pub(crate) fn push_stderr_sink() {
     STDERR_SINKS.with(|s| s.borrow_mut().push(Vec::new()));
 }
 
 /// The stderr counterpart of [`take_stdout_sink`].
-pub fn take_stderr_sink() -> Vec<u8> {
+pub(crate) fn take_stderr_sink() -> Vec<u8> {
     STDERR_SINKS.with(|s| s.borrow_mut().pop().unwrap_or_default())
 }
 

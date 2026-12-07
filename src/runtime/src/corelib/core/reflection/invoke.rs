@@ -52,7 +52,7 @@ pub(crate) fn reentry<T>(ctx: &VmContext, r: anyhow::Result<T>) -> Result<T, Bui
 /// real `TypeHandle`. Arrays, constructed generics, primitives and unqualified
 /// simple names keep their existing synthetic-Type semantics — those are load-
 /// bearing (e.g. `typeof(int[])`, cross-package generic type-arg names).
-pub fn type_get_type(ctx: &VmContext, fqn: &crate::object::Str) -> Value {
+pub(crate) fn type_get_type(ctx: &VmContext, fqn: &crate::object::Str) -> Value {
     let t = make_type_from_name(ctx, fqn);
     let qualified_class = fqn.contains('.') && !fqn.ends_with("[]") && !fqn.contains('<');
     if qualified_class && type_handle_of(&t).is_none() {
@@ -68,7 +68,7 @@ pub fn type_get_type(ctx: &VmContext, fqn: &crate::object::Str) -> Value {
 /// method's return value (`void` → null). A `throw` inside the invoked method is
 /// propagated with its ORIGINAL type via `ctx.exec().set_pending_thrown` (consumed by
 /// `exec_call::builtin`), so callers can `try/catch` the real exception.
-pub fn method_invoke(ctx: &VmContext, mi: &Value, this_obj: &Value, args_arr: &Value) -> anyhow::Result<Value> {
+pub(crate) fn method_invoke(ctx: &VmContext, mi: &Value, this_obj: &Value, args_arr: &Value) -> anyhow::Result<Value> {
     let mi = mi.clone();
     let this_obj = this_obj.clone();
     let args_arr = args_arr.clone();
@@ -131,7 +131,7 @@ pub(super) fn read_type_arg_names(mi: &Value) -> Vec<String> {
 /// `__typeArgs`) returns its bound type arguments; a *definition* returns
 /// placeholder `Std.Type`s built from the declared type-parameter names
 /// (`__typeParamNames`, e.g. `T`/`U`); a non-generic method returns an empty array.
-pub fn method_generic_arguments(ctx: &VmContext, mi: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn method_generic_arguments(ctx: &VmContext, mi: &Value) -> Result<Value, BuiltinError> {
     let mi = mi.clone();
     // Constructed state: the bound Type[] set by MakeGenericMethod.
     if let Value::Array(rc) = read_obj_slot(&mi, "__typeArgs") {
@@ -161,7 +161,7 @@ pub fn method_generic_arguments(ctx: &VmContext, mi: &Value) -> Result<Value, Bu
 /// separate subtype) carrying `__typeArgs`. Non-generic receiver or an arity mismatch
 /// raises a catchable `Std.Exception` (the native `Err` is wrapped by
 /// `exec_call::builtin`). `Invoke` on the result threads `__typeArgs` into the frame.
-pub fn method_make_generic(ctx: &VmContext, mi: &Value, type_args_arr: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn method_make_generic(ctx: &VmContext, mi: &Value, type_args_arr: &Value) -> Result<Value, BuiltinError> {
     // split-null-sentinel-channels ⑥：显式校验**本 builtin 自身**的 arity 后直接下标。
     // ⚠️ 别与下方的 `invoke_arity_check` 混淆 —— 那个校验的是**被反射调用的 z42 函数**的
     // 形参个数 vs 用户给的实参数组，与本 builtin 收几个参数是两件事。
@@ -186,7 +186,7 @@ pub fn method_make_generic(ctx: &VmContext, mi: &Value, type_args_arr: &Value) -
     project_generic_method(ctx, &mi, handle, Some(arguments))
 }
 
-pub fn method_generic_definition(ctx: &VmContext, mi: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn method_generic_definition(ctx: &VmContext, mi: &Value) -> Result<Value, BuiltinError> {
     if matches!(read_obj_slot(mi, "IsGenericMethodDefinition"), Value::Bool(true)) {
         return Ok(*mi);
     }
@@ -326,7 +326,7 @@ pub(super) fn invoke_function(
 /// `ctx.exec().set_pending_thrown` (consumed by `exec_call::builtin` / `jit_builtin`),
 /// so the runner can `try/catch` the real exception. Returns the function's
 /// return value (`void` → null).
-pub fn invoke_static(ctx: &VmContext, fqn: &crate::object::Str) -> anyhow::Result<Value> {
+pub(crate) fn invoke_static(ctx: &VmContext, fqn: &crate::object::Str) -> anyhow::Result<Value> {
     let qualified = fqn.to_string();
     let module_arc = ctx
         .core()
@@ -404,7 +404,7 @@ fn alloc_default(ctx: &VmContext, td: &Arc<TypeDesc>, type_args: crate::object::
 /// ctor `throw` propagates with its original type via the callback exception handoff.
 /// Only no-arg construction (test-class instantiation for the reflective test runner);
 /// parameterised CreateInstance is deferred.
-pub fn activator_create(ctx: &VmContext, t: &Value) -> anyhow::Result<Value> {
+pub(crate) fn activator_create(ctx: &VmContext, t: &Value) -> anyhow::Result<Value> {
     let args = [*t];
     let args: &[Value] = &args;
     let td = match type_handle(args) {
@@ -533,7 +533,7 @@ fn boxed_if_struct(td: &crate::object::TypeDesc, obj: Value) -> Value {
 /// constructor with the new object as the reg-0 receiver plus the supplied arguments.
 /// Arity mismatch → catchable `Std.Exception`. A ctor `throw` propagates with
 /// its original type via `ctx.exec().set_pending_thrown`.
-pub fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> anyhow::Result<Value> {
+pub(crate) fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> anyhow::Result<Value> {
     let ci = ci.clone();
     let args_arr = args_arr.clone();
     let key = ctx.core().runtime().reflection_members.method(member_handle_of(&ci))
@@ -583,51 +583,51 @@ pub fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> anyhow::Res
 /// 反射合成类迁 builtin ABI v2(P1-8 批次 5):`GetType`(FQN 解析)、
 /// `GetGenericArguments`、`MakeGenericMethod` 都是纯合成,不执行 z42 代码。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__method_qualified_name", this = "QualifiedName")]
-    pub fn qualified_name(ctx: &VmContext, method: &Value) -> Value {
+    pub(crate) fn qualified_name(ctx: &VmContext, method: &Value) -> Value {
         reflected_method_name(ctx, method).map_or(Value::Null, |name| Value::Str((&*name).into()))
     }
 
     #[builtin(name = "__type_get_type")]
-    pub fn get_type(ctx: &VmContext, fqn: &crate::object::Str) -> Value { type_get_type(ctx, fqn) }
+    pub(crate) fn get_type(ctx: &VmContext, fqn: &crate::object::Str) -> Value { type_get_type(ctx, fqn) }
 
     #[builtin(name = "__method_generic_arguments")]
-    pub fn generic_args(ctx: &VmContext, mi: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn generic_args(ctx: &VmContext, mi: &Value) -> Result<Value, BuiltinError> {
         method_generic_arguments(ctx, mi)
     }
 
     #[builtin(name = "__method_generic_definition")]
-    pub fn generic_definition(ctx: &VmContext, mi: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn generic_definition(ctx: &VmContext, mi: &Value) -> Result<Value, BuiltinError> {
         method_generic_definition(ctx, mi)
     }
 
     #[builtin(name = "__method_make_generic")]
-    pub fn make_generic(ctx: &VmContext, mi: &Value, type_args: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn make_generic(ctx: &VmContext, mi: &Value, type_args: &Value) -> Result<Value, BuiltinError> {
         method_make_generic(ctx, mi, type_args)
     }
 
     /// 重入类(P1-8 批次 6):可能执行用户 z42 代码,标 `reenters` 压轻帧;
     /// 被调代码抛出的 z42 异常经 `BuiltinError::Thrown` 原样传播。
     #[builtin(name = "__method_invoke", reenters)]
-    pub fn invoke_method(ctx: &VmContext, this: &Value, obj: &Value, args: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn invoke_method(ctx: &VmContext, this: &Value, obj: &Value, args: &Value) -> Result<Value, BuiltinError> {
         reentry(ctx, method_invoke(ctx, this, obj, args))
     }
 
     #[builtin(name = "__invoke_static", reenters)]
-    pub fn invoke_static_fn(ctx: &VmContext, fqn: &crate::object::Str) -> Result<Value, BuiltinError> {
+    pub(crate) fn invoke_static_fn(ctx: &VmContext, fqn: &crate::object::Str) -> Result<Value, BuiltinError> {
         reentry(ctx, invoke_static(ctx, fqn))
     }
 
     #[builtin(name = "__activator_create", reenters)]
-    pub fn activator(ctx: &VmContext, t: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn activator(ctx: &VmContext, t: &Value) -> Result<Value, BuiltinError> {
         reentry(ctx, activator_create(ctx, t))
     }
 
     #[builtin(name = "__ctor_invoke", reenters)]
-    pub fn ctor(ctx: &VmContext, this: &Value, args: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn ctor(ctx: &VmContext, this: &Value, args: &Value) -> Result<Value, BuiltinError> {
         reentry(ctx, ctor_invoke(ctx, this, args))
     }
 }

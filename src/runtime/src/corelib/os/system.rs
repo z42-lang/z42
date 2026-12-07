@@ -10,31 +10,31 @@ use crate::pal;
 use anyhow::Result;
 use crate::exec::builtin_abi::BuiltinError;
 
-pub fn system_pid() -> i64 {
+pub(crate) fn system_pid() -> i64 {
     pal::system::pid() as i64
 }
 
-pub fn system_exe_path() -> String {
+pub(crate) fn system_exe_path() -> String {
     pal::system::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-pub fn system_cwd() -> String {
+pub(crate) fn system_cwd() -> String {
     pal::system::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-pub fn system_set_cwd(path: &str) -> Result<(), BuiltinError> {
+pub(crate) fn system_set_cwd(path: &str) -> Result<(), BuiltinError> {
     pal::system::set_current_dir(path).map_err(|e| BuiltinError::Io(e.to_string()))
 }
 
-pub fn system_hostname() -> String {
+pub(crate) fn system_hostname() -> String {
     pal::system::hostname().unwrap_or_default()
 }
 
-pub fn system_cpu_count() -> i64 {
+pub(crate) fn system_cpu_count() -> i64 {
     pal::system::available_parallelism() as i64
 }
 
-pub fn system_os_version() -> String {
+pub(crate) fn system_os_version() -> String {
     pal::system::os_version()
 }
 
@@ -50,27 +50,27 @@ mod system_tests;
 /// 系统信息迁 builtin ABI v2(P1-8 批次 12):查询全 PURE;SetCwd 的 IO 错误 →
 /// IOException;wasm 桩值原样保留。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__system_pid", pure)]
-    pub fn pid() -> i64 { system_pid() }
+    pub(crate) fn pid() -> i64 { system_pid() }
 
     #[builtin(name = "__system_exe_path", pure)]
-    pub fn exe_path() -> String { system_exe_path() }
+    pub(crate) fn exe_path() -> String { system_exe_path() }
 
     #[builtin(name = "__system_cwd", pure)]
-    pub fn cwd() -> String { system_cwd() }
+    pub(crate) fn cwd() -> String { system_cwd() }
 
     #[builtin(name = "__system_set_cwd")]
-    pub fn set_cwd(path: &str) -> Result<(), BuiltinError> { system_set_cwd(path) }
+    pub(crate) fn set_cwd(path: &str) -> Result<(), BuiltinError> { system_set_cwd(path) }
 
     #[builtin(name = "__system_hostname", pure)]
-    pub fn hostname() -> String { system_hostname() }
+    pub(crate) fn hostname() -> String { system_hostname() }
 
     #[builtin(name = "__system_cpu_count", pure)]
-    pub fn cpu_count() -> i64 { system_cpu_count() }
+    pub(crate) fn cpu_count() -> i64 { system_cpu_count() }
 
     #[builtin(name = "__system_os_version", pure)]
-    pub fn os_version() -> String { system_os_version() }
+    pub(crate) fn os_version() -> String { system_os_version() }
 }

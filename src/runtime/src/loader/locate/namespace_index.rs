@@ -23,7 +23,9 @@ use std::{
 use anyhow::Result;
 
 use crate::pal::fs::Vfs;
-use crate::zpkg::format::{ZBC_MAGIC, ZPKG_MAGIC};
+#[cfg(test)]
+use crate::zpkg::format::ZBC_MAGIC;
+use crate::zpkg::format::ZPKG_MAGIC;
 use crate::zpkg::reader::read_zpkg_candidate_namespaces;
 
 /// A declared-but-not-yet-loaded zpkg candidate: absolute file path + the
@@ -198,7 +200,8 @@ fn read_zpkg_namespaces(data: &[u8]) -> Result<Vec<String>> {
 
 /// Reads the (single) namespace from a binary zbc buffer (NSPC section
 /// fast-path). Returns an empty string when the decoded has no NSPC section.
-pub fn read_zbc_namespace(data: &[u8]) -> Result<String> {
+#[cfg(test)]
+pub(crate) fn read_zbc_namespace(data: &[u8]) -> Result<String> {
     use anyhow::bail;
     if data.len() < 16 { bail!("zbc buffer too short ({} bytes)", data.len()) }
     if &data[0..4] != ZBC_MAGIC { bail!("not a zbc file (bad magic)") }

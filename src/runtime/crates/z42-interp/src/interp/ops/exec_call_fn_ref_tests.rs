@@ -74,7 +74,7 @@ fn returned(outcome: ExecOutcome) -> Value {
 }
 
 fn thrown_message(ctx: &VmContext, module: &Module, v: &Value) -> String {
-    crate::exec::exception::read_message(v, ctx, module).unwrap_or_else(|| crate::corelib::core::convert::value_to_str(v))
+    crate::exec::exception::read_message(v, ctx, module).unwrap_or_else(|| crate::object::value::value_to_str(v))
 }
 
 /// An entry-module target binds to its `module.functions` index (= its `FnId`) and the

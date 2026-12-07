@@ -8,7 +8,7 @@ pub struct LoaderState {
     native_loading: std::sync::OnceLock<super::NativeLoading>,
     pub(super) file_resolver: std::sync::OnceLock<Arc<dyn super::FileResolver>>,
     pub(super) missing_sdk_hint: std::sync::OnceLock<Box<str>>,
-    pub fusion_inputs: FusionInputSource,
+    pub(crate) fusion_inputs: FusionInputSource,
     /// Shared reads are sufficient after symbol registration; loading takes the write lock.
     pub lazy_loader: RwLock<Option<LazyLoader>>,
     /// Owner type names queued by resolution, drained before use.
@@ -31,7 +31,7 @@ impl LoaderState {
         self.native_loading.get_or_init(Default::default)
     }
 
-    pub fn new(vfs: Arc<dyn Vfs>, fusion_inputs: FusionInputSource) -> Self {
+    pub(crate) fn new(vfs: Arc<dyn Vfs>, fusion_inputs: FusionInputSource) -> Self {
         Self {
             native_loading: Default::default(),
             file_resolver: Default::default(),

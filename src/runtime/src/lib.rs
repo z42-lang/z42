@@ -15,6 +15,17 @@
 //! ```compile_fail
 //! use z42::components::backend_library::resolve;
 //! ```
+//!
+//! Core library builtin adapters stay crate-private; external consumers never import `corelib`:
+//! ```compile_fail
+//! use z42::corelib;
+//! ```
+//! ```compile_fail
+//! use z42::corelib::net::tls::State;
+//! ```
+//! ```compile_fail
+//! use z42::corelib::tls::State;
+//! ```
 extern crate self as z42;
 pub use z42_zpkg as zpkg;
 #[cfg(feature = "cli")]
@@ -28,7 +39,7 @@ pub mod threads;
 pub mod object;
 pub mod gc;
 pub mod pal;
-pub mod corelib;
+pub(crate) mod corelib;
 #[cfg(test)]
 #[path = "../crates/z42-profiler/src/profiler/mod.rs"]
 pub mod profiler;

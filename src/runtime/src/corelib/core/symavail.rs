@@ -12,7 +12,7 @@
 //! true 会让它走进一条它以为存在、实则可能不存在的分支。
 
 
-pub fn sym_available(key: &str) -> bool {
+pub(crate) fn sym_available(key: &str) -> bool {
     let key = key.to_string();
 
     debug_assert!(
@@ -32,7 +32,7 @@ pub fn sym_available(key: &str) -> bool {
 /// `available!` 运行期回落迁 builtin ABI v2(P1-8 批次 12)——正常路径在
 /// 加载期就被折叠为 ConstBool,到达这里 = 折叠 pass 失效(详见模块注释)。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     #[builtin(name = "__sym_available")]
-    pub fn available(key: &str) -> bool { super::sym_available(key) }
+    pub(crate) fn available(key: &str) -> bool { super::sym_available(key) }
 }

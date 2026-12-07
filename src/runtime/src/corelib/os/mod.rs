@@ -1,5 +1,5 @@
 //! Process builtins, platform capabilities, and system queries.
 
-pub mod platform;
-pub mod process;
-pub mod system;
+pub(crate) mod platform;
+pub(crate) mod process;
+pub(crate) mod system;

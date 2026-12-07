@@ -9,7 +9,7 @@ use super::*;
 /// own_methods, and the property type comes from the accessor signature (same
 /// source as MethodInfo). Getter + setter for the same name merge into one
 /// PropertyInfo (CanRead && CanWrite). Empty for a handle-less Type.
-pub fn type_properties(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn type_properties(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
     let td = match type_handle_of(ty) {
         Some(t) => t,
         None => return Ok(ctx.heap().alloc_array(Vec::new())),
@@ -205,31 +205,31 @@ fn upsert_prop<'a>(props: &'a mut Vec<PropAccum>, declaring: &str, name: &str, i
 /// 成员列举迁 builtin ABI v2(P1-8 批次 5):纯合成(FieldInfo / MethodInfo /
 /// ConstructorInfo / PropertyInfo 数组),不执行 z42 代码,不压轻帧。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__type_properties", reenters)]
-    pub fn properties_of(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn properties_of(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
         type_properties(ctx, ty)
     }
 
     #[builtin(name = "__propertyof")]
-    pub fn property_of(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value, BuiltinError> {
+    pub(crate) fn property_of(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value, BuiltinError> {
         propertyof(ctx, qualified)
     }
 
     #[builtin(name = "__property_get_method", reenters)]
-    pub fn property_get_method(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn property_get_method(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
         accessor_method(ctx, this, true)
     }
 
     #[builtin(name = "__property_set_method", reenters)]
-    pub fn property_set_method(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn property_set_method(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
         accessor_method(ctx, this, false)
     }
 
     #[builtin(name = "__property_index_parameters", reenters)]
-    pub fn index_parameters(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn index_parameters(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
         property_index_parameters(ctx, this)
     }
 }
@@ -287,7 +287,7 @@ fn accessor_method(ctx: &VmContext, prop: &Value, getter: bool) -> Result<Value,
 /// (a `get_X(args)` regular method doesn't count), getter + setter merged.
 /// A miss (no class, or no accessor pair for that name) is a compiler bug —
 /// loud `Internal`, never a half-populated object.
-pub fn propertyof(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value, BuiltinError> {
+pub(crate) fn propertyof(ctx: &VmContext, qualified: &crate::object::Str) -> Result<Value, BuiltinError> {
     let qualified = qualified.to_string();
     let (class, prop) = match qualified.rsplit_once('.') {
         Some((c, p)) => (c, p),

@@ -30,7 +30,7 @@ fn find(key: &str) -> Option<&'static crate::config::KnobSpec> {
 }
 
 /// `__cfg_get(string key) -> string?` —— 分层解析后的生效值；取默认时返回 null。
-pub fn cfg_get(ctx: &VmContext, key: &str) -> Option<String> {
+pub(crate) fn cfg_get(ctx: &VmContext, key: &str) -> Option<String> {
     let spec = find(key)?;
     runtime_config(ctx)
         .resolved
@@ -41,7 +41,7 @@ pub fn cfg_get(ctx: &VmContext, key: &str) -> Option<String> {
 
 /// `__cfg_source(string key) -> string` —— `"cli"|"env"|"user-config"|"app-config"|"default"`。
 /// 未知 key 返回 `"unknown"`。
-pub fn cfg_source(ctx: &VmContext, key: &str) -> &'static str {
+pub(crate) fn cfg_source(ctx: &VmContext, key: &str) -> &'static str {
     let Some(spec) = find(key) else { return "unknown" };
     runtime_config(ctx)
         .resolved
@@ -52,14 +52,14 @@ pub fn cfg_source(ctx: &VmContext, key: &str) -> &'static str {
 
 /// `__search_dirs() -> string[]`: snapshot this VM's current package search order.
 /// Worker contexts share their Core's loader; bare contexts return an empty array.
-pub fn search_dirs(ctx: &VmContext) -> Value {
+pub(crate) fn search_dirs(ctx: &VmContext) -> Value {
     let paths = ctx.loader().search_dirs_snapshot();
     let dirs = paths.iter().map(|p| Value::Str(p.display().to_string().into())).collect();
     ctx.heap().alloc_array(dirs)
 }
 
 /// `__cfg_names() -> string[]` —— 全部旋钮的对外 key。
-pub fn cfg_names(ctx: &VmContext) -> Value {
+pub(crate) fn cfg_names(ctx: &VmContext) -> Value {
     let names: Vec<Value> = KNOWN_KNOBS
         .iter()
         .map(|k| Value::Str(public_key(k).to_string().into()))
@@ -69,7 +69,7 @@ pub fn cfg_names(ctx: &VmContext) -> Value {
 
 /// `__cfg_dump() -> string[]` —— `"key=value|source"` 扁平条目。value 为空表示取默认。
 /// 调用方按**第一个** `=` 与**最后一个** `|` 切分。
-pub fn cfg_dump(ctx: &VmContext) -> Value {
+pub(crate) fn cfg_dump(ctx: &VmContext) -> Value {
     let cfg = runtime_config(ctx);
     let entries: Vec<Value> = KNOWN_KNOBS
         .iter()
@@ -84,47 +84,47 @@ pub fn cfg_dump(ctx: &VmContext) -> Value {
 }
 
 /// `__cfg_describe(string key) -> string?` —— 一行说明；未知 key 返回 null。
-pub fn cfg_describe(key: &str) -> Option<String> {
+pub(crate) fn cfg_describe(key: &str) -> Option<String> {
     find(key).map(|s| s.description.to_string())
 }
 
 /// `__cfg_available(string key) -> bool` —— 该旋钮在**本 build / 本平台**是否存在。
 /// 未知 key 返回 false。
-pub fn cfg_available(key: &str) -> bool {
+pub(crate) fn cfg_available(key: &str) -> bool {
     let ctx = BuildCtx::current();
     find(key).is_some_and(|s| is_available(s, &ctx))
 }
 
 /// 运行时配置面迁 builtin ABI v2(P1-8 批次 12):全查询 PURE;数组实现内直构。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__cfg_get", pure)]
-    pub fn get(ctx: &VmContext, key: &str) -> Option<String> { cfg_get(ctx, key) }
+    pub(crate) fn get(ctx: &VmContext, key: &str) -> Option<String> { cfg_get(ctx, key) }
 
     #[builtin(name = "__cfg_source", pure)]
-    pub fn source(ctx: &VmContext, key: &str) -> &'static str { cfg_source(ctx, key) }
+    pub(crate) fn source(ctx: &VmContext, key: &str) -> &'static str { cfg_source(ctx, key) }
 
     #[builtin(name = "__search_dirs")]
-    pub fn dirs(ctx: &VmContext) -> Value { search_dirs(ctx) }
+    pub(crate) fn dirs(ctx: &VmContext) -> Value { search_dirs(ctx) }
 
     #[builtin(name = "__program_content_identity")]
-    pub fn program_content_identity(ctx: &VmContext) -> Option<String> {
+    pub(crate) fn program_content_identity(ctx: &VmContext) -> Option<String> {
         ctx.loader().program_content_identity()
     }
 
     #[builtin(name = "__cfg_names")]
-    pub fn names(ctx: &VmContext) -> Value { cfg_names(ctx) }
+    pub(crate) fn names(ctx: &VmContext) -> Value { cfg_names(ctx) }
 
     #[builtin(name = "__cfg_dump")]
-    pub fn dump(ctx: &VmContext) -> Value { cfg_dump(ctx) }
+    pub(crate) fn dump(ctx: &VmContext) -> Value { cfg_dump(ctx) }
 
     #[builtin(name = "__cfg_describe", pure)]
-    pub fn describe(key: &str) -> Option<String> { cfg_describe(key) }
+    pub(crate) fn describe(key: &str) -> Option<String> { cfg_describe(key) }
 
     #[builtin(name = "__cfg_available", pure)]
-    pub fn available(key: &str) -> bool { cfg_available(key) }
+    pub(crate) fn available(key: &str) -> bool { cfg_available(key) }
 }
 
 #[cfg(test)]

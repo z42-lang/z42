@@ -278,7 +278,7 @@ impl LazyLoader {
         self.impls.get(target_fq).map(|v| v.as_slice()).unwrap_or(&[])
     }
 
-    pub fn with_fusion_inputs(
+    pub(crate) fn with_fusion_inputs(
         search_dirs: Vec<PathBuf>,
         main_pool_len: usize,
         declared: Vec<(String, ZpkgCandidate)>,
