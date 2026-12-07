@@ -9,3 +9,6 @@
   （`不是 "analyzer"`），不是「含 analyzer 字样即可」：kind 校验若被删，kind=lib 的工程会在代建阶段因解析不到契约包而失败，
   那条报错也含 analyzer 字样 —— 宽断言会把「校验没了」判成绿。
 - ③ 排在 ④ 前面：④ 把 `pathgen` 改成了 lib，之后它就能合法地当运行期依赖了。
+- ⑤ 被引工程在自己的清单里挂自己（`[plugins] "e2e.pathgen" = { path = "." }`）：定位到的清单就是消费方自己的清单，
+  代建它等于再跑一遍同一个构建——无限递归。定位之后先比清单路径，命中即报错、不进入代建。判据与 z42b 入口同一份
+  （`Z42.Pipeline.PluginResolution`；z42b 侧的用例在 `src/toolchain/builder/tests/fixtures/z42b/manifest-checks`）。

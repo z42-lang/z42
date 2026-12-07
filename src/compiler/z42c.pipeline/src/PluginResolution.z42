@@ -1,0 +1,216 @@
+// `[plugins]` 条目与 `[dependencies]` 插件分流的解析，z42c（driver）与 z42b（BuildSession）两条入口共用。
+//
+// 这里只做「读清单 + 读 zpkg 头」能定下来的事：条目定位、清单校验、验头、按能力位过滤。代建插件工程
+// 留在各宿主（z42c 走整条 `z42c build`，含插件工程自己的 path 依赖闭包；BuildSession 走 AnalyzerChild
+// 子会话）——所以 `[plugins]` 条目分成「规划」与「收尾」两步，中间由宿主逐个代建。
+//
+// z42c 只收**编译器侧**（analyzer / generator 位）的插件；只带 hook 位的归 z42b。拿到 zpkg 后读头
+// （`PluginZpkg.Inspect`）：名字须与条目一致、头里须有插件能力位——没有就是普通库，当场报错，不留到
+// 加载之后才发现「一个 handler 都没有」。
+//
+// 🔴 代建结果**不并入消费方的依赖目录**：插件只活在编译器进程里，把它的 dist 并进依赖目录就等于让
+// 编译期扩展对运行期代码可见。宿主只拿单个 zpkg 路径。
+//
+// 输出一律是平行数组，不用自定义结果类型：宿主进程里一旦加载过插件，自定义类型的按名实例化可能被
+// VM 拒（probing 目录扫描把 driver dist 副本注册成重名包，E0601 同源的混合域防御）。
+namespace Z42.Pipeline;
+
+using Std.IO;
+using Z42.Package;
+using Z42.Project;
+
+public static class PluginResolution {
+    // ── [plugins] 条目 ────────────────────────────────────────────────────────────
+    // 两种条目形态（按名 / .zpkg path 的制品引用已归 [dependencies]，免清单源码 path 已归源集条目）：
+    //   · `x = { include = [...], exclude = [...] }`（源集，对齐 [tests]）：合成最小插件清单
+    //     （`PluginSynth`，落消费方 cache 目录）→ 与工程条目同一条代建路；
+    //   · `x = { path = "../x" }`（插件工程）：定位该工程的清单。
+    //
+    // 规划：条目 → 待代建的插件工程清单，与条目同序。consumerToml 是消费方自己的清单路径；拿不到时传 ""，
+    // 改按「插件工程与消费方同目录」判自指。返回 false = 失败（诊断已呈现）。
+    public static bool PlanEntries(ProjectManifest pm, string projectDir, string consumerToml, bool isRelease,
+                                   IBuildReporter rep, ref string[] names, ref string[] tomls) {
+        string[] locNames = new string[pm.PluginCount];
+        string[] locTomls = new string[pm.PluginCount];
+        // 条目形态判定与消息在 Z42.Project 的 PluginEntry.Resolve；合成清单的落点是消费方 cache 目录。
+        string cacheDir = BuildLayout.Resolve(pm, projectDir, isRelease).CacheDir;
+        int n = 0;
+        int ai = 0;
+        while (ai < pm.PluginCount) {
+            DepEntry e = pm.Plugins[ai];
+            ai = ai + 1;
+            if (e.IncludeCount == 0 && e.Path.Length == 0) { continue; }
+            PluginEntryResolution r = PluginEntry.Resolve(e, projectDir, cacheDir);
+            if (r.Error.Length > 0) { rep.Fail(r.Error); return false; }
+            string atoml = r.Toml;
+            // 自指 ⇒ 无限递归。消费方自己就是插件工程时最容易写出来（`path = "."`）。
+            if (PluginResolution._pointsBack(atoml, consumerToml, projectDir)) {
+                rep.Fail("[plugins] `" + e.Name + "` 的 path 指回本工程自身（" + atoml + "）——插件不能挂在自己身上。");
+                return false;
+            }
+            // `[plugins]` 只收插件工程。放进来的若是普通库，失败模式是「加载成功、什么都不做」——一个静默空转。
+            ProjectManifest apm = ManifestLoader.Load(atoml);
+            if (!apm.Project.IsPlugin()) {
+                rep.Fail("[plugins] `" + e.Name + "` 指向的工程 " + atoml + " 是 kind = \"" + apm.Project.Kind
+                    + "\"，不是 \"plugin\"。插件工程须声明 kind = \"plugin\"——它决定该工程能否引用编译器契约包，"
+                    + "也决定它不会被链入目标产物。");
+                return false;
+            }
+            if (apm.Project.Name != e.Name) {
+                rep.Fail("[plugins] `" + e.Name + "` 的 path 指向的工程名是 `" + apm.Project.Name
+                    + "`——两者须一致（同 [dependencies] 的 path 依赖约定）。");
+                return false;
+            }
+            locNames[n] = e.Name; locTomls[n] = atoml; n = n + 1;
+        }
+        names = new string[n];
+        tomls = new string[n];
+        int k = 0;
+        while (k < n) { names[k] = locNames[k]; tomls[k] = locTomls[k]; k = k + 1; }
+        return true;
+    }
+
+    // 收尾：代建产物验头，只收编译器侧。entryNames / zpkgs 与 `PlanEntries` 的 names 同序，zpkgs[i] 是第 i 个
+    // 插件工程的产物。返回 false = 验头失败（诊断已呈现）；成功时 names / paths 是编译器侧插件（清单序、长度相等，
+    // 一个都没有 ⇒ 长度 0）。
+    public static bool CollectEntries(string[] entryNames, string[] zpkgs, IBuildReporter rep,
+                                      ref string[] names, ref string[] paths) {
+        string[] locNames = new string[zpkgs.Length];
+        string[] locPaths = new string[zpkgs.Length];
+        int n = 0;
+        int i = 0;
+        while (i < zpkgs.Length) {
+            PluginInspection pi = PluginZpkg.Inspect(zpkgs[i], entryNames[i]);
+            if (pi.Error.Length > 0) { rep.Fail(pi.Error); return false; }
+            if (PluginCaps.ForCompiler(pi.Caps)) {
+                locNames[n] = entryNames[i]; locPaths[n] = zpkgs[i]; n = n + 1;
+            }
+            i = i + 1;
+        }
+        names = new string[n];
+        paths = new string[n];
+        int k = 0;
+        while (k < n) { names[k] = locNames[k]; paths[k] = locPaths[k]; k = k + 1; }
+        return true;
+    }
+
+    // 插件工程的清单是否就是消费方自己：给了消费方清单路径就比它；没给（BuildSession 只有源根）就比目录。
+    private static bool _pointsBack(string pluginToml, string consumerToml, string projectDir) {
+        if (consumerToml.Length > 0) {
+            return PluginResolution._norm(pluginToml) == PluginResolution._norm(consumerToml);
+        }
+        return PluginResolution._norm(Path.GetDirectoryName(pluginToml)) == PluginResolution._norm(projectDir);
+    }
+
+    // 相对路径按当前目录补成绝对路径再做词法规范化（折 `.` / `..`、统一分隔符）。
+    private static string _norm(string p) {
+        if (p.Length == 0 || Path.IsRooted(p)) { return Path.Normalize(p); }
+        return Path.Normalize(Path.Join(Environment.GetCurrentDirectory(), p));
+    }
+
+    // ── [dependencies] 插件分流（deps-plugin-routing）──────────────────────────────
+    // `[dependencies]` 条目按 zpkg 头自述分流：lib（普通运行期依赖，照旧）或 **plugin**（加载进工具链进程：
+    // 不进依赖目录、不链入产物、不参与 bundle）。判据是构造保证的：能力位只在 kind = "plugin" 构建时写头
+    // （`PackageCompile._derivePluginCaps` 有 kind 门），lib / exe 恒 0 ⇒「头里标着插件」⇔「它就是插件包」。
+    //
+    // 解析规则（名字条目）：
+    //   · libsDirs 里先看：命中且是插件 ⇒ **报错**（插件包混进运行期解析域——查找域分离的不变量，不静默
+    //     放行也不静默改道）；命中但不是插件 ⇒ 普通依赖，不归这里管；
+    //   · libsDirs 没有 ⇒ 插件目录（`PluginDirs.Search()`，刻意不查依赖目录）找 `<name>.zpkg`：命中且是插件 ⇒
+    //     分流；命中但不是插件 / 哪都没有 ⇒ 留给声明依赖的存在性校验报「未找到」（错误信息在用户熟悉的地方）。
+    // path 条目：`.zpkg` 直连（开包验插件位与包名）；工程目录条目不归这里——kind = "plugin" 的 path 依赖被
+    // 上游拒绝（源码形态的插件引用属于 [plugins]）。
+    //
+    // 返回 false = 失败（诊断已呈现）；成功时 names / paths / caps 是**全部**插件位（按清单序、长度相等），
+    // 编译器侧的子集由调用方用 `CompilerSide` 取；一个都没有 ⇒ 三者都是 null。
+    public static bool TryRouteDeps(ProjectManifest pm, string projectDir, string[] libsDirs, int libsDirsN,
+                                    IBuildReporter rep, ref string[] names, ref string[] paths, ref int[] caps) {
+        string[] locNames = new string[pm.DepCount];
+        string[] locPaths = new string[pm.DepCount];
+        int[] locCaps = new int[pm.DepCount];
+        int n = 0;
+        int i = 0;
+        while (i < pm.DepCount) {
+            DepEntry e = pm.Deps[i];
+            i = i + 1;
+            bool failed = false;
+            string got = PluginResolution._depPluginZpkg(e, projectDir, libsDirs, libsDirsN, rep, ref failed);
+            if (failed) { return false; }
+            if (got.Length == 0) { continue; }
+            PluginInspection pi = PluginZpkg.Inspect(got, e.Name);
+            if (pi.Error.Length > 0) { rep.Fail(pi.Error); return false; }
+            locNames[n] = e.Name; locPaths[n] = got; locCaps[n] = pi.Caps; n = n + 1;
+        }
+        if (n > 0) {
+            names = new string[n];
+            paths = new string[n];
+            caps = new int[n];
+            int k = 0;
+            while (k < n) { names[k] = locNames[k]; paths[k] = locPaths[k]; caps[k] = locCaps[k]; k = k + 1; }
+        }
+        return true;
+    }
+
+    // `TryRouteDeps` 结果里的编译器侧路径（analyzer / generator 位），保持清单序；paths 为 null 或一个都没有 ⇒
+    // 长度 0 的数组。hook 位归 z42b 的 hook 加载，不在这里。
+    public static string[] CompilerSide(string[] paths, int[] caps) {
+        if (paths == null) { return new string[0]; }
+        int n = 0;
+        int i = 0;
+        while (i < paths.Length) { if (PluginCaps.ForCompiler(caps[i])) { n = n + 1; } i = i + 1; }
+        string[] r = new string[n];
+        int k = 0;
+        i = 0;
+        while (i < paths.Length) {
+            if (PluginCaps.ForCompiler(caps[i])) { r[k] = paths[i]; k = k + 1; }
+            i = i + 1;
+        }
+        return r;
+    }
+
+    // 一个 [dependencies] 条目 → 插件 zpkg 路径（"" = 不是插件 / 不归分流）；failed = 诊断已报。
+    // 名字条目：依赖目录先（命中插件 ⇒ 污染报错）、插件目录后；`.zpkg` path 直连；工程目录条目恒 ""。
+    private static string _depPluginZpkg(DepEntry de, string projectDir, string[] libs, int libsN,
+                                         IBuildReporter rep, ref bool failed) {
+        if (de.Path.Length == 0) {
+            string dfile = de.Name + ".zpkg";
+            int dd = 0;
+            while (dd < libsN) {
+                string cand = Path.Join(libs[dd], dfile);
+                if (File.Exists(cand)) {
+                    ZpkgInfo h = PluginResolution._open(cand);
+                    if (h != null && PkgKind.IsPluginPkg(h.PkgKind, h.PluginCaps)) {
+                        rep.Fail("[dependencies] `" + de.Name + "`（" + cand + "）是插件包（"
+                            + PluginCaps.Describe(h.PluginCaps) + "）——插件包不进运行期解析域："
+                            + "把它移到插件目录（Z42_PLUGINS / <sdk>/plugins）后按名依赖，或改写到 [plugins] 段。");
+                        failed = true;
+                    }
+                    return "";   // 普通库（或读不开）：存在性归声明依赖的校验，不认领
+                }
+                dd = dd + 1;
+            }
+            string[] pdirs = PluginDirs.Search();
+            int pd = 0;
+            while (pd < pdirs.Length) {
+                string cand = Path.Join(pdirs[pd], dfile);
+                if (File.Exists(cand)) {
+                    ZpkgInfo h = PluginResolution._open(cand);
+                    if (h != null && PkgKind.IsPluginPkg(h.PkgKind, h.PluginCaps)) { return cand; }
+                    return "";   // 插件目录里的非插件：不认领
+                }
+                pd = pd + 1;
+            }
+            return "";
+        }
+        if (!de.Path.EndsWith(".zpkg")) { return ""; }
+        string full = Path.IsRooted(de.Path) ? de.Path : Path.Join(projectDir, de.Path);
+        if (!File.Exists(full)) { return ""; }
+        ZpkgInfo z = PluginResolution._open(full);
+        if (z == null || !PkgKind.IsPluginPkg(z.PkgKind, z.PluginCaps)) { return ""; }   // 普通 .zpkg 依赖照旧
+        return full;
+    }
+
+    private static ZpkgInfo _open(string zpkgPath) {
+        try { return ZpkgReader.Open(File.ReadAllBytes(zpkgPath), zpkgPath); } catch (Exception ex) { return null; }
+    }
+}

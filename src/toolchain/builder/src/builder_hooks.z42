@@ -81,7 +81,8 @@ string[] _pluginSearchDirs() {
 }
 
 // deps-plugin-routing：[dependencies] 里按 zpkg 头分流的插件包 → hook 位走这条加载（名字 =
-// 插件目录按名；.zpkg path 直连；与 z42c `_pluginDepZpkgs` 同口径）。失败返回 null（诊断已打印）。
+// 插件目录按名；.zpkg path 直连；解析规则同编译器侧的 `PluginResolution.TryRouteDeps`，差别在候选包读不出来
+// 时这里直接报错而不放过）。失败返回 null（诊断已打印）。
 // analyzer / generator 位的 deps 分流在 z42b 进程里由 BuildSession（in-proc 编译）处理，这里只收 hook。
 BuildHooks[] _loadDepsHooks(ProjectManifest m, string projDir) {
     // 工具链内部工程（自举域）跳过：解析域混着种子/成员两代编译器包，插件加载链会触发双代注册

@@ -1,4 +1,4 @@
-// 构建辅助（pack 模式守卫 / 可复现 build_id / 路径归一；自 Main.z42 拆出守 500 行硬限）。插件条目解析与指纹在 PluginRefs.z42。
+// 构建辅助（pack 模式守卫 / 可复现 build_id / 路径归一；自 Main.z42 拆出守 500 行硬限）。插件代建、分流合并与指纹在 PluginRefs.z42。
 // dist / cache / generated 目录的解析在 z42.project 的 BuildLayout（launcher / z42b 共用）。
 namespace Z42.Driver;
 

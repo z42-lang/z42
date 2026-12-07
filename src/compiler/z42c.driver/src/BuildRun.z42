@@ -322,19 +322,16 @@ PluginSetupOut _resolvePluginSetup(ProjectManifest pm, string projectDir, string
             o.Rc = ExitCode.BuildError; return o;
         }
     }
-    if (pm.PluginCount > 0 && !_resolvePluginZpkgs(pm, projectDir, tomlPath, libsDirs, libsDirsN,
-            isRelease, noIncremental, cliAdd, cliRemove, ref plNames, ref plPaths)) { o.Rc = ExitCode.BuildError; return o; }
+    if (pm.PluginCount > 0 && !_resolvePluginZpkgs(pm, projectDir, tomlPath, isRelease, noIncremental, cliAdd, cliRemove,
+            ref plNames, ref plPaths)) { o.Rc = ExitCode.BuildError; return o; }
     // [dependencies] 插件分流（deps-plugin-routing）：按 zpkg 头自述把插件包从运行期依赖里认领出来
     //（libs 污染在此报错）。编译器侧位并进 azPaths（指纹随之覆盖——「换了插件但源没变」仍全量失效），
     // 全位名记 DepNames 供存在性校验 / bundling 豁免。z42c 不加载 hook 位——那是 z42b 的事。
-    string[] depNames = null; string[] depPaths = null;
-    if (!_pluginDepZpkgs(pm, projectDir, libsDirs, libsDirsN, ref depNames, ref depPaths)) { o.Rc = ExitCode.BuildError; return o; }
-    string[] mergedDeps = _mergeDepPluginPaths(depNames, depPaths, plPaths);
-    if (mergedDeps == null && depPaths != null) {
-        ConsoleError.WriteLine("z42c build: [dependencies] 分流的插件包验头失败（见 _pluginDepZpkgs 已打印的诊断）。");
-        o.Rc = ExitCode.BuildError; return o;
-    }
-    plPaths = mergedDeps;
+    string[] depNames = null; string[] depPaths = null; int[] depCaps = null;
+    if (!PluginResolution.TryRouteDeps(pm, projectDir, libsDirs, libsDirsN, new ConsoleReporter("z42c build: "),
+            ref depNames, ref depPaths, ref depCaps)) { o.Rc = ExitCode.BuildError; return o; }
+    string[] depAz = PluginResolution.CompilerSide(depPaths, depCaps);
+    if (depAz.Length > 0) { plPaths = _mergeCarriedPaths(plPaths, depAz); }
     o.DepNames = depNames; o.DepNamesN = depNames == null ? 0 : depNames.Length;
     // 1c/PR2：显式∪携带（两阶段，见 PluginRefs 头注）。wsMember 判据与 `_resolveLibsDomain` 同源。
     string[] azPaths = null;
@@ -547,24 +544,6 @@ CompileInputs _fillCompileInputsRouted(ProjectManifest pm, string[] srcs, string
                               pl.DepNames, pl.DepNamesN);
 }
 
-// deps-plugin-routing 的编译器侧合并：分流出的插件里只取 analyzer/generator 位（hook 位归 z42b），
-// 逐个验头后并进显式插件路径表（指纹随后由 azPaths 统一覆盖）。返回 null = 验头失败（调用方报）。
-string[] _mergeDepPluginPaths(string[] depNames, string[] depPaths, string[] plPaths) {
-    if (depPaths == null) { return plPaths; }
-    int dk = 0;
-    while (dk < depPaths.Length) {
-        PluginInspection dpi = PluginZpkg.Inspect(depPaths[dk], depNames[dk]);
-        if (dpi.Error.Length > 0) { return null; }
-        if (PluginCaps.ForCompiler(dpi.Caps)) {
-            string[] one = new string[1];
-            one[0] = depPaths[dk];
-            plPaths = _mergeCarriedPaths(plPaths, one);
-        }
-        dk = dk + 1;
-    }
-    return plPaths;
-}
-
 int _verifyDeclaredDeps(ProjectManifest pm, string[] libsDirs, int libsDirsN, string[] skipNames, int skipN) {
     int dvi = 0;
     while (dvi < pm.DepCount) {
@@ -660,8 +639,8 @@ CompileInputs _fillCompileInputs(ProjectManifest pm, string[] srcs, string[] tex
     // REPL / 单测 / 裸 emit 不经本函数，保持默认 false——它们没有「声明」可依据。
     // 单文件同样走这里，但 launcher 已把 SDK libs 写进它的合成清单，故自然放行。
     cin.EnforceDeclaredDeps = true;
-    // 编译器侧插件 zpkg → 加载进编译器、编译期运行、**不链入目标产物**。路径已在 `_resolvePluginZpkgs`
-    // 一次解析完（名字条目走 libsDirs、path 条目已代建或直指 zpkg），此处只挂上去。同一批 zpkg 既承载
+    // 编译器侧插件 zpkg → 加载进编译器、编译期运行、**不链入目标产物**。路径已在 ③ 一次解析完（`[plugins]`
+    // 条目代建、[dependencies] 分流、携带），此处只挂上去。同一批 zpkg 既承载
     // analyzer 也承载 generator——PackageCompile 经 AnalyzerLoader / GeneratorLoader 各按接口发现。**不设
     // 独立字段**：driver 引用 CompileInputs 新字段会成新跨成员符号、撞 F2 冷启动 stale-cache。
     // z42c 自建无插件 → azPaths 为 null → 不进此块 → 自举 gen1==gen2 逐字节不动。

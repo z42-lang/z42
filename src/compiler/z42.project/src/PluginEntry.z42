@@ -1,9 +1,8 @@
 // `[plugins]` 条目 → 插件工程清单路径的**唯一**判官（unify-plugin-entry-resolver）。
 //
-// 三处宿主（z42c driver 的 `PluginRefs._pluginToml` / z42c.pipeline 的 `BuildSession._pluginEntryToml` /
-// z42b 的 `builder_hooks._hookPluginToml`）原先各持一份平行实现——deps-plugin-routing 三刀
-//（#1413 源集 / #1504 分流 / #1721 删形态）每次都要同步编辑三处，是已兑现多次的漂移源。
-// 现收成一份：判定与消息在此，呈现通道归各宿主（`Error` 是不带渠道前缀的完整消息体，
+// 三处宿主（z42c driver、z42c.pipeline 的 BuildSession、z42b 的 `builder_hooks._hookPluginToml`）原先各持一份
+// 平行实现——deps-plugin-routing 三刀（#1413 源集 / #1504 分流 / #1721 删形态）每次都要同步编辑三处，是已
+// 兑现多次的漂移源。现收成一份：判定与消息在此，呈现通道归各宿主（`Error` 是不带渠道前缀的完整消息体，
 // 宿主加自己的 `z42c build: ` / `z42b: ` 前缀或走 reporter）。
 //
 // 合法形态（deps-plugin-routing 收官后只剩两种）：
@@ -13,8 +12,9 @@
 // 在清单层拦（`ManifestKnobs._rejectPluginArtifactForms`），不经这里。
 //
 // synthBaseDir 由调用方给：z42c = 消费方 cache 目录（随缓存清）；z42b = `<interDir>/synth`。
-// 只管条目→清单；定位到的工程是否 kind=plugin、名字是否与条目一致，由各宿主在加载后校验
-//（driver/session 的 `_pluginFromProject` / z42b 的 `_hookPluginToml`——合成清单天然 kind=plugin 免检）。
+// 只管条目→清单；定位到的工程是否 kind=plugin、名字是否与条目一致，由宿主在加载前校验
+//（z42c driver / BuildSession 经 `Z42.Pipeline.PluginResolution.PlanEntries`；z42b 的 `_hookPluginToml`——
+// 合成清单天然 kind=plugin 免检）。
 namespace Z42.Project;
 
 using Std.IO;
