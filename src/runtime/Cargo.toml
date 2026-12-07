@@ -53,7 +53,9 @@ webpki-roots = { version = "1", optional = true }
 
 clap = { version = "4", features = ["derive"], optional = true }
 
-tracing = "0.1"
+# Only the CLI installs a tracing subscriber; disabling default `attributes` drops tracing-attributes + duplicate syn v2,
+# and gating behind `cli` omits tracing-core/pin-project-lite and all callsite tables from precompiled library builds.
+tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
 # No `env-filter`: Z42_LOG is matched by the cli's own LogFilter, so no regex parser ships in the library.
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi"], optional = true }
 
@@ -63,10 +65,10 @@ z42-abi    = { path = "crates/z42-abi" }
 z42-macros = { path = "crates/z42-macros" }
 
 [features]
-cli = ["dep:clap", "dep:tracing-subscriber", "dep:serde_json"]
+cli = ["dep:clap", "dep:tracing", "dep:tracing-subscriber", "dep:serde_json"]
 # 桌面打包图的命名预设（xtask 只传名，内容归 runtime 自身；R0）。
 desktop-dynamic = ["cli", "interp", "jit", "shared-core", "native-interop", "net", "tls", "repl"]
-desktop-static  = ["static-embedding", "interp", "jit", "native-interop", "net", "tls", "repl"]
+desktop-static  = ["static-embedding", "interp", "jit", "native-interop", "net", "tls"]
 ios-static      = ["ios", "static-embedding"]
 iossim-static   = ["ios", "jit", "static-embedding"]
 android-static  = ["android", "static-embedding"]
@@ -83,7 +85,7 @@ interp = []
 shared-core = ["component-loading"]
 jit                  = ["z42-jit/jit", "z42-interp/jit"]
 component-loading    = ["dep:libloading"]
-native-interop       = ["z42-interp/native-interop", "z42-rs/types", "dep:libffi", "component-loading"]
+native-interop       = ["z42-interp/native-interop", "dep:libffi", "component-loading"]
 net                  = ["dep:socket2"]
 tls                  = ["net", "dep:rustls", "dep:webpki-roots"]
 aot                  = []
@@ -108,6 +110,7 @@ signal-hook-registry = "1.4"
 z42-compression = { path = "crates/z42-compression", default-features = false }
 # Tests audit the script descriptors of the independent libraries in every feature graph.
 z42-repl = { path = "crates/z42-repl", default-features = false }
+z42-rs = { path = "crates/z42-rs" }
 z42-profiler = { path = "crates/z42-profiler", default-features = false }
 z42-interp = { path = "crates/z42-interp", default-features = false }
 jsonschema = { version = "0.56", default-features = false }

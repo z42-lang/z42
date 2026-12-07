@@ -146,7 +146,7 @@ fn fold_probes_in_function(
                     let Some(&sidx) = const_str.get(&u32::from(arg0)) else {
                         // 参数不是同块常量串 —— 编译器不会产生这种形态。保守跳过（不折不剪），
                         // 运行期回落到 builtin 本身（它会在 debug 下告警）。
-                        tracing::debug!("available!: probe arg is not a same-block ConstStr; skipped");
+                        crate::tracing::debug!("available!: probe arg is not a same-block ConstStr; skipped");
                         continue;
                     };
                     let Some(key) = module.string_pool.get(sidx as usize).cloned() else { continue };
@@ -160,7 +160,7 @@ fn fold_probes_in_function(
                         }
                     };
                     if val { stats.resolved_true += 1; } else { stats.resolved_false += 1; }
-                    tracing::debug!("available!: `{key}` -> {val}");
+                    crate::tracing::debug!("available!: `{key}` -> {val}");
 
                     module.functions[fi].blocks[bi].instructions[ii] =
                         Instruction::ConstBool { dst, val };
@@ -189,7 +189,7 @@ fn resolve_key(
     } else if let Some(name) = key.strip_prefix(KEY_TYPE) {
         (name, ProbeKind::Type)
     } else {
-        tracing::warn!("available!: unknown key prefix in `{key}`; treating as unavailable");
+        crate::tracing::warn!("available!: unknown key prefix in `{key}`; treating as unavailable");
         return false;
     };
     kind.contains(module, name)
@@ -231,7 +231,7 @@ fn probe_declared(fs: &dyn crate::pal::fs::Vfs, declared: &[(String, ZpkgCandida
         let path = cand.file_path.to_string_lossy().into_owned();
         let Ok(art) = decode_program_file_with_fusion(fs, &path, fusion_inputs) else {
             // probe 失败不是错误：文件可能损坏/版本不符，此时「不可用」正是我们要的答案。
-            tracing::debug!("available!: probe of `{path}` failed; treating as unavailable");
+            crate::tracing::debug!("available!: probe of `{path}` failed; treating as unavailable");
             continue;
         };
         let hit = kind.contains(&art.module, fq);

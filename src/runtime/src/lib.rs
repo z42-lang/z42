@@ -29,6 +29,28 @@
 extern crate self as z42;
 pub use z42_zpkg as zpkg;
 #[cfg(feature = "cli")]
+pub(crate) use ::tracing;
+#[cfg(not(feature = "cli"))]
+pub(crate) mod tracing {
+    macro_rules! noop {
+        ($($tt:tt)*) => {
+            if false {
+                let _ = format_args!($($tt)*);
+            }
+        };
+    }
+    #[allow(unused_imports)]
+    pub(crate) use noop as trace;
+    #[allow(unused_imports)]
+    pub(crate) use noop as debug;
+    #[allow(unused_imports)]
+    pub(crate) use noop as info;
+    #[allow(unused_imports)]
+    pub(crate) use noop as warn;
+    #[allow(unused_imports)]
+    pub(crate) use noop as error;
+}
+#[cfg(feature = "cli")]
 mod cli;
 pub mod vm;
 pub mod exec;

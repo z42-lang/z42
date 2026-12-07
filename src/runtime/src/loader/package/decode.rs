@@ -84,7 +84,7 @@ fn apply_zbc_sidecar(
     let main_blid = match read_build_id(main) {
         Some(b) => b,
         None => {
-            tracing::warn!(
+            crate::tracing::warn!(
                 "found {} but main zbc has no BLID section; ignoring sidecar",
                 sym_path.display()
             );
@@ -94,12 +94,12 @@ fn apply_zbc_sidecar(
     let sidecar = match parse_zbc_sidecar(sym) {
         Ok(s) => s,
         Err(e) => {
-            tracing::warn!("ignoring corrupt zbc sidecar {}: {e}", sym_path.display());
+            crate::tracing::warn!("ignoring corrupt zbc sidecar {}: {e}", sym_path.display());
             return;
         }
     };
     if sidecar.build_id != main_blid {
-        tracing::warn!(
+        crate::tracing::warn!(
             "{} build_id mismatch: main={} sidecar={}; ignored",
             sym_path.display(),
             crate::zpkg::format::short_hex(&main_blid),
@@ -108,7 +108,7 @@ fn apply_zbc_sidecar(
         return;
     }
     if sidecar.functions.len() != module.functions.len() {
-        tracing::warn!(
+        crate::tracing::warn!(
             "{} function count mismatch: main has {} sidecar has {}; ignored",
             sym_path.display(),
             module.functions.len(),
@@ -299,7 +299,7 @@ fn apply_zpkg_sidecar(
     let main_blid = match read_build_id(main) {
         Some(b) => b,
         None => {
-            tracing::warn!(
+            crate::tracing::warn!(
                 "found {display_path} but main zpkg has no BLID section; ignoring sidecar"
             );
             return;
@@ -308,12 +308,12 @@ fn apply_zpkg_sidecar(
     let sidecar = match parse_zpkg_sidecar(sym) {
         Ok(s) => s,
         Err(e) => {
-            tracing::warn!("ignoring corrupt zpkg sidecar {display_path}: {e}");
+            crate::tracing::warn!("ignoring corrupt zpkg sidecar {display_path}: {e}");
             return;
         }
     };
     if sidecar.build_id != main_blid {
-        tracing::warn!(
+        crate::tracing::warn!(
             "{display_path} build_id mismatch: main={} sidecar={}; ignored",
             crate::zpkg::format::short_hex(&main_blid),
             crate::zpkg::format::short_hex(&sidecar.build_id),
@@ -326,13 +326,13 @@ fn apply_zpkg_sidecar(
     // changes.
     for ((module, ns), (sym_ns, fns)) in module_pairs.iter_mut().zip(sidecar.modules.into_iter()) {
         if ns != &sym_ns {
-            tracing::warn!(
+            crate::tracing::warn!(
                 "{display_path}: sidecar module ns mismatch (main={ns}, sidecar={sym_ns}); skipped this module"
             );
             continue;
         }
         if fns.len() != module.functions.len() {
-            tracing::warn!(
+            crate::tracing::warn!(
                 "{display_path}: function count mismatch in module '{ns}' (main={}, sidecar={}); skipped",
                 module.functions.len(),
                 fns.len(),

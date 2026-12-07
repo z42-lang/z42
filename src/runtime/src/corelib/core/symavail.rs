@@ -22,7 +22,7 @@ pub(crate) fn sym_available(key: &str) -> bool {
          see loader/availability.rs."
     );
 
-    tracing::warn!(
+    crate::tracing::warn!(
         "__sym_available(`{key}`) reached at runtime — fold_availability did not run; \
          dead branches were not pruned. Answering `false` (fallback path)."
     );

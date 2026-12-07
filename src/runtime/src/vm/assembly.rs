@@ -63,7 +63,7 @@ fn build_context(mut module: Module, inputs: ProgramInputs,
     if let Some(avail_stats) = crate::loader::prepare_program_availability(
         &*inputs.vfs, &mut module, &inputs.packages,
     ) {
-        tracing::debug!("available!: {avail_stats:?}");
+        crate::tracing::debug!("available!: {avail_stats:?}");
     }
 
     let string_pool_len = module.string_pool.len();

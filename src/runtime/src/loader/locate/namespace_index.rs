@@ -178,7 +178,7 @@ fn cached_zpkg_namespaces(fs: &dyn Vfs, path_str: &str) -> Option<Vec<String>> {
     let namespaces = match read_zpkg_namespaces(&data) {
         Ok(ns) => ns,
         Err(e) => {
-            tracing::warn!("skipping malformed .zpkg `{path_str}` during namespace scan: {e}");
+            crate::tracing::warn!("skipping malformed .zpkg `{path_str}` during namespace scan: {e}");
             return None;
         }
     };
