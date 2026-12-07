@@ -20,7 +20,7 @@ pub trait ProfilerBackend: SampleBackend {
     fn retaining_roots(&self, heap: PausedHeap<'_>, target: usize) -> Vec<super::retention::RootInfo>;
 }
 
-pub struct Sampling {
+pub(crate) struct Sampling {
     enabled: bool,
     hz: Option<u32>,
     trace: bool,
@@ -30,7 +30,7 @@ pub struct Sampling {
 
 }
 impl Sampling {
-    pub fn with_config(hz: Option<u32>, trace: bool, prepare: fn(&VmContext, u32, bool) -> anyhow::Result<()>) -> Self {
+    pub(crate) fn with_config(hz: Option<u32>, trace: bool, prepare: fn(&VmContext, u32, bool) -> anyhow::Result<()>) -> Self {
         Self { enabled: hz.is_some(), hz, trace, prepare,
             initialized: OnceLock::new(), backend: OnceLock::new() }
     }

@@ -246,7 +246,7 @@ impl VarGcRef {
 
     /// The block's payload kind.
     #[inline]
-    pub fn block_type(&self) -> BlockType {
+    pub(crate) fn block_type(&self) -> BlockType {
         // SAFETY: the caller holds a live handle; the header address is valid.
         unsafe { self.header_ptr().as_ref() }.block_type()
     }
@@ -409,7 +409,7 @@ impl VarGcRef {
         Layout::from_size_align(size, BLOCK_ALIGN).expect("leak block layout")
     }
 
-    pub fn alloc_leaked(payload: usize, block_type: BlockType) -> Self {
+    pub(crate) fn alloc_leaked(payload: usize, block_type: BlockType) -> Self {
         let layout = Self::standalone_layout(payload);
         // SAFETY: non-zero layout (size >= BLOCK_ALIGN); leaked (never freed).
         let raw = unsafe { alloc(layout) };
@@ -428,7 +428,7 @@ impl VarGcRef {
     }
 
     #[cfg(all(test, z42_test_facade))]
-    pub fn leak_for_test<T>(value: T, block_type: BlockType) -> Self {
+    pub(crate) fn leak_for_test<T>(value: T, block_type: BlockType) -> Self {
         let payload = std::mem::size_of::<T>();
         let layout = Self::standalone_layout(payload);
         // SAFETY: non-zero layout; leaked (never freed) — acceptable for test fixtures.

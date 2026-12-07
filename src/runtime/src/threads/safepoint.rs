@@ -265,12 +265,12 @@ fn native_park_decr(ctx: &VmContext) {
 /// background prewarm thread's GC can proceed while the main thread blocks on
 /// stdin. Drop restores the running-mutator
 /// state, waiting out any in-flight STW pause first.
-pub struct NativeParkGuard<'a> {
+pub(crate) struct NativeParkGuard<'a> {
     ctx: &'a VmContext,
 }
 
 impl<'a> NativeParkGuard<'a> {
-    pub fn enter(ctx: &'a VmContext) -> Self {
+    pub(crate) fn enter(ctx: &'a VmContext) -> Self {
         native_park_incr(ctx);
         NativeParkGuard { ctx }
     }
@@ -288,12 +288,12 @@ impl Drop for NativeParkGuard<'_> {
 /// blocking `readline` — the completer runs z42 as a normal mutator (parking at
 /// its own safepoints if a GC is requested), then Drop re-parks for the
 /// remaining blocking read.
-pub struct NativeUnparkGuard<'a> {
+pub(crate) struct NativeUnparkGuard<'a> {
     ctx: &'a VmContext,
 }
 
 impl<'a> NativeUnparkGuard<'a> {
-    pub fn exit(ctx: &'a VmContext) -> Self {
+    pub(crate) fn exit(ctx: &'a VmContext) -> Self {
         native_park_decr(ctx);
         NativeUnparkGuard { ctx }
     }
