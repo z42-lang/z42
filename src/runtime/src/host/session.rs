@@ -321,15 +321,3 @@ pub(super) fn set_vfs(token: Token, vfs: Arc<dyn Vfs>) -> Result<()> {
 pub(super) fn sinks_for_test(token: Token) -> Result<HostSinks> {
     Ok(read()?.session(token)?.sinks.clone())
 }
-
-#[cfg(feature = "jit-test-support")]
-pub(crate) fn first_loaded_program() -> Option<Arc<LoadedProgram>> {
-    read()
-        .ok()?
-        .session
-        .as_ref()?
-        .modules
-        .iter()
-        .min_by_key(|(token, _)| *token)
-        .map(|(_, program)| Arc::clone(program))
-}
