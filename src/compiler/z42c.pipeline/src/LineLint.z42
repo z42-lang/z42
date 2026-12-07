@@ -20,7 +20,7 @@
 //     （只遍历声明树，不入语句体）；abstract / 接口方法 / 合成构造器跳过。
 //
 // 自举不动点：cfg 未启用（Active=false）时整趟不进——与 analyzer 段同款 gate，未启用即逐字节不动；
-// 启用后诊断也只进 CompiledModuleZ.DiagMsgs，从不进 zbc/zpkg 字节（Error 级才拦编译）。
+// 启用后诊断也只进 CompiledModuleZ 的诊断束，从不进 zbc/zpkg 字节（Error 级才拦编译）。
 namespace Z42.Pipeline;
 
 using Z42.Core;       // DiagnosticBag / Span

@@ -711,7 +711,7 @@ int _reportCompileErrors(CompileArtifacts art, string[] dispSrcs) {
                 string origin = ei < dispSrcs.Length ? dispSrcs[ei] : "<generated>";
                 ConsoleError.WriteLine("z42c build: " + cm.ErrorCount.ToString() + " error(s) in " + origin);
                 int di = 0;
-                while (di < cm.DiagCount) { ConsoleError.WriteLine("  " + cm.DiagMsgs[di]); di = di + 1; }
+                while (di < cm.DiagCount) { ConsoleError.WriteLine("  " + cm.DiagMsgs()[di]); di = di + 1; }
                 claimed = true;
             }
             ei = ei + 1;
@@ -748,7 +748,7 @@ int _reportWarningsAndEntry(CompileArtifacts art, string[] dispSrcs, bool isExe,
                 string worigin = wi < dispSrcs.Length ? dispSrcs[wi] : "<generated>";
                 ConsoleError.WriteLine("z42c build: " + wcm.DiagCount.ToString() + " warning(s) in " + worigin);
                 int wd = 0;
-                while (wd < wcm.DiagCount) { ConsoleError.WriteLine("  " + wcm.DiagMsgs[wd]); wd = wd + 1; }
+                while (wd < wcm.DiagCount) { ConsoleError.WriteLine("  " + wcm.DiagMsgs()[wd]); wd = wd + 1; }
             }
             wi = wi + 1;
         }

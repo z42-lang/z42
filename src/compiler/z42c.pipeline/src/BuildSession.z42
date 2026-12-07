@@ -253,7 +253,7 @@ public sealed class BuildSession {
         while (ci2 < art.CmCount) {
             CompiledModuleZ cm = art.Cms[ci2];
             string origin = ci2 < srcs.Length ? srcs[ci2] : "<generated>";
-            if (cm.DiagCount > 0) { rep.Diags(cm.ErrorCount > 0, origin, cm.DiagMsgs, cm.DiagCount); }
+            if (cm.DiagCount > 0) { rep.Diags(cm.ErrorCount > 0, origin, cm.DiagMsgs(), cm.DiagCount); }
             ci2 = ci2 + 1;
         }
         if (art.ErrorCount > 0) { return BuildSession._fail(BuildExit.BuildError); }

@@ -59,12 +59,12 @@ int _cmdSingleFile(string[] argv, bool emit) {
     if (ezCm.ErrorCount > 0) {
         ConsoleError.WriteLine("z42c: " + ezCm.ErrorCount.ToString() + " error(s) in " + file);
         int ezDi = 0;
-        while (ezDi < ezCm.DiagCount) { ConsoleError.WriteLine("  " + ezCm.DiagMsgs[ezDi]); ezDi = ezDi + 1; }
+        while (ezDi < ezCm.DiagCount) { ConsoleError.WriteLine("  " + ezCm.DiagMsgs()[ezDi]); ezDi = ezDi + 1; }
         return ExitCode.BuildError;
     }
     // 同上：无错但有 warning 时也要说话（此前同样被 ErrorCount 罩住）。
     int ezWi = 0;
-    while (ezWi < ezCm.DiagCount) { ConsoleError.WriteLine("  " + ezCm.DiagMsgs[ezWi]); ezWi = ezWi + 1; }
+    while (ezWi < ezCm.DiagCount) { ConsoleError.WriteLine("  " + ezCm.DiagMsgs()[ezWi]); ezWi = ezWi + 1; }
     if (emit) {
         File.WriteAllBytes(argv[2], IrDump.ZbcBytesOf(ezCm));
     }
