@@ -322,7 +322,7 @@ xtask test
 | **只改用例 `src/tests/`** | `test e2e` | — | `test-host`、`test-vm-jit`（`stdlib-*` 不跑） |
 | **库 golden（`src/libraries/<lib>/tests/<name>/`）** | `test e2e --file <name>` | — | `test-host`、`test-vm-jit`、所属包的 `test-stdlib-*` |
 | **只改运行时测试（`*_tests.rs`、`src/runtime/tests/`、组件 crate 的 `tests/`）** | `(cd src/runtime && cargo test <substr>)` | — | `test-host` 的 `test runtime` |
-| **格式字节基线夹具（`{zbc,zpkg}-format/`）** | `test compiler` + `test runtime` | — | `compiler-checks`、`test-stdlib-*`、`test-host` 的 `test runtime` |
+| **格式字节基线夹具（`{zbc,zpkg}-format/`）与版本常量所在的 `ZbcFormat.z42` / `ZpkgWriter.z42`** | `test compiler` + `test runtime` | — | `compiler-checks`、`test-stdlib-*`、`test-host` 的 `test runtime` |
 | **xtask 源 `scripts/`** | `z42 publish scripts/xtask.z42.toml` 重建后随便跑条命令冒烟 | 未登记的 `scripts/**` 路径回退全量；改 `gate*.z42`、`flows.toml` 跑完整 gate | 每腿 `ci-bootstrap` 的种子编 xtask 步 |
 | **xtask 共用助手 `scripts/src/common/`** | `test changed`（规则按消费者选，多数是完整 gate 加 `test runtime`、`package sdk --verify`） | — | 计划点名的全部 job；`check xtask` 核对规则没有漏掉消费者 |
 | **新语法 / zbc·zpkg 格式** | 阶段一只落 support（仓库源码不用）→ `test compiler bootstrap` | 格式 bump 另跑 [格式 bump 清单](format-bump.md)；等 nightly 发布后才 use | 全腿 `ci-bootstrap`（种子编当前源）+ `compiler-checks` |
