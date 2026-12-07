@@ -25,50 +25,50 @@ use std::sync::Arc;
 
 /// Resolves a type name to its `TypeDesc` (for nested-struct recursion + is-struct checks).
 /// Production caller passes `&|n| ctx.loader().try_lookup_type(n)`; tests pass a map-backed closure.
-pub type TypeResolver<'a> = dyn Fn(&str) -> Option<Arc<TypeDesc>> + 'a;
+pub(crate) type TypeResolver<'a> = dyn Fn(&str) -> Option<Arc<TypeDesc>> + 'a;
 
 /// A resolved top-level field of a value struct: where its data lives + how to decode it.
 #[derive(Debug, Clone)]
-pub struct FieldLeaf {
-    pub name: String,
+pub(crate) struct FieldLeaf {
+    pub(crate) name: String,
     /// Byte offset of this field within the struct blob.
-    pub byte_off: u32,
+    pub(crate) byte_off: u32,
     /// Byte size of this field (primitive width, 8 for a reference leaf (PR-3 chunk 2c),
     /// or the nested struct's total size).
-    pub size: u32,
+    pub(crate) size: u32,
     /// zbc `Tag` for a primitive leaf (drives `decode_prim`/`encode_prim`). Mirrors the tag
     /// the codegen baked via `Tag.FromName`. Informational for reference / struct fields.
-    pub tag: u8,
+    pub(crate) tag: u8,
     /// This field's declared type is itself a value struct → its value is a nested blob.
-    pub is_struct: bool,
+    pub(crate) is_struct: bool,
     /// This field is a reference leaf (string / object / array) — its value lives in the
     /// blob's `refs` side-table, indexed by `ref_offsets.position(byte_off)`.
-    pub is_ref: bool,
+    pub(crate) is_ref: bool,
     /// Declared field type string (for nested-struct boxing / diagnostics).
-    pub type_name: String,
+    pub(crate) type_name: String,
 }
 
 /// The full computed layout of a value struct: its top-level fields (for name lookup) +
 /// the flattened reference-leaf offsets (for validation against the delivered layout).
 #[derive(Debug, Clone)]
-pub struct ComputedLayout {
-    pub leaves: Vec<FieldLeaf>,
+pub(crate) struct ComputedLayout {
+    pub(crate) leaves: Vec<FieldLeaf>,
     /// All reference-leaf byte offsets (including those flattened out of nested structs),
     /// in the compiler's bitmap order.
-    pub ref_offsets: Vec<u32>,
-    pub size: u32,
-    pub align: u32,
+    pub(crate) ref_offsets: Vec<u32>,
+    pub(crate) size: u32,
+    pub(crate) align: u32,
 }
 
 impl ComputedLayout {
     /// Find a top-level field by name.
-    pub fn field(&self, name: &str) -> Option<&FieldLeaf> {
+    pub(crate) fn field(&self, name: &str) -> Option<&FieldLeaf> {
         self.leaves.iter().find(|l| l.name == name)
     }
 
     /// Index of a reference leaf at `byte_off` in the blob's `refs` side-table (bitmap
     /// order). Linear scan — reference leaves per struct are few.
-    pub fn ref_index(&self, byte_off: u32) -> Option<usize> {
+    pub(crate) fn ref_index(&self, byte_off: u32) -> Option<usize> {
         self.ref_offsets.iter().position(|&o| o == byte_off)
     }
 
@@ -82,7 +82,7 @@ impl ComputedLayout {
     ///    every following offset and the total size);
     /// 3. every leaf's ref/prim classification agrees with the delivered bitmap (a leaf we
     ///    call a reference must be in `ref_offsets`; a primitive must not be).
-    pub fn validate_against(&self, delivered: &StructTypeLayout, type_name: &str) -> Result<()> {
+    pub(crate) fn validate_against(&self, delivered: &StructTypeLayout, type_name: &str) -> Result<()> {
         if self.size as usize != delivered.size {
             bail!(
                 "struct field reflection: computed size {} != delivered layout size {} for `{type_name}` \
@@ -123,7 +123,7 @@ impl ComputedLayout {
 /// field-name → (offset, size, tag, kind) map + flattened reference-leaf offsets.
 /// Recurses into nested struct fields (their reference leaves flatten into the parent,
 /// offset-shifted). `depth` guards against a (compiler-rejected) self-referential cycle.
-pub fn compute(resolve: &TypeResolver, type_name: &str) -> Result<ComputedLayout> {
+pub(crate) fn compute(resolve: &TypeResolver, type_name: &str) -> Result<ComputedLayout> {
     compute_inner(resolve, type_name, 0)
 }
 
@@ -226,7 +226,8 @@ fn compute_inner(resolve: &TypeResolver, type_name: &str, depth: u32) -> Result<
 /// The result is validated by the caller against the authoritative delivered composed
 /// `inline_layout` (`TypeDesc::inline_layout`) via `validate_against` — same three-layer
 /// drift check as the value-struct path.
-pub fn compute_class_inline(resolve: &TypeResolver, class_name: &str) -> Result<ComputedLayout> {
+#[cfg(test)]
+pub(crate) fn compute_class_inline(resolve: &TypeResolver, class_name: &str) -> Result<ComputedLayout> {
     let td = resolve(class_name).ok_or_else(|| {
         anyhow::anyhow!("class inline layout: unknown class `{class_name}`")
     })?;
@@ -275,7 +276,7 @@ pub fn compute_class_inline(resolve: &TypeResolver, class_name: &str) -> Result<
 
 /// Get the float leaf ranges once per concrete blob layout. Resolve outside of arena borrows:
 /// loading a nested type can publish runtime events and drain pending type loads.
-pub fn float_field_ranges<'a>(
+pub(crate) fn float_field_ranges<'a>(
     layout: &'a StructTypeLayout, resolve: &TypeResolver<'_>, name: &str,
 ) -> Result<&'a [Range<usize>]> {
     if let Some(ranges) = layout.float_field_ranges.get() {
@@ -350,7 +351,7 @@ fn add_float_field(
 /// If `field_name` on class `owner_fq` is a value-struct field, return its fully-qualified
 /// struct type name; otherwise `None` (primitive / reference field → ordinary slot). Used by
 /// reflection to decide between the object-inline byte path and the plain-slot path.
-pub fn struct_field_fq(
+pub(crate) fn struct_field_fq(
     resolve: &TypeResolver, owner_fq: &str, field_name: &str,
 ) -> Option<String> {
     let td = resolve(owner_fq)?;

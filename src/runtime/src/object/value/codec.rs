@@ -14,7 +14,7 @@ use crate::object::header::{BlockType, VarGcRef};
 /// Whether a leaf `ty::TAG_*` denotes a reference leaf (`string` / object / array),
 /// which lives in the blob's / object's `refs` side-slice rather than byte-packed.
 #[inline]
-pub fn is_ref_tag(tag: u8) -> bool {
+pub(crate) fn is_ref_tag(tag: u8) -> bool {
     matches!(tag, TAG_STR | TAG_OBJECT | TAG_ARRAY)
 }
 

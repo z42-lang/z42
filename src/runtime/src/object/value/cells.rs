@@ -22,7 +22,7 @@ use crate::object::Value;
 
 /// Atomic view (loads and stores) of `len` bytes at an 8-aligned base.
 #[derive(Clone, Copy)]
-pub struct Cells<'a> {
+pub(crate) struct Cells<'a> {
     base: *mut u8,
     len: usize,
     _owner: PhantomData<&'a [u8]>,
@@ -33,18 +33,18 @@ impl<'a> Cells<'a> {
     /// `base..base + len` is valid, 8-aligned memory for `'a`, and every concurrent access to it
     /// during `'a` is an atomic access through a view like this one.
     #[inline(always)]
-    pub unsafe fn from_raw(base: *mut u8, len: usize) -> Self {
+    pub(crate) unsafe fn from_raw(base: *mut u8, len: usize) -> Self {
         debug_assert!(len == 0 || base as usize % 8 == 0, "cell view base {base:p} is not 8-aligned");
         Self { base, len, _owner: PhantomData }
     }
 
     #[inline(always)]
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.len
     }
 
     #[inline(always)]
-    pub fn base_ptr(&self) -> *const u8 {
+    pub(crate) fn base_ptr(&self) -> *const u8 {
         self.base
     }
 
@@ -60,7 +60,7 @@ impl<'a> Cells<'a> {
 
     /// Load the 8 B word at `off` (`0` when out of bounds).
     #[inline(always)]
-    pub fn load_word(&self, off: usize, ord: Ordering) -> u64 {
+    pub(crate) fn load_word(&self, off: usize, ord: Ordering) -> u64 {
         match self.at(off, 8) {
             // SAFETY: aligned, in bounds, only ever accessed atomically (view contract).
             Some(p) => unsafe { AtomicU64::from_ptr(p.cast()) }.load(ord),
@@ -70,7 +70,7 @@ impl<'a> Cells<'a> {
 
     /// Acquire-load the 8 B reference word at `off` (`0` = `null` when out of bounds).
     #[inline(always)]
-    pub fn load_ref_word(&self, off: usize) -> u64 {
+    pub(crate) fn load_ref_word(&self, off: usize) -> u64 {
         self.load_word(off, Ordering::Acquire)
     }
 
@@ -78,7 +78,7 @@ impl<'a> Cells<'a> {
     /// payload is meaningful only when the tag word says so (`tparam_cell`). `(0, 0)` = `null`
     /// when out of bounds.
     #[inline(always)]
-    pub fn load_tparam(&self, w0: usize, w1: usize) -> (u64, u64) {
+    pub(crate) fn load_tparam(&self, w0: usize, w1: usize) -> (u64, u64) {
         match (self.at(w0, 8), self.at(w1, 8)) {
             // SAFETY: see `load_word`.
             (Some(p0), Some(p1)) => unsafe {
@@ -91,7 +91,7 @@ impl<'a> Cells<'a> {
 
     /// Relaxed-load the raw bits of the `w`-byte primitive cell at `off`.
     #[inline(always)]
-    pub fn load_bits(&self, off: usize, w: usize) -> Option<u64> {
+    pub(crate) fn load_bits(&self, off: usize, w: usize) -> Option<u64> {
         let p = self.at(off, w)?;
         // SAFETY: aligned + in bounds (`at`), view contract.
         unsafe {
@@ -118,7 +118,7 @@ impl<'a> Cells<'a> {
     /// `Acquire` loads: a chunk may be a reference word, and a copy that carries it on (an array
     /// clone) must see the referent's construction like any other reader of that word.
     #[inline]
-    pub fn copy_out(&self, off: usize, dst: &mut [u8]) -> bool {
+    pub(crate) fn copy_out(&self, off: usize, dst: &mut [u8]) -> bool {
         if off.checked_add(dst.len()).is_none_or(|end| end > self.len) {
             return false;
         }
@@ -137,7 +137,7 @@ impl<'a> Cells<'a> {
     /// way would bypass the SATB barrier). Relaxed atomic stores chunked like [`Self::copy_out`].
     /// `false` when out of bounds.
     #[inline]
-    pub fn copy_in(&self, off: usize, src: &[u8]) -> bool {
+    pub(crate) fn copy_in(&self, off: usize, src: &[u8]) -> bool {
         if src.len() < 32 { return self.copy_in_chunks(off, src); }
         self.copy_in_bulk(off, src)
     }
@@ -355,7 +355,7 @@ impl<'a> Cells<'a> {
     /// per element, so no element is ever torn. `src` may be this very view (overlapping ranges
     /// copy in the direction that reads every source element before overwriting it — `memmove`).
     /// `false` (nothing copied) when either range is out of bounds or `w` is not a cell width.
-    pub fn copy_prims(&self, di: usize, src: &Cells, si: usize, n: usize, w: usize) -> bool {
+    pub(crate) fn copy_prims(&self, di: usize, src: &Cells, si: usize, n: usize, w: usize) -> bool {
         if !matches!(w, 1 | 2 | 4 | 8) {
             return false;
         }
@@ -382,7 +382,7 @@ impl<'a> Cells<'a> {
 
     /// Relaxed-load the primitive leaf at `off` (width `w`, `ty::TAG_*` `kind`).
     #[inline(always)]
-    pub fn load_prim(&self, off: usize, w: usize, kind: u8) -> anyhow::Result<Value> {
+    pub(crate) fn load_prim(&self, off: usize, w: usize, kind: u8) -> anyhow::Result<Value> {
         match self.load_bits(off, w) {
             Some(bits) => Ok(crate::object::prim_from_bits(kind, bits)),
             None => anyhow::bail!("cell read out of bounds (off={off}, w={w}, len={})", self.len),
@@ -395,7 +395,7 @@ impl<'a> Cells<'a> {
 impl<'a> Cells<'a> {
     /// Store the 8 B word at `off` (no-op when out of bounds).
     #[inline(always)]
-    pub fn store_word(&self, off: usize, w: u64, ord: Ordering) {
+    pub(crate) fn store_word(&self, off: usize, w: u64, ord: Ordering) {
         if let Some(p) = self.at(off, 8) {
             // SAFETY: see `Cells::load_word`.
             unsafe { AtomicU64::from_ptr(p.cast()) }.store(w, ord);
@@ -405,7 +405,7 @@ impl<'a> Cells<'a> {
     /// Swap the 8 B word at `off` (`AcqRel`), returning the word it replaced (`0` when out of
     /// bounds).
     #[inline(always)]
-    pub fn swap_word(&self, off: usize, w: u64) -> u64 {
+    pub(crate) fn swap_word(&self, off: usize, w: u64) -> u64 {
         match self.at(off, 8) {
             // SAFETY: see `Cells::load_word`.
             Some(p) => unsafe { AtomicU64::from_ptr(p.cast()) }.swap(w, Ordering::AcqRel),
@@ -417,7 +417,7 @@ impl<'a> Cells<'a> {
     /// `Err(actual)` when the word was not `cur`. Out of bounds it is a no-op that reports
     /// success, so a caller's retry loop always terminates.
     #[inline(always)]
-    pub fn cas_word(&self, off: usize, cur: u64, new: u64) -> Result<u64, u64> {
+    pub(crate) fn cas_word(&self, off: usize, cur: u64, new: u64) -> Result<u64, u64> {
         let Some(p) = self.at(off, 8) else { return Ok(cur) };
         // SAFETY: see `Cells::load_word`.
         unsafe { AtomicU64::from_ptr(p.cast()) }
@@ -429,7 +429,7 @@ impl<'a> Cells<'a> {
     /// even under racing writers); otherwise it is a plain release store and returns `0` — there
     /// is nothing to record.
     #[inline(always)]
-    pub fn store_ref_word(&self, off: usize, w: u64) -> u64 {
+    pub(crate) fn store_ref_word(&self, off: usize, w: u64) -> u64 {
         if crate::gc::satb::marking_any() {
             return self.swap_word(off, w);
         }
@@ -440,7 +440,7 @@ impl<'a> Cells<'a> {
     /// Fast-path store into a type-parameter cell: when the tag word is `tag`, relaxed-store
     /// `bits` into the payload word and return `true`; otherwise touch nothing.
     #[inline(always)]
-    pub fn store_tparam_payload_if(&self, w0: usize, w1: usize, tag: u64, bits: u64) -> bool {
+    pub(crate) fn store_tparam_payload_if(&self, w0: usize, w1: usize, tag: u64, bits: u64) -> bool {
         if self.load_word(w0, Ordering::Relaxed) != tag || self.at(w1, 8).is_none() {
             return false;
         }
@@ -451,7 +451,7 @@ impl<'a> Cells<'a> {
     /// Relaxed-store raw `bits` into the `w`-byte primitive cell at `off`; `false` when out of
     /// bounds or `w` is not a cell width.
     #[inline(always)]
-    pub fn store_bits(&self, off: usize, w: usize, bits: u64) -> bool {
+    pub(crate) fn store_bits(&self, off: usize, w: usize, bits: u64) -> bool {
         let Some(p) = self.at(off, w) else { return false };
         // SAFETY: aligned + in bounds (`at`), view contract.
         unsafe {
@@ -469,7 +469,7 @@ impl<'a> Cells<'a> {
     /// Relaxed-store `v` into the primitive leaf at `off`. Rejects a value that does not fit the
     /// leaf's kind (e.g. `null` into an `int`), like `encode_prim`.
     #[inline(always)]
-    pub fn store_prim(&self, off: usize, w: usize, kind: u8, v: &Value) -> anyhow::Result<()> {
+    pub(crate) fn store_prim(&self, off: usize, w: usize, kind: u8, v: &Value) -> anyhow::Result<()> {
         let bits = crate::object::prim_to_bits(kind, v)?;
         if !self.store_bits(off, w, bits) {
             anyhow::bail!("cell write out of bounds (off={off}, w={w}, len={})", self.len);

@@ -21,18 +21,18 @@ use std::sync::atomic::Ordering;
 /// The two kinds never touch each other's bits, which is what lets a minor run while a major
 /// cycle's marks are outstanding (add-incremental-major-gc M2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MarkKind {
+pub(crate) enum MarkKind {
     Minor,
     Major(u8),
 }
 
 /// Largest major epoch; `next_epoch` wraps from here back to 1.
-pub const MAX_MARK_EPOCH: u8 = 127;
+pub(crate) const MAX_MARK_EPOCH: u8 = 127;
 const MINOR_BIT: u8 = 1;
 
 /// The epoch after `cur`, skipping 0 (reserved for "never major-marked").
 #[inline]
-pub fn next_epoch(cur: u8) -> u8 {
+pub(crate) fn next_epoch(cur: u8) -> u8 {
     if cur >= MAX_MARK_EPOCH { 1 } else { cur + 1 }
 }
 
