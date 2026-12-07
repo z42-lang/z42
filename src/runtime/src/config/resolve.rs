@@ -33,7 +33,7 @@ use std::collections::BTreeMap;
 
 /// 一个层的值为什么没成为生效值。
 #[derive(Debug, Clone, PartialEq)]
-pub enum IgnoreReason {
+pub(crate) enum IgnoreReason {
     /// 被更高优先级的层覆盖。**不产生诊断**——这是分层链的正常工作，不是问题。
     Overridden,
     /// 可用性四轴不满足（层 / build / feature / 平台）。
@@ -44,41 +44,41 @@ pub enum IgnoreReason {
 
 /// 某一层给出的、但没有生效的值。
 #[derive(Debug, Clone, PartialEq)]
-pub struct IgnoredValue {
-    pub layer: Layer,
-    pub value: String,
-    pub reason: IgnoreReason,
+pub(crate) struct IgnoredValue {
+    pub(crate) layer: Layer,
+    pub(crate) value: String,
+    pub(crate) reason: IgnoreReason,
 }
 
 /// 一个旋钮的解析结果 + 完整 provenance。
 #[derive(Debug, Clone, PartialEq)]
-pub struct ResolvedKnob {
+pub(crate) struct ResolvedKnob {
     /// 指向 `KNOWN_KNOBS` 的静态名。
-    pub name: &'static str,
+    pub(crate) name: &'static str,
     /// 生效的原始字符串。`None` = 所有输入层都没给出可用值，取内置默认。
-    pub raw: Option<String>,
+    pub(crate) raw: Option<String>,
     /// 生效值来自哪一层（`raw == None` 时为 [`Layer::Default`]）。
-    pub source: Layer,
+    pub(crate) source: Layer,
     /// 被丢弃的值——`--show-config` 用它回答「我明明设了，为什么没生效」。
-    pub ignored: Vec<IgnoredValue>,
+    pub(crate) ignored: Vec<IgnoredValue>,
 }
 
 /// 解析期发现的一个问题。严重度由 [`Resolution::into_result`] 按层决定。
 #[derive(Debug, Clone, PartialEq)]
-pub struct Diagnostic {
-    pub layer: Layer,
-    pub message: String,
+pub(crate) struct Diagnostic {
+    pub(crate) layer: Layer,
+    pub(crate) message: String,
 }
 
 /// 一次完整解析的产物。
 #[derive(Debug, Clone, Default)]
-pub struct Resolution {
-    pub knobs: Vec<ResolvedKnob>,
-    pub diagnostics: Vec<Diagnostic>,
+pub(crate) struct Resolution {
+    pub(crate) knobs: Vec<ResolvedKnob>,
+    pub(crate) diagnostics: Vec<Diagnostic>,
 }
 
 impl Resolution {
-    pub fn get(&self, name: &str) -> Option<&ResolvedKnob> {
+    pub(crate) fn get(&self, name: &str) -> Option<&ResolvedKnob> {
         self.knobs.iter().find(|k| k.name == name)
     }
 
@@ -87,7 +87,7 @@ impl Resolution {
     ///
     /// 用 `eprintln!` 而非 `tracing`：这一步跑在 subscriber 装好**之前**
     /// （`Z42_LOG` 本身就是被解析的旋钮之一），与既有的 `parse_*` 警告一致。
-    pub fn into_result(&self, strict: bool) -> Result<(), String> {
+    pub(crate) fn into_result(&self, strict: bool) -> Result<(), String> {
         let (fatal, warn): (Vec<&Diagnostic>, Vec<&Diagnostic>) = self
             .diagnostics
             .iter()
@@ -112,18 +112,18 @@ impl Resolution {
 
 /// 除 env 外的输入层。env 走泛型 getter（测试注入假 map，避免 `set_var` 全局竞争）。
 #[derive(Debug, Default, Clone)]
-pub struct Inputs<'a> {
+pub(crate) struct Inputs<'a> {
     /// `--set` 的结果，**按旋钮的环境变量名**索引（key→旋钮的解析在 `main.rs`，
     /// 那里才能给出带最近邻建议的报错）。
-    pub cli: BTreeMap<&'static str, String>,
+    pub(crate) cli: BTreeMap<&'static str, String>,
     /// `Z42_CONFIG` 指向的用户配置的 `[runtime]` 表。
-    pub user_config: Option<&'a toml::Table>,
+    pub(crate) user_config: Option<&'a toml::Table>,
     /// `Z42_APP_CONFIG` 指向的应用侧车的 `[runtime]` 表。
-    pub app_config: Option<&'a toml::Table>,
+    pub(crate) app_config: Option<&'a toml::Table>,
 }
 
 /// 跑一遍分层解析。
-pub fn resolve_knobs<F>(get: &F, inputs: &Inputs, ctx: &BuildCtx) -> Resolution
+pub(crate) fn resolve_knobs<F>(get: &F, inputs: &Inputs, ctx: &BuildCtx) -> Resolution
 where
     F: Fn(&str) -> Option<String>,
 {
@@ -210,7 +210,7 @@ fn display_key(spec: &KnobSpec) -> &'static str {
 }
 
 /// **类型**校验（范围不管——见模块文档）。
-pub fn validate(kind: ValueKind, raw: &str) -> Result<(), String> {
+pub(crate) fn validate(kind: ValueKind, raw: &str) -> Result<(), String> {
     let v = raw.trim();
     match kind {
         ValueKind::Bool => parse_bool(v)
@@ -235,7 +235,7 @@ pub fn validate(kind: ValueKind, raw: &str) -> Result<(), String> {
 
 /// 布尔旋钮的取值。宽松（TOML 写 `true`、shell 习惯写 `1`、人写 `on`）但**封闭**
 /// ——表外的字符串是 `Invalid`，不是"非空即真"。
-pub fn parse_bool(raw: &str) -> Option<bool> {
+pub(crate) fn parse_bool(raw: &str) -> Option<bool> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "1" | "true" | "yes" | "on" => Some(true),
         "0" | "false" | "no" | "off" => Some(false),
@@ -251,7 +251,7 @@ pub fn parse_bool(raw: &str) -> Option<bool> {
 // 或 `--set`（那两层里每个 key 都必须是旋钮）。
 
 /// `[runtime]` 表里不认识的 key。
-pub fn unknown_table_keys(table: &toml::Table) -> Vec<String> {
+pub(crate) fn unknown_table_keys(table: &toml::Table) -> Vec<String> {
     let mut out: Vec<String> = table
         .keys()
         .filter(|k| knob_by_key(k).is_none())
@@ -262,7 +262,7 @@ pub fn unknown_table_keys(table: &toml::Table) -> Vec<String> {
 }
 
 /// 把未知 key 渲成诊断（严重度同样按层：CLI 层的未知 key 在 `main.rs` 直接报错）。
-pub fn unknown_key_diagnostic(layer: Layer, key: &str) -> Diagnostic {
+pub(crate) fn unknown_key_diagnostic(layer: Layer, key: &str) -> Diagnostic {
     Diagnostic {
         layer,
         message: format!(

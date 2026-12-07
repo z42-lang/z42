@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 ///   并 warn 出被覆盖的值。这与「`--mode` 和 `--set mode=` 同时给出就报错」不
 ///   矛盾：那是**两种拼写**争同一个旋钮，选谁都要用户记一条隐藏规则；这里是
 ///   同一种拼写重复，"后者胜"是不需要记的通用规则。
-pub fn parse_set_args(args: &[String]) -> Result<BTreeMap<&'static str, String>, String> {
+pub(crate) fn parse_set_args(args: &[String]) -> Result<BTreeMap<&'static str, String>, String> {
     let mut out: BTreeMap<&'static str, String> = BTreeMap::new();
     for arg in args {
         let Some((key, value)) = arg.split_once('=') else {
@@ -101,7 +101,7 @@ fn edit_distance(a: &str, b: &str) -> usize {
 ///
 /// 两者**同层**，谁也不比谁"更具体"——定义一个胜者只会制造记忆负担，所以要求
 /// 用户只给一个。`flag_display` 是给用户看的 flag 名（如 `"--mode"`）。
-pub fn reject_flag_conflict(
+pub(crate) fn reject_flag_conflict(
     set: &BTreeMap<&'static str, String>,
     env_name: &'static str,
     flag_display: &str,

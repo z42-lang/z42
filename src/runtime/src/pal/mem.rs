@@ -13,7 +13,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Whether [`decommit`] does anything on this target.
-pub const CAN_DECOMMIT: bool = super::sys::mem::CAN_DECOMMIT;
+pub(crate) const CAN_DECOMMIT: bool = super::sys::mem::CAN_DECOMMIT;
 
 /// The OS page size (cached).
 pub(crate) fn page_size() -> usize {
