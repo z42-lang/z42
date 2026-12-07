@@ -39,8 +39,7 @@ pub(crate) unsafe fn stringify_failed(ctx: *const VmContext, e: anyhow::Error) -
     1
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_add(
+pub(crate) unsafe extern "C" fn jit_add(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
 ) -> u8 {
@@ -88,8 +87,7 @@ pub unsafe extern "C" fn jit_add(
 
 macro_rules! arith_op {
     ($name:ident, $int_op:expr, $float_op:expr) => {
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name(
+        pub(crate) unsafe extern "C" fn $name(
             frame: *mut JitFrame, ctx: *const VmContext,
             dst: u32, a: u32, b: u32,
         ) -> u8 {
@@ -123,8 +121,7 @@ arith_op!(jit_mul, i64::wrapping_mul, |x, y| x * y);
 // F64 / 0 → IEEE 754 Infinity (existing behavior preserved via the slow
 // path's `float_op`); only integer y == 0 hits the throw.
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_div(
+pub(crate) unsafe extern "C" fn jit_div(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
 ) -> u8 {
@@ -147,8 +144,7 @@ pub unsafe extern "C" fn jit_div(
     }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_rem(
+pub(crate) unsafe extern "C" fn jit_rem(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
 ) -> u8 {
@@ -188,8 +184,7 @@ unsafe fn throw_int_div_by_zero(ctx: *const VmContext, op: &str) -> u8 {
 
 // ── Comparison ───────────────────────────────────────────────────────────────
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_eq(
+pub(crate) unsafe extern "C" fn jit_eq(
     frame: *mut JitFrame, _ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
 ) {
@@ -207,8 +202,7 @@ pub unsafe extern "C" fn jit_eq(
     (*frame).regs[dst as usize] = Value::Bool(result);
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_ne(
+pub(crate) unsafe extern "C" fn jit_ne(
     frame: *mut JitFrame, _ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
 ) {
@@ -222,8 +216,7 @@ pub unsafe extern "C" fn jit_ne(
 
 macro_rules! cmp_op {
     ($name:ident, $i64_op:expr, $lt_swap:expr, $negate:expr) => {
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name(
+        pub(crate) unsafe extern "C" fn $name(
             frame: *mut JitFrame, ctx: *const VmContext,
             dst: u32, a: u32, b: u32,
         ) -> u8 {
@@ -263,8 +256,7 @@ cmp_op!(jit_ge, |x: &i64, y: &i64| x >= y, false, true);
 // `alloc_str_concat2`. The non-Str `_` arm is unreachable per the translate
 // side's tag guards — it answers defensively rather than invoking UB.
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_eq_str(
+pub(crate) unsafe extern "C" fn jit_eq_str(
     pa: *const Value, pb: *const Value,
 ) -> u8 {
     match (&*pa, &*pb) {
@@ -277,8 +269,7 @@ pub unsafe extern "C" fn jit_eq_str(
 /// translate 侧按 `reg_types` 证明两侧类型后直呼（无运行期 tag guard，同其他静态内联
 /// 路径），非串臂按 u64 格式化（与 `$"{hi}"` 的 ToStr 补丁、interp `add_str` 同口径）。
 /// `u64_first` 决定拼接次序。非 (I64, Str) 组合（静态证明不该出现）防御性失败。
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_add_str_u64(
+pub(crate) unsafe extern "C" fn jit_add_str_u64(
     ctx: *const VmContext,
     pu64: *const Value, pstr: *const Value, pdst: *mut Value, u64_first: u8,
 ) -> u8 {
@@ -301,8 +292,7 @@ pub unsafe extern "C" fn jit_add_str_u64(
     }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_add_str(
+pub(crate) unsafe extern "C" fn jit_add_str(
     ctx: *const VmContext,
     pa: *const Value, pb: *const Value, pdst: *mut Value,
 ) -> u8 {
@@ -322,8 +312,7 @@ pub unsafe extern "C" fn jit_add_str(
 
 // ── Logical ──────────────────────────────────────────────────────────────────
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_and(
+pub(crate) unsafe extern "C" fn jit_and(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
 ) -> u8 {
@@ -336,8 +325,7 @@ pub unsafe extern "C" fn jit_and(
     }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_or(
+pub(crate) unsafe extern "C" fn jit_or(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
 ) -> u8 {
@@ -350,8 +338,7 @@ pub unsafe extern "C" fn jit_or(
     }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_not(
+pub(crate) unsafe extern "C" fn jit_not(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, src: u32,
 ) -> u8 {
@@ -366,8 +353,7 @@ pub unsafe extern "C" fn jit_not(
 
 // ── Unary arithmetic ─────────────────────────────────────────────────────────
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_neg(
+pub(crate) unsafe extern "C" fn jit_neg(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, src: u32,
 ) -> u8 {
@@ -389,8 +375,7 @@ pub unsafe extern "C" fn jit_neg(
 
 macro_rules! bitwise_op {
     ($name:ident, $op:expr) => {
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name(
+        pub(crate) unsafe extern "C" fn $name(
             frame: *mut JitFrame, ctx: *const VmContext,
             dst: u32, a: u32, b: u32,
         ) -> u8 {
@@ -410,8 +395,7 @@ bitwise_op!(jit_bit_xor, |x, y| x ^ y);
 bitwise_op!(jit_shl,     |x, y| x << (y & 63));
 bitwise_op!(jit_shr,     |x, y| x >> (y & 63));
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_bit_not(
+pub(crate) unsafe extern "C" fn jit_bit_not(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, src: u32,
 ) -> u8 {

@@ -10,8 +10,7 @@ use crate::components::bridge::VmContext;
 use super::{raise, vm_ctx_ref};
 
 /// Generic allocations resolve the element from the current method arguments or receiver.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_array_new(
+pub(crate) unsafe extern "C" fn jit_array_new(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, size: u32, elem_tag: u8,
     // the instruction's interned element-type handle (`ElemType::as_raw`) —
@@ -41,8 +40,7 @@ pub unsafe extern "C" fn jit_array_new(
     }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_array_new_lit(
+pub(crate) unsafe extern "C" fn jit_array_new_lit(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, elems_ptr: *const u32, elem_cnt: usize,
     et: *const ElemTypeInfo,
@@ -68,8 +66,7 @@ pub unsafe extern "C" fn jit_array_new_lit(
 /// exception the interpreter does. **Never throws**; used both by the loop-invariant
 /// hoist (once in the entry block) and per access. GC-safe: arrays are fixed-length
 /// and the collector is non-moving, so the buffer stays put for the frame.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_array_data_opt(
+pub(crate) unsafe extern "C" fn jit_array_data_opt(
     frame: *mut JitFrame, _ctx: *const VmContext,
     arr: u32, out_ptr: *mut *const Value, out_len: *mut i64, out_width: *mut i64,
 ) {
@@ -83,8 +80,7 @@ pub unsafe extern "C" fn jit_array_data_opt(
 /// buffer base, length and stride (8 = REF words, 16 = MIXED cells, tag word first). Anything
 /// else — packed / struct / frozen / stack arrays, non-array, null — writes stride 0 = "no fast
 /// path" and the inline code calls `jit_array_get`. **Never throws** (hoist + per access).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_array_ref_data_opt(
+pub(crate) unsafe extern "C" fn jit_array_ref_data_opt(
     frame: *mut JitFrame, _ctx: *const VmContext,
     arr: u32, out_ptr: *mut *const u8, out_len: *mut i64, out_stride: *mut i64,
 ) {
@@ -94,8 +90,7 @@ pub unsafe extern "C" fn jit_array_ref_data_opt(
     *out_stride = stride;
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_array_get(
+pub(crate) unsafe extern "C" fn jit_array_get(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, arr: u32, idx: u32, erased: u8,
 ) -> u8 {
@@ -109,8 +104,7 @@ pub unsafe extern "C" fn jit_array_get(
 }
 
 /// `ArraySet` helper (write barrier inside objops).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_array_set(
+pub(crate) unsafe extern "C" fn jit_array_set(
     frame: *mut JitFrame, ctx: *const VmContext,
     arr: u32, idx: u32, val: u32,
 ) -> u8 {
@@ -123,8 +117,7 @@ pub unsafe extern "C" fn jit_array_set(
     }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_array_len(
+pub(crate) unsafe extern "C" fn jit_array_len(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, arr: u32,
 ) -> u8 {

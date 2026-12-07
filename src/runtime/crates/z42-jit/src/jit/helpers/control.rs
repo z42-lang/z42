@@ -11,8 +11,7 @@ use super::{set_exception, take_exception, vm_ctx_ref};
 /// translate via `Function::linear_offset`, terminator slot). It is stamped onto
 /// the throwing frame's `VmFrame::pc` before the stack is snapshotted into
 /// `Std.Exception.StackTrace`; line / column are resolved from it there.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_throw(
+pub(crate) unsafe extern "C" fn jit_throw(
     frame: *mut JitFrame, ctx: *const VmContext,
     reg: u32,
     throw_offset: u32,
@@ -25,8 +24,7 @@ pub unsafe extern "C" fn jit_throw(
     set_exception(vm_ctx, v);
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_install_catch(
+pub(crate) unsafe extern "C" fn jit_install_catch(
     frame: *mut JitFrame, ctx: *const VmContext,
     catch_reg: u32,
 ) {
@@ -39,8 +37,7 @@ pub unsafe extern "C" fn jit_install_catch(
 /// `catch (target e)` clause. Returns 0 otherwise (or if there is no pending
 /// exception / it is not an Object). The exception is left in place for a
 /// later `jit_install_catch` call once a matching handler is selected.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_match_catch_type(
+pub(crate) unsafe extern "C" fn jit_match_catch_type(
     _frame: *mut JitFrame, ctx: *const VmContext,
     target_ptr: *const u8, target_len: i64,
     key: *const crate::object::tokens::TypeKeyCell,
@@ -78,8 +75,7 @@ pub unsafe extern "C" fn jit_match_catch_type(
 ///
 /// # Safety
 /// `ctx` must point to the running thread's live `VmContext`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_check_safepoint_slow(
+pub(crate) unsafe extern "C" fn jit_check_safepoint_slow(
     _frame: *mut JitFrame,
     ctx: *const VmContext,
 ) {
@@ -90,8 +86,7 @@ pub unsafe extern "C" fn jit_check_safepoint_slow(
 /// Records the fatal stack overflow (`stack_guard`) and leaves a pending
 /// exception so the native caller returns the "thrown" code; the catch
 /// dispatch then declines every handler while the fatal flag is set.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_stack_overflow(_frame: *mut JitFrame, ctx: *const VmContext) {
+pub(crate) unsafe extern "C" fn jit_stack_overflow(_frame: *mut JitFrame, ctx: *const VmContext) {
     let vm_ctx = vm_ctx_ref(ctx);
     let err = crate::exec::stack_guard::overflow(vm_ctx);
     super::set_exception(vm_ctx, Value::Str(err.to_string().into()));
@@ -99,8 +94,7 @@ pub unsafe extern "C" fn jit_stack_overflow(_frame: *mut JitFrame, ctx: *const V
 
 /// Non-zero while a fatal VM error unwinds — the JIT catch dispatch then
 /// propagates instead of entering a handler (see `stack_guard`).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_fatal_pending(_frame: *mut JitFrame, ctx: *const VmContext) -> i8 {
+pub(crate) unsafe extern "C" fn jit_fatal_pending(_frame: *mut JitFrame, ctx: *const VmContext) -> i8 {
     crate::exec::stack_guard::is_fatal(vm_ctx_ref(ctx)) as i8
 }
 
