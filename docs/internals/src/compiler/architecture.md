@@ -29,7 +29,7 @@ z42c 按职责与依赖顺序分层；`driver` 是唯一的可执行程序，也
 | `z42c.emission` | Codegen（Bound → IR，用 `z42.package` 的模型）+ 单文件 / 包编译编排；只对无错误的程序生成 | `IrGen.z42`、`ExprEmitter.z42`、`IrDump.z42`、`CuCompile.z42` |
 | `z42c.optimization` | IR → IR 优化管线（只依赖 `z42.package`）+ `Opt` 开关 | `IrOptPipeline.z42`、`IrOptInfo.z42`、`OptSet.z42`、`IrInline.z42` |
 | `z42c.pipeline` | 编译管线编排 + 依赖扫描 + `CacheStore`（增量缓存）；workspace 规划在 `z42.project` 的 `WorkspacePlan` | `BuildSession.z42`、`DepScan.z42`、`CacheStore.z42` |
-| `z42c.driver` | CLI 入口（exe）：`Main.z42` 只做命令分派，各命令体独立成文件 | `Main.z42`、`BuildCommand.z42`（参数解析）、`BuildRun.z42`（单包构建相位）、`WorkspaceBuild.z42`、`SingleFileCommand.z42` |
+| `z42c.driver` | CLI 入口（exe）：`Main.z42` 只做命令分派，各命令体独立成文件 | `Main.z42`、`BuildCommand.z42`（参数解析）、`BuildRun.z42`（单包构建相位）、`BuildOutputs.z42`（产物写出）、`WorkspaceBuild.z42`、`SingleFileCommand.z42` |
 
 > IR / zpkg 后端（`IrModule` / `IrInstr` / `ZbcWriter` / `ZpkgWriter` / `ZpkgBuilder` / `TsigReconcile` /
 > `DependencyIndex` 等）在 `src/compiler/z42.package/`——见其 README。清单模型 `.z42.toml` 解析在

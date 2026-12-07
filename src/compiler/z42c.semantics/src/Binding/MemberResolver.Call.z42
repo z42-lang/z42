@@ -1,0 +1,278 @@
+// 调用表达式的入口绑定：`_bindCall`（被调方是任意表达式时的分派）与 `_bindMemberCall`（`X.M(…)` 形态：
+// 命名空间限定的自由函数 / 类型名收者 / 值收者），以及复合赋值 `a.X op= v` 折成的实例调用。
+// 与 MemberResolver 主文件同一个类（partial 拆分只为守 code-organization 行数上限），共享 `_tc`。
+namespace Z42.Semantics;
+
+using Z42.Syntax;
+using Z42.Core;
+using Z42.Symbols;
+
+public sealed partial class MemberResolver {
+    private BoundExpr _bindCallArg(Expr arg, TypeEnv env) {
+        // These arguments need the selected signature before binding.
+        if (ExprTyper.IsTargetTypedNew(arg) || ExprTyper.IsLambdaArg(arg)
+            || ExprTyper.IsNamedArg(arg, env) || ExprTyper.IsOverloadedFuncRefArg(arg, env)) { return null; }
+        return this._tc._expr._bindExpr(arg, env);
+    }
+
+    internal BoundExpr BindCompoundAssignment(AssignExpr assign, BoundExpr receiver, string method, TypeEnv env) {
+        MemberExpr member = new MemberExpr(assign.Target, method, assign.Span);
+        Expr[] rawArgs = new Expr[]{ assign.Value };
+        BoundExpr[] args = new BoundExpr[]{ this._bindCallArg(assign.Value, env) };
+        CallExpr call = new CallExpr(member, rawArgs, 1, assign.Span);
+        return this._bindInstanceMemberCall(member, receiver, receiver.Type(), args, 1, rawArgs, env, assign.Span, call);
+    }
+
+    [Suppress("style.fnLinesHard", "78 body lines；拆分见 code-organization.md")]
+    internal BoundExpr _bindCall(CallExpr call, TypeEnv env) {
+        if (env.Symbols.FirstUnionDeclaration != null && call.Callee is MemberExpr) {
+            BoundExpr unionValue = this._tryBindUnionCase(call.Callee as MemberExpr, call, env);
+            if (unionValue != null) { return unionValue; }
+        }
+        BoundExpr[] args = new BoundExpr[call.ArgCount];
+        int i = 0;
+        // add-target-typed-new：target-typed new 实参延迟绑定（留 null）——形参类型要等重载选定后才知道。
+        // 重载决议容忍 null 位（OverloadBinder._resolveOverload），选定后各形态按形参类型回填。
+        while (i < call.ArgCount) {
+            args[i] = this._bindCallArg(call.Args[i], env);
+            i = i + 1;
+        }
+        // 顶层自由函数：f(args)
+        if (call.Callee is IdentExpr) {
+            IdentExpr id = call.Callee as IdentExpr;
+            Z42Type vfn = env.LookupVar(id.Name);
+            if (vfn != null && (vfn is Z42FuncType)) {              // Func 值间接调用（port-z42c-closures）
+                BoundExpr callee = this._tc._expr._bindExpr(call.Callee, env);
+                args = this.BindIndirectArgs(args, call.Args, call.ArgCount, vfn as Z42FuncType, "`" + id.Name + "`", env, call.Span);
+                return new BoundIndirectCall(callee, args, call.ArgCount, (vfn as Z42FuncType).Ret, call.Span);
+            }
+            // fix-generic-func-param-indirect-call：**型参**局部/形参被当函数调用（`T f` 且
+            // `where T : Func<int,int>`）→ 同样是间接调用。镜像下方 :456 已有的 Z42GenericParamType
+            // 分支（那条服务 `arr[i](x)` / `m()(x)` 这类**非** IdentExpr callee——不对称就只在这一支）。
+            //
+            // 此前落到下面的自由函数查找 → E0401「undefined function: f」，而 `CallEmitter` 靠
+            // `Locals.ContainsKey("f")` 侥幸救回、发 CallIndirect，于是直接调用能跑、诊断没人看。
+            // 但**一旦 f 被 lambda 捕获就真炸**：binder 绑成 BoundCall "free" → 捕获分析压根没看见
+            // f 是被捕获变量 → 不发 mk_clos，lambda 体里发 `call @f` 调一个不存在的自由函数，
+            // 运行期 `undefined function`。返回类型取 Unknown（与 :456 同口径；func-type 约束本身
+            // 仍是 Deferred，拿不到 R）。
+            if (vfn != null && (vfn is Z42GenericParamType)) {
+                BoundExpr gcallee = this._tc._expr._bindExpr(call.Callee, env);
+                args = this._tc._overload.BindArgsToSignature(args, call.Args, call.ArgCount, null, env);
+                return new BoundIndirectCall(gcallee, args, call.ArgCount, new Z42UnknownType(), call.Span);
+            }
+            // impl-local-fn-l2：局部函数调用 → BoundCall "free"（local 名；emit 期改写为 lifted 名）。
+            Z42FuncType lfsig = env.LookupLocalFn(id.Name);
+            if (lfsig != null) {
+                args = this._tc._overload.BindArgsToSignature(args, call.Args, call.ArgCount, lfsig, env);
+                this._tc._overload._checkLocalFnArity(id.Name, lfsig, call.ArgCount, call.Span);   // add-call-arity-diagnostics
+                return BoundCall.Marked(new BoundCall("free", false, null, "", id.Name, args, call.ArgCount, lfsig.Ret, call.Span), lfsig);
+            }
+            string fnNs = env.Symbols.ResolveFuncNs(id.Name);   // resolve-free-functions-by-namespace：按引用方 ns + usings 解析
+            // 只在没 using 的 ns 里有同名自由函数 ⇒ 先认类体内的同名方法（成员先于外部名字）；都不是才落到下面
+            // 按自由函数绑定（随后由文件级 using 检查报 E0436 指路）。
+            if (fnNs != null && env.Symbols.FuncOnlyInvisible(id.Name)) {
+                BoundExpr own = this.BindBareClassCall(id, call, args, env);
+                if (own != null) { return own; }
+            }
+            if (fnNs != null) {
+                this._tc.ChkFreeFuncOrigins(env.Symbols, id.Name, call.Span);   // report-crosspkg-duplicate-function：E0601/E0606/E0456
+                // free-function-overloads：候选集 + 与类方法同一套重载决议；唯一函数 → 候选 1 份 → RegKey=裸名 → 零漂移。
+                MethodSymbol[] cands = env.Symbols.GetFuncCandidates(fnNs, id.Name);
+                MethodSymbol ms = this._tc._overload._resolveFreeOverload(env.Symbols, cands, id.Name, args,
+                    call.ArgCount, MethodTypeArgSubst.ExplicitTypeArgs(call, env), call.Span, call.Args, env);
+                if (ms == null) {   // 无匹配重载（歧义已由决议内部报 E0425）→ 报无匹配诊断，别用 null 继续崩
+                    if (!this._tc._overload.LastReported) {
+                        this._tc._diags.Error(DiagnosticCodes.UndefinedSymbol,
+                            "no overload of free function `" + id.Name + "` matches the given arguments", call.Span);
+                    }
+                    args = this._tc._overload.BindArgsToSignature(args, call.Args, call.ArgCount, null, env);
+                    return new BoundCall("free", false, null, "", id.Name, args, call.ArgCount, new Z42ErrorType(), call.Span);
+                }
+                // fix-free-function-attrs：自由函数调用的 use-site 弃用告警。放在重载决议**之后** ——
+                // 选中的那个重载才是被调用的那个，逐候选报会对没被选中的重载误报。
+                this._tc._access.CheckDeprecatedM(ms, id.Name, call.Span);
+                string emitKey = ms.RegKey;   // 发射键 = 选中重载 RegKey（primary 裸 / 非-primary 带签名），先取再代换
+                ms = MethodTypeArgSubst.ForExplicitTypeArgs(ms, call, env);   // 显式 `<T>` → 先代换签名再绑实参
+                BoundExpr[] fa = this._tc._overload._withDefaults(ms, args, call.Args, call.ArgCount, env, call.Span, false);
+                BoundCall bc = BoundCall.Marked(new BoundCall("free", false, null, "", emitKey, fa, fa.Length, ms.Signature.Ret, call.Span), ms.Signature);
+                bc.FreeNs = fnNs; bc.FreeImported = !ms.HasDecl;
+                return this._applyMethodTypeArgs(bc, call, ms, env);
+            }
+            // 同类无限定调用（`M()` 在类体内）→ MemberResolver.Bare.z42
+            // （partial 拆分只为守 code-organization 行数上限）。
+            BoundExpr bare = this.BindBareClassCall(id, call, args, env);
+            if (bare != null) { return bare; }
+            this._tc._diags.Error(DiagnosticCodes.UndefinedSymbol, "undefined function: " + id.Name, call.Span);
+            args = this._tc._overload.BindArgsToSignature(args, call.Args, call.ArgCount, null, env);   // add-target-typed-new：错误路径清 null 占位
+            return new BoundCall("free", false, null, "", id.Name, args, call.ArgCount, new Z42ErrorType(), call.Span);
+        }
+        // 成员调用：obj.m(args) / Class.m(args)
+        if (call.Callee is MemberExpr) {
+            BoundExpr mr = this._bindMemberCall(call.Callee as MemberExpr, args, call.ArgCount, call.Args, env, call.Span, call);
+            // add-generic-methods：兜底——静态 Class.m 与（complete-where-constraints 起）有本地 Decl 的
+            // instance 路径都已在 _bindMemberCall / _bindInstanceMemberCall 内**带真 ms** 校验过，
+            // 此处对它们因 `MethodTypeArgCount > 0` 幂等早退。剩下真正无本地 Decl 的路径
+            // （imported / prim / loose 绑定）在此仅解析类型实参、不校验，保证运行期拿到 type_args。
+            if (mr is BoundCall) { return this._applyMethodTypeArgs(mr as BoundCall, call, null, env); }
+            return mr;
+        }
+        // 通用间接调用：array[i](args) / method()(args) 等 callee 是任意表达式且类型为 Z42FuncType。
+        // Z42GenericParamType：泛型接口方法返回类型参数（如 ISubscription<TD>.Get()→TD）；type-erased，运行期解析。
+        {
+            BoundExpr callee = this._tc._expr._bindExpr(call.Callee, env);
+            Z42Type ct = callee.Type();
+            if (ct is Z42FuncType) {
+                args = this.BindIndirectArgs(args, call.Args, call.ArgCount, ct as Z42FuncType, "this function value", env, call.Span);
+                return new BoundIndirectCall(callee, args, call.ArgCount, (ct as Z42FuncType).Ret, call.Span);
+            }
+            if (ct is Z42GenericParamType) {
+                args = this._tc._overload.BindArgsToSignature(args, call.Args, call.ArgCount, null, env);   // 类型未知 → target-typed 实参报 E0437
+                return new BoundIndirectCall(callee, args, call.ArgCount, new Z42UnknownType(), call.Span);
+            }
+        }
+        this._tc._diags.Error(DiagnosticCodes.TypeMismatch, "unsupported call form", call.Span);
+        return new BoundError("unsupported call", new Z42ErrorType(), call.Span);
+    }
+
+    [Suppress("style.fnLinesHard", "82 body lines；拆分见 code-organization.md")]
+    private BoundExpr _bindMemberCall(MemberExpr mem, BoundExpr[] args, int argCount, Expr[] rawArgs, TypeEnv env, Span sp, CallExpr call) {
+        // fix-namespace-qualified-free-call：`ns.func()`（ns 可多段，`A.B.func()`）且 func 是 ns 里的自由函数
+        // → 自由调用（否则被误当类 ns 的静态调用 → 双限定 ns.ns.func → 运行期 undefined）。全限定名不需要
+        // using（decouple-pkg-activation）。根标识符是局部变量 / 本作用域看得见的类名时不是 ns，交给下面。
+        string fnsPath = MemberResolver._dottedPath(mem.Target);
+        if (fnsPath != "") {
+            string fnsRoot = MemberResolver._rootIdent(mem.Target);
+            bool nsLike = env.LookupVar(fnsRoot) == null
+                && (fnsPath == this._tc._currentNs || !env.Symbols.HasClass(fnsRoot));
+            if (nsLike && env.Symbols.GetFuncCandidates(fnsPath, mem.Name).Length > 0) {
+                // 限定写法 = ns 已消歧：在该 ns 的候选集内做重载决议（free-function-overloads）；唯一函数字节零漂移。
+                MethodSymbol[] ncands = env.Symbols.GetFuncCandidates(fnsPath, mem.Name);
+                MethodSymbol nfs = this._tc._overload._resolveFreeOverload(env.Symbols, ncands, mem.Name, args,
+                    argCount, MethodTypeArgSubst.ExplicitTypeArgs(call, env), sp, rawArgs, env);
+                if (nfs == null) {
+                    if (!this._tc._overload.LastReported) {
+                        this._tc._diags.Error(DiagnosticCodes.UndefinedSymbol,
+                            "no overload of free function `" + mem.Name + "` matches the given arguments", sp);
+                    }
+                    args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);
+                    return new BoundCall("free", false, null, "", mem.Name, args, argCount, new Z42ErrorType(), sp);
+                }
+                // fix-free-function-attrs：**ns 限定**写法（`Demo.freeF()`）是自由函数调用的第二条
+                // 入口，与裸名那条（`_bindCall`）各走各的 ⇒ 弃用检查必须两处都放。同样放在重载
+                // 决议之后，只认被选中的那个重载。
+                this._tc._access.CheckDeprecatedM(nfs, mem.Name, sp);
+                string nKey = nfs.RegKey;   // 发射键先取再代换（同裸名自由函数）
+                nfs = MethodTypeArgSubst.ForExplicitTypeArgs(nfs, call, env);   // 显式 `<T>` → 先代换签名再绑实参
+                BoundExpr[] nfa = this._tc._overload._withDefaults(nfs, args, rawArgs, argCount, env, sp, false);   // add-call-arity-diagnostics：同自由函数汇聚点
+                BoundCall nbc = BoundCall.Marked(new BoundCall("free", false, null, "", nKey, nfa, nfa.Length, nfs.Signature.Ret, sp), nfs.Signature);
+                nbc.FreeNs = fnsPath; nbc.FreeImported = !nfs.HasDecl;
+                env.Symbols.NoteDepUse(fnsPath, env.Symbols.ImportedFuncPkgOf(mem.Name, fnsPath), SymbolTable.QualOf(fnsPath, mem.Name));   // DEPS（全限定写法不记 using）
+                return this._applyMethodTypeArgs(nbc, call, nfs, env);
+            }
+        }
+        // 静态：target 是裸类名（非局部变量）→ Class.m(args)
+        if (mem.Target is IdentExpr) {
+            IdentExpr tid = mem.Target as IdentExpr;
+            BoundExpr witness = this._bindStaticWitness(mem, tid, args, argCount, rawArgs, env, call);
+            if (witness != null) { return witness; }
+            if (env.LookupVar(tid.Name) == null && env.Symbols.HasClass(tid.Name)) {
+                // add-bare-name-ambiguity-diagnostic：E0456。**典型形状** ——`Assert.Greater(...)` 里的
+                // `Assert` 是裸类名，`GetClass` 按裸名 first-wins 定到 `Std.Assert`，同短名跨 ns 的另一份
+                // 方法全报「no static method」。合并两份同短名类只能消掉个例，**择一本身仍是静默的**：
+                // 换个同短名跨 ns 的类，照样无声选一份。
+                this._tc.ChkAmbiguousBareName(env.Symbols, tid.Name, sp);
+                return this._bindClassStaticCall(env.Symbols.GetClass(tid.Name), tid.Name, mem, args, argCount, rawArgs, env, sp, call);
+            }
+        }
+        // nested-and-base-name-lookup：嵌套类型的静态调用 `Outer.Inner.F()`，或外层类体内的短名 `Inner.F()`。
+        { string nk = this._nestedTypeKey(mem.Target, env); if (nk != "" && env.Symbols.HasClass(nk)) { return this._bindClassStaticCall(env.Symbols.GetClass(nk), nk, mem, args, argCount, rawArgs, env, sp, call); } }
+        // GS6: prim 关键字静态调用（int.Parse / string.FromChars 等）→ wrapper class 静态方法
+        if (mem.Target is IdentExpr) {
+            IdentExpr tid2 = mem.Target as IdentExpr;
+            if (env.LookupVar(tid2.Name) == null && TypeFactsTc._isPrimKeyword(tid2.Name)) {
+                string pwrap2 = TypeFactsTc._primWrapper(tid2.Name);
+                if (env.Symbols.HasClass(pwrap2)) {
+                    Z42ClassType wct2 = env.Symbols.GetClass(pwrap2);
+                    // stabilize-dispatch-keys（方案A，静态-only）：prim 关键字静态调用（int.Parse / string.FromChars）
+                    // 是【静态】方法 → 静态-only 下恒全签名 mangle。旧 _overloadKey/_findMethod（裸名/Name$arity）
+                    // 查不到已 mangle 的静态方法 → 必须走 _resolveOverload 拿 RegKey。（prim 实例方法不 mangle，走上方裸键路径。）
+                    MethodSymbol wms2 = this._tc._overload._resolveOverload(env.Symbols, wct2, mem.Name, args, argCount, MethodTypeArgSubst.ExplicitTypeArgs(call, env), sp, rawArgs, env);
+                    if (wms2 != null) {
+                        wms2 = MethodTypeArgSubst.ForExplicitTypeArgs(wms2, call, env);   // 显式 `<T>` → 先代换签名再绑实参
+                        // params 打包 / 默认参数填充（与上方类限定静态调用一致）：keyword 静态调用此前不经
+                        // _withDefaults，靠精确 arity 重载兜底；params-for-Join 移除了 `Join(string,string,string,string)`
+                        // 精确重载后，`string.Join("-","x","y","z")` 的 expanded form 需在此打包成 string[]，
+                        // 否则以 4 裸实参调 `Join$2$string$string[]`（2 形参）→ arity 不符。
+                        BoundExpr[] fa2 = this._tc._overload._withDefaults(wms2, args, rawArgs, argCount, env, sp, true);
+                        return BoundCall.WithOwner(BoundCall.Marked(new BoundCall("static", false, null, pwrap2, wms2.CallKey(), fa2, fa2.Length, wms2.Signature.Ret, sp), wms2.Signature), wct2);
+                    }
+                    if (!this._tc._overload.LastReported) {
+                        this._tc._diags.Error(DiagnosticCodes.UndefinedSymbol,
+                            "no static method `" + mem.Name + "` on `" + pwrap2 + "`", sp);
+                    }
+                    args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, null, env);
+                    return new BoundCall("static", false, null, pwrap2, mem.Name, args, argCount, new Z42ErrorType(), sp);
+                }
+            }
+        }
+        // fix-ns-qualified-static-call（欠债表 bug B7）：**ns 限定**静态调用 `Std.IO.Console.WriteLine(…)`。
+        // 上面三条静态分支都要求 `mem.Target is IdentExpr`，而限定形式的 target 是嵌套 MemberExpr
+        // （`Std.IO.Console`）⇒ 全部落空 → 直冲下方实例路径 → 递归到最里层把 `Std` 当变量查
+        // → `E0401: undefined: Std`（裸名 `Console.WriteLine` 一直正常，故全仓无人这么写、长期没暴露）。
+        //
+        // 判别：点串 `<prefix>.<Short>` 按**全限定名**查类（外围 ns 相对写法亦可，同类型位置的解析）——
+        // 全限定名不需要 using（C# 同）。根标识符不能是局部变量，也不能是本作用域看得见的类名（否则
+        // `a.b.M()` 这类真实例链 / `Outer.Inner.M()` 嵌套类型会被劫持）。
+        string qpath = MemberResolver._dottedPath(mem.Target);
+        if (qpath != "") {
+            int lastDot = qpath.LastIndexOf('.');
+            string qroot = MemberResolver._rootIdent(mem.Target);
+            if (lastDot > 0 && env.LookupVar(qroot) == null && !env.Symbols.HasClass(qroot)) {
+                string qcls = qpath.Substring(lastDot + 1);
+                Z42ClassType qct = env.Symbols.HasClass(qpath) ? env.Symbols.GetClass(qpath) : null;
+                if (qct != null) {
+                    // report-crosspkg-duplicate-*：**ns 限定**的静态调用（`A.B.Util.go()`）走的是
+                    // 这条独立分支，不经上面裸类名那条 ⇒ 此前零诊断（实测）。同 FQN 跨包时限定名
+                    // 也分不开两份（FQN 逐字相同），故与裸名一视同仁。
+                    this._tc._chkStaticOwnerQualified(env.Symbols, qct, qpath, sp);
+                    MethodSymbol qms = this._tc._overload._resolveOverload(env.Symbols, qct, mem.Name, args, argCount, MethodTypeArgSubst.ExplicitTypeArgs(call, env), sp, rawArgs, env);
+                    if (MemberResolver.IsBaseStaticMethod(qct, qms)) { return this.ErrBaseStaticCall(qcls, qms, mem.Name, args, argCount, rawArgs, env, sp); }   // reject-derived-static-access
+                    if (qms != null) {
+                        qms = MethodTypeArgSubst.ForExplicitTypeArgs(qms, call, env);   // 显式 `<T>` → 先代换签名再绑实参
+                        this._tc._access.CheckAccess(qms.Visibility, qms.ContainingTypeName, env, env.Symbols, "method", mem.Name, sp);
+                        this._tc._access.CheckDeprecatedM(qms, mem.Name, sp);
+                        BoundExpr[] qfa = this._tc._overload._withDefaults(qms, args, rawArgs, argCount, env, sp, true);
+                        BoundCall qbc = BoundCall.WithOwner(BoundCall.Marked(new BoundCall("static", false, null, qct.Name(), qms.CallKey(), qfa, qfa.Length, qms.Signature.Ret, sp), qms.Signature), qct);
+                        return this._applyMethodTypeArgs(qbc, call, qms, env);
+                    }
+                    return this.NoStaticMethod(qct, qcls, mem.Name, args, argCount, rawArgs, env, sp);
+                }
+            }
+        }
+        // 实例：bind target 为值
+        BoundExpr recv = this._tc._expr._bindExpr(mem.Target, env);
+        Z42Type rt = recv.Type();
+        return this._bindInstanceMemberCall(mem, recv, rt, args, argCount, rawArgs, env, sp, call);
+    }
+
+    // 纯 Ident/Member 链 → 点串（`Std.IO.Console`）。链上出现任何别的表达式（调用 / 下标 / this…）
+    // 返回 ""——只有纯名字链才可能是 ns 限定。
+    private static string _dottedPath(Expr e) {
+        if (e is IdentExpr) { return (e as IdentExpr).Name; }
+        if (e is MemberExpr) {
+            MemberExpr m = e as MemberExpr;
+            string head = MemberResolver._dottedPath(m.Target);
+            if (head == "") { return ""; }
+            return head + "." + m.Name;
+        }
+        return "";
+    }
+
+    // 点串链最里层的标识符名（`Std.IO.Console` → `Std`）；非名字链返回 ""。
+    private static string _rootIdent(Expr e) {
+        if (e is IdentExpr) { return (e as IdentExpr).Name; }
+        if (e is MemberExpr) { return MemberResolver._rootIdent((e as MemberExpr).Target); }
+        return "";
+    }
+}

@@ -468,7 +468,7 @@ struct Bad  : INum2 { public int MakeZero() { return 0; } }                   //
 struct Priv : INum2 { static int MakeZero() { return 0; } }          // ❌ E0412：默认 private，必须写 public
 ```
 
-发射点：`InheritanceResolver.z42` 的 `_nearestBaseMethod`（static）/ `_checkAssocBindingsComplete`（可见性）
+发射点：`InheritanceResolver.z42` 的 `_nearestBaseMethod`（static）/ `InheritanceResolver.IfaceChecks.z42` 的 `_checkAssocBindingsComplete`（可见性）
 / `_checkOneIfaceAssoc`（返回类型）。
 
 **跨包同口径**。接口方法的 static 位随 **zbc 1.41** 的接口方法块 `is_static:u8` 过 wire，

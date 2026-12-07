@@ -112,7 +112,7 @@ __mg_thunk_<safeClass>_<Method>$<arity>__
 ```
 
 emit `MkClos(thunk, [recv])`；thunk 体内对 `env[0]` 做 vcall。合成点在
-`CallEmitter.z42`（`_ctx.Qualify("__mg_thunk_" + ...)`）。
+`CallEmitter.New.z42`（`_ctx.Qualify("__mg_thunk_" + ...)`）。
 **这条路径没有 static slot 缓存**——每次求值分配一个 Closure。§2.3 的弱引用协议依赖
 "receiver 一定落在 `env[0]`" 这个约定。
 
