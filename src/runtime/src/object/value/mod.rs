@@ -15,6 +15,10 @@ pub use cells::Cells;
 
 pub mod format;
 pub mod boxed_hash;
+pub use boxed_hash::{hash_struct_payload, hash_struct_with_floats, normalize_signed_zero};
+pub use format::{FmtBuf, value_to_str, with_value_str};
+pub use ref_word::{decode_for_trace, KIND_MASK};
+pub(crate) use union_blob::is_storage_name;
 
 mod interface_ref;
 pub use interface_ref::InterfaceRef;

@@ -1,3 +1,4 @@
+use crate::exec::ops::OpError;
 use super::*;
 use anyhow::ensure;
 use crate::object::named_struct_layout;
@@ -83,7 +84,7 @@ pub fn field_get_value(ctx: &VmContext, fi: &Value, target: &Value) -> anyhow::R
         // add-boxed-struct-identity (P4b): reflect a value struct's own fields off its
         // shared box object — the field data lives byte-packed in `struct_bytes` +
         // reference-leaf side-table `struct_refs`, not in `slots`.
-        Value::BoxedStruct(gc) => crate::exec::ops::object::struct_leaf::boxed_struct_field_get(ctx, gc, &name),
+        Value::BoxedStruct(gc) => crate::exec::ops::boxed_struct_field_get(ctx, gc, &name),
         Value::Object(rc) => {
             // add-object-inline-struct-reflection (P4b-B): an inline value-struct field
             // (`class C { Point pt; }`) has a dead placeholder slot — its bytes live in the
@@ -113,8 +114,8 @@ pub(super) fn object_inline_struct_field_get(
         if rc.borrow().field_access_of(slot).is_some_and(|access| {
             access.cell == crate::object::FieldCell::Struct && access.width == 0
         }) {
-            return crate::exec::ops::object::field::load_named(ctx, rc, name)
-                .map(Some).map_err(crate::exec::ops::object::OpError::into_anyhow);
+            return crate::exec::ops::load_named(ctx, rc, name)
+                .map(Some).map_err(OpError::into_anyhow);
         }
     }
     let class_name = rc.type_desc().name.to_string();
@@ -125,7 +126,7 @@ pub(super) fn object_inline_struct_field_get(
         Some(fq) => fq,
         None => return Ok(None),
     };
-    if crate::object::value::union_blob::is_storage_name(&struct_type) {
+    if crate::object::value::is_storage_name(&struct_type) {
         bail!("FieldInfo.GetValue: union field reflection requires runtime type metadata");
     }
     // unify-object-byte-layout (PR-2): the struct field's blob lives in the object's
@@ -151,7 +152,7 @@ pub(super) fn object_inline_struct_field_get(
         .ok_or_else(|| anyhow::anyhow!("missing nested layout for `{struct_type}`"))?;
     ensure!(storage.size == fa.width as usize, "inline struct field size differs for `{struct_type}`");
     let (bytes, refs) = rc.borrow().read_struct_blob(fa.offset as usize, &storage);
-    Ok(Some(crate::exec::ops::object::struct_leaf::box_struct_blob(ctx, &struct_type, &bytes, &refs)?))
+    Ok(Some(crate::exec::ops::box_struct_blob(ctx, &struct_type, &bytes, &refs)?))
 }
 
 /// `__field_set_value(field: FieldInfo, target: object, value: object)` — write
@@ -258,7 +259,7 @@ pub(super) fn object_inline_struct_field_set(
     if nested.ref_offsets.iter().any(|&nro| !col.is_ref_cell(fa.offset + nro)) {
         bail!("FieldInfo.SetValue: inline struct `{name}` ref leaf not in the composed layout");
     }
-    if crate::object::value::union_blob::is_storage_name(&struct_type) {
+    if crate::object::value::is_storage_name(&struct_type) {
         bail!("FieldInfo.SetValue: union field reflection requires runtime type metadata");
     }
     let storage = resolve(&struct_type).and_then(|td| td.struct_layout())
@@ -288,7 +289,7 @@ pub(super) fn write_struct_leaf(
     leaf: &named_struct_layout::FieldLeaf,
     src: &crate::object::ObjRef,
 ) -> Result<()> {
-    if crate::object::value::union_blob::is_storage_name(&leaf.type_name) {
+    if crate::object::value::is_storage_name(&leaf.type_name) {
         bail!("FieldInfo.SetValue: union field reflection requires runtime type metadata");
     }
     let resolve = |n: &str| ctx.loader().try_lookup_type(n);

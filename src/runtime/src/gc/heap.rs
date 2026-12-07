@@ -319,7 +319,7 @@ pub struct Heap {
     /// **add-incremental-major-gc M1 **: this heap's current major mark epoch
     /// (1..=127; starts at 1, so the first major opens 2). Per heap, not per process: another heap advancing a
     /// shared counter could wrap it onto this heap's last epoch and make stale marks read as
-    /// current. See [`crate::object::header::marks::MarkKind`].
+    /// current. See [`crate::object::header::MarkKind`].
     mark_epoch: std::sync::atomic::AtomicU8,
     /// **add-incremental-major-gc M2a**: old values recorded by the SATB barrier (`gc::satb`) and
     /// handed over by mutator threads when they retire their TLAB. Drained into the mark before a

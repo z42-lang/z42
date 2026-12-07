@@ -1,3 +1,4 @@
+use crate::exec::builtin_abi::BuiltinError;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 
@@ -75,7 +76,7 @@ impl<T> Default for ResourceRegistry<T> {
 pub(super) fn state<T: std::any::Any + Send + Sync>(
     ctx: &crate::vm::VmContext,
 ) -> Result<&T, crate::exec::builtin_abi::BuiltinError> {
-    ctx.ext::<T>().ok_or_else(|| crate::exec::builtin_abi::BuiltinError::Internal(
+    ctx.ext::<T>().ok_or_else(|| BuiltinError::Internal(
         format!("missing core-library VM state `{}`", std::any::type_name::<T>())))
 }
 

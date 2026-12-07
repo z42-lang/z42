@@ -1,4 +1,4 @@
-use crate::object::value::union_blob::is_storage_name;
+use crate::object::value::is_storage_name;
 use crate::object::STRUCT_LEAF_STRUCT;
 use crate::zpkg::ir::{ClassDesc, CLASS_FLAG_STRUCT};
 use anyhow::{ensure, Result};

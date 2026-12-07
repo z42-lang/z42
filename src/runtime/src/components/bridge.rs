@@ -25,6 +25,8 @@
 // moves internally. Export individual contracts, never whole implementation modules.
 pub use crate::vm::{VmContext, VM_CONTEXT_CCTORS_OFFSET,
     VM_CONTEXT_SAFEPOINT_SKIP_OFFSET, VM_CONTEXT_STACK_LIMIT_OFFSET};
+#[cfg(feature = "debugger-hooks")]
+use crate::threads::safepoint::NativeParkGuard;
 use crate::components::abi::ExecutionCoreAbi;
 use crate::exec::{Engine, JitConfig, TierApi, TierBackend};
 pub use crate::diagnostics::sampling::{HeapSnapshotWriter, ProfilerBackend, SampleBackend};
@@ -107,7 +109,7 @@ pub fn probe_debugger(
             stack: ctx.exec().snapshot_call_stack(),
             registers: DebugRegisters::capture(registers),
         };
-        let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);
+        let _park = NativeParkGuard::enter(ctx);
         backend.stopped(thread, reason, snapshot);
     }
 }

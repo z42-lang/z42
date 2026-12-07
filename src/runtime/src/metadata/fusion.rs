@@ -42,7 +42,7 @@ pub enum SuperInstr {
 }
 
 use crate::zpkg::ir::{BasicBlock, BranchTargets, Instruction, Reg, Terminator};
-use crate::zpkg::ir::reg_type::IrType;
+use crate::zpkg::IrType;
 
 
 impl SuperInstr {

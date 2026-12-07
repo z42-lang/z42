@@ -1,8 +1,8 @@
-pub use crate::object::value::format::{FmtBuf, value_to_str, with_value_str};
+pub use crate::object::value::{FmtBuf, value_to_str, with_value_str};
 
 use crate::object::Value;
-use crate::exec::ops::object::struct_leaf::box_struct_blob;
-use crate::zpkg::index::well_known_names::int_wrapper_scalar_spec;
+use crate::exec::ops::box_struct_blob;
+use crate::zpkg::index::int_wrapper_scalar_spec;
 use crate::vm::VmContext;
 use anyhow::Result;
 use crate::exec::builtin_abi as abi;
@@ -194,6 +194,7 @@ fn hex_str(bytes: &[u8]) -> String {
 pub mod typed {
     use super::{parse_double, parse_int, try_int, try_store, value_to_str};
     use crate::exec::builtin_abi::{BuiltinError, RefArg};
+    use crate::exec::ops::OpError;
     use crate::object::{Str, Value};
     use crate::vm::VmContext;
 
@@ -333,7 +334,7 @@ pub mod typed {
         };
         crate::object::InterfaceRef::project(ctx.heap(), *value, *source, *legacy, *target)
             .map(Value::InterfaceRef)
-            .ok_or_else(|| crate::exec::ops::object::OpError::oom("projected interface reference".into()).into())
+            .ok_or_else(|| OpError::oom("projected interface reference".into()).into())
     }
 
     /// Box an integer primitive into a heap `ScriptObject` with reference identity (C#
@@ -362,8 +363,8 @@ pub mod typed {
                     .map_err(|e| BuiltinError::Internal(e.to_string())),
                 other => Err(BuiltinError::Internal(format!("__box_prim: class argument is {other:?}, not a type name"))),
             },
-            Value::F64(raw) if matches!(class, Value::Str(c) if &**c == crate::zpkg::index::well_known_names::STD_SINGLE) =>
-                super::box_scalar_bits(ctx, crate::zpkg::index::well_known_names::STD_SINGLE, raw.to_le_bytes())
+            Value::F64(raw) if matches!(class, Value::Str(c) if &**c == crate::zpkg::index::STD_SINGLE) =>
+                super::box_scalar_bits(ctx, crate::zpkg::index::STD_SINGLE, raw.to_le_bytes())
                     .map_err(|e| BuiltinError::Internal(e.to_string())),
             other => Err(BuiltinError::Internal(format!("__box_prim: unexpected scalar {other:?} for {class:?}"))),
         }
@@ -381,12 +382,12 @@ pub mod typed {
         match v {
             Value::BoxedStruct(_) => Ok(*v),
             Value::StructRef { idx, frame_id } => {
-                crate::exec::ops::structs::box_struct_slot(ctx, *idx, *frame_id)
+                crate::exec::ops::box_struct_slot(ctx, *idx, *frame_id)
                     .map_err(|e| BuiltinError::Internal(e.to_string()))
             }
             Value::StructRefHeap { idx, frame_id } => {
                 let (bytes, refs, _layout, type_name) =
-                    crate::exec::ops::structs::snapshot_struct_view(ctx, *idx, *frame_id)
+                    crate::exec::ops::snapshot_struct_view(ctx, *idx, *frame_id)
                         .map_err(|e| BuiltinError::Internal(e.to_string()))?;
                 super::box_struct_blob(ctx, &type_name, &bytes, &refs).map_err(|e| BuiltinError::Internal(e.to_string()))
             }
@@ -416,7 +417,7 @@ pub mod typed {
             Value::StructRef { idx, frame_id } => ctx.exec().snapshot_struct(*idx, *frame_id).map_err(map_error)?,
             Value::StructRefHeap { idx, frame_id } => {
                 let (bytes, refs, _, name) =
-                    crate::exec::ops::structs::snapshot_struct_view(ctx, *idx, *frame_id).map_err(map_error)?;
+                    crate::exec::ops::snapshot_struct_view(ctx, *idx, *frame_id).map_err(map_error)?;
                 (name, bytes, refs)
             }
             Value::BoxedStruct(boxed) => crate::object::snapshot_struct_box(boxed),
@@ -443,7 +444,7 @@ pub mod typed {
     pub fn adapt_imported_struct(
         ctx: &VmContext, value: &Value, layout: &Str,
     ) -> Result<Value, BuiltinError> {
-        crate::exec::ops::structs::adapt_imported_struct(ctx, value, &layout.to_string())
+        crate::exec::ops::adapt_imported_struct(ctx, value, &layout.to_string())
             .map_err(|error| BuiltinError::Internal(format!("{error:#}")))
     }
 
@@ -459,20 +460,20 @@ pub mod typed {
         let path = indices.to_string().split('/').map(str::parse::<u16>)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| BuiltinError::Internal(format!("invalid inline struct field path: {e}")))?;
-        crate::exec::ops::structs::project_inline_struct(ctx, owner, &root.to_string(), &path)
+        crate::exec::ops::project_inline_struct(ctx, owner, &root.to_string(), &path)
             .map_err(|e| BuiltinError::Internal(e.to_string()))
     }
 
     #[builtin(name = "__value_type_equals")]
     pub fn value_type_equals(ctx: &VmContext, this: &Value, other: &Value) -> Result<bool, BuiltinError> {
-        crate::exec::ops::object::struct_leaf::value_type_equals(ctx, this, other)
+        crate::exec::ops::value_type_equals(ctx, this, other)
             .map_err(|e| BuiltinError::Internal(e.to_string()))
     }
 
     /// Field hash shared by the base implementation and direct struct calls.
     #[builtin(name = "__struct_hash_code", pure)]
     pub fn struct_hash_code(ctx: &VmContext, v: &Value) -> Result<i64, BuiltinError> {
-        crate::exec::ops::object::struct_leaf::struct_value_hash(ctx, v)
+        crate::exec::ops::struct_value_hash(ctx, v)
             .map_err(|e| BuiltinError::Internal(e.to_string()))?
             .ok_or_else(|| BuiltinError::Internal(format!(
                 "__struct_hash_code: expected a struct value, got {v:?}"
@@ -488,14 +489,14 @@ pub mod typed {
     /// float-free layouts; float leaves keep the leaf-wise path (±0.0 equal / NaN unequal).
     #[builtin(name = "__struct_eq")]
     pub fn struct_eq(ctx: &VmContext, a: &Value, b: &Value) -> Result<bool, BuiltinError> {
-        crate::exec::ops::object::struct_leaf::struct_value_eq(ctx, a, b)
+        crate::exec::ops::struct_value_eq(ctx, a, b)
             .map_err(|e| BuiltinError::Internal(e.to_string()))
     }
 
     /// Compare payloads after the compiler proves both operands have the same closed type.
     #[builtin(name = "__struct_eq_same_type")]
     pub fn struct_eq_same_type(ctx: &VmContext, a: &Value, b: &Value) -> Result<bool, BuiltinError> {
-        crate::exec::ops::object::struct_leaf::same_typed_struct_value_eq(ctx, a, b)
+        crate::exec::ops::same_typed_struct_value_eq(ctx, a, b)
             .map_err(|e| BuiltinError::Internal(e.to_string()))
     }
 }

@@ -73,7 +73,7 @@ pub fn try_jit_direct_field_read(
 #[inline(always)]
 pub fn try_field_read_cached(
     ctx: &VmContext, func: &Function, recv: &Value,
-    site: Option<&crate::metadata::dispatch::ic::FieldICEntry>,
+    site: Option<&crate::metadata::dispatch::FieldICEntry>,
 ) -> Option<Value> {
     let Value::Object(object) = recv else { return None };
     if !*func.field_forward.get_or_init(|| is_field_reader(func)) {
@@ -98,7 +98,7 @@ pub fn try_field_read_cached(
 
 /// The caller can reserve this cache before the getter has its own resolved tokens.
 #[cfg(feature = "jit")]
-pub fn direct_reader_site(func: &Function) -> Option<&crate::metadata::dispatch::ic::FieldICEntry> {
+pub fn direct_reader_site(func: &Function) -> Option<&crate::metadata::dispatch::FieldICEntry> {
     if !*func.field_forward.get_or_init(|| is_field_reader(func)) {
         return None;
     }

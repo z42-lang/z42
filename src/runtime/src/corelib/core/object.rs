@@ -38,14 +38,14 @@ fn obj_get_type_impl(ctx: &VmContext, this: &Value) -> Result<Value> {
             Ok(make_type_from_name(ctx, &format!("{element}[]")))
         }
         Value::Str(_) => {
-            Ok(make_type_from_name(ctx, crate::zpkg::index::well_known_names::STD_STRING))
+            Ok(make_type_from_name(ctx, crate::zpkg::index::STD_STRING))
         }
         // add-struct-object-boxing → unify Phase 2 R3: 装箱值类型（struct 或基元）→ 其**精确类型**
         // （type_desc.name：struct 类型 / 基元 wrapper 如 Std.Int64——两者统一为 BoxedStruct）。
         Value::BoxedStruct(b) => Ok(instance_type(ctx, b.clone_type_desc(), b.type_args())),
         // 未装箱裸基元 → canonical stdlib 类（I64→Std.Int32；装箱后走上面精确类）。
         v @ (Value::I64(_) | Value::F64(_) | Value::Bool(_) | Value::Char(_)) => {
-            match crate::metadata::dispatch::receiver::primitive_class_name(v) {
+            match crate::metadata::dispatch::primitive_class_name(v) {
                 Some(cn) => Ok(make_type_from_name(ctx, cn)),
                 None => bail!("__obj_get_type: expected an object"),
             }
@@ -155,7 +155,7 @@ pub fn make_closure(ctx: &VmContext, fn_name: &Value, env: &Value) -> Result<Val
         return Err(BuiltinError::Internal(format!(
             "__make_closure: no entry module to resolve `{}` against", &**fn_name)));
     };
-    let fn_id = crate::exec::ops::call::fn_ref_id(ctx, module, fn_name, None).map_err(BuiltinError::Thrown)?;
+    let fn_id = crate::exec::ops::fn_ref_id(ctx, module, fn_name, None).map_err(BuiltinError::Thrown)?;
     // 把 Array 里的元素拷贝到 Vec<Value>，再走 heap.alloc_array 拿到新的 ArrRef。
     // 与 jit_mk_clos 同款路径：env 是 GC 管理的 Array → Closure 持其 ArrRef。
     let env_vec: Vec<Value> = env_arr.borrow().iter_boxed().collect();

@@ -7,6 +7,7 @@
 // null/非数组在 ABI 层报 `NullReference`/`InvalidCast`),错误按 C# 口径类型化
 // (越界 → `IndexOutOfRangeException`,负长度/负下标 → `ArgumentOutOfRangeException`)。
 
+use crate::exec::ops::ElemMode;
 use crate::corelib::core::convert::box_prim_to_heap;
 use crate::corelib::core::reflection::type_full_name;
 use crate::object::ArrRef;
@@ -90,9 +91,9 @@ pub mod typed {
         let heap = ctx.heap();
         let et = crate::object::ElemType::intern(tag);
         // Same mode choice as `ArrayNew` (REF for a class / interface element type, …).
-        Ok(match crate::exec::ops::object::array::elem_mode(ctx, et, false) {
-            crate::exec::ops::object::array::ElemMode::Struct(layout) => ArrayObj::alloc_struct(heap, et, n, layout),
-            crate::exec::ops::object::array::ElemMode::Kind(kind) => ArrayObj::alloc_filled(heap, et, kind, n, default),
+        Ok(match crate::exec::ops::elem_mode(ctx, et, false) {
+            ElemMode::Struct(layout) => ArrayObj::alloc_struct(heap, et, n, layout),
+            ElemMode::Kind(kind) => ArrayObj::alloc_filled(heap, et, kind, n, default),
         })
     }
 
@@ -110,7 +111,7 @@ pub mod typed {
             elem_tag(&a.element_type()).to_string()
         };
         // 值 struct 数组的元素装箱成快照（`get_boxed` 没有堆，装不了箱）。
-        let raw = crate::exec::ops::object::array_bulk::elem_get_boxed(ctx, &this, i)?;
+        let raw = crate::exec::ops::elem_get_boxed(ctx, &this, i)?;
         match (int_wrapper_fqn(&tag), &raw) {
             (Some(fqn), Value::I64(n)) => box_prim_to_heap(ctx, fqn, *n).map_err(|e| BuiltinError::Internal(format!(
                 "__array_get: boxing element {i} as `{fqn}`: {e}"))),
@@ -143,7 +144,7 @@ pub mod typed {
                 _ => *value,
             }
         };
-        crate::exec::ops::object::array_bulk::check_untyped_store(ctx, &this.borrow(), &raw)?;
+        crate::exec::ops::check_untyped_store(ctx, &this.borrow(), &raw)?;
         // Untyped callers reject representation mismatches before mutating storage.
         crate::object::try_store_array_element(ctx.heap(), &this, i, &raw)
             .map_err(|e| BuiltinError::InvalidCast(format!("Array.SetValue: {e}")))?;
@@ -159,7 +160,7 @@ pub mod typed {
     ///
     /// The element semantics — every backing incl. value-struct arrays, boxing / unboxing,
     /// type checks (`ArrayTypeMismatchException` / `InvalidCastException`), overlap, write
-    /// barrier — live in `crate::exec::ops::object::array_bulk::copy_range`; this only parses the arguments.
+    /// barrier — live in `crate::exec::ops::copy_range`; this only parses the arguments.
     #[builtin(name = "__array_copy")]
     pub fn copy(
         ctx: &VmContext, src: ArrRef, src_index: i64, dst: ArrRef, dst_index: i64, length: i64,
@@ -167,7 +168,7 @@ pub mod typed {
         let si = non_negative("__array_copy", "sourceIndex", src_index)?;
         let di = non_negative("__array_copy", "destinationIndex", dst_index)?;
         let n = non_negative("__array_copy", "length", length)?;
-        crate::exec::ops::object::array_bulk::copy_range(ctx, &src, si, &dst, di, n)?;
+        crate::exec::ops::copy_range(ctx, &src, si, &dst, di, n)?;
         Ok(())
     }
 

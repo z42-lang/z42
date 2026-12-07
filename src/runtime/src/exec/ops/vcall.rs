@@ -5,15 +5,15 @@
 
 use anyhow::{bail, Result};
 
-use crate::metadata::dispatch::ic::{vcall_ic_install, VCallIC};
+use crate::metadata::dispatch::{vcall_ic_install, VCallIC};
 use crate::metadata::{Function, Module};
 use crate::object::Value;
 use crate::vm::VmContext;
 
-use crate::metadata::dispatch::vcall::{
+use crate::metadata::dispatch::{
     erased_iface_slot_key, iface_slot_method, iface_slot_method_template, receiver_type_id, resolve_virtual,
 };
-use crate::metadata::dispatch::receiver::{primitive_class_name, value_synthetic_type_id};
+use crate::metadata::dispatch::{primitive_class_name, value_synthetic_type_id};
 
 /// What a virtual call resolved to. The engine decides how to run it.
 pub enum VCallTarget<'a> {
@@ -117,7 +117,7 @@ pub fn resolve_frame_vcall<'a>(
         // looking it up.
         if let Some((subject, select)) = memory_key {
             if let Some(id) = ic.and_then(|ic| receiver.and_then(|r| ic.template_hit(r, select))) {
-                if let Some(func) = crate::metadata::dispatch::functions::fn_by_id(ctx.funcs(), module, id as u32) {
+                if let Some(func) = crate::metadata::dispatch::fn_by_id(ctx.funcs(), module, id as u32) {
                     return Ok(ResolvedVCall {
                         target: VCallTarget::Local { func, id: Some(id) },
                         this: subject.clone(),
@@ -234,7 +234,7 @@ fn resolve_checked_vcall<'a>(
     let phys = arity + 1;   // + receiver
     let (name, sig) = match &resolved.target {
         VCallTarget::Local { func, .. } =>
-            (func.name.as_str(), crate::metadata::dispatch::functions::call_arity(func)),
+            (func.name.as_str(), crate::metadata::dispatch::call_arity(func)),
         // StructValueEq 只在 arity==1 的 Equals 解析路产生（发射侧恒等），无需签名核对。
         VCallTarget::Immediate(_) | VCallTarget::Thrown(_) | VCallTarget::StructValueEq => return Ok(resolved),
     };
@@ -256,7 +256,7 @@ fn resolve_iface_slot(
     let erased = if allow_erased { erased_iface_slot_key(key) } else { None };
     let lookup = |name: &str| module.type_registry.get(name).cloned().or_else(|| ctx.loader().try_lookup_type(name));
     let probe = |td: &crate::object::TypeDesc| -> Option<String> {
-        crate::metadata::dispatch::vcall::iface_slot_implementation(td, key, erased.as_deref())
+        crate::metadata::dispatch::iface_slot_implementation(td, key, erased.as_deref())
     };
     let probe_with_def = |td: &crate::object::TypeDesc| -> Option<String> {
         probe(td).or_else(|| {
@@ -341,7 +341,7 @@ fn resolve_vcall_unchecked<'a>(
                 return Ok(ResolvedVCall { target: VCallTarget::StructValueEq, this: *obj_val });
             }
         }
-        use crate::zpkg::index::well_known_names::{STD_OBJECT, STD_VALUE_TYPE};
+        use crate::zpkg::index::{STD_OBJECT, STD_VALUE_TYPE};
         let target = resolve_own_slot(ctx, module, name, method, arity)
             // Equal-layout instantiations share the definition's member bodies.
             .or_else(|| {
@@ -547,7 +547,7 @@ fn target_by_name<'a>(ctx: &'a VmContext, module: &'a Module, name: &str) -> Opt
     let func = id.and_then(|id| ctx.funcs().get(id)).filter(|g| std::ptr::eq(*g, &*lazy));
     debug_assert!(func.is_some(), "VCall: lazily loaded `{name}` is not registered in the FuncTable");
     let func = func?;
-    Some(VCallTarget::Local { func, id: crate::metadata::dispatch::functions::lazy_call_id((ctx).funcs(), module, func) })
+    Some(VCallTarget::Local { func, id: crate::metadata::dispatch::lazy_call_id((ctx).funcs(), module, func) })
 }
 
 /// Install a PIC entry — **only** for a target with a `FnId` under the site's module and whose
@@ -557,7 +557,7 @@ fn target_by_name<'a>(ctx: &'a VmContext, module: &'a Module, name: &str) -> Opt
 #[inline]
 fn install_ic(ic: Option<&VCallIC>, arity: usize, recv_type: u32, target: &VCallTarget<'_>) {
     let (Some(ic), VCallTarget::Local { func, id: Some(id) }) = (ic, target) else { return };
-    if crate::metadata::dispatch::functions::call_arity(func).accepts(arity + 1) {
+    if crate::metadata::dispatch::call_arity(func).accepts(arity + 1) {
         vcall_ic_install(ic, recv_type, *id as u32);
     }
 }

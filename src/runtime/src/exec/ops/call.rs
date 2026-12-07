@@ -4,7 +4,7 @@ use std::sync::Arc;
 use crate::object::Value;
 use crate::metadata::{Function, Module};
 use crate::object::tokens::FnId;
-use crate::metadata::dispatch::functions::lazy_call_id;
+use crate::metadata::dispatch::lazy_call_id;
 use crate::vm::VmContext;
 
 
@@ -24,7 +24,7 @@ pub fn bind_callee<'a>(
     holder: &'a mut Option<Arc<Function>>,
 ) -> Result<(&'a Function, Option<usize>), Value> {
     use crate::exec::symbol_resolution::wrong_arity_exception;
-    use crate::metadata::dispatch::functions::call_arity;
+    use crate::metadata::dispatch::call_arity;
     use std::sync::atomic::Ordering;
     if let Some(&idx) = module.func_index.get(fname) {
         if let Some(f) = module.functions.get(idx) {
@@ -85,7 +85,7 @@ pub fn load_method_witness(
             ctx, module, format!("missing method witness in slot {slot}")));
     };
     let id = bind_fn_ref(ctx, module, name, None)?;
-    let target = crate::metadata::dispatch::functions::fn_by_id(ctx.funcs(), module, id.0)
+    let target = crate::metadata::dispatch::fn_by_id(ctx.funcs(), module, id.0)
         .ok_or_else(|| crate::exec::exception::make_missing_symbol_exception(
             ctx, module, format!("undefined function `{name}`")))?;
     ctx.initialization().ensure_module_inits(Some(name))

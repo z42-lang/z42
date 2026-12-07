@@ -1,5 +1,6 @@
 pub(crate) mod buffer;
 pub mod fs;
+pub(crate) use fs::ProgramArgs;
 
 use crate::exec::builtin_abi::Blocking;
 use crate::vm::VmContext;
@@ -103,7 +104,7 @@ pub mod typed {
     /// produce — a user `ToString` is dispatched (boxed structs, record synthesis, enum
     /// member names), the short type name only without one.
     fn stringify(ctx: &VmContext, value: &Value) -> Result<String, BuiltinError> {
-        crate::exec::ops::stringify::stringify_dispatch(ctx, value).map_err(BuiltinError::Legacy)
+        crate::exec::ops::stringify_dispatch(ctx, value).map_err(BuiltinError::Legacy)
     }
 
     #[builtin(name = "__println", reenters)]

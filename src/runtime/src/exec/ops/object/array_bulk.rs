@@ -21,10 +21,7 @@ use crate::object::ArrRef;
 use crate::exec::ops::cast::{
     array_isa_in_registry, array_type_is_registered, bound_param_extra_isa, isa_object, isa_td, is_subclass_or_eq_td,
 };
-use crate::metadata::dispatch::{
-    isa::has_erased_array_type_argument,
-    receiver::{prim_isa, primitive_class_name},
-};
+use crate::metadata::dispatch::{has_erased_array_type_argument, prim_isa, primitive_class_name};
 use crate::object::tokens::TypeKeyCell;
 use crate::object::{ArrayMode, ArrayObj, ElemType};
 use crate::object::Value;
@@ -146,7 +143,7 @@ enum Plan { Direct, Box, Unbox, CheckedPrimitive, Checked }
 
 fn plan(ctx: &VmContext, s: &Shape, d: &Shape) -> OpResult<Plan> {
     let mismatch = || OpError::array_type_mismatch(s.kind(), d.kind());
-    let is_union = crate::object::value::union_blob::is_storage_name;
+    let is_union = crate::object::value::is_storage_name;
     if s.elem != d.elem && (is_union(&s.elem) || is_union(&d.elem)) {
         return Err(mismatch());
     }

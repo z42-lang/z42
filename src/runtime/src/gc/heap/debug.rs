@@ -1,6 +1,8 @@
 //! `Heap` 调试/测试辅助：`#[cfg(all(test, z42_test_facade))]` accessors + `debug_validate_invariants`。
 //! 从 `heap.rs` 拆出（refactor-arc-heap-modularization）。
 
+use crate::object::header::BlockType;
+use crate::object::header::MarkKind;
 use crate::object::Value;
 
 impl crate::gc::Heap {
@@ -34,7 +36,7 @@ impl crate::gc::Heap {
 
     /// add-incremental-major-gc M1: the major kind in force, for tests that inspect marks.
     #[cfg(all(test, z42_test_facade))]
-    pub(crate) fn major_mark_for_test(&self) -> crate::object::header::marks::MarkKind {
+    pub(crate) fn major_mark_for_test(&self) -> crate::object::header::MarkKind {
         self.major_mark()
     }
 
@@ -111,7 +113,7 @@ impl crate::gc::Heap {
         //    reads "minor bit clear, and the major epoch is either the current one or 0" — a
         //    survivor of cycle E keeps E (that is what whitens it for E+1); anything else is a
         //    stale epoch, which would make the next major skip tracing its children.
-        let epoch = match self.major_mark() { crate::object::header::marks::MarkKind::Major(e) => e, _ => unreachable!() };
+        let epoch = match self.major_mark() { MarkKind::Major(e) => e, _ => unreachable!() };
         let stale = |minor: bool, e: u8| minor || (e != 0 && e != epoch);
         //    iterate_alive walks heap-registry-equivalent (regions).
         //
@@ -124,8 +126,8 @@ impl crate::gc::Heap {
         let mut stale_blk: Option<(usize, String, usize)> = None;
         self.region_var.lock().iterate_alive(|h, header| {
             if stale_blk.is_some() || !header.block_type().is_object_or_array() { return; }
-            if stale(header.is_marked(crate::object::header::marks::MarkKind::Minor), header.major_epoch()) {
-                let what = if header.block_type() == crate::object::header::BlockType::Object {
+            if stale(header.is_marked(MarkKind::Minor), header.major_epoch()) {
+                let what = if header.block_type() == BlockType::Object {
                     crate::object::ObjRef::from_var(h).borrow().type_desc.name.clone()
                 } else {
                     format!("{}[]", crate::object::ArrRef::from_var(h).borrow().element_type())

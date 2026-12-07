@@ -48,7 +48,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
 use parking_lot::Mutex;
 
-use crate::object::header::marks::MarkKind;
+use crate::object::header::MarkKind;
 use crate::object::Value;
 
 const IDLE: u8 = 0;

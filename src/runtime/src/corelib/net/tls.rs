@@ -46,6 +46,7 @@ pub(crate) struct TlsSlot {
 /// Process-wide rustls client config (root store + ring provider), built once.
 pub(crate) fn client_config() -> Result<std::sync::Arc<rustls::ClientConfig>, crate::exec::builtin_abi::BuiltinError> {
     use std::sync::{Arc, OnceLock};
+    use crate::exec::builtin_abi::BuiltinError;
     static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
     if let Some(c) = CONFIG.get() {
         return Ok(c.clone());
@@ -55,7 +56,7 @@ pub(crate) fn client_config() -> Result<std::sync::Arc<rustls::ClientConfig>, cr
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
-        .map_err(|e| crate::exec::builtin_abi::BuiltinError::Internal(format!("tls config: {e}")))?
+        .map_err(|e| BuiltinError::Internal(format!("tls config: {e}")))?
         .with_root_certificates(roots)
         .with_no_client_auth();
     // First writer wins; a concurrent racer just discards its identical copy.

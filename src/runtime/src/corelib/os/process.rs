@@ -40,6 +40,7 @@ pub(super) fn state(ctx: &crate::vm::VmContext) -> Result<&State, crate::exec::b
     crate::corelib::resource_registry::state(ctx)
 }
 
+use crate::pal::process::ProcessTree;
 use crate::exec::builtin_abi::{BuiltinError, CallResult, FieldInit, IntoRet, PlainRet, RetKind};
 use crate::object::Value;
 use crate::vm::VmContext;
@@ -275,7 +276,7 @@ pub(crate) fn run_to_end(
     // Windows has no process groups to signal: put the child in a job object instead, so a
     // run-timeout terminates the whole tree (`TerminateJobObject`) — killing only `sh.exe`
     // leaves a grandchild holding the inherited pipes and the reader joins below block.
-    let tree = crate::pal::process::ProcessTree::attach(&child, own_process_group);
+    let tree = ProcessTree::attach(&child, own_process_group);
 
     // Optional one-shot stdin payload (Pipe mode + .StdinBytes / .StdinString).
     if let Some(bytes) = stdin_bytes {

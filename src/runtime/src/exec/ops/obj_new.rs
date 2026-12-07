@@ -6,15 +6,15 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use crate::metadata::dispatch::ic::{ctorless_hit, ctorless_note, fn_registration_mark, ObjNewSite};
+use crate::metadata::dispatch::{ctorless_hit, ctorless_note, fn_registration_mark, ObjNewSite};
 use crate::object::tokens::UNRESOLVED;
 use crate::metadata::{Function, Module};
 use crate::object::{TypeArgs, TypeDesc, Value};
 use crate::exec::symbol_resolution;
 use crate::vm::VmContext;
 
-use crate::metadata::dispatch::functions::{fn_by_id, lazy_call_id};
-use crate::metadata::dispatch::ctor::make_fallback_type_desc;
+use crate::metadata::dispatch::{fn_by_id, lazy_call_id};
+use crate::metadata::dispatch::make_fallback_type_desc;
 
 /// Allocate a heap instance. A strict heap limit makes the allocation return `Null`;
 /// that becomes `Std.OutOfMemoryException`, so no constructor ever runs on a `Null`
@@ -167,7 +167,7 @@ fn bind_ctor<'a>(
         // 站点 ⑤ fix-ctor-arity-skew：解析**成功**也要查——裸键在版本 skew 下会命中**错的**
         // 构造器（单构造器必是 primary、必占裸键），而建帧不做 arity 校验。不符不缓存。
         if let Some(exc) = symbol_resolution::wrong_arity_exception(
-            ctx, module, ctor_name, crate::metadata::dispatch::functions::call_arity(f), phys_argc,
+            ctx, module, ctor_name, crate::metadata::dispatch::call_arity(f), phys_argc,
         ) {
             return Err(exc);
         }
@@ -178,7 +178,7 @@ fn bind_ctor<'a>(
         Some(lazy) => {
             // 站点 ⑤：惰性加载来的构造器同样查（跨包构造器正是 skew 的主战场）。
             if let Some(exc) = symbol_resolution::wrong_arity_exception(
-                ctx, module, ctor_name, crate::metadata::dispatch::functions::call_arity(lazy.as_ref()), phys_argc,
+                ctx, module, ctor_name, crate::metadata::dispatch::call_arity(lazy.as_ref()), phys_argc,
             ) {
                 return Err(exc);
             }

@@ -78,7 +78,7 @@ fn reference_or_primitive_matches(
     match value {
         Value::Object(rc) => isa_object(ctx, &module.type_registry, rc.type_desc(), rc.type_args_handle(), target, key),
         Value::Array(rc) => array_isa_in_registry(ctx, Some(module), &rc.borrow().element_type(), target),
-        other => crate::metadata::dispatch::receiver::prim_isa(other, target),
+        other => crate::metadata::dispatch::prim_isa(other, target),
     }
 }
 
@@ -384,7 +384,7 @@ fn isa_slow(
     key: u32,
 ) -> bool {
     let recv = td.id.0;
-    let pair = crate::metadata::dispatch::isa_cache::pair_key(recv, key);
+    let pair = crate::metadata::dispatch::pair_key(recv, key);
     // optimize-subclass-check: the (type, target) verdict is a global, monotonic fact — a
     // loaded type's base/interface chain never changes and lazy loading only ADDs types — so it
     // is memoised. Cleared on explicit module (re)load (REPL) — see `load_module_*`.
