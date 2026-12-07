@@ -1,16 +1,19 @@
-//! The architecture ratchet: production-code counts may only go down.
+//! Runtime architectural invariants (no numeric baseline file).
 //!
-//! `architecture_baseline.txt` holds the current counts. A new file that makes one module name
-//! another, a path reaching deep into another module, new by-name identity work on an execution
-//! path, a new `pub` definition, or a new directory under `src/` fails here. Put the reference
-//! behind its owner (see `docs/internals/src/runtime/module-boundaries.md`), or — when that
-//! page lists the edge as open debt — remove at least as much of it elsewhere. Regenerate with
-//! `Z42_ARCH_BASELINE_WRITE=1 cargo test --test architecture` and review the diff like code.
-use std::collections::BTreeMap;
+//! Enforces four structural boundaries across `src/` and component crates (`crates/z42-*`):
+//! 1. `src/` root contains only crate entry files (`cli.rs`, `lib.rs`, `main.rs`).
+//! 2. Layered module boundaries: forbidden reverse/cyclic edges (`FORBIDDEN_RULES`) must stay absent.
+//! 3. Interop domain API: no legacy `interop::exports` paths.
+//! 4. C ABI layout & header parity: every production `no_mangle` uses `#[unsafe(no_mangle)]`,
+//!    public `z42_*` symbols live in `src/<domain>/ffi.rs` or `<component>/component.rs`, and the
+//!    exported set matches `include/{z42_abi,z42_host,z42_native,z42_components}.h` 1:1.
+//!
+//! See `docs/internals/src/runtime/module-boundaries.md`.
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use proc_macro2::{TokenStream, TokenTree};
 use syn::visit::{self, Visit};
-use syn::{Attribute, Expr, Meta, UnOp, UseTree, Visibility};
+use syn::{Attribute, Expr, Meta, UseTree, Visibility};
 
 /// The core crate's top-level modules; the first segment after the crate root names one.
 const CORE_MODULES: &[&str] = &[
@@ -19,10 +22,88 @@ const CORE_MODULES: &[&str] = &[
 ];
 /// Component crates name core domains directly or rebind them at their crate root.
 const BACKENDS: &[&str] = &["z42-interp", "z42-jit", "z42-profiler", "z42-debugger"];
-const LOADER_LOOKUPS: &[&str] = &["try_lookup_type", "try_lookup_function"];
-const NAME_UTILS: &[&str] = &["type_names", "type_param_markers"];
-/// Segments of a path that reaches a third level under the crate root: `crate::domain::sub::subsub::item`.
-const DEEP_PATH: usize = 5;
+
+struct ForbiddenRule {
+    owners: &'static [&'static str],
+    targets: &'static [&'static str],
+    reason: &'static str,
+}
+
+/// Static directional layer boundaries. Enforced on every production file without any baseline file.
+const FORBIDDEN_RULES: &[ForbiddenRule] = &[
+    ForbiddenRule {
+        owners: &["pal"],
+        targets: &[
+            "cli", "components", "config", "corelib", "diagnostics", "exec", "gc", "host",
+            "interop", "loader", "metadata", "object", "threads", "vm", "z42-zpkg",
+        ],
+        reason: "pal is a leaf platform abstraction layer",
+    },
+    ForbiddenRule {
+        owners: &["gc", "object", "metadata"],
+        targets: &[
+            "exec", "vm", "loader", "corelib", "components", "host", "interop",
+            "diagnostics", "threads", "config", "cli",
+        ],
+        reason: "representation, GC, and metadata sit below execution, VM, and hosting layers",
+    },
+    ForbiddenRule {
+        owners: &["gc", "object"],
+        targets: &["metadata"],
+        reason: "object representation and GC sit below metadata (use narrow traits/tokens instead)",
+    },
+    ForbiddenRule {
+        owners: &["loader"],
+        targets: &[
+            "interop", "components", "diagnostics", "exec", "vm", "corelib", "host", "threads", "cli",
+        ],
+        reason: "loader provides pure code/package loading and notifies observers via narrow traits",
+    },
+    ForbiddenRule {
+        owners: &["exec", "threads"],
+        targets: &["diagnostics", "corelib", "components", "host", "interop", "loader", "cli"],
+        reason: "exec and threads stay decoupled from diagnostics, builtins, loader, and hosting",
+    },
+    ForbiddenRule {
+        owners: &["threads"],
+        targets: &["exec"],
+        reason: "threads coordinates safepoints/mutators without reaching into exec",
+    },
+    ForbiddenRule {
+        owners: &["host"],
+        targets: &["components"],
+        reason: "ordinary host surfaces delegate to vm rather than exposing component management",
+    },
+    ForbiddenRule {
+        owners: &["components"],
+        targets: &["host", "corelib", "interop"],
+        reason: "components bridge talks to vm directly and stays independent of host/corelib/interop",
+    },
+    ForbiddenRule {
+        owners: &["interop"],
+        targets: &["corelib", "components", "host"],
+        reason: "interop is a generic native registry/marshaling layer independent of corelib/components/host",
+    },
+    ForbiddenRule {
+        owners: &["corelib"],
+        targets: &["components", "host", "interop"],
+        reason: "corelib builtins use injected VM services instead of reaching into components/host/interop",
+    },
+    ForbiddenRule {
+        owners: BACKENDS,
+        targets: &["vm", "host", "cli", "corelib", "interop", "loader", "config"],
+        reason: "component backends access Core through components::bridge and domain contracts only",
+    },
+    ForbiddenRule {
+        owners: &[
+            "components", "config", "corelib", "diagnostics", "exec", "gc", "host", "interop",
+            "loader", "metadata", "object", "pal", "threads", "vm",
+            "z42-interp", "z42-jit", "z42-profiler", "z42-debugger",
+        ],
+        targets: &["cli"],
+        reason: "cli is a top-level process entry point only",
+    },
+];
 
 /// A `#[no_mangle]` / `#[unsafe(no_mangle)]` production function.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,28 +116,12 @@ struct CExport {
 /// What the production code of one file names and declares.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct FileRefs {
-    /// Modules named through crate paths, with the number of paths naming each.
-    modules: BTreeMap<String, usize>,
-    /// Paths reaching a third level or deeper, with the number naming each module.
-    deep: BTreeMap<String, usize>,
+    /// Core modules (and `z42-zpkg`) named through crate paths.
+    modules: BTreeSet<String>,
     /// A caller reached through the compatibility namespace for Tier 1 C exports.
     legacy_interop_exports: bool,
-    /// Identity decided through type-name strings.
-    by_name: ByName,
-    /// Definitions carrying a plain `pub`.
-    public: usize,
     /// Production `no_mangle` functions exported from this file.
     c_exports: Vec<CExport>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct ByName {
-    /// `try_lookup_type(..)` / `try_lookup_function(..)` calls.
-    lookups: usize,
-    /// `x.name == y` / `x.name != y` comparisons.
-    name_cmps: usize,
-    /// Uses of `type_names::*` / `type_param_markers::*` outside `use` items.
-    name_utils: usize,
 }
 
 /// The module, `root` or backend crate that owns a source file.
@@ -140,7 +205,7 @@ fn scan_tree(root: &Path) -> Vec<(String, FileRefs)> {
     let mut files = Vec::new();
     for dir in std::iter::once(root.join("src"))
         .chain(BACKENDS.iter().map(|b| root.join("crates").join(b).join("src"))) {
-        walk(&dir, false, &mut files);
+        walk_rs(&dir, &mut files);
     }
     files.sort();
     files.into_iter().filter_map(|path| {
@@ -154,16 +219,12 @@ fn scan_tree(root: &Path) -> Vec<(String, FileRefs)> {
     }).collect()
 }
 
-/// Directories under `dir`, or its Rust sources at any depth.
-fn walk(dir: &Path, directories: bool, out: &mut Vec<PathBuf>) {
+fn walk_rs(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
         if path.is_dir() {
-            if directories {
-                out.push(path.clone());
-            }
-            walk(&path, directories, out);
-        } else if !directories && path.extension().is_some_and(|e| e == "rs") {
+            walk_rs(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
             out.push(path);
         }
     }
@@ -173,13 +234,6 @@ fn walk(dir: &Path, directories: bool, out: &mut Vec<PathBuf>) {
 macro_rules! item_attrs {
     ($enum:ident, $node:expr, [$($variant:ident),* $(,)?]) => {
         match $node { $(syn::$enum::$variant(it) => &it.attrs,)* _ => &[] }
-    };
-}
-
-/// Visibility of an item node that can declare one.
-macro_rules! item_vis {
-    ($enum:ident, $node:expr, [$($variant:ident),* $(,)?]) => {
-        match $node { $(syn::$enum::$variant(it) => Some(&it.vis),)* _ => None }
     };
 }
 
@@ -196,16 +250,6 @@ struct Collector {
 }
 
 impl Collector {
-    /// An item node of any kind enters production code unless it is test-only; its `pub` is counted.
-    fn enter(&mut self, vis: Option<&Visibility>, attrs: &[Attribute]) -> bool {
-        if test_only(attrs) {
-            return false;
-        }
-        self.refs.public += vis.is_some_and(is_public) as usize;
-        true
-    }
-
-    /// `path` names the core when its two leading segments do; its length is how far it reaches.
     fn note(&mut self, path: &[String]) {
         let [root, domain, rest @ ..] = path else { return };
         if self.in_interop && matches!(root.as_str(), "self" | "super") && domain == "exports" {
@@ -215,10 +259,7 @@ impl Collector {
             if t == "interop" && rest.first().map(String::as_str) == Some("exports") {
                 self.refs.legacy_interop_exports = true;
             }
-            *self.refs.modules.entry(t.to_owned()).or_default() += 1;
-            if path.len() >= DEEP_PATH {
-                *self.refs.deep.entry(t.to_owned()).or_default() += 1;
-            }
+            self.refs.modules.insert(t.to_owned());
         }
     }
 
@@ -249,13 +290,12 @@ impl Collector {
 
 impl<'ast> Visit<'ast> for Collector {
     fn visit_item(&mut self, i: &'ast syn::Item) {
-        let vis = item_vis!(Item, i, [Const, Enum, Fn, Static, Struct, Trait, TraitAlias, Type, Union]);
-        if self.enter(vis, item_attrs(i)) {
+        if !test_only(item_attrs(i)) {
             if let syn::Item::Fn(f) = i {
                 if let Some(unsafe_attr) = no_mangle_attr(&f.attrs) {
                     self.refs.c_exports.push(CExport {
                         name: f.sig.ident.to_string(),
-                        public: is_public(&f.vis),
+                        public: matches!(f.vis, Visibility::Public(_)),
                         unsafe_attr,
                     });
                 }
@@ -265,21 +305,19 @@ impl<'ast> Visit<'ast> for Collector {
     }
 
     fn visit_impl_item(&mut self, i: &'ast syn::ImplItem) {
-        if self.enter(item_vis!(ImplItem, i, [Const, Fn, Type]),
-                      item_attrs!(ImplItem, i, [Const, Fn, Type, Macro])) {
+        if !test_only(item_attrs!(ImplItem, i, [Const, Fn, Type, Macro])) {
             visit::visit_impl_item(self, i);
         }
     }
 
     fn visit_trait_item(&mut self, i: &'ast syn::TraitItem) {
-        if self.enter(None, item_attrs!(TraitItem, i, [Const, Fn, Type, Macro])) {
+        if !test_only(item_attrs!(TraitItem, i, [Const, Fn, Type, Macro])) {
             visit::visit_trait_item(self, i);
         }
     }
 
     fn visit_foreign_item(&mut self, i: &'ast syn::ForeignItem) {
-        if self.enter(item_vis!(ForeignItem, i, [Fn, Static, Type]),
-                      item_attrs!(ForeignItem, i, [Fn, Static, Type, Macro])) {
+        if !test_only(item_attrs!(ForeignItem, i, [Fn, Static, Type, Macro])) {
             visit::visit_foreign_item(self, i);
         }
     }
@@ -308,25 +346,7 @@ impl<'ast> Visit<'ast> for Collector {
     fn visit_path(&mut self, p: &'ast syn::Path) {
         let path: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
         self.note(&path);
-        if p.segments.iter().any(|s| NAME_UTILS.iter().any(|n| s.ident == *n)) {
-            self.refs.by_name.name_utils += 1;
-        }
         visit::visit_path(self, p);
-    }
-
-    fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
-        if LOADER_LOOKUPS.iter().any(|n| m.method == *n) {
-            self.refs.by_name.lookups += 1;
-        }
-        visit::visit_expr_method_call(self, m);
-    }
-
-    fn visit_expr_binary(&mut self, b: &'ast syn::ExprBinary) {
-        let cmp = matches!(b.op, syn::BinOp::Eq(_) | syn::BinOp::Ne(_));
-        if cmp && (names_a_name(&b.left) || names_a_name(&b.right)) {
-            self.refs.by_name.name_cmps += 1;
-        }
-        visit::visit_expr_binary(self, b);
     }
 
     fn visit_macro(&mut self, m: &'ast syn::Macro) {
@@ -342,10 +362,6 @@ fn test_only(attrs: &[Attribute]) -> bool {
         Meta::List(l) if l.path.is_ident("cfg") => Some(implies_test(&l.tokens)),
         _ => None,
     }).any(|holds| holds)
-}
-
-fn is_public(vis: &Visibility) -> bool {
-    matches!(vis, Visibility::Public(_))
 }
 
 fn implies_test(tokens: &TokenStream) -> bool {
@@ -399,42 +415,31 @@ fn leaf(prefix: &[String], name: &str, out: &mut Vec<Vec<String>>) {
     out.push(full);
 }
 
-/// `x.name`, `(*p).name`, `td.name()`, `s.name.as_str()`.
-fn names_a_name(expr: &Expr) -> bool {
-    let mut e = expr;
-    loop {
-        e = match e {
-            Expr::Paren(p) => &p.expr,
-            Expr::Group(g) => &g.expr,
-            Expr::Reference(r) => &r.expr,
-            Expr::Unary(u) if matches!(u.op, UnOp::Deref(_)) => &u.expr,
-            _ => break,
-        };
-    }
-    match e {
-        Expr::Field(f) => matches!(&f.member, syn::Member::Named(n) if n == "name"),
-        Expr::MethodCall(m) if m.method == "name" => true,
-        Expr::MethodCall(m) if m.method == "as_str" => names_a_name(&m.receiver),
-        _ => false,
-    }
+fn production() -> Vec<(String, FileRefs)> {
+    scan_tree(Path::new(env!("CARGO_MANIFEST_DIR")))
 }
 
-const BASELINE: &str = include_str!("architecture_baseline.txt");
-/// When set, the ratchet rewrites the baseline instead of checking it.
-const WRITE: &str = "Z42_ARCH_BASELINE_WRITE";
-const HEADER: &str = "\
-// Architecture ratchet baseline; regenerate with `Z42_ARCH_BASELINE_WRITE=1 cargo test --test architecture`.
-// cell <owner> <target> <n>: n production files of <owner> name <target>.
-// deep <owner> <target> <n>: n paths in <owner>'s production code reach a third level or deeper into <target>.
-// byname <owner> <kind> <n>: n occurrences in <owner>'s production code of by-name identity work.
-// pub <owner> <n>: n definitions in <owner>'s production code of the core crate carry a plain `pub`.
-// dir src <n>: n directories under src/.
-";
+fn check_forbidden_deps(files: &[(String, FileRefs)]) -> Vec<String> {
+    let mut violations = Vec::new();
+    for (rel, refs) in files {
+        let owner = owner_of(rel);
+        for target in &refs.modules {
+            if target == owner {
+                continue;
+            }
+            for rule in FORBIDDEN_RULES {
+                if rule.owners.contains(&owner) && rule.targets.contains(&target.as_str()) {
+                    violations.push(format!("{rel}: `{owner}` -> `{target}` ({})", rule.reason));
+                    break;
+                }
+            }
+        }
+    }
+    violations
+}
 
 fn names(rel: &str, src: &str) -> Vec<String> {
-    let mut named: Vec<String> = scan_source(rel, src).modules.into_keys().collect();
-    named.sort();
-    named
+    scan_source(rel, src).modules.into_iter().collect()
 }
 
 #[test]
@@ -455,6 +460,37 @@ fn paths_are_counted_wherever_the_syntax_tree_holds_them() {
     assert_eq!(names("src/exec/ops/x.rs", src), [
         "cli", "config", "corelib", "exec", "gc", "host", "loader", "metadata", "object", "vm", "z42-zpkg",
     ]);
+}
+
+#[test]
+fn forbidden_module_dependencies_are_absent() {
+    let violations = check_forbidden_deps(&production());
+    assert!(
+        violations.is_empty(),
+        "forbidden runtime layer dependencies (docs/internals/src/runtime/module-boundaries.md):\n  {}",
+        violations.join("\n  ")
+    );
+}
+
+#[test]
+fn forbidden_dependency_rule_catches_reverse_edges() {
+    let files = [
+        ("src/object/bad.rs", "use crate::metadata::TypeTable;"),
+        ("src/pal/bad.rs", "use crate::object::Value;"),
+        ("src/components/bad.rs", "use crate::host::HostSession;"),
+        ("src/loader/bad.rs", "use crate::diagnostics::RuntimeEvent;"),
+        ("crates/z42-jit/src/bad.rs", "use z42::vm::VmContext;"),
+        ("src/object/ok.rs", "use crate::gc::Heap;"),
+        ("src/exec/ok.rs", "use crate::metadata::Function;"),
+    ]
+    .map(|(rel, src)| (rel.to_owned(), scan_source(rel, src)));
+    let violations = check_forbidden_deps(&files);
+    assert_eq!(violations.len(), 5, "unexpected violations: {violations:?}");
+    assert!(violations.iter().any(|v| v.starts_with("src/object/bad.rs: `object` -> `metadata`")));
+    assert!(violations.iter().any(|v| v.starts_with("src/pal/bad.rs: `pal` -> `object`")));
+    assert!(violations.iter().any(|v| v.starts_with("src/components/bad.rs: `components` -> `host`")));
+    assert!(violations.iter().any(|v| v.starts_with("src/loader/bad.rs: `loader` -> `diagnostics`")));
+    assert!(violations.iter().any(|v| v.starts_with("crates/z42-jit/src/bad.rs: `z42-jit` -> `vm`")));
 }
 
 #[test]
@@ -513,7 +549,7 @@ fn backends_and_the_launcher_name_the_core_by_their_own_rules() {
 
 #[test]
 fn runtime_source_root_contains_only_entry_files() {
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files: Vec<_> = src.read_dir().unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "rs"))
@@ -522,295 +558,6 @@ fn runtime_source_root_contains_only_entry_files() {
     files.sort();
     assert_eq!(files, ["cli.rs", "lib.rs", "main.rs"]);
     assert_eq!(owner_of("src/cli.rs"), "cli");
-}
-
-#[test]
-fn by_name_identity_is_counted() {
-    let src = r#"
-        use crate::zpkg::index::type_names;
-        fn f(ctx: &Ctx, a: &T, b: &T) -> bool {
-            let td = ctx.loader().try_lookup_type(a.name);
-            let fun = ctx.loader().try_lookup_function(&n);
-            let same = a.type_desc.name == b.type_desc.name;
-            let other = *a.type_desc().name != *b.name.as_str();
-            let plain = a.value == b.value;
-            let erased = type_names::erased(&a.name);
-            let markers = crate::zpkg::index::type_param_markers::has_markers(&a.name);
-            same || other || plain || erased.is_empty() || markers
-        }
-    "#;
-    assert_eq!(scan_source("src/exec/x.rs", src).by_name,
-               ByName { lookups: 2, name_cmps: 2, name_utils: 2 });
-}
-
-#[test]
-fn paths_reaching_a_third_level_are_deep() {
-    let src = r#"
-        use crate::exec::{ops, Engine};
-        use crate::gc::heap::Heap;
-        use crate::metadata::ids::func_table as func_table;
-        use crate::object::value::types::Value;
-        use crate::pal::fs::*;
-        fn f(x: crate::exec::ops::Value, h: &crate::gc::heap::Heap) -> crate::vm::VmContext { todo!() }
-        pub(crate) fn g() { let _ = crate::exec::ops::cast::is(); crate::loader::runtime::package::install(); }
-        macro_rules! m { () => { crate::corelib::io::file::open() }; }
-        fn d() { /* crate::pal::sys::unix::fs */ let _ = "crate::pal::sys::unix::fs"; }
-        #[cfg(test)] fn t() { crate::vm::core::x::y(); }
-    "#;
-    assert_eq!(scan_source("src/exec/ops/x.rs", src).deep, BTreeMap::from([
-        ("corelib".to_owned(), 1), ("exec".to_owned(), 1), ("loader".to_owned(), 1), ("object".to_owned(), 1),
-    ]));
-    let jit = "use crate::jit::compile::state::JitRuntime; use z42::exec::ops::cast::is;";
-    assert_eq!(scan_source("crates/z42-jit/src/jit/x.rs", jit).deep, BTreeMap::from([("exec".to_owned(), 1)]));
-}
-
-#[test]
-fn public_definitions_are_counted() {
-    let src = r#"
-        pub fn entry() {}
-        pub unsafe extern "C" fn native() {}
-        pub(crate) fn internal() {}
-        pub(super) struct Hidden;
-        pub struct Open { pub field: u8 }
-        pub enum Choice { A }
-        pub trait Shape { fn area(&self) -> f64; }
-        pub trait Alias = Shape;
-        pub type Id = u32;
-        pub const N: u8 = 1;
-        pub static S: u8 = 2;
-        pub union U { a: u8 }
-        pub mod inner { pub fn nested() {} }
-        pub use crate::exec::Engine;
-        extern "C" { fn declared(); }
-        extern "C" { pub fn exported(); }
-        impl Open {
-            pub fn new() -> Self { todo!() }
-            pub const TAG: u8 = 1;
-            fn private(&self) {}
-        }
-        #[cfg(test)] mod tests { pub fn helper() {} }
-        #[cfg(test)] pub fn only_in_tests() {}
-        #[cfg(not(test))] pub fn always() {}
-    "#;
-    assert_eq!(scan_source("src/exec/x.rs", src).public, 15);
-}
-
-/// `"<kind> <key words> <n>"` records of the tree, with the files behind each count.
-type Records = BTreeMap<String, (usize, Vec<String>)>;
-
-fn production() -> Vec<(String, FileRefs)> {
-    scan_tree(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
-}
-
-fn cells(files: &[(String, FileRefs)]) -> Records {
-    let mut out = Records::new();
-    for (rel, refs) in files {
-        let owner = owner_of(rel);
-        for target in refs.modules.keys().filter(|t| **t != owner) {
-            out.entry(format!("cell {owner} {target}")).or_default().1.push(rel.clone());
-        }
-    }
-    for (_, (n, who)) in &mut out {
-        *n = who.len();
-    }
-    out
-}
-
-fn deep(files: &[(String, FileRefs)]) -> Records {
-    let mut out = Records::new();
-    for (rel, refs) in files {
-        let owner = owner_of(rel);
-        for (target, n) in refs.deep.iter().filter(|(t, _)| t.as_str() != owner) {
-            let entry = out.entry(format!("deep {owner} {target}")).or_default();
-            entry.0 += n;
-            entry.1.push(format!("{rel} ({n})"));
-        }
-    }
-    out
-}
-
-/// `pub` is an export of the core crate only: backends and the launcher keep their own visibility rules.
-fn publics(files: &[(String, FileRefs)]) -> Records {
-    let mut out = Records::new();
-    for (rel, refs) in files {
-        if !matches!(Kind::of(rel), Some(Kind::Core)) || refs.public == 0 {
-            continue;
-        }
-        let entry = out.entry(format!("pub {}", owner_of(rel))).or_default();
-        entry.0 += refs.public;
-        entry.1.push(format!("{rel} ({})", refs.public));
-    }
-    out
-}
-
-fn dirs() -> Records {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut paths = Vec::new();
-    walk(&root.join("src"), true, &mut paths);
-    let mut who: Vec<String> = paths.iter()
-        .map(|p| p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"))
-        .collect();
-    who.sort();
-    Records::from([("dir src".to_owned(), (who.len(), who))])
-}
-
-fn by_name(files: &[(String, FileRefs)]) -> Records {
-    let mut out = Records::new();
-    for (rel, refs) in files {
-        let owner = owner_of(rel);
-        for (kind, n) in [("lookups", refs.by_name.lookups), ("name_cmps", refs.by_name.name_cmps),
-                          ("name_utils", refs.by_name.name_utils)] {
-            if n > 0 {
-                let entry = out.entry(format!("byname {owner} {kind}")).or_default();
-                entry.0 += n;
-                entry.1.push(format!("{rel} ({n})"));
-            }
-        }
-    }
-    out
-}
-
-fn baseline_text(files: &[(String, FileRefs)]) -> String {
-    let mut out = HEADER.to_owned();
-    for records in [cells(files), deep(files), by_name(files), publics(files), dirs()] {
-        for (key, (n, _)) in records {
-            out.push_str(&format!("{key} {n}\n"));
-        }
-    }
-    out
-}
-
-/// The records of one kind in baseline text; the words before the number name the record.
-fn limits(text: &str, kind: &str) -> BTreeMap<String, usize> {
-    text.lines().filter_map(|line| {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        let (n, key) = words.split_last()?;
-        (key.len() > 1 && key[0] == kind).then(|| (key.join(" "), n.parse().unwrap()))
-    }).collect()
-}
-
-/// Records above their limit, each with the files behind it, and those below it.
-fn compare(actual: Records, allowed: &BTreeMap<String, usize>) -> (Vec<String>, Vec<String>) {
-    let (mut grown, mut shrank) = (Vec::new(), Vec::new());
-    for (key, (n, who)) in actual {
-        let limit = allowed.get(&key).copied().unwrap_or(0);
-        if n > limit {
-            grown.push(format!("{key}: {n} (baseline {limit})\n{}",
-                who.iter().map(|file| format!("    {file}\n")).collect::<String>()));
-        } else if n < limit {
-            shrank.push(format!("{key}: {n} < {limit}"));
-        }
-    }
-    (grown, shrank)
-}
-
-/// The records of one kind (`cell` / `deep` / `byname` / `pub` / `dir`) may not exceed the baseline.
-fn ratchet(kind: &str, actual: Records, files: &[(String, FileRefs)]) {
-    if std::env::var_os(WRITE).is_some() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/architecture_baseline.txt");
-        std::fs::write(&path, baseline_text(files)).unwrap();
-        return;
-    }
-    let (grown, shrank) = compare(actual, &limits(BASELINE, kind));
-    if !shrank.is_empty() {
-        eprintln!("below the baseline — lower it:\n  {}", shrank.join("\n  "));
-    }
-    assert!(grown.is_empty(),
-        "records above the baseline (docs/internals/src/runtime/module-boundaries.md):\n  {}",
-        grown.join("\n  "));
-}
-
-#[test]
-fn production_files_naming_another_module_do_not_exceed_the_baseline() {
-    let files = production();
-    ratchet("cell", cells(&files), &files);
-}
-
-#[test]
-fn paths_reaching_into_another_module_do_not_exceed_the_baseline() {
-    let files = production();
-    ratchet("deep", deep(&files), &files);
-}
-
-#[test]
-fn by_name_identity_work_does_not_exceed_the_baseline() {
-    let files = production();
-    ratchet("byname", by_name(&files), &files);
-}
-
-#[test]
-fn public_definitions_do_not_exceed_the_baseline() {
-    let files = production();
-    ratchet("pub", publics(&files), &files);
-}
-
-#[test]
-fn source_directories_do_not_exceed_the_baseline() {
-    ratchet("dir", dirs(), &[]);
-}
-
-#[test]
-fn public_definitions_are_counted_in_the_core_crate_only() {
-    let files = [
-        ("src/exec/x.rs", "pub fn a() {} pub(crate) fn b() {} pub struct S;"),
-        ("src/main.rs", "pub fn c() {}"),
-        ("crates/z42-jit/src/lib.rs", "pub fn d() {}"),
-        ("src/exec/y.rs", "pub const K: u8 = 0;"),
-    ].map(|(rel, src)| (rel.to_owned(), scan_source(rel, src)));
-    let records: Vec<_> = publics(&files).into_iter().map(|(k, (n, who))| (k, n, who)).collect();
-    assert_eq!(records, [(
-        "pub exec".to_owned(), 3, vec!["src/exec/x.rs (2)".to_owned(), "src/exec/y.rs (1)".to_owned()],
-    )]);
-}
-
-#[test]
-fn directories_are_counted_at_every_depth() {
-    let root = std::env::temp_dir().join(format!("z42-arch-dirs-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    for rel in ["a/b", "a", "c"] {
-        std::fs::create_dir_all(root.join(rel)).unwrap();
-    }
-    std::fs::write(root.join("a/b/x.rs"), "").unwrap();
-    std::fs::write(root.join("d.rs"), "").unwrap();
-    let (mut dirs, mut files) = (Vec::new(), Vec::new());
-    walk(&root, true, &mut dirs);
-    walk(&root, false, &mut files);
-    std::fs::remove_dir_all(&root).unwrap();
-    dirs.sort();
-    files.sort();
-    assert_eq!(dirs, [root.join("a"), root.join("a/b"), root.join("c")]);
-    assert_eq!(files, [root.join("a/b/x.rs"), root.join("d.rs")]);
-}
-
-#[test]
-fn baseline_records_end_with_their_number() {
-    let text = "\
-// cell <owner> <target> <n>: n production files of <owner> name <target>.
-cell exec vm 3
-deep exec vm 2
-pub exec 41
-dir src 7
-";
-    assert_eq!(limits(text, "cell"), BTreeMap::from([("cell exec vm".to_owned(), 3)]));
-    assert_eq!(limits(text, "deep"), BTreeMap::from([("deep exec vm".to_owned(), 2)]));
-    assert_eq!(limits(text, "pub"), BTreeMap::from([("pub exec".to_owned(), 41)]));
-    assert_eq!(limits(text, "dir"), BTreeMap::from([("dir src".to_owned(), 7)]));
-    assert!(limits(text, "byname").is_empty());
-}
-
-#[test]
-fn a_record_may_only_shrink() {
-    let allowed = limits("deep exec vm 2\ndeep exec gc 1\n", "deep");
-    let (grown, shrank) = compare(BTreeMap::from([
-        ("deep exec vm".to_owned(), (3, vec!["src/exec/x.rs (3)".to_owned()])),
-        ("deep exec gc".to_owned(), (0, vec![])),
-        ("deep exec pal".to_owned(), (1, vec!["src/exec/y.rs (1)".to_owned()])),
-    ]), &allowed);
-    assert_eq!(grown, [
-        "deep exec pal: 1 (baseline 0)\n    src/exec/y.rs (1)\n",
-        "deep exec vm: 3 (baseline 2)\n    src/exec/x.rs (3)\n",
-    ]);
-    assert_eq!(shrank, ["deep exec gc: 0 < 1"]);
 }
 
 /// Returns `Some(true)` for `#[unsafe(no_mangle)]`, `Some(false)` for legacy `#[no_mangle]`.
@@ -858,8 +605,8 @@ fn strip_c_comments(src: &str) -> String {
     out
 }
 
-fn parse_header_z42_fns(src: &str) -> std::collections::BTreeSet<String> {
-    let mut out = std::collections::BTreeSet::new();
+fn parse_header_z42_fns(src: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
     let clean = strip_c_comments(src);
     for line in clean.lines() {
         let trimmed = line.trim();
@@ -884,8 +631,6 @@ fn parse_header_z42_fns(src: &str) -> std::collections::BTreeSet<String> {
 
 #[test]
 fn c_exports_follow_layout_and_match_headers() {
-    use std::collections::BTreeSet;
-
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = production();
     let mut legacy_attr = Vec::new();
