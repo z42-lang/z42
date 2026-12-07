@@ -81,8 +81,8 @@ z42c 只用**种子编译器**（上一个 nightly）编得过的语言子集写
 `z42c build --workspace` 构建全部 14 个成员，包含 `z42.doc`。
 
 开发构建与两代自举均传入 `--workspace-in-process`，在同一 VM 内按图构建各包并复用依赖扫描，
-包内仍可并行。手动构建可用 `z42c build --workspace --release --package-jobs 4`，
-由隔离的 worker 并行构建已就绪的包。显式图要求独立的成员输出目录。
+包内仍可并行。编译器工作区没有编译器插件，不带 `--package-jobs` 的 `z42c build --workspace --release`
+缺省也走这条路径。要由隔离的 worker 并行构建已就绪的包，加 `--package-jobs 4`。显式图要求独立的成员输出目录。
 
 **stdlib 由 z42c 构建**：`xtask build stdlib` 用 z42vm 跑 `z42c.driver.zpkg build --workspace --workspace-in-process --release`，per-member 落 `artifacts/build/libraries/<name>/<profile>/dist/`，再 verify + 装配 flat view。整个 stdlib 构建同时是 z42c 的 dogfood。
 

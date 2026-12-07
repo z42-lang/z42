@@ -17,15 +17,16 @@ pub struct BuiltinCatalog {
 }
 
 impl BuiltinCatalog {
-    pub const fn new(records: &'static [BuiltinInfo]) -> Self {
+    #[cfg(test)]
+    pub(crate) const fn new(records: &'static [BuiltinInfo]) -> Self {
         Self { records: std::borrow::Cow::Borrowed(records), reserved: Vec::new(), index: OnceLock::new() }
     }
 
-    pub fn from_records(records: Vec<BuiltinInfo>) -> Self {
+    pub(crate) fn from_records(records: Vec<BuiltinInfo>) -> Self {
         Self { records: std::borrow::Cow::Owned(records), reserved: Vec::new(), index: OnceLock::new() }
     }
 
-    pub fn with_reserved_names(mut self, names: Vec<&'static str>) -> Self { self.reserved = names; self.index = OnceLock::new(); self }
+    pub(crate) fn with_reserved_names(mut self, names: Vec<&'static str>) -> Self { self.reserved = names; self.index = OnceLock::new(); self }
 
     pub fn id_of(&self, name: &str) -> Option<BuiltinId> {
         self.index.get_or_init(|| {
@@ -38,7 +39,7 @@ impl BuiltinCatalog {
         }).get(name).copied().flatten().map(BuiltinId)
     }
 
-    pub(crate) fn folds_frameless(&self, id: u32) -> bool {
+    pub fn folds_frameless(&self, id: u32) -> bool {
         self.records.get(id as usize).is_some_and(|info| info.frameless)
     }
 
