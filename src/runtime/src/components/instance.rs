@@ -26,6 +26,7 @@ struct SharedServices {
 }
 struct ServiceContext {
     shared: Arc<SharedServices>,
+    #[cfg(test)]
     allowed: Vec<ComponentId>,
 }
 
@@ -98,6 +99,7 @@ unsafe extern "C" fn query_component(
 /// Production components never query peers by ID: dependencies are resolved
 /// through the descriptor's dependency closure by the management layer, so the
 /// protocol slot answers UNAVAILABLE outside internal test builds.
+#[cfg(not(test))]
 unsafe extern "C" fn query_component_unavailable(
     _vm: VmHandle,
     _component: ComponentId,
@@ -145,6 +147,7 @@ impl Drop for Instance {
 impl Instance {
     fn create(factory: Arc<Factory>, shared: Arc<SharedServices>) -> Result<Arc<Self>> {
         let context = Arc::new(ServiceContext {
+            #[cfg(test)]
             allowed: factory.dependencies.clone(),
             shared,
         });

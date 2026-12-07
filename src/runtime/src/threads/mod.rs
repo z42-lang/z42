@@ -29,7 +29,7 @@
 //! use z42::threads::safepoint::NativeParkGuard;
 //! ```
 mod gc;
-pub(crate) use gc::{attach_mutator, detach_mutator, wire_gc_pressure};
+pub(crate) use gc::{attach_context, detach_context, wire_gc_pressure};
 mod roots;
 pub(crate) use roots::install_vm_roots;
 pub mod safepoint;

@@ -118,7 +118,7 @@ impl ThreadState {
     /// # Safety
     /// The context belongs to this Core, is registered exactly once, and stays
     /// pinned and live until its Drop removes the entry.
-    pub(crate) unsafe fn register_context(&self, context: Pin<&VmContext>) {
+    pub(super) unsafe fn register_context(&self, context: Pin<&VmContext>) {
         let mut phase = self.gc_phase.lock();
         while matches!(*phase, GcPhase::Marking) { self.gc_phase_cv.wait(&mut phase); }
         self.vm_contexts.lock().push(VmContextPtr(std::ptr::from_ref(context.get_ref())));
@@ -126,7 +126,7 @@ impl ThreadState {
 
     /// `retain` runs under the registry lock, so a concurrent walk sees the departing
     /// context's state exactly once: either in the registry or already retained.
-    pub(crate) fn deregister_context(
+    pub(super) fn deregister_context(
         &self,
         context: &VmContext,
         retain: impl FnOnce(&VmContext),
