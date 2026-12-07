@@ -67,7 +67,7 @@ pub(crate) fn erased_iface_slot_key(key: &str) -> Option<String> {
 }
 
 /// Fallback linear walk used when TypeDesc is missing (e.g. stdlib stubs).
-pub fn resolve_virtual<'m>(module: &'m Module, class_name: &str, method: &str) -> Result<&'m Function> {
+pub(crate) fn resolve_virtual<'m>(module: &'m Module, class_name: &str, method: &str) -> Result<&'m Function> {
     let mut cur = class_name;
     loop {
         let qualified = format!("{}.{}", cur, method);

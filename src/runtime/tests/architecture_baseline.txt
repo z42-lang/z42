@@ -117,15 +117,13 @@ cell z42-profiler pal 2
 deep corelib z42-zpkg 22
 deep exec z42-zpkg 20
 deep loader z42-zpkg 4
-deep metadata z42-zpkg 6
+deep metadata z42-zpkg 5
 deep object z42-zpkg 8
 deep z42-interp exec 85
-deep z42-interp metadata 10
 deep z42-interp object 5
 deep z42-interp z42-zpkg 3
 deep z42-jit exec 64
 deep z42-jit gc 1
-deep z42-jit metadata 16
 deep z42-jit object 10
 deep z42-jit z42-zpkg 4
 byname config name_cmps 2
@@ -154,9 +152,9 @@ pub gc 116
 pub host 52
 pub interop 46
 pub loader 80
-pub metadata 186
+pub metadata 84
 pub object 336
 pub pal 24
 pub threads 10
-pub vm 58
+pub vm 57
 dir src 48

@@ -6,7 +6,7 @@ use super::{StaticTable, CctorRegistry, StaticUnionSlot};
 pub struct StaticFields<'a> { table: &'a StaticTable, cctors: &'a CctorRegistry }
 impl<'a> StaticFields<'a> {
     #[inline]
-    pub fn new(table: &'a StaticTable, cctors: &'a CctorRegistry) -> Self { Self { table, cctors } }
+    pub(crate) fn new(table: &'a StaticTable, cctors: &'a CctorRegistry) -> Self { Self { table, cctors } }
 }
 
 
@@ -22,7 +22,7 @@ impl StaticFields<'_> {
     /// Resolve (or lazy-allocate) a `StaticFieldId` for the given full-qualified
     /// static-field name. Idempotent. Called by `metadata::resolve` at module
     /// load and by hot paths on cache miss (cross-zpkg lazy fields).
-    pub fn resolve(&self, name: &str) -> crate::object::tokens::StaticFieldId {
+    pub(crate) fn resolve(&self, name: &str) -> crate::object::tokens::StaticFieldId {
         self.table.resolve(name)
     }
 
@@ -48,7 +48,7 @@ impl StaticFields<'_> {
     /// Hot-path read by id: one acquire load of the cell's tag word (and a relaxed load of
     /// its payload for a primitive). `Value::Null` for an id never allocated.
     #[inline]
-    pub fn get(&self, id: crate::object::tokens::StaticFieldId) -> Value {
+    pub(crate) fn get(&self, id: crate::object::tokens::StaticFieldId) -> Value {
         self.table.get(id)
     }
 
@@ -56,7 +56,7 @@ impl StaticFields<'_> {
     /// boxed into it (`tparam_cell`), which needs the thread's active heap — the only way this
     /// fails (a context with no frame running).
     #[inline]
-    pub fn set(&self, id: crate::object::tokens::StaticFieldId, val: Value) -> anyhow::Result<()> {
+    pub(crate) fn set(&self, id: crate::object::tokens::StaticFieldId, val: Value) -> anyhow::Result<()> {
         self.table.set(id, &val)
     }
 
@@ -80,7 +80,7 @@ impl StaticFields<'_> {
     /// Lazy default-initialisation of a declared value-type static field read as never written:
     /// install `zero` unless something was written meanwhile, and return the field's value
     /// (`StaticTable::init_default`). `field_id` `None` = by name (allocating the id).
-    pub fn init_default(
+    pub(crate) fn init_default(
         &self, field: &str, field_id: Option<crate::object::tokens::StaticFieldId>, zero: &Value,
     ) -> anyhow::Result<Value> {
         let id = field_id.unwrap_or_else(|| self.resolve(field));

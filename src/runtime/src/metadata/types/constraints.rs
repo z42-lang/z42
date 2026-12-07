@@ -9,7 +9,7 @@ use crate::metadata::Module;
 /// Validate constraint references after `build_type_registry`. A base-class
 /// constraint on a type must resolve unless it is supplied by `Std.*`.
 /// Method constraints and interface references may name lazy dependencies.
-pub fn verify_constraints(module: &Module) -> Result<()> {
+pub(crate) fn verify_constraints(module: &Module) -> Result<()> {
     for cls in module.type_registry.values() {
         let tp_names: Vec<&str> = cls.type_params().iter().map(|s| s.as_str()).collect();
         for bundle in cls.type_param_constraints() {

@@ -20,7 +20,7 @@ pub struct RuntimeState {
 }
 
 impl RuntimeState {
-    pub fn new(module: Option<Arc<Module>>, builtins: &'static super::builtins::BuiltinCatalog) -> Self {
+    pub(crate) fn new(module: Option<Arc<Module>>, builtins: &'static super::builtins::BuiltinCatalog) -> Self {
         // Each VM gets its own tables; immutable package data remains shared by the module.
         let funcs = Arc::new(FuncTable::new(module.clone()));
         let types = Arc::new(TypeTable::new(module.as_deref()));
@@ -38,26 +38,26 @@ impl RuntimeState {
 
 /// Per-thread front caches contain only complete, stable lookup answers.
 /// Explicit module reload clears them all together; no cache owns its context.
-pub struct ThreadRuntimeState {
-    pub subclass_memo: parking_lot::Mutex<rustc_hash::FxHashMap<u64, bool>>,
-    pub isa_cache: super::dispatch::isa_cache::IsaCache,
-    pub type_lookup_cache: parking_lot::Mutex<rustc_hash::FxHashMap<Box<str>, Arc<crate::object::TypeDesc>>>,
-    pub fn_lookup_cache: parking_lot::Mutex<rustc_hash::FxHashMap<Box<str>, Arc<super::Function>>>,
+pub(crate) struct ThreadRuntimeState {
+    pub(crate) subclass_memo: parking_lot::Mutex<rustc_hash::FxHashMap<u64, bool>>,
+    pub(crate) isa_cache: super::dispatch::isa_cache::IsaCache,
+    pub(crate) type_lookup_cache: parking_lot::Mutex<rustc_hash::FxHashMap<Box<str>, Arc<crate::object::TypeDesc>>>,
+    pub(crate) fn_lookup_cache: parking_lot::Mutex<rustc_hash::FxHashMap<Box<str>, Arc<super::Function>>>,
     /// `is` / `as` on a generic instance, which the descriptor cache cannot hold: keyed by
     /// (definition TypeId, type-argument entry id, target key); concrete arguments only.
-    pub inst_isa_memo: parking_lot::Mutex<rustc_hash::FxHashMap<(u32, u32, u32), bool>>,
+    pub(crate) inst_isa_memo: parking_lot::Mutex<rustc_hash::FxHashMap<(u32, u32, u32), bool>>,
     /// `new T[n]` element for a receiver: (receiver TypeId, type-argument entry id, owner
     /// hash, index) → (owner, bound element). The owner is compared on a hit.
-    pub type_param_elem_memo: parking_lot::Mutex<rustc_hash::FxHashMap<
+    pub(crate) type_param_elem_memo: parking_lot::Mutex<rustc_hash::FxHashMap<
         (u32, u32, u64, u32), (Option<Box<str>>, (Option<TypeParamElem>, Option<ElemType>))>,
     >,
     /// `new T[n]` element name for a receiver when the element carries class-level markers
     /// only: (element, receiver TypeId, type-argument entry id) → the bound element.
-    pub array_elem_memo: parking_lot::Mutex<rustc_hash::FxHashMap<(usize, u32, u32), ElemType>>,
+    pub(crate) array_elem_memo: parking_lot::Mutex<rustc_hash::FxHashMap<(usize, u32, u32), ElemType>>,
 }
 
 impl ThreadRuntimeState {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             subclass_memo: Default::default(),
             isa_cache: super::dispatch::isa_cache::IsaCache::new(),
@@ -84,10 +84,10 @@ impl ThreadRuntimeState {
 }
 
 impl RuntimeState {
-    pub fn current_type_desc(&self, declaration: Arc<crate::object::TypeDesc>) -> Arc<crate::object::TypeDesc> {
+    pub(crate) fn current_type_desc(&self, declaration: Arc<crate::object::TypeDesc>) -> Arc<crate::object::TypeDesc> {
         self.types.get_arc(declaration.id).unwrap_or(declaration)
     }
-    pub fn callable_fn(&self, id: crate::object::tokens::FnId) -> Option<&super::Function> {
+    pub(crate) fn callable_fn(&self, id: crate::object::tokens::FnId) -> Option<&super::Function> {
         self.module.as_ref()?;
         self.funcs.get(id)
     }

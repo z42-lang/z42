@@ -51,7 +51,7 @@ impl SuperInstr {
     /// are cold/hand-built). `reg_types` is the function's per-register static type
     /// table (empty when unavailable → all fusions stay untyped). Returns the fused
     /// tail or `None`.
-    pub fn recognize(block: &BasicBlock, targets: &BranchTargets, reg_types: &[IrType], typing_enabled: bool) -> Option<SuperInstr> {
+    pub(crate) fn recognize(block: &BasicBlock, targets: &BranchTargets, reg_types: &[IrType], typing_enabled: bool) -> Option<SuperInstr> {
         // ── rule: cmp + BrCond → CmpBr ──────────────────────────────────────
         if let (Terminator::BrCond { cond, .. }, BranchTargets::BrCond(t, f)) =
             (&block.terminator, targets)

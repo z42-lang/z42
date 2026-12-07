@@ -61,7 +61,7 @@ const OWNER_EXEMPT: u8 = 1;
 const OWNER_CHECK: u8 = 2;
 
 /// The cached owner answer of a static field (see [`StaticCell`]).
-pub enum StaticOwner<'a> {
+pub(crate) enum StaticOwner<'a> {
     Unknown,
     Exempt,
     Check(&'a TypeDesc),
@@ -85,13 +85,13 @@ impl StaticCell {
     }
 
     #[inline(always)]
-    pub fn load(&self) -> Value {
+    pub(crate) fn load(&self) -> Value {
         tparam_cell::load(&self.cells(), W0, W1)
     }
 
     /// Write `v`. Nothing to hand to a write barrier: statics are roots.
     #[inline(always)]
-    pub fn store(&self, v: &Value) -> anyhow::Result<()> {
+    pub(crate) fn store(&self, v: &Value) -> anyhow::Result<()> {
         tparam_cell::store(&self.cells(), W0, W1, v).map(|_| ())
     }
 
@@ -103,7 +103,7 @@ impl StaticCell {
 
     /// The cached type-init owner answer (one acquire load; `Check` adds one relaxed load).
     #[inline(always)]
-    pub fn owner(&self) -> StaticOwner<'_> {
+    pub(crate) fn owner(&self) -> StaticOwner<'_> {
         match self.owner_state.load(Ordering::Acquire) {
             OWNER_EXEMPT => StaticOwner::Exempt,
             OWNER_CHECK => {
@@ -154,7 +154,7 @@ pub struct StaticTable {
 
 impl StaticTable {
     /// The id of `name`, allocating it (and its cell) on first use. Idempotent.
-    pub fn resolve(&self, name: &str) -> StaticFieldId {
+    pub(crate) fn resolve(&self, name: &str) -> StaticFieldId {
         let mut idx = self.index.lock();
         if let Some(&id) = idx.get(name) {
             return StaticFieldId(id);
@@ -181,25 +181,25 @@ impl StaticTable {
     }
 
     /// The id of `name` if it has one.
-    pub fn id_of(&self, name: &str) -> Option<StaticFieldId> {
+    pub(crate) fn id_of(&self, name: &str) -> Option<StaticFieldId> {
         self.index.lock().get(name).map(|&id| StaticFieldId(id))
     }
 
     /// The cell of `id` (`None` for an id never allocated).
     #[inline(always)]
-    pub fn cell(&self, id: StaticFieldId) -> Option<&StaticCell> {
+    pub(crate) fn cell(&self, id: StaticFieldId) -> Option<&StaticCell> {
         self.cells.get(id.0 as usize)
     }
 
     /// Read `id`; `null` for an id never allocated.
     #[inline]
-    pub fn get(&self, id: StaticFieldId) -> Value {
+    pub(crate) fn get(&self, id: StaticFieldId) -> Value {
         self.cell(id).map_or(Value::Null, StaticCell::load)
     }
 
     /// Write `id`, growing the table when the id was handed out without a cell (ids only come from
     /// [`Self::resolve`], so that is a defensive path).
-    pub fn set(&self, id: StaticFieldId, v: &Value) -> anyhow::Result<()> {
+    pub(crate) fn set(&self, id: StaticFieldId, v: &Value) -> anyhow::Result<()> {
         match self.cell(id) {
             Some(c) => c.store(v),
             None => self.grown(id).store(v),
@@ -253,7 +253,7 @@ impl StaticTable {
     }
 
     /// Every field back to `null` / never written; ids (and so every resolved site) stay valid.
-    pub fn clear(&self) {
+    pub(crate) fn clear(&self) {
         for i in 0..self.cells.len() {
             if let Some(c) = self.cells.get(i) {
                 c.reset();
@@ -284,7 +284,7 @@ impl StaticTable {
 
     /// Number of allocated ids (tests).
     #[cfg(all(test, z42_test_facade))]
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.cells.len()
     }
 }

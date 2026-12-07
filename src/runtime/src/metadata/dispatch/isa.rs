@@ -33,13 +33,14 @@ pub(crate) fn erased_instance_matches(
 /// the element of an array target and the element recorded by `ArrayNew` with the same function,
 /// so the comparison is by name; [`type_name_matches`] adds the cases a name cannot decide.
 /// An element-less array (`""`: built by the runtime without an element type) matches any `X[]`.
-pub fn array_isa(elem: &str, target: &str) -> bool {
+#[cfg(test)]
+pub(crate) fn array_isa(elem: &str, target: &str) -> bool {
     array_isa_with_nominal_types(elem, target, |_| false)
 }
 
 /// Check array identity with the caller's registered nominal types. Bare names
 /// can name global types as well as erased generic parameters.
-pub fn array_isa_with_nominal_types(
+pub(crate) fn array_isa_with_nominal_types(
     elem: &str,
     target: &str,
     is_nominal: impl Fn(&str) -> bool,
@@ -116,7 +117,6 @@ pub(crate) fn split_top_level_args(s: &str) -> Vec<&str> {
 }
 
 // An open argument is a property of the argument's spelling, decided where markers are spelled.
-pub use crate::zpkg::index::type_param_markers::is_open_type_arg;
 pub(crate) use crate::zpkg::index::type_param_markers::is_keyword_type_name;
 
 /// complete-generic-class-identity P2: does the instantiated type name `full` match a test
