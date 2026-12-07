@@ -18,7 +18,7 @@ use super::error::{ArrayOp, OpError, OpResult};
 /// 下标检查：`I64` 且落在 `[0, len)` → `usize`；越界（含负数）→ `IndexOutOfRangeException`；
 /// 非整数 → 内部错误（编译器保证下标是整数）。
 #[inline(always)]
-pub fn checked_index(op: ArrayOp, idx: &Value, len: usize) -> OpResult<usize> {
+pub(crate) fn checked_index(op: ArrayOp, idx: &Value, len: usize) -> OpResult<usize> {
     match idx {
         Value::I64(n) if (*n as u64) < len as u64 => Ok(*n as usize),
         Value::I64(n) => Err(OpError::index_out_of_range(*n, len)),
@@ -143,14 +143,14 @@ pub fn check_elem_addr(arr: &Value, idx: &Value) -> OpResult<(ArrRef, usize)> {
 }
 
 /// 经 `ref` 读元素（`RefKind::Array`）。
-pub fn elem_load(ctx: &VmContext, gc: &ArrRef, i: usize) -> OpResult<Value> {
+pub(crate) fn elem_load(ctx: &VmContext, gc: &ArrRef, i: usize) -> OpResult<Value> {
     let a = gc.borrow();
     if i >= a.len() { return Err(OpError::index_out_of_range(i as i64, a.len())); }
     super::array_bulk::elem_get_boxed(ctx, gc, i)
 }
 
 /// 经 `ref` 写元素：与 `ArraySet` 同一条写入 + 写屏障规则。
-pub fn elem_store(ctx: &VmContext, gc: &ArrRef, i: usize, v: &Value) -> OpResult<()> {
+pub(crate) fn elem_store(ctx: &VmContext, gc: &ArrRef, i: usize, v: &Value) -> OpResult<()> {
     let len = gc.borrow().len();
     if i >= len { return Err(OpError::index_out_of_range(i as i64, len)); }
     crate::object::store_array_element(ctx.heap(), gc, i, v);
@@ -161,7 +161,7 @@ pub fn elem_store(ctx: &VmContext, gc: &ArrRef, i: usize, v: &Value) -> OpResult
 
 /// `ArrayNew` 的长度：非负 `I64`；负数 → `OverflowException`；非整数 → 内部错误。
 #[inline]
-pub fn array_size(len: &Value) -> OpResult<usize> {
+pub(crate) fn array_size(len: &Value) -> OpResult<usize> {
     match len {
         Value::I64(n) if *n >= 0 => Ok(*n as usize),
         Value::I64(n) => Err(OpError::negative_array_size(*n)),
@@ -245,7 +245,7 @@ fn substituted_elem(ctx: &VmContext, element: ElemType, method_args: &[String], 
 
 /// `new T[n]`'s element type as bound at run time: the argument's name, interned. `None` when
 /// the parameter is not bound here (the array keeps reporting `T`).
-pub fn type_param_bound_elem(arg: Option<&str>) -> Option<ElemType> {
+pub(crate) fn type_param_bound_elem(arg: Option<&str>) -> Option<ElemType> {
     arg.filter(|a| !a.is_empty() && !crate::zpkg::index::type_param_markers::has_markers(a)).map(ElemType::intern)
 }
 
@@ -421,7 +421,7 @@ pub(crate) fn elem_mode(ctx: &VmContext, element_type: ElemType, type_param: boo
 
 /// 把一个 struct 值打包进刚分配的 `struct[]` 的第 `i` 个元素（`new P[]{ p1, p2 }`）。
 /// 源是 arena `StructRef` 或装箱 `BoxedStruct`；`Null` = 默认值（元素保持零初始化）。
-pub fn pack_struct_elem(ctx: &VmContext, arr: &ArrayObj, i: usize, v: &Value) -> OpResult<()> {
+pub(crate) fn pack_struct_elem(ctx: &VmContext, arr: &ArrayObj, i: usize, v: &Value) -> OpResult<()> {
     if let Some(layout) = arr.inline_union_layout() {
         return write_inline_union(ctx, arr, i, v, layout);
     }

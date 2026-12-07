@@ -92,7 +92,7 @@ pub fn overflow(ctx: &crate::vm::VmContext) -> anyhow::Error {
 /// Uses the same VM flag, stack report, and unwinding as a stack overflow.
 #[cold]
 #[inline(never)]
-pub fn fatal_error(ctx: &crate::vm::VmContext, what: &str) -> anyhow::Error {
+pub(crate) fn fatal_error(ctx: &crate::vm::VmContext, what: &str) -> anyhow::Error {
     record(ctx, |_| what.to_string());
     anyhow::anyhow!("{FATAL_PREFIX}{what}")
 }

@@ -25,7 +25,7 @@ use anyhow::{bail, Result};
 
 /// Copy a struct blob into a fresh heap object with boxed identity.
 /// A fresh box is unreachable until returned, so its initial writes need no barrier.
-pub fn box_struct_blob(
+pub(crate) fn box_struct_blob(
     ctx: &VmContext, type_name: &str, bytes: &[u8], refs: &[Value],
 ) -> Result<Value> {
     let td = ctx.loader().try_lookup_type(type_name).ok_or_else(|| {
@@ -54,7 +54,7 @@ fn snapshot_struct_leaf(
 
 /// Read a named field from an erased struct box. Reflection and FieldGet share
 /// layout validation and copy nested struct values into a fresh box.
-pub fn boxed_struct_field_get(
+pub(crate) fn boxed_struct_field_get(
     ctx: &VmContext, gc: &crate::object::ObjRef, name: &str,
 ) -> Result<Value> {
     use crate::object::prim_width;
@@ -183,7 +183,7 @@ pub fn as_struct_ref(v: &Value, what: &str) -> Result<(u32, u32)> {
 // builtin 与 vcall 两条路对同两个值答案一致。
 
 /// Default field hash across frame, array-element, and boxed struct representations.
-pub fn struct_value_hash(ctx: &VmContext, value: &Value) -> Result<Option<i64>> {
+pub(crate) fn struct_value_hash(ctx: &VmContext, value: &Value) -> Result<Option<i64>> {
     use crate::object::value::hash_struct_payload;
 
     let hash = match &value.unproject_interface() {
@@ -354,7 +354,7 @@ fn struct_payload_eq(ctx: &VmContext, a: &Value, b: &Value, same_type: bool) -> 
 
 /// Default equality when invoked directly on the ValueType declaration. Ordinary
 /// boxed calls can select the concrete type's compiled field comparison.
-pub fn value_type_equals(ctx: &VmContext, a: &Value, b: &Value) -> Result<bool> {
+pub(crate) fn value_type_equals(ctx: &VmContext, a: &Value, b: &Value) -> Result<bool> {
     value_type_equals_nested(ctx, a, b, 0)
 }
 

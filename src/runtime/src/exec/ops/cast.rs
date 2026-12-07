@@ -84,7 +84,7 @@ fn reference_or_primitive_matches(
 
 /// Array type tests consult the declaring module and its loader only when a
 /// mismatching bare name could be an erased type argument.
-pub fn array_isa_in_registry(
+pub(crate) fn array_isa_in_registry(
     ctx: &VmContext,
     module: Option<&crate::metadata::Module>,
     elem: &str,
@@ -111,7 +111,7 @@ pub(crate) fn array_type_is_registered(ctx: &VmContext, module: Option<&crate::m
 /// add-reflection-assignable-from: at each level the type's declared interfaces (FQ-named) are
 /// compared against `target` — so `circle is IShape` / `as IShape` / `IsAssignableFrom` work for
 /// interfaces; transitive interfaces too (`iface_reaches_td`).
-pub fn is_subclass_or_eq_td(
+pub(crate) fn is_subclass_or_eq_td(
     ctx: &VmContext,
     registry: &rustc_hash::FxHashMap<String, std::sync::Arc<TypeDesc>>,
     derived: &str,
@@ -257,7 +257,7 @@ fn instance_isa(
 }
 
 /// Match the exact type for unboxing; imported boxes carry arguments on the instance.
-pub fn boxed_struct_exact_type(boxed: &crate::object::ObjRef, target: &str) -> bool {
+pub(crate) fn boxed_struct_exact_type(boxed: &crate::object::ObjRef, target: &str) -> bool {
     let args = boxed.type_args();
     if boxed.type_desc().name == target {
         return true;
@@ -277,7 +277,7 @@ pub fn boxed_struct_exact_type(boxed: &crate::object::ObjRef, target: &str) -> b
 /// - an integer, `T` bound to an enum type ([`integer_as_enum_isa`]).
 ///
 /// `false` = no extra match; the ordinary test decides.
-pub fn bound_param_extra_isa(
+pub(crate) fn bound_param_extra_isa(
     ctx: &VmContext,
     registry: &rustc_hash::FxHashMap<String, std::sync::Arc<TypeDesc>>,
     v: &Value,
@@ -337,7 +337,7 @@ fn integer_as_enum_isa(
 /// An **unboxed** value struct (`StructRef` — a `T`-typed value in a generic body, a struct that
 /// reached an `object` slot unboxed) against a target: its precise type comes from the arena slot,
 /// the rest of the answer from that type's descriptor (interfaces, `Std.Object`).
-pub fn struct_ref_isa(
+pub(crate) fn struct_ref_isa(
     ctx: &VmContext,
     registry: &rustc_hash::FxHashMap<String, std::sync::Arc<crate::object::TypeDesc>>,
     idx: u32, frame_id: u32, class_name: &str,
@@ -350,7 +350,7 @@ pub fn struct_ref_isa(
 }
 
 /// Test a projected struct value using the type of the viewed storage.
-pub fn struct_view_isa(
+pub(crate) fn struct_view_isa(
     ctx: &VmContext,
     registry: &rustc_hash::FxHashMap<String, std::sync::Arc<TypeDesc>>,
     idx: u32, frame_id: u32, class_name: &str,

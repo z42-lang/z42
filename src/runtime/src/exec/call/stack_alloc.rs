@@ -59,13 +59,13 @@ pub(in crate::exec) struct StackArena {
 impl StackArena {
     /// Current lengths — captured by `push_frame` as a frame's truncation base.
     #[inline]
-    pub fn bases(&self) -> (usize, usize) {
+    pub(crate) fn bases(&self) -> (usize, usize) {
         (self.objs.len(), self.arrs.len())
     }
 
     /// LIFO free: drop everything a frame allocated (called by `pop_frame`).
     #[inline]
-    pub fn truncate(&mut self, obj_base: usize, arr_base: usize) {
+    pub(crate) fn truncate(&mut self, obj_base: usize, arr_base: usize) {
         self.objs.truncate(obj_base);
         self.arrs.truncate(arr_base);
     }
@@ -73,7 +73,7 @@ impl StackArena {
     /// Allocate an object; returns its arena index (paired with `frame_id` into a
     /// `Value::StackObject { idx, frame_id }` handle by the caller).
     #[inline]
-    pub fn alloc_obj(&mut self, frame_id: u32, obj: OwnedObject) -> u32 {
+    pub(crate) fn alloc_obj(&mut self, frame_id: u32, obj: OwnedObject) -> u32 {
         let idx = self.objs.len() as u32;
         self.objs.push(StackObjSlot { frame_id, obj });
         self.obj_allocs += 1;
@@ -81,7 +81,7 @@ impl StackArena {
     }
 
     #[inline]
-    pub fn alloc_arr(&mut self, frame_id: u32, elems: Vec<Value>) -> u32 {
+    pub(crate) fn alloc_arr(&mut self, frame_id: u32, elems: Vec<Value>) -> u32 {
         let idx = self.arrs.len() as u32;
         self.arrs.push(StackArrSlot { frame_id, elems });
         self.arr_allocs += 1;
@@ -119,7 +119,7 @@ impl StackArena {
     /// GC root scan: visit every heap `Value` reachable from live stack objects /
     /// arrays (their slots/elements may hold `ArrRef`s to heap objects that must
     /// stay marked).
-    pub fn scan_roots(&self, visit: &mut dyn FnMut(&Value)) {
+    pub(crate) fn scan_roots(&self, visit: &mut dyn FnMut(&Value)) {
         for s in &self.objs {
             // Every reference edge: the 16 B side table AND the 8 B reference words in
             // `bytes`. **fix-stackalloc-misses-inlined-refs**: this once scanned only the side

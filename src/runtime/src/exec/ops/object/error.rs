@@ -8,14 +8,14 @@ use crate::object::Value;
 use crate::vm::VmContext;
 
 pub const NULL_REF_EXC: &str = crate::exec::ops::scalar::NULL_REF_EXC;
-pub const INVALID_CAST_EXC: &str = crate::exec::ops::scalar::INVALID_CAST_EXC;
-pub const INDEX_OOR_EXC: &str = "Std.IndexOutOfRangeException";
-pub const OVERFLOW_EXC: &str = "Std.OverflowException";
-pub const OOM_EXC: &str = "Std.OutOfMemoryException";
-pub const ARRAY_TYPE_MISMATCH_EXC: &str = "Std.ArrayTypeMismatchException";
-pub const ARGUMENT_EXC: &str = "Std.ArgumentException";
+pub(crate) const INVALID_CAST_EXC: &str = crate::exec::ops::scalar::INVALID_CAST_EXC;
+pub(crate) const INDEX_OOR_EXC: &str = "Std.IndexOutOfRangeException";
+pub(crate) const OVERFLOW_EXC: &str = "Std.OverflowException";
+pub(crate) const OOM_EXC: &str = "Std.OutOfMemoryException";
+pub(crate) const ARRAY_TYPE_MISMATCH_EXC: &str = "Std.ArrayTypeMismatchException";
+pub(crate) const ARGUMENT_EXC: &str = "Std.ArgumentException";
 
-pub type OpResult<T> = Result<T, OpError>;
+pub(crate) type OpResult<T> = Result<T, OpError>;
 
 /// 可抛给用户代码的异常：stdlib 异常类 + 消息。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,7 +36,7 @@ pub enum OpError {
 
 /// 数组操作种类，只用于消息文本。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ArrayOp { Get, Set, Len, Addr }
+pub(crate) enum ArrayOp { Get, Set, Len, Addr }
 
 impl ArrayOp {
     fn verb(self) -> &'static str {
@@ -47,7 +47,7 @@ impl ArrayOp {
             ArrayOp::Addr => "take an element address of",
         }
     }
-    pub fn opcode(self) -> &'static str {
+    pub(crate) fn opcode(self) -> &'static str {
         match self {
             ArrayOp::Get  => "ArrayGet",
             ArrayOp::Set  => "ArraySet",
@@ -70,19 +70,19 @@ impl OpError {
 
     /// 读字段时接收者为 null。
     #[cold]
-    pub fn null_field_read(field: &str) -> Self {
+    pub(crate) fn null_field_read(field: &str) -> Self {
         Self::throw(NULL_REF_EXC, format!("cannot read field `{field}` of a null reference"))
     }
 
     /// 写字段时接收者为 null。
     #[cold]
-    pub fn null_field_write(field: &str) -> Self {
+    pub(crate) fn null_field_write(field: &str) -> Self {
         Self::throw(NULL_REF_EXC, format!("cannot write field `{field}` of a null reference"))
     }
 
     /// 取字段地址（`ref obj.f`）时接收者为 null。
     #[cold]
-    pub fn null_field_addr(field: &str) -> Self {
+    pub(crate) fn null_field_addr(field: &str) -> Self {
         Self::throw(NULL_REF_EXC, format!("cannot take the address of field `{field}` of a null reference"))
     }
 
@@ -91,7 +91,7 @@ impl OpError {
     /// `method` 是指令里的方法名：去掉编译器附加的重载键（`$arity$types`）与特化后缀（`:P2`），
     /// 属性访问器（`get_X` / `set_X`）报成属性读写。
     #[cold]
-    pub fn null_call(method: &str) -> Self {
+    pub(crate) fn null_call(method: &str) -> Self {
         let name = method.split(['$', ':']).next().unwrap_or(method);
         let msg = if let Some(p) = name.strip_prefix("get_") {
             format!("cannot read property `{p}` of a null reference")
@@ -103,35 +103,29 @@ impl OpError {
         Self::throw(NULL_REF_EXC, msg)
     }
 
-    /// builtin 收到 null，而该位置要的是一个对象（非接收者实参；接收者用 [`OpError::null_call`]）。
-    #[cold]
-    pub fn null_arg(builtin: &str, index: usize) -> Self {
-        Self::throw(NULL_REF_EXC, format!("cannot pass null as argument {index} of `{builtin}`"))
-    }
-
     /// 数组操作的数组为 null。
     #[cold]
-    pub fn null_array(op: ArrayOp) -> Self {
+    pub(crate) fn null_array(op: ArrayOp) -> Self {
         Self::throw(NULL_REF_EXC, format!("cannot {} a null array", op.verb()))
     }
 
     /// 下标越界（含负数）。
     #[cold]
-    pub fn index_out_of_range(index: i64, len: usize) -> Self {
+    pub(crate) fn index_out_of_range(index: i64, len: usize) -> Self {
         Self::throw(INDEX_OOR_EXC,
             format!("index {index} is out of range for an array of length {len}"))
     }
 
     /// 数组长度为负。
     #[cold]
-    pub fn negative_array_size(n: i64) -> Self {
+    pub(crate) fn negative_array_size(n: i64) -> Self {
         Self::throw(OVERFLOW_EXC, format!("array size cannot be negative (got {n})"))
     }
 
     /// 基元字段拒收的值：null → `NullReferenceException`（与「null 拆箱到值类型」同族），
     /// 其余 → `InvalidCastException`。
     #[cold]
-    pub fn field_store_rejected(field: &str, v: &Value) -> Self {
+    pub(crate) fn field_store_rejected(field: &str, v: &Value) -> Self {
         if matches!(v, Value::Null) {
             Self::throw(NULL_REF_EXC, format!("cannot store null into primitive field `{field}`"))
         } else {
@@ -143,21 +137,21 @@ impl OpError {
 
     /// 无类型批量拷贝（`Array.CopyRange`）的两侧数组元素类型互不兼容（与 C# 同：整段拒绝，目的地不动）。
     #[cold]
-    pub fn array_type_mismatch(src_elem: &str, dst_elem: &str) -> Self {
+    pub(crate) fn array_type_mismatch(src_elem: &str, dst_elem: &str) -> Self {
         Self::throw(ARRAY_TYPE_MISMATCH_EXC, format!(
             "cannot copy {}[] elements into a {}[] array", elem_label(src_elem), elem_label(dst_elem)))
     }
 
     /// Union elements currently require the typed value-read and value-write paths.
     #[cold]
-    pub fn untyped_union_element(method: &str) -> Self {
+    pub(crate) fn untyped_union_element(method: &str) -> Self {
         Self::throw("Std.NotSupportedException", format!(
             "`Array.{method}` requires an element type that supports boxing"))
     }
 
     /// 无类型写入的实际值不能存进目的数组。类型校验失败时目的地不动。
     #[cold]
-    pub fn array_elem_store_rejected(elem: &str, v: &Value) -> Self {
+    pub(crate) fn array_elem_store_rejected(elem: &str, v: &Value) -> Self {
         let what = match v {
             Value::BoxedStruct(b) => format!("a boxed {}", b.borrow().type_desc.name),
             other => crate::object::value_kind_name(other).to_string(),
@@ -167,7 +161,7 @@ impl OpError {
 
     /// `Array.CopyRange` 的区间越出数组。
     #[cold]
-    pub fn copy_range_out_of_bounds(src_len: usize, si: usize, dst_len: usize, di: usize, n: usize) -> Self {
+    pub(crate) fn copy_range_out_of_bounds(src_len: usize, si: usize, dst_len: usize, di: usize, n: usize) -> Self {
         Self::throw(ARGUMENT_EXC, format!(
             "copy range out of bounds (source length {src_len}, source {si}+{n}; \
              destination length {dst_len}, destination {di}+{n})"))
@@ -207,7 +201,8 @@ impl OpError {
     /// 两个引擎的 builtin 错误出口（`exec/call/builtin_abi/error.rs`）把它取回来按类构造。
     /// 其余变体同 [`OpError::into_anyhow`]。
     #[cold]
-    pub fn into_builtin_error(self) -> anyhow::Error {
+    #[cfg(test)]
+    pub(crate) fn into_builtin_error(self) -> anyhow::Error {
         match self {
             OpError::Throw(t) => anyhow::Error::new(*t),
             other => other.into_anyhow(),
@@ -216,7 +211,7 @@ impl OpError {
 
     /// 只能报内部错误的调用点（ref 解引用写回等）用：异常折成同一条 `<类名>: <消息>` 文本。
     #[cold]
-    pub fn into_anyhow(self) -> anyhow::Error {
+    pub(crate) fn into_anyhow(self) -> anyhow::Error {
         match self {
             OpError::Internal(e) => e,
             OpError::Throw(t) => anyhow::anyhow!("{}: {}", t.class, t.msg),
