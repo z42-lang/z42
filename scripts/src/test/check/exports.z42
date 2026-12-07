@@ -1,0 +1,842 @@
+// `xtask check exports`：动态 Core 的导出面对账。
+//
+// 守的是什么：release 动态图产出的 Core（libz42）对外导出的符号只许降。Rust 符号按定义它的 crate
+// 归类，crate `z42` 再按第一个模块段分领域；C 符号逐个记名。每个类别的符号数与入库基线比较，
+// 多出类别或计数上升即红。同目录各动态组件从 Core 导入的符号并集另行报告，不设限。
+//
+// 基线：`src/runtime/tests/export_baseline.txt` 按 RID 分节。当前 RID 没有节时判红，没量过的平台
+// 不报绿；重生成用 `Z42_EXPORTS_BASELINE_WRITE=1 xtask check exports`，在哪个 RID 上跑就改写哪个
+// RID 的节。
+//
+// 前提：需要 release 动态图的产物（`xtask build runtime`）。macOS 用系统 nm，Linux 用 nm 或 llvm-nm。
+// Windows 尚未支持：llvm-nm 读不到 DLL 的导出表，要改读导入库，得在 Windows 上验证后再补。
+//
+// `Z42_EXPORTS_STRICT=1` 把每个符号整个读完，读不到末尾的也记未解析。工具链升级后用它看解析器
+// 还跟不跟得上符号文法；默认只读归类头，文法尾部的变化不影响归类。
+namespace Z42Xtask;
+
+using Std.Collections;
+using Std.Cli;
+using Std.IO;
+using Std.Time;
+
+// 一条路径的归类头：定义它的 crate，和从 crate 根起第一段类型命名空间的名字（crate 根上的项为空）。
+class _ExPath {
+    public string Crate = "";
+    public string Seg0 = "";
+}
+
+// v0 符号的读头器。默认读到归类头为止；`full` 为真时读完整个符号，自检与 `Z42_EXPORTS_STRICT` 用它
+// 确认文法没走样。
+//
+// 回引 `B<n>_` 指向符号主体（`_R` 之后）第 n+1 字节处开始的路径、类型或常量。rustc 按输出位置编号，
+// 不占独立的编号表，所以路径头按起始偏移记账。
+class _ExSym {
+    private string _s;
+    private int _i;
+    private bool _full;
+    private Dictionary<int, _ExPath> _paths;
+    private int _depth;
+    public bool Broken;
+    public bool Known;
+    public string Crate = "";
+    public string Seg0 = "";
+
+    public _ExSym(string symbol, bool full) {
+        this._s = symbol.Substring(2);
+        this._i = 0;
+        this._full = full;
+        this._paths = new Dictionary<int, _ExPath>();
+        this._Run();
+    }
+
+    public bool AtEnd() { return this._i >= this._s.Length; }
+    // 读停在符号主体的第几个字节；自检拿它定位读不下去的位置。
+    public int Stop() { return this._i; }
+
+    private char _At(int at) { return at < this._s.Length ? this._s.CharAt(at) : (char)0; }
+    private char _Peek() { return this._At(this._i); }
+    private void _Take() { this._i = this._i + 1; }
+    private bool _Eat(char c) {
+        if (this._Peek() != c) { return false; }
+        this._Take();
+        return true;
+    }
+    private void _Expect(char c) { if (!this._Eat(c)) { this.Broken = true; } }
+
+    // `<base62>_`：0 写成空的 `_`，x 写成 x-1 的 base62；数位依次是 0-9、a-z、A-Z。
+    private int _Int62() {
+        int n = 0;
+        while (true) {
+            char c = this._Peek();
+            if (c == '_') { this._Take(); return n + 1; }
+            int d = _exDigit62(c);
+            if (d < 0) { this.Broken = true; return 0; }
+            n = n * 62 + d;
+            this._Take();
+        }
+    }
+
+    // `<十进制长度>[_]<名字>`：名字以数字或下划线开头时多一个分隔用的 `_`，空名字写作 `0`。
+    private string _Ident() {
+        int len = 0;
+        while (_exIsDec(this._Peek())) {
+            len = len * 10 + ((int)this._Peek() - (int)'0');
+            this._Take();
+        }
+        if (len > 0 && this._Peek() == '_') { this._Take(); }
+        if (this._i + len > this._s.Length) { this.Broken = true; return ""; }
+        string name = this._s.Substring(this._i, len);
+        this._i = this._i + len;
+        return name;
+    }
+
+    private void _Disamb() { if (this._Eat('s')) { this._Int62(); } }
+    private void _Region() {
+        if (!this._Eat('L')) { this.Broken = true; return; }
+        this._Int62();
+    }
+    private void _Binder() { if (this._Eat('G')) { this._Int62(); } }
+
+    private void _Enter() {
+        this._depth = this._depth + 1;
+        if (this._depth > 256) { this.Broken = true; }
+    }
+
+    private void _Know(_ExPath head) {
+        this.Crate = head.Crate;
+        this.Seg0 = head.Seg0;
+        this.Known = head.Crate.Length > 0;
+    }
+
+    private bool _Done() { return this.Broken || !this._full && this.Known; }
+
+    // 一条路径：`I<简单路径><泛型实参>E`，或简单路径本身。rustc 把外层与里面的简单路径各记一个回引条目，
+    // 这里跟着各记一笔；嵌套路径的每一层在 Simple 里另记。
+    public _ExPath Path() {
+        this._Enter();
+        int start = this._i;
+        bool generic = this._Eat('I');
+        int inner = this._i;
+        _ExPath head = this.Simple();
+        if (!this.Broken) {
+            this._paths[inner] = head;
+            if (generic) {
+                if (!this._Done()) {
+                    this._Args();
+                    this._Expect('E');
+                }
+                this._paths[start] = head;
+            }
+        }
+        this._depth = this._depth - 1;
+        return head;
+    }
+
+    // 简单路径：crate 根、嵌套路径、impl、带类型限定的路径，或指回它们的回引。
+    private _ExPath Simple() {
+        char c = this._Peek();
+        if (c == 'C') {
+            this._Take();
+            this._Disamb();
+            _ExPath crate = new _ExPath();
+            crate.Crate = this._Ident();
+            if (crate.Crate.Length == 0) { this.Broken = true; }
+            return crate;
+        }
+        if (c == 'N') {
+            int start = this._i;
+            this._Take();
+            char ns = this._Peek();
+            this._Take();
+            _ExPath inner = this.Path();
+            if (this._Done()) { return inner; }
+            this._Disamb();
+            string name = this._Ident();
+            if (this._Done()) { return inner; }
+            if (ns == 't' && inner.Seg0.Length == 0) {
+                // 类型命名空间的段：只有直接挂在 crate 根上的那一层补出第一段。
+                _ExPath named = new _ExPath();
+                named.Crate = inner.Crate;
+                named.Seg0 = name;
+                this._paths[start] = named;
+                this._Know(named);
+                return named;
+            }
+            this._paths[start] = inner;
+            this._Know(inner);
+            return inner;
+        }
+        if (c == 'M' || c == 'X') {
+            // impl 写在哪个模块，代码就归哪个 crate；自身类型与 trait 路径在其后。
+            this._Take();
+            this._Disamb();
+            _ExPath scope = this.Path();
+            if (this._Done()) { return scope; }
+            this._Know(scope);
+            if (!this._full) { return scope; }
+            this._Type();
+            if (c == 'X' && !this.Broken) { this.Path(); }
+            return scope;
+        }
+        if (c == 'Y') {
+            // `<T as Trait>::项`：归属看 trait，自身类型只越过。
+            this._Take();
+            this._Type();
+            if (this.Broken) { return new _ExPath(); }
+            _ExPath origin = this.Path();
+            if (!this.Broken) { this._Know(origin); }
+            return origin;
+        }
+        if (c == 'B') {
+            this._Take();
+            int target = this._Int62();
+            if (this.Broken || !this._paths.ContainsKey(target)) { this.Broken = true; return new _ExPath(); }
+            return this._paths[target];
+        }
+        this.Broken = true;
+        return new _ExPath();
+    }
+
+    private void _Run() {
+        _ExPath head = this.Path();
+        if (this._full && !this.Broken) {
+            // 定义路径之后可以再跟一条实例化所在 crate 的根路径。
+            if (!this.AtEnd()) { this.Path(); }
+            if (!this.AtEnd()) { this.Broken = true; }
+        }
+        if (!this.Broken && head.Crate.Length > 0) { this._Know(head); }
+    }
+
+    // 泛型实参：类型自带边界，`L` 是生命周期，`K` 引出常量，到 `E` 为止。
+    private void _Args() {
+        while (!this.Broken && !this.AtEnd() && this._Peek() != 'E') {
+            char c = this._Peek();
+            if (c == 'L') { this._Region(); }
+            else if (c == 'K') { this._Take(); this._Const(); }
+            else { this._Type(); }
+        }
+    }
+
+    // 类型。名义类型（含闭包、协程、函数项）走路径，其余按 v0 的类型码逐个越过。
+    private void _Type() {
+        this._Enter();
+        char c = this._Peek();
+        if (c == 'B') { this._Take(); this._Int62(); }
+        else if (c == 'C') { this._TypeCode(); }
+        else if (_exBasicType(c)) { this._Take(); }
+        else if (c == 'R' || c == 'Q') {
+            this._Take();
+            if (this._Peek() == 'L') { this._Region(); }
+            this._Type();
+        }
+        else if (c == 'P' || c == 'O') { this._Take(); this._Type(); }
+        else if (c == 'W') { this._Take(); this._Type(); this._Pat(); }
+        else if (c == 'A') { this._Take(); this._Type(); this._Const(); }
+        else if (c == 'S') { this._Take(); this._Type(); }
+        else if (c == 'T') {
+            this._Take();
+            while (!this.Broken && !this.AtEnd() && this._Peek() != 'E') { this._Type(); }
+            this._Expect('E');
+        }
+        else if (c == 'F') {
+            this._Take();
+            this._Binder();
+            this._Eat('U');
+            if (this._Eat('K')) {
+                if (!this._Eat('C')) { this._Ident(); }
+            }
+            while (!this.Broken && !this.AtEnd() && this._Peek() != 'E') {
+                if (this._Eat('w')) { continue; }
+                if (this._Eat('v')) { break; }
+                this._Type();
+            }
+            this._Expect('E');
+            this._Type();
+        }
+        else if (c == 'D') {
+            this._Take();
+            this._Binder();
+            while (!this.Broken && !this.AtEnd() && this._Peek() != 'E') {
+                if (this._Eat('p')) {
+                    this._Ident();
+                    if (this._Eat('K')) { this._Const(); } else { this._Type(); }
+                } else {
+                    this.Path();
+                }
+            }
+            this._Expect('E');
+            this._Region();
+        }
+        else { this.Path(); }
+        this._depth = this._depth - 1;
+    }
+
+    private void _Pat() {
+        char c = this._Peek();
+        if (c == 'R') { this._Take(); this._Const(); this._Const(); }
+        else if (c == 'O') {
+            this._Take();
+            while (!this.Broken && !this.AtEnd() && this._Peek() != 'E') { this._Pat(); }
+            this._Expect('E');
+        }
+        else if (c == 'u') { this._Take(); }
+        else { this.Broken = true; }
+    }
+
+    // 常量：整数与字符串是「类型码 + 可选负号 + 十六进制 + `_`」，复合值按各自的头逐段越过。
+    private void _Const() {
+        this._Enter();
+        char c = this._Peek();
+        if (c == 'p') { this._Take(); }
+        else if (c == 'B') { this._Take(); this._Int62(); }
+        else if (c == 'R' || c == 'Q') { this._Take(); this._Const(); }
+        else if (c == 'A' || c == 'T') {
+            this._Take();
+            while (!this.Broken && !this.AtEnd() && this._Peek() != 'E') { this._Const(); }
+            this._Expect('E');
+        }
+        else if (c == 'V') {
+            this._Take();
+            this.Path();
+            if (this._Eat('U')) { this._depth = this._depth - 1; return; }
+            if (this._Eat('T')) {
+                while (!this.Broken && !this.AtEnd() && this._Peek() != 'E') { this._Const(); }
+            } else if (this._Eat('S')) {
+                while (!this.Broken && !this.AtEnd() && this._Peek() != 'E') {
+                    this._Disamb();
+                    this._Ident();
+                    this._Const();
+                }
+            } else { this.Broken = true; }
+            this._Expect('E');
+        }
+        else {
+            this._TypeCode();
+            this._Eat('n');
+            while (_exIsHex(this._Peek())) { this._Take(); }
+            this._Expect('_');
+        }
+        this._depth = this._depth - 1;
+    }
+
+    // 基本类型码：单字符，或 `C3f16` / `C4f128` 两个浮点。
+    private void _TypeCode() {
+        char c = this._Peek();
+        if (_exBasicType(c)) { this._Take(); return; }
+        if (c == 'C' && this._At(this._i + 2) == 'f'
+            && (this._At(this._i + 1) == '3' || this._At(this._i + 1) == '4')) {
+            this._i = this._i + 4;
+            return;
+        }
+        this.Broken = true;
+    }
+}
+
+bool _exIsDec(char c) { return c >= '0' && c <= '9'; }
+bool _exIsHex(char c) { return _exIsDec(c) || (c >= 'a' && c <= 'f'); }
+// base62 数位值；不是数位返回 -1。
+int _exDigit62(char c) {
+    if (_exIsDec(c)) { return (int)c - (int)'0'; }
+    if (c >= 'a' && c <= 'z') { return (int)c - (int)'a' + 10; }
+    if (c >= 'A' && c <= 'Z') { return (int)c - (int)'A' + 36; }
+    return -1;
+}
+// 单字符的类型码：bool、char、str、各整数与浮点、never、单元，以及泛型参数 `p`。
+bool _exBasicType(char c) {
+    return c >= 'a' && c <= 'z' && c != 'g' && c != 'k' && c != 'q' && c != 'r' && c != 'v' && c != 'w';
+}
+
+// 类别：`rust <crate>`、`rust z42/<领域>`、`c <名字>`；读不出归类头的记 `unparsed`。
+string _exClassify(string name, bool strict) {
+    if (name.StartsWith("_ZN")) { return "unparsed"; }
+    if (!name.StartsWith("_R") || name.Length < 4) { return "c " + name; }
+    char tag = name.CharAt(2);
+    if (tag != 'C' && tag != 'N' && tag != 'M' && tag != 'X' && tag != 'Y' && tag != 'I' && tag != 'B') {
+        return "c " + name;
+    }
+    _ExSym sym = new _ExSym(name, strict);
+    if (!sym.Known || strict && sym.Broken) { return "unparsed"; }
+    if (sym.Crate != "z42") { return "rust " + sym.Crate; }
+    return "rust z42/" + (sym.Seg0.Length > 0 ? sym.Seg0 : "<root>");
+}
+
+// 类别计数表。Keys 按首次出现的顺序记，输出前另排。
+class _ExCounts {
+    public Dictionary<string, int> Values;
+    public List<string> Keys;
+    public int Total;
+
+    public _ExCounts() {
+        this.Values = new Dictionary<string, int>();
+        this.Keys = new List<string>();
+    }
+
+    public int Of(string key) { return this.Values.ContainsKey(key) ? this.Values[key] : 0; }
+
+    public void Set(string key, int count) {
+        if (!this.Values.ContainsKey(key)) { this.Keys.Add(key); }
+        this.Total = this.Total + count - this.Of(key);
+        this.Values[key] = count;
+    }
+
+    public void Add(string key) { this.Set(key, this.Of(key) + 1); }
+
+    public string[] Sorted() {
+        List<string> keys = new List<string>();
+        foreach (var key in this.Keys) { keys.Add(key); }
+        keys.Sort((a, b) => a.CompareTo(b));
+        return keys.ToArray();
+    }
+}
+
+// 按计数从大到小排（选择排序；类别数很小）。
+string[] _exByCount(string[] keys, _ExCounts counts) {
+    List<string> order = new List<string>();
+    foreach (var key in keys) { order.Add(key); }
+    for (int i = 0; i < order.Count; i = i + 1) {
+        int best = i;
+        for (int j = i + 1; j < order.Count; j = j + 1) {
+            if (counts.Of(order[j]) > counts.Of(order[best])) { best = j; }
+        }
+        string swap = order[i];
+        order[i] = order[best];
+        order[best] = swap;
+    }
+    return order.ToArray();
+}
+
+// 符号工具：macOS 用系统 nm，Linux 用 nm（llvm-nm 在 PATH 上时优先）。
+string _exSymbolTool() {
+    if (Platform.IsWindows()) {
+        throw new CliException("导出面对账还不支持 Windows：llvm-nm 读不到 DLL 的导出表，要改读导入库");
+    }
+    if (Platform.IsMacOS()) { return "nm"; }
+    return Process.Which("llvm-nm") != null ? "llvm-nm" : "nm";
+}
+
+// 符号清单输出的一行取第一个词：macOS 的未定义符号可能带 ` (from …)`，posix 格式后面跟类型与地址。
+string[] _exNames(string stdout) {
+    List<string> names = new List<string>();
+    foreach (var raw in stdout.Split("\n")) {
+        string line = raw.Trim();
+        if (line.Length == 0) { continue; }
+        int cut = line.Length;
+        for (int i = 0; i < line.Length; i = i + 1) {
+            char c = line.CharAt(i);
+            if (c == ' ' || c == '\t') { cut = i; break; }
+        }
+        names.Add(line.Substring(0, cut));
+    }
+    return names.ToArray();
+}
+
+// 列一张映像的符号：defined 为真取已定义且对外的（即导出面），否则取引用外部的。
+string[] _exSymbols(string tool, string image, bool defined) {
+    Process p = new Process(tool);
+    if (tool == "llvm-nm") {
+        p = p.Arg(defined ? "--defined-only" : "--undefined-only").Arg("--extern-only").Arg("--just-symbol-name");
+        if (!Platform.IsMacOS()) { p = p.Arg("-D"); }
+    } else if (Platform.IsMacOS()) {
+        p = p.Arg(defined ? "-gUj" : "-u");
+    } else {
+        p = p.Arg("-D").Arg("--format=posix");
+        if (defined) { p = p.Arg("--defined-only").Arg("-g"); } else { p = p.Arg("-u"); }
+    }
+    ProcessResult r = p.Arg(image).Run();
+    if (r.ExitCode != 0) { throw new CliException(tool + " 读不出 " + image + " 的符号：" + r.Stderr.Trim()); }
+    return _exNames(r.Stdout);
+}
+
+// 去掉 Mach-O 给符号名加的前导下划线。
+string _exBare(string name) { return Platform.IsMacOS() && name.StartsWith("_") ? name.Substring(1) : name; }
+
+// 动态 Core 的导出符号。
+string[] _exCoreSymbols(string tool, string core) {
+    if (!File.Exists(core)) {
+        throw new CliException("找不到动态 Core " + core + "：导出面对账读的是 release 动态图的产物，先跑 xtask build runtime");
+    }
+    string[] raws = _exSymbols(tool, core, true);
+    if (raws.Length == 0) { throw new CliException(tool + " 没有从 " + core + " 读出任何符号"); }
+    string[] names = new string[raws.Length];
+    for (int i = 0; i < raws.Length; i = i + 1) { names[i] = _exBare(raws[i]); }
+    return names;
+}
+
+// 同目录各动态组件（引擎、模块）引用、且由 Core 提供的符号并集，按类别计。只报告，不设限。
+_ExCounts _exImported(string root, string rid, string tool, string coreDir, Dictionary<string, bool> provided, bool strict) {
+    _ExCounts imported = new _ExCounts();
+    List<string> seen = new List<string>();
+    bool any = false;
+    foreach (var lib in _rtLibsForRid(root, rid)) {
+        if (lib.Kind != "engine" && lib.Kind != "module") { continue; }
+        string image = Path.Join(coreDir, _rtDynamicName(root, lib.Stem, rid));
+        if (!File.Exists(image)) { continue; }
+        any = true;
+        foreach (var raw in _exSymbols(tool, image, false)) {
+            string name = _exBare(raw);
+            if (!provided.ContainsKey(name) || seen.Contains(name)) { continue; }
+            seen.Add(name);
+            imported.Add(_exClassify(name, strict));
+        }
+    }
+    if (!any) { Console.WriteLine("  · 同目录没有动态组件，导入并集为空"); }
+    return imported;
+}
+
+string _exPad(string text, int width) {
+    string padded = text;
+    while (padded.Length < width) { padded = padded + " "; }
+    return padded;
+}
+
+// 报告：z42 按领域列（导出数与被导入数并排），其余 crate 取前几个，C 符号列名；detailed 下列全表
+// 和读不出归类头的符号。
+void _exReport(string image, string rid, _ExCounts counts, _ExCounts imported, List<string> unparsed, bool strict) {
+    List<string> domains = new List<string>();
+    List<string> others = new List<string>();
+    List<string> plain = new List<string>();
+    int rust = 0;
+    foreach (var key in counts.Sorted()) {
+        if (key.StartsWith("c ")) { plain.Add(key.Substring(2)); }
+        else {
+            rust = rust + counts.Of(key);
+            if (key.StartsWith("rust z42/")) { domains.Add(key); }
+            else if (key != "unparsed") { others.Add(key); }
+        }
+    }
+    Console.WriteLine("  导出面 " + image + "（" + rid + (strict ? "，整符号校验" : "") + "）：" + counts.Total.ToString()
+        + " 个符号 = Rust " + rust.ToString() + " + C " + plain.Count.ToString());
+    if (domains.Count > 0) {
+        Console.WriteLine("  z42 各领域，导出 / 被同目录动态组件导入：");
+        foreach (var key in _exByCount(domains.ToArray(), counts)) {
+            Console.WriteLine("      " + _exPad(key.Substring(9), 16) + _exPad(counts.Of(key).ToString(), 6)
+                + imported.Of(key).ToString());
+        }
+    }
+    int rest = 0;
+    List<string> top = new List<string>();
+    foreach (var key in _exByCount(others.ToArray(), counts)) {
+        rest = rest + counts.Of(key);
+        if (top.Count < 8) { top.Add(key.Substring(5) + " " + counts.Of(key).ToString()); }
+    }
+    if (others.Count > 0) {
+        Console.WriteLine("  其余 " + others.Count.ToString() + " 个 crate 共 " + rest.ToString() + " 个符号："
+            + String.Join("、", top.ToArray()) + (others.Count > 8 ? " …" : ""));
+    }
+    if (plain.Count > 0) {
+        Console.WriteLine("  C 符号 " + plain.Count.ToString() + " 个：" + String.Join("、", plain.ToArray()));
+    }
+    Console.WriteLine("  读不出归类头：" + counts.Of("unparsed").ToString() + "；同目录动态组件从 Core 导入 "
+        + imported.Total.ToString() + " 个符号");
+    if (_verbosity() >= 3) {
+        foreach (var key in counts.Sorted()) {
+            Console.WriteLine("      " + _exPad(key, 48) + _exPad(counts.Of(key).ToString(), 6) + imported.Of(key).ToString());
+        }
+        foreach (var name in unparsed) {
+            // 整符号读到哪读不下去：停点之后的 24 个字节就是没见过的文法。
+            int at = new _ExSym(name, true).Stop();
+            int tail = name.Length - at;
+            Console.WriteLine("      未解析，整符号读到这里停：" + name.Substring(0, at) + "┃"
+                + (tail > 24 ? name.Substring(at, 24) : (tail == 0 ? "" : name.Substring(at))));
+        }
+    }
+}
+
+string _exBaselinePath(string root) { return Path.Join(root, "src/runtime/tests/export_baseline.txt"); }
+
+string _exJoin(string text, string line) { return text.Length == 0 ? line : text + "\n" + line; }
+
+// `[<rid>]` 节的正文；没有这一节返回空串。
+string _exSection(string text, string rid) {
+    string header = "[" + rid + "]";
+    string body = "";
+    bool inside = false;
+    foreach (var raw in text.Split("\n")) {
+        string line = raw.Trim();
+        if (line.StartsWith("[")) { inside = line == header; continue; }
+        if (inside && line.Length > 0) { body = _exJoin(body, line); }
+    }
+    return body;
+}
+
+// 把 `[<rid>]` 节换成 body；没有这一节就空一行接在文件末尾。其余内容原样保留，节后的空行也留着。
+string _exReplaceSection(string text, string rid, string body) {
+    string header = "[" + rid + "]";
+    string result = "";
+    bool inside = false;
+    bool replaced = false;
+    bool blank = false;
+    foreach (var raw in text.Split("\n")) {
+        string line = raw.Trim();
+        if (line.StartsWith("[")) {
+            if (inside) {
+                result = _exJoin(result, body);
+                if (blank) { result = _exJoin(result, ""); }
+                replaced = true;
+            }
+            inside = line == header;
+            if (inside) { result = _exJoin(result, header); continue; }
+        }
+        if (inside) { blank = line.Length == 0; continue; }
+        result = _exJoin(result, raw);
+    }
+    if (inside) {
+        result = _exJoin(result, body);
+        if (blank) { result = _exJoin(result, ""); }
+        replaced = true;
+    }
+    while (result.EndsWith("\n")) { result = result.Substring(0, result.Length - 1); }
+    if (!replaced) {
+        if (result.Length > 0) { result = result + "\n"; }
+        result = _exJoin(_exJoin(result, header), body);
+    }
+    return result + "\n";
+}
+
+string _exRender(_ExCounts counts, int importedTotal) {
+    string body = "imported " + importedTotal.ToString();
+    foreach (var key in counts.Sorted()) { body = _exJoin(body, key + " " + counts.Of(key).ToString()); }
+    return body;
+}
+
+// 实测与基线逐类比较：多出类别或计数上升记违例；低于基线、被导入数变化只记提示。
+void _exCompare(_ExCounts actual, int importedTotal, string baseline, List<string> violations, List<string> hints) {
+    _ExCounts expected = new _ExCounts();
+    int expectedImported = -1;
+    foreach (var raw in baseline.Split("\n")) {
+        string line = raw.Trim();
+        if (line.Length == 0) { continue; }
+        int cut = line.LastIndexOf(" ");
+        try {
+            if (line.StartsWith("imported ")) { expectedImported = int.Parse(line.Substring(9)); }
+            else if (cut > 0) { expected.Set(line.Substring(0, cut), int.Parse(line.Substring(cut + 1))); }
+            else { violations.Add("基线行读不懂：" + line); }
+        } catch (Exception e) { violations.Add("基线行读不懂：" + line); }
+    }
+    foreach (var key in actual.Sorted()) {
+        int was = expected.Of(key);
+        if (was == 0) { violations.Add("新增类别 " + key + " ×" + actual.Of(key).ToString()); }
+        else if (actual.Of(key) > was) {
+            violations.Add(key + "：" + was.ToString() + " → " + actual.Of(key).ToString());
+        }
+    }
+    foreach (var key in expected.Sorted()) {
+        int now = actual.Of(key);
+        if (now == 0) { hints.Add(key + " 已清零，基线可删"); }
+        else if (now < expected.Of(key)) {
+            hints.Add(key + "：" + expected.Of(key).ToString() + " → " + now.ToString() + "，基线可下调");
+        }
+    }
+    if (expectedImported >= 0 && expectedImported != importedTotal) {
+        hints.Add("同目录动态组件从 Core 导入 " + expectedImported.ToString() + " → " + importedTotal.ToString()
+            + "（只报告）");
+    }
+    if (hints.Count > 0) { hints.Add("要跟进这些变化，用 Z42_EXPORTS_BASELINE_WRITE=1 xtask check exports 重生成基线"); }
+}
+
+// 对账主体，与 nm 和构建产物解耦。返回 0 = 通过；违例与提示追加进 violations / hints。
+int _exAudit(string root, string rid, _ExCounts counts, int importedTotal, bool write, List<string> violations,
+    List<string> hints) {
+    int found = violations.Count;
+    string path = _exBaselinePath(root);
+    string text = File.Exists(path) ? File.ReadAllText(path) : "";
+    if (write) {
+        Directory.Create(Path.Join(root, "src/runtime/tests"));
+        File.WriteAllText(path, _exReplaceSection(text, rid, _exRender(counts, importedTotal)));
+        _exCompare(counts, importedTotal, _exSection(File.ReadAllText(path), rid), violations, hints);
+        return violations.Count == found ? 0 : 1;
+    }
+    string section = _exSection(text, rid);
+    if (section.Length == 0) { violations.Add("基线里没有 [" + rid + "] 节（" + path + "）"); return 1; }
+    _exCompare(counts, importedTotal, section, violations, hints);
+    return violations.Count == found ? 0 : 1;
+}
+
+int _checkExports() { return _checkExportsAt(_root()); }
+
+int _checkExportsAt(string root) {
+    Stopwatch sw = _procStart("check exports");
+    string rid = _detectHostRid();
+    string tool = _exSymbolTool();
+    bool strict = Environment.GetEnvironmentVariable("Z42_EXPORTS_STRICT", "") == "1";
+    // 读 `build runtime` 的 release 产物：与打包用的是同一张动态图配方，同目录也放着各动态组件。
+    string coreDir = _runtimeOut(root, "release");
+    string stem = "z42";
+    foreach (var lib in _rtLibsForRid(root, rid)) { if (lib.Kind == "core") { stem = lib.Stem; } }
+    string file = _rtDynamicName(root, stem, rid);
+    string[] names = _exCoreSymbols(tool, Path.Join(coreDir, file));
+    _ExCounts counts = new _ExCounts();
+    List<string> unparsed = new List<string>();
+    Dictionary<string, bool> provided = new Dictionary<string, bool>();
+    foreach (var name in names) {
+        provided[name] = true;
+        string key = _exClassify(name, strict);
+        counts.Add(key);
+        if (key == "unparsed") { unparsed.Add(name); }
+    }
+    _ExCounts imported = _exImported(root, rid, tool, coreDir, provided, strict);
+    bool write = Environment.GetEnvironmentVariable("Z42_EXPORTS_BASELINE_WRITE", "") == "1";
+    List<string> violations = new List<string>();
+    List<string> hints = new List<string>();
+    int rc = _exAudit(root, rid, counts, imported.Total, write, violations, hints);
+    if (write) {
+        Console.WriteLine("  已写入 [" + rid + "] 节：" + _exBaselinePath(root));
+    } else {
+        _exReport(file, rid, counts, imported, unparsed, strict);
+    }
+    foreach (var violation in violations) { ConsoleError.WriteLine("  ✗ " + violation); }
+    foreach (var hint in hints) { Console.WriteLine("  · " + hint); }
+    if (rc != 0) {
+        ConsoleError.WriteLine("  导出面只许降。确属新增的对外面时，审过后用 Z42_EXPORTS_BASELINE_WRITE=1 xtask check exports 重生成 ["
+            + rid + "] 节");
+        return 1;
+    }
+    _procEnd("check exports", sw);
+    return 0;
+}
+
+// ── 自检（`xtask check exports-scanner`，随 xtask-contracts 进 GREEN）──────────────────
+
+// 读头夹具：给出 `_R` 之后的符号主体与期望类别；whole 为真时整个符号还要能读到末尾。
+void _exCase(string symbol, string category, bool whole) {
+    string name = "_R" + symbol;
+    string got = _exClassify(name, false);
+    _gateAssert(got == category, "category of _R" + symbol + ": expected " + category + ", got " + got);
+    _ExSym sym = new _ExSym(name, true);
+    _gateAssert(sym.Known == (category != "unparsed") && (!sym.Broken && sym.AtEnd()) == whole,
+        "whole-symbol parse of _R" + symbol + ": broken=" + sym.Broken.ToString() + " at " + sym.Stop().ToString());
+}
+
+int _selfcheckExports() {
+    // 读头：真实符号，取自 libz42 的导出表。impl 归父路径所在的 crate；泛型包裹 `I…E`、回引、
+    // 带类型限定的路径 `Y`、闭包与匿名常量都按偏移解析。
+    _exCase("NvXNtNtNtCs1Xfrn8frIoe_3z423pal2fs5localNtB2_7LocalFsNtB4_3Vfs4copy", "rust z42/pal", true);
+    _exCase("NvMs3_NtNtCs1Xfrn8frIoe_3z422gc4heapNtB5_4Heap3new", "rust z42/gc", true);
+    _exCase("NvMNtNtCs1Xfrn8frIoe_3z423pal6dynlibNtB2_7Library4open", "rust z42/pal", true);
+    _exCase("NvNtNtCs1Xfrn8frIoe_3z423pal2fs7symlink", "rust z42/pal", true);
+    _exCase("NvMCsamV6Hg1s6sc_8clap_lexNtB2_7RawArgs4peek", "rust clap_lex", true);
+    _exCase("NvNCNKNvNtNtCs1Xfrn8frIoe_3z424exec11stack_guard5LIMIT0s_023___RUST_STD_INTERNAL_VAL",
+        "rust z42/exec", true);
+    _exCase("INvNtNtNtCsjSAAZcmtVt9_4core5slice4sort8unstable7ipnsortmNvYmNtNtB8_3cmp10PartialOrd2ltECs1Xfrn8frIoe_3z42",
+        "rust core", true);
+    _exCase("INvNtNtNtNtCsjSAAZcmtVt9_4core5slice4sort6stable9quicksort9quicksortReNvYB15_NtNtBa_3cmp10PartialOrd2ltECs1Xfrn8frIoe_3z42",
+        "rust core", true);
+    _exCase("INvNtNtNtNtCsjSAAZcmtVt9_4core5slice4sort8unstable8heapsort8heapsortINtNtCs6eGy9mWPo3p_5alloc5boxed3BoxeENvYB15_NtNtBa_3cmp10PartialOrd2ltECs1Xfrn8frIoe_3z42",
+        "rust core", true);
+    _exCase("INvNtNtNtCsjSAAZcmtVt9_4core5slice4sort6stable14driftsort_mainNtNtCsi4LIHK2nfKK_3std4path7PathBufNvYBZ_NtNtB8_3cmp10PartialOrd2ltINtNtCs6eGy9mWPo3p_5alloc3vec3VecBZ_EECs1Xfrn8frIoe_3z42",
+        "rust core", true);
+    _exCase("INvMNtCs4PDiCAMZoRG_12clap_builder5errorNtB3_5Error24extend_context_uncheckedKj1_EB5_",
+        "rust clap_builder", true);
+    _exCase("INvMNtNtCs6eGy9mWPo3p_5alloc2io5errorNtNtNtCsjSAAZcmtVt9_4core2io5error5Error3newNtNtB7_6string6StringECsd86mvQUchTE_6rustls",
+        "rust alloc", true);
+    _exCase("NvMsn_NtCs6eGy9mWPo3p_5alloc4syncINtB5_3ArcDG_INtNtNtCsjSAAZcmtVt9_4core3ops8function2FnTRL0_ShEEp6OutputuNtNtBQ_6marker4SyncNtB1J_4SendEL_E9drop_slowCs1Xfrn8frIoe_3z42",
+        "rust alloc", true);
+    _exCase("NvMs7_NtCs6eGy9mWPo3p_5alloc7raw_vecINtB5_6RawVecTNtCslzOEyUseFpD_20signal_hook_registry8ActionIdINtNtB7_4sync3ArcDG_INtNtNtCsjSAAZcmtVt9_4core3ops8function2FnTRL0_NtNtNtNtCslh1CbZkgCoM_4libc4unix3bsd5apple9siginfo_tEEp6OutputuNtNtB1Z_6marker4SyncNtB3G_4SendEL_EEE8grow_oneBP_",
+        "rust alloc", true);
+    _exCase("INvMs6_NtCsk9hRSqchupM_9hashbrown3rawINtB6_8RawTableTTmmymETINtNtCsjSAAZcmtVt9_4core6option6OptionINtNtCs6eGy9mWPo3p_5alloc5boxed3BoxeEETIBY_NtNtNtNtCs1Xfrn8frIoe_3z426object5types9elem_type13TypeParamElemEIBY_NtB2i_8ElemTypeEEEEE14reserve_rehashNCINvNtB8_3map11make_hasherBQ_BW_NtCs5mGJ1uqPp9h_10rustc_hash13FxBuildHasherE0EB2o_",
+        "rust hashbrown", true);
+    _exCase("NvMs7_NtCs6eGy9mWPo3p_5alloc7raw_vecINtB5_6RawVecTNtNtB7_6string6StringTINtNtB7_3vec3VecNtNtNtNtCs1Xfrn8frIoe_3z426object5types5field9FieldSlotENtNtNtCs8fjMEKdk5tS_8z42_zpkg5index4name9NameIndexIB1a_TBN_BN_EEB2j_EINtNtCsjSAAZcmtVt9_4core6option6OptionINtNtB7_4sync3ArcNtNtB1t_6layout12ObjectLayoutEEIB3r_INtNtB7_5boxed3BoxSTjhEEEEE8grow_oneB1x_",
+        "rust alloc", true);
+    _exCase("NvCscecKVZRiHa0_16constant_time_eq16constant_time_eq", "rust constant_time_eq", true);
+    _exCase("INvMs6_NtCsk9hRSqchupM_9hashbrown3rawINtB6_8RawTableTINtNtCs6eGy9mWPo3p_5alloc4sync3ArcNtNtNtCs1Xfrn8frIoe_3z428metadata10reflection9MemberKeyExEE14reserve_rehashNCINvNtB8_3map11make_hasherBQ_xNtCs5mGJ1uqPp9h_10rustc_hash13FxBuildHasherE0EB1u_",
+        "rust hashbrown", true);
+    // 读头：按文法构造的最小形态。
+    _exCase("NvCs_3foo3run", "rust foo", true);
+    _exCase("NvNtCs_3foo3Bar3run", "rust foo", true);
+    _exCase("NvMCs_3fooNtB2_3Bar3new", "rust foo", true);
+    _exCase("NvMNtCs_3z424execNtB2_5Frame4step", "rust z42/exec", true);
+    _exCase("NvXNtCs_3z424execNtB2_5FrameNtNtCs_4core3fmt5Debug3fmt", "rust z42/exec", true);
+    _exCase("NvXs9_ININtCs_3z423foo0jEmNtCs_3baz4Quux4main", "rust z42/foo", true);
+    _exCase("NvYNtCs_3foo3BarNtCs_3baz4Quux6method", "rust baz", true);
+    _exCase("NvYjNtCs_3baz4Quux3run", "rust baz", true);
+    _exCase("INvCs_3foo4swapjuECs_3bar", "rust foo", true);
+    _exCase("INvCs_3foo4swapjuEB2_", "rust foo", true);
+    _exCase("NvINtCs_3foo3BoxjE3get", "rust foo", true);
+    _exCase("NvINvCs_3foo3runjE3get", "rust foo", true);
+    _exCase("INvCs_3foo3runjuENCB0_s0_0", "rust foo", true);
+    // 类型与常量的各种头都要能越过。
+    _exCase("INvCs_3foo4takeRjQReRL_mPjOjAhj4_ShTjyEE", "rust foo", true);
+    _exCase("INvCs_3foo4takeFKCjEuFjEuFK8C_unwindjEuFG_jEuE", "rust foo", true);
+    _exCase("INvCs_3foo4takeDNtCs_4core4SendEL_DNtCs_3foo5Traitp3OutjEL_E", "rust foo", true);
+    _exCase("INvCs_3foo4takeKAj1_j2_EKVNvNtCs_3foo3Opt4SomeTj7_EKVNtCs_3foo4PairS1aj5_1bj6_EE", "rust foo", true);
+    _exCase("INvCs_3foo4takeWjRj7_j9_E", "rust foo", true);
+    // 读不出归类头、只读得到归类头的几种情形。
+    _exCase("Nv", "unparsed", false);
+    _exCase("INvNtB0_3foo", "unparsed", false);
+    _exCase("NvYZCs_3foo3run", "unparsed", false);
+    _exCase("NvCs_3foo3runQ", "rust foo", false);
+    _gateAssert(_exClassify("_RNvCs_3foo3runQ", true) == "unparsed", "strict mode also rejects a tail it cannot read");
+    _gateAssert(_exClassify("z42_host_run_app", false) == "c z42_host_run_app", "C symbol keeps its whole name");
+    _gateAssert(_exClassify("_Rx86_energy", false) == "c _Rx86_energy", "a C name starting with _R stays a C symbol");
+    _gateAssert(_exClassify("_ZN3foo3bar", false) == "unparsed" && _exClassify("_R", false) == "c _R", "legacy mangling is unparsed");
+
+    // 清单行解析。
+    string[] names = _exNames("\n__RINvX (from libz42.dylib)\n  _z42_host_run_app T 0000000000000010 10 \n\nz42_last_error U\n");
+    _gateAssert(names.Length == 3 && names[0] == "__RINvX" && names[1] == "_z42_host_run_app" && names[2] == "z42_last_error",
+        "symbol listings keep the first word of each line");
+
+    // 基线节：读取、改写、追加，其余节原样保留。
+    string text = "# 基线\n\n[linux-x64]\nimported 3\nrust alloc 5\n\n[macos-arm64]\nimported 2\nrust alloc 9\n";
+    _gateAssert(_exSection(text, "macos-arm64") == "imported 2\nrust alloc 9" && _exSection(text, "windows-x64") == "",
+        "baseline sections are read by RID");
+    string replaced = _exReplaceSection(text, "linux-x64", "imported 1\nrust alloc 4");
+    _gateAssert(replaced == "# 基线\n\n[linux-x64]\nimported 1\nrust alloc 4\n\n[macos-arm64]\nimported 2\nrust alloc 9\n",
+        "rewriting one section leaves its neighbours alone");
+    _gateAssert(_exReplaceSection("", "linux-x64", "rust alloc 4") == "[linux-x64]\nrust alloc 4\n", "a new baseline holds only the new section");
+    _gateAssert(_exReplaceSection(replaced, "windows-x64", "imported 0\nrust alloc 1")
+        == "# 基线\n\n[linux-x64]\nimported 1\nrust alloc 4\n\n[macos-arm64]\nimported 2\nrust alloc 9\n\n[windows-x64]\nimported 0\nrust alloc 1\n",
+        "an unknown RID is appended after a blank line");
+
+    // 对账：端到端走一遍写入与比较，不依赖构建产物。
+    string dir = File.CreateTempDir("z42-exports-");
+    try {
+        _ExCounts imported = new _ExCounts();
+        imported.Add("rust foo");
+        _ExCounts counts = new _ExCounts();
+        counts.Set("rust foo", 3);
+        counts.Set("c z42_host_run_app", 1);
+        counts.Set("unparsed", 1);
+        List<string> violations = new List<string>();
+        List<string> hints = new List<string>();
+        _gateAssert(_exAudit(dir, "test-rid", counts, 1, false, violations, hints) == 1 && violations.Count == 1
+            && hints.Count == 0, "a RID without a baseline section is red");
+        _gateAssert(_exAudit(dir, "test-rid", counts, 1, true, violations, hints) == 0 && violations.Count == 1
+            && hints.Count == 0, "writing the baseline for a RID clears the red");
+        string path = _exBaselinePath(dir);
+        _gateAssert(File.ReadAllText(path) == "[test-rid]\nimported 1\nc z42_host_run_app 1\nrust foo 3\nunparsed 1\n",
+            "baseline lines are sorted after the imported total");
+        violations = new List<string>();
+        hints = new List<string>();
+        _gateAssert(_exAudit(dir, "test-rid", counts, 1, false, violations, hints) == 0 && hints.Count == 0,
+            "a matching baseline passes without hints");
+        _ExCounts grown = new _ExCounts();
+        grown.Set("rust foo", 4);
+        grown.Set("c z42_host_run_app", 1);
+        grown.Set("rust alloc", 2);
+        grown.Set("unparsed", 1);
+        _gateAssert(_exAudit(dir, "test-rid", grown, 1, false, violations, hints) == 1 && violations.Count == 2,
+            "growth and a new category are both violations");
+        _ExCounts shrunk = new _ExCounts();
+        shrunk.Set("rust foo", 2);
+        shrunk.Set("c z42_host_run_app", 1);
+        violations = new List<string>();
+        hints = new List<string>();
+        _gateAssert(_exAudit(dir, "test-rid", shrunk, 5, false, violations, hints) == 0 && violations.Count == 0
+            && hints.Count == 4, "decreases, a cleared category and the imported total are hints only");
+        // 手改坏的基线行按违例报出来，读不出的类别不会因此被放过。
+        File.WriteAllText(path, "[test-rid]\nrust foo three\n");
+        violations = new List<string>();
+        hints = new List<string>();
+        _gateAssert(_exAudit(dir, "test-rid", counts, 1, false, violations, hints) == 1 && violations.Count == 4,
+            "a malformed baseline line is reported and leaves every category new");
+        // 没有构建产物时给出明确的原因，而不是报绿。
+        bool refused = false;
+        try { _exCoreSymbols("nm", Path.Join(dir, "libz42.dylib")); }
+        catch (Exception e) { refused = e.Message.Contains("xtask build runtime"); }
+        _gateAssert(refused, "a missing dynamic Core names the build that produces it");
+    } finally { Directory.Delete(dir, true); }
+
+    Console.WriteLine("  ✅ exports: v0 path heads, type and const skipping, baseline sections, growth-only reconciliation");
+    return 0;
+}

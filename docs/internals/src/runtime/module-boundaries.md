@@ -156,6 +156,25 @@ C 声明统一维护在 `include/`（宿主声明 `z42_host.h`、组件链接 `z
 `include/{z42_abi,z42_host,z42_native,z42_components}.h` 声明一一对应，私有动态入口（`cli.rs` 的 `z42_main_v1`）
 单独登记白名单。
 
+### 导出面基线
+
+`xtask check exports` 对 release 动态图的 Core（`libz42`，读 `xtask build runtime` 的产物）做符号对账：
+量的是链接之后的整张导出表，主要是不该对外的 Rust 符号，C ABI 声明与源码导出的对应仍归上面的架构检查。
+它需要构建产物，不进 GREEN；改动导出面、升级工具链或依赖之后手动运行。
+
+- 每个导出符号归入一个类别：Rust 符号按定义它的 crate，crate `z42` 再按第一个模块段分领域；C 符号逐个记名。
+  类别从 v0 符号名里的路径读出，读不出归类头的记 `unparsed`。
+- 每个类别的符号数对照 `tests/export_baseline.txt` 里当前 RID 的一节，多出类别或计数上升即红；
+  当前 RID 没有节同样判红，没量过的平台不报绿。下降只提示，可顺手下调基线。
+- 同目录各动态组件（引擎、模块）从 Core 导入的符号并集只报告，不设限：它是后端实际消费的 Core 面，
+  合计随基线记一笔，变化时提示。
+
+新增对外面前先确认它该不该从 Core 导出；确属新增时，用 `Z42_EXPORTS_BASELINE_WRITE=1 xtask check exports`
+重生成当前 RID 的节，差异按代码审查。符号文法随 rustc 变化：默认只读归类头，归类不受文法尾部变化的影响；
+`Z42_EXPORTS_STRICT=1` 把每个符号整个读完，工具链升级后用它核对解析器还读得懂多少，`-v detailed`
+列出读不下去的位置。只有 macOS 分支实机验证过；Windows 暂不支持（`llvm-nm` 读不到 DLL 的导出表），
+Linux 分支在补上该 RID 的基线节之前恒红。
+
 解释器和 JIT 通过 `exec::ops::cast` 对值执行 `is` / `as`。后端提供当前指令和帧中绑定的泛型实参，
 由执行层选择类型缓存、匹配接口视图并处理装箱值。需要复制 struct 时才向后端取得目标帧 ID。
 存储复制失败由解释器上抛，JIT 的 `as` helper 沿用返回 null 的约定。

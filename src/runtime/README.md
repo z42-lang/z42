@@ -147,13 +147,15 @@ GC 的 chunk 分配、代数与弱句柄 epoch 校验仍由 `gc/var_region` 管�
 
 ## 构建与测试
 
-`tests/` 存放跨模块集成测试（`zbc_compat.rs` / `native_interop_e2e.rs` / `signal_handler_e2e.rs` / GC loom 模型测试等）；`benches/` 见 [`benches/README.md`](benches/README.md)。
+`tests/` 存放跨模块集成测试（`zbc_compat.rs` / `native_interop_e2e.rs` / `signal_handler_e2e.rs` / GC loom 模型测试等）和两份入库基线
+（`architecture_baseline.txt` 归架构棘轮，`export_baseline.txt` 归 `xtask check exports`）；`benches/` 见 [`benches/README.md`](benches/README.md)。
 
 ```bash
 xtask build runtime                           # cargo build z42vm + libz42（--release）
 (cd src/runtime && cargo test --workspace)   # 全部 Rust 单测与集成测试
 (cd src/runtime && cargo test --test architecture)   # 运行时目录布局与架构棘轮
 xtask test runtime                            # 同上（xtask 串行封装）
+xtask check exports                           # 导出面对账（读 `build runtime` 的 release 产物；改导出面、升工具链后跑）
 xtask test e2e                                # VM golden 端到端（interp + jit）
 ```
 

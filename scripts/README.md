@@ -117,7 +117,7 @@ CI 调度使用 `ci supersede` 按资产差异取消旧 main 运行，`ci check-
 | `test e2e [--dir <cat>] [--file <p>] [--mode interp\|jit]` | 跑 `src/tests/` 端到端（golden + cross-zpkg；最常用） | `cargo build` + golden 产物 | 默认全跑；`--dir`/`--file` narrow |
 | `test stdlib [lib]` | stdlib 源 / 编译器变动 | `build stdlib` + z42b（z42.builder.zpkg） | 各 stdlib lib 的 `[Test]` 通过率 |
 | `test compiler [--no-build]` | z42c 编译器变动 | 自建工具链，或通过 `--no-build` 使用已构建的工具链 | 全成员自举不动点（gen1==gen2）+ [Test] units + e2e |
-| `check [<name>]`（`check -h` 列出全部；`check docs` / `check xtask` 是聚合） | 静态检查与 xtask 自身契约回归 | 种子 SDK；`release-archives` 另需系统归档工具，`bench-vm` / `runtime-cargo` 另需 cargo | 裸 `check` 把每项各跑一次并汇总；进 GREEN 的项同时也是 stage（`test --list`） |
+| `check [<name>]`（`check -h` 列出全部；`check docs` / `check xtask` 是聚合） | 静态检查与 xtask 自身契约回归 | 种子 SDK；`release-archives` 另需系统归档工具，`bench-vm` / `runtime-cargo` 另需 cargo，`exports` 另需已构建的 release 动态 Core（`build runtime`）与 nm | 裸 `check` 把每项各跑一次并汇总；进 GREEN 的项同时也是 stage（`test --list`） |
 | `package sdk --verify` | 改打包系统 / 发行版相关后，验证打包出的 SDK 能独立工作 | 组装出的这份 SDK（缺本机桌面 workload 就先打） | packages.toml 自检（解析 / 组件安装 / 发布归档 / 构建图输出布局）+ 发行包夹具 + packaged z42c/z42vm 跑 golden |
 | `flow plan / run / graph / check / layout` | 本地与 CI 按改动选择流程；`layout` 打印 `artifacts/` 树或某项绝对路径 | `flows.toml` + Git | 可解释计划、JSON 与 Mermaid；详见[流程规划](../docs/internals/src/devinfra/flows.md) |
 | `test changed [base] [--merge-base] [--head <ref>]` | 增量自测（按改动文件挑命令；范围的写法与 `flow plan` 相同） | 上述各命令（in-process 调度） | 仅跑受影响的 |
@@ -376,6 +376,7 @@ scripts/
     │   │   ├── {diagcodes,layout,ci_shell,proc_env,versions}.z42  诊断码 / 测试布局 / CI shell / 子进程环境 / 版本一致性
     │   │   ├── doc_lints.z42           stdlib 文档注释 W08xx 检查
     │   │   ├── readme_tree.z42         本 README「源码结构」树 ↔ `scripts/` 下入库文件的双向对账
+    │   │   ├── exports.z42             `check exports`：动态 Core 导出符号按 crate / 领域归类，与 `src/runtime/tests/export_baseline.txt` 对账（只许降）；解析器与基线读写的回归随 `check xtask` 跑
     │   │   ├── layout_selfcheck.z42    requires-caps 的解析与校验回归（运行期只读首行、第二条声明报错），随 `check xtask` 与 GREEN 的 `xtask contracts` stage 跑
     │   │   └── checks_selfcheck.z42    诊断码检查与 ci-shell 扫描器回归，随 `check xtask` 与 GREEN 的 `xtask contracts` stage 跑
     │   └── sdk/                  桌面 SDK 验证：`package sdk --verify` 的执行器与自检（README 有功能索引）

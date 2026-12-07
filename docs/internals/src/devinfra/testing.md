@@ -58,6 +58,7 @@ gate 里还串着若干**静态检查** stage（纯文本扫描 / 生成物比�
 | `xtask check versions` | `scripts/versions.toml` 与它的投影一致：Cargo workspace 版本、Android / iOS 平台下限，以及 workflow 里的 RID 矩阵（release.yml 的 package 矩阵、ci.yml 的 host-package 矩阵与平台打包步骤） |
 | `xtask check doc-lints` | **文档门禁**：stdlib doc 注释没有 W08xx 发现（硬门、无白名单） |
 | `xtask check xtask` | 聚合：只依赖种子 SDK 的 xtask 契约回归（stage 编排、规划器、夹具清单、workflow 文本、runtime 构建图布局等）加上表中归 xtask 自己的检查；GREEN 把同一份契约回归名单跑成恒跑的 `xtask-contracts` stage |
+| `xtask check exports` | 动态 Core 的导出面对账：`libz42` 的每个导出符号按 crate / `z42` 领域归类，与 `src/runtime/tests/export_baseline.txt` 里当前 RID 的一节比较，只许降。**不在 GREEN 里**，需要 `xtask build runtime` 的 release 产物；解析器与基线读写的回归在 `check xtask` 里。机制见[运行时模块边界 § 导出面基线](../runtime/module-boundaries.md#导出面基线) |
 
 书页符号引用用 `z42 doc --page <页>` 手动查看（`?` = 未解析链、`✗` = 行号引用；原 `check doc-refs` 批量报告已在引用清零后退役）。doc-lints 在 GREEN gate 里，改了 stdlib `///` 的 PR 走的正是它。reference 的 stdlib 生成页
 不入库、没有对账门（发布时现生成）。两道的机制见[文档索引与 `z42 doc`](../toolchain/doc.md)。
