@@ -211,7 +211,8 @@ host-package 在 macOS / Linux 上每个 RID 都跑；Windows 没有 `cc`，只�
 
 三个 facade 遵循同一份契约（[平台嵌入契约](../toolchain/platform-contract.md)）：同样的
 resolver 抽象、同样的 stdout sink 语义、同样的 R1–R7 用例编号。加一个新平台就是再实现一次
-`IPlatformBackend`（`scripts/src/test/app/<plat>.z42`）并补齐这三段。
+`IPlatformBackend`（`scripts/src/test/app/<plat>.z42`）并补齐 ① build 与 ② assets；③ run 只在走三段式
+驱动的平台上另实现 `ITestRunnerBackend`，设备平台的运行由 `app.z42` 发起（见[跨平台测试 §3](../testing/cross-platform.md)）。
 
 嵌入执行跑在 **16 MB 大栈线程**上（host 侧的 C 符号 `z42_host_run_app`），避免深递归打爆
 移动端的小线程栈。哪些用例因平台缺能力被排除、怎么分片跑全覆盖，见

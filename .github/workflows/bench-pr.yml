@@ -240,7 +240,8 @@ jobs:
           fi
           # --tier gate：只测门禁场景，同时压低多重比较的假红概率。
           # --threshold-time 0.15 与复测（--resample-rounds，默认开）是同一件事的两半：单独收阈值
-          # = 退回假红（benchmarking.md §5–§6）。改它必须同步上面自检的 0.15 那一列。
+          # = 退回假红（benchmarking.md §5–§6）。改它必须同步 scripts/src/bench/thresholds.z42 的
+          # GateTime：判定夹具的「门禁那一列」读它，`xtask bench check` 会回来对账这里与下面三个停顿参数。
           # --pause-cap-ms / --threshold-pause / --threshold-pause-max：`// gc-pause: report` 的场景另判
           # GC 停顿——p99 超上限**且**比 base 差 25% 以上才红；max 是单次极值，超上限且比 base 差一倍以上
           # 才红，否则只报告（benchmarking.md §3「GC 停顿子门禁」）。

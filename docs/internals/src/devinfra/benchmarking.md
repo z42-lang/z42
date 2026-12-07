@@ -96,7 +96,9 @@ R_upper < 1 - thr   → ↓ faster       (informational)
 ```
 
 `thr` 的**代码默认是 0.10**（`bench --ab` 与 `bench --micro-diff` 同；`bench --diff` 另有一套
-默认 0.05 时间 / 0.10 内存）。**CI 显式传 0.15**——见 §6。
+默认 0.05 时间 / 0.10 内存）。**CI 显式传 0.15**——见 §6。默认值与 CI 门禁阈值只在
+`scripts/src/bench/thresholds.z42`（`BenchThresholds`）定一份：帮助文本、各模式实现、GC 停顿自检读它，
+`xtask bench check` 回头对账 `bench-pr.yml` 显式传的值——改任一处而不同步，检查会红。
 结果落 `artifacts/reports/benches/ab.json`（`ab-v1` schema：每 scenario 的 base/pr mean·stddev、ratio、
 r_lower/r_upper、verdict、每轮比值 `round_ratios`）。
 
@@ -434,11 +436,11 @@ main 上存的才对所有 PR 可见。若让 PR 自己存，每个新 PR 都冷
 | `_microDiff` **复测**（三轮 × 两侧）| `testdata/micro-rs-*-r{1,2,3}.json` | 4 + 1 用法错误 |
 | `_microAb` **整轮策略**（嫌疑定向 + 确认轮）| `bench check`（fixture 捕获）| 干净/漂移/持续回归/作用域/失败传播 |
 
-所有 fixture 都跑 **0.15（门禁在用的那个）与 0.25 两遍**：每条套件里都有一个只在其中一个阈值下
-翻红的用例，它是**唯一对阈值本身敏感**的用例——没有它，把 `--threshold-time` 降到 0.001 结果都
+所有 fixture 都跑**门禁在用的阈值**（`BenchThresholds.GateTime`，现为 0.15）**与对照 0.25 两遍**：每条套件里都有一个
+只在其中一个阈值下翻红的用例，它是**唯一对阈值本身敏感**的用例——没有它，把 `--threshold-time` 降到 0.001 结果都
 纹丝不动（实测过），即门禁根本没在看阈值。
-⚠️ **0.15 那一列必须跟着门禁实际用的阈值走**；改了 `--threshold-time` 而没改自检，等于自检不再
-检门禁在跑的那套规则。
+⚠️ **门禁那一列必须跟着门禁实际用的阈值走**：它读 `scripts/src/bench/thresholds.z42`，`bench check` 同时对账
+`bench-pr.yml` 显式传的 `--threshold-time` 等于它。改了 workflow 而没改常量（或反过来），检查会红。
 
 复测四例各守一件事：`rs-drift`（第 1 轮 +60%、后两轮 +5%/+10%，**均值 1.25 本身在阈值之上**
 ⇒ 只有区间宽度真的算了才放行——这就是复测要杀的那条假红）、`rs-real`（每轮都 +30% ⇒ 仍判红，

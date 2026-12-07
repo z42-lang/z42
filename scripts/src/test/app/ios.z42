@@ -60,12 +60,8 @@ public class IosBackend : IPlatformBackend {
             .Arg("-output").Arg(xcf));
     }
 
-    // ③ ONE `xcodebuild test -scheme Z42VM` runs R1–R7 (Z42VMTests) + the embedded corpus
-    // (Z42EmbeddedTests) in a single simulator boot; z42b resolves the sim UDID and writes
-    // junit.xml. Requires a prior `test app ios bundle` (xcframework + Resources/embedded corpus).
-    public int RunTests(string root) {
-        return _runIosTesthost(root, "iossim-arm64");
-    }
+    // ③ 不属于这个 backend：`test app ios run` 是 app.z42 直接交给 _runIosTesthost（embedded.z42）的
+    // 一次性设备运行——ONE `xcodebuild test -scheme Z42VM` 同时跑 R1–R7（Z42VMTests）与嵌入语料。
 }
 
 int _iosCargoTargets(string manifest, string targetDir, string[] targets, string iosMin) {

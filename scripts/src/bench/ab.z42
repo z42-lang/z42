@@ -164,9 +164,7 @@ int _benchAb(BenchCommand cmd) {
     bool quick = cmd.Quick;
     string warmup = quick ? "1" : "3";
     string runs = quick ? "3" : "10";
-    double thr = 0.10;
-    string tt = cmd.ThresholdTime;
-    if (tt.Length > 0) { thr = Double.Parse(tt); }
+    double thr = Double.Parse(cmd.ThresholdTime.Length > 0 ? cmd.ThresholdTime : BenchThresholds.AbTime);
     // Resample: extra rounds for an entry round 1 flagged (0 = off, the rollback knob). Default 2 ⇒ k=3 ratios ⇒
     // df=2. Cost lands only on flagged entries, so a clean PR pays nothing at all.
     int extraRounds = cmd.ResampleRounds;

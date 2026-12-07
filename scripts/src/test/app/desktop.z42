@@ -17,7 +17,7 @@ namespace Z42Xtask;
 using Std.IO;
 using Std.Collections;
 
-public class DesktopBackend : IPlatformBackend {
+public class DesktopBackend : IPlatformBackend, ITestRunnerBackend {
     public string Name() { return "desktop"; }
 
     public AssetLayout Assets(string root) {

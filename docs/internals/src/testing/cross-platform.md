@@ -47,7 +47,11 @@ public interface IPlatformBackend {
     string      Name();                     // "desktop" | "wasm" | "ios" | "android"
     int         BuildProject(string root);  // ① 平台原生构建
     AssetLayout Assets(string root);        // ② 落点声明
-    int         RunTests(string root);      // ③ 平台 runner
+}
+
+// ③ 平台 runner：只有走三段式驱动的 desktop 与 wasm 实现（ITestRunnerBackend）。
+public interface ITestRunnerBackend {
+    int         RunTests(string root);
 }
 
 public class AssetLayout {
@@ -62,6 +66,11 @@ public class AssetLayout {
 | ① build project | — | desktop `cargo rustc` staticlib；wasm `wasm-pack`；iOS cargo × targets + `xcframework`；Android `cargo-ndk` + gradle AAR |
 | ② build test assets | 编 R1–R7 fixture → `.zpkg` + 收 stdlib zpkg，落点参数化 | 只**声明**落点（`Assets()` 返回 `AssetLayout`） |
 | ③ run tests | 统一 JUnit 报告落点 `artifacts/reports/tests/<platform>/junit.xml` | desktop 链 `libz42.a` 跑 C 壳；wasm Playwright；iOS `xcodebuild test`；Android `connectedAndroidTest` |
+
+**阶段 ③ 只有 desktop 与 wasm 走这条驱动**（`DesktopBackend` / `WasmBackend` 另实现 `ITestRunnerBackend`）。
+iOS 与 Android 的 `test app <p> run` 是 `app.z42` 直接发起的一次性设备运行（`_runIosTesthost` /
+`_runAndroidTesthost`）：R1–R7 与嵌入语料在同一次 `xcodebuild test` / `connectedAndroidTest` 里跑完，
+设备 backend 只实现 ① 和 ②。
 
 **阶段 ② 的共享是这个设计的全部意义**。三平台各自在 `build.sh` / `test.sh` 里跑测试时，
 "编 fixture + 收 stdlib" 在三处重复，是最容易漂移的一块。`_platformAssets` 拿 `backend.Assets()`

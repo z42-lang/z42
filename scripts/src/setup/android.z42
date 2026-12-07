@@ -7,7 +7,7 @@
 //   "emulator" — 用到才装（零命令面）: the build
 //                set PLUS emulator + system-image + AVD + Gradle. ~4 GB /
 //                ~10-15 min. Auto-installed by `test app android run`
-//                (AndroidBackend.RunTests) — no user command exposes it.
+//                (`_runAndroidTesthost`) — no user command exposes it.
 //
 // POSIX-only (downloads mac/linux tarballs); Windows → Android Studio. Prereqs:
 // JDK 17+, curl, unzip. NOT used by CI (CI installs cargo-ndk inline) — this is
@@ -20,7 +20,7 @@ using Std.Toml;
 using Std.Time;
 
 // emulator tier 入口（内部函数，无命令面）：full SDK incl emulator/AVD/Gradle。
-// 唯一调用方 = AndroidBackend.RunTests 的用到才装钩子。
+// 唯一调用方 = 设备运行那一步的用到才装钩子（test/app/android.z42，经 `_runAndroidTesthost` 到达）。
 int _installAndroidEmulator(bool force) { return _installAndroidSdk(force, "emulator"); }
 
 int _installAndroidSdk(bool force, string tier) {

@@ -17,9 +17,7 @@ int _benchDiff(BenchCommand cmd) {
     string current = cmd.Current;
     if (current.Length == 0) { current = Path.Join(_benchDir(root), "e2e.json"); }
     string baseline = cmd.Baseline;
-    double thrTime = 0.05;
-    string tt = cmd.ThresholdTime;
-    if (tt.Length > 0) { thrTime = Double.Parse(tt); }
+    double thrTime = Double.Parse(cmd.ThresholdTime.Length > 0 ? cmd.ThresholdTime : BenchThresholds.DiffTime);
     double thrMem = cmd.ThresholdMemory;
     bool quiet = cmd.Quiet;
     // 没有「自动挑一份主分支基线」的默认值：`--diff` 必须显式给 --baseline <path>（本地优化前后对比的正常用法）。
