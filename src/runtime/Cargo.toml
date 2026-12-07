@@ -226,6 +226,7 @@ lto = false
 opt-level = 3
 lto = true
 codegen-units = 1
+strip = "symbols"
 
 [[example]]
 name = "z42"
