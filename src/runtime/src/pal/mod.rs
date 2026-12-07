@@ -22,16 +22,40 @@
 //!   primitives + signal-name table. The runtime diagnostics module uses these
 //!   primitives to write the fatal-signal report.
 
-pub mod system;
+//! External consumers import only the stable PAL contracts (`fs`, `time`, `dynlib`);
+//! internal OS abstractions stay crate-private:
+//! ```
+//! use z42::pal::{fs::{LocalFs, MemoryFs, Vfs}, time::monotonic_us};
+//! let _: &dyn Vfs = &LocalFs;
+//! let _ = MemoryFs::new();
+//! let _ = monotonic_us();
+//! ```
+//! ```compile_fail
+//! use z42::pal::system::OS_CAPS;
+//! ```
+//! ```compile_fail
+//! use z42::pal::mem::page_size;
+//! ```
+//! ```compile_fail
+//! use z42::pal::thread::current_thread_token;
+//! ```
+//! ```compile_fail
+//! use z42::pal::console::HostSinks;
+//! ```
+//! ```compile_fail
+//! use z42::pal::signal;
+//! ```
+
+pub(crate) mod system;
 pub mod fs;
-pub mod mem;
-pub mod thread;
+pub(crate) mod mem;
+pub(crate) mod thread;
 pub mod time;
-pub mod net;
-pub mod signal;
-pub mod process;
-pub mod random;
+pub(crate) mod net;
+pub(crate) mod signal;
+pub(crate) mod process;
+pub(crate) mod random;
 pub mod dynlib;
-pub mod console;
+pub(crate) mod console;
 
 mod sys;

@@ -1,17 +1,17 @@
 //! Shared native implementations and unsupported-platform sentinels.
 #[cfg(not(unix))]
-pub mod mem;
+pub(crate) mod mem;
 #[cfg(feature = "net")]
-pub mod net;
+pub(crate) mod net;
 #[cfg(not(any(unix, windows)))]
-pub mod process;
+pub(crate) mod process;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod random;
+pub(crate) mod random;
 #[cfg(not(unix))]
-pub mod signal;
+pub(crate) mod signal;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod system;
+pub(crate) mod system;
 #[cfg(not(unix))]
-pub mod thread;
+pub(crate) mod thread;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod time;
+pub(crate) mod time;

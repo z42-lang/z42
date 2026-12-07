@@ -41,7 +41,7 @@ const STACKALLOC_MODES: &[&str] = &["on", "off", "0", "heap", "stats"];
 /// 全收会让 `--list-knobs` 说谎。消费点改读 `runtime_config()` 后限制解除。
 const DEBUG_KNOB: KnobSpec = KnobSpec { tier: Tier::Internal, ..PUBLIC };
 
-pub const KNOWN_KNOBS: &[KnobSpec] = &[
+pub(crate) const KNOWN_KNOBS: &[KnobSpec] = &[
     KnobSpec {
         name: "Z42_APP_CONFIG",
         value: ValueKind::Path,
@@ -535,11 +535,11 @@ pub const KNOWN_KNOBS: &[KnobSpec] = &[
 
 /// 按完整 key 或显式 alias 查旋钮（`--set` 与 `[runtime]` 表用）。
 /// **不**接受 `Z42_*` env 名形式——那是 env 层的写法。
-pub fn knob_by_key(key: &str) -> Option<&'static KnobSpec> {
+pub(crate) fn knob_by_key(key: &str) -> Option<&'static KnobSpec> {
     KNOWN_KNOBS.iter().find(|k| k.matches_key(key))
 }
 
 /// 按环境变量名查旋钮。
-pub fn knob_by_env_name(name: &str) -> Option<&'static KnobSpec> {
+pub(crate) fn knob_by_env_name(name: &str) -> Option<&'static KnobSpec> {
     KNOWN_KNOBS.iter().find(|k| k.name == name)
 }

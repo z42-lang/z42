@@ -23,7 +23,7 @@ use super::knobs::*;
 /// 手写是必须的：feature 名在 `cfg!(feature = "..")` 里只能是编译期字面量，无法
 /// 反射。单测 `feature_table_covers_cargo_features` 拿它与 `Cargo.toml [features]`
 /// 的期望列表对账，加 feature 忘了同步这里就会红。
-pub const KNOWN_FEATURES: &[&str] = &[
+pub(crate) const KNOWN_FEATURES: &[&str] = &[
     "android",
     "aot",
     "bundled-compression",
@@ -39,7 +39,7 @@ pub const KNOWN_FEATURES: &[&str] = &[
 
 /// 某个 cargo feature 是否编进了本二进制。表外的名字一律 `false`（保守：
 /// 未知依赖 = 不可用，而不是默默放行）。
-pub fn feature_enabled(name: &str) -> bool {
+pub(crate) fn feature_enabled(name: &str) -> bool {
     match name {
         "android" => cfg!(feature = "android"),
         "aot" => cfg!(feature = "aot"),
@@ -58,24 +58,24 @@ pub fn feature_enabled(name: &str) -> bool {
 
 /// 当前 OS 标识。**归一化**：wasm 目标统一报 `"wasm"`（见 [`crate::pal::system::os_name`]），
 /// 与 `Std.Platform` 的 `OSKind::Wasm` 口径一致。
-pub fn current_os() -> &'static str {
+pub(crate) fn current_os() -> &'static str {
     crate::pal::system::os_name()
 }
 
 /// 求值所处的构建/运行环境。单测注入假值，避免断言随 build preset 漂移。
 #[derive(Debug, Clone)]
-pub struct BuildCtx {
+pub(crate) struct BuildCtx {
     /// `cfg!(debug_assertions)`。
-    pub debug: bool,
+    pub(crate) debug: bool,
     /// 本二进制启用的 feature（[`KNOWN_FEATURES`] 的子集）。
-    pub features: Vec<&'static str>,
+    pub(crate) features: Vec<&'static str>,
     /// 归一化后的 OS（见 [`current_os`]）。
-    pub os: &'static str,
+    pub(crate) os: &'static str,
 }
 
 impl BuildCtx {
     /// 本进程的真实环境。
-    pub fn current() -> Self {
+    pub(crate) fn current() -> Self {
         Self {
             debug: cfg!(debug_assertions),
             features: KNOWN_FEATURES
@@ -103,7 +103,7 @@ impl BuildCtx {
 
 /// 一个旋钮值被拒的原因。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Rejection {
+pub(crate) enum Rejection {
     /// 该旋钮不接受来自这一层的设置（`sources` 掩码不含）。
     NotAcceptedFrom { layer: Layer, accepted: LayerMask },
     /// 该旋钮只在 debug build 存在。
@@ -115,7 +115,7 @@ pub enum Rejection {
 }
 
 /// 判定 `spec` 的一个来自 `layer` 的值在 `ctx` 下能否生效。
-pub fn evaluate(spec: &KnobSpec, layer: Layer, ctx: &BuildCtx) -> Result<(), Rejection> {
+pub(crate) fn evaluate(spec: &KnobSpec, layer: Layer, ctx: &BuildCtx) -> Result<(), Rejection> {
     if !spec.sources.contains(layer.mask()) {
         return Err(Rejection::NotAcceptedFrom { layer, accepted: spec.sources });
     }
@@ -139,7 +139,7 @@ pub fn evaluate(spec: &KnobSpec, layer: Layer, ctx: &BuildCtx) -> Result<(), Rej
 
 /// 该旋钮在 `ctx` 下是否**存在**（忽略来源层——用于 `--list-knobs` 与
 /// `RuntimeConfig.IsAvailable`，它们问的是"这个 build 有没有这个旋钮"）。
-pub fn is_available(spec: &KnobSpec, ctx: &BuildCtx) -> bool {
+pub(crate) fn is_available(spec: &KnobSpec, ctx: &BuildCtx) -> bool {
     (spec.build != BuildAvail::DebugOnly || ctx.debug)
         && spec.requires.iter().all(|f| ctx.has_feature(f))
         && platform_allows(spec.platforms, ctx.os)
@@ -158,7 +158,7 @@ impl Rejection {
     /// `eprintln!` 的 warn 还是 `anyhow` 的致命错误——文本本身相同。
     ///
     /// `fallback` 是被拒后实际会用的值的说明（通常取 `spec.default_hint`）。
-    pub fn render(&self, spec: &KnobSpec, layer: Layer, ctx: &BuildCtx) -> String {
+    pub(crate) fn render(&self, spec: &KnobSpec, layer: Layer, ctx: &BuildCtx) -> String {
         let key = if spec.toml_key.is_empty() { spec.name } else { spec.toml_key };
         let head = format!("z42: knob `{key}` ({}, from [{}])", spec.name, layer.label());
         let detail = match self {
