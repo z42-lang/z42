@@ -417,6 +417,7 @@ scripts/
     │   ├── layout.z42            `flow layout`：artifacts/ 的目录树与按路径查询（条目的路径取自 common/layout.z42 的单一定义）
     │   ├── selfcheck.z42         `check flows` / `flow check`：规划器回归入口
     │   ├── scope_selfcheck.z42   归属范围、库影响与发布准备条件的回归
+    │   ├── consumers_selfcheck.z42  共用助手覆盖每个消费者的回归：按标识符引用找 common 下助手的消费者，核对其规则的 CI 产出
     │   ├── git_selfcheck.z42     真实 Git 下的计划创建与消费方回归
     │   └── merge_selfcheck.z42   PR 合并基线与 bench 拒绝条件的回归
     ├── ci/                 `ci <op>`：GitHub Actions 上的控制策略（验证范围、重试、发布、取消被取代的运行）

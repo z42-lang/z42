@@ -324,6 +324,7 @@ xtask test
 | **只改运行时测试（`*_tests.rs`、`src/runtime/tests/`、组件 crate 的 `tests/`）** | `(cd src/runtime && cargo test <substr>)` | — | `test-host` 的 `test runtime` |
 | **格式字节基线夹具（`{zbc,zpkg}-format/`）** | `test compiler` + `test runtime` | — | `compiler-checks`、`test-stdlib-*`、`test-host` 的 `test runtime` |
 | **xtask 源 `scripts/`** | `z42 publish scripts/xtask.z42.toml` 重建后随便跑条命令冒烟 | 未登记的 `scripts/**` 路径回退全量；改 `gate*.z42`、`flows.toml` 跑完整 gate | 每腿 `ci-bootstrap` 的种子编 xtask 步 |
+| **xtask 共用助手 `scripts/src/common/`** | `test changed`（规则按消费者选，多数是完整 gate 加 `test runtime`、`package sdk --verify`） | — | 计划点名的全部 job；`check xtask` 核对规则没有漏掉消费者 |
 | **新语法 / zbc·zpkg 格式** | 阶段一只落 support（仓库源码不用）→ `test compiler bootstrap` | 格式 bump 另跑 [格式 bump 清单](format-bump.md)；等 nightly 发布后才 use | 全腿 `ci-bootstrap`（种子编当前源）+ `compiler-checks` |
 | **打包 `scripts/src/package/` / `packages.toml`** | `xtask package sdk --verify` | 同左 | `package-host` + `package-{ios,android,wasm}` |
 | **codegen / 优化 / typecheck / IR writer（会改产物字节）** | `test compiler` | 运行自举与受影响的回归用例 | 编译器与宿主门禁 |

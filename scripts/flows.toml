@@ -544,9 +544,10 @@ select = ["xtask"]
 publish = false
 
 [[inputs]]
+# 夹具引擎也被走全量策略的 fixture 工具调用：门禁里跑夹具的各条套件连同 JIT 一致性都是它的消费者。
 id = "fixture-executor"
 include = ["scripts/src/common/harness/fixtures.z42"]
-select = ["sdk", "platform", "compiler", "toolchain"]
+select = ["green", "platform", "sdk", "runtime", "vm"]
 publish = false
 
 [[inputs]]
@@ -598,7 +599,7 @@ select = ["xtask"]
 
 [[inputs]]
 id = "xtask-control"
-include = ["scripts/src/main.z42", "scripts/src/clean.z42", "scripts/src/hooks.z42", "scripts/src/build/docs/*.z42", "scripts/src/test/catalog.z42", "scripts/xtask.z42.toml", "scripts/src/**/command.z42", "scripts/src/common/git.z42", "scripts/src/common/text.z42", "scripts/src/common/selfcheck.z42", "scripts/src/test/changed*.z42", "scripts/src/test/gate*.z42", "scripts/src/test/check/**", "scripts/src/test/docs/examples_selfcheck.z42"]
+include = ["scripts/src/main.z42", "scripts/src/clean.z42", "scripts/src/hooks.z42", "scripts/src/build/docs/*.z42", "scripts/src/test/catalog.z42", "scripts/xtask.z42.toml", "scripts/src/**/command.z42", "scripts/src/common/git.z42", "scripts/src/common/selfcheck.z42", "scripts/src/test/changed*.z42", "scripts/src/test/gate*.z42", "scripts/src/test/check/**", "scripts/src/test/docs/examples_selfcheck.z42"]
 select = ["xtask"]
 publish = false
 
@@ -615,11 +616,36 @@ select = ["xtask", "examples"]
 publish = false
 
 # xtask 里被多个执行器共用的助手按全部消费者选，不按第一个用它的执行器。
+# 这一条由 consumers_selfcheck.z42 机械核对：谁引用了 common 下助手定义的名字，谁那条规则的测试义务就得在助手的规则里。
+# 基准测量是独立的义务，不随助手继承。
 [[inputs]]
+# 黄金语料的遍历助手还带着几个通用小函数（_sortStrings、_enumDirsSorted、_firstLine）：
+# 打包、安装脚本、嵌入式语料和编译器增量测试都调它。
 id = "golden-corpus-walk"
 include = ["scripts/src/common/golden.z42"]
-select = ["xtask", "e2e", "vm", "sdk"]
+select = ["xtask", "green", "platform", "sdk", "runtime", "vm"]
 publish = false
+
+# 文本助手被四十多个文件调用，横跨打包、编译器与 stdlib 的执行器、示例和归档检查。
+[[inputs]]
+id = "text-helpers"
+include = ["scripts/src/common/text.z42"]
+select = ["xtask", "green", "platform", "sdk", "runtime", "vm"]
+publish = false
+
+# 进程、仓库布局、z42c 发布与 packages.toml 读取的助手被走全量策略的基建（fs、components、toolchain、
+# fixture 工具）调用，所以在打包自身的义务之外还要带上完整的 Rust harness 与 JIT 一致性。
+[[inputs]]
+id = "shared-build-helpers"
+include = ["scripts/src/common/process.z42", "scripts/src/common/layout.z42", "scripts/src/common/publish.z42", "scripts/src/common/packages_config.z42"]
+select = ["green", "platform", "sdk", "runtime", "vm"]
+
+# runtime 组件图的落点与 cargo 配方住在这里，`build/runtime*.z42` 只是执行器：
+# 改图等于改 VM 的构建，义务与执行器一致（运行时单测、JIT、基准测量），外加打包与 cargo 产物查找。
+[[inputs]]
+id = "runtime-component-graph"
+include = ["scripts/src/common/runtime_index.z42", "scripts/src/common/runtime_graph.z42", "scripts/src/common/runtime_build.z42", "scripts/src/common/runtime_static.z42", "scripts/src/common/cargo_artifacts.z42"]
+select = ["xtask", "green", "platform", "sdk", "runtime", "vm", "bench-measure"]
 
 [[inputs]]
 id = "project-discovery"
@@ -670,7 +696,7 @@ select = ["archive-checks"]
 
 [[inputs]]
 id = "packaging"
-include = ["scripts/src/package/**", "scripts/packages.toml", "scripts/src/common/cargo_artifacts.z42", "scripts/src/common/cargo_capture.rs", "scripts/src/common/packages_config.z42", "scripts/src/common/publish.z42", "scripts/src/common/process.z42", "scripts/src/common/layout.z42", "scripts/src/common/runtime_index.z42", "scripts/src/common/runtime_graph.z42", "scripts/src/common/runtime_build.z42", "scripts/src/common/runtime_static.z42", "scripts/src/setup/**", "scripts/src/test/app/**", "scripts/versions.toml"]
+include = ["scripts/src/package/**", "scripts/packages.toml", "scripts/src/common/cargo_capture.rs", "scripts/src/setup/**", "scripts/src/test/app/**", "scripts/versions.toml"]
 select = ["green", "platform", "sdk"]
 
 [[inputs]]

@@ -1,0 +1,171 @@
+// 共用助手的规则必须覆盖它的每一个消费者。改 scripts/src/common 下的助手，任何引用了它所定义名字的执行器
+// 都可能坏，而执行器的测试属于它那条规则的 CI 产出；助手的规则不产出同样的产出，坏掉就不会在这次改动里现形。
+// 这里按标识符引用找消费者，不看目录名，所以规则和消费者谁变了都当场报红。
+namespace Z42Xtask;
+
+using Std.Collections;
+using Std.IO;
+
+// 有意窄选、并且各自在别处有断言的助手，不在这里重复核对。
+string[] _flowNarrowHelpers() {
+    return new string[]{
+        // 发行输入，没有产品消费者。
+        "scripts/src/common/versions.z42",
+        // 断言与夹具写入的小助手：消费者全是 *_selfcheck，check xtask 自己就在跑它们。
+        "scripts/src/common/selfcheck.z42",
+        // 单测 harness 的窄选。
+        "scripts/src/common/harness/tooling.z42",
+        "scripts/src/common/harness/manifest_targets.z42",
+        "scripts/src/common/harness/package_units.z42"
+    };
+}
+
+// 基准测量是独立的义务：助手不因为被基准工具调用就继承测量。
+bool _flowIsMeasurement(string output) {
+    return output.StartsWith("bench_") || output == "rust_tools";
+}
+
+// 一个产出算不算被助手的选择覆盖。有几样由别的产出顺带完成：
+// `compiler` 产出只会多启动 JIT 一致性；`examples` 在 host leg 或发行包 job 里跑；
+// 完整的发行包会验证归档；platform 产出会启动各设备 job。
+// `runtime_checks` 不算被 host_checks 覆盖：门禁里的 rust-units 是 `test runtime` 的窄版。
+bool _flowCoversOutput(string[] have, string output) {
+    if (_strIn(have, output)) { return true; }
+    if (output == "compiler") { return _strIn(have, "vm"); }
+    if (output == "examples") { return _strIn(have, "sdk_checks") || _strIn(have, "host_checks"); }
+    if (output == "archive_checks") { return _strIn(have, "sdk_checks"); }
+    if (output == "android" || output == "ios" || output == "wasm") { return _strIn(have, "platform"); }
+    return false;
+}
+
+string[] _flowNodeStages(FlowNode node) {
+    var stages = new List<string>();
+    foreach (var key in node.Stages) {
+        string[] add = key == "@all" ? _gateStageKeys() : key == "@z42" ? _gateStageKeys("z42") : new string[]{ key };
+        foreach (var stage in add) { if (!stages.Contains(stage)) { stages.Add(stage); } }
+    }
+    return stages.ToArray();
+}
+
+// 一条规则要跑的 CI 产出：所选节点各自的 outputs，加上跑它每个 gate stage 的 job。
+// host leg 恒跳 stdlib / compiler / vscode-syntax（_ciHostSkips），这三个由 stdlib、compiler-checks 两个专门 job 跑。
+string[] _flowPlanNeeds(FlowConfig cfg, FlowPlan plan) {
+    var needs = new List<string>();
+    foreach (var step in plan.Steps) {
+        if (step.Prerequisite) { continue; }
+        FlowNode node = cfg.Find(step.Id);
+        foreach (var output in node.Outputs) {
+            if (!_flowIsMeasurement(output) && output != "toolchain_build" && output != "test_assets" && !needs.Contains(output)) {
+                needs.Add(output);
+            }
+        }
+        foreach (var stage in _flowNodeStages(node)) {
+            string job = stage == "stdlib" ? "stdlib" : stage == "compiler" || stage == "vscode-syntax" ? "compiler_checks" : "host_checks";
+            if (!needs.Contains(job)) { needs.Add(job); }
+        }
+    }
+    return needs.ToArray();
+}
+
+// 列首的声明名：`类型 名(` 与 class / struct / enum。名字之前只能是返回类型，带 `=` 或 `.` 的都不是声明。
+string[] _flowTopLevelNames(string text) {
+    var names = new List<string>();
+    foreach (var line in text.Replace("\r\n", "\n").Split("\n")) {
+        if (line.Length == 0 || !_isIdentStart(line.CharAt(0))) { continue; }
+        string rest = line;
+        foreach (var modifier in new string[]{ "public ", "static ", "sealed " }) {
+            if (rest.StartsWith(modifier)) { rest = rest.Substring(modifier.Length); }
+        }
+        string name = "";
+        foreach (var keyword in new string[]{ "class ", "struct ", "enum ", "interface ", "record ", "delegate " }) {
+            if (rest.StartsWith(keyword)) { name = _leadIdent(rest.Substring(keyword.Length)); }
+        }
+        int open = rest.IndexOf("(");
+        if (open > 0 && name.Length == 0) {
+            int end = open;
+            while (end > 0 && _isIdentChar(rest.CharAt(end - 1))) { end = end - 1; }
+            if (end < open && _flowIsReturnType(rest.Substring(0, end))) { name = rest.Substring(end, open - end); }
+        }
+        if (name.Length > 0 && !names.Contains(name)) { names.Add(name); }
+    }
+    return names.ToArray();
+}
+
+bool _flowIsReturnType(string before) {
+    if (before.Trim().Length == 0 || _strIn(new string[]{ "return", "using", "namespace", "foreach", "throw", "else", "new", "case", "await", "yield" }, before.Trim())) { return false; }
+    for (int i = 0; i < before.Length; i++) {
+        char c = before.CharAt(i);
+        if (!_isIdentChar(c) && c != ' ' && c != '<' && c != '>' && c != '[' && c != ']' && c != ',') { return false; }
+    }
+    return true;
+}
+
+// 文件引用到的 common 助手：逐字符切出标识符去查定义表。整行注释里的提及不算引用。
+void _flowScanConsumers(string file, string text, Dictionary<string, string> names, List<string> duplicate,
+    Dictionary<string, List<string>> consumers) {
+    foreach (var line in text.Replace("\r\n", "\n").Split("\n")) {
+        if (line.TrimStart().StartsWith("//")) { continue; }
+        int i = 0;
+        while (i < line.Length) {
+            if (!_isIdentStart(line.CharAt(i))) { i = i + 1; continue; }
+            int start = i;
+            while (i < line.Length && _isIdentChar(line.CharAt(i))) { i = i + 1; }
+            string token = line.Substring(start, i - start);
+            if (!names.ContainsKey(token) || duplicate.Contains(token)) { continue; }
+            string owner = names[token];
+            if (owner == file || !owner.StartsWith("scripts/src/common/")) { continue; }
+            if (!consumers.ContainsKey(owner)) { consumers[owner] = new List<string>(); }
+            if (!consumers[owner].Contains(file)) { consumers[owner].Add(file); }
+        }
+    }
+}
+
+void _flowHelperCoverageChecks(FlowConfig cfg, string root) {
+    string[] tracked = _dedupeNonEmpty(_gitOutput(new string[]{ "-C", root, "ls-files", "-z", "scripts/src" }).Split("\0"));
+    var owners = new FlowOwners(root);
+    var texts = new Dictionary<string, string>();
+    var names = new Dictionary<string, string>();
+    var duplicate = new List<string>();
+    foreach (var file in tracked) {
+        if (!file.EndsWith(".z42")) { continue; }
+        texts[file] = File.ReadAllText(Path.Join(root, file));
+        foreach (var name in _flowTopLevelNames(texts[file])) {
+            if (names.ContainsKey(name)) { if (!duplicate.Contains(name)) { duplicate.Add(name); } } else { names[name] = file; }
+        }
+    }
+    var consumers = new Dictionary<string, List<string>>();
+    foreach (var file in texts.Keys()) { _flowScanConsumers(file, texts[file], names, duplicate, consumers); }
+    var needs = new Dictionary<string, string[]>();
+    var gaps = new Dictionary<string, List<string>>();
+    foreach (var file in tracked) {
+        if (!file.StartsWith("scripts/src/common/") || _strIn(_flowNarrowHelpers(), file) || !consumers.ContainsKey(file)) { continue; }
+        FlowInput rule = _flowInput(cfg, file, owners);
+        if (rule == null) { continue; }
+        string[] have = _flowOutputs(cfg, _flowSelect(cfg, new string[]{ file }, root));
+        foreach (var consumer in consumers[file]) {
+            FlowPlan plan = _flowSelect(cfg, new string[]{ consumer }, root);
+            FlowInput consumerRule = _flowInput(cfg, consumer, owners);
+            string key = consumerRule == null ? "unclassified" : consumerRule.Id;
+            if (!needs.ContainsKey(key)) { needs[key] = _flowPlanNeeds(cfg, plan); }
+            foreach (var output in needs[key]) {
+                string gap = file + " (" + rule.Id + ") does not select " + output;
+                if (_flowCoversOutput(have, output)) { continue; }
+                if (!gaps.ContainsKey(gap)) { gaps[gap] = new List<string>(); }
+                if (!gaps[gap].Contains(consumer)) { gaps[gap].Add(consumer); }
+            }
+        }
+    }
+    var missing = new List<string>();
+    foreach (var gap in gaps.Keys()) {
+        string[] users = gaps[gap].ToArray();
+        string[] shown = users;
+        if (users.Length > 3) { shown = new string[]{ users[0], users[1], users[2] }; }
+        string more = users.Length > 3 ? " (+" + (users.Length - 3).ToString() + " more)" : "";
+        missing.Add(gap + " required by " + String.Join(", ", shown) + more);
+    }
+    foreach (var narrow in _flowNarrowHelpers()) {
+        _gateAssert(_strIn(tracked, narrow), "narrow helper entries name tracked files: " + narrow);
+    }
+    _gateAssert(missing.Count == 0, "shared helpers select every consumer's validation:\n  " + String.Join("\n  ", _sortedStrings(missing.ToArray())));
+    Console.WriteLine("  ✓ shared helpers: every consumer's validation is selected by the helper's rule");
+}

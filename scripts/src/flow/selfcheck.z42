@@ -206,10 +206,24 @@ void _checkSelectionGapPlans(FlowConfig cfg) {
             "documents read by Rust tests select their reader: " + file);
     }
     // xtask 里被多个执行器共用的助手：选的是全部消费者，不是第一个用它的执行器。
-    string[] corpus = _flowLocalCommands(cfg, _flowSelect(cfg, new string[]{ "scripts/src/common/golden.z42" }, root));
-    _gateAssert(String.Join(";", corpus) == "xtask check xtask;xtask test e2e;xtask package sdk --verify"
-        && _strIn(_flowOutputs(cfg, _flowSelect(cfg, new string[]{ "scripts/src/common/golden.z42" }, root)), "vm"),
-        "the shared golden walk selects every executor that walks the corpus");
+    // 逐条规则的结果写死在这里；「覆盖每个消费者」本身由 _flowHelperCoverageChecks 按引用关系核对。
+    foreach (var helper in new string[]{ "scripts/src/common/golden.z42", "scripts/src/common/text.z42" }) {
+        FlowPlan shared = _flowSelect(cfg, new string[]{ helper }, root);
+        string[] flags = _flowOutputs(cfg, shared);
+        _gateAssert(!shared.Publish && _flowHas(shared.Steps, "green") && _strIn(flags, "stdlib")
+            && _strIn(flags, "compiler_checks") && _strIn(flags, "vm") && _strIn(flags, "platform")
+            && _strIn(flags, "sdk_checks"), "the corpus walk and the text helpers select the gate, its delegated suites, JIT and packaging: " + helper);
+    }
+    FlowPlan plumbing = _flowSelect(cfg, new string[]{ "scripts/src/common/layout.z42" }, root);
+    string[] plumbingFlags = _flowOutputs(cfg, plumbing);
+    _gateAssert(plumbing.Publish && _strIn(plumbingFlags, "host_checks") && _strIn(plumbingFlags, "platform")
+        && _strIn(plumbingFlags, "sdk_checks") && _strIn(plumbingFlags, "vm") && !_strIn(plumbingFlags, "bench_stdlib"),
+        "process and layout helpers keep packaging obligations, add JIT and inherit no measurement");
+    FlowPlan graph = _flowSelect(cfg, new string[]{ "scripts/src/common/runtime_graph.z42" }, root);
+    string[] graphFlags = _flowOutputs(cfg, graph);
+    _gateAssert(graph.Publish && _strIn(graphFlags, "runtime_checks") && _strIn(graphFlags, "vm")
+        && _strIn(graphFlags, "bench_integration") && _strIn(graphFlags, "platform") && _strIn(graphFlags, "sdk_checks"),
+        "the runtime component graph carries the VM build obligations of its executor");
     FlowPlan discovery = _flowSelect(cfg, new string[]{ "scripts/src/common/projects.z42" }, root);
     string[] discoveryFlags = _flowOutputs(cfg, discovery);
     _gateAssert(_flowHas(discovery.Steps, "xtask") && _flowHas(discovery.Steps, "green") && _flowHas(discovery.Steps, "bench-verdict")
@@ -220,8 +234,9 @@ void _checkSelectionGapPlans(FlowConfig cfg) {
         == "xtask check xtask;xtask test stdlib;xtask test compiler;xtask bench check"
         && _strIn(_flowOutputs(cfg, units), "bench_stdlib"), "unit project discovery selects the planner, unit runners and micro benchmarks");
     FlowPlan fixtureEngine = _flowSelect(cfg, new string[]{ "scripts/src/common/harness/fixtures.z42" }, root);
-    _gateAssert(_flowHas(fixtureEngine.Steps, "sdk") && _flowHas(fixtureEngine.Steps, "compiler")
-        && _flowHas(fixtureEngine.Steps, "toolchain"), "the fixture engine selects SDK, compiler and builder fixtures");
+    _gateAssert(!fixtureEngine.Publish && _flowHas(fixtureEngine.Steps, "green") && _flowHas(fixtureEngine.Steps, "vm")
+        && _flowHas(fixtureEngine.Steps, "sdk") && _strIn(_flowOutputs(cfg, fixtureEngine), "platform"),
+        "the fixture engine selects the gate, JIT and packaging");
     // 按改动范围的 gate 只收窄到计划点名的包；没点名或全量回退时返回 null，stage 跑全集。
     FlowPlan docs = _flowSelect(cfg, new string[]{ "README.md" }, root);
     _gateAssert(_scopedUnitProjects(cfg, docs, "test") == null && _scopedUnitProjects(cfg, docs, "bench") == null,
