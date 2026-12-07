@@ -37,6 +37,30 @@ void test_foreach_indexer_without_count_not_iterable_e0488() {
     Assert.Equal("E0488", SemanticDump.FirstErrorCode(src));
 }
 
+// 集合表达式是**方法组**（漏了调用括号）：没有成员面，「成员面可得才报」那条判据报不出来，
+// 同样静默落数组臂——运行期 `ArrayLen` 拿到的是闭包，VM 直接 fatal。
+[Test]
+void test_foreach_over_method_group_e0488() {
+    string src = "namespace D; class C { public int[] Names() { return new int[0]; } }"
+        + " class T { void M(C c) { foreach (int x in c.Names) { } } }";
+    Assert.Equal("E0488", SemanticDump.FirstErrorCode(src));
+}
+
+// 类内裸名调静态方法、同样漏括号的形态。
+[Test]
+void test_foreach_over_static_method_group_e0488() {
+    string src = "namespace D; class T { public static string[] Names() { return new string[0]; }"
+        + " void M() { foreach (string x in Names) { } } }";
+    Assert.Equal("E0488", SemanticDump.FirstErrorCode(src));
+}
+
+// 委托值本身不是集合：要先调用再迭代。
+[Test]
+void test_foreach_over_delegate_value_e0488() {
+    string src = "namespace D; class T { void M(Func<int[]> f) { foreach (int x in f) { } } }";
+    Assert.Equal("E0488", SemanticDump.FirstErrorCode(src));
+}
+
 // ── ② 可迭代的三条路径都不报 ──────────────────────────────────────
 
 [Test]
