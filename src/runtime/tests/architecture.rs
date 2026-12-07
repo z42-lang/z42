@@ -122,6 +122,8 @@ struct FileRefs {
     legacy_interop_exports: bool,
     /// Production `no_mangle` functions exported from this file.
     c_exports: Vec<CExport>,
+    /// Public glob re-exports (`pub use ...::*`) found in production code.
+    wildcard_pub_use: Vec<String>,
 }
 
 /// The module, `root` or backend crate that owns a source file.
@@ -336,6 +338,11 @@ impl<'ast> Visit<'ast> for Collector {
 
     /// `use` trees are idents to the visitor, not paths: flatten them here.
     fn visit_item_use(&mut self, u: &'ast syn::ItemUse) {
+        if matches!(u.vis, Visibility::Public(_)) {
+            let mut globs = Vec::new();
+            collect_globs(&u.tree, &mut Vec::new(), &mut globs);
+            self.refs.wildcard_pub_use.extend(globs);
+        }
         let mut paths = Vec::new();
         flatten_use(&u.tree, &mut Vec::new(), &mut paths);
         for path in &paths {
@@ -629,11 +636,58 @@ fn parse_header_z42_fns(src: &str) -> BTreeSet<String> {
     out
 }
 
+fn collect_globs(tree: &UseTree, prefix: &mut Vec<String>, out: &mut Vec<String>) {
+    match tree {
+        UseTree::Path(p) => {
+            prefix.push(p.ident.to_string());
+            collect_globs(&p.tree, prefix, out);
+            prefix.pop();
+        }
+        UseTree::Glob(_) => out.push(format!("{}::*", prefix.join("::"))),
+        UseTree::Group(g) => g.items.iter().for_each(|item| collect_globs(item, prefix, out)),
+        UseTree::Name(_) | UseTree::Rename(_) => {}
+    }
+}
+
+#[test]
+fn wildcard_public_reexports_are_absent() {
+    let offenders: Vec<String> = production()
+        .into_iter()
+        .filter(|(rel, _)| rel.starts_with("src/"))
+        .flat_map(|(rel, refs)| {
+            refs.wildcard_pub_use
+                .into_iter()
+                .map(move |glob| format!("{rel}: pub use {glob}"))
+        })
+        .collect();
+    assert!(
+        offenders.is_empty(),
+        "Core production modules must name public re-exports explicitly (no `pub use ...::*`): {offenders:?}"
+    );
+}
+
+#[test]
+fn wildcard_pub_use_scanner_catches_globs() {
+    let src = r#"
+        pub use inner::*;
+        pub use a::{b, c::*};
+        pub(crate) use crate_private::*;
+        use local::*;
+        #[cfg(test)]
+        pub use test_only::*;
+    "#;
+    assert_eq!(
+        scan_source("src/exec/mod.rs", src).wildcard_pub_use,
+        vec!["inner::*", "a::c::*"]
+    );
+}
+
 #[test]
 fn c_exports_follow_layout_and_match_headers() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = production();
     let mut legacy_attr = Vec::new();
+    let mut unprefixed_core = Vec::new();
     let mut misplaced = Vec::new();
     let mut rust_public = BTreeSet::new();
     let mut rust_private = BTreeSet::new();
@@ -644,6 +698,9 @@ fn c_exports_follow_layout_and_match_headers() {
                 legacy_attr.push(format!("{rel}: {}", export.name));
             }
             if !export.name.starts_with("z42_") {
+                if rel.starts_with("src/") {
+                    unprefixed_core.push(format!("{rel}: {}", export.name));
+                }
                 continue;
             }
             if export.public {
@@ -664,6 +721,8 @@ fn c_exports_follow_layout_and_match_headers() {
 
     assert!(legacy_attr.is_empty(),
         "use `#[unsafe(no_mangle)]` on all production C exports: {legacy_attr:?}");
+    assert!(unprefixed_core.is_empty(),
+        "Core production `no_mangle` exports must start with `z42_`: {unprefixed_core:?}");
     assert!(misplaced.is_empty(),
         "public `z42_*` C exports must live in `src/<domain>/ffi.rs` or `<component>/component.rs`: {misplaced:?}");
 
