@@ -6,10 +6,15 @@ using Z42.Project;
 using Z42.Pipeline;
 using Z42.Build;
 
-int _runWorkspaceGraph(string wsToml, WorkspaceLayoutPlan plan, bool release, int add, int remove, bool noIncremental, int jobs, int fileJobs, bool inProcess) {
+int _runWorkspaceGraph(string wsToml, WorkspaceLayoutPlan plan, bool release, int add, int remove, bool noIncremental, int jobs, int fileJobs, bool inProcess,
+                       bool packageJobsSet) {
     try {
-        _validateWorkspaceGraphBuild(plan, inProcess);
-        if (inProcess) { return _runWorkspaceGraphSerial(plan, release, add, remove, noIncremental); }
+        bool here = _validateWorkspaceGraphBuild(plan, inProcess, packageJobsSet);
+        if (!inProcess && here) {
+            BuildLog.Progress("workspace: " + plan.Count.ToString() + " members (explicit graph, building in this VM;"
+                + " --package-jobs <n> runs isolated workers)");
+        }
+        if (here) { return _runWorkspaceGraphSerial(plan, release, add, remove, noIncremental); }
         string absolute = Path.Normalize(Path.IsRooted(wsToml) ? wsToml : Path.Join(Environment.GetCurrentDirectory(), wsToml));
         string pin = Murmur3.Hash128Hex(File.ReadAllBytes(absolute));
         string temp = File.CreateTempDir("workspace-plan");
@@ -55,14 +60,19 @@ int _replayWorkspaceWorkers(PackageRunResult result, WorkspaceLayoutPlan plan) {
     } finally { Directory.Delete(result.LogDir, true); }
 }
 
-void _validateWorkspaceGraphBuild(WorkspaceLayoutPlan plan, bool inProcess) {
+// 校验显式图的构建前置条件，并返回图是否在本进程内构建。显式 `--workspace-in-process` 恒在进程内；
+// 否则只在命令行没给 `--package-jobs`（含 1）、且没有成员声明编译器插件时缺省到进程内——成员共用一个 VM，
+// 省掉每个隔离 worker 的冷启动与重复 JIT，包内仍按 --jobs 并行。插件只在隔离 worker 里加载。
+bool _validateWorkspaceGraphBuild(WorkspaceLayoutPlan plan, bool inProcess, bool packageJobsSet) {
+    bool here = inProcess || !packageJobsSet;
     string[] roots = new string[plan.Count * 2];
     int[] owners = new int[roots.Length];
     int i = 0;
     while (i < plan.Count) {
         ProjectManifest pm = ManifestLoader.Load(plan.Tomls[i]);
-        if (inProcess && pm.PluginCount > 0) {
-            throw new Exception("--workspace-in-process does not support compiler plugins: " + pm.Project.Name);
+        if (pm.PluginCount > 0) {
+            if (inProcess) { throw new Exception("--workspace-in-process does not support compiler plugins: " + pm.Project.Name); }
+            here = false;
         }
         int p = 0;
         while (p < pm.PluginCount) {
@@ -87,6 +97,7 @@ void _validateWorkspaceGraphBuild(WorkspaceLayoutPlan plan, bool inProcess) {
         i = i + 1;
     }
     OutputOwnership.Validate(roots, owners);
+    return here;
 }
 
 int _workspaceWorkerMain(string[] args) {

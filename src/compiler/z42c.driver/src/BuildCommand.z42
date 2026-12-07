@@ -33,6 +33,7 @@ int _cmdBuild(string[] argv) {
     int cliRemove = 0;
     bool jobsSet = false;
     int packageJobs = 1;
+    bool packageJobsSet = false;      // 命令行是否显式给了 --package-jobs（含 1）
     bool workspaceInProcess = false;
     int ai = 1;
     while (ai < argv.Length) {
@@ -64,7 +65,7 @@ int _cmdBuild(string[] argv) {
             try { packageJobs = Int32.Parse(argv[ai + 1]); }
             catch (Exception e) { ConsoleError.WriteLine("z42c build: --package-jobs needs a positive integer"); return ExitCode.UsageError; }
             if (packageJobs < 1) { ConsoleError.WriteLine("z42c build: --package-jobs needs a positive integer"); return ExitCode.UsageError; }
-            ai = ai + 1;
+            packageJobsSet = true; ai = ai + 1;
         }
         else if (a.StartsWith("-")) {
             ConsoleError.WriteLine("z42c build: unknown option `" + a + "`");
@@ -79,7 +80,7 @@ int _cmdBuild(string[] argv) {
         ai = ai + 1;
     }
     return _dispatchBuildOptions(toml, isWorkspace, isRelease, outputDir, cliAdd, cliRemove,
-        noIncremental, isFix, internalOf, jobsSet, packageJobs, workspaceInProcess);
+        noIncremental, isFix, internalOf, jobsSet, packageJobs, workspaceInProcess, packageJobsSet);
 }
 
 string _resolveBuildManifest(string target, ref bool workspace) {
@@ -96,7 +97,8 @@ string _resolveBuildManifest(string target, ref bool workspace) {
 }
 
 int _dispatchBuildOptions(string target, bool isWorkspace, bool isRelease, string outputDir,
-    int cliAdd, int cliRemove, bool noIncremental, bool isFix, string internalOf, bool jobsSet, int packageJobs, bool workspaceInProcess) {
+    int cliAdd, int cliRemove, bool noIncremental, bool isFix, string internalOf, bool jobsSet, int packageJobs, bool workspaceInProcess,
+    bool packageJobsSet) {
     string toml = _resolveBuildManifest(target, ref isWorkspace);
     if (toml.Length == 0) { return ExitCode.UsageError; }
     // 解析 optSet：无 CLI 覆盖 → -1（PackageCompile 取 profile 默认：release=All/debug=None）。
@@ -117,7 +119,8 @@ int _dispatchBuildOptions(string target, bool isWorkspace, bool isRelease, strin
         }
         // --fix 暂不作用于 workspace（多成员批量），单包路径生效
         int fileJobs = jobsSet ? Z42.Package.ParallelConfig.Jobs(int.MaxValue) : 1;
-        return _buildWorkspace(toml, isRelease, outputDir, cliAdd, cliRemove, noIncremental, packageJobs, fileJobs, workspaceInProcess);
+        return _buildWorkspace(toml, isRelease, outputDir, cliAdd, cliRemove, noIncremental, packageJobs, fileJobs, workspaceInProcess,
+            packageJobsSet);
     }
     if (workspaceInProcess) { ConsoleError.WriteLine("z42c build: --workspace-in-process requires a workspace"); return ExitCode.UsageError; }
     if (packageJobs != 1) { ConsoleError.WriteLine("z42c build: --package-jobs requires an explicit workspace graph"); return ExitCode.UsageError; }
@@ -146,8 +149,10 @@ void _buildUsage() {
     Console.WriteLine("  --opt <name>           enable an optimization (const-fold/copy-prop/dce/inline/all)");
     Console.WriteLine("  --no-opt <name>        disable an optimization");
     Console.WriteLine("  --jobs <n>             parallel compile jobs (default: min(4, CPU cores); 1 = serial)");
-    Console.WriteLine("  --package-jobs <n>     bounded workspace workers; requires workspace.build.graph (default: 1)");
-    Console.WriteLine("  --workspace-in-process  build graph packages serially in one VM; use for plugin-free workspaces");
+    Console.WriteLine("  --package-jobs <n>     build the workspace graph in isolated workers, <n> at a time; requires");
+    Console.WriteLine("                         workspace.build.graph (given, it also turns off the in-process default)");
+    Console.WriteLine("  --workspace-in-process  build the workspace graph in this VM (the default when no member declares");
+    Console.WriteLine("                         compiler plugins and --package-jobs is not given)");
     Console.WriteLine("  --fix                  apply analyzer code fixes to the sources");
     Console.WriteLine("  -q, --quiet            no progress output (diagnostics are still printed)");
     Console.WriteLine("  -h, --help             show this help");
