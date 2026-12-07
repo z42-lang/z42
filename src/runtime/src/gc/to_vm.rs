@@ -5,7 +5,7 @@ use crate::object::{ScriptObject, Value};
 
 /// Root access is only valid while all owners are suspended, or on a standalone heap.
 /// Visitors borrow roots for the call and must not mutate roots or re-enter the heap.
-pub trait GcRoots {
+pub(crate) trait GcRoots {
     /// # Safety
     /// Every mutator that owns these roots must be suspended throughout the visit.
     unsafe fn visit_roots(&self, visit: &mut dyn FnMut(&Value));
@@ -32,7 +32,7 @@ pub(crate) trait GcPause {}
 /// The collecting mutator supplies the pause service for this collection only.
 /// # Safety
 /// A successful pause suspends all other mutators until the token is dropped.
-pub unsafe trait GcToVm: GcRoots {
+pub(crate) unsafe trait GcToVm: GcRoots {
     /// None means another collector owns the pause; no collection may run.
     fn suspend_all(&self) -> Option<Box<dyn GcPause + '_>>;
 }

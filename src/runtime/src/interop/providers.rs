@@ -6,20 +6,20 @@ use anyhow::{Result, bail};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy)]
-pub struct NativeProvider {
-    pub name: &'static str,
-    pub functions: &'static [BuiltinDesc],
+pub(crate) struct NativeProvider {
+    pub(crate) name: &'static str,
+    pub(crate) functions: &'static [BuiltinDesc],
 }
 
 #[derive(Default)]
-pub struct RegistryBuilder {
+pub(crate) struct RegistryBuilder {
     providers: Vec<NativeProvider>,
     modules: Vec<std::sync::Arc<super::module::NativeModule>>,
 }
 
 impl RegistryBuilder {
     /// Validate the complete provider before publishing any of its names.
-    pub fn register(&mut self, provider: NativeProvider) -> Result<()> {
+    pub(crate) fn register(&mut self, provider: NativeProvider) -> Result<()> {
         if provider.name.is_empty() {
             bail!("native provider name must not be empty");
         }
@@ -52,7 +52,8 @@ impl RegistryBuilder {
     ///
     /// # Safety
     /// See NativeModule::parse: descriptor/code lifetime and callback contracts apply.
-    pub unsafe fn register_module(
+    #[cfg(test)]
+    pub(crate) unsafe fn register_module(
         &mut self,
         descriptor: *const z42_abi::module::Module,
     ) -> Result<()> {
@@ -62,7 +63,8 @@ impl RegistryBuilder {
 
     /// # Safety
     /// Declaration spans must remain immutable for the process lifetime.
-    pub unsafe fn register_declaration(
+    #[cfg(test)]
+    pub(crate) unsafe fn register_declaration(
         &mut self,
         descriptor: *const z42_abi::module::Module,
     ) -> Result<()> {
@@ -70,6 +72,7 @@ impl RegistryBuilder {
         self.register_parsed(module)
     }
 
+    #[cfg(test)]
     fn register_parsed(&mut self, module: super::module::NativeModule) -> Result<()> {
         if self
             .providers
@@ -86,7 +89,7 @@ impl RegistryBuilder {
         Ok(())
     }
 
-    pub fn freeze(self) -> NativeRegistry {
+    pub(crate) fn freeze(self) -> NativeRegistry {
         let mut functions = Vec::new();
         let mut providers = HashMap::new();
         for provider in self.providers {
@@ -123,7 +126,7 @@ impl RegistryBuilder {
 }
 
 /// Immutable registration result. Catalog IDs and execution entries share one ordering.
-pub struct NativeRegistry {
+pub(crate) struct NativeRegistry {
     functions: Box<[BuiltinDesc]>,
     catalog: BuiltinCatalog,
     providers: HashMap<&'static str, std::ops::Range<usize>>,
@@ -131,27 +134,27 @@ pub struct NativeRegistry {
 }
 
 impl NativeRegistry {
-    pub fn functions(&self) -> &[BuiltinDesc] {
+    pub(crate) fn functions(&self) -> &[BuiltinDesc] {
         &self.functions
     }
-    pub fn catalog(&self) -> &BuiltinCatalog {
+    pub(crate) fn catalog(&self) -> &BuiltinCatalog {
         &self.catalog
     }
 
-    pub fn module(&self, name: &str) -> Option<std::sync::Arc<super::module::NativeModule>> {
+    pub(crate) fn module(&self, name: &str) -> Option<std::sync::Arc<super::module::NativeModule>> {
         self.modules.get(name).cloned()
     }
-    pub fn modules(&self) -> impl Iterator<Item = &std::sync::Arc<super::module::NativeModule>> {
+    pub(crate) fn modules(&self) -> impl Iterator<Item = &std::sync::Arc<super::module::NativeModule>> {
         self.modules.values()
     }
 
-    pub fn provider_functions(&self, provider: &str) -> Option<&[BuiltinDesc]> {
+    pub(crate) fn provider_functions(&self, provider: &str) -> Option<&[BuiltinDesc]> {
         self.providers
             .get(provider)
             .map(|range| &self.functions[range.clone()])
     }
 
-    pub fn resolve(&self, provider: &str, name: &str) -> Option<BuiltinId> {
+    pub(crate) fn resolve(&self, provider: &str, name: &str) -> Option<BuiltinId> {
         let range = self.providers.get(provider)?;
         let offset = self.functions[range.clone()]
             .iter()

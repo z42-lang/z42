@@ -27,6 +27,9 @@
 //! ```compile_fail
 //! use z42::interop::registry::MethodEntry;
 //! ```
+//! ```compile_fail
+//! use z42::interop::providers::NativeRegistry;
+//! ```
 mod state;
 pub use state::{pin_owned_buffer, release_owned_buffer, pinned_owned_buffer_count};
 #[cfg(feature = "native-interop")]
@@ -68,7 +71,7 @@ mod state_tests;
 
 pub(crate) fn state_for_vm(providers: &'static providers::NativeRegistry) -> state::State { state::State::new(providers) }
 
-pub mod providers;
+pub(crate) mod providers;
 pub(crate) mod module;
 pub use module::{register_native_module, resolve_native_module};
 

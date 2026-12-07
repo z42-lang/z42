@@ -84,8 +84,6 @@ pub(crate) use objects::{DetachedBlock, VarMinorSweep};
 pub(crate) use chunk::{class_for_with_limit, dedicated_free_count, resolve_loh_bytes, OVERSIZED_CLASS};
 #[cfg(test)]
 pub(crate) use chunk::class_for;
-#[cfg(not(test))]
-use chunk::class_for;
 use chunk::payload_class;
 pub(crate) use chunk::VarChunkClaim;
 #[cfg(test)]
@@ -569,6 +567,7 @@ impl VarRegion {
     /// # Safety
     /// `handle` must have been produced by *this* region (typestate — enforced by the heap
     /// wrapping exactly one region kind per handle kind).
+    #[cfg(test)]
     pub(crate) fn resolve(&self, handle: VarGcRef) -> Option<&GcBlockHeader> {
         // SAFETY: a live handle from this region points at a chunk-owned header whose memory
         // outlives `&self`; the generation check below rejects reused slots.
