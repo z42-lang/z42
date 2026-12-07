@@ -213,28 +213,7 @@ int _tlCheckCapUses(string root, string[] active) {
         string relp = "src/" + r.Replace("\\", "/");
         if (!relp.EndsWith(".z42") || relp.Contains("/node_modules/") || _tlIsCapFixture(relp)) { continue; }
         files = files + 1;
-        string[] lines = File.ReadAllText(Path.Join(root, relp)).Split("\n");
-        int i = 0;
-        while (i < lines.Length) {
-            string t = lines[i].Trim();
-            i = i + 1;
-            string[] names = new string[0];
-            if (t.StartsWith("// requires-caps:")) {
-                names = t.Substring(17).Split(",");
-            } else if (t.StartsWith("[") && t.Contains("Skip(") && t.Contains("feature:")) {
-                names = new string[]{ _tlQuotedAfter(t, "feature:") };
-            }
-            foreach (var raw in names) {
-                string c = raw.Trim();
-                if (c.Length == 0) { continue; }
-                uses = uses + 1;
-                if (!_strIn(active, c)) {
-                    ConsoleError.WriteLine("  ✗ " + relp + ":" + i.ToString() + ": `" + c
-                        + "` 不是已生效能力 —— 运行期不报告它 ⇒ 该用例在所有平台上都会被静默跳过");
-                    bad = bad + 1;
-                }
-            }
-        }
+        bad = bad + _tlCapUsesInText(relp, File.ReadAllText(Path.Join(root, relp)), active, ref uses);
     }
     if (files < 500) {
         ConsoleError.WriteLine("  ✗ 只扫到 " + files.ToString() + " 个 .z42 —— 扫描面不对");
@@ -242,6 +221,40 @@ int _tlCheckCapUses(string root, string[] active) {
     }
     if (bad == 0) {
         Console.WriteLine("  ✓ " + files.ToString() + " 个文件，" + uses.ToString() + " 处能力声明");
+    }
+    return bad;
+}
+
+// 一个文件里的能力名引用：名字必须已生效；同一文件里第二条 `// requires-caps:` 声明也算违例——
+// 运行期只读第一行（_epScenarioRequiredCaps），第二条校验通过也不会生效。返回违例数，引用数累加进 uses。
+int _tlCapUsesInText(string relp, string text, string[] active, ref int uses) {
+    string[] lines = text.Split("\n");
+    int bad = 0;
+    int decls = 0;
+    for (int i = 0; i < lines.Length; i = i + 1) {
+        string t = lines[i].Trim();
+        string[] names = new string[0];
+        if (_isCapsDecl(t)) {
+            decls = decls + 1;
+            if (decls > 1) {
+                ConsoleError.WriteLine("  ✗ " + relp + ":" + (i + 1).ToString()
+                    + ": 第二条 `// requires-caps:` 声明 —— 运行期只读第一行，这一条不会生效");
+                bad = bad + 1;
+            }
+            names = _capsDeclNames(t);
+        } else if (t.StartsWith("[") && t.Contains("Skip(") && t.Contains("feature:")) {
+            names = new string[]{ _tlQuotedAfter(t, "feature:") };
+        }
+        foreach (var raw in names) {
+            string c = raw.Trim();
+            if (c.Length == 0) { continue; }
+            uses = uses + 1;
+            if (!_strIn(active, c)) {
+                ConsoleError.WriteLine("  ✗ " + relp + ":" + (i + 1).ToString() + ": `" + c
+                    + "` 不是已生效能力 —— 运行期不报告它 ⇒ 该用例在所有平台上都会被静默跳过");
+                bad = bad + 1;
+            }
+        }
     }
     return bad;
 }

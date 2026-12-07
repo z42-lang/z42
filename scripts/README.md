@@ -376,6 +376,7 @@ scripts/
     │   │   ├── {diagcodes,layout,ci_shell,proc_env,versions}.z42  诊断码 / 测试布局 / CI shell / 子进程环境 / 版本一致性
     │   │   ├── doc_lints.z42           stdlib 文档注释 W08xx 检查
     │   │   ├── readme_tree.z42         本 README「源码结构」树 ↔ `scripts/` 下入库文件的双向对账
+    │   │   ├── layout_selfcheck.z42    requires-caps 的解析与校验回归（运行期只读首行、第二条声明报错），随 `check xtask` 与 GREEN 的 `xtask contracts` stage 跑
     │   │   └── checks_selfcheck.z42    诊断码检查与 ci-shell 扫描器回归，随 `check xtask` 与 GREEN 的 `xtask contracts` stage 跑
     │   └── sdk/                  桌面 SDK 验证：`package sdk --verify` 的执行器与自检（README 有功能索引）
     │       ├── verify.z42              入口 + 发行包夹具套件（用例在 `src/toolchain/launcher/tests/fixtures/package/`）+ golden 腿

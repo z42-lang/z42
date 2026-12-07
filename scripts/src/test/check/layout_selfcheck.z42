@@ -1,0 +1,27 @@
+// requires-caps 的回归：声明怎么解析、运行期读哪一行、门禁对第二条声明报错。只用小文本，不动真实仓库。
+namespace Z42Xtask;
+
+using Std.IO;
+
+int _selfcheckLayoutCaps() {
+    _gateAssert(_isCapsDecl("// requires-caps: threads") && _isCapsDecl("    // requires-caps: threads".Trim()), "a whole trimmed line is a declaration");
+    _gateAssert(!_isCapsDecl("see // requires-caps: threads below") && !_isCapsDecl("[Skip(feature: \"threads\")]"),
+        "prose and attributes are not capability declarations");
+    _gateAssert(String.Join(",", _capsDeclNames("// requires-caps: threads, jit ,")) == "threads,jit"
+        && _capsDeclNames("// requires-caps:").Length == 0, "declaration names are split, trimmed and deduplicated of empties");
+    string twice = "namespace X;\n// requires-caps: threads\n// requires-caps: jit\n";
+    _gateAssert(String.Join(",", _epScenarioRequiredCaps(twice)) == "threads", "the runtime reads only the first declaration");
+    _gateAssert(_epScenarioRequiredCaps("// see // requires-caps: threads\n").Length == 0, "a mention in prose requests nothing");
+
+    string[] active = new string[]{ "threads", "jit" };
+    int uses = 0;
+    string good = "namespace X;\n// requires-caps: threads, jit\n[Test] [Skip(feature: \"jit\")] void A() {}\n// see // requires-caps: threads below\n";
+    _gateAssert(_tlCapUsesInText("src/a.z42", good, active, ref uses) == 0 && uses == 3, "active names pass and prose is not a use");
+    uses = 0;
+    int unknown = _tlCapUsesInText("src/a.z42", "// requires-caps: threads, warp\n", active, ref uses);
+    _gateAssert(unknown == 1 && uses == 2, "a name the VM never reports is a violation");
+    int second = _tlCapUsesInText("src/a.z42", twice, active, ref uses);
+    _gateAssert(second == 1, "a second declaration is rejected even when every name is active");
+    Console.WriteLine("  ✅ requires-caps: whole-line declarations, first line wins at runtime, second declaration rejected");
+    return 0;
+}

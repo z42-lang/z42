@@ -46,7 +46,9 @@ int _checkProseDiagCodes(string root, string src, string[] pages) {
     string allow = File.Exists(allowPath) ? File.ReadAllText(allowPath) : "";
     int bad = 0;
     foreach (var page in pages) {
-        string[] codes = _diagCodesIn(File.ReadAllText(Path.Join(src, page)));
+        // 与 `check diagcodes` 共用同一个扫描器：两侧做标识符边界检查（`XE0477`、`0xE1234` 不是码），
+        // 也认带小写后缀的码与 I 码——正文提及它们同样要有出处。
+        string[] codes = _dcScanCodes(File.ReadAllText(Path.Join(src, page))).ToArray();
         if (codes.Length == 0) { continue; }
         string tx = _transcriptTextFor(root, page);
         foreach (var code in codes) {
@@ -58,21 +60,6 @@ int _checkProseDiagCodes(string root, string src, string[] pages) {
         }
     }
     return bad;
-}
-
-// 文本里出现的全部 `E####` / `W####`（去重，出现序）。
-string[] _diagCodesIn(string text) {
-    var acc = new List<string>();
-    int i = 0;
-    while (i + 4 < text.Length) {
-        char c = text.CharAt(i);
-        if ((c == 'E' || c == 'W') && _allDigits(text, i + 1, 4)) {
-            string code = text.Substring(i, 5);
-            if (!acc.Contains(code)) { acc.Add(code); }
-            i = i + 5;
-        } else { i = i + 1; }
-    }
-    return acc.ToArray();
 }
 
 bool _allDigits(string text, int from, int count) {

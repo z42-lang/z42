@@ -3,6 +3,7 @@ namespace Z42Xtask;
 
 using Std.Collections;
 using Std.IO;
+using Std.Time;
 
 // ── 编译器包的运行期 probing ──────────────────────────────────────────────────────────────
 //
@@ -125,11 +126,10 @@ string _cmdOut(string bin, string[] args) {
     } catch (Exception e) { return ""; }
 }
 
-// UTC 时间戳（ISO 8601，秒级）；`date` 不可用时返回纪元起点。
+// UTC 时间戳（ISO 8601，秒级，`YYYY-MM-DDTHH:MM:SSZ`）。进程内取值：不依赖外部 `date`——
+// Windows 上从 PowerShell 跑 xtask 没有 `%Y…` 这种 GNU 写法的 date，旧写法会静默回落到纪元起点。
 string _utcNow() {
-    ProcessResult r = new Process("date").Arg("-u").Arg("+%Y-%m-%dT%H:%M:%SZ").Run();
-    if (r.ExitCode == 0) { return r.Stdout.Trim(); }
-    return "1970-01-01T00:00:00Z";
+    return DateTime.UtcNow().ToIso8601Basic();
 }
 
 // 文件的 sha256（小写 hex）；失败 → ""。走系统工具（Std.Crypto.Sha256 是纯脚本实现，解释模式下对几百 MB 的

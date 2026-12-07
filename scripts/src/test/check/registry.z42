@@ -62,6 +62,7 @@ CheckSpec[] _checks() {
 CheckSpec[] _xtaskContracts() {
     return new CheckSpec[]{
         new CheckSpec("check-registry", "the check registry is unique, grouped and mirrored by the GREEN stages", () => _selfcheckCheckRegistry()),
+        new CheckSpec("layout-caps", "requires-caps declarations parse once, the runtime reads the first line and the gate rejects a second", () => _selfcheckLayoutCaps()),
         new CheckSpec("gate-stages", "stage runner registry, required and skipped stages, short circuit and exit codes", () => _selfcheckGateStages()),
         new CheckSpec("lib-discovery", "workspace members, declared package names and test / bench shards", () => _selfcheckLibDiscovery()),
         new CheckSpec("ci-shell-scanner", "the ci-shell scan reports only references that would trip set -u", () => _selfcheckCiShell()),

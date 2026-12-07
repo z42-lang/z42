@@ -12,9 +12,11 @@ void _benchRequireFile(string path) {
 }
 
 // A/B 别名建在 workspace 图（z42vm 所在那张图）的 target-dir 下；该目录归 packages.toml [runtime.output]。
+// 指向哪张产物目录随树而定（_componentDirName：R0 树是 release-dynamic，旧树是 release），与构建落点是同一份判定；
+// 不按「目录里有没有 z42vm」猜——新图还没建出来时那样会悄悄用上旧目录里的陈旧 VM。
 string _benchAliasVm(string tree) {
     string runtime = _rtTargetDir(tree, "workspace");
-    string profile = File.Exists(Path.Join(runtime, "release-dynamic/z42vm")) ? "release-dynamic" : "release";
+    string profile = _componentDirName(tree, "release");
     _benchRequireFile(Path.Join(runtime, profile + "/z42vm"));
     string alias = Path.Join(runtime, "ab");
     if ((Directory.Exists(alias) || File.Exists(alias))
