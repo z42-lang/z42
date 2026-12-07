@@ -22,9 +22,7 @@ int _benchMicroDiff(BenchCommand cmd, List<MicroBenchmarkKey> required = null, L
     if (current.Length == 0) { current = Path.Join(_benchDir(root), "micro-pr.json"); }
     string baseline = cmd.Baseline;
     if (baseline.Length == 0) { baseline = Path.Join(_benchDir(root), "micro-base.json"); }
-    double thr = 0.10;
-    string tt = cmd.ThresholdTime;
-    if (tt.Length > 0) { thr = Double.Parse(tt); }
+    double thr = Double.Parse(cmd.ThresholdTime.Length > 0 ? cmd.ThresholdTime : BenchThresholds.MicroDiffTime);
     // Resample: comma-separated round files, pr and base in lockstep.
     // One file each = the single-round SEM path. k>=2 = the resampled
     // path: the interval comes from the between-round dispersion of the ratios.

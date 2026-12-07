@@ -140,7 +140,8 @@ AbOutcome _abPauseScenario(string name, string m, string baseCmdVm, string baseZ
     return o;
 }
 
-// `bench --ab-selftest` 的停顿判定用例（cap 16 ms，thr 0.25，maxThr 1.0 = 门禁实际用的那组）。返回失败数。
+// `bench --ab-selftest` 的停顿判定用例，读 BenchThresholds 里的默认三元组（门禁实际用的那组）。
+// 夹具的期望值是按这组默认推出来的：改了默认值，哪一条的期望翻了就得重新推，别只改常数。返回失败数。
 int _abPauseSelfTest() {
     int fails = 0;
     //                                     base p99 / max   pr p99 / max
@@ -160,7 +161,8 @@ int _abPauseSelfTest() {
 int _abPauseExpect(string label, double baseP99, double baseMax, double prP99, double prMax, bool want) {
     PauseMedian b = new PauseMedian(); b.P99Ms = baseP99; b.MaxMs = baseMax;
     PauseMedian p = new PauseMedian(); p.P99Ms = prP99;   p.MaxMs = prMax;
-    bool got = _abPauseIsRegression(b, p, 16.0, 0.25, 1.0);
+    bool got = _abPauseIsRegression(b, p, Double.Parse(BenchThresholds.PauseCapMs),
+        Double.Parse(BenchThresholds.PauseRel), Double.Parse(BenchThresholds.PauseMaxRel));
     if (got == want) { Console.WriteLine("  ok pause/" + label); return 0; }
     Console.WriteLine("  FAIL pause/" + label + ": got " + (got ? "regression" : "ok"));
     return 1;

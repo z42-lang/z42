@@ -465,6 +465,7 @@ scripts/
         ├── micro_report.z42      每次捕获的计时、范围与结果报告
         ├── vm.z42 / vm_selfcheck.z42  Rust VM Criterion runner 与真实 Cargo 夹具
         ├── criterion.z42         Criterion 置信区间报告
+        ├── thresholds.z42 / thresholds_selfcheck.z42  bench 门禁阈值的单源（各模式默认值、停顿三元组、CI 门禁阈值）及其与 bench-pr.yml 的对账
         └── verdict_selfcheck.z42  `bench check`：入库判定夹具与退出码
     └── profile/            `profile`：单脚本性能剖析（cpu / heap / threads / e2e；samply / dhat / hyperfine + counter JSON）
         ├── command.z42           `profile` 族的命令类

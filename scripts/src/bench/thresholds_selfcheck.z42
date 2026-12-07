@@ -1,0 +1,29 @@
+// 阈值单源的回归：帮助文本与各模式默认值读同一份常量（构造上成立，不必单测），这里守的是 CI——
+// bench-pr.yml 里实际执行的命令显式传的门禁阈值必须与 BenchThresholds 一致，否则判定夹具的
+// 「门禁那一列」就不再对应真实门禁。注释里提到的不算。
+namespace Z42Xtask;
+
+using Std.IO;
+
+int _selfcheckBenchThresholds() {
+    string yml = File.ReadAllText(Path.Join(_root(), ".github/workflows/bench-pr.yml"));
+    int gates = 0;
+    foreach (var raw in yml.Replace("\r\n", "\n").Split("\n")) {
+        string line = raw;
+        int hash = line.IndexOf("#");
+        if (hash >= 0) { line = line.Substring(0, hash); }
+        int i = line.IndexOf("--threshold-time ");
+        if (i < 0) { continue; }
+        string[] head = line.Substring(i + "--threshold-time ".Length).Split(" ");
+        _gateAssert(head[0] == BenchThresholds.GateTime,
+            "the CI gate passes the single-source threshold " + BenchThresholds.GateTime + ", got " + head[0]);
+        gates = gates + 1;
+    }
+    _gateAssert(gates == 2, "both CI gates pass an explicit --threshold-time");
+    foreach (var pair in new string[]{ "--pause-cap-ms " + BenchThresholds.PauseCapMs,
+        "--threshold-pause " + BenchThresholds.PauseRel, "--threshold-pause-max " + BenchThresholds.PauseMaxRel }) {
+        _gateAssert(yml.Contains(pair + " "), "the CI gate passes the default " + pair);
+    }
+    Console.WriteLine("  ✓ bench thresholds: CI gates and the pause triple agree with BenchThresholds");
+    return 0;
+}

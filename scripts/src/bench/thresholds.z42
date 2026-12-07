@@ -1,0 +1,19 @@
+// bench 门禁阈值的单源。各模式的 --threshold-time 默认值、--diff 的内存阈值、GC 停顿子门禁的三元组、
+// CI 门禁显式传的阈值都只在这里定：帮助文本、各模式的实现、gc_pause 与判定夹具的自检读同一份。
+// 写成字符串是因为属性参数要编译期常量，而 Double.ToString 不带小数位格式；数值选项在用到处 Parse。
+static class BenchThresholds {
+    // --threshold-time 的代码默认值，按模式各一个。
+    public const string DiffTime = "0.05";        // bench --diff
+    public const string AbTime = "0.10";          // bench --ab
+    public const string MicroDiffTime = "0.10";   // bench --micro-diff
+    public const string MicroAbTime = "0.15";     // bench --micro-ab
+    // CI 门禁（.github/workflows/bench-pr.yml）显式传的阈值：与复测配套，`bench check` 对账两处一致。
+    public const string GateTime = "0.15";
+    // bench --diff 的内存阈值。
+    public const string DiffMemory = "0.10";
+    // GC 停顿子门禁（bench/gc_pause.z42 头注）：p99 超 cap 且比 base 差 PauseRel 以上才红；
+    // max 超 cap 且比 base 差 PauseMaxRel 以上才红，否则只报告。CI 同样显式传这三个值。
+    public const string PauseCapMs = "16";
+    public const string PauseRel = "0.25";
+    public const string PauseMaxRel = "1.0";
+}

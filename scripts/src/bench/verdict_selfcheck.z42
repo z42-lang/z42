@@ -3,24 +3,27 @@ namespace Z42Xtask;
 using Std.IO;
 
 int _checkBenchVerdicts() {
+    _selfcheckBenchThresholds();
     _benchScenarioChecks();
     _microAbChecks();
     _benchPrepareChecks();
     _gateAssert(_criterionTag(0.6, 0.005) == "SUSPECT" && _criterionTag(0.4, 0.26) == "REGRESSION", "Criterion needs entire interval above threshold");
     if (_abSelfTest() != 0) { return 1; }
     string dir = "src/benches/testdata/";
-    foreach (var threshold in new string[]{ "0.15", "0.25" }) {
+    // 第一列是 CI 门禁实际用的阈值（BenchThresholds.GateTime，与 bench-pr.yml 对账），第二列是对照。
+    foreach (var threshold in new string[]{ BenchThresholds.GateTime, "0.25" }) {
+        bool gate = threshold == BenchThresholds.GateTime;
         foreach (var name in new string[]{ "overlap", "regress", "improve", "separated-under-threshold" }) {
-            int want = name == "regress" || (name == "separated-under-threshold" && threshold == "0.15") ? 1 : 0;
+            int want = name == "regress" || (name == "separated-under-threshold" && gate) ? 1 : 0;
             _benchFixtureExpect(new string[]{ "bench", "--diff", "--current", dir + "current-" + name + ".json", "--baseline", dir + "baseline.json", "--threshold-time", threshold }, want);
         }
         foreach (var name in new string[]{ "regress", "overlap", "improve", "separated-under-threshold", "fallback-regress", "fallback-overlap", "unmatched" }) {
-            int want = name == "regress" || name == "fallback-regress" || (name == "separated-under-threshold" && threshold == "0.15") ? 1 : 0;
+            int want = name == "regress" || name == "fallback-regress" || (name == "separated-under-threshold" && gate) ? 1 : 0;
             _benchFixtureExpect(new string[]{ "bench", "--micro-diff", "--current", dir + "micro-" + name + ".json", "--baseline", dir + "micro-base.json", "--threshold-time", threshold }, want);
         }
         string baseline = _benchFixtureRounds(dir, "base");
         foreach (var name in new string[]{ "drift", "real", "mid" }) {
-            int want = name == "real" || (name == "mid" && threshold == "0.15") ? 1 : 0;
+            int want = name == "real" || (name == "mid" && gate) ? 1 : 0;
             _benchFixtureExpect(new string[]{ "bench", "--micro-diff", "--current", _benchFixtureRounds(dir, name), "--baseline", baseline, "--threshold-time", threshold }, want);
         }
         string missing = dir + "micro-rs-real-r1.json," + dir + "micro-rs-real-r2.json," + dir + "micro-rs-missing-r3.json";

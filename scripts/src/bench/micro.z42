@@ -37,7 +37,7 @@ int _benchMicroAbRun(string root, BenchCommand cmd, MicroCapture capture) {
     var pr = new List<string>(); var baseline = new List<string>();
     var firstSuspects = new List<MicroBenchmarkKey>();
     var diff = new BenchCommand();
-    diff.ThresholdTime = cmd.ThresholdTime.Length > 0 ? cmd.ThresholdTime : "0.15";
+    diff.ThresholdTime = cmd.ThresholdTime.Length > 0 ? cmd.ThresholdTime : BenchThresholds.MicroAbTime;
     string suspects = Path.Join(dir, "micro-suspects.txt");
     string regressions = Path.Join(dir, "micro-regressions.txt");
     if (File.Exists(suspects)) { File.Delete(suspects); }
