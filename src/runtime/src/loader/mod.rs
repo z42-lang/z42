@@ -29,7 +29,7 @@
 //! use z42::loader::package::DecodedProgram;
 //! ```
 //! ```compile_fail
-//! use z42::loader::native::Libraries;
+//! use z42::loader::native_library::Libraries;
 //! ```
 //! ```compile_fail
 //! use z42::loader::contexts::ContextRegistry;
@@ -55,9 +55,9 @@ mod state;
 pub use state::LoaderState;
 
 pub(crate) mod image_cache;
-pub(crate) mod native;
-pub(crate) mod linked;
-pub use linked::NativeSymbolResolver;
+pub(crate) mod native_library;
+pub(crate) mod linked_modules;
+pub use linked_modules::NativeSymbolResolver;
 #[cfg(any(feature = "native-interop", feature = "component-loading"))]
 pub(crate) mod code;
 pub(crate) mod native_paths;

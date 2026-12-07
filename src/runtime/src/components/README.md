@@ -19,7 +19,7 @@
 | `backends.rs` | interp/JIT 来源选择、目标能力和执行模式所需组件 |
 | `backend_library.rs` | 各后端的动态库名称、入口符号与候选路径 |
 | `ffi.rs` | 最终链接组合的 C 登记契约（声明在 `../../include/z42_components.h`，经 `components` 根再导出）；返回组件状态，不访问 host 错误槽 |
-| `linked.rs` | 进程寿命的静态链接与共享链接工厂登记；不保存 VM 实例 |
+| `static_factories.rs` | 进程寿命的静态链接与共享链接工厂登记；不保存 VM 实例 |
 | `execution_roles.rs` | 基线/优化角色到提供方的不可变绑定，实例创建前验证接口 |
 | `abi.rs` / `bridge.rs` | 同构建 C 协议、核心身份和布局、对象服务借用及引擎、tier、profiler 后端登记 |
 

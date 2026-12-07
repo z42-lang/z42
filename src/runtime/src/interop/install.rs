@@ -28,7 +28,7 @@ pub fn load_library(ctx: &VmContext, path: &Path) -> Result<()> {
 
     let policy = ctx.loader().native_loading();
     policy.check(crate::loader::NativeOrigin::RuntimeLoad)?;
-    let lib = unsafe { crate::loader::native::open_library(path, policy) }
+    let lib = unsafe { crate::loader::native_library::open_library(path, policy) }
         .map_err(anyhow::Error::from)
         .map_err(|e| {
             error::set(LIB_LOAD_FAILURE, format!("{e:#}"));
@@ -96,9 +96,9 @@ pub fn load_native_module(ctx: &VmContext, path: &Path) -> Result<()> {
     let module = unsafe { super::module::NativeModule::parse(descriptor)? };
     unsafe { super::register_native_module(ctx, descriptor)? };
     let libraries = ctx
-        .ext::<crate::loader::native::Libraries>()
+        .ext::<crate::loader::native_library::Libraries>()
         .ok_or_else(|| anyhow!("missing native loader VM state"))?;
-    crate::loader::native::install_module_image(libraries, &module.name, image)
+    crate::loader::native_library::install_module_image(libraries, &module.name, image)
 }
 
 #[cfg(all(test, any(feature = "native-interop", feature = "component-loading")))]

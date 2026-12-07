@@ -1,7 +1,7 @@
 //! Native final-link registration, independent of host sessions and error state.
 use std::ffi::{c_char, CStr};
 use z42_abi::module::{OK, ERROR};
-use super::{linked::NativeSymbolResolver, NativeOrigin};
+use super::{linked_modules::NativeSymbolResolver, NativeOrigin};
 
 unsafe fn register(name: *const c_char, resolve: Option<NativeSymbolResolver>, origin: NativeOrigin) -> u32 {
     let Some(resolve) = resolve else { return ERROR; };
@@ -9,8 +9,8 @@ unsafe fn register(name: *const c_char, resolve: Option<NativeSymbolResolver>, o
     let Ok(name) = (unsafe { CStr::from_ptr(name) }).to_str() else { return ERROR; };
     match std::panic::catch_unwind(|| unsafe {
         match origin {
-            NativeOrigin::StaticLink => super::linked::register_static_library(name, resolve),
-            NativeOrigin::SharedLink => super::linked::register_shared_library(name, resolve),
+            NativeOrigin::StaticLink => super::linked_modules::register_static_library(name, resolve),
+            NativeOrigin::SharedLink => super::linked_modules::register_shared_library(name, resolve),
             NativeOrigin::RuntimeLoad => unreachable!(),
         }
     }) {

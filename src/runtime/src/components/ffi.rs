@@ -11,7 +11,7 @@ pub unsafe extern "C" fn z42_component_register_static(
     id: ComponentId, init: Option<ComponentInit>,
 ) -> ComponentStatus {
     let Some(init) = init else { return ComponentStatus::INVALID_ARGUMENT; };
-    match std::panic::catch_unwind(|| unsafe { super::linked::register_static_component(id, init) }) {
+    match std::panic::catch_unwind(|| unsafe { super::static_factories::register_static_component(id, init) }) {
         Ok(Ok(())) => ComponentStatus::OK,
         Ok(Err(_)) | Err(_) => ComponentStatus::ERROR,
     }
@@ -25,7 +25,7 @@ pub unsafe extern "C" fn z42_component_register_shared(
     id: ComponentId, init: Option<ComponentInit>,
 ) -> ComponentStatus {
     let Some(init) = init else { return ComponentStatus::INVALID_ARGUMENT; };
-    match std::panic::catch_unwind(|| unsafe { super::linked::register_shared_component(id, init) }) {
+    match std::panic::catch_unwind(|| unsafe { super::static_factories::register_shared_component(id, init) }) {
         Ok(Ok(())) => ComponentStatus::OK,
         Ok(Err(_)) | Err(_) => ComponentStatus::ERROR,
     }

@@ -330,7 +330,7 @@ pub(crate) const KNOWN_KNOBS: &[KnobSpec] = &[
         platforms: NOT_WASM,
         description: "search path for native .dylib/.so/.dll modules (platform-separated)",
         default_hint: "unset; falls back to package-relative search",
-        consumed_by: "loader/native.rs",
+        consumed_by: "loader/native_library.rs",
         ..PUBLIC
     },
     KnobSpec {

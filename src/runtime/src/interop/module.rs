@@ -273,7 +273,7 @@ impl std::error::Error for ModuleLookupFailure {
 }
 
 pub(crate) fn load_named(ctx: &crate::vm::VmContext, name: &str) -> Result<Arc<NativeModule>> {
-    crate::loader::linked::validate_name(name)?;
+    crate::loader::linked_modules::validate_name(name)?;
     if let Some(module) = resolve_native_module(ctx, name)? { return Ok(module); }
     let symbol = format!("{name}_module_v1");
     let pointer = super::resolve_native_symbol(ctx, name, &symbol).map_err(ModuleLookupFailure)?;

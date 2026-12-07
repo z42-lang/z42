@@ -83,7 +83,7 @@ pub(crate) fn resolve_with_policy(library: &str, symbol: &str, policy: &super::N
 }
 
 #[cfg(test)]
-#[path = "linked_tests.rs"]
+#[path = "linked_modules_tests.rs"]
 mod tests;
 
 

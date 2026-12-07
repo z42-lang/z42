@@ -90,7 +90,7 @@ fn resolve_native_symbol(
     library: &str,
     symbol: &str,
 ) -> anyhow::Result<*mut std::ffi::c_void> {
-    use crate::loader::native;
+    use crate::loader::native_library as native;
     native::resolve_symbol(
         ctx.loader().native_loading(),
         library,
