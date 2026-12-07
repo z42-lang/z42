@@ -57,8 +57,8 @@ cache -> ./artifacts/debug/.cache (1 files)
 | `--opt <name>` | 开启一项优化（可重复） |
 | `--no-opt <name>` | 关闭一项优化（可重复） |
 | `--jobs <n>` | 包内文件级并行编译度，默认 `min(4, CPU 核数)`；`1` = 串行。产物与并行度无关、逐字节一致 |
-| `--package-jobs <n>` | 显式 `workspace.build.graph` 的包级进程预算，默认 `1`。图 worker 的文件级预算默认 `1`；包级预算大于 `1` 时不接受同时启用文件级多并行。普通单工程或无图工作区不支持大于 `1` 的包级预算 |
-| `--workspace-in-process` | 在同一个编译器进程内按显式图逐包构建，包内仍可用 `--jobs`。要求包级预算为 `1`、使用独占的成员产物目录，并且不加载编译器插件 |
+| `--package-jobs <n>` | 显式 `workspace.build.graph` 的包级进程预算，最多同时运行 `n` 个隔离 worker。显式给出（含 `1`）即用隔离 worker；不给时，没有成员声明编译器插件的图在本进程内构建（见下一行），其余图用 `1` 个 worker。图 worker 的文件级预算默认 `1`；包级预算大于 `1` 时不接受同时启用文件级多并行。普通单工程或无图工作区不支持大于 `1` 的包级预算 |
+| `--workspace-in-process` | 在同一个编译器进程内按显式图逐包构建，包内仍可用 `--jobs`。没有编译器插件、也没给 `--package-jobs` 的图缺省就走这条路，并打一行进度提示（`-q` 下去掉）。要求包级预算为 `1`、使用独占的成员产物目录，并且不加载编译器插件 |
 | `--fix` | 把 analyzer 携带的代码修复就地写回源文件 |
 | `-q` / `--quiet` | 不输出进度行，诊断照常打印 |
 | `-h` / `--help` | 显示帮助 |
@@ -164,7 +164,8 @@ z42b 编译为 `z42.builder.zpkg`，用户通过 launcher 到达它的命令：
 只认 `--rid` 与 `--release`、不接受 `--bundle-id` / `--app-id` / `--entry` 那组旗标。
 
 `z42b build <workspace> --package-jobs <n>` 与工作区的 `z42 build` 共用显式图和预算规则；
-默认 `n=1`，每个图 worker 的文件级预算为 `1`。`test` / `bench` / `clean` 保持逐成员执行。
+默认 `n=1`，每个图 worker 的文件级预算为 `1`。z42b 的显式图没有进程内缺省，恒用隔离 worker。
+`test` / `bench` / `clean` 保持逐成员执行。
 
 ### z42b 编译时认清单的哪些段
 

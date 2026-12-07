@@ -80,6 +80,7 @@
 //! ```
 mod abi_config;
 mod ffi;
+mod last_error;
 mod marshal;
 mod session;
 #[cfg(feature = "jit-test-support")]

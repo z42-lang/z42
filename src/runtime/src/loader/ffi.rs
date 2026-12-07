@@ -20,13 +20,13 @@ unsafe fn register(name: *const c_char, resolve: Option<NativeSymbolResolver>, o
 }
 /// # Safety
 /// Name is NUL-terminated UTF-8; resolver/code are trusted and process-lifetime.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn z42_native_register_static(name: *const c_char, resolve: Option<NativeSymbolResolver>) -> u32 {
     unsafe { register(name, resolve, NativeOrigin::StaticLink) }
 }
 /// # Safety
 /// Same contract as static registration; code is supplied by a shared-library link.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn z42_native_register_shared(name: *const c_char, resolve: Option<NativeSymbolResolver>) -> u32 {
     unsafe { register(name, resolve, NativeOrigin::SharedLink) }
 }

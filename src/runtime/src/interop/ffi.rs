@@ -19,7 +19,6 @@ use super::registry::RegisteredType;
 const ABI_VERSION_MISMATCH: u32 = 906;
 
 use crate::exec::current_vm;
-pub use crate::exec::VmGuard;
 
 // ── Z42TypeRef sentinels ────────────────────────────────────────────────
 
@@ -129,22 +128,4 @@ pub unsafe extern "C" fn z42_resolve_type(
 #[unsafe(no_mangle)]
 pub extern "C" fn z42_last_error() -> Z42Error {
     error::last()
-}
-
-/// Copy a native shim's panic message to the calling thread's ABI error slot.
-///
-/// # Safety
-/// `msg` must be either NULL or a NUL-terminated string valid for the
-/// duration of this call. The function copies the message; the caller
-/// retains ownership of `msg`.
-#[unsafe(no_mangle)]
-pub extern "C" fn z42_set_panic_message(msg: *const c_char) {
-    if msg.is_null() {
-        error::set(TYPE_REGISTRATION_FAILURE, "native shim panic (no message)");
-        return;
-    }
-    let owned = unsafe { CStr::from_ptr(msg) }
-        .to_string_lossy()
-        .into_owned();
-    error::record_native_panic(&owned);
 }

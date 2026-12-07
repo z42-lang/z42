@@ -1,0 +1,4 @@
+using GdLib;
+using Std.IO;
+
+void Main() { Console.WriteLine(Value().ToString()); }

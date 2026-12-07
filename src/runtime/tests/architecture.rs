@@ -24,6 +24,14 @@ const NAME_UTILS: &[&str] = &["type_names", "type_param_markers"];
 /// Segments of a path that reaches a third level under the crate root: `crate::domain::sub::subsub::item`.
 const DEEP_PATH: usize = 5;
 
+/// A `#[no_mangle]` / `#[unsafe(no_mangle)]` production function.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CExport {
+    name: String,
+    public: bool,
+    unsafe_attr: bool,
+}
+
 /// What the production code of one file names and declares.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct FileRefs {
@@ -37,6 +45,8 @@ struct FileRefs {
     by_name: ByName,
     /// Definitions carrying a plain `pub`.
     public: usize,
+    /// Production `no_mangle` functions exported from this file.
+    c_exports: Vec<CExport>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -241,6 +251,15 @@ impl<'ast> Visit<'ast> for Collector {
     fn visit_item(&mut self, i: &'ast syn::Item) {
         let vis = item_vis!(Item, i, [Const, Enum, Fn, Static, Struct, Trait, TraitAlias, Type, Union]);
         if self.enter(vis, item_attrs(i)) {
+            if let syn::Item::Fn(f) = i {
+                if let Some(unsafe_attr) = no_mangle_attr(&f.attrs) {
+                    self.refs.c_exports.push(CExport {
+                        name: f.sig.ident.to_string(),
+                        public: is_public(&f.vis),
+                        unsafe_attr,
+                    });
+                }
+            }
             visit::visit_item(self, i);
         }
     }
@@ -792,4 +811,155 @@ fn a_record_may_only_shrink() {
         "deep exec vm: 3 (baseline 2)\n    src/exec/x.rs (3)\n",
     ]);
     assert_eq!(shrank, ["deep exec gc: 0 < 1"]);
+}
+
+/// Returns `Some(true)` for `#[unsafe(no_mangle)]`, `Some(false)` for legacy `#[no_mangle]`.
+fn no_mangle_attr(attrs: &[Attribute]) -> Option<bool> {
+    for attr in attrs {
+        match &attr.meta {
+            Meta::Path(p) if p.is_ident("no_mangle") => return Some(false),
+            Meta::List(l) if l.path.is_ident("unsafe") && l.tokens.to_string().trim() == "no_mangle" => {
+                return Some(true);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Core/component C headers whose `z42_*` function declarations must match production exports 1:1.
+const CORE_C_HEADERS: &[&str] = &["z42_abi.h", "z42_host.h", "z42_native.h", "z42_components.h"];
+/// Private `z42_*` dynamic-load entry points that are intentionally omitted from public C headers.
+const INTERNAL_C_EXPORTS: &[(&str, &str)] = &[("src/cli.rs", "z42_main_v1")];
+
+fn strip_c_comments(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let mut out = String::with_capacity(src.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                if bytes[i] == b'\n' {
+                    out.push('\n');
+                }
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+        } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+        } else {
+            out.push(bytes[i] as char);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn parse_header_z42_fns(src: &str) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    let clean = strip_c_comments(src);
+    for line in clean.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("typedef ") {
+            continue;
+        }
+        let mut rest = trimmed;
+        while let Some(pos) = rest.find("z42_") {
+            let tail = &rest[pos..];
+            let end = tail
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(tail.len());
+            let name = &tail[..end];
+            if tail[end..].starts_with('(') {
+                out.insert(name.to_owned());
+            }
+            rest = &tail[end..];
+        }
+    }
+    out
+}
+
+#[test]
+fn c_exports_follow_layout_and_match_headers() {
+    use std::collections::BTreeSet;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let files = production();
+    let mut legacy_attr = Vec::new();
+    let mut misplaced = Vec::new();
+    let mut rust_public = BTreeSet::new();
+    let mut rust_private = BTreeSet::new();
+
+    for (rel, refs) in &files {
+        for export in &refs.c_exports {
+            if !export.unsafe_attr {
+                legacy_attr.push(format!("{rel}: {}", export.name));
+            }
+            if !export.name.starts_with("z42_") {
+                continue;
+            }
+            if export.public {
+                let valid_location = if rel.starts_with("src/") {
+                    rel.ends_with("/ffi.rs") && rel.matches('/').count() == 2
+                } else {
+                    rel.ends_with("/component.rs")
+                };
+                if !valid_location {
+                    misplaced.push(format!("{rel}: {}", export.name));
+                }
+                rust_public.insert(export.name.clone());
+            } else {
+                rust_private.insert((rel.as_str(), export.name.as_str()));
+            }
+        }
+    }
+
+    assert!(legacy_attr.is_empty(),
+        "use `#[unsafe(no_mangle)]` on all production C exports: {legacy_attr:?}");
+    assert!(misplaced.is_empty(),
+        "public `z42_*` C exports must live in `src/<domain>/ffi.rs` or `<component>/component.rs`: {misplaced:?}");
+
+    let expected_private: BTreeSet<_> = INTERNAL_C_EXPORTS.iter().copied().collect();
+    assert_eq!(rust_private, expected_private,
+        "private `z42_*` C exports must match INTERNAL_C_EXPORTS");
+
+    let mut header_fns = BTreeSet::new();
+    for header in CORE_C_HEADERS {
+        let path = root.join("include").join(header);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+        header_fns.extend(parse_header_z42_fns(&text));
+    }
+    assert_eq!(rust_public, header_fns,
+        "public `z42_*` C exports must match declarations in {CORE_C_HEADERS:?}");
+}
+
+#[test]
+fn c_export_scanner_distinguishes_attr_style_and_parses_headers() {
+    let src = r#"
+        #[unsafe(no_mangle)]
+        pub extern "C" fn z42_ok() {}
+        #[no_mangle]
+        extern "C" fn z42_old() {}
+        #[cfg(test)]
+        #[no_mangle]
+        pub extern "C" fn z42_ignored_in_tests() {}
+    "#;
+    assert_eq!(scan_source("src/host/ffi.rs", src).c_exports, vec![
+        CExport { name: "z42_ok".to_owned(), public: true, unsafe_attr: true },
+        CExport { name: "z42_old".to_owned(), public: false, unsafe_attr: false },
+    ]);
+    let header = r#"
+        /* comment mentioning z42_not_real(void) */
+        // line comment z42_also_not_real(void)
+        #define Z42_MACRO(x) z42_macro_call(x)
+        typedef void (*z42_cb_t)(void);
+        Z42Error z42_last_error(void);
+        Z42HostStatus z42_host_initialize(const Z42HostConfig* cfg);
+    "#;
+    let parsed: Vec<_> = parse_header_z42_fns(header).into_iter().collect();
+    assert_eq!(parsed, vec!["z42_host_initialize", "z42_last_error"]);
 }
