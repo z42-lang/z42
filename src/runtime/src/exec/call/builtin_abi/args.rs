@@ -56,10 +56,11 @@ impl ArgSource for RegArgs<'_> {
 }
 
 /// Where an argument sits — for the error text.
-pub struct ArgAt {
+pub(crate) struct ArgAt {
     /// The builtin's name (`__int32_parse`).
     pub builtin: &'static str,
-    pub index: usize,
+    #[allow(dead_code)]
+    pub(crate) index: usize,
     /// The Rust parameter name — the name .NET's `ArgumentNullException` reports.
     pub param: &'static str,
     /// `Some(member)` when this argument is the receiver of instance member `member`.
@@ -90,7 +91,7 @@ impl ArgAt {
 }
 
 /// A Rust parameter type a builtin can take.
-pub trait FromArg<'a>: Sized {
+pub(crate) trait FromArg<'a>: Sized {
     const KIND: ParamKind;
     fn from_arg(v: &'a Value, at: &ArgAt) -> Result<Self, BuiltinError>;
 }
@@ -318,7 +319,7 @@ impl<'a> FromArg<'a> for RefArg<'a> {
 
 /// Parameter types a `blocking` builtin may take: owned plain Rust data, nothing that
 /// points into the GC heap (its body runs parked, while a collection may run).
-pub trait PlainArg {}
+pub(crate) trait PlainArg {}
 impl PlainArg for i64 {}
 impl PlainArg for f64 {}
 impl PlainArg for bool {}

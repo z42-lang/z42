@@ -6,11 +6,11 @@
 //! platform gives no answer; the guard is then off for that thread.
 
 /// Whether this target can start threads (wasm32 runs single-threaded).
-pub const CAN_SPAWN: bool = super::sys::thread::CAN_SPAWN;
+pub(crate) const CAN_SPAWN: bool = super::sys::thread::CAN_SPAWN;
 
 /// Why [`run_with_stack`] could not produce `f`'s result.
 #[derive(Debug)]
-pub enum RunError {
+pub(crate) enum RunError {
     /// The OS refused to start the thread.
     Spawn(std::io::Error),
     /// `f` panicked (the panic message already went to the panic hook).
@@ -20,7 +20,7 @@ pub enum RunError {
 /// Run `f` on a fresh thread named `name` with a `stack_bytes` stack and wait
 /// for it. Where threads do not exist ([`CAN_SPAWN`] is `false`) `f` runs on
 /// the calling thread.
-pub fn run_with_stack<R: Send + 'static>(
+pub(crate) fn run_with_stack<R: Send + 'static>(
     name: &str, stack_bytes: usize, f: impl FnOnce() -> R + Send + 'static,
 ) -> Result<R, RunError> {
     if !CAN_SPAWN {
@@ -37,12 +37,12 @@ pub fn run_with_stack<R: Send + 'static>(
 
 /// A process-unique identity of the calling thread; signal-safe on Unix.
 #[inline]
-pub fn current_token() -> usize {
+pub(crate) fn current_token() -> usize {
     super::sys::thread::current_token()
 }
 
 /// The calling thread's native stack bounds, where available.
-pub fn current_thread_stack() -> Option<(usize, usize)> {
+pub(crate) fn current_thread_stack() -> Option<(usize, usize)> {
     super::sys::thread::current_thread_stack()
 }
 

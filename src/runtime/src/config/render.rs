@@ -43,7 +43,7 @@ fn availability_label(spec: &KnobSpec, ctx: &BuildCtx) -> String {
 // ── --list-knobs ─────────────────────────────────────────────────────────────
 
 /// Schema 转储（人类可读）。
-pub fn list_knobs_text(all: bool, ctx: &BuildCtx) -> String {
+pub(crate) fn list_knobs_text(all: bool, ctx: &BuildCtx) -> String {
     let mut out = String::new();
     let knobs: Vec<&KnobSpec> = visible_knobs(all).collect();
     out.push_str(&format!(
@@ -71,7 +71,7 @@ pub fn list_knobs_text(all: bool, ctx: &BuildCtx) -> String {
 }
 
 /// Schema 转储（机器可读）。字段名对工具稳定。
-pub fn list_knobs_json(all: bool, ctx: &BuildCtx) -> String {
+pub(crate) fn list_knobs_json(all: bool, ctx: &BuildCtx) -> String {
     let items: Vec<serde_json::Value> = visible_knobs(all)
         .map(|k| {
             serde_json::json!({
@@ -122,7 +122,7 @@ fn ignore_note(reason: &IgnoreReason) -> String {
 ///
 /// `all` 为 false 时只列 `Public` 旋钮**以及**任何有 `ignored` 记录的旋钮——
 /// 用户设了却没生效的东西必须看得见，哪怕它是 internal tier。
-pub fn show_config_text(res: &Resolution, all: bool) -> String {
+pub(crate) fn show_config_text(res: &Resolution, all: bool) -> String {
     let mut out = String::new();
     for k in KNOWN_KNOBS {
         let Some(r) = res.get(k.name) else { continue };
@@ -145,7 +145,7 @@ pub fn show_config_text(res: &Resolution, all: bool) -> String {
 }
 
 /// 生效值的机器可读形态。
-pub fn show_config_json(res: &Resolution, all: bool) -> String {
+pub(crate) fn show_config_json(res: &Resolution, all: bool) -> String {
     let items: Vec<serde_json::Value> = KNOWN_KNOBS
         .iter()
         .filter_map(|k| {

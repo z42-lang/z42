@@ -205,14 +205,14 @@ impl EngineRegistry {
         Self { baseline: baseline_cell, jit_engine: OnceLock::new(),
             jit_config: OnceLock::new(), tier: OnceLock::new(), code_leases: Default::default() }
     }
-    pub fn register_baseline(&self, engine: &'static dyn Engine) -> Result<()> {
+    pub(crate) fn register_baseline(&self, engine: &'static dyn Engine) -> Result<()> {
         self.baseline.set(engine).map_err(|_| anyhow::anyhow!("interpreter already registered"))
     }
-    pub fn register_jit(&self, engine: &'static dyn Engine, config: JitConfig) -> Result<()> {
+    pub(crate) fn register_jit(&self, engine: &'static dyn Engine, config: JitConfig) -> Result<()> {
         self.jit_config.set(config).map_err(|_| anyhow::anyhow!("JIT policy already registered"))?;
         self.jit_engine.set(engine).map_err(|_| anyhow::anyhow!("JIT already registered"))
     }
-    pub fn is_registered(&self, mode: ExecMode) -> bool {
+    pub(crate) fn is_registered(&self, mode: ExecMode) -> bool {
         match mode {
             ExecMode::Interp => self.baseline.get().is_some(),
             ExecMode::Jit => self.jit_engine.get().is_some(),
@@ -222,7 +222,7 @@ impl EngineRegistry {
     pub fn jit_config(&self) -> Result<JitConfig> {
         self.jit_config.get().copied().ok_or_else(|| anyhow::anyhow!("JIT policy not registered"))
     }
-    pub fn retain_code(&self, code: std::sync::Arc<dyn Send + Sync>) { self.code_leases.lock().push(code); }
+    pub(crate) fn retain_code(&self, code: std::sync::Arc<dyn Send + Sync>) { self.code_leases.lock().push(code); }
     fn invoke_mode(&self, mode: ExecMode, ctx: &VmContext, module: &Module,
         func: &Function, args: &[Value]) -> Result<ExecOutcome> {
         match mode {

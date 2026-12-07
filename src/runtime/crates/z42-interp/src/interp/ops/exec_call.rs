@@ -177,7 +177,7 @@ pub(super) fn builtin(
             Ok(None)
         }
         Ok(None) => Ok(None),
-        Err(e) => raised(crate::exec::builtin_abi::error::raise(ctx, module, name, *e, &[])),
+        Err(e) => raised(crate::exec::builtin_abi::raise(ctx, module, name, *e, &[])),
     }
 }
 
@@ -190,7 +190,7 @@ pub(super) fn native_module(
     ) {
         Ok(Some(value)) => { frame.set(insn.dst, value); Ok(None) }
         Ok(None) => Ok(None),
-        Err(error) => raised(crate::exec::builtin_abi::error::raise(
+        Err(error) => raised(crate::exec::builtin_abi::raise(
             ctx, module, &format!("{}::{}", insn.module, insn.symbol), *error, &[],
         )),
     }
@@ -198,8 +198,8 @@ pub(super) fn native_module(
 
 /// `raise`'s verdict in the interpreter's channels: a thrown value, or an `Err`.
 #[cold]
-pub(super) fn raised(r: crate::exec::builtin_abi::error::Raised) -> Result<Option<Value>> {
-    use crate::exec::builtin_abi::error::Raised;
+pub(super) fn raised(r: crate::exec::builtin_abi::Raised) -> Result<Option<Value>> {
+    use crate::exec::builtin_abi::Raised;
     match r {
         Raised::Throw(v) => Ok(Some(v)),
         Raised::Fatal(e) | Raised::Raw(e) => Err(e),

@@ -4,7 +4,7 @@
 
 集中处理 `#[cfg(target_os)]` / `#[cfg(unix)]` / `#[cfg(windows)]` 分支，让
 runtime 其余模块**零 cfg 调用** OS 服务。每个 concern 提供平台无关接口，
-操作系统实现与编译期选择集中在 `sys/`。`sys/mod.rs` 选择当前后端，并列出所有后端都需提供的模块。新增平台只需实现同一份清单，上层继续使用原有的 `pal` 接口。
+操作系统实现与编译期选择集中在 `sys/`。`sys/mod.rs` 选择当前后端，并列出所有后端都需提供的模块。新增平台只需实现同一份清单，上层继续使用原有的 `pal` 接口。跨 crate 仅公开 `fs` / `time` / `dynlib`，其余 OS 子模块保持 crate 内可见。
 
 完整设计见 [`docs/internals/src/runtime/pal.md`](../../../../docs/internals/src/runtime/pal.md)。
 

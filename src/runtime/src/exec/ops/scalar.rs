@@ -150,7 +150,7 @@ pub fn numeric_lt(va: &Value, vb: &Value) -> Result<bool> {
 
 /// u64 位域 `<` 比较（fix-u64-semantics，[`pair_u64`] 命中时用）。I64 载荷按 u64
 /// 解释；混合 I64/F64 的加宽走 u64→f64（与 [`uint_binop`] 同规）。
-pub fn uint_lt(va: &Value, vb: &Value) -> Result<bool> {
+pub(crate) fn uint_lt(va: &Value, vb: &Value) -> Result<bool> {
     Ok(match (va, vb) {
         (Value::I64(x), Value::I64(y)) => (*x as u64) < (*y as u64),
         (Value::F64(x), Value::F64(y)) => x < y,
@@ -343,7 +343,7 @@ pub fn null_invoke_msg() -> String {
 }
 
 /// 目标 tag 的用户可读名。
-pub fn tag_name(to_tag: u8) -> &'static str {
+pub(crate) fn tag_name(to_tag: u8) -> &'static str {
     match to_tag {
         T_BOOL => "bool",  T_CHAR => "char",
         T_I8 => "sbyte",   T_I16 => "short",  T_I32 => "int",   T_I64 => "long",
