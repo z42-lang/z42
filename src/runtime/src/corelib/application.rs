@@ -9,6 +9,8 @@ pub(crate) type RunIsolated = fn(&str, Option<&str>, Option<PathBuf>, &Arc<dyn V
 pub(crate) struct Services {
     pub(crate) run_isolated: RunIsolated,
     pub(crate) report_on_exit: fn(&VmContext),
+    pub(crate) interp_available: fn(&VmContext) -> bool,
+    pub(crate) jit_available: fn(&VmContext) -> bool,
 }
 
 impl Services {

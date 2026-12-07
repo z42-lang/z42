@@ -165,27 +165,14 @@ impl NativeRegistry {
 mod tests;
 
 
-/// Freeze core descriptors without resolving or initializing independent modules.
-pub(crate) fn registry() -> &'static NativeRegistry {
-    static REGISTRY: std::sync::OnceLock<NativeRegistry> = std::sync::OnceLock::new();
-    REGISTRY.get_or_init(|| {
-        #[cfg(feature = "native-interop")]
-        super::install_native_panic_forwarder();
-        let mut builder = RegistryBuilder::default();
-        for &(name, functions) in crate::corelib::builtins::PROVIDERS {
-            builder.register(NativeProvider { name, functions })
-                .unwrap_or_else(|error| panic!("invalid core native provider: {error:#}"));
-        }
-        builder.freeze()
-    })
+/// Validate and freeze a set of static native providers into an immutable registry.
+pub(crate) fn freeze_providers(providers: &[(&'static str, &'static [BuiltinDesc])]) -> NativeRegistry {
+    #[cfg(feature = "native-interop")]
+    super::install_native_panic_forwarder();
+    let mut builder = RegistryBuilder::default();
+    for &(name, functions) in providers {
+        builder.register(NativeProvider { name, functions })
+            .unwrap_or_else(|error| panic!("invalid core native provider: {error:#}"));
+    }
+    builder.freeze()
 }
-pub(crate) fn functions() -> &'static [BuiltinDesc] { registry().functions() }
-pub(crate) fn catalog() -> &'static BuiltinCatalog { registry().catalog() }
-
-#[cfg(feature = "jit-test-support")]
-#[doc(hidden)]
-pub fn test_catalog() -> &'static BuiltinCatalog { catalog() }
-
-#[cfg(feature = "jit-test-support")]
-#[doc(hidden)]
-pub fn test_folds_frameless(id: u32) -> bool { catalog().folds_frameless(id) }

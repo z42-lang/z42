@@ -7,13 +7,38 @@ use super::{ExtensionState, VmExtensions, VmContext};
 use std::{path::PathBuf, sync::Arc};
 use crate::pal::fs::Vfs;
 
+/// Freeze core-library builtin descriptors once per process without loading independent modules.
+pub(crate) fn core_registry() -> &'static crate::interop::providers::NativeRegistry {
+    static REGISTRY: std::sync::OnceLock<crate::interop::providers::NativeRegistry> =
+        std::sync::OnceLock::new();
+    REGISTRY.get_or_init(|| crate::interop::providers::freeze_providers(corelib::builtins::PROVIDERS))
+}
+
+pub(crate) fn core_functions() -> &'static [crate::exec::builtin_abi::BuiltinDesc] {
+    core_registry().functions()
+}
+
+pub(crate) fn core_catalog() -> &'static crate::metadata::builtins::BuiltinCatalog {
+    core_registry().catalog()
+}
+
+fn interp_available(ctx: &VmContext) -> bool {
+    crate::components::api::execution_registered(ctx, crate::zpkg::ExecMode::Interp)
+}
+
+fn jit_available(ctx: &VmContext) -> bool {
+    use crate::components::api::{execution_available, execution_registered, ExecutionRole};
+    execution_registered(ctx, crate::zpkg::ExecMode::Jit)
+        || execution_available(ExecutionRole::Optimizing)
+}
+
 pub(crate) fn freeze(extensions: VmExtensions) -> ExtensionState {
     let mut defaults = VmExtensions::new();
     // Cache logical resolutions per VM; loader/code retains images independently.
     #[cfg(any(feature = "native-interop", feature = "component-loading"))]
     add(&mut defaults, Libraries::default());
     // Interop providers must outlive heap, engines, user state and core-library resources.
-    add(&mut defaults, crate::interop::state_for_vm(crate::interop::providers::registry()));
+    add(&mut defaults, crate::interop::state_for_vm(core_registry()));
     add(&mut defaults, crate::exec::builtins::NativeProviderServices { invoke: crate::interop::invoke_export });
     #[cfg(feature = "native-interop")]
     add(&mut defaults, crate::exec::native::NativeServices {
@@ -23,7 +48,12 @@ pub(crate) fn freeze(extensions: VmExtensions) -> ExtensionState {
     });
     #[cfg(any(feature = "native-interop", feature = "component-loading"))]
     add(&mut defaults, crate::loader::native::SearchPaths(crate::loader::native_paths::candidates));
-    add(&mut defaults, corelib::application::Services { run_isolated, report_on_exit });
+    add(&mut defaults, corelib::application::Services {
+        run_isolated,
+        report_on_exit,
+        interp_available,
+        jit_available,
+    });
     // The service owns only Rust arguments, never the core, so this sharing cannot form a cycle.
     let application = super::app_state::state_for_vm();
     add(&mut defaults, application.clone());

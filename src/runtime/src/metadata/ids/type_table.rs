@@ -80,7 +80,6 @@ impl TypeTable {
 
     /// Number of registered ids.
     #[inline]
-    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.count.load(Ordering::Relaxed)
     }
@@ -163,6 +162,22 @@ impl TypeTable {
             return k;
         }
         *self.names.write().entry(name.into()).or_insert_with(|| alloc_type_id_block(1))
+    }
+}
+
+impl std::fmt::Debug for TypeTable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TypeTable").field("len", &self.len()).finish()
+    }
+}
+
+impl crate::object::TypeDescriptorTable for TypeTable {
+    fn contains_type(&self, id: TypeId) -> bool {
+        self.get(id).is_some()
+    }
+
+    fn get_type_arc(&self, id: TypeId) -> Option<Arc<TypeDesc>> {
+        self.get_arc(id)
     }
 }
 
