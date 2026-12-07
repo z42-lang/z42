@@ -92,19 +92,20 @@ int _installNode(bool force) {
     string name = "node-v" + nodeVersion + "-" + os + "-" + nodeArch;
     string url = "https://nodejs.org/dist/v" + nodeVersion + "/" + name + ".tar.gz";
 
-    string tmp = Directory.CreateTempDir("node-dl");
-    string tarball = Path.Join(tmp, name + ".tar.gz");
-    Console.WriteLine("fetching " + url);
-    int dc = _curlDownload(url, tarball);
-    if (dc != 0) { ConsoleError.WriteLine("error: node download failed"); return dc; }
+    int nc = _withTempDir("node-dl", (tmp) => {
+        string tarball = Path.Join(tmp, name + ".tar.gz");
+        Console.WriteLine("fetching " + url);
+        int dc = _curlDownload(url, tarball);
+        if (dc != 0) { ConsoleError.WriteLine("error: node download failed"); return dc; }
 
-    Console.WriteLine("extracting to " + installDir);
-    Directory.Create(_toolsDir(root));
-    if (Directory.Exists(installDir)) { Directory.Delete(installDir, true); }
-    int xc = _exec(new Process("tar").Arg("-xzf").Arg(tarball).Arg("-C").Arg(tmp));
-    if (xc != 0) { return xc; }
-    int mc = _exec(new Process("mv").Arg(Path.Join(tmp, name)).Arg(installDir));
-    if (mc != 0) { return mc; }
+        Console.WriteLine("extracting to " + installDir);
+        Directory.Create(_toolsDir(root));
+        if (Directory.Exists(installDir)) { Directory.Delete(installDir, true); }
+        int xc = _exec(new Process("tar").Arg("-xzf").Arg(tarball).Arg("-C").Arg(tmp));
+        if (xc != 0) { return xc; }
+        return _exec(new Process("mv").Arg(Path.Join(tmp, name)).Arg(installDir));
+    });
+    if (nc != 0) { return nc; }
 
     if (!File.Exists(nodeBin)) { ConsoleError.WriteLine("error: " + nodeBin + " missing after extract"); return 1; }
     string nodeVer = _cmdOut(nodeBin, new string[]{ "--version" });
@@ -173,6 +174,13 @@ int _curlDownload(string url, string outPath) {
     return _exec(new Process("curl")
         .Arg("--fail").Arg("--location").Arg("--silent").Arg("--show-error")
         .Arg("-o").Arg(outPath).Arg(url));
+}
+
+// 下载 / 解压用的一次性目录：fn 正常返回、提前 return 或抛异常，目录都删掉。留在系统临时目录里的
+// 压缩包每个 50–150 MB。
+int _withTempDir(string prefix, Func<string, int> fn) {
+    string dir = Directory.CreateTempDir(prefix);
+    try { return fn(dir); } finally { Directory.Delete(dir, true); }
 }
 
 // ── rust target / cargo crate ensure ─────────────────────────────────────────

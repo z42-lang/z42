@@ -149,19 +149,20 @@ int _androidCmdlineTools(bool force, string sdkDir, string cmdlineUrlTmpl, strin
     Console.WriteLine("[1/6] downloading cmdline-tools");
     if (Directory.Exists(Path.Join(sdkDir, "cmdline-tools"))) { Directory.Delete(Path.Join(sdkDir, "cmdline-tools"), true); }
     Directory.Create(Path.Join(sdkDir, "cmdline-tools"));
-    string tmp = Directory.CreateTempDir("android-cmdline");
-    string zip = Path.Join(tmp, "cmdline-tools.zip");
-    string url = cmdlineUrlTmpl.Replace("{os}", cmdlineHost);   // versions.toml pins the version
-    int dc = _curlDownload(url, zip);
-    if (dc != 0) { return dc; }
-    if (_verifySha256(zip, cmdlineSha, "cmdline-tools (" + cmdlineHost + ")") != 0) { return 1; }
-    int uc = _exec(new Process("unzip").Arg("-q").Arg(zip).Arg("-d").Arg(tmp));
-    if (uc != 0) { return uc; }
-    // zip extracts to "cmdline-tools/" — rename to ".../latest".
-    int mc = _exec(new Process("mv").Arg(Path.Join(tmp, "cmdline-tools")).Arg(cmdlineDir));
-    if (mc != 0) { return mc; }
-    if (!File.Exists(sdkmanager)) { ConsoleError.WriteLine("error: " + sdkmanager + " missing after extract"); return 1; }
-    return 0;
+    return _withTempDir("android-cmdline", (tmp) => {
+        string zip = Path.Join(tmp, "cmdline-tools.zip");
+        string url = cmdlineUrlTmpl.Replace("{os}", cmdlineHost);   // versions.toml pins the version
+        int dc = _curlDownload(url, zip);
+        if (dc != 0) { return dc; }
+        if (_verifySha256(zip, cmdlineSha, "cmdline-tools (" + cmdlineHost + ")") != 0) { return 1; }
+        int uc = _exec(new Process("unzip").Arg("-q").Arg(zip).Arg("-d").Arg(tmp));
+        if (uc != 0) { return uc; }
+        // zip extracts to "cmdline-tools/" — rename to ".../latest".
+        int mc = _exec(new Process("mv").Arg(Path.Join(tmp, "cmdline-tools")).Arg(cmdlineDir));
+        if (mc != 0) { return mc; }
+        if (!File.Exists(sdkmanager)) { ConsoleError.WriteLine("error: " + sdkmanager + " missing after extract"); return 1; }
+        return 0;
+    });
 }
 
 // [3/6] SDK packages: platforms + build-tools + platform-tools (build tier);
@@ -213,15 +214,16 @@ int _androidEmulatorExtras(bool wantEmu, bool force, string avdmanager, string a
         Console.WriteLine("[6/6] Gradle " + gradleVer + " already installed (skip)");
     } else {
         Console.WriteLine("[6/6] downloading Gradle " + gradleVer);
-        string tmp2 = Directory.CreateTempDir("gradle-dl");
-        string gzip = Path.Join(tmp2, "gradle.zip");
-        int dc = _curlDownload("https://services.gradle.org/distributions/gradle-" + gradleVer + "-bin.zip", gzip);
-        if (dc != 0) { return dc; }
-        if (_verifySha256(gzip, gradleSha, "gradle " + gradleVer) != 0) { return 1; }
-        if (Directory.Exists(gradleDir)) { Directory.Delete(gradleDir, true); }
-        Directory.Create(gradleDir);
-        int uc = _exec(new Process("unzip").Arg("-q").Arg(gzip).Arg("-d").Arg(gradleDir));
-        if (uc != 0) { return uc; }
+        int gc = _withTempDir("gradle-dl", (tmp) => {
+            string zip = Path.Join(tmp, "gradle.zip");
+            int dc = _curlDownload("https://services.gradle.org/distributions/gradle-" + gradleVer + "-bin.zip", zip);
+            if (dc != 0) { return dc; }
+            if (_verifySha256(zip, gradleSha, "gradle " + gradleVer) != 0) { return 1; }
+            if (Directory.Exists(gradleDir)) { Directory.Delete(gradleDir, true); }
+            Directory.Create(gradleDir);
+            return _exec(new Process("unzip").Arg("-q").Arg(zip).Arg("-d").Arg(gradleDir));
+        });
+        if (gc != 0) { return gc; }
         if (!File.Exists(gradleBin)) { ConsoleError.WriteLine("error: " + gradleBin + " missing after extract"); return 1; }
     }
     return 0;
