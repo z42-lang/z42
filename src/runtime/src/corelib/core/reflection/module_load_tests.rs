@@ -30,7 +30,12 @@ fn application_service_preserves_capture_arguments_error_and_outer_sink() {
     let fs = Arc::new(MemoryFs::new());
     fs.mount("/marker", b"caller-vfs".to_vec());
     let vfs: Arc<dyn Vfs> = fs;
-    let services = Services { run_isolated: run, report_on_exit: |_| {} };
+    let services = Services {
+        run_isolated: run,
+        report_on_exit: |_| {},
+        interp_available: |_| false,
+        jit_available: |_| false,
+    };
     crate::corelib::io::push_stdout_sink();
     let captured = run_one_golden_isolated(services, "/case.zbc", Some("Case.Main"), Some("/libs".into()), &vfs);
     let outer = crate::corelib::io::take_stdout_sink();

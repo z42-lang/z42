@@ -25,7 +25,7 @@ mod composition;
 #[cfg(feature = "cli")]
 pub(crate) use composition::resolve_package_search;
 #[cfg(test)]
-pub(crate) use composition::freeze;
+pub(crate) use composition::{core_catalog, core_functions, core_registry, freeze};
 mod extensions;
 pub(crate) mod registry;
 mod wiring;
@@ -36,6 +36,8 @@ pub(crate) mod app_state;
 pub(crate) mod assembly;
 pub(crate) mod defaults;
 pub(crate) mod program;
+#[cfg(any(feature = "shared-core", feature = "jit-test-support"))]
+pub(crate) use program::LoadedProgram;
 #[cfg(test)]
 mod program_tests;
 
@@ -261,12 +263,19 @@ impl Drop for VmContext {
     }
 }
 
+impl crate::loader::ModuleLoadObserver for crate::diagnostics::DiagnosticsState {
+    #[inline]
+    fn loaded(&self, name: String, byte_size: Option<u64>) {
+        self.module_loads().loaded(name, byte_size);
+    }
+}
+
 impl VmContext {
     #[inline]
     pub fn loader(&self) -> crate::loader::RuntimeLoader<'_> {
         crate::loader::RuntimeLoader::new(
             &self.core.loader, &self.core.runtime, &self.runtime,
-            self.core.diagnostics.module_loads(),
+            &self.core.diagnostics,
         )
     }
     #[inline]

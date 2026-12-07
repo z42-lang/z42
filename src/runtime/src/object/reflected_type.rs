@@ -1,7 +1,12 @@
 //! Stable reflected identities, separate from replaceable metadata descriptors.
 use crate::object::{tokens::TypeId, TypeDesc};
-use crate::metadata::ids::TypeTable;
 use std::sync::{Arc, Weak};
+
+/// Read-only type descriptor lookup backing published reflected type handles.
+pub(crate) trait TypeDescriptorTable: std::fmt::Debug + Send + Sync {
+    fn contains_type(&self, id: TypeId) -> bool;
+    fn get_type_arc(&self, id: TypeId) -> Option<Arc<TypeDesc>>;
+}
 
 /// Stable reflection identity. The shape contains no managed object references.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -42,18 +47,20 @@ pub struct ReflectedTypeHandle {
 
 #[derive(Debug, Clone)]
 enum DeclarationSource {
-    Published { id: TypeId, owner: Weak<TypeTable> },
+    Published { id: TypeId, owner: Weak<dyn TypeDescriptorTable> },
     // Collectible-context and native declarations are not in the root table.
     Declaration(Arc<TypeDesc>),
 }
 
 impl ReflectedTypeHandle {
-    pub(crate) fn new(owner: &Arc<TypeTable>, declaration: Arc<TypeDesc>) -> Self {
-        if owner.get(declaration.id).is_some() {
+    pub(crate) fn new<T: TypeDescriptorTable + 'static>(owner: &Arc<T>, declaration: Arc<TypeDesc>) -> Self {
+        if owner.contains_type(declaration.id) {
+            let weak: Weak<T> = Arc::downgrade(owner);
+            let owner: Weak<dyn TypeDescriptorTable> = weak;
             Self {
                 source: DeclarationSource::Published {
                     id: declaration.id,
-                    owner: Arc::downgrade(owner),
+                    owner,
                 },
             }
         } else {
@@ -69,7 +76,7 @@ impl ReflectedTypeHandle {
 
     pub(crate) fn resolve(&self) -> Option<Arc<TypeDesc>> {
         match &self.source {
-            DeclarationSource::Published { id, owner } => owner.upgrade()?.get_arc(*id),
+            DeclarationSource::Published { id, owner } => owner.upgrade()?.get_type_arc(*id),
             DeclarationSource::Declaration(td) => Some(td.clone()),
         }
     }

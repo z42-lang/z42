@@ -3,11 +3,24 @@ use std::{path::PathBuf, sync::Arc};
 use rustc_hash::FxHashMap;
 use crate::{loader::lazy::{LazyLoader, ZpkgCandidate}, metadata::{Function, Module}, object::TypeDesc};
 
+/// Observer notified when a package finishes loading; keeps `loader` independent of `diagnostics`.
+pub(crate) trait ModuleLoadObserver {
+    fn loaded(&self, name: String, byte_size: Option<u64>);
+}
+
+#[cfg(test)]
+pub(crate) struct NoopLoadObserver;
+
+#[cfg(test)]
+impl ModuleLoadObserver for NoopLoadObserver {
+    fn loaded(&self, _name: String, _byte_size: Option<u64>) {}
+}
+
 pub struct RuntimeLoader<'a> {
     state: &'a super::LoaderState,
     metadata: &'a crate::metadata::RuntimeState,
     cache: &'a crate::metadata::ThreadRuntimeState,
-    events: crate::diagnostics::ModuleLoadEvents<'a>,
+    events: &'a dyn ModuleLoadObserver,
 }
 
 /// A function [`RuntimeLoader::resolve_function`] found: the entry module's own definition,
@@ -30,7 +43,7 @@ impl<'a> RuntimeLoader<'a> {
     pub(crate) fn new(
         state: &'a super::LoaderState, metadata: &'a crate::metadata::RuntimeState,
         cache: &'a crate::metadata::ThreadRuntimeState,
-        events: crate::diagnostics::ModuleLoadEvents<'a>,
+        events: &'a dyn ModuleLoadObserver,
     ) -> Self { Self { state, metadata, cache, events } }
 
     pub(crate) fn configure_native(&self, settings: super::NativeLoading) -> anyhow::Result<()> {
