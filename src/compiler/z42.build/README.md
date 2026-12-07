@@ -32,8 +32,10 @@ class iOSBuild         class iOSWorkload            class WorkloadBase
   pipeline 不反向依赖构建框架。宿主可显式替换 `Pipeline.Compiler`。
 
 ## 如何测试验证
-`tests/deployment_copies_tests.z42` 覆盖部署文件的归属、路径检查、失败重试及共享目录内的异内容覆盖冲突。
-`tests/package_scheduler_tests.z42` 覆盖进程预算、共享节点一次执行、失败阻断和启动失败收尾；`ICompiler` 的实现由 `z42c.pipeline` 的测试覆盖：
+单测工程是 `tests/deployment/`（`xtask test compiler` 逐成员跑带清单的 `tests/<unit>/`）。
+`deployment_copies_tests.z42` 覆盖部署文件的归属、路径检查、失败重试及共享目录内的异内容覆盖冲突。
+`runtime_deployment_tests.z42` 覆盖运行期选择记录的读回校验。
+`package_scheduler_tests.z42` 覆盖进程预算、共享节点一次执行、失败阻断和启动失败收尾；`ICompiler` 的实现由 `z42c.pipeline` 的测试覆盖：
 ```bash
 ./xtask build compiler        # 编译器域全部包（含本库）
 ./xtask test compiler         # z42c 自举不动点 + smoke
