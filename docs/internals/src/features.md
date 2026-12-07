@@ -226,8 +226,8 @@ record 位置解构、属性模式、嵌套、裸绑定、`if` 守卫，外加 o
 **为什么临界区不做成关键字**：`Mutex<T>.With(body)` 用闭包表达同一件事，零新语法。
 `lock` 关键字还会诱导「锁住任意对象」这种 C# 式反模式——`Mutex<T>` 把锁和它保护的数据绑在一起。
 
-**为什么 async 还没有**：染色（async/await 显式）+ 全 async-only stdlib + 结构化并发强制 +
-`Send`/`Sync` 类型层安全，是一个整体设计，半套不如没有。
+**为什么 async 还没有**：底层按需 `Continuation` 同 ABI（`AsyncRuntime2`）+ 去 `Task<T>` 包装的显式 `async`/`await`/`sync` +
+`sync <: async` 效应收窄 + 结构化 `TaskScope` 与分层取消，是一套跨编译器与运行时的完整设计，按里程碑分阶段落地，不做半套状态机过渡。
 
 ⚠️ 词法器认得 `async` / `await` 两个 token，但语义层没有任何消费者。`async void Foo() { }`
 **能编过**——`async` 被当成一个无操作的修饰词吃掉（实测）。这是**静默接受，不是支持**，
@@ -405,8 +405,7 @@ List / Dictionary 字面量。
 | `Result<T, E>` + `?` 传播 | ADT + 穷尽 match |
 | 原生 ADT / 穷尽 `match` | 类型系统的 sum type 支持 |
 | `Option<T>` | 同上（与 `Result` 同一批） |
-| `async` / `await` + `Task` | 染色 + async-only stdlib + 结构化并发 + `Send`/`Sync` |
-| `Send` / `Sync` 类型层并发安全 | 同上 |
+| `Send` / `Sync` 类型层并发安全 | 共享可变状态隔离模型（与始终 GC 地基协调） |
 | 空安全流分析 | `Option<T>` 或等价的可空性类型 |
 
 **纯人体工学，ROI 还不够**：
@@ -417,6 +416,7 @@ List / Dictionary 字面量。
 
 **方向已定、尚未实施**：
 
+- `async` / `await` / `sync` 与 `Task` 结构化并发（见[并发与 async](runtime/concurrency.md)）
 - 命名空间级执行模式声明（`[ExecMode]` 之类的语法）
 - hot reload 的 VM 实现（设计页在，`src/` 里零命中）
 - AOT 后端（cranelift-object）

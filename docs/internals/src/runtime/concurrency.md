@@ -1,563 +1,202 @@
-# z42 并发与异步设计
+# 并发与异步（AsyncRuntime2）
 
-> 待办：L3 前瞻性设计，语言层（`async`/`await`/`task scope`/`spawn`/`select` 等）尚未实现；runtime foundation 已实现（详下方）
-> **定位**：与 `generics.md` / `static-abstract-interface.md` 同级 — 长期规范，等
-> 到 L3 阶段才进入实施
-> **参考**：C# / .NET TPL（主蓝本）+ Rust（Send/Sync）+ Kotlin / Swift（结构化并发）
-> **核心选型**：染色（async/await 显式）+ 全 async-only 标准库 + 结构化并发强制 +
-> `Send`/`Sync` 类型层安全 + 单一 runtime
->
-> 阅读对象：使用者视角（语法 / 心智模型 / 减痛体验）。
-> 实现原理（VM 调度器、状态机生成、I/O reactor）见 `vm-architecture.md` 与
-> `compiler-architecture.md` 的对应章节（L3 阶段补齐）。
+> 代码：`src/runtime/src/threads/`、`src/runtime/src/corelib/core/threading.rs`、`src/runtime/src/corelib/core/monitor.rs`、`src/libraries/z42.threading/`
+> 相关：[VM 总体架构](vm-architecture.md) · [JIT 后端](jit-design.md) · [同步原语](sync-primitives.md) · [GC 子系统](gc.md) · [逃逸分析](escape-analysis.md)
+> 状态：线程与同步原语已落地；异步语言层、按需续体与调度器设计已定、未实施
+
+z42 的并发分两层：已落地的 **OS 线程 + 托管同步原语**，以及面向高并发 I/O 的 **改良版 `AsyncRuntime2` 异步机制**（运行时按需捕获 `Continuation` 堆链、同物理调用 ABI、显式 `async`/`await`/`sync`、结构化并发与任务树取消）。
 
 ---
 
-## Runtime foundation 现状
+## 问题与目标
 
-- **VmCore / VmContext 类型层划分**：共享 8 字段 (`Arc<VmCore>`) + per-thread 4 字段（VmContext 持 `Arc<VmCore>` 加自己的 Arc<Mutex<>> 字段）
-- **句柄是 8 B 标记指针**（`ObjRef` / `ArrRef` / `VarGcRef`）：指向变长区里的块头，`borrow()` 给 `&T`、不加锁（对象跨线程共享，字段 / 元素是原子单元，见 [object-abi.md](object-abi.md) §3）
-- **具体 Heap 满足 Send + Sync**：由编译期断言和跨线程测试约束
-- **6 个编译期 Send+Sync assertion**（[src/runtime/src/gc/heap_tests/send_sync.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/src/gc/heap_tests/send_sync.rs)）+ 3 个 cross-thread 集成测试（[src/runtime/tests/cross_thread_smoke.rs](https://github.com/z42-lang/z42/blob/main/src/runtime/tests/cross_thread_smoke.rs)）钉死不可回归
+传统编译期状态机异步模型（如早期 C# `async Task<T>`）存在八类结构性痛点：函数染色迫使同一逻辑维护同步与异步两套实现、`Task<T>` 与 `ValueTask<T>` 二分及堆分配、`SynchronizationContext` 隐式捕获死锁与 `ConfigureAwait(false)` 噪音、游离任务与 `async void` 异常丢失、阻塞占死线程池、`IDisposable`/`IEnumerable` 与高阶函数双协议分裂、`CancellationToken` 参数传染、以及 `MoveNext` 状态机膨胀与异常断栈。
 
-| 现状 | 描述 |
-|------|------|
-| ✅ Rust 类型层 Send+Sync | `VmContext` / `VmCore` / `ObjRef` / `ArrRef` / `Value` / `Box<Heap>` 全 Send+Sync |
-| ✅ 跨线程 read 共享 GC | `Arc<VmCore>` 可跨线程；句柄可跨线程 move / clone / borrow |
-| ✅ 多 VmContext 共享 GC heap | VmCore `vm_contexts` 注册表 + `Pin<Box<VmContext>>` 地址稳定 + scanner walk registry |
-| ✅ 用户层线程 API | `Std.Threading.Thread.Start(Action)` / `.Join()` + `Std.Threading.ThreadException`。底层 `__thread_spawn` / `__thread_wait` builtin 接 `corelib::core::threading::State` 内的 `ResourceRegistry<JoinHandle>` slot table（通过每 VM 扩展状态共享）。worker 走 `VmContext::new_with_core(Arc::clone(core))` 共享父 VmCore |
-| ✅ 同步原语 | `Std.Threading.Mutex<T>` / `Channel<T>` + `Std.Threading.ChannelDisconnectedException`。Mutex 走 `parking_lot::Mutex<Value>` + thread-local guard parking（`__mutex_lock_acquire` / `__mutex_store` / `__mutex_unlock`，z42 facade 暴露 RAII `Lock(Func<T,T>)`）；Channel 走 `std::sync::mpsc` unbounded MPSC（`__channel_send` / `__channel_recv` / `__channel_try_recv` / `__channel_close`）。两 worker 并发读写同一对象的字段是逐单元原子访问，不加锁 |
-| ✅ 并发 GC (safepoint) | interp dispatch loop 在 function entry / backward branch / Call return 三处 `check_safepoint(ctx)`；JIT 在对应插桩点内联倒计数，通过组件桥进入同一个慢路径。script-driven `__gc_collect` / `__gc_force_collect` 由 `request_gc_pause` RAII guard 包成 stop-the-world。auto-threshold 路径 `maybe_auto_collect` 也走 safepoint：堆触发压力请求时置位并唤醒 mutator，获得暂停的 collector 在回收前清除标记。所有 mutator VmContext park 在 `gc_phase_cv` Condvar 上等 phase 回 Idle。**单线程 mark+sweep**：collector 独自在停顿里标记 / 清扫，不并行、也不与 mutator 并发 |
-| ❌ `spawn` / `task scope` 语法 | L3 阶段引入（本文档 §3.5） |
+z42 异步机制的设计目标与硬约束：
 
-线程 Join 在资源表锁内比较目标 OS 线程身份，拒绝当前线程等待自身，返回可捕获的 `ThreadException`。拒绝时保留句柄，外部线程仍可 Join；成功取出后在表锁外 park 等待，重复或未知槽继续报告 `thread already joined`。`Timer.StopAndJoin` 共用该协议，自回调调用先标记停止再抛异常。
-
-**未完成项**：
-1. 并行 / 并发标记 — 性能轨道（未排期）
-2. `add-spawn-syntax` — L3，本文档 §3.5
+| 目标 | 判据与约束 |
+|---|---|
+| **同步快路径零额外开销** | 不挂起时（内存流、缓存命中、内核缓冲已就绪、无争用锁）不分配 `Task` 或 `Continuation`；JIT 快路径复用既有异常分支 `brif v != 0`，同 runner A/B 基准相对纯同步调用无显著回退 |
+| **消除同步/异步双份业务代码** | 单份源码编出单份字节码，通过同 ABI 效应收窄覆写（`sync <: async`）、高阶透传收窄与 `sync` 桥接同时服务同步与异步调用方 |
+| **遵守 VM 与 GC 核心不变量** | 原生层不持有任何 GC 值；`FrameStack` 与 `reg_pool` 保持载体线程本地独占；分代写屏障与栈分配生命期严格内存安全 |
+| **结构化并发与零参数取消** | 并发任务受词法作用域围栏约束，杜绝无主孤儿任务；超时与取消沿任务树隐式传播，不污染业务函数签名 |
+| **全执行档位一致** | Interp、Cranelift JIT、规划中的 AOT 与 `wasm32` 宿主步进共享同一套挂起恢复语义 |
 
 ---
 
-## 1. 设计目标
+## 设计与实现
 
-| # | 目标 | 衡量标准 |
-|---|------|---------|
-| 1 | **染色但不痛** | 染色带来的"两套 API / 死锁 / 仪式代码"在 z42 上不出现 |
-| 2 | **AOT 与 VM 友好** | async 方法编译为状态机，不依赖 fiber 栈分配，AOT 体积可控 |
-| 3 | **类型层并发安全** | 跨 task 共享 / 移动的类型必须满足 `Send` / `Sync`，编译期拒绝数据竞争 |
-| 4 | **结构化为默认** | 顶层 `spawn` 必须挂在 `task scope { ... }` 下，孤儿任务编译期不可达 |
-| 5 | **零分配快路径** | `async 方法` 同步完成时不分配；`Future<T>` 优先栈分配，逃逸再装箱 |
-| 6 | **生态不分裂** | 标准库唯一 runtime；不存在 sync/async 双套 API；不存在第三方 runtime 互不兼容 |
-| 7 | **新手第一行代码接近同步** | `var s = await? File.Read("a.txt");` —— 三个关键字内即可表达 I/O |
+### 当前已落地的并发底座
 
----
+运行时已具备跨线程共享堆与协作式停顿地基，异步机制直接建于其上：
 
-## 2. 方案对比与选型
-
-### 2.1 主流并发模型
-
-| 模型 | 代表 | 优 | 劣 |
-|------|------|-----|-----|
-| **1:1 OS 线程 + 锁** | C/C++ pthread | 控制力最强、零运行时 | 数据竞争靠人；万级并发即崩 |
-| **OS 线程 + Send/Sync** | Rust（不含 async） | 编译期消除数据竞争 | 调度仍重，不解决 I/O 并发 |
-| **M:N 协程 + channel** | Go | 极轻量、CSP 直观 | 数据竞争编译器不查、抢占点尴尬 |
-| **stackless async/await** | C# / Rust / TS | 内存最省、AOT 友好 | 函数染色、生态分裂 |
-| **virtual threads** | Java Loom | 同步代码异步执行 | 依赖 JVM、栈快照成本 |
-| **结构化 + actor** | Swift / Kotlin / Erlang | 取消传播、生命周期清晰 | 共享状态算法不便 |
-
-### 2.2 z42 选型：染色（stackless async/await）+ 减痛栈
-
-| 决策 | 选择 | 理由 |
-|------|------|------|
-| **是否染色** | 染色（async/await 显式） | AOT 友好、VM 简单、性能可预测；用减痛设计抵消生态痛点 |
-| **runtime 模型** | 全局 work-stealing scheduler + IOCP/io_uring/kqueue | 与 .NET ThreadPool / Tokio 同思路 |
-| **调度粒度** | task = 状态机 + 调度槽（非 fiber 栈） | 状态机是普通对象，AOT 友好 |
-| **API 颜色** | 标准库 **async-only** | 不再写两套；`File.read` 唯一存在 |
-| **结构化并发** | 强制 — `spawn` 必须在 `task scope` 内 | 编译期词法检查根除孤儿 |
-| **数据竞争防护** | `Send` / `Sync` marker trait | 跨 task 共享的类型必须满足约束 |
-| **取消模型** | 协作式 `CancellationToken` | 与 .NET 一致；无强杀 |
-| **Sync 上下文** | **不引入** `SynchronizationContext` | 默认即 `ConfigureAwait(false)`；避免死锁陷阱 |
-| **顶层入口** | `async void Main` + 顶层 `await` | 脚本即时可写；无需 `BlockOn` |
-
-### 2.3 为什么不选 fiber / 无染色
-
-| 反对理由 | 说明 |
-|----------|------|
-| AOT 路径复杂 | fiber 栈管理需 VM 介入，AOT 镜像难以静态化 |
-| FFI 边界更难 | C ABI 不识别 fiber 栈，需 stack switch trampoline |
-| 抢占点不显式 | 任意函数都可能让步，调试与性能分析困难 |
-| 生态价值低 | 与 .NET / Rust / TS 生态符号 / 工具链不一致，用户迁移成本高 |
-
-> 染色的代价是"语法多一个 `async`/`await`"，z42 用第 5 节列出的 16 条减痛把这个
-> 代价压到 .NET 现状的约 1/3。
+- **`VmCore` / `VmContext` 分离**：`Arc<VmCore>` 持有共享 `Heap`、身份表与静态字段；每条 OS 线程独占固定地址的 `VmContext`（`FrameStack`、`reg_pool`、帧局部 arena、TLAB 与 safepoint 计数器）。`Heap`、`VmCore`、`Value` 与对象句柄均满足 `Send + Sync`。
+- **真线程与托管同步原语**：`Std.Threading.Thread` 映射 OS 线程；`Mutex<T>`、`RwLock<T>`、`Channel<T>`、`Timer` 全部用 `.z42` 实现，托管值存放在普通对象字段上由 GC 追踪，原生层仅提供不含 `Value` 的 `Monitor`（见[同步原语](sync-primitives.md)）。
+- **两段式阻塞 Builtin ABI**：`src/runtime/src/exec/call/builtin_abi/` 的 `Blocking::new(..).then(..)` 已将网络与同步 builtin 拆为「未 park 取句柄 → `Send + 'static` 无 GC 等待 → 恢复后物化托管结果」，可直接对接异步挂起与阻塞卸载池。
+- **Safepoint 停顿协议**：Interp 与 JIT 在函数入口、循环回边与调用返回处均已插桩节流计数器（见 [GC 子系统](gc.md)）。
 
 ---
 
-## 3. 核心模型与语法
+### 底层执行模型：同 ABI 按需续体（AsyncRuntime2）
 
-### 3.1 `async` 修饰符与 `await`
+#### 统一调用约定
 
-```z42
-async string Fetch(string url) {
-    var resp = await Http.Get(url);
-    return resp.Body;
-}
+编译器**不生成状态机合成类，也不对函数做同步/异步双倍编译**。所有函数沿用 [JIT 后端](jit-design.md) 同一物理签名：
+
+```rust
+pub type JitFn = unsafe extern "C" fn(frame: *mut JitFrame, ctx: *const VmContext) -> u8;
+// 0 = 同步完成（返回值在 frame.ret）
+// 1 = 抛出异常（异常在 ctx.pending_exception）
+// 2 = 发生挂起（Continuation 链头在 ctx.async_cont）
 ```
 
-规则：
-- `async` 是函数 / 方法的修饰符，紧贴在返回类型前（与 C# 一致）
-- 返回类型 `T` 在调用方观察上等价于 `Future<T>`，编译器自动包装；用户**不写**
-  `Future<T>` 作为返回类型（与 C# `async Task<T>` 的强制不同 —— z42 让 `Future`
-  完全隐式）
-- `await` 只能出现在带 `async` 修饰的函数体内或顶层 `Main`（顶层 `Main` 隐式 `async`）
-- 在非 `async` 函数内调用 `async` 方法会得到 `Future<T>`，不会自动 await
-- sync 上下文里只能通过 `BlockOn(future)` 阻塞等待，**仅推荐边界使用**（FFI / `Main`
-  之外的 sync entry），其他位置触发 lint 警告
+```mermaid
+sequenceDiagram
+    participant Caller as 调用方 A (async)
+    participant Mid as 中间层 B (async)
+    participant Leaf as 叶子 I/O 原语
+    participant Heap as TLAB / VarRegion
 
-### 3.2 `Future<T>` 类型
+    Note over Caller,Leaf: 快路径（未阻塞）
+    Caller->>Mid: 普通调用
+    Mid->>Leaf: try_io() 就绪
+    Leaf-->>Mid: 返回 0 (结果在 ret)
+    Mid-->>Caller: 返回 0（零堆分配、零新增快路径指令）
 
-`Future<T>` 是状态机的统一抽象，**无 `Task<T>` 与 `ValueTask<T>` 的二分**：
-
-- 状态机优先**栈分配**，仅在跨 await / spawn 边界逃逸时升堆
-- 同步完成路径零分配（与 .NET `ValueTask` 等价）
-- `async T F()` 与 `Future<T> G()` 在类型层等价，可互相替代（前者是后者的语法糖）
-
-### 3.3 错误传播 `await?`
-
-`await` 与 `?`（错误传播）合体为单关键字：
-
-```z42
-var user = await? Db.Find(id);
-var resp = await? Http.Get(url);
+    Note over Caller,Leaf: 挂起慢路径（遇 WouldBlock / 争用 / 延时）
+    Caller->>Mid: 普通调用
+    Mid->>Leaf: try_io() -> WouldBlock
+    Leaf->>Heap: 分配根 Cont_Leaf，向 Reactor 登记整数 WakerId
+    Leaf-->>Mid: 返回 2
+    Mid->>Heap: 分配 Cont_Mid（仅存存活寄存器 + resume_site），令 Cont_Leaf.next = Cont_Mid
+    Mid-->>Caller: 弹出 VmFrame、归还 reg_pool，返回 2
+    Caller->>Heap: 分配 Cont_Caller，令 Cont_Mid.next = Cont_Caller
+    Caller-->>Caller: 弹出 VmFrame；载体线程栈深归零，切换执行下一就绪任务
 ```
 
-语义：先 await，再对 `Result<T>` 做 `?` 提前返回。比 Rust `.await?` 视觉更紧凑。
+关键不变量：
 
-### 3.4 链式 await 自动串接
+1. **`FrameStack` 免锁协议不变**：挂起展开完毕后，物理帧全部弹出、寄存器数组当场归还当前线程 `reg_pool`，`FrameStack` 始终留在载体线程本地且切换任务时深度为 0。
+2. **原生层不持 GC 值**：`Continuation` 是 `VarRegion` 上的普通托管块，由既有分代 GC `MarkRing` 追踪；Reactor、时间轮与 `Monitor` 等待队列仅保存纯整数 `(TaskId, generation)` / `WakerId`。若后续对 `Continuation` 做线程本地池化，仅限回收 `age == 0` 且未进记忆集的年轻块。
+3. **局部循环恢复 `O(1)`**：链表方向为 `callee_cont.next = caller_cont`。内层循环反复 `await` 挂起时，外层已捕获的 `Continuation` 静置堆上不重复退栈，仅在被调函数最终返回 `0` 或 `1` 时才顺 `next` 恢复外层帧。
+4. **存活位图由 VM/JIT 按 CFG 惰性派生**：挂起点存活寄存器位图**不写入 `.zbc`**，由 VM/JIT 在函数首次挂起或编译时从已解码的 IR 基本块 CFG 做反向活跃分析计算并缓存于 `Function`，保证单一真相源并避免位图与指令流漂移；泛型 `async` 方法在 `await` 后消费方法级型参 `T` 时，`Continuation` 一并保存 `method_type_args`。
 
-中间环节是 async 时，单个 `await` 覆盖整链：
+#### 跨挂起点内存安全与优化管线契约
 
-```z42
-var body = await Client.Get(url).Header("X-Token", t).Send().Body();
-//         ↑ 编译器自动串接所有 async 节点
-```
+物理帧弹出时会截断帧局部 arena，编译器与优化管线须共同维护四条边界：
 
-实现：类型推断驱动；链式调用中只要有任一节点返回 `Future<T>`，整链视为
-异步链，单个 `await` 在最外层提取最终值。
-
-### 3.5 `task scope { ... }` 与 `spawn`
-
-```z42
-async (string, string) ParallelFetch() {
-    task scope {
-        var a = spawn { Fetch("x"); };
-        var b = spawn { Fetch("y"); };
-        return (await a, await b);
-    }   // 离开 scope 前，所有未完成 task 自动被 cancel + join
-}
-```
-
-**硬规则**（编译期词法检查）：
-- `spawn` 表达式只能出现在 `task scope { ... }` 块的词法作用域内
-- 否则报错 **Z0801**（详见第 9 节）
-- 检查方式：parser/sema 维护 `scope_stack`，遇到 `spawn` 时栈空 → 错误。
-  与 `break` 必须在循环内同一类静态检查，无需类型系统魔法
-
-**scope 三条硬语义**：
-1. **join 保证** — scope 块退出前，所有 spawn 子任务必须终止（完成或取消）
-2. **异常传播** — 任一子任务抛异常 → 触发兄弟 cancel → 异常在 scope 出口处重抛
-3. **取消传播** — scope 被取消 / 提前 return → 所有子任务收到 cancel 信号
-
-**根 scope（`task scope root { ... }`）**：
-- 仅在 `Main` 体内合法
-- 用于声明"生命周期与进程绑定"的长跑任务（如 metrics / heartbeat）
-- 进程退出时所有 root scope 子任务收到 cancel 信号
-
-```z42
-async void Main() {
-    task scope root {
-        spawn { MetricsLoop(); };
-        spawn { HttpServer(); };
-    }
-}
-```
-
-**显式 detach（fire-and-forget）**：
-
-```z42
-task scope detached {
-    spawn { AuditLog.Write(data); };
-}
-// detached 仍在 scope 退出前 join；要真正后台需挂到 root scope
-```
-
-`detached` 关键字让"我故意脱离当前流程"在 review 时一目了然，不再隐藏在
-`async void` 之类的裸语法里。
-
-### 3.6 取消令牌 `CancellationToken`
-
-```z42
-async void Op(CancellationToken ct) {
-    while (!ct.IsCancelled) {
-        await? Step(ct);
-    }
-}
-```
-
-- 协作式 — 函数体内显式检查或将 `ct` 传给下游
-- `task scope` 自动管理隐式 token；显式参数与隐式 scope token 通过 `ct.Combine(...)`
-  组合
-- 取消触发 `OperationCancelledException`（不是返回特殊值）
-
-### 3.7 `await foreach` 异步流
-
-```z42
-await foreach (var row in conn.Query(sql)) {
-    Process(row);
-}
-```
-
-- 等价于 .NET `IAsyncEnumerable<T>` / `await foreach` —— 语法与 C# 一致
-- `Stream<T>` 是一等类型，与 `Iterator<T>` 平行（区别仅在 `Next()` 是否 async）
-
-### 3.8 `await using` 与 `async drop`
-
-```z42
-await using (var conn = Db.Open()) {
-    // ... 使用 conn ...
-}   // 离开块时 await conn.CloseAsync()
-```
-
-语法与 C# `await using` 一致；唯一区别是 z42 不要求显式实现 `IAsyncDisposable`，
-而是通过 `AsyncDrop` 接口自动识别。
-
-`async drop` 协议（隐式由编译器调用）：
-
-```z42
-public class Connection : AsyncDrop {
-    public async void Drop() { await this.CloseSocket(); }
-}
-```
-
-任何实现 `AsyncDrop` 的类型在 `async` 上下文中离开作用域时，编译器自动插入
-`await this.Drop()`。在 sync 上下文持有此类对象 → 编译错误（Z0802）。
-
-### 3.9 通信原语
-
-#### Channel\<T\>
-
-```z42
-var ch = Channel<int>.Bounded(16);
-spawn { await ch.Write(42); };
-var v = await ch.Read();
-```
-
-- `Bounded(cap)` / `Unbounded()` / `Mpsc()` / `Mpmc()` 通过工厂方法选择
-- 关闭：`ch.Close()`；读侧 `await ch.Read()` 返回 `Option<T>`，关闭后为 `None`
-
-#### `select` 多路复用
-
-```z42
-select {
-    v <- ch1            => Use(v),
-    ch2 <- 7            => Log("sent"),
-    Timeout(100.Ms)     => break,
-    Cancelled(ct)       => return,
-}
-```
-
-> `select` 是 z42 新增关键字；分支用逗号分隔（match 风格），`<-` 表示 channel
-> 操作。对照 Go `select`，z42 的关键差异是分支体走表达式而非语句块，且强制
-> 包含通道关闭 / 取消分支可由编译器静态检查（lint）。
-
-#### Lock / Atomic / RwLock
-
-```z42
-lock (this.state) {        // C# 同名关键字，Monitor 风格，自动 enter/exit
-    this.count += 1;
-}
-
-var n = new Atomic<int>(0);
-n.FetchAdd(1, Ordering.AcqRel);
-
-var rw = new RwLock<Dictionary<string, int>>(new Dictionary<string, int>());
-var r = await rw.Read();
-var w = await rw.Write();
-```
-
-- `lock` 复用 C# 同名关键字，不暴露裸 `Monitor.Enter` / `Exit`
-- `Atomic<T>` 限于内置数值与指针类型；用户类型若需共享，走 `Mutex<T>` 或 `Arc<T>` + `Sync`
-- `RwLock` 的 `Read()` / `Write()` 返回 RAII 守卫（实现 `AsyncDrop`），离开作用域自动释放
-
-### 3.10 数据并行
-
-```z42
-Parallel.For(0, 1000, i => Process(i));
-Parallel.Map(items, x => Compute(x));
-```
-
-- 内部走全局 ThreadPool 而非 task scheduler，避开 async runtime 的让步语义
-- 适合纯 CPU 工作负载；I/O 密集仍走 task scope + spawn
+- **显式 IR 挂起屏障**：IR 以显式挂起指令标记每个 `await` 位点（覆盖静态调用、`VCall` 与 `CallIndirect`）：
+  - `IrEscapeAnalysis`：在任一可挂起位点之后仍存活的寄存器一律判逃逸，走堆分配，不标 `StackAlloc`（不跨 `await` 的临时分配照常栈分配）；
+  - `IrLoopAllocReuse`：跨越挂起位点的循环分配禁止槽位复用；
+  - `IrLicm` / `IrPureFunctionTable`：挂起位点视为效应屏障，禁止跨位点外提可变读；
+  - `IrInline`：允许将同步函数或 `async` 函数内联入 `async` 函数，允许将已静态收窄为同步的透传调用内联入同步函数；**禁止**将含真实挂起点的 `async` 函数内联入非 `async` 函数，以保留 `sync` 桥接帧边界。
+- **禁止跨帧地址**：`async` 方法禁止声明 `ref` / `out` 形参；`ref` 局部变量、`LoadLocalAddr` 取址结果及 `pinned` 块内禁止跨越或包含 `await`。
+- **值类型 `struct` 与 `finally` 保活**：跨 `await` 存活的 `Value::StructRef` 在捕获时装箱为 `BoxedStruct` 存入 `Continuation`，恢复进新帧时拷回新帧 `struct_arena` 以维持局部值原地修改语义。`try`/`catch`/`finally` 均允许 `await`（编译器合成的 `catch_finally` 已将待重抛异常存入普通帧寄存器 `allReg`，随活跃寄存器自动保活）。
+- **跨包元数据通道**：类级 `$MustDispose`、方法级 `$Async` / `$PassthroughAsync`、形参与返回委托级 `$AsyncDelegate` 复用 `.zpkg` `SIGS` 段既有的 `attr-ref` 哨兵通道（与 `$ByRef`、`$Deprecated` 同路），不破坏自举种子构造器 ABI。
 
 ---
 
-## 4. 类型层并发安全：`Send` / `Sync`
+### 语言规则与双份函数消除
 
-### 4.1 marker trait 定义
+#### 核心动作与约束
 
-```z42
-// 内置 marker interface，编译器自动为符合条件的类型实现
-public interface Send { }      // 该类型的值可以跨 task 移动
-public interface Sync { }      // 该类型的引用可以跨 task 共享（跨线程访问安全）
-```
+异步方法返回类型直接写结果类型 `T`（`public async User LoadUser(Stream s)`），**不存在 `Task<T>` 返回包装，也不存在 `ValueTask<T>` 或 `SynchronizationContext`**。`Task` / `Task<T>` 仅表示已分叉运行中的并发任务句柄。
 
-> z42 的 marker trait 通过 `interface` 表达（与 `static-abstract-interface.md`
-> 体系一致），不引入独立的 `trait` 关键字。`Send` / `Sync` 是 stdlib 内置接口，
-> 编译器对常见结构自动生成 `impl`，用户也可显式声明。
+| 构造 | 适用上下文 | 语义与编译期检查 |
+|---|---|---|
+| `await expr` | `async` 函数与 REPL 顶层 | 等待异步调用或 `Task` 句柄；对已静态收窄为同步的表达式写 `await` 发冗余警告 |
+| `sync expr` / `Task.BlockOn(...)` | 仅非 `async` 函数 | 同步桥接入口（在 `async` 函数内写 `sync` 报编译错误）；`sync expr` 为上下文前缀操作符，无闭包分配，快路径返回 `0` 时不 park 线程直取结果 |
+| `s.Spawn(expr)` | `TaskScope` 作用域内 | 启动并发子任务，支持直传单次异步调用（无闭包分配，实参在父帧即时求值）与多语句块 `async` lambda |
 
-- 大多数值类型自动 `Send + Sync`
-- 含内部可变状态（裸指针、`Cell<T>`、未同步的可变字段）的类型默认 `!Send + !Sync`
-- 跨 task 边界（`spawn`、`Channel<T>.Write`、`Arc<T>` 共享）要求实参满足约束
-- 违反 → 编译错误 Z0803
+- **必消费规则**：`async void` 仅表示「异步且无返回值」，绝非 C# 式的无主后台触发。任何 `async` 调用（含 `async void`）若未被 `await`、`sync` 或并发组合入口消费，一律报编译错误。
+- **重载与多播禁令**：`async` 不参与重载签名区分（同参同名同步与 `async` 方法报重复定义错误）；`event` 与多播委托保持纯同步，禁止对 `async` 委托做 `+` / `+=` 多播组合（异步事件流走 `Channel<T>`）。
+- **泛型重载统一前置筛选**：`OverloadBinder` 在候选适用性阶段前置方法级型参统一可行性核查，统一冲突则排除该泛型候选，确保异构 `Task` 实参能正确回落至非泛型 `Task` 基类重载。
 
-### 4.2 与现有泛型 / Trait 体系协作
+#### 消除「同步/异步两套实现」的机制
 
-```z42
-public Arc<T> Share<T>(Arc<T> x) where T : Sync => x;
-
-public async void Worker<T>(Channel<T> ch) where T : Send {
-    while (true) {
-        var msg = await ch.Read();
-        if (msg is None) break;
-        Process(msg.Value);
-    }
-}
-```
-
-`Send` / `Sync` 是 z42 interface 体系（见 `static-abstract-interface.md`）的特殊形式 —
-**编译器隐式推导 + 用户可显式声明 `unsafe impl`**（FFI 边界使用）。
-
-### 4.3 与 GC 的关系
-
-z42 始终带 GC，`Send` / `Sync` 约束值能否安全跨线程传递或共享。
-其作用纯粹是**类型层数据竞争检查**，不影响堆管理。GC 处理的是内存生命周期；
-`Send`/`Sync` 处理的是访问可见性。
+1. **同 ABI 单调效应收窄覆写（`sync <: async`）**：子类可用普通同步 `override` 零包装覆写基类或接口的 `async` 方法（如 `MemoryStream.Read` 覆写 `Stream.Read`）。**收窄单调不可逆**：一旦某层覆写为同步，其所有子类必须保持同步。持 `MemoryStream` 静态类型时在同步函数内直调；持 `Stream` 抽象类型时单份 `async` 解析器同时服务内存流（零分配同步快路径）与网络流（阻塞时挂起）。
+2. **高阶函数显式 `async` + 透传收窄**：委托类型带效应位并满足 `Func<T, U> <: async Func<T, U>`。高阶方法显式标 `async`（如 `public async List<U> Map<U>(async Func<T, U> mapper)`），仅编译一份字节码；对 `non-virtual` / `sealed` / `static`（或受单调约束）且仅 `await` 委托形参的方法记录 `$PassthroughAsync`，当传入的全部 `async` 委托实参均为静态同步时，调用点自动收窄为同步。
+3. **协议兼容与形状匹配**：`Std.IDisposable` 与 `Std.Collections.IEnumerable<T>` / `IEnumerator<T>` **保持同步**以保障既有代码零破坏；`using` 与 `foreach` 在 `async` 函数内通过形状匹配识别 `public async void Dispose()` 与 `public async bool MoveNext()` 并自动插入 `await`（不引入 `IAsyncDisposable` / `IAsyncEnumerable` 或 `await using` / `await foreach`）。对含 `Cancel()` 的异步作用域守卫（如 `TaskScope`），编译器在 `using` 合成的异常捕获分支 `catchAllL` 中显式先发 `r.Cancel()` 再发 `await r.Dispose()`，且正常与异常两条释放路径均自动包裹取消屏蔽。
 
 ---
 
-## 5. 染色减痛清单（核心设计意图）
+### 结构化并发、组合子与取消树
 
-下面 16 条是 z42 染色路线区别于 .NET 现状的关键。每条注明缓解的具体痛点。
+#### 调度启动与两档并发形态
 
-| # | 减痛措施 | 缓解的痛点 |
-|---|----------|-----------|
-| 1 | 标准库 async-only，不补 sync 版 | API 双套并存（`Read`/`ReadAsync`） |
-| 2 | 命名不带 `Async` 后缀 | 命名噪声 |
-| 3 | 高阶函数泛型 over `Future` / `IntoFuture` | LINQ 翻倍（`Where` / `WhereAsync` / `WhereAwait`）|
-| 4 | `async trait` 编译器原生支持 | Rust `#[async_trait]` 宏地狱 |
-| 5 | `async main` + 顶层 `await` | 脚本入口仪式代码 |
-| 6 | `await?` 错误传播合体 | 必须 try/catch 包 await |
-| 7 | 链式 `await` 自动串接 | `.await.x().await.y().await` 视觉噪声 |
-| 8 | `await foreach` / `await using` / `async drop` 原生 | `IAsyncEnumerable` / `IAsyncDisposable` 后补 |
-| 9 | 编译器智能修复建议 | "Cannot await sync function" 空话错误信息 |
-| 10 | 单一 `Future<T>`（栈分配优先） | `Task<T>` vs `ValueTask<T>` 二分 |
-| 11 | 不引入 `SynchronizationContext` | `.Result` 死锁 + `ConfigureAwait(false)` 噪声 |
-| 12 | 异步栈追踪默认拼接 | 跨 await 栈断裂 |
-| 13 | `block_on` 仅边界使用，他处 lint | sync 误调 async 死锁 |
-| 14 | 单一官方 runtime | tokio / async-std / smol 分裂 |
-| 15 | `task scope` 强制，`spawn` 词法约束 | 孤儿 task / `async void` 异常静默吞掉 |
-| 16 | `Send`/`Sync` 类型层检查 | 数据竞争靠 `lock` 文化约定 |
+- **Queued Start**：`Spawn` 将子任务（含独立 `CancelNode`、实参值与父任务 `TaskLocal` 写时复制快照）推入当前 worker 的线程本地无锁工作窃取队列，保证多核真并行、不卡 `Accept` 循环，且使 `VmContext.current_task` **严格非嵌套**（仅在调度器顶层循环切换）。
+- **两档并发与临时任务寿命规则**：
+  - **动态作用域**：`using var s = Task.Scope();`（一败即停 Fail-Fast）与 `using var s = Task.Supervise();`（互不取消，出口将未被显式接管的异常聚合为 `AggregateException`）。`TaskScope` 与同步 `ScopeGuard` 均标内建 `[MustDispose]`，编译期强制声明在 `using` 语句中且禁止逃逸至字段或返回值。
+  - **表达式级临时任务**：仅在**被 `await` 消费的调用参数位**允许将未 `await` 的异步调用直传给 `Task` / `Task<T>` 形参（禁止用于非 `await` 调用及 `Settled` / `WhenEach`）。`await Task.WhenAll(A(), B())` 降级包裹 `Task.Scope()`；`await Task.WhenAny(A(), B())` 降级包裹 `Task.Supervise()` 加 `finally { __s.Cancel(); }`（单分支快速失败不误杀健康备节点，完整表达式结束时自动取消并收尾未完分支）。组合子自身绝不越权取消外部传入的 `Task` 句柄。
 
-新手第一行代码的最终样子：
+#### 四象限对称组合子与异常接管
 
-```z42
-// hello.z42 —— 顶层 Main 隐式 async
-async void Main() {
-    var s = await? File.Read("conf.toml");
-    var cfg = Config.Parse(s);
-    Console.WriteLine(cfg);
-}
-```
+| 组合子 | 全部（All） | 任一（Any） |
+|---|---|---|
+| **求成功值**（失败抛错） | `WhenAll`：全成功返 `(A, B)`（2..8 元组）/ `T[]` / `void`；一败即抛首错 | `WhenAny`：首个成功返 `T` / `void`；全败抛 `AggregateException` |
+| **等完成态**（仅接句柄，不抛错） | `WhenAllSettled`：全部完成后返 `void` | `WhenAnySettled`：任一完成后返 `void`（异构探测） |
 
-对比 .NET 同语义代码（≈ 9 行 + 仪式 + Async 后缀），z42 视觉噪声压到约 1/3。
+- **空数组边界**：`WhenAll([])` / `WhenAllSettled([])` / `WhenEach([])` 立即同步返回空结果；`WhenAny([])` / `WhenAnySettled([])` 立即抛 `ArgumentException`，避免永久挂起。
+- **异常接管（Observed）唯一判据**：仅 `await t`（含 `sync t` / `BlockOn(t)`）、读取 `t.Exception`、或调用 `await t.ResultOr(fallback)`（子任务自身失败返 `fallback`，外层超时/取消仍穿透外抛）标记该任务异常已接管；纯状态属性 `IsCompleted*` / `IsFaulted` 无副作用。`Scope` 清理阶段兄弟任务额外抛出的非取消异常经运行时诊断钩子记录计数。
+
+#### 任务树取消、`TaskLocal<T>` 与多路复用
+
+- **异常分离**：`z42.core` 新增 `Std.OperationCanceledException : Exception`；既有 `Std.TimeoutException : Exception` 保持独立继承链（防止 `ProcessTimeoutException` 被误捕为任务取消）。
+- **分层取消树**：每个任务持 `CancelNode`，父取消自动向下级联，`task.Cancel()` 仅取消该任务子树（且被主动取消的子任务在 `Scope` 出口不计为未处理错误）。`using var _ = Task.Timeout(ms);` 仅在任务上下文压栈 `i64` 单调截止时间戳（快路径零堆分配，挂起进 Reactor 时才登记时间轮，到期抛 `TimeoutException`）。外部事件通过 `CancellationSource` 配合 `using var _ = Cancellation.Bind(src);` 接入并在离开作用域时自动解绑。
+- **原子单赢家仲裁**：每个挂起等待槽以 `AtomicU8`（`Waiting / IoReady / Canceled`）做单赢家 CAS，物理杜绝 I/O 就绪与取消并发到达时的双重恢复（Double-Resume）。
+- **跨线程上下文与通道复用**：`TaskLocal<T>`（`Value` 与 `using var _ = local.With(v);`）提供随任务迁移、子任务写时复制继承的上下文存储（未用时零开销）；`Selector` 提供循环内零闭包、零分配且支持 `break`/`return` 的多 `Channel` 与超时复用。
 
 ---
 
-## 6. 执行模型
+### 调度器、PAL Reactor、反射与可观测性
 
-### 6.1 Pipeline
-
-```
-async T M(...)  →  AST.AsyncMethod
-    ↓ (Lowering pass)
-普通 M(...) 返回 Future<T>，body 转为状态机 record + transition table
-    ↓ (IR Codegen)
-zbc：状态机字段 / case 跳转 / await yield 点 标记
-    ↓
-Runtime：
-  - Interpreter / JIT / AOT 共享同一调度器
-  - I/O 操作走 OS 异步原语（IOCP / io_uring / kqueue）
-  - work-stealing scheduler，per-thread local queue
-```
-
-### 6.2 调度器模型
-
-- **全局唯一**，VM 启动时初始化
-- 工作线程数默认 = CPU 核心数；可通过 `RUNTIME_WORKER_THREADS` 环境变量调整
-- Task = 状态机 + 调度槽 + 上下文（cancel token、scope handle）
-- I/O 完成由 reactor 线程通知调度器恢复对应 task
-
-### 6.3 跨 spawn 边界的捕获规则
-
-```z42
-task scope {
-    var x = Compute();                 // x: List<int>
-    spawn { Use(x); };                 // 编译期检查：x 必须 Send
-}
-```
-
-跨 `spawn` / async task 边界的闭包捕获遵循通用闭包规范——用户面的捕获语义见
-[闭包与捕获语义](https://z42-lang.github.io/z42/reference/language/closures.html)。本节只列并发特有的约束（⚠️ `spawn` /
-`task` 语法与 `Send` 派生**均未实现**，以下是设计意图）：
-
-- **强制 move 捕获**（与 Rust async 一致）：`spawn` 之后外部不得再用被捕获变量
-- **捕获项必须 `Send`**：编译器自动派生闭包 Send 性，违反报 `Z0809`
-- **scope 内对 scope 外变量的引用** → 必须 `Sync` 且生命周期覆盖 scope
-
-### 6.4 阻塞操作的处理
-
-CPU 密集 / 阻塞 syscall 不应在 task 上跑（会卡 worker）：
-
-```z42
-var result = await SpawnBlocking(() => HeavyCpuWork());
-```
-
-`SpawnBlocking` 把闭包扔到独立线程池，task 让出 worker。与 Tokio
-`spawn_blocking` 同思路。
+- **PAL Reactor 与阻塞池**：在 `src/runtime/src/pal/` 新增 `pal/io.rs`（`sys/unix` 封装 `kqueue`/`epoll`，`sys/windows` 封装 `IOCP`，`sys/wasm` 对接宿主回调），非阻塞 TCP/UDP/TLS 与单调时间轮统一接入；CPU 重活与同步阻塞调用经 `Task.RunBlocking` 投递独立阻塞线程池；若异步 worker 线程因嵌套同步函数进入 `sync` 阻塞，调度器自动唤醒补偿 worker。`Monitor` 的持有者身份从 `ThreadId` 扩展为 `ExecOwner`（`OsThread | Task`），使 `Mutex<T>` / `RwLock<T>` / `Channel<T>` 在 OS 线程与异步任务间双向互通。
+- **宿主 C ABI、REPL 与反射**：`z42_host_invoke` 调 `async` 入口默认 `block_on` 兼容既有宿主，新增非阻塞 `z42_host_poll(vm, budget)` 服务游戏主循环与 `wasm32`；REPL 顶层支持直写 `await`；`MethodInfo` 新增 `IsAsync` 与 `InvokeAsync`（同步 `Invoke` 自动 `BlockOn` 解包），`z42.harness` 支持 `[Test] async void`。
+- **可观测性**：`exception.rs` 的 `populate_stack_trace` 在活跃帧之后沿当前任务的 `Continuation.next` 链拼接完整异步栈，跨子任务重抛时追加分隔行与父任务栈；采样 Profiler 同步遍历 `Continuation` 链输出不断裂火焰图；`RuntimeCounters` 统计 `async_suspensions`、`tasks_spawned`、`carrier_compensations`，`Z42_TASK_DUMP` 导出在途挂起任务。
 
 ---
 
-## 7. 不在本设计内的内容（Out of Scope）
+### 标准库边界与分阶段路线
 
-- **Actor 模型**：不作为语言原语，可由库基于 `Channel` + `task scope` 实现
-- **绿色线程 / fiber**：与染色路线冲突，不引入
-- **`SynchronizationContext`**：明确不引入，UI 线程回流由库显式 dispatcher 处理
-- **多 runtime 抽象层**：不允许第三方替换 runtime；标准库 runtime 是唯一实现
-- **手动栈管理 / coroutine.yield**：不暴露给用户，状态机由编译器封闭生成
-- **类型层取消（cancel-by-type）**：取消仍是协作式 token 传递，不引入"取消即类型错误"
+- **保持同步**：`Std.IDisposable`、`IEnumerable<T>` / `IEnumerator<T>`、`Stream.Close`/`Dispose`（TLS 优雅关闭改显式 `await tls.Shutdown()`）、`z42.core` 的 `File.*` 静态一次性 Vfs 辅助、`MemoryStream` / `StringReader` / `StringWriter`（单调收窄覆写）、`event` 与多播委托、非阻塞 `Try*` 方法。
+- **升级为 `async`**：`Stream.Read`/`Write`/`Flush`、`StreamReader`、`BinaryReader`、`JsonValue.ParseStream`、`z42.net` 全系网络 I/O、`Mutex`/`RwLock`/`Channel` 的等待型方法。
 
----
-
-## 8. 与其他语言对比
-
-### 8.1 染色相关特性
-
-| 特性 | .NET | Rust | Kotlin | Swift | **z42** |
-|------|------|------|--------|-------|---------|
-| 染色（async 关键字） | ✅ | ✅ | ✅(suspend) | ✅ | ✅ |
-| 标准库 async-only | ❌（双套） | ⚠️（部分） | ❌ | ✅ | ✅ |
-| 结构化并发强制 | ❌ | ❌ | ⚠️（库层） | ✅ | ✅（编译期） |
-| `Send`/`Sync` 检查 | ❌ | ✅ | ❌ | ✅(部分) | ✅ |
-| 单一 runtime | ✅ | ❌ | ✅ | ✅ | ✅ |
-| `async trait` 原生 | ✅ | ⚠️（最近稳定） | ✅ | ✅ | ✅ |
-| `await foreach` / `await using` | ✅ | ❌ | ✅ | ✅ | ✅ |
-| 顶层 await | ❌ | ❌ | ✅ | ✅ | ✅ |
-| 错误传播合体（`await?`） | ❌ | ✅ | ❌ | ✅(`try await`) | ✅ |
-| 链式自动串接 | ❌ | ❌ | ❌ | ❌ | ✅（z42 独有） |
-| 异步栈追踪 | ✅(Core+) | ⚠️ | ✅ | ✅ | ✅ |
-
-### 8.2 z42 独有点
-
-1. **链式 `await` 自动串接** — 单 `await` 覆盖整个链式调用，类型推断驱动
-2. **`task scope` 编译期硬强制** — `spawn` 词法作用域检查，比 Swift TaskGroup 更严
-3. **统一 `Future<T>`** — 不引入 `Task<T>`/`ValueTask<T>` 二分，栈分配优先
-4. **`task scope detached` 关键字** — 显式 fire-and-forget，比 .NET `async void`
-   或 Rust `tokio::spawn` 顶层裸调更可见
+| 阶段 | 范围 |
+|---|---|
+| **M0** | `Std.OperationCanceledException`、`AggregateException(Exception[])`、`Stream : IDisposable`、内建 `[MustDispose]` 编译期检查与 `$MustDispose` 跨包哨兵 |
+| **M1** | `async`/`await`/`sync` 前端绑定、单调收窄与透传收窄、泛型重载前置统一、`using`/`foreach` 异步形状、优化管线挂起屏障、CFG 惰性存活位图、Interp/JIT `status = 2` + `Continuation` 捕获恢复、异步 `StackTrace`、`MethodInfo.InvokeAsync`、REPL 顶层 `await` |
+| **M2** | `Task` / `Task<T>` / `TaskScope` / `ScopeGuard` / `TaskLocal<T>` / `TaskPromise<T>` / `TaskEachSequence<T>`、四象限组合子与临时任务降级、Queued Start 本地队列、`CancelNode` 树与 `Task.Timeout`、Task-aware `Monitor`、`Selector`、`[Test] async` |
+| **M3** | `pal/io.rs` Reactor、非阻塞网络与时间轮、Work-Stealing 多核池、`RunBlocking` 卸载池、`sync` 补偿线程、`z42_host_poll`、异步火焰图与 `Z42_TASK_DUMP` |
+| **M4** | `z42.io` / `z42.net` / `z42.threading` 签名升级与三本书参考/学习文档同步 |
 
 ---
 
-## 9. 错误码段 Z08xx — 并发与异步
+## 问题与后续
 
-> 写入 `error-codes.md` Z08xx 段；本节列出预留诊断码与触发条件。
+当前词法器已识别 `async` 与 `await` token，但语义层与运行时尚未接入（`async` 修饰符目前被当作无操作忽略，将在 M1 接入正式绑定与必消费诊断）。线程间共享 GC 堆与静态字段，数据竞争与现行 `Thread` 一致由程序员通过 `Mutex<T>` / `RwLock<T>` / `Channel<T>` 管理。
 
-| Code | Title | 触发场景 |
-|------|-------|---------|
-| Z0801 | `spawn` outside `task scope` | `spawn` 词法作用域内无 `task scope` |
-| Z0802 | `AsyncDrop` value held in sync context | sync 函数持有需要 async drop 的对象 |
-| Z0803 | Type does not satisfy `Send` / `Sync` | 跨 task 边界传递不满足约束的类型 |
-| Z0804 | `await` outside async context | 非 async 函数体内出现 `await` |
-| Z0805 | Cannot call async method from sync context | sync 函数直接调用 async 方法（含修复建议）|
-| Z0806 | `block_on` used outside boundary | `block_on` 在非 main / 非 FFI 桥接位置使用（lint，可降级为警告）|
-| Z0807 | Mismatched `Future<T>` type | 类型推断中 sync / async 路径不一致 |
-| Z0808 | `task scope detached` outside async | `detached` 仅在 async 上下文合法 |
-| Z0809 | Capture of non-`Send` value into spawn | spawn 闭包捕获了非 `Send` 变量 |
-| Z0810 | Reference to non-`Sync` value across task | scope 内 task 引用了非 `Sync` 的外部变量 |
+### Deferred
 
-> 完整诊断信息（措辞 / fix-it 建议）在 L3 实施时与诊断码表同步定稿。
+#### async-future-send-sync: 类型层跨任务数据竞争检查（`Send` / `Sync`）
 
----
+- **来源**：并发与异步架构设计审定
+- **触发原因**：z42 始终使用 GC 且不引入所有权与借用生命周期，单独引入 `Send` / `Sync` 与强制 move 捕获会与现行闭包值快照共享对象模型冲突，投入产出比低
+- **前置依赖**：异步调度器（M1–M4）稳定落地，且出现明确的类型层可变共享隔离方案
+- **触发条件**：生产并发代码出现高频共享状态误用、现有 `Mutex<T>` / `Channel<T>` 惯用法不足以防护时重新评估
+- **当前 workaround**：跨任务共享可变状态经 `Mutex<T>` / `RwLock<T>` 封装，或经 `Channel<T>` 传递消息
 
-## 10. 实施路线图
+#### async-future-timeslice-preemption: 基于 Safepoint 的协作式时间片抢占
 
-### 10.1 阶段划分（L3 内的子阶段）
+- **来源**：并发与异步架构设计审定
+- **触发原因**：在任意循环回边抢占挂起要求 JIT 为所有热循环回边生成通用反优化（deopt）恢复点，复杂度高，而纯 CPU 长循环本应走 `Task.RunBlocking`
+- **前置依赖**：M3 多核 Work-Stealing 调度器与 `RuntimeCounters` 上线
+- **触发条件**：混合负载实测表明 `RunBlocking` 与饥饿补偿线程仍不足以隔离长耗时计算循环时引入
+- **当前 workaround**：CPU 密集计算使用 `Task.RunBlocking` 卸载，或在长循环内调用 `await Task.Yield()` / `Cancellation.ThrowIfRequested()`
 
-| 阶段 | 范围 | 依赖 |
-|------|------|------|
-| **L3-A1** | `Future<T>` 类型 + 状态机 lowering + 单线程 interpreter scheduler | L2 完成（Trait / 泛型）|
-| **L3-A2** | `await` / `await?` / 顶层 `await` 语法与类型检查 | L3-A1 |
-| **L3-A3** | `task scope` / `spawn` / 词法检查 / Z0801 | L3-A2 |
-| **L3-A4** | `CancellationToken` + scope 取消传播 | L3-A3 |
-| **L3-A5** | `Channel<T>` / `select` / `lock` / `Atomic<T>` 标准库 | L3-A4 |
-| **L3-A6** | `Send`/`Sync` marker trait + 推导 + 跨 task 检查 | L3-A4 + Trait 完整 |
-| **L3-A7** | 多线程 work-stealing scheduler + I/O reactor | L3-A1 |
-| **L3-A8** | `await foreach` / `await using` / `async drop` | L3-A2 + L3-A7 |
-| **L3-A9** | 链式 await 自动串接、智能修复建议、异步栈追踪 | L3-A2 + 编译器 lowering 成熟 |
-| **L3-A10** | `parallel.for` / `spawn_blocking` / `block_on` 边界 API | L3-A7 |
+#### async-future-io-uring-completion: Linux `io_uring` 完成式文件与网络后端
 
-### 10.2 单元测试要求（每阶段）
-
-每子阶段必须含：
-- 至少 1 个端到端用例，优先在 `source.z42` 内断言。仅在验证输出契约时附 `expected_output.txt`。
-- 至少 1 个错误诊断 case（覆盖对应的 Z08xx）
-- 至少 1 个 `Send`/`Sync` 编译失败 case（A6 起）
-
-### 10.3 与 VM 性能基准的关系
-
-L3-A7 完成后，将引入并发基准：
-- 协程上下文切换延迟 < 1μs（对照 Tokio / .NET）
-- 1M 并发 task 创建 + join < 1s（Channel 的吞吐量基准）
-- I/O echo server p99 latency 比 .NET ASP.NET Core 差 < 30%
-
-未达标 → 暂不进入 L3-A8+ 用户面特性，先优化 runtime。
-
----
-
-## 11. Open Questions（待 L3 实施时定稿）
-
-- [ ] **链式 `await` 自动串接**的精确推断规则：当链上既有 sync 又有 async 节点时
-      如何判定 await 注入点？（候选：从最内层 async 节点起所有外层 await）
-- [ ] **`async drop` 的失败语义**：drop 内 await 抛异常时，是否吞掉、记录、还是
-      panic？倾向"记录 + 继续 unwind"，但需对照 Swift / Rust async drop RFC
-- [ ] **`task scope` 是否允许返回 task handle**：当前设计要求 handle 不得逃逸
-      scope；是否需要"detached handle"逃逸到外层 root scope 的能力？
-- [ ] **`Channel<T>` 的关闭语义**：`close()` 后未读消息保留还是丢弃？倾向保留直到读完
-- [ ] **`select` 是否支持优先级 / 公平性 hint**：当前设计随机选；某些场景需偏置
-- [ ] **AOT 模式下状态机大小**：是否对超大 async 方法做切片 / outlining？
-- [ ] **与现有 Exception 体系的整合**：取消产生 `OperationCancelledException`，
-      但如何与 `task scope` 的"异常聚合"（多个子任务同时抛）协调？候选：聚合为
-      `AggregateException`（C# 同名）
-
----
-
-## 12. 与现有 z42 设计文档的依赖
-
-| 依赖文档 | 关系 |
-|---------|------|
-| `language-overview.md` | 并发语法将作为 L3 章节追加；`async` / `await` / `task scope` / `spawn` / `select` / `lock` 等关键字加入关键字表 |
-| `generics.md` | `Future<T>` / `Channel<T>` / `Arc<T>` / `Mutex<T>` 是泛型类型；`Send`/`Sync` 是 marker trait |
-| `static-abstract-interface.md` | `Send`/`Sync` 用 trait 体系表达；`async trait` 与 trait dispatch 协作 |
-| `exceptions.md` | `OperationCancelledException` / `AggregateException` 加入标准异常层次 |
-| `vm-architecture.md` | scheduler / reactor / 状态机执行机制（L3 实施时新增章节） |
-| `compiler-architecture.md` | async 方法 lowering pass / Send-Sync 推导 / scope 词法检查（L3 实施时新增章节）|
-| `error-codes.md` | Z08xx 段加入 |
-| `ir.md` | 状态机字段编码、await yield 标记、task spawn 指令（L3 实施时定义）|
+- **来源**：并发与异步架构设计审定
+- **触发原因**：M3 首期 Unix 统一采用就绪式 `kqueue` / `epoll` 模型即可覆盖跨平台非阻塞网络，`io_uring` 属于完成式缓冲区所有权模型，需单独适配缓冲借用生命周期
+- **前置依赖**：`pal/io.rs` 就绪式 Reactor（M3）稳定运行并建立高并发网络/磁盘基准基线
+- **触发条件**：Linux 服务端高吞吐基准证明 `epoll` 系统调用或阻塞池文件 I/O 成为瓶颈时扩展 `pal/sys/unix` 后端
+- **当前 workaround**：Linux 网络走 `epoll`，大文件流走 `FileStream` 阻塞卸载池
