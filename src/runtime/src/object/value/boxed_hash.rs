@@ -13,7 +13,7 @@ fn is_negative_zero(bytes: &[u8]) -> bool {
 
 /// Canonicalize negative zero in the float lanes of a value snapshot. Struct equality
 /// treats both zeros as equal, so the default hash must see the same bytes for both.
-pub fn normalize_signed_zero(
+pub(crate) fn normalize_signed_zero(
     bytes: &mut [u8], float_fields: &[std::ops::Range<usize>],
 ) -> anyhow::Result<()> {
     for range in float_fields {
@@ -29,7 +29,7 @@ pub fn normalize_signed_zero(
 /// Hash borrowed arena storage, substituting zero for the sign byte of each negative zero.
 /// Float ranges are cached in order of increasing offset and do not overlap.
 #[inline]
-pub fn hash_struct_with_floats(
+pub(crate) fn hash_struct_with_floats(
     bytes: &[u8], refs: &[Value], float_fields: &[std::ops::Range<usize>],
 ) -> anyhow::Result<i64> {
     let mut h = FNV_OFFSET;
@@ -49,7 +49,7 @@ pub fn hash_struct_with_floats(
 /// add-struct-value-eq-fastpath：payload 级哈希——boxed、frame arena `StructRef`、
 /// `struct[]` 元素三种表示共用同一实现，同值 struct 无论从哪种表示进来哈希都相同
 /// （值相等 ⇒ 哈希相等这条契约跨表示成立）。
-pub fn hash_struct_payload(bytes: &[u8], refs: &[Value]) -> i64 {
+pub(crate) fn hash_struct_payload(bytes: &[u8], refs: &[Value]) -> i64 {
     hash_refs(hash_bytes(FNV_OFFSET, bytes), refs)
 }
 

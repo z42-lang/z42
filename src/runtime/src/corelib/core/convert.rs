@@ -1,4 +1,6 @@
-pub use crate::object::value::{FmtBuf, value_to_str, with_value_str};
+pub use crate::object::value::value_to_str;
+#[cfg(test)]
+pub(crate) use crate::object::value::{FmtBuf, with_value_str};
 
 use crate::object::Value;
 use crate::exec::ops::box_struct_blob;

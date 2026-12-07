@@ -15,7 +15,7 @@ pub mod const_string;
 // Dependents outside `exec` name these entries here; the submodules stay the owners.
 pub use call::fn_ref_id;
 pub use cast::is_subclass_or_eq_td;
-pub use object::array::{ElemMode, elem_mode};
+pub(crate) use object::array::{ElemMode, elem_mode};
 pub(crate) use object::array::read_union_into;
 pub use object::array_bulk::{check_untyped_store, copy_range, elem_get_boxed};
 pub use object::field::load_named;

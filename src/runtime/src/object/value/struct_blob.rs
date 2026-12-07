@@ -142,6 +142,7 @@ pub(crate) fn visit_embedded(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn clear_embedded_for_sweep(c: &Cells, base: usize, layout: &StructTypeLayout) {
     for region in &layout.embedded_unions {
         union_blob::clear_for_sweep(c, base + region.offset as usize, &region.plan)
@@ -163,7 +164,7 @@ fn write_union(
 /// Copy the blob of `size` bytes at `base` out into the arena form: the bytes (with every
 /// reference slot zeroed — the copy never carries handle bits) and the reference leaves decoded
 /// in `ref_offsets` order (offsets are blob-relative).
-pub fn read(c: &Cells, base: usize, size: usize, ref_offsets: &[u32]) -> (Vec<u8>, Vec<Value>) {
+pub(crate) fn read(c: &Cells, base: usize, size: usize, ref_offsets: &[u32]) -> (Vec<u8>, Vec<Value>) {
     let mut bytes = vec![0u8; size];
     let mut refs = vec![Value::Null; ref_offsets.len()];
     read_into(c, base, &mut bytes, &mut refs, ref_offsets);
@@ -173,7 +174,7 @@ pub fn read(c: &Cells, base: usize, size: usize, ref_offsets: &[u32]) -> (Vec<u8
 /// [`read`] into storage the caller provides: `bytes` is the blob, `refs` takes the reference
 /// leaves in `ref_offsets` order. Nothing is allocated, so a reader can copy straight from a
 /// heap object into a destination it already owns.
-pub fn read_into(c: &Cells, base: usize, bytes: &mut [u8], refs: &mut [Value], ref_offsets: &[u32]) {
+pub(crate) fn read_into(c: &Cells, base: usize, bytes: &mut [u8], refs: &mut [Value], ref_offsets: &[u32]) {
     c.copy_out(base, bytes);
     for (out, &ro) in refs.iter_mut().zip(ref_offsets) {
         let ro = ro as usize;
@@ -188,7 +189,7 @@ pub fn read_into(c: &Cells, base: usize, bytes: &mut [u8], refs: &mut [Value], r
 /// Primitive bytes are copied around the reference slots; each reference leaf is stored as a
 /// reference word and the reference that landed (the box, for a value that did not fit) goes to
 /// `barrier`. A missing `src_refs` entry stores `null`.
-pub fn write(
+pub(crate) fn write(
     c: &Cells, base: usize, size: usize, src_bytes: &[u8], src_refs: &[Value], ref_offsets: &[u32],
     barrier: &mut dyn FnMut(&Value),
 ) -> anyhow::Result<()> {
@@ -278,7 +279,7 @@ pub(crate) fn clear_range(c: &Cells, index: usize, count: usize, size: usize,
 
 /// Visit the blob's reference edges (GC tracing — a boxed value yields its box).
 #[inline]
-pub fn visit(c: &Cells, base: usize, ref_offsets: &[u32], visit: &mut dyn FnMut(&Value)) {
+pub(crate) fn visit(c: &Cells, base: usize, ref_offsets: &[u32], visit: &mut dyn FnMut(&Value)) {
     for &ro in ref_offsets {
         ref_word::visit(c, base + ro as usize, visit);
     }

@@ -95,7 +95,7 @@ impl StructTypeLayout {
     /// Map a reference-leaf byte offset to its index in `ref_offsets` (and thus a
     /// blob's `refs` side-slice). Linear scan — reference leaves per struct are few.
     #[inline]
-    pub fn ref_index(&self, byte_off: u32) -> Option<usize> {
+    pub(crate) fn ref_index(&self, byte_off: u32) -> Option<usize> {
         self.ref_offsets.iter().position(|&o| o == byte_off)
     }
 
@@ -105,7 +105,7 @@ impl StructTypeLayout {
         self.embedded_unions.last().map_or(self.ref_offsets.len(), |region| region.refs().end)
     }
 
-    pub fn embedded_union(&self, offset: u32) -> Option<&EmbeddedUnion> {
+    pub(crate) fn embedded_union(&self, offset: u32) -> Option<&EmbeddedUnion> {
         self.embedded_unions.binary_search_by_key(&offset, |region| region.offset)
             .ok().map(|index| &self.embedded_unions[index])
     }
@@ -115,13 +115,13 @@ impl StructTypeLayout {
     /// symbolic-struct-field-access P0：这是「符号化」那一步要的唯一原语 ——
     /// 指令带序号，运行期在这里换成偏移。**序号实例化不变，偏移随实例化变。**
     #[inline]
-    pub fn field_offset(&self, i: usize) -> Option<u32> {
+    pub(crate) fn field_offset(&self, i: usize) -> Option<u32> {
         self.fields.get(i).map(|f| f.offset)
     }
 
     /// 第 `i` 个字段的 (偏移, 宽, 叶子种类)。
     #[inline]
-    pub fn field_at(&self, i: usize) -> Option<StructFieldLayout> {
+    pub(crate) fn field_at(&self, i: usize) -> Option<StructFieldLayout> {
         self.fields.get(i).copied()
     }
 
@@ -199,7 +199,7 @@ impl FieldAccess {
     /// cell's second coordinate is not in the locator (it carries the field slot instead), so it is
     /// read from `slot_access` (`ScriptObject`'s layout lookup).
     #[inline(always)]
-    pub fn of_loc(loc: FieldLoc, slot_access: impl FnOnce(usize) -> Option<FieldAccess>) -> Option<FieldAccess> {
+    pub(crate) fn of_loc(loc: FieldLoc, slot_access: impl FnOnce(usize) -> Option<FieldAccess>) -> Option<FieldAccess> {
         let off = loc.offset as u32;
         match loc.kind {
             FieldLoc::KIND_REF => Some(FieldAccess::ref_word(off, TAG_OBJECT)),
@@ -271,7 +271,7 @@ impl FieldLoc {
 /// Byte width of a primitive cell of exact tag `tag`; `None` for a non-primitive tag. The
 /// infallible twin of `codec::prim_width` for the field-access hot path.
 #[inline(always)]
-pub const fn prim_cell_width(tag: u8) -> Option<u32> {
+pub(crate) const fn prim_cell_width(tag: u8) -> Option<u32> {
     Some(match tag {
         TAG_BOOL | TAG_I8 | TAG_U8 => 1,
         TAG_I16 | TAG_U16 => 2,
@@ -285,7 +285,7 @@ pub const fn prim_cell_width(tag: u8) -> Option<u32> {
 /// exact `ty::TAG_*`. Mirrors `named_struct_layout::tag_from_name` (kept here so
 /// the loader can build the access table without a corelib dependency). Post-unify
 /// canonical primitive names (`int`/`i32`, `long`/`i64`, …) and struct/ref types.
-pub fn tag_from_type_name(t: &str) -> u8 {
+pub(crate) fn tag_from_type_name(t: &str) -> u8 {
     match t {
         "void" => TAG_UNKNOWN,
         "bool" => TAG_BOOL,
@@ -375,7 +375,7 @@ pub const STRUCT_LEAF_GCREF_CLOSURE: u8 = 5; // object / interface / delegate / 
 /// (`using Real = double`) or *char* falls back to a same-width integer tag — a rare
 /// edge; the definitive fix (exact tags in the object block) is deferred (would need a
 /// zbc format bump). Recognized names (`int`/`i32`/`f64`/…) always resolve exactly.
-pub fn resolve_prim_tag(type_tag: &str, width: u32) -> u8 {
+pub(crate) fn resolve_prim_tag(type_tag: &str, width: u32) -> u8 {
     let t = tag_from_type_name(type_tag);
     if is_prim_tag(t) {
         return t;
@@ -392,7 +392,7 @@ pub fn resolve_prim_tag(type_tag: &str, width: u32) -> u8 {
 /// Whether `tag` is a scalar primitive tag (bool / int widths / floats / char) —
 /// i.e. `decode_prim`/`encode_prim` can handle it. Excludes ref/unknown tags.
 #[inline]
-pub fn is_prim_tag(tag: u8) -> bool {
+pub(crate) fn is_prim_tag(tag: u8) -> bool {
     matches!(tag,
         TAG_BOOL | TAG_I8 | TAG_I16 | TAG_I32 | TAG_I64
       | TAG_U8 | TAG_U16 | TAG_U32 | TAG_U64
@@ -400,14 +400,6 @@ pub fn is_prim_tag(tag: u8) -> bool {
 }
 
 impl ObjectLayout {
-    /// Byte offset of type-parameter cell `i`'s payload word: past the compiler's region
-    /// (`size`, 8-aligned), one 8 B word per cell. Outside `size`, so it never moves a
-    /// field the compiler laid out and a subclass's own region (which starts at
-    /// `align_up(base.size, 8)`) still lines up with the compiler's offsets.
-    #[inline]
-    pub fn tparam_payload_offset(&self, i: usize) -> u32 {
-        Self::payload_base(self.size) + 8 * i as u32
-    }
 
     #[inline]
     fn payload_base(size: usize) -> u32 {
@@ -417,7 +409,7 @@ impl ObjectLayout {
     /// Length of an instance's byte region: the compiler's layout plus one payload word
     /// per type-parameter cell.
     #[inline]
-    pub fn bytes_len(&self) -> usize {
+    pub(crate) fn bytes_len(&self) -> usize {
         if self.tparam_cells.is_empty() {
             return self.size;
         }
@@ -427,7 +419,7 @@ impl ObjectLayout {
     /// Whether the 8 B cell at `byte_off` is a reference word (a direct reference field or an
     /// inline-struct reference leaf). Linear scan — reference cells per object are few.
     #[inline]
-    pub fn is_ref_cell(&self, byte_off: u32) -> bool {
+    pub(crate) fn is_ref_cell(&self, byte_off: u32) -> bool {
         self.ref_cells.contains(&byte_off)
     }
 }
@@ -596,7 +588,7 @@ fn names_type_param(type_tag: &str, type_params: &[String]) -> bool {
 /// （这里当 8B 引用、编译器整块内联），且内部引用叶子不在 `ref_cells` 里 ⇒
 /// `inline struct ref leaf at byte offset N not in object layout`。**要加检查，得加在写端**
 /// 或调用方（那里有注册表），不是这里。
-pub fn synthesize_object_layout(fields: &[FieldSlot]) -> ObjectLayout {
+pub(crate) fn synthesize_object_layout(fields: &[FieldSlot]) -> ObjectLayout {
     let mut cursor: u32 = 0;
     let mut field_offsets = Vec::with_capacity(fields.len());
     let mut field_sizes   = Vec::with_capacity(fields.len());

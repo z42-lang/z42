@@ -156,13 +156,13 @@ pub components 102
 pub config 76
 pub corelib 591
 pub diagnostics 38
-pub exec 363
-pub gc 231
+pub exec 361
+pub gc 230
 pub host 52
 pub interop 61
 pub loader 114
-pub metadata 190
-pub object 538
+pub metadata 188
+pub object 336
 pub pal 198
 pub threads 10
 pub vm 58

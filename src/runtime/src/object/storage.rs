@@ -274,7 +274,7 @@ impl ObjHeader {
     /// `header` heads a block (whole-block provenance) nothing else can reach yet, whose kind word
     /// is null.
     #[inline]
-    pub unsafe fn install(header: NonNull<u8>, type_desc: Arc<TypeDesc>) {
+    pub(crate) unsafe fn install(header: NonNull<u8>, type_desc: Arc<TypeDesc>) {
         let p = header.as_ptr().cast::<ObjHeader>();
         // SAFETY: per the contract; a place projection on the raw pointer — no reference to the
         // header is formed while it is being written.
@@ -345,7 +345,7 @@ impl ScriptObject {
     /// `p` is a constructed object (type word installed) over its whole block, destroyed exactly
     /// once; nothing reads it afterwards.
     #[inline]
-    pub unsafe fn destroy(p: *mut ScriptObject) -> u64 {
+    pub(crate) unsafe fn destroy(p: *mut ScriptObject) -> u64 {
         // SAFETY: (all below) per the contract; the fields are in range of the fat pointer.
         unsafe {
             let mut freed = 0;
@@ -418,7 +418,7 @@ impl ScriptObject {
 
     /// Whether the object carries a meta word (a generic / native-backed instance).
     #[inline]
-    pub fn has_meta(&self) -> bool {
+    pub(crate) fn has_meta(&self) -> bool {
         self.meta_len() != 0
     }
 
@@ -426,13 +426,13 @@ impl ScriptObject {
     /// blob size, a class instance's `TypeDesc::object_bytes_len`) — the payload without the meta
     /// word.
     #[inline(always)]
-    pub fn payload_len(&self) -> usize {
+    pub(crate) fn payload_len(&self) -> usize {
         self.payload.len() - self.meta_len()
     }
 
     /// Atomic loads and stores of the field cells.
     #[inline(always)]
-    pub fn cells(&self) -> Cells<'_> {
+    pub(crate) fn cells(&self) -> Cells<'_> {
         // SAFETY: the field area is the start of this value's own tail (in range of `&self`),
         // 8-aligned (the payload starts at the 8-aligned block's `DATA_OFFSET`),
         // `payload_len()` bytes, and interior-mutable; every access to it after construction is
@@ -442,7 +442,7 @@ impl ScriptObject {
     }
 
     /// An atomic snapshot of the whole field area ([`Cells::copy_out`]).
-    pub fn snapshot_fields(&self) -> Vec<u8> {
+    pub(crate) fn snapshot_fields(&self) -> Vec<u8> {
         let mut out = vec![0u8; self.payload_len()];
         self.cells().copy_out(0, &mut out);
         out
@@ -475,7 +475,7 @@ impl ScriptObject {
     /// backing is installed on an object without a meta word (allocate it with one;
     /// [`OwnedObject::set_native`] grows one).
     #[inline]
-    pub fn set_native(&mut self, native: NativeData) {
+    pub(crate) fn set_native(&mut self, native: NativeData) {
         if matches!(native, NativeData::None) && self.meta().extras_ptr().is_none() {
             return; // nothing to record — stay box-free
         }
@@ -488,7 +488,7 @@ impl ScriptObject {
     /// Construction only, like [`Self::set_native`] — and like it, a non-empty list needs the
     /// meta word.
     #[inline]
-    pub fn set_type_args(&mut self, type_args: TypeArgs) {
+    pub(crate) fn set_type_args(&mut self, type_args: TypeArgs) {
         // SAFETY: `&mut self` — not shared.
         unsafe { self.set_type_args_unpublished(type_args) }
     }
@@ -539,7 +539,7 @@ impl ScriptObject {
     /// when present, rounded to the allocator's size class. Type-arguments are interned per
     /// instantiation and cost nothing here. The GC charges it to the heap footprint when the
     /// object is born and its drop glue credits it back when the block dies.
-    pub fn extras_bytes(&self) -> u64 {
+    pub(crate) fn extras_bytes(&self) -> u64 {
         if self.meta().extras_ptr().is_some() {
             crate::gc::footprint::malloc_size(std::mem::size_of::<ObjExtras>())
         } else {
@@ -556,7 +556,7 @@ impl ScriptObject {
     /// `TypeDesc` = the enum itself instead of a `Std.*` wrapper), so it unboxes here
     /// too — that is what makes `(Color)o` / `(long)o` transparent for every caller of
     /// this method (cast, compare, …) without each of them growing an enum arm.
-    pub fn boxed_prim_i64(&self) -> Option<i64> {
+    pub(crate) fn boxed_prim_i64(&self) -> Option<i64> {
         let (width, signed) = if self.type_desc.class_flags
             & crate::zpkg::ir::CLASS_FLAG_ENUM
             != 0
@@ -579,7 +579,7 @@ impl ScriptObject {
     }
 
     /// Read a scalar box while preserving the scalar kind used by the evaluator.
-    pub fn boxed_scalar(&self) -> Option<Value> {
+    pub(crate) fn boxed_scalar(&self) -> Option<Value> {
         if self.type_desc.name == crate::zpkg::index::STD_SINGLE {
             return self.cells().load_bits(0, 8).map(|bits| Value::F64(f64::from_bits(bits)));
         }
@@ -590,7 +590,7 @@ impl ScriptObject {
     /// member name for the value it carries — C# `Enum.ToString()`; `None` for every
     /// other box, so callers keep their existing behaviour. Convenience for code that
     /// already holds the object; the real lookup is [`TypeDesc::enum_member_name`].
-    pub fn boxed_enum_name(&self) -> Option<String> {
+    pub(crate) fn boxed_enum_name(&self) -> Option<String> {
         self.type_desc.enum_member_name(self.boxed_prim_i64()?)
     }
 }

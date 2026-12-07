@@ -179,14 +179,14 @@ impl VarGcRef {
     /// phase hold the region alive, so this is the mark-phase fast path (no generation check —
     /// a marked-but-stale block is harmless: it'll be swept anyway).
     #[inline]
-    pub fn mark(&self, kind: crate::object::header::marks::MarkKind) -> bool {
+    pub(crate) fn mark(&self, kind: crate::object::header::marks::MarkKind) -> bool {
         // SAFETY: mark phase holds the region; the header address is valid.
         unsafe { self.header_ptr().as_ref().mark(kind) }
     }
 
     /// Whether the pointed-to block carries `kind`'s mark (the SATB barrier's filter).
     #[inline]
-    pub fn is_marked(&self, kind: crate::object::header::marks::MarkKind) -> bool {
+    pub(crate) fn is_marked(&self, kind: crate::object::header::marks::MarkKind) -> bool {
         // SAFETY: the caller holds a live handle; the header address is valid.
         unsafe { self.header_ptr().as_ref().is_marked(kind) }
     }

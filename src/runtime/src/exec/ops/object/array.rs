@@ -375,7 +375,7 @@ fn alloc(arr: Value, what: impl FnOnce() -> String) -> OpResult<Value> {
 }
 
 /// 数组的模式：STRUCT（元素布局），或交给构造器的 [`ElemKind`]。
-pub enum ElemMode {
+pub(crate) enum ElemMode {
     Struct(std::sync::Arc<StructTypeLayout>),
     Kind(ElemKind),
 }
@@ -391,7 +391,7 @@ pub enum ElemMode {
 ///
 /// 泛型类型先按完整实例名查（编译器为特化实例交付的合成描述符），再按擦除基名查；`element_type`
 /// 原样传给 backing，反射拿到的是实例化后的元素类型。这次查表本来就在建数组的路上（判 struct）。
-pub fn elem_mode(ctx: &VmContext, element_type: ElemType, type_param: bool) -> ElemMode {
+pub(crate) fn elem_mode(ctx: &VmContext, element_type: ElemType, type_param: bool) -> ElemMode {
     let kind = element_type.kind();
     if kind != ElemKind::Mixed || type_param {
         return ElemMode::Kind(kind);

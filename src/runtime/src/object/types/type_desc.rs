@@ -221,9 +221,9 @@ impl TypeDesc {
     }
 
     #[inline] pub fn own_fields(&self)             -> &[FieldSlot]                              { self.cold_slice(|c| &c.own_fields) }
-    #[inline] pub fn own_methods(&self)            -> &[Box<str>]                               { self.cold_slice(|c| &c.own_methods) }
-    #[inline] pub fn own_static_flags(&self)       -> &[bool]                                   { self.cold_slice(|c| &c.own_static_flags) }
-    #[inline] pub fn own_iface_slots(&self)        -> &[(Box<str>, Box<str>)]                   { self.cold_slice(|c| &c.own_iface_slots) }
+    #[inline] pub(crate) fn own_methods(&self)            -> &[Box<str>]                               { self.cold_slice(|c| &c.own_methods) }
+    #[inline] pub(crate) fn own_static_flags(&self)       -> &[bool]                                   { self.cold_slice(|c| &c.own_static_flags) }
+    #[inline] pub(crate) fn own_iface_slots(&self)        -> &[(Box<str>, Box<str>)]                   { self.cold_slice(|c| &c.own_iface_slots) }
     #[inline] pub fn type_params(&self)            -> &[String]                                 { self.cold_slice(|c| &c.type_params) }
     #[inline] pub fn type_args(&self)              -> &[String]                                 { self.cold_slice(|c| c.type_args.as_slice()) }
     /// The instantiation's interned type-arguments (empty handle for non-generic / open).
@@ -250,20 +250,20 @@ impl TypeDesc {
     /// `true` ⇒ 屏障可直接放行（两次 relaxed load，无锁无查表）。
     /// `false` ⇒ 「不确定」，走慢路复核 —— 不代表没跑过。
     #[inline]
-    pub fn init_done_in(&self, gen: u32) -> bool {
+    pub(crate) fn init_done_in(&self, gen: u32) -> bool {
         self.cold.as_ref()
             .is_some_and(|c| c.init_gen.load(std::sync::atomic::Ordering::Relaxed) == gen)
     }
     /// 慢路确认 `Done` 之后打上快路标记。**只单调 0→1**；失败的类型永不置位。
     #[inline]
-    pub fn mark_init_done(&self, gen: u32) {
+    pub(crate) fn mark_init_done(&self, gen: u32) {
         if let Some(c) = self.cold.as_ref() {
             c.init_gen.store(gen, std::sync::atomic::Ordering::Relaxed);
         }
     }
     /// fix-silent-symbol-resolution：见 [`TypeDescCold::base_unmerged`]。`false` = 继承视图
     /// 完整（没有基类，或基类已并入）。冷区不在（绝大多数类型）时恒 `false`。
-    #[inline] pub fn base_unmerged(&self) -> bool { self.cold.as_ref().is_some_and(|c| c.base_unmerged) }
+    #[inline] pub(crate) fn base_unmerged(&self) -> bool { self.cold.as_ref().is_some_and(|c| c.base_unmerged) }
     #[inline]
     pub(crate) fn inherited_generic_zeros(&self) -> Option<&[(usize, u8)]> {
         self.cold.as_ref()?.inherited_generic_zeros.as_deref()
@@ -332,7 +332,7 @@ impl TypeDesc {
     ///
     /// Lives on `TypeDesc`, not `ScriptObject`, so the hot callers reach it straight
     /// through `ArrRef::type_desc()`.
-    pub fn enum_member_name(&self, raw: i64) -> Option<String> {
+    pub(crate) fn enum_member_name(&self, raw: i64) -> Option<String> {
         if self.class_flags & crate::zpkg::ir::CLASS_FLAG_ENUM == 0 {
             return None;
         }
@@ -351,7 +351,7 @@ impl TypeDesc {
         self.cold.as_ref().and_then(|c| c.struct_layout.clone())
     }
     /// The same layout **borrowed** — no `Arc` clone (GC walks of boxed structs).
-    #[inline] pub fn struct_layout_ref(&self) -> Option<&StructTypeLayout> {
+    #[inline] pub(crate) fn struct_layout_ref(&self) -> Option<&StructTypeLayout> {
         self.cold.as_ref().and_then(|c| c.struct_layout.as_deref())
     }
     /// add-struct-heap-inline (P3b, D1-a): the composed inline-struct layout of this
@@ -371,7 +371,7 @@ impl TypeDesc {
     /// The same layout **borrowed** — no `Arc` clone. For callers that only read it and do
     /// not outlive the `TypeDesc`, which is every GC-side caller: the sweep runs this per
     /// dead object, and an atomic pair per object is not free at that rate.
-    #[inline] pub fn composed_object_layout_ref(&self) -> Option<&ObjectLayout> {
+    #[inline] pub(crate) fn composed_object_layout_ref(&self) -> Option<&ObjectLayout> {
         self.cold.as_ref().and_then(|c| c.composed_object_layout.as_deref())
     }
     /// Byte length of a fresh instance's field area (the cells behind the object header) — every
@@ -385,7 +385,7 @@ impl TypeDesc {
     /// - **No layout** (synthetic / Rust-constructed / fallback): the synthesized layout's
     ///   `bytes_len()`; `0` for a field-less type.
     #[inline]
-    pub fn object_bytes_len(&self) -> usize {
+    pub(crate) fn object_bytes_len(&self) -> usize {
         if self.is_struct() {
             return self.struct_layout_ref().map_or(0, |sl| sl.size);
         }
@@ -399,7 +399,7 @@ impl TypeDesc {
     /// add-struct-value-semantics: whether this type is a value struct (Type.IsValueType).
     /// Language base type used for type tests and reflection. Value shapes do not
     /// use inherited fields or vtables for their storage.
-    pub fn nominal_base_name(&self) -> Option<&str> {
+    pub(crate) fn nominal_base_name(&self) -> Option<&str> {
         use crate::zpkg::index::{STD_ENUM, STD_VALUE_TYPE};
         if self.is_enum() {
             return Some(STD_ENUM);
@@ -413,13 +413,13 @@ impl TypeDesc {
     /// Same nominal type as `other`. Resolved ids decide; a descriptor without an id
     /// (a transient fallback) still compares by name.
     #[inline]
-    pub fn same_type(&self, other: &TypeDesc) -> bool {
+    pub(crate) fn same_type(&self, other: &TypeDesc) -> bool {
         if self.id.is_resolved() && other.id.is_resolved() { self.id == other.id } else { self.name == other.name }
     }
 
-    #[inline] pub fn is_struct(&self)             -> bool { self.class_flags & crate::zpkg::ir::CLASS_FLAG_STRUCT != 0 }
+    #[inline] pub(crate) fn is_struct(&self)             -> bool { self.class_flags & crate::zpkg::ir::CLASS_FLAG_STRUCT != 0 }
     /// A delivered zero-width layout whose instance fields are themselves zero-width structs.
-    pub fn is_zero_payload_struct(&self) -> bool {
+    pub(crate) fn is_zero_payload_struct(&self) -> bool {
         self.is_struct() && self.struct_layout_ref().is_some_and(|layout| {
             layout.size == 0 && layout.ref_offsets.is_empty()
                 && layout.fields.len() == self.fields.len()
@@ -427,13 +427,9 @@ impl TypeDesc {
         })
     }
 
-    /// add-record-value-semantics: whether this type is a `[Record]` (Type.IsRecord). Used by the
-    /// boxed-struct vcall arm to step aside from the native ToString intercept so a record struct's
-    /// compiler-synthesized `<Type>.ToString` (record format) is reached instead of the type name.
-    #[inline] pub fn is_record(&self)             -> bool { self.class_flags & crate::zpkg::ir::CLASS_FLAG_RECORD != 0 }
     /// add-enum-type-metadata: whether this type is an enum (Type.IsEnum).
-    #[inline] pub fn is_enum(&self)                -> bool { self.class_flags & crate::zpkg::ir::CLASS_FLAG_ENUM != 0 }
-    #[inline] pub fn is_delegate(&self)            -> bool { self.class_flags & crate::zpkg::ir::CLASS_FLAG_DELEGATE != 0 }
+    #[inline] pub(crate) fn is_enum(&self)                -> bool { self.class_flags & crate::zpkg::ir::CLASS_FLAG_ENUM != 0 }
+    #[inline] pub(crate) fn is_delegate(&self)            -> bool { self.class_flags & crate::zpkg::ir::CLASS_FLAG_DELEGATE != 0 }
 
     /// Lazy-init the cold side-table for mutation.
     #[inline]
@@ -442,7 +438,7 @@ impl TypeDesc {
     }
 
     /// The type's declared constructor keys, independent of how its package was loaded.
-    pub fn own_constructors(&self) -> &[Box<str>] {
+    pub(crate) fn own_constructors(&self) -> &[Box<str>] {
         self.cold.as_ref().map_or(&[], |cold| &cold.own_constructors)
     }
 
@@ -458,7 +454,7 @@ impl TypeDesc {
     /// `Activator.CreateInstance` could not run its ctor), its ctors instead surfaced from
     /// `GetMethods()`, and `where T : new()` answered "yes" for the wrong reason.
     #[inline]
-    pub fn ctor_member_name(class_name: &str) -> &str {
+    pub(crate) fn ctor_member_name(class_name: &str) -> &str {
         let base = class_name.split('<').next().unwrap_or(class_name);
         base.rsplit(['.', '+']).next().unwrap_or(base)
     }
@@ -469,7 +465,7 @@ impl TypeDesc {
     /// exact equality the loader used to do (that let every ctor overload through as a
     /// method).
     #[inline]
-    pub fn is_ctor_member(class_name: &str, member: &str) -> bool {
+    pub(crate) fn is_ctor_member(class_name: &str, member: &str) -> bool {
         member.split('$').next() == Some(Self::ctor_member_name(class_name))
     }
 
@@ -504,7 +500,7 @@ impl TypeDesc {
     /// definition's; every other member exists solely under this erased spelling. Same
     /// split as `type_args_from_name` (everything from the first `<` is the argument list).
     #[inline]
-    pub fn erased_definition_name(class_name: &str) -> Option<&str> {
+    pub(crate) fn erased_definition_name(class_name: &str) -> Option<&str> {
         if !class_name.ends_with('>') { return None; }
         class_name.find('<').map(|lt| &class_name[..lt])
     }

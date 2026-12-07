@@ -4,7 +4,7 @@ use super::{StructArrayElem, StructTypeLayout, TypeDesc, Value};
 use anyhow::Result;
 use std::sync::Arc;
 
-pub fn box_struct(heap: &Heap, td: Arc<TypeDesc>, bytes: &[u8], refs: &[Value]) -> Result<Value> {
+pub(crate) fn box_struct(heap: &Heap, td: Arc<TypeDesc>, bytes: &[u8], refs: &[Value]) -> Result<Value> {
     box_struct_with_args(heap, td, bytes, refs, super::TypeArgs::empty())
 }
 
@@ -69,14 +69,14 @@ pub(crate) fn write_plain_blob(gc: &crate::object::ObjRef, layout: &StructTypeLa
 }
 
 /// 装箱 struct 的整块快照（类型名、字节、引用叶子）——拆箱时拷进帧 arena。
-pub fn snapshot_struct_box(gc: &crate::object::ObjRef) -> (Arc<str>, Vec<u8>, Vec<Value>) {
+pub(crate) fn snapshot_struct_box(gc: &crate::object::ObjRef) -> (Arc<str>, Vec<u8>, Vec<Value>) {
     let o = gc.borrow();
     let (bytes, refs) = o.boxed_blob();
     (Arc::from(&*o.type_desc.name), bytes, refs)
 }
 
 /// `struct[]` 元素的整块快照（字节、引用叶子、元素布局、元素类型名）——值语义拷出时用。
-pub fn snapshot_struct_element(e: &StructArrayElem) -> Result<(Vec<u8>, Vec<Value>, Arc<StructTypeLayout>, Arc<str>)> {
+pub(crate) fn snapshot_struct_element(e: &StructArrayElem) -> Result<(Vec<u8>, Vec<Value>, Arc<StructTypeLayout>, Arc<str>)> {
     let arr = e.arr.borrow();
     let layout = arr.struct_layout()
         .ok_or_else(|| anyhow::anyhow!("as-cast on a non-value-struct array element"))?;
