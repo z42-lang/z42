@@ -5,16 +5,16 @@ use crate::object::{ElemType, StructTypeCell, TypeArgs};
 use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Debug)]
 pub(super) struct CodeSites {
-    pub indices: Vec<Vec<u32>>,
-    pub type_keys: Vec<TypeKeyCell>,
-    pub object_args: Vec<TypeArgs>,
-    pub array_types: Vec<ElemType>,
-    pub catch_keys: Vec<TypeKeyCell>,
-    pub struct_types: Vec<StructTypeCell>,
-    pub legacy_struct_views: FxHashSet<u32>,
+    pub(crate) indices: Vec<Vec<u32>>,
+    pub(crate) type_keys: Vec<TypeKeyCell>,
+    pub(crate) object_args: Vec<TypeArgs>,
+    pub(crate) array_types: Vec<ElemType>,
+    pub(crate) catch_keys: Vec<TypeKeyCell>,
+    pub(crate) struct_types: Vec<StructTypeCell>,
+    pub(crate) legacy_struct_views: FxHashSet<u32>,
 }
 impl CodeSites {
-    pub fn new(function: &Function) -> Self {
+    pub(crate) fn new(function: &Function) -> Self {
         let mut result = Self {
             indices: Vec::new(),
             legacy_struct_views: FxHashSet::default(),

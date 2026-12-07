@@ -7,11 +7,11 @@
 //! this helper only decides how to run the resolved target: a compiled `FnEntry` when
 //! the JIT has one (tiered), otherwise the interpreter on a receiver-filled frame.
 
-use crate::metadata::dispatch::ic::VCallIC;
+use crate::metadata::dispatch::VCallIC;
 use crate::metadata::Function;
 use crate::object::Value;
 use crate::exec::ops::vcall::resolve_frame_vcall;
-use crate::metadata::dispatch::vcall::vcall_ic_hit;
+use crate::metadata::dispatch::vcall_ic_hit;
 use crate::exec::ops::vcall::VCallTarget;
 
 use crate::jit::runtime::frame::{FnEntry, JitFrame};

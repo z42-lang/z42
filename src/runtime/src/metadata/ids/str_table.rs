@@ -69,7 +69,7 @@ pub struct StrTable {
 
 impl StrTable {
     /// Build the table with the entry module's pool as ids `0..n`.
-    pub fn new(entry: Option<Arc<Module>>) -> Self {
+    pub(crate) fn new(entry: Option<Arc<Module>>) -> Self {
         let slots = SegVec::new();
         if let Some(m) = &entry {
             let first = slots.extend_with(m.string_pool.len(), |_| StrSlot::new(None));
@@ -80,25 +80,26 @@ impl StrTable {
 
     /// Is `module` this table's entry module (ids `0..n` are its pool indices)?
     #[inline]
-    pub fn is_entry(&self, module: &Module) -> bool {
+    pub(crate) fn is_entry(&self, module: &Module) -> bool {
         self.entry.as_deref().is_some_and(|m| std::ptr::eq(m, module))
     }
 
     /// Number of ids (entry + reserved + appended).
     #[inline]
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.slots.len()
     }
 
     #[inline]
-    pub fn is_empty(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
         self.slots.is_empty()
     }
 
     /// Grow the id space to at least `n` with empty slots (see the module doc). Called
     /// when a loader is attached — never concurrently with [`Self::append`], which runs
     /// under the same loader's write lock.
-    pub fn reserve(&self, n: usize) {
+    pub(crate) fn reserve(&self, n: usize) {
         let len = self.slots.len();
         if n > len {
             let first = self.slots.extend_with(n - len, |_| StrSlot::new(None));
@@ -108,7 +109,7 @@ impl StrTable {
 
     /// Append a package's string pool; returns the id of its first entry (the offset
     /// its `ConstStr` operands are shifted by). `None` when the id space is full.
-    pub fn append(&self, pool: Vec<String>) -> Option<u32> {
+    pub(crate) fn append(&self, pool: Vec<String>) -> Option<u32> {
         let mut texts = pool.into_iter();
         let first = self.slots.extend_with(texts.len(), |_| {
             StrSlot::new(texts.next().map(String::into_boxed_str))
@@ -138,7 +139,7 @@ impl StrTable {
     /// The interned string of `id`, making it with `alloc` on the first call. `None` for
     /// an unknown or reserved id. A hit takes no lock and hashes nothing.
     #[inline]
-    pub fn get_or_intern(&self, id: u32, alloc: impl FnOnce(&str) -> Str) -> Option<Str> {
+    pub(crate) fn get_or_intern(&self, id: u32, alloc: impl FnOnce(&str) -> Str) -> Option<Str> {
         let slot = self.slots.get(id as usize)?;
         match slot.gc.get() {
             Some(s) => Some(*s),
@@ -162,14 +163,15 @@ impl StrTable {
 
     /// Visit every interned string (the table's GC roots). Called by the root scanners,
     /// inside a GC pause.
-    pub fn scan_roots(&self, mut visit: impl FnMut(Str)) {
+    pub(crate) fn scan_roots(&self, mut visit: impl FnMut(Str)) {
         for s in self.roots.lock().iter() {
             visit(*s);
         }
     }
 
     /// Number of interned strings.
-    pub fn interned_count(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn interned_count(&self) -> usize {
         self.roots.lock().len()
     }
 }

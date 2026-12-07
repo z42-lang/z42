@@ -60,7 +60,8 @@ fn attach_union_refs<'a>(
 ///      the same method name, append new methods at the end.
 ///   4. `TypeId`s come from the process-global allocator — see the comment on
 ///      `next_type_id` below, and `tokens::alloc_type_id_block`.
-pub fn build_type_registry(module: &mut Module) {
+#[cfg(test)]
+pub(crate) fn build_type_registry(module: &mut Module) {
     build_package_type_registry(module).expect("valid type layout");
 }
 
@@ -565,13 +566,15 @@ fn apply_iface_slots(vtable_index: &mut NameIndex, own_iface_slots: &[(Box<str>,
 /// in an immutable preprocessing pass, materialise the new layouts into
 /// owned `Vec` / `HashMap`s (no shared Arc data), then run a separate
 /// mutation pass that only borrows the registry mutably.
-pub fn try_fixup_inheritance(
+///
+#[cfg(test)]
+pub(crate) fn try_fixup_inheritance(
     registry: &mut FxHashMap<String, Arc<TypeDesc>>,
 ) -> usize {
     try_fixup_inheritance_after_publication(registry, None)
 }
 
-/// Reuse comparisons from a converged exact-base pass when both descriptors
+/// Reuses comparisons from a converged exact-base pass when both descriptors
 /// still match its published versions.
 pub(crate) fn try_fixup_inheritance_after_publication(
     registry: &mut FxHashMap<String, Arc<TypeDesc>>,
@@ -792,7 +795,7 @@ fn clearable_flags(
 
 /// Names of types still reporting `needs_fixup` — used only to make the
 /// loader's non-convergence safety-cap error message actionable.
-pub fn unconverged_type_names(registry: &FxHashMap<String, Arc<TypeDesc>>) -> Vec<String> {
+pub(crate) fn unconverged_type_names(registry: &FxHashMap<String, Arc<TypeDesc>>) -> Vec<String> {
     registry.iter()
         .filter(|(_, td)| td.base_name.as_deref().and_then(|name| registry.get(name))
             .is_some_and(|base| needs_fixup(td, base)))

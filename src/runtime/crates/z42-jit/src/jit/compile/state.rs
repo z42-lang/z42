@@ -40,8 +40,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use anyhow::Result;
 
-use crate::metadata::ids::func_table::FuncTable;
-use crate::metadata::ids::seg_vec::SparseSegTable;
+use crate::metadata::ids::FuncTable;
+use crate::metadata::ids::SparseSegTable;
 use crate::object::tokens::FnId;
 use crate::metadata::{Function, Module};
 use crate::components::bridge::{install_tier, installed_tier, VmContext};

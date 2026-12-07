@@ -68,7 +68,7 @@ pub struct TypeTable {
 
 impl TypeTable {
     /// Build the table and register the entry module's type registry.
-    pub fn new(entry: Option<&Module>) -> Self {
+    pub(crate) fn new(entry: Option<&Module>) -> Self {
         let t = Self::default();
         if let Some(m) = entry {
             for td in m.type_registry.values() {
@@ -80,12 +80,13 @@ impl TypeTable {
 
     /// Number of registered ids.
     #[inline]
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.count.load(Ordering::Relaxed)
     }
 
     #[inline]
-    pub fn is_empty(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
@@ -107,7 +108,7 @@ impl TypeTable {
 
     /// Clone the current published descriptor without copying its metadata.
     /// Every pointer returned by `get` comes from an Arc retained in `own`.
-    pub fn get_arc(&self, id: TypeId) -> Option<Arc<TypeDesc>> {
+    pub(crate) fn get_arc(&self, id: TypeId) -> Option<Arc<TypeDesc>> {
         let descriptor = self.get(id)? as *const TypeDesc;
         // SAFETY: `self` keeps every published Arc alive for this entire call.
         // Acquire in `get` observes publication before incrementing the count.

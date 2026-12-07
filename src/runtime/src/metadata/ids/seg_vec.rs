@@ -70,7 +70,7 @@ fn empty_dir<T>() -> [AtomicPtr<T>; NSEG] {
 // ── SegVec ───────────────────────────────────────────────────────────────────
 
 /// Append-only vector with lock-free reads. See the module doc.
-pub struct SegVec<T> {
+pub(crate) struct SegVec<T> {
     segs:  [AtomicPtr<T>; NSEG],
     len:   AtomicUsize,
     write: parking_lot::Mutex<()>,
@@ -99,7 +99,8 @@ impl<T> SegVec<T> {
     }
 
     #[inline]
-    pub fn is_empty(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
         self.len() == 0
     }
 

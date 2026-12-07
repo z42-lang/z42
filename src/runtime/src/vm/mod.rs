@@ -101,7 +101,6 @@ impl VmContext {
     #[inline] pub fn core(&self) -> &Arc<VmCore> { &self.core }
     #[inline] pub fn exec(&self) -> &crate::exec::ThreadExecState { &self.exec }
     #[inline] pub fn diagnostics(&self) -> &crate::diagnostics::ThreadDiagnosticsState { &self.diagnostics }
-    #[inline] pub fn runtime(&self) -> &crate::metadata::ThreadRuntimeState { &self.runtime }
     #[inline] pub fn threads(&self) -> &crate::threads::ThreadLocalState { &self.threads }
 }
 impl VmCore {
