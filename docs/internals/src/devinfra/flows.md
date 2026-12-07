@@ -69,8 +69,10 @@ outside = true
 不执行已移除成员，也不因失去成员信息而额外选择 VM 性能、SDK 验证和平台流程。
 被代码当输入读的文档不算纯文档：Rust 测试会读的 `runtime-settings.md`、`format-bump.md`、`manifest-schema.json` 选 `runtime`，
 `test-layout.md` 选 `layout`；新增这类页面时同步加规则，否则它们只走文档快速通道。
-xtask 里被多个执行器共用的助手同理（`common/golden.z42`、`common/projects.z42`、`harness/unit_projects.z42`、
-`harness/fixtures.z42`），按全部消费者选；新增共用助手时登记到对应规则，别只挂在第一个用它的执行器上。
+xtask 里被多个执行器共用的助手（`scripts/src/common/`）同理，而且不靠人记：`flow/consumers_selfcheck.z42` 按标识符引用
+找出每个助手的全部消费者，核对助手的规则产出了消费者那条规则要跑的 CI 产出，随 `xtask check flows` 报红，
+点名缺哪个产出、因为谁。基准测量是独立的义务，不随助手继承；有意窄选的助手（`versions.z42`、`selfcheck.z42`、
+单测 harness 的三个文件）登记在该自检的 `_flowNarrowHelpers` 里，各有自己的断言。
 `docs` 标记普通文档快速通道，`publish` 独立标记发布输入。性能范围由流程节点的 `bench_stdlib`、`bench_vm`、`bench_integration` 信号决定，不再另列输入白名单。
 
 流程节点的字段：
