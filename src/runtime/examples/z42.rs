@@ -2,7 +2,7 @@
 pub use z42::host::*;
 
 /// Register this archive's linked backends before calling the host C API.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn z42_linked_components_init() -> i32 {
     match register() { Ok(()) => 0, Err(_) => 1 }
 }

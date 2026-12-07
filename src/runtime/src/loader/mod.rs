@@ -1,4 +1,17 @@
 //! Package loading, dependency discovery and load-context lifetime.
+//!
+//! Public C registration entries are re-exported at the domain root while `ffi` stays private:
+//! ```
+//! use std::ffi::c_char;
+//! use z42::loader::{linked::NativeSymbolResolver, z42_native_register_shared, z42_native_register_static};
+//! let _: unsafe extern "C" fn(*const c_char, Option<NativeSymbolResolver>) -> u32 =
+//!     z42_native_register_static;
+//! let _: unsafe extern "C" fn(*const c_char, Option<NativeSymbolResolver>) -> u32 =
+//!     z42_native_register_shared;
+//! ```
+//! ```compile_fail
+//! use z42::loader::ffi::z42_native_register_static;
+//! ```
 pub mod package;
 pub mod locate;
 pub mod lazy;
@@ -43,7 +56,9 @@ pub use image_cache::{ImageCache, content_id};
 pub use package::merge::merge_modules;
 pub(crate) use native_policy::NativeOrigin;
 
+// C ABI declarations: src/runtime/include/z42_native.h, included by z42.h.
 mod ffi;
+pub use ffi::{z42_native_register_shared, z42_native_register_static};
 
 #[cfg(test)]
 pub(crate) mod test_support;

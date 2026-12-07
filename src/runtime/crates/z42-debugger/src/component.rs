@@ -87,7 +87,7 @@ static DESCRIPTOR: ComponentDescriptor = ComponentDescriptor {
     query_interface: Some(query),
 };
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn z42_debugger_init() -> *const ComponentDescriptor {
     &DESCRIPTOR
 }

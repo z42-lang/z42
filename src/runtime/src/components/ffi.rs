@@ -6,7 +6,7 @@ use super::abi::{ComponentId, ComponentInit, ComponentStatus};
 /// # Safety
 /// The factory and its descriptor/callbacks must obey the same-build protocol
 /// and remain valid until process exit.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn z42_component_register_static(
     id: ComponentId, init: Option<ComponentInit>,
 ) -> ComponentStatus {
@@ -20,7 +20,7 @@ pub unsafe extern "C" fn z42_component_register_static(
 /// Register a linked shared-library provider without opening it or calling init.
 /// # Safety
 /// The factory and library must satisfy the same-build ABI and process lifetime.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn z42_component_register_shared(
     id: ComponentId, init: Option<ComponentInit>,
 ) -> ComponentStatus {
@@ -34,7 +34,7 @@ pub unsafe extern "C" fn z42_component_register_shared(
 /// Final static archives provide their selected composition. A dynamic Core
 /// discovers providers during preparation and has no linked defaults.
 #[cfg(not(feature = "static-embedding"))]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn z42_linked_components_init() -> i32 { 0 }
 
 #[cfg(test)]
