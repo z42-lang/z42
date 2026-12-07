@@ -59,14 +59,14 @@ Monitor 的状态与所有权转换（取得、释放、等信号后重新持有
 
 **加一个 builtin**（新增一条需要 Rust 的 native 能力）——一律用 builtin ABI v2：
 
-1. 在对应类别文件的 `#[z42_macros::builtins]` 模块里写一个**类型化函数**（没有就建一个 `pub mod typed`）：
+1. 在对应类别文件的 `#[z42_macros::builtins]` 模块里写一个**类型化函数**（没有就建一个 `pub(crate) mod typed`）：
 
    ```rust
    #[z42_macros::builtins]
-   pub mod typed {
+   pub(crate) mod typed {
        use crate::exec::builtin_abi::BuiltinError;
        #[builtin(name = "__foo_bar", pure)]
-       pub fn foo_bar(s: &str, n: i64) -> Result<String, BuiltinError> { … }
+       pub(crate) fn foo_bar(s: &str, n: i64) -> Result<String, BuiltinError> { … }
    }
    ```
 

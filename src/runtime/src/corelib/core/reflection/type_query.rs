@@ -2,7 +2,7 @@ use super::*;
 use crate::object::ReflectedTypeKey;
 
 /// Resolve the declaration that owns a member.
-pub fn member_declaring_type(ctx: &VmContext, this: &Value) -> Value {
+pub(crate) fn member_declaring_type(ctx: &VmContext, this: &Value) -> Value {
     if let Some(ty) = projected_declaring_type(ctx, this) { return ty; }
     let wrap = |td: Arc<TypeDesc>| {
         let ty = make_type_object(ctx, td);
@@ -28,7 +28,7 @@ pub fn member_declaring_type(ctx: &VmContext, this: &Value) -> Value {
 }
 
 /// The element Type captured when this array Type was built.
-pub fn type_element(ty: &Value) -> Value {
+pub(crate) fn type_element(ty: &Value) -> Value {
     read_obj_slot(ty, "__elementType")
 }
 
@@ -36,7 +36,7 @@ pub fn type_element(ty: &Value) -> Value {
 
 /// `__type_base(typeObj) -> Type | null` — base class Type, including `Std.Array`
 /// for synthetic array types and `Std.Object` for classes with no explicit base.
-pub fn type_base(ctx: &VmContext, ty: &Value) -> Value {
+pub(crate) fn type_base(ctx: &VmContext, ty: &Value) -> Value {
     if matches!(reflected_type_key(ty), Some(ReflectedTypeKey::Array(_))) {
         return make_type_from_name(ctx, well_known_names::STD_ARRAY);
     }
@@ -64,7 +64,7 @@ pub fn type_base(ctx: &VmContext, ty: &Value) -> Value {
 
 /// `__type_generic_args(typeObj) -> Type[]` — instantiated generic type args
 /// (`Box<int>` → `[typeof(int)]`); empty for non-generic / open types.
-pub fn type_generic_args(ctx: &VmContext, ty: &Value) -> Value {
+pub(crate) fn type_generic_args(ctx: &VmContext, ty: &Value) -> Value {
     // The backing array also feeds member substitution. Give callers their
     // own array so a write cannot change the type's projected arguments.
     if let Value::Array(arguments) = read_obj_slot(ty, "__typeArgs") {
@@ -89,7 +89,7 @@ pub fn type_generic_args(ctx: &VmContext, ty: &Value) -> Value {
 /// generic type (has type params) AND is not a constructed instantiation (no
 /// attached `__typeArgs`). Mirrors C# `Type.IsGenericTypeDefinition`:
 /// `typeof(Box<int>)` → false; its `GetGenericTypeDefinition()` → true.
-pub fn type_is_generic_definition(ty: &Value) -> bool {
+pub(crate) fn type_is_generic_definition(ty: &Value) -> bool {
     let is_generic = type_handle_of(ty)
         .map(|td| !td.type_params().is_empty() || !td.type_args().is_empty())
         .unwrap_or(false);
@@ -103,7 +103,7 @@ pub fn type_is_generic_definition(ty: &Value) -> bool {
 /// TypeDesc (the compiler emits the definition name), so a fresh handle-backed
 /// Type without `__typeArgs` IS the open definition. Throws
 /// `InvalidOperationException` for non-generic types, matching C#.
-pub fn type_generic_definition(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn type_generic_definition(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
     match type_handle_of(ty) {
         Some(td) if !td.type_params().is_empty() => {
             let definition = make_type_object(ctx, td);
@@ -123,7 +123,7 @@ pub fn type_generic_definition(ctx: &VmContext, ty: &Value) -> Result<Value, Bui
 /// Dedup by name (a class re-declaring a base's interface appears once). Each
 /// name becomes a name-only `Std.Type` via `make_type_from_name`. Transitive
 /// interface implementation via BFS (add-reflection-transitive-interfaces).
-pub fn type_interfaces(ctx: &VmContext, ty: &Value) -> Value {
+pub(crate) fn type_interfaces(ctx: &VmContext, ty: &Value) -> Value {
     // Same as `type_base`: the instantiation descriptor lists its interfaces substituted.
     let td = match instantiation_desc(ctx, ty).or_else(|| type_handle_of(ty)) {
         Some(t) => t,
@@ -188,7 +188,7 @@ pub fn type_interfaces(ctx: &VmContext, ty: &Value) -> Value {
 /// which surfaces properties alongside their backing `get_`/`set_` accessor
 /// methods (the accessors remain in the methods slice) and includes the type's
 /// constructors (MemberTypes.Constructor; Name = the class simple name).
-pub fn type_members(ctx: &VmContext, ty: &Value) -> Value {
+pub(crate) fn type_members(ctx: &VmContext, ty: &Value) -> Value {
     let mut out = Vec::new();
 
     for part in [
@@ -217,14 +217,14 @@ pub fn type_members(ctx: &VmContext, ty: &Value) -> Value {
 
 /// `__type_is_nested(typeObj) -> bool` — true if this type is nested (its FQ
 /// name carries a `+` declaring-type separator). Handle-less types → false.
-pub fn type_is_nested(ty: &Value) -> bool {
+pub(crate) fn type_is_nested(ty: &Value) -> bool {
     type_handle_of(ty).map(|td| td.name.contains('+')).unwrap_or(false)
 }
 
 /// `__type_declaring_type(typeObj) -> Type | null` — for a nested type, the
 /// enclosing type (FQ name minus the trailing `+segment`, resolved back to a
 /// real handle); null for a top-level (non-nested) or handle-less type.
-pub fn type_declaring_type(ctx: &VmContext, ty: &Value) -> Value {
+pub(crate) fn type_declaring_type(ctx: &VmContext, ty: &Value) -> Value {
     let td = match type_handle_of(ty) {
         Some(t) => t,
         None => return Value::Null,
@@ -239,7 +239,7 @@ pub fn type_declaring_type(ctx: &VmContext, ty: &Value) -> Value {
 /// type: loaded types whose FQ name is `<this>+<simple>` with no further `+`
 /// (direct children only, mirroring C# `GetNestedTypes()` which excludes deeper
 /// and inherited nesting). Deterministic (sorted). Handle-less → empty.
-pub fn type_nested_types(ctx: &VmContext, ty: &Value) -> Value {
+pub(crate) fn type_nested_types(ctx: &VmContext, ty: &Value) -> Value {
     let td = match type_handle_of(ty) {
         Some(t) => t,
         None => return ctx.heap().alloc_array(Vec::new()),
@@ -260,43 +260,43 @@ pub fn type_nested_types(ctx: &VmContext, ty: &Value) -> Value {
 
 /// `__type_is_abstract(typeObj) -> bool` — true if the class was declared
 /// `abstract`. False for handle-less Types (primitives / arrays).
-pub fn type_is_abstract(ty: &Value) -> bool {
+pub(crate) fn type_is_abstract(ty: &Value) -> bool {
     class_flag_set(ty, crate::zpkg::ir::CLASS_FLAG_ABSTRACT)
 }
 
 /// `__type_is_sealed(typeObj) -> bool` — true if the class was declared
 /// `sealed`. False for handle-less Types.
-pub fn type_is_sealed(ty: &Value) -> bool {
+pub(crate) fn type_is_sealed(ty: &Value) -> bool {
     class_flag_set(ty, crate::zpkg::ir::CLASS_FLAG_SEALED)
 }
 
 /// `__type_is_value_type(typeObj) -> bool` — true for a concrete struct or enum.
-pub fn type_is_value_type(ty: &Value) -> bool {
+pub(crate) fn type_is_value_type(ty: &Value) -> bool {
     type_handle_of(ty).is_some_and(|td| td.is_struct() || td.is_enum())
 }
 
 /// `__type_is_record(typeObj) -> bool` — true if the type was declared `record`.
-pub fn type_is_record(ty: &Value) -> bool {
+pub(crate) fn type_is_record(ty: &Value) -> bool {
     class_flag_set(ty, crate::zpkg::ir::CLASS_FLAG_RECORD)
 }
 
 /// `__type_is_interface(typeObj) -> bool` — true if the reflected type is an
 /// `interface` (its minimal TYPE entry carries the interface flag). Handle-less
 /// Types (primitive / array) → false. add-reflection-interface-class-predicates.
-pub fn type_is_interface(ty: &Value) -> bool {
+pub(crate) fn type_is_interface(ty: &Value) -> bool {
     class_flag_set(ty, crate::zpkg::ir::CLASS_FLAG_INTERFACE)
 }
 
 /// `__type_is_enum(typeObj) -> bool` — true if the reflected type is an `enum`.
 /// Reads CLASS_FLAG_ENUM from the TYPE-section flags byte. add-enum-type-metadata.
-pub fn type_is_enum(ty: &Value) -> bool {
+pub(crate) fn type_is_enum(ty: &Value) -> bool {
     class_flag_set(ty, crate::zpkg::ir::CLASS_FLAG_ENUM)
 }
 
 /// `__type_is_delegate(typeObj) -> bool` — true if the reflected type is a
 /// `delegate` (delegate-as-class TYPE entry). Reads CLASS_FLAG_DELEGATE.
 /// add-delegate-metadata (unify P1-e).
-pub fn type_is_delegate(ty: &Value) -> bool {
+pub(crate) fn type_is_delegate(ty: &Value) -> bool {
     class_flag_set(ty, crate::zpkg::ir::CLASS_FLAG_DELEGATE)
 }
 
@@ -308,7 +308,7 @@ pub fn type_is_delegate(ty: &Value) -> bool {
 /// matching on synthesized Type objects. Handle-less operands (primitive / array
 /// synthetic Types) fall back to FullName equality. `null` source → false.
 /// add-reflection-assignable-from.
-pub fn type_is_assignable_from(ctx: &VmContext, this: &Value, c: &Value) -> bool {
+pub(crate) fn type_is_assignable_from(ctx: &VmContext, this: &Value, c: &Value) -> bool {
     if matches!(c, Value::Null) {
         return false;
     }
@@ -357,7 +357,7 @@ pub fn type_is_assignable_from(ctx: &VmContext, this: &Value, c: &Value) -> bool
 
 /// `__type_is_class(typeObj) -> bool` — true for a reference class type
 /// (incl. `record`). Value types, interfaces and synthetic array Types report false.
-pub fn type_is_class(ty: &Value) -> bool {
+pub(crate) fn type_is_class(ty: &Value) -> bool {
     type_handle_of(ty).is_some_and(|td| {
         !td.is_struct() && !td.is_enum()
             && td.class_flags & crate::zpkg::ir::CLASS_FLAG_INTERFACE == 0
@@ -387,7 +387,7 @@ pub(super) fn is_primitive_type_name(name: &str) -> bool {
 /// the definition `TypeDesc` (the compiler drops instantiation args), so the
 /// open-definition-vs-instantiation distinction (`IsGenericTypeDefinition`) is
 /// not yet expressible and is deferred — see reflection.md.
-pub fn type_is_generic(ty: &Value) -> bool {
+pub(crate) fn type_is_generic(ty: &Value) -> bool {
     type_handle_of(ty)
         .map(|td| !td.type_params().is_empty() || !td.type_args().is_empty())
         .unwrap_or(false)
@@ -397,7 +397,7 @@ pub fn type_is_generic(ty: &Value) -> bool {
 /// primitive (see `is_primitive_type_name`). Primitive Types are name-only (no
 /// `TypeDesc` handle), so read the `Name` / `__fullName` slots written by
 /// `build_type` rather than going through a handle.
-pub fn type_is_primitive(ty: &Value) -> bool {
+pub(crate) fn type_is_primitive(ty: &Value) -> bool {
     matches!(read_obj_slot(ty, "Name"),
              Value::Str(ref s) if is_primitive_type_name(s))
         || matches!(type_full_name(ty),
@@ -421,7 +421,7 @@ pub(super) fn class_flag_set(ty: &Value, bit: u8) -> bool {
 /// `__type_visibility(typeObj) -> int` — the reflected Type's declaration
 /// visibility byte (0=public/1=private/2=protected/3=internal). Handle-less Types
 /// (primitive / array) → 0 (Public).
-pub fn type_visibility(ty: &Value) -> i64 {
+pub(crate) fn type_visibility(ty: &Value) -> i64 {
     type_handle_of(ty).map(|td| td.visibility as i64).unwrap_or(0)
 }
 
@@ -429,89 +429,89 @@ pub fn type_visibility(ty: &Value) -> i64 {
 /// 也不标 `reenters`。`__type_get_type`(`GetType` 的 receiver 版)仍走 type_object
 /// 的旧表(批次 2)。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__type_full_name")]
-    pub fn full_name(ty: &Value) -> Value { type_full_name(ty) }
+    pub(crate) fn full_name(ty: &Value) -> Value { type_full_name(ty) }
 
     #[builtin(name = "__type_get_method", reenters)]
-    pub fn get_method(
+    pub(crate) fn get_method(
         ctx: &VmContext, ty: &Value, name: &crate::object::Str, parameters: &Value,
     ) -> Result<Value, BuiltinError> {
         type_get_method(ctx, ty, name, parameters)
     }
 
     #[builtin(name = "__memberinfo_declaring_type", this = "__declaringTypeOf", reenters)]
-    pub fn member_declaring_type_of(ctx: &VmContext, this: &Value) -> Value { member_declaring_type(ctx, this) }
+    pub(crate) fn member_declaring_type_of(ctx: &VmContext, this: &Value) -> Value { member_declaring_type(ctx, this) }
 
     #[builtin(name = "__type_element", reenters)]
-    pub fn element(ty: &Value) -> Value { type_element(ty) }
+    pub(crate) fn element(ty: &Value) -> Value { type_element(ty) }
 
     #[builtin(name = "__type_base", reenters)]
-    pub fn base(ctx: &VmContext, ty: &Value) -> Value { type_base(ctx, ty) }
+    pub(crate) fn base(ctx: &VmContext, ty: &Value) -> Value { type_base(ctx, ty) }
 
     #[builtin(name = "__type_generic_args")]
-    pub fn generic_args(ctx: &VmContext, ty: &Value) -> Value { type_generic_args(ctx, ty) }
+    pub(crate) fn generic_args(ctx: &VmContext, ty: &Value) -> Value { type_generic_args(ctx, ty) }
 
     #[builtin(name = "__type_is_generic_definition")]
-    pub fn is_generic_definition(ty: &Value) -> bool { type_is_generic_definition(ty) }
+    pub(crate) fn is_generic_definition(ty: &Value) -> bool { type_is_generic_definition(ty) }
 
     #[builtin(name = "__type_generic_definition")]
-    pub fn generic_definition(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn generic_definition(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinError> {
         type_generic_definition(ctx, ty)
     }
 
     #[builtin(name = "__type_interfaces")]
-    pub fn interfaces(ctx: &VmContext, ty: &Value) -> Value { type_interfaces(ctx, ty) }
+    pub(crate) fn interfaces(ctx: &VmContext, ty: &Value) -> Value { type_interfaces(ctx, ty) }
 
     #[builtin(name = "__type_members")]
-    pub fn members(ctx: &VmContext, ty: &Value) -> Value { type_members(ctx, ty) }
+    pub(crate) fn members(ctx: &VmContext, ty: &Value) -> Value { type_members(ctx, ty) }
 
     #[builtin(name = "__type_is_nested")]
-    pub fn is_nested(ty: &Value) -> bool { type_is_nested(ty) }
+    pub(crate) fn is_nested(ty: &Value) -> bool { type_is_nested(ty) }
 
     #[builtin(name = "__type_declaring_type")]
-    pub fn declaring_type(ctx: &VmContext, ty: &Value) -> Value { type_declaring_type(ctx, ty) }
+    pub(crate) fn declaring_type(ctx: &VmContext, ty: &Value) -> Value { type_declaring_type(ctx, ty) }
 
     #[builtin(name = "__type_nested_types")]
-    pub fn nested_types(ctx: &VmContext, ty: &Value) -> Value { type_nested_types(ctx, ty) }
+    pub(crate) fn nested_types(ctx: &VmContext, ty: &Value) -> Value { type_nested_types(ctx, ty) }
 
     #[builtin(name = "__type_is_abstract")]
-    pub fn is_abstract(ty: &Value) -> bool { type_is_abstract(ty) }
+    pub(crate) fn is_abstract(ty: &Value) -> bool { type_is_abstract(ty) }
 
     #[builtin(name = "__type_is_sealed")]
-    pub fn is_sealed(ty: &Value) -> bool { type_is_sealed(ty) }
+    pub(crate) fn is_sealed(ty: &Value) -> bool { type_is_sealed(ty) }
 
     #[builtin(name = "__type_is_value_type")]
-    pub fn is_value_type(ty: &Value) -> bool { type_is_value_type(ty) }
+    pub(crate) fn is_value_type(ty: &Value) -> bool { type_is_value_type(ty) }
 
     #[builtin(name = "__type_is_record")]
-    pub fn is_record(ty: &Value) -> bool { type_is_record(ty) }
+    pub(crate) fn is_record(ty: &Value) -> bool { type_is_record(ty) }
 
     #[builtin(name = "__type_is_interface")]
-    pub fn is_interface(ty: &Value) -> bool { type_is_interface(ty) }
+    pub(crate) fn is_interface(ty: &Value) -> bool { type_is_interface(ty) }
 
     #[builtin(name = "__type_is_enum")]
-    pub fn is_enum(ty: &Value) -> bool { type_is_enum(ty) }
+    pub(crate) fn is_enum(ty: &Value) -> bool { type_is_enum(ty) }
 
     #[builtin(name = "__type_is_delegate")]
-    pub fn is_delegate(ty: &Value) -> bool { type_is_delegate(ty) }
+    pub(crate) fn is_delegate(ty: &Value) -> bool { type_is_delegate(ty) }
 
     #[builtin(name = "__type_is_assignable_from")]
-    pub fn is_assignable_from(ctx: &VmContext, this: &Value, c: &Value) -> bool {
+    pub(crate) fn is_assignable_from(ctx: &VmContext, this: &Value, c: &Value) -> bool {
         type_is_assignable_from(ctx, this, c)
     }
 
     #[builtin(name = "__type_is_class")]
-    pub fn is_class(ty: &Value) -> bool { type_is_class(ty) }
+    pub(crate) fn is_class(ty: &Value) -> bool { type_is_class(ty) }
 
     #[builtin(name = "__type_is_generic")]
-    pub fn is_generic(ty: &Value) -> bool { type_is_generic(ty) }
+    pub(crate) fn is_generic(ty: &Value) -> bool { type_is_generic(ty) }
 
     #[builtin(name = "__type_is_primitive")]
-    pub fn is_primitive(ty: &Value) -> bool { type_is_primitive(ty) }
+    pub(crate) fn is_primitive(ty: &Value) -> bool { type_is_primitive(ty) }
 
     #[builtin(name = "__type_visibility")]
-    pub fn visibility(ty: &Value) -> i64 { type_visibility(ty) }
+    pub(crate) fn visibility(ty: &Value) -> i64 { type_visibility(ty) }
 }

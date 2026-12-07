@@ -24,7 +24,7 @@ string[] cidDiags(string[] srcs) {
     i = 0;
     while (i < cms.Length) {
         int j = 0;
-        while (j < cms[i].DiagCount) { r[k] = cms[i].DiagMsgs[j]; k = k + 1; j = j + 1; }
+        while (j < cms[i].DiagCount) { r[k] = cms[i].DiagMsgs()[j]; k = k + 1; j = j + 1; }
         i = i + 1;
     }
     return r;

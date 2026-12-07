@@ -22,15 +22,15 @@ fn jit_available(ctx: &VmContext) -> bool {
 
 /// 宿主 OS 名。wasm32 报 `"wasm"` 而不是 `consts::OS`（见 [`crate::pal::system::os_name`]），
 /// 否则 `OSKind.Wasm`、`IsWasm()`、`[Skip(platform: "wasm")]` 在 wasm 上都不生效。
-pub fn platform_os() -> &'static str { crate::pal::system::os_name() }
+pub(crate) fn platform_os() -> &'static str { crate::pal::system::os_name() }
 
-pub fn platform_arch() -> &'static str { std::env::consts::ARCH }
+pub(crate) fn platform_arch() -> &'static str { std::env::consts::ARCH }
 
-pub fn platform_family() -> &'static str { std::env::consts::FAMILY }
+pub(crate) fn platform_family() -> &'static str { std::env::consts::FAMILY }
 
 /// Keep in sync with `Std.OSKind` in
 /// `src/libraries/z42.core/src/Platform.z42`.
-pub fn platform_os_kind() -> i64 {
+pub(crate) fn platform_os_kind() -> i64 {
     match platform_os() {
         "linux"   => 1,
         "macos"   => 2,
@@ -47,7 +47,7 @@ pub fn platform_os_kind() -> i64 {
 /// `src/libraries/z42.core/src/Platform.z42`. Names use the .NET-style
 /// short forms (X64 / Arm64 / Wasm / X86); the integer values are what
 /// matters at the ABI boundary.
-pub fn platform_arch_kind() -> i64 {
+pub(crate) fn platform_arch_kind() -> i64 {
     match std::env::consts::ARCH {
         "x86_64"  => 1,
         "aarch64" => 2,
@@ -80,7 +80,7 @@ pub fn platform_arch_kind() -> i64 {
 ///     The vocabulary (and which caps are live) is docs/internals/src/devinfra/test-layout.md §4;
 ///     `xtask check layout` reconciles that list with the pushes below.
 /// Order is stable (declaration order) so probe output is deterministic.
-pub fn platform_caps(ctx: &VmContext) -> Value {
+pub(crate) fn platform_caps(ctx: &VmContext) -> Value {
     let mut caps: Vec<&str> = Vec::new();
     caps.push("program-content-identity");
     if jit_available(ctx) { caps.push("jit"); }
@@ -111,7 +111,7 @@ pub fn platform_caps(ctx: &VmContext) -> Value {
 /// stub — this reports "compiled in", not "executable". The exec-profile support
 /// matrix's *policy overlay* is what marks any `aot_pkgs ≠ []` composition as
 /// `skipped-not-yet` (M9), independent of this list.
-pub fn platform_exec_modes(ctx: &VmContext) -> Value {
+pub(crate) fn platform_exec_modes(ctx: &VmContext) -> Value {
     let mut modes: Vec<&str> = Vec::new();
     if interp_available(ctx) { modes.push("interp"); }
     if jit_available(ctx) { modes.push("jit"); }
@@ -127,27 +127,27 @@ mod platform_tests;
 /// 平台身份迁 builtin ABI v2(P1-8 批次 12):编译期常量全 PURE;caps /
 /// exec_modes 返回数组,实现内直构。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__platform_os", pure)]
-    pub fn os() -> &'static str { platform_os() }
+    pub(crate) fn os() -> &'static str { platform_os() }
 
     #[builtin(name = "__platform_arch", pure)]
-    pub fn arch() -> &'static str { platform_arch() }
+    pub(crate) fn arch() -> &'static str { platform_arch() }
 
     #[builtin(name = "__platform_family", pure)]
-    pub fn family() -> &'static str { platform_family() }
+    pub(crate) fn family() -> &'static str { platform_family() }
 
     #[builtin(name = "__platform_os_kind", pure)]
-    pub fn os_kind() -> i64 { platform_os_kind() }
+    pub(crate) fn os_kind() -> i64 { platform_os_kind() }
 
     #[builtin(name = "__platform_arch_kind", pure)]
-    pub fn arch_kind() -> i64 { platform_arch_kind() }
+    pub(crate) fn arch_kind() -> i64 { platform_arch_kind() }
 
     #[builtin(name = "__platform_caps")]
-    pub fn caps(ctx: &VmContext) -> Value { platform_caps(ctx) }
+    pub(crate) fn caps(ctx: &VmContext) -> Value { platform_caps(ctx) }
 
     #[builtin(name = "__platform_exec_modes")]
-    pub fn exec_modes(ctx: &VmContext) -> Value { platform_exec_modes(ctx) }
+    pub(crate) fn exec_modes(ctx: &VmContext) -> Value { platform_exec_modes(ctx) }
 }

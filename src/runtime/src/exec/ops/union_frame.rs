@@ -78,6 +78,79 @@ fn replace(slot: &mut StructSlot, args: &(impl ArgSource + ?Sized)) -> Result<()
     Ok(())
 }
 
+fn fault(err: anyhow::Error) -> crate::exec::builtin_abi::BuiltinError {
+    crate::exec::builtin_abi::BuiltinError::Internal(err.to_string())
+}
+
+#[z42_macros::builtins]
+pub(crate) mod typed {
+    use super::*;
+    use crate::exec::builtin_abi as abi;
+
+    #[builtin(name = "__union_cell")]
+    pub(crate) fn cell(ctx: &VmContext, value: &Value, index: i64) -> Result<i64, abi::BuiltinError> {
+        read_cell(ctx, value, index).map_err(fault)
+    }
+
+    #[builtin(name = "__union_ref")]
+    pub(crate) fn reference(ctx: &VmContext, value: &Value, index: i64) -> Result<Value, abi::BuiltinError> {
+        read_ref(ctx, value, index).map_err(fault)
+    }
+
+    #[builtin(name = "__union_array_read")]
+    pub(crate) fn array_read(ctx: &VmContext, target: &Value, array: &Value, index: i64) -> Result<(), abi::BuiltinError> {
+        crate::exec::ops::read_union_into(ctx, target, array, index)?;
+        Ok(())
+    }
+
+    #[builtin(name = "__union_static_read", reenters)]
+    pub(crate) fn static_read(ctx: &VmContext, field: &str, target: &Value) -> Result<(), abi::BuiltinError> {
+        crate::exec::ops::read_union(ctx, field, target)?;
+        Ok(())
+    }
+
+    #[builtin(name = "__union_static_write", reenters)]
+    pub(crate) fn static_write(ctx: &VmContext, field: &str, value: &Value) -> Result<(), abi::BuiltinError> {
+        crate::exec::ops::write_union(ctx, field, value)?;
+        Ok(())
+    }
+
+    #[builtin(name = "__union_field_read")]
+    pub(crate) fn field_read(ctx: &VmContext, owner: &Value, name: &str, target: &Value) -> Result<Value, abi::BuiltinError> {
+        Ok(crate::exec::ops::object::union_field::read(ctx, owner, name, target)?)
+    }
+
+    #[builtin(name = "__union_struct_read_word")]
+    pub(crate) fn struct_read_word(ctx: &VmContext, owner: &Value, path: &str) -> Result<i64, abi::BuiltinError> {
+        Ok(crate::exec::ops::object::union_struct::read_word(ctx, owner, path)?)
+    }
+
+    #[builtin(name = "__union_struct_read")]
+    pub(crate) fn struct_read(ctx: &VmContext, owner: &Value, path: &str, target: &Value) -> Result<(), abi::BuiltinError> {
+        Ok(crate::exec::ops::object::union_struct::read(ctx, owner, path, target)?)
+    }
+
+    #[builtin(name = "__union_struct_write")]
+    pub(crate) fn struct_write(ctx: &VmContext, owner: &Value, path: &str, value: &Value) -> Result<(), abi::BuiltinError> {
+        Ok(crate::exec::ops::object::union_struct::write(ctx, owner, path, value)?)
+    }
+}
+
+pub(crate) const STORE: &[crate::exec::builtin_abi::BuiltinDesc] = &[crate::exec::builtin_abi::BuiltinDesc {
+    name: "__union_store",
+    // The destination is followed by cells and references. Its layout
+    // supplies the argument counts, including the optional reference tail.
+    params: &[crate::exec::builtin_abi::ParamKind::Any],
+    ret: crate::exec::builtin_abi::RetKind::Void,
+    flags: crate::exec::builtin_abi::BuiltinFlags { blocking: false, pure: false, reenters: false },
+    call_regs: |ctx, this, regs, indices| store_builtin(ctx, &crate::exec::builtin_abi::RegArgs::new(this, regs, indices)),
+    call_slice: |ctx, args| store_builtin(ctx, args),
+}];
+
+fn store_builtin(ctx: &VmContext, args: &(impl ArgSource + ?Sized)) -> crate::exec::builtin_abi::CallResult {
+    store(ctx, args).map(|()| None).map_err(|err| Box::new(fault(err)))
+}
+
 #[cfg(all(test, z42_test_facade))]
 #[path = "union_frame_tests.rs"]
 mod tests;

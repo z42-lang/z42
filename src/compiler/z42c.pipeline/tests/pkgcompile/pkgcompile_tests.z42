@@ -115,7 +115,7 @@ void test_missing_global_using_reports_e0436() {
     while (ci < art.Cms.Length) {
         int di = 0;
         while (di < art.Cms[ci].DiagCount) {
-            if (art.Cms[ci].DiagMsgs[di].Contains("E0436")) { sawE0436 = true; }
+            if (art.Cms[ci].DiagMsgs()[di].Contains("E0436")) { sawE0436 = true; }
             di = di + 1;
         }
         ci = ci + 1;
@@ -253,7 +253,7 @@ bool _cmsHasCode(CompileArtifacts art, string code) {
         CompiledModuleZ cm = art.Cms[i];
         int di = 0;
         while (di < cm.DiagCount) {
-            if (cm.DiagMsgs[di].Contains(code)) { return true; }
+            if (cm.DiagMsgs()[di].Contains(code)) { return true; }
             di = di + 1;
         }
         i = i + 1;
@@ -792,7 +792,7 @@ void test_unknown_namespace_using_reports() {
     bool sawCode = false;
     int i = 0;
     while (i < art.Cms[0].DiagCount) {
-        if (art.Cms[0].DiagMsgs[i].Contains("E0494")) { sawCode = true; }
+        if (art.Cms[0].DiagMsgs()[i].Contains("E0494")) { sawCode = true; }
         i = i + 1;
     }
     Assert.True(sawCode);

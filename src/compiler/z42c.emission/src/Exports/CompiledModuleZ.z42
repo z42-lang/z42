@@ -8,7 +8,11 @@ using Z42.Core;
 public sealed class CompiledModuleZ {
     public IrModule Module;
     public ExportedModuleZ Exported;   // PS-1：包级提取（全包函数泄漏镜像）
-    public string[] DiagMsgs; public int DiagCount;   // 诊断详情（driver 打印）
+    // 诊断按条保留到入口：级别 / 码 / 位置随条可取（`DiagAt`），渲染后的行由 `DiagMsgs()` 按需物化。
+    private Diagnostic[] _diagItems;   // [0, DiagCount) 有效；容量按倍增
+    private string[] _diagTexts;       // 与 _diagItems 平行：非 null = 已带渲染行（cache meta 回填的诊断只有文本）
+    private string[] _diagView;        // `DiagMsgs()` 的物化结果（长度 = DiagCount）；null = 追加过、待重渲染
+    public int DiagCount;
     public string   Namespace;  // cu 真实 ns（""=无——C# ZbcFile.Namespace 语义；≠ IrModule.Name 的 "main" 缺省）
     public string[] Usings;     public int UsingCount;
     public string[] UsedDepNs;  public int UsedDepNsCount;
@@ -21,24 +25,73 @@ public sealed class CompiledModuleZ {
         this.Module = irm; this.Namespace = ns; this.Usings = usings; this.UsingCount = usingCount;
         this.UsedDepNs = usedDepNs; this.UsedDepNsCount = usedDepNsCount; this.ErrorCount = errorCount;
         this.UsedNs = new string[0];
-        this.DiagMsgs = new string[0]; this.DiagCount = 0;
+        this._diagItems = new Diagnostic[4];
+        this._diagTexts = new string[4];
+        this._diagView = new string[0];
+        this.DiagCount = 0;
     }
 
-    // 诊断进束的**唯一**入口：按 `Diagnostic.Format` 渲染，**只有 Error 级**计入 `ErrorCount`。
-    // 此前六处各自手拼一行、各自决定计不计错：收集期诊断的分发点把每条都算成错误（收集期今天恰好
-    // 只发 error，一旦有 warning 就会让构建失败），E0436 / 全包 W0607 / analyzer 各写一份格式。
-    // `DiagMsgs.Length == DiagCount` 恒成立（cache meta / REPL 等消费方有按数组长度读的）。
+    // 诊断进束的入口只有 `Add` / `AddAll` / `AddRendered` 三个：级别、码、位置随条保留，**只有 Error 级**
+    // 计入 `ErrorCount`。渲染只发生在 `DiagText` / `DiagMsgs()`——别处不要手拼诊断行。
     public void Add(Diagnostic d) {
-        string[] g = new string[this.DiagCount + 1];
-        int k = 0; while (k < this.DiagCount) { g[k] = this.DiagMsgs[k]; k = k + 1; }
-        g[this.DiagCount] = d.Format();
-        this.DiagMsgs = g;
+        this._reserveDiags(this.DiagCount + 1);
+        this._diagItems[this.DiagCount] = d;
+        this._diagTexts[this.DiagCount] = null;
         this.DiagCount = this.DiagCount + 1;
+        this._diagView = null;
         if (d.IsError()) { this.ErrorCount = this.ErrorCount + 1; }
     }
 
     public void AddAll(DiagnosticBag bag) {
+        int n = bag.Count();
+        this._reserveDiags(this.DiagCount + n);
         int i = 0;
-        while (i < bag.Count()) { this.Add(bag.Get(i)); i = i + 1; }
+        while (i < n) { this.Add(bag.Get(i)); i = i + 1; }
+    }
+
+    // cache meta 回填：meta 里只存了渲染后的行。出错的编译不写 cache，回填进来的一律按警告；码与位置
+    // 不还原——这类条目只保证级别（`DiagAt(i).IsError()`）与文本（`DiagText(i)`）。
+    public void AddRendered(string[] lines, int count) {
+        this._reserveDiags(this.DiagCount + count);
+        int i = 0;
+        while (i < count) {
+            this._diagItems[this.DiagCount] = new Diagnostic(DiagnosticSeverity.Warning, "", "", new Span(0, 0, 1, 1, ""));
+            this._diagTexts[this.DiagCount] = lines[i];
+            this.DiagCount = this.DiagCount + 1;
+            i = i + 1;
+        }
+        if (count > 0) { this._diagView = null; }
+    }
+
+    // 第 i 条诊断（0 <= i < DiagCount）。
+    public Diagnostic DiagAt(int i) { return this._diagItems[i]; }
+
+    // 第 i 条诊断渲染后的行（`Diagnostic.Format` 的格式；回填的条目原样返回）。
+    public string DiagText(int i) {
+        string t = this._diagTexts[i];
+        if (t != null) { return t; }
+        return this._diagItems[i].Format();
+    }
+
+    // 渲染后的诊断行，长度 = DiagCount。交出去的数组不随后续追加变化（cache meta 的快照靠这一点）。
+    public string[] DiagMsgs() {
+        if (this._diagView == null) {
+            string[] v = new string[this.DiagCount];
+            int i = 0;
+            while (i < this.DiagCount) { v[i] = this.DiagText(i); i = i + 1; }
+            this._diagView = v;
+        }
+        return this._diagView;
+    }
+
+    private void _reserveDiags(int needed) {
+        if (needed <= this._diagItems.Length) { return; }
+        int cap = this._diagItems.Length * 2;
+        while (cap < needed) { cap = cap * 2; }
+        Diagnostic[] items = new Diagnostic[cap];
+        string[] texts = new string[cap];
+        int i = 0;
+        while (i < this.DiagCount) { items[i] = this._diagItems[i]; texts[i] = this._diagTexts[i]; i = i + 1; }
+        this._diagItems = items; this._diagTexts = texts;
     }
 }

@@ -104,7 +104,10 @@ pub(crate) use active_vm::current_vm;
 /// outcome / forwarding / builtin ABI and dispatch). The frame stack, register
 /// pool, arenas and activation guards are private to execution.
 mod call;
+pub(crate) use ops::union_frame::{typed::DESCS as UNION_FRAME_DESCS, STORE as UNION_FRAME_STORE};
 pub(crate) use call::{invoke_entry, EntryError};
+#[cfg(any(test, feature = "jit-test-support"))]
+pub(crate) use call::builtin_abi::test_builtins::DESCS as TEST_BUILTIN_DESCS;
 pub use call::{
     args, builtin_abi, builtins, forward, frames, indirect_return,
     outcome, stack_alloc, type_param_env,

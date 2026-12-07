@@ -33,8 +33,8 @@ const TYPED: &[&[abi::BuiltinDesc]] = &[
     #[cfg(not(feature = "tls"))]
     crate::corelib::net::unsupported::tls::DESCS,
     crate::corelib::core::array::typed::DESCS,
-    crate::corelib::core::union_frame::typed::DESCS,
-    crate::corelib::core::union_frame::STORE,
+    crate::exec::UNION_FRAME_DESCS,
+    crate::exec::UNION_FRAME_STORE,
 ];
 
 const JOINED: [abi::BuiltinDesc; abi::descs_len(TYPED)] = abi::concat_descs(TYPED);
@@ -47,5 +47,5 @@ pub(crate) const PROVIDERS: &[(&str, &[abi::BuiltinDesc])] = &[
     ("z42_diagnostics", crate::corelib::core::diagnostics::typed::DESCS),
     ("z42_harness", crate::corelib::io::harness::DESCS),
     #[cfg(any(test, feature = "jit-test-support"))]
-    ("z42.test", crate::exec::builtin_abi::test_builtins::DESCS),
+    ("z42.test", crate::exec::TEST_BUILTIN_DESCS),
 ];

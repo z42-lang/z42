@@ -122,7 +122,7 @@ void test_build_module_surfaces_diag_messages() {
     // driver 逐条打印 DiagMsgs；空数组等于「报了个寂寞」。
     CompiledModuleZ cm = IrDump.BuildModuleD("class A { void f() { NoSuchType c; } }", "t.z42", null, null);
     Assert.Equal(true, cm.DiagCount > 0);
-    Assert.Equal(true, cm.DiagMsgs[0].Contains("E0443"));
+    Assert.Equal(true, cm.DiagMsgs()[0].Contains("E0443"));
 }
 
 [Test]

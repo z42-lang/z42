@@ -112,12 +112,12 @@ fn asm_handle_of(this: &Value) -> Result<AssemblyId, BuiltinError> {
 // ── AssemblyLoadContext builtins ─────────────────────────────────────────────
 
 /// `AssemblyLoadContext.Default` (static) → the永驻 root context.
-pub fn lctx_default(ctx: &VmContext) -> Result<Value, BuiltinError> {
+pub(crate) fn lctx_default(ctx: &VmContext) -> Result<Value, BuiltinError> {
     build_loadcontext(ctx, ContextId::ROOT).map_err(BuiltinError::Legacy)
 }
 
 /// `AssemblyLoadContext.CreateCollectible(string name)` (static) → a new collectible context.
-pub fn lctx_create_collectible(ctx: &VmContext, name: &Str) -> Result<Value, BuiltinError> {
+pub(crate) fn lctx_create_collectible(ctx: &VmContext, name: &Str) -> Result<Value, BuiltinError> {
     let name = name.as_ref();
     let cid = ctx.loader().create_collectible_context(name);
     build_loadcontext(ctx, cid).map_err(BuiltinError::Legacy)
@@ -126,7 +126,7 @@ pub fn lctx_create_collectible(ctx: &VmContext, name: &Str) -> Result<Value, Bui
 /// `ctx.Load(string zpkgPath)` (instance) → the loaded `Assembly`.
 /// Phase 1: loads the zpkg into the context's private arena, reflection-visible;
 /// the assembly's functions are NOT yet cross-context executable.
-pub fn lctx_load(ctx: &VmContext, this: &Value, path: &Str) -> Result<Value, BuiltinError> {
+pub(crate) fn lctx_load(ctx: &VmContext, this: &Value, path: &Str) -> Result<Value, BuiltinError> {
     let cid = ctx_handle_of(this)?;
     let path = path.as_ref();
     let aid = ctx.loader().load_context_program(cid, path).map_err(|error| match error {
@@ -145,7 +145,7 @@ pub fn lctx_load(ctx: &VmContext, this: &Value, path: &Str) -> Result<Value, Bui
 /// (`Unload()` throws `InvalidOperationException` before reaching here);
 /// `RootRejected` here is a defensive backstop. Actual arena reclamation is
 /// GC-driven (see `ContextRegistry::reclaim`).
-pub fn lctx_unload(ctx: &VmContext, this: &Value) -> Result<(), BuiltinError> {
+pub(crate) fn lctx_unload(ctx: &VmContext, this: &Value) -> Result<(), BuiltinError> {
     let cid = ctx_handle_of(this)?;
     match ctx.loader().unload_context(cid) {
         UnloadOutcome::Marked | UnloadOutcome::AlreadyUnloading => Ok(()),
@@ -157,21 +157,21 @@ pub fn lctx_unload(ctx: &VmContext, this: &Value) -> Result<(), BuiltinError> {
 }
 
 /// `ctx.Name` (instance getter).
-pub fn lctx_name(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn lctx_name(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
     let cid = ctx_handle_of(this)?;
     let name = ctx.loader().context_name(cid).unwrap_or_default();
     Ok(Value::Str(name.into()))
 }
 
 /// `ctx.IsCollectible` (instance getter).
-pub fn lctx_is_collectible(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn lctx_is_collectible(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
     let cid = ctx_handle_of(this)?;
     let b = ctx.loader().context_is_collectible(cid).unwrap_or(false);
     Ok(Value::Bool(b))
 }
 
 /// `ctx.GetAssemblies()` (instance) → the assemblies loaded into this context.
-pub fn lctx_assemblies(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn lctx_assemblies(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
     let cid = ctx_handle_of(this)?;
     let aids = ctx.loader().context_assemblies(cid);
     let mut out = Vec::with_capacity(aids.len());
@@ -184,21 +184,21 @@ pub fn lctx_assemblies(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinEr
 // ── Assembly builtins ────────────────────────────────────────────────────────
 
 /// `asm.Name` (instance getter).
-pub fn asm_name(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn asm_name(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
     let aid = asm_handle_of(this)?;
     let name = ctx.loader().assembly_name(aid).unwrap_or_default();
     Ok(Value::Str(name.into()))
 }
 
 /// `asm.IsCollectible` (instance getter).
-pub fn asm_is_collectible(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn asm_is_collectible(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
     let aid = asm_handle_of(this)?;
     let b = ctx.loader().assembly_is_collectible(aid);
     Ok(Value::Bool(b))
 }
 
 /// `asm.LoadContext` (instance getter) → the owning context.
-pub fn asm_loadcontext(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn asm_loadcontext(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
     let aid = asm_handle_of(this)?;
     let cid = ctx.loader().assembly_context(aid).unwrap_or(ContextId::ROOT);
     build_loadcontext(ctx, cid).map_err(BuiltinError::Legacy)
@@ -206,7 +206,7 @@ pub fn asm_loadcontext(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinEr
 
 /// `asm.GetTypes()` (instance) → the types defined by this assembly, each
 /// stamped with its `__asmId` so `IsCollectible` / `Assembly` resolve.
-pub fn asm_get_types(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn asm_get_types(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
     let aid = asm_handle_of(this)?;
     let tds = ctx.loader().assembly_types(aid);
     let mut out = Vec::with_capacity(tds.len());
@@ -223,7 +223,7 @@ pub fn asm_get_types(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinErro
 /// live VM, so its attributes / signature / `Invoke` are available once the module is also
 /// loaded executable (`Std.Runtime.ModuleLoader.Load`); a reflect-only projection still
 /// lists the names.
-pub fn asm_get_functions(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn asm_get_functions(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
     let aid = asm_handle_of(this)?;
     let names = ctx.loader().assembly_function_names(aid);
     let mut out = Vec::with_capacity(names.len());
@@ -237,14 +237,14 @@ pub fn asm_get_functions(ctx: &VmContext, this: &Value) -> Result<Value, Builtin
 // ── Type collectibility builtins ─────────────────────────────────────────────
 
 /// `Type.IsCollectible` (instance getter).
-pub fn type_is_collectible(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn type_is_collectible(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
     let aid = type_asm_id(std::slice::from_ref(this));
     let b = ctx.loader().assembly_is_collectible(aid);
     Ok(Value::Bool(b))
 }
 
 /// `Type.Assembly` (instance getter) → the assembly that defines this type.
-pub fn type_assembly(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn type_assembly(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
     let aid = type_asm_id(std::slice::from_ref(this));
     build_assembly(ctx, aid).map_err(BuiltinError::Legacy)
 }
@@ -256,58 +256,58 @@ mod assemblyloadcontext_tests;
 /// 装载上下文域迁 builtin ABI v2(P1-8 批次 7):除 `__lctx_load`(装载包,保守
 /// `reenters`)外都是纯查询 / 合成(注册表读 + 句柄对象构造),不执行 z42 代码。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__lctx_default")]
-    pub fn default_ctx(ctx: &VmContext) -> Result<Value, BuiltinError> { lctx_default(ctx) }
+    pub(crate) fn default_ctx(ctx: &VmContext) -> Result<Value, BuiltinError> { lctx_default(ctx) }
 
     #[builtin(name = "__lctx_create_collectible")]
-    pub fn create_collectible(ctx: &VmContext, name: &Str) -> Result<Value, BuiltinError> {
+    pub(crate) fn create_collectible(ctx: &VmContext, name: &Str) -> Result<Value, BuiltinError> {
         lctx_create_collectible(ctx, name)
     }
 
     #[builtin(name = "__lctx_load", reenters)]
-    pub fn load(ctx: &VmContext, this: &Value, path: &Str) -> Result<Value, BuiltinError> {
+    pub(crate) fn load(ctx: &VmContext, this: &Value, path: &Str) -> Result<Value, BuiltinError> {
         lctx_load(ctx, this, path)
     }
 
     #[builtin(name = "__lctx_unload")]
-    pub fn unload(ctx: &VmContext, this: &Value) -> Result<(), BuiltinError> { lctx_unload(ctx, this) }
+    pub(crate) fn unload(ctx: &VmContext, this: &Value) -> Result<(), BuiltinError> { lctx_unload(ctx, this) }
 
     #[builtin(name = "__lctx_name")]
-    pub fn name(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { lctx_name(ctx, this) }
+    pub(crate) fn name(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { lctx_name(ctx, this) }
 
     #[builtin(name = "__lctx_is_collectible")]
-    pub fn is_collectible(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn is_collectible(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
         lctx_is_collectible(ctx, this)
     }
 
     #[builtin(name = "__lctx_assemblies")]
-    pub fn assemblies(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn assemblies(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
         lctx_assemblies(ctx, this)
     }
 
     #[builtin(name = "__asm_name")]
-    pub fn asm_name_of(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { asm_name(ctx, this) }
+    pub(crate) fn asm_name_of(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { asm_name(ctx, this) }
 
     #[builtin(name = "__asm_is_collectible")]
-    pub fn asm_is_coll(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { asm_is_collectible(ctx, this) }
+    pub(crate) fn asm_is_coll(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { asm_is_collectible(ctx, this) }
 
     #[builtin(name = "__asm_loadcontext")]
-    pub fn asm_lctx(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { asm_loadcontext(ctx, this) }
+    pub(crate) fn asm_lctx(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { asm_loadcontext(ctx, this) }
 
     #[builtin(name = "__asm_get_types")]
-    pub fn asm_types(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { asm_get_types(ctx, this) }
+    pub(crate) fn asm_types(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { asm_get_types(ctx, this) }
 
     #[builtin(name = "__asm_get_functions")]
-    pub fn asm_fns(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { asm_get_functions(ctx, this) }
+    pub(crate) fn asm_fns(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { asm_get_functions(ctx, this) }
 
     #[builtin(name = "__type_is_collectible")]
-    pub fn type_is_coll(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn type_is_coll(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
         type_is_collectible(ctx, this)
     }
 
     #[builtin(name = "__type_assembly")]
-    pub fn type_asm(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { type_assembly(ctx, this) }
+    pub(crate) fn type_asm(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> { type_assembly(ctx, this) }
 }

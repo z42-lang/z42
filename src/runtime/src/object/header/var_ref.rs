@@ -4,8 +4,7 @@
 use std::alloc::{alloc, handle_alloc_error, Layout};
 use std::ptr::NonNull;
 
-use crate::object::header::block::{payload_ptr_of, BlockType, GcBlockHeader, FIRST_GEN};
-use crate::gc::var_region::{class_for, CHUNK_ALIGN};
+use crate::object::header::block::{payload_ptr_of, BlockType, GcBlockHeader, BLOCK_ALIGN, FIRST_GEN};
 
 /// Mask isolating the 48-bit header address from a tagged handle (64-bit targets).
 #[cfg(target_pointer_width = "64")]
@@ -404,10 +403,15 @@ impl VarGcRef {
     /// bounded set. **Production execution always has an active ambient heap**, so
     /// this path is never taken on a hot path. Callers write the payload through
     /// [`payload_as_ptr`](Self::payload_as_ptr) before reading it back.
+    fn standalone_layout(payload: usize) -> Layout {
+        let total = GcBlockHeader::DATA_OFFSET.saturating_add(payload).max(BLOCK_ALIGN);
+        let size = (total + BLOCK_ALIGN - 1) & !(BLOCK_ALIGN - 1);
+        Layout::from_size_align(size, BLOCK_ALIGN).expect("leak block layout")
+    }
+
     pub fn alloc_leaked(payload: usize, block_type: BlockType) -> Self {
-        let (footprint, _) = class_for(payload);
-        let layout = Layout::from_size_align(footprint, CHUNK_ALIGN).expect("leak block layout");
-        // SAFETY: non-zero layout (footprint >= MIN_BLOCK); leaked (never freed).
+        let layout = Self::standalone_layout(payload);
+        // SAFETY: non-zero layout (size >= BLOCK_ALIGN); leaked (never freed).
         let raw = unsafe { alloc(layout) };
         let header = NonNull::new(raw as *mut GcBlockHeader).unwrap_or_else(|| handle_alloc_error(layout));
         // SAFETY: fresh 8-aligned allocation large enough for the header + `payload` bytes.
@@ -426,8 +430,7 @@ impl VarGcRef {
     #[cfg(all(test, z42_test_facade))]
     pub fn leak_for_test<T>(value: T, block_type: BlockType) -> Self {
         let payload = std::mem::size_of::<T>();
-        let (footprint, _) = class_for(payload);
-        let layout = Layout::from_size_align(footprint, CHUNK_ALIGN).expect("leak layout");
+        let layout = Self::standalone_layout(payload);
         // SAFETY: non-zero layout; leaked (never freed) — acceptable for test fixtures.
         let raw = unsafe { alloc(layout) };
         let header = NonNull::new(raw as *mut GcBlockHeader).unwrap_or_else(|| handle_alloc_error(layout));

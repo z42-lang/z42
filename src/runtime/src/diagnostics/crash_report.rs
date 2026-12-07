@@ -66,7 +66,7 @@ pub(crate) fn install(crash_dir: impl FnOnce() -> Option<&'static std::path::Pat
 
     // Register the z42 crash `handler` for the 5 fatal signals (OS primitive).
     if signal::register_fatal_handlers(handler) {
-        tracing::debug!("OS signal handlers installed for SIGSEGV/SIGABRT/SIGFPE/SIGILL/SIGBUS");
+        crate::tracing::debug!("OS signal handlers installed for SIGSEGV/SIGABRT/SIGFPE/SIGILL/SIGBUS");
     }
 }
 
@@ -79,7 +79,7 @@ fn open_crash_report_fd(dir_path: &std::path::Path) {
     let path = dir_path.join(format!("z42vm-crash-{ts_ns}.txt"));
 
     if let Err(e) = std::fs::create_dir_all(dir_path) {
-        tracing::warn!("Z42_CRASH_DIR {} create failed: {e}; OS signal reports go to stderr only", dir_path.display());
+        crate::tracing::warn!("Z42_CRASH_DIR {} create failed: {e}; OS signal reports go to stderr only", dir_path.display());
         return;
     }
     match std::fs::OpenOptions::new()
@@ -90,11 +90,11 @@ fn open_crash_report_fd(dir_path: &std::path::Path) {
         Ok(file) => {
             if let Some(fd) = signal::leak_fd(file) {
                 SIGNAL_CRASH_FD.store(fd, Ordering::SeqCst);
-                tracing::debug!("signal crash report fd opened: {}", path.display());
+                crate::tracing::debug!("signal crash report fd opened: {}", path.display());
             }
         }
         Err(e) => {
-            tracing::warn!("Z42_CRASH_DIR {} not writable: {e}; OS signal reports go to stderr only", path.display());
+            crate::tracing::warn!("Z42_CRASH_DIR {} not writable: {e}; OS signal reports go to stderr only", path.display());
         }
     }
 }

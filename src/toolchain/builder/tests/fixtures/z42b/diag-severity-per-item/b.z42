@@ -1,0 +1,8 @@
+namespace Mixed;
+
+// W0607：这个文件用不到 Std.Text
+using Std.Text;
+
+public static class B {
+    public static int One() { return 1; }
+}

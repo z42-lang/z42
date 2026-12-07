@@ -178,7 +178,7 @@ pub(super) fn type_has_no_arg_ctor(ctx: &VmContext, name: &str) -> bool {
 /// this change**. Static contexts and type params inherited from a generic base
 /// therefore keep their previous behaviour rather than silently resolving to a
 /// plausible-but-wrong type.
-pub fn class_type_arg(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::object::Str) -> Value {
+pub(crate) fn class_type_arg(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::object::Str) -> Value {
     if idx < 0 {
         return make_constructed_type(ctx, "T", &[]);
     }
@@ -197,7 +197,7 @@ pub fn class_type_arg(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::ob
 /// `default(T)` yielded `null` instead of `0` (measured). Widening the instruction would mean
 /// a zbc format bump plus the two-nightly bootstrap dance; a builtin delivers the same
 /// semantics with neither (same precedent as `__class_type_arg`).
-pub fn class_default(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::object::Str) -> Value {
+pub(crate) fn class_default(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::object::Str) -> Value {
     if idx < 0 {
         return Value::Null;
     }
@@ -238,7 +238,7 @@ pub(super) fn class_type_arg_name(recv: &Value, idx: usize) -> Option<String> {
 /// `List<int>`). Preserves the resolved argument Types (z42's reified type-erasure means
 /// no monomorphization/codegen). Validates arg count + `where` constraints
 /// (Q3 safety) before constructing.
-pub fn type_make_generic(ctx: &VmContext, def: &Value, arg_types_arr: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn type_make_generic(ctx: &VmContext, def: &Value, arg_types_arr: &Value) -> Result<Value, BuiltinError> {
     let arg = |m: String| BuiltinError::Argument(m);
     let def_td = type_handle_of(def)
         .ok_or_else(|| arg("MakeGenericType: receiver is not a type handle".into()))?;
@@ -282,21 +282,21 @@ pub fn type_make_generic(ctx: &VmContext, def: &Value, arg_types_arr: &Value) ->
 /// `MakeGenericType` 的约束校验只查类型表,不执行 z42 代码,不标 `reenters`;
 /// 违约 → `ArgumentException`(同 C#)。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__class_type_arg")]
-    pub fn type_arg_of(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::object::Str) -> Value {
+    pub(crate) fn type_arg_of(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::object::Str) -> Value {
         super::class_type_arg(ctx, recv, idx, owner)
     }
 
     #[builtin(name = "__class_default")]
-    pub fn default_of(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::object::Str) -> Value {
+    pub(crate) fn default_of(ctx: &VmContext, recv: &Value, idx: i64, owner: &crate::object::Str) -> Value {
         super::class_default(ctx, recv, idx, owner)
     }
 
     #[builtin(name = "__type_make_generic")]
-    pub fn make_generic(ctx: &VmContext, def: &Value, arg_types: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn make_generic(ctx: &VmContext, def: &Value, arg_types: &Value) -> Result<Value, BuiltinError> {
         type_make_generic(ctx, def, arg_types)
     }
 }

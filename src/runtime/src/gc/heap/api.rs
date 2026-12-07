@@ -43,13 +43,13 @@ impl Heap {
 
     /// Replace the external root provider used by marking and, when the
     /// provider supplies root categories, by heap diagnostics.
-    pub fn set_external_root_scanner(&self, scanner: ExternalRootScanner) {
+    pub(crate) fn set_external_root_scanner(&self, scanner: ExternalRootScanner) {
         *self.external_root_scanner.lock() = Some(scanner);
     }
 
     /// **add-lazy-context-unload **: wire the collectible-context
     /// reclaimer. Drives `Unloading` context reclamation on major STW collects.
-    pub fn set_context_reclaimer(&self, hook: ContextReclaimHook) {
+    pub(crate) fn set_context_reclaimer(&self, hook: ContextReclaimHook) {
         *self.context_reclaimer.lock() = Some(hook);
     }
 
@@ -296,7 +296,7 @@ impl Heap {
 
 
 
-    pub fn retire_parked_tlab(&self, slot: &crate::gc::tlab::ParkedTlabSlot) {
+    pub(crate) fn retire_parked_tlab(&self, slot: &crate::gc::tlab::ParkedTlabSlot) {
         if let Some(p) = slot.take() { Heap::retire_claims(self, p) }
     }
 

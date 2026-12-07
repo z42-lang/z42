@@ -71,8 +71,7 @@ void _workloadInstallLocal(ParseResult r, string wl, string from, string runtime
     string wlDest = Path.Join(_workloadsDir(ver), wl);
     if (from.Length > 0) {
         if (Directory.Exists(wlDest)) { Directory.Delete(wlDest, true); }
-        Directory.Create(wlDest);
-        _copyTree(from, wlDest);
+        Directory.Copy(from, wlDest, true);
         Console.WriteLine("workload " + wl + " (" + ver + ") → " + wlDest);
     } else if (!Directory.Exists(wlDest)) {
         ConsoleError.WriteLine("z42 workload install: workload '" + wl + "' (" + ver + ") not installed;");
@@ -92,8 +91,7 @@ void _workloadInstallLocal(ParseResult r, string wl, string from, string runtime
         }
         string rtDest = Path.Join(Path.Join(_runtimesDir(), rid), ver);
         if (Directory.Exists(rtDest)) { Directory.Delete(rtDest, true); }
-        Directory.Create(rtDest);
-        _copyTree(runtimeFrom, rtDest);
+        Directory.Copy(runtimeFrom, rtDest, true);
         Console.WriteLine("runtime " + rid + " (" + ver + ") → " + rtDest);
         _bedRuntimeIntoWorkload(wlDest, rtDest, rid, ver);
     }
@@ -277,19 +275,6 @@ void _cmdWorkloadUninstall(ParseResult r) {
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────────
-
-// Recursive directory copy (stdlib has no Directory.Copy yet). Copy order is
-// irrelevant for correctness (every entry is copied — not a first-wins register,
-// so load-order determinism rule sort-before-iterate doesn't apply).
-void _copyTree(string src, string dst) {
-    Directory.Create(dst);
-    foreach (var name in Directory.Enumerate(src)) {
-        string s = Path.Join(src, name);
-        string d = Path.Join(dst, name);
-        if (Directory.Exists(s)) { _copyTree(s, d); }
-        else { File.Copy(s, d); }
-    }
-}
 
 // Read [package].version from a package manifest.toml, or "" if absent.
 string _workloadVersionFromManifest(string dir) {
