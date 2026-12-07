@@ -66,7 +66,7 @@ CheckSpec[] _xtaskContracts() {
         new CheckSpec("gate-stages", "stage runner registry, required and skipped stages, short circuit and exit codes", () => _selfcheckGateStages()),
         new CheckSpec("lib-discovery", "workspace members, declared package names and test / bench shards", () => _selfcheckLibDiscovery()),
         new CheckSpec("ci-shell-scanner", "the ci-shell scan reports only references that would trip set -u", () => _selfcheckCiShell()),
-        new CheckSpec("rid-derivation", "host RID detection and workflow projection parsing", () => _selfcheckRidDerivation()),
+        new CheckSpec("rid-derivation", "host RID detection, shared std naming and workflow projection parsing", () => _selfcheckRidDerivation()),
         new CheckSpec("diagcodes-scanner", "the diagnostic registration checks on an isolated fixture repository", () => _selfcheckDiagCodes(_root())),
         new CheckSpec("bundle-selection", "embedded bundle RID category sampling and full shard coverage", () => _selfcheckBundleSelection(_root())),
         new CheckSpec("self-host-sections", "fixpoint comparison ignores BLID and compares every other section", () => _selfcheckSelfHostSections()),

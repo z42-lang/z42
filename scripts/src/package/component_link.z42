@@ -46,8 +46,7 @@ void _plRuntimeDynamic(_PkgLayout L, string rid) {
             L.Expect(ids[ids.Length - 1].Trim() == "@rpath/" + name, name + " relocatable identity", "absolute or missing install name");
         }
     }
-    string pattern = Platform.IsWindows() ? "std-*.dll" : (Platform.IsMacOS() ? "libstd-*.dylib" : "libstd-*.so");
-    L.Expect(Path.Glob(L.P("native"), pattern).Length == 1, "matching shared Rust std", "missing or ambiguous");
+    L.Expect(Path.Glob(L.P("native"), _componentStdPattern()).Length == 1, "matching shared Rust std", "missing or ambiguous");
     L.Absent("native/libz42.a", "dynamic pack does not provide a static embedding library");
     L.Absent("native/z42.lib", "dynamic pack does not provide a static embedding library");
     if (rid.StartsWith("windows-")) {

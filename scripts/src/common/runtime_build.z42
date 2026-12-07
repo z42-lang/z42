@@ -63,12 +63,16 @@ void _componentCopyStd(string native, string target = "") {
     _componentStageStd(stdDir, native, _componentStdPattern(target));
 }
 
+// 共享 Rust std 的文件名模式，只有这一处判定：按 cargo triple（留空 = 本机）。按 RID 取用的调用方走
+// _stdPatternForRid——按 RID 名字前缀猜会把 iOS 落到 .so。
 string _componentStdPattern(string target = "") {
     bool windows = target.Length == 0 ? Platform.IsWindows() : target.Contains("windows");
     bool apple = target.Length == 0 ? Platform.IsMacOS() : target.Contains("apple");
     string suffix = windows ? ".dll" : (apple ? ".dylib" : ".so");
     return (windows ? "std-*" : "libstd-*") + suffix;
 }
+
+string _stdPatternForRid(string rid) { return _componentStdPattern(_ridToCargo(rid)); }
 
 void _componentStageStd(string source, string destination, string pattern) {
     string[] std = Path.Glob(source, pattern);
