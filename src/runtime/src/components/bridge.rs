@@ -244,7 +244,7 @@ pub unsafe fn install_profiler_backend(
 /// Inspect a loaded program in the packaged-component and JIT verification harnesses.
 #[cfg(any(feature = "shared-core", feature = "jit-test-support"))]
 #[doc(hidden)]
-pub fn verification_context(program: &crate::host::LoadedProgram) -> &VmContext {
+pub fn verification_context(program: &crate::vm::LoadedProgram) -> &VmContext {
     program.context()
 }
 
@@ -266,8 +266,8 @@ pub fn test_request_auto_collect(ctx: &VmContext) {
 
 #[cfg(feature = "jit-test-support")]
 #[doc(hidden)]
-pub fn test_loaded_program(ctx: std::pin::Pin<Box<VmContext>>, mode: crate::zpkg::ExecMode, entry: Option<String>) -> anyhow::Result<crate::host::LoadedProgram> {
-    crate::host::LoadedProgram::new(ctx, mode, entry)
+pub fn test_loaded_program(ctx: std::pin::Pin<Box<VmContext>>, mode: crate::zpkg::ExecMode, entry: Option<String>) -> anyhow::Result<crate::vm::LoadedProgram> {
+    crate::vm::LoadedProgram::new(ctx, mode, entry)
 }
 
 /// Bind test factories through the same role validation and attach path as a loaded program.
@@ -313,8 +313,8 @@ pub fn test_embedding_hello() -> Option<(&'static [u8], &'static str)> {
 #[cfg(feature = "jit-test-support")]
 #[doc(hidden)]
 pub fn test_host_jit_compiled() -> bool {
-    crate::host::first_loaded_program().is_some_and(|program| {
-        crate::diagnostics::capture_counters(program.context()).0.jit_methods_compiled > 0
+    crate::vm::vm_cores_snapshot().iter().any(|core| {
+        core.diagnostics().snapshot(core.threads()).jit_methods_compiled > 0
     })
 }
 
