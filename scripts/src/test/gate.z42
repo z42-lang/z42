@@ -173,9 +173,10 @@ bool _skipHas(string skip, string stage) {
     return skip.Length > 0 && _strIn(_splitWords(skip.Replace(",", " ")), stage);
 }
 
-// stage 的名称、skip 键、改动分流类别与执行函数只在此登记；列表只读元数据，不调用 Body。
-// Changes 是 `test changed` 跳过它的依据："" = 恒跑（构建波、goldens、秒级的全仓静态检查）；
-// "rust" = 只随 Rust 运行时改动；"z42" = 执行 z42 代码，编译器 / stdlib / 运行时的改动都影响它。
+// 需要构建产物的 stage 的名称、skip 键、改动分流类别与执行函数只在此登记；列表只读元数据，不调用 Body。
+// 秒级的静态检查与种子 SDK 契约回归不在表里重复登记，由 _checkStages 从检查登记表组合。
+// Changes 是 `test changed` 跳过它的依据："" = 恒跑（构建波、goldens）；"rust" = 只随 Rust 运行时改动；
+// "z42" = 执行 z42 代码，编译器 / stdlib / 运行时的改动都影响它。
 // benchProjects / testProjects 为 null 时对应 stage 跑全部单元工程；按改动范围的 gate 传入计划点名的包。
 class GateStage {
     public string Key;
@@ -191,7 +192,7 @@ class GateStage {
 }
 
 GateStage[] _gateStages(bool noBuild, string[] benchProjects = null, string[] testProjects = null) {
-    return new GateStage[]{
+    GateStage[] product = new GateStage[]{
         new GateStage("", "build wave (debug vm + regen)", () => _gateBuildWave(noBuild)),
         new GateStage("rust-units", "rust units (lib tests + test-target build)", "rust", () => _testRuntimeUnits()),
         // interp 本地必跑；JIT 由独立 CI job 覆盖。
@@ -207,20 +208,28 @@ GateStage[] _gateStages(bool noBuild, string[] benchProjects = null, string[] te
         new GateStage("bench", "stdlib [Benchmark]", "z42",
             () => _testLibCore("bench", benchProjects == null ? _allUnitProjects(_root(), "bench") : benchProjects,
                 true, "", "4", "interp", null, "", "", "")),
-        new GateStage("targets", "manifest targets ([[test]] + [[example]])", "z42", () => _gateTargets()),
+        new GateStage("targets", "manifest targets + z42b contract smokes", "z42", () => _gateTargets()),
         new GateStage("examples", "examples (learn book transcripts)", "z42", () => _gateExamples()),
-        new GateStage("docs", "docs (relative links)", () => _testDocs(_root())),
         new GateStage("compiler", "compiler", "z42", () => _testCompiler(true)),
-        new GateStage("gcgen", "gc modes (z42c.semantics build)", "z42", () => _testGcModes()),
-        new GateStage("vscode", "vscode-syntax", () => _testVscodeSyntax()),
-        new GateStage("diagcodes", "diagcodes", () => _checkDiagCodes()),
-        new GateStage("flows", "flow planner and CI control regressions", () => _checkFlows()),
-        new GateStage("ci-shell", "ci-shell", () => _checkCiShell()),
-        new GateStage("proc-env", "proc-env", () => _checkProcEnv()),
-        new GateStage("layout", "layout", () => _checkLayout()),
-        new GateStage("versions", "versions", () => _checkVersions()),
-        new GateStage("doc-lints", "doc-lints", () => _checkDocLints())
+        new GateStage("gcgen", "gc modes (z42c.semantics build)", "z42", () => _testGcModes())
     };
+    var stages = new List<GateStage>();
+    foreach (var stage in product) { stages.Add(stage); }
+    foreach (var stage in _checkStages()) { stages.Add(stage); }
+    return stages.ToArray();
+}
+
+// GREEN 的静态部分从检查登记表组合：进 GREEN 的叶子各占一个 stage（skip 键就是 `xtask check` 的名字），
+// 只依赖种子 SDK 的契约回归合成一个 stage。都恒跑：守的是全仓不变量，秒级。
+GateStage[] _checkStages() {
+    var stages = new List<GateStage>();
+    foreach (var check in _checks()) {
+        if (check.Stage.Length == 0) { continue; }
+        stages.Add(new GateStage(check.Name, check.Stage, check.Body));
+    }
+    stages.Add(new GateStage("xtask-contracts", "xtask contracts (seed SDK)",
+        () => _runChecks(_xtaskContracts(), "xtask contracts")));
+    return stages.ToArray();
 }
 
 // debug VM 先于 regen，避免陈旧 VM 缺新增 builtin 而使整个构建波提前失败。
@@ -255,7 +264,8 @@ string _unknownGateSkip(GateStage[] stages, string skip) {
     return "";
 }
 
-int _runGateStages(GateStage[] stages, string skip, List<StageTiming> log) {
+// announce=false 时不打 stage 首尾行：stage 编排的自检会嵌套调用它，假的 `=== stage:` 行会混进真实日志。
+int _runGateStages(GateStage[] stages, string skip, List<StageTiming> log, bool announce = true) {
     string bad = _unknownGateSkip(stages, skip);
     if (bad.Length > 0) {
         ConsoleError.WriteLine("error: unknown gate stage in --skip: " + bad + " (see xtask test --list)");
@@ -263,18 +273,18 @@ int _runGateStages(GateStage[] stages, string skip, List<StageTiming> log) {
     }
     foreach (var stage in stages) {
         if (stage.Key.Length > 0 && _skipHas(skip, stage.Key)) { continue; }
-        Console.WriteLine("\n=== stage: " + stage.Name + " ===");
+        if (announce) { Console.WriteLine("\n=== stage: " + stage.Name + " ==="); }
         Stopwatch sw = Stopwatch.StartNew();
         int rc = stage.Body();
         if (rc != 0) { return rc; }
         long ms = sw.Elapsed().TotalMilliseconds();
         log.Add(new StageTiming(stage.Name, ms));
-        Console.WriteLine("--- stage: " + stage.Name + " — " + _fmtDur(ms) + " ---");
+        if (announce) { Console.WriteLine("--- stage: " + stage.Name + " — " + _fmtDur(ms) + " ---"); }
     }
     return 0;
 }
 
-// 顺序、首败短路、skip 与只读列表均消费同一张 stage 表。
+// 顺序、首败短路、skip 与只读列表均消费同一张 stage 表；静态部分见 _checkStages。
 int _testAll(bool noBuild, string skip, string[] benchProjects = null, string[] testProjects = null) {
     Stopwatch sw = _procStart("test");
     List<StageTiming> log = new List<StageTiming>();

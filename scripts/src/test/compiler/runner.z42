@@ -8,7 +8,6 @@ using Std.Time;
 // 同 _stdlibList）。noBuild=true 时复用已有 release VM、gen1 和 stdlib，仍实际重建 gen2。
 int _testCompiler(bool noBuild) {
     Stopwatch sw = _procStart("test compiler");
-    _selfcheckSelfHostSections();
     if (!noBuild) {
         int bc = _buildCompiler();
         if (bc != 0) { return bc; }

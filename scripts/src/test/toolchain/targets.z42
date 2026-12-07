@@ -76,30 +76,40 @@ int _testTargetsCore(string root, string kind, string name, bool noBuild) {
     }
     // z42b behaviour smokes — only on the full (unnamed) `test` run, so bench /
     // named-target runs don't duplicate them.
-    if (kind == "test" && name.Length == 0) {
-        failed = failed + _testBuilderCliFixtures(root, tt);
-        failed = failed + _selfcheckFixtureTargets(root, tt);
-        failed = failed + _smokeDevTargetInternal(root, tt);
-        failed = failed + _smokeReuseParentMissing(root, tt);
-        failed = failed + _smokeBundleHost(root, tt);
-        failed = failed + _smokeGoldenBundleHost(root, tt);
-        failed = failed + _selfcheckBundleSelection(root);
-        failed = failed + _selfcheckBundleCompileFailure(root);
-        failed = failed + _selfcheckGateStages();
-        failed = failed + _selfcheckLibDiscovery();
-        failed = failed + _selfcheckTestProjects(root, tt);
-        failed = failed + _selfcheckDiagCodes(root);
-        failed = failed + _selfcheckCiShell();
-        failed = failed + _selfcheckRidDerivation();
-        failed = failed + _smokeHookPlugin(root, tt);
-    }
+    int smokeFailed = 0;
+    if (kind == "test" && name.Length == 0) { smokeFailed = _smokeBuilderContracts(root, tt); }
     Console.WriteLine("");
     if (failed > 0) {
         Console.WriteLine("  ❌ manifest-target " + label + ": " + failed.ToString() + " failure(s)");
         return 1;
     }
+    if (smokeFailed > 0) { return 1; }
     Console.WriteLine("  ✅ manifest-target " + label + ": all passed (" + matched.ToString() + " target(s))");
     return 0;
+}
+
+// 需要 release 工具链的 z42b 契约冒烟：与 manifest targets 同用这一份刚就位的工具链，所以住在本 stage。
+// 只依赖种子 SDK 的回归不在这里（见 check/registry.z42 的 `_xtaskContracts`），每个回归只有一个挂载点。
+// 返回失败数；失败各报各的，不记到 manifest targets 名下。
+int _smokeBuilderContracts(string root, TargetTooling tt) {
+    Console.WriteLine("\n── z42b contract smokes ──");
+    int failed = 0;
+    failed = failed + _testBuilderCliFixtures(root, tt);
+    failed = failed + _selfcheckFixtureTargets(root, tt);
+    failed = failed + _smokeDevTargetInternal(root, tt);
+    failed = failed + _smokeReuseParentMissing(root, tt);
+    failed = failed + _smokeBundleHost(root, tt);
+    failed = failed + _smokeGoldenBundleHost(root, tt);
+    // 要编 bundle、走 bundle 宿主，缺 release VM 就跑不了：它属于这一组，不属于种子 SDK 的契约回归。
+    failed = failed + _selfcheckBundleCompileFailure(root);
+    failed = failed + _selfcheckTestProjects(root, tt);
+    failed = failed + _smokeHookPlugin(root, tt);
+    if (failed > 0) {
+        Console.WriteLine("  ❌ z42b contract smokes: " + failed.ToString() + " failure(s)");
+    } else {
+        Console.WriteLine("  ✅ z42b contract smokes: all passed");
+    }
+    return failed;
 }
 
 // dev-target internal smoke: 驱动 `z42b test <toml>` **按 [[test]] 目标编译 + 运行**，锁住两条性质：

@@ -1,0 +1,112 @@
+// 静态检查与契约回归的登记表：`xtask check <name>`、GREEN 的静态 stage 与 docs / xtask 两个聚合都只读这一张表。
+// 加、删、改名只改这里；一个检查只登记一次，聚合与 GREEN stage 都从表里组合出来。
+namespace Z42Xtask;
+
+using Std.IO;
+using Std.Collections;
+
+// 一个可以单跑的检查。Name 既是 `xtask check` 的子命令名，也是它作为 GREEN stage 时的 skip 键；
+// Stage 为空表示不进 GREEN（要 cargo 或归档工具的契约测试）；Groups 是所属聚合，空格分隔。
+class CheckSpec {
+    public string Name;
+    public string Description;
+    public string Stage;
+    public string Groups;
+    public Func<int> Body;
+    public CheckSpec(string name, string description, Func<int> body) {
+        this.Name = name; this.Description = description; this.Stage = ""; this.Groups = ""; this.Body = body;
+    }
+    public CheckSpec(string name, string description, string stage, string groups, Func<int> body) {
+        this.Name = name; this.Description = description; this.Stage = stage; this.Groups = groups; this.Body = body;
+    }
+    public bool InGroup(string group) { return _strIn(_splitWords(this.Groups), group); }
+}
+
+// 聚合是 CLI 的入口名，成员由叶子上的 Groups 决定。
+class CheckGroup {
+    public string Name;
+    public string Description;
+    public CheckGroup(string name, string description) { this.Name = name; this.Description = description; }
+}
+
+CheckGroup[] _checkGroups() {
+    return new CheckGroup[]{
+        new CheckGroup("docs", "documentation links, diagnostic registration, test layout and scripts README tree"),
+        new CheckGroup("xtask", "xtask control and execution-contract regressions without product builds")
+    };
+}
+
+// 表序就是 `xtask check -h` 的列出顺序，也是 GREEN 静态 stage 的执行顺序。
+// Stage 非空的叶子进 GREEN：守的是全仓不变量、秒级，所以恒跑，不标改动分流类别。
+CheckSpec[] _checks() {
+    return new CheckSpec[]{
+        new CheckSpec("doc-links", "documentation relative links and document structure", "docs (relative links)", "docs", () => _testDocs(_root())),
+        new CheckSpec("vscode-syntax", "VSCode grammar agrees with Lexer keywords", "vscode-syntax", "", () => _testVscodeSyntax()),
+        new CheckSpec("diagcodes", "diagnostic registration, documentation, liveness and test coverage", "diagcodes", "docs", () => _checkDiagCodes()),
+        new CheckSpec("flows", "flow configuration and planner regressions", "flow planner and CI control regressions", "xtask", () => _checkFlows()),
+        new CheckSpec("ci-shell", "CI shell variables are assigned before use", "ci-shell", "xtask", () => _checkCiShell()),
+        new CheckSpec("proc-env", "z42 child-process environments use the shared factories", "proc-env", "xtask", () => _checkProcEnv()),
+        new CheckSpec("layout", "test categories, capabilities and artifact layout agree", "layout", "docs", () => _checkLayout()),
+        new CheckSpec("versions", "versions.toml agrees with its projections", "versions", "xtask", () => _checkVersions()),
+        new CheckSpec("doc-lints", "stdlib doc comments have no W08xx findings", "doc-lints", "", () => _checkDocLints()),
+        new CheckSpec("readme-tree", "scripts README source tree agrees with the tracked files", "scripts README tree", "docs xtask", () => _checkReadmeTree()),
+        new CheckSpec("release-archives", "release archive contracts without product builds", () => _testPackagesRelease()),
+        new CheckSpec("bench-vm", "native VM benchmark runner contracts on tiny Rust fixtures", () => _selfcheckVmBenchRunner()),
+        new CheckSpec("runtime-cargo", "runtime Cargo aliases and legacy trees execute from their own directories", () => _selfcheckRuntimeCargo())
+    };
+}
+
+// 只依赖种子 SDK 的 xtask 契约回归。它们不是子命令：GREEN 把这一份名单合成一个恒跑的 stage，
+// `check xtask` 也从这里取，所以每个回归只有一个挂载点。进名单的前提是真的只需要种子 SDK——CI 的
+// planner job 上没有任何构建产物，要 release VM 的回归放进来会在 detect-changes 里红；那种随构建它的 stage 跑。
+CheckSpec[] _xtaskContracts() {
+    return new CheckSpec[]{
+        new CheckSpec("check-registry", "the check registry is unique, grouped and mirrored by the GREEN stages", () => _selfcheckCheckRegistry()),
+        new CheckSpec("gate-stages", "stage runner registry, required and skipped stages, short circuit and exit codes", () => _selfcheckGateStages()),
+        new CheckSpec("lib-discovery", "workspace members, declared package names and test / bench shards", () => _selfcheckLibDiscovery()),
+        new CheckSpec("ci-shell-scanner", "the ci-shell scan reports only references that would trip set -u", () => _selfcheckCiShell()),
+        new CheckSpec("rid-derivation", "host RID detection and workflow projection parsing", () => _selfcheckRidDerivation()),
+        new CheckSpec("diagcodes-scanner", "the diagnostic registration checks on an isolated fixture repository", () => _selfcheckDiagCodes(_root())),
+        new CheckSpec("bundle-selection", "embedded bundle RID category sampling and full shard coverage", () => _selfcheckBundleSelection(_root())),
+        new CheckSpec("self-host-sections", "fixpoint comparison ignores BLID and compares every other section", () => _selfcheckSelfHostSections()),
+        new CheckSpec("runtime-output", "runtime build graph target directories follow the packages.toml table", () => _testRuntimeOutput()),
+        new CheckSpec("junit-report", "JUnit report escapes attribute values", () => _selfcheckJUnitReport()),
+        new CheckSpec("named-fixture-requests", "named fixture requests reject option conflicts and missing prerequisites", () => _selfcheckNamedFixtureRequests(_root())),
+        new CheckSpec("fixture-manifest", "fixture project selection prefers the named manifest and rejects ambiguity", () => _selfcheckFixtureManifest(_root())),
+        new CheckSpec("example-targets", "example targets merge dependencies and render their manifest", () => _selfcheckExampleTargets(_root()))
+    };
+}
+
+CheckSpec[] _checkGroup(string group) {
+    var specs = new List<CheckSpec>();
+    foreach (var check in _checks()) {
+        if (check.InGroup(group)) { specs.Add(check); }
+    }
+    if (group == "xtask") {
+        foreach (var contract in _xtaskContracts()) { specs.Add(contract); }
+    }
+    return specs.ToArray();
+}
+
+// 裸 `xtask check`：每个叶子与每个契约回归各跑一次。
+int _checkAll() {
+    var specs = new List<CheckSpec>();
+    foreach (var check in _checks()) { specs.Add(check); }
+    foreach (var contract in _xtaskContracts()) { specs.Add(contract); }
+    return _runChecks(specs.ToArray(), "check");
+}
+
+// 逐项执行并汇总：一项失败不拦后面的，抛异常的项记为失败，最后报告哪些红。
+int _runChecks(CheckSpec[] specs, string title) {
+    string failed = "";
+    foreach (var spec in specs) {
+        Console.WriteLine("\n── " + title + " " + spec.Name + " ──");
+        int rc = 1;
+        try { rc = spec.Body(); }
+        catch (Exception e) { ConsoleError.WriteLine(spec.Name + ": " + e.Message); }
+        if (rc != 0) { failed = failed.Length == 0 ? spec.Name : failed + ", " + spec.Name; }
+    }
+    if (failed.Length > 0) { ConsoleError.WriteLine("❌ " + title + ": " + failed); return 1; }
+    Console.WriteLine("✅ " + title + ": all passed");
+    return 0;
+}

@@ -1,6 +1,6 @@
 # 测试门禁（GREEN gate）
 
-> 代码：`scripts/src/test/gate.z42`（gate 编排 + stage 清单）、`scripts/src/test/` 下按被测对象分的子目录（各 stage）
+> 代码：`scripts/src/test/gate.z42`（gate 编排 + 需要构建产物的 stage 清单）、`scripts/src/test/check/registry.z42`（静态检查与契约回归的登记表）、`scripts/src/test/` 下按被测对象分的子目录（各 stage）
 >
 > 怎么写 `[Test]`、`z42 test` 怎么用 → 语言参考；本页写 gate 的编排机制、各类检查的职责与 CI 分工。
 
@@ -19,11 +19,19 @@ xtask test --list
 
 ## 2. 登记与执行共用一张表
 
-`scripts/src/test/gate.z42` 的 `_gateStages` 是唯一执行清单：每条 `GateStage` 同时携带
-名称、skip 键、改动分流类别与执行函数。完整测试、`--list` 与 `--changed` 都消费这张表，文档只描述机制，
-不维护另一份完整名单。加、删、改名或调整顺序只改这张表；若改变了某类检查的职责，同步本页对应说明。
+`scripts/src/test/gate.z42` 的 `_gateStages` 是唯一执行清单：完整测试、`--list` 与 `--changed` 都消费这张表，
+文档只描述机制，不维护另一份完整名单。它由两段拼成：
 
-改动分流类别决定 `--changed` 能否跳过该 stage：不标 = 恒跑（构建波、goldens、秒级的全仓静态检查）；
+- **需要构建产物的 stage** 直接登记在 `_gateStages`：每条 `GateStage` 携带名称、skip 键、改动分流类别与执行函数。
+- **秒级的静态检查与只依赖种子 SDK 的 xtask 契约回归**不在这里重复登记，由 `_checkStages` 从检查登记表
+  `scripts/src/test/check/registry.z42` 组合：登记表里标了 stage 的叶子各占一条，契约回归合成恒跑的
+  `xtask-contracts`。`xtask check <name>`、`check docs` / `check xtask` 两个聚合与 GREEN 读的是同一张表，
+  所以一个检查只登记一次，skip 键就是 `xtask check` 的子命令名。
+
+加、删、改名或调整顺序只改对应的那张表；若改变了某类检查的职责，同步本页对应说明。
+自检需要构建产物时随构建它的 stage 跑（manifest targets 的 z42b 冒烟），否则进契约回归——每个自检只有一个挂载点。
+
+改动分流类别决定 `--changed` 能否跳过该 stage：不标 = 恒跑（构建波、goldens、全部静态检查）；
 `rust` = 只随 Rust 运行时改动；`z42` = 执行 z42 代码，编译器 / stdlib / 运行时的改动都会选中它。
 
 `_runGateStages` 在任何构建或测试开始前校验 `--skip`，未知键直接报错；随后按表顺序执行，
@@ -53,7 +61,8 @@ panic「unknown builtin」→ 全体 golden 假失败，且 regen 返回 1 早�
 | 文档 | 相对链接与文档结构；stdlib 文档注释的 W08xx 检查 |
 | 诊断码 | 登记唯一性、字面量与常量引用有效、码表集合与活性状态一致、活码有测试按码断言 |
 
-静态检查实现归 `scripts/src/test/check/`，单跑用 `xtask check <name>`，完整测试按执行表调用相同处理函数。
+静态检查实现归 `scripts/src/test/check/`，登记在同一目录的 `registry.z42`：`xtask check <name>` 单跑一个叶子，
+完整测试按执行表调用同一个处理函数；`check docs` / `check xtask` 是聚合，裸 `check` 把每个叶子各跑一次。
 诊断码直接读取登记表、源码、文档与测试面；允许已登记的字面量发码用于种子过渡，不维护站点白名单、
 计数快照或到期日期。测试面中的代码注释不算断言，检查器自身也不算覆盖来源。
 
@@ -70,7 +79,7 @@ CI 的 `vm` 过滤也包含此执行器文件，执行器改动由完整 Runtime
 ## 5. `--skip`：只改「在哪跑」，不改 gate 的组成
 
 除 build wave 与 `e2e goldens` 外，其余 stage 都可经 `--skip <csv>` 下放到独立 CI job。
-skip 键与 banner 名可能不同（如 `vscode` 对应 `vscode-syntax`）；完整键表用 `xtask test --list` 查询。
+skip 键与 `xtask check` 的子命令名是同一个；完整键表用 `xtask test --list` 查询。
 逗号或空格均可分隔，未知键在构建前报错。skip 只影响在哪跑，不改变完整 stage 表。
 
 `--changed <base> [--merge-base | --head <ref>]` 是 `--skip` 的自动版：按 §7 映射表的「gate stage」列，把所选范围内的改动**用不到**的
