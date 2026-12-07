@@ -24,6 +24,7 @@ pub(super) fn state(ctx: &crate::vm::VmContext) -> Result<&State, crate::exec::b
     crate::corelib::resource_registry::state(ctx)
 }
 
+use crate::exec::builtin_abi::BuiltinError;
 use crate::exec::outcome::ExecOutcome;
 use crate::object::Value;
 use crate::vm::VmContext;
@@ -45,14 +46,14 @@ pub fn thread_spawn(ctx: &VmContext, action: &Value) -> Result<i64, crate::exec:
         }
         // The stdlib passes `object action`; anything but a delegate value is the
         // caller's argument (a user value), so a typed argument error, not an internal one.
-        other => return Err(crate::exec::builtin_abi::BuiltinError::Argument(format!(
+        other => return Err(BuiltinError::Argument(format!(
             "__thread_spawn: expected callable (Action / FuncRef / Closure), got {:?}",
             other
         ))),
     };
 
     if ctx.core().runtime().module.is_none() {
-        return Err(crate::exec::builtin_abi::BuiltinError::Internal(
+        return Err(BuiltinError::Internal(
             "__thread_spawn: VmContext has no shared Module — \
              constructed via VmContext::new() instead of VmContext::with_module()".into()));
     }
@@ -118,7 +119,7 @@ pub fn thread_spawn(ctx: &VmContext, action: &Value) -> Result<i64, crate::exec:
             Ok(r)    => r,
             Err(_)   => Err(anyhow!("thread panicked (Rust panic; not user throw)")),
         }
-    }).map_err(|e| crate::exec::builtin_abi::BuiltinError::Exception {
+    }).map_err(|e| BuiltinError::Exception {
         class: "Std.Threading.ThreadException",
         message: format!("__thread_spawn: cannot create thread: {e}"),
     })?;
@@ -179,7 +180,7 @@ pub mod typed {
     /// z42 class stays; there is no timed join, hence no `TimeoutException`.
     #[builtin(name = "__thread_wait")]
     pub fn thread_wait(ctx: &VmContext, slot: i64) -> Result<Blocking<()>, BuiltinError> {
-        let fail = |message: String| crate::exec::builtin_abi::BuiltinError::Exception {
+        let fail = |message: String| BuiltinError::Exception {
             class: "Std.Threading.ThreadException", message,
         };
         let handle = {

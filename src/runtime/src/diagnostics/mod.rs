@@ -39,6 +39,8 @@ pub(crate) mod sampling;
 pub use sampling::Sampling;
 pub mod retention;
 
+use crate::gc::types::PauseHistogram;
+use crate::threads::safepoint::NativeParkGuard;
 use std::sync::{Arc, atomic::AtomicU64};
 use parking_lot::Mutex;
 use crate::vm::VmContext;
@@ -67,7 +69,7 @@ impl DiagnosticsState {
         Self {
             counters: Arc::new(RuntimeCounters::new()),
             runtime_observers: RuntimeObserverRegistry::new(),
-            park_histogram: Mutex::new(crate::gc::types::PauseHistogram::new(pause_window)),
+            park_histogram: Mutex::new(PauseHistogram::new(pause_window)),
             lock_contentions: AtomicU64::new(0),
             lock_wait_us: AtomicU64::new(0),
             sampler,
@@ -178,7 +180,7 @@ pub(crate) fn try_write_heap_snapshot(ctx: &VmContext, path: &str) -> Result<i64
     let profiler = profiler(ctx).map_err(HeapSnapshotError::Unavailable)?;
     let write = with_heap_pause(ctx, |pause| profiler.capture_heap_snapshot(pause.inspect_heap()));
     // The captured graph owns its data. The current context can park during I/O.
-    let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);
+    let _park = NativeParkGuard::enter(ctx);
     write(path).map_err(HeapSnapshotError::Write)
 }
 

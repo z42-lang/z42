@@ -22,7 +22,7 @@
 //! **只在确信时才报错。** 属主类型解析不出来时**不报**（那是另一类缺失，归 ObjNew 那个
 //! 站点管），保持既有行为。宁可漏掉一些，也不要把正常的跨包加载变成崩溃。
 
-use crate::metadata::dispatch::functions::CallArity;
+use crate::metadata::dispatch::CallArity;
 use crate::metadata::Module;
 use crate::object::TypeDesc;
 use crate::vm::VmContext;
@@ -67,7 +67,7 @@ pub(crate) fn static_union_type(
     let owner = module.type_registry.get(owner).cloned()
         .or_else(|| ctx.loader().try_lookup_type(owner))?;
     let declared = lookup_static_field_tag(ctx, module, &owner, name).ok()??;
-    if !crate::object::value::union_blob::is_storage_name(&declared.tag) { return None; }
+    if !crate::object::value::is_storage_name(&declared.tag) { return None; }
     module.type_registry.get(&declared.tag).cloned()
         .or_else(|| ctx.loader().try_lookup_type(&declared.tag))
 }
@@ -291,7 +291,7 @@ fn ambiguous_type_exception_slow(
 ///
 /// # 判据
 ///
-/// 回落描述符（[`crate::metadata::dispatch::ctor::make_fallback_type_desc`]）有一个正当用途：
+/// 回落描述符（[`crate::metadata::dispatch::make_fallback_type_desc`]）有一个正当用途：
 /// 合并进来的 stdlib 模块不带预建 TypeDesc，但带 `ClassDesc`——按 `module.classes` 的
 /// 继承链现建一个，字段槽是**齐的**。判据就是这条链在不在：
 ///

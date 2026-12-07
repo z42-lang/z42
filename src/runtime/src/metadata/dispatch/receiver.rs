@@ -67,7 +67,7 @@ pub fn value_synthetic_type_id(obj: &Value) -> Option<u32> {
 /// `Std.String`）匹配，外加 `Std.Object` 基类（所有基元 is-a object）。编译器 `QualifyTypeName`
 /// 发 FQ 形（`Std.String`/`Std.Int32`/`Std.Object`），此处直接比 FQ。
 pub fn prim_isa(val: &Value, class_name: &str) -> bool {
-    use crate::zpkg::index::well_known_names::{STD_DELEGATE, STD_VALUE_TYPE};
+    use crate::zpkg::index::{STD_DELEGATE, STD_VALUE_TYPE};
     // 所有基元 is-a object。
     if class_name == "Std.Object" || class_name == "Object" {
         return primitive_class_name(val).is_some() || matches!(val, Value::Closure(_) | Value::FuncRef(_));

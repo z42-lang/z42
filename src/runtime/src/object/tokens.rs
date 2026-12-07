@@ -112,7 +112,7 @@ define_token!(
     /// [`alloc_type_id_block`], never per-module from 0. See that function for
     /// why; violating this silently dispatches to another zpkg's method.
     /// Never reused, so it is also a safe cache key across load / unload (unlike
-    /// a descriptor address). Each VM's [`TypeTable`](crate::metadata::ids::type_table::TypeTable)
+    /// a descriptor address). Each VM's [`TypeTable`](crate::metadata::ids::TypeTable)
     /// maps the ids it has registered back to their descriptor.
     TypeId
 );
@@ -146,7 +146,7 @@ define_token!(
 );
 
 define_token!(
-    /// Identifies one `Function` in the VM's [`FuncTable`](crate::metadata::ids::func_table::FuncTable)
+    /// Identifies one `Function` in the VM's [`FuncTable`](crate::metadata::ids::FuncTable)
     /// — **dense per `VmCore`, never reused**. Entry-module functions take
     /// `0..n` equal to their `Module.functions` index (so a resolved `MethodId`
     /// and the same function's `FnId` are numerically equal); functions of
@@ -218,7 +218,7 @@ impl ForwardCell {
 ///
 /// The key is the target's `TypeId` when the name denotes a type already
 /// registered at first use, otherwise an id reserved for the *name*
-/// ([`TypeTable::name_key`](crate::metadata::ids::type_table::TypeTable::name_key)).
+/// ([`TypeTable::name_key`](crate::metadata::ids::TypeTable::name_key)).
 /// Both come from [`alloc_type_id_block`], so a key is process-unique, never
 /// reused, and denotes exactly one target name — which is all the `isa_cache`
 /// key needs (the verdict is a function of the receiver type and the target

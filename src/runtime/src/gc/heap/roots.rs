@@ -1,5 +1,6 @@
 //! 根快照、marked-context 扫描与锁内基础遍历。
 
+use crate::object::header::BlockType;
 use super::RcHeapInner;
 use crate::object::Value;
 
@@ -61,7 +62,7 @@ impl crate::gc::Heap {
         if snapshot.is_empty() { return; }
         let major = self.major_mark();
         let region = self.region_var.lock();
-        region.iterate_alive_of(crate::object::header::BlockType::Object, |h, header| {
+        region.iterate_alive_of(BlockType::Object, |h, header| {
             if header.is_marked(major) {
                 let obj = crate::object::ObjRef::from_var(h);
                 snapshot.observe_live_object(&obj.borrow());
@@ -74,7 +75,7 @@ impl crate::gc::Heap {
 impl crate::gc::Heap {
     /// The caller must hold a VM pause throughout the visit.
     pub(crate) unsafe fn walk_diagnostic_objects(&self, visit: &mut dyn FnMut(&Value)) {
-        self.region_var.lock().iterate_alive_of(crate::object::header::BlockType::Object, |h, _| {
+        self.region_var.lock().iterate_alive_of(BlockType::Object, |h, _| {
             let value = Value::Object(crate::object::ObjRef::from_var(h));
             visit(&value);
         });
@@ -83,7 +84,7 @@ impl crate::gc::Heap {
     pub(crate) unsafe fn walk_diagnostic_arrays(&self, visit: &mut dyn FnMut(&Value)) {
         self.region_var.lock().iterate_alive(|h, header| {
             let bt = header.block_type();
-            if bt != crate::object::header::BlockType::Object && bt.is_object_or_array() {
+            if bt != BlockType::Object && bt.is_object_or_array() {
                 let value = Value::Array(crate::object::ArrRef::from_var(h));
                 visit(&value);
             }

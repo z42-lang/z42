@@ -1,4 +1,7 @@
 //! Generic native module dispatch. Provider implementation and state stay in its crate.
+use crate::exec::outcome::ExecOutcome;
+use crate::threads::safepoint::NativeParkGuard;
+use crate::threads::safepoint::NativeUnparkGuard;
 use super::{
     module::{self, ModuleInstance, NativeModule},
     native_value::{self, Arena, Owned},
@@ -175,7 +178,7 @@ pub(crate) fn invoke_export(
         };
         let park = frame
             .blocking
-            .then(|| crate::threads::safepoint::NativeParkGuard::enter(ctx));
+            .then(|| NativeParkGuard::enter(ctx));
         let status = match function.invoke {
             Some(invoke) => unsafe { invoke(&mut call) },
             None => abi::ERROR,
@@ -300,7 +303,7 @@ unsafe extern "C" fn invoke_script(
     }
     let resume = frame
         .blocking
-        .then(|| crate::threads::safepoint::NativeUnparkGuard::exit(frame.ctx));
+        .then(|| NativeUnparkGuard::exit(frame.ctx));
     let result =
         (|| -> Result<abi::Value, BuiltinError> {
             let name = unsafe { module::text(name) }
@@ -337,14 +340,14 @@ unsafe extern "C" fn invoke_script(
             match crate::exec::invoke(frame.ctx, module, function, &values)
                 .map_err(BuiltinError::Legacy)?
             {
-                crate::exec::outcome::ExecOutcome::Returned(value) => {
+                ExecOutcome::Returned(value) => {
                     let owned = match value {
                         Some(value) => native_value::from_callback(&value)?,
                         None => Owned::Void,
                     };
                     Ok(frame.arena.insert(owned))
                 }
-                crate::exec::outcome::ExecOutcome::Thrown(value) => {
+                ExecOutcome::Thrown(value) => {
                     frame.ctx.exec().set_pending_thrown(value);
                     Err(BuiltinError::Thrown(value))
                 }

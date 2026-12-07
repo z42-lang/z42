@@ -16,6 +16,7 @@
 //! ```compile_fail
 //! use z42::vm::VM_CORES;
 //! ```
+use crate::metadata::statics::StaticFields;
 use std::marker::PhantomPinned;
 use std::sync::Arc;
 use crate::gc::Heap;
@@ -139,13 +140,13 @@ impl VmContext {
 
     /// The VM's function table (per-VM `FnId`s; see `metadata::ids::func_table`).
     #[inline]
-    pub fn funcs(&self) -> &crate::metadata::ids::func_table::FuncTable {
+    pub fn funcs(&self) -> &crate::metadata::ids::FuncTable {
         &self.core.runtime.funcs
     }
 
     /// The VM's type table (process-global `TypeId`s; see `metadata::ids::type_table`).
     #[inline]
-    pub fn types(&self) -> &crate::metadata::ids::type_table::TypeTable {
+    pub fn types(&self) -> &crate::metadata::ids::TypeTable {
         &self.core.runtime.types
     }
 
@@ -270,7 +271,7 @@ impl VmContext {
     }
     #[inline]
     pub fn statics(&self) -> crate::metadata::statics::StaticFields<'_> {
-        crate::metadata::statics::StaticFields::new(&self.core.runtime.statics, &self.core.runtime.cctors)
+        StaticFields::new(&self.core.runtime.statics, &self.core.runtime.cctors)
     }
     #[inline]
     pub fn initialization(&self) -> crate::exec::Initialization<'_> {
@@ -296,7 +297,7 @@ impl VmContext {
 /// The borrowed tables and loader used during token resolution.
 /// Pending owners are enqueued and drained before resolved tokens are published.
 pub(crate) struct VmResolveServices<'a> {
-    funcs: &'a crate::metadata::ids::func_table::FuncTable,
+    funcs: &'a crate::metadata::ids::FuncTable,
     builtins: &'a crate::metadata::builtins::BuiltinCatalog,
     static_table: &'a crate::metadata::statics::StaticTable,
     cctors: &'a crate::metadata::statics::CctorRegistry,
@@ -304,10 +305,10 @@ pub(crate) struct VmResolveServices<'a> {
 }
 
 impl crate::metadata::resolve::ResolveServices for VmResolveServices<'_> {
-    fn funcs(&self) -> &crate::metadata::ids::func_table::FuncTable { self.funcs }
+    fn funcs(&self) -> &crate::metadata::ids::FuncTable { self.funcs }
     fn builtins(&self) -> &crate::metadata::builtins::BuiltinCatalog { self.builtins }
     fn statics(&self) -> crate::metadata::statics::StaticFields<'_> {
-        crate::metadata::statics::StaticFields::new(self.static_table, self.cctors)
+        StaticFields::new(self.static_table, self.cctors)
     }
     fn has_loaded_type(&self, class_fq: &str) -> bool { self.loader.has_loaded_type(class_fq) }
     fn settle_type_loads(&self, owners: &[String]) {

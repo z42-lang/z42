@@ -272,7 +272,7 @@ pub(super) fn invoke_qualified(
 pub(super) fn invoke_property_setter(
     ctx: &VmContext, setter: &Function, receiver: Value, value: Value,
 ) -> Result<()> {
-    use crate::zpkg::ir::reg_type::IrType;
+    use crate::zpkg::IrType;
 
     let value = if matches!(value, Value::BoxedStruct(_)) {
         let integer = match setter.reg_types.get(1).copied() {
@@ -430,10 +430,10 @@ pub fn activator_create(ctx: &VmContext, t: &Value) -> anyhow::Result<Value> {
     // `MethodDefaultInsn`（`default(T)`）读的是同一张表 ⇒ `new T()` 与 `default(T)` 对基元
     // 恒等，由构造保证。`Std.String` 是唯一的分歧：`default(string)` 是 null，而
     // `new string()` 是「构造一个」⇒ 空串（User 裁决）。
-    if td.name == crate::zpkg::index::well_known_names::STD_STRING {
+    if td.name == crate::zpkg::index::STD_STRING {
         return Ok(Value::Str("".into()));
     }
-    if crate::zpkg::index::well_known_names::is_scalar_prim_wrapper(&td.name) {
+    if crate::zpkg::index::is_scalar_prim_wrapper(&td.name) {
         return Ok(crate::object::default_value_for(&td.name));
     }
     // plan-generic-reflection G1: a constructed generic Type (typeof(Box<int>) or

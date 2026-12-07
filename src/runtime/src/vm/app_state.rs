@@ -1,4 +1,5 @@
 //! Application arguments and resolved settings shared by the VM's contexts.
+use crate::corelib::io::ProgramArgs;
 use anyhow::{anyhow, Result};
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -43,7 +44,7 @@ pub(crate) struct State {
     args: Mutex<Vec<String>>,
 }
 
-impl crate::corelib::io::fs::ProgramArgs for State {
+impl crate::corelib::io::ProgramArgs for State {
     fn program_args(&self) -> Vec<String> { self.args.lock().clone() }
 }
 
@@ -62,7 +63,7 @@ pub fn set_program_args(ctx: &VmContext, args: Vec<String>) -> Result<()> {
 
 /// Take an owned snapshot of this VM application's arguments.
 pub fn program_args(ctx: &VmContext) -> Result<Vec<String>> {
-    Ok(crate::corelib::io::fs::ProgramArgs::program_args(state(ctx)?))
+    Ok(ProgramArgs::program_args(state(ctx)?))
 }
 
 #[cfg(test)]

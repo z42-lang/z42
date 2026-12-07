@@ -5,7 +5,7 @@ use std::alloc::{alloc, handle_alloc_error, Layout};
 use std::ptr::NonNull;
 
 use crate::object::header::block::{payload_ptr_of, BlockType, GcBlockHeader, FIRST_GEN};
-use crate::gc::var_region::chunk::{class_for, CHUNK_ALIGN};
+use crate::gc::var_region::{class_for, CHUNK_ALIGN};
 
 /// Mask isolating the 48-bit header address from a tagged handle (64-bit targets).
 #[cfg(target_pointer_width = "64")]

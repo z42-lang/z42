@@ -69,7 +69,7 @@ pub fn boxed_struct_field_get(
     let leaf = comp.field(name).ok_or_else(|| {
         anyhow::anyhow!("FieldInfo.GetValue: field `{name}` not present on `{type_name}`")
     })?;
-    if crate::object::value::union_blob::is_storage_name(&leaf.type_name) {
+    if crate::object::value::is_storage_name(&leaf.type_name) {
         bail!("FieldInfo.GetValue: union field reflection requires runtime type metadata");
     }
     if leaf.is_struct {
@@ -184,7 +184,7 @@ pub fn as_struct_ref(v: &Value, what: &str) -> Result<(u32, u32)> {
 
 /// Default field hash across frame, array-element, and boxed struct representations.
 pub fn struct_value_hash(ctx: &VmContext, value: &Value) -> Result<Option<i64>> {
-    use crate::object::value::boxed_hash::hash_struct_payload;
+    use crate::object::value::hash_struct_payload;
 
     let hash = match &value.unproject_interface() {
         Value::StructRef { idx, frame_id } => hash_frame_struct(ctx, *idx, *frame_id)?,
@@ -218,7 +218,7 @@ pub fn struct_value_hash(ctx: &VmContext, value: &Value) -> Result<Option<i64>> 
 }
 
 fn hash_frame_struct(ctx: &VmContext, idx: u32, frame_id: u32) -> Result<i64> {
-    use crate::object::value::boxed_hash::hash_struct_with_floats;
+    use crate::object::value::hash_struct_with_floats;
     use std::ops::ControlFlow;
 
     let plan = ctx.exec().with_struct_slot(idx, frame_id, |slot| {
@@ -249,7 +249,7 @@ fn hash_snapshot(
     ctx: &VmContext, name: &str, bytes: &mut [u8], refs: &[Value],
     layout: Option<&StructTypeLayout>,
 ) -> Result<i64> {
-    use crate::object::value::boxed_hash::{hash_struct_payload, normalize_signed_zero};
+    use crate::object::value::{hash_struct_payload, normalize_signed_zero};
     if let Some(fields) = layout.and_then(|layout| layout.float_field_ranges.get()) {
         normalize_signed_zero(bytes, fields)?;
         return Ok(hash_struct_payload(bytes, refs));
@@ -258,7 +258,7 @@ fn hash_snapshot(
         let fields = named_struct_layout::float_field_ranges(
             &payload.layout, &|n| ctx.loader().try_lookup_type(n), payload.name,
         )?;
-        return crate::object::value::boxed_hash::hash_struct_with_floats(&payload.bytes, &payload.refs, fields);
+        return crate::object::value::hash_struct_with_floats(&payload.bytes, &payload.refs, fields);
     }
     if let Some(layout) = layout {
         let fields = named_struct_layout::float_field_ranges(
@@ -444,7 +444,7 @@ fn equal_payload_fields(
 fn equal_scalar_fields(
     resolve: &named_struct_layout::TypeResolver<'_>, name: &str, lhs: &[u8], rhs: &[u8],
 ) -> Result<bool> {
-    if crate::object::value::union_blob::is_storage_name(name) {
+    if crate::object::value::is_storage_name(name) {
         return Ok(lhs == rhs);
     }
     for field in &named_struct_layout::compute(resolve, name)?.leaves {
