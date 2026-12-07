@@ -104,18 +104,22 @@ fn load_program_with_components(
         FusionInputSource::Fixed(loader::configured_fusion(config))
     });
 
-    let (decoded, path, search) = match source {
+    let (decoded, path, search, native) = match source {
         ProgramSource::File { path, search, properties } => {
+            use crate::loader::locate::search_paths;
             if properties.is_some() {
                 settings.properties = properties;
             }
             let decoded = loader::package::decode_program_file_with_fusion(&*request.vfs, path, fusion)?;
-            (decoded, Some(path), search)
+            // A program's private native libraries ship flat beside it.
+            let native = request.native.with_program_directory(search_paths::entry_directory(path));
+            (decoded, Some(path), search, native)
         }
         ProgramSource::Bytes(bytes, _) => (
             loader::decode_program_bytes_cached(bytes, image_cache, fusion)?,
             None,
             PackageSearch::default(),
+            request.native,
         ),
     };
     let prepared = loader::prepare_startup(
@@ -138,7 +142,7 @@ fn load_program_with_components(
             host_sinks,
         },
         assembly::AssemblyOptions {
-            native: request.native,
+            native,
             mode: request.mode,
             components,
             freeze_extensions: super::composition::freeze,

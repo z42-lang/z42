@@ -92,20 +92,20 @@ z42c build: warning: [profile.release.runtime] 未知运行时旋钮 `gc-mdoe`�
 
 ### 默认只看得到 17 个
 
-`--list-knobs` 默认**只列 `public` 档的 17 个**，`--all` 才列出全部 51 个：
+`--list-knobs` 默认**只列 `public` 档的 17 个**，`--all` 才列出全部 50 个：
 
 ```console
 $ z42vm --list-knobs
-runtime knobs (17 of 51; pass --all for unsupported + internal knobs)
+runtime knobs (17 of 50; pass --all for unsupported + internal knobs)
 …
 $ z42vm --list-knobs --all
-runtime knobs (51 of 51)
+runtime knobs (50 of 50)
 ```
 
-`--show-config` 同样默认 17 行、`--all` 51 行。从 z42 代码里调
-`Std.Runtime.RuntimeConfig.Names()` 拿到的是**全部 51 个**——脚本侧不分档。
+`--show-config` 同样默认 17 行、`--all` 50 行。从 z42 代码里调
+`Std.Runtime.RuntimeConfig.Names()` 拿到的是**全部 50 个**——脚本侧不分档。
 
-那 51 个里有 6 个是**元旋钮**（`Z42_CONFIG` / `Z42_APP_CONFIG` / `Z42_STRICT_CONFIG` /
+那 50 个里有 6 个是**元旋钮**（`Z42_CONFIG` / `Z42_APP_CONFIG` / `Z42_STRICT_CONFIG` /
 `Z42_HOME` / `Z42_PORTABLE_VM` / `Z42_RUNTIME_LIBRARY`）：它们决定读哪个文件、诊断多严格、SDK 装在哪，只收命令行与
 环境变量，写进配置文件会自指（或者根本不是「这个应用的」设置），所以没有 kebab 形式的 key。
 
@@ -265,23 +265,24 @@ probing 路径 ${Z42_HOME}/programs/z42c 无法解析 —— 是否没有安装 
 | 旋钮 | 环境变量 | 原因 |
 |---|---|---|
 | `path` | `Z42_PATH` | 散装 `.zbc` 模块的搜索路径。**解析出来只进日志** —— 五个生产调用方全传空，它承诺的「`.zbc` 覆盖 `libs/` 里的 zpkg」从未生效过。该能力已被 zpkg 打包格式取代：VM 的惰性加载器不再按命名空间路由，改按 zpkg 文件名。要给 zpkg **依赖**加搜索目录，用 [`probing-paths`](#probing-paths--依赖的额外搜索目录) |
+| `repl-native` | `Z42_REPL_NATIVE` | 只服务一个库（REPL 行编辑器 cdylib）的路径覆盖。REPL 行编辑器改由通用规则查找：运行时各目录之后查入口程序所在目录（`z42i` 的 `programs/z42i/`）。要换一份库，用 `native-path`（`Z42_NATIVE_PATH`）指定它所在的目录 |
 
 > 退役 = 从旋钮登记表删除。设了也不会有任何效果，`--list-knobs` 也不再列出它。
 > 编号/名字空出来了，但**不复用**——复用会让老脚本里的配置突然有了新含义。
 
-## 其余 29 个
+## 其余 33 个
 
 `--list-knobs --all` 还会列出两档，**都不是稳定命令面**，取值语义以 `--list-knobs --all`
 的实时输出为准：
 
-- **`unsupported`**（17 个）——GC / JIT 的调参旋钮：`gc-adaptive-promotion`、
+- **`unsupported`**（18 个）——GC / JIT 的调参旋钮：`gc-adaptive-promotion`、
   `gc-incremental`、`gc-loh-bytes`、`gc-minor-threshold`、`gc-near-limit-ratio`、
-  `gc-nursery-bytes`、`gc-pause-window`、`gc-pressure-ratio`、`gc-promotion-age`、
+  `gc-nursery-bytes`、`gc-pause-target-ms`、`gc-pause-window`、`gc-pressure-ratio`、`gc-promotion-age`、
   `gc-slice-ms`、`gc-soft-threshold`、`gc-throttle-ratio`、`jit-interp-tierup`、
   `jit-threshold`、`osr-threshold`、`safepoint-throttle`、`stackalloc`。
   它们能设、会生效，但默认值随版本调整，不承诺稳定。
-- **`internal`**（16 个）——机制内部件、保留位与六个元旋钮：`fusion-debug`、`no-fusion`、
-  `no-typed-fusion`、`jit-debug-promote`、`gc-phases`、`gc-verify-cards`、`repl-native`、
+- **`internal`**（15 个）——机制内部件、保留位与六个元旋钮：`fusion-debug`、`no-fusion`、
+  `no-typed-fusion`、`jit-debug-promote`、`gc-phases`、`gc-verify-cards`、
   `spawn-env-delay-ms`、`stress-iters`（只在 debug build 存在，且只收环境变量）、
   `target`（保留，尚未实现），以及 `Z42_CONFIG` / `Z42_APP_CONFIG` / `Z42_STRICT_CONFIG` /
   `Z42_HOME` / `Z42_PORTABLE_VM` / `Z42_RUNTIME_LIBRARY`。

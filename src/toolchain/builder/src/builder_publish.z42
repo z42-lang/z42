@@ -391,8 +391,9 @@ int _pubBundleProjectDeps(string tomlPath, TomlValue toml, ProjectManifest manif
 // each dep declaring `[native.*]` with a `[build] hooks` producer, run its ProvideNative
 // in a dep-scoped ctx (Target.Rid = publish rid, Dirs.Dist = distDir) so it emits the
 // native into `distDir/<rid>/<prefix><name><suffix>`, then flatten each registered
-// "native" output beside the zpkg (`distDir/<file>`). Runtime resolve_native_beside
-// resolves it by name; the payload copy (_pubPlanDistDeps) carries it into the payload
+// "native" output beside the zpkg (`distDir/<file>`). The runtime loader registers the
+// entry program's directory behind its own search directories and resolves the library
+// by name; the payload copy (_pubPlanDistDeps) carries it into the payload
 // dir. This replaces the deleted xtask _pkgStageReplCdylib special-case: z42.interactive
 // discovers z42.repl's native purely from the closure + `[native]` declaration.
 //

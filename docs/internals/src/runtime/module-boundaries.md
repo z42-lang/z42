@@ -43,6 +43,7 @@ VM 程序准备、执行角色查询和分析请求通过内部 `components::api
 
 通用代码映像由 loader/code 装入、缓存与保活，组件和独立 native 库共用，不解释消费者 ABI。
 默认 native 路径归 loader/native_paths，host 为独立库提供路径时不再经过 components。
+入口程序目录（程序私有 native）由程序加载入口经每 VM 的 `NativeLoading` 登记，只供程序按名请求的库，组件不从那里解析。
 PAL 保留底层开库与符号原语；组件层只持有 loader 代码句柄和组件契约/实例依赖。
 
 `main.rs` 只依赖 std/libloading，加载 libz42 的 `z42_main_v1`。启用 `cli` feature 时，Core 的私有 `cli.rs` 提供该入口并处理参数和环境，再经 VM 的 `LoadedProgram` 运行程序。入口读取本进程 OS 参数并返回退出码。SDK 从 `bin/z42vm` 启动。

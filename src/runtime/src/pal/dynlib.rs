@@ -83,25 +83,6 @@ pub(crate) fn image_path(address: *const core::ffi::c_void) -> Option<std::path:
 #[cfg(not(any(unix, windows)))]
 pub(crate) fn image_path(_: *const core::ffi::c_void) -> Option<std::path::PathBuf> { None }
 
-/// Resolve a single native library *beside* a given directory — the "colocated
-/// native dependency" layout: a component's private native lib ships flat in the
-/// same directory as its zpkg (`<zpkg-dir>/lib<name>.<suffix>`), NOT in the shared
-/// `<sdk>/native/` (which is eager-scanned by `load_all` for cross-platform stdlib
-/// ext libs like compression). This is a *named, directed* stat — it never walks
-/// the directory, so a non-stdlib cdylib dropped there is only ever loaded by the
-/// caller that asks for it by name, and the generic ext scanner never warns about it.
-///
-/// `lib_name` is the base name between the platform prefix/suffix (e.g. `z42_repl`
-/// → `libz42_repl.dylib` / `libz42_repl.so` / `z42_repl.dll`). Returns the full path
-/// only when the file exists.
-///
-/// (add-path-dependencies D9/D10 — native dependencies colocated beside the
-/// consumer's zpkg; supersedes isolate-repl-cdylib.)
-pub fn resolve_native_beside(zpkg_dir: &std::path::Path, lib_name: &str) -> Option<std::path::PathBuf> {
-    let candidate = zpkg_dir.join(file_name(lib_name));
-    candidate.is_file().then_some(candidate)
-}
-
 /// An open shared library. Dropping it unloads the library, so keep it alive for as long
 /// as any symbol taken from it may be called.
 #[cfg(any(feature = "native-interop", feature = "component-loading"))]

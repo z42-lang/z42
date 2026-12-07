@@ -80,6 +80,24 @@ fn file_and_bytes_share_preparation_and_preserve_input_errors() {
 }
 
 #[test]
+fn file_loads_register_the_entry_directory_for_private_native_libraries() {
+    let fs = Arc::new(MemoryFs::new());
+    fs.mount("/app.zbc", empty_zbc());
+    let options = || LoadOptions {
+        mode: ExecMode::Interp,
+        vfs: fs.clone(),
+        ..Default::default()
+    };
+    let file = LoadedProgram::load_file("/app.zbc", options()).unwrap();
+    assert_eq!(
+        file.context().loader().native_loading().program_dirs,
+        [std::path::absolute("/").unwrap()]
+    );
+    let memory = LoadedProgram::load_bytes(&empty_zbc(), options()).unwrap();
+    assert!(memory.context().loader().native_loading().program_dirs.is_empty());
+}
+
+#[test]
 fn repeated_invocations_preserve_static_state_and_validate_entries_and_arguments() {
     let program = program(ExecMode::Interp, false);
     assert_eq!(

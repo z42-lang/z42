@@ -64,7 +64,7 @@ public class ProjectHooks : BuildHooks {
     }
 
     // 平台派生 <prefix><name><suffix>：unix `lib`+`.dylib`/`.so`、Windows 空+`.dll`。
-    // 与 Rust std::env::consts::DLL_PREFIX/DLL_SUFFIX 及运行期 resolve_native_beside 同语义。
+    // 与 Rust std::env::consts::DLL_PREFIX/DLL_SUFFIX 及运行期 loader 的候选文件名同语义。
     static string _nativeFileName(string name) {
         if (Platform.IsWindows()) { return name + ".dll"; }
         if (Platform.IsMacOS())   { return "lib" + name + ".dylib"; }

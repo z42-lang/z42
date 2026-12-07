@@ -18,21 +18,6 @@ fn open_reports_the_path() {
 }
 
 #[test]
-fn resolve_beside_requires_a_file_and_keeps_the_named_directory() {
-    let temp = std::env::temp_dir().join(format!("z42-pal-dynlib-{}", std::process::id()));
-    std::fs::create_dir(&temp).unwrap();
-    let path = temp.join(super::file_name("editor"));
-    assert_eq!(super::resolve_native_beside(&temp, "editor"), None);
-    std::fs::create_dir(&path).unwrap();
-    assert_eq!(super::resolve_native_beside(&temp, "editor"), None);
-    std::fs::remove_dir(&path).unwrap();
-    std::fs::write(&path, b"library").unwrap();
-    assert_eq!(super::resolve_native_beside(&temp, "editor"), Some(path));
-    assert_eq!(super::resolve_native_beside(&temp, "other"), None);
-    std::fs::remove_dir_all(temp).unwrap();
-}
-
-#[test]
 fn extension_capability_rejects_unsupported_before_loading() {
     assert!(super::check_supported(true).is_ok());
     assert_eq!(super::check_supported(false).unwrap_err().kind(), std::io::ErrorKind::Unsupported);

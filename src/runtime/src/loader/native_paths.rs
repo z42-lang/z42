@@ -41,5 +41,9 @@ pub(crate) fn directories() -> Vec<PathBuf> {
 
 #[cfg(any(feature = "native-interop", feature = "component-loading"))]
 pub(crate) fn candidates(name: &str, policy: &super::NativeLoading) -> Vec<std::path::PathBuf> {
-    crate::pal::dynlib::candidate_paths(name, policy.search_dirs.clone())
+    let mut directories = policy.search_dirs.clone();
+    for directory in &policy.program_dirs {
+        if !directories.contains(directory) { directories.push(directory.clone()); }
+    }
+    crate::pal::dynlib::candidate_paths(name, directories)
 }

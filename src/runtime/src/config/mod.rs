@@ -246,8 +246,6 @@ pub struct RuntimeConfig {
     /// `Z42_STACKALLOC` — 逃逸分析栈上分配的开关 / 统计。原样存字符串，五路 match
     /// 留在消费点（`exec/call/stack_alloc.rs`），那里还有一层 `AtomicU32` 缓存。
     pub stackalloc: Option<String>,
-    /// `Z42_REPL_NATIVE` — REPL 行编辑 cdylib 的路径覆盖（文件或其所在目录）。
-    pub repl_native: Option<PathBuf>,
 
     // ── complete-runtime-settings P1: provenance ─────────────────────────
     /// 每个旋钮的生效值 + 来源层 + 被丢弃的值。由 [`RuntimeConfig::resolve_with`]
@@ -299,7 +297,6 @@ impl Default for RuntimeConfig {
             no_typed_fusion: false,
             fusion_debug: false,
             stackalloc: None,
-            repl_native: None,
             resolved: Vec::new(),
         }
     }
@@ -445,7 +442,6 @@ impl RuntimeConfig {
             no_typed_fusion:     parse_bool_knob(&get, "Z42_NO_TYPED_FUSION"),
             fusion_debug:        parse_bool_knob(&get, "Z42_FUSION_DEBUG"),
             stackalloc:          get("Z42_STACKALLOC"),
-            repl_native:         get("Z42_REPL_NATIVE").map(PathBuf::from),
 
             resolved: res.knobs.clone(),
         }

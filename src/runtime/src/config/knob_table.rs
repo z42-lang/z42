@@ -415,17 +415,6 @@ pub const KNOWN_KNOBS: &[KnobSpec] = &[
         ..PUBLIC
     },
     KnobSpec {
-        name: "Z42_REPL_NATIVE",
-        toml_key: "repl-native",
-        value: ValueKind::Path,
-        requires: &["native-interop"],
-        platforms: NOT_WASM,
-        description: "override path to the REPL line-editor cdylib (libz42_repl); accepts the file or its directory",
-        default_hint: "unset; searched relative to the z42vm binary",
-        consumed_by: "vm/composition.rs",
-        ..DEBUG_KNOB
-    },
-    KnobSpec {
         name: "Z42_RUNTIME_LIBRARY",
         value: ValueKind::Path,
         sources: LayerMask::ENV_ONLY,

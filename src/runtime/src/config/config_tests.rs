@@ -1558,11 +1558,11 @@ fn gc_max_bytes_is_a_string_knob_because_it_takes_unit_suffixes() {
     assert!(res.diagnostics.is_empty());
 }
 
-// ── adopt-inline-env-knobs: 收编的 8 个旋钮 ────────────────────────────────
+// ── adopt-inline-env-knobs: 收编的 7 个旋钮 ────────────────────────────────
 
 const ADOPTED: &[&str] = &[
     "Z42_FUSION_DEBUG", "Z42_JIT_DEBUG_PROMOTE", "Z42_JIT_THRESHOLD", "Z42_NO_FUSION",
-    "Z42_NO_TYPED_FUSION", "Z42_OSR_THRESHOLD", "Z42_REPL_NATIVE", "Z42_STACKALLOC",
+    "Z42_NO_TYPED_FUSION", "Z42_OSR_THRESHOLD", "Z42_STACKALLOC",
 ];
 
 #[test]
@@ -1665,13 +1665,6 @@ fn stackalloc_typos_are_reported_instead_of_silently_meaning_on() {
     let (cfg, res) = resolve_all(&[], &[("Z42_STACKALLOC", "of")], None, None, &c);
     assert_eq!(cfg.stackalloc, None, "rejected -> the consumer sees no override");
     assert!(res.diagnostics[0].message.contains("expected one of"), "{:?}", res.diagnostics[0]);
-}
-
-#[test]
-fn repl_native_is_a_path_override() {
-    let (cfg, _) = resolve_all(&[], &[("Z42_REPL_NATIVE", "/opt/z42/libz42_repl.dylib")],
-                               None, None, &full_ctx());
-    assert_eq!(cfg.repl_native, Some(std::path::PathBuf::from("/opt/z42/libz42_repl.dylib")));
 }
 
 // ── sidecar-reaches-published-apps P0: 库入口也读文件层 ────────────────────

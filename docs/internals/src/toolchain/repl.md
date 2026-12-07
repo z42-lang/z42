@@ -249,7 +249,10 @@ Ctrl-D 归一成 **null**（循环 break，退出）——见 §5.1。
 ### 5.1 边界：dlopen 的 host-only cdylib
 
 rustyline 后端不在 z42vm 里，而是独立 crate `z42-repl` 编出的 `libz42_repl.{so,dylib,dll}`，
-**挨着 z42i 放**（`programs/z42i/`），由模块调用通用 loader 的命名路径服务按需加载，host 为该库注入私有候选目录。wasm / mobile 不加载桌面编辑器，也不自动退回 stdin。产物由 `z42.repl` 自己的 build hook（`repl/hooks/hooks.z42` 的 `ProvideNative`）
+**挨着 z42i 放**（`programs/z42i/`），由模块调用通用 loader 的命名路径服务按需加载：入口 zpkg 所在目录
+被登记为该 VM 的程序私有 native 目录，排在运行时目录之后，VM 里没有 REPL 专路（见
+[Native 库的布局与解析](../runtime/native-libraries.md)）。脚本模块本身（描述符与通用输入）由 Core
+经 `repl` feature 静态链接，两个桌面预设启用。wasm / mobile 不加载桌面编辑器，也不自动退回 stdin。产物由 `z42.repl` 自己的 build hook（`repl/hooks/hooks.z42` 的 `ProvideNative`）
 `cargo build -p z42-repl` 产出并登记，消费方 publish 时沿 path-dep 闭包自动平铺进 payload。
 
 边界是**纯 C ABI**：没有任何 z42 内部类型（`Value` / `VmContext`）穿过去。反向的 VM 重入
