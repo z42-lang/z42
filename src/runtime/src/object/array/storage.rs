@@ -52,7 +52,7 @@ pub enum ArrayMode { Bool, Bytes, I32, I64, Chars, F64, Ref, Mixed, Frozen, Stru
 impl ArrayMode {
     /// The mode an [`ElemKind`] selects (MIXED for `Mixed`).
     #[inline]
-    pub fn of_kind(kind: ElemKind) -> Self {
+    pub(crate) fn of_kind(kind: ElemKind) -> Self {
         match kind {
             ElemKind::Bool => Self::Bool,
             ElemKind::Bytes => Self::Bytes,
@@ -67,7 +67,7 @@ impl ArrayMode {
 
     /// Whether this is a packed primitive mode.
     #[inline(always)]
-    pub fn is_prim(self) -> bool {
+    pub(crate) fn is_prim(self) -> bool {
         (self as u8) <= (Self::F64 as u8)
     }
 
@@ -136,7 +136,7 @@ pub mod jit_layout {
 /// in the low bits the 128 B alignment leaves free ([`Self::kind_word`]).
 #[derive(Debug)]
 #[repr(C, align(128))]
-pub struct ArrayDesc {
+pub(crate) struct ArrayDesc {
     pub mode: ArrayMode,
     /// MIXED: the primitive kind a never-written cell (tag word `0`) reads as — the zero of `T`
     /// when `T` was a primitive at allocation (`new T[n]` with `T = int`), `0` = `null` — so the
@@ -147,9 +147,9 @@ pub struct ArrayDesc {
 }
 
 /// Byte stride of a REF element.
-pub const REF_STRIDE: usize = 8;
+pub(crate) const REF_STRIDE: usize = 8;
 /// Byte stride of a MIXED element (tag word + payload word).
-pub const CELL_STRIDE: usize = 16;
+pub(crate) const CELL_STRIDE: usize = 16;
 /// STRUCT: the layout word ahead of the elements.
 const STRUCT_HEAD: usize = 8;
 /// Padding after the descriptor word so the payload starts at the block's `DATA_OFFSET` on every
@@ -189,7 +189,7 @@ impl ArrayDesc {
 
     /// The block type an array of this descriptor is allocated as (what the tracer dispatches on).
     #[inline]
-    pub fn block_type(&self) -> BlockType {
+    pub(crate) fn block_type(&self) -> BlockType {
         match self.mode {
             ArrayMode::Ref => BlockType::ArrayRef,
             ArrayMode::Mixed => BlockType::ArrayCell,
@@ -207,7 +207,7 @@ impl ArrayDesc {
 
     /// Payload bytes of a `len`-element array (`layout`: STRUCT only) — `None` past the block
     /// size limit (`u32` payload length), which the allocator reports as out of memory.
-    pub fn payload_bytes(&self, len: usize, layout: Option<&StructTypeLayout>) -> Option<usize> {
+    pub(crate) fn payload_bytes(&self, len: usize, layout: Option<&StructTypeLayout>) -> Option<usize> {
         let bytes = match (self.mode, layout) {
             (ArrayMode::Struct, Some(l)) => len.checked_mul(l.size.max(1))?.checked_add(STRUCT_HEAD)?,
             (ArrayMode::Struct, None) => return None,
@@ -276,7 +276,7 @@ impl ArrayObj {
     /// # Safety
     /// `header` heads a zeroed block (whole-block provenance) of exactly `payload` bytes nothing
     /// else can reach yet, whose kind word is null; `payload` is `desc.payload_bytes(len, layout)`.
-    pub unsafe fn install<'a>(
+    pub(crate) unsafe fn install<'a>(
         header: NonNull<u8>, payload: usize, desc: &'static ArrayDesc, layout: Option<Arc<StructTypeLayout>>,
     ) -> &'a ArrayObj {
         // SAFETY: per the contract; place projections on the raw pointer — no reference to the
@@ -318,7 +318,7 @@ impl ArrayObj {
 
     /// The array's descriptor.
     #[inline(always)]
-    pub fn desc(&self) -> &'static ArrayDesc {
+    pub(crate) fn desc(&self) -> &'static ArrayDesc {
         // SAFETY: the kind word is a tagged `&'static ArrayDesc` (see `install`); untagging keeps
         // the pointer's provenance.
         unsafe { &*self.kind.map_addr(|a| a & !KIND_TAG_MASK) }
@@ -351,7 +351,7 @@ impl ArrayObj {
 
     /// STRUCT: the element layout (borrowed — it lives as long as the array). `None` otherwise.
     #[inline]
-    pub fn struct_layout_ref(&self) -> Option<&StructTypeLayout> {
+    pub(crate) fn struct_layout_ref(&self) -> Option<&StructTypeLayout> {
         if self.mode() != ArrayMode::Struct {
             return None;
         }
@@ -398,7 +398,7 @@ impl ArrayObj {
 
     /// Bytes of element storage (`len × element width`).
     #[inline]
-    pub fn elem_storage_bytes(&self) -> usize {
+    pub(crate) fn elem_storage_bytes(&self) -> usize {
         self.payload.len() - self.elems_off()
     }
 
@@ -450,14 +450,14 @@ impl ArrayObj {
     }
 
     /// An untyped MIXED array (element type unknown) — Rust-synthesized arrays.
-    pub fn alloc_untyped(heap: &Heap, elems: Vec<Value>) -> Value {
+    pub(crate) fn alloc_untyped(heap: &Heap, elems: Vec<Value>) -> Value {
         let len = elems.len();
         Self::alloc_from_iter(heap, ElemType::empty(), ElemKind::Mixed, len, elems.into_iter())
     }
 
     /// A FROZEN array: `elems` written once, read-only afterwards (closure environments, the
     /// `ref_word` kind-7 value box — which may hold a stack handle no cell can encode).
-    pub fn alloc_frozen(heap: &Heap, elems: &[Value]) -> Value {
+    pub(crate) fn alloc_frozen(heap: &Heap, elems: &[Value]) -> Value {
         Self::alloc_frozen_from(heap, elems.len(), |i| elems[i])
     }
 
@@ -473,14 +473,14 @@ impl ArrayObj {
     }
 
     /// An array of `element_type` (name-only mode choice, [`ElemKind::of`]).
-    pub fn alloc_typed(heap: &Heap, element_type: &str, elems: Vec<Value>) -> Value {
+    pub(crate) fn alloc_typed(heap: &Heap, element_type: &str, elems: Vec<Value>) -> Value {
         let et = ElemType::intern(element_type);
         let len = elems.len();
         Self::alloc_from_iter(heap, et, et.kind(), len, elems.into_iter())
     }
 
     /// A `byte[]` straight from bytes (FFI return fast path).
-    pub fn alloc_bytes(heap: &Heap, bytes: &[u8]) -> Value {
+    pub(crate) fn alloc_bytes(heap: &Heap, bytes: &[u8]) -> Value {
         let desc = ElemType::byte().array_desc(ArrayMode::Bytes, 0);
         Self::alloc(heap, desc, bytes.len(), None, &mut |a| {
             a.cells().copy_in(0, bytes);
@@ -488,7 +488,7 @@ impl ArrayObj {
     }
 
     /// A packed byte array assembled directly from immutable UTF-8 fragments.
-    pub fn alloc_byte_str_parts(heap: &Heap, len: usize, parts: &[Str]) -> Value {
+    pub(crate) fn alloc_byte_str_parts(heap: &Heap, len: usize, parts: &[Str]) -> Value {
         let desc = ElemType::byte().array_desc(ArrayMode::Bytes, 0);
         Self::alloc(heap, desc, len, None, &mut |array| {
             let dst = array.elems_ptr();
@@ -507,7 +507,7 @@ impl ArrayObj {
 
     /// A zeroed value-struct array `Point[len]` (zero = the default struct, every reference leaf
     /// `null`).
-    pub fn alloc_struct(heap: &Heap, element_type: ElemType, len: usize, layout: Arc<StructTypeLayout>) -> Value {
+    pub(crate) fn alloc_struct(heap: &Heap, element_type: ElemType, len: usize, layout: Arc<StructTypeLayout>) -> Value {
         let desc = element_type.array_desc(ArrayMode::Struct, 0);
         Self::alloc(heap, desc, len, Some(layout), &mut |_| {})
     }
@@ -517,7 +517,7 @@ impl ArrayObj {
     /// block's value for that mode (packed `0` / `'\0'` / `false` / `+0.0`, `null` for REF /
     /// MIXED, or a primitive zero for MIXED — recorded as the descriptor's zero kind) the fresh
     /// block **is** the array; otherwise each element is written once in place.
-    pub fn alloc_filled(heap: &Heap, element_type: ElemType, kind: ElemKind, len: usize, fill: Value) -> Value {
+    pub(crate) fn alloc_filled(heap: &Heap, element_type: ElemType, kind: ElemKind, len: usize, fill: Value) -> Value {
         let zero = match (kind, &fill) {
             (ElemKind::Bytes | ElemKind::I32 | ElemKind::I64, Value::I64(0)) => true,
             (ElemKind::Chars, Value::Char('\0')) => true,
@@ -537,7 +537,8 @@ impl ArrayObj {
 
     /// [`Self::alloc_filled`] in the mode the element type's name selects.
     #[inline]
-    pub fn alloc_typed_filled(heap: &Heap, element_type: ElemType, len: usize, fill: Value) -> Value {
+    #[cfg(test)]
+    pub(crate) fn alloc_typed_filled(heap: &Heap, element_type: ElemType, len: usize, fill: Value) -> Value {
         Self::alloc_filled(heap, element_type, element_type.kind(), len, fill)
     }
 
@@ -545,7 +546,7 @@ impl ArrayObj {
     /// (debug-asserted; a short iterator leaves the rest at the mode's default), written straight
     /// into the block. A value that needs a box (a raw primitive reaching `object[]`, a stack
     /// handle in a MIXED cell) is boxed after the element loop.
-    pub fn alloc_from_iter(
+    pub(crate) fn alloc_from_iter(
         heap: &Heap, element_type: ElemType, kind: ElemKind, len: usize, elems: impl Iterator<Item = Value>,
     ) -> Value {
         let desc = element_type.array_desc(ArrayMode::of_kind(kind), 0);
@@ -559,7 +560,7 @@ impl ArrayObj {
 
     /// [`Self::alloc_from_iter`] in the mode the element type's name selects.
     #[inline]
-    pub fn alloc_typed_iter(heap: &Heap, element_type: ElemType, len: usize, elems: impl Iterator<Item = Value>) -> Value {
+    pub(crate) fn alloc_typed_iter(heap: &Heap, element_type: ElemType, len: usize, elems: impl Iterator<Item = Value>) -> Value {
         Self::alloc_from_iter(heap, element_type, element_type.kind(), len, elems)
     }
 
@@ -618,7 +619,7 @@ impl ArrayObj {
 /// proves (`string`, `object`, any array type), MIXED for everything else. `exec::ops::object::array`
 /// upgrades a MIXED class / interface / delegate element type to REF with the type registry.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ElemKind { Bool, Bytes, I32, I64, Chars, F64, Ref, Mixed }
+pub(crate) enum ElemKind { Bool, Bytes, I32, I64, Chars, F64, Ref, Mixed }
 
 impl ElemKind {
     #[inline]
@@ -640,7 +641,7 @@ impl ElemKind {
 
     /// Whether this is a packed primitive mode.
     #[inline]
-    pub fn is_prim(self) -> bool {
+    pub(crate) fn is_prim(self) -> bool {
         !matches!(self, Self::Ref | Self::Mixed)
     }
 
@@ -652,7 +653,7 @@ impl ElemKind {
     /// i64). Everything else — reference, struct, or an open parameter's own literal name — is
     /// `Mixed` and the array stays erased (cells).
     #[inline]
-    pub fn of_type_param(name: &str) -> Self {
+    pub(crate) fn of_type_param(name: &str) -> Self {
         match name {
             "byte" | "u8" | "Std.Byte" => Self::Bytes,
             "sbyte" | "i8" | "short" | "i16" | "int" | "i32" | "ushort" | "u16"

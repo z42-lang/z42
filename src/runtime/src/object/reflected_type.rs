@@ -10,7 +10,7 @@ pub(crate) trait TypeDescriptorTable: std::fmt::Debug + Send + Sync {
 
 /// Stable reflection identity. The shape contains no managed object references.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum ReflectedTypeKey {
+pub(crate) enum ReflectedTypeKey {
     Definition(crate::object::tokens::TypeId),
     Symbol(Arc<str>),
     Array(Option<Arc<ReflectedTypeKey>>),
@@ -35,8 +35,8 @@ impl ReflectedTypeKey {
 
 #[derive(Debug)]
 pub struct ReflectedTypeShape {
-    pub definition: Option<ReflectedTypeHandle>,
-    pub key: ReflectedTypeKey,
+    pub(crate) definition: Option<ReflectedTypeHandle>,
+    pub(crate) key: ReflectedTypeKey,
 }
 
 /// Metadata ownership follows the declaration, never a same-named lookup.
@@ -68,20 +68,20 @@ impl ReflectedTypeHandle {
         }
     }
 
-    pub fn declaration(declaration: Arc<TypeDesc>) -> Self {
+    pub(crate) fn declaration(declaration: Arc<TypeDesc>) -> Self {
         Self {
             source: DeclarationSource::Declaration(declaration),
         }
     }
 
-    pub fn resolve(&self) -> Option<Arc<TypeDesc>> {
+    pub(crate) fn resolve(&self) -> Option<Arc<TypeDesc>> {
         match &self.source {
             DeclarationSource::Published { id, owner } => owner.upgrade()?.get_type_arc(*id),
             DeclarationSource::Declaration(td) => Some(td.clone()),
         }
     }
 
-    pub fn key(&self) -> ReflectedTypeKey {
+    pub(crate) fn key(&self) -> ReflectedTypeKey {
         match &self.source {
             DeclarationSource::Published { id, .. } => ReflectedTypeKey::Definition(*id),
             DeclarationSource::Declaration(td) if td.id == TypeId::UNRESOLVED => {

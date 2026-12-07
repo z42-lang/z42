@@ -105,7 +105,7 @@ pub fn default_value_for(type_tag: &str) -> Value {
 /// (`Type.GetGenericArguments`) and generic field zero-init would otherwise see nothing.
 ///
 /// Returns an empty list for a non-instantiated name, which is the common case.
-pub fn type_args_from_name(name: &str) -> Box<[String]> {
+pub(crate) fn type_args_from_name(name: &str) -> Box<[String]> {
     let Some(lt) = name.find('<') else { return Box::new([]) };
     let inner = match name.strip_suffix('>') {
         Some(s) => &s[lt + 1..],
@@ -132,7 +132,7 @@ pub fn type_args_from_name(name: &str) -> Box<[String]> {
     out.into_boxed_slice()
 }
 
-pub fn generic_field_zero_overrides(td: &TypeDesc, type_args: &[String]) -> Vec<(usize, Value)> {
+pub(crate) fn generic_field_zero_overrides(td: &TypeDesc, type_args: &[String]) -> Vec<(usize, Value)> {
     if type_args.is_empty() {
         return Vec::new();
     }

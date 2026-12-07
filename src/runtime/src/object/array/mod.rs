@@ -5,7 +5,8 @@ mod elements;
 mod access;
 mod sort;
 mod union_elements;
-pub use storage::{ArrayDesc, ArrayMode, ArrayObj, ElemKind, CELL_STRIDE, REF_STRIDE};
+pub use storage::{ArrayMode, ArrayObj};
+pub(crate) use storage::{ArrayDesc, ElemKind, CELL_STRIDE, REF_STRIDE};
 #[cfg(all(feature = "jit", target_pointer_width = "64"))]
 pub use storage::jit_layout;
 

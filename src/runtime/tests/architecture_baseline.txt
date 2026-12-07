@@ -150,12 +150,12 @@ pub components 83
 pub config 9
 pub diagnostics 38
 pub exec 250
-pub gc 117
+pub gc 116
 pub host 52
 pub interop 46
 pub loader 80
-pub metadata 188
-pub object 537
+pub metadata 186
+pub object 336
 pub pal 24
 pub threads 10
 pub vm 58

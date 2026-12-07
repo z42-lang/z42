@@ -143,6 +143,7 @@ pub(crate) fn visit_refs(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn clear_for_sweep(cells: &Cells, base: usize, layout: &UnionLayoutDesc) -> Result<()> {
     let _guard = lock(cells, base, layout.root().size as usize);
     walk(layout, |offset, width| tag_in_cells(cells, base + offset, width), |offset, _| {

@@ -5,7 +5,7 @@ use super::Value;
 /// perf-str-concat-direct: a stack-first `fmt::Write` sink. Up to 64 bytes stay in the
 /// inline buffer (every `i64` / `bool` / `char` and the common `f64` texts); longer
 /// output (e.g. `1e300` prints 301 digits) spills to a `String`.
-pub struct FmtBuf {
+pub(crate) struct FmtBuf {
     buf: [u8; 64],
     len: usize,
     spill: String,
@@ -13,11 +13,11 @@ pub struct FmtBuf {
 
 impl FmtBuf {
     #[inline]
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self { buf: [0; 64], len: 0, spill: String::new() }
     }
     #[inline]
-    pub fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         if self.spill.is_empty() {
             // SAFETY: only whole `&str` fragments are ever copied into `buf[..len]`.
             unsafe { std::str::from_utf8_unchecked(&self.buf[..self.len]) }

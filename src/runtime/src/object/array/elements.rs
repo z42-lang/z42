@@ -68,7 +68,7 @@ impl ArrayObj {
 
     /// 基元数组的**种类标签**（`None` = 非基元数组）。标签文本同时用于错误消息。
     #[inline]
-    pub fn prim_backing_kind(&self) -> Option<&'static str> {
+    pub(crate) fn prim_backing_kind(&self) -> Option<&'static str> {
         Some(match self.mode() {
             ArrayMode::Bool => "bool[]",
             ArrayMode::Bytes => "byte[]",
@@ -85,7 +85,7 @@ impl ArrayObj {
     /// （`prim_backing_accepts_agrees_with_set_boxed` 逐格钉住）。
     /// ⚠️ `int[]` 收 `I64` 是正常路径：IR 整数一律 i64，存入时按 `as i32` 截断。
     #[inline]
-    pub fn prim_backing_accepts(&self, val: &Value) -> bool {
+    pub(crate) fn prim_backing_accepts(&self, val: &Value) -> bool {
         match self.mode() {
             ArrayMode::Bool => matches!(val, Value::Bool(_)),
             ArrayMode::Bytes | ArrayMode::I32 | ArrayMode::I64 => matches!(val, Value::I64(_)),
@@ -115,7 +115,7 @@ impl ArrayObj {
     /// （`Std.Array.SetValue(Object, int)`、跨元素类型的 `CopyRange`）用它：值是用户给的，没有编译器
     /// 站点能先转换（`fix-silent-array-elem-zero`）。
     #[inline]
-    pub fn try_set_boxed(&self, i: usize, val: Value) -> anyhow::Result<FieldWrite> {
+    pub(crate) fn try_set_boxed(&self, i: usize, val: Value) -> anyhow::Result<FieldWrite> {
         if !self.prim_backing_accepts(&val) {
             let kind = self.prim_backing_kind().unwrap_or("<non-primitive>");
             anyhow::bail!(
@@ -138,7 +138,7 @@ impl ArrayObj {
     /// ([`prim_value_mismatch`]); a box that cannot be allocated (no heap) leaves the element
     /// untouched after a debug assert. Untyped APIs use [`Self::try_set_boxed`].
     #[inline]
-    pub fn set_boxed(&self, i: usize, val: Value) -> FieldWrite {
+    pub(crate) fn set_boxed(&self, i: usize, val: Value) -> FieldWrite {
         match self.store_elem(i, &val) {
             Ok(w) => w,
             Err(e) => {
@@ -151,7 +151,7 @@ impl ArrayObj {
     /// The element store behind [`Self::set_boxed`] / [`Self::try_set_boxed`]. `&self`: an array
     /// is shared between threads without a lock, every store is one atomic cell write (object
     /// model R4). A FROZEN array refuses (written once, before publication).
-    pub fn store_elem(&self, i: usize, val: &Value) -> anyhow::Result<FieldWrite> {
+    pub(crate) fn store_elem(&self, i: usize, val: &Value) -> anyhow::Result<FieldWrite> {
         match self.mode() {
             ArrayMode::Ref => ref_word::store(&self.cells(), i * REF_STRIDE, val),
             ArrayMode::Mixed => tparam_cell::store_or_zero(&self.cells(), i * CELL_STRIDE, i * CELL_STRIDE + 8, val, self.zero()),
@@ -181,7 +181,7 @@ impl ArrayObj {
     /// Element `i` of a `struct[]` in the frame-arena form: its bytes (reference slots zeroed)
     /// and its reference leaves in `ref_offsets` order. `None` for any other mode. Caller
     /// bounds-checks `i`.
-    pub fn struct_elem(&self, i: usize) -> Option<(Vec<u8>, Vec<Value>)> {
+    pub(crate) fn struct_elem(&self, i: usize) -> Option<(Vec<u8>, Vec<Value>)> {
         let (c, l) = self.struct_cells()?;
         if self.inline_union_layout().is_some() {
             let mut bytes = vec![0; l.size];
@@ -194,7 +194,7 @@ impl ArrayObj {
 
     /// Copy an arena-form struct `(bytes, refs)` into element `i` of a `struct[]` (no-op on any
     /// other mode). Every reference that landed goes to `barrier`.
-    pub fn write_struct_elem(
+    pub(crate) fn write_struct_elem(
         &self, i: usize, src_bytes: &[u8], src_refs: &[Value], barrier: &mut dyn FnMut(&Value),
     ) -> anyhow::Result<()> {
         if let Some(layout) = self.inline_union_layout() {
@@ -230,7 +230,7 @@ impl ArrayObj {
     }
 
     /// Read the reference leaf at blob offset `off` of element `i`.
-    pub fn struct_elem_ref(&self, i: usize, off: u32) -> anyhow::Result<Value> {
+    pub(crate) fn struct_elem_ref(&self, i: usize, off: u32) -> anyhow::Result<Value> {
         let (c, l) = self.struct_cells()
             .ok_or_else(|| anyhow::anyhow!("struct[] leaf read on a non-value-struct array"))?;
         if l.ref_index(off).is_none() {
@@ -240,7 +240,7 @@ impl ArrayObj {
     }
 
     /// Write the reference leaf at blob offset `off` of element `i` (SATB on the old word).
-    pub fn set_struct_elem_ref(&self, i: usize, off: u32, v: &Value) -> anyhow::Result<FieldWrite> {
+    pub(crate) fn set_struct_elem_ref(&self, i: usize, off: u32, v: &Value) -> anyhow::Result<FieldWrite> {
         let Some((c, l)) = self.struct_cells() else {
             anyhow::bail!("struct[] leaf write on a non-value-struct array");
         };
@@ -251,14 +251,14 @@ impl ArrayObj {
     }
 
     /// Read the primitive leaf at blob offset `off` (width `w`, tag `kind`) of element `i`.
-    pub fn struct_elem_prim(&self, i: usize, off: u32, w: usize, kind: u8) -> anyhow::Result<Value> {
+    pub(crate) fn struct_elem_prim(&self, i: usize, off: u32, w: usize, kind: u8) -> anyhow::Result<Value> {
         let (c, l) = self.struct_cells()
             .ok_or_else(|| anyhow::anyhow!("struct[] leaf read on a non-value-struct array"))?;
         c.load_prim(i * l.size + off as usize, w, kind)
     }
 
     /// Write the primitive leaf at blob offset `off` of element `i`.
-    pub fn set_struct_elem_prim(&self, i: usize, off: u32, w: usize, kind: u8, v: &Value) -> anyhow::Result<()> {
+    pub(crate) fn set_struct_elem_prim(&self, i: usize, off: u32, w: usize, kind: u8, v: &Value) -> anyhow::Result<()> {
         let Some((c, l)) = self.struct_cells() else {
             anyhow::bail!("struct[] leaf write on a non-value-struct array");
         };
