@@ -1,0 +1,7 @@
+[project]
+name    = "checks.oldshape"
+version = "0.1.0"
+kind    = "lib"
+
+[profile.release]
+mode = "interp"

@@ -1,0 +1,7 @@
+[project]
+name    = "checks.knob"
+version = "0.1.0"
+kind    = "lib"
+
+[profile.release.runtime]
+gc-mdoe = "conc"

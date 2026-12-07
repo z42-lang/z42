@@ -44,13 +44,14 @@
 | `src/Z42cCompiler.z42` | `z42c.pipeline` `ICompiler` 实现——对外编译入口。BuildSession 的薄封装（`HostTarget`）；`req.Manifest` 必填 |
 | `src/Z42cReplCompiler.z42` | `IReplCompiler` 实现：REPL 增量编译路径（累积声明 + 惰性符号世界）|
 | `src/SourceReader.z42` | CLI 与 BuildSession 共用的源读取、插件指纹混合和源哈希；调用方显式传入并行度 |
-| `src/BuildSession.z42` | 清单驱动的**一次包编译**：`BuildOptions`（清单 / 源根 / `BuildRole` / 解析域 / 产物路径）→ 旋钮决议 → 源发现 → `[plugins]` 解析（path 条目代建为 `AnalyzerChild`）→ `PackageCompile.Compile` → 写 packed + `.zsym`。**从不打印**，消息经 `IBuildReporter`（`CollectingReporter` 收集型实现）。目前由 z42b（`HostTarget`）使用；driver 共用其中的 `ManifestKnobs` 与 `CompilerDomain`，其余步骤仍在 driver 的 `BuildRun.z42`。同文件含 `CompilerDomain`（编译器域解析域）|
+| `src/BuildSession.z42` | 清单驱动的**一次包编译**：`BuildOptions`（清单 / 源根 / `BuildRole` / 解析域 / 产物路径）→ 旋钮决议 → 源发现 → `[plugins]` 解析（path 条目代建为 `AnalyzerChild`）→ `PackageCompile.Compile` → 写 packed + `.zsym`。**从不打印**，消息经 `IBuildReporter`（`CollectingReporter` 收集型实现）。目前由 z42b（`HostTarget`）使用；driver 共用其中的 `ManifestKnobs` / `ManifestChecks` 与 `CompilerDomain`，其余步骤仍在 driver 的 `BuildRun.z42`。同文件含 `CompilerDomain`（编译器域解析域）|
 | `src/ConsoleReporter.z42` | `IBuildReporter` 的 stderr 呈现实现：构建级错误 / 告警带调用方给定的前缀，诊断与进度原样输出。供没有会话调用方的入口使用（如 `PluginCarry` 的 CLI 重载）|
 | `src/PackageCompile.z42` | 单包编译核心的**顺序骨架**：② 依赖解析 → ③④ 前置线 → ⑤ 包级编译 → ⑥⑦ 诊断收口 + 错误门 → ⑧ 组装（编号同 source-compile.md）|
 | `src/FrontLine.z42` | **前置线**：③ generator（`z42c.plugin`（generator 面），含内建 `[Forward]`）→ ④ analyzer（`z42c.plugin`（analyzer 面））；只动 AST，产出 union CU + 暂存诊断（`FrontLineResult`，`HasErrors()` ⇒ 主编译线跳过代码生成）|
 | `src/CtorKnownFixup.z42` | 整包装配后的 `ObjNew.CtorKnown` 置位（区分「零构造器类」与「构造器名解析不到」）|
 | `src/UsingLintGate.z42` | **多余 / 重复 `using`（W0607 / W0608）的 `[lints]` 决策与报告点**：紧跟 `EnforceFileScopeAll`（E0436）之后，对整包编译与 cached 回填后的 `CompiledModuleZ.UsedNs` 判；逐文件那半调 `z42c.semantics` 的 `UsingLint`、全包 `global using` 那半调 `z42c.emission` 的 `GlobalUsingLint`，级别由 `LintConfig` 按诊断码定（默认 warning）|
 | `src/ManifestKnobs.z42` | `[optimize]` / `[syntax]` / `[lints]` / pack / strip 决议为 `KnobResult`（错误行收集、不打印）。**唯一实现**：driver 与 BuildSession 共用 |
+| `src/ManifestChecks.z42` | 清单级校验，编译之前跑：旧形状的 `[profile.<n>]`（致命）/ 未知的运行时旋钮名（警告 + 最近邻建议）、非法的 `deploy` 声明（致命）、声明了标准库包（W0610）。诊断经 `IBuildReporter`。**唯一实现**：driver 与 BuildSession 共用 |
 | `src/SdkLibs.z42` | **SDK 库的可见性**：`Plan` 算放行集（exe / lib = 按名声明的 SDK 库 + DEPS 传递闭包；plugin = 编译器目录里基础解析域中没有的全部包），不放行的经 `MergeTier` 并入扫描 tier 的 `Hidden`；`ExtendDeclared` 把放行集并进声明白名单；`HiddenProviderOf` 给 E0494 点名未声明的 SDK 库。driver 与 BuildSession 共用；放行集为空 ⇒ 什么都不动 |
 | `src/ZpkgDeps.z42` | zpkg **DEPS 段**计算（含每个依赖的符号表，供运行期精确路由）：每个模块 `UsedDepNs` 里带归属包的条目只记那个包，归属不明的按 ns 保守回落为全部提供包（`Z42C_TRACE_DEPS=1` 打印）；`using` 本身不贡献依赖；测试 / bench 目标加父包。规则见 internals `formats/zpkg.md` 的 DEPS 小节 |
 

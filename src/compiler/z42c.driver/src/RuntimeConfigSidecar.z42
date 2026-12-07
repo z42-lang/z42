@@ -62,8 +62,7 @@ int _finishExeDeployment(ProjectManifest pm, PathClosureOut closure, string dist
 int _writeRuntimeConfigSidecar(ProjectManifest pm, string distDir, string name, bool isRelease, bool sdkDeploy) {
     string profName = isRelease ? "release" : "debug";
     // manifest 侧的校验（旧形状 `[profile.X]` 直接写键、未知旋钮名）已在 `_build` 早期
-    // 由 `_validateProfileKnobs` 做掉——那里对库工程也跑、且在编译前就报
-    // （compiler-checks-knob-names）。走到这里的 `pm` 已经过关。
+    // 由 `ManifestChecks.ValidateProfiles` 做掉——对库工程也跑、且在编译前就报。走到这里的 `pm` 已经过关。
     string[] knobs = _profileKnobsOf(pm, profName);
     TomlValue props = _mergedProperties(pm, profName);
     bool hasProps = props.Keys().Length > 0;

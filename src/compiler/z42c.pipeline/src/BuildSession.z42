@@ -131,6 +131,16 @@ public sealed class BuildSession {
                                       WorkspaceMemberDeps.EnclosingMemberNames(projectDir));
     }
 
+    // W0610 用的成员判定：有 workspace 域时就是扫描 tier；否则按本工程所属 workspace 的成员名现组一个。
+    private static WsTier _memberTier(BuildOptions o, WsTier tier) {
+        if (o.WorkspaceDomain != null) { return tier; }
+        string[] names = WorkspaceMemberDeps.EnclosingMemberNames(o.ProjectDir);
+        if (names.Length == 0) { return null; }
+        WsTier t = new WsTier();
+        t.Members = names; t.MembersN = names.Length;
+        return t;
+    }
+
     private static WsTier _workspaceTier(WorkspaceCompileDomain domain, SdkLibPlan sdk) {
         WsTier tier = null;
         if (domain != null) {
@@ -147,6 +157,10 @@ public sealed class BuildSession {
         BuildOptions o = this._o;
         ProjectManifest pm = o.Manifest;
         IBuildReporter rep = o.Reporter;
+        // ⓪ 清单级校验（`ManifestChecks`，与 z42c 共用）：旧形状的 `[profile.*]`、非法的 `deploy` 声明是
+        //    清单用法错误，不等到编译之后才报。
+        if (!ManifestChecks.ValidateProfiles(pm, rep)) { return BuildSession._fail(BuildExit.UsageError); }
+        if (!ManifestChecks.ValidateDeployDecls(pm, rep)) { return BuildSession._fail(BuildExit.UsageError); }
         // ① 旋钮决议。HostTarget / AnalyzerChild 的产物都要被别人加载 ⇒ packed。
         KnobResult kn = ManifestKnobs.Resolve(pm, o.Label, o.IsRelease, o.CliAdd, o.CliRemove, true);
         if (kn.ErrorCount > 0) {
@@ -179,6 +193,12 @@ public sealed class BuildSession {
         if (sdkPlan.DirsN > 0) {
             libs = SdkLibs.AppendDirs(libs, libsN, sdkPlan);
             libsN = libsN + sdkPlan.DirsN;
+        }
+        // 声明了标准库包 ⇒ W0610（`ManifestChecks`，与 z42c 共用）。派生清单（测试 / bench 目标）的依赖段抄自
+        // 父包，警告在父包那一级报过了。成员判定：有 workspace 域看 tier，没有（z42b 在 workspace 根逐成员
+        // 构建）看本工程所属 workspace 的成员名——成员之间的声明决定拓扑序，不能报。
+        if (o.ParentPkg == "") {
+            ManifestChecks.WarnStdlibDeps(pm, "", libs, libsN, null, 0, BuildSession._memberTier(o, tier), rep);
         }
         // ④ [plugins] → 编译器侧插件 zpkg 路径（名字条目查解析域；`.zpkg` path 直用；工程 path 以
         //    AnalyzerChild 代建）。只带 hook 位的插件归 z42b 的 hook 加载，这里跳过；一个编译器侧插件都没有 → null。

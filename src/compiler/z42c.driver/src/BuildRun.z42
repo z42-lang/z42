@@ -171,15 +171,11 @@ int _finishSingleBuild(ProjectManifest pm, bool isExe, string distDir, LibsDomai
 BuildSourcesOut _resolveBuildSources(string tomlPath, ProjectManifest plannedManifest) {
     BuildSourcesOut o = new BuildSourcesOut();
     o.Pm = plannedManifest == null ? ManifestLoader.Load(tomlPath) : plannedManifest;
-    // 旋钮名校验（compiler-checks-knob-names）：manifest 的 `[profile.*]` 有问题不值得等
-    // 一趟全量编译，放在编译前 fail fast。旧形状（直接写键）致命；未知旋钮名只 warn。
-    int pkc = _validateProfileKnobs(o.Pm);
-    if (pkc != 0) { o.Rc = pkc; return o; }
-    // `deploy` 声明校验（add-deployment-model 批 4.3）：与旋钮名校验同款——**清单有问题不等一趟
-    // 全量编译**。放在这里而不是 `_bundleExeDeps` 里，是因为那个只在 exe 分支跑：lib / analyzer
-    // 工程写错的 `deploy` 会被整条跳过 ⇒「配了以为生效」。
-    int dvc = _validateDeployDecls(o.Pm);
-    if (dvc != 0) { o.Rc = dvc; return o; }
+    // 清单级校验（`ManifestChecks`，与 BuildSession 共用）：清单有问题不等一趟全量编译，放在编译前。
+    // 旧形状的 `[profile.*]`、非法的 `deploy` 声明致命；未知的运行时旋钮名只警告。
+    IBuildReporter crep = new ConsoleReporter("z42c build: ");
+    if (!ManifestChecks.ValidateProfiles(o.Pm, crep)) { o.Rc = ExitCode.BuildError; return o; }
+    if (!ManifestChecks.ValidateDeployDecls(o.Pm, crep)) { o.Rc = ExitCode.BuildError; return o; }
     string projectDir = Path.GetDirectoryName(tomlPath);
     if (projectDir == "") { projectDir = "."; }
     // 有效 exclude：`[sources].exclude` 再加上住在工程目录里的插件源码目录（`[build] hooks`、工程内的
@@ -227,8 +223,9 @@ LibsDomainOut _resolveLibsDomain(ProjectManifest pm, string tomlPath, string pro
     DirsOut zr = _appendZpkgRefDirs(pm, projectDir, o.LibsDirs, o.LibsDirsN);
     if (zr == null) { o.Rc = ExitCode.BuildError; return o; }
     o.LibsDirs = zr.Dirs; o.LibsDirsN = zr.N;
-    // 声明了 stdlib ⇒ W0610（DepDecls.z42）。此刻 libsDirs = path 闭包 / vendored zpkg + 外部档，正是判「从哪解析到」的那一份。
-    _warnStdlibDeps(pm, tomlPath, o.LibsDirs, o.LibsDirsN, tier);
+    // 声明了 stdlib ⇒ W0610。此刻 libsDirs = path 闭包 / vendored zpkg + 外部档，正是判「从哪解析到」的那一份。
+    string[] fw = _extLibDirs();
+    ManifestChecks.WarnStdlibDeps(pm, tomlPath, o.LibsDirs, o.LibsDirsN, fw, fw.Length, tier, new ConsoleReporter("z42c build: "));
     // ── SDK 库的可见性（add-sdk-libs；规则与实现见 z42c.pipeline 的 SdkLibs.z42）────────────────────
     // exe / lib：按名声明的 SDK 库（+ 传递闭包）可见；analyzer：编译器目录里的 SDK 库全部可见（编译期扩展的
     // 契约包在那里）。不放行的并入扫描 tier 的 Hidden。放行集为空（绝大多数工程，含 z42c 自建）⇒ 不追加目录、

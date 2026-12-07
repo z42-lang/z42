@@ -1,0 +1,245 @@
+// 清单的构建期校验：只读清单（外加 VM 的旋钮登记表、依赖 zpkg 的头），不碰编译——清单有问题不等一趟
+// 全量编译，所以都在编译之前。z42c（driver）与 z42b（BuildSession）两条入口共用这一份；诊断经
+// `IBuildReporter` 交出去：构建级的错误 / 警告走 Fail / Warn，带码的诊断行走 Diag。
+namespace Z42.Pipeline;
+
+using Std.IO;
+using Std.Text;
+using Z42.Core;
+using Z42.Package;
+using Z42.Project;
+using Z42.Symbols;
+
+public static class ManifestChecks {
+    // 旋钮全集直接问 VM：`RuntimeConfig.Names()` 返回的就是这台 VM 的登记表，不留第二份清单。
+    //
+    // **只抓未知旋钮名，且只 warning**：
+    //   - 未知名 = typo，是唯一一类「构建机与目标机答案必然相同」的错；
+    //   - 「已知但本 build 不可用 / 这一层不能设」留给运行时——构建机的 VM 与目标机的 VM 可能是不同 build
+    //     （在带 jit 的机器上为 interp-only 目标构建），可用性只有运行时才有真答案；
+    //   - warning 而非 error：用旧工具链为新 VM 构建时，新旋钮还不在旧登记表里，必须能过。
+    //
+    // 两个 profile 都查（不只当前构建的那个）：typo 的代价是发布后才炸，而 `[profile.release.runtime]`
+    // 恰恰是本地只跑 debug 时最容易写错又最晚发现的地方。
+    //
+    // `[profile.<n>]` 下直接写键是另一回事——那是 restructure-profile-sections 之前的旧形状，明确报错，
+    // 库工程同样管（它是被烤进 `dist/<app>.runtimeconfig.toml` 的，不只 exe 的构建才受影响）。
+    //
+    // 返回 false = 致命（诊断已呈现）。
+    public static bool ValidateProfiles(ProjectManifest pm, IBuildReporter rep) {
+        string[] known = ManifestChecks._fileSettableKnobs();
+        int p = 0;
+        while (p < pm.ProfileCount) {
+            Profile pr = pm.Profiles[p];
+            if (pr.BadKeys.Length > 0) {
+                rep.Fail("[profile." + pr.Name + "] 不接受直接写键（`" + pr.BadKeys[0] + "`）——\n"
+                    + "  运行时旋钮写进 [profile." + pr.Name + ".runtime]，\n"
+                    + "  应用配置写进 [profile." + pr.Name + ".properties]。");
+                return false;
+            }
+            int k = 0;
+            while (k < pr.Knobs.Length) {
+                string entry = pr.Knobs[k];
+                int eq = entry.IndexOf('=');
+                string key = eq > 0 ? entry.Substring(0, eq) : entry;
+                if (!ManifestChecks._isKnownKnob(known, key)) {
+                    string near = ManifestChecks._nearestKnob(key, known);
+                    string tail = near.Length > 0 ? "——是不是 `" + near + "`？" : "。";
+                    rep.Warn("[profile." + pr.Name + ".runtime] 未知运行时旋钮 `" + key + "`" + tail + "\n"
+                        + "  它仍会被烤进侧车，目标机 VM 每次启动都会警告并忽略它；"
+                        + "`z42vm --list-knobs --all` 列出全部旋钮。");
+                }
+                k = k + 1;
+            }
+            p = p + 1;
+        }
+        return true;
+    }
+
+    // 能写进配置文件的旋钮 key 全集 = 登记表全集 − 元旋钮。
+    //
+    // `Names()` 对元旋钮（`Z42_CONFIG` / `Z42_APP_CONFIG` / `Z42_STRICT_CONFIG`）返回的是**环境变量名**——
+    // 它们没有配置文件 key 形式（写进配置文件会自指），只收 cli+env。留着会让 `Z42_CONFIG = "..."`
+    // 这种写法在构建期被默许、运行时照样报未知。元旋钮是登记表里仅有的 `Z42_` 开头对外名。
+    private static string[] _fileSettableKnobs() {
+        string[] all = RuntimeConfig.Names();
+        string[] tmp = new string[all.Length];
+        int n = 0;
+        int i = 0;
+        while (i < all.Length) {
+            if (!all[i].StartsWith("Z42_")) { tmp[n] = all[i]; n = n + 1; }
+            i = i + 1;
+        }
+        string[] outv = new string[n];
+        int j = 0;
+        while (j < n) { outv[j] = tmp[j]; j = j + 1; }
+        return outv;
+    }
+
+    private static bool _isKnownKnob(string[] known, string key) {
+        int i = 0;
+        while (i < known.Length) {
+            if (known[i] == key) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    // 最近的已知 key；不够近返回 ""。阈值逐字对齐 VM 侧 `config/cli.rs::suggest_key`
+    // （编辑距离 ≤ 3 且不超过 key 长度的一半、下限 1）——同一个 typo 在 `--set` 和 manifest
+    // 里应当得到同一句建议。
+    private static string _nearestKnob(string key, string[] known) {
+        int bestD = -1;
+        string best = "";
+        int i = 0;
+        while (i < known.Length) {
+            int d = Levenshtein.Distance(key, known[i]);
+            if (bestD < 0 || d < bestD) { bestD = d; best = known[i]; }
+            i = i + 1;
+        }
+        if (bestD < 0) { return ""; }
+        int limit = (key.Length + 1) / 2;
+        if (limit > 3) { limit = 3; }
+        if (limit < 1) { limit = 1; }
+        return bestD <= limit ? best : "";
+    }
+
+    // `deploy` 声明的合法性。对所有 kind 生效，不只 exe：只在 exe 分支校验的话，lib / 插件工程里写错的
+    // `deploy` 整条被跳过 ⇒「配了以为生效」。
+    //   · 插件工程（kind = "plugin"）的依赖永不链入运行期产物，没有「部署到哪」这件事；
+    //   · `[plugins]` 条目的插件 zpkg 只加载进工具链进程运行，那里的 `deploy` 同样无从生效
+    //     （它与 `[dependencies]` 共用 `DepEntry`，键因此写得出来）；
+    //   · 取值只认 copy / shared / sdk——写错了（`Copy` / `static` / typo）若当成未声明静默走默认判据，
+    //     也是「配了以为生效」。
+    //
+    // 返回 false = 致命（诊断已呈现）。
+    public static bool ValidateDeployDecls(ProjectManifest pm, IBuildReporter rep) {
+        bool isPlugin = pm.Project.IsPlugin();
+        int i = 0;
+        while (i < pm.DepCount) {
+            DepEntry d = pm.Deps[i];
+            i = i + 1;
+            if (d.Deploy.Length == 0) { continue; }
+            if (isPlugin) {
+                rep.Fail("[dependencies] `" + d.Name + "` 写了 deploy = \"" + d.Deploy + "\"，但本工程是插件工程（kind = \""
+                    + pm.Project.Kind + "\"）—— 插件永不链入运行期产物，它的依赖也就没有「部署到哪」这件事。删掉该键。");
+                return false;
+            }
+            if (!ManifestChecks._deployValueOk(d.Deploy)) {
+                rep.Fail(ManifestChecks._badDeployMessage("[dependencies]", d.Name, d.Deploy));
+                return false;
+            }
+        }
+        int a = 0;
+        while (a < pm.PluginCount) {
+            DepEntry h = pm.Plugins[a];
+            a = a + 1;
+            if (h.Deploy.Length == 0) { continue; }
+            rep.Fail("[plugins] `" + h.Name + "` 写了 deploy = \"" + h.Deploy + "\"，但插件 zpkg 只加载进工具链进程运行，"
+                + "永不随产物走 —— deploy 在这里没有意义。删掉该键。");
+            return false;
+        }
+        return true;
+    }
+
+    private static bool _deployValueOk(string value) {
+        return value == "copy" || value == "shared" || value == "sdk";
+    }
+
+    // `section` 用来把错误指回用户写它的那张表。
+    private static string _badDeployMessage(string section, string name, string value) {
+        return section + " `" + name + "` 的 deploy = \"" + value + "\" 不是合法取值。只接受 \"copy\"（复制进 exe 的 dist，私有）、"
+            + "\"shared\"（不复制，运行期从 probing-paths 解析）"
+            + "或 \"sdk\"（SDK 库专用：不复制，运行期从所在 SDK 解析）；省略 = 由默认规则决定"
+            + "（在 shipped libs/ 里的不复制，其余复制）。";
+    }
+
+    // 声明了标准库包 ⇒ W0610（只警告，照常构建）。stdlib 不用声明：解析面本来就看得见，运行期也从
+    // shipped libs/ 解析；声明它不改变任何结果，只会让读清单的人以为「不写就用不了」。
+    //
+    // 判据与 exe 依赖 bundling 的框架判据同源：**它是从哪个目录解析到的**。libsDirs 里第一个有它的目录在
+    // frameworkDirs 里 ⇒ 框架包。不按名字（`z42.` 前缀）猜：编译器域的 `z42.project` 等也叫 `z42.*`，
+    // 却必须按名声明；用户自己的库叫 `z42.foo` 也不该被当成 stdlib。frameworkDirs 传 null = 不限目录
+    // （调用方的解析域里本来就分不出框架档时用，比如 z42b）。
+    //
+    // 不报的：
+    //   · `path` 依赖（显式指定了那一份）；
+    //   · `deploy = "copy"`（要把框架包复制进 exe 的 dist 自包含，声明是有意义的）；
+    //   · workspace 成员（`tier.IsMember`：stdlib 自己的 workspace 里，`z42.io` 依赖 `z42.core` 决定拓扑序）。
+    // 外部档里的包还得**是 stdlib**：提供 `Std` / `Std.*` 命名空间（`Std` 是保留命名空间，只有标准库声明它）。
+    // 外部档里能出现非 stdlib：自举的破环预建把当前源的 `z42c.core` / `z42.project` 等临时写进 flat 再单包编
+    // 下一个，它们是 SDK 库（`Z42.*` 命名空间），必须按名声明。
+    // ⚠️ 不拿「编译器目录里也有它」当 SDK 库的判据：老版本 SDK 的 `programs/z42c/` 带着整套 stdlib 副本。
+    //
+    // 调用时机：libsDirs 是 path 闭包 / vendored zpkg 并入之后、SDK 目录并入之前的那一份。tomlPath 非空时
+    // 定位到清单里声明的那一行；派生清单没有源文件，传 ""。
+    public static void WarnStdlibDeps(ProjectManifest pm, string tomlPath, string[] libsDirs, int libsDirsN,
+                                      string[] frameworkDirs, int frameworkN, WsTier tier, IBuildReporter rep) {
+        if (frameworkDirs != null && frameworkN == 0) { return; }
+        int i = 0;
+        while (i < pm.DepCount) {
+            DepEntry d = pm.Deps[i];
+            i = i + 1;
+            if (d.Path.Length > 0 || d.Deploy == "copy") { continue; }
+            if (tier != null && tier.IsMember(d.Name)) { continue; }
+            string found = ManifestChecks._firstDirHaving(libsDirs, libsDirsN, d.Name + ".zpkg");
+            if (found.Length == 0) { continue; }
+            if (frameworkDirs != null && !ManifestChecks._inDirs(frameworkDirs, frameworkN, found)) { continue; }
+            if (!ManifestChecks._providesStdNs(Path.Join(found, d.Name + ".zpkg"))) { continue; }
+            string at = "";
+            if (tomlPath.Length > 0) {
+                at = tomlPath + "(" + ManifestChecks._tomlKeyLine(tomlPath, d.Name).ToString() + ",1): ";
+            }
+            rep.Diag(false, at + DiagnosticCodes.StdlibDepDeclared
+                + ": [dependencies] `" + d.Name + "` 是标准库包，不需要声明（总是可用，解析自 " + found + "）—— 删掉这一行。");
+        }
+    }
+
+    // zpkg 是否提供 `Std` 根命名空间或其下的命名空间（读 NSPC 段）；读不出 ⇒ false（宁可漏报，不误报）。
+    private static bool _providesStdNs(string zpkgPath) {
+        string root = PreludeNs.Root();
+        try {
+            ZpkgInfo zi = ZpkgReader.Open(File.ReadAllBytes(zpkgPath), zpkgPath);
+            if (zi == null) { return false; }
+            string[] nss = ZpkgReader.ReadNamespaces(zi);
+            int i = 0;
+            while (i < nss.Length) {
+                if (nss[i] == root || nss[i].StartsWith(root + ".")) { return true; }
+                i = i + 1;
+            }
+        } catch (Exception e) { return false; }
+        return false;
+    }
+
+    // 清单里 `key =` / `"key" =` 首次出现的行号（1 起）；读不到或找不到 → 1。只用来给诊断定位，不参与语义。
+    private static int _tomlKeyLine(string tomlPath, string key) {
+        if (!File.Exists(tomlPath)) { return 1; }
+        string[] lines = File.ReadAllText(tomlPath).Split("\n");
+        int i = 0;
+        while (i < lines.Length) {
+            string t = lines[i].Trim();
+            if (t.StartsWith("\"" + key + "\"") || t.StartsWith(key + " ") || t.StartsWith(key + "=")) { return i + 1; }
+            i = i + 1;
+        }
+        return 1;
+    }
+
+    private static bool _inDirs(string[] dirs, int n, string dir) {
+        int i = 0;
+        while (i < n) {
+            if (dirs[i] == dir) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    private static string _firstDirHaving(string[] libsDirs, int n, string file) {
+        int d = 0;
+        while (d < n) {
+            string cand = Path.Join(libsDirs[d], file);
+            if (File.Exists(cand)) { return libsDirs[d]; }
+            d = d + 1;
+        }
+        return "";
+    }
+}

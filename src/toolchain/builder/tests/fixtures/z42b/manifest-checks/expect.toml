@@ -1,0 +1,22 @@
+desc = "清单级校验对 z42b 也生效（与 z42c 同一份 ManifestChecks）：旧形状的 [profile.X]、非法的 deploy 致命；未知旋钮名与声明了标准库包只警告"
+
+[[step]]
+args = ["build", "{case}/oldshape/z42.toml"]
+exit = "nonzero"
+output_contains = ["不接受直接写键", "[profile.release.runtime]"]
+output_not_contains = ["uncaught exception"]
+
+[[step]]
+args = ["build", "{case}/deploy/z42.toml"]
+exit = "nonzero"
+output_contains = ["`z42.text` 的 deploy = \"Copy\" 不是合法取值"]
+
+[[step]]
+args = ["build", "{case}/stddecl/z42.toml"]
+exit = 0
+output_contains = ["W0610: [dependencies] `z42.text` 是标准库包，不需要声明"]
+
+[[step]]
+args = ["build", "{case}/knob/z42.toml", "--release"]
+exit = 0
+output_contains = ["未知运行时旋钮 `gc-mdoe`", "`gc-mode`"]
