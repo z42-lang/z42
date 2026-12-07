@@ -25,9 +25,18 @@
 
 ## 模块边界与公开面（必须遵守）
 
+所有 Rust 与 C 导出按四层契约划分；新增任何 `pub` 项前必须先明确所属层级与真实外部消费者：
+
+| 层级 | 面向谁 | 可见性 | 允许的接口形式 | 自动化门禁 |
+|---|---|---|---|---|
+| **L1 宿主契约** | 外部嵌入方（Rust / C） | `host::*`、`include/z42_*.h` | 不透明句柄 + 纯值/错误 DTO + 动词入口；禁止暴露 `VmContext`、GC、组件 ID/注册表、内部锁/字段 | `tests/architecture.rs` C 导出 ↔ `.h` 1:1 对账 + 链接器导出白名单 |
+| **L2 同构建组件桥** | `z42-interp` / `jit` / `profiler` / `debugger` | `components::{abi,bridge}` 及各域根具名 `pub use` | 最多两级路径（`z42::<domain>::<item>` 或语义子模块 `z42::<domain>::<sub>::<item>`）；标注 `#[doc(hidden)]` 与 L1 区分 | 各域 `mod.rs` 正向 + `compile_fail` doctest |
+| **L3 Crate 内域契约** | `z42` 内部跨模块 | `pub(crate)` | 各域 `mod.rs` 为唯一域索引，显式具名 `pub(crate) use`；遵循 `FORBIDDEN_RULES` 单向分层 | `tests/architecture.rs` 静态禁止边表 |
+| **L4 域内实现** | 本域私有 | 默认私有 / `pub(super)` | 实现文件默认私有；禁止 `pub use inner::*` 通配再导出；禁止 `pub` 字段暴露可变内部锁 | `tests/architecture.rs`（禁 `pub use *`）+ Rust 编译期 |
+
 模块的消费路径是契约，不应由实现文件路径决定。跨领域消费者从所属领域根或明确的语义子模块获取具名类型/操作；
 实现文件默认私有，由模块声明处显式导出。移动实现优先只改声明与导出，不机械改全仓 import，也不新增全局 prelude。
-`pub use` 保留原类型身份，不增加包装层或运行期开销；不可为省事通配导出私有实现模块。以正向消费者和私有路径编译失败用例约束边界。
+`pub use` 保留原类型身份，不增加包装层或运行期开销；Core 生产代码禁止 `pub use ...::*` 通配再导出（由 `tests/architecture.rs` 强制）。以正向消费者和私有路径编译失败用例约束边界。
 
 多文件模块以 `mod.rs`、单文件模块以该文件作为接口索引，具名列出供其他领域使用的类型、函数与语义子模块。
 整理文件时，先单独迁移穿透实现路径的调用，再移动实现；纯文件移动以调用方源码零改动验收。
@@ -95,6 +104,10 @@ VM 上下文只组合领域状态并管理生命周期，不在各模块散布 `
   源码聚合头只描述导出关系，打包展开内部相对 include，发布头不得依赖源码目录；正式打包和设备测试宿主的暂存复用同一展开过程，
   不直接复制未展开的源码聚合头。Rust host 的语义公开面与 native 的发布聚合面分别审查。
   修改导出同时同步声明、生成/打包输入、平台调用方和正/负 C 消费者，不保留旧名转发。
+  **C API 刚性约定**（由 `tests/architecture.rs` 强制）：
+  1. **命名与类型**：Core 全部生产 `no_mangle` 函数必须以 `z42_` 开头（公开函数遵循 `z42_<domain>_<verb>` `snake_case`），类型遵循 `Z42<PascalCase>`，句柄一律为不透明指针（`typedef struct Z42Xxx Z42Xxx;`），禁止跨 C ABI 传 Rust trait object、`String` 或 `Vec`。
+  2. **落点与属性**：统一使用 `#[unsafe(no_mangle)]`；Core 公开 `z42_*` 符号只能落在 `src/<domain>/ffi.rs` 并由领域根具名再导出，独立组件落在 `crates/<comp>/src/component.rs`；公开集合与 `include/{z42_abi,z42_host,z42_native,z42_components}.h` 1:1 对账，同时与预编译库链接器导出白名单保持单一事实源。私有动态入口（仅 `cli.rs` 的 `z42_main_v1`）单独登记白名单。
+  3. **错误与生命周期**：可失败函数一律返回 `Z42Status` / `Z42HostStatus` / `Z42Error`（配合线程局部错误槽），`create` / `load` / `open` 必须成对提供 `destroy` / `free` / `close`，所有权在 `.h` 头注明示。
 - **协议定义归领域，执行桥接归执行层。** 对象表示、对象协议与对象存储契约归 object；托管方法调用、栈、初始化屏障与异常编排归 exec。
   不能因为执行层消费 ObjectProtocol 就将其放入 exec，也不能搬到 object 后反向导入 VmContext/BuiltinError。
   用窄数据契约、明确上下文/错误参数或注入回调连接；默认文本的 Rust 数据与调用方负责的 GC 物化分别保留。
@@ -108,8 +121,11 @@ VM 上下文只组合领域状态并管理生命周期，不在各模块散布 `
 - Rust 文件采用 `snake_case`，用「领域 + 职责」表达内容。`*_config` 表示解析后的配置值，`*_policy` 表示策略，
   `*_registry` 表示注册/查询事实，`*_loader` 表示装入机制，`*_dispatch` 表示调用派发，`*_abi` 表示二进制协议；
   `api` 只表示明确消费者的访问门面，不能同时代指组件协议和管理实现。
-- 跨子系统容易混淆的 `state.rs`、`config.rs`、`native.rs`、`types.rs`、`utils.rs` 等应按实际职责细化。
-  不给每个文件机械加前缀；`mod.rs`/`lib.rs`/`main.rs`、同一 PAL 契约的平台镜像和明确的私有领域子模块允许同名。
+- 跨子系统容易混淆的 `state.rs`、`config.rs`、`native.rs`、`linked.rs`、`types.rs`、`utils.rs` 等必须按实际职责细化：
+  - 每个领域最多允许一个 `state.rs`（及配对的 `thread_state.rs`），**专指**挂载在 `VmCore` / `VmContext` 上的域状态容器；其他状态文件必须具名（如 `app_state.rs`、`resource_registry.rs`）。
+  - 同一文件组同时承载 Rust 接口与 C ABI 适配（如 `host/`）时，C 侧辅助文件统一以 `ffi.rs` + `c_*.rs` 标识，避免与 Rust 侧 `error.rs` / `session.rs` 混淆。
+  - 静态装配表按所有权具名（如 `static_factories.rs` / `linked_modules.rs`），不在多个领域重复使用裸 `linked.rs` 或裸 `native.rs`。
+  - 不给每个文件机械加前缀；`mod.rs`/`lib.rs`/`main.rs`、同一 PAL 契约的平台镜像和明确的私有领域子模块允许同名。
 - 一个文件承担策略、发现、装载、注册或调用等多个独立职责时，先调整抽象/所有者，再拆分与命名；不能用重命名代替依赖收口。
   搬动实现不应迫使能力消费者修改具体组件路径。
 - 重命名同步模块声明、调用点、测试、README 与书页，不保留旧名转发或兼容别名；测试与实现保持同名 `*_tests.rs`。

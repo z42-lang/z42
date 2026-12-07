@@ -132,14 +132,15 @@ C 声明统一维护在 `include/`（宿主声明 `z42_host.h`、组件链接 `z
 ### 架构检查
 
 `tests/architecture.rs` 是运行时的集成测试，完整 Runtime 测试与 GREEN 的窄版都运行它。扫描器把 `src/` 和 interp、JIT、profiler、debugger
-组件的生产代码解析成语法树，跳过测试文件与 `cfg(test)` 项，直接验证四类无基线文件的硬不变量（不维护数值快照）：
+组件的生产代码解析成语法树，跳过测试文件与 `cfg(test)` 项，直接验证五类无基线文件的硬不变量（不维护数值快照）：
 
 - **根目录布局**：`src/` 根目录只允许入口文件 `cli.rs`、`lib.rs`、`main.rs`。
 - **静态分层禁止边**：按 `FORBIDDEN_RULES` 锁定已清零的逆向依赖——`pal` 为纯叶层；`gc` / `object` / `metadata` 不向上依赖执行、VM 或宿主层（且 `gc` / `object` 不依赖 `metadata`）；`loader` 不依赖 `interop` / `components` / `diagnostics` / `exec` / `vm` / `corelib` / `host`；`exec` / `threads` 不依赖 `diagnostics` / `corelib` / `components` / `host` / `interop` / `loader`（且 `threads` 不依赖 `exec`）；`host` 与 `components`、`interop` 与 `corelib`、`corelib` 与 `components` 互相隔离；独立后端不依赖 `vm` / `host` / `cli` / `corelib` / `interop` / `loader` / `config`；任何模块不依赖 `cli`。
+- **禁止公开通配再导出**：Core `src/` 生产代码禁止 `pub use ...::*`，公开导出必须具名列出。
 - **领域路径约定**：禁止经已退役的 `interop::exports` 兼容路径访问。
-- **C ABI 导出与头文件一致性**：所有生产 `no_mangle` 函数统一使用 `#[unsafe(no_mangle)]`；Core 的公开 `z42_*` 符号一律位于所属领域的私有 `src/<domain>/ffi.rs` 并由领域根具名再导出，组件入口位于 `component.rs`；公开 `z42_*` 导出集合须与 `include/{z42_abi,z42_host,z42_native,z42_components}.h` 声明一一对应，私有动态入口（`cli.rs` 的 `z42_main_v1`）单独登记白名单。
+- **C ABI 导出与头文件一致性**：所有生产 `no_mangle` 函数统一使用 `#[unsafe(no_mangle)]`；Core 生产 `no_mangle` 函数必须带 `z42_` 前缀；Core 的公开 `z42_*` 符号一律位于所属领域的私有 `src/<domain>/ffi.rs` 并由领域根具名再导出，组件入口位于 `component.rs`；公开 `z42_*` 导出集合须与 `include/{z42_abi,z42_host,z42_native,z42_components}.h` 声明一一对应，私有动态入口（`cli.rs` 的 `z42_main_v1`）单独登记白名单。
 
-可见性边界由 Rust 编译期模块私有化与 `compile_fail` doctest 直接锁定，不维护计数快照基线文件。
+可见性边界由 Rust 编译期模块私有化与 `compile_fail` doctest 直接锁定，不维护计数快照基线文件；完整的四层可见性与 C ABI 规范见 `docs/agent/rules/runtime-rust.md`。
 
 解释器和 JIT 通过 `exec::ops::cast` 对值执行 `is` / `as`。后端提供当前指令和帧中绑定的泛型实参，
 由执行层选择类型缓存、匹配接口视图并处理装箱值。需要复制 struct 时才向后端取得目标帧 ID。
