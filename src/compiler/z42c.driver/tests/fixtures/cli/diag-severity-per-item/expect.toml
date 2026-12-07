@@ -1,0 +1,27 @@
+desc = "诊断按条带级别呈现：错误段只列错误，同文件与其余文件的警告在有错的构建里照打；无错时两个文件的警告都在（见 README）"
+
+[[step]]
+args = ["build", "mixed.z42.toml"]
+exit = "nonzero"
+# 错误段只有 E0401 那一行，下一行就是 a.z42 自己的警告段；b.z42 的警告没有被「有错」吞掉
+stderr_contains = [
+    "z42c build: 1 error(s) in ./a.z42\n  ./a.z42(",
+    "undefined function: Missing\nz42c build: 1 warning(s) in ./a.z42\n  ./a.z42(",
+    "W0700",
+    "z42c build: 1 warning(s) in ./b.z42\n  ./b.z42(",
+    "W0607",
+]
+
+[[step]]
+tool = "copy"
+from = "variants/a.fixed.z42"
+to = "a.z42"
+
+[[step]]
+args = ["build", "mixed.z42.toml"]
+exit = 0
+stderr_contains = [
+    "z42c build: 1 warning(s) in ./a.z42\n  ./a.z42(",
+    "z42c build: 1 warning(s) in ./b.z42\n  ./b.z42(",
+]
+stderr_not_contains = ["error(s)"]

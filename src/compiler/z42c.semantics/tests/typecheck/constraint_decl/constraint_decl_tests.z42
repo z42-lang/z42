@@ -45,7 +45,7 @@ int cdwPipelineCount(string src, string needle) {
     int n = 0;
     int i = 0;
     while (i < cm.DiagCount) {
-        if (cm.DiagMsgs[i].IndexOf(needle) >= 0) { n = n + 1; }
+        if (cm.DiagMsgs()[i].IndexOf(needle) >= 0) { n = n + 1; }
         i = i + 1;
     }
     return n;

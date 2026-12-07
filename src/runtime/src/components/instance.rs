@@ -217,7 +217,7 @@ impl Instance {
 }
 
 #[derive(Clone)]
-pub struct VmComponents {
+pub(crate) struct VmComponents {
     instances: Vec<Arc<Instance>>,
     execution: ExecutionBindings,
 }
@@ -260,13 +260,13 @@ impl VmComponents {
         self.execution.provider(role).and_then(|id| self.code_lease(id))
     }
     /// Borrow only code ownership, without retaining the VM or instance state.
-    pub fn code_lease(&self, id: ComponentId) -> Option<Arc<dyn Send + Sync>> {
+    pub(crate) fn code_lease(&self, id: ComponentId) -> Option<Arc<dyn Send + Sync>> {
         self.instances.iter().find(|x| x.factory.id == id).map(|x| x.factory.clone() as Arc<dyn Send + Sync>)
     }
-    pub fn ids(&self) -> Vec<ComponentId> {
+    pub(crate) fn ids(&self) -> Vec<ComponentId> {
         self.instances.iter().map(|x| x.factory.id).collect()
     }
-    pub fn lease<T: ComponentInterface>(
+    pub(crate) fn lease<T: ComponentInterface>(
         &self,
         id: ComponentId,
         core: Arc<VmCore>,
@@ -303,7 +303,7 @@ impl VmComponents {
 /// A borrowed component table with ownership of its VM, instance and loaded code.
 /// Drop this lease after its last callback; copied function pointers alone do not
 /// extend component lifetime. Execution callbacks use their bound execution state.
-pub struct ComponentLease<T: ComponentInterface> {
+pub(crate) struct ComponentLease<T: ComponentInterface> {
     // Release the extra instance reference before releasing the VM; the VM then
     // destroys the unique instances in dependency order while all services live.
     _instance: Arc<Instance>,
@@ -317,7 +317,7 @@ unsafe impl<T: ComponentInterface> Send for ComponentLease<T> {}
 unsafe impl<T: ComponentInterface> Sync for ComponentLease<T> {}
 #[cfg(test)]
 impl<T: ComponentInterface> ComponentLease<T> {
-    pub fn context(&self) -> InstanceHandle {
+    pub(crate) fn context(&self) -> InstanceHandle {
         self.context
     }
 }

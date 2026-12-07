@@ -140,7 +140,7 @@ impl TypeTable {
             // SAFETY: as in `get`.
             let prev = unsafe { &*cur };
             if prev.name != td.name {
-                tracing::error!(
+                crate::tracing::error!(
                     "TypeId {} is registered as `{}`; refusing `{}` under the same id \
                      (TypeIds must be process-unique, see tokens::alloc_type_id_block)",
                     td.id.0, prev.name, td.name

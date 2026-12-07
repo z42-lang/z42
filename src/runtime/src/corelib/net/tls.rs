@@ -120,7 +120,7 @@ mod imp {
 }
 
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::imp::{handshake_error, slot, still_open, stream_error};
     use super::{client_config, TlsSlot};
     use crate::exec::builtin_abi::{Blocking, BuiltinError, Then};
@@ -138,7 +138,7 @@ pub mod typed {
     /// `timeoutMs > 0` bounds the connect and the handshake each; the deadline is cleared
     /// afterwards (stream timeouts are set separately).
     #[builtin(name = "__tls_connect")]
-    pub fn tls_connect(host: String, port: i64, timeout_ms: i64) -> Result<Then<i64>, BuiltinError> {
+    pub(crate) fn tls_connect(host: String, port: i64, timeout_ms: i64) -> Result<Then<i64>, BuiltinError> {
         let port = check_port(port)?;
         let limit = timeout(timeout_ms);
         let name = ServerName::try_from(host.clone()).map_err(|_| BuiltinError::Argument(format!(
@@ -179,7 +179,7 @@ pub mod typed {
 
     /// `Read(slot, buffer, offset, count) -> n` decrypted bytes (0 = end of stream).
     #[builtin(name = "__tls_read")]
-    pub fn tls_read(ctx: &VmContext, slot_arg: i64, buffer: Value, offset: i64, count: i64) -> Result<Then<i64>, BuiltinError> {
+    pub(crate) fn tls_read(ctx: &VmContext, slot_arg: i64, buffer: Value, offset: i64, count: i64) -> Result<Then<i64>, BuiltinError> {
         let arr = byte_array(&buffer, "buffer")?;
         let (off, n) = check_buffer_range(offset, count, arr.borrow().len())?;
         let id = slot_id(slot_arg)?;
@@ -208,7 +208,7 @@ pub mod typed {
 
     /// `Write(slot, buffer, offset, count)` — encrypts and writes all of it, then flushes.
     #[builtin(name = "__tls_write")]
-    pub fn tls_write(ctx: &VmContext, slot_arg: i64, buffer: &Value, offset: i64, count: i64) -> Result<Then<()>, BuiltinError> {
+    pub(crate) fn tls_write(ctx: &VmContext, slot_arg: i64, buffer: &Value, offset: i64, count: i64) -> Result<Then<()>, BuiltinError> {
         let arr = byte_array(buffer, "buffer")?;
         let bytes = {
             let a = arr.borrow();
@@ -233,7 +233,7 @@ pub mod typed {
 
     /// Idempotent. Shuts the socket down so a read blocked on another thread wakes up.
     #[builtin(name = "__tls_close")]
-    pub fn tls_close(ctx: &VmContext, slot_arg: i64) -> Result<(), BuiltinError> {
+    pub(crate) fn tls_close(ctx: &VmContext, slot_arg: i64) -> Result<(), BuiltinError> {
         if let Ok(id) = u64::try_from(slot_arg) {
             if let Some(s) = super::state(ctx)?.slots.take(id) {
                 let _ = s.sock.shutdown(std::net::Shutdown::Both);
@@ -245,12 +245,12 @@ pub mod typed {
     /// `millis <= 0` clears the timeout. Goes through the socket dup: does not wait for a
     /// read / write that holds the session lock.
     #[builtin(name = "__tls_set_read_timeout")]
-    pub fn tls_set_read_timeout(ctx: &VmContext, slot_arg: i64, millis: i64) -> Result<(), BuiltinError> {
+    pub(crate) fn tls_set_read_timeout(ctx: &VmContext, slot_arg: i64, millis: i64) -> Result<(), BuiltinError> {
         slot(ctx, slot_arg)?.sock.set_read_timeout(timeout(millis)).map_err(|e| socket_error(&e, None))
     }
 
     #[builtin(name = "__tls_set_write_timeout")]
-    pub fn tls_set_write_timeout(ctx: &VmContext, slot_arg: i64, millis: i64) -> Result<(), BuiltinError> {
+    pub(crate) fn tls_set_write_timeout(ctx: &VmContext, slot_arg: i64, millis: i64) -> Result<(), BuiltinError> {
         slot(ctx, slot_arg)?.sock.set_write_timeout(timeout(millis)).map_err(|e| socket_error(&e, None))
     }
 }

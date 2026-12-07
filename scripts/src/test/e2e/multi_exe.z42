@@ -93,7 +93,7 @@ string[] _multiExeExpectedPaths(ProjectManifest manifest, string distDir) {
         if (!names.Add(name)) { throw new Exception("duplicate [[exe]] name: " + name); }
         paths[i] = Path.Join(distDir, name + ".zpkg");
     }
-    _sortStrings(paths);
+    Array.Sort(paths);
     return paths;
 }
 

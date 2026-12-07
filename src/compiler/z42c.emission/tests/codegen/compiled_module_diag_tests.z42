@@ -1,0 +1,104 @@
+// 产物束里的诊断按条保留（CompiledModuleZ.Add / AddAll / AddRendered）：顺序、级别计数、渲染行，
+// 以及「交出去的行数组不随后续追加变化」——cache meta 的快照靠这一条。
+namespace CompiledModuleDiagTests;
+
+using Z42.Core;
+using Z42.Emission;
+using Std.Harness;
+
+Diagnostic _diag(int severity, string message) {
+    return new Diagnostic(severity, "E0000", message, new Span(0, 0, 1, 1, "a.z42"));
+}
+
+CompiledModuleZ _empty() {
+    return new CompiledModuleZ(null, "", new string[0], 0, new string[0], 0, 0);
+}
+
+[Test]
+void test_items_keep_order_severity_and_text() {
+    CompiledModuleZ cm = _empty();
+    Diagnostic e1 = _diag(DiagnosticSeverity.Error, "one");
+    Diagnostic w1 = _diag(DiagnosticSeverity.Warning, "two");
+    Diagnostic e2 = _diag(DiagnosticSeverity.Error, "three");
+    cm.Add(e1); cm.Add(w1); cm.Add(e2);
+    Assert.Equal(3, cm.DiagCount);
+    Assert.Equal(2, cm.ErrorCount);
+    Assert.True(cm.DiagAt(0) == e1);
+    Assert.True(cm.DiagAt(1) == w1);
+    Assert.True(cm.DiagAt(2) == e2);
+    Assert.Equal(e1.Format(), cm.DiagText(0));
+    Assert.Equal(w1.Format(), cm.DiagText(1));
+    string[] msgs = cm.DiagMsgs();
+    Assert.Equal(3, msgs.Length);
+    Assert.Equal(e1.Format(), msgs[0]);
+    Assert.Equal(w1.Format(), msgs[1]);
+    Assert.Equal(e2.Format(), msgs[2]);
+}
+
+[Test]
+void test_appends_grow_without_losing_items() {
+    CompiledModuleZ cm = _empty();
+    int i = 0;
+    while (i < 1000) {
+        cm.Add(_diag(i % 2 == 0 ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning, i.ToString()));
+        i = i + 1;
+    }
+    DiagnosticBag bag = new DiagnosticBag();
+    while (i < 1500) {
+        bag.Add(_diag(i % 2 == 0 ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning, i.ToString()));
+        i = i + 1;
+    }
+    cm.AddAll(bag);
+    Assert.Equal(1500, cm.DiagCount);
+    Assert.Equal(750, cm.ErrorCount);
+    string[] msgs = cm.DiagMsgs();
+    Assert.Equal(1500, msgs.Length);
+    i = 0;
+    while (i < 1500) {
+        Assert.True(msgs[i].EndsWith("E0000: " + i.ToString()));
+        Assert.Equal(i % 2 == 0, cm.DiagAt(i).IsError());
+        i = i + 1;
+    }
+}
+
+[Test]
+void test_handed_out_lines_do_not_follow_later_appends() {
+    CompiledModuleZ cm = _empty();
+    cm.Add(_diag(DiagnosticSeverity.Error, "first"));
+    string[] before = cm.DiagMsgs();
+    cm.Add(_diag(DiagnosticSeverity.Warning, "second"));
+    Assert.Equal(1, before.Length);
+    Assert.True(before[0].EndsWith("first"));
+    Assert.Equal(2, cm.DiagMsgs().Length);
+    Assert.True(cm.DiagMsgs()[1].EndsWith("second"));
+}
+
+[Test]
+void test_rendered_backfill_keeps_text_and_counts_as_warning() {
+    CompiledModuleZ cm = _empty();
+    string[] lines = new string[2];
+    lines[0] = "src/b.z42(3,5): W0700: switch is not exhaustive";
+    lines[1] = "src/b.z42(9,1): style.fnLinesHard: method body is over the hard line limit";
+    cm.AddRendered(lines, lines.Length);
+    Assert.Equal(2, cm.DiagCount);
+    Assert.Equal(0, cm.ErrorCount);
+    Assert.False(cm.DiagAt(0).IsError());
+    Assert.Equal(lines[0], cm.DiagText(0));
+    Assert.Equal(lines[1], cm.DiagMsgs()[1]);
+}
+
+[Test]
+void test_rendered_and_fresh_items_interleave_in_call_order() {
+    CompiledModuleZ cm = _empty();
+    cm.AddRendered(new string[0], 0);
+    Assert.Equal(0, cm.DiagCount);
+    Assert.Equal(0, cm.DiagMsgs().Length);
+    string[] one = new string[1];
+    one[0] = "cached line";
+    cm.AddRendered(one, 1);
+    cm.Add(_diag(DiagnosticSeverity.Error, "fresh"));
+    Assert.Equal(1, cm.ErrorCount);
+    Assert.Equal("cached line", cm.DiagMsgs()[0]);
+    Assert.True(cm.DiagMsgs()[1].EndsWith("fresh"));
+    Assert.True(cm.DiagAt(1).IsError());
+}

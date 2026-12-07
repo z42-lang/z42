@@ -35,17 +35,17 @@ fn scalar(v: &toml::Value) -> Option<String> {
 }
 
 /// `__app_prop(string key) -> string?` —— 顶层标量属性。不存在 / 非标量 → null。
-pub fn app_prop(ctx: &VmContext, key: &str) -> Option<String> {
+pub(crate) fn app_prop(ctx: &VmContext, key: &str) -> Option<String> {
     properties(ctx).and_then(|t| t.get(key)).and_then(scalar)
 }
 
 /// `__app_prop_has(string key) -> bool` —— 顶层是否存在该键（含非标量值）。
-pub fn app_prop_has(ctx: &VmContext, key: &str) -> bool {
+pub(crate) fn app_prop_has(ctx: &VmContext, key: &str) -> bool {
     properties(ctx).is_some_and(|t| t.contains_key(key))
 }
 
 /// `__app_prop_names() -> string[]` —— 全部顶层键。
-pub fn app_prop_names(ctx: &VmContext) -> Value {
+pub(crate) fn app_prop_names(ctx: &VmContext) -> Value {
     let names: Vec<Value> = properties(ctx)
         .map(|t| t.keys().map(|k| Value::Str(k.clone().into())).collect())
         .unwrap_or_default();
@@ -54,24 +54,24 @@ pub fn app_prop_names(ctx: &VmContext) -> Value {
 
 /// `__app_props_toml() -> string?` —— 整段 `[properties]` 的 TOML 文本。
 /// 没有属性时返回 null（而不是空串），让调用方能区分"没有"与"空表"。
-pub fn app_props_toml(ctx: &VmContext) -> Option<String> {
+pub(crate) fn app_props_toml(ctx: &VmContext) -> Option<String> {
     properties(ctx).map(|t| toml::to_string(t).unwrap_or_default())
 }
 
 /// 应用属性面迁 builtin ABI v2(P1-8 批次 12):全查询。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__app_prop", pure)]
-    pub fn prop(ctx: &VmContext, key: &str) -> Option<String> { app_prop(ctx, key) }
+    pub(crate) fn prop(ctx: &VmContext, key: &str) -> Option<String> { app_prop(ctx, key) }
 
     #[builtin(name = "__app_prop_has", pure)]
-    pub fn prop_has(ctx: &VmContext, key: &str) -> bool { app_prop_has(ctx, key) }
+    pub(crate) fn prop_has(ctx: &VmContext, key: &str) -> bool { app_prop_has(ctx, key) }
 
     #[builtin(name = "__app_prop_names")]
-    pub fn prop_names(ctx: &VmContext) -> Value { app_prop_names(ctx) }
+    pub(crate) fn prop_names(ctx: &VmContext) -> Value { app_prop_names(ctx) }
 
     #[builtin(name = "__app_props_toml", pure)]
-    pub fn props_toml(ctx: &VmContext) -> Option<String> { app_props_toml(ctx) }
+    pub(crate) fn props_toml(ctx: &VmContext) -> Option<String> { app_props_toml(ctx) }
 }

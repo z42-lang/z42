@@ -3,14 +3,14 @@ use super::*;
 use crate::zpkg::ir::AttributeRef;
 
 /// Instantiate the user attributes of a reflected declaration in application order.
-pub fn member_attributes(ctx: &VmContext, member: &Value) -> Result<Value, BuiltinError> {
+pub(crate) fn member_attributes(ctx: &VmContext, member: &Value) -> Result<Value, BuiltinError> {
     with_member_attribute_refs(ctx, member, |assembly, refs| {
         let refs = if ctx.loader().assembly_is_collectible(assembly) { &[] } else { refs };
         call_attribute_factories(ctx, refs).map_err(BuiltinError::Legacy)
     })
 }
 
-pub fn member_has_attribute(ctx: &VmContext, member: &Value, attribute_type: &Value) -> bool {
+pub(crate) fn member_has_attribute(ctx: &VmContext, member: &Value, attribute_type: &Value) -> bool {
     let Some(wanted) = reflected_type_key(attribute_type) else { return false };
     with_member_attribute_refs(ctx, member, |assembly, refs| {
         let module = ctx.loader().assembly_module(assembly);
@@ -219,26 +219,26 @@ fn call_attribute_factory(ctx: &VmContext, module: &Module, entry: &AttributeRef
 /// z42 构造函数**(`call_attribute_factories` 重入解释器),全部标 `reenters`(压轻帧,
 /// factory 抛的异常栈与旧表一致)。
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::*;
 
     #[builtin(name = "__member_attributes", reenters)]
-    pub fn member_attrs(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn member_attrs(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
         member_attributes(ctx, this)
     }
 
     #[builtin(name = "__member_attribute", reenters)]
-    pub fn single_attribute(ctx: &VmContext, this: &Value, attribute_type: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn single_attribute(ctx: &VmContext, this: &Value, attribute_type: &Value) -> Result<Value, BuiltinError> {
         member_attribute(ctx, this, attribute_type)
     }
 
     #[builtin(name = "__member_attribute_data", reenters)]
-    pub fn attribute_data(ctx: &VmContext, this: &Value) -> Value {
+    pub(crate) fn attribute_data(ctx: &VmContext, this: &Value) -> Value {
         member_attribute_data(ctx, this)
     }
 
     #[builtin(name = "__member_has_attribute", reenters)]
-    pub fn has_attribute(ctx: &VmContext, this: &Value, attribute_type: &Value) -> bool {
+    pub(crate) fn has_attribute(ctx: &VmContext, this: &Value, attribute_type: &Value) -> bool {
         member_has_attribute(ctx, this, attribute_type)
     }
 }

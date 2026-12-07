@@ -113,7 +113,7 @@ void test_package_union_rejects_emission_before_compiling_consumers() {
     IrModule consumer = result[0].Module;
     Assert.Equal(0, consumer.FuncCount);
     Assert.Equal(1, result[1].ErrorCount);
-    Assert.True(result[1].DiagMsgs[0].Contains("E0501"));
+    Assert.True(result[1].DiagMsgs()[0].Contains("E0501"));
 }
 
 [Test]
@@ -133,8 +133,8 @@ void test_wide_union_can_be_constructed_and_matched_across_files() {
 [Test]
 void test_packed_union_exports_require_metadata() {
     string prefix = "public union U { End, Bytes(int) } ";
-    Assert.True(IrDump.BuildModuleD(prefix + "class C { public U Field; }", "field.z42", null, null).DiagMsgs[0].Contains("E0501"));
-    Assert.True(IrDump.BuildModuleD(prefix + "public U Make() => U.End;", "export.z42", null, null).DiagMsgs[0].Contains("E0501"));
+    Assert.True(IrDump.BuildModuleD(prefix + "class C { public U Field; }", "field.z42", null, null).DiagMsgs()[0].Contains("E0501"));
+    Assert.True(IrDump.BuildModuleD(prefix + "public U Make() => U.End;", "export.z42", null, null).DiagMsgs()[0].Contains("E0501"));
 }
 
 [Test]
@@ -214,11 +214,11 @@ void test_exported_struct_with_nested_reference_union_requires_cross_package_lay
     var type = IrDump.BuildModuleD(prefix + "public struct Exported { private Packet Inner; }",
         "union.z42", null, null);
     Assert.Equal(1, type.ErrorCount);
-    Assert.True(type.DiagMsgs[0].Contains("E0501"));
+    Assert.True(type.DiagMsgs()[0].Contains("E0501"));
     var signature = IrDump.BuildModuleD(prefix + "public Packet[] Exported() => new Packet[1];",
         "union.z42", null, null);
     Assert.Equal(1, signature.ErrorCount);
-    Assert.True(signature.DiagMsgs[0].Contains("E0501"));
+    Assert.True(signature.DiagMsgs()[0].Contains("E0501"));
 }
 
 [Test]
@@ -237,7 +237,7 @@ void test_union_array_field_keeps_the_element_identity_in_one_reference_slot() {
 [Test]
 void test_union_array_fields_respect_member_visibility() {
     string prefix = "public union U { End, Bytes(int) } ";
-    Assert.True(IrDump.BuildModuleD(prefix + "class C { public U[] Values; }", "public.z42", null, null).DiagMsgs[0].Contains("E0501"));
+    Assert.True(IrDump.BuildModuleD(prefix + "class C { public U[] Values; }", "public.z42", null, null).DiagMsgs()[0].Contains("E0501"));
     var local = IrDump.BuildModuleD(prefix + "struct S<T> { internal U[] Values; }", "generic.z42", null, null);
     Assert.Equal(0, local.ErrorCount);
 }
@@ -263,13 +263,13 @@ void test_closed_union_layouts_agree_across_files() {
 void test_open_and_recursive_union_values_report_diagnostics() {
     var openUse = IrDump.BuildModuleD("union U<T> { Empty, Item(T) } public void F<T>() { var v = default(U<T>); }",
         "open.z42", null, null);
-    Assert.True(openUse.DiagMsgs[0].Contains("E0501"));
+    Assert.True(openUse.DiagMsgs()[0].Contains("E0501"));
     var recursive = IrDump.BuildModuleD("union U<T> { Empty, Next(U<U<T>>) } void F() { var v = default(U<int>); }",
         "cycle.z42", null, null);
-    Assert.True(recursive.DiagMsgs[0].Contains("E0511"));
+    Assert.True(recursive.DiagMsgs()[0].Contains("E0511"));
     var expanding = IrDump.BuildModuleD("class Pair<A, B> {} union U<T> { Next(U<Pair<T, T>>) } "
         + "void F() { var v = default(U<int>); }", "growing.z42", null, null);
-    Assert.True(expanding.DiagMsgs[0].Contains("E0511"));
+    Assert.True(expanding.DiagMsgs()[0].Contains("E0511"));
 }
 
 [Test]
@@ -301,13 +301,13 @@ void test_closed_union_member_layout_is_known_before_emitting_its_use() {
 void test_closed_union_member_boundaries_remain_checked() {
     string prefix = "union U<T> { Empty, Item(T) } ";
     var exported = IrDump.BuildModuleD(prefix + "class C { public U<int> Value { get; set; } }", "pub.z42", null, null);
-    Assert.True(exported.DiagMsgs[0].Contains("E0501"));
+    Assert.True(exported.DiagMsgs()[0].Contains("E0501"));
     var generic = IrDump.BuildModuleD(prefix + "public class C<T> { internal U<T>[] Values; }", "gen.z42", null, null);
-    Assert.True(generic.DiagMsgs[0].Contains("E0501"));
+    Assert.True(generic.DiagMsgs()[0].Contains("E0501"));
     var genericStatic = IrDump.BuildModuleD(prefix + "class C<T> { public static U<T> Value; }", "static.z42", null, null);
-    Assert.True(genericStatic.DiagMsgs[0].Contains("E0501"));
+    Assert.True(genericStatic.DiagMsgs()[0].Contains("E0501"));
     var carrier = IrDump.BuildModuleD(prefix + "public struct C { private U<string> Value; }", "carrier.z42", null, null);
-    Assert.True(carrier.DiagMsgs[0].Contains("E0501"));
+    Assert.True(carrier.DiagMsgs()[0].Contains("E0501"));
 }
 
 [Test]
@@ -378,9 +378,9 @@ void test_generic_static_union_metadata_follows_closed_owner_across_files() {
 void test_static_union_access_requires_a_concrete_generic_owner() {
     string prefix = "union U { End, Value(int) } class C<T> { internal static U Value { get; set; } } ";
     var read = IrDump.BuildModuleD(prefix + "void F<T>() { var value = C<T>.Value; }", "read.z42", null, null);
-    Assert.True(read.DiagMsgs[0].Contains("static union members need a concrete generic owner"));
+    Assert.True(read.DiagMsgs()[0].Contains("static union members need a concrete generic owner"));
     var write = IrDump.BuildModuleD(prefix + "void F<T>() { C<T>.Value = U.End; }", "write.z42", null, null);
-    Assert.True(write.DiagMsgs[0].Contains("static union members need a concrete generic owner"));
+    Assert.True(write.DiagMsgs()[0].Contains("static union members need a concrete generic owner"));
 }
 
 [Test]
@@ -416,11 +416,11 @@ void test_dependent_union_members_use_each_closed_layout_across_files() {
 void test_dependent_union_members_require_a_supported_closed_layout() {
     string prefix = "union U<T> { Empty, Item(T) } struct Slot<T> { internal U<T> Field; } ";
     var open = IrDump.BuildModuleD(prefix + "void Make<T>() { Slot<T> slot; }", "open.z42", null, null);
-    Assert.True(open.DiagMsgs[0].Contains("union member storage requires a concrete generic host"));
+    Assert.True(open.DiagMsgs()[0].Contains("union member storage requires a concrete generic host"));
     string unbounded = "class Pair<A,B> {} union U<T> { Empty, Next(U<Pair<T,T>>) } "
         + "class Slot<T> { internal U<T> Field; } void Make() { var slot = new Slot<int>(); }";
     var invalid = IrDump.BuildModuleD(unbounded, "invalid.z42", null, null);
-    Assert.True(invalid.DiagMsgs[0].Contains("E0511"));
+    Assert.True(invalid.DiagMsgs()[0].Contains("E0511"));
 }
 
 [Test]
@@ -488,13 +488,13 @@ void test_dependent_union_array_fields_keep_reference_slots_and_element_identity
 void test_dependent_static_union_access_requires_closed_payload_layout() {
     string prefix = "union U<T> { Empty, Item(T) } class Slot<T> { internal static U<T> Current { get; set; } } ";
     var open = IrDump.BuildModuleD(prefix + "void Read<T>() { var value = Slot<T>.Current; }", "open.z42", null, null);
-    Assert.True(open.DiagMsgs[0].Contains("E0501"));
+    Assert.True(open.DiagMsgs()[0].Contains("E0501"));
     var wrong = IrDump.BuildModuleD(prefix + "void Write() { Slot<int>.Current = U<long>.Empty; }", "wrong.z42", null, null);
-    Assert.True(wrong.DiagMsgs[0].Contains("E0402"));
+    Assert.True(wrong.DiagMsgs()[0].Contains("E0402"));
     string unbounded = "class Pair<A,B> {} union U<T> { Empty, Next(U<Pair<T,T>>) } "
         + "class Slot<T> { internal static U<T>[] Items; } void Make() { var slot = new Slot<int>(); }";
     var invalid = IrDump.BuildModuleD(unbounded, "invalid.z42", null, null);
-    Assert.True(invalid.DiagMsgs[0].Contains("E0511"));
+    Assert.True(invalid.DiagMsgs()[0].Contains("E0511"));
 }
 
 [Test]
@@ -525,9 +525,9 @@ void test_union_free_function_bodies_still_require_closed_calls() {
     string func = "bool Has<T>(T input) { return U<T>.Item(input) is U.Item(_); } ";
     var open = IrDump.BuildModuleD(prefix + func
         + "bool Forward<T>(T input) { return Has<T>(input); }", "open.z42", null, null);
-    Assert.True(open.DiagMsgs[0].Contains("this union function needs concrete type arguments"));
+    Assert.True(open.DiagMsgs()[0].Contains("this union function needs concrete type arguments"));
     var exported = IrDump.BuildModuleD(prefix + "public " + func, "exported.z42", null, null);
-    Assert.True(exported.DiagMsgs[0].Contains("E0501"));
+    Assert.True(exported.DiagMsgs()[0].Contains("E0501"));
 }
 
 [Test]
@@ -536,11 +536,11 @@ void test_union_free_function_bodies_diagnose_erased_references() {
     string function = "bool Has<T>() { return U<T>.Empty is U.Empty; } ";
     var reference = IrDump.BuildModuleD(prefix + function
         + "void Read() { () -> bool f = Has; }", "reference.z42", null, null);
-    Assert.True(reference.DiagMsgs[0].Contains("this union function needs concrete type arguments"));
+    Assert.True(reference.DiagMsgs()[0].Contains("this union function needs concrete type arguments"));
     string body = "bool Has<T>() { var value = U<T>.Empty; "
         + "bool Read() { return value is U.Empty; } return Read(); } ";
     var capture = IrDump.BuildModuleD(prefix + body + "bool Run() { return Has<string>(); }", "capture.z42", null, null);
-    Assert.True(capture.DiagMsgs[0].Contains("capturing a union requires runtime type metadata"));
+    Assert.True(capture.DiagMsgs()[0].Contains("capturing a union requires runtime type metadata"));
 }
 
 [Test]
@@ -549,7 +549,7 @@ void test_union_free_function_bodies_bound_expanding_recursion() {
         + "void Walk<T>() { U<T> value = default(U<T>); if (value is U.Empty) { Walk<Pair<T, T>>(); } } "
         + "void Run() { Walk<int>(); }";
     var compiled = IrDump.BuildModuleD(src, "expanding.z42", null, null);
-    Assert.True(compiled.DiagMsgs[0].Contains("E0503"));
+    Assert.True(compiled.DiagMsgs()[0].Contains("E0503"));
 }
 
 [Test]
@@ -580,13 +580,13 @@ void test_union_host_body_calls_require_concrete_storage() {
         + "internal static bool Ready() { var local = U<T>.Empty; return local is U.Empty; } } ";
     var opened = IrDump.BuildModuleD(prefix
         + "bool Forward<T>() { return Slot<T>.Ready(); }", "open.z42", null, null);
-    Assert.True(opened.DiagMsgs[0].Contains("union member calls require a concrete generic host"));
+    Assert.True(opened.DiagMsgs()[0].Contains("union member calls require a concrete generic host"));
     var created = IrDump.BuildModuleD(prefix
         + "void Make<T>() { var unused = new Slot<T>(); }", "new.z42", null, null);
-    Assert.True(created.DiagMsgs[0].Contains("E0501"));
+    Assert.True(created.DiagMsgs()[0].Contains("E0501"));
     var exported = IrDump.BuildModuleD("union U<T> { Empty, Item(T) } public class Slot<T> { "
         + "public bool Has() { var value = U<T>.Empty; return value is U.Empty; } }", "public.z42", null, null);
-    Assert.True(exported.DiagMsgs[0].Contains("E0501"));
+    Assert.True(exported.DiagMsgs()[0].Contains("E0501"));
 }
 
 [Test]
@@ -595,5 +595,5 @@ void test_union_host_static_lookup_checks_the_declaring_arity() {
         + "class Slot { internal static bool Call() { return Slot<int>.Ready(); } } "
         + "class Slot<T> { private static bool Ready() { return U<T>.Empty is U.Empty; } }",
         "access.z42", null, null);
-    Assert.True(result.DiagMsgs[0].Contains("E0404"));
+    Assert.True(result.DiagMsgs()[0].Contains("E0404"));
 }

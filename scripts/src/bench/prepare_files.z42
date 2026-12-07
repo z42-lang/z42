@@ -52,7 +52,7 @@ void _benchCopyPackages(string source, bool members, string destination, string[
             if (Directory.Exists(dist)) { found.AddRange(Path.Glob(dist, "*.zpkg")); }
         }
     } else { found.AddRange(Path.Glob(source, "*.zpkg")); }
-    string[] files = found.ToArray(); _sortStrings(files);
+    string[] files = found.ToArray(); Array.Sort(files);
     int copied = 0;
     foreach (var file in files) {
         string name = Path.GetFileName(file);

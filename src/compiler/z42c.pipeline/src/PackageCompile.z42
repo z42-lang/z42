@@ -145,7 +145,7 @@ public sealed class CompileArtifacts {
     public int      GenCount;
     // warnings-survive-cache：**per-CU typecheck 诊断的快照**，逐 CU 一项（长度 = CmCount）。
     // 快照点在 `EnforceFileScopeAll`（E0436）与 `_runAnalyzers` **之前** —— 那两层每次构建都会
-    // 重新发，存进 cache 就会重复打印。driver 拿它写 meta，不要改用 `Cms[i].DiagMsgs`。
+    // 重新发，存进 cache 就会重复打印。driver 拿它写 meta，不要改用 `Cms[i].DiagMsgs()`。
     public CuDiagSnapshot[] CuDiags;
     public CompileArtifacts(ZpkgFileZ z, ZbcFileZ[] mods, int modCount,
                             CompiledModuleZ[] cms, int cmCount, int errorCount, string entryStatus) {
@@ -204,7 +204,7 @@ public static class PackageCompile {
         CuDiagSnapshot[] snap = new CuDiagSnapshot[srcCount];
         int si = 0;
         while (si < srcCount) {
-            snap[si] = new CuDiagSnapshot(cms[si].DiagMsgs, cms[si].DiagCount);
+            snap[si] = new CuDiagSnapshot(cms[si].DiagMsgs(), cms[si].DiagCount);
             si = si + 1;
         }
 
@@ -398,8 +398,8 @@ public static class PackageCompile {
 
     // ── ⑤后 cached meta 回填（增量条目 → cms 槽位）──────────────────────────────────
     // cached 的 UsedDepNs 是 typecheck 产物（本轮跳过）→ 从 meta 回填（源不变即不变）。
-    // 诊断同理（warnings-survive-cache）：`CompileCuTask.Run` 的 cached 分支把 `DiagMsgs`
-    // 置空，此前无人回填 ⇒ **警告只在冷构建那一次可见**（实测 W0700：第 ① 次打印，第 ②
+    // 诊断同理（warnings-survive-cache）：`CompileCuTask.Run` 的 cached 分支不给诊断，
+    // 此前无人回填 ⇒ **警告只在冷构建那一次可见**（实测 W0700：第 ① 次打印，第 ②
     // 次起 `cached: 1/1` 彻底消失、源码一字未改）。与 E0436 那条（#879
     // fix-incremental-file-scope-diagnostics）是**同一个毛病的第三例**。
     private static void _backfillCached(CompiledModuleZ[] cms, IrModule[] cachedMods, CompileInputs inp) {
@@ -410,11 +410,9 @@ public static class PackageCompile {
                     cms[ci].UsedDepNs = inp.CachedMetas[ci].UsedDepNs;
                     cms[ci].UsedDepNsCount = inp.CachedMetas[ci].UsedDepNsCount;
                     if (inp.CachedMetas[ci].UsedNs != null) { cms[ci].UsedNs = inp.CachedMetas[ci].UsedNs; }   // using-csharp-rules 2.9
-                    cms[ci].DiagMsgs = inp.CachedMetas[ci].Diags;
-                    cms[ci].DiagCount = inp.CachedMetas[ci].DiagCount;
-                    // ErrorCount 不回填：ErrorCount>0 的编译**根本不写 cache** ⇒ 存下来的
-                    // 只会是 warning。若哪天这个前提变了，这里必须跟着改（否则 cached
-                    // 命中会把错误降级成警告 —— 比丢警告坏得多）。
+                    cms[ci].AddRendered(inp.CachedMetas[ci].Diags, inp.CachedMetas[ci].DiagCount);
+                    // 若哪天「ErrorCount>0 的编译不写 cache」这个前提变了，回填必须跟着改
+                    // （否则 cached 命中会把错误降级成警告 —— 比丢警告坏得多）。
                 }
                 ci = ci + 1;
             }

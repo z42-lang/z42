@@ -7,7 +7,7 @@ use std::{
 };
 use crate::components::abi::*;
 
-pub struct Factory {
+pub(crate) struct Factory {
     pub(crate) id: ComponentId,
     pub(crate) dependencies: Vec<ComponentId>,
     pub(crate) interfaces: Vec<InterfaceSpec>,
@@ -22,7 +22,7 @@ impl Factory {
     /// # Safety
     /// Descriptor callbacks, interfaces and dependency metadata have been validated;
     /// native code and immutable tables remain alive until this factory is released.
-    pub unsafe fn from_validated_descriptor(descriptor: &ComponentDescriptor,
+    pub(crate) unsafe fn from_validated_descriptor(descriptor: &ComponentDescriptor,
         dependencies: Vec<ComponentId>, interfaces: Vec<InterfaceSpec>) -> Result<Self> {
         Ok(Self {
             id: descriptor.id, dependencies, interfaces,
@@ -33,14 +33,14 @@ impl Factory {
             library: None,
         })
     }
-    pub fn id(&self) -> ComponentId { self.id }
-    pub fn dependencies(&self) -> &[ComponentId] { &self.dependencies }
+    pub(crate) fn id(&self) -> ComponentId { self.id }
+    pub(crate) fn dependencies(&self) -> &[ComponentId] { &self.dependencies }
     #[cfg(all(test, feature = "component-loading"))]
-    pub fn library(&self) -> Option<&Arc<crate::loader::code::CodeImage>> { self.library.as_ref() }
+    pub(crate) fn library(&self) -> Option<&Arc<crate::loader::code::CodeImage>> { self.library.as_ref() }
     /// # Safety
     /// This library owns every callback and table retained by the factory.
     #[cfg(feature = "component-loading")]
-    pub unsafe fn with_library(mut self, library: Arc<crate::loader::code::CodeImage>) -> Self {
+    pub(crate) unsafe fn with_library(mut self, library: Arc<crate::loader::code::CodeImage>) -> Self {
         self.library = Some(library); self
     }
 }
@@ -61,7 +61,7 @@ pub(super) enum Registration {
     },
 }
 pub(super) struct Catalog {
-    pub factories: Vec<Arc<Factory>>,
+    pub(crate) factories: Vec<Arc<Factory>>,
 }
 
 /// Safety comes from unsafe registration: descriptors/spans are immutable and valid
@@ -148,7 +148,7 @@ fn cached_load(registration: &Registration, policy: &crate::loader::NativeLoadin
         .as_ref().map(Arc::clone).map_err(|e| anyhow::anyhow!("{e}"))
 }
 impl Catalog {
-    pub fn load(registrations: &[Registration], roots: &[ComponentId], policy: &crate::loader::NativeLoading) -> Result<Self> {
+    pub(crate) fn load(registrations: &[Registration], roots: &[ComponentId], policy: &crate::loader::NativeLoading) -> Result<Self> {
         let mut providers = BTreeMap::new();
         // Reject duplicates before native initialization has side effects.
         for registration in registrations {

@@ -37,7 +37,7 @@ use super::{fusion_inputs::FusionInputSource, package::decode_program_file_with_
 use std::collections::HashSet;
 
 /// 编译器发射的探测 builtin 名（与 `TypeOpEmitter._emitSymAvailable` 对齐）。
-pub const SYM_AVAILABLE: &str = "__sym_available";
+pub(crate) const SYM_AVAILABLE: &str = "__sym_available";
 
 /// key 前缀：方法 / 类型。与编译器侧一致。
 const KEY_METHOD: &str = "m:";
@@ -49,24 +49,24 @@ const KEY_TYPE: &str = "t:";
 /// 不暴露计数的话，「pass 根本没跑」和「跑了但没什么可折」在测试里长得一模一样——
 /// 那就是一个从不打印、从不失败的门。测试必须同时断言「行为正确」**和**「确实折了」。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct AvailabilityStats {
+pub(crate) struct AvailabilityStats {
     /// 折成常量的 `__sym_available` 站点数。
-    pub folded: usize,
+    pub(crate) folded: usize,
     /// 判定为可用的站点数。
-    pub resolved_true: usize,
+    pub(crate) resolved_true: usize,
     /// 判定为不可用的站点数。
-    pub resolved_false: usize,
+    pub(crate) resolved_false: usize,
     /// 剪掉的不可达块数。
-    pub blocks_removed: usize,
+    pub(crate) blocks_removed: usize,
     /// 因函数带异常表而**只折不剪**的函数数（CFG 不含异常隐式边，剪块会破坏 handler 可达性）。
-    pub funcs_kept_for_exceptions: usize,
+    pub(crate) funcs_kept_for_exceptions: usize,
 }
 
 impl AvailabilityStats {
-    pub fn is_noop(&self) -> bool { self.folded == 0 && self.blocks_removed == 0 }
+    pub(crate) fn is_noop(&self) -> bool { self.folded == 0 && self.blocks_removed == 0 }
 }
 
-pub fn fold_availability_with_fusion(
+pub(crate) fn fold_availability_with_fusion(
     fs: &dyn crate::pal::fs::Vfs,
     module: &mut Module,
     declared: &[(String, ZpkgCandidate)],
@@ -146,7 +146,7 @@ fn fold_probes_in_function(
                     let Some(&sidx) = const_str.get(&u32::from(arg0)) else {
                         // 参数不是同块常量串 —— 编译器不会产生这种形态。保守跳过（不折不剪），
                         // 运行期回落到 builtin 本身（它会在 debug 下告警）。
-                        tracing::debug!("available!: probe arg is not a same-block ConstStr; skipped");
+                        crate::tracing::debug!("available!: probe arg is not a same-block ConstStr; skipped");
                         continue;
                     };
                     let Some(key) = module.string_pool.get(sidx as usize).cloned() else { continue };
@@ -160,7 +160,7 @@ fn fold_probes_in_function(
                         }
                     };
                     if val { stats.resolved_true += 1; } else { stats.resolved_false += 1; }
-                    tracing::debug!("available!: `{key}` -> {val}");
+                    crate::tracing::debug!("available!: `{key}` -> {val}");
 
                     module.functions[fi].blocks[bi].instructions[ii] =
                         Instruction::ConstBool { dst, val };
@@ -189,7 +189,7 @@ fn resolve_key(
     } else if let Some(name) = key.strip_prefix(KEY_TYPE) {
         (name, ProbeKind::Type)
     } else {
-        tracing::warn!("available!: unknown key prefix in `{key}`; treating as unavailable");
+        crate::tracing::warn!("available!: unknown key prefix in `{key}`; treating as unavailable");
         return false;
     };
     kind.contains(module, name)
@@ -231,7 +231,7 @@ fn probe_declared(fs: &dyn crate::pal::fs::Vfs, declared: &[(String, ZpkgCandida
         let path = cand.file_path.to_string_lossy().into_owned();
         let Ok(art) = decode_program_file_with_fusion(fs, &path, fusion_inputs) else {
             // probe 失败不是错误：文件可能损坏/版本不符，此时「不可用」正是我们要的答案。
-            tracing::debug!("available!: probe of `{path}` failed; treating as unavailable");
+            crate::tracing::debug!("available!: probe of `{path}` failed; treating as unavailable");
             continue;
         };
         let hit = kind.contains(&art.module, fq);

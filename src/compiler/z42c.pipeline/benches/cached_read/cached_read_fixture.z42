@@ -44,7 +44,7 @@ public sealed class CacheFixture {
         }
         ZbcFileZ[] mods = new ZbcFileZ[count]; string[] zbcHashes = new string[count]; i = 0;
         while (i < count) {
-            if (cms[i].ErrorCount != 0) { throw new Exception("cache fixture source failed: " + String.ConcatParts(cms[i].DiagMsgs, cms[i].DiagCount)); }
+            if (cms[i].ErrorCount != 0) { throw new Exception("cache fixture source failed: " + String.ConcatParts(cms[i].DiagMsgs(), cms[i].DiagCount)); }
             mods[i] = new ZbcFileZ(this.Sources[i], this.Hashes[i], cms[i].Namespace, cms[i].Usings, cms[i].UsingCount, cms[i].Module);
             zbcHashes[i] = IncrementalCompilation.WriteCacheZbc(this.Cache, root, this.Sources[i], cms[i].Module);
             this.Expected[i] = Std.Hashing.Murmur3.Hash128Hex(ZbcWriter.Write(cms[i].Module).ToBytes()); i = i + 1;

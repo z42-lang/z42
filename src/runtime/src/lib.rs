@@ -15,8 +15,41 @@
 //! ```compile_fail
 //! use z42::components::backend_library::resolve;
 //! ```
+//!
+//! Core library builtin adapters stay crate-private; external consumers never import `corelib`:
+//! ```compile_fail
+//! use z42::corelib;
+//! ```
+//! ```compile_fail
+//! use z42::corelib::net::tls::State;
+//! ```
+//! ```compile_fail
+//! use z42::corelib::tls::State;
+//! ```
 extern crate self as z42;
 pub use z42_zpkg as zpkg;
+#[cfg(feature = "cli")]
+pub(crate) use ::tracing;
+#[cfg(not(feature = "cli"))]
+pub(crate) mod tracing {
+    macro_rules! noop {
+        ($($tt:tt)*) => {
+            if false {
+                let _ = format_args!($($tt)*);
+            }
+        };
+    }
+    #[allow(unused_imports)]
+    pub(crate) use noop as trace;
+    #[allow(unused_imports)]
+    pub(crate) use noop as debug;
+    #[allow(unused_imports)]
+    pub(crate) use noop as info;
+    #[allow(unused_imports)]
+    pub(crate) use noop as warn;
+    #[allow(unused_imports)]
+    pub(crate) use noop as error;
+}
 #[cfg(feature = "cli")]
 mod cli;
 pub mod vm;
@@ -28,7 +61,7 @@ pub mod threads;
 pub mod object;
 pub mod gc;
 pub mod pal;
-pub mod corelib;
+pub(crate) mod corelib;
 #[cfg(test)]
 #[path = "../crates/z42-profiler/src/profiler/mod.rs"]
 pub mod profiler;

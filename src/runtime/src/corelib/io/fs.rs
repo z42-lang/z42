@@ -219,7 +219,7 @@ fn open_file(ctx: &crate::vm::VmContext, slot: i64) -> Result<Arc<std::fs::File>
 }
 
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use crate::corelib::io::buffer::{byte_array, check_buffer_range, read_byte_range, write_byte_range};
     use super::{check_path, fs_error, on_vfs, open_file, two_path_error, vfs_error, FileHandleSlot, PathRole};
     use crate::exec::builtin_abi::{Blocking, BuiltinError, Then};
@@ -233,26 +233,26 @@ pub mod typed {
     // runs it parked; the stat-only probes run unparked on `ctx.vfs()` directly).
 
     #[builtin(name = "__file_read_text")]
-    pub fn file_read_text(ctx: &VmContext, path: String) -> Result<Blocking<String>, BuiltinError> {
+    pub(crate) fn file_read_text(ctx: &VmContext, path: String) -> Result<Blocking<String>, BuiltinError> {
         check_path(&path, "path")?;
         Ok(on_vfs(ctx, move |fs| fs.read_to_string(&path).map_err(|e| vfs_error(fs, e, &path, PathRole::File))))
     }
 
     #[builtin(name = "__file_write_text")]
-    pub fn file_write_text(ctx: &VmContext, path: String, contents: String) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn file_write_text(ctx: &VmContext, path: String, contents: String) -> Result<Blocking<()>, BuiltinError> {
         check_path(&path, "path")?;
         Ok(on_vfs(ctx, move |fs| fs.write(&path, contents.as_bytes()).map_err(|e| vfs_error(fs, e, &path, PathRole::Create))))
     }
 
     #[builtin(name = "__file_append_text")]
-    pub fn file_append_text(ctx: &VmContext, path: String, contents: String) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn file_append_text(ctx: &VmContext, path: String, contents: String) -> Result<Blocking<()>, BuiltinError> {
         check_path(&path, "path")?;
         Ok(on_vfs(ctx, move |fs| fs.append(&path, contents.as_bytes()).map_err(|e| vfs_error(fs, e, &path, PathRole::Create))))
     }
 
     /// .NET `File.Exists`: false for a null / empty path, never throws.
     #[builtin(name = "__file_exists")]
-    pub fn file_exists(ctx: &VmContext, path: Option<&str>) -> bool {
+    pub(crate) fn file_exists(ctx: &VmContext, path: Option<&str>) -> bool {
         path.is_some_and(|p| !p.is_empty() && ctx.vfs().exists(p))
     }
 
@@ -260,21 +260,21 @@ pub mod typed {
     /// .NET's `File.Delete` is silent — a script that deletes the wrong path should hear
     /// about it); a missing directory `DirectoryNotFoundException` as in .NET.
     #[builtin(name = "__file_delete")]
-    pub fn file_delete(ctx: &VmContext, path: String) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn file_delete(ctx: &VmContext, path: String) -> Result<Blocking<()>, BuiltinError> {
         check_path(&path, "path")?;
         Ok(on_vfs(ctx, move |fs| fs.remove_file(&path).map_err(|e| vfs_error(fs, e, &path, PathRole::File))))
     }
 
     /// Overwrites an existing destination (z42 semantics; .NET's two-argument `Copy` refuses).
     #[builtin(name = "__file_copy")]
-    pub fn file_copy(ctx: &VmContext, src: String, dst: String) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn file_copy(ctx: &VmContext, src: String, dst: String) -> Result<Blocking<()>, BuiltinError> {
         check_path(&src, "src")?;
         check_path(&dst, "dst")?;
         Ok(on_vfs(ctx, move |fs| fs.copy(&src, &dst).map_err(|e| two_path_error(fs, e, &src, &dst))))
     }
 
     #[builtin(name = "__file_move")]
-    pub fn file_move(ctx: &VmContext, src: String, dst: String) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn file_move(ctx: &VmContext, src: String, dst: String) -> Result<Blocking<()>, BuiltinError> {
         check_path(&src, "src")?;
         check_path(&dst, "dst")?;
         Ok(on_vfs(ctx, move |fs| fs.rename(&src, &dst).map_err(|e| two_path_error(fs, e, &src, &dst))))
@@ -283,7 +283,7 @@ pub mod typed {
     /// add-file-last-write-time : mtime as unix epoch milliseconds (same unit as
     /// `__time_now_ms`; `File.GetLastWriteTime` wraps it into a `DateTime`).
     #[builtin(name = "__file_last_write_time_ms")]
-    pub fn file_last_write_time_ms(ctx: &VmContext, path: &str) -> Result<i64, BuiltinError> {
+    pub(crate) fn file_last_write_time_ms(ctx: &VmContext, path: &str) -> Result<i64, BuiltinError> {
         check_path(path, "path")?;
         let fs = &**ctx.vfs();
         fs.modified_ms(path).map_err(|e| vfs_error(fs, e, path, PathRole::File))
@@ -291,13 +291,13 @@ pub mod typed {
 
     /// add-z42-io-ergonomics-bytes-glob : one-shot binary read → packed `byte[]`.
     #[builtin(name = "__file_read_bytes")]
-    pub fn file_read_bytes(ctx: &VmContext, path: String) -> Result<Blocking<Vec<u8>>, BuiltinError> {
+    pub(crate) fn file_read_bytes(ctx: &VmContext, path: String) -> Result<Blocking<Vec<u8>>, BuiltinError> {
         check_path(&path, "path")?;
         Ok(on_vfs(ctx, move |fs| fs.read(&path).map_err(|e| vfs_error(fs, e, &path, PathRole::File))))
     }
 
     #[builtin(name = "__file_write_bytes")]
-    pub fn file_write_bytes(ctx: &VmContext, path: String, bytes: Vec<u8>) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn file_write_bytes(ctx: &VmContext, path: String, bytes: Vec<u8>) -> Result<Blocking<()>, BuiltinError> {
         check_path(&path, "path")?;
         Ok(on_vfs(ctx, move |fs| fs.write(&path, &bytes).map_err(|e| vfs_error(fs, e, &path, PathRole::Create))))
     }
@@ -305,20 +305,20 @@ pub mod typed {
     /// add-file-atomic-write : on disk, tmp sibling + ordered sync
     /// (`F_BARRIERFSYNC` / `fdatasync`) + rename — the whole sequence runs parked.
     #[builtin(name = "__file_write_text_atomic")]
-    pub fn file_write_text_atomic(ctx: &VmContext, path: String, contents: String) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn file_write_text_atomic(ctx: &VmContext, path: String, contents: String) -> Result<Blocking<()>, BuiltinError> {
         check_path(&path, "path")?;
         Ok(on_vfs(ctx, move |fs| fs.write_atomic(&path, contents.as_bytes()).map_err(|e| vfs_error(fs, e, &path, PathRole::Create))))
     }
 
     #[builtin(name = "__file_write_bytes_atomic")]
-    pub fn file_write_bytes_atomic(ctx: &VmContext, path: String, bytes: Vec<u8>) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn file_write_bytes_atomic(ctx: &VmContext, path: String, bytes: Vec<u8>) -> Result<Blocking<()>, BuiltinError> {
         check_path(&path, "path")?;
         Ok(on_vfs(ctx, move |fs| fs.write_atomic(&path, &bytes).map_err(|e| vfs_error(fs, e, &path, PathRole::Create))))
     }
 
     /// extend-z42-io-glob-temp : a unique directory under the system temp root.
     #[builtin(name = "__file_create_temp_dir", blocking)]
-    pub fn file_create_temp_dir(prefix: String) -> Result<String, BuiltinError> {
+    pub(crate) fn file_create_temp_dir(prefix: String) -> Result<String, BuiltinError> {
         let path = super::unique_temp_path(&prefix, "");
         std::fs::create_dir_all(&path).map_err(|e| fs_error(e, &path, PathRole::Create))?;
         Ok(path)
@@ -326,7 +326,7 @@ pub mod typed {
 
     /// A unique empty file under the system temp root (`suffix` may be "").
     #[builtin(name = "__file_create_temp_file", blocking)]
-    pub fn file_create_temp_file(prefix: String, suffix: String) -> Result<String, BuiltinError> {
+    pub(crate) fn file_create_temp_file(prefix: String, suffix: String) -> Result<String, BuiltinError> {
         let path = super::unique_temp_path(&prefix, &suffix);
         std::fs::OpenOptions::new().write(true).create(true).truncate(true).open(&path)
             .map_err(|e| fs_error(e, &path, PathRole::Create))?;
@@ -335,14 +335,14 @@ pub mod typed {
 
     /// Unix: `chmod u+x,g+x,o+x`; Windows: no-op (NTFS decides by extension).
     #[builtin(name = "__file_make_executable", blocking)]
-    pub fn file_make_executable(path: String) -> Result<(), BuiltinError> {
+    pub(crate) fn file_make_executable(path: String) -> Result<(), BuiltinError> {
         check_path(&path, "path")?;
         crate::pal::fs::make_executable(&path).map_err(|e| fs_error(e, &path, PathRole::File))
     }
 
     /// Hard link `dst → src`.
     #[builtin(name = "__file_link", blocking)]
-    pub fn file_link(src: String, dst: String) -> Result<(), BuiltinError> {
+    pub(crate) fn file_link(src: String, dst: String) -> Result<(), BuiltinError> {
         check_path(&src, "src")?;
         check_path(&dst, "dst")?;
         std::fs::hard_link(&src, &dst).map_err(|e| two_path_error(&crate::pal::fs::LocalFs, e, &src, &dst))
@@ -350,7 +350,7 @@ pub mod typed {
 
     /// Symbolic link `dst → src` (the target need not exist).
     #[builtin(name = "__file_symlink", blocking)]
-    pub fn file_symlink(src: String, dst: String) -> Result<(), BuiltinError> {
+    pub(crate) fn file_symlink(src: String, dst: String) -> Result<(), BuiltinError> {
         check_path(&src, "src")?;
         check_path(&dst, "dst")?;
         crate::pal::fs::symlink(&src, &dst).map_err(|e| fs_error(e, &dst, PathRole::Create))
@@ -358,7 +358,7 @@ pub mod typed {
 
     /// File size in bytes; a directory is `FileNotFoundException` (.NET `FileInfo.Length`).
     #[builtin(name = "__file_get_size")]
-    pub fn file_get_size(ctx: &VmContext, path: &str) -> Result<i64, BuiltinError> {
+    pub(crate) fn file_get_size(ctx: &VmContext, path: &str) -> Result<i64, BuiltinError> {
         check_path(path, "path")?;
         let fs = &**ctx.vfs();
         fs.file_len(path).map(|n| n as i64).map_err(|e| vfs_error(fs, e, path, PathRole::File))
@@ -366,7 +366,7 @@ pub mod typed {
 
     /// Glob `dir/pattern` direct children (`*` / `?`; no `/` in the pattern) — sorted full paths.
     #[builtin(name = "__path_glob")]
-    pub fn path_glob(ctx: &VmContext, dir: String, pattern: String) -> Blocking<Vec<String>> {
+    pub(crate) fn path_glob(ctx: &VmContext, dir: String, pattern: String) -> Blocking<Vec<String>> {
         on_vfs(ctx, move |fs| fs.glob(&dir, &pattern).map_err(|e| vfs_error(fs, e, &dir, PathRole::Dir)))
     }
 
@@ -374,27 +374,27 @@ pub mod typed {
 
     /// .NET `Directory.Exists`: false for a null / empty path, never throws.
     #[builtin(name = "__dir_exists")]
-    pub fn dir_exists(ctx: &VmContext, path: Option<&str>) -> bool {
+    pub(crate) fn dir_exists(ctx: &VmContext, path: Option<&str>) -> bool {
         path.is_some_and(|p| !p.is_empty() && ctx.vfs().is_dir(p))
     }
 
     /// `mkdir -p`; an existing file at `path` is `IOException` (.NET `CreateDirectory`).
     #[builtin(name = "__dir_create")]
-    pub fn dir_create(ctx: &VmContext, path: String) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn dir_create(ctx: &VmContext, path: String) -> Result<Blocking<()>, BuiltinError> {
         check_path(&path, "path")?;
         Ok(on_vfs(ctx, move |fs| fs.create_dir_all(&path).map_err(|e| vfs_error(fs, e, &path, PathRole::Create))))
     }
 
     /// Missing → `DirectoryNotFoundException`; not empty (non-recursive) → `IOException`.
     #[builtin(name = "__dir_delete")]
-    pub fn dir_delete(ctx: &VmContext, path: String, recursive: bool) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn dir_delete(ctx: &VmContext, path: String, recursive: bool) -> Result<Blocking<()>, BuiltinError> {
         check_path(&path, "path")?;
         Ok(on_vfs(ctx, move |fs| fs.remove_dir(&path, recursive).map_err(|e| vfs_error(fs, e, &path, PathRole::Dir))))
     }
 
     /// Direct children (basenames), sorted.
     #[builtin(name = "__dir_enumerate")]
-    pub fn dir_enumerate(ctx: &VmContext, path: String) -> Result<Blocking<Vec<String>>, BuiltinError> {
+    pub(crate) fn dir_enumerate(ctx: &VmContext, path: String) -> Result<Blocking<Vec<String>>, BuiltinError> {
         check_path(&path, "path")?;
         Ok(on_vfs(ctx, move |fs| {
             let mut names = fs.read_dir(&path).map_err(|e| vfs_error(fs, e, &path, PathRole::Dir))?;
@@ -405,7 +405,7 @@ pub mod typed {
 
     /// Every descendant, as paths relative to `path`, sorted.
     #[builtin(name = "__dir_enumerate_recursive")]
-    pub fn dir_enumerate_recursive(ctx: &VmContext, path: String) -> Result<Blocking<Vec<String>>, BuiltinError> {
+    pub(crate) fn dir_enumerate_recursive(ctx: &VmContext, path: String) -> Result<Blocking<Vec<String>>, BuiltinError> {
         check_path(&path, "path")?;
         Ok(on_vfs(ctx, move |fs| {
             let mut out = Vec::new();
@@ -420,7 +420,7 @@ pub mod typed {
     /// `__file_open(path, mode) -> long`. The open runs parked; the handle is registered
     /// after unparking. Reading a directory is `UnauthorizedAccessException` (.NET).
     #[builtin(name = "__file_open")]
-    pub fn file_open(path: String, mode: i64) -> Result<Then<i64>, BuiltinError> {
+    pub(crate) fn file_open(path: String, mode: i64) -> Result<Then<i64>, BuiltinError> {
         check_path(&path, "path")?;
         if !(0..=2).contains(&mode) {
             return Err(BuiltinError::ArgumentOutOfRange(format!(
@@ -450,7 +450,7 @@ pub mod typed {
     /// `buf[offset..]`; 0 = EOF. Reads parked into a scratch buffer, copies into the
     /// `byte[]` after unparking.
     #[builtin(name = "__file_read")]
-    pub fn file_read(ctx: &VmContext, slot: i64, buffer: Value, offset: i64, count: i64) -> Result<Then<i64>, BuiltinError> {
+    pub(crate) fn file_read(ctx: &VmContext, slot: i64, buffer: Value, offset: i64, count: i64) -> Result<Then<i64>, BuiltinError> {
         let arr = byte_array(&buffer, "buffer")?;
         let (off, n) = check_buffer_range(offset, count, arr.borrow().len())?;
         let file = open_file(ctx, slot)?;
@@ -472,7 +472,7 @@ pub mod typed {
 
     /// `__file_write(slot, buf, offset, count)` — the range is copied out, written parked.
     #[builtin(name = "__file_write")]
-    pub fn file_write(ctx: &VmContext, slot: i64, buffer: &Value, offset: i64, count: i64) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn file_write(ctx: &VmContext, slot: i64, buffer: &Value, offset: i64, count: i64) -> Result<Blocking<()>, BuiltinError> {
         let arr = byte_array(buffer, "buffer")?;
         let bytes = {
             let a = arr.borrow();
@@ -489,7 +489,7 @@ pub mod typed {
     /// `__file_seek(slot, offset, origin) -> long` (new absolute position). `lseek` does not
     /// block: runs unparked, outside the table lock.
     #[builtin(name = "__file_seek")]
-    pub fn file_seek(ctx: &VmContext, slot: i64, offset: i64, origin: i64) -> Result<i64, BuiltinError> {
+    pub(crate) fn file_seek(ctx: &VmContext, slot: i64, offset: i64, origin: i64) -> Result<i64, BuiltinError> {
         let from = match origin {
             0 => SeekFrom::Start(offset.max(0) as u64),
             1 => SeekFrom::Current(offset),
@@ -502,13 +502,13 @@ pub mod typed {
     }
 
     #[builtin(name = "__file_length")]
-    pub fn file_length(ctx: &VmContext, slot: i64) -> Result<i64, BuiltinError> {
+    pub(crate) fn file_length(ctx: &VmContext, slot: i64) -> Result<i64, BuiltinError> {
         let file = open_file(ctx, slot)?;
         file.metadata().map(|m| m.len() as i64).map_err(BuiltinError::from)
     }
 
     #[builtin(name = "__file_position")]
-    pub fn file_position(ctx: &VmContext, slot: i64) -> Result<i64, BuiltinError> {
+    pub(crate) fn file_position(ctx: &VmContext, slot: i64) -> Result<i64, BuiltinError> {
         let file = open_file(ctx, slot)?;
         (&*file).stream_position().map(|p| p as i64).map_err(BuiltinError::from)
     }
@@ -516,7 +516,7 @@ pub mod typed {
     /// `std::fs::File` has no user-space buffer (`flush` is a no-op today); parked anyway,
     /// so a buffered backend later cannot block a collection.
     #[builtin(name = "__file_flush")]
-    pub fn file_flush(ctx: &VmContext, slot: i64) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn file_flush(ctx: &VmContext, slot: i64) -> Result<Blocking<()>, BuiltinError> {
         let file = open_file(ctx, slot)?;
         Ok(Blocking::new(move || (&*file).flush().map_err(BuiltinError::from)))
     }
@@ -524,7 +524,7 @@ pub mod typed {
     /// `__file_close(slot)` — idempotent; an unknown id is a no-op. The `Arc` is taken out
     /// under the lock and dropped after it (closing the descriptor never runs under it).
     #[builtin(name = "__file_close")]
-    pub fn file_close(ctx: &VmContext, slot: i64) -> Result<(), BuiltinError> {
+    pub(crate) fn file_close(ctx: &VmContext, slot: i64) -> Result<(), BuiltinError> {
         let file = super::state(ctx)?.slots.with_mut(slot as u64, |s| s.file.take()).flatten();
         drop(file);
         Ok(())
@@ -534,13 +534,13 @@ pub mod typed {
 
     /// Whether stdout is a terminal (colour / progress decisions).
     #[builtin(name = "__console_is_terminal")]
-    pub fn console_is_terminal() -> bool {
+    pub(crate) fn console_is_terminal() -> bool {
         use std::io::IsTerminal;
         std::io::stdout().is_terminal()
     }
 
     #[builtin(name = "__console_error_is_terminal")]
-    pub fn console_error_is_terminal() -> bool {
+    pub(crate) fn console_error_is_terminal() -> bool {
         use std::io::IsTerminal;
         std::io::stderr().is_terminal()
     }
@@ -549,56 +549,56 @@ pub mod typed {
 
     /// `pwd`. A browser (wasm32) has no working directory: the VFS root.
     #[builtin(name = "__env_get_cwd")]
-    pub fn env_get_cwd() -> Result<String, BuiltinError> {
+    pub(crate) fn env_get_cwd() -> Result<String, BuiltinError> {
         crate::pal::system::current_dir().map(|p| p.to_string_lossy().into_owned()).map_err(BuiltinError::from)
     }
 
     /// `cd path` — missing → `DirectoryNotFoundException` (.NET `SetCurrentDirectory`).
     #[builtin(name = "__env_set_cwd")]
-    pub fn env_set_cwd(path: &str) -> Result<(), BuiltinError> {
+    pub(crate) fn env_set_cwd(path: &str) -> Result<(), BuiltinError> {
         check_path(path, "path")?;
         // wasm has no working directory — `cd` is a no-op there (see env_get_cwd).
         crate::pal::system::set_current_dir(path).map_err(|e| fs_error(e, path, PathRole::Dir))
     }
 
     #[builtin(name = "__env_get")]
-    pub fn env_get(name: &str) -> Option<String> {
+    pub(crate) fn env_get(name: &str) -> Option<String> {
         std::env::var(name).ok()
     }
 
     /// A null value removes the variable (.NET `SetEnvironmentVariable(name, null)`).
     /// A browser (wasm32) has no OS environment — no-op there.
     #[builtin(name = "__env_set")]
-    pub fn env_set(name: &str, value: Option<&str>) {
+    pub(crate) fn env_set(name: &str, value: Option<&str>) {
         crate::pal::system::set_env(name, value);
     }
 
     #[builtin(name = "__env_unset")]
-    pub fn env_unset(name: &str) {
+    pub(crate) fn env_unset(name: &str) {
         crate::pal::system::set_env(name, None);
     }
 
     /// `KEY=VALUE` entries.
     #[builtin(name = "__env_vars")]
-    pub fn env_vars() -> Vec<String> {
+    pub(crate) fn env_vars() -> Vec<String> {
         std::env::vars().map(|(k, v)| format!("{k}={v}")).collect()
     }
 
     /// add-z42-launcher : the program arguments forwarded after `--` on the
     /// z42vm command line, read from the facade-supplied application service.
     #[builtin(name = "__env_args")]
-    pub fn env_args(ctx: &VmContext) -> Result<Vec<String>, BuiltinError> {
+    pub(crate) fn env_args(ctx: &VmContext) -> Result<Vec<String>, BuiltinError> {
         Ok(super::state(ctx)?.args.program_args())
     }
 
     /// `process::exit` runs no destructors: report through the installed application service first.
     #[builtin(name = "__process_exit")]
-    pub fn process_exit(ctx: &VmContext, code: i64) -> Result<(), BuiltinError> {
+    pub(crate) fn process_exit(ctx: &VmContext, code: i64) -> Result<(), BuiltinError> {
         crate::corelib::application::state(ctx)?.exit(ctx, code as i32)
     }
 
     #[builtin(name = "__time_now_ms")]
-    pub fn time_now_ms() -> i64 {
+    pub(crate) fn time_now_ms() -> i64 {
         super::wall_now_ms()
     }
 }

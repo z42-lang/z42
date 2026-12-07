@@ -50,7 +50,7 @@ use crate::object::{tokens::TypeId, NativeData, TypeDesc};
 use crate::object::Value;
 use crate::vm::VmContext;
 
-pub use crate::object::Monitor;
+pub(crate) use crate::object::Monitor;
 
 // ── 争用探针（add-concurrency-probes，script-profiling P1b）─────────────────────
 
@@ -228,7 +228,7 @@ impl Monitor {
 }
 
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::{monitor_handle_type_desc, monitor_ref, Monitor};
     use crate::exec::builtin_abi::{Blocking, BuiltinError};
     use crate::object::NativeData;
@@ -238,36 +238,36 @@ pub mod typed {
 
     /// `MonitorNative.New() -> object` —— 不透明句柄，原生状态在 `NativeData::Monitor`。
     #[builtin(name = "__monitor_new")]
-    pub fn monitor_new(ctx: &VmContext) -> Value {
+    pub(crate) fn monitor_new(ctx: &VmContext) -> Value {
         ctx.heap().alloc_object(monitor_handle_type_desc(), Vec::new(), NativeData::Monitor(Arc::new(Monitor::new())))
     }
 
     /// 争用时 park 等（`Monitor::begin_enter`）；同线程重入 → `LockRecursionException`。
     #[builtin(name = "__monitor_enter")]
-    pub fn monitor_enter(ctx: &VmContext, monitor: &Value) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn monitor_enter(ctx: &VmContext, monitor: &Value) -> Result<Blocking<()>, BuiltinError> {
         monitor_ref(monitor)?.begin_enter(ctx)
     }
 
     #[builtin(name = "__monitor_try_enter")]
-    pub fn monitor_try_enter(monitor: &Value) -> Result<bool, BuiltinError> {
+    pub(crate) fn monitor_try_enter(monitor: &Value) -> Result<bool, BuiltinError> {
         Ok(monitor_ref(monitor)?.try_enter())
     }
 
     /// 非持有者 → `SynchronizationLockException`。
     #[builtin(name = "__monitor_exit")]
-    pub fn monitor_exit(monitor: &Value) -> Result<(), BuiltinError> {
+    pub(crate) fn monitor_exit(monitor: &Value) -> Result<(), BuiltinError> {
         monitor_ref(monitor)?.exit()
     }
 
     /// 非持有者 → `SynchronizationLockException`；其余整段 park。
     #[builtin(name = "__monitor_wait")]
-    pub fn monitor_wait(monitor: &Value) -> Result<Blocking<()>, BuiltinError> {
+    pub(crate) fn monitor_wait(monitor: &Value) -> Result<Blocking<()>, BuiltinError> {
         monitor_ref(monitor)?.begin_wait()
     }
 
     /// Timed wait, sharing ownership and GC parking with the infinite form.
     #[builtin(name = "__monitor_wait_for")]
-    pub fn monitor_wait_for(monitor: &Value, timeout_ms: i64) -> Result<Blocking<bool>, BuiltinError> {
+    pub(crate) fn monitor_wait_for(monitor: &Value, timeout_ms: i64) -> Result<Blocking<bool>, BuiltinError> {
         monitor_ref(monitor)?.begin_wait_for(timeout_ms)
     }
 }

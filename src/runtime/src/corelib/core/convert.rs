@@ -1,4 +1,6 @@
-pub use crate::object::value::{FmtBuf, value_to_str, with_value_str};
+pub(crate) use crate::object::value::value_to_str;
+#[cfg(test)]
+pub(crate) use crate::object::value::{FmtBuf, with_value_str};
 
 use crate::object::Value;
 use crate::exec::ops::box_struct_blob;
@@ -191,7 +193,7 @@ fn hex_str(bytes: &[u8]) -> String {
 }
 
 #[z42_macros::builtins]
-pub mod typed {
+pub(crate) mod typed {
     use super::{parse_double, parse_int, try_int, try_store, value_to_str};
     use crate::exec::builtin_abi::{BuiltinError, RefArg};
     use crate::exec::ops::OpError;
@@ -201,14 +203,14 @@ pub mod typed {
     /// native-hash：字符串（按其 UTF-8 字节）→ MurmurHash3_x86_128 的 32 个小写 hex 字符。
     /// 等价于 z42 侧 `Murmur3.Hash128Hex(Utf8.GetBytes(s))`（对拍见上）。
     #[builtin(name = "__mmh3_hex_str", pure)]
-    pub fn mmh3_hex_str(text: &str) -> Result<String, BuiltinError> {
+    pub(crate) fn mmh3_hex_str(text: &str) -> Result<String, BuiltinError> {
         Ok(super::hex_str(&super::mmh3_x86_128(text.as_bytes())))
     }
 
     /// native-hash：字符串（按其 UTF-8 字节）→ 小写 hex 编码（每字节 2 字符）。
     /// 等价于 z42c.pipeline `CacheStore.HexEnc` 的输出形态。
     #[builtin(name = "__hex_str", pure)]
-    pub fn hex_str_builtin(text: &str) -> Result<String, BuiltinError> {
+    pub(crate) fn hex_str_builtin(text: &str) -> Result<String, BuiltinError> {
         Ok(super::hex_str(text.as_bytes()))
     }
 
@@ -216,87 +218,87 @@ pub mod typed {
     /// `Murmur3.Hash128Hex(bytes)`——cache zbc 的内容哈希（写端 _writeCacheZbc / 读端配对校验）
     /// 与 DepIdentity 的字节依赖指纹共用；消费方全在 z42 侧（Rust 只读比较、从不重算）。
     #[builtin(name = "__mmh3_hex_bytes", pure)]
-    pub fn mmh3_hex_bytes(data: Vec<u8>) -> Result<String, BuiltinError> {
+    pub(crate) fn mmh3_hex_bytes(data: Vec<u8>) -> Result<String, BuiltinError> {
         Ok(super::hex_str(&super::mmh3_x86_128(&data)))
     }
 
     #[builtin(name = "__int64_parse", pure)]
-    pub fn int64_parse(s: &str) -> Result<i64, BuiltinError> { parse_int(s, "Int64", i64::MIN as i128, i64::MAX as i128) }
+    pub(crate) fn int64_parse(s: &str) -> Result<i64, BuiltinError> { parse_int(s, "Int64", i64::MIN as i128, i64::MAX as i128) }
     #[builtin(name = "__int32_parse", pure)]
-    pub fn int32_parse(s: &str) -> Result<i64, BuiltinError> { parse_int(s, "Int32", i32::MIN as i128, i32::MAX as i128) }
+    pub(crate) fn int32_parse(s: &str) -> Result<i64, BuiltinError> { parse_int(s, "Int32", i32::MIN as i128, i32::MAX as i128) }
     #[builtin(name = "__int16_parse", pure)]
-    pub fn int16_parse(s: &str) -> Result<i64, BuiltinError> { parse_int(s, "Int16", i16::MIN as i128, i16::MAX as i128) }
+    pub(crate) fn int16_parse(s: &str) -> Result<i64, BuiltinError> { parse_int(s, "Int16", i16::MIN as i128, i16::MAX as i128) }
     #[builtin(name = "__sbyte_parse", pure)]
-    pub fn sbyte_parse(s: &str) -> Result<i64, BuiltinError> { parse_int(s, "SByte", i8::MIN as i128, i8::MAX as i128) }
+    pub(crate) fn sbyte_parse(s: &str) -> Result<i64, BuiltinError> { parse_int(s, "SByte", i8::MIN as i128, i8::MAX as i128) }
     #[builtin(name = "__byte_parse", pure)]
-    pub fn byte_parse(s: &str) -> Result<i64, BuiltinError> { parse_int(s, "Byte", 0, u8::MAX as i128) }
+    pub(crate) fn byte_parse(s: &str) -> Result<i64, BuiltinError> { parse_int(s, "Byte", 0, u8::MAX as i128) }
     #[builtin(name = "__uint16_parse", pure)]
-    pub fn uint16_parse(s: &str) -> Result<i64, BuiltinError> { parse_int(s, "UInt16", 0, u16::MAX as i128) }
+    pub(crate) fn uint16_parse(s: &str) -> Result<i64, BuiltinError> { parse_int(s, "UInt16", 0, u16::MAX as i128) }
     #[builtin(name = "__uint32_parse", pure)]
-    pub fn uint32_parse(s: &str) -> Result<i64, BuiltinError> { parse_int(s, "UInt32", 0, u32::MAX as i128) }
+    pub(crate) fn uint32_parse(s: &str) -> Result<i64, BuiltinError> { parse_int(s, "UInt32", 0, u32::MAX as i128) }
     /// Values above `i64::MAX` are stored bit-preserving (they read back as negative
     /// `long`s; `UInt64.ToString` reinterprets them).
     #[builtin(name = "__uint64_parse", pure)]
-    pub fn uint64_parse(s: &str) -> Result<i64, BuiltinError> { parse_int(s, "UInt64", 0, u64::MAX as i128) }
+    pub(crate) fn uint64_parse(s: &str) -> Result<i64, BuiltinError> { parse_int(s, "UInt64", 0, u64::MAX as i128) }
     #[builtin(name = "__double_parse", pure)]
-    pub fn double_parse(s: &str) -> Result<f64, BuiltinError> { parse_double(s) }
+    pub(crate) fn double_parse(s: &str) -> Result<f64, BuiltinError> { parse_double(s) }
 
     #[builtin(name = "__int64_try_parse")]
-    pub fn int64_try_parse(ctx: &VmContext, s: Option<&str>, v: RefArg) -> Result<bool, BuiltinError> {
+    pub(crate) fn int64_try_parse(ctx: &VmContext, s: Option<&str>, v: RefArg) -> Result<bool, BuiltinError> {
         try_int(ctx, s, v, "Int64", i64::MIN as i128, i64::MAX as i128)
     }
     #[builtin(name = "__int32_try_parse")]
-    pub fn int32_try_parse(ctx: &VmContext, s: Option<&str>, v: RefArg) -> Result<bool, BuiltinError> {
+    pub(crate) fn int32_try_parse(ctx: &VmContext, s: Option<&str>, v: RefArg) -> Result<bool, BuiltinError> {
         try_int(ctx, s, v, "Int32", i32::MIN as i128, i32::MAX as i128)
     }
     #[builtin(name = "__int16_try_parse")]
-    pub fn int16_try_parse(ctx: &VmContext, s: Option<&str>, v: RefArg) -> Result<bool, BuiltinError> {
+    pub(crate) fn int16_try_parse(ctx: &VmContext, s: Option<&str>, v: RefArg) -> Result<bool, BuiltinError> {
         try_int(ctx, s, v, "Int16", i16::MIN as i128, i16::MAX as i128)
     }
     #[builtin(name = "__sbyte_try_parse")]
-    pub fn sbyte_try_parse(ctx: &VmContext, s: Option<&str>, v: RefArg) -> Result<bool, BuiltinError> {
+    pub(crate) fn sbyte_try_parse(ctx: &VmContext, s: Option<&str>, v: RefArg) -> Result<bool, BuiltinError> {
         try_int(ctx, s, v, "SByte", i8::MIN as i128, i8::MAX as i128)
     }
     #[builtin(name = "__byte_try_parse")]
-    pub fn byte_try_parse(ctx: &VmContext, s: Option<&str>, v: RefArg) -> Result<bool, BuiltinError> {
+    pub(crate) fn byte_try_parse(ctx: &VmContext, s: Option<&str>, v: RefArg) -> Result<bool, BuiltinError> {
         try_int(ctx, s, v, "Byte", 0, u8::MAX as i128)
     }
     #[builtin(name = "__uint16_try_parse")]
-    pub fn uint16_try_parse(ctx: &VmContext, s: Option<&str>, v: RefArg) -> Result<bool, BuiltinError> {
+    pub(crate) fn uint16_try_parse(ctx: &VmContext, s: Option<&str>, v: RefArg) -> Result<bool, BuiltinError> {
         try_int(ctx, s, v, "UInt16", 0, u16::MAX as i128)
     }
     #[builtin(name = "__uint32_try_parse")]
-    pub fn uint32_try_parse(ctx: &VmContext, s: Option<&str>, v: RefArg) -> Result<bool, BuiltinError> {
+    pub(crate) fn uint32_try_parse(ctx: &VmContext, s: Option<&str>, v: RefArg) -> Result<bool, BuiltinError> {
         try_int(ctx, s, v, "UInt32", 0, u32::MAX as i128)
     }
     #[builtin(name = "__uint64_try_parse")]
-    pub fn uint64_try_parse(ctx: &VmContext, s: Option<&str>, v: RefArg) -> Result<bool, BuiltinError> {
+    pub(crate) fn uint64_try_parse(ctx: &VmContext, s: Option<&str>, v: RefArg) -> Result<bool, BuiltinError> {
         try_int(ctx, s, v, "UInt64", 0, u64::MAX as i128)
     }
     #[builtin(name = "__double_try_parse")]
-    pub fn double_try_parse(ctx: &VmContext, s: Option<&str>, v: RefArg) -> Result<bool, BuiltinError> {
+    pub(crate) fn double_try_parse(ctx: &VmContext, s: Option<&str>, v: RefArg) -> Result<bool, BuiltinError> {
         let parsed = s.and_then(|s| parse_double(s).ok()).map(Value::F64);
         try_store(ctx, v, parsed, Value::F64(0.0))
     }
 
     /// `Convert.ToString(object)` and the compiler's string conversions.
     #[builtin(name = "__to_str")]
-    pub fn to_str(v: &Value) -> String { value_to_str(v) }
+    pub(crate) fn to_str(v: &Value) -> String { value_to_str(v) }
 
     #[builtin(name = "__int32_to_string", pure)]
-    pub fn int32_to_string(v: i64) -> String { v.to_string() }
+    pub(crate) fn int32_to_string(v: i64) -> String { v.to_string() }
     /// `UInt64.ToString`: the payload is the bit pattern (see `__uint64_parse`), so it is
     /// reinterpreted as `u64` before formatting.
     #[builtin(name = "__uint64_to_string", pure)]
-    pub fn uint64_to_string(v: i64) -> String { (v as u64).to_string() }
+    pub(crate) fn uint64_to_string(v: i64) -> String { (v as u64).to_string() }
     #[builtin(name = "__double_to_string", pure)]
-    pub fn double_to_string(v: f64) -> String { v.to_string() }
+    pub(crate) fn double_to_string(v: f64) -> String { v.to_string() }
     #[builtin(name = "__char_to_string", pure)]
-    pub fn char_to_string(c: char) -> String { c.to_string() }
+    pub(crate) fn char_to_string(c: char) -> String { c.to_string() }
 
     /// Ordinal comparison; a null argument sorts first (.NET: any string > null).
     #[builtin(name = "__str_compare_to", this = "CompareTo", pure)]
-    pub fn str_compare_to(this: &str, other: Option<&str>) -> i64 {
+    pub(crate) fn str_compare_to(this: &str, other: Option<&str>) -> i64 {
         match other {
             None => 1,
             Some(b) => this.cmp(b) as i64,
@@ -307,17 +309,17 @@ pub mod typed {
     // `Single` round-trips through `f32`; its 32-bit pattern rides zero-extended in the
     // `i64`'s low word (`as u32` on the way back recovers it regardless of sign extension).
     #[builtin(name = "__single_to_bits", pure)]
-    pub fn single_to_bits(v: f64) -> i64 { (v as f32).to_bits() as i64 }
+    pub(crate) fn single_to_bits(v: f64) -> i64 { (v as f32).to_bits() as i64 }
     #[builtin(name = "__single_from_bits", pure)]
-    pub fn single_from_bits(bits: i64) -> f64 { f32::from_bits(bits as u32) as f64 }
+    pub(crate) fn single_from_bits(bits: i64) -> f64 { f32::from_bits(bits as u32) as f64 }
     #[builtin(name = "__double_to_bits", pure)]
-    pub fn double_to_bits(v: f64) -> i64 { v.to_bits() as i64 }
+    pub(crate) fn double_to_bits(v: f64) -> i64 { v.to_bits() as i64 }
     #[builtin(name = "__double_from_bits", pure)]
-    pub fn double_from_bits(bits: i64) -> f64 { f64::from_bits(bits as u64) }
+    pub(crate) fn double_from_bits(bits: i64) -> f64 { f64::from_bits(bits as u64) }
 
     /// Construct the runtime reference for a compiler-checked variance conversion.
     #[builtin(name = "__project_interface")]
-    pub fn project_interface(
+    pub(crate) fn project_interface(
         ctx: &VmContext, value: &Value, source: &Value, legacy: &Value, target: &Value,
     ) -> Result<Value, BuiltinError> {
         match value {
@@ -349,7 +351,7 @@ pub mod typed {
     /// VM and becomes a detector for it — and passes through in release, where a user
     /// must not pay for our diagnostics.
     #[builtin(name = "__box_prim")]
-    pub fn box_prim(ctx: &VmContext, v: &Value, class: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn box_prim(ctx: &VmContext, v: &Value, class: &Value) -> Result<Value, BuiltinError> {
         match v {
             Value::BoxedStruct(_) => Ok(*v),
             Value::Null if cfg!(debug_assertions) => Err(BuiltinError::Internal(format!(
@@ -378,7 +380,7 @@ pub mod typed {
     /// `struct[]` element read yields a frame-scoped view that must not leave the frame).
     /// Already boxed → the same box (reference identity); a non-struct value passes through.
     #[builtin(name = "__box_struct")]
-    pub fn box_struct(ctx: &VmContext, v: &Value) -> Result<Value, BuiltinError> {
+    pub(crate) fn box_struct(ctx: &VmContext, v: &Value) -> Result<Value, BuiltinError> {
         match v {
             Value::BoxedStruct(_) => Ok(*v),
             Value::StructRef { idx, frame_id } => {
@@ -397,7 +399,7 @@ pub mod typed {
 
     /// Box an imported struct with the closed identity of this activation.
     #[builtin(name = "__box_imported_struct")]
-    pub fn box_imported_struct(
+    pub(crate) fn box_imported_struct(
         ctx: &VmContext, value: &Value, identity: &Value,
     ) -> Result<Value, BuiltinError> {
         use crate::object::{type_args_from_name, TypeArgs};
@@ -441,7 +443,7 @@ pub mod typed {
 
     /// Adapt an imported value after its exact type identity has been checked.
     #[builtin(name = "__adapt_imported_struct")]
-    pub fn adapt_imported_struct(
+    pub(crate) fn adapt_imported_struct(
         ctx: &VmContext, value: &Value, layout: &Str,
     ) -> Result<Value, BuiltinError> {
         crate::exec::ops::adapt_imported_struct(ctx, value, &layout.to_string())
@@ -450,7 +452,7 @@ pub mod typed {
 
     /// Borrow an inline struct for the current activation's instance call.
     #[builtin(name = "__struct_field_receiver")]
-    pub fn struct_field_receiver(
+    pub(crate) fn struct_field_receiver(
         ctx: &VmContext, owner: &Value,
         root: &Str, indices: &Str,
     ) -> Result<Value, BuiltinError> {
@@ -465,14 +467,14 @@ pub mod typed {
     }
 
     #[builtin(name = "__value_type_equals")]
-    pub fn value_type_equals(ctx: &VmContext, this: &Value, other: &Value) -> Result<bool, BuiltinError> {
+    pub(crate) fn value_type_equals(ctx: &VmContext, this: &Value, other: &Value) -> Result<bool, BuiltinError> {
         crate::exec::ops::value_type_equals(ctx, this, other)
             .map_err(|e| BuiltinError::Internal(e.to_string()))
     }
 
     /// Field hash shared by the base implementation and direct struct calls.
     #[builtin(name = "__struct_hash_code", pure)]
-    pub fn struct_hash_code(ctx: &VmContext, v: &Value) -> Result<i64, BuiltinError> {
+    pub(crate) fn struct_hash_code(ctx: &VmContext, v: &Value) -> Result<i64, BuiltinError> {
         crate::exec::ops::struct_value_hash(ctx, v)
             .map_err(|e| BuiltinError::Internal(e.to_string()))?
             .ok_or_else(|| BuiltinError::Internal(format!(
@@ -488,14 +490,14 @@ pub mod typed {
     /// per-leaf `Eq` for every non-float leaf, so the compiler only emits this for
     /// float-free layouts; float leaves keep the leaf-wise path (±0.0 equal / NaN unequal).
     #[builtin(name = "__struct_eq")]
-    pub fn struct_eq(ctx: &VmContext, a: &Value, b: &Value) -> Result<bool, BuiltinError> {
+    pub(crate) fn struct_eq(ctx: &VmContext, a: &Value, b: &Value) -> Result<bool, BuiltinError> {
         crate::exec::ops::struct_value_eq(ctx, a, b)
             .map_err(|e| BuiltinError::Internal(e.to_string()))
     }
 
     /// Compare payloads after the compiler proves both operands have the same closed type.
     #[builtin(name = "__struct_eq_same_type")]
-    pub fn struct_eq_same_type(ctx: &VmContext, a: &Value, b: &Value) -> Result<bool, BuiltinError> {
+    pub(crate) fn struct_eq_same_type(ctx: &VmContext, a: &Value, b: &Value) -> Result<bool, BuiltinError> {
         crate::exec::ops::same_typed_struct_value_eq(ctx, a, b)
             .map_err(|e| BuiltinError::Internal(e.to_string()))
     }

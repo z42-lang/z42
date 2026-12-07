@@ -20,10 +20,6 @@ backend = ["dep:z42-rs", "dep:flate2", "dep:brotli", "dep:lz4_flex", "dep:zstd"]
 z42-rs = { path = "../z42-rs", optional = true, default-features = false }
 z42-abi = { path = "../z42-abi" }
 
-# Default = miniz_oxide (pure Rust) — works on every target including wasm;
-# non-wasm targets override to zlib-ng below (SIMD-optimised vendored C,
-# 2-3× the perf of stock zlib).
-flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
 # add-z42-compression-brotli (2026-05-27): pure-Rust brotli (no C deps),
 # works on every target including wasm. RFC 7932.
 brotli = { version = "9", default-features = false, features = ["std"], optional = true }
@@ -31,6 +27,12 @@ brotli = { version = "9", default-features = false, features = ["std"], optional
 # works on every target including wasm. Block format LZ4 (the most
 # common; frame format is a wrapper).
 lz4_flex = { version = "0.14", default-features = false, features = ["std", "frame"], optional = true }
+
+# wasm32 uses miniz_oxide (pure Rust) so flate2 has no C dependency on wasm;
+# native targets use zlib-ng exclusively (avoiding additive Cargo features
+# compiling both miniz_oxide and libz-ng-sys on desktop/mobile).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
 
 # Non-wasm-only deps:
 #   * zlib-ng feature: vendored C, needs system clang (works on every

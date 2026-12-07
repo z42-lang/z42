@@ -12,7 +12,7 @@ pub use block::{
     drop_type_bit, BlockType, GcBlockHeader, GcWord, PayloadDropGlue, ALIVE_GEN_BIT, FIRST_GEN,
     KIND_WORD_OFFSET, MAX_GEN_AGE,
 };
-pub(crate) use block::payload_ptr_of;
+pub(crate) use block::{payload_ptr_of, BLOCK_ALIGN};
 pub use var_ref::VarGcRef;
 #[cfg(all(feature = "jit", target_pointer_width = "64"))]
 pub use block::{
