@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// One heap's footprint, shared with its region (`Arc`). All `Relaxed`: a heuristic
 /// reading for the collection policy and `--stats`, not synchronization.
 #[derive(Debug, Default)]
-pub struct Footprint {
+pub(crate) struct Footprint {
     committed: AtomicU64,
     pooled: AtomicU64,
 }
@@ -30,20 +30,20 @@ pub struct Footprint {
 impl Footprint {
     /// Everything the heap holds (`HeapStats::committed_bytes`).
     #[inline]
-    pub fn committed(&self) -> u64 {
+    pub(crate) fn committed(&self) -> u64 {
         self.committed.load(Ordering::Relaxed)
     }
 
     /// The part of [`Self::committed`] in pooled (fully-dead, reusable) chunks.
     #[inline]
-    pub fn pooled(&self) -> u64 {
+    pub(crate) fn pooled(&self) -> u64 {
         self.pooled.load(Ordering::Relaxed)
     }
 
     /// What the soft cap is judged against: committed memory the heap cannot refill without
     /// growing.
     #[inline]
-    pub fn occupied(&self) -> u64 {
+    pub(crate) fn occupied(&self) -> u64 {
         self.committed().saturating_sub(self.pooled())
     }
 
@@ -63,7 +63,7 @@ impl Footprint {
 
     /// Charge (`delta > 0`) or credit (`delta < 0`).
     #[inline]
-    pub fn apply(&self, delta: i64) {
+    pub(crate) fn apply(&self, delta: i64) {
         if delta >= 0 {
             self.charge(delta as u64);
         } else {
@@ -73,7 +73,7 @@ impl Footprint {
 
     /// A chunk of `bytes` entered (`true`) or left (`false`) a chunk pool.
     #[inline]
-    pub fn pool(&self, bytes: u64, entering: bool) {
+    pub(crate) fn pool(&self, bytes: u64, entering: bool) {
         if entering {
             self.pooled.fetch_add(bytes, Ordering::Relaxed);
         } else {
@@ -106,7 +106,7 @@ pub(crate) fn malloc_size(n: usize) -> u64 {
 /// (`VarRegion::chunk_of`, a B-tree node share), its young-bitmap box header and the per-chunk
 /// words (borrowed / reuse_gen / pool_epoch / census / high-water mark / young count). The young
 /// bitmap's words are re-measured with the other variable-size tables.
-pub const VAR_CHUNK_TABLES: u64 = 112;
+pub(crate) const VAR_CHUNK_TABLES: u64 = 112;
 
 #[cfg(all(test, z42_test_facade))]
 mod tests {

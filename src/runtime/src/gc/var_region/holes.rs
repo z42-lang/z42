@@ -73,7 +73,7 @@ use super::VarRegion;
 /// Slots taken per refill. Large enough that the region lock is taken once per 64 reused
 /// allocations of a class; small enough that a thread holds at most a few KB of another thread's
 /// potential reuse between safepoints.
-pub const HOLE_BATCH: usize = 64;
+pub(crate) const HOLE_BATCH: usize = 64;
 
 /// How far past its chunk's `reuse_gen` (mod 2^16) a **live** generation may lie. Handles carry
 /// the whole 16-bit generation, so within one chunk epoch (all live generations in
@@ -97,7 +97,7 @@ struct HoleBatch {
 /// The allocation fast path reads only the two masks: [`Self::avail`] says whether this class has
 /// a slot ready, [`Self::dry`] whether asking the region again is pointless. A workload that never
 /// frees anything (every class dry after its first refill) pays two bit tests per allocation.
-pub struct VarHoleStash {
+pub(crate) struct VarHoleStash {
     /// Per-class batches, allocated at the first refill (empty until then, so a `Tlab` can be
     /// built in a `const` context and a thread that never reuses a slot never allocates them).
     batches: Vec<HoleBatch>,
@@ -119,13 +119,13 @@ impl Default for VarHoleStash {
 }
 
 impl VarHoleStash {
-    pub const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self { batches: Vec::new(), avail: 0, touched: 0, dry: 0 }
     }
 
     /// Whether a slot of `size_class` is ready for [`Self::fill`].
     #[inline(always)]
-    pub fn has(&self, size_class: u8) -> bool {
+    pub(crate) fn has(&self, size_class: u8) -> bool {
         self.avail & (1u128 << size_class) != 0
     }
 
@@ -138,7 +138,7 @@ impl VarHoleStash {
     /// [`VarRegion::take_holes`] of the region the returned handle is used with; `size_class` is
     /// `class_for(payload).1`.
     #[inline]
-    pub unsafe fn fill(&mut self, size_class: u8, payload: usize, block_type: BlockType) -> VarGcRef {
+    pub(crate) unsafe fn fill(&mut self, size_class: u8, payload: usize, block_type: BlockType) -> VarGcRef {
         debug_assert!(self.has(size_class));
         let b = &mut self.batches[size_class as usize];
         let (slot, _) = b.slots[b.next];
@@ -161,7 +161,7 @@ impl VarHoleStash {
 
     /// Whether retire has anything to do.
     #[inline]
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.touched == 0 && self.dry == 0
     }
 
@@ -181,7 +181,7 @@ impl VarHoleStash {
 
     /// Unused slots across every class (tests).
     #[cfg(all(test, z42_test_facade))]
-    pub fn unused(&self) -> usize {
+    pub(crate) fn unused(&self) -> usize {
         self.batches.iter().map(|b| b.slots.len() - b.next).sum()
     }
 }
@@ -244,7 +244,7 @@ impl VarRegion {
     ///
     /// Each taken slot is counted live and put in the young set now (see the module docs) —
     /// `retire_holes` undoes that for the ones the thread does not fill.
-    pub fn take_holes(&mut self, size_class: u8, stash: &mut VarHoleStash) -> bool {
+    pub(crate) fn take_holes(&mut self, size_class: u8, stash: &mut VarHoleStash) -> bool {
         let sc = size_class as usize;
         let bit = 1u128 << sc;
         // Side tables first: an address on the flagged-dead list still has entries keyed by it.
@@ -312,7 +312,7 @@ impl VarRegion {
     /// young set again), its filled ones stay — they were counted when taken. Clears the stash,
     /// including the dry marks. Called wherever the thread's TLAB is retired, i.e. before every
     /// collection.
-    pub fn retire_holes(&mut self, stash: &mut VarHoleStash) {
+    pub(crate) fn retire_holes(&mut self, stash: &mut VarHoleStash) {
         let mut touched = stash.touched;
         while touched != 0 {
             let sc = touched.trailing_zeros() as usize;

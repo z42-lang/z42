@@ -218,7 +218,7 @@ impl crate::gc::Heap {
     /// Set the calling thread's TLAB aside in `slot` (native park; see
     /// `Heap::park_thread_tlab`): both chunk claims and the M12 hole stash move out of the
     /// thread-local cell, which is left unbound. The SATB buffer is handed over as on retire.
-    pub fn park_thread_tlab(&self, slot: &crate::gc::tlab::ParkedTlabSlot) {
+    pub(crate) fn park_thread_tlab(&self, slot: &crate::gc::tlab::ParkedTlabSlot) {
         let recorded = crate::gc::satb::take_thread_buffer(self.epoch);
         if !recorded.is_empty() { self.satb_queue.lock().extend(recorded); }
         let parked = crate::gc::tlab::with_current_tlab(|tlab| {
@@ -241,7 +241,7 @@ impl crate::gc::Heap {
     /// Take the set-aside TLAB back (unpark): claims and hole stash, dry marks included — no
     /// collection ran in between (one would have retired the slot), so the free lists did not
     /// grow and the marks still hold. If the TLAB got bound meanwhile, retire instead.
-    pub fn unpark_thread_tlab(&self, slot: &crate::gc::tlab::ParkedTlabSlot) {
+    pub(crate) fn unpark_thread_tlab(&self, slot: &crate::gc::tlab::ParkedTlabSlot) {
         let Some(p) = slot.take() else { return };
         if p.heap_epoch != self.epoch { return self.retire_claims(p); }
         let back = crate::gc::tlab::with_current_tlab(|tlab| {

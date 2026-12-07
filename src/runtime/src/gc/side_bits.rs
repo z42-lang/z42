@@ -9,13 +9,13 @@
 /// Whether bit `i` is set.
 #[cfg(all(test, z42_test_facade))]
 #[inline]
-pub fn test(words: &[u64], i: usize) -> bool {
+pub(crate) fn test(words: &[u64], i: usize) -> bool {
     words[i >> 6] >> (i & 63) & 1 != 0
 }
 
 /// Set bit `i`; `true` when it was clear before.
 #[inline]
-pub fn set(words: &mut [u64], i: usize) -> bool {
+pub(crate) fn set(words: &mut [u64], i: usize) -> bool {
     let w = &mut words[i >> 6];
     let m = 1u64 << (i & 63);
     let was = *w & m != 0;
@@ -25,7 +25,7 @@ pub fn set(words: &mut [u64], i: usize) -> bool {
 
 /// Clear bit `i`; `true` when it was set before.
 #[inline]
-pub fn clear(words: &mut [u64], i: usize) -> bool {
+pub(crate) fn clear(words: &mut [u64], i: usize) -> bool {
     let w = &mut words[i >> 6];
     let m = 1u64 << (i & 63);
     let was = *w & m != 0;
@@ -36,27 +36,27 @@ pub fn clear(words: &mut [u64], i: usize) -> bool {
 /// No bit set.
 #[cfg(all(test, z42_test_facade))]
 #[inline]
-pub fn is_empty(words: &[u64]) -> bool {
+pub(crate) fn is_empty(words: &[u64]) -> bool {
     words.iter().all(|&w| w == 0)
 }
 
 /// Number of set bits.
 #[cfg(all(test, z42_test_facade))]
 #[inline]
-pub fn count(words: &[u64]) -> usize {
+pub(crate) fn count(words: &[u64]) -> usize {
     words.iter().map(|w| w.count_ones() as usize).sum()
 }
 
 /// The lowest set bit, if any.
 #[cfg(all(test, z42_test_facade))]
 #[inline]
-pub fn first(words: &[u64]) -> Option<usize> {
+pub(crate) fn first(words: &[u64]) -> Option<usize> {
     words.iter().enumerate().find(|(_, &w)| w != 0).map(|(k, &w)| k * 64 + w.trailing_zeros() as usize)
 }
 
 /// Visit every set bit of `words`, lowest first.
 #[inline]
-pub fn for_each(words: &[u64], mut f: impl FnMut(usize)) {
+pub(crate) fn for_each(words: &[u64], mut f: impl FnMut(usize)) {
     for (k, &w) in words.iter().enumerate() {
         let mut w = w;
         while w != 0 {

@@ -23,7 +23,7 @@ use std::time::Instant;
 /// 一个阶段的 RAII 计时器：构造时取时钟，析构时打一行。
 ///
 /// 关掉时 `start` 是 `None`，`Drop` 直接跳过——不取时钟也不输出。
-pub struct PhaseTimer {
+pub(crate) struct PhaseTimer {
     name: &'static str,
     start: Option<Instant>,
     /// 可选的「这一阶段处理了多少个」。形状判断几乎全靠它与耗时的比值
@@ -35,7 +35,7 @@ impl PhaseTimer {
     /// 开一个阶段。`name` 用 `区域/阶段` 的形式（`sweep/scan objects`），
     /// 这样一次回收的输出按前缀就能折叠着看。
     #[inline]
-    pub fn start(enabled: bool, name: &'static str) -> Self {
+    pub(crate) fn start(enabled: bool, name: &'static str) -> Self {
         PhaseTimer {
             name,
             start: if enabled && crate::pal::time::HAS_CLOCK { Some(Instant::now()) } else { None },
@@ -45,7 +45,7 @@ impl PhaseTimer {
 
     /// 记下这一阶段处理的条目数，随耗时一起打出来。关掉时是 no-op。
     #[inline]
-    pub fn count(&self, n: usize) {
+    pub(crate) fn count(&self, n: usize) {
         if self.start.is_some() {
             self.count.set(Some(n as u64));
         }
@@ -64,7 +64,7 @@ impl Drop for PhaseTimer {
 /// 但同样属于这次停顿的解释**用——阶段行说的是「花在哪」，它说的是「为什么是现在」。
 /// 关掉时 no-op。
 #[inline]
-pub fn note(enabled: bool, args: std::fmt::Arguments<'_>) {
+pub(crate) fn note(enabled: bool, args: std::fmt::Arguments<'_>) {
     if enabled {
         eprintln!("z42-gc:   {args}");
     }
