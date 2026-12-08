@@ -199,8 +199,7 @@ failed   >  0 → 1
 
 三处约束值得记住：
 
-1. **z42.harness 不依赖 z42.json**——执行核要随设备端 agent 走，依赖面保持最小，JSON 是手搓的（`TestReport.esc` 只转义
-   `" \ \n \r \t`，够这份报告携带的字符串用）。
+1. **`TestReport` 自己做轻量 JSON 序列化**（`TestReport.esc` 只转义 `" \ \n \r \t`，够这份报告携带的字符串用）；bundle 清单的读写在同包 `BundleManifest` 中，经 `z42.json` 承载。
 2. **`module` 是 z42 保留字**，所以那个参数在源码里叫 `artifact`。曾经把它命名为 `module`
    一次就把 parser 弄崩、且当时诊断被丢弃导致**静默误编译了这个文件本身**。
 3. **`--format json` 时 stdout 只许有那一份 JSON**。构建进度必须改走 stderr

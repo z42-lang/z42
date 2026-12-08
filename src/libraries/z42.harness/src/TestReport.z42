@@ -41,7 +41,7 @@ public class JunitSuite {
 
 /// runner 报告的序列化：JSON（`--format json`）与 JUnit（toJunit）。
 ///
-/// 本包零依赖，JSON 手写而非经 z42.json。schema：
+/// 固定形态，JSON 直接拼接转义。schema：
 ///
 ///     { "tool":"z42b", "module":"<path>",
 ///       "summary":{"total":N,"passed":P,"failed":F,"skipped":S},

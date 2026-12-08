@@ -44,9 +44,8 @@ agent 通过转发的 `-- <args>` 收一条一次性命令，签名（`agent/src
 
 - **单模块**（`.zbc`）——`Runner.RunModule` 自动发现该模块的 `[Test]` / `[Benchmark]` 并跑，按
   `format` 渲染。给了 `out-path` 时改走 `RunModuleResults` → 聚合 JSON → 写文件。
-- **测试包**（以 `.json` 结尾的 manifest `{cases:[…]}`）——聚合成**一份**报告。agent 把 manifest 解析成
-  `BundleCase[]` 后交 **`Std.Harness.BundleRunner.RunBundle`** 执行（**host 上 z42b 直接调同一函数**，无需
-  agent/testhost 进程）。用例分两类：
+- **测试包**（以 `.json` 结尾的 manifest `{cases:[…]}`）——聚合成**一份**报告。agent 与 host 侧 `z42b` 共用
+  **`Std.Harness.BundleManifest.Load`** 解析 manifest，再交 **`Std.Harness.BundleRunner.RunBundle`** 执行（host 上 `z42b` 直接调用，无需 agent/testhost 进程）。用例分两类：
   - `golden` = `{name, zbc, entry, expected}`：整个程序，在**全新隔离 VM**（`RunGoldensIsolated`，
     每例独立 `VmContext` 不串味）跑，比对 stdout 与 `expected` 文件。
   - `unit` = `{name, zbc}`：`zbc` 字段指向 packed `.zpkg`，内含 `[Test]` 模块与依赖文件名。共享 VM 通过宿主回调取得包的依赖。

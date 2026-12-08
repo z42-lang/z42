@@ -311,8 +311,9 @@ z42: unknown runtime knob `gc-mdoe` in --set; did you mean `gc-mode`?
 | 旗标 | 作用 |
 |---|---|
 | `--workspace` | 测试工作区全部成员（缺省只测 `default_members`） |
-| `--examples` | 只处理 `[examples]` / `[[example]]` 目标：全部按可执行程序编译（依赖父包公开面，不开放父包 `internal`），标了 `test = true` 的编译后运行；`--name` 点名的那个总会运行。可与 `--list` / `--name` / `--filter` / `--format json` / `--out-root` / `--workspace` 组合 |
+| `--examples` | 只处理 `[examples]` / `[[example]]` 目标：全部按可执行程序编译（依赖父包公开面，不开放父包 `internal`），标了 `test = true` 的编译后运行；`--name` 点名的那个总会运行。可与 `--list` / `--build-only` / `--name` / `--filter` / `--format json` / `--out-root` / `--workspace` 组合 |
 | `--list` | 只列出目标名（一行一个），不编译不运行 |
+| `--build-only` | 只编译目标并同置依赖，不运行；配合 `--format json` 输出各目标的 `zpkg` / `zsym` 路径与状态 |
 | `--name <n>` | 只构建运行**名字精确等于** `<n>` 的目标；点不中报错 |
 | `--filter <s>` | 只保留**目标名**含子串 `<s>` 的目标；一个都不匹配时打印提示并退出 0 |
 | `--format <pretty\|json>` | 输出格式（默认 `pretty`） |
@@ -353,7 +354,7 @@ $ z42 test
 
 ## `z42 bench [options] [<目标>]`
 
-同 `test`，运行 `[Benchmark]`。旗标是 `test` 的子集：`--workspace` / `--list` / `--name` / `--filter` /
+同 `test`，运行 `[Benchmark]`。旗标是 `test` 的子集：`--workspace` / `--list` / `--build-only` / `--name` / `--filter` /
 `--format`（`json` 时额外带 `bench_stats`）/ `--release` / `--reuse-parent` / `--out-root`（目标输出落 `<dir>/bench-targets/`）/ `--rid`。
 没有 device 那组旗标。
 

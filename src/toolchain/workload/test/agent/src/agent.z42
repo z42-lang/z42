@@ -22,8 +22,7 @@
 namespace Z42.TestHost.Agent;
 
 using Std.IO;
-using Std.Harness;   // Runner / BundleRunner / TestReport（测试执行器）
-using Std.Json;
+using Std.Harness;   // Runner / BundleRunner / BundleManifest / TestReport（测试执行器）
 
 void Main() {
     string[] args = Environment.GetCommandLineArgs();
@@ -63,39 +62,13 @@ void _emit(string report, string outPath) {
 }
 
 // Bundle mode: read manifest `{cases:[…]}` and RETURN ONE aggregate TestReport.
-// The bundle EXECUTION (isolate/compare goldens + run units + aggregate) is the
-// shared Std.Harness.BundleRunner (wire-z42b-embedded-test) — the same core z42b runs
-// on the host. This agent only adapts the JSON manifest into BundleCase[] (z42.harness
-// stays JSON-free), then renders the aggregate report as JSON.
+// Manifest parsing (Std.Harness.BundleManifest) and bundle execution
+// (Std.Harness.BundleRunner) are shared with z42b on the host.
 //   golden — `{name, zbc, entry, expected}` : whole program, isolated VM + stdout compare.
 //   unit   — `{name, zbc}`                   : [Test] module, shared VM.
 string _runBundleReport(string manifestPath) {
     string dir = Path.GetDirectoryName(manifestPath);
-    BundleCase[] cases = _parseManifest(manifestPath);
+    BundleCase[] cases = BundleManifest.Load(manifestPath);
     TestResult[] all = BundleRunner.RunBundle(cases, dir, "");
     return TestReport.toJson("bundle", all);
-}
-
-// Parse a bundle manifest (`{cases:[{name,zbc[,entry][,expected][,requires]}]}`) into
-// BundleCase[]. `entry` present → golden; absent → unit (Entry null).
-BundleCase[] _parseManifest(string manifestPath) {
-    JsonValue m = JsonValue.Parse(File.ReadAllText(manifestPath));
-    JsonValue cases = m.Get("cases");
-    int n = cases.Count();
-    BundleCase[] outp = new BundleCase[n];
-    for (int i = 0; i < n; i = i + 1) {
-        JsonValue c = cases.At(i);
-        string name = c.Get("name").AsString();
-        string zbc = c.Get("zbc").AsString();
-        string entry = null;    c.TryGetValue<string>("entry", ref entry);
-        string expected = null; c.TryGetValue<string>("expected", ref expected);
-        outp[i] = new BundleCase(name, zbc, entry, expected);
-        if (c.ContainsKey("requires")) {
-            JsonValue rq = c.Get("requires");
-            string[] reqs = new string[rq.Count()];
-            for (int k = 0; k < reqs.Length; k = k + 1) { reqs[k] = rq.At(k).AsString(); }
-            outp[i].Requires = reqs;
-        }
-    }
-    return outp;
 }

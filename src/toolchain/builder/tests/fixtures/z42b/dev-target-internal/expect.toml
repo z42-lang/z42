@@ -53,5 +53,12 @@ stdout_equals = '{"tool":"z42b","examples":[{"name":"internal_denied","status":"
 stderr_contains = ["E0404", "cannot access internal class `Hidden`", "cannot access internal method `Twice`", "api=42"]
 
 [[step]]
+desc = "--build-only --format json 在含失败目标时报告 error 条目并保留已编目标路径，不运行任何目标"
+args = ["test", "{case}/z42.toml", "--examples", "--build-only", "--format", "json"]
+exit = 1
+stdout_contains = ['"name":"internal_denied","zpkg":"","zsym":"","status":"error","exit_code":1', '"name":"pub_api"', 'dt.internal.example.pub_api.zpkg', '"status":"built","exit_code":0']
+stderr_not_contains = ["api=42"]
+
+[[step]]
 tool = "remove"
 paths = ["examples/internal_denied.z42"]
