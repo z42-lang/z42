@@ -224,20 +224,157 @@ unsafe impl ComponentInterface for ExecutionApi {
     const VERSION: u32 = 1;
 }
 
-/// Optional diagnostics implementation. Attach borrows the VM only for registration.
+/// Optional diagnostics implementation. Communicates with Core strictly over pure C ABI.
 pub const PROFILER_COMPONENT: ComponentId = ComponentId::new(0x7a34322e70726f66696c65722e763100);
 
+/// Opaque profiler backend handle owned by Core until `ProfilerApi::destroy_backend`.
+pub type ProfilerBackendHandle = *mut c_void;
+/// Opaque captured heap snapshot handle owned by Core until `ProfilerApi::snapshot_destroy`.
+pub type HeapSnapshotHandle = *mut c_void;
+/// Opaque retention graph handle owned by Core until `ProfilerApi::retention_destroy`.
+pub type RetentionGraphHandle = *mut c_void;
+
+/// Borrowed UTF-8 byte slice passed across `ProfilerApi`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ProfilerStr {
+    pub ptr: *const u8,
+    pub len: usize,
+}
+
+/// Callback receiving a UTF-8 error message before an error status returns.
+pub type ProfilerErrorCallback =
+    unsafe extern "C" fn(ctx: *mut c_void, msg_ptr: *const u8, msg_len: usize);
+/// Callback receiving each direct retainer from `ProfilerApi::retention_direct_referrers`.
+pub type ProfilerRetainerVisitor = unsafe extern "C" fn(
+    ctx: *mut c_void,
+    kind: u8,
+    type_name_ptr: *const u8,
+    type_name_len: usize,
+    id: usize,
+);
+/// Callback receiving each retaining root kind from `ProfilerApi::retention_retaining_roots`.
+pub type ProfilerRootVisitor = unsafe extern "C" fn(ctx: *mut c_void, root_kind: u8);
+
+/// Wire node kind for `ProfilerApi::snapshot_add_node`.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfilerNodeKind {
+    Array = 1,
+    Object = 3,
+}
+
+/// Wire edge kind for `ProfilerApi::snapshot_add_edge`.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfilerEdgeKind {
+    Element = 1,
+    Property = 2,
+}
+
+/// Wire retainer kind for `ProfilerApi::retention_*`.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfilerRetainerKind {
+    Object = 0,
+    Array = 1,
+}
+
+/// Wire GC root category for `ProfilerApi::retention_*`.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfilerRootKind {
+    StaticField = 0,
+    StackFrame = 1,
+    Pinned = 2,
+}
+
+/// Pure C ABI profiler vtable (zero Rust-ABI dependency on `z42` Core).
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ProfilerApi {
     pub header: ApiHeader,
-    pub core_identity: unsafe extern "C" fn() -> ExecutionIdentity,
-    pub attach: unsafe extern "C" fn(*const c_void, u32, u32) -> ComponentStatus,
+    pub create_backend: unsafe extern "C" fn(hz: u32, trace: u32) -> ProfilerBackendHandle,
+    pub destroy_backend: unsafe extern "C" fn(backend: ProfilerBackendHandle),
+    pub should_sample: unsafe extern "C" fn(backend: ProfilerBackendHandle) -> u8,
+    pub record_sample: unsafe extern "C" fn(
+        backend: ProfilerBackendHandle,
+        frames_ptr: *const ProfilerStr,
+        frames_len: usize,
+    ),
+    pub flush_folded: unsafe extern "C" fn(
+        backend: ProfilerBackendHandle,
+        path_ptr: *const u8,
+        path_len: usize,
+        err_cb: ProfilerErrorCallback,
+        err_ctx: *mut c_void,
+    ) -> ComponentStatus,
+    pub flush_trace: unsafe extern "C" fn(
+        backend: ProfilerBackendHandle,
+        path_ptr: *const u8,
+        path_len: usize,
+        err_cb: ProfilerErrorCallback,
+        err_ctx: *mut c_void,
+    ) -> ComponentStatus,
+
+    pub snapshot_begin: unsafe extern "C" fn() -> HeapSnapshotHandle,
+    pub snapshot_add_node: unsafe extern "C" fn(
+        snapshot: HeapSnapshotHandle,
+        heap_id: usize,
+        node_kind: u8,
+        name_ptr: *const u8,
+        name_len: usize,
+        self_size: u32,
+    ),
+    pub snapshot_add_edge: unsafe extern "C" fn(
+        snapshot: HeapSnapshotHandle,
+        from_heap_id: usize,
+        to_heap_id: usize,
+        edge_kind: u8,
+        prop_ptr: *const u8,
+        prop_len: usize,
+        elem_index: u32,
+    ),
+    pub snapshot_add_pinned_root:
+        unsafe extern "C" fn(snapshot: HeapSnapshotHandle, target_heap_id: usize),
+    pub snapshot_write: unsafe extern "C" fn(
+        snapshot: HeapSnapshotHandle,
+        path_ptr: *const u8,
+        path_len: usize,
+        out_bytes: *mut i64,
+        err_cb: ProfilerErrorCallback,
+        err_ctx: *mut c_void,
+    ) -> ComponentStatus,
+    pub snapshot_destroy: unsafe extern "C" fn(snapshot: HeapSnapshotHandle),
+
+    pub retention_begin: unsafe extern "C" fn() -> RetentionGraphHandle,
+    pub retention_add_edge: unsafe extern "C" fn(
+        graph: RetentionGraphHandle,
+        child_id: usize,
+        parent_id: usize,
+        parent_kind: u8,
+        type_name_ptr: *const u8,
+        type_name_len: usize,
+    ),
+    pub retention_add_root:
+        unsafe extern "C" fn(graph: RetentionGraphHandle, obj_id: usize, root_kind: u8),
+    pub retention_direct_referrers: unsafe extern "C" fn(
+        graph: RetentionGraphHandle,
+        target_id: usize,
+        visitor: ProfilerRetainerVisitor,
+        visitor_ctx: *mut c_void,
+    ),
+    pub retention_retaining_roots: unsafe extern "C" fn(
+        graph: RetentionGraphHandle,
+        target_id: usize,
+        visitor: ProfilerRootVisitor,
+        visitor_ctx: *mut c_void,
+    ),
+    pub retention_destroy: unsafe extern "C" fn(graph: RetentionGraphHandle),
 }
 unsafe impl ComponentInterface for ProfilerApi {
     const ID: InterfaceId = InterfaceId::new(0x7a34322e70726f66696c652e61706900);
-    // The Rust backend captures an owned snapshot during the pause.
-    const VERSION: u32 = 3;
+    const VERSION: u32 = 4;
 }
 
 /// Build-id sentinel for pure C ABI components whose binary compatibility is

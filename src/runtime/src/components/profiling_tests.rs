@@ -50,7 +50,7 @@ fn linked_profiler_is_lazy_per_core_and_does_not_retain_the_vm() {
 #[test]
 fn explicitly_selected_profiler_uses_the_existing_component_registry() {
     let components = unsafe { api::ComponentOptions::default().with_static(
-        abi::PROFILER_COMPONENT, crate::profiler::component::z42_profiler_init) };
+        abi::PROFILER_COMPONENT, z42_profiler::component::z42_profiler_init) };
     let program = host::LoadedProgram::load_bytes_with_components(&crate::loader::test_support::empty_zbc(), host::LoadOptions {
         mode: host::ExecMode::Interp, ..Default::default()
     }, crate::vm::assembly::ComponentInputs { components, ..Default::default() }).unwrap();
@@ -78,34 +78,66 @@ fn loaded_program_applies_profiler_source_without_eager_attachment() {
 #[test]
 fn legacy_profiler_interface_is_rejected_before_attachment() {
     use abi::{
-        ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, ExecutionIdentity,
-        IdSpan, InstanceHandle, InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec, ProfilerApi,
-        RuntimeApi, VmHandle,
+        ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, HeapSnapshotHandle,
+        IdSpan, InstanceHandle, InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec,
+        ProfilerApi, ProfilerBackendHandle, ProfilerErrorCallback, ProfilerRetainerVisitor,
+        ProfilerRootVisitor, ProfilerStr, RetentionGraphHandle, RuntimeApi, VmHandle,
     };
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    const LEGACY_VERSION: u32 = 2;
+    const LEGACY_VERSION: u32 = 3;
     static ATTACHED: AtomicBool = AtomicBool::new(false);
     static LEGACY_SPEC: [InterfaceSpec; 1] = [InterfaceSpec {
         version: LEGACY_VERSION,
         ..InterfaceSpec::of::<ProfilerApi>()
     }];
+    unsafe extern "C" fn create_backend(_: u32, _: u32) -> ProfilerBackendHandle {
+        ATTACHED.store(true, Ordering::Relaxed);
+        std::ptr::null_mut()
+    }
+    unsafe extern "C" fn destroy_backend(_: ProfilerBackendHandle) {}
+    unsafe extern "C" fn should_sample(_: ProfilerBackendHandle) -> u8 { 0 }
+    unsafe extern "C" fn record_sample(_: ProfilerBackendHandle, _: *const ProfilerStr, _: usize) {}
+    unsafe extern "C" fn flush_noop(
+        _: ProfilerBackendHandle, _: *const u8, _: usize, _: ProfilerErrorCallback, _: *mut c_void,
+    ) -> ComponentStatus { ComponentStatus::ERROR }
+    unsafe extern "C" fn snap_begin() -> HeapSnapshotHandle { std::ptr::null_mut() }
+    unsafe extern "C" fn snap_node(_: HeapSnapshotHandle, _: usize, _: u8, _: *const u8, _: usize, _: u32) {}
+    unsafe extern "C" fn snap_edge(_: HeapSnapshotHandle, _: usize, _: usize, _: u8, _: *const u8, _: usize, _: u32) {}
+    unsafe extern "C" fn snap_root(_: HeapSnapshotHandle, _: usize) {}
+    unsafe extern "C" fn snap_write(
+        _: HeapSnapshotHandle, _: *const u8, _: usize, _: *mut i64, _: ProfilerErrorCallback, _: *mut c_void,
+    ) -> ComponentStatus { ComponentStatus::ERROR }
+    unsafe extern "C" fn snap_destroy(_: HeapSnapshotHandle) {}
+    unsafe extern "C" fn ret_begin() -> RetentionGraphHandle { std::ptr::null_mut() }
+    unsafe extern "C" fn ret_edge(_: RetentionGraphHandle, _: usize, _: usize, _: u8, _: *const u8, _: usize) {}
+    unsafe extern "C" fn ret_root(_: RetentionGraphHandle, _: usize, _: u8) {}
+    unsafe extern "C" fn ret_refs(_: RetentionGraphHandle, _: usize, _: ProfilerRetainerVisitor, _: *mut c_void) {}
+    unsafe extern "C" fn ret_roots(_: RetentionGraphHandle, _: usize, _: ProfilerRootVisitor, _: *mut c_void) {}
+    unsafe extern "C" fn ret_destroy(_: RetentionGraphHandle) {}
+
     static LEGACY_API: ProfilerApi = ProfilerApi {
         header: ApiHeader::of::<ProfilerApi>(LEGACY_VERSION),
-        core_identity: identity,
-        attach,
+        create_backend,
+        destroy_backend,
+        should_sample,
+        record_sample,
+        flush_folded: flush_noop,
+        flush_trace: flush_noop,
+        snapshot_begin: snap_begin,
+        snapshot_add_node: snap_node,
+        snapshot_add_edge: snap_edge,
+        snapshot_add_pinned_root: snap_root,
+        snapshot_write: snap_write,
+        snapshot_destroy: snap_destroy,
+        retention_begin: ret_begin,
+        retention_add_edge: ret_edge,
+        retention_add_root: ret_root,
+        retention_direct_referrers: ret_refs,
+        retention_retaining_roots: ret_roots,
+        retention_destroy: ret_destroy,
     };
-    unsafe extern "C" fn identity() -> ExecutionIdentity {
-        ExecutionIdentity {
-            image: crate::components::bridge::core_identity(),
-            abi: crate::components::bridge::CORE_ABI,
-        }
-    }
-    unsafe extern "C" fn attach(_: *const c_void, _: u32, _: u32) -> ComponentStatus {
-        ATTACHED.store(true, Ordering::Relaxed);
-        ComponentStatus::ERROR
-    }
     unsafe extern "C" fn create(
         _: *const RuntimeApi, _: VmHandle, out: *mut InstanceHandle,
     ) -> ComponentStatus {
@@ -125,7 +157,7 @@ fn legacy_profiler_interface_is_rejected_before_attachment() {
     unsafe extern "C" fn old_profiler() -> *const ComponentDescriptor {
         static DESCRIPTOR: ComponentDescriptor = ComponentDescriptor {
             header: ApiHeader::of::<ComponentDescriptor>(abi::COMPONENT_ABI_VERSION),
-            build_id: abi::COMPONENT_BUILD_ID,
+            build_id: abi::CABI_COMPONENT_BUILD_ID,
             id: abi::PROFILER_COMPONENT,
             dependencies: IdSpan { data: std::ptr::null(), len: 0 },
             interfaces: InterfaceSpan { data: LEGACY_SPEC.as_ptr(), len: 1 },

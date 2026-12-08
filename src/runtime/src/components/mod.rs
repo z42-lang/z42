@@ -22,6 +22,7 @@ mod static_factories;
 mod backends;
 mod backend_library;
 mod profiling;
+mod profiler_cabi;
 #[cfg(feature = "debugger-hooks")]
 mod debugger_cabi;
 
@@ -31,6 +32,7 @@ mod execution_roles;
 #[cfg(test)] mod backend_tests;
 
 #[cfg(test)] mod profiling_tests;
+#[cfg(test)] mod profiler_cabi_tests;
 
 // C ABI declarations: src/runtime/include/z42_components.h, included by z42.h.
 mod ffi;

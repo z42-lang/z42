@@ -12,7 +12,7 @@ z42 Tier 1 native interop ABI 的 Rust 镜像。是 [`z42_abi.h`](../../include/
 
 - 类型 ABI（`src/lib.rs`）：`Z42TypeDescriptor_v1`、`Z42MethodDesc`、`Z42FieldDesc`、`Z42TraitImpl`、`Z42Value`、`Z42Args`、`Z42TypeRef`、`Z42Error`、`Z42_ABI_VERSION` 与 `z42_register_type` / `z42_resolve_type` / `z42_last_error`
 - 原生模块 ABI（`src/module.rs`）：`Module`、`Function`、`HostApi`、`Call`、`Value`、`ModuleEntry`（镜像 `include/z42_native.h`）
-- 组件协议 ABI（`src/component.rs`）：`ComponentDescriptor`、`ComponentId`、`InterfaceId`、`ComponentStatus`、`ApiHeader`、`CABI_COMPONENT_BUILD_ID`、`RuntimeApi`、`ExecutionApi`、`ProfilerApi`、`DebuggerApi`（纯 C ABI 调试器能力表；由 Core 与 Tier 2 组件共用）
+- 组件协议 ABI（`src/component.rs`）：`ComponentDescriptor`、`ComponentId`、`InterfaceId`、`ComponentStatus`、`ApiHeader`、`CABI_COMPONENT_BUILD_ID`、`RuntimeApi`、`ExecutionApi`、`ProfilerApi`、`DebuggerApi`（纯 C ABI 剖析器与调试器能力表；由 Core 与 Tier 2 组件共用）
 
 ## 实现位置
 

@@ -1,4 +1,4 @@
-//! Lazy attachment of the optional same-build profiler using the shared catalog.
+//! Lazy attachment of the optional pure C ABI profiler using the shared catalog.
 use crate::components::abi::*;
 use super::{backends::{select, BackendSource}, options::ComponentOptions};
 use crate::vm::VmContext;
@@ -35,11 +35,11 @@ pub(crate) fn attach(ctx: &VmContext, source: &BackendSource, hz: u32, trace: bo
     };
     let interface = components.lease::<ProfilerApi>(PROFILER_COMPONENT, ctx.core_arc())?
         .ok_or_else(|| anyhow::anyhow!("profiler component does not provide its profiling interface"))?;
-    let identity = unsafe { (interface.core_identity)() };
-    crate::components::bridge::validate_core(identity, "profiler")?;
+    let code = components.code_lease(PROFILER_COMPONENT)
+        .ok_or_else(|| anyhow::anyhow!("profiler component has no code lease"))?;
+    let api = *interface;
+    drop(interface);
     ctx.core().profiling().code.set(components)
         .map_err(|_| anyhow::anyhow!("profiler code is already retained"))?;
-    let status = unsafe { (interface.attach)((ctx as *const VmContext).cast(), hz, trace as u32) };
-    ensure!(status == ComponentStatus::OK, "profiler attachment failed: status {}", status.0);
-    Ok(())
+    super::profiler_cabi::install(ctx, api, code, hz, trace)
 }

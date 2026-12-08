@@ -2278,9 +2278,7 @@ dependencies = [
 name = "z42-profiler"
 version = "0.8.0"
 dependencies = [
- "anyhow",
- "parking_lot",
- "z42",
+ "z42-abi",
 ]
 
 [[package]]
