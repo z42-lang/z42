@@ -1,36 +1,38 @@
-//! Static and dynamic entry for the same debugger implementation.
+//! Static and dynamic pure C ABI entry for the debugger component.
 
-use core::ffi::c_void;
 use core::ptr;
-use z42::components::abi::*;
-use z42::components::bridge::{core_identity, VmContext, CORE_ABI};
+use z42_abi::component::{
+    ApiHeader, ComponentDescriptor, ComponentInterface, ComponentStatus, DebuggerApi, IdSpan,
+    InstanceHandle, InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec, RuntimeApi, VmHandle,
+    CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, DEBUGGER_COMPONENT,
+};
 
-unsafe extern "C" fn identity() -> ExecutionIdentity {
-    ExecutionIdentity {
-        image: core_identity(),
-        abi: CORE_ABI,
-    }
-}
-
-unsafe extern "C" fn attach(vm: *const c_void) -> ComponentStatus {
-    if vm.is_null() {
-        return ComponentStatus::INVALID_ARGUMENT;
-    }
-    let result = std::panic::catch_unwind(|| {
-        // The Core validates the descriptor and retains its code before attach.
-        let ctx = unsafe { &*vm.cast::<VmContext>() };
-        unsafe { super::session::install(ctx) }
-    });
-    match result {
-        Ok(Ok(())) => ComponentStatus::OK,
-        _ => ComponentStatus::ERROR,
-    }
-}
+use super::session;
 
 static API: DebuggerApi = DebuggerApi {
     header: ApiHeader::of::<DebuggerApi>(DebuggerApi::VERSION),
-    core_identity: identity,
-    attach,
+    create_backend: session::create_backend,
+    destroy_backend: session::destroy_backend,
+    open_session: session::open_session,
+    is_enabled: session::is_enabled,
+    stop_reason: session::stop_reason,
+    stopped: session::stopped,
+    execution_started: session::execution_started,
+    execution_finished: session::execution_finished,
+    controller_destroy: session::controller_destroy,
+    controller_set_breakpoints: session::controller_set_breakpoints,
+    controller_request_pause: session::controller_request_pause,
+    controller_request_pause_all: session::controller_request_pause_all,
+    controller_wait_until_all_paused: session::controller_wait_until_all_paused,
+    controller_resume_all: session::controller_resume_all,
+    controller_threads: session::controller_threads,
+    controller_request_thread_pause: session::controller_request_thread_pause,
+    controller_wait_for_stop: session::controller_wait_for_stop,
+    stop_destroy: session::stop_destroy,
+    stop_snapshot: session::stop_snapshot,
+    stop_reason_get: session::stop_reason_get,
+    stop_thread_id: session::stop_thread_id,
+    stop_arm_step: session::stop_arm_step,
 };
 
 unsafe extern "C" fn create(
@@ -72,7 +74,7 @@ unsafe extern "C" fn query(
 static INTERFACES: [InterfaceSpec; 1] = [InterfaceSpec::of::<DebuggerApi>()];
 static DESCRIPTOR: ComponentDescriptor = ComponentDescriptor {
     header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION),
-    build_id: COMPONENT_BUILD_ID,
+    build_id: CABI_COMPONENT_BUILD_ID,
     id: DEBUGGER_COMPONENT,
     dependencies: IdSpan {
         data: ptr::null(),

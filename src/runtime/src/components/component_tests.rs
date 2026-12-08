@@ -481,3 +481,41 @@ fn denied_linked_origins_do_not_initialize_or_poison_cached_factories() {
         assert_eq!(probe::probe_live(), 0);
     }
 }
+
+#[test]
+fn cabi_component_build_id_is_accepted_by_catalog() {
+    const CABI_TEST_ID: ComponentId = ComponentId::new(0x7a34322e636162692e746573742e7631);
+    unsafe extern "C" fn create(
+        _: *const RuntimeApi,
+        _: VmHandle,
+        out: *mut InstanceHandle,
+    ) -> ComponentStatus {
+        unsafe { *out = std::ptr::null_mut() };
+        ComponentStatus::OK
+    }
+    unsafe extern "C" fn destroy(_: InstanceHandle) {}
+    unsafe extern "C" fn query(
+        _: InstanceHandle,
+        _: InterfaceId,
+        _: u32,
+        _: *mut InterfaceRef,
+    ) -> ComponentStatus {
+        ComponentStatus::UNAVAILABLE
+    }
+    static DESC: ComponentDescriptor = ComponentDescriptor {
+        header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION),
+        build_id: CABI_COMPONENT_BUILD_ID,
+        id: CABI_TEST_ID,
+        dependencies: IdSpan::EMPTY,
+        interfaces: InterfaceSpan { data: std::ptr::null(), len: 0 },
+        create_vm: Some(create),
+        destroy_vm: Some(destroy),
+        query_interface: Some(query),
+    };
+    unsafe extern "C" fn init() -> *const ComponentDescriptor {
+        &DESC
+    }
+    let options = unsafe { ComponentOptions::default().with_static(CABI_TEST_ID, init) };
+    let instances = options.create(99, &Default::default()).unwrap();
+    drop(instances);
+}

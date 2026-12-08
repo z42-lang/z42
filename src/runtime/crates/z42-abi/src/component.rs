@@ -240,19 +240,131 @@ unsafe impl ComponentInterface for ProfilerApi {
     const VERSION: u32 = 3;
 }
 
-/// Optional debugger factory. The C ABI borrows the VM only for the attach call.
+/// Build-id sentinel for pure C ABI components whose binary compatibility is
+/// governed by `ComponentDescriptor.header` and `InterfaceSpec` rather than
+/// same-build Rust-ABI layout.
+pub const CABI_COMPONENT_BUILD_ID: [u8; 32] = *b"z42.component.cabi.v1\0\0\0\0\0\0\0\0\0\0\0";
+
+/// Optional debugger factory. Communicates with Core strictly over pure C ABI.
 pub const DEBUGGER_COMPONENT: ComponentId = ComponentId::new(0x7a34322e64656275676765722e763100);
 
+/// Opaque debugger backend owned by Core until `DebuggerApi::destroy_backend`.
+pub type DebuggerBackendHandle = *mut c_void;
+/// Opaque debugger controller owned by Core until `DebuggerApi::controller_destroy`.
+pub type DebuggerControllerHandle = *mut c_void;
+/// Opaque stop handle owned by Core until `DebuggerApi::stop_destroy`.
+pub type DebuggerStopHandle = *mut c_void;
+/// Opaque Core-owned snapshot pointer carried through the debugger without inspection.
+pub type DebugSnapshotHandle = *mut c_void;
+/// Destructor callback supplied by Core to release a `DebugSnapshotHandle`.
+pub type DebugSnapshotDropFn = unsafe extern "C" fn(DebugSnapshotHandle);
+/// Callback invoked once per active thread ID inside `DebuggerApi::controller_threads`.
+pub type DebugThreadVisitor = unsafe extern "C" fn(ctx: *mut c_void, thread_id: u64);
+
+/// Wire encoding for stop reasons returned across `DebuggerApi` (`0` = no stop).
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DebugStopReasonCode {
+    None = 0,
+    Pause = 1,
+    PauseAll = 2,
+    Breakpoint = 3,
+    Step = 4,
+}
+
+/// Wire encoding for single-step modes passed across `DebuggerApi`.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DebugStepModeCode {
+    Into = 0,
+    Over = 1,
+    Out = 2,
+}
+
+/// Execution thread identity and call-frame depth reported by Core.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DebugThreadInfo {
+    pub thread_id: u64,
+    pub depth: usize,
+}
+
+/// Source line at the start of a bytecode line-run (`line == 0` or `file_ptr.is_null()` means none).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct DebugSourceLine {
+    pub file_ptr: *const u8,
+    pub file_len: usize,
+    pub line: u32,
+}
+
+impl DebugSourceLine {
+    pub const NONE: Self = Self {
+        file_ptr: core::ptr::null(),
+        file_len: 0,
+        line: 0,
+    };
+}
+
+/// Pure C ABI debugger vtable (zero Rust-ABI dependency on `z42` Core).
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct DebuggerApi {
     pub header: ApiHeader,
-    pub core_identity: unsafe extern "C" fn() -> ExecutionIdentity,
-    pub attach: unsafe extern "C" fn(*const c_void) -> ComponentStatus,
+    pub create_backend: unsafe extern "C" fn() -> DebuggerBackendHandle,
+    pub destroy_backend: unsafe extern "C" fn(backend: DebuggerBackendHandle),
+    pub open_session:
+        unsafe extern "C" fn(backend: DebuggerBackendHandle) -> DebuggerControllerHandle,
+    pub is_enabled: unsafe extern "C" fn(backend: DebuggerBackendHandle) -> u8,
+    pub stop_reason: unsafe extern "C" fn(
+        backend: DebuggerBackendHandle,
+        thread: DebugThreadInfo,
+        source_line: DebugSourceLine,
+    ) -> u32,
+    pub stopped: unsafe extern "C" fn(
+        backend: DebuggerBackendHandle,
+        thread: DebugThreadInfo,
+        reason: u32,
+        snapshot: DebugSnapshotHandle,
+        drop_snapshot: DebugSnapshotDropFn,
+    ),
+    pub execution_started: unsafe extern "C" fn(backend: DebuggerBackendHandle, thread_id: u64),
+    pub execution_finished: unsafe extern "C" fn(backend: DebuggerBackendHandle, thread_id: u64),
+
+    pub controller_destroy: unsafe extern "C" fn(controller: DebuggerControllerHandle),
+    pub controller_set_breakpoints: unsafe extern "C" fn(
+        controller: DebuggerControllerHandle,
+        file_ptr: *const u8,
+        file_len: usize,
+        lines_ptr: *const u32,
+        lines_len: usize,
+    ),
+    pub controller_request_pause: unsafe extern "C" fn(controller: DebuggerControllerHandle),
+    pub controller_request_pause_all: unsafe extern "C" fn(controller: DebuggerControllerHandle),
+    pub controller_wait_until_all_paused:
+        unsafe extern "C" fn(controller: DebuggerControllerHandle, timeout_ns: u64) -> u8,
+    pub controller_resume_all: unsafe extern "C" fn(controller: DebuggerControllerHandle),
+    pub controller_threads: unsafe extern "C" fn(
+        controller: DebuggerControllerHandle,
+        visitor: DebugThreadVisitor,
+        visitor_ctx: *mut c_void,
+    ),
+    pub controller_request_thread_pause:
+        unsafe extern "C" fn(controller: DebuggerControllerHandle, thread_id: u64) -> u8,
+    pub controller_wait_for_stop: unsafe extern "C" fn(
+        controller: DebuggerControllerHandle,
+        timeout_ns: u64,
+    ) -> DebuggerStopHandle,
+
+    pub stop_destroy: unsafe extern "C" fn(stop: DebuggerStopHandle),
+    pub stop_snapshot: unsafe extern "C" fn(stop: DebuggerStopHandle) -> DebugSnapshotHandle,
+    pub stop_reason_get: unsafe extern "C" fn(stop: DebuggerStopHandle) -> u32,
+    pub stop_thread_id: unsafe extern "C" fn(stop: DebuggerStopHandle) -> u64,
+    pub stop_arm_step: unsafe extern "C" fn(stop: DebuggerStopHandle, mode: u32),
 }
 unsafe impl ComponentInterface for DebuggerApi {
     const ID: InterfaceId = InterfaceId::new(0x7a34322e64656275672e6170692e7631);
-    const VERSION: u32 = 6;
+    const VERSION: u32 = 7;
 }
 
 #[cfg(test)]

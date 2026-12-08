@@ -15,6 +15,15 @@ fn component_wire_headers_and_ids_have_fixed_shapes() {
         InterfaceSpec::of::<VmInfoApi>().size as usize,
         core::mem::size_of::<VmInfoApi>()
     );
+    assert_eq!(
+        InterfaceSpec::of::<DebuggerApi>().size as usize,
+        core::mem::size_of::<DebuggerApi>()
+    );
+    assert_eq!(core::mem::size_of::<DebugStopReasonCode>(), 4);
+    assert_eq!(core::mem::size_of::<DebugStepModeCode>(), 4);
+    assert_eq!(DebugSourceLine::NONE.line, 0);
+    assert!(DebugSourceLine::NONE.file_ptr.is_null());
+    assert_ne!(CABI_COMPONENT_BUILD_ID, [0u8; 32]);
     assert_eq!(ComponentId::new(1).0[15], 1);
     assert_ne!(ComponentStatus(u32::MAX), ComponentStatus::OK);
 }
