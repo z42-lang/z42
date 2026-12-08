@@ -12,7 +12,7 @@ fn c_registration_is_lazy_idempotent_and_independent_of_host_errors() {
     let id = ComponentId::new(0x1796c0ffee);
     crate::host::assert_preserves_last_error(|| unsafe {
         assert_eq!(z42_component_register_static(id, None), ComponentStatus::INVALID_ARGUMENT);
-        assert!(super::super::linked::find(id).is_none());
+        assert!(super::super::static_factories::find(id).is_none());
         assert_eq!(z42_component_register_static(id, Some(first)), ComponentStatus::OK);
         assert_eq!(z42_component_register_static(id, Some(first)), ComponentStatus::OK);
         assert_eq!(z42_component_register_static(id, Some(conflicting)), ComponentStatus::ERROR);
@@ -48,5 +48,5 @@ fn shared_registration_records_a_distinct_origin_without_initializing() {
         assert_eq!(z42_component_register_shared(id, Some(first)), ComponentStatus::OK);
         assert_eq!(z42_component_register_static(id, Some(first)), ComponentStatus::ERROR);
     }
-    assert_eq!(super::super::linked::origin(id), crate::loader::NativeOrigin::SharedLink);
+    assert_eq!(super::super::static_factories::origin(id), crate::loader::NativeOrigin::SharedLink);
 }

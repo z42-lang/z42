@@ -1,6 +1,6 @@
 # 原生模块注册与调用
 
-> 代码：`src/runtime/src/interop/`、`src/runtime/src/loader/native.rs`、`src/runtime/crates/z42-abi/src/module.rs`、`src/runtime/crates/z42-rs/src/module.rs`
+> 代码：`src/runtime/src/interop/`、`src/runtime/src/loader/native_library.rs`、`src/runtime/crates/z42-abi/src/module.rs`、`src/runtime/crates/z42-rs/src/module.rs`
 
 ## 职责与装配
 
@@ -18,9 +18,9 @@ interop 校验、注册和查询 native 描述符，并负责脚本值与 C 值�
 
 ## 同一入口：静态注册与动态加载
 
-`z42_native.h` 与 `z42_abi::module` 定义相同的 C 布局。模块入口返回 `Module`：ABI 版本/大小、逻辑名称、函数签名与调用指针，以及成对的可选状态构造/析构入口。静态链接直接调用该入口并提交描述符；`loader::native::load_native_module` 从动态库解析 `<basename>_module_v1`，再提交给同一个 `register_native_module`。校验失败不发布任何导出；同一 VM 的相同模块接口重复注册幂等，冲突接口拒绝替换。
+`z42_native.h` 与 `z42_abi::module` 定义相同的 C 布局。模块入口返回 `Module`：ABI 版本/大小、逻辑名称、函数签名与调用指针，以及成对的可选状态构造/析构入口。静态链接直接调用该入口并提交描述符；`interop::install::load_native_module` 通过 `loader::native_library` 从动态库解析 `<basename>_module_v1`，再提交给同一个 `register_native_module`。校验失败不发布任何导出；同一 VM 的相同模块接口重复注册幂等，冲突接口拒绝替换。
 
-宿主也可先用 `loader::linked::register_static_library` 或 C 的 `z42_native_register_static` 注册逻辑库名与 C 符号解析器。解析器和返回入口必须保留到进程退出。loader 优先查询该解析器，再检查 PAL 动态加载能力；已注册静态库缺失的符号直接报错，避免意外混用另一个动态镜像。解析器调用不持有注册表锁。
+宿主也可先用 `loader::linked_modules::register_static_library` 或 C 的 `z42_native_register_static` 注册逻辑库名与 C 符号解析器。解析器和返回入口必须保留到进程退出。loader 优先查询该解析器，再检查 PAL 动态加载能力；已注册静态库缺失的符号直接报错，避免意外混用另一个动态镜像。解析器调用不持有注册表锁。
 
 compression 关闭算法 feature 时只提供没有调用指针的接口声明。首次调用由 interop 经 loader 找到模块入口，检查完整实现是否与声明的名称和全部签名匹配，再按 VM 发布实现；失败不改变声明。后续调用直接进入已注册实现，没有模块专用转发函数。显式 bundled 构建直接注册完整入口。声明和实现视图从同一份脚本签名生成。Repl 的注册代码提供通用输入和配置，桌面编辑器通过 C 接口按需解析。两者无需依赖运行时 crate。
 
@@ -44,7 +44,7 @@ Repl 区分 console 输入与交互终端。PAL 每次调用检查平台和标�
 
 带 `lib` 但不带 `type` 的脚本声明生成 `CallNative(module=lib, type="", symbol=entry)`。interp 与 JIT 通过共享执行入口按 `(provider, export)` 查询：指定提供方不存在或未导出该函数时抛 `MissingSymbolException`，不回落 core 或其他模块的同名函数。已有模块声明仍经 loader 惰性物化；查询和调用不枚举其他动态库。模块函数不依赖 typed FFI，静态 WASM 同样可用。diagnostics 与 harness 的内部描述符由 host 分别注册到 `z42_diagnostics` / `z42_harness`，模块不必为限定查询改用另一套 ABI。无 lib 的 core 声明继续生成索引派发的 Builtin。已有 typed native 声明继续通过 Tier 1 的类型描述符、`CallNative` 和 libffi 调用。通用模块通过 `Z42NativeHostApi.invoke_script` 同步调用脚本。
 
-模块注册/调用由 `interop/providers_tests.rs`、`interop/module_tests.rs` 覆盖；真实动态镜像由 `loader/native_tests.rs` 覆盖；静态解析由 `loader/linked_tests.rs` 覆盖；Repl 会话与 SDK 编组分别在各自 crate 测试。完整验证使用 `xtask test` 和 `xtask package sdk --verify`。布局与搜索策略见[原生库布局](native-libraries.md)，跨平台产物及 WASM 链接模型见[组件化运行时](componentized-runtime.md)。
+模块注册/调用由 `interop/providers_tests.rs`、`interop/module_tests.rs` 覆盖；真实动态镜像由 `loader/native_library_tests.rs` 覆盖；静态解析由 `loader/linked_modules_tests.rs` 覆盖；Repl 会话与 SDK 编组分别在各自 crate 测试。完整验证使用 `xtask test` 和 `xtask package sdk --verify`。布局与搜索策略见[原生库布局](native-libraries.md)，跨平台产物及 WASM 链接模型见[组件化运行时](componentized-runtime.md)。
 
 ## Deferred
 

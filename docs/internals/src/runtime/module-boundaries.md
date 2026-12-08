@@ -77,8 +77,8 @@ args, outcome, forward, indirect_return, type_param_env, builtin_abi, builtins}`
 
 loader 与 interop 的双向引用已收口为单向：装载事务（Tier 1 类型库 `load_library` 与自描述模块
 `load_native_module`：开库 → 校验描述符 → 注册 → 记入每 VM 映像缓存）整体归 `interop::install`，
-loader/native 只留纯代码来源服务（开库、路径策略、映像缓存、符号解析），不再引用 interop；
-Interop 向 `loader::native::resolve_symbol` 提供当前 VM 的原生策略，并按需借出映像缓存和候选路径服务。
+loader/native_library 只留纯代码来源服务（开库、路径策略、映像缓存、符号解析），不再引用 interop；
+Interop 向 `loader::native_library::resolve_symbol` 提供当前 VM 的原生策略，并按需借出映像缓存和候选路径服务。
 Loader 先处理已链接来源。只有运行时装入获得许可后才借用缓存，缓存未命中时才取得候选路径。
 
 对象表示的两条反向边已收口：环境堆附着（HeapGuard / current_heap / epoch）归 `gc::ambient`——它是 GC 分配服务
@@ -238,12 +238,12 @@ C initialize 当前建立进程单例宿主会话，不等于创建一个承载�
 
 | 当前文件/文件组 | 实际职责 | 候选名称/拆分方向 |
 |---|---|---|
-| host/abi_config.rs、corelib/core/config.rs、gc/config.rs、JIT config.rs | C 宿主配置、托管查询、GC 输入、JIT 输入 | 宿主配置命名已收口；其余候选为 runtime_config_builtins.rs、gc_config.rs、jit_config.rs |
+| host/c_config.rs、corelib/core/config.rs、gc/config.rs、JIT config.rs | C 宿主配置、托管查询、GC 输入、JIT 输入 | 宿主 C 配置/错误/编组已收口为 c_config/c_error/c_marshal.rs；其余候选为 runtime_config_builtins.rs、gc_config.rs、jit_config.rs |
 | host/session.rs、interop/state.rs | Rust/C 嵌入会话；原生模块/类型/buffer 状态 | 宿主会话命名已收口；interop 候选为 native_resources.rs |
 | threads/state.rs、loader/state.rs、exec/state.rs、metadata/state.rs | mutator、加载、执行、链接状态 | mutator_state.rs、loader_state.rs、execution_state.rs、link_state.rs |
 | 四处 builtins.rs | 组装提供方、声明导出、名称目录、执行派发 | builtin_registry_builder.rs、core_builtin_descriptors.rs、builtin_symbol_catalog.rs、builtin_dispatch.rs |
-| components/backends.rs、backend_library.rs、linked.rs | 执行模式与来源策略、动态库发现、链接工厂登记与查找 | 初始引擎注册表由内部 api 构造，后端协议位于 components::abi |
-| loader/native.rs、exec/native.rs | 原生库装入/注册；native 调用服务 | native_library_loader.rs、native_module_registration.rs、native_call_services.rs |
+| components/backends.rs、backend_library.rs、static_factories.rs | 执行模式与来源策略、动态库发现、静态/共享工厂登记与查找 | 静态工厂已收口为 static_factories.rs；初始引擎注册表由内部 api 构造，后端协议位于 components::abi |
+| loader/native_library.rs、loader/linked_modules.rs、exec/native.rs | 原生库装入/已链接符号解析；native 调用服务 | loader 侧已收口为 native_library.rs / linked_modules.rs；exec 侧候选为 native_call_services.rs |
 | host/mod.rs、diagnostics/mod.rs、diagnostics/exit_report.rs、components/profiling.rs | 功能级诊断请求、退出报告与 profiler 装配 | host 导出功能入口，diagnostics 负责观察与输出，components 负责能力绑定 |
 | object/protocol.rs、exec/ops/stringify.rs | 对象能力契约；托管调用/默认文本物化 | 定义与执行桥已按所有者分开；继续检查 exec/ops 中布局/存储事实与执行编排的混合 |
 | host/mod.rs、vm/program.rs、vm/assembly.rs、loader/program.rs | 宿主接口、程序会话与装配、产物准备 | host 导出加载与调用入口，vm 持有会话和装配顺序，loader 准备产物 |

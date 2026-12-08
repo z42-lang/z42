@@ -51,7 +51,7 @@ pub(super) fn backend(id: ComponentId) -> Option<ComponentInit> {
 }
 
 #[cfg(test)]
-#[path = "linked_tests.rs"]
+#[path = "static_factories_tests.rs"]
 mod tests;
 
 pub(super) fn origin(id: ComponentId) -> crate::loader::NativeOrigin {

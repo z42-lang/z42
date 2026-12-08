@@ -1,6 +1,6 @@
 //! Default runtime composition for hosts and low-level VM constructors.
 #[cfg(any(feature = "native-interop", feature = "component-loading"))]
-use crate::loader::native::Libraries;
+use crate::loader::native_library::Libraries;
 use crate::corelib;
 use crate::loader::program::PackageSearch;
 use super::{ExtensionState, VmExtensions, VmContext};
@@ -47,7 +47,7 @@ pub(crate) fn freeze(extensions: VmExtensions) -> ExtensionState {
         release_owned_buffer: crate::interop::release_owned_buffer,
     });
     #[cfg(any(feature = "native-interop", feature = "component-loading"))]
-    add(&mut defaults, crate::loader::native::SearchPaths(crate::loader::native_paths::candidates));
+    add(&mut defaults, crate::loader::native_library::SearchPaths(crate::loader::native_paths::candidates));
     add(&mut defaults, corelib::application::Services {
         run_isolated,
         report_on_exit,

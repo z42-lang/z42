@@ -1,7 +1,7 @@
 # 嵌入宿主 API（VM 侧实现）
 
-> 代码：`src/runtime/src/host/`（`ffi.rs` C 入口、`abi_config.rs` C 配置与回调适配、`error.rs` 状态码、`last_error.rs` 宿主 C 线程错误槽、
-> `session.rs` 共享嵌入会话、`marshal.rs` 值编组、`rust.rs` Rust 接口）、
+> 代码：`src/runtime/src/host/`（`ffi.rs` C 入口、`c_config.rs` C 配置与回调适配、`error.rs` 状态码、`c_error.rs` 宿主 C 线程错误槽、
+> `session.rs` 共享嵌入会话、`c_marshal.rs` 值编组、`rust.rs` Rust 接口）、
 > `src/runtime/include/z42_host.h`（宿主声明）、`src/runtime/include/z42.h`（统一入口）、
 > `src/runtime/src/corelib/io/mod.rs`（sink 路由）、`src/toolchain/workload/{desktop,ios,android,wasm}/`（平台适配）。
 >
@@ -138,7 +138,7 @@ C 槽位持有函数指针与宿主管理的 `user_data`，Rust 槽位持有 `Ar
 
 ## 错误归类
 
-`error.rs` 的 `LAST_ERROR` 是 `thread_local! { RefCell<LastError> }`，
+`c_error.rs` 的 `LAST_ERROR` 是 `thread_local! { RefCell<LastError> }`，
 `message` 由一个 `CString` 背书，指针有效期到同线程下一次 `set_error` / `clear_error`。
 没有待决错误时返回的是一个静态空串指针（不是 NULL），所以宿主不必判空。
 每个 extern "C" 入口在成功路径 `clear_error()`、失败路径 `set_error(...)`，两者都返回状态码，
@@ -165,7 +165,7 @@ Err 分支翻译成 `ERR_INTERNAL` 加一条稳定消息。一次性启动也使
 
 ## 值编组
 
-`marshal.rs` 目前只处理四个 tag：`NULL` / `I64` / `F64` / `BOOL`，两个方向对称。
+`c_marshal.rs` 目前只处理四个 tag：`NULL` / `I64` / `F64` / `BOOL`，两个方向对称。
 其他 tag 一律 `bail!`，由 `ffi.rs` 映射成 `ERR_ARG_MISMATCH`。
 `None`（void 返回）编组成 NULL tag，所以宿主的 `out_result` 永远拿到一个有定义的值。
 
@@ -260,6 +260,6 @@ Rust 宿主通过 LoadOptions 表达执行模式、native 来源许可/搜索目
 
 loader 分别校验静态链接、共享链接和运行时加载来源。配置在 VM 发布前冻结；命中进程代码缓存或共享工厂缓存也要重新检查当前 VM 的许可，拒绝不污染后续 VM 的工厂缓存。
 
-最终链接胶水使用 components::abi 的 register_static_component 或 register_shared_component；原生模块使用 loader::linked 的对应登记入口。登记不执行工厂或符号解析器。只有实际使用的能力/模块才装入或创建实例。
+最终链接胶水使用 components::abi 的 register_static_component 或 register_shared_component；原生模块使用 loader::linked_modules 的对应登记入口。登记不执行工厂或符号解析器。只有实际使用的能力/模块才装入或创建实例。
 
 组件管理查询只存在于内部测试构建。生产 VM 通过能力入口获取接口；租约保留 Core、实例与代码，实例按依赖逆序销毁，不支持热卸载。组件协议与所有权见 [组件化运行时](componentized-runtime.md)。

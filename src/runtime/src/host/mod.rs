@@ -78,10 +78,10 @@
 //! let _: unsafe extern "C" fn(*mut Z42Host, Z42WriteSink, *mut c_void) -> Z42HostStatus = z42_host_set_stdout_sink;
 //! let _: unsafe extern "C" fn(*mut Z42Host) -> Z42Error = z42_host_last_error;
 //! ```
-mod abi_config;
+mod c_config;
 mod ffi;
-mod last_error;
-mod marshal;
+mod c_error;
+mod c_marshal;
 mod session;
 
 pub mod error;
@@ -113,7 +113,7 @@ pub use ffi::install_vfs;
 pub(crate) use ffi::assert_preserves_last_error;
 
 // C embedding declarations: src/runtime/include/z42_host.h, included by z42.h.
-pub use abi_config::{
+pub use c_config::{
     Z42ExecMode, Z42FileRequest, Z42FileResolverFn, Z42FileWriter, Z42HostConfig, Z42WriteSink,
     Z42_HOST_ABI_VERSION,
 };
