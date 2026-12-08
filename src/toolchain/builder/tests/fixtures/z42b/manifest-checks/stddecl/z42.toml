@@ -1,0 +1,7 @@
+[project]
+name    = "checks.stddecl"
+version = "0.1.0"
+kind    = "lib"
+
+[dependencies]
+"z42.text" = "0.1.0"

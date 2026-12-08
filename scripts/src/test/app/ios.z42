@@ -1,5 +1,5 @@
 // xtask — iOS platform backend (IPlatformBackend). Needs Xcode.
-//   ① BuildProject : cargo build × (ios targets + macOS host slice) → xcframework
+//   ① BuildProject : 原生 runtime pack（全部切片）—— _buildIosXcframework，与 `bundle` 段同一个函数
 //   ② Assets       : fixtures → Tests/.../test-fixtures; stdlib → Resources/stdlib (+ test bundle)
 //   ③ RunTests     : z42b's ios driver (builder_device_ios.z42) — one `xcodebuild test`
 //                    on a simulator (R1–R7 + embedded, one boot).
@@ -20,44 +20,11 @@ public class IosBackend : IPlatformBackend {
                                stdlibDirs, false);
     }
 
-    // ① cargo build each target → assemble Z42VM.xcframework (device + sim + macOS).
+    // ① 原生 runtime（device + sim + macOS host 全部切片）：落在 runtime pack 布局
+    // `<workload ios>/runtime/native/`，不直接写宿主工程 —— 整条流水线在 `bundle` 段建的是同一个函数的
+    // 产物（只编 rid 用得到的切片），由 z42b 从那里铺进宿主工程。
     public int BuildProject(string root) {
-        if (!_requireTool("xcodebuild", "Xcode required for iOS build")) { return 1; }
-        if (!_requireTool("cargo", "https://rustup.rs")) { return 1; }
-        // rust crate 在源码位置编；xcframework 输出到宿主副本（SwiftPM 的 binaryTarget 在那里找它）。
-        string manifest = Path.Join(root, _runtimeManifest());
-        string here = _deviceHost(root, "ios");
-        // iOS 的静态图落在 workspace 图下（[runtime.output]）；libtool 合并出的切片写进同一产物目录。
-        string targetDir = _rtTargetDir(root, "workspace");
-        string libName = "examples/libz42-default.a";
-
-        TomlValue toml = _vparse(root);
-        string[] iosTargets = _vgetList(toml, "platform.ios.rust_targets");
-        string[] extra      = _vgetList(toml, "build.ios.extra_rust_targets");
-        // Match packaging's _iosRustc: pin the iOS deployment target so the C
-        // deps (zlib-ng in z42-compression) compile for the same min version as
-        // the rlibs — otherwise the device link fails (___chkstk_darwin / 10.0
-        // vs 18.5 mismatch).
-        string iosMin = _vReadOr(root, "platform.ios.min_ios", "16.0");
-
-        int c = _iosCargoTargets(manifest, targetDir, iosTargets, iosMin);  if (c != 0) { return c; }
-        c = _iosCargoTargets(manifest, targetDir, extra, iosMin);           if (c != 0) { return c; }
-
-        // Assemble xcframework from device + simulator + macOS slices.
-        string dev = Path.Join(targetDir, Path.Join("aarch64-apple-ios/release", libName));
-        string sim = Path.Join(targetDir, Path.Join("aarch64-apple-ios-sim/release", libName));
-        string mac = Path.Join(targetDir, Path.Join("aarch64-apple-darwin/release", libName));
-        string xcf = Path.Join(here, "Z42VM.xcframework");
-        string headers = Path.Join(_xtaskWork(root, "ios-runtime-headers"), "include");
-        _copyIosRuntimeHeaders(root, headers);
-        if (Directory.Exists(xcf)) { Directory.Delete(xcf, true); }
-
-        Console.WriteLine("  xcodebuild -create-xcframework -> " + xcf);
-        return _exec(new Process("xcodebuild").Arg("-create-xcframework")
-            .Arg("-library").Arg(dev).Arg("-headers").Arg(headers)
-            .Arg("-library").Arg(sim).Arg("-headers").Arg(headers)
-            .Arg("-library").Arg(mac).Arg("-headers").Arg(headers)
-            .Arg("-output").Arg(xcf));
+        return _buildIosXcframework(root, "", _deviceRuntimeDir(root, "ios"));
     }
 
     // ③ 不属于这个 backend：`test app ios run` 是 app.z42 直接交给 _runIosTesthost（embedded.z42）的
@@ -79,27 +46,20 @@ int _iosCargoTargets(string manifest, string targetDir, string[] targets, string
     return 0;
 }
 
-// 只编 `test app ios` 需要的切片 —— macOS host（`swift test` 要用）+ rid 对应的部署切片
-// （ios-arm64 → 真机，iossim-arm64 → 模拟器，空 → 两者）—— 再拼成 `<rtDir>/native/Z42VM.xcframework`
-// （runtime pack 的同形布局）；z42b 把它铺进宿主工程（SwiftPM 的 binaryTarget 在那里找它）。
-// IPHONEOS_DEPLOYMENT_TARGET 取 versions.toml 的 platform.ios.min_ios：C 依赖（zlib-ng）要和 rlib 的
-// 最低版本一致，否则真机链接失败。
+// iOS 的原生 runtime：`<rtDir>/native/Z42VM.xcframework`（runtime pack 的布局；z42b 把它铺进宿主工程，
+// SwiftPM 的 binaryTarget 在那里找它）。切片见 _iosXcframeworkTargets：`bundle` 段传 iossim-arm64，
+// 模拟器测试用不到真机切片；`test app ios build` 传空，编全部。
+// IPHONEOS_DEPLOYMENT_TARGET 取 versions.toml 的 platform.ios.min_ios（与打包的 _iosRustc 一致）：C 依赖
+// （zlib-ng）要和 rlib 的最低版本一致，否则真机链接失败（___chkstk_darwin / 10.0 vs 18.5）。
 int _buildIosXcframework(string root, string rid, string rtDir) {
     if (!_requireTool("xcodebuild", "Xcode required for iOS build")) { return 1; }
     if (!_requireTool("cargo", "https://rustup.rs")) { return 1; }
     string manifest = Path.Join(root, _runtimeManifest());
     string targetDir = _rtTargetDir(root, "workspace");
     string libName = "examples/libz42-default.a";
-    // 切片按 [platform.ios].rust_targets 选：rid 留空 = 全部（ios 域登记了真机 + 模拟器两个 triple），
-    // 否则只留与该 rid 的 triple 同 OS 的目标（真机 rid 只编真机切片，模拟器 rid 只编模拟器切片）。
-    string os = rid.Length == 0 ? "ios" : _tripleOs(_ridToCargo(rid));
-    List<string> targets = new List<string>();
-    targets.Add("aarch64-apple-darwin");
-    foreach (var t in _vgetList(_vparse(root), "platform.ios.rust_targets")) {
-        if (_tripleOs(t) == os) { targets.Add(t); }
-    }
+    string[] targets = _iosXcframeworkTargets(_vparse(root), rid.Length == 0 ? "" : _vRidTriple(root, rid));
     string iosMin = _vReadOr(root, "platform.ios.min_ios", "16.0");
-    int c = _iosCargoTargets(manifest, targetDir, targets.ToArray(), iosMin);
+    int c = _iosCargoTargets(manifest, targetDir, targets, iosMin);
     if (c != 0) { return c; }
     Directory.Create(Path.Join(rtDir, "native"));
     string xcf = Path.Join(rtDir, "native/Z42VM.xcframework");
@@ -113,4 +73,16 @@ int _buildIosXcframework(string root, string rid, string rtDir) {
                .Arg("-headers").Arg(headers);
     }
     return _exec(xb.Arg("-output").Arg(xcf));
+}
+
+// xcframework 的 cargo 切片：macOS host 切片（[build.ios].extra_rust_targets，`swift test` 用）在前，
+// 之后是 [platform.ios].rust_targets 里 triple 自己的那一个（rid 的 triple 必须在这张表里：`check versions`
+// 守）；triple 留空取整张表。
+string[] _iosXcframeworkTargets(TomlValue toml, string triple) {
+    List<string> targets = new List<string>();
+    foreach (var t in _vgetList(toml, "build.ios.extra_rust_targets")) { targets.Add(t); }
+    foreach (var t in _vgetList(toml, "platform.ios.rust_targets")) {
+        if (triple.Length == 0 || t == triple) { targets.Add(t); }
+    }
+    return targets.ToArray();
 }

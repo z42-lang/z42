@@ -1,6 +1,11 @@
-// xtask — JUnit 报告生成的回归：用例名、套件名与失败消息都落在 XML 属性里，特殊字符必须转义，
-// 否则报告本身不是良构的 XML，CI 的结果收集会整份丢掉。只依赖种子 SDK，随 `check xtask` 执行。
+// xtask — 平台 backend 的契约回归，只依赖种子 SDK，随 `check xtask` 执行。
+//   JUnit 报告：用例名、套件名与失败消息都落在 XML 属性里，特殊字符必须转义，否则报告本身不是
+//   良构的 XML，CI 的结果收集会整份丢掉。
+//   iOS xcframework 的切片：模拟器测试不该连带编真机切片。
 namespace Z42Xtask;
+
+using Std.IO;
+using Std.Toml;
 
 int _selfcheckJUnitReport() {
     JUnitCase[] cases = new JUnitCase[]{
@@ -16,5 +21,21 @@ int _selfcheckJUnitReport() {
     _gateAssert(xml.Contains("<testsuite name=\"suite &lt;&quot;name&quot;&gt; &amp; co\" tests=\"2\" failures=\"1\">"),
         "the suite name is escaped and the counters are computed once");
     _gateAssert(!xml.Contains("<b &") && !xml.Contains("<ok>"), "no raw angle bracket or ampersand survives");
+    return 0;
+}
+
+// host 切片（[build.ios].extra_rust_targets）恒在；每个 triple 只再带 rust_targets 里自己那一个
+// （同 OS 的其它目标不算），留空才取整张表。
+int _selfcheckIosSlices() {
+    TomlValue toml = TomlValue.Parse(
+        "[build.ios]\nextra_rust_targets = [\"x86_64-apple-darwin\"]\n"
+        + "[platform.ios]\nrust_targets = [\"aarch64-apple-ios\", \"aarch64-apple-ios-sim\", \"armv7s-apple-ios\"]\n");
+    _gateAssert(String.Join(",", _iosXcframeworkTargets(toml, "aarch64-apple-ios-sim"))
+        == "x86_64-apple-darwin,aarch64-apple-ios-sim", "the simulator slice comes with the host slice and nothing else");
+    _gateAssert(String.Join(",", _iosXcframeworkTargets(toml, "aarch64-apple-ios"))
+        == "x86_64-apple-darwin,aarch64-apple-ios", "a device triple does not pull in the other iOS targets");
+    _gateAssert(String.Join(",", _iosXcframeworkTargets(toml, ""))
+        == "x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,armv7s-apple-ios", "an empty triple takes the host slice and the whole table");
+    Console.WriteLine("  ✅ iOS xcframework slices: host slice from the table, one target per triple, the whole table for an empty triple");
     return 0;
 }

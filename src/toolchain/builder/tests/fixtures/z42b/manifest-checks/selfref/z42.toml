@@ -1,0 +1,7 @@
+[project]
+name    = "checks.selfref"
+version = "0.1.0"
+kind    = "plugin"
+
+[plugins]
+"checks.selfref" = { path = "." }

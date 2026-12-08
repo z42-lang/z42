@@ -166,7 +166,8 @@ public static class DiagnosticCodes {
     public static string UnnecessaryUsing = "W0607";
     public static string DuplicateUsing   = "W0608";
     // 【Warning】清单 `[dependencies]` 声明了标准库包（从框架目录 = 编译期外部档解析到的包）。stdlib 总是可用，声明是多余的；
-    // `path` 依赖、`deploy = "copy"`、workspace 成员不报。发射点在 driver 的 DepDecls.z42，位置落清单里该依赖的行。
+    // `path` 依赖、`deploy = "copy"`、workspace 成员不报。发射点在 z42c.pipeline 的 ManifestChecks.z42（z42c 与 z42b 共用），
+    // z42c 的位置落清单里该依赖的行。
     public static string StdlibDepDeclared = "W0610";
     // 原 PluginsArtifactFormDeprecated：[plugins] 按名 / .zpkg path 超期形态的观察期 warning
     //（deps-plugin-routing 收尾）。观察期结束形态删除（清单层硬错、不发码），本码零发射点、编号不复用。

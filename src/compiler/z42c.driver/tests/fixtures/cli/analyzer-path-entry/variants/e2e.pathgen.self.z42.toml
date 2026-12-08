@@ -1,0 +1,13 @@
+[project]
+name    = "e2e.pathgen"
+version = "0.1.0"
+kind    = "plugin"
+
+[sources]
+include = ["*.z42"]
+
+[dependencies]
+"z42c.plugin" = "0.1.0"
+
+[plugins]
+"e2e.pathgen" = { path = "." }

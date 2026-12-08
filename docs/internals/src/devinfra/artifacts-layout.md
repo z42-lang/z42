@@ -153,6 +153,7 @@ z42c 写产物同样是就地写 ⇒ 穿透到 `libraries/z42.core/release/dist/
 | `intermediate/toolchain/workload/desktop/` | `test app desktop` | C ABI R1–R7 的夹具 zbc 与链接出的 `r1_r7` |
 | `intermediate/toolchain/workload/{wasm,ios,android}/host` | `test app <p>`（整条流水线或 `stage` 单步） | 平台宿主工程（Playwright 页面 / SwiftPM 包 / Gradle 工程）的**暂存副本**：git 跟踪的文件增量同步过来，R1–R7 夹具、stdlib、嵌入 bundle、pkg-web / xcframework / .so 都放这里，平台构建与运行也在这里（`_stageDeviceHost`）。可直接用 Xcode / Android Studio 打开调试 |
 | `intermediate/toolchain/workload/wasm/deploy` | `test app wasm bundle` | wasm 嵌入 deployable（agent + bundle + libs + harness）；`--run` 由 z42b 经 `Z42_WASM_DEPLOY` 交给 Playwright |
+| `intermediate/toolchain/workload/{wasm,ios,android}/runtime` | `test app <p>`（`Z42_RUNTIME_DIR` 未设时）、`test app ios build` | 从源码建的原生 runtime pack，按 z42b 认的布局：wasm `pkg-web/`、ios `native/{Z42VM.xcframework,include/}`、android `native/{*.so,include/}`；`bundle` 段 z42b 从这里铺进上面的宿主副本 |
 | `intermediate/runtime/gc-modes` | gate 的 `gc modes` | 各 GC 模式下重编 `z42c.semantics` 的输出 |
 | `intermediate/runtime/{dhat,contention}-target` | `xtask profile` | 一次性特性 VM 的 cargo target 目录（跨脚本复用缓存） |
 | `intermediate/xtask/<name>` | packages.toml 自检（`package sdk --verify`）/ cross-zpkg 的写穿检查 | xtask 自身的自检工作目录 |

@@ -30,6 +30,7 @@
 | `build-hooks`、`hook-*` | hook 输入、源集编译加载、依赖携带与插件构建失败 |
 | `carry-unresolvable` | 携带条目解析不了时构建失败并给出原因，不以未捕获异常收场 |
 | `diag-severity-per-item` | 同一个文件既有错又有警告时，警告仍按警告呈现，不进 `compile failed` 段 |
+| `manifest-checks` | 清单级判据对 z42b 也生效：旧形状的 `[profile.X]`、非法 `deploy`、`[plugins]` 的 path 指回本工程致命，未知旋钮名与声明了标准库包只警告 |
 | `workspace-default` | 默认成员、依赖顺序与 `--workspace` 全成员构建 |
 | `workspace-reflective-targets` | 工作区多个成员的测试可以包含相同全名的类型；多成员的工作区拒绝 `--report-dir` |
 | `workspace-parallel` | 完整菱形图、共享叶子一次、预算、串并行字节一致、失败阻断与环图拒绝 |

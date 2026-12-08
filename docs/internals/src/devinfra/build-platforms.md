@@ -99,12 +99,15 @@ xcode-select -p                    # 应输出 .../Xcode.app/Contents/Developer
 ./xtask test app ios
 ```
 
-`build` 段串接三个 target 的 `cargo build` + `xcodebuild -create-xcframework`，产出
-`Z42VM.xcframework/`（含 `ios-arm64/` 与 `ios-arm64_x86_64-simulator/` slice）+
-`Resources/stdlib/*.zpkg`。`run` 段用 `xcodebuild test` 在**真 iOS Simulator** 上跑 R1–R7，
-默认取 `simctl` 的第一个可用 iPhone；`Z42_IOS_DEST='id=<udid>'`（或
+整条流水线分三步。`bundle` 段先把原生 runtime 从源码建成 runtime pack（每个切片一次 `cargo build`，
+再 `xcodebuild -create-xcframework`，落 `intermediate/toolchain/workload/ios/runtime/native/`），
+由 z42b 铺进宿主工程的 `Z42VM.xcframework/`。测试跑在模拟器上，切片只有 `ios-arm64-simulator/`
+与 macOS host 的 `macos-arm64/`（`swift test` 用），真机切片不编。接着 `assets` 段放 R1–R7 夹具与
+`Resources/stdlib/*.zpkg`，`run` 段用 `xcodebuild test` 在**真 iOS Simulator** 上一次跑完 R1–R7 与
+嵌入语料，默认取 `simctl` 的第一个可用 iPhone；`Z42_IOS_DEST='id=<udid>'`（或
 `platform=iOS Simulator,name=...`）覆盖。JUnit 从 `xcodebuild` 的 Test Case 行解析，
-落 `artifacts/reports/tests/ios/junit.xml`，不需要 xcbeautify。
+落 `artifacts/reports/tests/ios/junit.xml`，不需要 xcbeautify。`test app ios build` 单独跑原生
+runtime 那一步，并且编全部切片（真机 + 模拟器 + macOS host）。
 
 iOS 的 cargo build 自动带上 `IPHONEOS_DEPLOYMENT_TARGET=platform.ios.min_ios`（`versions.toml`），
 否则 zlib-ng 的 C 部署目标与 rlib 不匹配 → `___chkstk_darwin` 链接失败。
@@ -137,7 +140,7 @@ _ = try vm.invoke(try vm.resolveEntry(m, fqn: "App.Main"))
 ## 3. Android
 
 ```bash
-# JDK 17+ 与 rust target
+# JDK（下限是 versions.toml 的 [build.android].jdk_min）与 rust target
 rustup target add aarch64-linux-android x86_64-linux-android
 cargo install cargo-ndk
 

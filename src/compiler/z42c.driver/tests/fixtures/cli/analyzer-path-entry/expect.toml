@@ -1,4 +1,4 @@
-desc = "[plugins] 的 path 条目：代建 generator 工程、产出的符号在消费方可用；改 generator 源码消费方必须重编；插件写进 [dependencies]、或被引工程不是 plugin，都被拒（见 README）"
+desc = "[plugins] 的 path 条目：代建 generator 工程、产出的符号在消费方可用；改 generator 源码消费方必须重编；插件写进 [dependencies]、被引工程不是 plugin、或被引工程挂自己，都被拒（见 README）"
 
 # ① path 引用 ⇒ 代建 ⇒ generator 产的符号在消费方可用
 [[step]]
@@ -43,3 +43,14 @@ to = "pathgen/e2e.pathgen.z42.toml"
 args = ["build", "pathapp/e2e.pathapp.z42.toml", "--release"]
 exit = "nonzero"
 stderr_contains = ["不是 \"plugin\""]
+
+# ⑤ 被引工程在自己的清单里挂自己（`[plugins] "e2e.pathgen" = { path = "." }`）⇒ 拒绝，不进入代建
+[[step]]
+tool = "copy"
+from = "variants/e2e.pathgen.self.z42.toml"
+to = "pathgen/e2e.pathgen.z42.toml"
+
+[[step]]
+args = ["build", "pathgen/e2e.pathgen.z42.toml", "--release"]
+exit = "nonzero"
+stderr_contains = ["[plugins] `e2e.pathgen` 的 path 指回本工程自身", "插件不能挂在自己身上"]

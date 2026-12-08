@@ -4,7 +4,7 @@
 > `resolve.rs` 分层解析 · `split.rs` 子系统配置转换 · `source.rs` 配置文件 · `render.rs` 查询渲染 · `cli.rs` `--set`）、
 > `src/runtime/src/corelib/core/config.rs`（脚本 builtin）、
 > `src/compiler/z42c.driver/src/RuntimeConfigSidecar.z42`（侧车生成）、
-> `src/compiler/z42c.driver/src/ProfileKnobs.z42`（构建期旋钮名校验）。
+> `src/compiler/z42c.pipeline/src/ManifestChecks.z42`（构建期旋钮名校验，z42c 与 z42b 共用）。
 
 ## 为什么
 
