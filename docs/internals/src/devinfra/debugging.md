@@ -97,8 +97,7 @@ z42vm script.zbc --stats          # 人读的文本块（等价 --stats=text）
 z42vm script.zbc --stats=json     # 单行 JSON，供工具抓取
 ```
 
-⚠️ 可选值**必须写成 `--stats=json`**（`require_equals`）。不带等号时 clap 会把紧跟其后的
-位置参数当成它的值——`z42vm --stats app.zpkg` 会报 `invalid value 'app.zpkg'`。
+⚠️ 可选值**必须写成 `--stats=json`**。不带等号时 `--stats` 只视为默认 `text`，紧跟其后的位置参数仍作为 `<FILE>`（`z42vm --stats app.zpkg` 不会误把 `app.zpkg` 当作格式名）。
 
 输出的是一份 `ProfileSnapshot`：7 个 counter（builtin / native call、JIT 编译数与耗时、
 异常 throw/catch…）+ 堆派生的 allocations + GC 分代 + 并发探针。程序正常退出后打到 stderr。
