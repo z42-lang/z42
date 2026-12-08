@@ -33,26 +33,25 @@ int[] _runDistGoldens(string[] modes, string root, string z42c, string z42vm, st
     return new int[]{ pass, fail };
 }
 
-// 按批并行编译每个 case 到 zbcs[i]（jit-only 运行时跳过 interpOnly 的 case）；返回各 case 是否编译成功。
+// 使用 --emit-zbc-batch 并行批量编译每个选中的 case 到 zbcs[i]（jit-only 运行时跳过 interpOnly）；返回各 case 是否编译成功。
 bool[] _distCompileAll(_DistCase[] cases, string[] zbcs, bool wantInterp, string z42c, string libsDir) {
     int n = cases.Length;
     bool[] compiled = new bool[n];
-    int cjobs = _regenJobs();
-    for (int i = 0; i < n; i = i + cjobs) {
-        int bsz = i + cjobs > n ? n - i : cjobs;
-        ProcessHandle[] hs = new ProcessHandle[bsz];
-        bool[] live = new bool[bsz];
-        for (int b = 0; b < bsz; b = b + 1) {
-            _DistCase c = cases[i + b];
-            if (!wantInterp && c.interpOnly) { continue; }
-            try {
-                Process cp = _z42Proc(z42c, libsDir).Arg("--emit-zbc").Arg(c.source).Arg(zbcs[i + b]);
-                if (c.optAll) { cp = cp.Arg("--opt-all"); }   // opt_all sidecar，见 _compileCaseSpawn
-                hs[b] = cp.Stdout(Stdio.Null()).Stderr(Stdio.Null()).Spawn();
-                live[b] = true;
-            } catch (Exception e) { ConsoleError.WriteLine("  (compile spawn error: " + e.Message + ")"); }
-        }
-        for (int b = 0; b < bsz; b = b + 1) { compiled[i + b] = live[b] && hs[b].Wait().ExitCode == 0; }
+    var selIdx = new List<int>();
+    var sources = new List<string>();
+    var outputs = new List<string>();
+    var optAlls = new List<bool>();
+    for (int i = 0; i < n; i = i + 1) {
+        if (!wantInterp && cases[i].interpOnly) { continue; }
+        selIdx.Add(i);
+        sources.Add(cases[i].source);
+        outputs.Add(zbcs[i]);
+        optAlls.Add(cases[i].optAll);
+    }
+    bool[] batchOk = _compileGoldenBatch(sources.ToArray(), outputs.ToArray(), optAlls.ToArray(),
+        manifest => _z42Proc(z42c, libsDir).Arg("--emit-zbc-batch").Arg(manifest));
+    for (int k = 0; k < selIdx.Count; k = k + 1) {
+        compiled[selIdx[k]] = batchOk[k];
     }
     return compiled;
 }

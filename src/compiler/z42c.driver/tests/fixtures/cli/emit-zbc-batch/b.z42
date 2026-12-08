@@ -1,0 +1,10 @@
+namespace BatchB;
+
+using Std.Collections;
+using Std.IO;
+
+void Main() {
+    var xs = new List<int>();
+    xs.Add(42);
+    Console.WriteLine("batch-b:" + xs.Count.ToString());
+}
