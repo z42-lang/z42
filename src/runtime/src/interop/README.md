@@ -20,7 +20,7 @@
 
 提供方提交名称和 `BuiltinDesc` 切片。`RegistryBuilder::register` 在修改前检查完整切片，空名称、重复提供方或同一提供方内重复函数名称均报错；失败不发布部分条目。`freeze` 产生不可变快照，`resolve(provider, name)` 只查询指定提供方。不同提供方允许同名导出；存在歧义的裸名不解析，避免按装配顺序覆盖。
 
-独立 crate 提供版本化 C 模块描述符。核心 provider 描述归 corelib/builtins.rs，由 vm 装配层调用 providers.rs 的通用注册器冻结目录，不预登记 compression 或 REPL。首次限定模块调用经 loader 查找 `<name>_module_v1`，interop 校验 ABI 与请求模块名后登记，并按需创建每 VM 状态。纯查询和未使用的库不触发装入、描述入口或实例创建。lib.rs 组合根仅保存已链接入口指针；静态 resolver 和运行时动态库共用自描述协议，不需要 Core 先链接声明版独立 crate。metadata 的 BuiltinCatalog 保存核心名称/ID/折叠事实，ID 不跨进程持久化。
+独立 crate 提供版本化 C 模块描述符。核心 provider 描述归 corelib/builtins.rs，由 vm 装配层调用 providers.rs 的通用注册器冻结目录，不预登记 compression 或 REPL。首次限定模块调用经 loader 解析已登记的模块入口或从动态库查找统一入口 `z42_<short>_module`，interop 校验 ABI 与请求模块名后登记，并按需创建每 VM 状态。纯查询和未使用的库不触发装入、描述入口或实例创建。lib.rs 组合根仅保存已链接入口指针；静态/共享登记与运行时动态库共用同一自注册入口，不需要 Core 先链接声明版独立 crate。metadata 的 BuiltinCatalog 保存核心名称/ID/折叠事实，ID 不跨进程持久化。
 
 同一链接映像内，Rust 原生方法的 C 适配层捕获 panic 后，把方法名与失败信息转发到当前线程的 Tier 1 错误槽，C 调用者通过 `z42_last_error()` 读取。CLI 的 Rust panic 报告和操作系统致命信号报告见[诊断机制](../../../../docs/internals/src/runtime/diagnostics.md)。
 

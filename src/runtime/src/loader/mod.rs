@@ -3,10 +3,10 @@
 //! Public C registration entries are re-exported at the domain root while `ffi` and internal modules stay private:
 //! ```
 //! use std::ffi::c_char;
-//! use z42::loader::{NativeSymbolResolver, z42_native_register_shared, z42_native_register_static};
-//! let _: unsafe extern "C" fn(*const c_char, Option<NativeSymbolResolver>) -> u32 =
+//! use z42::loader::{NativeModuleEntry, z42_native_register_shared, z42_native_register_static};
+//! let _: unsafe extern "C" fn(*const c_char, Option<NativeModuleEntry>) -> u32 =
 //!     z42_native_register_static;
-//! let _: unsafe extern "C" fn(*const c_char, Option<NativeSymbolResolver>) -> u32 =
+//! let _: unsafe extern "C" fn(*const c_char, Option<NativeModuleEntry>) -> u32 =
 //!     z42_native_register_shared;
 //! ```
 //! ```
@@ -57,7 +57,7 @@ pub use state::LoaderState;
 pub(crate) mod image_cache;
 pub(crate) mod native_library;
 pub(crate) mod linked_modules;
-pub use linked_modules::NativeSymbolResolver;
+pub use linked_modules::NativeModuleEntry;
 #[cfg(any(feature = "native-interop", feature = "component-loading"))]
 pub(crate) mod code;
 pub(crate) mod native_paths;

@@ -3,8 +3,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Linked library resolver; registration remains lazy until a script uses it. */
-const void* z42_compression_get_symbol(const char* name);
+struct Z42NativeModule;
+/* Unified module descriptor entry; registration remains lazy until a script uses it. */
+const struct Z42NativeModule* z42_compression_module(void);
 #ifdef __cplusplus
 }
 #endif

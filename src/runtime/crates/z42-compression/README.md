@@ -8,11 +8,11 @@ crate 类型：独立运行时库。算法和独立 C API 可脱离 VM 使用；
 
 ## 功能索引
 
-`registration.rs` 从同一份签名生成接口声明和实现描述符，导出 `z42_compression_module_v1`；`c_api.rs` 保留独立 C API；`compression.rs` 实现算法与流式句柄。
+`registration.rs` 从同一份签名生成接口声明和实现描述符，导出 `z42_compression_module`；`c_api.rs` 保留独立 C API；`compression.rs` 实现算法与流式句柄。
 
 ## 基础用法
 
-`backend` feature 启用完整算法，默认开启。关闭时仅提供不可调用的显式接口声明；动态 Core 不依赖该声明 crate，也不预登记 compression。脚本首次调用 compression 模块时，经 loader 找到其自描述入口，由 interop 校验并登记；未使用时不探测、装入、调用描述入口或创建状态。静态解析器先于 OS 动态加载；模块入口与描述符在两种链接方式中一致。
+`backend` feature 启用完整算法，默认开启。关闭时仅提供不可调用的显式接口声明；动态 Core 不依赖该声明 crate，也不预登记 compression。脚本首次调用 compression 模块时，经 loader 找到其自描述入口，由 interop 校验并登记；未使用时不探测、装入、调用描述入口或创建状态。已登记静态/共享入口先于 OS 动态加载；模块入口 `z42_compression_module` 与描述符在两种链接方式中完全一致。
 
 ## 如何测试验证
 
@@ -26,4 +26,4 @@ crate 类型：独立运行时库。算法和独立 C API 可脱离 VM 使用；
 
 `src/registration.rs` 是脚本描述符的唯一来源；`src/compression_tests.rs` 验证算法与传统 C API。C 值由接收方复制，流式句柄由算法后端释放。
 
-链接组合所需的 C 符号解析器声明位于 `include/z42_compression.h`，由 native 统一头聚合；普通宿主无需额外包含模块头。
+链接组合所需的模块入口 `z42_compression_module` 声明位于 `include/z42_compression.h`，由 native 统一头聚合；普通宿主无需额外包含模块头。

@@ -323,14 +323,14 @@ uint32_t status = z42_component_register_static(
 
 JIT 组合同时登记解释器与 JIT。直接链接共享组件时使用 `z42_component_register_shared`。组件工厂及其回调须在整个进程期间有效。空工厂返回 `Z42_COMPONENT_INVALID_ARGUMENT`，冲突登记返回 `Z42_COMPONENT_ERROR`，重复登记同一个工厂返回 `Z42_COMPONENT_OK`。登记不改写宿主错误槽，运行时在装配时校验构建身份和 ABI。默认静态组合的初始化入口由包清单给出。
 
-原生模块通过 `z42_native_register_static` 或 `z42_native_register_shared` 登记提供方。下面以静态组装的压缩模块为例。
+原生模块通过 `z42_native_register_static` 或 `z42_native_register_shared` 登记模块自注册入口（`Z42NativeModuleEntry`）。下面以静态组装的压缩模块为例。
 
 ```c
 uint32_t status = z42_native_register_static(
-    "z42_compression", z42_compression_get_symbol);
+    "z42_compression", z42_compression_module);
 ```
 
-解析器接收借用的 NUL 结尾符号名，返回对应 C ABI 函数指针，未知符号返回 NULL。解析器与返回的代码须在整个进程期间有效。登记时记录提供方，运行时在每个 VM 首次激活模块时解析符号并检查来源策略和 ABI。逻辑库名为空、包含路径分隔符、解析器为空或登记冲突返回 `Z42_NATIVE_ERROR`。相同提供方重复登记返回 `Z42_NATIVE_OK`。原生模块的状态码独立于宿主错误槽。
+入口函数无参返回模块自身的 `const Z42NativeModule*` 描述符（动态库按统一命名 `z42_<short>_module` 导出同名入口，与静态链接共用同一自注册协议）。入口及其返回的描述符与函数表须在整个进程期间有效。登记时只记录入口指针而不立即调用，运行时在每个 VM 首次激活模块时调用入口并检查来源策略和 ABI。逻辑库名为空、包含路径分隔符、入口为空或登记冲突返回 `Z42_NATIVE_ERROR`。相同提供方重复登记返回 `Z42_NATIVE_OK`。原生模块的状态码独立于宿主错误槽。
 
 CPU 采样和堆分析由可选的 profiler 组件提供。静态组装时按需调用 `z42_component_register_static(Z42_COMPONENT_PROFILER, z42_profiler_init)`。CPU 采样在执行前检查组件，堆快照和保留查询在首次使用时检查。组件缺失或不兼容时报告错误。普通执行、GC 控制和运行时计数可以独立使用。
 

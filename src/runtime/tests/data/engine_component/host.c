@@ -45,11 +45,11 @@ typedef Z42HostStatus (*Shutdown)(Z42HostRef);
 typedef Z42Error (*LastError)(Z42HostRef);
 typedef uint32_t (*Register)(Z42ComponentId, Z42ComponentInit);
 #define REQUIRE(condition) do { if (!(condition)) { fprintf(stderr, "C host check failed at line %d: %s\n", __LINE__, #condition); return 1; } } while (0)
-typedef uint32_t (*RegisterNative)(const char*, Z42NativeSymbolResolver);
+typedef uint32_t (*RegisterNative)(const char*, Z42NativeModuleEntry);
 struct Api { RegisterNative native; Initialize initialize; Load load; Resolve resolve; Invoke invoke;
     Shutdown shutdown; LastError error; Register reg; TestFileWrite write; };
 static const Z42ComponentDescriptor* conflicting_factory(void) { return NULL; }
-static const void* empty_resolver(const char* name) { (void)name; return NULL; }
+static const Z42NativeModule* empty_module(void) { return NULL; }
 
 #ifdef Z42_COMPONENT_DYNAMIC
 static int module_loaded(const char* path) {
@@ -130,20 +130,18 @@ int main(int argc, char** argv) {
     REQUIRE(api.reg(Z42_COMPONENT_PROFILER, z42_profiler_init) == Z42_COMPONENT_OK);
 #endif
 #ifdef Z42_COMPONENT_HAS_COMPRESSION
-    REQUIRE(api.native("z42_compression", z42_compression_get_symbol) == Z42_NATIVE_OK);
-    REQUIRE(api.native("z42_compression", z42_compression_get_symbol) == Z42_NATIVE_OK);
-    REQUIRE(api.native("z42_compression", empty_resolver) == Z42_NATIVE_ERROR);
-    REQUIRE(z42_compression_get_symbol(NULL) == NULL);
-    REQUIRE(z42_compression_get_symbol("unknown_symbol") == NULL);
+    REQUIRE(api.native("z42_compression", z42_compression_module) == Z42_NATIVE_OK);
+    REQUIRE(api.native("z42_compression", z42_compression_module) == Z42_NATIVE_OK);
+    REQUIRE(api.native("z42_compression", empty_module) == Z42_NATIVE_ERROR);
 #endif
 #endif
 #ifdef Z42_COMPONENT_DYNAMIC
     if (argc > 6) REQUIRE(!module_loaded(argv[6]));
     if (argc > 7) REQUIRE(!module_loaded(argv[7]));
 #endif
-    REQUIRE(api.native(NULL, empty_resolver) == Z42_NATIVE_ERROR);
+    REQUIRE(api.native(NULL, empty_module) == Z42_NATIVE_ERROR);
     REQUIRE(api.native("z42_compression", NULL) == Z42_NATIVE_ERROR);
-    REQUIRE(api.native("../invalid_library", empty_resolver) == Z42_NATIVE_ERROR);
+    REQUIRE(api.native("../invalid_library", empty_module) == Z42_NATIVE_ERROR);
     TestFileResolver files = { argv[3], api.write };
     Z42HostConfig cfg = {0};
     cfg.abi_version = Z42_HOST_ABI_VERSION; cfg.struct_size = sizeof(cfg);

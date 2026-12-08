@@ -306,21 +306,14 @@ fn declaration_loads_once_on_first_call_and_rejects_mismatched_implementations_a
         ..GOOD
     };
     unsafe extern "C" fn entry() -> *const abi::Module {
+        LOOKUPS.fetch_add(1, Ordering::SeqCst);
         if READY.load(Ordering::SeqCst) == 0 {
             &BAD
         } else {
             &GOOD
         }
     }
-    unsafe extern "C" fn resolver(name: *const std::ffi::c_char) -> *const c_void {
-        LOOKUPS.fetch_add(1, Ordering::SeqCst);
-        assert_eq!(
-            unsafe { std::ffi::CStr::from_ptr(name) }.to_bytes(),
-            b"native.lazy.test_module_v1"
-        );
-        entry as *const () as *const c_void
-    }
-    unsafe { crate::loader::linked_modules::register_static_library("native.lazy.test", resolver) }.unwrap();
+    unsafe { crate::loader::linked_modules::register_static_module("native.lazy.test", entry) }.unwrap();
     let mut builder = RegistryBuilder::default();
     unsafe { builder.register_declaration(&DECLARATION) }.unwrap();
     let registry = Box::leak(Box::new(builder.freeze()));
@@ -495,11 +488,7 @@ fn undeclared_linked_module_is_untouched_until_called_and_shared_only_within_its
         ENTRIES.fetch_add(1, Ordering::SeqCst);
         &AUTO
     }
-    unsafe extern "C" fn resolver(name: *const std::ffi::c_char) -> *const c_void {
-        assert_eq!(unsafe { std::ffi::CStr::from_ptr(name) }.to_bytes(), b"independent.auto.example_module_v1");
-        entry as *const () as *const c_void
-    }
-    unsafe { crate::loader::linked_modules::register_static_library("independent.auto.example", resolver) }.unwrap();
+    unsafe { crate::loader::linked_modules::register_static_module("independent.auto.example", entry) }.unwrap();
     let first = VmContext::new();
     let second = VmContext::new();
     assert!(crate::interop::resolve_native_module(&first, "independent.auto.example").unwrap().is_none());
@@ -522,13 +511,11 @@ fn automatic_module_rejects_bad_abi_or_name_without_publishing_any_module() {
     static BAD_ABI: abi::Module = abi::Module { version: 0, ..MODULE };
     unsafe extern "C" fn wrong_name() -> *const abi::Module { &MODULE }
     unsafe extern "C" fn bad_abi() -> *const abi::Module { &BAD_ABI }
-    unsafe extern "C" fn name_resolver(_: *const std::ffi::c_char) -> *const c_void { wrong_name as *const () as *const c_void }
-    unsafe extern "C" fn abi_resolver(_: *const std::ffi::c_char) -> *const c_void { bad_abi as *const () as *const c_void }
-    for (name, resolver) in [
-        ("independent.wrong.name", name_resolver as crate::loader::linked_modules::NativeSymbolResolver),
-        ("independent.bad.abi", abi_resolver as crate::loader::linked_modules::NativeSymbolResolver),
+    for (name, entry) in [
+        ("independent.wrong.name", wrong_name as crate::loader::linked_modules::NativeModuleEntry),
+        ("independent.bad.abi", bad_abi as crate::loader::linked_modules::NativeModuleEntry),
     ] {
-        unsafe { crate::loader::linked_modules::register_static_library(name, resolver) }.unwrap();
+        unsafe { crate::loader::linked_modules::register_static_module(name, entry) }.unwrap();
         let ctx = VmContext::new();
         assert!(invoke_export(&ctx, Some(name), "__native_echo", &[]).unwrap().is_err());
         assert!(crate::interop::resolve_native_module(&ctx, name).unwrap().is_none());
