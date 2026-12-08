@@ -35,6 +35,7 @@ int _componentBuild(string root, string profile) {
     File.WriteAllText(Path.Join(_componentCargoOut(root, profile), "component-test-executable.txt"),
         _componentArtifactExecutable(result.Stdout));
     int c = _componentBuildCompression(root, _detectHostRid(), profile, true);
+    if (c == 0) { c = _componentBuildCrypto(root, _detectHostRid(), profile, true); }
     if (c == 0) { _componentCopyStd(_componentCargoOut(root, profile)); }
     if (c == 0) { c = _componentBuildEntry(root, profile, _componentCargoOut(root, profile)); }
     return c;
@@ -107,7 +108,9 @@ int _componentBuildPlatform(string root, string rid, string profile) {
         int c = _execIn(a, Path.Join(root, "src/runtime"));
         if (c != 0) { return c; }
         _componentCopyStd(_componentPlatformOut(root, rid, profile, true), _ridToCargo(rid));
-        return _componentBuildCompression(root, rid, profile, true);
+        c = _componentBuildCompression(root, rid, profile, true);
+        if (c != 0) { return c; }
+        return _componentBuildCrypto(root, rid, profile, true);
     }
     string features = "z42/" + _componentPlatformPreset(rid).Replace(",", ",z42/") + ",z42/shared-core,z42-profiler/shared-core,z42-interp/shared-core,z42-interp/native-interop";
     Process build = _componentPlatformCargo("build", root, rid, profile, true)
@@ -120,7 +123,9 @@ int _componentBuildPlatform(string root, string rid, string profile) {
     int c = _execIn(build.Arg("--features").Arg(features), _componentPlatformWorkingDirectory(root, rid));
     if (c != 0) { return c; }
     _componentCopyStd(_componentPlatformOut(root, rid, profile, true), _ridToCargo(rid));
-    return _componentBuildCompression(root, rid, profile, true);
+    c = _componentBuildCompression(root, rid, profile, true);
+    if (c != 0) { return c; }
+    return _componentBuildCrypto(root, rid, profile, true);
 }
 
 // Pure C modules have their own graph: enabling algorithms must not change the
@@ -132,7 +137,17 @@ int _componentBuildPlatform(string root, string rid, string profile) {
 // are the package's own data: current trees map default → backend (algorithms on),
 // older trees had the algorithms as unconditional deps.
 int _componentBuildCompression(string root, string rid, string profile, bool shared, string destination = "") {
-    string target = Path.Join(shared ? _componentBuildDir(root) : _componentStaticDir(root, rid), "compression");
+    return _componentBuildNativeModule(root, rid, profile, shared, "z42-compression", "z42_compression", "compression", destination);
+}
+
+int _componentBuildCrypto(string root, string rid, string profile, bool shared, string destination = "") {
+    if (rid == "browser-wasm") { return 0; }
+    if (!File.Exists(Path.Join(root, "src/runtime/crates/z42-crypto/Cargo.toml"))) { return 0; }
+    return _componentBuildNativeModule(root, rid, profile, shared, "z42-crypto", "z42_crypto", "crypto", destination);
+}
+
+int _componentBuildNativeModule(string root, string rid, string profile, bool shared, string cargoPkg, string stem, string subdir, string destination = "") {
+    string target = Path.Join(shared ? _componentBuildDir(root) : _componentStaticDir(root, rid), subdir);
     string dirProfile = shared && _componentAliasTree(root)
         && (_ridCategory(rid) == "desktop" || rid.StartsWith("ios"))
         ? _componentDirName(root, profile) : profile;
@@ -140,10 +155,11 @@ int _componentBuildCompression(string root, string rid, string profile, bool sha
         ? Path.Join(target, dirProfile)
         : Path.Join(target, _ridToCargo(rid) + "/" + dirProfile);
     if (destination.Length == 0) { destination = _componentPlatformOut(root, rid, profile, shared); }
+    string alias = cargoPkg + (shared ? "-dynamic" : "-static");
     int c;
-    if (!rid.StartsWith("android-") && _componentAliasTree(root)) {
-        // R1f：配方树走 [alias]（动态/静态 compression 同默认特性，差异仅 flags）。
-        Process a = _componentAliasProc(root, shared ? "z42-compression-dynamic" : "z42-compression-static")
+    if (!rid.StartsWith("android-") && _componentHasAlias(root, alias)) {
+        // R1f：配方树走 [alias]（动态/静态独立原生模块同默认特性，差异仅 flags）。
+        Process a = _componentAliasProc(root, alias)
             .Arg("--target-dir").Arg(target);
         if (_ridCategory(rid) != "desktop") { a = a.Arg("--target").Arg(_ridToCargo(rid)); }
         if (shared && _componentAliasTree(root)) { a = a.Arg("--profile").Arg(_componentCargoProfile(root, profile)); }
@@ -153,7 +169,7 @@ int _componentBuildCompression(string root, string rid, string profile, bool sha
     } else {
         Process build = _componentPlatformCargo("build", root, rid, profile, shared, target,
             shared ? "" : Path.Join(cargo, "cargo-artifacts.jsonl"))
-            .Arg("-p").Arg("z42-compression").Arg("--lib");
+            .Arg("-p").Arg(cargoPkg).Arg("--lib");
         c = shared ? _execIn(build, _componentPlatformWorkingDirectory(root, rid))
             : _cargoBuildArtifactLog(build, cargo);
     }
@@ -161,22 +177,22 @@ int _componentBuildCompression(string root, string rid, string profile, bool sha
     if (c != 0) { return c; }
     Directory.Create(destination);
     if (shared) {
-        string file = _componentLibrary("z42_compression", rid);
+        string file = _componentLibrary(stem, rid);
         _componentCopyRequired(Path.Join(cargo, file), Path.Join(destination, file));
-        // Windows 导入库随 dll 暂存：runtime 包的 importLibs=true 要求四个组件的 .dll.lib 齐全，
-        // compression 单独图的 import lib 不在组件输出目录里（只有 dll 被拷过来）。
+        // Windows 导入库随 dll 暂存：runtime 包的 importLibs=true 要求全部组件的 .dll.lib 齐全，
+        // 独立原生模块单独图的 import lib 不在组件输出目录里（只有 dll 被拷过来）。
         if (rid.StartsWith("windows-")) {
-            _componentCopyRequired(Path.Join(cargo, "z42_compression.dll.lib"), Path.Join(destination, "z42_compression.dll.lib"));
+            _componentCopyRequired(Path.Join(cargo, stem + ".dll.lib"), Path.Join(destination, stem + ".dll.lib"));
         }
     } else {
-        c = _componentStaticArchiveFromRlib(root, rid, profile, "z42_compression", cargo);
+        c = _componentStaticArchiveFromRlib(root, rid, profile, stem, cargo);
         if (c != 0) { return c; }
-        string file = _componentStaticName("z42_compression", rid);
+        string file = _componentStaticName(stem, rid);
         _componentCopyRequired(Path.Join(cargo, file), Path.Join(destination, file));
-        _componentCopyRequired(Path.Join(cargo, "z42_compression-link.txt"), Path.Join(destination, "z42_compression-link.txt"));
+        _componentCopyRequired(Path.Join(cargo, stem + "-link.txt"), Path.Join(destination, stem + "-link.txt"));
         // 第三方导入库（_componentStaticArchiveFromRlib 已暂存于 cargo/）随档案进平台目录，
         // 否则 _componentCopyStaticFiles 在平台目录找不到它们。
-        foreach (var flag in File.ReadAllText(Path.Join(cargo, "z42_compression-link.txt")).Split(" ")) {
+        foreach (var flag in File.ReadAllText(Path.Join(cargo, stem + "-link.txt")).Split(" ")) {
             if (flag.EndsWith(".lib") && File.Exists(Path.Join(cargo, flag))) {
                 File.Copy(Path.Join(cargo, flag), Path.Join(destination, flag));
             }

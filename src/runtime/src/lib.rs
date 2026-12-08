@@ -21,10 +21,7 @@
 //! use z42::corelib;
 //! ```
 //! ```compile_fail
-//! use z42::corelib::net::tls::State;
-//! ```
-//! ```compile_fail
-//! use z42::corelib::tls::State;
+//! use z42::corelib::net::tcp::State;
 //! ```
 extern crate self as z42;
 pub use z42_zpkg as zpkg;

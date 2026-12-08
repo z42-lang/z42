@@ -28,10 +28,6 @@ const TYPED: &[&[abi::BuiltinDesc]] = &[
     crate::corelib::net::udp::typed::DESCS,
     #[cfg(not(feature = "net"))]
     crate::corelib::net::unsupported::net::DESCS,
-    #[cfg(feature = "tls")]
-    crate::corelib::net::tls::typed::DESCS,
-    #[cfg(not(feature = "tls"))]
-    crate::corelib::net::unsupported::tls::DESCS,
     crate::corelib::core::array::typed::DESCS,
     crate::exec::UNION_FRAME_DESCS,
     crate::exec::UNION_FRAME_STORE,

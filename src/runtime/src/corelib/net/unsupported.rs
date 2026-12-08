@@ -71,23 +71,3 @@ pub(crate) mod net {
     #[builtin(name = "__dns_lookup")]
     pub(crate) fn dns_lookup(_a0: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
 }
-
-#[z42_macros::builtins]
-pub(crate) mod tls {
-    use crate::exec::builtin_abi::BuiltinError;
-    use crate::corelib::net::error::unsupported;
-    use crate::object::Value;
-
-    #[builtin(name = "__tls_connect")]
-    pub(crate) fn tls_connect(_a0: &Value, _a1: &Value, _a2: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
-    #[builtin(name = "__tls_read")]
-    pub(crate) fn tls_read(_a0: &Value, _a1: &Value, _a2: &Value, _a3: &Value) -> Result<Value, BuiltinError> { Err(unsupported()) }
-    #[builtin(name = "__tls_write")]
-    pub(crate) fn tls_write(_a0: &Value, _a1: &Value, _a2: &Value, _a3: &Value) -> Result<(), BuiltinError> { Err(unsupported()) }
-    #[builtin(name = "__tls_close")]
-    pub(crate) fn tls_close(_a0: &Value) {}
-    #[builtin(name = "__tls_set_read_timeout")]
-    pub(crate) fn tls_set_read_timeout(_a0: &Value, _a1: &Value) -> Result<(), BuiltinError> { Err(unsupported()) }
-    #[builtin(name = "__tls_set_write_timeout")]
-    pub(crate) fn tls_set_write_timeout(_a0: &Value, _a1: &Value) -> Result<(), BuiltinError> { Err(unsupported()) }
-}

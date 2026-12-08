@@ -31,16 +31,43 @@ public class TlsStream : Stream {
     /// 从 TLS 会话读字节；0 表示对端关闭。
     override int Read(byte[] buffer, int offset, int count) {
         this.EnsureOpen();
+        if (buffer == null) {
+            throw new ArgumentNullException("buffer");
+        }
+        if (offset < 0 || count < 0 || offset > buffer.Length - count) {
+            throw new ArgumentOutOfRangeException("Specified argument was out of the range of valid values.");
+        }
         if (count == 0) return 0;
-        return TlsSocketNative.Read(this._slotId, buffer, offset, count);
+        byte[] chunk = TlsSocketNative.Read(this._slotId, count);
+        int i = 0;
+        while (i < chunk.Length) {
+            buffer[offset + i] = chunk[i];
+            i = i + 1;
+        }
+        return chunk.Length;
     }
 
     /// 阻塞写，全部字节加密并刷出后返回。
     override void Write(byte[] buffer, int offset, int count) {
         this.EnsureOpen();
+        if (buffer == null) {
+            throw new ArgumentNullException("buffer");
+        }
+        if (offset < 0 || count < 0 || offset > buffer.Length - count) {
+            throw new ArgumentOutOfRangeException("Specified argument was out of the range of valid values.");
+        }
         if (count == 0) return;
+        byte[] payload = buffer;
+        if (offset != 0 || count != buffer.Length) {
+            payload = new byte[count];
+            int i = 0;
+            while (i < count) {
+                payload[i] = buffer[offset + i];
+                i = i + 1;
+            }
+        }
         // 阻塞写：每字节都加密 + flush 后才返回；失败由 VM 抛 IOException。
-        TlsSocketNative.Write(this._slotId, buffer, offset, count);
+        TlsSocketNative.Write(this._slotId, payload);
     }
 
     /// 标记本流已关闭；幂等。
@@ -88,7 +115,16 @@ public class TlsClient : IDisposable {
         if (this._connected) {
             throw new InvalidOperationException("TlsClient already connected");
         }
-        long slotId = TlsSocketNative.Connect(host, port, timeoutMs);
+        long slotId = 0;
+        try {
+            slotId = TlsSocketNative.Connect(host, port, timeoutMs);
+        } catch (MissingSymbolException e) {
+            throw new NetUnsupportedException(e.Message);
+        }
+        if (slotId < 0) {
+            int errCode = slotId == -1 ? -1 : (int)(-slotId);
+            throw new SocketException(errCode, TlsSocketNative.LastError());
+        }
         this._slotId     = slotId;
         this._connected  = true;
         this._remoteHost = host;
@@ -127,7 +163,10 @@ public class TlsClient : IDisposable {
         if (!this._connected) {
             throw new InvalidOperationException("TlsClient not connected — call Connect first");
         }
-        TlsSocketNative.SetReadTimeout(this._slotId, millis);
+        int rc = TlsSocketNative.SetReadTimeout(this._slotId, millis);
+        if (rc != 0) {
+            throw new SocketException(rc, TlsSocketNative.LastError());
+        }
     }
 
     /// 设置写超时（毫秒）；`millis <= 0` 清除超时。
@@ -138,7 +177,10 @@ public class TlsClient : IDisposable {
         if (!this._connected) {
             throw new InvalidOperationException("TlsClient not connected — call Connect first");
         }
-        TlsSocketNative.SetWriteTimeout(this._slotId, millis);
+        int rc = TlsSocketNative.SetWriteTimeout(this._slotId, millis);
+        if (rc != 0) {
+            throw new SocketException(rc, TlsSocketNative.LastError());
+        }
     }
 
     /// 关闭会话并释放底层 fd；幂等。

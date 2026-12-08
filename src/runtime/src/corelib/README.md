@@ -10,7 +10,7 @@ builtin」），由 `corelib/builtins.rs` 拼接核心库描述符，再通过 i
 `invoke_builtin` 调用——实参原地从调用方寄存器读。
 
 **不做**：语言语义（在 `interp` / `jit`）、静态产物定义（在 `z42-zpkg`）与运行时链接状态（在 `metadata`）、
-GC 堆本身（在 `gc`）。终端脚本适配属于 `crates/z42-repl`，压缩脚本适配属于 `crates/z42-compression`。凡能用纯 z42 写的（StringBuilder / List / Assert 等）都已从
+GC 堆本身（在 `gc`）。终端脚本适配属于 `crates/z42-repl`，压缩脚本适配属于 `crates/z42-compression`，TLS 与原生加密后端属于 `crates/z42-crypto`。凡能用纯 z42 写的（StringBuilder / List / Assert 等）都已从
 这里下沉到 stdlib 脚本，corelib 只保留真正需要 Rust 的最小面。
 
 纯值格式化和盒装值哈希由 object/value 定义；corelib 保留 builtin 调用、参数检查与装箱编排，原公开格式化路径直接再导出同一实现。
@@ -48,10 +48,8 @@ GC 堆本身（在 `gc`）。终端脚本适配属于 `crates/z42-repl`，压缩
 | 子进程（`typed` 模块，ABI v2：失败从 Rust 抛、等子进程一律 park）/ 平台 / 系统信息 | `os/process.rs` / `os/platform.rs` / `os/system.rs` |
 | 线程 / 同步原语底座 Monitor（不含值，Mutex/RwLock/Channel 由 z42 写在其上；`typed` 模块，ABI v2：误用抛 `LockRecursionException` / `SynchronizationLockException`，争用时的等待 park）/ 锁争用探针 | `core/threading.rs` / `core/monitor.rs`（含可 park 的阻塞适配与争用探针）；机制见 [sync-primitives.md](../../../../docs/internals/src/runtime/sync-primitives.md) |
 | 网络（ABI v2：`__tcp_*` / `__udp_*` / `__dns_lookup`，.NET 口径的 `SocketException` 等从 Rust 抛、会阻塞的一律 park） | `net/mod.rs`（hub）+ `net/{tcp, udp, error, listener, unsupported}.rs` |
-| TLS（ABI v2：`__tls_*`，握手被拒 → `AuthenticationException`、传输 / 流 → `IOException`）/ 加密 | `net/tls.rs` / `core/crypto.rs` |
+| 操作系统熵源（`__crypto_random_bytes`） | `core/crypto.rs`（TLS/证书与原生密码学后端位于独立 Tier 3 模块 `crates/z42-crypto`） |
 | 测试宿主（隔离跑 golden） | `tests.rs`（+ `core/reflection/module_load.rs` 的 `__run_goldens_isolated`）|
-
-TLS 与 TCP/UDP 同属 net，复用错误映射与测试辅助；TLS 的 feature 条件、每 VM 状态与 builtin 登记保持独立。
 
 Monitor 的状态与所有权转换（取得、释放、等信号后重新持有）定义在 `object/monitor.rs`；`core/monitor.rs` 把它们包成可 park 的阻塞操作、映射托管异常，并接上争用探针与 builtin。
 

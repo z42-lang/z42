@@ -47,8 +47,6 @@ z42-repl = { path = "crates/z42-repl", default-features = false, optional = true
 z42-rs = { path = "crates/z42-rs", default-features = false }
 
 socket2 = { version = "0.6", features = ["all"], optional = true } # `all` required for TcpKeepalive::with_retries
-rustls       = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
-webpki-roots = { version = "1", optional = true }
 
 libffi     = { version = "5.1", optional = true }
 libloading = { version = "0.9", optional = true }
@@ -58,13 +56,13 @@ z42-macros = { path = "crates/z42-macros" }
 [features]
 cli = []
 # 桌面打包图的命名预设（xtask 只传名，内容归 runtime 自身；R0）。
-desktop-dynamic = ["cli", "interp", "jit", "shared-core", "native-interop", "net", "tls", "repl"]
-desktop-static  = ["static-embedding", "interp", "jit", "native-interop", "net", "tls"]
+desktop-dynamic = ["cli", "interp", "jit", "shared-core", "native-interop", "net", "repl"]
+desktop-static  = ["static-embedding", "interp", "jit", "native-interop", "net"]
 ios-static      = ["ios", "static-embedding"]
 iossim-static   = ["ios", "jit", "static-embedding"]
 android-static  = ["android", "static-embedding"]
 wasm-static     = ["wasm", "static-embedding"]
-default              = ["cli", "interp", "jit", "native-interop", "net", "tls", "repl"]
+default              = ["cli", "interp", "jit", "native-interop", "net", "repl"]
 mimalloc-alloc       = ["dep:mimalloc"]
 dhat-heap            = ["dep:dhat"]
 profile-contention = []
@@ -78,15 +76,14 @@ jit                  = ["z42-jit/jit", "z42-interp/jit"]
 component-loading    = ["dep:libloading"]
 native-interop       = ["z42-interp/native-interop", "dep:libffi", "component-loading"]
 net                  = ["dep:socket2"]
-tls                  = ["net", "dep:rustls", "dep:webpki-roots"]
 aot                  = []
 interp-only          = ["interp"]
 bundled-compression  = ["z42-compression/backend"]
 # 静态链接 REPL 脚本模块（z42i 用）；没有 REPL 的移动端 / wasm 图不启用。
 repl                 = ["dep:z42-repl"]
 wasm                 = ["interp", "interp-only"]
-ios                  = ["interp", "aot", "native-interop", "net", "tls"]
-android              = ["interp", "jit", "aot", "native-interop", "net", "tls"]
+ios                  = ["interp", "aot", "native-interop", "net"]
+android              = ["interp", "jit", "aot", "native-interop", "net"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 getrandom = "0.4"
@@ -100,6 +97,7 @@ signal-hook-registry = "1.4"
 [dev-dependencies]
 z42-compression = { path = "crates/z42-compression", default-features = false }
 # Tests audit the script descriptors of the independent libraries in every feature graph.
+z42-crypto = { path = "crates/z42-crypto", default-features = false }
 z42-repl = { path = "crates/z42-repl", default-features = false }
 z42-rs = { path = "crates/z42-rs" }
 z42-profiler = { path = "crates/z42-profiler", default-features = false }

@@ -60,7 +60,7 @@ public class ProjectHooks : BuildHooks {
         string libA = Path.Join(repo, "artifacts/build/runtime/static/release/examples/libz42.a");
         if (!ctx.Exists(libA)) {
             ctx.Log("xtask hooks: building static embedding archive…");
-            string[] rustcArgs = new string[]{ "build", "--release", "-p", "z42", "--example", "z42", "--no-default-features", "--features", "static-embedding,interp,jit,native-interop,net,tls",
+            string[] rustcArgs = new string[]{ "build", "--release", "-p", "z42", "--example", "z42", "--no-default-features", "--features", "static-embedding,interp,jit,native-interop,net",
                 "--config", Path.Join(repo, "src/runtime/.cargo/config.toml"),
                 "--manifest-path", Path.Join(repo, "src/runtime/Cargo.toml"),
                 "--target-dir", Path.Join(repo, "artifacts/build/runtime/static") };
@@ -102,7 +102,7 @@ public class ProjectHooks : BuildHooks {
         if (!ctx.Exists(Path.Join(cargo, "libz42.dylib"))) { cargo = Path.Join(Path.GetDirectoryName(cargo), "release"); }
         string dylib = Path.Join(cargo, "libz42.dylib");
         if (ctx.Exists(dylib)) {
-            foreach (var name in new string[]{ "libz42.dylib", "libz42_interp.dylib", "libz42_jit.dylib", "libz42_compression.dylib" }) {
+            foreach (var name in new string[]{ "libz42.dylib", "libz42_interp.dylib", "libz42_jit.dylib", "libz42_compression.dylib", "libz42_crypto.dylib" }) {
                 File.Copy(Path.Join(cargo, name), Path.Join(ctx.Dirs.Intermediate, name));
             }
             foreach (var std in Path.Glob(cargo, "libstd-*.dylib")) {
