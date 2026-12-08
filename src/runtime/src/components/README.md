@@ -23,6 +23,7 @@
 | `static_factories.rs` | 进程寿命的静态链接与共享链接工厂登记；不保存 VM 实例 |
 | `execution_roles.rs` | 基线/优化角色到提供方的不可变绑定，实例创建前验证接口 |
 | `abi.rs` / `bridge.rs` | `z42-abi` 组件协议再导出、同构建执行引擎核心身份与布局、对象服务借用及引擎/tier 登记 |
+| `jit_layout.rs` | 按 `#[cfg(feature = "jit")]` 从 Core 布局常量填充 `z42_abi::jit::JitVmLayout` |
 
 ## 基础用法
 

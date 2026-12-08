@@ -18,7 +18,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     let tp = self.builder.ins().iconst(types::I32, insn.type_param_index as i64);
                     let tpk = self.builder.ins().iconst(types::I8, insn.type_param_kind as i64);
                     let owner = if insn.type_param_kind == 2 && insn.type_param_index >= 0 {
-                        crate::exec::forward::owner_type(&self.func.name).unwrap_or("")
+                        owner_type(&self.func.name).unwrap_or("")
                     } else { "" };
                     let owner_ptr = self.builder.ins().iconst(self.ptr, owner.as_ptr() as i64);
                     let owner_len = self.builder.ins().iconst(types::I64, owner.len() as i64);
@@ -135,7 +135,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     }
 
     fn tr_array_get_packed(
-        &mut self, dst: u32, arr: u32, idx: u32, tag: u8, mode: crate::object::ArrayMode,
+        &mut self, dst: u32, arr: u32, idx: u32, tag: u8, mode: z42_abi::jit::JitPackedArrayMode,
         erased_arg: cranelift_codegen::ir::Value,
     ) {
         let slow = self.builder.create_block();
@@ -241,8 +241,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     /// Stride 0 (any other array) and an out-of-range index take `jit_array_get` (same exception).
     fn tr_array_get_ref(&mut self, dst: u32, arr: u32, idx: u32, erased_arg: cranelift_codegen::ir::Value) {
         use cranelift_codegen::ir::condcodes::IntCC;
-        use crate::object::value::ref_word::{KIND_MASK, KIND_TO_VALUE_TAG, SLOW_PATH_TAG};
-        use crate::object::value::tparam_cell::PRIM_KIND_TO_VALUE_TAG;
         let (data_ptr, len, info) = match self.hoisted_ref_arrays.get(&arr) {
             Some(&h) => h,
             None => super::hoist::ref_array_data(
@@ -266,24 +264,24 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let elem_addr = self.builder.ins().iadd(data_ptr, elem_off);
         let raw = self.builder.ins().atomic_load(types::I64, MemFlagsData::trusted(), elem_addr);
         let dst_addr = reg_addr(self.builder, self.regs_base, dst);
-        let kind = self.builder.ins().band_imm_u(raw, KIND_MASK as i64);
+        let kind = self.builder.ins().band_imm_u(raw, self.layout.ref_word_kind_mask as i64);
         let is_word = self.builder.ins().icmp_imm_u(IntCC::NotEqual, kind, 0);
         self.builder.ins().brif(is_word, ref_blk, &[], marker_blk, &[]);
         // A reference word.
         self.builder.switch_to_block(ref_blk);
-        let table = self.builder.ins().iconst(self.ptr, KIND_TO_VALUE_TAG.as_ptr() as i64);
+        let table = self.builder.ins().iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
         let tag_addr = self.builder.ins().iadd(table, kind);
         let tag_i8 = self.builder.ins().load(types::I8, MemFlagsData::trusted(), tag_addr, 0);
         let tag_w = self.builder.ins().uextend(types::I32, tag_i8);
-        let boxed = self.builder.ins().icmp_imm_u(IntCC::Equal, tag_w, SLOW_PATH_TAG as i64);
+        let boxed = self.builder.ins().icmp_imm_u(IntCC::Equal, tag_w, self.layout.ref_word_slow_path_tag as i64);
         self.builder.ins().brif(boxed, helper_blk, &[], store_ref_blk, &[]);
         self.builder.switch_to_block(store_ref_blk);
-        let payload = self.builder.ins().band_imm_s(raw, !(KIND_MASK as i64));
+        let payload = self.builder.ins().band_imm_s(raw, !(self.layout.ref_word_kind_mask as i64));
         store_tagged(self.builder, dst_addr, tag_i8, payload);
         self.builder.ins().jump(done_blk, &[]);
         // Kind bits 0: the never-written word, or a MIXED primitive marker.
         self.builder.switch_to_block(marker_blk);
-        let ptable = self.builder.ins().iconst(self.ptr, PRIM_KIND_TO_VALUE_TAG.as_ptr() as i64);
+        let ptable = self.builder.ins().iconst(self.ptr, self.layout.prim_kind_to_value_tag_ptr as i64);
         let is_zero = self.builder.ins().icmp_imm_u(IntCC::Equal, raw, 0);
         self.builder.ins().brif(is_zero, zero_blk, &[], prim_blk, &[]);
         self.builder.switch_to_block(zero_blk);
@@ -295,7 +293,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         store_tagged(self.builder, dst_addr, ztag, zero_payload);
         self.builder.ins().jump(done_blk, &[]);
         self.builder.switch_to_block(prim_blk);
-        let null_flag = self.builder.ins().band_imm_u(raw, 8);
+        let null_flag = self.builder.ins().band_imm_u(raw, self.layout.tparam_null_flag as i64);
         let is_null = self.builder.ins().icmp_imm_u(IntCC::NotEqual, null_flag, 0);
         let null_blk = self.builder.create_block();
         self.builder.ins().brif(is_null, null_blk, &[], val_blk, &[]);

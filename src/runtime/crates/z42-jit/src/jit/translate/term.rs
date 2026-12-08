@@ -4,7 +4,7 @@
 
 use super::*;
 use super::ctx::TxCtx;
-use crate::jit::helpers::value::JIT_GET_BOOL_ERR;
+use z42_abi::jit::JIT_GET_BOOL_ERR;
 use crate::zpkg::BranchTargets;
 use crate::jit::translate::reg_access::{PAYLOAD_OFFSET, TAG_OFFSET};
 
@@ -23,7 +23,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 // `Returned(Some(_))`; a void `Ret` leaves it 0). `Value` is `Copy`,
                 // so a raw two-word copy is exactly what a clone does.
                 let flags = MemFlagsData::trusted();
-                let ret_off = crate::jit::runtime::frame::JIT_FRAME_RET_OFFSET as i32;
+                let ret_off = self.layout.jit_frame_ret_offset;
                 if self.promoted.get(*r as usize).copied().unwrap_or(false) {
                     // 2C: a resident Variable's value lives in SSA, not memory —
                     // write tag + payload straight into `frame.ret`. F64 residents
@@ -47,7 +47,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 }
                 let one = self.builder.ins().iconst(types::I8, 1);
                 self.builder.ins().store(flags, one, self.frame_val,
-                    crate::jit::runtime::frame::JIT_FRAME_HAS_RET_OFFSET as i32);
+                    self.layout.jit_frame_has_ret_offset);
                 let zero = self.builder.ins().iconst(types::I8, 0);
                 self.builder.ins().return_(&[zero]);
             }
@@ -60,7 +60,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 // loop back-edge; check safepoint so long-running JIT
                 // loops park promptly when GC requests a pause.
                 if target <= self.block_idx {
-                    emit_safepoint_check(self.builder, self.ctx_val, self.frame_val, self.hr_check_safepoint_slow);
+                    emit_safepoint_check(self.builder, self.layout, self.ctx_val, self.frame_val, self.hr_check_safepoint_slow);
                 }
                 self.builder.ins().jump(self.cl_blocks[target], &[]);
             }
@@ -74,7 +74,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 // is a BrCond rather than a Br) polls before branching. Both targets
                 // forward ⇒ no poll — the same back-edge rule as `Br` and the interp.
                 if true_idx <= self.block_idx || false_idx <= self.block_idx {
-                    emit_safepoint_check(self.builder, self.ctx_val, self.frame_val, self.hr_check_safepoint_slow);
+                    emit_safepoint_check(self.builder, self.layout, self.ctx_val, self.frame_val, self.hr_check_safepoint_slow);
                 }
 
                 // C2 P1 step 4 : when reg_types[cond] confirms

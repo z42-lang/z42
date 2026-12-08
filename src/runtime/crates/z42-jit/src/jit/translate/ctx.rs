@@ -25,6 +25,7 @@ pub(super) struct TxCtx<'a, 'b> {
     /// jit-unbox-regalloc Phase 2B block-local integer-scalar cache.
     pub(super) cache: &'a mut RegCache,
     pub(super) func: &'a Function,
+    pub(super) layout: &'a z42_abi::jit::JitVmLayout,
     pub(super) promoted: &'a [bool],
     pub(super) cl_blocks: &'a [Block],
     pub(super) regs_base: Value,
@@ -36,7 +37,7 @@ pub(super) struct TxCtx<'a, 'b> {
     /// Wildcard single-covering-entry shortcut (unconditional jump on throw).
     pub(super) catch_info: Option<(Block, u32)>,
     /// All covering exception-table entries for this block, in source order.
-    pub(super) catch_chain: &'a [(Block, u32, Option<(&'a str, &'a TypeKeyCell)>)],
+    pub(super) catch_chain: &'a [(Block, u32, Option<(&'a str, *const core::ffi::c_void)>)],
     /// jit-inline-fastpaths: loop-invariant array (data_ptr, len, width).
     pub(super) hoisted_arrays: &'a std::collections::HashMap<u32, (Value, Value, Value)>,
     /// P1-4: field-IC guards hoisted into the entry block (`field_ic`).
@@ -214,7 +215,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
             let mut closed_by_wildcard = false;
             // Clone the (Copy) entries out first so the loop doesn't hold a borrow
             // of `self.catch_chain` while calling `&mut self` methods.
-            let chain: Vec<(Block, u32, Option<(&str, &TypeKeyCell)>)> = self.catch_chain.to_vec();
+            let chain: Vec<(Block, u32, Option<(&str, *const core::ffi::c_void)>)> = self.catch_chain.to_vec();
             for (catch_cl, catch_reg, ty) in chain {
                 match ty {
                     None => {
@@ -227,7 +228,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     Some((t, key)) => {
                         let (tptr, tlen) = self.str_val(t);
                         // The row's key cell lives in the function's exception table, as long as the code.
-                        let kp = self.builder.ins().iconst(self.ptr, key as *const TypeKeyCell as i64);
+                        let kp = self.builder.ins().iconst(self.ptr, key as i64);
                         let inst = self.builder.ins().call(self.hr_match_catch_type, &[self.frame_val, self.ctx_val, tptr, tlen, kp]);
                         let m = self.builder.inst_results(inst)[0];
                         let take_blk = self.builder.create_block();

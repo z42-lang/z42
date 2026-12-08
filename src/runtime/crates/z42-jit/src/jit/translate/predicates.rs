@@ -149,32 +149,30 @@ pub(super) struct FieldPrim {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum FieldExt { Sext, Uext, Keep, Float }
 
-pub(super) fn field_prim_kind(func: &Function, reg: u32) -> Option<FieldPrim> {
-    use crate::object::{
-        TAG_BOOL, TAG_CHAR, TAG_F64, TAG_I16, TAG_I32, TAG_I64, TAG_I8, TAG_U16, TAG_U32, TAG_U64,
-        TAG_U8,
-    };
+pub(super) fn field_prim_kind(
+    func: &Function, reg: u32, layout: &z42_abi::jit::JitVmLayout,
+) -> Option<FieldPrim> {
     let (load_ty, ext, reg_tag, field_tag) = match func.reg_types.get(reg as usize).copied()? {
-        IrType::I8  => (types::I8,  FieldExt::Sext,  0, TAG_I8),
-        IrType::I16 => (types::I16, FieldExt::Sext,  0, TAG_I16),
-        IrType::I32 => (types::I32, FieldExt::Sext,  0, TAG_I32),
-        IrType::I64 => (types::I64, FieldExt::Keep,  0, TAG_I64),
-        IrType::U8  => (types::I8,  FieldExt::Uext,  0, TAG_U8),
-        IrType::U16 => (types::I16, FieldExt::Uext,  0, TAG_U16),
-        IrType::U32 => (types::I32, FieldExt::Uext,  0, TAG_U32),
-        IrType::U64 => (types::I64, FieldExt::Keep,  0, TAG_U64),
-        IrType::F64 => (types::F64, FieldExt::Float, 1, TAG_F64),
+        IrType::I8  => (types::I8,  FieldExt::Sext,  0, layout.field_tag_i8),
+        IrType::I16 => (types::I16, FieldExt::Sext,  0, layout.field_tag_i16),
+        IrType::I32 => (types::I32, FieldExt::Sext,  0, layout.field_tag_i32),
+        IrType::I64 => (types::I64, FieldExt::Keep,  0, layout.field_tag_i64),
+        IrType::U8  => (types::I8,  FieldExt::Uext,  0, layout.field_tag_u8),
+        IrType::U16 => (types::I16, FieldExt::Uext,  0, layout.field_tag_u16),
+        IrType::U32 => (types::I32, FieldExt::Uext,  0, layout.field_tag_u32),
+        IrType::U64 => (types::I64, FieldExt::Keep,  0, layout.field_tag_u64),
+        IrType::F64 => (types::F64, FieldExt::Float, 1, layout.field_tag_f64),
         // `Value::Bool` / `Value::Char`: the payload's low byte / low 4 bytes (always 0/1 and a
         // valid scalar value), zero-extended like `prim_from_bits`.
-        IrType::Bool => (types::I8, FieldExt::Uext, 2, TAG_BOOL),
-        IrType::Char => (types::I32, FieldExt::Uext, 3, TAG_CHAR),
+        IrType::Bool => (types::I8, FieldExt::Uext, 2, layout.field_tag_bool),
+        IrType::Char => (types::I32, FieldExt::Uext, 3, layout.field_tag_char),
         _ => return None, // F32 / Str / Ref / Void / Unknown → helper
     };
     Some(FieldPrim { load_ty, ext, reg_tag, field_tag })
 }
 
 /// Array-element classifier for the JIT inline get/set fast path
-/// (jit-inline-i32-arrays). Returns `(val_tag, arr_width)`:
+/// (jit-inline-i32-arrays). Returns `(val_tag, mode)`:
 /// - `val_tag`: the `Value` tag written into the 16-byte register (0=I64, 1=F64).
 ///   `int` is stored as `Value::I64`, so I32 uses tag 0.
 /// - `mode`: the expected backing mode for a packed read.
@@ -182,13 +180,13 @@ pub(super) fn field_prim_kind(func: &Function, reg: u32) -> Option<FieldPrim> {
 /// The destination type of an ArrayGet is the expected element type. The
 /// stored value of an ArraySet can be wider than the element on a narrowing
 /// store, so stores use this only as an eligibility predicate.
-pub(super) fn arr_prim_elem(func: &Function, reg: u32) -> Option<(u8, crate::object::ArrayMode)> {
-    use crate::object::ArrayMode;
+pub(super) fn arr_prim_elem(func: &Function, reg: u32) -> Option<(u8, z42_abi::jit::JitPackedArrayMode)> {
+    use z42_abi::jit::JitPackedArrayMode;
     match func.reg_types.get(reg as usize).copied() {
-        Some(IrType::I64) => Some((TAG_I64, ArrayMode::I64)),
-        Some(IrType::F64) => Some((TAG_F64, ArrayMode::F64)),
-        Some(IrType::I32) => Some((TAG_I64, ArrayMode::I32)),
-        Some(IrType::Char) => Some((TAG_CHAR, ArrayMode::Chars)),
+        Some(IrType::I64) => Some((TAG_I64, JitPackedArrayMode::I64)),
+        Some(IrType::F64) => Some((TAG_F64, JitPackedArrayMode::F64)),
+        Some(IrType::I32) => Some((TAG_I64, JitPackedArrayMode::I32)),
+        Some(IrType::Char) => Some((TAG_CHAR, JitPackedArrayMode::Chars)),
         _ => None,
     }
 }
@@ -215,4 +213,23 @@ pub(super) fn is_drop_free_primitive(func: &Function, reg: u32) -> bool {
         func.reg_types.get(reg as usize).copied(),
         Some(IrType::I64) | Some(IrType::F64) | Some(IrType::Bool) | Some(IrType::Char)
     )
+}
+
+/// True iff register `r` has static IR type `U64` (mirrors `exec::ops::scalar::reg_is_u64`).
+#[inline]
+pub(super) fn reg_is_u64(types: &[IrType], r: u32) -> bool {
+    types.get(r as usize).copied() == Some(IrType::U64)
+}
+
+/// True iff either operand has static IR type `U64` (mirrors `exec::ops::scalar::pair_u64`).
+#[inline]
+pub(super) fn pair_u64(types: &[IrType], a: u32, b: u32) -> bool {
+    reg_is_u64(types, a) || reg_is_u64(types, b)
+}
+
+/// Extract owning type prefix from a qualified method name (mirrors `exec::call::forward::owner_type`).
+#[inline]
+pub(super) fn owner_type(name: &str) -> Option<&str> {
+    let base = name.split(['$', ':']).next()?;
+    base.rsplit_once('.').map(|(owner, _)| owner)
 }

@@ -28,6 +28,7 @@ pub(super) fn find_handler_entries(func: &Function, block_idx: usize) -> Vec<usi
 pub(super) fn emit_stack_check(
     builder:   &mut FunctionBuilder,
     ptr:       cranelift_codegen::ir::Type,
+    layout:    &z42_abi::jit::JitVmLayout,
     ctx_val:   cranelift_codegen::ir::Value,
     frame_val: cranelift_codegen::ir::Value,
     hr_overflow: cranelift_codegen::ir::FuncRef,
@@ -36,7 +37,7 @@ pub(super) fn emit_stack_check(
     let sp = builder.ins().get_stack_pointer(ptr);
     let limit = builder.ins().load(
         ptr, flags, ctx_val,
-        crate::components::bridge::VM_CONTEXT_STACK_LIMIT_OFFSET as i32,
+        layout.vm_stack_limit_offset,
     );
     let over = builder.ins().icmp(IntCC::UnsignedLessThan, sp, limit);
     let ok_blk = builder.create_block();
@@ -54,12 +55,13 @@ pub(super) fn emit_stack_check(
 /// Emission continues in the fast block, which the caller seals later.
 pub(super) fn emit_safepoint_check(
     builder:   &mut FunctionBuilder,
+    layout:    &z42_abi::jit::JitVmLayout,
     ctx_val:   cranelift_codegen::ir::Value,
     frame_val: cranelift_codegen::ir::Value,
     hr_slow:   cranelift_codegen::ir::FuncRef,
 ) {
     let flags = MemFlagsData::trusted();
-    let skip_off = crate::components::bridge::VM_CONTEXT_SAFEPOINT_SKIP_OFFSET as i32;
+    let skip_off = layout.vm_safepoint_skip_offset;
     let prev = builder.ins().load(types::I32, flags, ctx_val, skip_off);
     let newv = builder.ins().iadd_imm_s(prev, -1);
     builder.ins().store(flags, newv, ctx_val, skip_off);

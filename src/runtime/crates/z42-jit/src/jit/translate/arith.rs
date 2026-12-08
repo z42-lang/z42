@@ -48,7 +48,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     if is_f64_typed(self.func, *dst, *a, *b) {
                         emit_f64_binop(self.builder, self.regs_base, self.promoted, *dst, *a, *b, F64BinopKind::Div);
                     } else if is_int_typed(self.func, *dst, *a, *b) {
-                        let u64dom = crate::exec::ops::scalar::pair_u64(&self.func.reg_types, *a, *b);
+                        let u64dom = pair_u64(&self.func.reg_types, *a, *b);
                         self.emit_int_divrem(*dst, *a, *b, self.hr_div, true, u64dom);
                     } else {
                         let (d, av, bv) = (self.ri(*dst), self.ri(*a), self.ri(*b));
@@ -63,7 +63,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     // helper's `int_binop_helper` f64 path.
                     // fix-u64-semantics: 任一侧静态 U64 ⇒ `urem`（冷路由仅 `b = 0`）。
                     if is_int_typed(self.func, *dst, *a, *b) {
-                        let u64dom = crate::exec::ops::scalar::pair_u64(&self.func.reg_types, *a, *b);
+                        let u64dom = pair_u64(&self.func.reg_types, *a, *b);
                         self.emit_int_divrem(*dst, *a, *b, self.hr_rem, false, u64dom);
                     } else {
                         let (d, av, bv) = (self.ri(*dst), self.ri(*a), self.ri(*b));
@@ -174,7 +174,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     if is_int_typed(self.func, *dst, *a, *b) {
                         // fix-u64-semantics: 左操作数静态 U64 ⇒ 逻辑右移（`ushr`）；
                         // 窄无符号 U8/U16/U32 零扩展恒正，`sshr` 逐位等价，无需分派。
-                        let kind = if crate::exec::ops::scalar::reg_is_u64(&self.func.reg_types, *a) {
+                        let kind = if reg_is_u64(&self.func.reg_types, *a) {
                             BinopKind::UShr
                         } else {
                             BinopKind::Shr
@@ -197,7 +197,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     /// 直呼窄 helper `jit_add_str_u64`（无运行期 guard——静态证明即信任，同其他内联
     /// 路径）。返回 false = 不适用（其余形状回落 guarded/fat 路径）。
     fn try_add_str_u64(&mut self, dst: u32, a: u32, b: u32) -> bool {
-        use crate::exec::ops::scalar::reg_is_u64;
         let (u64_reg, str_reg, u64_first) = if reg_is_u64(&self.func.reg_types, a)
             && is_typed(self.func, b, IrType::Str)
         {

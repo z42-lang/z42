@@ -30,9 +30,6 @@
 use super::*;
 use super::ctx::TxCtx;
 use cranelift_codegen::ir::{Block, Value as CValue};
-use crate::object::tokens::UNRESOLVED;
-use crate::object::{ref_word, tparam_cell};
-use crate::metadata::statics::StaticCell;
 
 /// The cell offsets are spelled for 64-bit words and pointers.
 const STATIC_INLINE_SUPPORTED: bool = cfg!(target_pointer_width = "64");
@@ -64,11 +61,11 @@ impl StaticStore {
 
 impl<'a, 'b> TxCtx<'a, 'b> {
     /// The baked (cell, epoch) of this site's field, when it resolved to an id with a cell.
-    fn static_site(&self, field_id: u32) -> Option<(*const StaticCell, *const std::sync::atomic::AtomicU32)> {
-        if !STATIC_INLINE_SUPPORTED || field_id == UNRESOLVED {
+    fn static_site(&self, field_id: u32) -> Option<(*const core::ffi::c_void, *const std::sync::atomic::AtomicU32)> {
+        if !STATIC_INLINE_SUPPORTED || field_id == self.layout.unresolved_token {
             return None;
         }
-        self.callees.static_cell(field_id)
+        self.callees.static_cell(field_id).map(|(c, e)| (c.cast::<core::ffi::c_void>(), e))
     }
 
     /// Continue in a fresh block when the barrier recorded in `cell` is current; `slow` otherwise.
@@ -76,7 +73,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let flags = MemFlagsData::trusted();
         let epoch_addr = self.builder.ins().iconst(self.ptr, epoch as i64);
         let current = self.builder.ins().load(types::I32, flags, epoch_addr, 0);
-        let ready_addr = self.builder.ins().iadd_imm_s(cell, StaticCell::JIT_READY_OFFSET as i64);
+        let ready_addr = self.builder.ins().iadd_imm_s(cell, self.layout.static_ready_offset as i64);
         let ready = self.builder.ins().atomic_load(types::I32, flags, ready_addr);
         let stale = self.builder.ins().icmp(IntCC::NotEqual, ready, current);
         self.continue_unless(stale, slow);
@@ -92,39 +89,39 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let cell_v = self.builder.ins().iconst(self.ptr, cell as i64);
         self.emit_static_gate(cell_v, epoch, slow);
 
-        let tag_addr = self.builder.ins().iadd_imm_s(cell_v, StaticCell::JIT_TAG_OFFSET as i64);
+        let tag_addr = self.builder.ins().iadd_imm_s(cell_v, self.layout.static_tag_offset as i64);
         let raw = self.builder.ins().atomic_load(types::I64, flags, tag_addr);
         let dst_addr = reg_addr(self.builder, self.regs_base, insn.dst);
-        let kind = self.builder.ins().band_imm_u(raw, ref_word::KIND_MASK as i64);
+        let kind = self.builder.ins().band_imm_u(raw, self.layout.ref_word_kind_mask as i64);
         self.builder.ins().brif(kind, ref_blk, &[], marker_blk, &[]);
 
         // A reference word; a box / `FuncRef` → helper.
         self.builder.switch_to_block(ref_blk);
-        let table = self.builder.ins().iconst(self.ptr, ref_word::KIND_TO_VALUE_TAG.as_ptr() as i64);
+        let table = self.builder.ins().iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
         let tag_at = self.builder.ins().iadd(table, kind);
         let tag = self.builder.ins().load(types::I8, flags, tag_at, 0);
         let tag_w = self.builder.ins().uextend(types::I32, tag);
-        let slow_tag = self.builder.ins().icmp_imm_u(IntCC::Equal, tag_w, ref_word::SLOW_PATH_TAG as i64);
+        let slow_tag = self.builder.ins().icmp_imm_u(IntCC::Equal, tag_w, self.layout.ref_word_slow_path_tag as i64);
         self.continue_unless(slow_tag, slow);
-        let payload = self.builder.ins().band_imm_s(raw, !(ref_word::KIND_MASK as i64));
+        let payload = self.builder.ins().band_imm_s(raw, !(self.layout.ref_word_kind_mask as i64));
         store_tagged(self.builder, dst_addr, tag, payload);
         self.builder.ins().jump(done, &[]);
 
         // Kind bits 0: never written (`0`) or `NULL(k)` → helper (it confirms the null); `PRIM(k)`.
         self.builder.switch_to_block(marker_blk);
         let unset = self.builder.ins().icmp_imm_u(IntCC::Equal, raw, 0);
-        let null_flag = self.builder.ins().band_imm_u(raw, tparam_cell::NULL_FLAG as i64);
+        let null_flag = self.builder.ins().band_imm_u(raw, self.layout.tparam_null_flag as i64);
         let unset_w = self.builder.ins().uextend(types::I64, unset);
         let nullish = self.builder.ins().bor(unset_w, null_flag);
         self.builder.ins().brif(nullish, slow, &[], prim_blk, &[]);
         self.builder.switch_to_block(prim_blk);
         let k = self.builder.ins().ushr_imm_u(raw, 4);
         let k = self.builder.ins().band_imm_u(k, 0xF);
-        let ptable = self.builder.ins().iconst(self.ptr, tparam_cell::PRIM_KIND_TO_VALUE_TAG.as_ptr() as i64);
+        let ptable = self.builder.ins().iconst(self.ptr, self.layout.prim_kind_to_value_tag_ptr as i64);
         let ptag_at = self.builder.ins().iadd(ptable, k);
         let ptag = self.builder.ins().load(types::I8, flags, ptag_at, 0);
         // Loaded after the tag word's acquire: the payload published before `PRIM(k)`.
-        let bits = self.builder.ins().load(types::I64, flags, cell_v, StaticCell::JIT_PAYLOAD_OFFSET);
+        let bits = self.builder.ins().load(types::I64, flags, cell_v, self.layout.static_payload_offset);
         store_tagged(self.builder, dst_addr, ptag, bits);
         self.builder.ins().jump(done, &[]);
 
@@ -167,12 +164,12 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let vtag = load_tag(self.builder, val_addr);
         let other_tag = self.builder.ins().icmp_imm_u(IntCC::NotEqual, vtag, reg_tag as i64);
         self.continue_unless(other_tag, slow);
-        let w0 = self.builder.ins().load(types::I64, flags, cell, StaticCell::JIT_TAG_OFFSET);
-        let other_kind = self.builder.ins().icmp_imm_u(IntCC::NotEqual, w0, tparam_cell::prim_word(kind) as i64);
+        let w0 = self.builder.ins().load(types::I64, flags, cell, self.layout.static_tag_offset);
+        let other_kind = self.builder.ins().icmp_imm_u(IntCC::NotEqual, w0, z42_abi::jit::tparam_prim_word(kind) as i64);
         self.continue_unless(other_kind, slow);
         let raw = load_payload(self.builder, val_addr, payload_ty);
         let bits = if payload_ty == types::I64 { raw } else { self.builder.ins().uextend(types::I64, raw) };
-        self.builder.ins().store(flags, bits, cell, StaticCell::JIT_PAYLOAD_OFFSET);
+        self.builder.ins().store(flags, bits, cell, self.layout.static_payload_offset);
     }
 
     /// A reference (or `null`) into a cell that never held a primitive: CAS the tag word from the
@@ -182,26 +179,26 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         // word = payload | kind (a null's word is 0); unencodable → helper.
         let vtag = load_tag(self.builder, val_addr);
         let vtag_w = self.builder.ins().uextend(types::I64, vtag);
-        let table = self.builder.ins().iconst(self.ptr, ref_word::VALUE_TAG_TO_KIND.as_ptr() as i64);
+        let table = self.builder.ins().iconst(self.ptr, self.layout.value_tag_to_kind_ptr as i64);
         let kaddr = self.builder.ins().iadd(table, vtag_w);
         let kind = self.builder.ins().uload8(types::I64, flags, kaddr, 0);
-        let bad = self.builder.ins().icmp_imm_u(IntCC::Equal, kind, ref_word::SLOW_PATH_KIND as i64);
+        let bad = self.builder.ins().icmp_imm_u(IntCC::Equal, kind, self.layout.ref_word_slow_path_kind as i64);
         self.continue_unless(bad, slow);
         let payload = load_payload_i64(self.builder, val_addr);
         let tagged = self.builder.ins().bor(payload, kind);
         let zero = self.builder.ins().iconst(types::I64, 0);
         let word = self.builder.ins().select(kind, tagged, zero);
         // An SATB mark is running → the helper records the overwritten word.
-        let marking_addr = self.builder.ins().iconst(self.ptr, crate::gc::satb::marking_heaps_addr() as i64);
+        let marking_addr = self.builder.ins().iconst(self.ptr, self.layout.satb_marking_heaps_addr as i64);
         let marking = self.builder.ins().load(self.ptr, flags, marking_addr, 0);
         self.continue_unless(marking, slow);
         // The cell never held a primitive: `0`, or a direct reference word (kind 1–6, not a box).
-        let tag_addr = self.builder.ins().iadd_imm_s(cell, StaticCell::JIT_TAG_OFFSET as i64);
+        let tag_addr = self.builder.ins().iadd_imm_s(cell, self.layout.static_tag_offset as i64);
         let w0 = self.builder.ins().load(types::I64, flags, tag_addr, 0);
-        let old_kind = self.builder.ins().band_imm_u(w0, ref_word::KIND_MASK as i64);
+        let old_kind = self.builder.ins().band_imm_u(w0, self.layout.ref_word_kind_mask as i64);
         let is_unset = self.builder.ins().icmp_imm_u(IntCC::Equal, w0, 0);
         let is_direct = self.builder.ins().icmp_imm_u(IntCC::NotEqual, old_kind, 0);
-        let not_boxed = self.builder.ins().icmp_imm_u(IntCC::NotEqual, old_kind, ref_word::RK_BOXED_VALUE as i64);
+        let not_boxed = self.builder.ins().icmp_imm_u(IntCC::NotEqual, old_kind, self.layout.ref_word_rk_boxed_value as i64);
         let direct = self.builder.ins().band(is_direct, not_boxed);
         let ok = self.builder.ins().bor(is_unset, direct);
         let not_ok = self.builder.ins().icmp_imm_u(IntCC::Equal, ok, 0);

@@ -26,7 +26,7 @@
 | 文件 | 职责 |
 |------|------|
 | `mod.rs` | 共享工具（`vm_ctx_ref` / `jit_rt` / `jit_module` / `set_exception` / `raise`（对象操作错误交接）/ 数值 helper / `JitFn`）+ `VM_JIT_INTERFACE_VERSION`。每个 helper 的 `ctx` 参数是运行线程自己的 `VmContext` |
-| `registry.rs` | **中央 helper 注册表**：`HelperIds` 结构、`register_symbols`（→ JITBuilder）、`declare_imports`（→ JITModule） |
+| `registry.rs` | **中央 helper 注册表**：`HelperIds` 结构、`helper_symbols`（→ `JitSymbol` 表）、`register_symbol_span`（→ JITBuilder）、`declare_imports`（→ JITModule） |
 | `value.rs` | 常量加载、Copy、字符串、`get_bool` |
 | `arith.rs` | 算术、比较、逻辑、一元、位运算 |
 | `control.rs` | `throw` / `install_catch` / `match_catch_type` |
@@ -57,7 +57,7 @@ Z42_JIT_PROFILE=1 <z42vm> <artifact> <entry> --mode jit             # 打印每�
 
 加新 helper 改 **2 处**:
 1. 对应 `helpers/<category>.rs` 添加函数定义
-2. `helpers/registry.rs` 添加 `register_symbols` 中的 `reg!()` 行 + `HelperIds` 字段 + `declare_imports` 中的 `decl!()` 行
+2. `helpers/registry.rs` 添加 `helper_symbols` 中的 `sym!()` 行 + `HelperIds` 字段 + `declare_imports` 中的 `decl!()` 行
 
 详见 [docs/internals/src/runtime/vm-architecture.md](../../../../../../docs/internals/src/runtime/vm-architecture.md) "JIT/EE helper 边界"。
 

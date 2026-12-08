@@ -22,21 +22,20 @@
 //! `object`): `Value` is 16 B, align 8, u8 discriminant at offset 0,
 //! 8 B payload at offset 8.
 
-use crate::object::Value;
 use cranelift_codegen::ir::types;
 use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value as ClifValue};
 use cranelift_frontend::FunctionBuilder;
 use std::collections::BTreeMap;
 
-/// Stride between adjacent `Value` slots in `frame.regs` (== `size_of::<Value>()`).
-pub const VALUE_STRIDE: i64 = std::mem::size_of::<Value>() as i64; // PR-5: 16 B
+/// Stride between adjacent `Value` slots in `frame.regs` (pinned to 16 B by `JitVmLayout`).
+pub const VALUE_STRIDE: i64 = 16;
 /// Byte offset of the 8-byte payload within a `Value` slot.
 pub const PAYLOAD_OFFSET: i32 = 8;
 /// Byte offset of the u8 discriminant (tag) within a `Value` slot.
 pub const TAG_OFFSET: i32 = 0;
 
 // ── Value discriminant bytes ─────────────────────────────────────────────────
-// Mirror `crate::object::Value`'s `#[repr(C, u8)]` order, pinned by the
+// Mirror `Value`'s `#[repr(C, u8)]` order, pinned by Core's layout tests.
 // object module's `value_discriminants_pinned` test. Only the tags the
 // JIT materializes natively are named here; heap tags (Array/Object/…) never
 // get a native store (their payloads need Arc handling → helper path).
