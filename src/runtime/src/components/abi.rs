@@ -33,11 +33,13 @@ pub use super::static_factories::{register_shared_component, register_static_com
 
 pub use z42_abi::component::{
     ApiHeader, ComponentDescriptor, ComponentId, ComponentInit, ComponentInterface,
-    ComponentStatus, CreateVm, DebuggerApi, DestroyVm, ExecutionApi, ExecutionConfig,
-    ExecutionCoreAbi, ExecutionIdentity, IdSpan, InstanceHandle, InterfaceId, InterfaceRef,
-    InterfaceSpan, InterfaceSpec, ProfilerApi, QueryInterface, RuntimeApi, VmHandle, VmInfoApi,
-    COMPONENT_ABI_VERSION, DEBUGGER_COMPONENT, INTERP_COMPONENT, JIT_COMPONENT,
-    PROFILER_COMPONENT,
+    ComponentStatus, CreateVm, DebugSnapshotDropFn, DebugSnapshotHandle, DebugSourceLine,
+    DebugStepModeCode, DebugStopReasonCode, DebugThreadInfo, DebugThreadVisitor, DebuggerApi,
+    DebuggerBackendHandle, DebuggerControllerHandle, DebuggerStopHandle, DestroyVm, ExecutionApi,
+    ExecutionConfig, ExecutionCoreAbi, ExecutionIdentity, IdSpan, InstanceHandle, InterfaceId,
+    InterfaceRef, InterfaceSpan, InterfaceSpec, ProfilerApi, QueryInterface, RuntimeApi, VmHandle,
+    VmInfoApi, CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, DEBUGGER_COMPONENT,
+    INTERP_COMPONENT, JIT_COMPONENT, PROFILER_COMPONENT,
 };
 
 include!(concat!(env!("OUT_DIR"), "/identity.rs"));

@@ -22,8 +22,10 @@ const CORE_MODULES: &[&str] = &[
     "cli", "components", "config", "corelib", "diagnostics", "exec", "gc", "host", "interop", "loader",
     "metadata", "object", "pal", "threads", "vm",
 ];
-/// Tier 2 same-build component crates name core domains directly or rebind them at their crate root.
+/// Tier 2 component crates (export `z42_<name>_init` in `component.rs`).
 const BACKENDS: &[&str] = &["z42-interp", "z42-jit", "z42-profiler", "z42-debugger"];
+/// Tier 2 pure C-ABI component crates (must stay completely decoupled from `z42` Core).
+const CABI_BACKENDS: &[&str] = &["z42-debugger"];
 /// Tier 3 independent C-ABI native module crates (must stay completely decoupled from `z42` Core).
 const NATIVE_MODULES: &[&str] = &["z42-compression", "z42-repl", "z42-crypto"];
 
@@ -97,6 +99,14 @@ const FORBIDDEN_RULES: &[ForbiddenRule] = &[
         owners: BACKENDS,
         targets: &["vm", "host", "cli", "corelib", "interop", "loader", "config"],
         reason: "component backends access Core through components::bridge and domain contracts only",
+    },
+    ForbiddenRule {
+        owners: CABI_BACKENDS,
+        targets: &[
+            "cli", "components", "config", "corelib", "diagnostics", "exec", "gc", "host",
+            "interop", "loader", "metadata", "object", "pal", "threads", "vm",
+        ],
+        reason: "pure C-ABI component backends communicate with Core strictly over z42-abi",
     },
     ForbiddenRule {
         owners: NATIVE_MODULES,
@@ -809,4 +819,36 @@ fn c_export_scanner_distinguishes_attr_style_and_parses_headers() {
     "#;
     let parsed: Vec<_> = parse_header_z42_fns(header).into_iter().collect();
     assert_eq!(parsed, vec!["z42_host_initialize", "z42_last_error"]);
+}
+
+#[test]
+fn pure_cabi_crates_have_no_production_dependency_on_core() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut offenders = Vec::new();
+    for &krate in CABI_BACKENDS.iter().chain(NATIVE_MODULES.iter()) {
+        let manifest = root.join("crates").join(krate).join("Cargo.toml");
+        let text = std::fs::read_to_string(&manifest)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", manifest.display()));
+        let mut in_prod_deps = false;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') {
+                in_prod_deps = trimmed == "[dependencies]"
+                    || (trimmed.starts_with("[target.") && trimmed.ends_with(".dependencies]"));
+                continue;
+            }
+            if !in_prod_deps || trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            if let Some((key, _)) = trimmed.split_once('=') {
+                if key.trim() == "z42" {
+                    offenders.push(format!("crates/{krate}/Cargo.toml: {trimmed}"));
+                }
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "pure C-ABI crates must not depend on `z42` Core in production [dependencies]: {offenders:?}"
+    );
 }

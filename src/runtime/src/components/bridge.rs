@@ -39,23 +39,6 @@ pub use crate::exec::engine::{
 #[cfg(feature = "debugger-hooks")]
 pub use super::api::prepare_debugger;
 
-/// Bind a backend before managed execution starts.
-///
-/// # Safety
-/// The backend and its code must remain valid until the Core is destroyed.
-/// The caller must complete installation before starting any VM worker.
-#[cfg(feature = "debugger-hooks")]
-pub unsafe fn install_debugger_backend(
-    ctx: &VmContext,
-    backend: Box<dyn DebuggerBackend>,
-) -> anyhow::Result<()> {
-    ctx.core()
-        .exec()
-        .debugger
-        .set(backend)
-        .map_err(|_| anyhow::anyhow!("debugger backend already installed"))
-}
-
 #[cfg(feature = "debugger-hooks")]
 #[inline]
 pub fn debugger_backend(ctx: &VmContext) -> Option<&dyn DebuggerBackend> {

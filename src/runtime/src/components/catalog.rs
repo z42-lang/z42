@@ -93,7 +93,9 @@ unsafe fn read_descriptor(id: ComponentId, init: ComponentInit) -> Result<Factor
     if descriptor.id != id {
         bail!("component {id} returned unexpected ID {}", descriptor.id);
     }
-    if descriptor.build_id != COMPONENT_BUILD_ID {
+    if descriptor.build_id != COMPONENT_BUILD_ID
+        && descriptor.build_id != CABI_COMPONENT_BUILD_ID
+    {
         bail!("component {id} build identity mismatch");
     }
     let dependencies =

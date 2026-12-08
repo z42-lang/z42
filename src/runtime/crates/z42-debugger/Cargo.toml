@@ -7,13 +7,10 @@ publish = false
 [lib]
 crate-type = ["rlib", "cdylib"]
 
-[features]
-shared-core = ["z42/shared-core"]
-
 [dependencies]
+z42-abi = { path = "../z42-abi" }
 z42-zpkg = { path = "../z42-zpkg" }
-z42 = { path = "../..", default-features = false, features = ["debugger-hooks"] }
-anyhow = "1"
 
 [dev-dependencies]
+z42 = { path = "../..", default-features = false, features = ["debugger-hooks", "component-loading"] }
 z42-interp = { path = "../z42-interp", features = ["debugger-hooks"] }

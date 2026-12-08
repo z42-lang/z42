@@ -2231,8 +2231,8 @@ dependencies = [
 name = "z42-debugger"
 version = "0.8.0"
 dependencies = [
- "anyhow",
  "z42",
+ "z42-abi",
  "z42-interp",
  "z42-zpkg",
 ]
