@@ -1,3 +1,5 @@
 namespace Hc.App;
 
+class FlaggedByCarriedAnalyzer { }
+
 void Main() { }
