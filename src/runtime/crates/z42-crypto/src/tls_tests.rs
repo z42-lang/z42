@@ -149,7 +149,7 @@ fn refused_connection_reports_winsock_code_and_message() {
     let state = TlsState::default();
     let (l, port) = listener();
     drop(l);
-    let rc = tls::connect(&state, "127.0.0.1".into(), port as i64, 1000).unwrap();
+    let rc = tls::connect(&state, "127.0.0.1".into(), port as i64, 0).unwrap();
     assert_eq!(rc, -(code::CONNECTION_REFUSED as i64));
     let message = take_last_error();
     assert!(!message.is_empty(), "expected non-empty last error message");
