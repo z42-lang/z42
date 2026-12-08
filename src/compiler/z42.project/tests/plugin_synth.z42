@@ -41,7 +41,7 @@ void test_synth_set_rooted_single_file_discovers_one() {
     Assert.True(pm.Project.IsPlugin());
     string[] hits = _discoverInclude(manifest);
     Assert.Equal(1, hits.Length);
-    Assert.Equal(src, hits[0]);
+    Assert.Equal(src.Replace("\\", "/"), hits[0].Replace("\\", "/"));
 }
 
 [Test]

@@ -20,11 +20,11 @@ void test_run_echo_captures_stdout() {
 [Test]
 void test_run_args_array() {
     string[] argv = new string[2];
-    argv[0] = "%s\n";
+    argv[0] = "%s\\n";
     argv[1] = "a b c";    // single arg with spaces — must reach printf literally
     var r = new Process("printf").Args(argv).Run();
     Assert.Equal(0, r.ExitCode);
-    Assert.Equal("a b c\n", r.Stdout);
+    Assert.Equal("a b c\n", r.Stdout.Replace("\r\n", "\n"));
 }
 
 [Test]
