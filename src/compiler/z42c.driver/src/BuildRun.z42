@@ -333,7 +333,7 @@ PluginSetupOut _resolvePluginSetup(ProjectManifest pm, string projectDir, string
     string[] depAz = PluginResolution.CompilerSide(depPaths, depCaps);
     if (depAz.Length > 0) { plPaths = _mergeCarriedPaths(plPaths, depAz); }
     o.DepNames = depNames; o.DepNamesN = depNames == null ? 0 : depNames.Length;
-    // 1c/PR2：显式∪携带（两阶段，见 PluginRefs 头注）。wsMember 判据与 `_resolveLibsDomain` 同源。
+    // 显式∪携带（`_attachCarriedPaths`）。wsMember 判据与 `_resolveLibsDomain` 同源。
     string[] azPaths = null;
     if (!_attachCarriedPaths(pm, libsDirs, libsDirsN, tier != null && tier.MembersN > 0, plPaths, ref azPaths)) { o.Rc = ExitCode.BuildError; return o; }
     if (inProcessGraph && azPaths != null && azPaths.Length > 0) {
@@ -745,11 +745,18 @@ int _reportWarningsAndEntry(CompileArtifacts art, string[] dispSrcs, bool isExe,
     return 0;
 }
 
-// 1c/PR2：携带闭包解析（两阶段，见 PluginRefs 头注）并进显式集，刷 azPaths。
+// 显式 ∪ 携带：依赖闭包里 lib 携带的编译器侧插件并进显式集（解析与两阶段的规则在 `PluginCarry.CollectCarried`）。
+// workspace 成员构建不做携带解析：受众是测试单元与用户工程；自举进程的解析域混着种子 / 成员两代编译器包，
+// 插件加载链会触发双代注册。失败即构建失败（携带是发布承诺）。
 bool _attachCarriedPaths(ProjectManifest pm, string[] libsDirs, int libsDirsN, bool wsMember,
                          string[] plPaths, ref string[] azPaths) {
-    string[] carryNames = null; string[] carryPaths = null;
-    if (!_resolveCarriedPlugins(pm, libsDirs, libsDirsN, ref carryNames, ref carryPaths, wsMember)) { return false; }
+    string[] carryPaths = null;
+    if (!wsMember) {
+        string[] names = null; string[] paths = null; int[] caps = null;
+        if (!PluginCarry.CollectCarried(pm, libsDirs, libsDirsN, new ConsoleReporter("z42c build: "),
+                                        ref names, ref paths, ref caps)) { return false; }
+        carryPaths = PluginResolution.CompilerSide(paths, caps);
+    }
     azPaths = _mergeCarriedPaths(plPaths, carryPaths);
     return true;
 }

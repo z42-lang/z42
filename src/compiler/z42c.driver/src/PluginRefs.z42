@@ -1,6 +1,6 @@
-// 插件解析在 driver 一侧的落点：代建 `[plugins]` 条目指向的插件工程、把 `[dependencies]` 分流出的编译器侧
-// 插件并进显式集，以及插件身份指纹与携带闭包解析。条目定位 / 清单校验 / 验头 / 分流的判据在
-// `Z42.Pipeline.PluginResolution`（与 z42b 的 BuildSession 共用）；携带闭包的解析在 `_resolveCarriedPlugins`。
+// 插件解析在 driver 一侧的落点：代建 `[plugins]` 条目指向的插件工程，以及插件身份指纹。条目定位 / 清单校验 /
+// 验头 / `[dependencies]` 分流的判据在 `Z42.Pipeline.PluginResolution`，依赖闭包的携带解析在
+// `Z42.Pipeline.PluginCarry.CollectCarried`——都与 z42b 共用。
 //
 // 代建走整条 `z42c build`（`_build`）——插件工程自己的 path 依赖闭包一并建出来。用消费方的 isRelease/optSet，
 // 但 **libsDirs 一律不继承**（传 count=0）：插件工程自己会走它自己的 path 依赖闭包 + Z42_LIBS + 编译器域
@@ -12,13 +12,12 @@
 namespace Z42.Driver;
 
 using Std.IO;
-using Z42.Package;
 using Z42.Pipeline;
 using Z42.Project;
 
 // 返回 false = 失败（诊断已打印）；成功 → names/paths 填编译器侧插件（并行、清单序；一个都没有 ⇒ 都是 null）。
 // 数组输出而非自定义结果类型：进程内一旦加载过插件（probing 目录扫描把 driver dist 副本注册成重名包），任何
-// 自定义类型的按名实例化都会被 VM 拒——显式与携带两条路径统一走数组（E0601 同源的混合域防御）。
+// 自定义类型的按名实例化都会被 VM 拒——显式与携带两条路径的输出都是数组（E0601 同源的混合域防御）。
 bool _resolvePluginZpkgs(ProjectManifest pm, string projectDir, string consumerToml,
                          bool isRelease, bool noIncremental, int cliAdd, int cliRemove,
                          ref string[] names, ref string[] paths) {
@@ -58,41 +57,6 @@ string _pluginFromProject(string atoml, string aname, bool isRelease, bool noInc
     return cand;
 }
 
-// 插件目录按名查找 `<name>.zpkg`——刻意不查 libsDirs（那是运行期解析域：NSPC 前缀兜底、
-// glob 追加、包枚举都把里面的东西当普通库，插件混进去会污染它们，unify-plugin-packages 的查找域分离）。
-// 消费方：携带链 `_carryOne`（[plugins.export] 的发布承诺）。
-string[] _pluginSearchDirs(string[] libsDirs, int libsDirsN) {
-    // 查找域规则唯一定义在 z42.project 的 `PluginDirs.Search()`（Z42_PLUGINS → Z42_HOME/plugins，
-    // 刻意不含 libs 同级 plugins/——理由见上注与 PluginDirs 头注）；driver / z42b / pipeline 三处共用。
-    return PluginDirs.Search();
-}
-
-// 安静版查找（lenient 阶段用）：找不到返回 "" 不打印——尽力而为的语义不该刷屏。
-// （`[plugins]` 的按名条目已删除；本查找只剩携带链 `_carryOne` 与其安静探测在用。）
-string _pluginLookup(string aname, string[] libsDirs, int libsDirsN, bool quiet) {
-    string azfile = aname + ".zpkg";
-    string[] dirs = _pluginSearchDirs(libsDirs, libsDirsN);
-    int d = 0;
-    while (d < dirs.Length) {
-        string cand = Path.Join(dirs[d], azfile);
-        if (File.Exists(cand)) { return cand; }
-        d = d + 1;
-    }
-    string searched = "";
-    int sd = 0;
-    while (sd < dirs.Length) {
-        searched = searched + (sd > 0 ? ", " : "") + dirs[sd];
-        sd = sd + 1;
-    }
-    if (dirs.Length == 0) { searched = "(无插件目录——未设 Z42_PLUGINS / Z42_HOME/plugins)"; }
-    if (!quiet) {
-        ConsoleError.WriteLine("z42c build: [plugins] `" + aname + "` 未在插件目录找到 " + azfile
-            + "；已查找：" + searched
-            + "。插件目录与依赖目录（libs）刻意分开：普通库放 libs、插件放 plugins（或 Z42_PLUGINS）。");
-    }
-    return "";
-}
-
 // 插件身份指纹：按 zpkg 路径稳定序（禁依赖清单声明顺序碰巧）拼「路径:zpkg 内容指纹」，揉进每个文件的源 hash ⇒
 // 「换了 generator 但源没变」也令所有缓存失效（产物纳入指纹）。只含编译器侧插件——hook 不影响编译产物。
 // 无编译器侧插件 → `""`（源 hash 不揉入 → 自举 byte-identical）。排的是副本，入参顺序不动。
@@ -112,216 +76,4 @@ string _pluginFingerprint(string[] paths) {
         i = i + 1;
     }
     return acc;
-}
-
-// ── 携带解析（1c 自动导入）────────────────────────────────────────────────────
-// 消费方闭包里 lib 的 PLGS 段 → 自动并入生效集。规则：
-//   · 只走**真在闭包里**的包（声明的名条目 + path 闭包；传递经各 dep zpkg 的 DEPS 段 BFS）——
-//     躺在 libs 目录里但没被依赖的包，携带不生效；
-//   · 显式 [plugins] 赢携带；同名携带先到先得（BFS 序：声明序 → 各 DEPS 段序）；
-//   · `[plugins] "x" = false` 把携带的 x 摘掉；
-//   · 按名在插件目录解析；找到但版本与携带钉的不符 → 报错点名携带者（不静默用旧版）；
-//     找不到 → 报错点名携带者（携带是发布承诺，缺件即失败）。
-// 返回 false = 失败（诊断已打印）；成功 → names/paths 为编译器侧（analyzer / generator 位）插件，与
-// `_resolvePluginZpkgs` 同形；无携带 → names 置 null。数组输出避免自定义结果类型（夹具域里 driver 双载时
-// 自定义类型按名实例化会被拒——E0601 同源）。
-bool _resolveCarriedPlugins(ProjectManifest pm, string[] libsDirs, int libsDirsN, ref string[] names, ref string[] paths,
-                            bool wsMember) {
-    // workspace 成员构建（仓库自举）不做携带解析：受众是测试单元与用户工程；自举进程的解析域
-    // 混着种子/成员两代编译器包，插件加载链会触发双代注册。
-    if (wsMember) { return true; }
-    // 编译器域消费方（z42c.* 成员 / SDK 契约与编排包）不做携带解析：工具链自举是内景，不是用户场景，
-    // 且自举进程的 flat 里躺着上一代 driver——携带插件一旦加载，其编译器域依赖链会把旧代 driver
-    // 拉进同一进程（双代注册、类型按名实例化被拒）。库包携带只在用户工程 / stdlib 成员上生效。
-    if (_isToolchainProject(pm.Project.Name)) { return true; }
-    // 插件工程自身也不做携带：它是被加载物、不是 lint 受众；显式 [plugins] 的 path 代建会嵌套构建
-    // 插件工程——在那里加载别的插件会把宿主进程搞成混合域（见上）。
-    if (pm.Project.IsPlugin()) { return true; }
-    // 闭包 BFS 的名字队列：0 层 = 消费方声明的依赖（清单序）。
-    // 两阶段（harness-as-plugin 定案）：
-    //   阶段一「声明闭包」——0 层 = 清单声明的依赖，传递经 DEPS。携带是**硬承诺**：缺件/版本不符报错
-    //   （点名携带方）。这是 1c 的语义，plugin-carry-missing 等夹具钉着它。
-    //   阶段二「ambient 标准库」——0 层 = 解析域里的标准库包（免声明、总是可见，W0610 口径），携带
-    //   **尽力而为**：缺件/版本不符静默跳过——插件世界不完整的环境（只配了自己那颗插件的开发夹具）
-    //   不该被 harness 的携带判死。z42.harness → z42.harness.lint 经此到达每个测试工程。
-    string[] queue = new string[192];
-    int qn = 0;
-    int i = 0;
-    while (i < pm.DepCount && qn < 192) { queue[qn] = pm.Deps[i].Name; qn = qn + 1; i = i + 1; }
-    // path 闭包成员也在解析域里（dists 已并入 libsDirs；名字来自闭包计划）——由调用方透传更准确，
-    // 但 path 依赖同样出现在 pm.Deps（path 条目也写 [dependencies]）⇒ 0 层已覆盖。
-    string[] visitedPkg = new string[128];
-    int vn = 0;
-    // 去重名集：显式 [plugins] 的名先占位（显式赢携带）。
-    string[] taken = new string[128 + pm.PluginCount];
-    int tn = 0;
-    i = 0;
-    while (i < pm.PluginCount) { taken[tn] = pm.Plugins[i].Name; tn = tn + 1; i = i + 1; }
-    string[] rnames = new string[64];
-    string[] rpaths = new string[64];
-    int rn = 0;
-    int qi = 0;
-    while (qi < qn) {
-        string dep = queue[qi];
-        qi = qi + 1;
-        if (dep == pm.Project.Name) { continue; }   // 自身不算自己的闭包（[plugins.export] 不自用）
-        bool seen = false;
-        int v = 0;
-        while (v < vn) { if (visitedPkg[v] == dep) { seen = true; break; } v = v + 1; }
-        if (seen || vn >= 192) { continue; }
-        visitedPkg[vn] = dep; vn = vn + 1;
-        string zpath = _findDepZpkg(dep, libsDirs, libsDirsN);
-        if (zpath.Length == 0) { continue; }   // 声明了但解析不到：E0497/依赖解析的职责，不在携带层重复报
-        ZpkgInfo info = null;
-        try { info = DepScanCache.Get(zpath).Z; } catch (Exception ex) { info = null; }
-        if (info == null) { continue; }
-        // 传递：把该包自己的 DEPS 入队（按段序，确定性）。
-        string[] trans = ZpkgReader.ReadDependencies(info);
-        int t = 0;
-        while (t < trans.Length && qn < 128) { queue[qn] = trans[t]; qn = qn + 1; t = t + 1; }
-        // 携带方是消费方自己（含 <parent>.test.<unit> 这类派生名——父包的测试单元）⇒ 携带按
-        // lenient 处理：export 声明的受众是「别的工程」，不是携带者自己的测试单元硬承诺。
-        bool selfCarry = pm.Project.Name == dep || pm.Project.Name.StartsWith(dep + ".");
-        if (!_carryOne(pm, dep, info, libsDirs, libsDirsN, taken, ref tn, rnames, rpaths, ref rn, selfCarry)) { return false; }
-    }
-    // 阶段二：ambient 标准库（软失败）——抽到 _carryAmbientPhase。
-    _carryAmbientPhase(pm, libsDirs, libsDirsN, visitedPkg, ref vn, taken, ref tn, rnames, rpaths, ref rn);
-    if (rn > 0) {
-        string[] rn2 = new string[rn];
-        string[] rp2 = new string[rn];
-        int x = 0;
-        while (x < rn) { rn2[x] = rnames[x]; rp2[x] = rpaths[x]; x = x + 1; }
-        names = rn2; paths = rp2;
-    }
-    return true;
-}
-
-// 在依赖目录里按名找 zpkg（闭包 BFS 的定位器；不做插件目录查找——那是 `_pluginLookup` 的职责）。
-string _findDepZpkg(string name, string[] libsDirs, int libsDirsN) {
-    string f = name + ".zpkg";
-    int d = 0;
-    while (d < libsDirsN) {
-        string cand = Path.Join(libsDirs[d], f);
-        if (File.Exists(cand)) { return cand; }
-        d = d + 1;
-    }
-    return "";
-}
-
-// 一个依赖 zpkg 的携带条目逐条并入。失败（缺件 / 版本不符）→ false（诊断点名携带方）。
-bool _carryOne(ProjectManifest pm, string dep, ZpkgInfo info, string[] libsDirs, int libsDirsN,
-               string[] taken, ref int tn, string[] rnames, string[] rpaths, ref int rn, bool lenient) {
-    int c = 0;
-    while (c < info.CarriedCount) {
-        PluginCarryZ carry = info.Carried[c];
-        c = c + 1;
-        string pname = carry.Name;
-        if (pname == pm.Project.Name) { continue; }   // 携带者就是自己（z42.harness.lint 经 ambient 引到自身）——export 不自用
-        bool skip = false;
-        int d = 0;
-        while (d < pm.PluginDisableCount) { if (pm.PluginDisables[d] == pname) { skip = true; break; } d = d + 1; }
-        if (skip) { continue; }
-        int k = 0;
-        while (k < tn) { if (taken[k] == pname) { skip = true; break; } k = k + 1; }
-        if (skip) { continue; }
-        string got = _pluginLookup(pname, libsDirs, libsDirsN, lenient);
-        if (got.Length == 0) {
-            if (lenient) { continue; }
-            ConsoleError.WriteLine("z42c build: 依赖 `" + dep + "` 携带插件 `" + pname + "`（" + carry.Version
-                + "），但插件目录里没有 " + pname + ".zpkg——携带是发布承诺：把该插件放进插件目录"
-                + "（Z42_PLUGINS / Z42_HOME/plugins），或用 [plugins] `" + pname + "` = false 关闭它。");
-            return false;
-        }
-        ZpkgInfo pi = null;
-        try { pi = ZpkgReader.Open(File.ReadAllBytes(got), got); } catch (Exception ex) { pi = null; }
-        if (pi == null || pi.Version != carry.Version) {
-            if (lenient) { continue; }
-            ConsoleError.WriteLine("z42c build: 依赖 `" + dep + "` 携带插件 `" + pname + "` 钉的是 "
-                + carry.Version + "，插件目录里那份是 " + (pi == null ? "?" : pi.Version)
-                + "——版本对不齐（不静默用别的版本）。重装匹配版本，或与携带方同步升级。");
-            return false;
-        }
-        taken[tn] = pname; tn = tn + 1;
-        if (PluginCaps.ForCompiler(pi.PluginCaps) && rn < 64) { rnames[rn] = pname; rpaths[rn] = got; rn = rn + 1; }
-    }
-    return true;
-}
-
-// 工具链内部工程（自举域）不做携带：消费方是 z42c.* / SDK 契约与编排包及其内嵌工程（前缀
-// 匹配，如 z42.builder.hooks、xtask.hooks）。自举进程解析域混着种子/成员两代编译器包，插件
-// 加载链会触发双代注册；库包携带只面向测试单元与用户工程。
-bool _isToolchainProject(string name) {
-    string[] roots = new string[9];
-    roots[0] = "z42c."; roots[1] = "z42.build"; roots[2] = "z42.project"; roots[3] = "z42.package";
-    roots[4] = "z42.doc"; roots[5] = "z42.scripting"; roots[6] = "z42.repl"; roots[7] = "z42.builder"; roots[8] = "xtask";
-    int i = 0;
-    while (i < roots.Length) {
-        if (name == roots[i] || name.StartsWith(roots[i] + ".")) { return true; }
-        i = i + 1;
-    }
-    return false;
-}
-
-// 环境域标准库集：解析域里各目录的 *.zpkg 名（去重、按名排序——确定性）。这些包免声明、总是可见，
-// 它们的 PLGS 携带对每个消费方生效（harness-as-plugin：z42.harness → z42.harness.lint）。
-string[] _ambientStdlib(string[] libsDirs, int libsDirsN) {
-    string[] acc = new string[64];
-    int n = 0;
-    int d = 0;
-    while (d < libsDirsN && n < 64) {
-        string[] files = Path.Glob(libsDirs[d], "*.zpkg");
-        int f = 0;
-        while (f < files.Length && n < 64) {
-            string nm = Path.GetFileName(files[f]);
-            nm = nm.Substring(0, nm.Length - 5);
-            // 编译器域包不作携带载体：z42c.* 前缀 + SDK 契约/编排包（z42.build 等）。它们不面向
-            // 用户工程分发，且冷自举时 flat 里躺着种子代 driver——打开它会把双代 driver 拉进
-            // 同一进程（类型按名实例化被拒）。携带只对库包有意义。
-            if (nm.StartsWith("z42c.") || nm == "z42.build" || nm == "z42.project" || nm == "z42.package"
-                || nm == "z42.doc" || nm == "z42.scripting" || nm == "z42.repl") { f = f + 1; continue; }
-
-            bool has = false;
-            int k = 0;
-            while (k < n) { if (acc[k] == nm) { has = true; break; } k = k + 1; }
-            if (!has) { acc[n] = nm; n = n + 1; }
-            f = f + 1;
-        }
-        d = d + 1;
-    }
-    int i2 = 1;
-    while (i2 < n) {
-        string x = acc[i2];
-        int j = i2 - 1;
-        while (j >= 0 && acc[j].CompareTo(x) > 0) { acc[j + 1] = acc[j]; j = j - 1; }
-        acc[j + 1] = x;
-        i2 = i2 + 1;
-    }
-    string[] r = new string[n];
-    i2 = 0;
-    while (i2 < n) { r[i2] = acc[i2]; i2 = i2 + 1; }
-    return r;
-}
-
-// 阶段二：ambient 标准库携带（名字序、已在阶段一访问过的跳过、缺件静默——见 _resolveCarriedPlugins 头注）。
-void _carryAmbientPhase(ProjectManifest pm, string[] libsDirs, int libsDirsN,
-                        string[] visitedPkg, ref int vn, string[] taken, ref int tn,
-                        string[] rnames, string[] rpaths, ref int rn) {
-    string[] ambient = _ambientStdlib(libsDirs, libsDirsN);
-    int ai = 0;
-    while (ai < ambient.Length) {
-        string dep = ambient[ai];
-        ai = ai + 1;
-        if (dep == pm.Project.Name) { continue; }
-        bool seen = false;
-        int v = 0;
-        while (v < vn) { if (visitedPkg[v] == dep) { seen = true; break; } v = v + 1; }
-        if (seen || vn >= 192) { continue; }
-        visitedPkg[vn] = dep; vn = vn + 1;
-        string zpath = _findDepZpkg(dep, libsDirs, libsDirsN);
-        if (zpath.Length == 0) { continue; }
-        ZpkgInfo info = null;
-        try { info = DepScanCache.Get(zpath).Z; } catch (Exception ex) { info = null; }
-        if (info == null) { continue; }
-        _carryOne(pm, dep, info, libsDirs, libsDirsN, taken, ref tn, rnames, rpaths, ref rn, true);
-    }
 }
