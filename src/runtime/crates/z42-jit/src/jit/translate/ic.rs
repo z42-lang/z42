@@ -4,6 +4,9 @@
 
 use super::*;
 
+/// Sentinel for an unresolved method/static/builtin token (pinned to `u32::MAX`).
+const UNRESOLVED_TOKEN: u32 = u32::MAX;
+
 /// The callee id to bake into a `Call` site: the site's `method_tokens` value at
 /// translate time — a JIT id (`FnId`, see `jit::compile::state`) for entry-module and
 /// lazily loaded callees alike — or `UNRESOLVED` (= u32::MAX) when the site is
@@ -12,7 +15,7 @@ use super::*;
 pub(super) fn method_id_at(func: &Function, block_idx: usize, instr_idx: usize) -> u32 {
     method_token_at(func, block_idx, instr_idx)
         .map(|atom| atom.load(std::sync::atomic::Ordering::Relaxed))
-        .unwrap_or(crate::object::tokens::UNRESOLVED)
+        .unwrap_or(UNRESOLVED_TOKEN)
 }
 
 /// Stable raw pointer to the `Call` site's `method_tokens` cell — the per-site
@@ -104,8 +107,8 @@ pub(super) fn static_field_id_at(func: &Function, block_idx: usize, instr_idx: u
             r.static_field_tokens.get(site as usize)
         })
         .map(|atom| atom.load(std::sync::atomic::Ordering::Relaxed))
-        .filter(|&id| id != crate::object::tokens::UNRESOLVED)
-        .unwrap_or(crate::object::tokens::UNRESOLVED)
+        .filter(|&id| id != UNRESOLVED_TOKEN)
+        .unwrap_or(UNRESOLVED_TOKEN)
 }
 
 #[cfg(test)]

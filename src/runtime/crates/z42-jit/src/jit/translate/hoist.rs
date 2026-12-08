@@ -9,6 +9,7 @@ use std::collections::HashMap;
 pub(super) fn compute_hoists(
     builder: &mut FunctionBuilder,
     func: &Function,
+    layout: &z42_abi::jit::JitVmLayout,
     ptr: cranelift_codegen::ir::Type,
     frame_val: Value,
     ctx_val: Value,
@@ -79,7 +80,7 @@ pub(super) fn compute_hoists(
         map
     };
 
-    let hoisted_fields = hoist_fields(builder, func, ptr, regs_base, &written, ref_stores_inline);
+    let hoisted_fields = hoist_fields(builder, func, layout, ptr, regs_base, &written, ref_stores_inline);
     // ── R3: hoist (data_ptr, len, stride) for REF / MIXED arrays read into a whole-`Value`
     //    register (`arr_ref_elem`) — the twin of `hoisted_arrays` for reference reads. ──
     let hoisted_ref_arrays: HashMap<u32, (Value, Value, Value)> = {
@@ -133,7 +134,8 @@ pub(super) fn loop_blocks(func: &Function) -> Vec<bool> {
 /// function whose IC is still cold pays a few loads and the per-access guard. Valid for the whole
 /// activation: the register keeps the receiver alive and blocks never move.
 fn hoist_fields(
-    builder: &mut FunctionBuilder, func: &Function, ptr: cranelift_codegen::ir::Type, regs_base: Value,
+    builder: &mut FunctionBuilder, func: &Function, layout: &z42_abi::jit::JitVmLayout,
+    ptr: cranelift_codegen::ir::Type, regs_base: Value,
     written: &std::collections::HashSet<u32>, ref_stores_inline: bool,
 ) -> super::field_ic::HoistedFields {
     use super::field_ic::{emit_guard, InlineCell};
@@ -146,14 +148,14 @@ fn hoist_fields(
         if !in_loop[bi] { continue; }
         for (ii, ins) in b.instructions.iter().enumerate() {
             let (obj, name, cell) = match ins {
-                Instruction::FieldGet(i) => (i.obj, i.field_name.as_str(), InlineCell::of_reg(func, i.dst)),
-                Instruction::FieldSet(i) => (i.obj, i.field_name.as_str(), InlineCell::of_reg(func, i.val)
+                Instruction::FieldGet(i) => (i.obj, i.field_name.as_str(), InlineCell::of_reg(func, i.dst, layout)),
+                Instruction::FieldSet(i) => (i.obj, i.field_name.as_str(), InlineCell::of_reg(func, i.val, layout)
                     .filter(|c| matches!(c, InlineCell::Prim(_)) || ref_stores_inline)),
                 _ => continue,
             };
             let Some(cell) = cell else { continue };
             let ic = field_ic_ptr_at(func, bi, ii);
-            let kind = cell.ic_kind();
+            let kind = cell.ic_kind(layout);
             if ic.is_null() || written.contains(&obj)
                 || cands.iter().any(|&(o, f, k, _)| o == obj && f == name && k == kind)
             {
@@ -168,7 +170,7 @@ fn hoist_fields(
         builder.append_block_param(join, types::I64);
         builder.append_block_param(join, types::I64);
         let miss = builder.create_block();
-        emit_guard(builder, ptr, regs_base, obj, ic.cast(), kind, join, miss);
+        emit_guard(builder, layout, ptr, regs_base, obj, ic.cast(), kind, join, miss);
         builder.switch_to_block(miss);
         let zero = builder.ins().iconst(types::I64, 0);
         let none = builder.ins().iconst(types::I64, -1);

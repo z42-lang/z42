@@ -30,6 +30,7 @@ use crate::metadata::Function;
 pub struct LazyCompiler {
     jit:        JITModule,
     helper_ids: HelperIds,
+    layout:     z42_abi::jit::JitVmLayout,
     /// `Z42_JIT_PROFILE` set → print one line per lazily-compiled function.
     /// Read once at setup so `compile_fn` avoids a per-call env lookup; the
     /// line count is the "compiled N functions" tally the design cites.
@@ -81,12 +82,18 @@ impl LazyCompiler {
         let mut jit_builder =
             JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
         // Single source of truth for the helper set lives in `helpers::registry`.
-        helpers::register_symbols(&mut jit_builder);
+        let symbols = helpers::helper_symbols();
+        helpers::register_symbol_span(&mut jit_builder, &symbols);
         let mut jit = JITModule::new(jit_builder);
         let helper_ids = helpers::declare_imports(&mut jit)?;
+        let layout = crate::components::bridge::jit_vm_layout();
+        debug_assert_eq!(layout.jit_frame_regs_ptr_offset as usize, crate::jit::runtime::frame::JIT_FRAME_REGS_PTR_OFFSET);
+        debug_assert_eq!(layout.jit_frame_ret_offset as usize, crate::jit::runtime::frame::JIT_FRAME_RET_OFFSET);
+        debug_assert_eq!(layout.jit_frame_has_ret_offset as usize, crate::jit::runtime::frame::JIT_FRAME_HAS_RET_OFFSET);
         Ok(LazyCompiler {
             jit,
             helper_ids,
+            layout,
             // The facade resolves profile/debug flags before backend construction.
             profile: config.profile,
             debug_promote: config.debug_promote,
@@ -119,7 +126,7 @@ impl LazyCompiler {
         }
 
         let max_r = translate::max_reg(func);
-        translate::translate_function(&mut self.jit, &self.helper_ids, func, max_r, func_id, None, callees, self.debug_promote)?;
+        translate::translate_function(&mut self.jit, &self.helper_ids, &self.layout, func, max_r, func_id, None, callees, self.debug_promote)?;
         // Finalize just this function's definition (relocations + mprotect).
         // Earlier finalized functions keep their code pages — cranelift-jit
         // allocates each function separately, so their pointers stay valid.
@@ -157,7 +164,7 @@ impl LazyCompiler {
         }
 
         let max_r = translate::max_reg(func);
-        translate::translate_function(&mut self.jit, &self.helper_ids, func, max_r, func_id, Some(k), callees, self.debug_promote)?;
+        translate::translate_function(&mut self.jit, &self.helper_ids, &self.layout, func, max_r, func_id, Some(k), callees, self.debug_promote)?;
         self.jit.finalize_definitions()?;
 
         let ptr_raw = self.jit.get_finalized_function(func_id);

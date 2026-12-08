@@ -38,9 +38,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                             let site = *r.site_index.get(self.block_idx)?.get(self.instr_idx)?;
                             r.builtin_tokens.get(site as usize).copied()
                         })
-                        .filter(|&id| id != crate::object::tokens::UNRESOLVED)
+                        .filter(|&id| id != self.layout.unresolved_token)
                         .or_else(|| self.callees.builtins().id_of(name).map(|b| b.0))
-                        .unwrap_or(crate::object::tokens::UNRESOLVED);
+                        .unwrap_or(self.layout.unresolved_token);
                     let bid = self.builder.ins().iconst(types::I32, builtin_id as i64);
                     let inst = self.builder.ins().call(self.hr_builtin, &[self.frame_val, self.ctx_val, d, bid, np, nl, ap, al]);
                     let ret  = self.builder.inst_results(inst)[0]; self.check(ret);
@@ -54,7 +54,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     let inst = self.builder.ins().call(self.hr_native_module,
                         &[self.frame_val, self.ctx_val, d, mp, ml, np, nl, ap, al]);
                     let ret = self.builder.inst_results(inst)[0]; self.check(ret);
-                    emit_safepoint_check(self.builder, self.ctx_val, self.frame_val, self.hr_check_safepoint_slow);
+                    emit_safepoint_check(self.builder, self.layout, self.ctx_val, self.frame_val, self.hr_check_safepoint_slow);
                 }
 
                 // Arrays
@@ -65,9 +65,9 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 Instruction::LoadFn(insn) => {
                     let LoadFnInsn { dst, func } = &**insn;
                     let tok = fn_ref_token_at(self.func, self.block_idx, self.instr_idx);
-                    let baked = tok.map_or(crate::object::tokens::UNRESOLVED,
+                    let baked = tok.map_or(self.layout.unresolved_token,
                         |t| t.load(std::sync::atomic::Ordering::Relaxed));
-                    if baked != crate::object::tokens::UNRESOLVED {
+                    if baked != self.layout.unresolved_token {
                         let addr = reg_addr(self.builder, self.regs_base, *dst);
                         let v = self.builder.ins().iconst(types::I64, baked as i64);
                         store_const_tag(self.builder, addr, TAG_FUNCREF, v);
@@ -84,7 +84,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     let MkClosInsn { dst, fn_name, captures } = &**insn;
                     let d = self.ri(*dst);
                     let tok = fn_ref_token_at(self.func, self.block_idx, self.instr_idx);
-                    let baked = tok.map_or(crate::object::tokens::UNRESOLVED,
+                    let baked = tok.map_or(self.layout.unresolved_token,
                         |t| t.load(std::sync::atomic::Ordering::Relaxed));
                     let bv = self.builder.ins().iconst(types::I32, baked as i64);
                     let (np, nl) = self.str_val(fn_name);
@@ -106,7 +106,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     let ret  = self.builder.inst_results(inst)[0]; self.check(ret);
                     // add-gc-safepoint-jit : post-CallIndirect
                     // safepoint, see Instruction::Call for rationale.
-                    emit_safepoint_check(self.builder, self.ctx_val, self.frame_val, self.hr_check_safepoint_slow);
+                    emit_safepoint_check(self.builder, self.layout, self.ctx_val, self.frame_val, self.hr_check_safepoint_slow);
                 }
             _ => anyhow::bail!("tr_call: unexpected opcode in category dispatch"),
         }
@@ -145,6 +145,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         // add-gc-safepoint-jit : post-Call safepoint
         // — long callees may yield to a GC request that arrived
         // partway through; the caller catches it on return.
-        emit_safepoint_check(self.builder, self.ctx_val, self.frame_val, self.hr_check_safepoint_slow);
+        emit_safepoint_check(self.builder, self.layout, self.ctx_val, self.frame_val, self.hr_check_safepoint_slow);
     }
 }

@@ -104,78 +104,91 @@ pub struct HelperIds {
     pub struct_field_set_prim: FuncId,
 }
 
-// ─── register_symbols ───────────────────────────────────────────────────────
+// ─── helper_symbols / register_symbol_span ──────────────────────────────────
 
-/// Bind every helper's Cranelift import name to its `extern "C"` function pointer
-/// in the given `JITBuilder`. Must be called once during `compile_module`
-/// before constructing the `JITModule`.
-pub fn register_symbols(builder: &mut JITBuilder) {
-    macro_rules! reg {
+/// Return the full table of runtime helper symbols (`jit_*`) as pure C ABI
+/// [`z42_abi::jit::JitSymbol`] descriptors.
+pub fn helper_symbols() -> Vec<z42_abi::jit::JitSymbol> {
+    use core::ffi::c_void;
+    use z42_abi::jit::JitSymbol;
+    let mut out = Vec::with_capacity(80);
+    macro_rules! sym {
         ($name:expr, $fn:expr) => {
-            builder.symbol($name, $fn as *const u8);
+            out.push(JitSymbol::new($name, $fn as *const c_void));
         };
     }
     // value
-    reg!("jit_const_i32",     value::jit_const_i32);
-    reg!("jit_const_i64",     value::jit_const_i64);
-    reg!("jit_const_f64",     value::jit_const_f64);
-    reg!("jit_const_bool",    value::jit_const_bool);
-    reg!("jit_const_char",    value::jit_const_char);
-    reg!("jit_const_null",    value::jit_const_null);
-    reg!("jit_const_str",     value::jit_const_str);
-    reg!("jit_copy",          value::jit_copy);
-    reg!("jit_str_concat",    value::jit_str_concat);
-    reg!("jit_to_str",        value::jit_to_str);
-    reg!("jit_get_bool",      value::jit_get_bool);
+    sym!("jit_const_i32",     value::jit_const_i32);
+    sym!("jit_const_i64",     value::jit_const_i64);
+    sym!("jit_const_f64",     value::jit_const_f64);
+    sym!("jit_const_bool",    value::jit_const_bool);
+    sym!("jit_const_char",    value::jit_const_char);
+    sym!("jit_const_null",    value::jit_const_null);
+    sym!("jit_const_str",     value::jit_const_str);
+    sym!("jit_copy",          value::jit_copy);
+    sym!("jit_str_concat",    value::jit_str_concat);
+    sym!("jit_to_str",        value::jit_to_str);
+    sym!("jit_get_bool",      value::jit_get_bool);
     // control
-    reg!("jit_throw",         control::jit_throw);
-    reg!("jit_install_catch", control::jit_install_catch);
-    reg!("jit_match_catch_type", control::jit_match_catch_type);
-    reg!("jit_check_safepoint_slow", control::jit_check_safepoint_slow);
-    reg!("jit_stack_overflow",       control::jit_stack_overflow);
-    reg!("jit_fatal_pending",        control::jit_fatal_pending);
-    register_symbols_arith(builder);   // arith（分组注册——本函数在 fnlines 账本上，别再长）
+    sym!("jit_throw",         control::jit_throw);
+    sym!("jit_install_catch", control::jit_install_catch);
+    sym!("jit_match_catch_type", control::jit_match_catch_type);
+    sym!("jit_check_safepoint_slow", control::jit_check_safepoint_slow);
+    sym!("jit_stack_overflow",       control::jit_stack_overflow);
+    sym!("jit_fatal_pending",        control::jit_fatal_pending);
+    push_helper_symbols_arith(&mut out);
     // call
-    reg!("jit_call",          call::jit_call);
-    reg!("jit_call_mta",      call::jit_call_mta);
-    reg!("jit_builtin",       call::jit_builtin);
-    reg!("jit_native_module", call::jit_native_module);
+    sym!("jit_call",          call::jit_call);
+    sym!("jit_call_mta",      call::jit_call_mta);
+    sym!("jit_builtin",       call::jit_builtin);
+    sym!("jit_native_module", call::jit_native_module);
     // array
-    reg!("jit_array_new",     array::jit_array_new);
-    reg!("jit_array_new_lit", array::jit_array_new_lit);
-    reg!("jit_array_get",     array::jit_array_get);
-    reg!("jit_array_data_opt", array::jit_array_data_opt);
-    reg!("jit_array_ref_data_opt", array::jit_array_ref_data_opt);
-    reg!("jit_array_set",     array::jit_array_set);
-    reg!("jit_array_len",     array::jit_array_len);
+    sym!("jit_array_new",     array::jit_array_new);
+    sym!("jit_array_new_lit", array::jit_array_new_lit);
+    sym!("jit_array_get",     array::jit_array_get);
+    sym!("jit_array_data_opt", array::jit_array_data_opt);
+    sym!("jit_array_ref_data_opt", array::jit_array_ref_data_opt);
+    sym!("jit_array_set",     array::jit_array_set);
+    sym!("jit_array_len",     array::jit_array_len);
     // object
-    reg!("jit_obj_new",       object::jit_obj_new);
-    reg!("jit_typeof",        object::jit_typeof);
-    reg!("jit_default_of",    object::jit_default_of);
-    reg!("jit_method_type_arg", object::jit_method_type_arg);
-    reg!("jit_load_method_witness", object::jit_load_method_witness);
-    reg!("jit_method_struct_alloc", struct_ops::jit_method_struct_alloc);
-    reg!("jit_method_default", object::jit_method_default);
-    reg!("jit_convert",       object::jit_convert);
-    reg!("jit_field_get",     object_field::jit_field_get);
-    reg!("jit_field_set",     object_field::jit_field_set);
-    reg!("jit_is_instance",   object::jit_is_instance);
-    reg!("jit_as_cast",       object::jit_as_cast);
-    reg!("jit_static_get",    object::jit_static_get);
-    reg!("jit_static_set",    object::jit_static_set);
+    sym!("jit_obj_new",       object::jit_obj_new);
+    sym!("jit_typeof",        object::jit_typeof);
+    sym!("jit_default_of",    object::jit_default_of);
+    sym!("jit_method_type_arg", object::jit_method_type_arg);
+    sym!("jit_load_method_witness", object::jit_load_method_witness);
+    sym!("jit_method_struct_alloc", struct_ops::jit_method_struct_alloc);
+    sym!("jit_method_default", object::jit_method_default);
+    sym!("jit_convert",       object::jit_convert);
+    sym!("jit_field_get",     object_field::jit_field_get);
+    sym!("jit_field_set",     object_field::jit_field_set);
+    sym!("jit_is_instance",   object::jit_is_instance);
+    sym!("jit_as_cast",       object::jit_as_cast);
+    sym!("jit_static_get",    object::jit_static_get);
+    sym!("jit_static_set",    object::jit_static_set);
     // vcall
-    reg!("jit_vcall",         vcall::jit_vcall);
-    reg!("jit_vcall_mta",     vcall::jit_vcall_mta);
+    sym!("jit_vcall",         vcall::jit_vcall);
+    sym!("jit_vcall_mta",     vcall::jit_vcall_mta);
     // closure
-    reg!("jit_load_fn",       closure::jit_load_fn);
-    reg!("jit_mk_clos",       closure::jit_mk_clos);
-    reg!("jit_call_indirect", closure::jit_call_indirect);
+    sym!("jit_load_fn",       closure::jit_load_fn);
+    sym!("jit_mk_clos",       closure::jit_mk_clos);
+    sym!("jit_call_indirect", closure::jit_call_indirect);
     // add-struct-jit-value-path (P5): struct value-type instruction helpers
-    reg!("jit_struct_alloc",          struct_ops::jit_struct_alloc);
-    reg!("jit_struct_copy",           struct_ops::jit_struct_copy);
-    reg!("jit_struct_copy_dynamic",   struct_ops::jit_struct_copy_dynamic);
-    reg!("jit_struct_field_get_prim", struct_ops::jit_struct_field_get_prim);
-    reg!("jit_struct_field_set_prim", struct_ops::jit_struct_field_set_prim);
+    sym!("jit_struct_alloc",          struct_ops::jit_struct_alloc);
+    sym!("jit_struct_copy",           struct_ops::jit_struct_copy);
+    sym!("jit_struct_copy_dynamic",   struct_ops::jit_struct_copy_dynamic);
+    sym!("jit_struct_field_get_prim", struct_ops::jit_struct_field_get_prim);
+    sym!("jit_struct_field_set_prim", struct_ops::jit_struct_field_set_prim);
+    out
+}
+
+/// Bind a slice of [`z42_abi::jit::JitSymbol`] descriptors into a Cranelift `JITBuilder`.
+pub fn register_symbol_span(builder: &mut JITBuilder, symbols: &[z42_abi::jit::JitSymbol]) {
+    for sym in symbols {
+        // SAFETY: entries come from `helper_symbols()` (static UTF-8 names & function pointers).
+        if let Some(name) = unsafe { sym.name() } {
+            builder.symbol(name, sym.addr.cast::<u8>());
+        }
+    }
 }
 
 // ─── declare_imports ────────────────────────────────────────────────────────
@@ -336,37 +349,39 @@ pub(crate) struct ArithImports {
     pub add_str_u64: FuncId,
 }
 
-fn register_symbols_arith(builder: &mut JITBuilder) {
-    macro_rules! reg {
+fn push_helper_symbols_arith(out: &mut Vec<z42_abi::jit::JitSymbol>) {
+    use core::ffi::c_void;
+    use z42_abi::jit::JitSymbol;
+    macro_rules! sym {
         ($name:expr, $fn:expr) => {
-            builder.symbol($name, $fn as *const u8);
+            out.push(JitSymbol::new($name, $fn as *const c_void));
         };
     }
-    reg!("jit_add", arith::jit_add);
-    reg!("jit_sub", arith::jit_sub);
-    reg!("jit_mul", arith::jit_mul);
-    reg!("jit_div", arith::jit_div);
-    reg!("jit_rem", arith::jit_rem);
-    reg!("jit_eq", arith::jit_eq);
-    reg!("jit_ne", arith::jit_ne);
-    reg!("jit_lt", arith::jit_lt);
-    reg!("jit_le", arith::jit_le);
-    reg!("jit_gt", arith::jit_gt);
-    reg!("jit_ge", arith::jit_ge);
-    reg!("jit_and", arith::jit_and);
-    reg!("jit_or", arith::jit_or);
-    reg!("jit_not", arith::jit_not);
-    reg!("jit_neg", arith::jit_neg);
-    reg!("jit_bit_and", arith::jit_bit_and);
-    reg!("jit_bit_or", arith::jit_bit_or);
-    reg!("jit_bit_xor", arith::jit_bit_xor);
-    reg!("jit_bit_not", arith::jit_bit_not);
-    reg!("jit_shl", arith::jit_shl);
-    reg!("jit_shr", arith::jit_shr);
-    reg!("jit_eq_str", arith::jit_eq_str);
-    reg!("jit_add_str", arith::jit_add_str);
-    reg!("jit_to_str_u64", value::jit_to_str_u64);
-    reg!("jit_add_str_u64", arith::jit_add_str_u64);
+    sym!("jit_add", arith::jit_add);
+    sym!("jit_sub", arith::jit_sub);
+    sym!("jit_mul", arith::jit_mul);
+    sym!("jit_div", arith::jit_div);
+    sym!("jit_rem", arith::jit_rem);
+    sym!("jit_eq", arith::jit_eq);
+    sym!("jit_ne", arith::jit_ne);
+    sym!("jit_lt", arith::jit_lt);
+    sym!("jit_le", arith::jit_le);
+    sym!("jit_gt", arith::jit_gt);
+    sym!("jit_ge", arith::jit_ge);
+    sym!("jit_and", arith::jit_and);
+    sym!("jit_or", arith::jit_or);
+    sym!("jit_not", arith::jit_not);
+    sym!("jit_neg", arith::jit_neg);
+    sym!("jit_bit_and", arith::jit_bit_and);
+    sym!("jit_bit_or", arith::jit_bit_or);
+    sym!("jit_bit_xor", arith::jit_bit_xor);
+    sym!("jit_bit_not", arith::jit_bit_not);
+    sym!("jit_shl", arith::jit_shl);
+    sym!("jit_shr", arith::jit_shr);
+    sym!("jit_eq_str", arith::jit_eq_str);
+    sym!("jit_add_str", arith::jit_add_str);
+    sym!("jit_to_str_u64", value::jit_to_str_u64);
+    sym!("jit_add_str_u64", arith::jit_add_str_u64);
 }
 
 fn declare_arith(jit: &mut JITModule) -> Result<ArithImports> {

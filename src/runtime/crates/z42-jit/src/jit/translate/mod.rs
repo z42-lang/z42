@@ -17,7 +17,6 @@ use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData};
 use cranelift_codegen::ir::types;
 use cranelift_codegen::ir::condcodes::IntCC;
 use crate::zpkg::IrType;
-use crate::object::tokens::TypeKeyCell;
 use cranelift_codegen::Context;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{FuncId, Module as CraneliftModule};
@@ -93,6 +92,7 @@ use emit_fc::*;
 pub fn translate_function(
     jit:          &mut JITModule,
     helper_ids:   &HelperIds,
+    layout:       &z42_abi::jit::JitVmLayout,
     z42_func:     &Function,
     _func_max_reg: usize,
     func_id:      FuncId,
@@ -109,6 +109,7 @@ pub fn translate_function(
     callees:      &dyn crate::jit::compile::lookup::ForwardLookup,
     debug_promote: bool,
 ) -> Result<()> {
+    debug_assert_eq!(layout.value_stride, crate::jit::translate::reg_access::VALUE_STRIDE);
     let ptr     = jit.target_config().pointer_type();
 
     // Build Cranelift function signature: (frame_ptr, ctx_ptr) -> i8
@@ -235,8 +236,8 @@ pub fn translate_function(
     // add-gc-safepoint-jit : function-entry safepoint check.
     // A spawned worker that enters JIT-compiled code immediately after
     // spawn must respect a pending GC pause before touching any roots.
-    emit_stack_check(&mut builder, ptr, ctx_val, frame_val, hr_stack_overflow);
-    emit_safepoint_check(&mut builder, ctx_val, frame_val, hr_check_safepoint_slow);
+    emit_stack_check(&mut builder, ptr, layout, ctx_val, frame_val, hr_stack_overflow);
+    emit_safepoint_check(&mut builder, layout, ctx_val, frame_val, hr_check_safepoint_slow);
 
     // Register-file base for every inline slot access: `JitFrame::regs_ptr`
     // (`frame.regs.as_mut_ptr()`, the frame's first field), one load per call.
@@ -244,7 +245,7 @@ pub fn translate_function(
     // stays valid for the whole function (see `JitFrame::regs_ptr`).
     let regs_base = builder.ins().load(
         ptr, MemFlagsData::trusted(), frame_val,
-        crate::jit::runtime::frame::JIT_FRAME_REGS_PTR_OFFSET as i32,
+        layout.jit_frame_regs_ptr_offset,
     );
 
     // ── jit-unbox-regalloc Phase 2C: loop-carried integer residency ──────────
@@ -317,7 +318,7 @@ pub fn translate_function(
     // no spurious throw when the loop runs 0 times).
     // Registers written anywhere (never-reassigned check for both hoists below).
     let (hoisted_arrays, hoisted_fields, hoisted_ref_arrays) =
-        hoist::compute_hoists(&mut builder, z42_func, ptr, frame_val, ctx_val, regs_base,
+        hoist::compute_hoists(&mut builder, z42_func, layout, ptr, frame_val, ctx_val, regs_base,
             hr_array_data_opt, hr_array_ref_data, callees.barrier_bytes().is_some());
 
     // add-osr-loop-tiering: OSR variant — after the prologue (which cached
@@ -348,14 +349,14 @@ pub fn translate_function(
         // The legacy single-entry shortcut is preserved as `catch_info` for the
         // wildcard-only case so the unconditional jump path stays identical to
         // pre-fix behaviour. Typed / multi-catch goes through `catch_chain`.
-        let catch_chain: Vec<(cranelift_codegen::ir::Block, u32, Option<(&str, &TypeKeyCell)>)> =
+        let catch_chain: Vec<(cranelift_codegen::ir::Block, u32, Option<(&str, *const core::ffi::c_void)>)> =
             find_handler_entries(z42_func, block_idx).into_iter().map(|ei| {
                 let entry      = &z42_func.exception_table()[ei];
                 let catch_idx  = z42_func.blocks.iter().position(|b| b.label == entry.catch_label)
                     .expect("catch_label block must exist");
                 let ty = match entry.catch_type.as_deref() {
                     None | Some("*") => None,
-                    Some(t)          => Some((t, z42_func.catch_key(ei))),
+                    Some(t)          => Some((t, core::ptr::from_ref(z42_func.catch_key(ei)).cast::<core::ffi::c_void>())),
                 };
                 (cl_blocks[catch_idx], entry.catch_reg, ty)
             }).collect();
@@ -371,7 +372,7 @@ pub fn translate_function(
 
         let mut cache = RegCache::new();
         let mut cx = TxCtx {
-            builder: &mut builder, cache: &mut cache, func: z42_func,
+            builder: &mut builder, cache: &mut cache, func: z42_func, layout,
             promoted: &promoted, cl_blocks: &cl_blocks,
             regs_base, frame_val, ctx_val, ptr, block_idx, instr_idx: 0,
             catch_info, catch_chain: &catch_chain,

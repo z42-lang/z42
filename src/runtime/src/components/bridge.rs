@@ -19,6 +19,8 @@ pub use crate::vm::{VmContext, VM_CONTEXT_CCTORS_OFFSET,
 use crate::threads::safepoint::NativeParkGuard;
 use crate::components::abi::ExecutionCoreAbi;
 use crate::exec::{Engine, JitConfig, TierApi, TierBackend};
+#[cfg(feature = "jit")]
+pub use super::jit_layout::jit_vm_layout;
 #[cfg(feature = "debugger-hooks")]
 pub use crate::exec::engine::{
     DebugRegisterValue, DebugRegisters, DebugSnapshot, DebugStopReason, DebugThread, DebugThreadId,

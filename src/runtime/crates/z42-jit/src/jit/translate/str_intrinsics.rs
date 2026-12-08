@@ -57,7 +57,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn str_intrinsic_of_call(&self, insn: &CallInsn) -> Option<StrIntrinsic> {
         if !STR_INTRINSICS_SUPPORTED || !insn.method_type_args.is_empty() { return None; }
         let mid = method_id_at(self.func, self.block_idx, self.instr_idx);
-        if mid == crate::object::tokens::UNRESOLVED { return None; }
+        if mid == self.layout.unresolved_token { return None; }
         let k = StrIntrinsic::of_builtin(self.callees.forward_of_id(mid)?, self.callees.builtins())?;
         self.str_operands_ok(k, &insn.args).then_some(k)
     }
@@ -90,7 +90,6 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         &mut self, k: StrIntrinsic, dst: u32, operands: &[u32], gated: bool,
         slow: impl FnOnce(&mut Self),
     ) {
-        use crate::object::string::jit_layout as sl;
         let flags = MemFlagsData::trusted();
         let slow_blk = self.builder.create_block();
         let done_blk = self.builder.create_block();
@@ -105,12 +104,12 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
         // hdr = handle & mask; ASCII bit set?
         let bits = load_payload_i64(self.builder, recv_addr);
-        let hdr = self.builder.ins().band_imm_s(bits, sl::HANDLE_ADDR_MASK as i64);
-        let tflags = self.builder.ins().uload8(types::I32, flags, hdr, sl::FLAGS_OFFSET);
-        let ascii = self.builder.ins().band_imm_s(tflags, sl::ASCII_BIT as i64);
+        let hdr = self.builder.ins().band_imm_s(bits, self.layout.str_handle_addr_mask as i64);
+        let tflags = self.builder.ins().uload8(types::I32, flags, hdr, self.layout.str_flags_offset);
+        let ascii = self.builder.ins().band_imm_s(tflags, self.layout.str_ascii_bit as i64);
         self.continue_if(ascii, slow_blk);
 
-        let len = self.builder.ins().uload32(flags, hdr, sl::LEN_OFFSET);
+        let len = self.builder.ins().uload32(flags, hdr, self.layout.str_len_offset);
         let dst_addr = reg_addr(self.builder, self.regs_base, dst);
         match k {
             StrIntrinsic::Length => store_const_tag(self.builder, dst_addr, TAG_I64, len),
@@ -121,7 +120,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let in_range = self.builder.ins().icmp(IntCC::UnsignedLessThan, idx, len);
                 self.continue_if(in_range, slow_blk);
                 let at = self.builder.ins().iadd(hdr, idx);
-                let byte = self.builder.ins().uload8(types::I32, flags, at, sl::DATA_OFFSET);
+                let byte = self.builder.ins().uload8(types::I32, flags, at, self.layout.str_data_offset);
                 store_const_tag(self.builder, dst_addr, TAG_CHAR, byte);
             }
         }
@@ -138,12 +137,11 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     /// cctor registry are zero. The registry pointer is read off the context
     /// parameter (`JitHead::cctors`, set at the context's construction — never null).
     fn emit_module_init_gate(&mut self, slow_blk: cranelift_codegen::ir::Block) {
-        use crate::metadata::statics::CctorRegistry;
         let flags = MemFlagsData::trusted();
         let reg = self.builder.ins().load(self.ptr, flags, self.ctx_val,
-            crate::components::bridge::VM_CONTEXT_CCTORS_OFFSET as i32);
-        let pending = self.builder.ins().load(types::I64, flags, reg, CctorRegistry::MODULE_PENDING_OFFSET as i32);
-        let failed = self.builder.ins().load(types::I64, flags, reg, CctorRegistry::MODULE_FAILED_OFFSET as i32);
+            self.layout.vm_cctors_offset);
+        let pending = self.builder.ins().load(types::I64, flags, reg, self.layout.cctor_module_pending_offset);
+        let failed = self.builder.ins().load(types::I64, flags, reg, self.layout.cctor_module_failed_offset);
         let any = self.builder.ins().bor(pending, failed);
         let next = self.builder.create_block();
         self.builder.ins().brif(any, slow_blk, &[], next, &[]);

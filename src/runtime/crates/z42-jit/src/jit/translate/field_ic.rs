@@ -36,8 +36,7 @@
 use super::*;
 use super::ctx::TxCtx;
 use cranelift_codegen::ir::{Block, BlockArg, Value as CValue};
-use crate::metadata::dispatch::{FieldIC, FieldICEntry, FIELD_IC_GUARD_MASK};
-use crate::object::{ref_word, FieldLoc};
+use crate::metadata::dispatch::{FieldIC, FieldICEntry};
 
 /// The inline layout (`obj_jit_layout`) is spelled for 64-bit handles only.
 pub(super) const FIELD_IC_SUPPORTED: bool = cfg!(target_pointer_width = "64");
@@ -51,19 +50,19 @@ pub(super) enum InlineCell {
 
 impl InlineCell {
     /// The `FieldLoc` kind byte an IC entry must carry for this site to take the native path.
-    pub(super) fn ic_kind(self) -> u8 {
+    pub(super) fn ic_kind(self, layout: &z42_abi::jit::JitVmLayout) -> u8 {
         match self {
             InlineCell::Prim(p) => p.field_tag,
-            InlineCell::Ref => FieldLoc::KIND_REF,
+            InlineCell::Ref => layout.field_loc_kind_ref,
         }
     }
 
     /// From the static type of the register a `FieldGet` writes / a `FieldSet` stores.
-    pub(super) fn of_reg(func: &Function, reg: u32) -> Option<InlineCell> {
+    pub(super) fn of_reg(func: &Function, reg: u32, layout: &z42_abi::jit::JitVmLayout) -> Option<InlineCell> {
         if !FIELD_IC_SUPPORTED {
             return None;
         }
-        if let Some(p) = field_prim_kind(func, reg) {
+        if let Some(p) = field_prim_kind(func, reg, layout) {
             return Some(InlineCell::Prim(p));
         }
         (is_typed(func, reg, IrType::Ref) || is_typed(func, reg, IrType::Str)).then_some(InlineCell::Ref)
@@ -77,10 +76,10 @@ pub(super) type HoistedFields = std::collections::HashMap<(u32, String, u8), (CV
 /// The guard: `regs[obj]` is an object whose `TypeId` `ic`'s entry 0 caches with cell kind `kind`
 /// → jump to `hit(hdr, off)`; anything else jumps to `miss`. Leaves the builder in no block.
 pub(super) fn emit_guard(
-    b: &mut FunctionBuilder, ptr: cranelift_codegen::ir::Type, regs_base: CValue, obj: u32,
+    b: &mut FunctionBuilder, layout: &z42_abi::jit::JitVmLayout,
+    ptr: cranelift_codegen::ir::Type, regs_base: CValue, obj: u32,
     entry: *const FieldICEntry, kind: u8, hit: Block, miss: Block,
 ) {
-    use crate::object::obj_jit_layout as ol;
     let flags = MemFlagsData::trusted();
     let addr = reg_addr(b, regs_base, obj);
     let tag = load_tag(b, addr);
@@ -89,17 +88,17 @@ pub(super) fn emit_guard(
     b.ins().brif(is_obj, next, &[], miss, &[]);
     b.switch_to_block(next);
     let bits = load_payload_i64(b, addr);
-    let hdr = b.ins().band_imm_s(bits, ol::HANDLE_ADDR_MASK as i64);
-    let td = b.ins().load(types::I64, flags, hdr, ol::TYPE_DESC_OFFSET);
-    let tid = b.ins().uload32(flags, td, ol::TYPE_ID_OFFSET);
+    let hdr = b.ins().band_imm_s(bits, layout.obj_handle_addr_mask as i64);
+    let td = b.ins().load(types::I64, flags, hdr, layout.obj_type_desc_offset);
+    let tid = b.ins().uload32(flags, td, layout.obj_type_id_offset);
     let icp = b.ins().iconst(ptr, entry as i64);
     // One relaxed load of the packed (TypeId, FieldLoc) word — the pair is never torn.
     let entry = b.ins().load(types::I64, flags, icp, 0);
-    let masked = b.ins().band_imm_s(entry, FIELD_IC_GUARD_MASK as i64);
+    let masked = b.ins().band_imm_s(entry, layout.field_ic_guard_mask as i64);
     let tid_hi = b.ins().ishl_imm_u(tid, 32);
     let want = b.ins().bor_imm_u(tid_hi, kind as i64);
     let ok = b.ins().icmp(IntCC::Equal, masked, want);
-    let shifted = b.ins().ushr_imm_u(entry, FieldLoc::OFFSET_SHIFT as i64);
+    let shifted = b.ins().ushr_imm_u(entry, layout.field_loc_offset_shift as i64);
     let off = b.ins().band_imm_u(shifted, 0xFFFF);
     b.ins().brif(ok, hit, &[BlockArg::Value(hdr), BlockArg::Value(off)], miss, &[]);
 }
@@ -118,7 +117,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     pub(super) fn emit_field_get(&mut self, insn: &FieldGetInsn) {
         let FieldGetInsn { dst, obj, field_name } = insn;
         let ic = field_ic_ptr_at(self.func, self.block_idx, self.instr_idx);
-        let cell = InlineCell::of_reg(self.func, *dst).filter(|_| !ic.is_null());
+        let cell = InlineCell::of_reg(self.func, *dst, self.layout).filter(|_| !ic.is_null());
         let Some(cell) = cell else { return self.field_get_slow(insn, ic) };
 
         let fast = cell_block(self.builder);
@@ -132,23 +131,23 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let cell_addr = self.builder.ins().iadd(hdr, off);
         let dst_addr = reg_addr(self.builder, self.regs_base, *dst);
         let flags = MemFlagsData::trusted();
-        let fields_off = crate::object::obj_jit_layout::FIELDS_OFFSET;
+        let fields_off = self.layout.obj_fields_offset;
         match cell {
             InlineCell::Prim(fk) => self.emit_primitive_field_load(fk, cell_addr, dst_addr),
             InlineCell::Ref => {
                 // Acquire-load the word, decode its kind; kind 7 (a boxed value) → helper.
                 let word_addr = self.builder.ins().iadd_imm_s(cell_addr, fields_off as i64);
                 let raw = self.builder.ins().atomic_load(types::I64, flags, word_addr);
-                let kind = self.builder.ins().band_imm_u(raw, ref_word::KIND_MASK as i64);
-                let table = self.builder.ins().iconst(self.ptr, ref_word::KIND_TO_VALUE_TAG.as_ptr() as i64);
+                let kind = self.builder.ins().band_imm_u(raw, self.layout.ref_word_kind_mask as i64);
+                let table = self.builder.ins().iconst(self.ptr, self.layout.kind_to_value_tag_ptr as i64);
                 let tag_addr = self.builder.ins().iadd(table, kind);
                 let tag = self.builder.ins().load(types::I8, flags, tag_addr, 0);
                 let tag_w = self.builder.ins().uextend(types::I32, tag);
-                let boxed = self.builder.ins().icmp_imm_u(IntCC::Equal, tag_w, ref_word::SLOW_PATH_TAG as i64);
+                let boxed = self.builder.ins().icmp_imm_u(IntCC::Equal, tag_w, self.layout.ref_word_slow_path_tag as i64);
                 let store_blk = self.builder.create_block();
                 self.builder.ins().brif(boxed, slow, &[], store_blk, &[]);
                 self.builder.switch_to_block(store_blk);
-                let payload = self.builder.ins().band_imm_s(raw, !(ref_word::KIND_MASK as i64));
+                let payload = self.builder.ins().band_imm_s(raw, !(self.layout.ref_word_kind_mask as i64));
                 store_tagged(self.builder, dst_addr, tag, payload);
             }
         }
@@ -166,7 +165,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         if !FIELD_IC_SUPPORTED || !insn.method_type_args.is_empty() {
             return self.emit_call_helper(insn);
         }
-        let Some(cell) = field_prim_kind(self.func, insn.dst) else {
+        let Some(cell) = field_prim_kind(self.func, insn.dst, self.layout) else {
             return self.emit_call_helper(insn);
         };
         let id = method_id_at(self.func, self.block_idx, self.instr_idx);
@@ -187,14 +186,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let stale = self.builder.ins().icmp(IntCC::NotEqual, ready, current);
         self.continue_unless(stale, slow);
 
-        emit_guard(self.builder, self.ptr, self.regs_base, *obj, reader.entry, cell.field_tag, fast, slow);
+        emit_guard(self.builder, self.layout, self.ptr, self.regs_base, *obj, reader.entry, cell.field_tag, fast, slow);
         self.builder.switch_to_block(fast);
         let hdr = self.builder.block_params(fast)[0];
         let off = self.builder.block_params(fast)[1];
         let addr = self.builder.ins().iadd(hdr, off);
         let dst = reg_addr(self.builder, self.regs_base, insn.dst);
         self.emit_primitive_field_load(cell, addr, dst);
-        emit_safepoint_check(self.builder, self.ctx_val, self.frame_val, self.hr_check_safepoint_slow);
+        emit_safepoint_check(self.builder, self.layout, self.ctx_val, self.frame_val, self.hr_check_safepoint_slow);
         self.builder.ins().jump(done, &[]);
 
         self.builder.switch_to_block(slow);
@@ -208,7 +207,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         if !FIELD_IC_SUPPORTED || !insn.args.is_empty() || !insn.method_type_args.is_empty() {
             return self.emit_vcall_helper(insn);
         }
-        let Some(cell) = field_prim_kind(self.func, insn.dst) else {
+        let Some(cell) = field_prim_kind(self.func, insn.dst, self.layout) else {
             return self.emit_vcall_helper(insn);
         };
         let ic = vcall_ic_ptr_at(self.func, self.block_idx, self.instr_idx);
@@ -222,7 +221,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let fast = cell_block(self.builder);
         let slow = self.builder.create_block();
         let done = self.builder.create_block();
-        emit_guard(self.builder, self.ptr, self.regs_base, insn.obj, &ic.field_reader, cell.field_tag, fast, slow);
+        emit_guard(self.builder, self.layout, self.ptr, self.regs_base, insn.obj, &ic.field_reader, cell.field_tag, fast, slow);
         self.builder.switch_to_block(fast);
         let hdr = self.builder.block_params(fast)[0];
         let off = self.builder.block_params(fast)[1];
@@ -239,7 +238,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
     fn emit_primitive_field_load(&mut self, cell: FieldPrim, addr: CValue, dst: CValue) {
         let flags = MemFlagsData::trusted();
-        let offset = crate::object::obj_jit_layout::FIELDS_OFFSET;
+        let offset = self.layout.obj_fields_offset;
         let raw = self.builder.ins().load(cell.load_ty, flags, addr, offset);
         let payload = match cell.ext {
             FieldExt::Sext => self.builder.ins().sextend(types::I64, raw),
@@ -263,7 +262,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let FieldSetInsn { obj, field_name, val } = insn;
         let ic = field_ic_ptr_at(self.func, self.block_idx, self.instr_idx);
         let barrier = self.callees.barrier_bytes();
-        let cell = InlineCell::of_reg(self.func, *val)
+        let cell = InlineCell::of_reg(self.func, *val, self.layout)
             .filter(|_| !ic.is_null())
             // A reference store needs the heap's barrier gate.
             .filter(|c| matches!(c, InlineCell::Prim(_)) || barrier.is_some());
@@ -280,7 +279,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let cell_addr = self.builder.ins().iadd(hdr, off);
         let val_addr = reg_addr(self.builder, self.regs_base, *val);
         let flags = MemFlagsData::trusted();
-        let fields_off = crate::object::obj_jit_layout::FIELDS_OFFSET;
+        let fields_off = self.layout.obj_fields_offset;
         match cell {
             InlineCell::Prim(fk) => {
                 if fk.ext == FieldExt::Float {
@@ -310,14 +309,14 @@ impl<'a, 'b> TxCtx<'a, 'b> {
     /// field were hoisted (re-checking per access only when the hoist did not match), else from a
     /// per-access guard. Misses go to `slow`.
     fn enter_cell(&mut self, obj: u32, field_name: &str, cell: InlineCell, ic: *const FieldIC, fast: Block, slow: Block) {
-        let kind = cell.ic_kind();
+        let kind = cell.ic_kind(self.layout);
         if let Some(&(hdr, off)) = self.hoisted_fields.get(&(obj, field_name.to_string(), kind)) {
             let guard = self.builder.create_block();
             let missed = self.builder.ins().icmp_imm_s(IntCC::SignedLessThan, off, 0);
             self.builder.ins().brif(missed, guard, &[], fast, &[BlockArg::Value(hdr), BlockArg::Value(off)]);
             self.builder.switch_to_block(guard);
         }
-        emit_guard(self.builder, self.ptr, self.regs_base, obj, ic.cast(), kind, fast, slow);
+        emit_guard(self.builder, self.layout, self.ptr, self.regs_base, obj, ic.cast(), kind, fast, slow);
     }
 
     /// The reference store's fast path, at `cell_addr + FIELDS_OFFSET` of the owner at `hdr`; the
@@ -326,22 +325,21 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         &mut self, hdr: CValue, cell_addr: CValue, val_addr: CValue,
         mode: *const std::sync::atomic::AtomicU8, promo: *const std::sync::atomic::AtomicU8, slow: Block,
     ) {
-        use crate::object::obj_jit_layout as ol;
         let flags = MemFlagsData::trusted();
         // word = payload | kind (a null's word is 0); unencodable → helper.
         let vtag = load_tag(self.builder, val_addr);
         let vtag_w = self.builder.ins().uextend(types::I64, vtag);
-        let table = self.builder.ins().iconst(self.ptr, ref_word::VALUE_TAG_TO_KIND.as_ptr() as i64);
+        let table = self.builder.ins().iconst(self.ptr, self.layout.value_tag_to_kind_ptr as i64);
         let kaddr = self.builder.ins().iadd(table, vtag_w);
         let kind = self.builder.ins().uload8(types::I64, flags, kaddr, 0);
-        let bad = self.builder.ins().icmp_imm_u(IntCC::Equal, kind, ref_word::SLOW_PATH_KIND as i64);
+        let bad = self.builder.ins().icmp_imm_u(IntCC::Equal, kind, self.layout.ref_word_slow_path_kind as i64);
         self.continue_unless(bad, slow);
         let payload = load_payload_i64(self.builder, val_addr);
         let tagged = self.builder.ins().bor(payload, kind);
         let zero = self.builder.ins().iconst(types::I64, 0);
         let word = self.builder.ins().select(kind, tagged, zero);
         // An SATB mark is running → the helper records the overwritten word.
-        let marking_addr = self.builder.ins().iconst(self.ptr, crate::gc::satb::marking_heaps_addr() as i64);
+        let marking_addr = self.builder.ins().iconst(self.ptr, self.layout.satb_marking_heaps_addr as i64);
         let marking = self.builder.ins().load(self.ptr, flags, marking_addr, 0);
         self.continue_unless(marking, slow);
 
@@ -354,16 +352,16 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let mode_addr = self.builder.ins().iconst(self.ptr, mode as i64);
         let mode_v = self.builder.ins().uload8(types::I32, flags, mode_addr, 0);
         let generational = self.builder.ins().icmp_imm_u(
-            IntCC::Equal, mode_v, crate::gc::GcMode::GenerationalMarkSweep as i64);
+            IntCC::Equal, mode_v, self.layout.gc_mode_generational as i64);
         let owner_chk = self.builder.create_block();
         self.builder.ins().brif(generational, owner_chk, &[], store, &[]);
         self.builder.switch_to_block(owner_chk);
         let promo_addr = self.builder.ins().iconst(self.ptr, promo as i64);
         let promo_v = self.builder.ins().uload8(types::I32, flags, promo_addr, 0);
-        let tt = self.builder.ins().uload8(types::I32, flags, hdr, ol::TYPE_TAG_OFFSET);
+        let tt = self.builder.ins().uload8(types::I32, flags, hdr, self.layout.obj_type_tag_offset);
         let age = self.age_of(tt);
         let old = self.builder.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, age, promo_v);
-        let remembered = self.builder.ins().band_imm_u(tt, ol::REMEMBERED_BIT);
+        let remembered = self.builder.ins().band_imm_u(tt, self.layout.obj_remembered_bit);
         let not_remembered = self.builder.ins().icmp_imm_u(IntCC::Equal, remembered, 0);
         let needs_value = self.builder.ins().band(old, not_remembered);
         let value_chk = self.builder.create_block();
@@ -371,16 +369,16 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         // The owner is old and unremembered: only a young value needs the barrier. An array's age
         // is in its region entry, not a var-block header → helper.
         self.builder.switch_to_block(value_chk);
-        let is_array = self.builder.ins().icmp_imm_u(IntCC::Equal, kind, ref_word::RK_ARRAY as i64);
+        let is_array = self.builder.ins().icmp_imm_u(IntCC::Equal, kind, self.layout.ref_word_rk_array as i64);
         self.continue_unless(is_array, slow);
-        let vhdr = self.builder.ins().band_imm_s(payload, ol::HANDLE_ADDR_MASK as i64);
-        let vtt = self.builder.ins().uload8(types::I32, flags, vhdr, ol::TYPE_TAG_OFFSET);
+        let vhdr = self.builder.ins().band_imm_s(payload, self.layout.obj_handle_addr_mask as i64);
+        let vtt = self.builder.ins().uload8(types::I32, flags, vhdr, self.layout.obj_type_tag_offset);
         let vage = self.age_of(vtt);
         let young = self.builder.ins().icmp(IntCC::UnsignedLessThan, vage, promo_v);
         self.builder.ins().brif(young, slow, &[], store, &[]);
 
         self.builder.switch_to_block(store);
-        let addr = self.builder.ins().iadd_imm_s(cell_addr, ol::FIELDS_OFFSET as i64);
+        let addr = self.builder.ins().iadd_imm_s(cell_addr, self.layout.obj_fields_offset as i64);
         if cfg!(target_arch = "x86_64") {
             // x86-64 is TSO: a plain store is a release store (`atomic_store` would add `mfence`).
             self.builder.ins().store(flags, word, addr, 0);
@@ -391,9 +389,8 @@ impl<'a, 'b> TxCtx<'a, 'b> {
 
     /// `gen_age` out of a block header's `type_tag` byte (as i32).
     fn age_of(&mut self, tt: CValue) -> CValue {
-        use crate::object::obj_jit_layout as ol;
-        let shifted = self.builder.ins().ushr_imm_u(tt, ol::AGE_SHIFT);
-        self.builder.ins().band_imm_u(shifted, ol::AGE_MASK)
+        let shifted = self.builder.ins().ushr_imm_u(tt, self.layout.obj_age_shift);
+        self.builder.ins().band_imm_u(shifted, self.layout.obj_age_mask)
     }
 
     /// Continue in a fresh block when `cond` is zero; branch to `otherwise` when it is not.

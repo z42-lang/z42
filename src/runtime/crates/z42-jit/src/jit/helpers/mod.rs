@@ -33,7 +33,7 @@ pub mod struct_ops;
 pub mod value;
 pub mod vcall;
 
-pub use registry::{declare_imports, register_symbols, HelperIds};
+pub use registry::{declare_imports, helper_symbols, register_symbol_span, HelperIds};
 
 use crate::metadata::Module;
 use crate::object::Value;

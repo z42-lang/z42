@@ -20,7 +20,7 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         if is_int_cmp(self.func, a, b) {
             // fix-u64-semantics: 任一侧静态 U64 ⇒ Unsigned `IntCC`（判据与 interp
             // 分派点同源 scalar::pair_u64）。动态 guard/回落在下方，保持 signed。
-            let unsigned = crate::exec::ops::scalar::pair_u64(&self.func.reg_types, a, b);
+            let unsigned = pair_u64(&self.func.reg_types, a, b);
             emit_i64_cmp(self.builder, self.regs_base, self.cache, self.promoted, dst, a, b, kind, unsigned);
         } else if is_f64_cmp(self.func, a, b) {
             emit_f64_cmp(self.builder, self.regs_base, self.promoted, dst, a, b, kind);
