@@ -22,14 +22,14 @@ string _announceTestBundle(string root, string filter, string rid, int shardK, i
 // Assemble a browser-servable dir that runs the SAME test bundle through the
 // wasm-embedded VM (z42_wasm.runTestApp → Host::run_app → agent). Only builds +
 // assembles; RUN is _runWasmTesthost (Playwright).
-string _buildWasmTesthost(string root, string filter, int shardK, int shardN) {
+string _buildWasmTesthost(string root, string filter, int shardK, int shardN, string rtOverride = "") {
     // Same bundle as desktop; cases whose `requires-caps` the wasm VM lacks are skipped
     // on-device by BundleRunner.
     string manifest = _announceTestBundle(root, filter, "browser-wasm", shardK, shardN);
     if (manifest.Length == 0) { return ""; }
 
     string outDir = _wasmDeployDir(root);
-    int ac = _z42bBuildDeployable(root, manifest, "browser-wasm", outDir);
+    int ac = _z42bBuildDeployable(root, manifest, "browser-wasm", outDir, rtOverride);
     if (ac != 0) { ConsoleError.WriteLine("error: z42b build/stage wasm deployable failed"); return ""; }
 
     Console.WriteLine("  wasm test-host → " + outDir);
@@ -100,12 +100,12 @@ int _z42bDeviceEnv(string root, string manifestPath, string rid, string destDir,
 // Have z42b assemble the {app,libs,bundle} deployable and bed the prebuilt runtime pack into the
 // host project. The runtime pack is env Z42_RUNTIME_DIR (an SDK install, a CI package dir, …) or,
 // when unset, one xtask builds from source (_buildDeviceRuntime).
-int _z42bBuildDeployable(string root, string manifestPath, string rid, string destDir) {
+int _z42bBuildDeployable(string root, string manifestPath, string rid, string destDir, string rtOverride = "") {
     string cat = _ridCategory(rid);
     // 宿主工程副本（test/app/device_host.z42）：runtime pack 铺进这里。
     string host = _stageDeviceHost(root, cat);
     if (host.Length == 0) { return 1; }
-    string rt = Environment.GetEnvironmentVariable("Z42_RUNTIME_DIR", "");
+    string rt = rtOverride.Length > 0 ? rtOverride : Environment.GetEnvironmentVariable("Z42_RUNTIME_DIR", "");
     if (rt.Length == 0) {
         rt = _deviceRuntimeDir(root, cat);
         int bc = _buildDeviceRuntime(root, rid, cat, rt);
@@ -209,7 +209,8 @@ int _runIosTesthost(string root, string rid) {
 // androidTest assets. `rid` selects the single ABI built — `android-x64` → x86_64,
 // `android-arm64` → arm64-v8a. The embedded runner is Z42EmbeddedInstrumentedTest.
 string _buildAndroidTesthost(string root, string filter, string rid, int shardK, int shardN) {
-    if (!_requireTool("cargo-ndk", "cargo install cargo-ndk")) { return ""; }
+    if (Environment.GetEnvironmentVariable("Z42_RUNTIME_DIR", "").Length == 0
+        && !_requireTool("cargo-ndk", "cargo install cargo-ndk")) { return ""; }
     string manifest = _announceTestBundle(root, filter, rid, shardK, shardN);
     if (manifest.Length == 0) { return ""; }
 

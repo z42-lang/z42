@@ -5,7 +5,7 @@ using Std.IO;
 using Std.Collections;
 using Std.Json;
 
-bool _ciMacStdlibInHost(FlowPlan plan, string[] outputs) {
+bool _ciHostStdlibInHost(FlowPlan plan, string[] outputs) {
     return plan.Event == "pull_request" && _flowCiOutput(plan, outputs, "host_checks")
         && _strIn(outputs, "stdlib");
 }
@@ -16,8 +16,12 @@ string _ciStdlibMatrix(FlowPlan plan, string[] outputs) {
     include.Add(_ciStdlibLeg("ubuntu-latest", "linux-x64", "jit", "2/2"));
     include.Add(_ciStdlibLeg("ubuntu-latest", "linux-x64", "interp", ""));
     include.Add(_ciStdlibLeg("ubuntu-24.04-arm", "linux-arm64", "interp", ""));
-    if (!_ciMacStdlibInHost(plan, outputs)) {
+    if (plan.Event == "schedule" || plan.Event == "workflow_dispatch") {
+        include.Add(_ciStdlibLeg("ubuntu-24.04-arm", "linux-arm64", "jit", ""));
+    }
+    if (!_ciHostStdlibInHost(plan, outputs)) {
         include.Add(_ciStdlibLeg("macos-26", "macos-arm64", "interp", ""));
+        include.Add(_ciStdlibLeg("windows-latest", "windows-x64", "interp", ""));
     }
     var matrix = JsonValue.OfObject();
     matrix.Set("include", include);
@@ -37,7 +41,13 @@ string _ciHostSkips(FlowConfig cfg, FlowPlan plan, string rid) {
     var skip = new List<string>();
     skip.AddRange(_splitWords(_flowSkipStages(cfg, plan).Replace(",", " ")));
     skip.AddRange(new string[]{ "stdlib", "compiler", "vscode-syntax" });
-    if (rid != "linux-x64") { skip.AddRange(new string[]{ "cross-zpkg", "bench" }); }
+    if (rid != "linux-x64") {
+        skip.AddRange(new string[]{
+            "cross-zpkg", "bench",
+            "doc-links", "diagcodes", "flows", "ci-shell", "proc-env",
+            "layout", "versions", "doc-lints", "readme-tree"
+        });
+    }
     string[] outputs = _flowOutputs(cfg, plan);
     if (_strIn(outputs, "runtime_checks")) { skip.Add("rust-units"); }
     if (_flowPackageRequired(plan, outputs, true) || _strIn(outputs, "examples")) { skip.Add("examples"); }
@@ -50,22 +60,18 @@ int _ciTestHost(string path) {
     FlowPlan plan = _flowReadPlan(cfg, path, root);
     string[] outputs = _flowOutputs(cfg, plan);
     if (!_flowCiOutput(plan, outputs, "host_checks")) { return 0; }
-    int rc;
-    if (!Platform.IsWindows()) {
-        string[] benches = null;
-        if (rid == "linux-x64" && _strIn(outputs, "bench_stdlib")) {
-            benches = _flowUnitProjects(cfg, plan, "bench", "");
-        }
-        rc = _testAll(true, _ciHostSkips(cfg, plan, rid), benches); if (rc != 0) { return rc; }
-        rc = _ciCheckGoldenBaselines(root); if (rc != 0) { return rc; }
-        if (rid == "macos-arm64" && _ciMacStdlibInHost(plan, outputs)) {
-            rc = _testLibCore("test", _flowUnitProjects(cfg, plan, "test", ""), true,
-                "", "4", "interp", null, "", "", "");
-            if (rc != 0) { return rc; }
-        }
+    string[] benches = null;
+    if (rid == "linux-x64" && _strIn(outputs, "bench_stdlib")) {
+        benches = _flowUnitProjects(cfg, plan, "bench", "");
+    }
+    int rc = _testAll(true, _ciHostSkips(cfg, plan, rid), benches); if (rc != 0) { return rc; }
+    rc = _ciCheckGoldenBaselines(root); if (rc != 0) { return rc; }
+    if ((rid == "macos-arm64" || rid == "windows-x64") && _ciHostStdlibInHost(plan, outputs)) {
+        rc = _testLibCore("test", _flowUnitProjects(cfg, plan, "test", ""), true,
+            "", "4", "interp", null, "", "", "");
+        if (rc != 0) { return rc; }
     }
     if (_strIn(outputs, "runtime_checks")) {
-        if (Platform.IsWindows()) { rc = _buildTest(); if (rc != 0) { return rc; } }
         rc = _testRuntime(); if (rc != 0) { return rc; }
     }
     if (plan.Event == "pull_request" && rid == "linux-x64"

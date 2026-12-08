@@ -28,12 +28,12 @@
 | `build-and-test`（test-host） | `host_checks` | 多平台 `xtask ci test-host --plan` |
 | `host-package`（package-host） | platform / sdk_checks 验证，或有发布输入，或定期 / 手动运行 | 各 host RID 的 SDK 打包与验证，并用打包后的 SDK 重放 Learn 示例 |
 | `toolchain-bootstrap`（compile-toolchain） | `toolchain_build` | 编译工具链。在选择示例且无需宿主打包时，使用 Linux 开发 SDK 重放 Learn 示例 |
-| `wasm-opt-bootstrap`（prepare-wasm-opt） | platform / wasm 包验证，或定期 / 手动运行 | 验证 wasm-opt 安装器并构建 / 校验钉版的 Binaryen，供 `package-wasm` 与 `test-wasm` 复用 |
+| `wasm-opt-bootstrap`（prepare-wasm-opt） | platform / wasm 包验证，或定期 / 手动运行 | 验证 wasm-opt 安装器并构建 / 校验钉版的 Binaryen，供 `package-wasm` 复用 |
 | `assemble-current-sdk` / `consume-current-sdk` | `test_assets` | 组装当前 SDK 与共享 golden 产物，再下载执行语言和标准库 golden |
-| `vm-jit-consistency` / `stdlib-consistency` | 分别读取 `vm ‖ compiler` / `stdlib` | VM（单 job）/ 标准库（分 shard）在 JIT 与 interp 下的一致性 |
+| `vm-jit-consistency` / `stdlib-consistency` | 分别读取 `vm ‖ compiler` / `stdlib` | VM（linux-x64 / linux-arm64 / windows-x64 矩阵）/ 标准库（分 shard + 多平台 interp + 每日 ARM64 JIT）在 JIT 与 interp 下的一致性 |
 | `compiler-checks` | compiler / 专项执行器改动或 schedule / dispatch | 编译器专项检查 |
-| `package-ios` / `package-android` / `package-wasm` | 对应执行器、platform 或累计发布验证 | 移动 / wasm 平台包 |
-| `test-wasm` / `test-ios` / `test-android` | 对应执行器改动跑 smoke；schedule / dispatch 跑全量 | Tier 2 平台测试（浏览器 / iOS 模拟器 / Android 模拟器），分 shard |
+| `package-ios` / `package-android` / `package-wasm` | 对应执行器、platform 或累计发布验证 | 移动 / wasm 平台包，并上传 runtime pack 供下游 Tier 2 测试复用 |
+| `test-wasm` / `test-ios` / `test-android` | `platform_package` 或对应执行器改动跑 smoke；schedule / dispatch 跑全量 | Tier 2 平台测试（浏览器 / iOS 模拟器 / Android 模拟器），复用预构建 runtime pack |
 | `test-desktop` | platform 改动或 schedule / dispatch | 桌面 C ABI 测试 |
 | `publish-nightly` | push / dispatch 到 main | 汇总各 RID package → 覆盖 `nightly` GitHub Release（prerelease，URL 稳定） |
 | `ci-ok` | 总是 | 聚合门：所有 job 成功或 skipped 才绿（分支保护只认它） |

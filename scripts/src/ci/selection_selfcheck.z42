@@ -115,10 +115,10 @@ JsonValue _ciCompareFiles(string file, string previous) {
 }
 
 void _ciWasmArtifactChecks(string workflow) {
-    foreach (var job in new string[]{ "package-wasm", "test-wasm", "publish-nightly", "ci-ok" }) {
+    foreach (var job in new string[]{ "package-wasm", "publish-nightly", "ci-ok" }) {
         string header = workflow.Substring(workflow.IndexOf("\n  " + job + ":"));
         header = header.Substring(0, header.IndexOf("    steps:"));
-        _gateAssert(header.Contains("wasm-opt-bootstrap"), "all consumers and the aggregate depend on wasm-opt preparation: " + job);
+        _gateAssert(header.Contains("wasm-opt-bootstrap"), "wasm-opt consumer and aggregates depend on wasm-opt preparation: " + job);
     }
     string producer = workflow.Substring(workflow.IndexOf("\n  wasm-opt-bootstrap:"));
     producer = producer.Substring(0, producer.IndexOf("    steps:"));
@@ -144,5 +144,20 @@ void _ciWasmArtifactChecks(string workflow) {
     pkgWasm = pkgWasm.Substring(0, pkgWasm.IndexOf("\n  # ── nightly"));
     _gateAssert(!pkgWasm.Contains("Rebuild final WASM") && pkgWasm.Split("\n          xtask test app wasm build").Length == 2,
         "package-wasm builds wasm platform exactly once");
-    Console.WriteLine("  ✓ WASM tool artifact: single producer, parallel prerequisites, consumer admission and aggregate failure propagation");
+    foreach (var pair in new string[]{
+        "test-wasm:package-wasm:runtime-pack-browser-wasm",
+        "test-ios:package-ios:runtime-pack-iossim-arm64",
+        "test-android:package-android:runtime-pack-android"
+    }) {
+        string[] parts = pair.Split(":");
+        int begin = workflow.IndexOf("\n  " + parts[0] + ":");
+        string section = workflow.Substring(begin + 1);
+        int end = section.IndexOf("\n  test-");
+        if (end < 0) { end = section.IndexOf("\n  ci-ok:"); }
+        if (end >= 0) { section = section.Substring(0, end); }
+        _gateAssert(section.Contains(parts[1]) && section.Contains("name: " + parts[2])
+            && section.Contains("Z42_RUNTIME_DIR:") && !section.Contains("rust-targets:"),
+            "Tier-2 test job reuses prebuilt runtime pack without cross-compiling Rust: " + parts[0]);
+    }
+    Console.WriteLine("  ✓ WASM tool artifact & Tier-2 runtime pack reuse: single producers, zero redundant cross-compiles");
 }

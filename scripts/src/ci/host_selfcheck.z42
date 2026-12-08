@@ -13,8 +13,12 @@ void _ciHostChecks(FlowConfig cfg) {
     _gateAssert(_skipHas(linux, "stdlib") && _skipHas(linux, "compiler") && _skipHas(linux, "vscode-syntax") && _skipHas(linux, "rust-units") && _skipHas(linux, "examples"), "host delegates dedicated jobs, full runtime and packaged examples");
     _gateAssert(!_skipHas(linux, "cross-zpkg") && !_skipHas(linux, "bench"), "linux retains required fixture and benchmark lanes");
     string mac = _ciHostSkips(cfg, full, "macos-arm64");
-    _gateAssert(_skipHas(mac, "cross-zpkg") && _skipHas(mac, "bench") && _unknownGateSkip(_gateStages(true), mac).Length == 0, "other hosts omit linux-only work with valid skip keys");
-    _ciMacStdlibChecks(cfg, root);
+    _gateAssert(_skipHas(mac, "cross-zpkg") && _skipHas(mac, "bench")
+        && _skipHas(mac, "doc-links") && _skipHas(mac, "diagcodes") && _skipHas(mac, "flows")
+        && _skipHas(mac, "doc-lints") && _skipHas(mac, "versions")
+        && _unknownGateSkip(_gateStages(true), mac).Length == 0, "other hosts omit linux-only and OS-independent static work with valid skip keys");
+    _gateAssert(!_skipHas(linux, "doc-links") && !_skipHas(linux, "diagcodes") && !_skipHas(linux, "doc-lints"), "linux-x64 retains OS-independent static checks");
+    _ciHostStdlibChecks(cfg, root);
     FlowPlan compiler = _flowSelect(cfg, new string[]{ "src/compiler/z42c.optimization/src/IrOpt.z42" }, root); compiler.Event = "pull_request";
     _gateAssert(!_skipHas(_ciHostSkips(cfg, compiler, "linux-x64"), "examples"), "host keeps examples when no package job accepts them");
     string dir = _xtaskWork(root, "ci-host-checks"); _resetDir(dir);
@@ -41,25 +45,34 @@ void _ciHostChecks(FlowConfig cfg) {
     Console.WriteLine("  ✓ CI host: delegation, golden baselines and real latest-main preflight");
 }
 
-void _ciMacStdlibChecks(FlowConfig cfg, string root) {
+void _ciHostStdlibChecks(FlowConfig cfg, string root) {
     FlowPlan plan = _flowSelect(cfg, new string[]{ "src/libraries/z42.crypto/src/Sha3.z42" }, root);
-    foreach (var event_ in new string[]{ "pull_request", "push", "schedule" }) {
+    foreach (var event_ in new string[]{ "pull_request", "push", "schedule", "workflow_dispatch" }) {
         plan.Event = event_;
         string[] outputs = _flowOutputs(cfg, plan);
         bool delegated = event_ == "pull_request";
+        bool nightly = event_ == "schedule" || event_ == "workflow_dispatch";
+        int expected = delegated ? 4 : (nightly ? 7 : 6);
         var matrix = JsonValue.Parse(_ciStdlibMatrix(plan, outputs)).Get("include");
-        _gateAssert(_ciMacStdlibInHost(plan, outputs) == delegated
-            && matrix.Count() == (delegated ? 4 : 5), "only PRs delegate a selected macOS stdlib job");
+        _gateAssert(_ciHostStdlibInHost(plan, outputs) == delegated
+            && matrix.Count() == expected, "PR delegates macOS/Windows stdlib to host; nightly adds ARM64 JIT: " + event_);
         _gateAssert(matrix.At(0).Get("shard").AsString() == "1/2"
-            && matrix.At(1).Get("shard").AsString() == "2/2", "macOS delegation preserves both JIT shards");
+            && matrix.At(1).Get("shard").AsString() == "2/2", "stdlib matrix preserves both Linux JIT shards");
+        if (nightly) {
+            _gateAssert(matrix.At(4).Get("platform").AsString() == "linux-arm64"
+                && matrix.At(4).Get("mode").AsString() == "jit", "nightly/manual adds linux-arm64 JIT stdlib leg");
+        }
         if (!delegated) {
-            _gateAssert(matrix.At(4).Get("platform").AsString() == "macos-arm64", "main and scheduled plans retain the macOS job");
+            int baseIdx = nightly ? 5 : 4;
+            _gateAssert(matrix.At(baseIdx).Get("platform").AsString() == "macos-arm64"
+                && matrix.At(baseIdx + 1).Get("platform").AsString() == "windows-x64",
+                "main and scheduled plans retain standalone macOS and Windows stdlib legs");
         }
     }
     FlowPlan units = _flowSelect(cfg, new string[]{ "src/libraries/z42.crypto/tests/aes_vectors.z42" }, root);
     units.Event = "pull_request";
     string[] unitOutputs = _flowOutputs(cfg, units);
-    _gateAssert(!_ciMacStdlibInHost(units, unitOutputs)
-        && JsonValue.Parse(_ciStdlibMatrix(units, unitOutputs)).Get("include").Count() == 5,
-        "a stdlib-only plan keeps a standalone macOS runner");
+    _gateAssert(!_ciHostStdlibInHost(units, unitOutputs)
+        && JsonValue.Parse(_ciStdlibMatrix(units, unitOutputs)).Get("include").Count() == 6,
+        "a stdlib-only PR keeps standalone macOS and Windows runners");
 }
