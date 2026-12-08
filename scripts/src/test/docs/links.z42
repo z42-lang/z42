@@ -185,7 +185,7 @@ int _checkBookSummaries(string root, bool quiet) {
 
 // 隔离临时树自检：验证 AGENTS.md 死链、反引号/book.toml 越层引用、用户书链向 internals、跨书相对路径与 SUMMARY 孤页。
 int _selfcheckDocLinks(string root) {
-    string tree = _xtaskWork(root, "doc-links-selfcheck");
+    string tree = Path.Join(root, "artifacts/intermediate/xtask/doc-links-selfcheck");
     _resetDir(tree);
     _scWrite(tree, "AGENTS.md", "[ok](docs/agent/README.md)\n");
     _scWrite(tree, "docs/README.md", "[agent](agent/README.md)\n");
