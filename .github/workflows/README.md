@@ -30,7 +30,7 @@
 | `toolchain-bootstrap`（compile-toolchain） | `toolchain_build` | 编译工具链。在选择示例且无需宿主打包时，使用 Linux 开发 SDK 重放 Learn 示例 |
 | `wasm-opt-bootstrap`（prepare-wasm-opt） | platform / wasm 包验证，或定期 / 手动运行 | 验证 wasm-opt 安装器并构建 / 校验钉版的 Binaryen，供 `package-wasm` 与 `test-wasm` 复用 |
 | `assemble-current-sdk` / `consume-current-sdk` | `test_assets` | 组装当前 SDK 与共享 golden 产物，再下载执行语言和标准库 golden |
-| `vm-jit-consistency` / `stdlib-consistency` | 分别读取 `vm ‖ compiler` / `stdlib` | VM / 标准库在 JIT 与 interp 下的一致性，分 shard |
+| `vm-jit-consistency` / `stdlib-consistency` | 分别读取 `vm ‖ compiler` / `stdlib` | VM（单 job）/ 标准库（分 shard）在 JIT 与 interp 下的一致性 |
 | `compiler-checks` | compiler / 专项执行器改动或 schedule / dispatch | 编译器专项检查 |
 | `package-ios` / `package-android` / `package-wasm` | 对应执行器、platform 或累计发布验证 | 移动 / wasm 平台包 |
 | `test-wasm` / `test-ios` / `test-android` | 对应执行器改动跑 smoke；schedule / dispatch 跑全量 | Tier 2 平台测试（浏览器 / iOS 模拟器 / Android 模拟器），分 shard |

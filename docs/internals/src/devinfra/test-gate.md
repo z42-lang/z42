@@ -55,7 +55,7 @@ panic「unknown builtin」→ 全体 golden 假失败，且 regen 返回 1 早�
 | 类别 | 检查内容 |
 |---|---|
 | 语言与运行时 | golden（interp）、cross-zpkg、multi-exe；JIT 由 CI 专腿覆盖 |
-| 库与工具链 | stdlib / toolchain 单元、benchmark 语料可运行、manifest targets、学习手册会话 |
+| 库与工具链 | stdlib / toolchain 单元、benchmark 语料可运行（`Z42_BENCH_SMOKE=1` 单次采样）、manifest targets、学习手册会话 |
 | 编译器 | 自举不动点与单元 / CLI 夹具；真实编译负载下的 GC 模式验证 |
 | 静态一致性 | VSCode grammar 与 Lexer、CI shell 变量顺序、子进程环境入口、测试布局 / 能力、版本投影 |
 | 文档 | 相对链接与文档结构；stdlib 文档注释的 W08xx 检查 |

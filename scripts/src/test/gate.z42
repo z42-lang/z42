@@ -105,8 +105,8 @@ int _testE2eCore(string modes, bool rebuild, bool noBuild, string jobs, int[] sh
     bool haveTc = _toolchainDir(_root()).Length > 0;
     // Build the debug z42vm BEFORE regen (see _testAll): regen resolves the debug
     // vm, so a stale one lacking a new builtin panics during regen. Skipped under a
-    // toolchain (its vm is used instead).
-    if (!haveTc) {
+    // toolchain (its vm is used instead) or when the caller already built it (noBuild).
+    if (!haveTc && !noBuild) {
         int cb = _buildDebugVmAndCompression();
         if (cb != 0) { return cb; }
     }
@@ -195,19 +195,19 @@ GateStage[] _gateStages(bool noBuild, string[] benchProjects = null, string[] te
     GateStage[] product = new GateStage[]{
         new GateStage("", "build wave (debug vm + regen)", () => _gateBuildWave(noBuild)),
         new GateStage("rust-units", "rust units (lib tests + test-target build)", "rust", () => _testRuntimeUnits()),
-        // interp 本地必跑；JIT 由独立 CI job 覆盖。
+        // interp 本地必跑；JIT 由独立 CI job 覆盖。build wave 已构建 debug VM，这里 noBuild=true 不重复调 cargo。
         new GateStage("", "e2e goldens (interp; jit → vm-jit-consistency)",
-            () => _testE2eCore("interp", false, false, "4", new int[2], "", "")),
+            () => _testE2eCore("interp", false, true, "4", new int[2], "", "")),
         new GateStage("cross-zpkg", "e2e cross-zpkg", "z42", () => _testCrossZpkgCore("interp", true)),
         new GateStage("multi-exe", "e2e multi-exe", "z42", () => _testMultiExeCore("interp", true)),
         new GateStage("stdlib", "stdlib [Test]", "z42",
             () => _testLibCore("test", testProjects == null ? _allUnitProjects(_root(), "test") : testProjects,
                 true, "", "4", "interp", null, "", "", "")),
         new GateStage("toolchain", "toolchain [Test]", "z42", () => _testToolchainCore("", true, "", false)),
-        // 只验 benchmark 语料能跑；时间回归由 bench-pr.yml 的 A/B 判定。
+        // 只验 benchmark 语料能跑（Z42_BENCH_SMOKE=1 单次采样）；时间回归由 bench-pr.yml 的 A/B 判定。
         new GateStage("bench", "stdlib [Benchmark]", "z42",
             () => _testLibCore("bench", benchProjects == null ? _allUnitProjects(_root(), "bench") : benchProjects,
-                true, "", "4", "interp", null, "", "", "")),
+                true, "", "4", "interp", null, "", "", "", true)),
         new GateStage("targets", "manifest targets + z42b contract smokes", "z42", () => _gateTargets()),
         new GateStage("examples", "examples (learn book transcripts)", "z42", () => _gateExamples()),
         new GateStage("compiler", "compiler", "z42", () => _testCompiler(true)),

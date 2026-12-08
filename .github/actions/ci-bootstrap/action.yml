@@ -163,22 +163,21 @@ runs:
           exit 0
         fi
 
-        # ── 3/4. xtask（跑在 SDK 上，同本地 `./xtask`）构建当前 z42c + stdlib ──────────────────────────────
+        # ── 3. xtask（跑在 SDK 上，同本地 `./xtask`）一次自建当前 runtime + z42c + stdlib ────────────────────
+        # `build all` 内部执行 build runtime → build stdlib（stdlib 构建本身已调用 `_buildCompilerViaZ42c`
+        # 自建全部编译器成员）；旧写法先 `build compiler` 再 `build stdlib` 会把编译器与 5 个预建库完整编两遍。
         # 冷树：xtask 的 `_ensureSeed` 经 `_seedSdkDir` 自己找到 `./.z42`（Z42_HOME → Z42_PORTABLE_VM 反推 → ./.z42）
         # 并把种子 stage 进构建树 —— 不再需要 Z42_HOME。两代路径下构建树已 warm（当前格式），xtask 直接 warm 自建。
         # `-v detailed`：CI 日志保留完整的种子查找过程与逐文件输出（排查自举用）。
         # xtask 跑在 SDK 的 VM 上，cargo 重链构建树 z42vm(.exe) 时碰不到它（Windows 上不会覆盖运行中的 exe）。
         xt() { env -u Z42_HOME -u Z42_PORTABLE_VM "$GITHUB_WORKSPACE/.github/ci/xtask" "$@"; }
-        echo "── [3/5] xtask build compiler ──"
-        xt -v detailed build compiler
+        echo "── [3/4] xtask build all (runtime + compiler + stdlib) ──"
+        xt -v detailed build all
 
-        echo "── [4/5] xtask build stdlib ──"
-        xt -v detailed build stdlib
-
-        # ── 5. sanity: toolchain present ─────────────────────────────────────────────
-        echo "── [5/5] verify toolchain ──"
+        # ── 4. sanity: toolchain present ─────────────────────────────────────────────
+        echo "── [4/4] verify toolchain ──"
         [ -f "$ROOT/artifacts/build/compiler/z42c.driver/release/dist/z42c.driver.zpkg" ] \
-          || { echo "::error::current z42c.driver.zpkg missing after build compiler"; exit 1; }
+          || { echo "::error::current z42c.driver.zpkg missing after build all"; exit 1; }
         [ -f "$ROOT/artifacts/intermediate/libraries/flat/release/z42.core.zpkg" ] \
           || { echo "::error::stdlib flat dist missing"; exit 1; }
         echo "✅ CI bootstrap OK ($RID) — z42c + stdlib + xtask in standard locations"

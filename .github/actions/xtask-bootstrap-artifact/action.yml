@@ -35,22 +35,31 @@ inputs:
   vm:
     description: >
       build: build the host release VM and native libraries.
-      prebuilt: restore the same release outputs on Linux X64 without setting up Cargo;
-      on other hosts, build them locally. Use for consumers that do not invoke Cargo afterwards.
+      prebuilt: restore the same release outputs on Linux X64 instead of rebuilding the host VM;
+      on other hosts, build them locally. Combine with `rust-targets` or `setup-rust: "true"` when
+      downstream steps still run Cargo (e.g. cross-compiling or building staticlib) while reusing
+      the prebuilt host z42vm.
       deferred: set up Rust and its cache so the calling command can build the profile it needs.
     required: false
     default: build
+  setup-rust:
+    description: >
+      "true" = always install Rust and restore Swatinem rust-cache even when `vm: prebuilt`
+      restores z42vm-linux-x64. Empty (default) = install Rust unless `vm: prebuilt` on Linux X64
+      with no `rust-targets`.
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
     - name: Setup Rust
-      if: ${{ !(inputs.vm == 'prebuilt' && runner.os == 'Linux' && runner.arch == 'X64') }}
+      if: ${{ inputs.setup-rust == 'true' || inputs.rust-targets != '' || !(inputs.vm == 'prebuilt' && runner.os == 'Linux' && runner.arch == 'X64') }}
       uses: dtolnay/rust-toolchain@stable
       with:
         targets: ${{ inputs.rust-targets }}
 
     - name: Cache Rust deps (Swatinem)
-      if: ${{ !(inputs.vm == 'prebuilt' && runner.os == 'Linux' && runner.arch == 'X64') }}
+      if: ${{ inputs.setup-rust == 'true' || inputs.rust-targets != '' || !(inputs.vm == 'prebuilt' && runner.os == 'Linux' && runner.arch == 'X64') }}
       uses: Swatinem/rust-cache@v2
       with:
         workspaces: src/runtime -> ../../artifacts/build/runtime
