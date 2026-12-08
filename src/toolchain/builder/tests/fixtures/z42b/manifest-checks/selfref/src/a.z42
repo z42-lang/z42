@@ -1,0 +1,5 @@
+namespace ManifestChecks;
+
+public static class A {
+    public static int One() { return 1; }
+}

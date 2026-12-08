@@ -202,7 +202,7 @@ pipeline 组件时，追加 `ModuleSearch.Dirs()` 中实际包含 `z42c.pipeline
 
 #### path 条目：z42c 代建那一个工程
 
-`[plugins]` 的值与 `[dependencies]` 同为 `DepEntry`，但 path 的消费语义**刻意不同**（`_resolvePluginZpkgs`，`PluginRefs.z42`）：
+`[plugins]` 的值与 `[dependencies]` 同为 `DepEntry`，但 path 的消费语义**刻意不同**（z42c 的代建在 `_resolvePluginZpkgs`，`PluginRefs.z42`；定位、校验与验头的判据在 z42c 与 z42b 共用的 `z42c.pipeline/src/PluginResolution.z42`）：
 
 | | `[dependencies]` 的 path | `[plugins]` 的 path |
 |---|---|---|
@@ -505,7 +505,7 @@ zbc、meta、`package.meta` 的**写盘是普通写**（`File.Write*`）：缓�
 | 跨包符号加载（TSIG） | `z42c.symbols/src/Symbols/ImportedSymbolLoader.z42`；调和：`z42.package/src/TsigReconcile.z42` |
 | 工作区规划 | `z42.project/src/WorkspacePlan.z42`（z42c driver 与 z42b 共用）；z42b 逐成员编排：`src/toolchain/builder/src/builder_workspace.z42`；增量：`IncrementalBuild.z42` |
 | 产物组装 | `z42.package/src/ZpkgBuilder.z42`、`ZpkgWriter.z42` |
-| 插件解析域 / `[plugins]` 解析 | 编译器目录 `z42c.pipeline/src/BuildSession.z42`（`CompilerDomain.Dirs`）；SDK 库可见性 `z42c.pipeline/src/SdkLibs.z42`；`z42c.driver/src/PluginRefs.z42`（`_resolvePluginZpkgs` / `_pluginFingerprint`）；`${compiler_libs}` 宏 `ExeDeps.z42`；接线在 `Main.z42` |
+| 插件解析域 / `[plugins]` 解析 | 编译器目录 `z42c.pipeline/src/BuildSession.z42`（`CompilerDomain.Dirs`）；SDK 库可见性 `z42c.pipeline/src/SdkLibs.z42`；`[plugins]` 条目规划 / 验头与 `[dependencies]` 分流的判据 `z42c.pipeline/src/PluginResolution.z42`（z42c 与 z42b 共用）；`z42c.driver/src/PluginRefs.z42`（`_resolvePluginZpkgs` 代建 / `_pluginFingerprint`）；`${compiler_libs}` 宏 `ExeDeps.z42`；接线在 `Main.z42` |
 | handler 加载与执行 | `z42c.pipeline/src/AnalyzerLoader.z42`、`GeneratorLoader.z42`、`PackageCompile.z42` |
 
 ## 边界与限制

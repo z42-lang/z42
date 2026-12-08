@@ -46,13 +46,11 @@ z42vm <out.zbc> Main        # 执行产物
 | `src/WorkspaceBuild.z42` | workspace 构建编排（`_buildWorkspace*` / `_findWorkspaceToml`）：按 `[workspace.build].output_dir` 展开成员布局，成员产物落各自 dist，兄弟解析扫全成员 dist + Z42_LIBS |
 | `src/WorkspaceWorker.z42` / `src/WorkspaceWorkerPlan.z42` | 显式图 worker 启动、输出回放、已规划成员与依赖边的临时快照 |
 | `src/ExeDeps.z42` | exe 产物的兄弟包依赖 bundling（`_bundleExeDeps`）：非框架依赖的已构建 zpkg（+ `.zsym`）复制进 exe dist |
-| `src/DepDecls.z42` | `[dependencies]` 声明 lint：声明了框架包（stdlib）报 W0610（判据与 `_bundleExeDeps` 同源：从外部档解析到） |
 | `src/BuildCache.z42` | CLI 缓存路径与日志；委托 pipeline 的共享持久化实现 |
 | `src/BuildLog.z42` | 进度行开关（`--quiet` 抑制 `cached:` / `wrote ->` / `cache ->`；诊断不受影响）|
 | `src/PathDepBuild.z42` | path 依赖闭包代建（`_buildPathDepClosure`）：`PathDepPlan.Resolve` 叶子在前的闭包 → 逐个 `_build` + 累积 libsDirs，结果经 `PathClosureOut` 回给调用方 |
 | `src/IndexedDist.z42` | indexed dist 投影：散装 zbc 原样落盘（字节相等不触碰→最小 patch）+ FILE 主文件 + 孤儿清理 |
 | `src/BuildPaths.z42` | pack 模式守卫（`_distModeMatches`：packed↔indexed 切换使 preserved 失效）+ handler 指纹 + 可复现 build_id；dist/cache 目录解析在 z42.project `BuildLayout` |
-| `src/ProfileKnobs.z42` | 构建期旋钮名校验：`_validateProfileKnobs` 在 `_build` 早期扫全部 `[profile.<n>.runtime]`——未知名 → warning + 最近邻建议（全集问 `Std.Runtime.RuntimeConfig.Names()`，不留第二份清单）；`[profile.<n>]` 下直接写键 → 致命，库工程同样管 |
 | `src/RuntimeConfigSidecar.z42` | `dist/<name>.runtimeconfig.toml` 侧车生成（`[runtime]` 旋钮 + `[properties]` 应用属性，分表）|
 | pipeline 共享增量引擎 | `../z42c.pipeline/src/IncrementalCompilation.z42` 验证并恢复文件级缓存；`IncrementalCacheWriter.z42` 统一写 IR/meta。driver 保留 dist 布局与呈现策略 |
 | pipeline 声明面指纹 | `../z42c.pipeline/src/SurfaceHash.z42` 计算名字级声明面；全局 using 上下文变化使整包重编 |
