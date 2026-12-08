@@ -193,6 +193,8 @@ pub(crate) struct EngineRegistry {
     baseline: OnceLock<&'static dyn Engine>,
     jit_engine: OnceLock<&'static dyn Engine>,
     jit_config: OnceLock<JitConfig>,
+    #[cfg(feature = "jit")]
+    jit_compiler: OnceLock<z42_abi::component::JitCompilerApi>,
     tier: OnceLock<TierApi>,
     // Backend code must survive the trait objects and compiled-code owners above.
     code_leases: parking_lot::Mutex<Vec<std::sync::Arc<dyn Send + Sync>>>,
@@ -202,8 +204,15 @@ impl EngineRegistry {
     pub fn new(baseline: Option<&'static dyn Engine>) -> Self {
         let baseline_cell = OnceLock::new();
         if let Some(engine) = baseline { let _ = baseline_cell.set(engine); }
-        Self { baseline: baseline_cell, jit_engine: OnceLock::new(),
-            jit_config: OnceLock::new(), tier: OnceLock::new(), code_leases: Default::default() }
+        Self {
+            baseline: baseline_cell,
+            jit_engine: OnceLock::new(),
+            jit_config: OnceLock::new(),
+            #[cfg(feature = "jit")]
+            jit_compiler: OnceLock::new(),
+            tier: OnceLock::new(),
+            code_leases: Default::default(),
+        }
     }
     pub(crate) fn register_baseline(&self, engine: &'static dyn Engine) -> Result<()> {
         self.baseline.set(engine).map_err(|_| anyhow::anyhow!("interpreter already registered"))
@@ -211,6 +220,22 @@ impl EngineRegistry {
     pub(crate) fn register_jit(&self, engine: &'static dyn Engine, config: JitConfig) -> Result<()> {
         self.jit_config.set(config).map_err(|_| anyhow::anyhow!("JIT policy already registered"))?;
         self.jit_engine.set(engine).map_err(|_| anyhow::anyhow!("JIT already registered"))
+    }
+    #[cfg(feature = "jit")]
+    pub(crate) fn register_jit_compiler(
+        &self,
+        compiler: z42_abi::component::JitCompilerApi,
+        config: JitConfig,
+    ) -> Result<()> {
+        self.jit_compiler.set(compiler).map_err(|_| anyhow::anyhow!("JIT compiler already registered"))?;
+        self.register_jit(&super::jit_rt::engine::ENGINE, config)
+    }
+    #[cfg(feature = "jit")]
+    pub(crate) fn jit_compiler(&self) -> Result<z42_abi::component::JitCompilerApi> {
+        self.jit_compiler
+            .get()
+            .copied()
+            .ok_or_else(|| anyhow::anyhow!("JIT compiler not registered on this VM"))
     }
     pub(crate) fn is_registered(&self, mode: ExecMode) -> bool {
         match mode {

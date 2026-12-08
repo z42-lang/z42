@@ -1,0 +1,272 @@
+//! `TxCtx` — per-block translation context threaded through every instruction handler.
+
+use super::*;
+use core::ffi::c_void;
+use cranelift_codegen::ir::{Block, FuncRef, Value};
+use z42_abi::jit::JitVmLayout;
+use z42_abi::jit_ir::{JitByteSpan, JitIrType, JitOpaqueSpan, JitPathSpan, JitRegSpan};
+
+pub(super) struct TxCtx<'a, 'b> {
+    pub(super) builder: &'a mut FunctionBuilder<'b>,
+    pub(super) cache: &'a mut RegCache,
+    pub(super) func_name: &'a str,
+    pub(super) reg_types: &'a [JitIrType],
+    pub(super) layout: &'a JitVmLayout,
+    pub(super) barrier: Option<(*const c_void, *const c_void)>,
+    pub(super) promoted: &'a [bool],
+    pub(super) cl_blocks: &'a [Block],
+    pub(super) regs_base: Value,
+    pub(super) frame_val: Value,
+    pub(super) ctx_val: Value,
+    pub(super) ptr: cranelift_codegen::ir::Type,
+    pub(super) block_idx: usize,
+    pub(super) catch_info: Option<(Block, u32)>,
+    pub(super) catch_chain: &'a [(Block, u32, Option<(JitByteSpan, *const c_void)>)],
+    pub(super) hoisted_arrays: &'a std::collections::HashMap<u32, (Value, Value, Value)>,
+    pub(super) hoisted_fields: &'a super::field_ic::HoistedFields,
+    pub(super) hoisted_ref_arrays: &'a std::collections::HashMap<u32, (Value, Value, Value)>,
+    pub(super) hr_array_ref_data: FuncRef,
+    // Imported helper FuncRefs
+    pub(super) hr_const_i32: FuncRef,
+    pub(super) hr_const_i64: FuncRef,
+    pub(super) hr_const_f64: FuncRef,
+    pub(super) hr_const_bool: FuncRef,
+    pub(super) hr_const_char: FuncRef,
+    pub(super) hr_const_null: FuncRef,
+    pub(super) hr_const_str: FuncRef,
+    pub(super) hr_copy: FuncRef,
+    pub(super) hr_add: FuncRef,
+    pub(super) hr_sub: FuncRef,
+    pub(super) hr_mul: FuncRef,
+    pub(super) hr_div: FuncRef,
+    pub(super) hr_rem: FuncRef,
+    pub(super) hr_eq: FuncRef,
+    pub(super) hr_ne: FuncRef,
+    pub(super) hr_lt: FuncRef,
+    pub(super) hr_le: FuncRef,
+    pub(super) hr_gt: FuncRef,
+    pub(super) hr_ge: FuncRef,
+    pub(super) hr_and: FuncRef,
+    pub(super) hr_or: FuncRef,
+    pub(super) hr_not: FuncRef,
+    pub(super) hr_neg: FuncRef,
+    pub(super) hr_bit_and: FuncRef,
+    pub(super) hr_bit_or: FuncRef,
+    pub(super) hr_bit_xor: FuncRef,
+    pub(super) hr_bit_not: FuncRef,
+    pub(super) hr_shl: FuncRef,
+    pub(super) hr_shr: FuncRef,
+    pub(super) hr_eq_str: FuncRef,
+    pub(super) hr_add_str: FuncRef,
+    pub(super) hr_to_str_u64: FuncRef,
+    pub(super) hr_add_str_u64: FuncRef,
+    pub(super) hr_str_concat: FuncRef,
+    pub(super) hr_to_str: FuncRef,
+    pub(super) hr_call: FuncRef,
+    pub(super) hr_call_mta: FuncRef,
+    pub(super) hr_builtin: FuncRef,
+    pub(super) hr_native_module: FuncRef,
+    pub(super) hr_array_new: FuncRef,
+    pub(super) hr_array_new_lit: FuncRef,
+    pub(super) hr_array_get: FuncRef,
+    pub(super) hr_array_data: FuncRef,
+    pub(super) hr_array_set: FuncRef,
+    pub(super) hr_array_len: FuncRef,
+    pub(super) hr_obj_new: FuncRef,
+    pub(super) hr_typeof: FuncRef,
+    pub(super) hr_field_get: FuncRef,
+    pub(super) hr_field_set: FuncRef,
+    pub(super) hr_vcall: FuncRef,
+    pub(super) hr_vcall_mta: FuncRef,
+    pub(super) hr_is_instance: FuncRef,
+    pub(super) hr_as_cast: FuncRef,
+    pub(super) hr_static_get: FuncRef,
+    pub(super) hr_static_set: FuncRef,
+    pub(super) hr_struct_alloc: FuncRef,
+    pub(super) hr_struct_copy: FuncRef,
+    pub(super) hr_struct_copy_dynamic: FuncRef,
+    pub(super) hr_struct_field_get_prim: FuncRef,
+    pub(super) hr_struct_field_set_prim: FuncRef,
+    pub(super) hr_get_bool: FuncRef,
+    pub(super) hr_throw: FuncRef,
+    pub(super) hr_install_catch: FuncRef,
+    pub(super) hr_match_catch_type: FuncRef,
+    pub(super) hr_load_fn: FuncRef,
+    pub(super) hr_mk_clos: FuncRef,
+    pub(super) hr_call_indirect: FuncRef,
+    pub(super) hr_default_of: FuncRef,
+    pub(super) hr_method_type_arg: FuncRef,
+    pub(super) hr_load_method_witness: FuncRef,
+    pub(super) hr_method_struct_alloc: FuncRef,
+    pub(super) hr_method_default: FuncRef,
+    pub(super) hr_convert: FuncRef,
+    pub(super) hr_check_safepoint_slow: FuncRef,
+    pub(super) hr_fatal_pending: FuncRef,
+}
+
+impl<'a, 'b> TxCtx<'a, 'b> {
+    #[inline]
+    pub(super) fn ri(&mut self, r: u32) -> Value {
+        self.builder.ins().iconst(types::I32, r as i64)
+    }
+
+    #[inline]
+    pub(super) fn span_val(&mut self, s: JitByteSpan) -> (Value, Value) {
+        let sptr = self.builder.ins().iconst(self.ptr, s.ptr as i64);
+        let slen = self.builder.ins().iconst(types::I64, s.len as i64);
+        (sptr, slen)
+    }
+
+    #[inline]
+    pub(super) fn path_span_val(&mut self, p: JitPathSpan) -> (Value, Value) {
+        let pptr = self.builder.ins().iconst(self.ptr, p.ptr as i64);
+        let plen = self.builder.ins().iconst(types::I64, p.len as i64);
+        (pptr, plen)
+    }
+
+    #[inline]
+    pub(super) fn reg_span_val(&mut self, r: JitRegSpan) -> (Value, Value) {
+        let rptr = self.builder.ins().iconst(self.ptr, r.ptr as i64);
+        let rlen = self.builder.ins().iconst(types::I64, r.len as i64);
+        (rptr, rlen)
+    }
+
+    #[inline]
+    pub(super) fn opaque_span_val(&mut self, o: JitOpaqueSpan) -> (Value, Value) {
+        let optr = self.builder.ins().iconst(self.ptr, o.ptr as i64);
+        let olen = self.builder.ins().iconst(types::I64, o.len as i64);
+        (optr, olen)
+    }
+
+    pub(super) fn continue_if(&mut self, cond: Value, otherwise: Block) {
+        let next = self.builder.create_block();
+        self.builder.ins().brif(cond, next, &[], otherwise, &[]);
+        self.builder.switch_to_block(next);
+    }
+
+    #[inline]
+    pub(super) fn check(&mut self, ret: Value) {
+        let ok_blk = self.builder.create_block();
+        let exc_blk = self.builder.create_block();
+        self.builder.ins().brif(ret, exc_blk, &[], ok_blk, &[]);
+        self.builder.switch_to_block(exc_blk);
+        self.dispatch_to_catch_or_return();
+        self.builder.switch_to_block(ok_blk);
+    }
+
+    pub(super) fn dispatch_to_catch_or_return(&mut self) {
+        if self.catch_info.is_some() || !self.catch_chain.is_empty() {
+            let inst = self
+                .builder
+                .ins()
+                .call(self.hr_fatal_pending, &[self.frame_val, self.ctx_val]);
+            let fatal = self.builder.inst_results(inst)[0];
+            let out_blk = self.builder.create_block();
+            let go_blk = self.builder.create_block();
+            self.builder.ins().brif(fatal, out_blk, &[], go_blk, &[]);
+            self.builder.switch_to_block(out_blk);
+            let one = self.builder.ins().iconst(types::I8, 1);
+            self.builder.ins().return_(&[one]);
+            self.builder.switch_to_block(go_blk);
+        }
+        if let Some((catch_cl, catch_reg)) = self.catch_info {
+            let creg = self.ri(catch_reg);
+            self.builder
+                .ins()
+                .call(self.hr_install_catch, &[self.frame_val, self.ctx_val, creg]);
+            self.builder.ins().jump(catch_cl, &[]);
+        } else if !self.catch_chain.is_empty() {
+            let mut closed_by_wildcard = false;
+            let chain: Vec<(Block, u32, Option<(JitByteSpan, *const c_void)>)> =
+                self.catch_chain.to_vec();
+            for (catch_cl, catch_reg, ty) in chain {
+                match ty {
+                    None => {
+                        let creg = self.ri(catch_reg);
+                        self.builder
+                            .ins()
+                            .call(self.hr_install_catch, &[self.frame_val, self.ctx_val, creg]);
+                        self.builder.ins().jump(catch_cl, &[]);
+                        closed_by_wildcard = true;
+                        break;
+                    }
+                    Some((t_span, key)) => {
+                        let (tptr, tlen) = self.span_val(t_span);
+                        let kp = self.builder.ins().iconst(self.ptr, key as i64);
+                        let inst = self.builder.ins().call(
+                            self.hr_match_catch_type,
+                            &[self.frame_val, self.ctx_val, tptr, tlen, kp],
+                        );
+                        let m = self.builder.inst_results(inst)[0];
+                        let take_blk = self.builder.create_block();
+                        let next_blk = self.builder.create_block();
+                        self.builder.ins().brif(m, take_blk, &[], next_blk, &[]);
+                        self.builder.switch_to_block(take_blk);
+                        let creg = self.ri(catch_reg);
+                        self.builder
+                            .ins()
+                            .call(self.hr_install_catch, &[self.frame_val, self.ctx_val, creg]);
+                        self.builder.ins().jump(catch_cl, &[]);
+                        self.builder.switch_to_block(next_blk);
+                    }
+                }
+            }
+            if !closed_by_wildcard {
+                let one = self.builder.ins().iconst(types::I8, 1);
+                self.builder.ins().return_(&[one]);
+            }
+        } else {
+            let one = self.builder.ins().iconst(types::I8, 1);
+            self.builder.ins().return_(&[one]);
+        }
+    }
+
+    pub(super) fn emit_int_divrem(
+        &mut self,
+        dst: u32,
+        a: u32,
+        b: u32,
+        hr_fn: FuncRef,
+        is_div: bool,
+        unsigned: bool,
+    ) {
+        let a_addr = reg_addr(self.builder, self.regs_base, a);
+        let b_addr = reg_addr(self.builder, self.regs_base, b);
+        let ai = load_payload_i64(self.builder, a_addr);
+        let bi = load_payload_i64(self.builder, b_addr);
+        let danger = if unsigned {
+            self.builder.ins().icmp_imm_s(IntCC::Equal, bi, 0)
+        } else {
+            let bp1 = self.builder.ins().iadd_imm_s(bi, 1);
+            self.builder
+                .ins()
+                .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, bp1, 1)
+        };
+        let cold_blk = self.builder.create_block();
+        let fast_blk = self.builder.create_block();
+        let done_blk = self.builder.create_block();
+        self.builder.ins().brif(danger, cold_blk, &[], fast_blk, &[]);
+        self.builder.switch_to_block(cold_blk);
+        let d = self.ri(dst);
+        let av = self.ri(a);
+        let bv = self.ri(b);
+        let cinst = self
+            .builder
+            .ins()
+            .call(hr_fn, &[self.frame_val, self.ctx_val, d, av, bv]);
+        let cret = self.builder.inst_results(cinst)[0];
+        self.check(cret);
+        self.builder.ins().jump(done_blk, &[]);
+        self.builder.switch_to_block(fast_blk);
+        let q = match (is_div, unsigned) {
+            (true, false) => self.builder.ins().sdiv(ai, bi),
+            (false, false) => self.builder.ins().srem(ai, bi),
+            (true, true) => self.builder.ins().udiv(ai, bi),
+            (false, true) => self.builder.ins().urem(ai, bi),
+        };
+        let d_addr = reg_addr(self.builder, self.regs_base, dst);
+        store_const_tag(self.builder, d_addr, TAG_I64, q);
+        self.builder.ins().jump(done_blk, &[]);
+        self.builder.switch_to_block(done_blk);
+    }
+}

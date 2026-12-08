@@ -1,5 +1,5 @@
 //! Immutable semantic-role bindings, validated before component instances exist.
-use crate::components::abi::{ComponentId, ComponentInterface, ExecutionApi};
+use crate::components::abi::{ComponentId, ComponentInterface, ExecutionApi, JitCompilerApi};
 use super::catalog::Factory;
 use anyhow::{ensure, Result};
 use std::sync::Arc;
@@ -35,15 +35,33 @@ impl ExecutionBindings {
     }
 
     pub(super) fn validate(&self, factories: &[Arc<Factory>]) -> Result<()> {
-        for provider in self.providers.iter().flatten() {
+        for (idx, provider) in self.providers.iter().enumerate() {
+            let Some(provider) = provider else { continue };
             let factory = factories.iter().find(|f| f.id == *provider)
                 .ok_or_else(|| anyhow::anyhow!("execution provider {provider} is missing"))?;
-            let spec = factory.interfaces.iter().find(|s| s.id == ExecutionApi::ID)
-                .ok_or_else(|| anyhow::anyhow!("execution provider {provider} has no execution interface"))?;
-            ensure!(spec.version == ExecutionApi::VERSION
-                && spec.size as usize == std::mem::size_of::<ExecutionApi>()
-                && spec.alignment as usize == std::mem::align_of::<ExecutionApi>(),
-                "execution provider {provider} has an incompatible execution interface");
+            let (expected_id, expected_ver, expected_size, expected_align, label) = if idx == ExecutionRole::Baseline.index() {
+                (
+                    ExecutionApi::ID,
+                    ExecutionApi::VERSION,
+                    std::mem::size_of::<ExecutionApi>(),
+                    std::mem::align_of::<ExecutionApi>(),
+                    "execution",
+                )
+            } else {
+                (
+                    JitCompilerApi::ID,
+                    JitCompilerApi::VERSION,
+                    std::mem::size_of::<JitCompilerApi>(),
+                    std::mem::align_of::<JitCompilerApi>(),
+                    "JIT compiler",
+                )
+            };
+            let spec = factory.interfaces.iter().find(|s| s.id == expected_id)
+                .ok_or_else(|| anyhow::anyhow!("execution provider {provider} has no {label} interface"))?;
+            ensure!(spec.version == expected_ver
+                && spec.size as usize == expected_size
+                && spec.alignment as usize == expected_align,
+                "execution provider {provider} has an incompatible {label} interface");
         }
         Ok(())
     }

@@ -1,0 +1,209 @@
+//! Object new/typeof/field/vcall/is-instance/as-cast/static translation.
+
+use super::ctx::TxCtx;
+use super::*;
+use core::ffi::c_void;
+use z42_abi::jit_ir::{JitByteSpan, JitInsn, JitOpaqueSpan, JitRegSpan};
+
+impl<'a, 'b> TxCtx<'a, 'b> {
+    pub(super) fn tr_object(&mut self, instr: &JitInsn) -> Result<(), String> {
+        match *instr {
+            JitInsn::ObjNew {
+                dst,
+                class_name,
+                ctor_name,
+                args,
+                object_args_raw,
+                site_ptr,
+                ctor_known,
+            } => {
+                let d = self.ri(dst);
+                let (cp, cl) = self.span_val(class_name);
+                let (kp, kl) = self.span_val(ctor_name);
+                let (ap, al) = self.reg_span_val(args);
+                let tap = self.builder.ins().iconst(self.ptr, object_args_raw as i64);
+                let cmv = self.builder.ins().iconst(self.ptr, site_ptr as i64);
+                let ckv = self.builder.ins().iconst(types::I8, ctor_known as i64);
+                let inst = self.builder.ins().call(
+                    self.hr_obj_new,
+                    &[
+                        self.frame_val,
+                        self.ctx_val,
+                        d,
+                        cp,
+                        cl,
+                        kp,
+                        kl,
+                        ap,
+                        al,
+                        tap,
+                        cmv,
+                        ckv,
+                    ],
+                );
+                let ret = self.builder.inst_results(inst)[0];
+                self.check(ret);
+            }
+            JitInsn::Typeof {
+                dst,
+                type_name,
+                type_args,
+            } => {
+                let d = self.ri(dst);
+                let (np, nl) = self.span_val(type_name);
+                let (tap, tac) = self.opaque_span_val(type_args);
+                self.builder.ins().call(
+                    self.hr_typeof,
+                    &[self.frame_val, self.ctx_val, d, np, nl, tap, tac],
+                );
+            }
+            JitInsn::FieldGet {
+                dst,
+                obj,
+                field_name,
+                ic_ptr,
+            } => self.emit_field_get(dst, obj, field_name, ic_ptr),
+            JitInsn::FieldSet {
+                obj,
+                val,
+                field_name,
+                ic_ptr,
+            } => self.emit_field_set(obj, val, field_name, ic_ptr),
+            JitInsn::VCall {
+                dst,
+                obj,
+                method,
+                args,
+                mta,
+                ic_ptr,
+                field_reader_entry_ptr,
+                linear_offset,
+                str_intrinsic,
+            } => {
+                let args_slice = unsafe { args.as_slice() };
+                if let Some(k) = self.str_intrinsic_of_vcall(str_intrinsic, obj, mta, args_slice) {
+                    let mut recv_args: Vec<u32> = Vec::with_capacity(args_slice.len() + 1);
+                    recv_args.push(obj);
+                    recv_args.extend_from_slice(args_slice);
+                    self.emit_str_intrinsic(k, dst, &recv_args, false, |cx| {
+                        cx.emit_vcall_helper(dst, obj, method, args, mta, ic_ptr, linear_offset);
+                    });
+                } else {
+                    self.emit_virtual_field_read(
+                        dst,
+                        obj,
+                        method,
+                        args,
+                        mta,
+                        ic_ptr,
+                        field_reader_entry_ptr,
+                        linear_offset,
+                    );
+                }
+            }
+            JitInsn::IsInstance {
+                dst,
+                obj,
+                class_name,
+                type_key_ptr,
+            } => {
+                let d = self.ri(dst);
+                let o = self.ri(obj);
+                let (cp, cl) = self.span_val(class_name);
+                let kp = self.builder.ins().iconst(self.ptr, type_key_ptr as i64);
+                self.builder.ins().call(
+                    self.hr_is_instance,
+                    &[self.frame_val, self.ctx_val, d, o, cp, cl, kp],
+                );
+            }
+            JitInsn::AsCast {
+                dst,
+                obj,
+                class_name,
+                type_key_ptr,
+            } => {
+                let d = self.ri(dst);
+                let o = self.ri(obj);
+                let (cp, cl) = self.span_val(class_name);
+                let kp = self.builder.ins().iconst(self.ptr, type_key_ptr as i64);
+                self.builder.ins().call(
+                    self.hr_as_cast,
+                    &[self.frame_val, self.ctx_val, d, o, cp, cl, kp],
+                );
+            }
+            JitInsn::StaticGet {
+                dst,
+                field,
+                field_id,
+                cell_ptr,
+                epoch_ptr,
+            } => self.emit_static_get(dst, field, field_id, cell_ptr, epoch_ptr),
+            JitInsn::StaticSet {
+                val,
+                field,
+                field_id,
+                cell_ptr,
+                epoch_ptr,
+            } => self.emit_static_set(val, field, field_id, cell_ptr, epoch_ptr),
+            _ => return Err("tr_object: unexpected opcode in category dispatch".to_string()),
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn emit_vcall_helper(
+        &mut self,
+        dst: u32,
+        obj: u32,
+        method: JitByteSpan,
+        args: JitRegSpan,
+        mta: JitOpaqueSpan,
+        ic_ptr: *const c_void,
+        linear_offset: u32,
+    ) {
+        let d = self.ri(dst);
+        let o = self.ri(obj);
+        let (mp, ml) = self.span_val(method);
+        let (ap, al) = self.reg_span_val(args);
+        let ic_val = self.builder.ins().iconst(self.ptr, ic_ptr as i64);
+        let off_val = self.builder.ins().iconst(types::I32, linear_offset as i64);
+        let inst = if mta.len == 0 {
+            self.builder.ins().call(
+                self.hr_vcall,
+                &[
+                    self.frame_val,
+                    self.ctx_val,
+                    d,
+                    o,
+                    mp,
+                    ml,
+                    ap,
+                    al,
+                    ic_val,
+                    off_val,
+                ],
+            )
+        } else {
+            let (tap, tal) = self.opaque_span_val(mta);
+            self.builder.ins().call(
+                self.hr_vcall_mta,
+                &[
+                    self.frame_val,
+                    self.ctx_val,
+                    d,
+                    o,
+                    mp,
+                    ml,
+                    ap,
+                    al,
+                    ic_val,
+                    off_val,
+                    tap,
+                    tal,
+                ],
+            )
+        };
+        let ret = self.builder.inst_results(inst)[0];
+        self.check(ret);
+    }
+}

@@ -33,7 +33,7 @@ int _componentBuildStaticAndroid(string root, string rid, string profile) {
         .Arg("--no-default-features");
     if (_componentTargetHasJit(rid)) {
         p = p.Arg("-p").Arg("z42-jit");
-        features = features + ",z42-interp/jit,z42-jit/jit";
+        features = features + ",z42/jit,z42-interp/jit,z42-jit/jit";
     }
     if (rid != "browser-wasm") { features = features + ",z42-interp/native-interop"; }
     return _cargoBuildArtifactLog(p.Arg("--features").Arg(features),

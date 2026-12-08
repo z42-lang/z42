@@ -504,6 +504,34 @@ unsafe impl ComponentInterface for DebuggerApi {
     const VERSION: u32 = 7;
 }
 
+/// Opaque per-VM Cranelift JIT compiler instance handle owned by Core's `JitRuntime`.
+pub type JitCompilerHandle = *mut c_void;
+
+/// Pure C ABI JIT compiler vtable (zero Rust-ABI dependency on `z42` Core).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct JitCompilerApi {
+    pub header: ApiHeader,
+    pub create: unsafe extern "C" fn(
+        layout: *const crate::jit::JitVmLayout,
+        symbols: crate::jit::JitSymbolSpan,
+        config: crate::jit_ir::JitCompilerConfig,
+        out_compiler: *mut JitCompilerHandle,
+    ) -> ComponentStatus,
+    pub compile_function: unsafe extern "C" fn(
+        compiler: JitCompilerHandle,
+        func: *const crate::jit_ir::JitFunctionIr,
+        osr_entry: i32,
+        out_code_ptr: *mut *const u8,
+    ) -> ComponentStatus,
+    pub destroy: unsafe extern "C" fn(compiler: JitCompilerHandle),
+}
+unsafe impl ComponentInterface for JitCompilerApi {
+    // ASCII "z42.jit.compiler"
+    const ID: InterfaceId = InterfaceId::new(0x7a34322e6a69742e636f6d70696c6572);
+    const VERSION: u32 = 1;
+}
+
 #[cfg(test)]
 #[path = "component_tests.rs"]
 mod tests;
