@@ -202,6 +202,7 @@ Rust 侧的 `*_tests.rs` 与 `tests/*.rs` 按 cargo 惯例，不在此列。
 - `jit` — cargo feature `jit`
 - `native-interop` — cargo feature `native-interop`
 - `bundled-compression` — cargo feature `bundled-compression`
+- `repl` — cargo feature `repl`：链接了 REPL 脚本模块（`z42_repl`）；只有桌面 CLI 图启用
 - `threads` — 真 OS 线程；wasm 之外都有
 - `socket` — 真 OS 网络客户端（TCP / UDP / HTTP / WS）；wasm 之外都有
 - `fs` — 可写文件系统、文件流、glob；wasm 之外都有
@@ -226,6 +227,8 @@ Rust 侧的 `*_tests.rs` 与 `tests/*.rs` 按 cargo 惯例，不在此列。
 | 桌面 | 全部 | — |
 | iOS / Android（app 沙箱） | `native-interop` `bundled-compression` `threads` `socket` `fs` `clock` `entropy`，iOS 另有 `hardlink` | `process` `tty` `env` `socket-listen`，Android 另缺 `hardlink` |
 | wasm | `bundled-compression` | 其余全部 |
+
+`repl` 不按平台分档，跟构建图走：桌面 CLI 图（`desktop-dynamic`）有，桌面静态图与移动端 / wasm 图没有。
 
 > 「跑不了」先分清是**能力缺口**还是**用例自身不可移植**（例如硬编码 `/tmp/...`）。后者改用例
 > （`File.CreateTempDir`），不加能力声明。
