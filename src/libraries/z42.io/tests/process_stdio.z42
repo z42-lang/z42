@@ -27,7 +27,7 @@ void test_stderr_pipe_captures_separately() {
 
 [Test]
 void test_stdout_redirect_to_file() {
-    string tmp = "/tmp/z42-process-stdio-test.log";
+    string tmp = File.CreateTempFile("process-stdio", ".log");
     // Pre-clean
     File.WriteAllText(tmp, "");
 
@@ -37,7 +37,7 @@ void test_stdout_redirect_to_file() {
     Assert.Equal(0, r.ExitCode);
     Assert.Equal("", r.Stdout);   // not captured by parent
 
-    string onDisk = File.ReadAllText(tmp);
+    string onDisk = File.ReadAllText(tmp).Replace("\r\n", "\n");
     Assert.Equal("redirected-payload\n", onDisk);
 
     File.Delete(tmp);

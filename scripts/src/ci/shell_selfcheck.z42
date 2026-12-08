@@ -111,7 +111,7 @@ void _ciSchedulingChecks() {
         && release.Contains("run: xtask ci check-publication") && release.Contains("run: xtask ci publish-nightly")
         && !release.Contains("gh release edit nightly") && !release.Contains("gh release create nightly"),
         "normal cancellation retains only a prepared release update; failed prerequisites and older nightly writes are rejected");
-    foreach (var name in new string[]{ "archive-checks", "build-and-test", "host-package", "stdlib-consistency", "test-wasm", "test-ios", "test-android" }) {
+    foreach (var name in new string[]{ "archive-checks", "build-and-test", "host-package", "vm-jit-consistency", "stdlib-consistency", "test-wasm", "test-ios", "test-android" }) {
         int begin = workflow.IndexOf("\n  " + name + ":");
         _gateAssert(begin >= 0, "matrix job exists: " + name);
         string section = workflow.Substring(begin + 1);
@@ -127,14 +127,12 @@ void _ciSchedulingChecks() {
 
 void _ciBootstrapAvailabilityChecks() {
     string workflow = File.ReadAllText(Path.Join(_root(), ".github/workflows/ci.yml"));
-    foreach (var name in new string[]{ "package-wasm", "test-wasm" }) {
-        int begin = workflow.IndexOf("\n  " + name + ":\n");
-        string section = workflow.Substring(begin + 1); int end = section.IndexOf("\n  # ──");
-        if (end >= 0) { section = section.Substring(0, end); }
-        int bootstrap = section.IndexOf("uses: ./.github/actions/xtask-bootstrap-artifact");
-        int installer = section.IndexOf("uses: ./.github/actions/setup-wasm-opt");
-        _gateAssert(bootstrap >= 0 && installer > bootstrap, "xtask installer regressions run after bootstrap: " + name);
-    }
+    int begin = workflow.IndexOf("\n  package-wasm:\n");
+    string section = workflow.Substring(begin + 1); int end = section.IndexOf("\n  # ──");
+    if (end >= 0) { section = section.Substring(0, end); }
+    int bootstrap = section.IndexOf("uses: ./.github/actions/xtask-bootstrap-artifact");
+    int installer = section.IndexOf("uses: ./.github/actions/setup-wasm-opt");
+    _gateAssert(bootstrap >= 0 && installer > bootstrap, "xtask installer regressions run after bootstrap: package-wasm");
     string retry = File.ReadAllText(Path.Join(_root(), ".github/workflows/retry-ci-runner.yml"));
     _gateAssert(retry.Contains("ref: ${{ github.workflow_sha }}") && retry.Contains("persist-credentials: false") && !retry.Contains("sparse-checkout:"), "privileged retry executes a complete trusted checkout");
     _gateAssert(retry.Contains("types: [requested, completed]") && retry.Contains("run: xtask ci supersede")

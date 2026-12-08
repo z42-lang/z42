@@ -2,6 +2,7 @@
 // add-platform-os-stdlib: Std.OperatingSystem tests.
 namespace Z42IoOperatingSystemTests;
 
+using Std.IO;
 using Std.Harness;
 
 [Test]
@@ -32,12 +33,14 @@ void test_current_directory_non_empty() {
 [Test]
 void test_set_current_directory_changes_cwd() {
     string orig = OperatingSystem.CurrentDirectory();
-    OperatingSystem.SetCurrentDirectory("/tmp");
+    string tmp = File.CreateTempDir("oscwd");
+    OperatingSystem.SetCurrentDirectory(tmp);
     string after = OperatingSystem.CurrentDirectory();
-    // macOS symlinks /tmp → /private/tmp; either form is valid.
-    Assert.True(after == "/tmp" || after == "/private/tmp");
+    // macOS symlinks /var → /private/var; compare basename so all platforms match.
+    Assert.Equal(Path.GetFileName(tmp), Path.GetFileName(after));
     // Restore so subsequent tests aren't affected.
     OperatingSystem.SetCurrentDirectory(orig);
+    Directory.Delete(tmp, true);
 }
 
 [Test]

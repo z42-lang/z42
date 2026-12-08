@@ -48,6 +48,7 @@ void test_hard_link_shares_content() {
 }
 
 [Test]
+[Skip(platform: "windows", reason: "File.SymLink is not supported by the Windows filesystem API")]
 void test_symlink_resolves_to_target() {
     string dir = File.CreateTempDir("symlink");
     string src = Path.Join(dir, "target.txt");

@@ -104,7 +104,9 @@ int _testAppOne(string root, string platform, string filter, string format, int 
     if (platform == "wasm") {
         // R1–R7 与语料无关，分片时只在第 1 片跑。
         if (firstShard) { int c = _platformDispatch("wasm", "", root); if (c != 0) { return c; } }
-        if (_buildWasmTesthost(root, filter, shardK, shardN).Length == 0) { return 1; }
+        string rtOverride = firstShard && Environment.GetEnvironmentVariable("Z42_RUNTIME_DIR", "").Length == 0
+            ? _deviceHost(root, "wasm") : "";
+        if (_buildWasmTesthost(root, filter, shardK, shardN, rtOverride).Length == 0) { return 1; }
         return _runWasmTesthost(root);
     }
     if (platform == "ios") {

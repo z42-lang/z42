@@ -9,8 +9,7 @@ using Std.Harness;
 void test_get_current_directory_returns_absolute_path() {
     string cwd = Environment.GetCurrentDirectory();
     Assert.True(cwd.Length > 0);
-    // Unix: 应以 '/' 开头
-    Assert.Equal('/', cwd.CharAt(0));
+    Assert.True(Path.IsRooted(cwd));
 }
 
 [Test]

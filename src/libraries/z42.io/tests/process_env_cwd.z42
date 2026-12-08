@@ -31,11 +31,13 @@ void test_clear_env_strips_parent_environment() {
 
 [Test]
 void test_working_directory_takes_effect() {
+    string tmp = File.CreateTempDir("proccwd");
     var r = new Process("pwd")
-        .WorkingDirectory("/tmp")
+        .WorkingDirectory(tmp)
         .Run();
     Assert.Equal(0, r.ExitCode);
-    // macOS resolves /tmp through a symlink; either is acceptable.
-    string pwdOut = r.Stdout;
-    Assert.True(pwdOut == "/tmp\n" || pwdOut == "/private/tmp\n");
+    // macOS resolves /var → /private/var and MSYS2 prints /c/...; compare basename.
+    string pwdOut = r.Stdout.Trim();
+    Assert.Equal(Path.GetFileName(tmp), Path.GetFileName(pwdOut));
+    Directory.Delete(tmp, true);
 }
