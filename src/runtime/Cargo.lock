@@ -2382,6 +2382,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "z42-tls"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "parking_lot",
+ "rustls",
+ "webpki-roots",
+ "z42-abi",
+ "z42-rs",
+]
+
+[[package]]
 name = "z42-zpkg"
 version = "0.8.0"
 dependencies = [
