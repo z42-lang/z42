@@ -241,9 +241,8 @@ impl VmContext {
         };
         let boxed = Box::pin(ctx);
         // SAFETY: this fresh context belongs to its Core and stays pinned until
-        // its Drop removes the registration.
-        unsafe { boxed.core.threads.register_context(boxed.as_ref()) };
-        crate::threads::attach_mutator(boxed.heap());
+        // its Drop calls detach_context.
+        unsafe { crate::threads::attach_context(boxed.as_ref()) };
         boxed
     }
 
@@ -254,9 +253,8 @@ impl Drop for VmContext {
     /// Retire mutator resources and remove the registration before freeing
     /// the pinned allocation.
     fn drop(&mut self) {
-        crate::threads::detach_mutator(self);
         let retained = &self.core.diagnostics.counters;
-        self.core.threads.deregister_context(self, |leaving| {
+        crate::threads::detach_context(self, |leaving| {
             retained.absorb(&leaving.diagnostics.counters);
         });
     }

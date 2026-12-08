@@ -6,21 +6,21 @@ use crate::object::named_struct_layout;
 /// `__property_get_value(prop: PropertyInfo, target: object) -> object`.
 /// Reflectively invokes the property's getter. A write-only property raises a
 /// catchable exception.
-pub(crate) fn property_get_value(ctx: &VmContext, pi: &Value, target: &Value) -> anyhow::Result<Value> {
+pub(crate) fn property_get_value(ctx: &VmContext, pi: &Value, target: &Value) -> Result<Value, BuiltinError> {
     with_accessor(ctx, pi, true, |getter| invoke_function(ctx, getter, &[*target], &[]))
 }
 
 /// `__property_set_value(prop: PropertyInfo, target: object, value: object)`.
 /// Reflectively invokes the property's setter. A read-only property raises a
 /// catchable exception.
-pub(crate) fn property_set_value(ctx: &VmContext, pi: &Value, target: &Value, value: &Value) -> anyhow::Result<()> {
+pub(crate) fn property_set_value(ctx: &VmContext, pi: &Value, target: &Value, value: &Value) -> Result<(), BuiltinError> {
     with_accessor(ctx, pi, false, |setter| invoke_property_setter(ctx, setter, *target, *value))
 }
 
 /// `__property_get_value_indexed(prop, target, index: object[]) -> object` — the
 /// indexer arm of `GetValue`: invoke `get_Item(idx..)` with the index arguments
 /// appended after the receiver, mirroring `__property_get_value`.
-pub(crate) fn property_get_value_indexed(ctx: &VmContext, pi: &Value, target: &Value, index: &Value) -> anyhow::Result<Value> {
+pub(crate) fn property_get_value_indexed(ctx: &VmContext, pi: &Value, target: &Value, index: &Value) -> Result<Value, BuiltinError> {
     let mut args = vec![target.clone()];
     if let Value::Array(a) = index {
         for e in a.borrow().iter_boxed() {
@@ -34,7 +34,7 @@ pub(crate) fn property_get_value_indexed(ctx: &VmContext, pi: &Value, target: &V
 /// the indexer arm of `SetValue`: invoke `set_Item(idx.., value)`. The plain arm
 /// keeps its boxed-struct value coercion (invoke_property_setter); the indexed
 /// arm passes arguments through verbatim.
-pub(crate) fn property_set_value_indexed(ctx: &VmContext, pi: &Value, target: &Value, index: &Value, value: &Value) -> anyhow::Result<()> {
+pub(crate) fn property_set_value_indexed(ctx: &VmContext, pi: &Value, target: &Value, index: &Value, value: &Value) -> Result<(), BuiltinError> {
     let mut args = vec![target.clone()];
     if let Value::Array(a) = index {
         for e in a.borrow().iter_boxed() {
@@ -46,26 +46,26 @@ pub(crate) fn property_set_value_indexed(ctx: &VmContext, pi: &Value, target: &V
 }
 
 fn with_accessor<T>(
-    ctx: &VmContext, property: &Value, getter: bool, call: impl FnOnce(&Function) -> Result<T>,
-) -> Result<T> {
+    ctx: &VmContext, property: &Value, getter: bool, call: impl FnOnce(&Function) -> Result<T, BuiltinError>,
+) -> Result<T, BuiltinError> {
     let (assembly, declaration) = property_accessor(ctx, property, getter).ok_or_else(|| {
-        anyhow::anyhow!(if getter {
+        BuiltinError::Legacy(anyhow::anyhow!(if getter {
             "PropertyInfo.GetValue: property has no getter (write-only)"
         } else {
             "PropertyInfo.SetValue: property has no setter (read-only)"
-        })
+        }))
     })?;
     if let MethodDeclarationKey::Function(id) = declaration {
-        let function = ctx.funcs().get(id).ok_or_else(|| anyhow::anyhow!("invalid property accessor handle"))?;
+        let function = ctx.funcs().get(id).ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("invalid property accessor handle")))?;
         return call(function);
     }
     if ctx.loader().assembly_is_collectible(assembly) {
-        bail!("PropertyInfo: collectible assembly is reflection-only");
+        return Err(BuiltinError::Legacy(anyhow::anyhow!("PropertyInfo: collectible assembly is reflection-only")));
     }
     let name = declaration_name(ctx, &declaration, assembly)
-        .ok_or_else(|| anyhow::anyhow!("missing property accessor declaration"))?;
+        .ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("missing property accessor declaration")))?;
     let function = ctx.loader().resolve_function(&name)
-        .ok_or_else(|| anyhow::anyhow!("reflective invoke: function `{name}` not found"))?;
+        .ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("reflective invoke: function `{name}` not found")))?;
     call(function.as_ref())
 }
 
@@ -411,22 +411,22 @@ pub(crate) mod typed {
 
     #[builtin(name = "__property_get_value_indexed", reenters)]
     pub(crate) fn prop_get_at(ctx: &VmContext, this: &Value, obj: &Value, index: &Value) -> Result<Value, BuiltinError> {
-        reentry(ctx, property_get_value_indexed(ctx, this, obj, index))
+        property_get_value_indexed(ctx, this, obj, index)
     }
 
     #[builtin(name = "__property_set_value_indexed", reenters)]
     pub(crate) fn prop_set_at(ctx: &VmContext, this: &Value, obj: &Value, index: &Value, value: &Value) -> Result<(), BuiltinError> {
-        reentry(ctx, property_set_value_indexed(ctx, this, obj, index, value))
+        property_set_value_indexed(ctx, this, obj, index, value)
     }
 
     #[builtin(name = "__property_get_value", reenters)]
     pub(crate) fn prop_get(ctx: &VmContext, this: &Value, obj: &Value) -> Result<Value, BuiltinError> {
-        reentry(ctx, property_get_value(ctx, this, obj))
+        property_get_value(ctx, this, obj)
     }
 
     #[builtin(name = "__property_set_value", reenters)]
     pub(crate) fn prop_set(ctx: &VmContext, this: &Value, obj: &Value, value: &Value) -> Result<(), BuiltinError> {
-        reentry(ctx, property_set_value(ctx, this, obj, value))
+        property_set_value(ctx, this, obj, value)
     }
 
     #[builtin(name = "__field_get_value", reenters)]

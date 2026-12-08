@@ -6,7 +6,7 @@ use crate::zpkg::ir::AttributeRef;
 pub(crate) fn member_attributes(ctx: &VmContext, member: &Value) -> Result<Value, BuiltinError> {
     with_member_attribute_refs(ctx, member, |assembly, refs| {
         let refs = if ctx.loader().assembly_is_collectible(assembly) { &[] } else { refs };
-        call_attribute_factories(ctx, refs).map_err(BuiltinError::Legacy)
+        call_attribute_factories(ctx, refs)
     })
 }
 
@@ -26,7 +26,7 @@ fn member_attribute(ctx: &VmContext, member: &Value, attribute_type: &Value) -> 
         let Some(call_module) = ctx.module().cloned() else { return Ok(Value::Null) };
         let module = ctx.loader().assembly_module(assembly);
         for entry in refs.iter().filter(|entry| attribute_matches(ctx, assembly, module.as_deref(), entry, &wanted, true)) {
-            let instance = call_attribute_factory(ctx, &call_module, entry).map_err(BuiltinError::Legacy)?;
+            let instance = call_attribute_factory(ctx, &call_module, entry)?;
             if matches!(instance, Value::Null) { continue; }
             // Old packages can identify the generic declaration without the applied arguments.
             // Keep the candidate rooted while asking for its precise runtime type.
@@ -186,7 +186,7 @@ fn function_attribute_refs(function: &Function, position: Option<usize>) -> &[At
 /// Build live attribute instances by invoking each synthesized factory function
 /// (`() => new T(args)`) via the registered engine. Cross-zpkg factories
 /// resolve via the lazy loader. Each nested activation has its own frame.
-fn call_attribute_factories(ctx: &VmContext, attrs: &[AttributeRef]) -> Result<Value> {
+fn call_attribute_factories(ctx: &VmContext, attrs: &[AttributeRef]) -> Result<Value, BuiltinError> {
     if attrs.is_empty() {
         return Ok(ctx.heap().alloc_array(Vec::new()));
     }
@@ -203,15 +203,17 @@ fn call_attribute_factories(ctx: &VmContext, attrs: &[AttributeRef]) -> Result<V
     Ok(ctx.heap().alloc_array(out))
 }
 
-fn call_attribute_factory(ctx: &VmContext, module: &Module, entry: &AttributeRef) -> Result<Value> {
-    let Some(factory) = ctx.loader().resolve_function(&entry.factory_func) else { return Ok(Value::Null) };
-    match crate::exec::invoke(ctx, module, factory.as_ref(), &[])? {
+fn call_attribute_factory(
+    ctx: &VmContext,
+    module: &Module,
+    entry: &AttributeRef,
+) -> Result<Value, BuiltinError> {
+    let Some(factory) = ctx.loader().resolve_function(&entry.factory_func) else {
+        return Ok(Value::Null);
+    };
+    match crate::exec::invoke(ctx, module, factory.as_ref(), &[]).map_err(BuiltinError::Legacy)? {
         ExecOutcome::Returned(value) => Ok(value.unwrap_or(Value::Null)),
-        ExecOutcome::Thrown(value) => {
-            // Preserve the exception from the attribute constructor through the builtin boundary.
-            ctx.exec().set_pending_thrown(value);
-            anyhow::bail!("attribute constructor threw an exception");
-        }
+        ExecOutcome::Thrown(value) => Err(BuiltinError::Thrown(value)),
     }
 }
 
