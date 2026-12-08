@@ -5,6 +5,7 @@
 #include "z42_abi.h"
 #include "z42_native.h"
 #include "z42_compression.h"
+#include "z42_crypto.h"
 #include "z42_host.h"
 #include "z42_components.h"
 #endif /* Z42_H */

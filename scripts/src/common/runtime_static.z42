@@ -47,6 +47,8 @@ int _componentFinishStatic(string root, string rid, string profile) {
     c = _componentStaticArchiveFromRlib(root, rid, profile, "z42_profiler");
     if (c != 0) { return c; }
     c = _componentBuildCompression(root, rid, profile, false);
+    if (c != 0) { return c; }
+    c = _componentBuildCrypto(root, rid, profile, false);
     if (c != 0 || !_componentTargetHasJit(rid)) { return c; }
     return _componentStaticArchiveFromRlib(root, rid, profile, "z42_jit");
 }
@@ -98,24 +100,27 @@ int _componentStaticArchiveFromRlib(string root, string rid, string profile, str
 int _componentStripCoreMembers(string root, string archive, string stem, string coreArchive) {
     if (!File.Exists(coreArchive)) { throw new CliException("core archive missing for member stripping: " + coreArchive); }
     string arTool = _componentArTool();
-    // core 闭包名单 = libz42.a（example staticlib）成员的 crate 名集合。组件归档里凡 crate 名
-    // 在名单内且不是组件自身的成员都剔（core/z42_rs/z42_abi/repl/tls… 与 z42.a 重复）；
-    // 组件专属第三方（jit 的 cranelift、compression 的算法库）不在 core 闭包，自动保留。
-    List<string> coreCrates = new List<string>();
+    // core 闭包名单 = libz42.a（example staticlib）成员的 crate+hash 键集合（z42 根 crate 自身
+    // 在 libz42.a 里无 hash、在组件归档里带 hash，单独按 crate 名 "z42" 匹配）。组件归档里仅当
+    // 同名且同 hash（说明是同一份编译产物，如 std/core/同版同 feature 的依赖）才剔；不同版本或
+    // 不同 feature 的同名 crate（如 core 用 getrandom 0.4、z42_crypto/ring 用 getrandom 0.2，
+    // 或 z42_rs 不同 feature）hash 不同，自动保留。
+    List<string> coreKeys = new List<string>();
     foreach (var m in _cmdOut(arTool, new string[]{ "t", coreArchive }).Split("\n")) {
-        string crate = _arMemberCrate(m);
-        if (crate.Length > 0 && !coreCrates.Contains(crate)) { coreCrates.Add(crate); }
+        string key = _arMemberKey(m);
+        if (key.Length > 0 && !coreKeys.Contains(key)) { coreKeys.Add(key); }
     }
     List<string> drop = new List<string>();
     foreach (var m in _cmdOut(arTool, new string[]{ "t", archive }).Split("\n")) {
         string name = m.Trim();
         string crate = _arMemberCrate(name);
+        string key = _arMemberKey(name);
         if (name.Length == 0 || crate.Length == 0 || crate == stem) { continue; }
         // 保护组件单独依赖的 crate：core 图与组件图对它们的 feature 集不同 ⇒ rlib 版本不同
         // （z42.a 里的 z42_rs 无 module 符号、z42_compression 是无 backend 声明版……），
         // 剔了会 undefined。剔的只有同图同版的 z42 本体 / zpkg / 第三方闭包。
-        if (crate == "z42_rs" || crate == "z42_abi" || crate == "z42_compression" || crate == "z42_repl") { continue; }
-        if (coreCrates.Contains(crate)) { drop.Add(name); }
+        if (crate == "z42_rs" || crate == "z42_abi" || crate == "z42_compression" || crate == "z42_crypto" || crate == "z42_repl") { continue; }
+        if (crate == "z42" || coreKeys.Contains(key)) { drop.Add(name); }
     }
     if (drop.Count == 0) { return 0; }
     // Windows 命令行长度有限（llvm-ar 报 os error 206）：分批删，每批 64 个成员。
@@ -139,6 +144,15 @@ string _arMemberCrate(string member) {
     int d = m.IndexOf("."); if (d >= 0 && d < cut) { cut = d; }
     int h = m.IndexOf("-"); if (h >= 0 && h < cut) { cut = h; }
     return cut > 0 ? m.Substring(0, cut) : "";
+}
+
+// 归档成员名 → crate+hash 键：取第一个 `.` 之前的段（如 `getrandom-abc123`），区分同 crate 的
+// 不同主版本或不同 feature 图；__.SYMDEF 等返回 ""。
+string _arMemberKey(string member) {
+    string m = member.Trim();
+    if (m.Length == 0 || m.StartsWith("__")) { return ""; }
+    int d = m.IndexOf(".");
+    return d > 0 ? m.Substring(0, d) : m;
 }
 
 // 归档工具：mac/linux 用 ar；Windows（MSVC 目标在 Windows 宿主打包）优先 llvm-ar（CI 镜像预装）。

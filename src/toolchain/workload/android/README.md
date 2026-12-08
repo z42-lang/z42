@@ -46,7 +46,7 @@ Z42VM(fileResolver = resolver, stdoutHandler = { bytes ->
 
 ## Runtime 组装
 
-Runtime 为 arm64 和 x64 提供独立的核心、解释器、JIT 与 compression 归档和共享库。安装和设备测试从所选 Runtime 暂存目标 ABI 的库并指定 `native/include/` 路径。Gradle 将这组头文件交给 CMake 编译 JNI 桥。JNI 用同一份 `Z42HostConfig` 初始化执行模式、resolver 与输出回调。`AssetZpkgResolver` 优先读取应用配置的目录，缺失时通过 `AssetManager.open` 读取 APK 资源。测试语料的输入与报告路径由测试宿主提供。
+Runtime 为 arm64 和 x64 提供独立的核心、解释器、JIT、compression 与 crypto 归档和共享库。安装和设备测试从所选 Runtime 暂存目标 ABI 的库并指定 `native/include/` 路径。Gradle 将这组头文件交给 CMake 编译 JNI 桥。JNI 用同一份 `Z42HostConfig` 初始化执行模式、resolver 与输出回调。`AssetZpkgResolver` 优先读取应用配置的目录，缺失时通过 `AssetManager.open` 读取 APK 资源。测试语料的输入与报告路径由测试宿主提供。
 
 默认模式是 interp。Kotlin 使用 `Z42VM(..., execMode = Z42VM.ExecMode.JIT)` 选择 JIT。动态部署使用同一 Runtime 包的核心、共享 Rust std 和所需组件。显式选择的组件缺失时由宿主返回错误。
 

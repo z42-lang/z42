@@ -159,8 +159,8 @@ xtask test e2e                                # VM golden 端到端（interp + j
 
 ### Cargo features
 
-`default = ["cli", "interp", "jit", "native-interop", "net", "tls", "repl"]`（桌面）。平台预设经
-`--no-default-features --features <wasm|ios|android>` 裁剪。
+`default = ["cli", "interp", "jit", "native-interop", "net", "repl"]`（桌面）。平台预设经
+`--no-default-features --features <wasm|ios|android>` 裁剪。TLS 与原生密码学已独立为 Tier 3 原生模块 `crates/z42-crypto`（单入口 `z42_crypto_module`）。
 
 | feature | 作用 |
 |---------|------|
@@ -169,7 +169,6 @@ xtask test e2e                                # VM golden 端到端（interp + j
 | `component-loading` | PAL 动态库装载与通用 C 模块加载；不要求 libffi |
 | `native-interop` | Tier 1 类型注册与 libffi 调用；启用 component-loading 与 SDK types |
 | `net` | `Std.Net` socket（TCP / UDP / DNS，Rust 标准库 net 模块 + `socket2`）。关掉时网络 builtin 抛 `NetUnsupportedException` |
-| `tls` | 在 `net` 之上加 rustls TLS 客户端（`ring` 后端 + `webpki-roots`）。关掉时 `__tls_*` 抛 `NetUnsupportedException` |
 | `repl` | 静态链接 REPL 脚本模块（`z42_repl`，供 `z42i` 使用）；两个桌面预设启用，`ios` / `android` / `wasm` 不含 |
 | `mimalloc-alloc` | 最终静态宿主 `z42vm_static` 选择 mimalloc；动态 SDK 使用共享 std 的 System 分配器 |
 

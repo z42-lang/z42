@@ -12,8 +12,8 @@ z42 VM 同一份 Rust 代码通过 Cargo features 构建出适合不同平台的
 | `aot` | AOT 编译占位（M9 LLVM/inkwell；当前无实现） | — |
 | `interp-only` | 仅 interpreter，不引入 jit / aot；意图标识 | — |
 | `wasm` | = `["interp-only"]`（wasm 沙箱禁动态代码生成） | — |
-| `ios` | = `["interp", "aot", "native-interop", "net", "tls"]` | 真机不编译 JIT；模拟器包额外启用 `jit` 并发布独立库 |
-| `android` | = `["interp", "jit", "aot", "native-interop", "net", "tls"]` | arm64/x64 发布独立 JIT，默认解释执行 |
+| `ios` | = `["interp", "aot", "native-interop", "net"]` | 真机不编译 JIT；模拟器包额外启用 `jit` 并发布独立库（TLS 随独立模块 `z42-crypto` 交付） |
+| `android` | = `["interp", "jit", "aot", "native-interop", "net"]` | arm64/x64 发布独立 JIT，默认解释执行（TLS 随独立模块 `z42-crypto` 交付） |
 | `repl` | 静态链接 REPL 脚本模块（`z42_repl`，供 `z42i` 使用） | ✅ default；两个桌面预设启用，`ios` / `android` / `wasm` 不含 |
 
 ## 构建矩阵

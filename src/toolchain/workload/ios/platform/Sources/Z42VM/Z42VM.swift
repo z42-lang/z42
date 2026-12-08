@@ -35,6 +35,14 @@ public final class Z42VM {
             throw Z42VMError.internal("register compression provider failed: \(status)")
         }
         #endif
+        #if !Z42_NO_CRYPTO
+        let cryptoStatus = "z42_crypto".withCString {
+            z42_native_register_static($0, z42_crypto_module)
+        }
+        guard cryptoStatus == Z42_NATIVE_OK else {
+            throw Z42VMError.internal("register crypto provider failed: \(cryptoStatus)")
+        }
+        #endif
     }
 
     /// User-supplied stdout sink. Called once per `Console.WriteLine`

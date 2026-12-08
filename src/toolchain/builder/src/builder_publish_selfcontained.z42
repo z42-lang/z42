@@ -82,7 +82,7 @@ void _pubCopyRuntimeClosure(string runtime, string appDir, string rid) {
     string source = Path.GetDirectoryName(runtime);
     string prefix = rid.StartsWith("windows-") ? "" : "lib";
     string suffix = rid.StartsWith("windows-") ? ".dll" : (rid.StartsWith("macos-") ? ".dylib" : ".so");
-    foreach (var stem in new string[]{ "z42", "z42_interp", "z42_jit", "z42_compression" }) {
+    foreach (var stem in new string[]{ "z42", "z42_interp", "z42_jit", "z42_compression", "z42_crypto" }) {
         string name = prefix + stem + suffix;
         string file = Path.Join(source, name);
         if (!File.Exists(file)) { throw new Exception("runtime dependency missing: " + file); }
