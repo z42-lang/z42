@@ -17,6 +17,7 @@
 | z42-macros | 配套构建模块 | 构建期 proc-macro，供 native SDK 与 builtin 描述使用 |
 | z42-compression | 独立运行时库 | 独立压缩 API 与通用 native 描述符，经 loader/interop 或自身 API 接入 |
 | z42-repl | 独立运行时库 | 通用输入、模块注册与可选编辑器，经 loader/interop 或自身 API 接入 |
+| z42-crypto | 独立运行时库 | TLS/X.509 与原生密码学后端（`rustls` + `ring` + `webpki-roots`），单入口 `z42_crypto_module`，零核心依赖 |
 
 ## 依赖关系
 
