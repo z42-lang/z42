@@ -522,19 +522,14 @@ jobs:
           Z42_LIBS="$TC/libs" "$TC/bin/z42vm" "$RUNNER_TEMP/consume-out/xtask.zpkg" -- \
             --toolchain "$TC" test e2e --mode interp --no-rebuild --jobs 4
 
-  # ── VM goldens 的 JIT 门（唯一的一道）：test-host 只跑 interp。cranelift 行为与宿主无关，linux-x64 一条足够。
+  # ── VM goldens 的 JIT 门（唯一的一道）：test-host 只跑 interp。实测全量 JIT 仅 ~100s，单 job 即可，免去双份 runner 启动与构建开销。
   vm-jit-consistency:
-    name: test-vm-jit(linux-x64) shard ${{ matrix.shard }}
-    # 2 个分片，各跑一段共享的 golden .zbc（不再各自重生）。
-    timeout-minutes: 55
+    name: test-vm-jit(linux-x64)
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     needs: [changes, toolchain-bootstrap, assemble-current-sdk]
     # vm 或 compiler 改动都要跑：编译器的优化 pass 会重排 IR，JIT 的输入变了（test-host 只覆盖 interp）。
     if: ${{ needs.changes.outputs.vm == 'true' || needs.changes.outputs.compiler == 'true' }}
-    strategy:
-      fail-fast: ${{ github.event_name == 'pull_request' }}
-      matrix:
-        shard: [1, 2]
 
     steps:
       - uses: actions/checkout@v7
@@ -558,12 +553,12 @@ jobs:
           mkdir -p artifacts/build
           tar -xf .z42-dl/goldens.tar -C artifacts/build
 
-      - name: VM goldens — JIT mode (shard ${{ matrix.shard }}/2)
+      - name: VM goldens — JIT mode
         shell: bash
         run: |
           set -euo pipefail
-          # --no-rebuild：直接跑共享 .zbc；JIT 的逐 case 编译发生在运行时（这正是本门要测的）。
-          xtask test e2e --mode jit --no-rebuild --shard ${{ matrix.shard }}/2 --jobs=4
+          # --no-rebuild：直接跑共享 .zbc；--shard 1/1 跑全量 golden 且不重复执行 cross-zpkg / multi-exe。
+          xtask test e2e --mode jit --no-rebuild --shard 1/1 --jobs=4
 
   # One matrix covers JIT's two shards and the three host-dependent interp legs.
   stdlib-consistency:
@@ -714,6 +709,7 @@ jobs:
 
       - uses: ./.github/actions/xtask-bootstrap-artifact
         with:
+          vm: prebuilt
           cache-key: android-v2
           rust-targets: aarch64-linux-android,x86_64-linux-android
 
@@ -758,6 +754,7 @@ jobs:
 
       - uses: ./.github/actions/xtask-bootstrap-artifact
         with:
+          vm: prebuilt
           cache-key: wasm-v2
           rust-targets: wasm32-unknown-unknown
       - uses: ./.github/actions/setup-wasm-opt
@@ -789,12 +786,9 @@ jobs:
           set -euo pipefail
           xtask package runtime --rid browser-wasm --archive --label nightly --verify
 
-      - name: Rebuild final WASM after static component packaging
-        shell: bash
-        run: xtask test app wasm build
-
       # 每个 push / PR 真跑一次 wasm VM（上面只编译、校验、打包；真执行的 test-wasm-browser 只在 nightly）——
-      # 第一次 loadZbc 就 trap 的 VM 能一路打包通过。pkg-nodejs 已由上面的 `test app wasm build` 建在暂存的 host 副本里。
+      # 第一次 loadZbc 就 trap 的 VM 能一路打包通过。静态组件构建落在独立 target-dir（static/），
+      # 不会改写已编好的 host/pkg-nodejs，直接复用上面的产物即可。
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
@@ -930,6 +924,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ hashFiles('src/toolchain/workload/wasm/platform/tests/package-lock.json') }}
       - uses: ./.github/actions/xtask-bootstrap-artifact
         with:
+          vm: prebuilt
           cache-key: tier2-wasm
           rust-targets: wasm32-unknown-unknown
       - uses: ./.github/actions/setup-wasm-opt
@@ -1063,6 +1058,7 @@ jobs:
           ndk-version: r30
       - uses: ./.github/actions/xtask-bootstrap-artifact
         with:
+          vm: prebuilt
           cache-key: tier2-android
           rust-targets: aarch64-linux-android,x86_64-linux-android
       # 冷启动、不缓存 AVD 快照（可选的后续提速）。一条命令跑完整条流水线；action 只提供模拟器，z42b 复用已连上的设备。
@@ -1126,8 +1122,12 @@ jobs:
       checks: write
     steps:
       - uses: actions/checkout@v7
-      # 吃 toolchain artifact + 本机 cargo 编 z42vm（rust toolchain + cache 由 action 自带）。
+      # 复用同轮预编译 z42vm-linux-x64 跑 z42c/z42b，只装 Rust 编静态库 libz42.a。
       - uses: ./.github/actions/xtask-bootstrap-artifact
+        with:
+          vm: prebuilt
+          setup-rust: "true"
+          cache-key: tier1-desktop-static-v1
       - name: test app desktop (Tier-1 C ABI R1–R7 + embedded corpus)
         shell: bash
         run: |

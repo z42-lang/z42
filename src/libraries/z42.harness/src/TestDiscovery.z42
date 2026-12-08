@@ -90,7 +90,7 @@ public class TestCase {
             return this.Method.Invoke(null, TestCase._coerceArgs(this.Method, this.Args));
         }
         if (this.TakesBencher()) {
-            Bencher b = Bencher.fixed(2, 20);   // 事实标准固定档：确定性采样数，正确性波/CI A/B 的现状口径
+            Bencher b = Bencher.forBenchmark();   // 事实标准固定档（2, 20）；Z42_BENCH_SMOKE=1 时为 (0, 1)
             object[] args = new object[1];
             args[0] = b;
             this.Method.Invoke(null, args);

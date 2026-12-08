@@ -56,7 +56,8 @@ void _ciBootstrapChecks() {
         else {
             _gateAssert(r.ExitCode == 0, "bootstrap " + scenario + ": " + r.Stdout + r.Stderr);
             _gateAssert(calls.StartsWith("z42c build scripts/xtask.z42.toml --release --no-incremental\n"), "seed compiler command");
-            _gateAssert(calls.Contains("xtask -v detailed build compiler") == full, "tool-only never builds product compiler");
+            _gateAssert(calls.Contains("xtask -v detailed build all") == full, "full bootstrap builds runtime+compiler+stdlib once via build all; tool-only skips it");
+            _gateAssert(!calls.Contains("xtask -v detailed build compiler"), "bootstrap must not double-build compiler before stdlib");
             _gateAssert(Directory.Exists(Path.Join(dir, ".ci-seed")) == full, "tool-only never stages product seed");
             _gateAssert(File.ReadAllText(Path.Join(dir, "artifacts/xtask/seed-id.txt")) == "fixture-seed\n", "seed identity follows xtask");
         }
@@ -110,7 +111,7 @@ void _ciSchedulingChecks() {
         && release.Contains("run: xtask ci check-publication") && release.Contains("run: xtask ci publish-nightly")
         && !release.Contains("gh release edit nightly") && !release.Contains("gh release create nightly"),
         "normal cancellation retains only a prepared release update; failed prerequisites and older nightly writes are rejected");
-    foreach (var name in new string[]{ "archive-checks", "build-and-test", "host-package", "vm-jit-consistency", "stdlib-consistency", "test-wasm", "test-ios", "test-android" }) {
+    foreach (var name in new string[]{ "archive-checks", "build-and-test", "host-package", "stdlib-consistency", "test-wasm", "test-ios", "test-android" }) {
         int begin = workflow.IndexOf("\n  " + name + ":");
         _gateAssert(begin >= 0, "matrix job exists: " + name);
         string section = workflow.Substring(begin + 1);

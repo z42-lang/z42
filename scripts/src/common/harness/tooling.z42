@@ -16,8 +16,11 @@ class TargetTooling {
     public string Z42bFixturesRoot { get; set; }  // src/toolchain/builder/tests/fixtures/z42b 的拷贝
     public int ExitCode { get; set; }
     public bool   Ok { get; set; }
+    public bool   BenchSmoke { get; set; }
     public Process UnitProcess(string root, string project, string kind, string mode) {
-        return _z42bProc(this.Vm, this.Libs).Arg("--mode").Arg(mode).Arg(this.BuilderZpkg)
+        Process p = _z42bProc(this.Vm, this.Libs).Arg("--mode").Arg(mode).Arg(this.BuilderZpkg)
             .Arg("--").Arg(kind).Arg(project).WorkingDirectory(root);
+        if (this.BenchSmoke && kind == "bench") { p = p.Env("Z42_BENCH_SMOKE", "1"); }
+        return p;
     }
 }

@@ -5,6 +5,7 @@
 namespace Z42TestBenchStats;
 
 using Std.Harness;
+using Std.IO;
 
 // ── BenchStats.parse ────────────────────────────────────────────────────────
 
@@ -65,4 +66,57 @@ void test_parse_leading_indent() {
         .Expect("leading indent is tolerated");
     Assert.Equal("y", s.Label);
     Assert.Equal("8", s.Samples.ToString());
+}
+
+[Test]
+void test_bencher_smoke_mode_runs_once_and_restores() {
+    string prev = Environment.GetEnvironmentVariable("Z42_BENCH_SMOKE", "");
+    bool prevInBench = Bencher._inBenchmark;
+    try {
+        Environment.SetEnvironmentVariable("Z42_BENCH_SMOKE", "1");
+
+        Bencher injected = Bencher.forBenchmark();
+        Assert.Equal("0", injected.WarmupIters.ToString());
+        Assert.Equal("1", injected.Samples.ToString());
+
+        Bencher._inBenchmark = false;
+        int[] testCalls = new int[1];
+        Bencher tb = new Bencher(1, 3);
+        tb.iter(() => { testCalls[0] = testCalls[0] + 1; });
+        Assert.Equal("4", testCalls[0].ToString());
+        Assert.Equal("3", tb.Samples.ToString());
+
+        Bencher._inBenchmark = true;
+        int[] fixedCalls = new int[1];
+        Bencher fb = Bencher.fixed(2, 20);
+        fb.iter(() => { fixedCalls[0] = fixedCalls[0] + 1; });
+        Assert.Equal("1", fixedCalls[0].ToString());
+        Assert.Equal("1", fb.Samples.ToString());
+
+        int[] adaptCalls = new int[1];
+        Bencher ab = Bencher.adaptive();
+        ab.iter(() => { adaptCalls[0] = adaptCalls[0] + 1; });
+        Assert.Equal("1", adaptCalls[0].ToString());
+        Assert.Equal("1", ab.Samples.ToString());
+
+        int[] valCalls = new int[1];
+        Bencher vb = Bencher.fixed(2, 20);
+        vb.iterValue(() => { valCalls[0] = valCalls[0] + 1; return valCalls[0]; });
+        Assert.Equal("1", valCalls[0].ToString());
+        Assert.Equal("1", vb.Samples.ToString());
+
+        Environment.SetEnvironmentVariable("Z42_BENCH_SMOKE", null);
+        Bencher normalInjected = Bencher.forBenchmark();
+        Assert.Equal("2", normalInjected.WarmupIters.ToString());
+        Assert.Equal("20", normalInjected.Samples.ToString());
+
+        int[] normalCalls = new int[1];
+        Bencher nb = Bencher.fixed(1, 3);
+        nb.iter(() => { normalCalls[0] = normalCalls[0] + 1; });
+        Assert.Equal("4", normalCalls[0].ToString());
+        Assert.Equal("3", nb.Samples.ToString());
+    } finally {
+        Bencher._inBenchmark = prevInBench;
+        Environment.SetEnvironmentVariable("Z42_BENCH_SMOKE", prev.Length == 0 ? null : prev);
+    }
 }

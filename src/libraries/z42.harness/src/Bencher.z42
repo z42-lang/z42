@@ -73,27 +73,46 @@ public class Bencher {
         return new Bencher();
     }
 
+    // 仅由 Runner 在执行 `[Benchmark]` 期间置 true：保证 `Z42_BENCH_SMOKE=1` 只缩短
+    // `[Benchmark]` 语料（含其内部自建的 `new Bencher(...)`），不破坏 `[Test]` 中
+    // 对显式 `new Bencher(w, n)` 采样数的断言。
+    internal static bool _inBenchmark = false;
+
+    /// 供 `[Benchmark]` runner 使用的默认采样档。
+    ///
+    /// 正常为 `fixed(2, 20)`；`Z42_BENCH_SMOKE=1` 时为 `fixed(0, 1)`（门禁只验语料可运行性）。
+    public static Bencher forBenchmark() {
+        return Bencher._isSmokeMode() ? Bencher.fixed(0, 1) : Bencher.fixed(2, 20);
+    }
+
     void _initZero() {
         this.MinNs = 0; this.MaxNs = 0; this.MedianNs = 0;
         this.MeanNs = 0; this.StdDevNs = 0; this.TotalNs = 0;
     }
 
+    static bool _isSmokeMode() {
+        return Environment.GetEnvironmentVariable("Z42_BENCH_SMOKE", "") == "1";
+    }
+
     /// 预热后计时采样 n 次（n 固定或自适应），刷新全部统计属性。
     ///
     /// 返回后 `MinNs` / `MedianNs` / `MaxNs` / `MeanNs` / `StdDevNs` / `TotalNs` / `Samples`
-    /// 反映这次采样。
+    /// 反映这次采样。在 `[Benchmark]` 运行期间若 `Z42_BENCH_SMOKE=1`（门禁语料可运行性验证），
+    /// 跳过预热与自适应估算，只执行 1 次计时采样。
     ///
     /// @param body 被测代码；每次采样独立计时
     public void iter(Action body) {
+        bool smoke = Bencher._inBenchmark && Bencher._isSmokeMode();
         // ── warmup ───────────────────────────────────────────────────────
         int w = 0;
-        while (w < this.WarmupIters) {
+        int warmup = smoke ? 0 : this.WarmupIters;
+        while (w < warmup) {
             body();
             w = w + 1;
         }
 
         // ── choose sample count ──────────────────────────────────────────
-        int n = this._adaptive ? this._estimateAdaptiveN(body) : this.Samples;
+        int n = smoke ? 1 : (this._adaptive ? this._estimateAdaptiveN(body) : this.Samples);
         if (n < 1) { n = 1; }
 
         // ── timed samples ────────────────────────────────────────────────
@@ -119,16 +138,21 @@ public class Bencher {
     /// 既有 `b.iter(() => { … })` 块式调用点。每次采样一次装箱 + 沉点调用，计入采样
     /// 耗时——与手写 `b.iter(() => GC.KeepAlive(compute()))` 完全同价，只是免了样板。
     public void iterValue(Func<object> body) {
+        bool smoke = Bencher._inBenchmark && Bencher._isSmokeMode();
         int w = 0;
-        while (w < this.WarmupIters) {
+        int warmup = smoke ? 0 : this.WarmupIters;
+        while (w < warmup) {
             GC.KeepAlive(body());
             w = w + 1;
         }
 
         // pilot 估 n 复用 Action 版：闭包一次分配，估算精度足够（粗粒度即可）。
-        Action plain = () => GC.KeepAlive(body());
-        int n = this._adaptive ? this._estimateAdaptiveN(plain) : this.Samples;
-        if (n < 1) { n = 1; }
+        int n = 1;
+        if (!smoke) {
+            Action plain = () => GC.KeepAlive(body());
+            n = this._adaptive ? this._estimateAdaptiveN(plain) : this.Samples;
+            if (n < 1) { n = 1; }
+        }
 
         long[] times = new long[n];
         int i = 0;
