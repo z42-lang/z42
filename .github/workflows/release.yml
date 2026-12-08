@@ -58,11 +58,84 @@ jobs:
           echo "version=$tag" >> "$GITHUB_OUTPUT"
           echo "✓ release version: $tag"
 
-  # ── 2. Build per-RID SDK package + archive ─────────────────────────────
+  # ── 2. Shared toolchain + wasm-opt bootstrap (build z42c/stdlib once) ──
+  toolchain-bootstrap:
+    name: compile-toolchain(linux-x64)
+    timeout-minutes: 30
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust deps (Swatinem)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src/runtime -> ../../artifacts/build/runtime
+          shared-key: host-v2
+
+      - name: Bootstrap toolchain (nightly z42c seed → current source)
+        uses: ./.github/actions/ci-bootstrap
+        with:
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Snapshot built toolchain (package ci; zpkg products only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          xtask build toolchain z42b
+          xtask package ci "$RUNNER_TEMP/tc"
+
+      - name: Upload z42vm-linux-x64
+        uses: actions/upload-artifact@v7
+        with:
+          name: z42vm-linux-x64
+          path: |
+            artifacts/build/runtime/release-dynamic/z42vm
+            artifacts/build/runtime/release-dynamic/*.so
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Upload toolchain-ubuntu-latest
+        uses: actions/upload-artifact@v7
+        with:
+          name: toolchain-ubuntu-latest
+          path: ${{ runner.temp }}/tc/
+          retention-days: 3
+          if-no-files-found: error
+
+  wasm-opt-bootstrap:
+    name: prepare-wasm-opt(linux-x64)
+    timeout-minutes: 30
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/ci-bootstrap
+        with:
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+          xtask-only: "true"
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/z42-binaryen
+          key: binaryen-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/versions.toml', 'scripts/src/setup/ci_tools.z42', 'scripts/src/setup/wasm_opt.z42') }}
+      - name: Build or validate pinned wasm-opt
+        run: xtask setup wasm-opt --root "${{ runner.temp }}/z42-binaryen"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wasm-opt-linux-x64
+          overwrite: true
+          path: ${{ runner.temp }}/z42-binaryen/
+          retention-days: 3
+          if-no-files-found: error
+
+  # ── 3. Build per-RID SDK package + archive ─────────────────────────────
   package:
     name: package-${{ matrix.rid }}
     timeout-minutes: 60
-    needs: verify
+    needs: [verify, toolchain-bootstrap, wasm-opt-bootstrap]
     strategy:
       fail-fast: false
       matrix:
@@ -80,23 +153,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup Rust + target
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.rust-target }}
-
-      - name: Cache Rust deps (Swatinem)
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src/runtime -> ../../artifacts/build/runtime
-          shared-key: release-${{ matrix.rid }}
-
       # Android-only: cargo-ndk + NDK r30
       - name: Install cargo-ndk
         if: startsWith(matrix.rid, 'android-')
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-ndk
+          tool: cargo-ndk@4.1.2
+          fallback: cargo-install
 
       # local-cache: false — local-cache produced an incomplete ANDROID_NDK_HOME
       # (clang missing under toolchains/llvm/prebuilt/) causing libffi-sys's
@@ -114,15 +177,15 @@ jobs:
         if: matrix.rid == 'browser-wasm'
         uses: taiki-e/install-action@v2
         with:
-          tool: wasm-pack,wasm-tools
+          tool: wasm-pack@0.15.1,wasm-tools
 
-      # Build the host toolchain from the prev nightly's z42c seed (same path as
-      # ci.yml test-host); the package steps below then run via the `xtask` shim. The host RID is derived from the runner; the cross target
-      # (matrix.rust-target) is handled by `xtask package`.
-      - name: Bootstrap toolchain (nightly z42c seed → current source)
-        uses: ./.github/actions/ci-bootstrap
+      - uses: ./.github/actions/xtask-bootstrap-artifact
         with:
-          gh-token: ${{ secrets.GITHUB_TOKEN }}
+          cache-key: release-${{ matrix.rid }}
+          rust-targets: ${{ matrix.rust-target }}
+
+      - if: matrix.rid == 'browser-wasm'
+        uses: ./.github/actions/setup-wasm-opt
 
       # wasm-only: pre-build pkg-web/ + pkg-nodejs/ via wasm-pack (WasmBackend)
       - name: Build wasm platform
@@ -130,8 +193,8 @@ jobs:
         shell: bash
         run: xtask test app wasm build
 
-      # `xtask` 是 ci-bootstrap 加进 PATH 的垫片（.github/ci/xtask）：与本地 `./xtask` 一样，用 `.z42` SDK 的
-      # z42vm + libs 跑 xtask.zpkg（cargo 重链构建树 z42vm.exe 时碰不到它）。
+      # `xtask` 是 xtask-bootstrap-artifact 加进 PATH 的垫片（.github/ci/xtask）：与本地 `./xtask` 一样，
+      # 用 `.z42` SDK 的 z42vm + libs 跑 xtask.zpkg（cargo 重链构建树 z42vm.exe 时碰不到它）。
       - name: Package ${{ matrix.rid }}
         shell: bash
         env:
@@ -165,7 +228,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  # ── 3. Publish GitHub Release with all 9 archives + SHA256SUMS ─────────
+  # ── 4. Publish GitHub Release with all 9 archives + SHA256SUMS ─────────
   publish:
     name: publish-release(linux-x64)
     timeout-minutes: 45
@@ -174,20 +237,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Provision z42vm + xtask so the aggregate step runs as `xtask package release`.
-      # Bootstrap from the prev nightly seed, same as the package job.
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-      - name: Cache Rust deps (Swatinem)
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src/runtime -> ../../artifacts/build/runtime
-          shared-key: release-publish
-      - name: Provision z42vm + xtask (bootstrap from prev nightly seed)
+      - name: Bootstrap xtask (seed SDK only)
         uses: ./.github/actions/ci-bootstrap
         with:
           rid: linux-x64
           gh-token: ${{ secrets.GITHUB_TOKEN }}
+          xtask-only: "true"
 
       - name: Download all archives
         uses: actions/download-artifact@v8

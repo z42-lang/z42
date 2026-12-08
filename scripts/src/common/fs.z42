@@ -9,6 +9,7 @@
 // （package/dev.z42）**故意不吞异常**，与下面 best-effort 的 `_copyAll` 语义相反，不能合并。
 namespace Z42Xtask;
 
+using Std.Collections;
 using Std.IO;
 
 // reset 一个私有目录（删后建）。
@@ -137,4 +138,18 @@ void _copySourceTree(string src, string dst) {
             File.Copy(s, d);
         }
     }
+}
+
+// Enumerate immediate subdirectories of `dir`, returning sorted basenames.
+// Filters Directory.Enumerate results (which can include files) to dirs only.
+// Sort enforces cross-OS determinism per the load-order determinism rule.
+string[] _enumDirsSorted(string dir) {
+    if (!Directory.Exists(dir)) { return new string[0]; }
+    List<string> subs = new List<string>();
+    foreach (var e in Directory.Enumerate(dir)) {
+        if (Directory.Exists(Path.Join(dir, e))) { subs.Add(e); }
+    }
+    string[] arr = subs.ToArray();
+    Array.Sort(arr);
+    return arr;
 }
