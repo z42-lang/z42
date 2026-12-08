@@ -33,8 +33,7 @@ fn note_helper_call() {
 }
 
 /// `FieldGet` helper. `ic_ptr` = the site's `FieldIC` (stable pointer baked at codegen; may be null).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_field_get(
+pub(crate) unsafe extern "C" fn jit_field_get(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, obj: u32,
     field_name_ptr: *const u8, field_name_len: usize,
@@ -50,8 +49,7 @@ pub unsafe extern "C" fn jit_field_get(
 }
 
 /// `FieldSet` helper (write barrier + primitive-slot type check inside objops).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_field_set(
+pub(crate) unsafe extern "C" fn jit_field_set(
     frame: *mut JitFrame, ctx: *const VmContext,
     obj: u32,
     field_name_ptr: *const u8, field_name_len: usize, val: u32,

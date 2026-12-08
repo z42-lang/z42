@@ -44,8 +44,7 @@ unsafe fn bind_target(
 /// lower to this; a site whose token is already bound when the function is translated
 /// stores the `FuncRef` inline instead (`translate::call`). Returns 1 when the target
 /// cannot be bound (exception set). See closure.md §6 + L3-C-2.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_load_fn(
+pub(crate) unsafe extern "C" fn jit_load_fn(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32,
     name_ptr: *const u8, name_len: usize,
@@ -63,8 +62,7 @@ pub unsafe extern "C" fn jit_load_fn(
 /// `Value::Closure` to `frame.regs[dst]`. Mirrors `interp::ops::exec_call::mk_clos`.
 /// `baked` is the target id when the site was already bound at translate time
 /// (`UNRESOLVED` otherwise → [`bind_target`]).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_mk_clos(
+pub(crate) unsafe extern "C" fn jit_mk_clos(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32,
     baked: u32,
@@ -107,8 +105,7 @@ pub unsafe extern "C" fn jit_mk_clos(
 ///   • `Value::FuncRef(id)` → static call (parameters as-is)
 ///   • `Value::Closure { env, fn_id }` → prepend env as implicit first arg
 /// Anything else → exception. See closure.md §6 + L3-C-6.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn jit_call_indirect(
+pub(crate) unsafe extern "C" fn jit_call_indirect(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, callee: u32,
     args_ptr: *const u32, args_len: usize,
