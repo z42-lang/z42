@@ -1,4 +1,4 @@
-desc = "workspace 默认成员、依赖顺序和全成员构建"
+desc = "workspace 默认成员、依赖顺序、全成员构建与成员测试产物的位置"
 [[step]]
 args = ["build", "{case}"]
 exit = 0
@@ -13,10 +13,26 @@ same_bytes = [
     ["artifacts/ws.hello/release/build/app.zsym", "artifacts/ws.hello/release/dist/ws.hello.zsym"],
 ]
 [[step]]
+desc = "成员的测试目标产物跟着成员的输出走：不落回成员目录旁，父包也不写进正式 dist"
 args = ["test", "{case}"]
 exit = 0
 output_contains = ["test_line_uses_sibling"]
 output_not_contains = ["ws.broken"]
+exists = [
+    "artifacts/ws.hello/debug/tests/test-targets/hello_tests/dist/ws.hello.test.hello_tests.zpkg",
+    "artifacts/ws.hello/debug/tests/ws.hello/debug/dist/ws.hello.zpkg",
+]
+absent = ["apps/hello/artifacts", "apps/hello/dist"]
+[[step]]
+desc = "z42b clean 删得到成员的测试目标产物"
+args = ["clean", "apps/hello"]
+exit = 0
+output_contains = ["removed"]
+absent = [
+    "artifacts/ws.hello/debug/tests",
+    "artifacts/ws.hello/debug/dist",
+    "artifacts/ws.hello/release/dist",
+]
 [[step]]
 args = ["build", "{case}", "--workspace"]
 exit = "nonzero"

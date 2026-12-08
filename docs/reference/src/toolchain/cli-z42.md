@@ -317,7 +317,7 @@ z42: unknown runtime knob `gc-mdoe` in --set; did you mean `gc-mode`?
 | `--format <pretty\|json>` | 输出格式（默认 `pretty`） |
 | `--release` | release profile（默认 debug） |
 | `--reuse-parent` | 父包 dist 已存在则复用、不重建 |
-| `--out-root <dir>` | 产物根（默认 `<清单目录>/artifacts`）：目标输出落 `<dir>/test-targets/<目标>`；父包未显式配 `output_dir` 时落 `<dir>/<包名>/<profile>`；未声明目标、回落到编项目自身时同样生效 |
+| `--out-root <dir>` | 产物根：目标输出落 `<dir>/test-targets/<目标>`；父包未显式配 `output_dir` 时落 `<dir>/<包名>/<profile>`；未声明目标、回落到编项目自身时同样生效。不给时，清单配了 `output_dir` 或属于某个 workspace 就用 `<output_dir>/tests`（`z42 bench` 是 `benches`），否则用 `<清单目录>/artifacts` |
 | `--rid <rid>` | `host`（默认，在本进程内跑）或 `device`（组装可部署件） |
 | `--out <dir>` | device：组装出的 `{app,libs,bundle}` 输出目录 |
 | `--stage-only` | device：只组装可部署件，不运行 |
