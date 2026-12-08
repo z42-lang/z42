@@ -76,14 +76,14 @@ void _flowScopeChecks(FlowConfig cfg) {
             && _ciBenchOnly(cfg, new string[]{ file }, root),
             "multi-exe executor selects host verification without platform, packaging or benchmarks: " + file);
     }
-    foreach (var file in new string[]{ "scripts/src/common/harness/tooling.z42", "scripts/src/common/harness/package_units.z42", "scripts/src/test/tooling.z42", "scripts/src/test/toolchain/example_build.z42" }) {
+    foreach (var file in new string[]{ "scripts/src/common/harness/tooling.z42", "scripts/src/common/harness/package_units.z42", "scripts/src/test/tooling.z42", "scripts/src/test/toolchain/example.z42" }) {
         string[] flags = _flowOutputs(cfg, _flowSelect(cfg, new string[]{ file }, root));
         bool shared = !file.Contains("/toolchain/");
         _gateAssert(_strIn(flags, "host_checks") && _strIn(flags, "bench_stdlib") == shared
             && !_strIn(flags, "platform") && !_strIn(flags, "sdk_checks") && !_strIn(flags, "bench_vm") && !_strIn(flags, "bench_integration"),
             "known host harness changes retain consumers without unrelated platforms or performance: " + file);
     }
-    foreach (var file in new string[]{ "src/runtime/tests/private.rs", "scripts/src/test/toolchain/example_build.z42", "src/toolchain/builder/tests/fixtures/private/expect.toml" }) {
+    foreach (var file in new string[]{ "src/runtime/tests/private.rs", "scripts/src/test/toolchain/example.z42", "src/toolchain/builder/tests/fixtures/private/expect.toml" }) {
         string[] flags = _flowOutputs(cfg, _flowSelect(cfg, new string[]{ file }, root));
         _gateAssert(_strIn(flags, "host_checks") && !_strIn(flags, "toolchain_build"),
             "self-preparing host validation does not build an unused shared toolchain: " + file);

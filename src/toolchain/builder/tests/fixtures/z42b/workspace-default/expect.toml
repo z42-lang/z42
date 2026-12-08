@@ -24,12 +24,32 @@ exists = [
 ]
 absent = ["apps/hello/artifacts", "apps/hello/dist"]
 [[step]]
-desc = "z42b clean 删得到成员的测试目标产物"
+desc = "成员的示例目标产物同样跟着成员的输出走，不污染源码树和正式 dist"
+args = ["test", "{case}", "--examples"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 0
+output_contains = ["✓ greet_demo (compiled)"]
+exists = [
+    "artifacts/ws.hello/debug/examples/example-targets/greet_demo/dist/ws.hello.example.greet_demo.zpkg",
+    "artifacts/ws.hello/debug/examples/ws.hello/debug/dist/ws.hello.zpkg",
+]
+absent = ["apps/hello/artifacts"]
+
+[[step]]
+desc = "点名运行依赖兄弟成员的示例，同置依赖后能在子 VM 跑通"
+args = ["test", "{case}", "--examples", "--name", "greet_demo"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 0
+output_contains = ["hi workspace", "✓ greet_demo (exit 0)"]
+
+[[step]]
+desc = "z42b clean 删得到成员的测试与示例目标产物"
 args = ["clean", "apps/hello"]
 exit = 0
 output_contains = ["removed"]
 absent = [
     "artifacts/ws.hello/debug/tests",
+    "artifacts/ws.hello/debug/examples",
     "artifacts/ws.hello/debug/dist",
     "artifacts/ws.hello/release/dist",
 ]

@@ -1,0 +1,7 @@
+namespace Ws.Hello.Examples;
+
+using Std.IO;
+
+void Main() {
+    Console.WriteLine(Hello.Line());
+}

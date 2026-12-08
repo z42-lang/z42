@@ -1,0 +1,7 @@
+namespace Dt.Internal.Examples;
+
+void Main() {
+    var h = new Hidden(1);
+    var b = new Box(1);
+    int x = b.Twice();
+}

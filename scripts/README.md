@@ -350,8 +350,7 @@ scripts/
     │   │   ├── builder_fixtures.z42    builder 命令行与 manifest 目标声明式夹具套件；损坏状态与插件顺序检查留在 targets
     │   │   ├── targets_selfcheck.z42   真实 z42b 发现链路的候选名去重与缺失选择回归，随 manifest targets 跑
     │   │   ├── projects_selfcheck.z42  工具链工程发现、声明包名与标准 / 命名清单的真实 runner 回归
-    │   │   ├── example.z42             工程清单 `[[example]]` 发现与测试编排
-    │   │   └── example_build.z42       example 依赖合并、合成清单与编译 / 执行
+    │   │   └── example.z42             工程清单 `[[example]]` 编排（转发 `z42b test --examples` 并汇总报告）
     │   ├── app/                  `test app`：设备 / 平台测试
     │   │   ├── app.z42                 一条命令跑完设备测试（stage / build / assets / bundle / run）
     │   │   ├── platform.z42            平台 3 段测试的 dispatcher + 共享 phase②

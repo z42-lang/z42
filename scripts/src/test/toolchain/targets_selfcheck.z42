@@ -1,11 +1,10 @@
-// 实际 z42b 发现链路：候选名完整匹配去重，缺失名称不执行目标。同目录里只需要种子 SDK 的三个回归
-// （点名请求、清单定位、示例目标）登记在 check/registry.z42，不在这里重复挂载。
+// 实际 z42b 发现链路：候选名完整匹配去重，缺失名称不执行目标。同目录里只需要种子 SDK 的两个回归
+// （点名请求、清单定位）登记在 check/registry.z42，不在这里重复挂载。
 namespace Z42Xtask;
 
 using Std.IO;
 using Std.Collections;
 using Std.Cli;
-using Z42.Project;
 
 int _selfcheckFixtureTargets(string root, TargetTooling tt) {
     string dir = _xtaskWork(root, "fixture-target-selection");
@@ -90,27 +89,5 @@ int _selfcheckFixtureManifest(string root) {
     if (_findManifest(dir).ManifestPath != workspace) { throw new Exception("fixture manifest: workspace not selected"); }
     Directory.Delete(dir, true);
     Console.WriteLine("  ✅ fixture manifest: missing, unrelated TOML, named, ambiguous, bare, workspace");
-    return 0;
-}
-
-int _selfcheckExampleTargets(string root) {
-    string dir = _xtaskWork(root, "example-targets"); _resetDir(dir);
-    try {
-        Directory.Create(Path.Join(dir, "examples/one/deep"));
-        File.WriteAllText(Path.Join(dir, "examples/one/deep/source.z42"), "namespace NestedExample;\n");
-        File.WriteAllText(Path.Join(dir, "examples/demo.z42"), "namespace ExampleShape;\n");
-        _gateAssert(_countMatches(dir, new string[]{ "examples/*/deep/*.z42" }, 1) == 1, "example source selection uses project glob discovery");
-        DepEntry[] targetDeps = new DepEntry[32];
-        targetDeps[0] = new DepEntry("shared", "1.0.0", ""); targetDeps[1] = new DepEntry("target.empty", "", "");
-        for (int i = 2; i < targetDeps.Length; i = i + 1) { targetDeps[i] = new DepEntry("dep" + i.ToString(), "*", ""); }
-        RunTarget target = new RunTarget("demo", true, false, "", new string[0], 0, targetDeps, 32, true);
-        ProjectManifest manifest = ManifestLoader.ParseText("[project]\nname = \"example-test\"\n[dependencies]\nshared = \"3.0.0\"\nproject = \"3.0.0\"\n[examples.dependencies]\nshared = \"2.0.0\"\nsection = \"2.0.0\"\n");
-        Dictionary<string, string> merged = _exampleDeps(manifest, target.Deps, target.DepCount);
-        string[] keys = merged.Keys();
-        _gateAssert(merged.Count == 34 && merged["shared"] == "1.0.0" && merged["target.empty"] == "*" && keys[0] == "shared" && keys[32] == "section" && keys[33] == "project", "example dependencies keep first-wins precedence and insertion order beyond initial capacity");
-        string text = _renderExampleManifest("example-test", new string[]{ "examples/demo.z42" }, "out", merged);
-        _gateAssert(ManifestLoader.ParseText(text).DepCount == 34, "example manifest retains every merged dependency");
-    } finally { Directory.Delete(dir, true); }
-    Console.WriteLine("  ✅ example targets: dependency merge keeps first-wins order and the rendered manifest retains every entry");
     return 0;
 }

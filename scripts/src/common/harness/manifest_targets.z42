@@ -7,10 +7,9 @@
 // TOML) and turns `[tests]`/`[benches]`/`[examples]` + `[[test]]`/`[[bench]]`/`[[example]]`
 // into runnable units.
 //
-// **test/bench 只有一条路：转发 z42b**（`--list` 拿清单 → 并行 `--name` 逐个跑）。
-// 约定发现、显式目标（两种 harness）、孤儿源守卫、「本包压根没有测试」的分流全部住在 z42b，
-// xtask 侧只剩：清单 lint（`_validateRunTargets`）、并行编排、bench 聚合。
-// example 的依赖合并、合成清单与构建执行住在 test/toolchain/example_build.z42。
+// **test/bench/example 只有一条路：转发 z42b**（test/bench 用 `--list` 拿清单再并行 `--name`；
+// example 用 `--examples --format json`）。约定发现、显式目标、依赖合并、孤儿源守卫与分流
+// 全部住在 z42b，xtask 侧只剩：清单 lint（`_validateRunTargets`）、并行编排、结果聚合。
 //
 // NOTE (xtask's dependencies): `using Z42.Project` resolves because xtask.z42.toml declares
 // z42.project / z42.build as SDK libs (`deploy = "sdk"`); stdlib (`z42.*` in
@@ -29,14 +28,6 @@ ProjectManifest _loadManifestOr(string tomlPath) {
     if (!File.Exists(tomlPath)) { return null; }
     try { return ManifestLoader.Load(tomlPath); }
     catch (Exception e) { return null; }
-}
-
-// section.Auto for a kind ("test"/"bench"/"example"); null manifest → true.
-bool _sectionAuto(ProjectManifest m, string kind) {
-    if (m == null) { return true; }
-    if (kind == "bench")   { return m.BenchSection.Auto; }
-    if (kind == "example") { return m.ExampleSection.Auto; }
-    return m.TestsSection.Auto;
 }
 
 // Explicit [[test]]/[[bench]]/[[example]] targets for a kind (empty when none).
