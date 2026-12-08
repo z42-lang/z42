@@ -330,7 +330,7 @@ public static class PackageCompile {
     private static DepResolution _resolveDeps(CompileInputs inp) {
         DepResolution o = new DepResolution();
         // retire-member-dep-decls：本工程若是某 workspace 的成员，成员名并入 E0497 依赖契约放行集
-        // （SDK 可见性由计划级承担——driver/BuildSession 均走 PlanForMembers）。成员声明为空 ⇒
+        // （SDK 可见性由计划级承担——driver/BuildSession 均走 SdkLibs.PlanForProject）。成员声明为空 ⇒
         // DepIndex 过滤本来就关。
         string[] wsMembers = new string[0];
         if (inp.EnforceDeclaredDeps && inp.Tier != null && inp.Tier.OwnedMembers != null) {

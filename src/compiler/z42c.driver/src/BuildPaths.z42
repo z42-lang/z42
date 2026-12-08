@@ -1,11 +1,10 @@
-// 构建辅助（pack 模式守卫 / 可复现 build_id / 路径归一；自 Main.z42 拆出守 500 行硬限）。插件代建、分流合并与指纹在 PluginRefs.z42。
+// 构建辅助（pack 模式守卫 / 可复现 build_id / 路径归一；自 Main.z42 拆出守 500 行硬限）。插件代建与指纹在 PluginRefs.z42（解析判据在 pipeline 的 PluginResolution / PluginCarry）。
 // dist / cache / generated 目录的解析在 z42.project 的 BuildLayout（launcher / z42b 共用）。
 namespace Z42.Driver;
 
 using Std.IO;
 using Z42.Package;
 using Z42.Pipeline;
-using Z42.Project;   // WorkspaceMemberDeps（_memberAwarePlan）
 
 // dist 主文件能否被 preserved 早退原样沿用：pack 模式位（header flags bit0）与本次决议一致，**且**
 // zpkg 格式版本（header major@4 / minor@6）等于本编译器写出的版本。读不出（缺文件/太短）按不一致处理 → 重建。
@@ -82,15 +81,4 @@ string[] _extLibDirs() {
     string[] one = new string[1];
     one[0] = env;
     return one;
-}
-
-// retire-member-dep-decls 收尾：本工程是 workspace 成员且非 workspace 分档（standalone / path
-// 闭包）⇒ 成员名并入 SDK 放行种子（`SdkLibs.PlanForMembers`，#1404 起 nightly 在）——放行集非空
-// 才会挂载编译器目录，兄弟成员（z42c.core 等）由此对成员工程可见。成员清单不再声明同 workspace
-// 依赖（WS032）。workspace 分档（MemberDirs > 0）走纯 `Plan`：成员 dist 已在 libsDirs，且 tier
-// 分档守着「后序成员不可见」的封闭性纪律。
-SdkLibPlan _memberAwarePlan(ProjectManifest pm, string projectDir, WsTier tier, string[] dirs, int n) {
-    if (tier != null && tier.MemberDirs > 0) { return SdkLibs.Plan(pm, dirs, n, pm.Project.IsPlugin()); }
-    return SdkLibs.PlanForMembers(pm, dirs, n, pm.Project.IsPlugin(),
-                                  WorkspaceMemberDeps.EnclosingMemberNames(projectDir));
 }
