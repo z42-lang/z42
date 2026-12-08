@@ -116,10 +116,18 @@ string _devTargetOut(string outRoot, string sourceDir, string kind) {
 }
 
 // 解析 → 逐个建 + 跑。任一非零 → 整体非零（继续跑完其余，一次看全）。
+// `--examples`（只有 test 注册）走 example 目标那条路，见 builder_dev_targets.z42 的 `_runExamples`。
 int _runDevTargets(ParseResult r, string verb, string format) {
     string tomlPath = _locateManifest(verb, r.GetPositional(0));
     if (tomlPath.Length == 0) { return 2; }
+    if (verb == "test" && r.GetFlag("examples")) { return _runExamples(r, format, tomlPath); }
     return _runDevTargetsAt(r, verb, format, tomlPath);
+}
+
+// workspace 成员的 test / bench：同上，`--examples` 只在 test 上有。
+int _runMemberDevTargets(ParseResult r, string verb, string format, string toml, bool isolate) {
+    if (verb == "test" && r.GetFlag("examples")) { return _runExamples(r, format, toml); }
+    return _runDevTargetsAt(r, verb, format, toml, isolate);
 }
 
 [Suppress("style.fnLinesHard", "81 body lines；拆分见 code-organization.md")]
@@ -146,11 +154,7 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath,
     //
     // 零目标时输出空、退 0：「这个包没有目标」是个正常答案，不是错误。真正危险的
     // 「有源却零单元」由孤儿源守卫在**跑**的路径上判红，不靠 --list 兜。
-    if (r.GetFlag("list")) {
-        int li = 0;
-        while (li < targets.Length) { Console.WriteLine(targets[li].Name); li = li + 1; }
-        return 0;
-    }
+    if (r.GetFlag("list")) { return _dtListNames(targets); }
     if (targets.Length == 0) {
         if (substrFilter.Length > 0 && nameFilter.Length == 0) {
             Console.WriteLine("z42b " + verb + ": no " + kind + " target matched --filter `"
@@ -161,15 +165,7 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath,
             // 点名却没命中：**报错并列出可选名**，绝不静默跑零个然后返回 0
             // （那正是 #571 要根除的「没跑 == 全过」）。
             ConsoleError.WriteLine("z42b " + verb + ": no " + kind + " target named `" + nameFilter + "`");
-            DevTarget[] all = _resolveDevTargets(m, kind, "", projDir);
-            if (all.Length == 0) {
-                ConsoleError.WriteLine("  (this manifest declares no " + kind + " targets at all)");
-            } else {
-                string names = "";
-                int i = 0;
-                while (i < all.Length) { names = names + (i > 0 ? ", " : "") + all[i].Name; i = i + 1; }
-                ConsoleError.WriteLine("  available: " + names);
-            }
+            _dtPrintAvailable(m, kind, projDir);
             return 2;
         }
         // ── 孤儿源守卫 ─────────────────────────────────────────────────────────
@@ -286,54 +282,69 @@ string _junitFileFor(string reportDir, string name, bool many) {
 int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
                      string tomlPath, string format, string outRoot, bool reuseParent, bool isolate,
                      JsonValue targetReport, string junitFile) {
+    int rc = 0;
+    string dist = _buildDevTarget(r, m, t, kind, tomlPath, outRoot, reuseParent, "lib", ref rc);
+    if (dist.Length == 0) { return rc; }
+    return _runTestArtifact(dist, format, t.Name, isolate, targetReport, junitFile);
+}
+
+// 建一个 dev 目标（test / bench / example），返回它 dist 里的 zpkg；失败返回 ""，退出码经 `rc` 带回
+// （诊断已打印）。`pkgKind`：test / bench 是 "lib"——反射用例或 Main 都行，父包的 internal 对它可见；
+// example 是 "exe"——按可执行程序编，父包只是普通依赖、只露出公开面。
+string _buildDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind, string tomlPath, string outRoot,
+                       bool reuseParent, string pkgKind, ref int rc) {
+    rc = 0;
     string sourceDir = Path.GetDirectoryName(tomlPath);
     if (sourceDir.Length == 0) { sourceDir = "."; }
     Target tgt = _makeTarget(r, "");
     if (tgt.Rid.Length == 0) {
         ConsoleError.WriteLine("z42b: unsupported host (" + Platform.OS() + "/" + Platform.Arch() + "); pass --rid");
-        return 2;
+        rc = 2;
+        return "";
     }
     // 每目标独立的产物/缓存根 —— 防两个目标的 source.zbc 互相覆盖（xtask 旧路径同款隔离）。
     string targetOut = _devTargetOut(outRoot, sourceDir, kind);
-    ProjectManifest derived = _deriveTargetManifest(m, t, kind, targetOut, _parentHasSources(m, sourceDir));
+    bool parentDep = _parentHasSources(m, sourceDir);
+    ProjectManifest derived = _deriveTargetManifest(m, t, kind, targetOut, parentDep, pkgKind);
 
-    // ① 先建**父包本体** —— 测试目标依赖它（`Api` 之类来自父包的公开面）。父包 dist 不在
+    // ① 先建**父包本体** —— 目标依赖它（`Api` 之类来自父包的公开面）。父包 dist 不在
     //    Z42_LIBS 里，故作为 extraDepDir 供给。注意这也正是「不双编译」的体现：父包只建一次，
     //    所有目标共用它的产物。
     // "" 有两种含义：父包没有源（纯测试工程，正常）或建失败（已打诊断）。用 _parentHasSources
     // 区分 —— 前者继续、目标独立编译；后者才算失败。
     // A fresh --reuse-parent process also needs the path packages for target compilation and execution.
     ClosurePlan closure = _buildPathDepClosure(tomlPath, m, tgt);
-    if (closure.Rc != 0) { return closure.Rc; }
+    if (closure.Rc != 0) { rc = closure.Rc; return ""; }
     string parentDist = _buildParentForTargets(m, tgt, sourceDir, reuseParent, closure);
-    if (parentDist.Length == 0 && _parentHasSources(m, sourceDir)) { return 1; }
+    if (parentDist.Length == 0 && parentDep) { rc = 1; return ""; }
 
     // The derived manifest may add or override paths. Keep this closure local to
     // the target so another target or workspace member resolves its own paths.
     ClosurePlan targetClosure = _buildPathDepClosure(tomlPath, derived, tgt, true);
-    if (targetClosure.Rc != 0) { return targetClosure.Rc; }
+    if (targetClosure.Rc != 0) { rc = targetClosure.Rc; return ""; }
     string[] depDirs = _concat(targetClosure.Dists, new string[] { parentDist });
 
     // ② 父包身份：交给进程内编译器 ⇒ 测试可见父包 internal
     //    （Pipeline.ParentPkg → CompileRequest.ParentPkg → CompileInputs.ParentPkg）。
+    string parentPkg = pkgKind == "lib" ? m.Project.Name : "";
     string sidecar;
-    int rc = _orchestrate(derived, tgt, sourceDir, m.Project.Name, depDirs, depDirs.Length, ref sidecar, targetClosure.Count);
-    if (rc != 0) { return rc; }
+    int orc = _orchestrate(derived, tgt, sourceDir, parentPkg, depDirs, depDirs.Length, ref sidecar, targetClosure.Count);
+    if (orc != 0) { rc = orc; return ""; }
 
     Dirs dirs = _computeDirs(derived, sourceDir, tgt.Profile);
     string built = Path.Join(dirs.Intermediate, "app.zpkg");
     if (!File.Exists(built)) {
         ConsoleError.WriteLine("z42b " + kind + ": target `" + t.Name + "` produced no runnable artifact");
-        return 1;
+        rc = 1;
+        return "";
     }
     Directory.Create(dirs.Dist);
     string dist = Path.Join(dirs.Dist, derived.Project.Name + ".zpkg");
     bool release = tgt.Profile == "release";
     _copyBuilderPackage(built, dist, sidecar);
     rc = _stageDevTargetDependencies(derived, sourceDir, parentDist, dirs.Dist, release, targetClosure, depDirs);
-    if (rc != 0) { return rc; }
-
-    return _runTestArtifact(dist, format, t.Name, isolate, targetReport, junitFile);
+    if (rc != 0) { return ""; }
+    return dist;
 }
 
 int _runTestArtifact(string path, string format, string name, bool isolate = false, JsonValue targetReport = null,

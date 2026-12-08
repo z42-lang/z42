@@ -115,6 +115,7 @@ SubcommandRouter _builderRoot() {
     // --reuse-parent：父包 dist 已在就不重建。编排方（xtask）每个库先不带它跑一个目标把父包建好，
     // 其余目标并行时带上 —— 进程内编译器无增量，不带的话 N 个目标就把父包全量重编 N 遍。
     test.AddFlag("reuse-parent", "", "父包 dist 已存在则直接复用、不重建（编排方已先建好父包时用）");
+    test.AddFlag("examples", "", "只处理 [[example]] / [examples] 目标：全部编译，test = true 的编译后运行；--name 点名的那个总会运行");
     test.AddOption("out-root", "", "产物根（默认 <清单目录>/artifacts；配了 output_dir 或为 workspace 成员时是 <output_dir>/tests|benches）：目标输出与父包构建都落其下", "");
     root.Add("test", "run [Test] in a compiled module, project, or test-bundle", test);
 
@@ -187,17 +188,17 @@ int _cleanAt(string toml) {
 }
 
 // 布局是配置来的（显式 output_dir / workspace 成员）时，`z42b test|bench` 的默认产物根是
-// `<output_dir>/tests` | `benches`（builder_test.z42 的 `_devTargetRoot`）。这两个名字也是常见的**源码**
+// `<output_dir>/tests` | `benches` | `examples`（builder_test.z42 的 `_devTargetRoot`）。这几个名字也是常见的**源码**
 // 目录名，所以不整目录删，只删 z42b 自己建的两处，根目录空了才连根删：
 //   · `<kind>-targets/`：目标产物；
 //   · `<包名>/`：挪过来的父包（每个 profile 一个子目录）—— 只在清单没显式配 output_dir 时才挪到这里；
 //     显式配了的父包在正式 dist 里，上面已经删了。
 // 返回删掉的目录数。
 int _cleanDevTargets(ProjectManifest pm, BuildLayout l) {
-    string[] kinds = new string[]{ "test", "bench" };
+    string[] kinds = new string[]{ "test", "bench", "example" };
     int removed = 0;
     int i = 0;
-    while (i < 2) {
+    while (i < kinds.Length) {
         string root = Path.Join(l.OutputDir, kinds[i] + "s");
         int n = _cleanRm(Path.Join(root, kinds[i] + "-targets"));
         if (!pm.Build.HasOutputDir) {

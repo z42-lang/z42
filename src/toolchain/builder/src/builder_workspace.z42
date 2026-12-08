@@ -120,7 +120,7 @@ int _wsRunVerb(ParseResult r, string verb, string wsToml) {
         int rc;
         if (verb == "clean")                    { rc = _cleanAt(toml); }
         else if (verb == "build" || !target)    { rc = _buildProjectAt(r, "", "", toml).Rc; }
-        else                                    { rc = _runDevTargetsAt(r, verb, format, toml, multipleProjects); }
+        else                                    { rc = _runMemberDevTargets(r, verb, format, toml, multipleProjects); }
         if (rc == 0) { continue; }
         if (verb == "build" || !target) {
             ConsoleError.WriteLine("z42 " + verb + ": member `" + name + "` failed to build; stopping");

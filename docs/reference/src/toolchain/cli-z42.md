@@ -311,13 +311,14 @@ z42: unknown runtime knob `gc-mdoe` in --set; did you mean `gc-mode`?
 | 旗标 | 作用 |
 |---|---|
 | `--workspace` | 测试工作区全部成员（缺省只测 `default_members`） |
-| `--list` | 只列出 test 目标名（一行一个），不编译不运行 |
+| `--examples` | 只处理 `[examples]` / `[[example]]` 目标：全部按可执行程序编译（依赖父包公开面，不开放父包 `internal`），标了 `test = true` 的编译后运行；`--name` 点名的那个总会运行。可与 `--list` / `--name` / `--filter` / `--format json` / `--out-root` / `--workspace` 组合 |
+| `--list` | 只列出目标名（一行一个），不编译不运行 |
 | `--name <n>` | 只构建运行**名字精确等于** `<n>` 的目标；点不中报错 |
 | `--filter <s>` | 只保留**目标名**含子串 `<s>` 的目标；一个都不匹配时打印提示并退出 0 |
 | `--format <pretty\|json>` | 输出格式（默认 `pretty`） |
 | `--release` | release profile（默认 debug） |
 | `--reuse-parent` | 父包 dist 已存在则复用、不重建 |
-| `--out-root <dir>` | 产物根：目标输出落 `<dir>/test-targets/<目标>`；父包未显式配 `output_dir` 时落 `<dir>/<包名>/<profile>`；未声明目标、回落到编项目自身时同样生效。不给时，清单配了 `output_dir` 或属于某个 workspace 就用 `<output_dir>/tests`（`z42 bench` 是 `benches`），否则用 `<清单目录>/artifacts` |
+| `--out-root <dir>` | 产物根：目标输出落 `<dir>/<kind>-targets/<目标>`（`test` / `bench` / `example`）；父包未显式配 `output_dir` 时落 `<dir>/<包名>/<profile>`；未声明目标、回落到编项目自身时同样生效。不给时，清单配了 `output_dir` 或属于某个 workspace 就用 `<output_dir>/tests`（`z42 bench` 是 `benches`，`--examples` 是 `examples`），否则用 `<清单目录>/artifacts` |
 | `--rid <rid>` | `host`（默认，在本进程内跑）或 `device`（组装可部署件） |
 | `--out <dir>` | device：组装出的 `{app,libs,bundle}` 输出目录 |
 | `--stage-only` | device：只组装可部署件，不运行 |
