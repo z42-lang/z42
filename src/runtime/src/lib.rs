@@ -29,7 +29,38 @@
 extern crate self as z42;
 pub use z42_zpkg as zpkg;
 #[cfg(feature = "cli")]
-pub(crate) use ::tracing;
+pub(crate) mod tracing {
+    macro_rules! log_event {
+        ($level:ident, $($tt:tt)*) => {{
+            let level = crate::cli::LogLevel::$level;
+            if crate::cli::log_enabled(level, module_path!()) {
+                crate::cli::log_emit(level, module_path!(), format_args!($($tt)*));
+            }
+        }};
+    }
+    #[allow(unused_macros)]
+    macro_rules! log_trace { ($($tt:tt)*) => { crate::tracing::log_event!(Trace, $($tt)*) }; }
+    #[allow(unused_macros)]
+    macro_rules! log_debug { ($($tt:tt)*) => { crate::tracing::log_event!(Debug, $($tt)*) }; }
+    #[allow(unused_macros)]
+    macro_rules! log_info  { ($($tt:tt)*) => { crate::tracing::log_event!(Info,  $($tt)*) }; }
+    #[allow(unused_macros)]
+    macro_rules! log_warn  { ($($tt:tt)*) => { crate::tracing::log_event!(Warn,  $($tt)*) }; }
+    #[allow(unused_macros)]
+    macro_rules! log_error { ($($tt:tt)*) => { crate::tracing::log_event!(Error, $($tt)*) }; }
+    #[allow(unused_imports)]
+    pub(crate) use log_event;
+    #[allow(unused_imports)]
+    pub(crate) use log_trace as trace;
+    #[allow(unused_imports)]
+    pub(crate) use log_debug as debug;
+    #[allow(unused_imports)]
+    pub(crate) use log_info as info;
+    #[allow(unused_imports)]
+    pub(crate) use log_warn as warn;
+    #[allow(unused_imports)]
+    pub(crate) use log_error as error;
+}
 #[cfg(not(feature = "cli"))]
 pub(crate) mod tracing {
     macro_rules! noop {

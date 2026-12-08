@@ -72,39 +72,63 @@ pub(crate) fn list_knobs_text(all: bool, ctx: &BuildCtx) -> String {
 
 /// Schema 转储（机器可读）。字段名对工具稳定。
 pub(crate) fn list_knobs_json(all: bool, ctx: &BuildCtx) -> String {
-    let items: Vec<serde_json::Value> = visible_knobs(all)
-        .map(|k| {
-            serde_json::json!({
-                "key":         k.toml_key,
-                "env":         k.name,
-                "aliases":     k.aliases,
-                "type":        k.value.label(),
-                "sources":     k.sources.labels(),
-                "tier":        k.tier.label(),
-                "available":   is_available(k, ctx),
-                "build":       if k.build == BuildAvail::DebugOnly { "debug-only" } else { "always" },
-                "requires":    k.requires,
-                "platforms":   platform_json(k.platforms),
-                "default":     k.default_hint,
-                "consumed_by": k.consumed_by,
-                "description": k.description,
-            })
-        })
-        .collect();
-    let doc = serde_json::json!({
-        "z42vm":  env!("CARGO_PKG_VERSION"),
-        "build":  { "profile": if ctx.debug { "debug" } else { "release" },
-                    "features": ctx.features, "os": ctx.os },
-        "knobs":  items,
-    });
-    serde_json::to_string_pretty(&doc).unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"))
+    let mut out = String::from("{\n  \"z42vm\": ");
+    push_json_str(&mut out, env!("CARGO_PKG_VERSION"));
+    out.push_str(",\n  \"build\": {\n    \"profile\": ");
+    push_json_str(&mut out, if ctx.debug { "debug" } else { "release" });
+    out.push_str(",\n    \"features\": ");
+    push_json_str_list(&mut out, &ctx.features);
+    out.push_str(",\n    \"os\": ");
+    push_json_str(&mut out, ctx.os);
+    out.push_str("\n  },\n  \"knobs\": [");
+    for (i, k) in visible_knobs(all).enumerate() {
+        if i > 0 { out.push(','); }
+        out.push_str("\n    {\n      \"key\": ");
+        push_json_str(&mut out, k.toml_key);
+        out.push_str(",\n      \"env\": ");
+        push_json_str(&mut out, k.name);
+        out.push_str(",\n      \"aliases\": ");
+        push_json_str_list(&mut out, k.aliases);
+        out.push_str(",\n      \"type\": ");
+        push_json_str(&mut out, &k.value.label());
+        out.push_str(",\n      \"sources\": ");
+        push_json_str_list(&mut out, &k.sources.labels());
+        out.push_str(",\n      \"tier\": ");
+        push_json_str(&mut out, k.tier.label());
+        out.push_str(",\n      \"available\": ");
+        out.push_str(if is_available(k, ctx) { "true" } else { "false" });
+        out.push_str(",\n      \"build\": ");
+        push_json_str(&mut out, if k.build == BuildAvail::DebugOnly { "debug-only" } else { "always" });
+        out.push_str(",\n      \"requires\": ");
+        push_json_str_list(&mut out, k.requires);
+        out.push_str(",\n      \"platforms\": ");
+        push_platform_json(&mut out, k.platforms);
+        out.push_str(",\n      \"default\": ");
+        push_json_str(&mut out, k.default_hint);
+        out.push_str(",\n      \"consumed_by\": ");
+        push_json_str(&mut out, k.consumed_by);
+        out.push_str(",\n      \"description\": ");
+        push_json_str(&mut out, k.description);
+        out.push_str("\n    }");
+    }
+    if visible_knobs(all).next().is_some() { out.push_str("\n  "); }
+    out.push_str("]\n}");
+    out
 }
 
-fn platform_json(p: PlatformAvail) -> serde_json::Value {
+fn push_platform_json(out: &mut String, p: PlatformAvail) {
     match p {
-        PlatformAvail::All => serde_json::json!({ "kind": "all" }),
-        PlatformAvail::Only(l) => serde_json::json!({ "kind": "only", "list": l }),
-        PlatformAvail::Except(l) => serde_json::json!({ "kind": "except", "list": l }),
+        PlatformAvail::All => out.push_str("{ \"kind\": \"all\" }"),
+        PlatformAvail::Only(l) => {
+            out.push_str("{ \"kind\": \"only\", \"list\": ");
+            push_json_str_list(out, l);
+            out.push_str(" }");
+        }
+        PlatformAvail::Except(l) => {
+            out.push_str("{ \"kind\": \"except\", \"list\": ");
+            push_json_str_list(out, l);
+            out.push_str(" }");
+        }
     }
 }
 
@@ -146,27 +170,74 @@ pub(crate) fn show_config_text(res: &Resolution, all: bool) -> String {
 
 /// 生效值的机器可读形态。
 pub(crate) fn show_config_json(res: &Resolution, all: bool) -> String {
-    let items: Vec<serde_json::Value> = KNOWN_KNOBS
-        .iter()
-        .filter_map(|k| {
-            let r = res.get(k.name)?;
-            if !all && k.tier != Tier::Public && r.ignored.is_empty() && r.raw.is_none() {
-                return None;
+    let mut out = String::from("{\n  \"knobs\": [");
+    let mut count = 0usize;
+    for k in KNOWN_KNOBS {
+        let Some(r) = res.get(k.name) else { continue };
+        if !all && k.tier != Tier::Public && r.ignored.is_empty() && r.raw.is_none() {
+            continue;
+        }
+        if count > 0 { out.push(','); }
+        count += 1;
+        let key = if k.toml_key.is_empty() { k.name } else { k.toml_key };
+        out.push_str("\n    {\n      \"key\": ");
+        push_json_str(&mut out, key);
+        out.push_str(",\n      \"env\": ");
+        push_json_str(&mut out, k.name);
+        out.push_str(",\n      \"value\": ");
+        match &r.raw {
+            Some(v) => push_json_str(&mut out, v),
+            None => out.push_str("null"),
+        }
+        out.push_str(",\n      \"source\": ");
+        push_json_str(&mut out, r.source.label());
+        out.push_str(",\n      \"default\": ");
+        push_json_str(&mut out, k.default_hint);
+        out.push_str(",\n      \"ignored\": [");
+        for (j, ig) in r.ignored.iter().enumerate() {
+            if j > 0 { out.push(','); }
+            out.push_str("\n        { \"layer\": ");
+            push_json_str(&mut out, ig.layer.label());
+            out.push_str(", \"value\": ");
+            push_json_str(&mut out, &ig.value);
+            out.push_str(", \"reason\": ");
+            push_json_str(&mut out, &ignore_note(&ig.reason));
+            out.push_str(" }");
+        }
+        if !r.ignored.is_empty() { out.push_str("\n      "); }
+        out.push_str("]\n    }");
+    }
+    if count > 0 { out.push_str("\n  "); }
+    out.push_str("]\n}");
+    out
+}
+
+fn push_json_str_list(out: &mut String, items: &[&str]) {
+    out.push('[');
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 { out.push_str(", "); }
+        push_json_str(out, item);
+    }
+    out.push(']');
+}
+
+fn push_json_str(out: &mut String, s: &str) {
+    use std::fmt::Write;
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0C}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
             }
-            Some(serde_json::json!({
-                "key":     if k.toml_key.is_empty() { k.name } else { k.toml_key },
-                "env":     k.name,
-                "value":   r.raw,
-                "source":  r.source.label(),
-                "default": k.default_hint,
-                "ignored": r.ignored.iter().map(|ig| serde_json::json!({
-                    "layer":  ig.layer.label(),
-                    "value":  ig.value,
-                    "reason": ignore_note(&ig.reason),
-                })).collect::<Vec<_>>(),
-            }))
-        })
-        .collect();
-    serde_json::to_string_pretty(&serde_json::json!({ "knobs": items }))
-        .unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"))
+            c => out.push(c),
+        }
+    }
+    out.push('"');
 }

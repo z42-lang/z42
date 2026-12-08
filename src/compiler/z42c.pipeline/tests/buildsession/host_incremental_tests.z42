@@ -25,8 +25,7 @@ BuildSessionIncremental _probe(BuildOptions o) {
     string[] srcs = SourceDiscovery.DiscoverWithExclude(o.ProjectDir, inc, 1, new string[0], 0);
     SourceInputs sh = SourceReader.Read(srcs, "", 1);
     KnobResult kn = ManifestKnobs.Resolve(o.Manifest, o.Label, o.IsRelease, 0, 0, true);
-    SdkLibPlan sdk = SdkLibs.PlanForMembers(o.Manifest, o.BaseLibs, o.BaseLibsN, o.Manifest.Project.IsPlugin(),
-        WorkspaceMemberDeps.EnclosingMemberNames(o.ProjectDir));
+    SdkLibPlan sdk = SdkLibs.PlanForProject(o.Manifest, o.ProjectDir, o.BaseLibs, o.BaseLibsN, false);
     string[] libs = SdkLibs.AppendDirs(o.BaseLibs, o.BaseLibsN, sdk);
     return BuildSessionIncremental.Prepare(o, kn, srcs, sh.Texts, sh.Hashes,
         libs, o.BaseLibsN + sdk.DirsN, SdkLibs.MergeTier(null, sdk), false);

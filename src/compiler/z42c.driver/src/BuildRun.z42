@@ -231,7 +231,8 @@ LibsDomainOut _resolveLibsDomain(ProjectManifest pm, string tomlPath, string pro
     // 契约包在那里）。不放行的并入扫描 tier 的 Hidden。放行集为空（绝大多数工程，含 z42c 自建）⇒ 不追加目录、
     // tier 原样 ⇒ 自举 byte-identical。此前这里只有「kind = analyzer ⇒ 并入整个编译器目录」一条。
     // SdkPlan 同时交给 ⑩ 的 CompileInputs 装填（ExtendDeclared：放行的 SDK 库也算已声明）。
-    o.SdkPlan = _memberAwarePlan(pm, projectDir, tier, o.LibsDirs, o.LibsDirsN);   // 成员工程走 PlanForMembers（retire-member-dep-decls 收尾）
+    // workspace 分档（成员 dist 已在解析域）走纯 Plan，否则把成员名并入放行集——取舍见 `SdkLibs.PlanForProject`。
+    o.SdkPlan = SdkLibs.PlanForProject(pm, projectDir, o.LibsDirs, o.LibsDirsN, tier != null && tier.MemberDirs > 0);
     if (o.SdkPlan.DirsN > 0) {
         o.LibsDirs = SdkLibs.AppendDirs(o.LibsDirs, o.LibsDirsN, o.SdkPlan);
         o.LibsDirsN = o.LibsDirsN + o.SdkPlan.DirsN;
@@ -333,7 +334,7 @@ PluginSetupOut _resolvePluginSetup(ProjectManifest pm, string projectDir, string
     string[] depAz = PluginResolution.CompilerSide(depPaths, depCaps);
     if (depAz.Length > 0) { plPaths = _mergeCarriedPaths(plPaths, depAz); }
     o.DepNames = depNames; o.DepNamesN = depNames == null ? 0 : depNames.Length;
-    // 1c/PR2：显式∪携带（两阶段，见 PluginRefs 头注）。wsMember 判据与 `_resolveLibsDomain` 同源。
+    // 显式∪携带（`_attachCarriedPaths`）。wsMember 判据与 `_resolveLibsDomain` 同源。
     string[] azPaths = null;
     if (!_attachCarriedPaths(pm, libsDirs, libsDirsN, tier != null && tier.MembersN > 0, plPaths, ref azPaths)) { o.Rc = ExitCode.BuildError; return o; }
     if (inProcessGraph && azPaths != null && azPaths.Length > 0) {
@@ -745,11 +746,18 @@ int _reportWarningsAndEntry(CompileArtifacts art, string[] dispSrcs, bool isExe,
     return 0;
 }
 
-// 1c/PR2：携带闭包解析（两阶段，见 PluginRefs 头注）并进显式集，刷 azPaths。
+// 显式 ∪ 携带：依赖闭包里 lib 携带的编译器侧插件并进显式集（解析与两阶段的规则在 `PluginCarry.CollectCarried`）。
+// workspace 成员构建不做携带解析：受众是测试单元与用户工程；自举进程的解析域混着种子 / 成员两代编译器包，
+// 插件加载链会触发双代注册。失败即构建失败（携带是发布承诺）。
 bool _attachCarriedPaths(ProjectManifest pm, string[] libsDirs, int libsDirsN, bool wsMember,
                          string[] plPaths, ref string[] azPaths) {
-    string[] carryNames = null; string[] carryPaths = null;
-    if (!_resolveCarriedPlugins(pm, libsDirs, libsDirsN, ref carryNames, ref carryPaths, wsMember)) { return false; }
+    string[] carryPaths = null;
+    if (!wsMember) {
+        string[] names = null; string[] paths = null; int[] caps = null;
+        if (!PluginCarry.CollectCarried(pm, libsDirs, libsDirsN, new ConsoleReporter("z42c build: "),
+                                        ref names, ref paths, ref caps)) { return false; }
+        carryPaths = PluginResolution.CompilerSide(paths, caps);
+    }
     azPaths = _mergeCarriedPaths(plPaths, carryPaths);
     return true;
 }
