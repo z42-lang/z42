@@ -10,19 +10,19 @@ z42 Tier 1 native interop ABI 的 Rust 镜像。是 [`z42_abi.h`](../../include/
 
 ## 功能索引
 
-- 类型：`Z42TypeDescriptor_v1`、`Z42MethodDesc`、`Z42FieldDesc`、`Z42TraitImpl`、`Z42Value`、`Z42Args`、`Z42TypeRef`、`Z42Error`
-- 常量：`Z42_ABI_VERSION` + `Z42_TYPE_FLAG_*` / `Z42_METHOD_FLAG_*` / `Z42_FIELD_FLAG_*`
-- 函数：`z42_register_type` / `z42_resolve_type` / `z42_last_error`
+- 类型 ABI（`src/lib.rs`）：`Z42TypeDescriptor_v1`、`Z42MethodDesc`、`Z42FieldDesc`、`Z42TraitImpl`、`Z42Value`、`Z42Args`、`Z42TypeRef`、`Z42Error`、`Z42_ABI_VERSION` 与 `z42_register_type` / `z42_resolve_type` / `z42_last_error`
+- 原生模块 ABI（`src/module.rs`）：`Module`、`Function`、`HostApi`、`Call`、`Value`、`ModuleEntry`（镜像 `include/z42_native.h`）
+- 组件协议 ABI（`src/component.rs`）：`ComponentDescriptor`、`ComponentId`、`InterfaceId`、`ComponentStatus`、`ApiHeader`、`CABI_COMPONENT_BUILD_ID`、`RuntimeApi`、`ExecutionApi`、`ProfilerApi`、`DebuggerApi`（纯 C ABI 调试器能力表；由 Core 与 Tier 2 组件共用）
 
 ## 实现位置
 
 C 协议头 `z42_abi.h`、`z42_native.h` 位于 `runtime/include/`，与 Rust 镜像同仓维护；发布时展开为平铺头文件。
 
-本 crate 只声明 `extern "C"` 签名；函数实现在 VM 主 crate `z42` 的 `src/interop/`（见 [`src/interop/README.md`](../../src/interop/README.md)）。
+本 crate 只声明 `#[repr(C)]` 协议布局与 `extern "C"` 签名；函数实现与组件管理在 VM 主 crate `z42`（见 [`src/interop/README.md`](../../src/interop/README.md) 与 [`src/components/README.md`](../../src/components/README.md)）。
 
 ## 依赖关系
 
-无依赖；被 `z42-rs`、`z42::host::rust`、`z42`（VM 主 crate）引用。
+无依赖（`no_std`）；被 `z42-rs`、`z42`（VM 主 crate）及独立原生模块 / Tier 2 组件引用。
 
 ## ABI 演进规则
 
@@ -46,7 +46,9 @@ C 协议头 `z42_abi.h`、`z42_native.h` 位于 `runtime/include/`，与 Rust �
 
 | 文件 | 职责 |
 |------|------|
-| `src/lib.rs` | `#[repr(C)]` 镜像所有 ABI 类型；`extern "C"` 声明 `z42_*` 函数 |
+| `src/lib.rs` | `#[repr(C)]` 镜像 Tier 1 类型 ABI；`extern "C"` 声明 `z42_*` 函数 |
+| `src/module.rs` | Tier 3 独立原生模块自注册协议（镜像 `z42_native.h`） |
+| `src/component.rs` | Tier 2 组件协议描述符与能力表（`ComponentDescriptor`、`RuntimeApi`、`ExecutionApi`、`ProfilerApi`、`DebuggerApi`） |
 | `tests/abi_layout_tests.rs` | 验证 `offset_of!` / `size_of` / 旗标常量未漂移 |
 
 `z42_native.h` 同时声明 loader 所有的静态/共享链接登记函数；其返回模块状态，不依赖 host 会话或错误槽。

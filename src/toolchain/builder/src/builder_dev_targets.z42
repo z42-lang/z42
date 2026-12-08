@@ -13,7 +13,9 @@
 // 不是新方向。设计 SoT：变更 z42b-owns-test-targets/design.md。
 namespace Z42Builder;
 
+using Std.Cli;
 using Std.IO;
+using Std.Json;
 using Z42.Project;
 
 /// 一个待编译 + 运行的 dev target。`Sources` 是 **glob 原文**（不在这里展开——
@@ -23,10 +25,19 @@ public sealed class DevTarget {
     public Sources  Sources;
     public DepEntry[] Deps;       // 该目标独享的依赖（三层合并的第三层）
     public int      DepCount;
-    public DevTarget(string name, Sources sources, DepEntry[] deps, int depCount) {
+    public bool     RunInTest;    // 仅 `[[example]]`：编译后要不要运行
+    public DevTarget(string name, Sources sources, DepEntry[] deps, int depCount, bool runInTest) {
         this.Name = name; this.Sources = sources;
-        this.Deps = deps; this.DepCount = depCount;
+        this.Deps = deps; this.DepCount = depCount; this.RunInTest = runInTest;
     }
+}
+
+// 一类 dev 目标在清单里的落点：显式数组与段——`[[test]]` / `[tests]`、`[[bench]]` / `[benches]`、
+// `[[example]]` / `[examples]`。
+void _dtKindTargets(ProjectManifest m, string kind, ref RunTarget[] explicitT, ref int explicitN, ref TargetSection sec) {
+    explicitT = m.Tests; explicitN = m.TestCount; sec = m.TestsSection;
+    if (kind == "bench")   { explicitT = m.Benches;  explicitN = m.BenchCount;  sec = m.BenchSection; }
+    if (kind == "example") { explicitT = m.Examples; explicitN = m.ExampleCount; sec = m.ExampleSection; }
 }
 
 /// 名字匹配：`nameFilter` 精确（`--name`），`substrFilter` 子串（`--filter`）。两者都空 = 全要。
@@ -38,10 +49,9 @@ bool _dtMatches(string name, string nameFilter, string substrFilter) {
     return true;
 }
 
-/// 解析某一类（"test" / "bench"）的全部目标。
-///   ① 显式 `[[test]]` / `[[bench]]` —— RunTarget 直接转 DevTarget；
-///   ② 段级 glob `[tests] include` / `[bench] include` —— 整段作为**一个**目标
-///      （名字用段名；「一文件一单元」的细分留给后续，见 design Open Questions）；
+/// 解析某一类（"test" / "bench" / "example"）的全部目标。
+///   ① 显式 `[[test]]` / `[[bench]]` / `[[example]]` —— RunTarget 直接转 DevTarget；
+///   ② 段级 glob `[tests] include` / `[bench] include` / `[examples] include`——一单元一目标（见下）；
 ///   ③ nameFilter 非空 → 只留同名者。
 /// 返回按名字**稳定排序**（加载顺序确定性规则：任何按名注册/迭代都要确定序）。
 DevTarget[] _resolveDevTargets(ProjectManifest m, string kind, string nameFilter, string sourceDir) {
@@ -52,9 +62,8 @@ DevTarget[] _resolveDevTargets(ProjectManifest m, string kind, string nameFilter
 // 自由函数重载而分名 _resolveDevTargetsF。
 DevTarget[] _resolveDevTargets(ProjectManifest m, string kind, string nameFilter,
                                string substrFilter, string sourceDir) {
-    RunTarget[] explicitT = (kind == "bench") ? m.Benches : m.Tests;
-    int explicitN        = (kind == "bench") ? m.BenchCount : m.TestCount;
-    TargetSection sec    = (kind == "bench") ? m.BenchSection : m.TestsSection;
+    RunTarget[] explicitT = new RunTarget[0]; int explicitN = 0; TargetSection sec = null;
+    _dtKindTargets(m, kind, ref explicitT, ref explicitN, ref sec);
 
     DevTarget[] outp = new DevTarget[8];
     int n = 0;
@@ -63,8 +72,8 @@ DevTarget[] _resolveDevTargets(ProjectManifest m, string kind, string nameFilter
         RunTarget t = explicitT[i];
         if (_dtMatches(t.Name, nameFilter, substrFilter)) {
             if (n == outp.Length) { outp = _dtGrow(outp, n); }
-            Sources src = new Sources(t.Sources, t.SrcCount, new string[0], 0);
-            outp[n] = new DevTarget(t.Name, src, t.Deps, t.DepCount);
+            Sources src = _dtExplicitSources(t, sec, kind, sourceDir);
+            outp[n] = new DevTarget(t.Name, src, t.Deps, t.DepCount, t.RunInTest);
             n = n + 1;
         }
         i = i + 1;
@@ -78,9 +87,7 @@ DevTarget[] _resolveDevTargets(ProjectManifest m, string kind, string nameFilter
     // = `source.z42` + `vectors.z42` 共享 namespace，只编入口文件必然 `SecpVectors` 未定义；
     // ② 约定布局下入口文件**全叫 source.z42**，按文件名命名会让每个目录单元都叫 `source`、
     // 互相撞名只活下来一个。**同名显式目标覆盖之**（沿用既有「显式覆盖同名 auto」语义）。
-    // `auto = false` ⇒ 本包显式声明「这里没有约定单元，只认 [[test]]」。xtask 一直认这个字段
-    // （scripts/src/common/harness/manifest_targets.z42 的 _sectionAuto），z42b 此前**完全忽略**它 —— 两条发现路径的
-    // 又一处分歧，转发前一并抹平。
+    // `auto = false` ⇒ 本包显式声明「这里没有约定单元，只认 [[test]]」。
     if (sec != null && sec.Auto && sec.IncCount > 0) {
         string[] files = SourceDiscovery.DiscoverWithExclude(sourceDir, sec.Include, sec.IncCount,
                                                              sec.Exclude, sec.ExcCount);
@@ -100,7 +107,7 @@ DevTarget[] _resolveDevTargets(ProjectManifest m, string kind, string nameFilter
                 string[] one = new string[1];
                 one[0] = isDirUnit ? (_dtJoinSegs(segs, rootDepth + 1) + "/**/*.z42") : rel;
                 Sources src = new Sources(one, 1, sec.Exclude, sec.ExcCount);
-                outp[n] = new DevTarget(unit, src, new DepEntry[0], 0);
+                outp[n] = new DevTarget(unit, src, new DepEntry[0], 0, false);
                 n = n + 1;
             }
             f = f + 1;
@@ -110,6 +117,20 @@ DevTarget[] _resolveDevTargets(ProjectManifest m, string kind, string nameFilter
     int k = 0; while (k < n) { r[k] = outp[k]; k = k + 1; }
     _dtSort(r, n);
     return r;
+}
+
+// 显式目标省略 `include`（`SrcCount == 0`）时沿用约定单元：`<段根>/<名>.z42` 或 `<段根>/<名>/**/*.z42`。
+Sources _dtExplicitSources(RunTarget t, TargetSection sec, string kind, string sourceDir) {
+    if (t.SrcCount > 0) { return new Sources(t.Sources, t.SrcCount, new string[0], 0); }
+    string sub = (sec != null && sec.IncCount > 0) ? _dtSectionRoot(sec.Include, sec.IncCount) : "";
+    if (sub.Length == 0) { sub = (kind == "bench") ? "benches" : (kind == "example" ? "examples" : "tests"); }
+    if (File.Exists(Path.Join(sourceDir, Path.Join(sub, t.Name + ".z42")))) {
+        return new Sources(new string[]{ sub + "/" + t.Name + ".z42" }, 1, new string[0], 0);
+    }
+    if (Directory.Exists(Path.Join(sourceDir, Path.Join(sub, t.Name)))) {
+        return new Sources(new string[]{ sub + "/" + t.Name + "/**/*.z42" }, 1, new string[0], 0);
+    }
+    return new Sources(new string[0], 0, new string[0], 0);
 }
 
 DevTarget[] _dtGrow(DevTarget[] a, int n) {
@@ -133,7 +154,7 @@ void _dtSort(DevTarget[] a, int n) {
 
 /// 在**内存里**派生该目标的 ProjectManifest —— 不写任何临时文件。
 ///   name   = <父包>.<kind>.<目标名>
-///   kind   = harness ? "lib" : "exe"
+///   kind   = pkgKind：test / bench 是 "lib"（反射用例或 Main 都行），example 是 "exe"
 ///   pack   = true **强制** —— z42b 只能加载 packed zpkg；debug 默认 pack=false 会产出
 ///            indexed + 散装 zbc，runner 直接拒（`indexed zpkg cannot be loaded directly by the VM`）
 ///   sources= 目标的 glob
@@ -141,14 +162,16 @@ void _dtSort(DevTarget[] a, int n) {
 ///   build  = 每目标独立的 output_dir / cache_dir（防两个目标的 source.zbc 互相覆盖）
 // parentDep：父包有自己的源（⇒ 会被建出来）时才把它列为目标的第一依赖。纯测试工程（父包无源）不列——
 // 否则按清单解析依赖时会撞「未找到 <父包>.zpkg」（add-build-session 起 z42b 与 z42c 一样核验 [dependencies]）。
-ProjectManifest _deriveTargetManifest(ProjectManifest m, DevTarget t, string kind, string outRoot, bool parentDep) {
+ProjectManifest _deriveTargetManifest(ProjectManifest m, DevTarget t, string kind, string outRoot, bool parentDep,
+                                      string pkgKind = "lib") {
     string derivedName = m.Project.Name + "." + kind + "." + t.Name;
-    ProjectInfo pi = new ProjectInfo(derivedName, m.Project.Version, "lib", false, "", true, true);
+    ProjectInfo pi = new ProjectInfo(derivedName, m.Project.Version, pkgKind, false, "", true, true);
 
-    TargetSection sec = (kind == "bench") ? m.BenchSection : m.TestsSection;
+    RunTarget[] explicitT = new RunTarget[0]; int explicitN = 0; TargetSection sec = null;
+    _dtKindTargets(m, kind, ref explicitT, ref explicitN, ref sec);
     DepEntry[] merged = new DepEntry[m.DepCount + (sec == null ? 0 : sec.DepCount) + t.DepCount + 1];
     int mc = 0;
-    // **父包自己**是测试目标的第一依赖 —— 测试要用它的公开面（以及经 ParentPkg 放行的 internal）。
+    // **父包自己**是目标的第一依赖——测试要用它的公开面（以及经 ParentPkg 放行的 internal），示例只用公开面。
     if (parentDep) { merged[0] = new DepEntry(m.Project.Name, m.Project.Version, ""); mc = 1; }
     mc = _dtAppendDeps(merged, mc, m.Deps, m.DepCount);
     if (sec != null) { mc = _dtAppendDeps(merged, mc, sec.Deps, sec.DepCount); }
@@ -184,6 +207,228 @@ int _dtAppendDeps(DepEntry[] dst, int n, DepEntry[] src, int count) {
         i = i + 1;
     }
     return n;
+}
+
+// `--list`：只报目标名，一行一个，不编不跑。
+int _dtListNames(DevTarget[] targets) {
+    int i = 0;
+    while (i < targets.Length) { Console.WriteLine(targets[i].Name); i = i + 1; }
+    return 0;
+}
+
+// 一个目标都没有：没点名是正常答案（退 0）；点了名却没命中要报错并列出可选名（退 2）。
+int _dtNoTargets(string verb, string kind, string nameFilter, ProjectManifest m, string projDir) {
+    if (nameFilter.Length == 0) {
+        Console.WriteLine("z42b " + verb + ": 本清单未声明任何 " + kind + " 目标");
+        return 0;
+    }
+    ConsoleError.WriteLine("z42b " + verb + ": no " + kind + " target named `" + nameFilter + "`");
+    _dtPrintAvailable(m, kind, projDir);
+    return 2;
+}
+
+// `--name` 点不中时的提示：列出这一类现有的目标名；一个都没有就直说。
+void _dtPrintAvailable(ProjectManifest m, string kind, string sourceDir) {
+    DevTarget[] all = _resolveDevTargets(m, kind, "", sourceDir);
+    if (all.Length == 0) {
+        ConsoleError.WriteLine("  (this manifest declares no " + kind + " targets at all)");
+        return;
+    }
+    string names = "";
+    int i = 0;
+    while (i < all.Length) { names = names + (i > 0 ? ", " : "") + all[i].Name; i = i + 1; }
+    ConsoleError.WriteLine("  available: " + names);
+}
+
+// ── example 目标：`z42b test <toml> --examples` ─────────────────────────────────
+//
+// example 默认只编不跑——编得过就算过；标了 `test = true` 的编译后运行，退出码判定。`--name` 点名的
+// 那个不论标记如何都运行：点名就是要看它跑起来。走 test / bench 同一条路（发现、派生清单、父包只建
+// 一次），只两处不同：按可执行程序编（kind = exe，没有 Main 是编译错误），父包只是普通依赖、只露出
+// 公开面（示例演示的是别人也能用到的 API）。产物落 `<产物根>/example-targets/<目标>`。
+// `--format json` 时 stdout 只有一份报告（示例自己的输出转去 stderr）：
+//   {"tool":"z42b","examples":[{"name":…,"status":"compiled"|"passed"|"failed"|"error","exit_code":N}]}
+// 返回第一个非零退出码（编译失败算 1），全过是 0。
+int _runExamples(ParseResult r, string format, string tomlPath) {
+    ProjectManifest m = ManifestLoader.Load(tomlPath);
+    foreach (var error in m.UnknownKeys) { ConsoleError.WriteLine("z42b: " + tomlPath + ": " + error); }
+    if (m.UnknownKeys.Length > 0) { return 2; }
+    string projDir = Path.GetDirectoryName(tomlPath);
+    if (projDir.Length == 0) { projDir = "."; }
+    string outRoot = _devTargetRoot(r, m, tomlPath, "example");
+    _applyOutRoot(m, outRoot);
+    string nameFilter = r.GetOption("name");
+    string substrFilter = r.GetOption("filter");
+    DevTarget[] targets = _resolveDevTargets(m, "example", nameFilter, substrFilter, projDir);
+    if (r.GetFlag("list")) { return _dtListNames(targets); }
+    bool json = format == "json";
+    bool buildOnly = r.GetFlag("build-only");
+    if (targets.Length == 0) { return _exampleEmpty(nameFilter, substrFilter, json, buildOnly, m, projDir); }
+    if (buildOnly) { return _buildOnlyDevTargets(r, m, targets, "example", tomlPath, outRoot, json); }
+    JsonValue batch = json ? JsonValue.OfArray() : null;
+    ExampleTally tally = new ExampleTally();
+    int i = 0;
+    while (i < targets.Length) {
+        DevTarget t = targets[i];
+        string status = "";
+        int rc = _runOneExample(r, m, t, tomlPath, outRoot, r.GetFlag("reuse-parent") || i > 0,
+                                t.RunInTest || nameFilter.Length > 0, json, ref status);
+        tally.Add(status, rc);
+        if (json) { batch.Add(_exampleReport(t.Name, status, rc)); }
+        i = i + 1;
+    }
+    return _exampleSummary(json, batch, tally);
+}
+
+int _exampleEmpty(string nameFilter, string substrFilter, bool json, bool buildOnly, ProjectManifest m, string projDir) {
+    if (nameFilter.Length > 0) { return _dtNoTargets("test", "example", nameFilter, m, projDir); }
+    if (json) {
+        if (buildOnly) { _emitBuiltJson(JsonValue.OfArray()); return 0; }
+        return _exampleSummary(true, JsonValue.OfArray(), new ExampleTally());
+    }
+    if (substrFilter.Length > 0) {
+        Console.WriteLine("z42b test: no example target matched --filter `" + substrFilter + "` (nothing to run)");
+        return 0;
+    }
+    return _dtNoTargets("test", "example", "", m, projDir);
+}
+
+// ── `--build-only`：只编译目标不运行 ────────────────────────────────────────────
+//
+// 复用 `_buildDevTarget`（建父包、派清单、编目标、同置依赖），跳过执行。json 模式在 stdout
+// 输出单行报告：
+//   {"tool":"z42b","built":[{"name":…,"zpkg":…,"zsym":…,"status":"built"|"error","exit_code":N}]}
+int _buildOnlyDevTargets(ParseResult r, ProjectManifest m, DevTarget[] targets, string kind,
+                         string tomlPath, string outRoot, bool json) {
+    string pkgKind = kind == "example" ? "exe" : "lib";
+    JsonValue built = json ? JsonValue.OfArray() : null;
+    int worst = 0;
+    for (int i = 0; i < targets.Length; i = i + 1) {
+        DevTarget t = targets[i];
+        if (!json) { Console.WriteLine("\n── " + kind + " target: " + t.Name + " ──"); }
+        int rc = 0;
+        string dist = _buildDevTarget(r, m, t, kind, tomlPath, outRoot, r.GetFlag("reuse-parent") || i > 0, pkgKind, ref rc);
+        if (dist.Length == 0 && rc == 0) { rc = 1; }
+        if (rc != 0 && worst == 0) { worst = rc; }
+        string zsym = _zsymForZpkg(dist);
+        if (json) { built.Add(_builtItemJson(t.Name, dist, zsym, rc)); }
+        else if (dist.Length > 0) { Console.WriteLine("  ✓ " + t.Name + " (built: " + dist + ")"); }
+        else { ConsoleError.WriteLine("  ✗ " + t.Name + " (build failed)"); }
+    }
+    if (json) { _emitBuiltJson(built); }
+    return worst;
+}
+
+int _buildOnlyOne(string name, string dist, bool json) {
+    string zsym = _zsymForZpkg(dist);
+    if (json) {
+        JsonValue built = JsonValue.OfArray();
+        built.Add(_builtItemJson(name, dist, zsym, 0));
+        _emitBuiltJson(built);
+    } else {
+        Console.WriteLine("  ✓ " + name + " (built: " + dist + ")");
+    }
+    return 0;
+}
+
+string _zsymForZpkg(string dist) {
+    if (!dist.EndsWith(".zpkg")) { return ""; }
+    string zsym = dist.Substring(0, dist.Length - 5) + ".zsym";
+    return File.Exists(zsym) ? zsym : "";
+}
+
+JsonValue _builtItemJson(string name, string zpkg, string zsym, int rc) {
+    JsonValue item = JsonValue.OfObject();
+    item.Set("name", JsonValue.OfString(name));
+    item.Set("zpkg", JsonValue.OfString(zpkg));
+    item.Set("zsym", JsonValue.OfString(zsym));
+    item.Set("status", JsonValue.OfString(zpkg.Length > 0 && rc == 0 ? "built" : "error"));
+    item.Set("exit_code", JsonValue.OfLong(rc));
+    return item;
+}
+
+void _emitBuiltJson(JsonValue built) {
+    JsonValue report = JsonValue.OfObject();
+    report.Set("tool", JsonValue.OfString("z42b"));
+    report.Set("built", built);
+    Console.WriteLine(JsonValue.Stringify(report));
+}
+
+// 建一个 example，按需运行，返回它的退出码；`status` 是报告里的状态。
+int _runOneExample(ParseResult r, ProjectManifest m, DevTarget t, string tomlPath, string outRoot,
+                   bool reuseParent, bool run, bool json, ref string status) {
+    status = "compiled";
+    if (!json) { Console.WriteLine("\n── example target: " + t.Name + " ──"); }
+    int buildRc = 0;
+    string dist = _buildDevTarget(r, m, t, "example", tomlPath, outRoot, reuseParent, "exe", ref buildRc);
+    if (dist.Length == 0) {
+        status = "error";
+        if (!json) { ConsoleError.WriteLine("  ✗ " + t.Name + " (compile failed)"); }
+        return buildRc == 0 ? 1 : buildRc;
+    }
+    if (!run) {
+        if (!json) { Console.WriteLine("  ✓ " + t.Name + " (compiled)"); }
+        return 0;
+    }
+    int rc = _runExampleProgram(dist, t.Name, json);
+    status = rc == 0 ? "passed" : "failed";
+    return rc;
+}
+
+// 起一个 z42vm 跑示例，退出码就是判定。json 模式下示例的 stdout 转去 stderr（stdout 留给报告）。
+int _runExampleProgram(string zpkg, string name, bool json) {
+    string vm = _hostVmPath();
+    if (vm.Length == 0) { ConsoleError.WriteLine("z42b: cannot locate z42vm to run " + name); return 2; }
+    Process command = new Process(vm).Arg(zpkg).Stdin(Stdio.Inherit()).Stderr(Stdio.Inherit());
+    if (json) {
+        ProcessResult result = command.Stdout(Stdio.Pipe()).Run();
+        ConsoleError.Write(result.Stdout);
+        return result.ExitCode;
+    }
+    int rc = command.Stdout(Stdio.Inherit()).Run().ExitCode;
+    if (rc == 0) { Console.WriteLine("  ✓ " + name + " (exit 0)"); }
+    else { ConsoleError.WriteLine("  ✗ " + name + " (exit " + rc.ToString() + ")"); }
+    return rc;
+}
+
+JsonValue _exampleReport(string name, string status, int rc) {
+    JsonValue item = JsonValue.OfObject();
+    item.Set("name", JsonValue.OfString(name));
+    item.Set("status", JsonValue.OfString(status));
+    item.Set("exit_code", JsonValue.OfLong(rc));
+    return item;
+}
+
+// 一次 `--examples` 的合计。
+class ExampleTally {
+    public int Compiled;
+    public int Ran;
+    public int Failed;
+    public int Worst;
+
+    public void Add(string status, int rc) {
+        if (status != "error") { this.Compiled = this.Compiled + 1; }
+        if (status == "passed" || status == "failed") { this.Ran = this.Ran + 1; }
+        if (rc != 0) {
+            this.Failed = this.Failed + 1;
+            if (this.Worst == 0) { this.Worst = rc; }
+        }
+    }
+}
+
+int _exampleSummary(bool json, JsonValue batch, ExampleTally tally) {
+    string counts = tally.Compiled.ToString() + " compiled, " + tally.Ran.ToString() + " ran";
+    if (json) {
+        JsonValue report = JsonValue.OfObject();
+        report.Set("tool", JsonValue.OfString("z42b"));
+        report.Set("examples", batch);
+        Console.WriteLine(JsonValue.Stringify(report));
+    } else if (tally.Failed > 0) {
+        ConsoleError.WriteLine("\nz42b test --examples: " + tally.Failed.ToString() + " failed (" + counts + ")");
+    } else {
+        Console.WriteLine("\nz42b test --examples: " + counts);
+    }
+    return tally.Worst;
 }
 
 // 单元名 = 文件名去 `.z42`（`tests/queue_ops.z42` → `queue_ops`）。

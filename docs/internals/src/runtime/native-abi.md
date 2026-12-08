@@ -374,7 +374,7 @@ GC 等不到它到达 safepoint（规则见 runtime-rust.md「阻塞的 native �
 [reference · 文件与 IO 异常](https://z42-lang.github.io/z42/reference/stdlib/core.IOException.html)。进程的对照在 `corelib/os/process.rs` 抬头；
 socket 的（OS 错误 → `SocketException` + Winsock 码 `SocketErrorCode`，超时 → `TimedOut`，解析失败 → `HostNotFound`，
 关闭的句柄 → `SocketClosedException : ObjectDisposedException`）在 `corelib/net/error.rs`，TLS 的（握手被拒 →
-`AuthenticationException`，传输 / 流 → `IOException`）在 `corelib/net/tls.rs` 抬头；Monitor 误用 → `LockRecursionException` /
+`AuthenticationException`，传输 / 流 → `IOException`）在 `crates/z42-crypto/src/tls.rs` 抬头；Monitor 误用 → `LockRecursionException` /
 `SynchronizationLockException`（`corelib/core/monitor.rs`）。
 
 **唯一的出口** `exec::call::builtin_abi::error::raise`，两个引擎共用（interp `exec_call::builtin` / 折叠调用，
@@ -444,7 +444,7 @@ JIT `jit_builtin` / `call_forward`），判定顺序：
 | `process` | 宿主进程控制、子进程（`Std.IO.Process`） | `__process_exit`、`__process_run_sync`、`__process_wait` |
 | `thread` | `Std.Threading.Thread` | `__thread_spawn`、`__thread_wait` |
 | `dir` | `Std.IO.Directory` 静态方法 | `__dir_enumerate` |
-| `tcp` / `udp` / `dns` / `tls` | `Std.Net.Sockets` 的 TCP / UDP / 名字解析 / TLS 客户端 | `__tcp_connect`、`__udp_recv_into`、`__dns_lookup`、`__tls_read` |
+| `tcp` / `udp` / `dns` | `Std.Net.Sockets` 的 TCP / UDP / 名字解析（TLS `__tls_*` 已迁至独立原生模块 `z42_crypto`） | `__tcp_connect`、`__udp_recv_into`、`__dns_lookup` |
 | `monitor` | 同步原语底座 `MonitorNative` | `__monitor_enter` |
 
 新领域 → 往这张表里加一行，再挑一个短单词。

@@ -298,7 +298,7 @@ scripts/
     │       ├── fixture_build.z42     多包 / 多入口夹具的构建、隔离 libs、产物定位与汇总
     │       ├── manifest_targets.z42  manifest 目标读取/校验、test/bench 编排与聚合（stdlib / targets / example 三个 flow 共用）
     │       │                         + micro bench 结果聚合 `MicroBenchAgg`（`bench stdlib --json`）
-    │       ├── package_units.z42     unit 级机制（发现 / 批量编译运行 / 合成 manifest）
+    │       ├── package_units.z42     unit 级机制（`--list` 发现与批量并行转发 z42b）
     │       ├── unit_projects.z42     workspace 真实工程集合、声明包名选择与按 kind 分片
     │       └── execution_profile.z42 执行剖面词汇（tier × aot_pkgs × VM caps）
     ├── build/              编译各组件、生成文档产物
@@ -350,8 +350,7 @@ scripts/
     │   │   ├── builder_fixtures.z42    builder 命令行与 manifest 目标声明式夹具套件；损坏状态与插件顺序检查留在 targets
     │   │   ├── targets_selfcheck.z42   真实 z42b 发现链路的候选名去重与缺失选择回归，随 manifest targets 跑
     │   │   ├── projects_selfcheck.z42  工具链工程发现、声明包名与标准 / 命名清单的真实 runner 回归
-    │   │   ├── example.z42             工程清单 `[[example]]` 发现与测试编排
-    │   │   └── example_build.z42       example 依赖合并、合成清单与编译 / 执行
+    │   │   └── example.z42             工程清单 `[[example]]` 编排（转发 `z42b test --examples` 并汇总报告）
     │   ├── app/                  `test app`：设备 / 平台测试
     │   │   ├── app.z42                 一条命令跑完设备测试（stage / build / assets / bundle / run）
     │   │   ├── platform.z42            平台 3 段测试的 dispatcher + 共享 phase②
@@ -359,7 +358,7 @@ scripts/
     │   │   ├── device_host.z42         宿主工程暂存（package-wasm 也用）
     │   │   ├── embedded.z42            嵌入式 test-host 调度（desktop/wasm/ios/android）
     │   │   ├── embedded_corpus.z42     语料枚举 SoT（`test app desktop` 与 `test list` 共用）
-    │   │   ├── embedded_golden.z42     golden / 单元语料的 zbc/zpkg 发射
+    │   │   ├── embedded_golden.z42     golden `.zbc` 与 stdlib 单元（经 `z42b --build-only`）发射及清单 JSON 组装
     │   │   ├── embedded_selfcheck.z42  bundle 回归：RID 类别采样与分片全覆盖随 `check xtask` 与 GREEN 的 `xtask contracts` stage 跑；编译失败与旧 manifest 的回归要 release VM，随 manifest targets 跑
     │   │   └── platform_selfcheck.z42  JUnit 报告的属性转义回归，随 `check xtask` 与 GREEN 的 `xtask contracts` stage 跑
     │   ├── docs/                 `test docs`

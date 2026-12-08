@@ -22,7 +22,8 @@ mod static_factories;
 mod backends;
 mod backend_library;
 mod profiling;
-
+#[cfg(feature = "debugger-hooks")]
+mod debugger_cabi;
 
 mod execution_roles;
 #[cfg(test)] mod capability_api_tests;

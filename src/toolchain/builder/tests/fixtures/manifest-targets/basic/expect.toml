@@ -1,5 +1,87 @@
+desc = "Main 目标与 [[example]] 目标：列出、默认编译 + 按标记运行、--name 强制运行、JSON 报告与 --out-root"
+
+[[step]]
 desc = "Main 目标经子进程退出后，父 runner 继续确认结果"
 args = ["test", "{case}/z42.toml", "--name", "exit_ok"]
 env = { Z42_PORTABLE_VM = "{vm}" }
 exit = 0
 stdout_contains = ["exit_ok: pass", "✓ exit_ok (Main, exit 0)"]
+
+[[step]]
+desc = "--examples --list 只列目标名，不编译或写产物"
+args = ["test", "{case}/z42.toml", "--examples", "--list"]
+exit = 0
+stdout_equals = "compile_only\nhello"
+absent = ["artifacts/example-targets"]
+
+[[step]]
+desc = "--examples 编译全部示例，只运行 test = true 的 hello，不运行 compile_only"
+args = ["test", "{case}/z42.toml", "--examples"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 0
+stdout_contains = ["✓ compile_only (compiled)", "hello from the manifest-target example", "✓ hello (exit 0)", "2 compiled, 1 ran"]
+exists = [
+    "artifacts/example-targets/compile_only/dist/mt-basic.example.compile_only.zpkg",
+    "artifacts/example-targets/hello/dist/mt-basic.example.hello.zpkg",
+]
+
+[[step]]
+desc = "--examples --name 点名的示例不论 test 标记都运行"
+args = ["test", "{case}/z42.toml", "--examples", "--name", "compile_only"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 93
+stderr_contains = ["✗ compile_only (exit 93)", "1 failed (1 compiled, 1 ran)"]
+
+[[step]]
+desc = "--examples --format json 的 stdout 只输出一份报告，示例自己的输出转去 stderr"
+args = ["test", "{case}/z42.toml", "--examples", "--format", "json"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 0
+stdout_equals = '{"tool":"z42b","examples":[{"name":"compile_only","status":"compiled","exit_code":0},{"name":"hello","status":"passed","exit_code":0}]}'
+stderr_contains = ["hello from the manifest-target example"]
+
+[[step]]
+desc = "--examples --name 未命中时报错并列出可选示例"
+args = ["test", "{case}/z42.toml", "--examples", "--name", "missing"]
+exit = 2
+stderr_contains = ["no example target named `missing`", "available: compile_only, hello"]
+
+[[step]]
+desc = "--examples 遵守 --out-root"
+args = ["test", "{case}/z42.toml", "--examples", "--out-root", "{case}/custom-examples"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 0
+exists = ["custom-examples/example-targets/hello/dist/mt-basic.example.hello.zpkg"]
+
+[[step]]
+desc = "--build-only 只编译 test 目标并经 JSON 输出 zpkg 与 release zsym 路径，不运行测试"
+args = ["test", "{case}/z42.toml", "--name", "unit_ok", "--release", "--build-only", "--format", "json"]
+exit = 0
+stdout_starts_with = '{"tool":"z42b","built":['
+stdout_contains = ['"name":"unit_ok"', 'mt-basic.test.unit_ok.zpkg', 'mt-basic.test.unit_ok.zsym', '"status":"built","exit_code":0']
+stdout_not_contains = ["PASS"]
+exists = [
+    "artifacts/test-targets/unit_ok/dist/mt-basic.test.unit_ok.zpkg",
+    "artifacts/test-targets/unit_ok/dist/mt-basic.test.unit_ok.zsym",
+]
+
+[[step]]
+desc = "--examples --name 与 --build-only 同用只编译不运行（compile_only 不会退 93）"
+args = ["test", "{case}/z42.toml", "--examples", "--name", "compile_only", "--build-only", "--format", "json"]
+exit = 0
+stdout_contains = ['"name":"compile_only"', 'mt-basic.example.compile_only.zpkg', '"status":"built","exit_code":0']
+
+[[step]]
+tool = "copy"
+from = "z42.toml"
+to = "pkg.json/z42.toml"
+
+[[step]]
+desc = "以 .json 结尾的工程目录仍按工程定位，不被误判成 bundle 清单"
+args = ["test", "{case}/pkg.json", "--list"]
+exit = 0
+stdout_contains = ["unit_ok"]
+
+[[step]]
+tool = "remove"
+paths = ["pkg.json"]

@@ -27,3 +27,38 @@ absent = [
     "artifacts/test-targets/internals_tests/dist/dt.internal.test.internals_tests.zsym",
     "artifacts/test-targets/internals_tests/dist/dt.internal.zsym",
 ]
+
+[[step]]
+desc = "example 目标依赖父包公开面并同置父包产物"
+args = ["test", "{case}/z42.toml", "--examples", "--name", "pub_api"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 0
+stdout_contains = ["api=42", "✓ pub_api (exit 0)"]
+exists = [
+    "artifacts/example-targets/pub_api/dist/dt.internal.example.pub_api.zpkg",
+    "artifacts/example-targets/pub_api/dist/dt.internal.zpkg",
+]
+
+[[step]]
+tool = "copy"
+from = "internal-example-deny.z42"
+to = "examples/internal_denied.z42"
+
+[[step]]
+desc = "example 目标不能访问父包 internal（与测试目标相反），编译失败进 JSON 报告，其余目标照常运行"
+args = ["test", "{case}/z42.toml", "--examples", "--format", "json"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 1
+stdout_equals = '{"tool":"z42b","examples":[{"name":"internal_denied","status":"error","exit_code":1},{"name":"pub_api","status":"passed","exit_code":0}]}'
+stderr_contains = ["E0404", "cannot access internal class `Hidden`", "cannot access internal method `Twice`", "api=42"]
+
+[[step]]
+desc = "--build-only --format json 在含失败目标时报告 error 条目并保留已编目标路径，不运行任何目标"
+args = ["test", "{case}/z42.toml", "--examples", "--build-only", "--format", "json"]
+exit = 1
+stdout_contains = ['"name":"internal_denied","zpkg":"","zsym":"","status":"error","exit_code":1', '"name":"pub_api"', 'dt.internal.example.pub_api.zpkg', '"status":"built","exit_code":0']
+stderr_not_contains = ["api=42"]
+
+[[step]]
+tool = "remove"
+paths = ["examples/internal_denied.z42"]

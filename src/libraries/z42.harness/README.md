@@ -20,7 +20,7 @@ attribute 的写法见 `docs/reference/`。
 | 测试 attribute | `[Test]` / `[Benchmark]` / `[Setup]` / `[Teardown]` / `[Skip]` / `[Ignore]` / `[Timeout]` / `[ShouldThrow<E>]`（+ `IExpectsException`）（`src/TestAttributes.z42`）|
 | 发现测试 | `TestDiscovery.Discover(path) → TestCase[]`：并入产物，经 `Assembly.GetFunctions()` + 各类型静态方法反射读测试 attribute（`src/TestDiscovery.z42`）|
 | 单模块执行 | `Runner.RunModule(path, format)` → 退出码；`Runner.RunModuleResults(path)` → `TestResult[]`（`src/Runner.z42`）|
-| bundle 执行 | `BundleRunner.RunBundle(cases, dir, libs)`：golden 经 `ModuleLoader.RunIsolated` 各自隔离、unit 共享 VM、能力门（`src/BundleRunner.z42`）|
+| bundle 执行 | `BundleRunner.RunBundle(cases, dir, libs)`：golden 经 `ModuleLoader.RunIsolated` 各自隔离、unit 共享 VM、能力门（`src/BundleRunner.z42`）；清单读写 `BundleManifest.ToJson` / `Parse` / `Load`（`src/BundleManifest.z42`）|
 | 报告 | 默认 pretty；`--format json` 产 `TestReport.toJson`（`src/TestReport.z42`）|
 | 零发现判红 | `Runner.ExitCodeFor(runnable, failed)` |
 | 集合契约测试 | `BasicCollectionContract`（`src/Contracts/`） |
@@ -112,10 +112,11 @@ xtask test stdlib --jobs 0 mylib    # 并行：0 = available_parallelism；N>1 �
 | `src/TestDiscovery.z42` | `static class TestDiscovery` + `TestCase` | 运行期反射发现：自由函数 + 静态方法上的测试 attribute → `TestCase`（按全限定名排序）|
 | `src/Runner.z42` | `static class Runner` + `InvokeOutcome` | 单模块调度：Setup → 用例 → Teardown、Skip / Ignore 门、`[ShouldThrow<E>]` 按类型可赋值判定 |
 | `src/BundleRunner.z42` | `static class BundleRunner` + `BundleCase` | bundle 执行（z42b `--rid host` 与设备 agent 共用） |
-| `src/TestReport.z42` | `static class TestReport` + `TestResult` | pretty / JSON 报告 |
+| `src/BundleManifest.z42` | `static class BundleManifest` | bundle 清单 `manifest.json` 读写（`ToJson` / `Parse` / `Load`） |
+| `src/TestReport.z42` | `static class TestReport` + `TestResult` | pretty / JSON / JUnit 报告 |
 
 ## 依赖关系
-依赖 `z42.core`（反射、`ModuleLoader`）+ `z42.io`（Console）。纯脚本：发现与调用只用通用反射（`Assembly.GetFunctions` / `MethodInfo.Invoke`），golden 隔离用 core 的 `ModuleLoader.RunIsolated`，不依赖测试专用的 VM 能力。不依赖 z42.json（执行核要随设备端 agent 走，报告 JSON 手搓）。
+依赖 `z42.core`（反射、`ModuleLoader`）+ `z42.io`（Console）+ `z42.json`（bundle 清单读写）。纯脚本：发现与调用只用通用反射（`Assembly.GetFunctions` / `MethodInfo.Invoke`），golden 隔离用 core 的 `ModuleLoader.RunIsolated`，不依赖测试专用的 VM 能力。
 
 ## 待办
 - criterion-style baseline diff

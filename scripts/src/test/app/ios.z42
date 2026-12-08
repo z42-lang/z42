@@ -40,7 +40,9 @@ int _iosCargoTargets(string manifest, string targetDir, string[] targets, string
         string dest = Path.Join(targetDir, target + "/release/examples/libz42-default.a");
         Directory.Create(Path.GetDirectoryName(dest));
         c = _exec(new Process("libtool").Arg("-static").Arg("-o").Arg(dest)
-            .Arg(Path.Join(cargo, "examples/libz42.a")).Arg(Path.Join(cargo, "libz42_compression.a")));
+            .Arg(Path.Join(cargo, "examples/libz42.a"))
+            .Arg(Path.Join(cargo, "libz42_compression.a"))
+            .Arg(Path.Join(cargo, "libz42_crypto.a")));
         if (c != 0) { return c; }
     }
     return 0;

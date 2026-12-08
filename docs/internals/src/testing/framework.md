@@ -199,8 +199,7 @@ failed   >  0 → 1
 
 三处约束值得记住：
 
-1. **z42.harness 不依赖 z42.json**——执行核要随设备端 agent 走，依赖面保持最小，JSON 是手搓的（`TestReport.esc` 只转义
-   `" \ \n \r \t`，够这份报告携带的字符串用）。
+1. **`TestReport` 自己做轻量 JSON 序列化**（`TestReport.esc` 只转义 `" \ \n \r \t`，够这份报告携带的字符串用）；bundle 清单的读写在同包 `BundleManifest` 中，经 `z42.json` 承载。
 2. **`module` 是 z42 保留字**，所以那个参数在源码里叫 `artifact`。曾经把它命名为 `module`
    一次就把 parser 弄崩、且当时诊断被丢弃导致**静默误编译了这个文件本身**。
 3. **`--format json` 时 stdout 只许有那一份 JSON**。构建进度必须改走 stderr
@@ -256,9 +255,9 @@ golden 走隔离 VM + 比对 stdout，unit 走共享 VM + `Runner.RunModuleResul
   全量重编 N 遍——编排方的做法是先不带它跑一个目标把父包建好，其余目标并行时都带上。
 - `--out-root <dir>`：显式指定产物根。不给时看工程的布局（`BuildLayout`）：单工程默认布局是
   `<清单目录>/artifacts`；清单显式配了 `output_dir`、或作为 workspace 成员继承了布局，则是
-  `<output_dir>/tests` | `benches`。两种情况下目标都落 `<产物根>/<kind>-targets`，父包若没显式配
+  `<output_dir>/tests` | `benches` | `examples`。两种情况下目标都落 `<产物根>/<kind>-targets`，父包若没显式配
   `output_dir` 就落 `<产物根>/<包名>/<profile>`，不碰 z42c 建的**正式成员产物**。xtask 仍显式传成员
-  输出目录下的 `tests/` | `benches/`（`_devTargetOutRoot`，与默认值相同）：它并不总驱动同一代的 z42b
+  输出目录下的 `tests/` | `benches/` | `examples/`（`_devTargetOutRoot`，与默认值相同）：它并不总驱动同一代的 z42b
   （bench A/B 的 base 侧），而旧 z42b 的默认产物根是 `<清单目录>/artifacts`，会把 workspace 成员的
   目标产物写进**源码树**、父包覆盖正式成员产物。**不能**传输出目录本身，那样父包 dist 就是正式成员产物。
   没声明任何目标、回落到「编项目自身再跑」时同样生效（回落路径也必须透传 `--out-root`，不能从磁盘重读清单）。

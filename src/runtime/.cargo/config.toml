@@ -61,8 +61,9 @@ z42-test-dyn = [
 z42-dynamic = ["z42-dyn", "-p", "z42", "-p", "z42-profiler", "-p", "z42-interp", "-p", "z42-jit",
     "--no-default-features",
     "--features", "z42/desktop-dynamic,z42-profiler/shared-core,z42-interp/dynamic,z42-jit/dynamic"]
-# compression 动态图（默认特性 = backend；桌面与移动同配方，移动由调用方追加 --target）。
+# compression / crypto 动态图（默认特性 = backend；桌面与移动同配方，移动由调用方追加 --target）。
 z42-compression-dynamic = ["z42-dyn", "-p", "z42-compression", "--lib"]
+z42-crypto-dynamic = ["z42-dyn", "-p", "z42-crypto", "--lib"]
 # iOS 动态图（真机无 JIT）。调用方追加 --target <triple>。
 z42-mobile-dynamic-ios = ["z42-dyn", "-p", "z42", "-p", "z42-profiler", "-p", "z42-interp", "--lib",
     "--no-default-features",
@@ -94,8 +95,9 @@ z42-static-android = ["z42-static", "-p", "z42", "-p", "z42-profiler", "-p", "z4
 z42-static-wasm   = ["z42-static", "-p", "z42", "-p", "z42-profiler", "-p", "z42-interp",
     "--lib", "--examples", "--no-default-features",
     "--features", "z42/wasm-static"]
-# compression 静态图（默认特性 = backend）。
+# compression / crypto 静态图（默认特性 = backend）。
 z42-compression-static = ["z42-static", "-p", "z42-compression", "--lib"]
+z42-crypto-static = ["z42-static", "-p", "z42-crypto", "--lib"]
 
 # SDK process entry loads Core at runtime and links its own static std.
 z42-entry = ["build", "--locked", "-p", "z42", "--bin", "z42vm",

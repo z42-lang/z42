@@ -1,0 +1,7 @@
+namespace Dt.Internal.Examples;
+
+using Std.IO;
+
+void Main() {
+    Console.WriteLine("api=" + Api.Answer().ToString());
+}

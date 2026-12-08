@@ -2,7 +2,7 @@
 
 ## 职责
 
-crate 类型为 VM component，拥有源码行断点和每 VM 调试会话，输入是 `z42-zpkg` 已解码的函数行表。启用 `debugger-hooks` 的 Rust 宿主在解释器模式下调用 `LoadedProgram::prepare_debugger`，经组件目录按需装配并校验同构建 Core 身份。静态宿主登记 `DEBUGGER_COMPONENT` 与 `z42_debugger_init`。动态宿主通过现有原生库搜索路径发现同构建的共享库。默认运行时构建不链接本 crate，也不编译调试钩子。
+crate 类型为纯 C ABI VM component（仅依赖 Tier 0 `z42-abi` 与 `z42-zpkg`，生产代码不依赖 `z42` Core），拥有源码行断点和每 VM 调试会话。启用 `debugger-hooks` 的 Rust 宿主在解释器模式下调用 `LoadedProgram::prepare_debugger`，经组件目录按需装配并通过 `DebuggerApi` 纯 C ABI 能力表（由 `CABI_COMPONENT_BUILD_ID` + `InterfaceSpec` 版本与尺寸校验）接入 Core。静态宿主登记 `DEBUGGER_COMPONENT` 与 `z42_debugger_init`。动态宿主通过现有原生库搜索路径发现独立 `cdylib` 共享库。默认运行时构建不链接本 crate，也不编译调试钩子。
 
 编译器当前在行表中记录文件 basename。调用方应提供符号中记录的文件名，工程内同名文件的消歧需要更完整的源码身份。
 
@@ -29,9 +29,10 @@ VM 装配调试组件后，解释器在进入函数时选择带停点的执行�
 使用真实共享库验证动态加载时，在 `src/runtime` 运行：
 
 ```sh
-cargo z42-dyn -p z42-debugger -p z42-interp --no-default-features \
-  --features z42-debugger/shared-core,z42-interp/shared-core,z42-interp/debugger-hooks --lib
+cargo build -p z42-debugger --lib
+cargo z42-dyn -p z42-interp --no-default-features \
+  --features z42-interp/shared-core,z42-interp/debugger-hooks --lib
 Z42_TEST_DYNAMIC_DEBUGGER=1 Z42_NATIVE_PATH="$(realpath ../../artifacts/build/runtime/debug)" \
-  cargo z42-test-dyn -p z42-debugger --features z42-debugger/shared-core,z42-interp/shared-core \
+  cargo z42-test-dyn -p z42-debugger --features z42-interp/shared-core \
   --test interpreter_stop
 ```

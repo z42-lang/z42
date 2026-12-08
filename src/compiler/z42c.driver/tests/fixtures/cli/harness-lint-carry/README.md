@@ -8,6 +8,7 @@ z42.harness 经 [plugins.export] 携带 z42.harness.lint（首个携带插件，
 - H0002 抓的是 E0911–E0917 的真盲区：编译期校验按首个 kind 注解、运行期发现按末个覆盖——
   混贴（如 [Test][Setup]）先过编译、再静默失效。
 - ② 是可关性断言：`[lints] "H0002" = "none"` 后构建输出不再含 H0002（携带与显式同权受管）。
+- ①② 均同时覆盖 `z42c build` 与 `z42b build`（`BuildSession`）两条入口。
 
 ## plugin-internal-access 判别力
 

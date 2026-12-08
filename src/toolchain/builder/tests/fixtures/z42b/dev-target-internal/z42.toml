@@ -24,3 +24,8 @@ include = ["tests/internals_tests.z42"]
 #   ② 目录单元同样享有「父包测试目标」身份 → 看得见 internal。
 [tests]
 include = ["tests/*.z42", "tests/dirunit/**/*.z42"]
+
+# 刻意省略 include：验证显式 [[example]] 沿用约定文件 examples/pub_api.z42。
+[[example]]
+name = "pub_api"
+test = true

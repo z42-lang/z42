@@ -84,52 +84,8 @@ SubcommandRouter _builderRoot() {
     exp.AddFlag("release", "", "release profile (default: debug)");
     root.Add("export", "generate a native IDE project", exp);
 
-    // test / bench — 反射式运行器（functional；取代 Rust z42-test-runner）。
-    // target 双形态：已编译产物直跑 / 工程 toml（或默认 z42.toml）→ compile-then-test
-    // （add-z42b-compile-then-test）；--release 供后者选 build profile（默认 debug）。
-    ArgParser test = new ArgParser("z42 test", "build the project and run its [Test] units");
-    test.AddOptionalPositional("target", "<manifest|dir|file.zpkg|file.zbc|bundle.json> (default: the nearest manifest; a workspace tests its default_members)");
-    test.AddFlag("workspace", "", "test every workspace member (default: default_members)");
-    test.AddOption("format", "", "output format: pretty|json", "pretty");
-    test.AddOption("name", "", "only build+run the [[test]] target with this name (default: all)", "");
-    test.AddOption("filter", "", "only targets whose name contains this substring", "");
-    test.AddOption("rid", "", "target RID: host (default, in-process) | device (assemble deployable)", "");
-    test.AddOption("out", "", "device RID: output dir for the assembled {app,libs,bundle} deployable", "");
-    // Device RID sub-steps (z42b-device-run Slice 3). Default (no flag) on a device
-    // RID = stage + run; the flags select individual steps for CI / debug.
-    // --stage-only preserves the ②b behaviour (assemble deployable only).
-    test.AddFlag("run", "", "device RID: run on the device/emulator (the deployable + prebuilt native runtime are already in place), collect the report");
-    test.AddFlag("stage-only", "", "device RID: only assemble the {app,libs,bundle} deployable (no run)");
-    // z42b builds no native code and knows no repo layout: the prebuilt platform runtime is a runtime
-    // pack (env Z42_RUNTIME_DIR, default the SDK-installed one) that z42b beds into the host project;
-    // everything else it needs is passed in explicitly.
-    test.AddOption("project", "", "device RID: the host project dir (Playwright page / SwiftPM package / Gradle project) — the runtime pack is bedded into it and --run starts the platform driver there", "");
-    test.AddOption("report-dir", "", "directory to write a JUnit report into: host runs (bundle / artifact / test targets) and device --run (ios)", "");
-    test.AddOption("avd", "", "device RID --run (android): AVD to boot headless when no device is attached (shut down afterwards)", "");
-    test.AddOption("node-bin", "", "device RID --run: hermetic node bin dir (provisioned by xtask) to prepend to PATH", "");
-    test.AddFlag("release", "", "compile-then-test: release profile (default: debug)");
-    // --list：只列目标名（一行一个），不编不跑。给**编排方**用 —— xtask 靠它拿到单元清单后
-    // 并行拉起 `z42b test <toml> --name <unit>`，从此不必自带一套发现规则（两套规则各自漂移
-    // 正是 #580 查出的那三处分歧的来源）。
-    test.AddFlag("list", "", "只列出 test 目标名（一行一个），不编译不运行");
-    // --reuse-parent：父包 dist 已在就不重建。编排方（xtask）每个库先不带它跑一个目标把父包建好，
-    // 其余目标并行时带上 —— 进程内编译器无增量，不带的话 N 个目标就把父包全量重编 N 遍。
-    test.AddFlag("reuse-parent", "", "父包 dist 已存在则直接复用、不重建（编排方已先建好父包时用）");
-    test.AddOption("out-root", "", "产物根（默认 <清单目录>/artifacts；配了 output_dir 或为 workspace 成员时是 <output_dir>/tests|benches）：目标输出与父包构建都落其下", "");
-    root.Add("test", "run [Test] in a compiled module, project, or test-bundle", test);
-
-    ArgParser bench = new ArgParser("z42 bench", "build the project and run its [Benchmark] units");
-    bench.AddOptionalPositional("target", "<manifest|dir|file.zpkg|file.zbc> (default: the nearest manifest; a workspace benches its default_members)");
-    bench.AddFlag("workspace", "", "bench every workspace member (default: default_members)");
-    bench.AddOption("format", "", "output format: pretty|json (json adds bench_stats)", "pretty");
-    bench.AddOption("name", "", "only build+run the [[bench]] target with this name (default: all)", "");
-    bench.AddOption("filter", "", "only targets whose name contains this substring", "");
-    bench.AddOption("rid", "", "compile-then-test: target RID (default: host)", "");
-    bench.AddOption("out-root", "", "产物根（默认 <清单目录>/artifacts；配了 output_dir 或为 workspace 成员时是 <output_dir>/tests|benches）：目标输出与父包构建都落其下", "");
-    bench.AddFlag("release", "", "compile-then-test: release profile (default: debug)");
-    bench.AddFlag("list", "", "只列出 bench 目标名（一行一个），不编译不运行");
-    bench.AddFlag("reuse-parent", "", "父包 dist 已存在则直接复用、不重建（编排方已先建好父包时用）");
-    root.Add("bench", "run [Benchmark] in a compiled module or project", bench);
+    root.Add("test", "run [Test] in a compiled module, project, or test-bundle", _testArgParser());
+    root.Add("bench", "run [Benchmark] in a compiled module or project", _benchArgParser());
 
     // clean — remove a project's build artifacts (moved out of z42c: the compiler
     // only compiles; artifact lifecycle belongs to the orchestrator z42b).
@@ -139,6 +95,42 @@ SubcommandRouter _builderRoot() {
     root.Add("clean", "remove build output", clean);
 
     return root;
+}
+
+// test / bench 共享的 dev-target 选项。
+void _addDevTargetOptions(ArgParser p, string kind, string formatHelp, string ridHelp) {
+    p.AddFlag("workspace", "", kind + " every workspace member (default: default_members)");
+    p.AddOption("format", "", formatHelp, "pretty");
+    p.AddOption("name", "", "only build+run the [[" + kind + "]] target with this name (default: all)", "");
+    p.AddOption("filter", "", "only targets whose name contains this substring", "");
+    p.AddOption("rid", "", ridHelp, "");
+    p.AddFlag("release", "", "compile-then-test: release profile (default: debug)");
+    p.AddFlag("list", "", "只列出 " + kind + " 目标名（一行一个），不编译不运行");
+    p.AddFlag("build-only", "", "只编译目标不运行；配合 --format json 输出各目标的 zpkg / zsym 路径");
+    p.AddFlag("reuse-parent", "", "父包 dist 已存在则直接复用、不重建（编排方已先建好父包时用）");
+    p.AddOption("out-root", "", "产物根（默认 <清单目录>/artifacts；配了 output_dir 或为 workspace 成员时是 <output_dir>/tests|benches|examples）：目标输出与父包构建都落其下", "");
+}
+
+ArgParser _testArgParser() {
+    ArgParser test = new ArgParser("z42 test", "build the project and run its [Test] units");
+    test.AddOptionalPositional("target", "<manifest|dir|file.zpkg|file.zbc|bundle.json> (default: the nearest manifest; a workspace tests its default_members)");
+    _addDevTargetOptions(test, "test", "output format: pretty|json", "target RID: host (default, in-process) | device (assemble deployable)");
+    test.AddOption("out", "", "device RID: output dir for the assembled {app,libs,bundle} deployable", "");
+    test.AddFlag("run", "", "device RID: run on the device/emulator (the deployable + prebuilt native runtime are already in place), collect the report");
+    test.AddFlag("stage-only", "", "device RID: only assemble the {app,libs,bundle} deployable (no run)");
+    test.AddOption("project", "", "device RID: the host project dir (Playwright page / SwiftPM package / Gradle project) — the runtime pack is bedded into it and --run starts the platform driver there", "");
+    test.AddOption("report-dir", "", "directory to write a JUnit report into: host runs (bundle / artifact / test targets) and device --run (ios)", "");
+    test.AddOption("avd", "", "device RID --run (android): AVD to boot headless when no device is attached (shut down afterwards)", "");
+    test.AddOption("node-bin", "", "device RID --run: hermetic node bin dir (provisioned by xtask) to prepend to PATH", "");
+    test.AddFlag("examples", "", "只处理 [[example]] / [examples] 目标：全部编译，test = true 的编译后运行；--name 点名的那个总会运行");
+    return test;
+}
+
+ArgParser _benchArgParser() {
+    ArgParser bench = new ArgParser("z42 bench", "build the project and run its [Benchmark] units");
+    bench.AddOptionalPositional("target", "<manifest|dir|file.zpkg|file.zbc> (default: the nearest manifest; a workspace benches its default_members)");
+    _addDevTargetOptions(bench, "bench", "output format: pretty|json (json adds bench_stats)", "compile-then-test: target RID (default: host)");
+    return bench;
 }
 
 // `z42 clean [<manifest|dir>]` —— 删除工程的构建产物（debug + release 两个 profile）。
@@ -187,17 +179,17 @@ int _cleanAt(string toml) {
 }
 
 // 布局是配置来的（显式 output_dir / workspace 成员）时，`z42b test|bench` 的默认产物根是
-// `<output_dir>/tests` | `benches`（builder_test.z42 的 `_devTargetRoot`）。这两个名字也是常见的**源码**
+// `<output_dir>/tests` | `benches` | `examples`（builder_test.z42 的 `_devTargetRoot`）。这几个名字也是常见的**源码**
 // 目录名，所以不整目录删，只删 z42b 自己建的两处，根目录空了才连根删：
 //   · `<kind>-targets/`：目标产物；
 //   · `<包名>/`：挪过来的父包（每个 profile 一个子目录）—— 只在清单没显式配 output_dir 时才挪到这里；
 //     显式配了的父包在正式 dist 里，上面已经删了。
 // 返回删掉的目录数。
 int _cleanDevTargets(ProjectManifest pm, BuildLayout l) {
-    string[] kinds = new string[]{ "test", "bench" };
+    string[] kinds = new string[]{ "test", "bench", "example" };
     int removed = 0;
     int i = 0;
-    while (i < 2) {
+    while (i < kinds.Length) {
         string root = Path.Join(l.OutputDir, kinds[i] + "s");
         int n = _cleanRm(Path.Join(root, kinds[i] + "-targets"));
         if (!pm.Build.HasOutputDir) {

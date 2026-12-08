@@ -119,7 +119,7 @@ string _componentPlatformPreset(string rid) {
     if (rid.StartsWith("ios")) { return "ios"; }
     if (rid.StartsWith("android-")) { return "android"; }
     if (rid == "browser-wasm") { return "wasm"; }
-    return "interp,jit,native-interop,net,tls";
+    return "interp,jit,native-interop,net";
 }
 // jit 矩阵归 [runtime.lib.jit].rids（packages.toml 单一来源）。
 bool _componentTargetHasJit(string rid) {

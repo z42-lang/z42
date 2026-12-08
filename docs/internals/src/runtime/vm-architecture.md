@@ -227,9 +227,9 @@ VM 装了 JIT（`--mode jit`）时 worker 一样跑原生码：`VmCore.exec.engi
 - `threads: ThreadState`（`threads/state.rs`）— context 注册表、fatal 标记及 GC safepoint 的 `gc_phase` / `gc_phase_cv` / `parked_count` / `collector_active` / `needs_auto_collect`；每 VM 一份，worker 共享（见 [safepoint-design.md](safepoint-design.md)）
 - 观测：`counters`（`RuntimeCounters`，只累计已销毁 `VmContext` 的计数；各线程在自己的 `VmContext.diagnostics.counters` 上计，`counters_snapshot()` 汇总）/ `runtime_observers` / `park_histogram`（safepoint park 时长分布）/ `lock_contentions` + `lock_wait_us`（仅 `profile-contention` feature 写入）/ `sampler`（`Z42_SAMPLE_HZ` 开启的采样 profiler）
 
-核心库的进程、线程、文件、TCP socket/listener、UDP 和 TLS 七张资源表分别归对应模块的 `State`，
+核心库的进程、线程、文件、TCP socket/listener 与 UDP 六张资源表分别归对应模块的 `State`，
 这些状态在所有 VM 构造入口登记到扩展状态（`vm/extensions.rs`）中；worker 共享同一个 core 的状态。
-VM 的泛型存储不依赖这些资源类型。网络与 TLS 状态保持各自 `net` / `tls` feature 边界。
+VM 的泛型存储不依赖这些资源类型。网络状态保持 `net` feature 边界，TLS 会话状态由独立原生模块 `z42-crypto` 按 VM 隔离持有。
 
 `interop/state.rs` 持有 native 类型表、库句柄、已尝试扩展库集合与 owned pin buffer。
 门面先登记 interop 状态，其他模块与宿主状态后登记；逆序释放使库句柄晚于 heap、引擎和其他扩展销毁。

@@ -11,6 +11,7 @@ public static class IosRuntime {
             int code = new Process("libtool").Arg("-static").Arg("-o").Arg(archive)
                 .Arg(Path.Join(nativeDir, "libz42.a"))
                 .Arg(Path.Join(nativeDir, "libz42_compression.a"))
+                .Arg(Path.Join(nativeDir, "libz42_crypto.a"))
                 .Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
             if (code != 0) { return code; }
             return new Process("xcodebuild").Arg("-create-xcframework")

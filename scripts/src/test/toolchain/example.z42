@@ -1,18 +1,16 @@
 // xtask — 清单 `[examples]` / `[[example]]` 目标（工程级 example target）。
 // 与仓库根 `examples/`（学习手册配套示例，见 test/docs/examples.z42）无关。
 //
-// example target 默认「只编不跑」：GREEN 的 targets stage 编译每个声明的 example
-// （必须能编过），只运行标了 `test = true` 的，退出码判定。编译器从目标源码中识别入口。
-//
-// 发现：扫描声明了 examples 的工程（stdlib 各库 + manifest-target fixtures）：`[examples]` 段自动 glob
-// （约定目录 `examples/`）+ 显式 `[[example]]`。复用 example 构建器（test/toolchain/example_build.z42）与 fixture 工具准备（_prepFixtureTooling）。
+// 发现、依赖合并、编译与 `test = true` 的执行全部由 `z42b test <toml> --examples --format json`
+// 承担；xtask 只负责扫出可能有 example 的工程（stdlib 各库 + manifest-target fixtures）、做清单 lint
+// 并把各工程的 JSON 报告汇总输出。
 namespace Z42Xtask;
 
 using Std.IO;
-using Std.Collections;
+using Std.Json;
 using Z42.Project;
 
-// targets stage 的 example 部分：编译全部工程的 example target，运行 `test = true` 的。
+// targets stage 的 example 部分：编译全部工程的 example target，运行标了 `test = true` 的。
 // noBuild → 复用已准备好的 release 工具链。返回 0 通过 / 1 失败 / 2 准备失败。
 int _testManifestExamples(bool noBuild) {
     string root = _root();
@@ -36,10 +34,12 @@ int _testManifestExamples(bool noBuild) {
     }
     Console.WriteLine("");
     if (counts.Failed > 0) {
-        Console.WriteLine("  ❌ examples: " + counts.Failed.ToString() + " failure(s) (" + counts.Compiled.ToString() + " compiled, " + counts.Ran.ToString() + " ran)");
+        Console.WriteLine("  ❌ examples: " + counts.Failed.ToString() + " failure(s) ("
+            + counts.Compiled.ToString() + " compiled, " + counts.Ran.ToString() + " ran)");
         return 1;
     }
-    Console.WriteLine("  ✅ examples: " + counts.Compiled.ToString() + " compiled, " + counts.Ran.ToString() + " ran");
+    Console.WriteLine("  ✅ examples: " + counts.Compiled.ToString() + " compiled, "
+        + counts.Ran.ToString() + " ran");
     return 0;
 }
 
@@ -49,56 +49,75 @@ class ExampleCounts {
     public int Failed;
 }
 
-// 编译一个工程的全部 example，只运行 RunInTest 标记的目标。
+// 粗筛：没有 `[[example]]`、自定义 `[examples] include` 或 `examples/` 目录的工程不用起子进程。
+bool _projectMayHaveExamples(string projDir, ProjectManifest man) {
+    if (man != null && man.ExampleCount > 0) { return true; }
+    if (man != null && man.ExampleSection.IncCount > 0) {
+        if (man.ExampleSection.IncCount > 1 || man.ExampleSection.Include[0] != "examples/*.z42") {
+            return true;
+        }
+    }
+    return Directory.Exists(Path.Join(projDir, "examples"));
+}
+
+// 调 `z42b test <toml> --examples --format json` 执行一个工程的全部 example，解析报告累加计数。
 void _exampleRunProject(string root, string projDir, string projName, string toml,
                         TargetTooling tt, ExampleCounts counts) {
     ProjectManifest man = _loadManifestOr(toml);
+    if (!_projectMayHaveExamples(projDir, man)) { return; }
     RunTarget[] tgts = _explicitTargets(man, "example");
     string verr = _validateRunTargets(tgts, tgts.Length, "example");
-    if (verr.Length > 0) { ConsoleError.WriteLine("error: " + projName + ": " + verr); counts.Failed = counts.Failed + 1; return; }
-    foreach (var ex in _discoverExamples(projDir, man, tgts)) {
-        Dictionary<string, string> deps = _exampleDeps(man, ex.Deps, ex.DepCount);
-        int rc = _runExampleTarget(root, projDir, projName, tt, ex, deps);
-        counts.Compiled = counts.Compiled + 1;
-        if (ex.RunInTest) { counts.Ran = counts.Ran + 1; }
-        if (rc != 0) { counts.Failed = counts.Failed + 1; }
+    if (verr.Length > 0) {
+        ConsoleError.WriteLine("error: " + projName + ": " + verr);
+        counts.Failed = counts.Failed + 1;
+        return;
     }
+    int failedBefore = counts.Failed;
+    ProcessResult rr = _z42bVerb(root, tt, "test")
+        .Arg(toml).Arg("--examples").Arg("--format").Arg("json")
+        .Arg("--out-root").Arg(_devTargetOutRoot(root, toml, "example"))
+        .Env("Z42_PORTABLE_VM", tt.Vm)
+        .Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Run();
+    if (rr.Stderr.Length > 0) { Console.Write(rr.Stderr); }
+    if (!_tallyExampleJson(projName, rr.Stdout, counts)) {
+        if (rr.Stdout.Length > 0) { Console.Write(rr.Stdout); }
+        counts.Failed = counts.Failed + 1;
+        return;
+    }
+    if (rr.ExitCode != 0 && counts.Failed == failedBefore) { counts.Failed = counts.Failed + 1; }
 }
 
-// All example targets for a project: convention auto (section [examples] auto,
-// dir `examples/`) overlaid by explicit [[example]] (same name overrides).
-RunTarget[] _discoverExamples(string projDir, ProjectManifest man, RunTarget[] explicitTgts) {
-    List<RunTarget> acc = new List<RunTarget>();
-    if (_sectionAuto(man, "example")) { acc.AddRange(_autoExamples(projDir)); }
-    foreach (var t in explicitTgts) {
-        int at = 0;
-        while (at < acc.Count && acc[at].Name != t.Name) { at = at + 1; }
-        if (at < acc.Count) { acc[at] = t; } else { acc.Add(t); }
+bool _tallyExampleJson(string projName, string stdout, ExampleCounts counts) {
+    JsonValue doc;
+    try { doc = JsonValue.Parse(stdout); }
+    catch (Exception e) {
+        ConsoleError.WriteLine("error: " + projName + ": z42b --examples produced invalid json: " + e.Message);
+        return false;
     }
-    return acc.ToArray();
-}
-
-// Convention examples under <projDir>/examples/: single-file *.z42 (name=stem)
-// and dir */source.z42 (name=dir).
-RunTarget[] _autoExamples(string projDir) {
-    string dir = Path.Join(projDir, "examples");
-    if (!Directory.Exists(dir)) { return new RunTarget[0]; }
-    List<RunTarget> r = new List<RunTarget>();
-    foreach (var e in _sortedStrings(Directory.Enumerate(dir))) {
-        string full = Path.Join(dir, e);
-        if (Directory.Exists(full)) {
-            string src = Path.Join(full, "source.z42");
-            if (File.Exists(src)) {
-                r.Add(_mkExample(e, new string[] { "examples/" + e + "/**/*.z42" }));
-            }
-        } else if (e.EndsWith(".z42")) {
-            string stem = e.Substring(0, e.Length - 4);
-            r.Add(_mkExample(stem, new string[] { "examples/" + e }));
+    if (doc == null || !doc.IsObject()) { return false; }
+    JsonValue list = doc.Get("examples");
+    if (list == null || !list.IsArray()) { return false; }
+    for (int i = 0; i < list.Count(); i = i + 1) {
+        JsonValue item = list.At(i);
+        string name = item.Get("name").AsString();
+        string status = item.Get("status").AsString();
+        long rc = item.Get("exit_code").AsLong();
+        if (status == "compiled") {
+            counts.Compiled = counts.Compiled + 1;
+            Console.WriteLine("✓ " + name + " (compiled)");
+        } else if (status == "passed") {
+            counts.Compiled = counts.Compiled + 1;
+            counts.Ran = counts.Ran + 1;
+            Console.WriteLine("✓ " + name);
+        } else if (status == "failed") {
+            counts.Compiled = counts.Compiled + 1;
+            counts.Ran = counts.Ran + 1;
+            counts.Failed = counts.Failed + 1;
+            Console.WriteLine("✗ " + name + " (exit " + rc.ToString() + ")");
+        } else {
+            counts.Failed = counts.Failed + 1;
+            ConsoleError.WriteLine("✗ COMPILE ERROR: " + name);
         }
     }
-    return r.ToArray();
-}
-
-RunTarget _mkExample(string name, string[] inc) {
-    return new RunTarget(name, false, false, "", inc, inc.Length, new DepEntry[0], 0, false);
+    return true;
 }

@@ -216,13 +216,13 @@ string _xtaskZpkg(string root) { return _toolchainZpkg(root, "scripts/xtask.z42.
 // 不传时 z42b 写 `<清单目录>/artifacts/…`，而 stdlib / 编译器成员的清单没有 [build] ⇒ 落进源码树。
 // 它们是编译产物，落 build/，形状与运行时一致：`<镜像>/<profile>/{tests,benches}`（profile = debug：xtask 调
 // z42b 不带 --release）。
-//   stdlib / 编译器 workspace 成员 → 成员输出目录 `<m>/debug/{tests,benches}`；`clean tests|bench` 按同一位置删；
-//   src/toolchain 下的工程 → `build/<rel>/debug/{tests,benches}`；
-//   其它工程（实际只有 z42b 自身夹具的暂存拷贝，住在 intermediate/）→ 所属组件工作根下的 dev-targets/<name>/<tests|benches>。
+//   stdlib / 编译器 workspace 成员 → 成员输出目录 `<m>/debug/{tests,benches,examples}`；`clean tests|bench` 按同一位置删；
+//   src/toolchain 下的工程 → `build/<rel>/debug/{tests,benches,examples}`；
+//   其它工程（实际只有 z42b 自身夹具的暂存拷贝，住在 intermediate/）→ 所属组件工作根下的 dev-targets/<name>/<tests|benches|examples>。
 // ⚠️ 必须是成员输出目录下的**子目录**，不能是输出目录本身：z42b 会在 out-root 下建父包，放在
 //    `<output_dir>/dist` 就会覆盖 z42c 建的正式成员产物。
 string _devTargetOutRoot(string root, string toml, string kind) {
-    string sub = (kind == "bench") ? "benches" : "tests";
+    string sub = (kind == "bench") ? "benches" : (kind == "example" ? "examples" : "tests");
     string name = ManifestLoader.Load(toml).Project.Name;
     string tu = Path.Normalize(toml);
     if (tu.StartsWith(Path.Normalize(Path.Join(root, "src/libraries")) + "/")) {

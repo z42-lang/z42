@@ -154,3 +154,80 @@ void test_host_global_using_edits_rebuild_sibling_ir_like_fresh() {
     if (freshResult.Code == BuildExit.Ok) { Assert.Equal(cachedHash, _hash(o)); }
     Directory.Delete(o.ProjectDir, true); Directory.Delete(dep.ProjectDir, true);
 }
+
+string _buildCarriedAnalyzerFixture(string root) {
+    string stdLibs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    string plugDir = Path.Join(root, "plug");
+    Directory.Create(Path.Join(plugDir, "src"));
+    File.WriteAllText(Path.Join(plugDir, "z42.toml"),
+        "[project]\nname = \"host.caz\"\nversion = \"0.1.0\"\nkind = \"plugin\"\n");
+    File.WriteAllText(Path.Join(plugDir, "src/az.z42"),
+        "namespace Host.Caz;\nusing Z42.Analyzers;\nusing Z42.Syntax;\n"
+        + "public class CazAnalyzer : Analyzer {\n"
+        + "  public DiagRule[] SupportedRules() { DiagRule[] r = new DiagRule[1]; r[0] = CazAnalyzer._r(); return r; }\n"
+        + "  public int[] ObservedKinds() { int[] k = new int[1]; k[0] = SyntaxKind.ClassDecl; return k; }\n"
+        + "  public void OnSyntaxNode(int kind, object node, DiagSink diags) {\n"
+        + "    ClassDecl c = node as ClassDecl;\n"
+        + "    if (c != null && c.Name == \"CarryTarget\") { diags.Report(CazAnalyzer._r(), c.Span); }\n"
+        + "  }\n"
+        + "  static DiagRule _r() { return new DiagRule(\"HC9001\", \"c\", \"carried-az-hit\", \"Style\", AnalyzerSeverity.Warning, true); }\n"
+        + "}\n");
+    ProjectManifest ppm = ManifestLoader.Load(Path.Join(plugDir, "z42.toml"));
+    CollectingReporter prep = new CollectingReporter();
+    BuildOptions po = new BuildOptions(ppm, plugDir, BuildRole.HostTarget, false, prep);
+    if (stdLibs.Length > 0) { po.BaseLibs = new string[1]; po.BaseLibs[0] = stdLibs; po.BaseLibsN = 1; }
+    po.OutputZpkg = Path.Join(root, "plugins/host.caz.zpkg");
+    if (new BuildSession(po).Run().Code != BuildExit.Ok) { throw new Exception("plug build failed: " + prep.ErrorsText()); }
+    string carDir = Path.Join(root, "carrier");
+    Directory.Create(Path.Join(carDir, "src"));
+    File.WriteAllText(Path.Join(carDir, "z42.toml"),
+        "[project]\nname = \"host.carrier\"\nversion = \"0.1.0\"\nkind = \"lib\"\n\n[plugins.export]\n\"host.caz\" = { path = \"../plug\" }\n");
+    File.WriteAllText(Path.Join(carDir, "src/lib.z42"), "namespace Host.Carrier;\npublic static class C { public static int V() { return 1; } }\n");
+    ProjectManifest cpm = ManifestLoader.Load(Path.Join(carDir, "z42.toml"));
+    CollectingReporter crep = new CollectingReporter();
+    BuildOptions co = new BuildOptions(cpm, carDir, BuildRole.HostTarget, false, crep);
+    if (stdLibs.Length > 0) { co.BaseLibs = new string[1]; co.BaseLibs[0] = stdLibs; co.BaseLibsN = 1; }
+    co.OutputZpkg = Path.Join(root, "deps/host.carrier.zpkg");
+    if (new BuildSession(co).Run().Code != BuildExit.Ok) { throw new Exception("carrier build failed: " + crep.ErrorsText()); }
+    return Path.Join(root, "deps");
+}
+
+[Test]
+void test_host_carried_analyzer_keeps_ir_cache_and_stays_live() {
+    string root = File.CreateTempDir("host-carried-az");
+    string oldPlugs = Environment.GetEnvironmentVariable("Z42_PLUGINS", "");
+    try {
+        string depDir = _buildCarriedAnalyzerFixture(root);
+        Environment.SetEnvironmentVariable("Z42_PLUGINS", Path.Join(root, "plugins"));
+        string conDir = Path.Join(root, "consumer");
+        Directory.Create(Path.Join(conDir, "src"));
+        string baseToml = "[project]\nname = \"host.con\"\nversion = \"0.1.0\"\nkind = \"lib\"\n\n[dependencies]\n\"host.carrier\" = \"0.1.0\"\n";
+        File.WriteAllText(Path.Join(conDir, "z42.toml"), baseToml);
+        File.WriteAllText(Path.Join(conDir, "src/lib.z42"), "namespace Host.Con;\npublic static class K { public static int N() { return 1; } }\n");
+        File.WriteAllText(Path.Join(conDir, "src/flagged.z42"), "namespace Host.Con;\npublic class CarryTarget { }\n");
+        BuildOptions o = new BuildOptions(ManifestLoader.Load(Path.Join(conDir, "z42.toml")), conDir, BuildRole.HostTarget, false, new CollectingReporter());
+        string stdLibs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+        o.BaseLibs = stdLibs.Length > 0 ? new string[2] : new string[1];
+        if (stdLibs.Length > 0) { o.BaseLibs[0] = stdLibs; o.BaseLibs[1] = depDir; o.BaseLibsN = 2; }
+        else { o.BaseLibs[0] = depDir; o.BaseLibsN = 1; }
+        o.OutputZpkg = Path.Join(conDir, "out/app.zpkg"); o.Incremental = true;
+
+        CollectingReporter cold = new CollectingReporter(); o.Reporter = cold; _ok(o);
+        Assert.True(cold.WarningsText().Contains("HC9001"));
+        Assert.True(Directory.Exists(_cache(o)));
+        Assert.Equal(0, _probe(o).Prep.Plan.FreshCount);
+
+        File.WriteAllText(Path.Join(conDir, "src/lib.z42"), "namespace Host.Con;\npublic static class K { public static int N() { return 2; } }\n");
+        Assert.Equal(1, _probe(o).Prep.Plan.FreshCount);
+        CollectingReporter warm = new CollectingReporter(); o.Reporter = warm; _ok(o);
+        Assert.True(warm.WarningsText().Contains("HC9001"));
+
+        _reload(o, baseToml + "\n[lints]\n\"HC9001\" = \"none\"\n");
+        CollectingReporter off = new CollectingReporter(); o.Reporter = off; _ok(o);
+        Assert.False(off.WarningsText().Contains("HC9001"));
+    } finally {
+        if (oldPlugs == "") { Environment.UnsetEnvironmentVariable("Z42_PLUGINS"); }
+        else { Environment.SetEnvironmentVariable("Z42_PLUGINS", oldPlugs); }
+        Directory.Delete(root, true);
+    }
+}

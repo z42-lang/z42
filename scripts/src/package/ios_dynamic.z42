@@ -44,7 +44,7 @@ int _iosMakeFramework(string root, string native, string stem, string source, st
     } else {
         string header = "/* Runtime component; embedding interfaces are provided by z42.h. */\n";
         if (stem == "z42_interp" || stem == "z42_jit" || stem == "z42_profiler") { header = header + "struct Z42ComponentDescriptor;\nconst struct Z42ComponentDescriptor* " + stem + "_init(void);\n"; }
-        if (stem == "z42_compression") { header = header + "struct Z42NativeModule;\nconst struct Z42NativeModule* z42_compression_module(void);\n"; }
+        if (stem == "z42_compression" || stem == "z42_crypto") { header = header + "struct Z42NativeModule;\nconst struct Z42NativeModule* " + stem + "_module(void);\n"; }
         File.WriteAllText(Path.Join(framework, "Headers/" + stem + ".h"), header);
     }
     File.WriteAllText(Path.Join(framework, "Modules/module.modulemap"),

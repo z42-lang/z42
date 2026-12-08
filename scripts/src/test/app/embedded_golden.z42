@@ -1,10 +1,12 @@
-// xtask — embedded test-host：golden / 单元 zbc 发射（+ `--zbc <golden-dir>` 的一例 bundle）
+// xtask — embedded test-host：golden / 单元发射（+ `--zbc <golden-dir>` 的一例 bundle）
 //
-// golden 编成 .zbc，在隔离 VM 中比对 stdout。stdlib [Test] 编成 packed .zpkg，
-// 供共享 VM 按包声明解析依赖。语料枚举与分片见 test/app/embedded_corpus.z42。
+// golden 编成 .zbc，在隔离 VM 中比对 stdout。stdlib [Test] 单元交 `z42b test --release --build-only`
+// 编成 packed .zpkg，供共享 VM 按包声明解析依赖。语料枚举与分片见 test/app/embedded_corpus.z42。
 namespace Z42Xtask;
 
+using Std.Collections;
 using Std.IO;
+using Std.Json;
 
 // ── 单个 golden 用例 → 一例 bundle（`test app desktop --zbc <golden-dir>`）──────
 //
@@ -28,46 +30,96 @@ string _buildGoldenBundle(string root, string caseDir) {
     return _compileTestBundle(root, new _CorpusCase[]{ c }, bundleDir);
 }
 
-// Write `<bundleDir>/manifest.json` around the already-joined case entries; returns its path.
-string _writeBundleManifest(string bundleDir, string items) {
+// 写出 `<bundleDir>/manifest.json`（与 `Std.Harness.BundleManifest.ToJson` 字段一致；种子 nightly
+// 包含 `BundleManifest` 后可直接改调它）。
+string _writeBundleManifest(string bundleDir, JsonValue items) {
+    JsonValue doc = JsonValue.OfObject();
+    doc.Set("cases", items);
     string mpath = Path.Join(bundleDir, "manifest.json");
-    File.WriteAllText(mpath, "{\n  \"cases\": [\n" + items + "\n  ]\n}\n");
+    File.WriteAllText(mpath, JsonValue.StringifyPretty(doc) + "\n");
     return mpath;
 }
 
-// ── bundle 单元发射 ─────────────────────────────────────────────────────────
+JsonValue _bundleCaseJson(string name, string zbc, string entry, string expected, string[] reqs) {
+    JsonValue item = JsonValue.OfObject();
+    item.Set("name", JsonValue.OfString(name));
+    item.Set("zbc", JsonValue.OfString(zbc));
+    if (entry != null) { item.Set("entry", JsonValue.OfString(entry)); }
+    if (expected != null) { item.Set("expected", JsonValue.OfString(expected)); }
+    if (reqs != null && reqs.Length > 0) {
+        JsonValue arr = JsonValue.OfArray();
+        foreach (var cap in reqs) { arr.Add(JsonValue.OfString(cap)); }
+        item.Set("requires", arr);
+    }
+    return item;
+}
+
+// ── bundle 单元发射（经 z42b --build-only）────────────────────────────────────
 
 string _bundleSafeName(string name) {
     return name.Replace("/", "__").Replace(".", "_");
 }
 
-// 从 Z42_LIBS 解析单元的依赖，打包时将实际引用的文件名写入 DEPS。
-string _bundleUnitProject(_CorpusCase unit) { return unit.lib + ".test." + unit.leaf; }
-
-string _bundleUnitOutput(string root, string projName) {
-    return Path.Join(_workOut(root, "src/toolchain/workload/test", ""), "dm/" + projName);
+// 每个 stdlib 库的独立产物根：避免不同库出现同名单元互相覆盖，也让每库各自复用一份 release 父包。
+string _bundleUnitOutRoot(string root, string lib) {
+    return Path.Join(_workOut(root, "src/toolchain/workload/test", ""), "bundle-units/" + lib);
 }
 
-// 写合成清单，返回其路径。清单写在**源码旁边**（glob 相对清单）；点开头且按工程名唯一——git 忽略、不互撞。
-string _bundleUnitManifest(string root, _CorpusCase unit) {
-    string projName = _bundleUnitProject(unit);
-    string outDir = _bundleUnitOutput(root, projName);
-    string dir = unit.src.Length > 0 ? Path.GetDirectoryName(unit.src) : unit.dir;
-    string sources = unit.src.Length > 0 ? Path.GetFileName(unit.src) : "**/*.z42";
-    Directory.Create(outDir);
-    string toml = Path.Join(dir, ".xtask-embed-" + projName + ".z42.toml");
-    File.WriteAllText(toml, _renderSyntheticManifest(projName, sources, outDir, unit.leaf));
-    return toml;
+// 有 [Test] 单元时：确认 z42b 已就位，并把已建好的 release stdlib 父包预置进各库的 out-root，
+// 让并发的 `z42b test --release --build-only --reuse-parent` 直接复用而不争抢写父包。
+bool _prepareBundleUnitParents(string root, _CorpusCase[] sel) {
+    List<string> libs = new List<string>();
+    foreach (var c in sel) {
+        if (c.kind != "golden" && !libs.Contains(c.lib)) { libs.Add(c.lib); }
+    }
+    if (libs.Count == 0) { return true; }
+    string builder = _toolchainZpkg(root, _z42bToml());
+    if (builder.Length == 0 || !File.Exists(builder)) {
+        ConsoleError.WriteLine("error: z42b (z42.builder.zpkg) not built; run build toolchain");
+        return false;
+    }
+    string flat = _libsDir(root);
+    foreach (var lib in libs) {
+        string zpkg = Path.Join(flat, lib + ".zpkg");
+        if (!File.Exists(zpkg)) { continue; }
+        string distDir = Path.Join(_bundleUnitOutRoot(root, lib), lib + "/release/dist");
+        Directory.Create(distDir);
+        File.Copy(zpkg, Path.Join(distDir, lib + ".zpkg"));
+        string zsym = Path.Join(flat, lib + ".zsym");
+        if (File.Exists(zsym)) { File.Copy(zsym, Path.Join(distDir, lib + ".zsym")); }
+    }
+    return true;
 }
 
-bool _copyBundleUnit(string root, _CorpusCase unit, string safe, string bundleDir) {
-    string projName = _bundleUnitProject(unit);
-    string produced = Path.Join(_bundleUnitOutput(root, projName), "dist/" + projName);
-    if (!File.Exists(produced + ".zpkg")) { return false; }
+Process _bundleUnitBuildProc(string root, _CorpusCase unit) {
+    string vm = _z42bDeviceVm(root);
+    string builder = _toolchainZpkg(root, _z42bToml());
+    string libDir = Path.Join(root, "src/libraries/" + unit.lib);
+    return _z42bProc(vm, _libsDir(root)).Arg("--mode").Arg(_z42cMode()).Arg(builder)
+        .Arg("--").Arg("test").Arg(libDir)
+        .Arg("--name").Arg(unit.leaf)
+        .Arg("--release").Arg("--build-only").Arg("--reuse-parent")
+        .Arg("--out-root").Arg(_bundleUnitOutRoot(root, unit.lib))
+        .Arg("--format").Arg("json")
+        .WorkingDirectory(root)
+        .Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe());
+}
+
+bool _copyBundleUnitFromJson(string stdout, string safe, string bundleDir) {
+    JsonValue doc;
+    try { doc = JsonValue.Parse(stdout); }
+    catch (Exception e) { return false; }
+    if (doc == null || !doc.IsObject()) { return false; }
+    JsonValue built = doc.Get("built");
+    if (built == null || !built.IsArray() || built.Count() == 0) { return false; }
+    JsonValue item = built.At(0);
+    string zpkg = item.Get("zpkg").AsString();
+    string zsym = item.Get("zsym").AsString();
+    if (zpkg.Length == 0 || !File.Exists(zpkg)) { return false; }
     string basename = Path.Join(bundleDir, safe);
-    File.Copy(produced + ".zpkg", basename + ".zpkg");
-    if (File.Exists(produced + ".zsym")) {
-        File.Copy(produced + ".zsym", basename + ".zsym");
+    File.Copy(zpkg, basename + ".zpkg");
+    if (zsym.Length > 0 && File.Exists(zsym)) {
+        File.Copy(zsym, basename + ".zsym");
     }
     return true;
 }
@@ -79,10 +131,8 @@ string _readExpected(string path) {
 }
 
 // 已编好的 golden（<safe>.zbc 在 bundleDir）：写 <safe>.expected 旁车，返回 manifest 条目。
-string _goldenEntryFor(string caseName, string src, string expTxt, string safe, string bundleDir) {
+JsonValue _goldenEntryFor(string caseName, string src, string expTxt, string safe, string bundleDir, string[] reqs) {
     string entry = _deriveEntry(src);
     File.WriteAllText(Path.Join(bundleDir, safe + ".expected"), expTxt);
-    return "    {\"name\": \"" + caseName + "\", \"zbc\": \"" + safe + ".zbc\", "
-        + "\"entry\": \"" + entry + "\", \"expected\": \"" + safe + ".expected\"}";
+    return _bundleCaseJson(caseName, safe + ".zbc", entry, safe + ".expected", reqs);
 }
-

@@ -16,8 +16,8 @@
 | 反射（[Test]） | `basic/tests/unit_ok.z42`（显式）+ `basic/tests/auto_conv.z42`（约定） |
 | Main 退出码与子进程隔离 | `basic/tests/exit_ok.z42` 显式退出 0，`basic/expect.toml` 检查父 runner 的结果确认 |
 | [[bench]] 反射（[Benchmark]） | `basic/benches/micro.z42` |
-| [[example]] 编译门禁 + test=true 执行 | `basic/examples/hello.z42` |
-| [[example]] test=false 只编不跑 | `basic/examples/custom/compile_only.z42`（省略 entry，误运行退出 93） |
+| [[example]] 编译门禁 + test=true 执行 | `basic/examples/hello.z42`（`basic/expect.toml` 测 `--examples` 列出、全量、JSON、缺失名与 `--out-root`） |
+| [[example]] test=false 只编不跑 / `--name` 强制运行 | `basic/examples/custom/compile_only.z42`（默认只编；`--name compile_only` 运行并退出 93） |
 | 显式覆盖同名 auto | `unit_ok` / `exit_ok` 目标名 == 文件 stem → 覆盖 auto 单元 |
 | compile-then-test（`z42b test <toml>`） | `compile-then-test/expect.toml` 驱动纯测试工程构建，验证两个反射测试确实执行 |
 | 零目标回退的 `--out-root` | 同一多步夹具清除旧产物后指定输出根，检查命名 zpkg 与工程旁零写入 |
@@ -40,5 +40,5 @@
 | `basic/examples/hello.z42` | example（编译门禁 + test=true 执行） |
 | `basic/examples/custom/compile_only.z42` | example（test=false，只编译） |
 | `bundle-host/pass_unit.z42` | bundle 宿主执行用的 [Test] 单元 |
-| `basic/expect.toml` | Main 的成功退出与父 runner 确认 |
+| `basic/expect.toml` | Main 的成功退出与父 runner 确认，`z42b test --examples` 与 `--build-only`（含 release `.zsym`） |
 | `compile-then-test/{z42.toml, src/Tests.z42, expect.toml}` | 多步构建、反射执行与 `--out-root` 产物隔离 |

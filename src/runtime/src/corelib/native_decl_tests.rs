@@ -191,7 +191,8 @@ fn registered_functions() -> Vec<(&'static str, bool)> {
     // must not pre-register independent modules just to support this audit.
     let repl = unsafe { crate::interop::module::NativeModule::parse(z42_repl::z42_repl_module()) }.unwrap();
     let compression = unsafe { crate::interop::module::NativeModule::declaration(z42_compression::registration::declaration()) }.unwrap();
-    for module in [&repl, &compression] {
+    let crypto = unsafe { crate::interop::module::NativeModule::declaration(z42_crypto::registration::declaration()) }.unwrap();
+    for module in [&repl, &compression, &crypto] {
         functions.extend(module.functions().map(|(name, function)| (name, function.result == z42_abi::module::VOID)));
     }
     functions

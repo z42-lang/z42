@@ -35,3 +35,37 @@ void test_no_requires_means_no_gate() {
     BundleCase c = new BundleCase("caps/none", "x.zbc", null, null);
     Assert.Equal(0, c.Requires.Length);
 }
+
+[Test]
+void test_bundle_manifest_roundtrip_golden_unit_and_requires() {
+    BundleCase golden = new BundleCase("basic/quote\"and\\slash", "basic__quote.zbc", "Demo.Main", "basic__quote.expected");
+    golden.Requires = new string[] { "net", "repl" };
+    BundleCase unit = new BundleCase("z42.io/path", "z42_io__path.zpkg", null, null);
+
+    string json = BundleManifest.ToJson(new BundleCase[] { golden, unit });
+    BundleCase[] parsed = BundleManifest.Parse(json);
+    Assert.Equal(2, parsed.Length);
+
+    Assert.Equal("basic/quote\"and\\slash", parsed[0].Name);
+    Assert.Equal("basic__quote.zbc", parsed[0].Zbc);
+    Assert.Equal("Demo.Main", parsed[0].Entry);
+    Assert.Equal("basic__quote.expected", parsed[0].Expected);
+    Assert.True(parsed[0].IsGolden());
+    Assert.Equal(2, parsed[0].Requires.Length);
+    Assert.Equal("net", parsed[0].Requires[0]);
+    Assert.Equal("repl", parsed[0].Requires[1]);
+
+    Assert.Equal("z42.io/path", parsed[1].Name);
+    Assert.Equal("z42_io__path.zpkg", parsed[1].Zbc);
+    Assert.True(parsed[1].Entry == null);
+    Assert.True(parsed[1].Expected == null);
+    Assert.False(parsed[1].IsGolden());
+    Assert.Equal(0, parsed[1].Requires.Length);
+}
+
+[Test]
+void test_bundle_manifest_roundtrip_empty() {
+    string json = BundleManifest.ToJson(new BundleCase[0]);
+    BundleCase[] parsed = BundleManifest.Parse(json);
+    Assert.Equal(0, parsed.Length);
+}

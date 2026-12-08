@@ -6,15 +6,12 @@
 //! | `net/tcp.rs` / `net/udp.rs` | builtin ABI v2 (`__tcp_*` / `__udp_*` / `__dns_lookup`): plain results, failures thrown from Rust, blocking calls parked |
 //! | `net/error.rs` | the .NET-shaped exception mapping (`SocketException` + `SocketErrorCode`, closed handle, unsupported platform) |
 //! | `net/listener.rs` | listener slot + the interruptible accept wait (used by the ABI v2 accept) |
-//! | `net/unsupported.rs` | stubs of the ABI v2 builtins for builds without the `net` / `tls` feature (e.g. wasm32): throw `NetUnsupportedException` |
+//! | `net/unsupported.rs` | stubs of the ABI v2 builtins for builds without the `net` feature (e.g. wasm32): throw `NetUnsupportedException` |
 //!
-//! TLS (`__tls_*`) is in `corelib/net/tls.rs`; it shares `net/error.rs`.
-//! `corelib` and its network/TLS submodules are crate-private (enforced by `lib.rs` doctests).
+//! TLS (`__tls_*`) lives in the independent Tier 3 `z42-crypto` native module.
+//! `corelib` and its network submodules are crate-private (enforced by `lib.rs` doctests).
 
 pub(crate) mod error;
-
-#[cfg(feature = "tls")]
-pub(crate) mod tls;
 
 #[cfg(feature = "net")]
 pub(crate) mod listener;
@@ -22,7 +19,7 @@ pub(crate) mod listener;
 pub(crate) mod tcp;
 #[cfg(feature = "net")]
 pub(crate) mod udp;
-#[cfg(not(feature = "tls"))]
+#[cfg(not(feature = "net"))]
 pub(crate) mod unsupported;
 
 #[cfg(all(test, feature = "net"))]

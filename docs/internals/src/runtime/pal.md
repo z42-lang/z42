@@ -276,8 +276,8 @@ Cargo.toml 的 `wasm` / `ios` / `android` preset feature 与 PAL 互补：
 
 PAL **不** 是 Cargo feature；它是 cfg-based static dispatch。Feature gate
 的角色是关掉某些 module（如 `jit`），PAL 始终在。wasm 的功能裁剪用 feature 表达而不是
-`cfg(target_arch = "wasm32")`：网络是 `net` / `tls`（`default` 与 ios / android preset 开，`wasm`
-preset 不开），关掉时 `corelib/net/unsupported.rs` 的桩抛 `NetUnsupportedException`，任何目标上都一样。
+`cfg(target_arch = "wasm32")`：网络是 `net`（`default` 与 ios / android preset 开，`wasm`
+preset 不开；TLS 已独立为 `z42-crypto` 原生模块，wasm 不含该模块），关掉时 `corelib/net/unsupported.rs` 的桩抛 `NetUnsupportedException`，任何目标上都一样。
 
 ## Deferred / Future Work
 

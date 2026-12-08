@@ -4,13 +4,14 @@
 
 ## 职责与装配
 
-interop 校验、注册和查询 native 描述符，并负责脚本值与 C 值之间的转换；loader 定位并装入代码、保留库寿命；PAL 实现动态库 OS 原语。corelib 只实现核心脚本 API。Repl 和 compression 的脚本接口描述、调用入口与资源状态由各自 crate 拥有，host 选择默认注册集合。
+interop 校验、注册和查询 native 描述符，并负责脚本值与 C 值之间的转换；loader 定位并装入代码、保留库寿命；PAL 实现动态库 OS 原语。corelib 只实现核心脚本 API。Repl、compression 与 crypto 的脚本接口描述、调用入口与资源状态由各自 crate 拥有，host 选择默认注册集合。
 
 | 提供方 | 实现 | 注册方式 |
 |---|---|---|
 | `z42.core` | `src/corelib/` | `NativeProvider` 提交内部 `BuiltinDesc` |
 | `z42_repl` | `crates/z42-repl/src/registration.rs` | `z42_repl_module` 返回 C 描述符；Core 经 `repl` feature 静态链接（桌面预设启用） |
 | `z42_compression` | `crates/z42-compression/src/registration.rs` | `z42_compression_module` 返回 C 描述符 |
+| `z42_crypto` | `crates/z42-crypto/src/registration.rs` | `z42_crypto_module` 返回 C 描述符（桌面/移动运行时随包提供；WASM 不含该模块） |
 
 `RegistryBuilder` 在发布前校验整个提供方，拒绝空名、重复提供方和同一提供方内重复函数。`freeze` 产生不可变快照，同时生成内部 builtin 执行表及 metadata 名称/ID 目录。不同提供方可以导出同名函数，裸名歧义不会按注册顺序选择胜者。BuiltinId 只在当前执行实例内有效，字节码仍保存名称。
 

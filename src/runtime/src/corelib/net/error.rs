@@ -20,7 +20,7 @@ pub(crate) const SOCKET_EXCEPTION: &[&str] =
 const SOCKET_CLOSED: &[&str] = &[
     "Std.Net.Sockets.SocketClosedException", "Std.ObjectDisposedException", "Std.InvalidOperationException",
 ];
-#[cfg(any(not(feature = "tls"), test))]
+#[cfg(any(not(feature = "net"), test))]
 const NET_UNSUPPORTED: &[&str] = &[
     "Std.Net.NetUnsupportedException", "Std.PlatformNotSupportedException", "Std.NotSupportedException",
 ];
@@ -145,7 +145,7 @@ pub(crate) fn closed() -> BuiltinError {
 }
 
 /// No sockets in this build (the `net` / `tls` feature is off, e.g. wasm32).
-#[cfg(any(not(feature = "tls"), test))]
+#[cfg(any(not(feature = "net"), test))]
 pub(crate) fn unsupported() -> BuiltinError {
     BuiltinError::detailed(NET_UNSUPPORTED, "network sockets are not supported on this target (e.g. wasm32)", vec![])
 }
