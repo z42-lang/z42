@@ -1,0 +1,30 @@
+namespace Hc.Hook;
+
+using Z42.Analyzers;
+using Z42.Syntax;
+
+public class CarryAnalyzer : Analyzer {
+    public DiagRule[] SupportedRules() {
+        DiagRule[] rs = new DiagRule[1];
+        rs[0] = CarryAnalyzer._rule();
+        return rs;
+    }
+
+    public int[] ObservedKinds() {
+        int[] ks = new int[1];
+        ks[0] = SyntaxKind.ClassDecl;
+        return ks;
+    }
+
+    public void OnSyntaxNode(int kind, object node, DiagSink diags) {
+        ClassDecl c = node as ClassDecl;
+        if (c != null && c.Name == "FlaggedByCarriedAnalyzer") {
+            diags.Report(CarryAnalyzer._rule(), c.Span);
+        }
+    }
+
+    static DiagRule _rule() {
+        return new DiagRule("HC0001", "carried analyzer smoke",
+            "ANALYZER-CARRY-SMOKE: carried analyzer ran", "Style", AnalyzerSeverity.Warning, true);
+    }
+}
