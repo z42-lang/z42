@@ -25,7 +25,7 @@ const CORE_MODULES: &[&str] = &[
 /// Tier 2 same-build component crates name core domains directly or rebind them at their crate root.
 const BACKENDS: &[&str] = &["z42-interp", "z42-jit", "z42-profiler", "z42-debugger"];
 /// Tier 3 independent C-ABI native module crates (must stay completely decoupled from `z42` Core).
-const NATIVE_MODULES: &[&str] = &["z42-compression", "z42-repl"];
+const NATIVE_MODULES: &[&str] = &["z42-compression", "z42-repl", "z42-crypto"];
 
 struct ForbiddenRule {
     owners: &'static [&'static str],
