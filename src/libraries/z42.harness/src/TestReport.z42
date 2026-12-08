@@ -25,7 +25,19 @@ public class TestResult {
     }
 }
 
-/// runner `--format json` 模式的报告序列化。本包零依赖，JSON 手写而非经 z42.json。
+/// JUnit 里的一个 `<testsuite>`：`Name` 是它的 name，也是它每个 testcase 的 classname。
+public class JunitSuite {
+    public string Name;
+    public TestResult[] Results;
+
+    public JunitSuite(string name, TestResult[] results) {
+        this.Name = name;
+        this.Results = results;
+    }
+}
+
+/// runner `--format json` 模式的报告序列化，以及同一份结果的 JUnit 形式（toJunit）。本包零依赖，
+/// JSON 手写而非经 z42.json。
 /// schema：
 ///
 ///     { "tool":"z42b", "module":"<path>",
@@ -92,6 +104,81 @@ public static class TestReport {
             + "\"stddev_ns\":" + b.StdDevNs.ToString() + ","
             + "\"samples\":" + b.Samples.ToString()
             + "}";
+    }
+
+    /// 渲染一份 JUnit XML：`<testsuites>` 里每个套件一个 `<testsuite>`，每条结果一个 `<testcase>`。
+    /// tests / failures 是全部套件的合计，`skipped` 只在有跳过时出现。通过的用例是空元素，失败的带
+    /// `<failure message>`，跳过的带 `<skipped message>`。没有 `time` 属性——同 `TestResult`，
+    /// 没有可靠的耗时来源就不写。
+    public static string toJunit(JunitSuite[] suites) {
+        int total = 0; int failed = 0; int skipped = 0;
+        foreach (var suite in suites) {
+            total = total + suite.Results.Length;
+            failed = failed + TestReport._failedOf(suite.Results);
+            skipped = skipped + TestReport._skippedOf(suite.Results);
+        }
+
+        string s = "<testsuites" + TestReport._junitCounts(total, failed, skipped) + ">\n";
+        foreach (var suite in suites) {
+            s = s + "<testsuite name=\"" + TestReport.xmlEsc(suite.Name) + "\""
+                + TestReport._junitCounts(suite.Results.Length, TestReport._failedOf(suite.Results), TestReport._skippedOf(suite.Results)) + ">\n";
+            foreach (var r in suite.Results) { s = s + TestReport._junitCase(suite.Name, r); }
+            s = s + "</testsuite>\n";
+        }
+        return s + "</testsuites>\n";
+    }
+
+    /// 只有一个套件时的简写。
+    public static string toJunit(string suite, TestResult[] results) {
+        JunitSuite[] one = new JunitSuite[1];
+        one[0] = new JunitSuite(suite, results);
+        return TestReport.toJunit(one);
+    }
+
+    // `tests` / `failures`，有跳过时再加 `skipped`。
+    static string _junitCounts(int tests, int failed, int skipped) {
+        string c = " tests=\"" + tests.ToString() + "\" failures=\"" + failed.ToString() + "\"";
+        if (skipped > 0) { c = c + " skipped=\"" + skipped.ToString() + "\""; }
+        return c;
+    }
+
+    static int _failedOf(TestResult[] results) {
+        int n = 0;
+        foreach (var r in results) { if (r.Status == "failed") { n = n + 1; } }
+        return n;
+    }
+
+    static int _skippedOf(TestResult[] results) {
+        int n = 0;
+        foreach (var r in results) { if (r.Status != "failed" && r.Status != "passed") { n = n + 1; } }
+        return n;
+    }
+
+    static string _junitCase(string suite, TestResult r) {
+        string open = "  <testcase name=\"" + TestReport.xmlEsc(r.Name)
+            + "\" classname=\"" + TestReport.xmlEsc(suite) + "\"";
+        if (r.Status == "passed") { return open + "/>\n"; }
+        string tag = r.Status == "failed" ? "failure" : "skipped";
+        string reason = r.Reason == null ? r.Status : r.Reason;
+        return open + ">\n    <" + tag + " message=\"" + TestReport.xmlEsc(reason) + "\"/>\n  </testcase>\n";
+    }
+
+    /// XML 属性值转义：先转 `&`，再转尖括号与双引号（单引号在双引号属性里不需要）。
+    /// XML 1.0 不允许制表、换行、回车之外的控制字符——失败信息里常有终端颜色转义——直接丢掉。
+    public static string xmlEsc(string str) {
+        string o = "";
+        int i = 0;
+        while (i < str.Length) {
+            string c = str.Substring(i, 1);
+            if (c == "&")         { o = o + "&amp;"; }
+            else if (c == "<")    { o = o + "&lt;"; }
+            else if (c == ">")    { o = o + "&gt;"; }
+            else if (c == "\"")   { o = o + "&quot;"; }
+            else if ((int)c.CharAt(0) < 32 && c != "\t" && c != "\n" && c != "\r") { }
+            else                  { o = o + c; }
+            i = i + 1;
+        }
+        return o;
     }
 
     /// 转义 JSON 字符串中的双引号、反斜杠和 U+0000–U+001F 控制字符。

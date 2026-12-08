@@ -1,4 +1,4 @@
-// `TestReport` 的 JSON 形状（z42b `--format json` 的契约）。输入是确定的字符串，不含计时。
+// `TestReport` 的 JSON 与 JUnit 形状（z42b `--format json` / `--report-dir` 的契约）。输入是确定的字符串，不含计时。
 
 namespace Z42TestReportTests;
 
@@ -59,4 +59,91 @@ void test_esc_escapes_specials() {
     Assert.Equal("a\\\"b", TestReport.esc("a\"b"));
     Assert.Equal("a\\\\b", TestReport.esc("a\\b"));
     Assert.Equal("a\\nb", TestReport.esc("a\nb"));
+}
+
+// ── TestReport.toJunit ──────────────────────────────────────────────────────
+
+[Test]
+void test_junit_pass_and_failure_shape() {
+    TestResult[] rs = new TestResult[2];
+    rs[0] = new TestResult("M.test_ok", "passed", false, null, null);
+    rs[1] = new TestResult("M.test_fail", "failed", false, "expected <ok> & \"got\"", null);
+    string x = TestReport.toJunit("demo", rs);
+    Assert.Equal(
+        "<testsuites tests=\"2\" failures=\"1\">\n"
+        + "<testsuite name=\"demo\" tests=\"2\" failures=\"1\">\n"
+        + "  <testcase name=\"M.test_ok\" classname=\"demo\"/>\n"
+        + "  <testcase name=\"M.test_fail\" classname=\"demo\">\n"
+        + "    <failure message=\"expected &lt;ok&gt; &amp; &quot;got&quot;\"/>\n"
+        + "  </testcase>\n"
+        + "</testsuite>\n</testsuites>\n", x);
+}
+
+[Test]
+void test_junit_skipped_is_counted_and_marked() {
+    TestResult[] rs = new TestResult[3];
+    rs[0] = new TestResult("M.test_ok", "passed", false, null, null);
+    rs[1] = new TestResult("M.test_skip", "skipped", false, "ignored", null);
+    rs[2] = new TestResult("M.test_skip2", "skipped", false, "no native interop", null);
+    string x = TestReport.toJunit("demo", rs);
+    Assert.Contains("<testsuites tests=\"3\" failures=\"0\" skipped=\"2\">", x);
+    Assert.Contains("<testsuite name=\"demo\" tests=\"3\" failures=\"0\" skipped=\"2\">", x);
+    Assert.Contains("    <skipped message=\"ignored\"/>", x);
+    Assert.Contains("    <skipped message=\"no native interop\"/>", x);
+}
+
+[Test]
+void test_junit_several_suites_are_summed() {
+    TestResult[] a = new TestResult[2];
+    a[0] = new TestResult("M.test_ok", "passed", false, null, null);
+    a[1] = new TestResult("M.test_fail", "failed", false, "boom", null);
+    TestResult[] b = new TestResult[1];
+    b[0] = new TestResult("N.test_skip", "skipped", false, "ignored", null);
+    JunitSuite[] suites = new JunitSuite[2];
+    suites[0] = new JunitSuite("pkg.a", a);
+    suites[1] = new JunitSuite("pkg.b", b);
+    string x = TestReport.toJunit(suites);
+    Assert.Equal(
+        "<testsuites tests=\"3\" failures=\"1\" skipped=\"1\">\n"
+        + "<testsuite name=\"pkg.a\" tests=\"2\" failures=\"1\">\n"
+        + "  <testcase name=\"M.test_ok\" classname=\"pkg.a\"/>\n"
+        + "  <testcase name=\"M.test_fail\" classname=\"pkg.a\">\n"
+        + "    <failure message=\"boom\"/>\n"
+        + "  </testcase>\n"
+        + "</testsuite>\n"
+        + "<testsuite name=\"pkg.b\" tests=\"1\" failures=\"0\" skipped=\"1\">\n"
+        + "  <testcase name=\"N.test_skip\" classname=\"pkg.b\">\n"
+        + "    <skipped message=\"ignored\"/>\n"
+        + "  </testcase>\n"
+        + "</testsuite>\n"
+        + "</testsuites>\n", x);
+}
+
+[Test]
+void test_junit_escapes_suite_and_case_names() {
+    TestResult[] rs = new TestResult[1];
+    rs[0] = new TestResult("a < b & \"c\"", "failed", false, null, null);
+    string x = TestReport.toJunit("suite <\"name\"> & co", rs);
+    Assert.Contains("<testcase name=\"a &lt; b &amp; &quot;c&quot;\" classname=\"suite &lt;&quot;name&quot;&gt; &amp; co\">", x);
+    Assert.Contains("<failure message=\"failed\"/>", x);
+    Assert.True(!x.Contains("<b &") && !x.Contains("<name>") && !x.Contains("&amp;lt;"));
+}
+
+[Test]
+void test_xml_esc_escapes_ampersand_first() {
+    Assert.Equal("&amp;", TestReport.xmlEsc("&"));
+    Assert.Equal("&lt;&amp;&gt;", TestReport.xmlEsc("<&>"));   // 不二次转义：`&lt;` 里的 & 不再变成 &amp;
+}
+
+[Test]
+void test_xml_esc_keeps_single_quote() {
+    Assert.Equal("&quot;'", TestReport.xmlEsc("\"'"));
+}
+
+[Test]
+void test_xml_esc_drops_control_characters() {
+    // 失败信息里带终端颜色转义：XML 1.0 装不下这些字符，丢掉而不是写出一份不良构的报告
+    string withEsc = "a" + String.FromChars(new char[] { (char)27 }) + "[31mb";
+    Assert.Equal("a[31mb", TestReport.xmlEsc(withEsc));
+    Assert.Equal("a\tb\nc\rd", TestReport.xmlEsc("a\tb\nc\rd"));
 }
