@@ -6,8 +6,9 @@ z42 项目文档总入口：这里有哪些文档、各自给谁看、想做什�
 
 ```
 docs/
+├── book/           站点门户      GitHub Pages 根分流索引（仅 1 页，不是一本书）
 ├── learn/          学习手册      用 z42 写程序的人（学）
-├── reference/      语言参考  用 z42 写程序的人（查）
+├── reference/      语言参考      用 z42 写程序的人（查）
 ├── internals/      实现内幕      改 z42 本身的人
 ├── logo/           标志图片与网站图标包
 ├── agent/          AI 协作规范   给大模型的工作流程与约束
@@ -15,6 +16,7 @@ docs/
 
 src/**/README.md    目录说明      这个目录有什么、怎么用、怎么测、深入读哪页
 README.md           仓库门面      定位 + 上手 + 分流
+AGENTS.md           AI 协作入口   跨工具薄指针 → docs/agent/
 ```
 
 ## 三本书
@@ -25,8 +27,9 @@ README.md           仓库门面      定位 + 上手 + 分流
 | [`reference/`](reference) | 用 z42 写程序的人（**查**）：不读实现也能用对 | 规则是什么、有哪些、怎么写 | <https://z42-lang.github.io/z42/reference/> |
 | [`internals/`](internals) | 改 z42 本身的人：要动这块代码才需要读 | 怎么实现的、为什么这样、在哪改、怎么构建测试 | <https://z42-lang.github.io/z42/internals/> |
 
-三本书各是一个 mdBook，同站发布；站点根（[`book/`](book)）是三书分流索引。
+三本书各是一个 mdBook，同站发布；[`book/`](book) 仅作为站点根分流门户页，不放正文。
 本地渲染：`cargo install mdbook` 后进对应目录跑 `mdbook serve --open`（reference 先在仓库根跑 `xtask build docs`：标准库页由源码 `///` 生成、不入库）。
+本地校验：`xtask check docs`（链接、分层边界、摘要孤页、诊断码、布局与 scripts 源码树）；改了 `learn` / `examples` 追加 `xtask test docs examples`；改了 stdlib 注释追加 `xtask check doc-lints`。
 
 语种：`learn` / `reference` 中文先行，内容稳定后出英文版（另一套 SUMMARY，共用 `examples/`）；
 `internals` 只有中文。关键术语一律保留英文原词。

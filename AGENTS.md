@@ -9,7 +9,7 @@
 - [docs/agent/rules/workflow.md](docs/agent/rules/workflow.md) — 流程主线（阶段 0–6、按改动范围的 GREEN、并行与合并顺序）
 - [docs/agent/rules/philosophy.md](docs/agent/rules/philosophy.md) — 判断准则（最终方案优先、根因修复、不留兼容）
 
-**动任何文档之前读** [docs/agent/rules/doc-system.md](docs/agent/rules/doc-system.md) — 文档规则（三问、三道门、防漂移）。
+**动任何文档之前读** [docs/agent/rules/doc-system.md](docs/agent/rules/doc-system.md) — 文档归属矩阵、变更读写矩阵、三道门（`xtask check docs`）与防漂移。
 
 ## 提交流程速查
 

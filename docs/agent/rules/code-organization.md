@@ -2,25 +2,9 @@
 
 ## 目录 README.md
 
-**每个功能目录必须有一个 `README.md`，描述该目录的职责、核心模块和入口点。**
+**目录 README 的适用目录层级与六段模板的唯一 SoT 是 [readme-writing.md](readme-writing.md)**——本文件只管代码规模与类型拆分，不重复目录 README 规则。
 
-适用范围：从 `src/` 算第 1 层，到第 3 层为止。
-
-```
-src/                          ← 第 1 层，不需要（已有根 README.md）
-src/compiler/                 ← 第 2 层 ✓ 需要 README
-src/compiler/z42c.semantics/  ← 第 3 层 ✓ 需要 README
-src/compiler/z42c.semantics/src/  ← 第 4 层 ✗ 不自动加 README
-```
-
-第 3 层的 README 应在"核心文件"或"子目录"表中覆盖其子目录的职责，不依赖子目录的 README。
-
-### README.md 模板
-
-**六段模板（职责 / 功能索引 / 基础用法 / 如何测试验证 / 关联文档 / 核心文件）的唯一 SoT 是
-[readme-writing.md](readme-writing.md)**——本文件只管「哪一层目录需要 README」，不复制模板。
-
-何时必须同步 README 见 [doc-system.md 三问](doc-system.md)第 3 问；读代码前先读 README 的规则见
+何时必须同步 README 见 [doc-system.md 三问与变更读写矩阵](doc-system.md)；读代码前先读 README 的规则见
 [开工导航](../README.md#开工先找-readme-和书)。
 
 ---
