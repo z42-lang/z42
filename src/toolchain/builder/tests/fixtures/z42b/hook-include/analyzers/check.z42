@@ -1,0 +1,30 @@
+namespace Hi.Analyzers;
+
+using Z42.Analyzers;
+using Z42.Syntax;
+
+public class HiClassAnalyzer : Analyzer {
+    public DiagRule[] SupportedRules() {
+        DiagRule[] rs = new DiagRule[1];
+        rs[0] = HiClassAnalyzer._rule();
+        return rs;
+    }
+
+    public int[] ObservedKinds() {
+        int[] ks = new int[1];
+        ks[0] = SyntaxKind.ClassDecl;
+        return ks;
+    }
+
+    public void OnSyntaxNode(int kind, object node, DiagSink diags) {
+        ClassDecl c = node as ClassDecl;
+        if (c != null && c.Name == "FlaggedByIncludeAnalyzer") {
+            diags.Report(HiClassAnalyzer._rule(), c.Span);
+        }
+    }
+
+    static DiagRule _rule() {
+        return new DiagRule("HI0001", "include analyzer smoke",
+            "ANALYZER-INCLUDE-SMOKE: flagged class", "Style", AnalyzerSeverity.Warning, true);
+    }
+}

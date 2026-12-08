@@ -1,5 +1,6 @@
-# 源集条目（plugins-include-form）：hooks/ 两文件一源集（include glob），z42b 合成最小清单 →
-# ICompiler 代建 → 反射出全部 BuildHooks。expect.toml 断言两条标记（漏收任一文件即缺）。
+# 源集条目（plugins-include-form）：hooks/ 两文件一源集 + analyzers/ 源集同在一个清单下，
+# z42b 合成最小清单 → ICompiler 代建：hook 源集反射出全部 BuildHooks，analyzer 源集免声明
+# z42c.plugin / z42c.syntax 通过编译并由 BuildSession 发出诊断。
 [project]
 name    = "hi.app"
 version = "0.1.0"
@@ -10,3 +11,4 @@ include = ["src/**/*.z42"]
 
 [plugins]
 "hi.hooks" = { include = ["hooks/**/*.z42"] }
+"hi.az"    = { include = ["analyzers/**/*.z42"] }
