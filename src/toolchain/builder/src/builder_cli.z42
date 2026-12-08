@@ -115,7 +115,7 @@ SubcommandRouter _builderRoot() {
     // --reuse-parent：父包 dist 已在就不重建。编排方（xtask）每个库先不带它跑一个目标把父包建好，
     // 其余目标并行时带上 —— 进程内编译器无增量，不带的话 N 个目标就把父包全量重编 N 遍。
     test.AddFlag("reuse-parent", "", "父包 dist 已存在则直接复用、不重建（编排方已先建好父包时用）");
-    test.AddOption("out-root", "", "产物根（默认 <清单目录>/artifacts）：目标输出与父包构建都落其下", "");
+    test.AddOption("out-root", "", "产物根（默认 <清单目录>/artifacts；配了 output_dir 或为 workspace 成员时是 <output_dir>/tests|benches）：目标输出与父包构建都落其下", "");
     root.Add("test", "run [Test] in a compiled module, project, or test-bundle", test);
 
     ArgParser bench = new ArgParser("z42 bench", "build the project and run its [Benchmark] units");
@@ -125,7 +125,7 @@ SubcommandRouter _builderRoot() {
     bench.AddOption("name", "", "only build+run the [[bench]] target with this name (default: all)", "");
     bench.AddOption("filter", "", "only targets whose name contains this substring", "");
     bench.AddOption("rid", "", "compile-then-test: target RID (default: host)", "");
-    bench.AddOption("out-root", "", "产物根（默认 <清单目录>/artifacts）：目标输出与父包构建都落其下", "");
+    bench.AddOption("out-root", "", "产物根（默认 <清单目录>/artifacts；配了 output_dir 或为 workspace 成员时是 <output_dir>/tests|benches）：目标输出与父包构建都落其下", "");
     bench.AddFlag("release", "", "compile-then-test: release profile (default: debug)");
     bench.AddFlag("list", "", "只列出 bench 目标名（一行一个），不编译不运行");
     bench.AddFlag("reuse-parent", "", "父包 dist 已存在则直接复用、不重建（编排方已先建好父包时用）");
@@ -143,8 +143,10 @@ SubcommandRouter _builderRoot() {
 
 // `z42 clean [<manifest|dir>]` —— 删除工程的构建产物（debug + release 两个 profile）。
 // 删什么由 BuildLayout 决定（与 z42c 写产物同一规则）：dist 目录、cache 目录、generated 目录；
-// output_dir 未显式配置时它是工程独占的 `<工程>/artifacts/`，整个删除。显式配置的 output_dir
-// 可能与别的工程共享（如仓库级 artifacts/），只删解析出的子目录，不删 output_dir 本身。
+// output_dir 未显式配置时它是工程独占的 `<工程>/artifacts/`，整个删除（`z42b test|bench` 的目标产物
+// 在里面的 `<kind>-targets/`，一并清掉）。显式配置的 output_dir 可能与别的工程共享（如仓库级
+// artifacts/），只删解析出的子目录，不删 output_dir 本身；这种布局下目标产物另在 `<output_dir>/tests` |
+// `benches`，由 `_cleanDevTargets` 清。
 int _cmdClean(ParseResult r) {
     int wrc = _wsDispatch(r, "clean");
     if (wrc >= 0) { return wrc; }
@@ -159,6 +161,7 @@ int _cleanAt(string toml) {
     if (projDir.Length == 0) { projDir = "."; }
     string[] dirs = new string[8];
     int n = 0;
+    int removed = 0;
     bool[] profiles = new bool[2];
     profiles[0] = false; profiles[1] = true;
     int pi = 0;
@@ -168,23 +171,53 @@ int _cleanAt(string toml) {
         if (l.OutputDirConfigured) {
             n = _cleanAdd(dirs, n, l.CacheDir);
             n = _cleanAdd(dirs, n, l.GeneratedDir);
+            removed = removed + _cleanDevTargets(pm, l);
         } else {
             n = _cleanAdd(dirs, n, Path.Join(l.ProjectDir, "artifacts"));
         }
         pi = pi + 1;
     }
-    int removed = 0;
     int i = 0;
     while (i < n) {
-        if (Directory.Exists(dirs[i])) {
-            Directory.Delete(dirs[i], true);
-            Console.WriteLine("removed " + BuildLayout.Display(dirs[i]));
-            removed = removed + 1;
-        }
+        removed = removed + _cleanRm(dirs[i]);
         i = i + 1;
     }
     if (removed == 0) { Console.WriteLine("nothing to clean"); }
     return 0;
+}
+
+// 布局是配置来的（显式 output_dir / workspace 成员）时，`z42b test|bench` 的默认产物根是
+// `<output_dir>/tests` | `benches`（builder_test.z42 的 `_devTargetRoot`）。这两个名字也是常见的**源码**
+// 目录名，所以不整目录删，只删 z42b 自己建的两处，根目录空了才连根删：
+//   · `<kind>-targets/`：目标产物；
+//   · `<包名>/`：挪过来的父包（每个 profile 一个子目录）—— 只在清单没显式配 output_dir 时才挪到这里；
+//     显式配了的父包在正式 dist 里，上面已经删了。
+// 返回删掉的目录数。
+int _cleanDevTargets(ProjectManifest pm, BuildLayout l) {
+    string[] kinds = new string[]{ "test", "bench" };
+    int removed = 0;
+    int i = 0;
+    while (i < 2) {
+        string root = Path.Join(l.OutputDir, kinds[i] + "s");
+        int n = _cleanRm(Path.Join(root, kinds[i] + "-targets"));
+        if (!pm.Build.HasOutputDir) {
+            n = n + _cleanRm(Path.Join(root, pm.Project.Name));
+        }
+        if (n > 0 && Directory.Exists(root) && Directory.Enumerate(root).Length == 0) {
+            Directory.Delete(root, false);
+        }
+        removed = removed + n;
+        i = i + 1;
+    }
+    return removed;
+}
+
+// 目录存在就整个删掉并打印一行；返回删了几个（0 / 1）。
+int _cleanRm(string dir) {
+    if (!Directory.Exists(dir)) { return 0; }
+    Directory.Delete(dir, true);
+    Console.WriteLine("removed " + BuildLayout.Display(dir));
+    return 1;
 }
 
 // 去重追加（"" 跳过）。

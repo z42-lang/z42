@@ -42,3 +42,29 @@ exists = ["reports/many/fail_case.xml", "reports/many/pass_case.xml"]
 absent = ["reports/many/junit.xml", "reports/many/standalone.xml"]
 file_contains = [["reports/many/fail_case.xml", '<testsuites tests="1" failures="1">'],
     ["reports/many/pass_case.xml", '<testsuites tests="1" failures="0">', '<testcase name="reports_pass" classname="pass_case"/>']]
+
+# 配了 output_dir 的工程：目标产物落 <output_dir>/tests/，不落清单目录旁的 artifacts/；z42b clean 删得到。
+[[step]]
+desc = "换上配了 output_dir 的清单，先清掉默认布局留下的产物"
+tool = "remove"
+paths = ["artifacts"]
+
+[[step]]
+tool = "copy"
+from = "explicit-output.toml"
+to = "z42.toml"
+
+[[step]]
+desc = "目标产物跟着 output_dir 走"
+args = ["test", ".", "--name", "pass_case"]
+exit = 0
+stdout_contains = ["1 passed, 0 failed"]
+exists = ["out/debug/tests/test-targets/pass_case/dist/json.report.test.pass_case.zpkg"]
+absent = ["artifacts"]
+
+[[step]]
+desc = "z42b clean 删得到目标产物"
+args = ["clean", "."]
+exit = 0
+output_contains = ["removed"]
+absent = ["out/debug/tests"]

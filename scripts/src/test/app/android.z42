@@ -70,9 +70,7 @@ string _androidSdkDir(string root) {
         ConsoleError.WriteLine("error: ANDROID_HOME/ANDROID_SDK_ROOT set but not a dir: " + env);
         return "";
     }
-    TomlValue toml = _vparse(root);
-    string installRoot = _vget(toml, "build.android.install_root");
-    string auto = Path.Join(root, installRoot);
+    string auto = _androidInstallRoot(root, _vparse(root));
     if (Directory.Exists(auto)) { return auto; }
     ConsoleError.WriteLine("error: Android SDK not found — run `xtask setup --os android` (installs to " + auto + "), or set ANDROID_HOME");
     return "";
@@ -104,7 +102,7 @@ string _androidHostRid() {
 bool _androidDeviceAttached(string root) {
     string sdk = Environment.GetEnvironmentVariable("ANDROID_HOME", "");
     if (sdk.Length == 0) { sdk = Environment.GetEnvironmentVariable("ANDROID_SDK_ROOT", ""); }
-    if (sdk.Length == 0) { sdk = Path.Join(root, _vget(_vparse(root), "build.android.install_root")); }
+    if (sdk.Length == 0) { sdk = _androidInstallRoot(root, _vparse(root)); }
     string adb = Path.Join(sdk, "platform-tools/adb");
     if (!File.Exists(adb)) { return false; }
     ProcessResult res = new Process(adb).Arg("devices").Run();
@@ -124,7 +122,7 @@ int _ensureAndroidEmulatorTier(string root) {
     string sdk = _androidSdkDir(root);
     if (sdk.Length == 0) { return 1; }
     if (File.Exists(Path.Join(sdk, "emulator/emulator"))) { return 0; }
-    string hermetic = Path.Join(root, _vget(_vparse(root), "build.android.install_root"));
+    string hermetic = _androidInstallRoot(root, _vparse(root));
     if (sdk != hermetic) {
         ConsoleError.WriteLine("error: SDK at " + sdk + " (ANDROID_HOME/ANDROID_SDK_ROOT) lacks emulator/;"
             + " install it there, or unset the env to use the hermetic SDK (auto-managed)");

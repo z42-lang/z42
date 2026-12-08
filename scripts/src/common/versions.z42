@@ -69,6 +69,16 @@ string _vReadOr(string root, string dotted, string fallback) {
     catch (Exception e) { return fallback; }
 }
 
+// Android SDK 的安装目录（`[build.android].install_root`，相对仓库根）与其下默认的 NDK 目录。
+// 安装器、`setup check`、打包与设备测试都从这里取，不各自拼路径。
+string _androidInstallRoot(string root, TomlValue toml) {
+    return Path.Join(root, _vget(toml, "build.android.install_root"));
+}
+
+string _androidNdkInstallDir(string root, TomlValue toml) {
+    return Path.Join(_androidInstallRoot(root, toml), "ndk/" + _vget(toml, "build.android.ndk.version"));
+}
+
 // Parse an arbitrary toml file (relative to root) → array of strings at a dotted
 // path. Used to derive the stdlib member list from z42.workspace.toml's
 // default_members (single source of truth — no hand-maintained duplicate).

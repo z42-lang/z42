@@ -42,8 +42,8 @@ int _installAndroidSdk(bool force, string tier) {
     string avdDevice = _vget(toml, "build.android.sdk.avd_device");
 
     string toolsDir = _toolsDir(root);
-    // 装进 install_root：读它的那几处（_androidSdkDir、setup check、打包）都按这个键找 SDK。
-    string sdkDir = Path.Join(root, _vget(toml, "build.android.install_root"));
+    // 装进 install_root；读它的地方都经 `_androidInstallRoot` 找 SDK。
+    string sdkDir = _androidInstallRoot(root, toml);
     string ndkDirLink = Path.Join(toolsDir, "android-ndk");
     string gradleDir = Path.Join(toolsDir, "gradle");
 

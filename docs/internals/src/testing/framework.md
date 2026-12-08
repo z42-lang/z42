@@ -254,10 +254,13 @@ golden 走隔离 VM + 比对 stdout，unit 走共享 VM + `Runner.RunModuleResul
   `z42b test <toml> --name <unit>`，**从此不必自带第二套发现规则**（两套规则各自漂移曾是真 bug 源）。
 - `--reuse-parent`：父包 dist 已在就不重建。进程内编译器无增量，不带这个旗标时 N 个目标会把父包
   全量重编 N 遍——编排方的做法是先不带它跑一个目标把父包建好，其余目标并行时都带上。
-- `--out-root <dir>`：替换默认的 `<清单目录>/artifacts` 产物根。不带它，目标产物写进
-  `<清单目录>/artifacts/<kind>-targets`（**源码树**）；父包按 `BuildLayout` 落 —— stdlib / 编译器成员的清单
-  没有 `[build]`、继承 workspace 布局，于是父包 dist 就是 z42c 建的**正式成员产物**，会被覆盖。xtask 因此传
-  成员输出目录下的 `tests/` | `bench/`（`_devTargetOutRoot`）——**不能**是输出目录本身，理由同上。
+- `--out-root <dir>`：显式指定产物根。不给时看工程的布局（`BuildLayout`）：单工程默认布局是
+  `<清单目录>/artifacts`；清单显式配了 `output_dir`、或作为 workspace 成员继承了布局，则是
+  `<output_dir>/tests` | `benches`。两种情况下目标都落 `<产物根>/<kind>-targets`，父包若没显式配
+  `output_dir` 就落 `<产物根>/<包名>/<profile>`，不碰 z42c 建的**正式成员产物**。xtask 仍显式传成员
+  输出目录下的 `tests/` | `benches/`（`_devTargetOutRoot`，与默认值相同）：它并不总驱动同一代的 z42b
+  （bench A/B 的 base 侧），而旧 z42b 的默认产物根是 `<清单目录>/artifacts`，会把 workspace 成员的
+  目标产物写进**源码树**、父包覆盖正式成员产物。**不能**传输出目录本身，那样父包 dist 就是正式成员产物。
   没声明任何目标、回落到「编项目自身再跑」时同样生效（回落路径也必须透传 `--out-root`，不能从磁盘重读清单）。
 
 反射 runner 与目标内的测试函数在同一个 VM 中执行，执行模式由承载 z42b 的 `z42vm --mode <mode>` 决定。

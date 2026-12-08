@@ -18,6 +18,7 @@ namespace Z42Xtask;
 using Std.IO;
 using Std.Time;
 using Std.Collections;
+using Std.Harness;   // TestReport / TestResult：JUnit 的渲染器
 
 // ── Backend contract ──────────────────────────────────────────────────────
 
@@ -146,8 +147,9 @@ string _reportDir(string root, string platform) {
 }
 
 // A single parsed test case for JUnit emission. Backends parse their runner's
-// stdout into JUnitCase[] and hand it to _writeJUnitReport; the XML skeleton
-// lives once here so every platform's junit.xml has the same shape.
+// stdout into JUnitCase[] and hand it to _writeJUnitReport; the XML comes from
+// Std.Harness (the same renderer as `z42b --report-dir`), so every platform's
+// junit.xml has the same shape.
 public class JUnitCase {
     public string name;
     public bool   passed;
@@ -166,16 +168,6 @@ string[] _stdoutLines(string s) {
     return s.Replace("\r\n", "\n").Split("\n");
 }
 
-// JUnit 报告里的值都落在属性里（用例名、套件名、失败消息）：先转 `&`，再转尖括号与引号。
-string _xmlEscape(string s) {
-    string o = s;
-    o = o.Replace("&", "&amp;");
-    o = o.Replace("<", "&lt;");
-    o = o.Replace(">", "&gt;");
-    o = o.Replace("\"", "&quot;");
-    return o;
-}
-
 int _junitFailures(JUnitCase[] cases) {
     int failures = 0;
     foreach (var tc in cases) { if (!tc.passed) { failures = failures + 1; } }
@@ -184,20 +176,12 @@ int _junitFailures(JUnitCase[] cases) {
 
 // JUnit XML：每个用例一条 testcase；`suite` 同时是 testsuite 的 name 与每个 testcase 的 classname。
 string _junitXml(string suite, JUnitCase[] cases) {
-    int failures = _junitFailures(cases);
-    string body = "";
-    foreach (var tc in cases) {
-        string open = "  <testcase name=\"" + _xmlEscape(tc.name) + "\" classname=\"" + _xmlEscape(suite) + "\"";
-        if (tc.passed) {
-            body = body + open + "/>\n";
-        } else {
-            body = body + open + ">\n"
-                 + "    <failure message=\"" + _xmlEscape(tc.failMsg) + "\"/>\n  </testcase>\n";
-        }
+    TestResult[] results = new TestResult[cases.Length];
+    for (int i = 0; i < cases.Length; i++) {
+        if (cases[i].passed) { results[i] = new TestResult(cases[i].name, "passed", false, null, null); }
+        else                 { results[i] = new TestResult(cases[i].name, "failed", false, cases[i].failMsg, null); }
     }
-    return "<testsuites tests=\"" + cases.Length + "\" failures=\"" + failures + "\">\n"
-         + "<testsuite name=\"" + _xmlEscape(suite) + "\" tests=\"" + cases.Length + "\" failures=\"" + failures + "\">\n"
-         + body + "</testsuite>\n</testsuites>\n";
+    return TestReport.toJunit(suite, results);
 }
 
 // Build a JUnit report from parsed cases and write it to the uniform report dir

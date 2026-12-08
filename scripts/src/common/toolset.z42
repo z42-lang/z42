@@ -89,9 +89,7 @@ string _androidNdkDir(string root) {
         return "";
     }
     TomlValue toml = _vparse(root);
-    string installRoot = _vget(toml, "build.android.install_root");
-    string ver = _vget(toml, "build.android.ndk.version");
-    string auto = Path.Join(root, Path.Join(installRoot, Path.Join("ndk", ver)));
+    string auto = _androidNdkInstallDir(root, toml);
     if (Directory.Exists(auto)) { return auto; }
     ConsoleError.WriteLine("error: NDK not found — run `xtask setup --os android` (installs to " + auto + "), or set ANDROID_NDK_HOME");
     return "";

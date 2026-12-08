@@ -517,7 +517,7 @@ final_deps = [dependencies]
 
 ### 编译产物布局
 
-默认情况下，`z42 test` 将目标编译到 `artifacts/test-targets/<目标名>/dist/<包名>.test.<目标名>.zpkg`。`z42 bench` 使用 `artifacts/bench-targets/<目标名>/dist/<包名>.bench.<目标名>.zpkg`。`--out-root <目录>` 可替换这里的 `artifacts/`。生成的 `.zpkg` 可以交给 `z42 test` 或 `z42 bench` 直接运行。
+默认情况下，`z42 test` 将目标编译到 `artifacts/test-targets/<目标名>/dist/<包名>.test.<目标名>.zpkg`，`z42 bench` 使用 `artifacts/bench-targets/<目标名>/dist/<包名>.bench.<目标名>.zpkg`。清单配了 `[build] output_dir`、或属于某个 workspace 时，开头的 `artifacts/` 换成 `<output_dir>/tests`（`z42 bench` 是 `<output_dir>/benches`）。`--out-root <目录>` 可以替换这里的产物根。这些目录都在 `z42 clean` 的范围内。生成的 `.zpkg` 可以交给 `z42 test` 或 `z42 bench` 直接运行。
 
 ### 清单校验（构建期，**不是诊断码**）
 

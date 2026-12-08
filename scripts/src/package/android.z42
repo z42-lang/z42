@@ -91,7 +91,7 @@ int _ensureAndroidNdk(string root) {
     }
     string ndkHome = Environment.GetEnvironmentVariable("ANDROID_NDK_HOME", "");
     if (ndkHome.Length > 0) { return 0; }
-    string autoNdk = Path.Join(root, _vRead(root, "build.android.install_root") + "/ndk/" + _vRead(root, "build.android.ndk.version"));
+    string autoNdk = _androidNdkInstallDir(root, _vparse(root));
     if (Directory.Exists(autoNdk)) {
         Environment.SetEnvironmentVariable("ANDROID_NDK_HOME", autoNdk);
         return 0;

@@ -89,6 +89,32 @@ void _applyOutRoot(ProjectManifest m, string outRoot) {
     m.Build.OutputDir = Path.Join(Path.Join(outRoot, m.Project.Name), "${profile}");
 }
 
+// `z42b test|bench` 的产物根：`--out-root` 给了就是它；没给看工程的产物布局（BuildLayout）。
+//   · 显式配了 `output_dir`、或作为 workspace 成员继承了布局 → `<output_dir>/tests` | `benches`，
+//     产物跟着工程的输出走；
+//   · 单工程默认布局 → ""，按 `<清单目录>/artifacts` 处理（`z42 clean` 整个删它）。
+// 此前一律是 `<清单目录>/artifacts`：workspace 成员的目标产物落进**源码树**，父包则覆盖 z42c 建的
+// 正式成员产物，`z42 clean` 两头都删不到。
+string _devTargetRoot(ParseResult r, ProjectManifest m, string tomlPath, string kind) {
+    string outRoot = r.GetOption("out-root");
+    if (outRoot.Length > 0) { return outRoot; }
+    string projDir = Path.GetDirectoryName(tomlPath);
+    if (projDir.Length == 0) { projDir = "."; }
+    BuildLayout l = BuildLayout.Resolve(m, projDir, r.GetFlag("release"));
+    if (!l.OutputDirConfigured) { return ""; }
+    return Path.Join(l.OutputDir, kind + "s");
+}
+
+// 一个目标的产物目录 `<产物根>/<kind>-targets/<目标>`。产物根为空 = 单工程默认的 `<清单目录>/artifacts`。
+string _devTargetOut(string outRoot, string sourceDir, string kind) {
+    string artBase = outRoot;
+    if (artBase.Length == 0) {
+        // BuildLayout resolves a relative output_dir against sourceDir. Anchor the default only once.
+        artBase = Path.Normalize(Path.Join(Environment.GetCurrentDirectory(), sourceDir, "artifacts"));
+    }
+    return Path.Join(artBase, kind + "-targets");
+}
+
 // 解析 → 逐个建 + 跑。任一非零 → 整体非零（继续跑完其余，一次看全）。
 int _runDevTargets(ParseResult r, string verb, string format) {
     string tomlPath = _locateManifest(verb, r.GetPositional(0));
@@ -102,14 +128,11 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath,
     foreach (var error in m.UnknownKeys) { ConsoleError.WriteLine("z42b: " + tomlPath + ": " + error); }
     if (m.UnknownKeys.Length > 0) { return 2; }
     string kind = (verb == "bench") ? "bench" : "test";
-    // --out-root（z42b-dev-target-out-root）：替换默认的 `<清单目录>/artifacts` 产物根。目标输出落
-    // `<out-root>/<kind>-targets/<目标>`；父包若没显式配 `output_dir`，就在内存里给它补一个
-    // `<out-root>/<包名>/${profile}` —— 与默认布局 `<src>/artifacts/<包名>/<profile>` 同形、只换根，
-    // `_computeDirs` / `_orchestrate` 无需改动。只作用于本进程加载的这份清单，不回写文件。
-    // 为什么需要：stdlib / 编译器成员的清单没有 [build]（布局由 workspace 给），不带它就会把目标产物
-    // 与父包写进**源码树**。编排方（xtask）传成员输出目录下的 tests/ | bench/。
-    // ⚠️ 不能直接用成员的 workspace output_dir 作父包输出：那样父包 dist 会覆盖 z42c 建的正式成员产物。
-    string outRootOpt = r.GetOption("out-root");
+    // 产物根见 `_devTargetRoot`（`--out-root`，或按工程布局取的默认值）。目标输出落 `<产物根>/<kind>-targets/<目标>`；
+    // 父包若没显式配 `output_dir`，就在内存里给它补一个 `<产物根>/<包名>/${profile}`，`_computeDirs` /
+    // `_orchestrate` 无需改动；只作用于本进程加载的这份清单，不回写文件。零目标回落那条路同样透传。
+    // ⚠️ 父包不能直接用 workspace 成员的 output_dir：那样父包 dist 会覆盖 z42c 建的正式成员产物。
+    string outRootOpt = _devTargetRoot(r, m, tomlPath, kind);
     _applyOutRoot(m, outRootOpt);
     string nameFilter = r.GetOption("name");
     string substrFilter = r.GetOption("filter");   // 子串筛一批（零命中是正常结果，不报错）
@@ -227,7 +250,7 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath,
             targetReport.Set("exit_code", JsonValue.OfLong(0));
             targetReport.Set("report", JsonValue.OfNull());
         }
-        int rc = _runOneDevTarget(r, m, t, kind, tomlPath, format, reuseParent, isolateTargets, targetReport,
+        int rc = _runOneDevTarget(r, m, t, kind, tomlPath, format, outRootOpt, reuseParent, isolateTargets, targetReport,
                                   _junitFileFor(reportDir, t.Name, targets.Length > 1));
         if (targetReport != null) {
             targetReport.Set("exit_code", JsonValue.OfLong(rc));
@@ -261,8 +284,8 @@ string _junitFileFor(string reportDir, string name, bool many) {
 // 建一个目标并跑它。派生 manifest 只活在内存里 —— 不写任何临时 toml（这正是本变更要消除的
 // 那条「伪造文件 → 落盘 → 读回来」往返；身份就是在那一步丢的）。
 int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
-                     string tomlPath, string format, bool reuseParent, bool isolate, JsonValue targetReport,
-                     string junitFile) {
+                     string tomlPath, string format, string outRoot, bool reuseParent, bool isolate,
+                     JsonValue targetReport, string junitFile) {
     string sourceDir = Path.GetDirectoryName(tomlPath);
     if (sourceDir.Length == 0) { sourceDir = "."; }
     Target tgt = _makeTarget(r, "");
@@ -271,14 +294,8 @@ int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
         return 2;
     }
     // 每目标独立的产物/缓存根 —— 防两个目标的 source.zbc 互相覆盖（xtask 旧路径同款隔离）。
-    // 产物根默认 `<清单目录>/artifacts`，`--out-root` 覆盖（见 `_runDevTargets`）。
-    string artBase = r.GetOption("out-root");
-    if (artBase.Length == 0) {
-        // BuildLayout resolves a relative output_dir against sourceDir. Anchor the default only once.
-        artBase = Path.Normalize(Path.Join(Environment.GetCurrentDirectory(), sourceDir, "artifacts"));
-    }
-    string outRoot = Path.Join(artBase, kind + "-targets");
-    ProjectManifest derived = _deriveTargetManifest(m, t, kind, outRoot, _parentHasSources(m, sourceDir));
+    string targetOut = _devTargetOut(outRoot, sourceDir, kind);
+    ProjectManifest derived = _deriveTargetManifest(m, t, kind, targetOut, _parentHasSources(m, sourceDir));
 
     // ① 先建**父包本体** —— 测试目标依赖它（`Api` 之类来自父包的公开面）。父包 dist 不在
     //    Z42_LIBS 里，故作为 extraDepDir 供给。注意这也正是「不双编译」的体现：父包只建一次，

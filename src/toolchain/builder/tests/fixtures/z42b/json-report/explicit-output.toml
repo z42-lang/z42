@@ -1,0 +1,7 @@
+# 同一个工程显式配了 output_dir：`z42b test|bench` 的目标产物跟着它走（expect.toml 末尾几步用）。
+[project]
+name = "json.report"
+kind = "lib"
+
+[build]
+output_dir = "out/${profile}"

@@ -45,12 +45,19 @@ static class RepoRoot {
     public static string Value = "";
 }
 
-// Repo root via git (spawned directly — no bash), falling back to CWD.
+// Repo root via git (spawned directly — no bash), falling back to CWD. That covers
+// both ways git can be unavailable: a non-zero exit (not inside a repository) and no
+// git on PATH (Process.Run throws instead of returning an exit code).
 string _root() {
     if (RepoRoot.Value.Length > 0) { return RepoRoot.Value; }
-    ProcessResult r = new Process("git").Arg("rev-parse").Arg("--show-toplevel").Run();
-    RepoRoot.Value = r.ExitCode == 0 ? r.Stdout.Trim() : Environment.GetCurrentDirectory();
-    return RepoRoot.Value;
+    string root = "";
+    try {
+        ProcessResult r = new Process("git").Arg("rev-parse").Arg("--show-toplevel").Run();
+        if (r.ExitCode == 0) { root = r.Stdout.Trim(); }
+    } catch (Exception e) { root = ""; }
+    if (root.Length == 0) { root = Environment.GetCurrentDirectory(); }
+    RepoRoot.Value = root;
+    return root;
 }
 
 // resolve a possibly-relative path under the repo root (rooted paths unchanged — `C:\x` too, not just `/…`).
