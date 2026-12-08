@@ -8,20 +8,23 @@
   `cargo … --manifest-path src/runtime/Cargo.toml` 读不到这份配置，产物会落进 `src/runtime/target/` 而不是
   `artifacts/build/runtime/`。
 
-## crate 分类与接入（必须遵守）
+## crate 分类、四层制品边界与依赖规范（必须遵守）
 
-运行时相关 crate 按职责分为三类；新建、拆分或改变接入方式时，先在 README 的「职责」说明类别、消费者和依赖方向。
+运行时相关 crate 按职责和交付分层划分为四级（0–4）；新建、拆分或改变接入方式时，先在 README 的「职责」说明所属层级、消费者和依赖方向：
 
-| 类别 | 示例 | 接入与边界 |
-|---|---|---|
-| component：VM 可替换/可选能力实现 | z42-interp、z42-jit、z42-profiler | VM 消费者只经内部 components::api；具体实现通过同构建协议和最小 VM 桥接入，不成为 host API |
-| VM 独立模块：直接编译引用的内部功能或配套协议/构建支持 | z42-zpkg、z42-abi、z42-rs、z42-macros；z42 是 VM 组合根 | 使用普通 Rust/Cargo 接口，不套组件工厂、发现和实例生命周期；独立模块不得反向依赖组合根的具体实现 |
-| 独立运行时库：可脱离 VM 使用的功能实现 | z42-compression、z42-repl | 通过自身 API 或 native/interop 协议消费，不依赖 VM、host 或具体引擎实现，不强制包装成 component |
+| 层级 | 职责类别 | 示例 crate / 制品 | 允许依赖 | 导出与交付约束 |
+|---|---|---|---|---|
+| **Tier 0 基础设施** | 协议、SDK 与格式解码 | `z42-abi`、`z42-rs`、`z42-zpkg`、`z42-macros` | 零重依赖（仅 `std`/基础数据结构） | 纯 Rust/C 布局与解码，不反向依赖 Core |
+| **Tier 1 核心运行时** | VM 组合根、GC/对象/元数据/加载/基础 corelib/宿主 API | `z42`（`libz42.{so,dylib,dll,a}`） | Tier 0 + 轻量基础库（禁重协议/CLI 耦合） | 仅导出 `z42_*` 公开 C ABI；目标体积 ≤ 5.0 MB，终态迁纯 `cdylib` |
+| **Tier 2 同构建组件** | VM 可替换/可选引擎与观测后端 | `z42-interp`、`z42-jit`、`z42-profiler`、`z42-debugger` | Tier 0 + Tier 1（经 `components::bridge`） | `rlib` / `cdylib`；单入口 `z42_<name>_init`，禁止泄露辅助 `no_mangle` |
+| **Tier 3 独立原生模块** | 可脱离 VM 的纯 C ABI 能力库 | `z42-compression`、`z42-repl`（及未来 `z42-tls`、第三方模块） | Tier 0（**严禁依赖 `z42` Core**） | `cdylib` / `staticlib`；单一自注册入口 `z42_<short>_module`，符号须带 `z42_<short>_` 前缀 |
+| **Tier 4 宿主与启动器** | CLI、平台适配与最终静态宿主 | `z42vm`、iOS/Android/WASM 平台壳 | CLI 专属重依赖（`clap`/`tracing`/`serde_json`）归启动器，不进嵌入式库 | 桌面唯一 `bin/z42vm`，`native/` 只放库与嵌入头 |
 
 - 是否可选、是否产生 rlib/cdylib、是否静态链接，都不决定类别。构建期 proc-macro 按实际编译阶段使用，不增加运行时加载语义。
-- 第三类需要 VM 能力适配时，在明确的适配边界连接，不能把 VM 类型和状态倒灌进独立库。
+- Tier 3 需要 VM 能力适配时，在 `z42_native.h` C ABI 边界连接，严禁把 VM 类型或 `z42` 依赖倒灌进独立库（由 `tests/architecture.rs` 静态锁定）。
 - 静态链接、链接共享库、运行时装入是接入形态，与上述分类分开；不在运行时加载 rlib 或重做 Cargo。
 - 生产 VM 不依赖具体执行组件；组件可消费最小 VM 契约，不能依赖 host 或另一组件的实现。最终链接胶水、测试和生成代码分别记录，不作为扩大生产依赖的豁免。
+- **动态库终态（`cdylib` + 体积预算）**：所有对外交付动态库最终统一采用 `cdylib`（由 Cargo/rustc 原生仅导出 `#[unsafe(no_mangle)]` `z42_*` 符号、零 `.rustc` 元数据、不再随包分发 `libstd-*.so`）；过渡期 `libz42` 仍用 `dylib` 配合 `release` 的 `strip = "symbols"` 与打包期剥离 `.rustc` 段。
 
 ## 模块边界与公开面（必须遵守）
 
@@ -105,8 +108,8 @@ VM 上下文只组合领域状态并管理生命周期，不在各模块散布 `
   不直接复制未展开的源码聚合头。Rust host 的语义公开面与 native 的发布聚合面分别审查。
   修改导出同时同步声明、生成/打包输入、平台调用方和正/负 C 消费者，不保留旧名转发。
   **C API 刚性约定**（由 `tests/architecture.rs` 强制）：
-  1. **命名与类型**：Core 全部生产 `no_mangle` 函数必须以 `z42_` 开头（公开函数遵循 `z42_<domain>_<verb>` `snake_case`），类型遵循 `Z42<PascalCase>`，句柄一律为不透明指针（`typedef struct Z42Xxx Z42Xxx;`），禁止跨 C ABI 传 Rust trait object、`String` 或 `Vec`。
-  2. **落点与属性**：统一使用 `#[unsafe(no_mangle)]`；Core 公开 `z42_*` 符号只能落在 `src/<domain>/ffi.rs` 并由领域根具名再导出，独立组件落在 `crates/<comp>/src/component.rs`；公开集合与 `include/{z42_abi,z42_host,z42_native,z42_components}.h` 1:1 对账，同时与预编译库链接器导出白名单保持单一事实源。私有动态入口（仅 `cli.rs` 的 `z42_main_v1`）单独登记白名单。
+  1. **命名与类型**：Core、Tier 2 组件与 Tier 3 独立原生模块的全部生产 `no_mangle` 函数必须以 `z42_` 开头（公开函数遵循 `z42_<domain>_<verb>` `snake_case`），类型遵循 `Z42<PascalCase>`，句柄一律为不透明指针（`typedef struct Z42Xxx Z42Xxx;`），禁止跨 C ABI 传 Rust trait object、`String` 或 `Vec`。
+  2. **落点与属性**：统一使用 `#[unsafe(no_mangle)]`；Core 公开 `z42_*` 符号只能落在 `src/<domain>/ffi.rs` 并由领域根具名再导出，Tier 2 独立组件落在 `crates/<comp>/src/component.rs`（仅单入口 `z42_<name>_init`），公开集合与 `include/{z42_abi,z42_host,z42_native,z42_components}.h` 1:1 对账；Tier 3 独立原生模块导出符号须带所属模块前缀（如 `z42_compression_`、`z42_repl_`）。私有动态入口（仅 `cli.rs` 的 `z42_main_v1`）单独登记白名单。
   3. **错误与生命周期**：可失败函数一律返回 `Z42Status` / `Z42HostStatus` / `Z42Error`（配合线程局部错误槽），`create` / `load` / `open` 必须成对提供 `destroy` / `free` / `close`，所有权在 `.h` 头注明示。
 - **协议定义归领域，执行桥接归执行层。** 对象表示、对象协议与对象存储契约归 object；托管方法调用、栈、初始化屏障与异常编排归 exec。
   不能因为执行层消费 ObjectProtocol 就将其放入 exec，也不能搬到 object 后反向导入 VmContext/BuiltinError。
