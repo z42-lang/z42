@@ -9,8 +9,8 @@ interop 校验、注册和查询 native 描述符，并负责脚本值与 C 值�
 | 提供方 | 实现 | 注册方式 |
 |---|---|---|
 | `z42.core` | `src/corelib/` | `NativeProvider` 提交内部 `BuiltinDesc` |
-| `z42_repl` | `crates/z42-repl/src/registration.rs` | `z42_repl_module_v1` 返回 C 描述符；Core 经 `repl` feature 静态链接（桌面预设启用） |
-| `z42_compression` | `crates/z42-compression/src/registration.rs` | `z42_compression_module_v1` 返回 C 描述符 |
+| `z42_repl` | `crates/z42-repl/src/registration.rs` | `z42_repl_module` 返回 C 描述符；Core 经 `repl` feature 静态链接（桌面预设启用） |
+| `z42_compression` | `crates/z42-compression/src/registration.rs` | `z42_compression_module` 返回 C 描述符 |
 
 `RegistryBuilder` 在发布前校验整个提供方，拒绝空名、重复提供方和同一提供方内重复函数。`freeze` 产生不可变快照，同时生成内部 builtin 执行表及 metadata 名称/ID 目录。不同提供方可以导出同名函数，裸名歧义不会按注册顺序选择胜者。BuiltinId 只在当前执行实例内有效，字节码仍保存名称。
 
@@ -18,9 +18,9 @@ interop 校验、注册和查询 native 描述符，并负责脚本值与 C 值�
 
 ## 同一入口：静态注册与动态加载
 
-`z42_native.h` 与 `z42_abi::module` 定义相同的 C 布局。模块入口返回 `Module`：ABI 版本/大小、逻辑名称、函数签名与调用指针，以及成对的可选状态构造/析构入口。静态链接直接调用该入口并提交描述符；`interop::install::load_native_module` 通过 `loader::native_library` 从动态库解析 `<basename>_module_v1`，再提交给同一个 `register_native_module`。校验失败不发布任何导出；同一 VM 的相同模块接口重复注册幂等，冲突接口拒绝替换。
+`z42_native.h` 与 `z42_abi::module` 定义相同的 C 布局。每个原生模块只导出单一自注册入口 `z42_<short>_module`（`z42_` 前缀去重，例如 `z42_compression` → `z42_compression_module`、`foo` → `z42_foo_module`），返回 `Z42NativeModule`：ABI 版本/大小、逻辑名称、函数签名与调用指针，以及成对的可选状态构造/析构入口。静态/共享链接经 `loader::linked_modules::register_{static,shared}_module` 或 C 的 `z42_native_register_{static,shared}` 直接登记该入口指针（登记期不调用）；动态加载由 `loader::native_library::resolve_module_entry`（或 `interop::install::load_native_module`）打开动态库后查找 `z42_<short>_module`，再统一提交给 `register_native_module`。校验失败不发布任何导出；同一 VM 的相同模块接口重复注册幂等，冲突接口拒绝替换。
 
-宿主也可先用 `loader::linked_modules::register_static_library` 或 C 的 `z42_native_register_static` 注册逻辑库名与 C 符号解析器。解析器和返回入口必须保留到进程退出。loader 优先查询该解析器，再检查 PAL 动态加载能力；已注册静态库缺失的符号直接报错，避免意外混用另一个动态镜像。解析器调用不持有注册表锁。
+已登记入口与返回的描述符及回调必须保留到进程退出。loader 优先返回已登记的静态/共享入口（并先校验来源策略），未登记时才进入动态加载；入口调用不持有注册表锁。
 
 compression 关闭算法 feature 时只提供没有调用指针的接口声明。首次调用由 interop 经 loader 找到模块入口，检查完整实现是否与声明的名称和全部签名匹配，再按 VM 发布实现；失败不改变声明。后续调用直接进入已注册实现，没有模块专用转发函数。显式 bundled 构建直接注册完整入口。声明和实现视图从同一份脚本签名生成。Repl 的注册代码提供通用输入和配置，桌面编辑器通过 C 接口按需解析。两者无需依赖运行时 crate。
 

@@ -188,9 +188,7 @@ pub(crate) fn materialize(
     if !module.deferred {
         return Ok(module);
     }
-    let entry_name = format!("{}_module_v1", module.name);
-    let pointer = super::resolve_native_symbol(ctx, module.name, &entry_name)?;
-    let entry: abi::ModuleEntry = unsafe { std::mem::transmute(pointer) };
+    let entry = super::resolve_native_module_entry(ctx, module.name)?;
     let descriptor = unsafe { entry() };
     let implementation = unsafe { NativeModule::parse(descriptor)? };
     if module.name != implementation.name || !module.same_interface(&implementation) {
@@ -275,9 +273,7 @@ impl std::error::Error for ModuleLookupFailure {
 pub(crate) fn load_named(ctx: &crate::vm::VmContext, name: &str) -> Result<Arc<NativeModule>> {
     crate::loader::linked_modules::validate_name(name)?;
     if let Some(module) = resolve_native_module(ctx, name)? { return Ok(module); }
-    let symbol = format!("{name}_module_v1");
-    let pointer = super::resolve_native_symbol(ctx, name, &symbol).map_err(ModuleLookupFailure)?;
-    let entry: abi::ModuleEntry = unsafe { std::mem::transmute(pointer) };
+    let entry = super::resolve_native_module_entry(ctx, name).map_err(ModuleLookupFailure)?;
     let descriptor = unsafe { entry() };
     let module = unsafe { NativeModule::parse(descriptor)? };
     if module.name != name { bail!("native implementation name `{}` does not match requested module `{name}`", module.name); }

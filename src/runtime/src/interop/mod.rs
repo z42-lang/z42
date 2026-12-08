@@ -85,6 +85,21 @@ mod native_call;
 mod native_value;
 pub(crate) use native_call::invoke_export;
 
+fn resolve_native_module_entry(
+    ctx: &crate::vm::VmContext,
+    library: &str,
+) -> anyhow::Result<crate::loader::linked_modules::NativeModuleEntry> {
+    use crate::loader::native_library as native;
+    native::resolve_module_entry(
+        ctx.loader().native_loading(),
+        library,
+        #[cfg(any(feature = "native-interop", feature = "component-loading"))]
+        || ctx.ext::<native::Libraries>(),
+        #[cfg(any(feature = "native-interop", feature = "component-loading"))]
+        || ctx.ext::<native::SearchPaths>().map(|paths| paths.0),
+    )
+}
+
 fn resolve_native_symbol(
     ctx: &crate::vm::VmContext,
     library: &str,

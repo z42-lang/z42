@@ -26,6 +26,6 @@ static MODULE: abi::Module = abi::Module {
     create_state: Some(create), destroy_state: Some(destroy),
 };
 #[no_mangle]
-pub extern "C" fn z42_fixture_module_v1() -> *const abi::Module { &MODULE }
+pub extern "C" fn z42_fixture_module() -> *const abi::Module { &MODULE }
 #[no_mangle]
 pub extern "C" fn z42_fixture_drop_count() -> u64 { DROPS.load(Ordering::SeqCst) }

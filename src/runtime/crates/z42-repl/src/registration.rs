@@ -402,7 +402,7 @@ static MODULE: abi::Module = abi::Module {
 };
 
 #[unsafe(no_mangle)]
-pub extern "C" fn z42_repl_module_v1() -> *const abi::Module {
+pub extern "C" fn z42_repl_module() -> *const abi::Module {
     &MODULE
 }
 

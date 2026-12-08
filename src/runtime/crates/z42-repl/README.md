@@ -8,7 +8,7 @@ crate 类型：独立运行时库。输入/编辑功能和 native 模块 ABI 不
 
 ## 功能索引
 
-`registration.rs` 导出 `z42_repl_module_v1`，使用 z42-rs 的通用模块调用辅助；`editor.rs` 及 helper、editing、highlight、history 实现桌面终端编辑器。关闭 `backend` feature 时不编译 rustyline。
+`registration.rs` 导出 `z42_repl_module`，使用 z42-rs 的通用模块调用辅助；`editor.rs` 及 helper、editing、highlight、history 实现桌面终端编辑器。关闭 `backend` feature 时不编译 rustyline。
 
 ## 基础用法
 

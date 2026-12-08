@@ -77,18 +77,17 @@ struct Z42NativeHostApi {
     uint32_t (*resolve_symbol)(Z42NativeCall*, Z42NativeText, Z42NativeText, void**);
 };
 
-/* Export <logical_library_name>_module_v1 from a dynamic library, or invoke
- * the same entry directly from a statically linked host. Stateful modules
- * provide paired create/destroy callbacks; only their own code dereferences state.
+/* Export z42_<short_name>_module from a dynamic library (e.g. z42_compression_module),
+ * or register the same entry directly from a statically/shared linked host. Stateful
+ * modules provide paired create/destroy callbacks; only their own code dereferences state.
  * Host return_value copies borrowed data before returning. STR_ARRAY data points
  * to len Z42NativeValues, each with kind STR. VOID and NULL remain distinct.
  */
 /* Final-link composition. Registration is lazy and never modifies host errors.
- * The resolver and returned code must remain valid through process exit.
+ * The entry and returned descriptor/code must remain valid through process exit.
  * Returns Z42_NATIVE_OK or Z42_NATIVE_ERROR for invalid/conflicting registration. */
-typedef const void* (*Z42NativeSymbolResolver)(const char* name);
-uint32_t z42_native_register_static(const char* name, Z42NativeSymbolResolver resolve);
-uint32_t z42_native_register_shared(const char* name, Z42NativeSymbolResolver resolve);
+uint32_t z42_native_register_static(const char* name, Z42NativeModuleEntry entry);
+uint32_t z42_native_register_shared(const char* name, Z42NativeModuleEntry entry);
 
 #ifdef __cplusplus
 }

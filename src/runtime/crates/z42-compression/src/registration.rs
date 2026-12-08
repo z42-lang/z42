@@ -191,30 +191,11 @@ pub fn declaration() -> *const abi::Module {
     &DECLARATION
 }
 
-/// Identical registration entry for cdylib discovery and static linkage.
+/// Identical registration entry for cdylib discovery and static/shared linkage.
 #[cfg(feature = "backend")]
 #[unsafe(no_mangle)]
-pub extern "C" fn z42_compression_module_v1() -> *const abi::Module {
+pub extern "C" fn z42_compression_module() -> *const abi::Module {
     &MODULE
-}
-
-/// Resolver for statically linked hosts. It uses the same registration entry as a native image.
-///
-/// # Safety
-/// name must be NULL or point to a readable NUL-terminated string.
-#[cfg(feature = "backend")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn z42_compression_get_symbol(
-    name: *const std::ffi::c_char,
-) -> *const std::ffi::c_void {
-    if name.is_null() {
-        return std::ptr::null();
-    }
-    if unsafe { std::ffi::CStr::from_ptr(name) }.to_bytes() == b"z42_compression_module_v1" {
-        z42_compression_module_v1 as *const () as *const std::ffi::c_void
-    } else {
-        unsafe { crate::c_api::resolve_symbol(name) }
-    }
 }
 
 #[cfg(all(feature = "backend", not(target_arch = "wasm32")))]

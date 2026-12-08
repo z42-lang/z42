@@ -90,7 +90,9 @@ pub fn load_native_module(ctx: &VmContext, path: &Path) -> Result<()> {
         .file_stem()
         .and_then(std::ffi::OsStr::to_str)
         .ok_or_else(|| anyhow!("native module path has no name"))?;
-    let entry_name = format!("{}_module_v1", stem.strip_prefix("lib").unwrap_or(stem));
+    let entry_name = crate::loader::linked_modules::module_entry_symbol(
+        stem.strip_prefix("lib").unwrap_or(stem),
+    );
     let entry: z42_abi::module::ModuleEntry = unsafe { image.symbol(&entry_name)? };
     let descriptor = unsafe { entry() };
     let module = unsafe { super::module::NativeModule::parse(descriptor)? };

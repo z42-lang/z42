@@ -45,10 +45,35 @@ pub(crate) type PathSource = fn(&str, &super::NativeLoading) -> Vec<std::path::P
 #[cfg(any(feature = "native-interop", feature = "component-loading"))]
 pub(crate) struct SearchPaths(pub(crate) PathSource);
 
-/// Resolve a trusted implementation through host-supplied candidate policy, including
-/// signed iOS frameworks. Script path loading uses the separate capability-checked
-/// load_native_module/load_library entries. No lock is held while opening an image.
-/// The VM supplies cache and path services lazily so linked lookups only read policy.
+/// Resolve a module's unified registration entry (`z42_<short>_module`): statically or
+/// shared-linked entries are returned directly after policy check; otherwise the dynamic
+/// library is opened via host-supplied candidate paths and its single module entry is resolved.
+pub(crate) fn resolve_module_entry<'cache>(
+    policy: &super::NativeLoading,
+    library: &str,
+    #[cfg(any(feature = "native-interop", feature = "component-loading"))]
+    libraries: impl FnOnce() -> Option<&'cache Libraries>,
+    #[cfg(any(feature = "native-interop", feature = "component-loading"))]
+    search_paths: impl FnOnce() -> Option<PathSource>,
+) -> Result<super::linked_modules::NativeModuleEntry> {
+    if let Some(result) = super::linked_modules::resolve_module_entry(library, policy) {
+        return result;
+    }
+    let symbol = super::linked_modules::module_entry_symbol(library);
+    let pointer = resolve_symbol(
+        policy,
+        library,
+        &symbol,
+        #[cfg(any(feature = "native-interop", feature = "component-loading"))]
+        libraries,
+        #[cfg(any(feature = "native-interop", feature = "component-loading"))]
+        search_paths,
+    )?;
+    Ok(unsafe { std::mem::transmute::<*mut std::ffi::c_void, super::linked_modules::NativeModuleEntry>(pointer) })
+}
+
+/// Resolve a symbol from a dynamically loaded library via host-supplied candidate policy.
+/// No lock is held while opening an image.
 pub(crate) fn resolve_symbol<'cache>(
     policy: &super::NativeLoading,
     library: &str,
@@ -58,9 +83,6 @@ pub(crate) fn resolve_symbol<'cache>(
     #[cfg(any(feature = "native-interop", feature = "component-loading"))]
     search_paths: impl FnOnce() -> Option<PathSource>,
 ) -> Result<*mut std::ffi::c_void> {
-    if let Some(result) = super::linked_modules::resolve_with_policy(library, symbol, policy) {
-        return result;
-    }
     #[cfg(any(feature = "native-interop", feature = "component-loading"))]
     {
         policy.check(super::NativeOrigin::RuntimeLoad)?;
@@ -95,6 +117,7 @@ pub(crate) fn resolve_symbol<'cache>(
     }
     #[cfg(not(any(feature = "native-interop", feature = "component-loading")))]
     {
+        let _ = (policy, symbol);
         // This arm is what a statically linked final module (the wasm engine
         // compositions) hits when an optional component archive was not linked
         // and no static provider was registered. Name the missing component —
