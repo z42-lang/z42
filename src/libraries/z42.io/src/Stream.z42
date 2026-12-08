@@ -8,7 +8,6 @@
 //! ## 不支持
 //!
 //! - 没有 async：不存在 ReadAsync / WriteAsync 等异步读写。
-//! - Stream 本身不实现 Std.IDisposable（只有 Close()）；TextReader / TextWriter 名义实现了 Std.IDisposable。
 //! - StreamReader 固定有限缓冲预读，不可与底层裸读交替；只支持严格 UTF-8，不探测 BOM。
 //! - 没有超时旋钮：ReadTimeout / WriteTimeout 不存在。
 //! - BinaryReader / BinaryWriter 没有无符号读写，也没有 Close() / Dispose()，生命周期归底层 Stream。
@@ -18,7 +17,7 @@ namespace Std.IO;
 
 
 /// 所有字节流的统一基类；是具体类不是抽象类，能力谓词默认 false、核心方法抛 NotSupportedException。
-public class Stream {
+public class Stream : IDisposable {
     // ── 能力谓词 ────────────────────────────────────────────
     // 子类按实现覆写返回 true；基类默认 false。
 
@@ -64,6 +63,11 @@ public class Stream {
 
     /// 释放资源；基类无资源持有，默认空操作。
     public virtual void Close() {
+    }
+
+    /// 等价 Close()。
+    public virtual void Dispose() {
+        this.Close();
     }
 
     // ── 位置 / 定位（可选能力）──────────────────────────────

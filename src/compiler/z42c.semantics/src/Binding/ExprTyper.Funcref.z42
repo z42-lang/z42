@@ -151,6 +151,10 @@ public sealed partial class ExprTyper {
         }
         this._tc._access.CheckAccess(chosen.Visibility, chosen.ContainingTypeName, env, env.Symbols, "method", m.Name, m.Span);
         this._tc._access.CheckDeprecatedM(chosen, m.Name, m.Span);
+        if (recv != null && MustDisposeCheck.IsMustDispose(env.Symbols, recv.Type())) {
+            this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                "cannot capture `[MustDispose]` receiver of type `" + Z42Type.DiagName(recv.Type()) + "` in a method group delegate", m.Span);
+        }
         BoundMethodGroup g = new BoundMethodGroup(recv, ct.Name(), m.Name, chosen.Signature, m.Span);
         g.OwnerCt = ct;
         g.MethodKey = chosen.CallKey();

@@ -1,0 +1,244 @@
+// `[MustDispose]` 编译期指令单测：E0512（声明形态 / 目标错误）与 E0513（逃逸 / 漏释放违规）。
+namespace Z42cSemanticsDirectiveTests;
+
+using Z42.Syntax;
+using Z42.Semantics;
+using Z42.Symbols;
+using Z42.Core;
+using Std.Harness;
+
+DiagnosticBag _mdDiags(string src) {
+    return FrontEnd.Check(src, "t.z42", null).Diags;
+}
+
+string _firstErr(DiagnosticBag bag) {
+    int i = 0;
+    while (i < bag.Count()) {
+        Diagnostic d = bag.Get(i);
+        if (d.Severity == DiagnosticSeverity.Error) {
+            return d.Code + ": " + d.Message;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+DiagnosticBag _mdMultiDiags(string srcA, string srcB) {
+    var pa = new Parser(srcA, "a.z42");
+    var pb = new Parser(srcB, "b.z42");
+    CompilationUnit cua = HandlerRegistry.RunAst(pa.ParseCompilationUnit());
+    CompilationUnit cub = HandlerRegistry.RunAst(pb.ParseCompilationUnit());
+    CompilationUnit[] cus = new CompilationUnit[]{cua, cub};
+    string[] files = new string[]{"a.z42", "b.z42"};
+    var coll = new SymbolCollector();
+    SymbolTable symbols = coll.CollectAll(cus, files, 2, null);
+    var diags = new DiagnosticBag();
+    cua.MergeParseDiags(diags);
+    cub.MergeParseDiags(diags);
+    diags.MergeFrom(coll.Diags);
+    var tcA = new TypeChecker(diags);
+    tcA._constraints.Resolve(cua, symbols.WithCu(cua));
+    tcA.Infer(cua, symbols, false);
+    var tcB = new TypeChecker(diags);
+    tcB._constraints.Resolve(cub, symbols.WithCu(cub));
+    tcB.Infer(cub, symbols, false);
+    return diags;
+}
+
+string _mdPreamble() {
+    return "interface IDisposable { void Dispose(); } "
+         + "[MustDispose] class Guard : IDisposable { "
+         + "    public int Tag; "
+         + "    public Guard() { this.Tag = 0; } "
+         + "    public Guard(int t) { this.Tag = t; } "
+         + "    public void Ping() { } "
+         + "    public void Dispose() { } "
+         + "} "
+         + "Guard Make() { return new Guard(1); } ";
+}
+
+// ── E0512：`[MustDispose]` 形态与目标校验 ──────────────────────────────────────────
+
+[Test]
+void test_must_dispose_e0512_invalid_targets() {
+    Assert.Equal(true, _hasCode(_mdDiags("[MustDispose] void F() { }"), "E0512"));
+    Assert.Equal(true, _hasCode(_mdDiags("class C { [MustDispose] int x; }"), "E0512"));
+    Assert.Equal(true, _hasCode(_mdDiags("class C { [MustDispose] int P { get; set; } }"), "E0512"));
+    Assert.Equal(true, _hasCode(_mdDiags("class C { void M([MustDispose] int p) { } }"), "E0512"));
+    Assert.Equal(true, _hasCode(_mdDiags("[MustDispose] interface IG { void Dispose(); }"), "E0512"));
+    Assert.Equal(true, _hasCode(_mdDiags("[MustDispose] enum Kind { A, B }"), "E0512"));
+}
+
+[Test]
+void test_must_dispose_e0512_arguments_typeargs_and_duplicate() {
+    string pre = "interface IDisposable { void Dispose(); } ";
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "[MustDispose(\"x\")] class G : IDisposable { public void Dispose() { } }"), "E0512"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "[MustDispose<int>] class G : IDisposable { public void Dispose() { } }"), "E0512"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "[MustDispose][MustDispose] class G : IDisposable { public void Dispose() { } }"), "E0512"));
+}
+
+// ── E0513：漏释放与非法存储 / 逃逸路径 ────────────────────────────────────────────
+
+[Test]
+void test_must_dispose_e0513_discard_and_non_using_locals() {
+    string pre = _mdPreamble();
+    // 裸丢弃
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U() { Make(); }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U() { new Guard(); }"), "E0513"));
+    // 普通局部变量（非 using）
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U() { var g = Make(); }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U() { Guard g = null; }"), "E0513"));
+    // 模式匹配绑定出普通局部变量
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U(object x) { if (x is Guard g) { } }"), "E0513"));
+}
+
+[Test]
+void test_must_dispose_e0513_reassign_using_variable() {
+    string pre = _mdPreamble();
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U() { using var g = Make(); g = Make(); }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U() { using var g = Make(); g = null; }"), "E0513"));
+}
+
+[Test]
+void test_must_dispose_e0513_fields_properties_and_parameters() {
+    string pre = _mdPreamble();
+    // 字段 / 属性 / 索引器
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "class Box { public Guard G; }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "class Box { public Guard G { get; set; } }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "class Box { public Guard this[int i] { get { return Make(); } } }"), "E0513"));
+    // 方法 / 自由函数 / 构造器 / 委托 / lambda / 局部函数形参
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "class Box { void Eat(Guard g) { } }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void Eat(Guard g) { }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "class Box { public Box(Guard g) { } }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "delegate void Sink(Guard g);"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U() { void Local(Guard g) { } }"), "E0513"));
+}
+
+[Test]
+void test_must_dispose_e0513_containers_and_type_arguments() {
+    string pre = _mdPreamble() + "class Holder<T> { public T V; } T Id<T>() { return default(T); } ";
+    // 数组类型与复合返回类型
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "Guard[] Arr() { return null; }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U() { var a = new Guard[2]; }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U() { var a = new Guard[]{ Make() }; }"), "E0513"));
+    // 泛型类型实参（容器 / 泛型方法）
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "Holder<Guard> BadRet() { return null; }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U() { Id<Guard>(); }"), "E0513"));
+    // 元组槽位
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "(Guard, int) BadTuple() { return (Make(), 1); }"), "E0513"));
+}
+
+[Test]
+void test_must_dispose_e0513_erasure_casts_and_arguments() {
+    string pre = _mdPreamble() + "void EatObj(object o) { } ";
+    // 向上转型擦除 `[MustDispose]` 身份（object / IDisposable / as / cast）
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U() { object o = Make(); }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U() { using IDisposable d = Make(); }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U() { using var g = Make(); var d = (IDisposable)g; }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U() { using var g = Make(); var d = g as IDisposable; }"), "E0513"));
+    // 作为调用实参传递
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U() { using var g = Make(); EatObj(g); }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U() { EatObj(Make()); }"), "E0513"));
+}
+
+[Test]
+void test_must_dispose_e0513_temp_receiver_binary_and_captures() {
+    string pre = _mdPreamble() + "delegate void Act(); ";
+    // 临时表达式收者（未进 using 即调成员，用完泄漏）
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U() { Make().Ping(); }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "int U() { return Make().Tag; }"), "E0513"));
+    // 字符串拼接 / 插值 / 临时表达式判空
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "string U() { using var g = Make(); return \"g=\" + g; }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "string U() { using var g = Make(); return $\"g={g}\"; }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "bool U() { return Make() != null; }"), "E0513"));
+    // 闭包捕获 / 局部函数捕获 / 方法组捕获
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "Act U() { using var g = Make(); Act a = () => { g.Ping(); }; return a; }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "void U() { using var g = Make(); void Sub() { g.Ping(); } Sub(); }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "Act U() { using var g = Make(); Act a = g.Ping; return a; }"), "E0513"));
+}
+
+[Test]
+void test_must_dispose_e0513_return_using_var_or_this() {
+    string pre = _mdPreamble();
+    // 返回已受 using 管辖的局部变量（离开作用域即 Dispose，调用方拿到已释放实例）
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "Guard Bad() { using var g = Make(); return g; }"), "E0513"));
+    Assert.Equal(true, _hasCode(_mdDiags(pre + "Guard Bad(bool c) { using var g = Make(); return c ? g : Make(); }"), "E0513"));
+    // 在 `[MustDispose]` 类型内部返回 `this`
+    string selfRet = "interface IDisposable { void Dispose(); } "
+                   + "[MustDispose] class SelfG : IDisposable { "
+                   + "    public SelfG Chain() { return this; } "
+                   + "    public void Dispose() { } "
+                   + "}";
+    Assert.Equal(true, _hasCode(_mdDiags(selfRet), "E0513"));
+}
+
+// ── 正例：四种 `using` 形态、连续 `using var _`、工厂返回、`struct`、泛型与跨文件 `partial` ──
+
+[Test]
+void test_must_dispose_valid_using_forms_and_factories() {
+    string src = _mdPreamble()
+        + "Guard FactoryNew() { return new Guard(2); } "
+        + "Guard FactoryForward() { return Make(); } "
+        + "Guard FactoryTernary(bool c) { return c ? Make() : new Guard(3); } "
+        + "Guard FactoryInit() { return new Guard { Tag = 7 }; } "
+        + "int ConsumeAll() { "
+        + "    using (Make()) { } "
+        + "    using (var _ = Make()) { } "
+        + "    using (Guard _ = Make()) { } "
+        + "    using (var g1 = FactoryNew()) { g1.Ping(); } "
+        + "    using (Guard g2 = FactoryForward()) { if (g2 != null) { g2.Ping(); } } "
+        + "    using var _ = Make(); "
+        + "    using Guard _ = FactoryInit(); "
+        + "    using var g3 = FactoryTernary(true); "
+        + "    g3.Ping(); "
+        + "    return g3.Tag; "
+        + "}";
+    var bag = _mdDiags(src);
+    Assert.Equal("", _firstErr(bag));
+}
+
+[Test]
+void test_must_dispose_valid_struct_and_generic_guard() {
+    string src = "interface IDisposable { void Dispose(); } "
+        + "[MustDispose] struct SGuard : IDisposable { "
+        + "    public int V; "
+        + "    public void Ping() { } "
+        + "    public void Dispose() { } "
+        + "} "
+        + "[MustDispose] class GGuard<T> : IDisposable { "
+        + "    public T Item; "
+        + "    public GGuard(T item) { this.Item = item; } "
+        + "    public void Dispose() { } "
+        + "} "
+        + "SGuard MakeS() { return new SGuard(); } "
+        + "GGuard<int> MakeG() { return new GGuard<int>(42); } "
+        + "int Ok() { "
+        + "    using var s = MakeS(); "
+        + "    s.Ping(); "
+        + "    using var g = MakeG(); "
+        + "    return g.Item; "
+        + "}";
+    var okBag = _mdDiags(src);
+    Assert.Equal(0, okBag.ErrorCount());
+
+    var leakStruct = _mdDiags(src + " void BadS() { var s = MakeS(); }");
+    Assert.Equal(true, _hasCode(leakStruct, "E0513"));
+
+    var leakGeneric = _mdDiags(src + " void BadG() { MakeG(); }");
+    Assert.Equal(true, _hasCode(leakGeneric, "E0513"));
+}
+
+[Test]
+void test_must_dispose_partial_class_across_files() {
+    string fileA = "interface IDisposable { void Dispose(); } "
+                 + "partial class PGuard : IDisposable { public void Dispose() { } }";
+    string fileB = "[MustDispose] partial class PGuard { public void Ping() { } } "
+                 + "PGuard OpenP() { return new PGuard(); } "
+                 + "void Ok() { using var p = OpenP(); p.Ping(); }";
+    Assert.Equal(0, _mdMultiDiags(fileA, fileB).ErrorCount());
+
+    string fileBad = "[MustDispose] partial class PGuard { public void Ping() { } } "
+                   + "PGuard OpenP() { return new PGuard(); } "
+                   + "void Bad() { var p = OpenP(); }";
+    Assert.Equal(true, _hasCode(_mdMultiDiags(fileA, fileBad), "E0513"));
+}

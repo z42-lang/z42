@@ -113,9 +113,11 @@ public sealed class MemberCollector {
             } else if (mem is PropertyDecl) {
                 // 接口属性 getter → get_X 方法符号（镜像 C# IEnumerator<T>.Current → get_Current）。
                 PropertyDecl pd = mem as PropertyDecl;
+                Z42Type ipft = table.ResolveTypeP(pd.Type, tp, tpc);
+                MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, ipft, "property", pd.Name, pd.Type.Span);
                 if (pd.HasGet) {
                     string gkey = "get_" + pd.Name;
-                    Z42Type gret = table.ResolveTypeP(pd.Type, tp, tpc);
+                    Z42Type gret = ipft;
                     Z42Type[] gps = new Z42Type[0];
                     var gsig = new Z42FuncType(gps, 0, gret);
                     // carry-iface-null-marks：`?` 标记。方法那条路由 `_methodSymbol` 统一填，
@@ -146,6 +148,12 @@ public sealed class MemberCollector {
                 // `_substSelf` 成接口自身。接口成员恒 public。
                 IndexerDecl id = mem as IndexerDecl;
                 Z42Type idRet = table.ResolveTypeP(id.RetType, tp, tpc);
+                MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, idRet, "indexer", "this[]", id.RetType.Span);
+                int ipi = 0;
+                while (ipi < id.ParamCount) {
+                    MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, table.ResolveTypeP(id.Params[ipi].Type, tp, tpc), "indexer parameter", id.Params[ipi].Name, id.Params[ipi].Type.Span);
+                    ipi = ipi + 1;
+                }
                 if (id.HasGet) {
                     Z42Type[] getPs1 = new Z42Type[id.ParamCount];
                     bool[] getNull = new bool[id.ParamCount];   // carry-iface-null-marks
@@ -273,6 +281,7 @@ public sealed class MemberCollector {
                 FieldDecl fd = mem as FieldDecl;
                 Z42Type ft = table.ResolveTypeP(fd.Type, tp, tpc);
                 this._sc._chkTypeRefT(ft, fd.Type, c.Name, table, fd.Type.Span);   // enforce-class-access：字段类型引用 + E0456
+                MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, ft, "field", fd.Name, fd.Type.Span);
                 bool fconst = Mod.Has(fd.ModFlags, Mod.Const);   // add-const-keyword：const 隐式 static、无存储
                 bool fstatic = Mod.Has(fd.ModFlags, Mod.Static) || fconst;
                 // add-partial-types：跨碎片重复字段 → 报错（同碎片内重复是既有语义，不新增判断）。
@@ -296,6 +305,7 @@ public sealed class MemberCollector {
                 PropertyDecl pd = mem as PropertyDecl;
                 Z42Type pft = table.ResolveTypeP(pd.Type, tp, tpc);
                 this._sc._chkTypeRefT(pft, pd.Type, c.Name, table, pd.Type.Span);   // enforce-class-access：属性类型引用 + E0456
+                MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, pft, "property", pd.Name, pd.Type.Span);
                 bool pfstatic = Mod.Has(pd.ModFlags, Mod.Static);
                 FieldSymbol pfsym = new FieldSymbol(pd.Name, this._sc._vis(pd.ModFlags, "private"), pft, pfstatic, c.Name);
                 pfsym.IsNullable = (pd.Type is NullableType);   // define-null-check-marks：属性同理（D4 的第一条理由正是属性会被读两次）
@@ -347,6 +357,12 @@ public sealed class MemberCollector {
                 IndexerDecl id = mem as IndexerDecl;
                 Z42Type idRet = table.ResolveTypeP(id.RetType, tp, tpc);
                 this._sc._chkTypeRef(idRet, c.Name, table, id.RetType.Span);   // enforce-class-access：索引器返回类型引用
+                MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, idRet, "indexer", "this[]", id.RetType.Span);
+                int cipi = 0;
+                while (cipi < id.ParamCount) {
+                    MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, table.ResolveTypeP(id.Params[cipi].Type, tp, tpc), "indexer parameter", id.Params[cipi].Name, id.Params[cipi].Type.Span);
+                    cipi = cipi + 1;
+                }
                 bool idStatic = Mod.Has(id.ModFlags, Mod.Static);
                 string idvis = this._sc._vis(id.ModFlags, "private");
                 if (id.HasGet) {

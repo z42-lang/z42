@@ -122,6 +122,12 @@ public sealed class ConstructTyper {
         int ti = 0;
         while (ti < n) {
             BoundExpr be = this._tc._expr._bindExpr(te.Elems[ti], env);
+            if (MustDisposeCheck.IsMustDispose(env.Symbols, be.Type())) {
+                this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                    "`[MustDispose]` type `" + Z42Type.DiagName(be.Type())
+                    + "` cannot be stored in a tuple — it must be consumed directly by `using`",
+                    te.Elems[ti].Span);
+            }
             targs[ti] = this._tc._expr._typeToTypeExpr(be.Type(), te.Span);
             ti = ti + 1;
         }

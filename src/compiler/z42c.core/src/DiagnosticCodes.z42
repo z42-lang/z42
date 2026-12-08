@@ -145,6 +145,8 @@ public static class DiagnosticCodes {
     public static string UnsupportedSyntax   = "E0501";
     public static string UnionSwitchNotExhaustive = "E0510";
     public static string InvalidUnionLayout = "E0511";
+    public static string MustDisposeMalformed = "E0512";
+    public static string MustDisposeViolation = "E0513";
 
     // Package / import resolution
     // report-crosspkg-duplicate-type（接线）：**同一个 FQN 被多个依赖包声明**。

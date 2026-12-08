@@ -28,6 +28,12 @@ public sealed partial class ClassDescBuilder {
         if (HandlerRegistry.HasDeprecated(rawMem)) {
             refs = ClassDescBuilder._appendAttrRef(refs, IrDeprecation.Sentinel, HandlerRegistry.DeprecatedMsg(rawMem));
         }
+        if (HandlerRegistry.HasMustDispose(rawMem)) {
+            Decl mdInner = DeclFacts._unwrap(rawMem);
+            if ((mdInner is ClassDecl) && ((mdInner as ClassDecl).Kind == "class" || (mdInner as ClassDecl).Kind == "struct")) {
+                refs = ClassDescBuilder._appendAttrRef(refs, IrMustDispose.Sentinel, "");
+            }
+        }
         // add-static-constructors：类有静态构造器 → 挂 $Cctor 哨兵，载荷 = cctor 的发射函数名（FQ）。
         // 运行期据此决定该类型是否需要「首次使用前初始化」屏障（方案 B），并知道该调哪个函数。
         string cctorFn = this._cctorFuncName(rawMem);

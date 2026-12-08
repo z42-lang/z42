@@ -104,3 +104,47 @@ void test_derived_tostring_override() {
     var argNull = new ArgumentNullException("nil");
     Assert.Equal("ArgumentNullException: nil", argNull.ToString());
 }
+
+[Test]
+void test_operation_canceled_exception_constructors_and_independence() {
+    var def = new OperationCanceledException();
+    Assert.Equal("The operation was canceled.", def.Message);
+    Assert.Null(def.InnerException);
+    Assert.Equal("OperationCanceledException: The operation was canceled.", def.ToString());
+
+    var custom = new OperationCanceledException("task canceled");
+    Assert.Equal("task canceled", custom.Message);
+
+    var cause = new InvalidOperationException("socket closed");
+    var wrapped = new OperationCanceledException("aborted", cause);
+    Assert.Equal("aborted", wrapped.Message);
+    Assert.NotNull(wrapped.InnerException);
+    Assert.Equal("socket closed", wrapped.InnerException.Message);
+
+    // TimeoutException and OperationCanceledException remain sibling Exception subclasses.
+    bool caughtCanceled = false;
+    bool caughtTimeout = false;
+    try {
+        throw new TimeoutException("deadline exceeded");
+    } catch (OperationCanceledException e) {
+        caughtCanceled = true;
+    } catch (TimeoutException e) {
+        caughtTimeout = true;
+    }
+    Assert.False(caughtCanceled);
+    Assert.True(caughtTimeout);
+}
+
+[Test]
+void test_aggregate_exception_single_arg_overload() {
+    Exception[] inners = new Exception[]{
+        new OperationCanceledException("c1"),
+        new TimeoutException("t2"),
+    };
+    var agg = new AggregateException(inners);
+    Assert.Equal("One or more errors occurred.", agg.Message);
+    Assert.Equal(2, agg.InnerExceptions.Length);
+    Assert.Equal("c1", agg.InnerExceptions[0].Message);
+    Assert.Equal("t2", agg.InnerExceptions[1].Message);
+    Assert.Equal("AggregateException: One or more errors occurred. (2 inner)", agg.ToString());
+}

@@ -371,6 +371,11 @@ public sealed partial class ClassDescBuilder {
             cd2.Attrs = ClassDescBuilder._appendAttrRef(cur, IrBaseRef.Sentinel, baseRefSpell);
             cd2.AttrCount = cd2.Attrs.Length;
         }
+        if (ctd != null && ctd.IsMustDispose && !IrMustDispose.Has(cd2.Attrs, cd2.AttrCount)) {
+            IrAttrRef[] curMd = cd2.Attrs == null ? new IrAttrRef[0] : cd2.Attrs;
+            cd2.Attrs = ClassDescBuilder._appendAttrRef(curMd, IrMustDispose.Sentinel, "");
+            cd2.AttrCount = cd2.Attrs.Length;
+        }
         cd2.StaticFields = sfields; cd2.StaticFieldCount = sfcount;
         if (ctd != null && ctd.InterfaceCount > 0) {   // TYPE 接口块（zbc 1.20：FQ 名，镜像 C# InterfaceTypeName→QualifyClassName）
             // add-reflection-transitive-interfaces：展开间接继承（IB:IA → 类含 IA）。

@@ -50,10 +50,12 @@ public sealed partial class StubCollector {
                     while (p < dd.ParamCount) {
                         ps[p] = sv.ResolveTypeP(dd.Params[p].Type, dd.TypeParams.Names, dd.TypeParams.Count);
                         this._sc._chkTypeRef(ps[p], "", sv, dd.Params[p].Type.Span);
+                        MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, sv, ps[p], "delegate parameter", dd.Params[p].Name, dd.Params[p].Type.Span);
                         p = p + 1;
                     }
                     Z42Type dret = sv.ResolveTypeP(dd.RetType, dd.TypeParams.Names, dd.TypeParams.Count);
                     this._sc._chkTypeRef(dret, "", sv, dd.RetType.Span);
+                    MustDisposeCheck.CheckContained(this._sc.Diags, sv, dret, dd.RetType.Span);
                     table.Delegates.Put(dkey, new Z42FuncType(ps, dd.ParamCount, dret));
                     // access-top-scope：仅显式 private/protected 时在**表内实例**上记声明事实（同 enum 口径）。
                     // 匿名函数类型 / 导入重建实例三字段恒空 ⇒ CheckTypeRef 一律放行，零回归面。
@@ -487,6 +489,10 @@ public sealed partial class StubCollector {
                     if (HandlerRegistry.HasRecord(cu.Decls[i])) {
                         Z42ClassType ctr = table.ClassesByFqn.Get(declFqn) as Z42ClassType;
                         if (ctr != null) { ctr.IsRecord = true; }
+                    }
+                    if (HandlerRegistry.HasMustDispose(cu.Decls[i])) {
+                        Z42ClassType ctm = table.ClassesByFqn.Get(declFqn) as Z42ClassType;
+                        if (ctm != null) { ctm.IsMustDispose = true; }
                     }
                 }
             }

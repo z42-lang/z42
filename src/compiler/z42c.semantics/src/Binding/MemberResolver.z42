@@ -83,6 +83,11 @@ public sealed partial class MemberResolver {
         BoundExpr nsm = this._bindNestedStaticMember(m, env); if (nsm != null) { return nsm; }   // `Outer.Inner.X` / `Outer.Kind.B` / 外层体内 `Inner.X`
         BoundExpr target = this._tc._expr._bindExpr(m.Target, env);
         Z42Type tt = target.Type();
+        if (MustDisposeCheck.IsMustDispose(env.Symbols, tt) && !(target is BoundIdent)) {
+            this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                "temporary value of `[MustDispose]` type `" + Z42Type.DiagName(tt)
+                + "` must be bound in a `using` statement before accessing `" + m.Name + "`", m.Span);
+        }
         return this._bindInstanceMember(m, target, tt, env);
     }
 
@@ -97,6 +102,11 @@ public sealed partial class MemberResolver {
     // 见 `OverloadBinder._resolveOverloadCands`。
     [Suppress("style.fnLinesHard", "117 body lines；拆分见 code-organization.md")]
     private BoundExpr _bindInstanceMemberCall(MemberExpr mem, BoundExpr recv, Z42Type rt, BoundExpr[] args, int argCount, Expr[] rawArgs, TypeEnv env, Span sp, CallExpr call) {
+        if (MustDisposeCheck.IsMustDispose(env.Symbols, rt) && !(recv is BoundIdent)) {
+            this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                "temporary value of `[MustDispose]` type `" + Z42Type.DiagName(rt)
+                + "` must be bound in a `using` statement before calling `" + mem.Name + "`", sp);
+        }
         // define-null-check-marks D5：`Expect("理由")` intrinsic —— 空检查义务的唯一显式逃生口。
         //
         // 挂在这里是因为**所有接收者种类**（类 / 接口 / 基元 / 懒加载 stub / Unknown）都汇聚到
@@ -538,6 +548,10 @@ public sealed partial class MemberResolver {
             if (mg != null && mg.Signature != null) {
                 this._tc._access.CheckAccess(mg.Visibility, mg.ContainingTypeName, env, env.Symbols, "method", m.Name, m.Span);   // enforce-access-control
                 this._tc._access.CheckDeprecatedM(mg, m.Name, m.Span);   // add-deprecated-directive
+                if (target != null && MustDisposeCheck.IsMustDispose(env.Symbols, target.Type())) {
+                    this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                        "cannot capture `[MustDispose]` receiver of type `" + Z42Type.DiagName(target.Type()) + "` in a method group delegate", m.Span);
+                }
                 BoundMethodGroup bmg = new BoundMethodGroup(target, ct.Name(), m.Name, mg.Signature, m.Span);
                 bmg.OwnerCt = ct;
                 return bmg;

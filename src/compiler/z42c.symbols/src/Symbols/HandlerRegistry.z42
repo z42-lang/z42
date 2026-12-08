@@ -64,7 +64,8 @@ public static class HandlerRegistry {
             || HandlerRegistry.IsSuppressDirective(name)
             || HandlerRegistry.IsDeprecatedDirective(name)
             || HandlerRegistry.IsRecordDirective(name)
-            || HandlerRegistry.IsMethodImplDirective(name);
+            || HandlerRegistry.IsMethodImplDirective(name)
+            || HandlerRegistry.IsMustDisposeDirective(name);
     }
 
     // PR3c：`[Suppress("Id","reason")]` directive 识别（AnalyzerDriver 读，不持久化）。保留名，用户不可
@@ -125,6 +126,21 @@ public static class HandlerRegistry {
         int a = 0;
         while (a < ad.AttrCount) {
             if (HandlerRegistry.IsRecordDirective(ad.Attrs[a].Name)) { return true; }
+            a = a + 1;
+        }
+        return false;
+    }
+
+    public static bool IsMustDisposeDirective(string name) {
+        return name == "MustDispose";
+    }
+
+    public static bool HasMustDispose(Decl rawMem) {
+        if (!(rawMem is AttributedDecl)) { return false; }
+        AttributedDecl ad = rawMem as AttributedDecl;
+        int a = 0;
+        while (a < ad.AttrCount) {
+            if (HandlerRegistry.IsMustDisposeDirective(ad.Attrs[a].Name)) { return true; }
             a = a + 1;
         }
         return false;
