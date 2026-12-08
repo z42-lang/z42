@@ -22,6 +22,13 @@ VM 装配调试组件后，解释器在进入函数时选择带停点的执行�
 
 `DebugStop::step` 恢复当前线程，并根据 `z42::host::StepMode` 选择下一处源码停点。进入允许停在被调函数，越过等待当前帧或更外层帧，跳出等待更外层帧。没有源码映射的指令会跳过。命中常规断点会结束这次单步，线程执行结束或会话断开时也会清理计划。
 
+## 功能索引
+
+| 功能 | 入口 / 文件 |
+|---|---|
+| 纯 C ABI 组件入口 | `z42_debugger_init`（`src/component.rs`） |
+| 断点绑定与调试会话 | `DebugSession` / `DebugStop`（行断点、单步 `StepMode`、单线程与全线程暂停、寄存器与栈快照） |
+
 ## 如何测试验证
 
 在 `src/runtime` 运行 `cargo test -p z42-debugger`。
@@ -36,3 +43,7 @@ Z42_TEST_DYNAMIC_DEBUGGER=1 Z42_NATIVE_PATH="$(realpath ../../artifacts/build/ru
   cargo z42-test-dyn -p z42-debugger --features z42-interp/shared-core \
   --test interpreter_stop
 ```
+
+## 关联文档
+
+- [组件化运行时](../../../../docs/internals/src/runtime/componentized-runtime.md) · [运行时模块边界](../../../../docs/internals/src/runtime/module-boundaries.md) · [诊断与性能分析](../../../../docs/internals/src/runtime/diagnostics.md)

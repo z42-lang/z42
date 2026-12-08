@@ -6,6 +6,10 @@ Deterministic 伪随机数生成器（PCG-XSH-RR 64→32 输出）。Seed 后输
 
 **不是 CSPRNG**：安全场景用 `z42.crypto` 的 `SecureRandom`。
 
+## 功能索引
+
+公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/random.md)（由源码 `///` 生成）；核心入口为 `Std.Random.Random`（`src/Random.z42`）。
+
 ## 核心文件
 | 文件 | 职责 |
 |------|------|

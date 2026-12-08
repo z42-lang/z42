@@ -6,6 +6,10 @@
 **引擎**：backtracking NFA（同 Python/Java/JS）。简单、覆盖 90% 用例；
 pathological pattern（`(a+)+x` 类）下可能指数时间 — 详 `docs/reference/src/stdlib/regex.md`。
 
+## 功能索引
+
+公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/regex.md)（由源码 `///` 生成）；核心入口为 `Std.Regex.Regex`（`Compile` / `IsMatch` / `Find` / `FindAll` / `Replace` / `Split`）、`Std.Regex.Match` 与 `Std.RegexException`。
+
 ## 核心文件
 | 文件 | 职责 |
 |------|------|

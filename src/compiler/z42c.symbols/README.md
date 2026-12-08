@@ -24,7 +24,7 @@
 - [self-hosting](../../../docs/internals/src/compiler/self-hosting.md)
 - [架构总览：类型解析](../../../docs/internals/src/compiler/architecture.md#接口类型解析)
 
-## 验证
+## 如何测试验证
 
 [`tests/interface-resolution/z42.toml`](tests/interface-resolution/z42.toml) 覆盖接口的外围作用域、限定名、using / prelude、泛型实参与别名，以及查询间符号表变化。完整门禁使用仓库根的 `./xtask test`。
 
