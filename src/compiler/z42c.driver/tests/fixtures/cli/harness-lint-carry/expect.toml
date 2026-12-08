@@ -1,13 +1,20 @@
 desc = "z42.harness 携带的 lint 插件（z42.harness.lint）零配置自动生效：环境域标准库携带 → H0002 混贴注解；[lints] 可关（见 README）"
 
-# ① 零 [plugins]、零 [dependencies]：经 ambient stdlib 携带链自动获得，H0002 报出
+# ① 零 [plugins]、零 [dependencies]：经 ambient stdlib 携带链自动获得，z42c 与 z42b 两条入口均报 H0002
 [[step]]
 args = ["build", "z42.z42.toml", "--release"]
 env = { Z42_PLUGINS = "{plugins}" }
 exit = 0
 output_contains = ["H0002", "被顶掉——只保留你真正想要的那个注解"]   # 后段来自宿主 internal 成员（plugin-internal-access）
 
-# ② [lints] "H0002" = "none" ⇒ 不再报（携带 analyzer 与显式的同权受管）
+[[step]]
+tool = "z42b"
+args = ["build", "z42.z42.toml"]
+env = { Z42_PLUGINS = "{plugins}" }
+exit = 0
+output_contains = ["H0002", "被顶掉——只保留你真正想要的那个注解"]
+
+# ② [lints] "H0002" = "none" ⇒ 两条入口均不再报（携带 analyzer 与显式的同权受管）
 [[step]]
 tool = "copy"
 from = "variants/off.z42.toml"
@@ -18,3 +25,10 @@ args = ["build", "z42.z42.toml", "--release"]
 env = { Z42_PLUGINS = "{plugins}" }
 exit = 0
 stdout_not_contains = ["H0002"]
+
+[[step]]
+tool = "z42b"
+args = ["build", "z42.z42.toml"]
+env = { Z42_PLUGINS = "{plugins}" }
+exit = 0
+output_not_contains = ["H0002"]

@@ -195,7 +195,8 @@ public sealed class BuildSession {
         // ④ [plugins] → 编译器侧插件 zpkg 路径（工程 path / 源集条目由 AnalyzerChild 代建；定位、清单校验、验头
         //    在 `PluginResolution`，与 z42c 共用）。只带 hook 位的插件归 z42b 的 hook 加载，这里跳过；一个编译器侧
         //    插件都没有 → null。deps-plugin-routing（④前置）：[dependencies] 分流解析一次——routedNames = 全位
-        //    （含 hook-only，供 ⑤ 豁免与 E0497 白名单排除），编译器侧位并入 azPaths。失败在此报。
+        //    （含 hook-only，供 ⑤ 豁免与 E0497 白名单排除），编译器侧位并入 azPaths。依赖闭包里 lib 携带的编译器侧
+        //    插件经 `PluginCarry.CollectCarried` 并入 azPaths（与 z42c 同源）。失败在此报。
         string[] routedNames = null; string[] routedPaths = null; int[] routedCaps = null;
         if (!PluginResolution.TryRouteDeps(pm, o.ProjectDir, libs, libsN, rep, ref routedNames, ref routedPaths, ref routedCaps)) {
             return BuildSession._fail(BuildExit.BuildError);
@@ -208,6 +209,13 @@ public sealed class BuildSession {
         }
         string[] routedAz = PluginResolution.CompilerSide(routedPaths, routedCaps);
         if (routedAz.Length > 0) { azPaths = BuildSession._mergePaths(azPaths, routedAz); }
+        string[] carryNames = null; string[] carryPaths = null; int[] carryCaps = null;
+        if (!PluginCarry.CollectCarried(pm, libs, libsN, rep, ref carryNames, ref carryPaths, ref carryCaps)) {
+            return BuildSession._fail(BuildExit.BuildError);
+        }
+        string[] carryAz = PluginResolution.CompilerSide(carryPaths, carryCaps);
+        if (carryAz.Length > 0) { azPaths = BuildSession._mergePaths(azPaths, carryAz); }
+        bool carryHasGen = BuildSession._hasGeneratorCap(carryCaps);
         // ⑤ 声明的依赖必须在解析域里（此前 z42b 路径把解析域下所有 zpkg 都当成已声明，这条从不触发）。
         //    deps-plugin-routing：插件包条目（读头自述）从检查里摘出去——它们经插件目录 / .zpkg path
         //    解析进工具链、不在运行期解析域（④ 前置的 routedNames；污染拦截也在那里）。
@@ -232,9 +240,10 @@ public sealed class BuildSession {
             }
             declared[dn] = dname; dn = dn + 1;
         }
-        // Reuse per-file IR only; package checks and diagnostics still run on every build.
+        // Reuse per-file IR only; package checks, analyzers, and diagnostics still run on every build.
+        // Carried analyzer-only plugins (such as z42.harness.lint) never alter AST or IR, so IR reuse stays active.
         BuildSessionIncremental incremental = BuildSessionIncremental.Prepare(o, kn, srcs, texts, hashes,
-            libs, libsN, tier, azPaths != null || routedNames != null || pm.PluginCount > 0);
+            libs, libsN, tier, routedNames != null || pm.PluginCount > 0 || carryHasGen);
         CompilationUnit[] cus = incremental != null ? incremental.Prep.Cus : null;
         if (incremental == null) { cus = BuildSession._parseSources(texts, srcs, kn); }
         CompileInputs inp = new CompileInputs();
@@ -357,6 +366,16 @@ public sealed class BuildSession {
         int j = 0;
         while (j < depPaths.Length) { r[a + j] = depPaths[j]; j = j + 1; }
         return r;
+    }
+
+    private static bool _hasGeneratorCap(int[] caps) {
+        if (caps == null) { return false; }
+        int i = 0;
+        while (i < caps.Length) {
+            if ((caps[i] & PluginCaps.Generator) != 0) { return true; }
+            i = i + 1;
+        }
+        return false;
     }
 
     // 代建一个 `[plugins]` 条目指向的插件工程（清单已由 `PluginResolution.PlanEntries` 校验过）：AnalyzerChild
