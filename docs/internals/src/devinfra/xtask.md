@@ -22,7 +22,7 @@
 | `test` | 跑用例，按「契约属于谁」分：`e2e` / `stdlib` / `compiler` / `toolchain` / `runtime` / `app` / `docs`，外加 `changed`、`list`；裸 `test [--no-build] [--skip …]` = 完整 GREEN gate（见[怎么跑测试](testing.md)、[测试门禁](test-gate.md)）|
 | `check` | 静态检查与 xtask 自身契约回归：每个叶子一个子命令（`check -h` 列出），`check docs` / `check xtask` 是聚合；不带名字时每项各跑一次并汇总。登记表是 `scripts/src/test/check/registry.z42`，进 GREEN 的叶子同时也是 stage，见[怎么跑测试](testing.md) |
 | `bench` | 基准、`check` 判定夹具及 `criterion-report`、原生 VM `vm`；裸 `bench` = e2e 场景（见[性能基准与回归门禁](benchmarking.md)）|
-| `setup` | 准备本机：裸 `setup [--os android\|ios\|wasm] [--force]` = 安装，`setup vscode` = 编辑器扩展，`setup check` = 只读在场校验（见 §6）|
+| `setup` | 准备本机：裸 `setup [--os android\|ios\|wasm] [--force]` = 安装，`setup vscode` = 编辑器扩展，`setup check` = 只读在场校验（见 §7）|
 | `profile` | 对单个 `.z42` 脚本做 cpu / heap / threads / e2e 剖析 |
 | `clean` | 删构建产物（`tests` / `bench` / `intermediate` / `all`，默认删生产 cache/dist；各自删什么见[产物目录布局](artifacts-layout.md) §4）|
 | `layout` | 打印产物布局路径：无参列出全部 `key  path`，`layout <key>` 只打印一条（给 CI / 脚本查询，见[产物目录布局](artifacts-layout.md)）|
@@ -30,16 +30,40 @@
 
 > `build regen` 这个命令名不存在——golden 基线重生现在是 `build test`。
 
-## 2. 为什么用 z42 写
+## 2. 三层委派原则：CI → xtask → SDK 工具
+
+仓库的工程自动化遵循单向的三层委派：
+
+```mermaid
+graph LR
+    CI["CI workflows / actions<br/>（调度、矩阵、缓存、产物传递）"] -->|调用统一命令| XT["xtask<br/>（仓库级编排、规划、门禁汇总）"]
+    XT -->|委派通用构建 / 测试 / 打包| SDK["SDK 工具：z42 / z42b / z42c<br/>（面向所有 z42 项目的通用机制）"]
+```
+
+- **CI 尽量调用 `xtask`**：workflow YAML 与复合 action 只负责 runner 分配、矩阵拆分、缓存与 artifact 传递，
+  所有构建、测试、校验、打包、发版与分析逻辑都落成 `xtask <cmd>`。开发者在本地可以直接跑同一条命令复现与
+  验证，避免「只活在 CI inline shell 里的逻辑」与本地体验分裂。
+- **`xtask` 尽量调用 SDK 工具（`z42` / `z42b` / `z42c`）**：编译、工程/workspace 构建、发布打包、测试与基准单元的
+  发现和执行、清单校验、文档提取等通用能力优先由 SDK 工具承担，而不是在 `scripts/` 里维护平行实现。
+  当 `xtask` 为绕开 SDK 缺口不得不自己拼流程时（例如批量编译、并行测试调度、发布闭包完整性检查），应持续把
+  该能力下沉进 `z42b` / `z42c`——仓库自身就是 SDK 最大的 dogfooding 现场。
+- **保留在上层的合理边界**：
+  - **冷启动与自举破环**：下载上一版 nightly 种子（`setup-z42-sdk` / `install-z42`）、启动 `.github/ci/xtask` 垫片，
+    以及 `z42c` ⇄ `z42.package` 等跨代破环步骤无法交由尚未建好的当前 SDK 自身完成。
+  - **Rust 运行时构建图**：`src/runtime` 由 Cargo 驱动，多平台 target / feature / profile 与静态库图由 `xtask` 编排。
+  - **CI 基础设施**：runner 获取、Swatinem `rust-cache`、GitHub Actions artifact 传递与分支保护聚合门（`ci-ok`）
+    属于平台编排层。
+
+## 3. 为什么用 z42 写
 
 | 决策 | 选择 | 理由 |
 |---|---|---|
 | 实现语言 | z42（不是 bash / cargo-xtask） | dogfooding：工具链本身是语言与 stdlib 最大的真实用例（`Std.Cli`/`Std.IO`/`Std.Toml`/`Std.Process` 都被它压出来的）；跨平台无 shell 方言差 |
 | 命令路由 | `Std.Cli` 的 `SubcommandRouter` 树 | 每层的 `-h` 由树自动渲染；命令面是数据结构，可静态审阅 |
-| 工具链选择 | 全局 `--toolchain <dir>` → 环境变量 `Z42_HOME` | 一处声明、处处生效，命令实现不必逐个透传参数（见 §4）|
+| 工具链选择 | 全局 `--toolchain <dir>` → 环境变量 `Z42_HOME` | 一处声明、处处生效，命令实现不必逐个透传参数（见 §5）|
 | 运行形态 | 原生 apphost 可执行（仓库根 `./xtask`，内嵌 launcher + `xtask.zpkg`）| 单文件、不依赖 PATH 上的 launcher；与用户发布自己的 app 走同一套 apphost 机制 |
 
-代价是**自举依赖**：编 xtask 需要 z42c 和 stdlib，而它们又由 xtask 编排构建（见 §5）。
+代价是**自举依赖**：编 xtask 需要 z42c 和 stdlib，而它们又由 xtask 编排构建（见 §6）。
 
 依赖面：`Std.*` 不列，按名从 `Z42_LIBS` 解析；编译器域的 `Z42.Project` / `Z42.Build` 声明为 SDK 库
 （`{ version = "*", deploy = "sdk" }`，见 [z42-toml.md](https://z42-lang.github.io/z42/reference/toolchain/z42-toml.html)）。xtask 本来就
@@ -58,7 +82,7 @@ publish 每次都过一遍 z42c 的增量编译：改了什么重编什么，全
 **不需要先 `z42 build`**，也不存在「zpkg 已存在就跳过编译」的短路——publish 见到既有产物照样过
 增量编译，否则会把旧 payload 重新签一遍而人不知情。
 
-## 3. CLI 分发：命令即类，就近声明
+## 4. CLI 分发：命令即类，就近声明
 
 命令树用 `Std.Cli` 的声明式 `Command` 搭（API 见 [z42.cli](https://z42-lang.github.io/z42/reference/stdlib/cli.html)）：
 一个命令一个类，参数是贴了 `[Option]` / `[Argument]` 的字段，动作是 `Run()`，层级由父命令在构造器里
@@ -101,7 +125,7 @@ scripts/src/profile/command.z42     profile 族（实现 → profile/profile.z42
 **加一个命令** = 在领域目录写一个 `Command` 子类，并在父命令的构造器里 `AddCommand` 一行。
 namespace 扁平（全仓 `Z42Xtask`）、工程 `include = ["**/*.z42"]` 递归收录，所以放在哪个目录都不需要改 import。
 
-## 4. `--toolchain` / `Z42_HOME` 的作用范围
+## 5. `--toolchain` / `Z42_HOME` 的作用范围
 
 设了之后，**所有**解析「用哪套 z42c / stdlib / z42vm」的路径函数（`_toolchainDir` →
 `_toolchainDriverHome` / `_toolchainLibs`）都优先取该目录，否则回落 build-tree
@@ -118,7 +142,7 @@ namespace 扁平（全仓 `Z42Xtask`）、工程 `include = ["**/*.z42"]` 递归
 消费端按「`programs/` 与 `bin/z42vm` 在不在」守卫：managed 布局的 `Z42_HOME` 不符 SDK-toolchain
 形状时**自动回落 build-tree**，不会错位地拿一个不完整的根当种子。
 
-## 5. 自举链路：冷启动一次，此后越滚越新
+## 6. 自举链路：冷启动一次，此后越滚越新
 
 ```mermaid
 graph TD
@@ -142,7 +166,7 @@ graph TD
 
 为什么种子必须存在、新语法为什么要晚一个 nightly 才能用，见[编译器自举](../compiler/self-hosting.md)。
 
-## 6. `setup`：依赖的两层模型
+## 7. `setup`：依赖的两层模型
 
 工具链依赖按「没有它，那个平台的构建/测试能不能跑」分两层：
 
@@ -171,7 +195,7 @@ graph TD
 `ANDROID_NDK_HOME` / `ANDROID_HOME` 可覆盖）并注入给它起的 cargo-ndk / gradle 子进程；`setup --os android`
 装完打印的 export 只给在 xtask 之外直接调这些工具的人用。
 
-## 7. 边界
+## 8. 边界
 
 - **冷启动依赖网络**：fresh checkout 无种子时必须能下载 nightly（CI 的全新 runner 同理）。
 - **格式漂移窗口**：zbc/zpkg 格式 bump 之后，旧 nightly 种子读不了新产物，要等新 nightly 发布。
@@ -179,5 +203,6 @@ graph TD
   这些子进程一律经 `_z42Proc(exe, libs)` 建（z42b 用 `_z42bProc(vm, libs)`，另挂编译器包 probing；z42c driver 用
   `_z42cProc(vm, libs, driver)`，driver 住在 `<sdk>/programs/z42c/` 时设 `Z42_HOME=<sdk>`）——`Z42_LIBS` /
   `Z42_PROBING_PATHS` 不在调用点手写，GREEN 的 `proc-env` 门守着（见[测试门禁](test-gate.md)）。
-- `src/toolchain/builder/`（z42b）目前承担单-bundle 测试执行（见[测试流水线两层模型](test-pipeline.md)），
-  **不**承担 build 编排；构建编排仍全在 xtask。
+- **`xtask` 与 `z42b` 的分工**：`src/toolchain/builder/`（`z42b`）承担面向用户的工程 / workspace 级
+  `build` / `publish` / `test` / `bench` / `clean` / `export` / `new`；`xtask` 只承担仓库级编排
+  （多 workspace 自举、跨平台 runtime 打包、CI 规划与门禁汇总），具体测试两层分工见[测试流水线两层模型](test-pipeline.md)。

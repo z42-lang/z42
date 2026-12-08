@@ -41,7 +41,7 @@
 ## 设计约定
 
 - **用例归属与选测**：新增用例按[测试用例组织规范](../../docs/internals/src/devinfra/test-layout.md#1-用例放哪)选择目录、形态和本地执行器；修改 workflow 时分别核对[构建前提、测试与发布边界](../../docs/internals/src/devinfra/ci.md#构建测试与发布的选择边界)，工程归属与用例能力不在 YAML 里另抄一份名单。
-- **统一入口**：workflow 只调 `xtask <cmd>`，不在 yaml 里硬编码构建 / 测试命令。
+- **三层委派（CI → xtask → SDK 工具）**：workflow 只负责 runner 调度、矩阵、缓存与产物传递，所有构建 / 测试 / 校验 / 打包 / 发版逻辑统一经 `xtask <cmd>` 调用（便于本地复现），再由 `xtask` 委派给 SDK 工具（`z42` / `z42b` / `z42c`），详见[xtask 设计](../../docs/internals/src/devinfra/xtask.md)。
 - **空 PR**：真实 Git 差异为空时不申请宿主、工具链或测试资产，仅保留轻量检测和 `ci-ok`。有改动的 draft PR、全量回退与累计 SDK 发布继续验证。
 - **性能类别**：`flows.toml` 分开选择脚本 micro、Rust VM、集成 A/B；只选 VM 时不构建 z42 工具链。
 - **测试基线**：CI 与本地共享不可变流程计划；PR 与 main 的基线、累计验证和保守回退见[流程规划](../../docs/internals/src/devinfra/flows.md)。发布范围另按 nightly 的累计 SDK 差异判定。
