@@ -92,8 +92,7 @@ void _plComponentLibraries(_PkgLayout L, string rid) {
     foreach (var stem in _rtStems(_root(), rid)) {
         L.HasFile("native/" + _componentLibrary(stem));
     }
-    string pattern = rid.StartsWith("windows-") ? "std-*.dll" : (rid.StartsWith("macos-") ? "libstd-*.dylib" : "libstd-*.so");
-    L.Expect(Path.Glob(L.P("native"), pattern).Length == 1, "matching shared Rust std", "missing or ambiguous");
+    L.Expect(Path.Glob(L.P("native"), _stdPatternForRid(rid)).Length == 1, "matching shared Rust std", "missing or ambiguous");
 }
 
 void _plRuntimeIos(_PkgLayout L, string rid) {
@@ -114,7 +113,7 @@ void _plRuntimeAndroid(_PkgLayout L, string rid) {
     L.HasFile("native/libz42_interp.so");
     if (_componentTargetHasJit(rid)) { L.HasFile("native/libz42_jit.so"); }
     L.HasFile("native/libz42_compression.so");
-    L.Expect(Path.Glob(L.P("native"), "libstd-*.so").Length == 1, "Android matching shared std", "missing or ambiguous");
+    L.Expect(Path.Glob(L.P("native"), _stdPatternForRid(rid)).Length == 1, "Android matching shared std", "missing or ambiguous");
     L.HasFile("native/libz42.so");
     L.HasFile("native/libz42.a");
     _plRuntimeHeaders(L, "native/include");

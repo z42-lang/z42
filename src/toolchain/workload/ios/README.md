@@ -32,12 +32,10 @@ try vm.runApp("app.zpkg")
 ```bash
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
 ./xtask build stdlib
-./xtask test app ios build          # xcframework（ios-arm64 + simulator + macos-arm64 slice）
-./xtask test app ios assets         # fixtures + stdlib
+./xtask test app ios                 # bundle + assets，再在模拟器上跑
 ```
 
-产物在宿主工程副本 `artifacts/intermediate/toolchain/workload/ios/host/`（不写本目录）：
-`Z42VM.xcframework/`、`Resources/stdlib/*.zpkg`。
+分步时，`test app ios bundle` 先把原生 runtime 建成 runtime pack（`artifacts/intermediate/toolchain/workload/ios/runtime/native/`，模拟器 + macOS host 切片），再由 z42b 连同嵌入语料铺进宿主工程；`test app ios assets` 放 R1–R7 夹具与 stdlib。宿主工程副本在 `artifacts/intermediate/toolchain/workload/ios/host/`（不写本目录）：`Z42VM.xcframework/`、`Resources/stdlib/*.zpkg`。`test app ios build` 只建 runtime pack，切片是全部三个（真机 + 模拟器 + macOS host）。
 
 模拟器选择 JIT：`Z42VM(..., execMode: .jit)`；运行时提供独立 `libz42_jit.a` / `z42_jit.framework`。真机请求 JIT 明确报错。
 
