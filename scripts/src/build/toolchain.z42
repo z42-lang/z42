@@ -10,9 +10,6 @@ namespace Z42Xtask;
 
 using Std.IO;
 using Std.Time;
-using Std.Collections;
-using Z42.Package;
-using Z42.IR;
 
 // Ensure the toolchain build prereqs (z42vm + stdlib + self-contained z42c.driver) EXIST — build only what's
 // missing. Unlike `_buildCompiler`, this does NOT force a z42c `--workspace` rebuild on a warm tree:
@@ -99,73 +96,10 @@ string _ensureTestAgent(string root) {
 }
 
 // ── build toolchain ──────────────────────────────────────────────────────────
-// Validate the managed closure rooted at the app, plus colocated native libraries.
-// Other applications may share dist; unrelated managed packages are not payload members.
-bool _payloadRelative(string name) {
-    if (name.Length == 0 || name.StartsWith("/") || name.Contains(":") || name.Contains("\\")) { return false; }
-    foreach (var part in name.Split("/")) {
-        if (part.Length == 0 || part == "." || part == "..") { return false; }
-    }
-    return true;
-}
-
-int _payloadMissing(string distDir, string payloadDir, string projName) {
-    List<string> queue = new List<string>();
-    queue.Add(projName + ".zpkg");
-    StrMap seen = new StrMap();
-    int cursor = 0;
-    int missing = 0;
-    while (cursor < queue.Count) {
-        string name = queue[cursor]; cursor = cursor + 1;
-        if (!_payloadRelative(name) || Path.GetFileName(name) != name || !name.EndsWith(".zpkg")) {
-            throw new Exception("unsafe payload dependency: " + name);
-        }
-        if (!seen.TryAdd(name, "")) { continue; }
-        string source = Path.Join(distDir, name);
-        if (!File.Exists(source)) {
-            if (cursor == 1) { throw new Exception("missing payload application: " + source); }
-            continue; // SDK/shared dependencies stay external, as in z42b publish.
-        }
-        ZpkgInfo info = ZpkgReader.Open(File.ReadAllBytes(source), source);
-        if (info == null || info.Name + ".zpkg" != name) { throw new Exception("invalid payload package: " + source); }
-        if (cursor != 1 && !File.Exists(Path.Join(payloadDir, name))) {
-            ConsoleError.WriteLine("  ✗ payload missing dependency: " + name); missing = missing + 1;
-        }
-        if (!info.Packed) {
-            foreach (var rel in ZpkgReader.ReadIndexedZbcRels(info)) {
-                if (!_payloadRelative(rel)) { throw new Exception("unsafe payload member: " + rel); }
-                if (!File.Exists(Path.Join(payloadDir, rel))) { missing = missing + 1; }
-            }
-        }
-        queue.AddRange(ZpkgReader.ReadDependencies(info));
-    }
-    foreach (var name in Directory.Enumerate(distDir)) {
-        if ((name.EndsWith(".dylib") || name.EndsWith(".so") || name.EndsWith(".dll"))
-            && File.Exists(Path.Join(distDir, name)) && !File.Exists(Path.Join(payloadDir, name))) {
-            ConsoleError.WriteLine("  ✗ payload missing native library: " + name); missing = missing + 1;
-        }
-    }
-    return missing;
-}
-
-int _assertPayloadComplete(string root, string tomlPath) {
-    string abs = _absToml(root, tomlPath);
-    string distDir = _toolchainDistDir(root, tomlPath);
-    string payloadRel = _tomlField(abs, "platform.desktop.payload", "");
-    if (payloadRel.Length == 0) { return 0; }   // legacy flat：zpkg 原地嵌入，无 payload 目录
-    string projName = _tomlField(abs, "project.name", "");
-    string payloadDir = Path.GetDirectoryName(Path.Join(_desktopPublishDir(root, tomlPath), payloadRel));
-    if (!Directory.Exists(distDir) || !Directory.Exists(payloadDir)) {
-        ConsoleError.WriteLine("  ✗ payload 完整性: 目录不存在 (dist=" + distDir + " payload=" + payloadDir + ")");
-        return 1;
-    }
-    return _payloadMissing(distDir, payloadDir, projName) > 0 ? 1 : 0;
-}
-
 // Publish the toolchain apphosts (launcher / z42b / z42d / z42i + z42c) → each toml's publish_dir. Auto-builds
 // workloads first (launcher depends on them). z42b compiled first since it publishes the others. Every
-// output/publish location is read from the component toml. 这是 SDK 的全部编译步骤 —— `package dev-sdk` 只把
-// 这些产物组装起来。
+// output/publish location is read from the component toml. Payload closure completeness is verified natively
+// inside `z42b publish` (`_pubVerifyPayload`). 这是 SDK 的全部编译步骤 —— `package dev-sdk` 只把这些产物组装起来。
 int _buildToolchain() {
     string root = _root();
     Stopwatch sw = _procStart("build toolchain (apphosts via publish)");
@@ -193,14 +127,10 @@ int _buildToolchain() {
         _vNormal("  publish: " + toml + " → " + pubDir);
         c = _z42bPublish(vm, z42bZpkg, libs, apphostStub, toml, rid, pubDir);
         if (c != 0) { ConsoleError.WriteLine("  ✗ publish failed: " + toml); return c; }
-        c = _assertPayloadComplete(root, toml);
-        if (c != 0) { return c; }
     }
     string z42cToml = _z42cDriverToml();
     int zc = _z42bPublish(vm, z42bZpkg, libs, apphostStub, z42cToml, rid, _desktopPublishDir(root, z42cToml));
     if (zc != 0) { ConsoleError.WriteLine("  ✗ z42c apphost publish failed"); return zc; }
-    zc = _assertPayloadComplete(root, z42cToml);
-    if (zc != 0) { return zc; }
     _procEnd("build toolchain (apphosts via publish)", sw);
     return 0;
 }

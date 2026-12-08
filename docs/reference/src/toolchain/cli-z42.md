@@ -319,6 +319,7 @@ z42: unknown runtime knob `gc-mdoe` in --set; did you mean `gc-mode`?
 | `--format <pretty\|json>` | 输出格式（默认 `pretty`） |
 | `--release` | release profile（默认 debug） |
 | `--reuse-parent` | 父包 dist 已存在则复用、不重建 |
+| `--jobs <N>`, `-j <N>` | 并行测试目标 worker 数（默认 `1`）：父包与路径依赖闭包只建一次，随后按指定并发度并行构建并运行各目标，按确定序输出与汇总 JSON / JUnit |
 | `--out-root <dir>` | 产物根：目标输出落 `<dir>/<kind>-targets/<目标>`（`test` / `bench` / `example`）；父包未显式配 `output_dir` 时落 `<dir>/<包名>/<profile>`；未声明目标、回落到编项目自身时同样生效。不给时，清单配了 `output_dir` 或属于某个 workspace 就用 `<output_dir>/tests`（`z42 bench` 是 `benches`，`--examples` 是 `examples`），否则用 `<清单目录>/artifacts` |
 | `--rid <rid>` | `host`（默认，在本进程内跑）或 `device`（组装可部署件） |
 | `--out <dir>` | device：组装出的 `{app,libs,bundle}` 输出目录 |
@@ -355,7 +356,7 @@ $ z42 test
 ## `z42 bench [options] [<目标>]`
 
 同 `test`，运行 `[Benchmark]`。旗标是 `test` 的子集：`--workspace` / `--list` / `--build-only` / `--name` / `--filter` /
-`--format`（`json` 时额外带 `bench_stats`）/ `--release` / `--reuse-parent` / `--out-root`（目标输出落 `<dir>/bench-targets/`）/ `--rid`。
+`--format`（`json` 时额外带 `bench_stats`）/ `--release` / `--reuse-parent` / `--jobs`（`-j`）/ `--out-root`（目标输出落 `<dir>/bench-targets/`）/ `--rid`。
 没有 device 那组旗标。
 
 ## `z42 clean [--workspace] [<manifest|dir>]`

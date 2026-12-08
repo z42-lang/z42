@@ -589,6 +589,14 @@ public static class ManifestLoader {
             string[] src = new string[0];
             bool runInTest = false;
             t.TryGetValue<string>("name", ref name);
+            if (name.Length == 0) {
+                throw new TomlException("[[" + key + "]] #" + (i + 1).ToString() + " missing required `name`");
+            }
+            for (int j = 0; j < i; j = j + 1) {
+                if (r[j].Name == name) {
+                    throw new TomlException("duplicate [[" + key + "]] name '" + name + "'");
+                }
+            }
             // unify-manifest-include-key：源文件清单在**所有**位置统一叫 `include`
             // （`[sources]` / `[tests]` / `[benches]` / `[examples]` 段本来就是它；此前只有
             // 数组形式的 `[[test]]` 叫 `sources`、`[[exe]]` 叫 `src`，同一个概念三种拼法）。

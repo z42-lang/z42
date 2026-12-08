@@ -242,11 +242,7 @@ int _smokeGoldenBundleHost(string root, TargetTooling tt) {
 int _runFixtureKind(string root, string fixName, string toml,
                     string kind, string label, string name,
                     TargetTooling tt, ref int matched, List<string> available) {
-    ProjectManifest man = _loadManifestOr(toml);
-    RunTarget[] tgts = _explicitTargets(man, kind);
-    string verr = _validateRunTargets(tgts, tgts.Length, kind);
-    if (verr.Length > 0) { ConsoleError.WriteLine("error: " + fixName + ": " + verr); return 1; }
-    // 发现交给 z42b：`--list` 一次拿全（约定单元 + 显式目标，两种 harness 都在内）。
+    // 清单校验与目标发现统一交给 z42b / z42.project：`--list` 一次拿全（约定单元 + 显式目标）。
     bool ok = true;
     string[] all = _listUnitsViaZ42b(root, toml, kind, "", "interp", tt, ref ok);
     if (!ok) { return 1; }

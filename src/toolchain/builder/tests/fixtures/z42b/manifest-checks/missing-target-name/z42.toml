@@ -1,0 +1,6 @@
+[project]
+name = "missing.target.name"
+version = "0.1.0"
+
+[[test]]
+include = ["tests/a.z42"]

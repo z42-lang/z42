@@ -64,14 +64,8 @@ bool _projectMayHaveExamples(string projDir, ProjectManifest man) {
 void _exampleRunProject(string root, string projDir, string projName, string toml,
                         TargetTooling tt, ExampleCounts counts) {
     ProjectManifest man = _loadManifestOr(toml);
-    if (!_projectMayHaveExamples(projDir, man)) { return; }
-    RunTarget[] tgts = _explicitTargets(man, "example");
-    string verr = _validateRunTargets(tgts, tgts.Length, "example");
-    if (verr.Length > 0) {
-        ConsoleError.WriteLine("error: " + projName + ": " + verr);
-        counts.Failed = counts.Failed + 1;
-        return;
-    }
+    // man == null 且清单存在 ⇒ 清单本身有语法/校验错（含 [[example]] 缺名/重名），照样交给 z42b 报红。
+    if (man != null && !_projectMayHaveExamples(projDir, man)) { return; }
     int failedBefore = counts.Failed;
     ProcessResult rr = _z42bVerb(root, tt, "test")
         .Arg(toml).Arg("--examples").Arg("--format").Arg("json")

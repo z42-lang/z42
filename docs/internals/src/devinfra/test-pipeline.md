@@ -13,8 +13,9 @@ z42 把「跑测试」拆成两层，各有单一 owner，**以 bundle manifest 
 | **xtask** | 语料 / fleet **编排器** | 仓库语料发现、编译、分片、聚合、门禁 |
 
 缝 = 一份 test-bundle：`manifest.json`（`{cases:[…]}`）+ 可部署布局 `{app, libs, bundle}`。
-xtask 组装 bundle，交 z42b 执行（host）或组装设备 deployable（device）。组装时每个用例起一个 z42c 进程，
-成本主要在进程启动，所以和 `build test` 一样分批并发（`max(8, CpuCount())`，`Z42_REGEN_JOBS` 可覆盖）。
+xtask 组装 bundle，交 z42b 执行（host）或组装设备 deployable（device）。组装时 golden 用例经
+`z42c --emit-zbc-batch` 按 worker 分片批量编译（与 `build test` 共用 `_compileGoldenBatch`），
+stdlib `[Test]` 单元经 `z42b test --release --build-only` 并行编译。
 每次重建先清空目标 bundle 目录；所有选中用例编译成功后才写 `manifest.json`。任一用例失败或选择集为空，
 整包构建失败，不发布部分语料，也不保留上一轮的 manifest。单个 golden 用例使用同一条组包路径。
 
@@ -63,12 +64,15 @@ xtask 的 `_testEmbedded` desktop 分支因此收缩为「组 bundle → 委托 
 > stderr，否则消费方解析不了——实测症状是 xtask 转发 bench 时基线**静默捕获到 0 条**（且不报错）。
 > 由 `BuildLog.SetToStderr(format == "json")` 保证。
 
-`z42b test` 的其余目标形态（非 `.json`）：`.zbc` / `.zpkg` 直接当已编译产物跑；否则当项目清单处理
+`z42b test` / `z42b bench` 的其余目标形态（非 `.json`）：`.zbc` / `.zpkg` 直接当已编译产物跑；否则当项目清单处理
 ——清单里声明了 `[[test]]` / `[[bench]]` 等 dev target 就**按目标编译 + 运行**（目标在内存里派生
-manifest、不落文件，父包身份直达编译器 ⇒ 测试可见父包 internal），没声明则回落到「编译项目自身」。
+manifest、不落文件，父包身份直达编译器 ⇒ 测试可见父包 internal；`--jobs N` / `-j N` 由 `z42b` 原生
+先建一次父包再分波拉起独立 worker 进程，按确定序汇总输出、JSON 与逐目标 JUnit），没声明则回落到「编译项目自身」。
+显式目标的必填名与重名校验统一由 `z42.project` 的 `ManifestLoader` 承担。
 
 工程测试与 benchmark 的宿主编排共用 `common/harness/tooling.z42` 的 `TargetTooling`：
-工具路径与 z42b 参数在同一处组装，`test/tooling.z42` 统一准备 VM、driver、标准库和 builder。
+工具路径与 z42b 参数在同一处组装，`test/tooling.z42` 统一准备 VM、driver、标准库和 builder，
+单包直接委派给 `z42b <verb> <toml> [--jobs N]`。
 example 目标直接使用 `Z42.Project.RunTarget`，源文件匹配交给 `SourceDiscovery`；
 依赖按目标、section、工程的顺序合并，首个同名依赖生效。
 

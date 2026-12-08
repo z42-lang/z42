@@ -105,3 +105,29 @@ void test_multiple_targets_order_preserved() {
     Assert.Equal("b", m.Tests[1].Name);
     Assert.Equal("c", m.Tests[2].Name);
 }
+
+[Test]
+void test_missing_run_target_name_rejected() {
+    foreach (var kind in new string[]{ "test", "bench", "example" }) {
+        string toml = "[[" + kind + "]]\ninclude = [\"a.z42\"]\n";
+        bool threw = false;
+        string msg = "";
+        try { ManifestLoader.ParseText(toml); }
+        catch (Exception e) { threw = true; msg = e.Message; }
+        Assert.True(threw);
+        Assert.True(msg.Contains("[[" + kind + "]] #1 missing required `name`"));
+    }
+}
+
+[Test]
+void test_duplicate_run_target_name_rejected() {
+    foreach (var kind in new string[]{ "test", "bench", "example" }) {
+        string toml = "[[" + kind + "]]\nname = \"dup\"\n\n[[" + kind + "]]\nname = \"dup\"\n";
+        bool threw = false;
+        string msg = "";
+        try { ManifestLoader.ParseText(toml); }
+        catch (Exception e) { threw = true; msg = e.Message; }
+        Assert.True(threw);
+        Assert.True(msg.Contains("duplicate [[" + kind + "]] name 'dup'"));
+    }
+}

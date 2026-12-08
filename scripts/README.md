@@ -296,9 +296,9 @@ scripts/
     │       ├── tooling.z42           共享工具路径与 z42b unit 进程工厂
     │       ├── fixture_tools.z42     开发树夹具共用的 z42c / z42b / VM 进程工厂
     │       ├── fixture_build.z42     多包 / 多入口夹具的构建、隔离 libs、产物定位与汇总
-    │       ├── manifest_targets.z42  manifest 目标读取/校验、test/bench 编排与聚合（stdlib / targets / example 三个 flow 共用）
+    │       ├── manifest_targets.z42  test/bench 整包委派与结果聚合（stdlib / targets / example 三个 flow 共用）
     │       │                         + micro bench 结果聚合 `MicroBenchAgg`（`bench stdlib --json`）
-    │       ├── package_units.z42     unit 级机制（`--list` 发现与批量并行转发 z42b）
+    │       ├── package_units.z42     unit 级转发（`--list` 发现与委派 `z42b <verb> [--jobs N]`）
     │       ├── unit_projects.z42     workspace 真实工程集合、声明包名选择与按 kind 分片
     │       └── execution_profile.z42 执行剖面词汇（tier × aot_pkgs × VM caps）
     ├── build/              编译各组件、生成文档产物
@@ -384,7 +384,7 @@ scripts/
     │       ├── goldens.z42             发行包 golden 编译 / 分模式运行，输出与退出码共同判定
     │       ├── goldens_selfcheck.z42   真实退出 0 / 7、输出不符和编译失败回归
     │       ├── package_selfcheck.z42   packages.toml 自检的聚合（`--verify` 的第一步）
-    │       ├── {packages_config,install,release,payload}_selfcheck.z42  清单解析 / 组件安装 / 发布归档 / 发布闭包各自的自检层
+    │       ├── {packages_config,install,release}_selfcheck.z42  清单解析 / 组件安装 / 发布归档各自的自检层
     │       ├── {cargo_artifacts,cargo_capture}_selfcheck.z42  Cargo 产物输入定位 / 捕获传输（stdout 逐字节一致、保留子进程退出码）的回归
     │       ├── runtime_output_selfcheck.z42  packages.toml `[runtime.output]` 的回归：各构建图 target-dir 由表决定、缺表回落、静态图须在动态图之下
     │       └── installer_selfcheck.z42 install-z42.{sh,ps1,bat,command} 的默认值 / 参数 / 转发 / 离线安装回归
