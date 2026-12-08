@@ -1,4 +1,4 @@
-desc = "逐成员运行反射测试时隔离相同的类型全名"
+desc = "逐成员运行反射测试时隔离相同的类型全名；多成员的工作区不接受 --report-dir"
 
 [[step]]
 args = ["test", "."]
@@ -6,3 +6,11 @@ env = { Z42_PORTABLE_VM = "{vm}" }
 exit = 0
 stdout_contains = ["PASS SharedTests.Cases.runs_first", "PASS SharedTests.Cases.runs_second"]
 stdout_count = [["1 passed, 0 failed, 0 skipped", "2"]]
+
+# 各成员会写出同名的 JUnit 文件，像 --format json 一样直接拒绝。
+[[step]]
+args = ["test", ".", "--report-dir", "{case}/reports"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 2
+stderr_contains = ["--report-dir needs a single project"]
+absent = ["reports"]

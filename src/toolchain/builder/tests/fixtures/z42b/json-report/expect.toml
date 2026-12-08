@@ -1,4 +1,4 @@
-desc = "JSON 报告保留各目标结果，夹具和独立入口的日志走 stderr"
+desc = "JSON 报告保留各目标结果，夹具和独立入口的日志走 stderr；--report-dir 另写 JUnit 且不碰 json 的 stdout"
 
 [[step]]
 args = ["test", ".", "--name", "fail_case", "--format", "json"]
@@ -17,3 +17,28 @@ stdout_contains = ['"target":"fail_case","exit_code":1', '"name":"reports_failur
 stdout_count = [['"tool":"z42b"', "3"]]
 stdout_not_contains = ["setup diagnostics", "teardown diagnostics", "standalone diagnostics"]
 stderr_contains = ["setup diagnostics", "teardown diagnostics", "standalone diagnostics"]
+
+# --report-dir：单目标在本进程里跑，写 junit.xml；失败信息里的终端转义被丢掉；说明走 stderr。
+[[step]]
+args = ["test", ".", "--name", "fail_case", "--format", "json", "--report-dir", "{case}/reports/one"]
+exit = 1
+stdout_starts_with = '{"tool":"z42b","module":'
+stdout_contains = ['"name":"reports_failure","status":"failed"']
+stdout_not_contains = ["junit.xml"]
+stderr_contains = ["z42b: junit.xml →"]
+exists = ["reports/one/junit.xml"]
+file_contains = [["reports/one/junit.xml", '<testsuites tests="1" failures="1">', '<testsuite name="fail_case" tests="1" failures="1">',
+    '<testcase name="reports_failure" classname="fail_case">', '<failure message="failure details "/>']]
+
+# --report-dir + 多个目标：隔离 worker 各写自己的文件，Main 包没有逐例结果、不写。
+[[step]]
+args = ["test", ".", "--format", "json", "--report-dir", "{case}/reports/many"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 1
+stdout_starts_with = '{"tool":"z42b","targets":['
+stdout_not_contains = ["junit.xml"]
+stderr_contains = ["z42b: junit.xml →", "no effect on a Main package"]
+exists = ["reports/many/fail_case.xml", "reports/many/pass_case.xml"]
+absent = ["reports/many/junit.xml", "reports/many/standalone.xml"]
+file_contains = [["reports/many/fail_case.xml", '<testsuites tests="1" failures="1">'],
+    ["reports/many/pass_case.xml", '<testsuites tests="1" failures="0">', '<testcase name="reports_pass" classname="pass_case"/>']]

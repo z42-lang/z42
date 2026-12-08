@@ -99,6 +99,12 @@ int _wsRunVerb(ParseResult r, string verb, string wsToml) {
             + plan.SelectedCount().ToString() + " members (pass one member's manifest)");
         return 2;
     }
+    // 同理：各成员的目标会写出同名的 JUnit 文件，互相覆盖。
+    if (r.HasOption("report-dir") && r.GetOption("report-dir").Length > 0 && multipleProjects) {
+        ConsoleError.WriteLine("z42 " + verb + ": --report-dir needs a single project; this workspace selects "
+            + plan.SelectedCount().ToString() + " members (pass one member's manifest)");
+        return 2;
+    }
     bool quietOut = format == "json";   // 单目标 json：进度行走 stderr
     int worst = 0;
     int i = 0;

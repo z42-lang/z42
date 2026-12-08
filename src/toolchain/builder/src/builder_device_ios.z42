@@ -9,12 +9,14 @@
 // The prebuilt Z42VM.xcframework and the Resources/embedded corpus are already in the
 // host project (orchestrator + --stage-only); z42b builds no native code.
 //
-// z42b writes its own junit (Z42Xtask's shared _writeJUnitReport is unreachable
-// from here) — same XML shape; the directory comes from --report-dir (the orchestrator
-// decides where reports live), so CI's report consumer is unchanged.
+// The junit goes to --report-dir (the orchestrator decides where reports live), so CI's
+// report consumer is unchanged. The XML is Std.Harness's TestReport.toJunit — the same
+// renderer as every other junit z42b writes.
 namespace Z42Builder;
 
 using Std.IO;
+using Std.Collections;
+using Std.Harness;   // TestReport / TestResult
 
 // Run a prepared Process inheriting the parent's stdio (live streaming; return
 // exit code). Mirrors xtask's `_exec`. Used for builds whose stdout must not be captured
@@ -67,38 +69,29 @@ string _firstSimulatorUdid() {
 }
 
 // Parse xcodebuild `Test Case '-[<Suite> testX]' passed/failed` lines →
-// junit.xml (<--report-dir>/junit.xml). Same XML shape as Z42Xtask's shared
-// _writeJUnitReport; z42b re-implements it inline (that helper is unreachable here).
+// junit.xml (<--report-dir>/junit.xml). Without --report-dir only the counts are reported.
 void _writeIosJUnit(string reportDir, string stdout) {
-    int tests = 0;
-    int failures = 0;
-    string body = "";
+    TestResult[] results = _xcResults(stdout);
+    string summary = results.Length.ToString() + " cases, " + _junitFailed(results).ToString() + " failed";
+    if (reportDir.Length == 0) {
+        Console.WriteLine("z42b: no --report-dir given — junit.xml not written (" + summary + ")");
+        return;
+    }
+    Directory.Create(reportDir);
+    File.WriteAllText(Path.Join(reportDir, "junit.xml"), TestReport.toJunit("ios.Z42VMTests", results));
+    Console.WriteLine("z42b: junit.xml (" + summary + ")");
+}
+
+TestResult[] _xcResults(string stdout) {
+    List<TestResult> results = new List<TestResult>();
     foreach (var line in _iosLines(stdout)) {
         string t = line.Trim();
         if (t.IndexOf("Test Case '") < 0) { continue; }
         bool passed = t.IndexOf("' passed") >= 0;
-        bool failed = t.IndexOf("' failed") >= 0;
-        if (!passed && !failed) { continue; }
-        tests = tests + 1;
-        string name = _xcCaseName(t);
-        if (passed) {
-            body = body + "  <testcase name=\"" + name + "\" classname=\"ios.Z42VMTests\"/>\n";
-        } else {
-            failures = failures + 1;
-            body = body + "  <testcase name=\"" + name + "\" classname=\"ios.Z42VMTests\">\n"
-                 + "    <failure message=\"" + _xmlEscape("failed") + "\"/>\n  </testcase>\n";
-        }
+        if (!passed && t.IndexOf("' failed") < 0) { continue; }
+        results.Add(new TestResult(_xcCaseName(t), passed ? "passed" : "failed", false, passed ? null : "failed", null));
     }
-    string xml = "<testsuites tests=\"" + tests + "\" failures=\"" + failures + "\">\n"
-               + "<testsuite name=\"ios.Z42VMTests\" tests=\"" + tests + "\" failures=\"" + failures + "\">\n"
-               + body + "</testsuite>\n</testsuites>\n";
-    if (reportDir.Length == 0) {
-        Console.WriteLine("z42b: no --report-dir given — junit.xml not written (" + tests + " cases, " + failures + " failed)");
-        return;
-    }
-    Directory.Create(reportDir);
-    File.WriteAllText(Path.Join(reportDir, "junit.xml"), xml);
-    Console.WriteLine("z42b: junit.xml (" + tests + " cases, " + failures + " failed)");
+    return results.ToArray();
 }
 
 // Extract the test method name from `... '-[Z42VMTests testFoo]' ...`.
@@ -115,13 +108,4 @@ string _xcCaseName(string line) {
 // stdout → lines, CRLF-normalised (mirrors Z42Xtask _stdoutLines).
 string[] _iosLines(string s) {
     return s.Replace("\r\n", "\n").Split("\n");
-}
-
-string _xmlEscape(string s) {
-    string o = s;
-    o = o.Replace("&", "&amp;");
-    o = o.Replace("<", "&lt;");
-    o = o.Replace(">", "&gt;");
-    o = o.Replace("\"", "&quot;");
-    return o;
 }
