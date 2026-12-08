@@ -1,4 +1,4 @@
-desc = "deps-plugin-routing：[dependencies] 名字条目在插件目录解析到插件包 ⇒ 自动分流进编译器（不链入产物/不进 libs）；非插件的按名依赖照旧报「未找到」（见 README）"
+desc = "deps-plugin-routing：[dependencies] 名字条目在插件目录解析到插件包 ⇒ 自动分流进编译器（不链入产物/不进 libs）；非插件的按名依赖照旧报「未找到」；同名文件读不出来 ⇒ 点名它（见 README）"
 outside_repo = true
 
 [[step]]
@@ -12,6 +12,19 @@ args = ["build", "app/e2e.bapp.z42.toml", "--release"]
 libs = "libs"
 exit = "nonzero"
 stderr_contains = ["未找到"]
+
+# ①′ 插件目录里躺着一份读不出来的同名文件 ⇒ 点名它读不出来（不放过去当普通依赖，也不误报「未找到」）
+[[step]]
+tool = "copy"
+from = "variants/not-a-zpkg.txt"
+to = "plugins/e2e.bgen.zpkg"
+
+[[step]]
+args = ["build", "app/e2e.bapp.z42.toml", "--release"]
+libs = "libs"
+env = { Z42_PLUGINS = "{case}/plugins" }
+exit = "nonzero"
+stderr_contains = ["候选插件包", "e2e.bgen.zpkg", "读不出来"]
 
 # ② 编出插件产物、放进插件目录
 [[step]]

@@ -120,9 +120,12 @@ public static class PluginResolution {
     //     分流；命中但不是插件 / 哪都没有 ⇒ 留给声明依赖的存在性校验报「未找到」（错误信息在用户熟悉的地方）。
     // path 条目：`.zpkg` 直连（开包验插件位与包名）；工程目录条目不归这里——kind = "plugin" 的 path 依赖被
     // 上游拒绝（源码形态的插件引用属于 [plugins]）。
+    // 候选包（插件目录里按名命中的、`.zpkg` path 指向的）**读不出来 ⇒ 报错**：放过的话它会被当成普通依赖，
+    // 坏在哪要到很后面才暴露，报的还是一句离原因很远的「未找到」。
     //
     // 返回 false = 失败（诊断已呈现）；成功时 names / paths / caps 是**全部**插件位（按清单序、长度相等），
     // 编译器侧的子集由调用方用 `CompilerSide` 取；一个都没有 ⇒ 三者都是 null。
+    // z42b 的 hook 加载也走这里（不传依赖目录：污染拦截在同进程的 BuildSession 那一侧做）。
     public static bool TryRouteDeps(ProjectManifest pm, string projectDir, string[] libsDirs, int libsDirsN,
                                     IBuildReporter rep, ref string[] names, ref string[] paths, ref int[] caps) {
         string[] locNames = new string[pm.DepCount];
@@ -195,7 +198,8 @@ public static class PluginResolution {
                 string cand = Path.Join(pdirs[pd], dfile);
                 if (File.Exists(cand)) {
                     ZpkgInfo h = PluginResolution._open(cand);
-                    if (h != null && PkgKind.IsPluginPkg(h.PkgKind, h.PluginCaps)) { return cand; }
+                    if (h == null) { PluginResolution._failUnreadable(de.Name, cand, rep, ref failed); return ""; }
+                    if (PkgKind.IsPluginPkg(h.PkgKind, h.PluginCaps)) { return cand; }
                     return "";   // 插件目录里的非插件：不认领
                 }
                 pd = pd + 1;
@@ -206,8 +210,15 @@ public static class PluginResolution {
         string full = Path.IsRooted(de.Path) ? de.Path : Path.Join(projectDir, de.Path);
         if (!File.Exists(full)) { return ""; }
         ZpkgInfo z = PluginResolution._open(full);
-        if (z == null || !PkgKind.IsPluginPkg(z.PkgKind, z.PluginCaps)) { return ""; }   // 普通 .zpkg 依赖照旧
+        if (z == null) { PluginResolution._failUnreadable(de.Name, full, rep, ref failed); return ""; }
+        if (!PkgKind.IsPluginPkg(z.PkgKind, z.PluginCaps)) { return ""; }   // 普通 .zpkg 依赖照旧
         return full;
+    }
+
+    private static void _failUnreadable(string dep, string cand, IBuildReporter rep, ref bool failed) {
+        rep.Fail("[dependencies] `" + dep + "` 的候选插件包 " + cand + " 读不出来——不是 zpkg，或由另一代工具链编出"
+            + "（格式版本不符）。用当前工具链重建它，或把它从插件目录里拿走。");
+        failed = true;
     }
 
     private static ZpkgInfo _open(string zpkgPath) {

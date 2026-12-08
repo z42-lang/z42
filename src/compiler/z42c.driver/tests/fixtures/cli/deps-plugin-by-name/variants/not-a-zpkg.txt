@@ -1,0 +1,1 @@
+不是 zpkg：文本占位，供「候选插件包读不出来」那一格拷成 plugins/e2e.bgen.zpkg。

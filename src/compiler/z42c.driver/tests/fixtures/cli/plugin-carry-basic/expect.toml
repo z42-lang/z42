@@ -1,4 +1,4 @@
-desc = "[plugins.export] 携带链：lib 携带 generator，依赖它的 app 零配置自动获得（生成符号能跑）；\"x\" = false 关掉后生成符号消失、构建必须红（见 README）"
+desc = "[plugins.export] 携带链：lib 携带 generator，依赖它的 app 零配置自动获得（生成符号能跑）；\"x\" = false 关掉后生成符号消失、构建必须红；插件目录里那份版本对不上 ⇒ 报错点名携带方，不静默用别的版本（见 README）"
 outside_repo = true
 
 # ① 编插件产物（携带钉的版本从它的清单读；release 验产物要它在）
@@ -23,7 +23,23 @@ target = "app/dist/e2e.capp.zpkg"
 exit = 0
 stdout_equals = "82"
 
-# ④ 同一 app，`"e2e.cgen" = false` 关掉携带 ⇒ generator 不跑 ⇒ 生成符号不存在 ⇒ 构建红
+# ④ 插件目录里那份换成一个版本对不上的（0.2.0 → 0.1.0）：lib 的 PLGS 钉的是 0.2.0 ⇒ 构建红，点名携带方与两边版本
+[[step]]
+tool = "copy"
+from = "variants/gen.01.z42.toml"
+to = "gen/e2e.cgen.z42.toml"
+
+[[step]]
+args = ["build", "gen/e2e.cgen.z42.toml", "--release"]
+exit = 0
+
+[[step]]
+args = ["build", "app/e2e.capp.z42.toml", "--release"]
+env = { Z42_PLUGINS = "{case}/gen/dist" }
+exit = "nonzero"
+stderr_contains = ["`e2e.clib` 携带插件 `e2e.cgen` 钉的是 0.2.0", "那份是 0.1.0", "版本对不齐"]
+
+# ⑤ 同一 app，`"e2e.cgen" = false` 关掉携带 ⇒ generator 不跑 ⇒ 生成符号不存在 ⇒ 构建红
 [[step]]
 tool = "copy"
 from = "variants/app.disable.z42.toml"

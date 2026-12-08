@@ -38,13 +38,22 @@ public static class SdkLibs {
         return SdkLibs._plan(SdkLibs._scanDomain(baseDirs, baseN), pm, baseDirs, baseN, hostExtension, new string[0]);
     }
 
-    // 成员感知版（retire-member-dep-decls 阶段 2，pipeline 内部专用——driver 受种子纪律约束走 4 参
-    // `Plan`）：`memberSeeds` = 本工程所属 workspace 的成员名，直接并入放行种子。成员清单不再声明
+    // 成员感知版：`memberSeeds` = 本工程所属 workspace 的成员名，直接并入放行种子。成员清单不再声明
     // 同 workspace 依赖（WS032）后，这是成员工程（z42b 测试目标的父包构建等）挂载编译器目录、
     // 看见兄弟成员的**唯一通道**——空声明走旧 `Plan` 会因放行集为空而早退、目录根本不进解析域。
     public static SdkLibPlan PlanForMembers(ProjectManifest pm, string[] baseDirs, int baseN, bool hostExtension,
                                             string[] memberSeeds) {
         return SdkLibs._plan(SdkLibs._scanDomain(baseDirs, baseN), pm, baseDirs, baseN, hostExtension, memberSeeds);
+    }
+
+    // 按工程所在的 workspace 形态二选一（driver 与 BuildSession 共用）。wsTiered = workspace 分档（成员的 dist
+    // 已经在解析域里）⇒ 纯 `Plan`：tier 分档守着「后序成员不可见」的封闭性纪律，再拿成员名当种子等于把
+    // 后序成员也放进来。否则（standalone / path 闭包 / 在 workspace 根逐成员构建）⇒ `PlanForMembers`。
+    public static SdkLibPlan PlanForProject(ProjectManifest pm, string projectDir, string[] baseDirs, int baseN,
+                                            bool wsTiered) {
+        if (wsTiered) { return SdkLibs.Plan(pm, baseDirs, baseN, pm.Project.IsPlugin()); }
+        return SdkLibs.PlanForMembers(pm, baseDirs, baseN, pm.Project.IsPlugin(),
+                                      WorkspaceMemberDeps.EnclosingMemberNames(projectDir));
     }
 
     // 编译器目录扫描：域目录列表 + SDK 候选名/路径（基础域里已有的名字不算候选，同名取第一个目录）。
