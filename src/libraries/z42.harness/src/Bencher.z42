@@ -78,8 +78,9 @@ public class Bencher {
     // 对显式 `new Bencher(w, n)` 采样数的断言。
     internal static bool _inBenchmark = false;
 
-    /// 供 `[Benchmark]` runner 使用的默认采样档：正常为 `fixed(2, 20)`，
-    /// `Z42_BENCH_SMOKE=1` 时为 `fixed(0, 1)`（门禁只验语料可运行性）。
+    /// 供 `[Benchmark]` runner 使用的默认采样档。
+    ///
+    /// 正常为 `fixed(2, 20)`；`Z42_BENCH_SMOKE=1` 时为 `fixed(0, 1)`（门禁只验语料可运行性）。
     public static Bencher forBenchmark() {
         return Bencher._isSmokeMode() ? Bencher.fixed(0, 1) : Bencher.fixed(2, 20);
     }
