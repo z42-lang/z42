@@ -15,24 +15,23 @@
 | `catalog.rs` | 按启用根准备工厂依赖闭包、缓存与描述符校验、实例依赖排序和 loader 代码句柄 |
 | `options.rs` | 启用根与可用提供方配置、事务装配入口和带租约的只读查询 |
 | `instance.rs` | 每 VM 创建/销毁、核心与依赖服务、接口租约和反序清理 |
-| `profiling.rs` | profiler 按需装配、同核心身份检查与代码寿命 |
+| `profiling.rs` / `profiler_cabi.rs` | profiler 按需装配、代码寿命与 `ProfilerApi` 纯 C ABI 适配（采样栈名、`PausedHeap` 遍历与保留图桥接） |
+| `debugger_cabi.rs` | `DebuggerApi` 纯 C ABI 适配（源码行起点解析与停点快照桥接） |
 | `backends.rs` | interp/JIT 来源选择、目标能力和执行模式所需组件 |
 | `backend_library.rs` | 各后端的动态库名称、入口符号与候选路径 |
 | `ffi.rs` | 最终链接组合的 C 登记契约（声明在 `../../include/z42_components.h`，经 `components` 根再导出）；返回组件状态，不访问 host 错误槽 |
 | `static_factories.rs` | 进程寿命的静态链接与共享链接工厂登记；不保存 VM 实例 |
 | `execution_roles.rs` | 基线/优化角色到提供方的不可变绑定，实例创建前验证接口 |
-| `abi.rs` / `bridge.rs` | 同构建 C 协议、核心身份和布局、对象服务借用及引擎、tier、profiler 后端登记 |
+| `abi.rs` / `bridge.rs` | `z42-abi` 组件协议再导出、同构建执行引擎核心身份与布局、对象服务借用及引擎/tier 登记 |
 
 ## 基础用法
 
 VM 消费者通过内部 `components::api` 准备和查询执行角色。分析操作由 diagnostics 提供，profiler 组件由这里装配。执行角色绑定在实例创建前验证，
 消费者不传具体提供方 ID；执行热路径使用一次装配的引擎。组件管理类型不从 host 转出；宿主功能请求由私有 VM 装配输入适配。
-独立组件通过 `z42::components::abi` 使用同构建协议。`components::bridge` 提供核心身份、布局、对象服务借用和后端登记入口。组件装配先校验身份并保留代码，再调用附着回调。解释器和 JIT 登记所属 VM 的引擎，JIT 运行时还通过桥发布按需构建的 tier。
+独立组件通过 `z42::components::abi`（或直接依赖 Tier 0 `z42-abi`）使用组件协议。`components::bridge` 提供过渡期同构建执行引擎（`z42-interp` / `z42-jit`）的核心身份、布局、对象服务借用和后端登记入口。组件装配先校验协议与身份并保留代码，再调用附着回调。解释器和 JIT 登记所属 VM 的引擎，JIT 运行时还通过桥发布按需构建的 tier。
 最终 Rust 组合根使用 `abi::register_static_component` 或 `abi::register_shared_component`；C 声明在 `include/z42_components.h` 维护，由 native 聚合进既有的 `z42.h` 发布；调用方不单独包含组件头。两者仅登记工厂，不调用工厂或创建 VM。
 
-Profiler 的同构建接口在挂接前校验版本。保留图和 V8 快照通过
-`components::bridge::PausedHeap` 访问暂停期内的堆。快照写出操作拥有自己的图数据。
-描述符、接口头、构建身份与执行核心身份均在装配时校验。
+`z42-profiler` 与 `z42-debugger` 已迁移至纯 C ABI（`CABI_COMPONENT_BUILD_ID` + `InterfaceSpec` 版本/尺寸校验），不依赖 `z42` Core；Core 侧 `profiler_cabi.rs` / `debugger_cabi.rs` 在暂停期内完成 `PausedHeap` 遍历与快照采集后，通过纯 C ABI 能力表调用组件算法。
 
 装配按每 VM 策略分别检查静态链接、共享链接和运行时装入，详见
 [组件三种使用形态](../../../../docs/internals/src/runtime/componentized-runtime.md#组件三种使用形态)。

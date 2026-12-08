@@ -36,10 +36,13 @@ pub use z42_abi::component::{
     ComponentStatus, CreateVm, DebugSnapshotDropFn, DebugSnapshotHandle, DebugSourceLine,
     DebugStepModeCode, DebugStopReasonCode, DebugThreadInfo, DebugThreadVisitor, DebuggerApi,
     DebuggerBackendHandle, DebuggerControllerHandle, DebuggerStopHandle, DestroyVm, ExecutionApi,
-    ExecutionConfig, ExecutionCoreAbi, ExecutionIdentity, IdSpan, InstanceHandle, InterfaceId,
-    InterfaceRef, InterfaceSpan, InterfaceSpec, ProfilerApi, QueryInterface, RuntimeApi, VmHandle,
-    VmInfoApi, CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, DEBUGGER_COMPONENT,
-    INTERP_COMPONENT, JIT_COMPONENT, PROFILER_COMPONENT,
+    ExecutionConfig, ExecutionCoreAbi, ExecutionIdentity, HeapSnapshotHandle, IdSpan,
+    InstanceHandle, InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec, ProfilerApi,
+    ProfilerBackendHandle, ProfilerEdgeKind, ProfilerErrorCallback, ProfilerNodeKind,
+    ProfilerRetainerKind, ProfilerRetainerVisitor, ProfilerRootKind, ProfilerRootVisitor,
+    ProfilerStr, QueryInterface, RetentionGraphHandle, RuntimeApi, VmHandle, VmInfoApi,
+    CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, DEBUGGER_COMPONENT, INTERP_COMPONENT,
+    JIT_COMPONENT, PROFILER_COMPONENT,
 };
 
 include!(concat!(env!("OUT_DIR"), "/identity.rs"));

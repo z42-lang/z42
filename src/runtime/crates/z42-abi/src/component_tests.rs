@@ -19,6 +19,14 @@ fn component_wire_headers_and_ids_have_fixed_shapes() {
         InterfaceSpec::of::<DebuggerApi>().size as usize,
         core::mem::size_of::<DebuggerApi>()
     );
+    assert_eq!(
+        InterfaceSpec::of::<ProfilerApi>().size as usize,
+        core::mem::size_of::<ProfilerApi>()
+    );
+    assert_eq!(core::mem::size_of::<ProfilerNodeKind>(), 1);
+    assert_eq!(core::mem::size_of::<ProfilerEdgeKind>(), 1);
+    assert_eq!(core::mem::size_of::<ProfilerRetainerKind>(), 1);
+    assert_eq!(core::mem::size_of::<ProfilerRootKind>(), 1);
     assert_eq!(core::mem::size_of::<DebugStopReasonCode>(), 4);
     assert_eq!(core::mem::size_of::<DebugStepModeCode>(), 4);
     assert_eq!(DebugSourceLine::NONE.line, 0);

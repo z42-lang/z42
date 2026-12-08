@@ -11,7 +11,7 @@ VM 能力经 components 内部门面消费，通用 native 库经自身或 inter
 | z42（runtime/src/lib.rs） | VM 模块的组合根 | VM、对象、GC、PAL、配置、corelib、interop 和宿主服务，不生产依赖具体执行组件 |
 | z42-interp | component | 基线 Engine 与工厂，消费同构建 Core 契约，不依赖 JIT 实现 |
 | z42-jit | component | Cranelift、tier/OSR 与工厂，消费同构建 Core 契约，不依赖 interp 实现 |
-| z42-profiler | component | 采样/堆分析与工厂，消费 Core 的诊断/GC 契约 |
+| z42-profiler | component（纯 C ABI） | 采样/堆分析与工厂，仅依赖 `z42-abi`，经纯 C ABI 与 Core 通信 |
 | z42-debugger | component（纯 C ABI） | 解释器源码断点、调试会话与工厂，仅依赖 `z42-abi` / `z42-zpkg`，经纯 C ABI 与 Core 通信 |
 | z42-abi / z42-rs / z42-macros | 直接引用的配套模块 | 共享协议、native SDK 和构建期宏，不依赖 VM 实现；宏按编译阶段使用 |
 | z42-compression | 独立运行时库 | 压缩 API 和通用 native 模块，不依赖 Core/引擎，不实现 VM component 工厂 |

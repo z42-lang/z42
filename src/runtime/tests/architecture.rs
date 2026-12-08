@@ -25,7 +25,7 @@ const CORE_MODULES: &[&str] = &[
 /// Tier 2 component crates (export `z42_<name>_init` in `component.rs`).
 const BACKENDS: &[&str] = &["z42-interp", "z42-jit", "z42-profiler", "z42-debugger"];
 /// Tier 2 pure C-ABI component crates (must stay completely decoupled from `z42` Core).
-const CABI_BACKENDS: &[&str] = &["z42-debugger"];
+const CABI_BACKENDS: &[&str] = &["z42-debugger", "z42-profiler"];
 /// Tier 3 independent C-ABI native module crates (must stay completely decoupled from `z42` Core).
 const NATIVE_MODULES: &[&str] = &["z42-compression", "z42-repl", "z42-crypto"];
 
