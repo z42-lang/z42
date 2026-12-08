@@ -41,7 +41,7 @@
 | `z42.<topic>` | 标准库，随工具链分发，用户永不声明 | `z42.core` `z42.io` `z42.collections` `z42.text` `z42.numerics` `z42.json` `z42.toml` `z42.yaml` `z42.net` `z42.crypto` `z42.compression` `z42.encoding` `z42.regex` `z42.uri` `z42.random` `z42.threading` `z42.diagnostics` `z42.harness` `z42.build` `z42.project` `z42.package` `z42.cli` `z42.scripting` |
 | `z42c.*` | 编译器自身的库 | `z42c.core` `z42c.syntax` |
 
-> **没有 `z42.math` 包**——数学库叫 **`z42.numerics`**。旧文档里的 `z42.math` 是错的。
+> 数学库包名为 **`z42.numerics`**（不存在 `z42.math` 包）。
 
 包名与命名空间**解耦**：`z42.collections` 包里是 `namespace Std.Collections`，
 `z42.core` 里同时住着 `Std` / `Std.IO` / `Std.Collections` / `Std.Reflection` 多个命名空间。
@@ -72,12 +72,9 @@ src/libraries/z42.core/
 ```
 
 **关键事实：目录名与命名空间段只是"常常"对应，不是规则。**
-`Collections/` / `IO/` / `Reflection/` / `Runtime/` 确实映射到子命名空间；
+`Collections/` / `IO/` / `Reflection/` / `Runtime/` 映射到子命名空间；
 **`Exceptions/` / `Delegates/` / `Primitives/` / `Protocols/` / `Time/` 全都是 `namespace Std;`**。
-旧的 naming-conventions 文档里"`Exceptions/` → `namespace Std.Exceptions`"和
-"`Delegates/` → `Std.Delegates`"是错的，同一份文档后面讲 Exception 时又写对了（自相矛盾）。
-
-同理：stdlib 里**没有** `Std.Collections.Generic` 命名空间，只有 `Std.Collections`。
+stdlib 里没有 `Std.Collections.Generic` 命名空间，只有 `Std.Collections`。
 
 `_` 前缀的文件（`Time/_DateTimeHelpers.z42`）= 该目录的内部辅助，不是公开主类型。
 
@@ -90,29 +87,11 @@ src/libraries/z42.core/
 目录式 VM 用例使用 snake_case 目录和 `source.z42`。在源码中用断言验证行为，
 仅在测试输出契约时添加 `expected_output.txt`。用例形态和侧车约定见[测试布局](test-layout.md)。
 
-## 5. 位标志的 workaround：`ModeFlags`
+## 5. 位标志约定：`[Flags]` 与 `ModeFlags`
 
-z42 **没有** `[Flags]` attribute，enum 上也不支持 `|` 位运算。需要位标志的地方用
-「class + `static int` 常量 + 手工位运算」：
+语言已提供 `Std.FlagsAttribute`（`[Flags]`）与同 enum 的位运算（`&` `|` `^` `~`），新代码定义位标志优先使用 `[Flags] enum`。
 
-```z42
-// src/libraries/z42.core/src/Delegates/SubscriptionRefs.z42
-public class ModeFlags {
-    public static int None = 0;
-    public static int Once = 1;
-    public static int Weak = 2;
-}
-```
-
-消费侧直接写字面量位掩码（`if ((modes & 2) != 0)`），**不引用常量**——这是为了避开跨成员
-符号带来的冷启动 stale-cache 问题，与 `DiagnosticCodes` 早期那批"语义层用字面量发码"是同一
-手法。改这些数值时要连同消费点的字面量一起改。
-
-> ⚠️ 这个手法是**过渡形态，不是终态**：诊断码那边的字面量在常量随 nightly 进种子后就切回常量引用，只留下最新一轮
-> 还没进种子的。这里的位掩码同理——常量进种子后就该切回去，否则"改数值要连同字面量一起改"
-> 这条约定迟早会被漏掉，而且没有任何东西盯着它（诊断码那边至少有 `xtask check diagcodes` 第 ④ 条）。
-
-`[Flags]` attribute 落地后，这类容器可以正式升级为 enum。
+`src/libraries/z42.core/src/Delegates/SubscriptionRefs.z42` 中的 `ModeFlags` 目前仍保留 `class + static int` 形态，消费侧直接写字面量位掩码（`if ((modes & 2) != 0)`），改其数值时须同步消费点字面量；后续可随重构迁移为 `[Flags] enum`。
 
 ## 6. 线程局部存储：三个候选语法（均未落地）
 
@@ -134,18 +113,10 @@ private static ThreadLocal<int> _localCounter = new ThreadLocal<int>();
 （`PascalCase` 公开 / `_camelCase` 私有），不加 `t_` 前缀；差异通过 attribute / modifier /
 类型表达。落地时需回头校验这条承诺仍成立。
 
-## 7. 代码注释里的「变更 `<slug>`/…」
+## 7. 代码注释里的追溯引用
 
-不少代码注释用「变更 `<slug>/<文件>`」（如 `变更 add-embedding-api/design.md D2`）指向当初那次变更的方案 /
-设计 / 任务文档，作为这段代码的设计溯源。这些文档曾放在 `docs/spec/{changes,archive}/`，该目录已在 #1038
-删除，原文仍在 git 历史里，从删除前的那个提交取回：
-
-```bash
-git ls-tree -r --name-only c2396a46f^ docs/spec | grep '<slug>/'     # 找到完整路径（archive 下带日期前缀）
-git show c2396a46f^:<上一步的路径>                                     # 读原文
-```
-
-现在的方案与决策记在 PR 描述里，注释里写 PR 号（`#N`）即可；长期结论在书里，以书为准。
+新代码注释追溯设计背景直接写 PR 号（`#N`）；长期结论以三本书为准。
+存量注释里若出现 `变更 <slug>/<文件>` 字样，对应归档保存在 git 历史（提交 `c2396a46f^` 的 `docs/spec/` 下），可按需用 `git show` 查阅。
 
 ## 8. Deferred
 
