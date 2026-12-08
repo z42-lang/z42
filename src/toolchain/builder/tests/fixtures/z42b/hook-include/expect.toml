@@ -1,4 +1,9 @@
-desc = "hook 源集经编译、加载并执行"
+desc = "hook 与 analyzer 源集经编译、加载并执行（analyzer 免声明编译器契约包）"
 args = ["build", "{case}/z42.toml"]
 exit = 0
-output_contains = ["HOOK-INCLUDE-SMOKE: A BeforeCompile", "HOOK-INCLUDE-SMOKE: B BeforeCompile"]
+output_contains = [
+    "HOOK-INCLUDE-SMOKE: A BeforeCompile",
+    "HOOK-INCLUDE-SMOKE: B BeforeCompile",
+    "HI0001",
+    "ANALYZER-INCLUDE-SMOKE: flagged class",
+]

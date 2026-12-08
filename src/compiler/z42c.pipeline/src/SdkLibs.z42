@@ -56,10 +56,14 @@ public static class SdkLibs {
                                       WorkspaceMemberDeps.EnclosingMemberNames(projectDir));
     }
 
-    // 编译器目录扫描：域目录列表 + SDK 候选名/路径（基础域里已有的名字不算候选，同名取第一个目录）。
+    // 编译器目录扫描：
+    //   Dirs / Names / Paths：不在基础解析域里的编译器目录与待挂载 SDK 候选（同名取第一个目录）。
+    //   InBase：已在基础域里的编译器包名（目录本身已在 baseDirs，或同名 zpkg 已在另一 baseDirs 目录，如
+    //   z42b 编钩子时的 `Z42_PROBING_PATHS`）；不追加目录、不进 Hidden，供插件工程补进 E0497 放行集。
     private sealed class DomainScan {
         public string[] Dirs; public int DirsN;
         public string[] Names; public string[] Paths; public int N;
+        public string[] InBase; public int InBaseN;
     }
 
     private static DomainScan _scanDomain(string[] baseDirs, int baseN) {
@@ -70,24 +74,31 @@ public static class SdkLibs {
         string[] names = new string[64];
         string[] paths = new string[64];
         int n = 0;
+        string[] inBase = new string[64];
+        int inBaseN = 0;
         int di = 0;
         while (di < dom.Length) {
-            if (!SdkLibs._has(baseDirs, baseN, dom[di])) {
-                dirs[dirsN] = dom[di]; dirsN = dirsN + 1;
-                string[] hits = Path.Glob(dom[di], "*.zpkg");
-                int hi = 0;
-                while (hi < hits.Length) {
-                    string nm = Path.GetFileNameWithoutExtension(hits[hi]);
-                    if (!SdkLibs._has(names, n, nm) && !SdkLibs._inDirs(baseDirs, baseN, nm + ".zpkg")) {
+            bool dirInBase = SdkLibs._has(baseDirs, baseN, dom[di]);
+            if (!dirInBase) { dirs[dirsN] = dom[di]; dirsN = dirsN + 1; }
+            string[] hits = Path.Glob(dom[di], "*.zpkg");
+            int hi = 0;
+            while (hi < hits.Length) {
+                string nm = Path.GetFileNameWithoutExtension(hits[hi]);
+                if (!dirInBase && !SdkLibs._inDirs(baseDirs, baseN, nm + ".zpkg")) {
+                    if (!SdkLibs._has(names, n, nm)) {
                         if (n == names.Length) { names = SdkLibs._grow(names); paths = SdkLibs._grow(paths); }
                         names[n] = nm; paths[n] = hits[hi]; n = n + 1;
                     }
-                    hi = hi + 1;
+                } else if (!SdkLibs._has(names, n, nm) && !SdkLibs._has(inBase, inBaseN, nm)) {
+                    if (inBaseN == inBase.Length) { inBase = SdkLibs._grow(inBase); }
+                    inBase[inBaseN] = nm; inBaseN = inBaseN + 1;
                 }
+                hi = hi + 1;
             }
             di = di + 1;
         }
         s.Dirs = dirs; s.DirsN = dirsN; s.Names = names; s.Paths = paths; s.N = n;
+        s.InBase = inBase; s.InBaseN = inBaseN;
         return s;
     }
 
@@ -95,25 +106,32 @@ public static class SdkLibs {
                                     bool hostExtension, string[] memberSeeds) {
         SdkLibPlan plan = new SdkLibPlan();
         int n = s.N;
-        if (n == 0) { return plan; }
-        string[] allowed = new string[n];
-        int an = 0;
         if (hostExtension) {
+            int total = n + s.InBaseN;
+            if (total == 0) { return plan; }
+            string[] allowed = new string[total];
+            int an = 0;
             int ai = 0;
             while (ai < n) { allowed[an] = s.Names[ai]; an = an + 1; ai = ai + 1; }
-        } else {
-            an = SdkLibs._collectAllowed(s.Names, n, s.Paths, baseDirs, baseN, pm, memberSeeds, allowed);
-            if (an == 0) { return plan; }
+            int bi = 0;
+            while (bi < s.InBaseN) { allowed[an] = s.InBase[bi]; an = an + 1; bi = bi + 1; }
+            if (n > 0) { plan.Dirs = s.Dirs; plan.DirsN = s.DirsN; }
+            plan.Allowed = allowed; plan.AllowedN = an;
+            return plan;
         }
+        if (n == 0) { return plan; }
+        string[] allowed2 = new string[n];
+        int an2 = SdkLibs._collectAllowed(s.Names, n, s.Paths, baseDirs, baseN, pm, memberSeeds, allowed2);
+        if (an2 == 0) { return plan; }
         string[] hidden = new string[n];
         int hn = 0;
         int ni = 0;
         while (ni < n) {
-            if (!SdkLibs._has(allowed, an, s.Names[ni])) { hidden[hn] = s.Names[ni]; hn = hn + 1; }
+            if (!SdkLibs._has(allowed2, an2, s.Names[ni])) { hidden[hn] = s.Names[ni]; hn = hn + 1; }
             ni = ni + 1;
         }
         plan.Dirs = s.Dirs; plan.DirsN = s.DirsN;
-        plan.Allowed = allowed; plan.AllowedN = an;
+        plan.Allowed = allowed2; plan.AllowedN = an2;
         plan.Hidden = hidden; plan.HiddenN = hn;
         return plan;
     }

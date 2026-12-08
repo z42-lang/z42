@@ -224,3 +224,80 @@ void test_compiler_domain_program_only_entry_keeps_root_and_appends_component() 
         while (i < dirs.Length) { Assert.True(File.Exists(Path.Join(dirs[i], "z42c.pipeline.zpkg"))); i = i + 1; }
     } finally { Directory.Delete(root, true); }
 }
+
+bool _planHasAllowed(SdkLibPlan p, string name) {
+    int i = 0;
+    while (i < p.AllowedN) {
+        if (p.Allowed[i] == name) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+SdkLibPlan _planWithEnv(string libs, string home, ProjectManifest pm, string[] baseDirs, bool hostExtension) {
+    string oldLibs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    string oldHome = Environment.GetEnvironmentVariable("Z42_HOME", "");
+    string oldPv = Environment.GetEnvironmentVariable("Z42_PORTABLE_VM", "");
+    try {
+        _setEnv("Z42_LIBS", libs);
+        _setEnv("Z42_HOME", home);
+        _setEnv("Z42_PORTABLE_VM", "");
+        return SdkLibs.Plan(pm, baseDirs, baseDirs.Length, hostExtension);
+    } finally {
+        _setEnv("Z42_LIBS", oldLibs);
+        _setEnv("Z42_HOME", oldHome);
+        _setEnv("Z42_PORTABLE_VM", oldPv);
+    }
+}
+
+[Test]
+void test_sdk_plan_plugin_allows_packages_when_compiler_dir_in_base() {
+    string root = _cdRoot();
+    try {
+        string libs = _mkDir(Path.Join(root, "sdk/libs"));
+        string comp = _mkDir(Path.Join(root, "sdk/programs/z42c"));
+        File.WriteAllText(Path.Join(comp, "z42c.pipeline.zpkg"), "stub");
+        File.WriteAllText(Path.Join(comp, "z42c.plugin.zpkg"), "stub");
+        File.WriteAllText(Path.Join(comp, "z42c.syntax.zpkg"), "stub");
+        string tomlPath = Path.Join(root, "z42.toml");
+        File.WriteAllText(tomlPath, _hdr("bs.plug", "plugin"));
+        ProjectManifest pm = ManifestLoader.Load(tomlPath);
+        string[] baseDirs = new string[2]; baseDirs[0] = libs; baseDirs[1] = comp;
+
+        SdkLibPlan plugPlan = _planWithEnv(libs, Path.Join(root, "sdk"), pm, baseDirs, true);
+        Assert.Equal(0, plugPlan.DirsN);
+        Assert.Equal(0, plugPlan.HiddenN);
+        Assert.True(_planHasAllowed(plugPlan, "z42c.plugin"));
+        Assert.True(_planHasAllowed(plugPlan, "z42c.syntax"));
+
+        SdkLibPlan libPlan = _planWithEnv(libs, Path.Join(root, "sdk"), pm, baseDirs, false);
+        Assert.Equal(0, libPlan.DirsN);
+        Assert.Equal(0, libPlan.AllowedN);
+        Assert.Equal(0, libPlan.HiddenN);
+    } finally { Directory.Delete(root, true); }
+}
+
+[Test]
+void test_sdk_plan_plugin_allows_packages_when_zpkg_in_probing_base() {
+    string root = _cdRoot();
+    try {
+        string libs = _mkDir(Path.Join(root, "sdk/libs"));
+        string comp = _mkDir(Path.Join(root, "sdk/programs/z42c"));
+        string probing = _mkDir(Path.Join(root, "probing-plugin"));
+        File.WriteAllText(Path.Join(comp, "z42c.pipeline.zpkg"), "stub");
+        File.WriteAllText(Path.Join(comp, "z42c.plugin.zpkg"), "stub");
+        File.WriteAllText(Path.Join(comp, "z42c.driver.zpkg"), "stub");
+        File.WriteAllText(Path.Join(probing, "z42c.plugin.zpkg"), "stub");
+        string tomlPath = Path.Join(root, "z42.toml");
+        File.WriteAllText(tomlPath, _hdr("bs.plug2", "plugin"));
+        ProjectManifest pm = ManifestLoader.Load(tomlPath);
+        string[] baseDirs = new string[2]; baseDirs[0] = libs; baseDirs[1] = probing;
+
+        SdkLibPlan plugPlan = _planWithEnv(libs, Path.Join(root, "sdk"), pm, baseDirs, true);
+        Assert.Equal(1, plugPlan.DirsN);
+        Assert.Equal(0, plugPlan.HiddenN);
+        Assert.True(_planHasAllowed(plugPlan, "z42c.plugin"));
+        Assert.True(_planHasAllowed(plugPlan, "z42c.pipeline"));
+        Assert.True(_planHasAllowed(plugPlan, "z42c.driver"));
+    } finally { Directory.Delete(root, true); }
+}

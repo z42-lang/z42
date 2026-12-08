@@ -27,7 +27,7 @@
 | `parent-path-deps` | 从零构建父包的传递路径依赖，验证反射测试和独立进程基准 |
 | `dev-target-path-deps` | 从零构建测试和基准的路径依赖，批量运行使用同名依赖的反射目标 |
 | `nested-prebuilt` | 验证可执行工程、反射测试和独立进程基准能加载预编译包及其传递依赖 |
-| `build-hooks`、`hook-*` | hook 输入、源集编译加载、依赖携带与插件构建失败 |
+| `build-hooks`、`hook-*` | hook 输入、hook/analyzer 源集编译加载、依赖携带与插件构建失败 |
 | `carry-unresolvable` | 携带条目解析不了时构建失败并给出原因，不以未捕获异常收场 |
 | `diag-severity-per-item` | 同一个文件既有错又有警告时，警告仍按警告呈现，不进 `compile failed` 段 |
 | `manifest-checks` | 清单级判据对 z42b 也生效：旧形状的 `[profile.X]`、非法 `deploy`、`[plugins]` 的 path 指回本工程致命，未知旋钮名与声明了标准库包只警告 |
