@@ -123,21 +123,22 @@ class LibUnitsCommand : Command {
 
 // 编译器：不带 part = GREEN 里那三项（自举不动点 + [Test] 单元 + e2e）；其余是按需跑的专项。
 class TestCompilerCommand : Command {
-    [Option("default suite: reuse the release VM, compiler and stdlib; still build gen2")]
+    [Option("reuse the release VM, compiler and stdlib (default suite & jit-fixpoint)")]
     public bool NoBuild;
     [Option("bootstrap: target RID (default: host)")] public string Rid = "";
     [Argument("one on-demand check (default: fixpoint + units + e2e)",
-              choices: new string[]{ "incremental", "bootstrap" })]
+              choices: new string[]{ "incremental", "bootstrap", "jit-fixpoint" })]
     public string Part = "";
 
-    public TestCompilerCommand() : base("compiler", "z42c fixpoint + units + e2e; or incremental | bootstrap") {}
+    public TestCompilerCommand() : base("compiler", "z42c fixpoint + units + e2e; or incremental | bootstrap | jit-fixpoint") {}
 
     public override int Run() {
-        if (this.NoBuild && this.Part.Length > 0) {
-            throw new CliException("--no-build is only supported by the default compiler suite");
+        if (this.NoBuild && this.Part.Length > 0 && this.Part != "jit-fixpoint") {
+            throw new CliException("--no-build is only supported by the default compiler suite and jit-fixpoint");
         }
-        if (this.Part == "incremental") { return _testIncremental(); }       // 文件级增量暴力对账（D4/D8）
-        if (this.Part == "bootstrap")   { return _bootstrapCheck(this.Rid); }   // staged-bootstrap 边界检查
+        if (this.Part == "incremental")  { return _testIncremental(); }         // 文件级增量暴力对账（D4/D8）
+        if (this.Part == "bootstrap")    { return _bootstrapCheck(this.Rid); }  // staged-bootstrap 边界检查
+        if (this.Part == "jit-fixpoint") { return _testJitFixpoint(this.NoBuild); }
         return _testCompiler(this.NoBuild);
     }
 }

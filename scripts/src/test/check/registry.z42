@@ -52,7 +52,8 @@ CheckSpec[] _checks() {
         new CheckSpec("readme-tree", "scripts README source tree agrees with the tracked files", "scripts README tree", "docs xtask", () => _checkReadmeTree()),
         new CheckSpec("release-archives", "release archive contracts without product builds", () => _testPackagesRelease()),
         new CheckSpec("bench-vm", "native VM benchmark runner contracts on tiny Rust fixtures", () => _selfcheckVmBenchRunner()),
-        new CheckSpec("runtime-cargo", "runtime Cargo aliases and legacy trees execute from their own directories", () => _selfcheckRuntimeCargo())
+        new CheckSpec("runtime-cargo", "runtime Cargo aliases and legacy trees execute from their own directories", () => _selfcheckRuntimeCargo()),
+        new CheckSpec("runtime-deps", "verify cranelift and z42-jit are excluded from interp-only and wasm32 dependency graphs", () => _checkRuntimeDeps())
     };
 }
 
@@ -74,7 +75,9 @@ CheckSpec[] _xtaskContracts() {
         new CheckSpec("junit-report", "JUnit report escapes attribute values", () => _selfcheckJUnitReport()),
         new CheckSpec("ios-xcframework-slices", "the iOS xcframework keeps the host slices and only the rid's own slice", () => _selfcheckIosSlices()),
         new CheckSpec("named-fixture-requests", "named fixture requests reject option conflicts and missing prerequisites", () => _selfcheckNamedFixtureRequests(_root())),
-        new CheckSpec("fixture-manifest", "fixture project selection prefers the named manifest and rejects ambiguity", () => _selfcheckFixtureManifest(_root()))
+        new CheckSpec("fixture-manifest", "fixture project selection prefers the named manifest and rejects ambiguity", () => _selfcheckFixtureManifest(_root())),
+        new CheckSpec("book-validation", "mdBook log error, unresolved include and empty code block detection", () => _selfcheckBookValidation()),
+        new CheckSpec("runtime-deps-scanner", "cranelift and z42-jit dependency tree scanner rejects forbidden crates", () => _selfcheckRuntimeDeps())
     };
 }
 

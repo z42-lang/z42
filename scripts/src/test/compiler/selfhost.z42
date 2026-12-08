@@ -58,6 +58,78 @@ int _testSelfHostByteIdentical(string root, string vm, string[] members, string 
     return 0;
 }
 
+// 跨模式不动点：同一自包含 driver 分别以 `--mode interp` 与 `--mode jit` 全量构建编译器 workspace，
+// 逐成员按段比对（忽略 BLID），确保 JIT codegen 不引入平台或顺序漂移。
+int _testJitFixpoint(bool noBuild) {
+    if (!noBuild) {
+        int bc = _buildCompiler();
+        if (bc != 0) { return bc; }
+    }
+    string root = _root();
+    string profile = "release";
+    string vm = _builtVm(root, profile);
+    string driverZpkg = _driverZpkg(root, profile);
+    string stdlibFlat = _libsFlatDist(root, profile);
+    string[] members = _compilerMembers(root);
+    string wsDir = Path.Join(root, "src/compiler");
+
+    if (members.Length == 0) {
+        ConsoleError.WriteLine("error: no default_members parsed from src/compiler/z42.workspace.toml");
+        return 1;
+    }
+    _ensureDriverSelfContained(root, profile, members);
+
+    string interpDir = _compilerWsWork(root, "jit-fixpoint-interp");
+    string jitDir = _compilerWsWork(root, "jit-fixpoint-jit");
+    _resetDir(interpDir);
+    _resetDir(jitDir);
+
+    Console.WriteLine("── build z42c workspace (interp) ──");
+    if (_z42cWorkspaceBuild(vm, driverZpkg, wsDir, stdlibFlat, true, "", "interp") != 0) {
+        ConsoleError.WriteLine("  ✗ interp --workspace build failed");
+        return 1;
+    }
+    foreach (var m in members) {
+        string src = _compilerMemberZpkg(root, m, profile);
+        if (!File.Exists(src)) { ConsoleError.WriteLine("  ✗ missing interp output: " + src); return 1; }
+        File.Copy(src, Path.Join(interpDir, m + ".zpkg"));
+    }
+
+    _ensureDriverSelfContained(root, profile, members);
+    Console.WriteLine("── build z42c workspace (jit) ──");
+    if (_z42cWorkspaceBuild(vm, driverZpkg, wsDir, stdlibFlat, true, "", "jit") != 0) {
+        ConsoleError.WriteLine("  ✗ jit --workspace build failed");
+        return 1;
+    }
+    foreach (var m in members) {
+        string src = _compilerMemberZpkg(root, m, profile);
+        if (!File.Exists(src)) { ConsoleError.WriteLine("  ✗ missing jit output: " + src); return 1; }
+        File.Copy(src, Path.Join(jitDir, m + ".zpkg"));
+    }
+    _ensureDriverSelfContained(root, profile, members);
+
+    Console.WriteLine("── compare interp vs jit (ignore BLID) ──");
+    int ok = 0;
+    int fail = 0;
+    foreach (var m in members) {
+        byte[] interpBytes = File.ReadAllBytes(Path.Join(interpDir, m + ".zpkg"));
+        byte[] jitBytes = File.ReadAllBytes(Path.Join(jitDir, m + ".zpkg"));
+        if (_sectionsEqualIgnoreBlid(jitBytes, interpBytes)) {
+            Console.WriteLine("  ✓ " + m + ": interp==jit (sections byte-identical, BLID ignored, " + interpBytes.Length.ToString() + "B)");
+            ok = ok + 1;
+        } else {
+            ConsoleError.WriteLine("  ✗ " + m + ": interp != jit (interp=" + interpBytes.Length.ToString() + "B jit=" + jitBytes.Length.ToString() + "B) — JIT DIVERGES");
+            fail = fail + 1;
+        }
+    }
+    if (fail > 0) {
+        ConsoleError.WriteLine("❌ jit-fixpoint (" + _detectHostRid() + "): " + fail.ToString() + "/" + members.Length.ToString() + " packages diverged");
+        return 1;
+    }
+    Console.WriteLine("✅ jit-fixpoint (" + _detectHostRid() + "): " + ok.ToString() + "/" + members.Length.ToString() + " packages byte-identical (interp==jit)");
+    return 0;
+}
+
 // 比较包头与各段；BLID 构建身份可不同，其余语义字段与段数据必须相同。
 // Header: "ZPK\0"[4]+major[2]+minor[2]+flags[2]+secCount[2]+reserved[4] = 16B.
 // Directory: secCount * 12B (tag[4]+offset[4]+size[4]), starting at byte 16.

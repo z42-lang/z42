@@ -1,0 +1,173 @@
+// xtask — `build docs book`：构建三本书 + 首页静态站点（mdBook + mdbook-mermaid）并校验渲染产物。
+// 同步承接 deploy-book.yml 的构建与静默失败门禁，本地开发可直接运行 `xtask build docs book` 复现。
+namespace Z42Xtask;
+
+using Std.Cli;
+using Std.Collections;
+using Std.IO;
+using Std.Regex;
+
+class BuildDocsBookCommand : Command {
+    [Option("output site directory (default: <repo>/_site)")] public string Out = "";
+    [Option("skip regenerating reference stdlib pages before mdBook build")] public bool NoGen;
+
+    public BuildDocsBookCommand() : base("book", "build all four mdBooks + verify output (no [ERROR], no unresolved includes or empty code blocks)") {}
+
+    public override int Run() { return _docBuildBooks(_root(), this.Out, this.NoGen); }
+}
+
+string _bookToolsPathEnv(string root) {
+    string binDir = Path.Join(root, "artifacts/tools/book-tools/bin");
+    string cur = Environment.GetEnvironmentVariable("PATH", "");
+    if (!Directory.Exists(binDir)) { return cur; }
+    string sep = Platform.IsWindows() ? ";" : ":";
+    return cur.Length > 0 ? binDir + sep + cur : binDir;
+}
+
+string _bookToolExe(string root, string name) {
+    string suffix = Platform.IsWindows() ? ".exe" : "";
+    string local = Path.Join(root, "artifacts/tools/book-tools/bin/" + name + suffix);
+    if (File.Exists(local)) { return local; }
+    return name;
+}
+
+// 运行单个 mdBook 构建，并在需要时临时安装 mdbook-mermaid（构建后恢复 book.toml 与目录原状，不脏工作区）。
+string _bookBuildOne(string root, string bookRelDir, string outDir, bool useMermaid, string pathEnv) {
+    string bookDir = Path.Join(root, bookRelDir);
+    string tomlPath = Path.Join(bookDir, "book.toml");
+    string savedToml = File.ReadAllText(tomlPath);
+    string[] beforeEntries = Directory.Enumerate(bookDir);
+    string mdbook = _bookToolExe(root, "mdbook");
+    string mermaid = _bookToolExe(root, "mdbook-mermaid");
+    try {
+        string log = "";
+        if (useMermaid) {
+            ProcessResult m = new Process(mermaid).Arg("install").Arg(".")
+                .WorkingDirectory(bookDir).Env("PATH", pathEnv)
+                .Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Run();
+            string mOut = m.Stdout + m.Stderr;
+            if (mOut.Length > 0) { Console.Write(mOut); }
+            if (m.ExitCode != 0) { throw new Exception("mdbook-mermaid install failed in " + bookRelDir); }
+            log = log + mOut;
+        }
+        ProcessResult b = new Process(mdbook).Arg("build").Arg("-d").Arg(outDir)
+            .WorkingDirectory(bookDir).Env("PATH", pathEnv)
+            .Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Run();
+        string bOut = b.Stdout + b.Stderr;
+        if (bOut.Length > 0) { Console.Write(bOut); }
+        if (b.ExitCode != 0) { throw new Exception("mdbook build failed in " + bookRelDir); }
+        return log + bOut;
+    } finally {
+        if (useMermaid) {
+            File.WriteAllText(tomlPath, savedToml);
+            foreach (var entry in Directory.Enumerate(bookDir)) {
+                if (!_strIn(beforeEntries, entry)) {
+                    string added = Path.Join(bookDir, entry);
+                    if (Directory.Exists(added)) { Directory.Delete(added, true); }
+                    else if (File.Exists(added)) { File.Delete(added); }
+                }
+            }
+        }
+    }
+}
+
+bool _bookLogHasError(string log) {
+    return log.Contains("[ERROR]");
+}
+
+string[] _bookFindUnresolvedIncludes(string htmlDir) {
+    List<string> bad = new List<string>();
+    if (!Directory.Exists(htmlDir)) { return bad.ToArray(); }
+    foreach (var rel in Directory.EnumerateRecursive(htmlDir)) {
+        if (!rel.EndsWith(".html")) { continue; }
+        string full = Path.Join(htmlDir, rel);
+        if (File.ReadAllText(full).Contains("{{#include")) { bad.Add(rel.Replace("\\", "/")); }
+    }
+    bad.Sort();
+    return bad.ToArray();
+}
+
+string[] _bookFindEmptyCodeBlocks(string htmlDir) {
+    List<string> bad = new List<string>();
+    if (!Directory.Exists(htmlDir)) { return bad.ToArray(); }
+    Regex rx = Regex.Compile("<code class=\"language-[^\"]*\">[ \\t\\r\\n]*</code>");
+    foreach (var rel in Directory.EnumerateRecursive(htmlDir)) {
+        if (!rel.EndsWith(".html")) { continue; }
+        string full = Path.Join(htmlDir, rel);
+        if (rx.IsMatch(File.ReadAllText(full))) { bad.Add(rel.Replace("\\", "/")); }
+    }
+    bad.Sort();
+    return bad.ToArray();
+}
+
+int _docBuildBooks(string root, string outArg, bool noGen) {
+    if (!noGen) {
+        int rc = _docGen();
+        if (rc != 0) { return rc; }
+    }
+    string site = outArg.Length == 0
+        ? Path.Join(root, "_site")
+        : (Path.IsRooted(outArg) ? Path.Normalize(outArg) : Path.Normalize(Path.Join(Environment.GetCurrentDirectory(), outArg)));
+    _resetDir(site);
+    string pathEnv = _bookToolsPathEnv(root);
+
+    string log = "";
+    try {
+        log = log + _bookBuildOne(root, "docs/book", site, true, pathEnv);
+        log = log + _bookBuildOne(root, "docs/learn", Path.Join(site, "learn"), false, pathEnv);
+        log = log + _bookBuildOne(root, "docs/reference", Path.Join(site, "reference"), false, pathEnv);
+        log = log + _bookBuildOne(root, "docs/internals", Path.Join(site, "internals"), true, pathEnv);
+    } catch (Exception e) {
+        ConsoleError.WriteLine("::error::" + e.Message);
+        return 1;
+    }
+
+    if (_bookLogHasError(log)) {
+        ConsoleError.WriteLine("::error::mdBook reported errors (broken {{#include}} etc.) — see the log above");
+        return 1;
+    }
+    string learnDir = Path.Join(site, "learn");
+    string[] unresolved = _bookFindUnresolvedIncludes(learnDir);
+    if (unresolved.Length > 0) {
+        foreach (var f in unresolved) { ConsoleError.WriteLine("  " + f); }
+        ConsoleError.WriteLine("::error::unresolved {{#include}} left in the rendered learn book (files above)");
+        return 1;
+    }
+    string[] emptyCode = _bookFindEmptyCodeBlocks(learnDir);
+    if (emptyCode.Length > 0) {
+        foreach (var f in emptyCode) { ConsoleError.WriteLine("  " + f); }
+        ConsoleError.WriteLine("::error::empty code block in the rendered learn book (missing ANCHOR?) — files above");
+        return 1;
+    }
+
+    File.Copy(Path.Join(root, "scripts/install-z42.sh"), Path.Join(site, "install-z42.sh"));
+    File.Copy(Path.Join(root, "scripts/install-z42.ps1"), Path.Join(site, "install-z42.ps1"));
+    Console.WriteLine("✅ build docs book → " + site);
+    return 0;
+}
+
+int _selfcheckBookValidation() {
+    string root = _root();
+    string work = _xtaskWork(root, "book-validation-selfcheck");
+    _resetDir(work);
+    try {
+        _gateAssert(!_bookLogHasError("2026-01-01 [INFO] Building book\n"), "clean mdBook log passes");
+        _gateAssert(_bookLogHasError("2026-01-01 [ERROR] (mdbook::utils): broken include\n"), "[ERROR] in mdBook log fails");
+
+        File.WriteAllText(Path.Join(work, "ok.html"), "<pre><code class=\"language-z42\">int x = 1;</code></pre>\n");
+        _gateAssert(_bookFindUnresolvedIncludes(work).Length == 0, "clean html has no unresolved include");
+        _gateAssert(_bookFindEmptyCodeBlocks(work).Length == 0, "clean html has no empty code block");
+
+        File.WriteAllText(Path.Join(work, "inc.html"), "<p>{{#include ../missing.z42}}</p>\n");
+        string[] inc = _bookFindUnresolvedIncludes(work);
+        _gateAssert(inc.Length == 1 && inc[0] == "inc.html", "detects unresolved {{#include}}");
+
+        File.WriteAllText(Path.Join(work, "empty.html"), "<pre><code class=\"language-z42\">\n  \n</code></pre>\n");
+        string[] emp = _bookFindEmptyCodeBlocks(work);
+        _gateAssert(emp.Length == 1 && emp[0] == "empty.html", "detects empty code block");
+    } finally {
+        Directory.Delete(work, true);
+    }
+    Console.WriteLine("  ✓ book validation: [ERROR] log, unresolved {{#include}}, empty code blocks");
+    return 0;
+}

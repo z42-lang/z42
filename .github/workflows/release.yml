@@ -33,30 +33,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Bootstrap xtask (seed SDK only)
+        uses: ./.github/actions/ci-bootstrap
+        with:
+          rid: linux-x64
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+          xtask-only: "true"
+
       - name: Extract + verify version
         id: extract
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            tag="${GITHUB_REF#refs/tags/v}"
-          else
-            tag="${{ inputs.version }}"
-          fi
-          # read versions.toml [project].version with awk (this job has no z42
-          # toolchain). Split on the quote so a trailing comment
-          # (`version = "0.2.0"  # ...`) doesn't leak into the value.
-          repo_version=$(awk '
-            /^\[project\]/ {inblock=1; next}
-            /^\[/ {inblock=0}
-            inblock && /^version/ {split($0, a, "\""); print a[2]; exit}
-          ' scripts/versions.toml)
-          if [ "$tag" != "$repo_version" ]; then
-            echo "drift: tag=$tag scripts/versions.toml=$repo_version" >&2
-            exit 1
-          fi
-          echo "version=$tag" >> "$GITHUB_OUTPUT"
-          echo "✓ release version: $tag"
+        run: xtask ci verify-release-version --version "${{ inputs.version }}"
 
   # ── 2. Shared toolchain + wasm-opt bootstrap (build z42c/stdlib once) ──
   toolchain-bootstrap:
@@ -261,24 +247,6 @@ jobs:
         run: xtask package release "${{ needs.verify.outputs.version }}" --dir dist
 
       - name: Create GitHub Release
-        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          v="${{ needs.verify.outputs.version }}"
-          # Prerelease if version contains '-' (e.g. -rc1) OR is strictly < 1.0.0.
-          prerelease_flag=""
-          if [[ "$v" == *-* ]]; then
-            prerelease_flag="--prerelease"
-          elif [ "$v" != "1.0.0" ] \
-            && [ "$(printf '%s\n1.0.0\n' "$v" | sort -V | head -1)" = "$v" ]; then
-            prerelease_flag="--prerelease"
-          fi
-          # 安装区与下载表由上一步 `xtask package release` 按 versions.toml 生成（命令显式带本版本），
-          # 排在自动生成的变更记录之前（gh 把 --notes 前置）。
-          notes=$(cat dist/release-notes.md)
-          gh release create "v$v" $prerelease_flag --generate-notes --notes "$notes" \
-            --title "z42 v$v" \
-            dist/SHA256SUMS dist/release-index.json dist/z42-* \
-            scripts/install-z42.sh scripts/install-z42.ps1
+        run: xtask ci publish-release "${{ needs.verify.outputs.version }}" --dir dist

@@ -216,12 +216,9 @@ void _flowScopeChecks(FlowConfig cfg) {
     foreach (var kind in _ciBenchKinds()) {
         _gateAssert(benchWorkflow.Contains("needs.bench-scope.outputs." + kind + " == 'true'"), "measurement job/step consumes its own family: " + kind);
     }
+    _gateAssert(benchWorkflow.Contains("run: xtask ci bench-gap --base-ref"), "bench-scope runs native format and namespace gap detection");
     int prepareStart = benchWorkflow.IndexOf("- name: Prepare symmetric A/B toolchains");
     _gateAssert(prepareStart >= 0, "language preparation step exists");
-    string prepareStep = benchWorkflow.Substring(prepareStart);
-    int prepareEnd = prepareStep.IndexOf("\n      - name:");
-    if (prepareEnd >= 0) { prepareStep = prepareStep.Substring(0, prepareEnd); }
-    _gateAssert(prepareStep.Contains("steps.fmtgap.outcome == 'success'"), "language preparation must not consume skipped format outputs");
     FlowPlan preparation = _flowSelect(cfg, new string[]{ "scripts/src/bench/prepare.z42" }, root);
     string[] prepFlags = _flowOutputs(cfg, preparation);
     _gateAssert(_strIn(prepFlags, "bench_stdlib") && _strIn(prepFlags, "bench_integration") && !_strIn(prepFlags, "bench_vm"),
@@ -236,7 +233,7 @@ void _flowScopeChecks(FlowConfig cfg) {
             "benchmark modules select only their real consumers: " + file);
     }
     _gateAssert(benchWorkflow.Contains("            artifacts/reports/benches/\n"), "A/B artifacts retain the complete report directory, including failed execution receipts");
-    _gateAssert(benchWorkflow.Contains("if: needs.bench-scope.outputs.bench_toolchain == 'true'")
+    _gateAssert(benchWorkflow.Contains("if: needs.bench-scope.outputs.bench_toolchain == 'true' && needs.bench-scope.outputs.gap == '0'")
         && benchWorkflow.Contains("bench-vm-criterion:")
         && benchWorkflow.Contains("xtask bench vm --base base-src")
         && benchWorkflow.Contains("needs.bench-scope.outputs.ab_mode"),
