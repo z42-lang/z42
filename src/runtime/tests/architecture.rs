@@ -4,9 +4,11 @@
 //! 1. `src/` root contains only crate entry files (`cli.rs`, `lib.rs`, `main.rs`).
 //! 2. Layered module boundaries: forbidden reverse/cyclic edges (`FORBIDDEN_RULES`) must stay absent.
 //! 3. Interop domain API: no legacy `interop::exports` paths.
-//! 4. C ABI layout & header parity: every production `no_mangle` uses `#[unsafe(no_mangle)]`,
-//!    public `z42_*` symbols live in `src/<domain>/ffi.rs` or `<component>/component.rs`, and the
-//!    exported set matches `include/{z42_abi,z42_host,z42_native,z42_components}.h` 1:1.
+//! 4. C ABI layout & header parity: every production `no_mangle` across Core, backends, and
+//!    independent native modules uses `#[unsafe(no_mangle)]` and starts with `z42_`; Core public
+//!    `z42_*` symbols live in `src/<domain>/ffi.rs` and backend entries in `component.rs`, matching
+//!    `include/{z42_abi,z42_host,z42_native,z42_components}.h` 1:1; independent native modules stay
+//!    decoupled from Core and export only `<crate_prefix>_*` symbols.
 //!
 //! See `docs/internals/src/runtime/module-boundaries.md`.
 use std::collections::BTreeSet;
@@ -20,8 +22,10 @@ const CORE_MODULES: &[&str] = &[
     "cli", "components", "config", "corelib", "diagnostics", "exec", "gc", "host", "interop", "loader",
     "metadata", "object", "pal", "threads", "vm",
 ];
-/// Component crates name core domains directly or rebind them at their crate root.
+/// Tier 2 same-build component crates name core domains directly or rebind them at their crate root.
 const BACKENDS: &[&str] = &["z42-interp", "z42-jit", "z42-profiler", "z42-debugger"];
+/// Tier 3 independent C-ABI native module crates (must stay completely decoupled from `z42` Core).
+const NATIVE_MODULES: &[&str] = &["z42-compression", "z42-repl"];
 
 struct ForbiddenRule {
     owners: &'static [&'static str],
@@ -95,6 +99,14 @@ const FORBIDDEN_RULES: &[ForbiddenRule] = &[
         reason: "component backends access Core through components::bridge and domain contracts only",
     },
     ForbiddenRule {
+        owners: NATIVE_MODULES,
+        targets: &[
+            "cli", "components", "config", "corelib", "diagnostics", "exec", "gc", "host",
+            "interop", "loader", "metadata", "object", "pal", "threads", "vm", "z42-zpkg",
+        ],
+        reason: "Tier 3 independent native modules communicate with Core strictly over C ABI",
+    },
+    ForbiddenRule {
         owners: &[
             "components", "config", "corelib", "diagnostics", "exec", "gc", "host", "interop",
             "loader", "metadata", "object", "pal", "threads", "vm",
@@ -126,10 +138,13 @@ struct FileRefs {
     wildcard_pub_use: Vec<String>,
 }
 
-/// The module, `root` or backend crate that owns a source file.
+/// The module, `root`, backend, or independent native module crate that owns a source file.
 fn owner_of(rel: &str) -> &'static str {
     if let Some(b) = backend_of(rel) {
         return b;
+    }
+    if let Some(m) = native_module_of(rel) {
+        return m;
     }
     let first = rel.strip_prefix("src/").and_then(|rest| rest.split('/').next()).unwrap_or("");
     let module = first.strip_suffix(".rs").unwrap_or(first);
@@ -148,6 +163,11 @@ fn backend_of(rel: &str) -> Option<&'static str> {
     BACKENDS.iter().find(|b| **b == name).copied()
 }
 
+fn native_module_of(rel: &str) -> Option<&'static str> {
+    let name = rel.strip_prefix("crates/")?.split('/').next()?;
+    NATIVE_MODULES.iter().find(|m| **m == name).copied()
+}
+
 /// How a file names the core.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -155,17 +175,24 @@ enum Kind {
     Core,
     /// A backend crate: `z42::<module>`, or `crate::<module>` through the crate-root rebinding.
     Backend(&'static str),
+    /// An independent Tier 3 native module crate: any `z42::<module>` reference is forbidden.
+    NativeModule,
     /// `src/main.rs` is a bin of its own: its `crate::` names nothing of the core.
     Bin,
 }
 
 impl Kind {
     fn of(rel: &str) -> Option<Kind> {
-        match backend_of(rel) {
-            Some(b) => Some(Kind::Backend(b.strip_prefix("z42-")?)),
-            None if rel == "src/main.rs" => Some(Kind::Bin),
-            None if rel.starts_with("src/") => Some(Kind::Core),
-            None => None,
+        if let Some(b) = backend_of(rel) {
+            return Some(Kind::Backend(b.strip_prefix("z42-")?));
+        }
+        if native_module_of(rel).is_some() {
+            return Some(Kind::NativeModule);
+        }
+        match rel {
+            "src/main.rs" => Some(Kind::Bin),
+            _ if rel.starts_with("src/") => Some(Kind::Core),
+            _ => None,
         }
     }
 
@@ -175,6 +202,7 @@ impl Kind {
             Kind::Core => matches!(root, "crate" | "z42"),
             // The rebinding covers the core domains only: `crate::<own root>` is the backend itself.
             Kind::Backend(own) => root == "z42" || (root == "crate" && second != *own),
+            Kind::NativeModule => root == "z42",
             Kind::Bin => false,
         };
         if !names_core {
@@ -206,7 +234,9 @@ fn scan_source(rel: &str, src: &str) -> FileRefs {
 fn scan_tree(root: &Path) -> Vec<(String, FileRefs)> {
     let mut files = Vec::new();
     for dir in std::iter::once(root.join("src"))
-        .chain(BACKENDS.iter().map(|b| root.join("crates").join(b).join("src"))) {
+        .chain(BACKENDS.iter().map(|b| root.join("crates").join(b).join("src")))
+        .chain(NATIVE_MODULES.iter().map(|m| root.join("crates").join(m).join("src")))
+    {
         walk_rs(&dir, &mut files);
     }
     files.sort();
@@ -487,17 +517,19 @@ fn forbidden_dependency_rule_catches_reverse_edges() {
         ("src/components/bad.rs", "use crate::host::HostSession;"),
         ("src/loader/bad.rs", "use crate::diagnostics::RuntimeEvent;"),
         ("crates/z42-jit/src/bad.rs", "use z42::vm::VmContext;"),
+        ("crates/z42-compression/src/bad.rs", "use z42::vm::VmContext;"),
         ("src/object/ok.rs", "use crate::gc::Heap;"),
         ("src/exec/ok.rs", "use crate::metadata::Function;"),
     ]
     .map(|(rel, src)| (rel.to_owned(), scan_source(rel, src)));
     let violations = check_forbidden_deps(&files);
-    assert_eq!(violations.len(), 5, "unexpected violations: {violations:?}");
+    assert_eq!(violations.len(), 6, "unexpected violations: {violations:?}");
     assert!(violations.iter().any(|v| v.starts_with("src/object/bad.rs: `object` -> `metadata`")));
     assert!(violations.iter().any(|v| v.starts_with("src/pal/bad.rs: `pal` -> `object`")));
     assert!(violations.iter().any(|v| v.starts_with("src/components/bad.rs: `components` -> `host`")));
     assert!(violations.iter().any(|v| v.starts_with("src/loader/bad.rs: `loader` -> `diagnostics`")));
     assert!(violations.iter().any(|v| v.starts_with("crates/z42-jit/src/bad.rs: `z42-jit` -> `vm`")));
+    assert!(violations.iter().any(|v| v.starts_with("crates/z42-compression/src/bad.rs: `z42-compression` -> `vm`")));
 }
 
 #[test]
@@ -687,8 +719,9 @@ fn c_exports_follow_layout_and_match_headers() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = production();
     let mut legacy_attr = Vec::new();
-    let mut unprefixed_core = Vec::new();
+    let mut unprefixed = Vec::new();
     let mut misplaced = Vec::new();
+    let mut bad_native_prefix = Vec::new();
     let mut rust_public = BTreeSet::new();
     let mut rust_private = BTreeSet::new();
 
@@ -698,8 +731,16 @@ fn c_exports_follow_layout_and_match_headers() {
                 legacy_attr.push(format!("{rel}: {}", export.name));
             }
             if !export.name.starts_with("z42_") {
-                if rel.starts_with("src/") {
-                    unprefixed_core.push(format!("{rel}: {}", export.name));
+                unprefixed.push(format!("{rel}: {}", export.name));
+                continue;
+            }
+            if let Some(native_crate) = native_module_of(rel) {
+                let expected_prefix = format!("{}_", native_crate.replace('-', "_"));
+                if !export.name.starts_with(&expected_prefix) {
+                    bad_native_prefix.push(format!(
+                        "{rel}: {} (expected `{expected_prefix}*`)",
+                        export.name
+                    ));
                 }
                 continue;
             }
@@ -721,8 +762,10 @@ fn c_exports_follow_layout_and_match_headers() {
 
     assert!(legacy_attr.is_empty(),
         "use `#[unsafe(no_mangle)]` on all production C exports: {legacy_attr:?}");
-    assert!(unprefixed_core.is_empty(),
-        "Core production `no_mangle` exports must start with `z42_`: {unprefixed_core:?}");
+    assert!(unprefixed.is_empty(),
+        "all production `no_mangle` exports across Core, backends, and native modules must start with `z42_`: {unprefixed:?}");
+    assert!(bad_native_prefix.is_empty(),
+        "Tier 3 native module exports must carry their crate prefix (`z42_<module>_*`): {bad_native_prefix:?}");
     assert!(misplaced.is_empty(),
         "public `z42_*` C exports must live in `src/<domain>/ffi.rs` or `<component>/component.rs`: {misplaced:?}");
 

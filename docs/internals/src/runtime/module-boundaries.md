@@ -131,16 +131,15 @@ C 声明统一维护在 `include/`（宿主声明 `z42_host.h`、组件链接 `z
 
 ### 架构检查
 
-`tests/architecture.rs` 是运行时的集成测试，完整 Runtime 测试与 GREEN 的窄版都运行它。扫描器把 `src/` 和 interp、JIT、profiler、debugger
-组件的生产代码解析成语法树，跳过测试文件与 `cfg(test)` 项，直接验证五类无基线文件的硬不变量（不维护数值快照）：
+`tests/architecture.rs` 是运行时的集成测试，完整 Runtime 测试与 GREEN 的窄版都运行它。扫描器把 Core `src/`、Tier 2 组件（`z42-interp`、`z42-jit`、`z42-profiler`、`z42-debugger`）与 Tier 3 独立原生模块（`z42-compression`、`z42-repl`）的生产代码解析成语法树，跳过测试文件与 `cfg(test)` 项，直接验证五类无基线文件的硬不变量（不维护数值快照）：
 
 - **根目录布局**：`src/` 根目录只允许入口文件 `cli.rs`、`lib.rs`、`main.rs`。
-- **静态分层禁止边**：按 `FORBIDDEN_RULES` 锁定已清零的逆向依赖——`pal` 为纯叶层；`gc` / `object` / `metadata` 不向上依赖执行、VM 或宿主层（且 `gc` / `object` 不依赖 `metadata`）；`loader` 不依赖 `interop` / `components` / `diagnostics` / `exec` / `vm` / `corelib` / `host`；`exec` / `threads` 不依赖 `diagnostics` / `corelib` / `components` / `host` / `interop` / `loader`（且 `threads` 不依赖 `exec`）；`host` 与 `components`、`interop` 与 `corelib`、`corelib` 与 `components` 互相隔离；独立后端不依赖 `vm` / `host` / `cli` / `corelib` / `interop` / `loader` / `config`；任何模块不依赖 `cli`。
+- **静态分层禁止边**：按 `FORBIDDEN_RULES` 锁定已清零的逆向依赖——`pal` 为纯叶层；`gc` / `object` / `metadata` 不向上依赖执行、VM 或宿主层（且 `gc` / `object` 不依赖 `metadata`）；`loader` 不依赖 `interop` / `components` / `diagnostics` / `exec` / `vm` / `corelib` / `host`；`exec` / `threads` 不依赖 `diagnostics` / `corelib` / `components` / `host` / `interop` / `loader`（且 `threads` 不依赖 `exec`）；`host` 与 `components`、`interop` 与 `corelib`、`corelib` 与 `components` 互相隔离；Tier 2 独立后端不依赖 `vm` / `host` / `cli` / `corelib` / `interop` / `loader` / `config`；Tier 3 独立原生模块（`z42-compression`、`z42-repl`）严禁引用任何 `z42` Core 模块；任何模块不依赖 `cli`。
 - **禁止公开通配再导出**：Core `src/` 生产代码禁止 `pub use ...::*`，公开导出必须具名列出。
 - **领域路径约定**：禁止经已退役的 `interop::exports` 兼容路径访问。
-- **C ABI 导出与头文件一致性**：所有生产 `no_mangle` 函数统一使用 `#[unsafe(no_mangle)]`；Core 生产 `no_mangle` 函数必须带 `z42_` 前缀；Core 的公开 `z42_*` 符号一律位于所属领域的私有 `src/<domain>/ffi.rs` 并由领域根具名再导出，组件入口位于 `component.rs`；公开 `z42_*` 导出集合须与 `include/{z42_abi,z42_host,z42_native,z42_components}.h` 声明一一对应，私有动态入口（`cli.rs` 的 `z42_main_v1`）单独登记白名单。
+- **全仓 C ABI 导出与头文件一致性**：Core、Tier 2 组件与 Tier 3 原生模块的全部生产 `no_mangle` 函数统一使用 `#[unsafe(no_mangle)]` 且必须以 `z42_` 开头；Core 公开 `z42_*` 符号一律位于所属领域的私有 `src/<domain>/ffi.rs` 并由领域根具名再导出，Tier 2 组件入口位于 `component.rs`（仅单入口 `z42_<name>_init`，不再泄露 `jit_*` 等内部 helper），公开集合与 `include/{z42_abi,z42_host,z42_native,z42_components}.h` 1:1 对账；Tier 3 独立模块导出符号须以所属模块前缀（如 `z42_compression_`、`z42_repl_`）开头；私有动态入口（`cli.rs` 的 `z42_main_v1`）单独登记白名单。
 
-可见性边界由 Rust 编译期模块私有化与 `compile_fail` doctest 直接锁定，不维护计数快照基线文件；完整的四层可见性与 C ABI 规范见 `docs/agent/rules/runtime-rust.md`。
+可见性边界由 Rust 编译期模块私有化与 `compile_fail` doctest 直接锁定，不维护计数快照基线文件；四层制品边界、`cdylib` 体积预算（Core 目标 ≤ 5.0 MB）与完整 C ABI 规范见 `docs/agent/rules/runtime-rust.md`。
 
 解释器和 JIT 通过 `exec::ops::cast` 对值执行 `is` / `as`。后端提供当前指令和帧中绑定的泛型实参，
 由执行层选择类型缓存、匹配接口视图并处理装箱值。需要复制 struct 时才向后端取得目标帧 ID。
@@ -158,15 +157,14 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 | 两后端各写一份同一语义，且已漂移 | JIT helper 把内部错误降成可捕获的字符串异常（`jit/helpers/mod.rs` 的 `raise`）；歧义判定只在解释器回落路径（`jit/helpers/call.rs`） | JIT 下内部错误与歧义调用的行为不同于解释器。目标：共用实现归 `exec::ops`，两后端只做寄存器适配，helper 状态能表达内部错误 |
 | 类型名到描述符的映射有三份 | `Module::type_registry`、`LazyLoader::type_registry`、`TypeTable`；消费点先查入口模块、再查 loader、再按 `base_unmerged` 复查（`exec/ops/obj_new.rs`、`exec/ops/cast.rs` 等） | 继承补全只修 loader 那份，漏复查就读到旧 vtable。目标：loader 注册表是唯一的名字到描述符映射 |
 | 一个包的注册编排分散 | `loader/package`、`loader/program.rs`、`vm/assembly.rs`、`loader/runtime/modules.rs`、`loader/lazy`、`metadata/state.rs`、`exec/init.rs`（`register_cctor_of`） | 注册次序没有单一所有者。目标：一个注册漏斗，cctor 登记随描述符 |
-| 内联缓存的填充在 exec | 声明、整体失效和链遍历都在 metadata（`ThreadRuntimeState::invalidate_all`、`metadata::types::chain_reaches`，exec 只传解析器），判定结果的记忆由 `exec/ops/cast.rs`、`exec/ops/object/array.rs` 填 | 判定与记忆不在同一模块。目标：记忆归 `metadata::dispatch`，exec 只传解析器 |
-| 托管异常走旁路通道 | 反射与原生调用先 `exec().set_pending_thrown(..)` 再 `bail!` 魔法串（`corelib/core/reflection/invoke.rs`、`interop/native_call.rs`、`exec/ops/stringify.rs`）；`BuiltinError::Legacy` 把内部错误降成 `Std.Exception` | 隐式的线程局部通道横跨三个模块。目标：`Err(BuiltinError::Thrown(..))`，退役 `Legacy` 与 `reentry` |
+| 残留两处托管异常旁路通道 | corelib 反射的 4 处 `pending_thrown` 已清零；尚余 `interop/native_call.rs` 与 `exec/ops/stringify.rs`；`BuiltinError::Legacy` 把内部错误降成 `Std.Exception` | 目标：剩余两处也直接返回 `Err(BuiltinError::Thrown(..))`，退役 `Legacy` 与 `reentry` |
 | VM 构造跨多个入口 | `vm/composition.rs` 的默认构造入口和 `vm/program.rs` 的程序加载分别选择配置及装配输入 | 核对两条路径对配置快照、服务绑定与失败回滚的共同契约 |
-| mutator 挂接没有 RAII | `vm/mod.rs` 里 `register_context` 与 `attach_mutator` 是两次调用；`threads/state.rs` 的 `VmContextPtr` 手写 `Send` / `Sync` | 目标：一个守卫完成注册、挂接与撤销 |
+| 线程指针仍手写 Send/Sync | mutator 注册与挂接已收口为 `threads::{attach_context, detach_context}`；`threads/state.rs` 的 `VmContextPtr` 仍手写 `Send` / `Sync` | 目标：进一步收窄指针封装并审视 RAII 守卫 |
 | 编译器发射的 VM 语义 builtin 住在 corelib | `corelib/core/union_frame.rs`、`corelib/core/convert.rs` 里的 `__union_*`、`__box_*` 转发回 `exec::ops` | 调用路径多绕一层 builtin 表。目标：归 exec 自有的描述符模块 |
 | 测试门面进入生产代码 | 解释器经 `#[path]` 编进核心 crate（`lib.rs`），`z42_test_facade`；`components/backends.rs` 的 `cfg(test)` 来源选项与 `components::api::engine_registry` 测试预注册 | 单测走的不是生产装配路径。目标：解释器采用 JIT 的测试配方后删除门面 |
 | AOT 只广告 | AOT 在 CLI、C ABI、平台能力上报可用但未实现（`components/backends.rs`、`exec/engine.rs`） | 目标：AOT 停止广告 |
-| 泛型在运行期按名字识别 | 导入的泛型实例化没有 TypeId，`is` / `as` 首次判定仍走字符串比较与名字链遍历，之后按 (定义, 实参条目, 目标) 记忆（`exec/ops/cast.rs`）；类型实参是 `String`（`object/types/type_args.rs`）；标记靠字符串替换（`exec/call/type_param_env.rs`；类型判定站点按站点分类一次，整个名字是一个标记的目标借用驻留实参，其余拼写仍每次替换；槽键是模板的接口调用点按（接收者类型，绑定后的实参）记住被调方）；泛型祖先是属性里的字符串模板（`object/types/type_desc.rs`） | 目标：实例化惰性物化身份，类型实参改成驻留的结构化句柄 |
-| 对外面没有区分宿主与后端 | 领域根全部 `pub mod`，`#[doc(hidden)]` 只标组件与测试钩子 | 目标：后端所需事实集中到 bridge，其余按模块收 `pub(crate)` |
+| 泛型在运行期按名字识别 | 导入的泛型实例化没有 TypeId，`is` / `as` 首次判定仍走字符串比较与名字链遍历，之后经 `ThreadRuntimeState` 封装缓存（`metadata/state.rs`）记忆；类型实参是 `String`（`object/types/type_args.rs`）；标记靠字符串替换（`exec/call/type_param_env.rs`）；泛型祖先是属性里的字符串模板（`object/types/type_desc.rs`） | 目标：实例化惰性物化身份，类型实参改成驻留的结构化句柄 |
+| 核心动态库仍为 `dylib` 且含 CLI / TLS 重依赖 | `libz42.so` 当前为 Rust `dylib`（过渡期已通过 `strip = "symbols"` 与打包剥离 `.rustc` 从 17.64 MB 降至 7.52 MB），内含 `cli`（`clap`/`tracing`/`serde_json`）与 `tls`（`rustls`/`ring`/`webpki-roots`） | 目标：拆出 `cli` 至 `z42vm`、拆出 `z42-tls` 为 Tier 3 独立原生模块，最终将 `libz42` 迁至纯 `cdylib`（目标 ≤ 5.0 MB、原生只导出 `z42_*`、免分发 `libstd-*.so`） |
 
 这些是源码中的具体依赖，不是 Cargo 生产依赖环的证明。生产 core 不依赖具体后端，测试 dev-dependency 和
 测试门面的内联路径另行统计。根目录布局、分层禁止边、领域路径与 C ABI 导出由 `tests/architecture.rs` 守住；
