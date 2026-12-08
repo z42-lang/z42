@@ -148,16 +148,17 @@ int _componentBuildCrypto(string root, string rid, string profile, bool shared, 
 
 int _componentBuildNativeModule(string root, string rid, string profile, bool shared, string cargoPkg, string stem, string subdir, string destination = "") {
     string target = Path.Join(shared ? _componentBuildDir(root) : _componentStaticDir(root, rid), subdir);
-    string dirProfile = shared && _componentAliasTree(root)
+    string alias = cargoPkg + (shared ? "-dynamic" : "-static");
+    bool useAlias = !rid.StartsWith("android-") && _componentHasAlias(root, alias);
+    string dirProfile = shared && useAlias && _componentAliasTree(root)
         && (_ridCategory(rid) == "desktop" || rid.StartsWith("ios"))
         ? _componentDirName(root, profile) : profile;
     string cargo = _ridCategory(rid) == "desktop"
         ? Path.Join(target, dirProfile)
         : Path.Join(target, _ridToCargo(rid) + "/" + dirProfile);
     if (destination.Length == 0) { destination = _componentPlatformOut(root, rid, profile, shared); }
-    string alias = cargoPkg + (shared ? "-dynamic" : "-static");
     int c;
-    if (!rid.StartsWith("android-") && _componentHasAlias(root, alias)) {
+    if (useAlias) {
         // R1f：配方树走 [alias]（动态/静态独立原生模块同默认特性，差异仅 flags）。
         Process a = _componentAliasProc(root, alias)
             .Arg("--target-dir").Arg(target);

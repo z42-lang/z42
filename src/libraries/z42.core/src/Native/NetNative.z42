@@ -124,10 +124,12 @@ public static class UdpSocketNative {
     public static extern void SetWriteTimeout(long slotId, int millis);
 }
 
-/// TLS socket 的 native 原语，由独立 Tier 3 原生模块 `z42_crypto` 提供，供 z42.net 的 TlsClient 调用。
+/// TLS socket 的 native 原语，由独立原生模块 `z42_crypto` 提供。
 public static class TlsSocketNative {
-    /// 连接并完成 TLS 握手：成功返回正 slot id；TCP/DNS 失败返回负 Winsock 错误码（文案见 `LastError`）；
-    /// TLS 握手 / 参数 / 传输超时或 EOF 直接抛对应托管异常。
+    /// 连接并完成 TLS 握手，返回正句柄或负错误码。
+    ///
+    /// TCP/DNS 失败返回负 Winsock 错误码（文案见 `LastError`）；
+    /// TLS 握手、参数、传输超时或 EOF 直接抛对应托管异常。
     [Native(lib = "z42_crypto", entry = "__tls_connect")]
     public static extern long Connect(string host, int port, int timeoutMs);
 
