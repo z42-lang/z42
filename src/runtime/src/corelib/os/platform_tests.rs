@@ -113,6 +113,13 @@ fn caps_reports_jit_when_feature_enabled() {
 }
 
 #[test]
+fn caps_reports_repl_when_feature_enabled() {
+    let ctx = VmContext::new();
+    let caps = str_array(platform_caps(&ctx));
+    assert_eq!(caps.contains(&"repl".to_string()), cfg!(feature = "repl"));
+}
+
+#[test]
 fn exec_modes_always_has_interp_and_matches_features() {
     let ctx = VmContext::new();
     let modes = str_array(platform_exec_modes(&ctx));

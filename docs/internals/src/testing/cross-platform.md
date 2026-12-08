@@ -115,8 +115,11 @@ xtask 装 bundle 时**不排除任何用例**，也没有按 rid 写的能力表
 能力词表、三档平台（桌面 / app 沙箱 / wasm）各有哪些能力，见[测试用例组织规范 §4](../devinfra/test-layout.md)；
 `z42.core/tests/platform_capabilities.z42` 不声明能力、在每个平台都跑，钉住三档的分界。
 
-### 4.2 三条值得单独记的
+### 4.2 四条值得单独记的
 
+- **`z42_repl` 只在桌面 CLI 图里链接**：`z42-repl` 是可选的 cargo feature（`repl`），移动端 / wasm 图与桌面静态图
+  都不启用，`[Native(lib="z42_repl")]` 的调用在那里抛 `MissingSymbolException`（native interop 本身是有的，
+  声明 `native-interop` 拦不住）。`basic/native_module_qualified` 声明了 `repl`。
 - **`z42.compression` 声明的是 `native-interop`**，不是 `bundled-compression`：库是
   `[Native(lib="z42_compression")]` facade（brotli/gzip/zstd/zip/lz4/tar），wasm 虽然编进了压缩库，但没有
   native interop，ext 注册表为空 → 加载即 panic（`unknown builtin __brotli_compress`）。mobile 两者都有，照跑。

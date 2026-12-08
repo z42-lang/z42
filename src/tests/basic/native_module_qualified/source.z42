@@ -1,3 +1,5 @@
+// requires-caps: repl
+// The provider here is the REPL script module, linked in by the desktop CLI graph only.
 using Std;
 
 class NativeModuleCalls {
