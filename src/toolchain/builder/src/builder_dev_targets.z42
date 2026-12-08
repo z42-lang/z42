@@ -262,7 +262,9 @@ int _runExamples(ParseResult r, string format, string tomlPath) {
     DevTarget[] targets = _resolveDevTargets(m, "example", nameFilter, substrFilter, projDir);
     if (r.GetFlag("list")) { return _dtListNames(targets); }
     bool json = format == "json";
-    if (targets.Length == 0) { return _exampleEmpty(nameFilter, substrFilter, json, m, projDir); }
+    bool buildOnly = r.GetFlag("build-only");
+    if (targets.Length == 0) { return _exampleEmpty(nameFilter, substrFilter, json, buildOnly, m, projDir); }
+    if (buildOnly) { return _buildOnlyDevTargets(r, m, targets, "example", tomlPath, outRoot, json); }
     JsonValue batch = json ? JsonValue.OfArray() : null;
     ExampleTally tally = new ExampleTally();
     int i = 0;
@@ -278,14 +280,78 @@ int _runExamples(ParseResult r, string format, string tomlPath) {
     return _exampleSummary(json, batch, tally);
 }
 
-int _exampleEmpty(string nameFilter, string substrFilter, bool json, ProjectManifest m, string projDir) {
+int _exampleEmpty(string nameFilter, string substrFilter, bool json, bool buildOnly, ProjectManifest m, string projDir) {
     if (nameFilter.Length > 0) { return _dtNoTargets("test", "example", nameFilter, m, projDir); }
-    if (json) { return _exampleSummary(true, JsonValue.OfArray(), new ExampleTally()); }
+    if (json) {
+        if (buildOnly) { _emitBuiltJson(JsonValue.OfArray()); return 0; }
+        return _exampleSummary(true, JsonValue.OfArray(), new ExampleTally());
+    }
     if (substrFilter.Length > 0) {
         Console.WriteLine("z42b test: no example target matched --filter `" + substrFilter + "` (nothing to run)");
         return 0;
     }
     return _dtNoTargets("test", "example", "", m, projDir);
+}
+
+// ── `--build-only`：只编译目标不运行 ────────────────────────────────────────────
+//
+// 复用 `_buildDevTarget`（建父包、派清单、编目标、同置依赖），跳过执行。json 模式在 stdout
+// 输出单行报告：
+//   {"tool":"z42b","built":[{"name":…,"zpkg":…,"zsym":…,"status":"built"|"error","exit_code":N}]}
+int _buildOnlyDevTargets(ParseResult r, ProjectManifest m, DevTarget[] targets, string kind,
+                         string tomlPath, string outRoot, bool json) {
+    string pkgKind = kind == "example" ? "exe" : "lib";
+    JsonValue built = json ? JsonValue.OfArray() : null;
+    int worst = 0;
+    for (int i = 0; i < targets.Length; i = i + 1) {
+        DevTarget t = targets[i];
+        if (!json) { Console.WriteLine("\n── " + kind + " target: " + t.Name + " ──"); }
+        int rc = 0;
+        string dist = _buildDevTarget(r, m, t, kind, tomlPath, outRoot, r.GetFlag("reuse-parent") || i > 0, pkgKind, ref rc);
+        if (dist.Length == 0 && rc == 0) { rc = 1; }
+        if (rc != 0 && worst == 0) { worst = rc; }
+        string zsym = _zsymForZpkg(dist);
+        if (json) { built.Add(_builtItemJson(t.Name, dist, zsym, rc)); }
+        else if (dist.Length > 0) { Console.WriteLine("  ✓ " + t.Name + " (built: " + dist + ")"); }
+        else { ConsoleError.WriteLine("  ✗ " + t.Name + " (build failed)"); }
+    }
+    if (json) { _emitBuiltJson(built); }
+    return worst;
+}
+
+int _buildOnlyOne(string name, string dist, bool json) {
+    string zsym = _zsymForZpkg(dist);
+    if (json) {
+        JsonValue built = JsonValue.OfArray();
+        built.Add(_builtItemJson(name, dist, zsym, 0));
+        _emitBuiltJson(built);
+    } else {
+        Console.WriteLine("  ✓ " + name + " (built: " + dist + ")");
+    }
+    return 0;
+}
+
+string _zsymForZpkg(string dist) {
+    if (!dist.EndsWith(".zpkg")) { return ""; }
+    string zsym = dist.Substring(0, dist.Length - 5) + ".zsym";
+    return File.Exists(zsym) ? zsym : "";
+}
+
+JsonValue _builtItemJson(string name, string zpkg, string zsym, int rc) {
+    JsonValue item = JsonValue.OfObject();
+    item.Set("name", JsonValue.OfString(name));
+    item.Set("zpkg", JsonValue.OfString(zpkg));
+    item.Set("zsym", JsonValue.OfString(zsym));
+    item.Set("status", JsonValue.OfString(zpkg.Length > 0 && rc == 0 ? "built" : "error"));
+    item.Set("exit_code", JsonValue.OfLong(rc));
+    return item;
+}
+
+void _emitBuiltJson(JsonValue built) {
+    JsonValue report = JsonValue.OfObject();
+    report.Set("tool", JsonValue.OfString("z42b"));
+    report.Set("built", built);
+    Console.WriteLine(JsonValue.Stringify(report));
 }
 
 // 建一个 example，按需运行，返回它的退出码；`status` 是报告里的状态。

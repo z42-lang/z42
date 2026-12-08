@@ -40,5 +40,5 @@
 | `basic/examples/hello.z42` | example（编译门禁 + test=true 执行） |
 | `basic/examples/custom/compile_only.z42` | example（test=false，只编译） |
 | `bundle-host/pass_unit.z42` | bundle 宿主执行用的 [Test] 单元 |
-| `basic/expect.toml` | Main 的成功退出与父 runner 确认，`z42b test --examples` 的列出/全量/点名/JSON/`--out-root` |
+| `basic/expect.toml` | Main 的成功退出与父 runner 确认，`z42b test --examples` 与 `--build-only`（含 release `.zsym`） |
 | `compile-then-test/{z42.toml, src/Tests.z42, expect.toml}` | 多步构建、反射执行与 `--out-root` 产物隔离 |

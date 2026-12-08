@@ -1,0 +1,69 @@
+namespace Std.Harness;
+
+using Std.IO;
+using Std.Json;
+
+/// 测试束清单（`manifest.json`）的序列化与解析。
+///
+/// 格式：`{"cases":[{"name":…,"zbc":…[,"entry":…][,"expected":…][,"requires":[…]]}]}`。
+/// 宿主（`z42b`）、设备端 test-agent 与编排方共用同一份读写实现。
+public static class BundleManifest {
+    /// 把测试束条目序列化为 JSON 文本。
+    public static string ToJson(BundleCase[] cases) {
+        JsonValue list = JsonValue.OfArray();
+        for (int i = 0; i < cases.Length; i = i + 1) {
+            list.Add(BundleManifest._encodeCase(cases[i]));
+        }
+        JsonValue root = JsonValue.OfObject();
+        root.Set("cases", list);
+        return JsonValue.StringifyPretty(root) + "\n";
+    }
+
+    /// 从清单 JSON 文本解析出测试束条目；`entry` 缺省时为单元测试（`Entry == null`）。
+    public static BundleCase[] Parse(string json) {
+        JsonValue root = JsonValue.Parse(json);
+        JsonValue cases = root.Get("cases");
+        int n = cases.Count();
+        BundleCase[] outp = new BundleCase[n];
+        for (int i = 0; i < n; i = i + 1) {
+            outp[i] = BundleManifest._decodeCase(cases.At(i));
+        }
+        return outp;
+    }
+
+    /// 读取磁盘上的 `manifest.json` 并解析为测试束条目。
+    public static BundleCase[] Load(string manifestPath) {
+        return BundleManifest.Parse(File.ReadAllText(manifestPath));
+    }
+
+    static JsonValue _encodeCase(BundleCase c) {
+        JsonValue item = JsonValue.OfObject();
+        item.Set("name", JsonValue.OfString(c.Name));
+        item.Set("zbc", JsonValue.OfString(c.Zbc));
+        if (c.Entry != null) { item.Set("entry", JsonValue.OfString(c.Entry)); }
+        if (c.Expected != null) { item.Set("expected", JsonValue.OfString(c.Expected)); }
+        if (c.Requires != null && c.Requires.Length > 0) {
+            JsonValue reqs = JsonValue.OfArray();
+            for (int k = 0; k < c.Requires.Length; k = k + 1) {
+                reqs.Add(JsonValue.OfString(c.Requires[k]));
+            }
+            item.Set("requires", reqs);
+        }
+        return item;
+    }
+
+    static BundleCase _decodeCase(JsonValue c) {
+        string name = c.Get("name").AsString();
+        string zbc = c.Get("zbc").AsString();
+        string entry = null;    c.TryGetValue<string>("entry", ref entry);
+        string expected = null; c.TryGetValue<string>("expected", ref expected);
+        BundleCase item = new BundleCase(name, zbc, entry, expected);
+        if (c.ContainsKey("requires")) {
+            JsonValue rq = c.Get("requires");
+            string[] reqs = new string[rq.Count()];
+            for (int k = 0; k < reqs.Length; k = k + 1) { reqs[k] = rq.At(k).AsString(); }
+            item.Requires = reqs;
+        }
+        return item;
+    }
+}

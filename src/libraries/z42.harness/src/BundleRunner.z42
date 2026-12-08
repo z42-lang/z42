@@ -38,8 +38,7 @@ public class BundleCase {
 /// 经 [`Runner.RunModuleResults`]）+ 汇总。设备端 test-agent 与宿主
 /// `z42b test --rid host` 共用这套算法。
 ///
-/// manifest 本身是 JSON，但本包零依赖：调用方用自己的 z42.json 把 manifest.json
-/// 解析成 `BundleCase[]` 再传进来。
+/// 清单的 JSON 序列化与解析见 [`BundleManifest`]。
 public static class BundleRunner {
     [Suppress("style.fnLinesHard", "65 body lines；拆分见 code-organization.md")]
     /// 跑 `cases` 里的每一条并返回汇总结果（golden 在前、单元在后，缺能力被跳过的

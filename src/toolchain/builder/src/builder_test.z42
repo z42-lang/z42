@@ -54,7 +54,7 @@ int _runModule(ParseResult r, string verb) {
     //   --rid <device>        → build + deploy + run on the device (Slice 3,
     //                           builder_device._runDevice); --stage-only keeps the
     //                           ②b assemble-only behaviour.
-    if (target.EndsWith(".json")) {
+    if (target.EndsWith(".json") && !Directory.Exists(target)) {
         if (rid.Length == 0 || rid == "host") {
             return _runBundleHost(target, format, reportDir);
         }
@@ -62,7 +62,7 @@ int _runModule(ParseResult r, string verb) {
     }
 
     // Already-compiled artifact → run as-is (dep closure resolved from VM search dirs).
-    if (target.EndsWith(".zbc") || target.EndsWith(".zpkg")) {
+    if ((target.EndsWith(".zbc") || target.EndsWith(".zpkg")) && !Directory.Exists(target)) {
         string name = Path.GetFileNameWithoutExtension(target);
         return _runTestArtifact(target, format, name, false, null, _junitFileFor(reportDir, name, false));
     }
@@ -130,7 +130,6 @@ int _runMemberDevTargets(ParseResult r, string verb, string format, string toml,
     return _runDevTargetsAt(r, verb, format, toml, isolate);
 }
 
-[Suppress("style.fnLinesHard", "81 body lines；拆分见 code-organization.md")]
 int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath, bool isolate = false) {
     ProjectManifest m = ManifestLoader.Load(tomlPath);
     foreach (var error in m.UnknownKeys) { ConsoleError.WriteLine("z42b: " + tomlPath + ": " + error); }
@@ -157,6 +156,7 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath,
     if (r.GetFlag("list")) { return _dtListNames(targets); }
     if (targets.Length == 0) {
         if (substrFilter.Length > 0 && nameFilter.Length == 0) {
+            if (r.GetFlag("build-only") && format == "json") { _emitBuiltJson(JsonValue.OfArray()); return 0; }
             Console.WriteLine("z42b " + verb + ": no " + kind + " target matched --filter `"
                 + substrFilter + "` (nothing to run)");
             return 0;
@@ -211,6 +211,7 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath,
         // 或包自身就是测试工程）。这里一个测试目标都没声明、包里也没有测试 —— 没有测试产物存在。
         // 「有源却零单元」那条真正危险的静默由上面的孤儿源守卫判红，不靠这条兜。
         if (!_pkgSourcesHaveTests(m, projDir)) {
+            if (r.GetFlag("build-only") && format == "json") { _emitBuiltJson(JsonValue.OfArray()); return 0; }
             Console.WriteLine("z42b " + verb + ": 本清单未声明任何 " + kind
                 + " 目标，且本包源里没有 [Test]/[Benchmark] —— 无事可做");
             return 0;
@@ -219,14 +220,37 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath,
         // 会从磁盘重新加载清单，上面那份内存覆盖到不了它 ⇒ 此前独立测试工程带 `--out-root` 仍把产物写回
         // `<清单目录>/artifacts` + `<清单目录>/dist`（fix-z42b-fallback-out-root）。
         BuildOutcome b0 = _buildProjectAt(r, "", outRootOpt, tomlPath);
-        if (b0.Rc != 0) { return b0.Rc; }
-        if (b0.Dist.Length == 0) {
-            ConsoleError.WriteLine("z42b " + verb + ": build produced no runnable artifact");
-            return 1;
-        }
-        return _runReflectiveArtifact(b0.Dist, format, isolate, null, _junitFileFor(_reportDirOf(r), m.Project.Name, false), m.Project.Name);
+        return _finishSelfDevTarget(b0, m.Project.Name, verb, format, isolate, r);
     }
+    if (r.GetFlag("build-only")) {
+        return _buildOnlyDevTargets(r, m, targets, kind, tomlPath, outRootOpt, format == "json");
+    }
+    return _runDevTargetBatch(r, m, targets, kind, tomlPath, format, outRootOpt, isolate);
+}
 
+int _finishSelfDevTarget(BuildOutcome b0, string pkgName, string verb, string format, bool isolate, ParseResult r) {
+    if (r.GetFlag("build-only")) {
+        int rc = b0.Rc != 0 ? b0.Rc : (b0.Dist.Length == 0 ? 1 : 0);
+        if (rc == 0) { return _buildOnlyOne(pkgName, b0.Dist, format == "json"); }
+        if (format == "json") {
+            JsonValue built = JsonValue.OfArray();
+            built.Add(_builtItemJson(pkgName, "", "", rc));
+            _emitBuiltJson(built);
+        } else if (b0.Rc == 0) {
+            ConsoleError.WriteLine("z42b " + verb + ": build produced no runnable artifact");
+        }
+        return rc;
+    }
+    if (b0.Rc != 0) { return b0.Rc; }
+    if (b0.Dist.Length == 0) {
+        ConsoleError.WriteLine("z42b " + verb + ": build produced no runnable artifact");
+        return 1;
+    }
+    return _runReflectiveArtifact(b0.Dist, format, isolate, null, _junitFileFor(_reportDirOf(r), pkgName, false), pkgName);
+}
+
+int _runDevTargetBatch(ParseResult r, ProjectManifest m, DevTarget[] targets, string kind,
+                       string tomlPath, string format, string outRootOpt, bool isolate) {
     string reportDir = _reportDirOf(r);
     int worst = 0;
     bool isolateTargets = isolate || targets.Length > 1;
@@ -467,11 +491,9 @@ int _stageDevTargetDependencies(ProjectManifest target, string sourceDir, string
     return 0;
 }
 
-// Slice 1 (host): run a test-bundle manifest IN-PROCESS. Parse manifest.json →
-// BundleCase[] (z42.harness stays JSON-free, so the parse lives here), run via the
-// shared Std.Harness.BundleRunner (goldens isolated + compared, units shared-VM),
-// render in `format`, and return an exit code. No desktop testhost / agent spawn
-// on the host — z42b already runs on a z42vm and calls z42.harness directly.
+// Slice 1 (host): run a test-bundle manifest IN-PROCESS. Parse manifest.json via
+// Std.Harness.BundleManifest, run via Std.Harness.BundleRunner (goldens isolated +
+// compared, units shared-VM), render in `format`, and return an exit code.
 // `--report-dir` 另写一份 JUnit（套件名 `bundle`，与 JSON 报告的 module 同名）。
 int _runBundleHost(string manifestPath, string format, string reportDir) {
     if (!File.Exists(manifestPath)) {
@@ -479,7 +501,7 @@ int _runBundleHost(string manifestPath, string format, string reportDir) {
         return 2;
     }
     string dir = Path.GetDirectoryName(manifestPath);
-    BundleCase[] cases = _parseBundleManifest(manifestPath);
+    BundleCase[] cases = BundleManifest.Load(manifestPath);
     TestResult[] all = BundleRunner.RunBundle(cases, dir, "");
     if (format == "json") {
         Console.WriteLine(TestReport.toJson("bundle", all));
@@ -490,31 +512,6 @@ int _runBundleHost(string manifestPath, string format, string reportDir) {
         _writeJunit(Path.Join(reportDir, "junit.xml"), "bundle", all, format == "json");
     }
     return BundleRunner.ExitCode(all);
-}
-
-// Parse a bundle manifest (`{cases:[{name,zbc[,entry][,expected][,requires]}]}`) into
-// BundleCase[]. `entry` present → golden; absent → unit (Entry null). Mirrors the
-// on-device agent's adapter — the JSON glue is per-host; the execution is shared.
-BundleCase[] _parseBundleManifest(string manifestPath) {
-    JsonValue m = JsonValue.Parse(File.ReadAllText(manifestPath));
-    JsonValue cases = m.Get("cases");
-    int n = cases.Count();
-    BundleCase[] outp = new BundleCase[n];
-    for (int i = 0; i < n; i = i + 1) {
-        JsonValue c = cases.At(i);
-        string name = c.Get("name").AsString();
-        string zbc = c.Get("zbc").AsString();
-        string entry = null;    c.TryGetValue<string>("entry", ref entry);
-        string expected = null; c.TryGetValue<string>("expected", ref expected);
-        outp[i] = new BundleCase(name, zbc, entry, expected);
-        if (c.ContainsKey("requires")) {
-            JsonValue rq = c.Get("requires");
-            string[] reqs = new string[rq.Count()];
-            for (int k = 0; k < reqs.Length; k = k + 1) { reqs[k] = rq.At(k).AsString(); }
-            outp[i].Requires = reqs;
-        }
-    }
-    return outp;
 }
 
 // Pretty rendering of an aggregated bundle result (json mode uses TestReport.toJson).
