@@ -159,49 +159,52 @@ int _bench(BenchCommand cmd) {
     BenchScenario[] scen = _benchSelectScenarios(e, tier, quick && cmd.File.Length == 0);
     if (e.Rc != 0) { return e.Rc; }
     string work = Directory.CreateTempDir("xtask-bench");
-
-    string benchmarks = "";
-    int nb = 0;
-    foreach (var s in scen) {
-        // Compile once — the .zbc is mode-agnostic; only the measured run differs.
-        string zbc = Path.Join(work, s.Name + ".zbc");
-        int cc = _exec(_z42cProc(e.Vm, e.Libs, e.Driver)
-            .Arg("--emit-zbc").Arg(s.Src).Arg(zbc));
-        if (cc != 0) { return cc; }
-        foreach (var m in e.Modes) {
-            if (!_benchModeRunnable(e, s.Name, m)) { continue; }
-            string[] tiers = _epTiersForMode(m);
-            string outJson = Path.Join(work, s.Name + "-" + m + "-bench.json");
-            Console.WriteLine("→ Benchmarking " + s.Name + " [" + m
-                + "] (warmup=" + warmup + ", runs=" + runs + ")...");
-            int hc = _exec(_z42Proc("hyperfine", e.Libs)
-                .Arg("--warmup").Arg(warmup).Arg("--runs").Arg(runs)
-                .Arg("--export-json").Arg(outJson).Arg("--shell=none")
-                .Arg("--command-name").Arg(s.Name + "-" + m)
-                .Arg(e.Vm + " " + zbc + " " + s.Ns + ".Main --mode " + m));
-            if (hc != 0) { return hc; }
-            if (nb > 0) { benchmarks = benchmarks + ",\n"; }
-            benchmarks = benchmarks + _benchObj(outJson, s.Name, runs, tiers, e.Caps);
-            nb = nb + 1;
-            // `// gc-pause: report` scenarios also yield pause metrics.
-            if (s.ReportsPause) {
-                PauseMedian pm = _benchPauseRun(e.Vm, zbc, s.Ns + ".Main", m, e.Libs, quick ? 1 : 3);
-                if (pm.Rc != 0) { return 2; }
-                benchmarks = benchmarks + ",\n" + _benchPauseObj(s.Name, "max", pm.MaxMs, pm.Samples, tiers, e.Caps)
-                    + ",\n" + _benchPauseObj(s.Name, "p99", pm.P99Ms, pm.Samples, tiers, e.Caps);
-                nb = nb + 2;
+    try {
+        string benchmarks = "";
+        int nb = 0;
+        foreach (var s in scen) {
+            // Compile once — the .zbc is mode-agnostic; only the measured run differs.
+            string zbc = Path.Join(work, s.Name + ".zbc");
+            int cc = _exec(_z42cProc(e.Vm, e.Libs, e.Driver)
+                .Arg("--emit-zbc").Arg(s.Src).Arg(zbc));
+            if (cc != 0) { return cc; }
+            foreach (var m in e.Modes) {
+                if (!_benchModeRunnable(e, s.Name, m)) { continue; }
+                string[] tiers = _epTiersForMode(m);
+                string outJson = Path.Join(work, s.Name + "-" + m + "-bench.json");
+                Console.WriteLine("→ Benchmarking " + s.Name + " [" + m
+                    + "] (warmup=" + warmup + ", runs=" + runs + ")...");
+                int hc = _exec(_z42Proc("hyperfine", e.Libs)
+                    .Arg("--warmup").Arg(warmup).Arg("--runs").Arg(runs)
+                    .Arg("--export-json").Arg(outJson).Arg("--shell=none")
+                    .Arg("--command-name").Arg(s.Name + "-" + m)
+                    .Arg(e.Vm + " " + zbc + " " + s.Ns + ".Main --mode " + m));
+                if (hc != 0) { return hc; }
+                if (nb > 0) { benchmarks = benchmarks + ",\n"; }
+                benchmarks = benchmarks + _benchObj(outJson, s.Name, runs, tiers, e.Caps);
+                nb = nb + 1;
+                // `// gc-pause: report` scenarios also yield pause metrics.
+                if (s.ReportsPause) {
+                    PauseMedian pm = _benchPauseRun(e.Vm, zbc, s.Ns + ".Main", m, e.Libs, quick ? 1 : 3);
+                    if (pm.Rc != 0) { return 2; }
+                    benchmarks = benchmarks + ",\n" + _benchPauseObj(s.Name, "max", pm.MaxMs, pm.Samples, tiers, e.Caps)
+                        + ",\n" + _benchPauseObj(s.Name, "p99", pm.P99Ms, pm.Samples, tiers, e.Caps);
+                    nb = nb + 2;
+                }
             }
         }
-    }
 
-    string commit = _gitOut(e.Root, "rev-parse", "--short", "HEAD");
-    string branch = _gitOut(e.Root, "rev-parse", "--abbrev-ref", "HEAD");
-    string doc = "{\n  \"schema_version\": 2,\n  \"commit\": \"" + commit
-        + "\",\n  \"branch\": \"" + branch + "\",\n  \"z42vm_version\": \"" + _epVmVersion(e.Vm)
-        + "\",\n  \"timestamp\": \"" + _utcNow() + "\",\n  \"benchmarks\": [\n"
-        + benchmarks + "\n  ]\n}\n";
-    string outFile = Path.Join(e.ResultsDir, "e2e.json");
-    File.WriteAllText(outFile, doc);
-    Console.WriteLine("✅ E2E bench complete (" + nb.ToString() + " results). Results: " + outFile);
-    return 0;
+        string commit = _gitOut(e.Root, "rev-parse", "--short", "HEAD");
+        string branch = _gitOut(e.Root, "rev-parse", "--abbrev-ref", "HEAD");
+        string doc = "{\n  \"schema_version\": 2,\n  \"commit\": \"" + commit
+            + "\",\n  \"branch\": \"" + branch + "\",\n  \"z42vm_version\": \"" + _epVmVersion(e.Vm)
+            + "\",\n  \"timestamp\": \"" + _utcNow() + "\",\n  \"benchmarks\": [\n"
+            + benchmarks + "\n  ]\n}\n";
+        string outFile = Path.Join(e.ResultsDir, "e2e.json");
+        File.WriteAllText(outFile, doc);
+        Console.WriteLine("✅ E2E bench complete (" + nb.ToString() + " results). Results: " + outFile);
+        return 0;
+    } finally {
+        if (Directory.Exists(work)) { Directory.Delete(work, true); }
+    }
 }

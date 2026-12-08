@@ -106,6 +106,15 @@ void _microAbChecks() {
         string args = File.ReadAllText(Path.Join(tree, "argv.txt"));
         _gateAssert(args == tree + "\nbench\nstdlib\n--json\nout with spaces\n--no-build\n--mode\ninterp\n--vm\nvm with spaces\n--libs\nlibs with spaces\n--driver\ndriver with spaces\n--owners\nz42.io,z42.json\n"
             && Environment.GetCurrentDirectory() == cwd, "capture isolates cwd and preserves argument boundaries");
+        child.Mode = "jit";
+        _gateAssert(child.Capture(tree, "vm", "libs", "driver", "out", "") == 17, "jit mode propagates through capture");
+        _gateAssert(File.ReadAllText(Path.Join(tree, "argv.txt")).Contains("\n--mode\njit\n"), "capture forwards explicit jit mode");
+        string localBin = Path.Join(root, Platform.IsWindows() ? "xtask.exe" : "xtask");
+        File.WriteAllText(localBin, "#!/usr/bin/env bash\nprintf 'local:%s\\n' \"$*\" > argv.txt\nexit 19\n");
+        if (!Platform.IsWindows()) { new Process("chmod").Arg("+x").Arg(localBin).Run().EnsureSuccess(); }
+        _gateAssert(child.Capture(tree, "vm", "libs", "driver", "out", "") == 19
+            && File.ReadAllText(Path.Join(tree, "argv.txt")).StartsWith("local:bench stdlib "),
+            "local xtask apphost takes precedence over CI shim");
         Console.WriteLine("✓ micro A/B: early success, suspect-scoped resampling, single-regression confirmation, verdicts, stale files and capture failures");
     } finally { Directory.Delete(root, true); }
 }
