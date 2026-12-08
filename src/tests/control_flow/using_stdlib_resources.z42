@@ -31,8 +31,10 @@ void Main() {
     _textReaderIsUsable(null);
     _textWriterIsUsable(null);
     _streamIsUsable(null);
-    using (var ms = new MemoryStream()) {
+    var ms = new MemoryStream();
+    using (ms) {
         ms.WriteByte(42);
-        Assert.Equal(1, (int)ms.Length);
+        Assert.Equal(1L, ms.Length());
     }
+    Assert.Equal(false, ms.CanRead());
 }
