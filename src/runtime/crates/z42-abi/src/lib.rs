@@ -4,7 +4,9 @@
 //! function declarations. It is `no_std` so it can be embedded in any context.
 //!
 //! The root types mirror `include/z42_abi.h`; [`module`] mirrors
-//! `include/z42_native.h`. Implementations and VM registration live elsewhere.
+//! `include/z42_native.h`; [`component`] defines the `#[repr(C)]` component
+//! descriptor and capability tables shared by Core and Tier 2 components.
+//! Implementations and VM registration live elsewhere.
 //!
 //! # Layout invariants
 //!
@@ -15,6 +17,7 @@
 #![no_std]
 
 use core::ffi::{c_char, c_void};
+pub mod component;
 pub mod module;
 pub mod panic_hook;
 
