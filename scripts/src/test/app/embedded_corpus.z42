@@ -7,6 +7,7 @@ namespace Z42Xtask;
 using Std.IO;
 using Std.Cli;
 using Std.Collections;
+using Std.Json;
 
 // One enumerated corpus case (structural descriptor, rid-independent). Shared SoT
 // for both the embedded bundle builder (_buildTestBundle) and the `test list`
@@ -235,17 +236,17 @@ string _buildTestBundle(string root, string filter, string rid, int shardK, int 
 string _compileTestBundle(string root, _CorpusCase[] sel, string bundleDir) {
     _resetDir(bundleDir);
     if (sel.Length == 0) { ConsoleError.WriteLine("error: no cases matched filter"); return ""; }
-    string[] entries = _compileBundleCases(root, sel, bundleDir);
-    if (entries == null) { return ""; }
-    string[] items = new string[sel.Length];
-    for (int i = 0; i < sel.Length; i++) { items[i] = _withRequires(entries[i], _caseRequires(sel[i])); }
-    return _writeBundleManifest(bundleDir, String.Join(",\n", items));
+    JsonValue items = _compileBundleCases(root, sel, bundleDir);
+    if (items == null) { return ""; }
+    return _writeBundleManifest(bundleDir, items);
 }
 
-// 编译选中的用例进 bundleDir，返回与 sel 对齐的 manifest 条目；任一失败返回 null，并打印失败用例与诊断。
-// 分批构建，等待后写入 golden 期望输出或拷出单元测试包。各例输出路径独立。
-string[] _compileBundleCases(string root, _CorpusCase[] sel, string bundleDir) {
-    string[] entries = new string[sel.Length];
+// 编译选中的用例进 bundleDir，返回与 sel 对齐的 manifest JSON 数组；任一失败返回 null 并打印诊断。
+// golden 经 `z42c --emit-zbc`，stdlib [Test] 单元经 `z42b test --release --build-only --format json`
+// （不再在源码树旁写合成清单）。各库按独立输出根隔离并复用已建好的 release 父包，可并行构建。
+JsonValue _compileBundleCases(string root, _CorpusCase[] sel, string bundleDir) {
+    if (!_prepareBundleUnitParents(root, sel)) { return null; }
+    JsonValue items = JsonValue.OfArray();
     bool failed = false;
     int jobs = _regenJobs();
     int k = 0;
@@ -253,15 +254,12 @@ string[] _compileBundleCases(string root, _CorpusCase[] sel, string bundleDir) {
         int bsz = jobs;
         if (k + bsz > sel.Length) { bsz = sel.Length - k; }
         ProcessHandle[] hs = new ProcessHandle[bsz];
-        string[] tomls = new string[bsz];
         for (int b = 0; b < bsz; b = b + 1) {
             _CorpusCase c = sel[k + b];
             string safe = _bundleSafeName(c.name);
-            tomls[b] = "";
             Process p;
             if (c.kind != "golden") {
-                tomls[b] = _bundleUnitManifest(root, c);
-                p = _releaseZ42c(root).Arg("build").Arg(tomls[b]).Arg("--release");
+                p = _bundleUnitBuildProc(root, c);
             } else {
                 p = _releaseZ42c(root).Arg("--emit-zbc").Arg(c.src).Arg(Path.Join(bundleDir, safe + ".zbc"));
                 // opt_all 旁车 → `--opt-all`，与宿主 golden 门编法一致；否则 bundle 会把这些用例按未优化编，
@@ -274,26 +272,26 @@ string[] _compileBundleCases(string root, _CorpusCase[] sel, string bundleDir) {
             _CorpusCase c = sel[k + b];
             string safe = _bundleSafeName(c.name);
             ProcessResult r = hs[b].Wait();
-            if (tomls[b].Length > 0) { File.Delete(tomls[b]); }   // 合成清单不管成败都删
-            string entry = "";
+            JsonValue entry = null;
             if (r.ExitCode == 0) {
                 if (c.kind == "golden") {
-                    entry = _goldenEntryFor(c.name, c.src, c.exp, safe, bundleDir);
-                } else if (_copyBundleUnit(root, c, safe, bundleDir)) {
-                    entry = "    {\"name\": \"" + c.name + "\", \"zbc\": \"" + safe + ".zpkg\"}";
+                    entry = _goldenEntryFor(c.name, c.src, c.exp, safe, bundleDir, _caseRequires(c));
+                } else if (_copyBundleUnitFromJson(r.Stdout, safe, bundleDir)) {
+                    entry = _bundleCaseJson(c.name, safe + ".zpkg", null, null, _caseRequires(c));
                 }
             }
-            if (entry.Length == 0) {
+            if (entry == null) {
                 failed = true;
                 ConsoleError.WriteLine("  ✗ " + c.kind + " " + c.name);
                 if (r.Stdout.Length > 0) { ConsoleError.Write(r.Stdout); }
                 if (r.Stderr.Length > 0) { ConsoleError.Write(r.Stderr); }
+            } else {
+                items.Add(entry);
             }
-            entries[k + b] = entry;
         }
         k = k + bsz;
     }
-    return failed ? null : entries;
+    return failed ? null : items;
 }
 
 // The capabilities a case declares (`// requires-caps: a, b` in its source; see
@@ -310,12 +308,4 @@ string[] _caseRequires(_CorpusCase c) {
         }
     }
     return acc.ToArray();
-}
-
-// Append `"requires": [...]` to a manifest entry object (`{...}`) when non-empty.
-string _withRequires(string entry, string[] reqs) {
-    if (reqs.Length == 0) { return entry; }
-    string arr = "\"" + String.Join("\", \"", reqs) + "\"";
-    int close = entry.LastIndexOf("}");
-    return entry.Substring(0, close) + ", \"requires\": [" + arr + "]" + entry.Substring(close);
 }
