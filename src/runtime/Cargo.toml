@@ -30,7 +30,6 @@ z42-zpkg = { path = "crates/z42-zpkg" }
 # Custom allocators belong to final static embedding executables.
 mimalloc = { version = "0.1", optional = true }
 dhat = { version = "0.3", optional = true }
-serde_json = { version = "1", optional = true }   # --list-knobs / --show-config JSON output (config/render.rs), cli feature
 toml = "1"         # runtime config files: `[runtime]` tables, app sidecars (config/)
 
 smallvec = "1"
@@ -51,21 +50,13 @@ socket2 = { version = "0.6", features = ["all"], optional = true } # `all` requi
 rustls       = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 webpki-roots = { version = "1", optional = true }
 
-clap = { version = "4", features = ["derive"], optional = true }
-
-# Only the CLI installs a tracing subscriber; disabling default `attributes` drops tracing-attributes + duplicate syn v2,
-# and gating behind `cli` omits tracing-core/pin-project-lite and all callsite tables from precompiled library builds.
-tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
-# No `env-filter`: Z42_LOG is matched by the cli's own LogFilter, so no regex parser ships in the library.
-tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi"], optional = true }
-
 libffi     = { version = "5.1", optional = true }
 libloading = { version = "0.9", optional = true }
 z42-abi    = { path = "crates/z42-abi" }
 z42-macros = { path = "crates/z42-macros" }
 
 [features]
-cli = ["dep:clap", "dep:tracing", "dep:tracing-subscriber", "dep:serde_json"]
+cli = []
 # 桌面打包图的命名预设（xtask 只传名，内容归 runtime 自身；R0）。
 desktop-dynamic = ["cli", "interp", "jit", "shared-core", "native-interop", "net", "tls", "repl"]
 desktop-static  = ["static-embedding", "interp", "jit", "native-interop", "net", "tls"]
@@ -118,9 +109,10 @@ criterion  = { version = "0.8", default-features = false, features = ["cargo_ben
 # Architecture tests parse the production sources as a syntax tree.
 syn = { version = "2", features = ["full", "visit"] }
 proc-macro2 = "1"
-# Tests read JSON reports and knob listings; the library itself needs it for the cli feature only.
+# Tests read JSON reports and knob listings; the library formats JSON directly without serde_json.
 serde_json = "1"
 # The cli's Z42_LOG filter is held to EnvFilter's decisions by a comparison test.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [target.'cfg(loom)'.dev-dependencies]
