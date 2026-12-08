@@ -54,7 +54,7 @@ int _runModule(ParseResult r, string verb) {
     //   --rid <device>        → build + deploy + run on the device (Slice 3,
     //                           builder_device._runDevice); --stage-only keeps the
     //                           ②b assemble-only behaviour.
-    if (target.EndsWith(".json")) {
+    if (target.EndsWith(".json") && !Directory.Exists(target)) {
         if (rid.Length == 0 || rid == "host") {
             return _runBundleHost(target, format, reportDir);
         }
@@ -62,7 +62,7 @@ int _runModule(ParseResult r, string verb) {
     }
 
     // Already-compiled artifact → run as-is (dep closure resolved from VM search dirs).
-    if (target.EndsWith(".zbc") || target.EndsWith(".zpkg")) {
+    if ((target.EndsWith(".zbc") || target.EndsWith(".zpkg")) && !Directory.Exists(target)) {
         string name = Path.GetFileNameWithoutExtension(target);
         return _runTestArtifact(target, format, name, false, null, _junitFileFor(reportDir, name, false));
     }

@@ -70,3 +70,18 @@ desc = "--examples --name 与 --build-only 同用只编译不运行（compile_on
 args = ["test", "{case}/z42.toml", "--examples", "--name", "compile_only", "--build-only", "--format", "json"]
 exit = 0
 stdout_contains = ['"name":"compile_only"', 'mt-basic.example.compile_only.zpkg', '"status":"built","exit_code":0']
+
+[[step]]
+tool = "copy"
+from = "z42.toml"
+to = "pkg.json/z42.toml"
+
+[[step]]
+desc = "以 .json 结尾的工程目录仍按工程定位，不被误判成 bundle 清单"
+args = ["test", "{case}/pkg.json", "--list"]
+exit = 0
+stdout_contains = ["unit_ok"]
+
+[[step]]
+tool = "remove"
+paths = ["pkg.json"]
