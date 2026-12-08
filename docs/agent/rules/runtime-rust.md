@@ -1,181 +1,59 @@
 # Rust VM 开发规范
 
-> 写 `src/runtime` 及 native 扩展时的约定。VM 的机制在书里，入口见[开工导航](../README.md#开工先找-readme-和书)的「虚拟机」行。
+> 写 `src/runtime` 及 native 扩展时的**行为约束与红线**。VM 架构、分层表、C API 契约与实现细节在书里，
+> 入口见[开工导航](../README.md#开工先找-readme-和书)的「虚拟机」行；四层制品分级见
+> [组件化运行时](../../internals/src/runtime/componentized-runtime.md#1-库边界与四层制品分层tier-04)，
+> 公开面与禁止边见[运行时模块边界](../../internals/src/runtime/module-boundaries.md)。
 
 ## 跑 cargo
 
-- **cargo 只经 xtask 跑，或在 `src/runtime/` 目录里跑，或显式带 `--config src/runtime/.cargo/config.toml`**：仓库根下
-  `cargo … --manifest-path src/runtime/Cargo.toml` 读不到这份配置，产物会落进 `src/runtime/target/` 而不是
-  `artifacts/build/runtime/`。
+- **cargo 只经 xtask 跑，或在 `src/runtime/` 目录里跑，或显式带 `--config src/runtime/.cargo/config.toml`**：
+  仓库根下 `cargo … --manifest-path src/runtime/Cargo.toml` 读不到该配置，产物会落进 `src/runtime/target/`。
 
-## crate 分类、四层制品边界与依赖规范（必须遵守）
+## crate 分层与依赖纪律（必须遵守）
 
-运行时相关 crate 按职责和交付分层划分为四级（0–4）；新建、拆分或改变接入方式时，先在 README 的「职责」说明所属层级、消费者和依赖方向：
+四层制品分级（Tier 0–4）、允许依赖与 `cdylib` 体积预算（Core ≤ 5.0 MB）见[组件化运行时 §1](../../internals/src/runtime/componentized-runtime.md#1-库边界与四层制品分层tier-04)。
 
-| 层级 | 职责类别 | 示例 crate / 制品 | 允许依赖 | 导出与交付约束 |
-|---|---|---|---|---|
-| **Tier 0 基础设施** | 协议、SDK 与格式解码 | `z42-abi`、`z42-rs`、`z42-zpkg`、`z42-macros` | 零重依赖（仅 `std`/基础数据结构） | 纯 Rust/C 布局与解码，不反向依赖 Core |
-| **Tier 1 核心运行时** | VM 组合根、GC/对象/元数据/加载/基础 corelib/宿主 API | `z42`（`libz42.{so,dylib,dll,a}`） | Tier 0 + 轻量基础库（禁重协议/CLI 耦合） | 仅导出 `z42_*` 公开 C ABI；目标体积 ≤ 5.0 MB，终态迁纯 `cdylib` |
-| **Tier 2 组件** | VM 可替换/可选引擎与观测后端 | `z42-interp`、`z42-jit`（过渡期同构建）；`z42-debugger`、`z42-profiler`（已迁纯 C ABI） | 纯 C ABI 组件仅依赖 Tier 0（严禁依赖 `z42` Core）；过渡期引擎暂经 `components::bridge` | `rlib` / `cdylib`；单入口 `z42_<name>_init`，禁止泄露辅助 `no_mangle` |
-| **Tier 3 独立原生模块** | 可脱离 VM 的纯 C ABI 能力库 | `z42-compression`、`z42-crypto`、`z42-repl`（及第三方模块） | Tier 0（**严禁依赖 `z42` Core**） | `cdylib` / `staticlib`；单一自注册入口 `z42_<short>_module`，符号须带 `z42_<short>_` 前缀 |
-| **Tier 4 宿主与启动器** | CLI、平台适配与最终静态宿主 | `z42vm`、iOS/Android/WASM 平台壳 | CLI 专属重依赖（`clap`/`tracing`/`serde_json`）归启动器，不进嵌入式库 | 桌面唯一 `bin/z42vm`，`native/` 只放库与嵌入头 |
-
-- 是否可选、是否产生 rlib/cdylib、是否静态链接，都不决定类别。构建期 proc-macro 按实际编译阶段使用，不增加运行时加载语义。
-- Tier 3 需要 VM 能力适配时，在 `z42_native.h` C ABI 边界连接，严禁把 VM 类型或 `z42` 依赖倒灌进独立库（由 `tests/architecture.rs` 静态锁定）。
-- 静态链接、链接共享库、运行时装入是接入形态，与上述分类分开；不在运行时加载 rlib 或重做 Cargo。
-- 生产 VM 不依赖具体执行组件；组件可消费最小 VM 契约，不能依赖 host 或另一组件的实现。最终链接胶水、测试和生成代码分别记录，不作为扩大生产依赖的豁免。
-- **动态库终态（`cdylib` + 体积预算）**：所有对外交付动态库最终统一采用 `cdylib`（由 Cargo/rustc 原生仅导出 `#[unsafe(no_mangle)]` `z42_*` 符号、零 `.rustc` 元数据、不再随包分发 `libstd-*.so`）；过渡期 `libz42` 仍用 `dylib` 配合 `release` 的 `strip = "symbols"` 与打包期剥离 `.rustc` 段。
+- 新建、拆分 crate 或改变接入形态前，先在目录 README 的「职责」声明所属 Tier、消费者和依赖方向。
+- **严禁逆向依赖**：Tier 0 / 纯 C ABI Tier 2 组件 / Tier 3 独立原生模块禁止依赖 `z42` Core；生产 VM 不依赖具体执行组件；组件不依赖 host 或其他组件实现（由 `tests/architecture.rs` 静态锁定）。
+- 静态链接、共享链接、运行时装入三种使用形态须分开建模与验证，不得混用名称或回落到被禁用的形态（矩阵见[组件三种使用形态](../../internals/src/runtime/componentized-runtime.md#组件三种使用形态)）。
 
 ## 模块边界与公开面（必须遵守）
 
-所有 Rust 与 C 导出按四层契约划分；新增任何 `pub` 项前必须先明确所属层级与真实外部消费者：
+四层可见性契约（L1–L4）与 `FORBIDDEN_RULES` 见[运行时模块边界](../../internals/src/runtime/module-boundaries.md#设计目标与约束)。
 
-| 层级 | 面向谁 | 可见性 | 允许的接口形式 | 自动化门禁 |
-|---|---|---|---|---|
-| **L1 宿主契约** | 外部嵌入方（Rust / C） | `host::*`、`include/z42_*.h` | 不透明句柄 + 纯值/错误 DTO + 动词入口；禁止暴露 `VmContext`、GC、组件 ID/注册表、内部锁/字段 | `tests/architecture.rs` C 导出 ↔ `.h` 1:1 对账 + 链接器导出白名单 |
-| **L2 同构建组件桥** | `z42-interp` / `jit` / `profiler` / `debugger` | `components::{abi,bridge}` 及各域根具名 `pub use` | 最多两级路径（`z42::<domain>::<item>` 或语义子模块 `z42::<domain>::<sub>::<item>`）；标注 `#[doc(hidden)]` 与 L1 区分 | 各域 `mod.rs` 正向 + `compile_fail` doctest |
-| **L3 Crate 内域契约** | `z42` 内部跨模块 | `pub(crate)` | 各域 `mod.rs` 为唯一域索引，显式具名 `pub(crate) use`；遵循 `FORBIDDEN_RULES` 单向分层 | `tests/architecture.rs` 静态禁止边表 |
-| **L4 域内实现** | 本域私有 | 默认私有 / `pub(super)` | 实现文件默认私有；禁止 `pub use inner::*` 通配再导出；禁止 `pub` 字段暴露可变内部锁 | `tests/architecture.rs`（禁 `pub use *`）+ Rust 编译期 |
+- **默认最小可见性**：新增任何 `pub` 项前须明确所属层级与真实外部消费者；Core 生产代码禁止 `pub use ...::*` 通配再导出，禁止公开可变内部锁字段。
+- **稳定消费路径**：实现文件默认私有，领域根 `mod.rs` 具名再导出消费契约；搬动实现文件须保证调用方零改动。
+- **`host` 严格隔离组件管理**：禁止从 `host` 再导出组件管理/协议 API，或在公开签名中暴露 `VmContext`、GC、组件 ID、工厂、描述符、注册表或租约。
+- **VM 消费者统一经 `components::api`**：禁止穿透 `catalog`/`instance`/`backends`/`profiling`，禁止传具体实现的组件 ID 或符号名。
+- **查询、准备与执行分离**：查询接口只读已知状态，不隐式装库、创建实例或发布默认配置；执行热路径使用装配时绑定的能力，不逐指令查表。
+- **所有权归域**：代码装载归 `loader`（`components` 不自行 dlopen）；装配只保留一条主线；协议定义归 `object`，执行桥接归 `exec`；`VmContext` 只组合状态与生命周期，不在各域散布 `impl VmContext`。
+- **C ABI 刚性约定**：遵循[运行时模块边界 · C API 刚性约定](../../internals/src/runtime/module-boundaries.md#c-api-刚性约定)（`#[unsafe(no_mangle)]`、`z42_` 前缀、`src/<domain>/ffi.rs` 与 `.h` 1:1 对账、不透明句柄、成对释放）；修改导出须同步 `.h`、打包输入与正/负 C 消费者，不留旧名转发。
+- **审查与验证覆盖边界**：收口边界须配正向消费者与 `compile_fail` doctest，不靠宽泛豁免掩盖依赖。
 
-模块的消费路径是契约，不应由实现文件路径决定。跨领域消费者从所属领域根或明确的语义子模块获取具名类型/操作；
-实现文件默认私有，由模块声明处显式导出。移动实现优先只改声明与导出，不机械改全仓 import，也不新增全局 prelude。
-`pub use` 保留原类型身份，不增加包装层或运行期开销；Core 生产代码禁止 `pub use ...::*` 通配再导出（由 `tests/architecture.rs` 强制）。以正向消费者和私有路径编译失败用例约束边界。
+## 文件命名与目录组织（必须遵守）
 
-多文件模块以 `mod.rs`、单文件模块以该文件作为接口索引，具名列出供其他领域使用的类型、函数与语义子模块。
-整理文件时，先单独迁移穿透实现路径的调用，再移动实现；纯文件移动以调用方源码零改动验收。
-Rust 与 C 提供同一能力时，入口共用所属模块的领域操作；C 适配负责参数校验、编组和 ABI 错误映射。
-C 导出与头文件的归属统一见下文[「C ABI 归能力所有者」](#loaderhost-与协议所有权必须遵守)。
+- `src/` 顶层只允许 `lib.rs`、`cli.rs`、`main.rs` 三个入口文件；命令行实现保持在单文件 `cli.rs`。
+- 只有一个实现文件的模块用同名 `.rs`，不为 README 或测试单建仅含 `mod.rs` 的目录；无独立契约的叶目录收回所有者。
+- Rust 文件用 `snake_case`（领域 + 职责：`*_config` / `*_policy` / `*_registry` / `*_loader` / `*_dispatch` / `*_abi`）。
+- 每领域最多一个 `state.rs`（及 `thread_state.rs`）专指挂在 `VmCore`/`VmContext` 的域状态容器；C ABI 适配统一用 `ffi.rs` + `c_*.rs`；静态装配表按所有权具名，禁止跨领域重复使用裸 `linked.rs` / `native.rs` / `utils.rs`。
+- 重命名同步声明、调用点、测试、README 与书页，不留转发别名。
 
-只有一个实现文件的模块使用同名 `.rs`（测试放哪见[测试文件组织](#测试文件组织)）；不因 README 或测试单独建立只有 `mod.rs` 的目录。
-存在多个共同职责下的独立实现子模块时集中到所属目录；不得把同一模块的多个实现和测试以重复前缀平铺到 src 根目录。迁移只调整所属声明、显式导出、测试路径和文档链接，保持领域消费入口稳定。
-子目录只重复父模块领域、没有独立契约或实现分组时，应将叶实现收回所有者；接口与默认实现属于同一领域时从同一入口导出，不让调用方区分物理实现目录。相关协议实现（如 TCP/UDP/TLS）共享领域机制时集中组织，仍保留各自 feature 和状态边界。
-短小且紧贴单一入口的测试可以内联到 `#[cfg(test)] mod tests`；不为减少文件数量把不同职责硬拼成大文件。模块级契约测试使用所属模块的 tests 命名，不能以某个子模块名字覆盖整个领域。
+## 错误处理与测试文件组织
 
-新增模块、跨模块引用、公开类型或组件能力时，先列出状态所有者、消费者和接口类别，再选文件位置与可见性。
-VM 上下文只组合领域状态并管理生命周期，不在各模块散布 `impl VmContext` 承载域行为；执行、对象、加载、诊断等机制归各自模块，
-不以通用 context 目录承接跨领域代码。当前实现、目标与待收口事项见[运行时模块边界](../../internals/src/runtime/module-boundaries.md)。
-
-1. **区分宿主接口、VM 内部接口、同构建跨库协议。** 默认使用私有、`pub(super)` 或 `pub(crate)`；
-   `host` 只提供宿主确实需要的加载、调用、配置及功能级诊断请求，不因为内部模块已有 `pub` 就转出。
-   禁止从 `host` 具名或通配再导出组件管理/协议 API；公开签名也不得传递组件 ID、工厂、描述符、注册表、
-   管理选项或接口租约。执行模式等宿主意图与组件装配结构分别定义。
-2. **VM 消费者经 `components::api` 访问组件能力。** 此处指 crate 内部访问门面，不是面向普通嵌入端的 SDK API。
-   消费者不得引用组件实现 crate、具体实现类型，或穿透 `catalog`、`instance`、`backends`、`profiling` 等管理子模块。
-   消费者按稳定的能力/接口版本及语义角色请求服务，不传具体实现的 ComponentId、库名或入口符号。
-   能力与实现的绑定差异由组件适配器吸收；代码来源、发现和装入差异由 loader 吸收，能力接口不暴露这些差异。
-   多实现的选择在装配时明确绑定，缺失或歧义显式报错，不按注册先后猜测提供方。
-3. **跨 crate 必需的协议不经 host 绕行。** 独立后端共享的描述符、C 布局表和最小同构建 Rust 桥另列契约边界，
-   记录真实消费者与寿命/身份约束。Rust 跨 crate 所需的 `pub` 不等于对普通宿主公开；禁止借此批量再导出 VM 子系统，
-   或将整个组件管理实现纳入协议。组件入口、静态链接胶水与普通宿主调用分开验证。
-4. **策略在装配入口解析，机制消费显式输入。** 组件管理、执行、诊断、加载等机制不反向读取进程配置来决定策略，
-   不依赖 host 实现。状态由一个所有者保存，其他模块使用最小只读视图、能力接口或注入回调，不能为了方便传整个 VmContext。
-   低层契约不引用高层具体实现；对象表示、GC、线程等必要协作须声明数据/屏障/暂停契约，不能把所有双向引用一概视作错误。
-5. **查询、准备与执行分开。** 能力/接口查询只读已知状态，不隐式装库、创建实例或执行托管代码；显式准备经 loader 请求代码及依赖，
-   查询也不得抢先发布默认配置，阻止宿主随后显式初始化；初始化前需要环境设置时使用临时快照。
-   再由能力所有者校验契约、创建实例与事务发布。初始化失败逆序回滚，worker 共享所属 VM 的组件状态，接口调用保留正确代码寿命。
-   执行热路径使用装配时绑定的能力，不为统一入口逐指令查组件表。
-6. **三种使用形态分别建模和验证。** 静态链接、作为共享库依赖的动态链接、运行时 dlopen/LoadLibrary 装入分别记录来源；
-   不能以一个 Dynamic 或 Linked 名称混同后两者/前两者。消费者的能力接口保持相同，loader 按构建/部署清单、实际来源、平台支持和
-   显式传入的运行时允许策略检查；组件/interop 适配器验证各自 ABI 与核心身份，保留正确代码寿命。不回落到被禁止的形态。静态/链接动态实现可能已由系统装入，
-   运行时禁用控制启用/实例化，不代替构建裁剪。协议及验证矩阵见[组件化运行时](../../internals/src/runtime/componentized-runtime.md#组件三种使用形态)。
-7. **审查与验证覆盖边界本身。** PR 列出变更前后的所有者、公开面与新增依赖边；收口实现须包含普通宿主可用的正向消费者、
-   内部 API 不可达的编译失败用例，以及真实组件/静态链接胶水的正向构建。依赖检查区分生产、测试、宏/生成代码和平台实现，
-   不用宽泛豁免或仅改 import 拼写隐藏依赖。历史缺口如实记录，新代码不得扩展它们。
-
-## loader、host 与协议所有权（必须遵守）
-
-独立库未使用时不得触发路径探测、装库、描述入口、登记或实例创建。corelib 只声明自身 builtin，host 不点名预登记独立动态库。已链接模块由最终组合根声明入口指针，统一 loader 在首次模块调用时解析，interop 校验后发布；通用加载器不得维护具体库白名单。
-
-- **代码和外部依赖装载统一归 loader。** loader 拥有来源选择、搜索路径、装载依赖、代码映像/符号和保活接口；PAL 只提供 OS 装载原语。
-  components 不自行 dlopen/LoadLibrary，不复制代码来源缓存或依赖加载器；它消费 loader 的结果，拥有能力绑定、组件契约和每 VM 实例。
-  组件实例间的语义依赖排序与二进制/包装载依赖分别表达，不能以保留实例排序为由继续在组件中开库。
-  独立运行时库使用 loader/interop 的通用接入，不另造每库专用加载路径。
-- **host 是 VM 宿主契约，main 是一种宿主实现。** CLI 参数、帮助、进程退出、启动 hooks 等归 CLI/launcher 构建目标；平台库不编入这些实现和依赖。
-  跨 C ABI 只传版本化 C 布局/回调，不传 Rust trait 对象；是否定义 trait 由真实环境服务注入需求决定，不为空接口制造实现层。
-  环境变量、可执行文件相对路径和 CLI 默认目录由 main 等来源实现解析；host 加载接口消费明确的搜索路径、VFS/resolver，不重新推断 CLI 环境。不同来源共享加载机制，不复制包链接/VM 初始化。
-  桌面只发布一个 `z42vm` 可执行文件：平台装载差异在同一入口实现，不另设 launcher bin、Windows 转发器或 native 可执行载荷；`native/` 只放库及嵌入资源。
-  开发构建目录由 xtask 通过环境配置注入，main/startup 不探测仓库 artifacts 布局。
-  `extern "C"` 导出和头文件只为真实的跨语言或动态装载消费者而设，不为纯 Rust 内部调用、也不为仅 main 按符号查找的进程入口发布。
-  当前启动链见[运行时模块边界 · 宿主输入与初始化分工](../../internals/src/runtime/module-boundaries.md#宿主输入与初始化分工)。
-- **装配只保留一条主线。** 前端参数先转换为功能请求，再捕获不可变设置，由 VM 装配协调 zpkg/依赖准备、Core/服务、链接、组件和发布。
-  C/Rust/CLI 适配不得各自重复初始化。区分宿主会话建立、VM 创建/包加载和托管初始化一次性屏障；进程级设置与每 VM 设置分别拥有。
-  重构不得顺手改变多程序隔离、初始化失败终态、worker 共享或回调重入/锁边界。
-- **C ABI 归能力所有者。** C 声明在能力所有者的模块或 crate 内维护，在实际的 c_api 或 ffi 边界提供导出与对应 .h；
-  普通 VM 宿主、组件部署胶水、native interop 分开。头文件只包含必需协议和不透明句柄，不把 Rust 实现类型、组件管理状态汇总进 host；
-  共享协议头随拥有该协议的 crate。SDK include 是分发聚合位置，不是源码所有者，统一分发头可同时聚合宿主与部署契约；
-  workload 继续包含统一头，不能因新增或搬动一个内部模块就要求所有 workload 添加 include 或转发头。
-  源码聚合头只描述导出关系，打包展开内部相对 include，发布头不得依赖源码目录；正式打包和设备测试宿主的暂存复用同一展开过程，
-  不直接复制未展开的源码聚合头。Rust host 的语义公开面与 native 的发布聚合面分别审查。
-  修改导出同时同步声明、生成/打包输入、平台调用方和正/负 C 消费者，不保留旧名转发。
-  **C API 刚性约定**（由 `tests/architecture.rs` 强制）：
-  1. **命名与类型**：Core、Tier 2 组件与 Tier 3 独立原生模块的全部生产 `no_mangle` 函数必须以 `z42_` 开头（公开函数遵循 `z42_<domain>_<verb>` `snake_case`），类型遵循 `Z42<PascalCase>`，句柄一律为不透明指针（`typedef struct Z42Xxx Z42Xxx;`），禁止跨 C ABI 传 Rust trait object、`String` 或 `Vec`。
-  2. **落点与属性**：统一使用 `#[unsafe(no_mangle)]`；Core 公开 `z42_*` 符号只能落在 `src/<domain>/ffi.rs` 并由领域根具名再导出，Tier 2 独立组件落在 `crates/<comp>/src/component.rs`（仅单入口 `z42_<name>_init`），公开集合与 `include/{z42_abi,z42_host,z42_native,z42_components}.h` 1:1 对账；Tier 3 独立原生模块导出符号须带所属模块前缀（如 `z42_compression_`、`z42_repl_`）。私有动态入口（仅 `cli.rs` 的 `z42_main_v1`）单独登记白名单。
-  3. **错误与生命周期**：可失败函数一律返回 `Z42Status` / `Z42HostStatus` / `Z42Error`（配合线程局部错误槽），`create` / `load` / `open` 必须成对提供 `destroy` / `free` / `close`，所有权在 `.h` 头注明示。
-- **协议定义归领域，执行桥接归执行层。** 对象表示、对象协议与对象存储契约归 object；托管方法调用、栈、初始化屏障与异常编排归 exec。
-  不能因为执行层消费 ObjectProtocol 就将其放入 exec，也不能搬到 object 后反向导入 VmContext/BuiltinError。
-  用窄数据契约、明确上下文/错误参数或注入回调连接；默认文本的 Rust 数据与调用方负责的 GC 物化分别保留。
-  同样按状态/契约/机制/策略所有者审查其他模块，不能只按文件名或调用方数量搬文件。
-  对象堆写入与插入屏障、struct 装箱/快照、数组存储地址查询经 object 根接口；只传 Heap、句柄、位置或已解析 TypeDesc。
-  exec 保留 IL 校验、帧 arena、类型加载、初始化及异常映射；普通存储操作直接调用，不加动态注册查询。
-  typed/untyped 写入的校验差异、SATB 与插入屏障的先后、struct 数组真实引用叶子的追踪必须保持。
-
-## 文件命名与职责（必须遵守）
-
-- Rust 文件采用 `snake_case`，用「领域 + 职责」表达内容。`*_config` 表示解析后的配置值，`*_policy` 表示策略，
-  `*_registry` 表示注册/查询事实，`*_loader` 表示装入机制，`*_dispatch` 表示调用派发，`*_abi` 表示二进制协议；
-  `api` 只表示明确消费者的访问门面，不能同时代指组件协议和管理实现。
-- 跨子系统容易混淆的 `state.rs`、`config.rs`、`native.rs`、`linked.rs`、`types.rs`、`utils.rs` 等必须按实际职责细化：
-  - 每个领域最多允许一个 `state.rs`（及配对的 `thread_state.rs`），**专指**挂载在 `VmCore` / `VmContext` 上的域状态容器；其他状态文件必须具名（如 `app_state.rs`、`resource_registry.rs`）。
-  - 同一文件组同时承载 Rust 接口与 C ABI 适配（如 `host/`）时，C 侧辅助文件统一以 `ffi.rs` + `c_*.rs` 标识，避免与 Rust 侧 `error.rs` / `session.rs` 混淆。
-  - 静态装配表按所有权具名（如 `static_factories.rs` / `linked_modules.rs`），不在多个领域重复使用裸 `linked.rs` 或裸 `native.rs`。
-  - 不给每个文件机械加前缀；`mod.rs`/`lib.rs`/`main.rs`、同一 PAL 契约的平台镜像和明确的私有领域子模块允许同名。
-- 一个文件承担策略、发现、装载、注册或调用等多个独立职责时，先调整抽象/所有者，再拆分与命名；不能用重命名代替依赖收口。
-  搬动实现不应迫使能力消费者修改具体组件路径。
-- 重命名同步模块声明、调用点、测试、README 与书页，不保留旧名转发或兼容别名；测试与实现保持同名 `*_tests.rs`。
-
-## 错误处理
-
-- 可能失败的函数返回 `anyhow::Result<T>`；内部 VM 错误（非用户错误）用 `bail!` / `anyhow!`。
-- **非测试代码禁止 `unwrap()` / `expect()`**；测试代码可以用。
-- 运行时值类型不匹配时报错，**不做静默转换**。
-
-## 测试文件组织
-
-单元测试放独立文件，不内联在实现文件末尾：`foo.rs` 的测试放同级 `foo_tests.rs`，`foo.rs` 末尾只留
-`#[cfg(test)] mod foo_tests;`；集成测试放 crate 级 `tests/`。目的：读实现时不被测试占掉上下文。根目录的入口文件没有同级目录可放测试，`cli.rs` 的单测内联在文件末尾的 `#[cfg(test)] mod tests`，这是唯一例外。
+- 可失败函数返回 `anyhow::Result<T>`；内部错误用 `bail!` / `anyhow!`；**非测试代码禁止 `unwrap()` / `expect()`**；类型不匹配明确报错，不做静默转换。
+- 单元测试放同级独立文件 `foo_tests.rs`（实现文件末尾仅留 `#[cfg(test)] mod foo_tests;`），集成测试放 crate 级 `tests/`；仅根目录 `cli.rs` 例外允许内联 `mod tests`。
 
 ## 原生代码与 GC（必须遵守）
 
-触发条件：写 builtin / corelib / native 扩展，或任何让 Rust 代码持有、写入 z42 堆值的地方。四条规则，具体做法、
-参照实现与测试形状见[原生代码与 GC 的协作约定](../../internals/src/runtime/native-gc-contract.md)：
+触发条件：写 builtin / corelib / native 扩展，或任何让 Rust 持有 / 写入 z42 堆值的地方（做法与测试形状见[原生代码与 GC 的协作约定](../../internals/src/runtime/native-gc-contract.md)）：
 
-1. **根集之外不持有 z42 值**：值优先做成 z42 对象的字段；只能暂存时必须钉住（pin）并由守卫负责释放。
-2. **可能长时间不返回的 native 调用必须 park**：park 区间内不分配、不跑 z42 代码、不攥着共享锁。新增会阻塞的
-   builtin 要带 park 计数的单测和一次阴性对照。
-3. **写堆引用只走带写屏障的原语**，批量写也一样；新增在堆里存引用的布局时，屏障与「开屏障存活 / 关屏障被扫」
-   测试随写入原语一起加。
-4. **wasm 上不取时钟**：关着的探针不取时钟，始终要跑的计时给 wasm 替代实现。
+1. **根集之外不持有 z42 值**：优先存为 z42 对象字段；必须暂存时须 pin 并由守卫释放。
+2. **可能阻塞的 native 调用必须 park**：park 区间内不分配、不执行 z42 代码、不持共享锁；新增阻塞 builtin 须带 park 计数单测与阴性对照。
+3. **写堆引用只走带写屏障的原语**（含批量写）；新增含引用的堆布局须配开/关屏障存活测试。
+4. **wasm 上不取时钟**：关闭的探针不取时钟，必跑计时提供 wasm 替代实现。
 
-## 执行模式
+## 执行模式与引入依赖
 
-- 尚未覆盖的后端 / 路径必须明确报错，不返回伪结果或静默降级；按 PR 声明的能力与场景验收。
-- 新能力按 interp → JIT → AOT 推进，先验证 interp 契约，再扩展其他后端；已有后端的修复按受影响模式验证。
-
-## 引入依赖
-
-**触发条件**：要给 Rust VM / native 层加新依赖，或动手实现一个有成熟先例的子系统。
-
-- 优先用成熟开源库，只在无合适库或需要深度定制时自行实现；引入前按 [philosophy.md](philosophy.md) 评估，
-  并在 `Cargo.toml` 注明用途。
-- 动手前先查已调研的候选库与参考项目：[运行时 · 依赖与参考实现](../../internals/src/runtime/README.md#依赖与参考实现)。
-
-## VM 组合与状态行为归属（必须遵守）
-
-- 组合层只组合状态、管理固定地址与生命周期、提供最小借用入口；默认服务与构造入口接收明确的服务输入，host 只适配宿主请求。
-- 帧、arena 和异常交接使用 `ctx.exec()`；包安装、查询与延迟加载使用 `ctx.loader()`，loader 的服务不能持有整个 VmContext 或依赖堆/执行器。
-- 静态字段存储使用 `ctx.statics()`，类型/包初始化执行使用 `ctx.initialization()`；加载只登记初始化事实，执行屏障负责运行托管代码。
-- 观察与统计归 diagnostics，线程注册/GC 停顿归 threads。注销计数转移和汇总必须持同一注册表锁，GC 回调保持 Weak 核心引用。
-- 运行时 `src/` 顶层只放 `lib.rs`、`cli.rs` 和 `main.rs` 三个 Rust 入口文件。命令行实现放在 `cli.rs` 一个文件里，不为它另建目录；其余实现和测试按领域归属。
-
-独立执行组件与 profiler 通过 components::bridge 的明确契约取得 VmContext 和 JIT 布局常量，不导入 vm 的实现路径，也不批量转出实现模块。
-更改内部归属时只更新契约适配位置；边界测试必须防止实现路径重新扩散。
+- 未覆盖后端/路径必须明确报错，不返回伪结果或静默降级；新能力按 interp → JIT → AOT 推进。
+- 引入新依赖前先评估成熟开源库并在 `Cargo.toml` 注明用途，动手前查[运行时 · 依赖与参考实现](../../internals/src/runtime/README.md#依赖与参考实现)。

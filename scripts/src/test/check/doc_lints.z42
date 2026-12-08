@@ -25,8 +25,8 @@ int _checkDocLints() {
     DocLintFinding[] fs = new DocLintFinding[64];
     int n = 0;
     // 按包分组跑（W0808 的「同一命名空间一份 //!」按包判），再合并计数。
-    // 范围 = stdlib（src/libraries/）：编译器域（z42c.* / z42.doc）的注释按 doc-system
-    // §3.6「契约不显然时写」，不要求 W0805 全覆盖。
+    // 范围 = stdlib（src/libraries/）：编译器域（z42c.* / z42.doc）的注释按
+    // doc-system「源码文档注释」（契约需要说明时才写），不要求 W0805 全覆盖。
     int i = 0;
     while (i < all.Length) {
         string pkg = all[i].Pkg;

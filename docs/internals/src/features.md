@@ -69,7 +69,7 @@ C ABI、文件与网络 I/O 也全按 UTF-8 走——选 UTF-16 等于每次跨�
 ### `T?` 是注解，不是类型
 
 `?` 在类型解析时被擦除：`T?` 和 `T` 解析成同一个类型。没有 `Nullable<T>`，没有可空性流分析。
-`??` 与 `?.` 是真实的运算符，有 codegen。
+`??` 与 `?.` 已从语言移除（parser 遇到报 **E0480**），判空与兜底须显式写出。
 
 **为什么不做 `Option<T>`**：`Option<T>` 要完整发挥价值，需要原生 ADT + 穷尽 `match` + 模式绑定
 同时到位；只做一半会得到一个又啰嗦又没有安全保证的类型。宁可先把 `?` 留作**意图标注**，
@@ -344,7 +344,7 @@ feature（集合 / 算法 / 格式化 / Assert / Path 字符串操作 / 算术�
 「这样写更快」与「Rust 内部实现更好」都不是下沉的理由。
 
 新增一个 `extern` 前必须回答「BCL / Rust 把它当 primitive 吗」——回答不出就拒绝。
-起手先看 `src/libraries/README.md` 的「Extern 现状审计表」，第一选择是**消减**一个 extern。
+起手先核对[实现分层与 native 预算](stdlib/architecture.md)与[包划分与依赖层级](stdlib/organization.md)（以及 `src/runtime/src/corelib/native_decl_tests.rs` 对账测试），第一选择是**消减**一个 extern，不是新增。
 
 → [实现分层与 native 预算](stdlib/architecture.md)、[包划分与依赖层级](stdlib/organization.md)、
 [API 设计准则](stdlib/api-guidelines.md)
@@ -422,4 +422,4 @@ List / Dictionary 字面量。
 - AOT 后端（cranelift-object）
 - VM 组件化 / stdlib 树摇 / 语言特性开关
 - 跨 zpkg 导入的 `readonly`（要格式 bump）、`readonly struct`
-- 解构声明 `Point(x, y) = p`、`with` 非破坏性更新、init-only 属性
+- init-only 属性（`[Record]` 解构声明 `Point(x, y) = p` 与 `with` 非破坏性更新已落地，见语言参考）
