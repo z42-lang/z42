@@ -11,6 +11,7 @@
 ## 1. 约束与取舍
 
 - **全链自举**：一切编译只经 z42c（warm 产物或 nightly 种子），无外部编译器介入。
+- **委派给 SDK 工具**：通用编译、发布与测试能力下沉到 `z42b` / `z42c`（如工作区构建与批量 `.zbc` 编译），`xtask` 只做仓库级编排（见[三层委派原则](xtask.md)）。
 - **自建即验证**：z42c 每次构建都在自己编自己，构建通过本身就是编译器冒烟测试。
 - **产物可寻址**：一切落 `artifacts/build/`；stdlib 汇成单一扁平目录供 `Z42_LIBS` 指向。
 - **warm / cold 两态等价**：有产物走 warm，fresh checkout 走 cold（下载种子），两态产出相同。
@@ -20,7 +21,7 @@
 | stdlib 由谁编 | 自建的 z42c，drop-in 替换种子产物 | 每次构建都是一轮自举验证；产物永远出自当前源码的编译器 |
 | 扁平视图 | hard-link 汇聚到单目录，**无 namespace index** | VM 与嵌入宿主都直读 zpkg 的 `NSPC` section，索引是冗余状态 |
 | golden 输出 | 重定向到 `artifacts/` 镜像；另把 z42.package 的 zbc 字节基线原地覆盖 | 仓库不积构建产物；字节基线是签入的，`git diff` 即格式漂移探针 |
-| golden 编译并发 | 每 case 独立 spawn z42c 进程，`max(8, CpuCount())` 路 | 单 case 成本被 driver 启动主导（加载 driver + 兄弟包 + stdlib），进程级并行收益最大 |
+| golden 编译并发 | 按 worker 分片调 `z42c --emit-zbc-batch`，`max(8, CpuCount())` 路 | 单 worker 复用一次 driver 启动与 stdlib 加载，批量编译分片内全部 case，大幅摊薄进程启动开销 |
 
 ## 2. 成员清单没有第二份副本
 
@@ -301,8 +302,9 @@ golden 语料被 4 条命令消费。遍历只有一次——`_walkGoldenCorpus(
 
 ### `build test`：golden 基线重生
 
-拿上面的清单逐 case spawn z42c 编译，并发度 `max(8, CpuCount())`（`Z42_REGEN_JOBS` 可覆盖；
-对少核机器——GitHub 标准 runner 4 核——保持 8，不冒进）。输出一律写 artifacts 镜像。
+拿上面的清单按 worker 分片（并发度 `max(8, CpuCount())`，`Z42_REGEN_JOBS` 可覆盖；
+对少核机器——GitHub 标准 runner 4 核——保持 8，不冒进），每个 worker 调用一次 `z42c --emit-zbc-batch`
+批量编译分片内全部 case（单次加载 driver 与 stdlib），输出一律写 artifacts 镜像。
 全量 regen（不带 `--dir` / `--file`）另外把 `src/compiler/z42.package/tests/fixtures/zbc-format/*/source.zbc`
 这组签入的字节基线**原地覆盖**（`_formatZbcFixtureCases`），好让 `git diff` 直接暴露格式漂移。工具链选择尊重 `Z42_HOME`，未设或布局不符时用 build-tree 的 z42c + stdlib + z42vm。
 

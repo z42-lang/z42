@@ -18,16 +18,17 @@ flowchart TD
   C["detect-changes<br/>（轻量契约与文档）"] --> TB["compile-toolchain<br/>（linux-x64）"]
   C --> WO["prepare-wasm-opt<br/>（linux-x64）"]
   WO --> WP["package-wasm"]
-  WO --> WT["test-wasm"]
   TB --> WP
+  WP --> WT["test-wasm"]
   TB --> WT
   WP --> PUB
   C --> TH["test-host ×4 OS"]
   C --> ARC["check-archives ×4 OS<br/>（仅归档契约）"]
   TB --> TA["compile-test-assets<br/>（golden .zbc → current-sdk）"]
   TB --> PKG["package-host / package-{ios,android}"]
+  PKG --> T2["test-{ios,android}"]
   TA --> CONS["test-consume"]
-  TA --> JIT["test-vm-jit ×2 shard"]
+  TA --> JIT["test-vm-jit ×3 OS"]
   TB --> SL["test-stdlib-{jit,interp}"]
   TB --> CHK["compiler-checks"]
   TH --> PUB["publish-nightly<br/>（push to main）"]
@@ -56,8 +57,9 @@ regen 一次 golden `.zbc`、连同 `.z42` 布局打成 `current-sdk-ubuntu-late
 
 `prepare-wasm-opt` 只在 WASM 打包或浏览器测试被选中时运行；它用 nightly 种子编出 xtask，
 与产品工具链构建并行，按固定修订构建或读取缓存，再上传本轮唯一的 `wasm-opt-linux-x64`。
-WASM 打包和所有浏览器分片消费同一 artifact，不重复编译 Binaryen。下载后恢复二进制执行权限，
-用 `xtask setup wasm-opt --check` 核对版本和修订，再注册 PATH；缺失或损坏直接失败，不回退源码构建。
+`package-wasm` 消费该 artifact，恢复二进制执行权限、用 `xtask setup wasm-opt --check` 核对版本和修订并注册 PATH
+（缺失或损坏直接失败，不回退源码构建），随后打包并上传 `runtime-pack-browser-wasm`；
+下游浏览器测试分片（`test-wasm`）直接复用该 runtime pack，不再重复下载或调用 `wasm-opt` / Binaryen。
 `ci-ok` 和 nightly 发布也直接依赖准备任务，生产者失败不会被消费者跳过掩盖。版本及静态构建参数由原生安装器维护。
 
 `test-consume` 用下载的 SDK 编译并运行 xtask，再调用一次无筛选的 `test e2e --mode interp --no-rebuild --jobs 4`：
@@ -68,6 +70,7 @@ golden 消费共享 `.zbc`，随后 cross-zpkg 与 multi-exe 各编跑一次，�
 
 ### 步骤里怎么调 xtask
 
+CI 步骤遵循[三层委派原则（CI → xtask → SDK 工具）](xtask.md)：构建、测试、校验与打包逻辑统一通过 `xtask` 执行，以便本地开发直接复现。
 两个 bootstrap action（`ci-bootstrap` / `xtask-bootstrap-artifact`）结束时都把
 [`.github/ci/xtask`](https://github.com/z42-lang/z42/blob/main/.github/ci/xtask) 所在目录加进 `$GITHUB_PATH`，之后的步骤一律写
 
