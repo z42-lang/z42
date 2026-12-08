@@ -63,7 +63,8 @@ pub(crate) fn platform_arch_kind() -> i64 {
 /// probes the target VM binary with `Std.Platform.Capabilities()` and tags each
 /// result with the caps the binary actually reports — never a static guess. The
 /// values are the ground truth of "what was compiled in":
-///   - cargo-feature caps (`jit` / `native-interop` / `bundled-compression` / `socket` ← `net`) via cfg.
+///   - cargo-feature caps (`jit` / `native-interop` / `bundled-compression` / `socket` ← `net` /
+///     `repl`) via cfg.
 ///   - `threads`: real OS-thread support (`corelib::threading`) — everywhere except
 ///     wasm. Not a cargo feature: it comes from `pal::system::OS_CAPS`.
 ///   - OS-facility caps (`fs` / `clock` / `entropy` / `process` / `tty` / `env` /
@@ -86,6 +87,10 @@ pub(crate) fn platform_caps(ctx: &VmContext) -> Value {
     if jit_available(ctx) { caps.push("jit"); }
     #[cfg(feature = "native-interop")]      caps.push("native-interop");
     #[cfg(feature = "bundled-compression")] caps.push("bundled-compression");
+    // `repl`: the REPL script module (`z42_repl`) linked in. Only the desktop CLI graph
+    // enables it — a `[Native(lib = "z42_repl")]` call on the mobile / wasm graphs has no
+    // provider, so cases that make one declare the cap and are skipped before loading.
+    #[cfg(feature = "repl")]                 caps.push("repl");
     let os = crate::pal::system::OS_CAPS;
     if os.threads { caps.push("threads"); }
     // fix-wasm-corpus-capability-gate: `socket` = real OS networking (TCP/UDP/HTTP/
