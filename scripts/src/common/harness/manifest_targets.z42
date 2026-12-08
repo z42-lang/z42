@@ -87,10 +87,8 @@ int _runLibKind(string root, string projDir, string kind, string filter,
         // 零单元：交给 z42b 自己裁定（红/绿），不在 xtask 侧复制一份判据。
         // filter 非空时零命中是过滤器的事，不是发现规则的 bug —— 直接跳过。
         if (filter.Length > 0) { return 0; }
-        Process zp = tooling.UnitProcess(root, parentToml, kind, mode);
-        if (_z42bSupportsOutRoot(tooling.Vm, tooling.BuilderZpkg, tooling.Libs)) {
-            zp = zp.Arg("--out-root").Arg(_devTargetOutRoot(root, parentToml, kind));
-        }
+        Process zp = tooling.UnitProcess(root, parentToml, kind, mode)
+            .Arg("--out-root").Arg(_devTargetOutRoot(root, parentToml, kind));
         ProcessResult rr = zp.Run();
         Console.Write(rr.Stdout);
         if (rr.Stderr.Length > 0) { Console.Write(rr.Stderr); }

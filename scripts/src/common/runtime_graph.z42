@@ -8,7 +8,6 @@
 namespace Z42Xtask;
 
 using Std.IO;
-using Std.Toml;
 using Std.Cli;
 
 string _componentBuildDir(string root) { return _rtTargetDir(root, "dynamic"); }
@@ -17,26 +16,8 @@ string _componentLibrary(string stem, string rid = "") {
     if (rid.Length == 0) { rid = _detectHostRid(); }
     return _rtDynamicName(_root(), stem, rid);
 }
-// R0：编译参数的家在 runtime 自身——rustflags 默认 = .cargo/config.toml（按平台），
-// LTO 关闭 = [profile.release-dynamic]，features 预设 = Cargo 命名别名；xtask 只传名。
-// 静态图 / 启动器图仍以 RUSTFLAGS env（prefer-dynamic=no）整体覆盖 config 默认。
-// R0 树探测：config-dynamic.toml 是新机制（独立 rustflags 配置 + release-dynamic profile）
-// 的标志物。bench A/B 等场景里 PR 的新 xtask 会构建 base-src 的**旧树**（无该文件、
-// Cargo.toml 无 [profile.release-dynamic]）—— 此时整套回退 R0 前的旧机制
-// （--release + RUSTFLAGS/LTO env），两代树的产物目录与调用形态各自成立。
-bool _componentR0Tree(string root) {
-    return File.Exists(Path.Join(root, "src/runtime/.cargo/config-dynamic.toml")) || _componentAliasTree(root);
-}
-// R1f：单文件 config.toml 的 [alias] 图配方（≈ CMakePresets）存在与否。旧树（bench base-src
-// 等）没有配方 —— 回退 R0 前的 env 调用形态。alias 仅经目录发现生效，调用方 cwd 须在 src/runtime。
-bool _componentHasAlias(string root, string name) {
-    string path = Path.Join(root, "src/runtime/.cargo/config.toml");
-    if (!File.Exists(path)) { return false; }
-    TomlValue config = TomlValue.Parse(File.ReadAllText(path));
-    return config.ContainsKey("alias") && config.Get("alias").ContainsKey(name);
-}
-bool _componentAliasTree(string root) { return _componentHasAlias(root, "z42-dynamic"); }
-// alias 进程基座：cwd=src/runtime（alias 发现条件），阻断继承的 rustflags 环境通道。
+// 编译参数的家在 runtime 自身：rustflags / LTO / features 预设统一在 src/runtime/.cargo/config.toml
+// 的 [alias] 配方中；xtask 只传别名与目标目录。alias 仅经目录发现生效，调用方 cwd 须在 src/runtime。
 Process _componentAliasProc(string root, string alias) {
     return new Process("cargo").Arg(alias)
         .WorkingDirectory(Path.Join(root, "src/runtime"))
@@ -45,51 +26,19 @@ Process _componentAliasProc(string root, string alias) {
 // cargo --profile 名（dev 的产物目录叫 debug）与产物目录名分开，勿混用。
 string _componentCargoProfile(string root, string profile) {
     if (profile == "debug") { return "dev"; }
-    return (_componentR0Tree(root) && profile == "release") ? "release-dynamic" : profile;
+    return profile == "release" ? "release-dynamic" : profile;
 }
 
-string _componentDirName(string root, string profile) { return (_componentR0Tree(root) && profile == "release") ? "release-dynamic" : profile; }
+string _componentDirName(string root, string profile) { return profile == "release" ? "release-dynamic" : profile; }
 string _componentCargoOut(string root, string profile) { return Path.Join(_componentBuildDir(root), _componentDirName(root, profile)); }
 Process _componentCargo(string verb, string root, string profile, string targetDir = "") {
     if (targetDir.Length == 0) { targetDir = _componentBuildDir(root); }
-    // R1f：配方树走 cargo z42-dynamic（参数全在 src/runtime/.cargo/config.toml 的 [alias]）。
-    if (_componentAliasTree(root)) {
-        return _componentAliasProc(root, "z42-dynamic")
-            .Arg("--target-dir").Arg(targetDir)
-            .Arg("--profile").Arg(_componentCargoProfile(root, profile));
-    }
-    Process p = new Process("cargo").Arg(verb).Arg("--config").Arg(Path.Join(root, _runtimeCargoConfig()))
-        .WorkingDirectory(root).Arg("--locked")
-        .Arg("--manifest-path").Arg(Path.Join(root, _runtimeManifest()))
-        .Arg("--target-dir").Arg(targetDir);
-    if (_componentR0Tree(root)) {
-        p = p.Arg("--config").Arg(Path.Join(root, "src/runtime/.cargo/config-dynamic.toml"))
-            .Arg("--profile").Arg(_componentCargoProfile(root, profile));
-        return p;
-    }
-    // 旧树：R0 前的调用形态（env flags + --release）。
-    string flags = "-C prefer-dynamic -C rpath";
-    if (Platform.IsMacOS()) { flags = flags + " -C link-arg=-Wl,-rpath,@loader_path -C link-arg=-Wl,-headerpad_max_install_names"; }
-    else if (Platform.IsLinux()) { flags = flags + " -C link-arg=-Wl,-rpath,$ORIGIN -C link-arg=-Wl,-rpath,$ORIGIN/../native"; }
-    p = p.EnvRemove("CARGO_ENCODED_RUSTFLAGS").Env("RUSTFLAGS", flags).Env("CARGO_PROFILE_RELEASE_LTO", "false");
-    if (profile == "release") { p = p.Arg("--release"); }
-    return p;
+    return _componentAliasProc(root, "z42-dynamic")
+        .Arg("--target-dir").Arg(targetDir)
+        .Arg("--profile").Arg(_componentCargoProfile(root, profile));
 }
 Process _componentTargets(Process build, string root) {
-    if (_componentAliasTree(root)) { return build; }   // 配方已含 -p/features
-    Process p = build
-        .Arg("-p").Arg("z42")
-        .Arg("-p").Arg("z42-interp").Arg("-p").Arg("z42-jit")
-        .Arg("--no-default-features");
-    string profiler = "";
-    if (File.Exists(Path.Join(root, "src/runtime/crates/z42-profiler/Cargo.toml"))) {
-        p = p.Arg("-p").Arg("z42-profiler");
-        profiler = ",z42-profiler/shared-core";
-    }
-    // 旧树（bench base-src 等）没有 R0 的命名别名，回退展开串。
-    if (_componentR0Tree(root)) { return p.Arg("--features").Arg("z42/desktop-dynamic,z42-interp/dynamic,z42-jit/dynamic" + profiler); }
-    return p.Arg("--features").Arg("z42/cli,z42/interp,z42/jit,z42/shared-core,z42/native-interop,z42/net,z42/tls"
-        + ",z42-interp/shared-core,z42-interp/jit,z42-interp/native-interop,z42-jit/shared-core" + profiler);
+    return build;   // z42-dynamic 配方已含 -p/features
 }
 
 // 入口图（独立编译的 z42vm）与静态归档的位置。
@@ -143,12 +92,10 @@ string _componentStaticDir(string root, string rid) {
 string _componentPlatformOut(string root, string rid, string profile, bool shared) {
     string dir = shared ? _componentBuildDir(root) : _componentStaticDir(root, rid);
     if (_ridCategory(rid) == "desktop") {
-        // R0：桌面动态图产物目录随 [profile.release-dynamic] 命名；静态图仍走 --release 原名。
         string name = shared ? _componentDirName(root, profile) : profile;
         return Path.Join(dir, name);
     }
-    // iOS 动态 alias 会把 release 产物放在 release-dynamic 目录。
-    string dirProfile = shared && rid.StartsWith("ios") && _componentAliasTree(root)
+    string dirProfile = shared && rid.StartsWith("ios")
         ? _componentDirName(root, profile) : profile;
     return Path.Join(dir, _ridToCargo(rid) + "/" + dirProfile);
 }

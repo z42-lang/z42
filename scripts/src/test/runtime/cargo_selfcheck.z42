@@ -6,51 +6,38 @@ int _selfcheckRuntimeCargo() {
     string root = _root();
     string dir = _xtaskWork(root, "runtime-cargo-selfcheck");
     _resetDir(dir);
-    foreach (var mode in new string[]{ "aliases", "r0", "legacy" }) {
-        string tree = Path.Join(dir, mode);
-        string runtime = _runtimeCargoFixture(root, tree, mode);
-        _runtimeCargoExpect(new Process("cargo").Arg("generate-lockfile").Arg("--offline")
-            .WorkingDirectory(runtime), mode + " lockfile");
-        _runtimeCargoExpect(_componentTargets(_componentCargo("build", tree, "release"), tree)
-            .Arg("--offline"), mode + " runtime build");
-        if (mode != "aliases") {
-            string host = Path.Join(tree, "host"); Directory.Create(host);
-            string binary = Path.Join(host, Platform.IsWindows() ? "z42vm.exe" : "z42vm");
-            File.WriteAllText(binary, "historical-host");
-            if (_componentBuildEntry(tree, "release", host) != 0 || File.ReadAllText(binary) != "historical-host") {
-                throw new Exception("runtime Cargo " + mode + ": absent entry recipe must preserve the built host");
-            }
-        }
-        string destination = Path.Join(tree, "native");
-        int c = _componentBuildCompression(tree, _detectHostRid(), "release", true, destination);
-        if (c != 0 || !File.Exists(Path.Join(destination, _componentLibrary("z42_compression")))) {
-            throw new Exception("runtime Cargo " + mode + ": compression build/copy failed");
-        }
-        int cr = _componentBuildCrypto(tree, _detectHostRid(), "release", true, destination);
-        if (cr != 0 || !File.Exists(Path.Join(destination, _componentLibrary("z42_crypto")))) {
-            throw new Exception("runtime Cargo " + mode + ": crypto build/copy failed");
-        }
-        int stat = _componentBuildStaticLibraries(tree, _detectHostRid(), "release");
-        if (stat != 0) { throw new Exception("runtime Cargo " + mode + ": static archive build failed"); }
-        if (mode == "aliases") {
-            _runtimeCargoExpect(_componentAliasProc(tree, "z42-test-dyn").Arg("--workspace").Arg("--doc")
-                .Arg("--offline").Arg("--target-dir").Arg(Path.Join(tree, "docs")), "workspace doctests");
-        }
+    string tree = Path.Join(dir, "aliases");
+    string runtime = _runtimeCargoFixture(root, tree);
+    _runtimeCargoExpect(new Process("cargo").Arg("generate-lockfile").Arg("--offline")
+        .WorkingDirectory(runtime), "aliases lockfile");
+    _runtimeCargoExpect(_componentTargets(_componentCargo("build", tree, "release"), tree)
+        .Arg("--offline"), "aliases runtime build");
+    string destination = Path.Join(tree, "native");
+    int c = _componentBuildCompression(tree, _detectHostRid(), "release", true, destination);
+    if (c != 0 || !File.Exists(Path.Join(destination, _componentLibrary("z42_compression")))) {
+        throw new Exception("runtime Cargo aliases: compression build/copy failed");
     }
+    int cr = _componentBuildCrypto(tree, _detectHostRid(), "release", true, destination);
+    if (cr != 0 || !File.Exists(Path.Join(destination, _componentLibrary("z42_crypto")))) {
+        throw new Exception("runtime Cargo aliases: crypto build/copy failed");
+    }
+    int stat = _componentBuildStaticLibraries(tree, _detectHostRid(), "release");
+    if (stat != 0) { throw new Exception("runtime Cargo aliases: static archive build failed"); }
+    _runtimeCargoExpect(_componentAliasProc(tree, "z42-test-dyn").Arg("--workspace").Arg("--doc")
+        .Arg("--offline").Arg("--target-dir").Arg(Path.Join(tree, "docs")), "workspace doctests");
     // Cargo must discover z42-test-dyn through cwd before it can dispatch the doctest command.
     _runtimeCargoExpect(_runtimeTestCargoFor("test", Path.Join(dir, "docs"))
         .Arg("--doc").Arg("--help"), "doctest alias discovery");
-    Console.WriteLine("  ✅ runtime Cargo: alias/R0/legacy builds, compression/crypto copy, workspace doctests");
+    Console.WriteLine("  ✅ runtime Cargo: alias builds, compression/crypto copy, static archives, workspace doctests");
     return _selfcheckRuntimeLoader();
 }
 
-string _runtimeCargoFixture(string root, string tree, string mode) {
+string _runtimeCargoFixture(string root, string tree) {
     string runtime = Path.Join(tree, "src/runtime");
     Directory.Create(Path.Join(runtime, ".cargo"));
-    string config = mode == "aliases" ? File.ReadAllText(Path.Join(root, _runtimeCargoConfig())) : "";
+    string config = File.ReadAllText(Path.Join(root, _runtimeCargoConfig()));
     File.WriteAllText(Path.Join(runtime, ".cargo/config.toml"), config
         + "\n[env]\nZ42_RUNTIME_CARGO_FIXTURE = \"configured\"\n");
-    if (mode == "r0") { File.WriteAllText(Path.Join(runtime, ".cargo/config-dynamic.toml"), "# R0 dynamic config\n"); }
     string[] names = new string[]{ "z42", "z42-interp", "z42-jit", "z42-profiler", "z42-compression", "z42-crypto" };
     File.WriteAllText(Path.Join(runtime, "Cargo.toml"),
         "[workspace]\nmembers = [\"z42\", \"z42-interp\", \"z42-jit\", \"crates/z42-profiler\", \"z42-compression\", \"crates/z42-crypto\"]\nresolver = \"2\"\n"

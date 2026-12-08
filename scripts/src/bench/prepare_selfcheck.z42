@@ -9,10 +9,7 @@ class BenchPrepareFixture : BenchPrepareOps {
     public int RuntimeCode;
     public override int Runtime(string tree) {
         this.Runtimes = this.Runtimes + 1;
-        _benchFixtureFile(Path.Join(tree, "artifacts/build/runtime/release/z42vm"), "base-vm");
-        // 旧树里再留一份 release-dynamic 下的陈旧 VM：别名必须跟树自己的配置走（旧树 = release），
-        // 不能按「哪个目录里碰巧有 z42vm」猜。
-        _benchFixtureFile(Path.Join(tree, "artifacts/build/runtime/release-dynamic/z42vm"), "stale-vm");
+        _benchFixtureFile(Path.Join(tree, "artifacts/build/runtime/release-dynamic/z42vm"), "base-vm");
         return this.RuntimeCode;
     }
     public override int Compile(string tree, string vm, string driver, string libs, string[] args) {
@@ -50,9 +47,6 @@ string _benchPrepareFixture(string root, string change) {
     _benchFixtureFile(Path.Join(root, "src/compiler/renamed-dir/z42.toml"), "[project]\nname = \"z42c.keep\"\n");
     if (change != "pre-plugin") { _benchFixtureFile(Path.Join(root, "src/libraries/z42.harness/plugins/lint/z42.z42.toml"), "[project]\nname = \"lint\"\n"); }
     _benchFixtureFile(Path.Join(root, "src/runtime/source.rs"), "base");
-    // PR 树是 R0 树（动态图落 release-dynamic）。「runtime 变了」的场景里 base 要是更老的树——没有标志物、
-    // 产物在 release/——所以那里标志物随 head 提交进来；其余场景 base 与 head 同代，放不放进 base 提交都一样。
-    if (change != "runtime") { _benchFixtureFile(Path.Join(root, "src/runtime/.cargo/config-dynamic.toml"), "# R0\n"); }
     _gitOutput(new string[]{ "-C", root, "init", "-q" });
     _gitOutput(new string[]{ "-C", root, "config", "user.name", "fixture" });
     _gitOutput(new string[]{ "-C", root, "config", "user.email", "fixture@example.invalid" });
@@ -61,7 +55,6 @@ string _benchPrepareFixture(string root, string change) {
     string base_ = _flowCommit(root, "HEAD");
     _gitOutput(new string[]{ "-C", root, "worktree", "add", "--detach", "base-src", base_ });
     _benchFixtureFile(Path.Join(root, change == "runtime" ? "src/runtime/source.rs" : change == "docs" ? "src/runtime/README.md" : "README.md"), "head");
-    if (change == "runtime") { _benchFixtureFile(Path.Join(root, "src/runtime/.cargo/config-dynamic.toml"), "# R0\n"); }
     _gitOutput(new string[]{ "-C", root, "add", "." });
     _gitOutput(new string[]{ "-C", root, "commit", "-qam", "head" });
     _benchFixtureFile(Path.Join(root, "artifacts/build/runtime/release-dynamic/z42vm"), "pr-vm");

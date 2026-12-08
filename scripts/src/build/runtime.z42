@@ -15,11 +15,9 @@ int _buildRuntime() {
 
 
 int _buildRuntimeProfile(string profile) {
-    Process _rtGraph = _componentTargets(_componentCargo("build", _root(), profile, _rtTargetDir(_root(), "workspace")), _root());
-    int c = _rtGraph.Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
-    if (c == 0) { c = _componentBuildCompression(_root(), _detectHostRid(), profile, true, _runtimeOut(_root(), profile)); }
-    if (c == 0) { c = _componentBuildCrypto(_root(), _detectHostRid(), profile, true, _runtimeOut(_root(), profile)); }
-    if (c == 0) { _componentCopyStd(_runtimeOut(_root(), profile)); }
-    if (c == 0) { c = _componentBuildEntry(_root(), profile, _runtimeOut(_root(), profile)); }
-    return c;
+    string root = _root();
+    Process rtGraph = _componentTargets(_componentCargo("build", root, profile, _rtTargetDir(root, "workspace")), root);
+    int c = rtGraph.Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
+    if (c != 0) { return c; }
+    return _componentBuildDesktopAux(root, profile, _runtimeOut(root, profile));
 }
