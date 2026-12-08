@@ -50,7 +50,7 @@ int _testLib(LibUnitsCommand c, string kind, string jsonOut) {
 }
 
 int _testLibCore(string kind, string[] projects, bool noBuild, string filter, string jobs, string mode, MicroBenchAgg agg,
-                 string ovVm, string ovDriver, string ovLibs) {
+                 string ovVm, string ovDriver, string ovLibs, bool benchSmoke = false) {
     // 已选中的真实工程清单；test / bench 目标由 z42b 按同一份清单发现与执行。
     // ovVm/ovDriver/ovLibs (empty = derive from in-tree): when all set, use that PROVIDED
     // toolchain (vm + z42c.driver.zpkg + flat libs dir) and skip the in-tree rebuild — the
@@ -62,18 +62,20 @@ int _testLibCore(string kind, string[] projects, bool noBuild, string filter, st
     }
     List<string> dirs = new List<string>();
     foreach (var toml in projects) { dirs.Add(Path.GetDirectoryName(toml)); }
-    return _testPkgsCore(kind, "stdlib", dirs.ToArray(), noBuild, filter, jobs, mode, agg, ovVm, ovDriver, ovLibs);
+    return _testPkgsCore(kind, "stdlib", dirs.ToArray(), noBuild, filter, jobs, mode, agg, ovVm, ovDriver, ovLibs, benchSmoke);
 }
 
 // 共用的 [Test] / [Benchmark] 跑测器：给定一组包（目录，工程清单按 ManifestLocator 定位），先备工具链
 // （z42vm + stdlib + z42b），再逐包转发给 z42b。`suite` 只用于汇总行（stdlib / toolchain）。
 int _testPkgsCore(string kind, string suite, string[] dirs, bool noBuild, string filter,
-                  string jobs, string mode, MicroBenchAgg agg, string ovVm, string ovDriver, string ovLibs) {
+                  string jobs, string mode, MicroBenchAgg agg, string ovVm, string ovDriver, string ovLibs,
+                  bool benchSmoke = false) {
     string label  = (kind == "bench") ? "bench" : "test";
     if (jobs.Length == 0) { jobs = "1"; }   // forwarded to z42b
     string root = _root();
     TargetTooling tooling = _prepFixtureTooling(root, noBuild, ovVm, ovDriver, ovLibs);
     if (!tooling.Ok) { return tooling.ExitCode; }
+    tooling.BenchSmoke = benchSmoke;
     int totalFailed = 0;
     int totalFiles = 0;
     int libsTested = 0;

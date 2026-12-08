@@ -133,7 +133,7 @@ PR 新增或改名的基准在 base 无对应 ⇒ 信息性 skip。
 报告在成功、失败、缺少捕获结果、前提未满足和异常路径都会刷新，未开始捕获的失败不会带入旧 suspects。捕获耗时包含子命令启动、runner 准备、采样与汇总，不等于单个函数的耗时；它用于区分捕获慢、复测多和具体失败位置，函数性能仍由原始测量报告和统计门禁判断。
 
 CI 将相同数据写入 step summary，并随 A/B artifact 上传执行报告。本地读取同一 JSON 即可复现诊断；生成报告不改变捕获次序、owner 范围、复测次数或阈值。
-该命令通过仓库的 `.github/ci/xtask` 入口运行当前 xtask，须先准备本树的种子 SDK 与 xtask 产物。
+该命令优先使用仓库根下的 `./xtask`（Windows 下为 `./xtask.exe`），不存在时回退 `.github/ci/xtask`；本地开发与 CI 均可直接运行。
 
 ### 离线复算
 
@@ -377,52 +377,43 @@ criterion 层噪声底的实测（同一个 PR 的四次跑，**每次 base 与 
 触发路径包括 Runtime、标准库、编译器、`src/benches/`、xtask 源码和工程清单、判定自检脚本及本 workflow。
 纯 Markdown 改动由 `!**/*.md` 排除。
 
-checkout 并轻量自举 xtask 后，`xtask ci bench-scope` 从同一份 `scripts/flows.toml` 规划独立的测量类别，保存 `artifacts/bench-plan.json`：
+workflow 由前置轻量 job `bench-scope(linux-x64)` 启动：checkout 并轻量自举 xtask 后，执行 `xtask ci bench-scope --event-file` 与 `xtask bench check`（判定自检，纯 verdict 改动时到此即完成，不启动下游重型 job）。`bench-scope` 从同一份 `scripts/flows.toml` 规划独立的测量类别，保存 `artifacts/bench-plan.json` 并导出 `base_sha`、`bench_owners`、`ab_mode` 等输出：
 
-| 信号 | 内容 | 构建前提 |
+| 信号 | 内容 | 消费 job / 构建前提 |
 |---|---|---|
-| `bench_stdlib` | z42 标准库及编译器域库的 `[Benchmark]` micro A/B | 两棵对称 z42 工具链 |
-| `bench_vm` | Cargo 声明的 `harness=false` Rust VM Criterion 目标 | 两棵 Rust 树，无需自举 z42 工具链 |
-| `bench_integration` | VM 启动、stdlib 加载、编译运行等整程序 A/B | 两棵对称 z42 工具链与 hyperfine |
+| `bench_stdlib` | z42 标准库及编译器域库的 `[Benchmark]` micro A/B | `bench-regression`，两棵对称 z42 工具链 |
+| `bench_vm` | Cargo 声明的 `harness=false` Rust VM Criterion 目标 | `bench-vm-criterion`（与 `bench-regression` 并行），两棵 Rust 树，无需自举 z42 工具链 |
+| `bench_integration` | VM 启动、stdlib 加载、编译运行等整程序 A/B | `bench-regression`，两棵对称 z42 工具链与 hyperfine |
 
 能力探针与结果 schema 属于脚本 micro 和集成测量的共享输入，同时保留这两类消费者。私有测试、xtask 路由和普通 CI 配置不触发测量；判定自检仍保留。私有 benchmark 只选择对应类别；标准库和编译器生产源影响脚本 micro 与集成测量，VM 生产源影响三类。混合改动取并集，无法验证基线时保留全部类别。
 micro A/B 从已验证的流程计划确定包范围。私有 benchmark 选择所属包，标准库实现文件按[依赖范围](flows.md#ci-接入)选择，多包取并集。
 核心库、测试框架、清单、编译器或 VM 生产源及共享测量输入保留全量。无性能义务的计划拒绝测量。
 CI 在规划时导出 `bench_owners`，本地可用 `--plan <plan.json>` 在主控树验证，再把相同的精确包名传给 base / head 两树的 `bench stdlib --owners`；每轮复测使用同一范围，不改变采样和判红算法。
-本地可用 `xtask bench --micro-ab --owners z42.json,z42.io` 配合显式工具链参数，或 `xtask bench stdlib --owners z42.json,z42.io` 运行相同范围。
+本地可用 `xtask bench --micro-ab --owners z42.json,z42.io`（可加 `--mode jit` 切换 JIT 捕获）配合显式工具链参数，或 `xtask bench stdlib --owners z42.json,z42.io` 运行相同范围。
 
 性能执行器同样按职责选测：共享统计实现验证脚本与集成两类消费者，e2e 执行器只选集成，micro 判定和执行报告只选脚本；离线 baseline 对比与纯自检只运行判定夹具。这些语言侧模块不触发 Rust Criterion，未知 benchmark 实现仍保留完整性能验证。
 
-`bench_toolchain` 汇总脚本 / 集成类别，控制昂贵的 z42 工具链准备；仅 VM benchmark 不安装 hyperfine、不自举两套 z42c / stdlib。
+`bench_toolchain` 汇总脚本 / 集成类别，控制 `bench-regression` job 是否启动；仅 `bench_vm` 命中时只跑 `bench-vm-criterion`，不安装 hyperfine、不自举两套 z42c / stdlib。
 
 本地分别使用 `xtask bench stdlib`、`xtask bench vm [--base <仓库树>] [--quick]` 和 `xtask bench --tier gate`。VM runner 从各树自己的 Cargo 清单发现目标，在同一结果目录保存 base、比较 head；新增目标使用 lenient baseline。测量结论仍为 informational，Cargo 构建或执行错误返回非零。
 
-同时选择脚本和集成 A/B 时，步骤如下；每项测量由自己的信号控制。
+`bench-scope` 完成后，下游两个测量 job 按各自信号并行执行：
 
-1. checkout PR 的实际合并提交，用 `xtask ci bench-scope --event-file` 验证其 parent，选择性能类别并输出 `base_sha`。checkout 这份基线（`path: base-src`，两者 `fetch-depth: 0`），
-   随后做**格式代差检测**（见 §10）。
-2. bootstrap PR 工具链（nightly z42c 种子 → 当前源码 warm 自建）。
-3. **判红逻辑自检**用 `xtask bench check` 执行纯 JSON 与纯函数检查，在测量之前报告失败。
-4. **准备 base / head 工具链**（同 runner，见 §3）：`xtask bench prepare --base <base_sha>` 验证 `base-src` 的不可变提交，使用 PR driver 编译 base compiler，再使用 base driver 在 PR VM 上构建 base 插件和标准库。仅 runtime 生产源改动时重建 base VM；文档改动复用 PR VM。然后创建 `head-src`、保留两侧库覆盖顺序与等长路径，输出六个工具链路径并写入 GitHub outputs。已存在的 `head-src`、不匹配的基线、未提交的源码和缺失产物会拒绝执行，不删除用户已有工作树。
-5. **e2e A/B（硬门禁）**：`bench --ab --tier gate --mode $MODE --threshold-time 0.15
-   --pause-cap-ms 16 --threshold-pause 0.25 --threshold-pause-max 1.0 --base-vm/-libs/-driver …
-   --pr-vm/-libs/-driver …`（两侧都使用原生准备步骤的显式路径，见 §3）。`MODE` 按改动面收窄：
-   `src/runtime` 无非文档改动 → `jit`，否则 `both`。
-6. **micro A/B（硬门禁，`xtask bench --micro-ab`）**：两棵树（`head-src` / `base-src`）每轮各采一份 `bench stdlib --json`，
-   首轮先采 PR，后续逐轮反转顺序。第 1 轮
-   `--micro-diff --suspects …` **只点名不判红**；`suspects` 为空 ⇒ 直接通过（**零额外开销**）；
-   非空 ⇒ 再采两轮，用三轮判红。**复测轮只采嫌疑条目所在的包**（嫌疑名按包前缀映射；映射不出
-   任何已知包时回退全量）。门禁按基准名、指标和执行配置记录首轮嫌疑，两侧每个复测或确认轮都必须
-   有这些条目的有效数据，缺失时返回执行错误。其他条目允许随采集范围收窄而缺席。
-   三轮后若**恰好剩一条**回归，再补一轮便宜的确认轮并以第 2–4 轮重判——单条轮换噪声（每次
-   挂的基准都在换）不能仅凭触发嫌疑的第 1 轮判红整个 job。
-7. **Criterion A/B（informational）**：`bench_vm=true` 时由 `xtask bench vm --base base-src` 执行，不依赖前两类工具链构建成功。各测量步骤遇到执行失败后停止后续工作。
+1. **`bench-scope`**：checkout PR 的实际合并提交，用 `xtask ci bench-scope --event-file` 验证其 parent，选择性能类别并输出 `base_sha`、`bench_owners` 与 `ab_mode`（`src/runtime` 有非文档改动为 `both`，否则为 `jit`），随后运行 `xtask bench check` 执行纯 JSON 与纯函数自检。
+2. **`bench-vm-criterion`（informational，并行）**：`bench_vm=true` 时启动，checkout PR 与 `base_sha`（`path: base-src`），轻量自举 xtask 后执行 `xtask bench vm --base base-src`，与 `bench-regression` 完全解耦。
+3. **`bench-regression`（硬门禁，并行）**：`bench_toolchain=true` 时启动：
+   - checkout PR 与 `base-src`，做**格式与命名空间代差检测**（见 §10）；
+   - 安装预编译 `hyperfine`（`taiki-e/install-action`，仅 `bench_integration=true`）、恢复只读 Rust 缓存并 bootstrap PR 工具链；
+   - **准备 base / head 工具链**（同 runner，见 §3）：`xtask bench prepare --base <base_sha>` 验证 `base-src` 的不可变提交，使用 PR driver 编译 base compiler，再使用 base driver 在 PR VM 上构建 base 插件和标准库。仅 runtime 生产源改动时重建 base VM；文档改动复用 PR VM。然后创建 `head-src`、保留两侧库覆盖顺序与等长路径，输出六个工具链路径并写入 GitHub outputs。已存在的 `head-src`、不匹配的基线、未提交的源码和缺失产物会拒绝执行，不删除用户已有工作树。
+   - **e2e A/B（硬门禁）**：`bench --ab --tier gate --mode "$MODE" --threshold-time 0.15 --pause-cap-ms 16 --threshold-pause 0.25 --threshold-pause-max 1.0 --base-vm/-libs/-driver … --pr-vm/-libs/-driver …`（`MODE` 取自 `bench-scope` 的 `ab_mode` 输出）。
+   - **micro A/B（硬门禁，`xtask bench --micro-ab`）**：两棵树（`head-src` / `base-src`）每轮各采一份 `bench stdlib --json`，首轮先采 PR，后续逐轮反转顺序。第 1 轮 `--micro-diff --suspects …` **只点名不判红**；`suspects` 为空 ⇒ 直接通过（**零额外开销**）；非空 ⇒ 再采两轮，用三轮判红。**复测轮只采嫌疑条目所在的包**（嫌疑名按包前缀映射；映射不出任何已知包时回退全量）。门禁按基准名、指标和执行配置记录首轮嫌疑，两侧每个复测或确认轮都必须有这些条目的有效数据，缺失时返回执行错误。其他条目允许随采集范围收窄而缺席。三轮后若**恰好剩一条**回归，再补一轮便宜的确认轮并以第 2–4 轮重判——单条轮换噪声（每次挂的基准都在换）不能仅凭触发嫌疑的第 1 轮判红整个 job。
 
 **Rust 依赖缓存在 main 上预热**（`bench-cache-warm` job：push 到 main 且动了 `src/runtime`（含其 `.cargo`）/ 本
 workflow，外加每周一次与手动触发）。原因是 GitHub 的缓存作用域：PR 分支上存的缓存**只有这个 PR 自己**能读，
 main 上存的才对所有 PR 可见。若让 PR 自己存，每个新 PR 都冷编一轮，同一个 key 每个 PR 各存一份 172 MB，
 还挤占仓库 10 GB 的缓存配额。所以 PR 侧 `save-if: false` 只读；预热 job 编的东西与门禁实际会编的一致
-（z42vm + z42-compression + `gc_cycle_bench` 的 bench profile），Rust 配置逐字相同，key 才对得上。
+（`z42-dynamic` / `z42-compression-dynamic` / `z42-crypto-dynamic` / `z42-entry` 与 `cargo bench --locked --no-run`），
+Rust 配置逐字相同，key（`bench-ab-v2`）才对得上。
 
 ### 第 3 步自检守的是什么
 

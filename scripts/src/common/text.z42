@@ -72,3 +72,17 @@ JsonValue _jStrs(string[] xs) {
     foreach (var x in xs) { r.Add(JsonValue.OfString(x)); }
     return r;
 }
+
+string _firstLine(string s) {
+    int nl = s.IndexOf('\n');
+    return nl < 0 ? s : s.Substring(0, nl);
+}
+
+string _stripTrailingNewlines(string s) {
+    int end = s.Length;
+    while (end > 0 && (s.CharAt(end - 1) == '\n' || s.CharAt(end - 1) == '\r')) {
+        end = end - 1;
+    }
+    if (end == s.Length) return s;
+    return s.Substring(0, end);
+}

@@ -18,7 +18,7 @@ class BenchPrepared {
 class BenchPrepareOps {
     public string Root = "";
     public virtual int Runtime(string tree) {
-        return _execIn(new Process("bash").Arg(Path.Join(this.Root, ".github/ci/xtask")).Args(new string[]{ "build", "runtime" }), tree);
+        return _execIn(_benchSelfXtask(this.Root, new string[]{ "build", "runtime" }), tree);
     }
     public virtual int Compile(string tree, string vm, string driver, string libs, string[] args) {
         return _execIn(_z42cProcMode(vm, libs, driver, "jit").Args(args), tree);

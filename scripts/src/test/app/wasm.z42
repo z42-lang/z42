@@ -14,9 +14,24 @@ public class WasmBackend : IPlatformBackend, ITestRunnerBackend {
         return new AssetLayout(Path.Join(wasmDir, "js/fixtures"), new string[] { Path.Join(wasmDir, "js/stdlib") }, true);
     }
 
-    // ① wasm-pack build → pkg-web/ + pkg-nodejs/ (wasm-bindgen output).
+    // ① wasm-pack build → pkg-web/ + pkg-nodejs/（设为 Z42_RUNTIME_DIR 时直接复用预构建的 runtime pack）。
     public int BuildProject(string root) {
         string host = _deviceHost(root, "wasm");
+        string rt = Environment.GetEnvironmentVariable("Z42_RUNTIME_DIR", "");
+        if (rt.Length > 0) {
+            foreach (var sub in new string[] { "pkg-web", "pkg-nodejs" }) {
+                string src = Path.Join(rt, sub);
+                if (!Directory.Exists(src)) {
+                    ConsoleError.WriteLine("error: Z42_RUNTIME_DIR=" + rt + " missing " + sub);
+                    return 1;
+                }
+                string dst = Path.Join(host, sub);
+                if (Directory.Exists(dst)) { Directory.Delete(dst, true); }
+                Directory.Copy(src, dst, true);
+            }
+            Console.WriteLine("  prebuilt wasm runtime ← " + rt);
+            return 0;
+        }
         int c = _wasmPackBuild(root, "web", host);
         if (c != 0) { return c; }
         return _wasmPackBuild(root, "nodejs", host);

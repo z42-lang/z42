@@ -3,8 +3,9 @@
 //   z42c --dump-tokens <file.z42>          词法 token 流（z42c 自有格式）
 //   z42c --dump-ast    <file.z42>          AST s-expression
 //   z42c --dump-bound  <file.z42>          类型检查后的 Bound 树（含类型注解 + 诊断数）
-//   z42c --emit-zbc    <file.z42> <out> [--opt-all]   编译到 .zbc（ZW-1A/1B opcode 子集；无 DBUG）
+//   z42c --emit-zbc       <file.z42> <out> [--opt-all]   编译到 .zbc（ZW-1A/1B opcode 子集；无 DBUG）
 //                                          --opt-all = 按 release 全优化编（golden 的 opt_all sidecar 用）
+//   z42c --emit-zbc-batch <manifest>       批量编译 manifest（每行 <src>\t<out>[\t1]），共享一次 Z42_LIBS 扫描
 //   z42c build         <project.z42.toml>  编译整包 → dist/<name>.zpkg
 // 注：z42c 只编译，不跑测试。`test` / `bench` 是构建编排（build+run+report），宿主 = z42b
 //     （编排器），runner 逻辑住 z42.harness 库。见 docs/design/toolchain/build-orchestrator.md
@@ -44,6 +45,10 @@ void Main() {
     }
     string cmd  = argv[0];
     string file = argv[1];
+    if (cmd == "--emit-zbc-batch") {
+        Environment.Exit(_cmdEmitZbcBatch(argv));
+        return;
+    }
     if (cmd == "--emit-zbc" || cmd == "--dump-ir") {
         Environment.Exit(_cmdSingleFile(argv, cmd == "--emit-zbc"));
         return;
@@ -103,7 +108,8 @@ void _usage() {
     Console.WriteLine("  z42c --dump-doc    <file.z42>          doc comments attached to each declaration");
     Console.WriteLine("  z42c --dump-bound  <file.z42>          type-checked Bound tree");
     Console.WriteLine("  z42c --dump-ir     <file.z42> [--opt-all]         .zasm-like IR text (what --emit-zbc writes)");
-    Console.WriteLine("  z42c --emit-zbc    <file.z42> <out> [--opt-all]   compile to .zbc (subset)");
+    Console.WriteLine("  z42c --emit-zbc       <file.z42> <out> [--opt-all]   compile to .zbc (subset)");
+    Console.WriteLine("  z42c --emit-zbc-batch <manifest>                     batch compile <src>\\t<out>[\\t1] entries");
     Console.WriteLine("  z42c build         [<manifest>]        build a project (see `z42c build --help`)");
     Console.WriteLine("  (clean / test / bench are run by z42b, not z42c — the compiler only compiles)");
 }

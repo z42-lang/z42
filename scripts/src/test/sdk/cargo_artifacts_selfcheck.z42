@@ -107,7 +107,7 @@ void _testPackagedDesktopPreparation() {
         _gateAssert(command.Invoke(new string[]{ "desktop", "build" }) != 0, "missing packaged native payload is rejected");
         _gateAssert(!Directory.Exists(Path.Join(tree, "artifacts")), "packaged C ABI validation does not prepare an unused builder or ordinary VM");
         Directory.Create(Path.Join(pkg, "native"));
-        File.WriteAllText(Path.Join(pkg, "native/libz42.a"), "packaged native marker");
+        File.WriteAllText(Path.Join(pkg, Platform.IsWindows() ? "native/z42.lib" : "native/libz42.a"), "packaged native marker");
         var present = new TestAppCommand();
         _gateAssert(present.Invoke(new string[]{ "desktop", "build" }) == 0, "packaged build consumes native payload without requiring source toolchain");
         _gateAssert(!Directory.Exists(Path.Join(tree, "artifacts")), "valid packaged build creates no compiler artifacts");

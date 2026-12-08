@@ -1,0 +1,7 @@
+desc = "--emit-zbc-batch 单条编译失败不中断后续条目，且整批返回 BuildError (1)"
+args = ["--emit-zbc-batch", "batch.tsv"]
+exit = 1
+exists = ["ok.zbc"]
+absent = ["bad.zbc"]
+stdout_contains = ["FAIL\tbad.zbc", "OK\tok.zbc"]
+stderr_contains = ["error(s) in bad.z42"]

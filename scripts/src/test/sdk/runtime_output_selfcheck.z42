@@ -35,7 +35,7 @@ void _rtOutputCheckBuiltin(string root, string staticName) {
         _gateAssert(_rtTargetDir(bare, kinds[i]) == _rtOutputExpect(bare, builtins[i]),
             "a tree without packages.toml keeps the builtin layout: " + kinds[i]);
     }
-    _gateAssert(_runtimeOut(bare, "release") == _rtOutputExpect(bare, "release"), "the workspace graph hosts z42vm");
+    _gateAssert(_runtimeOut(bare, "release") == _rtOutputExpect(bare, "release-dynamic"), "the workspace graph hosts z42vm");
     _gateAssert(_componentCargoOut(bare, "debug") == _rtOutputExpect(bare, "components/debug"), "the dynamic graph hosts the components");
     _gateAssert(_componentEntryOut(bare, "debug") == _rtOutputExpect(bare, "components/entry/debug"), "the entry graph hosts the standalone z42vm");
     _gateAssert(_componentStaticDir(bare, _detectHostRid()) == _rtOutputExpect(bare, "components/static"), "the static graph hosts the desktop archives");

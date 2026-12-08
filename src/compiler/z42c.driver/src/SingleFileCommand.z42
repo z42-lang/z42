@@ -12,25 +12,20 @@ using Z42.Optimization;
 using Z42.Emission;
 
 
-// 单文件编译：`--emit-zbc <file> <out.zbc>` 写产物，`--dump-ir <file>` 打 IR 文本。两者同一条路 ——
-// 依赖经 Z42_LIBS 解析、诊断先报、有错不出产物 ⇒ dump 出来的就是 emit 会写的那份 IR。
-// （`--dump-ir` 曾走只回 IR 的测试入口：不加载导入符号、所有诊断丢弃，错误程序也照打一份 IR。）
-int _cmdSingleFile(string[] argv, bool emit) {
-    string file = argv[1];
-    string verb = emit ? "--emit-zbc" : "--dump-ir";
-    if (emit && argv.Length < 3) {
-        ConsoleError.WriteLine("z42c: --emit-zbc requires <file.z42> <out.zbc>");
-        return ExitCode.UsageError;
-    }
-    string ezText = File.ReadAllText(file);
+DepScanResult _scanSingleFileDeps() {
     // replace-csharp Phase C：跨包 dep 解析（Z42_LIBS）→ 调 stdlib 的源（golden 等）emit 正确 FQ
     // 函数名（否则 `<error>` → 运行期 undefined function）。无 Z42_LIBS → 回落无依赖单文件 emit。
     string ezEnv = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    if (ezEnv.Length == 0) { return null; }
+    string[] ezDirs = new string[1]; ezDirs[0] = ezEnv;
+    return DepScan.ScanDirs(ezDirs, 1, "", new string[0], 0, null);
+}
+
+int _emitOneFile(string file, string outPath, bool emit, int ezOpt, DepScanResult ezScan) {
+    string ezText = File.ReadAllText(file);
     DependencyIndex ezIndex = null;
     ImportedSymbols ezImported = null;
-    if (ezEnv.Length > 0) {
-        string[] ezDirs = new string[1]; ezDirs[0] = ezEnv;
-        DepScanResult ezScan = DepScan.ScanDirs(ezDirs, 1, "", new string[0], 0, null);
+    if (ezScan != null) {
         // using-csharp-rules 1.7：激活集 = using ∪ 本文件 ns 的外围链（与包编译 `PackageCompile` 同一出口
         // `ActivationNsOf`）。此前只看 using ⇒ `namespace Std.Collections.X;` 里不写 using 用 `Stack<T>`
         // 时 z42.collections 根本不加载。借 `ParseAll` 解析：driver 自己的 `new Parser` 只许两处（见 pipeline 的 IncrementalCompilation）。
@@ -40,6 +35,35 @@ int _cmdSingleFile(string[] argv, bool emit) {
         ezImported = ImportedSymbolLoader.Load(
             ezScan.Exported, ezScan.ExportedPkg, ezScan.ExportedCount, ezUsings, ezUsings.Length);
         ezIndex = ezScan.Index;
+    }
+    CompiledModuleZ ezCm = IrDump.BuildModuleDOpt(ezText, file, ezIndex, ezImported, ezOpt);
+    if (ezCm.ErrorCount > 0) {
+        ConsoleError.WriteLine("z42c: " + ezCm.ErrorCount.ToString() + " error(s) in " + file);
+        string[] ezMsgs = ezCm.DiagMsgs();
+        int ezDi = 0;
+        while (ezDi < ezCm.DiagCount) { ConsoleError.WriteLine("  " + ezMsgs[ezDi]); ezDi = ezDi + 1; }
+        return ExitCode.BuildError;
+    }
+    // 同上：无错但有 warning 时也要说话（此前同样被 ErrorCount 罩住）。
+    string[] ezWarns = ezCm.DiagMsgs();
+    int ezWi = 0;
+    while (ezWi < ezCm.DiagCount) { ConsoleError.WriteLine("  " + ezWarns[ezWi]); ezWi = ezWi + 1; }
+    if (emit) {
+        File.WriteAllBytes(outPath, IrDump.ZbcBytesOf(ezCm));
+    }
+    else { Console.WriteLine(ezCm.Module.Dump()); }
+    return ExitCode.Ok;
+}
+
+// 单文件编译：`--emit-zbc <file> <out.zbc>` 写产物，`--dump-ir <file>` 打 IR 文本。两者同一条路 ——
+// 依赖经 Z42_LIBS 解析、诊断先报、有错不出产物 ⇒ dump 出来的就是 emit 会写的那份 IR。
+// （`--dump-ir` 曾走只回 IR 的测试入口：不加载导入符号、所有诊断丢弃，错误程序也照打一份 IR。）
+int _cmdSingleFile(string[] argv, bool emit) {
+    string file = argv[1];
+    string verb = emit ? "--emit-zbc" : "--dump-ir";
+    if (emit && argv.Length < 3) {
+        ConsoleError.WriteLine("z42c: --emit-zbc requires <file.z42> <out.zbc>");
+        return ExitCode.UsageError;
     }
     // `--opt-all`（fix-ref-param-escape）：本例按**真实 release 全优化**编（Opt.All）。
     // golden 的 `opt_all` sidecar 用它——逃逸分析 / 内联 / loop-alloc-reuse 这几个 pass 在
@@ -55,21 +79,53 @@ int _cmdSingleFile(string[] argv, bool emit) {
         }
         ezAi = ezAi + 1;
     }
-    CompiledModuleZ ezCm = IrDump.BuildModuleDOpt(ezText, file, ezIndex, ezImported, ezOpt);
-    if (ezCm.ErrorCount > 0) {
-        ConsoleError.WriteLine("z42c: " + ezCm.ErrorCount.ToString() + " error(s) in " + file);
-        string[] ezMsgs = ezCm.DiagMsgs();
-        int ezDi = 0;
-        while (ezDi < ezCm.DiagCount) { ConsoleError.WriteLine("  " + ezMsgs[ezDi]); ezDi = ezDi + 1; }
-        return ExitCode.BuildError;
+    DepScanResult ezScan = _scanSingleFileDeps();
+    return _emitOneFile(file, emit ? argv[2] : "", emit, ezOpt, ezScan);
+}
+
+// 批量单文件编译：`--emit-zbc-batch <manifest>`，每行 `<src>\t<out>[\t<0|1|--opt-all>]`（空行忽略）。
+// 全批共享一次进程启动与一次 `Z42_LIBS` 扫描；每条独立输出 `OK\t<out>` 或 `FAIL\t<out>`，
+// 单条失败不中断其余条目，全部完成后有任一失败返回 BuildError。
+int _cmdEmitZbcBatch(string[] argv) {
+    if (argv.Length != 2) {
+        ConsoleError.WriteLine("z42c: --emit-zbc-batch requires <manifest>");
+        return ExitCode.UsageError;
     }
-    // 同上：无错但有 warning 时也要说话（此前同样被 ErrorCount 罩住）。
-    string[] ezWarns = ezCm.DiagMsgs();
-    int ezWi = 0;
-    while (ezWi < ezCm.DiagCount) { ConsoleError.WriteLine("  " + ezWarns[ezWi]); ezWi = ezWi + 1; }
-    if (emit) {
-        File.WriteAllBytes(argv[2], IrDump.ZbcBytesOf(ezCm));
+    string manifestPath = argv[1];
+    if (!File.Exists(manifestPath)) {
+        ConsoleError.WriteLine("z42c: --emit-zbc-batch: manifest not found: " + manifestPath);
+        return ExitCode.UsageError;
     }
-    else { Console.WriteLine(ezCm.Module.Dump()); }
-    return ExitCode.Ok;
+    string[] lines = File.ReadAllText(manifestPath).Split("\n");
+    DepScanResult ezScan = _scanSingleFileDeps();
+    int defaultOpt = IrDump.EmitZbcDefaultOpt();
+    int failed = 0;
+    int i = 0;
+    while (i < lines.Length) {
+        string raw = lines[i];
+        if (raw.EndsWith("\r")) { raw = raw.Substring(0, raw.Length - 1); }
+        if (raw.Length == 0) { i = i + 1; continue; }
+        string[] cols = raw.Split("\t");
+        if (cols.Length < 2 || cols[0].Length == 0 || cols[1].Length == 0) {
+            ConsoleError.WriteLine("z42c: --emit-zbc-batch: invalid manifest line " + (i + 1).ToString());
+            return ExitCode.UsageError;
+        }
+        int ezOpt = defaultOpt;
+        if (cols.Length >= 3 && cols[2].Length > 0) {
+            if (cols[2] == "1" || cols[2] == "--opt-all") { ezOpt = Opt.All; }
+            else if (cols[2] != "0") {
+                ConsoleError.WriteLine("z42c: --emit-zbc-batch: unknown mode '" + cols[2] + "' on line " + (i + 1).ToString());
+                return ExitCode.UsageError;
+            }
+        }
+        int rc = _emitOneFile(cols[0], cols[1], true, ezOpt, ezScan);
+        if (rc == ExitCode.Ok) {
+            Console.WriteLine("OK\t" + cols[1]);
+        } else {
+            Console.WriteLine("FAIL\t" + cols[1]);
+            failed = failed + 1;
+        }
+        i = i + 1;
+    }
+    return failed > 0 ? ExitCode.BuildError : ExitCode.Ok;
 }

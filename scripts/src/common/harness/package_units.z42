@@ -50,8 +50,7 @@ int _runUnitsViaZ42b(string root, string projToml, string[] names, string kind,
                      int jobs, string mode, TargetTooling tooling,
                      string lib, MicroBenchAgg agg) {
     bool capture = (agg != null);
-    // 产物不落源码树（见 _devTargetOutRoot）；z42b 不认 `--out-root` 时不传（见 _z42bSupportsOutRoot）。
-    string outRoot = _z42bSupportsOutRoot(tooling.Vm, tooling.BuilderZpkg, tooling.Libs) ? _devTargetOutRoot(root, projToml, kind) : "";
+    string outRoot = _devTargetOutRoot(root, projToml, kind);
     int failed = 0;
     int i = 0;
     while (i < names.Length) {
@@ -64,8 +63,8 @@ int _runUnitsViaZ42b(string root, string projToml, string[] names, string kind,
         ProcessHandle[] rh = new ProcessHandle[bsz];
         int b = 0;
         while (b < bsz) {
-            Process pr = tooling.UnitProcess(root, projToml, kind, mode).Arg("--name").Arg(names[i + b]);
-            if (outRoot.Length > 0) { pr = pr.Arg("--out-root").Arg(outRoot); }
+            Process pr = tooling.UnitProcess(root, projToml, kind, mode).Arg("--name").Arg(names[i + b])
+                .Arg("--out-root").Arg(outRoot);
             if (i > 0) { pr = pr.Arg("--reuse-parent"); }
             if (capture) { pr = pr.Arg("--format").Arg("json"); }
             rh[b] = pr.Spawn();
@@ -97,27 +96,4 @@ int _runUnitsViaZ42b(string root, string projToml, string[] names, string kind,
         i = i + bsz;
     }
     return failed;
-}
-
-// ── z42b 能力探测：`--out-root` ─────────────────────────────────────────────────
-//
-// xtask 并不总是驱动**同一代**的 z42b：bench A/B（bench-pr.yml 的「Micro A/B gate」base 侧）
-// 用本树的 xtask 驱动 **base 树**现建的 z42b，不认这个旗标的 z42b 会直接 `unknown option` 失败。
-// 先看 `test --help` 里有没有，没有就不传（产物回落到清单目录旁）。每个 z42b 路径只探测一次。
-class Z42bCaps {
-    public static string ProbedFor = "";
-    public static bool   OutRoot = false;
-}
-
-bool _z42bSupportsOutRoot(string vm, string builderZpkg, string libs) {
-    if (Z42bCaps.ProbedFor == builderZpkg) { return Z42bCaps.OutRoot; }
-    bool ok = false;
-    try {
-        ProcessResult r = _z42bProc(vm, libs).Arg(builderZpkg).Arg("--").Arg("test").Arg("--help")
-            .Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Run();
-        ok = (r.Stdout + r.Stderr).IndexOf("--out-root") >= 0;
-    } catch (Exception e) { ok = false; }
-    Z42bCaps.ProbedFor = builderZpkg;
-    Z42bCaps.OutRoot = ok;
-    return ok;
 }

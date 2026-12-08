@@ -8,11 +8,13 @@ using Z42.Project;
 
 class MicroCapture {
     public string Root = "";
+    public string Mode = "interp";
     public virtual int Capture(string tree, string vm, string libs, string driver, string output, string owners) {
+        string mode = this.Mode.Length > 0 ? this.Mode : "interp";
         // Separate processes keep repo-root and tool-discovery caches isolated per tree.
-        var process = new Process("bash").Arg(Path.Join(this.Root.Length > 0 ? this.Root : _root(), ".github/ci/xtask"))
-            .Args(new string[]{ "bench", "stdlib", "--json", output, "--no-build", "--mode", "interp",
-                "--vm", vm, "--libs", libs, "--driver", driver });
+        string xroot = this.Root.Length > 0 ? this.Root : _root();
+        var process = _benchSelfXtask(xroot, new string[]{ "bench", "stdlib", "--json", output, "--no-build", "--mode", mode,
+            "--vm", vm, "--libs", libs, "--driver", driver });
         if (owners.Length > 0) { process.Args(new string[]{ "--owners", owners }); }
         return _execIn(process, tree);
     }

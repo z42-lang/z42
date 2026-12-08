@@ -2,12 +2,9 @@
 name = "z42-profiler"
 version.workspace = true
 edition = "2021"
+
 [lib]
 crate-type = ["rlib", "cdylib"]
+
 [dependencies]
-z42 = { path = "../..", default-features = false }
-anyhow = "1"
-parking_lot = "0.12"
-[features]
-default = []
-shared-core = ["z42/shared-core"]
+z42-abi = { path = "../z42-abi" }

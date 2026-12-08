@@ -26,18 +26,25 @@ public class AndroidBackend : IPlatformBackend {
                                stdlibDirs, false);
     }
 
-    // ① cargo-ndk per ABI → jniLibs, then gradle assembleRelease → AAR.
+    // ① cargo-ndk per ABI → jniLibs（设为 Z42_RUNTIME_DIR 时复用预构建包），再 gradle assembleRelease → AAR.
     public int BuildProject(string root) {
-        if (!_requireTool("cargo", "https://rustup.rs")) { return 1; }
-        if (!_requireTool("cargo-ndk", "cargo install cargo-ndk")) { return 1; }
         string here = _deviceHost(root, "android");
         string ndk = _androidNdkDir(root);
         if (ndk.Length == 0) { return 1; }
 
         TomlValue toml = _vparse(root);
         string[] abis = _vgetList(toml, "platform.android.abis");
-        int c = _cargoNdkJniLibs(root, abis, Path.Join(here, "z42vm/src/main/jniLibs"));
-        if (c != 0) { return c; }
+        string jniRoot = Path.Join(here, "z42vm/src/main/jniLibs");
+        string rt = Environment.GetEnvironmentVariable("Z42_RUNTIME_DIR", "");
+        if (rt.Length > 0) {
+            int c = _stagePrebuiltAndroidJniLibs(root, rt, abis, here, jniRoot);
+            if (c != 0) { return c; }
+        } else {
+            if (!_requireTool("cargo", "https://rustup.rs")) { return 1; }
+            if (!_requireTool("cargo-ndk", "cargo install cargo-ndk")) { return 1; }
+            int c = _cargoNdkJniLibs(root, abis, jniRoot);
+            if (c != 0) { return c; }
+        }
 
         // gradle assembleRelease → z42vm-release.aar
         string gradlew = Path.Join(here, "gradlew");
@@ -79,6 +86,38 @@ string _androidSdkDir(string root) {
 // cargo ndk -t <abi>… -o <outDir> build --release → <outDir>/<abi>/*.so（jniLibs 形）。crate 在源码位置编；cargo-ndk 在 crate 目录里跑，找不到 src/runtime/.cargo，
 // 所以显式传 `--config`。
 
+
+// 复用预构建的 Android runtime pack（CI 中由 package-android 上传）：把每个 ABI 的 native/*.so
+// 铺进 jniLibs/<abi>/，并写 runtime-include.txt 指向头文件，免去重复跑 cargo-ndk。
+int _stagePrebuiltAndroidJniLibs(string root, string rt, string[] abis, string here, string jniRoot) {
+    string parent = Path.GetDirectoryName(rt);
+    string includeDir = Path.Join(rt, "native/include");
+    if (!File.Exists(Path.Join(includeDir, "z42.h"))) {
+        ConsoleError.WriteLine("error: Z42_RUNTIME_DIR=" + rt + " missing native/include/z42.h");
+        return 1;
+    }
+    if (!Path.IsRooted(includeDir)) { includeDir = Path.Join(Environment.GetCurrentDirectory(), includeDir); }
+    File.WriteAllText(Path.Join(here, "runtime-include.txt"), Path.Normalize(includeDir));
+    foreach (var abi in abis) {
+        string rid = _componentAndroidRid(root, abi);
+        string pack = "";
+        string sibling = Path.Join(parent, rid);
+        if (File.Exists(Path.Join(sibling, "native/libz42.so"))) { pack = sibling; }
+        else if (Path.GetFileName(rt).EndsWith(rid) && File.Exists(Path.Join(rt, "native/libz42.so"))) { pack = rt; }
+        if (pack.Length == 0) {
+            ConsoleError.WriteLine("error: prebuilt Android runtime pack for " + rid + " not found beside " + rt);
+            return 1;
+        }
+        string nat = Path.Join(pack, "native");
+        string dest = Path.Join(jniRoot, abi);
+        Directory.Create(dest);
+        foreach (var f in Directory.Enumerate(nat)) {
+            if (f.EndsWith(".so")) { File.Copy(Path.Join(nat, f), Path.Join(dest, f)); }
+        }
+    }
+    Console.WriteLine("  prebuilt android runtime ← " + rt);
+    return 0;
+}
 
 int _cargoNdkJniLibs(string root, string[] abis, string outDir) {
     int c = _ensureAndroidNdk(root); if (c != 0) { return c; }

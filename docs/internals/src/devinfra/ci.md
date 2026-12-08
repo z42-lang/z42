@@ -43,14 +43,13 @@ regen 一次 golden `.zbc`、连同 `.z42` 布局打成 `current-sdk-ubuntu-late
 这两个 job **只有 linux 一条腿**：产物全是 zpkg，与宿主无关，macOS / Windows 的消费方
 取的是同一份（只有 z42vm 按宿主 cargo 现编）。
 
-`xtask-bootstrap-artifact` 按消费方选择 VM 准备方式。默认 `vm: build` 在本机编 release VM 和原生库。
-只消费现成 release VM 的 job（`compile-test-assets`、`compiler-checks`、`test stdlib --no-build`、`publish-nightly`）使用 `vm: prebuilt`，
-Linux x64 直接取 `compile-toolchain` 上传的 `z42vm-linux-x64`（VM 和同目录的 cdylib），其他宿主仍在本机编译。
-预编译 artifact 只有运行文件，后续调用 Cargo 的 job 需要自己的 Rust 环境和依赖缓存。
+`xtask-bootstrap-artifact` 按消费方选择 VM 准备方式与 Rust 工具链安装。默认 `vm: build` 在本机编 release VM 和原生库。
+所有 Linux x64 下游消费方（包括不调 Cargo 的 `compile-test-assets`、`compiler-checks`、`test stdlib --no-build`、`publish-nightly`，以及只需要交叉编译或静态库的 `package-android`、`package-wasm`、`test-wasm`、`test-android`、`test-desktop`）均使用 `vm: prebuilt`，直接复用 `compile-toolchain` 上传的 `z42vm-linux-x64`（VM 与同目录 cdylib），其他宿主仍在本机编译。
+需要后续执行 Cargo 的预编译消费方通过 `rust-targets` 或显式 `setup-rust: "true"` 安装 Rust 与 Swatinem 缓存，不重复编译宿主 release VM。
 `package-host` 使用 `vm: deferred` 只准备 Rust 和缓存；`package sdk` 构建完整 components 运行时图，并用同一图的 VM 编译及发布工具链程序，不再预先构建另一套普通 release VM。组件单测目标、统一 feature 和发行包验证仍保留。
 
 `test-vm-jit` 使用 `vm: deferred` 准备 Rust 和 debug 依赖缓存，由 `xtask test e2e` 构建 debug VM 和压缩库，
-保留 debug 断言及溢出检查，并跳过 release 链接。
+保留 debug 断言及溢出检查，并跳过 release 链接。全量 JIT golden 单 job 即可在 ~2 分钟内完成。
 
 `compile-test-assets` **故意从 `compile-toolchain` 里拆出来**：golden regen 很慢，留在里面会卡住
 `package-*` → `publish-nightly` 这条关键路径，而打包根本不消费测试资产。
@@ -270,23 +269,24 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 
 | display 名 | job key | 门控 | 矩阵 |
 |---|---|---|---|
-| `detect-changes` | `changes` | 总跑 | — |
-| `docs-check(linux-x64)` | `docs-check` | **仅**纯文档改动（PR / main push） | — |
+| `detect-changes` | `changes` | 总跑（含纯文档 `xtask check docs` 快速通道） | — |
+| `check-archives(<plat>)` | `archive-checks` | `archive_checks && !host_package` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
 | `test-host(<plat>)` | `build-and-test` | `host_checks` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
 | `compile-toolchain(linux-x64)` | `toolchain-bootstrap` | `toolchain_build` | — |
+| `prepare-wasm-opt(linux-x64)` | `wasm-opt-bootstrap` | `platform_package ‖ wasm ‖ schedule ‖ dispatch` | — |
 | `compile-test-assets(linux-x64)` | `assemble-current-sdk` | `test_assets` | — |
 | `test-consume(linux-x64)` | `consume-current-sdk` | 随 `compile-test-assets` | — |
-| `test-vm-jit(linux-x64) shard k` | `vm-jit-consistency` | `vm ‖ compiler` | 2 shard |
-| `test-stdlib-<mode>(<plat>)` | `stdlib-consistency` | `stdlib` | JIT 2 shard；interp 由规划器生成矩阵 |
+| `test-vm-jit(<plat>)` | `vm-jit-consistency` | `vm ‖ compiler` | linux-x64 / linux-arm64 / windows-x64 |
+| `test-stdlib-<mode>(<plat>)` | `stdlib-consistency` | `stdlib` | Linux JIT 2 shard + 每日 ARM64 JIT；多平台 interp 由规划器生成 |
 | `compiler-checks(linux-x64)` | `compiler-checks` | `compiler_checks` | — |
 | `package-host(<plat>)` | `host-package` | `host_package` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
 | `package-ios(macos-arm64)` | `package-ios` | `platform_package ‖ ios` | — |
 | `package-android(linux-x64)` | `package-android` | `platform_package ‖ android` | — |
 | `package-wasm(linux-x64)` | `package-wasm` | `platform_package ‖ wasm` | — |
-| `test-desktop-cabi(linux-x64)` | `test-desktop` | `platform ‖ schedule ‖ dispatch` | — |
-| `test-wasm-browser(linux-x64) shard k` | `test-wasm` | **仅** schedule ‖ dispatch | 3 shard |
-| `test-ios-sim(macos-arm64) shard k` | `test-ios` | **仅** schedule ‖ dispatch | 3 shard |
-| `test-android-emu(linux-x64) shard k` | `test-android` | **仅** schedule ‖ dispatch | 3 shard |
+| `test-desktop-cabi(linux-x64)` | `test-desktop` | `platform` | — |
+| `test-wasm-browser(linux-x64)` | `test-wasm` | `platform_package ‖ wasm`（PR smoke；schedule / dispatch 3 shard 全量） | smoke / 3 shard |
+| `test-ios-sim(macos-arm64)` | `test-ios` | `platform_package ‖ ios`（PR smoke；schedule / dispatch 3 shard 全量） | 1 / 3 shard |
+| `test-android-emu(linux-x64)` | `test-android` | `platform_package ‖ android`（PR smoke；schedule / dispatch 3 shard 全量） | 1 / 3 shard |
 | `publish-nightly` | `publish-nightly` | （push to main 且 `sdk` 非 false）‖ dispatch | — |
 | `ci-ok` | `ci-ok` | 总跑（`if: always()`） | — |
 
@@ -302,15 +302,17 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 
 几条不显然的编排理由：
 
-- **`test-vm-jit` 门控带 `compiler`**：z42c 改了 codegen / 优化 pass 会重构 IR，JIT 的**输入**
+- **`test-vm-jit` 门控带 `compiler` 且覆盖三平台**：z42c 改了 codegen / 优化 pass 会重构 IR，JIT 的**输入**
   就变了；`test-host` 的 interp golden 只覆盖新 `.zbc` 的解释执行，不覆盖它的 JIT lowering。
-- **wasm / iOS / Android 的 Tier-2 测试只在 nightly 跑**：每个 15~25 分钟且要模拟器，
-  挂在 per-push 上会把 runner 池打满。
+  矩阵同时覆盖 `linux-x64`（SysV x86_64）、`linux-arm64`（AArch64）和 `windows-x64`（Win64）三种调用约定，复用同一份 `goldens.tar`。
+- **Tier-2 测试复用 `package-*` 的 runtime pack**：`package-wasm` / `package-ios` / `package-android` 打包时顺带上传
+  `runtime-pack-*` artifact，下游 `test-wasm` / `test-ios` / `test-android` 通过 `Z42_RUNTIME_DIR` 直接复用预构建产物，
+  不再安装交叉 Rust target、`wasm-pack`、`wasm-opt` 或 `cargo-ndk`；PR 上跑快速冒烟，schedule / dispatch 跑 3 shard 全量语料。
 - `platform_package` 在 `platform` 验证、定期 / 手动运行和需要发布的 main push 上选择全部平台包。
   `host_package` 还响应 `sdk_checks`，用打包的桌面 SDK 验证夹具与示例。
   main push 使用 nightly 的累计 SDK 差异。确认 `sdk=false` 时只按验证职责打包，未知结果保留发布所需的归档。
   `package-host` 始终构建并验证桌面 SDK，使用其归档离线安装，并用打包后的 SDK 重放手册示例。
-  桌面 runtime / workload 归档与链接 runtime 包的 C 宿主检查由 `platform_package` 选择。
+  桌面 runtime / workload 归档与链接 runtime 包的 C 宿主检查（覆盖 Linux、macOS 与 Windows）由 `platform_package` 选择。
   只选择桌面 SDK 的 main 运行仍上传 SDK 归档，供 CI 种子回退使用。
   修改生产打包实现、混合生产输入、CI 配置及定期 / 手动事件均保留对应覆盖。
   执行失败经 `ci-ok` 挡合并；被职责选择跳过的 job 由 `ci-ok` 接受 skipped。
@@ -337,30 +339,29 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 `xtask test` 按各自的计划执行。任一路径的失败都由 `ci-ok` 汇总。
 
 `xtask ci test-host` 把 stage 卸给并行 job：linux-x64 跳 `stdlib,compiler,vscode-syntax`，
-其余 OS 再多跳 `cross-zpkg,bench`（这两者 host 无关，一条腿够了）。各腿下载 `ci-plan` artifact，
-用 `xtask ci test-host --plan artifacts/ci-plan.json` 消费统一 stage 选择，执行前核对提交、配置与工作区。
-PR 同时选择宿主和标准库验证时，规划器从独立矩阵移出 macOS 解释器项，由 macOS 宿主在已有工具链上执行同一计划选出的标准库用例。
-仅标准库验证的 PR、main push 和定期或手动运行使用独立 macOS 项。
+其余 OS（`linux-arm64`、`macos-arm64`、`windows-x64`）再多跳 `cross-zpkg,bench` 以及 OS 无关的静态检查
+（`doc-links,diagcodes,flows,ci-shell,proc-env,layout,versions,doc-lints,readme-tree`），只保留各自平台真正依赖 OS/架构的验证。
+各腿下载 `ci-plan` artifact，用 `xtask ci test-host --plan artifacts/ci-plan.json` 消费统一 stage 选择，执行前核对提交、配置与工作区。
+PR 同时选择宿主和标准库验证时，规划器从独立矩阵移出 macOS 与 Windows 解释器项，由对应宿主在已有工具链上执行同一计划选出的标准库用例。
+仅标准库验证的 PR、main push 和定期或手动运行使用独立 macOS / Windows 项；定期与手动运行还追加 `linux-arm64` JIT 标准库腿。
 Linux x64 宿主的 micro 可运行检查与 A/B 使用同一计划的包范围。
 首次 push、缺失或无法获取基线及 schedule / dispatch 使用完整策略。编译器专项以
 `xtask flow run --plan artifacts/ci-plan.json --job compiler-checks` 消费同一份计划。
 验证基线只用于本次提交的选测，发布仍按 nightly 到 HEAD 的累计差异决定。
 
-完整 Rust 测试由计划的 `runtime_checks` 信号决定，宿主入口独立执行完整 `xtask test runtime`；此时非 Windows 腿的 `test` 追加跳过 `rust-units`，避免重复执行 `--lib`。
+完整 Rust 测试由计划的 `runtime_checks` 信号决定，宿主入口独立执行完整 `xtask test runtime`；此时各腿的 `test` 追加跳过 `rust-units`，避免重复执行 `--lib`。
 完整 harness 使用同一 workspace、feature 与串行参数，覆盖窄版的库单测和所有 target 编译，并执行集成与文档测试。
 其余情况下，窄版 `rust-units` 是否执行由改动映射决定：例如仅标准库改动不选 Rust 阶段，
 未知输入或无法读取基线则保留保守的全量路径。本地不带改动分流的 `xtask test` 仍运行 `rust-units`。
-Windows 腿不跑 `test`；仅在完整 harness 会执行时，先 `build test` 再 `xtask test runtime`。
+四个桌面宿主（含 Windows）统一执行上述 `test` 阶段与 **zbc-format 字节基线门**
+（`git diff --quiet -- src/compiler/z42.package/tests/fixtures/zbc-format`；regen 就地重写了基线，
+有 diff = 提交的基线过期），失败经 `ci-ok` 挡合并。
 
 测量重复 Rust 阶段时，先以同一源码与 Cargo cache 预热，再交替计时三轮：原编排为
 `cargo test --lib`、`cargo test --no-run`、`cargo test --lib`，精简编排为一次 `cargo test --lib`；
 两边都带 `--locked --workspace --features z42-test-fixtures --manifest-path src/runtime/Cargo.toml` 和运行时 Cargo config，
 执行测试时带 `-- --test-threads=1` 及 `RUST_MIN_STACK=8388608`。两边共同的集成 / 文档测试不计入这个重复片段。
 核对每次库测试的数量与成功状态，整条 CI 的耗时另外从 Actions 记录读取。
-
-三条非 Windows 腿在 `test` 之后
-跑 **zbc-format 字节基线门**（`git diff --quiet -- src/compiler/z42.package/tests/fixtures/zbc-format`；regen 就地重写了基线，
-有 diff = 提交的基线过期）——一次覆盖三个架构，失败经 `ci-ok` 挡合并。
 
 ### 3.0 PR 的绿是「过期快照」——与抢号预检
 
@@ -399,6 +400,7 @@ Swatinem `rust-cache` 用 `shared-key` 跨 job 共享；**一个 key 命中后�
 | `host-v2` | `compile-toolchain` | release（ci-bootstrap） |
 | `artifact-host-v1` | `xtask-bootstrap-artifact` 默认 | release workspace |
 | `vm-jit-debug-v1` | `test-vm-jit` | debug VM + 压缩库 |
+| `tier1-desktop-static-v1` | `test-desktop` | desktop staticlib（`libz42.a`，host VM 复用 prebuilt） |
 | `package-host-v4` / `ios-v2` / `android-v2` / `wasm-v2` | 各打包 job | + cdylib / staticlib / 交叉编译 |
 
 ⚠️ target 目录由 `src/runtime/.cargo/config.toml` 重定向到 `artifacts/build/runtime`（toolchain 平台 crate

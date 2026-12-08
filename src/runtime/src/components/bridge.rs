@@ -1,24 +1,14 @@
 //! Minimal same-build VM views and physical image/layout identity for components.
 //!
 //! ```
-//! use z42::components::bridge::{install_profiler_backend, register_baseline_engine, ProfilerBackend};
-//! use z42::components::bridge::{poll_safepoint_slow, sample_frame_names};
+//! use z42::components::bridge::{poll_safepoint_slow, register_baseline_engine};
 //! let _: fn(&z42::vm::VmContext) = poll_safepoint_slow;
 //! use z42::exec::Engine;
-//! let _: fn(&z42::vm::VmContext) -> Vec<std::sync::Arc<str>> = sample_frame_names;
 //! let _: unsafe fn(&z42::vm::VmContext, &'static dyn Engine) -> _ = register_baseline_engine;
-//! use z42::vm::VmContext;
-//! let _: unsafe fn(&VmContext, Box<dyn ProfilerBackend>) -> _ = install_profiler_backend;
 //! ```
 //! ```compile_fail
 //! fn sampler(ctx: &z42::vm::VmContext) {
 //!     let _ = &ctx.core().diagnostics().sampler;
-//! }
-//! ```
-//! ```compile_fail
-//! use z42::{components::bridge::PausedHeap, gc::Heap};
-//! fn inspect(heap: &Heap) -> PausedHeap<'_> {
-//!     unsafe { PausedHeap::new(heap) }
 //! }
 //! ```
 // Component-facing VM identities and layout facts stay here when their owner
@@ -29,8 +19,6 @@ pub use crate::vm::{VmContext, VM_CONTEXT_CCTORS_OFFSET,
 use crate::threads::safepoint::NativeParkGuard;
 use crate::components::abi::ExecutionCoreAbi;
 use crate::exec::{Engine, JitConfig, TierApi, TierBackend};
-pub use crate::diagnostics::sampling::{HeapSnapshotWriter, ProfilerBackend, SampleBackend};
-pub use crate::gc::walk::PausedHeap;
 #[cfg(feature = "debugger-hooks")]
 pub use crate::exec::engine::{
     DebugRegisterValue, DebugRegisters, DebugSnapshot, DebugStopReason, DebugThread, DebugThreadId,
@@ -203,25 +191,6 @@ pub unsafe fn install_tier(ctx: &VmContext, backend: impl TierBackend) -> bool {
 #[doc(hidden)]
 pub fn test_engine_registered(ctx: &VmContext, mode: crate::zpkg::ExecMode) -> bool {
     crate::components::api::execution_registered(ctx, mode)
-}
-
-/// Capture the current thread's frame names, outermost first, for sampling.
-/// An empty stack or a stack owned by another thread yields no names.
-pub fn sample_frame_names(ctx: &VmContext) -> Vec<std::sync::Arc<str>> {
-    ctx.exec().sample_frame_names()
-}
-
-/// Install the backend supplied by a validated same-build profiler component.
-///
-/// # Safety
-/// The component containing the backend's vtable, methods and destructor must
-/// remain loaded until the VM releases it. Component attachment retains that
-/// code before calling this function.
-pub unsafe fn install_profiler_backend(
-    ctx: &VmContext,
-    backend: Box<dyn ProfilerBackend>,
-) -> anyhow::Result<()> {
-    crate::diagnostics::install_profiler_backend(ctx, backend)
 }
 
 /// Inspect a loaded program in the packaged-component and JIT verification harnesses.

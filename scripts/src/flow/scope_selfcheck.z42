@@ -214,15 +214,14 @@ void _flowScopeChecks(FlowConfig cfg) {
     string benchWorkflow = File.ReadAllText(Path.Join(root, ".github/workflows/bench-pr.yml"));
     _gateAssert(benchWorkflow.Contains("types: [opened, synchronize, reopened]"), "benchmark readiness does not duplicate a validated commit");
     foreach (var kind in _ciBenchKinds()) {
-        _gateAssert(benchWorkflow.Contains("steps.scope.outputs." + kind + " == 'true'"), "measurement step consumes its own family: " + kind);
+        _gateAssert(benchWorkflow.Contains("needs.bench-scope.outputs." + kind + " == 'true'"), "measurement job/step consumes its own family: " + kind);
     }
     int prepareStart = benchWorkflow.IndexOf("- name: Prepare symmetric A/B toolchains");
     _gateAssert(prepareStart >= 0, "language preparation step exists");
     string prepareStep = benchWorkflow.Substring(prepareStart);
     int prepareEnd = prepareStep.IndexOf("\n      - name:");
     if (prepareEnd >= 0) { prepareStep = prepareStep.Substring(0, prepareEnd); }
-    _gateAssert(prepareStep.Contains("steps.scope.outputs.bench_toolchain == 'true'")
-        && prepareStep.Contains("steps.fmtgap.outcome == 'success'"), "language preparation must not consume skipped format outputs");
+    _gateAssert(prepareStep.Contains("steps.fmtgap.outcome == 'success'"), "language preparation must not consume skipped format outputs");
     FlowPlan preparation = _flowSelect(cfg, new string[]{ "scripts/src/bench/prepare.z42" }, root);
     string[] prepFlags = _flowOutputs(cfg, preparation);
     _gateAssert(_strIn(prepFlags, "bench_stdlib") && _strIn(prepFlags, "bench_integration") && !_strIn(prepFlags, "bench_vm"),
@@ -237,8 +236,16 @@ void _flowScopeChecks(FlowConfig cfg) {
             "benchmark modules select only their real consumers: " + file);
     }
     _gateAssert(benchWorkflow.Contains("            artifacts/reports/benches/\n"), "A/B artifacts retain the complete report directory, including failed execution receipts");
-    _gateAssert(benchWorkflow.Contains("steps.scope.outputs.bench_toolchain == 'true'")
-        && benchWorkflow.Contains("xtask bench vm --base base-src"), "Rust-only benchmarks do not bootstrap z42 toolchains");
+    _gateAssert(benchWorkflow.Contains("if: needs.bench-scope.outputs.bench_toolchain == 'true'")
+        && benchWorkflow.Contains("bench-vm-criterion:")
+        && benchWorkflow.Contains("xtask bench vm --base base-src")
+        && benchWorkflow.Contains("needs.bench-scope.outputs.ab_mode"),
+        "Rust-only benchmarks run in parallel without bootstrapping z42 toolchains and e2e consumes planned ab_mode");
+    _gateAssert(benchWorkflow.Contains("cargo z42-dynamic --profile release-dynamic")
+        && benchWorkflow.Contains("cargo z42-crypto-dynamic")
+        && benchWorkflow.Contains("cargo z42-entry")
+        && benchWorkflow.Contains("cargo bench --locked --no-run"),
+        "bench-cache-warm pre-compiles current runtime dynamic libs, entry, and criterion benches");
     FlowConfig tiny = _flowParse("version = 1\nfull = [\"verify\"]\n[flows.verify]\nrequires = [\"prepare\"]\n[flows.prepare]\noutputs = [\"toolchain_build\"]\naffects = [\"consumer\"]\n[flows.consumer]\noutputs = [\"vm\"]\n[[inputs]]\nid = \"test\"\ninclude = [\"tests/**\"]\nselect = [\"verify\"]\n");
     _gateAssert(String.Join(",", _flowOutputs(tiny, _flowSelect(tiny, new string[]{ "tests/a" }, root))) == "toolchain_build",
         "prerequisite prepares resources without affecting consumers");

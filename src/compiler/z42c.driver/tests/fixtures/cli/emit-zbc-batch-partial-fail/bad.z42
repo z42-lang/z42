@@ -1,0 +1,5 @@
+namespace BatchBad;
+
+void Main() {
+    int x = "not-an-int";
+}

@@ -8,14 +8,14 @@
 //
 // Packaged mode — env `Z42_RUNTIME_DIR=<desktop runtime package>` (the same variable the device backends
 // use for a prebuilt runtime pack): ① builds nothing; ③ links the PACKAGE's native/ instead of the build
-// tree — r1_r7 statically against native/libz42.a, and again dynamically against native/libz42.{dylib,so}
-// found through an rpath — and runs both against the package's libs/. This is the per-RID "C host links
-// the published artifact" smoke: a bad install name (absolute CI path) makes the dynamic leg fail
-// to load. Windows has no `cc`; CI checks the import lib there by presence.
+// tree — r1_r7 statically against native/libz42.a (Windows: native/z42.lib), and again dynamically against
+// native/libz42.{dylib,so} (Windows: native/z42.dll.lib) — and runs both against the package's libs/.
+// This is the per-RID "C host links the published artifact" smoke across Linux, macOS, and Windows.
 namespace Z42Xtask;
 
 using Std.IO;
 using Std.Collections;
+using Std.Toml;
 
 public class DesktopBackend : IPlatformBackend, ITestRunnerBackend {
     public string Name() { return "desktop"; }
@@ -27,26 +27,27 @@ public class DesktopBackend : IPlatformBackend, ITestRunnerBackend {
         return new AssetLayout(Path.Join(_workOut(root, "src/toolchain/workload/desktop", ""), "fixtures"), noStdlib, false);
     }
 
-    // ① runtime staticlib → 静态组件图的 examples/libz42.a（_componentStaticArchive）
+    // ① runtime staticlib → 静态组件图的 examples/libz42.a（Windows 为 z42.lib）
     public int BuildProject(string root) {
         string rt = _desktopRuntimeDir();
         if (rt.Length > 0) {
             // packaged mode: nothing to build — the package under test already holds the libs.
-            if (!File.Exists(Path.Join(rt, "native/libz42.a"))) {
-                ConsoleError.WriteLine("error: Z42_RUNTIME_DIR=" + rt + " has no native/libz42.a (not a desktop runtime package?)");
+            string staticName = Platform.IsWindows() ? "z42.lib" : "libz42.a";
+            if (!File.Exists(Path.Join(rt, "native/" + staticName))) {
+                ConsoleError.WriteLine("error: Z42_RUNTIME_DIR=" + rt + " has no native/" + staticName + " (not a desktop runtime package?)");
                 return 1;
             }
             Console.WriteLine("  packaged runtime: " + rt + " (no build)");
             return 0;
         }
         if (!_requireTool("cargo", "https://rustup.rs")) { return 1; }
-        if (!_requireTool("cc", "C compiler required for desktop embedding test")) { return 1; }
+        if (!this._requireCCompiler()) { return 1; }
         return _componentBuildStatic(root, "release");
     }
 
-    // ③ compile r1_r7.c against libz42.a, run it, parse output → JUnit.
+    // ③ compile r1_r7.c against libz42.a / z42.lib, run it, parse output → JUnit.
     public int RunTests(string root) {
-        if (!_requireTool("cc", "C compiler required for desktop embedding test")) { return 1; }
+        if (!this._requireCCompiler()) { return 1; }
         string outDir  = _workOut(root, "src/toolchain/workload/desktop", "");
         Directory.Create(outDir);
         string fixtures = Path.Join(outDir, "fixtures");
@@ -57,8 +58,10 @@ public class DesktopBackend : IPlatformBackend, ITestRunnerBackend {
                 ConsoleError.WriteLine("error: static runtime archive not found at " + libA + "; run `test app desktop build` first");
                 return 1;
             }
+            string staticDir = Path.GetDirectoryName(Path.GetDirectoryName(libA));
             _DesktopLeg leg = this._runLeg(root, outDir, fixtures, "r1_r7", "",
-                Path.Join(root, "src/runtime/include"), libA, "", _libsDir(root));
+                Path.Join(root, "src/runtime/include"), libA, "", _libsDir(root),
+                Platform.IsWindows() ? _rtLinkFlags(staticDir, "z42_interp") : "", staticDir);
             this._writeJUnit(root, leg.cases);
             return leg.rc;
         }
@@ -67,21 +70,32 @@ public class DesktopBackend : IPlatformBackend, ITestRunnerBackend {
         string nat = Path.Join(rt, "native");
         string inc = Path.Join(nat, "include");
         string libs = Path.Join(rt, "libs");
+        string staticLib = Path.Join(nat, Platform.IsWindows() ? "z42.lib" : "libz42.a");
+        string winLinkFlags = "";
+        if (Platform.IsWindows()) {
+            TomlValue rtManifest = TomlValue.Parse(File.ReadAllText(Path.Join(rt, "manifest.toml")));
+            winLinkFlags = rtManifest.Get("components").Get("z42_interp").Get("link_flags").AsString();
+        }
         _DesktopLeg st = this._runLeg(root, outDir, fixtures, "r1_r7_pkg_static", "static.",
-            inc, Path.Join(nat, "libz42.a"), "", libs);
-        string dylib = Path.Join(nat, Platform.IsMacOS() ? "libz42.dylib" : "libz42.so");
+            inc, staticLib, "", libs, winLinkFlags, nat);
+        string dylib = Path.Join(nat, Platform.IsWindows() ? "z42.dll.lib" : (Platform.IsMacOS() ? "libz42.dylib" : "libz42.so"));
         if (!File.Exists(dylib)) {
             ConsoleError.WriteLine("error: packaged runtime has no " + dylib);
             this._writeJUnit(root, st.cases);
             return 1;
         }
         _DesktopLeg dy = this._runLeg(root, outDir, fixtures, "r1_r7_pkg_dynamic", "dynamic.",
-            inc, dylib, nat, libs);
+            inc, dylib, nat, libs, "", "");
         var all = new List<JUnitCase>();
         all.AddRange(st.cases);
         all.AddRange(dy.cases);
         this._writeJUnit(root, all.ToArray());
         return (st.rc != 0) ? st.rc : dy.rc;
+    }
+
+    bool _requireCCompiler() {
+        if (Platform.IsWindows()) { return _requireTool("clang", "clang required for desktop embedding test"); }
+        return _requireTool("cc", "C compiler required for desktop embedding test");
     }
 
     // One build+run of r1_r7: `cc r1_r7.c -I <include> -o <bin> <lib> [-Wl,-rpath,<rpath>] <platform libs>`,
@@ -90,28 +104,43 @@ public class DesktopBackend : IPlatformBackend, ITestRunnerBackend {
     // silently test dynamic linking (and on Linux exit 127 at run time). A non-empty `rpath` marks the
     // dynamic leg: the platform static-link libs are not needed (the shared lib carries its own deps).
     _DesktopLeg _runLeg(string root, string outDir, string fixtures, string binName, string casePrefix,
-                        string include, string lib, string rpath, string libs) {
+                        string include, string lib, string rpath, string libs, string winLinkFlags, string winLibDir) {
         _DesktopLeg leg = new _DesktopLeg();
-        string bin = Path.Join(outDir, binName);
+        string bin = Path.Join(outDir, binName + (Platform.IsWindows() ? ".exe" : ""));
         string src = Path.Join(root, "src/toolchain/workload/desktop/tests/r1_r7.c");
-        Console.WriteLine("  cc r1_r7.c " + lib);
-        Process cc = new Process("cc").Arg("-O2").Arg("-I").Arg(include)
+        Console.WriteLine("  " + (Platform.IsWindows() ? "clang" : "cc") + " r1_r7.c " + lib);
+        Process cc = Platform.IsWindows()
+            ? new Process("clang").Arg("-fms-runtime-lib=dll").Arg("-Wl,msvcrt.lib").Arg("-std=c11")
+            : new Process("cc").Arg("-std=c11");
+        cc = cc.Arg("-O2").Arg("-I").Arg(include)
             .Arg("-o").Arg(bin).Arg(src)
             .Arg(lib);
-        if (rpath.Length > 0) { cc = cc.Arg("-Wl,-rpath," + rpath); }
-        else { cc = cc.Arg("-DZ42_STATIC_LINK"); foreach (var l in this._nativeLibs()) { cc = cc.Arg(l); } }
+        if (rpath.Length > 0) {
+            if (!Platform.IsWindows()) { cc = cc.Arg("-Wl,-rpath," + rpath); }
+        } else {
+            cc = cc.Arg("-DZ42_STATIC_LINK");
+            if (Platform.IsWindows()) {
+                if (winLibDir.Length > 0) { cc = cc.Arg("-Wl,/LIBPATH:" + winLibDir); }
+                foreach (var flag in winLinkFlags.Split(" ")) {
+                    if (flag.Length > 0) { cc = cc.Arg("-Wl," + flag); }
+                }
+            } else {
+                foreach (var l in this._nativeLibs()) { cc = cc.Arg(l); }
+            }
+        }
         if (_exec(cc) != 0) {
-            ConsoleError.WriteLine("error: cc link failed (" + binName + ")");
+            ConsoleError.WriteLine("error: C link failed (" + binName + ")");
             leg.rc = 1;
-            leg.cases = new JUnitCase[] { new JUnitCase(casePrefix + "link", false, "cc link failed: " + lib) };
+            leg.cases = new JUnitCase[] { new JUnitCase(casePrefix + "link", false, "C link failed: " + lib) };
             return leg;
         }
-        ProcessResult r = new Process(bin)
+        Process run = new Process(bin)
             .Arg(Path.Join(fixtures, "hello.zpkg"))
             .Arg(Path.Join(fixtures, "multi_line.zpkg"))
             .Arg(libs)
-            .Env("Z42_NATIVE_PATH", rpath)
-            .Run();
+            .Env("Z42_NATIVE_PATH", rpath);
+        if (Platform.IsWindows() && rpath.Length > 0) { run = run.WorkingDirectory(rpath); }
+        ProcessResult r = run.Run();
         Console.WriteLine(r.Stdout);
         if (r.Stderr.Length > 0) { ConsoleError.WriteLine(r.Stderr); }
         leg.rc = r.ExitCode;

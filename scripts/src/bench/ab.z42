@@ -193,39 +193,42 @@ int _benchAb(BenchCommand cmd) {
     BenchScenario[] scen = _benchSelectScenarios(e, tier, quick && cmd.File.Length == 0);
     if (e.Rc != 0) { return e.Rc; }
     string work = Directory.CreateTempDir("xtask-bench-ab");
-
-    string items = "";
-    int nb = 0; int regr = 0; int toolErr = 0;
-    // Balance first rounds separately in each mode, even when a mode skips a scenario.
-    bool[] nextPrFirst = new bool[e.Modes.Length];
-    foreach (var s in scen) {
-        for (int mi = 0; mi < e.Modes.Length; mi = mi + 1) {
-            string m = e.Modes[mi];
-            if (!_benchModeRunnable(e, s.Name, m)) { continue; }
-            int mayResample = resampleBudget > 0 ? extraRounds : 0;
-            AbOutcome o = _abOneScenario(work, s.Name, s.Ns, m, s.Src,
-                baseVm, baseDriver, baseLibs, e.Vm, e.Driver, e.Libs, warmup, runs, thr, mayResample, nextPrFirst[mi]);
-            nextPrFirst[mi] = !nextPrFirst[mi];
-            if (o.Rc != 0) { toolErr = toolErr + 1; continue; }
-            if (o.Resampled) { resampleBudget = resampleBudget - 1; }
-            if (o.IsRegression && mayResample == 0 && extraRounds > 0) {
-                Console.WriteLine("  ⚠️  resample budget exhausted — this verdict is the "
-                    + "single-round one (see _abResampleVerdict on why that interval is optimistic)");
-            }
-            if (nb > 0) { items = items + ",\n"; }
-            items = items + o.Json; nb = nb + 1;
-            if (o.IsRegression) { regr = regr + 1; }
-            if (s.ReportsPause) {
-                AbOutcome po = _abPauseScenario(s.Name, m, baseVm, _abZbcPath(work, s.Name, "base"), baseLibs,
-                    e.Vm, _abZbcPath(work, s.Name, "head"), e.Libs, s.Ns + ".Main", pauseCap, pauseThr, pauseMaxThr);
-                if (po.Rc != 0) { toolErr = toolErr + 1; continue; }
-                items = items + ",\n" + po.Json; nb = nb + 1;
-                if (po.IsRegression) { regr = regr + 1; }
+    try {
+        string items = "";
+        int nb = 0; int regr = 0; int toolErr = 0;
+        // Balance first rounds separately in each mode, even when a mode skips a scenario.
+        bool[] nextPrFirst = new bool[e.Modes.Length];
+        foreach (var s in scen) {
+            for (int mi = 0; mi < e.Modes.Length; mi = mi + 1) {
+                string m = e.Modes[mi];
+                if (!_benchModeRunnable(e, s.Name, m)) { continue; }
+                int mayResample = resampleBudget > 0 ? extraRounds : 0;
+                AbOutcome o = _abOneScenario(work, s.Name, s.Ns, m, s.Src,
+                    baseVm, baseDriver, baseLibs, e.Vm, e.Driver, e.Libs, warmup, runs, thr, mayResample, nextPrFirst[mi]);
+                nextPrFirst[mi] = !nextPrFirst[mi];
+                if (o.Rc != 0) { toolErr = toolErr + 1; continue; }
+                if (o.Resampled) { resampleBudget = resampleBudget - 1; }
+                if (o.IsRegression && mayResample == 0 && extraRounds > 0) {
+                    Console.WriteLine("  ⚠️  resample budget exhausted — this verdict is the "
+                        + "single-round one (see _abResampleVerdict on why that interval is optimistic)");
+                }
+                if (nb > 0) { items = items + ",\n"; }
+                items = items + o.Json; nb = nb + 1;
+                if (o.IsRegression) { regr = regr + 1; }
+                if (s.ReportsPause) {
+                    AbOutcome po = _abPauseScenario(s.Name, m, baseVm, _abZbcPath(work, s.Name, "base"), baseLibs,
+                        e.Vm, _abZbcPath(work, s.Name, "head"), e.Libs, s.Ns + ".Main", pauseCap, pauseThr, pauseMaxThr);
+                    if (po.Rc != 0) { toolErr = toolErr + 1; continue; }
+                    items = items + ",\n" + po.Json; nb = nb + 1;
+                    if (po.IsRegression) { regr = regr + 1; }
+                }
             }
         }
+        _abWriteJson(e.Root, e.ResultsDir, items);
+        return _abFinish(nb, regr, toolErr);
+    } finally {
+        if (Directory.Exists(work)) { Directory.Delete(work, true); }
     }
-    _abWriteJson(e.Root, e.ResultsDir, items);
-    return _abFinish(nb, regr, toolErr);
 }
 
 // wrap accumulated A/B result fragments in the ab-v1 envelope → artifacts/reports/benches/ab.json.

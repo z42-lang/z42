@@ -20,18 +20,13 @@ Process _runtimeTestCargo(string verb) {
     return _runtimeTestCargoFor(verb, _runtimeTestTarget());
 }
 
-// 测试必须覆盖整个 Rust workspace，不能使用预选组件的生产构建 alias。
-// 旧树仍通过 _componentCargo 使用旧行为。
+// 测试必须覆盖整个 Rust workspace，使用 z42-test-dyn / z42-dyn 配方而非预选组件的生产构建 alias。
 Process _runtimeTestCargoFor(string verb, string targetDir) {
-    Process cargo;
-    if (_componentAliasTree(_root())) {
-        string alias = verb == "test" ? "z42-test-dyn" : "z42-dyn";
-        cargo = _componentAliasProc(_root(), alias).Arg("--target-dir").Arg(targetDir);
-    } else {
-        cargo = _componentCargo(verb, _root(), "debug", targetDir);
-    }
-    return cargo.Arg("--workspace").Arg("--features").Arg("z42/z42-test-fixtures");
- }
+    string alias = verb == "test" ? "z42-test-dyn" : "z42-dyn";
+    return _componentAliasProc(_root(), alias)
+        .Arg("--target-dir").Arg(targetDir)
+        .Arg("--workspace").Arg("--features").Arg("z42/z42-test-fixtures");
+}
 
 string _runtimeTestTarget() { return _rtTargetDir(_root(), "tests"); }
 
