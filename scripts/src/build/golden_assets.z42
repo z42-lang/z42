@@ -18,9 +18,9 @@ int _buildTest() {
     return _regenGolden();
 }
 
-// golden regen 的并发度。成本由**每个进程的 z42c 启动**主导（载 driver.zpkg + 兄弟包 + stdlib）而非编译本身，
-// 所以并发度高于核数仍有收益。取 max(8, CpuCount())：少核机器（GitHub 标准 runner 4 核）保持 8、不外推；
-// `Z42_REGEN_JOBS` 逃生舱可不改代码在 CI 上试别的值。
+// 批量 golden 编译的并发 worker 数。每个 worker 经 `z42c --emit-zbc-batch` 共享一次进程启动与
+// 一次 `Z42_LIBS` 扫描，主体是 CPU 密集编译，默认取 CPU 核数（并按条目数收敛，避免小过滤集空起多进程）；
+// `Z42_REGEN_JOBS` 逃生舱可显式覆盖并发度。
 int _regenJobs() {
     string ov = Environment.GetEnvironmentVariable("Z42_REGEN_JOBS", "");
     if (ov.Length > 0) {
@@ -31,7 +31,67 @@ int _regenJobs() {
         _vNormal("  ⚠ Z42_REGEN_JOBS 值非法（" + ov + "），回落到默认并发度");
     }
     int cpu = OperatingSystem.CpuCount();
-    return cpu > 8 ? cpu : 8;
+    return cpu > 0 ? cpu : 1;
+}
+
+int _regenBatchWorkers(int itemCount) {
+    if (itemCount <= 1) { return itemCount; }
+    int cap = _regenJobs();
+    int maxByItems = (itemCount + 7) / 8;
+    if (maxByItems < 1) { maxByItems = 1; }
+    int w = cap < maxByItems ? cap : maxByItems;
+    return w < itemCount ? w : itemCount;
+}
+
+// 共享批量编译引擎（`build/golden_assets.z42` 与 `test/sdk/goldens.z42` 共用）：
+// 按轮询分片写入临时 manifest，并行启动 `workers` 个 `z42c --emit-zbc-batch <manifest>` 进程，
+// 逐条回收 `OK\t<out>` 结果，返回与输入等长的成功标记数组。
+bool[] _compileGoldenBatch(string[] sources, string[] outputs, bool[] optAlls, Func<string, Process> makeProc) {
+    int n = sources.Length;
+    bool[] ok = new bool[n];
+    if (n == 0) { return ok; }
+
+    int workers = _regenBatchWorkers(n);
+    var byOut = new Dictionary<string, int>();
+    var manifests = new List<string>[workers];
+    for (int w = 0; w < workers; w = w + 1) { manifests[w] = new List<string>(); }
+    for (int i = 0; i < n; i = i + 1) {
+        byOut[outputs[i]] = i;
+        manifests[i % workers].Add(sources[i] + "\t" + outputs[i] + "\t" + (optAlls[i] ? "1" : "0"));
+    }
+
+    string tmpDir = Directory.CreateTempDir("z42-golden-batch-");
+    try {
+        ProcessHandle[] hs = new ProcessHandle[workers];
+        bool[] live = new bool[workers];
+        for (int w = 0; w < workers; w = w + 1) {
+            string mpath = Path.Join(tmpDir, "batch-" + w.ToString() + ".tsv");
+            File.WriteAllText(mpath, String.Join("\n", manifests[w].ToArray()) + "\n");
+            try {
+                hs[w] = makeProc(mpath).Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Spawn();
+                live[w] = true;
+            } catch (Exception e) {
+                ConsoleError.WriteLine("  (batch compile spawn error: " + e.Message + ")");
+            }
+        }
+        for (int w = 0; w < workers; w = w + 1) {
+            if (!live[w]) { continue; }
+            try {
+                ProcessResult r = hs[w].Wait();
+                foreach (var raw in r.Stdout.Split("\n")) {
+                    string line = raw.EndsWith("\r") ? raw.Substring(0, raw.Length - 1) : raw;
+                    if (!line.StartsWith("OK\t")) { continue; }
+                    string outPath = line.Substring(3);
+                    if (byOut.ContainsKey(outPath)) { ok[byOut[outPath]] = true; }
+                }
+            } catch (Exception e) {
+                ConsoleError.WriteLine("  (batch compile wait error: " + e.Message + ")");
+            }
+        }
+    } finally {
+        try { if (Directory.Exists(tmpDir)) { Directory.Delete(tmpDir, true); } } catch (Exception e) { }
+    }
+    return ok;
 }
 
 // One golden regen case: source .z42 → output .zbc.
@@ -39,7 +99,7 @@ class _GoldenCase {
     public string name;
     public string source;
     public string output;
-    public bool   optAll;   // opt_all sidecar → 按 release 全优化编（见 _compileCaseSpawn）
+    public bool   optAll;   // opt_all sidecar → 按 release 全优化编（见 _compileGoldenBatch）
     public _GoldenCase(string name, string source, string output, bool optAll) {
         this.name = name; this.source = source; this.output = output; this.optAll = optAll;
     }
@@ -147,40 +207,28 @@ int _regenGoldenF(string dirFilter, string fileFilter) {
         Console.WriteLine("  (no golden case matched the filter — nothing to regenerate)");
     }
 
-    // ── Compile each case (parallel batches) ─────────────────────────────
-    // Each case spawns z42vm + z42c.driver to compile one source.z42 — the cost is dominated by per-process
-    // driver startup, not the compile itself, so the cases parallelize well. Batches of `jobs`: spawn → wait →
-    // collect. Outputs are independent .zbc files, so order doesn't matter.
-    int jobs = _regenJobs();
+    // ── Compile cases in parallel batches (--emit-zbc-batch) ─────────────
+    string[] sources = new string[caseCount];
+    string[] outputs = new string[caseCount];
+    bool[] optAlls = new bool[caseCount];
+    for (int i = 0; i < caseCount; i = i + 1) {
+        sources[i] = cases[i].source;
+        outputs[i] = cases[i].output;
+        optAlls[i] = cases[i].optAll;
+    }
+    bool[] compiled = _compileGoldenBatch(sources, outputs, optAlls,
+        manifest => _z42cProc(vmBin, stdlibDist, driverZpkg).Arg("--emit-zbc-batch").Arg(manifest));
+
     int pass = 0;
     List<string> failures = new List<string>();
-    int k = 0;
-    while (k < caseCount) {
-        int bsz = jobs;
-        if (k + bsz > caseCount) { bsz = caseCount - k; }
-        ProcessHandle[] hs = new ProcessHandle[bsz];
-        for (int b = 0; b < bsz; b = b + 1) {
-            _GoldenCase c = cases[k + b];
-            hs[b] = _compileCaseSpawn(vmBin, driverZpkg, stdlibDist, c.source, c.output, c.optAll);
+    for (int i = 0; i < caseCount; i = i + 1) {
+        if (compiled[i]) {
+            Console.WriteLine("  OK:   " + cases[i].name);
+            pass = pass + 1;
+        } else {
+            Console.WriteLine("  FAIL: " + cases[i].name);
+            failures.Add(cases[i].name);
         }
-        for (int b = 0; b < bsz; b = b + 1) {
-            string name = cases[k + b].name;
-            bool ok = false;
-            try {
-                ProcessResult r = hs[b].Wait();
-                ok = (r.ExitCode == 0);
-            } catch (Exception e) {
-                ok = false;
-            }
-            if (ok) {
-                Console.WriteLine("  OK:   " + name);
-                pass = pass + 1;
-            } else {
-                Console.WriteLine("  FAIL: " + name);
-                failures.Add(name);
-            }
-        }
-        k = k + bsz;
     }
 
     Console.WriteLine("");
@@ -196,21 +244,6 @@ int _regenGoldenF(string dirFilter, string fileFilter) {
         return 1;
     }
     return 0;
-}
-
-// Spawn (don't wait) the z42c compile of one golden case (z42vm 跑 z42c.driver.zpkg --emit-zbc；golden 的 stdlib
-// 依赖经 Z42_LIBS=stdlibDist 解析）。Caller batches the Wait() across `jobs` concurrent handles; output .zbc
-// paths are unique per case.
-ProcessHandle _compileCaseSpawn(string vmBin, string driverZpkg, string stdlibDist, string source, string output, bool optAll) {
-    Process p = _z42cProc(vmBin, stdlibDist, driverZpkg).Arg("--emit-zbc").Arg(source).Arg(output);
-    // opt_all sidecar：这条用例要按**真实 release 全优化**编。默认 emit-zbc 优化集关掉了
-    // 逃逸分析 / 内联 / loop-alloc-reuse（会改 golden 字节，见 IrDump.EmitZbcDefaultOpt），
-    // 于是那几个 pass 在整个 golden 语料里一次也跑不到；用例加个 `opt_all` 空文件即可让它跑在优化后的代码上。
-    if (optAll) { p = p.Arg("--opt-all"); }
-    return p
-        .Stdout(Stdio.Null())
-        .Stderr(Stdio.Null())
-        .Spawn();
 }
 
 // ── golden-asset rebuild (shared by `build test` + the gate build-wave) ─────

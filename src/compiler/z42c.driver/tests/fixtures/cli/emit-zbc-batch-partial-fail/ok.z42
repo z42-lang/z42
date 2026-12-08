@@ -1,0 +1,7 @@
+namespace BatchOk;
+
+using Std.IO;
+
+void Main() {
+    Console.WriteLine("still-ok");
+}
