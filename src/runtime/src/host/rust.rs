@@ -35,7 +35,7 @@ use z42_abi::{
     Z42_VALUE_TAG_BOOL, Z42_VALUE_TAG_F64, Z42_VALUE_TAG_I64, Z42_VALUE_TAG_NULL, Z42Value,
 };
 
-use super::{marshal, session, Z42HostStatus};
+use super::{c_marshal, session, Z42HostStatus};
 use crate::pal::console::{HostSinks, OutputSink};
 
 pub use super::{FileKind, FileResolver};
@@ -176,16 +176,16 @@ pub struct Value(Z42Value);
 
 impl Value {
     pub fn null() -> Self {
-        Self(super::marshal::raw_value(Z42_VALUE_TAG_NULL, 0))
+        Self(super::c_marshal::raw_value(Z42_VALUE_TAG_NULL, 0))
     }
     pub fn i64(v: i64) -> Self {
-        Self(super::marshal::raw_value(Z42_VALUE_TAG_I64, v as u64))
+        Self(super::c_marshal::raw_value(Z42_VALUE_TAG_I64, v as u64))
     }
     pub fn f64(v: f64) -> Self {
-        Self(super::marshal::raw_value(Z42_VALUE_TAG_F64, v.to_bits()))
+        Self(super::c_marshal::raw_value(Z42_VALUE_TAG_F64, v.to_bits()))
     }
     pub fn bool(v: bool) -> Self {
-        Self(super::marshal::raw_value(
+        Self(super::c_marshal::raw_value(
             Z42_VALUE_TAG_BOOL,
             if v { 1 } else { 0 },
         ))
@@ -295,7 +295,7 @@ impl Host {
 
     pub fn invoke(&self, entry: &Entry, args: &[Value]) -> Result<Value, HostError> {
         session_call("z42_host_invoke", || {
-            marshal::invoke(self.token, entry.token, args.iter().map(|value| &value.0))
+            c_marshal::invoke(self.token, entry.token, args.iter().map(|value| &value.0))
         })
         .map(Value)
     }

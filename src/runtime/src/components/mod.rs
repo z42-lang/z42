@@ -18,7 +18,7 @@ pub(crate) mod api;
 mod catalog;
 mod instance;
 mod options;
-mod linked;
+mod static_factories;
 mod backends;
 mod backend_library;
 mod profiling;

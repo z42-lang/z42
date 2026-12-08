@@ -123,6 +123,8 @@ void _plRuntimeAndroid(_PkgLayout L, string rid) {
     if (readelf.Length == 1) {
         string soname = _plSoname(_cmdOut(readelf[0], new string[]{ "-d", L.P("native/libz42.so") }));
         L.Expect(soname == "libz42.so", "Android SONAME = libz42.so", soname);
+        string sections = _cmdOut(readelf[0], new string[]{ "-S", "-W", L.P("native/libz42.so") });
+        L.Expect(!sections.Contains(".rustc"), "Android libz42.so omits compile-only .rustc metadata", ".rustc section still present");
     } else { L.Expect(false, "NDK llvm-readelf", "missing or ambiguous"); }
     string want = rid == "android-arm64" ? "ARM aarch64" : "x86-64";
     string got = _cmdOut("file", new string[]{ L.P("native/libz42.so") });

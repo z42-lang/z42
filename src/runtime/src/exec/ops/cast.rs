@@ -225,13 +225,9 @@ pub fn isa_object(
                 k
             }
         };
-        let memo = (td.id.0, inst_args.id(), k);
-        if let Some(v) = ctx.runtime.inst_isa_memo.lock().get(&memo) {
-            return *v;
-        }
-        let v = instance_isa(ctx, registry, td, &inst_args, target, key);
-        ctx.runtime.inst_isa_memo.lock().insert(memo, v);
-        return v;
+        return ctx.runtime.cached_inst_isa(td.id.0, inst_args.id(), k, || {
+            instance_isa(ctx, registry, td, &inst_args, target, key)
+        });
     }
     instance_isa(ctx, registry, td, &inst_args, target, key)
 }
@@ -369,7 +365,7 @@ fn isa_keyed(
     target: &str,
     key: u32,
 ) -> bool {
-    match ctx.runtime.isa_cache.get(td.id.0, key) {
+    match ctx.runtime.isa_get(td.id.0, key) {
         Some(v) => v,
         None => isa_slow(ctx, registry, td, target, key),
     }
@@ -384,23 +380,13 @@ fn isa_slow(
     key: u32,
 ) -> bool {
     let recv = td.id.0;
-    let pair = crate::metadata::dispatch::pair_key(recv, key);
     // optimize-subclass-check: the (type, target) verdict is a global, monotonic fact — a
     // loaded type's base/interface chain never changes and lazy loading only ADDs types — so it
     // is memoised. Cleared on explicit module (re)load (REPL) — see `load_module_*`.
-    let memo = ctx.runtime.subclass_memo.lock().get(&pair).copied();
-    let v = match memo {
-        Some(v) => v,
-        None => {
-            // `recv == key`: the key is the target's own TypeId and `td` is (a version of) it.
-            let v = recv == key || td.name == target
-                || is_subclass_or_eq_td_walk(ctx, registry, &td.name, target, &[]);
-            ctx.runtime.subclass_memo.lock().insert(pair, v);
-            v
-        }
-    };
-    ctx.runtime.isa_cache.put(recv, key, v);
-    v
+    ctx.runtime.cached_subclass(recv, key, || {
+        // `recv == key`: the key is the target's own TypeId and `td` is (a version of) it.
+        recv == key || td.name == target || is_subclass_or_eq_td_walk(ctx, registry, &td.name, target, &[])
+    })
 }
 
 /// The type-test key for target name `target` (cold: once per site, see `TypeKeyCell`): the

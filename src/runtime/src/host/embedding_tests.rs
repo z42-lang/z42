@@ -21,7 +21,7 @@ use std::sync::{Mutex, OnceLock};
 mod file_resolver;
 
 
-use super::{abi_config, session};
+use super::{c_config, session};
 use super::*;
 
 /// Serializes all host-API tests in this binary so they don't trip over
@@ -212,7 +212,7 @@ fn struct_size_smaller_than_required_prefix_returns_bad_config() {
     reset_host();
 
     let mut cfg = default_config();
-    cfg.struct_size = abi_config::MIN_CONFIG_SIZE as u32 - 1;
+    cfg.struct_size = c_config::MIN_CONFIG_SIZE as u32 - 1;
 
     let mut handle: *mut Z42Host = ptr::null_mut();
     let status = unsafe { z42_host_initialize(&cfg, &mut handle) };
@@ -230,14 +230,14 @@ fn initialize_from_required_config_prefix() {
     reset_host();
 
     let mut cfg = default_config();
-    cfg.struct_size = abi_config::MIN_CONFIG_SIZE as u32;
+    cfg.struct_size = c_config::MIN_CONFIG_SIZE as u32;
     // Use an actual prefix-sized, pointer-aligned buffer, including its padding.
     let mut prefix = [MaybeUninit::<usize>::uninit();
-        abi_config::MIN_CONFIG_SIZE / size_of::<usize>()];
+        c_config::MIN_CONFIG_SIZE / size_of::<usize>()];
     let prefix_bytes = prefix.as_mut_ptr().cast::<u8>();
     unsafe {
         ptr::copy_nonoverlapping(
-            ptr::from_ref(&cfg).cast::<u8>(), prefix_bytes, abi_config::MIN_CONFIG_SIZE,
+            ptr::from_ref(&cfg).cast::<u8>(), prefix_bytes, c_config::MIN_CONFIG_SIZE,
         );
     }
     let mut handle = ptr::null_mut();
@@ -357,15 +357,15 @@ fn rust_and_c_accept_the_same_execution_modes() {
     ] {
         let mut config = default_config();
         config.exec_mode = wire as i32;
-        let c_config = unsafe { abi_config::validate(&config) };
+        let validated_c = unsafe { c_config::validate(&config) };
         let host = Host::new(HostConfig { exec_mode: rust, ..Default::default() });
         if supported {
-            let (validated, _) = c_config.unwrap();
+            let (validated, _) = validated_c.unwrap();
             assert_eq!(validated.exec_mode, expected);
             assert_eq!(validated.load_options().mode, expected.unwrap_or_else(default_mode));
             host.unwrap();
         } else {
-            assert!(matches!(c_config, Err(abi_config::ConfigError::FeatureOff { mode }) if mode == wire));
+            assert!(matches!(validated_c, Err(c_config::ConfigError::FeatureOff { mode }) if mode == wire));
             assert!(matches!(host, Err(HostError::FeatureOff(message))
                 if message == format!("z42_host_initialize: exec_mode {rust:?} requires a feature disabled at compile time")));
         }
@@ -1180,7 +1180,7 @@ fn file_resolver_loads_configs_and_same_namespace_packages_by_name() {
     config.file_resolver = Some(resolve_file);
     config.file_resolver_user_data = (&mut calls as *mut Vec<_>).cast();
     config.struct_size = std::mem::offset_of!(Z42HostConfig, file_resolver_user_data) as u32;
-    let (validated, _) = unsafe { abi_config::validate(&config) }.unwrap();
+    let (validated, _) = unsafe { c_config::validate(&config) }.unwrap();
     assert!(validated.file_resolver.is_none());
     config.struct_size = std::mem::size_of::<Z42HostConfig>() as u32;
 
@@ -1252,7 +1252,7 @@ fn resolver_sidecars_belong_to_each_vm() {
             file_resolver: Some(resolve),
             ..default_config()
         };
-        let (validated, sinks) = unsafe { abi_config::validate(&config) }.unwrap();
+        let (validated, sinks) = unsafe { c_config::validate(&config) }.unwrap();
         let default_stack = crate::config::runtime_config().vm_thread_stack_size();
         let cache = crate::loader::ImageCache::default();
         let load = |name| {

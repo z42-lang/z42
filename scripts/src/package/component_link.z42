@@ -3,8 +3,20 @@ namespace Z42Xtask;
 using Std.IO;
 using Std.Cli;
 
+// Strip Rust compiler metadata (.rustc) from packaged ELF dylibs: rustc needs it in the
+// build tree while compiling sibling component cdylibs, but runtime consumers never read it.
+int _componentStripRustcSection(string native, string tool) {
+    string core = Path.Join(native, "libz42.so");
+    if (!File.Exists(core)) { return 0; }
+    return _exec(new Process(tool).Arg("--remove-section=.rustc").Arg(core));
+}
+
 int _componentRelocate(string native) {
-    if (!Platform.IsMacOS()) { return 0; } // ELF uses $ORIGIN; Windows resolves colocated DLLs.
+    if (Platform.IsLinux()) {
+        if (_have("objcopy")) { return _componentStripRustcSection(native, "objcopy"); }
+        return 0;
+    }
+    if (!Platform.IsMacOS()) { return 0; } // Windows resolves colocated DLLs.
     foreach (var path in Path.Glob(native, "*.dylib")) {
         int c = _exec(new Process("install_name_tool").Arg("-id").Arg("@rpath/" + Path.GetFileName(path)).Arg(path));
         if (c != 0) { return c; }
@@ -45,6 +57,10 @@ void _plRuntimeDynamic(_PkgLayout L, string rid) {
             string[] ids = _cmdOut("otool", new string[]{ "-D", L.P("native/" + name) }).Split("\n");
             L.Expect(ids[ids.Length - 1].Trim() == "@rpath/" + name, name + " relocatable identity", "absolute or missing install name");
         }
+    }
+    if (Platform.IsLinux() && _have("objcopy") && _have("readelf")) {
+        string sections = _cmdOut("readelf", new string[]{ "-S", "-W", L.P("native/libz42.so") });
+        L.Expect(!sections.Contains(".rustc"), "libz42.so omits compile-only .rustc metadata", ".rustc section still present");
     }
     L.Expect(Path.Glob(L.P("native"), _componentStdPattern()).Length == 1, "matching shared Rust std", "missing or ambiguous");
     L.Absent("native/libz42.a", "dynamic pack does not provide a static embedding library");

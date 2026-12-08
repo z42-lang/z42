@@ -1,13 +1,13 @@
 //! C ABI for host sessions, program loading and managed invocation.
 
-use super::{abi_config, marshal, session};
+use super::{c_config, c_marshal, session};
 
 use std::os::raw::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::Arc;
 
-use super::last_error::{clear_error, set_error, snapshot_last_error};
+use super::c_error::{clear_error, set_error, snapshot_last_error};
 use super::{Z42Error, Z42FileWriter, Z42HostConfig, Z42HostStatus, Z42Value, Z42WriteSink};
 
 /// Opaque token for the currently initialized embedding session.
@@ -71,7 +71,7 @@ pub unsafe extern "C" fn z42_host_initialize(
             );
         }
         unsafe { *out_host = ptr::null_mut() };
-        let (config, sinks) = match unsafe { abi_config::validate(cfg) } {
+        let (config, sinks) = match unsafe { c_config::validate(cfg) } {
             Ok(resolved) => resolved,
             Err(error) => return classify_config_error(error),
         };
@@ -155,7 +155,7 @@ pub unsafe extern "C" fn z42_file_write(
     let bytes = if length == 0 {
         Some(Vec::new())
     } else {
-        unsafe { abi_config::copy_resolver_bytes(bytes, length) }
+        unsafe { c_config::copy_resolver_bytes(bytes, length) }
     };
     if writer.submit(bytes) {
         Z42HostStatus::Ok
@@ -242,7 +242,7 @@ pub unsafe extern "C" fn z42_host_invoke(
         } else {
             unsafe { std::slice::from_raw_parts(args, argc) }
         };
-        let result = marshal::invoke(token, entry as usize, args.iter());
+        let result = c_marshal::invoke(token, entry as usize, args.iter());
         respond("z42_host_invoke", result, |value| {
             if !out_result.is_null() {
                 unsafe { *out_result = value };
@@ -260,7 +260,7 @@ pub unsafe extern "C" fn z42_host_set_stdout_sink(
     guard(|| {
         respond(
             "z42_host_set_stdout_sink",
-            session::set_sink(host as usize, false, abi_config::output_sink(sink, user_data)),
+            session::set_sink(host as usize, false, c_config::output_sink(sink, user_data)),
             |_| {},
         )
     })
@@ -275,7 +275,7 @@ pub unsafe extern "C" fn z42_host_set_stderr_sink(
     guard(|| {
         respond(
             "z42_host_set_stderr_sink",
-            session::set_sink(host as usize, true, abi_config::output_sink(sink, user_data)),
+            session::set_sink(host as usize, true, c_config::output_sink(sink, user_data)),
             |_| {},
         )
     })
@@ -309,8 +309,8 @@ pub fn install_vfs(vfs: Arc<dyn crate::pal::fs::Vfs>) -> Z42HostStatus {
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
-fn classify_config_error(e: abi_config::ConfigError) -> Z42HostStatus {
-    use abi_config::ConfigError as CE;
+fn classify_config_error(e: c_config::ConfigError) -> Z42HostStatus {
+    use c_config::ConfigError as CE;
     match e {
         CE::NullConfig => set_error(
             Z42HostStatus::BadConfig,

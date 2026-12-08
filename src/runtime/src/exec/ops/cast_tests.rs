@@ -99,13 +99,13 @@ fn lazy_receiver_and_target_are_keyed_by_type_id() {
     let key = TypeKeyCell::new();
     assert!(isa(&ctx, &leaf, "Pkg.Base", &key));
     assert_eq!(key.get(), Some(base.id.0), "registered target ⇒ its TypeId");
-    assert_eq!(ctx.runtime.isa_cache.get(leaf.id.0, base.id.0), Some(true));
+    assert_eq!(ctx.runtime.isa_get(leaf.id.0, base.id.0), Some(true));
     // Interface reached through the base, and a miss.
     assert!(isa(&ctx, &leaf, "Pkg.IShape", &TypeKeyCell::new()));
     let thing_key = TypeKeyCell::new();
     assert!(!isa(&ctx, &leaf, "App.Thing", &thing_key));
     let thing_id = ctx.module().unwrap().type_registry["App.Thing"].id.0;
-    assert_eq!(ctx.runtime.isa_cache.get(leaf.id.0, thing_id), Some(false));
+    assert_eq!(ctx.runtime.isa_get(leaf.id.0, thing_id), Some(false));
     // An entry-module receiver whose base lives in the lazy package.
     let thing = Arc::clone(&ctx.module().unwrap().type_registry["App.Thing"]);
     assert!(isa(&ctx, &thing, "Pkg.IShape", &TypeKeyCell::new()));
@@ -134,7 +134,7 @@ fn generic_instantiation_tests_use_reserved_keys_for_erased_names() {
     assert!(isa(&ctx, &boxed, "Pkg.Box", &erased));
     let k = erased.get().unwrap();
     assert!(ctx.types().get(TypeId(k)).is_none(), "reserved for the name, not a descriptor");
-    assert_eq!(ctx.runtime.isa_cache.get(boxed.id.0, k), Some(true));
+    assert_eq!(ctx.runtime.isa_get(boxed.id.0, k), Some(true));
     assert!(isa(&ctx, &boxed, "Pkg.Box$1", &TypeKeyCell::new()));
     assert!(!isa(&ctx, &boxed, "Pkg.Box<string>", &TypeKeyCell::new()));
     assert!(isa(&ctx, &boxed, "Pkg.Box<int>", &TypeKeyCell::new()));
@@ -173,8 +173,7 @@ fn name_only_entry_memoises_by_ids() {
     assert!(!is_subclass_or_eq_td(&ctx, &entry.type_registry, "No.Such", "Pkg.Leaf"));
     let leaf = lazy(&ctx, "Pkg.Leaf");
     let shape = lazy(&ctx, "Pkg.IShape");
-    let pair = crate::metadata::dispatch::isa_cache::pair_key(leaf.id.0, shape.id.0);
-    assert_eq!(ctx.runtime.subclass_memo.lock().get(&pair).copied(), Some(true));
+    assert_eq!(ctx.runtime.subclass_memo_get(leaf.id.0, shape.id.0), Some(true));
 }
 
 /// Descriptors without an id (transient fallbacks) are answered by the walk, never cached.
@@ -188,7 +187,7 @@ fn id_less_descriptors_are_answered_but_not_cached() {
     assert!(isa(&ctx, &fallback, "Local", &key));
     assert!(!isa(&ctx, &fallback, "Pkg.Base", &key));
     assert_eq!(key.get(), None, "no key resolved for an uncached test");
-    assert!(ctx.runtime.subclass_memo.lock().is_empty());
+    assert!(ctx.runtime.subclass_memo_is_empty());
 }
 
 /// Explicit module (re)load clears every front cache; ids stay.
@@ -203,13 +202,13 @@ fn explicit_reload_clears_the_caches() {
     let entry = Arc::clone(ctx.module().unwrap());
     let inst = crate::object::TypeArgs::intern(&args(&["App.Entry"]));
     assert!(isa_object(&ctx, &entry.type_registry, &base, inst, "Pkg.Base<App.Entry>", &TypeKeyCell::new()));
-    assert!(!ctx.runtime.inst_isa_memo.lock().is_empty());
+    assert!(ctx.runtime.inst_isa_memo_len() > 0);
     let _ = ctx.loader().load_module_bytes_into_vm(&[]); // fails to parse, still clears first
-    assert_eq!(ctx.runtime.isa_cache.get(leaf.id.0, key.get().unwrap()), None);
-    assert!(ctx.runtime.subclass_memo.lock().is_empty());
-    assert!(ctx.runtime.inst_isa_memo.lock().is_empty());
-    assert!(ctx.runtime.type_param_elem_memo.lock().is_empty());
-    assert!(ctx.runtime.array_elem_memo.lock().is_empty());
+    assert_eq!(ctx.runtime.isa_get(leaf.id.0, key.get().unwrap()), None);
+    assert!(ctx.runtime.subclass_memo_is_empty());
+    assert!(ctx.runtime.inst_isa_memo_len() == 0);
+    assert!(ctx.runtime.type_param_elem_memo_len() == 0);
+    assert!(ctx.runtime.array_elem_memo_len() == 0);
 }
 
 /// An imported generic instantiated in another package carries the **definition's** descriptor
@@ -226,7 +225,7 @@ fn erased_generic_instance_compares_its_own_type_args() {
     let test = |inst: &[String], target: &str| {
         isa_object(&ctx, &entry.type_registry, &base, crate::object::TypeArgs::intern(inst), target, &TypeKeyCell::new())
     };
-    let memo = |ctx: &VmContext| ctx.runtime.inst_isa_memo.lock().len();
+    let memo = |ctx: &VmContext| ctx.runtime.inst_isa_memo_len();
     assert!(test(&args(&["App.Entry"]), "Pkg.Base<App.Entry>"));
     assert!(!test(&args(&["App.Entry"]), "Pkg.Base<int>"));
     assert!(!test(&args(&["App.Entry"]), "Pkg.Base<App.Entry,int>"));
@@ -267,7 +266,7 @@ fn class_level_array_element_is_memoised_per_receiver() {
         let object = ctx.heap().alloc_instance(Arc::clone(&base), args);
         class_type_param_array_args(&ctx, Some(&object), index, Some(owner))
     };
-    let memo = |ctx: &VmContext| ctx.runtime.type_param_elem_memo.lock().len();
+    let memo = |ctx: &VmContext| ctx.runtime.type_param_elem_memo_len();
     let int = owner(&["int"], 0, "Pkg.Base");
     assert_eq!(int.1, Some(crate::object::ElemType::intern("int")));
     assert!(int.0.is_some(), "a primitive argument packs");
@@ -293,7 +292,7 @@ fn element_names_with_class_markers_are_memoised_per_receiver() {
     let args = |a: &[&str]| crate::object::TypeArgs::intern(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
     let object = |a: &[&str]| ctx.heap().alloc_instance(Arc::clone(&base), args(a));
     let element = crate::object::ElemType::intern("$cta:0@Pkg.Base[]");
-    let memo = |ctx: &VmContext| ctx.runtime.array_elem_memo.lock().len();
+    let memo = |ctx: &VmContext| ctx.runtime.array_elem_memo_len();
     let int = object(&["int"]);
     assert_eq!(array_elem_for_activation(&ctx, element, &[], || Some(&int)), crate::object::ElemType::intern("int[]"));
     assert_eq!(memo(&ctx), 1);

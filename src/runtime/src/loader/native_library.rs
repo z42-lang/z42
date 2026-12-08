@@ -24,7 +24,7 @@ pub(crate) unsafe fn open_library(
 }
 
 #[cfg(all(test, feature = "component-loading"))]
-#[path = "native_tests.rs"]
+#[path = "native_library_tests.rs"]
 mod tests;
 
 /// Per-VM name resolution cache. Process code lifetime belongs to loader/code.
@@ -58,7 +58,7 @@ pub(crate) fn resolve_symbol<'cache>(
     #[cfg(any(feature = "native-interop", feature = "component-loading"))]
     search_paths: impl FnOnce() -> Option<PathSource>,
 ) -> Result<*mut std::ffi::c_void> {
-    if let Some(result) = super::linked::resolve_with_policy(library, symbol, policy) {
+    if let Some(result) = super::linked_modules::resolve_with_policy(library, symbol, policy) {
         return result;
     }
     #[cfg(any(feature = "native-interop", feature = "component-loading"))]

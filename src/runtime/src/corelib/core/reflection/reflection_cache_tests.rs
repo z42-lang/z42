@@ -188,10 +188,7 @@ fn thread_type_lookup_cache_follows_same_id_publication() {
     let ctx = reflection_cache_context();
     let initial = declaration("Demo.Target");
     publish(&ctx, &initial);
-    ctx.runtime
-        .type_lookup_cache
-        .lock()
-        .insert(initial.name.clone().into(), initial.clone());
+    ctx.runtime.cache_type_lookup(&initial.name, initial.clone());
     let mut updated = (*initial).clone();
     updated.class_flags |= crate::zpkg::ir::CLASS_FLAG_SEALED;
     let updated = Arc::new(updated);

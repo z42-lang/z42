@@ -2,7 +2,6 @@
 use std::sync::Arc;
 
 use super::safepoint::{poke_safepoints, request_gc_pause, GcPauseGuard};
-use crate::gc::Heap;
 use crate::gc::to_vm::{GcPause, GcToVm};
 use crate::vm::{VmContext, VmCore};
 
@@ -19,17 +18,24 @@ pub(crate) fn wire_gc_pressure(core: &Arc<VmCore>) {
     );
 }
 
-pub(crate) fn attach_mutator(heap: &Heap) {
+/// Register a pinned context with its Core and arm its mutator TLAB + SATB state.
+///
+/// # Safety
+/// `ctx` must belong to `ctx.core()` and remain pinned until [`detach_context`] runs.
+pub(crate) unsafe fn attach_context(ctx: std::pin::Pin<&VmContext>) {
+    unsafe { ctx.core().threads().register_context(ctx) };
     crate::gc::tlab::arm();
-    crate::gc::satb::bind_thread(heap.heap_epoch());
+    crate::gc::satb::bind_thread(ctx.heap().heap_epoch());
 }
 
-pub(crate) fn detach_mutator(ctx: &VmContext) {
-    // Return borrowed allocations and the SATB buffer before unbinding the mutator.
+/// Retire a leaving context's mutator resources and deregister it from its Core.
+pub(crate) fn detach_context(ctx: &VmContext, on_leave: impl FnOnce(&VmContext)) {
+    // Return borrowed allocations and the SATB buffer before unbinding and deregistering.
     ctx.heap().retire_thread_tlab();
     ctx.heap().retire_parked_tlab(&ctx.threads().parked_tlab);
     crate::gc::tlab::disarm();
     crate::gc::satb::unbind_thread();
+    ctx.core().threads().deregister_context(ctx, on_leave);
 }
 
 impl GcPause for GcPauseGuard<'_> {}
