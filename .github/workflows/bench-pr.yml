@@ -46,9 +46,9 @@ concurrency:
 jobs:
   # ── 缓存预热 ──────────────────────────────────────────────────────────────
   # GitHub 的缓存作用域：PR 分支上存的缓存只有该 PR 能读，main 上存的才对所有 PR 可见 ⇒
-  # main 上编一遍、存一份；PR 只读（bench-regression 的 save-if: false）。
-  # 编的东西与 bench-regression 实际会编的一致：z42vm + z42-compression（ci-bootstrap 里的 `xtask build runtime` 与 base
-  # 工具链那两条）+ gc_cycle_bench 的 bench profile（criterion A/B）。Rust 配置逐字照抄，key 才对得上。
+  # main 上编一遍、存一份；PR 只读（save-if: false）。
+  # 构建集合与当前 `xtask build runtime`（z42-dynamic / compression / crypto / entry）及全部
+  # Criterion bench 保持一致，避免 key 命中但产物 miss。
   bench-cache-warm:
     name: bench-cache-warm(linux-x64)
     if: github.event_name != 'pull_request'
@@ -63,35 +63,39 @@ jobs:
       - name: Cache Rust deps (Swatinem)
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            src/runtime -> ../../artifacts/build/runtime
-            base-src/src/runtime -> ../../artifacts/build/runtime
-          shared-key: bench-ab-v1
+          workspaces: src/runtime -> ../../artifacts/build/runtime
+          shared-key: bench-ab-v2
 
-      - name: Build what bench-regression builds
+      - name: Build what bench jobs build
         shell: bash
         run: |
           set -euo pipefail
-          # cargo 只从 cwd 向上找 .cargo/config.toml（target-dir），配置在 src/runtime/.cargo ⇒ 在那里跑。
+          # alias 仅在 src/runtime 目录发现生效，target-dir 与 packages.toml [runtime.output] 对齐。
           cd src/runtime
-          cargo build --locked --release
-          cargo build --locked --release --manifest-path crates/z42-compression/Cargo.toml
-          cargo bench --locked --bench gc_cycle_bench --no-run
+          cargo z42-dynamic --profile release-dynamic
+          cargo z42-compression-dynamic --target-dir ../../artifacts/build/runtime/compression --profile release-dynamic
+          cargo z42-crypto-dynamic --target-dir ../../artifacts/build/runtime/crypto --profile release-dynamic
+          cargo z42-entry --target-dir ../../artifacts/build/runtime/entry --release
+          cargo bench --locked --no-run
 
-  bench-regression:
-    name: bench-regression(linux-x64)
+  # ── 轻量规划 + 判定自检（~20s）：纯 verdict 改动时下游两个重 job 均跳过 ──
+  bench-scope:
+    name: bench-scope(linux-x64)
     if: github.event_name == 'pull_request'
-    # Two cold toolchains plus the round-1 micro sweep must fit the job; suspect
-    # resample rounds only recapture the flagged packages, so the worst case
-    # stays bounded even with noise.
-    timeout-minutes: 90
+    timeout-minutes: 15
     runs-on: ubuntu-latest
-
+    outputs:
+      base_sha: ${{ steps.scope.outputs.base_sha }}
+      bench_toolchain: ${{ steps.scope.outputs.bench_toolchain }}
+      bench_integration: ${{ steps.scope.outputs.bench_integration }}
+      bench_stdlib: ${{ steps.scope.outputs.bench_stdlib }}
+      bench_vm: ${{ steps.scope.outputs.bench_vm }}
+      bench_owners: ${{ steps.scope.outputs.bench_owners }}
+      verdict_only: ${{ steps.scope.outputs.verdict_only }}
+      ab_mode: ${{ steps.scope.outputs.ab_mode }}
     steps:
       - uses: actions/checkout@v7
         with:
-          # Fetch enough history that `git rev-parse --abbrev-ref HEAD` works
-          # for the bench JSON metadata and local base builds.
           fetch-depth: 0
 
       - name: Bootstrap planner (seed SDK only)
@@ -106,23 +110,84 @@ jobs:
         shell: bash
         run: xtask ci bench-scope --event-file "$GITHUB_EVENT_PATH"
 
+      - name: Verdict logic self-check (_abVerdict/_abResampleVerdict + _benchDiff + _microDiff fixtures)
+        shell: bash
+        run: xtask bench check
+
+  # ── Rust Criterion A/B（informational，不依赖 z42 工具链，与语言 A/B 并行）──
+  bench-vm-criterion:
+    name: bench-vm-criterion(linux-x64)
+    needs: bench-scope
+    if: needs.bench-scope.outputs.bench_vm == 'true'
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Checkout tested merge base for Criterion A/B
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.bench-scope.outputs.base_sha }}
+          path: base-src
+          fetch-depth: 0
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust deps (Swatinem)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src/runtime -> ../../artifacts/build/runtime
+            base-src/src/runtime -> ../../artifacts/build/runtime
+          shared-key: bench-ab-v2
+          save-if: false
+
+      - name: Bootstrap xtask (seed SDK only)
+        uses: ./.github/actions/ci-bootstrap
+        with:
+          rid: linux-x64
+          gh-token: ${{ secrets.GITHUB_TOKEN }}
+          xtask-only: "true"
+
+      - name: VM Criterion A/B (informational)
+        run: xtask bench vm --base base-src
+
+  # ── 语言与标准库同-runner A/B 硬门禁（e2e + micro）──────────────────────
+  bench-regression:
+    name: bench-regression(linux-x64)
+    needs: bench-scope
+    if: needs.bench-scope.outputs.bench_toolchain == 'true'
+    # Two cold toolchains plus the round-1 micro sweep must fit the job; suspect
+    # resample rounds only recapture the flagged packages, so the worst case
+    # stays bounded even with noise.
+    timeout-minutes: 75
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Fetch enough history that `git rev-parse --abbrev-ref HEAD` works
+          # for the bench JSON metadata and local base builds.
+          fetch-depth: 0
+
       # A/B: the tested merge's base toolchain, built on THIS same runner. Its build
       # location is irrelevant to the measurement — both base.zbc and pr.zbc are
       # compiled AND run on this runner, so the same-runner cancellation holds.
       - name: Checkout tested merge base for A/B
-        if: steps.scope.outputs.verdict_only == 'false'
         uses: actions/checkout@v7
         with:
-          ref: ${{ steps.scope.outputs.base_sha }}
+          ref: ${{ needs.bench-scope.outputs.base_sha }}
           path: base-src
           fetch-depth: 0
 
       # 代差检测（benchmarking.md §10）：base 侧 stdlib 的写出格式由 PR 一侧的 z42.package 决定 ⇒ 格式
       # 常量不同时 base VM 读不了，A/B 结构上不可测。检测到代差就跳过依赖 base 产物的步骤，并用
-      # ::warning:: + job summary 明示「本次没测」（不能静默变绿）；自检与 criterion 照跑。
+      # ::warning:: + job summary 明示「本次没测」（不能静默变绿）。
       # 常量读不出来 ⇒ 直接失败，绝不按「无代差」放行。
       - name: Detect zbc/zpkg format gap (base vs PR)
-        if: steps.scope.outputs.bench_toolchain == 'true'
         id: fmtgap
         shell: bash
         run: |
@@ -183,61 +248,51 @@ jobs:
           fi
 
       - name: Setup Rust
-        if: steps.scope.outputs.verdict_only == 'false'
+        if: steps.fmtgap.outputs.gap == '0'
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install hyperfine
-        if: steps.scope.outputs.bench_integration == 'true'
-        run: |
-          cargo install hyperfine --version 1.20.0 --locked --root "$HOME/.local"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        if: needs.bench-scope.outputs.bench_integration == 'true' && steps.fmtgap.outputs.gap == '0'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: hyperfine@1.20.0
+          fallback: cargo-install
 
-      # 独立 key（不与 ci.yml 共用）：`cargo bench` 的依赖产物（dev-deps 参与 feature 统一）与
-      # `cargo build --bin z42vm` 哈希不同，共用 key 时恒 exact hit、从不回存。base-src 同理纳入。
+      # 独立 key（不与 ci.yml 共用）：与 main 上 bench-cache-warm 预热的构建集合完全一致。
       - name: Cache Rust deps (Swatinem)
-        if: steps.scope.outputs.verdict_only == 'false'
+        if: steps.fmtgap.outputs.gap == '0'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             src/runtime -> ../../artifacts/build/runtime
             base-src/src/runtime -> ../../artifacts/build/runtime
-          shared-key: bench-ab-v1
+          shared-key: bench-ab-v2
           # 只读：缓存由 main 上的 bench-cache-warm 维护（PR 存的缓存别的 PR 读不到）。
           save-if: false
 
       # Seed from the prev nightly + build current source warm (xtask bench
       # rebuilds stdlib via the warm self-build). Same path as CI build-and-test.
       - name: Bootstrap toolchain (nightly z42c seed → current source)
-        if: steps.scope.outputs.bench_toolchain == 'true'
+        if: steps.fmtgap.outputs.gap == '0'
         uses: ./.github/actions/ci-bootstrap
         with:
           rid: linux-x64
           gh-token: ${{ secrets.GITHUB_TOKEN }}
           xtask-only: "false"
 
-      - name: Verdict logic self-check (_abVerdict/_abResampleVerdict + _benchDiff + _microDiff fixtures)
-        shell: bash
-        run: xtask bench check
-
       # Native preparation preserves provider ordering and equal-length measured paths.
       - name: Prepare symmetric A/B toolchains
-        if: steps.scope.outputs.bench_toolchain == 'true' && steps.fmtgap.outcome == 'success' && steps.fmtgap.outputs.gap == '0'
+        if: steps.fmtgap.outcome == 'success' && steps.fmtgap.outputs.gap == '0'
         id: prepare
-        run: xtask bench prepare --base "${{ steps.scope.outputs.base_sha }}"
+        run: xtask bench prepare --base "${{ needs.bench-scope.outputs.base_sha }}"
 
       - name: Same-runner A/B regression gate (symmetric toolchains; >15% time fails)
-        if: steps.scope.outputs.bench_integration == 'true' && steps.fmtgap.outputs.gap == '0'
+        if: needs.bench-scope.outputs.bench_integration == 'true' && steps.fmtgap.outputs.gap == '0'
         shell: bash
         run: |
           set -euo pipefail
-          BASE_SHA="${{ steps.scope.outputs.base_sha }}"
-          # --mode 按改动面收窄：interp 与 jit 的相对性能只会被 VM 改动挪动，src/runtime 没变只测 jit。
-          # 排除 *.md：README 改动不算「VM 变了」（benchmarking.md §8）。
-          if git diff --quiet "$BASE_SHA"..HEAD -- src/runtime ':(exclude,glob)src/runtime/**/*.md'; then
-            MODE=jit;  echo "→ src/runtime unchanged base..pr → --mode jit"
-          else
-            MODE=both; echo "→ src/runtime changed → --mode both (interp + jit)"
-          fi
+          MODE="${{ needs.bench-scope.outputs.ab_mode }}"
+          echo "→ A/B mode from bench-scope: --mode $MODE"
           # --tier gate：只测门禁场景，同时压低多重比较的假红概率。
           # --threshold-time 0.15 与复测（--resample-rounds，默认开）是同一件事的两半：单独收阈值
           # = 退回假红（benchmarking.md §5–§6）。改它必须同步 scripts/src/bench/thresholds.z42 的
@@ -258,10 +313,10 @@ jobs:
       # The native gate alternates the side that runs first each round and resamples
       # suspicious results twice, sharing the same policy with local development.
       - name: Micro A/B gate (symmetric capture; resample-on-suspicion; >15% time fails)
-        if: ${{ success() && steps.scope.outputs.bench_stdlib == 'true' && steps.fmtgap.outputs.gap == '0' && steps.prepare.outcome == 'success' }}
+        if: ${{ success() && needs.bench-scope.outputs.bench_stdlib == 'true' && steps.fmtgap.outputs.gap == '0' && steps.prepare.outcome == 'success' }}
         shell: bash
         env:
-          BENCH_OWNERS: ${{ steps.scope.outputs.bench_owners }}
+          BENCH_OWNERS: ${{ needs.bench-scope.outputs.bench_owners }}
         run: |
           xtask bench --micro-ab --owners "${BENCH_OWNERS?benchmark scope is required}" --threshold-time 0.15 \
               --base-vm "${{ steps.prepare.outputs.base_vm }}" \
@@ -269,17 +324,11 @@ jobs:
               --pr-vm "${{ steps.prepare.outputs.head_vm }}" \
               --pr-libs "${{ steps.prepare.outputs.head_libs }}"
 
-      # Rust measurements need only the two Rust trees, not either z42 toolchain.
-      - name: VM Criterion A/B (informational)
-        if: success() && steps.scope.outputs.bench_vm == 'true'
-        run: xtask bench vm --base base-src
-
       - name: Upload A/B results
-        if: always() && steps.scope.outputs.verdict_only == 'false'
+        if: always() && steps.fmtgap.outputs.gap == '0'
         uses: actions/upload-artifact@v7
         with:
           name: bench-ab-results
           path: |
-            artifacts/bench-plan.json
             artifacts/reports/benches/
           if-no-files-found: ignore

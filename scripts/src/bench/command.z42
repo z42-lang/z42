@@ -70,7 +70,12 @@ class BenchCommand : Command {
             throw new CliException("--file selects scenarios for bench or bench --ab");
         }
         if (this.AbSelftest) { return _abSelfTest(); }
-        if (this.MicroAb) { return _benchMicroAbAt(_root(), this, new MicroCapture()); }
+        if (this.MicroAb) {
+            if (this.Mode == "both") { throw new CliException("--micro-ab supports --mode interp or jit, not both"); }
+            var cap = new MicroCapture();
+            if (this.Mode.Length > 0) { cap.Mode = this.Mode; }
+            return _benchMicroAbAt(_root(), this, cap);
+        }
         if (this.MicroDiff) { return _benchMicroDiff(this); }
         Stopwatch sw = _procStart("bench");
         int rc = this.Ab ? _benchAb(this) : (this.Diff ? _benchDiff(this) : _bench(this));
