@@ -5,7 +5,7 @@ pub(crate) mod ctor;
 pub(crate) mod isa;
 pub(crate) mod receiver;
 pub(crate) mod functions;
-pub(crate) mod isa_cache;
+pub(in crate::metadata) mod isa_cache;
 
 // Dependents outside `metadata` name these entries here; the submodules stay the owners.
 pub use ctor::{instance_type_args, site_for};
@@ -18,7 +18,7 @@ pub(crate) use ic::{
     fn_registration_mark, note_fn_registration, vcall_ic_install,
 };
 pub(crate) use isa::has_erased_array_type_argument;
-pub(crate) use isa_cache::pair_key;
+pub(in crate::metadata) use isa_cache::pair_key;
 pub(crate) use receiver::{prim_isa, primitive_class_name, value_synthetic_type_id};
 pub use vcall::vcall_ic_hit;
 pub(crate) use vcall::{

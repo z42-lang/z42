@@ -39,21 +39,21 @@ impl RuntimeState {
 /// Per-thread front caches contain only complete, stable lookup answers.
 /// Explicit module reload clears them all together; no cache owns its context.
 pub(crate) struct ThreadRuntimeState {
-    pub(crate) subclass_memo: parking_lot::Mutex<rustc_hash::FxHashMap<u64, bool>>,
-    pub(crate) isa_cache: super::dispatch::isa_cache::IsaCache,
-    pub(crate) type_lookup_cache: parking_lot::Mutex<rustc_hash::FxHashMap<Box<str>, Arc<crate::object::TypeDesc>>>,
-    pub(crate) fn_lookup_cache: parking_lot::Mutex<rustc_hash::FxHashMap<Box<str>, Arc<super::Function>>>,
+    subclass_memo: parking_lot::Mutex<rustc_hash::FxHashMap<u64, bool>>,
+    isa_cache: super::dispatch::isa_cache::IsaCache,
+    type_lookup_cache: parking_lot::Mutex<rustc_hash::FxHashMap<Box<str>, Arc<crate::object::TypeDesc>>>,
+    fn_lookup_cache: parking_lot::Mutex<rustc_hash::FxHashMap<Box<str>, Arc<super::Function>>>,
     /// `is` / `as` on a generic instance, which the descriptor cache cannot hold: keyed by
     /// (definition TypeId, type-argument entry id, target key); concrete arguments only.
-    pub(crate) inst_isa_memo: parking_lot::Mutex<rustc_hash::FxHashMap<(u32, u32, u32), bool>>,
+    inst_isa_memo: parking_lot::Mutex<rustc_hash::FxHashMap<(u32, u32, u32), bool>>,
     /// `new T[n]` element for a receiver: (receiver TypeId, type-argument entry id, owner
     /// hash, index) → (owner, bound element). The owner is compared on a hit.
-    pub(crate) type_param_elem_memo: parking_lot::Mutex<rustc_hash::FxHashMap<
+    type_param_elem_memo: parking_lot::Mutex<rustc_hash::FxHashMap<
         (u32, u32, u64, u32), (Option<Box<str>>, (Option<TypeParamElem>, Option<ElemType>))>,
     >,
     /// `new T[n]` element name for a receiver when the element carries class-level markers
     /// only: (element, receiver TypeId, type-argument entry id) → the bound element.
-    pub(crate) array_elem_memo: parking_lot::Mutex<rustc_hash::FxHashMap<(usize, u32, u32), ElemType>>,
+    array_elem_memo: parking_lot::Mutex<rustc_hash::FxHashMap<(usize, u32, u32), ElemType>>,
 }
 
 impl ThreadRuntimeState {
@@ -81,6 +81,141 @@ impl ThreadRuntimeState {
         self.type_param_elem_memo.lock().clear();
         self.array_elem_memo.lock().clear();
     }
+
+    #[inline]
+    pub(crate) fn isa_get(&self, recv: u32, key: u32) -> Option<bool> {
+        self.isa_cache.get(recv, key)
+    }
+
+    /// Memoise a monotonic `(recv, key)` subclass verdict and populate the direct-mapped `isa_cache`.
+    pub(crate) fn cached_subclass(&self, recv: u32, key: u32, compute: impl FnOnce() -> bool) -> bool {
+        let pair = super::dispatch::pair_key(recv, key);
+        let cached = self.subclass_memo.lock().get(&pair).copied();
+        let verdict = match cached {
+            Some(v) => v,
+            None => {
+                let v = compute();
+                self.subclass_memo.lock().insert(pair, v);
+                v
+            }
+        };
+        self.isa_cache.put(recv, key, verdict);
+        verdict
+    }
+
+    /// Memoise a concrete generic instance `is`/`as` verdict by `(def_id, args_id, target_key)`.
+    pub(crate) fn cached_inst_isa(
+        &self,
+        def_id: u32,
+        args_id: u32,
+        target_key: u32,
+        compute: impl FnOnce() -> bool,
+    ) -> bool {
+        let key = (def_id, args_id, target_key);
+        let cached = self.inst_isa_memo.lock().get(&key).copied();
+        if let Some(v) = cached {
+            return v;
+        }
+        let v = compute();
+        self.inst_isa_memo.lock().insert(key, v);
+        v
+    }
+
+    /// Memoise a class-marker array element substitution by `(raw_elem, recv_id, args_id)`.
+    pub(crate) fn cached_array_elem(
+        &self,
+        raw_elem: usize,
+        recv_id: u32,
+        args_id: u32,
+        compute: impl FnOnce() -> ElemType,
+    ) -> ElemType {
+        let key = (raw_elem, recv_id, args_id);
+        let cached = self.array_elem_memo.lock().get(&key).copied();
+        if let Some(bound) = cached {
+            return bound;
+        }
+        let bound = compute();
+        self.array_elem_memo.lock().insert(key, bound);
+        bound
+    }
+
+    /// Memoise a class-level `new T[n]` element resolution by `(recv_id, args_id, owner_hash, index)`.
+    pub(crate) fn cached_type_param_elem(
+        &self,
+        recv_id: u32,
+        args_id: u32,
+        owner: Option<&str>,
+        index: u32,
+        compute: impl FnOnce() -> (Option<TypeParamElem>, Option<ElemType>),
+    ) -> (Option<TypeParamElem>, Option<ElemType>) {
+        let key = (recv_id, args_id, hash_owner(owner), index);
+        let cached = {
+            let guard = self.type_param_elem_memo.lock();
+            guard
+                .get(&key)
+                .and_then(|(seen, bound)| (seen.as_deref() == owner).then_some(*bound))
+        };
+        if let Some(bound) = cached {
+            return bound;
+        }
+        let bound = compute();
+        self.type_param_elem_memo
+            .lock()
+            .insert(key, (owner.map(str::to_owned).map(Into::into), bound));
+        bound
+    }
+
+    pub(crate) fn cached_fn_lookup(&self, name: &str) -> Option<Arc<super::Function>> {
+        self.fn_lookup_cache.lock().get(name).cloned()
+    }
+
+    pub(crate) fn cache_fn_lookup(&self, name: &str, func: Arc<super::Function>) {
+        self.fn_lookup_cache.lock().insert(name.into(), func);
+    }
+
+    pub(crate) fn cached_type_lookup(&self, name: &str) -> Option<Arc<crate::object::TypeDesc>> {
+        self.type_lookup_cache.lock().get(name).cloned()
+    }
+
+    pub(crate) fn cache_type_lookup(&self, name: &str, td: Arc<crate::object::TypeDesc>) {
+        self.type_lookup_cache.lock().insert(name.into(), td);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn subclass_memo_get(&self, recv: u32, key: u32) -> Option<bool> {
+        let pair = super::dispatch::pair_key(recv, key);
+        self.subclass_memo.lock().get(&pair).copied()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn subclass_memo_is_empty(&self) -> bool {
+        self.subclass_memo.lock().is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inst_isa_memo_len(&self) -> usize {
+        self.inst_isa_memo.lock().len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn type_param_elem_memo_len(&self) -> usize {
+        self.type_param_elem_memo.lock().len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn array_elem_memo_len(&self) -> usize {
+        self.array_elem_memo.lock().len()
+    }
+}
+
+/// The owner's hash narrows the memo; the owner stored beside the answer makes a hit exact.
+fn hash_owner(owner: Option<&str>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    owner.map_or(0, |o| {
+        let mut h = rustc_hash::FxHasher::default();
+        o.hash(&mut h);
+        h.finish()
+    })
 }
 
 impl RuntimeState {
