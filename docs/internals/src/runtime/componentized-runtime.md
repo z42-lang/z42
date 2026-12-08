@@ -3,19 +3,19 @@
 运行时主库组合直接编译引用的 VM 模块；解释器、JIT、profiler 和 debugger 是 VM component，压缩/终端等是独立运行时库。
 VM 能力经 components 内部门面消费，通用 native 库经自身或 interop 接口消费。profiler 和 debugger 按需准备。
 
-## 1. 库边界
+## 1. 库边界与四层制品分层（Tier 0–4）
 
-| 库 | 类型 | 拥有的实现/依赖 |
-|---|---|---|
-| z42-zpkg | 直接编译引用的 VM 模块 | zpkg/zbc/zsym、静态 IR 和 PackageImage，不依赖 VM；不经过组件发现/实例管理 |
-| z42（runtime/src/lib.rs） | VM 模块的组合根 | VM、对象、GC、PAL、配置、corelib、interop 和宿主服务，不生产依赖具体执行组件 |
-| z42-interp | component | 基线 Engine 与工厂，消费同构建 Core 契约，不依赖 JIT 实现 |
-| z42-jit | component | Cranelift、tier/OSR 与工厂，消费同构建 Core 契约，不依赖 interp 实现 |
-| z42-profiler | component（纯 C ABI） | 采样/堆分析与工厂，仅依赖 `z42-abi`，经纯 C ABI 与 Core 通信 |
-| z42-debugger | component（纯 C ABI） | 解释器源码断点、调试会话与工厂，仅依赖 `z42-abi` / `z42-zpkg`，经纯 C ABI 与 Core 通信 |
-| z42-abi / z42-rs / z42-macros | 直接引用的配套模块 | 共享协议、native SDK 和构建期宏，不依赖 VM 实现；宏按编译阶段使用 |
-| z42-compression | 独立运行时库 | 压缩 API 和通用 native 模块，不依赖 Core/引擎，不实现 VM component 工厂 |
-| z42-repl | 独立运行时库 | 通用输入与编辑器，经 native ABI 接入，不依赖 Core/引擎 |
+运行时相关 crate 按职责和交付分层划分为五级（Tier 0–4）：
+
+| 层级 | 职责类别 | crate / 制品 | 允许依赖 | 导出与交付约束 |
+|---|---|---|---|---|
+| **Tier 0 基础设施** | 协议、SDK 与格式解码 | `z42-abi`、`z42-rs`、`z42-zpkg`、`z42-macros` | 零重依赖（仅 `std`/基础数据结构） | 纯 Rust/C 布局与解码，不反向依赖 Core |
+| **Tier 1 核心运行时** | VM 组合根、GC/对象/元数据/加载/基础 corelib/宿主 API | `z42`（`libz42.{so,dylib,dll,a}`） | Tier 0 + 轻量基础库（禁重协议/CLI 耦合） | 仅导出 `z42_*` 公开 C ABI；目标体积 ≤ 5.0 MB，终态迁纯 `cdylib` |
+| **Tier 2 组件** | VM 可替换/可选引擎与观测后端 | `z42-interp`、`z42-jit`（过渡期同构建）；`z42-debugger`、`z42-profiler`（已迁纯 C ABI） | 纯 C ABI 组件仅依赖 Tier 0（严禁依赖 `z42` Core）；过渡期引擎暂经 `components::bridge` | `rlib` / `cdylib`；单入口 `z42_<name>_init`，禁止泄露辅助 `no_mangle` |
+| **Tier 3 独立原生模块** | 可脱离 VM 的纯 C ABI 能力库 | `z42-compression`、`z42-crypto`、`z42-repl`（及第三方模块） | Tier 0（**严禁依赖 `z42` Core**） | `cdylib` / `staticlib`；单一自注册入口 `z42_<short>_module`，符号须带 `z42_<short>_` 前缀 |
+| **Tier 4 宿主与启动器** | CLI、平台适配与最终静态宿主 | `z42vm`、iOS/Android/WASM 平台壳 | CLI 专属重依赖（`clap`/`tracing`/`serde_json`）归启动器，不进嵌入式库 | 桌面唯一 `bin/z42vm`，`native/` 只放库与嵌入头 |
+
+- **动态库终态（`cdylib` + 体积预算）**：所有对外交付动态库最终统一采用 `cdylib`（由 Cargo/rustc 原生仅导出 `#[unsafe(no_mangle)]` `z42_*` 符号、零 `.rustc` 元数据、不再随包分发 `libstd-*.so`）；过渡期 `libz42` 仍用 `dylib` 配合 `release` 的 `strip = "symbols"` 与打包期剥离 `.rustc` 段。
 
 crate 类别描述职责与消费者，链接形态描述代码如何进入进程，两者相互独立。普通 Rust 依赖由 Cargo/链接器处理；
 运行时需要装入的是 zpkg、原生库等产物，不能把 rlib 或每个内部模块都当作可激活组件。

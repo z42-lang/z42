@@ -40,6 +40,7 @@ public sealed class AssignTyper {
                         ai = ai + 1;
                     }
                     BoundExpr aval = this._et._bindExpr(a.Value, env);
+                    this._rejectMustDisposeValue(aval, a.Value.Span, env);
                     if (sboxable) { aval = this._tc.BoxIfNeeded(aval, sms.Signature.ParamTypes[an]); aval = this._tc.ConvertIfNeeded(aval, sms.Signature.ParamTypes[an], env.Symbols); }
                     sa[an] = aval;
                     return new BoundCall("instance", true, arecv, aCls.Name(), "set_Item", sa, an + 1, new Z42VoidType(), a.Span);
@@ -63,6 +64,7 @@ public sealed class AssignTyper {
                             ai = ai + 1;
                         }
                         BoundExpr aval = this._et._bindExpr(a.Value, env);
+                    this._rejectMustDisposeValue(aval, a.Value.Span, env);
                         if (sboxable) { aval = this._tc.BoxIfNeeded(aval, sms.Signature.ParamTypes[an]); aval = this._tc.ConvertIfNeeded(aval, sms.Signature.ParamTypes[an], env.Symbols); }
                         sa[an] = aval;
                         return new BoundCall("instance", true, arecv, aIf.Name(), "set_Item", sa, an + 1, new Z42VoidType(), a.Span);
@@ -95,6 +97,7 @@ public sealed class AssignTyper {
                         MethodSymbol isetter = pIf.Methods.Get(psetKey) as MethodSymbol;
                         if (isetter != null && isetter.Signature != null) {
                             BoundExpr pval = this._et._bindExpr(a.Value, env);
+                            this._rejectMustDisposeValue(pval, a.Value.Span, env);
                             if (isetter.Signature.ParamTypes != null && isetter.Signature.ParamTypes.Length >= 1) {
                                 pval = this._tc.BoxIfNeeded(pval, isetter.Signature.ParamTypes[0]);
                                 pval = this._tc.ConvertIfNeeded(pval, isetter.Signature.ParamTypes[0], env.Symbols);
@@ -112,6 +115,7 @@ public sealed class AssignTyper {
                     if (setter != null && setter.Signature != null) {
                         this._tc._access.CheckAccess(setter.Visibility, setter.ContainingTypeName, env, env.Symbols, "property", pmt.Name, a.Span);   // enforce-access-control
                         BoundExpr pval = this._et._bindExpr(a.Value, env);
+                        this._rejectMustDisposeValue(pval, a.Value.Span, env);
                         BoundExpr[] pargs = new BoundExpr[1]; pargs[0] = pval;
                         return new BoundCall("instance", true, precv, pcls.Name(), "set_" + pmt.Name, pargs, 1, new Z42VoidType(), a.Span);
                     }
@@ -124,6 +128,10 @@ public sealed class AssignTyper {
                 return this._tc._member.BindCompoundAssignment(a, target, method, env);
             }
             this._checkAssignable(a, target);            // E0482：赋值目标须是左值
+            if ((target is BoundIdent) && env.IsUsingResource((target as BoundIdent).Name)) {
+                this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                    "cannot reassign `using` resource variable `" + (target as BoundIdent).Name + "`", a.Span);
+            }
             this._checkConstAssign(a, target, env);      // add-const-keyword：const（局部 / 字段）不可赋值
             this._checkReadonlyAssign(a, target, env);   // add-readonly-fields-opt：readonly 字段仅 ctor-this 可写
             // add-target-typed-new：`x = new()` RHS 以 LHS 类型为目标（含实例字段初始化器 `this.f = new()`）。
@@ -356,6 +364,13 @@ public sealed class AssignTyper {
         // 对 SetterVis 额外做一道 CheckAccess（本地类属性走 FieldSymbol 路径，不经导入类的 set_X CheckAccess）。
         if (fs != null && fs.IsProp && !fs.IsPropNoSetter && fs.SetterVis != "") {
             this._tc._access.CheckAccess(fs.SetterVis, fs.ContainingTypeName, env, env.Symbols, "property setter", fs.Name, a.Span);
+        }
+    }
+
+    private void _rejectMustDisposeValue(BoundExpr val, Span sp, TypeEnv env) {
+        if (val != null && MustDisposeCheck.IsMustDispose(env.Symbols, val.Type())) {
+            this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                "cannot store `[MustDispose]` value of type `" + Z42Type.DiagName(val.Type()) + "`", sp);
         }
     }
 

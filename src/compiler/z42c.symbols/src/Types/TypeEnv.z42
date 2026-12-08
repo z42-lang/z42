@@ -45,6 +45,7 @@ public sealed class TypeEnv {
     // 函数边界（方法 / 访问器 / lambda / 局部函数的形参层）：重名检查沿父链走到这里为止 ——
     // 再往外是别的函数（lambda 外层）或类成员，C# 8 起允许遮蔽。
     public bool        IsFnBoundary;
+    public StrMap      UsingVars;
 
     public TypeEnv(SymbolTable symbols, bool hasParent, TypeEnv parent, bool classFlag, string className,
                    string[] typeParamNames, int typeParamCount, bool inCtorThis) {
@@ -64,6 +65,7 @@ public sealed class TypeEnv {
         this.FnLocals = null;
         this.DeclSpans = new StrMap();
         this.IsFnBoundary = false;
+        this.UsingVars = new StrMap();
     }
 
     public static TypeEnv Root(SymbolTable symbols) {
@@ -140,6 +142,21 @@ public sealed class TypeEnv {
     public void Define(string name, Z42Type type) {
         this.Vars.Put(name, type);
         if (this.FnLocals != null) { this.FnLocals.Put(name, type); }
+    }
+
+    public void MarkUsingResource(string name) {
+        if (name != "" && name != "_") { this.UsingVars.Put(name, "1"); }
+    }
+
+    public bool IsUsingResource(string name) {
+        TypeEnv e = this;
+        bool more = true;
+        while (more) {
+            if (e.UsingVars.ContainsKey(name)) { return true; }
+            if (e.IsFnBoundary || !e.HasParent) { more = false; }
+            else { e = e.Parent; }
+        }
+        return false;
     }
 
     // add-const-keyword：局部 const 值登记 / 父链查找。IsConstName 供赋值检查（不可对 const 赋值）。

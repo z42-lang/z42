@@ -187,6 +187,21 @@ object Keep(object v) { return v; }
 - 两个选项用 `|` 组合；这是编译器认的词表，不需要 `using`。写成别的选项、多给参数、贴在没有体的声明上都报 `E0918`。
 - `MethodImpl` 是保留名，不能再定义同名的自定义 attribute 类。
 
+## 强制词法作用域释放：`[MustDispose]`
+
+贴在实现 `IDisposable` 的 `class` 或 `struct` 上，强制消费方只能通过 [`using` 语句](using-statement.md#强制词法释放mustdispose)接管其实例（允许工厂方法直接 `return` 新建实例）：
+
+```z42
+[MustDispose]
+public sealed class LeaseGuard : IDisposable {
+    public void Dispose() { ... }
+}
+```
+
+- 不接受实参或类型实参，且只能贴在 `class` / `struct` 上，违规报 [`E0512`](../appendix/error-codes.md)。
+- 任何裸丢弃、非 `using` 变量绑定、存入字段 / 容器 / 泛型实参、传参、擦除转型或闭包捕获均报 [`E0513`](../appendix/error-codes.md)。
+- `MustDispose` 是编译器内建指令名，不需要 `using`，也不合成运行期反射实例。
+
 ## 编译期 caller 宏
 
 对齐 C# 的 `[CallerMemberName]` / `[CallerLineNumber]` / `[CallerFilePath]`——四个内建的编译期宏，

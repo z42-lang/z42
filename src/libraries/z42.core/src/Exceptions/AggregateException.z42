@@ -5,6 +5,11 @@ public class AggregateException : Exception {
     /// 聚合的所有异常。
     public Exception[] InnerExceptions;
 
+    /// 用默认消息与聚合的异常数组构造。
+    public AggregateException(Exception[] inners) : base("One or more errors occurred.") {
+        this.InnerExceptions = inners;
+    }
+
     /// 用消息和聚合的异常数组构造。
     public AggregateException(string message, Exception[] inners) : base(message) {
         this.InnerExceptions = inners;

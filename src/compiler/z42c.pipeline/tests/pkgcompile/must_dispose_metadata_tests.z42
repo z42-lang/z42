@@ -1,0 +1,145 @@
+namespace Z42cPipelinePkgCompileTests;
+
+using Std.Harness;
+using Std.IO;
+using Z42.IR;
+using Z42.Package;
+using Z42.Pipeline;
+using Z42.Symbols;
+
+CompileInputs _mdInputsTwoFiles(string srcA, string srcB, string kind) {
+    string[] texts = new string[]{srcA, srcB};
+    string[] files = new string[]{"a.z42", "b.z42"};
+    string[] hashes = new string[]{"AAAA0001", "BBBB0002"};
+    CompileInputs cin = new CompileInputs();
+    cin.Texts = texts; cin.Files = files; cin.SrcHashes = hashes; cin.SrcCount = 2;
+    cin.Cus = Z42.Emission.IrDump.ParseAll(texts, files, 2);
+    cin.CachedMods = null; cin.CachedMetas = null;
+    cin.Name = "guard.meta"; cin.Version = "0.1.0"; cin.Kind = kind;
+    cin.HasEntry = false; cin.Entry = "";
+    cin.IsRelease = false;
+    cin.LibsDirs = new string[0]; cin.LibsDirsN = 0;
+    cin.DeclaredDeps = new string[0]; cin.DepCount = 0;
+    return cin;
+}
+
+[Test]
+void test_must_dispose_sentinel_survives_packed_zpkg_including_partial_and_struct() {
+    var art = PackageCompile.Compile(_mdInputsTwoFiles(
+        "namespace GuardMetaFixture; "
+        + "public partial class ScopeGuard { public void Dispose() { } } "
+        + "[MustDispose] public struct StructGuard { public void Dispose() { } } "
+        + "public class PlainResource { public void Dispose() { } }",
+        "namespace GuardMetaFixture; "
+        + "[MustDispose] public partial class ScopeGuard { public void Ping() { } }",
+        "lib"));
+    Assert.Equal(0, art.ErrorCount);
+    var pkg = ZpkgReader.Open(ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+    string[] dirs = new string[]{""};
+    var world = new LazyReconWorld(new ZpkgInfo[]{pkg}, dirs, 1);
+    var modules = TsigReconcile.Rebuild(pkg, "", world);
+    string[] pkgNames = new string[modules.Length];
+    int i = 0;
+    while (i < modules.Length) {
+        pkgNames[i] = "guard.meta";
+        i = i + 1;
+    }
+    var imported = ImportedSymbolLoader.Load(modules, pkgNames, modules.Length,
+                                             new string[]{"GuardMetaFixture"}, 1);
+    var sg = imported.ClassesByFqn.Get("GuardMetaFixture.ScopeGuard") as Z42ClassType;
+    Assert.Equal(true, sg != null && sg.IsImported && sg.IsMustDispose);
+    var stg = imported.ClassesByFqn.Get("GuardMetaFixture.StructGuard") as Z42ClassType;
+    Assert.Equal(true, stg != null && stg.IsImported && stg.IsStruct && stg.IsMustDispose);
+    var plain = imported.ClassesByFqn.Get("GuardMetaFixture.PlainResource") as Z42ClassType;
+    Assert.Equal(true, plain != null && plain.IsImported && !plain.IsMustDispose);
+}
+
+[Test]
+void test_cross_package_must_dispose_enforces_e0513_and_allows_using() {
+    string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    if (libs == "") { return; }
+    string[] baseDirs = _depDirs(libs);
+
+    // 1. 编译导出 `[MustDispose] ScopeGuard : IDisposable` 的生产者包并写出 packed .zpkg。
+    string prodSrc = "namespace DemoGuard;\n"
+        + "[MustDispose]\n"
+        + "public sealed class ScopeGuard : IDisposable {\n"
+        + "    public void Ping() { }\n"
+        + "    public void Dispose() { }\n"
+        + "}\n"
+        + "public static class GuardApi {\n"
+        + "    public static ScopeGuard Open() { return new ScopeGuard(); }\n"
+        + "}\n";
+    CompileInputs prodIn = _inputs(prodSrc, "lib");
+    prodIn.Name = "demo.guard";
+    prodIn.IsRelease = true;
+    prodIn.LibsDirs = baseDirs;
+    prodIn.LibsDirsN = baseDirs.Length;
+    CompileArtifacts prodArt = PackageCompile.Compile(prodIn);
+    Assert.Equal(0, prodArt.ErrorCount);
+
+    string tmpDir = Path.Join(_tmpRoot(), "must-dispose-crosspkg");
+    Directory.Create(tmpDir);
+    string zpkgPath = Path.Join(tmpDir, "demo.guard.zpkg");
+    try {
+        File.WriteAllBytes(zpkgPath, ZpkgWriterZ.WritePacked(prodArt.Z, true).ToBytes());
+
+        string[] allDirs = new string[baseDirs.Length + 1];
+        allDirs[0] = tmpDir;
+        int i = 0;
+        while (i < baseDirs.Length) {
+            allDirs[i + 1] = baseDirs[i];
+            i = i + 1;
+        }
+
+        // 2. 消费方合法 `using`（含连续两个 `using var _`）应零错误通过。
+        string okSrc = "namespace ConsumerOk;\n"
+            + "using DemoGuard;\n"
+            + "public static class App {\n"
+            + "    public static ScopeGuard Forward() { return GuardApi.Open(); }\n"
+            + "    public static void Run() {\n"
+            + "        using var _ = GuardApi.Open();\n"
+            + "        using var _ = Forward();\n"
+            + "        using var g = GuardApi.Open();\n"
+            + "        g.Ping();\n"
+            + "    }\n"
+            + "}\n";
+        CompileInputs okIn = _inputs(okSrc, "lib");
+        okIn.Name = "consumer.ok";
+        okIn.LibsDirs = allDirs;
+        okIn.LibsDirsN = allDirs.Length;
+        okIn.DeclaredDeps = new string[]{"demo.guard"};
+        okIn.DepCount = 1;
+        CompileArtifacts okArt = PackageCompile.Compile(okIn);
+        Assert.Equal(0, okArt.ErrorCount);
+
+        // 3. 消费方非 `using` 局部绑定与裸丢弃一律报 E0513。
+        string badLocalSrc = "namespace ConsumerBad1;\n"
+            + "using DemoGuard;\n"
+            + "void Bad() { var g = GuardApi.Open(); }\n";
+        CompileInputs bad1In = _inputs(badLocalSrc, "lib");
+        bad1In.Name = "consumer.bad1";
+        bad1In.LibsDirs = allDirs;
+        bad1In.LibsDirsN = allDirs.Length;
+        bad1In.DeclaredDeps = new string[]{"demo.guard"};
+        bad1In.DepCount = 1;
+        CompileArtifacts bad1Art = PackageCompile.Compile(bad1In);
+        Assert.Equal(true, bad1Art.ErrorCount > 0);
+        Assert.Equal(true, _cmsHasCode(bad1Art, "E0513"));
+
+        string badDiscardSrc = "namespace ConsumerBad2;\n"
+            + "using DemoGuard;\n"
+            + "void Bad() { GuardApi.Open(); }\n";
+        CompileInputs bad2In = _inputs(badDiscardSrc, "lib");
+        bad2In.Name = "consumer.bad2";
+        bad2In.LibsDirs = allDirs;
+        bad2In.LibsDirsN = allDirs.Length;
+        bad2In.DeclaredDeps = new string[]{"demo.guard"};
+        bad2In.DepCount = 1;
+        CompileArtifacts bad2Art = PackageCompile.Compile(bad2In);
+        Assert.Equal(true, bad2Art.ErrorCount > 0);
+        Assert.Equal(true, _cmsHasCode(bad2Art, "E0513"));
+    } finally {
+        if (File.Exists(zpkgPath)) { File.Delete(zpkgPath); }
+    }
+}

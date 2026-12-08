@@ -1,0 +1,10 @@
+namespace Std;
+
+/// 协作式取消触发的操作终止异常。镜像 .NET `System.OperationCanceledException`。
+public class OperationCanceledException : Exception {
+    /// 用消息构造；省略时使用默认取消消息。
+    public OperationCanceledException(string message = "The operation was canceled.") : base(message) {}
+
+    /// 用消息与包裹的原始异常构造。
+    public OperationCanceledException(string message, Exception inner) : base(message, inner) {}
+}

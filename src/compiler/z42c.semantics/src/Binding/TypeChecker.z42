@@ -72,6 +72,7 @@ public sealed class TypeChecker {
         if (t is Z42ClassType) { this._access.CheckDeprecatedT(t as Z42ClassType, sp); }   // add-deprecated-directive：类级 use-site（new/类型引用）
         this._chkTypeRefPkg(env.Symbols, t, sp);   // report-crosspkg-duplicate-type：E0601 / E0606（使用位）
         this._constraints.Check(env, t, sp);
+        MustDisposeCheck.CheckContained(this._diags, env.Symbols, t, sp);
     }
 
     // report-crosspkg-duplicate-type：同 FQN 跨包（E0601）/ 本地遮蔽导入（E0606）的**使用位**判定。
@@ -189,6 +190,20 @@ public sealed class TypeChecker {
     // 同一作用域已有 ⇒ E0467；外层（同一函数体内，含形参）已有 ⇒ E0491。合成名（含 `$`）与丢弃符 `_` 不查不记。
     // 报错后照常 Define（不叠级联）。
     public void DefineLocal(TypeEnv env, string name, Z42Type type, Span sp) {
+        this._defineLocalCore(env, name, type, sp, false);
+    }
+
+    public void DefineUsingLocal(TypeEnv env, string name, Z42Type type, Span sp) {
+        this._defineLocalCore(env, name, type, sp, true);
+        env.MarkUsingResource(name);
+    }
+
+    private void _defineLocalCore(TypeEnv env, string name, Z42Type type, Span sp, bool isUsingResource) {
+        if (!isUsingResource && name.IndexOf('$') < 0) {
+            MustDisposeCheck.CheckDisallowedSlot(this._diags, env.Symbols, type, "local variable", name == "" ? "_" : name, sp);
+        } else if (isUsingResource) {
+            MustDisposeCheck.CheckContained(this._diags, env.Symbols, type, sp);
+        }
         if (name != "" && name != "_" && name.IndexOf('$') < 0) {
             TypeEnv hit = env.LocalConflictEnv(name);
             if (hit != null) {
@@ -216,6 +231,7 @@ public sealed class TypeChecker {
     private static string _qual(string ns, string name) { return ns == "" ? name : ns + "." + name; }
 
     public IMethodCallSink MethodCalls;
+    public VarDeclStmt _usingResourceDecl;
 
     public TypeChecker(DiagnosticBag diags) {
         this._diags = diags;
@@ -236,6 +252,7 @@ public sealed class TypeChecker {
         this._decl = new DeclBinder(this);
         this._pattern = new PatternBinder(this);
         this._exhaust = new ExhaustChecker(this);
+        this._usingResourceDecl = null;
     }
 
     // add-primitive-value-boxing: 整数值 → object/接口 的隐式装箱插入点。仅**整数**需装箱
@@ -467,6 +484,7 @@ public sealed class TypeChecker {
             return false;
         }
         Z42Type from = value.Type();
+        if (!MustDisposeCheck.CheckImplicitFlow(this._diags, syms, from, target, sp, ctx)) { return false; }
         ConvResult r = Conversion.Classify(from, target, syms);
         if (r.ImplicitOk()) { return true; }   // tighten-implicit-conversions T4：收紧门（ExplicitNumeric 落入常量例外/E0439）
         // C# 常量在范围内例外（整数/char 目标，逐值可证无损）：byte b = 48; ✓
@@ -614,78 +632,6 @@ public sealed class TypeChecker {
         return d;
     }
 
-
-
-
-    // 实例字段初始化器注入：把 `this.field = init`（声明序）绑定后前置到 ctor 体首。
-    // env 已含 this + 字段（调用方 ctor 绑定时建立）。空则返回原体。
-
-
-    // _bindForeach（compiler-review P1：从 _bindStmt 抽出，逐语句 binder）。
-
-    // _bindFor（compiler-review P1：从 _bindStmt 抽出，逐语句 binder）。
-
-    // _bindSwitchStmt（compiler-review P1：从 _bindStmt 抽出，逐语句 binder）。
-
-    // _bindDoWhile（compiler-review P1：从 _bindStmt 抽出，逐语句 binder）。
-
-    // _bindWhile（compiler-review P1：从 _bindStmt 抽出，逐语句 binder）。
-
-    // _bindTryCatch（compiler-review P1：从 _bindStmt 抽出，逐语句 binder）。
-
-    // _bindIfStmt（compiler-review P1：从 _bindStmt 抽出，逐语句 binder）。
-
-    // _bindReturn（compiler-review P1：从 _bindStmt 抽出，逐语句 binder）。
-
-    // _bindVarDecl（compiler-review P1：从 _bindStmt 抽出，逐语句 binder）。
-
-    // _bindLocalFunction（compiler-review P1：从 _bindStmt 抽出，逐语句 binder）。
-
-    // _bindBlock（compiler-review P1：从 _bindStmt 抽出，逐语句 binder）。
-
-    // ════ 语句（集中 if-is）═══════════════════════════════════════════════════
-
-    // `var x` → 推断 init 类型；显式类型 → 解析 + 检查 init 可赋。
-
-    // 字面量绑定（compiler-review P1：从 _bindExpr 抽出的 6 字面量分支）。
-
-    // _bindAssign（compiler-review P1：从 _bindExpr 抽出）。
-
-    // _bindIdent（compiler-review P1：从 _bindExpr 抽出）。
-
-    // _bindLambdaArg（compiler-review P1：从 _bindExpr 抽出，逐节点 binder）。
-
-    // _bindIndex（compiler-review P1：从 _bindExpr 抽出，逐节点 binder）。
-
-    // _bindSwitchExpr（compiler-review P1：从 _bindExpr 抽出，逐节点 binder）。
-
-    // _bindTernary（compiler-review P1：从 _bindExpr 抽出，逐节点 binder）。
-
-    // _bindRefArg（compiler-review P1：从 _bindExpr 抽出，逐节点 binder）。
-
-    // _bindArrayInit（compiler-review P1：从 _bindExpr 抽出，逐节点 binder）。
-
-    // _bindArrayNew（compiler-review P1：从 _bindExpr 抽出，逐节点 binder）。
-
-    // _bindCastExpr（compiler-review P1：从 _bindExpr 抽出，逐节点 binder）。
-    // C 风格 (T)x（G3）→ BoundConvert（结果类型 = T）
-
-    // _bindAsExpr（compiler-review P1：从 _bindExpr 抽出，逐节点 binder）。
-
-    // _bindTypeofExpr（compiler-review P1：从 _bindExpr 抽出，逐节点 binder）。
-
-    // _bindIsExpr（compiler-review P1：从 _bindExpr 抽出，逐节点 binder）。
-
-    // _bindNullCondMember（compiler-review P1：从 _bindExpr 抽出，逐节点 binder）。
-
-    // ════ 表达式（集中 if-is）═════════════════════════════════════════════════
-
-    // GS4：插值字符串绑定。每 text → BoundInterpText；每 hole → 递归 _bindExpr → BoundInterpHole。
-    // 结果类型恒为 string（镜像 C# TypeChecker.Exprs case InterpolatedStrExpr）。
-
-    // ════ 运算（集中 if-is + BinaryTypeTable，1B）═══════════════════════════════
-
-
     // 操作数约束检查（None / unknown / error → 跳过，防级联）。镜像 C# CheckBinaryOperand。
     public void _checkOperand(int kind, string req, Z42Type t, string op, Span sp) {
         if (kind == OperandKind.None) { return; }
@@ -775,78 +721,4 @@ public sealed class TypeChecker {
                 "`" + context + "` condition must be `bool`, got `" + t.Name() + "`", sp);
         }
     }
-
-    // 浮点字面量类型：f/F 后缀 → float，否则 double（d/D/m/M 归 double）。
-
-    // ════ 成员字段访问（1C）═══════════════════════════════════════════════════
-
-    // _bindInstanceMemberCall（compiler-review P1 续：从 _bindMemberCall 抽接收者类型分派尾，纯搬移）。
-
-    // _bindInstanceMember（compiler-review P1 续：从 _bindMember 抽接收者类型分派尾，纯搬移）。
-
-    // _bindClassMemberAccess（compiler-review P1 续：从 _bindInstanceMember 抽 class 分支，纯搬移）。
-
-    // 字段查找：本类 → base 链（迭代）。
-
-    // 赋值兼容（含类继承 subclass→base）。error/unknown 任一侧吸收（防级联）。非 class 走 Z42Type.IsAssignableTo。
-
-
-
-    // lambda 绑定（port-z42c-closures；expected 自声明类型）：参数类型 = 显式或 expected 对位；
-    // 体在 frame 下绑定（捕获钩子激活；嵌套 lambda 延后——frame 不重入）。
-
-    // prim 名 → stdlib 包装类 BCL 简名（镜像 C# WellKnownTypes/TypeRegistry：int→Int32 等，
-    // 取代旧 CapitalizeFirst 启发式——`int→Int` 错，真名是 `Int32`；string→String 巧合相同）。
-
-    // GS6: 判断是否为 prim 关键字（_bindMemberCall 静态路由用）。
-
-    // GS6: 判断是否为数值 prim（_isAssignable 窄化用）。
-
-    // prim 名 → 首字母大写（_primWrapper 的回退）。
-
-    // 两分支公共类型（三目 / ??）：互为可赋取较宽，否则取左（C# 报错；1E 简化）。
-
-    // default(T)（GS7 / D-8b-3 Phase 2）：泛型类型参数 → BoundDefault(paramIndex)；其他 → BoundDefault(-1)。
-
-    // new T(args)（1D）：解析 T（须为已知类型）+ 绑定实参 + ctor 重载解析。
-
-    // 命名实参重排 + 默认值填充（镜像 C# 调用绑定）：
-    //   位置实参按序填；命名实参 `name: val`（AssignExpr，Target=ident）按形参名定位；
-    //   未填形参用其 Default 表达式（无默认 → 绑定失败返回 null，回落旧 1:1 路径报常规错误）。
-    // 返回长度 = md.ParamCount 的已绑定实参数组；不可适配（实参多于形参/缺默认/命名未匹配）→ null。
-    // 默认参数填充（default_params）：实参数少于形参数且 callee 有 AST Decl（非 imported）→
-    // 用 _adaptArgs 按默认值补齐。imported（无 Decl，默认表达式不在 TSIG，镜像 C#
-    // ImportedSymbolLoader.Phase2）→ 缺省实参用 default(paramType) 填充（stdlib 默认值
-    // 多为类型零值 false/0/null，故与声明默认一致，如 MulticastAction.Invoke 的
-    // continueOnException=false）。否则原样返回已绑定实参。
-
-    // add-params-varargs D1/D4：params 形参实参打包。normal form（恰 ParamsFrom+1 个实参，末位已是
-    // 目标数组类型，_resolveParamsOverload 已核验）原样透传；否则 expanded form —— trailing 实参
-    // （可能 0 个）打包成 BoundArrayLit 插入 ParamsFrom 槽（object[] 装箱在 codegen 是 no-op，见 design.md）。
-
-
-    // ctor 方法键：重载存 Name$argCount，唯一 ctor 存 bare Name，无显式 ctor → bare Name。
-
-    // 方法查找：本类 → base 链（迭代）。
-    // 重载 arity 解析键（镜像 C# instArityKey / BindMemberCallOnPrimitive 的 primArityKey）：
-    // 重载方法在 TSIG 以 `Name$arity` 存（如 String.Split→`Split$1`/`Split$2`），unique 方法存 bare。
-    // 故 `Name$argCount` 键存在 → 该 overload，发 mangled 名；否则 bare。emit 名须用此键
-    // （byte-identical：C# v_call 发 `Split$1` 非 `Split`）。对 unique 方法 arity 键不存在 → 退回 bare，
-    // 6 个已 byte-identical 包不受影响（其调用皆 unique 方法）。
-
-
-    // add-type-based-overloads + add-params-varargs：按实参类型解析重载调用，返回选中 MethodSymbol（含 RegKey）。
-    // 行为保持：单 arity 候选 → 直选（不做类型 applicability，镜像旧 arity-only）；同 arity ≥2 → 类型决议。
-    // D4：非 params 精确 arity 重载恒优先于任何 params 候选 —— byArity 只收 ParamsFrom<0 的候选，
-    // 无该类匹配（na==0）时才落到 _resolveParamsOverload。
-    // null = 无匹配（调用方走原 undefined/no-method 诊断）或歧义（已报 E0425）。
-
-    // add-params-varargs D4：params 重载决议（仅当无非 params 精确 arity 匹配时调用）。
-    // 优先级：normal form（恰 ParamsFrom+1 个实参、末位已是目标数组类型，直接透传不打包）>
-    // expanded form 最具体 element type（非 object 胜 object；每层内部 >1 候选 → 歧义）。
-    // 返回 null = 无 params 候选可用（调用方落回旧 bare 兜底或 undefined 诊断）。
-
-    // 沿 base 链聚合所有源名为 name 的方法，按 RegKey 去重（most-derived 优先 → override 取派生，
-    // 不同签名重载全留）。镜像 _findMethod 的 base/Object 行走。
-
 }

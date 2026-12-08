@@ -92,9 +92,35 @@ void test_base_close_default_is_noop() {
     s.Close();
 }
 
+class TrackingStream : Stream {
+    public int CloseCount;
+    public TrackingStream() { this.CloseCount = 0; }
+    public override void Close() { this.CloseCount = this.CloseCount + 1; }
+}
+
 [Test]
 void test_seek_origin_constants() {
     Assert.Equal(0, SeekOrigin.Begin);
     Assert.Equal(1, SeekOrigin.Current);
     Assert.Equal(2, SeekOrigin.End);
+}
+
+[Test]
+void test_stream_implements_idisposable_and_using_delegates_to_close() {
+    TrackingStream ts = new TrackingStream();
+    Assert.True((object)ts is IDisposable);
+    {
+        using Stream s = ts;
+        Assert.Equal(0, ts.CloseCount);
+    }
+    Assert.Equal(1, ts.CloseCount);
+
+    bool closedAfterUsing = false;
+    {
+        using var ms = new MemoryStream(new byte[] { (byte)7, (byte)8 });
+        Assert.Equal(7, ms.ReadByte());
+        ms.Close();
+        closedAfterUsing = true;
+    }
+    Assert.True(closedAfterUsing);
 }

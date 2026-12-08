@@ -129,6 +129,11 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
             }
             // lambda 捕获钩子（port-z42c-closures）：域内未声明而外层命中 → 记捕获 + BoundCapturedIdent
             if (this._tc._lambdaActive && !this._tc._lambdaLocals.ContainsKey(id.Name)) {
+                if (MustDisposeCheck.IsMustDispose(env.Symbols, t) || env.IsUsingResource(id.Name)) {
+                    this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                        "cannot capture `[MustDispose]` variable `" + id.Name
+                        + "` in a lambda or local function — it would outlive its `using` scope", id.Span);
+                }
                 int ci = 0;
                 int hit = 0 - 1;
                 while (ci < this._tc._lambdaCapCount) {
@@ -328,6 +333,10 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
             //   · 静态字段：VM 没有 RefKind::Static（要支持需新增 opcode 0xA3，属独立变更）
             //   · 字面量 / 调用结果等非左值
             if (!ra.IsVarDecl) { this._chkRefArgLvalue(inner, ra.Span); }
+            if (MustDisposeCheck.IsMustDispose(env.Symbols, inner.Type())) {
+                this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                    "cannot pass `[MustDispose]` value of type `" + Z42Type.DiagName(inner.Type()) + "` by `ref`", ra.Span);
+            }
             // simplify-ref-parameters：被 `ref` 取址的无 init 局部 → 回头补 `default(T)` 初始化器。
             // 复用既有的 BoundDefault 发射路径（blob struct 走零初始化 arena、bool/整数/浮点各自零值、
             // 引用类型 null），发射层无需任何新代码。
@@ -349,10 +358,15 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
 
     private BoundExpr _bindArrayInit(ArrayInitExpr ai, TypeEnv env) {
             Z42Type elem = env.ResolveType(ai.Elem);
+            MustDisposeCheck.CheckDisallowedSlot(this._tc._diags, env.Symbols, elem, "array element", Z42Type.DiagName(elem), ai.Elem.Span);
             BoundExpr[] elems = new BoundExpr[ai.ElemCount];
             int bi = 0;
             while (bi < ai.ElemCount) {
                 BoundExpr be = this._bindExpr(ai.Elems[bi], env);
+                if (!MustDisposeCheck.IsMustDispose(env.Symbols, elem) && MustDisposeCheck.IsMustDispose(env.Symbols, be.Type())) {
+                    this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                        "cannot store `[MustDispose]` value of type `" + Z42Type.DiagName(be.Type()) + "` in an array", ai.Elems[bi].Span);
+                }
                 elems[bi] = this._tc.BoxIfNeeded(be, elem);   // add-primitive-value-boxing: object[] 整数元素装箱
                 elems[bi] = this._tc.ConvertIfNeeded(elems[bi], elem, env.Symbols);   // tighten-implicit-conversions: 数组元素拓宽表示转换；add-user-conversions
                 bi = bi + 1;
@@ -363,6 +377,7 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
     private BoundExpr _bindArrayNew(ArrayNewExpr an, TypeEnv env) {
             BoundExpr size = this._bindExpr(an.Size, env);
             Z42Type elem = env.ResolveType(an.Elem);
+            MustDisposeCheck.CheckDisallowedSlot(this._tc._diags, env.Symbols, elem, "array element", Z42Type.DiagName(elem), an.Elem.Span);
             BoundArrayNew ban = new BoundArrayNew(size, PrimModel.SurfaceName(elem.Name()), new Z42ArrayType(elem), an.Span);
             // fix-generic-array-value-zero-init（方案 C）：元素是泛型形参 → 解析 (kind, index)，
             // 镜像 _bindDefault（方法级就近优先，否则类级）。VM 据此对值类型 T 产零值而非 Null。
@@ -452,6 +467,10 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
             } else {
                 InterpHole hp = p as InterpHole;
                 BoundExpr inner = this._bindExpr(hp.Inner, env);
+                if (MustDisposeCheck.IsMustDispose(env.Symbols, inner.Type())) {
+                    this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                        "cannot format `[MustDispose]` value of type `" + Z42Type.DiagName(inner.Type()) + "` directly in string interpolation", hp.Span);
+                }
                 bparts[i] = new BoundInterpHole(inner, hp.Span);
             }
             i = i + 1;
@@ -480,6 +499,15 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
         Z42Type rt = right.Type();
         if ((lt is Z42ErrorType) || (rt is Z42ErrorType)) {
             return new BoundBinary(op, left, right, new Z42ErrorType(), sp);
+        }
+        bool allowNullCmp = op == "==" || op == "!=";
+        if (MustDisposeCheck.IsMustDispose(env.Symbols, lt) && (!(left is BoundIdent) || !allowNullCmp || !(right is BoundLitNull))) {
+            this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                "cannot use `[MustDispose]` value of type `" + Z42Type.DiagName(lt) + "` in binary operator `" + op + "`", left.Span);
+        }
+        if (MustDisposeCheck.IsMustDispose(env.Symbols, rt) && (!(right is BoundIdent) || !allowNullCmp || !(left is BoundLitNull))) {
+            this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                "cannot use `[MustDispose]` value of type `" + Z42Type.DiagName(rt) + "` in binary operator `" + op + "`", right.Span);
         }
         // 字符串拼接特例（任一侧 string）：先于查表，镜像 C# CheckBinary 前置。
         // unify-value-types Phase 1：经 PrimModel.Canon 归一（翻转后 string→Z42ClassType(String)，

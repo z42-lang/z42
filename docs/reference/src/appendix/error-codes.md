@@ -243,6 +243,8 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 | E0509 | `propertyof(T.P)` 的目标不是属性：不存在（含跨包访问器回落后仍无 `get_P`/`set_P`）、其实是字段（诊断给出 `fieldof(T.P)` 写法）。诊断列出该类型上可用的属性名 | ✅ TypeOpTyper.z42（`_bindFieldOfExpr`） | `propertyof(Logger.Nope)`、`propertyof(Logger.Level)`（Level 是字段） |
 | E0510 | union 的 `switch` 遗漏一个或多个分支，或遗漏分支的一些载荷值 | ✅ UnionCoverage.z42 | 只匹配 `ReadResult.End` 的 `switch` 漏掉 `ReadResult.Bytes(_)` |
 | E0511 | union 载荷形成无限大小的内联值环，或布局超过可表示的字节数 | ✅ StubCollector.Union.z42 | `union Tree { Empty, Child(Tree) }` |
+| E0512 | `[MustDispose]` 标注形态或目标不合法：贴在 `class` / `struct` 以外的声明（方法 / 字段 / 属性 / 形参 / `interface` / `enum` / `delegate`）上、传入了实参或类型实参、或同一声明重复贴了多个 `[MustDispose]` | ✅ `DeclEnforcer.MustDispose.z42`（常量 `MustDisposeMalformed`） | `[MustDispose] void F() { }`、`[MustDispose("x")] class G { }` |
+| E0513 | `[MustDispose]` 值未由 `using` 语句直接接管或发生逃逸：表达式结果被裸丢弃、赋给非 `using` 局部变量或模式变量、对 `using` 变量重新赋值、存入字段 / 属性 / 索引器 / 数组 / 元组 / 泛型类型实参、作为方法 / 委托 / 局部函数形参或调用实参传递、向上转型擦除为 `object` 或接口（如 `IDisposable`）、在未绑定进 `using` 的临时表达式上直接访问成员、被 lambda / 局部函数 / 方法组捕获、或从函数中 `return` 已受 `using` 管辖的局部变量或 `this`（工厂方法直接 `return new Guard(...)` 或转发新构造实例合法） | ✅ `MustDisposeCheck.z42`、`MemberCollector.z42`、`SymbolCollector.z42`、`TypeChecker.z42`、`StmtBinder.z42`、`AssignTyper.z42`、`ExprTyper.z42`、`ExprTyper.Funcref.z42`、`TypeOpTyper.z42`、`MemberResolver.z42`、`MemberResolver.Generic.z42`（常量 `MustDisposeViolation`） | `var g = MakeGuard();`、`MakeGuard();`、`using IDisposable d = MakeGuard();` |
 
 ### `[Forward]` 转发生成（⚠️ 常量名与实际发射不符，以本表为准）
 

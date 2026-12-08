@@ -43,6 +43,12 @@ public sealed class TypeOpTyper {
             Z42Type target = env.ResolveType(cx.Type);
             this._tc._chkTypeRef(target, env, cx.Type.Span);   // enforce-class-access：cast 目标类型引用
             this._tc.ChkAmbiguousBareNameT(env.Symbols, cx.Type, cx.Type.Span);   // add-bare-name-ambiguity-diagnostic：E0456
+            if (MustDisposeCheck.IsMustDispose(env.Symbols, operand.Type())
+                && (!(target is Z42ErrorType) && (!MustDisposeCheck.IsMustDispose(env.Symbols, target) || !(operand is BoundIdent)))) {
+                this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                    "cannot cast `[MustDispose]` value of type `" + Z42Type.DiagName(operand.Type())
+                    + "` to `" + Z42Type.DiagName(target) + "`", cx.Span);
+            }
             // add-user-conversions：显式 (T)x 接受 implicit 与 explicit 用户转换 → lower 成 op_Implicit/op_Explicit 调用。
             // 数值/引用 cast（非用户转换）维持 BoundConvert，codegen 不变。
             ConvResult ur = Conversion.Classify(operand.Type(), target, env.Symbols);
@@ -84,6 +90,12 @@ public sealed class TypeOpTyper {
             Z42Type asTarget = env.ResolveType(ax.Type);
             this._tc._chkTypeRef(asTarget, env, ax.Type.Span);   // enforce-class-access：as 目标类型引用
             this._tc.ChkAmbiguousBareNameT(env.Symbols, ax.Type, ax.Type.Span);   // add-bare-name-ambiguity-diagnostic：E0456
+            if (MustDisposeCheck.IsMustDispose(env.Symbols, operand.Type())
+                && (!(asTarget is Z42ErrorType) && (!MustDisposeCheck.IsMustDispose(env.Symbols, asTarget) || !(operand is BoundIdent)))) {
+                this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                    "cannot convert `[MustDispose]` value of type `" + Z42Type.DiagName(operand.Type())
+                    + "` with `as " + Z42Type.DiagName(asTarget) + "`", ax.Span);
+            }
             ConvResult ur = Conversion.Classify(operand.Type(), asTarget, env.Symbols);
             if (this._rejectImpossibleCast(ur, operand.Type(), asTarget, env.Symbols, "`as` never succeeds", ax.Span)) {
                 return new BoundError("impossible as", new Z42ErrorType(), ax.Span);
@@ -591,6 +603,11 @@ public sealed class TypeOpTyper {
 
     internal BoundExpr _bindIsExpr(IsExpr ix, TypeEnv env) {
             BoundExpr operand = this._et._bindExpr(ix.E, env);
+            if (MustDisposeCheck.IsMustDispose(env.Symbols, operand.Type()) && !(operand is BoundIdent)) {
+                this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                    "temporary `[MustDispose]` value of type `" + Z42Type.DiagName(operand.Type())
+                    + "` must be bound in a `using` statement", ix.Span);
+            }
             if (ix.BindName == "") {
                 BoundPattern branch = this._tc._pattern.TryBindUnionCase(ix.Type, null, 0, operand.Type(), env, ix.Span);
                 if (branch != null) { return new BoundIsPatternExpr(operand, branch, ix.Span); }
@@ -616,6 +633,11 @@ public sealed class TypeOpTyper {
     // `x is <structural pattern>`（模式匹配核心 A1）：绑定模式（同 env，绑定漏入 true 分支，同 _bindIf 语义）。
     internal BoundExpr _bindIsPatternExpr(IsPatternExpr ix, TypeEnv env) {
             BoundExpr operand = this._et._bindExpr(ix.E, env);
+            if (MustDisposeCheck.IsMustDispose(env.Symbols, operand.Type()) && !(operand is BoundIdent)) {
+                this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                    "temporary `[MustDispose]` value of type `" + Z42Type.DiagName(operand.Type())
+                    + "` must be bound in a `using` statement", ix.Span);
+            }
             BoundPattern pat = this._tc._pattern.Bind(ix.Pat, operand.Type(), env);
             return new BoundIsPatternExpr(operand, pat, ix.Span);
     }
