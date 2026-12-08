@@ -142,6 +142,7 @@ public sealed class ExportedClassZ {
     // Append fields to preserve the bootstrap seed's existing field offsets.
     public bool             IsAbstract;
     public string[]         ConstructedInterfaces;
+    public bool             IsMustDispose;
     public ExportedClassZ(string name, bool hasBase, string baseName,
                           ExportedFieldZ[] fields, int fieldCount,
                           ExportedMethodZ[] methods, int methodCount,
@@ -160,6 +161,7 @@ public sealed class ExportedClassZ {
         this.IsDeprecated = false; this.DeprecationMsg = "";
         this.TypeParamConstraints = null; this.TpConstraintCount = 0;   // add-associated-types PR-1（reconcile 后赋值）
         this.AssocBindingNames = new string[0]; this.AssocBindingTypeNames = new string[0]; this.AssocBindingCount = 0;
+        this.IsMustDispose = false;
     }
 }
 

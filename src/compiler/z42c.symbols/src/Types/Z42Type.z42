@@ -202,6 +202,7 @@ public sealed class Z42ClassType : Z42Type {
     private string _canon; private int _code;
     // Generic base template bound in the declaring compilation unit.
     public Z42InstantiatedType BoundBaseInstance;
+    public bool IsMustDispose;
     // add-associated-types PR-3：登记一条关联类型绑定（`type Item = int;`）。
     public void AddAssocBinding(string name, string typeName) {
         if (this.AssocBindingCount == this.AssocBindingNames.Length) {
@@ -250,6 +251,7 @@ public sealed class Z42ClassType : Z42Type {
         this.IsImported = false;
         this.Visibility = "public";
         this.IsDeprecated = false; this.DeprecationMsg = "";
+        this.IsMustDispose = false;
     }
 
     // unify-value-types Phase 1 阶段 3（消灭 Z42PrimType）：内建基元/string/object 的**轻量合成**

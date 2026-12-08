@@ -17,7 +17,7 @@
 
 | kind | 判定 | 处理 |
 |---|---|---|
-| **Directive** | `IsDirectiveAttr`：`Native` / `Suppress` / `Deprecated` / `Record`（HandlerRegistry.z42（`IsDeprecatedDirective`））| 靠**名字**识别，不需要用户建 backing 类；不合成反射工厂 |
+| **Directive** | `IsDirectiveAttr`：`Native` / `Suppress` / `Deprecated` / `Record` / `MethodImpl` / `MustDispose`（`HandlerRegistry.z42`）| 靠**名字**识别，不需要用户建 backing 类；不合成反射工厂 |
 | **Handler** | `IsModuleInitHandler`：`[ModuleInit]` | 编译器内建，聚合成包级产物 |
 | **StoreMeta** | 其余全部（含测试家族 `[Test]` 等，类在 z42.harness `TestAttributes.z42`） | 按 D8 后缀约定展开成 `<name>Attribute` 类，合成反射工厂 |
 
@@ -25,7 +25,7 @@
 `AttributeSynth._synthFactory` 的 `new <cls>(args)` 与 `ClassDescBuilder` 的 `IrAttrRef` 类型名
 两处消费。directive / handler **豁免后缀**，也不走这条路。
 
-> Directive 里 `Suppress` 是纯编译期的，`Deprecated` / `Record` / `Native` 则各自有持久化。
+> Directive 里 `Suppress` 是纯编译期的，`Deprecated` / `Record` / `Native` / `MustDispose` 则各自有持久化。
 > 「归 directive」只保证 `KindOf != StoreMeta`（⇒ 不合成反射工厂），不代表不写产物。
 
 ## Factory thunk：活实例不依赖 Activator / Invoke
@@ -102,6 +102,7 @@ attr-ref 块存的是两个字符串引用，所以**任何**「每个成员一�
 | `$IfaceNull` | **类级**（接口的 TYPE 记录）| 接口成员的 `?` 标记 |
 | `$IfaceByRef` / `$IfaceRefSig` | **类级**（接口的 TYPE 记录） | 接口方法的 `ref` 参数和签名完备性 |
 | `$IfaceVariance` | **类级**（接口的 TYPE 记录） | 按类型形参顺序记录方差，`o` 协变、`i` 逆变、`-` 不变 |
+| `$MustDispose` | **类级**（class / struct 的 TYPE 记录） | `[MustDispose]` 强制词法 `using` 消费标记（`TsigReconcile` → `ExportedClassZ.IsMustDispose` → `ImportedSymbolLoader` → `Z42ClassType.IsMustDispose`） |
 
 接口方法的标记使用类级属性。接口成员的签名既不在 SIGS（接口方法没有函数体 ⇒ 没有
 `IrFunction`），也不在字段表里，而在 TYPE 记录的**接口方法块**（`name / ret / pcount /

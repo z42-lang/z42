@@ -135,6 +135,7 @@
         - [NotSupportedException](stdlib/core.NotSupportedException.md)
         - [NullReferenceException](stdlib/core.NullReferenceException.md)
         - [ObjectDisposedException](stdlib/core.ObjectDisposedException.md)
+        - [OperationCanceledException](stdlib/core.OperationCanceledException.md)
         - [OutOfMemoryException](stdlib/core.OutOfMemoryException.md)
         - [OverflowException](stdlib/core.OverflowException.md)
         - [PlatformNotSupportedException](stdlib/core.PlatformNotSupportedException.md)

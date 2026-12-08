@@ -5,7 +5,7 @@
 // UdpClient / TlsClient / WebSocket* / HttpClient / HttpServer / TextReader / TextWriter）
 // **一个都不在其中**，于是「纯名义」的 `using` 对它们全都报 E0498。本批把那 10 个补上了。
 //
-// ⚠️ 本夹具只覆盖 `z42.io`（`TextReader`/`TextWriter`）—— 单文件 e2e 只链一部分库，
+// ⚠️ 本夹具只覆盖 `z42.io`（`Stream`/`TextReader`/`TextWriter`）—— 单文件 e2e 只链一部分库，
 // `z42.net` 的类型在这里不可见（E0443）。net 那 8 个类型由「z42.net 自身能编过」+
 // 语义层单测覆盖（补基表后满足性校验会对每个类型跑一次）。
 // ⚠️ 只验「编得过」就够 —— 真开 socket 会让夹具依赖网络。可 dispose 的判定是**编译期**的，
@@ -22,13 +22,17 @@ void _textWriterIsUsable(TextWriter w) {
     using var ww = w;
 }
 
-
-
-
+void _streamIsUsable(Stream s) {
+    using var ss = s;
+}
 
 void Main() {
     // 传 null 进去：`using` 的 null 判会跳过 Dispose ⇒ 不碰网络也能验编译 + 运行两侧。
     _textReaderIsUsable(null);
     _textWriterIsUsable(null);
-    Assert.Equal(1, 1);
+    _streamIsUsable(null);
+    using (var ms = new MemoryStream()) {
+        ms.WriteByte(42);
+        Assert.Equal(1, (int)ms.Length);
+    }
 }

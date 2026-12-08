@@ -48,20 +48,24 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
                     + rt.Name() + "` does not — declare `: IDisposable` on it (a `Dispose()` method alone is not enough)",
                     sp);
             }
-            // 资源变量：有声明就用用户的名字/类型，否则合成一个（span 起始偏移唯一化，防嵌套撞名）。
+            // 资源变量：有声明且非丢弃符 `_` 就用用户的名字/类型，否则合成唯一局部名（span 起始偏移唯一化，防嵌套/多个 `using var _ =` 撞槽）。
             TypeExpr rty = us.HasDecl ? us.Type : new NamedType("var", new TypeExpr[0], 0, sp);
-            string rname = us.HasDecl ? us.Name : ("__u_" + sp.Start.ToString());
-            Stmt declR = new VarDeclStmt(rty, rname, us.Init, sp);
-            // finally { if (r != null) { r.Dispose(); } }
+            string rname = (us.HasDecl && us.Name != "_") ? us.Name : ("__u_" + sp.Start.ToString());
+            VarDeclStmt declR = new VarDeclStmt(rty, rname, us.Init, sp);
+            this._tc._usingResourceDecl = declR;
+            // finally { if (r != null) { r.Dispose(); } }（值类型永不为 null，直接 r.Dispose()，免触发 E0483）
             //
-            // null 判是**必须**的（C# 口径「null 则跳过 Dispose」）：少了它，`using (MaybeNull())`
+            // 引用类型 null 判是**必须**的（C# 口径「null 则跳过 Dispose」）：少了它，`using (MaybeNull())`
             // 会在 finally 里空引用崩，而那会**盖掉 try 体里的真异常** —— 比泄漏更难查。
-            Expr notNull = new BinaryExpr("!=", new IdentExpr(rname, sp), new NullLitExpr(sp), sp);
             Expr disposeCall = new CallExpr(new MemberExpr(new IdentExpr(rname, sp), ProtocolNames.Dispose, sp), new Expr[0], 0, sp);
             Stmt[] dstmts = new Stmt[1];
             dstmts[0] = new ExprStmt(disposeCall, sp);
             Stmt disposeBlock = new BlockStmt(dstmts, 1, sp);
-            Stmt fin = new IfStmt(notNull, disposeBlock, false, disposeBlock, sp);
+            Stmt fin = disposeBlock;
+            if (!TypeFacts.IsNonNullableValueType(rt)) {
+                Expr notNull = new BinaryExpr("!=", new IdentExpr(rname, sp), new NullLitExpr(sp), sp);
+                fin = new IfStmt(notNull, disposeBlock, false, disposeBlock, sp);
+            }
             Stmt tryStmt = new TryCatchStmt(rest, new CatchClause[0], 0, true, fin, sp);
             Stmt[] blockStmts = new Stmt[2];
             blockStmts[0] = declR;
@@ -430,6 +434,12 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
             if (r.HasValue) {
                 // add-target-typed-new：`return new()` 以函数返回类型为目标。
                 BoundExpr val = this._tc._expr.BindWithTarget(r.Value, ret, env);
+                if (MustDisposeCheck.IsMustDispose(env.Symbols, val.Type()) && StmtBinder._escapesBoundMustDisposeVar(val)) {
+                    this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                        "cannot return `[MustDispose]` variable of type `" + Z42Type.DiagName(val.Type())
+                        + "` — a `using` resource is disposed when its scope exits; only a newly constructed `[MustDispose]` value may be returned from a factory",
+                        r.Value.Span);
+                }
                 val = this._tc.ConvertInterfaceVariance(val, ret, env.Symbols);
                 this._tc.CheckImplicitConvert(val, ret, env.Symbols, r.Value.Span, "return");   // tighten-implicit-conversions：窄化→E0439 / 常量在范围内例外
                 val = this._tc.BoxIfNeeded(val, ret);   // add-primitive-value-boxing: return 整数→object/接口 装箱
@@ -439,7 +449,35 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
             return new BoundReturn(false, new BoundLitNull(new Z42VoidType(), r.Span), r.Span);
     }
 
+    internal static bool _escapesBoundMustDisposeVar(BoundExpr e) {
+        if (e == null) { return false; }
+        if (e is BoundIdent) {
+            string nm = (e as BoundIdent).Name;
+            return nm.IndexOf('$') < 0;
+        }
+        if (e is BoundCapturedIdent) { return true; }
+        if (e is BoundConvert) { return StmtBinder._escapesBoundMustDisposeVar((e as BoundConvert).E); }
+        if (e is BoundCast) { return StmtBinder._escapesBoundMustDisposeVar((e as BoundCast).E); }
+        if (e is BoundBox) { return StmtBinder._escapesBoundMustDisposeVar((e as BoundBox).E); }
+        if (e is BoundSeqExpr) { return StmtBinder._escapesBoundMustDisposeVar((e as BoundSeqExpr).Value); }
+        if (e is BoundConditional) {
+            BoundConditional c = e as BoundConditional;
+            return StmtBinder._escapesBoundMustDisposeVar(c.Then) || StmtBinder._escapesBoundMustDisposeVar(c.Else);
+        }
+        if (e is BoundSwitchExpr) {
+            BoundSwitchExpr sw = e as BoundSwitchExpr;
+            int i = 0;
+            while (i < sw.ArmCount) {
+                if (StmtBinder._escapesBoundMustDisposeVar(sw.Arms[i].Body)) { return true; }
+                i = i + 1;
+            }
+        }
+        return false;
+    }
+
     private BoundStmt _bindVarDecl(VarDeclStmt v, TypeEnv env, Z42Type ret) {
+            bool isUsingRes = this._tc._usingResourceDecl != null && v == this._tc._usingResourceDecl;
+            if (isUsingRes) { this._tc._usingResourceDecl = null; }
             BoundExpr init = null;
             if (v.Init is LambdaExpr) {                              // lambda + 显式 Func 类型 → expected 推导
                 Z42Type declared = env.ResolveType(v.Type);          // `var` → Unknown，自然跳过
@@ -471,7 +509,8 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
                 init = this._tc.ConvertInterfaceVariance(init, vt, env.Symbols);
                 this._tc.CheckImplicitConvert(init, vt, env.Symbols, v.Init.Span, "var-decl");
             }
-            this._tc.DefineLocal(env, v.Name, vt, v.Span);
+            if (isUsingRes) { this._tc.DefineUsingLocal(env, v.Name, vt, v.Span); }
+            else { this._tc.DefineLocal(env, v.Name, vt, v.Span); }
             init = this._tc.BoxIfNeeded(init, vt);   // add-primitive-value-boxing: 整数→object/接口 装箱
             init = this._tc.ConvertIfNeeded(init, vt, env.Symbols);   // tighten-implicit-conversions: 拓宽表示转换插 ConvertInstr；add-user-conversions: 用户 implicit
             BoundVarDeclStmt bvd = new BoundVarDeclStmt(v.Name, vt, init, v.Span);
@@ -511,7 +550,12 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
             lscope.FnLocals = null;   // 同 _bindLambda：形参不登记进外层的表
             lscope.MarkFnBoundary();   // forbid-local-shadowing：局部函数是独立函数体，形参 / 体内局部可遮蔽外层名字（C# 8）
             int lpi = 0;
-            while (lpi < lmd.ParamCount) { lscope.DefineParam(lmd.Params[lpi].Name, env.ResolveType(lmd.Params[lpi].Type), lmd.Params[lpi].Span); lpi = lpi + 1; }
+            while (lpi < lmd.ParamCount) {
+                Z42Type lpt = env.ResolveType(lmd.Params[lpi].Type);
+                MustDisposeCheck.CheckDisallowedSlot(this._tc._diags, env.Symbols, lpt, "parameter", lmd.Params[lpi].Name, lmd.Params[lpi].Type.Span);
+                lscope.DefineParam(lmd.Params[lpi].Name, lpt, lmd.Params[lpi].Span);
+                lpi = lpi + 1;
+            }
             // 捕获分析（复用 lambda 机制）：体内引用外层非参变量 → BoundCapturedIdent + 记 _lambdaCaps。
             bool savedActive = this._tc._lambdaActive; StrMap savedLocals = this._tc._lambdaLocals;
             BoundCapture[] savedCaps = this._tc._lambdaCaps; int savedCapCount = this._tc._lambdaCapCount;
@@ -522,6 +566,7 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
             while (lpi < lmd.ParamCount) { this._tc._lambdaLocals.Put(lmd.Params[lpi].Name, lscope.LookupVar(lmd.Params[lpi].Name)); lpi = lpi + 1; }
             this._tc._lambdaCaps = new BoundCapture[2]; this._tc._lambdaCapCount = 0;
             Z42Type lret = env.ResolveType(lmd.RetType);
+            MustDisposeCheck.CheckContained(this._tc._diags, env.Symbols, lret, lmd.RetType.Span);
             BoundStmt lbody = this._bindStmt(lmd.Body, lscope, lret);
             BoundCapture[] lcaps = new BoundCapture[this._tc._lambdaCapCount];
             for (int lci = 0; lci < this._tc._lambdaCapCount; lci = lci + 1) {
@@ -587,7 +632,14 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
 
     // ── IStmtVisitor<BoundStmt, StmtCtx>（方法序 = 接口声明序；体从旧 if-is 阶梯逐字搬移）──
     public BoundStmt VisitExprStmt(ExprStmt n, StmtCtx d) {
-        return new BoundExprStmt(this._tc._expr._bindExpr(n.E, d.Env), n.Span);
+        BoundExpr e = this._tc._expr._bindExpr(n.E, d.Env);
+        if (!(e is BoundAssign) && MustDisposeCheck.IsMustDispose(d.Env.Symbols, e.Type())) {
+            this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                "value of `[MustDispose]` type `" + Z42Type.DiagName(e.Type())
+                + "` cannot be discarded — bind it in a `using` statement (`using var _ = ...;`)",
+                n.Span);
+        }
+        return new BoundExprStmt(e, n.Span);
     }
     public BoundStmt VisitLocalFunctionStmt(LocalFunctionStmt n, StmtCtx d) { return this._bindLocalFunction(n, d.Env, d.Ret); }
     public BoundStmt VisitVarDeclStmt(VarDeclStmt n, StmtCtx d) {
@@ -666,6 +718,7 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
             if (lam.Params[i].HasType) { pt = env.ResolveType(lam.Params[i].Type); }
             else if (i < expected.ParamCount) { pt = expected.ParamTypes[i]; }
             ptypes[i] = pt;
+            MustDisposeCheck.CheckDisallowedSlot(this._tc._diags, env.Symbols, pt, "lambda parameter", pnames[i], lam.Params[i].Span);
             lenv.DefineParam(pnames[i], pt, lam.Params[i].Span);
             i = i + 1;
         }
@@ -692,7 +745,22 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
         BoundExpr exprBody = null;
         BoundStmt blockBody = null;
         if (lam.HasBlock) { blockBody = this._bindStmt(lam.BlockBody, lenv, expected.Ret); }
-        else { exprBody = this._tc._expr._bindExpr(lam.ExprBody, lenv); }
+        else {
+            exprBody = this._tc._expr._bindExpr(lam.ExprBody, lenv);
+            if (exprBody != null && MustDisposeCheck.IsMustDispose(lenv.Symbols, exprBody.Type())) {
+                if (StmtBinder._escapesBoundMustDisposeVar(exprBody)) {
+                    this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                        "cannot return `[MustDispose]` variable from lambda — a `using` resource is disposed when its scope exits",
+                        lam.ExprBody.Span);
+                } else if (!(expected.Ret is Z42UnknownType) && !(expected.Ret is Z42ErrorType)
+                           && !MustDisposeCheck.IsMustDispose(lenv.Symbols, expected.Ret)) {
+                    this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+                        "lambda body produces `[MustDispose]` type `" + Z42Type.DiagName(exprBody.Type())
+                        + "` which cannot be converted to or discarded as `" + Z42Type.DiagName(expected.Ret) + "`",
+                        lam.ExprBody.Span);
+                }
+            }
+        }
         this._tc._loopDepth = savedLoopDepth; this._tc._switchDepth = savedSwitchDepth;
         int thisCapCount = this._tc._lambdaCapCount;
         BoundCapture[] caps = new BoundCapture[thisCapCount];

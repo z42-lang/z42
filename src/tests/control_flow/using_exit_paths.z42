@@ -129,6 +129,26 @@ void _twoScoped() {
     using var b = new Order("b");
 }
 
+[MustDispose]
+class MustOrder : IDisposable {
+    public string Tag;
+    public MustOrder(string tag) { this.Tag = tag; }
+    public static MustOrder Open(string tag) { return new MustOrder(tag); }
+    public void Dispose() { Order.Log = Order.Log + this.Tag; }
+}
+
+void _stackedWildcardMustDispose() {
+    Order.Log = "";
+    _twoWildcards();
+    // 连续两个 `using var _ = ...` 必须分配独立槽位并按逆序释放（"yx"）。
+    Assert.Equal("yx", Order.Log);
+}
+
+void _twoWildcards() {
+    using var _ = MustOrder.Open("x");
+    using var _ = MustOrder.Open("y");
+}
+
 // ── null 目标：跳过 Dispose，且不掩盖真异常 ─────────────────────────────────
 
 void _nullTargetSkipped() {
@@ -151,6 +171,7 @@ void Main() {
     _fiveExitPaths();
     _allFourForms();
     _releaseOrderIsReverse();
+    _stackedWildcardMustDispose();
     _nullTargetSkipped();
     _nestedBothDispose();
 }

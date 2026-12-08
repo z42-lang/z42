@@ -1,0 +1,133 @@
+// `[MustDispose]` 类型的语义判据与声明位检查。
+// 本地与跨包（`$MustDispose` 哨兵 → `ExportedClassZ.IsMustDispose`）统一归结到 `Z42ClassType.IsMustDispose`，
+// 符号收集期与类型检查期共用本类的两个纯谓词，不复制判据。
+namespace Z42.Symbols;
+
+using Z42.Core;
+
+public static class MustDisposeCheck {
+    // `t` 本身是否为 `[MustDispose]` 类型（含泛型实例化及派生自 `[MustDispose]` 基类的子类）。
+    public static bool IsMustDispose(SymbolTable symbols, Z42Type t) {
+        if (t == null) { return false; }
+        Z42ClassType ct = null;
+        if (t is Z42ClassType) { ct = t as Z42ClassType; }
+        else if (t is Z42InstantiatedType) { ct = (t as Z42InstantiatedType).Def; }
+        if (ct == null) { return false; }
+        int hops = 0;
+        Z42ClassType cur = ct;
+        while (cur != null) {
+            if (cur.IsMustDispose) { return true; }
+            if (symbols == null || !cur.HasBase || cur.BaseName == "") { return false; }
+            cur = symbols.BaseOf(cur);
+            hops = SymbolTable.NextBaseHop(hops);
+        }
+        return false;
+    }
+
+    // `t` 作为复合容器/函数签名时，其内部是否嵌套携带了 `[MustDispose]` 类型（数组元素、泛型类型实参、函数形参）。
+    // 注意：`MyGuard<int>` 自身是 `[MustDispose]`，但其实参 `int` 不是，故本方法返回 null；
+    // `List<MyGuard<int>>` / `MyGuard<int>[]` / `(MyGuard<int>, int)` / `Action<MyGuard>` 返回内层的 `MyGuard` 类型。
+    public static Z42Type FirstContainedMustDispose(SymbolTable symbols, Z42Type t) {
+        if (t == null) { return null; }
+        if (t is Z42ArrayType) {
+            Z42Type elem = (t as Z42ArrayType).Elem;
+            if (MustDisposeCheck.IsMustDispose(symbols, elem)) { return elem; }
+            return MustDisposeCheck.FirstContainedMustDispose(symbols, elem);
+        }
+        if (t is Z42InstantiatedType) {
+            Z42InstantiatedType it = t as Z42InstantiatedType;
+            int i = 0;
+            while (i < it.ArgCount) {
+                Z42Type arg = it.TypeArgs[i];
+                if (MustDisposeCheck.IsMustDispose(symbols, arg)) { return arg; }
+                Z42Type inner = MustDisposeCheck.FirstContainedMustDispose(symbols, arg);
+                if (inner != null) { return inner; }
+                i = i + 1;
+            }
+            return null;
+        }
+        if (t is Z42InstantiatedInterfaceType) {
+            Z42InstantiatedInterfaceType iit = t as Z42InstantiatedInterfaceType;
+            int i = 0;
+            while (i < iit.ArgCount) {
+                Z42Type arg = iit.TypeArgs[i];
+                if (MustDisposeCheck.IsMustDispose(symbols, arg)) { return arg; }
+                Z42Type inner = MustDisposeCheck.FirstContainedMustDispose(symbols, arg);
+                if (inner != null) { return inner; }
+                i = i + 1;
+            }
+            return null;
+        }
+        if (t is Z42FuncType) {
+            Z42FuncType ft = t as Z42FuncType;
+            int i = 0;
+            while (i < ft.ParamCount) {
+                Z42Type pt = ft.ParamTypes[i];
+                if (MustDisposeCheck.IsMustDispose(symbols, pt)) { return pt; }
+                Z42Type innerP = MustDisposeCheck.FirstContainedMustDispose(symbols, pt);
+                if (innerP != null) { return innerP; }
+                i = i + 1;
+            }
+            return MustDisposeCheck.FirstContainedMustDispose(symbols, ft.Ret);
+        }
+        return null;
+    }
+
+    // 禁止出现 `[MustDispose]` 的存储/传递声明位（字段、属性、索引器、形参）。
+    public static void CheckDisallowedSlot(DiagnosticBag diags, SymbolTable symbols, Z42Type t,
+                                           string slotKind, string slotName, Span sp) {
+        if (diags == null || t == null) { return; }
+        if (MustDisposeCheck.IsMustDispose(symbols, t)) {
+            diags.Error(DiagnosticCodes.MustDisposeViolation,
+                slotKind + " `" + slotName + "` cannot have `[MustDispose]` type `" + Z42Type.DiagName(t)
+                + "` — `[MustDispose]` values are strictly lexical to a `using` statement and cannot be stored or passed",
+                sp);
+            return;
+        }
+        MustDisposeCheck.CheckContained(diags, symbols, t, sp);
+    }
+
+    // 允许顶层为 `[MustDispose]`（如工厂方法返回类型、`new Guard<int>()`），但禁止复合容器内嵌 `[MustDispose]`。
+    public static void CheckContained(DiagnosticBag diags, SymbolTable symbols, Z42Type t, Span sp) {
+        if (diags == null || t == null) { return; }
+        Z42Type inner = MustDisposeCheck.FirstContainedMustDispose(symbols, t);
+        if (inner != null) {
+            diags.Error(DiagnosticCodes.MustDisposeViolation,
+                "`[MustDispose]` type `" + Z42Type.DiagName(inner) + "` cannot appear inside `"
+                + Z42Type.DiagName(t) + "` — storing `[MustDispose]` values in arrays, tuples, or generic containers would allow them to escape `using`",
+                sp);
+        }
+    }
+
+    // 隐式流入点（var-decl / return / assign / argument）的 `[MustDispose]` 边界检查；true = 放行，false = 已报错。
+    public static bool CheckImplicitFlow(DiagnosticBag diags, SymbolTable syms, Z42Type from, Z42Type target,
+                                         Span sp, string ctx) {
+        bool fromMd = MustDisposeCheck.IsMustDispose(syms, from);
+        bool toMd = MustDisposeCheck.IsMustDispose(syms, target);
+        if (fromMd) {
+            if (ctx == "argument") {
+                diags.Error(DiagnosticCodes.MustDisposeViolation,
+                    "cannot pass `[MustDispose]` value of type `" + Z42Type.DiagName(from)
+                    + "` as an argument — `[MustDispose]` values must stay in their `using` scope", sp);
+                return false;
+            }
+            if (ctx == "assign") {
+                diags.Error(DiagnosticCodes.MustDisposeViolation,
+                    "cannot assign `[MustDispose]` value of type `" + Z42Type.DiagName(from)
+                    + "` — bind it directly in a `using` statement", sp);
+                return false;
+            }
+            if (!toMd && !(target is Z42ErrorType)) {
+                diags.Error(DiagnosticCodes.MustDisposeViolation,
+                    "cannot convert `[MustDispose]` type `" + Z42Type.DiagName(from) + "` to `"
+                    + Z42Type.DiagName(target) + "` — converting would erase its `[MustDispose]` obligation", sp);
+                return false;
+            }
+        } else if (toMd && ctx == "assign" && !(from is Z42ErrorType)) {
+            diags.Error(DiagnosticCodes.MustDisposeViolation,
+                "cannot assign to `[MustDispose]` target of type `" + Z42Type.DiagName(target) + "`", sp);
+            return false;
+        }
+        return true;
+    }
+}

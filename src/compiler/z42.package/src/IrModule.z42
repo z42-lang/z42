@@ -55,6 +55,18 @@ public static class IrDeprecation {
     }
 }
 
+public static class IrMustDispose {
+    public static string Sentinel = "$MustDispose";
+    public static bool Has(IrAttrRef[] attrs, int count) {
+        int i = 0;
+        while (i < count) {
+            if (attrs[i] != null && attrs[i].TypeName == IrMustDispose.Sentinel) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+}
+
 // `[MethodImpl(MethodImplOptions.…)]` 烘进 `IrFunction.MethodFlags` 的两位（SIGS `method_flags:u8` bit4 / bit5，
 // 运行时 `METHOD_FLAG_NO_INLINING` / `METHOD_FLAG_NO_OPTIMIZATION`）。生产方 HandlerRegistry.MethodImplFlags，
 // 消费方 z42c.optimization：

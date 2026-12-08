@@ -40,6 +40,9 @@ public sealed partial class MemberResolver {
         while (i < call.TypeArgCount) {
             targs[i] = env.ResolveType(call.TypeArgs[i]);
             this._tc._chkTypeRef(targs[i], env, call.TypeArgs[i].Span);
+            if (MustDisposeCheck.IsMustDispose(env.Symbols, targs[i])) {
+                MustDisposeCheck.CheckDisallowedSlot(this._tc._diags, env.Symbols, targs[i], "type argument", Z42Type.DiagName(targs[i]), call.TypeArgs[i].Span);
+            }
             i = i + 1;
         }
         MemberResolver._setMethodTypeArgs(bc, targs, call.TypeArgCount, env);
@@ -93,6 +96,11 @@ public sealed partial class MemberResolver {
             return bc;
         }
         this._tc._constraints.CheckMethod(env, ms, inf.Args, inf.Count, call.Span);
+        int mti = 0;
+        while (mti < inf.Count) {
+            MustDisposeCheck.CheckDisallowedSlot(this._tc._diags, env.Symbols, inf.Args[mti], "type argument", Z42Type.DiagName(inf.Args[mti]), call.Span);
+            mti = mti + 1;
+        }
         if (local) {
             MethodTypeArgSubst.CheckSubstMethodArgs(this._tc, bc, esig, ms.TypeParamNames, inf.Count, inf.Args, env);
         }

@@ -36,6 +36,7 @@ public sealed partial class DeclEnforcer {
         Decl d = this._sc._unwrap(raw);
         this._nvCheck(raw, d, owner, libRequired);
         this._miCheck(raw, d);
+        this._mdCheck(raw, d);
         if (d is ClassDecl) {
             ClassDecl c = d as ClassDecl;
             int j = 0;

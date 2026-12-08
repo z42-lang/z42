@@ -62,6 +62,35 @@ class R : IRes { public void Dispose() { } }
 IRes r = new R();                            // ✅ 经父接口继承
 ```
 
+## 强制词法释放：`[MustDispose]`
+
+普通 `IDisposable` 资源允许存入字段或作为参数传递；若某个作用域守卫类型**绝对不允许脱离词法 `using` 存活**（如结构化并发的作用域守卫），可在 `class` 或 `struct` 声明上贴内建指令 `[MustDispose]`：
+
+```z42
+[MustDispose]
+public sealed class ScopeGuard : IDisposable {
+    public static ScopeGuard Enter() { return new ScopeGuard(); }   // ✅ 工厂返回新建实例
+    public void Ping() { }
+    public void Dispose() { }
+}
+
+void Work() {
+    using var _ = ScopeGuard.Enter();   // ✅ 只要作用域释放，不要名字（可连续叠加多条）
+    using var g = ScopeGuard.Enter();   // ✅ 受当前块 using 管辖，块内可调 g.Ping()
+    g.Ping();
+}
+```
+
+编译器对 `[MustDispose]` 类型静态拒绝一切脱离 `using` 作用域的写法（报 [`E0513`](../appendix/error-codes.md)）：
+
+- 裸丢弃返回值（`ScopeGuard.Enter();`）或绑定到非 `using` 局部变量 / 模式变量（`var g = ScopeGuard.Enter();`）；
+- 对 `using` 变量重新赋值（`g = ...`），或从函数中 `return` 已受 `using` 管辖的变量 / `this`；
+- 存入字段、属性、索引器、数组、元组或作为泛型类型实参（`List<ScopeGuard>`）；
+- 作为函数 / 委托形参或调用实参传递，或向上转型擦除为 `object` / `IDisposable`；
+- 被 lambda、局部函数或方法组捕获，或在未进入 `using` 的临时表达式上直接访问成员（`ScopeGuard.Enter().Ping()`）。
+
+`[MustDispose]` 不接受任何参数，且只能贴在 `class` 或 `struct` 上，否则报 [`E0512`](../appendix/error-codes.md)。跨包导出的 `[MustDispose]` 类型同样受此检查约束。
+
 ## 与 `using` 指令的区分
 
 | 写法 | 是什么 |

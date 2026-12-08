@@ -1,0 +1,71 @@
+// DeclEnforcer 的 `[MustDispose]` 标注位置与形态检查（E0512）。
+// `[MustDispose]` 是内建 directive，仅允许无参贴在 `class` 或 `struct` 声明上。
+namespace Z42.Symbols;
+
+using Z42.Syntax;
+using Z42.Core;
+
+public sealed partial class DeclEnforcer {
+
+    private void _mdCheck(Decl raw, Decl d) {
+        if (raw is AttributedDecl) {
+            AttributedDecl ad = raw as AttributedDecl;
+            bool seen = false;
+            int a = 0;
+            while (a < ad.AttrCount) {
+                Attr at = ad.Attrs[a];
+                if (HandlerRegistry.IsMustDisposeDirective(at.Name)) {
+                    string bad = DeclEnforcer._mdShape(at, d, seen);
+                    seen = true;
+                    if (bad != "") { this._sc.Diags.Error(DiagnosticCodes.MustDisposeMalformed, bad, at.Span); }
+                }
+                a = a + 1;
+            }
+        }
+        if (d is MethodDecl) {
+            MethodDecl md = d as MethodDecl;
+            this._mdCheckParams(md.Params, md.ParamCount);
+        } else if (d is DelegateDecl) {
+            DelegateDecl dd = d as DelegateDecl;
+            this._mdCheckParams(dd.Params, dd.ParamCount);
+        } else if (d is IndexerDecl) {
+            IndexerDecl id = d as IndexerDecl;
+            this._mdCheckParams(id.Params, id.ParamCount);
+        }
+    }
+
+    private void _mdCheckParams(Param[] ps, int count) {
+        int i = 0;
+        while (i < count) {
+            Param p = ps[i];
+            int a = 0;
+            while (a < p.AttrCount) {
+                Attr at = p.Attrs[a];
+                if (HandlerRegistry.IsMustDisposeDirective(at.Name)) {
+                    this._sc.Diags.Error(DiagnosticCodes.MustDisposeMalformed,
+                        "`[MustDispose]` can only be applied to a `class` or `struct` declaration, not to parameter `" + p.Name + "`",
+                        at.Span);
+                }
+                a = a + 1;
+            }
+            i = i + 1;
+        }
+    }
+
+    private static string _mdShape(Attr at, Decl d, bool duplicate) {
+        bool validTarget = (d is ClassDecl) && ((d as ClassDecl).Kind == "class" || (d as ClassDecl).Kind == "struct");
+        if (!validTarget) {
+            return "`[MustDispose]` can only be applied to a `class` or `struct` declaration";
+        }
+        if (duplicate) {
+            return "duplicate `[MustDispose]` attribute on the same type declaration";
+        }
+        if (at.TypeArgCount != 0) {
+            return "`[MustDispose]` does not take type arguments";
+        }
+        if (at.ArgCount != 0) {
+            return "`[MustDispose]` takes no arguments";
+        }
+        return "";
+    }
+}

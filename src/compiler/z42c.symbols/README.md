@@ -17,6 +17,7 @@
 | 派发键 | `DispatchKeys.MangleKey` / `TypeKey` |
 | 常量求值 | `ConstEval.Eval` |
 | 类级访问 | `TypeRefAccess.CheckTypeRef` / `CheckExposure` |
+| `[MustDispose]` 校验 | `DeclEnforcer.MustDispose`（声明形态 E0512）· `MustDisposeCheck`（槽位与逃逸判定 E0513） |
 
 ## 关联文档
 - [semantics README](../z42c.semantics/README.md)（Binding / BoundTree / Validation 留在那边）
