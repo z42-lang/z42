@@ -1,0 +1,69 @@
+// xtask — `check runtime-deps`：校验 interp-only 与 wasm32 发布依赖图不含 cranelift / z42-jit。
+// 同步承接 ci.yml `package-wasm` 的依赖图守门，本地可运行 `xtask check runtime-deps`。
+namespace Z42Xtask;
+
+using Std.Collections;
+using Std.IO;
+
+string[] _runtimeDepsForbiddenLines(string treeOut) {
+    List<string> bad = new List<string>();
+    foreach (var raw in treeOut.Replace("\r\n", "\n").Split("\n")) {
+        if (raw.Contains("cranelift") || raw.Contains("z42-jit")) {
+            bad.Add(raw);
+        }
+    }
+    return bad.ToArray();
+}
+
+int _checkRuntimeDeps() {
+    string root = _root();
+    string runtimeToml = Path.Join(root, "src/runtime/Cargo.toml");
+    string wasmToml = Path.Join(root, "src/toolchain/workload/wasm/platform/Cargo.toml");
+
+    ProcessResult interp = new Process("cargo")
+        .Arg("tree").Arg("--locked").Arg("-p").Arg("z42")
+        .Arg("--manifest-path").Arg(runtimeToml)
+        .Arg("--edges").Arg("normal,build")
+        .Arg("--no-default-features").Arg("--features").Arg("interp-only")
+        .WorkingDirectory(root)
+        .Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Run();
+    if (interp.ExitCode != 0) {
+        ConsoleError.WriteLine("error: cargo tree (interp-only) failed:\n" + interp.Stderr);
+        return 1;
+    }
+
+    ProcessResult wasm = new Process("cargo")
+        .Arg("tree").Arg("--locked")
+        .Arg("--manifest-path").Arg(wasmToml)
+        .Arg("--target").Arg("wasm32-unknown-unknown")
+        .Arg("--edges").Arg("normal,build")
+        .WorkingDirectory(root)
+        .Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Run();
+    if (wasm.ExitCode != 0) {
+        ConsoleError.WriteLine("error: cargo tree (wasm32-unknown-unknown) failed:\n" + wasm.Stderr);
+        return 1;
+    }
+
+    string[] badInterp = _runtimeDepsForbiddenLines(interp.Stdout);
+    string[] badWasm = _runtimeDepsForbiddenLines(wasm.Stdout);
+    if (badInterp.Length > 0 || badWasm.Length > 0) {
+        foreach (var line in badInterp) { ConsoleError.WriteLine("  [interp-only] " + line); }
+        foreach (var line in badWasm) { ConsoleError.WriteLine("  [wasm32]      " + line); }
+        ConsoleError.WriteLine("ERROR: JIT dependency present in interpreter publication graph");
+        return 1;
+    }
+
+    Console.WriteLine("  ✓ runtime-deps: cranelift and z42-jit excluded from interp-only and wasm32 dependency graphs");
+    return 0;
+}
+
+int _selfcheckRuntimeDeps() {
+    string clean = "z42 v0.1.0\n├── z42-core v0.1.0\n└── z42-interp v0.1.0\n";
+    _gateAssert(_runtimeDepsForbiddenLines(clean).Length == 0, "clean interp-only tree passes");
+    string dirtyCranelift = "z42 v0.1.0\n└── cranelift-codegen v0.118.0\n";
+    _gateAssert(_runtimeDepsForbiddenLines(dirtyCranelift).Length == 1, "cranelift dependency is flagged");
+    string dirtyJit = "z42-platform-wasm v0.1.0\n└── z42-jit v0.1.0\n";
+    _gateAssert(_runtimeDepsForbiddenLines(dirtyJit).Length == 1, "z42-jit dependency is flagged");
+    Console.WriteLine("  ✓ runtime-deps scanner: clean tree passes, cranelift and z42-jit flagged");
+    return 0;
+}

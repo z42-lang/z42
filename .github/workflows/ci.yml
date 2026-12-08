@@ -292,33 +292,9 @@ jobs:
 
       - name: Installer smoke (offline, packaged SDK)
         if: steps.refresh.outputs.needed != 'false'
-        # 统一安装脚本（scripts/install-z42.*）对刚打出的 SDK 包跑一遍 `--archive` 离线安装：
-        # 装进临时 home → `z42 --version` → `z42 new` + `z42 run`。第二次安装同一份包必须
-        # 保留安装目录里的非 SDK 内容（workload 等）。网络下载路径由 nightly 发布后的真实 URL 覆盖。
-        shell: bash
-        run: |
-          set -euo pipefail
-          # 装的是上面 `--archive` 出的**发布归档**本身（与 nightly / release 上传的同一个文件）。
-          rid="${{ matrix.platform }}"
-          home="$RUNNER_TEMP/z42-install-home"
-          rm -rf "$home"; mkdir -p "$home/runtimes/keep"
-          if [ "${RUNNER_OS:-}" = "Windows" ]; then
-            archive="$PWD/artifacts/packages/z42-sdk-nightly-${rid}.zip"
-            pwsh -NoProfile -File scripts/install-z42.ps1 -Archive "$archive" -Dest "$home" -NoModifyPath
-            z42="$home/z42.exe"
-          else
-            archive="$PWD/artifacts/packages/z42-sdk-nightly-${rid}.tar.gz"
-            sh scripts/install-z42.sh --archive "$archive" --dest "$home" --no-modify-path
-            z42="$home/z42"
-          fi
-          "$z42" --version | grep -E '^z42 [0-9]'
-          test -d "$home/runtimes/keep" || { echo "error: installer removed non-SDK content"; exit 1; }
-          work="$RUNNER_TEMP/z42-install-work"; rm -rf "$work"; mkdir -p "$work"; cd "$work"
-          env -u Z42_PORTABLE_VM -u Z42_LIBS -u Z42_HOME "$z42" new hello
-          cd hello
-          out=$(env -u Z42_PORTABLE_VM -u Z42_LIBS -u Z42_HOME "$z42" run | tr -d '\r')
-          [ "$out" = "Hello, World!" ] || { echo "error: z42 run printed '$out'"; exit 1; }
-          echo "✓ installed SDK: new + run → Hello, World!"
+        # 统一安装脚本（scripts/install-z42.*）对刚打出的 SDK 归档跑离线安装冒烟：
+        # `--version` → 保留非 SDK 本地状态（runtimes/keep）→ `z42 new` + `z42 run`。
+        run: xtask package installer-smoke --rid "${{ matrix.platform }}" --label nightly
 
       - name: C host links the packaged runtime (static + dynamic)
         # 同一套 R1–R7 C 宿主（test-desktop-cabi 用的那份 r1_r7.c）改链**打出来的 runtime 包**，
@@ -807,17 +783,7 @@ jobs:
       # 发布依赖图不许混进 cranelift；宿主白盒测试的 dev-dependencies 不属于发布产物。
       # 同时检查 interp-only 和真实 wasm 入口，避免目标或 feature 选择掩盖 JIT 依赖。
       - name: Verify cranelift excluded under interp-only
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo tree --locked -p z42 --manifest-path src/runtime/Cargo.toml \
-            --edges normal,build --no-default-features --features interp-only > /tmp/interp-deps.txt
-          cargo tree --locked --manifest-path src/toolchain/workload/wasm/platform/Cargo.toml \
-            --target wasm32-unknown-unknown --edges normal,build > /tmp/wasm-deps.txt
-          if grep -E 'cranelift|z42-jit' /tmp/interp-deps.txt /tmp/wasm-deps.txt; then
-            echo "ERROR: JIT dependency present in interpreter publication graph" >&2
-            exit 1
-          fi
+        run: xtask check runtime-deps
 
       - name: Build wasm platform (pkg-web/ + pkg-nodejs/ via `xtask test app wasm build`)
         shell: bash

@@ -16,6 +16,9 @@ class CiCommand : Command {
         this.AddCommand(new CiSupersedeCommand());
         this.AddCommand(new CiInstallerCheckCommand());
         this.AddCommand(new CiBenchScopeCommand());
+        this.AddCommand(new CiBenchGapCommand());
+        this.AddCommand(new CiVerifyReleaseVersionCommand());
+        this.AddCommand(new CiPublishReleaseCommand());
     }
 }
 
@@ -122,5 +125,35 @@ class CiPublishNightlyCommand : Command {
     public override int Run() {
         try { return _ciPublishNightly(); }
         catch (Exception e) { ConsoleError.WriteLine("nightly publication: " + e.Message); return 1; }
+    }
+}
+
+class CiBenchGapCommand : Command {
+    [Option("git ref of the comparison base (reads constants and namespaces via git)")] public string BaseRef = "";
+    [Option("checked-out directory of the comparison base")] public string BaseDir = "";
+    public CiBenchGapCommand() : base("bench-gap", "detect zbc/zpkg format or stdlib namespace gap between base and PR") {}
+    public override int Run() {
+        try { return _ciBenchGap(_root(), this.BaseRef, this.BaseDir); }
+        catch (Exception e) { ConsoleError.WriteLine("::error::" + e.Message); return 1; }
+    }
+}
+
+class CiVerifyReleaseVersionCommand : Command {
+    [Option("release version to verify against scripts/versions.toml (default: GITHUB_REF refs/tags/v*)")]
+    public string Version = "";
+    public CiVerifyReleaseVersionCommand() : base("verify-release-version", "verify release tag/input matches scripts/versions.toml [project].version") {}
+    public override int Run() {
+        try { return _ciVerifyReleaseVersion(_root(), this.Version); }
+        catch (Exception e) { ConsoleError.WriteLine("verify-release-version: " + e.Message); return 1; }
+    }
+}
+
+class CiPublishReleaseCommand : Command {
+    [Argument("release version (without leading v)", required: true)] public string Version = "";
+    [Option("aggregated release archive directory (default: artifacts/packages)")] public string Dir = "";
+    public CiPublishReleaseCommand() : base("publish-release", "create GitHub Release for a tagged version with prerelease detection and assets") {}
+    public override int Run() {
+        try { return _ciPublishRelease(this.Version, this.Dir); }
+        catch (Exception e) { ConsoleError.WriteLine("publish-release: " + e.Message); return 1; }
     }
 }

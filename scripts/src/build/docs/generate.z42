@@ -13,9 +13,10 @@ using Std.Collections;
 using Z42.Doc;
 
 class BuildDocsCommand : Command {
-    public BuildDocsCommand() : base("docs", "generate reference stdlib pages; `index` builds the Rust symbol index") {
+    public BuildDocsCommand() : base("docs", "generate reference stdlib pages; `index` builds Rust symbol index; `book` builds all mdBooks") {
         this.SetDefaultAction("regenerate reference stdlib pages from source doc comments (only packages with a //! doc)");
         this.AddCommand(new BuildDocsIndexCommand());
+        this.AddCommand(new BuildDocsBookCommand());
     }
     public override int Run() { return _docGen(); }
 }

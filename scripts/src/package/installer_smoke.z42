@@ -1,0 +1,103 @@
+// xtask — `package installer-smoke`：用真实安装脚本（scripts/install-z42.{sh,ps1}）对打包出的 SDK 归档
+// 跑离线安装冒烟：`--version` + 保留安装目录内非 SDK 状态（`runtimes/keep`）+ `z42 new` + `z42 run`。
+namespace Z42Xtask;
+
+using Std.IO;
+using Std.Regex;
+
+string _installerSmokeDefaultArchive(string root, string rid, string label) {
+    string actualRid = rid.Length > 0 ? rid : _detectHostRid();
+    string actualLabel = label.Length > 0 ? label : _vRead(root, "project.version");
+    string ext = actualRid.StartsWith("windows-") ? ".zip" : ".tar.gz";
+    return Path.Join(root, "artifacts/packages/z42-sdk-" + actualLabel + "-" + actualRid + ext);
+}
+
+int _packageInstallerSmoke(string archiveArg, string rid, string label) {
+    string root = _root();
+    string archive = archiveArg.Length > 0
+        ? (Path.IsRooted(archiveArg) ? Path.Normalize(archiveArg) : Path.Normalize(Path.Join(Environment.GetCurrentDirectory(), archiveArg)))
+        : _installerSmokeDefaultArchive(root, rid, label);
+    if (!File.Exists(archive)) {
+        ConsoleError.WriteLine("error: SDK archive not found at " + archive);
+        ConsoleError.WriteLine("       Build it via: xtask package sdk --archive" + (label.Length > 0 ? " --label " + label : ""));
+        return 1;
+    }
+
+    string tmp = Directory.CreateTempDir("z42-installer-smoke-");
+    string home = Path.Join(tmp, "home");
+    string keep = Path.Join(home, "runtimes/keep");
+    string work = Path.Join(tmp, "work");
+    try {
+        Directory.Create(keep);
+        Directory.Create(work);
+
+        string z42;
+        ProcessResult inst;
+        if (Platform.IsWindows()) {
+            string ps1 = Path.Join(root, "scripts/install-z42.ps1");
+            inst = new Process("pwsh")
+                .Arg("-NoProfile").Arg("-File").Arg(ps1)
+                .Arg("-Archive").Arg(archive).Arg("-Dest").Arg(home).Arg("-NoModifyPath")
+                .WorkingDirectory(root)
+                .Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run();
+            z42 = Path.Join(home, "z42.exe");
+        } else {
+            string sh = Path.Join(root, "scripts/install-z42.sh");
+            inst = new Process("sh")
+                .Arg(sh).Arg("--archive").Arg(archive).Arg("--dest").Arg(home).Arg("--no-modify-path")
+                .WorkingDirectory(root)
+                .Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run();
+            z42 = Path.Join(home, "z42");
+        }
+        if (inst.ExitCode != 0) {
+            ConsoleError.WriteLine("error: installer exited with code " + inst.ExitCode.ToString());
+            return 1;
+        }
+        if (!File.Exists(z42)) {
+            ConsoleError.WriteLine("error: installed z42 launcher missing at " + z42);
+            return 1;
+        }
+
+        ProcessResult ver = new Process(z42).Arg("--version")
+            .EnvRemove("Z42_PORTABLE_VM").EnvRemove("Z42_LIBS").EnvRemove("Z42_HOME")
+            .Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Run();
+        string verOut = ver.Stdout.Trim();
+        if (ver.ExitCode != 0 || !Regex.Compile("^z42 [0-9]").IsMatch(verOut)) {
+            ConsoleError.WriteLine("error: unexpected `z42 --version` output: '" + verOut + "' (exit " + ver.ExitCode.ToString() + ")");
+            if (ver.Stderr.Length > 0) { ConsoleError.Write(ver.Stderr); }
+            return 1;
+        }
+        Console.WriteLine("  " + verOut);
+
+        if (!Directory.Exists(keep)) {
+            ConsoleError.WriteLine("error: installer removed non-SDK content (" + keep + ")");
+            return 1;
+        }
+
+        ProcessResult created = new Process(z42).Arg("new").Arg("hello")
+            .WorkingDirectory(work)
+            .EnvRemove("Z42_PORTABLE_VM").EnvRemove("Z42_LIBS").EnvRemove("Z42_HOME")
+            .Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run();
+        if (created.ExitCode != 0) {
+            ConsoleError.WriteLine("error: `z42 new hello` failed with code " + created.ExitCode.ToString());
+            return 1;
+        }
+
+        string helloDir = Path.Join(work, "hello");
+        ProcessResult ran = new Process(z42).Arg("run")
+            .WorkingDirectory(helloDir)
+            .EnvRemove("Z42_PORTABLE_VM").EnvRemove("Z42_LIBS").EnvRemove("Z42_HOME")
+            .Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Run();
+        string outText = ran.Stdout.Replace("\r", "").Trim();
+        if (ran.ExitCode != 0 || outText != "Hello, World!") {
+            ConsoleError.WriteLine("error: `z42 run` printed '" + outText + "' (exit " + ran.ExitCode.ToString() + ")");
+            if (ran.Stderr.Length > 0) { ConsoleError.Write(ran.Stderr); }
+            return 1;
+        }
+
+        Console.WriteLine("✓ installed SDK: new + run → Hello, World!");
+        return 0;
+    } finally {
+        try { if (Directory.Exists(tmp)) { Directory.Delete(tmp, true); } } catch (Exception e) { }
+    }
+}

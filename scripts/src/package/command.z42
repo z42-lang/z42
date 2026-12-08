@@ -16,6 +16,7 @@ class PackageCommand : Command {
         this.AddCommand(new PackageDevSdkCommand());
         this.AddCommand(new PackageCiCommand());
         this.AddCommand(new PackageReleaseCommand());
+        this.AddCommand(new PackageInstallerSmokeCommand());
     }
 }
 
@@ -119,4 +120,14 @@ class PackageReleaseCommand : Command {
 
     public PackageReleaseCommand() : base("release", "CI release aggregate over all RIDs' archives: merge desktop workloads → SHA256SUMS → release-index.json") {}
     public override int Run() { return _packageRelease(this.Label, this.Dir, this.Channel, this.Tag, this.Version); }
+}
+
+class PackageInstallerSmokeCommand : Command {
+    [Option("explicit path to SDK archive (.tar.gz or .zip); omit to derive from --rid / --label")]
+    public string Archive = "";
+    [Option("target RID for default archive path (default: host)")] public string Rid = "";
+    [Option("version label for default archive path (default: versions.toml version)")] public string Label = "";
+
+    public PackageInstallerSmokeCommand() : base("installer-smoke", "offline smoke test of scripts/install-z42.{sh,ps1} against a packaged SDK archive") {}
+    public override int Run() { return _packageInstallerSmoke(this.Archive, this.Rid, this.Label); }
 }
