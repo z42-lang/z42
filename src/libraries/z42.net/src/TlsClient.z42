@@ -119,7 +119,7 @@ public class TlsClient : IDisposable {
         try {
             slotId = TlsSocketNative.Connect(host, port, timeoutMs);
         } catch (MissingSymbolException e) {
-            throw new NetUnsupportedException(e.Message);
+            throw new NetUnsupportedException();
         }
         if (slotId < 0) {
             int errCode = slotId == -1 ? -1 : (int)(-slotId);
