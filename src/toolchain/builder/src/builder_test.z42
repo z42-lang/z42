@@ -11,6 +11,7 @@ namespace Z42Builder;
 
 using Std.IO;
 using Std.Cli;
+using Std.Collections;
 using Std.Harness;   // Runner / BundleRunner / TestReport（测试执行器）
 using Std.Json;
 using Z42.Build;
@@ -42,6 +43,8 @@ int _runModule(ParseResult r, string verb) {
     // 基线**静默捕获到 0 条**（不报错）。见 Z42.Build.BuildLog。
     BuildLog.SetToStderr(format == "json");
     string rid = r.GetOption("rid");
+    // `--report-dir`（只有 test 注册）：结果另写一份 JUnit，见 _junitFileFor。
+    string reportDir = r.HasOption("report-dir") ? r.GetOption("report-dir") : "";
 
     // A `.json` target = a test-bundle manifest (assembled by the fleet
     // orchestrator xtask). z42b is the single-bundle EXECUTOR
@@ -53,14 +56,15 @@ int _runModule(ParseResult r, string verb) {
     //                           ②b assemble-only behaviour.
     if (target.EndsWith(".json")) {
         if (rid.Length == 0 || rid == "host") {
-            return _runBundleHost(target, format);
+            return _runBundleHost(target, format, reportDir);
         }
         return _runDevice(r, target, rid);
     }
 
     // Already-compiled artifact → run as-is (dep closure resolved from VM search dirs).
     if (target.EndsWith(".zbc") || target.EndsWith(".zpkg")) {
-        return _runTestArtifact(target, format, Path.GetFileNameWithoutExtension(target));
+        string name = Path.GetFileNameWithoutExtension(target);
+        return _runTestArtifact(target, format, name, false, null, _junitFileFor(reportDir, name, false));
     }
     // workspace 根 → 逐成员（default_members / --workspace），见 builder_workspace.z42。
     int wrc = _wsDispatch(r, verb);
@@ -201,9 +205,10 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath,
             ConsoleError.WriteLine("z42b " + verb + ": build produced no runnable artifact");
             return 1;
         }
-        return _runReflectiveArtifact(b0.Dist, format, isolate);
+        return _runReflectiveArtifact(b0.Dist, format, isolate, null, _junitFileFor(_reportDirOf(r), m.Project.Name, false), m.Project.Name);
     }
 
+    string reportDir = _reportDirOf(r);
     int worst = 0;
     bool isolateTargets = isolate || targets.Length > 1;
     JsonValue batch = format == "json" && targets.Length > 1 ? JsonValue.OfArray() : null;
@@ -222,7 +227,8 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath,
             targetReport.Set("exit_code", JsonValue.OfLong(0));
             targetReport.Set("report", JsonValue.OfNull());
         }
-        int rc = _runOneDevTarget(r, m, t, kind, tomlPath, format, reuseParent, isolateTargets, targetReport);
+        int rc = _runOneDevTarget(r, m, t, kind, tomlPath, format, reuseParent, isolateTargets, targetReport,
+                                  _junitFileFor(reportDir, t.Name, targets.Length > 1));
         if (targetReport != null) {
             targetReport.Set("exit_code", JsonValue.OfLong(rc));
             batch.Add(targetReport);
@@ -240,10 +246,23 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath,
 }
 
 
+// `--report-dir` 的值；只有 test 注册了这个选项，bench 上是 ""。
+string _reportDirOf(ParseResult r) {
+    return r.HasOption("report-dir") ? r.GetOption("report-dir") : "";
+}
+
+// `--report-dir` 下这次运行的 JUnit 文件：只跑一个套件时是 `junit.xml`，一个工程有多个目标时
+// 各用目标名（多个文件都叫 junit.xml 会互相覆盖）。没给目录时 ""，不写。
+string _junitFileFor(string reportDir, string name, bool many) {
+    if (reportDir.Length == 0) { return ""; }
+    return Path.Join(reportDir, many ? name + ".xml" : "junit.xml");
+}
+
 // 建一个目标并跑它。派生 manifest 只活在内存里 —— 不写任何临时 toml（这正是本变更要消除的
 // 那条「伪造文件 → 落盘 → 读回来」往返；身份就是在那一步丢的）。
 int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
-                     string tomlPath, string format, bool reuseParent, bool isolate, JsonValue targetReport) {
+                     string tomlPath, string format, bool reuseParent, bool isolate, JsonValue targetReport,
+                     string junitFile) {
     string sourceDir = Path.GetDirectoryName(tomlPath);
     if (sourceDir.Length == 0) { sourceDir = "."; }
     Target tgt = _makeTarget(r, "");
@@ -297,10 +316,11 @@ int _runOneDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kind,
     rc = _stageDevTargetDependencies(derived, sourceDir, parentDist, dirs.Dist, release, targetClosure, depDirs);
     if (rc != 0) { return rc; }
 
-    return _runTestArtifact(dist, format, t.Name, isolate, targetReport);
+    return _runTestArtifact(dist, format, t.Name, isolate, targetReport, junitFile);
 }
 
-int _runTestArtifact(string path, string format, string name, bool isolate = false, JsonValue targetReport = null) {
+int _runTestArtifact(string path, string format, string name, bool isolate = false, JsonValue targetReport = null,
+                     string junitFile = "") {
     if (path.EndsWith(".zpkg") && File.Exists(path)) {
         ZpkgInfo info;
         try { info = ZpkgReader.Open(File.ReadAllBytes(path), path); }
@@ -309,6 +329,9 @@ int _runTestArtifact(string path, string format, string name, bool isolate = fal
             // Main 可调用 Environment.Exit；子进程确保父运行器仍能处理其余目标。
             string vm = _hostVmPath();
             if (vm.Length == 0) { ConsoleError.WriteLine("z42b: cannot locate z42vm to run " + name); return 2; }
+            if (junitFile.Length > 0) {
+                ConsoleError.WriteLine("z42b: --report-dir has no effect on a Main package — it reports only an exit code");
+            }
             Process command = new Process(vm).Arg(path).Stderr(Stdio.Inherit());
             if (targetReport != null) {
                 ProcessResult result = command.Stdout(Stdio.Pipe()).Run();
@@ -321,17 +344,21 @@ int _runTestArtifact(string path, string format, string name, bool isolate = fal
             return rc;
         }
     }
-    return _runReflectiveArtifact(path, format, isolate, targetReport);
+    return _runReflectiveArtifact(path, format, isolate, targetReport, junitFile, name);
 }
 
-int _runReflectiveArtifact(string path, string format, bool isolate, JsonValue targetReport = null) {
-    if (!isolate) { return Runner.RunModule(path, format); }
+// `junitFile` 非空时把这次运行的结果写成 JUnit：套件名是 `suite`。隔离模式由 worker 自己写
+// （结果只在它那边）；`--format json` 的 stdout 只能有报告，所以写没写的说明走 stderr。
+int _runReflectiveArtifact(string path, string format, bool isolate, JsonValue targetReport = null,
+                           string junitFile = "", string suite = "") {
+    if (!isolate) { return _runReflectiveHere(path, format, junitFile, suite); }
     // ModuleLoader binds executable packages by name for the lifetime of a VM.
     // Independently built targets may resolve that name to different packages.
     try {
         Process command = _builderWorkerProcess(_builderWorkerVm(), _builderWorkerProgram())
-            .Arg("--reflective-worker").Arg(path).Arg(format)
-            .Stdin(Stdio.Inherit()).Stderr(Stdio.Inherit());
+            .Arg("--reflective-worker").Arg(path).Arg(format);
+        if (junitFile.Length > 0) { command = command.Arg(junitFile).Arg(suite); }
+        command = command.Stdin(Stdio.Inherit()).Stderr(Stdio.Inherit());
         if (targetReport == null) { return command.Stdout(Stdio.Inherit()).Run().ExitCode; }
         ProcessResult result = command.Stdout(Stdio.Pipe()).Run();
         try {
@@ -352,12 +379,36 @@ int _runReflectiveArtifact(string path, string format, bool isolate, JsonValue t
     }
 }
 
+// reflective worker：`--reflective-worker <产物> <format> [<junit 文件> <套件名>]`。
 int _runReflectiveWorker(string[] args) {
-    if (args.Length != 3) {
+    if (args.Length != 3 && args.Length != 5) {
         ConsoleError.WriteLine("z42b: expected an artifact path and format for the reflective worker");
         return 2;
     }
-    return Runner.RunModule(args[1], args[2]);
+    return _runReflectiveHere(args[1], args[2], args.Length == 5 ? args[3] : "", args.Length == 5 ? args[4] : "");
+}
+
+int _runReflectiveHere(string path, string format, string junitFile, string suite) {
+    if (junitFile.Length == 0) { return Runner.RunModule(path, format); }
+    List<TestResult> results = new List<TestResult>();
+    int rc = Runner.RunModule(path, format, results);
+    _writeJunit(junitFile, suite, results.ToArray(), format == "json");
+    return rc;
+}
+
+// 把一份结果写成 JUnit（Std.Harness 的渲染器；父目录不存在就建）。`--format json` 的 stdout 只能有
+// 报告，所以写没写的说明在 json 模式走 stderr。
+void _writeJunit(string junitFile, string suite, TestResult[] results, bool json) {
+    Directory.Create(Path.GetDirectoryName(junitFile));
+    File.WriteAllText(junitFile, TestReport.toJunit(suite, results));
+    if (json) { ConsoleError.WriteLine("z42b: junit.xml → " + junitFile); }
+    else      { Console.WriteLine("z42b: junit.xml → " + junitFile); }
+}
+
+int _junitFailed(TestResult[] results) {
+    int failed = 0;
+    foreach (var r in results) { if (r.Status == "failed") { failed = failed + 1; } }
+    return failed;
 }
 
 // Both runners load packages from the target's dist. Use the derived manifest so
@@ -393,7 +444,8 @@ int _stageDevTargetDependencies(ProjectManifest target, string sourceDir, string
 // shared Std.Harness.BundleRunner (goldens isolated + compared, units shared-VM),
 // render in `format`, and return an exit code. No desktop testhost / agent spawn
 // on the host — z42b already runs on a z42vm and calls z42.harness directly.
-int _runBundleHost(string manifestPath, string format) {
+// `--report-dir` 另写一份 JUnit（套件名 `bundle`，与 JSON 报告的 module 同名）。
+int _runBundleHost(string manifestPath, string format, string reportDir) {
     if (!File.Exists(manifestPath)) {
         ConsoleError.WriteLine("z42b test: bundle manifest not found: " + manifestPath);
         return 2;
@@ -405,6 +457,9 @@ int _runBundleHost(string manifestPath, string format) {
         Console.WriteLine(TestReport.toJson("bundle", all));
     } else {
         _renderBundlePretty(all);
+    }
+    if (reportDir.Length > 0) {
+        _writeJunit(Path.Join(reportDir, "junit.xml"), "bundle", all, format == "json");
     }
     return BundleRunner.ExitCode(all);
 }

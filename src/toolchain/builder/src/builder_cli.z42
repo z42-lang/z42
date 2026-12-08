@@ -104,7 +104,7 @@ SubcommandRouter _builderRoot() {
     // pack (env Z42_RUNTIME_DIR, default the SDK-installed one) that z42b beds into the host project;
     // everything else it needs is passed in explicitly.
     test.AddOption("project", "", "device RID: the host project dir (Playwright page / SwiftPM package / Gradle project) — the runtime pack is bedded into it and --run starts the platform driver there", "");
-    test.AddOption("report-dir", "", "device RID --run (ios): directory to write junit.xml into", "");
+    test.AddOption("report-dir", "", "directory to write a JUnit report into: host runs (bundle / artifact / test targets) and device --run (ios)", "");
     test.AddOption("avd", "", "device RID --run (android): AVD to boot headless when no device is attached (shut down afterwards)", "");
     test.AddOption("node-bin", "", "device RID --run: hermetic node bin dir (provisioned by xtask) to prepend to PATH", "");
     test.AddFlag("release", "", "compile-then-test: release profile (default: debug)");

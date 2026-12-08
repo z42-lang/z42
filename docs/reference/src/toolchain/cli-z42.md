@@ -323,7 +323,7 @@ z42: unknown runtime knob `gc-mdoe` in --set; did you mean `gc-mode`?
 | `--stage-only` | device：只组装可部署件，不运行 |
 | `--run` | device：在设备 / 模拟器上运行并收报告（预编译的原生 runtime 与可部署件须已就位；不带 `--stage-only` 时先组装再运行） |
 | `--project <dir>` | device：宿主工程目录（Playwright 页面 / SwiftPM 包 / Gradle 工程）——runtime pack 铺进它，`--run` 在其中启动平台驱动 |
-| `--report-dir <dir>` | device `--run`（iOS）：junit.xml 写到哪 |
+| `--report-dir <dir>` | 另写一份 JUnit 报告。host 上跑 bundle、产物或测试目标时写 `<dir>/junit.xml`（一个工程有多个测试目标时各写 `<dir>/<目标>.xml`；Main 包只有退出码，不写），device `--run`（iOS）也写 `<dir>/junit.xml`。工作区选了多个成员时不能用，退出 2 |
 | `--node-bin <dir>` | device `--run`：前置到 PATH 的 node bin 目录 |
 
  device `--stage-only` 使用预编译的 runtime pack。wasm 使用 `pkg-web/`，iOS 用静态库与 `native/include/` 组装 XCFramework，Android 使用 `native/*.so` 与 `native/include/`。由环境变量 `Z42_RUNTIME_DIR` 指定包目录，缺省取 SDK 里已装的 `runtimes/<rid>/<ver>/`（最高版本）。

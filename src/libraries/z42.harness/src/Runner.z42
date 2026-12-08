@@ -60,7 +60,8 @@ public static class Runner {
     ///
     /// `format` 取 `"pretty"` | `"json"`。返回进程退出码：0 = 全过；1 = 有失败，或一条
     /// 可跑的测试都没发现（拼错 attribute、glob 漏文件都算事故，不与「全过」等价）。
-    public static int RunModule(string path, string format) {
+    /// 给了 `sink` 就把每条结果追加进去：调用方要在打印的报告之外另留一份（如 JUnit）。
+    public static int RunModule(string path, string format, List<TestResult> sink = null) {
         bool json = (format == "json");
         List<TestResult> results = new List<TestResult>();
         if (json) {
@@ -94,6 +95,9 @@ public static class Runner {
             ConsoleError.WriteLine("  a test artifact with zero discovered tests is treated as a failure —");
             ConsoleError.WriteLine("  check the attribute spelling, the package's [sources] globs, and that");
             ConsoleError.WriteLine("  the test functions still exist in the compiled artifact.");
+        }
+        if (sink != null) {
+            foreach (var result in results) { sink.Add(result); }
         }
         return Runner.ExitCodeFor(results.Count, failed);
     }
