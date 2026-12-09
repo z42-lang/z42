@@ -118,25 +118,27 @@ apphost 启动做两步。
 旗标会被**静默吞掉**。这不是理论风险——漏了 `--self-contained` 就会导致只有直接敲 `z42b publish`
 才能走到嵌入路径。加一个 publish 旗标 = 改两处。
 
-## `z42 run`：四种目标，一条构建路径
+## `z42 run`：目标构建与单遍解析
 
-`run` 不走严格的 `ArgParser`（`-- <program args>` 尾巴过不了），自己扫 argv：认 `--bin` /
-`--mode` / `--config` / `--set`，遇到 `--` 就把剩下的全当程序参数，其余以 `-` 开头的一律报错不猜。
+`run` 不走严格的 `ArgParser`（`-- <program args>` 尾巴过不了），在 `launcher_run.z42` 中做单遍扫参：
+认 `--bin` / `--example` / `-p` / `--package` / `--release` / `--mode` / `--config` / `--set`，
+遇到 `--` 立即截断并把剩余参数全归程序，缺值或未识别的 `-*` 选项一律报退出码 2。
 
 目标形态：
 
 | 目标 | 做什么 |
 |---|---|
-| `<app.zpkg>` / `<app.zbc>` | 直接跑 |
-| 目录 / `z42.toml` / 不给目标 | 定位清单 → `bin/z42c build --quiet` → 从 `BuildLayout` 解析 dist → 跑产物 |
-| `<file>.z42` | 合成清单 → 走上面同一条工程路径 |
+| `<app.zpkg>` / `<app.zbc>` | 直接跑（拒绝 `--bin` / `--example` / `--package` / `--release`） |
+| 目录 / `z42.toml` / 不给目标（可选 `-p <member>`） | 定位清单 → 若带 `--example <name>`，经 `z42b test <manifest> --examples --name <name> --build-only --format json [--release]` 复用示例发现、父包构建与依赖同置，解析返回 JSON 里的 zpkg；否则先校验 `--bin` 再 `bin/z42c build --quiet [--release]`，按 `BuildLayout` 定位 dist → 跑产物 |
+| `<file>.z42` | 合成清单 → 走上面同一条工程路径（支持 `--release`，拒绝 `--bin` / `--example` / `--package`） |
 
-工程有多个 `[[exe]]` 目标时必须 `--bin` 指名，否则报错并列出目标。
+工程有多个 `[[exe]]` 目标时在构建前即校验 `--bin`（缺失或非法退出 2 并列出目标）；单目标工程传不匹配的 `--bin` 同样拒绝。
+`-p` / `--package` 通过 `WorkspacePlan.PlanLayout` 按成员名或相对工作区目录定位目标清单。
 
 ### 单文件运行：合成清单
 
 `z42 run hello.z42` **不另写一条单文件编译路径**，而是在缓存目录里合成一份最小清单，
-之后完全复用工程构建路径——增量缓存、入口检测、运行配置侧车、`--mode` / `--set` / `--config`
+之后完全复用工程构建路径——增量缓存、入口检测、运行配置侧车、`--release` / `--mode` / `--set` / `--config`
 透传全部照旧。语义一致由构造保证，而不是靠测试去追平两套实现。
 
 缓存目录：`<缓存根>/run/<源文件绝对路径的 SHA-256>/`。缓存根由 `Z42_CACHE_DIR` 覆盖，
@@ -157,6 +159,7 @@ apphost 启动做两步。
 name = "<文件名规范化>"   # 小写，非 [a-z0-9._-] 换 -，首字符非字母数字则前置 z
 version = "0.0.0"
 kind = "exe"
+pack = true
 
 [sources]
 include = ["<源文件绝对路径>"]
@@ -184,7 +187,8 @@ launcher 自己不解析旋钮，只负责把两个文件路径交给 z42vm，�
 
 | 组件 | 位置 |
 |---|---|
-| SDK 布局解析、`run`、单文件清单合成、`version` | `src/toolchain/launcher/src/launcher.z42` |
+| SDK 布局解析、`version`、公共数组辅助 | `src/toolchain/launcher/src/launcher.z42` |
+| `run` 参数解析、`-p` 成员选取、`--example` 构建、单文件清单合成与 VM 启动 | `src/toolchain/launcher/src/launcher_run.z42` |
 | 命令树、dispatch、三个转发函数 | `src/toolchain/launcher/src/launcher_cli.z42` |
 | `export` 入口、`publish` 转发、apphost stub 解析、清单/产物定位 | `src/toolchain/launcher/src/launcher_export.z42` |
 | `workload install/list/uninstall` | `src/toolchain/launcher/src/launcher_workload.z42` |

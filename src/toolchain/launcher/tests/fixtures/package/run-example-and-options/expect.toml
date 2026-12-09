@@ -1,0 +1,94 @@
+desc = "z42 run --example / --release / -p 与严格参数解析（含 -- 边界、缺值、互斥、单 exe 错 --bin 与 repl -c 表达式保护）"
+tags = ["launcher"]
+
+# 1. 运行示例并透传 -- 后的程序参数与 --mode / --set；stdout 不混入构建进度
+[[step]]
+args = ["run", "{case}/libproj", "--example", "hello", "--mode", "interp", "--set", "gc-mode=stw", "--", "z42", "extra"]
+exit = 0
+stdout_equals = "hi, z42|n=2"
+stderr_empty = true
+
+# 2. release 模式运行示例
+[[step]]
+args = ["run", "{case}/libproj", "--example", "hello", "--release", "--", "rel"]
+exit = 0
+stdout_equals = "hi, rel|n=1"
+stderr_empty = true
+
+# 3. 未知示例名报退出码 2 并列出可用示例
+[[step]]
+args = ["run", "{case}/libproj", "--example", "missing"]
+exit = 2
+stderr_contains = ["no example target named `missing`", "available: hello"]
+
+# 4. --bin 与 --example 互斥
+[[step]]
+args = ["run", "{case}/libproj", "--bin", "a", "--example", "hello"]
+exit = 2
+stderr_contains = ["cannot be used together"]
+
+# 5. workspace 用 -p 按包名选择成员，并验证 `--` 后的 --bin / --mode 不会被 launcher 吞掉
+[[step]]
+args = ["run", "{case}/ws", "-p", "alpha", "--", "--bin", "fake", "--mode", "bogus"]
+exit = 0
+stdout_equals = "alpha:--bin,fake,--mode,bogus"
+
+# 6. workspace 用 --package 按相对目录选择成员并配合 --release
+[[step]]
+args = ["run", "{case}/ws", "--package", "apps/beta", "--release"]
+exit = 0
+stdout_equals = "beta-ok"
+
+# 7. workspace 未知成员名报退出码 2 并列出候选
+[[step]]
+args = ["run", "{case}/ws", "-p", "gamma"]
+exit = 2
+stderr_contains = ["matches no member", "alpha", "beta"]
+
+# 8. 单文件支持 --release
+[[step]]
+args = ["run", "--release", "{case}/script.z42"]
+exit = 0
+stdout_equals = "single-release-ok"
+
+# 9. 单文件不支持 --example / -p
+[[step]]
+args = ["run", "--example", "hello", "{case}/script.z42"]
+exit = 2
+stderr_contains = ["--example does not apply to a single file"]
+
+# 10. 带值选项缺失参数值或紧跟 -- 报退出码 2
+[[step]]
+args = ["run", "--bin"]
+exit = 2
+stderr_contains = ["requires a value"]
+
+[[step]]
+args = ["run", "--example", "--", "arg"]
+exit = 2
+stderr_contains = ["requires a value"]
+
+# 11. 单 exe 工程传入不匹配的 --bin 报退出码 2（不再静默忽略）
+[[step]]
+args = ["run", "{case}/ws/apps/beta", "--bin", "wrong"]
+exit = 2
+stderr_contains = ["does not match project `beta`"]
+
+# 12. 帮助文案仅列出 interp|jit（不再包含 aot）
+[[step]]
+args = ["run", "--help"]
+exit = 0
+stdout_contains = ["--example <name>", "-p, --package <member>", "--release", "--mode <interp|jit>"]
+stdout_not_contains = ["interp|jit|aot"]
+
+[[step]]
+args = ["repl", "--help"]
+exit = 0
+stdout_contains = ["--mode <interp|jit>"]
+stdout_not_contains = ["interp|jit|aot"]
+
+# 13. repl -c 后紧跟形如选项的表达式不被 launcher 剥离
+[[step]]
+args = ["repl", "-c", "\"--mode\""]
+exit = 0
+stdout_contains = ["--mode"]

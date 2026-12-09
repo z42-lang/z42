@@ -1,0 +1,7 @@
+namespace Demo.Greeter;
+
+public static class Greeter {
+    public static string Format(string who) {
+        return "hi, " + who;
+    }
+}

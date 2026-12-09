@@ -1,0 +1,8 @@
+using Std.IO;
+using Demo.Greeter;
+
+void Main() {
+    string[] args = Environment.GetCommandLineArgs();
+    string target = args.Length > 0 ? args[0] : "world";
+    Console.WriteLine(Greeter.Format(target) + "|n=" + args.Length.ToString());
+}

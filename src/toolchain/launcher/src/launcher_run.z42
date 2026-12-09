@@ -1,0 +1,415 @@
+// z42 launcher `run` 命令：参数解析、单文件清单合成、工程 / 示例构建与 VM 启动。
+namespace Z42Launcher;
+
+using Std.IO;
+using Std.Json;
+using Std.Crypto;
+using Z42.Project;
+
+sealed class RunOptions {
+    public string Bin = "";
+    public string Example = "";
+    public string Package = "";
+    public string Mode = "";
+    public string Config = "";
+    public bool Release = false;
+    public bool ShowHelp = false;
+    public string[] Sets = new string[8];
+    public int SetCount = 0;
+    public string App = "";
+    public string[] AppArgs = new string[0];
+
+    public void AddSet(string kv) {
+        if (this.SetCount == this.Sets.Length) {
+            string[] grown = new string[this.Sets.Length * 2];
+            int i = 0;
+            while (i < this.SetCount) { grown[i] = this.Sets[i]; i = i + 1; }
+            this.Sets = grown;
+        }
+        this.Sets[this.SetCount] = kv;
+        this.SetCount = this.SetCount + 1;
+    }
+}
+
+void _printRunHelp() {
+    Console.WriteLine("z42 run — build and run a project, example, or compiled app");
+    Console.WriteLine("");
+    Console.WriteLine("usage: z42 run [options] [<file.z42> | <project-dir> | <manifest> | <app.zpkg>] [-- <program args>]");
+    Console.WriteLine("");
+    Console.WriteLine("Without a target, the nearest z42.toml in the current directory or its parents is");
+    Console.WriteLine("built (only what changed) and run.");
+    Console.WriteLine("");
+    Console.WriteLine("A single .z42 file is compiled and run directly — build artifacts go to the cache,");
+    Console.WriteLine("nothing is written next to your source. A single file can only use the standard");
+    Console.WriteLine("library; to declare dependencies, create a project with `z42 new`.");
+    Console.WriteLine("");
+    Console.WriteLine("options:");
+    Console.WriteLine("  --bin <name>             pick one of the project's [[exe]] targets");
+    Console.WriteLine("  --example <name>         build and run an [examples] / [[example]] target");
+    Console.WriteLine("  -p, --package <member>   select a workspace member by name or relative dir");
+    Console.WriteLine("  --release                build with release profile (default: debug)");
+    Console.WriteLine("  --mode <interp|jit>      execution mode");
+    Console.WriteLine("  --config <file>          runtime config file");
+    Console.WriteLine("  --set <key>=<value>      set a runtime setting for this run (repeatable)");
+    Console.WriteLine("  -h, --help               show this help");
+}
+
+// z42 run [options] [<target>] [-- <program args>]
+void _cmdRun(string[] rest) {
+    RunOptions opt = new RunOptions();
+    int prc = _parseRunArgs(rest, opt);
+    if (prc != 0) { Environment.Exit(prc); return; }
+    if (opt.ShowHelp) { _printRunHelp(); return; }
+    int vrc = _validateRunOptions(opt);
+    if (vrc != 0) { Environment.Exit(vrc); return; }
+
+    int resolveErr = 0;
+    string app = _resolveRunTarget(opt, ref resolveErr);
+    if (resolveErr != 0) { Environment.Exit(resolveErr); return; }
+    _execRunVm(app, opt);
+}
+
+// 单遍解析参数并在 `--` 处严格截断，不越界读取程序自身参数。
+int _parseRunArgs(string[] rest, RunOptions opt) {
+    int i = 0;
+    while (i < rest.Length) {
+        string a = rest[i];
+        if (a == "--") { opt.AppArgs = _tail(rest, i + 1); return 0; }
+        if (a == "-h" || a == "--help") { opt.ShowHelp = true; return 0; }
+        if (a == "--release") { opt.Release = true; i = i + 1; continue; }
+        if (a == "--bin" || a == "--example" || a == "-p" || a == "--package"
+            || a == "--config" || a == "--mode" || a == "--set") {
+            if (i + 1 >= rest.Length || rest[i + 1] == "--") {
+                ConsoleError.WriteLine("z42 run: option `" + a + "` requires a value");
+                return 2;
+            }
+            string v = rest[i + 1];
+            if (a == "--bin") { opt.Bin = v; }
+            else if (a == "--example") { opt.Example = v; }
+            else if (a == "-p" || a == "--package") { opt.Package = v; }
+            else if (a == "--config") { opt.Config = v; }
+            else if (a == "--mode") { opt.Mode = v; }
+            else { opt.AddSet(v); }
+            i = i + 2;
+            continue;
+        }
+        if (a.StartsWith("-")) {
+            ConsoleError.WriteLine("z42 run: unknown option `" + a + "`");
+            ConsoleError.WriteLine("  (program arguments go after `--`; see `z42 run --help`)");
+            return 2;
+        }
+        if (opt.App.Length == 0) { opt.App = a; i = i + 1; continue; }
+        ConsoleError.WriteLine("z42 run: unexpected argument `" + a + "` (program arguments go after `--`)");
+        return 2;
+    }
+    return 0;
+}
+
+int _validateRunOptions(RunOptions opt) {
+    if (opt.Bin.Length > 0 && opt.Example.Length > 0) {
+        ConsoleError.WriteLine("z42 run: --bin and --example cannot be used together");
+        return 2;
+    }
+    if (opt.App.EndsWith(".z42")) {
+        if (opt.Bin.Length > 0) {
+            ConsoleError.WriteLine("z42 run: --bin does not apply to a single file (a single file has one entry)");
+            return 2;
+        }
+        if (opt.Example.Length > 0) {
+            ConsoleError.WriteLine("z42 run: --example does not apply to a single file");
+            return 2;
+        }
+        if (opt.Package.Length > 0) {
+            ConsoleError.WriteLine("z42 run: --package does not apply to a single file");
+            return 2;
+        }
+        return 0;
+    }
+    if (opt.App.EndsWith(".zpkg") || opt.App.EndsWith(".zbc")) {
+        if (opt.Bin.Length > 0 || opt.Example.Length > 0 || opt.Package.Length > 0 || opt.Release) {
+            ConsoleError.WriteLine("z42 run: --bin / --example / --package / --release do not apply to a compiled artifact");
+            return 2;
+        }
+    }
+    return 0;
+}
+
+string _resolveRunTarget(RunOptions opt, ref int errCode) {
+    if (opt.App.EndsWith(".z42")) {
+        string sfManifest = _synthSingleFileManifest(opt.App);
+        if (sfManifest.Length == 0) { errCode = 2; return ""; }
+        return _buildAndResolveRun(sfManifest, "", opt.Release, ref errCode);
+    }
+    if (opt.App.Length == 0 || _isSourceProject(opt.App)) {
+        string manifest = _resolveRunManifest(opt.App, opt.Package);
+        if (manifest.Length == 0) { errCode = 2; return ""; }
+        if (opt.Example.Length > 0) {
+            return _buildAndResolveExample(manifest, opt.Example, opt.Release, ref errCode);
+        }
+        return _buildAndResolveRun(manifest, opt.Bin, opt.Release, ref errCode);
+    }
+    return opt.App;
+}
+
+void _execRunVm(string app, RunOptions opt) {
+    // <app>.runtimeconfig.toml 由 z42vm 按 app 路径自动推导，不经 Z42_APP_CONFIG 环境变量透传
+    // （避免跨子进程继承父 app 的相对侧车路径）。
+    string vm = _sdkVm();
+    if (!File.Exists(vm)) {
+        ConsoleError.WriteLine("z42: runtime not found at " + vm + " — reinstall z42");
+        Environment.Exit(2);
+        return;
+    }
+    Process proc = new Process(vm);
+    if (opt.Mode.Length > 0) { proc = proc.Arg("--mode").Arg(opt.Mode); }
+    int si = 0;
+    while (si < opt.SetCount) { proc = proc.Arg("--set").Arg(opt.Sets[si]); si = si + 1; }
+    proc = proc.Arg(app)
+        .Stdin(Stdio.Inherit())
+        .Stdout(Stdio.Inherit())
+        .Stderr(Stdio.Inherit())
+        .Env("Z42_LIBS", _sdkLibs());
+    if (opt.Config.Length > 0) { proc = proc.Env("Z42_CONFIG", opt.Config); }
+    if (opt.AppArgs.Length > 0) {
+        proc = proc.Arg("--");
+        int j = 0;
+        while (j < opt.AppArgs.Length) { proc = proc.Arg(opt.AppArgs[j]); j = j + 1; }
+    }
+    Environment.Exit(proc.Run().ExitCode);
+}
+
+// 待构建的源码目标：目录，或清单文件（`z42.toml` / `<name>.z42.toml`）。`.zpkg`/`.zbc` 直接运行。
+bool _isSourceProject(string app) {
+    if (app.EndsWith(".zpkg") || app.EndsWith(".zbc")) { return false; }
+    if (app.EndsWith(".toml")) { return true; }
+    return Directory.Exists(app);
+}
+
+// 解析 `z42 run` 的清单：无 `-p` 走默认单工程定位；有 `-p` 在目标或外层 workspace 中按包名/相对目录选取。
+string _resolveRunManifest(string given, string pkgOpt) {
+    if (pkgOpt.Length == 0) { return _resolveSingleManifest("run", given); }
+    ManifestLocation loc = ManifestLocator.FromArgument(given);
+    if (!loc.IsFound()) {
+        ConsoleError.WriteLine(ManifestLocator.ArgumentError(loc, given));
+        return "";
+    }
+    if (loc.Kind == ManifestLocateKind.Workspace) {
+        return _selectWorkspaceMember("run", loc.ManifestPath, pkgOpt);
+    }
+    string projDir = Path.GetDirectoryName(loc.ManifestPath);
+    if (projDir.Length == 0) { projDir = "."; }
+    string wsToml = WorkspaceLayout.FindWorkspaceFor(projDir);
+    if (wsToml.Length > 0) { return _selectWorkspaceMember("run", wsToml, pkgOpt); }
+    ProjectManifest pm = ManifestLoader.Load(loc.ManifestPath);
+    if (pm.Project.Name == pkgOpt) { return loc.ManifestPath; }
+    ConsoleError.WriteLine("z42 run: --package `" + pkgOpt + "` not found (current project is `"
+        + pm.Project.Name + "` and is not in a workspace)");
+    return "";
+}
+
+string _selectWorkspaceMember(string verb, string wsToml, string query) {
+    WorkspaceLayout.SelectWorkspace(wsToml);
+    WorkspaceLayoutPlan plan;
+    try { plan = WorkspacePlan.PlanLayout(wsToml, "debug"); }
+    catch (Exception e) { ConsoleError.WriteLine("z42 " + verb + ": " + e.Message); return ""; }
+    string wsDir = Path.GetDirectoryName(wsToml);
+    if (wsDir.Length == 0) { wsDir = "."; }
+    string wsNorm = Path.Normalize(wsDir).Replace("\\", "/");
+    string qNorm = query.Replace("\\", "/");
+    if (qNorm.EndsWith("/")) { qNorm = qNorm.Substring(0, qNorm.Length - 1); }
+
+    int i = 0;
+    while (i < plan.Count) {
+        if (plan.Names[i] == query) { return plan.Tomls[i]; }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < plan.Count) {
+        string mDir = Path.Normalize(Path.GetDirectoryName(plan.Tomls[i])).Replace("\\", "/");
+        string rel = mDir;
+        if (mDir.StartsWith(wsNorm + "/")) { rel = mDir.Substring(wsNorm.Length + 1); }
+        if (rel == qNorm) { return plan.Tomls[i]; }
+        i = i + 1;
+    }
+    ConsoleError.WriteLine("z42 " + verb + ": --package `" + query + "` matches no member in `" + wsToml + "`; members:");
+    i = 0;
+    while (i < plan.Count) { ConsoleError.WriteLine("    - " + plan.Names[i]); i = i + 1; }
+    return "";
+}
+
+// ── 单文件运行 ───────────────────────────────────────────────────────────────
+
+string _cacheRoot() {
+    string r = UserCache.Root();
+    if (r.Length > 0) { return r; }
+    return Path.Join(_home(), "cache");
+}
+
+string _sanitizeProjectName(string stem) {
+    string s = stem.ToLower();
+    string r = "";
+    int i = 0;
+    while (i < s.Length) {
+        char ch = s.CharAt(i);
+        bool ok = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')
+                  || ch == '.' || ch == '-' || ch == '_';
+        r = r + (ok ? ch.ToString() : "-");
+        i = i + 1;
+    }
+    if (r.Length == 0) { return "script"; }
+    char first = r.CharAt(0);
+    bool firstOk = (first >= 'a' && first <= 'z') || (first >= '0' && first <= '9');
+    if (!firstOk) { r = "z" + r; }
+    return r;
+}
+
+// 为单文件源码合成清单，返回清单路径；失败时打印原因并返回 ""。
+// 源文件不复制进缓存目录，include 写绝对路径以保留用户诊断位置。
+string _synthSingleFileManifest(string srcPath) {
+    if (!File.Exists(srcPath)) {
+        ConsoleError.WriteLine("z42 run: file not found: " + srcPath);
+        return "";
+    }
+    string abs = Path.IsRooted(srcPath)
+        ? srcPath
+        : Path.Join(Environment.GetCurrentDirectory(), srcPath);
+    abs = abs.Replace("\\", "/");
+
+    string name = _sanitizeProjectName(Path.GetFileNameWithoutExtension(srcPath));
+    string dir = Path.Join(Path.Join(_cacheRoot(), "run"), Sha256.HashStringHex(abs));
+    Directory.Create(dir);
+
+    string toml = "# 由 `z42 run " + Path.GetFileName(srcPath) + "` 自动生成，请勿手工编辑。\n"
+        + "# 源文件：" + abs + "\n"
+        + "[project]\n"
+        + "name    = \"" + name + "\"\n"
+        + "version = \"0.0.0\"\n"
+        + "kind    = \"exe\"\n"
+        + "pack    = true\n"
+        + "\n"
+        + "[sources]\n"
+        + "include = [\"" + abs + "\"]\n";
+    string manifest = Path.Join(dir, "z42.toml");
+    File.WriteAllText(manifest, toml);
+    return manifest;
+}
+
+// 先校验 `--bin`（fail-fast），再调用 z42c build --quiet [--release]，定位产物 zpkg。
+string _buildAndResolveRun(string manifest, string binName, bool isRelease, ref int errCode) {
+    ProjectManifest pm = ManifestLoader.Load(manifest);
+    string target = _selectExeTarget(pm, binName);
+    if (target.Length == 0) { errCode = 2; return ""; }
+
+    string z42c = _sdkBin("z42c");
+    if (!File.Exists(z42c)) {
+        ConsoleError.WriteLine("z42 run: compiler not found at " + z42c + " — reinstall z42");
+        errCode = 2;
+        return "";
+    }
+    Process buildProc = new Process(z42c).Arg("build").Arg(manifest).Arg("--quiet");
+    if (isRelease) { buildProc = buildProc.Arg("--release"); }
+    int bc = buildProc.Stdin(Stdio.Inherit()).Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
+    if (bc != 0) { errCode = bc; return ""; }
+
+    string projDir = Path.GetDirectoryName(manifest);
+    if (projDir.Length == 0) { projDir = "."; }
+    string distDir = BuildLayout.Resolve(pm, projDir, isRelease).DistDir;
+    string zpkg = Path.Join(distDir, target + ".zpkg");
+    if (!File.Exists(zpkg)) {
+        ConsoleError.WriteLine("z42 run: build produced no " + zpkg);
+        errCode = 1;
+        return "";
+    }
+    return zpkg;
+}
+
+string _selectExeTarget(ProjectManifest pm, string binName) {
+    if (pm.ExeCount > 0) {
+        if (binName.Length == 0) {
+            ConsoleError.WriteLine("z42 run: the project has several [[exe]] targets; pick one with --bin <name>:");
+            _listExes(pm);
+            return "";
+        }
+        int j = 0;
+        while (j < pm.ExeCount) {
+            if (pm.Exes[j].Name == binName) { return binName; }
+            j = j + 1;
+        }
+        ConsoleError.WriteLine("z42 run: --bin " + binName + " is not a declared [[exe]] target; valid:");
+        _listExes(pm);
+        return "";
+    }
+    if (binName.Length > 0 && binName != pm.Project.Name) {
+        ConsoleError.WriteLine("z42 run: --bin `" + binName + "` does not match project `"
+            + pm.Project.Name + "` (no [[exe]] targets declared)");
+        return "";
+    }
+    return pm.Project.Name;
+}
+
+void _listExes(ProjectManifest pm) {
+    int i = 0;
+    while (i < pm.ExeCount) { ConsoleError.WriteLine("    - " + pm.Exes[i].Name); i = i + 1; }
+}
+
+// 复用 z42b 的 example 发现、父包构建、派生清单与依赖同置，构建后返回产物 zpkg 路径。
+string _buildAndResolveExample(string manifest, string exampleName, bool isRelease, ref int errCode) {
+    string z42b = Path.Join(_home(), "programs/z42b/z42.builder.zpkg");
+    if (!File.Exists(z42b)) {
+        ConsoleError.WriteLine("z42 run: z42b not found at " + z42b + " — reinstall z42");
+        errCode = 2;
+        return "";
+    }
+    Process proc = new Process(_sdkVm()).Arg(z42b).Arg("--")
+        .Arg("test").Arg(manifest).Arg("--examples").Arg("--name").Arg(exampleName)
+        .Arg("--build-only").Arg("--format").Arg("json");
+    if (isRelease) { proc = proc.Arg("--release"); }
+    ProcessResult res = proc.Env("Z42_LIBS", _sdkLibs())
+        .Stdin(Stdio.Inherit()).Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Run();
+
+    _forwardBuilderStderr(res.Stderr, res.ExitCode != 0);
+    if (res.ExitCode != 0) { errCode = res.ExitCode; return ""; }
+
+    string zpkg = _parseBuiltExampleZpkg(res.Stdout);
+    if (zpkg.Length == 0 || !File.Exists(zpkg)) {
+        ConsoleError.WriteLine("z42 run: failed to locate built example `" + exampleName + "`");
+        errCode = 1;
+        return "";
+    }
+    return zpkg;
+}
+
+void _forwardBuilderStderr(string text, bool isError) {
+    if (text.Length == 0) { return; }
+    string[] lines = text.Split("\n");
+    bool printed = false;
+    int i = 0;
+    while (i < lines.Length) {
+        string ln = lines[i];
+        if (ln.EndsWith("\r")) { ln = ln.Substring(0, ln.Length - 1); }
+        if (ln.Length > 0 && !ln.StartsWith("compiled: ")) {
+            ConsoleError.WriteLine(ln);
+            printed = true;
+        }
+        i = i + 1;
+    }
+    if (isError && !printed) { ConsoleError.Write(text); }
+}
+
+string _parseBuiltExampleZpkg(string stdoutText) {
+    string[] lines = stdoutText.Split("\n");
+    int i = lines.Length - 1;
+    while (i >= 0) {
+        string ln = lines[i].Trim();
+        if (ln.StartsWith("{")) {
+            try {
+                JsonValue doc = JsonValue.Parse(ln);
+                JsonValue built = doc.Get("built");
+                if (built.Length() > 0) { return built.At(0).Get("zpkg").AsString(); }
+            } catch (Exception e) { return ""; }
+            return "";
+        }
+        i = i - 1;
+    }
+    return "";
+}
