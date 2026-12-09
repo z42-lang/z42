@@ -68,6 +68,20 @@ pub(crate) fn type_get_type(ctx: &VmContext, fqn: &crate::object::Str) -> Value 
 /// propagated with its ORIGINAL type via `BuiltinError::Thrown`, so callers can
 /// `try/catch` the real exception.
 pub(crate) fn method_invoke(ctx: &VmContext, mi: &Value, this_obj: &Value, args_arr: &Value) -> Result<Value, BuiltinError> {
+    method_invoke_mode(ctx, mi, this_obj, args_arr, false)
+}
+
+pub(crate) fn method_invoke_async(ctx: &VmContext, mi: &Value, this_obj: &Value, args_arr: &Value) -> Result<Value, BuiltinError> {
+    method_invoke_mode(ctx, mi, this_obj, args_arr, true)
+}
+
+fn method_invoke_mode(
+    ctx: &VmContext,
+    mi: &Value,
+    this_obj: &Value,
+    args_arr: &Value,
+    allow_suspend: bool,
+) -> Result<Value, BuiltinError> {
     let mi = mi.clone();
     let this_obj = this_obj.clone();
     let args_arr = args_arr.clone();
@@ -85,11 +99,6 @@ pub(crate) fn method_invoke(ctx: &VmContext, mi: &Value, this_obj: &Value, args_
         }
     }
 
-    // add-reflective-invoke: a *constructed* generic MethodInfo carries `__typeArgs`
-    // (Type[] bound by MakeGenericMethod). Convert each to its FQ name string and
-    // thread into the callee frame's `method_type_args` slot so the body materializes
-    // typeof(T)/new T()/default(T) exactly as a direct `Foo<T>()` call. Definition-state
-    // or non-generic MethodInfo → empty → byte-identical to the prior non-generic path.
     let method_type_args = read_type_arg_names(&mi);
     let key = ctx.core().runtime().reflection_members.method(member_handle_of(&mi))
         .ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("MethodInfo.Invoke: missing method declaration")))?;
@@ -97,7 +106,7 @@ pub(crate) fn method_invoke(ctx: &VmContext, mi: &Value, this_obj: &Value, args_
         MethodDeclarationKey::Function(id) => {
             let function = ctx.funcs().get(id)
                 .ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("MethodInfo.Invoke: invalid function handle")))?;
-            invoke_function(ctx, function, &call_args, &method_type_args)
+            invoke_function_mode(ctx, function, &call_args, &method_type_args, allow_suspend)
         }
         MethodDeclarationKey::Interface(..) => Err(BuiltinError::Legacy(anyhow::anyhow!("MethodInfo.Invoke: interface method has no executable body"))),
         _ if ctx.loader().assembly_is_collectible(key.assembly) => {
@@ -106,7 +115,10 @@ pub(crate) fn method_invoke(ctx: &VmContext, mi: &Value, this_obj: &Value, args_
         declaration => {
             let name = declaration_name(ctx, &declaration, key.assembly)
                 .ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("MethodInfo.Invoke: missing method declaration")))?;
-            invoke_qualified(ctx, &name, &call_args, &method_type_args)
+            let func = ctx.loader().resolve_function(&name).ok_or_else(|| {
+                BuiltinError::Legacy(anyhow::anyhow!("reflective invoke: function `{name}` not found"))
+            })?;
+            invoke_function_mode(ctx, func.as_ref(), &call_args, &method_type_args, allow_suspend)
         }
     }
 }
@@ -218,6 +230,7 @@ fn project_generic_method(
             ("IsVirtual", read_obj_slot(&mi, "IsVirtual")),
             ("IsAbstract", read_obj_slot(&mi, "IsAbstract")),
             ("IsSealed", read_obj_slot(&mi, "IsSealed")),
+            ("IsAsync", read_obj_slot(&mi, "IsAsync")),
             ("IsPublic", read_obj_slot(&mi, "IsPublic")),
             ("IsPrivate", read_obj_slot(&mi, "IsPrivate")),
             ("IsGenericMethod", Value::Bool(true)),
@@ -248,25 +261,6 @@ fn bind_method_identity(
     Ok(intern_member(ctx, MemberKey::Method(key)))
 }
 
-/// Shared reflective-invocation core: resolve `qualified` (main module first,
-/// then lazy loader), arity-check against the already-assembled `call_args`
-/// (receiver-first for instance methods), execute, and normalize the outcome.
-/// `method_type_args` (FQ type-name strings) threads a constructed generic method's
-/// bound type arguments into the callee frame (empty for non-generic / definition).
-/// A `throw` inside the callee propagates with its ORIGINAL type via
-/// `BuiltinError::Thrown`. Shared by `MethodInfo.Invoke` and `PropertyInfo.GetValue` / `SetValue`.
-pub(super) fn invoke_qualified(
-    ctx: &VmContext,
-    qualified: &str,
-    call_args: &[Value],
-    method_type_args: &[String],
-) -> Result<Value, BuiltinError> {
-    let func = ctx.loader().resolve_function(qualified).ok_or_else(|| {
-        BuiltinError::Legacy(anyhow::anyhow!("reflective invoke: function `{qualified}` not found"))
-    })?;
-    invoke_function(ctx, func.as_ref(), call_args, method_type_args)
-}
-
 pub(super) fn invoke_property_setter(
     ctx: &VmContext, setter: &Function, receiver: Value, value: Value,
 ) -> Result<(), BuiltinError> {
@@ -293,6 +287,16 @@ pub(super) fn invoke_function(
     call_args: &[Value],
     method_type_args: &[String],
 ) -> Result<Value, BuiltinError> {
+    invoke_function_mode(ctx, func, call_args, method_type_args, false)
+}
+
+fn invoke_function_mode(
+    ctx: &VmContext,
+    func: &crate::metadata::Function,
+    call_args: &[Value],
+    method_type_args: &[String],
+    allow_suspend: bool,
+) -> Result<Value, BuiltinError> {
     let module_arc = ctx
         .core()
         .runtime().module
@@ -302,13 +306,68 @@ pub(super) fn invoke_function(
     let module = module_arc.as_ref();
 
     invoke_arity_check(&func.name, func.param_count, call_args.len()).map_err(BuiltinError::Legacy)?;
-    let outcome = exec::invoke_args(ctx, module, func, CallArgs::Values(call_args), method_type_args)
+
+    let mut sret_args_buf: Option<Vec<Value>> = None;
+    let mut sret_slot: Option<(u32, u32)> = None;
+    if func.method_flags & crate::zpkg::ir::METHOD_FLAG_SRET != 0 {
+        let descriptor = ctx.loader().try_lookup_type(&func.ret_type).ok_or_else(|| {
+            BuiltinError::Legacy(anyhow::anyhow!(
+                "MethodInfo.Invoke: unknown sret type `{}`",
+                func.ret_type
+            ))
+        })?;
+        let layout = descriptor.struct_layout().ok_or_else(|| {
+            BuiltinError::Legacy(anyhow::anyhow!(
+                "MethodInfo.Invoke: `{}` has no struct layout",
+                func.ret_type
+            ))
+        })?;
+        let fid = ctx.exec().next_frame_id();
+        let slot = crate::exec::ops::structs::struct_alloc_val(
+            ctx,
+            fid,
+            descriptor.name.as_str(),
+            layout.size as u32,
+        );
+        let (idx, owner) = crate::exec::ops::object::struct_leaf::as_struct_ref(&slot, "reflective sret")
+            .map_err(BuiltinError::Legacy)?;
+        sret_slot = Some((idx, owner));
+        let mut buf = call_args.to_vec();
+        buf.push(slot);
+        sret_args_buf = Some(buf);
+    }
+
+    let effective_args = sret_args_buf.as_deref().unwrap_or(call_args);
+    let mut outcome = exec::invoke_args(ctx, module, func, CallArgs::Values(effective_args), method_type_args)
         .map_err(BuiltinError::Legacy)?;
+    if matches!(outcome, ExecOutcome::Suspended) {
+        if allow_suspend {
+            return Ok(Value::Null);
+        }
+        #[cfg(feature = "interp")]
+        {
+            outcome = crate::exec::async_cont::block_on_continuation(ctx, module)
+                .map_err(BuiltinError::Legacy)?;
+            // `resume_function_body` already boxed any sret result into `Returned(Some(BoxedStruct))`.
+            sret_slot = None;
+        }
+    }
 
     match outcome {
         ExecOutcome::Returned(Some(v)) => Ok(v),
-        ExecOutcome::Returned(None) => Ok(Value::Null),
+        ExecOutcome::Returned(None) => {
+            if let Some((idx, owner)) = sret_slot {
+                let boxed = crate::exec::ops::structs::box_struct_slot(ctx, idx, owner)
+                    .map_err(BuiltinError::Legacy)?;
+                return Ok(boxed);
+            }
+            Ok(Value::Null)
+        }
         ExecOutcome::Thrown(val) => Err(BuiltinError::Thrown(val)),
+        ExecOutcome::Suspended => Err(BuiltinError::Legacy(anyhow::anyhow!(
+            "MethodInfo.Invoke: `{}` remained suspended",
+            func.name
+        ))),
     }
 }
 /// `__invoke_static(fqn: str) -> object` — invoke a free / static function by its
@@ -329,7 +388,7 @@ pub(crate) fn invoke_static(ctx: &VmContext, fqn: &crate::object::Str) -> Result
         .clone();
     let module = module_arc.as_ref();
 
-    let outcome = {
+    let mut outcome = {
         let f = ctx.loader().resolve_function(&qualified).ok_or_else(|| {
             BuiltinError::Legacy(anyhow::anyhow!("__invoke_static: function `{qualified}` not found"))
         })?;
@@ -337,11 +396,19 @@ pub(crate) fn invoke_static(ctx: &VmContext, fqn: &crate::object::Str) -> Result
         invoke_arity_check(&qualified, f.param_count, 0).map_err(BuiltinError::Legacy)?;
         exec::invoke(ctx, module, f, &[]).map_err(BuiltinError::Legacy)?
     };
+    #[cfg(feature = "interp")]
+    if matches!(outcome, ExecOutcome::Suspended) {
+        outcome = crate::exec::async_cont::block_on_continuation(ctx, module)
+            .map_err(BuiltinError::Legacy)?;
+    }
 
     match outcome {
         ExecOutcome::Returned(Some(v)) => Ok(v),
         ExecOutcome::Returned(None) => Ok(Value::Null),
         ExecOutcome::Thrown(val) => Err(BuiltinError::Thrown(val)),
+        ExecOutcome::Suspended => Err(BuiltinError::Legacy(anyhow::anyhow!(
+            "__invoke_static: `{qualified}` remained suspended"
+        ))),
     }
 }
 
@@ -605,6 +672,11 @@ pub(crate) mod typed {
     #[builtin(name = "__method_invoke", reenters)]
     pub(crate) fn invoke_method(ctx: &VmContext, this: &Value, obj: &Value, args: &Value) -> Result<Value, BuiltinError> {
         method_invoke(ctx, this, obj, args)
+    }
+
+    #[builtin(name = "__method_invoke_async", reenters)]
+    pub(crate) fn invoke_method_async(ctx: &VmContext, this: &Value, obj: &Value, args: &Value) -> Result<Value, BuiltinError> {
+        method_invoke_async(ctx, this, obj, args)
     }
 
     #[builtin(name = "__invoke_static", reenters)]

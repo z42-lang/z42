@@ -146,7 +146,13 @@ public static class ClassExtractor {
                     int k = 0; while (k < o.Count) { b[k] = o.Items[k]; k = k + 1; }
                     o.Items = b;
                 }
-                o.Items[o.Count] = new ExportedFieldZ(anc.OwnFieldNames[fi], anc.OwnFieldSpellings[fi], anc.OwnFieldVis[fi], false);
+                ExportedFieldZ instEfz = new ExportedFieldZ(anc.OwnFieldNames[fi], anc.OwnFieldSpellings[fi], anc.OwnFieldVis[fi], false);
+                FieldSymbol instFs = anc.Fields.Get(anc.OwnFieldNames[fi]) as FieldSymbol;
+                if (instFs == null && anc.OwnFieldNames[fi].StartsWith("__prop_")) {
+                    instFs = anc.Fields.Get(anc.OwnFieldNames[fi].Substring(7, anc.OwnFieldNames[fi].Length - 7)) as FieldSymbol;
+                }
+                instEfz.IsAsyncDelegate = instFs != null && (instFs.FieldType is Z42FuncType) && (instFs.FieldType as Z42FuncType).IsAsync;
+                o.Items[o.Count] = instEfz;
                 o.Count = o.Count + 1;
                 fi = fi + 1;
             }
@@ -168,7 +174,9 @@ public static class ClassExtractor {
                         int k = 0; while (k < o.Count) { b[k] = o.Items[k]; k = k + 1; }
                         o.Items = b;
                     }
-                    o.Items[o.Count] = new ExportedFieldZ(fd.Name, tn, vis, true);
+                    ExportedFieldZ statEfz = new ExportedFieldZ(fd.Name, tn, vis, true);
+                    statEfz.IsAsyncDelegate = fs != null && (fs.FieldType is Z42FuncType) && (fs.FieldType as Z42FuncType).IsAsync;
+                    o.Items[o.Count] = statEfz;
                     o.Count = o.Count + 1;
                 }
             }

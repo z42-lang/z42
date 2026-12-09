@@ -53,11 +53,20 @@ pub(crate) fn invoke_entry(
             .unwrap_or_else(|| format!("{}stack overflow", crate::exec::stack_guard::FATAL_PREFIX));
         return Err(EntryError::Fatal(report));
     }
-    let outcome = outcome.map_err(EntryError::Internal)?;
+    let mut outcome = outcome.map_err(EntryError::Internal)?;
+    #[cfg(feature = "interp")]
+    if matches!(outcome, ExecOutcome::Suspended) {
+        outcome = crate::exec::async_cont::block_on_continuation(ctx, module)
+            .map_err(EntryError::Internal)?;
+    }
     match outcome {
         ExecOutcome::Returned(value) => Ok(value),
         ExecOutcome::Thrown(value) => Err(EntryError::Uncaught(
             crate::exec::exception::format_uncaught(&value, ctx, module),
         )),
+        ExecOutcome::Suspended => Err(EntryError::Internal(anyhow!(
+            "entry function `{}` suspended without an async resumer",
+            func.name
+        ))),
     }
 }

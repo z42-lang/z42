@@ -150,6 +150,16 @@ impl<'a, 'b> TxCtx<'a, 'b> {
         let exc_blk = self.builder.create_block();
         self.builder.ins().brif(ret, exc_blk, &[], ok_blk, &[]);
         self.builder.switch_to_block(exc_blk);
+        let is_suspend = self.builder.ins().icmp_imm_s(IntCC::Equal, ret, 2);
+        let susp_blk = self.builder.create_block();
+        let catch_blk = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(is_suspend, susp_blk, &[], catch_blk, &[]);
+        self.builder.switch_to_block(susp_blk);
+        let two = self.builder.ins().iconst(types::I8, 2);
+        self.builder.ins().return_(&[two]);
+        self.builder.switch_to_block(catch_blk);
         self.dispatch_to_catch_or_return();
         self.builder.switch_to_block(ok_blk);
     }

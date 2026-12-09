@@ -1,0 +1,46 @@
+// M1b REPL 顶层 `await` 测试：覆盖顶层 async 函数声明、顶层 await 表达式与语句、
+// `var x = await ...` / `T x = await ...` 跨轮静态类型保留、多语句单行 await、
+// 嵌套 async lambda 不误触发外层求值，以及挂起后抛异常的会话恢复。
+namespace Z42ScriptingTests;
+
+using Z42.Scripting;
+using Std.Harness;
+
+[Test]
+void test_repl_top_level_await_and_var_carry() {
+    ScriptState s = Script.Create();
+    Assert.Equal("ok", _step(s, "using Std.Threading;"));
+    Assert.Equal("ok", _step(s, "class AsyncBox { public static int Counter = 100; }"));
+    Assert.Equal("ok", _step(s, "async int AddAfterYield(int a, int b) { await AsyncNative.Yield(); return a + b; }"));
+    Assert.Equal("ok", _step(s, "async void BumpAfterYield(int d) { await AsyncNative.Yield(); AsyncBox.Counter = AsyncBox.Counter + d; }"));
+
+    // 1. 顶层 await 表达式与语句
+    Assert.Equal("42", _step(s, "await AddAfterYield(20, 22)"));
+    Assert.Equal("ok", _step(s, "await BumpAfterYield(5)"));
+    Assert.Equal("105", _step(s, "AsyncBox.Counter"));
+
+    // 2. `var` 与显式类型声明含顶层 await，且跨轮保留推断类型
+    Assert.Equal("25", _step(s, "var x = await AddAfterYield(10, 15)"));
+    Assert.Equal("42", _step(s, "int y = await AddAfterYield(x, 17)"));
+    Assert.Equal("67", _step(s, "x + y"));
+
+    // 3. 多语句单行含串联顶层 await
+    Assert.Equal("24", _step(s, "var p = await AddAfterYield(3, 4); var q = await AddAfterYield(p, 5); q * 2"));
+    Assert.Equal("19", _step(s, "p + q"));
+
+    // 4. 嵌套 async lambda 定义轮不含顶层 await，后续轮顶层 await 调用该委托（显式类型与 var 双覆盖）
+    EvalResult fnDecl = Script.Eval(s, "async Std.Func<int> fn = async () => await AddAfterYield(x, 5);");
+    Assert.Equal(true, fnDecl.Success);
+    Assert.Equal("30", _step(s, "await fn()"));
+    EvalResult fnVarDecl = Script.Eval(s, "var fn2 = async () => await AddAfterYield(y, 3);");
+    Assert.Equal(true, fnVarDecl.Success);
+    Assert.Equal("45", _step(s, "await fn2()"));
+
+    // 5. 挂起后抛异常被 REPL 安全捕获且不污染会话状态
+    Assert.Equal("ok", _step(s, "async int FailAsync() { await AsyncNative.Yield(); throw new InvalidOperationException(\"repl-async-boom\"); }"));
+    string err = _step(s, "var bad = await FailAsync()");
+    Assert.Equal(true, err.Contains("InvalidOperationException: repl-async-boom"));
+    string badLookup = _step(s, "bad");
+    Assert.Equal(true, badLookup.Contains("E0401"));
+    Assert.Equal("67", _step(s, "x + y"));
+}

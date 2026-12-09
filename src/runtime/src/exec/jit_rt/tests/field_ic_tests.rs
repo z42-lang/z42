@@ -134,6 +134,7 @@ impl Jitted<'_> {
         let out = match unsafe { call_entry(self.vm, &self.entry, JitFrame::new(self.vm, self.entry.max_reg, args)) } {
             NativeOutcome::Returned(v) => Ok(v.unwrap_or(Value::Null)),
             NativeOutcome::Threw => Err(format!("{:?}", self.vm.exec().take_exception())),
+            NativeOutcome::Suspended => Err("unexpected suspend".into()),
         };
         (out, HELPER_CALLS.with(|c| c.get()) - before)
     }

@@ -61,6 +61,7 @@ fn tostring_result(ctx: &VmContext, module: &Module, val: &Value) -> Result<ToSt
             crate::exec::outcome::ExecOutcome::Returned(Some(v)) => Ok(ToStringResult::Value(v)),
             crate::exec::outcome::ExecOutcome::Returned(None)    => Ok(ToStringResult::Empty),
             crate::exec::outcome::ExecOutcome::Thrown(v)         => Err(tostring_threw(ctx, v)),
+            crate::exec::outcome::ExecOutcome::Suspended         => Err(anyhow::anyhow!("ToString cannot suspend")),
         }
     }
     if let Value::Object(rc) = val {

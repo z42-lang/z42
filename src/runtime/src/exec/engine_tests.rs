@@ -121,6 +121,7 @@ fn neutral_tier_pointer_preserves_compiled_context_head_layout() {
     struct ExpectedHead {
         stack_limit: std::sync::atomic::AtomicUsize,
         cctors: *const crate::metadata::statics::CctorRegistry,
+        async_pending: std::sync::atomic::AtomicU8,
         #[cfg(feature = "jit")]
         jit: std::sync::atomic::AtomicPtr<()>,
     }
@@ -128,6 +129,7 @@ fn neutral_tier_pointer_preserves_compiled_context_head_layout() {
     assert_eq!(std::mem::align_of::<JitHead>(), std::mem::align_of::<ExpectedHead>());
     assert_eq!(std::mem::offset_of!(JitHead, stack_limit), std::mem::offset_of!(ExpectedHead, stack_limit));
     assert_eq!(std::mem::offset_of!(JitHead, cctors), std::mem::offset_of!(ExpectedHead, cctors));
+    assert_eq!(std::mem::offset_of!(JitHead, async_pending), std::mem::offset_of!(ExpectedHead, async_pending));
     #[cfg(feature = "jit")]
     assert_eq!(std::mem::offset_of!(JitHead, jit), std::mem::offset_of!(ExpectedHead, jit));
 }

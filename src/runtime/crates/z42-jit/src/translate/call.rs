@@ -57,19 +57,49 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                     && args_slice.len() == 1
                 {
                     let src = args_slice[0];
+                    let pending = self.builder.ins().load(
+                        types::I8,
+                        MemFlagsData::trusted(),
+                        self.ctx_val,
+                        self.layout.vm_async_pending_offset,
+                    );
+                    let slow_blk = self.builder.create_block();
+                    let fast_blk = self.builder.create_block();
+                    let done_blk = self.builder.create_block();
+                    self.builder
+                        .ins()
+                        .brif(pending, slow_blk, &[], fast_blk, &[]);
+
+                    self.builder.switch_to_block(slow_blk);
+                    let d = self.ri(dst);
+                    let (np, nl) = self.span_val(name);
+                    let (ap, al) = self.reg_span_val(args);
+                    let bid = self.builder.ins().iconst(types::I32, builtin_id as i64);
+                    let inst = self.builder.ins().call(
+                        self.hr_builtin,
+                        &[self.frame_val, self.ctx_val, d, bid, np, nl, ap, al],
+                    );
+                    let ret = self.builder.inst_results(inst)[0];
+                    self.check(ret);
+                    self.builder.ins().jump(done_blk, &[]);
+
+                    self.builder.switch_to_block(fast_blk);
                     if dst != src {
                         if is_drop_free_primitive(self.reg_types, dst)
                             && is_drop_free_primitive(self.reg_types, src)
                         {
                             emit_primitive_copy(self.builder, self.regs_base, dst, src);
                         } else {
-                            let d = self.ri(dst);
-                            let s = self.ri(src);
+                            let d2 = self.ri(dst);
+                            let s2 = self.ri(src);
                             self.builder
                                 .ins()
-                                .call(self.hr_copy, &[self.frame_val, self.ctx_val, d, s]);
+                                .call(self.hr_copy, &[self.frame_val, self.ctx_val, d2, s2]);
                         }
                     }
+                    self.builder.ins().jump(done_blk, &[]);
+
+                    self.builder.switch_to_block(done_blk);
                     return Ok(());
                 }
                 let d = self.ri(dst);

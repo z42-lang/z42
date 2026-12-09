@@ -234,6 +234,7 @@
         - [SynchronizationLockException](stdlib/core.SynchronizationLockException.md)
         - [ThreadNative](stdlib/core.ThreadNative.md)
         - [MonitorNative](stdlib/core.MonitorNative.md)
+        - [AsyncNative](stdlib/core.AsyncNative.md)
     - [Std.Hashing]()
         - [Murmur3](stdlib/core.Murmur3.md)
     - [Std.Net.Sockets]()

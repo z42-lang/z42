@@ -1,0 +1,116 @@
+use super::SuspendLiveness;
+use crate::zpkg::ir::{
+    BasicBlock, BuiltinInsn, CallInsn, ExceptionEntry, ExecMode, Function as IrFunction,
+    FunctionCold, Instruction, Terminator,
+};
+
+fn blank_fn(param_count: usize, is_static: bool, blocks: Vec<BasicBlock>) -> IrFunction {
+    let mut f = IrFunction {
+        name: "Test.AsyncFn".to_string(),
+        param_count,
+        ret_type: "i64".to_string(),
+        exec_mode: ExecMode::Interp,
+        blocks,
+        is_static,
+        visibility: 0,
+        method_flags: 0,
+        min_arg: param_count as u16,
+        params_from: 0xff,
+        max_reg: 0,
+        cold: None,
+        reg_types: Box::new([]),
+        block_index: Default::default(),
+        branch_targets: Vec::new(),
+        frame_meta: None,
+    };
+    f.prepare();
+    f
+}
+
+#[test]
+fn captures_only_registers_live_across_suspend_and_preserves_sret_and_catch_edges() {
+    // r0 = sret StructRef, r1 = live across suspend, r2 = dead after call,
+    // r3 = raw call dst, r4 = suspend dst, r5 = catch-live local, r6 = catch_reg
+    let b_try = BasicBlock {
+        label: "try_start".to_string(),
+        instructions: vec![
+            Instruction::ConstI64 { dst: 1, val: 10 },
+            Instruction::ConstI64 { dst: 2, val: 99 },
+            Instruction::ConstI64 { dst: 5, val: 77 },
+            Instruction::Call(Box::new(CallInsn {
+                dst: 3,
+                func: "Callee".to_string(),
+                args: Box::new([2]),
+                method_type_args: Box::new([]),
+            })),
+            Instruction::Builtin(Box::new(BuiltinInsn {
+                dst: 4,
+                name: "__async_suspend".to_string(),
+                args: Box::new([3]),
+            })),
+            // Overwrite r5 after another throwing call so catch liveness must keep r5 alive at suspend!
+            Instruction::Call(Box::new(CallInsn {
+                dst: 3,
+                func: "MayThrow".to_string(),
+                args: Box::new([4]),
+                method_type_args: Box::new([]),
+            })),
+            Instruction::ConstI64 { dst: 5, val: 0 },
+            // StructCopy reads r0 (sret) in-place rather than redefining it.
+            Instruction::StructCopy { dst: 0, src: 1, size: 16 },
+        ],
+        terminator: Terminator::Br { label: "try_end".to_string() },
+    };
+    let b_end = BasicBlock {
+        label: "try_end".to_string(),
+        instructions: vec![],
+        terminator: Terminator::Ret { reg: None },
+    };
+    let b_catch = BasicBlock {
+        label: "catch_blk".to_string(),
+        instructions: vec![],
+        terminator: Terminator::Ret { reg: Some(5) },
+    };
+
+    let mut f = blank_fn(1, true, vec![b_try, b_end, b_catch]);
+    f.cold = Some(Box::new(FunctionCold {
+        exception_table: Box::new([ExceptionEntry {
+            try_start: "try_start".to_string(),
+            try_end: "try_end".to_string(),
+            catch_label: "catch_blk".to_string(),
+            catch_type: None,
+            catch_reg: 6,
+        }]),
+        ..Default::default()
+    }));
+    f.prepare();
+
+    let lv = SuspendLiveness::compute(&f);
+    // At block 0, instr 4 (`__async_suspend`):
+    // - r0 (sret used by StructCopy) is LIVE
+    // - r1 (used by StructCopy) is LIVE
+    // - r2 (only used before suspend) is DEAD
+    // - r3 (overwritten after suspend) is DEAD
+    // - r4 (dst of __async_suspend) is EXCLUDED
+    // - r5 (live via catch_blk exception edge before post-throw overwrite) is LIVE
+    // - r6 (catch_reg killed at catch_blk entry) is DEAD
+    assert_eq!(lv.live_after(0, 4), &[0, 1, 5]);
+}
+
+#[test]
+fn instance_method_pins_receiver_reg_zero() {
+    let b0 = BasicBlock {
+        label: "entry".to_string(),
+        instructions: vec![
+            Instruction::Builtin(Box::new(BuiltinInsn {
+                dst: 2,
+                name: "__await_task".to_string(),
+                args: Box::new([1]),
+            })),
+        ],
+        terminator: Terminator::Ret { reg: Some(2) },
+    };
+    let f = blank_fn(2, false, vec![b0]);
+    let lv = SuspendLiveness::compute(&f);
+    assert_eq!(lv.live_after(0, 0), &[0]);
+}

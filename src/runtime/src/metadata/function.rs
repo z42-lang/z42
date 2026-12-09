@@ -1,5 +1,6 @@
 //! A VM's function linkage, sharing an immutable definition with its image.
 use super::sites::CodeSites;
+use super::suspend_liveness::SuspendLiveness;
 use super::SuperInstr;
 use crate::metadata::resolve::ResolvedTokens;
 use crate::object::tokens::{FnIdCell, ForwardCell, TypeKeyCell};
@@ -23,6 +24,7 @@ pub struct Function {
     pub call_init_ready: AtomicU32,
     pub fused_tails: Vec<Option<SuperInstr>>,
     sites: OnceLock<Box<CodeSites>>,
+    suspend_liveness: OnceLock<Box<SuspendLiveness>>,
 }
 impl Function {
     pub fn new(definition: ir::Function) -> Self {
@@ -40,6 +42,7 @@ impl Function {
             call_init_ready: AtomicU32::new(0),
             fused_tails: Vec::new(),
             sites: OnceLock::new(),
+            suspend_liveness: OnceLock::new(),
         }
     }
     pub fn definition(&self) -> &ir::Function {
@@ -82,6 +85,11 @@ impl Function {
         self.sites
             .get_or_init(|| Box::new(CodeSites::new(&self.definition)))
     }
+    pub fn live_regs_after_suspend(&self, block: usize, instr: usize) -> &[u16] {
+        self.suspend_liveness
+            .get_or_init(|| Box::new(SuspendLiveness::compute(&self.definition)))
+            .live_after(block, instr)
+    }
     pub fn clear_link_state(&mut self) {
         self.resolved.take();
         if self.owner_init.get().is_some() {
@@ -93,6 +101,7 @@ impl Function {
         self.direct_reader.take();
         *self.call_init_ready.get_mut() = 0;
         self.sites.take();
+        self.suspend_liveness.take();
     }
     /// Rebase string literals while preserving the prepared control-flow and frame metadata.
     /// Only functions with string operands need a private definition.

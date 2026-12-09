@@ -153,6 +153,12 @@ fn invoke(
 fn finish(frame: &mut Frame, dst: u32, outcome: ExecOutcome) -> Result<Option<Value>> {
     match outcome {
         ExecOutcome::Returned(ret) => { frame.set(dst, ret.unwrap_or(Value::Null)); Ok(None) }
+        ExecOutcome::Suspended => {
+            if !matches!(frame.regs.get(dst as usize), Some(Value::StructRef { .. })) {
+                frame.set(dst, Value::Null);
+            }
+            Ok(None)
+        }
         ExecOutcome::Thrown(val) => Ok(Some(val)),
     }
 }

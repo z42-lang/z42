@@ -45,6 +45,12 @@ pub(super) fn native_result_to_dst(
 ) -> Option<Value> {
     match outcome {
         ExecOutcome::Returned(ret) => { frame.set(dst, ret.unwrap_or(Value::Null)); None }
+        ExecOutcome::Suspended => {
+            if !matches!(frame.regs.get(dst as usize), Some(Value::StructRef { .. })) {
+                frame.set(dst, Value::Null);
+            }
+            None
+        }
         ExecOutcome::Thrown(exc) => Some(exc),
     }
 }
@@ -151,6 +157,12 @@ pub(super) fn call(
     match outcome {
         ExecOutcome::Returned(ret) => {
             frame.set(dst, ret.unwrap_or(Value::Null));
+            Ok(None)
+        }
+        ExecOutcome::Suspended => {
+            if !matches!(frame.regs.get(dst as usize), Some(Value::StructRef { .. })) {
+                frame.set(dst, Value::Null);
+            }
             Ok(None)
         }
         ExecOutcome::Thrown(val) => Ok(Some(val)),
@@ -339,6 +351,12 @@ pub(super) fn call_indirect(
     match outcome {
         ExecOutcome::Returned(ret) => {
             frame.set(dst, ret.unwrap_or(Value::Null));
+            Ok(None)
+        }
+        ExecOutcome::Suspended => {
+            if !matches!(frame.regs.get(dst as usize), Some(Value::StructRef { .. })) {
+                frame.set(dst, Value::Null);
+            }
             Ok(None)
         }
         ExecOutcome::Thrown(val) => Ok(Some(val)),

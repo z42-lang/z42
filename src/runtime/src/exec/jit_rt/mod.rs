@@ -51,17 +51,38 @@ pub(crate) fn run_fn(ctx: &VmContext, entry_name: &str) -> Result<()> {
                 holder.as_ref()
             }
         };
-        return match crate::exec::invoke(ctx, module, func, &[])? {
+        let mut outcome = crate::exec::invoke(ctx, module, func, &[])?;
+        #[cfg(feature = "interp")]
+        if matches!(outcome, crate::exec::outcome::ExecOutcome::Suspended) {
+            outcome = crate::exec::async_cont::block_on_continuation(ctx, module)?;
+        }
+        return match outcome {
             crate::exec::outcome::ExecOutcome::Returned(_) => Ok(()),
             crate::exec::outcome::ExecOutcome::Thrown(val) =>
                 Err(anyhow::anyhow!("{}", crate::exec::exception::format_uncaught(&val, ctx, module))),
+            crate::exec::outcome::ExecOutcome::Suspended =>
+                Err(anyhow::anyhow!("JIT: entry `{}` remained suspended", entry_name)),
         };
     };
     let outcome = unsafe { invoke::call_entry(ctx, entry, JitFrame::new(ctx, entry.max_reg, &[])) };
-    if let invoke::NativeOutcome::Threw = outcome {
-        return Err(take_exception_error(ctx, module));
+    match outcome {
+        invoke::NativeOutcome::Returned(_) => Ok(()),
+        invoke::NativeOutcome::Threw => Err(take_exception_error(ctx, module)),
+        invoke::NativeOutcome::Suspended => {
+            #[cfg(feature = "interp")]
+            {
+                return match crate::exec::async_cont::block_on_continuation(ctx, module)? {
+                    crate::exec::outcome::ExecOutcome::Returned(_) => Ok(()),
+                    crate::exec::outcome::ExecOutcome::Thrown(val) =>
+                        Err(anyhow::anyhow!("{}", crate::exec::exception::format_uncaught(&val, ctx, module))),
+                    crate::exec::outcome::ExecOutcome::Suspended =>
+                        Err(anyhow::anyhow!("JIT: entry `{}` remained suspended", entry_name)),
+                };
+            }
+            #[cfg(not(feature = "interp"))]
+            Err(anyhow::anyhow!("JIT: entry `{}` suspended without interp resumer", entry_name))
+        }
     }
-    Ok(())
 }
 
 /// Execute a host call with arguments and a returned value on this VM's JIT.

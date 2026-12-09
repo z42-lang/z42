@@ -1,7 +1,7 @@
 //! Execution state owned by one running context, independent of concrete engines.
-use std::sync::{Arc, atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering}};
+use std::sync::{Arc, atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering}};
 use parking_lot::Mutex;
-use crate::object::{PinnedViewData, RefKind, StructArrayElem, Value};
+use crate::object::{ObjRef, PinnedViewData, RefKind, StructArrayElem, Value};
 use super::call::struct_arena::{StructArena, StructSlot};
 use super::call::transient_arena::{StructView, TransientArena, TransientPayload};
 
@@ -10,6 +10,10 @@ pub struct ThreadExecState {
     pending_exception: Mutex<Option<Value>>,
     /// Callback builtins preserve the original thrown object through this root.
     pending_thrown: Mutex<Option<Value>>,
+    /// GC-rooted `(head, tail)` continuation chain while an async suspension unwinds.
+    async_cont: Mutex<Option<(ObjRef, ObjRef)>>,
+    /// GC-rooted stack of `(parent_cont_head, split_frame_depth)` while resuming async frames.
+    active_async_parents: Mutex<Vec<(Option<ObjRef>, usize)>>,
     /// Owner-thread only; other threads read only after the owner is parked.
     call_stack: super::call::frame_stack::FrameStack,
     reg_pool: super::call::reg_pool::RegPool,
@@ -51,6 +55,8 @@ impl ThreadExecState {
         Self {
             pending_exception: Mutex::new(None),
             pending_thrown: Mutex::new(None),
+            async_cont: Mutex::new(None),
+            active_async_parents: Mutex::new(Vec::new()),
             call_stack: Default::default(),
             reg_pool: Default::default(),
             engine_guards: Default::default(),
@@ -111,6 +117,9 @@ pub struct JitHead {
     /// `Arc::as_ptr(cctors)` — stable for the core's life, set at
     /// construction.
     pub cctors: *const crate::metadata::statics::CctorRegistry,
+    /// `1` while an async continuation chain is stored in `ThreadExecState::async_cont`;
+    /// read directly by JIT-compiled `__async_suspend` / `__sync_await` fast paths.
+    pub async_pending: AtomicU8,
     /// The registered neutral tier header (null until installed):
     /// taken at construction, published by the tier installer for the
     /// installing context, and refreshed at the bottom frame push for a context
@@ -132,6 +141,7 @@ impl JitHead {
         JitHead {
             stack_limit: std::sync::atomic::AtomicUsize::new(0),
             cctors: Arc::as_ptr(cctors),
+            async_pending: AtomicU8::new(0),
             #[cfg(feature = "jit")]
             jit: std::sync::atomic::AtomicPtr::new(
                 engines.tier().map_or(std::ptr::null_mut(), |rt| rt as *const _ as *mut _)),
@@ -179,7 +189,7 @@ impl ThreadExecState {
         self.pending_thrown.lock().take()
     }
 
-    /// Visit the values held in the two exception handoffs during a root scan.
+    /// Visit the values held in the exception and async continuation handoffs during a root scan.
     /// The visitor runs under each slot's lock and must not access the handoff.
     pub(crate) fn visit_exception_roots(&self, visit: &mut dyn FnMut(&Value)) {
         if let Some(value) = self.pending_exception.lock().as_ref() {
@@ -188,6 +198,93 @@ impl ThreadExecState {
         if let Some(value) = self.pending_thrown.lock().as_ref() {
             visit(value);
         }
+        if let Some((head, _)) = self.async_cont.lock().as_ref() {
+            let v = Value::Object(*head);
+            visit(&v);
+        }
+        for (parent_opt, _) in self.active_async_parents.lock().iter() {
+            if let Some(parent) = parent_opt {
+                let v = Value::Object(*parent);
+                visit(&v);
+            }
+        }
+    }
+
+    // ── Async continuation handoff ──────────────────────────────────────────
+
+    #[inline]
+    pub fn has_async_cont(&self) -> bool {
+        self.jit_head.async_pending.load(Ordering::Acquire) != 0
+    }
+
+    pub(crate) fn set_async_cont(&self, head: ObjRef, tail: ObjRef) {
+        let mut guard = self.async_cont.lock();
+        *guard = Some((head, tail));
+        self.jit_head.async_pending.store(1, Ordering::Release);
+    }
+
+    pub(crate) fn take_async_cont(&self) -> Option<(ObjRef, ObjRef)> {
+        let mut guard = self.async_cont.lock();
+        let taken = guard.take();
+        self.jit_head.async_pending.store(0, Ordering::Release);
+        taken
+    }
+
+    pub(crate) fn push_active_async_parent(&self, parent: Option<ObjRef>, split_depth: usize) {
+        self.active_async_parents.lock().push((parent, split_depth));
+    }
+
+    pub(crate) fn set_top_active_async_parent(&self, parent: Option<ObjRef>) {
+        if let Some(top) = self.active_async_parents.lock().last_mut() {
+            top.0 = parent;
+        }
+    }
+
+    pub(crate) fn pop_active_async_parent(&self) {
+        self.active_async_parents.lock().pop();
+    }
+
+    /// Snapshot suspended async parent continuation chains (outermost-to-innermost per segment)
+    /// paired with the active call-stack depth where each segment resumes.
+    pub(crate) fn snapshot_async_parents(
+        &self,
+    ) -> Vec<(Vec<crate::exec::stack::FrameSnapshot>, usize)> {
+        let parents: Vec<(Option<ObjRef>, usize)> = self.active_async_parents.lock().clone();
+        let mut out = Vec::new();
+        for (head_opt, split_depth) in parents {
+            let Some(mut cur) = head_opt else { continue };
+            let mut chain = Vec::new();
+            loop {
+                if let Some(meta) = crate::object::continuation_meta(&cur) {
+                    if !meta.is_yield_sentinel {
+                        chain.push(crate::exec::stack::FrameSnapshot {
+                            func_name: Arc::clone(&meta.display_name),
+                            file: Arc::clone(&meta.file),
+                            line: meta.line,
+                            column: meta.column,
+                            offset: meta.call_site_offset,
+                        });
+                    }
+                }
+                match crate::object::continuation_next(&cur) {
+                    Some(next) => cur = next,
+                    None => break,
+                }
+            }
+            if !chain.is_empty() {
+                // `cur -> next` walks innermost-to-outermost; reverse to outermost-to-innermost
+                // to match `snapshot_call_stack()`.
+                chain.reverse();
+                out.push((chain, split_depth));
+            }
+        }
+        out
+    }
+
+    /// Return the top `VmFrame`'s `(func_ptr, pc)` on the owner thread.
+    pub(crate) fn top_vm_frame_site(&self) -> Option<(*const crate::metadata::Function, u32)> {
+        self.call_stack
+            .with_frames(|frames| frames.last().map(|f| (f.func, f.pc.get())))
     }
 }
 

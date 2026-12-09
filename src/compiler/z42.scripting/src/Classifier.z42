@@ -76,9 +76,10 @@ public static class Classifier {
                 return p;
             }
             // var 声明：<type> <ident> = —— 保留用户写的完整显式类型文本，让声明类型能作
-            // target-typed new / 集合字面量的目标（否则 E0437）。
+            // target-typed new / 集合字面量的目标（否则 E0437）；前导 `async` 修饰委托类型时一并保留。
             if (kAfter == TokenKind.Eq) {
-                int tStart = lx.TokenAt(mi).Span.Start;
+                int typeStartIdx = (mi > 0 && lx.TokenAt(mi - 1).Kind == TokenKind.Async) ? (mi - 1) : mi;
+                int tStart = lx.TokenAt(typeStartIdx).Span.Start;
                 int tEnd = lx.TokenAt(te - 1).Span.End;
                 string declType = trimmed.Substring(tStart, tEnd - tStart);
                 Classifier._fillVarDecl(p, lx, trimmed, te, te + 1, declType);

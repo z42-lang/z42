@@ -16,6 +16,7 @@
 | `types/` | TypeDesc 注册表组装、继承补全和约束验证 |
 | `reflection.rs` | 每 VM 的反射 Type 弱缓存和方法投影身份 |
 | `resolve.rs` | 每函数预链接与 ResolvedTokens 侧表 |
+| `suspend_liveness.rs` | 基于 IR CFG 与 `ExceptionEntry` 的惰性挂起点存活寄存器反向分析缓存 |
 | `dispatch/` | VCall / Field IC、IsaCache、接收者与函数身份/arity、构造/ISA 的纯事实查询及原子发布 |
 
 ## 基础用法
@@ -39,6 +40,6 @@
 
 ## 核心文件
 
-`mod.rs` 汇总链接对象；`function.rs`、`module.rs`、`sites.rs` 与 `fusion.rs` 保存 VM 侧定义和执行计划。子目录的实现及原有测试同目录组织。
+`mod.rs` 汇总链接对象；`function.rs`、`module.rs`、`sites.rs`、`fusion.rs` 与 `suspend_liveness.rs` 保存 VM 侧定义和执行计划。子目录的实现及原有测试同目录组织。
 
 包登记完成一次精确基类修正后，后续登记复用已发布的类型与基类描述符作为比较基线。更换任一描述符都会重新检查布局。泛型擦除回退单独解析其基类链。

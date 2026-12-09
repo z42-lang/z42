@@ -15,6 +15,68 @@ pub use entry::{run, run_returning};
 pub(crate) use exec_support::{exec_function, exec_function_with_type_args, exec_function_from_regs, exec_function_from_receiver_regs};
 use exec_support::{enter_frame, try_osr, run_ref_writebacks, fire_exception_thrown, fire_exception_caught, find_handler};
 
+pub(crate) enum ResumeEntry {
+    /// Resume execution immediately at `(block_idx, instr_idx)` (`dst_reg` already filled).
+    At { block_idx: usize, instr_idx: usize },
+    /// Resume into exception handler dispatch for `thrown` at `block_idx`.
+    ThrowAt { block_idx: usize, thrown: Value },
+}
+
+pub(crate) fn resume_function_body(
+    ctx: &VmContext,
+    module: &Module,
+    func: &Function,
+    mut frame: Frame,
+    entry: ResumeEntry,
+) -> Result<ExecOutcome> {
+    let _frame_guard = enter_frame(ctx, func, &mut frame)?;
+    crate::threads::safepoint::check_safepoint(ctx);
+    #[cfg(feature = "debugger-hooks")]
+    let debugger = crate::exec::engine::debugger_activation(ctx);
+    if func.resolved.get().is_none() {
+        crate::metadata::resolve::resolve_function_tokens(func, module, &ctx.resolve_services());
+    }
+    let (start_block, start_instr) = match entry {
+        ResumeEntry::At { block_idx, instr_idx } => (block_idx, instr_idx),
+        ResumeEntry::ThrowAt { block_idx, thrown } => {
+            match callee_threw(ctx, module, func, &mut frame, block_idx, thrown)? {
+                Unwind::Catch(target) => (target, 0),
+                Unwind::Propagate(val) => return Ok(ExecOutcome::Thrown(val)),
+            }
+        }
+    };
+    let outcome = {
+        #[cfg(feature = "debugger-hooks")]
+        if let Some(debugger) = debugger.as_ref() {
+            execute_blocks::<true>(
+                ctx,
+                module,
+                func,
+                &mut frame,
+                start_block,
+                start_instr,
+                Some((debugger.backend, debugger.thread)),
+            )?
+        } else {
+            execute_blocks::<false>(ctx, module, func, &mut frame, start_block, start_instr, None)?
+        }
+        #[cfg(not(feature = "debugger-hooks"))]
+        {
+            execute_blocks::<false>(ctx, module, func, &mut frame, start_block, start_instr)?
+        }
+    };
+    if matches!(outcome, ExecOutcome::Returned(None))
+        && (func.method_flags & crate::zpkg::ir::METHOD_FLAG_SRET != 0)
+    {
+        let sret_val = frame.get(func.param_count as u32)?.clone();
+        let (idx, owner) =
+            crate::exec::ops::object::struct_leaf::as_struct_ref(&sret_val, "async resumed sret")?;
+        let boxed = crate::exec::ops::structs::box_struct_slot(ctx, idx, owner)?;
+        return Ok(ExecOutcome::Returned(Some(boxed)));
+    }
+    Ok(outcome)
+}
+
 fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut frame: Frame) -> Result<ExecOutcome> {
     // Spec impl-ref-out-in-runtime (Decision R2 architecture E): entry copy-in — each
     // param register holding a `Value::Ref` is replaced by the underlying value (so no
@@ -74,7 +136,7 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
     #[cfg(feature = "debugger-hooks")]
     if let Some(debugger) = debugger.as_ref() {
         return execute_blocks::<true>(
-            ctx, module, func, &mut frame, Some((debugger.backend, debugger.thread)),
+            ctx, module, func, &mut frame, 0, 0, Some((debugger.backend, debugger.thread)),
         );
     }
     execute_blocks::<false>(
@@ -82,6 +144,8 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
         module,
         func,
         &mut frame,
+        0,
+        0,
         #[cfg(feature = "debugger-hooks")]
         None,
     )
@@ -95,6 +159,8 @@ fn execute_blocks<const DEBUG: bool>(
     module: &Module,
     func: &Function,
     frame: &mut Frame,
+    start_block: usize,
+    mut start_instr: usize,
     #[cfg(feature = "debugger-hooks")] debugger: Option<(
         &dyn crate::exec::engine::DebuggerBackend,
         crate::exec::engine::DebugThread,
@@ -102,7 +168,7 @@ fn execute_blocks<const DEBUG: bool>(
 ) -> Result<ExecOutcome> {
     // The resolved metadata is fixed for this activation.
     let resolved = func.resolved.get();
-    let mut block_idx = 0usize;
+    let mut block_idx = start_block;
     'exec: loop {
         let block = func
             .blocks
@@ -117,25 +183,22 @@ fn execute_blocks<const DEBUG: bool>(
         let fused = func.fused_tails.get(block_idx).and_then(|o| o.as_ref());
         let fused = if DEBUG { None } else { fused };
         let n_instr = block.instructions.len() - if fused.is_some() { 1 } else { 0 };
+        let first_instr = start_instr.min(n_instr);
+        start_instr = 0;
 
-        for (instr_idx, instr) in block.instructions[..n_instr].iter().enumerate() {
+        for (offset, instr) in block.instructions[first_instr..n_instr].iter().enumerate() {
+            let instr_idx = first_instr + offset;
             #[cfg(feature = "debugger-hooks")]
             if DEBUG {
                 let (backend, thread) = debugger.expect("debug execution requires an attached backend");
                 crate::exec::engine::probe_debugger(ctx, backend, thread, func, &frame.regs, block_idx as u32, instr_idx as u32);
             }
-            // exec_instr returns:
-            //   Ok(None)       — normal instruction completion
-            //   Ok(Some(val))  — a callee threw an exception (value-based propagation)
-            //   Err(e)         — internal VM error
-            //
-            // (resolved, block_idx, instr_idx) are passed through for the
-            // introduce-method-token Phase 4 dispatch fast path: helpers
-            // that need cache lookup index `resolved.site_index[block_idx]
-            // [instr_idx]` to find their per-kind cache slot.
             match exec_instr::exec_instr(ctx, module, frame, func, resolved, block_idx, instr_idx, instr) {
                 Ok(None) => {}
-                Ok(Some(thrown_val)) => {
+                Ok(Some(exec_instr::InstrUnwind::Suspended)) => {
+                    return Ok(ExecOutcome::Suspended);
+                }
+                Ok(Some(exec_instr::InstrUnwind::Thrown(thrown_val))) => {
                     // User exception from a callee: an unwind of exactly 1 frame (the callee)
                     // if a local handler catches it.
                     match callee_threw(ctx, module, func, frame, block_idx, thrown_val)? {

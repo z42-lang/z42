@@ -657,19 +657,19 @@ public sealed partial class SymbolTable {
             // （fix-undefined-type-diagnostic：局部 var 已过滤，但字段 var 走收集期 choke point 须在此挡。）
             if (n == "var") { return new Z42UnknownType(); }
             if (this._isPrim(n)) { return this.BuiltinType(n); }
-            if (n == "Func" && nt.ArgCount > 0) {
+            if ((n == "Func" || n == "Std.Func") && nt.ArgCount > 0) {
                 Z42Type[] fps = new Z42Type[nt.ArgCount - 1];
                 int fa = 0; while (fa < nt.ArgCount - 1) { fps[fa] = this.ResolveTypeP(nt.Args[fa], paramNames, paramCount); fa = fa + 1; }
                 Z42FuncType fft = new Z42FuncType(fps, nt.ArgCount - 1, this.ResolveTypeP(nt.Args[nt.ArgCount - 1], paramNames, paramCount));
                 fft.IsAsync = nt.IsAsync; return fft;
             }
-            if (n == "Action") {
+            if (n == "Action" || n == "Std.Action") {
                 Z42Type[] aps = new Z42Type[nt.ArgCount];
                 int aa = 0; while (aa < nt.ArgCount) { aps[aa] = this.ResolveTypeP(nt.Args[aa], paramNames, paramCount); aa = aa + 1; }
                 Z42FuncType aft = new Z42FuncType(aps, nt.ArgCount, new Z42VoidType());
                 aft.IsAsync = nt.IsAsync; return aft;
             }
-            if (n == "Predicate" && nt.ArgCount >= 1 && nt.ArgCount <= 4) {
+            if ((n == "Predicate" || n == "Std.Predicate") && nt.ArgCount >= 1 && nt.ArgCount <= 4) {
                 Z42Type[] pps = new Z42Type[nt.ArgCount];
                 int pa = 0; while (pa < nt.ArgCount) { pps[pa] = this.ResolveTypeP(nt.Args[pa], paramNames, paramCount); pa = pa + 1; }
                 Z42FuncType pft = new Z42FuncType(pps, nt.ArgCount, Z42ClassType.Builtin("bool"));

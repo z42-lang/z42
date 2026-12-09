@@ -48,6 +48,18 @@ pub(super) fn compute_promotable_regs(
     if !enable {
         return ok;
     }
+    for block in blocks {
+        let start = block.insns_start as usize;
+        let end = start.saturating_add(block.insns_len as usize).min(insns.len());
+        for instr in &insns[start..end] {
+            if let JitInsn::Builtin { name, .. } = *instr {
+                let s = unsafe { name.as_str() };
+                if s == "__async_suspend" || s == "__await_task" {
+                    return ok;
+                }
+            }
+        }
+    }
     for r in 0..n {
         let t = rt.get(r).copied().unwrap_or(JitIrType::Unknown);
         ok[r] = t.is_integer() || t == JitIrType::F64;

@@ -198,6 +198,12 @@ unsafe fn invoke_interp(
         Ok(crate::exec::outcome::ExecOutcome::Returned(ret)) => {
             frame_ref.regs[dst as usize] = ret.unwrap_or(Value::Null); 0
         }
+        Ok(crate::exec::outcome::ExecOutcome::Suspended) => {
+            if !matches!(frame_ref.regs.get(dst as usize), Some(Value::StructRef { .. })) {
+                frame_ref.regs[dst as usize] = Value::Null;
+            }
+            0
+        }
         Ok(crate::exec::outcome::ExecOutcome::Thrown(val)) => { set_exception(vm_ctx, val); 1 }
         Err(e) => { set_exception(vm_ctx, Value::Str(e.to_string().into())); 1 }
     }

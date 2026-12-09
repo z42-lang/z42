@@ -37,24 +37,26 @@ use anyhow::Result;
 
 use super::Frame;
 
+/// Non-normal stop signal returned from [`exec_instr`].
+pub enum InstrUnwind {
+    /// A callee or instruction threw a user exception.
+    Thrown(Value),
+    /// `__async_suspend` captured the current frame into `ThreadExecState::async_cont`.
+    Suspended,
+}
+
 /// Execute a single instruction.
 /// Returns:
-///   Ok(None)       — normal completion
-///   Ok(Some(val))  — a callee threw a user exception (value-based propagation)
-///   Err(e)         — internal VM error
-///
-/// `func` / `resolved` / `block_idx` / `instr_idx` are passed through for the
-/// introduce-method-token Phase 4 dispatch fast path. Token-bearing
-/// helpers (Call / Builtin / ObjNew / VCall / FieldGet / FieldSet /
-/// StaticGet / StaticSet / LoadFn / MkClos) read `resolved.site_index[block_idx]
-/// [instr_idx]` to find their per-kind cache slot. Non-token-bearing
-/// instructions ignore these parameters.
+///   Ok(None)                             — normal completion
+///   Ok(Some(InstrUnwind::Thrown(val)))   — a callee threw a user exception
+///   Ok(Some(InstrUnwind::Suspended))     — current async frame suspended
+///   Err(e)                               — internal VM error
 #[allow(clippy::too_many_arguments)]
 pub fn exec_instr(
     ctx: &VmContext, module: &Module, frame: &mut Frame,
     func: &Function, resolved: Option<&ResolvedTokens>, block_idx: usize, instr_idx: usize,
     instr: &Instruction,
-) -> Result<Option<Value>> {
+) -> Result<Option<InstrUnwind>> {
     use super::{exec_address, exec_array, exec_call, exec_object, exec_struct, exec_value, exec_vcall};
     #[cfg(feature = "native-interop")]
     use super::exec_ffi;
@@ -108,7 +110,7 @@ pub fn exec_instr(
             let a_u64 = crate::exec::ops::scalar::reg_is_u64(&func.reg_types, *a);
             let b_u64 = crate::exec::ops::scalar::reg_is_u64(&func.reg_types, *b);
             if let Err(e) = exec_value::add(ctx, module, frame, *dst, *a, *b, a_u64, b_u64) {
-                return ctx.exec().take_pending_thrown().map(Some).ok_or(e);
+                return ctx.exec().take_pending_thrown().map(|v| Some(InstrUnwind::Thrown(v))).ok_or(e);
             }
         }
         Instruction::Sub { dst, a, b } => exec_value::sub(frame, *dst, *a, *b)?,
@@ -122,13 +124,13 @@ pub fn exec_instr(
             // Std.DivideByZeroException instead of panicking.
             let u64dom = crate::exec::ops::scalar::pair_u64(&func.reg_types, *a, *b);
             if let Some(thrown) = exec_value::div(ctx, module, frame, *dst, *a, *b, u64dom)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
         Instruction::Rem { dst, a, b } => {
             let u64dom = crate::exec::ops::scalar::pair_u64(&func.reg_types, *a, *b);
             if let Some(thrown) = exec_value::rem(ctx, module, frame, *dst, *a, *b, u64dom)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
 
@@ -163,7 +165,7 @@ pub fn exec_instr(
             // fix-u64-semantics: 静态 U64 源按 u64 格式化（$"{hi}" 不再打 -1）。
             let u64src = crate::exec::ops::scalar::reg_is_u64(&func.reg_types, *src);
             if let Err(e) = exec_value::to_str(ctx, module, frame, *dst, *src, u64src) {
-                return ctx.exec().take_pending_thrown().map(Some).ok_or(e);
+                return ctx.exec().take_pending_thrown().map(|v| Some(InstrUnwind::Thrown(v))).ok_or(e);
             }
         }
 
@@ -171,12 +173,12 @@ pub fn exec_instr(
         Instruction::LoadLocalAddr { dst, slot } => exec_address::load_local_addr(ctx, frame, *dst, *slot),
         Instruction::LoadElemAddr { dst, arr, idx } => {
             if let Some(thrown) = exec_address::load_elem_addr(ctx, module, frame, *dst, *arr, *idx)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
         Instruction::LoadFieldAddr(insn) => {
             if let Some(thrown) = exec_address::load_field_addr(ctx, module, frame, insn.dst, insn.obj, &insn.field_name)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
 
@@ -188,14 +190,14 @@ pub fn exec_instr(
         Instruction::LoadMethodWitness { dst, slot } => {
             match crate::exec::ops::call::load_method_witness(ctx, module, frame.method_type_args, usize::from(*slot)) {
                 Ok(function) => frame.regs[*dst as usize] = function,
-                Err(thrown) => return Ok(Some(thrown)),
+                Err(thrown) => return Ok(Some(InstrUnwind::Thrown(thrown))),
             }
         }
         Instruction::MethodStructAlloc { dst, param_index } => {
             let frame_id = frame.frame_id(ctx);
             match crate::exec::ops::structs::method_struct_alloc(ctx, module, frame_id, frame.method_type_args, usize::from(*param_index)) {
                 Ok(value) => frame.set(*dst, value),
-                Err(thrown) => return Ok(Some(thrown)),
+                Err(thrown) => return Ok(Some(InstrUnwind::Thrown(thrown))),
             }
         }
         Instruction::MethodDefault { dst, param_index } => exec_address::method_default(ctx, frame, *dst, *param_index),
@@ -206,7 +208,7 @@ pub fn exec_instr(
             // fix-u64-semantics: 源静态 U64 ⇒ int→float 臂按 u64 加宽。
             let u64src = crate::exec::ops::scalar::reg_is_u64(&func.reg_types, *src);
             if let Some(thrown) = exec_value::convert(ctx, module, frame, *dst, *src, *to_tag, u64src)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
 
@@ -223,7 +225,7 @@ pub fn exec_instr(
             // merged and lazily loaded alike; UNRESOLVED binds by name on first dispatch.
             let method_token = cached_token!(_site_idx, method_tokens);
             if let Some(thrown) = exec_call::call(ctx, module, frame, *dst, fname, args, method_token, method_type_args)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
             // add-gc-safepoint : post-Call safepoint — long-running
             // callees pop their FrameGuard before returning here, so checking
@@ -233,6 +235,33 @@ pub fn exec_instr(
         }
         Instruction::Builtin(insn) => {
             let BuiltinInsn { dst, name, args } = &**insn;
+            if ctx.exec().has_async_cont() && name == "__async_suspend" {
+                let call_site = ctx
+                    .exec()
+                    .top_vm_frame_site()
+                    .map(|(_, pc)| pc)
+                    .filter(|&pc| pc != u32::MAX)
+                    .unwrap_or_else(|| {
+                        func.linear_offset(block_idx as u32, instr_idx.saturating_sub(1) as u32)
+                    });
+                let raw_val = args
+                    .first()
+                    .and_then(|&r| frame.regs.get(r as usize))
+                    .copied()
+                    .unwrap_or(Value::Null);
+                crate::exec::async_cont::capture_frame(
+                    ctx,
+                    func,
+                    block_idx,
+                    instr_idx,
+                    call_site,
+                    *dst,
+                    raw_val,
+                    &frame.regs,
+                    frame.method_type_args,
+                )?;
+                return Ok(Some(InstrUnwind::Suspended));
+            }
             let _site_idx = site_idx!();
             // Hot path: resolver populates Function.resolved.builtin_tokens
             // with BuiltinId per site at load time (closed set, all hits).
@@ -241,7 +270,7 @@ pub fn exec_instr(
             // make-corelib-errors-catchable : builtin errors now
             // surface as catchable `Std.Exception` instances (see exec_call::builtin).
             if let Some(thrown) = exec_call::builtin(ctx, module, frame, *dst, name, args, builtin_id)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
         Instruction::LoadFn(insn) => {
@@ -250,13 +279,13 @@ pub fn exec_instr(
             // pre-fill), afterwards one load.
             let token = cached_token!(_site_idx, fn_ref_tokens);
             if let Some(thrown) = exec_call::load_fn(ctx, module, frame, insn.dst, &insn.func, token) {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
         Instruction::CallIndirect { dst, callee, args } => {
             stamp_call_site(ctx, func, block_idx, instr_idx);
             if let Some(thrown) = exec_call::call_indirect(ctx, module, frame, *dst, *callee, args)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
             crate::threads::safepoint::check_safepoint(ctx);
         }
@@ -265,7 +294,7 @@ pub fn exec_instr(
             let _site_idx = site_idx!();
             let token = cached_token!(_site_idx, fn_ref_tokens);
             if let Some(thrown) = exec_call::mk_clos(ctx, module, frame, *dst, fn_name, captures, token)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
 
@@ -273,28 +302,28 @@ pub fn exec_instr(
         Instruction::ArrayNew(insn) => {
             let owner = (insn.type_param_kind == 2).then(|| crate::exec::forward::owner_type(&func.name)).flatten();
             if let Some(thrown) = exec_array::array_new(ctx, module, frame, insn.dst, insn.size, insn.elem_tag, func.array_type(block_idx, instr_idx), insn.stack_alloc, insn.type_param_kind, insn.type_param_index, owner)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
         Instruction::ArrayNewLit(insn) => {
             if let Some(thrown) = exec_array::array_new_lit(ctx, module, frame, insn.dst, &insn.elems, func.array_type(block_idx, instr_idx), insn.stack_alloc)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
         Instruction::ArrayGet { dst, arr, idx } => {
             let erased = func.array_get_erased(*dst);
             if let Some(thrown) = exec_array::array_get(ctx, module, frame, *dst, *arr, *idx, erased)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
         Instruction::ArraySet { arr, idx, val } => {
             if let Some(thrown) = exec_array::array_set(ctx, module, frame, *arr, *idx, *val)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
         Instruction::ArrayLen { dst, arr } => {
             if let Some(thrown) = exec_array::array_len(ctx, module, frame, *dst, *arr)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
 
@@ -313,7 +342,7 @@ pub fn exec_instr(
                 ctx, module, frame, *dst, class_name, ctor_name, args, func.object_args(block_idx, instr_idx), site,
                 *stack_alloc, *ctor_known,
             )? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
         Instruction::Typeof(insn) => exec_address::type_of(ctx, frame, insn),
@@ -322,7 +351,7 @@ pub fn exec_instr(
             let _site_idx = site_idx!();
             let field_ic = cached_token!(_site_idx, field_ic);
             if let Some(thrown) = exec_object::field_get(ctx, module, frame, *dst, *obj, field_name, field_ic)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
         Instruction::FieldSet(insn) => {
@@ -330,7 +359,7 @@ pub fn exec_instr(
             let _site_idx = site_idx!();
             let field_ic = cached_token!(_site_idx, field_ic);
             if let Some(thrown) = exec_object::field_set(ctx, module, frame, *obj, field_name, *val, field_ic)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
         Instruction::VCall(insn) => {
@@ -342,7 +371,7 @@ pub fn exec_instr(
             // Polymorphic sites overwrite the slot each time (Phase 1 mono IC).
             let vcall_ic = cached_token!(_site_idx, vcall_ic);
             if let Some(thrown) = exec_vcall::vcall(ctx, module, frame, *dst, *obj, method, args, vcall_ic, method_type_args)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
         Instruction::IsInstance(insn) => exec_object::is_instance(ctx, module, frame, insn.dst, insn.obj, &insn.class_name, func.type_key(block_idx, instr_idx))?,
@@ -356,7 +385,7 @@ pub fn exec_instr(
                 .map(|atom| atom.load(Ordering::Relaxed))
                 .filter(|&id| id != UNRESOLVED);
             if let Some(thrown) = exec_object::static_get(ctx, module, frame, *dst, field, field_id)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
         Instruction::StaticSet(insn) => {
@@ -367,14 +396,14 @@ pub fn exec_instr(
                 .map(|atom| atom.load(Ordering::Relaxed))
                 .filter(|&id| id != UNRESOLVED);
             if let Some(thrown) = exec_object::static_set(ctx, module, frame, field, *val, field_id)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
 
         // Generic module calls are available without typed FFI or dynamic loading.
         Instruction::CallNative(insn) if insn.type_name.is_empty() => {
             if let Some(thrown) = exec_call::native_module(ctx, module, frame, insn)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
         #[cfg(feature = "native-interop")]
@@ -383,7 +412,7 @@ pub fn exec_instr(
             // retire-z-codes: marshal failures throw
             // Std.InvalidMarshalException via Ok(Some(exc)).
             if let Some(thrown) = exec_ffi::ffi_call(ctx, module, frame, *dst, m, type_name, symbol, args)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
         #[cfg(feature = "native-interop")]
@@ -391,7 +420,7 @@ pub fn exec_instr(
         #[cfg(feature = "native-interop")]
         Instruction::PinPtr   { dst, src }   => {
             if let Some(thrown) = exec_ffi::pin_ptr(ctx, module, frame, *dst, *src)? {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
         #[cfg(feature = "native-interop")]
@@ -419,7 +448,7 @@ pub fn exec_instr(
             exec_struct::struct_copy(ctx, frame, *dst, *src, *size)?,
         Instruction::StructCopyDynamic { dst, src } => {
             if let Err(thrown) = crate::exec::ops::structs::struct_copy_dynamic(ctx, module, frame.get(*dst)?, frame.get(*src)?) {
-                return Ok(Some(thrown));
+                return Ok(Some(InstrUnwind::Thrown(thrown)));
             }
         }
         Instruction::StructFieldGetPrim(insn) =>
