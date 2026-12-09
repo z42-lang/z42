@@ -62,11 +62,14 @@ public sealed class ByteWriter {
     public void WriteI64(long v) {
         if (this._len + 8 > this._buf.Length) { this._grow(this._len + 8); }
         int p = this._len;
-        int i = 0;
-        while (i < 8) {
-            this._buf[p + i] = (byte)((v >> (i * 8)) & 0xFFL);
-            i = i + 1;
-        }
+        this._buf[p]     = (byte)(v & 0xFFL);
+        this._buf[p + 1] = (byte)((v >> 8) & 0xFFL);
+        this._buf[p + 2] = (byte)((v >> 16) & 0xFFL);
+        this._buf[p + 3] = (byte)((v >> 24) & 0xFFL);
+        this._buf[p + 4] = (byte)((v >> 32) & 0xFFL);
+        this._buf[p + 5] = (byte)((v >> 40) & 0xFFL);
+        this._buf[p + 6] = (byte)((v >> 48) & 0xFFL);
+        this._buf[p + 7] = (byte)((v >> 56) & 0xFFL);
         this._len = p + 8;
     }
 
@@ -74,50 +77,32 @@ public sealed class ByteWriter {
     // 每字节低 7 位数据、最高位为「后续续」标志。负值 = 调用方查表未命中（-1），抛而非钳到 0。
     public void WriteVarint(int v) {
         if (v < 0) { ByteWriter._overflow("varint", v); }
+        int p = this._len;
+        if (v < 128) {
+            if (p + 1 > this._buf.Length) { this._grow(p + 1); }
+            this._buf[p] = (byte)v;
+            this._len = p + 1;
+            return;
+        }
+        if (p + 5 > this._buf.Length) { this._grow(p + 5); }
         int u = v;
-        int b = u & 0x7F;
-        u = u >> 7;
-        while (u != 0) {
-            this.WriteU8(b | 0x80);
-            b = u & 0x7F;
+        while (u >= 128) {
+            this._buf[p] = (byte)((u & 0x7F) | 0x80);
+            p = p + 1;
             u = u >> 7;
         }
-        this.WriteU8(b);
+        this._buf[p] = (byte)u;
+        this._len = p + 1;
     }
 
-    // 串原始字节（无长度前缀；用于 STRS data / section tag）。**UTF-8 编码**——
-    // z42 char = Unicode scalar（CharAt 遍历 Length 个 scalar），逐 scalar emit UTF-8 字节序列，
-    // 字节数与 `ByteLength`（STRS 长度表/WriteStr 前缀）一致。ZW-1E 补：原 `WriteAsciiBytes` 按
-    // `CharAt & 0xFF` 每 scalar 写 1 字节，遇多字节 UTF-8（如 banner 的 `—`=U+2014=3 字节）与
-    // ByteLength 错位 → STRS 数据整体漂移、串损坏（z42c.driver banner 实证）。ASCII 子集等价不变。
+    // 串原始 UTF-8 字节（无长度前缀；用于 STRS data / section tag）。
+    // z42 string 底层即 UTF-8，`CopyUtf8To` 一次批量 memcpy 写入缓冲，避免逐字符 CharAt 编码循环。
     public void WriteUtf8Bytes(string s) {
-        int n = s.Length;
-        // ASCII 快路径：标识符/多数串全 ASCII → 一次 ensure(n) 覆盖纯 ASCII 情形 + 直写，去 per-char
-        // WriteU8 调用。内联容量守卫 `_len >= _buf.Length`（纯 ASCII 恒不触发；混入多字节 scalar
-        // 经 WriteU8 自行扩容后可能耗尽预留 → 守卫兜底），保正确。多字节分支仍走 WriteU8（自扩容）。
+        int n = s.ByteLength;
+        if (n == 0) { return; }
         if (this._len + n > this._buf.Length) { this._grow(this._len + n); }
-        int i = 0;
-        while (i < n) {
-            int cp = (int)s.CharAt(i);
-            if (cp < 128) {
-                if (this._len >= this._buf.Length) { this._grow(this._len + 1); }
-                this._buf[this._len] = (byte)cp;
-                this._len = this._len + 1;
-            } else if (cp < 2048) {
-                this.WriteU8(192 | (cp >> 6));
-                this.WriteU8(128 | (cp & 63));
-            } else if (cp < 65536) {
-                this.WriteU8(224 | (cp >> 12));
-                this.WriteU8(128 | ((cp >> 6) & 63));
-                this.WriteU8(128 | (cp & 63));
-            } else {
-                this.WriteU8(240 | (cp >> 18));
-                this.WriteU8(128 | ((cp >> 12) & 63));
-                this.WriteU8(128 | ((cp >> 6) & 63));
-                this.WriteU8(128 | (cp & 63));
-            }
-            i = i + 1;
-        }
+        s.CopyUtf8To(0, this._buf, this._len, n);
+        this._len = this._len + n;
     }
 
     // 内联串（NSPC）：u16 字节长 + UTF-8 字节。ASCII → ByteLength == Length。

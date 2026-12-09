@@ -82,3 +82,95 @@ void test_wire_str_out_of_range_throws() {
     Assert.Equal("a", WireStr.At(pool, 0));
     Assert.ThrowsAny(() => { WireStr.At(pool, 3); });
 }
+
+[Test]
+void test_byte_writer_and_cursor_utf8_varint_i64_roundtrip() {
+    var w = new ByteWriter();
+    // Varint: 1-byte boundaries (0, 1, 127) and multi-byte (128, 16383, 16384, 1234567).
+    int[] vs = new int[] { 0, 1, 127, 128, 16383, 16384, 1234567 };
+    int i = 0;
+    while (i < vs.Length) { w.WriteVarint(vs[i]); i = i + 1; }
+    // I64: zero, positive, negative, high-bit boundaries.
+    long[] ls = new long[] { 0L, 1L, -1L, 0x0123456789ABCDEFL, -0x0123456789ABCDEFL };
+    i = 0;
+    while (i < ls.Length) { w.WriteI64(ls[i]); i = i + 1; }
+    // UTF-8 strings: empty, ASCII, 2/3/4-byte scalars, and >64B to exercise buffer growth.
+    string longAscii = "Z42.Compiler.Semantics.VeryLongIdentifierNameThatExceedsInitialSixtyFourByteCapacity";
+    string[] ss = new string[] { "", "ZBC\0", "a—中😀b", longAscii };
+    i = 0;
+    while (i < ss.Length) {
+        w.WriteVarint(ss[i].ByteLength);
+        w.WriteUtf8Bytes(ss[i]);
+        i = i + 1;
+    }
+
+    var c = new ZpkgCursor(w.ToBytes(), 0);
+    i = 0;
+    while (i < vs.Length) { Assert.Equal(vs[i], c.Varint()); i = i + 1; }
+    i = 0;
+    while (i < ls.Length) { Assert.Equal(ls[i], c.I64()); i = i + 1; }
+    i = 0;
+    while (i < ss.Length) {
+        int len = c.Varint();
+        Assert.Equal(ss[i], c.Str(len));
+        i = i + 1;
+    }
+    Assert.Equal(w.Len(), c.Pos);
+}
+
+[Test]
+void test_strs_codec_roundtrip_single_multi_and_deep_segments() {
+    var pool = new ZbcStringPool();
+    pool.Intern("");
+    pool.Intern("int");
+    pool.Intern("System.Object");
+    pool.Intern("Z42.Compiler.Semantics.TypeChecker.CheckExpr");
+    // >16 segments to exercise StrsCodec.Decode reusable parts-buffer growth.
+    string deep = "a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p.q.r.s.t";
+    pool.Intern(deep);
+    pool.Intern("中文.符号.😀");
+
+    byte[] encoded = ZbcWriter.BuildStrs(pool).ToBytes();
+    string[] decoded = StrsCodec.Decode(encoded, 0);
+    Assert.True(decoded != null);
+    Assert.Equal(pool.Count(), decoded.Length);
+    int i = 0;
+    while (i < pool.Count()) {
+        Assert.Equal(pool.At(i), decoded[i]);
+        i = i + 1;
+    }
+
+    // Explicit segN == 0 entry decodes to "".
+    var w0 = new ByteWriter();
+    w0.WriteU32(0);   // segCount = 0
+    w0.WriteU32(1);   // strCount = 1
+    w0.WriteVarint(0); // segN = 0
+    string[] d0 = StrsCodec.Decode(w0.ToBytes(), 0);
+    Assert.True(d0 != null);
+    Assert.Equal(1, d0.Length);
+    Assert.Equal("", d0[0]);
+}
+
+[Test]
+void test_token_allocator_indexed_and_first_wins() {
+    var pool = new ZbcStringPool();
+    int extFnIdx = pool.Intern("Std.IO.WriteLine");
+    int extTyIdx = pool.Intern("Std.String");
+    string[] fns = new string[16];
+    string[] cls = new string[12];
+    int i = 0;
+    while (i < 16) { fns[i] = "Demo.Fn" + i.ToString(); i = i + 1; }
+    fns[12] = "Demo.Fn3";   // duplicate: first-wins must keep index 3
+    i = 0;
+    while (i < 12) { cls[i] = "Demo.Cls" + i.ToString(); i = i + 1; }
+    cls[10] = "Demo.Cls2";  // duplicate: first-wins must keep index 2
+
+    var alloc = new TokenAllocator(fns, 16, cls, 12);
+    Assert.Equal(0, alloc.ResolveMethod("Demo.Fn0", pool));
+    Assert.Equal(3, alloc.ResolveMethod("Demo.Fn3", pool));
+    Assert.Equal(15, alloc.ResolveMethod("Demo.Fn15", pool));
+    Assert.Equal(TokenAllocator.ImportBase() | extFnIdx, alloc.ResolveMethod("Std.IO.WriteLine", pool));
+    Assert.Equal(2, alloc.ResolveType("Demo.Cls2", pool));
+    Assert.Equal(11, alloc.ResolveType("Demo.Cls11", pool));
+    Assert.Equal(TokenAllocator.ImportBase() | extTyIdx, alloc.ResolveType("Std.String", pool));
+}

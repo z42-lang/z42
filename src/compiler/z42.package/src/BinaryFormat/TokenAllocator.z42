@@ -4,14 +4,33 @@
 // VCall.Method / FieldGet·Set.Field 不 token 化（保持 STRS pool idx，v1.0 约定）。
 namespace Z42.IR.BinaryFormat;
 
-
 public sealed class TokenAllocator {
     public string[] FuncNames;  public int FuncCount;
     public string[] ClassNames; public int ClassCount;
+    private StrIndex _funcIndex;
+    private StrIndex _classIndex;
 
     public TokenAllocator(string[] funcNames, int funcCount, string[] classNames, int classCount) {
         this.FuncNames = funcNames; this.FuncCount = funcCount;
         this.ClassNames = classNames; this.ClassCount = classCount;
+        if (funcCount > 8) {
+            var fi = new StrIndex();
+            int i = 0;
+            while (i < funcCount) {
+                if (fi.Get(funcNames[i]) < 0) { fi.Put(funcNames[i], i); }
+                i = i + 1;
+            }
+            this._funcIndex = fi;
+        }
+        if (classCount > 8) {
+            var ci = new StrIndex();
+            int i = 0;
+            while (i < classCount) {
+                if (ci.Get(classNames[i]) < 0) { ci.Put(classNames[i], i); }
+                i = i + 1;
+            }
+            this._classIndex = ci;
+        }
     }
 
     // IMPORT_BASE = 0x80000000（int 字面量越界 → 用 1<<31；与 token 组合用 `|` 避免带符号加法）。
@@ -30,6 +49,11 @@ public sealed class TokenAllocator {
     // 本模块函数 → 插入序 index；否则 import token（名字须已在预扫 intern ⇒ 只查不写：
     // zpkg 写出按模块并行构建段体，共享池此时必须只读）。
     public int ResolveMethod(string name, ZbcStringPool pool) {
+        if (this._funcIndex != null) {
+            int hit = this._funcIndex.Get(name);
+            if (hit >= 0) { return hit; }
+            return TokenAllocator.ImportBase() | pool.Idx(name);
+        }
         int i = 0;
         while (i < this.FuncCount) {
             if (this.FuncNames[i] == name) { return i; }
@@ -39,6 +63,11 @@ public sealed class TokenAllocator {
     }
 
     public int ResolveType(string name, ZbcStringPool pool) {
+        if (this._classIndex != null) {
+            int hit = this._classIndex.Get(name);
+            if (hit >= 0) { return hit; }
+            return TokenAllocator.ImportBase() | pool.Idx(name);
+        }
         int i = 0;
         while (i < this.ClassCount) {
             if (this.ClassNames[i] == name) { return i; }
