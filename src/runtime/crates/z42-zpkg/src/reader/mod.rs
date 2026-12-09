@@ -55,20 +55,84 @@ pub use zpkg_index::{
 
 // ── Section directory ─────────────────────────────────────────────────────────
 
+/// Inline-backed section directory (every `.zbc`/`.zpkg` carries ≤12 sections, so
+/// lookup stays stack-resident with zero heap allocation or SipHash overhead).
+pub struct SectionDirectory {
+    inline: [([u8; 4], (usize, usize)); 16],
+    len: usize,
+    overflow: Vec<([u8; 4], (usize, usize))>,
+}
+
+impl SectionDirectory {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            inline: [([0; 4], (0, 0)); 16],
+            len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, tag: [u8; 4], span: (usize, usize)) {
+        for entry in &mut self.inline[..self.len] {
+            if entry.0 == tag {
+                entry.1 = span;
+                return;
+            }
+        }
+        for entry in &mut self.overflow {
+            if entry.0 == tag {
+                entry.1 = span;
+                return;
+            }
+        }
+        if self.len < self.inline.len() {
+            self.inline[self.len] = (tag, span);
+            self.len += 1;
+        } else {
+            self.overflow.push((tag, span));
+        }
+    }
+
+    #[inline]
+    pub fn get(&self, tag: &[u8; 4]) -> Option<&(usize, usize)> {
+        for entry in &self.inline[..self.len] {
+            if &entry.0 == tag {
+                return Some(&entry.1);
+            }
+        }
+        for entry in &self.overflow {
+            if &entry.0 == tag {
+                return Some(&entry.1);
+            }
+        }
+        None
+    }
+}
+
+impl std::ops::Index<&[u8; 4]> for SectionDirectory {
+    type Output = (usize, usize);
+
+    fn index(&self, tag: &[u8; 4]) -> &Self::Output {
+        self.get(tag).expect("section tag not found in directory")
+    }
+}
+
 /// Public re-export for loader.rs (namespace fast-scan).
-pub fn read_directory_pub(data: &[u8], sec_count: u16) -> Result<HashMap<[u8;4], (usize, usize)>> {
+pub fn read_directory_pub(data: &[u8], sec_count: u16) -> Result<SectionDirectory> {
     read_directory(data, sec_count)
 }
 
-fn read_directory(data: &[u8], sec_count: u16) -> Result<HashMap<[u8;4], (usize, usize)>> {
-    let mut dir = HashMap::new();
+fn read_directory(data: &[u8], sec_count: u16) -> Result<SectionDirectory> {
+    let mut dir = SectionDirectory::new();
     if sec_count == 0 {
         // Legacy v0.2 sequential scan (no directory): header is 16 bytes,
         // each section: tag[4] + len[4] + data[len]
         let mut pos = 16usize;
         while pos + 8 <= data.len() {
-            let tag: [u8;4] = data[pos..pos+4].try_into().unwrap();
-            let len = u32::from_le_bytes(data[pos+4..pos+8].try_into().unwrap()) as usize;
+            let tag: [u8; 4] = data[pos..pos + 4].try_into().unwrap();
+            let len = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
             dir.insert(tag, (pos + 8, len));
             pos += 8 + len;
         }
@@ -77,9 +141,9 @@ fn read_directory(data: &[u8], sec_count: u16) -> Result<HashMap<[u8;4], (usize,
         let mut pos = 16usize;
         for _ in 0..sec_count {
             if pos + 12 > data.len() { break; }
-            let tag: [u8;4] = data[pos..pos+4].try_into().unwrap();
-            let offset = u32::from_le_bytes(data[pos+4..pos+8].try_into().unwrap()) as usize;
-            let size   = u32::from_le_bytes(data[pos+8..pos+12].try_into().unwrap()) as usize;
+            let tag: [u8; 4] = data[pos..pos + 4].try_into().unwrap();
+            let offset = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
+            let size   = u32::from_le_bytes(data[pos + 8..pos + 12].try_into().unwrap()) as usize;
             dir.insert(tag, (offset, size));
             pos += 12;
         }
@@ -87,8 +151,9 @@ fn read_directory(data: &[u8], sec_count: u16) -> Result<HashMap<[u8;4], (usize,
     Ok(dir)
 }
 
-fn get_section<'d>(data: &'d [u8], dir: &HashMap<[u8;4], (usize, usize)>, tag: &[u8;4]) -> Option<&'d [u8]> {
-    dir.get(tag).and_then(|&(off, size)| data.get(off..off+size))
+#[inline]
+fn get_section<'d>(data: &'d [u8], dir: &SectionDirectory, tag: &[u8; 4]) -> Option<&'d [u8]> {
+    dir.get(tag).and_then(|&(off, size)| data.get(off..off.checked_add(size)?))
 }
 
 /// Read a full-mode binary zbc file and reconstruct a Module.
@@ -126,14 +191,11 @@ pub fn read_zbc(data: &[u8]) -> Result<Module> {
         .unwrap_or_default();
 
     // Phase 3 S3c: zbc 1.0+ exclusive — IdMap always v1.0.
-    let id_map = IdMap::for_v1(
-        &pool_raw,
-        sigs.iter().map(|s| s.name.as_str()).collect(),
-        classes.iter().map(|c| c.name.as_str()).collect(),
-    );
+    let id_map = IdMap::for_v1(&pool_raw, &sigs, &classes);
+    let mut local_strings = LocalStringPool::default();
 
     let func_bodies = get_section(data, &dir, b"FUNC")
-        .map(|s| read_func(s, &pool_raw, &id_map))
+        .map(|s| read_func(s, &pool_raw, &id_map, &mut local_strings))
         .transpose()?
         .unwrap_or_default();
 
@@ -153,7 +215,7 @@ pub fn read_zbc(data: &[u8]) -> Result<Module> {
     let mut sigs = sigs.into_iter();
     let mut dbug_entries = dbug_entries.into_iter();
     let mut regt_entries = regt_entries.into_iter();
-    let mut functions = func_bodies.into_iter().enumerate().map(|(index, body)| {
+    let functions = func_bodies.into_iter().enumerate().map(|(index, body)| {
         assemble_function(
             index,
             body,
@@ -164,14 +226,13 @@ pub fn read_zbc(data: &[u8]) -> Result<Module> {
     }).collect::<Vec<_>>();
 
     let name = if namespace.is_empty() { "unknown".to_owned() } else { namespace };
-    let string_pool = rebuild_string_pool(&pool_raw, &mut functions);
     Ok(Module {
-name: name,
-string_pool: string_pool,
-classes: classes,
-functions: functions,
-func_index: rustc_hash::FxHashMap::default(),
-})
+        name,
+        string_pool: local_strings.into_vec(),
+        classes,
+        functions,
+        func_index: rustc_hash::FxHashMap::default(),
+    })
 }
 
 #[cfg(test)]

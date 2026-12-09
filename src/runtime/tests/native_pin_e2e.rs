@@ -22,7 +22,7 @@ fn build_module(name: &str, instructions: Vec<Instruction>, terminator: Terminat
         ret_type: "i64".to_string(),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions,
             terminator,
         }],

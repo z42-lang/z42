@@ -17,7 +17,7 @@ pub struct ZpkgInfo {
 pub struct ZpkgReader<'a> {
     data: &'a [u8],
     pub(super) flags: u16,
-    dir: HashMap<[u8; 4], (usize, usize)>,
+    dir: SectionDirectory,
     pool: Option<Vec<Cow<'a, str>>>,
 }
 
@@ -221,18 +221,15 @@ pub(super) fn read_mods_section(
         sigs.read_member(pool, member.signature_start, member.function_count, &mut signatures)?;
 
         let classes = if member.types.is_empty() { Vec::new() } else { read_type(member.types, pool)? };
-        let id_map = IdMap::for_v1(
-            pool,
-            signatures.iter().map(|s| s.name.as_str()).collect(),
-            classes.iter().map(|c| c.name.as_str()).collect(),
-        );
-        let bodies = read_func(member.functions, pool, &id_map)?;
+        let id_map = IdMap::for_v1(pool, &signatures, &classes);
+        let mut local_strings = LocalStringPool::default();
+        let bodies = read_func(member.functions, pool, &id_map, &mut local_strings)?;
         let debug = if member.debug.is_empty() { Vec::new() } else { read_dbug(member.debug, pool)? };
         let registers = if member.registers.is_empty() { Vec::new() } else { read_regt(member.registers)? };
         let mut debug = debug.into_iter();
         let mut registers = registers.into_iter();
         let mut member_signatures = signatures.drain(..);
-        let mut functions = bodies.into_iter().enumerate().map(|(index, body)| {
+        let functions = bodies.into_iter().enumerate().map(|(index, body)| {
             assemble_function(
                 index,
                 body,
@@ -243,10 +240,9 @@ pub(super) fn read_mods_section(
         }).collect::<Vec<_>>();
 
         let name = if namespace.is_empty() { "unknown".to_owned() } else { namespace.clone() };
-        let string_pool = rebuild_string_pool(pool, &mut functions);
         result.push((Module {
             name,
-            string_pool,
+            string_pool: local_strings.into_vec(),
             classes,
             functions,
             func_index: rustc_hash::FxHashMap::default(),

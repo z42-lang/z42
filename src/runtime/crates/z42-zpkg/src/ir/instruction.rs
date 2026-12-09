@@ -410,11 +410,11 @@ pub enum Terminator {
     Ret {
         reg: Option<Reg>,
     },
-    Br { label: String },
+    Br { label: std::borrow::Cow<'static, str> },
     BrCond {
         cond: Reg,
-        true_label: String,
-        false_label: String,
+        true_label: std::borrow::Cow<'static, str>,
+        false_label: std::borrow::Cow<'static, str>,
     },
     /// Throw the value in `reg` as an exception.
     Throw {
@@ -428,7 +428,7 @@ pub enum Terminator {
 /// Profiling showed ~25% of interp loop time was SipHashing block labels on
 /// every back-edge. Populated by `loader::build_block_indices`; runtime falls
 /// back to the label `HashMap` when absent (e.g. hand-built test functions).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BranchTargets {
     /// Ret / Throw — not a branch (this block's terminator never indexes here).
     NoBranch,

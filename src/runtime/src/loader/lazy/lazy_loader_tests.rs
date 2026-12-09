@@ -496,7 +496,7 @@ fn ll_stub_function(name: &str) -> crate::metadata::Function {
         ret_type: "void".to_string(),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions: Vec::new(),
             terminator: Terminator::Ret { reg: None },
         }],
@@ -709,7 +709,7 @@ fn fn_shape(name: &str, param_count: usize, instr_count: usize) -> Function {
         ret_type: "void".to_string(),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions: (0..instr_count)
                 .map(|_| Instruction::ConstI64 { dst: 0, val: 1 })
                 .collect(),

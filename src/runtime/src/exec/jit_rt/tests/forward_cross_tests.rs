@@ -24,7 +24,7 @@ fn func(name: &str, params: usize, instructions: Vec<Instruction>, terminator: T
         ret_type: "object".to_string(),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions,
             terminator,
         }],

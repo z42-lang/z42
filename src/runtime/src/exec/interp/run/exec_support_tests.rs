@@ -5,7 +5,7 @@ use crate::zpkg::ir::{BasicBlock, ExceptionEntry, FunctionCold, Instruction, Ter
 use crate::zpkg::ir::ExecMode;
 
 fn block(label: &str) -> BasicBlock {
-    BasicBlock { label: label.to_string(), instructions: Vec::<Instruction>::new(), terminator: Terminator::Ret { reg: None } }
+    BasicBlock { label: label.to_owned().into(), instructions: Vec::<Instruction>::new(), terminator: Terminator::Ret { reg: None } }
 }
 
 fn entry(try_start: &str, try_end: &str, catch_label: &str) -> ExceptionEntry {

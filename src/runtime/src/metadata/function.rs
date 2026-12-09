@@ -49,7 +49,7 @@ impl Function {
         &self.definition
     }
     pub(crate) fn shared_definition(&self) -> Arc<ir::Function> {
-        if self.frame_meta.is_some() && self.branch_targets.len() == self.blocks.len() {
+        if self.is_prepared() {
             return self.definition.clone();
         }
         let mut definition = (*self.definition).clone();
@@ -126,8 +126,7 @@ impl Function {
         }
     }
     pub fn prepare(&mut self) {
-        let ready = !self.blocks.is_empty() && self.branch_targets.len() == self.blocks.len();
-        if !ready {
+        if !self.is_prepared() {
             Arc::make_mut(&mut self.definition).prepare();
         }
     }

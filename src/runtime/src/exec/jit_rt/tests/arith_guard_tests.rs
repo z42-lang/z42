@@ -16,7 +16,7 @@ fn func(name: &str, instructions: Vec<Instruction>, ret: u32) -> Function {
         ret_type: "object".to_string(),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions,
             terminator: Terminator::Ret { reg: Some(ret) },
         }],

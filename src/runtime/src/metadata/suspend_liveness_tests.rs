@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use super::SuspendLiveness;
 use crate::zpkg::ir::{
     BasicBlock, BuiltinInsn, CallInsn, ExceptionEntry, ExecMode, Function as IrFunction,
@@ -32,7 +33,7 @@ fn captures_only_registers_live_across_suspend_and_preserves_sret_and_catch_edge
     // r0 = sret StructRef, r1 = live across suspend, r2 = dead after call,
     // r3 = raw call dst, r4 = suspend dst, r5 = catch-live local, r6 = catch_reg
     let b_try = BasicBlock {
-        label: "try_start".to_string(),
+        label: Cow::Borrowed("try_start"),
         instructions: vec![
             Instruction::ConstI64 { dst: 1, val: 10 },
             Instruction::ConstI64 { dst: 2, val: 99 },
@@ -59,15 +60,15 @@ fn captures_only_registers_live_across_suspend_and_preserves_sret_and_catch_edge
             // StructCopy reads r0 (sret) in-place rather than redefining it.
             Instruction::StructCopy { dst: 0, src: 1, size: 16 },
         ],
-        terminator: Terminator::Br { label: "try_end".to_string() },
+        terminator: Terminator::Br { label: Cow::Borrowed("try_end") },
     };
     let b_end = BasicBlock {
-        label: "try_end".to_string(),
+        label: Cow::Borrowed("try_end"),
         instructions: vec![],
         terminator: Terminator::Ret { reg: None },
     };
     let b_catch = BasicBlock {
-        label: "catch_blk".to_string(),
+        label: Cow::Borrowed("catch_blk"),
         instructions: vec![],
         terminator: Terminator::Ret { reg: Some(5) },
     };
@@ -100,7 +101,7 @@ fn captures_only_registers_live_across_suspend_and_preserves_sret_and_catch_edge
 #[test]
 fn instance_method_pins_receiver_reg_zero() {
     let b0 = BasicBlock {
-        label: "entry".to_string(),
+        label: Cow::Borrowed("entry"),
         instructions: vec![
             Instruction::Builtin(Box::new(BuiltinInsn {
                 dst: 2,

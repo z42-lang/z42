@@ -294,7 +294,7 @@ fn ctx_with_fns(names: &[&str]) -> std::pin::Pin<Box<VmContext>> {
         ret_type: "void".to_string(),
         exec_mode: crate::zpkg::ir::ExecMode::Interp,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions: Vec::new(),
             terminator: Terminator::Ret { reg: None },
         }],

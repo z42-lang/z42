@@ -12,7 +12,7 @@ use super::{BasicBlock, ExceptionEntry, Function, FunctionCold, Terminator};
 /// exercise the code-offset ↔ (block, instr) mapping.
 fn fn_with_block_sizes(sizes: &[usize]) -> Function {
     let blocks = sizes.iter().enumerate().map(|(bi, &n)| BasicBlock {
-        label: format!("b{bi}"),
+        label: format!("b{bi}").into(),
         instructions: (0..n).map(|d| Instruction::ConstNull { dst: d as u32 }).collect(),
         terminator: Terminator::Ret { reg: None },
     }).collect();
@@ -129,4 +129,31 @@ fn code_offset_roundtrip() {
 fn instruction_size_is_slim() {
     let sz = std::mem::size_of::<Instruction>();
     assert!(sz <= 32, "Instruction = {sz} B (slim-instruction-enum target ≤32)");
+}
+
+#[test]
+fn prepare_reuses_precomputed_targets_and_skips_block_index_without_exceptions() {
+    let mut f = fn_with_block_sizes(&[1, 0]);
+    f.blocks[0].terminator = Terminator::Br { label: "b1".into() };
+    f.branch_targets = vec![crate::ir::BranchTargets::Br(1), crate::ir::BranchTargets::NoBranch];
+    f.max_reg = 4;
+
+    assert!(!f.is_prepared(), "frame_meta not yet computed");
+    f.prepare();
+    assert!(f.is_prepared());
+    assert!(f.block_index.is_empty(), "block_index should be skipped when targets are precomputed and exception_table is empty");
+    assert_eq!(f.branch_targets, vec![crate::ir::BranchTargets::Br(1), crate::ir::BranchTargets::NoBranch]);
+    assert_eq!(f.max_reg, 4, "decoder-provided max_reg should be preserved");
+}
+
+#[test]
+fn prepare_builds_block_index_when_exception_table_is_non_empty() {
+    let mut f = fn_for_reg_len(1, &[0], &[3]);
+    f.branch_targets = vec![crate::ir::BranchTargets::NoBranch];
+
+    assert!(!f.is_prepared());
+    f.prepare();
+    assert!(f.is_prepared());
+    assert_eq!(f.block_index.get("b0"), Some(&0));
+    assert_eq!(f.max_reg, 4);
 }

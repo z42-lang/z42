@@ -1235,7 +1235,7 @@ fn iface_stub_fn(name: &str) -> crate::metadata::Function {
         ret_type: "string".to_string(),
         exec_mode: crate::zpkg::ExecMode::Interp,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions: vec![],
             terminator: Terminator::Ret { reg: None },
         }],
@@ -1315,7 +1315,7 @@ fn stub_fn(name: &str, is_static: bool) -> crate::metadata::Function {
         ret_type: "void".to_string(),
         exec_mode: crate::zpkg::ir::ExecMode::Interp,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions: vec![],
             terminator: Terminator::Ret { reg: None },
         }],

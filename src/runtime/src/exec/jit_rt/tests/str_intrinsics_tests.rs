@@ -33,7 +33,7 @@ fn func(name: &str, params: usize, regs: &[IrType], instr: Instruction, ret: u32
         ret_type: "i64".to_string(),
         exec_mode: ExecMode::Jit,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions: vec![instr],
             terminator: Terminator::Ret { reg: Some(ret) },
         }],

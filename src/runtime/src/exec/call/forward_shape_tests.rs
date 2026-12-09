@@ -15,7 +15,7 @@ fn wrapper(name: &str, params: usize, args: &[u32], ret: Option<u32>) -> Functio
         ret_type: "i64".to_string(),
         exec_mode: ExecMode::Jit,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions: vec![Instruction::Builtin(Box::new(BuiltinInsn {
                 dst: params as u32,
                 name: name.to_string(),

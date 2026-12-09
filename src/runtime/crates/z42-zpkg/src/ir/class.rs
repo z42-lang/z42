@@ -71,7 +71,7 @@ pub const METHOD_FLAG_NO_OPTIMIZATION: u8 = 1 << 5;
 /// Synthesized Equals on a shared generic struct layout containing floating-point fields.
 pub const METHOD_FLAG_SHARED_FLOAT_STRUCT_EQUALS: u8 = 1 << 6;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ClassDesc {
     pub name: String,
     pub base_class: Option<String>,
