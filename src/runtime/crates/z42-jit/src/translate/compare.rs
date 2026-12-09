@@ -1,0 +1,161 @@
+//! Comparison (Eq/Ne/Lt/Le/Gt/Ge) translation.
+
+use super::ctx::TxCtx;
+use super::*;
+use z42_abi::jit_ir::{JitInsn, JitIrType};
+
+impl<'a, 'b> TxCtx<'a, 'b> {
+    pub(super) fn tr_compare(&mut self, instr: &JitInsn) -> Result<(), String> {
+        let (kind, dst, a, b) = match *instr {
+            JitInsn::Eq { dst, a, b } => (CmpKind::Eq, dst, a, b),
+            JitInsn::Ne { dst, a, b } => (CmpKind::Ne, dst, a, b),
+            JitInsn::Lt { dst, a, b } => (CmpKind::Lt, dst, a, b),
+            JitInsn::Le { dst, a, b } => (CmpKind::Le, dst, a, b),
+            JitInsn::Gt { dst, a, b } => (CmpKind::Gt, dst, a, b),
+            JitInsn::Ge { dst, a, b } => (CmpKind::Ge, dst, a, b),
+            _ => return Err("tr_compare: unexpected opcode in category dispatch".to_string()),
+        };
+        if is_int_cmp(self.reg_types, a, b) {
+            let unsigned = pair_u64(self.reg_types, a, b);
+            emit_i64_cmp(
+                self.builder,
+                self.regs_base,
+                self.cache,
+                self.promoted,
+                dst,
+                a,
+                b,
+                kind,
+                unsigned,
+            );
+        } else if is_f64_cmp(self.reg_types, a, b) {
+            emit_f64_cmp(self.builder, self.regs_base, self.promoted, dst, a, b, kind);
+        } else if is_typed(self.reg_types, a, JitIrType::Char)
+            && is_typed(self.reg_types, b, JitIrType::Char)
+        {
+            self.emit_char_cmp(kind, dst, a, b);
+        } else {
+            self.emit_cmp_guarded(kind, dst, a, b);
+        }
+        Ok(())
+    }
+
+    fn emit_cmp_guarded(&mut self, kind: CmpKind, dst: u32, a: u32, b: u32) {
+        let a_addr = reg_addr(self.builder, self.regs_base, a);
+        let b_addr = reg_addr(self.builder, self.regs_base, b);
+        let d_addr = reg_addr(self.builder, self.regs_base, dst);
+        let ta = load_tag(self.builder, a_addr);
+        let tb = load_tag(self.builder, b_addr);
+        let done_blk = self.builder.create_block();
+
+        let fast_i64 = self.builder.create_block();
+        let next_blk = self.builder.create_block();
+        let a_i64 = self.builder.ins().icmp_imm_s(IntCC::Equal, ta, TAG_I64 as i64);
+        let b_i64 = self.builder.ins().icmp_imm_s(IntCC::Equal, tb, TAG_I64 as i64);
+        let both_i64 = self.builder.ins().band(a_i64, b_i64);
+        self.builder.ins().brif(both_i64, fast_i64, &[], next_blk, &[]);
+        self.builder.switch_to_block(fast_i64);
+        let ai = load_payload_i64(self.builder, a_addr);
+        let bi = load_payload_i64(self.builder, b_addr);
+        let r = self.builder.ins().icmp(int_cc_for_cmp(kind, false), ai, bi);
+        store_const_tag(self.builder, d_addr, TAG_BOOL, r);
+        self.builder.ins().jump(done_blk, &[]);
+
+        self.builder.switch_to_block(next_blk);
+        let slow_blk = if matches!(kind, CmpKind::Eq | CmpKind::Ne) {
+            let fast_str = self.builder.create_block();
+            let next2_blk = self.builder.create_block();
+            let a_str = self.builder.ins().icmp_imm_s(IntCC::Equal, ta, TAG_STR as i64);
+            let b_str = self.builder.ins().icmp_imm_s(IntCC::Equal, tb, TAG_STR as i64);
+            let both_str = self.builder.ins().band(a_str, b_str);
+            self.builder.ins().brif(both_str, fast_str, &[], next2_blk, &[]);
+            self.builder.switch_to_block(fast_str);
+            let inst = self.builder.ins().call(self.hr_eq_str, &[a_addr, b_addr]);
+            let mut r = self.builder.inst_results(inst)[0];
+            if kind == CmpKind::Ne {
+                let one = self.builder.ins().iconst(types::I8, 1);
+                r = self.builder.ins().bxor(r, one);
+            }
+            store_const_tag(self.builder, d_addr, TAG_BOOL, r);
+            self.builder.ins().jump(done_blk, &[]);
+
+            self.builder.switch_to_block(next2_blk);
+            let fast_null = self.builder.create_block();
+            let slow_blk = self.builder.create_block();
+            let a_null = self.builder.ins().icmp_imm_s(IntCC::Equal, ta, TAG_NULL as i64);
+            let b_null = self.builder.ins().icmp_imm_s(IntCC::Equal, tb, TAG_NULL as i64);
+            let cross_null = self.builder.ins().bxor(a_null, b_null);
+            self.builder.ins().brif(cross_null, fast_null, &[], slow_blk, &[]);
+            self.builder.switch_to_block(fast_null);
+            let v = self
+                .builder
+                .ins()
+                .iconst(types::I8, if kind == CmpKind::Eq { 0 } else { 1 });
+            store_const_tag(self.builder, d_addr, TAG_BOOL, v);
+            self.builder.ins().jump(done_blk, &[]);
+            slow_blk
+        } else {
+            next_blk
+        };
+
+        self.builder.switch_to_block(slow_blk);
+        self.emit_cmp_helper(kind, dst, a, b);
+        self.builder.ins().jump(done_blk, &[]);
+        self.builder.switch_to_block(done_blk);
+    }
+
+    fn emit_cmp_helper(&mut self, kind: CmpKind, dst: u32, a: u32, b: u32) {
+        let (hr, can_throw) = match kind {
+            CmpKind::Eq => (self.hr_eq, false),
+            CmpKind::Ne => (self.hr_ne, false),
+            CmpKind::Lt => (self.hr_lt, true),
+            CmpKind::Le => (self.hr_le, true),
+            CmpKind::Gt => (self.hr_gt, true),
+            CmpKind::Ge => (self.hr_ge, true),
+        };
+        let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
+        let inst = self
+            .builder
+            .ins()
+            .call(hr, &[self.frame_val, self.ctx_val, d, av, bv]);
+        if can_throw {
+            let ret = self.builder.inst_results(inst)[0];
+            self.check(ret);
+        }
+    }
+
+    fn emit_char_cmp(&mut self, kind: CmpKind, dst: u32, a: u32, b: u32) {
+        let slow_blk = self.builder.create_block();
+        let fast_blk = self.builder.create_block();
+        let done_blk = self.builder.create_block();
+        let a_addr = reg_addr(self.builder, self.regs_base, a);
+        let b_addr = reg_addr(self.builder, self.regs_base, b);
+        let ta = load_tag(self.builder, a_addr);
+        let tb = load_tag(self.builder, b_addr);
+        let a_ok = self.builder.ins().icmp_imm_s(IntCC::Equal, ta, TAG_CHAR as i64);
+        let b_ok = self.builder.ins().icmp_imm_s(IntCC::Equal, tb, TAG_CHAR as i64);
+        let both = self.builder.ins().band(a_ok, b_ok);
+        self.builder.ins().brif(both, fast_blk, &[], slow_blk, &[]);
+
+        self.builder.switch_to_block(fast_blk);
+        let ca = load_payload(self.builder, a_addr, types::I32);
+        let cb = load_payload(self.builder, b_addr, types::I32);
+        let cc = match kind {
+            CmpKind::Eq => IntCC::Equal,
+            CmpKind::Ne => IntCC::NotEqual,
+            CmpKind::Lt => IntCC::UnsignedLessThan,
+            CmpKind::Le => IntCC::UnsignedLessThanOrEqual,
+            CmpKind::Gt => IntCC::UnsignedGreaterThan,
+            CmpKind::Ge => IntCC::UnsignedGreaterThanOrEqual,
+        };
+        let r = self.builder.ins().icmp(cc, ca, cb);
+        let d_addr = reg_addr(self.builder, self.regs_base, dst);
+        store_const_tag(self.builder, d_addr, TAG_BOOL, r);
+        self.builder.ins().jump(done_blk, &[]);
+
+        self.builder.switch_to_block(slow_blk);
+        self.emit_cmp_helper(kind, dst, a, b);
+        self.builder.ins().jump(done_blk, &[]);
+        self.builder.switch_to_block(done_blk);
+    }
+}

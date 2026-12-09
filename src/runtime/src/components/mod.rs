@@ -23,8 +23,6 @@ mod backends;
 mod backend_library;
 mod profiling;
 mod profiler_cabi;
-#[cfg(feature = "jit")]
-mod jit_layout;
 #[cfg(feature = "debugger-hooks")]
 mod debugger_cabi;
 

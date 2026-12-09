@@ -1,0 +1,150 @@
+//! Const*/Copy/StrConcat/ToStr instruction translation.
+
+use super::ctx::TxCtx;
+use super::*;
+use z42_abi::jit_ir::{JitInsn, JitIrType};
+
+impl<'a, 'b> TxCtx<'a, 'b> {
+    pub(super) fn tr_value(&mut self, instr: &JitInsn) -> Result<(), String> {
+        match *instr {
+            JitInsn::ConstI32 { dst, val } => {
+                if self.promoted.get(dst as usize).copied().unwrap_or(false) {
+                    let v = self.builder.ins().iconst(types::I64, val as i64);
+                    self.builder.def_var(Variable::from_u32(dst), v);
+                } else if is_typed(self.reg_types, dst, JitIrType::I64) {
+                    emit_const_i64(self.builder, self.regs_base, dst, val as i64);
+                } else {
+                    let d = self.ri(dst);
+                    let v = self.builder.ins().iconst(types::I32, val as i64);
+                    self.builder
+                        .ins()
+                        .call(self.hr_const_i32, &[self.frame_val, self.ctx_val, d, v]);
+                }
+            }
+            JitInsn::ConstI64 { dst, val } => {
+                if self.promoted.get(dst as usize).copied().unwrap_or(false) {
+                    let v = self.builder.ins().iconst(types::I64, val);
+                    self.builder.def_var(Variable::from_u32(dst), v);
+                } else if is_typed(self.reg_types, dst, JitIrType::I64) {
+                    emit_const_i64(self.builder, self.regs_base, dst, val);
+                } else {
+                    let d = self.ri(dst);
+                    let v = self.builder.ins().iconst(types::I64, val);
+                    self.builder
+                        .ins()
+                        .call(self.hr_const_i64, &[self.frame_val, self.ctx_val, d, v]);
+                }
+            }
+            JitInsn::ConstF64 { dst, val } => {
+                if self.promoted.get(dst as usize).copied().unwrap_or(false) {
+                    let v = self.builder.ins().f64const(val);
+                    self.builder.def_var(Variable::from_u32(dst), v);
+                } else if is_typed(self.reg_types, dst, JitIrType::F64) {
+                    emit_const_f64(self.builder, self.regs_base, dst, val);
+                } else {
+                    let d = self.ri(dst);
+                    let v = self.builder.ins().f64const(val);
+                    self.builder
+                        .ins()
+                        .call(self.hr_const_f64, &[self.frame_val, self.ctx_val, d, v]);
+                }
+            }
+            JitInsn::ConstBool { dst, val } => {
+                let b = val != 0;
+                if is_typed(self.reg_types, dst, JitIrType::Bool) {
+                    emit_const_bool(self.builder, self.regs_base, dst, b);
+                } else {
+                    let d = self.ri(dst);
+                    let v = self.builder.ins().iconst(types::I8, if b { 1 } else { 0 });
+                    self.builder
+                        .ins()
+                        .call(self.hr_const_bool, &[self.frame_val, self.ctx_val, d, v]);
+                }
+            }
+            JitInsn::ConstChar { dst, val } => {
+                if is_typed(self.reg_types, dst, JitIrType::Char) {
+                    if let Some(ch) = char::from_u32(val) {
+                        emit_const_char(self.builder, self.regs_base, dst, ch);
+                    } else {
+                        let d = self.ri(dst);
+                        let v = self.builder.ins().iconst(types::I32, val as i32 as i64);
+                        self.builder
+                            .ins()
+                            .call(self.hr_const_char, &[self.frame_val, self.ctx_val, d, v]);
+                    }
+                } else {
+                    let d = self.ri(dst);
+                    let v = self.builder.ins().iconst(types::I32, val as i32 as i64);
+                    self.builder
+                        .ins()
+                        .call(self.hr_const_char, &[self.frame_val, self.ctx_val, d, v]);
+                }
+            }
+            JitInsn::ConstNull { dst } => {
+                if is_drop_free_primitive(self.reg_types, dst) {
+                    emit_const_null(self.builder, self.regs_base, dst);
+                } else {
+                    let d = self.ri(dst);
+                    self.builder
+                        .ins()
+                        .call(self.hr_const_null, &[self.frame_val, self.ctx_val, d]);
+                }
+            }
+            JitInsn::ConstStr { dst, idx } => {
+                let d = self.ri(dst);
+                let i = self.ri(idx);
+                let inst = self
+                    .builder
+                    .ins()
+                    .call(self.hr_const_str, &[self.frame_val, self.ctx_val, d, i]);
+                let ret = self.builder.inst_results(inst)[0];
+                self.check(ret);
+            }
+            JitInsn::Copy { dst, src } => {
+                if is_drop_free_primitive(self.reg_types, dst)
+                    && is_drop_free_primitive(self.reg_types, src)
+                {
+                    emit_primitive_copy(self.builder, self.regs_base, dst, src);
+                } else {
+                    let d = self.ri(dst);
+                    let s = self.ri(src);
+                    self.builder
+                        .ins()
+                        .call(self.hr_copy, &[self.frame_val, self.ctx_val, d, s]);
+                }
+            }
+            JitInsn::StrConcat { dst, a, b } => {
+                let (d, av, bv) = (self.ri(dst), self.ri(a), self.ri(b));
+                let inst = self.builder.ins().call(
+                    self.hr_str_concat,
+                    &[self.frame_val, self.ctx_val, d, av, bv],
+                );
+                let ret = self.builder.inst_results(inst)[0];
+                self.check(ret);
+            }
+            JitInsn::ToStr { dst, src } => {
+                if reg_is_u64(self.reg_types, src) {
+                    let a_src = reg_addr(self.builder, self.regs_base, src);
+                    let d_addr = reg_addr(self.builder, self.regs_base, dst);
+                    let inst = self
+                        .builder
+                        .ins()
+                        .call(self.hr_to_str_u64, &[self.ctx_val, a_src, d_addr]);
+                    let ret = self.builder.inst_results(inst)[0];
+                    self.check(ret);
+                } else {
+                    let d = self.ri(dst);
+                    let s = self.ri(src);
+                    let inst = self
+                        .builder
+                        .ins()
+                        .call(self.hr_to_str, &[self.frame_val, self.ctx_val, d, s]);
+                    let ret = self.builder.inst_results(inst)[0];
+                    self.check(ret);
+                }
+            }
+            _ => return Err("tr_value: unexpected opcode in category dispatch".to_string()),
+        }
+        Ok(())
+    }
+}

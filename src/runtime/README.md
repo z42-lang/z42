@@ -62,7 +62,7 @@ native 安装器将其聚合成既有统一头，workload 不增加逐模块 inc
 | `src/object/` | 值、类型形状、布局、对象头、句柄及存储原语，见 [`src/object/README.md`](src/object/README.md) |
 | `src/exec/ops/object/` | 引擎无关的对象操作（字段 / 数组 / 静态字段 / struct 叶子的读写与错误通道），interp 与 JIT 共用，见 [`src/exec/ops/object/README.md`](src/exec/ops/object/README.md) |
 | `crates/z42-interp/src/interp/` | 字节码解释器，见 [`crates/z42-interp/src/interp/README.md`](crates/z42-interp/src/interp/README.md) |
-| `crates/z42-jit/src/jit/` | Cranelift JIT 后端，见 [`crates/z42-jit/src/jit/README.md`](crates/z42-jit/src/jit/README.md) |
+| `crates/z42-jit/` | 纯 C ABI Cranelift JIT 后端，见 [`crates/z42-jit/README.md`](crates/z42-jit/README.md) |
 | `src/diagnostics/` | VM 共享诊断状态：已结束线程的计数、运行时观察者、暂停分布、锁争用统计与采样器；`VmContext` 的观察 API 保持统一入口 |
 | `crates/z42-repl/` | 独立终端模块的脚本注册与可选编辑器，见 [`README.md`](crates/z42-repl/README.md) |
 | `crates/z42-compression/` | 独立压缩模块的脚本注册与算法，见 [`README.md`](crates/z42-compression/README.md) |

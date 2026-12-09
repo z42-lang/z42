@@ -1,0 +1,222 @@
+//! Call/Builtin/CallNative/closure (LoadFn/MkClos/CallIndirect) translation.
+
+use super::ctx::TxCtx;
+use super::*;
+use core::ffi::c_void;
+use z42_abi::jit_ir::{JitByteSpan, JitInsn, JitOpaqueSpan, JitRegSpan};
+
+impl<'a, 'b> TxCtx<'a, 'b> {
+    pub(super) fn tr_call(&mut self, instr: &JitInsn) -> Result<(), String> {
+        match *instr {
+            JitInsn::Call {
+                dst,
+                func,
+                args,
+                mta,
+                method_id,
+                token_ptr,
+                linear_offset,
+                str_intrinsic,
+                direct_reader,
+            } => {
+                let args_slice = unsafe { args.as_slice() };
+                if let Some(k) = self.str_intrinsic_of_call(str_intrinsic, mta, args_slice) {
+                    self.emit_str_intrinsic(k, dst, args_slice, true, |cx| {
+                        cx.emit_call_helper(
+                            dst,
+                            func,
+                            args,
+                            mta,
+                            method_id,
+                            token_ptr,
+                            linear_offset,
+                        );
+                    });
+                } else {
+                    self.emit_direct_field_read(
+                        dst,
+                        func,
+                        args,
+                        mta,
+                        method_id,
+                        token_ptr,
+                        linear_offset,
+                        direct_reader,
+                    );
+                }
+            }
+            JitInsn::Builtin {
+                dst,
+                name,
+                args,
+                builtin_id,
+            } => {
+                let d = self.ri(dst);
+                let (np, nl) = self.span_val(name);
+                let (ap, al) = self.reg_span_val(args);
+                let bid = self.builder.ins().iconst(types::I32, builtin_id as i64);
+                let inst = self.builder.ins().call(
+                    self.hr_builtin,
+                    &[self.frame_val, self.ctx_val, d, bid, np, nl, ap, al],
+                );
+                let ret = self.builder.inst_results(inst)[0];
+                self.check(ret);
+            }
+            JitInsn::CallNative {
+                dst,
+                module,
+                symbol,
+                args,
+            } => {
+                let d = self.ri(dst);
+                let (mp, ml) = self.span_val(module);
+                let (np, nl) = self.span_val(symbol);
+                let (ap, al) = self.reg_span_val(args);
+                let inst = self.builder.ins().call(
+                    self.hr_native_module,
+                    &[self.frame_val, self.ctx_val, d, mp, ml, np, nl, ap, al],
+                );
+                let ret = self.builder.inst_results(inst)[0];
+                self.check(ret);
+                emit_safepoint_check(
+                    self.builder,
+                    self.layout,
+                    self.ctx_val,
+                    self.frame_val,
+                    self.hr_check_safepoint_slow,
+                );
+            }
+            JitInsn::LoadFn {
+                dst,
+                func,
+                baked_id,
+                token_ptr,
+            } => {
+                if baked_id != self.layout.unresolved_token {
+                    let addr = reg_addr(self.builder, self.regs_base, dst);
+                    let v = self.builder.ins().iconst(types::I64, baked_id as i64);
+                    store_const_tag(self.builder, addr, TAG_FUNCREF, v);
+                } else {
+                    let d = self.ri(dst);
+                    let (np, nl) = self.span_val(func);
+                    let tp = self.builder.ins().iconst(self.ptr, token_ptr as i64);
+                    let inst = self.builder.ins().call(
+                        self.hr_load_fn,
+                        &[self.frame_val, self.ctx_val, d, np, nl, tp],
+                    );
+                    let ret = self.builder.inst_results(inst)[0];
+                    self.check(ret);
+                }
+            }
+            JitInsn::MkClos {
+                dst,
+                fn_name,
+                captures,
+                baked_id,
+                token_ptr,
+            } => {
+                let d = self.ri(dst);
+                let bv = self.builder.ins().iconst(types::I32, baked_id as i64);
+                let (np, nl) = self.span_val(fn_name);
+                let tp = self.builder.ins().iconst(self.ptr, token_ptr as i64);
+                let (cp, cl) = self.reg_span_val(captures);
+                let inst = self.builder.ins().call(
+                    self.hr_mk_clos,
+                    &[self.frame_val, self.ctx_val, d, bv, np, nl, tp, cp, cl],
+                );
+                let ret = self.builder.inst_results(inst)[0];
+                self.check(ret);
+            }
+            JitInsn::CallIndirect {
+                dst,
+                callee,
+                args,
+                linear_offset,
+            } => {
+                let d = self.ri(dst);
+                let c = self.ri(callee);
+                let (ap, al) = self.reg_span_val(args);
+                let off_val = self.builder.ins().iconst(types::I32, linear_offset as i64);
+                let inst = self.builder.ins().call(
+                    self.hr_call_indirect,
+                    &[self.frame_val, self.ctx_val, d, c, ap, al, off_val],
+                );
+                let ret = self.builder.inst_results(inst)[0];
+                self.check(ret);
+                emit_safepoint_check(
+                    self.builder,
+                    self.layout,
+                    self.ctx_val,
+                    self.frame_val,
+                    self.hr_check_safepoint_slow,
+                );
+            }
+            _ => return Err("tr_call: unexpected opcode in category dispatch".to_string()),
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn emit_call_helper(
+        &mut self,
+        dst: u32,
+        func: JitByteSpan,
+        args: JitRegSpan,
+        mta: JitOpaqueSpan,
+        method_id: u32,
+        token_ptr: *const c_void,
+        linear_offset: u32,
+    ) {
+        let d = self.ri(dst);
+        let (np, nl) = self.span_val(func);
+        let (ap, al) = self.reg_span_val(args);
+        let mid_val = self.builder.ins().iconst(types::I32, method_id as i64);
+        let ic_val = self.builder.ins().iconst(self.ptr, token_ptr as i64);
+        let off_val = self.builder.ins().iconst(types::I32, linear_offset as i64);
+        let inst = if mta.len == 0 {
+            self.builder.ins().call(
+                self.hr_call,
+                &[
+                    self.frame_val,
+                    self.ctx_val,
+                    d,
+                    mid_val,
+                    np,
+                    nl,
+                    ap,
+                    al,
+                    ic_val,
+                    off_val,
+                ],
+            )
+        } else {
+            let (tap, tal) = self.opaque_span_val(mta);
+            self.builder.ins().call(
+                self.hr_call_mta,
+                &[
+                    self.frame_val,
+                    self.ctx_val,
+                    d,
+                    mid_val,
+                    np,
+                    nl,
+                    ap,
+                    al,
+                    ic_val,
+                    off_val,
+                    tap,
+                    tal,
+                ],
+            )
+        };
+        let ret = self.builder.inst_results(inst)[0];
+        self.check(ret);
+        emit_safepoint_check(
+            self.builder,
+            self.layout,
+            self.ctx_val,
+            self.frame_val,
+            self.hr_check_safepoint_slow,
+        );
+    }
+}

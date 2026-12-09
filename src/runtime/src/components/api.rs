@@ -50,27 +50,37 @@ pub(crate) fn execution_registered(ctx: &VmContext, mode: ExecMode) -> bool {
 pub(crate) use super::profiling::{ProfilingState, prepare as prepare_profiler};
 
 pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exec::JitConfig) -> Result<()> {
-    for role in [ExecutionRole::Baseline, ExecutionRole::Optimizing] {
-        if role == ExecutionRole::Optimizing && mode != ExecMode::Jit { continue; }
-        let name = if role == ExecutionRole::Baseline { "interpreter" } else { "JIT" };
-        let components = ctx.core().components().get()
-            .ok_or_else(|| anyhow::anyhow!("execution components are not prepared"))?;
-        let interface = execution(ctx, role)?
-            .ok_or_else(|| anyhow::anyhow!("{name} component does not provide its execution interface"))?;
-        let identity = unsafe { (interface.core_identity)() };
-        crate::components::bridge::validate_core(identity, name)?;
-        let code = components.execution_code(role)
-            .ok_or_else(|| anyhow::anyhow!("{name} component has no code lease"))?;
-        // Acquire code lifetime before installing any backend-owned trait objects.
-        ctx.core().exec().engines.retain_code(code);
-        let config = ExecutionConfig { threshold: cfg.threshold, osr_threshold: cfg.osr_threshold,
-            interp_tierup: cfg.interp_tierup, profile: cfg.profile as u32, debug_promote: cfg.debug_promote as u32 };
-        let status = unsafe { (interface.attach)((ctx as *const VmContext).cast(), &config) };
-        anyhow::ensure!(status == ComponentStatus::OK, "{name} registration failed: status {}", status.0);
-    }
+    let components = ctx.core().components().get()
+        .ok_or_else(|| anyhow::anyhow!("execution components are not prepared"))?;
+    let interface = execution(ctx, ExecutionRole::Baseline)?
+        .ok_or_else(|| anyhow::anyhow!("interpreter component does not provide its execution interface"))?;
+    let identity = unsafe { (interface.core_identity)() };
+    crate::components::bridge::validate_core(identity, "interpreter")?;
+    let code = components.execution_code(ExecutionRole::Baseline)
+        .ok_or_else(|| anyhow::anyhow!("interpreter component has no code lease"))?;
+    // Acquire code lifetime before installing any backend-owned trait objects.
+    ctx.core().exec().engines.retain_code(code);
+    let config = ExecutionConfig { threshold: cfg.threshold, osr_threshold: cfg.osr_threshold,
+        interp_tierup: cfg.interp_tierup, profile: cfg.profile as u32, debug_promote: cfg.debug_promote as u32 };
+    let status = unsafe { (interface.attach)((ctx as *const VmContext).cast(), &config) };
+    anyhow::ensure!(status == ComponentStatus::OK, "interpreter registration failed: status {}", status.0);
     anyhow::ensure!(execution_registered(ctx, ExecMode::Interp), "interpreter component did not register its execution engine");
+
     if mode == ExecMode::Jit {
-        anyhow::ensure!(execution_registered(ctx, ExecMode::Jit), "JIT component did not register its execution engine");
+        #[cfg(feature = "jit")]
+        {
+            let compiler = components.jit_compiler(ctx.core_arc())?
+                .ok_or_else(|| anyhow::anyhow!("JIT component does not provide its compiler interface"))?;
+            let code = components.execution_code(ExecutionRole::Optimizing)
+                .ok_or_else(|| anyhow::anyhow!("JIT component has no code lease"))?;
+            ctx.core().exec().engines.retain_code(code);
+            ctx.core().exec().engines.register_jit_compiler(*compiler, *cfg)?;
+            anyhow::ensure!(execution_registered(ctx, ExecMode::Jit), "JIT component did not register its execution engine");
+        }
+        #[cfg(not(feature = "jit"))]
+        {
+            anyhow::bail!("JIT execution is not compiled into this runtime");
+        }
     }
     Ok(())
 }

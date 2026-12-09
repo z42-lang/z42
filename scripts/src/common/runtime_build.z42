@@ -166,7 +166,7 @@ int _componentBuildPlatform(string root, string rid, string profile) {
         .Arg("--no-default-features");
     if (_componentTargetHasJit(rid)) {
         build = build.Arg("-p").Arg("z42-jit");
-        features = features + ",z42-jit/shared-core,z42-interp/jit";
+        features = features + ",z42/jit,z42-jit/shared-core,z42-interp/jit";
     }
     int c = _execIn(build.Arg("--features").Arg(features), _componentPlatformWorkingDirectory(root, rid));
     if (c != 0) { return c; }

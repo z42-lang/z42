@@ -19,8 +19,6 @@ pub use crate::vm::{VmContext, VM_CONTEXT_CCTORS_OFFSET,
 use crate::threads::safepoint::NativeParkGuard;
 use crate::components::abi::ExecutionCoreAbi;
 use crate::exec::{Engine, JitConfig, TierApi, TierBackend};
-#[cfg(feature = "jit")]
-pub use super::jit_layout::jit_vm_layout;
 #[cfg(feature = "debugger-hooks")]
 pub use crate::exec::engine::{
     DebugRegisterValue, DebugRegisters, DebugSnapshot, DebugStopReason, DebugThread, DebugThreadId,
@@ -228,7 +226,7 @@ pub fn test_loaded_program(ctx: std::pin::Pin<Box<VmContext>>, mode: crate::zpkg
 ///
 /// # Safety
 /// Factories must satisfy the static component contract and be linked into the test binary.
-#[cfg(feature = "jit-test-support")]
+#[cfg(any(test, feature = "jit-test-support"))]
 #[doc(hidden)]
 pub unsafe fn test_bind_execution(
     ctx: &VmContext,
