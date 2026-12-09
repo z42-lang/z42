@@ -1,0 +1,21 @@
+namespace OptPipelineTests;
+using Z42.IR;
+using Z42.Optimization;
+using OptPipelineBench;
+using Std.Harness;
+
+[Test]
+void test_opt_pipeline_fixture_eliminates_dead_block_and_cascades_cse() {
+    var f = OptPipelineFixture.Make(16);
+    var m = new IrModule("opt_pipeline_test", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    IrOptPipeline.Run(m, Opt.All);
+    // Entry folds 10+5 -> 15 and folds br.cond false -> br live; dead block is removed.
+    Assert.Equal(2, f.BlockCount);
+    Assert.Equal("entry", f.Blocks[0].Label);
+    Assert.Equal("live", f.Blocks[1].Label);
+    Assert.Equal(1, f.Blocks[0].InstrCount);
+    Assert.True(f.Blocks[0].Instrs[0] is ConstI64Instr);
+    Assert.Equal("15", (f.Blocks[0].Instrs[0] as ConstI64Instr).Text);
+    // Live block deduplicates 16x (const.i64 1) and 16x (p0 + 1) down to 1 each, plus 16 acc adds.
+    Assert.Equal(18, f.Blocks[1].InstrCount);
+}

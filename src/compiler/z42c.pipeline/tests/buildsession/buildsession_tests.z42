@@ -301,3 +301,69 @@ void test_sdk_plan_plugin_allows_packages_when_zpkg_in_probing_base() {
         Assert.True(_planHasAllowed(plugPlan, "z42c.driver"));
     } finally { Directory.Delete(root, true); }
 }
+
+[Test]
+void test_runtime_config_sidecar_write_update_delete_and_protect() {
+    string root = _cdRoot();
+    try {
+        string dist = _mkDir(Path.Join(root, "dist"));
+        string tomlPath = Path.Join(root, "z42.toml");
+        File.WriteAllText(tomlPath,
+            _hdr("bs.rc", "exe")
+            + "[properties]\nenv = \"base\"\nkeep = \"yes\"\n"
+            + "[profile.debug.runtime]\ngc-mode = \"stw\"\n"
+            + "[profile.debug.properties]\nenv = \"debug\"\n");
+        ProjectManifest pm = ManifestLoader.Load(tomlPath);
+        CollectingReporter rep = new CollectingReporter();
+        Assert.True(RuntimeConfigSidecar.Write(pm, dist, "bs.rc", false, true, rep));
+        string sc = Path.Join(dist, "bs.rc.runtimeconfig.toml");
+        Assert.True(File.Exists(sc));
+        string text = File.ReadAllText(sc);
+        Assert.True(text.StartsWith(RuntimeConfigSidecar.Marker));
+        Assert.True(text.Contains("gc-mode = \"stw\""));
+        Assert.True(text.Contains(RuntimeConfigSidecar.SdkProbingEntry));
+        Assert.True(text.Contains("env = \"debug\""));
+        Assert.True(text.Contains("keep = \"yes\""));
+
+        // Clear knobs/props/sdkDeploy -> removes previously generated sidecar.
+        File.WriteAllText(tomlPath, _hdr("bs.rc", "exe"));
+        ProjectManifest emptyPm = ManifestLoader.Load(tomlPath);
+        Assert.True(RuntimeConfigSidecar.Write(emptyPm, dist, "bs.rc", false, false, rep));
+        Assert.False(File.Exists(sc));
+
+        // User-authored sidecar is preserved and causes Write to fail.
+        File.WriteAllText(sc, "[runtime]\ngc-mode = \"concurrent\"\n");
+        CollectingReporter conflictRep = new CollectingReporter();
+        Assert.False(RuntimeConfigSidecar.Write(pm, dist, "bs.rc", false, false, conflictRep));
+        Assert.True(conflictRep.ErrorCount > 0);
+        Assert.True(File.ReadAllText(sc).Contains("concurrent"));
+    } finally { Directory.Delete(root, true); }
+}
+
+[Test]
+void test_generated_sources_write_and_reject_src_tree() {
+    string root = _cdRoot();
+    try {
+        _mkDir(root);
+        string tomlPath = Path.Join(root, "z42.toml");
+        File.WriteAllText(tomlPath, _hdr("bs.gen", "lib"));
+        ProjectManifest pm = ManifestLoader.Load(tomlPath);
+        CompileArtifacts art = new CompileArtifacts(null, null, 0, null, 0, 0, "ok");
+        art.GenCount = 1;
+        art.GenFiles = new string[] { "__gen$sample.z42" };
+        art.GenTexts = new string[] { "// generated sample\n" };
+        CollectingReporter rep = new CollectingReporter();
+        Assert.True(GeneratedSources.Write(pm, root, false, "", false, art, rep));
+        string outFile = Path.Join(BuildLayout.Resolve(pm, root, false).GeneratedDir, "__gen$sample.z42");
+        Assert.True(File.Exists(outFile));
+        Assert.Equal("// generated sample\n", File.ReadAllText(outFile));
+
+        // Reject generated_dir inside src/.
+        File.WriteAllText(tomlPath, _hdr("bs.gen", "lib") + "[build]\ngenerated_dir = \"src/gen\"\n");
+        ProjectManifest badPm = ManifestLoader.Load(tomlPath);
+        CollectingReporter badRep = new CollectingReporter();
+        Assert.False(GeneratedSources.Write(badPm, root, false, "", false, art, badRep));
+        Assert.True(badRep.ErrorCount > 0);
+        Assert.True(badRep.ErrorsText().Contains("inside the source tree"));
+    } finally { Directory.Delete(root, true); }
+}

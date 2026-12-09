@@ -112,10 +112,10 @@ void test_while_continue() {
 
 [Test]
 void test_body_assign() {
-    // body 非空，末尾回边 br cond。循环不变常量 `1`（单赋值 temp %3）被 LICM 提到 pre-header（entry），
-    // body 剩 `%2 = copy %3`（LICM 后 producer 不再相邻 → copy-prop 不折，add-licm-pass）。
+    // body 非空，末尾回边 br cond。copy-prop 先于 LICM 运行，循环体内 `%3 = const.i64 1; %2 = copy %3`
+    // 直接合成为 `%2 = const.i64 1`（%2 多定义不外提，省去 pre-header 冗余常量与环内 copy）。
     string src = "int F(bool c) { int x = 0; while (c) { x = 1; } return x; }";
-    Assert.Equal("fn @F(1) -> int {\nentry:\n  %2 = const.i64 0\n  %3 = const.i64 1\n  br cond_0\ncond_0:\n  br.cond %0, body_1, end_2\nbody_1:\n  %2 = copy %3\n  br cond_0\nend_2:\n  ret %2\n}",
+    Assert.Equal("fn @F(1) -> int {\nentry:\n  %2 = const.i64 0\n  br cond_0\ncond_0:\n  br.cond %0, body_1, end_2\nbody_1:\n  %2 = const.i64 1\n  br cond_0\nend_2:\n  ret %2\n}",
                  IrDump.DumpFunc(src, "F"));
 }
 
@@ -620,9 +620,10 @@ void test_cse_dedups_repeated_add() {
 }
 [Test]
 void test_identity_mul_zero() {
-    // a * 0 → const 0（a 变死；若 a 有副作用其 producer 仍由 temp-DCE 的 IsPure 守护保留）
+    // a * 0 → const 0（a 变死；若 a 有副作用其 producer 仍由 temp-DCE 的 IsPure 守护保留；
+    // 块内常量 CSE 将 `%2 = const.i64 0` 合并到既有的 `%1 = const.i64 0`）
     string src = "int F(int a) { return a * 0; }";
-    Assert.Equal("fn @F(1) -> int {\nentry:\n  %1 = const.i64 0\n  %2 = const.i64 0\n  ret %2\n}",
+    Assert.Equal("fn @F(1) -> int {\nentry:\n  %1 = const.i64 0\n  ret %1\n}",
                  IrDump.DumpFunc(src, "F"));
 }
 
@@ -1026,6 +1027,50 @@ void test_has_generic_declarations_probe() {
     Assert.False(IrGen.HasGenericDeclarations(IrDump.ParseAll(plainSrc, f, 1)[0]));
     Assert.True(IrGen.HasGenericDeclarations(IrDump.ParseAll(genClsSrc, f, 1)[0]));
     Assert.True(IrGen.HasGenericDeclarations(IrDump.ParseAll(genFnSrc, f, 1)[0]));
+}
+
+[Test]
+void test_copy_prop_unlocks_local_const_fold_dead_branch_and_cse() {
+    string src = "int TestLocalConst(int x) {"
+        + " int a = 10; int b = a + 5;"
+        + " bool flag = false; if (flag) { return x * 999; }"
+        + " int c = x; int d = (x + 1) + (c + 1);"
+        + " return b + d; }";
+    string dump = IrDump.DumpFuncOpt(src, "TestLocalConst", Opt.All);
+    Assert.Contains("const.i64 15", dump);
+    Assert.False(dump.Contains("br.cond"));
+    Assert.False(dump.Contains("999"));
+    // Both `const.i64 1` and `(x + 1)` vs `(c + 1)` are deduplicated by CSE.
+    int firstAdd = dump.IndexOf("add i32 %0,");
+    Assert.True(firstAdd >= 0);
+    Assert.False(dump.Substring(firstAdd + 1).Contains("add i32 %0,"));
+}
+
+[Test]
+void test_dead_branch_unlocks_followup_const_fold() {
+    string src = "int Choose() { bool flag = false; int k = 1; if (flag) { k = 2; } return k + 4; }";
+    string dump = IrDump.DumpFuncOpt(src, "Choose", Opt.All);
+    Assert.False(dump.Contains("br.cond"));
+    Assert.Contains("const.i64 5", dump);
+}
+
+[Test]
+void test_licm_skips_addr_taken_local_and_reads() {
+    // 环内 `int v = 0; Mutate(ref v);` 经 copy-prop 后直接写 `v = const.i64 0`；
+    // LICM 必须把 LoadLocalAddrInstr 计入 defsGlobal 与 defInLoop，绝不把 `v = 0` 或 `v + 1` 提到 pre-header。
+    string src = "[MethodImpl(MethodImplOptions.NoInlining)] void Mutate(ref int x) { x = 7; }"
+        + " int Loop(int n) { int s = 0; int i = 0;"
+        + "   while (i < n) { int v = 0; Mutate(ref v); s = s + (v + 1); i = i + 1; }"
+        + "   return s; }";
+    string dump = IrDump.DumpFuncOpt(src, "Loop", Opt.All);
+    int bodyIdx = dump.IndexOf("body_");
+    Assert.True(bodyIdx > 0);
+    string body = dump.Substring(bodyIdx);
+    // `v = 0`（循环内重置）与 `v + 1`（读被取址的 v）都必须留在 body 内，不能被外提到 entry。
+    Assert.Contains("const.i64 0", body);
+    Assert.Contains("load_local_addr", body);
+    // pre-header(entry) 中不含 `add i32`（v + 1 未被外提）。
+    Assert.False(dump.Substring(0, bodyIdx).Contains("add i32"));
 }
 
 // ── [MethodImpl(NoInlining / NoOptimization)]（IrMethodImpl 位）──────────────────────────

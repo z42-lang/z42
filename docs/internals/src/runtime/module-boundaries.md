@@ -180,7 +180,7 @@ vm/mod.rs 只负责共享 Core 与线程视图的组合、布局、构造和生�
 | 测试门面进入生产代码 | 解释器经 `#[path]` 编进核心 crate（`lib.rs`），`z42_test_facade`；`components/backends.rs` 的 `cfg(test)` 来源选项与 `components::api::engine_registry` 测试预注册 | 单测走的不是生产装配路径。目标：解释器采用 JIT 的测试配方后删除门面 |
 | AOT 只广告 | AOT 在 CLI、C ABI、平台能力上报可用但未实现（`components/backends.rs`、`exec/engine.rs`） | 目标：AOT 停止广告 |
 | 泛型在运行期按名字识别 | 导入的泛型实例化没有 TypeId，`is` / `as` 首次判定仍走字符串比较与名字链遍历，之后经 `ThreadRuntimeState` 封装缓存（`metadata/state.rs`）记忆；类型实参是 `String`（`object/types/type_args.rs`）；标记靠字符串替换（`exec/call/type_param_env.rs`）；泛型祖先是属性里的字符串模板（`object/types/type_desc.rs`） | 目标：实例化惰性物化身份，类型实参改成驻留的结构化句柄 |
-| 核心动态库仍为 `dylib`（过渡期） | TLS/密码学已迁出至独立 `z42-crypto` `cdylib`（1.38 MB），CLI 生产重依赖（`clap`/`tracing`/`serde_json`）已清零；打包剥离 `.rustc` 后 `libz42.so` 已降至 **4.31 MB**（已达成 ≤ 5.0 MB 目标），当前仍因 Tier 2 组件跨 crate 引用保持 Rust `dylib` + 共享 `libstd-*.so` | 目标：将 Tier 2 组件逐步解耦至纯 C ABI 边界，最终将 `libz42` 迁至纯 `cdylib`（原生仅导出 `z42_*`、零 `.rustc`、免分发 `libstd-*.so`） |
+| 核心动态库纯 `cdylib` 化（已达成） | TLS/密码学迁出至 `z42-crypto`、CLI 生产重依赖清零、基线解释器内置 Core、全部 Tier 2 组件（`z42-jit` / `z42-profiler` / `z42-debugger`）迁至纯 C ABI 后，`libz42` 已切换为纯 `cdylib`（原生仅导出 `z42_*`、零 `.rustc`、零共享 `libstd-*`） | 已达成终态；后续按需继续收缩可选组件体积与非必需公开面 |
 
 这些是源码中的具体依赖，不是 Cargo 生产依赖环的证明。生产 core 不依赖具体后端，测试 dev-dependency 和
 测试门面的内联路径另行统计。根目录布局、分层禁止边、领域路径与 C ABI 导出由 `tests/architecture.rs` 守住；

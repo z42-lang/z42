@@ -1,77 +1,11 @@
 use std::{
     env,
     error::Error,
-    fs,
     path::{Path, PathBuf},
     process::Command,
 };
 
-fn sources(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), Box<dyn Error>> {
-    for entry in fs::read_dir(path)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            sources(&path, files)?;
-        } else if path.extension().is_some_and(|x| x == "rs") {
-            files.push(path);
-        }
-    }
-    Ok(())
-}
-
-fn field(hash: &mut blake3::Hasher, bytes: &[u8]) {
-    hash.update(&(bytes.len() as u64).to_le_bytes());
-    hash.update(bytes);
-}
-
-fn identity() -> Result<(), Box<dyn Error>> {
-    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
-    let root = manifest.as_path();
-    let mut files = vec![
-        root.join("Cargo.toml"),
-        root.join("Cargo.lock"),
-        manifest.join("build.rs"),
-    ];
-    sources(&root.join("src"), &mut files)?;
-    println!("cargo:rerun-if-changed={}", root.join("src").display());
-    println!("cargo:rerun-if-changed={}", root.join("crates").display());
-    for entry in fs::read_dir(root.join("crates"))? {
-        let path = entry?.path();
-        if path.join("src").is_dir() {
-            sources(&path.join("src"), &mut files)?;
-        }
-        if path.join("Cargo.toml").is_file() {
-            files.push(path.join("Cargo.toml"));
-        }
-    }
-    files.sort();
-    files.dedup();
-    let mut hash = blake3::Hasher::new();
-    for file in files {
-        println!("cargo:rerun-if-changed={}", file.display());
-        field(
-            &mut hash,
-            file.strip_prefix(root)?.to_string_lossy().as_bytes(),
-        );
-        field(&mut hash, &fs::read(file)?);
-    }
-    let rustc = Command::new(env::var("RUSTC")?).arg("-vV").output()?;
-    if !rustc.status.success() {
-        return Err("cannot identify rustc".into());
-    }
-    field(&mut hash, &rustc.stdout);
-    let target = env::var("TARGET")?;
-    field(&mut hash, target.as_bytes());
-    field(&mut hash, env::var("CARGO_CFG_TARGET_FEATURE")?.as_bytes());
-    let bytes = hash.finalize();
-    let generated = format!("pub const COMPONENT_BUILD_ID: [u8; 32] = {:?};\n#[allow(dead_code)] // 仅测试与 z42_have_embedding_hello 构建消费（component_tests）；普通构建不引用\npub const COMPONENT_TARGET: &str = {:?};\n", bytes.as_bytes(), target);
-    fs::write(
-        PathBuf::from(env::var("OUT_DIR")?).join("identity.rs"),
-        generated,
-    )?;
-    Ok(())
-}
-
-fn main() -> Result<(), Box<dyn Error>> { identity()?; host_build() }
+fn main() -> Result<(), Box<dyn Error>> { host_build() }
 
 fn host_build() -> Result<(), Box<dyn Error>> {
     // Cargo supplies an absolute manifest directory. Taking its parents avoids
@@ -79,6 +13,7 @@ fn host_build() -> Result<(), Box<dyn Error>> {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
     let runtime = manifest;
     println!("cargo:rustc-env=Z42_RUNTIME_DIR={}", runtime.display());
+    println!("cargo:rustc-env=Z42_COMPONENT_TARGET={}", env::var("TARGET")?);
     // The facade owns the cross-layer white-box harness over shared source files.
     println!("cargo:rustc-check-cfg=cfg(z42_test_facade)");
     println!("cargo:rustc-cfg=z42_test_facade");
@@ -93,6 +28,11 @@ fn host_build() -> Result<(), Box<dyn Error>> {
     if os == "linux" {
         // Shared-std TLS can retain host error destructors after dlclose.
         println!("cargo:rustc-link-arg=-Wl,-z,nodelete");
+    }
+    if matches!(os.as_str(), "linux" | "android") {
+        // Pure cdylib does not emit DT_SONAME automatically; ELF consumers
+        // (Android JNI CMake and Linux C embedders) link against libz42.so by SONAME.
+        println!("cargo:rustc-cdylib-link-arg=-Wl,-soname,libz42.so");
     }
     // Allow rustc to recognise our custom cfg without warning.
     println!("cargo:rustc-check-cfg=cfg(z42_skip_native_poc)");

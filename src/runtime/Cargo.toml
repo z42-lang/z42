@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "tests/data/component", "tests/data/engine-fixtures", "crates/z42-profiler", "crates/z42-debugger", "crates/z42-jit", "crates/z42-zpkg", "crates/z42-abi", "crates/z42-rs", "crates/z42-macros", "crates/z42-compression", "crates/z42-repl", "crates/z42-crypto"]
+members = [".", "tests/data/component", "crates/z42-profiler", "crates/z42-debugger", "crates/z42-jit", "crates/z42-zpkg", "crates/z42-abi", "crates/z42-rs", "crates/z42-macros", "crates/z42-compression", "crates/z42-repl", "crates/z42-crypto"]
 default-members = [".", "crates/z42-zpkg", "crates/z42-compression"]
 
 [workspace.package]
@@ -19,11 +19,10 @@ required-features = ["component-loading"]
 [lib]
 name = "z42"
 path = "src/lib.rs"
-crate-type = ["rlib", "dylib"]
+crate-type = ["rlib", "cdylib"]
 
 [build-dependencies]
 cc = "1"
-blake3 = "1"
 
 [dependencies]
 z42-zpkg = { path = "crates/z42-zpkg" }
@@ -205,7 +204,7 @@ required-features = ["cli"]
 [patch.crates-io]
 rustyline = { git = "https://github.com/z42-lang/rustyline", branch = "z42-edit-insert-text-cursor-v18" }
 
-# 打包组件图（动态/静态）关 LTO：shared std 跨 dylib 不做全图 LTO，静态图换构建速度。
+# 打包组件图（纯 cdylib 动态图与静态图）关全图 LTO 换构建速度；
 # 最终静态宿主 z42vm_static 与发布 profile 仍走 [profile.release]（lto=true）。
 [profile.release-dynamic]
 inherits = "release"
@@ -220,5 +219,5 @@ strip = "symbols"
 [[example]]
 name = "z42"
 path = "examples/z42.rs"
-crate-type = ["staticlib", "cdylib"]
+crate-type = ["staticlib"]
 required-features = ["static-embedding"]

@@ -35,17 +35,14 @@ pub use z42_abi::component::{
     ApiHeader, ComponentDescriptor, ComponentId, ComponentInit, ComponentInterface,
     ComponentStatus, CreateVm, DebugSnapshotDropFn, DebugSnapshotHandle, DebugSourceLine,
     DebugStepModeCode, DebugStopReasonCode, DebugThreadInfo, DebugThreadVisitor, DebuggerApi,
-    DebuggerBackendHandle, DebuggerControllerHandle, DebuggerStopHandle, DestroyVm, ExecutionApi,
-    ExecutionConfig, ExecutionCoreAbi, ExecutionIdentity, HeapSnapshotHandle, IdSpan,
-    InstanceHandle, InterfaceId, InterfaceRef, InterfaceSpan, InterfaceSpec, JitCompilerApi,
-    JitCompilerHandle, ProfilerApi, ProfilerBackendHandle, ProfilerEdgeKind, ProfilerErrorCallback,
-    ProfilerNodeKind, ProfilerRetainerKind, ProfilerRetainerVisitor, ProfilerRootKind,
-    ProfilerRootVisitor, ProfilerStr, QueryInterface, RetentionGraphHandle, RuntimeApi, VmHandle,
-    VmInfoApi, CABI_COMPONENT_BUILD_ID, COMPONENT_ABI_VERSION, DEBUGGER_COMPONENT,
-    INTERP_COMPONENT, JIT_COMPONENT, PROFILER_COMPONENT,
+    DebuggerBackendHandle, DebuggerControllerHandle, DebuggerStopHandle, DestroyVm,
+    HeapSnapshotHandle, IdSpan, InstanceHandle, InterfaceId, InterfaceRef, InterfaceSpan,
+    InterfaceSpec, JitCompilerApi, JitCompilerHandle, ProfilerApi, ProfilerBackendHandle,
+    ProfilerEdgeKind, ProfilerErrorCallback, ProfilerNodeKind, ProfilerRetainerKind,
+    ProfilerRetainerVisitor, ProfilerRootKind, ProfilerRootVisitor, ProfilerStr, QueryInterface,
+    RetentionGraphHandle, RuntimeApi, VmHandle, VmInfoApi, CABI_COMPONENT_BUILD_ID,
+    COMPONENT_ABI_VERSION, DEBUGGER_COMPONENT, JIT_COMPONENT, PROFILER_COMPONENT,
 };
-
-include!(concat!(env!("OUT_DIR"), "/identity.rs"));
 
 #[cfg(test)]
 #[path = "abi_tests.rs"]

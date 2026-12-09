@@ -201,13 +201,8 @@ pub(super) fn fixture() -> &'static std::path::Path {
     static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
         let root = std::path::PathBuf::from(env!("Z42_RUNTIME_DIR"));
-        let identity: String = COMPONENT_BUILD_ID[..8]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let target = root
-            .join("../../artifacts/build/runtime/tests/data/component")
-            .join(identity);
+        let target_triple = env!("Z42_COMPONENT_TARGET");
+        let target = root.join("../../artifacts/build/runtime/tests/data/component");
         let output =
             std::process::Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
                 .args(["build", "--locked", "--offline", "--manifest-path"])
@@ -215,7 +210,7 @@ pub(super) fn fixture() -> &'static std::path::Path {
                 .arg("--target-dir")
                 .arg(&target)
                 .arg("--target")
-                .arg(COMPONENT_TARGET)
+                .arg(target_triple)
                 .output()
                 .unwrap();
         assert!(
@@ -224,7 +219,7 @@ pub(super) fn fixture() -> &'static std::path::Path {
             String::from_utf8_lossy(&output.stderr)
         );
         let path = target
-            .join(COMPONENT_TARGET)
+            .join(target_triple)
             .join("debug")
             .join(crate::pal::dynlib::file_name("z42_component_probe"));
         assert!(
@@ -378,7 +373,7 @@ unsafe extern "C" fn query_transitive(_: InstanceHandle, _: InterfaceId, _: u32,
 }
 static TRANSITIVE_DESCRIPTOR: ComponentDescriptor = ComponentDescriptor {
     header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION),
-    build_id: COMPONENT_BUILD_ID,
+    build_id: CABI_COMPONENT_BUILD_ID,
     id: TRANSITIVE,
     dependencies: IdSpan { data: TRANSITIVE_DEPS.as_ptr(), len: 1 },
     interfaces: InterfaceSpan { data: std::ptr::null(), len: 0 },

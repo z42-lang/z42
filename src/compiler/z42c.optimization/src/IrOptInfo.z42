@@ -126,7 +126,15 @@ public sealed class IrOptInfo {
             }
             return null;
         }
-        if (!Opt.Has(optSet, Opt.Cse)) { return null; }   // 以下 arith value-number 仅 Cse 位控
+        if (!Opt.Has(optSet, Opt.Cse)) { return null; }   // 以下 arith / const value-number 仅 Cse 位控
+        if (ins is ConstI64Instr) {
+            ConstI64Instr ci = ins as ConstI64Instr;
+            return IrOptInfo._dstOk(ci.Dst, defs) ? ("ci|" + IrOptInfo.ConstI64Val(ci).ToString() + "|t" + ci.Dst.Type.ToString()) : null;
+        }
+        if (ins is ConstBoolInstr) {
+            ConstBoolInstr cb = ins as ConstBoolInstr;
+            return IrOptInfo._dstOk(cb.Dst, defs) ? ("cb|" + (cb.Value ? "1" : "0") + "|t" + cb.Dst.Type.ToString()) : null;
+        }
         string op = IrOptInfo._cseOpName(ins);
         if (op == null) { return null; }
         if (ins is IrBinInstr) { IrBinInstr b = ins as IrBinInstr; return IrOptInfo._binKey(op, b.Dst, b.A, b.B, defs, paramCount); }
@@ -161,10 +169,12 @@ public sealed class IrOptInfo {
     }
 
     // CSE-able op 的 dst TypedReg（供 value-number 存首个 / 取重复 dst）；非 CSE-able → null。
-    // CSE-able = CseKey 可能非 null 的集合：纯 call / readonly field_get / _cseOpName 命中的纯计算。
+    // CSE-able = CseKey 可能非 null 的集合：纯 call / readonly field_get / 常量 / _cseOpName 命中的纯计算。
     public static TypedReg DstReg(IrInstr ins) {
-        if (ins is CallInstr)     { return (ins as CallInstr).Dst; }       // add-pure-call-opt：纯 call 消重
-        if (ins is FieldGetInstr) { return (ins as FieldGetInstr).Dst; }   // add-readonly-fields-opt：readonly field_get 消重
+        if (ins is CallInstr)      { return (ins as CallInstr).Dst; }       // add-pure-call-opt：纯 call 消重
+        if (ins is FieldGetInstr)  { return (ins as FieldGetInstr).Dst; }   // add-readonly-fields-opt：readonly field_get 消重
+        if (ins is ConstI64Instr)  { return (ins as ConstI64Instr).Dst; }
+        if (ins is ConstBoolInstr) { return (ins as ConstBoolInstr).Dst; }
         if (IrOptInfo._cseOpName(ins) != null) { return ins.DefReg(); }
         return null;
     }

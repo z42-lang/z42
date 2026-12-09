@@ -51,7 +51,7 @@ z42vm <out.zbc> Main        # 执行产物
 | `src/PathDepBuild.z42` | path 依赖闭包代建（`_buildPathDepClosure`）：`PathDepPlan.Resolve` 叶子在前的闭包 → 逐个 `_build` + 累积 libsDirs，结果经 `PathClosureOut` 回给调用方 |
 | `src/IndexedDist.z42` | indexed dist 投影：散装 zbc 原样落盘（字节相等不触碰→最小 patch）+ FILE 主文件 + 孤儿清理 |
 | `src/BuildPaths.z42` | pack 模式守卫（`_distModeMatches`：packed↔indexed 切换使 preserved 失效）+ handler 指纹 + 可复现 build_id；dist/cache 目录解析在 z42.project `BuildLayout` |
-| `src/RuntimeConfigSidecar.z42` | `dist/<name>.runtimeconfig.toml` 侧车生成（`[runtime]` 旋钮 + `[properties]` 应用属性，分表）|
+| `src/RuntimeConfigSidecar.z42` | exe 部署收尾与 `dist/<name>.runtimeconfig.toml` 侧车委派（实际写出由 `z42c.pipeline` 的 `RuntimeConfigSidecar` 承载）|
 | pipeline 共享增量引擎 | `../z42c.pipeline/src/IncrementalCompilation.z42` 验证并恢复文件级缓存；`IncrementalCacheWriter.z42` 统一写 IR/meta。driver 保留 dist 布局与呈现策略 |
 | pipeline 声明面指纹 | `../z42c.pipeline/src/SurfaceHash.z42` 计算名字级声明面；全局 using 上下文变化使整包重编 |
 | `tests/fixtures/cli/` | `z42c` 命令行与构建行为夹具：每个子目录一个最小工程（或 workspace / 几个互相依赖的工程）+ `expect.toml`（单步或 `[[step]]` 多步：构建 / 跑产物 / 拷贝；断言退出码、输出、产物有无与字节对照），由 `xtask test compiler` 跑（格式见该目录 README） |

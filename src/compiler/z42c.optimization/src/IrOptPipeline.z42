@@ -40,34 +40,36 @@ public sealed class IrOptPipeline {
     private static void _optFunc(IrFunction f, int optSet, PureTable pureTable) {
         if (f.BlockCount == 0) { return; }   // 抽象/extern 桩：无体
         if (IrMethodImpl.Has(f, IrMethodImpl.NoOptimization)) { return; }   // `[MethodImpl(NoOptimization)]`：体原样保留
-        // pass: const-fold —— 折叠两 int 常量的运算/比较 + 代数恒等式（放最前，产出的 const 供后续传播）
+        // pass: copy-prop —— 先消局部/内联拷贝，把常量与规范寄存器暴露给 const-fold / dead-branch / licm / cse
+        if (Opt.Has(optSet, Opt.CopyProp)) {
+            IrOptPipeline._runCopyProp(f);
+        }
+        // pass: const-fold —— 折叠两 int 常量的运算/比较 + 代数恒等式
+        bool cfCopy = false;
         if (Opt.Has(optSet, Opt.ConstFold)) {
             int[] defs0 = IrRegCounts.Defs(f);
-            IrOptPipeline._passConstFold(f, defs0);
+            cfCopy = IrOptPipeline._passConstFold(f, defs0);
         }
-        // pass: dead-branch —— 常量条件死分支消除（放 const-fold 后：折出的 ConstBool 也触发；喂料还来自
-        // const 替换）。先于 licm/cse 简化 CFG（移不可达块 → 下游 pass 处理更小的函数）。独立开也正确（design D2）。
-        if (Opt.Has(optSet, Opt.DeadBranch)) { IrDeadBranch.Run(f); }
-        // pass: licm —— 循环不变量外提（放 const-fold 后、cse 前：常量先折，提到 pre-header 后再被下游清理）
-        // add-readonly-fields-opt：ReadonlyLoad 也触发（LICM 内 readonly-fget 外提分支由该位单独门控）。
-        // add-pure-call-opt：PureCall 也触发 LICM（纯调用外提分支由该位单独门控）。
+        if (cfCopy && Opt.Has(optSet, Opt.CopyProp)) {
+            IrOptPipeline._runCopyProp(f);
+        }
+        // pass: dead-branch —— 常量条件死分支消除；若实际折叠或删块，再做一次轻量 copy-prop / const-fold 收口
+        if (Opt.Has(optSet, Opt.DeadBranch) && IrDeadBranch.RunChanged(f)) {
+            if (Opt.Has(optSet, Opt.CopyProp)) { IrOptPipeline._runCopyProp(f); }
+            if (Opt.Has(optSet, Opt.ConstFold)) {
+                int[] defs1 = IrRegCounts.Defs(f);
+                if (IrOptPipeline._passConstFold(f, defs1) && Opt.Has(optSet, Opt.CopyProp)) {
+                    IrOptPipeline._runCopyProp(f);
+                }
+            }
+        }
+        // pass: licm —— 循环不变量外提
         if (Opt.Has(optSet, Opt.Licm) || Opt.Has(optSet, Opt.ReadonlyLoad) || Opt.Has(optSet, Opt.PureCall)) {
             IrLicm.Run(f, optSet, pureTable);
         }
-        // pass: cse —— 块内公共子表达式消除（放 const-fold 后：常量先折、剩下的纯计算去重）
-        // add-readonly-fields-opt：ReadonlyLoad 也触发（CSE 内 readonly-fget 消重分支由该位单独门控）。
-        // add-pure-call-opt：PureCall 也触发（CSE 内纯调用消重分支由该位单独门控）。
+        // pass: cse —— 块内公共子表达式消除
         if (Opt.Has(optSet, Opt.Cse) || Opt.Has(optSet, Opt.ReadonlyLoad) || Opt.Has(optSet, Opt.PureCall)) {
             IrOptPipeline._passCse(f, optSet, pureTable);
-        }
-        // pass: copy-prop —— 从当前 IR 重算读/写计数（含终结子读）
-        if (Opt.Has(optSet, Opt.CopyProp)) {
-            int[] reads = IrRegCounts.Reads(f);
-            int[] defs = IrRegCounts.Defs(f);
-            IrOptPipeline._passCopyProp(f, reads, defs);
-            // use-site 级联（improve-copy-prop-cascade）：清相邻 producer→copy retarget 遗留的
-            // 链式/非相邻 copy——把单赋值 `dst=copy src`（src 稳定）的所有 dst 使用点改写为 src、删死 copy。
-            IrOptPipeline._passCopyPropUse(f);
         }
         // pass: temp-DCE —— 从当前 IR 重算读计数；参数寄存器 live-out
         if (Opt.Has(optSet, Opt.Dce)) {
@@ -77,10 +79,17 @@ public sealed class IrOptPipeline {
         }
     }
 
-    // ── pass 1: const-fold ─────────────────────────────────────────────────────────
+    private static void _runCopyProp(IrFunction f) {
+        int[] reads = IrRegCounts.Reads(f);
+        int[] defs = IrRegCounts.Defs(f);
+        IrOptPipeline._passCopyProp(f, reads, defs);
+        IrOptPipeline._passCopyPropUse(f);
+    }
+
+    // ── pass: const-fold ──────────────────────────────────────────────────────────
     // 建 int 常量表（单赋值 ConstI64）→ 前向扫，两操作数皆常量的运算/比较就地折成 Const 指令，
-    // 并把折出的新 const 登记回表（前向传播链式 const）。单赋值 → temp 位置无关，可全量先播种。
-    private static void _passConstFold(IrFunction f, int[] defs) {
+    // 并把折出的新 const 登记回表（前向传播链式 const）。返回是否由代数恒等式产出了 CopyInstr。
+    private static bool _passConstFold(IrFunction f, int[] defs) {
         bool[] cint = new bool[f.MaxReg + 2];
         long[] cval = new long[f.MaxReg + 2];
         // 全函数常量表只接纳非参数的单赋值寄存器；参数另有调用方提供的入口初值。
@@ -99,6 +108,7 @@ public sealed class IrOptPipeline {
             bi = bi + 1;
         }
         // 前向折叠
+        bool emittedCopy = false;
         bi = 0;
         while (bi < f.BlockCount) {
             IrBlock blk = f.Blocks[bi];
@@ -108,6 +118,7 @@ public sealed class IrOptPipeline {
                 if (folded != null) {
                     folded.LineRef = blk.Instrs[ii].LineRef;
                     blk.Instrs[ii] = folded;
+                    if (folded is CopyInstr) { emittedCopy = true; }
                     if (IrOptInfo.IsConstI64(folded)) {
                         int d = IrOptInfo.DstId(folded);
                         if (d >= f.ParamCount && d >= 0 && d < cint.Length && defs[d] == 1) { cint[d] = true; cval[d] = IrOptInfo.ConstI64Val(folded); }
@@ -117,6 +128,7 @@ public sealed class IrOptPipeline {
             }
             bi = bi + 1;
         }
+        return emittedCopy;
     }
 
     // 参数寄存器 live-out：out/ref 参数最终值由调用方读取（跨函数 escape，函数内看不到）。
@@ -271,6 +283,7 @@ public sealed class IrOptPipeline {
         // （保守正确：readonly 字段只在 ctor 经 this 写 → 仅 ctor 自身不消重、非热点；普通方法无 readonly 写 → 全消重）。
         StrMap writtenFields = IrOptPipeline._collectWrittenFields(f);
         TypedReg[] remap = new TypedReg[f.MaxReg + 2];   // dupDst id -> firstDst
+        bool hasRemap = false;
         int bi = 0;
         while (bi < f.BlockCount) {
             IrBlock blk = f.Blocks[bi];
@@ -280,6 +293,7 @@ public sealed class IrOptPipeline {
                 if (IrSuspendLiveness.IsSuspendOrSyncBarrier(blk.Instrs[ii])) {
                     seen = new StrMap();
                 }
+                if (hasRemap) { IrOptInfo.ReplaceReads(blk.Instrs[ii], remap); }
                 string key = IrOptInfo.CseKey(blk.Instrs[ii], defs, pc, optSet, pureTable);
                 if (key != null && blk.Instrs[ii] is FieldGetInstr
                     && writtenFields.ContainsKey((blk.Instrs[ii] as FieldGetInstr).Field)) { key = null; }
@@ -290,6 +304,7 @@ public sealed class IrOptPipeline {
                         if (dup != null && first != null && dup.Id != first.Id
                             && dup.Id >= 0 && dup.Id < remap.Length) {
                             remap[dup.Id] = first;
+                            hasRemap = true;
                         }
                     } else {
                         seen.Put(key, IrOptInfo.DstReg(blk.Instrs[ii]));
@@ -299,7 +314,7 @@ public sealed class IrOptPipeline {
             }
             bi = bi + 1;
         }
-        if (!IrOptPipeline._anyNonNull(remap)) { return; }
+        if (!hasRemap) { return; }
         // 改写所有 dupDst 使用点 → firstDst
         bi = 0;
         while (bi < f.BlockCount) {

@@ -105,9 +105,6 @@ public class ProjectHooks : BuildHooks {
             foreach (var name in new string[]{ "libz42.dylib", "libz42_jit.dylib", "libz42_compression.dylib", "libz42_crypto.dylib" }) {
                 File.Copy(Path.Join(cargo, name), Path.Join(ctx.Dirs.Intermediate, name));
             }
-            foreach (var std in Path.Glob(cargo, "libstd-*.dylib")) {
-                File.Copy(std, Path.Join(ctx.Dirs.Intermediate, Path.GetFileName(std)));
-            }
             foreach (var lib in Path.Glob(ctx.Dirs.Intermediate, "*.dylib")) {
                 ctx.Exec("install_name_tool", new string[]{ "-id", "@rpath/" + Path.GetFileName(lib), lib });
                 ctx.Exec("codesign", new string[]{ "--force", "--sign", "-", lib });

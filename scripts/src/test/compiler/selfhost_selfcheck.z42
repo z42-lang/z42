@@ -48,8 +48,35 @@ int _selfcheckSelfHostSections() {
     duplicate[28] = 77; duplicate[29] = 79; duplicate[30] = 68; duplicate[31] = 83;
     duplicate[36] = 1; duplicate[41] = 7;
     _selfHostRejectMalformed(duplicate, first, "duplicate section tags with identical payloads");
-    Console.WriteLine("  ✅ self-host packages: BLID ignored, headers and sections compared, malformed ranges rejected");
+    _selfcheckFixpointConvergence();
+    Console.WriteLine("  ✅ self-host packages: BLID ignored, headers and sections compared, malformed ranges rejected, fixpoint convergence verified");
     return 0;
+}
+
+void _selfcheckFixpointConvergence() {
+    // 1) gen1 == gen2: single rebuild fast path
+    int[] builds1 = new int[1];
+    int rc1 = _selfHostVerifyFixpoint(
+        (string stage) => stage,
+        () => { builds1[0] = builds1[0] + 1; return 0; },
+        (string snap, string f, string t, bool p) => 0);
+    _gateAssert(rc1 == 0 && builds1[0] == 1, "gen1==gen2 stops after single rebuild");
+
+    // 2) gen1 != gen2 (seed differs from current codegen/opt) && gen2 == gen3: converges on gen3
+    int[] builds2 = new int[1];
+    int rc2 = _selfHostVerifyFixpoint(
+        (string stage) => stage,
+        () => { builds2[0] = builds2[0] + 1; return 0; },
+        (string snap, string f, string t, bool p) => snap == "gen1" ? 13 : 0);
+    _gateAssert(rc2 == 0 && builds2[0] == 2, "gen1!=gen2 advances to gen3 and passes when gen2==gen3");
+
+    // 3) gen1 != gen2 && gen2 != gen3 (non-determinism): fails
+    int[] builds3 = new int[1];
+    int rc3 = _selfHostVerifyFixpoint(
+        (string stage) => stage,
+        () => { builds3[0] = builds3[0] + 1; return 0; },
+        (string snap, string f, string t, bool p) => 2);
+    _gateAssert(rc3 != 0 && builds3[0] == 2, "gen2!=gen3 fails fixpoint");
 }
 
 void _selfHostRejectMalformed(byte[] broken, byte[] good, string why) {

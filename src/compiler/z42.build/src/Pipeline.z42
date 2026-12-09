@@ -24,6 +24,8 @@ public class Pipeline {
     /// 测试/bench 派生目标构建 ⇒ 产物类型位 harness（透传 CompileRequest.HarnessUnit）。
     public bool         HarnessUnit { get; set; }
     public WorkspaceCompileDomain WorkspaceDomain = null;
+    public bool NoIncremental = false;
+    public bool Quiet = false;
 
     public Pipeline() {
         this.Hooks    = new BuildHooks();      // 默认空 hook
@@ -81,7 +83,7 @@ public class Pipeline {
             ctx.Inputs.Deps,
             ctx.Target.Profile,
             ctx.Target.Profile == "release",   // add-build-session：strip ≡ release（此前写死 false ⇒ release 主包被剥、.zsym 被丢）
-            true,                           // 增量
+            !this.NoIncremental,               // 增量（--no-incremental 时关）
             ctx.Project.Kind,               // 工程 kind（exe/lib）——lib 免 Main，供 compile-then-test
             effExc,                         // Excludes（阶段4.2：从 manifest 组装 hooks/exclude glob）
             effExcN);                       // ExcludesCount
@@ -104,7 +106,7 @@ public class Pipeline {
             ctx.Warn(res.Diagnostics);
             return false;
         }
-        ctx.Log("compiled: " + res.Zpkg);
+        if (!this.Quiet) { ctx.Log("compiled: " + res.Zpkg); }
         ctx.Inputs.Zpkg = res.Zpkg; ctx.Inputs.Zsym = res.Zsym;
         return true;
     }

@@ -39,7 +39,7 @@ int _testPackagesInstall() {
     if (Directory.Exists(fakeCargoOut)) { Directory.Delete(fakeCargoOut, true); }
     Directory.Create(fakeCargoOut);
     string stdName = _componentStdPattern().Replace("*", "producer");
-    File.WriteAllText(Path.Join(fakeCargoOut, stdName), "producer std");
+    File.WriteAllText(Path.Join(fakeCargoOut, stdName), "stale std");
     string vmName = Platform.IsWindows() ? "z42vm.exe" : "z42vm";
     File.WriteAllText(Path.Join(fakeCargoOut, vmName), "fake-z42vm-binary");
     foreach (var stem in new string[]{ "z42", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
@@ -84,7 +84,7 @@ int _testPackagesInstall() {
     // ProvideNative build hook during `z42b publish` — covered by the publish e2e.
     _gateAssert(!File.Exists(Path.Join(pkgDir, "bin/libz42_repl.dylib")), "bin/libz42_repl absent");
 
-    _gateAssert(File.ReadAllText(Path.Join(pkgDir, "native/" + stdName)) == "producer std", "producer-owned Rust std");
+    _gateAssert(Path.Glob(Path.Join(pkgDir, "native"), _componentStdPattern()).Length == 0, "no shared Rust std in native");
 
     // Runtime installer includes the complete closure, final static archive and canonical headers.
     string staticName = Platform.IsWindows() ? "z42.lib" : "libz42.a";

@@ -1,10 +1,12 @@
 //! VM-only capability access. Provider identities and management stay inside components.
-use crate::{components::abi::{ExecutionApi, ExecutionConfig, ComponentStatus}, vm::VmContext, zpkg::ExecMode};
+use crate::{vm::VmContext, zpkg::ExecMode};
 use anyhow::Result;
 pub(crate) use super::execution_roles::ExecutionRole;
 pub(crate) use super::backends::{BackendOptions, BackendSource};
-pub(crate) use super::instance::{ComponentLease, VmComponents};
+pub(crate) use super::instance::VmComponents;
 pub(crate) use super::options::ComponentOptions;
+#[cfg(test)]
+pub(crate) use super::instance::ComponentLease;
 #[cfg(test)]
 pub(crate) use super::options::{component_interface, component_ids};
 use super::execution_roles::ExecutionBindings;
@@ -16,9 +18,6 @@ pub(crate) fn prepare_program(
 ) -> Result<()> {
     let selected = backends.components(mode, components, ctx.loader().native_loading())?;
     let mut roles = Vec::new();
-    if selected.has_root(crate::components::abi::INTERP_COMPONENT) {
-        roles.push((ExecutionRole::Baseline, crate::components::abi::INTERP_COMPONENT));
-    }
     if mode == ExecMode::Jit {
         roles.push((ExecutionRole::Optimizing, crate::components::abi::JIT_COMPONENT));
     }
@@ -30,9 +29,10 @@ pub(crate) fn prepare_program(
 }
 
 /// Pure lookup: no discovery, loading, factory callbacks or instance creation.
-pub(crate) fn execution(ctx: &VmContext, role: ExecutionRole) -> Result<Option<ComponentLease<ExecutionApi>>> {
+#[cfg(test)]
+pub(crate) fn jit_compiler(ctx: &VmContext) -> Result<Option<ComponentLease<crate::components::abi::JitCompilerApi>>> {
     match ctx.core().components().get() {
-        Some(components) => components.execution(role, ctx.core_arc()),
+        Some(components) => components.jit_compiler(ctx.core_arc()),
         None => Ok(None),
     }
 }
@@ -55,19 +55,7 @@ pub(crate) use super::profiling::{ProfilingState, prepare as prepare_profiler};
 pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exec::JitConfig) -> Result<()> {
     let components = ctx.core().components().get()
         .ok_or_else(|| anyhow::anyhow!("execution components are not prepared"))?;
-    if let Some(interface) = execution(ctx, ExecutionRole::Baseline)? {
-        let identity = unsafe { (interface.core_identity)() };
-        crate::components::bridge::validate_core(identity, "interpreter")?;
-        let code = components.execution_code(ExecutionRole::Baseline)
-            .ok_or_else(|| anyhow::anyhow!("interpreter component has no code lease"))?;
-        // Acquire code lifetime before installing any backend-owned trait objects.
-        ctx.core().exec().engines.retain_code(code);
-        let config = ExecutionConfig { threshold: cfg.threshold, osr_threshold: cfg.osr_threshold,
-            interp_tierup: cfg.interp_tierup, profile: cfg.profile as u32, debug_promote: cfg.debug_promote as u32 };
-        let status = unsafe { (interface.attach)((ctx as *const VmContext).cast(), &config) };
-        anyhow::ensure!(status == ComponentStatus::OK, "interpreter registration failed: status {}", status.0);
-        anyhow::ensure!(execution_registered(ctx, ExecMode::Interp), "interpreter component did not register its execution engine");
-    } else if !execution_registered(ctx, ExecMode::Interp) {
+    if !execution_registered(ctx, ExecMode::Interp) {
         #[cfg(feature = "interp")]
         {
             ctx.core().exec().engines.register_baseline(&crate::exec::interp::engine::ENGINE)?;
@@ -91,6 +79,7 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
         }
         #[cfg(not(feature = "jit"))]
         {
+            let _ = (components, cfg);
             anyhow::bail!("JIT execution is not compiled into this runtime");
         }
     }

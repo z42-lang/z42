@@ -91,9 +91,8 @@ fn worker_contexts_share_their_vm_tier_and_refresh_only_at_entry() {
     assert!(current_tier(&b).is_none());
     assert!(current_tier(&worker).is_none());
     let backend = ProbeTier { id: 5, dropped: Arc::new(AtomicUsize::new(0)) };
-    // SAFETY: the test backend is linked into this test process.
-    assert!(unsafe { crate::components::bridge::install_tier(&a, backend) });
-    assert!(crate::components::bridge::installed_tier(&b).is_none());
+    assert!(a.core.exec().engines.install_tier(TierApi::new(backend)).is_ok());
+    assert!(b.core.exec().engines.tier().is_none());
     refresh_tier(&a);
     refresh_tier(&b);
     assert!(current_tier(&b).is_none());
