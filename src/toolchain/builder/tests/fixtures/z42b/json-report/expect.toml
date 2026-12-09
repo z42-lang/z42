@@ -57,6 +57,15 @@ absent = ["reports/parallel/junit.xml", "reports/parallel/standalone.xml"]
 file_contains = [["reports/parallel/fail_case.xml", '<testsuites tests="1" failures="1">'],
     ["reports/parallel/pass_case.xml", '<testsuites tests="1" failures="0">', '<testcase name="reports_pass" classname="pass_case"/>']]
 
+# --build-only --jobs 2：多目标并行只编译不运行，合并为单份 built JSON 报告（按目标名确定序）。
+[[step]]
+args = ["test", ".", "--build-only", "--jobs", "2", "--format", "json"]
+env = { Z42_PORTABLE_VM = "{vm}" }
+exit = 0
+stdout_starts_with = '{"tool":"z42b","built":['
+stdout_contains = ['"name":"fail_case"', '"name":"pass_case"', '"name":"standalone"', '"status":"built","exit_code":0']
+stdout_not_contains = ["PASS", "FAIL", "setup diagnostics", "standalone diagnostics"]
+
 # --jobs 非正整数：立即以退出码 2 拒绝。
 [[step]]
 args = ["test", ".", "--jobs", "0"]

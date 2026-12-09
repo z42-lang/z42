@@ -154,13 +154,15 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath,
     // 零目标时输出空、退 0：「这个包没有目标」是个正常答案，不是错误。真正危险的
     // 「有源却零单元」由孤儿源守卫在**跑**的路径上判红，不靠 --list 兜。
     if (r.GetFlag("list")) { return _dtListNames(targets); }
+    int missingRc = _dtCheckMissingNames(verb, kind, nameFilter, targets, m, projDir);
+    if (missingRc != 0) { return missingRc; }
     int jobs = _parseDevJobs(r, verb);
     if (jobs < 1) { return 2; }
     if (targets.Length == 0) {
         return _runDevTargetsEmpty(r, m, verb, kind, format, tomlPath, projDir, outRootOpt, nameFilter, substrFilter, isolate);
     }
     if (r.GetFlag("build-only")) {
-        return _buildOnlyDevTargets(r, m, targets, kind, tomlPath, outRootOpt, format == "json");
+        return _buildOnlyDevTargets(r, m, targets, kind, tomlPath, outRootOpt, format == "json", jobs);
     }
     return _runDevTargetBatch(r, m, targets, kind, tomlPath, format, outRootOpt, isolate, jobs);
 }

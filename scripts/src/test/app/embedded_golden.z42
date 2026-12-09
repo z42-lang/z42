@@ -91,37 +91,50 @@ bool _prepareBundleUnitParents(string root, _CorpusCase[] sel) {
     return true;
 }
 
-Process _bundleUnitBuildProc(string root, _CorpusCase unit) {
+Process _bundleLibBuildProc(string root, string lib, string[] leaves) {
     string vm = _z42bDeviceVm(root);
     string builder = _toolchainZpkg(root, _z42bToml());
-    string libDir = Path.Join(root, "src/libraries/" + unit.lib);
+    string libDir = Path.Join(root, "src/libraries/" + lib);
     return _z42bProc(vm, _libsDir(root)).Arg("--mode").Arg(_z42cMode()).Arg(builder)
         .Arg("--").Arg("test").Arg(libDir)
-        .Arg("--name").Arg(unit.leaf)
+        .Arg("--name").Arg(String.Join(",", leaves))
         .Arg("--release").Arg("--build-only").Arg("--reuse-parent")
-        .Arg("--out-root").Arg(_bundleUnitOutRoot(root, unit.lib))
+        .Arg("--out-root").Arg(_bundleUnitOutRoot(root, lib))
         .Arg("--format").Arg("json")
         .WorkingDirectory(root)
         .Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe());
 }
 
-bool _copyBundleUnitFromJson(string stdout, string safe, string bundleDir) {
+// 解析 `z42b test <lib> --name u1,u2,... --build-only --format json` 的输出，按目标名复制各单元的
+// `.zpkg` / `.zsym` 进 `bundleDir/<safe>.*`，返回每个入参索引对应的成功标志数组。
+bool[] _copyBundleLibUnitsFromJson(string stdout, _CorpusCase[] sel, int[] idxs, string bundleDir) {
+    bool[] ok = new bool[idxs.Length];
     JsonValue doc;
     try { doc = JsonValue.Parse(stdout); }
-    catch (Exception e) { return false; }
-    if (doc == null || !doc.IsObject()) { return false; }
-    JsonValue built = doc.Get("built");
-    if (built == null || !built.IsArray() || built.Count() == 0) { return false; }
-    JsonValue item = built.At(0);
-    string zpkg = item.Get("zpkg").AsString();
-    string zsym = item.Get("zsym").AsString();
-    if (zpkg.Length == 0 || !File.Exists(zpkg)) { return false; }
-    string basename = Path.Join(bundleDir, safe);
-    File.Copy(zpkg, basename + ".zpkg");
-    if (zsym.Length > 0 && File.Exists(zsym)) {
-        File.Copy(zsym, basename + ".zsym");
+    catch (Exception e) { return ok; }
+    if (doc == null || !doc.IsObject()) { return ok; }
+    JsonValue built = null;
+    if (!doc.TryGet("built", ref built) || built == null || !built.IsArray()) { return ok; }
+    var byName = new Dictionary<string, JsonValue>();
+    for (int i = 0; i < built.Count(); i = i + 1) {
+        JsonValue item = built.At(i);
+        string name = "";
+        if (item.TryGetValue<string>("name", ref name) && name.Length > 0) { byName[name] = item; }
     }
-    return true;
+    for (int i = 0; i < idxs.Length; i = i + 1) {
+        _CorpusCase c = sel[idxs[i]];
+        if (!byName.ContainsKey(c.leaf)) { continue; }
+        JsonValue item = byName[c.leaf];
+        string zpkg = ""; item.TryGetValue<string>("zpkg", ref zpkg);
+        string zsym = ""; item.TryGetValue<string>("zsym", ref zsym);
+        string status = ""; item.TryGetValue<string>("status", ref status);
+        if (status != "built" || zpkg.Length == 0 || !File.Exists(zpkg)) { continue; }
+        string basename = Path.Join(bundleDir, _bundleSafeName(c.name));
+        File.Copy(zpkg, basename + ".zpkg");
+        if (zsym.Length > 0 && File.Exists(zsym)) { File.Copy(zsym, basename + ".zsym"); }
+        ok[i] = true;
+    }
+    return ok;
 }
 
 // Read a golden's expected_output.txt (or "" when absent = expect empty stdout).

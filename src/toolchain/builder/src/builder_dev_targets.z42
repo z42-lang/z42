@@ -40,11 +40,38 @@ void _dtKindTargets(ProjectManifest m, string kind, ref RunTarget[] explicitT, r
     if (kind == "example") { explicitT = m.Examples; explicitN = m.ExampleCount; sec = m.ExampleSection; }
 }
 
-/// 名字匹配：`nameFilter` 精确（`--name`），`substrFilter` 子串（`--filter`）。两者都空 = 全要。
-/// 分开而不是合成一个：`--name` 的语义是「就这一个，点不中要报错」，`--filter` 是「筛一批」——
-/// 前者零命中必须红（见 _runDevTargets），后者零命中是正常结果。
+/// 解析 `--name` 列表：支持单名或逗号分隔多目标（去空白、去重，保持声明序）。
+string[] _dtParseNameList(string nameFilter) {
+    if (nameFilter.Length == 0) { return new string[0]; }
+    if (nameFilter.IndexOf(',') < 0) {
+        string one = nameFilter.Trim();
+        return one.Length == 0 ? new string[0] : new string[] { one };
+    }
+    string[] parts = nameFilter.Split(",");
+    string[] acc = new string[parts.Length];
+    int n = 0;
+    for (int i = 0; i < parts.Length; i = i + 1) {
+        string p = parts[i].Trim();
+        if (p.Length == 0) { continue; }
+        bool dup = false;
+        for (int j = 0; j < n; j = j + 1) { if (acc[j] == p) { dup = true; } }
+        if (!dup) { acc[n] = p; n = n + 1; }
+    }
+    string[] r = new string[n];
+    for (int i = 0; i < n; i = i + 1) { r[i] = acc[i]; }
+    return r;
+}
+
+/// 名字匹配：`nameFilter` 精确（`--name`，支持逗号分隔多目标），`substrFilter` 子串（`--filter`）。两者都空 = 全要。
+/// 分开而不是合成一个：`--name` 的语义是「就这一个/这几个，任一点不中都要报错」，`--filter` 是「筛一批」——
+/// 前者缺项必须红（见 _dtCheckMissingNames），后者零命中是正常结果。
 bool _dtMatches(string name, string nameFilter, string substrFilter) {
-    if (nameFilter.Length > 0 && name != nameFilter) { return false; }
+    if (nameFilter.Length > 0) {
+        string[] want = _dtParseNameList(nameFilter);
+        bool hit = false;
+        for (int i = 0; i < want.Length; i = i + 1) { if (want[i] == name) { hit = true; } }
+        if (!hit) { return false; }
+    }
     if (substrFilter.Length > 0 && !name.Contains(substrFilter)) { return false; }
     return true;
 }
@@ -216,6 +243,28 @@ int _dtListNames(DevTarget[] targets) {
     return 0;
 }
 
+// 校验 `--name` 点名列表里的每一项都命中了目标；任一缺项即报错并列出可选名（退 2）。
+int _dtCheckMissingNames(string verb, string kind, string nameFilter, DevTarget[] targets,
+                         ProjectManifest m, string projDir) {
+    if (nameFilter.Length == 0) { return 0; }
+    string[] want = _dtParseNameList(nameFilter);
+    if (want.Length == 0) {
+        return _dtNoTargets(verb, kind, nameFilter, m, projDir);
+    }
+    for (int i = 0; i < want.Length; i = i + 1) {
+        bool found = false;
+        for (int j = 0; j < targets.Length; j = j + 1) {
+            if (targets[j].Name == want[i]) { found = true; }
+        }
+        if (!found) {
+            ConsoleError.WriteLine("z42b " + verb + ": no " + kind + " target named `" + want[i] + "`");
+            _dtPrintAvailable(m, kind, projDir);
+            return 2;
+        }
+    }
+    return 0;
+}
+
 // 一个目标都没有：没点名是正常答案（退 0）；点了名却没命中要报错并列出可选名（退 2）。
 int _dtNoTargets(string verb, string kind, string nameFilter, ProjectManifest m, string projDir) {
     if (nameFilter.Length == 0) {
@@ -261,10 +310,14 @@ int _runExamples(ParseResult r, string format, string tomlPath) {
     string substrFilter = r.GetOption("filter");
     DevTarget[] targets = _resolveDevTargets(m, "example", nameFilter, substrFilter, projDir);
     if (r.GetFlag("list")) { return _dtListNames(targets); }
+    int missingRc = _dtCheckMissingNames("test", "example", nameFilter, targets, m, projDir);
+    if (missingRc != 0) { return missingRc; }
+    int jobs = _parseDevJobs(r, "test");
+    if (jobs < 1) { return 2; }
     bool json = format == "json";
     bool buildOnly = r.GetFlag("build-only");
     if (targets.Length == 0) { return _exampleEmpty(nameFilter, substrFilter, json, buildOnly, m, projDir); }
-    if (buildOnly) { return _buildOnlyDevTargets(r, m, targets, "example", tomlPath, outRoot, json); }
+    if (buildOnly) { return _buildOnlyDevTargets(r, m, targets, "example", tomlPath, outRoot, json, jobs); }
     JsonValue batch = json ? JsonValue.OfArray() : null;
     ExampleTally tally = new ExampleTally();
     int i = 0;
@@ -299,7 +352,10 @@ int _exampleEmpty(string nameFilter, string substrFilter, bool json, bool buildO
 // 输出单行报告：
 //   {"tool":"z42b","built":[{"name":…,"zpkg":…,"zsym":…,"status":"built"|"error","exit_code":N}]}
 int _buildOnlyDevTargets(ParseResult r, ProjectManifest m, DevTarget[] targets, string kind,
-                         string tomlPath, string outRoot, bool json) {
+                         string tomlPath, string outRoot, bool json, int jobs) {
+    if (jobs > 1 && targets.Length > 1 && WsSiblings.Count() == 0) {
+        return _buildOnlyDevTargetsParallel(r, m, targets, kind, tomlPath, outRoot, json, jobs);
+    }
     string pkgKind = kind == "example" ? "exe" : "lib";
     JsonValue built = json ? JsonValue.OfArray() : null;
     int worst = 0;
@@ -314,6 +370,86 @@ int _buildOnlyDevTargets(ParseResult r, ProjectManifest m, DevTarget[] targets, 
         if (json) { built.Add(_builtItemJson(t.Name, dist, zsym, rc)); }
         else if (dist.Length > 0) { Console.WriteLine("  ✓ " + t.Name + " (built: " + dist + ")"); }
         else { ConsoleError.WriteLine("  ✗ " + t.Name + " (build failed)"); }
+    }
+    if (json) { _emitBuiltJson(built); }
+    return worst;
+}
+
+ProcessHandle _spawnBuildOnlyWorker(string vm, string program, string kind, string tomlPath,
+                                    string targetName, bool json, bool release, string rid, string outRoot) {
+    string verb = kind == "bench" ? "bench" : "test";
+    Process p = _builderWorkerProcess(vm, program)
+        .Arg(verb).Arg(tomlPath)
+        .Arg("--name").Arg(targetName)
+        .Arg("--build-only")
+        .Arg("--reuse-parent")
+        .Arg("--jobs").Arg("1");
+    if (kind == "example") { p = p.Arg("--examples"); }
+    if (json) { p = p.Arg("--format").Arg("json"); }
+    if (release) { p = p.Arg("--release"); }
+    if (rid.Length > 0) { p = p.Arg("--rid").Arg(rid); }
+    if (outRoot.Length > 0) { p = p.Arg("--out-root").Arg(outRoot); }
+    return p.Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Spawn();
+}
+
+int _collectBuildOnlyWorker(ProcessHandle handle, string targetName, bool json, JsonValue built) {
+    ProcessResult res = handle.Wait();
+    int rc = res.ExitCode;
+    if (!json) {
+        if (res.Stdout.Length > 0) { Console.Write(res.Stdout); }
+        if (res.Stderr.Length > 0) { ConsoleError.Write(res.Stderr); }
+        return rc;
+    }
+    if (res.Stderr.Length > 0) { ConsoleError.Write(res.Stderr); }
+    string trimmed = res.Stdout.Trim();
+    if (trimmed.StartsWith("{")) {
+        try {
+            JsonValue parsed = JsonValue.Parse(trimmed);
+            JsonValue items = null;
+            if (parsed.TryGet("built", ref items) && items != null && items.IsArray() && items.Count() > 0) {
+                built.Add(items.At(0));
+                return rc;
+            }
+        } catch (Exception e) {
+            ConsoleError.WriteLine("z42b: invalid JSON build report for target `" + targetName + "`: " + e.Message);
+        }
+    }
+    if (res.Stdout.Length > 0) { ConsoleError.Write(res.Stdout); }
+    if (rc == 0) { rc = 1; }
+    built.Add(_builtItemJson(targetName, "", "", rc));
+    return rc;
+}
+
+int _buildOnlyDevTargetsParallel(ParseResult r, ProjectManifest m, DevTarget[] targets, string kind,
+                                 string tomlPath, string outRoot, bool json, int jobs) {
+    int prepRc = _prepareParallelParent(r, m, tomlPath);
+    if (prepRc != 0) { return prepRc; }
+    string vm;
+    string program;
+    try {
+        vm = _builderWorkerVm();
+        program = _builderWorkerProgram();
+    } catch (Exception e) {
+        ConsoleError.WriteLine("z42b " + kind + ": " + e.Message);
+        return 1;
+    }
+    string rid = r.GetOption("rid");
+    bool release = r.GetFlag("release");
+    JsonValue built = json ? JsonValue.OfArray() : null;
+    int worst = 0;
+    int k = 0;
+    while (k < targets.Length) {
+        int bsz = jobs;
+        if (k + bsz > targets.Length) { bsz = targets.Length - k; }
+        ProcessHandle[] hs = new ProcessHandle[bsz];
+        for (int b = 0; b < bsz; b = b + 1) {
+            hs[b] = _spawnBuildOnlyWorker(vm, program, kind, tomlPath, targets[k + b].Name, json, release, rid, outRoot);
+        }
+        for (int b = 0; b < bsz; b = b + 1) {
+            int rc = _collectBuildOnlyWorker(hs[b], targets[k + b].Name, json, built);
+            if (rc != 0 && worst == 0) { worst = rc; }
+        }
+        k = k + bsz;
     }
     if (json) { _emitBuiltJson(built); }
     return worst;

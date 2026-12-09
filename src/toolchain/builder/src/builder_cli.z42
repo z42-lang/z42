@@ -101,7 +101,7 @@ SubcommandRouter _builderRoot() {
 void _addDevTargetOptions(ArgParser p, string kind, string formatHelp, string ridHelp) {
     p.AddFlag("workspace", "", kind + " every workspace member (default: default_members)");
     p.AddOption("format", "", formatHelp, "pretty");
-    p.AddOption("name", "", "only build+run the [[" + kind + "]] target with this name (default: all)", "");
+    p.AddOption("name", "", "only build+run the named [[" + kind + "]] target(s) (comma-separated for multiple; default: all)", "");
     p.AddOption("filter", "", "only targets whose name contains this substring", "");
     p.AddOption("rid", "", ridHelp, "");
     p.AddFlag("release", "", "compile-then-test: release profile (default: debug)");

@@ -310,13 +310,13 @@ z42: unknown runtime knob `gc-mdoe` in --set; did you mean `gc-mode`?
 | `--workspace` | 测试工作区全部成员（缺省只测 `default_members`） |
 | `--examples` | 只处理 `[examples]` / `[[example]]` 目标：全部按可执行程序编译（依赖父包公开面，不开放父包 `internal`），标了 `test = true` 的编译后运行；`--name` 点名的那个总会运行。可与 `--list` / `--build-only` / `--name` / `--filter` / `--format json` / `--out-root` / `--workspace` 组合 |
 | `--list` | 只列出目标名（一行一个），不编译不运行 |
-| `--build-only` | 只编译目标并同置依赖，不运行；配合 `--format json` 输出各目标的 `zpkg` / `zsym` 路径与状态 |
-| `--name <n>` | 只构建运行**名字精确等于** `<n>` 的目标；点不中报错 |
+| `--build-only` | 只编译目标并同置依赖，不运行；配合 `--format json` 输出各目标的 `zpkg` / `zsym` 路径与状态；支持 `--jobs` 并行编译 |
+| `--name <n[,n2,...]>` | 只构建运行**名字精确匹配**的单个或多个目标（逗号分隔）；任一点不中退出 2 |
 | `--filter <s>` | 只保留**目标名**含子串 `<s>` 的目标；一个都不匹配时打印提示并退出 0 |
 | `--format <pretty\|json>` | 输出格式（默认 `pretty`） |
 | `--release` | release profile（默认 debug） |
 | `--reuse-parent` | 父包 dist 已存在则复用、不重建 |
-| `--jobs <N>`, `-j <N>` | 并行测试目标 worker 数（默认 `1`）：父包与路径依赖闭包只建一次，随后按指定并发度并行构建并运行各目标，按确定序输出与汇总 JSON / JUnit |
+| `--jobs <N>`, `-j <N>` | 并行测试目标 worker 数（默认 `1`）：父包与路径依赖闭包只建一次，随后按指定并发度并行构建（含 `--build-only`）并运行各目标，按确定序输出与汇总 JSON / JUnit |
 | `--out-root <dir>` | 产物根：目标输出落 `<dir>/<kind>-targets/<目标>`（`test` / `bench` / `example`）；父包未显式配 `output_dir` 时落 `<dir>/<包名>/<profile>`；未声明目标、回落到编项目自身时同样生效。不给时，清单配了 `output_dir` 或属于某个 workspace 就用 `<output_dir>/tests`（`z42 bench` 是 `benches`，`--examples` 是 `examples`），否则用 `<清单目录>/artifacts` |
 | `--rid <rid>` | `host`（默认，在本进程内跑）或 `device`（组装可部署件） |
 | `--out <dir>` | device：组装出的 `{app,libs,bundle}` 输出目录 |
@@ -328,8 +328,8 @@ z42: unknown runtime knob `gc-mdoe` in --set; did you mean `gc-mode`?
 
  device `--stage-only` 使用预编译的 runtime pack。wasm 使用 `pkg-web/`，iOS 用静态库与 `native/include/` 组装 XCFramework，Android 使用 `native/*.so` 与 `native/include/`。由环境变量 `Z42_RUNTIME_DIR` 指定包目录，缺省取 SDK 里已装的 `runtimes/<rid>/<ver>/`（最高版本）。
 
-`--name` 与 `--filter` 是**两种语义**，都作用在**目标名**上：`--name` 是「就这一个，
-点不中退出 2」，`--filter` 是「筛一批，筛空了只是没事可做」。两者都给时取交集。
+`--name` 与 `--filter` 是**两种语义**，都作用在**目标名**上：`--name` 是「精确点名（支持逗号分隔多目标），
+任一点不中退出 2」，`--filter` 是「筛一批，筛空了只是没事可做」。两者都给时取交集。
 `--filter` **不筛单个测试方法名**——用它匹配方法名会得到「一个目标都没匹配上」。
 
 失败（有 `FAIL` 的用例，或编译不过）退出 1；工程完全没有测试目标时打印「无事可做」并
