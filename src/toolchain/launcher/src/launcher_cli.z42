@@ -98,6 +98,8 @@ SubcommandRouter _launcherRoot() {
     exp.AddOption("bundle-id", "", "iOS CFBundleIdentifier (ios only)", "");
     exp.AddOption("app-id", "", "Android application ID (android only)", "");
     exp.AddOption("entry", "", "wasm entry point e.g. Hello.Main (wasm only)", "");
+    exp.AddFlag("no-build", "", "export the already-built zpkg as-is (default: compile release first, "
+        + "rebuilding only what changed)");
     root.Add("export", "generate a native IDE project (ios / android / wasm)", exp);
 
     root.AddRouter("workload", "install / list / uninstall platform workloads", _workloadRouter());
