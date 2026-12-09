@@ -19,12 +19,15 @@ using Z42.Project;
 // ⇒ 加载父包时按同包待遇（其 internal 可见）。
 // extraDepDirs：已建的父包或 path 依赖闭包的 dist，闭包成员按依赖在前排列。
 int _orchestrate(ProjectManifest manifest, Target target, string sourceDir,
-                 string parentPkg, string[] extraDepDirs, int extraN, ref string sidecar, int preferredN = 0) {
+                 string parentPkg, string[] extraDepDirs, int extraN, ref string sidecar, int preferredN = 0,
+                 bool noIncremental = false, bool quiet = false) {
     sidecar = "";
     Pipeline p = new Pipeline();
     p.WorkspaceDomain = BuilderWorkspaceState.Current();
     p.ParentPkg = parentPkg;
     p.HarnessUnit = parentPkg.Length > 0;   // z42b 里 parentPkg 非空 ⟺ 派生 test/bench 目标 ⇒ 类型位 harness
+    p.NoIncremental = noIncremental;
+    p.Quiet = quiet;
     p.Compiler = _hostCompiler();                  // 共享 z42c 编译实现（ICompiler），in-process
     p.Workload = _selectWorkload(target.Family);   // 标准平台 workload 库
 

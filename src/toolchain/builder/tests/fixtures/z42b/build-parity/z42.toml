@@ -1,0 +1,13 @@
+[project]
+name = "parity-app"
+version = "0.1.0"
+kind = "exe"
+
+[sources]
+include = ["src/**/*.z42"]
+
+[properties]
+env = "dev"
+
+[profile.debug.runtime]
+gc-mode = "stw"

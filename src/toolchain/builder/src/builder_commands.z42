@@ -13,7 +13,15 @@ using Std.IO;
 using Std.Cli;
 using Std.Toml;
 using Z42.Build;
+using Z42.Pipeline;
 using Z42.Project;
+
+sealed class BuilderSidecarReporter : IBuildReporter {
+    public void Progress(string line) { }
+    public void Diag(bool isError, string line) { ConsoleError.WriteLine(line); }
+    public void Fail(string line) { ConsoleError.WriteLine("z42b build: " + line); }
+    public void Warn(string line) { ConsoleError.WriteLine("z42b build: warning: " + line); }
+}
 
 // ── 工程清单定位 ───────────────────────────────────────────────────────────────
 
@@ -52,7 +60,8 @@ class ClosurePlan {
 // 这一层差异无法消掉：两条路的 per-member 构建语义本就不同（rid/workload/hooks vs 纯包编译）。
 //
 // 每个成员的依赖扫描面 = **已建成员的 dist**（post-order ⇒ 它的依赖都已在内）+ Z42_LIBS。
-ClosurePlan _buildPathDepClosure(string tomlPath, ProjectManifest consumer, Target t, bool targetScoped = false, bool reuseBuilt = false) {
+ClosurePlan _buildPathDepClosure(string tomlPath, ProjectManifest consumer, Target t, bool targetScoped = false,
+                                 bool reuseBuilt = false, bool noIncremental = false, bool quiet = false) {
     ClosurePlan r = new ClosurePlan();
     r.Rc = 0; r.Dists = new string[0]; r.Names = new string[0]; r.Tomls = new string[0]; r.Count = 0;
     if (BuilderWorkspaceState.Current() != null) { return r; }
@@ -99,7 +108,7 @@ ClosurePlan _buildPathDepClosure(string tomlPath, ProjectManifest consumer, Targ
             return r;
         }
         string sidecar;
-        int drc = _orchestrate(depPm, t, depDir, "", dists, dn, ref sidecar, targetScoped ? dn : 0);
+        int drc = _orchestrate(depPm, t, depDir, "", dists, dn, ref sidecar, targetScoped ? dn : 0, noIncremental, quiet);
         if (drc != 0) { r.Rc = drc; return r; }
         // 落 dist（下一个成员与消费方都从这里解析它）。
         string depBuilt = Path.Join(dd.Intermediate, "app.zpkg");
@@ -118,7 +127,7 @@ ClosurePlan _buildPathDepClosure(string tomlPath, ProjectManifest consumer, Targ
     return r;
 }
 
-// ── build / publish / export：共用 _runVerb（仅 Mode 不同）──────────────────────
+// ── build / export：共用 _runVerb（publish 走 builder_publish.z42 的 _cmdPublishZ42b）──
 
 int _cmdBuild(ParseResult r) {
     int wrc = _wsDispatch(r, "build");
@@ -128,7 +137,6 @@ int _cmdBuild(ParseResult r) {
     } catch (Exception e) { ConsoleError.WriteLine(e.Message); return 2; }
     return _runVerb(r, "");
 }
-int _cmdPublish(ParseResult r) { return _runVerb(r, BuildMode.Publish); }
 int _cmdExport(ParseResult r)  { return _runVerb(r, BuildMode.Export); }
 
 // 构建产出：退出码 + dist zpkg 路径（Dist="" 表示无 dist——Export 模式、app.zpkg 缺失或
@@ -170,21 +178,17 @@ BuildOutcome _buildProjectAt(ParseResult r, string mode, string outRoot, string 
         o.Rc = 2;
         return o;
     }
+    bool noIncr = r.HasFlag("no-incremental") && r.GetFlag("no-incremental");
+    bool quiet = r.HasFlag("quiet") && r.GetFlag("quiet");
     TomlValue toml = TomlValue.Parse(File.ReadAllText(tomlPath));
-    // ── path 依赖闭包 ────────────────────────────────────────────
-    // 此前这条编排路**完全不解析 path 依赖** —— 闭包解析只写在 z42c.driver 的 `_build` 上 ⇒
-    // repo 外对着一个 `dep = { path = "../foo" }` 的工程，`z42b build` 连编译都过不了
-    // （实测 `E0494: 命名空间 ... 不存在`）；repo 内看着能用，只因依赖早已预建进 libs。
-    // 解析器 `PathDepPlan` 已从 z42c.pipeline 搬进 z42.project（零编译器依赖）⇒ 这里够得着，
-    // 与 driver **同一份实现**。
     string[] closureDists = new string[0];
     int closureDistN = 0;
-    ClosurePlan cp = _buildPathDepClosure(tomlPath, m, t);
+    ClosurePlan cp = _buildPathDepClosure(tomlPath, m, t, false, false, noIncr, quiet);
     if (cp.Rc != 0) { o.Rc = cp.Rc; return o; }
     closureDists = cp.Dists; closureDistN = cp.Count;
 
     string sidecar;
-    int rc = _orchestrate(m, t, sourceDir, "", closureDists, closureDistN, ref sidecar);
+    int rc = _orchestrate(m, t, sourceDir, "", closureDists, closureDistN, ref sidecar, 0, noIncr, quiet);
     if (rc != 0) { o.Rc = rc; return o; }
     if (mode != BuildMode.Export) {
         Dirs dirs = _computeDirs(m, sourceDir, t.Profile);
@@ -193,16 +197,12 @@ BuildOutcome _buildProjectAt(ParseResult r, string mode, string outRoot, string 
             Directory.Create(dirs.Dist);
             string distZpkg = Path.Join(dirs.Dist, m.Project.Name + ".zpkg");
             _copyBuilderPackage(builtZpkg, distZpkg, sidecar);
-            // The build closure supplies compiler inputs. Runtime planning owns
-            // only members reachable through private dependency paths.
-            // fix-call-arity-skew 抓出的调用点 bug：此处一直少传第 4 个实参 `noBuild`（无默认值），编译器却没报
-            // （实参不足的诊断缺失，另行登记），运行期它静默为 Null ⇒ 当 false 用 ⇒「依赖缺失就现编」。
-            // 显式传 false，行为与此前逐字一致；新的运行期签名判定正是因这一处少传而拒绝派发。
-            //
-            // 📌 它现在只还剩**按名依赖**那半（在 repo 内按 srcRoot 搜源码树）。path 依赖那半已由
-            // 上面的闭包名单接管 —— 那份走 srcRoot 的实现在 repo 外恒为空转（见 #852）。
             rc = _builderBundleRuntime(m, sourceDir, dirs.Dist, cp);
             if (rc == 0) { rc = _pubBundleProjectDeps(tomlPath, toml, m, dirs.Dist, false); }
+            if (rc == 0 && m.Project.Kind == "exe") {
+                if (!RuntimeConfigSidecar.Write(m, dirs.Dist, m.Project.Name, t.Profile == "release",
+                        RuntimeConfigSidecar.HasSdkDeploy(m), new BuilderSidecarReporter())) { rc = 1; }
+            }
             if (rc == 0) { o.Dist = distZpkg; WsSiblings.Note(m.Project.Name, dirs.Dist); }
         }
     }

@@ -38,25 +38,31 @@ int _builderGraphRun(ParseResult r, string ws, string profile) {
         string absolute = Path.Normalize(Path.IsRooted(ws) ? ws : Path.Join(Environment.GetCurrentDirectory(), ws));
         string pin = Murmur3.Hash128Hex(File.ReadAllBytes(absolute));
         string vm = _builderWorkerVm(); string program = _builderWorkerProgram();
+        bool noIncr = r.HasFlag("no-incremental") && r.GetFlag("no-incremental");
+        bool quiet = r.HasFlag("quiet") && r.GetFlag("quiet");
         PackageWorker[] workers = new PackageWorker[plan.Count];
         int i = 0;
         while (i < plan.Count) {
             Process command = _builderWorkerProcess(vm, program);
             command.Arg("--package-worker").Arg("builder-workspace-v1")
                 .Arg(absolute).Arg(pin).Arg(plan.Names[i]).Arg(profile).Arg(r.GetOption("rid"));
+            if (noIncr) { command.Arg("--no-incremental"); }
+            if (quiet) { command.Arg("--quiet"); }
             workers[i] = new PackageWorker(command); i = i + 1;
         }
         PackageRunResult result = PackageScheduler.Run(plan.Graph, workers, jobs);
-        try { return _builderReplayWorkers(plan, result); }
+        try { return _builderReplayWorkers(plan, result, quiet); }
         finally { Directory.Delete(result.LogDir, true); }
     } catch (Exception e) { ConsoleError.WriteLine("z42 build workspace: " + e.Message); return 1; }
 }
 
-int _builderReplayWorkers(WorkspaceLayoutPlan plan, PackageRunResult result) {
+int _builderReplayWorkers(WorkspaceLayoutPlan plan, PackageRunResult result, bool quiet) {
     int i = 0;
     while (i < plan.Count) {
-        Console.WriteLine("[" + (i + 1).ToString() + "/" + plan.Count.ToString() + "] " + plan.Names[i] + ": " + result.Statuses[i]);
-        if (File.Exists(result.StdoutPath(i))) { Console.Write(File.ReadAllText(result.StdoutPath(i))); }
+        if (!quiet || result.Code != 0) {
+            Console.WriteLine("[" + (i + 1).ToString() + "/" + plan.Count.ToString() + "] " + plan.Names[i] + ": " + result.Statuses[i]);
+            if (File.Exists(result.StdoutPath(i))) { Console.Write(File.ReadAllText(result.StdoutPath(i))); }
+        }
         if (File.Exists(result.StderrPath(i))) { ConsoleError.Write(File.ReadAllText(result.StderrPath(i))); }
         i = i + 1;
     }
@@ -117,7 +123,7 @@ string _builderAbsolute(string path) {
 
 int _builderWorkspaceWorker(string[] args) {
     try {
-        if (args.Length != 7 || args[1] != "builder-workspace-v1") { throw new Exception("invalid builder package worker protocol"); }
+        if (args.Length < 7 || args[1] != "builder-workspace-v1") { throw new Exception("invalid builder package worker protocol"); }
         if (Murmur3.Hash128Hex(File.ReadAllBytes(args[2])) != args[3]) { throw new Exception("workspace changed after package planning"); }
         if (args[5] != "debug" && args[5] != "release") { throw new Exception("invalid builder worker profile"); }
         WorkspaceLayoutPlan plan = _builderGraphPlan(args[2], args[5], true);
@@ -130,9 +136,13 @@ int _builderWorkspaceWorker(string[] args) {
         _builderSeedPrerequisites(domain);
         BuilderWorkspaceState.Set(domain);
         Z42.Package.ParallelConfig.SetJobs(1);
-        string[] command = new string[args[5] == "release" ? 5 : 4];
+        int extra = args.Length - 7;
+        string[] command = new string[(args[5] == "release" ? 5 : 4) + extra];
         command[0] = "build"; command[1] = plan.Tomls[node]; command[2] = "--rid"; command[3] = args[6];
-        if (command.Length == 5) { command[4] = "--release"; }
+        int ci = 4;
+        if (args[5] == "release") { command[ci] = "--release"; ci = ci + 1; }
+        int ei = 7;
+        while (ei < args.Length) { command[ci] = args[ei]; ci = ci + 1; ei = ei + 1; }
         return _runBuilderGuarded(command);
     } catch (Exception e) { ConsoleError.WriteLine("z42b package worker: " + e.Message); return 1; }
     finally { BuilderWorkspaceState.Set(null); }

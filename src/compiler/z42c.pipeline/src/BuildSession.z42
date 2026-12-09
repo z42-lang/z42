@@ -289,6 +289,9 @@ public sealed class BuildSession {
             rep.Fail("kind=exe but no Main() found in " + o.ProjectDir);
             return BuildSession._fail(BuildExit.BuildError);
         }
+        if (!o.HarnessUnit && !GeneratedSources.Write(pm, o.ProjectDir, o.IsRelease, "", false, art, rep)) {
+            return BuildSession._fail(BuildExit.BuildError);
+        }
         // ⑧ 写产物：packed；strip 时主包剥 DBUG 且**必写** .zsym（此前 z42b 主包照剥、.zsym 却被丢）。
         // 可复现 build_id：SourceFile 相对源根、SourceHash 置空（同 driver `_stabilizeSourceIdentity`）。
         int si = 0;

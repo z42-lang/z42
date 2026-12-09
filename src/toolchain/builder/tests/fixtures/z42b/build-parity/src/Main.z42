@@ -1,0 +1,19 @@
+namespace ParityApp;
+
+using Std.IO;
+
+class Inner {
+    public string Ping() { return "pong"; }
+}
+
+partial class Outer {
+    [Forward(methodof(Inner.Ping))]
+    private Inner _inner;
+
+    public Outer() { this._inner = new Inner(); }
+}
+
+void Main() {
+    Outer o = new Outer();
+    Console.WriteLine(o.Ping());
+}
