@@ -291,6 +291,6 @@ void test_sync_bare_call_statement_not_misparsed_as_local_fn() {
         + "    try { sync Work(); } catch { }\n"
         + "}\n";
     Assert.Equal("", SemanticDump.FirstErrorCode(src));
-    string dump = SemanticDump.DumpBound(src);
+    string dump = SemanticDump.DumpAll(src);
     Assert.True(dump.IndexOf("localfn") < 0);
 }
