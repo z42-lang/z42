@@ -192,6 +192,7 @@ public sealed class DepUseCollector : IBoundExprVisitor<Unit, Unit>, IBoundStmtV
     public Unit VisitTry(BoundTry n, Unit d) {
         this._stmt(n.TryBody);
         int i = 0; while (i < n.CatchCount) { this._stmt(n.Catches[i].Body); i = i + 1; }
+        this._stmt(n.FaultPreFinally);
         this._stmt(n.Finally);
         return d;
     }

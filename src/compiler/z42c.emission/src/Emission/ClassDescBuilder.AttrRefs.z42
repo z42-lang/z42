@@ -49,7 +49,50 @@ public sealed partial class ClassDescBuilder {
         if (rmd != null && !rmd.IsCtor && (rmd.RetType is NullableType)) {
             refs = ClassDescBuilder._appendAttrRef(refs, IrNullableRet.Sentinel, "");
         }
+        if (rmd != null && !rmd.IsCtor) {
+            if (Mod.Has(rmd.ModFlags, Mod.Async)) {
+                refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.Sentinel, "");
+            }
+            if (rmd.IsPassthroughAsync) {
+                refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.PassthroughSentinel, "");
+            }
+            if (this._isAsyncDelegateTypeExpr(rmd.RetType)) {
+                refs = ClassDescBuilder._appendAttrRef(refs, IrAsync.DelegateSentinel, "");
+            }
+        }
         return refs;
+    }
+
+    internal bool _isAsyncDelegateTypeExpr(TypeExpr te) {
+        if (te == null) { return false; }
+        TypeExpr inner = (te is NullableType) ? (te as NullableType).Inner : te;
+        if ((inner is NamedType) && (inner as NamedType).IsAsync) { return true; }
+        if ((inner is FuncTypeExpr) && (inner as FuncTypeExpr).IsAsync) { return true; }
+        SymbolTable st = this._scope();
+        if (st == null) { return false; }
+        Z42Type rt = st.ResolveType(inner);
+        return (rt is Z42FuncType) && (rt as Z42FuncType).IsAsync;
+    }
+
+    internal IrAttrRef[] _ifaceAsyncAttrs(IrAttrRef[] attrs, int methodIndex, MethodDecl method) {
+        if (Mod.Has(method.ModFlags, Mod.Async)) {
+            attrs = ClassDescBuilder._appendAttrRef(attrs, IrAsync.IfaceSentinel, methodIndex.ToString());
+        }
+        if (method.IsPassthroughAsync) {
+            attrs = ClassDescBuilder._appendAttrRef(attrs, IrAsync.IfacePassthroughSentinel, methodIndex.ToString());
+        }
+        attrs = this._ifaceAsyncTypeSlot(attrs, methodIndex, IrAsync.RetSlot, method.RetType);
+        int i = 0;
+        while (i < method.ParamCount) {
+            attrs = this._ifaceAsyncTypeSlot(attrs, methodIndex, i.ToString(), method.Params[i].Type);
+            i = i + 1;
+        }
+        return attrs;
+    }
+
+    internal IrAttrRef[] _ifaceAsyncTypeSlot(IrAttrRef[] attrs, int methodIndex, string slot, TypeExpr te) {
+        if (!this._isAsyncDelegateTypeExpr(te)) { return attrs; }
+        return ClassDescBuilder._appendAttrRef(attrs, IrAsync.IfaceDelegateSentinel, IrAsync.EncodeSlot(methodIndex, slot));
     }
 
     // carry-iface-null-marks：`te` 标了 `?` 时追加一条 `$IfaceNull` 哨兵，否则原样返回。
@@ -224,6 +267,9 @@ public sealed partial class ClassDescBuilder {
                 int t4 = 0; while (t4 < pa.Length) { pn2[t4] = pa[t4]; t4 = t4 + 1; }
                 pn2[pa.Length] = new IrAttrRef(IrParamDefault.NullableSentinel, "");
                 pa = pn2;
+            }
+            if (this._isAsyncDelegateTypeExpr(md.Params[j].Type)) {
+                pa = ClassDescBuilder._appendAttrRef(pa, IrAsync.DelegateSentinel, "");
             }
             r[j + off] = new IrAttrRefList(pa, pa.Length);
             j = j + 1;

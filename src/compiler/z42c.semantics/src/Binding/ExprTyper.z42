@@ -163,7 +163,9 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
                 else { lpts[li] = new Z42UnknownType(); }
                 li = li + 1;
             }
-            return this._tc._stmt._bindLambda(lam2, new Z42FuncType(lpts, lam2.ParamCount, new Z42UnknownType()), env);
+            Z42FuncType rawExpected = new Z42FuncType(lpts, lam2.ParamCount, new Z42UnknownType());
+            rawExpected.IsAsync = lam2.IsAsync;
+            return this._tc._stmt._bindLambda(lam2, rawExpected, env);
     }
 
     [Suppress("style.fnLinesHard", "61 body lines；拆分见 code-organization.md")]
@@ -353,6 +355,7 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
             }
             BoundRefArg bra = new BoundRefArg(inner, new Z42UnknownType(), ra.Span);
             bra.IsVarDecl = ra.IsVarDecl; bra.VarName = ra.VarName; bra.IsDiscard = ra.IsDiscard;
+            bra.AwaitSeqAtBind = this._tc._awaitSeq;
             return bra;
     }
 
@@ -500,6 +503,50 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
         if ((lt is Z42ErrorType) || (rt is Z42ErrorType)) {
             return new BoundBinary(op, left, right, new Z42ErrorType(), sp);
         }
+        this._checkMustDisposeBinary(env, op, left, right, lt, rt);
+        // 字符串拼接特例（任一侧 string）：先于查表，镜像 C# CheckBinary 前置。
+        if (op == "+" && (lt.CanonName() == "string" || rt.CanonName() == "string")) {
+            return new BoundBinary(op, left, right, Z42ClassType.Builtin("string"), sp);
+        }
+        string opMethod = TypeFactsTc._operatorMethodNameTc(op);
+        if (opMethod != "" && (lt is Z42GenericParamType)) {
+            MethodSymbol gopMs = this._constraintIfaceMethod(env, lt.Name(), opMethod);
+            if (gopMs != null) {
+                BoundExpr[] gopArgs = new BoundExpr[1];
+                gopArgs[0] = right;
+                return new BoundCall("instance", true, left, lt.Name(), opMethod, gopArgs, 1, lt, sp);
+            }
+        }
+        if (opMethod != "" && (lt is Z42ClassType) && !lt.IsScalarType()) {
+            Z42ClassType lct = lt as Z42ClassType;
+            BoundExpr[] opArgs = new BoundExpr[2];
+            opArgs[0] = left; opArgs[1] = right;
+            MethodSymbol opMs = this._tc._overload._resolveOverload(env.Symbols, lct, opMethod, opArgs, 2, null, sp, null, env);
+            if (opMs != null) {
+                Z42ClassType declaration = MemberResolver._declClassOf(env.Symbols, lct, opMs);
+                if (declaration == null) { declaration = lct; }
+                return BoundCall.WithOwner(BoundCall.Marked(new BoundCall("static", false, null, declaration.Name(), opMs.CallKey(), opArgs, 2, opMs.Signature.Ret, sp), opMs.Signature), declaration);
+            }
+        }
+        if ((op == "&" || op == "|" || op == "^")
+            && TypeFacts.IsEnum(lt) && TypeFacts.IsEnum(rt) && lt.Name() == rt.Name()) {
+            return new BoundBinary(op, left, right, lt, sp);
+        }
+        BinaryRule rule = BinaryTypeTable.Lookup(op);
+        if (!rule.Known) {
+            return new BoundBinary(op, left, right, new Z42UnknownType(), sp);
+        }
+        if ((op == "+" || op == "-") && ((lt is Z42FuncType) || (rt is Z42FuncType))) {
+            return this._reportFuncCombineError(op, left, right, lt, rt, sp);
+        }
+        this._tc._checkOperand(rule.Left,  rule.Requirement, lt, op, left.Span);
+        this._tc._checkOperand(rule.Right, rule.Requirement, rt, op, right.Span);
+        this._tc._checkEnumOperands(lt, rt, op, sp);
+        this._tc._checkValueTypeNullCompare(left, right, op, sp);
+        return new BoundBinary(op, left, right, BinaryTypeTable.ResultType(rule.Out, lt, rt), sp);
+    }
+
+    private void _checkMustDisposeBinary(TypeEnv env, string op, BoundExpr left, BoundExpr right, Z42Type lt, Z42Type rt) {
         bool allowNullCmp = op == "==" || op == "!=";
         if (MustDisposeCheck.IsMustDispose(env.Symbols, lt) && (!(left is BoundIdent) || !allowNullCmp || !(right is BoundLitNull))) {
             this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
@@ -509,87 +556,17 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
             this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
                 "cannot use `[MustDispose]` value of type `" + Z42Type.DiagName(rt) + "` in binary operator `" + op + "`", right.Span);
         }
-        // 字符串拼接特例（任一侧 string）：先于查表，镜像 C# CheckBinary 前置。
-        // unify-value-types Phase 1：经 PrimModel.Canon 归一（翻转后 string→Z42ClassType(String)，
-        // Name()="String"）；翻转前 Canon("string")=="string" 逐字节同义。
-        if (op == "+") {
-            if (lt.CanonName() == "string" || rt.CanonName() == "string") {
-                return new BoundBinary(op, left, right, Z42ClassType.Builtin("string"), sp);
-            }
-        }
-        // L3 运算符重载：左操作数为 class/struct（Z42ClassType）且有静态 op_X(2 参) →
-        // 派发为 Class.op_X(a, b) 静态调用（镜像 C# TryBindOperatorCall）。原始数值对走下方表。
-        // add-type-based-overloads 8.1a：迁移到 _resolveOverload（type-mangled 决议），修复同 arity
-        // 多重载操作符（如 op_Add(Vec,Vec) 与 op_Add(Vec,int)）此前走旧 arity-only _overloadKey
-        // 查不到 mangled 键、派发失败的遗留空洞（op_X 是静态方法，本就该走与其余 23 处一致的决议）。
-        // unify-value-types Phase 1：翻转后基元为 Z42ClassType(Int32…) 且其 INumber 带 op_Add 等——
-        // 必须**排除 Scalar 值类型**，让 int+int 走下方原生算术表（BinaryTypeTable）而非派发 op_X 方法
-        // 调用（否则算术全变方法调用，codegen 巨变）。用户 struct/class 的 op 重载不受影响（非 Scalar）。
-        string opMethod = TypeFactsTc._operatorMethodNameTc(op);
-        // fix-generic-operator-constraint-dispatch：**型参**左操作数（`T a` 且 `where T : INumber<T>`）
-        // → 派发到约束接口声明的 `op_X`。此前这里只认 `Z42ClassType`，型参落到下方 BinaryTypeTable：
-        // 类型检查报「operator `+` requires numeric operand, got `T`」，而 emitter 照发**裸 `add i32`**
-        // 打在 struct blob 上 —— `where T : INumber<T>` 对用户类型从来没有生效过（`int`/`double` 能跑
-        // 纯属解释器 `add` 动态派发的意外）。约束整条**从未被读**：删掉 where 子句诊断逐字节相同。
-        // 发射形状与既有可用写法 `a.op_Add(b)` 完全一致（MemberResolver 的 Z42GenericParamType 分支）：
-        // 接收者驱动的 VCall，运行期由 a 的具体类决定跑哪个 op_Add（见 INumber.z42 抬头）。
-        if (opMethod != "" && (lt is Z42GenericParamType)) {
-            MethodSymbol gopMs = this._constraintIfaceMethod(env, lt.Name(), opMethod);
-            if (gopMs != null) {
-                BoundExpr[] gopArgs = new BoundExpr[1];
-                gopArgs[0] = right;
-                // 结果类型恒为**左操作数的型参**。依据是运算符协议本身：INumber 抬头写明
-                // 「Mixed-type arithmetic is not supported (T + T → T only)」。
-                // ⚠️ 不能改读 `gopMs.Signature.Ret`：INumber 来自 z42.core，是**导入**接口，其签名经
-                // ImportedSymbolLoader 还原后返回类型已不是 Z42GenericParamType → 链式 `a + b + c`
-                // 的第二个 `+` 拿到非型参左类型就落不回本分支，退化成裸算术（实测 Money 链式炸在这）。
-                return new BoundCall("instance", true, left, lt.Name(), opMethod, gopArgs, 1, lt, sp);
-            }
-        }
-        if (opMethod != "" && (lt is Z42ClassType) && !lt.IsScalarType()) {
-            Z42ClassType lct = lt as Z42ClassType;
-            BoundExpr[] opArgs = new BoundExpr[2];
-            opArgs[0] = left; opArgs[1] = right;
-            MethodSymbol opMs = this._tc._overload._resolveOverload(env.Symbols, lct, opMethod, opArgs, 2, null, sp, null, env);   // 运算符重载无显式类型实参
-            if (opMs != null) {
-                // unify-blob-return-abi：目标名必须走 `CallKey()` 而不是裸 `RegKey` —— 被桥接的
-                // 运算符（返回 blob struct 的 `static override op_X`）其裸名槽已让给**无 sret 的桥接**，
-                // 而这条路是**具体类型**收者：它按具体返回类型传了 sret 槽，打在桥接上就是反向失配
-                // （`takes 2 …, the call passes 3`）。`CallKey()` 未桥接时逐字等于 `RegKey`，
-                // 其注释也把「凡以 RegKey 作调用目标名的站点都该改用它」定为纪律。
-                Z42ClassType declaration = MemberResolver._declClassOf(env.Symbols, lct, opMs);
-                if (declaration == null) { declaration = lct; }
-                return BoundCall.WithOwner(BoundCall.Marked(new BoundCall("static", false, null, declaration.Name(), opMs.CallKey(), opArgs, 2, opMs.Signature.Ret, sp), opMs.Signature), declaration);
-            }
-        }
-        // fix-enum-bitwise：**同 enum** 的 `&` `|` `^`（[Flags] 位标志场景）——底层恒 i64
-        // （z42 每个枚举都是 long 背书），逐位运算直通，结果类型是该 enum（C# 同款，不走
-        // Arith 拓宽）。单侧 enum 单侧整数不放行（落回下方 Integral 表报 E0402）——与 C#
-        // 的显式转换要求同口径：`(Color)(m | 0x4)` 先在底层域运算再 cast。
-        if ((op == "&" || op == "|" || op == "^")
-            && TypeFacts.IsEnum(lt) && TypeFacts.IsEnum(rt) && lt.Name() == rt.Name()) {
-            return new BoundBinary(op, left, right, lt, sp);
-        }
-        BinaryRule rule = BinaryTypeTable.Lookup(op);
-        if (!rule.Known) {
-            return new BoundBinary(op, left, right, new Z42UnknownType(), sp);
-        }
-        // fix-compound-assign-operand-check：函数值上的 `+` / `+=` 给一条**可操作**的诊断。
-        // 落回下面逐侧的 `_checkOperand` 只会说「requires numeric operand, got `Action<Int32>`」——
-        // 准确但没告诉人该怎么写，而这个写法（`f += g` 想串起两个处理器）有明确的正解。
-        if ((op == "+" || op == "-") && ((lt is Z42FuncType) || (rt is Z42FuncType))) {
+    }
+
+    private BoundExpr _reportFuncCombineError(string op, BoundExpr left, BoundExpr right, Z42Type lt, Z42Type rt, Span sp) {
+        if (((lt is Z42FuncType) && (lt as Z42FuncType).IsAsync) || ((rt is Z42FuncType) && (rt as Z42FuncType).IsAsync)) {
+            this._tc._diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                "`async` delegates do not support multicast operator `" + op + "` (`+` / `+=`)", sp);
+        } else {
             this._tc._diags.Error(DiagnosticCodes.TypeMismatch,
                 "operator `" + op + "` does not combine function values; one function value binds at most one target — use `MulticastAction<T>` / `MulticastFunc<..>` and `Subscribe` for multiple handlers", sp);
-            return new BoundBinary(op, left, right, new Z42ErrorType(), sp);
         }
-        this._tc._checkOperand(rule.Left,  rule.Requirement, lt, op, left.Span);
-        this._tc._checkOperand(rule.Right, rule.Requirement, rt, op, right.Span);
-        // make-enum-distinct-type：跨操作数的 enum 配对检查。**此前完全没有这道检查**——`_checkOperand`
-        // 是逐侧的，而 `==`/`!=` 的 rule 不带操作数约束，于是 `Color.Red == 0` 一路放行（enum-as-int
-        // 时代它确实是 `long == int`、无害；enum 成为独立类型后它就是「拿枚举比整数」，必须报错）。
-        this._tc._checkEnumOperands(lt, rt, op, sp);
-        this._tc._checkValueTypeNullCompare(left, right, op, sp);   // enforce-value-type-non-null
-        return new BoundBinary(op, left, right, BinaryTypeTable.ResultType(rule.Out, lt, rt), sp);
+        return new BoundBinary(op, left, right, new Z42ErrorType(), sp);
     }
 
     // fix-generic-operator-constraint-dispatch：型参 `paramName` 的 where 约束里，哪个接口声明了
@@ -697,6 +674,8 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
     }
 
     private BoundExpr _bindUnary(UnaryExpr u, TypeEnv env) {
+        if (u.Op == "await") { return AsyncSemantics.BindAwait(this._tc, u.Operand, u.Span, env); }
+        if (u.Op == "sync")  { return AsyncSemantics.BindSync(this._tc, u.Operand, u.Span, env); }
         BoundExpr operand = this._bindExpr(u.Operand, env);
         Z42Type ot = operand.Type();
         if (ot is Z42ErrorType) {

@@ -103,11 +103,18 @@ public sealed class DeclBinder {
                     if (dupArity.ContainsKey(ak)) {
                         string sk = this._dupSigKey(ct, md);
                         if (seenKey.ContainsKey(sk)) {
-                            this._tc._diags.Error(DiagnosticCodes.DuplicateDeclaration,
-                                "duplicate overload `" + md.Name + "` — parameter signatures are identical once " +
-                                "aliases (e.g. int/Int32) and nullability are normalized", md.Span);
+                            MethodDecl prevMd = seenKey.Get(sk) as MethodDecl;
+                            if (prevMd != null && Mod.Has(prevMd.ModFlags, Mod.Async) != Mod.Has(md.ModFlags, Mod.Async)) {
+                                this._tc._diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                                    "`async` is not part of overload signature — cannot overload `" + md.Name
+                                    + "` differing only by `async`", md.Span);
+                            } else {
+                                this._tc._diags.Error(DiagnosticCodes.DuplicateDeclaration,
+                                    "duplicate overload `" + md.Name + "` — parameter signatures are identical once " +
+                                    "aliases (e.g. int/Int32) and nullability are normalized", md.Span);
+                            }
                         } else {
-                            seenKey.Put(sk, "1");
+                            seenKey.Put(sk, md);
                         }
                     }
                 }
@@ -546,7 +553,13 @@ public sealed class DeclBinder {
     // 让 `_retIsNullable` 为真，而 setter 根本没有返回值 —— 那是一条凭空的判据。
     private BoundStmt _bindAccessorBody(Stmt raw, TypeEnv env, Z42Type ret, TypeExpr retTe,
                                         Param[] ps, int pc, Span sp) {
+        bool savedAsync = this._tc._inAsyncFn;
+        int savedAwaitSeq = this._tc._awaitSeq;
+        this._tc._inAsyncFn = false;
+        this._tc._awaitSeq = 0;
         BoundStmt body = this._tc._stmt._bindStmt(raw, env, ret);
+        this._tc._inAsyncFn = savedAsync;
+        this._tc._awaitSeq = savedAwaitSeq;
         MethodDecl shell = new MethodDecl("", false, false, retTe, "",
                                           new TypeParamList(new string[0], 0, sp), new WhereClause[0], 0,
                                           ps, pc, true, raw, new Expr[0], 0, false, sp);
@@ -581,7 +594,13 @@ public sealed class DeclBinder {
         // line→int）。未知宏名 / 类型不符 → E0450。
         this._validateCallerMacroDefaults(env, md);
         Z42Type ret = env.ResolveType(md.RetType);
+        bool savedAsync = this._tc._inAsyncFn;
+        int savedAwaitSeq = this._tc._awaitSeq;
+        this._tc._inAsyncFn = Mod.Has(md.ModFlags, Mod.Async);
+        this._tc._awaitSeq = 0;
         BoundStmt body = this._tc._stmt._bindStmt(md.Body, env, ret);
+        this._tc._inAsyncFn = savedAsync;
+        this._tc._awaitSeq = savedAwaitSeq;
         // ctor 初始化调用 → 在体首插入 call @TargetCls.CtorKey %0, ...args（镜像 C# FunctionEmitter
         // BoundThisCtorArgs / BoundBaseCtorArgs 两分支）：
         //   · `: this(args)` → 委托同类 ctor；`: base(args)` → 基类 ctor；

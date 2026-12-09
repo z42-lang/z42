@@ -136,6 +136,31 @@ public sealed class ForeachProtocol {
     //
     // 形态照 `MemberResolver._hasUserExpect`：类沿 `BaseName` 链走，接口交 `InterfaceClosure`。
     // 判据不足（型参 / Unknown / Error / 链上某一环在符号表里查不到）一律**保守返回 true**。
+    private static MethodSymbol _findEnumMethod(SymbolTable symbols, Z42Type et, string name) {
+        if (et == null) { return null; }
+        if (et is Z42InterfaceType) {
+            if (symbols == null) { return null; }
+            return InterfaceClosure.FindMethod(symbols, et as Z42InterfaceType, name);
+        }
+        Z42ClassType ct = null;
+        if (et is Z42ClassType) { ct = et as Z42ClassType; }
+        else if (et is Z42InstantiatedType) { ct = (et as Z42InstantiatedType).Def; }
+        while (ct != null) {
+            if (ct.Methods != null && ct.Methods.ContainsKey(name)) { return ct.Methods.Get(name) as MethodSymbol; }
+            if (!ct.HasBase || ct.BaseName == "" || symbols == null) { return null; }
+            ct = symbols.BaseOf(ct);
+        }
+        return null;
+    }
+
+    public static bool EnumeratorMethodIsAsync(SymbolTable symbols, StrMap iterableMethods, string name) {
+        if (iterableMethods == null) { return false; }
+        MethodSymbol ge = iterableMethods.Get(ProtocolNames.GetEnumerator) as MethodSymbol;
+        if (ge == null || ge.Signature == null || ge.Signature.Ret == null) { return false; }
+        MethodSymbol ms = ForeachProtocol._findEnumMethod(symbols, ge.Signature.Ret, name);
+        return ms != null && ms.Signature != null && ms.Signature.IsAsync;
+    }
+
     private static bool _hasDispose(SymbolTable symbols, Z42Type et) {
         if (et is Z42InterfaceType) {
             if (symbols == null) { return true; }
@@ -186,6 +211,8 @@ public sealed class ForeachProtocol {
             if (!(ForeachProtocol.IsIntIndexer(m) && ForeachProtocol.CountOf(m, f) != "")) {
                 ForeachPlan pe = new ForeachPlan(ForeachPlan.Enumerator);
                 pe.Disposable = ForeachProtocol.EnumeratorDisposable(symbols, m);
+                pe.AsyncMoveNext = ForeachProtocol.EnumeratorMethodIsAsync(symbols, m, ProtocolNames.MoveNext);
+                pe.AsyncDispose = pe.Disposable && ForeachProtocol.EnumeratorMethodIsAsync(symbols, m, ProtocolNames.Dispose);
                 pe.HasMemberFace = true;
                 return pe;
             }
@@ -249,6 +276,8 @@ public sealed class ForeachPlan {
     public bool   CountIsField;    // Index：计数成员走 field_get（否则 vcall）
     public string CountMember;     // Index：发射时用的那个名字（已剥掉 "f:"/"m:" 前缀）
     public bool   Disposable;      // Enumerator：脱糖要不要发 try/finally + Dispose
+    public bool   AsyncMoveNext;   // Enumerator：MoveNext() 是否为 async bool MoveNext()
+    public bool   AsyncDispose;    // Enumerator：Dispose() 是否为 async void Dispose()
     public bool   HasMemberFace;   // None：调用方能否据此报「不可迭代」
     public Z42Type Elem;           // ArrayPath / Index：`var` 循环变量的元素类型（其余路径为 Unknown；迭代错误值时为 Error）
 
@@ -257,6 +286,8 @@ public sealed class ForeachPlan {
         this.CountIsField = false;
         this.CountMember = "";
         this.Disposable = false;
+        this.AsyncMoveNext = false;
+        this.AsyncDispose = false;
         this.HasMemberFace = false;
         this.Elem = new Z42UnknownType();
     }

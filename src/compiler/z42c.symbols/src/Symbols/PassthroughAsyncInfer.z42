@@ -1,0 +1,351 @@
+// PassthroughAsyncInfer —— 推导高阶 `async` 函数/方法的 `$PassthroughAsync` 透传效应位。
+//
+// 满足条件的方法同时满足：
+//   1. 不可被子类覆写改写（自由函数 / static / struct / sealed 类 / sealed 方法 / 非虚非抽象非 override 实例方法）；
+//   2. 至少声明一个 `async` 委托形参；
+//   3. 函数体内（不含嵌套 lambda / 局部函数）存在 `await`，且所有 `await` 均直接调用本函数自身的
+//      `async` 委托形参（`await fn(...)` 或 `await fn.Invoke(...)`），无隐式异步 `using` / `foreach`。
+// 推导在 `SymbolCollector.CollectAll` 末尾完成，使同包多 CU 并行类型检查与跨包导出同时可见。
+namespace Z42.Symbols;
+
+using Z42.Core;
+using Z42.Syntax;
+
+public sealed class PassthroughUnit {
+    public static PassthroughUnit Value = new PassthroughUnit();
+}
+
+public static class PassthroughAsyncInfer {
+
+    public static void Run(SymbolTable table, CompilationUnit[] cus, int cuCount) {
+        int c = 0;
+        while (c < cuCount) {
+            PassthroughAsyncInfer._runCu(table, cus[c]);
+            c = c + 1;
+        }
+    }
+
+    private static void _runCu(SymbolTable table, CompilationUnit cu) {
+        SymbolTable sv = table.WithScopeOf(cu);
+        string cuNs = cu.HasNamespace ? cu.Namespace : "";
+        int i = 0;
+        while (i < cu.DeclCount) {
+            Decl d = PassthroughAsyncInfer._unwrap(cu.Decls[i]);
+            if (d is ClassDecl) {
+                ClassDecl cd = d as ClassDecl;
+                if (cd.Kind == "class" || cd.Kind == "struct") {
+                    Z42ClassType ct = sv.LocalClassOf(sv.ScopeNs, cd);
+                    int j = 0;
+                    while (j < cd.MemberCount) {
+                        Decl m = PassthroughAsyncInfer._unwrap(cd.Members[j]);
+                        if (m is MethodDecl) {
+                            MethodDecl md = m as MethodDecl;
+                            if (!md.IsCtor && md.HasBody && md.RegKey != "" && ct != null) {
+                                MethodSymbol ms = ct.Methods.Get(md.RegKey) as MethodSymbol;
+                                PassthroughAsyncInfer._inferOne(sv, ct, md, ms);
+                            }
+                        }
+                        j = j + 1;
+                    }
+                }
+            } else if (d is MethodDecl) {
+                MethodDecl fmd = d as MethodDecl;
+                if (fmd.HasBody && fmd.RegKey != "") {
+                    MethodSymbol fms = table.GetFuncIn(cuNs, fmd.RegKey);
+                    PassthroughAsyncInfer._inferOne(sv, null, fmd, fms);
+                }
+            }
+            i = i + 1;
+        }
+    }
+
+    private static Decl _unwrap(Decl d) {
+        if (d is AttributedDecl) { return (d as AttributedDecl).Inner; }
+        return d;
+    }
+
+    private static bool _isDispatchClosed(Z42ClassType ownerCt, MethodDecl md, MethodSymbol ms) {
+        if (ownerCt == null || ms.IsStatic || ownerCt.IsStruct || ownerCt.IsSealed) { return true; }
+        if (Mod.Has(md.ModFlags, Mod.Sealed)) { return true; }
+        return !Mod.Has(md.ModFlags, Mod.Virtual)
+            && !Mod.Has(md.ModFlags, Mod.Abstract)
+            && !Mod.Has(md.ModFlags, Mod.Override);
+    }
+
+    private static void _inferOne(SymbolTable sv, Z42ClassType ownerCt, MethodDecl md, MethodSymbol ms) {
+        if (ms == null || ms.Signature == null || !ms.Signature.IsAsync) { return; }
+        if (!md.HasBody || md.Body == null) { return; }
+        if (!PassthroughAsyncInfer._isDispatchClosed(ownerCt, md, ms)) { return; }
+        Z42FuncType sig = ms.Signature;
+        if (sig.ParamCount != md.ParamCount) { return; }
+        string[] asyncParams = new string[md.ParamCount];
+        int ac = 0;
+        int p = 0;
+        while (p < md.ParamCount) {
+            Z42Type pt = sig.ParamTypes[p];
+            if ((pt is Z42FuncType) && (pt as Z42FuncType).IsAsync) {
+                asyncParams[ac] = md.Params[p].Name;
+                ac = ac + 1;
+            }
+            p = p + 1;
+        }
+        if (ac == 0) { return; }
+        PassthroughAsyncInfer.V v = new PassthroughAsyncInfer.V(sv, ownerCt, md, sig, asyncParams, ac);
+        bool rejected = v.Check(md.Body);
+        if (!rejected && v.AwaitCount > 0) {
+            md.IsPassthroughAsync = true;
+            sig.IsPassthroughAsync = true;
+        }
+    }
+
+    internal static bool _mayAsyncIterate(SymbolTable sv, Z42Type t) {
+        if (t == null) { return true; }
+        if (t is Z42ArrayType) { return false; }
+        if (t.CanonName() == "string") { return false; }
+        Z42ClassType ct = null;
+        if (t is Z42ClassType) { ct = t as Z42ClassType; }
+        else if (t is Z42InstantiatedType) { ct = (t as Z42InstantiatedType).Def; }
+        if (ct != null) {
+            MethodSymbol ge = PassthroughAsyncInfer._findClassMethod(sv, ct, ProtocolNames.GetEnumerator);
+            if (ge == null) { return false; }
+            if (ge.Signature == null) { return true; }
+            return PassthroughAsyncInfer._enumeratorHasAsync(sv, ge.Signature.Ret);
+        }
+        if (t is Z42InterfaceType) {
+            MethodSymbol ige = InterfaceClosure.FindMethod(sv, t as Z42InterfaceType, ProtocolNames.GetEnumerator);
+            if (ige == null) { return false; }
+            if (ige.Signature == null) { return true; }
+            return PassthroughAsyncInfer._enumeratorHasAsync(sv, ige.Signature.Ret);
+        }
+        return true;
+    }
+
+    private static bool _enumeratorHasAsync(SymbolTable sv, Z42Type et) {
+        if (et == null) { return true; }
+        if (et is Z42InterfaceType) {
+            MethodSymbol mn = InterfaceClosure.FindMethod(sv, et as Z42InterfaceType, ProtocolNames.MoveNext);
+            if (mn != null && mn.Signature != null && mn.Signature.IsAsync) { return true; }
+            MethodSymbol dp = InterfaceClosure.FindMethod(sv, et as Z42InterfaceType, ProtocolNames.Dispose);
+            if (dp != null && dp.Signature != null && dp.Signature.IsAsync) { return true; }
+            return false;
+        }
+        Z42ClassType ect = null;
+        if (et is Z42ClassType) { ect = et as Z42ClassType; }
+        else if (et is Z42InstantiatedType) { ect = (et as Z42InstantiatedType).Def; }
+        if (ect == null) { return true; }
+        MethodSymbol cmn = PassthroughAsyncInfer._findClassMethod(sv, ect, ProtocolNames.MoveNext);
+        if (cmn != null && cmn.Signature != null && cmn.Signature.IsAsync) { return true; }
+        MethodSymbol cdp = PassthroughAsyncInfer._findClassMethod(sv, ect, ProtocolNames.Dispose);
+        if (cdp != null && cdp.Signature != null && cdp.Signature.IsAsync) { return true; }
+        return false;
+    }
+
+    private static MethodSymbol _findClassMethod(SymbolTable sv, Z42ClassType ct, string name) {
+        Z42ClassType cur = ct;
+        while (cur != null) {
+            if (cur.Methods != null && cur.Methods.ContainsKey(name)) {
+                return cur.Methods.Get(name) as MethodSymbol;
+            }
+            if (!cur.HasBase || cur.BaseName == "" || sv == null) { return null; }
+            cur = sv.BaseOf(cur);
+        }
+        return null;
+    }
+
+    // 返回 true 表示发现不满足透传条件的构造（早退拒绝）。
+    private sealed class V : IExprVisitor<bool, PassthroughUnit>, IStmtVisitor<bool, PassthroughUnit> {
+        private SymbolTable _sv;
+        private Z42ClassType _ownerCt;
+        private MethodDecl _md;
+        private Z42FuncType _sig;
+        private string[] _asyncParams;
+        private int _asyncParamCount;
+        public int AwaitCount;
+
+        public V(SymbolTable sv, Z42ClassType ownerCt, MethodDecl md, Z42FuncType sig,
+                 string[] asyncParams, int asyncParamCount) {
+            this._sv = sv;
+            this._ownerCt = ownerCt;
+            this._md = md;
+            this._sig = sig;
+            this._asyncParams = asyncParams;
+            this._asyncParamCount = asyncParamCount;
+            this.AwaitCount = 0;
+        }
+
+        public bool Check(Stmt body) { return this._s(body); }
+
+        private bool _e(Expr x) { return x == null ? false : x.Accept<bool, PassthroughUnit>(this, PassthroughUnit.Value); }
+        private bool _s(Stmt x) { return x == null ? false : x.Accept<bool, PassthroughUnit>(this, PassthroughUnit.Value); }
+        private bool _es(Expr[] xs, int n) {
+            if (xs == null) { return false; }
+            int i = 0;
+            while (i < n) { if (this._e(xs[i])) { return true; } i = i + 1; }
+            return false;
+        }
+
+        private bool _isAsyncParam(string name) {
+            int i = 0;
+            while (i < this._asyncParamCount) {
+                if (this._asyncParams[i] == name) { return true; }
+                i = i + 1;
+            }
+            return false;
+        }
+
+        private Z42Type _iterIdentType(string name) {
+            if (name == "this" && this._ownerCt != null) { return this._ownerCt; }
+            int i = 0;
+            while (i < this._md.ParamCount) {
+                if (this._md.Params[i].Name == name) { return this._sig.ParamTypes[i]; }
+                i = i + 1;
+            }
+            return null;
+        }
+
+        private bool _isDirectDelegateParamCall(Expr operand) {
+            if (!(operand is CallExpr)) { return false; }
+            CallExpr call = operand as CallExpr;
+            if (call.Callee is IdentExpr) {
+                return this._isAsyncParam((call.Callee as IdentExpr).Name);
+            }
+            if (call.Callee is MemberExpr) {
+                MemberExpr mem = call.Callee as MemberExpr;
+                if (mem.Name == "Invoke" && (mem.Target is IdentExpr)) {
+                    return this._isAsyncParam((mem.Target as IdentExpr).Name);
+                }
+            }
+            return false;
+        }
+
+        // ── 语句层 ──
+        public bool VisitBlockStmt(BlockStmt n, PassthroughUnit d) {
+            int i = 0;
+            while (i < n.Count) { if (this._s(n.Stmts[i])) { return true; } i = i + 1; }
+            return false;
+        }
+        public bool VisitExprStmt(ExprStmt n, PassthroughUnit d) { return this._e(n.E); }
+        public bool VisitThrowStmt(ThrowStmt n, PassthroughUnit d) { return this._e(n.E); }
+        public bool VisitReturnStmt(ReturnStmt n, PassthroughUnit d) { return n.HasValue ? this._e(n.Value) : false; }
+        public bool VisitVarDeclStmt(VarDeclStmt n, PassthroughUnit d) {
+            if (this._isAsyncParam(n.Name)) { return true; }
+            return this._e(n.Init);
+        }
+        public bool VisitDeconstructDeclStmt(DeconstructDeclStmt n, PassthroughUnit d) { return this._e(n.Init); }
+        public bool VisitIfStmt(IfStmt n, PassthroughUnit d) {
+            if (this._e(n.Cond) || this._s(n.Then)) { return true; }
+            return n.HasElse ? this._s(n.Else) : false;
+        }
+        public bool VisitWhileStmt(WhileStmt n, PassthroughUnit d) { return this._e(n.Cond) || this._s(n.Body); }
+        public bool VisitDoWhileStmt(DoWhileStmt n, PassthroughUnit d) { return this._s(n.Body) || this._e(n.Cond); }
+        public bool VisitForStmt(ForStmt n, PassthroughUnit d) {
+            if (n.HasInit && this._s(n.Init)) { return true; }
+            if (n.HasCond && this._e(n.Cond)) { return true; }
+            if (n.HasIncr && this._e(n.Incr)) { return true; }
+            return this._s(n.Body);
+        }
+        public bool VisitForeachStmt(ForeachStmt n, PassthroughUnit d) {
+            if (this._isAsyncParam(n.Name)) { return true; }
+            if (!(n.Iter is IdentExpr)) { return true; }
+            Z42Type it = this._iterIdentType((n.Iter as IdentExpr).Name);
+            if (PassthroughAsyncInfer._mayAsyncIterate(this._sv, it)) { return true; }
+            return this._s(n.Body);
+        }
+        public bool VisitUsingStmt(UsingStmt n, PassthroughUnit d) { return true; }
+        public bool VisitSwitchStmt(SwitchStmt n, PassthroughUnit d) {
+            if (this._e(n.Subject)) { return true; }
+            int i = 0;
+            while (i < n.CaseCount) {
+                SwitchCase c = n.Cases[i];
+                if (this._e(c.Guard)) { return true; }
+                int j = 0;
+                while (j < c.BodyCount) { if (this._s(c.Body[j])) { return true; } j = j + 1; }
+                i = i + 1;
+            }
+            return false;
+        }
+        public bool VisitTryCatchStmt(TryCatchStmt n, PassthroughUnit d) {
+            if (this._s(n.TryBody)) { return true; }
+            int i = 0;
+            while (i < n.CatchCount) {
+                if (n.Catches[i].HasVar && this._isAsyncParam(n.Catches[i].VarName)) { return true; }
+                if (this._s(n.Catches[i].Body)) { return true; }
+                i = i + 1;
+            }
+            return n.HasFinally ? this._s(n.Finally) : false;
+        }
+        // 嵌套局部函数属于独立帧，其内部 await 不挂起外层帧；但若调用了该局部函数则无法静态证明透传，
+        // 故有局部函数声明时仅在名字遮蔽形参时拒，若外层 await 调用了局部函数会在 VisitUnaryExpr 被拒。
+        public bool VisitLocalFunctionStmt(LocalFunctionStmt n, PassthroughUnit d) {
+            return n.Decl != null && this._isAsyncParam(n.Decl.Name);
+        }
+        public bool VisitBreakStmt(BreakStmt n, PassthroughUnit d) { return false; }
+        public bool VisitContinueStmt(ContinueStmt n, PassthroughUnit d) { return false; }
+
+        // ── 表达式层 ──
+        public bool VisitUnaryExpr(UnaryExpr n, PassthroughUnit d) {
+            if (n.Op == "await") {
+                if (!this._isDirectDelegateParamCall(n.Operand)) { return true; }
+                this.AwaitCount = this.AwaitCount + 1;
+                CallExpr call = n.Operand as CallExpr;
+                return this._es(call.Args, call.ArgCount);
+            }
+            return this._e(n.Operand);
+        }
+        public bool VisitLambdaExpr(LambdaExpr n, PassthroughUnit d) { return false; }
+        public bool VisitCallExpr(CallExpr n, PassthroughUnit d) { return this._e(n.Callee) || this._es(n.Args, n.ArgCount); }
+        public bool VisitRefArgExpr(RefArgExpr n, PassthroughUnit d) { return this._e(n.Inner); }
+        public bool VisitBinaryExpr(BinaryExpr n, PassthroughUnit d) { return this._e(n.Left) || this._e(n.Right); }
+        public bool VisitAssignExpr(AssignExpr n, PassthroughUnit d) {
+            // 若对 async 委托形参重新赋值，后续 await fn(...) 不再必定对应调用点传入的实参 ⇒ 拒绝透传。
+            if ((n.Target is IdentExpr) && this._isAsyncParam((n.Target as IdentExpr).Name)) { return true; }
+            return this._e(n.Target) || this._e(n.Value);
+        }
+        public bool VisitMemberExpr(MemberExpr n, PassthroughUnit d) { return this._e(n.Target); }
+        public bool VisitIndexExpr(IndexExpr n, PassthroughUnit d) { return this._e(n.Target) || this._es(n.Indices, n.IndexCount); }
+        public bool VisitTernaryExpr(TernaryExpr n, PassthroughUnit d) { return this._e(n.Cond) || this._e(n.Then) || this._e(n.Else); }
+        public bool VisitIsExpr(IsExpr n, PassthroughUnit d) { return this._e(n.E); }
+        public bool VisitAsExpr(AsExpr n, PassthroughUnit d) { return this._e(n.E); }
+        public bool VisitCastExpr(CastExpr n, PassthroughUnit d) { return this._e(n.E); }
+        public bool VisitIsPatternExpr(IsPatternExpr n, PassthroughUnit d) { return this._e(n.E); }
+        public bool VisitSwitchExpr(SwitchExpr n, PassthroughUnit d) {
+            if (this._e(n.Subject)) { return true; }
+            int i = 0;
+            while (i < n.ArmCount) {
+                if (this._e(n.Arms[i].Guard) || this._e(n.Arms[i].Body)) { return true; }
+                i = i + 1;
+            }
+            return false;
+        }
+        public bool VisitWithExpr(WithExpr n, PassthroughUnit d) { return this._e(n.Target) || this._es(n.FieldValues, n.FieldCount); }
+        public bool VisitArrayNewExpr(ArrayNewExpr n, PassthroughUnit d) { return this._e(n.Size); }
+        public bool VisitArrayInitExpr(ArrayInitExpr n, PassthroughUnit d) { return this._es(n.Elems, n.ElemCount); }
+        public bool VisitObjNewExpr(ObjNewExpr n, PassthroughUnit d) { return this._es(n.Args, n.ArgCount); }
+        public bool VisitObjInitExpr(ObjInitExpr n, PassthroughUnit d) { return this._es(n.Args, n.ArgCount) || this._es(n.FieldValues, n.FieldCount); }
+        public bool VisitArrayLitExpr(ArrayLitExpr n, PassthroughUnit d) { return this._es(n.Elems, n.ElemCount); }
+        public bool VisitListLitExpr(ListLitExpr n, PassthroughUnit d) { return this._es(n.Elems, n.ElemCount); }
+        public bool VisitTupleExpr(TupleExpr n, PassthroughUnit d) { return this._es(n.Elems, n.Count); }
+        public bool VisitArrayRepeatExpr(ArrayRepeatExpr n, PassthroughUnit d) { return this._e(n.Value) || this._e(n.Count); }
+        public bool VisitDictLitExpr(DictLitExpr n, PassthroughUnit d) { return this._es(n.Keys, n.Count) || this._es(n.Values, n.Count); }
+        public bool VisitInterpolatedStringExpr(InterpolatedStringExpr n, PassthroughUnit d) {
+            int i = 0;
+            while (i < n.PartCount) {
+                if ((n.Parts[i] is InterpHole) && this._e((n.Parts[i] as InterpHole).Inner)) { return true; }
+                i = i + 1;
+            }
+            return false;
+        }
+        public bool VisitTypeofExpr(TypeofExpr n, PassthroughUnit d) { return false; }
+        public bool VisitMethodOfExpr(MethodOfExpr n, PassthroughUnit d) { return false; }
+        public bool VisitFieldOfExpr(FieldOfExpr n, PassthroughUnit d) { return false; }
+        public bool VisitDefaultExpr(DefaultExpr n, PassthroughUnit d) { return false; }
+        public bool VisitIntLitExpr(IntLitExpr n, PassthroughUnit d) { return false; }
+        public bool VisitFloatLitExpr(FloatLitExpr n, PassthroughUnit d) { return false; }
+        public bool VisitStringLitExpr(StringLitExpr n, PassthroughUnit d) { return false; }
+        public bool VisitCharLitExpr(CharLitExpr n, PassthroughUnit d) { return false; }
+        public bool VisitBoolLitExpr(BoolLitExpr n, PassthroughUnit d) { return false; }
+        public bool VisitNullLitExpr(NullLitExpr n, PassthroughUnit d) { return false; }
+        public bool VisitIdentExpr(IdentExpr n, PassthroughUnit d) { return false; }
+        public bool VisitEmptyBraceLitExpr(EmptyBraceLitExpr n, PassthroughUnit d) { return false; }
+    }
+}

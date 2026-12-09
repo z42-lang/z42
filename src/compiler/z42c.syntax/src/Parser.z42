@@ -708,7 +708,7 @@ public sealed class Parser {
                         "top-level `protected` is namespace-scoped: this file must declare a `namespace` first",
                         this._peek().Span);
                 }
-            } else if (this._isTypeKeyword(dk) || dk == TokenKind.Identifier || dk == TokenKind.LParen) {
+            } else if (this._isTypeKeyword(dk) || dk == TokenKind.Identifier || dk == TokenKind.LParen || dk == TokenKind.Async) {
                 if (Mod.Has(modsF, Mod.Private) || Mod.Has(modsF, Mod.Protected)) {
                     this._diags.Error(DiagnosticCodes.TopLevelAccessModifier,
                         "top-level functions accept neither private nor protected (use internal or public)",
@@ -730,7 +730,7 @@ public sealed class Parser {
                 d = this._declP._parseDelegate(mods);
             } else if (isUnion) {
                 d = this._declP._parseUnion(mods);
-            } else if (this._isTypeKeyword(dk) || dk == TokenKind.Identifier || dk == TokenKind.LParen) {
+            } else if (this._isTypeKeyword(dk) || dk == TokenKind.Identifier || dk == TokenKind.LParen || dk == TokenKind.Async) {
                 // 顶层自由函数：Type Name(params) { body }（Type 可为元组类型 `(int,string) f()` 或函数类型返回）
                 d = this._declP._parseTopLevelFunc(mods);
             } else {

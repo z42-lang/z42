@@ -166,12 +166,14 @@ public sealed class LambdaExpr : Expr {
     public bool          HasBlock;
     public Expr          ExprBody;   // !HasBlock
     public Stmt          BlockBody;  // HasBlock
+    public bool          IsAsync;
     public LambdaExpr(LambdaParam[] params_, int paramCount, bool hasBlock, Expr exprBody, Stmt blockBody, Span span) {
         this.Span = span; this.Params = params_; this.ParamCount = paramCount;
         this.HasBlock = hasBlock; this.ExprBody = exprBody; this.BlockBody = blockBody;
+        this.IsAsync = false;
     }
     public override string Dump() {
-        string s = "(lambda (";
+        string s = this.IsAsync ? "(async-lambda (" : "(lambda (";
         int i = 0;
         while (i < this.ParamCount) {
             if (i > 0) { s = s + " "; }

@@ -1,5 +1,5 @@
 //! Execution state owned by one running context, independent of concrete engines.
-use std::sync::{Arc, atomic::{AtomicU32, AtomicUsize}};
+use std::sync::{Arc, atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering}};
 use parking_lot::Mutex;
 use crate::object::{PinnedViewData, RefKind, StructArrayElem, Value};
 use super::call::struct_arena::{StructArena, StructSlot};
@@ -27,6 +27,8 @@ pub struct ThreadExecState {
     transient_len: AtomicUsize,
     /// Owner-thread source; zero is reserved for a frame that has taken no id.
     pub next_frame_id: AtomicU32,
+    /// True while executing inside an uninterruptible cancellation shield (`using` async Dispose).
+    cancel_shield: AtomicBool,
     pub jit_head: JitHead,
 }
 
@@ -60,8 +62,24 @@ impl ThreadExecState {
             struct_len: AtomicUsize::new(0),
             transient_len: AtomicUsize::new(0),
             next_frame_id: AtomicU32::new(1),
+            cancel_shield: AtomicBool::new(false),
             jit_head: JitHead::new(cctors, engines),
         }
+    }
+
+    #[inline]
+    pub fn enter_cancel_shield(&self) -> bool {
+        self.cancel_shield.swap(true, Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub fn exit_cancel_shield(&self, prev: bool) {
+        self.cancel_shield.store(prev, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub fn is_cancel_shielded(&self) -> bool {
+        self.cancel_shield.load(Ordering::Relaxed)
     }
 }
 

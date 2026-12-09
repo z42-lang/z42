@@ -379,6 +379,7 @@ public sealed partial class FlowAnalyzer : IBoundExprVisitor<Unit, Unit>, IBound
         }
 
         this._assigned = postTry;
+        if (t.FaultPreFinally != null) { this._inScratch(t.FaultPreFinally); }
         if (t.HasFinally) { this._stmt(t.Finally); }
     }
 

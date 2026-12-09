@@ -54,6 +54,7 @@ public sealed class IrLoopAllocReuse {
     [Suppress("style.fnLinesHard", "63 body lines；拆分见 code-organization.md")]
     private static void _processLoop(IrModule m, IrFunction f, bool[] inLoop, int ph,
                                      int[] defs, string[] constText, int rc) {
+        if (IrSuspendLiveness.LoopHasSuspend(f, inLoop)) { return; }
         int n = f.BlockCount;
         // 循环体内定义的 reg（C3：Size 不变性用）。
         bool[] defInLoop = new bool[rc];

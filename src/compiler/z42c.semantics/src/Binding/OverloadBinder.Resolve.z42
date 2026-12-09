@@ -32,6 +32,23 @@ public sealed partial class OverloadBinder {
         if (hasOverloads) {
             all = RefArgCheck.MatchingOverloads(all, args, argCount);
         }
+        GenericCandidatePool gpool = AsyncSemantics.FilterGenericCandidates(symbols, all, args, rawArgs, argCount, env);
+        if (gpool.Filtered) {
+            MethodSymbol picked = this._resolveOverloadCoreFiltered(symbols, gpool.Subst, name, args, argCount, sp, rawArgs, env, hasOverloads);
+            int gi = 0;
+            while (gi < gpool.Count) {
+                if (gpool.Subst[gi] == picked) { return gpool.Orig[gi]; }
+                gi = gi + 1;
+            }
+            return picked;
+        }
+        return this._resolveOverloadCoreFiltered(symbols, all, name, args, argCount, sp, rawArgs, env, hasOverloads);
+    }
+
+    [Suppress("style.fnLinesHard", "64 body lines；拆分见 code-organization.md")]
+    private MethodSymbol _resolveOverloadCoreFiltered(SymbolTable symbols, MethodSymbol[] all, string name,
+                                                      BoundExpr[] args, int argCount, Span sp,
+                                                      Expr[] rawArgs, TypeEnv env, bool hasOverloads) {
         // add-target-typed-new：延迟绑定的 target-typed new 实参（null 位）无类型 → 无法参与基于类型的重载决议。
         // arity 唯一时（下方 na==1）不需类型可直接选中；否则报 E0437 让用户写显式类名。
         bool anyDeferred = false;

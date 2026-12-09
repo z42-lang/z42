@@ -141,6 +141,8 @@ public sealed class BoundCall : BoundExpr {
     // 默认 ""（post-construction，由手里有归属接口的绑定点写入，同 `OwnerCt` 的先例）。
     public string      IfaceSlot;
     public Z42InstantiatedInterfaceType OpenIfaceSlot;
+    public Z42FuncType CalleeSig;
+    public int         AsyncConsume;   // 0=同步/未消费，1=await，2=sync
 
     public void BindIfaceSlot(Z42InterfaceType owner, string method) {
         this.IfaceSlot = IfaceSlotKeys.CallSite(owner, method);
@@ -164,6 +166,8 @@ public sealed class BoundCall : BoundExpr {
         this.OwnerCt = null;
         this.IfaceSlot = "";
         this.OpenIfaceSlot = null;
+        this.CalleeSig = null;
+        this.AsyncConsume = 0;
     }
 
     // 泛型方法调用点的返回类型代换（GenericCallRet）在类型实参解析 / 推断之后才定下来，晚于构造。
@@ -177,7 +181,7 @@ public sealed class BoundCall : BoundExpr {
 
     // 在已解析签名的调用点给结果打上返回值可空标记，并原样交回 bc（便于 `return` 位直接包一层）。
     public static BoundCall Marked(BoundCall bc, Z42FuncType sig) {
-        if (bc != null && sig != null) { bc.RetIsNullable = sig.RetIsNullable; }
+        if (bc != null && sig != null) { bc.RetIsNullable = sig.RetIsNullable; bc.CalleeSig = sig; }
         return bc;
     }
     public override Z42Type Type() { return this._retType; }
@@ -453,7 +457,8 @@ public sealed class BoundRefArg : BoundExpr {
     public string VarName;
     private Z42Type _t;   // Z42UnknownType（地址寄存器无具体类型）
     public bool IsDiscard;   // simplify-ref-parameters：`ref _`（隐藏零值槽，用户引用不到）
-    public BoundRefArg(BoundExpr inner, Z42Type t, Span span) { this.Span = span; this.Inner = inner; this._t = t; this.IsVarDecl = false; this.VarName = ""; this.IsDiscard = false; }
+    public int  AwaitSeqAtBind;
+    public BoundRefArg(BoundExpr inner, Z42Type t, Span span) { this.Span = span; this.Inner = inner; this._t = t; this.IsVarDecl = false; this.VarName = ""; this.IsDiscard = false; this.AwaitSeqAtBind = 0; }
     public override Z42Type Type() { return this._t; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitRefArg(this, d); }
     public override string Dump() { return "(ref-arg " + this.Inner.Dump() + " :" + this._t.Name() + ")"; }
@@ -525,9 +530,11 @@ public sealed class BoundIndirectCall : BoundExpr {
     public BoundExpr   Callee;
     public BoundExpr[] Args;
     public int         ArgCount;
+    public int         AsyncConsume;   // 0=同步/未消费，1=await，2=sync
     private Z42Type _t;
     public BoundIndirectCall(BoundExpr callee, BoundExpr[] args, int argCount, Z42Type t, Span span) {
         this.Span = span; this.Callee = callee; this.Args = args; this.ArgCount = argCount; this._t = t;
+        this.AsyncConsume = 0;
     }
     public override Z42Type Type() { return this._t; }
     public override R Accept<R, D>(IBoundExprVisitor<R, D> v, D d) { return v.VisitIndirectCall(this, d); }

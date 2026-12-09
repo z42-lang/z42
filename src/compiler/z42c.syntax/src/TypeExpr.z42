@@ -23,8 +23,9 @@ public sealed class NamedType : TypeExpr {
     // using-csharp-rules PR-2：**编译器合成**的类型引用（集合字面量的 `List<T>`、元组的 `ValueTupleN`、由已解析类型
     // 反推的元素类型……）。不是用户写的 ⇒ 不计入「本文件用到的命名空间」（否则 `[1, 2]` 会要求 `using Std.Collections;`）。
     public bool       Synthetic;
+    public bool       IsAsync;
     public NamedType(string name, TypeExpr[] args, int argCount, Span span) { this.Span = span;
-        this.Name = name; this.Args = args; this.ArgCount = argCount;
+        this.Name = name; this.Args = args; this.ArgCount = argCount; this.IsAsync = false;
     }
     // 编译器合成的类型引用（见 `Synthetic`）。
     public static NamedType Synth(string name, TypeExpr[] args, int argCount, Span span) {
@@ -44,6 +45,7 @@ public sealed class NamedType : TypeExpr {
             }
             s = s + ">";
         }
+        if (this.IsAsync) { return "async " + s; }
         return s;
     }
 }
@@ -84,14 +86,17 @@ public sealed class FuncTypeExpr : TypeExpr {
     public TypeExpr[] Params;
     public int        ParamCount;
     public TypeExpr   Ret;
+    public bool       IsAsync;
     public FuncTypeExpr(TypeExpr[] ps, int pc, TypeExpr ret, Span span) { this.Span = span;
-        this.Params = ps; this.ParamCount = pc; this.Ret = ret;
+        this.Params = ps; this.ParamCount = pc; this.Ret = ret; this.IsAsync = false;
     }
     public override string Dump() {
         string s = "(";
         int i = 0;
         while (i < this.ParamCount) { if (i > 0) { s = s + ","; } s = s + this.Params[i].Dump(); i = i + 1; }
-        return s + ")->" + this.Ret.Dump();
+        string res = s + ")->" + this.Ret.Dump();
+        if (this.IsAsync) { return "async " + res; }
+        return res;
     }
 }
 

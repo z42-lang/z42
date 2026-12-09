@@ -632,6 +632,7 @@ public sealed class IrGen {
         irf.Visibility = DeclFacts._visCode(md.ModFlags, isMember ? 1 : 3);
         irf.MethodFlags = irf.MethodFlags | IrGenFacts._methodFlags(md.ModFlags);
         irf.MethodFlags = irf.MethodFlags | HandlerRegistry.MethodImplFlags(src.Raw);   // [MethodImpl]
+        irf.Attrs = this._classDescB._attrRefs(src.Raw); irf.AttrCount = irf.Attrs.Length;
         irf.ParamAttrs = this._classDescB._paramAttrRefs(md, isInstance); irf.ParamAttrsLen = irf.ParamAttrs.Length;
         IrGenFacts._fillParamMeta(irf, md, isInstance);
         sink.AddFunc(irf);

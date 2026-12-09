@@ -67,6 +67,42 @@ public static class IrMustDispose {
     }
 }
 
+public static class IrAsync {
+    public static string Sentinel = "$Async";
+    public static string PassthroughSentinel = "$PassthroughAsync";
+    public static string DelegateSentinel = "$AsyncDelegate";
+    public static string IfaceSentinel = "$IfaceAsync";
+    public static string IfacePassthroughSentinel = "$IfacePassthroughAsync";
+    public static string IfaceDelegateSentinel = "$IfaceAsyncDelegate";
+    public static string RetSlot = "r";
+
+    public static string EncodeSlot(int methodIndex, string slot) {
+        return methodIndex.ToString() + ":" + slot;
+    }
+
+    public static bool Has(IrAttrRef[] attrs, int count, string sentinel) {
+        int i = 0;
+        while (i < count) {
+            if (attrs[i] != null && attrs[i].TypeName == sentinel) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    public static bool Has(IrFunction f, string sentinel) {
+        return f != null && IrAsync.Has(f.Attrs, f.AttrCount, sentinel);
+    }
+
+    public static bool HasPayload(IrAttrRef[] attrs, int count, string sentinel, string payload) {
+        int i = 0;
+        while (i < count) {
+            if (attrs[i] != null && attrs[i].TypeName == sentinel && attrs[i].FactoryFunc == payload) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+}
+
 // `[MethodImpl(MethodImplOptions.…)]` 烘进 `IrFunction.MethodFlags` 的两位（SIGS `method_flags:u8` bit4 / bit5，
 // 运行时 `METHOD_FLAG_NO_INLINING` / `METHOD_FLAG_NO_OPTIMIZATION`）。生产方 HandlerRegistry.MethodImplFlags，
 // 消费方 z42c.optimization：

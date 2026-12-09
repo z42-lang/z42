@@ -586,6 +586,7 @@ public sealed partial class SymbolTable {
         string e = encl;
         while (e != "") {
             NamedType cand = new NamedType(e + "+" + nt.Name, nt.Args, nt.ArgCount, nt.Span);
+            cand.IsAsync = nt.IsAsync;
             Z42Type ct = this._resolveTypePCore(cand, paramNames, paramCount);
             if (!(ct is Z42UnknownType)) { return ct; }
             int lp = e.LastIndexOf('+');
@@ -656,29 +657,27 @@ public sealed partial class SymbolTable {
             // （fix-undefined-type-diagnostic：局部 var 已过滤，但字段 var 走收集期 choke point 须在此挡。）
             if (n == "var") { return new Z42UnknownType(); }
             if (this._isPrim(n)) { return this.BuiltinType(n); }
-            // Func/Action/Predicate → 结构 Z42FuncType（port-z42c-closures D1；C# 经委托注册表但产物同构）
             if (n == "Func" && nt.ArgCount > 0) {
                 Z42Type[] fps = new Z42Type[nt.ArgCount - 1];
-                int fa = 0;
-                while (fa < nt.ArgCount - 1) { fps[fa] = this.ResolveTypeP(nt.Args[fa], paramNames, paramCount); fa = fa + 1; }
-                return new Z42FuncType(fps, nt.ArgCount - 1, this.ResolveTypeP(nt.Args[nt.ArgCount - 1], paramNames, paramCount));
+                int fa = 0; while (fa < nt.ArgCount - 1) { fps[fa] = this.ResolveTypeP(nt.Args[fa], paramNames, paramCount); fa = fa + 1; }
+                Z42FuncType fft = new Z42FuncType(fps, nt.ArgCount - 1, this.ResolveTypeP(nt.Args[nt.ArgCount - 1], paramNames, paramCount));
+                fft.IsAsync = nt.IsAsync; return fft;
             }
             if (n == "Action") {
                 Z42Type[] aps = new Z42Type[nt.ArgCount];
-                int aa = 0;
-                while (aa < nt.ArgCount) { aps[aa] = this.ResolveTypeP(nt.Args[aa], paramNames, paramCount); aa = aa + 1; }
-                return new Z42FuncType(aps, nt.ArgCount, new Z42VoidType());
+                int aa = 0; while (aa < nt.ArgCount) { aps[aa] = this.ResolveTypeP(nt.Args[aa], paramNames, paramCount); aa = aa + 1; }
+                Z42FuncType aft = new Z42FuncType(aps, nt.ArgCount, new Z42VoidType());
+                aft.IsAsync = nt.IsAsync; return aft;
             }
             if (n == "Predicate" && nt.ArgCount >= 1 && nt.ArgCount <= 4) {
-                // feat/delegate-invocation-list（合批）：Predicate 覆盖 1–4 参（与 stdlib 声明 /
-                // BuiltinTypeDefs / ImportedSymbolLoader._resolveDelegate 三处对齐），返回恒 bool。
                 Z42Type[] pps = new Z42Type[nt.ArgCount];
-                int pa = 0;
-                while (pa < nt.ArgCount) { pps[pa] = this.ResolveTypeP(nt.Args[pa], paramNames, paramCount); pa = pa + 1; }
-                return new Z42FuncType(pps, nt.ArgCount, Z42ClassType.Builtin("bool"));
+                int pa = 0; while (pa < nt.ArgCount) { pps[pa] = this.ResolveTypeP(nt.Args[pa], paramNames, paramCount); pa = pa + 1; }
+                Z42FuncType pft = new Z42FuncType(pps, nt.ArgCount, Z42ClassType.Builtin("bool"));
+                pft.IsAsync = nt.IsAsync; return pft;
             }
-            string _ek0 = this.EnumKey(n); if (_ek0 != null) { return this.EnumType(_ek0); }   // unify-type-identity-fqn：enum 也进 FQ 身份体系
-            string _dk0 = this.DelegateKey(n); if (_dk0 != null) { return this.Delegates.Get(_dk0) as Z42FuncType; }   // 用户 delegate → 函数类型
+            string _ek0 = this.EnumKey(n); if (_ek0 != null) { return this.EnumType(_ek0); }
+            string _dk0 = this.DelegateKey(n);
+            if (_dk0 != null) { Z42FuncType dft0 = this.Delegates.Get(_dk0) as Z42FuncType; return nt.IsAsync ? Z42FuncType.AsAsync(dft0) : dft0; }
             // add-associated-types PR-3：泛型接口引用 `IFoo<int>` 解析成**实例化接口类型**，把类型
             // 实参带上。此前这里恒返回裸 `Z42InterfaceType`、`nt.Args` 整条丢弃 —— 那正是「接口约束
             // 只比裸名」（Deferred where-constraint-future-type-arg-matching）在类型模型层面的根。
@@ -792,7 +791,11 @@ public sealed partial class SymbolTable {
                 Z42InterfaceType pift = this._resolveIface(plusKey, 0); if (pift != null) { return pift; }   // A5b-2d：嵌套键也走作用域解析
                 // fix-nested-delegate-decl（bug B1）：嵌套 delegate `Outer.Inner` → `Outer+Inner` 键。
                 // 与上面嵌套 enum / 接口的 plusKey 兜底同款（NestedFlatten 已按 `+` 名注册）。
-                string _dkp = this.DelegateKey(plusKey); if (_dkp != null) { return this.Delegates.Get(_dkp) as Z42FuncType; }
+                string _dkp = this.DelegateKey(plusKey);
+                if (_dkp != null) {
+                    Z42FuncType dftp = this.Delegates.Get(_dkp) as Z42FuncType;
+                    return nt.IsAsync ? Z42FuncType.AsAsync(dftp) : dftp;
+                }
                 if (nt.ArgCount > 0) {
                     string pm = plusKey + "$" + nt.ArgCount.ToString();
                     Z42ClassType pgdef = this._resolveClass(pm);   // A5b-2d：同上
@@ -835,7 +838,9 @@ public sealed partial class SymbolTable {
             Z42Type[] fps = new Z42Type[ft.ParamCount];
             int fi = 0;
             while (fi < ft.ParamCount) { fps[fi] = this.ResolveTypeP(ft.Params[fi], paramNames, paramCount); fi = fi + 1; }
-            return new Z42FuncType(fps, ft.ParamCount, this.ResolveTypeP(ft.Ret, paramNames, paramCount));
+            Z42FuncType ftr = new Z42FuncType(fps, ft.ParamCount, this.ResolveTypeP(ft.Ret, paramNames, paramCount));
+            ftr.IsAsync = ft.IsAsync;
+            return ftr;
         }
         return new Z42UnknownType();
     }

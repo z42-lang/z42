@@ -118,6 +118,52 @@ public static class TypeArgInference {
         return bound;
     }
 
+    // 重载预筛版部分推断：遇到同一方法级型参在两个具体实参间统一冲突时直接返回 null（淘汰该泛型候选）；
+    // 成功时把已绑定槽位归一到 `_resolvedForm`。
+    public static Z42Type[] InferPreBindingStrict(SymbolTable symbols, Z42FuncType sig, string[] names, int nameCount,
+                                                  BoundExpr[] boundArgs, Expr[] rawArgs, int argCount, TypeEnv env) {
+        if (sig == null || names == null || nameCount == 0) { return new Z42Type[0]; }
+        SymbolTable sym = symbols != null ? symbols : (env != null ? env.GetSymbols() : null);
+        Z42Type[] bound = new Z42Type[nameCount];
+        int fixedEnd = argCount;
+        if (sig.ParamCount < fixedEnd) { fixedEnd = sig.ParamCount; }
+        if (sig.ParamsFrom >= 0 && sig.ParamsFrom < fixedEnd) { fixedEnd = sig.ParamsFrom; }
+        int i = 0;
+        while (i < fixedEnd) {
+            if (boundArgs[i] != null) {
+                Z42Type at = RefArgCheck.ArgumentType(boundArgs[i]);
+                if (at != null && !(at is Z42UnknownType) && !(at is Z42ErrorType)) {
+                    if (!TypeArgInference._unify(sym, sig.ParamTypes[i], at, names, nameCount, bound)) {
+                        return null;
+                    }
+                }
+            } else if ((rawArgs != null) && (rawArgs[i] is LambdaExpr) && (sig.ParamTypes[i] is Z42FuncType) && env != null) {
+                LambdaExpr lam = rawArgs[i] as LambdaExpr;
+                Z42FuncType ff = sig.ParamTypes[i] as Z42FuncType;
+                int upto = lam.ParamCount < ff.ParamCount ? lam.ParamCount : ff.ParamCount;
+                int j = 0;
+                while (j < upto) {
+                    if (lam.Params[j].HasType) {
+                        Z42Type pt = env.ResolveType(lam.Params[j].Type);
+                        if (pt != null && !(pt is Z42UnknownType) && !(pt is Z42ErrorType)) {
+                            if (!TypeArgInference._unify(sym, ff.ParamTypes[j], pt, names, nameCount, bound)) {
+                                return null;
+                            }
+                        }
+                    }
+                    j = j + 1;
+                }
+            }
+            i = i + 1;
+        }
+        int k = 0;
+        while (k < nameCount) {
+            if (bound[k] != null) { bound[k] = TypeArgInference._resolvedForm(sym, bound[k]); }
+            k = k + 1;
+        }
+        return bound;
+    }
+
     // 归一到「已解析形态」——**推断结果必须与显式写出 `<int>` 得到的类型对象同形**。
     //
     // 为什么必须做：内建基元在 z42c 里有两种拼写并存（unify-value-types 阶段 3 的遗留）——

@@ -212,6 +212,7 @@ public sealed partial class InheritanceResolver {
                     // define-null-check-marks D7：`?` 方向一致性（见 _checkNullableDirection）。
                     // 与 static / 可见性 / 返回类型同族——都是「MangleKey 命中不代表契约兑现」。
                     this._checkNullableDirection("interface", cName, it.Name(), ims, cm, cSpan);
+                    this._checkAsyncDirection("interface", cName, it.Name(), ims, cm, cSpan);
                     // fix-interface-overload-dispatch：这里正是「接口方法 → 按签名（已代换接口实参与
                     // `Self`）找到的实现」，登记成接口槽，随类描述符下发（见 `IfaceSlotKeys` 抬头）。
                     // 静态接口成员不走实例 vtable，不登记。

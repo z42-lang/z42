@@ -26,7 +26,16 @@ public static class ClassExtractor {
                     int x = 0;
                     while (x < sig.ParamCount) { pts[x] = TypeNameResolver._hybridTypeName(md.Params[x].Type, sig.ParamTypes[x]); x = x + 1; }
                     string iret = TypeNameResolver._hybridTypeName(md.RetType, sig.Ret);
-                    ms[mc] = BuiltinTypeDefs._im(md.Name, iret, pts, sig.ParamCount);   // 接口方法无重载，bare Name
+                    ExportedMethodZ imz = BuiltinTypeDefs._im(md.Name, iret, pts, sig.ParamCount);   // 接口方法无重载，bare Name
+                    imz.IsAsync = sig.IsAsync;
+                    imz.IsPassthroughAsync = sig.IsPassthroughAsync;
+                    imz.RetIsAsyncDelegate = (sig.Ret is Z42FuncType) && (sig.Ret as Z42FuncType).IsAsync;
+                    int px = 0;
+                    while (px < sig.ParamCount && px < imz.ParamCount) {
+                        imz.Params[px].IsAsyncDelegate = (sig.ParamTypes[px] is Z42FuncType) && (sig.ParamTypes[px] as Z42FuncType).IsAsync;
+                        px = px + 1;
+                    }
+                    ms[mc] = imz;
                     mc = mc + 1;
                 }
             } else if (mem is PropertyDecl) {
@@ -327,6 +336,7 @@ public static class ClassExtractor {
         int i = 0;
         while (i < pc) {
             ps[i] = new ExportedParamZ(md.Params[i].Name, TypeNameResolver._hybridTypeName(md.Params[i].Type, sig.ParamTypes[i]));   // fix-crosspkg-named-args：源名
+            ps[i].IsAsyncDelegate = (sig.ParamTypes[i] is Z42FuncType) && (sig.ParamTypes[i] as Z42FuncType).IsAsync;
             i = i + 1;
         }
         // G18：override → flags 0（镜像 C# FuncToMethod：仅 FunctionModifiers.Virtual 置 isVirtual；
@@ -339,6 +349,9 @@ public static class ClassExtractor {
         ExportedMethodZ em = new ExportedMethodZ(methKey, ret, ms.Visibility,
                                    isStatic, isVirtual, isAbstract, reqd, ps, pc);
         em.ParamsFrom = sig.ParamsFrom;
+        em.IsAsync = sig.IsAsync;
+        em.IsPassthroughAsync = sig.IsPassthroughAsync;
+        em.RetIsAsyncDelegate = (sig.Ret is Z42FuncType) && (sig.Ret as Z42FuncType).IsAsync;
         return em;
     }
 
@@ -352,11 +365,15 @@ public static class ClassExtractor {
         while (i < pc) {
             string ipn = (sig.ParamNames != null && i < sig.ParamNames.Length) ? sig.ParamNames[i] : "p" + i.ToString();   // fix-crosspkg-named-args：导入祖先沿用其源名
             ps[i] = new ExportedParamZ(ipn, TypeNameResolver._resolvedTypeName(sig.ParamTypes[i]));
+            ps[i].IsAsyncDelegate = (sig.ParamTypes[i] is Z42FuncType) && (sig.ParamTypes[i] as Z42FuncType).IsAsync;
             i = i + 1;
         }
         string ret = TypeNameResolver._resolvedTypeName(sig.Ret);
         ExportedMethodZ em = new ExportedMethodZ(methKey, ret, ms.Visibility, false, isVirtual, isAbstract, pc, ps, pc);
         em.ParamsFrom = sig.ParamsFrom;
+        em.IsAsync = sig.IsAsync;
+        em.IsPassthroughAsync = sig.IsPassthroughAsync;
+        em.RetIsAsyncDelegate = (sig.Ret is Z42FuncType) && (sig.Ret as Z42FuncType).IsAsync;
         return em;
     }
 

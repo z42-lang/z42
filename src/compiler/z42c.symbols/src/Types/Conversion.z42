@@ -205,6 +205,11 @@ public static class Conversion {
         // 而 imported（ImportedSymbolLoader）+ 字面量仍产 Z42PrimType；同 canonical 内建名的两者
         // 视作 Identity（否则 `String`→`string` 等混用赋值误判 None）。翻转前两侧同为 Prim → 走
         // from.IsAssignableTo（Z42PrimType 已按 Canon 归一），本 OR 分支不改变结果。
+        if ((from is Z42FuncType) && (to is Z42FuncType)) {
+            if (!from.IsAssignableTo(to)) { return new ConvResult(ConvKind.None); }
+            if (!(from as Z42FuncType).IsAsync && (to as Z42FuncType).IsAsync) { return new ConvResult(ConvKind.ImplicitRef); }
+            return new ConvResult(ConvKind.Identity);
+        }
         if (from.IsAssignableTo(to) || Conversion._sameBuiltin(from, to)) { return new ConvResult(ConvKind.Identity); }
         // 拆箱：object/接口 源 → 值 prim 目标（显式，布尔 false）。阶段 3：**须在通用 class→class 分支之前**
         // ——翻转后 object/int 均为 Z42ClassType，若先命中下方 class→class（IsSubclassOf 皆 false）会误返 None；
