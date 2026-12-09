@@ -88,7 +88,4 @@ void _pubCopyRuntimeClosure(string runtime, string appDir, string rid) {
         if (!File.Exists(file)) { throw new Exception("runtime dependency missing: " + file); }
         File.Copy(file, Path.Join(appDir, name));
     }
-    string[] std = Path.Glob(source, prefix + "std-*" + suffix);
-    if (std.Length != 1) { throw new Exception("runtime requires one matching shared Rust std: " + source); }
-    File.Copy(std[0], Path.Join(appDir, Path.GetFileName(std[0])));
 }

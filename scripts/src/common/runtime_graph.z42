@@ -142,7 +142,6 @@ Process _componentPlatformCargo(string verb, string root, string rid, string pro
     if (profile == "release") { p = p.Arg("--release"); }
     string flags = "-C prefer-dynamic=no";
     if (shared) {
-        flags = "-C prefer-dynamic -C rpath";
         if (rid.StartsWith("ios") || rid.StartsWith("macos-")) { flags = flags + " -C link-arg=-Wl,-rpath,@loader_path"; }
         else if (!rid.StartsWith("windows-")) { flags = flags + " -C link-arg=-Wl,-rpath,$ORIGIN"; }
         p = p.Env("CARGO_PROFILE_RELEASE_LTO", "false");

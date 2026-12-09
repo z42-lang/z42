@@ -29,37 +29,9 @@ int _testCargoArtifactInputs() {
         bool rejected = false;
         try { _cargoRecordedSearchPaths(work); } catch (Exception e) { rejected = true; }
         if (!rejected) { throw new Exception("cargo-artifacts: empty artifact graph accepted"); }
-        _testStagedStdInputs(work);
     } finally { Directory.Delete(work, true); }
-    Console.WriteLine("  PASS Cargo artifact paths and producer-owned Rust std");
+    Console.WriteLine("  PASS Cargo artifact paths");
     return 0;
-}
-
-void _testStagedStdInputs(string work) {
-    string source = Path.Join(work, "producer");
-    string dest = Path.Join(work, "consumer");
-    Directory.Create(source); Directory.Create(dest);
-    string pattern = _componentStdPattern();
-    string name = pattern.Replace("*", "producer");
-    string stale = Path.Join(dest, pattern.Replace("*", "obsolete"));
-    File.WriteAllText(Path.Join(source, name), "producer std");
-    File.WriteAllText(stale, "obsolete std");
-    _componentCopyStagedStd(source, dest);
-    if (File.Exists(stale) || File.ReadAllText(Path.Join(dest, name)) != "producer std") {
-        throw new Exception("cargo-artifacts: producer std was replaced by local rustup or stale std survived");
-    }
-    File.Delete(Path.Join(source, name));
-    bool rejected = false;
-    try { _componentCopyStagedStd(source, dest); } catch (Exception e) { rejected = true; }
-    if (!rejected) { throw new Exception("cargo-artifacts: missing producer std accepted"); }
-    File.WriteAllText(Path.Join(source, name), "producer std");
-    File.WriteAllText(Path.Join(source, pattern.Replace("*", "conflict")), "conflicting std");
-    rejected = false;
-    try { _componentCopyStagedStd(source, dest); } catch (Exception e) { rejected = true; }
-    if (!rejected) { throw new Exception("cargo-artifacts: ambiguous producer std accepted"); }
-    if (File.ReadAllText(Path.Join(dest, name)) != "producer std") {
-        throw new Exception("cargo-artifacts: rejected copy changed destination");
-    }
 }
 
 void _testHostToolVm() {

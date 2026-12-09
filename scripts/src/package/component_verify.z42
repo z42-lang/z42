@@ -20,15 +20,14 @@ string _componentTestExecutable(string root, string profile) {
     return File.ReadAllText(Path.Join(_componentCargoOut(root, profile), "component-test-executable.txt")).Trim();
 }
 int _componentCompileProbe(string root, string pkg, string profile, string work) {
-    string std = _cmdOut("rustc", new string[]{ "--print", "target-libdir" });
     string cargo = _componentCargoOut(root, profile);
     string vm = _pkgHostVm(cargo);
     Process p = _z42cProcMode(vm, Path.Join(pkg, "libs"), _driverZpkg(root, "release"), "interp")
         .Arg("build").Arg(Path.Join(root, "src/runtime/tests/data/engine_component/engine.z42.toml"))
         .Arg("--release").Arg("--output-dir").Arg(work)
         .Env("Z42_NATIVE_PATH", cargo)
-        .Env("DYLD_LIBRARY_PATH", cargo + ":" + std).Env("LD_LIBRARY_PATH", cargo + ":" + std);
-    if (Platform.IsWindows()) { p = p.Env("PATH", cargo + ";" + std + ";" + Environment.GetEnvironmentVariable("PATH", "")); }
+        .Env("DYLD_LIBRARY_PATH", cargo).Env("LD_LIBRARY_PATH", cargo);
+    if (Platform.IsWindows()) { p = p.Env("PATH", cargo + ";" + Environment.GetEnvironmentVariable("PATH", "")); }
     return _exec(p);
 }
 int _componentVerify(string root, string pkg, string profile) {

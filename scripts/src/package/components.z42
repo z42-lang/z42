@@ -39,7 +39,7 @@ int _packageDynamicRuntime(string rid, string profile, bool noBuild, bool verify
 // （嵌入者直接链接组件而非 dlopen，见统一 z42.h 的组件及 native 登记协议）；
 // SDK 运行已链接的 z42vm，不分发供嵌入者链接的导入库。
 void _componentInstallLibraries(string cargo, string pkg, bool importLibs = false) {
-    // R1 统一复制器入口：动态闭包（可选 import lib）+ 恰好一份共享 std。
+    // R1 统一复制器入口：动态闭包（纯 cdylib，可选 Windows import lib）。
     string rid = _detectHostRid();
     _RtCopy[] closure = _rtResolveClosure(_root(), rid, cargo);
     _rtExecuteCopies(closure, pkg, true);
@@ -49,10 +49,9 @@ void _componentInstallLibraries(string cargo, string pkg, bool importLibs = fals
             _componentCopyRequired(Path.Join(cargo, il), Path.Join(Path.Join(pkg, "native"), il));
         }
     }
-    _componentCopyStagedStd(cargo, Path.Join(pkg, "native"));
 }
 
-// 移动端（iOS / Android）的动态组件，连同目标 triple 对应的那份共享 std。
+// 移动端（iOS / Android）的动态组件（纯 cdylib，不分发共享 std）。
 void _componentInstallPlatform(string root, string native, string rid, string profile) {
     string cargo = _componentPlatformOut(root, rid, profile, true);
     foreach (var stem in _rtStems(_root(), rid)) {
@@ -60,7 +59,6 @@ void _componentInstallPlatform(string root, string native, string rid, string pr
         string name = _componentLibrary(stem, rid);
         _componentCopyRequired(Path.Join(cargo, name), Path.Join(native, name));
     }
-    _componentCopyStagedStd(cargo, native, _ridToCargo(rid));
 }
 
 void _componentCopyStaticLibraries(string root, string native, string rid, string profile) {

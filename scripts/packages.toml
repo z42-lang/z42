@@ -185,7 +185,6 @@ rid_class = "desktop"
 components = ["host", "jit", "profiler", "compression", "crypto"]
 forms = ["dynamic", "static"]
 headers = true
-std = "shared"
 import_libs = true
 
 [runtime.pack.desktop_dynamic]     # z42-runtime-<v>-<rid>-dynamic
@@ -193,7 +192,6 @@ rid_class = "desktop"
 components = ["host", "jit", "profiler", "compression", "crypto"]
 forms = ["dynamic"]
 headers = true
-std = "shared"
 import_libs = true
 
 [runtime.pack.ios]
@@ -201,14 +199,12 @@ rid_class = "ios"
 components = ["host", "profiler", "compression", "crypto"]
 forms = ["static", "framework"]
 headers = true
-std = "framework-alias"
 
 [runtime.pack.android]
 rid_class = "android"
 components = ["host", "jit", "profiler", "compression", "crypto"]
 forms = ["dynamic", "static"]
 headers = true
-std = "shared"
 
 [runtime.pack.wasm]
 rid_class = "wasm"

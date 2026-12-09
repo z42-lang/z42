@@ -81,8 +81,6 @@ void _rtEmitRuntimeManifest(string pkgDir, string rid, string profile, string ve
         if (File.Exists(Path.Join(native, "include/" + h))) { headers.Add("native/include/" + h); }
     }
     if (headers.Count > 0) { l.Add("headers = [" + _rtQuoteJoin(headers) + "]"); }
-    string[] std = Path.Glob(native, _stdPatternForRid(rid));
-    if (std.Length == 1) { l.Add("std = \"native/" + Path.GetFileName(std[0]) + "\""); }
     List<string> importLibs = new List<string>();
     if (rid.StartsWith("windows-")) {
         foreach (var stem in new string[]{ "z42", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
