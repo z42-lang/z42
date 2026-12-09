@@ -290,31 +290,53 @@ JsonValue _compileBundleCases(string root, _CorpusCase[] sel, string bundleDir) 
         }
     }
 
+    // 按库分组：每库只起一次 `z42b test <lib> --name u1,u2,... --release --build-only --reuse-parent --format json`，
+    // 复用到已加载的 z42c 编译器与父包，消除百余次冷 VM 启动；各库按 `_regenJobs()` 波次并行。
+    List<string> unitLibs = new List<string>();
+    var libIdxs = new Dictionary<string, List<int>>();
+    for (int ui = 0; ui < unitIdx.Count; ui = ui + 1) {
+        int idx = unitIdx[ui];
+        string lib = sel[idx].lib;
+        if (!libIdxs.ContainsKey(lib)) {
+            unitLibs.Add(lib);
+            libIdxs[lib] = new List<int>();
+        }
+        libIdxs[lib].Add(idx);
+    }
+
     int jobs = _regenJobs();
     int k = 0;
-    while (k < unitIdx.Count) {
+    while (k < unitLibs.Count) {
         int bsz = jobs;
-        if (k + bsz > unitIdx.Count) { bsz = unitIdx.Count - k; }
+        if (k + bsz > unitLibs.Count) { bsz = unitLibs.Count - k; }
         ProcessHandle[] hs = new ProcessHandle[bsz];
         for (int b = 0; b < bsz; b = b + 1) {
-            hs[b] = _bundleUnitBuildProc(root, sel[unitIdx[k + b]]).Spawn();
+            string lib = unitLibs[k + b];
+            int[] idxs = libIdxs[lib].ToArray();
+            string[] leaves = new string[idxs.Length];
+            for (int li = 0; li < idxs.Length; li = li + 1) { leaves[li] = sel[idxs[li]].leaf; }
+            hs[b] = _bundleLibBuildProc(root, lib, leaves).Spawn();
         }
         for (int b = 0; b < bsz; b = b + 1) {
-            int idx = unitIdx[k + b];
-            _CorpusCase c = sel[idx];
-            string safe = _bundleSafeName(c.name);
+            int[] idxs = libIdxs[unitLibs[k + b]].ToArray();
             ProcessResult r = hs[b].Wait();
-            JsonValue entry = null;
-            if (r.ExitCode == 0 && _copyBundleUnitFromJson(r.Stdout, safe, bundleDir)) {
-                entry = _bundleCaseJson(c.name, safe + ".zpkg", null, null, _caseRequires(c));
+            bool[] ok = _copyBundleLibUnitsFromJson(r.Stdout, sel, idxs, bundleDir);
+            bool anyLibFail = false;
+            for (int li = 0; li < idxs.Length; li = li + 1) {
+                int idx = idxs[li];
+                _CorpusCase c = sel[idx];
+                if (ok[li]) {
+                    entries[idx] = _bundleCaseJson(c.name, _bundleSafeName(c.name) + ".zpkg", null, null, _caseRequires(c));
+                } else {
+                    failed = true;
+                    anyLibFail = true;
+                    ConsoleError.WriteLine("  ✗ " + c.kind + " " + c.name);
+                }
             }
-            if (entry == null) {
+            if (anyLibFail || r.ExitCode != 0) {
                 failed = true;
-                ConsoleError.WriteLine("  ✗ " + c.kind + " " + c.name);
                 if (r.Stdout.Length > 0) { ConsoleError.Write(r.Stdout); }
                 if (r.Stderr.Length > 0) { ConsoleError.Write(r.Stderr); }
-            } else {
-                entries[idx] = entry;
             }
         }
         k = k + bsz;

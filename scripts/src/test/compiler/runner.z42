@@ -1,6 +1,7 @@
 // `test compiler`：产物存在性、独立测试工程、CLI 夹具与自举不动点的编排。
 namespace Z42Xtask;
 
+using Std.Collections;
 using Std.IO;
 using Std.Time;
 
@@ -33,7 +34,8 @@ int _testCompiler(bool noBuild) {
     return __rc;
 }
 
-// 独立工程的选择使用同一份 ManifestLocator；产物使用工程自己的 BuildLayout 与 project.name。
+// 独立工程的选择使用同一份 ManifestLocator；直接委派 `z42b test <toml> --release` 单进程构建并跑反射测试，
+// 各独立测试工程产物根互不相交，按 `_regenJobs()` 波次并行执行并按确定序汇总输出。
 int _testCompilerUnits(string root, string profile, string[] members) {
     string flat = _libsDir(root);
     string vm = _builtVm(root, "release");
@@ -43,8 +45,8 @@ int _testCompilerUnits(string root, string profile, string[] members) {
     if (bc != 0) { return bc; }
     _selfcheckCompilerProjects(root, vm, flat, driverZpkg, builderZpkg);
 
-    int failed = 0;
-    int total = 0;
+    List<string> labels = new List<string>();
+    List<string> tomls = new List<string>();
     foreach (var member in members) {
         string testsDir = Path.Join(root, "src/compiler/" + member + "/tests");
         if (!Directory.Exists(testsDir)) { continue; }
@@ -53,12 +55,31 @@ int _testCompilerUnits(string root, string profile, string[] members) {
             if (!Directory.Exists(unitDir)) { continue; }
             string toml = _findManifest(unitDir).ManifestPath;
             if (toml.Length == 0) { continue; }
-            total = total + 1;
-            Console.WriteLine("\n── z42c test: " + member + " / " + unit + " ──");
-            if (_runCompilerTestProject(root, vm, flat, driverZpkg, builderZpkg, toml) != 0) {
-                failed = failed + 1;
-            }
+            labels.Add(member + " / " + unit);
+            tomls.Add(toml);
         }
+    }
+
+    int total = tomls.Count;
+    int failed = 0;
+    int jobs = _regenJobs();
+    int k = 0;
+    while (k < total) {
+        int bsz = jobs;
+        if (k + bsz > total) { bsz = total - k; }
+        ProcessHandle[] hs = new ProcessHandle[bsz];
+        for (int b = 0; b < bsz; b = b + 1) {
+            hs[b] = _compilerTestProjectProc(vm, flat, builderZpkg, tomls[k + b])
+                .Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Spawn();
+        }
+        for (int b = 0; b < bsz; b = b + 1) {
+            ProcessResult r = hs[b].Wait();
+            Console.WriteLine("\n── z42c test: " + labels[k + b] + " ──");
+            if (r.Stdout.Length > 0) { Console.Write(r.Stdout); }
+            if (r.Stderr.Length > 0) { ConsoleError.Write(r.Stderr); }
+            if (r.ExitCode != 0) { failed = failed + 1; }
+        }
+        k = k + bsz;
     }
     Console.WriteLine("");
     if (failed > 0) {
@@ -69,19 +90,14 @@ int _testCompilerUnits(string root, string profile, string[] members) {
     return 0;
 }
 
-int _runCompilerTestProject(string root, string vm, string flat, string driverZpkg, string builderZpkg, string toml) {
-    // 单元按名声明的编译器包从本树 driver 目录解析，Z42_LIBS 只提供 stdlib。
-    ProcessResult build = _z42cProc(vm, flat, driverZpkg)
-        .Arg("build").Arg(toml).Arg("--release")
-        .Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run();
-    if (build.ExitCode != 0) { return build.ExitCode; }
-    string zpkg = _toolchainZpkg(root, toml);
-    // 只认刚编的工程主产物；旧包和 colocated 依赖均不能代替缺失的测试包。
-    if (!File.Exists(zpkg)) {
-        ConsoleError.WriteLine("  ✗ no test zpkg produced at " + zpkg);
-        return 1;
-    }
+Process _compilerTestProjectProc(string vm, string flat, string builderZpkg, string toml) {
+    // 单次委派 `z42b test <toml> --release`：编译期通过 Z42_LIBS 开发树档解析本树编译器包，
+    // 运行期通过 _z42bProc 挂的 probing 加载各编译器成员 dist，且只执行工程清单声明的主产物。
     return _z42bProc(vm, flat).Arg("--mode").Arg(_z42cMode()).Arg(builderZpkg)
-        .Arg("--").Arg("test").Arg(zpkg)
+        .Arg("--").Arg("test").Arg(toml).Arg("--release");
+}
+
+int _runCompilerTestProject(string root, string vm, string flat, string driverZpkg, string builderZpkg, string toml) {
+    return _compilerTestProjectProc(vm, flat, builderZpkg, toml)
         .Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
 }
