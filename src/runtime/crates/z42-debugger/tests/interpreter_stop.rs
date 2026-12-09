@@ -2,7 +2,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::time::Duration;
-use z42::components::abi::{register_static_component, DEBUGGER_COMPONENT, INTERP_COMPONENT};
+use z42::components::abi::{register_static_component, DEBUGGER_COMPONENT};
 use z42::components::bridge::{debugger_backend, prepare_debugger, VmContext};
 use z42::host::{DebugRegisterValue, DebugStopReason, LoadOptions, LoadedProgram, StepMode};
 use z42::metadata::{Function, Module};
@@ -44,7 +44,7 @@ fn stop_registers_are_bounded_owned_and_captured_before_execution() {
         let core = owner.core_arc();
         let worker = scope.spawn(move || {
             let vm = VmContext::new_with_core(core);
-            z42_interp::run_returning(&vm, &module, &module.functions[0], &[]).unwrap()
+            z42::components::bridge::test_interp_run_returning(&vm, &module, &module.functions[0], &[]).unwrap()
         });
         let before = session.wait_for_stop(TIMEOUT).unwrap();
         assert_eq!(before.stack()[0].line, 10);
@@ -85,7 +85,7 @@ fn pause_all_holds_existing_stops_and_threads_that_enter_later() {
     let (done, results) = std::sync::mpsc::channel();
     let run = |core| {
         let vm = VmContext::new_with_core(core);
-        let value = z42_interp::run_returning(&vm, &module, &module.functions[0], &[]).unwrap();
+        let value = z42::components::bridge::test_interp_run_returning(&vm, &module, &module.functions[0], &[]).unwrap();
         done.send(value).unwrap();
     };
 
@@ -139,7 +139,7 @@ fn disconnect_releases_a_worker_from_pause_all() {
         let core = owner.core_arc();
         let worker = scope.spawn(move || {
             let vm = VmContext::new_with_core(core);
-            z42_interp::run_returning(&vm, &module, &module.functions[0], &[]).unwrap()
+            z42::components::bridge::test_interp_run_returning(&vm, &module, &module.functions[0], &[]).unwrap()
         });
         let stop = session.wait_for_stop(TIMEOUT).unwrap();
         assert_eq!(stop.reason(), DebugStopReason::PauseAll);
@@ -168,7 +168,7 @@ fn thread_pause_only_stops_the_selected_interpreter_context() {
             scope.spawn(move || {
                 let vm = VmContext::new_with_core(core);
                 let result =
-                    z42_interp::run_returning(&vm, module, &module.functions[0], &[]).unwrap();
+                    z42::components::bridge::test_interp_run_returning(&vm, module, &module.functions[0], &[]).unwrap();
                 done.send(result).unwrap();
             });
         }
@@ -205,7 +205,7 @@ fn thread_pause_only_stops_the_selected_interpreter_context() {
 fn interpreter_runs_in_a_debugger_capable_build_without_a_session() {
     let vm = VmContext::new();
     let module = demo_module();
-    let result = z42_interp::run_returning(&vm, &module, &module.functions[0], &[]).unwrap();
+    let result = z42::components::bridge::test_interp_run_returning(&vm, &module, &module.functions[0], &[]).unwrap();
     assert_eq!(result, Some(Value::I64(42)));
 }
 
@@ -243,7 +243,7 @@ fn source_breakpoints_stop_before_instruction_and_terminator_and_allow_gc() {
         let core = owner.core_arc();
         let worker = scope.spawn(move || {
             let vm = VmContext::new_with_core(core);
-            z42_interp::run_returning(&vm, &module, &module.functions[0], &[]).unwrap()
+            z42::components::bridge::test_interp_run_returning(&vm, &module, &module.functions[0], &[]).unwrap()
         });
 
         for line in [10, 11] {
@@ -279,7 +279,7 @@ fn dropping_session_resumes_all_workers_and_disarms_later_breakpoints() {
                 let module = &module;
                 scope.spawn(move || {
                     let vm = VmContext::new_with_core(core);
-                    z42_interp::run_returning(&vm, module, &module.functions[0], &[]).unwrap()
+                    z42::components::bridge::test_interp_run_returning(&vm, module, &module.functions[0], &[]).unwrap()
                 })
             })
             .collect();
@@ -341,7 +341,7 @@ fn steps_into_out_of_and_over_calls() {
         let worker = scope.spawn(move || {
             let vm = VmContext::new_with_core(core);
             let module = vm.module().unwrap();
-            let result = z42_interp::run_returning(&vm, module, &module.functions[0], &[]).unwrap();
+            let result = z42::components::bridge::test_interp_run_returning(&vm, module, &module.functions[0], &[]).unwrap();
             done.send(result).unwrap();
         });
         for (line, depth, mode) in [
@@ -392,7 +392,7 @@ fn pause_requests_coalesce_and_stop_unsymbolicated_execution() {
             scope.spawn(move || {
                 let vm = VmContext::new_with_core(core);
                 let result =
-                    z42_interp::run_returning(&vm, module, &module.functions[0], &[]).unwrap();
+                    z42::components::bridge::test_interp_run_returning(&vm, module, &module.functions[0], &[]).unwrap();
                 done.send(result).unwrap();
             });
         }
@@ -432,7 +432,7 @@ fn finished_execution_clears_the_step_before_the_next_invocation() {
             let module = demo_module();
             for _ in 0..2 {
                 let result =
-                    z42_interp::run_returning(&vm, &module, &module.functions[0], &[]).unwrap();
+                    z42::components::bridge::test_interp_run_returning(&vm, &module, &module.functions[0], &[]).unwrap();
                 done.send(result).unwrap();
             }
         });
@@ -453,8 +453,6 @@ fn register_debugger() {
     }
     static REGISTRATION: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     REGISTRATION.get_or_init(|| unsafe {
-        register_static_component(INTERP_COMPONENT, z42_interp::component::z42_interp_init)
-            .unwrap();
         register_static_component(
             DEBUGGER_COMPONENT,
             z42_debugger::component::z42_debugger_init,

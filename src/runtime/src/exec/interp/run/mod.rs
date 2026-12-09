@@ -1,17 +1,17 @@
 //! Function entry, activation lifetime, instruction loop and exception unwinding.
 mod entry;
-pub(in crate::interp) mod exec_support;
+pub(in crate::exec::interp) mod exec_support;
 mod exec_body_cold;
 
 use super::frame::Frame;
 use super::ops::{self, exec_instr};
 use crate::metadata::{Function, Module};
 use crate::{zpkg::{BranchTargets, Terminator}, object::Value};
-use crate::components::bridge::VmContext;
+use crate::vm::VmContext;
 use anyhow::{bail, Context, Result};
 use crate::exec::outcome::ExecOutcome;
 use exec_body_cold::{callee_threw, copy_in_ref_param, label_target, locate_error, throw_here, Unwind};
-pub use entry::{run, run_returning, run_outcome, init_static_fields, run_with_static_init};
+pub use entry::{run, run_returning};
 pub(crate) use exec_support::{exec_function, exec_function_with_type_args, exec_function_from_regs, exec_function_from_receiver_regs};
 use exec_support::{enter_frame, try_osr, run_ref_writebacks, fire_exception_thrown, fire_exception_caught, find_handler};
 
@@ -49,7 +49,7 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
     // therefore reach a safepoint) is deliberately below.
     crate::threads::safepoint::check_safepoint(ctx);
     #[cfg(feature = "debugger-hooks")]
-    let debugger = crate::components::bridge::debugger_activation(ctx);
+    let debugger = crate::exec::engine::debugger_activation(ctx);
 
     // perf-lazy-resolve-tokens : populate this function's per-site dispatch caches
     // on first execution. `resolve_module` (host::LoadedProgram::run_entry) only walks the *entry* module; lazily
@@ -68,7 +68,7 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
         // defer-class-initialization (T3): `resolve_function_tokens` 内部会在发布
         // `resolved` 之前排空「静态字段所属类」队列并跑完它们的初始化器，
         // 所以这里不需要再排空一次（放在那里才对并发安全，见 resolver.rs 的注释）。
-        crate::components::bridge::resolve_function_tokens(func, module, ctx);
+        crate::metadata::resolve::resolve_function_tokens(func, module, &ctx.resolve_services());
     }
 
     #[cfg(feature = "debugger-hooks")]
@@ -96,8 +96,8 @@ fn execute_blocks<const DEBUG: bool>(
     func: &Function,
     frame: &mut Frame,
     #[cfg(feature = "debugger-hooks")] debugger: Option<(
-        &dyn crate::components::bridge::DebuggerBackend,
-        crate::components::bridge::DebugThread,
+        &dyn crate::exec::engine::DebuggerBackend,
+        crate::exec::engine::DebugThread,
     )>,
 ) -> Result<ExecOutcome> {
     // The resolved metadata is fixed for this activation.
@@ -122,7 +122,7 @@ fn execute_blocks<const DEBUG: bool>(
             #[cfg(feature = "debugger-hooks")]
             if DEBUG {
                 let (backend, thread) = debugger.expect("debug execution requires an attached backend");
-                crate::components::bridge::probe_debugger(ctx, backend, thread, func, &frame.regs, block_idx as u32, instr_idx as u32);
+                crate::exec::engine::probe_debugger(ctx, backend, thread, func, &frame.regs, block_idx as u32, instr_idx as u32);
             }
             // exec_instr returns:
             //   Ok(None)       — normal instruction completion
@@ -176,7 +176,7 @@ fn execute_blocks<const DEBUG: bool>(
         #[cfg(feature = "debugger-hooks")]
         if DEBUG {
             let (backend, thread) = debugger.expect("debug execution requires an attached backend");
-            crate::components::bridge::probe_debugger(ctx, backend, thread, func, &frame.regs, block_idx as u32, n_instr as u32);
+            crate::exec::engine::probe_debugger(ctx, backend, thread, func, &frame.regs, block_idx as u32, n_instr as u32);
         }
         match &block.terminator {
             Terminator::Ret { reg: None }      => {

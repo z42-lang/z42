@@ -30,9 +30,6 @@ VM 装配调试组件后，解释器在进入函数时选择带停点的执行�
 
 ```sh
 cargo build -p z42-debugger --lib
-cargo z42-dyn -p z42-interp --no-default-features \
-  --features z42-interp/shared-core,z42-interp/debugger-hooks --lib
 Z42_TEST_DYNAMIC_DEBUGGER=1 Z42_NATIVE_PATH="$(realpath ../../artifacts/build/runtime/debug)" \
-  cargo z42-test-dyn -p z42-debugger --features z42-interp/shared-core \
-  --test interpreter_stop
+  cargo test -p z42-debugger --test interpreter_stop
 ```

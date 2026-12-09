@@ -297,6 +297,29 @@ impl VmContext {
         });
     }
 
+    #[cfg(feature = "interp")]
+    pub(crate) fn emit_exception_thrown(&self, build: impl FnOnce() -> (String, String)) {
+        crate::diagnostics::emit_exception_thrown(self, build);
+    }
+
+    #[cfg(feature = "interp")]
+    pub(crate) fn emit_exception_caught(&self, build: impl FnOnce() -> (String, u32)) {
+        crate::diagnostics::emit_runtime_event(self, || {
+            let (class, frames_unwound) = build();
+            crate::diagnostics::RuntimeEvent::ExceptionCaught { class, frames_unwound }
+        });
+    }
+
+    #[cfg(all(feature = "interp", feature = "native-interop"))]
+    pub(crate) fn emit_native_call_entered(&self, module: &str, type_name: &str, symbol: &str) {
+        crate::diagnostics::emit_runtime_event(self, || {
+            crate::diagnostics::RuntimeEvent::NativeCallEntered {
+                module: module.to_string(),
+                symbol: format!("{type_name}::{symbol}"),
+            }
+        });
+    }
+
     /// The minimal resolution view handed to `metadata::resolve` — the
     /// composition layer owns the adaptation, resolution never sees the VM.
     #[inline]

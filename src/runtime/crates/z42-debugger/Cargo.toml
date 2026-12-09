@@ -12,5 +12,4 @@ z42-abi = { path = "../z42-abi" }
 z42-zpkg = { path = "../z42-zpkg" }
 
 [dev-dependencies]
-z42 = { path = "../..", default-features = false, features = ["debugger-hooks", "component-loading"] }
-z42-interp = { path = "../z42-interp", features = ["debugger-hooks"] }
+z42 = { path = "../..", default-features = false, features = ["interp", "debugger-hooks", "component-loading"] }

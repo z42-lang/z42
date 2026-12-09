@@ -42,19 +42,20 @@ int _testPackagesInstall() {
     File.WriteAllText(Path.Join(fakeCargoOut, stdName), "producer std");
     string vmName = Platform.IsWindows() ? "z42vm.exe" : "z42vm";
     File.WriteAllText(Path.Join(fakeCargoOut, vmName), "fake-z42vm-binary");
-    foreach (var stem in new string[]{ "z42", "z42_interp", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
+    foreach (var stem in new string[]{ "z42", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
         File.WriteAllText(Path.Join(fakeCargoOut, _componentLibrary(stem)), "fake-" + stem);
     }
     Directory.Create(Path.GetDirectoryName(_componentStaticArchive(root, fakeCargoOut)));
     File.WriteAllText(_componentStaticArchive(root, fakeCargoOut), "fake-static-lib");
     string staticDir = Path.GetDirectoryName(Path.GetDirectoryName(_componentStaticArchive(root, fakeCargoOut)));
-    foreach (var stem in new string[]{ "z42_interp", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
+    File.WriteAllText(Path.Join(staticDir, "z42-link.txt"), "link-z42");
+    foreach (var stem in new string[]{ "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
         File.WriteAllText(Path.Join(staticDir, _componentStaticName(stem, _detectHostRid())), "static-" + stem);
         File.WriteAllText(Path.Join(staticDir, stem + "-link.txt"), "link-" + stem);
     }
     File.WriteAllText(Path.Join(fakeCargoOut, "libz42.a"), "fake-static-lib");
     File.WriteAllText(Path.Join(fakeCargoOut, "z42.dll.lib"), "fake-import-lib");
-    foreach (var stem in new string[]{ "z42_interp", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
+    foreach (var stem in new string[]{ "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
         File.WriteAllText(Path.Join(fakeCargoOut, stem + ".dll.lib"), "fake-import-lib");
     }
     File.WriteAllText(Path.Join(fakeCargoOut, "libz42_compression.a"), "must-be-excluded");
@@ -88,13 +89,14 @@ int _testPackagesInstall() {
     // Runtime installer includes the complete closure, final static archive and canonical headers.
     string staticName = Platform.IsWindows() ? "z42.lib" : "libz42.a";
     _gateAssert(File.ReadAllText(Path.Join(pkgDir, "native/" + staticName)) == "fake-static-lib", "runtime static archive");
-    foreach (var stem in new string[]{ "z42", "z42_interp", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
+    _gateAssert(!File.Exists(Path.Join(pkgDir, "native/z42-link.txt")), "runtime link.txt not shipped z42");
+    foreach (var stem in new string[]{ "z42", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
         _gateAssert(File.ReadAllText(Path.Join(pkgDir, "native/" + _componentLibrary(stem))) == "fake-" + stem, "runtime component " + stem);
         if (Platform.IsWindows()) {
             _gateAssert(File.ReadAllText(Path.Join(pkgDir, "native/" + stem + ".dll.lib")) == "fake-import-lib", "runtime import lib " + stem);
         }
     }
-    foreach (var stem in new string[]{ "z42_interp", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
+    foreach (var stem in new string[]{ "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
         _gateAssert(File.ReadAllText(Path.Join(pkgDir, "native/" + _componentStaticName(stem, _detectHostRid()))) == "static-" + stem, "runtime static " + stem);
         // link.txt 不再随包：flags 进包内 manifest.toml（manifest 的生成在包 builder，不经本自检的裸 install）。
         _gateAssert(!File.Exists(Path.Join(pkgDir, "native/" + stem + "-link.txt")), "runtime link.txt not shipped " + stem);

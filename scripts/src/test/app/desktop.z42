@@ -61,7 +61,7 @@ public class DesktopBackend : IPlatformBackend, ITestRunnerBackend {
             string staticDir = Path.GetDirectoryName(Path.GetDirectoryName(libA));
             _DesktopLeg leg = this._runLeg(root, outDir, fixtures, "r1_r7", "",
                 Path.Join(root, "src/runtime/include"), libA, "", _libsDir(root),
-                Platform.IsWindows() ? _rtLinkFlags(staticDir, "z42_interp") : "", staticDir);
+                Platform.IsWindows() ? _rtLinkFlags(staticDir, "z42") : "", staticDir);
             this._writeJUnit(root, leg.cases);
             return leg.rc;
         }
@@ -74,7 +74,7 @@ public class DesktopBackend : IPlatformBackend, ITestRunnerBackend {
         string winLinkFlags = "";
         if (Platform.IsWindows()) {
             TomlValue rtManifest = TomlValue.Parse(File.ReadAllText(Path.Join(rt, "manifest.toml")));
-            winLinkFlags = rtManifest.Get("components").Get("z42_interp").Get("link_flags").AsString();
+            winLinkFlags = rtManifest.Get("components").Get("z42").Get("link_flags").AsString();
         }
         _DesktopLeg st = this._runLeg(root, outDir, fixtures, "r1_r7_pkg_static", "static.",
             inc, staticLib, "", libs, winLinkFlags, nat);

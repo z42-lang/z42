@@ -102,7 +102,7 @@ public class ProjectHooks : BuildHooks {
         if (!ctx.Exists(Path.Join(cargo, "libz42.dylib"))) { cargo = Path.Join(Path.GetDirectoryName(cargo), "release"); }
         string dylib = Path.Join(cargo, "libz42.dylib");
         if (ctx.Exists(dylib)) {
-            foreach (var name in new string[]{ "libz42.dylib", "libz42_interp.dylib", "libz42_jit.dylib", "libz42_compression.dylib", "libz42_crypto.dylib" }) {
+            foreach (var name in new string[]{ "libz42.dylib", "libz42_jit.dylib", "libz42_compression.dylib", "libz42_crypto.dylib" }) {
                 File.Copy(Path.Join(cargo, name), Path.Join(ctx.Dirs.Intermediate, name));
             }
             foreach (var std in Path.Glob(cargo, "libstd-*.dylib")) {

@@ -51,7 +51,7 @@ fn module_with_single_instr(name: &str, instr: Instruction) -> Module {
 fn run(module: &Module) -> anyhow::Result<()> {
     let ctx = VmContext::new();
     let func = &module.functions[0];
-    z42_interp::interp::run(&ctx, module, func, &[] as &[Value])
+    z42::components::bridge::test_interp_run(&ctx, module, func, &[] as &[Value])
 }
 
 fn assert_trap_with(err: anyhow::Error, fragment: &str) {

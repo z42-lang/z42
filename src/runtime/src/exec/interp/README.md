@@ -42,5 +42,5 @@
 
 ## 关联文档
 
-- [解释器与 JIT 语义](../../../../../../docs/internals/src/runtime/interp-jit-semantics.md)
-- [超级指令融合](../../../../../../docs/internals/src/runtime/superinstr-fusion.md)
+- [解释器与 JIT 语义](../../../../../docs/internals/src/runtime/interp-jit-semantics.md)
+- [超级指令融合](../../../../../docs/internals/src/runtime/superinstr-fusion.md)

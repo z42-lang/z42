@@ -15,7 +15,7 @@
 use crate::exec::exception::make_stdlib_exception;
 use crate::metadata::Module;
 use crate::object::Value;
-use crate::components::bridge::VmContext;
+use crate::vm::VmContext;
 use anyhow::{bail, Result};
 
 use super::Frame;
@@ -38,10 +38,7 @@ pub(super) fn ffi_call(
     // Increment fires BEFORE dispatch so even failing calls (unknown type /
     // marshal error) are counted — they still represent FFI traffic.
     ctx.counters().native_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    crate::diagnostics::emit_runtime_event(ctx, || crate::diagnostics::RuntimeEvent::NativeCallEntered {
-        module: module_name.to_string(),
-        symbol: format!("{type_name}::{symbol}"),
-    });
+    ctx.emit_native_call_entered(module_name, type_name, symbol);
 
     let result = match (crate::exec::native::services(ctx)?.call)(
         ctx, module_name, type_name, symbol, &frame.regs, args,

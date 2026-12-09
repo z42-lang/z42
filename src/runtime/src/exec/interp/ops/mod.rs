@@ -27,10 +27,10 @@ use anyhow::{bail, Result};
 /// Collect register values into a Vec.
 /// Argument list for a builtin / indirect call. Inline up to [`INLINE_ARGS`]
 /// values — nearly every call — so the per-call heap allocation is gone.
-pub(in crate::interp) type ArgVec = smallvec::SmallVec<[Value; INLINE_ARGS]>;
-pub(in crate::interp) const INLINE_ARGS: usize = 6;
+pub(in crate::exec::interp) type ArgVec = smallvec::SmallVec<[Value; INLINE_ARGS]>;
+pub(in crate::exec::interp) const INLINE_ARGS: usize = 6;
 
-pub(in crate::interp) fn collect_args(regs: &[Value], reg_indices: &[u32]) -> Result<ArgVec> {
+pub(in crate::exec::interp) fn collect_args(regs: &[Value], reg_indices: &[u32]) -> Result<ArgVec> {
     reg_indices.iter()
         .map(|&r| regs.get(r as usize).cloned().ok_or_else(|| anyhow::anyhow!("undefined register %{r}")))
         .collect()
@@ -38,7 +38,7 @@ pub(in crate::interp) fn collect_args(regs: &[Value], reg_indices: &[u32]) -> Re
 
 
 /// Extract a bool from a register.
-pub(in crate::interp) fn bool_val(regs: &[Value], reg: u32) -> Result<bool> {
+pub(in crate::exec::interp) fn bool_val(regs: &[Value], reg: u32) -> Result<bool> {
     match regs.get(reg as usize) {
         Some(Value::Bool(b)) => Ok(*b),
         Some(other) => bail!("expected bool in register %{reg}, got {:?}", other),
@@ -51,7 +51,7 @@ pub(in crate::interp) fn bool_val(regs: &[Value], reg: u32) -> Result<bool> {
 /// converge-vm-arith-semantics (H3): register fetch stays here (the
 /// "undefined register" error is interp-model-specific); the scalar rule +
 /// type-mismatch is [`crate::exec::ops::scalar::int_binop`], shared with the JIT helper.
-pub(in crate::interp) fn int_binop(
+pub(in crate::exec::interp) fn int_binop(
     regs: &[Value],
     a: u32,
     b: u32,
@@ -65,7 +65,7 @@ pub(in crate::interp) fn int_binop(
 
 /// Integer-only binary operation (bitwise/shift). Rejects floats.
 /// Scalar rule shared via [`crate::exec::ops::scalar::int_bitop`] (see `int_binop`).
-pub(in crate::interp) fn int_bitop(
+pub(in crate::exec::interp) fn int_bitop(
     regs: &[Value],
     a: u32,
     b: u32,
@@ -78,7 +78,7 @@ pub(in crate::interp) fn int_bitop(
 
 /// fix-u64-semantics: [`int_binop`] 的 u64 位域对应物（静态 U64 站点的 div/rem）。
 /// 规则在 `scalar::uint_binop`（混合 I64/F64 的加宽走 u64→f64），这里只做寄存器取值。
-pub(in crate::interp) fn uint_binop(
+pub(in crate::exec::interp) fn uint_binop(
     regs: &[Value],
     a: u32,
     b: u32,
@@ -104,7 +104,7 @@ pub(in crate::interp) fn uint_binop(
 /// `exec_value`) AND the fused `CmpBr` super-instruction, so the comparison logic
 /// lives in exactly one place (no interp/fusion duplication).
 #[inline]
-pub(in crate::interp) fn eval_cmp(op: crate::metadata::CmpOp, regs: &[Value], a: u32, b: u32) -> Result<bool> {
+pub(in crate::exec::interp) fn eval_cmp(op: crate::metadata::CmpOp, regs: &[Value], a: u32, b: u32) -> Result<bool> {
     // converge-vm-arith-semantics (H3): register fetch here, comparison rule in
     // [`crate::exec::ops::scalar::eval_cmp`] (shared with JIT helper `jit_lt`/`jit_eq`/…).
     crate::exec::ops::scalar::eval_cmp(op, reg_ref(regs, a)?, reg_ref(regs, b)?)
@@ -114,7 +114,7 @@ pub(in crate::interp) fn eval_cmp(op: crate::metadata::CmpOp, regs: &[Value], a:
 /// （u64 位域；Eq/Ne 仍按位）。与 [`eval_cmp`] 同构，判据在 exec_instr 分派点 /
 /// CmpBr 融合器算好（`scalar::pair_u64`）。
 #[inline]
-pub(in crate::interp) fn eval_cmp_u64(op: crate::metadata::CmpOp, regs: &[Value], a: u32, b: u32) -> Result<bool> {
+pub(in crate::exec::interp) fn eval_cmp_u64(op: crate::metadata::CmpOp, regs: &[Value], a: u32, b: u32) -> Result<bool> {
     crate::exec::ops::scalar::eval_cmp_u64(op, reg_ref(regs, a)?, reg_ref(regs, b)?)
 }
 
@@ -136,7 +136,7 @@ fn reg_ref(regs: &[Value], r: u32) -> Result<&Value> {
 /// invariant is implied by `typed`, since `is_i64(reg_types, r)` requires
 /// `r < reg_types.len() == regs.len()`).
 #[inline]
-pub(in crate::interp) fn eval_cmp_i64(op: crate::metadata::CmpOp, regs: &[Value], a: u32, b: u32, unsigned: bool) -> bool {
+pub(in crate::exec::interp) fn eval_cmp_i64(op: crate::metadata::CmpOp, regs: &[Value], a: u32, b: u32, unsigned: bool) -> bool {
     use crate::metadata::CmpOp;
     // SAFETY: the typed super-instruction was recognized only when both
     // operands are statically integer (I8..U64, all `Value::I64`), the same
@@ -174,8 +174,8 @@ pub(in crate::interp) fn eval_cmp_i64(op: crate::metadata::CmpOp, regs: &[Value]
 /// （`OpError::into_exception`），异常类与消息逐字一致。
 #[cold]
 #[inline(never)]
-pub(in crate::interp) fn raise(
-    ctx: &crate::components::bridge::VmContext, module: &crate::metadata::Module, e: crate::exec::ops::object::OpError,
+pub(in crate::exec::interp) fn raise(
+    ctx: &crate::vm::VmContext, module: &crate::metadata::Module, e: crate::exec::ops::object::OpError,
 ) -> Result<Option<Value>> {
     e.into_exception(ctx, Some(module)).map(Some)
 }

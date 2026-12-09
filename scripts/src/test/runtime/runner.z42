@@ -31,7 +31,7 @@ Process _runtimeTestCargoFor(string verb, string targetDir) {
 string _runtimeTestTarget() { return _rtTargetDir(_root(), "tests"); }
 
 bool _runtimeBackendCrate(string name) {
-    return name == "z42-interp" || name == "z42-jit";
+    return name == "z42-jit";
 }
 
 int _verifyRuntimeBackendDependencies() {

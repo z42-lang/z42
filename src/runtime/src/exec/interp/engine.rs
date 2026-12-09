@@ -3,7 +3,7 @@ use anyhow::Result;
 use crate::exec::{args::CallArgs, outcome::ExecOutcome};
 use crate::exec::Engine;
 use crate::metadata::{Function, Module};
-use crate::components::bridge::VmContext;
+use crate::vm::VmContext;
 
 pub static ENGINE: Interpreter = Interpreter;
 pub struct Interpreter;

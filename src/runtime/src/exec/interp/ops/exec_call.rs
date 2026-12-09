@@ -9,7 +9,7 @@ use crate::metadata::dispatch::fn_by_id;
 use crate::metadata::{Function, Module};
 use crate::object::Value;
 use crate::object::tokens::FnId;
-use crate::components::bridge::VmContext;
+use crate::vm::VmContext;
 use anyhow::{bail, Result};
 use std::sync::Arc;
 

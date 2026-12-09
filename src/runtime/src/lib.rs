@@ -96,9 +96,8 @@ pub mod config;
 /// Same-build component contracts; VM management remains crate-private.
 #[doc(hidden)]
 pub mod components;
-#[cfg(test)]
-#[path = "../crates/z42-interp/src/interp/mod.rs"]
-pub mod interp;
+#[cfg(all(test, feature = "interp"))]
+pub(crate) use crate::exec::interp;
 
 #[cfg(all(feature = "shared-core", any(feature = "mimalloc-alloc", feature = "dhat-heap")))]
 compile_error!("shared-core runtime packs require the system allocator; custom allocators belong to a final static host");

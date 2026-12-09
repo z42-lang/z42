@@ -295,3 +295,59 @@ pub struct JitConfig {
     pub profile: bool,
     pub debug_promote: bool,
 }
+
+#[cfg(feature = "debugger-hooks")]
+#[inline]
+pub fn debugger_backend(ctx: &VmContext) -> Option<&dyn DebuggerBackend> {
+    ctx.core().exec().debugger.get().map(Box::as_ref)
+}
+
+#[cfg(feature = "debugger-hooks")]
+pub struct DebuggerActivation<'vm> {
+    pub backend: &'vm dyn DebuggerBackend,
+    pub thread: DebugThread,
+}
+
+#[cfg(feature = "debugger-hooks")]
+impl Drop for DebuggerActivation<'_> {
+    fn drop(&mut self) {
+        if self.thread.depth == 1 {
+            self.backend.execution_finished(self.thread.id);
+        }
+    }
+}
+
+#[cfg(feature = "debugger-hooks")]
+pub fn debugger_activation(ctx: &VmContext) -> Option<DebuggerActivation<'_>> {
+    let backend = debugger_backend(ctx).filter(|backend| backend.is_enabled())?;
+    let thread = DebugThread {
+        id: DebugThreadId(ctx.threads.debug_id),
+        depth: ctx.exec().frame_stack_depth(),
+    };
+    if thread.depth == 1 {
+        backend.execution_started(thread.id);
+    }
+    Some(DebuggerActivation { backend, thread })
+}
+
+#[cfg(feature = "debugger-hooks")]
+pub fn probe_debugger(
+    ctx: &VmContext,
+    backend: &dyn DebuggerBackend,
+    thread: DebugThread,
+    function: &crate::metadata::Function,
+    registers: &[crate::object::Value],
+    block: u32,
+    instruction: u32,
+) {
+    if let Some(reason) = backend.stop_reason(thread, function.line_table(), block, instruction) {
+        ctx.exec()
+            .set_top_frame_pc(function.linear_offset(block, instruction));
+        let snapshot = DebugSnapshot {
+            stack: ctx.exec().snapshot_call_stack(),
+            registers: DebugRegisters::capture(registers),
+        };
+        let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);
+        backend.stopped(thread, reason, snapshot);
+    }
+}
