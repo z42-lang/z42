@@ -55,8 +55,7 @@ new Box<int>().isInt()   // → true
 静态方法缺少接收者实例，类级 `typeof(T).FullName` 返回占位名 `"T"`，`default(T)` 返回 `null`。
 静态方法需要具化类型实参时，可以改用方法级类型参数，例如 `Convert<U>()`。
 
-类级 `typeof(T)` 通过 `__class_type_arg` builtin 取值，与类级 `default(T)` 共用类型实参解析逻辑。
-机制见 [internals / 泛型](https://z42-lang.github.io/z42/internals/compiler/generics.html)。
+类级 `typeof(T)` 与类级 `default(T)` 共用运行期类型实参解析逻辑（具体实现机制属内部细节，本参考页不展开）。
 
 ## `<` 的歧义消解
 
