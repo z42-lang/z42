@@ -61,14 +61,8 @@ public class WasmBackend : IPlatformBackend, ITestRunnerBackend {
         string npx = localNode ? Path.Join(nodeBin, "npx") : "npx";
         string nodeExe = localNode ? Path.Join(nodeBin, "node") : "node";
 
-        // pkg-nodejs smoke (Node path) before the heavier browser run — the
-        // self-asserting demo loads pkg-nodejs + invokes Hello.Main + checks
-        // stdout=="hello, world". Covers the Node target Playwright (browser)
-        // doesn't. Fail-fast: no chromium download needed.
-        string wasmDir = _deviceHost(root, "wasm");
-        Console.WriteLine("  node demo/node/run.js (pkg-nodejs smoke)");
-        int nc = _execIn(new Process(nodeExe).Arg(Path.Join(wasmDir, "demo/node/run.js")), wasmDir);
-        if (nc != 0) { ConsoleError.WriteLine("error: pkg-nodejs node smoke failed"); return nc; }
+        int nc = _wasmRunNodeSmoke(root, nodeExe);
+        if (nc != 0) { return nc; }
 
         if (!Directory.Exists(Path.Join(testsDir, "node_modules"))) {
             Console.WriteLine("  npm install (one-shot)");
@@ -102,6 +96,31 @@ public class WasmBackend : IPlatformBackend, ITestRunnerBackend {
         }
         return p;
     }
+}
+
+// pkg-nodejs smoke (Node path): loads pkg-nodejs + invokes Hello.Main + checks stdout == "hello, world".
+int _wasmRunNodeSmoke(string root, string nodeExe) {
+    string wasmDir = _deviceHost(root, "wasm");
+    Console.WriteLine("  node demo/node/run.js (pkg-nodejs smoke)");
+    int nc = _execIn(new Process(nodeExe).Arg(Path.Join(wasmDir, "demo/node/run.js")), wasmDir);
+    if (nc != 0) { ConsoleError.WriteLine("error: pkg-nodejs node smoke failed"); return nc; }
+    return 0;
+}
+
+// `xtask test app wasm smoke`: 同步宿主与 R1–R7 夹具后直接跑 Node 侧 pkg-nodejs 冒烟（不依赖 Chromium）。
+int _wasmNodeSmokeStep(string root) {
+    int a = _platformDispatch("wasm", "assets", root);
+    if (a != 0) { return a; }
+    string nodeBin = Path.Join(_toolsDir(root), "node/bin");
+    string localNode = Path.Join(nodeBin, "node");
+    string nodeExe = File.Exists(localNode) ? localNode : "node";
+    if (!File.Exists(localNode) && Process.Which("node") == null) {
+        Console.WriteLine("  node missing — auto-installing hermetic node (one-time)");
+        int nic = _installNode(false);
+        if (nic != 0) { return nic; }
+        nodeExe = localNode;
+    }
+    return _wasmRunNodeSmoke(root, nodeExe);
 }
 
 // wasm-pack build --target <web|nodejs> → <outRoot>/pkg-<target>/（wasm-bindgen 产物；runtime pack 的

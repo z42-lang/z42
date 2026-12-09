@@ -142,7 +142,7 @@ void _ciWasmArtifactChecks(string workflow) {
     }
     string pkgWasm = workflow.Substring(workflow.IndexOf("\n  package-wasm:"));
     pkgWasm = pkgWasm.Substring(0, pkgWasm.IndexOf("\n  # ── nightly"));
-    _gateAssert(!pkgWasm.Contains("Rebuild final WASM") && pkgWasm.Split("\n          xtask test app wasm build").Length == 2,
+    _gateAssert(!pkgWasm.Contains("Rebuild final WASM") && pkgWasm.Split("run: xtask test app wasm build").Length == 2,
         "package-wasm builds wasm platform exactly once");
     foreach (var pair in new string[]{
         "test-wasm:package-wasm:runtime-pack-browser-wasm",

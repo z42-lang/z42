@@ -1,0 +1,134 @@
+// xtask — `package release-rid` 与 runtime pack 暂存助手。
+//
+// 收口 release.yml 的按 RID 发布矩阵分发（desktop 出 sdk + runtime + workload + macOS 主 host 的
+// test workload；非 desktop 平台 RID 出 runtime + tooling）以及 ci.yml 三处 runtime pack 暂存逻辑，
+// 本地开发与 CI 共用同一份决策与目录命名规则。
+namespace Z42Xtask;
+
+using Std.Cli;
+using Std.Collections;
+using Std.IO;
+
+// 纯规划器：按 versions.toml [rid.*] 计算某个 RID 应产出的发布包步骤清单；未登记 RID 抛 CliException。
+string[] _releaseRidSteps(string root, string rid) {
+    string actualRid = rid.Length > 0 ? rid : _detectHostRid();
+    string cat = _vRidCategory(root, actualRid);
+    if (cat == "unknown") {
+        throw new CliException("package release-rid: unknown RID '" + actualRid + "' (not in versions.toml [rid.*])");
+    }
+    var steps = new List<string>();
+    if (cat == "desktop") {
+        steps.Add("sdk");
+        steps.Add("runtime");
+        steps.Add("workload");
+        // test workload = payload-only、与平台无关 → 只在主桌面 host（macos-arm64）出一份。
+        if (actualRid == "macos-arm64") { steps.Add("workload-test"); }
+    } else {
+        steps.Add("runtime:" + actualRid);
+    }
+    return steps.ToArray();
+}
+
+// 执行单个 RID 的整套发布归档打包（`xtask package release-rid`）。
+int _packageReleaseRid(string rid, string label, bool noBuild, bool verify) {
+    string root = _root();
+    string actualRid = rid.Length > 0 ? rid : _detectHostRid();
+    string[] steps = _releaseRidSteps(root, actualRid);
+    foreach (var step in steps) {
+        int rc;
+        if (step == "sdk") {
+            rc = _pkgAfterAssemble(_packageSdk("release", "", noBuild), true, label);
+            if (rc == 0 && verify) { rc = _packageVerify(PackageOutputs.All()[0]); }
+        } else if (step == "runtime") {
+            rc = _packageRuntime("", "release", "", noBuild);
+            if (rc == 0 && verify) { rc = _componentVerifyBundle(root, "", "release"); }
+            rc = _pkgAfterAssemble(rc, true, label);
+        } else if (step == "workload") {
+            rc = _pkgAfterAssemble(_packageWorkloadBuild("", "release"), true, label);
+        } else if (step == "workload-test") {
+            rc = _pkgAfterAssemble(_buildTestWorkload(root, _versionsGet(root), "release"), true, label);
+        } else {
+            string platRid = step.Substring("runtime:".Length);
+            rc = _packageRuntime(platRid, "release", "", noBuild);
+            if (rc == 0 && verify) { rc = _componentVerifyBundle(root, platRid, "release"); }
+            rc = _pkgAfterAssemble(rc, true, label);
+        }
+        if (rc != 0) { return rc; }
+    }
+    return 0;
+}
+
+// 已组装的本机发行 SDK 目录（`artifacts/packages/z42-<ver>-<hostRid>-release`）。
+string _packagedHostSdkDir(string root) {
+    return Path.Join(_packagesDir(root), "z42-" + _versionsGet(root) + "-" + _detectHostRid() + "-release");
+}
+
+// 已组装的 runtime pack 目录（`artifacts/packages/z42-runtime-<ver>-<rid>`）。
+string _packagedRuntimeDir(string root, string rid) {
+    string actualRid = rid.Length > 0 ? rid : _detectHostRid();
+    return Path.Join(_packagesDir(root), "z42-runtime-" + _versionsGet(root) + "-" + actualRid);
+}
+
+// 将已组装的 runtime pack 复制到干净的暂存目录（CI upload-artifact 与本地验证共用）。
+int _stageRuntimePackDir(string root, string rid, string stageDir) {
+    string src = _packagedRuntimeDir(root, rid);
+    if (!Directory.Exists(src)) {
+        ConsoleError.WriteLine("error: runtime pack not found at " + src);
+        return 1;
+    }
+    string dest = Path.IsRooted(stageDir) ? Path.Normalize(stageDir)
+        : Path.Normalize(Path.Join(Environment.GetCurrentDirectory(), stageDir));
+    if (Directory.Exists(dest)) { Directory.Delete(dest, true); }
+    Directory.Create(Path.GetDirectoryName(dest));
+    Directory.Copy(src, dest, true);
+    Console.WriteLine("  staged runtime pack → " + dest);
+    return 0;
+}
+
+// ── 契约回归（只依赖种子 SDK，挂入 check xtask）──────────────────────────────
+
+int _selfcheckReleaseRid() {
+    string root = _root();
+    string[] lin = _releaseRidSteps(root, "linux-x64");
+    if (String.Join(",", lin) != "sdk,runtime,workload") {
+        throw new Exception("release-rid linux-x64 plan mismatch: " + String.Join(",", lin));
+    }
+    string[] mac = _releaseRidSteps(root, "macos-arm64");
+    if (String.Join(",", mac) != "sdk,runtime,workload,workload-test") {
+        throw new Exception("release-rid macos-arm64 plan mismatch: " + String.Join(",", mac));
+    }
+    string[] wasm = _releaseRidSteps(root, "browser-wasm");
+    if (String.Join(",", wasm) != "runtime:browser-wasm") {
+        throw new Exception("release-rid browser-wasm plan mismatch: " + String.Join(",", wasm));
+    }
+    bool rejected = false;
+    try { _releaseRidSteps(root, "mars-riscv64"); }
+    catch (CliException e) { rejected = e.Message.Contains("unknown RID"); }
+    if (!rejected) { throw new Exception("release-rid failed to reject unknown RID"); }
+
+    // 校验 _stageRuntimePackDir 的缺失报错与覆盖暂存行为。
+    string tmp = Directory.CreateTempDir("z42-stage-rt-");
+    try {
+        Directory.Create(Path.Join(tmp, "scripts"));
+        File.Copy(Path.Join(root, "scripts/versions.toml"), Path.Join(tmp, "scripts/versions.toml"));
+        string fakePkg = Path.Join(tmp, "artifacts/packages/z42-runtime-" + _versionsGet(root) + "-browser-wasm");
+        Directory.Create(fakePkg);
+        File.WriteAllText(Path.Join(fakePkg, "manifest.toml"), "rid = \"browser-wasm\"\n");
+        string dest = Path.Join(tmp, "out/runtime-pack");
+        Directory.Create(dest);
+        File.WriteAllText(Path.Join(dest, "stale.txt"), "stale");
+        if (_stageRuntimePackDir(tmp, "browser-wasm", dest) != 0) {
+            throw new Exception("stage-runtime failed on valid package");
+        }
+        if (File.Exists(Path.Join(dest, "stale.txt")) || !File.Exists(Path.Join(dest, "manifest.toml"))) {
+            throw new Exception("stage-runtime did not replace destination cleanly");
+        }
+        if (_stageRuntimePackDir(tmp, "ios-arm64", dest) == 0) {
+            throw new Exception("stage-runtime should fail when source package is missing");
+        }
+    } finally {
+        try { Directory.Delete(tmp, true); } catch (Exception e) {}
+    }
+    Console.WriteLine("  ✓ release-rid plan & runtime-pack staging: desktop, macos-arm64, platform, unknown RID, clean stage");
+    return 0;
+}

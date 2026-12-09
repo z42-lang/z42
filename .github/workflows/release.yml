@@ -182,27 +182,9 @@ jobs:
       # `xtask` 是 xtask-bootstrap-artifact 加进 PATH 的垫片（.github/ci/xtask）：与本地 `./xtask` 一样，
       # 用 `.z42` SDK 的 z42vm + libs 跑 xtask.zpkg（cargo 重链构建树 z42vm.exe 时碰不到它）。
       - name: Package ${{ matrix.rid }}
-        shell: bash
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
-        run: |
-          set -euo pipefail
-          rid="${{ matrix.rid }}"
-          # --archive：随打包在本 runner 上出发布归档（放在包目录旁的 artifacts/packages/）。归档命名
-          # （sdk / runtime / 桌面 workload / 平台 workload 只由主 RID 出 / test workload）与 windows 出 zip
-          # 都在 xtask 里（与 ci.yml nightly、本地发布同一份）。
-          arc=(--archive --label "${{ needs.verify.outputs.version }}")
-          # Desktop host RID → SDK + runtime + desktop workload（--no-build：用 bootstrap 已建好的 z42c + stdlib）；
-          # platform RID（ios/android/wasm）→ runtime pack + tooling facade。
-          if [[ "$rid" == linux-* || "$rid" == macos-* || "$rid" == windows-* ]]; then
-            xtask package sdk --no-build "${arc[@]}"
-            xtask package runtime --no-build "${arc[@]}"
-            xtask package workload "${arc[@]}"
-            # test workload = payload-only、与平台无关 → 只在主桌面 host 出一份。
-            if [[ "$rid" == "macos-arm64" ]]; then xtask package workload test "${arc[@]}"; fi
-          else
-            xtask package runtime --rid "$rid" "${arc[@]}"
-          fi
+        run: xtask package release-rid --rid "${{ matrix.rid }}" --label "${{ needs.verify.outputs.version }}" --no-build
 
       - name: Upload archive
         uses: actions/upload-artifact@v7

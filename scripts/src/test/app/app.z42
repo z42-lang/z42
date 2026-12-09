@@ -35,44 +35,57 @@ int _testApp(TestAppCommand c) {
         ConsoleError.WriteLine("error: --zbc runs on the desktop host only (xtask test app desktop --zbc <file>)");
         return 2;
     }
-    string root = _root();
-    // z42b 每次增量重编（源未变时近 no-op）：只查「在不在」会让本地改过 z42b 源后继续跑旧的 z42b。
-    bool packagedDesktop = which == "desktop" && zbc.Length == 0 && step != "bundle" && _desktopRuntimeDir().Length > 0;
-    if (!packagedDesktop) { int dep = _ensureZ42b(root); if (dep != 0) { return dep; } }
-    if (zbc.Length > 0) { return _runDesktopEmbedded(root, "", zbc, format, 0, 0); }
-
-    string[] outcome = new string[plats.Length];
-    bool failed = false;
-    bool agentReady = false;
-    int i = 0;
-    while (i < plats.Length) {
-        string p = plats[i];
-        Console.WriteLine("");
-        Console.WriteLine("════ test app " + p + (step.Length > 0 ? " " + step : "") + " ════");
-        string skip = _appSkipReason(root, p);
-        if (skip.Length > 0) {
-            Console.WriteLine("  ⏭  skipped: " + skip);
-            outcome[i] = "skipped — " + skip;
-            i = i + 1;
-            continue;
-        }
-        // 设备平台经 z42b 的设备驱动跑，要从 SDK 里解析 test agent；desktop 在 z42b 进程内跑，不需要。
-        if (!agentReady && p != "desktop" && (step.Length == 0 || step == "bundle" || step == "run")) {
-            if (_provisionTestAgent(root) != 0) { return 1; }
-            agentReady = true;
-        }
-        int rc = step.Length > 0 ? _testAppStep(root, p, step, filter, format, sh[0], sh[1])
-                                 : _testAppOne(root, p, filter, format, sh[0], sh[1]);
-        outcome[i] = rc == 0 ? "passed" : "FAILED (exit " + rc.ToString() + ")";
-        if (rc != 0) { failed = true; }
-        i = i + 1;
+    if (c.PackagedRuntime && which != "desktop") {
+        ConsoleError.WriteLine("error: --packaged-runtime applies to desktop only (xtask test app desktop --packaged-runtime)");
+        return 2;
     }
+    if (step == "smoke" && which != "wasm") {
+        ConsoleError.WriteLine("error: step 'smoke' is supported on wasm only (xtask test app wasm smoke)");
+        return 2;
+    }
+    string root = _root();
+    _DesktopRuntimeOverride.Dir = c.PackagedRuntime ? _packagedRuntimeDir(root, "") : "";
+    try {
+        // z42b 每次增量重编（源未变时近 no-op）：只查「在不在」会让本地改过 z42b 源后继续跑旧的 z42b。
+        bool packagedDesktop = which == "desktop" && zbc.Length == 0 && step != "bundle" && _desktopRuntimeDir().Length > 0;
+        if (!packagedDesktop && step != "smoke") { int dep = _ensureZ42b(root); if (dep != 0) { return dep; } }
+        if (zbc.Length > 0) { return _runDesktopEmbedded(root, "", zbc, format, 0, 0); }
 
-    Console.WriteLine("");
-    Console.WriteLine("── test app ──");
-    int k = 0;
-    while (k < plats.Length) { Console.WriteLine("  " + _padRight(plats[k], 10) + outcome[k]); k = k + 1; }
-    return failed ? 1 : 0;
+        string[] outcome = new string[plats.Length];
+        bool failed = false;
+        bool agentReady = false;
+        int i = 0;
+        while (i < plats.Length) {
+            string p = plats[i];
+            Console.WriteLine("");
+            Console.WriteLine("════ test app " + p + (step.Length > 0 ? " " + step : "") + " ════");
+            string skip = _appSkipReason(root, p);
+            if (skip.Length > 0) {
+                Console.WriteLine("  ⏭  skipped: " + skip);
+                outcome[i] = "skipped — " + skip;
+                i = i + 1;
+                continue;
+            }
+            // 设备平台经 z42b 的设备驱动跑，要从 SDK 里解析 test agent；desktop 在 z42b 进程内跑，不需要。
+            if (!agentReady && p != "desktop" && (step.Length == 0 || step == "bundle" || step == "run")) {
+                if (_provisionTestAgent(root) != 0) { return 1; }
+                agentReady = true;
+            }
+            int rc = step.Length > 0 ? _testAppStep(root, p, step, filter, format, sh[0], sh[1])
+                                     : _testAppOne(root, p, filter, format, sh[0], sh[1]);
+            outcome[i] = rc == 0 ? "passed" : "FAILED (exit " + rc.ToString() + ")";
+            if (rc != 0) { failed = true; }
+            i = i + 1;
+        }
+
+        Console.WriteLine("");
+        Console.WriteLine("── test app ──");
+        int k = 0;
+        while (k < plats.Length) { Console.WriteLine("  " + _padRight(plats[k], 10) + outcome[k]); k = k + 1; }
+        return failed ? 1 : 0;
+    } finally {
+        _DesktopRuntimeOverride.Dir = "";
+    }
 }
 
 // 本机跑不了这个平台的原因；能跑返回 ""。只判断宿主条件（OS / 虚拟化 / 设备），缺可安装的工具
@@ -135,8 +148,9 @@ bool _desktopPackagedSkipsCorpus() {
     return true;
 }
 
-// 只做一步（调试 / CI 分步）。stage / build / assets 是平台三段式里的同名阶段；bundle / run 是嵌入语料段。
+// 只做一步（调试 / CI 分步）。stage / build / assets 是平台三段式里的同名阶段；bundle / run 是嵌入语料段；smoke 是 wasm Node 冒烟。
 int _testAppStep(string root, string platform, string step, string filter, string format, int shardK, int shardN) {
+    if (step == "smoke") { return _wasmNodeSmokeStep(root); }
     if (step == "stage" || step == "build" || step == "assets") { return _platformDispatch(platform, step, root); }
     string iosRid = "iossim-arm64";
     if (step == "bundle") {

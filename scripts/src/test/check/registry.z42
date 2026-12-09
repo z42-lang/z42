@@ -77,7 +77,8 @@ CheckSpec[] _xtaskContracts() {
         new CheckSpec("named-fixture-requests", "named fixture requests reject option conflicts and missing prerequisites", () => _selfcheckNamedFixtureRequests(_root())),
         new CheckSpec("fixture-manifest", "fixture project selection prefers the named manifest and rejects ambiguity", () => _selfcheckFixtureManifest(_root())),
         new CheckSpec("book-validation", "mdBook log error, unresolved include and empty code block detection", () => _selfcheckBookValidation()),
-        new CheckSpec("runtime-deps-scanner", "cranelift and z42-jit dependency tree scanner rejects forbidden crates", () => _selfcheckRuntimeDeps())
+        new CheckSpec("runtime-deps-scanner", "cranelift and z42-jit dependency tree scanner rejects forbidden crates", () => _selfcheckRuntimeDeps()),
+        new CheckSpec("release-rid-plan", "release-rid step planner and runtime pack staging helper", () => _selfcheckReleaseRid())
     };
 }
 
