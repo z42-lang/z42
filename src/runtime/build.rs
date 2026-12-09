@@ -34,6 +34,16 @@ fn host_build() -> Result<(), Box<dyn Error>> {
         // (Android JNI CMake and Linux C embedders) link against libz42.so by SONAME.
         println!("cargo:rustc-cdylib-link-arg=-Wl,-soname,libz42.so");
     }
+    if os == "windows" {
+        // Windows PE executables default to a 1 MiB main-thread stack (vs 8 MiB on
+        // Linux/macOS); give z42vm the same 8 MiB main-thread stack budget as Unix.
+        let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+        if target_env == "msvc" || abi == "msvc" {
+            println!("cargo:rustc-link-arg-bin=z42vm=/STACK:8388608");
+        } else {
+            println!("cargo:rustc-link-arg-bin=z42vm=-Wl,--stack,8388608");
+        }
+    }
     // Allow rustc to recognise our custom cfg without warning.
     println!("cargo:rustc-check-cfg=cfg(z42_skip_native_poc)");
     println!("cargo:rustc-check-cfg=cfg(z42_have_z42c)");

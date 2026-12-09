@@ -64,6 +64,62 @@ fn try_native_static_call(
     None
 }
 
+#[cfg(not(debug_assertions))]
+pub(super) fn call(
+    ctx: &VmContext, module: &Module, frame: &mut Frame,
+    dst: u32, fname: &str, args: &[u32],
+    method_token: Option<&std::sync::atomic::AtomicU32>,
+    method_type_args: &[String],
+) -> Result<Option<Value>> {
+    use std::sync::atomic::Ordering;
+
+    let fwd_storage;
+    let method_type_args: &[String] = if super::has_forwarded_mta(method_type_args) {
+        fwd_storage = super::resolve_forwarded_mta(ctx, frame, method_type_args);
+        &fwd_storage
+    } else {
+        method_type_args
+    };
+
+    let token = method_token.map_or(crate::object::tokens::UNRESOLVED, |s| s.load(Ordering::Relaxed));
+    let mut lazy_holder: Option<Arc<Function>> = None;
+    let hit = if token != crate::object::tokens::UNRESOLVED { fn_by_id((ctx).funcs(), module, token) } else { None };
+    let (target, callee_id): (&Function, Option<usize>) = match hit {
+        Some(f) => (f, Some(token as usize)),
+        None => match bind_callee(ctx, module, fname, args.len(), method_token, &mut lazy_holder) {
+            Ok(bound) => bound,
+            Err(exc) => return Ok(Some(exc)),
+        },
+    };
+
+    if let Err(msg) = ctx.initialization().ensure_module_inits(Some(fname)) {
+        return Ok(Some(crate::exec::make_type_init_exception(ctx, module, &msg)));
+    }
+    if let Err(msg) = ctx.initialization().ensure_callee_owner_init(fname, &target.owner_init) {
+        return Ok(Some(crate::exec::make_type_init_exception(ctx, module, &msg)));
+    }
+    if let Some(exc) = crate::exec::symbol_resolution::ambiguous_function_exception(ctx, module, fname) {
+        return Ok(Some(exc));
+    }
+    if method_type_args.is_empty() {
+        if let Some(value) = crate::exec::forward::try_direct_field_read(ctx, target, &frame.regs, args) {
+            frame.set(dst, value);
+            return Ok(None);
+        }
+        if let Some(res) = try_fold(ctx, module, frame, dst, target, None, args) {
+            return res;
+        }
+    }
+    if let Some(id) = callee_id {
+        if let Some(res) = try_native_static_call(ctx, frame, dst, id, args, method_type_args) {
+            return res;
+        }
+    }
+    let outcome = super::exec_function_from_regs(ctx, module, target, &frame.regs, args, method_type_args)?;
+    finish_call_outcome(frame, dst, outcome)
+}
+
+#[cfg(debug_assertions)]
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
@@ -77,9 +133,9 @@ fn call_with_forwarded_mta(
     call_inner(ctx, module, frame, dst, fname, args, method_token, &fwd_storage)
 }
 
+#[cfg(debug_assertions)]
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(debug_assertions), inline(always))]
-#[cfg_attr(debug_assertions, inline(never))]
+#[inline(never)]
 fn try_call_fast(
     ctx: &VmContext, module: &Module, frame: &mut Frame,
     dst: u32, fname: &str, args: &[u32],
@@ -129,9 +185,10 @@ fn finish_call_outcome(frame: &mut Frame, dst: u32, outcome: ExecOutcome) -> Res
     }
 }
 
+#[cfg(debug_assertions)]
+#[cold]
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(debug_assertions), inline(always))]
-#[cfg_attr(debug_assertions, inline(never))]
 fn call_unbound(
     ctx: &VmContext, module: &Module, frame: &mut Frame,
     dst: u32, fname: &str, args: &[u32],
@@ -150,6 +207,7 @@ fn call_unbound(
     finish_call_outcome(frame, dst, outcome)
 }
 
+#[cfg(debug_assertions)]
 pub(super) fn call(
     ctx: &VmContext, module: &Module, frame: &mut Frame,
     dst: u32, fname: &str, args: &[u32],
@@ -162,8 +220,9 @@ pub(super) fn call(
     call_inner(ctx, module, frame, dst, fname, args, method_token, method_type_args)
 }
 
+#[cfg(debug_assertions)]
 #[allow(clippy::too_many_arguments)]
-#[inline(always)]
+#[inline]
 fn call_inner(
     ctx: &VmContext, module: &Module, frame: &mut Frame,
     dst: u32, fname: &str, args: &[u32],

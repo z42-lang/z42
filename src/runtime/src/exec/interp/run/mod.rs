@@ -48,7 +48,7 @@ pub(crate) fn resume_function_body(
     let outcome = {
         #[cfg(feature = "debugger-hooks")]
         if let Some(debugger) = debugger.as_ref() {
-            execute_blocks::<true>(
+            execute_resumed::<true>(
                 ctx,
                 module,
                 func,
@@ -58,11 +58,11 @@ pub(crate) fn resume_function_body(
                 Some((debugger.backend, debugger.thread)),
             )?
         } else {
-            execute_blocks::<false>(ctx, module, func, &mut frame, start_block, start_instr, None)?
+            execute_resumed::<false>(ctx, module, func, &mut frame, start_block, start_instr, None)?
         }
         #[cfg(not(feature = "debugger-hooks"))]
         {
-            execute_blocks::<false>(ctx, module, func, &mut frame, start_block, start_instr)?
+            execute_resumed::<false>(ctx, module, func, &mut frame, start_block, start_instr)?
         }
     };
     if matches!(outcome, ExecOutcome::Returned(None))
@@ -75,6 +75,95 @@ pub(crate) fn resume_function_body(
         return Ok(ExecOutcome::Returned(Some(boxed)));
     }
     Ok(outcome)
+}
+
+#[inline(never)]
+fn execute_resumed<const DEBUG: bool>(
+    ctx: &VmContext,
+    module: &Module,
+    func: &Function,
+    frame: &mut Frame,
+    start_block: usize,
+    start_instr: usize,
+    #[cfg(feature = "debugger-hooks")] debugger: Option<(
+        &dyn crate::exec::engine::DebuggerBackend,
+        crate::exec::engine::DebugThread,
+    )>,
+) -> Result<ExecOutcome> {
+    if start_instr == 0 {
+        return execute_blocks::<DEBUG>(
+            ctx,
+            module,
+            func,
+            frame,
+            start_block,
+            #[cfg(feature = "debugger-hooks")]
+            debugger,
+        );
+    }
+    let resolved = func.resolved.get();
+    let mut block_idx = start_block;
+    let block = match func.blocks.get(block_idx) {
+        Some(b) => b,
+        None => return Err(block_out_of_range(block_idx)),
+    };
+    let fused = if DEBUG { None } else { func.fused_tails.get(block_idx).and_then(|o| o.as_ref()) };
+    let n_instr = block.instructions.len() - usize::from(fused.is_some());
+    let first_instr = start_instr.min(n_instr);
+    for (offset, instr) in block.instructions[first_instr..n_instr].iter().enumerate() {
+        let instr_idx = first_instr + offset;
+        #[cfg(feature = "debugger-hooks")]
+        if DEBUG {
+            let (backend, thread) = debugger.expect("debug execution requires an attached backend");
+            crate::exec::engine::probe_debugger(ctx, backend, thread, func, &frame.regs, block_idx as u32, instr_idx as u32);
+        }
+        match exec_instr::exec_instr(ctx, module, frame, func, resolved, block_idx, instr_idx, instr) {
+            Ok(None) => {}
+            Ok(Some(thrown_val)) => {
+                if matches!(thrown_val, Value::Null) && ctx.exec().has_async_cont() {
+                    return Ok(ExecOutcome::Suspended);
+                }
+                match callee_threw(ctx, module, func, frame, block_idx, thrown_val)? {
+                    Unwind::Catch(target) => {
+                        return execute_blocks::<DEBUG>(
+                            ctx,
+                            module,
+                            func,
+                            frame,
+                            target,
+                            #[cfg(feature = "debugger-hooks")]
+                            debugger,
+                        );
+                    }
+                    Unwind::Propagate(val) => return Ok(ExecOutcome::Thrown(val)),
+                }
+            }
+            Err(e) => return Err(locate_error(e, func, block_idx, instr_idx)),
+        }
+    }
+    if let Some(outcome) = step_block_tail::<DEBUG>(
+        ctx,
+        module,
+        func,
+        frame,
+        block,
+        fused,
+        n_instr,
+        &mut block_idx,
+        #[cfg(feature = "debugger-hooks")]
+        debugger,
+    )? {
+        return Ok(outcome);
+    }
+    execute_blocks::<DEBUG>(
+        ctx,
+        module,
+        func,
+        frame,
+        block_idx,
+        #[cfg(feature = "debugger-hooks")]
+        debugger,
+    )
 }
 
 #[cold]
@@ -128,7 +217,7 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
     #[cfg(feature = "debugger-hooks")]
     if let Some(debugger) = debugger.as_ref() {
         return execute_blocks::<true>(
-            ctx, module, func, &mut frame, 0, 0, Some((debugger.backend, debugger.thread)),
+            ctx, module, func, &mut frame, 0, Some((debugger.backend, debugger.thread)),
         );
     }
     execute_blocks::<false>(
@@ -136,7 +225,6 @@ fn exec_function_body(ctx: &VmContext, module: &Module, func: &Function, mut fra
         module,
         func,
         &mut frame,
-        0,
         0,
         #[cfg(feature = "debugger-hooks")]
         None,
@@ -151,8 +239,7 @@ fn execute_blocks<const DEBUG: bool>(
     module: &Module,
     func: &Function,
     frame: &mut Frame,
-    start_block: usize,
-    mut start_instr: usize,
+    mut block_idx: usize,
     #[cfg(feature = "debugger-hooks")] debugger: Option<(
         &dyn crate::exec::engine::DebuggerBackend,
         crate::exec::engine::DebugThread,
@@ -160,7 +247,6 @@ fn execute_blocks<const DEBUG: bool>(
 ) -> Result<ExecOutcome> {
     // The resolved metadata is fixed for this activation.
     let resolved = func.resolved.get();
-    let mut block_idx = start_block;
     'exec: loop {
         let block = match func.blocks.get(block_idx) {
             Some(b) => b,
@@ -169,11 +255,8 @@ fn execute_blocks<const DEBUG: bool>(
 
         let fused = if DEBUG { None } else { func.fused_tails.get(block_idx).and_then(|o| o.as_ref()) };
         let n_instr = block.instructions.len() - usize::from(fused.is_some());
-        let first_instr = start_instr.min(n_instr);
-        start_instr = 0;
 
-        for (offset, instr) in block.instructions[first_instr..n_instr].iter().enumerate() {
-            let instr_idx = first_instr + offset;
+        for (instr_idx, instr) in block.instructions[..n_instr].iter().enumerate() {
             #[cfg(feature = "debugger-hooks")]
             if DEBUG {
                 let (backend, thread) = debugger.expect("debug execution requires an attached backend");
@@ -194,6 +277,82 @@ fn execute_blocks<const DEBUG: bool>(
             }
         }
 
+        #[cfg(not(debug_assertions))]
+        {
+            if let Some(crate::metadata::SuperInstr::CmpBr { op, a, b, dst, t_blk, f_blk, typed, unsigned }) = fused {
+                let cond = if *typed {
+                    ops::eval_cmp_i64(*op, &frame.regs, *a, *b, *unsigned)
+                } else {
+                    ops::eval_cmp(*op, &frame.regs, *a, *b)?
+                };
+                frame.set(*dst, Value::Bool(cond));
+                let target = if cond { *t_blk } else { *f_blk };
+                if target <= block_idx {
+                    crate::threads::safepoint::check_safepoint(ctx);
+                    if let Some(outcome) = try_osr::<DEBUG>(ctx, frame, func, target) {
+                        return outcome;
+                    }
+                }
+                block_idx = target;
+                continue 'exec;
+            }
+
+            #[cfg(feature = "debugger-hooks")]
+            if DEBUG {
+                let (backend, thread) = debugger.expect("debug execution requires an attached backend");
+                crate::exec::engine::probe_debugger(ctx, backend, thread, func, &frame.regs, block_idx as u32, n_instr as u32);
+            }
+            match &block.terminator {
+                Terminator::Ret { reg: None } => {
+                    run_ref_writebacks(frame, ctx)?;
+                    return Ok(ExecOutcome::Returned(None));
+                }
+                Terminator::Ret { reg: Some(r) } => {
+                    let ret_val = frame.get(*r)?.clone();
+                    run_ref_writebacks(frame, ctx)?;
+                    return Ok(ExecOutcome::Returned(Some(ret_val)));
+                }
+                Terminator::Br { label } => {
+                    let target = match func.branch_targets.get(block_idx) {
+                        Some(BranchTargets::Br(t)) => *t,
+                        _ => label_target(&func.block_index, label)?,
+                    };
+                    if target <= block_idx {
+                        crate::threads::safepoint::check_safepoint(ctx);
+                        if let Some(outcome) = try_osr::<DEBUG>(ctx, frame, func, target) {
+                            return outcome;
+                        }
+                    }
+                    block_idx = target;
+                }
+                Terminator::BrCond { cond, true_label, false_label } => {
+                    let go_true = match frame.get(*cond)? {
+                        Value::Bool(b) => *b,
+                        other => return Err(brcond_type_error(other)),
+                    };
+                    let target = match func.branch_targets.get(block_idx) {
+                        Some(BranchTargets::BrCond(t, f)) => if go_true { *t } else { *f },
+                        _ => label_target(&func.block_index, if go_true { true_label } else { false_label })?,
+                    };
+                    if target <= block_idx {
+                        crate::threads::safepoint::check_safepoint(ctx);
+                        if let Some(outcome) = try_osr::<DEBUG>(ctx, frame, func, target) {
+                            return outcome;
+                        }
+                    }
+                    block_idx = target;
+                }
+                Terminator::Throw { reg } => {
+                    let val = frame.get(*reg)?.clone();
+                    match throw_here(ctx, module, func, frame, block_idx, val)? {
+                        Unwind::Catch(target) => block_idx = target,
+                        Unwind::Propagate(val) => return Ok(ExecOutcome::Thrown(val)),
+                    }
+                }
+            }
+        }
+
+        #[cfg(debug_assertions)]
         if let Some(outcome) = step_block_tail::<DEBUG>(
             ctx,
             module,

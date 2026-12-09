@@ -93,6 +93,327 @@ fn capture_async_suspend(
 ///   Ok(Some(Value::Null)) — `__async_suspend` captured current frame (`ctx.exec().has_async_cont()`)
 ///   Ok(Some(val))         — a callee or instruction threw a user exception (`val != Null`)
 ///   Err(e)                — internal VM error
+macro_rules! match_instr_with_call_arms {
+    ($instr:ident, $ctx:ident, $module:ident, $frame:ident, $func:ident, $resolved:ident, $block_idx:ident, $instr_idx:ident; $($call_arms:tt)*) => {{
+        #[allow(unused_imports)]
+        use super::{exec_address, exec_array, exec_call, exec_object, exec_struct, exec_value, exec_vcall};
+        #[cfg(feature = "native-interop")]
+        use super::exec_ffi;
+
+        macro_rules! site_idx {
+            () => { site_idx_of!($resolved, $block_idx, $instr_idx) };
+        }
+        macro_rules! cached_token {
+            ($site:expr, $field:ident) => { cached_token_of!($resolved, $site, $field) };
+        }
+
+        match $instr {
+            $($call_arms)*
+            // ── Constants ────────────────────────────────────────────────────
+            Instruction::ConstStr  { dst, idx } => exec_value::const_str($ctx, $module, $frame, *dst, *idx)?,
+            Instruction::ConstI32  { dst, val } => exec_value::const_i32($frame, *dst, *val),
+            Instruction::ConstI64  { dst, val } => exec_value::const_i64($frame, *dst, *val),
+            Instruction::ConstF64  { dst, val } => exec_value::const_f64($frame, *dst, *val),
+            Instruction::ConstBool { dst, val } => exec_value::const_bool($frame, *dst, *val),
+            Instruction::ConstChar { dst, val } => exec_value::const_char($frame, *dst, *val),
+            Instruction::ConstNull { dst }      => exec_value::const_null($frame, *dst),
+            Instruction::Copy      { dst, src } => exec_value::copy($frame, *dst, *src)?,
+
+            // ── Arithmetic ───────────────────────────────────────────────────
+            Instruction::Add { dst, a, b } => {
+                let a_u64 = crate::exec::ops::scalar::reg_is_u64(&$func.reg_types, *a);
+                let b_u64 = crate::exec::ops::scalar::reg_is_u64(&$func.reg_types, *b);
+                if let Err(e) = exec_value::add($ctx, $module, $frame, *dst, *a, *b, a_u64, b_u64) {
+                    return $ctx.exec().take_pending_thrown().map(Some).ok_or(e);
+                }
+            }
+            Instruction::Sub { dst, a, b } => exec_value::sub($frame, *dst, *a, *b)?,
+            Instruction::Mul { dst, a, b } => exec_value::mul($frame, *dst, *a, *b)?,
+            Instruction::Div { dst, a, b } => {
+                let u64dom = crate::exec::ops::scalar::pair_u64(&$func.reg_types, *a, *b);
+                if let Some(thrown) = exec_value::div($ctx, $module, $frame, *dst, *a, *b, u64dom)? {
+                    return Ok(Some(thrown));
+                }
+            }
+            Instruction::Rem { dst, a, b } => {
+                let u64dom = crate::exec::ops::scalar::pair_u64(&$func.reg_types, *a, *b);
+                if let Some(thrown) = exec_value::rem($ctx, $module, $frame, *dst, *a, *b, u64dom)? {
+                    return Ok(Some(thrown));
+                }
+            }
+
+            // ── Comparison ───────────────────────────────────────────────────
+            Instruction::Eq { dst, a, b } => exec_value::eq($frame, *dst, *a, *b)?,
+            Instruction::Ne { dst, a, b } => exec_value::ne($frame, *dst, *a, *b)?,
+            Instruction::Lt { dst, a, b } => exec_value::lt($frame, *dst, *a, *b, crate::exec::ops::scalar::pair_u64(&$func.reg_types, *a, *b))?,
+            Instruction::Le { dst, a, b } => exec_value::le($frame, *dst, *a, *b, crate::exec::ops::scalar::pair_u64(&$func.reg_types, *a, *b))?,
+            Instruction::Gt { dst, a, b } => exec_value::gt($frame, *dst, *a, *b, crate::exec::ops::scalar::pair_u64(&$func.reg_types, *a, *b))?,
+            Instruction::Ge { dst, a, b } => exec_value::ge($frame, *dst, *a, *b, crate::exec::ops::scalar::pair_u64(&$func.reg_types, *a, *b))?,
+
+            // ── Logical ──────────────────────────────────────────────────────
+            Instruction::And { dst, a, b } => exec_value::and($frame, *dst, *a, *b)?,
+            Instruction::Or  { dst, a, b } => exec_value::or($frame, *dst, *a, *b)?,
+            Instruction::Not { dst, src }  => exec_value::not($frame, *dst, *src)?,
+
+            // ── Unary ────────────────────────────────────────────────────────
+            Instruction::Neg { dst, src } => exec_value::neg($frame, *dst, *src)?,
+
+            // ── Bitwise ──────────────────────────────────────────────────────
+            Instruction::BitAnd { dst, a, b } => exec_value::bit_and($frame, *dst, *a, *b)?,
+            Instruction::BitOr  { dst, a, b } => exec_value::bit_or($frame, *dst, *a, *b)?,
+            Instruction::BitXor { dst, a, b } => exec_value::bit_xor($frame, *dst, *a, *b)?,
+            Instruction::BitNot { dst, src }  => exec_value::bit_not($frame, *dst, *src)?,
+            Instruction::Shl    { dst, a, b } => exec_value::shl($frame, *dst, *a, *b)?,
+            Instruction::Shr    { dst, a, b } => exec_value::shr($frame, *dst, *a, *b, crate::exec::ops::scalar::reg_is_u64(&$func.reg_types, *a))?,
+
+            // ── String formation ─────────────────────────────────────────────
+            Instruction::StrConcat { dst, a, b } => exec_value::str_concat($ctx, $frame, *dst, *a, *b)?,
+            Instruction::ToStr     { dst, src }  => {
+                let u64src = crate::exec::ops::scalar::reg_is_u64(&$func.reg_types, *src);
+                if let Err(e) = exec_value::to_str($ctx, $module, $frame, *dst, *src, u64src) {
+                    return $ctx.exec().take_pending_thrown().map(Some).ok_or(e);
+                }
+            }
+
+            // ── Address-load ─────────────────────────────────────────────────
+            Instruction::LoadLocalAddr { dst, slot } => exec_address::load_local_addr($ctx, $frame, *dst, *slot),
+            Instruction::LoadElemAddr { dst, arr, idx } => {
+                if let Some(thrown) = exec_address::load_elem_addr($ctx, $module, $frame, *dst, *arr, *idx)? {
+                    return Ok(Some(thrown));
+                }
+            }
+            Instruction::LoadFieldAddr(insn) => {
+                if let Some(thrown) = exec_address::load_field_addr($ctx, $module, $frame, insn.dst, insn.obj, &insn.field_name)? {
+                    return Ok(Some(thrown));
+                }
+            }
+
+            // ── Generics ─────────────────────────────────────────────────────
+            Instruction::DefaultOf { dst, param_index } => exec_address::default_of($ctx, $frame, *dst, *param_index),
+            Instruction::MethodTypeArg { dst, param_index } => exec_address::method_type_arg($ctx, $frame, *dst, *param_index),
+            Instruction::LoadMethodWitness { dst, slot } => {
+                match crate::exec::ops::call::load_method_witness($ctx, $module, $frame.method_type_args, usize::from(*slot)) {
+                    Ok(function) => $frame.regs[*dst as usize] = function,
+                    Err(thrown) => return Ok(Some(thrown)),
+                }
+            }
+            Instruction::MethodStructAlloc { dst, param_index } => {
+                let frame_id = $frame.frame_id($ctx);
+                match crate::exec::ops::structs::method_struct_alloc($ctx, $module, frame_id, $frame.method_type_args, usize::from(*param_index)) {
+                    Ok(value) => $frame.set(*dst, value),
+                    Err(thrown) => return Ok(Some(thrown)),
+                }
+            }
+            Instruction::MethodDefault { dst, param_index } => exec_address::method_default($ctx, $frame, *dst, *param_index),
+
+            // ── Numeric cast ─────────────────────────────────────────────────
+            Instruction::Convert { dst, src, to_tag } => {
+                let u64src = crate::exec::ops::scalar::reg_is_u64(&$func.reg_types, *src);
+                if let Some(thrown) = exec_value::convert($ctx, $module, $frame, *dst, *src, *to_tag, u64src)? {
+                    return Ok(Some(thrown));
+                }
+            }
+
+            // ── Closures & Function Refs ─────────────────────────────────────
+            Instruction::LoadFn(insn) => {
+                let _site_idx = site_idx!();
+                let token = cached_token!(_site_idx, fn_ref_tokens);
+                if let Some(thrown) = exec_call::load_fn($ctx, $module, $frame, insn.dst, &insn.func, token) {
+                    return Ok(Some(thrown));
+                }
+            }
+            Instruction::MkClos(insn) => {
+                let MkClosInsn { dst, fn_name, captures } = &**insn;
+                let _site_idx = site_idx!();
+                let token = cached_token!(_site_idx, fn_ref_tokens);
+                if let Some(thrown) = exec_call::mk_clos($ctx, $module, $frame, *dst, fn_name, captures, token)? {
+                    return Ok(Some(thrown));
+                }
+            }
+
+            // ── Arrays ───────────────────────────────────────────────────────
+            Instruction::ArrayNew(insn) => {
+                let owner = (insn.type_param_kind == 2).then(|| crate::exec::forward::owner_type(&$func.name)).flatten();
+                if let Some(thrown) = exec_array::array_new($ctx, $module, $frame, insn.dst, insn.size, insn.elem_tag, $func.array_type($block_idx, $instr_idx), insn.stack_alloc, insn.type_param_kind, insn.type_param_index, owner)? {
+                    return Ok(Some(thrown));
+                }
+            }
+            Instruction::ArrayNewLit(insn) => {
+                if let Some(thrown) = exec_array::array_new_lit($ctx, $module, $frame, insn.dst, &insn.elems, $func.array_type($block_idx, $instr_idx), insn.stack_alloc)? {
+                    return Ok(Some(thrown));
+                }
+            }
+            Instruction::ArrayGet { dst, arr, idx } => {
+                let erased = $func.array_get_erased(*dst);
+                if let Some(thrown) = exec_array::array_get($ctx, $module, $frame, *dst, *arr, *idx, erased)? {
+                    return Ok(Some(thrown));
+                }
+            }
+            Instruction::ArraySet { arr, idx, val } => {
+                if let Some(thrown) = exec_array::array_set($ctx, $module, $frame, *arr, *idx, *val)? {
+                    return Ok(Some(thrown));
+                }
+            }
+            Instruction::ArrayLen { dst, arr } => {
+                if let Some(thrown) = exec_array::array_len($ctx, $module, $frame, *dst, *arr)? {
+                    return Ok(Some(thrown));
+                }
+            }
+
+            // ── Objects & Statics ────────────────────────────────────────────
+            Instruction::Typeof(insn) => exec_address::type_of($ctx, $frame, insn),
+            Instruction::FieldGet(insn) => {
+                let FieldGetInsn { dst, obj, field_name } = &**insn;
+                let _site_idx = site_idx!();
+                let field_ic = cached_token!(_site_idx, field_ic);
+                if let Some(thrown) = exec_object::field_get($ctx, $module, $frame, *dst, *obj, field_name, field_ic)? {
+                    return Ok(Some(thrown));
+                }
+            }
+            Instruction::FieldSet(insn) => {
+                let FieldSetInsn { obj, field_name, val } = &**insn;
+                let _site_idx = site_idx!();
+                let field_ic = cached_token!(_site_idx, field_ic);
+                if let Some(thrown) = exec_object::field_set($ctx, $module, $frame, *obj, field_name, *val, field_ic)? {
+                    return Ok(Some(thrown));
+                }
+            }
+            Instruction::IsInstance(insn) => exec_object::is_instance($ctx, $module, $frame, insn.dst, insn.obj, &insn.class_name, $func.type_key($block_idx, $instr_idx))?,
+            Instruction::AsCast(insn) => exec_object::as_cast($ctx, $module, $frame, insn.dst, insn.obj, &insn.class_name, $func.type_key($block_idx, $instr_idx))?,
+            Instruction::StaticGet(insn) => {
+                let StaticGetInsn { dst, field } = &**insn;
+                let _site_idx = site_idx!();
+                use std::sync::atomic::Ordering;
+                let field_id = cached_token!(_site_idx, static_field_tokens)
+                    .map(|atom| atom.load(Ordering::Relaxed))
+                    .filter(|&id| id != UNRESOLVED);
+                if let Some(thrown) = exec_object::static_get($ctx, $module, $frame, *dst, field, field_id)? {
+                    return Ok(Some(thrown));
+                }
+            }
+            Instruction::StaticSet(insn) => {
+                let StaticSetInsn { field, val } = &**insn;
+                let _site_idx = site_idx!();
+                use std::sync::atomic::Ordering;
+                let field_id = cached_token!(_site_idx, static_field_tokens)
+                    .map(|atom| atom.load(Ordering::Relaxed))
+                    .filter(|&id| id != UNRESOLVED);
+                if let Some(thrown) = exec_object::static_set($ctx, $module, $frame, field, *val, field_id)? {
+                    return Ok(Some(thrown));
+                }
+            }
+
+            // ── Native Interop ───────────────────────────────────────────────
+            Instruction::CallNative(insn) if insn.type_name.is_empty() => {
+                if let Some(thrown) = exec_call::native_module($ctx, $module, $frame, insn)? {
+                    return Ok(Some(thrown));
+                }
+            }
+            #[cfg(feature = "native-interop")]
+            Instruction::CallNative(insn) => {
+                let CallNativeInsn { dst, module: m, type_name, symbol, args } = &**insn;
+                if let Some(thrown) = exec_ffi::ffi_call($ctx, $module, $frame, *dst, m, type_name, symbol, args)? {
+                    return Ok(Some(thrown));
+                }
+            }
+            #[cfg(feature = "native-interop")]
+            Instruction::CallNativeVtable { vtable_slot, .. } => exec_ffi::ffi_call_vtable(*vtable_slot)?,
+            #[cfg(feature = "native-interop")]
+            Instruction::PinPtr   { dst, src }   => {
+                if let Some(thrown) = exec_ffi::pin_ptr($ctx, $module, $frame, *dst, *src)? {
+                    return Ok(Some(thrown));
+                }
+            }
+            #[cfg(feature = "native-interop")]
+            Instruction::UnpinPtr { pinned }     => exec_ffi::unpin_ptr($ctx, $frame, *pinned)?,
+            #[cfg(not(feature = "native-interop"))]
+            Instruction::CallNative(_)
+            | Instruction::CallNativeVtable { .. }
+            | Instruction::PinPtr { .. }
+            | Instruction::UnpinPtr { .. } => {
+                anyhow::bail!(
+                    "native interop opcode encountered in a build with `native-interop` feature disabled"
+                );
+            }
+
+            // ── Value Structs ────────────────────────────────────────────────
+            Instruction::StructAlloc(insn) => {
+                let site = $func.struct_type_site($block_idx, $instr_idx);
+                let value = crate::exec::ops::structs::struct_alloc_at(
+                    $ctx, $frame.frame_id($ctx), &insn.type_name, insn.size, site);
+                $frame.set(insn.dst, value);
+            }
+            Instruction::StructCopy { dst, src, size } =>
+                exec_struct::struct_copy($ctx, $frame, *dst, *src, *size)?,
+            Instruction::StructCopyDynamic { dst, src } => {
+                if let Err(thrown) = crate::exec::ops::structs::struct_copy_dynamic($ctx, $module, $frame.get(*dst)?, $frame.get(*src)?) {
+                    return Ok(Some(thrown));
+                }
+            }
+            Instruction::StructFieldGetPrim(insn) =>
+                exec_struct::struct_field_get_prim($ctx, $frame, insn)?,
+            Instruction::StructFieldSetPrim(insn) =>
+                exec_struct::struct_field_set_prim($ctx, $frame, insn)?,
+        }
+        Ok(None)
+    }};
+}
+
+#[cfg(not(debug_assertions))]
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+pub fn exec_instr(
+    ctx: &VmContext, module: &Module, frame: &mut Frame,
+    func: &Function, resolved: Option<&ResolvedTokens>, block_idx: usize, instr_idx: usize,
+    instr: &Instruction,
+) -> Result<Option<Value>> {
+    match_instr_with_call_arms!(instr, ctx, module, frame, func, resolved, block_idx, instr_idx;
+        Instruction::Call(insn) => {
+            let CallInsn { dst, func: fname, args, method_type_args } = &**insn;
+            let _site_idx = site_idx_of!(resolved, block_idx, instr_idx);
+            stamp_call_site(ctx, func, block_idx, instr_idx);
+            let method_token = cached_token_of!(resolved, _site_idx, method_tokens);
+            if let Some(thrown) = exec_call::call(ctx, module, frame, *dst, fname, args, method_token, method_type_args)? {
+                return Ok(Some(thrown));
+            }
+            crate::threads::safepoint::check_safepoint(ctx);
+        }
+        Instruction::Builtin(insn) => {
+            let BuiltinInsn { dst, name, args } = &**insn;
+            if ctx.exec().has_async_cont() && name == "__async_suspend" {
+                return capture_async_suspend(ctx, frame, func, block_idx, instr_idx, *dst, args);
+            }
+            let _site_idx = site_idx_of!(resolved, block_idx, instr_idx);
+            let builtin_id = cached_token_of!(resolved, _site_idx, builtin_tokens).copied();
+            return exec_call::builtin(ctx, module, frame, *dst, name, args, builtin_id);
+        }
+        Instruction::CallIndirect { dst, callee, args } => {
+            stamp_call_site(ctx, func, block_idx, instr_idx);
+            if let Some(thrown) = exec_call::call_indirect(ctx, module, frame, *dst, *callee, args)? {
+                return Ok(Some(thrown));
+            }
+            crate::threads::safepoint::check_safepoint(ctx);
+        }
+        Instruction::ObjNew(insn) => {
+            let ObjNewInsn { dst, class_name, ctor_name, args, type_args: _, stack_alloc, ctor_known } = &**insn;
+            let _site_idx = site_idx_of!(resolved, block_idx, instr_idx);
+            let site = cached_token_of!(resolved, _site_idx, obj_new);
+            return exec_object::obj_new(
+                ctx, module, frame, *dst, class_name, ctor_name, args, func.object_args(block_idx, instr_idx), site,
+                *stack_alloc, *ctor_known,
+            );
+        }
+        Instruction::VCall(insn) => {
+            let VCallInsn { dst, obj, method, args, method_type_args } = &**insn;
+            let _site_idx = site_idx_of!(resolved, block_idx, instr_idx);
+            stamp_call_site(ctx, func, block_idx, instr_idx);
+            let vcall_ic = cached_token_of!(resolved, _site_idx, vcall_ic);
+            return exec_vcall::vcall(ctx, module, frame, *dst, *obj, method, args, vcall_ic, method_type_args);
+        }
+    )
+}
+
+#[cfg(debug_assertions)]
 #[allow(clippy::too_many_arguments)]
 pub fn exec_instr(
     ctx: &VmContext, module: &Module, frame: &mut Frame,
@@ -150,279 +471,21 @@ pub fn exec_instr(
     }
 }
 
+#[cfg(debug_assertions)]
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(debug_assertions), inline(always))]
-#[cfg_attr(debug_assertions, inline(never))]
+#[inline(never)]
 fn exec_leaf_instr(
     ctx: &VmContext, module: &Module, frame: &mut Frame,
     func: &Function, resolved: Option<&ResolvedTokens>, block_idx: usize, instr_idx: usize,
     instr: &Instruction,
 ) -> Result<Option<Value>> {
-    use super::{exec_address, exec_array, exec_call, exec_object, exec_struct, exec_value};
-    #[cfg(feature = "native-interop")]
-    use super::exec_ffi;
-
-    macro_rules! site_idx {
-        () => { site_idx_of!(resolved, block_idx, instr_idx) };
-    }
-    macro_rules! cached_token {
-        ($site:expr, $field:ident) => { cached_token_of!(resolved, $site, $field) };
-    }
-
-    match instr {
+    match_instr_with_call_arms!(instr, ctx, module, frame, func, resolved, block_idx, instr_idx;
         Instruction::Call(_)
         | Instruction::Builtin(_)
         | Instruction::CallIndirect { .. }
         | Instruction::ObjNew(_)
         | Instruction::VCall(_) => unreachable!("call-class instructions handled in exec_instr"),
-
-        // ── Constants ────────────────────────────────────────────────────────
-        Instruction::ConstStr  { dst, idx } => exec_value::const_str(ctx, module, frame, *dst, *idx)?,
-        Instruction::ConstI32  { dst, val } => exec_value::const_i32(frame, *dst, *val),
-        Instruction::ConstI64  { dst, val } => exec_value::const_i64(frame, *dst, *val),
-        Instruction::ConstF64  { dst, val } => exec_value::const_f64(frame, *dst, *val),
-        Instruction::ConstBool { dst, val } => exec_value::const_bool(frame, *dst, *val),
-        Instruction::ConstChar { dst, val } => exec_value::const_char(frame, *dst, *val),
-        Instruction::ConstNull { dst }      => exec_value::const_null(frame, *dst),
-        Instruction::Copy      { dst, src } => exec_value::copy(frame, *dst, *src)?,
-
-        // ── Arithmetic ───────────────────────────────────────────────────────
-        Instruction::Add { dst, a, b } => {
-            let a_u64 = crate::exec::ops::scalar::reg_is_u64(&func.reg_types, *a);
-            let b_u64 = crate::exec::ops::scalar::reg_is_u64(&func.reg_types, *b);
-            if let Err(e) = exec_value::add(ctx, module, frame, *dst, *a, *b, a_u64, b_u64) {
-                return ctx.exec().take_pending_thrown().map(Some).ok_or(e);
-            }
-        }
-        Instruction::Sub { dst, a, b } => exec_value::sub(frame, *dst, *a, *b)?,
-        Instruction::Mul { dst, a, b } => exec_value::mul(frame, *dst, *a, *b)?,
-        Instruction::Div { dst, a, b } => {
-            let u64dom = crate::exec::ops::scalar::pair_u64(&func.reg_types, *a, *b);
-            if let Some(thrown) = exec_value::div(ctx, module, frame, *dst, *a, *b, u64dom)? {
-                return Ok(Some(thrown));
-            }
-        }
-        Instruction::Rem { dst, a, b } => {
-            let u64dom = crate::exec::ops::scalar::pair_u64(&func.reg_types, *a, *b);
-            if let Some(thrown) = exec_value::rem(ctx, module, frame, *dst, *a, *b, u64dom)? {
-                return Ok(Some(thrown));
-            }
-        }
-
-        // ── Comparison ───────────────────────────────────────────────────────
-        Instruction::Eq { dst, a, b } => exec_value::eq(frame, *dst, *a, *b)?,
-        Instruction::Ne { dst, a, b } => exec_value::ne(frame, *dst, *a, *b)?,
-        Instruction::Lt { dst, a, b } => exec_value::lt(frame, *dst, *a, *b, crate::exec::ops::scalar::pair_u64(&func.reg_types, *a, *b))?,
-        Instruction::Le { dst, a, b } => exec_value::le(frame, *dst, *a, *b, crate::exec::ops::scalar::pair_u64(&func.reg_types, *a, *b))?,
-        Instruction::Gt { dst, a, b } => exec_value::gt(frame, *dst, *a, *b, crate::exec::ops::scalar::pair_u64(&func.reg_types, *a, *b))?,
-        Instruction::Ge { dst, a, b } => exec_value::ge(frame, *dst, *a, *b, crate::exec::ops::scalar::pair_u64(&func.reg_types, *a, *b))?,
-
-        // ── Logical ──────────────────────────────────────────────────────────
-        Instruction::And { dst, a, b } => exec_value::and(frame, *dst, *a, *b)?,
-        Instruction::Or  { dst, a, b } => exec_value::or(frame, *dst, *a, *b)?,
-        Instruction::Not { dst, src }  => exec_value::not(frame, *dst, *src)?,
-
-        // ── Unary ────────────────────────────────────────────────────────────
-        Instruction::Neg { dst, src } => exec_value::neg(frame, *dst, *src)?,
-
-        // ── Bitwise ──────────────────────────────────────────────────────────
-        Instruction::BitAnd { dst, a, b } => exec_value::bit_and(frame, *dst, *a, *b)?,
-        Instruction::BitOr  { dst, a, b } => exec_value::bit_or(frame, *dst, *a, *b)?,
-        Instruction::BitXor { dst, a, b } => exec_value::bit_xor(frame, *dst, *a, *b)?,
-        Instruction::BitNot { dst, src }  => exec_value::bit_not(frame, *dst, *src)?,
-        Instruction::Shl    { dst, a, b } => exec_value::shl(frame, *dst, *a, *b)?,
-        Instruction::Shr    { dst, a, b } => exec_value::shr(frame, *dst, *a, *b, crate::exec::ops::scalar::reg_is_u64(&func.reg_types, *a))?,
-
-        // ── String formation ─────────────────────────────────────────────────
-        Instruction::StrConcat { dst, a, b } => exec_value::str_concat(ctx, frame, *dst, *a, *b)?,
-        Instruction::ToStr     { dst, src }  => {
-            let u64src = crate::exec::ops::scalar::reg_is_u64(&func.reg_types, *src);
-            if let Err(e) = exec_value::to_str(ctx, module, frame, *dst, *src, u64src) {
-                return ctx.exec().take_pending_thrown().map(Some).ok_or(e);
-            }
-        }
-
-        // ── Address-load ─────────────────────────────────────────────────────
-        Instruction::LoadLocalAddr { dst, slot } => exec_address::load_local_addr(ctx, frame, *dst, *slot),
-        Instruction::LoadElemAddr { dst, arr, idx } => {
-            if let Some(thrown) = exec_address::load_elem_addr(ctx, module, frame, *dst, *arr, *idx)? {
-                return Ok(Some(thrown));
-            }
-        }
-        Instruction::LoadFieldAddr(insn) => {
-            if let Some(thrown) = exec_address::load_field_addr(ctx, module, frame, insn.dst, insn.obj, &insn.field_name)? {
-                return Ok(Some(thrown));
-            }
-        }
-
-        // ── Generics ─────────────────────────────────────────────────────────
-        Instruction::DefaultOf { dst, param_index } => exec_address::default_of(ctx, frame, *dst, *param_index),
-        Instruction::MethodTypeArg { dst, param_index } => exec_address::method_type_arg(ctx, frame, *dst, *param_index),
-        Instruction::LoadMethodWitness { dst, slot } => {
-            match crate::exec::ops::call::load_method_witness(ctx, module, frame.method_type_args, usize::from(*slot)) {
-                Ok(function) => frame.regs[*dst as usize] = function,
-                Err(thrown) => return Ok(Some(thrown)),
-            }
-        }
-        Instruction::MethodStructAlloc { dst, param_index } => {
-            let frame_id = frame.frame_id(ctx);
-            match crate::exec::ops::structs::method_struct_alloc(ctx, module, frame_id, frame.method_type_args, usize::from(*param_index)) {
-                Ok(value) => frame.set(*dst, value),
-                Err(thrown) => return Ok(Some(thrown)),
-            }
-        }
-        Instruction::MethodDefault { dst, param_index } => exec_address::method_default(ctx, frame, *dst, *param_index),
-
-        // ── Numeric cast ─────────────────────────────────────────────────────
-        Instruction::Convert { dst, src, to_tag } => {
-            let u64src = crate::exec::ops::scalar::reg_is_u64(&func.reg_types, *src);
-            if let Some(thrown) = exec_value::convert(ctx, module, frame, *dst, *src, *to_tag, u64src)? {
-                return Ok(Some(thrown));
-            }
-        }
-
-        // ── Closures & Function Refs ─────────────────────────────────────────
-        Instruction::LoadFn(insn) => {
-            let _site_idx = site_idx!();
-            let token = cached_token!(_site_idx, fn_ref_tokens);
-            if let Some(thrown) = exec_call::load_fn(ctx, module, frame, insn.dst, &insn.func, token) {
-                return Ok(Some(thrown));
-            }
-        }
-        Instruction::MkClos(insn) => {
-            let MkClosInsn { dst, fn_name, captures } = &**insn;
-            let _site_idx = site_idx!();
-            let token = cached_token!(_site_idx, fn_ref_tokens);
-            if let Some(thrown) = exec_call::mk_clos(ctx, module, frame, *dst, fn_name, captures, token)? {
-                return Ok(Some(thrown));
-            }
-        }
-
-        // ── Arrays ───────────────────────────────────────────────────────────
-        Instruction::ArrayNew(insn) => {
-            let owner = (insn.type_param_kind == 2).then(|| crate::exec::forward::owner_type(&func.name)).flatten();
-            if let Some(thrown) = exec_array::array_new(ctx, module, frame, insn.dst, insn.size, insn.elem_tag, func.array_type(block_idx, instr_idx), insn.stack_alloc, insn.type_param_kind, insn.type_param_index, owner)? {
-                return Ok(Some(thrown));
-            }
-        }
-        Instruction::ArrayNewLit(insn) => {
-            if let Some(thrown) = exec_array::array_new_lit(ctx, module, frame, insn.dst, &insn.elems, func.array_type(block_idx, instr_idx), insn.stack_alloc)? {
-                return Ok(Some(thrown));
-            }
-        }
-        Instruction::ArrayGet { dst, arr, idx } => {
-            let erased = func.array_get_erased(*dst);
-            if let Some(thrown) = exec_array::array_get(ctx, module, frame, *dst, *arr, *idx, erased)? {
-                return Ok(Some(thrown));
-            }
-        }
-        Instruction::ArraySet { arr, idx, val } => {
-            if let Some(thrown) = exec_array::array_set(ctx, module, frame, *arr, *idx, *val)? {
-                return Ok(Some(thrown));
-            }
-        }
-        Instruction::ArrayLen { dst, arr } => {
-            if let Some(thrown) = exec_array::array_len(ctx, module, frame, *dst, *arr)? {
-                return Ok(Some(thrown));
-            }
-        }
-
-        // ── Objects & Statics ────────────────────────────────────────────────
-        Instruction::Typeof(insn) => exec_address::type_of(ctx, frame, insn),
-        Instruction::FieldGet(insn) => {
-            let FieldGetInsn { dst, obj, field_name } = &**insn;
-            let _site_idx = site_idx!();
-            let field_ic = cached_token!(_site_idx, field_ic);
-            if let Some(thrown) = exec_object::field_get(ctx, module, frame, *dst, *obj, field_name, field_ic)? {
-                return Ok(Some(thrown));
-            }
-        }
-        Instruction::FieldSet(insn) => {
-            let FieldSetInsn { obj, field_name, val } = &**insn;
-            let _site_idx = site_idx!();
-            let field_ic = cached_token!(_site_idx, field_ic);
-            if let Some(thrown) = exec_object::field_set(ctx, module, frame, *obj, field_name, *val, field_ic)? {
-                return Ok(Some(thrown));
-            }
-        }
-        Instruction::IsInstance(insn) => exec_object::is_instance(ctx, module, frame, insn.dst, insn.obj, &insn.class_name, func.type_key(block_idx, instr_idx))?,
-        Instruction::AsCast(insn) => exec_object::as_cast(ctx, module, frame, insn.dst, insn.obj, &insn.class_name, func.type_key(block_idx, instr_idx))?,
-        Instruction::StaticGet(insn) => {
-            let StaticGetInsn { dst, field } = &**insn;
-            let _site_idx = site_idx!();
-            use std::sync::atomic::Ordering;
-            let field_id = cached_token!(_site_idx, static_field_tokens)
-                .map(|atom| atom.load(Ordering::Relaxed))
-                .filter(|&id| id != UNRESOLVED);
-            if let Some(thrown) = exec_object::static_get(ctx, module, frame, *dst, field, field_id)? {
-                return Ok(Some(thrown));
-            }
-        }
-        Instruction::StaticSet(insn) => {
-            let StaticSetInsn { field, val } = &**insn;
-            let _site_idx = site_idx!();
-            use std::sync::atomic::Ordering;
-            let field_id = cached_token!(_site_idx, static_field_tokens)
-                .map(|atom| atom.load(Ordering::Relaxed))
-                .filter(|&id| id != UNRESOLVED);
-            if let Some(thrown) = exec_object::static_set(ctx, module, frame, field, *val, field_id)? {
-                return Ok(Some(thrown));
-            }
-        }
-
-        // ── Native Interop ───────────────────────────────────────────────────
-        Instruction::CallNative(insn) if insn.type_name.is_empty() => {
-            if let Some(thrown) = exec_call::native_module(ctx, module, frame, insn)? {
-                return Ok(Some(thrown));
-            }
-        }
-        #[cfg(feature = "native-interop")]
-        Instruction::CallNative(insn) => {
-            let CallNativeInsn { dst, module: m, type_name, symbol, args } = &**insn;
-            if let Some(thrown) = exec_ffi::ffi_call(ctx, module, frame, *dst, m, type_name, symbol, args)? {
-                return Ok(Some(thrown));
-            }
-        }
-        #[cfg(feature = "native-interop")]
-        Instruction::CallNativeVtable { vtable_slot, .. } => exec_ffi::ffi_call_vtable(*vtable_slot)?,
-        #[cfg(feature = "native-interop")]
-        Instruction::PinPtr   { dst, src }   => {
-            if let Some(thrown) = exec_ffi::pin_ptr(ctx, module, frame, *dst, *src)? {
-                return Ok(Some(thrown));
-            }
-        }
-        #[cfg(feature = "native-interop")]
-        Instruction::UnpinPtr { pinned }     => exec_ffi::unpin_ptr(ctx, frame, *pinned)?,
-        #[cfg(not(feature = "native-interop"))]
-        Instruction::CallNative(_)
-        | Instruction::CallNativeVtable { .. }
-        | Instruction::PinPtr { .. }
-        | Instruction::UnpinPtr { .. } => {
-            anyhow::bail!(
-                "native interop opcode encountered in a build with `native-interop` feature disabled"
-            );
-        }
-
-        // ── Value Structs ────────────────────────────────────────────────────
-        Instruction::StructAlloc(insn) => {
-            let site = func.struct_type_site(block_idx, instr_idx);
-            let value = crate::exec::ops::structs::struct_alloc_at(
-                ctx, frame.frame_id(ctx), &insn.type_name, insn.size, site);
-            frame.set(insn.dst, value);
-        }
-        Instruction::StructCopy { dst, src, size } =>
-            exec_struct::struct_copy(ctx, frame, *dst, *src, *size)?,
-        Instruction::StructCopyDynamic { dst, src } => {
-            if let Err(thrown) = crate::exec::ops::structs::struct_copy_dynamic(ctx, module, frame.get(*dst)?, frame.get(*src)?) {
-                return Ok(Some(thrown));
-            }
-        }
-        Instruction::StructFieldGetPrim(insn) =>
-            exec_struct::struct_field_get_prim(ctx, frame, insn)?,
-        Instruction::StructFieldSetPrim(insn) =>
-            exec_struct::struct_field_set_prim(ctx, frame, insn)?,
-    }
-    Ok(None)
+    )
 }
 
 #[inline]

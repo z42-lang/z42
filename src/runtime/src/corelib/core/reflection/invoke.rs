@@ -338,6 +338,7 @@ fn invoke_function_mode(
     }
 
     let effective_args = sret_args_buf.as_deref().unwrap_or(call_args);
+    #[cfg_attr(not(feature = "interp"), allow(unused_mut))]
     let mut outcome = exec::invoke_args(ctx, module, func, CallArgs::Values(effective_args), method_type_args)
         .map_err(BuiltinError::Legacy)?;
     if matches!(outcome, ExecOutcome::Suspended) {

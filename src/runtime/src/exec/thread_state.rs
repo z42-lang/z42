@@ -212,21 +212,21 @@ impl ThreadExecState {
 
     // ── Async continuation handoff ──────────────────────────────────────────
 
-    #[inline]
+    #[inline(always)]
     pub fn has_async_cont(&self) -> bool {
-        self.jit_head.async_pending.load(Ordering::Acquire) != 0
+        self.jit_head.async_pending.load(Ordering::Relaxed) != 0
     }
 
     pub(crate) fn set_async_cont(&self, head: ObjRef, tail: ObjRef) {
         let mut guard = self.async_cont.lock();
         *guard = Some((head, tail));
-        self.jit_head.async_pending.store(1, Ordering::Release);
+        self.jit_head.async_pending.store(1, Ordering::Relaxed);
     }
 
     pub(crate) fn take_async_cont(&self) -> Option<(ObjRef, ObjRef)> {
         let mut guard = self.async_cont.lock();
         let taken = guard.take();
-        self.jit_head.async_pending.store(0, Ordering::Release);
+        self.jit_head.async_pending.store(0, Ordering::Relaxed);
         taken
     }
 
