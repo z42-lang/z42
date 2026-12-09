@@ -128,7 +128,7 @@ int _dispatchBuildOptions(string target, bool isWorkspace, bool isRelease, strin
 }
 
 int _unknownOpt(string name) {
-    ConsoleError.WriteLine("z42c: unknown optimization `" + name + "` (expected: const-fold/copy-prop/dce/inline/all/none)");
+    ConsoleError.WriteLine("z42c: unknown optimization `" + name + "` (expected: " + Opt.KnownNames + ")");
     return ExitCode.UsageError;
 }
 
@@ -146,7 +146,7 @@ void _buildUsage() {
     Console.WriteLine("  --no-incremental       full rebuild (ignore the build cache)");
     Console.WriteLine("  --internal-of <pkg>    internal access grant: treat <pkg> as same-package (host grants");
     Console.WriteLine("                         a nested plugin internal visibility; orchestration passes this)");
-    Console.WriteLine("  --opt <name>           enable an optimization (const-fold/copy-prop/dce/inline/all)");
+    Console.WriteLine("  --opt <name>           enable an optimization (" + Opt.KnownNames + ")");
     Console.WriteLine("  --no-opt <name>        disable an optimization");
     Console.WriteLine("  --jobs <n>             parallel compile jobs (default: min(4, CPU cores); 1 = serial)");
     Console.WriteLine("  --package-jobs <n>     build the workspace graph in isolated workers, <n> at a time; requires");

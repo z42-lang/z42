@@ -1,6 +1,7 @@
 // z42c.semantics codegen 单测（port-z42c-codegen CG-1A）：源 → typecheck → IrGen → .zasm-like IR 文本断言。
 namespace Z42cSemanticsCodegenTests;
 
+using Z42.Syntax;
 using Z42.Optimization;
 using Z42.Emission;
 using Std.Harness;
@@ -986,6 +987,45 @@ void test_opt_all_covers_every_named_bit() {
     Assert.Equal(union, Opt.All);           // All 不含任何未具名位
     Assert.Equal(Opt.All, Opt.ByName("all"));
     Assert.Equal(-1, Opt.ByName("no-such-pass"));
+    string[] known = Opt.KnownNames.Split("/");
+    int knownUnion = 0;
+    bool sawAll = false;
+    bool sawNone = false;
+    int ki = 0;
+    while (ki < known.Length) {
+        int kb = Opt.ByName(known[ki]);
+        Assert.True(kb >= 0);
+        if (known[ki] == "all") { sawAll = true; }
+        else if (known[ki] == "none") { sawNone = true; }
+        else { knownUnion = knownUnion | kb; }
+        ki = ki + 1;
+    }
+    Assert.True(sawAll);
+    Assert.True(sawNone);
+    Assert.Equal(Opt.All, knownUnion);
+}
+
+[Test]
+void test_build_module_cu_opt_matches_source_opt() {
+    string src = "int Add(int a, int b) { return a + b; } int Main() { return Add(20, 22); }";
+    string[] s1 = new string[] { src };
+    string[] f1 = new string[] { "sample.z42" };
+    CompilationUnit cu = IrDump.ParseAll(s1, f1, 1)[0];
+    CompiledModuleZ fromSrc = IrDump.BuildModuleDOpt(src, "sample.z42", null, null, Opt.All);
+    CompiledModuleZ fromCu = IrDump.BuildModuleCuOpt(cu, "sample.z42", null, null, Opt.All);
+    Assert.Equal(0, fromCu.ErrorCount);
+    Assert.Equal(fromSrc.Module.Dump(), fromCu.Module.Dump());
+}
+
+[Test]
+void test_has_generic_declarations_probe() {
+    string[] plainSrc = new string[] { "class Plain { int F(int x) { return x; } }" };
+    string[] genClsSrc = new string[] { "class Box<T> { public T V; }" };
+    string[] genFnSrc = new string[] { "T Id<T>(T x) { return x; }" };
+    string[] f = new string[] { "probe.z42" };
+    Assert.False(IrGen.HasGenericDeclarations(IrDump.ParseAll(plainSrc, f, 1)[0]));
+    Assert.True(IrGen.HasGenericDeclarations(IrDump.ParseAll(genClsSrc, f, 1)[0]));
+    Assert.True(IrGen.HasGenericDeclarations(IrDump.ParseAll(genFnSrc, f, 1)[0]));
 }
 
 // ── [MethodImpl(NoInlining / NoOptimization)]（IrMethodImpl 位）──────────────────────────
