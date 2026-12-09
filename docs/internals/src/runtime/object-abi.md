@@ -521,7 +521,7 @@ MIXED 的零种类（3 位）：读写元素、求长度、JIT 取元素基址�
   Object/Array 临时值同一不变式（分配器 `maybe_auto_collect` 只置标志、延到 safepoint）。
 - 代价:纳入 GC → 多点 GC 压力(换掉 Arc 确定性释放，string-heavy 的 z42c 自编译最敏感);收益:统一一套堆 + 为可移动/压缩/去重铺路。架构统一优先于短期性能。
 - **闭包与访问器**：`ClosureData` 是 `{env: ArrRef, fn_id: FnId}`，闭包块全 POD；
-  目标在 `MkClos` 时绑定成函数 id（P1-2 PR 8，见 [vm-architecture.md「闭包 dispatch」](vm-architecture.md#闭包-dispatchclosure--funcref)），
+  目标在 `MkClos` 时绑定成函数 id（P1-2 PR 8，见 [dispatch-and-jit-bridge.md「闭包 dispatch」](dispatch-and-jit-bridge.md#闭包-dispatchclosure--funcref)），
   闭包里不再有名字串，PR 7 那层每线程的名字驻留（`fn_name_cache`）随之删除；
   mark 与枚举共用单一访问器 `Value::visit_gc_children(marking, …)`。
 - **不迁移的 `Arc<str>`**：栈帧名/文件名（`Function.frame_meta`）**保留 `Arc<str>`**——它们是

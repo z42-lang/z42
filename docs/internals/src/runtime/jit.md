@@ -75,8 +75,8 @@ helper 由后端自己的 `VmContext::jit()` 经中立 TierApi 识别并借用 J
 - **by-name 只在冷路径**：`id_by_name(name)` = `func_index` → `funcs.lazy_id` → `try_lookup_function`（可能加载包）
   → 同一套 by-id 槽。仍按名字进来的只有入口函数和 `ToString`。闭包 / `FuncRef` 在 `LoadFn` / `MkClos` 时就把目标绑成 `FnId`
   （P1-2 PR 8），`jit_call_indirect` 直接按 id 查槽；`LoadFn` 的 token 编译时已绑定就内联成一次寄存器写（tag 9 + id），
-  不调 helper，见 [vm-architecture.md「闭包 dispatch」](vm-architecture.md#闭包-dispatchclosure--funcref)。构造器取
-  `ObjNew` 站点缓存里的 `FnId`（见 [vm-architecture.md](vm-architecture.md)「ObjNew dispatch」）。
+  不调 helper，见 [dispatch-and-jit-bridge.md「闭包 dispatch」](dispatch-and-jit-bridge.md#闭包-dispatchclosure--funcref)。构造器取
+  `ObjNew` 站点缓存里的 `FnId`（见 [dispatch-and-jit-bridge.md](dispatch-and-jit-bridge.md)「ObjNew dispatch」）。
 - **`Mutex<LazyCompiler>`** 只在**真正编译某函数**时加锁。编译发生在**调用线程**上：哪条线程先让函数达到阈值，
   就由它在锁下编；别的线程要编同一个或另一个函数就等锁（见「线程安全」）。
 

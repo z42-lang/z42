@@ -4,7 +4,7 @@
 //   ① 仓内相对链接必须能解析到真实文件 / 目录（含 AGENTS.md、.github/**/README.md；死链一律红）；
 //      reference/stdlib 的生成页不入库，先 `build docs` 生成，手写页链进去的链接和生成页自己的链接一起查
 //   ② 书 / book.toml / README / 代码不引用 docs/agent（含反引号纯文本路径）
-//   ③ 目录 README 有「关联文档」段
+//   ③ 必选目录 README 存在且含四段必备（职责 / 功能索引 / 如何测试验证 / 关联文档）；其余 src/ 第 2–3 层 README 含「关联文档」
 //   ④ 三本书间链接边界：learn / reference 正文不链 internals；书内不使用跨书相对路径
 //   ⑤ reference / internals 的 SUMMARY.md 无孤页（learn 由 examples_book.z42 核对）
 //
@@ -30,8 +30,8 @@ int _testDocs(string root) {
     }
     // ② 分层链接方向（doc-system §2.1）：三本书、book.toml、目录 README 与代码不得引用 docs/agent。
     if (_checkAgentRefs(root, false) != 0) { return 1; }
-    // ③ 目录 README → 书的链路：src/ 第 2、3 层的目录 README 必有「关联文档」段。
-    if (_checkReadmeRelatedDocs(root) != 0) { return 1; }
+    // ③ 必选目录 README 存在性与四段必备，以及 src/ 第 2–3 层目录 README 的「关联文档」段。
+    if (_checkReadmeRelatedDocs(root, false) != 0) { return 1; }
     // ④ 三本书间边界（doc-system §2.2）：learn / reference 正文不链 internals；书内禁跨书相对路径。
     if (_checkBookBoundaries(root, false) != 0) { return 1; }
     // ⑤ SUMMARY 孤页检查：reference / internals 手写页必须挂入 SUMMARY.md。
@@ -40,31 +40,67 @@ int _testDocs(string root) {
     return 0;
 }
 
-// ③ 目录 README 必有 `## 关联文档`：README 是入口、书是细节，人和 AI 都是「先读目录 README，再顺着
-// 关联文档进书」。这一段缺了，链路就断在目录层——而缺段不会让任何死链检查变红，只能正向断言。
-// 范围与「哪层目录要 README」一致：`src/<X>/README.md` 与 `src/<X>/<Y>/README.md`。
-int _checkReadmeRelatedDocs(string root) {
-    Console.WriteLine("③ 目录 README 有「关联文档」段");
+// ③ 必选目录 README 存在性与四段必备（职责 / 功能索引 / 如何测试验证 / 关联文档），
+// 范围按架构角色定义（见 readme-writing）：scripts、src 六大子系统根，以及
+// src/compiler/*、src/libraries/*、src/runtime/crates/*、src/toolchain/* 下的直接子目录。
+// 其余 src/ 第 2、3 层已有 README 仍须含「## 关联文档」。
+int _checkReadmeRelatedDocs(string root, bool quiet) {
+    if (!quiet) { Console.WriteLine("③ 必选目录 README 存在性与四段必备（职责 / 功能索引 / 如何测试验证 / 关联文档）"); }
     int bad = 0;
+    string[] reqSections = new string[]{ "## 职责", "## 功能索引", "## 如何测试验证", "## 关联文档" };
+    foreach (var dirRel in _mandatoryReadmeDirs(root)) {
+        string readmeRel = dirRel + "/README.md";
+        string full = Path.Join(root, readmeRel);
+        if (!File.Exists(full)) {
+            if (!quiet) { ConsoleError.WriteLine("  ✗ [缺失 README] " + readmeRel); }
+            bad = bad + 1;
+            continue;
+        }
+        string text = "\n" + _stripFences(File.ReadAllText(full));
+        foreach (var sec in reqSections) {
+            if (!text.Contains("\n" + sec)) {
+                if (!quiet) { ConsoleError.WriteLine("  ✗ [缺必备段 " + sec + "] " + readmeRel); }
+                bad = bad + 1;
+            }
+        }
+    }
     foreach (var file in _docMarkdownFiles(root)) {
         string rel = _relToRoot(root, file);
         int depth = rel.Split("/").Length;
         if (rel.StartsWith("src/") && rel.EndsWith("/README.md") && (depth == 3 || depth == 4)) {
             string text = "\n" + _stripFences(File.ReadAllText(file));
             if (!text.Contains("\n## 关联文档")) {
-                ConsoleError.WriteLine("  ✗ " + rel);
+                if (!quiet) { ConsoleError.WriteLine("  ✗ [缺 ## 关联文档] " + rel); }
                 bad = bad + 1;
             }
         }
     }
     if (bad > 0) {
-        Console.WriteLine("");
-        ConsoleError.WriteLine("  ❌ docs: " + bad.ToString() + " 个目录 README 缺「## 关联文档」段");
-        ConsoleError.WriteLine("     列出这个目录在参考手册 / 实现内幕里对应的页（模板见目录 README 六段制）。");
+        if (!quiet) {
+            Console.WriteLine("");
+            ConsoleError.WriteLine("  ❌ docs: " + bad.ToString() + " 处必选目录 README 缺失或缺少必备段（模板见目录 README 六段制）。");
+        }
         return 1;
     }
-    Console.WriteLine("  ✓ 全部目录 README 都链到了书");
+    if (!quiet) { Console.WriteLine("  ✓ 全部必选目录 README 存在且结构完整"); }
     return 0;
+}
+
+string[] _mandatoryReadmeDirs(string root) {
+    var dirs = new List<string>();
+    foreach (var fixedDir in new string[]{ "scripts", "src/benches", "src/compiler", "src/libraries", "src/runtime", "src/tests", "src/toolchain" }) {
+        if (Directory.Exists(Path.Join(root, fixedDir))) { dirs.Add(fixedDir); }
+    }
+    foreach (var parent in new string[]{ "src/compiler", "src/libraries", "src/runtime/crates", "src/toolchain" }) {
+        string parentFull = Path.Join(root, parent);
+        if (!Directory.Exists(parentFull)) { continue; }
+        foreach (var entry in Directory.Enumerate(parentFull)) {
+            if (entry.StartsWith(".")) { continue; }
+            string childFull = Path.Join(parentFull, entry);
+            if (Directory.Exists(childFull)) { dirs.Add(parent + "/" + entry); }
+        }
+    }
+    return dirs.ToArray();
 }
 
 // ② 分层链接方向：**三本书、book.toml、目录 README 与代码不得引用 `docs/agent`**（规范只在 agent，书 / README 只链书）。
@@ -222,6 +258,15 @@ int _selfcheckDocLinks(string root) {
 
     _scWrite(tree, "docs/reference/src/orphan.md", "# Orphan\n");
     _gateAssert(_checkBookSummaries(tree, true) == 1, "unlisted page is caught by summary check");
+
+    string goodReadme = "# pkg\n\n## 职责\na\n\n## 功能索引\nb\n\n## 如何测试验证\nc\n\n## 关联文档\nd\n";
+    _scWrite(tree, "src/compiler/README.md", goodReadme);
+    _scWrite(tree, "src/compiler/pkg_a/README.md", goodReadme);
+    _gateAssert(_checkReadmeRelatedDocs(tree, true) == 0, "mandatory directory README with four required sections passes");
+    _scWrite(tree, "src/compiler/pkg_a/README.md", "# pkg\n\n## 职责\na\n\n## 如何测试验证\nc\n\n## 关联文档\nd\n");
+    _gateAssert(_checkReadmeRelatedDocs(tree, true) == 1, "mandatory directory README missing 功能索引 is caught");
+    File.Delete(Path.Join(tree, "src/compiler/pkg_a/README.md"));
+    _gateAssert(_checkReadmeRelatedDocs(tree, true) == 1, "missing mandatory directory README is caught");
     return 0;
 }
 

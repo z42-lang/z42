@@ -149,7 +149,7 @@ agent 与仓库 README 仍按仓库文件路径链接。
 | 门 | 内容 |
 |---|---|
 | **① 同一个 PR** | 文档与代码同分支同 PR。禁止「代码先合、文档后补」 |
-| **② `xtask check docs`** | 文档静态门聚合（`doc-links` + `diagcodes` + `layout` + `readme-tree`）：① 全仓相对链接可解析（含 `AGENTS.md` 与 `.github/**/README.md`）；② 书 / `book.toml` / README / 代码不引用 `docs/agent/`；③ `learn`/`reference` 正文不链 `internals`，书内不使用跨书相对路径；④ `reference`/`internals` 的 `SUMMARY.md` 无孤页；⑤ 目录 README 链向书。动 `learn`/`examples` 另跑 `xtask test docs examples`（B1–B10）；动 stdlib 注释另跑 `xtask check doc-lints` |
+| **② `xtask check docs`** | 文档静态门聚合（`doc-links` + `diagcodes` + `layout` + `readme-tree`）：① 全仓相对链接可解析（含 `AGENTS.md` 与 `.github/**/README.md`）；② 书 / `book.toml` / README / 代码不引用 `docs/agent/`；③ `learn`/`reference` 正文不链 `internals`，书内不使用跨书相对路径；④ `reference`/`internals` 的 `SUMMARY.md` 无孤页；⑤ 必选目录 README 存在且含四段必备（`职责` / `功能索引` / `如何测试验证` / `关联文档`）。动 `learn`/`examples` 另跑 `xtask test docs examples`（B1–B10）；动 stdlib 注释另跑 `xtask check doc-lints` |
 | **③ 合并前 doc-check** | 人工兜底，清单如下 |
 
 **合并前 doc-check 清单**（全部勾上才能合并）：

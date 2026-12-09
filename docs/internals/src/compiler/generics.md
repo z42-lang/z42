@@ -945,7 +945,7 @@ GenericType("Foo", [T..])   → _classes["Foo$N"] first, fallback _classes["Foo"
 
 开放接口调用保留全部类型实参，包括数组元素和构造类型内的形参。
 方法形参从调用帧读取，类形参从当前 `this` 的声明层读取。完整键和回退规则见
-[接口槽派发](../runtime/vm-architecture.md#接口调用接口槽)。缺少限定槽的实现仍可走现有擦除槽。
+[接口槽派发](../runtime/dispatch-and-jit-bridge.md#接口调用接口槽)。缺少限定槽的实现仍可走现有擦除槽。
 
 ### D-4: 协变 / 逆变（`<in T, out R>` 等）
 

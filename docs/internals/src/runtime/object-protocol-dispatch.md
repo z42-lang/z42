@@ -106,7 +106,7 @@ i64），先查 enum 名才能让 `Console.WriteLine(Color.Blue)` 与 `((object)
 可能加载定义包），惰性函数从 `FuncTable` 借出，不持有 `Arc`。
 
 **接口槽键先翻译**：方法名形如 `Demo.IFoo<string>#Get` 时（接口调用点发的接口槽键，见
-[vm-architecture.md「接口调用：接口槽」](vm-architecture.md#接口调用接口槽)），进阶梯之前先在接收者类型
+[dispatch-and-jit-bridge.md「接口调用：接口槽」](dispatch-and-jit-bridge.md#接口调用接口槽)），进阶梯之前先在接收者类型
 （对象 / 盒的 `TypeDesc`，裸基元按 `primitive_class_name` 查到的 `TypeDesc`；实例化再试其擦除定义）的
 `vtable_index` 里查这个键、再查擦除键（`Demo.IFoo#Get`），命中就换成该槽实现方法的键（`Get$1$string`），
 之后整条阶梯照常；都不命中（接收者类型不带接口槽表）退回 `#` 后的裸名。空接收者报错时用的也是裸名。
