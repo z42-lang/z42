@@ -6,6 +6,10 @@ opaque URI。
 
 不是 WHATWG URL Standard（更宽松、状态机更大）；网络访问见 `z42.net`。
 
+## 功能索引
+
+公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/uri.md)（由源码 `///` 生成）；核心入口为 `Std.Uri.Uri`（`Parse` / `Resolve` / `EncodeComponent` / `DecodeComponent`）、`UriParser`、`UriCodec` 与 `Std.UriException`。
+
 ## 核心文件
 | 文件 | 职责 |
 |------|------|

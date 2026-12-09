@@ -2,254 +2,56 @@
 
 ## 职责
 
-仓库的开发 CLI 与启动引导。绝大多数开发命令（build / test / package / setup /
-bench）都已收敛到一个自举的 z42 程序 **xtask**：源码在本目录的 `src/`
-（按职责分目录组织，见末尾），构建为**原生 apphost 可执行**（仓库根 `./xtask`，
-内嵌 launcher + `xtask.zpkg`）：
+仓库的开发 CLI（**xtask**，自举 z42 程序，构建为仓库根原生 apphost `./xtask`）与冷启动安装脚本（`install-z42.{sh,ps1,bat,command}`）所在地。所有版本号单一来源为 `versions.toml`，包内容与 runtime 构建图单一来源为 `packages.toml`，按改动选测/CI 路由单一来源为 `flows.toml`。
 
-```
-z42 publish scripts/xtask.z42.toml             # 构建+部署 → 仓库根 ./xtask
-xtask <command> [args]                         # 直接运行
-```
+自举破环原理、三层委派原则（CI → xtask → SDK）、`--toolchain`/`Z42_HOME` 机制、构建输出布局与 CI 控制策略均在实现内幕中维护，本页只保留命令入口、验证方式与源码树索引（`## 源码结构` 由 `xtask check readme-tree` 强校验）。
 
-> 改了 `scripts/src/**/*.z42` 后**直接重跑上面这条 publish 就够了**：publish 每次都过一遍 z42c
-> 的增量编译，改了什么重编什么、没改就空转（~0.5s，一个字节都不重写），无需先 `z42 build`。
+## 功能索引
 
-xtask 是独立的 z42 应用——它不是通用 `z42` launcher 的一部分（launcher 保持通用
-运行时）。冷启动如何先产出 xtask 见下文「冷启动 bootstrap」。
+全局选项（子命令前后皆可）：`--toolchain <dir>`（指定 `.z42` 布局 SDK 根，写入 `Z42_HOME`）、`--verbosity` / `-v <q|m|n|d|diag>`（默认 `minimal`）。
 
-桌面只定义一个 z42vm bin，通过 dlopen/LoadLibrary 加载 native/libz42 的进程入口。命令行策略在 Core 的 cli feature 内，通过 host 接口运行程序。native 只保留共享库闭包，不包含 z42vm.exe；build runtime 产出静态 std 的轻量入口，最终入口归并到 Core 所在的 runtime 输出；开发 SDK 只消费这份完整产物，不读取入口私有编译目录。
+| 命令族 | 职责 | 主要子命令（详 `xtask <cmd> -h`） |
+|---|---|---|
+| `build` | 编译各组件、生成文档产物 | `runtime` / `compiler` / `stdlib` / `workload` / `toolchain [z42b]` / `test` / `all` / `docs [index]` |
+| `test` | 按契约运行测试与增量自测 | 裸 `test`（GREEN gate）/ `changed` / `e2e` / `stdlib` / `compiler` / `toolchain` / `runtime` / `app` / `docs [links\|examples]` / `list` |
+| `check` | 静态检查与 xtask 契约回归 | 聚合 `docs` / `xtask`；叶子 `doc-links` / `diagcodes` / `doc-lints` / `layout` / `readme-tree` / `flows` / `ci-shell` / `proc-env` / `versions` / `vscode-syntax` 等 |
+| `package` | 组装开发态/发行包与发布汇总 | `dev-sdk` / `ci` / `sdk [--verify]` / `runtime` / `workload` / `release`（`--archive` 出归档） |
+| `flow` | 按改动规划、执行与导出依赖图 | `plan` / `run` / `graph` / `check` / `layout` |
+| `ci` | GitHub Actions 调度与发布控制 | `test-host` / `main-scope` / `refresh-plan` / `check-publication` / `publish-nightly` / `upload-release` / `supersede` / `bench-scope` / `check-installers` |
+| `setup` | 本机与 CI 平台依赖安装 / 校验 | `setup [--os android\|ios\|wasm]` / `setup vscode` / `setup book-tools` / `setup wasm-opt` / `setup check` |
+| `bench` / `profile` | 性能基准、A/B 回归与单脚本剖析 | `bench [--quick\|--ab\|--micro-ab\|stdlib\|vm\|check\|prepare]` / `profile <script>` |
+| `clean` / `run` | 清理产物 / 透传调用 launcher | `clean [tests\|bench\|intermediate\|all]` / `run <zpkg\|.z42>` |
 
-`src/` 下的 `.z42` 除 `hooks.z42`（z42b build hook，`namespace Build`）外全部是 xtask 模块（含 stdlib 构建逻辑 `src/build/stdlib.z42`）。
-安装脚本运行在「还没有 z42 工具链」的最前端，故保持 shell / PowerShell：
+## 基础用法
 
-- **`install-z42.{sh,ps1}`** —— 唯一的 SDK 安装器，同一文件两套默认值，只看脚本自身位置（不看当前目录）：
-  - 仓库模式（以 `<repo>/scripts/install-z42.*` 的路径运行）：版本取 `versions.toml` 的 `[toolchain.z42].launcher`，
-    装进 `<repo>/.z42`，不改 PATH，不读 `Z42_HOME` / `Z42_VERSION`；固定版本缺失或读不出时报错，不降级为用户安装。
-  - 用户模式（下载的副本、`curl … | sh`、`irm … | iex`）：`Z42_VERSION` 或 nightly，`Z42_HOME` 或用户目录 `.z42`，配置用户 PATH。
-
-  显式 `--version` / `--dest`（PowerShell：`-Version` / `-Dest`）覆盖两套默认值；另有 `--no-modify-path` /
-  `--archive <本地包>` / `--force` / `--dry-run`。安装按归档自带的顶层条目整项替换，安装目录里的 `runtimes/`
-  （已装 workload）、`cache/`、`install.toml` 保留——所以脚本里没有 SDK 顶层清单。发布在
-  `https://z42-lang.github.io/z42/install-z42.{sh,ps1}` 与每个 release 的附件，重新运行即更新。
-- **`install-z42.{bat,command}`** —— Windows CMD / macOS Finder 的启动转发，只传参数与退出码，不含安装策略。
-
-安装器的默认值 / 参数 / 转发回归是 `package sdk --verify` 的自检（`src/test/sdk/installer_selfcheck.z42`，
-dry-run 跑真实脚本，不联网）；真实 SDK 的离线安装由 CI package-host 的 Installer smoke 覆盖。
-
-> **冷启动 bootstrap（鸡生蛋的真正破解点）**：`xtask.zpkg` 依赖 stdlib 才能编译，且
-> 编译它的 z42c 自身也是 z42 写的。冷树上**下载上一版已发布 nightly 的 z42c 种子**
-> （`z42c.driver.zpkg` + stdlib dist），用它 `z42c build scripts/xtask.z42.toml` 产出
-> `xtask.zpkg` → 再 `xtask build stdlib`（即 `src/build/stdlib.z42`，z42c 从源码
-> 重编 stdlib + 自建 z42c）。z42c 只读 `.zsym`、VM 扫目录（读各 zpkg 的 NSPC section 认领
-> namespace），都不需要任何 namespace 索引即可编译/运行 xtask，所以这个次序无死锁。
-> **工具链全程 z42 自举**。
-
-> **种子从哪来（`build compiler` / `build stdlib` 共用一套解析，CI = 本地）**：冷树无
-> in-tree 种子时，`_ensureSeed`（`src/build/seed.z42`）按 **`Z42_HOME`
-> （`--toolchain` 设它，或 launcher/install 设）→ 运行 xtask 的 apphost SDK
-> （`Z42_PORTABLE_VM` 反推）→ `./.z42`** 顺序找 SDK-toolchain 布局的根
-> （`programs/z42c` + `libs`），把 `programs/z42c` + `libs` 拷进 in-tree 再自建；
-> warm 树（已有 in-tree 种子）直接复用——**gen2 字节不动点靠它**，故不覆盖。所以
-> `install-z42.sh` 之后本地 `xtask build compiler` 开箱即用；CI 只需设
-> `Z42_HOME=<下载的 SDK>`（`.github/actions/ci-bootstrap`）。
-> managed 布局的 `Z42_HOME`（`runtimes/`，无 `programs/`）不符 SDK-toolchain 布局 →
-> 跳过（不误当种子源）；`Z42_LIBS` 显式覆盖仅在其确实含 `z42.core.zpkg` 时生效。
-
-> 所有版本号的唯一真相源是 `scripts/versions.toml`（读它的几乎全是 xtask，故放这里；入口 `_versionsPath`）（xtask 经 `Std.Toml` 原生解析，
-> 见共享模块 `src/common/versions.z42`）。
-
-micro A/B 可用 `bench --micro-ab --plan <plan.json>` 消费已验证 owner 范围；手动选包用 `bench stdlib --owners z42.json,z42.io`。边界见[性能门禁](../docs/internals/src/devinfra/benchmarking.md)。
-每次 micro A/B 会写 `artifacts/reports/benches/micro-execution.json`，记录捕获范围、每轮耗时和失败位置；CI 同时显示摘要并上传该报告。
-
-## 全局选项
-
-子命令前后皆可（根命令 `XtaskCommand` 的全局 option，见 `src/main.z42`）：
-
-| 选项 | 作用 |
-|------|------|
-| `--toolchain <dir>` | 指定 `.z42` 布局的工具链（`programs/z42c` + `libs` + `bin`）；写入 `Z42_HOME`（单一「SDK 根」变量），被 seed / VM / libs 定位器读取 |
-| `--verbosity` / `-v <level>` | 输出详略：`q[uiet]` \| `m[inimal]`（默认）\| `n[ormal]` \| `d[etailed]` \| `diag[nostic]`；写入 `Z42_VERBOSITY`，子进程继承 |
-
-**verbosity 级别（累进，MSBuild 风格；实现见 `src/common/logging.z42`）：**
-
-| 级别 | 打印 |
-|------|------|
-| `quiet` | 仅错误 |
-| `minimal`（默认） | + `▶`/`✔` 每个流程的开始/结束标记（跟踪进度） |
-| `normal` | + 每步最终选定的结果（如 `seed: z42c ← <path>`） |
-| `detailed` | + 逐候选路径的选择过程（如 SDK 依次试 `Z42_HOME`→`Z42_PORTABLE_VM`→`./.z42`）+ 子工具逐文件输出 |
-| `diagnostic` | + 每个流程的耗时（`⏱ … — N ms`） |
-
-示例：`xtask -v detailed build compiler` 会打出冷启动供种的完整候选路径选择过程。
-
-CI 调度使用 `ci supersede` 按资产差异取消旧 main 运行，`ci check-publication` 阻止 nightly 回退；边界与验证见 [CI 调度](../docs/internals/src/devinfra/ci.md)。
-`ci refresh-plan --role host|host-package|stdlib|ios` 在 main 排队任务开始时复核成功祖先与完整发布资产，只更新本 job 的本地计划；未知状态保留原任务。
-`ci publish-nightly` 消费已汇总的 `artifacts/packages`，原地更新发布并核对资产收据；本地执行同样要求 `GH_TOKEN`、`GITHUB_REPOSITORY` 和与当前检出一致的 `GITHUB_SHA`。
-
-## 命令一览
-
-| 命令 | 触发时机 | 关键依赖 | 主要产物 |
-|------|---------|---------|---------|
-| `setup [--os P] [--force]` | **首次 clone / 平台版本变动** | `versions.toml` | host 基础检查；`--os` 装该平台必备（rust targets + cargo-ndk / wasm-pack / NDK + 构建 SDK …） |
-| `setup vscode` / `setup check [--os P]` | 装编辑器扩展 / 看本机缺什么 | `versions.toml` | 工作区 VSCode 扩展 / 在场报告（`--os` 时缺即非 0） |
-| `check runtime-cargo` | 改 runtime Cargo 调用 / 构建配方后 | `cargo` | 最小 workspace 实编 alias / R0 / legacy 三类配置、压缩库部署、doctest 和 macOS 独立探针和子进程依赖加载；GREEN 的 runtime 单测阶段也会执行 |
-| `check versions` | 改 `versions.toml` 后对账（也是 GREEN 的一个 stage） | `versions.toml` + 投影文件 | versions.toml ↔ Cargo.toml / build.gradle.kts / Package.swift 一致性 |
-| `build stdlib` | 改了 stdlib `.z42` 源 | warm z42c 种子 | `artifacts/intermediate/libraries/flat/release/<lib>.zpkg`（扁平视图，无 namespace 索引） |
-| `build compiler` | 改了 z42c 编译器源 | warm z42c 种子 | `artifacts/build/compiler/<member>/release/dist/*.zpkg`（编译器域全部成员，见 `src/compiler/z42.workspace.toml`） |
-| `build workload` | 改了 `src/toolchain/workload` 源 | z42c/stdlib（缺则自建） | 4 个 workload lib → `artifacts/intermediate/libraries/flat/release/z42.workload.*.zpkg`（launcher 依赖） |
-| `build toolchain [z42b]` | 改了 launcher/z42b/z42d/z42i 源 / 要可运行的 SDK | 同上 + 自动 `build workload` | z42 / z42c / z42b / z42d / z42i 五个 apphost `publish <toml>` → **各 toml 的 `[platform.desktop].publish_dir`**（路径从 toml 读，不硬编码）；`z42b` = 只按当前 z42c 编 z42b |
-| `build runtime` / `build all` | 改了 Rust VM / 一次构建 runtime + compiler + stdlib | `cargo` | `z42vm` + libz42；`all` 另含 compiler、stdlib |
-| `build docs [index]` | 读 / 预览 reference 的 stdlib 页、改了 `///` 或渲染器；`index` = `z42 doc` 要查 Rust 符号 | z42.doc 渲染器（xtask 自带）/ `cargo` | `docs/reference/src/stdlib/` 生成页（不入库）+ SUMMARY 区段；`index` → `artifacts/doc/rust.idx` |
-| `build test` | 改了 golden 测试源 | z42c/stdlib（缺则自建） | `src/tests/**` → `.zbc` 镜像到 `artifacts/build/tests/`（golden 编译，不重建工具链） |
-| `package dev-sdk [--out D]` | 组装开发态 SDK（只组装，不编译） | `build compiler` + `build stdlib` + `build runtime`（+ `build toolchain` 才有 apphost） | `.z42` 布局：`bin/{z42vm,z42c,z42b,z42d,z42i}` + `z42`(launcher 根) + `programs/*` + `libs/*`；apphost 从各 publish_dir 合并，没发布的跳过并列出 |
-| `package ci <dest>` | 已建好构建树的 zpkg 快照 → CI 的 `toolchain-<os>` artifact（只组装；下游 job 原地还原） | z42c / stdlib / xtask + `build toolchain z42b` | `<dest>` 下按仓库相对位置的 zpkg / zsym |
-| `package sdk [--profile] [--no-build] [--archive]` | 打 host SDK 发行包 | `cargo` + z42c | `artifacts/packages/z42-<ver>-<host>-release/{bin,libs,native}`（末尾 source-identity 门） |
-| `package runtime [--rid R] [--archive]` | runtime 包（native+stdlib，平台随 rid） | `cargo` + z42c | host: `z42-runtime-<ver>-<rid>`；平台: `z42-<ver>-<rid>-release` |
-| `package workload [--rid R \| test] [--archive]` | per-RID desktop workload / payload-only test workload | `cargo` | workload 包目录 |
-| 上面三条带 `--archive [--label L]` | 同时出发布归档（CI 各 package job / 本地发布；只限 release profile） | 本次产出的包目录 | 包目录旁的 `artifacts/packages/z42-{sdk,runtime,workload}-<L>-….{tar.gz,zip}` |
-| `package release <label> [--dir D] …` | 发布汇总：合并 desktop workload → SHA256SUMS → release-index.json → release-notes.md | 9 个 RID 的归档（默认在 `artifacts/packages/`） | 合并后的 desktop workload + `SHA256SUMS` + `release-index.json` + `release-notes.md`（release 页正文：安装命令 + 下载表，按 versions.toml 生成，不作附件） |
-| `bench prepare --base <commit>` | 为已检出到 `base-src` 的基线准备 Linux/macOS A/B 工具链 | 当前 PR 工具链 + git + ln | 同形 base/head 库目录、VM 与 driver 路径；输出可供本地和 CI 测量复用 |
-| `bench [--tier T] [--diff\|--ab]` | 性能基准 / 回归对比（场景在 `src/benches/`） | z42c + hyperfine | 各场景编译/执行耗时；`--diff` 比对两组结果，`--ab` 同 runner A/B 判红 |
-| `profile <script> [--cpu\|--heap\|--threads\|--e2e]` | 深挖某个 `.z42` 脚本的性能（不带维度 = 四项全跑） | z42c +（可选）samply/dhat/hyperfine | `artifacts/reports/profile/<name>/`：CPU 火焰图 / dhat 堆报告 / peak-RSS / counter 摘要 + `report.md` |
-| `test` | **每次 commit / 合并前必跑** | 下面各 stage | 串联全部验证 stage（`test --list` 查询清单；机制见 internals/devinfra/test-gate.md；完整 runtime 测试独立运行） |
-| `test runtime` | 改了 Rust VM (`src/runtime/`) | `cargo` | Rust VM 单测/集成（`cargo test --test-threads=1`；含 zbc/zpkg format 基线）。**不在 `test` gate 内**（signal 测试在受限沙箱会挂）；CI 每腿单独一步 + 按需本地跑 |
-| `test e2e [--dir <cat>] [--file <p>] [--mode interp\|jit]` | 跑 `src/tests/` 端到端（golden + cross-zpkg；最常用） | `cargo build` + golden 产物 | 默认全跑；`--dir`/`--file` narrow |
-| `test stdlib [lib]` | stdlib 源 / 编译器变动 | `build stdlib` + z42b（z42.builder.zpkg） | 各 stdlib lib 的 `[Test]` 通过率 |
-| `test compiler [--no-build]` | z42c 编译器变动 | 自建工具链，或通过 `--no-build` 使用已构建的工具链 | 全成员自举不动点（gen1==gen2）+ [Test] units + e2e |
-| `check [<name>]`（`check -h` 列出全部；`check docs` / `check xtask` 是聚合） | 静态检查与 xtask 自身契约回归 | 种子 SDK；`release-archives` 另需系统归档工具，`bench-vm` / `runtime-cargo` 另需 cargo | 裸 `check` 把每项各跑一次并汇总；进 GREEN 的项同时也是 stage（`test --list`） |
-| `package sdk --verify` | 改打包系统 / 发行版相关后，验证打包出的 SDK 能独立工作 | 组装出的这份 SDK（缺本机桌面 workload 就先打） | packages.toml 自检（解析 / 组件安装 / 发布归档 / 构建图输出布局）+ 发行包夹具 + packaged z42c/z42vm 跑 golden |
-| `flow plan / run / graph / check / layout` | 本地与 CI 按改动选择流程；`layout` 打印 `artifacts/` 树或某项绝对路径 | `flows.toml` + Git | 可解释计划、JSON 与 Mermaid；详见[流程规划](../docs/internals/src/devinfra/flows.md) |
-| `test changed [base] [--merge-base] [--head <ref>]` | 增量自测（按改动文件挑命令；范围的写法与 `flow plan` 相同） | 上述各命令（in-process 调度） | 仅跑受影响的 |
-| `test app [platform] [step]` / `test docs [links\|examples]` / `test toolchain [comp]` 等 | 各专项门（完整清单 `xtask test -h`） | 视 stage | 嵌入宿主（desktop / wasm / iOS / Android）测试、文档死链、学习手册示例、工具链工程单测与 manifest target 夹具…… |
-| `clean [tests\|bench\|all]` / `run <zpkg\|.z42>` | 清产物 / 经 launcher 直跑 | — | — |
-
-> **构建输出约定**：
-> - `artifacts/build/` **只放编译产物**（含测试的编译产物，成员内 profile 在外、`tests` 在内）；
->   其余中间物（夹具暂存拷贝、harness 工作目录、设备测试 bundle / 宿主副本、编译器自举快照、xtask 自检目录）落
->   `artifacts/intermediate/` 下 owner 的镜像（规则见 artifacts-layout.md §1、§3 与 test-layout.md §5）。
-> - **toolchain 组件的输出/publish 路径一律从各 `z42.toml` 读**（`[build].dist_dir`/`output_dir`、
->   `[platform.desktop].publish_dir`，级联默认见 `docs/reference/src/toolchain/z42-toml.md`）——xtask 不硬编码，
->   改路径只动 toml。定位 helper：`src/common/components.z42` 的 `_desktopPublishDir` / `_toolchainZpkg`。
-> - **workspace per-member 产物路径同样单源自 `z42.workspace.toml`**：`artifacts/build/{libraries,compiler}/<member>/<profile>/dist` 由
->   `[workspace.build].output_dir` 模板经 `src/common/layout.z42` 的 `_memberDist`
->   （`ManifestLoader.LoadWorkspace` + `PathTemplate.Expand`，与 `WorkspacePlan.PlanLayout`
->   同一份布局真相）展开——xtask 不字面拼接。flat dist / runtime out / build root 等 xtask 约定
->   （无 toml 归属）也集中到该模块单点定义。顶层桶（`tools` / `packages` / …）与两种镜像（编译产物 `_buildMirror`、中间物 `_workOut` / `_workRootOf` / `_compilerWsWork` 等）同样在该模块单点定义。
-
-## 各命令处理流程
-
-> 据源码逻辑绘制；函数名标在节点上，可对照源文件（z42c + z42vm 全程自举）。
-
-### `test`（完整 GREEN gate，`src/test/gate.z42 :: _testAll`）
-
-```
-test ──► _testAll
-  │  ⓪ 读取 _gateStages、校验 skip 键        未知键在构建前报错
-  │  ① 构建波 (一次)                      _buildDebugVmAndCompression → _regenForTest
-  │       └ cargo debug z42vm + compression cdylib → build stdlib + z42c
-  │         + cargo release z42vm + golden .zbc
-  └─► 依序跑各验证 stage，任一失败立即停 ──► GREEN
-  # CI 只为并行用 `--skip` 把部分 stage 下放到独立 shard job（见 internals/devinfra/ci.md）。
-```
-
-> `xtask test --list` 从执行表打印完整 stage 顺序与 skip 键，不构建、不运行测试。
-> 各类检查的职责见[测试门禁](../docs/internals/src/devinfra/test-gate.md)，源码入口见下方「源码结构」。
-
-### `build stdlib`（`src/build/stdlib.z42 :: _buildStdlib`）
-
-```
-build stdlib ──► _buildStdlib
-  ① 校验 warm 种子 (z42c.driver.zpkg + stdlib dist 存在)   缺 → _ensureSeed 冷启动供种 (SDK)
-  ② z42c 自建编译器域全部成员    _buildCompilerViaZ42c (src/build/compiler.z42)
-       └ z42c build --workspace（driver dist 自包含全部编译器成员包）
-  ③ 快照 stdlib → .stdlib-run (只 stdlib；driver 运行期 Std.* 需稳定副本)   _copyAll(flatDir, .stdlib-run)
-  ④ 直跑自包含 z42c.driver build --workspace --release    CWD=src/libraries, interp, Z42_LIBS=.stdlib-run
-       └ per-member dist 覆盖 canonical 布局
-  ⑤ verify 产物 + flat view (hard-link)    _assembleStdlibFlatView → intermediate/libraries/flat/release
-```
-
-### `build test`（`src/build/golden_assets.z42 :: _buildTest → _regenGolden`）
-
-```
-build test ──► _buildTest
-  ① _ensureToolchainDeps: 缺则自建 z42c/stdlib/z42vm（build-if-missing）
-  ② _regenGolden:
-       枚举 golden 三种布局 (src/tests/<cat>/<name>/source.z42 · stdlib tests · flat *.z42)
-       └ 排除 errors/parse (预期失败) + [Test]/[Benchmark] 目录
-       并行批量 (8/批) z42vm 跑 z42c.driver --emit-zbc → .zbc → artifacts 镜像
-       └ 全量时追加 z42.package/tests/fixtures/zbc-format：就地覆盖 (git diff = 格式漂移)
-```
-
-> `_regenCore`（rebuild stdlib+runtime+goldens）是 `test` gate 的 build-wave（`_regenForTest`）。
-> 格式 bump 后重生 fixture：`build compiler && build stdlib && build test`。
-
-### `package sdk` / `package runtime`（`src/package/dispatch.z42`）
-
-```
-package sdk [--profile P]            ──► host SDK 包（桌面 RID，含 host）
-package runtime [--rid R] [--profile P] ──► 按 RID 分类 dispatch
-  ├─ desktop  → src/package/desktop.z42
-  │     sdk：z42c 种子 + z42vm + ext 动态库 + stdlib zpkg + manifest + 原生 apphost
-  │     runtime：libz42（静态 + 动态）+ C-ABI headers + ext 动态库 + stdlib zpkg
-  ├─ ios      → src/package/ios.z42      cargo rustc (staticlib) + SwiftPM facade
-  ├─ android  → src/package/android.z42  cargo-ndk rustc (cdylib) + Gradle facade
-  └─ wasm     → src/package/wasm.z42     cargo rustc (wasm) + npm facade
-  ──► artifacts/packages/z42-<ver>-<rid>-<config>/ + manifest.toml + source-identity 门
-```
-
-### `setup`（`src/setup/`）
-
-```
-setup [--os P] [--force] ──► _setupInstall   纯安装（default action）
-  ├─ 无 --os       当前 host 基础（跨平台 rust/node 检查，不装交叉栈）
-  ├─ --os android  rust targets + cargo-ndk + JDK + 构建 SDK   src/setup/android.z42
-  ├─ --os ios      rust targets + Xcode
-  └─ --os wasm     rust targets + wasm-pack + hermetic node
-setup vscode       ──► _setupVscode    编辑器资产 → <repo>/.vscode/extensions（工作区本地扩展）src/setup/vscode.z42
-setup check [--os P] ──► _setupCheck   只读在场校验（presence 仅显式 --os 时计入退出码）src/setup/check.z42
-```
-
-版本漂移（versions.toml ↔ 投影文件）与机器无关，不归 setup：`check versions`（`src/test/check/versions.z42`）。
-xtask 自己解析 NDK / SDK 位置，没有「导出环境变量」的命令。
-
-用到才装（零命令面）：android emulator tier（~4GB）由 `test app android run`
-自动装；node 兜底由 wasm 测试自动装。
-
-## 典型流程
-
-**首次 clone / 新 dev 环境**：
 ```bash
-xtask setup check                   # 看本机缺什么
-xtask setup --os android            # 需要打 android 时再装该平台必备
-xtask setup check --os android      # 严格校验该平台依赖已就位（缺失即非 0）
+# 改了 scripts/src/**/*.z42 后增量重建 ./xtask（无需先 z42 build）
+.z42/z42 publish scripts/xtask.z42.toml
+
+# 常用开发命令
+./xtask setup check                               # 检查本机依赖
+./xtask build all                                 # 从源码编译 runtime + compiler + stdlib
+./xtask test changed                              # 按改动运行受影响的窄检查
+./xtask test --changed origin/main --merge-base   # 提交前按改动范围的 GREEN
 ```
 
-**commit 前 / 合并前（必跑，workflow 阶段 5 全绿入口）**：
+## 如何测试验证
+
 ```bash
-xtask test               # 串联全部验证 stage（组成见 internals/devinfra/test-gate.md；runtime 独立，见 test runtime）
+./xtask check xtask                               # 仅需种子 SDK 的 xtask 规划与契约回归（含 readme-tree）
+./xtask check docs                                # 文档链接、诊断码、布局与 scripts 源码树对账
+./xtask test --changed origin/main --merge-base   # 合并前按改动范围的 GREEN
 ```
 
-> 不要单独只跑其中一个 stage 就当作通过 —— 例如 cross-zpkg subclass catch
-> 这类 bug 只有 `test stdlib` 能发现。
+> 改了 `scripts/src/` 后须先重建 `xtask`（`z42 publish scripts/xtask.z42.toml` 或 `z42c build scripts/xtask.z42.toml --release`），再跑上述检查；新语法/新 API 须遵守自举种子边界（`xtask test compiler bootstrap`）。
 
-**日常开发循环（最高频）**：
-```bash
-xtask build test              # 改了编译器后重生 .zbc 基线
-xtask test e2e            # 跑 VM 端到端（interp + jit）
-xtask test changed       # 或只测受改动影响的 stage
-```
+## 关联文档
 
-**改了 stdlib `.z42` 源**：
-```bash
-xtask build stdlib       # 重编 stdlib zpkg（扁平视图，无 namespace 索引）
-xtask test e2e
-```
-
-**完整发行验证**：
-```bash
-xtask package sdk --verify    # 打 host-RID 发行包，再自检 + 端到端验证（发行包夹具 + packaged z42c/z42vm 跑 golden）
-```
+- [xtask：自举 dev CLI](../docs/internals/src/devinfra/xtask.md) —— 三层委派、CLI 命令树、`--toolchain` 与冷启动自举链路
+- [开发环境准备](../docs/internals/src/devinfra/dev-setup.md) —— 首次 clone、并行 worktree 供种与平台差异
+- [按改动规划流程](../docs/internals/src/devinfra/flows.md) —— `flows.toml` 归属、影响传播与计划校验
+- [构建编排](../docs/internals/src/devinfra/build.md) · [测试门禁](../docs/internals/src/devinfra/test-gate.md) · [怎么跑测试](../docs/internals/src/devinfra/testing.md) · [产物目录布局](../docs/internals/src/devinfra/artifacts-layout.md)
+- [CI 拓扑](../docs/internals/src/devinfra/ci.md) · [打包引擎](../docs/internals/src/devinfra/packaging.md) · [性能基准与回归门禁](../docs/internals/src/devinfra/benchmarking.md)
 
 ## 源码结构（按职责分目录）
 
@@ -511,68 +313,3 @@ xtask 的计划 / 调度回归作为 `*_selfcheck.z42` 与被测模块放在一�
 | 某模块的 throw-on-mismatch **自检层** | 与被测模块同目录的 `<模块>_selfcheck.z42` | `src/test/sdk/packages_config_selfcheck.z42`、`src/test/gate_selfcheck.z42` |
 
 > `src/package/test_workload.z42` 打的是名为 `test` 的 workload，不是测试代码。
-
-## 迭代注意点（自举边界与验证）
-
-> 按改动类型的完整验证速查（改了编译器/stdlib/VM/xtask 各跑什么）：
-> [`docs/internals/src/devinfra/testing.md`](../docs/internals/src/devinfra/testing.md)。
-
-改本目录（乃至全仓）代码时，最容易踩的是**自举边界**：
-
-- **语法/格式越界**：当前源码**不得使用比上一版已发布 nightly z42c 更新的语法或 zbc·zpkg 格式**
-  ——新语法必须"support 先行、晚一个 nightly 再 use"，否则跨版本自举断链。改动 z42c
-  （lexer/parser/codegen/格式 writer）或引入新语法后**必跑**边界检查：
-
-  ```bash
-  xtask test compiler bootstrap      # 下载 nightly z42c 编当前源，验证无越界
-  ```
-
-- **删种子/兜底路径**：必须与"为所有 cold-start 入口供种"作为**同一原子变更**；本地只能验
-  warm 路径，cold 路径的全绿以 CI 为准。完整纪律见 [编译器自举](../docs/internals/src/compiler/self-hosting.md)。
-
-- **改 xtask 源码后**：先重建再验证——`z42c build scripts/xtask.z42.toml --release` 产新
-  `xtask.zpkg`，再跑 GREEN gate。
-
-
-**commit 前验证**（GREEN 标准，按改动选范围）：
-
-```bash
-xtask test changed --dry-run                      # 计划：本地命令 + gate 取舍（见 internals/devinfra/flows.md）
-xtask test --changed origin/main --merge-base     # 按改动范围的 GREEN（stage 组成见 internals/devinfra/test-gate.md）
-```
-
-开发中反复跑 `test changed`（按改动挑命令）或单跑某 stage（`test e2e --dir/--file` /
-`test stdlib <lib>` / `--no-build`）；完整 gate 用于冷验证与改门禁自身。改打包系统时
-另跑 `package sdk --verify`（packages.toml 自检 + 打包出的 SDK 端到端）；改增量编译
-（IncrementalBuild / CacheStore / ZbcReader / IncrementalDriver）时另跑
-`test compiler incremental`（暴力对账器：语料逐文件 touch，断言增量产物 == 全量产物逐字节 + 计时）。
-
-## 关联文档
-
-本 README 是**基础层**（干什么 / 怎么用 / 怎么开发）；设计思路与实现机制（深入层）见 book 工具链部分：
-
-- [xtask：自举 dev CLI](../docs/internals/src/devinfra/xtask.md) —— 自举链路、CLI 分发架构、`--toolchain` 机制
-- [按改动规划流程](../docs/internals/src/devinfra/flows.md) —— 本地与 CI 共用的配置、影响图、执行前提与计划校验
-- [构建编排](../docs/internals/src/devinfra/build.md) —— 编译器 workspace 自建拓扑、stdlib 三阶段、不动点验证、golden 重生
-- [开发基础设施概览](../docs/internals/src/devinfra/README.md) —— xtask 三条产线全景
-- 操作手册（构建/测试的完整流程）：[`docs/internals/src/devinfra/`](../docs/internals/src/devinfra)
-
-## 按改动选择 CI 资源
-
-`flows.toml` 是目录归属、资源前提与正确性 / 性能消费者的配置入口。`check xtask` 用种子 SDK 验证规划、执行、清单、工作流契约与 runtime 构建图布局；`check bench-vm` 用小型 Rust 夹具验证 VM benchmark runner。`check docs` 聚合链接、诊断码、布局与 README 源码树；`check release-archives` 独立验证发布归档，不需要产品构建。检查登记在 `src/test/check/registry.z42`，一个检查只登记一次：叶子名就是 `check` 的子命令名，也是它作为 GREEN stage 时的 skip 键。控制层改动不因同属 xtask 而触发所有产品测试。
-`test stdlib --plan` 与 `bench stdlib --plan` 保留计划所属包及分片；`bench vm --base <树>` 直接对两棵 Rust 树做 Criterion A/B。完整配置说明见[流程规划](../docs/internals/src/devinfra/flows.md)。
-
-CI 文档工具安装使用 `xtask setup book-tools`，Binaryen 静态构建使用 `xtask setup wasm-opt`。
-两者从 `versions.toml` 读取固定版本，默认安装到 `artifacts/tools/<tool>`；`--root` 指定目录，
-`--force` 强制重装。成功后输出 bin 目录，并在 Actions 中写入 `GITHUB_PATH`。
-文档工具在 Linux x64 优先下载发布包，下载不可用或其他宿主改用 Cargo；wasm-opt 需 Git、CMake 与 POSIX install。
-`xtask ci check-installers all` 离线验证安装分支，不访问外部网络。
-
-`xtask setup book-tools --check` / `xtask setup wasm-opt --check` 仅校验已有安装，不下载或构建，也不创建安装目录；
-不能与 `--force` 同用。CI 在独立任务中准备一次 Binaryen，由 WASM 打包和浏览器分片恢复同一份产物并校验，
-详见 [CI 拓扑](../docs/internals/src/devinfra/ci.md)。
-
-示例会话重放默认按 CPU 数并行领取任务，输出按路径排序；会话内部仍按命令顺序执行。
-`xtask test docs examples --jobs 1` 可串行复现，`--bless` 始终串行改写；完整语义见[学习手册示例](../docs/internals/src/devinfra/learn-examples.md)。
-
-桌面 SDK 打包使用自己构建的 components 运行时编译并发布工具链程序，入口缺失直接报错。CI 的 host-package bootstrap 延后 VM 构建，仅准备 Rust、缓存和共享 zpkg；完整组件图及验证仍由 `package sdk` 执行。

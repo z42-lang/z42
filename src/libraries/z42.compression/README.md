@@ -1,13 +1,21 @@
 # z42.compression
 
-Gzip / Zlib / Deflate / Zstandard / Brotli / LZ4 primitives + Tar / Zip archive
-read / write. First stdlib package whose native code lives **outside**
-z42vm — built as a separate `cdylib` (`libz42_compression.{so,dylib,
-dll}`) loaded via the native ext loader.
+## 职责
 
-公开 API 的完整签名见 [reference 包页](../../../docs/reference/src/stdlib/compression.md)（由源码 doc 注释生成）。
+提供 Gzip / Zlib / Deflate / Zstandard / Brotli / LZ4 压缩原语（`Std.Compression`）与 Tar / Zip 归档读写（`Std.Archive`）。原生实现位于独立 `cdylib`（`libz42_compression.{so,dylib,dll}`），经 native 扩展加载器按需载入。
 
-## One-shot
+## 功能索引
+
+完整公开 API 与不支持项见 [z42.compression 参考页](../../../docs/reference/src/stdlib/compression.md)（由源码 `///` 生成）。
+
+| 功能 | 入口 / 文件 |
+|---|---|
+| 单次压缩 / 解压 | `Std.Compression.{Gzip,Zlib,Deflate,Zstd,Brotli,Lz4}`（`src/*.z42`） |
+| 流式压缩管线 | `Gzip` / `Zlib` / `Deflate` / `Zstd` 的 `WrapWrite` / `WrapRead`（`src/CompressionEncoderStream.z42`、`src/CompressionDecoderStream.z42`） |
+| Tar / Zip 归档 | `Std.Archive.Tar` / `Std.Archive.Zip`（`src/Tar.z42`、`src/Zip.z42`） |
+| 压缩级别与异常 | `Std.Compression.Compression`（`src/Compression.z42`）、`src/Exceptions.z42` |
+
+## 基础用法
 
 ```z42
 using Std.Compression;
@@ -72,7 +80,7 @@ int n = Tar.ExtractTo(tarBytes, "dest");
 See [docs/reference/src/stdlib/compression.md](../../../docs/reference/src/stdlib/compression.md)
 for the full API + unsupported items.
 
-## Core files
+## 核心文件
 
 | File | Type | Role |
 |------|------|------|
@@ -82,7 +90,7 @@ for the full API + unsupported items.
 | `Tar.z42` / `Zip.z42` | `static class` (`Std.Archive`) | archive read / write / extract |
 | `Exceptions.z42` | exceptions (namespace `Std`) | compression / archive errors |
 
-## Testing
+## 如何测试验证
 
 ```bash
 xtask test stdlib z42.compression

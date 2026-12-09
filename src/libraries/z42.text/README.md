@@ -5,11 +5,11 @@
 z42 文本处理类型。**纯脚本实现** —— 严格遵循 [`src/libraries/README.md`](../README.md)
 "VM 接口集中在 z42.core" 规则，本包不声明任何 `[Native(...)] extern` 方法。
 
-## 入口点
+## 功能索引
 
-公开 API 的完整签名见 [reference 包页](../../../docs/reference/src/stdlib/text.md)（由源码 doc 注释生成）。
+公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/text.md)（由源码 `///` 生成）；提供 `Std.Text.StringBuilder`、`Std.Text.Levenshtein`、`Std.Text.Strings`。
 
-## src/ 核心文件
+## 核心文件
 
 | 文件 | 类型 | 说明 |
 |------|------|------|

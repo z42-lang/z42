@@ -8,10 +8,17 @@ z42 **次级集合类型**（FIFO / LIFO / 有序 / 专用场景容器）。
 > [`z42.core/src/Collections/`](../z42.core/src/Collections)，与核心类型共享隐式 prelude 包；本包专注
 > 于"需要显式 `using Std.Collections;` 触发加载"的进阶容器。
 
-## 入口点
-公开 API 的完整签名见 [reference 包页](../../../docs/reference/src/stdlib/collections.md)（由源码 doc 注释生成）。
+## 功能索引
 
-## src/ 核心文件
+公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/collections.md)（由源码 doc 注释生成）；命名空间为 `Std.Collections`（需显式 `using Std.Collections;`）。
+
+| 功能 | 入口 / 文件 |
+|---|---|
+| 队列 / 栈 | `Std.Collections.Queue<T>`（`src/Queue.z42`）、`Stack<T>`（`src/Stack.z42`） |
+| 双向链表 | `Std.Collections.LinkedList<T>` / `LinkedListNode<T>`（`src/LinkedList.z42`） |
+| 有序集合 / 优先队列 | `Std.Collections.SortedSet<T>`（`src/SortedSet.z42`）、`PriorityQueue<T>`（`src/PriorityQueue.z42`） |
+
+## 核心文件
 
 | 文件 | 类型 | 说明 |
 |------|------|------|
