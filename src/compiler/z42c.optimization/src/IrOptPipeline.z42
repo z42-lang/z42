@@ -201,7 +201,8 @@ public sealed class IrOptPipeline {
                     CopyInstr c = blk.Instrs[ii] as CopyInstr;
                     int d = c.Dst.Id;
                     if (d >= pc && d >= 0 && d < map.Length && defs[d] == 1
-                        && d != c.Src.Id && IrOptPipeline._stable(c.Src, defs, pc)) {
+                        && d != c.Src.Id && (c.Dst.Type == IrType.U64) == (c.Src.Type == IrType.U64)
+                        && IrOptPipeline._stable(c.Src, defs, pc)) {
                         map[d] = c.Src;
                     }
                 }

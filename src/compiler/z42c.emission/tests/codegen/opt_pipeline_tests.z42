@@ -19,3 +19,35 @@ void test_opt_pipeline_fixture_eliminates_dead_block_and_cascades_cse() {
     // Live block deduplicates 16x (const.i64 1) and 16x (p0 + 1) down to 1 each, plus 16 acc adds.
     Assert.Equal(18, f.Blocks[1].InstrCount);
 }
+
+[Test]
+void test_u64_const_fold_after_copy_prop_preserves_unsigned_domain() {
+    var r0 = new TypedReg(0, IrType.U64);
+    var rHi = new TypedReg(1, IrType.U64);
+    var rTen = new TypedReg(2, IrType.U64);
+    var rOne = new TypedReg(3, IrType.U64);
+    var rDiv = new TypedReg(4, IrType.U64);
+    var rRem = new TypedReg(5, IrType.U64);
+    var rShr = new TypedReg(6, IrType.U64);
+    var rGt = new TypedReg(7, IrType.Bool);
+    var ins = new IrInstr[] {
+        new ConstI64Instr(r0, "0xFFFFFFFFFFFFFFFFul"),
+        new CopyInstr(rHi, r0),
+        new ConstI64Instr(rTen, "10ul"),
+        new ConstI64Instr(rOne, "1ul"),
+        new DivInstr(rDiv, rHi, rTen),
+        new RemInstr(rRem, rHi, rTen),
+        new ShrInstr(rShr, rHi, rOne),
+        new GtInstr(rGt, rHi, rTen)
+    };
+    var blk = new IrBlock("entry", ins, ins.Length, new RetTerm(true, rDiv), true);
+    var f = new IrFunction("U64Fold", 0, "ulong", true, new IrBlock[] { blk }, 1, 8, "Interp",
+        new string[0], 0, new int[0], 0, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+    var m = new IrModule("u64_fold_test", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    IrOptPipeline.Run(m, Opt.CopyProp | Opt.ConstFold);
+
+    Assert.Equal("1844674407370955161", (f.Blocks[0].Instrs[3] as ConstI64Instr).Text);
+    Assert.Equal("5", (f.Blocks[0].Instrs[4] as ConstI64Instr).Text);
+    Assert.Equal("9223372036854775807", (f.Blocks[0].Instrs[5] as ConstI64Instr).Text);
+    Assert.True((f.Blocks[0].Instrs[6] as ConstBoolInstr).Value);
+}

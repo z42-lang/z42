@@ -22,30 +22,83 @@ public sealed class IrOptInfo {
     public static bool IsConstI64(IrInstr ins) { return ins is ConstI64Instr; }
     public static long ConstI64Val(IrInstr ins) { return ZbcInstr._parseIntLit((ins as ConstI64Instr).Text); }
 
-    // 尝试常量折叠：ins 是二元 int 运算/比较、两操作数都是已知 int 常量(cint/cval) → 返回折叠后的
-    // Const 指令（保 Dst）；否则 null。整数算术**仅非负结果才折**（负值 _parseIntLit 编码不了，保守跳过）；
-    // div/rem 防除零、shift 防越界（镜像 IrGenFacts._foldBinary 的 long 语义）。比较恒安全 → ConstBool。
+    // 尝试常量折叠：ins 是二元 int/ulong 运算/比较、两操作数都是已知整型常量(cint/cval) → 返回折叠后的
+    // Const 指令（保 Dst）；否则 null。有符号算术仅非负结果才折；U64 域比较/除模/逻辑右移对齐 scalar.rs
+    // 静态类型规则（pair_u64 / reg_is_u64），防止 copy-prop 暴露负位模式 ulong 常量后误按 signed 折叠。
     public static IrInstr TryConstFold(IrInstr ins, bool[] cint, long[] cval) {
-        // 每条：先试双常量折叠（→ Const）；不成再试单操作数代数恒等式（→ Copy 或 Const 0）。
-        // 恒等式安全性：→Copy 保留另一操作数的读（不新增死值）；→Const 0 让操作数可能变死，
-        // 但 temp-DCE 只删 IsPure 指令，故有副作用的 producer 仍保留。皆 int 语义、无溢出/抛出顾虑。
-        if (ins is AddInstr) { AddInstr i = ins as AddInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long r = cval[i.A.Id] + cval[i.B.Id]; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } if (IrOptInfo._cvIs(cint, cval, i.A, 0L)) { return new CopyInstr(i.Dst, i.B); } if (IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return new CopyInstr(i.Dst, i.A); } return null; }
-        if (ins is SubInstr) { SubInstr i = ins as SubInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long r = cval[i.A.Id] - cval[i.B.Id]; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } if (IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return new CopyInstr(i.Dst, i.A); } return null; }
-        if (ins is MulInstr) { MulInstr i = ins as MulInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long r = cval[i.A.Id] * cval[i.B.Id]; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } if (IrOptInfo._cvIs(cint, cval, i.A, 0L) || IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return new ConstI64Instr(i.Dst, "0"); } if (IrOptInfo._cvIs(cint, cval, i.A, 1L)) { return new CopyInstr(i.Dst, i.B); } if (IrOptInfo._cvIs(cint, cval, i.B, 1L)) { return new CopyInstr(i.Dst, i.A); } return null; }
-        if (ins is DivInstr) { DivInstr i = ins as DivInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long c = cval[i.B.Id]; if (c != 0) { long r = cval[i.A.Id] / c; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } } if (IrOptInfo._cvIs(cint, cval, i.B, 1L)) { return new CopyInstr(i.Dst, i.A); } return null; }
-        if (ins is RemInstr) { RemInstr i = ins as RemInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long c = cval[i.B.Id]; if (c != 0) { long r = cval[i.A.Id] % c; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } } if (IrOptInfo._cvIs(cint, cval, i.B, 1L)) { return new ConstI64Instr(i.Dst, "0"); } return null; }
+        if (ins is AddInstr) { AddInstr i = ins as AddInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long r = cval[i.A.Id] + cval[i.B.Id]; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } if (IrOptInfo._cvIs(cint, cval, i.A, 0L)) { return IrOptInfo._copyIfSameU64(i.Dst, i.B); } if (IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return IrOptInfo._copyIfSameU64(i.Dst, i.A); } return null; }
+        if (ins is SubInstr) { SubInstr i = ins as SubInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long r = cval[i.A.Id] - cval[i.B.Id]; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } if (IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return IrOptInfo._copyIfSameU64(i.Dst, i.A); } return null; }
+        if (ins is MulInstr) { MulInstr i = ins as MulInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long r = cval[i.A.Id] * cval[i.B.Id]; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } if (IrOptInfo._cvIs(cint, cval, i.A, 0L) || IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return new ConstI64Instr(i.Dst, "0"); } if (IrOptInfo._cvIs(cint, cval, i.A, 1L)) { return IrOptInfo._copyIfSameU64(i.Dst, i.B); } if (IrOptInfo._cvIs(cint, cval, i.B, 1L)) { return IrOptInfo._copyIfSameU64(i.Dst, i.A); } return null; }
+        if (ins is DivInstr) { return IrOptInfo._foldDiv(ins as DivInstr, cint, cval); }
+        if (ins is RemInstr) { return IrOptInfo._foldRem(ins as RemInstr, cint, cval); }
         if (ins is BitAndInstr) { BitAndInstr i = ins as BitAndInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long r = cval[i.A.Id] & cval[i.B.Id]; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } if (IrOptInfo._cvIs(cint, cval, i.A, 0L) || IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return new ConstI64Instr(i.Dst, "0"); } return null; }
-        if (ins is BitOrInstr)  { BitOrInstr i = ins as BitOrInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long r = cval[i.A.Id] | cval[i.B.Id]; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } if (IrOptInfo._cvIs(cint, cval, i.A, 0L)) { return new CopyInstr(i.Dst, i.B); } if (IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return new CopyInstr(i.Dst, i.A); } return null; }
-        if (ins is BitXorInstr) { BitXorInstr i = ins as BitXorInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long r = cval[i.A.Id] ^ cval[i.B.Id]; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } if (IrOptInfo._cvIs(cint, cval, i.A, 0L)) { return new CopyInstr(i.Dst, i.B); } if (IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return new CopyInstr(i.Dst, i.A); } return null; }
-        if (ins is ShlInstr) { ShlInstr i = ins as ShlInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long c = cval[i.B.Id]; if (c >= 0 && c <= 63) { long r = cval[i.A.Id] << (int)c; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } } if (IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return new CopyInstr(i.Dst, i.A); } return null; }
-        if (ins is ShrInstr) { ShrInstr i = ins as ShrInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long c = cval[i.B.Id]; if (c >= 0 && c <= 63) { long r = cval[i.A.Id] >> (int)c; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } } if (IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return new CopyInstr(i.Dst, i.A); } return null; }
+        if (ins is BitOrInstr)  { BitOrInstr i = ins as BitOrInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long r = cval[i.A.Id] | cval[i.B.Id]; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } if (IrOptInfo._cvIs(cint, cval, i.A, 0L)) { return IrOptInfo._copyIfSameU64(i.Dst, i.B); } if (IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return IrOptInfo._copyIfSameU64(i.Dst, i.A); } return null; }
+        if (ins is BitXorInstr) { BitXorInstr i = ins as BitXorInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long r = cval[i.A.Id] ^ cval[i.B.Id]; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } if (IrOptInfo._cvIs(cint, cval, i.A, 0L)) { return IrOptInfo._copyIfSameU64(i.Dst, i.B); } if (IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return IrOptInfo._copyIfSameU64(i.Dst, i.A); } return null; }
+        if (ins is ShlInstr) { ShlInstr i = ins as ShlInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { long c = cval[i.B.Id]; if (c >= 0 && c <= 63) { long r = cval[i.A.Id] << (int)c; if (r >= 0) { return new ConstI64Instr(i.Dst, r.ToString()); } } } if (IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return IrOptInfo._copyIfSameU64(i.Dst, i.A); } return null; }
+        if (ins is ShrInstr) { return IrOptInfo._foldShr(ins as ShrInstr, cint, cval); }
         if (ins is EqInstr) { EqInstr i = ins as EqInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { return new ConstBoolInstr(i.Dst, cval[i.A.Id] == cval[i.B.Id]); } return null; }
         if (ins is NeInstr) { NeInstr i = ins as NeInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { return new ConstBoolInstr(i.Dst, cval[i.A.Id] != cval[i.B.Id]); } return null; }
-        if (ins is LtInstr) { LtInstr i = ins as LtInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { return new ConstBoolInstr(i.Dst, cval[i.A.Id] < cval[i.B.Id]); } return null; }
-        if (ins is LeInstr) { LeInstr i = ins as LeInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { return new ConstBoolInstr(i.Dst, cval[i.A.Id] <= cval[i.B.Id]); } return null; }
-        if (ins is GtInstr) { GtInstr i = ins as GtInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { return new ConstBoolInstr(i.Dst, cval[i.A.Id] > cval[i.B.Id]); } return null; }
-        if (ins is GeInstr) { GeInstr i = ins as GeInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { return new ConstBoolInstr(i.Dst, cval[i.A.Id] >= cval[i.B.Id]); } return null; }
+        if (ins is LtInstr) { LtInstr i = ins as LtInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { return new ConstBoolInstr(i.Dst, IrOptInfo._pairU64(i.A, i.B) ? ((ulong)cval[i.A.Id] < (ulong)cval[i.B.Id]) : (cval[i.A.Id] < cval[i.B.Id])); } return null; }
+        if (ins is LeInstr) { LeInstr i = ins as LeInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { return new ConstBoolInstr(i.Dst, IrOptInfo._pairU64(i.A, i.B) ? ((ulong)cval[i.A.Id] <= (ulong)cval[i.B.Id]) : (cval[i.A.Id] <= cval[i.B.Id])); } return null; }
+        if (ins is GtInstr) { GtInstr i = ins as GtInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { return new ConstBoolInstr(i.Dst, IrOptInfo._pairU64(i.A, i.B) ? ((ulong)cval[i.A.Id] > (ulong)cval[i.B.Id]) : (cval[i.A.Id] > cval[i.B.Id])); } return null; }
+        if (ins is GeInstr) { GeInstr i = ins as GeInstr; if (IrOptInfo._cc(cint, i.A, i.B)) { return new ConstBoolInstr(i.Dst, IrOptInfo._pairU64(i.A, i.B) ? ((ulong)cval[i.A.Id] >= (ulong)cval[i.B.Id]) : (cval[i.A.Id] >= cval[i.B.Id])); } return null; }
         return null;
+    }
+
+    private static IrInstr _foldDiv(DivInstr i, bool[] cint, long[] cval) {
+        if (IrOptInfo._cc(cint, i.A, i.B)) {
+            if (IrOptInfo._pairU64(i.A, i.B)) {
+                ulong uc = (ulong)cval[i.B.Id];
+                if (uc != 0ul) { return new ConstI64Instr(i.Dst, ((ulong)cval[i.A.Id] / uc).ToString()); }
+            } else {
+                long c = cval[i.B.Id];
+                if (c != 0L && !(c == -1L && cval[i.A.Id] == -9223372036854775808L)) {
+                    long r = cval[i.A.Id] / c;
+                    if (r >= 0L) { return new ConstI64Instr(i.Dst, r.ToString()); }
+                }
+            }
+        }
+        if (IrOptInfo._cvIs(cint, cval, i.B, 1L)) { return IrOptInfo._copyIfSameU64(i.Dst, i.A); }
+        return null;
+    }
+
+    private static IrInstr _foldRem(RemInstr i, bool[] cint, long[] cval) {
+        if (IrOptInfo._cc(cint, i.A, i.B)) {
+            if (IrOptInfo._pairU64(i.A, i.B)) {
+                ulong uc = (ulong)cval[i.B.Id];
+                if (uc != 0ul) { return new ConstI64Instr(i.Dst, ((ulong)cval[i.A.Id] % uc).ToString()); }
+            } else {
+                long c = cval[i.B.Id];
+                if (c != 0L) {
+                    if (c == -1L) { return new ConstI64Instr(i.Dst, "0"); }
+                    long r = cval[i.A.Id] % c;
+                    if (r >= 0L) { return new ConstI64Instr(i.Dst, r.ToString()); }
+                }
+            }
+        }
+        if (IrOptInfo._cvIs(cint, cval, i.B, 1L)) { return new ConstI64Instr(i.Dst, "0"); }
+        return null;
+    }
+
+    private static IrInstr _foldShr(ShrInstr i, bool[] cint, long[] cval) {
+        if (IrOptInfo._cc(cint, i.A, i.B)) {
+            long c = cval[i.B.Id];
+            if (c >= 0L && c <= 63L) {
+                if (IrOptInfo._isU64(i.A)) {
+                    return new ConstI64Instr(i.Dst, ((ulong)cval[i.A.Id] >> (int)c).ToString());
+                }
+                long r = cval[i.A.Id] >> (int)c;
+                if (r >= 0L) { return new ConstI64Instr(i.Dst, r.ToString()); }
+            }
+        }
+        if (IrOptInfo._cvIs(cint, cval, i.B, 0L)) { return IrOptInfo._copyIfSameU64(i.Dst, i.A); }
+        return null;
+    }
+
+    private static bool _isU64(TypedReg r) { return r != null && r.Type == IrType.U64; }
+    private static bool _pairU64(TypedReg a, TypedReg b) { return IrOptInfo._isU64(a) || IrOptInfo._isU64(b); }
+    private static IrInstr _copyIfSameU64(TypedReg dst, TypedReg src) {
+        return (IrOptInfo._isU64(dst) == IrOptInfo._isU64(src)) ? new CopyInstr(dst, src) : null;
     }
 
     private static bool _cc(bool[] cint, TypedReg a, TypedReg b) {
@@ -182,7 +235,8 @@ public sealed class IrOptInfo {
     private static string _binKey(string op, TypedReg dst, TypedReg a, TypedReg b, int[] defs, int pc) {
         if (!IrOptInfo._dstOk(dst, defs)) { return null; }
         if (!IrOptInfo._stableR(a, defs, pc) || !IrOptInfo._stableR(b, defs, pc)) { return null; }
-        return op + "|" + a.Id.ToString() + "|" + b.Id.ToString();
+        string dom = (IrOptInfo._pairU64(a, b) || IrOptInfo._isU64(dst)) ? "|u" : "";
+        return op + "|" + a.Id.ToString() + "|" + b.Id.ToString() + dom;
     }
     private static string _unKey(string op, TypedReg dst, TypedReg s, int[] defs, int pc) {
         if (!IrOptInfo._dstOk(dst, defs)) { return null; }
