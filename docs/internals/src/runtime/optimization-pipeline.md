@@ -129,7 +129,9 @@ reads/defs + 单测逐 pass 单独开跑 golden。**顺序**只影响效果不�
 > emit,是被生产验证过的做法)。float 暂不折(文本化影响自举字节一致)。每条新规则配「折叠生效 + 安全不折」
 > 双向用例(见 `codegen_tests.z42` const-fold 段)。
 
-**pass 2 copy-prop**：两相：
+**pass 顺序（`IrOptPipeline._optFunc`）**：先跑 **copy-prop**（消除局部初始化与内联留下的拷贝，把常量与规范寄存器直接暴露给下游），再依次跑 **const-fold**（若代数恒等式产出新 `CopyInstr` 则就地补跑一次 copy-prop）、**dead-branch**（若实际折叠或删块，再做一次轻量 copy-prop / const-fold 收口）、**LICM**、**CSE**，最后 **temp-DCE**。
+
+**pass copy-prop**：两相：
 - **① producer-retarget**：SSA-lite lowering 系统性 emit `t = expr; copy local, t`（每个命名局部赋值一条 Copy）。
   相邻 producer→copy 且 t 单赋值(defs==1)单读(reads==1，那唯一读即本 Copy)、t≠local 时,把 producer 的 Dst
   retarget 成 local、删 Copy → `local = expr`。interp 每个赋值少一次 dispatch（热路收益大头）。
@@ -142,15 +144,14 @@ reads/defs + 单测逐 pass 单独开跑 golden。**顺序**只影响效果不�
 
 来源链解析复用已得终点，并把沿途映射登记为相同来源；解析时间为 O(R+C)（R 为寄存器槽数、C 为合格 copy 映射数），结果仍保留终点的 `TypedReg` 类型。稳定来源的有向环违反定义支配使用的前提；有界遍历检测到这种异常输入时，本次 use-site 传播不改写或删除 copy。
 
-**pass 2b CSE（公共子表达式消除，`Opt.Cse`；跑在 const-fold 后、copy-prop 前）**：**块内** value-number——
-对纯计算 op（arith/cmp/位/一元/convert）建 key `op|操作数ids`，同块同 key 复现即「重复计算」。用
-`IrOptInfo.ReplaceReads`（cascade 引入的读改写基建）把重复结果的所有使用点改写为**首个**结果、删重复指令。
-`(a+b)*(a+b)` → 只算一次 `add`。**块内**限定（同块 firstDst 在前 → 支配 dupDst 及其使用点，值恒等），
+**pass CSE（公共子表达式消除，`Opt.Cse`；跑在 copy-prop / const-fold / dead-branch / licm 之后）**：**块内** value-number——
+对单赋值常量（`ConstI64` / `ConstBool`，按值与目标类型键化）与纯计算 op（arith/cmp/位/一元/convert）建 key，同块同 key 复现即「重复计算」。前向扫描中即时按已得 `remap` 改写后续指令读操作数（使同块重复常量消重即时级联到下游表达式），再用 `IrOptInfo.ReplaceReads` 把跨块使用点改写为**首个**结果、删重复指令。
+`(a+b)*(a+b)` 与 `(x+1)+(c+1)`（`c=x`）→ 只算一次。**块内**限定（同块 firstDst 在前 → 支配 dupDst 及其所有使用点，值恒等），
 跨块不做（避支配分析）。
 > **安全边界**：① 操作数须**稳定**（单赋值 temp `defs==1` / 从不重写形参 `defs==0`）→ 两次出现同值；
 > dst 须单赋值（remap 有效）。② `Div`/`Rem` 可入——首个在前，若 trap 则控制流到不了第二个，否则同值。
 > ③ 含**分配 / 副作用 / 可空解引用**者（`StrConcat`/`FieldGet`/`ArrayGet`/`Call*`/`*Set`/`ObjNew`/…）**不入**
-> key（值不由操作数唯一决定，或有可观察副作用）。④ `convert` key 含目标类型标签（同 src 不同目标不可复用）。
+> key（值不由操作数唯一决定，或有可观察副作用）。④ 常量与 `convert` key 均含目标类型标签（同值不同目标类型不可复用）。
 
 **pass 2c LICM（循环不变量外提，`Opt.Licm`；跑在 const-fold 后、cse 前）**：把自然循环体内**纯 + 循环不变**的
 计算提到循环 pre-header（每进循环只算一次），interp 收益大头（循环主导运行时）。机制（保守 v1，`IrLicm.z42`）：
@@ -172,8 +173,9 @@ pre-header）；⑤ **不变量**：循环体内 IsPure + **单赋值 dst** 指�
 > 运行期 `undefined register`（`TopoOrder` 嵌套循环+throw 即触发）。所有真循环块都受 header 支配 ⊆ 支配域，
 > 故用支配域**保守安全**（至多少提循环外后继块的定义，绝不误提）。外提**源**仍用自然循环体（只移真循环内指令）。
 > **安全边界**：仅提 **IsPure** 指令（白名单排除 Div/Rem 除零陷阱、FieldGet/ArrayGet NPE·越界、Call*/*Set 副作用）
-> → 提到「可能零迭代」的 pre-header 也安全（纯值、不触发陷阱/副作用）。单赋值 temp（`defsGlobal==1`，多定义局部
-> 提了会丢环内赋值）+ pre-header 支配循环 → 提前定义仍支配所有使用点，正确。处理序（回边按块序）确定 → 不动点收敛。
+> → 提到「可能零迭代」的 pre-header 也安全（纯值、不触发陷阱/副作用）。单赋值 temp（`defsGlobal==1`，经 `IrRegCounts.DefsCap`
+> 计入 `LoadLocalAddrInstr` 取址槽位；且被取址槽位同步标入 `defInLoop`，防环内初始化或读取址局部的表达式被误提）+
+> pre-header 支配循环 → 提前定义仍支配所有使用点，正确。处理序（回边按块序）确定 → 不动点收敛。
 
 **pass 2e 循环内分配 hoist + 对象复用（`Opt.LoopAllocReuse=128`；模块级，跑在 escape 之后）**：
 把循环体内**每迭代 `new` 的临时对象/数组**——若**迭代内可复用**——hoist 到 pre-header **只分配一次** + 循环体

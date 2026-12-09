@@ -43,19 +43,23 @@ public sealed class IrLicm {
         // ：TopoOrder 嵌套循环+throw 的 undefined register 即此因）。所有真循环块都受 header 支配 ⊆ 支配域，
         // 故此判定对不变性**保守安全**（可能少提循环外后继块的定义，但绝不误提）。
         bool[] defInLoop = new bool[rc];
-        // defsGlobal[reg] = 全函数定义次数。仅提**单赋值**（==1）指令：多定义命名局部若被提，会丢掉环内
-        // 某次赋值 → 后续迭代值错（miscompile）。单赋值 temp 提前定义仍支配所有使用点，安全。
-        int[] defsGlobal = new int[rc];
+        // defsGlobal 复用 IrRegCounts.DefsCap（含 LoadLocalAddrInstr 取址计数），避免取址局部被误判单赋值外提；
+        // 被取址的槽位同步标入 defInLoop，防止读该槽位的循环内表达式被误判不变而外提。
+        int[] defsGlobal = IrRegCounts.DefsCap(f, rc);
         int b = 0;
         while (b < n) {
             bool headerDom = (dom[b * dw + (h >> 4)] & (1 << (h & 15))) != 0;   // b 受 header 支配 → 属循环支配域
             IrBlock blk = f.Blocks[b];
             int ii = 0;
             while (ii < blk.InstrCount) {
-                int d = IrOptInfo.DstId(blk.Instrs[ii]);
-                if (d >= 0 && d < rc) {
-                    defsGlobal[d] = defsGlobal[d] + 1;
-                    if (headerDom) { defInLoop[d] = true; }
+                IrInstr ins = blk.Instrs[ii];
+                if (headerDom) {
+                    int d = IrOptInfo.DstId(ins);
+                    if (d >= 0 && d < rc) { defInLoop[d] = true; }
+                }
+                if (ins is LoadLocalAddrInstr) {
+                    int slot = (ins as LoadLocalAddrInstr).Slot.Id;
+                    if (slot >= 0 && slot < rc) { defInLoop[slot] = true; }
                 }
                 ii = ii + 1;
             }

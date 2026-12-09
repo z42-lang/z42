@@ -13,14 +13,18 @@ namespace Z42.Optimization;
 using Z42.IR;
 
 public sealed class IrDeadBranch {
-    public static void Run(IrFunction f) {
-        if (f.BlockCount == 0) { return; }
-        IrDeadBranch._foldBranches(f);
-        if (f.ExcCount == 0) { IrDeadBranch._removeUnreachable(f); }
+    public static void Run(IrFunction f) { IrDeadBranch.RunChanged(f); }
+
+    public static bool RunChanged(IrFunction f) {
+        if (f.BlockCount == 0) { return false; }
+        bool folded = IrDeadBranch._foldBranches(f);
+        bool removed = false;
+        if (f.ExcCount == 0) { removed = IrDeadBranch._removeUnreachable(f); }
+        return folded || removed;
     }
 
-    // 收集单赋值 ConstBoolInstr 的值 → 折恒定 br.cond。
-    private static void _foldBranches(IrFunction f) {
+    // 收集单赋值 ConstBoolInstr 的值 → 折恒定 br.cond。返回是否至少折掉一条分支。
+    private static bool _foldBranches(IrFunction f) {
         int n = f.MaxReg + 2;
         bool[] known = new bool[n];
         bool[] bval  = new bool[n];
@@ -39,6 +43,7 @@ public sealed class IrDeadBranch {
             }
             bi = bi + 1;
         }
+        bool changed = false;
         bi = 0;
         while (bi < f.BlockCount) {
             IrBlock blk = f.Blocks[bi];
@@ -49,14 +54,16 @@ public sealed class IrDeadBranch {
                     string taken = bc.FalseLabel;
                     if (bval[c]) { taken = bc.TrueLabel; }
                     blk.Term = new BrTerm(taken);
+                    changed = true;
                 }
             }
             bi = bi + 1;
         }
+        return changed;
     }
 
-    // 从 entry(block0) 可达性 BFS，移除不可达块。仅 ExcCount==0 调用。
-    private static void _removeUnreachable(IrFunction f) {
+    // 从 entry(block0) 可达性 BFS，移除不可达块。仅 ExcCount==0 调用。返回是否至少移除一个块。
+    private static bool _removeUnreachable(IrFunction f) {
         bool[] reach = new bool[f.BlockCount];
         int[] stack = new int[f.BlockCount];
         int sp = 0;
@@ -77,13 +84,14 @@ public sealed class IrDeadBranch {
         int keep = 0;
         int bi = 0;
         while (bi < f.BlockCount) { if (reach[bi]) { keep = keep + 1; } bi = bi + 1; }
-        if (keep == f.BlockCount) { return; }
+        if (keep == f.BlockCount) { return false; }
         IrBlock[] nw = new IrBlock[keep];
         int j = 0;
         bi = 0;
         while (bi < f.BlockCount) { if (reach[bi]) { nw[j] = f.Blocks[bi]; j = j + 1; } bi = bi + 1; }
         f.Blocks = nw;
         f.BlockCount = keep;
+        return true;
     }
 
     // 标记 label 对应块可达并入栈（首次）。返回新栈顶。BlockCount 小 → 线性查索引可接受。
