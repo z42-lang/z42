@@ -8,11 +8,11 @@ use crate::zpkg::ir::ExecMode;
 use crate::vm::VmContext;
 
 fn block(label: &str, instructions: Vec<Instruction>, terminator: Terminator) -> BasicBlock {
-    BasicBlock { label: label.to_string(), instructions, terminator }
+    BasicBlock { label: label.to_owned().into(), instructions, terminator }
 }
 
 fn br_cond(cond: u32, t: &str, f: &str) -> Terminator {
-    Terminator::BrCond { cond, true_label: t.to_string(), false_label: f.to_string() }
+    Terminator::BrCond { cond, true_label: t.to_owned().into(), false_label: f.to_owned().into() }
 }
 
 fn function(blocks: Vec<BasicBlock>, max_reg: u32, cold: Option<Box<FunctionCold>>) -> Function {
@@ -134,7 +134,7 @@ fn br_cond_loop() -> Function {
             Instruction::ConstI64 { dst: 0, val: 0 },
             Instruction::ConstI64 { dst: 1, val: 1 },
             Instruction::ConstI64 { dst: 2, val: 10 },
-        ], Terminator::Br { label: "loop".to_string() }),
+        ], Terminator::Br { label: "loop".into() }),
         block("loop", vec![
             Instruction::Add { dst: 0, a: 0, b: 1 },
             Instruction::Lt { dst: 3, a: 0, b: 2 },

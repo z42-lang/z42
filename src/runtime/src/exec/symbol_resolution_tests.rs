@@ -20,7 +20,7 @@ fn f(param_count: usize, min_arg: u16, params_from: u8, method_flags: u8) -> Fun
         ret_type: "void".to_string(),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions: Vec::new(),
             terminator: Terminator::Ret { reg: None },
         }],

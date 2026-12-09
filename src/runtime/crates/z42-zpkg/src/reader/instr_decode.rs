@@ -1,10 +1,19 @@
 use super::*;
+use crate::ir::BranchTargets;
 
 // ── Block decoding ────────────────────────────────────────────────────────────
 
-pub(super) fn decode_block(data: &[u8], pool: &[impl AsRef<str>], id_map: &IdMap<'_, impl AsRef<str>>) -> Result<(Vec<Instruction>, Terminator)> {
+pub(super) fn decode_block(
+    data: &[u8],
+    block_count: usize,
+    pool: &[impl AsRef<str>],
+    id_map: &IdMap<'_, impl AsRef<str>>,
+    local_strings: &mut LocalStringPool,
+) -> Result<(Vec<Instruction>, Terminator, BranchTargets, u32)> {
     let mut c = Cursor::new(data);
-    let mut instrs = Vec::new();
+    let est = data.len().saturating_sub(4) / 9;
+    let mut instrs = if est > 0 { Vec::with_capacity(est) } else { Vec::new() };
+    let mut max_written_reg = 0u32;
 
     while c.remaining() > 0 {
         let op  = c.read_u8()?;
@@ -12,31 +21,54 @@ pub(super) fn decode_block(data: &[u8], pool: &[impl AsRef<str>], id_map: &IdMap
         let dst = c.read_u16()? as u32;
 
         match op {
-            OP_RET     => return Ok((instrs, Terminator::Ret { reg: None })),
-            OP_RET_VAL => return Ok((instrs, Terminator::Ret { reg: Some(dst) })),
-            OP_BR      => {
+            OP_RET => return Ok((instrs, Terminator::Ret { reg: None }, BranchTargets::NoBranch, max_written_reg)),
+            OP_RET_VAL => return Ok((instrs, Terminator::Ret { reg: Some(dst) }, BranchTargets::NoBranch, max_written_reg)),
+            OP_BR => {
                 let lbl = c.read_u16()? as usize;
-                return Ok((instrs, Terminator::Br { label: block_label(lbl) }));
+                let target = if lbl < block_count { BranchTargets::Br(lbl) } else { BranchTargets::NoBranch };
+                return Ok((instrs, Terminator::Br { label: block_label(lbl) }, target, max_written_reg));
             }
             OP_BR_COND => {
                 let t = c.read_u16()? as usize;
                 let f = c.read_u16()? as usize;
+                let target = if t < block_count && f < block_count {
+                    BranchTargets::BrCond(t, f)
+                } else {
+                    BranchTargets::NoBranch
+                };
                 return Ok((instrs, Terminator::BrCond {
                     cond: dst,
                     true_label:  block_label(t),
                     false_label: block_label(f),
-                }));
+                }, target, max_written_reg));
             }
-            OP_THROW => return Ok((instrs, Terminator::Throw { reg: dst })),
-            _ => instrs.push(decode_instr(op, typ, dst, &mut c, pool, id_map)?),
+            OP_THROW => return Ok((instrs, Terminator::Throw { reg: dst }, BranchTargets::NoBranch, max_written_reg)),
+            _ => {
+                let insn = decode_instr(op, typ, dst, &mut c, pool, id_map, local_strings)?;
+                if let Some(d) = insn.written_reg() {
+                    if d > max_written_reg { max_written_reg = d; }
+                }
+                instrs.push(insn);
+            }
         }
     }
-    Ok((instrs, Terminator::Ret { reg: None }))
+    Ok((instrs, Terminator::Ret { reg: None }, BranchTargets::NoBranch, max_written_reg))
 }
 
-pub(super) fn decode_instr(op: u8, typ: u8, dst: u32, c: &mut Cursor, pool: &[impl AsRef<str>], id_map: &IdMap<'_, impl AsRef<str>>) -> Result<Instruction> {
+pub(super) fn decode_instr(
+    op: u8,
+    typ: u8,
+    dst: u32,
+    c: &mut Cursor,
+    pool: &[impl AsRef<str>],
+    id_map: &IdMap<'_, impl AsRef<str>>,
+    local_strings: &mut LocalStringPool,
+) -> Result<Instruction> {
     let instr = match op {
-        OP_CONST_STR  => Instruction::ConstStr { dst, idx: c.read_u32()? },
+        OP_CONST_STR  => {
+            let idx = local_strings.intern(c.read_u32()?, pool);
+            Instruction::ConstStr { dst, idx }
+        }
         OP_CONST_I if typ == TAG_I64
                       => Instruction::ConstI64 { dst, val: c.read_i64()? },
         OP_CONST_I    => Instruction::ConstI32 { dst, val: c.read_i32()? },
@@ -322,19 +354,27 @@ fn read_field_path(c: &mut Cursor) -> Result<Box<[u16]>> {
              resolve to offset 0, i.e. the head of the blob."
         );
     }
-    let mut path = Vec::with_capacity(depth);
-    for _ in 0..depth {
-        path.push(c.read_u16()?);
-    }
-    Ok(path.into_boxed_slice())
+    let bytes = c.read_bytes(depth * 2)?;
+    let path: Box<[u16]> = bytes
+        .chunks_exact(2)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .collect();
+    Ok(path)
 }
 
 
+#[inline]
 pub(super) fn read_args(c: &mut Cursor) -> Result<Box<[u32]>> {
     let count = c.read_u8()? as usize;
-    let mut args = Vec::with_capacity(count);
-    for _ in 0..count { args.push(c.read_u16()? as u32); }
-    Ok(args.into_boxed_slice())
+    if count == 0 {
+        return Ok(Box::new([]));
+    }
+    let bytes = c.read_bytes(count * 2)?;
+    let args: Box<[u32]> = bytes
+        .chunks_exact(2)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]) as u32)
+        .collect();
+    Ok(args)
 }
 
 /// add-generic-methods: method type-argument list — count(u16) + count× pool idx(u32).

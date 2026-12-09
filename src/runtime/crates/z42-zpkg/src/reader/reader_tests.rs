@@ -14,14 +14,26 @@ fn pool_for_test() -> Vec<String> {
     ]
 }
 
+fn sigs_for_test(names: &[&str]) -> Vec<FuncSig> {
+    names.iter().map(|&name| FuncSig {
+        name: name.to_owned(),
+        ..FuncSig::default()
+    }).collect()
+}
+
+fn classes_for_test(names: &[&str]) -> Vec<ClassDesc> {
+    names.iter().map(|&name| ClassDesc {
+        name: name.to_owned(),
+        ..ClassDesc::default()
+    }).collect()
+}
+
 #[test]
 fn local_token_uses_local_funcs_table() {
     let pool = pool_for_test();
-    let id_map = IdMap::for_v1(
-        &pool,
-        vec!["Demo.Main", "Demo.Helper"],
-        vec!["Demo.Foo"],
-    );
+    let sigs = sigs_for_test(&["Demo.Main", "Demo.Helper"]);
+    let classes = classes_for_test(&["Demo.Foo"]);
+    let id_map = IdMap::for_v1(&pool, &sigs, &classes);
 
     // token < IMPORT_BASE → local index.
     assert_eq!(id_map.resolve_method(0).unwrap(), "Demo.Main");
@@ -31,11 +43,8 @@ fn local_token_uses_local_funcs_table() {
 #[test]
 fn import_token_uses_pool() {
     let pool = pool_for_test();
-    let id_map = IdMap::for_v1(
-        &pool,
-        vec!["Demo.Main"],
-        vec![],
-    );
+    let sigs = sigs_for_test(&["Demo.Main"]);
+    let id_map = IdMap::for_v1(&pool, &sigs, &[]);
 
     // token >= IMPORT_BASE → pool[token - IMPORT_BASE].
     assert_eq!(id_map.resolve_method(IMPORT_BASE_TOKEN + 1).unwrap(), "Std.IO.Print");
@@ -45,11 +54,8 @@ fn import_token_uses_pool() {
 #[test]
 fn local_class_token_uses_local_classes_table() {
     let pool = pool_for_test();
-    let id_map = IdMap::for_v1(
-        &pool,
-        vec![],
-        vec!["Demo.Foo", "Demo.Bar"],
-    );
+    let classes = classes_for_test(&["Demo.Foo", "Demo.Bar"]);
+    let id_map = IdMap::for_v1(&pool, &[], &classes);
 
     assert_eq!(id_map.resolve_type(0).unwrap(), "Demo.Foo");
     assert_eq!(id_map.resolve_type(1).unwrap(), "Demo.Bar");
@@ -58,7 +64,7 @@ fn local_class_token_uses_local_classes_table() {
 #[test]
 fn unresolved_token_returns_diagnostic_placeholder() {
     let pool = pool_for_test();
-    let id_map = IdMap::for_v1(&pool, vec![], vec![]);
+    let id_map = IdMap::for_v1(&pool, &[], &[]);
 
     // UNRESOLVED is encoded as 0xFFFF_FFFF, separately handled (not a pool idx).
     assert_eq!(id_map.resolve_method(UNRESOLVED_TOKEN).unwrap(), "<unresolved>");
@@ -68,18 +74,15 @@ fn unresolved_token_returns_diagnostic_placeholder() {
 #[test]
 fn local_token_oob_errors() {
     let pool = pool_for_test();
-    let id_map = IdMap::for_v1(
-        &pool,
-        vec!["only_one"],
-        vec![],
-    );
+    let sigs = sigs_for_test(&["only_one"]);
+    let id_map = IdMap::for_v1(&pool, &sigs, &[]);
     assert!(id_map.resolve_method(99).is_err()); // local OOB
 }
 
 #[test]
 fn import_token_to_oob_pool_errors() {
     let pool = pool_for_test();
-    let id_map = IdMap::for_v1(&pool, vec![], vec![]);
+    let id_map = IdMap::for_v1(&pool, &[], &[]);
 
     // IMPORT_BASE + huge → pool OOB
     let bad = IMPORT_BASE_TOKEN + 999;
@@ -382,31 +385,37 @@ fn ordinary_read_failures_are_not_version_mismatches() {
 #[test]
 fn decode_load_method_witness_uses_a_u16_slot() {
     let pool: [&str; 0] = [];
-    let map = IdMap::for_v1(&pool, vec![], vec![]);
+    let map = IdMap::for_v1(&pool, &[], &[]);
+    let mut local_strings = LocalStringPool::default();
     let bytes = [OP_LOAD_METHOD_WITNESS, 0x20, 3, 0, 1, 2, OP_RET, 0, 0, 0];
-    let (instructions, _) = decode_block(&bytes, &pool, &map).unwrap();
+    let (instructions, _, target, max_reg) = decode_block(&bytes, 1, &pool, &map, &mut local_strings).unwrap();
     assert!(matches!(&instructions[..], [Instruction::LoadMethodWitness { dst: 3, slot: 513 }]));
+    assert_eq!(target, crate::ir::BranchTargets::NoBranch);
+    assert_eq!(max_reg, 3);
 }
 
 #[test]
 fn decode_method_struct_alloc_uses_a_u16_type_parameter_index() {
     let pool: [&str; 0] = [];
-    let map = IdMap::for_v1(&pool, vec![], vec![]);
+    let map = IdMap::for_v1(&pool, &[], &[]);
+    let mut local_strings = LocalStringPool::default();
     let bytes = [OP_METHOD_STRUCT_ALLOC, 0x20, 3, 0, 1, 2, OP_RET, 0, 0, 0];
-    let (instructions, _) = decode_block(&bytes, &pool, &map).unwrap();
+    let (instructions, _, _, max_reg) = decode_block(&bytes, 1, &pool, &map, &mut local_strings).unwrap();
     assert!(matches!(&instructions[..], [Instruction::MethodStructAlloc { dst: 3, param_index: 513 }]));
-    assert!(decode_block(&bytes[..5], &pool, &map).is_err());
+    assert_eq!(max_reg, 3);
+    assert!(decode_block(&bytes[..5], 1, &pool, &map, &mut local_strings).is_err());
 }
 
 #[test]
 fn decode_struct_copy_dynamic_uses_two_registers_without_a_size() {
     let pool: [&str; 0] = [];
-    let map = IdMap::for_v1(&pool, vec![], vec![]);
+    let map = IdMap::for_v1(&pool, &[], &[]);
+    let mut local_strings = LocalStringPool::default();
     let bytes = [OP_STRUCT_COPY_DYNAMIC, 0x20, 3, 0, 1, 2, OP_RET, 0, 0, 0];
-    let (instructions, _) = decode_block(&bytes, &pool, &map).unwrap();
+    let (instructions, _, _, _) = decode_block(&bytes, 1, &pool, &map, &mut local_strings).unwrap();
     assert!(matches!(&instructions[..], [Instruction::StructCopyDynamic { dst: 3, src: 513 }]));
     assert_eq!(instructions[0].written_reg(), None);
-    assert!(decode_block(&bytes[..5], &pool, &map).is_err());
+    assert!(decode_block(&bytes[..5], 1, &pool, &map, &mut local_strings).is_err());
 }
 
 fn zpkg_with_namespace_indices(pool: &[u8], indices: &[u32]) -> Vec<u8> {
@@ -531,23 +540,13 @@ fn packed_reader_handles_missing_signatures_and_validates_unreferenced_rows() {
 
 #[test]
 fn string_pool_remaps_repeated_indices_in_first_use_order() {
-    let bytes = include_bytes!("../../../../../compiler/z42.package/tests/fixtures/zpkg-format/packed-minimal/source.zpkg");
-    let (mut module, _) = read_zpkg_modules(bytes).unwrap().pop().unwrap();
-    let block = &mut module.functions[0].blocks[0];
-    block.instructions = [2, 1, 2, 99, 0, 99].into_iter()
-        .map(|idx| Instruction::ConstStr { dst: 0, idx })
-        .collect();
     let global = ["same", "other", "same"].map(String::from);
-
-    let local = rebuild_string_pool(&global, &mut module.functions);
-    assert_eq!(local, ["same", "other", "", "same"]);
-    let block = &module.functions[0].blocks[0];
-    let indices = block.instructions.iter().map(|instruction| {
-        let Instruction::ConstStr { idx, .. } = instruction else {
-            panic!("expected ConstStr");
-        };
-        *idx
-    }).collect::<Vec<_>>();
+    let mut local_strings = LocalStringPool::default();
+    let indices: Vec<u32> = [2, 1, 2, 99, 0, 99]
+        .into_iter()
+        .map(|idx| local_strings.intern(idx, &global))
+        .collect();
+    assert_eq!(local_strings.into_vec(), ["same", "other", "", "same"]);
     assert_eq!(indices, [0, 1, 0, 2, 3, 2]);
 }
 
@@ -602,4 +601,62 @@ fn named_candidate_preserves_strict_version_check() {
     let data = build_zpkg_header(ZPKG_VERSION_MAJOR, ZPKG_VERSION_MINOR + 1, 0);
     let err = read_zpkg_candidate_namespaces(&data).unwrap_err();
     assert!(as_version_mismatch(&err).is_some());
+}
+
+#[test]
+fn section_directory_handles_inline_and_overflow_entries() {
+    let mut dir = SectionDirectory::new();
+    for i in 0..20u8 {
+        let name = [b'S', b'0' + (i / 10), b'0' + (i % 10), b'_'];
+        dir.insert(name, (i as usize * 16, i as usize + 1));
+    }
+    // Overwrite an inline entry and an overflow entry.
+    dir.insert(*b"S00_", (999, 42));
+    dir.insert(*b"S19_", (888, 77));
+
+    assert_eq!(dir.get(b"S00_"), Some(&(999, 42)));
+    assert_eq!(dir.get(b"S15_"), Some(&(15 * 16, 16)));
+    assert_eq!(dir.get(b"S16_"), Some(&(16 * 16, 17)));
+    assert_eq!(dir.get(b"S19_"), Some(&(888, 77)));
+    assert_eq!(dir.get(b"MISS"), None);
+}
+
+#[test]
+fn block_label_borrows_static_names_below_256_and_owns_above() {
+    use std::borrow::Cow;
+    assert!(matches!(block_label(0), Cow::Borrowed("entry")));
+    assert!(matches!(block_label(1), Cow::Borrowed("block_1")));
+    assert!(matches!(block_label(255), Cow::Borrowed("block_255")));
+    assert!(matches!(block_label(256), Cow::Owned(ref s) if s == "block_256"));
+}
+
+#[test]
+fn decode_block_remaps_const_str_inline_via_local_string_pool() {
+    let pool = ["alpha", "beta", "gamma"];
+    let map = IdMap::for_v1(&pool, &[], &[]);
+    let mut local_strings = LocalStringPool::default();
+    // ConstStr dst=0 idx=2 ("gamma"), ConstStr dst=1 idx=0 ("alpha"), ConstStr dst=2 idx=2 (dedup -> 0), Br label=1
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&[OP_CONST_STR, 0, 0, 0]);
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&[OP_CONST_STR, 0, 1, 0]);
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&[OP_CONST_STR, 0, 2, 0]);
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&[OP_BR, 0, 0, 0]);
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+
+    let (instrs, term, target, max_reg) = decode_block(&bytes, 2, &pool, &map, &mut local_strings).unwrap();
+    assert!(matches!(
+        &instrs[..],
+        [
+            Instruction::ConstStr { dst: 0, idx: 0 },
+            Instruction::ConstStr { dst: 1, idx: 1 },
+            Instruction::ConstStr { dst: 2, idx: 0 },
+        ]
+    ));
+    assert!(matches!(term, Terminator::Br { ref label } if label == "block_1"));
+    assert_eq!(target, crate::ir::BranchTargets::Br(1));
+    assert_eq!(max_reg, 2);
+    assert_eq!(local_strings.into_vec(), vec!["gamma", "alpha"]);
 }

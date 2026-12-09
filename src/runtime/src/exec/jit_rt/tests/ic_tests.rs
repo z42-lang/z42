@@ -15,7 +15,7 @@ fn with_call_tokens(tokens: &[u32]) -> Function {
         ret_type: "void".to_string(),
         exec_mode: ExecMode::Jit,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions: Vec::new(),
             terminator: Terminator::Ret { reg: None },
         }],

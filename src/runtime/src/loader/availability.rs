@@ -292,14 +292,14 @@ fn remove_unreachable_blocks(module: &mut Module, fi: usize) -> usize {
     let mut stack = vec![0usize];
     reach[0] = true;
     while let Some(bi) = stack.pop() {
-        let succs: Vec<String> = match &module.functions[fi].blocks[bi].terminator {
-            Terminator::Br { label } => vec![label.clone()],
+        let succs = match &module.functions[fi].blocks[bi].terminator {
+            Terminator::Br { label } => [Some(label.clone()), None],
             Terminator::BrCond { true_label, false_label, .. } =>
-                vec![true_label.clone(), false_label.clone()],
-            _ => Vec::new(),
+                [Some(true_label.clone()), Some(false_label.clone())],
+            _ => [None, None],
         };
-        for s in succs {
-            if let Some(t) = index_of(&s, &module.functions[fi]) {
+        for s in succs.into_iter().flatten() {
+            if let Some(t) = index_of(s.as_ref(), &module.functions[fi]) {
                 if !reach[t] { reach[t] = true; stack.push(t); }
             }
         }

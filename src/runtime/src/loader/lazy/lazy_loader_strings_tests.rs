@@ -19,7 +19,7 @@ fn const_str_fn(name: &str, idx: u32) -> Function {
         ret_type: "string".to_string(),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions: vec![Instruction::ConstStr { dst: 0, idx }],
             terminator: Terminator::Ret { reg: Some(0) },
         }],
