@@ -4,7 +4,16 @@
 
 z42 任意精度 + 扩展数值类型：`BigInt`（任意精度整数）/ `Complex` / `Decimal`。
 
-## src/ 核心文件
+## 功能索引
+
+公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/numerics.md)（由源码 `///` 生成）。
+
+| 功能 | 入口 / 文件 |
+|---|---|
+| 任意精度整数与数论 | `Std.Numerics.BigInt`（`src/BigInt.z42` + 内部 `BigIntModular` / `BigIntPrimality` / `BigIntBpsw`） |
+| 复数与十进制定点数 | `Std.Numerics.Complex`（`src/Complex.z42`）、`Std.Numerics.Decimal`（`src/Decimal.z42`） |
+
+## 核心文件
 
 | 文件 | 类型 | 说明 |
 |------|------|------|

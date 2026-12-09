@@ -7,6 +7,10 @@ build-driver `versions.toml` 解析需要的所有语法。
 不实现：datetime、注释 / 原格式保留、Stringify 格式选项
 （见 [docs/reference/src/stdlib/toml.md](../../../docs/reference/src/stdlib/toml.md)「不支持」节）。
 
+## 功能索引
+
+公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/toml.md)（由源码 `///` 生成）；核心入口为 `Std.Toml.TomlValue`（`Parse` / `Stringify` / `Of*` / `Get` / `Set`）与 `Std.Toml.TomlException`。
+
 ## 核心文件
 | 文件 | 职责 |
 |------|------|

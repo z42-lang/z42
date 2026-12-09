@@ -4,6 +4,15 @@
 
 byte ↔ text 编码三件套：Hex / Base64 / UTF-8。脚本实现（本包零 extern，UTF-8 复用 core 的字符串存储原语）。
 
+## 功能索引
+
+公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/encoding.md)（由源码 `///` 生成）。
+
+| 功能 | 入口 / 文件 |
+|---|---|
+| 十六进制 / Base64 / Base32 | `Std.Encoding.{Hex,Base64,Base64Url,Base32,Base32Hex,Base32Crockford}` |
+| Unicode 编解码 | `Std.Encoding.{Utf8,Utf16,Utf32,Encoding}` |
+
 ## 核心文件
 
 | 文件 | 职责 |
@@ -22,6 +31,12 @@ byte ↔ text 编码三件套：Hex / Base64 / UTF-8。脚本实现（本包零 
 
 使用 `Encoding.GetByteCount` 计算目标空间，用 `GetBytes(s, destination, offset)` 写入已有数组。
 目标区间和异常行为由 `tests/encoding_destination.z42` 覆盖。
+
+## 如何测试验证
+
+```bash
+xtask test stdlib z42.encoding    # 本库全部 [Test]（含 tests/encoding_destination.z42）
+```
 
 ## 依赖关系
 

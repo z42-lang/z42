@@ -12,7 +12,11 @@ GC 可见、随对象回收。原生层只提供不含值的 Monitor。机制见
 
 定时器的失败日志由 `z42.core` 写入 stderr，并遵循 `Std.Diagnostics.Log` 设置的进程级阈值。
 
-## src/ 核心文件
+## 功能索引
+
+公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/threading.md)（由源码 `///` 生成）；核心入口为 `Std.Threading.{Thread,Mutex<T>,RwLock<T>,Channel<T>,Timer}` 与 `Std.{ThreadException,ChannelDisconnectedException}`。
+
+## 核心文件
 
 | 文件 | 类型 | 说明 |
 |------|------|------|
