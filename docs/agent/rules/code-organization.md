@@ -1,41 +1,37 @@
-# 代码组织规范
+# z42 代码与组织规范
 
-## 目录 README.md
-
-**目录 README 的适用目录层级与六段模板的唯一 SoT 是 [readme-writing.md](readme-writing.md)**——本文件只管代码规模与类型拆分，不重复目录 README 规则。
-
-何时必须同步 README 见 [doc-system.md 三问与变更读写矩阵](doc-system.md)；读代码前先读 README 的规则见
-[开工导航](../README.md#开工先找-readme-和书)。
+> 适用于仓库内所有 `.z42` 源码（`src/compiler/`、`src/libraries/`、`src/toolchain/`、`scripts/`）。
+> 跨语言共同陷阱见 [common-pitfalls.md](common-pitfalls.md)；Rust VM 见 [runtime-rust.md](runtime-rust.md)；
+> 自举种子与格式纪律见 [bootstrap-and-formats.md](bootstrap-and-formats.md)；目录 README 模板见 [readme-writing.md](readme-writing.md)。
 
 ---
 
-## 代码规模限制
+## 一、代码规模与类型拆分
 
-### 文件行数
+- **文件与函数行数**：`.z42` 源文件的软限与硬限以编译器内建 `style.fileLines` / `style.fileLinesHard`、`style.fnLines` / `style.fnLinesHard` 为准（各包清单 `[lints]` 启用，见[编译期扩展](../../reference/src/toolchain/compile-time-extensions.md)），本文件不抄数值。测试文件不计入硬限，但明显过长时仍应按功能拆分。
+- **类型规模与 `partial` 拆分**：类型按职责组织，优先抽协作对象；职责确属同一大类型时再用 `partial` 按关注点分片（每片一文件）。同名重载组放同一片，新重载追加在组尾，不为摊行数把无关方法塞进新 partial。
+- **执行方式**：新增代码超软限时评估拆分，超硬限时本轮解决。历史 `[Suppress]` / `#suppress` 保留理由并在拆分后删除；**禁止给新越界加豁免**（见 [philosophy.md](philosophy.md#设计完整性原则必须遵守)）。与本轮目标无关的大范围整理另开 `refactor` PR。
 
-.z42 源文件有软限（建议拆分）与硬限（必须拆分）两档，**数值以编译器内建 `style.fileLines` /
-`style.fileLinesHard` 规则为准**（各包清单 `[lints]` 启用，见
-[编译期扩展](../../reference/src/toolchain/compile-time-extensions.md)），本文件不抄数值。
-测试文件不计入限制，但单个测试文件明显过长时也应按功能拆分。
-`.rs` 侧无行数门禁（如需要走 clippy）。
+---
 
-### 函数 / 方法行数
+## 二、编译器（`src/compiler/`）
 
-软限与硬限以编译器 `style.fnLines` / `style.fnLinesHard` 为准，包清单 `[lints]` 决定诊断级别。
-函数体按非空、非注释行计算，局部函数与 lambda 不计入外层；实现与配置见
-[编译期扩展](../../reference/src/toolchain/compile-time-extensions.md)。
+- **只用种子可编译的语言子集**：沿用[编译器自举 · 受限写法约定](../../internals/src/compiler/self-hosting.md)，不引入临时绕过或未经评估的依赖；确需新语言能力时先按 workflow 取得方案授权，再按 [bootstrap-and-formats.md](bootstrap-and-formats.md) 分阶段引入。
+- **编译器零 `extern` / `[Native]`**：`src/compiler/**` 不直接绑 VM builtin，所需能力调 `z42.core`（或独立非必需库）的公开 API；缺原语先在 core 补齐（见[包划分 · extern 落点](../../internals/src/stdlib/organization.md#extern-落点只有两处)）。
+- **Parser 遇错不抛异常**：记录诊断后继续解析。错误码集中登记（见[错误码体系](../../internals/src/compiler/error-codes.md)），消息面向语言使用者，不暴露内部符号名。
 
-### 类型规模（struct / class / impl block）
+---
 
-类型本身不按行数判定，按职责组织：
+## 三、标准库（`src/libraries/`）
 
-- 先抽协作对象；职责确属同一大类型时，再用 `partial` 按关注点分片，每片一个文件。
-- 同名重载组放在同一片，新重载追加在组尾；不能为摊行数把无关方法塞进新 partial。
-- Rust `impl` 按 trait / 职责分块或拆子模块，不设行数门禁。
+- **域物理隔离**：`src/libraries/` 只放面向应用开发者的 `Std.*` 用户标准库；编译器域（`Z42.*`）留在 `src/compiler/`，禁止混入 `src/libraries/`（见[包划分与依赖层级](../../internals/src/stdlib/organization.md)）。
+- **DAG 与 `extern` 收口**：包依赖图必须无环且 `z42.core` 在底；`[Native]` / `extern` 仅允许落在 `z42.core` 与独立原生封装包，禁止在普通上层库随意新增 VM builtin（见[实现分层与 native 预算](../../internals/src/stdlib/architecture.md)）。
+- **接口面收敛与文档覆盖**：新增 API 遵循 Source × Operation 漏斗（如 `Std.IO.Stream`，具体操作放非 virtual 基类），避免接口随维度 `m×n` 爆炸（见[stdlib 接口面设计准则](../../internals/src/stdlib/api-guidelines.md)）；公开 API 必须带 `///` 并通过 `xtask check doc-lints`。
 
-### 执行方式
+---
 
-新增代码主动检查规模：超过软限时评估拆分，超过硬限时本轮解决。
-历史 `[Suppress]` / `#suppress` 豁免保留理由，拆分后删除；禁止给新越界加豁免。
-为实现本轮目标而必需的拆分与调用点调整可同 PR；独立的大范围整理另开 `refactor` PR，
-不把不相干的重构混进功能变更。
+## 四、工具链与脚本（`src/toolchain/`、`scripts/`）
+
+- **`build` 永不分叉**：`z42c build` 始终产出平台无关的 `.zpkg`，不引入 `--rid` 旗标；平台分叉只发生在 `export`、`publish` 与设备侧 `test`（见[平台发布与导出](../../internals/src/toolchain/platform-export.md)）。
+- **三层委派**：通用构建、测试调度、清单校验与打包能力优先落入 SDK 工具（`z42` / `z42b` / `z42c`），不在 `scripts/` 里平行实现（见 [philosophy.md 工具链三层委派原则](philosophy.md#工具链三层委派原则ci--xtask--sdk-工具)）。
+- **`xtask` 与 `flows.toml` 改动纪律**：修改 `scripts/src/common/` 等共享 helper 会经 `flows.toml` 扩散触发所有消费者验证，非必要不让窄检查脚本反向依赖公共模块；改 `scripts/` 或 `scripts/flows.toml` 后必跑 `xtask check xtask` 与 `xtask flow check`（机制见[按改动规划流程](../../internals/src/devinfra/flows.md)）。
