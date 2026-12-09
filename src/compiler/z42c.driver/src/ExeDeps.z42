@@ -204,12 +204,7 @@ bool _isCompilerDomainDir(string dir) {
     return false;
 }
 
-// 清单里有没有 `deploy = "sdk"` 的依赖（侧车据此补 `${Z42_HOME}/programs/z42c`）。
-bool _hasSdkDeploy(ProjectManifest pm) {
-    int i = 0;
-    while (i < pm.DepCount) { if (pm.Deps[i].Deploy == "sdk") { return true; } i = i + 1; }
-    return false;
-}
+
 
 // ── `[dependencies]` 的 zpkg 产物引用（add-deployment-model）──────────────────────────────
 //

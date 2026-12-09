@@ -1,0 +1,39 @@
+// generator 产出源码的落盘逻辑：由 z42c.driver 与 BuildSession 共用，保持单一真相源。
+//
+// 落盘目录必须在 `[sources].include` 扫描范围之外（禁止落入 `<projectDir>/src`），否则下一次构建会把生成的
+// partial 碎片当成用户源码重复编译，静默覆盖同名成员。
+namespace Z42.Pipeline;
+
+using Std.IO;
+using Z42.Project;
+
+public static class GeneratedSources {
+    public static bool Write(ProjectManifest pm, string projectDir, bool isRelease,
+                             string outputDirOverride, bool allowOutputOverride,
+                             CompileArtifacts art, IBuildReporter rep) {
+        if (art.GenCount == 0) { return true; }
+        string genDir = BuildLayout.Resolve(pm, projectDir, isRelease).GeneratedDir;
+        if (genDir != "" && allowOutputOverride && outputDirOverride.Length > 0) {
+            genDir = Path.Join(Path.Join(outputDirOverride, "generated"), pm.Project.Name);
+        }
+        if (genDir == "") { return true; }
+        string absProjG = Path.IsRooted(projectDir) ? projectDir
+            : Path.Join(Environment.GetCurrentDirectory(), projectDir);
+        if (genDir.StartsWith(Path.Join(absProjG, "src"))) {
+            rep.Fail("[build] generated_dir (" + genDir
+                + ") is inside the source tree; generated fragments would be re-compiled as user "
+                + "sources on the next build and silently shadow your own members. Point it outside "
+                + "[sources].include (the default is <output_dir>/generated)");
+            return false;
+        }
+        Directory.Create(genDir);
+        int gi = 0;
+        while (gi < art.GenCount) {
+            if (art.GenTexts[gi] != "") {
+                File.WriteAllText(Path.Join(genDir, art.GenFiles[gi]), art.GenTexts[gi]);
+            }
+            gi = gi + 1;
+        }
+        return true;
+    }
+}

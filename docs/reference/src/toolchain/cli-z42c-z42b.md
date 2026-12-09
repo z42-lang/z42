@@ -182,8 +182,9 @@ z42b 编译为 `z42.builder.zpkg`，用户通过 launcher 到达它的命令：
 
 测试 / bench 目标**继承父包**的 `[optimize]` / `[syntax]` / `[lints]` / `[plugins]`。
 
-与 `z42c build` 的差别：z42b 只产出 packed 单产物——显式写 `pack = false` 是用法错误；`[[exe]]` 多入口不认；
-没有增量缓存。编译**警告**以 `warning:` 前缀打到 stderr。
+与 `z42c build` 的差别：z42b 只产出 packed 单产物——显式写 `pack = false` 是用法错误；`[[exe]]` 多入口不认。
+`z42b build` 支持 `--no-incremental` 与 `-q` / `--quiet`，并复用同一套 `generated_dir` 落盘、文件级 IR 增量缓存与
+可执行目标 `.runtimeconfig.toml` 侧车生成。编译**警告**以 `warning:` 前缀打到 stderr。
 
 ## `z42d query diagnostics`
 

@@ -1,0 +1,10 @@
+[project]
+name = "ws.parity"
+version = "0.1.0"
+kind = "exe"
+
+[sources]
+include = ["src/**/*.z42"]
+
+[profile.debug.runtime]
+gc-mode = "stw"

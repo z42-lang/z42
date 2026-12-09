@@ -65,6 +65,8 @@ SubcommandRouter _builderRoot() {
     build.AddFlag("workspace", "", "build every workspace member (default: default_members)");
     build.AddOption("rid", "", "target RID (default: host)", "");
     build.AddFlag("release", "", "release profile (default: debug)");
+    build.AddFlag("no-incremental", "", "rebuild from scratch, ignoring build cache");
+    build.AddFlag("quiet", "q", "suppress progress output (diagnostics are still printed)");
     build.AddOption("package-jobs", "", "isolated package workers (requires workspace.build.graph)", "1");
     root.Add("build", "compile to a platform-agnostic app.zpkg", build);
 

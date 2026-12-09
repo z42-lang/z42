@@ -1,0 +1,30 @@
+desc = "z42b build 与 z42c build 对齐：--quiet / --no-incremental、exe .runtimeconfig.toml 侧车与 generated_dir 源码落盘"
+
+[[step]]
+desc = "z42b build --quiet --no-incremental 不输出进度行，同时写出 runtimeconfig.toml 与 generated_dir"
+args = ["build", "{case}/z42.toml", "--quiet", "--no-incremental"]
+exit = 0
+output_not_contains = ["compiled:"]
+exists = [
+    "dist/parity-app.zpkg",
+    "dist/parity-app.runtimeconfig.toml",
+    "artifacts/debug/generated/__gen$Outer$fld$Outer$_inner$augment.z42",
+]
+file_contains = [
+    ["dist/parity-app.runtimeconfig.toml", "gc-mode = \"stw\""],
+    ["dist/parity-app.runtimeconfig.toml", "env = \"dev\""],
+    ["artifacts/debug/generated/__gen$Outer$fld$Outer$_inner$augment.z42", "Ping("],
+]
+
+[[step]]
+desc = "workspace 根上 z42b build --quiet --no-incremental 同样抑制进度并产出成员侧车"
+args = ["build", "{case}/ws", "-q", "--no-incremental"]
+exit = 0
+output_not_contains = ["[1/1]", "compiled:"]
+exists = [
+    "ws/artifacts/ws.parity/debug/dist/ws.parity.zpkg",
+    "ws/artifacts/ws.parity/debug/dist/ws.parity.runtimeconfig.toml",
+]
+file_contains = [
+    ["ws/artifacts/ws.parity/debug/dist/ws.parity.runtimeconfig.toml", "gc-mode = \"stw\""],
+]

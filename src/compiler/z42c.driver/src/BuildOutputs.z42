@@ -9,45 +9,10 @@ using Z42.Package;
 using Z42.Project;
 using Z42.Pipeline;
 
-// ── ⑫ generator 产出的源码落盘（wire-generated-dir）─────────────────────────────
-// 选 Generator 路线（生成**源码**而非直接造 AST/IR）的理由就是「以后可以支持调试」——
-// 栈帧里出现 `__gen$…z42` 时背后得有一个真文件可以打开。配的是「写到哪」不是「写不写」，
-// 故默认恒落盘；没用 generator 的包 GenCount==0，一个字节都不写。
+// ── ⑫ generator 产出的源码落盘（与 BuildSession 共用 Z42.Pipeline.GeneratedSources）──
 int _writeGeneratedSources(ProjectManifest pm, string projectDir, bool isRelease, string outputDirOverride, WsTier tier, CompileArtifacts art) {
-    if (art.GenCount > 0) {
-        string genDir = BuildLayout.Resolve(pm, projectDir, isRelease).GeneratedDir;
-        // fix-output-dir-aux-outputs：单工程 `--output-dir <dir>` 把 generated 一并收进 `<dir>/generated/<name>`
-        // （此前按 manifest 解析 ⇒ 落工程目录旁）。显式 `generated_dir = ""`（不落盘）照旧尊重。
-        // workspace 构建（tier != null）不在此列：per-member / flat 两种布局的 generated 归属另议。
-        if (genDir != "" && outputDirOverride.Length > 0 && tier == null) {
-            genDir = Path.Join(Path.Join(outputDirOverride, "generated"), pm.Project.Name);
-        }
-        if (genDir != "") {
-            // 🔴 落盘目录**必须在 `[sources] include` 扫描范围之外**：否则下一次构建会把生成的
-            // partial 碎片当成**用户源码再编一遍** —— 同一个类出现两份带同名成员的碎片，直接踩
-            // 「跨碎片重载 → 静默覆盖」（partial-types.md）：用户自己的方法被吃掉、调用点报出
-            // 一条看不懂的假类型错。这个配置配错的后果是「你的方法静默消失」，所以**报错拒绝**、
-            // 不只是 warn。默认值在 artifacts/ 之下，天然安全。
-            string absProjG = Path.IsRooted(projectDir) ? projectDir
-                : Path.Join(Environment.GetCurrentDirectory(), projectDir);
-            if (genDir.StartsWith(Path.Join(absProjG, "src"))) {
-                ConsoleError.WriteLine("z42c build: [build] generated_dir (" + genDir
-                    + ") is inside the source tree; generated fragments would be re-compiled as user "
-                    + "sources on the next build and silently shadow your own members. Point it outside "
-                    + "[sources].include (the default is <output_dir>/generated)");
-                return ExitCode.BuildError;
-            }
-            Directory.Create(genDir);
-            int gi = 0;
-            while (gi < art.GenCount) {
-                if (art.GenTexts[gi] != "") {
-                    File.WriteAllText(Path.Join(genDir, art.GenFiles[gi]), art.GenTexts[gi]);
-                }
-                gi = gi + 1;
-            }
-        }
-    }
-    return 0;
+    return GeneratedSources.Write(pm, projectDir, isRelease, outputDirOverride, tier == null, art, new ConsoleReporter("z42c build: "))
+        ? 0 : ExitCode.BuildError;
 }
 
 // ── ⑬a 单个 [[exe]] 目标的产物写出（多 exe 循环体；unify-run-modes P3）──────────

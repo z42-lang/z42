@@ -106,6 +106,7 @@ int _wsRunVerb(ParseResult r, string verb, string wsToml) {
         return 2;
     }
     bool quietOut = format == "json";   // 单目标 json：进度行走 stderr
+    bool suppressProgress = verb == "build" && r.HasFlag("quiet") && r.GetFlag("quiet");
     int worst = 0;
     int i = 0;
     while (i < plan.Count) {
@@ -116,7 +117,9 @@ int _wsRunVerb(ParseResult r, string verb, string wsToml) {
             + (target ? "" : " (dependency)");
         i = i + 1;
         if (verb == "clean" && !target) { continue; }
-        if (quietOut) { ConsoleError.WriteLine(line); } else { Console.WriteLine(line); }
+        if (!suppressProgress) {
+            if (quietOut) { ConsoleError.WriteLine(line); } else { Console.WriteLine(line); }
+        }
         int rc;
         if (verb == "clean")                    { rc = _cleanAt(toml); }
         else if (verb == "build" || !target)    { rc = _buildProjectAt(r, "", "", toml).Rc; }
