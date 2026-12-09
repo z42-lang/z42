@@ -158,9 +158,11 @@ public sealed class IrOptPipeline {
                 CopyInstr cc = c as CopyInstr;
                 int t = cc.Src.Id;
                 int local = cc.Dst.Id;
-                // 条件：t≠local；t 由 x 写（x.Dst==t）；t 全函数单赋值、单读（那唯一读即本 Copy）
+                // 条件：t≠local；t 由 x 写（x.Dst==t）；t 全函数单赋值、单读（那唯一读即本 Copy）；
+                // ConvertInstr 以 Dst.Type 定目标类型，跨类型不可 retarget。
                 if (t != local && t >= 0 && t < reads.Length
-                    && IrOptInfo.DstId(x) == t && defs[t] == 1 && reads[t] == 1) {
+                    && IrOptInfo.DstId(x) == t && defs[t] == 1 && reads[t] == 1
+                    && (!(x is ConvertInstr) || cc.Dst.Type == cc.Src.Type)) {
                     if (IrOptInfo.SetDst(x, cc.Dst)) {   // 把 x 的 Dst 换成 local 的 TypedReg（带类型）
                         removed[i + 1] = true;
                         removedCount = removedCount + 1;
@@ -186,7 +188,8 @@ public sealed class IrOptPipeline {
     // ── pass 1b: use-site copy 级联传播（improve-copy-prop-cascade）──────────────────
     // 对单赋值 `dst = copy src`（dst 非形参、src 稳定）建 dst→src 映射（链式解析到最终稳定 src），
     // 用 IrOptInfo.ReplaceReads 改写全函数所有 dst 使用点为 src，再删这些已死的 copy。
-    // 安全：src 稳定（单赋值 temp / 从不重写的形参）→ 其值在 dst 所有使用点相同（IR 有效 = def 支配 use）。
+    // 安全：src 稳定（单赋值 temp / 从不重写的形参）→ 其值在 dst 所有使用点相同（IR 有效 = def 支配 use）；
+    // 禁止跨 U64 / 非 U64 域传播（VM 按 REGT 的 U64 静态类型分派无符号除/余/右移/比较与格式化）。
     private static void _passCopyPropUse(IrFunction f) {
         int[] defs = IrRegCounts.Defs(f);
         int pc = f.ParamCount;
@@ -201,7 +204,8 @@ public sealed class IrOptPipeline {
                     CopyInstr c = blk.Instrs[ii] as CopyInstr;
                     int d = c.Dst.Id;
                     if (d >= pc && d >= 0 && d < map.Length && defs[d] == 1
-                        && d != c.Src.Id && IrOptPipeline._stable(c.Src, defs, pc)) {
+                        && d != c.Src.Id && IrOptPipeline._stable(c.Src, defs, pc)
+                        && (c.Dst.Type == IrType.U64) == (c.Src.Type == IrType.U64)) {
                         map[d] = c.Src;
                     }
                 }
@@ -302,6 +306,7 @@ public sealed class IrOptPipeline {
                         TypedReg first = seen.Get(key) as TypedReg;
                         TypedReg dup = IrOptInfo.DstReg(blk.Instrs[ii]);
                         if (dup != null && first != null && dup.Id != first.Id
+                            && (dup.Type == IrType.U64) == (first.Type == IrType.U64)
                             && dup.Id >= 0 && dup.Id < remap.Length) {
                             remap[dup.Id] = first;
                             hasRemap = true;
