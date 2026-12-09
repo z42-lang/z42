@@ -515,6 +515,7 @@ z42b publish: desktop apphost not available (the apphost ships with the desktop 
 | `--bundle-id <id>` | iOS `CFBundleIdentifier`（仅 ios） |
 | `--app-id <id>` | Android application ID（仅 android） |
 | `--entry <Type.Method>` | wasm 入口点，如 `Hello.Main`（仅 wasm） |
+| `--no-build` | 直接导出已构建的 zpkg（默认先执行一次 release 增量构建，与 `z42 publish` 一致） |
 
 CLI 旗标覆盖清单里 `[platform.ios]` / `[platform.android]` / `[platform.wasm]` 的同名字段；
 必填项两处都没有就报错：

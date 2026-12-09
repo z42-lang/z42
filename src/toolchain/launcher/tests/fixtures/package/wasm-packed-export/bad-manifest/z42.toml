@@ -1,0 +1,5 @@
+[project]
+name = "bad-export"
+kind = "exe"
+version = "0.1.0"
+bogus_key = "nope"
