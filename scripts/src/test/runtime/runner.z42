@@ -110,7 +110,7 @@ int _runtimeTestRunHarnesses(bool libOnly) {
 Process _runtimeHarnessProc(string exe, string native, string rustcLib = "") {
     string search = native + ":" + Path.Join(native, "deps") + (rustcLib.Length > 0 ? ":" + rustcLib : "");
     Process test = new Process(exe).Env("RUST_MIN_STACK", "8388608")
-        .EnvRemove("DYLD_LIBRARY_PATH").Env("DYLD_FALLBACK_LIBRARY_PATH", search)
+        .Env("DYLD_LIBRARY_PATH", rustcLib).Env("DYLD_FALLBACK_LIBRARY_PATH", search)
         .Env("LD_LIBRARY_PATH", search);
     if (Platform.IsWindows()) {
         string winSearch = native + ";" + Path.Join(native, "deps") + (rustcLib.Length > 0 ? ";" + rustcLib : "");
