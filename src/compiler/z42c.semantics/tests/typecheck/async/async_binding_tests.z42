@@ -149,6 +149,20 @@ void test_e0517_invalid_async_signatures_and_ref_across_await() {
         + "async int Step() { return 3; }\n"
         + "async int Good() { int x = 1; Mut(await Step(), ref x); return x; }\n";
     Assert.Equal("", SemanticDump.FirstErrorCode(refAfterAwaitOk));
+
+    string asyncDelegateFieldsOk = "namespace D;\n"
+        + "class Holder {\n"
+        + "    public async Func<int> Fn;\n"
+        + "    public static async Std.Func<int> Sfn = async () => 7;\n"
+        + "    public async Action Hook { get; set; }\n"
+        + "}\n";
+    Assert.Equal("", SemanticDump.FirstErrorCode(asyncDelegateFieldsOk));
+
+    string asyncPrimFieldBad = "namespace D; class Holder { public async int Bad; }";
+    Assert.Equal("E0517", SemanticDump.FirstErrorCode(asyncPrimFieldBad));
+
+    string asyncMisplacedModFieldBad = "namespace D; class Holder { async public Func<int> Bad; }";
+    Assert.Equal("E0517", SemanticDump.FirstErrorCode(asyncMisplacedModFieldBad));
 }
 
 [Test]

@@ -213,6 +213,12 @@ unsafe fn call_interp(
             frame_ref.regs[dst as usize] = ret.unwrap_or(Value::Null);
             0
         }
+        Ok(crate::exec::outcome::ExecOutcome::Suspended) => {
+            if !matches!(frame_ref.regs.get(dst as usize), Some(Value::StructRef { .. })) {
+                frame_ref.regs[dst as usize] = Value::Null;
+            }
+            0
+        }
         Ok(crate::exec::outcome::ExecOutcome::Thrown(val)) => { set_exception(vm, val); 1 }
         Err(e) => { set_exception(vm, Value::Str(e.to_string().into())); 1 }
     }
@@ -248,6 +254,16 @@ pub(crate) unsafe extern "C" fn jit_builtin(
     let frame_ref = &mut *frame;
     let arg_regs  = std::slice::from_raw_parts(args_ptr, argc);
     let vm = vm_ctx_ref(ctx);
+    #[cfg(feature = "interp")]
+    if vm.exec().has_async_cont() {
+        let raw_name = std::str::from_utf8(std::slice::from_raw_parts(name_ptr, name_len)).unwrap_or("");
+        if raw_name == "__async_suspend" {
+            return match crate::exec::async_cont::capture_jit_frame(vm, frame_ref, dst, arg_regs) {
+                Ok(()) => crate::exec::jit_rt::runtime::invoke::JIT_STATUS_SUSPEND,
+                Err(e) => { set_exception(vm, Value::Str(e.to_string().into())); 1 }
+            };
+        }
+    }
     let name = if builtin_id != crate::object::tokens::UNRESOLVED { "" } else {
         std::str::from_utf8(std::slice::from_raw_parts(name_ptr, name_len)).unwrap_or("<invalid>")
     };

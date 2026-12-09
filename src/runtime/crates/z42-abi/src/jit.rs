@@ -110,6 +110,7 @@ pub struct JitVmLayout {
     pub vm_stack_limit_offset: i32,
     pub vm_safepoint_skip_offset: i32,
     pub vm_cctors_offset: i32,
+    pub vm_async_pending_offset: i32,
     pub jit_frame_regs_ptr_offset: i32,
     pub jit_frame_ret_offset: i32,
     pub jit_frame_has_ret_offset: i32,

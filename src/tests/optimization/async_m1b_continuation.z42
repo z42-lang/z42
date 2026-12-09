@@ -1,0 +1,210 @@
+// M1b 端到端运行期验证（Interp + Cranelift JIT + Opt.All）：
+// 覆盖真实挂起/恢复（__async_yield）、多帧调用链 O(1) 内层循环恢复、跨挂起 struct 局部变量与 sret 返回、
+// 跨挂起泛型 method_type_args 保留、挂起期间 Minor + Full GC 存活、跨挂起 try/catch/finally 与异步 using
+// （含 Dispose 内二次挂起及异常路径 Cancel()）、以及异步因果调用栈（Exception.StackTrace）拼接。
+
+class YieldPrim {
+    [Native("__async_yield")]
+    public static extern async void Yield();
+}
+
+public struct Pair {
+    public int A;
+    public int B;
+    public string Tag;
+    public Pair(int a, int b, string tag) {
+        this.A = a;
+        this.B = b;
+        this.Tag = tag;
+    }
+}
+
+class Payload {
+    public int V;
+    public string Label;
+    public Payload(int v, string label) {
+        this.V = v;
+        this.Label = label;
+    }
+}
+
+class SuspendingResource {
+    public static string Log = "";
+    public string Name;
+    public SuspendingResource(string name) { this.Name = name; }
+    public void Cancel() {
+        SuspendingResource.Log = SuspendingResource.Log + "cancel:" + this.Name + ";";
+    }
+    public async void Dispose() {
+        await YieldPrim.Yield();
+        SuspendingResource.Log = SuspendingResource.Log + "dispose:" + this.Name + ";";
+    }
+}
+
+async int InnerLoopYield(int rounds, int step) {
+    Payload acc = new Payload(0, "loop");
+    int i = 0;
+    while (i < rounds) {
+        await YieldPrim.Yield();
+        if (i % 3 == 1) {
+            GC.Collect();
+        } else if (i % 5 == 2) {
+            GC.ForceCollect();
+        }
+        acc.V = acc.V + step + i;
+        i = i + 1;
+    }
+    Assert.Equal("loop", acc.Label);
+    return acc.V;
+}
+
+async int MidYieldChain(int baseVal) {
+    Payload kept = new Payload(baseVal, "mid-live");
+    int inner = await InnerLoopYield(10, 2);
+    GC.ForceCollect();
+    Assert.Equal("mid-live", kept.Label);
+    return kept.V + inner;
+}
+
+async int OuterYieldChain(int seed) {
+    Payload outerObj = new Payload(seed, "outer-live");
+    int mid = await MidYieldChain(100);
+    await YieldPrim.Yield();
+    Assert.Equal("outer-live", outerObj.Label);
+    return outerObj.V + mid;
+}
+
+async Pair MakePairAfterYield(int a, int b, string tag) {
+    Pair local = new Pair(a, b, tag);
+    await YieldPrim.Yield();
+    GC.Collect();
+    local.A = local.A + 10;
+    await YieldPrim.Yield();
+    GC.ForceCollect();
+    local.B = local.B + 20;
+    return local;
+}
+
+async int ConsumeStructsAcrossYield() {
+    Pair before = new Pair(1, 2, "kept-struct");
+    Pair fromCallee = await MakePairAfterYield(3, 4, "sret-struct");
+    await YieldPrim.Yield();
+    Assert.Equal("kept-struct", before.Tag);
+    Assert.Equal("sret-struct", fromCallee.Tag);
+    return before.A + before.B + fromCallee.A + fromCallee.B;
+}
+
+async T GenericEchoAfterYield<T>(T item) {
+    await YieldPrim.Yield();
+    GC.Collect();
+    string tname = typeof(T).Name;
+    Assert.Equal(true, tname.Length > 0);
+    await YieldPrim.Yield();
+    return item;
+}
+
+async int RunUsingAcrossYield(bool shouldThrow) {
+    SuspendingResource.Log = "";
+    using var r = new SuspendingResource("res");
+    await YieldPrim.Yield();
+    SuspendingResource.Log = SuspendingResource.Log + "body;";
+    if (shouldThrow) {
+        await YieldPrim.Yield();
+        throw new InvalidOperationException("boom-after-yield");
+    }
+    return 77;
+}
+
+async int LeafThrowAfterYield() {
+    await YieldPrim.Yield();
+    GC.ForceCollect();
+    throw new InvalidOperationException("deep-async-boom");
+}
+
+async int MidCatchOrRethrow(bool catchHere) {
+    if (catchHere) {
+        int finallyRuns = 0;
+        int res = 0;
+        try {
+            res = await LeafThrowAfterYield();
+        } catch (InvalidOperationException ex) {
+            await YieldPrim.Yield();
+            if (ex.Message == "deep-async-boom") { res = 909; }
+        } finally {
+            finallyRuns = finallyRuns + 1;
+        }
+        Assert.Equal(1, finallyRuns);
+        return res;
+    }
+    return await LeafThrowAfterYield() + 1;
+}
+
+async int OuterTraceCaller() {
+    Payload keep = new Payload(5, "trace");
+    int v = await MidCatchOrRethrow(false);
+    return keep.V + v;
+}
+
+void VerifyMultiFrameAndStructs() {
+    // InnerLoopYield(10, 2): sum_{i=0..9} (2 + i) = 20 + 45 = 65
+    // MidYieldChain(100): 100 + 65 = 165
+    // OuterYieldChain(7): 7 + 165 = 172
+    int r = sync OuterYieldChain(7);
+    Assert.Equal(172, r);
+
+    // before = (1, 2), fromCallee = (3+10, 4+20) = (13, 24) -> 1+2+13+24 = 40
+    Assert.Equal(40, sync ConsumeStructsAcrossYield());
+
+    // Direct `sync` bridge over an `sret` struct-returning suspending callee
+    Pair sp = sync MakePairAfterYield(5, 6, "sync-sret");
+    Assert.Equal(15, sp.A);
+    Assert.Equal(26, sp.B);
+    Assert.Equal("sync-sret", sp.Tag);
+
+    // Generic `method_type_args` + erased struct boxing across real suspension
+    Pair gp = sync GenericEchoAfterYield<Pair>(new Pair(8, 9, "gen-pair"));
+    Assert.Equal(8, gp.A);
+    Assert.Equal(9, gp.B);
+    Assert.Equal("gen-pair", gp.Tag);
+    Assert.Equal("hello-async", sync GenericEchoAfterYield<string>("hello-async"));
+}
+
+void VerifyExceptionsUsingAndStackTrace() {
+    // Normal async `using` where both body and `Dispose()` suspend
+    Assert.Equal(77, sync RunUsingAcrossYield(false));
+    Assert.Equal("body;dispose:res;", SuspendingResource.Log);
+
+    // Faulting async `using` where body throws after yield and `Dispose()` also yields
+    bool caughtUsing = false;
+    try {
+        sync RunUsingAcrossYield(true);
+    } catch (InvalidOperationException ex) {
+        caughtUsing = ex.Message == "boom-after-yield";
+    }
+    Assert.Equal(true, caughtUsing);
+    Assert.Equal("body;cancel:res;dispose:res;", SuspendingResource.Log);
+
+    // Catch + yield inside catch + finally across suspended frames
+    Assert.Equal(909, sync MidCatchOrRethrow(true));
+
+    // Async causal `StackTrace` stitching across suspended parent continuations
+    string trace = "";
+    try {
+        sync OuterTraceCaller();
+    } catch (InvalidOperationException ex) {
+        trace = ex.StackTrace;
+    }
+    Assert.Equal(true, trace.Contains("LeafThrowAfterYield"));
+    Assert.Equal(true, trace.Contains("MidCatchOrRethrow"));
+    Assert.Equal(true, trace.Contains("OuterTraceCaller"));
+    Assert.Equal(true, trace.Contains("VerifyExceptionsUsingAndStackTrace"));
+    int idxLeaf = trace.IndexOf("LeafThrowAfterYield");
+    int idxMid = trace.IndexOf("MidCatchOrRethrow");
+    int idxOuter = trace.IndexOf("OuterTraceCaller");
+    Assert.Equal(true, idxLeaf < idxMid && idxMid < idxOuter);
+}
+
+void Main() {
+    VerifyMultiFrameAndStructs();
+    VerifyExceptionsUsingAndStackTrace();
+}

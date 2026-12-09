@@ -1,0 +1,106 @@
+// REPL top-level `await` detection and `Vars{N}` async declaration helpers.
+namespace Z42.Scripting;
+
+using Std.Collections;
+using Z42.Syntax;
+
+public static partial class Script {
+
+    // Detect `await` outside nested `async` lambdas / local functions.
+    internal static bool _hasTopLevelAwait(string src) {
+        Lexer lx = new Lexer(src, "<repl>");
+        lx.Tokenize();
+        int cnt = lx.TokenCount();
+        int depth = 0;
+        int braceDepth = 0;
+        bool inInnerAsync = false;
+        bool innerBraceMode = false;
+        int innerBaseDepth = 0;
+        int innerBaseBrace = 0;
+        int i = 0;
+        while (i < cnt) {
+            int k = lx.TokenAt(i).Kind;
+            if (!inInnerAsync && k == TokenKind.Async) {
+                inInnerAsync = true;
+                innerBraceMode = false;
+                innerBaseDepth = depth;
+                innerBaseBrace = braceDepth;
+            } else if (k == TokenKind.Await && !inInnerAsync) {
+                return true;
+            }
+            if (k == TokenKind.LParen || k == TokenKind.LBracket) { depth = depth + 1; }
+            else if (k == TokenKind.LBrace) {
+                depth = depth + 1;
+                braceDepth = braceDepth + 1;
+                if (inInnerAsync && depth == innerBaseDepth + 1) { innerBraceMode = true; }
+            }
+            else if (k == TokenKind.RParen || k == TokenKind.RBracket) {
+                depth = depth - 1;
+                if (inInnerAsync && !innerBraceMode && depth < innerBaseDepth) { inInnerAsync = false; }
+            }
+            else if (k == TokenKind.RBrace) {
+                depth = depth - 1;
+                braceDepth = braceDepth - 1;
+                if (inInnerAsync && (braceDepth <= innerBaseBrace || depth < innerBaseDepth)) { inInnerAsync = false; }
+            }
+            else if (inInnerAsync && !innerBraceMode && depth == innerBaseDepth
+                     && (k == TokenKind.Comma || k == TokenKind.Semicolon)) {
+                inInnerAsync = false;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    internal static string _awaitTypeHelperLine() {
+        return "  public static T __awaitType<T>(async Func<T> f) { return default(T); }\n";
+    }
+
+    // Format a `Vars{N}` static field declaration; if `initR` has top-level `await`, defer
+    // execution into `asyncInits` (evaluated inside `async Eval{N}()`) while preserving static type.
+    internal static string _formatVarDeclField(string cls, string declType, string varName, string initR,
+                                               List<string> asyncInits) {
+        string declKw = (declType.Length > 0) ? declType : "var";
+        if (!Script._hasTopLevelAwait(initR)) {
+            return "  public static " + declKw + " " + varName + " = " + initR + ";";
+        }
+        string tmp = "__aw_" + varName + "_" + asyncInits.Count.ToString();
+        asyncInits.Add("var " + tmp + " = (" + initR + "); " + cls + "." + varName + " = " + tmp + "; ");
+        if (declType.Length > 0) {
+            return "  public static " + declKw + " " + varName + ";";
+        }
+        string fnField = "__awfn_" + varName;
+        return "  public static var " + fnField + " = async () => (" + initR + ");\n"
+            + "  public static var " + varName + " = " + cls + ".__awaitType(" + cls + "." + fnField + ");";
+    }
+
+    internal static string _joinAsyncInits(List<string> asyncInits) {
+        string s = "";
+        int i = 0;
+        while (i < asyncInits.Count) { s = s + asyncInits[i]; i = i + 1; }
+        return s;
+    }
+
+    internal static string _joinAsyncInitsNoTrailingSemi(List<string> asyncInits) {
+        string s = Script._joinAsyncInits(asyncInits).Trim();
+        if (s.EndsWith(";")) { s = s.Substring(0, s.Length - 1).Trim(); }
+        return s;
+    }
+
+    internal static string _buildVarsClass(ScriptState state, string cls, List<string> decls) {
+        bool needHelper = false;
+        int hi = 0;
+        while (hi < decls.Count) { if (decls[hi].Contains("__awaitType(")) { needHelper = true; } hi = hi + 1; }
+        string carryCls = "Vars" + state.VarsRound.ToString();
+        string outp = "public static class " + cls + " {\n" + (needHelper ? Script._awaitTypeHelperLine() : "");
+        int vi = 0;
+        while (vi < state.VarNames.Count) {
+            string vn = state.VarNames[vi];
+            outp = outp + "  public static var " + vn + " = " + carryCls + "." + vn + ";\n";
+            vi = vi + 1;
+        }
+        int di = 0;
+        while (di < decls.Count) { outp = outp + decls[di] + "\n"; di = di + 1; }
+        return outp + "}\n";
+    }
+}

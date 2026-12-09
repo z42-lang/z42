@@ -84,6 +84,14 @@ public sealed partial class ClassDescBuilder {
         return ClassDescBuilder._appendAttrRef(refs, IrParamDefault.NullableSentinel, "");
     }
 
+    private IrAttrRef[] _withFieldMarks(IrAttrRef[] refs, TypeExpr t, FieldSymbol fsy) {
+        IrAttrRef[] outRefs = this._withNullableMark(refs, t);
+        if (fsy != null && (fsy.FieldType is Z42FuncType) && (fsy.FieldType as Z42FuncType).IsAsync) {
+            outRefs = ClassDescBuilder._appendAttrRef(outRefs, IrAsync.DelegateSentinel, "");
+        }
+        return outRefs;
+    }
+
     // unify-type-identity-fqn：类名成分一律**全限定**。
     //
     // 修前这里有两条毛病：① 含点的限定名直接返回字面量 "unknown"（复刻已删除的 C# 编译器的
@@ -306,7 +314,7 @@ public sealed partial class ClassDescBuilder {
                         sfields = b2;
                     }
                     IrFieldDesc sfdesc = new IrFieldDesc(fd.Name, tn);
-                    sfdesc.Attrs = this._withNullableMark(this._attrRefs(c.Members[j]), fd.Type); sfdesc.AttrCount = sfdesc.Attrs.Length;
+                    sfdesc.Attrs = this._withFieldMarks(this._attrRefs(c.Members[j]), fd.Type, fsy); sfdesc.AttrCount = sfdesc.Attrs.Length;
                     sfdesc.Visibility = DeclFacts._visCode(fd.ModFlags, 1);   // add-member-visibility
                     sfields[sfcount] = sfdesc;
                     sfcount = sfcount + 1;
@@ -317,7 +325,7 @@ public sealed partial class ClassDescBuilder {
                         fields = bigger;
                     }
                     IrFieldDesc fdesc = new IrFieldDesc(fd.Name, tn);
-                    fdesc.Attrs = this._withNullableMark(this._attrRefs(c.Members[j]), fd.Type); fdesc.AttrCount = fdesc.Attrs.Length;
+                    fdesc.Attrs = this._withFieldMarks(this._attrRefs(c.Members[j]), fd.Type, fsy); fdesc.AttrCount = fdesc.Attrs.Length;
                     fdesc.Visibility = DeclFacts._visCode(fd.ModFlags, 1);   // add-member-visibility
                     fields[fcount] = fdesc;
                     fcount = fcount + 1;
@@ -332,7 +340,8 @@ public sealed partial class ClassDescBuilder {
                 // GetAttributes` 按成员 handle 查 `__prop_<Name>` 字段 attr。
                 // 计算属性（HasGetBody，无背后字段）不承载 attribute（M2 已知限制）。
                 // 属性的 `?` 同样挂在**背后字段**的 attr 块上（`add-json-serde` 建的那条路）。
-                IrAttrRef[] prAttrs = this._withNullableMark(this._attrRefs(c.Members[j]), fpd.Type);
+                FieldSymbol propSymForMark = ctd.Fields.Get(fpd.Name) as FieldSymbol;
+                IrAttrRef[] prAttrs = this._withFieldMarks(this._attrRefs(c.Members[j]), fpd.Type, propSymForMark);
                 // add-property-getter：计算属性（HasGetBody）无后备字段（getter 是真实函数体）。
                 // add-property-custom-setter：自定义 setter（HasSetBody）同理无后备（setter 自管存储）。
                 if (!fpdExtern && !fpd.HasGetBody && !fpd.HasSetBody) {

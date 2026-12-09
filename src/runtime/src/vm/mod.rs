@@ -97,6 +97,10 @@ pub const VM_CONTEXT_STACK_LIMIT_OFFSET: usize =
 pub const VM_CONTEXT_CCTORS_OFFSET: usize =
     std::mem::offset_of!(VmContext, exec.jit_head.cctors);
 
+/// Per-thread `AtomicU8` flag (`1` while an async continuation is unwinding).
+pub const VM_CONTEXT_ASYNC_PENDING_OFFSET: usize =
+    std::mem::offset_of!(VmContext, exec.jit_head.async_pending);
+
 impl VmContext {
     #[inline] pub fn core(&self) -> &Arc<VmCore> { &self.core }
     #[inline] pub fn exec(&self) -> &crate::exec::ThreadExecState { &self.exec }

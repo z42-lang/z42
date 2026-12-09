@@ -36,9 +36,8 @@ pub enum NativeData {
     /// store-sync-values-in-heap：`Std.Threading.Mutex/RwLock/Channel` 的同步底座。
     /// **不含任何 GC 值**（值是 z42 字段）；句柄对象的槽位被复用时随旧条目 drop。
     Monitor(std::sync::Arc<crate::object::Monitor>),
-    // script-first-stringbuilder: removed `StringBuilder(String)` —
-    // `Std.Text.StringBuilder` is now a pure z42 script. Variant slot kept open
-    // for future native-backed types (Stream / FileHandle / etc.).
+    /// 按需堆化的异步挂起帧元数据（不含 GC 值；`next` 与存活寄存器存放在托管对象引用字段中）。
+    Continuation(std::sync::Arc<crate::object::ContinuationMeta>),
 }
 
 // ── ScriptObject — unified managed object ───────────────────────────────────

@@ -49,6 +49,7 @@ fn interp(vm: &VmContext, m: &Module, name: &str) -> Value {
     match super::test_support::invoke_baseline(vm, m, &m.functions[idx], &[]).expect("runs") {
         crate::exec::outcome::ExecOutcome::Returned(v) => v.unwrap_or(Value::Null),
         crate::exec::outcome::ExecOutcome::Thrown(exc) => panic!("threw {exc:?}"),
+        crate::exec::outcome::ExecOutcome::Suspended => panic!("unexpected suspend"),
     }
 }
 
@@ -61,6 +62,7 @@ fn jit(vm: &VmContext, m: &Module, name: &str) -> Value {
     match unsafe { call_entry(vm, entry, crate::exec::jit_rt::runtime::frame::JitFrame::new(vm, entry.max_reg, &[])) } {
         NativeOutcome::Returned(v) => v.unwrap_or(Value::Null),
         NativeOutcome::Threw => panic!("threw {:?}", vm.exec().take_exception()),
+        NativeOutcome::Suspended => panic!("unexpected suspend"),
     }
 }
 

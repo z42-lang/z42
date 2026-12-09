@@ -115,6 +115,7 @@ fn run_on(vm: &VmContext, idx: usize, args: &[Value]) -> (Result<Value, String>,
     let out = match unsafe { call_entry(vm, &entry, JitFrame::new(vm, entry.max_reg, args)) } {
         NativeOutcome::Returned(v) => Ok(v.unwrap_or(Value::Null)),
         NativeOutcome::Threw => Err(thrown_text(vm.exec().take_exception())),
+        NativeOutcome::Suspended => Err("unexpected suspend".into()),
     };
     (out, STATIC_HELPER_CALLS.with(|c| c.get()) - before)
 }
@@ -148,6 +149,7 @@ fn interp(build: &dyn Fn() -> Module, idx: usize, args: &[Value]) -> Result<Valu
     match super::test_support::invoke_baseline(&vm, &m, &m.functions[idx], args) {
         Ok(crate::exec::outcome::ExecOutcome::Returned(v)) => Ok(v.unwrap_or(Value::Null)),
         Ok(crate::exec::outcome::ExecOutcome::Thrown(v)) => Err(thrown_text(Some(v))),
+        Ok(crate::exec::outcome::ExecOutcome::Suspended) => Err("unexpected suspend".into()),
         Err(e) => panic!("interp: {e:#}"),
     }
 }

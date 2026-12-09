@@ -1,8 +1,8 @@
 # 并发与异步（AsyncRuntime2）
 
-> 代码：`src/runtime/src/threads/`、`src/runtime/src/corelib/core/threading.rs`、`src/runtime/src/corelib/core/monitor.rs`、`src/libraries/z42.threading/`
+> 代码：`src/runtime/src/threads/`、`src/runtime/src/exec/async_cont.rs`、`src/runtime/src/object/continuation.rs`、`src/runtime/src/corelib/core/threading.rs`、`src/runtime/src/corelib/core/monitor.rs`、`src/libraries/z42.threading/`
 > 相关：[VM 总体架构](vm-architecture.md) · [JIT 后端](jit-design.md) · [同步原语](sync-primitives.md) · [GC 子系统](gc.md) · [逃逸分析](escape-analysis.md)
-> 状态：线程、同步原语、`[MustDispose]` 底座及编译器 `async`/`await`/`sync` 前端与 IR 挂起屏障已落地；按需 `Continuation` 捕获恢复与 `Task` 调度器待实施
+> 状态：线程、同步原语、`[MustDispose]` 底座、编译器 `async`/`await`/`sync` 前端与 IR 挂起屏障、按需 `Continuation` 捕获与 `O(1)` 恢复、异步因果 `StackTrace`、反射 `MethodInfo.IsAsync`/`InvokeAsync` 及 REPL 顶层 `await` 已落地；`Task` 调度器与非阻塞 Reactor 待实施
 
 z42 的并发分两层：已落地的 **OS 线程 + 托管同步原语**，以及面向高并发 I/O 的 **改良版 `AsyncRuntime2` 异步机制**（运行时按需捕获 `Continuation` 堆链、同物理调用 ABI、显式 `async`/`await`/`sync`、结构化并发与任务树取消）。
 
@@ -173,7 +173,7 @@ sequenceDiagram
 
 ## 问题与后续
 
-当前词法器已识别 `async` 与 `await` token，但语义层与运行时尚未接入（`async` 修饰符目前被当作无操作忽略，将在 M1 接入正式绑定与必消费诊断）。线程间共享 GC 堆与静态字段，数据竞争与现行 `Thread` 一致由程序员通过 `Mutex<T>` / `RwLock<T>` / `Channel<T>` 管理。
+当前编译器 `async`/`await`/`sync` 语法与效应收窄、IR 挂起屏障、Interp 与 Cranelift JIT 按需 `Continuation` 捕获及 `O(1)` 局部循环恢复、`sync` 同步桥接（`block_on_continuation`）、异步因果调用栈拼接、反射 `MethodInfo.IsAsync` / `InvokeAsync` 以及 REPL 顶层 `await` 已全部接通；`Std.Threading.Task` 结构化并发调度器与 `pal/io.rs` 非阻塞 Reactor 将在后续阶段接入。线程间共享 GC 堆与静态字段，数据竞争与现行 `Thread` 一致由程序员通过 `Mutex<T>` / `RwLock<T>` / `Channel<T>` 管理。
 
 ### Deferred
 

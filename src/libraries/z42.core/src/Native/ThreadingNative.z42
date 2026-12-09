@@ -52,3 +52,10 @@ public static class MonitorNative {
     [Native("__monitor_wait_for")]
     public static extern bool WaitFor(object monitor, long timeoutMs);
 }
+
+/// 异步执行基座原语（__async_yield），供 z42.threading 与运行时测试封装调用。
+public static class AsyncNative {
+    /// 主动挂起当前异步调用链一次，交由恢复器或调度器在下一拍继续推进。
+    [Native("__async_yield")]
+    public static extern async void Yield();
+}

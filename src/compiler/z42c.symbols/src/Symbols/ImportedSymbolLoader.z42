@@ -500,8 +500,9 @@ private static string _fqTrimTypeArgs(string fq) {
         while (i < cl.FieldCount) {
             ExportedFieldZ fd = cl.Fields[i];
             if (!ct.Fields.ContainsKey(fd.Name)) {
-                FieldSymbol fsym = new FieldSymbol(fd.Name, fd.Visibility,
-                    ImportedSymbolLoader._resolve(r, fd.TypeName, tps, tpc), fd.IsStatic, ct.Name());
+                Z42Type ft = ImportedSymbolLoader._resolve(r, fd.TypeName, tps, tpc);
+                if (fd.IsAsyncDelegate && (ft is Z42FuncType)) { ft = Z42FuncType.AsAsync(ft as Z42FuncType); }
+                FieldSymbol fsym = new FieldSymbol(fd.Name, fd.Visibility, ft, fd.IsStatic, ct.Name());
                 fsym.IsDeprecated = fd.IsDeprecated; fsym.DeprecationMsg = fd.DeprecationMsg;
                 fsym.IsNullable = fd.IsNullable;
                 ct.Fields.Put(fd.Name, fsym);

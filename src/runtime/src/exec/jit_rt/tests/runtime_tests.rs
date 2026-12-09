@@ -123,6 +123,7 @@ fn function_compiled_on_one_thread_runs_natively_on_another() {
                 NativeOutcome::Returned(Some(Value::I64(42))) => {}
                 NativeOutcome::Returned(v) => panic!("unexpected return {v:?}"),
                 NativeOutcome::Threw => panic!("threw {:?}", w.exec().take_exception()),
+                NativeOutcome::Suspended => panic!("unexpected suspend"),
             }
             assert_eq!(compiled_here(&w), 0, "nothing compiled on the worker");
             assert_eq!(w.exec().frame_stack_depth(), 0, "the native frame was pushed on and popped off the worker's stack");

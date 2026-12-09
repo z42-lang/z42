@@ -215,11 +215,46 @@ pub(crate) mod typed {
         task.clone()
     }
 
-    /// Fast-path synchronous pass-through for `sync <async_call>` when the callee
-    /// completes without suspending.
-    #[builtin(name = "__sync_await")]
-    pub(crate) fn sync_await(value: &crate::object::Value) -> crate::object::Value {
-        value.clone()
+    /// Synchronous bridge (`sync <async_call>`): returns `%raw` directly on the
+    /// synchronous fast path, or drives the pending `Continuation` chain via
+    /// `block_on_continuation` when the callee suspended.
+    #[builtin(name = "__sync_await", reenters)]
+    pub(crate) fn sync_await(
+        ctx: &VmContext,
+        value: &crate::object::Value,
+    ) -> std::result::Result<crate::object::Value, BuiltinError> {
+        #[cfg(feature = "interp")]
+        if ctx.exec().has_async_cont() {
+            let module_arc = ctx
+                .core()
+                .runtime()
+                .module
+                .as_ref()
+                .ok_or_else(|| BuiltinError::Internal("__sync_await: VmCore.module is None".into()))?
+                .clone();
+            let outcome = crate::exec::async_cont::block_on_continuation(ctx, module_arc.as_ref())
+                .map_err(|e| BuiltinError::Internal(e.to_string()))?;
+            return crate::exec::async_cont::deliver_sync_await_result(ctx, value, outcome);
+        }
+        let _ = ctx;
+        Ok(value.clone())
+    }
+
+    /// Internal runtime suspend primitive that pushes a leaf yield sentinel continuation,
+    /// forcing enclosing `await` frames to capture onto the heap and `sync` / entry
+    /// bridges to resume them via `O(1)` continuation resumption.
+    #[builtin(name = "__async_yield")]
+    pub(crate) fn async_yield(ctx: &VmContext) -> std::result::Result<(), BuiltinError> {
+        #[cfg(feature = "interp")]
+        {
+            crate::exec::async_cont::push_yield_sentinel(ctx)
+                .map_err(|e| BuiltinError::Internal(e.to_string()))
+        }
+        #[cfg(not(feature = "interp"))]
+        {
+            let _ = ctx;
+            Ok(())
+        }
     }
 
     /// Fast-path pass-through stub for `sync <task_handle>`.
@@ -265,10 +300,15 @@ fn run_spawned_action(
     let target = thread_ctx.core().runtime().callable_fn(fn_id).ok_or_else(|| anyhow!(
         "spawned action: function id {} is not registered in this VM", fn_id.0
     ))?;
-    let outcome = crate::exec::invoke(thread_ctx, module, target, &arg_vals)?;
+    let mut outcome = crate::exec::invoke(thread_ctx, module, target, &arg_vals)?;
+    #[cfg(feature = "interp")]
+    if matches!(outcome, ExecOutcome::Suspended) {
+        outcome = crate::exec::async_cont::block_on_continuation(thread_ctx, module)?;
+    }
 
     match outcome {
         ExecOutcome::Returned(_) => Ok(()),
+        ExecOutcome::Suspended => bail!("spawned action remained suspended"),
         ExecOutcome::Thrown(val) => {
             // Prefer the Exception.Message field so the user-visible error
             // text matches what `throw new ...Exception("msg")` set. Fall

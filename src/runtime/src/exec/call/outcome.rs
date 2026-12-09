@@ -13,5 +13,7 @@ pub enum ExecOutcome {
     Returned(Option<Value>),
     /// User exception thrown and not caught within this function.
     Thrown(Value),
+    /// Async callee suspended; captured `Continuation` chain lives in `ThreadExecState`.
+    Suspended,
 }
 

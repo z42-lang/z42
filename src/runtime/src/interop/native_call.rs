@@ -337,9 +337,14 @@ unsafe extern "C" fn invoke_script(
                     values.len(),
                 ));
             }
-            match crate::exec::invoke(frame.ctx, module, function, &values)
-                .map_err(BuiltinError::Legacy)?
-            {
+            let mut outcome = crate::exec::invoke(frame.ctx, module, function, &values)
+                .map_err(BuiltinError::Legacy)?;
+            #[cfg(feature = "interp")]
+            if matches!(outcome, ExecOutcome::Suspended) {
+                outcome = crate::exec::async_cont::block_on_continuation(frame.ctx, module)
+                    .map_err(BuiltinError::Legacy)?;
+            }
+            match outcome {
                 ExecOutcome::Returned(value) => {
                     let owned = match value {
                         Some(value) => native_value::from_callback(&value)?,
@@ -351,6 +356,9 @@ unsafe extern "C" fn invoke_script(
                     frame.ctx.exec().set_pending_thrown(value);
                     Err(BuiltinError::Thrown(value))
                 }
+                ExecOutcome::Suspended => Err(BuiltinError::Legacy(anyhow::anyhow!(
+                    "native callback remained suspended"
+                ))),
             }
         })();
     drop(resume);

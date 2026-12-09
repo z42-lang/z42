@@ -97,6 +97,10 @@ pub(crate) unsafe extern "C" fn jit_obj_new(
                 ctor_args.extend(arg_regs.iter().map(|&r| frame_ref.regs[r as usize].clone()));
                 match crate::exec::invoke(vm, module, func, &ctor_args) {
                     Ok(crate::exec::outcome::ExecOutcome::Returned(_)) => {} // ctor mutated `this` in place
+                    Ok(crate::exec::outcome::ExecOutcome::Suspended) => {
+                        set_exception(vm, Value::Str("constructor cannot suspend".into()));
+                        return 1;
+                    }
                     Ok(crate::exec::outcome::ExecOutcome::Thrown(val)) => { set_exception(vm, val); return 1; }
                     Err(e) => { set_exception(vm, Value::Str(e.to_string().into())); return 1; }
                 }

@@ -134,6 +134,10 @@ pub(crate) unsafe extern "C" fn jit_to_str(
                 let callee = JitFrame::new(vm_ctx_ref(ctx), entry.max_reg, &[val.clone()]);
                 let ret = match call_entry(vm_ctx_ref(ctx), entry, callee) {
                     NativeOutcome::Returned(ret) => ret,
+                    NativeOutcome::Suspended => {
+                        set_exception(vm_ctx_ref(ctx), Value::Str("ToString cannot suspend".into()));
+                        return 1;
+                    }
                     NativeOutcome::Threw => return 1,
                 };
                 let heap = vm_ctx_ref(ctx).heap();

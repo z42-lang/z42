@@ -15,9 +15,14 @@ use std::collections::HashMap;
 
 /// Entry point: run a function with the given arguments.
 pub fn run(ctx: &VmContext, module: &Module, func: &Function, args: &[Value]) -> Result<()> {
-    match exec_function(ctx, module, func, args)? {
+    let mut outcome = exec_function(ctx, module, func, args)?;
+    if matches!(outcome, ExecOutcome::Suspended) {
+        outcome = crate::exec::async_cont::block_on_continuation(ctx, module)?;
+    }
+    match outcome {
         ExecOutcome::Returned(_) => Ok(()),
         ExecOutcome::Thrown(val) => bail!("{}", crate::exec::exception::format_uncaught(&val, ctx, module)),
+        ExecOutcome::Suspended => bail!("entry `{}` remained suspended", func.name),
     }
 }
 
@@ -31,9 +36,14 @@ pub fn run_returning(
     func: &Function,
     args: &[Value],
 ) -> Result<Option<Value>> {
-    match exec_function(ctx, module, func, args)? {
+    let mut outcome = exec_function(ctx, module, func, args)?;
+    if matches!(outcome, ExecOutcome::Suspended) {
+        outcome = crate::exec::async_cont::block_on_continuation(ctx, module)?;
+    }
+    match outcome {
         ExecOutcome::Returned(v) => Ok(v),
         ExecOutcome::Thrown(val) => bail!("{}", crate::exec::exception::format_uncaught(&val, ctx, module)),
+        ExecOutcome::Suspended => bail!("entry `{}` remained suspended", func.name),
     }
 }
 

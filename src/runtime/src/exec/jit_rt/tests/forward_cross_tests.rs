@@ -118,6 +118,7 @@ fn outcome(vm: &VmContext, m: &Module, r: anyhow::Result<ExecOutcome>) -> Result
     match r {
         Ok(ExecOutcome::Returned(v)) => Ok(v.unwrap_or(Value::Null)),
         Ok(ExecOutcome::Thrown(exc)) => Err(thrown_text(vm, m, &exc)),
+        Ok(ExecOutcome::Suspended) => Err("unexpected suspend".into()),
         Err(e) => Err(format!("error: {e}")),
     }
 }
@@ -146,6 +147,7 @@ fn jit(vm: &VmContext, m: &Module, name: &str) -> Result<Value, String> {
             let exc = vm.exec().take_exception().expect("pending exception");
             Err(thrown_text(vm, m, &exc))
         }
+        NativeOutcome::Suspended => Err("unexpected suspend".into()),
     }
 }
 

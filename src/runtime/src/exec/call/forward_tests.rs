@@ -118,6 +118,7 @@ fn outcome(vm: &VmContext, m: &Module, r: anyhow::Result<ExecOutcome>) -> Result
     match r {
         Ok(ExecOutcome::Returned(v)) => Ok(v.unwrap_or(Value::Null)),
         Ok(ExecOutcome::Thrown(exc)) => Err(thrown_text(vm, m, &exc)),
+        Ok(ExecOutcome::Suspended) => Err("unexpected suspend".into()),
         Err(e) => Err(format!("error: {e}")),
     }
 }

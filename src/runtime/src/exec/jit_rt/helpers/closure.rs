@@ -166,6 +166,12 @@ pub(crate) unsafe extern "C" fn jit_call_indirect(
                 Ok(crate::exec::outcome::ExecOutcome::Returned(value)) => {
                     frame_ref.regs[dst as usize] = value.unwrap_or(Value::Null); 0
                 }
+                Ok(crate::exec::outcome::ExecOutcome::Suspended) => {
+                    if !matches!(frame_ref.regs.get(dst as usize), Some(Value::StructRef { .. })) {
+                        frame_ref.regs[dst as usize] = Value::Null;
+                    }
+                    0
+                }
                 Ok(crate::exec::outcome::ExecOutcome::Thrown(value)) => { set_exception(vm_ctx, value); 1 }
                 Err(error) => { set_exception(vm_ctx, Value::Str(error.to_string().into())); 1 }
             };
@@ -194,6 +200,12 @@ pub(crate) unsafe extern "C" fn jit_call_indirect(
             return match crate::exec::invoke(vm_ctx, module, callee, &args) {
                 Ok(crate::exec::outcome::ExecOutcome::Returned(ret)) => {
                     frame_ref.regs[dst as usize] = ret.unwrap_or(Value::Null); 0
+                }
+                Ok(crate::exec::outcome::ExecOutcome::Suspended) => {
+                    if !matches!(frame_ref.regs.get(dst as usize), Some(Value::StructRef { .. })) {
+                        frame_ref.regs[dst as usize] = Value::Null;
+                    }
+                    0
                 }
                 Ok(crate::exec::outcome::ExecOutcome::Thrown(val)) => { set_exception(vm_ctx, val); 1 }
                 Err(e) => { set_exception(vm_ctx, Value::Str(e.to_string().into())); 1 }

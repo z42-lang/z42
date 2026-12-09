@@ -20,7 +20,8 @@ use crate::object::{
     TAG_U16, TAG_U32, TAG_U64, TAG_U8,
 };
 use crate::vm::{
-    VM_CONTEXT_CCTORS_OFFSET, VM_CONTEXT_SAFEPOINT_SKIP_OFFSET, VM_CONTEXT_STACK_LIMIT_OFFSET,
+    VM_CONTEXT_ASYNC_PENDING_OFFSET, VM_CONTEXT_CCTORS_OFFSET, VM_CONTEXT_SAFEPOINT_SKIP_OFFSET,
+    VM_CONTEXT_STACK_LIMIT_OFFSET,
 };
 
 #[cfg(not(target_pointer_width = "64"))]
@@ -66,6 +67,7 @@ pub fn jit_vm_layout() -> JitVmLayout {
         vm_stack_limit_offset: VM_CONTEXT_STACK_LIMIT_OFFSET as i32,
         vm_safepoint_skip_offset: VM_CONTEXT_SAFEPOINT_SKIP_OFFSET as i32,
         vm_cctors_offset: VM_CONTEXT_CCTORS_OFFSET as i32,
+        vm_async_pending_offset: VM_CONTEXT_ASYNC_PENDING_OFFSET as i32,
         jit_frame_regs_ptr_offset: super::runtime::frame::JIT_FRAME_REGS_PTR_OFFSET as i32,
         jit_frame_ret_offset: super::runtime::frame::JIT_FRAME_RET_OFFSET as i32,
         jit_frame_has_ret_offset: super::runtime::frame::JIT_FRAME_HAS_RET_OFFSET as i32,

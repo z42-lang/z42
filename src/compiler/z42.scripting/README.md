@@ -53,7 +53,7 @@ EvalResult r2 = Script.Eval(s, "add(4, 5)");       // 跨轮裸调 → r2.Value 
 | `ScriptState.z42` / `EvalResult.z42` | 会话状态（含声明累积表）/ eval 结果 |
 | `Classifier.z42` | 输入分类：using / var / 顶层函数·类型声明 / 表达式·语句 |
 | `Rewriter.z42` | 会话变量裸引用 → `Vars{N}.x` 限定改写 |
-| `Script.z42` | `Script.Create` / `Eval`（分类→建源→编译→加载→求值；声明累积）+ `Prewarm` / `_ensureWarm` |
+| `Script.z42` / `Script.Async.z42` | `Script.Create` / `Eval`（分类→建源→编译→加载→求值；声明累积；顶层 `await` 自动升为 `async` 求值函数并保持 `Vars{N}` 推断类型）+ `Prewarm` / `_ensureWarm` |
 | `ReplCompilerHost.z42` | 惰性构造静态绑定的 `IReplCompiler` 实现 |
 | `Playground.z42` | WASM playground 入口 `evalFromVfs` |
 

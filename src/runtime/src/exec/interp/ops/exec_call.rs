@@ -45,6 +45,12 @@ pub(super) fn native_result_to_dst(
 ) -> Option<Value> {
     match outcome {
         ExecOutcome::Returned(ret) => { frame.set(dst, ret.unwrap_or(Value::Null)); None }
+        ExecOutcome::Suspended => {
+            if !matches!(frame.regs.get(dst as usize), Some(Value::StructRef { .. })) {
+                frame.set(dst, Value::Null);
+            }
+            None
+        }
         ExecOutcome::Thrown(exc) => Some(exc),
     }
 }
@@ -58,26 +64,15 @@ fn try_native_static_call(
     None
 }
 
+#[cfg(not(debug_assertions))]
 pub(super) fn call(
     ctx: &VmContext, module: &Module, frame: &mut Frame,
     dst: u32, fname: &str, args: &[u32],
-    // method_token: this site's `ResolvedTokens.method_tokens` slot. Bound ⇒ the callee
-    // directly (`fn_by_id`, no hashing — merged and lazily loaded callees alike);
-    // `UNRESOLVED` ⇒ bind by name and store it (`bind_callee`). None: pure name lookup
-    // (back-compat, nothing cached).
     method_token: Option<&std::sync::atomic::AtomicU32>,
-    // add-generic-methods: resolved FQ type-arg names for a generic call (empty for
-    // non-generic). Threaded into the callee frame's method_type_args slot.
     method_type_args: &[String],
 ) -> Result<Option<Value>> {
     use std::sync::atomic::Ordering;
 
-    // add-generic-activator: resolve method-type-arg *forwarding* markers `$mta:N`
-    // against the CALLER frame's method_type_args[N] before threading to the callee.
-    // Emitted when a generic call's type-arg is a bare method-level type param of the
-    // enclosing generic method (`Foo<T>() { Bar<T>() }`). The caller frame's slots are
-    // already concrete (each call resolves before setting its callee frame), so nesting
-    // works. No alloc unless a marker is actually present.
     let fwd_storage;
     let method_type_args: &[String] = if super::has_forwarded_mta(method_type_args) {
         fwd_storage = super::resolve_forwarded_mta(ctx, frame, method_type_args);
@@ -86,10 +81,6 @@ pub(super) fn call(
         method_type_args
     };
 
-    // Resolve the callee **before** the barriers below: the first call into a not-yet-loaded
-    // package is what loads it, and loading is what registers its types' static constructors
-    // (`LazyLoader::insert_type`). `callee_id` = the callee's JIT id (= the bound token),
-    // which routes it to native code when compiled.
     let token = method_token.map_or(crate::object::tokens::UNRESOLVED, |s| s.load(Ordering::Relaxed));
     let mut lazy_holder: Option<Arc<Function>> = None;
     let hit = if token != crate::object::tokens::UNRESOLVED { fn_by_id((ctx).funcs(), module, token) } else { None };
@@ -101,36 +92,15 @@ pub(super) fn call(
         },
     };
 
-    // add-static-constructors：调用该类型的静态方法也是 C# 的类型初始化触发点。
-    // 热路径代价 = 一次 relaxed load（`any_cctor_pending()` 在门内短路）。
-    // fix-crosspkg-static-call-cctor：必须在**解析之后**——解析前依赖包可能还没加载，其类型未登记，
-    // 门读到 0 就会让这第一次调用跳过静态构造器（实测：首次使用是跨包静态方法时 cctor 不跑）。
-    // add-module-init-hook：**包级**初始化先于类型初始化 —— 解析上面那个名字可能刚把一个包
-    // 拉进来，它的 `[ModuleInit]` 必须在本包任何代码（包括马上要调的这个函数）之前跑完。
-    // 稳态代价 = 一次 relaxed load。
     if let Err(msg) = ctx.initialization().ensure_module_inits(Some(fname)) {
         return Ok(Some(crate::exec::make_type_init_exception(ctx, module, &msg)));
     }
     if let Err(msg) = ctx.initialization().ensure_callee_owner_init(fname, &target.owner_init) {
         return Ok(Some(crate::exec::make_type_init_exception(ctx, module, &msg)));
     }
-
-    // runtime-jit-tiering Phase 1.5 (mixed-mode): count the callee toward its tier-up
-    // and route it to native code once compiled, instead of interpreting the whole
-    // subtree — lazily loaded callees exactly like entry-module ones. No-op when there
-    // is no published JIT ctx (interp-only run) or the callee is cold/untranslatable.
-    // A generic call diverts too: a callee that could read its method_type_args never
-    // compiles (`jit::translate::unsupported`'s invariant), so a compiled one does not
-    // need them; the interpreter path below threads them for the rest.
-    // runtime-ambiguous-use-site：**调用**一个被两个已加载 zpkg 各自声明的函数 → 报错。
-    // 放在派发前的这一处即可覆盖上面解析出的每条路（token 命中 / 模块内直查 / 惰性回落）——
-    // token 可能是解析期按名填好的惰性目标，所以每次调用都判，不能只在绑定时判。
-    // 也先于折叠与转入原生码：歧义调用不该因为目标是 `[Native]` 桩或已编译就静默通过。
-    // 常态代价 = 一次 relaxed 原子读（进程内从没碰撞过时恒 false）。
     if let Some(exc) = crate::exec::symbol_resolution::ambiguous_function_exception(ctx, module, fname) {
         return Ok(Some(exc));
     }
-    // runtime-audit P1-8: a `[Native]` forwarder runs its builtin directly.
     if method_type_args.is_empty() {
         if let Some(value) = crate::exec::forward::try_direct_field_read(ctx, target, &frame.regs, args) {
             frame.set(dst, value);
@@ -145,16 +115,132 @@ pub(super) fn call(
             return res;
         }
     }
-    // perf-vm-iteration Phase 1 (Decision 3): fill the callee frame directly
-    // from caller regs + arg indices — no `collect_args` Vec, args cloned once.
     let outcome = super::exec_function_from_regs(ctx, module, target, &frame.regs, args, method_type_args)?;
+    finish_call_outcome(frame, dst, outcome)
+}
+
+#[cfg(debug_assertions)]
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn call_with_forwarded_mta(
+    ctx: &VmContext, module: &Module, frame: &mut Frame,
+    dst: u32, fname: &str, args: &[u32],
+    method_token: Option<&std::sync::atomic::AtomicU32>,
+    method_type_args: &[String],
+) -> Result<Option<Value>> {
+    let fwd_storage = super::resolve_forwarded_mta(ctx, frame, method_type_args);
+    call_inner(ctx, module, frame, dst, fname, args, method_token, &fwd_storage)
+}
+
+#[cfg(debug_assertions)]
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn try_call_fast(
+    ctx: &VmContext, module: &Module, frame: &mut Frame,
+    dst: u32, fname: &str, args: &[u32],
+    target: &Function, callee_id: Option<usize>,
+    method_type_args: &[String],
+) -> Option<Result<Option<Value>>> {
+    if let Err(msg) = ctx.initialization().ensure_module_inits(Some(fname)) {
+        return Some(Ok(Some(crate::exec::make_type_init_exception(ctx, module, &msg))));
+    }
+    if let Err(msg) = ctx.initialization().ensure_callee_owner_init(fname, &target.owner_init) {
+        return Some(Ok(Some(crate::exec::make_type_init_exception(ctx, module, &msg))));
+    }
+    if let Some(exc) = crate::exec::symbol_resolution::ambiguous_function_exception(ctx, module, fname) {
+        return Some(Ok(Some(exc)));
+    }
+    if method_type_args.is_empty() {
+        if let Some(value) = crate::exec::forward::try_direct_field_read(ctx, target, &frame.regs, args) {
+            frame.set(dst, value);
+            return Some(Ok(None));
+        }
+        if let Some(res) = try_fold(ctx, module, frame, dst, target, None, args) {
+            return Some(res);
+        }
+    }
+    if let Some(id) = callee_id {
+        if let Some(res) = try_native_static_call(ctx, frame, dst, id, args, method_type_args) {
+            return Some(res);
+        }
+    }
+    None
+}
+
+#[inline]
+fn finish_call_outcome(frame: &mut Frame, dst: u32, outcome: ExecOutcome) -> Result<Option<Value>> {
     match outcome {
         ExecOutcome::Returned(ret) => {
             frame.set(dst, ret.unwrap_or(Value::Null));
             Ok(None)
         }
+        ExecOutcome::Suspended => {
+            if !matches!(frame.regs.get(dst as usize), Some(Value::StructRef { .. })) {
+                frame.set(dst, Value::Null);
+            }
+            Ok(None)
+        }
         ExecOutcome::Thrown(val) => Ok(Some(val)),
     }
+}
+
+#[cfg(debug_assertions)]
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn call_unbound(
+    ctx: &VmContext, module: &Module, frame: &mut Frame,
+    dst: u32, fname: &str, args: &[u32],
+    method_token: Option<&std::sync::atomic::AtomicU32>,
+    method_type_args: &[String],
+) -> Result<Option<Value>> {
+    let mut lazy_holder: Option<Arc<Function>> = None;
+    let (target, callee_id) = match bind_callee(ctx, module, fname, args.len(), method_token, &mut lazy_holder) {
+        Ok(bound) => bound,
+        Err(exc) => return Ok(Some(exc)),
+    };
+    if let Some(res) = try_call_fast(ctx, module, frame, dst, fname, args, target, callee_id, method_type_args) {
+        return res;
+    }
+    let outcome = super::exec_function_from_regs(ctx, module, target, &frame.regs, args, method_type_args)?;
+    finish_call_outcome(frame, dst, outcome)
+}
+
+#[cfg(debug_assertions)]
+pub(super) fn call(
+    ctx: &VmContext, module: &Module, frame: &mut Frame,
+    dst: u32, fname: &str, args: &[u32],
+    method_token: Option<&std::sync::atomic::AtomicU32>,
+    method_type_args: &[String],
+) -> Result<Option<Value>> {
+    if super::has_forwarded_mta(method_type_args) {
+        return call_with_forwarded_mta(ctx, module, frame, dst, fname, args, method_token, method_type_args);
+    }
+    call_inner(ctx, module, frame, dst, fname, args, method_token, method_type_args)
+}
+
+#[cfg(debug_assertions)]
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn call_inner(
+    ctx: &VmContext, module: &Module, frame: &mut Frame,
+    dst: u32, fname: &str, args: &[u32],
+    method_token: Option<&std::sync::atomic::AtomicU32>,
+    method_type_args: &[String],
+) -> Result<Option<Value>> {
+    use std::sync::atomic::Ordering;
+
+    let token = method_token.map_or(crate::object::tokens::UNRESOLVED, |s| s.load(Ordering::Relaxed));
+    let hit = if token != crate::object::tokens::UNRESOLVED { fn_by_id((ctx).funcs(), module, token) } else { None };
+    if let Some(target) = hit {
+        if let Some(res) = try_call_fast(ctx, module, frame, dst, fname, args, target, Some(token as usize), method_type_args) {
+            return res;
+        }
+        let outcome = super::exec_function_from_regs(ctx, module, target, &frame.regs, args, method_type_args)?;
+        return finish_call_outcome(frame, dst, outcome);
+    }
+    call_unbound(ctx, module, frame, dst, fname, args, method_token, method_type_args)
 }
 
 /// `Builtin`: the site's resolved `BuiltinId` (`None` / `UNRESOLVED` → by name, which
@@ -339,6 +425,12 @@ pub(super) fn call_indirect(
     match outcome {
         ExecOutcome::Returned(ret) => {
             frame.set(dst, ret.unwrap_or(Value::Null));
+            Ok(None)
+        }
+        ExecOutcome::Suspended => {
+            if !matches!(frame.regs.get(dst as usize), Some(Value::StructRef { .. })) {
+                frame.set(dst, Value::Null);
+            }
             Ok(None)
         }
         ExecOutcome::Thrown(val) => Ok(Some(val)),

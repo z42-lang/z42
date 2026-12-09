@@ -70,6 +70,7 @@ fn returned(outcome: ExecOutcome) -> Value {
         ExecOutcome::Returned(Some(v)) => v,
         ExecOutcome::Returned(None) => panic!("returned nothing"),
         ExecOutcome::Thrown(v) => panic!("threw {v:?}"),
+        ExecOutcome::Suspended => panic!("unexpected suspend"),
     }
 }
 
