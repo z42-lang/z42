@@ -46,6 +46,7 @@ IR 由 `z42c.emission` 的 IrGen 构建；本库只提供模型 + 序列化。
 | util | `StrMap` / `StrIndex` | `StrMap`：string→object 开放寻址 map（编译器全程用）；`TryAdd` 单次探测并保持 first-wins，重复键不扩容；`StrIndex`：string→int 反查索引（无装箱、无删除），给插入序数组配 O(1) 查下标，`ZbcStringPool` / `IrGen` 字面量池用。内容哈希（BLID build_id、源文件变更检测）用 core 的 `Std.Hashing.Murmur3` |
 
 `benches/strmap_tryadd_bench.z42` 覆盖增长、预留容量、混合重复键与纯重复键四条路径；
+`benches/codec_bench.z42` 覆盖 `ZbcWriter.BuildStrs`、`StrsCodec.Decode` 与 `ByteWriter` UTF-8/varint/i64 热路径；
 运行 `./xtask bench stdlib z42.package`。槽号稳定期与扩容约束见
 [自举编译器 · 共享查找表](../../../docs/internals/src/compiler/self-hosting.md#共享查找表)。
 

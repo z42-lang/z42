@@ -184,19 +184,29 @@ public static class ZbcWriter {
         int segN = 0;
         int i = 0;
         while (i < n) {
-            string[] segs = ZbcWriter._splitDots(pool.At(i));
+            string sVal = pool.At(i);
             segOff[i] = segN;
-            int j = 0;
-            while (j < segs.Length) {
+            if (sVal.IndexOf('.') < 0) {
                 if (segN == segIds.Length) {
                     int[] bigger = new int[segIds.Length * 2];
-                    int k = 0;
-                    while (k < segN) { bigger[k] = segIds[k]; k = k + 1; }
+                    Array.Copy(segIds, bigger, segN);
                     segIds = bigger;
                 }
-                segIds[segN] = segDict.Intern(segs[j]);
+                segIds[segN] = segDict.Intern(sVal);
                 segN = segN + 1;
-                j = j + 1;
+            } else {
+                string[] segs = ZbcWriter._splitDots(sVal);
+                int j = 0;
+                while (j < segs.Length) {
+                    if (segN == segIds.Length) {
+                        int[] bigger = new int[segIds.Length * 2];
+                        Array.Copy(segIds, bigger, segN);
+                        segIds = bigger;
+                    }
+                    segIds[segN] = segDict.Intern(segs[j]);
+                    segN = segN + 1;
+                    j = j + 1;
+                }
             }
             i = i + 1;
         }
