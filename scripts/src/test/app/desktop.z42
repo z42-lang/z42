@@ -190,7 +190,12 @@ class _DesktopLeg {
     public _DesktopLeg() { this.rc = 0; this.cases = new JUnitCase[0]; }
 }
 
+static class _DesktopRuntimeOverride {
+    public static string Dir = "";
+}
+
 // Packaged mode switch (see the file header): "" = test the build tree.
 string _desktopRuntimeDir() {
+    if (_DesktopRuntimeOverride.Dir.Length > 0) { return _DesktopRuntimeOverride.Dir; }
     return Environment.GetEnvironmentVariable("Z42_RUNTIME_DIR", "");
 }

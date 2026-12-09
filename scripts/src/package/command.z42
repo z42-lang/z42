@@ -16,6 +16,7 @@ class PackageCommand : Command {
         this.AddCommand(new PackageDevSdkCommand());
         this.AddCommand(new PackageCiCommand());
         this.AddCommand(new PackageReleaseCommand());
+        this.AddCommand(new PackageReleaseRidCommand());
         this.AddCommand(new PackageInstallerSmokeCommand());
     }
 }
@@ -64,16 +65,21 @@ class PackageRuntimeCommand : Command {
 
     [Option("execution component linkage", choices: new string[]{ "static", "dynamic" })] public string Linkage = "static";
     [Option("link and run consumers of packaged native/WASM components")] public bool Verify;
+    [Option("copy the assembled runtime pack (z42-runtime-<ver>-<rid>) into this clean directory")] public string StageDir = "";
     public PackageRuntimeCommand() : base("runtime", "assemble the runtime package (native+stdlib; --rid for platform)") {}
 
     public override int Run() {
         _pkgCheckArchive(this.Archive, this.Profile);
+        int c;
         if (this.Linkage == "dynamic") {
-            return _pkgAfterAssemble(_packageDynamicRuntime(this.Rid, this.Profile, this.NoBuild, this.Verify), this.Archive, this.Label);
+            c = _pkgAfterAssemble(_packageDynamicRuntime(this.Rid, this.Profile, this.NoBuild, this.Verify), this.Archive, this.Label);
+        } else {
+            c = _packageRuntime(this.Rid, this.Profile, this.Variant, this.NoBuild);
+            if (c == 0 && this.Verify) { c = _componentVerifyBundle(_root(), this.Rid, this.Profile); }
+            c = _pkgAfterAssemble(c, this.Archive, this.Label);
         }
-        int c = _packageRuntime(this.Rid, this.Profile, this.Variant, this.NoBuild);
-        if (c == 0 && this.Verify) { c = _componentVerifyBundle(_root(), this.Rid, this.Profile); }
-        return _pkgAfterAssemble(c, this.Archive, this.Label);
+        if (c == 0 && this.StageDir.Length > 0) { c = _stageRuntimePackDir(_root(), this.Rid, this.StageDir); }
+        return c;
     }
 }
 
@@ -120,6 +126,16 @@ class PackageReleaseCommand : Command {
 
     public PackageReleaseCommand() : base("release", "CI release aggregate over all RIDs' archives: merge desktop workloads → SHA256SUMS → release-index.json") {}
     public override int Run() { return _packageRelease(this.Label, this.Dir, this.Channel, this.Tag, this.Version); }
+}
+
+class PackageReleaseRidCommand : Command {
+    [Option("target RID (default: host)")] public string Rid = "";
+    [Option("version label in archive names (default: versions.toml version)")] public string Label = "";
+    [Option("assemble from existing z42c+stdlib artifacts (CI warm)")] public bool NoBuild;
+    [Option("run package verification after assembling")] public bool Verify;
+
+    public PackageReleaseRidCommand() : base("release-rid", "assemble all release archives for one RID (desktop: sdk+runtime+workload[+test]; platform: runtime)") {}
+    public override int Run() { return _packageReleaseRid(this.Rid, this.Label, this.NoBuild, this.Verify); }
 }
 
 class PackageInstallerSmokeCommand : Command {

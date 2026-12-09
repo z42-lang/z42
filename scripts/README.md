@@ -207,7 +207,8 @@ scripts/
     │   │   ├── wasm_components.rs    链接发行 .a 的 C-ABI 消费者（no_std，不经 Cargo 依赖）
     │   │   └── wasm_components.mjs   Node 侧加载 wasm 组件并执行探针的驱动脚本
     │   ├── test_workload.z42     **`package workload test`**：打 payload-only 的 test workload（`test` 是 workload 名，不是「测试」）
-    │   └── release.z42           `--archive`（包目录 → 归档）/ `package release`（desktop 合并 → SHA256SUMS → index → release-notes）
+    │   ├── release.z42           `--archive`（包目录 → 归档）/ `package release`（desktop 合并 → SHA256SUMS → index → release-notes）
+    │   └── release_rid.z42       `package release-rid`（单 RID 发布归档编排）、`--stage-dir` 暂存与已打包宿主 SDK/runtime 定位
     ├── flow/               `flow plan / run / graph / check / layout`：按改动文件选择要跑的流程（机制见 flows.md）
     │   ├── command.z42           `flow` 族的命令类
     │   ├── config.z42            flows.toml 解析与校验（键白名单、环检测、命令与输出名）

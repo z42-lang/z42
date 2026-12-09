@@ -167,6 +167,8 @@ class TestAppCommand : Command {
     [Option("desktop run report (default: json)", choices: new string[]{ "json", "pretty", "tap" })]
     public string Format = "";
     [Option("desktop: run one .zbc or one golden case dir instead of a corpus bundle")] public string Zbc = "";
+    [Option("desktop: link and run R1–R7 against the assembled host runtime package (artifacts/packages/z42-runtime-<ver>-<rid>)")]
+    public bool PackagedRuntime;
     public CliArgument<string> Platform;
     public CliArgument<string> Step;
 
@@ -177,15 +179,15 @@ class TestAppCommand : Command {
         plats.Add("all");
         this.Platform = this.AddArgument<string>("platform", "", "all = every platform this host supports; others are skipped with a reason",
             required: true, choices: plats.ToArray());
-        this.Step = this.AddArgument<string>("step", "", "one step only (default: the whole pipeline)",
-            choices: new string[]{ "stage", "build", "assets", "bundle", "run" });
+        this.Step = this.AddArgument<string>("step", "", "one step only (default: the whole pipeline; smoke = wasm pkg-nodejs smoke)",
+            choices: new string[]{ "stage", "build", "assets", "bundle", "run", "smoke" });
     }
     public override int Run() { return _testApp(this); }
 }
 
 // 文档（三本书）：不带 kind = 两样都跑。
 class TestDocsCommand : Command {
-    [Option("examples: SDK to run `z42` from (default: artifacts/.z42 — `xtask build toolchain` + `xtask package dev-sdk`)")]
+    [Option("examples: SDK dir to run `z42` from, or 'packaged' for the assembled host SDK (default: artifacts/.z42)")]
     public string Sdk = "";
     [Option("examples: only check docs/learn ↔ examples references (no SDK needed)")] public bool BookOnly;
     [Option("examples: rewrite mismatching expected output with the actual output")] public bool Bless;

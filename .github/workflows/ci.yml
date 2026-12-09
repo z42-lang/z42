@@ -284,11 +284,7 @@ jobs:
       - name: Learn-book examples (packaged SDK)
         if: steps.refresh.outputs.needed != 'false'
         # 本 job 被选中时负责各平台的示例重放；使用真实打包 SDK，Windows 也在此验证。
-        shell: bash
-        run: |
-          set -euo pipefail
-          pkg_dir=$(ls -d "$PWD"/artifacts/packages/z42-*-release | head -1)
-          xtask test docs examples --sdk "$pkg_dir"
+        run: xtask test docs examples --sdk packaged
 
       - name: Installer smoke (offline, packaged SDK)
         if: steps.refresh.outputs.needed != 'false'
@@ -302,11 +298,7 @@ jobs:
         # install name / SONAME / import lib 坏了，动态那遍就加载不了。
         # 打包模式只跑 R1–R7：嵌入语料用的是构建树的 VM，与包无关，归 test-desktop-cabi。
         if: steps.refresh.outputs.needed != 'false' && steps.refresh.outputs.platform_package != 'false' && (needs.changes.outputs.platform_package == 'true')
-        shell: bash
-        run: |
-          set -euo pipefail
-          rt_dir=$(ls -d "$PWD"/artifacts/packages/z42-runtime-*-"${{ matrix.platform }}" | head -1)
-          Z42_RUNTIME_DIR="$rt_dir" xtask test app desktop
+        run: xtask test app desktop --packaged-runtime
 
       - name: Upload host archives
         if: steps.refresh.outputs.needed != 'false' && (github.event_name != 'pull_request')
@@ -648,16 +640,7 @@ jobs:
           for rid in ios-arm64 iossim-arm64; do
             xtask package runtime --rid "$rid" --archive --label nightly
           done
-          xtask package runtime --rid iossim-arm64 --no-build --verify
-
-      - name: Stage iossim-arm64 runtime pack for test-ios
-        if: steps.refresh.outputs.needed != 'false'
-        shell: bash
-        run: |
-          set -euo pipefail
-          src=$(ls -d "$PWD"/artifacts/packages/z42-runtime-*-iossim-arm64 | head -1)
-          rm -rf "$RUNNER_TEMP/runtime-pack-iossim-arm64"
-          cp -a "$src" "$RUNNER_TEMP/runtime-pack-iossim-arm64"
+          xtask package runtime --rid iossim-arm64 --no-build --verify --stage-dir "$RUNNER_TEMP/runtime-pack-iossim-arm64"
 
       - name: Upload iossim-arm64 runtime pack
         if: steps.refresh.outputs.needed != 'false'
@@ -723,18 +706,7 @@ jobs:
           set -euo pipefail
           # --archive：平台 tooling 包只由主 RID（android-arm64）出归档，android-x64 那份说明后跳过。
           for rid in android-arm64 android-x64; do
-            xtask package runtime --rid "$rid" --archive --label nightly
-          done
-
-      - name: Stage Android runtime packs for test-android
-        shell: bash
-        run: |
-          set -euo pipefail
-          dest="$RUNNER_TEMP/runtime-pack-android"
-          rm -rf "$dest"; mkdir -p "$dest"
-          for rid in android-arm64 android-x64; do
-            src=$(ls -d "$PWD"/artifacts/packages/z42-runtime-*-"$rid" | head -1)
-            cp -a "$src" "$dest/$rid"
+            xtask package runtime --rid "$rid" --archive --label nightly --stage-dir "$RUNNER_TEMP/runtime-pack-android/$rid"
           done
 
       - name: Upload Android runtime pack
@@ -786,16 +758,10 @@ jobs:
         run: xtask check runtime-deps
 
       - name: Build wasm platform (pkg-web/ + pkg-nodejs/ via `xtask test app wasm build`)
-        shell: bash
-        run: |
-          set -euo pipefail
-          xtask test app wasm build
+        run: xtask test app wasm build
 
       - name: Package browser-wasm (xtask package)
-        shell: bash
-        run: |
-          set -euo pipefail
-          xtask package runtime --rid browser-wasm --archive --label nightly --verify
+        run: xtask package runtime --rid browser-wasm --archive --label nightly --verify --stage-dir "${{ runner.temp }}/runtime-pack-browser-wasm"
 
       # 每个 push / PR 真跑一次 wasm VM（上面只编译、校验、打包；真执行的 test-wasm-browser 只在 nightly）——
       # 第一次 loadZbc 就 trap 的 VM 能一路打包通过。静态组件构建落在独立 target-dir（static/），
@@ -804,19 +770,7 @@ jobs:
         with:
           node-version: '24'
       - name: pkg-nodejs smoke (load + invoke Hello.Main in Node, no browser)
-        shell: bash
-        run: |
-          set -euo pipefail
-          xtask test app wasm assets
-          node artifacts/intermediate/toolchain/workload/wasm/host/demo/node/run.js
-
-      - name: Stage browser-wasm runtime pack for test-wasm
-        shell: bash
-        run: |
-          set -euo pipefail
-          src=$(ls -d "$PWD"/artifacts/packages/z42-runtime-*-browser-wasm | head -1)
-          rm -rf "$RUNNER_TEMP/runtime-pack-browser-wasm"
-          cp -a "$src" "$RUNNER_TEMP/runtime-pack-browser-wasm"
+        run: xtask test app wasm smoke
 
       - name: Upload browser-wasm runtime pack
         uses: actions/upload-artifact@v7
