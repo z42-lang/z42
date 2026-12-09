@@ -75,7 +75,7 @@ fn named_function_prefers_the_entry_module_then_packages() {
         ret_type: "void".to_string(),
         exec_mode: crate::zpkg::ir::ExecMode::Interp,
         blocks: vec![crate::zpkg::ir::BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions: Vec::new(),
             terminator: crate::zpkg::ir::Terminator::Ret { reg: None },
         }],

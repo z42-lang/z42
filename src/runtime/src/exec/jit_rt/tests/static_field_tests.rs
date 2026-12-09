@@ -19,7 +19,7 @@ use std::sync::Arc;
 // ── building blocks ─────────────────────────────────────────────────────────
 
 fn func(name: &str, params: usize, regs: &[IrType], blocks: Vec<BasicBlock>) -> Function {
-    let block_index = blocks.iter().enumerate().map(|(i, b)| (b.label.clone(), i)).collect();
+    let block_index = blocks.iter().enumerate().map(|(i, b)| (b.label.as_ref().to_owned(), i)).collect();
     Function::new(crate::zpkg::ir::Function {
         name: name.to_string(),
         param_count: params,
@@ -41,7 +41,7 @@ fn func(name: &str, params: usize, regs: &[IrType], blocks: Vec<BasicBlock>) -> 
 }
 
 fn block(label: &str, instructions: Vec<Instruction>, terminator: Terminator) -> BasicBlock {
-    BasicBlock { label: label.to_string(), instructions, terminator }
+    BasicBlock { label: label.to_owned().into(), instructions, terminator }
 }
 fn ret(r: u32) -> Terminator { Terminator::Ret { reg: Some(r) } }
 fn sget(dst: u32, field: &str) -> Instruction {

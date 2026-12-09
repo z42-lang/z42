@@ -20,7 +20,7 @@ fn method(name: &str, val: i32) -> Function {
         ret_type: "int".to_string(),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions: vec![Instruction::ConstI32 { dst: 1, val }],
             terminator: Terminator::Ret { reg: Some(1) },
         }],
@@ -452,7 +452,7 @@ fn caller() -> Function {
         ret_type: "int".to_string(),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions: vec![
                 call("Demo.IFoo<@$mta:0>#Get", &["$mta:0"]),
                 call("Demo.IPlain#Get", &[]),

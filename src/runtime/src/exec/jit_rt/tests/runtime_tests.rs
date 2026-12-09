@@ -25,7 +25,7 @@ fn func(name: &str, instructions: Vec<Instruction>, terminator: Terminator) -> F
         ret_type: "void".to_string(),
         exec_mode: ExecMode::Jit,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions,
             terminator,
         }],

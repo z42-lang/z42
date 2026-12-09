@@ -199,7 +199,7 @@ fn stub_function(name: &str) -> crate::metadata::Function {
         ret_type: "void".to_string(),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions: Vec::new(),
             terminator: Terminator::Ret { reg: None },
         }],

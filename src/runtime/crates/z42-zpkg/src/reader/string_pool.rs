@@ -27,7 +27,7 @@ impl<'a> StringPoolReader<'a> {
 
     #[inline(always)]
     fn read_entry<const MATERIALIZE: bool>(&mut self) -> Result<Cow<'a, str>> {
-        let seg_n = self.cursor.read_varint()?;
+        let seg_n = self.cursor.read_varint()? as usize;
         if seg_n == 0 {
             return Ok(Cow::Borrowed(""));
         }
@@ -35,19 +35,47 @@ impl<'a> StringPoolReader<'a> {
             let segment = self.read_segment()?;
             return Ok(Cow::Borrowed(if MATERIALIZE { segment } else { "" }));
         }
-        let mut name = String::new();
-        for j in 0..seg_n {
-            let seg = self.read_segment()?;
-            if MATERIALIZE {
+        if !MATERIALIZE {
+            for _ in 0..seg_n {
+                self.read_segment()?;
+            }
+            return Ok(Cow::Borrowed(""));
+        }
+        if seg_n <= 8 {
+            let mut segs = [""; 8];
+            let mut total = seg_n - 1;
+            for slot in segs.iter_mut().take(seg_n) {
+                let seg = self.read_segment()?;
+                total += seg.len();
+                *slot = seg;
+            }
+            let mut name = String::with_capacity(total);
+            for (j, seg) in segs.iter().take(seg_n).enumerate() {
                 if j > 0 {
                     name.push('.');
                 }
                 name.push_str(seg);
             }
+            return Ok(Cow::Owned(name));
         }
-        Ok(if MATERIALIZE { Cow::Owned(name) } else { Cow::Borrowed("") })
+        let mut segs = Vec::with_capacity(seg_n);
+        let mut total = seg_n - 1;
+        for _ in 0..seg_n {
+            let seg = self.read_segment()?;
+            total += seg.len();
+            segs.push(seg);
+        }
+        let mut name = String::with_capacity(total);
+        for (j, seg) in segs.into_iter().enumerate() {
+            if j > 0 {
+                name.push('.');
+            }
+            name.push_str(seg);
+        }
+        Ok(Cow::Owned(name))
     }
 
+    #[inline(always)]
     fn read_segment(&mut self) -> Result<&'a str> {
         let index = self.cursor.read_varint()? as usize;
         self.segments.get(index).copied().ok_or_else(|| {

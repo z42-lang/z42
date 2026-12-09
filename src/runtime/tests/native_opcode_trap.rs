@@ -23,7 +23,7 @@ fn module_with_single_instr(name: &str, instr: Instruction) -> Module {
         ret_type: "void".to_string(),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions: vec![instr],
             terminator: Terminator::Ret { reg: None },
         }],

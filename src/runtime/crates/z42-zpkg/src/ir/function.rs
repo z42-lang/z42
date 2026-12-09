@@ -120,24 +120,45 @@ pub struct Function {
 }
 
 impl Function {
+    /// Returns true when derived control-flow indices and frame metadata are populated.
+    #[inline]
+    pub fn is_prepared(&self) -> bool {
+        self.frame_meta.is_some()
+            && self.branch_targets.len() == self.blocks.len()
+            && (self.blocks.is_empty()
+                || self.exception_table().is_empty()
+                || !self.block_index.is_empty())
+    }
+
     /// Derive control-flow indices and frame metadata before sharing a definition.
     pub fn prepare(&mut self) {
-        self.block_index = self.blocks.iter().enumerate()
-            .map(|(i, b)| (b.label.clone(), i)).collect();
-        let idx = &self.block_index;
-        self.branch_targets = self.blocks.iter().map(|b| match &b.terminator {
-            Terminator::Br { label } => idx.get(label.as_str())
-                .map(|&t| BranchTargets::Br(t)).unwrap_or(BranchTargets::NoBranch),
-            Terminator::BrCond { true_label, false_label, .. } => {
-                match (idx.get(true_label.as_str()), idx.get(false_label.as_str())) {
-                    (Some(&t), Some(&f)) => BranchTargets::BrCond(t, f),
-                    _ => BranchTargets::NoBranch,
+        let has_precomputed_targets = !self.blocks.is_empty()
+            && self.branch_targets.len() == self.blocks.len();
+        let needs_block_index = !has_precomputed_targets || !self.exception_table().is_empty();
+        if needs_block_index {
+            self.block_index = self.blocks.iter().enumerate()
+                .map(|(i, b)| (b.label.as_ref().to_owned(), i)).collect();
+        } else {
+            self.block_index.clear();
+        }
+        if !has_precomputed_targets {
+            let idx = &self.block_index;
+            self.branch_targets = self.blocks.iter().map(|b| match &b.terminator {
+                Terminator::Br { label } => idx.get(label.as_ref())
+                    .map(|&t| BranchTargets::Br(t)).unwrap_or(BranchTargets::NoBranch),
+                Terminator::BrCond { true_label, false_label, .. } => {
+                    match (idx.get(true_label.as_ref()), idx.get(false_label.as_ref())) {
+                        (Some(&t), Some(&f)) => BranchTargets::BrCond(t, f),
+                        _ => BranchTargets::NoBranch,
+                    }
                 }
-            }
-            _ => BranchTargets::NoBranch,
-        }).collect();
+                _ => BranchTargets::NoBranch,
+            }).collect();
+        }
         self.frame_meta = Some((Arc::from(format_frame_name(self)), Arc::from(frame_file(self))));
-        self.max_reg = self.reg_file_len();
+        if self.max_reg == 0 {
+            self.max_reg = self.reg_file_len();
+        }
     }
 
     /// Borrow the cold side-table or return a static empty slice. Accessor
@@ -263,7 +284,7 @@ pub struct ExceptionEntry {
 /// A basic block — straight-line instructions ending in exactly one terminator.
 #[derive(Debug, Clone)]
 pub struct BasicBlock {
-    pub label: String,
+    pub label: std::borrow::Cow<'static, str>,
     pub instructions: Vec<Instruction>,
     pub terminator: Terminator,
 }

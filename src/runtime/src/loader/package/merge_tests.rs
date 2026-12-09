@@ -15,7 +15,7 @@ fn make_module_with(
 ) -> Module {
     let instr = Instruction::ConstStr { dst: 0, idx: const_str_idx };
     let block = BasicBlock {
-        label: "entry".to_string(),
+        label: "entry".into(),
         instructions: vec![instr],
         terminator: Terminator::Ret { reg: None },
     };
@@ -166,7 +166,7 @@ fn merge_deduplicates_functions_by_name() {
         ret_type: "i32".to_string(),
         exec_mode: ExecMode::Interp,
         blocks: vec![BasicBlock {
-            label: "entry".to_string(),
+            label: "entry".into(),
             instructions: vec![Instruction::ConstStr { dst: 0, idx: 0 }],
             terminator: Terminator::Ret { reg: None },
         }],

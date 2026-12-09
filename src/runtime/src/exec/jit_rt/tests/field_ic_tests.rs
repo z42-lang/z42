@@ -61,7 +61,7 @@ fn new_obj(vm: &VmContext, td: &Arc<TypeDesc>, n: usize) -> Value {
 }
 
 fn func(name: &str, params: usize, regs: &[IrType], blocks: Vec<BasicBlock>) -> Function {
-    let block_index = blocks.iter().enumerate().map(|(i, b)| (b.label.clone(), i)).collect();
+    let block_index = blocks.iter().enumerate().map(|(i, b)| (b.label.as_ref().to_owned(), i)).collect();
     Function::new(crate::zpkg::ir::Function {
         name: name.to_string(),
         param_count: params,
@@ -83,10 +83,10 @@ fn func(name: &str, params: usize, regs: &[IrType], blocks: Vec<BasicBlock>) -> 
 }
 
 fn block(label: &str, instructions: Vec<Instruction>, terminator: Terminator) -> BasicBlock {
-    BasicBlock { label: label.to_string(), instructions, terminator }
+    BasicBlock { label: label.to_owned().into(), instructions, terminator }
 }
 fn ret(r: u32) -> Terminator { Terminator::Ret { reg: Some(r) } }
-fn br(l: &str) -> Terminator { Terminator::Br { label: l.to_string() } }
+fn br(l: &str) -> Terminator { Terminator::Br { label: l.to_owned().into() } }
 fn get(dst: u32, obj: u32, f: &str) -> Instruction {
     Instruction::FieldGet(Box::new(FieldGetInsn { dst, obj, field_name: f.to_string() }))
 }
