@@ -12,7 +12,7 @@ z42 Tier 1 native interop ABI 的 Rust 镜像。是 [`z42_abi.h`](../../include/
 
 - 类型 ABI（`src/lib.rs`）：`Z42TypeDescriptor_v1`、`Z42MethodDesc`、`Z42FieldDesc`、`Z42TraitImpl`、`Z42Value`、`Z42Args`、`Z42TypeRef`、`Z42Error`、`Z42_ABI_VERSION` 与 `z42_register_type` / `z42_resolve_type` / `z42_last_error`
 - 原生模块 ABI（`src/module.rs`）：`Module`、`Function`、`HostApi`、`Call`、`Value`、`ModuleEntry`（镜像 `include/z42_native.h`）
-- 组件协议 ABI（`src/component.rs`）：`ComponentDescriptor`、`ComponentId`、`InterfaceId`、`ComponentStatus`、`ApiHeader`、`CABI_COMPONENT_BUILD_ID`、`RuntimeApi`、`ExecutionApi`、`ProfilerApi`、`DebuggerApi`、`JitCompilerApi`（纯 C ABI 剖析器、调试器与 JIT 编译器能力表；由 Core 与 Tier 2 组件共用）
+- 组件协议 ABI（`src/component.rs`）：`ComponentDescriptor`、`ComponentId`、`InterfaceId`、`ComponentStatus`、`ApiHeader`、`CABI_COMPONENT_BUILD_ID`、`RuntimeApi`、`ProfilerApi`、`DebuggerApi`、`JitCompilerApi`（纯 C ABI 剖析器、调试器与 JIT 编译器能力表；由 Core 与 Tier 2 组件共用）
 - JIT 布局与 IR ABI（`src/jit.rs`、`src/jit_ir.rs`）：`JitVmLayout`、`JitSymbol`、`JitSymbolSpan`、`JitPackedArrayMode`、`JIT_GET_BOOL_ERR`、`tparam_prim_word`、`JitFunctionIr`、`JitBlock`、`JitInsn`、`JitTerminator`（Core 向 `z42-jit` 传递内存偏移、掩码、运行期辅助表与预解析 IR）
 
 ## 实现位置
@@ -49,7 +49,7 @@ C 协议头 `z42_abi.h`、`z42_native.h` 位于 `runtime/include/`，与 Rust �
 |------|------|
 | `src/lib.rs` | `#[repr(C)]` 镜像 Tier 1 类型 ABI；`extern "C"` 声明 `z42_*` 函数 |
 | `src/module.rs` | Tier 3 独立原生模块自注册协议（镜像 `z42_native.h`） |
-| `src/component.rs` | Tier 2 组件协议描述符与能力表（`ComponentDescriptor`、`RuntimeApi`、`ExecutionApi`、`ProfilerApi`、`DebuggerApi`、`JitCompilerApi`） |
+| `src/component.rs` | Tier 2 组件协议描述符与能力表（`ComponentDescriptor`、`RuntimeApi`、`ProfilerApi`、`DebuggerApi`、`JitCompilerApi`） |
 | `src/jit.rs` | JIT 翻译器内存布局常量与辅助符号描述符（`JitVmLayout`、`JitSymbol`、`JitSymbolSpan`） |
 | `src/jit_ir.rs` | 纯 `#[repr(C)]` JIT 函数 IR 描述符（`JitFunctionIr`、`JitBlock`、`JitInsn`、`JitTerminator`） |
 | `tests/abi_layout_tests.rs` | 验证 `offset_of!` / `size_of` / 旗标常量未漂移 |

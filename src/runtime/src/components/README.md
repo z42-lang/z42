@@ -17,18 +17,18 @@
 | `instance.rs` | 每 VM 创建/销毁、核心与依赖服务、接口租约和反序清理 |
 | `profiling.rs` / `profiler_cabi.rs` | profiler 按需装配、代码寿命与 `ProfilerApi` 纯 C ABI 适配（采样栈名、`PausedHeap` 遍历与保留图桥接） |
 | `debugger_cabi.rs` | `DebuggerApi` 纯 C ABI 适配（源码行起点解析与停点快照桥接） |
-| `backends.rs` | interp/JIT 来源选择、目标能力和执行模式所需组件 |
-| `backend_library.rs` | 各后端的动态库名称、入口符号与候选路径 |
+| `backends.rs` | JIT 来源选择、目标能力和执行模式所需组件 |
+| `backend_library.rs` | 各可选组件（JIT / profiler / debugger）的动态库名称、入口符号与候选路径 |
 | `ffi.rs` | 最终链接组合的 C 登记契约（声明在 `../../include/z42_components.h`，经 `components` 根再导出）；返回组件状态，不访问 host 错误槽 |
 | `static_factories.rs` | 进程寿命的静态链接与共享链接工厂登记；不保存 VM 实例 |
-| `execution_roles.rs` | 基线/优化角色到提供方的不可变绑定，实例创建前验证接口（Baseline 为 `ExecutionApi`，Optimizing 为 `JitCompilerApi`） |
-| `abi.rs` / `bridge.rs` | `z42-abi` 组件协议再导出、同构建基线引擎核心身份与布局、对象服务借用及引擎/tier 登记 |
+| `execution_roles.rs` | 优化角色（`ExecutionRole::Optimizing`）到 `JitCompilerApi` 提供方的不可变绑定，实例创建前验证接口 |
+| `abi.rs` / `bridge.rs` | `z42-abi` 组件协议再导出、调试会话封装及测试验证钩子 |
 
 ## 基础用法
 
 VM 消费者通过内部 `components::api` 准备和查询执行角色。分析操作由 diagnostics 提供，profiler 组件由这里装配。执行角色绑定在实例创建前验证，
 消费者不传具体提供方 ID；执行热路径使用一次装配的引擎。组件管理类型不从 host 转出；宿主功能请求由私有 VM 装配输入适配。
-独立组件通过 `z42::components::abi`（或直接依赖 Tier 0 `z42-abi`）使用组件协议。基线字节码解释器已内置于 Core `exec::interp`，外部组件按需装配；`components::bridge` 保留自定义基线引擎测试桥接与引擎/tier 登记入口。组件装配先校验协议与身份并保留代码，再调用附着回调。
+独立组件通过 Tier 0 `z42-abi`（或 `z42::components::abi`）使用组件协议。基线字节码解释器已内置于 Core `exec::interp`，外部可选组件按需装配；`components::bridge` 保留调试会话封装与内部测试验证钩子。
 最终 Rust 组合根使用 `abi::register_static_component` 或 `abi::register_shared_component`；C 声明在 `include/z42_components.h` 维护，由 native 聚合进既有的 `z42.h` 发布；调用方不单独包含组件头。两者仅登记工厂，不调用工厂或创建 VM。
 
 全部 Tier 2 组件后端（`z42-profiler`、`z42-debugger`、`z42-jit`）均采用纯 C ABI（`CABI_COMPONENT_BUILD_ID` + `InterfaceSpec` 版本/尺寸校验），不依赖 `z42` Core；Core 侧 `profiler_cabi.rs` / `debugger_cabi.rs` 与 `exec::jit_rt` 分别通过纯 C ABI 能力表调用组件算法与 Cranelift 编译器。
@@ -56,10 +56,9 @@ cargo test -p z42 --lib components:: -- --test-threads=1
 
 - [组件化运行时](../../../../docs/internals/src/runtime/componentized-runtime.md)
 - [嵌入机制](../../../../docs/internals/src/runtime/embedding.md)
-- [构建身份生成](../../build.rs)
 
 ## 核心文件
 
-`mod.rs` 声明私有管理子模块；`api.rs` 提供 VM 内部门面，`catalog.rs` 管理工厂代码，`instance.rs` 管理每 VM 状态。构建身份要求同源、同工具链与目标；跨版本组件不兼容。
+`mod.rs` 声明私有管理子模块；`api.rs` 提供 VM 内部门面，`catalog.rs` 管理工厂代码，`instance.rs` 管理每 VM 状态。组件统一以 `CABI_COMPONENT_BUILD_ID` 与 `InterfaceSpec`（版本/大小/对齐）核对纯 C ABI 兼容性。
 
 原生来源准入由 loader 的 NativeLoading 负责：静态链接、共享链接、运行时装入分别检查。工厂缓存命中之前仍检查每 VM 策略；拒绝不会写入共享失败缓存。profiler 的来源和实例保存在组件所有的 ProfilingState，诊断后端先释放，再释放组件实例。

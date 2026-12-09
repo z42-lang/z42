@@ -16,5 +16,5 @@ fn wire_headers_and_ids_have_fixed_shapes() {
 #[test]
 fn unknown_status_values_are_representable() {
     assert_ne!(ComponentStatus(u32::MAX), ComponentStatus::OK);
-    assert_ne!(COMPONENT_BUILD_ID, [0; 32]);
+    assert_ne!(CABI_COMPONENT_BUILD_ID, [0; 32]);
 }

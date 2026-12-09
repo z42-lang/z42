@@ -23,7 +23,6 @@ crate-type = ["rlib", "cdylib"]
 
 [build-dependencies]
 cc = "1"
-blake3 = "1"
 
 [dependencies]
 z42-zpkg = { path = "crates/z42-zpkg" }
