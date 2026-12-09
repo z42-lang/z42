@@ -15,7 +15,10 @@ pub(crate) fn prepare_program(
     backends: &BackendOptions, profiler: &BackendSource, jit_config: &crate::exec::JitConfig,
 ) -> Result<()> {
     let selected = backends.components(mode, components, ctx.loader().native_loading())?;
-    let mut roles = vec![(ExecutionRole::Baseline, crate::components::abi::INTERP_COMPONENT)];
+    let mut roles = Vec::new();
+    if selected.has_root(crate::components::abi::INTERP_COMPONENT) {
+        roles.push((ExecutionRole::Baseline, crate::components::abi::INTERP_COMPONENT));
+    }
     if mode == ExecMode::Jit {
         roles.push((ExecutionRole::Optimizing, crate::components::abi::JIT_COMPONENT));
     }
@@ -52,19 +55,28 @@ pub(crate) use super::profiling::{ProfilingState, prepare as prepare_profiler};
 pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exec::JitConfig) -> Result<()> {
     let components = ctx.core().components().get()
         .ok_or_else(|| anyhow::anyhow!("execution components are not prepared"))?;
-    let interface = execution(ctx, ExecutionRole::Baseline)?
-        .ok_or_else(|| anyhow::anyhow!("interpreter component does not provide its execution interface"))?;
-    let identity = unsafe { (interface.core_identity)() };
-    crate::components::bridge::validate_core(identity, "interpreter")?;
-    let code = components.execution_code(ExecutionRole::Baseline)
-        .ok_or_else(|| anyhow::anyhow!("interpreter component has no code lease"))?;
-    // Acquire code lifetime before installing any backend-owned trait objects.
-    ctx.core().exec().engines.retain_code(code);
-    let config = ExecutionConfig { threshold: cfg.threshold, osr_threshold: cfg.osr_threshold,
-        interp_tierup: cfg.interp_tierup, profile: cfg.profile as u32, debug_promote: cfg.debug_promote as u32 };
-    let status = unsafe { (interface.attach)((ctx as *const VmContext).cast(), &config) };
-    anyhow::ensure!(status == ComponentStatus::OK, "interpreter registration failed: status {}", status.0);
-    anyhow::ensure!(execution_registered(ctx, ExecMode::Interp), "interpreter component did not register its execution engine");
+    if let Some(interface) = execution(ctx, ExecutionRole::Baseline)? {
+        let identity = unsafe { (interface.core_identity)() };
+        crate::components::bridge::validate_core(identity, "interpreter")?;
+        let code = components.execution_code(ExecutionRole::Baseline)
+            .ok_or_else(|| anyhow::anyhow!("interpreter component has no code lease"))?;
+        // Acquire code lifetime before installing any backend-owned trait objects.
+        ctx.core().exec().engines.retain_code(code);
+        let config = ExecutionConfig { threshold: cfg.threshold, osr_threshold: cfg.osr_threshold,
+            interp_tierup: cfg.interp_tierup, profile: cfg.profile as u32, debug_promote: cfg.debug_promote as u32 };
+        let status = unsafe { (interface.attach)((ctx as *const VmContext).cast(), &config) };
+        anyhow::ensure!(status == ComponentStatus::OK, "interpreter registration failed: status {}", status.0);
+        anyhow::ensure!(execution_registered(ctx, ExecMode::Interp), "interpreter component did not register its execution engine");
+    } else if !execution_registered(ctx, ExecMode::Interp) {
+        #[cfg(feature = "interp")]
+        {
+            ctx.core().exec().engines.register_baseline(&crate::exec::interp::engine::ENGINE)?;
+        }
+        #[cfg(not(feature = "interp"))]
+        {
+            anyhow::bail!("interpreter execution is not compiled into this runtime");
+        }
+    }
 
     if mode == ExecMode::Jit {
         #[cfg(feature = "jit")]
@@ -86,9 +98,9 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
 }
 
 pub(crate) fn engine_registry() -> crate::exec::EngineRegistry {
-    #[cfg(test)]
-    let baseline = Some(&crate::interp::engine::ENGINE as &'static dyn crate::exec::Engine);
-    #[cfg(not(test))]
+    #[cfg(all(test, feature = "interp"))]
+    let baseline = Some(&crate::exec::interp::engine::ENGINE as &'static dyn crate::exec::Engine);
+    #[cfg(not(all(test, feature = "interp")))]
     let baseline = None;
     crate::exec::EngineRegistry::new(baseline)
 }

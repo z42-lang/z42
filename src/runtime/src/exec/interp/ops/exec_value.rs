@@ -4,7 +4,7 @@
 
 use crate::metadata::Module;
 use crate::object::Value;
-use crate::components::bridge::VmContext;
+use crate::vm::VmContext;
 use anyhow::{bail, Result};
 
 use crate::exec::ops::stringify::{obj_to_gc_str, with_obj_str};

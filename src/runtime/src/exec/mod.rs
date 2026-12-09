@@ -144,5 +144,8 @@ pub(crate) use state::ExecState;
 mod thread_state;
 pub use thread_state::{ThreadExecState, current_tier, push_frame, refresh_tier};
 
+#[cfg(feature = "interp")]
+pub(crate) mod interp;
+
 #[cfg(feature = "jit")]
 pub(crate) mod jit_rt;

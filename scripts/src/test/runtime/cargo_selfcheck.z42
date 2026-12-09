@@ -38,9 +38,9 @@ string _runtimeCargoFixture(string root, string tree) {
     string config = File.ReadAllText(Path.Join(root, _runtimeCargoConfig()));
     File.WriteAllText(Path.Join(runtime, ".cargo/config.toml"), config
         + "\n[env]\nZ42_RUNTIME_CARGO_FIXTURE = \"configured\"\n");
-    string[] names = new string[]{ "z42", "z42-interp", "z42-jit", "z42-profiler", "z42-compression", "z42-crypto" };
+    string[] names = new string[]{ "z42", "z42-jit", "z42-profiler", "z42-compression", "z42-crypto" };
     File.WriteAllText(Path.Join(runtime, "Cargo.toml"),
-        "[workspace]\nmembers = [\"z42\", \"z42-interp\", \"z42-jit\", \"crates/z42-profiler\", \"z42-compression\", \"crates/z42-crypto\"]\nresolver = \"2\"\n"
+        "[workspace]\nmembers = [\"z42\", \"z42-jit\", \"crates/z42-profiler\", \"z42-compression\", \"crates/z42-crypto\"]\nresolver = \"2\"\n"
         + "[profile.release-dynamic]\ninherits = \"release\"\n");
     foreach (var name in names) {
         string crate = Path.Join(runtime, (name == "z42-profiler" || name == "z42-crypto") ? ("crates/" + name) : name);

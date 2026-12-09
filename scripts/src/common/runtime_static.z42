@@ -29,20 +29,19 @@ int _componentBuildStaticAndroid(string root, string rid, string profile) {
     string features = "z42/static-embedding,z42/" + _componentPlatformPreset(rid).Replace(",", ",z42/");
     Process p = _componentPlatformCargo("build", root, rid, profile, false, "",
         Path.Join(_componentPlatformOut(root, rid, profile, false), "cargo-artifacts.jsonl"))
-        .Arg("-p").Arg("z42").Arg("-p").Arg("z42-profiler").Arg("-p").Arg("z42-interp").Arg("--lib").Arg("--examples")
+        .Arg("-p").Arg("z42").Arg("-p").Arg("z42-profiler").Arg("--lib").Arg("--examples")
         .Arg("--no-default-features");
     if (_componentTargetHasJit(rid)) {
         p = p.Arg("-p").Arg("z42-jit");
-        features = features + ",z42/jit,z42-interp/jit,z42-jit/jit";
+        features = features + ",z42/jit,z42-jit/jit";
     }
-    if (rid != "browser-wasm") { features = features + ",z42-interp/native-interop"; }
     return _cargoBuildArtifactLog(p.Arg("--features").Arg(features),
         _componentPlatformOut(root, rid, profile, false));
 }
 
-// 静态图产出的后续步骤（两种路径共用）：组件归档重组。
+// 静态图产出的后续步骤（两种路径共用）：Core 链接标志采集 + 组件归档重组。
 int _componentFinishStatic(string root, string rid, string profile) {
-    int c = _componentStaticArchiveFromRlib(root, rid, profile, "z42_interp");
+    int c = _componentRecordCoreLinkFlags(root, rid, profile);
     if (c != 0) { return c; }
     c = _componentStaticArchiveFromRlib(root, rid, profile, "z42_profiler");
     if (c != 0) { return c; }
@@ -51,6 +50,38 @@ int _componentFinishStatic(string root, string rid, string profile) {
     c = _componentBuildCrypto(root, rid, profile, false);
     if (c != 0 || !_componentTargetHasJit(rid)) { return c; }
     return _componentStaticArchiveFromRlib(root, rid, profile, "z42_jit");
+}
+
+// 从 libz42.rlib 经 rustc --print native-static-libs 采集 Core 静态归档所需的系统库与第三方导入库，
+// 写 <cargo>/z42-link.txt（由 manifest.toml 吸收）并暂存第三方导入库；产物不覆盖 examples/libz42.a。
+int _componentRecordCoreLinkFlags(string root, string rid, string profile) {
+    string cargo = _componentPlatformOut(root, rid, profile, false);
+    string rlib = Path.Join(cargo, "libz42.rlib");
+    if (!File.Exists(rlib)) { throw new CliException("static graph did not produce " + rlib); }
+    string work = _xtaskWork(root, "component-static-" + rid + "-" + profile);
+    Directory.Create(work);
+    string stub = Path.Join(work, "z42_link_probe.rs");
+    File.WriteAllText(stub, "pub use z42::*;\n");
+    Process p = new Process("rustc").WorkingDirectory(root)
+        .Arg("--edition=2021").Arg("--crate-name").Arg("z42_link_probe")
+        .Arg("--crate-type=staticlib").Arg("--target").Arg(_ridToCargo(rid))
+        .Arg("--extern").Arg("z42=" + rlib)
+        .Arg("-C").Arg("lto=no").Arg("-C").Arg("prefer-dynamic=no")
+        .Arg("--print").Arg("native-static-libs")
+        .Arg(stub).Arg("-o").Arg(Path.Join(work, _componentStaticName("z42_link_probe", rid))).Stderr(Stdio.Pipe());
+    foreach (var path in _cargoRecordedSearchPaths(cargo)) { p = p.Arg("-L").Arg(path); }
+    if (rid.StartsWith("ios")) { p = p.Env("IPHONEOS_DEPLOYMENT_TARGET", _vReadOr(root, "platform.ios.min_ios", "16.0")); }
+    ProcessResult result = p.Run();
+    Console.Write(result.Stdout); ConsoleError.Write(result.Stderr);
+    if (result.ExitCode != 0) { return result.ExitCode; }
+    string output = result.Stdout + "\n" + result.Stderr;
+    string prefix = "native-static-libs:";
+    int start = output.IndexOf(prefix);
+    string flags = start < 0 ? "" : output.Substring(start + prefix.Length).Split("\n")[0].Trim();
+    if (flags.Length == 0 && rid != "browser-wasm") { throw new CliException("rustc did not report native dependencies for z42"); }
+    File.WriteAllText(Path.Join(cargo, "z42-link.txt"), flags);
+    _componentStageStaticImportLibs(cargo, flags);
+    return 0;
 }
 
 int _componentStaticArchiveFromRlib(string root, string rid, string profile, string stem, string cargo = "") {

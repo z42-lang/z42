@@ -89,7 +89,7 @@ fn lazy_package_calls_bind_to_fn_ids_at_resolve_time() {
         call(3, "Lazy.Missing$0", &[]),
     ], Some(0)));
     let entry = Arc::clone(ctx.module().unwrap());
-    crate::components::bridge::resolve_function_tokens(&f, &entry, &ctx);
+    crate::metadata::resolve::resolve_function_tokens(&f, &entry, &ctx.resolve_services());
 
     let g_id = g.id.get().expect("registered");
     assert_eq!(g_id, FnId(1), "lazy ids follow the entry module's");
@@ -106,15 +106,15 @@ fn interp_call_runs_and_binds_lazy_targets_by_fn_id() {
     ctx.loader().install_lazy_loader(None, 0);
     let entry = Arc::clone(ctx.module().unwrap());
     let main = &entry.functions[0];
-    crate::components::bridge::resolve_function_tokens(main, &entry, &ctx);
+    crate::metadata::resolve::resolve_function_tokens(main, &entry, &ctx.resolve_services());
     assert_eq!(tokens(main), vec![UNRESOLVED], "not registered when Main resolved");
 
     let g = register_lazy(&ctx, const7("Late.G$0"));
-    let v = returned(crate::interp::run::exec_function(&ctx, &entry, main, &[]).unwrap());
+    let v = returned(crate::exec::interp::run::exec_function(&ctx, &entry, main, &[]).unwrap());
     assert!(matches!(v, Value::I64(7)));
     assert_eq!(tokens(main), vec![g.id.get().unwrap().0], "first dispatch stores the FnId");
     // Second run: straight off the token.
-    let v = returned(crate::interp::run::exec_function(&ctx, &entry, main, &[]).unwrap());
+    let v = returned(crate::exec::interp::run::exec_function(&ctx, &entry, main, &[]).unwrap());
     assert!(matches!(v, Value::I64(7)));
 }
 
@@ -132,10 +132,10 @@ fn non_entry_module_never_caches_a_lazy_fn_id() {
         const7("M.B$0"),
     ]);
     let a = &m.functions[0];
-    crate::components::bridge::resolve_function_tokens(a, &m, &ctx);
+    crate::metadata::resolve::resolve_function_tokens(a, &m, &ctx.resolve_services());
     assert_eq!(tokens(a), vec![UNRESOLVED, 1]);
 
-    let v = returned(crate::interp::run::exec_function(&ctx, &m, a, &[]).unwrap());
+    let v = returned(crate::exec::interp::run::exec_function(&ctx, &m, a, &[]).unwrap());
     assert!(matches!(v, Value::I64(7)));
     assert_eq!(tokens(a), vec![UNRESOLVED, 1], "the lazy binding is not cached");
 }
@@ -153,9 +153,9 @@ fn entry_function_wins_over_a_same_named_lazy_one() {
     assert_eq!(lazy.id.get(), Some(FnId(2)), "the shadowed lazy function has its own id");
     let entry = Arc::clone(ctx.module().unwrap());
     let main = &entry.functions[0];
-    crate::components::bridge::resolve_function_tokens(main, &entry, &ctx);
+    crate::metadata::resolve::resolve_function_tokens(main, &entry, &ctx.resolve_services());
     assert_eq!(tokens(main), vec![1]);
-    let v = returned(crate::interp::run::exec_function(&ctx, &entry, main, &[]).unwrap());
+    let v = returned(crate::exec::interp::run::exec_function(&ctx, &entry, main, &[]).unwrap());
     assert!(matches!(v, Value::I64(7)));
 }
 

@@ -15,75 +15,16 @@
 // moves internally. Export individual contracts, never whole implementation modules.
 pub use crate::vm::{VmContext, VM_CONTEXT_CCTORS_OFFSET,
     VM_CONTEXT_SAFEPOINT_SKIP_OFFSET, VM_CONTEXT_STACK_LIMIT_OFFSET};
-#[cfg(feature = "debugger-hooks")]
-use crate::threads::safepoint::NativeParkGuard;
 use crate::components::abi::ExecutionCoreAbi;
 use crate::exec::{Engine, JitConfig, TierApi, TierBackend};
 #[cfg(feature = "debugger-hooks")]
 pub use crate::exec::engine::{
-    DebugRegisterValue, DebugRegisters, DebugSnapshot, DebugStopReason, DebugThread, DebugThreadId,
+    debugger_activation, debugger_backend, probe_debugger, DebugRegisterValue, DebugRegisters,
+    DebugSnapshot, DebugStopReason, DebugThread, DebugThreadId, DebuggerActivation,
     DebuggerBackend, DebuggerController, DebuggerStop, StepMode,
 };
 #[cfg(feature = "debugger-hooks")]
 pub use super::api::prepare_debugger;
-
-#[cfg(feature = "debugger-hooks")]
-#[inline]
-pub fn debugger_backend(ctx: &VmContext) -> Option<&dyn DebuggerBackend> {
-    ctx.core().exec().debugger.get().map(Box::as_ref)
-}
-
-#[cfg(feature = "debugger-hooks")]
-pub struct DebuggerActivation<'vm> {
-    pub backend: &'vm dyn DebuggerBackend,
-    pub thread: DebugThread,
-}
-
-#[cfg(feature = "debugger-hooks")]
-impl Drop for DebuggerActivation<'_> {
-    fn drop(&mut self) {
-        if self.thread.depth == 1 {
-            self.backend.execution_finished(self.thread.id);
-        }
-    }
-}
-
-#[cfg(feature = "debugger-hooks")]
-pub fn debugger_activation(ctx: &VmContext) -> Option<DebuggerActivation<'_>> {
-    let backend = debugger_backend(ctx).filter(|backend| backend.is_enabled())?;
-    let thread = DebugThread {
-        id: DebugThreadId(ctx.threads.debug_id),
-        depth: ctx.exec().frame_stack_depth(),
-    };
-    if thread.depth == 1 {
-        backend.execution_started(thread.id);
-    }
-    Some(DebuggerActivation { backend, thread })
-}
-
-#[cfg(feature = "debugger-hooks")]
-pub fn probe_debugger(
-    ctx: &VmContext,
-    backend: &dyn DebuggerBackend,
-    thread: DebugThread,
-    function: &crate::metadata::Function,
-    registers: &[crate::object::Value],
-    block: u32,
-    instruction: u32,
-) {
-    if let Some(reason) = backend.stop_reason(thread, function.line_table(), block, instruction) {
-        ctx.exec()
-            .set_top_frame_pc(function.linear_offset(block, instruction));
-        // Copy while this frame is still a mutator-owned GC root. The parked
-        // backend only receives owned bytes and scalars, never VM handles.
-        let snapshot = DebugSnapshot {
-            stack: ctx.exec().snapshot_call_stack(),
-            registers: DebugRegisters::capture(registers),
-        };
-        let _park = NativeParkGuard::enter(ctx);
-        backend.stopped(thread, reason, snapshot);
-    }
-}
 
 static CORE_IDENTITY: u8 = 0;
 pub fn core_identity() -> *const core::ffi::c_void { core::ptr::addr_of!(CORE_IDENTITY).cast() }
@@ -230,16 +171,18 @@ pub fn test_loaded_program(ctx: std::pin::Pin<Box<VmContext>>, mode: crate::zpkg
 #[doc(hidden)]
 pub unsafe fn test_bind_execution(
     ctx: &VmContext,
-    baseline: (super::abi::ComponentId, super::abi::ComponentInit),
+    baseline: Option<(super::abi::ComponentId, super::abi::ComponentInit)>,
     optimizing: Option<(super::abi::ComponentId, super::abi::ComponentInit)>,
 ) -> anyhow::Result<()> {
     use super::{api::ExecutionRole, execution_roles::ExecutionBindings};
     use crate::{loader::NativeOrigin::StaticLink, zpkg::ExecMode};
 
-    let mut roles = vec![(ExecutionRole::Baseline, baseline.0)];
-    let mut components = unsafe {
-        super::api::ComponentOptions::default().with_linked(baseline.0, baseline.1, StaticLink)
-    };
+    let mut roles = Vec::new();
+    let mut components = super::api::ComponentOptions::default();
+    if let Some((id, init)) = baseline {
+        roles.push((ExecutionRole::Baseline, id));
+        components = unsafe { components.with_linked(id, init, StaticLink) };
+    }
     let mode = if let Some((id, init)) = optimizing {
         roles.push((ExecutionRole::Optimizing, id));
         components = unsafe { components.with_linked(id, init, StaticLink) };
@@ -251,6 +194,37 @@ pub unsafe fn test_bind_execution(
     super::api::attach_execution(
         ctx, mode, &crate::vm::app_state::runtime_config(ctx).jit_config(),
     )
+}
+
+#[cfg(feature = "interp")]
+#[doc(hidden)]
+pub fn test_ensure_builtin_baseline(ctx: &VmContext) -> anyhow::Result<()> {
+    if crate::components::api::execution_registered(ctx, crate::zpkg::ExecMode::Interp) {
+        return Ok(());
+    }
+    ctx.core().exec().engines.register_baseline(&crate::exec::interp::engine::ENGINE)
+}
+
+#[cfg(feature = "interp")]
+#[doc(hidden)]
+pub fn test_interp_run(
+    ctx: &VmContext,
+    module: &crate::metadata::Module,
+    func: &crate::metadata::Function,
+    args: &[crate::object::Value],
+) -> anyhow::Result<()> {
+    crate::exec::interp::run(ctx, module, func, args)
+}
+
+#[cfg(feature = "interp")]
+#[doc(hidden)]
+pub fn test_interp_run_returning(
+    ctx: &VmContext,
+    module: &crate::metadata::Module,
+    func: &crate::metadata::Function,
+    args: &[crate::object::Value],
+) -> anyhow::Result<Option<crate::object::Value>> {
+    crate::exec::interp::run_returning(ctx, module, func, args)
 }
 
 #[cfg(feature = "jit-test-support")]

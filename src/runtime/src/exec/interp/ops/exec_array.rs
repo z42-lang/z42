@@ -10,7 +10,7 @@
 use crate::object::ElemType;
 use crate::metadata::Module;
 use crate::object::Value;
-use crate::components::bridge::VmContext;
+use crate::vm::VmContext;
 use anyhow::Result;
 
 use super::raise;

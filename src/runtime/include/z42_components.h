@@ -19,7 +19,6 @@ static const Z42ComponentId Z42_COMPONENT_JIT = {{0x7a, 0x34, 0x32, 0x2e, 0x6a, 
 static const Z42ComponentId Z42_COMPONENT_PROFILER = {{0x7a, 0x34, 0x32, 0x2e, 0x70, 0x72, 0x6f, 0x66, 0x69, 0x6c, 0x65, 0x72, 0x2e, 0x76, 0x31, 0x00}};
 
 /* Factories are supplied by the selected component libraries, not the core. */
-const Z42ComponentDescriptor* z42_interp_init(void);
 const Z42ComponentDescriptor* z42_jit_init(void);
 const Z42ComponentDescriptor* z42_profiler_init(void);
 const Z42ComponentDescriptor* z42_debugger_init(void);

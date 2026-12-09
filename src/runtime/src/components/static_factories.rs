@@ -43,8 +43,7 @@ pub(super) fn backend(id: ComponentId) -> Option<ComponentInit> {
     if let Some(init) = find(id) { return Some(init); }
     #[cfg(test)]
     {
-        use super::abi::{INTERP_COMPONENT, PROFILER_COMPONENT};
-        if id == INTERP_COMPONENT { return Some(crate::interp::component::z42_interp_init); }
+        use super::abi::PROFILER_COMPONENT;
         if id == PROFILER_COMPONENT { return Some(z42_profiler::component::z42_profiler_init); }
     }
     None

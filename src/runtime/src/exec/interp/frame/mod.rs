@@ -8,7 +8,7 @@ use crate::{
     zpkg::{BranchTargets, Terminator},
     object::Value,
 };
-use crate::components::bridge::VmContext;
+use crate::vm::VmContext;
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 

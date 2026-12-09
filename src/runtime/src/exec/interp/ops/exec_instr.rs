@@ -32,7 +32,7 @@ use crate::zpkg::{
 use crate::zpkg::CallNativeInsn;
 use crate::metadata::resolve::ResolvedTokens;
 use crate::object::tokens::UNRESOLVED;
-use crate::components::bridge::VmContext;
+use crate::vm::VmContext;
 use anyhow::Result;
 
 use super::Frame;

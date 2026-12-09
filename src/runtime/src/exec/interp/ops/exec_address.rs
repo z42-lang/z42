@@ -12,7 +12,7 @@
 
 use crate::object::Value;
 use crate::object::RefKind;
-use crate::components::bridge::VmContext;
+use crate::vm::VmContext;
 use crate::exec::type_param_env::{class_default_value, method_default_value, method_type_value};
 use anyhow::Result;
 

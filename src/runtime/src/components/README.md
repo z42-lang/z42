@@ -28,10 +28,10 @@
 
 VM 消费者通过内部 `components::api` 准备和查询执行角色。分析操作由 diagnostics 提供，profiler 组件由这里装配。执行角色绑定在实例创建前验证，
 消费者不传具体提供方 ID；执行热路径使用一次装配的引擎。组件管理类型不从 host 转出；宿主功能请求由私有 VM 装配输入适配。
-独立组件通过 `z42::components::abi`（或直接依赖 Tier 0 `z42-abi`）使用组件协议。`components::bridge` 提供过渡期同构建基线引擎（`z42-interp`）的核心身份、布局、对象服务借用和后端登记入口。组件装配先校验协议与身份并保留代码，再调用附着回调。
+独立组件通过 `z42::components::abi`（或直接依赖 Tier 0 `z42-abi`）使用组件协议。基线字节码解释器已内置于 Core `exec::interp`，外部组件按需装配；`components::bridge` 保留自定义基线引擎测试桥接与引擎/tier 登记入口。组件装配先校验协议与身份并保留代码，再调用附着回调。
 最终 Rust 组合根使用 `abi::register_static_component` 或 `abi::register_shared_component`；C 声明在 `include/z42_components.h` 维护，由 native 聚合进既有的 `z42.h` 发布；调用方不单独包含组件头。两者仅登记工厂，不调用工厂或创建 VM。
 
-`z42-profiler`、`z42-debugger` 与 `z42-jit` 已迁移至纯 C ABI（`CABI_COMPONENT_BUILD_ID` + `InterfaceSpec` 版本/尺寸校验），不依赖 `z42` Core；Core 侧 `profiler_cabi.rs` / `debugger_cabi.rs` 与 `exec::jit_rt` 分别通过纯 C ABI 能力表调用组件算法与 Cranelift 编译器。
+全部 Tier 2 组件后端（`z42-profiler`、`z42-debugger`、`z42-jit`）均采用纯 C ABI（`CABI_COMPONENT_BUILD_ID` + `InterfaceSpec` 版本/尺寸校验），不依赖 `z42` Core；Core 侧 `profiler_cabi.rs` / `debugger_cabi.rs` 与 `exec::jit_rt` 分别通过纯 C ABI 能力表调用组件算法与 Cranelift 编译器。
 
 装配按每 VM 策略分别检查静态链接、共享链接和运行时装入，详见
 [组件三种使用形态](../../../../docs/internals/src/runtime/componentized-runtime.md#组件三种使用形态)。

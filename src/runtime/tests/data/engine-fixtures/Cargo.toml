@@ -6,5 +6,4 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-z42 = { path = "../../..", default-features = false, features = ["jit-test-support"] }
-z42-interp = { path = "../../../crates/z42-interp", default-features = false, features = ["jit"] }
+z42 = { path = "../../..", default-features = false, features = ["interp", "jit-test-support"] }

@@ -77,7 +77,7 @@ static int failure(struct Api* api, Z42HostRef host, int expect_missing) {
 int main(int argc, char** argv) {
     if (argc < 5) return 2; /* core path, bytecode, libs, mode, [expect-missing] */
     int expect_missing = argc > 5 && strcmp(argv[5], "expect-missing") == 0;
-    if (argc > 5 && strcmp(argv[5], "source-denied") == 0) expect_missing = 4;
+    if (argc > 5 && (strcmp(argv[5], "source-denied") == 0 || strcmp(argv[5], "sampling-source-denied") == 0)) expect_missing = 4;
     int sampling = argc > 5 && strncmp(argv[5], "sampling", 8) == 0;
     if (sampling && strcmp(argv[5], "sampling-missing") == 0) expect_missing = 3;
     const char* sample_hz = getenv("Z42_SAMPLE_HZ");
@@ -119,15 +119,18 @@ int main(int argc, char** argv) {
 #else
     api = (struct Api){ z42_native_register_static, z42_host_initialize, z42_host_load_bytes, z42_host_resolve_entry,
         z42_host_invoke, z42_host_shutdown, z42_host_last_error, z42_component_register_static, z42_file_write };
-    if (api.reg(Z42_COMPONENT_INTERP, NULL) != Z42_COMPONENT_INVALID_ARGUMENT) return 1;
-    if (api.reg(Z42_COMPONENT_INTERP, z42_interp_init) != Z42_COMPONENT_OK) return 1;
-    if (api.reg(Z42_COMPONENT_INTERP, z42_interp_init) != Z42_COMPONENT_OK) return 1;
-    if (api.reg(Z42_COMPONENT_INTERP, conflicting_factory) != Z42_COMPONENT_ERROR) return 1;
+    (void)conflicting_factory;
 #ifdef Z42_COMPONENT_HAS_JIT
+    if (api.reg(Z42_COMPONENT_JIT, NULL) != Z42_COMPONENT_INVALID_ARGUMENT) return 1;
     if (api.reg(Z42_COMPONENT_JIT, z42_jit_init) != Z42_COMPONENT_OK) return 1;
+    if (api.reg(Z42_COMPONENT_JIT, z42_jit_init) != Z42_COMPONENT_OK) return 1;
+    if (api.reg(Z42_COMPONENT_JIT, conflicting_factory) != Z42_COMPONENT_ERROR) return 1;
 #endif
 #ifdef Z42_COMPONENT_HAS_PROFILER
+    REQUIRE(api.reg(Z42_COMPONENT_PROFILER, NULL) == Z42_COMPONENT_INVALID_ARGUMENT);
     REQUIRE(api.reg(Z42_COMPONENT_PROFILER, z42_profiler_init) == Z42_COMPONENT_OK);
+    REQUIRE(api.reg(Z42_COMPONENT_PROFILER, z42_profiler_init) == Z42_COMPONENT_OK);
+    REQUIRE(api.reg(Z42_COMPONENT_PROFILER, conflicting_factory) == Z42_COMPONENT_ERROR);
 #endif
 #ifdef Z42_COMPONENT_HAS_COMPRESSION
     REQUIRE(api.native("z42_compression", z42_compression_module) == Z42_NATIVE_OK);

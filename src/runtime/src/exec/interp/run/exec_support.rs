@@ -8,7 +8,7 @@ use crate::{
     zpkg::{BranchTargets, Terminator},
     object::{tokens::TypeKeyCell, Value},
 };
-use crate::components::bridge::VmContext;
+use crate::vm::VmContext;
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 
@@ -91,14 +91,14 @@ pub(crate) fn exec_function(ctx: &VmContext, module: &Module, func: &Function, a
 /// receiver; either may sit inside a constructed argument (`Bar<List<T>>()`). Same binding as
 /// the caller's own `o is T` / `typeof(T)` (`type_param_env`). Only called when the site carries
 /// at least one marker (see [`has_forwarded_mta`]), so the common concrete path allocates nothing.
-pub(in crate::interp) fn resolve_forwarded_mta(ctx: &VmContext, caller: &Frame, mta: &[String]) -> Vec<String> {
+pub(in crate::exec::interp) fn resolve_forwarded_mta(ctx: &VmContext, caller: &Frame, mta: &[String]) -> Vec<String> {
     let env = caller.type_param_env();
     mta.iter().map(|s| env.substitute(ctx, s)).collect()
 }
 
 /// Does a call site's `method_type_args` carry type-parameter markers to bind first?
 #[inline]
-pub(in crate::interp) fn has_forwarded_mta(mta: &[String]) -> bool {
+pub(in crate::exec::interp) fn has_forwarded_mta(mta: &[String]) -> bool {
     mta.iter().any(|s| crate::zpkg::index::type_param_markers::has_markers(s))
 }
 
@@ -129,7 +129,7 @@ pub(crate) fn exec_function_with_type_args(
 /// runtime-jit-tiering Phase 1.5.2: mixed-mode divert used as the universal
 /// backstop at `exec_function`, keyed by the function's JIT id (no hashing). Returns `None` (→ interpret) when the
 /// VM has no JIT installed (interp-only run), when an argument is a `Ref` (a stack address
-/// can't cross into native code — see `crate::interp::ops::exec_call::try_native_static_call`; a
+/// can't cross into native code — see `crate::exec::interp::ops::exec_call::try_native_static_call`; a
 /// compiled fn never has ref params anyway, so this is defensive), or when the
 /// function is not compiled yet (or has no JIT id). On a
 /// compiled hit it runs the native code and marshals the result into an
@@ -188,7 +188,7 @@ pub(super) fn try_osr<const DEBUG: bool>(_ctx: &VmContext, _frame: &mut Frame, _
 /// indices — no intermediate `collect_args` `Vec<Value>` alloc, and each arg is
 /// cloned **once** (caller reg → callee reg) instead of twice (caller reg →
 /// args Vec → callee reg). Mirrors the JIT's `JitFrame::new_args_from`
-/// (jit/helpers/call.rs). Used by the non-virtual `Call` path (crate::interp::ops::exec_call::call),
+/// (jit/helpers/call.rs). Used by the non-virtual `Call` path (crate::exec::interp::ops::exec_call::call),
 /// which passes plain register indices with no receiver prepend.
 pub(crate) fn exec_function_from_regs(
     ctx: &VmContext, module: &Module, func: &Function,
@@ -225,7 +225,7 @@ pub(crate) fn exec_function_from_receiver_regs(
 /// Record a managed throw. Read the payload when there are event subscribers.
 pub(super) fn fire_exception_thrown(ctx: &VmContext, module: &crate::metadata::Module, val: &crate::object::Value) {
     ctx.counters().exceptions_thrown.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    crate::diagnostics::emit_exception_thrown(ctx, || exception_class_and_message(ctx, val, module));
+    ctx.emit_exception_thrown(|| exception_class_and_message(ctx, val, module));
 }
 
 /// Record a managed catch with its unwind depth.
@@ -234,9 +234,9 @@ pub(super) fn fire_exception_caught(
     val: &crate::object::Value, frames_unwound: u32,
 ) {
     ctx.counters().exceptions_caught.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    crate::diagnostics::emit_runtime_event(ctx, || {
+    ctx.emit_exception_caught(|| {
         let (class, _) = exception_class_and_message(ctx, val, module);
-        crate::diagnostics::RuntimeEvent::ExceptionCaught { class, frames_unwound }
+        (class, frames_unwound)
     });
 }
 

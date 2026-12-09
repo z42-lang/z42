@@ -1,6 +1,6 @@
 //! Interpreter register adapters for the shared struct value operations.
 use super::Frame;
-use crate::components::bridge::VmContext;
+use crate::vm::VmContext;
 use anyhow::Result;
 use crate::exec::ops::structs::{struct_copy_val, resolve_for_access};
 use crate::exec::ops::object::{struct_field_get_val, struct_field_set_val};

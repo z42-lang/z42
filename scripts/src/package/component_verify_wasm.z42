@@ -21,8 +21,7 @@ int _componentWasmVerify(string root, string pkg, string zbc, string work) {
         int c = _exec(compile); if (c != 0) { return c; }
         Process link = new Process(lld).Arg("-flavor").Arg("wasm").Arg("--no-entry")
             .Arg("--export=input").Arg("--export=run").Arg("--export-memory")
-            .Arg("--allow-undefined").Arg("-z").Arg("stack-size=16777216").Arg(obj)
-            .Arg(Path.Join(native, "libz42_interp.a"));
+            .Arg("--allow-undefined").Arg("-z").Arg("stack-size=16777216").Arg(obj);
         if (compression) { link = link.Arg(Path.Join(native, "libz42_compression.a")); }
         if (profiler) { link = link.Arg(Path.Join(native, "libz42_profiler.a")); }
         link = link.Arg(Path.Join(native, "libz42.a")).Arg("-o").Arg(wasm);

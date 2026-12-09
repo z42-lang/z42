@@ -96,7 +96,7 @@ fn value_semantics_copy_then_mutate_leaves_source_unchanged() {
 /// (prims) + tag@8 (string ref leaf); size 12, one ref leaf at offset 8.
 #[test]
 fn heap_object_inline_struct_field_roundtrips() {
-    use crate::components::bridge::VmContext;
+    use crate::vm::VmContext;
     use crate::object::{NativeData, TypeDesc, TypeDescCold};
     use crate::zpkg::NameIndex;
     use crate::object::tokens::TypeId;
@@ -168,7 +168,7 @@ fn heap_object_inline_struct_field_roundtrips() {
 /// one ref leaf.
 #[test]
 fn struct_array_element_leaf_access_via_handle() {
-    use crate::components::bridge::VmContext;
+    use crate::vm::VmContext;
     use crate::object::{ArrayObj, StructArrayElem, STRUCT_REF_ARC_STRING};
 
     let layout = Arc::new(StructTypeLayout { union_layout: None, embedded_unions: Box::new([]), float_field_ranges: Default::default(),
@@ -222,7 +222,7 @@ fn struct_array_element_leaf_access_via_handle() {
 /// which is why no jit lane caught it. This test is the mode-independent guard.
 #[test]
 fn stack_object_inline_struct_field_roundtrips() {
-    use crate::components::bridge::VmContext;
+    use crate::vm::VmContext;
     use crate::object::{TypeDesc, TypeDescCold};
     use crate::zpkg::NameIndex;
     use crate::object::tokens::TypeId;

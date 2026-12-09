@@ -163,7 +163,7 @@ fn checking_a_real_library_candidate_does_not_open_it() {
 #[test]
 fn component_vm_imports_stay_on_the_consumption_contract() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates");
-    for component in ["z42-interp", "z42-jit"] {
+    for component in ["z42-jit"] {
         let mut directories = vec![root.join(component).join("src")];
         while let Some(directory) = directories.pop() {
             for entry in std::fs::read_dir(directory).unwrap() {
