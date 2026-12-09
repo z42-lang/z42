@@ -2281,14 +2281,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "z42-test-engines"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "z42",
-]
-
-[[package]]
 name = "z42-zpkg"
 version = "0.8.0"
 dependencies = [

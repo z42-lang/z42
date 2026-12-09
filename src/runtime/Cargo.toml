@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "tests/data/component", "tests/data/engine-fixtures", "crates/z42-profiler", "crates/z42-debugger", "crates/z42-jit", "crates/z42-zpkg", "crates/z42-abi", "crates/z42-rs", "crates/z42-macros", "crates/z42-compression", "crates/z42-repl", "crates/z42-crypto"]
+members = [".", "tests/data/component", "crates/z42-profiler", "crates/z42-debugger", "crates/z42-jit", "crates/z42-zpkg", "crates/z42-abi", "crates/z42-rs", "crates/z42-macros", "crates/z42-compression", "crates/z42-repl", "crates/z42-crypto"]
 default-members = [".", "crates/z42-zpkg", "crates/z42-compression"]
 
 [workspace.package]
@@ -220,5 +220,5 @@ strip = "symbols"
 [[example]]
 name = "z42"
 path = "examples/z42.rs"
-crate-type = ["staticlib", "cdylib"]
+crate-type = ["staticlib"]
 required-features = ["static-embedding"]
