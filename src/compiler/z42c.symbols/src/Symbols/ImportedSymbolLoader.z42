@@ -314,6 +314,7 @@ public static partial class ImportedSymbolLoader {
                 var sig = new Z42FuncType(ps, me.ParamCount, ImportedSymbolLoader._resolve(r, me.ReturnType, etps, etpc));
                 sig.ParamsFrom = me.ParamsFrom;
                 ImportedSymbolLoader._fillParamMeta(sig, me.Params, me.ParamCount, me.RefInfoKnown, me.RetIsNullable);   // PR6：跨包默认值/ caller
+                ImportedSymbolLoader._fillAsyncMeta(sig, me.Params, me.ParamCount, me.IsAsync, me.IsPassthroughAsync, me.RetIsAsyncDelegate);
                 if (open) { sig = ImplTargets.NormalizeSignature(sig, classParams, ct); }
                 var sym = new MethodSymbol(me.Name, me.Visibility, sig, me.IsStatic, ct.Name(), false, null);
                 sym.IsSealed = me.IsSealed;   // impl-sealed-semantics-devirt：跨包方法级 sealed（override 强制）
@@ -455,38 +456,9 @@ private static string _fqTrimTypeArgs(string fq) {
         ImportedSymbolLoader._fillConstructedInterfaces(r, ct, cl);
         string[] tps = cl.TypeParams;
         int tpc = cl.TpCount;
-        int i = 0;
-        while (i < cl.FieldCount) {
-            ExportedFieldZ fd = cl.Fields[i];
-            if (!ct.Fields.ContainsKey(fd.Name)) {
-                FieldSymbol fsym = new FieldSymbol(fd.Name, fd.Visibility,
-                    ImportedSymbolLoader._resolve(r, fd.TypeName, tps, tpc), fd.IsStatic, ct.Name());
-                fsym.IsDeprecated = fd.IsDeprecated; fsym.DeprecationMsg = fd.DeprecationMsg;   // add-deprecated-directive：跨包字段级弃用
-                fsym.IsNullable = fd.IsNullable;   // carry-field-null-marks：跨包字段 / 属性的 `?` 标记（缺席 = 不强制）
-                ct.Fields.Put(fd.Name, fsym);
-                // G18-import：实例字段入 OwnField* 有序元数据（TSIG 继承字段展开；static 不入，同本地 _fillClass）。
-                // fix-generic-struct-chain-access：拼写须与本地 `MemberCollector` **同一口径**（`SurfaceTypeName`
-                // 已解析类型 = 短名形式，解析失败才回落原串）。导出元数据里的 `fd.TypeName` 是 FQ
-                // （`Demo.StructTarget.Point`），而 `StructLayout` 按符号表裸名键判「字段是不是 struct」⇒ 照搬 FQ
-                // 会把导入 struct 里的嵌套 struct 字段当成 8B 引用叶子：布局与生产方错位、读写静默错值
-                // （只有嵌套 struct 恰好 8B 时偏移碰巧重合——`struct_cross_pkg` 的 `Point{int,int}` 正是如此）。
-                if (!fd.IsStatic) {
-                    Z42Type storage = fsym.FieldType;
-                    string spelling = fd.TypeName;
-                    if (fd.StorageTypeName != null && fd.StorageTypeName != "") {
-                        spelling = fd.StorageTypeName;
-                        storage = ImportedSymbolLoader._resolve(r, spelling, tps, tpc);
-                        fsym.StorageType = storage;
-                    }
-                    string fsp = (storage is Z42UnknownType || storage is Z42ErrorType)
-                        ? spelling : TypeNameResolver.SurfaceTypeName(storage);
-                    ct.AddOwnField(fd.Name, fsp, fd.Visibility);
-                }
-            }
-            i = i + 1;
-        }
+        ImportedSymbolLoader._fillClassFields(r, ct, cl, tps, tpc);
         ct.Methods.EnsureCapacity(cl.MethodCount);   // perf-strmap：导入方法数已知，一次到位
-        i = 0;
+        int i = 0;
         while (i < cl.MethodCount) {
             ExportedMethodZ m = cl.Methods[i];
             if (!ct.Methods.ContainsKey(m.Name)) {              // bare+arity 键并存，bare first-wins
@@ -499,10 +471,7 @@ private static string _fqTrimTypeArgs(string fq) {
                 var sig = new Z42FuncType(ps, m.ParamCount, ImportedSymbolLoader._resolve(r, m.ReturnType, mtps, mtpc));
                 sig.ParamsFrom = m.ParamsFrom;
                 ImportedSymbolLoader._fillParamMeta(sig, m.Params, m.ParamCount, m.RefInfoKnown, m.RetIsNullable);   // PR6：跨包默认值/ caller（静态+实例主路径）
-                // z42c 既有约定：静态/实例同进 Methods（IsStatic 标真值）——D3
-                // add-type-based-overloads：symbol.Name = 源名（首个 $ 前），RegKey = 完整注册键
-                //   → OverloadsOf(源名) 跨包候选枚举一致（同本地）；调用方决议返回 RegKey 派发。
-                // 同一个 m.Name 原来在本次迭代里被 _dollarAt 算了两遍（这里与下面注册 bare 键处）。
+                ImportedSymbolLoader._fillAsyncMeta(sig, m.Params, m.ParamCount, m.IsAsync, m.IsPassthroughAsync, m.RetIsAsyncDelegate);
                 int srcDol = ImportedSymbolLoader._dollarAt(m.Name);
                 string srcName = (srcDol >= 0) ? m.Name.Substring(0, srcDol) : m.Name;
                 var sym = new MethodSymbol(srcName, m.Visibility, sig, m.IsStatic, ct.Name(), false, null);
@@ -520,6 +489,33 @@ private static string _fqTrimTypeArgs(string fq) {
                 if (srcDol >= 0) {
                     string bare = srcName;
                     if (!ct.Methods.ContainsKey(bare)) { ct.Methods.Put(bare, sym); }
+                }
+            }
+            i = i + 1;
+        }
+    }
+
+    private static void _fillClassFields(ImportedSymbols r, Z42ClassType ct, ExportedClassZ cl, string[] tps, int tpc) {
+        int i = 0;
+        while (i < cl.FieldCount) {
+            ExportedFieldZ fd = cl.Fields[i];
+            if (!ct.Fields.ContainsKey(fd.Name)) {
+                FieldSymbol fsym = new FieldSymbol(fd.Name, fd.Visibility,
+                    ImportedSymbolLoader._resolve(r, fd.TypeName, tps, tpc), fd.IsStatic, ct.Name());
+                fsym.IsDeprecated = fd.IsDeprecated; fsym.DeprecationMsg = fd.DeprecationMsg;
+                fsym.IsNullable = fd.IsNullable;
+                ct.Fields.Put(fd.Name, fsym);
+                if (!fd.IsStatic) {
+                    Z42Type storage = fsym.FieldType;
+                    string spelling = fd.TypeName;
+                    if (fd.StorageTypeName != null && fd.StorageTypeName != "") {
+                        spelling = fd.StorageTypeName;
+                        storage = ImportedSymbolLoader._resolve(r, spelling, tps, tpc);
+                        fsym.StorageType = storage;
+                    }
+                    string fsp = (storage is Z42UnknownType || storage is Z42ErrorType)
+                        ? spelling : TypeNameResolver.SurfaceTypeName(storage);
+                    ct.AddOwnField(fd.Name, fsp, fd.Visibility);
                 }
             }
             i = i + 1;
@@ -557,6 +553,22 @@ private static string _fqTrimTypeArgs(string fq) {
         sig.ParamIsRef = refs; sig.RefInfoKnown = known;
         sig.ParamIsNullable = nulls;
         sig.RetIsNullable = ImportedSymbolLoader._nullableMark(retMarked, sig.Ret);
+    }
+
+    internal static void _fillAsyncMeta(Z42FuncType sig, ExportedParamZ[] pz, int count,
+                                        bool isAsync, bool isPassthrough, bool retIsAsyncDel) {
+        sig.IsAsync = isAsync;
+        sig.IsPassthroughAsync = isPassthrough;
+        int i = 0;
+        while (i < count) {
+            if (pz[i].IsAsyncDelegate && (sig.ParamTypes[i] is Z42FuncType)) {
+                sig.ParamTypes[i] = Z42FuncType.AsAsync(sig.ParamTypes[i] as Z42FuncType);
+            }
+            i = i + 1;
+        }
+        if (retIsAsyncDel && (sig.Ret is Z42FuncType)) {
+            sig.Ret = Z42FuncType.AsAsync(sig.Ret as Z42FuncType);
+        }
     }
 
     // 跨包 `?` 标记位。**唯一来源是哨兵**（`$Nullable` 逐形参 / `$RetNullable` 方法级），

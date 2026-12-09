@@ -118,6 +118,7 @@ public sealed class TypeChecker {
         string name = symbols.FirstAmbiguousBareName(src);   // 含嵌套位置（泛型实参 / 数组元素…）；限定名跳过
         if (name != "") { this.ChkAmbiguousBareName(symbols, name, sp); }
         NullableValueTypes.Check(src, symbols, new string[0], 0, this._diags);   // E0476：值类型写 `?`（struct / enum）
+        SymbolCollector.CheckAsyncTypeExpr(this._diags, symbols.ResolveType(src), src, sp);
     }
 
     // add-bare-name-ambiguity-diagnostic（E0456）：**非限定**短名同时匹配多个可见 ns 里的类型 → 报歧义。
@@ -232,9 +233,21 @@ public sealed class TypeChecker {
 
     public IMethodCallSink MethodCalls;
     public VarDeclStmt _usingResourceDecl;
+    internal bool _inAsyncFn;
+    internal int  _awaitSeq;
+    internal Expr _asyncConsumeTarget;
+    internal int  _asyncConsumeMode;
+    internal int  _asyncConsumeResult;
+    internal int  _shieldSeq;
 
     public TypeChecker(DiagnosticBag diags) {
         this._diags = diags;
+        this._inAsyncFn = false;
+        this._awaitSeq = 0;
+        this._asyncConsumeTarget = null;
+        this._asyncConsumeMode = 0;
+        this._asyncConsumeResult = 0;
+        this._shieldSeq = 0;
         this._loopDepth = 0;
         this._switchDepth = 0;
         this._lambdaActive = false;

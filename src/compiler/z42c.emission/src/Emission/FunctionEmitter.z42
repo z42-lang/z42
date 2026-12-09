@@ -446,6 +446,12 @@ public sealed class FunctionEmitter {
                               "Interp", paramTypes, totalParams, regTypes, this._ctx.RegTagCount,
                               lines, lineCount, localVars, localVars.Length);
         if (this._ctx.RetIsStruct) { lifted.MethodFlags = lifted.MethodFlags | IrGenFacts.MethodFlagSret; }
+        if (ft != null && ft.IsAsync) {
+            IrAttrRef[] la = new IrAttrRef[1];
+            la[0] = new IrAttrRef(IrAsync.Sentinel, "");
+            lifted.Attrs = la;
+            lifted.AttrCount = 1;
+        }
         // 异常表（lambda_try_catch）：lambda 体含 try/catch → 须把子 ctx 的 exc 表附到
         // lifted 函数（镜像 EmitFunction:101-106）。漏此则 lifted 体无 handler → 异常不被捕获。
         if (this._ctx.ExcCount > 0) {
@@ -497,6 +503,12 @@ public sealed class FunctionEmitter {
             fe.SeedLocalFns(this._ctx.LocalFnNames);
             fe.SeedMethodTp(this._ctx.MethodTpNames, this._ctx.MethodTpCount);
             IrFunction f = fe.EmitFunction(lifted, lfn.Decl, lfn.Body, false, false, null, new string[0], 0);
+            if (Mod.Has(lfn.Decl.ModFlags, Mod.Async)) {
+                IrAttrRef[] fa = new IrAttrRef[1];
+                fa[0] = new IrAttrRef(IrAsync.Sentinel, "");
+                f.Attrs = fa;
+                f.AttrCount = 1;
+            }
             this._gen.AddLifted(f);
             return;
         }
@@ -508,6 +520,7 @@ public sealed class FunctionEmitter {
         while (i < md.ParamCount) { pn[i] = md.Params[i].Name; pt[i] = this._symbols.ResolveTypeP(md.Params[i].Type, new string[0], 0); i = i + 1; }
         Z42Type lret = this._symbols.ResolveTypeP(md.RetType, new string[0], 0);
         Z42FuncType ft = new Z42FuncType(pt, md.ParamCount, lret);
+        ft.IsAsync = Mod.Has(md.ModFlags, Mod.Async);
         BoundLambda synth = new BoundLambda(pn, pt, md.ParamCount, true, null, lfn.Body, lfn.Captures, lfn.CaptureCount, ft, lfn.Span);
         var fe2 = new FunctionEmitter(this._symbols, this._gen);
         fe2.SeedMethodTp(this._ctx.MethodTpNames, this._ctx.MethodTpCount);

@@ -22,6 +22,7 @@ public sealed class Z42FuncType : Z42Type {
         this.ParamDefaults = new string[0]; this.ParamCallers = new string[0]; this.ParamNames = new string[0];
         this.ParamIsRef = new bool[0]; this.RefInfoKnown = false;
         this.ParamIsNullable = new bool[0]; this.RetIsNullable = false;
+        this.IsAsync = false; this.IsPassthroughAsync = false;
     }
     // record-ref-in-signature：ref 信息是否**写全了**，由填充点显式置真。
     // 本地方法签名由 AST 填；导入方法签名读取 `$RefSig` 或 `$IfaceRefSig`。
@@ -77,7 +78,17 @@ public sealed class Z42FuncType : Z42Type {
         r.RefInfoKnown = this.RefInfoKnown;
         r.ParamIsNullable = this.ParamIsNullable;
         r.RetIsNullable = this.RetIsNullable;
+        r.IsAsync = this.IsAsync;
+        r.IsPassthroughAsync = this.IsPassthroughAsync;
         return r;
+    }
+
+    public static Z42FuncType AsAsync(Z42FuncType f) {
+        if (f == null || f.IsAsync) { return f; }
+        Z42FuncType c = f.WithTypes(f.ParamTypes, f.ParamCount, f.Ret);
+        c.DeclVis = f.DeclVis; c.DeclFile = f.DeclFile; c.DeclNs = f.DeclNs; c.DeclName = f.DeclName; c.DeclImported = f.DeclImported;
+        c.IsAsync = true;
+        return c;
     }
     // C# TypeToString 镜像（TSIG/SIGS 串字节实证）：void 返回 → "Action[<p,…>]"；否则 "Func<p,…,ret>"（", " 分隔）。
     public override string Name() {
@@ -141,6 +152,7 @@ public sealed class Z42FuncType : Z42Type {
         // 实测既存现场：`closure_l3_loops.z42:58` 今天在**赋值**上下文就报 `Func<int>`→`Func<Int32>`。
         if (other is Z42FuncType) {
             Z42FuncType o = other as Z42FuncType;
+            if (this.IsAsync && !o.IsAsync) { return false; }
             if (this.ParamCount != o.ParamCount) { return false; }
             int i = 0;
             while (i < this.ParamCount) {
@@ -150,12 +162,12 @@ public sealed class Z42FuncType : Z42Type {
             return Z42FuncType._partEq(this.Ret, o.Ret);
         }
         // 双路桥接：imported 委托类型可能退化成同名的 Z42ClassType（`Action` / `Func<int, bool>`），
-        // 与 Conversion._sameBuiltin 的桥接同款——规范名相同即视作同一类型。
-        if (other is Z42ClassType) { return this.CanonName() == other.CanonName(); }
+        // 与 Conversion._sameBuiltin 的桥接同款——规范名相同即视作同一类型（仅同步委托可赋入未标 async 的委托类）。
+        if (other is Z42ClassType) { return !this.IsAsync && this.CanonName() == other.CanonName(); }
         return false;
     }
 
-    // 逐位比较：任一侧 unknown/error 吸收；数组按数组身份比较，函数递归，其他叶子按 Canon。
+    // 逐位比较：任一侧 unknown/error 吸收；数组按数组身份比较，嵌套函数要求效应一致且双向可赋，其他叶子按 Canon。
     private static bool _partEq(Z42Type a, Z42Type b) {
         if (a == null || b == null) { return a == b; }
         if ((a is Z42UnknownType) || (a is Z42ErrorType)) { return true; }
@@ -163,7 +175,13 @@ public sealed class Z42FuncType : Z42Type {
         if ((a is Z42ArrayType) && (b is Z42ArrayType)) {
             return a.IsAssignableTo(b);
         }
-        if ((a is Z42FuncType) && (b is Z42FuncType)) { return a.IsAssignableTo(b); }
+        if ((a is Z42FuncType) && (b is Z42FuncType)) {
+            return (a as Z42FuncType).IsAsync == (b as Z42FuncType).IsAsync
+                && a.IsAssignableTo(b) && b.IsAssignableTo(a);
+        }
         return a.CanonName() == b.CanonName();
     }
+
+    public bool IsAsync;
+    public bool IsPassthroughAsync;
 }

@@ -1,0 +1,217 @@
+// M1a 端到端运行期验证（Interp + Cranelift JIT + Opt.All）：
+// 覆盖直接返回 T/void/struct/泛型、`sync` 桥接与局部遮蔽、`$PassthroughAsync` 高阶效应收窄、
+// 单调同步覆写多态调用、前置泛型重载统一、异步 `using`（正常退出 vs 异常前序 `Cancel()` + 取消屏蔽恢复）、
+// 异步 `foreach`、以及跨 `await` 存活对象在全优化下的生命周期正确性。
+
+public struct Pair {
+    public int A;
+    public int B;
+    public Pair(int a, int b) { this.A = a; this.B = b; }
+}
+
+class Holder {
+    public int V;
+    public Holder(int v) { this.V = v; }
+}
+
+class BoxBase { }
+class Box<T> : BoxBase {
+    public T Value;
+    public Box(T v) { this.Value = v; }
+}
+
+class Combinators {
+    public static T[] Combine<T>(Box<T> a, Box<T> b) { return new T[]{ a.Value, b.Value }; }
+    public static int Combine(BoxBase a, BoxBase b) { return 20; }
+    public static int Combine(params BoxBase[] items) { return items.Length * 100; }
+}
+
+class BaseWorker {
+    public virtual async int Compute(int x) { return x + 10; }
+}
+
+class FastWorker : BaseWorker {
+    public override int Compute(int x) { return x * 10; }
+}
+
+interface IAsyncCleanup {
+    async void Dispose();
+}
+
+class AsyncDisposableProbe : IAsyncCleanup {
+    public static string Log = "";
+    public bool ThrowOnDispose;
+    public AsyncDisposableProbe(bool throwOnDispose) {
+        this.ThrowOnDispose = throwOnDispose;
+    }
+    public void Cancel() {
+        AsyncDisposableProbe.Log = AsyncDisposableProbe.Log + "cancel;";
+    }
+    public async void Dispose() {
+        AsyncDisposableProbe.Log = AsyncDisposableProbe.Log + "dispose;";
+        if (this.ThrowOnDispose) {
+            throw new InvalidOperationException("dispose-boom");
+        }
+    }
+}
+
+class AsyncCounterIter {
+    int _cur;
+    int _max;
+    public static int DisposedCount = 0;
+    public AsyncCounterIter(int max) { this._cur = 0; this._max = max; }
+    public async bool MoveNext() {
+        this._cur = this._cur + 1;
+        return this._cur <= this._max;
+    }
+    public int Current { get { return this._cur; } }
+    public async void Dispose() {
+        AsyncCounterIter.DisposedCount = AsyncCounterIter.DisposedCount + 1;
+    }
+}
+
+class AsyncCounterSeq {
+    int _max;
+    public AsyncCounterSeq(int max) { this._max = max; }
+    public AsyncCounterIter GetEnumerator() { return new AsyncCounterIter(this._max); }
+}
+
+async int AddAsync(int a, int b) { return a + b; }
+
+async void RecordSideEffect(Holder h, int delta) { h.V = h.V + delta; }
+
+async T EchoAsync<T>(T value) { return value; }
+
+async int ApplyAsync(int x, async (int) -> int fn) {
+    return await fn(x);
+}
+
+async int HoldAcrossAwait(Holder h) {
+    int step = await AddAsync(h.V, 5);
+    return h.V + step;
+}
+
+async int RunDirectAndGeneric() {
+    Holder side = new Holder(1);
+    await RecordSideEffect(side, 4);
+    Pair p = await EchoAsync<Pair>(new Pair(side.V, 7));
+    string s = await EchoAsync<string>("ok");
+    Assert.Equal("ok", s);
+
+    int sum = 0;
+    int i = 0;
+    while (i < 4) {
+        Holder live = new Holder(i + 1);
+        int r = await HoldAcrossAwait(live);
+        sum = sum + r + live.V;
+        i = i + 1;
+    }
+    // i=0: live=1, r=1+6=7 -> +8 (8)
+    // i=1: live=2, r=2+7=9 -> +11 (19)
+    // i=2: live=3, r=3+8=11 -> +14 (33)
+    // i=3: live=4, r=4+9=13 -> +17 (50)
+    Assert.Equal(50, sum);
+    return p.A + p.B;
+}
+
+async int RunUsingNormal() {
+    AsyncDisposableProbe.Log = "";
+    using var r = new AsyncDisposableProbe(false);
+    int v = await AddAsync(3, 4);
+    return v;
+}
+
+async int RunUsingFault() {
+    AsyncDisposableProbe.Log = "";
+    using var r = new AsyncDisposableProbe(false);
+    int v = await AddAsync(1, 2);
+    if (v == 3) {
+        throw new InvalidOperationException("body-fault");
+    }
+    return v;
+}
+
+async void RunUsingDisposeThrows() {
+    AsyncDisposableProbe.Log = "";
+    using var r = new AsyncDisposableProbe(true);
+    await AddAsync(1, 1);
+}
+
+async int RunAsyncForeach() {
+    AsyncCounterIter.DisposedCount = 0;
+    int sum = 0;
+    foreach (int x in new AsyncCounterSeq(4)) {
+        sum = sum + x;
+    }
+    foreach (int y in new AsyncCounterSeq(5)) {
+        if (y == 3) { break; }
+        sum = sum + y;
+    }
+    Assert.Equal(2, AsyncCounterIter.DisposedCount);
+    return sum;
+}
+
+void Main() {
+    // 1. 直接返回、struct/泛型解包与跨 await 堆存活
+    Assert.Equal(12, sync RunDirectAndGeneric());
+    Assert.Equal(9, sync(AddAsync(4, 5)));
+
+    // 2. 局部变量名 `sync` 与前缀运算符消歧
+    {
+        int sync = 33;
+        Assert.Equal(34, sync + 1);
+    }
+
+    // 3. `$PassthroughAsync` 调用点收窄（同步调用无需 sync/await）与异步实参路径
+    Assert.Equal(21, ApplyAsync(7, v => v * 3));
+    Assert.Equal(19, sync ApplyAsync(7, async v => await AddAsync(v, 12)));
+
+    // 4. 单调效应收窄覆写（多态异步契约 vs 具体子类同步直调）
+    BaseWorker polyA = new BaseWorker();
+    BaseWorker polyB = new FastWorker();
+    FastWorker fast = new FastWorker();
+    Assert.Equal(16, sync polyA.Compute(6));
+    Assert.Equal(60, sync polyB.Compute(6));
+    Assert.Equal(60, fast.Compute(6));
+
+    // 5. 前置泛型重载统一与非泛型 / params 回退
+    int[] homo = Combinators.Combine(new Box<int>(11), new Box<int>(22));
+    Assert.Equal(33, homo[0] + homo[1]);
+    Assert.Equal(20, Combinators.Combine(new Box<int>(1), new Box<string>("x")));
+    Assert.Equal(300, Combinators.Combine(new Box<int>(1), new Box<string>("x"), new Box<int>(2)));
+
+    // 6. 异步 using：正常退出只调 Dispose，不调 Cancel
+    Assert.Equal(7, sync RunUsingNormal());
+    Assert.Equal("dispose;", AsyncDisposableProbe.Log);
+
+    // 7. 异步 using：try 体抛异常 → 先调 Cancel()，再调屏蔽态 Dispose()，再重抛原异常
+    bool caughtFault = false;
+    try {
+        sync RunUsingFault();
+    } catch (InvalidOperationException ex) {
+        caughtFault = ex.Message == "body-fault";
+    }
+    Assert.Equal(true, caughtFault);
+    Assert.Equal("cancel;dispose;", AsyncDisposableProbe.Log);
+
+    // 8. 异步 using：Dispose() 自身抛异常也正常恢复取消屏蔽并传播异常
+    bool caughtDispose = false;
+    try {
+        sync RunUsingDisposeThrows();
+    } catch (InvalidOperationException ex) {
+        caughtDispose = ex.Message == "dispose-boom";
+    }
+    Assert.Equal(true, caughtDispose);
+    Assert.Equal("dispose;", AsyncDisposableProbe.Log);
+
+    // 9. 异步 foreach（含正常结束与 break 提前退出的 Dispose）
+    Assert.Equal(13, sync RunAsyncForeach());
+
+    // 10. try 块内异步局部函数与语句位裸 sync 调用
+    try {
+        async int LocalAsync(int z) { return await AddAsync(z, 5); }
+        Assert.Equal(15, sync LocalAsync(10));
+    } catch {
+        Assert.Equal(true, false);
+    }
+}

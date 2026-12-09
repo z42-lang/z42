@@ -51,6 +51,27 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 args,
                 builtin_id,
             } => {
+                let name_str = unsafe { name.as_str() };
+                let args_slice = unsafe { args.as_slice() };
+                if (name_str == "__async_suspend" || name_str == "__sync_await")
+                    && args_slice.len() == 1
+                {
+                    let src = args_slice[0];
+                    if dst != src {
+                        if is_drop_free_primitive(self.reg_types, dst)
+                            && is_drop_free_primitive(self.reg_types, src)
+                        {
+                            emit_primitive_copy(self.builder, self.regs_base, dst, src);
+                        } else {
+                            let d = self.ri(dst);
+                            let s = self.ri(src);
+                            self.builder
+                                .ins()
+                                .call(self.hr_copy, &[self.frame_val, self.ctx_val, d, s]);
+                        }
+                    }
+                    return Ok(());
+                }
                 let d = self.ri(dst);
                 let (np, nl) = self.span_val(name);
                 let (ap, al) = self.reg_span_val(args);

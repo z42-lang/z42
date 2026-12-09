@@ -245,6 +245,10 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 | E0511 | union 载荷形成无限大小的内联值环，或布局超过可表示的字节数 | ✅ StubCollector.Union.z42 | `union Tree { Empty, Child(Tree) }` |
 | E0512 | `[MustDispose]` 标注形态或目标不合法：贴在 `class` / `struct` 以外的声明（方法 / 字段 / 属性 / 形参 / `interface` / `enum` / `delegate`）上、传入了实参或类型实参、或同一声明重复贴了多个 `[MustDispose]` | ✅ `DeclEnforcer.MustDispose.z42`（常量 `MustDisposeMalformed`） | `[MustDispose] void F() { }`、`[MustDispose("x")] class G { }` |
 | E0513 | `[MustDispose]` 值未由 `using` 语句直接接管或发生逃逸：表达式结果被裸丢弃、赋给非 `using` 局部变量或模式变量、对 `using` 变量重新赋值、存入字段 / 属性 / 索引器 / 数组 / 元组 / 泛型类型实参、作为方法 / 委托 / 局部函数形参或调用实参传递、向上转型擦除为 `object` 或接口（如 `IDisposable`）、在未绑定进 `using` 的临时表达式上直接访问成员、被 lambda / 局部函数 / 方法组捕获、或从函数中 `return` 已受 `using` 管辖的局部变量或 `this`（工厂方法直接 `return new Guard(...)` 或转发新构造实例合法） | ✅ `MustDisposeCheck.z42`、`MemberCollector.z42`、`SymbolCollector.z42`、`TypeChecker.z42`、`StmtBinder.z42`、`AssignTyper.z42`、`ExprTyper.z42`、`ExprTyper.Funcref.z42`、`TypeOpTyper.z42`、`MemberResolver.z42`、`MemberResolver.Generic.z42`（常量 `MustDisposeViolation`） | `var g = MakeGuard();`、`MakeGuard();`、`using IDisposable d = MakeGuard();` |
+| E0514 | 未消费的 `async` 调用：效应为 `async` 的方法、自由函数、局部函数或 `async` 委托调用（含 `async void`）未被紧邻的 `await` 或 `sync` 消费 | ✅ `AsyncSemantics.z42`（常量 `AsyncUnconsumed`） | `FetchAsync();`、`await OuterAsync(InnerAsync());` |
+| E0515 | 非法的 `await` 上下文或目标：在非 `async` 函数 / lambda / 局部函数 / 访问器内使用 `await`（含隐式触发 `await` 的异步 `using` / `foreach`），或对既非 `async` 调用也非 `Task` 句柄的同步表达式写 `await` | ✅ `AsyncSemantics.z42`（常量 `AwaitOutsideAsync`） | `int F() { return await GetAsync(); }`、`await 42` |
+| E0516 | 非法的 `sync` 桥接上下文或目标：在 `async` 函数内使用 `sync`（应改用 `await`），或对既非 `async` 调用也非 `Task` 句柄的同步表达式使用 `sync` | ✅ `AsyncSemantics.z42`（常量 `SyncInsideAsync`） | `async int F() { return sync GetAsync(); }`、`sync 42` |
+| E0517 | 非法的 `async` 声明签名或交互：在类型 / 字段 / 属性 / 索引器 / 构造器 / 运算符上标 `async`、把非委托类型写成 `async T`、声明仅 `async` 不同的同签名重载、违反单调效应收窄（用 `async` 覆写同步基方法或已收窄为同步的祖先方法）、在 `async` 函数或委托上声明 `ref` 形参、让 `ref` 实参跨越同一调用内的 `await` 挂起点、或对 `async` 委托使用 `+` / `+=` / `Multicast*` 多播 | ✅ `StubCollector.z42`、`MemberCollector.z42`、`SymbolCollector.z42`、`InheritanceResolver.IfaceChecks.z42`、`DeclBinder.z42`、`ExprTyper.z42`、`AsyncSemantics.z42`（常量 `AsyncSignatureInvalid`） | `async C() { }`、`async void F(ref int x)`、`f += g`（`f` 为 `async Action`） |
 
 ### `[Forward]` 转发生成（⚠️ 常量名与实际发射不符，以本表为准）
 
@@ -403,6 +407,7 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 | W0612 | ❌ 已退役：原「`[plugins]` 的**源码 path** 形态（单个 `.z42` / 无清单源目录）已被源集条目取代」观察期 warning。同上：形态删除、解析点硬错；编号不复用（占号常量 `RetiredPluginsSourcePath`） | ❌ | — |
 | W0700 | `switch` 不穷尽：对 `bool` / `enum` / 封闭类型做 `switch` 时漏了分支，且没有 `default` | ✅ ExhaustCheck.z42（`_report` / `_reportClosedHierarchy`） | `switch (b) { case true: ... }`，`b` 是 `bool` |
 | W0701 | 解构声明的绑定名遮蔽了当前类的字段 / 属性：`(A, B) = (a, b);`（花括号体里）声明的是两个**新局部**，随即离开作用域，一个成员都没动。局部遮蔽字段本身合法，单看语法挑不出毛病——只能靠「遮蔽了同名成员」这个信号拦。仅在有 `this` 的上下文里查。表达式位置的同一写法由 **E0482** 直接报错 | ✅ `StmtBinder.z42`（发 `DiagnosticCodes.DeconstructShadowsMember`） | `class C { int A; void M(int a) { (A, _) = (a, 0); } }` |
+| W0702 | 对已静态收窄为同步的调用写冗余 `await`：目标为 `$PassthroughAsync` 高阶函数且本次传入的全部 `async` 委托实参均为静态同步，或接收者的静态类型为已将基类 / 接口 `async` 方法单调收窄为同步覆写的派生类。调用直接按同步快路径求值，无需 `await` | ✅ `AsyncSemantics.z42`（常量 `RedundantAwait`） | `await list.Map(x => x + 1)`、`await memStream.Read(buf)` |
 | W0801 | 孤立的 doc 注释块：`///` / `//!` 后面没有声明认领它（方法体里的 `///`、文件中段的 `//!`、悬空块） | ✅ `DocLint.z42`（`xtask check doc-lints`） | 方法体里写 `/// 说明` |
 | W0802 | `@param` / `@typeparam` 的名字不在声明的签名里 | ✅ `DocLint.z42` | `/// @param y …` 而 `F(int x)` |
 | W0803 | 文档链接 [`Sym`] 或 `@throws` 类型无法解析 | ⚠️ 零发射点：需要语义信息，归编译器 DocChecker pass（后续 PR） | — |

@@ -58,6 +58,15 @@ public sealed partial class ClassDescBuilder {
             NamedType nt = te as NamedType;
             return this._typeSourceName(nt, scope);
         }
+        if (te is FuncTypeExpr) {
+            SymbolTable st = this._scope();
+            if (st != null) {
+                string[] tps = scope != null ? scope.Names : new string[0];
+                int tpc = scope != null ? scope.Count : 0;
+                Z42Type resolved = st.ResolveTypeP(te, tps, tpc);
+                if (resolved is Z42FuncType) { return SigTypeNames.Func(resolved as Z42FuncType); }
+            }
+        }
         return "unknown";
     }
 
@@ -628,6 +637,7 @@ public sealed partial class ClassDescBuilder {
                 buf.Add(imd.Name, this._typeFieldName(imd.RetType, scope), imd.ParamCount, st);
                 signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, IrIfaceNullable.RetSlot, imd.RetType);
                 signatureAttrs = ClassDescBuilder._ifaceRefAttrs(signatureAttrs, buf.count - 1, imd);
+                signatureAttrs = this._ifaceAsyncAttrs(signatureAttrs, buf.count - 1, imd);
                 signatureAttrs = this._ifaceGenericAttrs(signatureAttrs, buf.count - 1, imd);
                 int pj = 0;
                 while (pj < imd.ParamCount) {
@@ -640,11 +650,13 @@ public sealed partial class ClassDescBuilder {
                 if (ipd.HasGet) {
                     buf.Add("get_" + ipd.Name, this._typeFieldName(ipd.Type, c.TypeParams), 0, pst);
                     signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, IrIfaceNullable.RetSlot, ipd.Type);
+                    signatureAttrs = this._ifaceAsyncTypeSlot(signatureAttrs, buf.count - 1, IrAsync.RetSlot, ipd.Type);
                 }
                 if (ipd.HasSet) {
                     buf.Add("set_" + ipd.Name, "void", 1, pst); buf.AddPt(this._typeFieldName(ipd.Type, c.TypeParams));
                     // setter 的 value 参承载属性类型 ⇒ 标记落在**形参 0**（返回位是 void）。
                     signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, "0", ipd.Type);
+                    signatureAttrs = this._ifaceAsyncTypeSlot(signatureAttrs, buf.count - 1, "0", ipd.Type);
                 }
             } else if (imem is IndexerDecl) {
                 IndexerDecl iid = imem as IndexerDecl;

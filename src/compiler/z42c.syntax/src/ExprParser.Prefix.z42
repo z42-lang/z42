@@ -230,6 +230,21 @@ public sealed partial class ExprParser {
             this._p._advance();       // 只吞 `!`；`(` 交给 postfix 循环建 CallExpr
             return new IdentExpr("$macro:" + t.Text, t.Span);
         }
+        // 上下文前缀操作符 `sync expr`：`sync` 保持普通 Identifier token（不破坏 `var sync = ...; sync.Set(...)`）。
+        // 仅当紧随无歧义操作数起始 token 时按一元前缀解析；`sync(expr)` 保持 CallExpr 交由语义层在无同名符号时桥接。
+        if (t.Text == "sync" && ExprParser._isSyncOperandStart(this._p, this._p._peek().Kind)) {
+            return new UnaryExpr("sync", this._parseExpr(ParseTable.UnaryBp()), t.Span);
+        }
         return new IdentExpr(t.Text, t.Span);
+    }
+
+    private static bool _isSyncOperandStart(Parser p, int k) {
+        if (k == TokenKind.Identifier || p._isTypeKeyword(k)) { return true; }
+        if (k == TokenKind.New || k == TokenKind.Default || k == TokenKind.Await) { return true; }
+        if (k == TokenKind.Typeof || k == TokenKind.Methodof || k == TokenKind.Fieldof || k == TokenKind.Propertyof) { return true; }
+        if (k == TokenKind.IntLiteral || k == TokenKind.FloatLiteral || k == TokenKind.CharLiteral) { return true; }
+        if (k == TokenKind.StringLiteral || k == TokenKind.RawStringLiteral || k == TokenKind.InterpolatedStringLiteral) { return true; }
+        if (k == TokenKind.True || k == TokenKind.False || k == TokenKind.Null) { return true; }
+        return false;
     }
 }

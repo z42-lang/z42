@@ -196,6 +196,7 @@ public sealed class MethodDecl : Decl {
                                        // 由 parser 从 mods 派生（post-construction，镜像 RegKey）；默认 false → 现有方法不变。
     // 源码具名方法、显式构造器与顶层函数的标识符；合成成员与运算符无此标识符。
     public Span NameSpan;
+    public bool IsPassthroughAsync;
     public MethodDecl(string mods, bool isFree, bool isCtor, TypeExpr retType, string name,
                       TypeParamList typeParams, WhereClause[] wheres, int whereCount,
                       Param[] ps, int pc, bool hasBody, Stmt body, Expr[] baseArgs, int baseArgCount,
@@ -208,6 +209,7 @@ public sealed class MethodDecl : Decl {
         this.IsPartial = false;
         this.HasCtorInit = false;
         this.IsSynthesized = false;
+        this.IsPassthroughAsync = false;
     }
     public override string Dump() {
         string head = this.IsCtor ? "ctor" : (this.IsFree ? "func" : "method");

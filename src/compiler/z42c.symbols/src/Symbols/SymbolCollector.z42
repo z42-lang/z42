@@ -394,6 +394,7 @@ public sealed class SymbolCollector {
         // 挂在 collector 而不是 IrDump.BuildPackageCus：collector 的 Diags 被两条路都合并，
         // 且 E0485 要跨 CU 计数、必须在 per-file 并行段之前。
         ModuleInitScan.CheckPackage(cus, cuCount, this.Diags);
+        PassthroughAsyncInfer.Run(table, cus, cuCount);
         return table;
     }
 
@@ -589,11 +590,30 @@ public sealed class SymbolCollector {
         }   // enforce-class-access：方法返回类型引用 + E0456（ctor RetType 是占位空名，跳过）
         if (md.IsCtor) { ret = new Z42VoidType(); }   // 构造器返回 void（RetType 是占位空名）
         var sig = new Z42FuncType(ps, md.ParamCount, ret);
+        bool isAsync = Mod.Has(md.ModFlags, Mod.Async);
+        if (isAsync) {
+            if (md.IsCtor) {
+                this.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "constructors cannot be declared `async`", md.Span);
+                isAsync = false;
+            } else if (md.Name.StartsWith("op_")) {
+                this.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "operators cannot be declared `async`", md.Span);
+                isAsync = false;
+            }
+        }
+        sig.IsAsync = isAsync;
         // simplify-ref-parameters：把 AST 的 `ref` 标记搬进签名。此前 `Param.IsRef` 只到 caller 侧
         // 的 load_local_addr 就断了，语义层拿不到 ⇒ 调用点漏写 `ref` 无从判定（写入静默丢失）。
         bool[] refs = new bool[md.ParamCount];
         int rk = 0;
-        while (rk < md.ParamCount) { refs[rk] = md.Params[rk].IsRef; rk = rk + 1; }
+        while (rk < md.ParamCount) {
+            refs[rk] = md.Params[rk].IsRef;
+            if (isAsync && refs[rk]) {
+                this.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                    "`async` function `" + md.Name + "` cannot declare `ref` parameter `" + md.Params[rk].Name + "`",
+                    md.Params[rk].Span);
+            }
+            rk = rk + 1;
+        }
         sig.ParamIsRef = refs; sig.RefInfoKnown = true;   // 本地签名从 AST 填，恒可信
         // define-null-check-marks：`?` 标记。AST 里 `NullableType` 还在（ResolveTypeP 对引用类型
         // 把它擦成 inner），故从 **AST** 取而不是从解析后的类型取。
@@ -645,6 +665,7 @@ public sealed class SymbolCollector {
     // `table` 必须是**带作用域的 per-CU 视图**（_passMembers 顶部建），否则 ScopeNs/ScopeUsings 为空、
     // 判据恒返回 false —— 那就成了「装了个从不响的门」。
     internal void _chkTypeRefT(Z42Type t, TypeExpr te, string cls, SymbolTable table, Span sp) {
+        SymbolCollector.CheckAsyncTypeExpr(this.Diags, t, te, sp);
         TypeRefAccess.CheckTypeRef(t, cls, table.ScopeNs, table, this.Diags, sp);   // access-top-scope：curNs=本 CU 作用域 ns（顶层 protected 判定）
         this._chkTypeRefPkg(t, table, sp);   // report-crosspkg-duplicate-type：E0601 / E0606（声明位）
         string name = table.FirstAmbiguousBareName(te);   // 含嵌套位置（`List<Widget>` / `Widget[]`）；限定名跳过
@@ -657,6 +678,36 @@ public sealed class SymbolCollector {
     // 只看**解析结果的 FQN**（重复的是 FQN 本身，写全限定名一样分不开）；与 E0456（看源码写法）不同。
     internal void _chkTypeRefPkg(Z42Type t, SymbolTable table, Span sp) {
         table.ReportTypeOrigin(SymbolCollector.PkgCheckFqn(t), this.Diags, sp);
+    }
+
+    public static void CheckAsyncTypeExpr(DiagnosticBag diags, Z42Type t, TypeExpr te, Span sp) {
+        if (te == null || diags == null) { return; }
+        if (te is NullableType) { SymbolCollector.CheckAsyncTypeExpr(diags, t, (te as NullableType).Inner, sp); return; }
+        if (te is ArrayType && t is Z42ArrayType) {
+            SymbolCollector.CheckAsyncTypeExpr(diags, (t as Z42ArrayType).Elem, (te as ArrayType).Elem, sp);
+            return;
+        }
+        if (te is NamedType) {
+            NamedType nt = te as NamedType;
+            if (nt.IsAsync && t != null && !(t is Z42FuncType) && !(t is Z42UnknownType) && !(t is Z42ErrorType)) {
+                diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                    "`async` type modifier is only valid on delegate or function types, got `" + Z42Type.DiagName(t) + "`", nt.Span);
+            }
+            if (t is Z42InstantiatedType) {
+                Z42InstantiatedType it = t as Z42InstantiatedType;
+                bool isMulti = it.Def != null && it.Def.Name().StartsWith("Multicast");
+                int i = 0;
+                while (i < nt.ArgCount && i < it.ArgCount) {
+                    if (isMulti && (it.TypeArgs[i] is Z42FuncType) && (it.TypeArgs[i] as Z42FuncType).IsAsync) {
+                        diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                            "multicast type `" + it.Def.Name() + "` cannot use `async` delegate handler `" + Z42Type.DiagName(it.TypeArgs[i]) + "` — use `Channel<T>` for async event streams",
+                            nt.Args[i].Span);
+                    }
+                    SymbolCollector.CheckAsyncTypeExpr(diags, it.TypeArgs[i], nt.Args[i], nt.Args[i].Span);
+                    i = i + 1;
+                }
+            }
+        }
     }
 
     // 取一个类型引用的 FQN（类 / 泛型实例化的定义类 / 接口）；其余（型参、基元、数组…）返回 ""。

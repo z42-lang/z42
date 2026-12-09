@@ -1,0 +1,196 @@
+// M1a 异步 IR 发射与优化器挂起屏障单测：
+//   1. `Call`/`VCall`/`CallIndirect`（pc）与 `__async_suspend`/`__sync_await`（pc+1）严格紧邻
+//      （含泛型值 struct 返回拆箱场景）；
+//   2. `$PassthroughAsync` 收窄调用点零挂起 builtin；
+//   3. `using` 异步 `Dispose()` 的 `FaultPreFinally` `Cancel()` 仅落异常分支，且 `Dispose()` 包裹取消屏蔽；
+//   4. `Opt.All` 下跨 `await` 存活对象（含跨过程形参摘要）禁栈分配，循环内含挂起禁 `IrLoopAllocReuse`，
+//      快速路径 `async` 函数不内联、不被 CSE 消重。
+namespace Z42cSemanticsCodegenTests;
+
+using Z42.IR;
+using Z42.Optimization;
+using Z42.Emission;
+using Std.Harness;
+
+IrFunction _findIrFunc(IrModule m, string name) {
+    int i = 0;
+    while (i < m.FuncCount) {
+        if (m.Functions[i].Name == name) { return m.Functions[i]; }
+        i = i + 1;
+    }
+    return null;
+}
+
+bool _hasAdjacentCallBuiltin(IrFunction f, string builtinName) {
+    int bi = 0;
+    while (bi < f.BlockCount) {
+        IrBlock blk = f.Blocks[bi];
+        int ii = 0;
+        while (ii + 1 < blk.InstrCount) {
+            IrInstr a = blk.Instrs[ii];
+            IrInstr b = blk.Instrs[ii + 1];
+            bool isCall = (a is CallInstr) || (a is VCallInstr) || (a is CallIndirectInstr);
+            if (isCall && (b is BuiltinInstr) && (b as BuiltinInstr).Name == builtinName) {
+                return true;
+            }
+            ii = ii + 1;
+        }
+        bi = bi + 1;
+    }
+    return false;
+}
+
+int _countBuiltin(IrFunction f, string builtinName) {
+    int c = 0;
+    int bi = 0;
+    while (bi < f.BlockCount) {
+        IrBlock blk = f.Blocks[bi];
+        int ii = 0;
+        while (ii < blk.InstrCount) {
+            if ((blk.Instrs[ii] is BuiltinInstr) && (blk.Instrs[ii] as BuiltinInstr).Name == builtinName) {
+                c = c + 1;
+            }
+            ii = ii + 1;
+        }
+        bi = bi + 1;
+    }
+    return c;
+}
+
+[Test]
+void test_call_and_suspend_strictly_adjacent_including_generic_struct_unbox() {
+    string src = "public struct Pair { public int A; public int B; public Pair(int a, int b) { this.A = a; this.B = b; } }\n"
+        + "async T Echo<T>(T v) { return v; }\n"
+        + "async int UseAwait() {\n"
+        + "    Pair p = await Echo<Pair>(new Pair(1, 2));\n"
+        + "    return p.A + p.B;\n"
+        + "}\n"
+        + "int UseSync() {\n"
+        + "    Pair p = sync Echo<Pair>(new Pair(3, 4));\n"
+        + "    return p.A + p.B;\n"
+        + "}\n";
+    IrModule m = IrDump.BuildModuleDOpt(src, "<input>", null, null, Opt.All).Module;
+    IrFunction fAwait = _findIrFunc(m, "UseAwait");
+    IrFunction fSync = _findIrFunc(m, "UseSync");
+    Assert.Equal(true, fAwait != null && _hasAdjacentCallBuiltin(fAwait, "__async_suspend"));
+    Assert.Equal(true, fSync != null && _hasAdjacentCallBuiltin(fSync, "__sync_await"));
+}
+
+[Test]
+void test_passthrough_narrowed_call_emits_no_suspend_builtin() {
+    string src = "async int Map(int x, async (int) -> int fn) { return await fn(x); }\n"
+        + "int Caller() { return Map(10, v => v + 1); }\n";
+    IrModule m = IrDump.BuildModuleDOpt(src, "<input>", null, null, Opt.All).Module;
+    IrFunction f = _findIrFunc(m, "Caller");
+    Assert.Equal(true, f != null);
+    Assert.Equal(0, _countBuiltin(f, "__async_suspend"));
+    Assert.Equal(0, _countBuiltin(f, "__sync_await"));
+}
+
+[Test]
+void test_async_using_emits_fault_cancel_and_cancel_shield() {
+    string src = "class Res {\n"
+        + "    public void Cancel() { }\n"
+        + "    public async void Dispose() { }\n"
+        + "}\n"
+        + "async int Work() {\n"
+        + "    using var r = new Res();\n"
+        + "    return 7;\n"
+        + "}\n";
+    string dump = IrDump.DumpFunc(src, "Work");
+    Assert.Equal(true, dump.Contains("__cancel_shield_enter"));
+    Assert.Equal(true, dump.Contains("__cancel_shield_exit"));
+    Assert.Equal(true, dump.Contains("Cancel"));
+    Assert.Equal(true, dump.Contains("__async_suspend"));
+}
+
+[Test]
+void test_escape_analysis_prevents_stack_alloc_across_await_and_interprocedurally() {
+    string src = "class Box { public int V; public Box(int v) { this.V = v; } }\n"
+        + "async int Tick(int x) { return x + 1; }\n"
+        + "async int LiveAcross() {\n"
+        + "    Box live = new Box(10);\n"
+        + "    int t = await Tick(1);\n"
+        + "    return live.V + t;\n"
+        + "}\n"
+        + "async int DeadBefore() {\n"
+        + "    Box dead = new Box(20);\n"
+        + "    int v = dead.V;\n"
+        + "    int t = await Tick(v);\n"
+        + "    return t;\n"
+        + "}\n"
+        + "async int CalleeHoldsParamAcrossAwait(Box b) {\n"
+        + "    int t = await Tick(1);\n"
+        + "    return b.V + t;\n"
+        + "}\n"
+        + "async int CallerPassesToSuspendingCallee() {\n"
+        + "    Box arg = new Box(30);\n"
+        + "    return await CalleeHoldsParamAcrossAwait(arg);\n"
+        + "}\n";
+    IrModule m = IrDump.BuildModuleDOpt(src, "<input>", null, null, Opt.All).Module;
+
+    IrFunction fLive = _findIrFunc(m, "LiveAcross");
+    IrFunction fDead = _findIrFunc(m, "DeadBefore");
+    IrFunction fCaller = _findIrFunc(m, "CallerPassesToSuspendingCallee");
+    Assert.Equal(true, fLive != null && fDead != null && fCaller != null);
+
+    Assert.Equal(false, _firstObjNewStackAlloc(fLive));
+    Assert.Equal(true, _firstObjNewStackAlloc(fDead));
+    Assert.Equal(false, _firstObjNewStackAlloc(fCaller));
+}
+
+bool _firstObjNewStackAlloc(IrFunction f) {
+    int bi = 0;
+    while (bi < f.BlockCount) {
+        IrBlock blk = f.Blocks[bi];
+        int ii = 0;
+        while (ii < blk.InstrCount) {
+            if (blk.Instrs[ii] is ObjNewInstr) {
+                return (blk.Instrs[ii] as ObjNewInstr).StackAlloc;
+            }
+            ii = ii + 1;
+        }
+        bi = bi + 1;
+    }
+    return false;
+}
+
+[Test]
+void test_fast_path_async_function_is_not_inlined_or_cse_collapsed_and_loop_reuse_disabled() {
+    string src = "class Node { public int X; public Node(int x) { this.X = x; } }\n"
+        + "async int FastStep(int x) { return x + 1; }\n"
+        + "async int TwoAwaits() {\n"
+        + "    int a = await FastStep(5);\n"
+        + "    int b = await FastStep(5);\n"
+        + "    return a + b;\n"
+        + "}\n"
+        + "async int LoopAwait(int n) {\n"
+        + "    int s = 0;\n"
+        + "    int i = 0;\n"
+        + "    while (i < n) {\n"
+        + "        Node nd = new Node(i);\n"
+        + "        int t = await FastStep(i);\n"
+        + "        s = s + nd.X + t;\n"
+        + "        i = i + 1;\n"
+        + "    }\n"
+        + "    return s;\n"
+        + "}\n";
+    IrModule m = IrDump.BuildModuleDOpt(src, "<input>", null, null, Opt.All).Module;
+    IrFunction fTwo = _findIrFunc(m, "TwoAwaits");
+    Assert.Equal(true, fTwo != null);
+    Assert.Equal(2, _countBuiltin(fTwo, "__async_suspend"));
+
+    // 循环内含挂起屏障：IrLoopAllocReuse 不得把 obj_new 提到 entry pre-header。
+    IrFunction fLoop = _findIrFunc(m, "LoopAwait");
+    Assert.Equal(true, fLoop != null);
+    Assert.Equal(false, _blockHasObjNew(fLoop.Blocks[0]));
+}
+
+bool _blockHasObjNew(IrBlock blk) {
+    int i = 0;
+    while (i < blk.InstrCount) {
+        if (blk.Instrs[i] is ObjNewInstr) { return true; }
+        i = i + 1;
+    }
+    return false;
+}

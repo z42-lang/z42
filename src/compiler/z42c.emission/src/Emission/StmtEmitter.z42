@@ -410,6 +410,7 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
     internal void _emitBlockChildren(BoundStmt body) {
         if (body is BoundBlock) {
             BoundBlock bb = body as BoundBlock;
+            this._fe._registerLocalFns(bb.Stmts, bb.Count);
             int i = 0;
             while (i < bb.Count) {
                 if (this._fe._ctx.Ended) { return; }
@@ -510,15 +511,7 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
         if (t.HasFinally) { this._popFinally(); }   // finally 体副本发射前弹出（副本不含自身）
         // 无 catch 有 finally → 合成 catch-all "*" + rethrow（镜像 C#）
         if (t.CatchCount == 0 && t.HasFinally) {
-            TypedReg allReg = this._fe._ctx.Alloc(IrType.Ref);
-            string catchAllL = this._fe._ctx.Fresh("catch_finally");
-            string rethrowL = this._fe._ctx.Fresh("rethrow");
-            this._fe._ctx.AddExc(new IrExcEntry(tryStartL, tryEndL, catchAllL, true, "*", allReg));
-            this._fe._ctx.StartBlock(catchAllL);
-            this._emitBlockChildren(t.Finally);
-            if (!this._fe._ctx.Ended) { this._fe._ctx.EndBlock(new BrTerm(rethrowL)); }
-            this._fe._ctx.StartBlock(rethrowL);
-            this._fe._ctx.EndBlock(new ThrowTerm(allReg));
+            this._emitSyntheticCatchFinally(t, tryStartL, tryEndL);
         }
         if (t.HasFinally) {
             this._fe._ctx.StartBlock(finallyL);
@@ -526,6 +519,19 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
             if (!this._fe._ctx.Ended) { this._fe._ctx.EndBlock(new BrTerm(afterL)); }
         }
         this._fe._ctx.StartBlock(afterL);
+    }
+
+    private void _emitSyntheticCatchFinally(BoundTry t, string tryStartL, string tryEndL) {
+        TypedReg allReg = this._fe._ctx.Alloc(IrType.Ref);
+        string catchAllL = this._fe._ctx.Fresh("catch_finally");
+        string rethrowL = this._fe._ctx.Fresh("rethrow");
+        this._fe._ctx.AddExc(new IrExcEntry(tryStartL, tryEndL, catchAllL, true, "*", allReg));
+        this._fe._ctx.StartBlock(catchAllL);
+        if (t.FaultPreFinally != null) { this._emitBlockChildren(t.FaultPreFinally); }
+        this._emitBlockChildren(t.Finally);
+        if (!this._fe._ctx.Ended) { this._fe._ctx.EndBlock(new BrTerm(rethrowL)); }
+        this._fe._ctx.StartBlock(rethrowL);
+        this._fe._ctx.EndBlock(new ThrowTerm(allReg));
     }
 
 }

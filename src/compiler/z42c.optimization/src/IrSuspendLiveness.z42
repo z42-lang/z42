@@ -1,0 +1,304 @@
+// IrSuspendLiveness —— 挂起位点（`__async_suspend` / `__await_task`）的 CFG 反向活跃分析与效应屏障判据。
+//
+// 职责：
+//   1. `MarkLiveAcrossSuspend(f, esc)`：对含挂起位点的函数按 CFG + 异常表（`IrExcEntry`）做反向活跃不动点，
+//      把任一挂起位点之后仍存活的寄存器（含跨挂起存活的形参槽）标入逃逸集 `esc`，从而阻止 `StackAlloc` 帧内分配
+//      （含经 `IrEscapeSummary` 传导到调用方的跨过程实参栈分配）在栈展开捕获 `Continuation` 后悬垂。
+//   2. `LoopHasSuspend(f, inLoop)` / `IsSuspendOrSyncBarrier(ins)` / `IsPassthroughBuiltin(ins)`：供
+//      `IrLoopAllocReuse`、`IrLicm`、`_passCse` 与 `IrEscapeAnalysis._markEscaping` 共享挂起屏障判据。
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+public static class IrSuspendLiveness {
+
+    public static bool IsSuspendBuiltin(IrInstr ins) {
+        if (!(ins is BuiltinInstr)) { return false; }
+        string nm = (ins as BuiltinInstr).Name;
+        return nm == "__async_suspend" || nm == "__await_task";
+    }
+
+    public static bool IsSuspendOrSyncBarrier(IrInstr ins) {
+        if (!(ins is BuiltinInstr)) { return false; }
+        string nm = (ins as BuiltinInstr).Name;
+        return nm == "__async_suspend" || nm == "__await_task"
+            || nm == "__sync_await" || nm == "__sync_task";
+    }
+
+    public static bool IsPassthroughBuiltin(IrInstr ins) {
+        if (!(ins is BuiltinInstr)) { return false; }
+        string nm = (ins as BuiltinInstr).Name;
+        return nm == "__async_suspend" || nm == "__sync_await"
+            || nm == "__cancel_shield_enter" || nm == "__cancel_shield_exit";
+    }
+
+    public static bool HasAnySuspend(IrFunction f) {
+        int bi = 0;
+        while (bi < f.BlockCount) {
+            IrBlock blk = f.Blocks[bi];
+            int ii = 0;
+            while (ii < blk.InstrCount) {
+                if (IrSuspendLiveness.IsSuspendBuiltin(blk.Instrs[ii])) { return true; }
+                ii = ii + 1;
+            }
+            bi = bi + 1;
+        }
+        return false;
+    }
+
+    public static bool LoopHasSuspend(IrFunction f, bool[] inLoop) {
+        int b = 0;
+        while (b < f.BlockCount) {
+            if (inLoop[b]) {
+                IrBlock blk = f.Blocks[b];
+                int ii = 0;
+                while (ii < blk.InstrCount) {
+                    if (IrSuspendLiveness.IsSuspendOrSyncBarrier(blk.Instrs[ii])) { return true; }
+                    ii = ii + 1;
+                }
+            }
+            b = b + 1;
+        }
+        return false;
+    }
+
+    // 把跨挂起位点存活的全部寄存器置 `esc[r] = true`。位图采用 16 bit/int（规避 packed i32[] 符号位）。
+    public static void MarkLiveAcrossSuspend(IrFunction f, bool[] esc) {
+        if (!IrSuspendLiveness.HasAnySuspend(f)) { return; }
+        int n = f.BlockCount;
+        int rc = f.MaxReg + 2;
+        int rw = (rc + 15) / 16;
+
+        int[] s0 = new int[n];
+        int[] s1 = new int[n];
+        IrSuspendLiveness._buildSuccs(f, n, s0, s1);
+
+        int ec = f.ExcCount;
+        int[] excStart = new int[ec];
+        int[] excEnd = new int[ec];
+        int[] excHandler = new int[ec];
+        int[] handlerCatchReg = new int[n];
+        IrSuspendLiveness._buildExcRanges(f, n, ec, excStart, excEnd, excHandler, handlerCatchReg);
+
+        int[] use = new int[n * rw];
+        int[] def = new int[n * rw];
+        int b = 0;
+        while (b < n) {
+            IrSuspendLiveness._computeBlockUseDef(f.Blocks[b], handlerCatchReg[b], rc, rw, use, def, b * rw);
+            b = b + 1;
+        }
+
+        int[] liveIn = new int[n * rw];
+        int[] liveOut = new int[n * rw];
+        IrSuspendLiveness._solveBackwardFixedPoint(n, rw, ec, s0, s1, excStart, excEnd, excHandler, use, def, liveIn, liveOut);
+
+        b = 0;
+        while (b < n) {
+            if (IrSuspendLiveness._blockHasSuspend(f.Blocks[b])) {
+                IrSuspendLiveness._scanSuspendBlock(f.Blocks[b], b, rc, rw, ec, excStart, excEnd, excHandler, liveIn, liveOut, esc);
+            }
+            b = b + 1;
+        }
+    }
+
+    private static void _buildSuccs(IrFunction f, int n, int[] s0, int[] s1) {
+        int b = 0;
+        while (b < n) {
+            s0[b] = 0 - 1;
+            s1[b] = 0 - 1;
+            IrBlock blk = f.Blocks[b];
+            if (blk.HasTerm) {
+                if (blk.Term is BrTerm) {
+                    s0[b] = IrSuspendLiveness._blockIndex(f, (blk.Term as BrTerm).Label);
+                } else if (blk.Term is BrCondTerm) {
+                    BrCondTerm bc = blk.Term as BrCondTerm;
+                    s0[b] = IrSuspendLiveness._blockIndex(f, bc.TrueLabel);
+                    s1[b] = IrSuspendLiveness._blockIndex(f, bc.FalseLabel);
+                }
+            }
+            b = b + 1;
+        }
+    }
+
+    private static void _buildExcRanges(IrFunction f, int n, int ec, int[] excStart, int[] excEnd, int[] excHandler, int[] handlerCatchReg) {
+        int b = 0;
+        while (b < n) { handlerCatchReg[b] = 0 - 1; b = b + 1; }
+        int ei = 0;
+        while (ei < ec) {
+            IrExcEntry ex = f.ExcTable[ei];
+            excStart[ei] = IrSuspendLiveness._blockIndex(f, ex.TryStart);
+            excEnd[ei] = IrSuspendLiveness._blockIndex(f, ex.TryEnd);
+            int hIdx = IrSuspendLiveness._blockIndex(f, ex.CatchLabel);
+            excHandler[ei] = hIdx;
+            if (hIdx >= 0 && ex.CatchReg != null) { handlerCatchReg[hIdx] = ex.CatchReg.Id; }
+            ei = ei + 1;
+        }
+    }
+
+    private static void _solveBackwardFixedPoint(int n, int rw, int ec, int[] s0, int[] s1,
+                                                 int[] excStart, int[] excEnd, int[] excHandler,
+                                                 int[] use, int[] def, int[] liveIn, int[] liveOut) {
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            int b = n - 1;
+            while (b >= 0) {
+                int baseOff = b * rw;
+                int w = 0;
+                while (w < rw) {
+                    int outW = IrSuspendLiveness._excFloorWord(b, w, rw, ec, excStart, excEnd, excHandler, liveIn);
+                    if (s0[b] >= 0) { outW = outW | liveIn[s0[b] * rw + w]; }
+                    if (s1[b] >= 0) { outW = outW | liveIn[s1[b] * rw + w]; }
+                    liveOut[baseOff + w] = outW;
+                    int inW = use[baseOff + w] | (outW & (65535 ^ def[baseOff + w]));
+                    if (inW != liveIn[baseOff + w]) {
+                        liveIn[baseOff + w] = inW;
+                        changed = true;
+                    }
+                    w = w + 1;
+                }
+                b = b - 1;
+            }
+        }
+    }
+
+    private static int _excFloorWord(int b, int w, int rw, int ec, int[] excStart, int[] excEnd, int[] excHandler, int[] liveIn) {
+        int fl = 0;
+        int x = 0;
+        while (x < ec) {
+            if (excStart[x] >= 0 && excEnd[x] >= 0 && b >= excStart[x] && b < excEnd[x] && excHandler[x] >= 0) {
+                fl = fl | liveIn[excHandler[x] * rw + w];
+            }
+            x = x + 1;
+        }
+        return fl;
+    }
+
+    private static void _scanSuspendBlock(IrBlock blk, int b, int rc, int rw, int ec,
+                                          int[] excStart, int[] excEnd, int[] excHandler,
+                                          int[] liveIn, int[] liveOut, bool[] esc) {
+        int[] cur = new int[rw];
+        int[] excFloor = new int[rw];
+        int baseOff = b * rw;
+        int w = 0;
+        while (w < rw) {
+            cur[w] = liveOut[baseOff + w];
+            excFloor[w] = IrSuspendLiveness._excFloorWord(b, w, rw, ec, excStart, excEnd, excHandler, liveIn);
+            w = w + 1;
+        }
+        IrSuspendLiveness._addTermReads(blk, rc, cur);
+        int ii = blk.InstrCount - 1;
+        while (ii >= 0) {
+            IrInstr ins = blk.Instrs[ii];
+            TypedReg d = ins.DefReg();
+            if (d != null && d.Id >= 0 && d.Id < rc) {
+                cur[d.Id >> 4] = cur[d.Id >> 4] & (65535 ^ (1 << (d.Id & 15)));
+            }
+            int wf = 0;
+            while (wf < rw) { cur[wf] = cur[wf] | excFloor[wf]; wf = wf + 1; }
+            if (IrSuspendLiveness.IsSuspendBuiltin(ins)) {
+                IrSuspendLiveness._flushBitsToEsc(cur, rw, esc);
+            }
+            int nr = ins.ReadCount();
+            int k = 0;
+            while (k < nr) {
+                int rid = ins.ReadAt(k).Id;
+                if (rid >= 0 && rid < rc) {
+                    cur[rid >> 4] = cur[rid >> 4] | (1 << (rid & 15));
+                }
+                k = k + 1;
+            }
+            ii = ii - 1;
+        }
+    }
+
+    private static bool _blockHasSuspend(IrBlock blk) {
+        int i = 0;
+        while (i < blk.InstrCount) {
+            if (IrSuspendLiveness.IsSuspendBuiltin(blk.Instrs[i])) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    private static void _flushBitsToEsc(int[] bits, int rw, bool[] esc) {
+        int w = 0;
+        while (w < rw) {
+            int word = bits[w];
+            if (word != 0) {
+                int bit = 0;
+                while (bit < 16) {
+                    if ((word & (1 << bit)) != 0) {
+                        int r = (w << 4) + bit;
+                        if (r >= 0 && r < esc.Length) { esc[r] = true; }
+                    }
+                    bit = bit + 1;
+                }
+            }
+            w = w + 1;
+        }
+    }
+
+    private static void _computeBlockUseDef(IrBlock blk, int catchRegId, int rc, int rw, int[] use, int[] def, int baseOff) {
+        int[] cur = new int[rw];
+        IrSuspendLiveness._addTermReads(blk, rc, cur);
+        int ii = blk.InstrCount - 1;
+        while (ii >= 0) {
+            IrInstr ins = blk.Instrs[ii];
+            TypedReg d = ins.DefReg();
+            if (d != null && d.Id >= 0 && d.Id < rc) {
+                int dw = d.Id >> 4;
+                int dm = 1 << (d.Id & 15);
+                cur[dw] = cur[dw] & (65535 ^ dm);
+                def[baseOff + dw] = def[baseOff + dw] | dm;
+            }
+            int nr = ins.ReadCount();
+            int k = 0;
+            while (k < nr) {
+                int rid = ins.ReadAt(k).Id;
+                if (rid >= 0 && rid < rc) {
+                    cur[rid >> 4] = cur[rid >> 4] | (1 << (rid & 15));
+                }
+                k = k + 1;
+            }
+            ii = ii - 1;
+        }
+        if (catchRegId >= 0 && catchRegId < rc) {
+            int cw = catchRegId >> 4;
+            int cm = 1 << (catchRegId & 15);
+            cur[cw] = cur[cw] & (65535 ^ cm);
+            def[baseOff + cw] = def[baseOff + cw] | cm;
+        }
+        int w = 0;
+        while (w < rw) { use[baseOff + w] = cur[w]; w = w + 1; }
+    }
+
+    private static void _addTermReads(IrBlock blk, int rc, int[] cur) {
+        if (!blk.HasTerm) { return; }
+        if (blk.Term is RetTerm) {
+            RetTerm rt = blk.Term as RetTerm;
+            if (rt.HasReg && rt.Reg != null && rt.Reg.Id >= 0 && rt.Reg.Id < rc) {
+                cur[rt.Reg.Id >> 4] = cur[rt.Reg.Id >> 4] | (1 << (rt.Reg.Id & 15));
+            }
+        } else if (blk.Term is ThrowTerm) {
+            ThrowTerm th = blk.Term as ThrowTerm;
+            if (th.Reg != null && th.Reg.Id >= 0 && th.Reg.Id < rc) {
+                cur[th.Reg.Id >> 4] = cur[th.Reg.Id >> 4] | (1 << (th.Reg.Id & 15));
+            }
+        } else if (blk.Term is BrCondTerm) {
+            BrCondTerm bc = blk.Term as BrCondTerm;
+            if (bc.Cond != null && bc.Cond.Id >= 0 && bc.Cond.Id < rc) {
+                cur[bc.Cond.Id >> 4] = cur[bc.Cond.Id >> 4] | (1 << (bc.Cond.Id & 15));
+            }
+        }
+    }
+
+    private static int _blockIndex(IrFunction f, string label) {
+        int i = 0;
+        while (i < f.BlockCount) {
+            if (f.Blocks[i].Label == label) { return i; }
+            i = i + 1;
+        }
+        return 0 - 1;
+    }
+}

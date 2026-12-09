@@ -2,7 +2,7 @@
 
 > 代码：`src/runtime/src/threads/`、`src/runtime/src/corelib/core/threading.rs`、`src/runtime/src/corelib/core/monitor.rs`、`src/libraries/z42.threading/`
 > 相关：[VM 总体架构](vm-architecture.md) · [JIT 后端](jit-design.md) · [同步原语](sync-primitives.md) · [GC 子系统](gc.md) · [逃逸分析](escape-analysis.md)
-> 状态：线程与同步原语已落地；异步语言层、按需续体与调度器设计已定、未实施
+> 状态：线程、同步原语、`[MustDispose]` 底座及编译器 `async`/`await`/`sync` 前端与 IR 挂起屏障已落地；按需 `Continuation` 捕获恢复与 `Task` 调度器待实施
 
 z42 的并发分两层：已落地的 **OS 线程 + 托管同步原语**，以及面向高并发 I/O 的 **改良版 `AsyncRuntime2` 异步机制**（运行时按需捕获 `Continuation` 堆链、同物理调用 ABI、显式 `async`/`await`/`sync`、结构化并发与任务树取消）。
 

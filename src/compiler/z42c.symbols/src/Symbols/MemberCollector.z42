@@ -69,9 +69,14 @@ public sealed class MemberCollector {
                 // （DeclBinder 旧的按裸名去重已删——primary/非-primary 后裸名去重会误判合法重载）。
                 if (prevD != null) {
                     string at = prevD.Span.File + ":" + prevD.Span.Line.ToString();
-                    this._sc.Diags.Error(DiagnosticCodes.DuplicateDeclaration,
-                        "duplicate top-level function `" + SymbolTable.QualOf(table.ScopeNs, m.Name) + "` — a function with the "
-                        + "same signature is already declared at " + at + "; free functions may overload only by parameter types", m.Span);
+                    if (Mod.Has(prevD.ModFlags, Mod.Async) != Mod.Has(m.ModFlags, Mod.Async)) {
+                        this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                            "`async` is not part of overload signature — cannot overload `" + SymbolTable.QualOf(table.ScopeNs, m.Name) + "` differing only by `async` (already declared at " + at + ")", m.Span);
+                    } else {
+                        this._sc.Diags.Error(DiagnosticCodes.DuplicateDeclaration,
+                            "duplicate top-level function `" + SymbolTable.QualOf(table.ScopeNs, m.Name) + "` — a function with the "
+                            + "same signature is already declared at " + at + "; free functions may overload only by parameter types", m.Span);
+                    }
                 } else {
                     this._sc._freeFnSigSeen.Put(sigFqn, m);
                     table.AddFunc(table.ScopeNs, m.Name, msym, true);
@@ -109,10 +114,21 @@ public sealed class MemberCollector {
                 }
             } else if (mem is MethodDecl) {
                 MethodDecl md = mem as MethodDecl;
-                it.AddDeclaredMethod(md.Name, this._sc._methodSymbol(table, md, c.Name, tp, tpc));
+                MethodSymbol ims = this._sc._methodSymbol(table, md, c.Name, tp, tpc);
+                MethodSymbol prevIms = it.Methods.Get(md.Name) as MethodSymbol;
+                if (prevIms != null && prevIms.Signature != null && ims.Signature != null
+                    && DispatchKeys.MethodKey(md.Name, prevIms.Signature) == DispatchKeys.MethodKey(md.Name, ims.Signature)
+                    && prevIms.Signature.IsAsync != ims.Signature.IsAsync) {
+                    this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                        "`async` is not part of overload signature — cannot overload `" + c.Name + "." + md.Name + "` differing only by `async`", md.Span);
+                }
+                it.AddDeclaredMethod(md.Name, ims);
             } else if (mem is PropertyDecl) {
                 // 接口属性 getter → get_X 方法符号（镜像 C# IEnumerator<T>.Current → get_Current）。
                 PropertyDecl pd = mem as PropertyDecl;
+                if (Mod.Has(pd.ModFlags, Mod.Async)) {
+                    this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "property `" + pd.Name + "` cannot be declared `async`", pd.Span);
+                }
                 Z42Type ipft = table.ResolveTypeP(pd.Type, tp, tpc);
                 MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, ipft, "property", pd.Name, pd.Type.Span);
                 if (pd.HasGet) {
@@ -147,6 +163,9 @@ public sealed class MemberCollector {
                 // `Self`/型参照常经 tp/tpc 解析（tp 含 Self），调用点 `ExprTyper._bindIndex` 的接口分支再
                 // `_substSelf` 成接口自身。接口成员恒 public。
                 IndexerDecl id = mem as IndexerDecl;
+                if (Mod.Has(id.ModFlags, Mod.Async)) {
+                    this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "indexer cannot be declared `async`", id.Span);
+                }
                 Z42Type idRet = table.ResolveTypeP(id.RetType, tp, tpc);
                 MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, idRet, "indexer", "this[]", id.RetType.Span);
                 int ipi = 0;
@@ -279,6 +298,9 @@ public sealed class MemberCollector {
                 }
             } else if (mem is FieldDecl) {
                 FieldDecl fd = mem as FieldDecl;
+                if (Mod.Has(fd.ModFlags, Mod.Async)) {
+                    this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "field `" + fd.Name + "` cannot be declared `async`", fd.Span);
+                }
                 Z42Type ft = table.ResolveTypeP(fd.Type, tp, tpc);
                 this._sc._chkTypeRefT(ft, fd.Type, c.Name, table, fd.Type.Span);   // enforce-class-access：字段类型引用 + E0456
                 MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, ft, "field", fd.Name, fd.Type.Span);
@@ -303,6 +325,9 @@ public sealed class MemberCollector {
             } else if (mem is PropertyDecl) {
                 // 属性作为字段处理（type-checking 用；auto-property { get;/set; } 等同只读/读写字段）。
                 PropertyDecl pd = mem as PropertyDecl;
+                if (Mod.Has(pd.ModFlags, Mod.Async)) {
+                    this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "property `" + pd.Name + "` cannot be declared `async`", pd.Span);
+                }
                 Z42Type pft = table.ResolveTypeP(pd.Type, tp, tpc);
                 this._sc._chkTypeRefT(pft, pd.Type, c.Name, table, pd.Type.Span);   // enforce-class-access：属性类型引用 + E0456
                 MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, pft, "property", pd.Name, pd.Type.Span);
@@ -355,6 +380,9 @@ public sealed class MemberCollector {
             } else if (mem is IndexerDecl) {
                 // get_Item / set_Item accessor 方法符号（IndexerDecl lowering；镜像 C# IndexerDecl → get_Item/set_Item）。
                 IndexerDecl id = mem as IndexerDecl;
+                if (Mod.Has(id.ModFlags, Mod.Async)) {
+                    this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "indexer cannot be declared `async`", id.Span);
+                }
                 Z42Type idRet = table.ResolveTypeP(id.RetType, tp, tpc);
                 this._sc._chkTypeRef(idRet, c.Name, table, id.RetType.Span);   // enforce-class-access：索引器返回类型引用
                 MustDisposeCheck.CheckDisallowedSlot(this._sc.Diags, table, idRet, "indexer", "this[]", id.RetType.Span);
