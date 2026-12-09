@@ -17,10 +17,10 @@ z42vm —— Rust 写的虚拟机：加载 `.zpkg`、执行字节码、管理内
 
 | 主题 | 页 |
 |---|---|
-| **执行** | [执行模型](execution-model.md) · [JIT 后端（Cranelift）](jit-design.md) · [JIT 惰性逐函数编译](jit.md) · [解释器/JIT 语义单一真相源](interp-jit-semantics.md) · [超级指令融合](superinstr-fusion.md) · [优化管线](optimization-pipeline.md) · [加载期可用性折叠](availability-folding.md) · [内联缓存（PIC）](inline-cache-publication.md) |
-| **内存与 GC** | [GC 子系统与 safepoint 协议](gc.md) · [GC 调参与诊断旋钮](gc-tuning.md) · [TLAB 线程本地分配](gc-tlab.md) · [增量 major：SATB 屏障](gc-incremental-major.md) · [原生代码与 GC 的协作约定](native-gc-contract.md) · [逃逸分析与栈上分配](escape-analysis.md) · [堆保留诊断](heap-diagnostics.md) |
+| **执行** | [执行模型](execution-model.md) · [方法派发、JIT 桥接与内建调用](dispatch-and-jit-bridge.md) · [JIT 后端（Cranelift）](jit-design.md) · [JIT 惰性逐函数编译](jit.md) · [解释器/JIT 语义单一真相源](interp-jit-semantics.md) · [超级指令融合](superinstr-fusion.md) · [优化管线](optimization-pipeline.md) · [加载期可用性折叠](availability-folding.md) · [内联缓存（PIC）](inline-cache-publication.md) |
+| **内存与 GC** | [GC 子系统与 safepoint 协议](gc.md) · [GC 调参与诊断旋钮](gc-tuning.md) · [分代 GC 触发策略、记忆集与闸门设计](gc-generational-policy.md) · [TLAB 线程本地分配](gc-tlab.md) · [增量 major：SATB 屏障](gc-incremental-major.md) · [原生代码与 GC 的协作约定](native-gc-contract.md) · [逃逸分析与栈上分配](escape-analysis.md) · [堆保留诊断](heap-diagnostics.md) |
 | **对象与类型** | [委托与事件的实现](delegates-events.md) · [struct 值语义](struct-value-semantics.md) · [反射 Type 身份](reflection-type-identity.md) · [静态构造函数初始化](static-ctor-init.md) · [缺符号不再静默](missing-symbol.md) · [对象协议的派发](object-protocol-dispatch.md) · [GC 句柄表](gc-handle.md) |
-| **加载与配置** | [加载上下文](load-context.md) · [运行时设置的实现](runtime-settings.md) |
+| **加载与配置** | [LazyLoader 依赖懒加载](lazy-loader.md) · [加载上下文](load-context.md) · [运行时设置的实现](runtime-settings.md) |
 | **并发** | [同步原语](sync-primitives.md) · [并发与 async](concurrency.md) |
 | **原生互操作** | [对象与值的表示 ABI](object-abi.md) · [native ABI](native-abi.md) · [Native 扩展加载机制](native-ext-loader.md) · [Native 扩展库范式](native-extensions.md) · [Native 库布局与解析](native-libraries.md) |
 | **平台** | [PAL 平台抽象层](pal.md) · [跨平台](cross-platform.md) · [平台识别的脚本表面](stdlib-platform.md) · [嵌入宿主](embedding.md) · [socket：Close 打断阻塞调用](accept-interruptible.md) |

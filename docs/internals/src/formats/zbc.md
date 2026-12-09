@@ -118,7 +118,7 @@ TYPE 同时带值布局，其根尺寸和帧内引用槽数必须与布局图一
 **接口槽表**：类实现的每个接口方法一项——键是接口槽键（`Demo.IFoo<string>#Get` 带实参的精确键，
 或 `Demo.IFoo#Get` 擦除键），值是实现该方法的 vtable 键（`Get$1$string`）。编译器按签名定案；运行期
 建 vtable 时作为别名指向实现所在的槽，接口调用点的 `VCall.Method` 就是这个键（见
-[vm-architecture.md「接口调用：接口槽」](../runtime/vm-architecture.md#接口调用接口槽)）。
+[dispatch-and-jit-bridge.md「接口调用：接口槽」](../runtime/dispatch-and-jit-bridge.md#接口调用接口槽)）。
 
 **约束 flags（`constraint_flags` u8）**：`bit0` requires-class（`where T : class`）、
 `bit1` requires-struct、`bit2` has-base-class（载荷 `base_class` pool idx）、

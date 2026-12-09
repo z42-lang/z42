@@ -375,7 +375,7 @@ bump chunk 的回收只**还给池子**，不 `dealloc`。池子超过阈值的�
 `z42c` 自举构建后段三个池合计 330 MB）。每次 sweep 尾（`Heap::trim_chunk_pools`，STW）：
 池里**已提交**的字节超过 `max(64 MB, occupied / 4)` 的部分被 decommit；设了软上限时阈值再压到
 `cap − occupied`，让池子不把真实占用带过上限（软上限本身不计池子，见
-[GC 调参 · 真实占用记账](gc-tuning.md#真实占用记账与软上限)）。交还的是 chunk 内的整页（64 KB 无论落在哪，至少含 3 个 16 KB 页）；
+[分代 GC 策略 · 真实占用记账](gc-generational-policy.md#真实占用记账与软上限)）。交还的是 chunk 内的整页（64 KB 无论落在哪，至少含 3 个 16 KB 页）；
 decommit 前什么都不用做：块全 tombstone，drop glue 已跑过，复用时从 offset 0 重新 bump、`reuse_gen` 已抬高。
 `borrow_chunk` 弹到它时 `MADV_FREE_REUSE`（macOS）+ 记账。
 
