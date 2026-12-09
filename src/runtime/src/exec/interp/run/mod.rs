@@ -195,10 +195,10 @@ fn execute_blocks<const DEBUG: bool>(
             }
             match exec_instr::exec_instr(ctx, module, frame, func, resolved, block_idx, instr_idx, instr) {
                 Ok(None) => {}
-                Ok(Some(exec_instr::InstrUnwind::Suspended)) => {
-                    return Ok(ExecOutcome::Suspended);
-                }
-                Ok(Some(exec_instr::InstrUnwind::Thrown(thrown_val))) => {
+                Ok(Some(thrown_val)) => {
+                    if matches!(thrown_val, Value::Null) && ctx.exec().has_async_cont() {
+                        return Ok(ExecOutcome::Suspended);
+                    }
                     // User exception from a callee: an unwind of exactly 1 frame (the callee)
                     // if a local handler catches it.
                     match callee_threw(ctx, module, func, frame, block_idx, thrown_val)? {

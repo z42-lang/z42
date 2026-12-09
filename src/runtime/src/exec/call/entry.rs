@@ -53,6 +53,7 @@ pub(crate) fn invoke_entry(
             .unwrap_or_else(|| format!("{}stack overflow", crate::exec::stack_guard::FATAL_PREFIX));
         return Err(EntryError::Fatal(report));
     }
+    #[cfg_attr(not(feature = "interp"), allow(unused_mut))]
     let mut outcome = outcome.map_err(EntryError::Internal)?;
     #[cfg(feature = "interp")]
     if matches!(outcome, ExecOutcome::Suspended) {
