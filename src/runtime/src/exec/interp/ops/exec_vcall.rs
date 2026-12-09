@@ -44,6 +44,32 @@ fn try_native_method_call(
     None
 }
 
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn vcall_with_forwarded_mta(
+    ctx: &VmContext, module: &Module, frame: &mut Frame,
+    dst: u32, obj: u32, method: &str, args: &[u32],
+    vcall_ic: Option<&VCallIC>, method_type_args: &[String],
+) -> Result<Option<Value>> {
+    let fwd_storage = super::resolve_forwarded_mta(ctx, frame, method_type_args);
+    vcall_inner(ctx, module, frame, dst, obj, method, args, vcall_ic, &fwd_storage)
+}
+
+#[cfg_attr(not(debug_assertions), inline(always))]
+#[cfg_attr(debug_assertions, inline(never))]
+fn try_vcall_field_reader(reader_site: Option<&FieldICEntry>, obj_val: &Value) -> Option<Value> {
+    if let (Some(site), Value::Object(object)) = (reader_site, obj_val) {
+        if let Some(loc) = site.reader_location(object.type_desc().id.0) {
+            let object = object.borrow();
+            if let Some(access) = object.access_at(loc) {
+                return Some(object.load_access(access));
+            }
+        }
+    }
+    None
+}
+
 pub(crate) fn vcall(
     ctx: &VmContext, module: &Module, frame: &mut Frame,
     dst: u32, obj: u32, method: &str, args: &[u32],
@@ -54,17 +80,20 @@ pub(crate) fn vcall(
     // call (empty for non-generic). Threaded into the callee frame's method_type_args.
     method_type_args: &[String],
 ) -> Result<Option<Value>> {
-    // add-generic-activator: resolve method-type-arg forwarding markers `$mta:N`
-    // against the caller frame before threading to the callee (see exec_call::call
-    // and interp::run::exec_support::resolve_forwarded_mta). No alloc unless a marker is present.
-    let fwd_storage;
-    let method_type_args: &[String] = if super::has_forwarded_mta(method_type_args) {
-        fwd_storage = super::resolve_forwarded_mta(ctx, frame, method_type_args);
-        &fwd_storage
-    } else {
-        method_type_args
-    };
+    if super::has_forwarded_mta(method_type_args) {
+        return vcall_with_forwarded_mta(ctx, module, frame, dst, obj, method, args, vcall_ic, method_type_args);
+    }
+    vcall_inner(ctx, module, frame, dst, obj, method, args, vcall_ic, method_type_args)
+}
 
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn vcall_inner(
+    ctx: &VmContext, module: &Module, frame: &mut Frame,
+    dst: u32, obj: u32, method: &str, args: &[u32],
+    vcall_ic: Option<&VCallIC>,
+    method_type_args: &[String],
+) -> Result<Option<Value>> {
     let obj_val = frame.get(obj)?.clone();
     // A template-key site never has a reader installed, so its probe simply misses.
     let reader_site = if args.is_empty() && method_type_args.is_empty() {
@@ -72,20 +101,12 @@ pub(crate) fn vcall(
     } else {
         None
     };
-    if let (Some(site), Value::Object(object)) = (reader_site, obj_val) {
-        if let Some(loc) = site.reader_location(object.type_desc().id.0) {
-            let object = object.borrow();
-            if let Some(access) = object.access_at(loc) {
-                frame.set(dst, object.load_access(access));
-                return Ok(None);
-            }
-        }
+    if let Some(val) = try_vcall_field_reader(reader_site, &obj_val) {
+        frame.set(dst, val);
+        return Ok(None);
     }
 
     // ── PIC hit: straight to the callee by `FnId` (no name work at all) ─────────────
-    // Module-local and lazily loaded callees alike (P1-2 PR 4). `fn_by_id` is `None` only
-    // while another thread's registration of the cached id is not yet visible here (see
-    // `vcall_ic_hit`) — then the slow path below resolves by name, as on a miss.
     if let Some(id) = vcall_ic_hit(vcall_ic, &obj_val) {
         if let Some(func) = crate::metadata::dispatch::fn_by_id((ctx).funcs(), module, id as u32) {
             crate::exec::ops::vcall::assert_pic_target(ctx, module, &obj_val, method, func);
@@ -93,28 +114,59 @@ pub(crate) fn vcall(
         }
     }
 
-    // ── PIC miss: shared resolution ladder (installs the PIC for next time) ─────────
-    // perf-vm-iteration Phase 1 (Decision 3): no `collect_args` on any path — every
-    // target below is invoked by filling the callee frame directly from the caller's
-    // registers (`exec_function_from_receiver_regs`), zero args Vec.
-    let resolved = resolve_frame_vcall(ctx, module, &obj_val, method, args.len(), vcall_ic, frame.method_type_args, frame.get(0).ok())?;
+    vcall_miss(ctx, module, frame, dst, &obj_val, method, args, vcall_ic, method_type_args, reader_site)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(debug_assertions), inline(always))]
+#[cfg_attr(debug_assertions, inline(never))]
+fn vcall_miss(
+    ctx: &VmContext, module: &Module, frame: &mut Frame,
+    dst: u32, obj_val: &Value, method: &str, args: &[u32],
+    vcall_ic: Option<&VCallIC>, method_type_args: &[String], reader_site: Option<&FieldICEntry>,
+) -> Result<Option<Value>> {
+    let resolved = resolve_frame_vcall(ctx, module, obj_val, method, args.len(), vcall_ic, frame.method_type_args, frame.get(0).ok())?;
     match resolved.target {
         VCallTarget::Immediate(v) => { frame.set(dst, v); Ok(None) }
-        // add-value-auto-iequatable：float-free 合成 Equals 的原生比较——实参仍在 caller
-        // 寄存器（arity 1 由解析路保证），与 receiver（resolved.this，装箱）做 payload 级比较。
         VCallTarget::StructValueEq => {
             let other = frame.get(args[0])?.clone();
             let eq = crate::exec::ops::object::struct_value_eq(ctx, &resolved.this, &other)?;
             frame.set(dst, Value::Bool(eq));
             Ok(None)
         }
-        // fix-call-arity-skew: signature mismatch under the site's key → catchable throw.
         VCallTarget::Thrown(exc) => Ok(Some(exc)),
         VCallTarget::Local { func, id } => {
-            let reader_site = reader_site.filter(|_| id.is_some() && vcall_ic_hit(vcall_ic, &obj_val) == id);
+            let reader_site = reader_site.filter(|_| id.is_some() && vcall_ic_hit(vcall_ic, obj_val) == id);
             invoke(ctx, module, frame, dst, func, id, &resolved.this, args, method_type_args, reader_site)
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(debug_assertions), inline(always))]
+#[cfg_attr(debug_assertions, inline(never))]
+fn try_invoke_fast(
+    ctx: &VmContext, module: &Module, frame: &mut Frame, dst: u32,
+    func: &Function, id: Option<usize>,
+    this: &Value, args: &[u32], method_type_args: &[String], reader_site: Option<&FieldICEntry>,
+) -> Option<Result<Option<Value>>> {
+    if method_type_args.is_empty() {
+        if args.is_empty() {
+            if let Some(value) = crate::exec::forward::try_field_read_cached(ctx, func, this, reader_site) {
+                frame.set(dst, value);
+                return Some(Ok(None));
+            }
+        }
+        if let Some(res) = super::exec_call::try_fold(ctx, module, frame, dst, func, Some(*this), args) {
+            return Some(res);
+        }
+    }
+    if let Some(id) = id {
+        if let Some(res) = try_native_method_call(ctx, frame, dst, id, this, args, method_type_args) {
+            return Some(res);
+        }
+    }
+    None
 }
 
 /// Run `func` with `this` in reg 0. With a `FnId` (module-local and lazily loaded callees
@@ -126,23 +178,8 @@ fn invoke(
     func: &Function, id: Option<usize>,
     this: &Value, args: &[u32], method_type_args: &[String], reader_site: Option<&FieldICEntry>,
 ) -> Result<Option<Value>> {
-    if method_type_args.is_empty() {
-        if args.is_empty() {
-            if let Some(value) = crate::exec::forward::try_field_read_cached(ctx, func, this, reader_site) {
-                frame.set(dst, value);
-                return Ok(None);
-            }
-        }
-        // runtime-audit P1-8: a `[Native]` forwarder (`string.Length`, `s[i]`) runs its
-        // builtin directly, the receiver passed alongside the registers.
-        if let Some(res) = super::exec_call::try_fold(ctx, module, frame, dst, func, Some(*this), args) {
-            return res;
-        }
-    }
-    if let Some(id) = id {
-        if let Some(res) = try_native_method_call(ctx, frame, dst, id, this, args, method_type_args) {
-            return res;
-        }
+    if let Some(res) = try_invoke_fast(ctx, module, frame, dst, func, id, this, args, method_type_args, reader_site) {
+        return res;
     }
     let outcome = super::exec_function_from_receiver_regs(
         ctx, module, func, this, &frame.regs, args, method_type_args)?;

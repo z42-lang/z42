@@ -163,7 +163,8 @@ pub(super) fn try_native_exec(_ctx: &VmContext, _func: &Function, _args: &[Value
 /// Runs on every loop back-edge, so the counting is inlined into the
 /// interpreter loop and only the hand-off itself stays out of line.
 #[cfg(feature = "jit")]
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
+#[cfg_attr(debug_assertions, inline(never))]
 pub(super) fn try_osr<const DEBUG: bool>(ctx: &VmContext, frame: &mut Frame, func: &Function, loop_header: usize)
     -> Option<Result<ExecOutcome>>
 {
