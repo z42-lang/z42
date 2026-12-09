@@ -2,30 +2,23 @@
 namespace Z42Xtask;
 using Std.IO;
 
-// 组件清单归 [runtime.lib]（z42_std framework 拼在组件之后）。
+// 组件清单归 [runtime.lib]（纯 cdylib，不再分发 z42_std.framework）。
 string[] _iosFrameworkStems(string rid) {
-    string[] stems = _rtStems(_root(), rid);
-    string[] xs = new string[stems.Length + 1];
-    for (int i = 0; i < stems.Length; i = i + 1) { xs[i] = stems[i]; }
-    xs[stems.Length] = "z42_std";
-    return xs;
+    return _rtStems(_root(), rid);
 }
 int _iosDynamicFramework(string root, string pkg, string rid, string profile, string version, string minimum) {
     int c = _componentBuildPlatform(root, rid, profile); if (c != 0) { return c; }
     string target = _ridToCargo(rid);
     string cargo = _componentPlatformOut(root, rid, profile, true);
     string native = Path.Join(pkg, "native");
-    string raw = _xtaskWork(root, "ios-shared-std-" + rid);
-    _resetDir(raw); _componentCopyStagedStd(cargo, raw, target);
-    string[] std = Path.Glob(raw, _componentStdPattern(target));
     foreach (var stem in _iosFrameworkStems(rid)) {
-        string source = stem == "z42_std" ? std[0] : Path.Join(cargo, "lib" + stem + ".dylib");
+        string source = Path.Join(cargo, "lib" + stem + ".dylib");
         c = _iosMakeFramework(root, native, stem, source, target, version, minimum);
         if (c != 0) { return c; }
     }
     foreach (var stem in _iosFrameworkStems(rid)) {
         string framework = Path.Join(native, stem + ".framework");
-        c = _iosRelocateFramework(Path.Join(framework, stem), stem, Path.GetFileName(std[0]));
+        c = _iosRelocateFramework(Path.Join(framework, stem), stem);
         if (c != 0) { return c; }
         c = _exec(new Process("codesign").Arg("--force").Arg("--sign").Arg("-").Arg(framework));
         if (c != 0) { return c; }
@@ -61,13 +54,13 @@ int _iosMakeFramework(string root, string native, string stem, string source, st
     return _exec(new Process("install_name_tool").Arg("-id").Arg("@rpath/" + stem + ".framework/" + stem).Arg(binary));
 }
 
-int _iosRelocateFramework(string binary, string stem, string stdName) {
+int _iosRelocateFramework(string binary, string stem) {
     string[] lines = _cmdOut("otool", new string[]{ "-L", binary }).Split("\n");
     for (int i = 1; i < lines.Length; i = i + 1) {
         string line = lines[i].Trim(); int marker = line.IndexOf(" (");
         if (marker < 0) { continue; }
         string old = line.Substring(0, marker); string file = Path.GetFileName(old);
-        string dependency = file == stdName ? "z42_std" : "";
+        string dependency = "";
         foreach (var module in _rtStems(_root(), "iossim-arm64")) {  // 识别用并集（含 jit）：多识别一个 stem 不会误配
             if (file == "lib" + module + ".dylib") { dependency = module; }
         }

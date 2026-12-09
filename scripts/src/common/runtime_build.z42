@@ -75,7 +75,6 @@ int _componentBuildDesktopAux(string root, string profile, string output) {
     Directory.Create(output);
     _componentStageSharedModule(compCargo, output, "z42_compression", rid);
     if (hasCrypto) { _componentStageSharedModule(cryptoCargo, output, "z42_crypto", rid); }
-    _componentCopyStd(output);
     string executable = Platform.IsWindows() ? "z42vm.exe" : "z42vm";
     _componentCopyRequired(Path.Join(_componentEntryOut(root, profile), executable), Path.Join(output, executable));
     return 0;
@@ -104,14 +103,8 @@ int _componentBuildEntry(string root, string profile, string output) {
     return 0;
 }
 
-void _componentCopyStd(string native, string target = "") {
-    string[] args = target.Length == 0 ? new string[]{ "--print", "target-libdir" } : new string[]{ "--print", "target-libdir", "--target", target };
-    string stdDir = _cmdOut("rustc", args);
-    _componentStageStd(stdDir, native, _componentStdPattern(target));
-}
-
-// 共享 Rust std 的文件名模式，只有这一处判定：按 cargo triple（留空 = 本机）。按 RID 取用的调用方走
-// _stdPatternForRid——按 RID 名字前缀猜会把 iOS 落到 .so。
+// 共享 Rust std 的文件名模式，用于打包与自检门禁断言零 libstd-* / std-*.dll 泄漏。
+// 按 cargo triple 判定（留空 = 本机）；按 RID 取用的调用方走 _stdPatternForRid。
 string _componentStdPattern(string target = "") {
     bool windows = target.Length == 0 ? Platform.IsWindows() : target.Contains("windows");
     bool apple = target.Length == 0 ? Platform.IsMacOS() : target.Contains("apple");
@@ -120,23 +113,6 @@ string _componentStdPattern(string target = "") {
 }
 
 string _stdPatternForRid(string rid) { return _componentStdPattern(_ridToCargo(rid)); }
-
-void _componentStageStd(string source, string destination, string pattern) {
-    string[] std = Path.Glob(source, pattern);
-    if (std.Length != 1) { throw new CliException("expected one matching shared Rust std in " + source); }
-    Directory.Create(destination);
-    string name = Path.GetFileName(std[0]);
-    foreach (var stale in Path.Glob(destination, pattern)) {
-        if (Path.GetFileName(stale) != name) { File.Delete(stale); }
-    }
-    string dst = Path.Join(destination, name);
-    if (File.Exists(dst) && _filesEqual(std[0], dst)) { return; }
-    File.Copy(std[0], dst);
-}
-
-void _componentCopyStagedStd(string cargo, string native, string target = "") {
-    _componentStageStd(cargo, native, _componentStdPattern(target));
-}
 
 int _componentBuildStatic(string root, string profile) {
     return _componentBuildStaticLibraries(root, _detectHostRid(), profile);
@@ -155,7 +131,6 @@ int _componentBuildPlatform(string root, string rid, string profile) {
             .Env("IPHONEOS_DEPLOYMENT_TARGET", _vReadOr(root, "platform.ios.min_ios", "16.0"));
         int c = _execIn(a, Path.Join(root, "src/runtime"));
         if (c != 0) { return c; }
-        _componentCopyStd(_componentPlatformOut(root, rid, profile, true), _ridToCargo(rid));
         c = _componentBuildCompression(root, rid, profile, true);
         if (c != 0) { return c; }
         return _componentBuildCrypto(root, rid, profile, true);
@@ -170,7 +145,6 @@ int _componentBuildPlatform(string root, string rid, string profile) {
     }
     int c = _execIn(build.Arg("--features").Arg(features), _componentPlatformWorkingDirectory(root, rid));
     if (c != 0) { return c; }
-    _componentCopyStd(_componentPlatformOut(root, rid, profile, true), _ridToCargo(rid));
     c = _componentBuildCompression(root, rid, profile, true);
     if (c != 0) { return c; }
     return _componentBuildCrypto(root, rid, profile, true);

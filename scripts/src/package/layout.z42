@@ -93,15 +93,29 @@ void _plRuntimeHeaders(_PkgLayout L, string directory) {
 
 void _plComponentLibraries(_PkgLayout L, string rid) {
     foreach (var stem in _rtStems(_root(), rid)) {
-        L.HasFile("native/" + _componentLibrary(stem));
+        string name = _componentLibrary(stem);
+        L.HasFile("native/" + name);
+        if (Platform.IsLinux() && _have("readelf")) {
+            string sections = _cmdOut("readelf", new string[]{ "-S", "-W", L.P("native/" + name) });
+            L.Expect(!sections.Contains(".rustc"), name + " omits compile-only .rustc metadata", ".rustc section still present");
+            string dyn = _cmdOut("readelf", new string[]{ "-d", L.P("native/" + name) });
+            L.Expect(!dyn.Contains("libstd-"), name + " has no shared libstd dependency", "linked against libstd-*.so");
+        }
+        if (Platform.IsMacOS()) {
+            string loadCmds = _cmdOut("otool", new string[]{ "-l", L.P("native/" + name) });
+            L.Expect(!loadCmds.Contains("sectname .rustc"), name + " omits compile-only .rustc metadata", ".rustc section still present");
+            string deps = _cmdOut("otool", new string[]{ "-L", L.P("native/" + name) });
+            L.Expect(!deps.Contains("libstd-"), name + " has no shared libstd dependency", "linked against libstd-*.dylib");
+        }
     }
-    L.Expect(Path.Glob(L.P("native"), _stdPatternForRid(rid)).Length == 1, "matching shared Rust std", "missing or ambiguous");
+    L.Expect(Path.Glob(L.P("native"), _stdPatternForRid(rid)).Length == 0, "no shared Rust std shipped", "unexpected libstd/std-* present");
 }
 
 void _plRuntimeIos(_PkgLayout L, string rid) {
     _plIosDynamic(L, rid);
     _plStaticComponents(L, rid);
     L.Expect(Path.Glob(L.P("native"), "*.dylib").Length == 0, "iOS dynamic libraries use Frameworks", "naked dylib found");
+    L.Absent("native/z42_std.framework", "pure cdylib needs no shared Rust std framework");
     L.HasFile("native/libz42.a");
     _plRuntimeHeaders(L, "native/include");
     L.HasDir("libs");
@@ -116,7 +130,7 @@ void _plRuntimeAndroid(_PkgLayout L, string rid) {
     if (_componentTargetHasJit(rid)) { L.HasFile("native/libz42_jit.so"); }
     L.HasFile("native/libz42_compression.so");
     L.HasFile("native/libz42_crypto.so");
-    L.Expect(Path.Glob(L.P("native"), _stdPatternForRid(rid)).Length == 1, "Android matching shared std", "missing or ambiguous");
+    L.Expect(Path.Glob(L.P("native"), _stdPatternForRid(rid)).Length == 0, "Android ships no shared Rust std", "unexpected libstd-*.so present");
     L.HasFile("native/libz42.so");
     L.HasFile("native/libz42.a");
     _plRuntimeHeaders(L, "native/include");

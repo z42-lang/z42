@@ -57,21 +57,18 @@ int _verifyRuntimeBackendDependencies() {
     return 0;
 }
 
-// 完整 harness 与 GREEN 窄版共用的执行器。harness 依赖共享 Rust std（`-C prefer-dynamic`），组件测试还会
-// dlopen 现编的探针库，所以两者都这样跑：一次 Cargo 图编出要的 target → std 拷到组件旁 → 带组件 / deps / std
-// 的库搜索路径逐个运行 harness。直接 `cargo test` 没有这套布局，组件探针库在 Linux 上 dlopen 失败。
+// 完整 harness 与 GREEN 窄版共用的执行器。组件测试会 dlopen 现编的探针库，
+// 所以一次 Cargo 图编出要的 target → 带组件 / deps 的库搜索路径逐个运行 harness。
 // libOnly（窄版）：只编 `cargo test --no-run` 那组 target，运行 lib 单测与源码架构检查。
 int _runtimeTestRunHarnesses(bool libOnly) {
     int dependencies = _verifyRuntimeBackendDependencies(); if (dependencies != 0) { return dependencies; }
-    // Build every harness and production dependency in one Cargo graph. A subsequent
-    // cargo test graph can overwrite the shared runtime with incompatible metadata.
+    // Build every harness and production dependency in one Cargo graph.
     Process cargo = _runtimeTestCargo("build");
     cargo = libOnly ? cargo.Arg("--tests").Arg("--examples") : cargo.Arg("--all-targets");
     ProcessResult build = cargo
         .Arg("--message-format=json-render-diagnostics").Stderr(Stdio.Inherit()).Run();
     if (build.ExitCode != 0) { return build.ExitCode; }
     string native = Path.Join(_runtimeTestTarget(), "debug");
-    _componentCopyStd(native);
     List<string> executables = new List<string>();
     List<string> directories = new List<string>();
     bool architectureFound = false;
@@ -92,11 +89,10 @@ int _runtimeTestRunHarnesses(bool libOnly) {
     }
     if (executables.Count == 0) { throw new CliException("Cargo produced no runtime test harnesses"); }
     if (!architectureFound) { throw new CliException("Cargo produced no runtime architecture test harness"); }
-    string std = _cmdOut("rustc", new string[]{ "--print", "target-libdir" });
     int index = 0;
     foreach (var exe in executables) {
         string directory = directories[index]; index = index + 1;
-        Process test = _runtimeHarnessProc(exe, native, std).Arg("--test-threads=1");
+        Process test = _runtimeHarnessProc(exe, native).Arg("--test-threads=1");
         int c = _execIn(test.Env("CARGO_MANIFEST_DIR", directory)
             .Env("CARGO_TARGET_DIR", _runtimeTestTarget()), directory); if (c != 0) { return c; }
     }
@@ -109,13 +105,13 @@ int _runtimeTestRunHarnesses(bool libOnly) {
 // DYLD_LIBRARY_PATH also overrides absolute dlopen paths: exposing workspace libraries there
 // shadows the independently built component probe. Fallback paths let child executables
 // resolve workspace dependencies without replacing existing absolute fixture paths.
-Process _runtimeHarnessProc(string exe, string native, string std) {
-    string search = native + ":" + Path.Join(native, "deps") + ":" + std;
+Process _runtimeHarnessProc(string exe, string native) {
+    string search = native + ":" + Path.Join(native, "deps");
     Process test = new Process(exe).Env("RUST_MIN_STACK", "8388608")
-        .Env("DYLD_LIBRARY_PATH", std).Env("DYLD_FALLBACK_LIBRARY_PATH", search)
+        .EnvRemove("DYLD_LIBRARY_PATH").Env("DYLD_FALLBACK_LIBRARY_PATH", search)
         .Env("LD_LIBRARY_PATH", search);
     if (Platform.IsWindows()) {
-        test = test.Env("PATH", native + ";" + Path.Join(native, "deps") + ";" + std + ";" + Environment.GetEnvironmentVariable("PATH", ""));
+        test = test.Env("PATH", native + ";" + Path.Join(native, "deps") + ";" + Environment.GetEnvironmentVariable("PATH", ""));
     }
     return test;
 }
