@@ -242,43 +242,71 @@ string _compileTestBundle(string root, _CorpusCase[] sel, string bundleDir) {
 }
 
 // 编译选中的用例进 bundleDir，返回与 sel 对齐的 manifest JSON 数组；任一失败返回 null 并打印诊断。
-// golden 经 `z42c --emit-zbc`，stdlib [Test] 单元经 `z42b test --release --build-only --format json`
-// （不再在源码树旁写合成清单）。各库按独立输出根隔离并复用已建好的 release 父包，可并行构建。
+// golden 经 `z42c --emit-zbc-batch`（与 `build test` 共用 _compileGoldenBatch，摊薄进程启动与 stdlib 扫描开销）；
+// stdlib [Test] 单元经 `z42b test --release --build-only --format json`（不再在源码树旁写合成清单）。
+// 各库按独立输出根隔离并复用已建好的 release 父包，可并行构建。
 JsonValue _compileBundleCases(string root, _CorpusCase[] sel, string bundleDir) {
     if (!_prepareBundleUnitParents(root, sel)) { return null; }
-    JsonValue items = JsonValue.OfArray();
+    JsonValue[] entries = new JsonValue[sel.Length];
     bool failed = false;
+
+    List<int> goldenIdx = new List<int>();
+    List<int> unitIdx = new List<int>();
+    for (int i = 0; i < sel.Length; i = i + 1) {
+        if (sel[i].kind == "golden") { goldenIdx.Add(i); }
+        else { unitIdx.Add(i); }
+    }
+
+    if (goldenIdx.Count > 0) {
+        int gn = goldenIdx.Count;
+        string[] sources = new string[gn];
+        string[] outputs = new string[gn];
+        bool[] optAlls = new bool[gn];
+        for (int gi = 0; gi < gn; gi = gi + 1) {
+            _CorpusCase c = sel[goldenIdx[gi]];
+            string safe = _bundleSafeName(c.name);
+            sources[gi] = c.src;
+            outputs[gi] = Path.Join(bundleDir, safe + ".zbc");
+            optAlls[gi] = c.optAll;
+        }
+        bool[] compiled = _compileGoldenBatch(sources, outputs, optAlls,
+            manifest => _releaseZ42c(root).Arg("--emit-zbc-batch").Arg(manifest));
+        for (int gi = 0; gi < gn; gi = gi + 1) {
+            int idx = goldenIdx[gi];
+            _CorpusCase c = sel[idx];
+            string safe = _bundleSafeName(c.name);
+            if (compiled[gi]) {
+                entries[idx] = _goldenEntryFor(c.name, c.src, c.exp, safe, bundleDir, _caseRequires(c));
+            } else {
+                failed = true;
+                ConsoleError.WriteLine("  ✗ golden " + c.name);
+                // 失败路径单独重跑一次以输出完整编译器诊断（成功路径零额外进程）。
+                Process diag = _releaseZ42c(root).Arg("--emit-zbc").Arg(c.src).Arg(outputs[gi]);
+                if (c.optAll) { diag = diag.Arg("--opt-all"); }
+                ProcessResult r = diag.Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Run();
+                if (r.Stdout.Length > 0) { ConsoleError.Write(r.Stdout); }
+                if (r.Stderr.Length > 0) { ConsoleError.Write(r.Stderr); }
+            }
+        }
+    }
+
     int jobs = _regenJobs();
     int k = 0;
-    while (k < sel.Length) {
+    while (k < unitIdx.Count) {
         int bsz = jobs;
-        if (k + bsz > sel.Length) { bsz = sel.Length - k; }
+        if (k + bsz > unitIdx.Count) { bsz = unitIdx.Count - k; }
         ProcessHandle[] hs = new ProcessHandle[bsz];
         for (int b = 0; b < bsz; b = b + 1) {
-            _CorpusCase c = sel[k + b];
-            string safe = _bundleSafeName(c.name);
-            Process p;
-            if (c.kind != "golden") {
-                p = _bundleUnitBuildProc(root, c);
-            } else {
-                p = _releaseZ42c(root).Arg("--emit-zbc").Arg(c.src).Arg(Path.Join(bundleDir, safe + ".zbc"));
-                // opt_all 旁车 → `--opt-all`，与宿主 golden 门编法一致；否则 bundle 会把这些用例按未优化编，
-                // 依赖优化可观察效果的断言就和宿主分叉。
-                if (c.optAll) { p = p.Arg("--opt-all"); }
-            }
-            hs[b] = p.Spawn();
+            hs[b] = _bundleUnitBuildProc(root, sel[unitIdx[k + b]]).Spawn();
         }
         for (int b = 0; b < bsz; b = b + 1) {
-            _CorpusCase c = sel[k + b];
+            int idx = unitIdx[k + b];
+            _CorpusCase c = sel[idx];
             string safe = _bundleSafeName(c.name);
             ProcessResult r = hs[b].Wait();
             JsonValue entry = null;
-            if (r.ExitCode == 0) {
-                if (c.kind == "golden") {
-                    entry = _goldenEntryFor(c.name, c.src, c.exp, safe, bundleDir, _caseRequires(c));
-                } else if (_copyBundleUnitFromJson(r.Stdout, safe, bundleDir)) {
-                    entry = _bundleCaseJson(c.name, safe + ".zpkg", null, null, _caseRequires(c));
-                }
+            if (r.ExitCode == 0 && _copyBundleUnitFromJson(r.Stdout, safe, bundleDir)) {
+                entry = _bundleCaseJson(c.name, safe + ".zpkg", null, null, _caseRequires(c));
             }
             if (entry == null) {
                 failed = true;
@@ -286,12 +314,16 @@ JsonValue _compileBundleCases(string root, _CorpusCase[] sel, string bundleDir) 
                 if (r.Stdout.Length > 0) { ConsoleError.Write(r.Stdout); }
                 if (r.Stderr.Length > 0) { ConsoleError.Write(r.Stderr); }
             } else {
-                items.Add(entry);
+                entries[idx] = entry;
             }
         }
         k = k + bsz;
     }
-    return failed ? null : items;
+
+    if (failed) { return null; }
+    JsonValue items = JsonValue.OfArray();
+    for (int i = 0; i < sel.Length; i = i + 1) { items.Add(entries[i]); }
+    return items;
 }
 
 // The capabilities a case declares (`// requires-caps: a, b` in its source; see

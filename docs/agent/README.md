@@ -58,15 +58,15 @@
 
 | 文件 | 管什么 |
 |------|--------|
-| [doc-system.md](rules/doc-system.md) | 内容归属（README / 书 / agent）、链接方向、三问、三道门、防漂移 |
+| [doc-system.md](rules/doc-system.md) | 内容归属速查矩阵（README / 书 / agent）、链接方向、变更读写矩阵、三道门、防漂移 |
 | [book-writing.md](rules/book-writing.md) | 三本书的页型与写法：页头、机制页骨架、图表、检索；`learn` 的章节写法与 `examples/` 会话脚本 |
-| [readme-writing.md](rules/readme-writing.md) | 根 README 与目录 README 的写法（**目录 README 模板的唯一 SoT**） |
+| [readme-writing.md](rules/readme-writing.md) | 根 README 与目录 README 的**适用层级与六段模板（唯一 SoT）** |
 
 ### 写代码时
 
 | 文件 | 管什么 |
 |------|--------|
-| [code-organization.md](rules/code-organization.md) | README 层级、文件 / 函数规模门禁与类型职责拆分（style.* lint + 历史源内豁免） |
+| [code-organization.md](rules/code-organization.md) | 文件 / 函数规模门禁与类型职责拆分（style.* lint + 历史源内豁免） |
 | [common-pitfalls.md](rules/common-pitfalls.md) | 跨语言共同陷阱：加载顺序非确定性、id 作用域 |
 | [compiler-z42c.md](rules/compiler-z42c.md) | z42c 代码约定：只用当前语言子集、Parser 错误处理 |
 | [runtime-rust.md](rules/runtime-rust.md) | Rust VM 约定：模块/组件边界、公开面与文件命名、错误处理、测试组织、原生代码与 GC、执行模式、依赖引入 |

@@ -46,7 +46,7 @@ void _rtEmitRuntimeManifest(string pkgDir, string rid, string profile, string ve
     List<string> archives = new List<string>();
     // 每个 stem 一张表（TOML 表不可重复）：static / dynamic 子键按包内实际文件有无。
     List<string> compStems = new List<string>();
-    foreach (var stem in new string[]{ "z42_interp", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto", "z42" }) {
+    foreach (var stem in new string[]{ "z42_jit", "z42_profiler", "z42_compression", "z42_crypto", "z42" }) {
         if (stem == "z42_jit" && !_componentTargetHasJit(rid)) { continue; }
         if (stem == "z42_crypto" && rid == "browser-wasm") { continue; }
         string sname = _componentStaticName(stem, rid);
@@ -71,7 +71,7 @@ void _rtEmitRuntimeManifest(string pkgDir, string rid, string profile, string ve
         l.Add("[components." + stem + "]");
         if (hasStatic) { l.Add("static = \"native/" + sname + "\""); }
         if (hasDynamic) { l.Add("dynamic = \"native/" + dname + "\""); }
-        if (hasStatic && stem != "z42") { l.Add("link_flags = \"" + _rtLinkFlags(staticCargo, stem) + "\""); }
+        if (hasStatic) { l.Add("link_flags = \"" + _rtLinkFlags(staticCargo, stem) + "\""); }
         l.Add("");
     }
 
@@ -85,7 +85,7 @@ void _rtEmitRuntimeManifest(string pkgDir, string rid, string profile, string ve
     if (std.Length == 1) { l.Add("std = \"native/" + Path.GetFileName(std[0]) + "\""); }
     List<string> importLibs = new List<string>();
     if (rid.StartsWith("windows-")) {
-        foreach (var stem in new string[]{ "z42", "z42_interp", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
+        foreach (var stem in new string[]{ "z42", "z42_jit", "z42_profiler", "z42_compression", "z42_crypto" }) {
             if (stem == "z42_jit" && !_componentTargetHasJit(rid)) { continue; }
             if (File.Exists(Path.Join(native, stem + ".dll.lib"))) { importLibs.Add("native/" + stem + ".dll.lib"); }
         }
@@ -95,7 +95,7 @@ void _rtEmitRuntimeManifest(string pkgDir, string rid, string profile, string ve
     List<string> thirdParty = new List<string>();
     foreach (var f in Path.Glob(native, "*.lib")) {
         string n = Path.GetFileName(f);
-        if (n != "z42.lib" && n != "z42.dll.lib" && n != "z42_interp.dll.lib"
+        if (n != "z42.lib" && n != "z42.dll.lib"
             && n != "z42_profiler.dll.lib" && n != "z42_profiler.lib" && n != "z42_jit.dll.lib"
             && n != "z42_compression.dll.lib" && n != "z42_compression.lib"
             && n != "z42_crypto.dll.lib" && n != "z42_crypto.lib") {

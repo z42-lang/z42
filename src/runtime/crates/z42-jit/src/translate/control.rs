@@ -1,0 +1,67 @@
+//! Control-flow leaf emitters: exception-table scan + entry stack/safepoint checks.
+
+use super::*;
+use z42_abi::jit::JitVmLayout;
+use z42_abi::jit_ir::JitExceptionEntry;
+
+/// Find every exception-table entry whose try region covers `block_idx`, in source order.
+pub(super) fn find_handler_entries(exceptions: &[JitExceptionEntry], block_idx: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    for (i, entry) in exceptions.iter().enumerate() {
+        let start = entry.try_start_block as usize;
+        let end = entry.try_end_block as usize;
+        if block_idx >= start && block_idx < end {
+            out.push(i);
+        }
+    }
+    out
+}
+
+/// Compare the stack pointer with `VmContext`'s `stack_limit`; on overflow call `hr_overflow`
+/// and return `1`.
+pub(super) fn emit_stack_check(
+    builder: &mut FunctionBuilder,
+    ptr: cranelift_codegen::ir::Type,
+    layout: &JitVmLayout,
+    ctx_val: cranelift_codegen::ir::Value,
+    frame_val: cranelift_codegen::ir::Value,
+    hr_overflow: cranelift_codegen::ir::FuncRef,
+) {
+    let flags = MemFlagsData::trusted();
+    let sp = builder.ins().get_stack_pointer(ptr);
+    let limit = builder
+        .ins()
+        .load(ptr, flags, ctx_val, layout.vm_stack_limit_offset);
+    let over = builder.ins().icmp(IntCC::UnsignedLessThan, sp, limit);
+    let ok_blk = builder.create_block();
+    let over_blk = builder.create_block();
+    builder.ins().brif(over, over_blk, &[], ok_blk, &[]);
+    builder.switch_to_block(over_blk);
+    builder.ins().call(hr_overflow, &[frame_val, ctx_val]);
+    let one = builder.ins().iconst(types::I8, 1);
+    builder.ins().return_(&[one]);
+    builder.switch_to_block(ok_blk);
+}
+
+/// Inline the mutator's countdown and call the VM slow path when it expires.
+pub(super) fn emit_safepoint_check(
+    builder: &mut FunctionBuilder,
+    layout: &JitVmLayout,
+    ctx_val: cranelift_codegen::ir::Value,
+    frame_val: cranelift_codegen::ir::Value,
+    hr_slow: cranelift_codegen::ir::FuncRef,
+) {
+    let flags = MemFlagsData::trusted();
+    let skip_off = layout.vm_safepoint_skip_offset;
+    let prev = builder.ins().load(types::I32, flags, ctx_val, skip_off);
+    let newv = builder.ins().iadd_imm_s(prev, -1);
+    builder.ins().store(flags, newv, ctx_val, skip_off);
+    let cond = builder.ins().icmp_imm_s(IntCC::UnsignedGreaterThan, prev, 1);
+    let fast_blk = builder.create_block();
+    let slow_blk = builder.create_block();
+    builder.ins().brif(cond, fast_blk, &[], slow_blk, &[]);
+    builder.switch_to_block(slow_blk);
+    builder.ins().call(hr_slow, &[frame_val, ctx_val]);
+    builder.ins().jump(fast_blk, &[]);
+    builder.switch_to_block(fast_blk);
+}

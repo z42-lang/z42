@@ -155,7 +155,7 @@ C 声明统一维护在 `include/`（宿主声明 `z42_host.h`、组件链接 `z
 - **领域路径约定**：禁止经已退役的 `interop::exports` 兼容路径访问。
 - **全仓 C ABI 导出与头文件一致性**：Core、Tier 2 组件与 Tier 3 原生模块的全部生产 `no_mangle` 函数统一使用 `#[unsafe(no_mangle)]` 且必须以 `z42_` 开头；Core 公开 `z42_*` 符号一律位于所属领域的私有 `src/<domain>/ffi.rs` 并由领域根具名再导出，Tier 2 组件入口位于 `component.rs`（仅单入口 `z42_<name>_init`，不再泄露 `jit_*` 等内部 helper），公开集合与 `include/{z42_abi,z42_host,z42_native,z42_components}.h` 1:1 对账；Tier 3 独立模块导出符号须以所属模块前缀（如 `z42_compression_`、`z42_crypto_`、`z42_repl_`）开头；私有动态入口（`cli.rs` 的 `z42_main_v1`）单独登记白名单。
 
-可见性边界由 Rust 编译期模块私有化与 `compile_fail` doctest 直接锁定，不维护计数快照基线文件；四层制品边界、`cdylib` 体积预算（Core 目标 ≤ 5.0 MB）与完整 C ABI 规范见 `docs/agent/rules/runtime-rust.md`。
+可见性边界由 Rust 编译期模块私有化与 `compile_fail` doctest 直接锁定，不维护计数快照基线文件；四层制品边界、`cdylib` 体积预算（Core 目标 ≤ 5.0 MB）与完整 C ABI 分发边界另见[组件化运行时](componentized-runtime.md)。
 
 解释器和 JIT 通过 `exec::ops::cast` 对值执行 `is` / `as`。后端提供当前指令和帧中绑定的泛型实参，
 由执行层选择类型缓存、匹配接口视图并处理装箱值。需要复制 struct 时才向后端取得目标帧 ID。

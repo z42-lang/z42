@@ -214,10 +214,10 @@ int _forwardZ42c(string[] argv) {
 void _printReplHelp() {
     Console.WriteLine("z42 repl — start the interactive REPL");
     Console.WriteLine("");
-    Console.WriteLine("usage: z42 repl [--mode <interp|jit|aot>] [--config <file>] [--set <key>=<value>]... [-c <expr>]");
+    Console.WriteLine("usage: z42 repl [--mode <interp|jit>] [--config <file>] [--set <key>=<value>]... [-c <expr>]");
     Console.WriteLine("");
     Console.WriteLine("options:");
-    Console.WriteLine("  --mode <interp|jit|aot>  execution mode (default: jit)");
+    Console.WriteLine("  --mode <interp|jit>      execution mode (default: jit)");
     Console.WriteLine("  --config <file>          runtime config file");
     Console.WriteLine("  --set <key>=<value>      set a runtime setting for this session (repeatable)");
     Console.WriteLine("  -c <expr>                evaluate <expr>, print the result, and exit");
@@ -232,60 +232,62 @@ void _printReplHelp() {
 }
 
 // repl → z42i：`z42vm [--mode m] [--set k=v]... programs/z42i/z42.interactive.zpkg -- <argv>`。
-// z42c.* 已 colocate 进 z42i 的 entry-dir（programs/z42i/），Z42_LIBS 只需单个 libs/ 目录
-// （VM 按单路径解析；用 `:` 拼多段在 Windows 上会被盘符冒号截断）。
+// 单遍解析跳过 `-c` 后的表达式值，避免 `z42 repl -c "--mode"` 被误剥成 launcher 选项。
 int _forwardRepl(string[] argv) {
-    // `-h`/`--help` → 帮助；跳过 `-c` 的值，使 `z42 repl -c "-h"` 求值而不是显示帮助。
-    int hi = 0;
-    while (hi < argv.Length) {
-        if (argv[hi] == "-c") { hi = hi + 2; continue; }
-        if (argv[hi] == "-h" || argv[hi] == "--help") { _printReplHelp(); return 0; }
-        hi = hi + 1;
+    string cfgOpt = "";
+    string modeOpt = "";
+    string[] setBuf = new string[8];
+    int setN = 0;
+    string[] z42iArgs = new string[argv.Length];
+    int z42iN = 0;
+    int i = 0;
+    while (i < argv.Length) {
+        string a = argv[i];
+        if (a == "-c") {
+            z42iArgs[z42iN] = a; z42iN = z42iN + 1;
+            if (i + 1 < argv.Length) { z42iArgs[z42iN] = argv[i + 1]; z42iN = z42iN + 1; i = i + 2; }
+            else { i = i + 1; }
+            continue;
+        }
+        if (a == "-h" || a == "--help") { _printReplHelp(); return 0; }
+        if (a == "--config" || a == "--mode" || a == "--set") {
+            if (i + 1 >= argv.Length) {
+                ConsoleError.WriteLine("z42 repl: option `" + a + "` requires a value");
+                return 2;
+            }
+            string v = argv[i + 1];
+            if (a == "--config") { cfgOpt = v; }
+            else if (a == "--mode") { modeOpt = v; }
+            else {
+                if (setN == setBuf.Length) {
+                    string[] grown = new string[setBuf.Length * 2];
+                    int g = 0; while (g < setN) { grown[g] = setBuf[g]; g = g + 1; }
+                    setBuf = grown;
+                }
+                setBuf[setN] = v; setN = setN + 1;
+            }
+            i = i + 2;
+            continue;
+        }
+        z42iArgs[z42iN] = a; z42iN = z42iN + 1;
+        i = i + 1;
     }
     string z42i = Path.Join(_home(), "programs/z42i/z42.interactive.zpkg");
     if (!File.Exists(z42i)) {
         ConsoleError.WriteLine("z42: REPL not found at " + z42i + " — reinstall z42");
         return 2;
     }
-    string? cfgOpt = _flagValue(argv, "--config");
-    string? modeOpt = _flagValue(argv, "--mode");
-    // `--set k=v` 可重复：收集全部，并从传给 z42i 的参数里剥净。
-    string[] setBuf = new string[64];
-    int setN = 0;
-    string[] z42iArgs = _stripFlag(_stripFlag(argv, "--config"), "--mode");
-    int k = 0;
-    while (k < z42iArgs.Length) {
-        if (z42iArgs[k] == "--set" && k + 1 < z42iArgs.Length && setN < setBuf.Length) {
-            setBuf[setN] = z42iArgs[k + 1]; setN = setN + 1;
-        }
-        k = k + 1;
-    }
-    int sr = 0;
-    while (sr < setN) { z42iArgs = _stripFlag(z42iArgs, "--set"); sr = sr + 1; }
     Process proc = new Process(_sdkVm());
-    if (modeOpt != null && modeOpt.Length > 0) { proc = proc.Arg("--mode").Arg(modeOpt); }
+    if (modeOpt.Length > 0) { proc = proc.Arg("--mode").Arg(modeOpt); }
     int sf = 0;
     while (sf < setN) { proc = proc.Arg("--set").Arg(setBuf[sf]); sf = sf + 1; }
-    // ShareProcessGroup：REPL 交互式驱动 tty；留在新（后台）进程组里拿不到控制终端
-    // （没有 `>>>` 提示符，读 tty 触发 SIGTTIN）。
+    // ShareProcessGroup：REPL 交互式驱动 tty；留在后台进程组里拿不到控制终端。
     proc = proc.Arg(z42i).Arg("--")
         .Stdin(Stdio.Inherit()).Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit())
         .ShareProcessGroup();
-    int i = 0;
-    while (i < z42iArgs.Length) { proc = proc.Arg(z42iArgs[i]); i = i + 1; }
+    int j = 0;
+    while (j < z42iN) { proc = proc.Arg(z42iArgs[j]); j = j + 1; }
     proc = proc.Env("Z42_LIBS", _sdkLibs());
-    if (cfgOpt != null && cfgOpt.Length > 0) { proc = proc.Env("Z42_CONFIG", cfgOpt); }
+    if (cfgOpt.Length > 0) { proc = proc.Env("Z42_CONFIG", cfgOpt); }
     return proc.Run().ExitCode;
-}
-
-// `argv` 去掉 `flag` 及其后一个值。
-string[] _stripFlag(string[] argv, string flag) {
-    string[] tmp = new string[argv.Length];
-    int n = 0;
-    int i = 0;
-    while (i < argv.Length) {
-        if (argv[i] == flag) { i = i + 2; continue; }
-        tmp[n] = argv[i]; n = n + 1; i = i + 1;
-    }
-    return _trimArr(tmp, n);
 }

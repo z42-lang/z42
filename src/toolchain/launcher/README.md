@@ -15,7 +15,7 @@ payload=`programs/launcher/launcher.zpkg`；本目录只有 launcher 核心的 z
 |------|-----------|
 | 命令树、路由、转发 z42b / z42c / z42i / z42d、`help` | `src/launcher_cli.z42` 的 `_runLauncher` / `_launcherRoot` |
 | SDK 布局解析（`_home` / `_sdkVm` / `_sdkLibs` / `_sdkBin`） | `src/launcher.z42` |
-| `run`（定位工程 → `z42c build --quiet` → 按 `BuildLayout` 找产物 → z42vm） | `src/launcher.z42` 的 `_cmdRun` |
+| `run`（工程 / 示例 / 单文件构建、`-p` 选成员、`--release` → z42vm） | `src/launcher_run.z42` 的 `_cmdRun` |
 | `version` | `src/launcher.z42` 的 `_cmdVersion` |
 | `publish` / `export`（含工程定位 `_resolveSingleManifest`） | `src/launcher_export.z42` |
 | `workload install / list / uninstall` | `src/launcher_workload.z42` |
@@ -26,6 +26,7 @@ payload=`programs/launcher/launcher.zpkg`；本目录只有 launcher 核心的 z
 ```bash
 z42 new hello && cd hello
 z42 run                 # 构建并运行当前工程
+z42 run --example demo  # 构建并运行示例目标
 z42 build --release
 z42 test
 z42 --version
@@ -44,7 +45,7 @@ xtask package sdk --verify                          # 完整：全部发行包�
 ```
 
 用例是 `tests/fixtures/package/` 下的声明式夹具（每个子目录一个最小工程 + `expect.toml`，工具与占位符见该目录
-README）：新手路径（new → run → build → clean / 版本 / 帮助 / 错误路径）、单文件运行、`run --bin/--set`、`repl`、
+README）：新手路径（new → run → build → clean / 版本 / 帮助 / 错误路径）、单文件运行、`run --bin/--example/--release/-p/--set`、`repl`、
 桌面发布、发布态 analyzer 与 build hooks。
 
 ## 关联文档
@@ -57,7 +58,8 @@ README）：新手路径（new → run → build → clean / 版本 / 帮助 / �
 
 | 文件 | 职责 |
 |------|------|
-| `src/launcher.z42` | Main、SDK 布局、`run`、`version` |
+| `src/launcher.z42` | Main、SDK 布局、`version` |
+| `src/launcher_run.z42` | `run` 参数解析、单文件清单合成、工程 / 示例构建与 VM 启动 |
 | `src/launcher_cli.z42` | 命令树、路由、转发 |
 | `src/launcher_export.z42` | `publish` / `export` |
 | `src/launcher_workload.z42` | `workload` 子命令 |

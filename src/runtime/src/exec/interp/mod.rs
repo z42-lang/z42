@@ -1,0 +1,9 @@
+//! Register-based bytecode interpreter backend.
+//! Execution control, instruction adapters and register frames are owned separately.
+
+pub mod engine;
+pub(crate) mod frame;
+pub(crate) mod ops;
+pub(crate) mod run;
+
+pub(crate) use run::{run, run_returning};

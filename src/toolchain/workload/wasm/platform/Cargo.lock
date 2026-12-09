@@ -595,16 +595,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "z42-interp"
-version = "0.8.0"
-dependencies = [
- "anyhow",
- "rustc-hash",
- "smallvec",
- "z42",
-]
-
-[[package]]
 name = "z42-macros"
 version = "0.8.0"
 dependencies = [
@@ -622,7 +612,6 @@ dependencies = [
  "wasm-bindgen",
  "z42",
  "z42-abi",
- "z42-interp",
 ]
 
 [[package]]

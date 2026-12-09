@@ -89,6 +89,9 @@ impl ComponentOptions {
         roots.extend(extra.roots.iter().copied());
         Self { registrations, roots }
     }
+    pub(super) fn has_root(&self, id: ComponentId) -> bool {
+        self.roots.contains(&id)
+    }
     #[cfg(test)]
     pub(super) fn install(&self, ctx: &VmContext) -> Result<()> {
         self.install_bound(ctx, ExecutionBindings::default())

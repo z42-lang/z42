@@ -1,0 +1,147 @@
+// xtask — `ci verify-release-version` & `ci publish-release`：正式 tag 发布的版本校验与 GitHub Release 创建。
+// 承接 release.yml 的版本对账与 prerelease 判定，替代内联 awk / sort -V，本地可直接调用与离线单测。
+namespace Z42Xtask;
+
+using Std.Collections;
+using Std.IO;
+using Std.Regex;
+
+bool _isPrereleaseVersion(string version) {
+    if (!Regex.Compile("^[0-9]+\\.[0-9]+\\.[0-9]+").IsMatch(version)) {
+        throw new Exception("invalid semver release version: '" + version + "'");
+    }
+    if (version.Contains("-")) { return true; }
+    int dot = version.IndexOf(".");
+    int major = int.Parse(version.Substring(0, dot));
+    return major < 1;
+}
+
+string _ciResolveReleaseVersion(string explicitVersion) {
+    if (explicitVersion.Length > 0) { return explicitVersion; }
+    string ev = Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME", "");
+    string gitRef = Environment.GetEnvironmentVariable("GITHUB_REF", "");
+    if (ev == "push" && gitRef.StartsWith("refs/tags/v")) {
+        return gitRef.Substring("refs/tags/v".Length);
+    }
+    throw new Exception("--version is required outside a refs/tags/v* push event");
+}
+
+int _ciVerifyReleaseVersion(string root, string explicitVersion) {
+    string tag = _ciResolveReleaseVersion(explicitVersion);
+    string repoVersion = _vRead(root, "project.version");
+    if (tag != repoVersion) {
+        ConsoleError.WriteLine("drift: tag=" + tag + " scripts/versions.toml=" + repoVersion);
+        return 1;
+    }
+    string output = Environment.GetEnvironmentVariable("GITHUB_OUTPUT", "");
+    if (output.Length > 0) {
+        File.AppendAllText(output, "version=" + tag + "\n");
+    }
+    Console.WriteLine("✓ release version: " + tag);
+    return 0;
+}
+
+string[] _ciReleaseAssets(string root, string dir) {
+    var assets = new List<string>();
+    assets.Add(Path.Join(dir, "SHA256SUMS"));
+    assets.Add(Path.Join(dir, "release-index.json"));
+    var archives = new List<string>();
+    foreach (var file in Path.Glob(dir, "z42-*")) { archives.Add(file); }
+    archives.Sort();
+    if (archives.Count == 0) { throw new Exception("release archives are missing in " + dir); }
+    foreach (var archive in archives) { assets.Add(archive); }
+    assets.Add(Path.Join(root, "scripts/install-z42.sh"));
+    assets.Add(Path.Join(root, "scripts/install-z42.ps1"));
+    var names = new List<string>();
+    foreach (var asset in assets) {
+        if (!File.Exists(asset) || File.GetSize(asset) == 0) {
+            throw new Exception("missing or empty release asset: " + asset);
+        }
+        string name = Path.GetFileName(asset);
+        if (names.Contains(name)) { throw new Exception("duplicate release asset: " + name); }
+        names.Add(name);
+    }
+    return assets.ToArray();
+}
+
+void _ciPublishReleaseWith(CiNightlyTransport transport, string root, string version, string dir) {
+    string repoVersion = _vRead(root, "project.version");
+    if (version != repoVersion) {
+        throw new Exception("release version mismatch: " + version + " vs scripts/versions.toml=" + repoVersion);
+    }
+    string notesPath = Path.Join(dir, "release-notes.md");
+    if (!File.Exists(notesPath) || File.ReadAllText(notesPath).Trim().Length == 0) {
+        throw new Exception("release notes missing or empty: " + notesPath);
+    }
+    string[] assets = _ciReleaseAssets(root, dir);
+    var args = new List<string>();
+    args.Add("release");
+    args.Add("create");
+    args.Add("v" + version);
+    if (_isPrereleaseVersion(version)) { args.Add("--prerelease"); }
+    args.Add("--generate-notes");
+    args.Add("--notes-file");
+    args.Add(notesPath);
+    args.Add("--title");
+    args.Add("z42 v" + version);
+    foreach (var asset in assets) { args.Add(asset); }
+    ProcessResult res = transport.Run(args.ToArray());
+    if (res.ExitCode != 0) {
+        throw new Exception("gh release create failed: " + res.Stdout + res.Stderr);
+    }
+    Console.WriteLine("✓ published GitHub Release v" + version);
+}
+
+int _ciPublishRelease(string version, string dirArg) {
+    string root = _root();
+    string dir = dirArg.Length == 0
+        ? Path.Join(root, "artifacts/packages")
+        : (Path.IsRooted(dirArg) ? Path.Normalize(dirArg) : Path.Normalize(Path.Join(Environment.GetCurrentDirectory(), dirArg)));
+    _ciPublishReleaseWith(new CiNightlyTransport(), root, version, dir);
+    return 0;
+}
+
+class _CiReleaseFakeTransport : CiNightlyTransport {
+    public string[] LastArgs = new string[0];
+    public override ProcessResult Run(string[] args) {
+        this.LastArgs = args;
+        return new ProcessResult("gh", 0, "", "", new byte[0], new byte[0]);
+    }
+}
+
+void _ciReleaseChecks() {
+    _gateAssert(_isPrereleaseVersion("0.1.0"), "pre-1.0 is prerelease");
+    _gateAssert(_isPrereleaseVersion("0.9.9"), "0.9.9 is prerelease");
+    _gateAssert(_isPrereleaseVersion("1.0.0-rc1"), "hyphen suffix is prerelease");
+    _gateAssert(_isPrereleaseVersion("2.0.0-alpha.1"), "post-1.0 prerelease suffix");
+    _gateAssert(!_isPrereleaseVersion("1.0.0"), "1.0.0 is stable");
+    _gateAssert(!_isPrereleaseVersion("1.2.3"), "1.2.3 is stable");
+    bool badVer = false;
+    try { _isPrereleaseVersion("not-a-version"); } catch (Exception e) { badVer = true; }
+    _gateAssert(badVer, "invalid semver version rejected");
+
+    string root = _root();
+    string curVer = _vRead(root, "project.version");
+    _gateAssert(_ciVerifyReleaseVersion(root, curVer) == 0, "matching version passes verify-release-version");
+    _gateAssert(_ciVerifyReleaseVersion(root, "99.99.99") != 0, "mismatched version fails verify-release-version");
+
+    string work = _xtaskWork(root, "ci-release-selfcheck");
+    _resetDir(work);
+    try {
+        File.WriteAllText(Path.Join(work, "SHA256SUMS"), "abc  z42-sdk.tar.gz\n");
+        File.WriteAllText(Path.Join(work, "release-index.json"), "{}\n");
+        File.WriteAllText(Path.Join(work, "z42-sdk-" + curVer + "-linux-x64.tar.gz"), "archive");
+        File.WriteAllText(Path.Join(work, "release-notes.md"), "Release notes\n");
+        var fake = new _CiReleaseFakeTransport();
+        _ciPublishReleaseWith(fake, root, curVer, work);
+        string joined = String.Join(" ", fake.LastArgs);
+        _gateAssert(joined.StartsWith("release create v" + curVer + " "), "invokes gh release create v<ver>");
+        _gateAssert(joined.Contains("--prerelease") == _isPrereleaseVersion(curVer), "prerelease flag matches semver rule");
+        _gateAssert(joined.Contains("--generate-notes --notes-file "), "uses --generate-notes + --notes-file");
+        _gateAssert(joined.Contains("SHA256SUMS") && joined.Contains("install-z42.sh") && joined.Contains("install-z42.ps1"),
+            "uploads SHA256SUMS and install scripts");
+    } finally {
+        Directory.Delete(work, true);
+    }
+    Console.WriteLine("  ✓ CI release: semver prerelease, version verification and gh release create assembly");
+}

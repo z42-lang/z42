@@ -58,7 +58,12 @@ string _z42cMode() {
 // 见 `_z42cProcSeed`）。
 int _z42cWorkspaceBuild(string vm, string driver, string cwd, string libs, bool noIncremental,
                         string runLibs) {
-    Process p = _z42cProcSeed(vm, libs, runLibs, driver)
+    return _z42cWorkspaceBuild(vm, driver, cwd, libs, noIncremental, runLibs, _z42cMode());
+}
+
+int _z42cWorkspaceBuild(string vm, string driver, string cwd, string libs, bool noIncremental,
+                        string runLibs, string mode) {
+    Process p = _z42cProcSeed(vm, libs, runLibs, driver, mode)
         .Arg("build").Arg("--workspace").Arg("--workspace-in-process").Arg("--release");
     if (noIncremental) { p = p.Arg("--no-incremental"); }
     return p

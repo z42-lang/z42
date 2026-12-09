@@ -49,7 +49,7 @@ fn build_module(name: &str, instructions: Vec<Instruction>, terminator: Terminat
 fn run_returning(module: &Module) -> anyhow::Result<Option<Value>> {
     let ctx = VmContext::new();
     let func = &module.functions[0];
-    z42_interp::interp::run_returning(&ctx, module, func, &[] as &[Value])
+    z42::components::bridge::test_interp_run_returning(&ctx, module, func, &[] as &[Value])
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn pin_view_slot_is_reclaimed_on_frame_exit() {
     );
     // Returning the synthetic handle exposes its identity without reading the borrowed buffer.
     let pin = || {
-        let value = z42_interp::interp::run_returning(&ctx, &module, &module.functions[0], &[])
+        let value = z42::components::bridge::test_interp_run_returning(&ctx, &module, &module.functions[0], &[])
             .expect("pinned view created");
         let Some(Value::PinnedView { idx, frame_id }) = value else {
             panic!("expected a pinned view, got {value:?}");
@@ -169,7 +169,7 @@ fn pin_array_u8_snapshots_bytes() {
         Terminator::Ret { reg: Some(4) },
     );
     let func = &m.functions[0];
-    let out = z42_interp::interp::run_returning(&ctx, &m, func, &[] as &[Value])
+    let out = z42::components::bridge::test_interp_run_returning(&ctx, &m, func, &[] as &[Value])
         .expect("byte array pin ok");
     assert_eq!(out, Some(Value::I64(2)));
     // After UnpinPtr the owned-buffer table should be empty.

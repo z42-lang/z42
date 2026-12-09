@@ -193,6 +193,8 @@ pub(crate) struct EngineRegistry {
     baseline: OnceLock<&'static dyn Engine>,
     jit_engine: OnceLock<&'static dyn Engine>,
     jit_config: OnceLock<JitConfig>,
+    #[cfg(feature = "jit")]
+    jit_compiler: OnceLock<z42_abi::component::JitCompilerApi>,
     tier: OnceLock<TierApi>,
     // Backend code must survive the trait objects and compiled-code owners above.
     code_leases: parking_lot::Mutex<Vec<std::sync::Arc<dyn Send + Sync>>>,
@@ -202,8 +204,15 @@ impl EngineRegistry {
     pub fn new(baseline: Option<&'static dyn Engine>) -> Self {
         let baseline_cell = OnceLock::new();
         if let Some(engine) = baseline { let _ = baseline_cell.set(engine); }
-        Self { baseline: baseline_cell, jit_engine: OnceLock::new(),
-            jit_config: OnceLock::new(), tier: OnceLock::new(), code_leases: Default::default() }
+        Self {
+            baseline: baseline_cell,
+            jit_engine: OnceLock::new(),
+            jit_config: OnceLock::new(),
+            #[cfg(feature = "jit")]
+            jit_compiler: OnceLock::new(),
+            tier: OnceLock::new(),
+            code_leases: Default::default(),
+        }
     }
     pub(crate) fn register_baseline(&self, engine: &'static dyn Engine) -> Result<()> {
         self.baseline.set(engine).map_err(|_| anyhow::anyhow!("interpreter already registered"))
@@ -211,6 +220,22 @@ impl EngineRegistry {
     pub(crate) fn register_jit(&self, engine: &'static dyn Engine, config: JitConfig) -> Result<()> {
         self.jit_config.set(config).map_err(|_| anyhow::anyhow!("JIT policy already registered"))?;
         self.jit_engine.set(engine).map_err(|_| anyhow::anyhow!("JIT already registered"))
+    }
+    #[cfg(feature = "jit")]
+    pub(crate) fn register_jit_compiler(
+        &self,
+        compiler: z42_abi::component::JitCompilerApi,
+        config: JitConfig,
+    ) -> Result<()> {
+        self.jit_compiler.set(compiler).map_err(|_| anyhow::anyhow!("JIT compiler already registered"))?;
+        self.register_jit(&super::jit_rt::engine::ENGINE, config)
+    }
+    #[cfg(feature = "jit")]
+    pub(crate) fn jit_compiler(&self) -> Result<z42_abi::component::JitCompilerApi> {
+        self.jit_compiler
+            .get()
+            .copied()
+            .ok_or_else(|| anyhow::anyhow!("JIT compiler not registered on this VM"))
     }
     pub(crate) fn is_registered(&self, mode: ExecMode) -> bool {
         match mode {
@@ -269,4 +294,60 @@ pub struct JitConfig {
     pub interp_tierup: u32,
     pub profile: bool,
     pub debug_promote: bool,
+}
+
+#[cfg(feature = "debugger-hooks")]
+#[inline]
+pub fn debugger_backend(ctx: &VmContext) -> Option<&dyn DebuggerBackend> {
+    ctx.core().exec().debugger.get().map(Box::as_ref)
+}
+
+#[cfg(feature = "debugger-hooks")]
+pub struct DebuggerActivation<'vm> {
+    pub backend: &'vm dyn DebuggerBackend,
+    pub thread: DebugThread,
+}
+
+#[cfg(feature = "debugger-hooks")]
+impl Drop for DebuggerActivation<'_> {
+    fn drop(&mut self) {
+        if self.thread.depth == 1 {
+            self.backend.execution_finished(self.thread.id);
+        }
+    }
+}
+
+#[cfg(feature = "debugger-hooks")]
+pub fn debugger_activation(ctx: &VmContext) -> Option<DebuggerActivation<'_>> {
+    let backend = debugger_backend(ctx).filter(|backend| backend.is_enabled())?;
+    let thread = DebugThread {
+        id: DebugThreadId(ctx.threads.debug_id),
+        depth: ctx.exec().frame_stack_depth(),
+    };
+    if thread.depth == 1 {
+        backend.execution_started(thread.id);
+    }
+    Some(DebuggerActivation { backend, thread })
+}
+
+#[cfg(feature = "debugger-hooks")]
+pub fn probe_debugger(
+    ctx: &VmContext,
+    backend: &dyn DebuggerBackend,
+    thread: DebugThread,
+    function: &crate::metadata::Function,
+    registers: &[crate::object::Value],
+    block: u32,
+    instruction: u32,
+) {
+    if let Some(reason) = backend.stop_reason(thread, function.line_table(), block, instruction) {
+        ctx.exec()
+            .set_top_frame_pc(function.linear_offset(block, instruction));
+        let snapshot = DebugSnapshot {
+            stack: ctx.exec().snapshot_call_stack(),
+            registers: DebugRegisters::capture(registers),
+        };
+        let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);
+        backend.stopped(thread, reason, snapshot);
+    }
 }

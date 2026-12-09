@@ -93,6 +93,7 @@ jobs:
       bench_owners: ${{ steps.scope.outputs.bench_owners }}
       verdict_only: ${{ steps.scope.outputs.verdict_only }}
       ab_mode: ${{ steps.scope.outputs.ab_mode }}
+      gap: ${{ steps.fmtgap.outputs.gap }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -109,6 +110,12 @@ jobs:
         id: scope
         shell: bash
         run: xtask ci bench-scope --event-file "$GITHUB_EVENT_PATH"
+
+      # 代差检测（benchmarking.md §10）：格式常量或 stdlib 命名空间删改时 base/PR 结构上不可 A/B，
+      # 在规划 job 内提前判定并输出 gap=1 + ::warning:: + job summary，避免白起 bench-regression runner。
+      - name: Detect zbc/zpkg format & namespace gap (base vs PR)
+        id: fmtgap
+        run: xtask ci bench-gap --base-ref "${{ steps.scope.outputs.base_sha }}"
 
       - name: Verdict logic self-check (_abVerdict/_abResampleVerdict + _benchDiff + _microDiff fixtures)
         shell: bash
@@ -159,7 +166,7 @@ jobs:
   bench-regression:
     name: bench-regression(linux-x64)
     needs: bench-scope
-    if: needs.bench-scope.outputs.bench_toolchain == 'true'
+    if: needs.bench-scope.outputs.bench_toolchain == 'true' && needs.bench-scope.outputs.gap == '0'
     # Two cold toolchains plus the round-1 micro sweep must fit the job; suspect
     # resample rounds only recapture the flagged packages, so the worst case
     # stays bounded even with noise.
@@ -183,76 +190,11 @@ jobs:
           path: base-src
           fetch-depth: 0
 
-      # 代差检测（benchmarking.md §10）：base 侧 stdlib 的写出格式由 PR 一侧的 z42.package 决定 ⇒ 格式
-      # 常量不同时 base VM 读不了，A/B 结构上不可测。检测到代差就跳过依赖 base 产物的步骤，并用
-      # ::warning:: + job summary 明示「本次没测」（不能静默变绿）。
-      # 常量读不出来 ⇒ 直接失败，绝不按「无代差」放行。
-      - name: Detect zbc/zpkg format gap (base vs PR)
-        id: fmtgap
-        shell: bash
-        run: |
-          set -euo pipefail
-          ver() { # <tree-root> → "zbcMajor.zbcMinor/zpkgMajor.zpkgMinor"
-            local ld="$1/src/compiler/z42.package"
-            local zf="$ld/src/BinaryFormat/ZbcFormat.z42"
-            local pf="$ld/src/ZpkgWriter.z42"
-            local a b c d
-            a=$(grep -oE 'public static int Major = [0-9]+' "$zf" | grep -oE '[0-9]+$' || true)
-            b=$(grep -oE 'public static int Minor = [0-9]+' "$zf" | grep -oE '[0-9]+$' || true)
-            c=$(grep -oE 'public static int Major = [0-9]+' "$pf" | grep -oE '[0-9]+$' || true)
-            d=$(grep -oE 'public static int Minor = [0-9]+' "$pf" | grep -oE '[0-9]+$' || true)
-            if [ -z "$a" ] || [ -z "$b" ] || [ -z "$c" ] || [ -z "$d" ]; then
-              # stderr：ver 在 $(...) 里被调用，写 stdout 会被变量吞掉 —— 门会红，但读者看不到原因。
-              echo "::error::cannot read zbc/zpkg format constants under $1 (moved? renamed?) — refusing to guess" >&2
-              return 1
-            fi
-            echo "$a.$b/$c.$d"
-          }
-          # 第二种代差——命名空间：base 编译器源码是对着 PR libs 类型检查的，PR 删掉/改名的
-          # stdlib 命名空间会让 base 侧 E0494。判据取「base 有而 PR 没有」：纯新增不影响 base。
-          # ⚠️ ver() / nsset() 对 base 与 PR 两棵树都调用，不得写死只有一侧成立的路径。
-          nsset() { # <tree-root> → 该树 stdlib 声明的命名空间集合（排序去重）
-            grep -rhoE '^namespace [A-Za-z0-9_.]+;' "$1/src/libraries" --include='*.z42' 2>/dev/null \
-              | sed 's/^namespace //; s/;$//' | sort -u
-          }
-          NSGONE=$(comm -23 <(nsset "$PWD/base-src") <(nsset "$PWD") | tr '\n' ' ' | sed 's/ *$//')
-
-          PRV=$(ver "$PWD")
-          BASEV=$(ver "$PWD/base-src")
-          echo "format: pr=$PRV base=$BASEV"
-          echo "namespaces dropped base→pr: ${NSGONE:-<none>}"
-          if [ -n "$NSGONE" ]; then
-            echo "gap=1" >> "$GITHUB_OUTPUT"
-            msg="stdlib namespace(s) removed/renamed base→pr ($NSGONE): the base compiler source is type-checked against the PR libs, which no longer declare them (E0494), so the e2e/micro A/B is SKIPPED — this PR's performance was NOT measured."
-            echo "::warning title=bench A/B skipped (namespace gap)::$msg"
-            {
-              echo "## ⚠️ bench A/B skipped — namespace gap"
-              echo
-              echo "$msg"
-              echo
-              echo "Still run: verdict-logic self-check, Criterion (Rust) A/B."
-            } >> "$GITHUB_STEP_SUMMARY"
-          elif [ "$PRV" = "$BASEV" ]; then
-            echo "gap=0" >> "$GITHUB_OUTPUT"
-          else
-            echo "gap=1" >> "$GITHUB_OUTPUT"
-            msg="zbc/zpkg format differs (pr=$PRV, base=$BASEV): base artifacts cannot be run by the base VM, so the e2e/micro A/B is SKIPPED — this PR's performance was NOT measured."
-            echo "::warning title=bench A/B skipped (format gap)::$msg"
-            {
-              echo "## ⚠️ bench A/B skipped — format gap"
-              echo
-              echo "$msg"
-              echo
-              echo "Still run: verdict-logic self-check, Criterion (Rust) A/B."
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Setup Rust
-        if: steps.fmtgap.outputs.gap == '0'
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install hyperfine
-        if: needs.bench-scope.outputs.bench_integration == 'true' && steps.fmtgap.outputs.gap == '0'
+        if: needs.bench-scope.outputs.bench_integration == 'true'
         uses: taiki-e/install-action@v2
         with:
           tool: hyperfine@1.20.0
@@ -260,7 +202,6 @@ jobs:
 
       # 独立 key（不与 ci.yml 共用）：与 main 上 bench-cache-warm 预热的构建集合完全一致。
       - name: Cache Rust deps (Swatinem)
-        if: steps.fmtgap.outputs.gap == '0'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -273,7 +214,6 @@ jobs:
       # Seed from the prev nightly + build current source warm (xtask bench
       # rebuilds stdlib via the warm self-build). Same path as CI build-and-test.
       - name: Bootstrap toolchain (nightly z42c seed → current source)
-        if: steps.fmtgap.outputs.gap == '0'
         uses: ./.github/actions/ci-bootstrap
         with:
           rid: linux-x64
@@ -282,12 +222,11 @@ jobs:
 
       # Native preparation preserves provider ordering and equal-length measured paths.
       - name: Prepare symmetric A/B toolchains
-        if: steps.fmtgap.outcome == 'success' && steps.fmtgap.outputs.gap == '0'
         id: prepare
         run: xtask bench prepare --base "${{ needs.bench-scope.outputs.base_sha }}"
 
       - name: Same-runner A/B regression gate (symmetric toolchains; >15% time fails)
-        if: needs.bench-scope.outputs.bench_integration == 'true' && steps.fmtgap.outputs.gap == '0'
+        if: needs.bench-scope.outputs.bench_integration == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -313,7 +252,7 @@ jobs:
       # The native gate alternates the side that runs first each round and resamples
       # suspicious results twice, sharing the same policy with local development.
       - name: Micro A/B gate (symmetric capture; resample-on-suspicion; >15% time fails)
-        if: ${{ success() && needs.bench-scope.outputs.bench_stdlib == 'true' && steps.fmtgap.outputs.gap == '0' && steps.prepare.outcome == 'success' }}
+        if: ${{ success() && needs.bench-scope.outputs.bench_stdlib == 'true' && steps.prepare.outcome == 'success' }}
         shell: bash
         env:
           BENCH_OWNERS: ${{ needs.bench-scope.outputs.bench_owners }}
@@ -325,7 +264,7 @@ jobs:
               --pr-libs "${{ steps.prepare.outputs.head_libs }}"
 
       - name: Upload A/B results
-        if: always() && steps.fmtgap.outputs.gap == '0'
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: bench-ab-results

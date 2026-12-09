@@ -759,7 +759,7 @@ fn line_around(text: &str, off: usize) -> &str {
 fn scan_env_literals(dir: &std::path::Path, out: &mut Vec<(String, String, bool)>) {
     let root = std::path::Path::new(env!("Z42_RUNTIME_DIR")).join("src");
     scan_env_literals_in(dir, &root, out);
-    for backend in ["z42-interp", "z42-jit"] {
+    for backend in ["z42-jit"] {
         let source = root.parent().unwrap().join("crates").join(backend).join("src");
         assert!(source.is_dir(), "missing backend source: {}", source.display());
         scan_env_literals_in(&source, root.parent().unwrap(), out);

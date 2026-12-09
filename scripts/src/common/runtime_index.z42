@@ -40,8 +40,7 @@ _RtLib[] _rtLibs(string root) {
     // 旧树回退：与 R1 前的硬编码一致。
     List<_RtLib> d = new List<_RtLib>();
     d.Add(_rtMk("host", "z42", "z42", "core", new string[]{ "*" }, new string[0]));
-    d.Add(_rtMk("interp", "z42-interp", "z42_interp", "engine", new string[]{ "*" }, new string[]{ "host" }));
-    d.Add(_rtMk("jit", "z42-jit", "z42_jit", "engine", new string[]{ "desktop", "android", "iossim" }, new string[]{ "interp" }));
+    d.Add(_rtMk("jit", "z42-jit", "z42_jit", "engine", new string[]{ "desktop", "android", "iossim" }, new string[]{ "host" }));
     d.Add(_rtMk("compression", "z42-compression", "z42_compression", "module", new string[]{ "*" }, new string[0]));
     d.Add(_rtMk("repl", "z42_repl", "z42_repl", "tool", new string[]{ "host-only" }, new string[0]));
     return d.ToArray();

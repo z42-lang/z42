@@ -249,20 +249,17 @@ include = ["src/**/*.z42"]
 
 | 旗标 | 作用 |
 |---|---|
-| `--bin <name>` | 工程声明了多个 `[[exe]]` 时选一个（**必须选**，否则报错并列出目标） |
+| `--bin <name>` | 工程声明了多个 `[[exe]]` 时选一个（**必须选**，否则在构建前报错退出 2 并列出目标）；单目标工程传不匹配的名字同样报错 |
+| `--example <name>` | 构建并运行工程的 `[examples]` / `[[example]]` 目标（与 `--bin` 互斥；支持 `-- <程序参数>` 与全部运行选项） |
+| `-p`, `--package <member>` | 在工作区（或其成员目录内）按成员包名或相对工作区目录选择一个成员运行 |
+| `--release` | 使用 release profile 构建并运行（默认 debug；单文件与 `--example` 均支持） |
 | `--mode <interp\|jit>` | 本次运行的执行模式 |
 | `--config <file>` | 用户运行时配置文件（TOML，`[runtime]` 表） |
 | `--set <key>=<value>` | 设一个运行时旋钮，可重复 |
 
 `--mode` / `--config` / `--set` 直接交给 z42vm；旋钮名与取值见[运行时设置](runtime-settings.md)。
-`--mode` 的取值只有 `interp` 与 `jit`。`z42 run --help` / `z42 repl --help` 的用法行里
-还写着第三个 `aot`，但 z42vm 不接受它：
-
-```console
-$ z42 run --mode aot
-error: invalid value 'aot' for '--mode <MODE>'
-  [possible values: interp, jit]
-```
+`--mode` 的取值只有 `interp` 与 `jit`，传入其它值由 z42vm 报错退出。
+所有带值选项缺少参数值（或紧接 `--`）时立即报错退出 2；`--` 之后的参数全部原样透传给目标程序，不参与选项解析。
 
 launcher 只透传，旋钮名校验归 z42vm：
 
@@ -272,7 +269,7 @@ z42: unknown runtime knob `gc-mdoe` in --set; did you mean `gc-mode`?
      Run `z42vm --list-knobs` (or `--list-knobs --all`) to see every knob.
 ```
 
-定位到工作区清单时运行 `default_members` 选中的那一个成员；选中多个时报错并列出它们，见[工作区](#工作区)。
+定位到工作区清单时，默认运行 `default_members` 选中的那一个成员；选中多个时可用 `-p <member>` 指定，否则报错并列出它们，见[工作区](#工作区)。
 
 ### 单文件运行
 
@@ -319,6 +316,7 @@ z42: unknown runtime knob `gc-mdoe` in --set; did you mean `gc-mode`?
 | `--format <pretty\|json>` | 输出格式（默认 `pretty`） |
 | `--release` | release profile（默认 debug） |
 | `--reuse-parent` | 父包 dist 已存在则复用、不重建 |
+| `--jobs <N>`, `-j <N>` | 并行测试目标 worker 数（默认 `1`）：父包与路径依赖闭包只建一次，随后按指定并发度并行构建并运行各目标，按确定序输出与汇总 JSON / JUnit |
 | `--out-root <dir>` | 产物根：目标输出落 `<dir>/<kind>-targets/<目标>`（`test` / `bench` / `example`）；父包未显式配 `output_dir` 时落 `<dir>/<包名>/<profile>`；未声明目标、回落到编项目自身时同样生效。不给时，清单配了 `output_dir` 或属于某个 workspace 就用 `<output_dir>/tests`（`z42 bench` 是 `benches`，`--examples` 是 `examples`），否则用 `<清单目录>/artifacts` |
 | `--rid <rid>` | `host`（默认，在本进程内跑）或 `device`（组装可部署件） |
 | `--out <dir>` | device：组装出的 `{app,libs,bundle}` 输出目录 |
@@ -355,7 +353,7 @@ $ z42 test
 ## `z42 bench [options] [<目标>]`
 
 同 `test`，运行 `[Benchmark]`。旗标是 `test` 的子集：`--workspace` / `--list` / `--build-only` / `--name` / `--filter` /
-`--format`（`json` 时额外带 `bench_stats`）/ `--release` / `--reuse-parent` / `--out-root`（目标输出落 `<dir>/bench-targets/`）/ `--rid`。
+`--format`（`json` 时额外带 `bench_stats`）/ `--release` / `--reuse-parent` / `--jobs`（`-j`）/ `--out-root`（目标输出落 `<dir>/bench-targets/`）/ `--rid`。
 没有 device 那组旗标。
 
 ## `z42 clean [--workspace] [<manifest|dir>]`

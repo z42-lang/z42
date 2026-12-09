@@ -138,17 +138,11 @@ dest = "docs/"
 stem = "z42"
 kind = "core"
 
-[runtime.lib.interp]
-cargo = "z42-interp"
-stem = "z42_interp"
-kind = "engine"
-requires = ["host"]
-
 [runtime.lib.jit]
 cargo = "z42-jit"
 stem = "z42_jit"
 kind = "engine"
-requires = ["interp"]
+requires = ["host"]
 rids = ["desktop", "android", "iossim"]   # 其余目标无 JIT（_componentTargetHasJit 的数据化）
 
 [runtime.lib.profiler]
@@ -188,7 +182,7 @@ other = "lib{stem}.a"
 # jit 的进出由 [runtime.lib.jit].rids 自动发生（pack.components ∩ lib.rids）。
 [runtime.pack.desktop_runtime]     # z42-runtime-<v>-<rid>：动态闭包 + 静态归档 + 头（+win 导入库）
 rid_class = "desktop"
-components = ["host", "interp", "jit", "profiler", "compression", "crypto"]
+components = ["host", "jit", "profiler", "compression", "crypto"]
 forms = ["dynamic", "static"]
 headers = true
 std = "shared"
@@ -196,7 +190,7 @@ import_libs = true
 
 [runtime.pack.desktop_dynamic]     # z42-runtime-<v>-<rid>-dynamic
 rid_class = "desktop"
-components = ["host", "interp", "jit", "profiler", "compression", "crypto"]
+components = ["host", "jit", "profiler", "compression", "crypto"]
 forms = ["dynamic"]
 headers = true
 std = "shared"
@@ -204,21 +198,21 @@ import_libs = true
 
 [runtime.pack.ios]
 rid_class = "ios"
-components = ["host", "interp", "profiler", "compression", "crypto"]
+components = ["host", "profiler", "compression", "crypto"]
 forms = ["static", "framework"]
 headers = true
 std = "framework-alias"
 
 [runtime.pack.android]
 rid_class = "android"
-components = ["host", "interp", "jit", "profiler", "compression", "crypto"]
+components = ["host", "jit", "profiler", "compression", "crypto"]
 forms = ["dynamic", "static"]
 headers = true
 std = "shared"
 
 [runtime.pack.wasm]
 rid_class = "wasm"
-components = ["host", "interp", "profiler", "compression"]
+components = ["host", "profiler", "compression"]
 forms = ["static"]
 app = { file = "native/z42_wasm_bg.wasm", js = ["pkg-web", "pkg-nodejs"] }
 

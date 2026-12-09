@@ -14,10 +14,12 @@ fn failure(mode: ExecMode, options: BackendOptions) -> String {
 #[test]
 fn interpreter_mode_installs_only_the_baseline_and_workers_share_it() {
     let program = load(ExecMode::Interp, BackendOptions::default()).unwrap();
-    assert_eq!(component_ids(program.context()), [INTERP_COMPONENT]);
+    assert!(component_ids(program.context()).is_empty());
+    assert!(execution_registered(program.context(), ExecMode::Interp));
     assert!(crate::exec::current_tier(program.context()).is_none());
     let worker = VmContext::new_with_core(program.context().core_arc());
-    assert_eq!(component_ids(&worker), [INTERP_COMPONENT]);
+    assert!(component_ids(&worker).is_empty());
+    assert!(execution_registered(&worker, ExecMode::Interp));
     assert!(crate::exec::current_tier(&worker).is_none());
 }
 #[test]

@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "tests/data/component", "tests/data/engine-fixtures", "crates/z42-profiler", "crates/z42-debugger", "crates/z42-interp", "crates/z42-jit", "crates/z42-zpkg", "crates/z42-abi", "crates/z42-rs", "crates/z42-macros", "crates/z42-compression", "crates/z42-repl", "crates/z42-crypto"]
+members = [".", "tests/data/component", "tests/data/engine-fixtures", "crates/z42-profiler", "crates/z42-debugger", "crates/z42-jit", "crates/z42-zpkg", "crates/z42-abi", "crates/z42-rs", "crates/z42-macros", "crates/z42-compression", "crates/z42-repl", "crates/z42-crypto"]
 default-members = [".", "crates/z42-zpkg", "crates/z42-compression"]
 
 [workspace.package]
@@ -72,9 +72,9 @@ jit-test-support     = []
 static-embedding = []
 interp = []
 shared-core = ["component-loading"]
-jit                  = ["z42-jit/jit", "z42-interp/jit"]
+jit                  = ["z42-jit/jit"]
 component-loading    = ["dep:libloading"]
-native-interop       = ["z42-interp/native-interop", "dep:libffi", "component-loading"]
+native-interop       = ["dep:libffi", "component-loading"]
 net                  = ["dep:socket2"]
 aot                  = []
 interp-only          = ["interp"]
@@ -101,7 +101,6 @@ z42-crypto = { path = "crates/z42-crypto", default-features = false }
 z42-repl = { path = "crates/z42-repl", default-features = false }
 z42-rs = { path = "crates/z42-rs" }
 z42-profiler = { path = "crates/z42-profiler", default-features = false }
-z42-interp = { path = "crates/z42-interp", default-features = false }
 jsonschema = { version = "0.56", default-features = false }
 criterion  = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 # Architecture tests parse the production sources as a syntax tree.

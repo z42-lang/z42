@@ -55,7 +55,7 @@ void _plSdk(string root, _PkgLayout L, string rid) {
     foreach (var f in new string[]{ "include", "libz42.a", "z42.lib",
                                     "libz42_compression.a", "z42_compression.lib", "z42_compression.dll.lib",
                                     "libz42_crypto.a", "z42_crypto.lib", "z42_crypto.dll.lib",
-                                    "libz42_profiler.a", "z42_profiler.lib", "z42_profiler.dll.lib", "z42.dll.lib", "z42_interp.dll.lib", "z42_jit.dll.lib" }) {
+                                    "libz42_profiler.a", "z42_profiler.lib", "z42_profiler.dll.lib", "z42.dll.lib", "z42_jit.dll.lib" }) {
         L.Absent("native/" + f, "嵌入件只在 runtime 包");
     }
     if (rid.StartsWith("windows-")) {
@@ -113,7 +113,6 @@ void _plRuntimeIos(_PkgLayout L, string rid) {
 void _plRuntimeAndroid(_PkgLayout L, string rid) {
     _plStaticComponents(L, rid);
     L.HasFile("native/libz42_profiler.so");
-    L.HasFile("native/libz42_interp.so");
     if (_componentTargetHasJit(rid)) { L.HasFile("native/libz42_jit.so"); }
     L.HasFile("native/libz42_compression.so");
     L.HasFile("native/libz42_crypto.so");
@@ -237,7 +236,8 @@ class _PkgLayout {
 }
 
 void _plStaticComponents(_PkgLayout L, string rid) {
-    foreach (var stem in new string[]{ "z42_interp", "z42_profiler", "z42_compression", "z42_crypto", "z42_jit" }) {
+    L.Absent("native/z42-link.txt", "link flags 在 manifest.toml");
+    foreach (var stem in new string[]{ "z42_profiler", "z42_compression", "z42_crypto", "z42_jit" }) {
         string file = "native/" + _componentStaticName(stem, rid);
         if (stem == "z42_jit" && !_componentTargetHasJit(rid)) {
             L.Absent(file, "target has no JIT"); continue;
