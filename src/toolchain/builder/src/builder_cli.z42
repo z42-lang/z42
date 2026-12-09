@@ -109,6 +109,7 @@ void _addDevTargetOptions(ArgParser p, string kind, string formatHelp, string ri
     p.AddFlag("build-only", "", "只编译目标不运行；配合 --format json 输出各目标的 zpkg / zsym 路径");
     p.AddFlag("reuse-parent", "", "父包 dist 已存在则直接复用、不重建（编排方已先建好父包时用）");
     p.AddOption("out-root", "", "产物根（默认 <清单目录>/artifacts；配了 output_dir 或为 workspace 成员时是 <output_dir>/tests|benches|examples）：目标输出与父包构建都落其下", "");
+    p.AddOption("jobs", "j", "parallel target workers (default: 1)", "1");
 }
 
 ArgParser _testArgParser() {

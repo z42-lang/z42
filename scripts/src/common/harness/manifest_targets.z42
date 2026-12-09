@@ -7,9 +7,9 @@
 // TOML) and turns `[tests]`/`[benches]`/`[examples]` + `[[test]]`/`[[bench]]`/`[[example]]`
 // into runnable units.
 //
-// **test/bench/example 只有一条路：转发 z42b**（test/bench 用 `--list` 拿清单再并行 `--name`；
-// example 用 `--examples --format json`）。约定发现、显式目标、依赖合并、孤儿源守卫与分流
-// 全部住在 z42b，xtask 侧只剩：清单 lint（`_validateRunTargets`）、并行编排、结果聚合。
+// **test/bench/example 只有一条路：转发 z42b**（test/bench 直接调 `z42b <verb> <toml> [--jobs N]`；
+// example 用 `--examples --format json`）。清单校验（z42.project）、约定发现、显式目标、依赖合并、
+// 孤儿源守卫与并行调度全部住在 SDK 工具，xtask 侧只剩跨包编排与结果聚合。
 //
 // NOTE (xtask's dependencies): `using Z42.Project` resolves because xtask.z42.toml declares
 // z42.project / z42.build as SDK libs (`deploy = "sdk"`); stdlib (`z42.*` in
@@ -20,10 +20,9 @@ using Std.IO;
 using Std.Json;
 using Z42.Project;
 
-// ── manifest access (null-tolerant: missing/broken toml → convention defaults) ──
+// ── manifest access (null-tolerant: missing/broken toml → null) ───────────────
 
-// Load a project manifest, or null when the toml is absent / unparsable. Callers
-// treat null as "auto convention scan, no explicit targets, no dev-deps".
+// Load a project manifest, or null when the toml is absent / unparsable.
 ProjectManifest _loadManifestOr(string tomlPath) {
     if (!File.Exists(tomlPath)) { return null; }
     try { return ManifestLoader.Load(tomlPath); }
@@ -38,66 +37,20 @@ RunTarget[] _explicitTargets(ProjectManifest m, string kind) {
     return m.Tests;
 }
 
-// ── explicit-target validation ───────────────────────────────────────────────
+// ── per-package driver (called by _testPkgsCore, test/stdlib/runner.z42) ──────
 
-// Returns "" when the kind's explicit targets are valid, else an error message.
-// Each target needs a name, unique within its kind.
-string _validateRunTargets(RunTarget[] t, int n, string kind) {
-    int i = 0;
-    while (i < n) {
-        RunTarget x = t[i];
-        if (x.Name.Length == 0) {
-            return "[[" + kind + "]] #" + (i + 1).ToString() + " missing required `name`";
-        }
-        int j = i + 1;
-        while (j < n) {
-            if (t[j].Name == x.Name) { return "duplicate [[" + kind + "]] name '" + x.Name + "'"; }
-            j = j + 1;
-        }
-        i = i + 1;
-    }
-    return "";
-}
-
-// ── per-package driver (called by _testPkgsCore, test/stdlib/runner.z42) ───────────
-
-// 跑一个 lib 的 test/bench：**一律转发 z42b**——发现规则、孤儿源守卫、独立 Main、
-// 「本包压根没有测试」的分流只在 z42b 一处，xtask 不另起一套（两套规则必然各自漂移）。
-// 返回该 lib 的失败数，或 -1 表示目标声明有误（调用方中止整个 stage）。
-// totalFiles / libsTested 按引用更新。
-//
-// 非工程条目不执行；清单路径与包名分别由 ManifestLocator 和 project.name 决定。
+// 跑一个 lib 的 test/bench：**直接转发 z42b**——清单校验、发现规则、孤儿源守卫、并行 worker 与
+// 「本包压根没有测试」的分流全部住在 z42b / z42.project，xtask 不另起一套。
+// 返回该 lib 的失败数；totalFiles / libsTested 按引用更新。
 int _runLibKind(string root, string projDir, string kind, string filter,
                 int jobsN, string mode, TargetTooling tooling, MicroBenchAgg agg,
                 ref int totalFiles, ref int libsTested) {
     ManifestLocation found = _findManifest(projDir);
     if (found.Kind != ManifestLocateKind.Project) { return 0; }
     string parentToml = found.ManifestPath;
-    // 清单 lint（名字缺失 / 重名）留在 xtask 侧：z42b 对
-    // HasEntry=false 是「自动探测入口」而不是错误，这条 lint 它不复制。
-    ProjectManifest man = ManifestLoader.Load(parentToml);
-    string lib = man.Project.Name;
-    RunTarget[] tgts = _explicitTargets(man, kind);
-    string verr = _validateRunTargets(tgts, tgts.Length, kind);
-    if (verr.Length > 0) { ConsoleError.WriteLine("error: " + lib + ": " + verr); return -1; }
-    bool ok = true;
-    string[] names = _listUnitsViaZ42b(root, parentToml, kind, filter, mode, tooling, ref ok);
-    if (!ok) { return -1; }
-    if (names.Length == 0) {
-        // 零单元：交给 z42b 自己裁定（红/绿），不在 xtask 侧复制一份判据。
-        // filter 非空时零命中是过滤器的事，不是发现规则的 bug —— 直接跳过。
-        if (filter.Length > 0) { return 0; }
-        Process zp = tooling.UnitProcess(root, parentToml, kind, mode)
-            .Arg("--out-root").Arg(_devTargetOutRoot(root, parentToml, kind));
-        ProcessResult rr = zp.Run();
-        Console.Write(rr.Stdout);
-        if (rr.Stderr.Length > 0) { Console.Write(rr.Stderr); }
-        return (rr.ExitCode != 0) ? 1 : 0;
-    }
-    Console.WriteLine("");
-    Console.WriteLine("── " + lib + " (" + kind + ", z42b) : " + names.Length.ToString() + " unit(s) ──");
-    totalFiles = totalFiles + names.Length;
-    libsTested = libsTested + 1;
+    ProjectManifest man = _loadManifestOr(parentToml);
+    string lib = man != null ? man.Project.Name : Path.GetFileName(projDir);
+
     // capture 模式（bench 基线）：给聚合结果打上执行 profile 标签 —— 从 runner 实际运行的那个
     // VM 探出来，interp 与 jit 的 micro 基线不能互相比。
     if (agg != null) {
@@ -106,12 +59,21 @@ int _runLibKind(string root, string projDir, string kind, string filter,
         VmCaps epVm = _epProbe(tooling.Vm, tooling.Libs, epProbe);
         agg.setProfileOnce(_epTiersForMode(epMode), epVm, _epVmVersion(tooling.Vm));
     }
-    return _runUnitsViaZ42b(root, parentToml, names, kind, jobsN, mode, tooling, lib, agg);
+
+    Console.WriteLine("");
+    Console.WriteLine("── " + lib + " (" + kind + ", z42b) ──");
+    int unitsRun = 0;
+    int failed = _runPkgViaZ42b(root, parentToml, kind, filter, jobsN, mode, tooling, lib, agg, ref unitsRun);
+    if (unitsRun > 0) {
+        totalFiles = totalFiles + unitsRun;
+        libsTested = libsTested + 1;
+    }
+    return failed;
 }
 
 // ── micro bench 结果聚合（`bench stdlib --json`：lib / units / targets 三个 flow 共用）──────────
 // 住在这里而不是 bench/：消费方全是 test 族（[[bench]] 目标与 [Benchmark] 单元的 z42b json 输出），bench 族自己不用。
-// Aggregate per-module z42b `--format json` bench_stats into one schema-v2
+// Aggregate per-module or multi-target z42b `--format json` bench_stats into one schema-v2
 // baseline doc. median_ns is the primary metric (value); min/max
 // map to ci_lower/ci_upper. One instance is reused across all libs/modules by
 // `bench stdlib --json` (null when not capturing → pretty passthrough untouched).
@@ -141,10 +103,43 @@ class MicroBenchAgg {
         this._profSet = true;
     }
 
+    // Parse z42b `--format json` stdout: handles both single-target TestReport (`{"results":[...]}`)
+    // and multi-target batch envelope (`{"tool":"z42b","targets":[{"target":...,"exit_code":...,"report":...}]}`).
+    // Returns the number of targets processed; sets `failedUnits` to the number of non-zero targets.
+    internal int addZ42bJson(string stdoutJson, string lib, ref int failedUnits) {
+        failedUnits = 0;
+        JsonValue root = JsonValue.Parse(stdoutJson.Trim());
+        JsonValue targets = null;
+        if (root.TryGet("targets", ref targets) && targets.IsArray()) {
+            int count = targets.Count();
+            for (int i = 0; i < count; i = i + 1) {
+                JsonValue entry = targets.At(i);
+                string tname = ""; entry.TryGetValue<string>("target", ref tname);
+                long rc = 0;
+                JsonValue rcVal = null;
+                if (entry.TryGet("exit_code", ref rcVal) && rcVal != null) { rc = rcVal.AsLong(); }
+                JsonValue rep = null;
+                if (entry.TryGet("report", ref rep) && rep != null && rep.IsObject()) {
+                    this._addReportObject(rep, lib);
+                    string note = "";
+                    if (rc != 0) { note = " (partial: some benches failed)"; }
+                    Console.WriteLine("  captured " + tname + note);
+                }
+                if (rc != 0) { failedUnits = failedUnits + 1; }
+            }
+            return count;
+        }
+        this._addReportObject(root, lib);
+        Console.WriteLine("  captured " + lib);
+        return 1;
+    }
+
     // Parse one z42b `--format json` module output; append each benchmark's stats.
-    // Non-benchmark entries (smoke [Test]) and failed benches (no bench_stats) skip.
     internal void addModuleJson(string moduleJson, string lib) {
-        JsonValue root = JsonValue.Parse(moduleJson.Trim());
+        this._addReportObject(JsonValue.Parse(moduleJson.Trim()), lib);
+    }
+
+    private void _addReportObject(JsonValue root, string lib) {
         JsonValue results = null;
         if (!root.TryGet("results", ref results)) { return; }
         int i = 0;

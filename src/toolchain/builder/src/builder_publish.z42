@@ -169,6 +169,7 @@ int _pubDesktop(ParseResult r, string rid) {
         DeploymentCopies appPlan = _pubPlanApp(zpkgSrc, appZpkg);
         DeploymentCopies depsPlan = _pubPlanDistDeps(distDir, projName, payloadDir, Path.GetFileName(appZpkg));
         _pubApplyPayload(appPlan, depsPlan);
+        _pubVerifyPayload(distDir, payloadDir, projName, Path.GetFileName(appZpkg));
     }
 
     string outDir = Path.GetDirectoryName(outPath);

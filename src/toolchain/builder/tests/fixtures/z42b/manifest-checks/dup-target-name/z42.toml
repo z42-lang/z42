@@ -1,0 +1,9 @@
+[project]
+name = "dup.target.name"
+version = "0.1.0"
+
+[[test]]
+name = "dup"
+
+[[test]]
+name = "dup"

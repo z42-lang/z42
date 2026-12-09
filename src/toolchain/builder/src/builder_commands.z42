@@ -52,7 +52,7 @@ class ClosurePlan {
 // 这一层差异无法消掉：两条路的 per-member 构建语义本就不同（rid/workload/hooks vs 纯包编译）。
 //
 // 每个成员的依赖扫描面 = **已建成员的 dist**（post-order ⇒ 它的依赖都已在内）+ Z42_LIBS。
-ClosurePlan _buildPathDepClosure(string tomlPath, ProjectManifest consumer, Target t, bool targetScoped = false) {
+ClosurePlan _buildPathDepClosure(string tomlPath, ProjectManifest consumer, Target t, bool targetScoped = false, bool reuseBuilt = false) {
     ClosurePlan r = new ClosurePlan();
     r.Rc = 0; r.Dists = new string[0]; r.Names = new string[0]; r.Tomls = new string[0]; r.Count = 0;
     if (BuilderWorkspaceState.Current() != null) { return r; }
@@ -82,6 +82,9 @@ ClosurePlan _buildPathDepClosure(string tomlPath, ProjectManifest consumer, Targ
         string builtDist = WsSiblings.DistOf(depPm.Project.Name);
         if (targetScoped && builtDist.Length > 0 && _builderAbsolute(builtDist) != _builderAbsolute(dd.Dist)) {
             builtDist = "";
+        }
+        if (builtDist.Length == 0 && reuseBuilt && File.Exists(Path.Join(dd.Dist, depPm.Project.Name + ".zpkg"))) {
+            builtDist = dd.Dist;
         }
         if (builtDist.Length > 0) {
             dists[dn] = builtDist; names[dn] = depPm.Project.Name; dn = dn + 1;

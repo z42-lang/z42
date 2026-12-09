@@ -65,3 +65,63 @@ void _pubPlanManagedDeps(string distDir, string projName, ZpkgInfo app, Deployme
         queue.AddRange(ZpkgReader.ReadDependencies(info));
     }
 }
+
+// 部署后复核 payload 完整性：主包、其可部署的传递托管依赖闭包（尊重 RuntimeDeployment 选择，外部 SDK 包可留外部）、
+// 非 packed 包的散装 .zbc 与 dist 内同置的 native 库都必须已落进 payloadDir。
+void _pubVerifyPayload(string distDir, string payloadDir, string projName, string appFile) {
+    if (Path.Normalize(distDir) == Path.Normalize(payloadDir)) { return; }
+    string[] selection = RuntimeDeployment.Read(distDir, projName + ".zpkg");
+    StrMap selected = new StrMap();
+    if (selection != null) { foreach (var file in selection) { selected.Put(file, ""); } }
+
+    List<string> queue = new List<string>();
+    queue.Add(projName + ".zpkg");
+    StrMap seen = new StrMap();
+    int cursor = 0;
+    int missing = 0;
+    while (cursor < queue.Count) {
+        string name = queue[cursor];
+        bool isRoot = cursor == 0;
+        cursor = cursor + 1;
+        if (!DeploymentCopies.IsRelativePath(name) || Path.GetFileName(name) != name || !name.EndsWith(".zpkg")) {
+            throw new Exception("unsafe publish dependency: " + name);
+        }
+        if (!seen.TryAdd(name, "")) { continue; }
+        if (!isRoot && selection != null && selected.Get(name) == null) { continue; }
+        string source = Path.Join(distDir, name);
+        if (!File.Exists(source)) {
+            if (isRoot) { throw new Exception("missing publish application: " + source); }
+            continue;
+        }
+        ZpkgInfo info = ZpkgReader.Open(File.ReadAllBytes(source), source);
+        if (info == null || info.Name + ".zpkg" != name) {
+            throw new Exception("invalid publish package: " + source);
+        }
+        string expected = isRoot && appFile.Length > 0 ? appFile : name;
+        if (!File.Exists(Path.Join(payloadDir, expected))) {
+            ConsoleError.WriteLine("z42b publish: payload missing " + (isRoot ? "application: " : "dependency: ") + expected);
+            missing = missing + 1;
+        }
+        if (!info.Packed) {
+            foreach (var rel in ZpkgReader.ReadIndexedZbcRels(info)) {
+                if (!DeploymentCopies.IsRelativePath(rel)) { throw new Exception("unsafe publish member: " + rel); }
+                if (!File.Exists(Path.Join(payloadDir, rel))) {
+                    ConsoleError.WriteLine("z42b publish: payload missing indexed zbc: " + rel);
+                    missing = missing + 1;
+                }
+            }
+        }
+        queue.AddRange(ZpkgReader.ReadDependencies(info));
+    }
+    foreach (var name in Directory.Enumerate(distDir)) {
+        string source = Path.Join(distDir, name);
+        if (Directory.Exists(source)) { continue; }
+        if (_pubIsNativeLib(name) && !File.Exists(Path.Join(payloadDir, name))) {
+            ConsoleError.WriteLine("z42b publish: payload missing native library: " + name);
+            missing = missing + 1;
+        }
+    }
+    if (missing > 0) {
+        throw new Exception("publish payload incomplete (" + missing.ToString() + " missing file(s)) in " + payloadDir);
+    }
+}
