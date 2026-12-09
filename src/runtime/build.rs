@@ -94,6 +94,11 @@ fn host_build() -> Result<(), Box<dyn Error>> {
         // Shared-std TLS can retain host error destructors after dlclose.
         println!("cargo:rustc-link-arg=-Wl,-z,nodelete");
     }
+    if matches!(os.as_str(), "linux" | "android") {
+        // Pure cdylib does not emit DT_SONAME automatically; ELF consumers
+        // (Android JNI CMake and Linux C embedders) link against libz42.so by SONAME.
+        println!("cargo:rustc-cdylib-link-arg=-Wl,-soname,libz42.so");
+    }
     // Allow rustc to recognise our custom cfg without warning.
     println!("cargo:rustc-check-cfg=cfg(z42_skip_native_poc)");
     println!("cargo:rustc-check-cfg=cfg(z42_have_z42c)");
