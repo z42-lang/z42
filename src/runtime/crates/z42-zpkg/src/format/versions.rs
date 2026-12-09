@@ -211,7 +211,10 @@ pub const ZBC_VERSION_MAJOR: u16 = 1;
 // interface call sites name the slot key in `VCall.Method`.
 // 1.49: source static interface calls emit LoadMethodWitness and a bound function in CallGeneric.
 // #2065: TYPE class_flags2 bit2 gates a trailing inline union layout graph.
-pub const ZBC_VERSION_MINOR: u16 = 50;
+// 1.51: compact wire — FUNC flags (u8/u16 reg+blk, conditional exc, block_lens, no typ/void-dst,
+//   ConstI64=0x06, ZigZag svarint32/64, varint pool/tokens); SIGS flags + varint; REGT 4-bit nibbles;
+//   STRS drops dead block labels.
+pub const ZBC_VERSION_MINOR: u16 = 51;
 
 // ── zpkg wire format version (mirror of C# ZpkgWriter.VersionMajor/Minor) ────
 //
@@ -346,7 +349,8 @@ pub const ZPKG_VERSION_MAJOR: u16 = 0;
 // table). Outer layout unchanged.
 // 0.55 embeds zbc 1.49 (static interface witnesses).
 // #2065: 0.56 embeds zbc 1.50.
-pub const ZPKG_VERSION_MINOR: u16 = 56;
+// 0.57 embeds zbc 1.51 (compact FUNC/SIGS/REGT/STRS wire format).
+pub const ZPKG_VERSION_MINOR: u16 = 57;
 
 // ── Strict-pin header verification ────────────────────────────────────────────
 //

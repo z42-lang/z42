@@ -1,0 +1,168 @@
+// zbc FUNC / REGT section 写出（自 ZbcWriter 拆分，保持单文件行数在上限内）。
+namespace Z42.IR.BinaryFormat;
+
+public static class ZbcWriterFunc {
+
+    // ── FUNC：count + 每函数体（zbc 1.51 紧凑格式：flags + varint 头 + 条件 exc + block_lens + instrs）─
+    public static ByteWriter BuildFunc(IrFunction[] fns, int fnCount, ZbcStringPool pool, int[] strRemap, TokenAllocator alloc) {
+        var w = new ByteWriter();
+        w.WriteU32(fnCount);
+        int fi = 0;
+        while (fi < fnCount) {
+            ZbcWriterFunc._writeFuncBody(w, fns[fi], pool, strRemap, alloc);
+            fi = fi + 1;
+        }
+        return w;
+    }
+
+    private static void _writeFuncBody(ByteWriter w, IrFunction f, ZbcStringPool pool, int[] strRemap, TokenAllocator alloc) {
+        string[] labels = new string[f.BlockCount];
+        int li = 0;
+        while (li < f.BlockCount) { labels[li] = f.Blocks[li].Label; li = li + 1; }
+        StrIndex labelIdx = null;
+        if (f.BlockCount > 16) {
+            labelIdx = new StrIndex();
+            li = 0;
+            while (li < f.BlockCount) { if (labelIdx.Get(labels[li]) < 0) { labelIdx.Put(labels[li], li); } li = li + 1; }
+        }
+        bool wideRegs = ZbcWriterFunc._maxRegId(f) > 255;
+        bool wideBlocks = f.BlockCount > 255;
+        bool hasExc = f.ExcCount > 0;
+
+        var instrs = new ByteWriter();
+        ZbcEncoder enc = new ZbcEncoder(instrs, pool, strRemap, alloc, wideRegs);
+        int[] blockLens = new int[f.BlockCount];
+        int b = 0;
+        while (b < f.BlockCount) {
+            int startPos = instrs.Len();
+            IrBlock blk = f.Blocks[b];
+            int ii = 0;
+            while (ii < blk.InstrCount) { blk.Instrs[ii].Write(enc); ii = ii + 1; }
+            if (blk.HasTerm) { ZbcInstr.WriteTermCompact(instrs, blk.Term, labels, f.BlockCount, labelIdx, wideRegs, wideBlocks); }
+            blockLens[b] = instrs.Len() - startPos;
+            b = b + 1;
+        }
+
+        int regCount = f.MaxReg;
+        if (f.ParamCount > regCount) { regCount = f.ParamCount; }
+        int flags = (wideRegs ? 1 : 0) | (wideBlocks ? 2 : 0) | (hasExc ? 4 : 0);
+        w.WriteU8(flags);
+        w.WriteVarint(regCount);
+        w.WriteVarint(f.BlockCount);
+        w.WriteVarint(instrs.Len());
+        if (hasExc) { ZbcWriterFunc._writeFuncExc(w, f, pool, wideRegs, wideBlocks); }
+        int bo = 0;
+        while (bo < f.BlockCount) { w.WriteVarint(blockLens[bo]); bo = bo + 1; }
+        w.AppendWriter(instrs);
+    }
+
+    private static void _writeFuncExc(ByteWriter w, IrFunction f, ZbcStringPool pool, bool wideRegs, bool wideBlocks) {
+        w.WriteVarint(f.ExcCount);
+        int xe = 0;
+        while (xe < f.ExcCount) {
+            IrExcEntry x = f.ExcTable[xe];
+            int ts = ZbcWriterFunc._blockIdxOf(f, x.TryStart, 0);
+            int te = ZbcWriterFunc._blockIdxOf(f, x.TryEnd, f.BlockCount);
+            int cb = ZbcWriterFunc._blockIdxOf(f, x.CatchLabel, 0);
+            if (wideBlocks) { w.WriteU16(ts); w.WriteU16(te); w.WriteU16(cb); }
+            else { w.WriteU8(ts); w.WriteU8(te); w.WriteU8(cb); }
+            if (x.HasCatchType) { w.WriteVarint(pool.Idx(x.CatchType) + 1); } else { w.WriteVarint(0); }
+            if (wideRegs) { w.WriteU16(x.CatchReg.Id); } else { w.WriteU8(x.CatchReg.Id); }
+            xe = xe + 1;
+        }
+    }
+
+    private static int _maxRegId(IrFunction f) {
+        int m = f.MaxReg - 1;
+        if (f.ParamCount - 1 > m) { m = f.ParamCount - 1; }
+        int bi = 0;
+        while (bi < f.BlockCount) {
+            IrBlock blk = f.Blocks[bi];
+            int ii = 0;
+            while (ii < blk.InstrCount) {
+                IrInstr ins = blk.Instrs[ii];
+                TypedReg d = ins.DefReg();
+                if (d != null && d.Id > m) { m = d.Id; }
+                int rc = ins.ReadCount();
+                int ri = 0;
+                while (ri < rc) {
+                    TypedReg r = ins.ReadAt(ri);
+                    if (r != null && r.Id > m) { m = r.Id; }
+                    ri = ri + 1;
+                }
+                ii = ii + 1;
+            }
+            if (blk.HasTerm) {
+                TypedReg tr = blk.Term.ReadReg();
+                if (tr != null && tr.Id > m) { m = tr.Id; }
+            }
+            bi = bi + 1;
+        }
+        int xe = 0;
+        while (xe < f.ExcCount) {
+            if (f.ExcTable[xe].CatchReg.Id > m) { m = f.ExcTable[xe].CatchReg.Id; }
+            xe = xe + 1;
+        }
+        return m;
+    }
+
+    private static int _blockIdxOf(IrFunction f, string label, int dflt) {
+        int b = 0;
+        while (b < f.BlockCount) {
+            if (f.Blocks[b].Label == label) { return b; }
+            b = b + 1;
+        }
+        return dflt;
+    }
+
+    // ── REGT：count + 每函数 (regCount varint + 4-bit nibble 打包 regTypes，每字节低 4 位偶槽、高 4 位奇槽)。
+    public static ByteWriter BuildRegt(IrFunction[] fns, int fnCount) {
+        var w = new ByteWriter();
+        w.WriteU32(fnCount);
+        int fi = 0;
+        while (fi < fnCount) {
+            IrFunction f = fns[fi];
+            int regCount = f.MaxReg;
+            if (f.ParamCount > regCount) { regCount = f.ParamCount; }
+            w.WriteVarint(regCount);
+            if (regCount > 0) {
+                int[] rt = new int[regCount];   // 0 = IrType.Unknown
+                int bi = 0;
+                while (bi < f.BlockCount) {
+                    IrBlock blk = f.Blocks[bi];
+                    int ii = 0;
+                    while (ii < blk.InstrCount) { ZbcWriterFunc._regtInstr(rt, blk.Instrs[ii]); ii = ii + 1; }
+                    if (blk.HasTerm) { ZbcWriterFunc._regtTerm(rt, blk.Term); }
+                    bi = bi + 1;
+                }
+                int r = 0;
+                while (r < regCount) {
+                    int lo = rt[r] & 0x0F;
+                    int hi = (r + 1 < regCount) ? (rt[r + 1] & 0x0F) : 0;
+                    w.WriteU8(lo | (hi << 4));
+                    r = r + 2;
+                }
+            }
+            fi = fi + 1;
+        }
+        return w;
+    }
+
+    private static void _regtVis(int[] rt, TypedReg r) {
+        if (r == null) { return; }
+        if (r.Id < 0 || r.Id >= rt.Length) { return; }
+        if (rt[r.Id] == 0 && r.Type != IrType.Unknown) { rt[r.Id] = r.Type; }
+    }
+
+    // 访问序 1:1 C# VisitInstrRegs（dst 先）。
+    private static void _regtInstr(int[] rt, IrInstr ins) {
+        ZbcWriterFunc._regtVis(rt, ins.DefReg());
+        int n = ins.ReadCount();
+        int i = 0;
+        while (i < n) { ZbcWriterFunc._regtVis(rt, ins.ReadAt(i)); i = i + 1; }
+    }
+
+    private static void _regtTerm(int[] rt, IrTerminator t) {
+        ZbcWriterFunc._regtVis(rt, t.ReadReg());
+    }
+}

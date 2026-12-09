@@ -95,6 +95,63 @@ public sealed class ByteWriter {
         this._len = p + 1;
     }
 
+    // ZigZag + 无符号 LEB128（32 位有符号整数，ConstI32 用）。
+    public void WriteSVarint32(int v) {
+        long lv = (long)v;
+        long zz = ((lv << 1) ^ (lv >> 63)) & 0xFFFFFFFFL;
+        int p = this._len;
+        if (zz < 128L) {
+            if (p + 1 > this._buf.Length) { this._grow(p + 1); }
+            this._buf[p] = (byte)zz;
+            this._len = p + 1;
+            return;
+        }
+        if (p + 5 > this._buf.Length) { this._grow(p + 5); }
+        long u = zz;
+        while (u >= 128L) {
+            this._buf[p] = (byte)((u & 0x7FL) | 0x80L);
+            p = p + 1;
+            u = u >> 7;
+        }
+        this._buf[p] = (byte)u;
+        this._len = p + 1;
+    }
+
+    // ZigZag + 无符号 LEB128（64 位有符号整数，ConstI64 用；覆盖全部 2^64 值含 i64::MIN）。
+    public void WriteSVarint64(long v) {
+        long zz = (v << 1) ^ (v >> 63);
+        int p = this._len;
+        if ((zz & ~0x7FL) == 0L) {
+            if (p + 1 > this._buf.Length) { this._grow(p + 1); }
+            this._buf[p] = (byte)zz;
+            this._len = p + 1;
+            return;
+        }
+        if (p + 10 > this._buf.Length) { this._grow(p + 10); }
+        this._buf[p] = (byte)((zz & 0x7FL) | 0x80L);
+        p = p + 1;
+        long u = (zz >> 7) & 0x01FFFFFFFFFFFFFFL;
+        while (u >= 128L) {
+            this._buf[p] = (byte)((u & 0x7FL) | 0x80L);
+            p = p + 1;
+            u = u >> 7;
+        }
+        this._buf[p] = (byte)u;
+        this._len = p + 1;
+    }
+
+    // 紧凑 token（zbc 1.51）：0 = UNRESOLVED，(local << 1) | 1 = 本模块索引，(import << 1) + 2 = 池索引。
+    public void WriteTok(int rawTok) {
+        bool isHigh = ((rawTok >> 31) & 1) == 1;
+        if (isHigh) {
+            int low = rawTok & 0x7FFFFFFF;
+            if (low == 0x7FFFFFFF) { this.WriteVarint(0); return; }
+            this.WriteVarint((low << 1) + 2);
+            return;
+        }
+        this.WriteVarint((rawTok << 1) | 1);
+    }
+
     // 串原始 UTF-8 字节（无长度前缀；用于 STRS data / section tag）。
     // z42 string 底层即 UTF-8，`CopyUtf8To` 一次批量 memcpy 写入缓冲，避免逐字符 CharAt 编码循环。
     public void WriteUtf8Bytes(string s) {

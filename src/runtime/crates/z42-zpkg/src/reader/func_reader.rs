@@ -204,68 +204,77 @@ pub(super) fn read_func(
     let mut c = Cursor::new(sec);
     let func_count = c.read_u32()? as usize;
     let mut bodies = Vec::with_capacity(func_count);
-    let mut block_offsets = Vec::new();
+    let mut block_lens = Vec::new();
     let mut raw_exc = Vec::new();
 
     for _ in 0..func_count {
-        let _reg_count  = c.read_u16()?;
-        let block_count = c.read_u16()? as usize;
-        let instr_len   = c.read_u32()? as usize;
-        let exc_count   = c.read_u16()? as usize;
-
-        block_offsets.clear();
-        if block_count > block_offsets.capacity() {
-            block_offsets.reserve(block_count - block_offsets.len());
-        }
-        let off_bytes = c.read_bytes(block_count * 4)?;
-        for chunk in off_bytes.chunks_exact(4) {
-            block_offsets.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as usize);
-        }
+        let flags = c.read_u8()?;
+        let wide_regs   = (flags & 1) != 0;
+        let wide_blocks = (flags & 2) != 0;
+        let has_exc     = (flags & 4) != 0;
+        let _reg_count  = c.read_varint()?;
+        let block_count = c.read_varint()? as usize;
+        let instr_len   = c.read_varint()? as usize;
 
         raw_exc.clear();
         let mut max_written_reg = 0u32;
-        if exc_count > 0 {
-            raw_exc.reserve(exc_count.saturating_sub(raw_exc.capacity()));
+        if has_exc {
+            let exc_count = c.read_varint()? as usize;
+            if exc_count > raw_exc.capacity() {
+                raw_exc.reserve(exc_count - raw_exc.len());
+            }
             for _ in 0..exc_count {
-                let try_start  = c.read_u16()?;
-                let try_end    = c.read_u16()?;
-                let catch_blk  = c.read_u16()?;
-                let catch_type = c.read_u32()?;
-                let catch_reg  = c.read_u16()?;
+                let try_start = if wide_blocks { c.read_u16()? } else { u16::from(c.read_u8()?) };
+                let try_end   = if wide_blocks { c.read_u16()? } else { u16::from(c.read_u8()?) };
+                let catch_blk = if wide_blocks { c.read_u16()? } else { u16::from(c.read_u8()?) };
+                let ct_raw    = c.read_varint()?;
+                let catch_reg = if wide_regs { c.read_u16()? } else { u16::from(c.read_u8()?) };
                 if u32::from(catch_reg) > max_written_reg {
                     max_written_reg = u32::from(catch_reg);
                 }
-                raw_exc.push((try_start, try_end, catch_blk, catch_type, catch_reg));
+                raw_exc.push((try_start, try_end, catch_blk, ct_raw, catch_reg));
             }
+        }
+
+        block_lens.clear();
+        if block_count > block_lens.capacity() {
+            block_lens.reserve(block_count - block_lens.len());
+        }
+        for _ in 0..block_count {
+            block_lens.push(c.read_varint()? as usize);
         }
 
         let instr_bytes = c.read_bytes(instr_len)?;
 
         let mut blocks = Vec::with_capacity(block_count);
         let mut branch_targets = Vec::with_capacity(block_count);
-        for bi in 0..block_count {
-            let start = block_offsets[bi];
-            let end   = if bi + 1 < block_count { block_offsets[bi + 1] } else { instr_len };
-            if start > end || end > instr_len {
-                bail!("invalid block offset range {start}..{end} (instr_len {instr_len})");
+        let mut start = 0usize;
+        for &blen in &block_lens {
+            let end = start.checked_add(blen).ok_or_else(|| anyhow::anyhow!("block length overflow"))?;
+            if end > instr_len {
+                bail!("invalid block length range {start}..{end} (instr_len {instr_len})");
             }
             let (instrs, term, target, blk_max_reg) =
-                decode_block(&instr_bytes[start..end], block_count, pool, id_map, local_strings)?;
+                decode_block(&instr_bytes[start..end], block_count, wide_regs, wide_blocks, pool, id_map, local_strings)?;
             if blk_max_reg > max_written_reg {
                 max_written_reg = blk_max_reg;
             }
             blocks.push(BasicBlock {
-                label: block_label(bi),
+                label: block_label(blocks.len()),
                 instructions: instrs,
                 terminator: term,
             });
             branch_targets.push(target);
+            start = end;
+        }
+        if start != instr_len {
+            bail!("block lengths sum {start} != instr_len {instr_len}");
         }
 
         let exception_table = if raw_exc.is_empty() {
             Vec::new()
         } else {
-            raw_exc.drain(..).map(|(ts, te, cb, ct, cr)| {
+            raw_exc.drain(..).map(|(ts, te, cb, ct_raw, cr)| {
                 let try_start = block_label(ts as usize).into_owned();
                 let try_end = if (te as usize) < blocks.len() {
                     block_label(te as usize).into_owned()
@@ -273,10 +282,10 @@ pub(super) fn read_func(
                     block_label(blocks.len()).into_owned()
                 };
                 let catch_label = block_label(cb as usize).into_owned();
-                let catch_type = if ct == u32::MAX {
+                let catch_type = if ct_raw == 0 {
                     None
                 } else {
-                    pool.get(ct as usize).map(|s| s.as_ref().to_owned())
+                    pool.get((ct_raw - 1) as usize).map(|s| s.as_ref().to_owned())
                 };
                 ExceptionEntry { try_start, try_end, catch_label, catch_type, catch_reg: cr as u32 }
             }).collect()
@@ -333,25 +342,29 @@ pub(super) fn read_dbug(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<Dbug
     Ok(result)
 }
 
-/// jit-type-specialization C2 P0 step 0.4 (zbc 1.8): decode the
-/// REGT section into one `Box<[IrType]>` per function, indexed by position.
-/// Reader is liberal — unknown byte values decode as `IrType::Unknown` (per
-/// `IrType::from_u8`), so writer-side variant additions don't break older
-/// runtimes.
+/// zbc 1.51: decode nibble-packed REGT section (reg_count: varint + ceil(reg_count/2) bytes,
+/// low nibble = even slot, high nibble = odd slot) into one `Box<[IrType]>` per function.
 pub(super) fn read_regt(sec: &[u8]) -> Result<Vec<Box<[crate::IrType]>>> {
     use crate::IrType;
     let mut c = Cursor::new(sec);
     let func_count = c.read_u32()? as usize;
     let mut result = Vec::with_capacity(func_count);
     for _ in 0..func_count {
-        let reg_count = c.read_u32()? as usize;
+        let reg_count = c.read_varint()? as usize;
         if reg_count == 0 {
             result.push(Box::new([]) as Box<[IrType]>);
             continue;
         }
-        let bytes = c.read_bytes(reg_count)?;
-        let types: Box<[IrType]> = bytes.iter().map(|&b| IrType::from_u8(b)).collect();
-        result.push(types);
+        let packed_len = (reg_count + 1) / 2;
+        let bytes = c.read_bytes(packed_len)?;
+        let mut types = Vec::with_capacity(reg_count);
+        for (i, &b) in bytes.iter().enumerate() {
+            types.push(IrType::from_u8(b & 0x0F));
+            if i * 2 + 1 < reg_count {
+                types.push(IrType::from_u8(b >> 4));
+            }
+        }
+        result.push(types.into_boxed_slice());
     }
     Ok(result)
 }

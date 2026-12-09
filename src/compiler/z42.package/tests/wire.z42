@@ -174,3 +174,32 @@ void test_token_allocator_indexed_and_first_wins() {
     Assert.Equal(11, alloc.ResolveType("Demo.Cls11", pool));
     Assert.Equal(TokenAllocator.ImportBase() | extTyIdx, alloc.ResolveType("Std.String", pool));
 }
+
+[Test]
+void test_zigzag_svarint32_svarint64_and_compact_tok_roundtrip() {
+    var w = new ByteWriter();
+    int[] i32s = new int[] { 0, 1, -1, 63, -64, 64, -65, 100000, -100000, 2147483647, -2147483648 };
+    int i = 0;
+    while (i < i32s.Length) { w.WriteSVarint32(i32s[i]); i = i + 1; }
+    long[] i64s = new long[] { 0L, 1L, -1L, 63L, -64L, 64L, -65L, 9223372036854775807L, -9223372036854775807L - 1L };
+    i = 0;
+    while (i < i64s.Length) { w.WriteSVarint64(i64s[i]); i = i + 1; }
+    // Compact tok: local 0 -> 1, local 5 -> 11, import 0 -> 2, import 7 -> 16, unresolved -> 0
+    w.WriteTok(0);
+    w.WriteTok(5);
+    w.WriteTok(TokenAllocator.ImportBase());
+    w.WriteTok(TokenAllocator.ImportBase() | 7);
+    w.WriteTok(-1);
+
+    var c = new ZpkgCursor(w.ToBytes(), 0);
+    i = 0;
+    while (i < i32s.Length) { Assert.Equal(i32s[i], c.SVarint32()); i = i + 1; }
+    i = 0;
+    while (i < i64s.Length) { Assert.Equal(i64s[i], c.SVarint64()); i = i + 1; }
+    Assert.Equal(1, c.Varint());
+    Assert.Equal(11, c.Varint());
+    Assert.Equal(2, c.Varint());
+    Assert.Equal(16, c.Varint());
+    Assert.Equal(0, c.Varint());
+    Assert.Equal(w.Len(), c.Pos);
+}

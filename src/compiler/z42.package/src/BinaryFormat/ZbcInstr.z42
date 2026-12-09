@@ -89,39 +89,48 @@ public static class ZbcInstr {
         return d;
     }
 
-    // 终结符 → 字节。labels/blockCount：本函数块 label 序（Br/BrCond 目标 → 块索引 u16）。
+    // 终结符 → 字节（窄 reg/blk 快捷入口，供单条测试用）。
     public static void WriteTerm(ByteWriter w, IrTerminator t, string[] labels, int blockCount) {
-        ZbcInstr.WriteTermIndexed(w, t, labels, blockCount, null);
+        ZbcInstr.WriteTermCompact(w, t, labels, blockCount, null, false, blockCount > 255);
     }
 
-    // 同上；labelIdx 非 null 时按它查块索引（label → 首个同名块的下标）。逐条线性找目标块是每函数 O(块数²)，
-    // 大函数（长 switch / 状态机）上明显 —— ZbcWriter 对块多的函数先建好索引再传进来。
     public static void WriteTermIndexed(ByteWriter w, IrTerminator t, string[] labels, int blockCount, StrIndex labelIdx) {
+        ZbcInstr.WriteTermCompact(w, t, labels, blockCount, labelIdx, false, blockCount > 255);
+    }
+
+    // zbc 1.51 紧凑终结符：无冗余 tag/NoReg；reg_id 按 wideRegs 写 u8/u16，blk_id 按 wideBlocks 写 u8/u16。
+    public static void WriteTermCompact(ByteWriter w, IrTerminator t, string[] labels, int blockCount,
+                                        StrIndex labelIdx, bool wideRegs, bool wideBlocks) {
         if (t is RetTerm) {
             RetTerm r = t as RetTerm;
             if (r.HasReg) {
-                w.WriteU8(Op.RetVal); w.WriteU8(Tag.FromIrType(r.Reg.Type)); w.WriteU16(r.Reg.Id);
+                w.WriteU8(Op.RetVal);
+                if (wideRegs) { w.WriteU16(r.Reg.Id); } else { w.WriteU8(r.Reg.Id); }
             } else {
-                w.WriteU8(Op.Ret); w.WriteU8(Tag.Unknown); w.WriteU16(ZbcInstr.NoReg);
+                w.WriteU8(Op.Ret);
             }
             return;
         }
         if (t is BrTerm) {
             BrTerm b = t as BrTerm;
-            w.WriteU8(Op.Br); w.WriteU8(Tag.Unknown); w.WriteU16(ZbcInstr.NoReg);
-            w.WriteU16(ZbcInstr._idx(b.Label, labels, blockCount, labelIdx));
+            w.WriteU8(Op.Br);
+            int idx = ZbcInstr._idx(b.Label, labels, blockCount, labelIdx);
+            if (wideBlocks) { w.WriteU16(idx); } else { w.WriteU8(idx); }
             return;
         }
         if (t is BrCondTerm) {
             BrCondTerm b = t as BrCondTerm;
-            w.WriteU8(Op.BrCond); w.WriteU8(Tag.FromIrType(b.Cond.Type)); w.WriteU16(b.Cond.Id);
-            w.WriteU16(ZbcInstr._idx(b.TrueLabel, labels, blockCount, labelIdx));
-            w.WriteU16(ZbcInstr._idx(b.FalseLabel, labels, blockCount, labelIdx));
+            w.WriteU8(Op.BrCond);
+            if (wideRegs) { w.WriteU16(b.Cond.Id); } else { w.WriteU8(b.Cond.Id); }
+            int ti = ZbcInstr._idx(b.TrueLabel, labels, blockCount, labelIdx);
+            int fi = ZbcInstr._idx(b.FalseLabel, labels, blockCount, labelIdx);
+            if (wideBlocks) { w.WriteU16(ti); w.WriteU16(fi); } else { w.WriteU8(ti); w.WriteU8(fi); }
             return;
         }
         if (t is ThrowTerm) {
             ThrowTerm th = t as ThrowTerm;
-            w.WriteU8(Op.Throw); w.WriteU8(Tag.FromIrType(th.Reg.Type)); w.WriteU16(th.Reg.Id);
+            w.WriteU8(Op.Throw);
+            if (wideRegs) { w.WriteU16(th.Reg.Id); } else { w.WriteU8(th.Reg.Id); }
             return;
         }
         throw new Exception("zbc writer: no encoding for terminator `" + t.Dump() + "`");

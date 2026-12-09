@@ -126,8 +126,10 @@ public sealed class ObjNewInstr : IrInstr {
         e.MethodTok(this.CtorName);
         e.Args(this.Args, this.ArgCount);
         e.TypeArgs(this.TypeArgs, this.TypeArgCount);
-        e.Flag(this.StackAlloc);   // zbc 1.29 add-escape-analysis
-        e.Flag(this.CtorKnown);    // zbc 1.39 encode-ctorless-objnew
+        int flags = 0;
+        if (this.StackAlloc) { flags = flags | 1; }
+        if (this.CtorKnown)  { flags = flags | 2; }
+        e.U8(flags);
     }
 }
 
@@ -208,9 +210,9 @@ public sealed class ArrayNewInstr : IrInstr {
         e.Head(Op.ArrayNew, this.Dst); e.Reg(this.Size);
         e.U8(Tag.FromIrType(this.ElemTag));
         e.Str(this.ElemName);          // zbc 1.16：elem FQ 名
-        e.Flag(this.StackAlloc);        // zbc 1.29 add-escape-analysis
-        e.U8(this.TypeParamKind);       // zbc 1.37：泛型形参 kind 0/1/2
-        e.U16(this.TypeParamIndex + 1); // 偏置 +1：-1(none)→0，避免有符号
+        int flags = (this.TypeParamKind << 1) | (this.StackAlloc ? 1 : 0);
+        e.U8(flags);
+        if (this.TypeParamKind != 0) { e.Varint(this.TypeParamIndex); }
     }
 }
 
@@ -327,8 +329,7 @@ public sealed class StructAllocInstr : IrDefOnlyInstr {
     public override string StrAt(int i) { if (i == 0) { return this.TypeName; } return null; }
     public override IrInstr Clone() { return new StructAllocInstr(this.Dst, this.TypeName, this.Size); }
     public override void Write(ZbcEncoder e) {
-        // dst | typeName(u32 池) | size(u32)
-        e.Head(Op.StructAlloc, this.Dst); e.Str(this.TypeName); e.U32(this.Size);
+        e.Head(Op.StructAlloc, this.Dst); e.Str(this.TypeName); e.Varint(this.Size);
     }
 }
 
@@ -346,8 +347,7 @@ public sealed class StructCopyInstr : IrInstr {
     public override IrInstr Clone() { return new StructCopyInstr(this.Dst, this.Src, this.Size); }
     public override TypedReg TagReg() { return this.Dst; }
     public override void Write(ZbcEncoder e) {
-        // 头部 tag 取被写句柄 Dst（它是读操作数，不是定义）| src(u16) | size(u32)
-        e.Head(Op.StructCopy, this.Dst); e.Reg(this.Src); e.U32(this.Size);
+        e.Head(Op.StructCopy, this.Dst); e.Reg(this.Src); e.Varint(this.Size);
     }
 }
 
