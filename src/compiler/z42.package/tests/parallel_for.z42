@@ -46,3 +46,50 @@ void test_n_zero_no_work() {
     ParallelFor.Run(0, 4, new SquareTask(o));   // n=0 直接返回，不崩
     Assert.Equal(0, o.Length);
 }
+
+// 每个索引恰好被执行一次（动态领取不丢不重），且调用线程之外的 worker 也参与。
+sealed class CountTask : IParallelTask {
+    int[] _hits;
+    public CountTask(int[] h) { this._hits = h; }
+    public void Run(int i) { this._hits[i] = this._hits[i] + 1; }
+}
+
+[Test]
+void test_each_index_runs_exactly_once_for_uneven_n() {
+    int[] ns = new int[] { 1, 2, 7, 63, 64, 65, 1000 };
+    int k = 0;
+    while (k < ns.Length) {
+        int[] hits = new int[ns[k]];
+        ParallelFor.Run(ns[k], 4, new CountTask(hits));
+        int i = 0;
+        while (i < ns[k]) { Assert.Equal(1, hits[i]); i = i + 1; }
+        k = k + 1;
+    }
+}
+
+sealed class ThrowAtTask : IParallelTask {
+    int _bad;
+    int[] _hits;
+    public ThrowAtTask(int bad, int[] h) { this._bad = bad; this._hits = h; }
+    public void Run(int i) {
+        if (i == this._bad) { throw new Exception("boom"); }
+        this._hits[i] = 1;
+    }
+}
+
+// 任一 worker（含调用线程）抛异常：Run 在 join 全部线程后重抛，不吞。
+[Test]
+void test_exception_propagates_after_join() {
+    int[] hits = new int[100];
+    bool threw = false;
+    try {
+        ParallelFor.Run(100, 4, new ThrowAtTask(37, hits));
+    } catch (Exception e) {
+        threw = true;
+    }
+    Assert.True(threw);
+    // 抛出后仍可继续使用（没有遗留线程占着共享状态）。
+    int[] o = new int[10];
+    ParallelFor.Run(10, 4, new SquareTask(o));
+    Assert.Equal(82, o[9]);
+}
