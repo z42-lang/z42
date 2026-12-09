@@ -286,6 +286,40 @@ impl VmContext {
     #[inline]
     pub fn counters(&self) -> &crate::diagnostics::RuntimeCounters { &self.diagnostics.counters }
 
+    #[cfg(feature = "jit")]
+    pub(crate) fn emit_jit_module_compiled(&self, module_name: &str, function_count: u32, duration_us: u64) {
+        crate::diagnostics::emit_runtime_event(self, || {
+            crate::diagnostics::RuntimeEvent::JitModuleCompiled {
+                module_name: module_name.to_owned(),
+                function_count,
+                duration_us,
+            }
+        });
+    }
+
+    #[cfg(feature = "interp")]
+    pub(crate) fn emit_exception_thrown(&self, build: impl FnOnce() -> (String, String)) {
+        crate::diagnostics::emit_exception_thrown(self, build);
+    }
+
+    #[cfg(feature = "interp")]
+    pub(crate) fn emit_exception_caught(&self, build: impl FnOnce() -> (String, u32)) {
+        crate::diagnostics::emit_runtime_event(self, || {
+            let (class, frames_unwound) = build();
+            crate::diagnostics::RuntimeEvent::ExceptionCaught { class, frames_unwound }
+        });
+    }
+
+    #[cfg(all(feature = "interp", feature = "native-interop"))]
+    pub(crate) fn emit_native_call_entered(&self, module: &str, type_name: &str, symbol: &str) {
+        crate::diagnostics::emit_runtime_event(self, || {
+            crate::diagnostics::RuntimeEvent::NativeCallEntered {
+                module: module.to_string(),
+                symbol: format!("{type_name}::{symbol}"),
+            }
+        });
+    }
+
     /// The minimal resolution view handed to `metadata::resolve` — the
     /// composition layer owns the adaptation, resolution never sees the VM.
     #[inline]
@@ -329,6 +363,6 @@ impl crate::metadata::resolve::ResolveServices for VmResolveServices<'_> {
 #[cfg(all(test, z42_test_facade))]
 mod tests;
 
-#[cfg(feature = "jit-test-support")]
+#[cfg(any(test, feature = "jit-test-support"))]
 #[doc(hidden)]
 pub use defaults::jit_test_context;

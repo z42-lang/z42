@@ -1,0 +1,211 @@
+// xtask — `ci bench-gap`：检测 base 与 PR 之间的 zbc/zpkg 格式代差与 stdlib 命名空间删改代差。
+// 承接 bench-pr.yml 的代差门控（benchmarking.md §10），支持按 git ref 或已检出目录本地复现。
+namespace Z42Xtask;
+
+using Std.Collections;
+using Std.IO;
+using Std.Regex;
+
+class _BenchGapResult {
+    public bool HasGap;
+    public string Kind;
+    public string PrFormat;
+    public string BaseFormat;
+    public string[] DroppedNamespaces;
+    public string Message;
+    public string Summary;
+
+    public _BenchGapResult(bool hasGap, string kind, string prFormat, string baseFormat,
+                           string[] droppedNamespaces, string message, string summary) {
+        this.HasGap = hasGap;
+        this.Kind = kind;
+        this.PrFormat = prFormat;
+        this.BaseFormat = baseFormat;
+        this.DroppedNamespaces = droppedNamespaces;
+        this.Message = message;
+        this.Summary = summary;
+    }
+}
+
+int _benchGapParseIntConst(string text, string name) {
+    Regex rx = Regex.Compile("public static int " + name + " = ([0-9]+)");
+    Match m = rx.Find(text);
+    if (m == null) { return -1; }
+    return int.Parse(m.Group(1));
+}
+
+string _benchGapFormatFromTexts(string zbcText, string zpkgText, string label) {
+    int a = _benchGapParseIntConst(zbcText, "Major");
+    int b = _benchGapParseIntConst(zbcText, "Minor");
+    int c = _benchGapParseIntConst(zpkgText, "Major");
+    int d = _benchGapParseIntConst(zpkgText, "Minor");
+    if (a < 0 || b < 0 || c < 0 || d < 0) {
+        throw new Exception("cannot read zbc/zpkg format constants under " + label + " (moved? renamed?) — refusing to guess");
+    }
+    return a.ToString() + "." + b.ToString() + "/" + c.ToString() + "." + d.ToString();
+}
+
+string _benchGapFormatFromDir(string treeRoot) {
+    string zf = Path.Join(treeRoot, "src/compiler/z42.package/src/BinaryFormat/ZbcFormat.z42");
+    string pf = Path.Join(treeRoot, "src/compiler/z42.package/src/ZpkgWriter.z42");
+    if (!File.Exists(zf) || !File.Exists(pf)) {
+        throw new Exception("cannot read zbc/zpkg format constants under " + treeRoot + " (moved? renamed?) — refusing to guess");
+    }
+    return _benchGapFormatFromTexts(File.ReadAllText(zf), File.ReadAllText(pf), treeRoot);
+}
+
+string _benchGapFormatFromRef(string repoRoot, string gitRef) {
+    string zbcPath = gitRef + ":src/compiler/z42.package/src/BinaryFormat/ZbcFormat.z42";
+    string zpkgPath = gitRef + ":src/compiler/z42.package/src/ZpkgWriter.z42";
+    ProcessResult rz = new Process("git").Arg("-C").Arg(repoRoot).Arg("show").Arg(zbcPath).Run();
+    ProcessResult rp = new Process("git").Arg("-C").Arg(repoRoot).Arg("show").Arg(zpkgPath).Run();
+    if (rz.ExitCode != 0 || rp.ExitCode != 0) {
+        throw new Exception("cannot read zbc/zpkg format constants under ref " + gitRef + " (moved? renamed?) — refusing to guess");
+    }
+    return _benchGapFormatFromTexts(rz.Stdout, rp.Stdout, "ref " + gitRef);
+}
+
+void _benchGapExtractNsLines(string text, List<string> acc) {
+    Regex rx = Regex.Compile("^namespace [A-Za-z0-9_.]+;$");
+    foreach (var raw in text.Replace("\r\n", "\n").Split("\n")) {
+        if (!rx.IsMatch(raw)) { continue; }
+        string ns = raw.Substring(10, raw.Length - 11);
+        if (!acc.Contains(ns)) { acc.Add(ns); }
+    }
+}
+
+string[] _benchGapNamespacesFromDir(string treeRoot) {
+    List<string> acc = new List<string>();
+    string libsRoot = Path.Join(treeRoot, "src/libraries");
+    if (!Directory.Exists(libsRoot)) { return acc.ToArray(); }
+    foreach (var rel in Directory.EnumerateRecursive(libsRoot)) {
+        if (!rel.EndsWith(".z42")) { continue; }
+        _benchGapExtractNsLines(File.ReadAllText(Path.Join(libsRoot, rel)), acc);
+    }
+    acc.Sort();
+    return acc.ToArray();
+}
+
+string[] _benchGapNamespacesFromRef(string repoRoot, string gitRef) {
+    List<string> acc = new List<string>();
+    ProcessResult r = new Process("git").Arg("-C").Arg(repoRoot)
+        .Arg("grep").Arg("-E").Arg("^namespace [A-Za-z0-9_.]+;")
+        .Arg(gitRef).Arg("--").Arg("src/libraries").Run();
+    if (r.ExitCode == 1) { return acc.ToArray(); }
+    if (r.ExitCode != 0) {
+        throw new Exception("git grep namespaces failed on ref " + gitRef + ": " + r.Stderr);
+    }
+    string prefix = gitRef + ":";
+    foreach (var raw in r.Stdout.Replace("\r\n", "\n").Split("\n")) {
+        if (!raw.StartsWith(prefix)) { continue; }
+        string rest = raw.Substring(prefix.Length);
+        int colon = rest.IndexOf(":");
+        if (colon < 0) { continue; }
+        string path = rest.Substring(0, colon);
+        if (!path.EndsWith(".z42")) { continue; }
+        string line = rest.Substring(colon + 1);
+        if (line.StartsWith("namespace ") && line.EndsWith(";")) {
+            string ns = line.Substring(10, line.Length - 11);
+            if (!acc.Contains(ns)) { acc.Add(ns); }
+        }
+    }
+    acc.Sort();
+    return acc.ToArray();
+}
+
+_BenchGapResult _benchGapCompare(string prFormat, string baseFormat, string[] prNs, string[] baseNs) {
+    List<string> dropped = new List<string>();
+    foreach (var ns in baseNs) {
+        if (!_strIn(prNs, ns) && !dropped.Contains(ns)) { dropped.Add(ns); }
+    }
+    dropped.Sort();
+    string[] droppedArr = dropped.ToArray();
+    if (droppedArr.Length > 0) {
+        string joined = String.Join(" ", droppedArr);
+        string msg = "stdlib namespace(s) removed/renamed base→pr (" + joined
+            + "): the base compiler source is type-checked against the PR libs, which no longer declare them (E0494), "
+            + "so the e2e/micro A/B is SKIPPED — this PR's performance was NOT measured.";
+        string summary = "## ⚠️ bench A/B skipped — namespace gap\n\n" + msg
+            + "\n\nStill run: verdict-logic self-check, Criterion (Rust) A/B.\n";
+        return new _BenchGapResult(true, "namespace", prFormat, baseFormat, droppedArr, msg, summary);
+    }
+    if (prFormat != baseFormat) {
+        string msg = "zbc/zpkg format differs (pr=" + prFormat + ", base=" + baseFormat
+            + "): base artifacts cannot be run by the base VM, so the e2e/micro A/B is SKIPPED — this PR's performance was NOT measured.";
+        string summary = "## ⚠️ bench A/B skipped — format gap\n\n" + msg
+            + "\n\nStill run: verdict-logic self-check, Criterion (Rust) A/B.\n";
+        return new _BenchGapResult(true, "format", prFormat, baseFormat, droppedArr, msg, summary);
+    }
+    return new _BenchGapResult(false, "none", prFormat, baseFormat, droppedArr, "", "");
+}
+
+int _ciBenchGap(string root, string baseRef, string baseDir) {
+    if ((baseRef.Length == 0) == (baseDir.Length == 0)) {
+        throw new Exception("choose exactly one of --base-ref or --base-dir");
+    }
+    string prFormat = _benchGapFormatFromDir(root);
+    string[] prNs = _benchGapNamespacesFromDir(root);
+    string baseFormat = baseRef.Length > 0 ? _benchGapFormatFromRef(root, baseRef) : _benchGapFormatFromDir(baseDir);
+    string[] baseNs = baseRef.Length > 0 ? _benchGapNamespacesFromRef(root, baseRef) : _benchGapNamespacesFromDir(baseDir);
+
+    _BenchGapResult res = _benchGapCompare(prFormat, baseFormat, prNs, baseNs);
+    Console.WriteLine("format: pr=" + res.PrFormat + " base=" + res.BaseFormat);
+    Console.WriteLine("namespaces dropped base→pr: " + (res.DroppedNamespaces.Length > 0 ? String.Join(" ", res.DroppedNamespaces) : "<none>"));
+
+    string output = Environment.GetEnvironmentVariable("GITHUB_OUTPUT", "");
+    if (output.Length > 0) {
+        File.AppendAllText(output, "gap=" + (res.HasGap ? "1" : "0") + "\n");
+    }
+    if (res.HasGap) {
+        Console.WriteLine("::warning title=bench A/B skipped (" + res.Kind + " gap)::" + res.Message);
+        string summary = Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY", "");
+        if (summary.Length > 0) { File.AppendAllText(summary, res.Summary); }
+    }
+    return 0;
+}
+
+void _ciBenchGapChecks() {
+    string root = _root();
+    _BenchGapResult same = _benchGapCompare("1.2/3.4", "1.2/3.4", new string[]{ "Std.Core", "Std.New" }, new string[]{ "Std.Core" });
+    _gateAssert(!same.HasGap && same.Kind == "none", "pure namespace addition and matching format have no gap");
+
+    _BenchGapResult fmt = _benchGapCompare("1.3/3.4", "1.2/3.4", new string[]{ "Std.Core" }, new string[]{ "Std.Core" });
+    _gateAssert(fmt.HasGap && fmt.Kind == "format", "format constant difference reports format gap");
+
+    _BenchGapResult ns = _benchGapCompare("1.2/3.4", "1.2/3.4", new string[]{ "Std.Core" }, new string[]{ "Std.Core", "Std.Old" });
+    _gateAssert(ns.HasGap && ns.Kind == "namespace" && ns.DroppedNamespaces.Length == 1 && ns.DroppedNamespaces[0] == "Std.Old",
+        "dropped stdlib namespace reports namespace gap");
+
+    bool rejected = false;
+    try { _benchGapFormatFromTexts("class ZbcFormat {}", "class ZpkgWriter {}", "fixture"); }
+    catch (Exception e) { rejected = true; }
+    _gateAssert(rejected, "missing format constants refuse to guess");
+
+    // 真实 git 仓库端到端验证：--base-ref 与 --base-dir 行为一致。
+    string dir = _xtaskWork(root, "ci-bench-gap-selfcheck");
+    _resetDir(dir);
+    try {
+        _scGit(dir, new string[]{ "init", "-q" });
+        _scGit(dir, new string[]{ "config", "user.email", "test@z42.local" });
+        _scGit(dir, new string[]{ "config", "user.name", "z42" });
+        _scWrite(dir, "src/compiler/z42.package/src/BinaryFormat/ZbcFormat.z42", "public static int Major = 1;\npublic static int Minor = 20;\n");
+        _scWrite(dir, "src/compiler/z42.package/src/ZpkgWriter.z42", "public static int Major = 0;\npublic static int Minor = 50;\n");
+        _scWrite(dir, "src/libraries/z42.core/src/A.z42", "namespace Std.Core;\n");
+        _scWrite(dir, "src/libraries/z42.old/src/B.z42", "namespace Std.Legacy;\n");
+        _scGit(dir, new string[]{ "add", "." });
+        _scGit(dir, new string[]{ "commit", "-q", "-m", "base" });
+        string baseSha = _gitOutput(new string[]{ "-C", dir, "rev-parse", "HEAD" }).Trim();
+
+        _gateAssert(_benchGapFormatFromRef(dir, baseSha) == "1.20/0.50", "reads format constants from git ref");
+        string[] refNs = _benchGapNamespacesFromRef(dir, baseSha);
+        _gateAssert(refNs.Length == 2 && refNs[0] == "Std.Core" && refNs[1] == "Std.Legacy", "reads stdlib namespaces from git ref");
+
+        File.Delete(Path.Join(dir, "src/libraries/z42.old/src/B.z42"));
+        _BenchGapResult gitNsGap = _benchGapCompare(_benchGapFormatFromDir(dir), _benchGapFormatFromRef(dir, baseSha),
+            _benchGapNamespacesFromDir(dir), refNs);
+        _gateAssert(gitNsGap.HasGap && gitNsGap.Kind == "namespace", "detects dropped namespace against git ref");
+    } finally {
+        Directory.Delete(dir, true);
+    }
+    Console.WriteLine("  ✓ CI bench-gap: format constants, namespace removal, pure additions, missing-const rejection and git ref scan");
+}

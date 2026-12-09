@@ -296,9 +296,9 @@ scripts/
     │       ├── tooling.z42           共享工具路径与 z42b unit 进程工厂
     │       ├── fixture_tools.z42     开发树夹具共用的 z42c / z42b / VM 进程工厂
     │       ├── fixture_build.z42     多包 / 多入口夹具的构建、隔离 libs、产物定位与汇总
-    │       ├── manifest_targets.z42  manifest 目标读取/校验、test/bench 编排与聚合（stdlib / targets / example 三个 flow 共用）
+    │       ├── manifest_targets.z42  test/bench 整包委派与结果聚合（stdlib / targets / example 三个 flow 共用）
     │       │                         + micro bench 结果聚合 `MicroBenchAgg`（`bench stdlib --json`）
-    │       ├── package_units.z42     unit 级机制（`--list` 发现与批量并行转发 z42b）
+    │       ├── package_units.z42     unit 级转发（`--list` 发现与委派 `z42b <verb> [--jobs N]`）
     │       ├── unit_projects.z42     workspace 真实工程集合、声明包名选择与按 kind 分片
     │       └── execution_profile.z42 执行剖面词汇（tier × aot_pkgs × VM caps）
     ├── build/              编译各组件、生成文档产物
@@ -312,7 +312,8 @@ scripts/
     │   ├── golden_assets.z42     **`build test` 的实现**（golden .zbc 编译；_buildTest / _regenGolden / _regenCore）
     │   └── docs/
     │       ├── generate.z42      `build docs`：reference 的 stdlib 生成页 + SUMMARY 区段
-    │       └── index.z42         `build docs index`：Rust 符号索引（`z42 doc` 查询用）
+    │       ├── index.z42         `build docs index`：Rust 符号索引（`z42 doc` 查询用）
+    │       └── book.z42          `build docs book`：构建全部四本 mdBook + 校验 `[ERROR]` / 未解析 include / 空代码块
     ├── test/               `test` 命令族与各类验证，按被测对象分子目录（见 test-layout.md §1）
     │   ├── command.z42           `test` 族的命令类 + LibUnitsCommand（test stdlib / bench stdlib 共用）
     │   ├── tooling.z42           stdlib / 目标 / example 共用的工具链准备与显式工具链覆盖
@@ -375,6 +376,7 @@ scripts/
     │   │   ├── {diagcodes,layout,ci_shell,proc_env,versions}.z42  诊断码 / 测试布局 / CI shell / 子进程环境 / 版本一致性
     │   │   ├── doc_lints.z42           stdlib 文档注释 W08xx 检查
     │   │   ├── readme_tree.z42         本 README「源码结构」树 ↔ `scripts/` 下入库文件的双向对账
+    │   │   ├── runtime_deps.z42        `check runtime-deps`：校验 interp-only / wasm32 依赖图不含 cranelift / z42-jit
     │   │   ├── layout_selfcheck.z42    requires-caps 的解析与校验回归（运行期只读首行、第二条声明报错），随 `check xtask` 与 GREEN 的 `xtask contracts` stage 跑
     │   │   └── checks_selfcheck.z42    诊断码检查与 ci-shell 扫描器回归，随 `check xtask` 与 GREEN 的 `xtask contracts` stage 跑
     │   └── sdk/                  桌面 SDK 验证：`package sdk --verify` 的执行器与自检（README 有功能索引）
@@ -382,7 +384,7 @@ scripts/
     │       ├── goldens.z42             发行包 golden 编译 / 分模式运行，输出与退出码共同判定
     │       ├── goldens_selfcheck.z42   真实退出 0 / 7、输出不符和编译失败回归
     │       ├── package_selfcheck.z42   packages.toml 自检的聚合（`--verify` 的第一步）
-    │       ├── {packages_config,install,release,payload}_selfcheck.z42  清单解析 / 组件安装 / 发布归档 / 发布闭包各自的自检层
+    │       ├── {packages_config,install,release}_selfcheck.z42  清单解析 / 组件安装 / 发布归档各自的自检层
     │       ├── {cargo_artifacts,cargo_capture}_selfcheck.z42  Cargo 产物输入定位 / 捕获传输（stdout 逐字节一致、保留子进程退出码）的回归
     │       ├── runtime_output_selfcheck.z42  packages.toml `[runtime.output]` 的回归：各构建图 target-dir 由表决定、缺表回落、静态图须在动态图之下
     │       └── installer_selfcheck.z42 install-z42.{sh,ps1,bat,command} 的默认值 / 参数 / 转发 / 离线安装回归
@@ -392,6 +394,7 @@ scripts/
     │   ├── {desktop,ios,ios_dynamic,android,wasm}.z42  各 RID 类别的管道
     │   ├── dev.z42               `package dev-sdk` / `package ci`（只组装已编好的产物）
     │   ├── install.z42           组件安装：按 packages.toml 安装产物，将所有者 C 声明聚合为 native 统一头
+    │   ├── installer_smoke.z42   `package installer-smoke`：用真实 install-z42.{sh,ps1} 对打包出的 SDK 归档跑离线安装冒烟
     │   ├── layout.z42            包结构门（`_pkgLayoutCheck`）
     │   ├── components.z42        runtime 组件装包：桌面动态闭包、移动端动态组件、静态归档与第三方导入库拷进包内 native/（SDK 与 runtime 包共用）
     │   ├── runtime_copier.z42    统一复制器：pack × rid → 源 → 目标清单（runtime 包、SDK 闭包、自检共用）
@@ -433,6 +436,7 @@ scripts/
     │   ├── nightly.z42           nightly release 的建立、上传与校验（传输可注入）
     │   ├── nightly_files.z42     `ci publish-nightly`：nightly 资产清单与发行说明
     │   ├── nightly_selfcheck.z42 nightly 发布回归
+    │   ├── release.z42           `ci verify-release-version` / `ci publish-release`：正式 tag 发布的版本校验、prerelease 判定与创建
     │   ├── upload.z42            `ci upload-release`：发行资产上传（瞬态错误有界重试 + 回执校验）
     │   ├── upload_selfcheck.z42  upload-release 回归
     │   ├── retry.z42             `ci retry-runner`：hosted runner 未分配时的有界重试判定
@@ -441,6 +445,7 @@ scripts/
     │   ├── main_supersede.z42    main 上资产已被取代的旧运行取消
     │   ├── {pr,main}_supersede_selfcheck.z42  supersede 回归
     │   ├── bench.z42             `ci bench-scope`：bench-pr.yml 的基准检查范围
+    │   ├── bench_gap.z42         `ci bench-gap`：base 与 PR 的 zbc/zpkg 格式与 stdlib 命名空间代差检测
     │   ├── selection_selfcheck.z42  改动选择与工作流文本的回归
     │   ├── shell_selfcheck.z42   对 ci-bootstrap / ci.yml 内联 shell 的实跑探针
     │   └── testdata/bootstrap-probe.sh  探针用的 z42c / z42vm / xtask 替身脚本

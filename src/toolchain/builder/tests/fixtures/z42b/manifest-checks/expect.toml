@@ -26,3 +26,15 @@ args = ["build", "{case}/selfref/z42.toml"]
 exit = "nonzero"
 output_contains = ["[plugins] `checks.selfref` 的 path 指回本工程自身", "插件不能挂在自己身上"]
 output_not_contains = ["uncaught exception"]
+
+[[step]]
+args = ["test", "{case}/missing-target-name/z42.toml"]
+exit = "nonzero"
+output_contains = ["[[test]] #1 missing required `name`"]
+output_not_contains = ["uncaught exception"]
+
+[[step]]
+args = ["test", "{case}/dup-target-name/z42.toml"]
+exit = "nonzero"
+output_contains = ["duplicate [[test]] name 'dup'"]
+output_not_contains = ["uncaught exception"]

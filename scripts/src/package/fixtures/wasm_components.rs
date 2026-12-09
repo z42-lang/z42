@@ -21,7 +21,7 @@ extern "C" {
     fn report(message: *const u8);
     #[cfg(profiler)]
     fn z42_profiler_init() -> *const c_void;
-    fn z42_interp_init() -> *const c_void;
+    #[cfg(profiler)]
     fn z42_component_register_static(id: ComponentId, init: unsafe extern "C" fn() -> *const c_void) -> u32;
     fn z42_host_initialize(config: *const Config, host: *mut *mut c_void) -> i32;
     fn z42_file_write(writer: *mut c_void, bytes: *const u8, length: usize) -> i32;
@@ -55,8 +55,6 @@ unsafe fn failed(host: *mut c_void, code: i32) -> i32 {
 }
 #[no_mangle]
 pub unsafe extern "C" fn run(name: *const u8, bytes: *const u8, length: usize) -> i32 {
-    let id = ComponentId(*b"z42.interp.v1\0\0\0");
-    if unsafe { z42_component_register_static(id, z42_interp_init) } != 0 { return 1; }
     #[cfg(compression)]
     if unsafe { z42_native_register_static(b"z42_compression\0".as_ptr(), z42_compression_module) } != 0 { return 2; }
     #[cfg(profiler)]

@@ -1,10 +1,12 @@
-// xtask — 文档机械门禁（`xtask test docs`）。不需要 SDK，秒级。
+// xtask — 文档机械门禁（`xtask test docs` / `xtask check doc-links`）。不需要 SDK，秒级。
 //
-// 纯文档 PR 只跑本门 + diagcodes，所以读文档的检查必须都在这里：
-//   ① 仓内相对链接必须能解析到真实文件 / 目录（死链一律红，无存量豁免，无 `--update`）；
+// 纯文档 PR 跑 `xtask check docs`（聚合本门 + diagcodes + layout + readme-tree），所以文档结构检查都在这里：
+//   ① 仓内相对链接必须能解析到真实文件 / 目录（含 AGENTS.md、.github/**/README.md；死链一律红）；
 //      reference/stdlib 的生成页不入库，先 `build docs` 生成，手写页链进去的链接和生成页自己的链接一起查
-//   ② 书 / README / 代码不引用 docs/agent
+//   ② 书 / book.toml / README / 代码不引用 docs/agent（含反引号纯文本路径）
 //   ③ 目录 README 有「关联文档」段
+//   ④ 三本书间链接边界：learn / reference 正文不链 internals；书内不使用跨书相对路径
+//   ⑤ reference / internals 的 SUMMARY.md 无孤页（learn 由 examples_book.z42 核对）
 //
 // 有意不查：外部 URL（联网让门禁慢且不稳）、纯锚点 `#section`（要解析标题生成 slug）、
 // 代码块内容（示例文本，见 _stripFences）。
@@ -15,6 +17,7 @@ using Std.Collections;
 
 int _testDocs(string root) {
     Console.WriteLine("▶ test docs");
+    if (_selfcheckDocLinks(root) != 0) { return 1; }
     if (_docGen() != 0) { return 1; }
     Console.WriteLine("① 相对链接可解析");
     string[] found = _collectDeadLinks(root);
@@ -22,13 +25,17 @@ int _testDocs(string root) {
         foreach (var f in found) { ConsoleError.WriteLine("  ✗ " + f); }
         Console.WriteLine("");
         ConsoleError.WriteLine("  ❌ docs: " + found.Length.ToString() + " 条死链");
-        ConsoleError.WriteLine("     链接目标按所在文件的目录解析；跨书链接请用相对路径或完整 URL。");
+        ConsoleError.WriteLine("     链接目标按所在文件的目录解析；书内链接用相对路径，跨书链接用完整站点 URL。");
         return 1;
     }
-    // ② 分层链接方向（doc-system §2.1）：三本书与 README 不得引用 docs/agent。
-    if (_checkAgentRefs(root) != 0) { return 1; }
+    // ② 分层链接方向（doc-system §2.1）：三本书、book.toml、目录 README 与代码不得引用 docs/agent。
+    if (_checkAgentRefs(root, false) != 0) { return 1; }
     // ③ 目录 README → 书的链路：src/ 第 2、3 层的目录 README 必有「关联文档」段。
     if (_checkReadmeRelatedDocs(root) != 0) { return 1; }
+    // ④ 三本书间边界（doc-system §2.2）：learn / reference 正文不链 internals；书内禁跨书相对路径。
+    if (_checkBookBoundaries(root, false) != 0) { return 1; }
+    // ⑤ SUMMARY 孤页检查：reference / internals 手写页必须挂入 SUMMARY.md。
+    if (_checkBookSummaries(root, false) != 0) { return 1; }
     Console.WriteLine("✔ test docs");
     return 0;
 }
@@ -60,38 +67,170 @@ int _checkReadmeRelatedDocs(string root) {
     return 0;
 }
 
-// ② 分层链接方向：**三本书与 README 不得引用 `docs/agent`**（规范只在 agent，书 / README 只链书）。
+// ② 分层链接方向：**三本书、book.toml、目录 README 与代码不得引用 `docs/agent`**（规范只在 agent，书 / README 只链书）。
 //
-// 为什么要单列一条正向断言（而不是靠上面的死链检查）：agent 的规范文件改动最频繁（改名 / 删并），
-// 而跨书那批引用多是**绝对 GitHub URL**，死链检查只查仓内相对路径、照不到它们 ⇒ 只能正向禁止。
-//
-// 豁免两处（doc-system §2.1）：① agent 自己；② 仓库门面 `README.md` 与 `docs/README.md` 的分流导航
-// —— 它们本身就是「文档与代码的总入口」，不指路会让贡献者找不到规范。
-int _checkAgentRefs(string root) {
-    Console.WriteLine("② 分层链接：书 / README / 代码不引用 agent");
+// 豁免入口（doc-system §2.1）：① agent 自己；② 根 `README.md`、`AGENTS.md` 与 `docs/README.md` 的总分流导航。
+// 其余 markdown（含反引号内纯文本路径）与 `docs/*/book.toml` 均禁止出现 `docs/agent/` 或 `agent/rules/`。
+int _checkAgentRefs(string root, bool quiet) {
+    if (!quiet) { Console.WriteLine("② 分层链接：书 / book.toml / README / 代码不引用 agent"); }
     int bad = 0;
     foreach (var file in _docMarkdownFiles(root)) {
         string rel = _relToRoot(root, file);
-        if (rel.StartsWith("docs/agent/") || rel == "README.md" || rel == "docs/README.md") { continue; }
+        if (rel.StartsWith("docs/agent/") || rel == "README.md" || rel == "docs/README.md" || rel == "AGENTS.md") { continue; }
+        foreach (var line in _stripFenceBlocksOnly(File.ReadAllText(file)).Split("\n")) {
+            if (line.Contains("docs/agent/") || line.Contains("agent/rules/")) {
+                if (!quiet) { ConsoleError.WriteLine("  ✗ " + rel + " -> " + line.Trim()); }
+                bad = bad + 1;
+            }
+        }
+    }
+    foreach (var sub in new string[]{ "book", "learn", "reference", "internals" }) {
+        string toml = Path.Join(root, "docs/" + sub + "/book.toml");
+        if (!File.Exists(toml)) { continue; }
+        foreach (var line in File.ReadAllText(toml).Split("\n")) {
+            if (line.Contains("docs/agent/") || line.Contains("agent/rules/")) {
+                if (!quiet) { ConsoleError.WriteLine("  ✗ docs/" + sub + "/book.toml -> " + line.Trim()); }
+                bad = bad + 1;
+            }
+        }
+    }
+    bad = bad + _checkCodeAgentRefs(root, quiet);
+    if (bad > 0) {
+        if (!quiet) {
+            Console.WriteLine("");
+            ConsoleError.WriteLine("  ❌ docs: " + bad.ToString() + " 处书 / book.toml / README / 代码引用了 docs/agent（规则见 doc-system §2.1）");
+            ConsoleError.WriteLine("     规范在 docs/agent/；书、book.toml、README、代码注释只能指向三本书或 docs/README.md。");
+        }
+        return 1;
+    }
+    if (!quiet) { Console.WriteLine("  ✓ 无越层引用"); }
+    return 0;
+}
+
+// ④ 三本书间链接边界（doc-system §2.2）：
+//   a) 书内链接禁止跨书相对路径（如 ../../../internals/...），跨书必须用完整站点 URL；
+//   b) learn / reference 正文（除各书首页 src/README.md）禁止链向 internals（相对与绝对 URL 均禁）。
+int _checkBookBoundaries(string root, bool quiet) {
+    if (!quiet) { Console.WriteLine("④ 书间链接边界：learn / reference 不链 internals，禁跨书相对路径"); }
+    int bad = 0;
+    foreach (var file in _docMarkdownFiles(root)) {
+        string rel = _relToRoot(root, file);
+        bool inLearn = rel.StartsWith("docs/learn/src/");
+        bool inRef = rel.StartsWith("docs/reference/src/");
+        bool inInternals = rel.StartsWith("docs/internals/src/");
+        if (!inLearn && !inRef && !inInternals) { continue; }
+        bool isUserBody = (inLearn && rel != "docs/learn/src/README.md")
+            || (inRef && rel != "docs/reference/src/README.md");
         foreach (var line in _stripFences(File.ReadAllText(file)).Split("\n")) {
             foreach (var target in _linkTargets(line)) {
-                if (target.Contains("docs/agent/") || target.Contains("agent/rules/")) {
-                    ConsoleError.WriteLine("  ✗ " + rel + " -> " + target);
+                if (_isRepoRelative(target) && target.Contains("../")
+                    && (target.Contains("internals/") || target.Contains("reference/") || target.Contains("learn/") || target.Contains("book/"))) {
+                    if (!quiet) { ConsoleError.WriteLine("  ✗ [跨书相对路径] " + rel + " -> " + target); }
+                    bad = bad + 1;
+                }
+                if (isUserBody && (target.Contains("/internals/") || target.StartsWith("internals/") || target.Contains("../internals/"))) {
+                    if (!quiet) { ConsoleError.WriteLine("  ✗ [用户书链向 internals] " + rel + " -> " + target); }
                     bad = bad + 1;
                 }
             }
         }
     }
-    bad = bad + _checkCodeAgentRefs(root);
     if (bad > 0) {
-        Console.WriteLine("");
-        ConsoleError.WriteLine("  ❌ docs: " + bad.ToString() + " 处书 / README / 代码引用了 docs/agent（规则见 doc-system §2.1）");
-        ConsoleError.WriteLine("     规范在 docs/agent/；书、README、代码注释只能指向三本书。需要引用某条规范时，");
-        ConsoleError.WriteLine("     改写为不带链接的散文陈述事实，或指向书里讲这件事的页。");
+        if (!quiet) {
+            Console.WriteLine("");
+            ConsoleError.WriteLine("  ❌ docs: " + bad.ToString() + " 处违反三本书链接边界（规则见 doc-system §2.2）");
+        }
         return 1;
     }
-    Console.WriteLine("  ✓ 无越层引用");
+    if (!quiet) { Console.WriteLine("  ✓ 书间链接边界干净"); }
     return 0;
+}
+
+// ⑤ SUMMARY 孤页检查：reference 与 internals 的手写页必须登记在各自 SUMMARY.md（learn 由 examples_book.z42 核对）。
+int _checkBookSummaries(string root, bool quiet) {
+    if (!quiet) { Console.WriteLine("⑤ SUMMARY.md 孤页检查（reference / internals）"); }
+    int bad = 0;
+    foreach (var book in new string[]{ "reference", "internals" }) {
+        string srcDir = Path.Join(root, "docs/" + book + "/src");
+        string summaryPath = Path.Join(srcDir, "SUMMARY.md");
+        if (!File.Exists(summaryPath)) { continue; }
+        var listed = new List<string>();
+        foreach (var line in _stripFences(File.ReadAllText(summaryPath)).Split("\n")) {
+            foreach (var target in _linkTargets(line)) {
+                string clean = _stripAnchor(target).Replace("\\", "/");
+                if (clean.EndsWith(".md")) { listed.Add(clean); }
+            }
+        }
+        string[] listedArr = listed.ToArray();
+        foreach (var f in Directory.EnumerateRecursive(srcDir)) {
+            string sub = f.Replace("\\", "/");
+            if (!sub.EndsWith(".md") || sub == "SUMMARY.md") { continue; }
+            if (book == "reference" && sub.StartsWith("stdlib/") && sub != "stdlib/README.md") { continue; }
+            if (!_strIn(listedArr, sub)) {
+                if (!quiet) { ConsoleError.WriteLine("  ✗ [未登记到 SUMMARY.md] docs/" + book + "/src/" + sub); }
+                bad = bad + 1;
+            }
+        }
+    }
+    if (bad > 0) {
+        if (!quiet) {
+            Console.WriteLine("");
+            ConsoleError.WriteLine("  ❌ docs: " + bad.ToString() + " 篇书页未挂入 SUMMARY.md");
+        }
+        return 1;
+    }
+    if (!quiet) { Console.WriteLine("  ✓ reference / internals 无孤页"); }
+    return 0;
+}
+
+// 隔离临时树自检：验证 AGENTS.md 死链、反引号/book.toml 越层引用、用户书链向 internals、跨书相对路径与 SUMMARY 孤页。
+int _selfcheckDocLinks(string root) {
+    string tree = Path.Join(root, "artifacts/intermediate/xtask/doc-links-selfcheck");
+    _resetDir(tree);
+    _scWrite(tree, "AGENTS.md", "[ok](docs/agent/README.md)\n");
+    _scWrite(tree, "docs/README.md", "[agent](agent/README.md)\n");
+    _scWrite(tree, "docs/agent/README.md", "# agent\n");
+    _scWrite(tree, "docs/reference/book.toml", "# clean\n");
+    _scWrite(tree, "docs/reference/src/SUMMARY.md", "- [前言](README.md)\n- [A](a.md)\n");
+    _scWrite(tree, "docs/reference/src/README.md", "[internals](https://z42-lang.github.io/z42/internals/)\n");
+    _scWrite(tree, "docs/reference/src/a.md", "# A\n");
+    _scWrite(tree, "docs/internals/src/SUMMARY.md", "- [前言](README.md)\n");
+    _scWrite(tree, "docs/internals/src/README.md", "# internals\n");
+
+    _gateAssert(_collectDeadLinksQuiet(tree).Length == 0, "clean fixture has no dead links");
+    _gateAssert(_checkAgentRefs(tree, true) == 0, "allowed entry points pass agent ref check");
+    _gateAssert(_checkBookBoundaries(tree, true) == 0, "book home link to internals is allowed");
+    _gateAssert(_checkBookSummaries(tree, true) == 0, "registered pages pass summary check");
+
+    _scWrite(tree, "AGENTS.md", "[dead](docs/agent/missing.md)\n");
+    _gateAssert(_collectDeadLinksQuiet(tree).Length == 1, "dead link in AGENTS.md is caught");
+    _scWrite(tree, "AGENTS.md", "[ok](docs/agent/README.md)\n");
+
+    _scWrite(tree, "docs/internals/src/README.md", "see `docs/agent/rules/foo.md`\n");
+    _gateAssert(_checkAgentRefs(tree, true) == 1, "backticked docs/agent path in book is caught");
+    _scWrite(tree, "docs/internals/src/README.md", "# internals\n");
+
+    _scWrite(tree, "docs/reference/book.toml", "# see docs/agent/rules/doc-system.md\n");
+    _gateAssert(_checkAgentRefs(tree, true) == 1, "docs/agent path in book.toml is caught");
+    _scWrite(tree, "docs/reference/book.toml", "# clean\n");
+
+    _scWrite(tree, "docs/reference/src/a.md", "[bad](https://z42-lang.github.io/z42/internals/x.html)\n");
+    _gateAssert(_checkBookBoundaries(tree, true) == 1, "reference body linking internals URL is caught");
+    _scWrite(tree, "docs/reference/src/a.md", "[bad](../../internals/src/README.md)\n");
+    _gateAssert(_checkBookBoundaries(tree, true) == 1, "cross-book relative path is caught");
+    _scWrite(tree, "docs/reference/src/a.md", "# A\n");
+
+    _scWrite(tree, "docs/reference/src/orphan.md", "# Orphan\n");
+    _gateAssert(_checkBookSummaries(tree, true) == 1, "unlisted page is caught by summary check");
+    return 0;
+}
+
+string[] _collectDeadLinksQuiet(string root) {
+    var acc = new List<string>();
+    foreach (var file in _docMarkdownFiles(root)) {
+        acc.AddRange(_checkOneDoc(root, file).Dead);
+    }
+    return acc.ToArray();
 }
 
 // 扫全仓 markdown 的相对链接。返回死链条目（`<文件> -> <目标>`，不含行号——行号会随编辑漂移，
@@ -116,29 +255,43 @@ sealed class DocScan {
     public DocScan(int checkedCount, string[] dead) { this.Checked = checkedCount; this.Dead = dead; }
 }
 
-// 参与检查的 markdown：docs/ 全部 + 根 README + src/**/README.md + scripts/README.md + examples/**/README.md。
+// 参与检查的 markdown：docs/ 全部 + 根 README + AGENTS.md + .github/**/README.md + scripts/README.md + examples/**/README.md + src/**/README.md。
 string[] _docMarkdownFiles(string root) {
     var acc = new List<string>();
     // EnumerateRecursive 返回的是**相对传入目录**的子路径，须自行拼回。
     string docs = Path.Join(root, "docs");
-    foreach (var f in Directory.EnumerateRecursive(docs)) {
-        string rel = f.Replace("\\", "/");
-        if (rel.EndsWith(".md")) { _addIfFile(acc, Path.Join(docs, rel)); }
+    if (Directory.Exists(docs)) {
+        foreach (var f in Directory.EnumerateRecursive(docs)) {
+            string rel = f.Replace("\\", "/");
+            if (rel.EndsWith(".md")) { _addIfFile(acc, Path.Join(docs, rel)); }
+        }
     }
     _addIfFile(acc, Path.Join(root, "README.md"));
+    _addIfFile(acc, Path.Join(root, "AGENTS.md"));
     _addIfFile(acc, Path.Join(root, "scripts/README.md"));
+    string ghRoot = Path.Join(root, ".github");
+    if (Directory.Exists(ghRoot)) {
+        foreach (var f in Directory.EnumerateRecursive(ghRoot)) {
+            string rel = f.Replace("\\", "/");
+            if (rel.EndsWith("README.md")) { _addIfFile(acc, Path.Join(ghRoot, rel)); }
+        }
+    }
     string examplesRoot = Path.Join(root, "examples");
-    foreach (var f in Directory.EnumerateRecursive(examplesRoot)) {
-        string rel = f.Replace("\\", "/");
-        if (rel.EndsWith("README.md")) { _addIfFile(acc, Path.Join(examplesRoot, rel)); }
+    if (Directory.Exists(examplesRoot)) {
+        foreach (var f in Directory.EnumerateRecursive(examplesRoot)) {
+            string rel = f.Replace("\\", "/");
+            if (rel.EndsWith("README.md")) { _addIfFile(acc, Path.Join(examplesRoot, rel)); }
+        }
     }
     string srcRoot = Path.Join(root, "src");
-    foreach (var f in Directory.EnumerateRecursive(srcRoot)) {
-        string rel = f.Replace("\\", "/");
-        // 第三方依赖目录（gitignore 掉的）不是仓库文档：跑过 wasm 设备测试后 `npm install` 进来的
-        // node_modules 自带 README 的死链会让本地 GREEN 判红。
-        if (rel.StartsWith("node_modules/") || rel.Contains("/node_modules/")) { continue; }
-        if (rel.EndsWith("README.md")) { _addIfFile(acc, Path.Join(srcRoot, rel)); }
+    if (Directory.Exists(srcRoot)) {
+        foreach (var f in Directory.EnumerateRecursive(srcRoot)) {
+            string rel = f.Replace("\\", "/");
+            // 第三方依赖目录（gitignore 掉的）不是仓库文档：跑过 wasm 设备测试后 `npm install` 进来的
+            // node_modules 自带 README 的死链会让本地 GREEN 判红。
+            if (rel.StartsWith("node_modules/") || rel.Contains("/node_modules/")) { continue; }
+            if (rel.EndsWith("README.md")) { _addIfFile(acc, Path.Join(srcRoot, rel)); }
+        }
     }
     return acc.ToArray();
 }
@@ -174,6 +327,22 @@ DocScan _checkOneDoc(string root, string file) {
     return new DocScan(checkedCount, dead.ToArray());
 }
 
+// 只去掉围栏代码块（保留行内 code span），用于检测正文里反引号包裹的越层路径引用。
+string _stripFenceBlocksOnly(string text) {
+    string[] lines = text.Split("\n");
+    bool inFence = false;
+    for (int i = 0; i < lines.Length; i++) {
+        string t = lines[i].Trim();
+        if (t.StartsWith("```") || t.StartsWith("~~~")) {
+            inFence = !inFence;
+            lines[i] = "";
+        } else if (inFence) {
+            lines[i] = "";
+        }
+    }
+    return string.Join("\n", lines);
+}
+
 // 去掉围栏代码块（``` 与 ~~~）与行内 code span（`…`）——里面是示例文本（如模板占位
 // `[目标页](相对路径)`），不是链接。
 string _stripFences(string text) {
@@ -194,7 +363,7 @@ string _stripFences(string text) {
 // ② 的代码侧：`src/` / `scripts/` / `.github/` 下的代码、脚本与 CI 配置同样不以路径引用 `docs/agent/`。
 // 代码注释是写给下一个改它的人看的，事实与操作在书里；agent 的文件随时会改名、删并，指过去迟早变成死指针，
 // 而注释里的路径不是 markdown 链接，死链检查照不到。门本身（本文件）要提到这个路径，豁免。
-int _checkCodeAgentRefs(string root) {
+int _checkCodeAgentRefs(string root, bool quiet) {
     int bad = 0;
     foreach (var dir in new string[]{ "src", "scripts", ".github" }) {
         string top = Path.Join(root, dir);
@@ -204,7 +373,7 @@ int _checkCodeAgentRefs(string root) {
             if (!_isScannedCode(rel)) { continue; }
             string full = Path.Join(root, rel);
             if (File.Exists(full) && !Directory.Exists(full) && File.ReadAllText(full).Contains("docs/agent/")) {
-                ConsoleError.WriteLine("  ✗ " + rel);
+                if (!quiet) { ConsoleError.WriteLine("  ✗ " + rel); }
                 bad = bad + 1;
             }
         }

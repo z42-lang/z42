@@ -154,78 +154,71 @@ int _runDevTargetsAt(ParseResult r, string verb, string format, string tomlPath,
     // 零目标时输出空、退 0：「这个包没有目标」是个正常答案，不是错误。真正危险的
     // 「有源却零单元」由孤儿源守卫在**跑**的路径上判红，不靠 --list 兜。
     if (r.GetFlag("list")) { return _dtListNames(targets); }
+    int jobs = _parseDevJobs(r, verb);
+    if (jobs < 1) { return 2; }
     if (targets.Length == 0) {
-        if (substrFilter.Length > 0 && nameFilter.Length == 0) {
-            if (r.GetFlag("build-only") && format == "json") { _emitBuiltJson(JsonValue.OfArray()); return 0; }
-            Console.WriteLine("z42b " + verb + ": no " + kind + " target matched --filter `"
-                + substrFilter + "` (nothing to run)");
-            return 0;
-        }
-        if (nameFilter.Length > 0) {
-            // 点名却没命中：**报错并列出可选名**，绝不静默跑零个然后返回 0
-            // （那正是 #571 要根除的「没跑 == 全过」）。
-            ConsoleError.WriteLine("z42b " + verb + ": no " + kind + " target named `" + nameFilter + "`");
-            _dtPrintAvailable(m, kind, projDir);
-            return 2;
-        }
-        // ── 孤儿源守卫 ─────────────────────────────────────────────────────────
-        // 零目标**且**段指向的目录里躺着 .z42 源 ⇒ 判红。不判红的话下面那条回落会编本包自己
-        // 再跑，报出「0 passed, 0 failed」的绿色 —— 「没跑」与「全过」不可区分（#571）。
-        TargetSection section = (kind == "bench") ? m.BenchSection : m.TestsSection;
-        string rootRel = section == null ? "" : _dtSectionRoot(section.Include, section.IncCount);
-        int unclaimed = _dtUnclaimedSourceDirs(projDir, rootRel, section);
-        if (unclaimed > 0 && section.Auto) {
-            ConsoleError.WriteLine("z42b " + verb + ": " + Path.Join(projDir, rootRel)
-                + "/ 下有 .z42 源，却一个 " + kind + " 目标都没发现");
-            // 回显**本包实际生效的 glob**（而不是复述默认值）—— 诊断要指向读者能改的那行配置。
-            string pats = "";
-            int pi = 0;
-            while (pi < section.IncCount) { pats = pats + (pi > 0 ? ", " : "") + "`" + section.Include[pi] + "`"; pi = pi + 1; }
-            ConsoleError.WriteLine("  生效的发现 glob：" + pats
-                + "（一文件一单元；目录单元须显式配，如 `<dir>/<name>/**/*.z42`）");
-            ConsoleError.WriteLine("  确实不该有约定单元 → 在清单里写 `auto = false` 显式声明（欠债记在你自己的清单里）");
-            return 1;
-        }
-        // 已知欠债（`auto = false` 但目录里有源）：不判红，但每轮响亮打印 —— 豁免不等于消音。
-        // ⚠️ **要把欠债的规模也说出来**：只说「跳过约定发现」是一句配置说明，读者不会知道底下躺着
-        // 多少个从没跑过的目录（z42.scripting 就有 11 个 REPL driver）。消音一半也是消音。
-        if (section != null && !section.Auto) {
-            if (unclaimed > 0) {
-                Console.WriteLine("  ⚠ z42b " + verb + ": 本清单 `auto = false`，跳过约定发现 —— "
-                    + unclaimed.ToString() + " 处有源目录无人认领，一个单元都没跑");
-            } else {
-                Console.WriteLine("  ⚠ z42b " + verb + ": 本清单 `auto = false`，跳过约定发现（只认显式目标）");
-            }
-        }
-        // ── 「本包压根没有测试」≠「测试没跑」────────────────────────────────────
-        // 零目标时下面那条回落会编**本包自己**再跑 —— 这对 `compile-then-test` 那种「整个包
-        // 就是测试工程、用例住在 src/」的形态是对的，但对一个**根本没有测试的库**（如
-        // z42.build：无 tests/ 目录、src/ 里零个 [Test]）就成了误伤：回落跑出零用例 →
-        // Runner 的零测试判红（#571）→ rc=1。xtask 今天对这类库是静默跳过的，转发后会集体变红。
-        //
-        // 分流依据是**本包源里有没有 [Test]/[Benchmark]**（两种形态唯一的实质区别）。
-        // 判据与 xtask 的 _dirHasTestMethods 同款：朴素全文子串扫。假阳性只是退回今天的行为
-        // （编了、跑出零个、判红）；假阴性需要 attribute 在源码里根本不以字面出现 —— 真测试做不到。
-        //
-        // 为什么退 0 不违反 #571：#571 管的是「**测试产物**跑出零用例」（清单声明了测试目标、
-        // 或包自身就是测试工程）。这里一个测试目标都没声明、包里也没有测试 —— 没有测试产物存在。
-        // 「有源却零单元」那条真正危险的静默由上面的孤儿源守卫判红，不靠这条兜。
-        if (!_pkgSourcesHaveTests(m, projDir)) {
-            if (r.GetFlag("build-only") && format == "json") { _emitBuiltJson(JsonValue.OfArray()); return 0; }
-            Console.WriteLine("z42b " + verb + ": 本清单未声明任何 " + kind
-                + " 目标，且本包源里没有 [Test]/[Benchmark] —— 无事可做");
-            return 0;
-        }
-        // 未声明任何目标 → 回落到既有「编译项目自身再跑」的行为。`--out-root` 照样生效：`_buildProject`
-        // 会从磁盘重新加载清单，上面那份内存覆盖到不了它 ⇒ 此前独立测试工程带 `--out-root` 仍把产物写回
-        // `<清单目录>/artifacts` + `<清单目录>/dist`（fix-z42b-fallback-out-root）。
-        BuildOutcome b0 = _buildProjectAt(r, "", outRootOpt, tomlPath);
-        return _finishSelfDevTarget(b0, m.Project.Name, verb, format, isolate, r);
+        return _runDevTargetsEmpty(r, m, verb, kind, format, tomlPath, projDir, outRootOpt, nameFilter, substrFilter, isolate);
     }
     if (r.GetFlag("build-only")) {
         return _buildOnlyDevTargets(r, m, targets, kind, tomlPath, outRootOpt, format == "json");
     }
-    return _runDevTargetBatch(r, m, targets, kind, tomlPath, format, outRootOpt, isolate);
+    return _runDevTargetBatch(r, m, targets, kind, tomlPath, format, outRootOpt, isolate, jobs);
+}
+
+int _runDevTargetsEmpty(ParseResult r, ProjectManifest m, string verb, string kind, string format,
+                        string tomlPath, string projDir, string outRootOpt, string nameFilter,
+                        string substrFilter, bool isolate) {
+    if (substrFilter.Length > 0 && nameFilter.Length == 0) {
+        if (r.GetFlag("build-only") && format == "json") { _emitBuiltJson(JsonValue.OfArray()); return 0; }
+        string msg = "z42b " + verb + ": no " + kind + " target matched --filter `" + substrFilter + "` (nothing to run)";
+        if (format == "json") { ConsoleError.WriteLine(msg); } else { Console.WriteLine(msg); }
+        return 0;
+    }
+    if (nameFilter.Length > 0) {
+        ConsoleError.WriteLine("z42b " + verb + ": no " + kind + " target named `" + nameFilter + "`");
+        _dtPrintAvailable(m, kind, projDir);
+        return 2;
+    }
+    TargetSection section = (kind == "bench") ? m.BenchSection : m.TestsSection;
+    string rootRel = section == null ? "" : _dtSectionRoot(section.Include, section.IncCount);
+    int unclaimed = _dtUnclaimedSourceDirs(projDir, rootRel, section);
+    if (unclaimed > 0 && section.Auto) {
+        ConsoleError.WriteLine("z42b " + verb + ": " + Path.Join(projDir, rootRel)
+            + "/ 下有 .z42 源，却一个 " + kind + " 目标都没发现");
+        string pats = "";
+        int pi = 0;
+        while (pi < section.IncCount) { pats = pats + (pi > 0 ? ", " : "") + "`" + section.Include[pi] + "`"; pi = pi + 1; }
+        ConsoleError.WriteLine("  生效的发现 glob：" + pats + "（一文件一单元；目录单元须显式配，如 `<dir>/<name>/**/*.z42`）");
+        ConsoleError.WriteLine("  确实不该有约定单元 → 在清单里写 `auto = false` 显式声明（欠债记在你自己的清单里）");
+        return 1;
+    }
+    if (section != null && !section.Auto) {
+        string msg = unclaimed > 0
+            ? "  ⚠ z42b " + verb + ": 本清单 `auto = false`，跳过约定发现 —— " + unclaimed.ToString() + " 处有源目录无人认领，一个单元都没跑"
+            : "  ⚠ z42b " + verb + ": 本清单 `auto = false`，跳过约定发现（只认显式目标）";
+        if (format == "json") { ConsoleError.WriteLine(msg); } else { Console.WriteLine(msg); }
+    }
+    if (!_pkgSourcesHaveTests(m, projDir)) {
+        if (r.GetFlag("build-only") && format == "json") { _emitBuiltJson(JsonValue.OfArray()); return 0; }
+        string msg = "z42b " + verb + ": 本清单未声明任何 " + kind + " 目标，且本包源里没有 [Test]/[Benchmark] —— 无事可做";
+        if (format == "json") { ConsoleError.WriteLine(msg); } else { Console.WriteLine(msg); }
+        return 0;
+    }
+    BuildOutcome b0 = _buildProjectAt(r, "", outRootOpt, tomlPath);
+    return _finishSelfDevTarget(b0, m.Project.Name, verb, format, isolate, r);
+}
+
+int _parseDevJobs(ParseResult r, string verb) {
+    if (!r.HasOption("jobs")) { return 1; }
+    string raw = r.GetOption("jobs");
+    if (raw.Length == 0) { return 1; }
+    int n = 0;
+    try { n = int.Parse(raw); } catch (Exception e) { n = 0; }
+    if (n < 1) {
+        ConsoleError.WriteLine("z42b " + verb + ": invalid --jobs '" + raw + "' (expected positive integer)");
+        return 0;
+    }
+    return n;
 }
 
 int _finishSelfDevTarget(BuildOutcome b0, string pkgName, string verb, string format, bool isolate, ParseResult r) {
@@ -250,7 +243,10 @@ int _finishSelfDevTarget(BuildOutcome b0, string pkgName, string verb, string fo
 }
 
 int _runDevTargetBatch(ParseResult r, ProjectManifest m, DevTarget[] targets, string kind,
-                       string tomlPath, string format, string outRootOpt, bool isolate) {
+                       string tomlPath, string format, string outRootOpt, bool isolate, int jobs) {
+    if (jobs > 1 && targets.Length > 1 && WsSiblings.Count() == 0) {
+        return _runDevTargetParallel(r, m, targets, kind, tomlPath, format, outRootOpt, jobs);
+    }
     string reportDir = _reportDirOf(r);
     int worst = 0;
     bool isolateTargets = isolate || targets.Length > 1;
@@ -279,6 +275,137 @@ int _runDevTargetBatch(ParseResult r, ProjectManifest m, DevTarget[] targets, st
         if (rc != 0 && worst == 0) { worst = rc; }
         ti = ti + 1;
     }
+    if (batch != null) {
+        JsonValue report = JsonValue.OfObject();
+        report.Set("tool", JsonValue.OfString("z42b"));
+        report.Set("targets", batch);
+        Console.WriteLine(JsonValue.Stringify(report));
+    }
+    return worst;
+}
+
+int _prepareParallelParent(ParseResult r, ProjectManifest m, string tomlPath) {
+    string sourceDir = Path.GetDirectoryName(tomlPath);
+    if (sourceDir.Length == 0) { sourceDir = "."; }
+    Target tgt = _makeTarget(r, "");
+    if (tgt.Rid.Length == 0) {
+        ConsoleError.WriteLine("z42b: unsupported host (" + Platform.OS() + "/" + Platform.Arch() + "); pass --rid");
+        return 2;
+    }
+    bool reuse = r.GetFlag("reuse-parent");
+    ClosurePlan closure = _buildPathDepClosure(tomlPath, m, tgt, false, reuse);
+    if (closure.Rc != 0) { return closure.Rc; }
+    if (_parentHasSources(m, sourceDir)) {
+        string parentDist = _buildParentForTargets(m, tgt, sourceDir, reuse, closure);
+        if (parentDist.Length == 0) { return 1; }
+    }
+    return 0;
+}
+
+ProcessHandle _spawnDevTargetWorker(string vm, string program, string kind, string tomlPath,
+                                    string targetName, string format, bool release, string rid,
+                                    string outRootOpt, string reportDir, int jobIdx, ref string tmpReport) {
+    Process p = _builderWorkerProcess(vm, program)
+        .Arg(kind).Arg(tomlPath)
+        .Arg("--name").Arg(targetName)
+        .Arg("--format").Arg(format)
+        .Arg("--reuse-parent")
+        .Arg("--jobs").Arg("1");
+    if (release) { p = p.Arg("--release"); }
+    if (rid.Length > 0) { p = p.Arg("--rid").Arg(rid); }
+    if (outRootOpt.Length > 0) { p = p.Arg("--out-root").Arg(outRootOpt); }
+    tmpReport = "";
+    if (reportDir.Length > 0) {
+        string sub = Path.Join(reportDir, ".z42b-job-" + jobIdx.ToString());
+        if (Directory.Exists(sub)) { Directory.Delete(sub, true); }
+        Directory.Create(sub);
+        tmpReport = sub;
+        p = p.Arg("--report-dir").Arg(sub);
+    }
+    return p.Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Spawn();
+}
+
+int _collectDevTargetWorker(ProcessHandle handle, string targetName, string reportDir,
+                            string tmpReport, bool json, JsonValue batch) {
+    ProcessResult res = handle.Wait();
+    int rc = res.ExitCode;
+    if (tmpReport.Length > 0) {
+        string produced = Path.Join(tmpReport, "junit.xml");
+        if (File.Exists(produced)) { File.Copy(produced, Path.Join(reportDir, targetName + ".xml")); }
+        try { Directory.Delete(tmpReport, true); } catch (Exception e) { }
+    }
+    if (!json) {
+        if (res.Stdout.Length > 0) { Console.Write(res.Stdout); }
+        if (res.Stderr.Length > 0) { ConsoleError.Write(res.Stderr); }
+        return rc;
+    }
+    if (res.Stderr.Length > 0) { ConsoleError.Write(res.Stderr); }
+    JsonValue targetReport = JsonValue.OfObject();
+    targetReport.Set("target", JsonValue.OfString(targetName));
+    targetReport.Set("exit_code", JsonValue.OfLong(rc));
+    targetReport.Set("report", JsonValue.OfNull());
+    string trimmed = res.Stdout.Trim();
+    if (trimmed.StartsWith("{")) {
+        try {
+            JsonValue parsed = JsonValue.Parse(trimmed);
+            if (parsed.IsObject() && parsed.Get("results").IsArray()) { targetReport.Set("report", parsed); }
+            else { ConsoleError.Write(res.Stdout); }
+        } catch (Exception e) {
+            ConsoleError.WriteLine("z42b: invalid JSON report for target `" + targetName + "`: " + e.Message);
+            if (res.Stdout.Length > 0) { ConsoleError.Write(res.Stdout); }
+            if (rc == 0) { rc = 1; targetReport.Set("exit_code", JsonValue.OfLong(1)); }
+        }
+    } else if (res.Stdout.Length > 0) {
+        ConsoleError.Write(res.Stdout);
+    }
+    batch.Add(targetReport);
+    return rc;
+}
+
+// 并行目标 worker：父包及路径依赖闭包只建一次，随后按 jobs 宽度分波拉起独立 z42b 进程跑各目标，
+// 按确定顺序汇总输出、JSON 报告与逐目标 JUnit 文件（与 jobs=1 输出契约一致）。
+int _runDevTargetParallel(ParseResult r, ProjectManifest m, DevTarget[] targets, string kind,
+                          string tomlPath, string format, string outRootOpt, int jobs) {
+    int prepRc = _prepareParallelParent(r, m, tomlPath);
+    if (prepRc != 0) { return prepRc; }
+
+    string vm;
+    string program;
+    try {
+        vm = _builderWorkerVm();
+        program = _builderWorkerProgram();
+    } catch (Exception e) {
+        ConsoleError.WriteLine("z42b " + kind + ": " + e.Message);
+        return 1;
+    }
+
+    string reportDir = _reportDirOf(r);
+    if (reportDir.Length > 0) { Directory.Create(reportDir); }
+    string rid = r.GetOption("rid");
+    bool release = r.GetFlag("release");
+    bool json = format == "json";
+    JsonValue batch = json ? JsonValue.OfArray() : null;
+    int worst = 0;
+
+    int k = 0;
+    while (k < targets.Length) {
+        int bsz = jobs;
+        if (k + bsz > targets.Length) { bsz = targets.Length - k; }
+        ProcessHandle[] handles = new ProcessHandle[bsz];
+        string[] tmpReports = new string[bsz];
+        for (int b = 0; b < bsz; b = b + 1) {
+            string tmp = "";
+            handles[b] = _spawnDevTargetWorker(vm, program, kind, tomlPath, targets[k + b].Name,
+                format, release, rid, outRootOpt, reportDir, k + b, ref tmp);
+            tmpReports[b] = tmp;
+        }
+        for (int b = 0; b < bsz; b = b + 1) {
+            int rc = _collectDevTargetWorker(handles[b], targets[k + b].Name, reportDir, tmpReports[b], json, batch);
+            if (rc != 0 && worst == 0) { worst = rc; }
+        }
+        k = k + bsz;
+    }
+
     if (batch != null) {
         JsonValue report = JsonValue.OfObject();
         report.Set("tool", JsonValue.OfString("z42b"));
@@ -337,14 +464,14 @@ string _buildDevTarget(ParseResult r, ProjectManifest m, DevTarget t, string kin
     // "" 有两种含义：父包没有源（纯测试工程，正常）或建失败（已打诊断）。用 _parentHasSources
     // 区分 —— 前者继续、目标独立编译；后者才算失败。
     // A fresh --reuse-parent process also needs the path packages for target compilation and execution.
-    ClosurePlan closure = _buildPathDepClosure(tomlPath, m, tgt);
+    ClosurePlan closure = _buildPathDepClosure(tomlPath, m, tgt, false, reuseParent);
     if (closure.Rc != 0) { rc = closure.Rc; return ""; }
     string parentDist = _buildParentForTargets(m, tgt, sourceDir, reuseParent, closure);
     if (parentDist.Length == 0 && parentDep) { rc = 1; return ""; }
 
     // The derived manifest may add or override paths. Keep this closure local to
     // the target so another target or workspace member resolves its own paths.
-    ClosurePlan targetClosure = _buildPathDepClosure(tomlPath, derived, tgt, true);
+    ClosurePlan targetClosure = _buildPathDepClosure(tomlPath, derived, tgt, true, reuseParent);
     if (targetClosure.Rc != 0) { rc = targetClosure.Rc; return ""; }
     string[] depDirs = _concat(targetClosure.Dists, new string[] { parentDist });
 
@@ -385,14 +512,14 @@ int _runTestArtifact(string path, string format, string name, bool isolate = fal
                 ConsoleError.WriteLine("z42b: --report-dir has no effect on a Main package — it reports only an exit code");
             }
             Process command = new Process(vm).Arg(path).Stderr(Stdio.Inherit());
-            if (targetReport != null) {
+            if (targetReport != null || format == "json") {
                 ProcessResult result = command.Stdout(Stdio.Pipe()).Run();
                 ConsoleError.Write(result.Stdout);
                 return result.ExitCode;
             }
             int rc = command.Stdout(Stdio.Inherit()).Run().ExitCode;
             string result = name + " (Main, exit " + rc.ToString() + ")";
-            if (rc == 0) { Console.WriteLine("  ✓ " + result); } else { ConsoleError.WriteLine("  ✗ " + result); }
+            if (rc == 0) { Console.WriteLine("  ✓ " + result); } else { Console.WriteLine("  ✗ " + result); }
             return rc;
         }
     }

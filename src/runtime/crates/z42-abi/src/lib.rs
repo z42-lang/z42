@@ -18,6 +18,8 @@
 
 use core::ffi::{c_char, c_void};
 pub mod component;
+pub mod jit;
+pub mod jit_ir;
 pub mod module;
 pub mod panic_hook;
 

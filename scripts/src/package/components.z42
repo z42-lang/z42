@@ -73,8 +73,8 @@ void _componentCopyStaticLibraries(string root, string native, string rid, strin
 void _componentCopyStaticFiles(string cargo, string native, string rid) {
     List<string> stems = new List<string>();
     foreach (var stem in _rtStems(_root(), rid)) {
-        if (stem == "z42") { continue; }   // host 归档由各平台打包器自行放置
         stems.Add(stem);
+        if (stem == "z42") { continue; }   // host 归档由各平台打包器自行放置；z42-link.txt 第三方导入库仍需随包
         string name = _componentStaticName(stem, rid);
         _componentCopyRequired(Path.Join(cargo, name), Path.Join(native, name));
     }

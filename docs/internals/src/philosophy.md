@@ -176,7 +176,7 @@ interp / JIT / AOT 跑的是同一份脚本。
 
 > 三层落点判据、native 预算、新增 builtin 的改动清单见[实现分层与 native 预算](stdlib/architecture.md)；
 > 哪个包允许持有 native 见[包划分与依赖层级](stdlib/organization.md)。
-> **改 stdlib 起手先看** `src/libraries/README.md` 的「Extern 现状审计表」——
+> **改 stdlib 起手先核对这两页与 `src/runtime/src/corelib/native_decl_tests.rs`**——
 > 第一选择是消减一个 extern，不是新增。
 
 ## 十、性能定位

@@ -41,8 +41,8 @@ pub(super) fn known_source(path: &std::path::Path) -> bool {
     false
 }
 /// Default sources present in this runtime pack; actual loading still validates ABI and identity.
-pub(crate) fn jit_available() -> bool { cfg!(feature = "jit") && jit_supported() && auto_available(INTERP_COMPONENT) && auto_available(JIT_COMPONENT) }
-pub(crate) fn interp_available() -> bool { auto_available(INTERP_COMPONENT) }
+pub(crate) fn jit_available() -> bool { cfg!(feature = "jit") && jit_supported() && interp_available() && auto_available(JIT_COMPONENT) }
+pub(crate) fn interp_available() -> bool { cfg!(feature = "interp") || auto_available(INTERP_COMPONENT) }
 pub(super) fn select(options: ComponentOptions, source: &BackendSource, id: ComponentId, name: &str, policy: &crate::loader::NativeLoading) -> Result<ComponentOptions> {
     let init = static_factories::backend(id);
     match source {
@@ -72,7 +72,14 @@ impl BackendOptions {
     pub(crate) fn components(&self, mode: ExecMode, user: &ComponentOptions, policy: &crate::loader::NativeLoading) -> Result<ComponentOptions> {
         if mode == ExecMode::Aot { bail!("AOT mode is not implemented yet"); }
         if mode == ExecMode::Jit && !jit_supported() { bail!("JIT backend is unsupported on this target"); }
-        let extra = select(ComponentOptions::default(), &self.interp, INTERP_COMPONENT, "interpreter", policy)?;
+        let extra = if matches!(self.interp, BackendSource::Auto)
+            && static_factories::backend(INTERP_COMPONENT).is_none()
+            && cfg!(feature = "interp")
+        {
+            ComponentOptions::default()
+        } else {
+            select(ComponentOptions::default(), &self.interp, INTERP_COMPONENT, "interpreter", policy)?
+        };
         let extra = if mode == ExecMode::Jit { select(extra, &self.jit, JIT_COMPONENT, "JIT", policy)? } else { extra };
         Ok(user.merged(&extra))
     }

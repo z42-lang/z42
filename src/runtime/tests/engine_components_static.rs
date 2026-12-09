@@ -11,9 +11,8 @@ use z42::metadata::Module;
 use z42::zpkg::{self, BasicBlock, Instruction, Terminator};
 
 fn register_components() {
-    use z42::components::abi::{register_static_component, INTERP_COMPONENT, JIT_COMPONENT};
+    use z42::components::abi::{register_static_component, JIT_COMPONENT};
     unsafe {
-        register_static_component(INTERP_COMPONENT, z42_interp::component::z42_interp_init).unwrap();
         register_static_component(JIT_COMPONENT, z42_jit::jit::component::z42_jit_init).unwrap();
     }
 }
@@ -50,14 +49,14 @@ fn program(throws: bool) -> LoadedProgram {
         func_index: [("Demo.Main".into(), 0)].into_iter().collect() }, vec![demo_function(throws)], Default::default());
     let ctx = VmContext::with_module(module);
     use z42::components::{
-        abi::{INTERP_COMPONENT, JIT_COMPONENT},
+        abi::JIT_COMPONENT,
         bridge::test_bind_execution,
     };
-    // Both factories are linked into this integration test's Core.
+    // Built-in baseline interpreter plus statically linked JIT compiler.
     unsafe {
         test_bind_execution(
             &ctx,
-            (INTERP_COMPONENT, z42_interp::component::z42_interp_init),
+            None,
             Some((JIT_COMPONENT, z42_jit::jit::component::z42_jit_init)),
         ).unwrap();
     }
@@ -131,7 +130,7 @@ fn jit_fallback_uses_the_bound_baseline_provider() {
 
     let ctx = VmContext::new();
     unsafe {
-        test_bind_execution(&ctx, (ALTERNATE, init), Some((JIT_COMPONENT, z42_jit::jit::component::z42_jit_init))).unwrap();
+        test_bind_execution(&ctx, Some((ALTERNATE, init)), Some((JIT_COMPONENT, z42_jit::jit::component::z42_jit_init))).unwrap();
     }
     let module = Module::new(zpkg::image::ModuleData {
         name: "Demo".into(), string_pool: Vec::new(), classes: Vec::new(), func_index: Default::default(),

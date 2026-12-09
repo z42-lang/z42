@@ -1,22 +1,14 @@
-// xtask — stdlib [Test] unit layer（lib 级编排在 test/stdlib/runner.z42）。
+// xtask — stdlib / fixture [Test] & [Benchmark] 单元执行层（lib 级编排在 test/stdlib/runner.z42）。
 //
-// **转发 z42b** —— `--list` 拿单元清单，再按 jobs 分批并行拉起 `z42b <verb> <toml> --name <unit>`。
-// 发现规则与单元编译全部在 z42b 那一侧，xtask 只管并行与聚合。
+// 发现规则、父包一次构建与 `--jobs N` 单元级并行全部由 SDK 工具 `z42b` 原生承担，
+// xtask 只负责转发参数、汇总计数与 micro bench JSON 聚合。
 namespace Z42Xtask;
 
 using Std.IO;
 using Std.Collections;
 
-// ── 转发 z42b ────────────────────────────────────────────────────────────────
-//
-// 每单元一次 `z42b test <真 manifest> --name <unit>`：in-process 编译，父包只建一次、各单元共用缓存。
-//
-// **并行留在 xtask**：并行测试执行必须分进程（单 VM 内 ModuleLoader 按命名空间去重、first-wins），
-// 而 z42b 定位不到自己（`__env_args` 只给 `--` 之后的参数）—— xtask 知道 vm + builder zpkg 路径，
-// 所以由它来批量拉起。
-
-// 问 z42b 要单元清单（`--list`：只列不跑）。发现规则只有 z42b 一份，不在 xtask 复制。
-// ok=false 表示 z42b 自己报错了（调用方判红）。
+// 问 z42b 要单元清单（`--list`：只列不跑）。多夹具精确名定位（test/toolchain/targets.z42）用；
+// 发现规则只有 z42b 一份，不在 xtask 复制。ok=false 表示 z42b 自己报错了（调用方判红）。
 string[] _listUnitsViaZ42b(string root, string projToml, string kind, string filter,
                            string mode, TargetTooling tooling, ref bool ok) {
     Process p = tooling.UnitProcess(root, projToml, kind, mode).Arg("--list");
@@ -41,59 +33,86 @@ string[] _nonEmptyLines(string s) {
     return res.ToArray();
 }
 
-// 并行跑单元：每 `jobs` 个一批 spawn `z42b <verb> <toml> --name <unit>`，等齐后按批内顺序
-// 打印（输出顺序确定，不随调度漂移）。返回失败数。
-// agg != null → capture 模式（bench 基线）：要 `--format json`，把每次调用的 TestReport 喂给
-// 聚合器而不是原样打印：每单元一次调用恰好输出一个 TestReport 对象，正是 `addModuleJson`
-// 期待的形状。
+int _countTargetHeaders(string text, string kind) {
+    string marker = "── " + kind + " target: ";
+    int count = 0;
+    foreach (var raw in text.Replace("\r\n", "\n").Split("\n")) {
+        if (raw.StartsWith(marker)) { count = count + 1; }
+    }
+    return count;
+}
+
+// 整包直接委派给 `z42b <kind> <projToml> [--filter F] [--jobs N] [--format json]`。
+// 仅在 jobs > 1 时传 `--jobs`，保持 jobs=1（含 micro A/B 的 base 侧）零额外旗标依赖。
+int _runPkgViaZ42b(string root, string projToml, string kind, string filter,
+                   int jobs, string mode, TargetTooling tooling,
+                   string lib, MicroBenchAgg agg, ref int unitsRun) {
+    bool capture = (agg != null);
+    string outRoot = _devTargetOutRoot(root, projToml, kind);
+    Process pr = tooling.UnitProcess(root, projToml, kind, mode)
+        .Arg("--out-root").Arg(outRoot);
+    if (filter.Length > 0) { pr = pr.Arg("--filter").Arg(filter); }
+    if (jobs > 1) { pr = pr.Arg("--jobs").Arg(jobs.ToString()); }
+    if (capture) { pr = pr.Arg("--format").Arg("json"); }
+    ProcessResult rr = pr.Run();
+
+    if (capture) {
+        if (rr.Stderr.Length > 0) { ConsoleError.Write(rr.Stderr); }
+        string outp = rr.Stdout.Trim();
+        if (outp.StartsWith("{")) {
+            int parsedFailed = 0;
+            unitsRun = agg.addZ42bJson(outp, lib, ref parsedFailed);
+            if (rr.ExitCode != 0) {
+                Console.WriteLine("  ✗ " + lib + " (exit " + rr.ExitCode.ToString() + ")");
+                return parsedFailed > 0 ? parsedFailed : 1;
+            }
+            return 0;
+        }
+        if (rr.Stdout.Length > 0) { Console.Write(rr.Stdout); }
+        if (rr.ExitCode != 0) {
+            Console.WriteLine("  ✗ " + lib + " (exit " + rr.ExitCode.ToString() + ")");
+            return 1;
+        }
+        return 0;
+    }
+
+    unitsRun = _countTargetHeaders(rr.Stdout, kind);
+    Console.Write(rr.Stdout);
+    if (rr.Stderr.Length > 0) { ConsoleError.Write(rr.Stderr); }
+    if (rr.ExitCode != 0) {
+        Console.WriteLine("  ✗ " + lib + " (exit " + rr.ExitCode.ToString() + ")");
+        return 1;
+    }
+    return 0;
+}
+
+// 跑指定目标名列表（`test toolchain builder` 精确点名 `--target` 或整夹具使用）。
 int _runUnitsViaZ42b(string root, string projToml, string[] names, string kind,
                      int jobs, string mode, TargetTooling tooling,
                      string lib, MicroBenchAgg agg) {
-    bool capture = (agg != null);
-    string outRoot = _devTargetOutRoot(root, projToml, kind);
-    int failed = 0;
-    int i = 0;
-    while (i < names.Length) {
-        int bsz = jobs;
-        // 第一个单元单独跑：它负责把父包建好，其余单元带 --reuse-parent 复用。z42b 的进程内编译器
-        // 无增量，不这样做每个单元都把父包全量重编一遍，而且同批并发的几个进程会同时写同一个父包的
-        // build/dist。
-        if (i == 0) { bsz = 1; }
-        if (i + bsz > names.Length) { bsz = names.Length - i; }
-        ProcessHandle[] rh = new ProcessHandle[bsz];
-        int b = 0;
-        while (b < bsz) {
-            Process pr = tooling.UnitProcess(root, projToml, kind, mode).Arg("--name").Arg(names[i + b])
-                .Arg("--out-root").Arg(outRoot);
-            if (i > 0) { pr = pr.Arg("--reuse-parent"); }
-            if (capture) { pr = pr.Arg("--format").Arg("json"); }
-            rh[b] = pr.Spawn();
-            b = b + 1;
+    if (names.Length == 0) { return 0; }
+    if (names.Length == 1) {
+        bool capture = (agg != null);
+        Process pr = tooling.UnitProcess(root, projToml, kind, mode)
+            .Arg("--name").Arg(names[0])
+            .Arg("--out-root").Arg(_devTargetOutRoot(root, projToml, kind));
+        if (capture) { pr = pr.Arg("--format").Arg("json"); }
+        ProcessResult rr = pr.Run();
+        string outp = rr.Stdout.Trim();
+        if (capture && outp.StartsWith("{")) {
+            int pf = 0;
+            agg.addZ42bJson(outp, lib, ref pf);
+            if (rr.Stderr.Length > 0) { ConsoleError.Write(rr.Stderr); }
+        } else {
+            Console.Write(rr.Stdout);
+            if (rr.Stderr.Length > 0) { ConsoleError.Write(rr.Stderr); }
         }
-        b = 0;
-        while (b < bsz) {
-            ProcessResult rr = rh[b].Wait();
-            // capture（json 模式）：即使部分 bench 失败，stdout 仍是一个完整 TestReport（逐条带 status）。
-            // 只要能解析就聚合（addModuleJson 只收有 bench_stats 的通过项），让部分失败的
-            // 单元仍贡献它通过的那些。
-            string outp = rr.Stdout.Trim();
-            if (capture && outp.StartsWith("{")) {
-                agg.addModuleJson(outp, lib);
-                string note = (rr.ExitCode != 0) ? " (partial: some benches failed)" : "";
-                Console.WriteLine("  captured " + names[i + b] + note);
-            } else {
-                Console.Write(rr.Stdout);
-                if (rr.Stderr.Length > 0) { Console.Write(rr.Stderr); }
-            }
-            if (rr.ExitCode != 0) {
-                failed = failed + 1;
-                // 汇总行只给个数（「N file(s) failed」），失败单元的 PASS 行又可能全绿（退出码来自编译期 / 收尾）——
-                // 不点名的话只能整段日志人工排查。
-                Console.WriteLine("  ✗ " + names[i + b] + " (exit " + rr.ExitCode.ToString() + ")");
-            }
-            b = b + 1;
+        if (rr.ExitCode != 0) {
+            Console.WriteLine("  ✗ " + names[0] + " (exit " + rr.ExitCode.ToString() + ")");
+            return 1;
         }
-        i = i + bsz;
+        return 0;
     }
-    return failed;
+    int dummy = 0;
+    return _runPkgViaZ42b(root, projToml, kind, "", jobs, mode, tooling, lib, agg, ref dummy);
 }

@@ -9,7 +9,7 @@ crate 类型：VM 模块的组合根。内部模块直接编译引用；独立�
 执行 z42 编译产物（`.zbc` / `.zpkg`）。后端：解释器（interp）+ Cranelift JIT（desktop 默认，惰性逐函数编译）；AOT 为桩。
 不含编译器（在 `src/compiler/`）与标准库（在 `src/libraries/`）。
 
-解释器与 JIT 分别属于独立的 z42-interp、z42-jit 库，单向依赖运行时；生产运行时不链接具体后端。host 将准备请求交给内部 `components::api`，组件层选择来源并注册引擎，每 VM 的 TierApi 归执行层，后端拥有编译器和代码页。
+基线解释器内置于 Core `src/exec/interp/`；JIT、profiler、debugger 为独立纯 C ABI 组件库（单向依赖 `z42-abi`），生产运行时不链接具体外部组件。host 将准备请求交给内部 `components::api`，组件层按需装入外部组件并注册引擎，每 VM 的 TierApi 与 JIT 运行时归执行层，外部 `z42-jit` 拥有 Cranelift 编译器。
 
 跨模块引用使用所属领域的稳定导出；实现文件移动不改变消费路径。C 声明由各模块维护，
 native 安装器将其聚合成既有统一头，workload 不增加逐模块 include。
@@ -61,8 +61,8 @@ native 安装器将其聚合成既有统一头，workload 不增加逐模块 inc
 | `src/metadata/` | 每 VM 的身份、类型组装与链接缓存，见 [`src/metadata/README.md`](src/metadata/README.md) |
 | `src/object/` | 值、类型形状、布局、对象头、句柄及存储原语，见 [`src/object/README.md`](src/object/README.md) |
 | `src/exec/ops/object/` | 引擎无关的对象操作（字段 / 数组 / 静态字段 / struct 叶子的读写与错误通道），interp 与 JIT 共用，见 [`src/exec/ops/object/README.md`](src/exec/ops/object/README.md) |
-| `crates/z42-interp/src/interp/` | 字节码解释器，见 [`crates/z42-interp/src/interp/README.md`](crates/z42-interp/src/interp/README.md) |
-| `crates/z42-jit/src/jit/` | Cranelift JIT 后端，见 [`crates/z42-jit/src/jit/README.md`](crates/z42-jit/src/jit/README.md) |
+| `src/exec/interp/` | 内置基线字节码解释器，见 [`src/exec/interp/README.md`](src/exec/interp/README.md) |
+| `crates/z42-jit/` | 纯 C ABI Cranelift JIT 后端，见 [`crates/z42-jit/README.md`](crates/z42-jit/README.md) |
 | `src/diagnostics/` | VM 共享诊断状态：已结束线程的计数、运行时观察者、暂停分布、锁争用统计与采样器；`VmContext` 的观察 API 保持统一入口 |
 | `crates/z42-repl/` | 独立终端模块的脚本注册与可选编辑器，见 [`README.md`](crates/z42-repl/README.md) |
 | `crates/z42-compression/` | 独立压缩模块的脚本注册与算法，见 [`README.md`](crates/z42-compression/README.md) |
@@ -104,7 +104,7 @@ GC 的 chunk 分配、代数与弱句柄 epoch 校验仍由 `gc/var_region` 管�
 ### src/loader/ — 包与加载上下文
 
 | 目录 / 文件 | 职责 |
-|------|------|
+|-------------|------|
 | `package/` | VFS 产物读取、模块合并和执行索引准备 |
 | `locate/` | namespace 候选索引、依赖路径与 probing 目录展开 |
 | `lazy/` | 按符号/namespace 路由的惰性依赖加载、注册与调试符号 |
@@ -130,9 +130,9 @@ GC 的 chunk 分配、代数与弱句柄 epoch 校验仍由 `gc/var_region` 管�
 
 | 子 crate | 职责 | 状态 |
 |---------|------|------|
-| `crates/z42-interp/` | 基线解释器、Engine 与组件工厂 | 在用 |
-| `crates/z42-profiler/` | 可选 CPU 采样、堆快照与保留图，按需装配 | 在用 |
-| `crates/z42-jit/` | Cranelift、tier/OSR、代码页与组件工厂 | 在用 |
+| `crates/z42-profiler/` | 可选 CPU 采样、堆快照与保留图，纯 C ABI 按需装配 | 在用 |
+| `crates/z42-debugger/` | 可选调试器后端，纯 C ABI 按需装配 | 在用 |
+| `crates/z42-jit/` | 纯 C ABI Cranelift JIT 编译器组件 | 在用 |
 | `crates/z42-zpkg/` | 静态产物格式、解析、IR 与不可变包映像；无 VM 依赖 | 在用 |
 | `crates/z42-abi/` | 类型与模块 C ABI 的 Rust `#[repr(C)]` 布局（`no_std`，无依赖） | 在用 |
 | `crates/z42-rs/` | Rust 类型与模块编写辅助；不链接 VM | 在用（高层能力待 C5） |

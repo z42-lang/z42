@@ -44,7 +44,7 @@ fn static_factories_attach_automatically_and_instances_are_per_vm() {
     let second = load(opts).unwrap();
     assert_eq!(probe::probe_inits(), 2, "factory descriptors are shared");
     assert_eq!(probe::probe_live(), 4);
-    assert_eq!(component_ids(first.context()), [A, B, INTERP_COMPONENT]);
+    assert_eq!(component_ids(first.context()), [A, B]);
     let a = component_interface::<CounterApi>(first.context(), A)
         .unwrap()
         .unwrap();
@@ -189,7 +189,8 @@ fn registrations_freeze_and_interface_leases_retain_the_vm() {
 #[test]
 fn default_backend_is_attached_without_optional_components() {
     let program = load(Default::default()).unwrap();
-    assert_eq!(component_ids(program.context()), [INTERP_COMPONENT]);
+    assert!(component_ids(program.context()).is_empty());
+    assert!(execution_registered(program.context(), ExecMode::Interp));
     assert!(component_interface::<CounterApi>(program.context(), A)
         .unwrap()
         .is_none());
@@ -397,7 +398,7 @@ fn selected_roots_activate_transitive_providers_before_instance_creation() {
         .with_static_provider(B, probe::z42_component_probe_b_init)
         .with_static_provider(A, probe::z42_component_probe_a_init) };
     let program = load(options).unwrap();
-    assert_eq!(component_ids(program.context()), [A, B, TRANSITIVE, INTERP_COMPONENT]);
+    assert_eq!(component_ids(program.context()), [A, B, TRANSITIVE]);
     assert_eq!(probe::probe_created(), 0x12);
     let b = component_interface::<CounterApi>(program.context(), B).unwrap().unwrap();
     assert_eq!(count(&b).0, 1, "the root invoked its already-created direct dependency");
@@ -415,7 +416,7 @@ fn unused_static_and_dynamic_providers_are_not_loaded_by_install_or_query() {
         .with_static_provider(A, probe::z42_component_probe_wrong_version_init)
         .with_dynamic_provider(B, "/no-such-component-library", "no_such_entry") };
     let program = load(options).unwrap();
-    assert_eq!(component_ids(program.context()), [INTERP_COMPONENT]);
+    assert!(component_ids(program.context()).is_empty());
     assert!(component_interface::<CounterApi>(program.context(), A).unwrap().is_none());
     assert!(component_interface::<CounterApi>(program.context(), B).unwrap().is_none());
     assert_eq!(probe::probe_inits(), 0);
@@ -459,7 +460,7 @@ fn a_static_root_can_activate_a_dynamic_dependency_provider() {
     let program = load(options).unwrap();
     let a = component_interface::<CounterApi>(program.context(), A).unwrap().unwrap();
     assert_eq!(count(&a).0, 1, "the static root called its dynamic dependency during creation");
-    assert_eq!(component_ids(program.context()), [A, B, INTERP_COMPONENT]);
+    assert_eq!(component_ids(program.context()), [A, B]);
     drop((a, program));
     assert_eq!(probe::probe_live(), 0);
 }

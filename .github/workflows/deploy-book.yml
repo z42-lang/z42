@@ -24,7 +24,7 @@ on:
       - 'scripts/install-z42.ps1'
       - 'src/libraries/**'
       - 'src/compiler/z42.doc/**'
-      - 'scripts/src/build/docs/generate.z42'
+      - 'scripts/src/build/docs/**'
       - '.github/workflows/deploy-book.yml'
       - 'scripts/src/setup/book_tools.z42'
       - 'scripts/src/setup/ci_tools.z42'
@@ -42,7 +42,7 @@ on:
       - 'scripts/install-z42.ps1'
       - 'src/libraries/**'
       - 'src/compiler/z42.doc/**'
-      - 'scripts/src/build/docs/generate.z42'
+      - 'scripts/src/build/docs/**'
       - '.github/workflows/deploy-book.yml'
       - 'scripts/src/setup/book_tools.z42'
       - 'scripts/src/setup/ci_tools.z42'
@@ -74,35 +74,12 @@ jobs:
         with:
           gh-token: ${{ secrets.GITHUB_TOKEN }}
           xtask-only: "true"
-      - name: Generate reference stdlib pages
-        run: xtask build docs
       - name: Test book tool installer
         run: xtask ci check-installers book
       - name: Install mdBook + mdbook-mermaid
         run: xtask setup book-tools
-      - name: Build
-        # mdbook-mermaid install 向 checkout 副本注入 mermaid 预处理器配置 + js 资源
-        # （仓库内 book.toml 保持干净；本地无插件也能 build，GitHub 网页原生渲染 mermaid）
-        run: |
-          set -euo pipefail
-          site="$PWD/_site"
-          ( cd docs/book && mdbook-mermaid install . && mdbook build -d "$site" ) 2>&1 | tee book.log
-          ( cd docs/learn && mdbook build -d "$site/learn" ) 2>&1 | tee -a book.log
-          ( cd docs/reference && mdbook build -d "$site/reference" ) 2>&1 | tee -a book.log
-          ( cd docs/internals && mdbook-mermaid install . && mdbook build -d "$site/internals" ) 2>&1 | tee -a book.log
-          if grep -q '\[ERROR\]' book.log; then
-            echo "::error::mdBook reported errors (broken {{#include}} etc.) — see the log above"; exit 1
-          fi
-          # mdBook 对缺失锚点完全静默（渲染成空代码块）；未解析的 include 会原样留在页面里。
-          # 完整的书↔示例校验（xtask test docs examples）要 SDK、只在 ci.yml 跑；这里把这两种
-          # **静默**失败判红——它们在渲染产物里才看得见。
-          if grep -rl '{{#include' "$site/learn" --include='*.html'; then
-            echo "::error::unresolved {{#include}} left in the rendered learn book (files above)"; exit 1
-          fi
-          if grep -rlzP '<code class="language-[^"]*">\s*</code>' "$site/learn" --include='*.html'; then
-            echo "::error::empty code block in the rendered learn book (missing ANCHOR?) — files above"; exit 1
-          fi
-          cp scripts/install-z42.sh scripts/install-z42.ps1 "$site/"
+      - name: Build books + verify rendered output
+        run: xtask build docs book --out _site
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request'
         with:

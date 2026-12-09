@@ -1,7 +1,7 @@
 # README 写作规范
 
-> 本文件管根 README 与目录 README 的结构。内容归属、链接、同步与当前状态规则见
-> [doc-system.md](doc-system.md)；哪些目录必须有 README 见 [code-organization.md](code-organization.md)。
+> 本文件管根 README 与目录 README 的**适用目录层级**及**结构模板**（唯一 SoT）。内容归属、链接、同步与当前状态规则见
+> [doc-system.md](doc-system.md)。
 
 ## 根 README
 
@@ -32,7 +32,17 @@
 ## 目录 README
 
 目录 README 用中文回答「做什么、入口在哪、怎么用、怎么测、深入读哪里」。
-只列主干能力和关键文件，软限约 100 行；设计机制与权衡链接 internals，不复制正文。
+只列主干能力和关键文件，软限约 100 行；设计机制、协作规范与完整用户 API 分别归 `internals`、`agent`、`reference`（源码 `///`），不复制正文。
+
+### 适用层级（按架构角色分级，唯一 SoT）
+
+不再按固定目录深度一刀切，而是按架构角色分三档：
+
+| 档位 | 适用目录 | 要求 |
+|---|---|---|
+| **必选六段制** | `src/<subsystem>/`（6 个子系统根）；独立包与独立 crate 根（`src/compiler/<pkg>/`、`src/libraries/<pkg>/`、`src/runtime/crates/<crate>/`、`src/toolchain/<comp>/`）；`scripts/` | 必须有 `README.md`，必备 `职责` / `功能索引` / `如何测试验证` / `关联文档` 四段，软限 ≤ 100 行（`scripts/README.md` 的 `## 源码结构` 树由 `xtask check readme-tree` 校验，豁免行数软限） |
+| **可选轻量级** | `src/runtime/src/<domain>/`、`src/toolchain/workload/<platform>/` 等域内子目录 | 不强制创建；若存在，至少含 `职责` 与 `关联文档`，避免把子目录文件表在父 README 重复抄一遍 |
+| **明确豁免** | `**/tests/fixtures/**/README.md`、`**/tests/data/**/README.md`、`examples/**/README.md`、`src/tests/<cat>/`、`src/benches/<dir>/` | 夹具/示例说明，不套六段模板；夹具 README 只需简述测试场景与运行命令 |
 
 ### 六段模板（唯一 SoT）
 

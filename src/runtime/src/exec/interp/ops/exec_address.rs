@@ -1,0 +1,102 @@
+/// Address-load instructions (spec impl-ref-out-in-runtime) and runtime
+/// generic-default resolution.
+///
+/// Address-load: `LoadLocalAddr` / `LoadElemAddr` / `LoadFieldAddr` produce
+/// `Value::Ref` pointing at the named location. Callers emit these for
+/// `ref`/`out`/`in` arg expressions before the Call; the Ref flows through
+/// `Call.args`; callee's `Frame::get_deref` / `set_thru_ref` transparently
+/// follow it.
+///
+/// `DefaultOf` resolves `default(T)` for a generic type-parameter at runtime
+/// (D-8b-3 Phase 2).
+
+use crate::object::Value;
+use crate::object::RefKind;
+use crate::vm::VmContext;
+use crate::exec::type_param_env::{class_default_value, method_default_value, method_type_value};
+use anyhow::Result;
+
+use super::Frame;
+
+#[inline(never)] // 热循环布局：留在 exec_function_body 之外（见 exec_instr.rs 模块注释）
+pub(super) fn load_local_addr(ctx: &VmContext, frame: &mut Frame, dst: u32, slot: u32) {
+    let depth = ctx.exec().frame_stack_depth();
+    // Current frame is the most recent push (depth - 1).
+    let frame_idx = (depth.saturating_sub(1)) as u32;
+    let r = ctx.exec().alloc_ref(frame.frame_id(ctx), RefKind::Stack { frame_idx, slot });
+    frame.set(dst, r);
+}
+
+/// `LoadElemAddr`: `ref arr[i]`. Null array → `NullReferenceException`; the index
+/// is bounds-checked here (`IndexOutOfRangeException`), same rule as `ArrayGet`.
+#[inline(never)] // 热循环布局：留在 exec_function_body 之外（见 exec_instr.rs 模块注释）
+pub(super) fn load_elem_addr(
+    ctx: &VmContext, module: &crate::metadata::Module, frame: &mut Frame, dst: u32, arr: u32, idx: u32,
+) -> Result<Option<Value>> {
+    match crate::exec::ops::object::check_elem_addr(frame.get(arr)?, frame.get(idx)?) {
+        Ok((gc_ref, idx)) => {
+            let r = ctx.exec().alloc_ref(frame.frame_id(ctx), RefKind::Array { gc_ref, idx });
+            frame.set(dst, r);
+            Ok(None)
+        }
+        Err(e) => super::raise(ctx, module, e),
+    }
+}
+
+/// `LoadFieldAddr`: `ref obj.f`. Null receiver → `NullReferenceException`.
+#[inline(never)] // 热循环布局：留在 exec_function_body 之外（见 exec_instr.rs 模块注释）
+pub(super) fn load_field_addr(
+    ctx: &VmContext, module: &crate::metadata::Module, frame: &mut Frame, dst: u32, obj: u32, field_name: &str,
+) -> Result<Option<Value>> {
+    match crate::exec::ops::object::check_field_addr(frame.get(obj)?, field_name) {
+        Ok(gc_ref) => {
+            let r = ctx.exec().alloc_ref(frame.frame_id(ctx), RefKind::Field {
+                gc_ref, field_name: field_name.to_string(),
+            });
+            frame.set(dst, r);
+            Ok(None)
+        }
+        Err(e) => super::raise(ctx, module, e),
+    }
+}
+
+/// Read the receiver's own class parameter for legacy `DefaultOf` bytecode.
+#[inline(never)] // 热循环布局：留在 exec_function_body 之外（见 exec_instr.rs 模块注释）
+pub(super) fn default_of(ctx: &VmContext, frame: &mut Frame, dst: u32, param_index: u8) {
+    let val = frame.get(0).map_or(Value::Null, |recv| {
+        class_default_value(ctx, recv, param_index as usize, None)
+    });
+    frame.set(dst, val);
+}
+
+/// add-generic-methods: materialize a **method-level** type parameter into a concrete
+/// `Std.Type`, reading `frame.method_type_args[param_index]` (set at call time from
+/// `CallInsn::method_type_args`). Feeds `typeof(T)` (result directly) and `new T()`
+/// (`__activator_create` consumes this Type). OOB/empty → placeholder constructed type
+/// named "T" (graceful, mirrors the class-level Typeof placeholder path).
+#[inline(never)] // 热循环布局：留在 exec_function_body 之外（见 exec_instr.rs 模块注释）
+pub(super) fn method_type_arg(ctx: &VmContext, frame: &mut Frame, dst: u32, param_index: u8) {
+    let val = method_type_value(ctx, frame.method_type_args, param_index as usize);
+    frame.set(dst, val);
+}
+
+/// `Typeof` (add-reflection-generic-type-definition): a `Std.Type` from the FQ type name
+/// + structured generic instantiation args.
+#[inline(never)] // 热循环布局：留在 exec_function_body 之外（见 exec_instr.rs 模块注释）
+pub(super) fn type_of(ctx: &VmContext, frame: &mut Frame, insn: &crate::zpkg::ir::TypeofInsn) {
+    let v = frame.type_param_env().reflect_type(ctx, &insn.type_name, &insn.type_args);
+    frame.set(insn.dst, v);
+}
+
+/// add-generic-methods: method-level `default(T)` zero value — mirrors `default_of`
+/// but reads `frame.method_type_args[param_index]` instead of the receiver's instance
+/// type_args. OOB/empty → `Value::Null`.
+#[inline(never)] // 热循环布局：留在 exec_function_body 之外（见 exec_instr.rs 模块注释）
+pub(super) fn method_default(ctx: &VmContext, frame: &mut Frame, dst: u32, param_index: u8) {
+    let val = method_default_value(ctx, frame.method_type_args, param_index as usize);
+    frame.set(dst, val);
+}
+
+#[cfg(all(test, z42_test_facade))]
+#[path = "exec_address_tests.rs"]
+mod exec_address_tests;

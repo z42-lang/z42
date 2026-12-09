@@ -1,7 +1,6 @@
 # 泛型约束（`where` 子句）
 
-> 本页是**泛型约束语义与校验范围的 SoT**。泛型的整体设计（代码共享策略、reified 类型、
-> 跨 zpkg 元数据）见[泛型的实现](https://z42-lang.github.io/z42/internals/compiler/generics.html)；
+> 本页是**泛型约束语义与校验范围的 SoT**（代码共享、运行期具化与跨 zpkg 元数据属实现细节，本参考页不展开）；
 > 方法级类型参数见 [泛型方法](generic-methods.md)。
 
 ## 语法
@@ -438,8 +437,7 @@ blob struct 走 **sret**（调用方传一个隐藏返回槽），而泛型体�
 这一格由编译器**自动桥接**处理，用户无需写任何东西：裸名槽放一个无 sret 的桥接（内部调具体实现、
 把结果装箱返回），具体实现挪到内部名 `op_Add$struct`；具体类型收者（`p + q`）仍直接走后者，零装箱。
 
-> 同一机制也覆盖接口声明 `Self Copy()` 被多字段 struct 实现、经接口收者调用的情形
-> （机制见 [internals / missing-symbol](https://z42-lang.github.io/z42/internals/runtime/missing-symbol.html)）。
+> 同一机制也覆盖接口声明 `Self Copy()` 被多字段 struct 实现、经接口收者调用的情形（具体桥接与缺符号处理属实现细节，本参考页不展开）。
 
 静态约束方法支持标量 `ref` 形参，以及 `class` 约束下的 `ref Self`。调用写成 `T.Update(ref value)`，`value` 必须可取址且其类型须与形参一致。
 同名的按值实现与按引用实现按参数传递方式区分。以上规则也适用于跨包调用。

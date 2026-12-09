@@ -14,6 +14,8 @@ int _checkFlows() {
         _ciRetryChecks();
         _ciUploadChecks();
         _ciNightlyChecks();
+        _ciBenchGapChecks();
+        _ciReleaseChecks();
         _ciBootstrapChecks();
         _ciGoldenChecks();
         if (_ciInstallerChecks("all") != 0) { return 1; }

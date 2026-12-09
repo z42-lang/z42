@@ -259,6 +259,13 @@ impl VmComponents {
             None => Ok(None),
         }
     }
+    #[cfg(feature = "jit")]
+    pub(super) fn jit_compiler(&self, core: Arc<VmCore>) -> Result<Option<ComponentLease<crate::components::abi::JitCompilerApi>>> {
+        match self.execution.provider(ExecutionRole::Optimizing) {
+            Some(id) => self.lease(id, core),
+            None => Ok(None),
+        }
+    }
     pub(super) fn execution_code(&self, role: ExecutionRole) -> Option<Arc<dyn Send + Sync>> {
         self.execution.provider(role).and_then(|id| self.code_lease(id))
     }
