@@ -1,0 +1,139 @@
+// M1b 反射异步测试：覆盖 MethodInfo.IsAsync（普通方法 / 静态方法 / 接口方法 / 泛型构造与定义还原）、
+// 同步 MethodInfo.Invoke 自动 block_on 驱动挂起链（含标量、sret struct、泛型方法、异常传播）、
+// 以及异步 MethodInfo.InvokeAsync 非阻塞挂起链穿透调用。
+namespace Z42CoreTests.ReflectionAsync;
+
+using Std.Reflection;
+using Std.Threading;
+using Std.Harness;
+
+public struct AsyncVec {
+    public int X;
+    public int Y;
+    public AsyncVec(int x, int y) { this.X = x; this.Y = y; }
+}
+
+interface IAsyncContract {
+    async int FetchAsync(int k);
+    int SyncCheck(int k);
+}
+
+class AsyncService : IAsyncContract {
+    public int Bias;
+    public AsyncService(int bias) { this.Bias = bias; }
+
+    public async int FetchAsync(int k) {
+        await AsyncNative.Yield();
+        return this.Bias + k;
+    }
+
+    public int SyncCheck(int k) {
+        return this.Bias - k;
+    }
+
+    public static async int StaticSumAsync(int a, int b) {
+        await AsyncNative.Yield();
+        return a + b;
+    }
+
+    public static async AsyncVec MakeVecAsync(int x, int y) {
+        await AsyncNative.Yield();
+        return new AsyncVec(x + 1, y + 2);
+    }
+
+    public static async T EchoGenericAsync<T>(T val) {
+        await AsyncNative.Yield();
+        return val;
+    }
+
+    public static async int ThrowAfterYieldAsync() {
+        await AsyncNative.Yield();
+        throw new InvalidOperationException("reflect-async-boom");
+    }
+}
+
+MethodInfo FindMethod(Type t, string name) {
+    MethodInfo[] ms = t.GetMethods();
+    int i = 0;
+    while (i < ms.Length) {
+        if (ms[i].Name == name) { return ms[i]; }
+        i = i + 1;
+    }
+    return null;
+}
+
+[Test]
+void test_method_info_is_async_metadata() {
+    Type svcType = typeof(AsyncService);
+    Assert.Equal(true, FindMethod(svcType, "FetchAsync").IsAsync);
+    Assert.Equal(false, FindMethod(svcType, "SyncCheck").IsAsync);
+    Assert.Equal(true, FindMethod(svcType, "StaticSumAsync").IsAsync);
+
+    MethodInfo genDef = FindMethod(svcType, "EchoGenericAsync");
+    Assert.Equal(true, genDef.IsAsync);
+    MethodInfo constructed = genDef.MakeGenericMethod(typeof(string));
+    Assert.Equal(true, constructed.IsAsync);
+    Assert.Equal(true, constructed.GetGenericMethodDefinition().IsAsync);
+
+    Type ifaceType = typeof(IAsyncContract);
+    Assert.Equal(true, FindMethod(ifaceType, "FetchAsync").IsAsync);
+    Assert.Equal(false, FindMethod(ifaceType, "SyncCheck").IsAsync);
+}
+
+[Test]
+void test_sync_invoke_auto_drives_suspended_async_methods() {
+    Type svcType = typeof(AsyncService);
+    AsyncService svc = new AsyncService(100);
+
+    MethodInfo fetch = FindMethod(svcType, "FetchAsync");
+    object r1 = fetch.Invoke(svc, new object[]{ 23 });
+    Assert.Equal(123, (int)r1);
+
+    MethodInfo stat = FindMethod(svcType, "StaticSumAsync");
+    object r2 = stat.Invoke(null, new object[]{ 19, 23 });
+    Assert.Equal(42, (int)r2);
+
+    MethodInfo mkVec = FindMethod(svcType, "MakeVecAsync");
+    AsyncVec vec = (AsyncVec)mkVec.Invoke(null, new object[]{ 10, 20 });
+    Assert.Equal(11, vec.X);
+    Assert.Equal(22, vec.Y);
+
+    MethodInfo echoStr = FindMethod(svcType, "EchoGenericAsync").MakeGenericMethod(typeof(string));
+    Assert.Equal("reflected", (string)echoStr.Invoke(null, new object[]{ "reflected" }));
+
+    MethodInfo thrower = FindMethod(svcType, "ThrowAfterYieldAsync");
+    bool caught = false;
+    try {
+        thrower.Invoke(null, new object[0]);
+    } catch (InvalidOperationException ex) {
+        caught = ex.Message == "reflect-async-boom";
+    }
+    Assert.Equal(true, caught);
+}
+
+async int CallInvokeAsyncChain(AsyncService svc) {
+    Type svcType = typeof(AsyncService);
+    MethodInfo fetch = FindMethod(svcType, "FetchAsync");
+    object a = await fetch.InvokeAsync(svc, new object[]{ 7 });
+
+    MethodInfo mkVec = FindMethod(svcType, "MakeVecAsync");
+    object rawVec = await mkVec.InvokeAsync(null, new object[]{ 4, 5 });
+    AsyncVec v = (AsyncVec)rawVec;
+    return (int)a + v.X + v.Y;
+}
+
+[Test]
+void test_invoke_async_suspends_and_resumes_in_caller_chain() {
+    AsyncService svc = new AsyncService(50);
+    // a = 57, v = (5, 7) -> 57 + 5 + 7 = 69
+    Assert.Equal(69, sync CallInvokeAsyncChain(svc));
+
+    MethodInfo thrower = FindMethod(typeof(AsyncService), "ThrowAfterYieldAsync");
+    bool caught = false;
+    try {
+        sync thrower.InvokeAsync(null, new object[0]);
+    } catch (InvalidOperationException ex) {
+        caught = ex.Message == "reflect-async-boom";
+    }
+    Assert.Equal(true, caught);
+}

@@ -21,7 +21,11 @@ pub mod dispatch;
 mod function;
 mod module;
 mod sites;
+#[cfg_attr(not(feature = "interp"), allow(dead_code))]
+mod suspend_liveness;
 pub use function::{Function, OwnerInitCell};
+#[cfg_attr(not(feature = "interp"), allow(unused_imports))]
+pub(crate) use suspend_liveness::is_suspend_builtin_name;
 pub use module::Module;
 
 mod fusion;

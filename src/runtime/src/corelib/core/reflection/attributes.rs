@@ -214,6 +214,9 @@ fn call_attribute_factory(
     match crate::exec::invoke(ctx, module, factory.as_ref(), &[]).map_err(BuiltinError::Legacy)? {
         ExecOutcome::Returned(value) => Ok(value.unwrap_or(Value::Null)),
         ExecOutcome::Thrown(value) => Err(BuiltinError::Thrown(value)),
+        ExecOutcome::Suspended => Err(BuiltinError::Legacy(anyhow::anyhow!(
+            "attribute factory cannot suspend"
+        ))),
     }
 }
 

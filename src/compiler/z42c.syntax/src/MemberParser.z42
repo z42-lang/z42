@@ -120,9 +120,28 @@ public sealed class MemberParser {
         if (this._p._peek().Kind == TokenKind.LBrace) {
             return this._parseProperty(mods, type, name, sp);
         }
+        return this._parseFieldOrArrowProp(mods, type, name, sp);
+    }
+
+    // 字段与属性无 async 成员修饰符；紧邻类型前的 `async`（如 `public async Func<int> F;`）归属委托类型效应修饰符。
+    private static string _bindDataMemberAsync(string mods, TypeExpr type) {
+        if (mods == "async" && MemberParser._markTypeAsync(type)) { return ""; }
+        if (mods.EndsWith(" async") && MemberParser._markTypeAsync(type)) { return mods.Substring(0, mods.Length - 6); }
+        return mods;
+    }
+
+    private static bool _markTypeAsync(TypeExpr t) {
+        while (t is NullableType || t is ArrayType) {
+            t = (t is NullableType) ? (t as NullableType).Inner : (t as ArrayType).Elem;
+        }
+        if (t is NamedType && !(t as NamedType).IsAsync) { (t as NamedType).IsAsync = true; return true; }
+        if (t is FuncTypeExpr && !(t as FuncTypeExpr).IsAsync) { (t as FuncTypeExpr).IsAsync = true; return true; }
+        return false;
+    }
+
+    private Decl _parseFieldOrArrowProp(string mods, TypeExpr type, string name, Span sp) {
+        mods = MemberParser._bindDataMemberAsync(mods, type);
         if (this._p._peek().Kind == TokenKind.FatArrow) {
-            // add-expression-bodied-members：`T P => e;` ≡ `T P { get { return e; } }`（只读计算属性）。
-            // 此前落到下方字段分支 ⇒ `expected ';'` 连环 + `undefined type: =>`。
             PropertyDecl epd = new PropertyDecl(mods, type, name, true, "", false, "", false, new NullLitExpr(sp), sp);
             epd.HasGetBody = true; epd.GetBody = this._parseArrowBody(false);
             return epd;
@@ -239,6 +258,7 @@ public sealed class MemberParser {
     }
 
     private Decl _parseProperty(string mods, TypeExpr type, string name, Span sp) {
+        mods = MemberParser._bindDataMemberAsync(mods, type);
         this._p._advance();   // {
         bool hasGet = false; string getMods = "";
         bool hasSet = false; string setMods = "";

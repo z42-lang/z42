@@ -1,0 +1,433 @@
+//! Lazy backward register-liveness bitmaps for async suspend points.
+//!
+//! Only functions that actually hit a slow-path suspension compute this table
+//! (cached once per [`super::Function`] via `OnceLock`). Fast-path synchronous
+//! completions pay zero memory and zero analysis time.
+
+use crate::zpkg::ir::{BranchTargets, Function as IrFunction, Instruction, Reg, Terminator};
+
+/// Compact per-suspend-site live register indices for one function.
+#[derive(Debug, Default)]
+pub struct SuspendLiveness {
+    /// Sorted by packed `(block << 16) | instr` site key.
+    sites: Box<[(u32, Box<[u16]>)]>,
+}
+
+impl SuspendLiveness {
+    pub fn compute(func: &IrFunction) -> Self {
+        let num_blocks = func.blocks.len();
+        let num_regs = func.reg_file_len() as usize;
+        if num_blocks == 0 || num_regs == 0 || !has_suspend_site(func) {
+            return Self::default();
+        }
+
+        let words = num_regs.div_ceil(64);
+        let succs = build_cfg_successors(func);
+        let exc_edges = build_exception_edges(func);
+
+        let mut live_in = vec![0u64; num_blocks * words];
+        let mut exc_live = vec![0u64; num_blocks * words];
+        let mut cur = vec![0u64; words];
+
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for b in (0..num_blocks).rev() {
+                compute_exc_live(b, words, &exc_edges, &live_in, &mut exc_live[b * words..(b + 1) * words]);
+                init_block_out(
+                    &func.blocks[b].terminator,
+                    &succs[b],
+                    &live_in,
+                    &exc_live[b * words..(b + 1) * words],
+                    words,
+                    num_regs,
+                    &mut cur,
+                );
+                for ins in func.blocks[b].instructions.iter().rev() {
+                    step_backward(ins, &exc_live[b * words..(b + 1) * words], num_regs, &mut cur);
+                }
+                let slot = &mut live_in[b * words..(b + 1) * words];
+                if slot != cur.as_slice() {
+                    slot.copy_from_slice(&cur);
+                    changed = true;
+                }
+            }
+        }
+
+        let pin_this = !func.is_static && func.param_count > 0;
+        let pin_sret = (func.method_flags & crate::zpkg::ir::METHOD_FLAG_SRET != 0)
+            .then_some(func.param_count);
+        let mut sites = Vec::new();
+        for b in 0..num_blocks {
+            let block = &func.blocks[b];
+            if !block.instructions.iter().any(|i| suspend_dst(i).is_some()) {
+                continue;
+            }
+            compute_exc_live(b, words, &exc_edges, &live_in, &mut exc_live[b * words..(b + 1) * words]);
+            init_block_out(
+                &block.terminator,
+                &succs[b],
+                &live_in,
+                &exc_live[b * words..(b + 1) * words],
+                words,
+                num_regs,
+                &mut cur,
+            );
+            for (i, ins) in block.instructions.iter().enumerate().rev() {
+                if let Some(dst) = suspend_dst(ins) {
+                    let regs = collect_live_after(&cur, dst, pin_this, pin_sret, num_regs);
+                    let key = ((b as u32) << 16) | ((i as u32) & 0xffff);
+                    sites.push((key, regs));
+                }
+                step_backward(ins, &exc_live[b * words..(b + 1) * words], num_regs, &mut cur);
+            }
+        }
+        sites.sort_unstable_by_key(|&(k, _)| k);
+        Self { sites: sites.into_boxed_slice() }
+    }
+
+    /// Return the sorted register indices live right after suspend site `(block, instr)`
+    /// (excluding the suspend instruction's own `dst`, which receives the resumed value).
+    #[inline]
+    pub fn live_after(&self, block: usize, instr: usize) -> &[u16] {
+        let key = ((block as u32) << 16) | ((instr as u32) & 0xffff);
+        match self.sites.binary_search_by_key(&key, |&(k, _)| k) {
+            Ok(idx) => &self.sites[idx].1,
+            Err(_) => &[],
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn is_suspend_builtin_name(name: &str) -> bool {
+    name == "__async_suspend" || name == "__await_task"
+}
+
+#[inline]
+fn suspend_dst(ins: &Instruction) -> Option<Reg> {
+    match ins {
+        Instruction::Builtin(b) if is_suspend_builtin_name(&b.name) => Some(b.dst),
+        _ => None,
+    }
+}
+
+fn has_suspend_site(func: &IrFunction) -> bool {
+    func.blocks
+        .iter()
+        .any(|b| b.instructions.iter().any(|i| suspend_dst(i).is_some()))
+}
+
+fn build_cfg_successors(func: &IrFunction) -> Vec<Vec<usize>> {
+    let n = func.blocks.len();
+    let mut out = Vec::with_capacity(n);
+    for (i, b) in func.blocks.iter().enumerate() {
+        let mut s = Vec::new();
+        match func.branch_targets.get(i).copied() {
+            Some(BranchTargets::Br(t)) => s.push(t),
+            Some(BranchTargets::BrCond(t, f)) => {
+                s.push(t);
+                if f != t {
+                    s.push(f);
+                }
+            }
+            Some(BranchTargets::NoBranch) => {}
+            None => match &b.terminator {
+                Terminator::Br { label } => {
+                    if let Some(&t) = lookup_block(func, label) {
+                        s.push(t);
+                    }
+                }
+                Terminator::BrCond { true_label, false_label, .. } => {
+                    if let Some(&t) = lookup_block(func, true_label) {
+                        s.push(t);
+                    }
+                    if let Some(&f) = lookup_block(func, false_label) {
+                        if !s.contains(&f) {
+                            s.push(f);
+                        }
+                    }
+                }
+                Terminator::Ret { .. } | Terminator::Throw { .. } => {}
+            },
+        }
+        out.push(s);
+    }
+    out
+}
+
+fn lookup_block<'a>(func: &'a IrFunction, label: &str) -> Option<&'a usize> {
+    func.block_index.get(label)
+}
+
+/// Per-block list of `(catch_block_idx, catch_reg)` covering that block.
+fn build_exception_edges(func: &IrFunction) -> Vec<Vec<(usize, Reg)>> {
+    let n = func.blocks.len();
+    let mut out = vec![Vec::new(); n];
+    if func.exception_table().is_empty() {
+        return out;
+    }
+    let resolve = |lbl: &str| -> Option<usize> {
+        if let Some(&idx) = func.block_index.get(lbl) {
+            return Some(idx);
+        }
+        func.blocks.iter().position(|b| b.label == lbl)
+    };
+    for entry in func.exception_table() {
+        let (Some(start), Some(end), Some(catch_blk)) = (
+            resolve(&entry.try_start),
+            resolve(&entry.try_end),
+            resolve(&entry.catch_label),
+        ) else {
+            continue;
+        };
+        let end = end.min(n);
+        for slot in out.iter_mut().take(end).skip(start) {
+            let pair = (catch_blk, entry.catch_reg);
+            if !slot.contains(&pair) {
+                slot.push(pair);
+            }
+        }
+    }
+    out
+}
+
+fn compute_exc_live(
+    block: usize,
+    words: usize,
+    exc_edges: &[Vec<(usize, Reg)>],
+    live_in: &[u64],
+    dst_exc: &mut [u64],
+) {
+    dst_exc.fill(0);
+    for &(catch_blk, catch_reg) in &exc_edges[block] {
+        let src = &live_in[catch_blk * words..(catch_blk + 1) * words];
+        let cw = (catch_reg as usize) / 64;
+        let cb = (catch_reg as usize) % 64;
+        for (w, (&sw, dw)) in src.iter().zip(dst_exc.iter_mut()).enumerate() {
+            let masked = if w == cw { sw & !(1u64 << cb) } else { sw };
+            *dw |= masked;
+        }
+    }
+}
+
+fn init_block_out(
+    term: &Terminator,
+    succs: &[usize],
+    live_in: &[u64],
+    exc_bits: &[u64],
+    words: usize,
+    num_regs: usize,
+    cur: &mut [u64],
+) {
+    cur.copy_from_slice(exc_bits);
+    for &s in succs {
+        let src = &live_in[s * words..(s + 1) * words];
+        for (dw, &sw) in cur.iter_mut().zip(src.iter()) {
+            *dw |= sw;
+        }
+    }
+    match term {
+        Terminator::Ret { reg: Some(r) } | Terminator::Throw { reg: r } => set_bit(cur, *r, num_regs),
+        Terminator::BrCond { cond, .. } => set_bit(cur, *cond, num_regs),
+        Terminator::Ret { reg: None } | Terminator::Br { .. } => {}
+    }
+}
+
+#[inline]
+fn set_bit(bits: &mut [u64], r: Reg, num_regs: usize) {
+    let idx = r as usize;
+    if idx < num_regs {
+        bits[idx / 64] |= 1u64 << (idx % 64);
+    }
+}
+
+#[inline]
+fn clear_bit(bits: &mut [u64], r: Reg, num_regs: usize) {
+    let idx = r as usize;
+    if idx < num_regs {
+        bits[idx / 64] &= !(1u64 << (idx % 64));
+    }
+}
+
+fn step_backward(ins: &Instruction, exc_bits: &[u64], num_regs: usize, cur: &mut [u64]) {
+    if let Some(d) = killed_reg(ins) {
+        clear_bit(cur, d, num_regs);
+    }
+    visit_used_regs(ins, |u| set_bit(cur, u, num_regs));
+    for (dw, &ew) in cur.iter_mut().zip(exc_bits.iter()) {
+        *dw |= ew;
+    }
+}
+
+/// Register overwritten by `ins`. In-place blob mutations (`StructCopy`,
+/// `StructCopyDynamic`) read their destination `StructRef` handle rather than
+/// redefining the register slot.
+fn killed_reg(ins: &Instruction) -> Option<Reg> {
+    match ins {
+        Instruction::StructCopy { .. } | Instruction::StructCopyDynamic { .. } => None,
+        other => other.written_reg(),
+    }
+}
+
+fn visit_used_regs(ins: &Instruction, mut f: impl FnMut(Reg)) {
+    match ins {
+        Instruction::ConstStr { .. }
+        | Instruction::ConstI32 { .. }
+        | Instruction::ConstI64 { .. }
+        | Instruction::ConstF64 { .. }
+        | Instruction::ConstBool { .. }
+        | Instruction::ConstChar { .. }
+        | Instruction::ConstNull { .. }
+        | Instruction::MethodTypeArg { .. }
+        | Instruction::LoadMethodWitness { .. }
+        | Instruction::MethodStructAlloc { .. }
+        | Instruction::MethodDefault { .. }
+        | Instruction::LoadFn(_)
+        | Instruction::Typeof(_)
+        | Instruction::StaticGet(_)
+        | Instruction::StructAlloc(_) => {}
+
+        Instruction::DefaultOf { .. } => f(0),
+
+        Instruction::Copy { src, .. }
+        | Instruction::Not { src, .. }
+        | Instruction::Neg { src, .. }
+        | Instruction::BitNot { src, .. }
+        | Instruction::ToStr { src, .. }
+        | Instruction::Convert { src, .. }
+        | Instruction::PinPtr { src, .. } => f(*src),
+
+        Instruction::UnpinPtr { pinned } => f(*pinned),
+        Instruction::LoadLocalAddr { slot, .. } => f(*slot),
+
+        Instruction::Add { a, b, .. }
+        | Instruction::Sub { a, b, .. }
+        | Instruction::Mul { a, b, .. }
+        | Instruction::Div { a, b, .. }
+        | Instruction::Rem { a, b, .. }
+        | Instruction::Eq { a, b, .. }
+        | Instruction::Ne { a, b, .. }
+        | Instruction::Lt { a, b, .. }
+        | Instruction::Le { a, b, .. }
+        | Instruction::Gt { a, b, .. }
+        | Instruction::Ge { a, b, .. }
+        | Instruction::And { a, b, .. }
+        | Instruction::Or { a, b, .. }
+        | Instruction::BitAnd { a, b, .. }
+        | Instruction::BitOr { a, b, .. }
+        | Instruction::BitXor { a, b, .. }
+        | Instruction::Shl { a, b, .. }
+        | Instruction::Shr { a, b, .. }
+        | Instruction::StrConcat { a, b, .. } => {
+            f(*a);
+            f(*b);
+        }
+
+        Instruction::LoadElemAddr { arr, idx, .. }
+        | Instruction::ArrayGet { arr, idx, .. } => {
+            f(*arr);
+            f(*idx);
+        }
+        Instruction::ArraySet { arr, idx, val } => {
+            f(*arr);
+            f(*idx);
+            f(*val);
+        }
+        Instruction::ArrayLen { arr, .. } => f(*arr),
+        Instruction::ArrayNew(insn) => f(insn.size),
+        Instruction::ArrayNewLit(insn) => {
+            for &r in &insn.elems {
+                f(r);
+            }
+        }
+
+        Instruction::LoadFieldAddr(insn) => f(insn.obj),
+        Instruction::FieldGet(insn) => f(insn.obj),
+        Instruction::FieldSet(insn) => {
+            f(insn.obj);
+            f(insn.val);
+        }
+        Instruction::IsInstance(insn) => f(insn.obj),
+        Instruction::AsCast(insn) => f(insn.obj),
+        Instruction::StaticSet(insn) => f(insn.val),
+
+        Instruction::Call(insn) => {
+            for &r in &insn.args {
+                f(r);
+            }
+        }
+        Instruction::Builtin(insn) => {
+            for &r in &insn.args {
+                f(r);
+            }
+        }
+        Instruction::CallIndirect { callee, args, .. } => {
+            f(*callee);
+            for &r in args {
+                f(r);
+            }
+        }
+        Instruction::MkClos(insn) => {
+            for &r in &insn.captures {
+                f(r);
+            }
+        }
+        Instruction::ObjNew(insn) => {
+            for &r in &insn.args {
+                f(r);
+            }
+        }
+        Instruction::VCall(insn) => {
+            f(insn.obj);
+            for &r in &insn.args {
+                f(r);
+            }
+        }
+        Instruction::CallNative(insn) => {
+            for &r in &insn.args {
+                f(r);
+            }
+        }
+        Instruction::CallNativeVtable { recv, args, .. } => {
+            f(*recv);
+            for &r in args {
+                f(r);
+            }
+        }
+
+        Instruction::StructCopy { dst, src, .. }
+        | Instruction::StructCopyDynamic { dst, src } => {
+            f(*dst);
+            f(*src);
+        }
+        Instruction::StructFieldGetPrim(insn) => f(insn.base),
+        Instruction::StructFieldSetPrim(insn) => {
+            f(insn.base);
+            f(insn.val);
+        }
+    }
+}
+
+fn collect_live_after(
+    bits: &[u64],
+    dst: Reg,
+    pin_this: bool,
+    pin_sret: Option<usize>,
+    num_regs: usize,
+) -> Box<[u16]> {
+    let mut out = Vec::new();
+    for r in 0..num_regs.min(u16::MAX as usize) {
+        if r as u32 == dst {
+            continue;
+        }
+        let is_set = (bits[r / 64] & (1u64 << (r % 64))) != 0;
+        if is_set || (pin_this && r == 0) || pin_sret == Some(r) {
+            out.push(r as u16);
+        }
+    }
+    out.into_boxed_slice()
+}
+
+#[cfg(all(test, z42_test_facade))]
+#[path = "suspend_liveness_tests.rs"]
+mod suspend_liveness_tests;

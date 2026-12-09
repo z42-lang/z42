@@ -23,7 +23,7 @@ using Z42.Build;             // IReplCompiler / ReplCompileResult（编译经门
 
 // 分类结果 `ParsedInput` + 分类器 `Classifier` 见 Classifier.z42。
 
-public static class Script {
+public static partial class Script {
     // 本进程已 LoadBytes 进 VM 的最大轮次号。新一轮的号一律取它 + 1：已加载的 `Repl.R{N}` 模块留在进程里，
     // 同名的新模块加载后旧函数仍胜出 ⇒ 号若被另一个会话（`.reset` 后的新会话、同进程里的第二个
     // `Script.Create()`）重用，求值会静默跑旧轮的函数、拿到旧结果。所以轮次号是**进程**级单调的，不归会话。
@@ -174,21 +174,12 @@ public static class Script {
 
         // ── build prelude（namespace + usings + 声明 ns + 现有 Vars 类；+ [var 声明轮] carry-forward）──
         string prelude = Script._basePrelude(state, ns);
+        List<string> asyncDeclInits = new List<string>();
         if (isDecl) {
-            string carryCls = "Vars" + state.VarsRound.ToString();
-            prelude = prelude + "public static class " + cls + " {\n";
-            int vi = 0;
-            while (vi < state.VarNames.Count) {
-                string vn = state.VarNames[vi];
-                prelude = prelude + "  public static var " + vn + " = " + carryCls + "." + vn + ";\n";
-                vi = vi + 1;
-            }
             string initR = Rewriter.Rewrite(p.InitExpr, state.VarNames, cls);
-            // 保留用户写的显式类型（`A a = new()` → `public static A a = ..`），让声明类型能作
-            // target-typed new / 集合字面量的目标；`var a = ..` 仍发 `var`（靠 init 推断 + carry）。
-            string declKw = (p.DeclType.Length > 0) ? p.DeclType : "var";
-            prelude = prelude + "  public static " + declKw + " " + p.VarName + " = " + initR + ";\n";
-            prelude = prelude + "}\n";
+            List<string> singleDecls = new List<string>();
+            singleDecls.Add(Script._formatVarDeclField(cls, p.DeclType, p.VarName, initR, asyncDeclInits));
+            prelude = prelude + Script._buildVarsClass(state, cls, singleDecls);
         }
 
         // 用户输入对变量的裸引用 → refCls（声明轮=本轮新类，否则=现有 VarsRound 类）
@@ -210,7 +201,8 @@ public static class Script {
         ReplCompileResult art;
         bool hasValue = true;
         if (isDecl) {
-            art = Script._compileBody(state, n, prelude, efn, "return (" + cls + "." + p.VarName + ");");
+            art = Script._compileBody(state, n, prelude, efn,
+                Script._joinAsyncInits(asyncDeclInits) + "return (" + cls + "." + p.VarName + ");");
         } else if (Script._isStatement(trimmed)) {
             // perf ③：明确是语句（赋值 / 语句关键字）→ 直接编语句，不试表达式（省一次编译）。
             art = Script._compileBody(state, n, prelude, efn, rewritten + tailSep + "return null;");
@@ -317,9 +309,10 @@ public static class Script {
         return new EvalResult(true, false, null, "", state);
     }
 
-    // 用给定 eval body 编译本轮包（表达式/语句两种 body 复用）。
+    // 用给定 eval body 编译本轮包（表达式/语句两种 body 复用；含顶层 await 时自动升为 async 函数）。
     private static ReplCompileResult _compileBody(ScriptState state, int n, string prelude, string efn, string body) {
-        return Script._compileSrc(state, n, prelude + "public static object " + efn + "() { " + body + " }\n");
+        string asyncMod = Script._hasTopLevelAwait(body) ? "async " : "";
+        return Script._compileSrc(state, n, prelude + "public static " + asyncMod + "object " + efn + "() { " + body + " }\n");
     }
 
     // 编译一整段裸源（顶层声明轮直接把声明附在 prelude 后，不包裹 Eval 函数）。
@@ -479,8 +472,9 @@ public static class Script {
                     if (ni2 >= 0) { names.RemoveAt(ni2); }
                 } di = di + 1; }
                 string initR = Rewriter.Rewrite(p.InitExpr, names, cls);
-                string declKw = (p.DeclType.Length > 0) ? p.DeclType : "var";
-                decls.Add("  public static " + declKw + " " + p.VarName + " = " + initR + ";");
+                List<string> declAsync = new List<string>();
+                decls.Add(Script._formatVarDeclField(cls, p.DeclType, p.VarName, initR, declAsync));
+                if (declAsync.Count > 0) { bodySegs.Add(Script._joinAsyncInitsNoTrailingSemi(declAsync)); }
                 newNames.Add(p.VarName);
                 names.Add(p.VarName);
                 // var 声明在尾段 → 它的值作轮返回值（对齐单 var 轮语义）；中间段无值。
@@ -509,17 +503,7 @@ public static class Script {
     private static EvalResult _evalMultiCompile(ScriptState state, int n, string ns, string efn, string cls,
                                                 List<string> decls, List<string> bodySegs, string lastExpr,
                                                 List<string> newNames) {
-        string prelude = Script._basePrelude(state, ns);
-        prelude = prelude + "public static class " + cls + " {\n";
-        string carryCls = "Vars" + state.VarsRound.ToString();
-        int vi = 0;
-        while (vi < state.VarNames.Count) {
-            prelude = prelude + "  public static var " + state.VarNames[vi] + " = " + carryCls + "." + state.VarNames[vi] + ";\n";
-            vi = vi + 1;
-        }
-        int di = 0;
-        while (di < decls.Count) { prelude = prelude + decls[di] + "\n"; di = di + 1; }
-        prelude = prelude + "}\n";
+        string prelude = Script._basePrelude(state, ns) + Script._buildVarsClass(state, cls, decls);
 
         // 函数体：语句段拼接 + 尾表达式，语句分隔与单段 Eval 共用。
         string body = "";

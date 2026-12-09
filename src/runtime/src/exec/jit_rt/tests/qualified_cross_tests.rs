@@ -75,6 +75,7 @@ fn jit_module_calls_compile_and_preserve_provider_void_and_null() {
         match unsafe { call_entry(&ctx, entry, JitFrame::new(&ctx, entry.max_reg, &[])) } {
             NativeOutcome::Returned(value) => assert_eq!(value, Some(expected)),
             NativeOutcome::Threw => panic!("unexpected native throw: {:?}", ctx.exec().take_exception()),
+            NativeOutcome::Suspended => panic!("unexpected suspend"),
         }
     }
 }

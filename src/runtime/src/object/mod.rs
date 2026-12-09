@@ -69,6 +69,8 @@ mod heap_access;
 mod struct_access;
 mod owned_object;
 mod monitor;
+#[cfg_attr(not(feature = "interp"), allow(dead_code))]
+mod continuation;
 mod reflected_type;
 mod reflected_method;
 pub mod array;
@@ -108,6 +110,12 @@ pub(crate) use struct_access::{
 };
 pub use owned_object::OwnedObject;
 pub use monitor::Monitor;
+pub use continuation::ContinuationMeta;
+#[cfg_attr(not(feature = "interp"), allow(unused_imports))]
+pub(crate) use continuation::{
+    alloc_continuation, continuation_live_values, continuation_meta, continuation_next,
+    set_continuation_next,
+};
 pub(crate) use monitor::Acquired;
 pub(crate) use reflected_type::{
     ReflectedTypeHandle, ReflectedTypeKey, ReflectedTypeShape, TypeDescriptorTable,

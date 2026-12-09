@@ -23,7 +23,7 @@ z42 隐式 prelude 的源码。VM 启动时无条件加载；用户项目**不�
 | `Runtime/` | `AppProperties` / `RuntimeConfig`（只读配置面）/ `AssemblyLoadContext`（反射投影）/ `ModuleLoader`（把 zpkg 并入当前 VM 可执行 + 按 FQN 调用 / 实例化；组件注入的唯一入口）/ `ModuleSearch`；顶层 `Runtime.z42` 为 `Std.Runtime` 动态加载入口（`LoadZpkg` / `CallStatic`） |
 | `Time/` | `DateTime` / `DateTimeOffset` / `TimeSpan` / `Stopwatch` / `TimeZone` |
 | `IO/` | 控制台 / 文件 / 目录 / 路径 / 环境 / 进程的 native 语义层（`Console` / `File` / `Directory` / `Path` / `Environment` / `FileStreamNative` / `ProcessNative`） |
-| `Native/` | 网络（TCP / UDP / TLS / DNS）与线程 / Monitor 的 native 语义层，供 z42.net / z42.threading 包装 |
+| `Native/` | 网络（TCP / UDP / TLS / DNS）与线程 / Monitor / 异步挂起（`AsyncNative`）的 native 语义层，供 z42.net / z42.threading 包装 |
 | `GC/` | GC 控制 + 句柄类型（见 [GC/README.md](GC/README.md)；机制 `docs/internals/src/runtime/gc-handle.md`） |
 | `Convert.z42` / `Math.z42` | 类型转换；`Std.Math`（libm 原语 `__math_*` 唯一声明点 + 纯脚本派生 + 常量） |
 | `BitConverter.z42` / `Clock.z42` / `Entropy.z42` | cross-cutting native 原语的**唯一声明点**：IEEE-754 位重解释；`WallMillis` / `MonoNanos` 时钟；OS 熵源 |

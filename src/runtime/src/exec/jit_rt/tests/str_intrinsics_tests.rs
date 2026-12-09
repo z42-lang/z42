@@ -145,6 +145,7 @@ fn run_jit(m: &Module, idx: usize, args: &[Value], init_pending: bool) -> (Strin
     let out = match unsafe { call_entry(&vm, &entry, JitFrame::new(&vm, entry.max_reg, args)) } {
         NativeOutcome::Returned(v) => show(v.unwrap_or(Value::Null)),
         NativeOutcome::Threw => show(vm.exec().take_exception().unwrap_or(Value::Null)),
+        NativeOutcome::Suspended => "suspended".into(),
     };
     let slow = [GET_LENGTH, CHAR_AT, GET_ITEM].iter().any(|&w| rt.slot_probe(w).0 > 0);
     (out, slow)
@@ -155,6 +156,7 @@ fn run_interp(m: &Module, idx: usize, args: &[Value]) -> String {
     match super::test_support::invoke_baseline(&vm, m, &m.functions[idx], args) {
         Ok(crate::exec::outcome::ExecOutcome::Returned(v)) => show(v.unwrap_or(Value::Null)),
         Ok(crate::exec::outcome::ExecOutcome::Thrown(v)) => show(v),
+        Ok(crate::exec::outcome::ExecOutcome::Suspended) => "suspended".into(),
         Err(e) => thrown(&e.to_string()),
     }
 }
