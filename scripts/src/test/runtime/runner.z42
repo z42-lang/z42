@@ -89,10 +89,11 @@ int _runtimeTestRunHarnesses(bool libOnly) {
     }
     if (executables.Count == 0) { throw new CliException("Cargo produced no runtime test harnesses"); }
     if (!architectureFound) { throw new CliException("Cargo produced no runtime architecture test harness"); }
+    string rustcLib = _cmdOut("rustc", new string[]{ "--print", "target-libdir" });
     int index = 0;
     foreach (var exe in executables) {
         string directory = directories[index]; index = index + 1;
-        Process test = _runtimeHarnessProc(exe, native).Arg("--test-threads=1");
+        Process test = _runtimeHarnessProc(exe, native, rustcLib).Arg("--test-threads=1");
         int c = _execIn(test.Env("CARGO_MANIFEST_DIR", directory)
             .Env("CARGO_TARGET_DIR", _runtimeTestTarget()), directory); if (c != 0) { return c; }
     }
@@ -104,14 +105,16 @@ int _runtimeTestRunHarnesses(bool libOnly) {
 
 // DYLD_LIBRARY_PATH also overrides absolute dlopen paths: exposing workspace libraries there
 // shadows the independently built component probe. Fallback paths let child executables
-// resolve workspace dependencies without replacing existing absolute fixture paths.
-Process _runtimeHarnessProc(string exe, string native) {
-    string search = native + ":" + Path.Join(native, "deps");
+// resolve workspace dependencies and proc-macro test harnesses (e.g. z42-macros) locate
+// rustc's host libstd (matching what `cargo test` itself configures).
+Process _runtimeHarnessProc(string exe, string native, string rustcLib = "") {
+    string search = native + ":" + Path.Join(native, "deps") + (rustcLib.Length > 0 ? ":" + rustcLib : "");
     Process test = new Process(exe).Env("RUST_MIN_STACK", "8388608")
         .EnvRemove("DYLD_LIBRARY_PATH").Env("DYLD_FALLBACK_LIBRARY_PATH", search)
         .Env("LD_LIBRARY_PATH", search);
     if (Platform.IsWindows()) {
-        test = test.Env("PATH", native + ";" + Path.Join(native, "deps") + ";" + Environment.GetEnvironmentVariable("PATH", ""));
+        string winSearch = native + ";" + Path.Join(native, "deps") + (rustcLib.Length > 0 ? ";" + rustcLib : "");
+        test = test.Env("PATH", winSearch + ";" + Environment.GetEnvironmentVariable("PATH", ""));
     }
     return test;
 }
