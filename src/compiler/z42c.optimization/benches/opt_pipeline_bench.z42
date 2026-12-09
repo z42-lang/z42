@@ -1,0 +1,73 @@
+namespace OptPipelineBench;
+using Z42.Optimization;
+using Z42.IR;
+using Std.IO;
+using Std.Harness;
+
+int exercise(int repeats) {
+    var f = OptPipelineFixture.Make(repeats);
+    var m = new IrModule("opt_pipeline", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    IrOptPipeline.Run(m, Opt.All);
+    return f.BlockCount * 1000 + f.Blocks[0].InstrCount;
+}
+
+[Benchmark]
+void bench_opt_pipeline_copy_fold_cse_64(Bencher b) {
+    b.iter(() => { GC.KeepAlive(exercise(64)); });
+}
+
+void Main() {
+    string[] args = Environment.GetCommandLineArgs();
+    int n = args.Length > 0 ? int.Parse(args[0]) : 64;
+    var b = new Bencher(10, 20);
+    b.iter(() => { GC.KeepAlive(exercise(n)); });
+    b.printSummary("opt_pipeline_copy_fold_cse_" + n.ToString());
+}
+
+public static class OptPipelineFixture {
+    public static IrFunction Make(int repeats) {
+        // Param %0 (i32). Entry copies consts & param, branches on copied const false,
+        // and repeats duplicate (p0 + 1) / (copy(p0) + 1) expressions in live block.
+        IrInstr[] entryIns = new IrInstr[6];
+        entryIns[0] = new ConstI64Instr(new TypedReg(1, IrType.I32), "10");
+        entryIns[1] = new CopyInstr(new TypedReg(2, IrType.I32), new TypedReg(1, IrType.I32));
+        entryIns[2] = new ConstI64Instr(new TypedReg(3, IrType.I32), "5");
+        entryIns[3] = new AddInstr(new TypedReg(4, IrType.I32), new TypedReg(2, IrType.I32), new TypedReg(3, IrType.I32));
+        entryIns[4] = new ConstBoolInstr(new TypedReg(5, IrType.Bool), false);
+        entryIns[5] = new CopyInstr(new TypedReg(6, IrType.Bool), new TypedReg(5, IrType.Bool));
+        var entry = new IrBlock("entry", entryIns, entryIns.Length,
+            new BrCondTerm(new TypedReg(6, IrType.Bool), "dead", "live"), true);
+
+        IrInstr[] deadIns = new IrInstr[2];
+        deadIns[0] = new ConstI64Instr(new TypedReg(7, IrType.I32), "999");
+        deadIns[1] = new MulInstr(new TypedReg(8, IrType.I32), new TypedReg(0, IrType.I32), new TypedReg(7, IrType.I32));
+        var dead = new IrBlock("dead", deadIns, deadIns.Length,
+            new RetTerm(true, new TypedReg(8, IrType.I32)), true);
+
+        IrInstr[] liveIns = new IrInstr[repeats * 4 + 2];
+        liveIns[0] = new CopyInstr(new TypedReg(9, IrType.I32), new TypedReg(0, IrType.I32));
+        int reg = 10;
+        int acc = 4;
+        int k = 1;
+        int i = 0;
+        while (i < repeats) {
+            int cReg = reg; reg = reg + 1;
+            int sReg = reg; reg = reg + 1;
+            int dReg = reg; reg = reg + 1;
+            int nAcc = reg; reg = reg + 1;
+            liveIns[k] = new ConstI64Instr(new TypedReg(cReg, IrType.I32), "1"); k = k + 1;
+            liveIns[k] = new AddInstr(new TypedReg(sReg, IrType.I32), new TypedReg(9, IrType.I32), new TypedReg(cReg, IrType.I32)); k = k + 1;
+            liveIns[k] = new CopyInstr(new TypedReg(dReg, IrType.I32), new TypedReg(sReg, IrType.I32)); k = k + 1;
+            liveIns[k] = new AddInstr(new TypedReg(nAcc, IrType.I32), new TypedReg(acc, IrType.I32), new TypedReg(dReg, IrType.I32)); k = k + 1;
+            acc = nAcc;
+            i = i + 1;
+        }
+        liveIns[k] = new CopyInstr(new TypedReg(reg, IrType.I32), new TypedReg(acc, IrType.I32));
+        var live = new IrBlock("live", liveIns, k + 1,
+            new RetTerm(true, new TypedReg(reg, IrType.I32)), true);
+
+        return new IrFunction("opt_pipeline_fixture", 1, "int", true,
+            new IrBlock[] { entry, dead, live }, 3, reg + 1, "Interp",
+            new string[0], 0, new int[0], 0, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+    }
+}
