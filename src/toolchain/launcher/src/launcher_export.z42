@@ -11,9 +11,8 @@
 namespace Z42Launcher;
 
 using Std.IO;
-using Std.Toml;
 using Std.Cli;
-using Z42.Project;      // ManifestLocator / ManifestLoader / BuildLayout
+using Z42.Project;      // ManifestLocator / ManifestLoader / BuildLayout / PlatformSet
 using Z42.Workload.Ios;       // IosExport.Generate — iOS export lives in the workload package
 using Z42.Workload.Android;   // AndroidExport.Generate — Android export lives in the workload package
 using Z42.Workload.Wasm;      // WasmExport.Generate — WASM export lives in the workload package
@@ -23,68 +22,71 @@ using Z42.Workload.Wasm;      // WasmExport.Generate — WASM export lives in th
 void _cmdExportIos(ParseResult r) {
     string tomlPath = _resolveSingleManifest("export", r.GetPositional(0));
     if (tomlPath.Length == 0) { Environment.Exit(2); return; }
-    TomlValue toml = TomlValue.Parse(File.ReadAllText(tomlPath));
-    string projName = _expTomlStr(toml, "project", "name", "");
-    if (projName.Length == 0) {
-        ConsoleError.WriteLine("z42 export ios: [project].name missing in " + tomlPath);
-        Environment.Exit(1); return;
-    }
+    ProjectManifest pm = _expLoadManifest("ios", tomlPath);
+    if (pm == null) { return; }
+    string projName = pm.Project.Name;
+    iOSConfig ios = pm.Platform.HasIOS ? pm.Platform.IOS : null;
     string bundleId = r.GetOption("bundle-id");
-    if (bundleId.Length == 0) { bundleId = _platformStr(toml, "ios", "bundle_id", ""); }
+    if (bundleId.Length == 0 && ios != null) { bundleId = ios.BundleId; }
     if (bundleId.Length == 0) {
         ConsoleError.WriteLine("z42 export ios: bundle_id required — add [platform.ios] bundle_id in "
             + tomlPath + " or pass --bundle-id");
         Environment.Exit(2); return;
     }
-    string displayName = _platformStr(toml, "ios", "display_name", projName);
-    string minIos      = _platformStr(toml, "ios", "min_ios",      "16.0");   // = versions.toml platform.ios.min_ios（SDK xcframework 以此为下限编译）
+    string displayName = (ios != null && ios.DisplayName.Length > 0) ? ios.DisplayName : projName;
+    string minIos      = (ios != null && ios.MinIOS.Length > 0)      ? ios.MinIOS      : "16.0";
     string sdkVer      = r.GetOption("sdk-ver");
-    if (sdkVer.Length == 0) { sdkVer = _expTomlStr(toml, "project", "version", ""); }
+    if (sdkVer.Length == 0) { sdkVer = pm.Project.Version; }
 
     string outputDir = r.GetOption("output");
     if (outputDir.Length == 0) { outputDir = _expDefaultOutputDir(tomlPath, projName, "-ios"); }
-    Directory.Create(outputDir);
 
-    string zpkgSrc = _expResolveZpkg(tomlPath, projName);
+    string zpkgSrc = _expEnsureZpkg(tomlPath, pm, r.GetFlag("no-build"));
+    if (zpkgSrc.Length == 0) { return; }
     string sdkDir  = _expFindIosSdk(sdkVer);
 
+    Directory.Create(outputDir);
     Console.WriteLine("z42 export ios → " + outputDir);
-    IosExport.Generate(outputDir, projName, bundleId, displayName, minIos, zpkgSrc, sdkDir);
+    try {
+        IosExport.Generate(outputDir, projName, bundleId, displayName, minIos, zpkgSrc, sdkDir);
+    } catch (Exception e) {
+        ConsoleError.WriteLine("z42 export ios: " + e.Message);
+        Environment.Exit(1); return;
+    }
     Console.WriteLine("✅ iOS project ready. Open " + outputDir + "/" + projName + ".xcodeproj in Xcode.");
 }
 
 void _cmdExportAndroid(ParseResult r) {
     string tomlPath = _resolveSingleManifest("export", r.GetPositional(0));
     if (tomlPath.Length == 0) { Environment.Exit(2); return; }
-    TomlValue toml = TomlValue.Parse(File.ReadAllText(tomlPath));
-    string projName = _expTomlStr(toml, "project", "name", "");
-    if (projName.Length == 0) {
-        ConsoleError.WriteLine("z42 export android: [project].name missing in " + tomlPath);
-        Environment.Exit(1); return;
-    }
+    ProjectManifest pm = _expLoadManifest("android", tomlPath);
+    if (pm == null) { return; }
+    string projName = pm.Project.Name;
+    AndroidConfig droid = pm.Platform.HasAndroid ? pm.Platform.Android : null;
     string appId = r.GetOption("app-id");
-    if (appId.Length == 0) { appId = _platformStr(toml, "android", "app_id", ""); }
+    if (appId.Length == 0 && droid != null) { appId = droid.AppId; }
     if (appId.Length == 0) {
         ConsoleError.WriteLine("z42 export android: app_id required — add [platform.android] app_id in "
             + tomlPath + " or pass --app-id");
         Environment.Exit(2); return;
     }
-    string ver         = _expTomlStr(toml, "project", "version", "1.0.0");
-    string displayName = _platformStr(toml, "android", "display_name", projName);
-    string versionCode = _platformStr(toml, "android", "version_code", "1");
-    string versionName = _platformStr(toml, "android", "version_name", ver);
-    string minSdk      = _platformStr(toml, "android", "min_sdk",      "26");
-    string targetSdk   = _platformStr(toml, "android", "target_sdk",   "37");
+    string ver         = pm.Project.Version.Length > 0 ? pm.Project.Version : "1.0.0";
+    string displayName = (droid != null && droid.DisplayName.Length > 0) ? droid.DisplayName : projName;
+    string versionCode = (droid != null && droid.VersionCode > 0) ? droid.VersionCode.ToString() : "1";
+    string versionName = (droid != null && droid.VersionName.Length > 0) ? droid.VersionName : ver;
+    string minSdk      = (droid != null && droid.MinSdk > 0) ? droid.MinSdk.ToString() : "26";
+    string targetSdk   = (droid != null && droid.TargetSdk > 0) ? droid.TargetSdk.ToString() : "37";
     string sdkVer      = r.GetOption("sdk-ver");
     if (sdkVer.Length == 0) { sdkVer = ver; }
 
     string outputDir = r.GetOption("output");
     if (outputDir.Length == 0) { outputDir = _expDefaultOutputDir(tomlPath, projName, "-android"); }
-    Directory.Create(outputDir);
 
-    string zpkgSrc = _expResolveZpkg(tomlPath, projName);
+    string zpkgSrc = _expEnsureZpkg(tomlPath, pm, r.GetFlag("no-build"));
+    if (zpkgSrc.Length == 0) { return; }
     string sdkDir  = (sdkVer.Length > 0) ? _platformSdkDir("android-arm64", sdkVer) : "";
 
+    Directory.Create(outputDir);
     Console.WriteLine("z42 export android → " + outputDir);
     AndroidExport.Generate(outputDir, projName, appId, displayName,
                            versionCode, versionName, minSdk, targetSdk, zpkgSrc, sdkDir);
@@ -94,19 +96,18 @@ void _cmdExportAndroid(ParseResult r) {
 void _cmdExportWasm(ParseResult r) {
     string tomlPath = _resolveSingleManifest("export", r.GetPositional(0));
     if (tomlPath.Length == 0) { Environment.Exit(2); return; }
-    TomlValue toml = TomlValue.Parse(File.ReadAllText(tomlPath));
-    string projName = _expTomlStr(toml, "project", "name", "");
-    if (projName.Length == 0) {
-        ConsoleError.WriteLine("z42 export wasm: [project].name missing in " + tomlPath);
-        Environment.Exit(1); return;
-    }
-    string title = _platformStr(toml, "wasm", "title", projName);
+    ProjectManifest pm = _expLoadManifest("wasm", tomlPath);
+    if (pm == null) { return; }
+    string projName = pm.Project.Name;
+    WasmConfig wasm = pm.Platform.HasWasm ? pm.Platform.Wasm : null;
+    string title = (wasm != null && wasm.HasTitle && wasm.Title.Length > 0) ? wasm.Title : projName;
     string sdkVer = r.GetOption("sdk-ver");
     if (sdkVer.Length == 0) { sdkVer = "nightly"; }
     string outputDir = r.GetOption("output");
     if (outputDir.Length == 0) { outputDir = _expDefaultOutputDir(tomlPath, projName, "-wasm"); }
 
-    string zpkg = _expResolveZpkg(tomlPath, projName);
+    string zpkg = _expEnsureZpkg(tomlPath, pm, r.GetFlag("no-build"));
+    if (zpkg.Length == 0) { return; }
     string sdkDir = _platformSdkDir("browser-wasm", sdkVer);
     string workloadDir = Path.Join(_workloadsDir(sdkVer), "wasm");
     Console.WriteLine("z42 export wasm → " + outputDir);
@@ -230,28 +231,21 @@ string _resolveSingleManifest(string verb, string given) {
     return "";
 }
 
-// Read root.[section].[key] as a string (handles string and long TOML values).
-string _expTomlStr(TomlValue root, string section, string key, string dflt) {
-    if (!root.ContainsKey(section)) { return dflt; }
-    TomlValue s = root.Get(section);
-    if (!s.IsTable() || !s.ContainsKey(key)) { return dflt; }
-    TomlValue v = s.Get(key);
-    if (v.IsString()) { return v.AsString(); }
-    if (v.IsLong())   { return v.AsLong().ToString(); }
-    return dflt;
-}
-
-// Read root.[platform].[name].[key] as a string.
-string _platformStr(TomlValue root, string platform, string key, string dflt) {
-    if (!root.ContainsKey("platform")) { return dflt; }
-    TomlValue pt = root.Get("platform");
-    if (!pt.IsTable() || !pt.ContainsKey(platform)) { return dflt; }
-    TomlValue p = pt.Get(platform);
-    if (!p.IsTable() || !p.ContainsKey(key)) { return dflt; }
-    TomlValue v = p.Get(key);
-    if (v.IsString()) { return v.AsString(); }
-    if (v.IsLong())   { return v.AsLong().ToString(); }
-    return dflt;
+ProjectManifest _expLoadManifest(string platform, string tomlPath) {
+    ProjectManifest pm = ManifestLoader.Load(tomlPath);
+    if (pm.UnknownKeys.Length > 0) {
+        foreach (var err in pm.UnknownKeys) {
+            ConsoleError.WriteLine("z42 export " + platform + ": " + tomlPath + ": " + err);
+        }
+        Environment.Exit(2);
+        return null;
+    }
+    if (pm.Project.Name.Length == 0) {
+        ConsoleError.WriteLine("z42 export " + platform + ": [project].name missing in " + tomlPath);
+        Environment.Exit(1);
+        return null;
+    }
+    return pm;
 }
 
 // Platform SDK directory: ~/.z42/runtimes/<rid>/<ver>/
@@ -274,13 +268,18 @@ string _expDefaultOutputDir(string tomlPath, string name, string suffix) {
     return (dir.Length > 0) ? Path.Join(dir, sub) : sub;
 }
 
-// 已构建的 zpkg（dist 目录按 BuildLayout 解析，与 z42c 写产物同一规则）。
-string _expResolveZpkg(string tomlPath, string name) {
+// 确保 export 使用的 zpkg 就绪：默认先做一次 release 增量构建（源码修改自动生效，与 publish 一致）；
+// `--no-build` 直接复用已构建产物（优先 release dist，不存在时回落 debug dist）。
+string _expEnsureZpkg(string tomlPath, ProjectManifest manifest, bool noBuild) {
     string projDir = Path.GetDirectoryName(tomlPath);
     if (projDir.Length == 0) { projDir = "."; }
-    ProjectManifest manifest = ManifestLoader.Load(tomlPath);
-    string file = name + ".zpkg";
+    string file = manifest.Project.Name + ".zpkg";
     string release = Path.Join(BuildLayout.Resolve(manifest, projDir, true).DistDir, file);
+    if (!noBuild) {
+        int brc = _forwardZ42c(new string[]{ "build", tomlPath, "--release", "--quiet" });
+        if (brc != 0) { Environment.Exit(brc); return ""; }
+        return release;
+    }
     if (File.Exists(release)) { return release; }
     return Path.Join(BuildLayout.Resolve(manifest, projDir, false).DistDir, file);
 }

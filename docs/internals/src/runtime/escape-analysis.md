@@ -186,7 +186,7 @@ toml `[optimize] stack-alloc`。**dump/golden 路径排除**（`Opt.All - Opt.In
 ### IR / 格式
 
 三个分配指令加 `bool StackAlloc` + zbc 编码尾 `u8`。**bump zbc 1.28→1.29
-/ zpkg 0.33→0.34**（version-bumping.md checklist）。
+/ zpkg 0.33→0.34**（见[格式 bump 清单](../devinfra/format-bump.md)）。
 
 ### 运行时：per-context 栈 arena（interp）
 

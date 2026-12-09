@@ -15,7 +15,7 @@ observers / allocation sampling / weak refs / finalizers / strict OOM / ...）�
 | `to_vm.rs` | VM 提供标记与诊断共用的 `GcRoots`、暂停服务和上下文回收快照 |
 | `heap.rs` | 具体 `Heap` 的状态、身份、句柄表与 concern 声明 |
 | `mode.rs` | `GcMode`：`GenerationalMarkSweep`（默认）/ `StwMarkSweep`，`Z42_GC_MODE` 选择 |
-| `footprint.rs` | `Footprint`：堆的真实占用（committed / pooled / occupied），三个 region 共用一份、随变随记；`malloc_size` 分配器取整模型。机制见 [book: GC 调参 · 真实占用记账](../../../../docs/internals/src/runtime/gc-tuning.md#真实占用记账与软上限) |
+| `footprint.rs` | `Footprint`：堆的真实占用（committed / pooled / occupied），三个 region 共用一份、随变随记；`malloc_size` 分配器取整模型。机制见 [book: 分代 GC 策略 · 真实占用记账](../../../../docs/internals/src/runtime/gc-generational-policy.md#真实占用记账与软上限) |
 | `heap/construct.rs` | `new(GcConfig)` 构造；`Default` 只使用纯默认策略 |
 | `heap/alloc.rs` | 分配尾部（TLAB / 锁路径 `acquire_var_block`、数组漏斗 `alloc_array_block`：对象模型 R9，数组 = 一个块，在块里建好再发布）+ OOM 兜底 + 内存压力检查 + size 查询（`object_size_bytes`）|
 | `heap/alloc_object.rs` | 对象分配（对象模型 R6）：对象 = 一个 `BlockType::Object` 变长块，在块里建好（对象头 + 泛型一步）再发布 |

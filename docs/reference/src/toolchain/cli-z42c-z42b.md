@@ -91,7 +91,7 @@ $ z42c build --opt inline --opt dce --no-opt copy-prop
 | `all` | 上面全部 |
 | `none` | 一个都不开 |
 
-未知名字报错退出 2（错误行里只列出了其中几个名字，全集以本表为准）。
+未知名字报错退出 2，并在错误行中列出全部合法名称。
 
 **profile 默认**：`--release` = `all`，debug = `none`（`-O0`，忠实可调试）。一旦命令行
 出现任何 `--opt` / `--no-opt`，本次构建的优化集就以 profile 默认为基、按命令行加减得出。

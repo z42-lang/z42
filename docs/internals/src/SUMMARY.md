@@ -42,6 +42,7 @@
 # 运行时 · 执行
 
 - [解释器 / JIT 标量语义单一真相源](runtime/interp-jit-semantics.md)
+- [方法派发、JIT 桥接与内建调用](runtime/dispatch-and-jit-bridge.md)
 - [JIT 惰性逐函数编译](runtime/jit.md)
   - [JIT 后端（Cranelift）](runtime/jit-design.md)
 - [优化管线](runtime/optimization-pipeline.md)
@@ -57,6 +58,7 @@
 - [原生代码与 GC 的协作约定](runtime/native-gc-contract.md)
   - [GC TLAB：线程本地分配](runtime/gc-tlab.md)
   - [GC 调参与诊断旋钮](runtime/gc-tuning.md)
+  - [分代 GC 触发策略、记忆集与闸门设计](runtime/gc-generational-policy.md)
   - [GC 句柄表（Std.GCHandle）](runtime/gc-handle.md)
   - [堆保留诊断（whyRetained）](runtime/heap-diagnostics.md)
 
@@ -72,6 +74,7 @@
 
 # 运行时 · 加载与配置
 
+- [LazyLoader：zpkg 依赖懒加载与命名空间解析](runtime/lazy-loader.md)
 - [加载上下文（LoadContext）](runtime/load-context.md)
 - [运行时设置的实现](runtime/runtime-settings.md)
 

@@ -1,7 +1,7 @@
 # 跨语言共同陷阱
 
 > 适用于 z42 / Rust / 脚本的所有代码路径。每条都出过真实 bug，且与具体语言、具体库无关。
-> 语言专属约定见 [compiler-z42c.md](compiler-z42c.md) / [runtime-rust.md](runtime-rust.md)。
+> 语言专属约定见 [code-organization.md](code-organization.md) / [runtime-rust.md](runtime-rust.md)。
 
 ---
 
@@ -37,5 +37,5 @@
 2. 至少出过一次实际 bug（不是预防性脑补）；
 3. 修复方式是「避免某类行为」的模式，而不是「换用某个 API」。
 
-否则它属于 [compiler-z42c.md](compiler-z42c.md) / [runtime-rust.md](runtime-rust.md)，或书里对应的机制页。
+否则它属于 [code-organization.md](code-organization.md) / [runtime-rust.md](runtime-rust.md)，或书里对应的机制页。
 **语言或编译器已经从根上消除的坑，从本文件删除**——规则只留给仍然需要人守的东西。

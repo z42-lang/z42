@@ -118,7 +118,7 @@ ClosurePlan _buildPathDepClosure(string tomlPath, ProjectManifest consumer, Targ
     return r;
 }
 
-// ── build / publish / export：共用 _runVerb（仅 Mode 不同）──────────────────────
+// ── build / export：共用 _runVerb（publish 走 builder_publish.z42 的 _cmdPublishZ42b）──
 
 int _cmdBuild(ParseResult r) {
     int wrc = _wsDispatch(r, "build");
@@ -128,7 +128,6 @@ int _cmdBuild(ParseResult r) {
     } catch (Exception e) { ConsoleError.WriteLine(e.Message); return 2; }
     return _runVerb(r, "");
 }
-int _cmdPublish(ParseResult r) { return _runVerb(r, BuildMode.Publish); }
 int _cmdExport(ParseResult r)  { return _runVerb(r, BuildMode.Export); }
 
 // 构建产出：退出码 + dist zpkg 路径（Dist="" 表示无 dist——Export 模式、app.zpkg 缺失或

@@ -13,14 +13,10 @@ args = ["build", "app/z42.toml"]
 exit = 0
 
 [[step]]
-args = ["export", "app/z42.toml", "--rid", "browser-wasm", "--output", "web"]
+args = ["export", "app/z42.toml", "--rid", "browser-wasm", "--output", "web-nobuild", "--no-build"]
 exit = 1
 stderr_contains = ["Wasm export requires a packed .zpkg"]
-absent = ["web"]
-
-[[step]]
-args = ["build", "app/z42.toml", "--release"]
-exit = 0
+absent = ["web-nobuild"]
 
 [[step]]
 args = ["export", "app/z42.toml", "--rid", "browser-wasm", "--output", "web"]
@@ -36,3 +32,18 @@ file_contains = [
     ["web/libs/files.json", "wasm-export-helper.zpkg"],
 ]
 absent = ["web/app.zbc", "web/app.zbc.deps"]
+
+[[step]]
+args = ["export", "app/z42.toml", "--rid", "browser-wasm", "--output", "web-reuse", "--no-build"]
+exit = 0
+same_bytes = [
+    ["app/build/release/dist/wasm-export.zpkg", "web-reuse/app.zpkg"],
+    ["app/build/release/dist/wasm-export-helper.zpkg", "web-reuse/libs/wasm-export-helper.zpkg"],
+    ["app/build/release/dist/wasm-export.runtimeconfig.toml", "web-reuse/app.runtimeconfig.toml"],
+]
+
+[[step]]
+args = ["export", "bad-manifest/z42.toml", "--rid", "browser-wasm", "--output", "web-bad", "--no-build"]
+exit = 2
+stderr_contains = ["unknown key `bogus_key`"]
+absent = ["web-bad"]

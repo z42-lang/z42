@@ -31,6 +31,11 @@ public static class FrontEnd {
         return FrontEnd._run(src, file, imported, true);
     }
 
+    // 复用已解析并跑过 AST handler 的 CU，避免单文件依赖激活扫描后的二次词法/语法解析。
+    public static FrontEndResult CheckCu(CompilationUnit cu, string file, ImportedSymbols imported) {
+        return FrontEnd._runCu(cu, file, imported, true);
+    }
+
     // 只到符号表（导出提取用：TSIG 只看声明，不需要体）。
     public static FrontEndResult Collect(string src, string file) {
         return FrontEnd._run(src, file, null, false);
@@ -45,6 +50,10 @@ public static class FrontEnd {
     private static FrontEndResult _run(string src, string file, ImportedSymbols imported, bool typecheck) {
         var p = new Parser(src, file);
         CompilationUnit cu = HandlerRegistry.RunAst(p.ParseCompilationUnit());
+        return FrontEnd._runCu(cu, file, imported, typecheck);
+    }
+
+    private static FrontEndResult _runCu(CompilationUnit cu, string file, ImportedSymbols imported, bool typecheck) {
         // 带真实文件名走 CollectAll：同文件多 partial 碎片的主碎片判定要它（`PartialMainFile`）。
         CompilationUnit[] one = new CompilationUnit[1]; one[0] = cu;
         string[] oneFile = new string[1]; oneFile[0] = file;

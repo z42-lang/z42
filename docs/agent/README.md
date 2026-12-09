@@ -4,7 +4,7 @@
 都从这里读同一份规范。这里只有规范；系统知识在三本书，目录说明在各级 README——下面「开工」一节告诉你怎么找到它们。
 
 > z42 是一门融合 C#、Rust、Python 优点的系统编程语言：编译器 z42c 用 z42 自举（`src/compiler`，编译为 zpkg），
-> 虚拟机用 Rust（Interpreter / JIT / AOT）。当前迭代的范围与进度记在对应 PR。
+> 虚拟机用 Rust（Interpreter / JIT，规划 AOT）。当前迭代的范围与进度记在对应 PR。
 
 **每次会话先读**：本文件 · [workflow.md](rules/workflow.md)（流程主线）· [philosophy.md](rules/philosophy.md)（判断准则）。
 动任何文档（README / 书页 / 本目录）之前先读 [doc-system.md](rules/doc-system.md)（文档规则）；其余按下方索引「什么时候读」进。
@@ -31,13 +31,13 @@
 
 | 要动什么 | 目录 README | internals | reference | 规则 |
 |---|---|---|---|---|
-| 编译器 z42c | [src/compiler](../../src/compiler/README.md) → 子包 README | [编译器](../internals/src/compiler/README.md) | [语言](../reference/src/language/README.md) | [compiler-z42c](rules/compiler-z42c.md) · [bootstrap-seed](rules/bootstrap-seed.md) |
-| 产物格式 zbc / zpkg / IR | [src/compiler/z42.package](../../src/compiler/z42.package/README.md) | [产物格式](../internals/src/formats/README.md) | — | [version-bumping](rules/version-bumping.md) |
+| 编译器 z42c | [src/compiler](../../src/compiler/README.md) → 子包 README | [编译器](../internals/src/compiler/README.md) | [语言](../reference/src/language/README.md) | [code-organization](rules/code-organization.md) · [bootstrap-and-formats](rules/bootstrap-and-formats.md) |
+| 产物格式 zbc / zpkg / IR | [src/compiler/z42.package](../../src/compiler/z42.package/README.md) | [产物格式](../internals/src/formats/README.md) | — | [bootstrap-and-formats](rules/bootstrap-and-formats.md) |
 | 虚拟机 z42vm | [src/runtime](../../src/runtime/README.md) | [运行时](../internals/src/runtime/README.md) | [嵌入](../reference/src/embedding/README.md) | [runtime-rust](rules/runtime-rust.md) |
-| 标准库 | [src/libraries](../../src/libraries/README.md) → 包 README | [标准库](../internals/src/stdlib/README.md) | [标准库](../reference/src/stdlib/README.md) | [bootstrap-seed 轴③](rules/bootstrap-seed.md) |
-| 工具链 z42 / z42b | [src/toolchain](../../src/toolchain/README.md) | [工具链](../internals/src/toolchain/README.md) | [工具链](../reference/src/toolchain/README.md) | — |
+| 标准库 | [src/libraries](../../src/libraries/README.md) → 包 README | [标准库](../internals/src/stdlib/README.md) | [标准库](../reference/src/stdlib/README.md) | [code-organization](rules/code-organization.md) · [bootstrap-and-formats](rules/bootstrap-and-formats.md) |
+| 工具链 z42 / z42b | [src/toolchain](../../src/toolchain/README.md) | [工具链](../internals/src/toolchain/README.md) | [工具链](../reference/src/toolchain/README.md) | [code-organization](rules/code-organization.md) |
 | 测试用例 | [src/tests](../../src/tests/README.md) | [测试体系](../internals/src/testing/README.md) | [测试](../reference/src/testing.md) | [workflow 测试要求](rules/workflow.md#测试要求必须遵守) |
-| 构建脚本 / CI / xtask | [scripts](../../scripts/README.md) | [开发基础设施](../internals/src/devinfra/README.md) | — | [bootstrap-seed](rules/bootstrap-seed.md) |
+| 构建脚本 / CI / xtask | [scripts](../../scripts/README.md) | [开发基础设施](../internals/src/devinfra/README.md) | — | [code-organization](rules/code-organization.md) · [bootstrap-and-formats](rules/bootstrap-and-formats.md) |
 | 文档 | [docs](../README.md) | — | — | [doc-system](rules/doc-system.md) · [book-writing](rules/book-writing.md) · [readme-writing](rules/readme-writing.md) |
 
 跨语言的坑（加载顺序、id 作用域）不分子系统，写任何代码前扫一眼 [common-pitfalls](rules/common-pitfalls.md)。
@@ -66,17 +66,15 @@
 
 | 文件 | 管什么 |
 |------|--------|
-| [code-organization.md](rules/code-organization.md) | 文件 / 函数规模门禁与类型职责拆分（style.* lint + 历史源内豁免） |
-| [common-pitfalls.md](rules/common-pitfalls.md) | 跨语言共同陷阱：加载顺序非确定性、id 作用域 |
-| [compiler-z42c.md](rules/compiler-z42c.md) | z42c 代码约定：只用当前语言子集、Parser 错误处理 |
+| [code-organization.md](rules/code-organization.md) | z42 代码与组织规范：文件/函数规模门禁与 `partial` 拆分；编译器、标准库、工具链与 `xtask` 子系统红线 |
 | [runtime-rust.md](rules/runtime-rust.md) | Rust VM 约定：模块/组件边界、公开面与文件命名、错误处理、测试组织、原生代码与 GC、执行模式、依赖引入 |
+| [common-pitfalls.md](rules/common-pitfalls.md) | 跨语言共同陷阱：加载顺序非确定性、id 作用域 |
 
 ### 碰自举链 / 改格式时
 
 | 文件 | 管什么 |
 |------|--------|
-| [bootstrap-seed.md](rules/bootstrap-seed.md) | 种子替代、源码 support / use 的 nightly 边界与冷启动验证；wire 格式另见 version-bumping |
-| [version-bumping.md](rules/version-bumping.md) | zbc / zpkg 格式 bump 纪律 + 编译器语义指纹 |
+| [bootstrap-and-formats.md](rules/bootstrap-and-formats.md) | 种子替代、support / use 的 nightly 边界、冷启动自举校验、`.zbc` / `.zpkg` 格式 bump 纪律与编译器缓存身份 |
 
 ## 各 AI 工具的入口
 

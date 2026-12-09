@@ -11,7 +11,7 @@
 
 pre-1.0 内部重构可以调整 API、命名与文件位置，必要调用点同轮更新并验证。
 调用点多不构成保留错误设计的理由；改变已确认行为仍受 workflow 的授权边界约束，
-自举链变更还须遵守 [bootstrap-seed.md](bootstrap-seed.md)。
+自举链变更还须遵守 [bootstrap-and-formats.md](bootstrap-and-formats.md)。
 
 ### 修复必须从根因出发
 
@@ -29,8 +29,8 @@ pre-1.0 内部重构可以调整 API、命名与文件位置，必要调用点�
 **pre-1.0 不为 z42 自身旧格式、API、IR 或命令面保留兼容路径。**
 格式版本不匹配直接拒读；删除或改名时同步全部调用点，不留 alias、fallback 或长期双轨实现。
 
-- wire 格式与指纹变化按 [version-bumping.md](version-bumping.md)执行。
-- **种子过渡例外**：为上一代工具链启动所需的短期共存按 bootstrap-seed 执行；记录移除条件，到期删除。
+- wire 格式与指纹变化按 [bootstrap-and-formats.md](bootstrap-and-formats.md) 执行。
+- **种子过渡例外**：为上一代工具链启动所需的短期共存按 [bootstrap-and-formats.md](bootstrap-and-formats.md) 执行；记录移除条件，到期删除。
 - 操作系统接口、UTF-8 等外部标准按其契约实现，不属于 z42 旧版本兼容。
 
 ## 设计完整性原则（必须遵守）
@@ -38,6 +38,7 @@ pre-1.0 内部重构可以调整 API、命名与文件位置，必要调用点�
 通用机制需要堆特例、绕过封装、塞占位状态，或一个类型承担无关职责时，重新检查抽象与职责。
 授权范围内的内部重构自主完成；需要 User 裁决时，说明当前设计、冲突点、可行选项、代价与推荐。
 不得未经同意采用临时绕过，也不得借重构扩展已授权目标。
+**禁止用豁免掩盖新违规**：不得通过新增 `[Suppress]` / `#[allow]`、放宽 lint / 门禁阈值或跳过测试来绕过本轮引入的违规；历史豁免随根治一并删除。
 
 ### 工具链三层委派原则（CI → xtask → SDK 工具）
 

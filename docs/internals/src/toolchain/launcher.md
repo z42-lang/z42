@@ -118,6 +118,9 @@ apphost 启动做两步。
 旗标会被**静默吞掉**。这不是理论风险——漏了 `--self-contained` 就会导致只有直接敲 `z42b publish`
 才能走到嵌入路径。加一个 publish 旗标 = 改两处。
 
+`export` 经 `ManifestLoader.Load` 解析与审计清单（校验 `UnknownKeys` 并从 `ProjectManifest.Platform` 读平台字段），
+缺省先调 `bin/z42c build --release --quiet` 保证导出的 `.zpkg` 与源码同步，`--no-build` 跳过构建直接复用已有产物。
+
 ## `z42 run`：目标构建与单遍解析
 
 `run` 不走严格的 `ArgParser`（`-- <program args>` 尾巴过不了），在 `launcher_run.z42` 中做单遍扫参：

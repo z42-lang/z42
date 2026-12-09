@@ -34,6 +34,8 @@ public static class Opt {
     // 并把名字加进 `ByName` 与 codegen_tests `test_opt_all_covers_every_named_bit` 的名表——漏任一处该测试即红，
     // 否则 release 默认（= All）会静默漏跑新 pass。
     public static int All       = Opt.Devirt * 2 - 1;
+    // 全部合法优化名（CLI --opt/--no-opt 与 [optimize] 清单错误/帮助共用单一数据源）。
+    public static string KnownNames = "const-fold/copy-prop/dce/inline/cse/licm/stack-alloc/loop-alloc-reuse/readonly-load/pure-call/dead-branch/devirt/all/none";
 
     // (set & opt) != 0 —— 某优化是否启用。
     public static bool Has(int set, int opt) {
