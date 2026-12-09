@@ -123,7 +123,7 @@ struct Jitted<'m> {
 
 impl Jitted<'_> {
     fn new<'m>(vm: &'m VmContext, m: &'m Module, idx: usize) -> Jitted<'m> {
-        crate::components::bridge::resolve_function_tokens(&m.functions[idx], m, vm);
+        crate::metadata::resolve::resolve_function_tokens(&m.functions[idx], m, &vm.resolve_services());
         let rt = install(vm, m, crate::config::runtime_config().jit_config()).expect("install");
         let entry = rt.compile_with(&m.functions[idx], &Lookup(vm)).expect("compile");
         Jitted { vm, entry }
@@ -233,7 +233,7 @@ fn direct_reader_warms_before_getter_compilation_and_rechecks_its_guards() {
     let vm = VmContext::with_vfs(vfs.clone());
     let rt = install_tuned(&vm, &m, |rt| rt.jit_threshold = 1);
     let lookup = TestLookup(CompileLookup { rt, vm: &vm });
-    crate::components::bridge::resolve_function_tokens(&m.functions[0], &m, &vm);
+    crate::metadata::resolve::resolve_function_tokens(&m.functions[0], &m, &vm.resolve_services());
     assert!(m.functions[1].resolved.get().is_none(), "getter starts without tokens");
     let entry = rt.compile_with(&m.functions[0], &lookup).expect("compile caller");
     let j = Jitted { vm: &vm, entry };
@@ -279,10 +279,10 @@ fn direct_reader_warms_before_getter_compilation_and_rechecks_its_guards() {
     assert!(ambiguous_type(&vm, &m, "Demo.Minimal.Greeter").is_some());
     assert_eq!(run(oa), (Ok(Value::I64(7)), 1), "a collision in this VM leaves the native path");
     let core = vm.core_arc();
-    let guard = crate::components::bridge::symbol_ambiguity_ptr(&vm) as usize;
+    let guard = vm.funcs().symbol_ambiguity_ptr() as usize;
     std::thread::spawn(move || {
         let worker = VmContext::new_with_core(core);
-        assert_eq!(crate::components::bridge::symbol_ambiguity_ptr(&worker) as usize, guard);
+        assert_eq!(worker.funcs().symbol_ambiguity_ptr() as usize, guard);
     }).join().unwrap();
 }
 

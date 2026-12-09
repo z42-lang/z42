@@ -3,7 +3,7 @@ use std::{
     ffi::c_void,
     sync::atomic::{AtomicU64, AtomicUsize, Ordering},
 };
-use z42::components::abi::*;
+use z42_abi::component::*;
 
 pub const A: ComponentId = ComponentId::new(0x100);
 pub const B: ComponentId = ComponentId::new(0x200);
@@ -233,7 +233,7 @@ const fn descriptor(
 ) -> ComponentDescriptor {
     ComponentDescriptor {
         header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION),
-        build_id: COMPONENT_BUILD_ID,
+        build_id: CABI_COMPONENT_BUILD_ID,
         id,
         dependencies,
         interfaces: InterfaceSpan {

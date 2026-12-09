@@ -1,9 +1,0 @@
-[package]
-name = "z42-test-engines"
-version = "0.0.0"
-edition = "2021"
-publish = false
-
-[dependencies]
-anyhow = "1"
-z42 = { path = "../../..", default-features = false, features = ["interp", "jit-test-support"] }

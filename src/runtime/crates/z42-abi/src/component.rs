@@ -179,50 +179,7 @@ pub struct ComponentDescriptor {
 // spans/callbacks to satisfy the contract above. They retain no mutable VM state.
 unsafe impl Sync for ComponentDescriptor {}
 
-pub const INTERP_COMPONENT: ComponentId = ComponentId::new(0x7a34322e696e746572702e7631000000);
 pub const JIT_COMPONENT: ComponentId = ComponentId::new(0x7a34322e6a69742e7631000000000000);
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ExecutionConfig {
-    pub threshold: u32,
-    pub osr_threshold: u32,
-    pub interp_tierup: u32,
-    pub profile: u32,
-    pub debug_promote: u32,
-}
-
-/// Layout and build-configuration stamp copied from the core metadata used to
-/// compile a same-build backend. Image address alone cannot detect a differently
-/// configured consumer that happens to resolve the same shared-library file.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ExecutionCoreAbi {
-    pub flags: u64,
-    pub layouts: [usize; 8],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ExecutionIdentity {
-    pub image: *const c_void,
-    pub abi: ExecutionCoreAbi,
-}
-
-/// The host checks core_identity before lending the VM to attach. Attach registers
-/// the advertised backend without executing managed code. Persistent execution
-/// state is created inside the shared runtime core.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ExecutionApi {
-    pub header: ApiHeader,
-    pub core_identity: unsafe extern "C" fn() -> ExecutionIdentity,
-    pub attach: unsafe extern "C" fn(*const c_void, *const ExecutionConfig) -> ComponentStatus,
-}
-unsafe impl ComponentInterface for ExecutionApi {
-    const ID: InterfaceId = InterfaceId::new(0x7a34322e657865632e76310000000000);
-    const VERSION: u32 = 1;
-}
 
 /// Optional diagnostics implementation. Communicates with Core strictly over pure C ABI.
 pub const PROFILER_COMPONENT: ComponentId = ComponentId::new(0x7a34322e70726f66696c65722e763100);

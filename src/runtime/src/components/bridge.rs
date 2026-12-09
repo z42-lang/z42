@@ -1,22 +1,16 @@
-//! Minimal same-build VM views and physical image/layout identity for components.
+//! Minimal component bridge for debugger sessions and test verification hooks.
 //!
 //! ```
-//! use z42::components::bridge::{poll_safepoint_slow, register_baseline_engine};
-//! let _: fn(&z42::vm::VmContext) = poll_safepoint_slow;
-//! use z42::exec::Engine;
-//! let _: unsafe fn(&z42::vm::VmContext, &'static dyn Engine) -> _ = register_baseline_engine;
+//! use z42::components::bridge::installed_tier;
+//! let _: fn(&z42::vm::VmContext) -> Option<&z42::exec::TierApi> = installed_tier;
 //! ```
 //! ```compile_fail
 //! fn sampler(ctx: &z42::vm::VmContext) {
 //!     let _ = &ctx.core().diagnostics().sampler;
 //! }
 //! ```
-// Component-facing VM identities and layout facts stay here when their owner
-// moves internally. Export individual contracts, never whole implementation modules.
-pub use crate::vm::{VmContext, VM_CONTEXT_CCTORS_OFFSET,
-    VM_CONTEXT_SAFEPOINT_SKIP_OFFSET, VM_CONTEXT_STACK_LIMIT_OFFSET};
-use crate::components::abi::ExecutionCoreAbi;
-use crate::exec::{Engine, JitConfig, TierApi, TierBackend};
+pub use crate::vm::VmContext;
+use crate::exec::TierApi;
 #[cfg(feature = "debugger-hooks")]
 pub use crate::exec::engine::{
     debugger_activation, debugger_backend, probe_debugger, DebugRegisterValue, DebugRegisters,
@@ -26,106 +20,18 @@ pub use crate::exec::engine::{
 #[cfg(feature = "debugger-hooks")]
 pub use super::api::prepare_debugger;
 
-static CORE_IDENTITY: u8 = 0;
-pub fn core_identity() -> *const core::ffi::c_void { core::ptr::addr_of!(CORE_IDENTITY).cast() }
-pub const CORE_ABI: ExecutionCoreAbi = ExecutionCoreAbi {
-    flags: (cfg!(debug_assertions) as u64)
-        | ((cfg!(feature = "jit") as u64) << 1)
-        | ((cfg!(feature = "native-interop") as u64) << 2)
-        | ((cfg!(feature = "component-loading") as u64) << 3)
-        | ((cfg!(feature = "net") as u64) << 4)
-        | ((cfg!(feature = "mimalloc-alloc") as u64) << 5)
-        | ((cfg!(feature = "profile-contention") as u64) << 6)
-        | ((cfg!(feature = "debugger-hooks") as u64) << 7),
-    layouts: [
-        core::mem::size_of::<crate::vm::VmContext>(),
-        core::mem::size_of::<crate::vm::VmCore>(),
-        core::mem::size_of::<crate::object::Value>(),
-        core::mem::size_of::<crate::metadata::Function>(),
-        core::mem::size_of::<crate::metadata::Module>(),
-        core::mem::size_of::<crate::object::TypeDesc>(),
-        core::mem::align_of::<crate::object::Value>(),
-        crate::vm::VM_CONTEXT_STACK_LIMIT_OFFSET,
-    ],
-};
-
-/// Every same-core component must pass this check before borrowing VM addresses.
-pub(super) fn validate_core(identity: crate::components::abi::ExecutionIdentity, name: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(identity.image == core_identity() && identity.abi == CORE_ABI,
-        "{name} component core image or ABI mismatch; use components from the same shared-core runtime pack");
-    Ok(())
-}
-
-/// Handle the slow branch reached by a native inlined safepoint poll.
-#[inline]
-pub fn poll_safepoint_slow(ctx: &VmContext) {
-    crate::threads::safepoint::check_safepoint_slow(ctx);
-}
-
-/// Borrow object capabilities already bound to this VM. Execution components call
-/// this only after their same-core identity has been validated; no registry lookup.
-#[inline]
-/// Function token resolution entry for independent backends: assembles the
-/// minimal resolution view on this side of the bridge, so backends keep a
-/// typed one-liner while `metadata::resolve` stays VM-free.
-pub fn resolve_function_tokens(
-    func: &crate::metadata::Function,
-    module: &crate::metadata::Module,
-    ctx: &crate::vm::VmContext,
-) {
-    crate::metadata::resolve::resolve_function_tokens(func, module, &ctx.resolve_services())
-}
-
-pub fn object_protocol(ctx: &crate::vm::VmContext) -> &crate::object::ObjectProtocol<
-    crate::vm::VmContext, crate::exec::builtin_abi::BuiltinError,
-> {
-    ctx.core().object_protocol()
-}
-
-/// Register the engine supplied by the VM's validated baseline component.
-///
-/// # Safety
-/// The engine and all of its code must outlive the VM. Component attachment
-/// retains the validated component's code before calling this function.
-pub unsafe fn register_baseline_engine(ctx: &VmContext, engine: &'static dyn Engine) -> anyhow::Result<()> {
-    ctx.core().exec().engines.register_baseline(engine)
-}
-
-/// Register the engine and configuration supplied by the VM's validated JIT component.
-///
-/// # Safety
-/// The engine and all of its code must outlive the VM. Component attachment
-/// retains the validated component's code before calling this function.
-pub unsafe fn register_jit_engine(
-    ctx: &VmContext, engine: &'static dyn Engine, config: JitConfig,
-) -> anyhow::Result<()> {
-    ctx.core().exec().engines.register_jit(engine, config)
-}
-
-/// Read the configuration captured at JIT attachment.
-pub fn jit_config(ctx: &VmContext) -> anyhow::Result<JitConfig> {
-    ctx.core().exec().engines.jit_config()
-}
-
-/// Address of the ambiguity flag in this VM's shared function table.
-/// Generated code may use it only while the VM is alive.
-#[cfg(feature = "jit")]
-pub fn symbol_ambiguity_ptr(ctx: &VmContext) -> *const std::sync::atomic::AtomicBool {
-    ctx.funcs().symbol_ambiguity_ptr()
-}
-
 /// Borrow the tier installed on this VM, even before this thread's cache is refreshed.
 pub fn installed_tier(ctx: &VmContext) -> Option<&TierApi> {
     ctx.core().exec().engines.tier()
 }
 
-/// Publish the tier, returning false if another backend already owns the slot.
-///
-/// # Safety
-/// The backend's code and destructor must remain loaded until the VM releases
-/// it. Component attachment retains the JIT code before execution begins.
-pub unsafe fn install_tier(ctx: &VmContext, backend: impl TierBackend) -> bool {
-    ctx.core().exec().engines.install_tier(TierApi::new(backend)).is_ok()
+#[cfg(feature = "jit-test-support")]
+#[doc(hidden)]
+pub fn test_register_baseline_engine(
+    ctx: &VmContext,
+    engine: &'static dyn crate::exec::Engine,
+) -> anyhow::Result<()> {
+    ctx.core().exec().engines.register_baseline(engine)
 }
 
 #[cfg(feature = "jit-test-support")]
@@ -163,7 +69,7 @@ pub fn test_loaded_program(ctx: std::pin::Pin<Box<VmContext>>, mode: crate::zpkg
     crate::vm::LoadedProgram::new(ctx, mode, entry)
 }
 
-/// Bind test factories through the same role validation and attach path as a loaded program.
+/// Bind a test optimizing factory through the same role validation and attach path as a loaded program.
 ///
 /// # Safety
 /// Factories must satisfy the static component contract and be linked into the test binary.
@@ -171,7 +77,6 @@ pub fn test_loaded_program(ctx: std::pin::Pin<Box<VmContext>>, mode: crate::zpkg
 #[doc(hidden)]
 pub unsafe fn test_bind_execution(
     ctx: &VmContext,
-    baseline: Option<(super::abi::ComponentId, super::abi::ComponentInit)>,
     optimizing: Option<(super::abi::ComponentId, super::abi::ComponentInit)>,
 ) -> anyhow::Result<()> {
     use super::{api::ExecutionRole, execution_roles::ExecutionBindings};
@@ -179,10 +84,6 @@ pub unsafe fn test_bind_execution(
 
     let mut roles = Vec::new();
     let mut components = super::api::ComponentOptions::default();
-    if let Some((id, init)) = baseline {
-        roles.push((ExecutionRole::Baseline, id));
-        components = unsafe { components.with_linked(id, init, StaticLink) };
-    }
     let mode = if let Some((id, init)) = optimizing {
         roles.push((ExecutionRole::Optimizing, id));
         components = unsafe { components.with_linked(id, init, StaticLink) };

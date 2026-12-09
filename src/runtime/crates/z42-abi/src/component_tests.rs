@@ -8,12 +8,16 @@ fn component_wire_headers_and_ids_have_fixed_shapes() {
     assert_eq!(core::mem::size_of::<ApiHeader>(), 8);
     assert_eq!(core::mem::offset_of!(ComponentDescriptor, header), 0);
     assert_eq!(core::mem::offset_of!(VmInfoApi, header), 0);
-    assert_eq!(core::mem::offset_of!(ExecutionApi, header), 0);
+    assert_eq!(core::mem::offset_of!(JitCompilerApi, header), 0);
     assert_eq!(core::mem::offset_of!(ProfilerApi, header), 0);
     assert_eq!(core::mem::offset_of!(DebuggerApi, header), 0);
     assert_eq!(
         InterfaceSpec::of::<VmInfoApi>().size as usize,
         core::mem::size_of::<VmInfoApi>()
+    );
+    assert_eq!(
+        InterfaceSpec::of::<JitCompilerApi>().size as usize,
+        core::mem::size_of::<JitCompilerApi>()
     );
     assert_eq!(
         InterfaceSpec::of::<DebuggerApi>().size as usize,

@@ -1,5 +1,5 @@
 use super::{api, api::ComponentOptions, execution_roles::ExecutionBindings};
-use crate::{components::abi::*, vm::VmContext, zpkg::ExecMode};
+use crate::{components::abi::*, vm::VmContext};
 use std::sync::{Mutex, atomic::{AtomicUsize, Ordering}};
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -9,14 +9,28 @@ const FIRST: ComponentId = ComponentId::new(0xc001);
 const RENAMED: ComponentId = ComponentId::new(0xc002);
 const WRONG_VERSION: ComponentId = ComponentId::new(0xc003);
 
-unsafe extern "C" fn identity() -> ExecutionIdentity {
-    ExecutionIdentity { image: crate::components::bridge::core_identity(), abi: crate::components::bridge::CORE_ABI }
-}
-unsafe extern "C" fn attach(_: *const core::ffi::c_void, _: *const ExecutionConfig) -> ComponentStatus {
+unsafe extern "C" fn create_compiler(
+    _: *const z42_abi::jit::JitVmLayout,
+    _: z42_abi::jit::JitSymbolSpan,
+    _: z42_abi::jit_ir::JitCompilerConfig,
+    _: *mut JitCompilerHandle,
+) -> ComponentStatus {
     ComponentStatus::OK
 }
-static EXECUTION: ExecutionApi = ExecutionApi {
-    header: ApiHeader::of::<ExecutionApi>(1), core_identity: identity, attach,
+unsafe extern "C" fn compile_function(
+    _: JitCompilerHandle,
+    _: *const z42_abi::jit_ir::JitFunctionIr,
+    _: i32,
+    _: *mut *const u8,
+) -> ComponentStatus {
+    ComponentStatus::OK
+}
+unsafe extern "C" fn destroy_compiler(_: JitCompilerHandle) {}
+static JIT_API: JitCompilerApi = JitCompilerApi {
+    header: ApiHeader::of::<JitCompilerApi>(JitCompilerApi::VERSION),
+    create: create_compiler,
+    compile_function,
+    destroy: destroy_compiler,
 };
 unsafe extern "C" fn create(_: *const RuntimeApi, _: VmHandle, out: *mut InstanceHandle) -> ComponentStatus {
     CREATES.fetch_add(1, Ordering::SeqCst);
@@ -30,15 +44,15 @@ unsafe extern "C" fn destroy(state: InstanceHandle) {
 }
 unsafe extern "C" fn query(state: InstanceHandle, id: InterfaceId, version: u32, out: *mut InterfaceRef) -> ComponentStatus {
     unsafe { *out = InterfaceRef::NONE; }
-    if id != ExecutionApi::ID || version != ExecutionApi::VERSION { return ComponentStatus::UNAVAILABLE; }
-    unsafe { *out = InterfaceRef { api: &EXECUTION.header, context: state }; }
+    if id != JitCompilerApi::ID || version != JitCompilerApi::VERSION { return ComponentStatus::UNAVAILABLE; }
+    unsafe { *out = InterfaceRef { api: &JIT_API.header, context: state }; }
     ComponentStatus::OK
 }
-static SPEC: [InterfaceSpec; 1] = [InterfaceSpec::of::<ExecutionApi>()];
-static BAD_SPEC: [InterfaceSpec; 1] = [InterfaceSpec { version: 2, ..InterfaceSpec::of::<ExecutionApi>() }];
+static SPEC: [InterfaceSpec; 1] = [InterfaceSpec::of::<JitCompilerApi>()];
+static BAD_SPEC: [InterfaceSpec; 1] = [InterfaceSpec { version: 2, ..InterfaceSpec::of::<JitCompilerApi>() }];
 const fn descriptor(id: ComponentId, specs: &'static [InterfaceSpec]) -> ComponentDescriptor {
     ComponentDescriptor {
-        header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION), build_id: COMPONENT_BUILD_ID,
+        header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION), build_id: CABI_COMPONENT_BUILD_ID,
         id, dependencies: IdSpan::EMPTY, interfaces: InterfaceSpan { data: specs.as_ptr(), len: specs.len() },
         create_vm: Some(create), destroy_vm: Some(destroy), query_interface: Some(query),
     }
@@ -50,9 +64,9 @@ unsafe extern "C" fn first() -> *const ComponentDescriptor { &ORIGINAL }
 unsafe extern "C" fn renamed() -> *const ComponentDescriptor { &REPLACEMENT }
 unsafe extern "C" fn wrong() -> *const ComponentDescriptor { &WRONG }
 
-fn consume(ctx: &VmContext) -> ExecutionIdentity {
-    let execution = api::execution(ctx, api::ExecutionRole::Baseline).unwrap().unwrap();
-    unsafe { (execution.core_identity)() }
+fn consume(ctx: &VmContext) -> u32 {
+    let compiler = api::jit_compiler(ctx).unwrap().unwrap();
+    compiler.header.version
 }
 
 #[test]
@@ -61,14 +75,11 @@ fn changing_provider_identity_does_not_change_the_role_consumer() {
     CREATES.store(0, Ordering::SeqCst);
     for (id, init) in [(FIRST, first as ComponentInit), (RENAMED, renamed as ComponentInit)] {
         let ctx = VmContext::new();
-        assert!(api::execution(&ctx, api::ExecutionRole::Baseline).unwrap().is_none());
+        assert!(api::jit_compiler(&ctx).unwrap().is_none());
         let options = unsafe { ComponentOptions::default().with_static(id, init) };
-        let bindings = ExecutionBindings::new([(api::ExecutionRole::Baseline, id)]).unwrap();
+        let bindings = ExecutionBindings::new([(api::ExecutionRole::Optimizing, id)]).unwrap();
         options.install_bound(&ctx, bindings).unwrap();
-        let observed = consume(&ctx);
-        assert_eq!(observed.image, crate::components::bridge::core_identity());
-        assert_eq!(observed.abi, crate::components::bridge::CORE_ABI);
-        assert!(api::execution(&ctx, api::ExecutionRole::Optimizing).unwrap().is_none());
+        assert_eq!(consume(&ctx), JitCompilerApi::VERSION);
     }
     assert_eq!(CREATES.load(Ordering::SeqCst), 2);
     assert_eq!(LIVE.load(Ordering::SeqCst), 0);
@@ -78,8 +89,9 @@ fn changing_provider_identity_does_not_change_the_role_consumer() {
 fn invalid_or_ambiguous_bindings_fail_before_instances_are_created() {
     let _guard = LOCK.lock().unwrap();
     CREATES.store(0, Ordering::SeqCst);
+    assert!(ExecutionBindings::new([(api::ExecutionRole::Baseline, FIRST)]).is_err());
     assert!(ExecutionBindings::new([
-        (api::ExecutionRole::Baseline, FIRST), (api::ExecutionRole::Baseline, RENAMED),
+        (api::ExecutionRole::Optimizing, FIRST), (api::ExecutionRole::Optimizing, RENAMED),
     ]).is_err());
     for (id, init, requested) in [
         (FIRST, first as ComponentInit, RENAMED),
@@ -87,10 +99,10 @@ fn invalid_or_ambiguous_bindings_fail_before_instances_are_created() {
     ] {
         let ctx = VmContext::new();
         let options = unsafe { ComponentOptions::default().with_static(id, init) };
-        let bindings = ExecutionBindings::new([(api::ExecutionRole::Baseline, requested)]).unwrap();
+        let bindings = ExecutionBindings::new([(api::ExecutionRole::Optimizing, requested)]).unwrap();
         assert!(options.install_bound(&ctx, bindings).is_err());
         assert!(ctx.core().components().get().is_none());
-        assert!(api::execution(&ctx, api::ExecutionRole::Baseline).unwrap().is_none());
+        assert!(api::jit_compiler(&ctx).unwrap().is_none());
     }
     for specs in [
         vec![],
@@ -98,7 +110,7 @@ fn invalid_or_ambiguous_bindings_fail_before_instances_are_created() {
         vec![InterfaceSpec { alignment: SPEC[0].alignment * 2, ..SPEC[0] }],
     ] {
         let factory = unsafe { super::catalog::Factory::from_validated_descriptor(&ORIGINAL, vec![], specs) }.unwrap();
-        let bindings = ExecutionBindings::new([(api::ExecutionRole::Baseline, FIRST)]).unwrap();
+        let bindings = ExecutionBindings::new([(api::ExecutionRole::Optimizing, FIRST)]).unwrap();
         assert!(api::VmComponents::create_bound(&[std::sync::Arc::new(factory)], 1, bindings).is_err());
     }
     assert_eq!(CREATES.load(Ordering::SeqCst), 0);
@@ -110,37 +122,19 @@ fn role_queries_are_read_only_and_worker_leases_preserve_lifetime() {
     CREATES.store(0, Ordering::SeqCst);
     let ctx = VmContext::new();
     let options = unsafe { ComponentOptions::default().with_static(RENAMED, renamed) };
-    for _ in 0..4 { assert!(api::execution(&ctx, api::ExecutionRole::Baseline).unwrap().is_none()); }
+    for _ in 0..4 { assert!(api::jit_compiler(&ctx).unwrap().is_none()); }
     assert_eq!(CREATES.load(Ordering::SeqCst), 0);
-    options.install_bound(&ctx, ExecutionBindings::new([(api::ExecutionRole::Baseline, RENAMED)]).unwrap()).unwrap();
+    options.install_bound(&ctx, ExecutionBindings::new([(api::ExecutionRole::Optimizing, RENAMED)]).unwrap()).unwrap();
     let weak = std::sync::Arc::downgrade(ctx.core());
     let worker = VmContext::new_with_core(ctx.core_arc());
-    let lease = api::execution(&worker, api::ExecutionRole::Baseline).unwrap().unwrap();
-    assert_eq!(consume(&ctx).image, consume(&worker).image);
+    let lease = api::jit_compiler(&worker).unwrap().unwrap();
+    assert_eq!(consume(&ctx), consume(&worker));
     assert_eq!(CREATES.load(Ordering::SeqCst), 1);
     drop(ctx); drop(worker);
     assert!(weak.upgrade().is_some());
     assert_eq!(LIVE.load(Ordering::SeqCst), 1);
-    assert_eq!(unsafe { (lease.core_identity)() }.image, crate::components::bridge::core_identity());
+    assert_eq!(lease.header.version, JitCompilerApi::VERSION);
     drop(lease);
-    assert!(weak.upgrade().is_none());
-    assert_eq!(LIVE.load(Ordering::SeqCst), 0);
-}
-
-#[test]
-fn successful_attach_without_registering_the_requested_engine_is_rejected() {
-    let _guard = LOCK.lock().unwrap();
-    let ctx = crate::vm::defaults::construct(None, crate::pal::fs::default_vfs(), Default::default(),
-        crate::exec::EngineRegistry::new(None), crate::vm::freeze, Default::default(),
-        crate::config::runtime_config().vm_config(), crate::loader::FUSION_INPUTS);
-    let options = unsafe { ComponentOptions::default().with_static(RENAMED, renamed) };
-    options.install_bound(&ctx, ExecutionBindings::new([(api::ExecutionRole::Baseline, RENAMED)]).unwrap()).unwrap();
-    let error = api::attach_execution(&ctx, ExecMode::Interp, &crate::config::runtime_config_snapshot().jit_config()).unwrap_err().to_string();
-    assert!(error.contains("did not register"), "{error}");
-    assert!(!api::execution_registered(&ctx, ExecMode::Interp));
-    assert_eq!(LIVE.load(Ordering::SeqCst), 1);
-    let weak = std::sync::Arc::downgrade(ctx.core());
-    drop(ctx);
     assert!(weak.upgrade().is_none());
     assert_eq!(LIVE.load(Ordering::SeqCst), 0);
 }

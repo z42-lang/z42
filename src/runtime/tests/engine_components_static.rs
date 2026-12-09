@@ -4,7 +4,8 @@
 #[path = "data/file_resolver.rs"]
 mod file_resolver;
 use z42::components::bridge::{
-    installed_tier, register_baseline_engine, test_engine_registered, verification_context, VmContext,
+    installed_tier, test_engine_registered, test_register_baseline_engine, verification_context,
+    VmContext,
 };
 use z42::host::{ExecMode, LoadOptions, LoadedProgram, Value};
 use z42::metadata::Module;
@@ -56,7 +57,6 @@ fn program(throws: bool) -> LoadedProgram {
     unsafe {
         test_bind_execution(
             &ctx,
-            None,
             Some((JIT_COMPONENT, z42_jit::jit::component::z42_jit_init)),
         ).unwrap();
     }
@@ -76,10 +76,9 @@ fn jit_host_calls_return_values_compile_and_preserve_static_state() {
 
 #[test]
 fn jit_fallback_uses_the_bound_baseline_provider() {
-    use core::ffi::c_void;
     use z42::components::{
-        abi::*,
-        bridge::{core_identity, test_bind_execution, CORE_ABI},
+        abi::JIT_COMPONENT,
+        bridge::test_bind_execution,
     };
     use z42::exec::{args::CallArgs, outcome::ExecOutcome, Engine};
 
@@ -93,44 +92,11 @@ fn jit_fallback_uses_the_bound_baseline_provider() {
     }
 
     static BASELINE: Baseline = Baseline;
-    const ALTERNATE: ComponentId = ComponentId::new(0x414c545f42415345);
-
-    unsafe extern "C" fn identity() -> ExecutionIdentity {
-        ExecutionIdentity { image: core_identity(), abi: CORE_ABI }
-    }
-    unsafe extern "C" fn attach(vm: *const c_void, _: *const ExecutionConfig) -> ComponentStatus {
-        // SAFETY: Core already validated its identity and retains this linked engine.
-        let ctx = unsafe { &*vm.cast::<VmContext>() };
-        match unsafe { register_baseline_engine(ctx, &BASELINE) } {
-            Ok(()) => ComponentStatus::OK,
-            Err(_) => ComponentStatus::ERROR,
-        }
-    }
-    static API: ExecutionApi = ExecutionApi {
-        header: ApiHeader::of::<ExecutionApi>(1), core_identity: identity, attach,
-    };
-    unsafe extern "C" fn create(_: *const RuntimeApi, _: VmHandle, out: *mut InstanceHandle) -> ComponentStatus {
-        unsafe { *out = core::ptr::null_mut(); }
-        ComponentStatus::OK
-    }
-    unsafe extern "C" fn destroy(_: InstanceHandle) {}
-    unsafe extern "C" fn query(_: InstanceHandle, id: InterfaceId, version: u32, out: *mut InterfaceRef) -> ComponentStatus {
-        if id != ExecutionApi::ID || version != ExecutionApi::VERSION { return ComponentStatus::UNAVAILABLE; }
-        unsafe { *out = InterfaceRef { api: &API.header, context: core::ptr::null_mut() }; }
-        ComponentStatus::OK
-    }
-    static SPECS: [InterfaceSpec; 1] = [InterfaceSpec::of::<ExecutionApi>()];
-    static DESCRIPTOR: ComponentDescriptor = ComponentDescriptor {
-        header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION), build_id: COMPONENT_BUILD_ID,
-        id: ALTERNATE, dependencies: IdSpan::EMPTY,
-        interfaces: InterfaceSpan { data: SPECS.as_ptr(), len: SPECS.len() },
-        create_vm: Some(create), destroy_vm: Some(destroy), query_interface: Some(query),
-    };
-    unsafe extern "C" fn init() -> *const ComponentDescriptor { &DESCRIPTOR }
 
     let ctx = VmContext::new();
+    test_register_baseline_engine(&ctx, &BASELINE).unwrap();
     unsafe {
-        test_bind_execution(&ctx, Some((ALTERNATE, init)), Some((JIT_COMPONENT, z42_jit::jit::component::z42_jit_init))).unwrap();
+        test_bind_execution(&ctx, Some((JIT_COMPONENT, z42_jit::jit::component::z42_jit_init))).unwrap();
     }
     let module = Module::new(zpkg::image::ModuleData {
         name: "Demo".into(), string_pool: Vec::new(), classes: Vec::new(), func_index: Default::default(),
