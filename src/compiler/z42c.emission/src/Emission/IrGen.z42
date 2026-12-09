@@ -474,6 +474,32 @@ public sealed class IrGen {
     //
     // 包构建走 `IrDump.BuildPackageCus`（全包 CU 一次），单文件路径走 `Generate`（仅本 CU）——
     // 两条**共用本方法**，判据只有一份。
+    // 轻量判据：与 ScanGenericBodies 保持同一口径，判断单 CU 是否声明了泛型类型或带体泛型方法（零表分配）。
+    public static bool HasGenericDeclarations(CompilationUnit cu) {
+        int gi = 0;
+        while (gi < cu.DeclCount) {
+            Decl gd = DeclFacts._unwrap(cu.Decls[gi]);
+            if (gd is MethodDecl) {
+                MethodDecl gmd = gd as MethodDecl;
+                if (gmd.TypeParams.Count > 0 && gmd.HasBody) { return true; }
+            } else if (gd is ClassDecl) {
+                ClassDecl gc = gd as ClassDecl;
+                if (gc.TypeParams.Count > 0) { return true; }
+                int gmi = 0;
+                while (gmi < gc.MemberCount) {
+                    Decl gmem = DeclFacts._unwrap(gc.Members[gmi]);
+                    if (gmem is MethodDecl) {
+                        MethodDecl gm = gmem as MethodDecl;
+                        if (gm.TypeParams.Count > 0 && gm.HasBody) { return true; }
+                    }
+                    gmi = gmi + 1;
+                }
+            }
+            gi = gi + 1;
+        }
+        return false;
+    }
+
     public static void ScanGenericBodies(CompilationUnit[] cus, int count, SemanticModel[] models,
                                          SymbolTable symbols, StrMap bodies, StrMap types) {
         int ci = 0;

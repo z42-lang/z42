@@ -77,8 +77,7 @@ public static class ManifestKnobs {
         int uk = 0;
         while (uk < optToml.UnknownCount) {
             r.AddError(label + ": [optimize] unknown optimization `" + optToml.Unknown[uk]
-                + "` (known: const-fold/copy-prop/dce/inline/cse/licm/"
-                + "stack-alloc/loop-alloc-reuse/readonly-load/pure-call/dead-branch/devirt/all/none)");
+                + "` (known: " + Opt.KnownNames + ")");
             uk = uk + 1;
         }
         r.OptSet = Opt.Resolve(isRelease, optToml.Bits, optToml.Mask, cliAdd, cliRemove);
