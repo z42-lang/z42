@@ -202,6 +202,44 @@ pub(crate) mod typed {
         }))
     }
 
+    /// Fast-path synchronous pass-through for `await <async_call>` when the callee
+    /// completes without suspending.
+    #[builtin(name = "__async_suspend")]
+    pub(crate) fn async_suspend(value: &crate::object::Value) -> crate::object::Value {
+        value.clone()
+    }
+
+    /// Fast-path pass-through stub for `await <task_handle>`.
+    #[builtin(name = "__await_task")]
+    pub(crate) fn await_task(task: &crate::object::Value) -> crate::object::Value {
+        task.clone()
+    }
+
+    /// Fast-path synchronous pass-through for `sync <async_call>` when the callee
+    /// completes without suspending.
+    #[builtin(name = "__sync_await")]
+    pub(crate) fn sync_await(value: &crate::object::Value) -> crate::object::Value {
+        value.clone()
+    }
+
+    /// Fast-path pass-through stub for `sync <task_handle>`.
+    #[builtin(name = "__sync_task")]
+    pub(crate) fn sync_task(task: &crate::object::Value) -> crate::object::Value {
+        task.clone()
+    }
+
+    /// Enter cancellation shield for `using` async disposal; returns previous shield state.
+    #[builtin(name = "__cancel_shield_enter")]
+    pub(crate) fn cancel_shield_enter(ctx: &VmContext) -> bool {
+        ctx.exec().enter_cancel_shield()
+    }
+
+    /// Restore cancellation shield state upon leaving `using` async disposal.
+    #[builtin(name = "__cancel_shield_exit")]
+    pub(crate) fn cancel_shield_exit(ctx: &VmContext, prev: bool) {
+        ctx.exec().exit_cancel_shield(prev);
+    }
+
 }
 
 // ── internal helpers ─────────────────────────────────────────────────────────

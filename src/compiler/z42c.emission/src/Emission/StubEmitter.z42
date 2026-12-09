@@ -232,6 +232,27 @@ public sealed partial class StubEmitter {
                                           etp, new WhereClause[0], 0,
                                           dd.Params, dd.ParamCount, false, null, new Expr[0], 0, false, dd.Span);
         IrGenFacts._fillParamMeta(inv, synth, true);
+        bool retAsyncDel = this._g._classDescB._isAsyncDelegateTypeExpr(dd.RetType);
+        bool isAsyncDel = Mod.Has(dd.ModFlags, Mod.Async);
+        if (isAsyncDel || retAsyncDel) {
+            int ac = (isAsyncDel ? 1 : 0) + (retAsyncDel ? 1 : 0);
+            IrAttrRef[] da = new IrAttrRef[ac];
+            int ai = 0;
+            if (isAsyncDel) { da[ai] = new IrAttrRef(IrAsync.Sentinel, ""); ai = ai + 1; }
+            if (retAsyncDel) { da[ai] = new IrAttrRef(IrAsync.DelegateSentinel, ""); ai = ai + 1; }
+            inv.Attrs = da;
+            inv.AttrCount = ac;
+        }
+        bool anyParamAsyncDel = false;
+        int dp = 0;
+        while (dp < dd.ParamCount) {
+            if (this._g._classDescB._isAsyncDelegateTypeExpr(dd.Params[dp].Type)) { anyParamAsyncDel = true; }
+            dp = dp + 1;
+        }
+        if (anyParamAsyncDel) {
+            inv.ParamAttrs = this._g._classDescB._paramAttrRefs(synth, true);
+            inv.ParamAttrsLen = inv.ParamAttrs.Length;
+        }
         return inv;
     }
 
@@ -254,6 +275,10 @@ public sealed partial class StubEmitter {
         }
         if (t is ArrayType) { return this._typeSpell((t as ArrayType).Elem) + "[]"; }
         if (t is NullableType) { return this._typeSpell((t as NullableType).Inner) + "?"; }
+        if (t is FuncTypeExpr) {
+            Z42Type rt = this._g._symbols.ResolveType(t);
+            if (rt is Z42FuncType) { return SigTypeNames.Func(rt as Z42FuncType); }
+        }
         return "?";
     }
 

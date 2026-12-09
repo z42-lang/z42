@@ -103,6 +103,9 @@ attr-ref 块存的是两个字符串引用，所以**任何**「每个成员一�
 | `$IfaceByRef` / `$IfaceRefSig` | **类级**（接口的 TYPE 记录） | 接口方法的 `ref` 参数和签名完备性 |
 | `$IfaceVariance` | **类级**（接口的 TYPE 记录） | 按类型形参顺序记录方差，`o` 协变、`i` 逆变、`-` 不变 |
 | `$MustDispose` | **类级**（class / struct 的 TYPE 记录） | `[MustDispose]` 强制词法 `using` 消费标记（`TsigReconcile` → `ExportedClassZ.IsMustDispose` → `ImportedSymbolLoader` → `Z42ClassType.IsMustDispose`） |
+| `$Async` / `$PassthroughAsync` | 方法 / 自由函数 / 委托 `Invoke` 级 | `async` 效应位与高阶函数委托透传效应位（`PassthroughAsyncInfer` 推导） |
+| `$AsyncDelegate` | 方法级（返回位）/ 形参级 | 返回值或形参的委托类型携带 `async` 效应（如 `async Func<T, U>` 或 `async delegate`） |
+| `$IfaceAsync` / `$IfacePassthroughAsync` / `$IfaceAsyncDelegate` | **类级**（接口的 TYPE 记录） | 接口方法的 `async` 效应、透传效应与返回/形参委托效应（载荷 `"<方法下标>"` 或 `"<方法下标>:r"` / `"<方法下标>:<形参下标>"`） |
 
 接口方法的标记使用类级属性。接口成员的签名既不在 SIGS（接口方法没有函数体 ⇒ 没有
 `IrFunction`），也不在字段表里，而在 TYPE 记录的**接口方法块**（`name / ret / pcount /

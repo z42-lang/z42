@@ -131,10 +131,12 @@ public sealed class BoundTry : BoundStmt {
     public int                 CatchCount;
     public bool                HasFinally;
     public BoundStmt           Finally;
+    public BoundStmt           FaultPreFinally;
     public BoundTry(BoundStmt tryBody, BoundCatchClause[] catches, int catchCount,
                     bool hasFinally, BoundStmt finallyBody, Span span) {
         this.Span = span; this.TryBody = tryBody; this.Catches = catches; this.CatchCount = catchCount;
         this.HasFinally = hasFinally; this.Finally = finallyBody;
+        this.FaultPreFinally = null;
     }
     public override R Accept<R, D>(IBoundStmtVisitor<R, D> v, D d) { return v.VisitTry(this, d); }
     public override string Dump() {

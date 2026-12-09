@@ -21,6 +21,21 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 }
                 Instruction::Builtin(insn) => {
                     let BuiltinInsn { dst, name, args } = &**insn;
+                    if (name == "__async_suspend" || name == "__sync_await") && args.len() == 1 {
+                        let src = args[0];
+                        if *dst != src {
+                            if is_drop_free_primitive(self.func, *dst)
+                                && is_drop_free_primitive(self.func, src)
+                            {
+                                emit_primitive_copy(self.builder, self.regs_base, *dst, src);
+                            } else {
+                                let d = self.ri(*dst);
+                                let s = self.ri(src);
+                                self.builder.ins().call(self.hr_copy, &[self.frame_val, self.ctx_val, d, s]);
+                            }
+                        }
+                        return Ok(());
+                    }
                     // formalize-jit-method-token Phase 2 : emit the
                     // pre-resolved BuiltinId as an i32 const for zero-hash dispatch.
                     // fix-jit-builtin-ext-fallback: also emit the name pointer so an

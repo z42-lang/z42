@@ -177,7 +177,8 @@ public sealed class OverloadResolver {
             if (c > 0) { someStrict = true; }
             i = i + 1;
         }
-        return someStrict;
+        if (someStrict) { return true; }
+        return x.TypeParamCount == 0 && y.TypeParamCount > 0;
     }
 
     // 位置比较：+1 = px 比 py 更适合 argType，-1 = 更差，0 = 同等。
@@ -290,7 +291,7 @@ public sealed class OverloadResolver {
             bool dominates = true;
             int y = 0;
             while (y < ac) {
-                if (y != x && !OverloadResolver._mappedBetter(maps[x], maps[y], a, symbols)) { dominates = false; }
+                if (y != x && !OverloadResolver._mappedBetter(maps[x], maps[y], app[x], app[y], a, symbols)) { dominates = false; }
                 y = y + 1;
             }
             if (dominates) {
@@ -304,7 +305,7 @@ public sealed class OverloadResolver {
     }
 
     // X 严格优于 Y：逐实参不差且至少一处更好；逐实参全平手时，看「不需要默认值」再看「非展开形态」。
-    private static bool _mappedBetter(MapResult x, MapResult y, ArgShape a, SymbolTable symbols) {
+    private static bool _mappedBetter(MapResult x, MapResult y, MethodSymbol mx, MethodSymbol my, ArgShape a, SymbolTable symbols) {
         bool strict = false;
         int i = 0;
         while (i < a.PosCount) {
@@ -321,6 +322,8 @@ public sealed class OverloadResolver {
             j = j + 1;
         }
         if (strict) { return true; }
+        if (mx.TypeParamCount == 0 && my.TypeParamCount > 0) { return true; }
+        if (mx.TypeParamCount > 0 && my.TypeParamCount == 0) { return false; }
         if (!x.NeedsDefaults && y.NeedsDefaults) { return true; }
         if (x.NeedsDefaults == y.NeedsDefaults && !x.Expanded && y.Expanded) { return true; }
         return false;

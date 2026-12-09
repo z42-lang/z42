@@ -138,6 +138,8 @@ public sealed class IrEscapeAnalysis {
                 bi = bi + 1;
             }
         }
+        // 跨挂起位点存活的寄存器（及形参摘要）一律标逃逸：挂起时栈帧弹出，帧内 StackAlloc 将悬垂。
+        IrSuspendLiveness.MarkLiveAcrossSuspend(f, esc);
         // Pass B：copy 传递闭包 —— dst 逃逸 ⇒ src 逃逸（链式，跑到不动点）。
         bool changed = true;
         while (changed) {
@@ -176,7 +178,8 @@ public sealed class IrEscapeAnalysis {
         //    MethodTypeArg/MethodDefault/StructAlloc）无读操作数，兜底自然不标。
         if (ins is CopyInstr || ins is IrBinInstr || ins is NegInstr || ins is NotInstr || ins is BitNotInstr
             || ins is FieldGetInstr || ins is ArrayGetInstr || ins is ArrayLenInstr || ins is ArrayNewInstr
-            || ins is StructCopyInstr || ins is StructFieldGetPrimInstr) { return; }
+            || ins is StructCopyInstr || ins is StructFieldGetPrimInstr
+            || IrSuspendLiveness.IsPassthroughBuiltin(ins)) { return; }
         // ③ 部分汇点：被存进对象/数组/struct blob 的**值**逃逸；target/array/index/base 是 neutral
         //    （StructFieldSetPrim 对称 FieldSet——含引用叶子时防止存进 struct 的对象被误栈分配→悬垂）。
         if (ins is FieldSetInstr)          { IrEscapeAnalysis._mark(esc, (ins as FieldSetInstr).Val); return; }

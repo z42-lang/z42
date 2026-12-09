@@ -89,8 +89,12 @@ public sealed partial class DeclParser {
         string s = "";
         Span firstSp = this._p._peek().Span;
         int accessCount = 0;
+        bool sawAsync = false;
         while (this._isModifier(this._p._peek().Kind)) {
             int k = this._p._peek().Kind;
+            // 第二个 `async` 留给返回类型（如 `async async Func<int, int> Make()`）。
+            if (k == TokenKind.Async && sawAsync) { break; }
+            if (k == TokenKind.Async) { sawAsync = true; }
             if (k == TokenKind.Public || k == TokenKind.Private || k == TokenKind.Protected || k == TokenKind.Internal) { accessCount = accessCount + 1; }
             if (s != "") { s = s + " "; }
             s = s + this._p._peek().Text;

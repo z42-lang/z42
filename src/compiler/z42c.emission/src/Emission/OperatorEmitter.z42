@@ -116,8 +116,50 @@ public sealed class OperatorEmitter {
         return d;
     }
 
-    // 一元：! → not（bool）/ - → neg / ~ → bit_not / + → 透传。++ -- 后续。
+    internal TypedReg _emitAsyncConsume(TypedReg raw, int mode) {
+        TypedReg dst = this._ctx.Alloc(raw.Type);
+        TypedReg[] args = new TypedReg[1];
+        args[0] = raw;
+        string bname = mode == 2 ? "__sync_await" : "__async_suspend";
+        this._ctx.Emit(new BuiltinInstr(dst, bname, args, 1));
+        return dst;
+    }
+
+    private TypedReg _tryEmitAsyncUnary(BoundUnary u) {
+        string uop = u.Op;
+        if (uop == "__cancel_shield_enter") {
+            TypedReg d = this._ctx.Alloc(IrType.Bool);
+            this._ctx.Emit(new BuiltinInstr(d, "__cancel_shield_enter", new TypedReg[0], 0));
+            return d;
+        }
+        if (uop == "__cancel_shield_exit") {
+            TypedReg prev = this._ee.Emit(u.Operand);
+            TypedReg d = this._ctx.Alloc(IrType.Void);
+            TypedReg[] sargs = new TypedReg[1];
+            sargs[0] = prev;
+            this._ctx.Emit(new BuiltinInstr(d, "__cancel_shield_exit", sargs, 1));
+            return d;
+        }
+        if (uop == "await" || uop == "sync") {
+            if (AsyncSemantics.IsConsumedAsyncCall(u.Operand)) {
+                return this._ee.Emit(u.Operand);
+            }
+            TypedReg taskReg = this._ee.Emit(u.Operand);
+            int dIr = this._ee._isBlobStruct(u.Type()) ? IrType.Ref : this._ctx.ToIrType(u.Type());
+            TypedReg d = this._ctx.Alloc(dIr);
+            TypedReg[] targs = new TypedReg[1];
+            targs[0] = taskReg;
+            string tb = uop == "sync" ? "__sync_task" : "__await_task";
+            this._ctx.Emit(new BuiltinInstr(d, tb, targs, 1));
+            return d;
+        }
+        return null;
+    }
+
+    // 一元：! → not（bool）/ - → neg / ~ → bit_not / + → 透传 / await·sync·取消屏蔽 builtin。++ -- 后续。
     internal TypedReg _emitUnary(BoundUnary u) {
+        TypedReg asyncRes = this._tryEmitAsyncUnary(u);
+        if (asyncRes != null) { return asyncRes; }
         TypedReg x = this._ee.Emit(u.Operand);
         string op = u.Op;
         if (op == "!") { TypedReg d = this._ctx.Alloc(IrType.Bool); this._ctx.Emit(new NotInstr(d, x)); return d; }
@@ -128,40 +170,7 @@ public sealed class OperatorEmitter {
         // 前置 ++/--（"pre++"/"pre--"）：x = x ± 1，返回**新值**（区别于后置返回旧值）。
         // BoundIdent（`++i`）与非-ident（`++arr[i]`/`++obj.f`）都经通用 store 写回。
         if (op == "pre++" || op == "pre--") {
-            if (u.Operand is BoundIdent) {
-                TypedReg one = this._ctx.Alloc(IrType.I64);
-                TypedReg nv  = this._ctx.Alloc(this._ctx.ToIrType(u.Type()));
-                this._ctx.Emit(new ConstI64Instr(one, "1"));
-                if (op == "pre++") { this._ctx.Emit(new AddInstr(nv, x, one)); }
-                else                { this._ctx.Emit(new SubInstr(nv, x, one)); }
-                // fix-bare-incdec-writeback：写回走通用 store，与读端 `_lookupIdent` 同一判定序
-                // （局部 → 实例属性 → 字段 → blob struct）。此前这里自带「Fields 优先」的写回：
-                // 局部遮蔽同名字段时读局部、写 this.x；裸属性 `P++` 按源名发 field_set 绕过 set_P。
-                return this._ee._emitStoreTo(u.Operand, nv);
-            }
-            if (u.Operand is BoundStaticGet) {   // ++Class.staticField → static_set 写回
-                BoundStaticGet st = u.Operand as BoundStaticGet;
-                TypedReg one = this._ctx.Alloc(IrType.I64);
-                TypedReg nv  = this._ctx.Alloc(this._ctx.ToIrType(u.Type()));
-                this._ctx.Emit(new ConstI64Instr(one, "1"));
-                if (op == "pre++") { this._ctx.Emit(new AddInstr(nv, x, one)); } else { this._ctx.Emit(new SubInstr(nv, x, one)); }
-                this._ee._emitStaticStore(st, nv);   // add-static-properties：属性走 set_X
-                return nv;
-            }
-            // fix-post-inc-nonident：非-ident 左值（`++arr[i]` / `++obj.field` / `++obj.Prop`）。
-            // x 已是读到的旧值（顶部 `_ee.Emit(u.Operand)` 发的 ArrayGet/FieldGet/get_X）；算新值后
-            // 经**通用 store**（`_emitStoreTo`）写回，覆盖 ArraySet/FieldSet/属性 set_X/blob 全部情形，
-            // 返回新值。索引/接收者随 store 再发一次——与复合赋值 `arr[i] += v` 的求值次数一致。
-            if (u.Operand is BoundIndex || u.Operand is BoundMember) {
-                TypedReg one = this._ctx.Alloc(IrType.I64);
-                TypedReg nv  = this._ctx.Alloc(this._ctx.ToIrType(u.Type()));
-                this._ctx.Emit(new ConstI64Instr(one, "1"));
-                if (op == "pre++") { this._ctx.Emit(new AddInstr(nv, x, one)); }
-                else                { this._ctx.Emit(new SubInstr(nv, x, one)); }
-                this._ee._emitStoreTo(u.Operand, nv);
-                return nv;
-            }
-            return x;
+            return this._emitPreIncDec(u, x, op);
         }
         // post-increment / post-decrement（镜像 C# EmitBoundPostfix）：
         // 1. savedOld = copy x（表达式返回旧值）
@@ -197,6 +206,36 @@ public sealed class OperatorEmitter {
             this._ee._emitStoreTo(u.Operand, nv);
         }
         return ph;
+    }
+
+    private TypedReg _emitPreIncDec(BoundUnary u, TypedReg x, string op) {
+        if (u.Operand is BoundIdent) {
+            TypedReg one = this._ctx.Alloc(IrType.I64);
+            TypedReg nv  = this._ctx.Alloc(this._ctx.ToIrType(u.Type()));
+            this._ctx.Emit(new ConstI64Instr(one, "1"));
+            if (op == "pre++") { this._ctx.Emit(new AddInstr(nv, x, one)); }
+            else                { this._ctx.Emit(new SubInstr(nv, x, one)); }
+            return this._ee._emitStoreTo(u.Operand, nv);
+        }
+        if (u.Operand is BoundStaticGet) {
+            BoundStaticGet st = u.Operand as BoundStaticGet;
+            TypedReg one = this._ctx.Alloc(IrType.I64);
+            TypedReg nv  = this._ctx.Alloc(this._ctx.ToIrType(u.Type()));
+            this._ctx.Emit(new ConstI64Instr(one, "1"));
+            if (op == "pre++") { this._ctx.Emit(new AddInstr(nv, x, one)); } else { this._ctx.Emit(new SubInstr(nv, x, one)); }
+            this._ee._emitStaticStore(st, nv);
+            return nv;
+        }
+        if (u.Operand is BoundIndex || u.Operand is BoundMember) {
+            TypedReg one = this._ctx.Alloc(IrType.I64);
+            TypedReg nv  = this._ctx.Alloc(this._ctx.ToIrType(u.Type()));
+            this._ctx.Emit(new ConstI64Instr(one, "1"));
+            if (op == "pre++") { this._ctx.Emit(new AddInstr(nv, x, one)); }
+            else                { this._ctx.Emit(new SubInstr(nv, x, one)); }
+            this._ee._emitStoreTo(u.Operand, nv);
+            return nv;
+        }
+        return x;
     }
 
     // ════ 块化表达式（CG-1E-2）：中途分块 + 结果寄存器经 copy/const 汇合 ════════════════

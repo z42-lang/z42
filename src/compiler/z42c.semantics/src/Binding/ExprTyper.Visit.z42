@@ -39,6 +39,7 @@ public sealed partial class ExprTyper {
         // CallExpr(IdentExpr("$macro:name"), args)。必须在 _bindCall **之前**截住——否则
         // 会去把哨兵名当函数解析、报 "undefined: $macro:available"。
         if (MacroRegistry.IsMacroCall(n)) { return this._bindMacroCall(n, env); }
+        if (AsyncSemantics.IsSyncBridgeCall(n, env)) { return AsyncSemantics.BindSync(this._tc, n.Args[0], n.Span, env); }
         if (this._tc.MethodCalls == null) { return this._tc._member._bindCall(n, env); }
         int before = this._tc._diags.Count();
         var result = this._tc._member._bindCall(n, env);

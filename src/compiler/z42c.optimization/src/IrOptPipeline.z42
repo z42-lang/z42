@@ -277,6 +277,9 @@ public sealed class IrOptPipeline {
             StrMap seen = new StrMap();   // value-number key -> firstDst TypedReg
             int ii = 0;
             while (ii < blk.InstrCount) {
+                if (IrSuspendLiveness.IsSuspendOrSyncBarrier(blk.Instrs[ii])) {
+                    seen = new StrMap();
+                }
                 string key = IrOptInfo.CseKey(blk.Instrs[ii], defs, pc, optSet, pureTable);
                 if (key != null && blk.Instrs[ii] is FieldGetInstr
                     && writtenFields.ContainsKey((blk.Instrs[ii] as FieldGetInstr).Field)) { key = null; }
@@ -307,7 +310,11 @@ public sealed class IrOptPipeline {
             bi = bi + 1;
         }
         // 删重复计算指令（dst 在 remap = dup）
-        bi = 0;
+        IrOptPipeline._dropRemappedInstrs(f, remap);
+    }
+
+    private static void _dropRemappedInstrs(IrFunction f, TypedReg[] remap) {
+        int bi = 0;
         while (bi < f.BlockCount) {
             IrBlock blk = f.Blocks[bi];
             int keep = 0;

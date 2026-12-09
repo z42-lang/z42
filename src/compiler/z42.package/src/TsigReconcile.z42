@@ -79,6 +79,9 @@ public static class TsigReconcile {
                     // ExportedMethodZ 的同款搬运）。发射端此前不填 `f.Attrs`，故这里读出来恒为空；
                     // 两处必须同批修，单改一处等于没修。
                     ef.IsDeprecated = IrDeprecation.Has(f.Attrs, f.AttrCount); ef.DeprecationMsg = IrDeprecation.Msg(f.Attrs, f.AttrCount);
+                    ef.IsAsync = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.Sentinel);
+                    ef.IsPassthroughAsync = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.PassthroughSentinel);
+                    ef.RetIsAsyncDelegate = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.DelegateSentinel);
                     if (afc == allFuncs.Length) { ExportedFuncZ[] b = new ExportedFuncZ[allFuncs.Length * 2]; int k = 0; while (k < afc) { b[k] = allFuncs[k]; k = k + 1; } allFuncs = b; }
                     allFuncs[afc] = ef; afc = afc + 1;
                 }
@@ -161,6 +164,8 @@ public static class TsigReconcile {
                     dels[dc] = new ExportedDelegateZ(dbare, inv.RetType, dps, dps.Length, dtp, cd.TypeParamCount,
                                                      plus > 0, plus > 0 ? dbare.Substring(0, plus) : "");
                     dels[dc].Visibility = TsigReconcile._visStr(cd.Visibility);   // access-top-scope：跨包可见性还原
+                    dels[dc].IsAsync = IrAsync.Has(inv.Attrs, inv.AttrCount, IrAsync.Sentinel) || IrAsync.Has(cd.Attrs, cd.AttrCount, IrAsync.Sentinel);
+                    dels[dc].RetIsAsyncDelegate = IrAsync.Has(inv.Attrs, inv.AttrCount, IrAsync.DelegateSentinel);
                     dc = dc + 1;
                 }
                 i = i + 1;
@@ -222,6 +227,7 @@ public static class TsigReconcile {
                 // **类级** attr-ref 块里，按 (方法下标, 形参下标) 寻址（见 `IrIfaceNullable`）。
                 ps[pi].IsNullable = IrIfaceNullable.Has(cd.Attrs, cd.AttrCount, mi, pi.ToString());
                 ps[pi].IsRef = IrIfaceRef.Has(cd.Attrs, cd.AttrCount, IrIfaceRef.ParamSentinel, IrIfaceRef.ParamSlot(mi, pi));
+                ps[pi].IsAsyncDelegate = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfaceDelegateSentinel, IrAsync.EncodeSlot(mi, pi.ToString()));
                 pi = pi + 1;
             }
             // fix-imported-iface-static-fidelity（zbc 1.41）：static 位取自 wire（此前硬编码 false）。
@@ -233,6 +239,9 @@ public static class TsigReconcile {
             // 由 `$RetNullable` 填的位——消费侧 `ImportedSymbolLoader._fillParamMeta` 是同一个漏斗）。
             methods[mi].RetIsNullable = IrIfaceNullable.Has(cd.Attrs, cd.AttrCount, mi, IrIfaceNullable.RetSlot);
             methods[mi].RefInfoKnown = IrIfaceRef.Has(cd.Attrs, cd.AttrCount, IrIfaceRef.SignatureSentinel, mi.ToString());
+            methods[mi].IsAsync = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfaceSentinel, mi.ToString());
+            methods[mi].IsPassthroughAsync = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfacePassthroughSentinel, mi.ToString());
+            methods[mi].RetIsAsyncDelegate = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfaceDelegateSentinel, IrAsync.EncodeSlot(mi, IrAsync.RetSlot));
             IrIfaceMethodGenerics.Restore(cd.Attrs, cd.AttrCount, mi, methods[mi]);
             ipbase = ipbase + ipc;
             mi = mi + 1;
@@ -672,6 +681,9 @@ public static class TsigReconcile {
         em.IsSharedFloatStructEquals = (f.MethodFlags & IrStructEquals.SharedFloat) != 0;
         em.IsDeprecated = IrDeprecation.Has(f.Attrs, f.AttrCount); em.DeprecationMsg = IrDeprecation.Msg(f.Attrs, f.AttrCount);   // add-deprecated-directive（attr-ref 哨兵）
         em.RetIsNullable = IrNullableRet.Has(f.Attrs, f.AttrCount);   // define-null-check-marks 3.3：返回类型的 `?`（方法级哨兵）
+        em.IsAsync = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.Sentinel);
+        em.IsPassthroughAsync = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.PassthroughSentinel);
+        em.RetIsAsyncDelegate = IrAsync.Has(f.Attrs, f.AttrCount, IrAsync.DelegateSentinel);
         em.TypeParamConstraints = f.TypeParamConstraints;
         em.TypeParamCount = f.TypeParamCount;   // add-array-paired-sort：跨包方法级泛型形参个数 → 供泛型 arity 重载过滤
         em.TypeParams = f.TypeParams;           // add-argument-type-check R1：型参**名** → ImportedSymbolLoader._resolve 的型参表
@@ -714,6 +726,7 @@ public static class TsigReconcile {
                 p.CallerKind = IrParamDefault.Caller(pal.Items, pal.Count);
                 p.IsRef = IrParamDefault.IsByRef(pal.Items, pal.Count);   // record-ref-in-signature
                 p.IsNullable = IrParamDefault.IsNullable(pal.Items, pal.Count);   // define-null-check-marks 3.3
+                p.IsAsyncDelegate = IrAsync.Has(pal.Items, pal.Count, IrAsync.DelegateSentinel);
             }
             ps[i] = p;
             i = i + 1;

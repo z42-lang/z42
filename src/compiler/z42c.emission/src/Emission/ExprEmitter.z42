@@ -302,7 +302,9 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
     public TypedReg VisitMethodGroup(BoundMethodGroup n, Unit d) { return this._call._emitMethodGroup(n); }
     public TypedReg VisitCall(BoundCall n, Unit d) {
         if (n.UnionCase != null) { return this._emitUnionConstruction(n); }
-        return this._call._emitCall(n);
+        TypedReg raw = this._call._emitCall(n);
+        if (n.AsyncConsume == 0) { return raw; }
+        return this._op._emitAsyncConsume(raw, n.AsyncConsume);
     }
     public TypedReg VisitBinary(BoundBinary n, Unit d) { return this._op._emitBinary(n); }
     public TypedReg VisitUnary(BoundUnary n, Unit d) { return this._op._emitUnary(n); }
@@ -415,7 +417,9 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
             args[ai] = value; ai = ai + 1;
         }
         TypedReg callee = this.Emit(ic.Callee);
-        return this._call._emitIndirectCall(callee, args, ic.ArgCount, ic.Type());
+        TypedReg raw = this._call._emitIndirectCall(callee, args, ic.ArgCount, ic.Type());
+        if (ic.AsyncConsume == 0) { return raw; }
+        return this._op._emitAsyncConsume(raw, ic.AsyncConsume);
     }
     // add-symbol-availability-macro：`available!(X)` → Builtin("__sym_available", ConstStr(key))
     public TypedReg VisitSymAvailable(BoundSymAvailable n, Unit d) { return this._top._emitSymAvailable(n); }

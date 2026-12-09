@@ -18,6 +18,7 @@
 | 常量求值 | `ConstEval.Eval` |
 | 类级访问 | `TypeRefAccess.CheckTypeRef` / `CheckExposure` |
 | `[MustDispose]` 校验 | `DeclEnforcer.MustDispose`（声明形态 E0512）· `MustDisposeCheck`（槽位与逃逸判定 E0513） |
+| 异步透传效应推导 | `PassthroughAsyncInfer.Run`（`SymbolCollector.CollectAll` 末尾推导 `$PassthroughAsync`） |
 
 ## 关联文档
 - [semantics README](../z42c.semantics/README.md)（Binding / BoundTree / Validation 留在那边）
@@ -42,3 +43,4 @@
 | `src/Types/DispatchKeys.z42` | 派发键派生（MangleKey/TypeKey，定义与导入两侧共用） |
 | `src/Symbols/ConstEval.z42` | 常量表达式求值（AST → ConstValue） |
 | `src/Symbols/TypeRefAccess.z42` | 类级访问强制（静态簇） |
+| `src/Symbols/PassthroughAsyncInfer.z42` | 高阶 `async` 函数/方法的 `$PassthroughAsync` 透传效应推导 |

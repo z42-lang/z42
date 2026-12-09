@@ -1,0 +1,174 @@
+// M1a 异步跨包 `.zpkg` attr-ref 哨兵往返与消费方效应强制单测：
+// 验证 `$Async`、`$PassthroughAsync`、`$AsyncDelegate`、`$IfaceAsync`、
+// `$IfacePassthroughAsync`、`$IfaceAsyncDelegate` 零格式-bump 持久化闭环。
+namespace Z42cPipelinePkgCompileTests;
+
+using Std.Harness;
+using Std.IO;
+using Z42.Package;
+using Z42.Pipeline;
+using Z42.Symbols;
+
+void _reqAsyncMeta(bool ok, string msg) {
+    if (!ok) { throw new Exception(msg); }
+}
+
+[Test]
+void test_async_sentinels_survive_packed_zpkg_roundtrip() {
+    var art = PackageCompile.Compile(_mdInputsTwoFiles(
+        "namespace AsyncMetaFixture;\n"
+        + "public async delegate int AsyncTransform(int x);\n"
+        + "public interface IAsyncService {\n"
+        + "    async int Fetch(int id);\n"
+        + "    async int Pipe(int x, async (int) -> int step);\n"
+        + "}\n",
+        "namespace AsyncMetaFixture;\n"
+        + "public async int FreeFetch(int id) { return id + 1; }\n"
+        + "public async int FreePipe(int x, async (int) -> int step) { return await step(x); }\n"
+        + "public class ServiceBase : IAsyncService {\n"
+        + "    public virtual async int Fetch(int id) { return await FreeFetch(id); }\n"
+        + "    public async int Pipe(int x, async (int) -> int step) { return await step(x); }\n"
+        + "    public static (async (int) -> int) WrapSync(AsyncTransform t) { return async v => await t(v); }\n"
+        + "    public static async async (int) -> int WrapAsync(AsyncTransform t) { return async v => await t(v); }\n"
+        + "}\n",
+        "lib"));
+    _reqAsyncMeta(art.ErrorCount == 0, "compile_errors=" + art.ErrorCount.ToString());
+
+    var pkg = ZpkgReader.Open(ZpkgWriterZ.WritePacked(art.Z, false).ToBytes());
+    string[] dirs = new string[]{""};
+    var world = new LazyReconWorld(new ZpkgInfo[]{pkg}, dirs, 1);
+    var modules = TsigReconcile.Rebuild(pkg, "", world);
+    string[] pkgNames = new string[modules.Length];
+    int i = 0;
+    while (i < modules.Length) {
+        pkgNames[i] = "guard.meta";
+        i = i + 1;
+    }
+    var imported = ImportedSymbolLoader.Load(modules, pkgNames, modules.Length,
+                                             new string[]{"AsyncMetaFixture"}, 1);
+
+    var del = imported.DelegatesByFqn.Get("AsyncMetaFixture.AsyncTransform") as Z42FuncType;
+    _reqAsyncMeta(del != null && del.IsAsync, "del");
+
+    var iface = imported.InterfacesByFqn.Get("AsyncMetaFixture.IAsyncService") as Z42InterfaceType;
+    _reqAsyncMeta(iface != null, "iface");
+    var ifFetch = iface.Methods.Get("Fetch") as MethodSymbol;
+    _reqAsyncMeta(ifFetch != null && ifFetch.Signature.IsAsync, "ifFetch");
+    var ifPipe = iface.Methods.Get("Pipe") as MethodSymbol;
+    _reqAsyncMeta(ifPipe != null && ifPipe.Signature.IsAsync, "ifPipe");
+    _reqAsyncMeta(ifPipe.Signature.ParamTypes[0] is Z42ClassType, "ifPipe.p0=" + ifPipe.Signature.ParamTypes[0].Name());
+    _reqAsyncMeta((ifPipe.Signature.ParamTypes[1] is Z42FuncType)
+        && (ifPipe.Signature.ParamTypes[1] as Z42FuncType).IsAsync, "ifPipe.p1=" + ifPipe.Signature.ParamTypes[1].Name());
+
+    var freeFetch = imported.FunctionsByFqn.Get("AsyncMetaFixture.FreeFetch") as MethodSymbol;
+    _reqAsyncMeta(freeFetch != null && freeFetch.Signature.IsAsync && !freeFetch.Signature.IsPassthroughAsync, "freeFetch");
+    var freePipe = imported.FunctionsByFqn.Get("AsyncMetaFixture.FreePipe") as MethodSymbol;
+    _reqAsyncMeta(freePipe != null && freePipe.Signature.IsAsync && freePipe.Signature.IsPassthroughAsync, "freePipe");
+
+    var cls = imported.ClassesByFqn.Get("AsyncMetaFixture.ServiceBase") as Z42ClassType;
+    _reqAsyncMeta(cls != null, "cls");
+    var mFetch = cls.Methods.Get("Fetch") as MethodSymbol;
+    _reqAsyncMeta(mFetch != null && mFetch.Signature.IsAsync && !mFetch.Signature.IsPassthroughAsync, "mFetch");
+    var mPipe = cls.Methods.Get("Pipe") as MethodSymbol;
+    _reqAsyncMeta(mPipe != null && mPipe.Signature.IsAsync && mPipe.Signature.IsPassthroughAsync, "mPipe");
+    var mWrapSync = cls.Methods.Get("WrapSync") as MethodSymbol;
+    _reqAsyncMeta(mWrapSync != null && !mWrapSync.Signature.IsAsync && (mWrapSync.Signature.Ret is Z42FuncType)
+        && (mWrapSync.Signature.Ret as Z42FuncType).IsAsync, "mWrapSync");
+    var mWrapAsync = cls.Methods.Get("WrapAsync") as MethodSymbol;
+    _reqAsyncMeta(mWrapAsync != null && mWrapAsync.Signature.IsAsync && (mWrapAsync.Signature.Ret is Z42FuncType)
+        && (mWrapAsync.Signature.Ret as Z42FuncType).IsAsync, "mWrapAsync");
+}
+
+[Test]
+void test_cross_package_async_enforcement_and_passthrough_narrowing() {
+    string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    if (libs == "") { return; }
+    string[] baseDirs = _depDirs(libs);
+
+    string prodSrc = "namespace DemoAsyncPkg;\n"
+        + "public interface IRemote {\n"
+        + "    async int Load(int key);\n"
+        + "}\n"
+        + "public class RemoteBase : IRemote {\n"
+        + "    public virtual async int Load(int key) { return key + 1; }\n"
+        + "    public virtual int SyncHook(int key) { return key; }\n"
+        + "}\n"
+        + "public static class AsyncUtil {\n"
+        + "    public static async int Step(int x) { return x + 10; }\n"
+        + "    public static async int Map(int x, async (int) -> int fn) { return await fn(x); }\n"
+        + "}\n";
+    CompileInputs prodIn = _inputs(prodSrc, "lib");
+    prodIn.Name = "demo.asyncpkg";
+    prodIn.IsRelease = true;
+    prodIn.LibsDirs = baseDirs;
+    prodIn.LibsDirsN = baseDirs.Length;
+    CompileArtifacts prodArt = PackageCompile.Compile(prodIn);
+    Assert.Equal(0, prodArt.ErrorCount);
+
+    string tmpDir = Path.Join(_tmpRoot(), "async-meta-crosspkg");
+    Directory.Create(tmpDir);
+    string zpkgPath = Path.Join(tmpDir, "demo.asyncpkg.zpkg");
+    try {
+        File.WriteAllBytes(zpkgPath, ZpkgWriterZ.WritePacked(prodArt.Z, true).ToBytes());
+        string[] allDirs = new string[baseDirs.Length + 1];
+        allDirs[0] = tmpDir;
+        int i = 0;
+        while (i < baseDirs.Length) { allDirs[i + 1] = baseDirs[i]; i = i + 1; }
+
+        // 1. 消费方合法使用：跨包 `$PassthroughAsync` 静态收窄、单调同步覆写、`await` / `sync`。
+        string okSrc = "namespace ConsumerAsyncOk;\n"
+            + "using DemoAsyncPkg;\n"
+            + "public sealed class LocalFast : RemoteBase {\n"
+            + "    public override int Load(int key) { return key * 2; }\n"
+            + "}\n"
+            + "public static class Runner {\n"
+            + "    public static int SyncRun() {\n"
+            + "        int a = AsyncUtil.Map(3, v => v + 1);\n"
+            + "        int b = sync AsyncUtil.Step(a);\n"
+            + "        return new LocalFast().Load(b);\n"
+            + "    }\n"
+            + "    public static async int AsyncRun(IRemote r) {\n"
+            + "        int x = await r.Load(1);\n"
+            + "        return await AsyncUtil.Map(x, async v => await AsyncUtil.Step(v));\n"
+            + "    }\n"
+            + "}\n";
+        CompileInputs okIn = _inputs(okSrc, "lib");
+        okIn.Name = "consumer.async.ok";
+        okIn.LibsDirs = allDirs;
+        okIn.LibsDirsN = allDirs.Length;
+        okIn.DeclaredDeps = new string[]{"demo.asyncpkg"};
+        okIn.DepCount = 1;
+        CompileArtifacts okArt = PackageCompile.Compile(okIn);
+        Assert.Equal(0, okArt.ErrorCount);
+
+        // 2. 跨包未消费异步调用 → E0514。
+        string badUnconsumed = "namespace ConsumerAsyncBad1;\n"
+            + "using DemoAsyncPkg;\n"
+            + "async void Bad() { AsyncUtil.Step(1); }\n";
+        CompileInputs bad1In = _inputs(badUnconsumed, "lib");
+        bad1In.Name = "consumer.async.bad1";
+        bad1In.LibsDirs = allDirs;
+        bad1In.LibsDirsN = allDirs.Length;
+        bad1In.DeclaredDeps = new string[]{"demo.asyncpkg"};
+        bad1In.DepCount = 1;
+        CompileArtifacts bad1Art = PackageCompile.Compile(bad1In);
+        Assert.Equal(true, _cmsHasCode(bad1Art, "E0514"));
+
+        // 3. 跨包违反单调方向（以 async 覆写 sync 虚方法）→ E0517。
+        string badOverride = "namespace ConsumerAsyncBad2;\n"
+            + "using DemoAsyncPkg;\n"
+            + "public class BadSub : RemoteBase {\n"
+            + "    public override async int SyncHook(int key) { return key; }\n"
+            + "}\n";
+        CompileInputs bad2In = _inputs(badOverride, "lib");
+        bad2In.Name = "consumer.async.bad2";
+        bad2In.LibsDirs = allDirs;
+        bad2In.LibsDirsN = allDirs.Length;
+        bad2In.DeclaredDeps = new string[]{"demo.asyncpkg"};
+        bad2In.DepCount = 1;
+        CompileArtifacts bad2Art = PackageCompile.Compile(bad2In);
+        Assert.Equal(true, _cmsHasCode(bad2Art, "E0517"));
+    } finally {
+        if (File.Exists(zpkgPath)) { File.Delete(zpkgPath); }
+    }
+}

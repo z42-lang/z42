@@ -94,9 +94,9 @@ public sealed class IrPureFunctionTable {
         return PurityDemotionWorklist.Finish(m, confirm, active);
     }
 
-    // 参与纯度推断的函数：有体，且没要求调用方把它当黑盒。
+    // 参与纯度推断的函数：有体，且没要求调用方把它当黑盒；`async` 函数不可视为纯（否则消重/外提会拆散 Call 与紧邻的 __async_suspend）。
     private static bool _summarized(IrFunction f) {
-        return f.BlockCount > 0 && !IrMethodImpl.Has(f, IrMethodImpl.NoInlining);
+        return f.BlockCount > 0 && !IrMethodImpl.Has(f, IrMethodImpl.NoInlining) && !IrAsync.Has(f, IrAsync.Sentinel);
     }
 
     // ── 可投机执行（fix-release-opt-soundness；fix-licm-no-recursive-speculation）──────────────

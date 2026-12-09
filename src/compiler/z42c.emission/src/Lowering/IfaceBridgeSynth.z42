@@ -86,6 +86,13 @@ public sealed class IfaceBridgeSynth {
         while (i < total) { args[i] = new TypedReg(i, this._ctx.RegTags[i]); i = i + 1; }
         args[total] = sretH;
         this._ctx.Emit(new CallInstr(callDst, concreteFq, args, total + 1));
+        bool isAsyncBridge = ms != null && ms.Signature != null && ms.Signature.IsAsync;
+        if (isAsyncBridge) {
+            TypedReg suspDst = this._ctx.Alloc(IrType.Void);
+            TypedReg[] sargs = new TypedReg[1];
+            sargs[0] = callDst;
+            this._ctx.Emit(new BuiltinInstr(suspDst, "__async_suspend", sargs, 1));
+        }
         // 装箱成引用：接口槽位 / 型参位放的是引用，blob 字节本身塞不进去。`__box_struct` 已是既有通道
         // （`CallEmitter` 装箱 struct receiver 用的同一个）。
         TypedReg boxed = this._ctx.Alloc(IrType.Ref);
@@ -102,7 +109,14 @@ public sealed class IfaceBridgeSynth {
             pt[k] = (pdt == null) ? "?" : pdt.Name();
             k = k + 1; d = d + 1;
         }
-        return this._finish(fnName, total, ifaceRetName, pt);
+        IrFunction bridgeFn = this._finish(fnName, total, ifaceRetName, pt);
+        if (isAsyncBridge) {
+            IrAttrRef[] ba = new IrAttrRef[1];
+            ba[0] = new IrAttrRef(IrAsync.Sentinel, "");
+            bridgeFn.Attrs = ba;
+            bridgeFn.AttrCount = 1;
+        }
+        return bridgeFn;
     }
 
     // ── 下面两个与 RecordSynthEmitter 的同名私有方法同形（合成 IR 函数的既有样板）──

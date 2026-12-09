@@ -31,8 +31,14 @@ public sealed partial class StubCollector {
                 // CallIndirect（没有「可选参数」这一层），于是 `l("hi")` 报 E1005「too few
                 // arguments」，而读者眼里声明处明明写着默认值。默认值不可能生效，就该在
                 // **写它的地方**说，而不是在调用点报一个看起来矛盾的错。
+                bool isAsyncDel = Mod.Has(dd.ModFlags, Mod.Async);
                 int dp = 0;
                 while (dp < dd.ParamCount) {
+                    if (isAsyncDel && dd.Params[dp].IsRef) {
+                        this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                            "`async` delegate `" + dd.Name + "` cannot declare `ref` parameter `" + dd.Params[dp].Name + "`",
+                            dd.Params[dp].Span);
+                    }
                     if (dd.Params[dp].Default != null) {
                         this._sc.Diags.Error(DiagnosticCodes.TypeMismatch,
                             "delegate parameter `" + dd.Params[dp].Name + "` cannot have a default value — a delegate type records only parameter types, so the default could never be applied at a call site",
@@ -56,7 +62,9 @@ public sealed partial class StubCollector {
                     Z42Type dret = sv.ResolveTypeP(dd.RetType, dd.TypeParams.Names, dd.TypeParams.Count);
                     this._sc._chkTypeRef(dret, "", sv, dd.RetType.Span);
                     MustDisposeCheck.CheckContained(this._sc.Diags, sv, dret, dd.RetType.Span);
-                    table.Delegates.Put(dkey, new Z42FuncType(ps, dd.ParamCount, dret));
+                    Z42FuncType newDft = new Z42FuncType(ps, dd.ParamCount, dret);
+                    newDft.IsAsync = isAsyncDel;
+                    table.Delegates.Put(dkey, newDft);
                     // access-top-scope：仅显式 private/protected 时在**表内实例**上记声明事实（同 enum 口径）。
                     // 匿名函数类型 / 导入重建实例三字段恒空 ⇒ CheckTypeRef 一律放行，零回归面。
                     if (Mod.Has(dd.ModFlags, Mod.Private) || Mod.Has(dd.ModFlags, Mod.Protected)) {
@@ -80,6 +88,9 @@ public sealed partial class StubCollector {
             Decl d = this._sc._unwrap(cu.Decls[i]);
             if (d is EnumDecl) {
                 EnumDecl ed = d as EnumDecl;
+                if (Mod.Has(ed.ModFlags, Mod.Async)) {
+                    this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "enum `" + ed.Name + "` cannot be declared `async`", ed.Span);
+                }
                 string ekey = SymbolTable.DeclKey(cu.HasNamespace ? cu.Namespace : "", ed.Name);   // 表键 = FQN（同名不同 ns 各一份）
                 table.EnumTypes.Put(ekey, "enum");
                 table.NoteEnumKey(ekey);
@@ -129,6 +140,9 @@ public sealed partial class StubCollector {
             if (d is ClassDecl) {
                 ClassDecl c = d as ClassDecl;
                 if (c.Kind == "interface") {
+                    if (Mod.Has(c.ModFlags, Mod.Async)) {
+                        this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, "interface `" + c.Name + "` cannot be declared `async`", c.Span);
+                    }
                     // add-partial-types：同名接口碎片合并（方法经 _fillInterface 并入首碎片；主碎片=首=min-path）。
                     // 碰撞只看**本命名空间**的同名接口（FQN 视图）：短名表里别的 ns 的同名接口不是本接口的碎片。
                     string ifq = SymbolTable.QualOf(cu.HasNamespace ? cu.Namespace : "", c.Name);
@@ -516,6 +530,9 @@ public sealed partial class StubCollector {
     // 建并注册一条类 stub（新键 / 非-partial 碰撞覆盖共用；抽出避免 z42 函数级作用域下 `ct` 重复声明）。
     private void _putClassStub(SymbolTable table, string key, ClassDecl c, bool hasBase, string baseName,
                                TypeExpr baseRef, string[] ifaces, int ifc, bool needsMangle, string file, string ns) {
+        if (Mod.Has(c.ModFlags, Mod.Async)) {
+            this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid, c.Kind + " `" + c.Name + "` cannot be declared `async`", c.Span);
+        }
         Z42ClassType ct = new Z42ClassType(c.Name, hasBase, baseName);
         ct.BaseRef = baseRef;   // fix-inherited-typeparam-field-type：保住 `<...>`，供基类链型参代换
         ct.Namespace = ns;   // fix-type-ref-ns-collision：声明 ns（供 Fqn() + 限定名解析）

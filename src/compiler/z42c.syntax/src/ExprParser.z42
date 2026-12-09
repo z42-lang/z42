@@ -398,6 +398,7 @@ public sealed partial class ExprParser {
         if (k == TokenKind.PlusPlus || k == TokenKind.MinusMinus) { return true; }
         if (k == TokenKind.Typeof || k == TokenKind.Methodof || k == TokenKind.New || k == TokenKind.Default) { return true; }
         if (k == TokenKind.Fieldof || k == TokenKind.Propertyof) { return true; }   // add-field-property-reference
+        if (k == TokenKind.Await || k == TokenKind.Async) { return true; }
         if (k == TokenKind.IntLiteral || k == TokenKind.CharLiteral || k == TokenKind.FloatLiteral) { return true; }
         if (k == TokenKind.StringLiteral || k == TokenKind.RawStringLiteral || k == TokenKind.InterpolatedStringLiteral) { return true; }
         if (k == TokenKind.True || k == TokenKind.False || k == TokenKind.Null) { return true; }
@@ -412,7 +413,7 @@ public sealed partial class ExprParser {
         // 位置消歧（D1）：语句位 `{` 在 Parser.ParseStatement 已路由到 block，只有表达式位到此。
         if (k == TokenKind.LBracket) { return this._parseArrayLit(t); }
         if (k == TokenKind.LBrace)   { return this._parseBraceLit(t); }
-        if (k == TokenKind.Minus || k == TokenKind.Bang || k == TokenKind.Tilde || k == TokenKind.Plus) {
+        if (k == TokenKind.Await || k == TokenKind.Minus || k == TokenKind.Bang || k == TokenKind.Tilde || k == TokenKind.Plus) {
             this._p._advance();
             Expr operand = this._parseExpr(ParseTable.UnaryBp());
             return new UnaryExpr(t.Text, operand, t.Span);
@@ -650,12 +651,14 @@ public sealed partial class ExprParser {
     }
 
     private bool _isLambdaStart() {
-        if (this._p._peek().Kind == TokenKind.Identifier && this._p._peekAt(1).Kind == TokenKind.FatArrow) {
-            return this._p._mark() + 1 != this._switchGuardArrow;
+        int baseOff = 0;
+        if (this._p._peek().Kind == TokenKind.Async) { baseOff = 1; }
+        if (this._p._peekAt(baseOff).Kind == TokenKind.Identifier && this._p._peekAt(baseOff + 1).Kind == TokenKind.FatArrow) {
+            return this._p._mark() + baseOff + 1 != this._switchGuardArrow;
         }
-        if (this._p._peek().Kind == TokenKind.LParen) {
+        if (this._p._peekAt(baseOff).Kind == TokenKind.LParen) {
             int depth = 0;
-            int o = 0;
+            int o = baseOff;
             while (o < 64) {
                 int k = this._p._peekAt(o).Kind;
                 if (k == TokenKind.LParen) { depth = depth + 1; }
@@ -675,6 +678,8 @@ public sealed partial class ExprParser {
 
     private Expr _parseLambda() {
         Span sp = this._p._peek().Span;
+        bool isAsync = false;
+        if (this._p._peek().Kind == TokenKind.Async) { isAsync = true; this._p._advance(); }
         LambdaParam[] ps = new LambdaParam[4];
         int pc = 0;
         if (this._p._peek().Kind == TokenKind.Identifier) {           // 单参无括号
@@ -691,9 +696,9 @@ public sealed partial class ExprParser {
                     Array.Copy(ps, b, pc);
                     ps = b;
                 }
-                // 类型形态：下一 token 后还有 Identifier → 带类型（镜像 C# 探测）
-                bool typed = this._p._peekAt(1).Kind == TokenKind.Identifier;
-                if (typed) {
+                bool untyped = this._p._peek().Kind == TokenKind.Identifier
+                    && (this._p._peekAt(1).Kind == TokenKind.Comma || this._p._peekAt(1).Kind == TokenKind.RParen);
+                if (!untyped) {
                     TypeExpr te = this._p._typeP._parseType();
                     Token pn = this._p._peek();
                     this._p._expect(TokenKind.Identifier, "lambda param name");
@@ -712,10 +717,14 @@ public sealed partial class ExprParser {
         this._p._expect(TokenKind.FatArrow, "=>");
         if (this._p._peek().Kind == TokenKind.LBrace) {
             Stmt blk = this._p.ParseStatement();
-            return new LambdaExpr(ps, pc, true, null, blk, sp);
+            LambdaExpr blam = new LambdaExpr(ps, pc, true, null, blk, sp);
+            blam.IsAsync = isAsync;
+            return blam;
         }
         Expr body = this._parseExpr(ParseTable.AtAssign());         // 含赋值层（`=> x = y` = `=> (x=y)`，镜像 C#；逗号仍停）
-        return new LambdaExpr(ps, pc, false, body, null, sp);
+        LambdaExpr elam = new LambdaExpr(ps, pc, false, body, null, sp);
+        elam.IsAsync = isAsync;
+        return elam;
     }
 
     private static char _unescapeChar(string tokenText) {

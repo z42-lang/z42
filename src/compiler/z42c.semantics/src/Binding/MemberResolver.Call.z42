@@ -23,8 +23,16 @@ public sealed partial class MemberResolver {
         return this._bindInstanceMemberCall(member, receiver, receiver.Type(), args, 1, rawArgs, env, assign.Span, call);
     }
 
-    [Suppress("style.fnLinesHard", "78 body lines；拆分见 code-organization.md")]
     internal BoundExpr _bindCall(CallExpr call, TypeEnv env) {
+        if (AsyncSemantics.IsSyncBridgeCall(call, env)) {
+            return AsyncSemantics.BindSync(this._tc, call.Args[0], call.Span, env);
+        }
+        BoundExpr res = this._bindCallCore(call, env);
+        return AsyncSemantics.FinishCall(this._tc, call, res, env);
+    }
+
+    [Suppress("style.fnLinesHard", "78 body lines；拆分见 code-organization.md")]
+    private BoundExpr _bindCallCore(CallExpr call, TypeEnv env) {
         if (env.Symbols.FirstUnionDeclaration != null && call.Callee is MemberExpr) {
             BoundExpr unionValue = this._tryBindUnionCase(call.Callee as MemberExpr, call, env);
             if (unionValue != null) { return unionValue; }

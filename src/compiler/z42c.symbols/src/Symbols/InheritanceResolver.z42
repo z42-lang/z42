@@ -512,6 +512,8 @@ public sealed partial class InheritanceResolver {
                                             if (near != null) {
                                                 this._checkNullableDirection("base method", ct.Name(),
                                                     near.Name, near, localSym, md.Span);
+                                                this._checkAsyncDirection("base method", ct.Name(),
+                                                    near.Name, near, localSym, md.Span);
                                             }
                                         }
                                     }
@@ -679,6 +681,44 @@ public sealed partial class InheritanceResolver {
                     + kindWord + " `" + contractName + "` promises every implementation checks that "
                     + "argument for null, and this one would not; mark it `?` here too", span);
                 return;
+            }
+            i = i + 1;
+        }
+    }
+
+    internal void _checkAsyncDirection(string kindWord, string ownerName, string contractName,
+                                       MethodSymbol contractSym, MethodSymbol implSym, Span span) {
+        if (contractSym == null || implSym == null) { return; }
+        if (contractSym.Signature == null || implSym.Signature == null) { return; }
+        Z42FuncType cs = contractSym.Signature;
+        Z42FuncType ms = implSym.Signature;
+        if (ms.IsAsync && !cs.IsAsync) {
+            this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                "`" + ownerName + "." + implSym.Name + "` cannot be `async` when " + kindWord
+                + " `" + contractName + "` is synchronous — effect narrowing (`sync <: async`) is monotonic and irreversible",
+                span);
+            return;
+        }
+        if ((cs.Ret is Z42FuncType) && (ms.Ret is Z42FuncType)) {
+            if ((ms.Ret as Z42FuncType).IsAsync && !(cs.Ret as Z42FuncType).IsAsync) {
+                this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                    "`" + ownerName + "." + implSym.Name + "` returns an `async` delegate where "
+                    + kindWord + " `" + contractName + "` expects a synchronous delegate", span);
+                return;
+            }
+        }
+        int n = cs.ParamCount;
+        if (ms.ParamCount < n) { n = ms.ParamCount; }
+        int i = 0;
+        while (i < n) {
+            if ((cs.ParamTypes[i] is Z42FuncType) && (ms.ParamTypes[i] is Z42FuncType)) {
+                if ((cs.ParamTypes[i] as Z42FuncType).IsAsync && !(ms.ParamTypes[i] as Z42FuncType).IsAsync) {
+                    this._sc.Diags.Error(DiagnosticCodes.AsyncSignatureInvalid,
+                        "`" + ownerName + "." + implSym.Name + "` narrows parameter #" + (i + 1).ToString()
+                        + " from `async` delegate to synchronous delegate, breaking callers of "
+                        + kindWord + " `" + contractName + "`", span);
+                    return;
+                }
             }
             i = i + 1;
         }

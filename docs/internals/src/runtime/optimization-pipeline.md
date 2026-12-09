@@ -92,8 +92,10 @@ z42 源码 ──z42c──> z42 IR
 > `IrPureFunctionTable` 与 `IrEscapeSummary` 不给它出摘要（调用不被 CSE / LICM 消掉、实参保守标逃逸）；
 > **NoOptimization** = 它自己的体原样保留——`_optFunc`、`IrEscapeAnalysis`、`IrLoopAllocReuse` 都跳过它，
 > `IrInline` 也不往里内联。JIT 目前没有跨函数内联、也不消除调用，没有要跳过的东西；将来做其一时须读这两位。
-> 典型用户是 `Std.GC.KeepAlive` 与 harness 计时壳的逐次消费（纯 z42，不需要 native；
+> **典型用户**是 `Std.GC.KeepAlive` 与 harness 计时壳的逐次消费（纯 z42，不需要 native；
 > 原 `BenchHelpers.blackBox` 已删除）。
+>
+> **异步挂起与同步桥接屏障（`IrSuspendLiveness` / `$Async`）**：`async` 函数（含特化泛型实例）在 SIGS `Attrs` 带 `$Async` 哨兵——`IrInline` 与 `IrPureFunctionTable` 一律排除带 `$Async` 的函数，以守住调用点 `Call`/`VCall`/`CallIndirect`（`pc`）与紧邻 `__async_suspend`/`__sync_await`（`pc + 1`）的相邻不变量；循环体若含 `__async_suspend`/`__await_task`/`__sync_await`/`__sync_task`，`IrLoopAllocReuse` 跳过该循环、`IrLicm` 不跨屏障外提 `readonly field_get`，`_passCse` 在遇到屏障时清空块内已见 value-number 表。
 
 **OptSet：可独立开关的具名优化集**：`Opt` 位集 `ConstFold=1/CopyProp=2/
 Dce=4/Inline=8/Cse=16/Licm=32/StackAlloc=64/LoopAllocReuse=128/ReadonlyLoad=256/PureCall=512/DeadBranch=1024/Devirt=2048/All=4095`。`IrOptPipeline.Run(m, optSet)` 逐 pass `if Opt.Has(optSet, X)` 门控（Devirt 例外：emit 时门控）——用户自助

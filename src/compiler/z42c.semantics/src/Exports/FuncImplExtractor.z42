@@ -65,12 +65,21 @@ public static class FuncImplExtractor {
         for (int i = 0; i < method.ParamCount; i = i + 1) {
             Param p = method.Params[i];
             ps[i] = new ExportedParamZ(p.Name, FuncImplExtractor._implTypeName(view, p.Type, typeParams));
+            Z42Type rpt = view.ResolveTypeP(p.Type, typeParams, typeParams.Length);
+            ps[i].IsAsyncDelegate = (rpt is Z42FuncType) && (rpt as Z42FuncType).IsAsync;
         }
         string ret = method.IsCtor ? "void" : FuncImplExtractor._implTypeName(view, method.RetType, typeParams);
         string vis = DeclFacts.classVisStr(DeclFacts._visCode(method.ModFlags, 0));
-        return new ExportedMethodZ(method.Name, ret, vis, Mod.Has(method.ModFlags, Mod.Static),
+        ExportedMethodZ im = new ExportedMethodZ(method.Name, ret, vis, Mod.Has(method.ModFlags, Mod.Static),
             Mod.Has(method.ModFlags, Mod.Virtual), Mod.Has(method.ModFlags, Mod.Abstract),
             ExportedTypeExtractor._requiredCount(method.Params, method.ParamCount), ps, method.ParamCount);
+        im.IsAsync = Mod.Has(method.ModFlags, Mod.Async);
+        im.IsPassthroughAsync = method.IsPassthroughAsync;
+        if (!method.IsCtor) {
+            Z42Type rret = view.ResolveTypeP(method.RetType, typeParams, typeParams.Length);
+            im.RetIsAsyncDelegate = (rret is Z42FuncType) && (rret as Z42FuncType).IsAsync;
+        }
+        return im;
     }
 
     private static string _implTypeName(SymbolTable view, TypeExpr syntax, string[] typeParams) {
@@ -125,6 +134,7 @@ public static class FuncImplExtractor {
             int i = 0;
             while (i < pc) {
                 ps[i] = new ExportedParamZ(md.Params[i].Name, TypeNameResolver._hybridTypeName(md.Params[i].Type, sig.ParamTypes[i]));   // fix-crosspkg-named-args：源名
+                ps[i].IsAsyncDelegate = (sig.ParamTypes[i] is Z42FuncType) && (sig.ParamTypes[i] as Z42FuncType).IsAsync;
                 i = i + 1;
             }
             ret = TypeNameResolver._hybridTypeName(md.RetType, sig.Ret);
@@ -143,6 +153,14 @@ public static class FuncImplExtractor {
         // 导入侧 base 名可由 RegKey 剥首个 `$` 复原（标识符不含 `$`），故无需新增 TSIG 字段。
         ExportedFuncZ ef = new ExportedFuncZ(md.RegKey, ret, ExportedTypeExtractor._requiredCount(md.Params, pc), ps, pc);
         ef.ParamsFrom = paramsFrom;
+        if (ms != null && ms.Signature != null) {
+            ef.IsAsync = ms.Signature.IsAsync;
+            ef.IsPassthroughAsync = ms.Signature.IsPassthroughAsync;
+            ef.RetIsAsyncDelegate = (ms.Signature.Ret is Z42FuncType) && (ms.Signature.Ret as Z42FuncType).IsAsync;
+        } else {
+            ef.IsAsync = Mod.Has(md.ModFlags, Mod.Async);
+            ef.IsPassthroughAsync = md.IsPassthroughAsync;
+        }
         return ef;
     }
 }
