@@ -399,7 +399,7 @@ key 属于标记拼法，每次激活指的类型不同）。`ObjNew` 的站点�
 
 类级具化可以「用同款范式」再开一个像 `DefaultOf` 那样的 opcode，**实际用的是 builtin**，理由：
 
-- 新 opcode 要 **zbc 格式 bump + 两代自举纪律**（`bootstrap-seed.md`：support 先行、
+- 新 opcode 要 **zbc 格式 bump + 两代自举纪律**（见[编译器自举](self-hosting.md)：support 先行、
   晚一个 nightly 再 use），而换来的语义与一条 builtin **完全相同**。
 - `Instruction::Builtin` 在 JIT 里是按名 / `BuiltinId` 的**通用派发**
   （`jit/translate/call.rs`）⇒ **JIT 支持白送**，无需动 translate / analysis / unsupported。

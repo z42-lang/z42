@@ -122,14 +122,14 @@ agent 与仓库 README 仍按仓库文件路径链接。
 
 | 改动类型 | 动手前必读 | 同 PR 必改 | 必跑文档验证 |
 |---|---|---|---|
-| **语言语法 / 语义**（含移除） | `compiler-z42c.md`、`bootstrap-seed.md`、目标包 README、`internals/philosophy.md`、`features.md`、`reference/language/` 对应页 | `reference/language/` 对应页；决策或现状变化 → `internals/features.md`；机制变化 → `internals/compiler/`；若 learn 已覆盖 → `examples/` + `learn` 章 | `xtask check docs`（动 learn 加 `xtask test docs examples <ch>`） |
+| **语言语法 / 语义**（含移除） | `code-organization.md`、`bootstrap-and-formats.md`、目标包 README、`internals/philosophy.md`、`features.md`、`reference/language/` 对应页 | `reference/language/` 对应页；决策或现状变化 → `internals/features.md`；机制变化 → `internals/compiler/`；若 learn 已覆盖 → `examples/` + `learn` 章 | `xtask check docs`（动 learn 加 `xtask test docs examples <ch>`） |
 | **诊断错误码** | `internals/compiler/error-codes.md`、`reference/appendix/error-codes.md` | `reference/appendix/error-codes.md` + 相关 `reference/language/` 规则页 | `xtask check docs`（含 `diagcodes`） |
-| **stdlib 公开 API / 新增包** | `src/libraries/README.md`、包 README、`internals/stdlib/{architecture,organization,api-guidelines}.md` | 源码 `///` / `//!`；入口或核心文件变化 → 包 README（新包建六段 README 并在 `src/libraries/README.md` 登记） | `xtask check doc-lints`、`xtask build docs`、`xtask check docs` |
-| **用户 CLI / `z42.toml` / 旋钮 / C ABI** | 对应目录 README、`reference/{toolchain,embedding}/`、`internals/{toolchain,runtime}/` | `reference/{toolchain,embedding}/` 契约页；删改名全仓 `git grep` 清残留；上手命令变化 → 根 README + `learn/getting-started/` | `xtask check docs`（动 `runtime-settings.md` 加 `xtask test runtime`） |
-| **编译器 / VM 内部机制或性能优化** | 对应语言规范（`compiler-z42c` / `runtime-rust` / `common-pitfalls`）、目录 README、`internals/` 机制页 | 机制/边界/限制变化 → `internals/` 机制页；入口变化 → 目录 README（性能 A/B 数据写 PR，不进书页与源码注释） | `xtask check docs` |
-| **`.zbc` / `.zpkg` / IR 格式** | `version-bumping.md`、`internals/devinfra/format-bump.md`、`internals/formats/` | `internals/formats/` 规格页、`format-bump.md`（若版本清单变）、`z42.package/README.md` | `xtask check docs`、`xtask test runtime` |
+| **stdlib 公开 API / 新增包** | `code-organization.md`、`src/libraries/README.md`、包 README、`internals/stdlib/{architecture,organization,api-guidelines}.md` | 源码 `///` / `//!`；入口或核心文件变化 → 包 README（新包建六段 README 并在 `src/libraries/README.md` 登记） | `xtask check doc-lints`、`xtask build docs`、`xtask check docs` |
+| **用户 CLI / `z42.toml` / 旋钮 / C ABI** | `code-organization.md`、对应目录 README、`reference/{toolchain,embedding}/`、`internals/{toolchain,runtime}/` | `reference/{toolchain,embedding}/` 契约页；删改名全仓 `git grep` 清残留；上手命令变化 → 根 README + `learn/getting-started/` | `xtask check docs`（动 `runtime-settings.md` 加 `xtask test runtime`） |
+| **编译器 / VM 内部机制或性能优化** | 对应语言规范（`code-organization` / `runtime-rust` / `common-pitfalls`）、目录 README、`internals/` 机制页 | 机制/边界/限制变化 → `internals/` 机制页；入口变化 → 目录 README（性能 A/B 数据写 PR，不进书页与源码注释） | `xtask check docs` |
+| **`.zbc` / `.zpkg` / IR 格式** | `bootstrap-and-formats.md`、`internals/devinfra/format-bump.md`、`internals/formats/` | `internals/formats/` 规格页、`format-bump.md`（若版本清单变）、`z42.package/README.md` | `xtask check docs`、`xtask test runtime` |
 | **新增 / 移动 / 重命名目录或包** | [readme-writing.md](readme-writing.md)、父目录 README | 必选目录建/改六段 README、同步父 README；顶层目录变 → 根 README + `docs/agent/README.md`；更新引用旧路径的书页 | `xtask check docs` |
-| **`xtask` / CI / 构建测试门禁** | `scripts/README.md`、`internals/devinfra/{xtask,ci,testing,test-gate,flows}.md` | `internals/devinfra/` 对应页、`scripts/README.md`（含源码树）；删改命令名全仓检索清理 | `xtask check docs`（含 `readme-tree`、`layout`） |
+| **`xtask` / CI / 构建测试门禁** | `code-organization.md`、`scripts/README.md`、`internals/devinfra/{xtask,ci,testing,test-gate,flows}.md` | `internals/devinfra/` 对应页、`scripts/README.md`（含源码树）；删改命令名全仓检索清理 | `xtask check docs`（含 `readme-tree`、`layout`） |
 | **AI 协作规范 / 文档规则** | `AGENTS.md`、`docs/agent/README.md`、`philosophy.md`（规范冲突检测） | 只改权威定义一处，同步索引；改文档门禁规则同步 `scripts/src/test/docs/links.z42` | `xtask check docs`（改脚本加 `xtask check xtask`） |
 | **learn 章节 / 配套示例** | [book-writing.md](book-writing.md)（第二部分）、`docs/learn/OUTLINE.md`、`internals/devinfra/learn-examples.md` | `examples/<part>/<ch>/`、`docs/learn/src/<part>/<ch>.md`、`SUMMARY.md`、`OUTLINE.md`、`examples/README.md` | `xtask test docs examples <ch>`、`xtask check docs` |
 
@@ -149,7 +149,7 @@ agent 与仓库 README 仍按仓库文件路径链接。
 | 门 | 内容 |
 |---|---|
 | **① 同一个 PR** | 文档与代码同分支同 PR。禁止「代码先合、文档后补」 |
-| **② `xtask check docs`** | 文档静态门聚合（`doc-links` + `diagcodes` + `layout` + `readme-tree`）：① 全仓相对链接可解析（含 `AGENTS.md` 与 `.github/**/README.md`）；② 书 / `book.toml` / README / 代码不引用 `docs/agent/`；③ `learn`/`reference` 正文不链 `internals`，书内不使用跨书相对路径；④ `reference`/`internals` 的 `SUMMARY.md` 无孤页；⑤ 必选目录 README 存在且含四段必备（`职责` / `功能索引` / `如何测试验证` / `关联文档`）。动 `learn`/`examples` 另跑 `xtask test docs examples`（B1–B10）；动 stdlib 注释另跑 `xtask check doc-lints` |
+| **② `xtask check docs`** | 聚合 `doc-links`（全仓相对链接、禁越层引用、禁跨书相对路径、`SUMMARY.md` 无孤页、必选目录 README 存在且含四段必备）、`diagcodes`、`layout`、`readme-tree`。动 `learn`/`examples` 另跑 `xtask test docs examples`；动 stdlib 注释另跑 `xtask check doc-lints` |
 | **③ 合并前 doc-check** | 人工兜底，清单如下 |
 
 **合并前 doc-check 清单**（全部勾上才能合并）：
