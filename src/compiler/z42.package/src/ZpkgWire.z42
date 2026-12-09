@@ -6,7 +6,6 @@
 // （BuildStrs / WriteSigEntries / WriteConstraintBundle）。**改线格式时改这里一处 + 写端一处。**
 namespace Z42.Package;
 
-using Std.Encoding;
 using Z42.IR;
 using Z42.IR.BinaryFormat;   // SigEntryZ
 
@@ -39,9 +38,12 @@ public sealed class ZpkgCursor {
     public int Varint() {
         byte[] d = this.Data;
         int p = this.Pos;
-        int result = 0;
-        int shift = 0;
-        int guard = 0;
+        int b0 = (int)d[p];
+        if (b0 < 128) { this.Pos = p + 1; return b0; }
+        int result = b0 & 0x7F;
+        p = p + 1;
+        int shift = 7;
+        int guard = 1;
         while (guard < 5) {
             int b = (int)d[p];
             p = p + 1;
@@ -65,15 +67,12 @@ public sealed class ZpkgCursor {
         long hi = (long)(hiA | (hiB << 16));
         return (lo & 0xFFFFFFFFL) | (hi << 32);
     }
-    // len 字节 UTF-8 → string，游标前移。
+    // len 字节 UTF-8 → string，游标前移。直接从源缓冲切片解码，不分配临时 byte[]。
     public string Str(int len) {
-        byte[] b = new byte[len];
-        byte[] d = this.Data;
+        if (len == 0) { return ""; }
         int p = this.Pos;
-        int i = 0;
-        while (i < len) { b[i] = d[p + i]; i = i + 1; }
         this.Pos = p + len;
-        return Utf8.GetString(b);
+        return String.FromUtf8(this.Data, p, len);
     }
 }
 
@@ -129,19 +128,35 @@ public static class StrsCodec {
         }
         int strCount = c.U32();
         string[] r = new string[strCount];
+        string[] parts = new string[32];
         i = 0;
         while (i < strCount) {
             int segN = c.Varint();
-            string s = "";
-            int j = 0;
-            while (j < segN) {
-                int segIdx = c.Varint();
-                if (segIdx < 0 || segIdx >= segCount) { return null; }
-                if (j > 0) { s = s + "."; }
-                s = s + segDict[segIdx];
-                j = j + 1;
+            if (segN == 0) {
+                r[i] = "";
+            } else if (segN == 1) {
+                int idx0 = c.Varint();
+                if (idx0 < 0 || idx0 >= segCount) { return null; }
+                r[i] = segDict[idx0];
+            } else {
+                int partCount = segN * 2 - 1;
+                if (partCount > parts.Length) {
+                    int cap = parts.Length * 2;
+                    while (cap < partCount) { cap = cap * 2; }
+                    parts = new string[cap];
+                }
+                int j = 0;
+                int pi = 0;
+                while (j < segN) {
+                    int segIdx = c.Varint();
+                    if (segIdx < 0 || segIdx >= segCount) { return null; }
+                    if (j > 0) { parts[pi] = "."; pi = pi + 1; }
+                    parts[pi] = segDict[segIdx];
+                    pi = pi + 1;
+                    j = j + 1;
+                }
+                r[i] = String.ConcatParts(parts, partCount);
             }
-            r[i] = s;
             i = i + 1;
         }
         return r;

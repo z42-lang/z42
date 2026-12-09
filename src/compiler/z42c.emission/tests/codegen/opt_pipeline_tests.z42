@@ -21,33 +21,125 @@ void test_opt_pipeline_fixture_eliminates_dead_block_and_cascades_cse() {
 }
 
 [Test]
-void test_u64_const_fold_after_copy_prop_preserves_unsigned_domain() {
-    var r0 = new TypedReg(0, IrType.U64);
-    var rHi = new TypedReg(1, IrType.U64);
-    var rTen = new TypedReg(2, IrType.U64);
-    var rOne = new TypedReg(3, IrType.U64);
-    var rDiv = new TypedReg(4, IrType.U64);
-    var rRem = new TypedReg(5, IrType.U64);
-    var rShr = new TypedReg(6, IrType.U64);
-    var rGt = new TypedReg(7, IrType.Bool);
-    var ins = new IrInstr[] {
-        new ConstI64Instr(r0, "0xFFFFFFFFFFFFFFFFul"),
-        new CopyInstr(rHi, r0),
-        new ConstI64Instr(rTen, "10ul"),
-        new ConstI64Instr(rOne, "1ul"),
-        new DivInstr(rDiv, rHi, rTen),
-        new RemInstr(rRem, rHi, rTen),
-        new ShrInstr(rShr, rHi, rOne),
-        new GtInstr(rGt, rHi, rTen)
-    };
-    var blk = new IrBlock("entry", ins, ins.Length, new RetTerm(true, rDiv), true);
-    var f = new IrFunction("U64Fold", 0, "ulong", true, new IrBlock[] { blk }, 1, 8, "Interp",
+void test_const_fold_u64_div_rem_shr_and_compare_semantics() {
+    TypedReg rHi   = new TypedReg(0, IrType.U64);
+    TypedReg rMid  = new TypedReg(1, IrType.U64);
+    TypedReg rTen  = new TypedReg(2, IrType.U64);
+    TypedReg rOne  = new TypedReg(3, IrType.U64);
+    TypedReg rDiv  = new TypedReg(4, IrType.U64);
+    TypedReg rRem  = new TypedReg(5, IrType.U64);
+    TypedReg rShr1 = new TypedReg(6, IrType.U64);
+    TypedReg rShr2 = new TypedReg(7, IrType.U64);
+    TypedReg rGt   = new TypedReg(8, IrType.Bool);
+    TypedReg rLt   = new TypedReg(9, IrType.Bool);
+    TypedReg rGe   = new TypedReg(10, IrType.Bool);
+    TypedReg rLe   = new TypedReg(11, IrType.Bool);
+
+    IrInstr[] ins = new IrInstr[12];
+    ins[0]  = new ConstI64Instr(rHi, "0xFFFFFFFFFFFFFFFFul");
+    ins[1]  = new ConstI64Instr(rMid, "0x8000000000000000ul");
+    ins[2]  = new ConstI64Instr(rTen, "10ul");
+    ins[3]  = new ConstI64Instr(rOne, "1ul");
+    ins[4]  = new DivInstr(rDiv, rHi, rTen);
+    ins[5]  = new RemInstr(rRem, rHi, rTen);
+    ins[6]  = new ShrInstr(rShr1, rHi, rOne);
+    ins[7]  = new ShrInstr(rShr2, rMid, rOne);
+    ins[8]  = new GtInstr(rGt, rHi, rTen);
+    ins[9]  = new LtInstr(rLt, rHi, rTen);
+    ins[10] = new GeInstr(rGe, rHi, rHi);
+    ins[11] = new LeInstr(rLe, rTen, rHi);
+    IrBlock blk = new IrBlock("entry", ins, ins.Length, new RetTerm(false, null), true);
+
+    IrFunction f = new IrFunction("u64_fold", 0, "void", true,
+        new IrBlock[] { blk }, 1, 12, "Interp",
         new string[0], 0, new int[0], 0, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
     var m = new IrModule("u64_fold_test", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
-    IrOptPipeline.Run(m, Opt.CopyProp | Opt.ConstFold);
+    IrOptPipeline.Run(m, Opt.ConstFold);
 
-    Assert.Equal("1844674407370955161", (f.Blocks[0].Instrs[3] as ConstI64Instr).Text);
-    Assert.Equal("5", (f.Blocks[0].Instrs[4] as ConstI64Instr).Text);
-    Assert.Equal("9223372036854775807", (f.Blocks[0].Instrs[5] as ConstI64Instr).Text);
-    Assert.True((f.Blocks[0].Instrs[6] as ConstBoolInstr).Value);
+    Assert.True(blk.Instrs[4] is ConstI64Instr);
+    Assert.Equal("1844674407370955161", (blk.Instrs[4] as ConstI64Instr).Text);
+    Assert.True(blk.Instrs[5] is ConstI64Instr);
+    Assert.Equal("5", (blk.Instrs[5] as ConstI64Instr).Text);
+    Assert.True(blk.Instrs[6] is ConstI64Instr);
+    Assert.Equal("9223372036854775807", (blk.Instrs[6] as ConstI64Instr).Text);
+    Assert.True(blk.Instrs[7] is ConstI64Instr);
+    Assert.Equal("4611686018427387904", (blk.Instrs[7] as ConstI64Instr).Text);
+    Assert.True(blk.Instrs[8] is ConstBoolInstr);
+    Assert.True((blk.Instrs[8] as ConstBoolInstr).Value);
+    Assert.True(blk.Instrs[9] is ConstBoolInstr);
+    Assert.False((blk.Instrs[9] as ConstBoolInstr).Value);
+    Assert.True(blk.Instrs[10] is ConstBoolInstr);
+    Assert.True((blk.Instrs[10] as ConstBoolInstr).Value);
+    Assert.True(blk.Instrs[11] is ConstBoolInstr);
+    Assert.True((blk.Instrs[11] as ConstBoolInstr).Value);
 }
+
+[Test]
+void test_const_fold_signed_i64_preserves_signed_semantics_and_guards_min_div_neg1() {
+    // 0x8000000000000000 = i64::MIN, 0xFFFFFFFFFFFFFFFF = -1L (both typed as I64).
+    TypedReg rMin  = new TypedReg(0, IrType.I64);
+    TypedReg rNeg1 = new TypedReg(1, IrType.I64);
+    TypedReg rTen  = new TypedReg(2, IrType.I64);
+    TypedReg rOne  = new TypedReg(3, IrType.I64);
+    TypedReg rLt   = new TypedReg(4, IrType.Bool);
+    TypedReg rGt   = new TypedReg(5, IrType.Bool);
+    TypedReg rShr  = new TypedReg(6, IrType.I64);
+    TypedReg rDiv  = new TypedReg(7, IrType.I64);
+    TypedReg rRem  = new TypedReg(8, IrType.I64);
+
+    IrInstr[] ins = new IrInstr[9];
+    ins[0] = new ConstI64Instr(rMin, "0x8000000000000000");
+    ins[1] = new ConstI64Instr(rNeg1, "0xFFFFFFFFFFFFFFFF");
+    ins[2] = new ConstI64Instr(rTen, "10");
+    ins[3] = new ConstI64Instr(rOne, "1");
+    ins[4] = new LtInstr(rLt, rNeg1, rTen);
+    ins[5] = new GtInstr(rGt, rNeg1, rTen);
+    ins[6] = new ShrInstr(rShr, rMin, rOne);
+    ins[7] = new DivInstr(rDiv, rMin, rNeg1);
+    ins[8] = new RemInstr(rRem, rMin, rNeg1);
+    IrBlock blk = new IrBlock("entry", ins, ins.Length, new RetTerm(false, null), true);
+
+    IrFunction f = new IrFunction("i64_fold", 0, "void", true,
+        new IrBlock[] { blk }, 1, 9, "Interp",
+        new string[0], 0, new int[0], 0, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+    var m = new IrModule("i64_fold_test", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    IrOptPipeline.Run(m, Opt.ConstFold);
+
+    Assert.True(blk.Instrs[4] is ConstBoolInstr);
+    Assert.True((blk.Instrs[4] as ConstBoolInstr).Value);   // -1 < 10
+    Assert.True(blk.Instrs[5] is ConstBoolInstr);
+    Assert.False((blk.Instrs[5] as ConstBoolInstr).Value);  // !(-1 > 10)
+    // Arithmetic right shift of i64::MIN is negative -> not folded into non-negative ConstI64.
+    Assert.True(blk.Instrs[6] is ShrInstr);
+    // i64::MIN / -1 and % -1 must not trap the compiler during const-fold.
+    Assert.True(blk.Instrs[7] is DivInstr);
+    Assert.True(blk.Instrs[8] is RemInstr);
+}
+
+[Test]
+void test_copy_prop_use_does_not_cross_u64_domain() {
+    TypedReg p0   = new TypedReg(0, IrType.I64);
+    TypedReg rU64 = new TypedReg(1, IrType.U64);
+    TypedReg rTen = new TypedReg(2, IrType.I64);
+    TypedReg rOut = new TypedReg(3, IrType.Bool);
+
+    IrInstr[] ins = new IrInstr[3];
+    ins[0] = new CopyInstr(rU64, p0);
+    ins[1] = new ConstI64Instr(rTen, "10");
+    ins[2] = new GtInstr(rOut, rU64, rTen);
+    IrBlock blk = new IrBlock("entry", ins, ins.Length, new RetTerm(true, rOut), true);
+
+    IrFunction f = new IrFunction("u64_copy_prop", 1, "bool", true,
+        new IrBlock[] { blk }, 1, 4, "Interp",
+        new string[0], 0, new int[0], 0, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+    var m = new IrModule("u64_copy_prop_test", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    IrOptPipeline.Run(m, Opt.CopyProp);
+
+    // Copy from I64 param to U64 register must stay intact so GtInstr keeps U64 operand type.
+    Assert.Equal(3, blk.InstrCount);
+    Assert.True(blk.Instrs[0] is CopyInstr);
+    GtInstr gt = blk.Instrs[2] as GtInstr;
+    Assert.Equal(IrType.U64, gt.A.Type);
+    Assert.Equal(rU64.Id, gt.A.Id);
+}
+

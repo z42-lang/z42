@@ -1,0 +1,100 @@
+namespace PackageCodecBench;
+using Z42.IR.BinaryFormat;
+using Z42.Package;
+using Std.Harness;
+
+ZbcStringPool buildPool(int count) {
+    var pool = new ZbcStringPool();
+    int i = 0;
+    while (i < count) {
+        int m = i % 6;
+        if (m == 0) {
+            pool.Intern("local_" + i.ToString());
+        } else if (m == 1) {
+            pool.Intern("param" + i.ToString());
+        } else if (m == 2) {
+            pool.Intern("Z42.Core.Type" + (i % 128).ToString());
+        } else if (m == 3) {
+            pool.Intern("Z42.Compiler.Semantics.Check" + i.ToString());
+        } else if (m == 4) {
+            pool.Intern("Z42.IR.BinaryFormat.Writer.Emit" + i.ToString());
+        } else {
+            pool.Intern("field_" + i.ToString());
+        }
+        i = i + 1;
+    }
+    return pool;
+}
+
+[Benchmark]
+void bench_strs_encode(Bencher b) {
+    var pool = buildPool(2048);
+    b.iter(() => { GC.KeepAlive(ZbcWriter.BuildStrs(pool)); });
+}
+
+[Benchmark]
+void bench_strs_decode(Bencher b) {
+    byte[] bytes = ZbcWriter.BuildStrs(buildPool(2048)).ToBytes();
+    b.iter(() => { GC.KeepAlive(StrsCodec.Decode(bytes, 0)); });
+}
+
+[Benchmark]
+void bench_byte_writer_utf8_varint(Bencher b) {
+    string[] items = new string[512];
+    int i = 0;
+    while (i < 512) {
+        items[i] = "Z42.Package.SymbolName_" + i.ToString();
+        i = i + 1;
+    }
+    b.iter(() => {
+        var w = new ByteWriter();
+        int k = 0;
+        while (k < 512) {
+            w.WriteVarint(k);
+            w.WriteVarint(items[k].ByteLength);
+            w.WriteUtf8Bytes(items[k]);
+            w.WriteI64((long)k * 131L);
+            k = k + 1;
+        }
+        GC.KeepAlive(w);
+    });
+}
+
+[Benchmark]
+void bench_token_allocator_resolve(Bencher b) {
+    var pool = new ZbcStringPool();
+    string[] fns = new string[128];
+    string[] cls = new string[32];
+    int i = 0;
+    while (i < 128) {
+        fns[i] = "Z42.Compiler.Module.Func" + i.ToString();
+        pool.Intern(fns[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while (i < 32) {
+        cls[i] = "Z42.Compiler.Module.Class" + i.ToString();
+        pool.Intern(cls[i]);
+        i = i + 1;
+    }
+    string ext = "Std.Collections.List.Add";
+    pool.Intern(ext);
+    var alloc = new TokenAllocator(fns, 128, cls, 32);
+    b.iter(() => {
+        int sum = 0;
+        int k = 0;
+        while (k < 512) {
+            sum = sum + alloc.ResolveMethod(fns[k & 127], pool);
+            sum = sum + alloc.ResolveMethod(ext, pool);
+            k = k + 1;
+        }
+        GC.KeepAlive(sum);
+    });
+}
+
+void Main() {
+    var b1 = new Bencher(4, 20); bench_strs_encode(b1); b1.printSummary("bench_strs_encode");
+    var b2 = new Bencher(4, 20); bench_strs_decode(b2); b2.printSummary("bench_strs_decode");
+    var b3 = new Bencher(4, 20); bench_byte_writer_utf8_varint(b3); b3.printSummary("bench_byte_writer_utf8_varint");
+    var b4 = new Bencher(4, 20); bench_token_allocator_resolve(b4); b4.printSummary("bench_token_allocator_resolve");
+}
