@@ -212,7 +212,6 @@ pub(super) fn read_func(
         let wide_regs   = (flags & 1) != 0;
         let wide_blocks = (flags & 2) != 0;
         let has_exc     = (flags & 4) != 0;
-        let _reg_count  = c.read_varint()?;
         let block_count = c.read_varint()? as usize;
         let instr_len   = c.read_varint()? as usize;
 
@@ -304,36 +303,40 @@ pub(super) fn block_label(idx: usize) -> Cow<'static, str> {
     }
 }
 
-// ── DBUG section (line table + local variable names; 1.2+) ──────────────────
+// ── DBUG section (delta-encoded source locations and local variables) ───────
 
 pub(super) fn read_dbug(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<DbugFuncEntry>> {
     let mut c = Cursor::new(sec);
     let func_count = c.read_u32()? as usize;
-    let mut result = Vec::with_capacity(func_count);
+    let mut result = Vec::with_capacity(func_count.min(c.remaining() / 2));
 
     for _ in 0..func_count {
-        let line_count = c.read_u16()? as usize;
-        let mut line_table = Vec::with_capacity(line_count);
+        let line_count = c.read_varint()? as usize;
+        let mut line_table = Vec::with_capacity(line_count.min(c.remaining() / 5));
+        let mut block = 0u32;
+        let mut instr = 0u32;
+        let mut line = 0u32;
+        let mut column = 0u32;
+        let mut file = None;
         for _ in 0..line_count {
-            let blk     = c.read_u16()? as u32;
-            let ins     = c.read_u16()? as u32;
-            let line    = c.read_u32()?;
-            let file_id = c.read_u32()?;
-            let column  = c.read_u32()?;
-            let file = if file_id == u32::MAX { None } else {
-                pool.get(file_id as usize).map(|s| s.as_ref().to_owned())
-            };
+            block = block.wrapping_add_signed(c.read_svarint32()?);
+            instr = instr.wrapping_add_signed(c.read_svarint32()?);
+            line = line.wrapping_add_signed(c.read_svarint32()?);
+            column = column.wrapping_add_signed(c.read_svarint32()?);
+            if c.read_u8()? != 0 {
+                let id = c.read_varint()?;
+                file = if id == 0 { None } else { Some(pool_str_owned(pool, id - 1)?) };
+            }
             line_table.push(crate::debug::LineEntry {
-                block: blk, instr: ins, line, file, column,
+                block, instr, line, file: file.clone(), column,
             });
         }
 
-        let var_count = c.read_u16()? as usize;
-        let mut local_vars = Vec::with_capacity(var_count);
+        let var_count = c.read_varint()? as usize;
+        let mut local_vars = Vec::with_capacity(var_count.min(c.remaining() / 2));
         for _ in 0..var_count {
-            let name_idx = c.read_u32()? as usize;
-            let reg = c.read_u16()?;
-            let name = pool.get(name_idx).map(|s| s.as_ref().to_owned()).unwrap_or_else(|| format!("?{name_idx}"));
+            let name = pool_str_owned(pool, c.read_varint()?)?;
+            let reg = u16::try_from(c.read_varint()?)?;
             local_vars.push(crate::debug::LocalVar { name, reg });
         }
 

@@ -3,6 +3,15 @@ namespace Z42.Symbols;
 using Z42.Syntax;
 
 public static class ImplTargets {
+    // Packaging and code generation must use the same function name, including when
+    // the source spells the target with a primitive alias or comes from the global namespace.
+    public static string FunctionName(Z42ClassType target, string targetName, string methodKey, string moduleNs) {
+        if (targetName.IndexOf('.') >= 0) { return targetName + "." + methodKey; }
+        string ns = target.Namespace;
+        if (ns == "" || PrimModel.Wrapper(targetName) != targetName) { ns = moduleNs; }
+        return SymbolTable.QualOf(ns, targetName) + "." + methodKey;
+    }
+
     public static Z42ClassType Resolve(SymbolTable table, ImplDecl declaration) {
         NamedType named = declaration.TargetType as NamedType;
         if (named == null) { return null; }

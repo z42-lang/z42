@@ -1,0 +1,124 @@
+namespace Z42.Package;
+
+using Std.Collections;
+using Z42.IR;
+using Z42.IR.BinaryFormat;
+
+internal static class ZpkgImplWriter {
+    internal static void InternStrings(ZbcStringPool pool, ExportedModuleZ module) {
+        int i = 0;
+        while (i < module.ImplCount) {
+            ExportedImplZ entry = module.Impls[i];
+            pool.Intern(entry.TargetFq);
+            pool.Intern(entry.TraitFq);
+            int a = 0;
+            while (a < entry.TypeArgCount) { pool.Intern(entry.TypeArgs[a]); a = a + 1; }
+            int m = 0;
+            while (m < entry.MethodCount) {
+                ExportedMethodZ method = entry.Methods[m];
+                pool.Intern(method.Name);
+                if (method.ImplFunctionName == null) {
+                    ZbcWriter.InternSigStrings(ZpkgImplWriter._declarationSignature(entry.TargetFq, method), pool);
+                }
+                m = m + 1;
+            }
+            i = i + 1;
+        }
+    }
+
+    internal static ByteWriter Build(ZpkgFileZ zpkg, ZbcStringPool pool, int groupCount) {
+        var w = new ByteWriter();
+        w.WriteU32(groupCount);
+        int mi = 0;
+        while (mi < zpkg.ExportedCount) {
+            ExportedModuleZ module = zpkg.Exported[mi];
+            if (module.ImplCount > 0) {
+                w.WriteVarint(mi);
+                w.WriteVarint(module.ImplCount);
+                ZpkgImplWriter._writeImpls(w, module, zpkg.Modules[mi].Module, pool);
+            }
+            mi = mi + 1;
+        }
+        return w;
+    }
+
+    private static void _writeImpls(ByteWriter w, ExportedModuleZ module, IrModule irm, ZbcStringPool pool) {
+        var functions = new StrIndex();
+        int fi = 0;
+        while (fi < irm.FuncCount) { functions.Put(irm.Functions[fi].Name, fi); fi = fi + 1; }
+        int i = 0;
+        while (i < module.ImplCount) {
+            ExportedImplZ entry = module.Impls[i];
+            w.WriteU32(pool.Idx(entry.TargetFq));
+            w.WriteU32(pool.Idx(entry.TraitFq));
+            w.WriteVarint(entry.TypeArgCount);
+            int a = 0;
+            while (a < entry.TypeArgCount) { w.WriteU32(pool.Idx(entry.TypeArgs[a])); a = a + 1; }
+            w.WriteVarint(entry.MethodCount);
+            int m = 0;
+            while (m < entry.MethodCount) {
+                ZpkgImplWriter._writeMethod(w, entry.TargetFq, entry.Methods[m], functions, pool);
+                m = m + 1;
+            }
+            i = i + 1;
+        }
+    }
+
+    private static void _writeMethod(ByteWriter w, string target, ExportedMethodZ method, StrIndex functions, ZbcStringPool pool) {
+        w.WriteVarint(pool.Idx(method.Name));
+        if (method.ImplFunctionName != null) {
+            int idx = functions.Get(method.ImplFunctionName);
+            if (idx < 0) { throw new Exception("zpkg: no SIGS entry for impl method " + method.ImplFunctionName); }
+            w.WriteVarint(idx + 1);
+            return;
+        }
+        // A declaration with no body has no entry in the module SIGS table.
+        var signature = new ByteWriter();
+        ZbcWriter.WriteSigEntry(signature, ZpkgImplWriter._declarationSignature(target, method), pool);
+        w.WriteVarint(0);
+        w.WriteVarint(signature.Len());
+        w.AppendWriter(signature);
+    }
+
+    private static IrFunction _declarationSignature(string target, ExportedMethodZ method) {
+        int slot = method.IsStatic ? 0 : 1;
+        int count = method.ParamCount + slot;
+        string[] types = new string[count];
+        string[] names = new string[count];
+        var paramAttrs = new IrAttrRefList[count];
+        var empty = new IrAttrRefList(new IrAttrRef[0], 0);
+        if (slot == 1) {
+            types[0] = target;
+            names[0] = "this";
+            paramAttrs[0] = empty;
+        }
+        int p = 0;
+        while (p < method.ParamCount) {
+            ExportedParamZ param = method.Params[p];
+            types[slot + p] = param.TypeName;
+            names[slot + p] = param.Name;
+            paramAttrs[slot + p] = param.IsAsyncDelegate
+                ? new IrAttrRefList(new IrAttrRef[] { new IrAttrRef(IrAsync.DelegateSentinel, "") }, 1)
+                : empty;
+            p = p + 1;
+        }
+        var attrs = new List<IrAttrRef>();
+        if (method.IsAsync) { attrs.Add(new IrAttrRef(IrAsync.Sentinel, "")); }
+        if (method.IsPassthroughAsync) { attrs.Add(new IrAttrRef(IrAsync.PassthroughSentinel, "")); }
+        if (method.RetIsAsyncDelegate) { attrs.Add(new IrAttrRef(IrAsync.DelegateSentinel, "")); }
+        var f = new IrFunction(method.Name, count, method.ReturnType, method.IsStatic,
+            new IrBlock[0], 0, 0, "Interp", types, count, new int[0], 0,
+            new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+        f.ParamNames = names;
+        f.ParamAttrs = paramAttrs;
+        f.ParamAttrsLen = count;
+        f.Attrs = attrs.ToArray();
+        f.AttrCount = attrs.Count;
+        f.MinArg = method.MinArgCount;
+        f.ParamsFrom = method.ParamsFrom < 0 ? 255 : method.ParamsFrom;
+        f.Visibility = method.Visibility == "private" ? 1 : (method.Visibility == "protected" ? 2 :
+            (method.Visibility == "internal" ? 3 : 0));
+        f.MethodFlags = (method.IsVirtual ? 1 : 0) | (method.IsAbstract ? 2 : 0);
+        return f;
+    }
+}

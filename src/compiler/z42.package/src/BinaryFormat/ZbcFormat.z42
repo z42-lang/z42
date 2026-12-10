@@ -5,7 +5,7 @@ namespace Z42.IR.BinaryFormat;
 // 文件版本（须与 Rust reader 的 ZBC_VERSION_* 一致；strict-pin。bump 清单见 docs/internals/src/devinfra/format-bump.md）。
 public static class ZbcVersion {
     public static int Major = 1;
-    public static int Minor = 52;   // 删写而不读的 IMPT/EXPT 段（6 固定段 + 可选 DBUG）。随 zpkg 0.58。
+    public static int Minor = 53;   // FUNC 寄存器槽数归 REGT；DBUG 改为差分编码。随 zpkg 0.59。
     // 1.51 紧凑 wire：FUNC 变宽 reg/blk + 无冗余 typ/dst + varint/ZigZag + 紧凑 token；SIGS flags + varint；REGT 4-bit nibble；STRS 删死块标签。随 zpkg 0.57。
     // 1.50 TYPE 尾部加内联 union 的分支布局图。随 zpkg 0.56。
     // 1.49 静态接口 Witness 发码：LoadMethodWitness + CallGeneric 载荷条目。

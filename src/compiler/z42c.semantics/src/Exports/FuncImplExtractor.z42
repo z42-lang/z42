@@ -32,7 +32,12 @@ public static class FuncImplExtractor {
                     for (int mj = 0; mj < implD.MethodCount; mj = mj + 1) {
                         MethodDecl md = ExportedTypeExtractor._unwrap(implD.Methods[mj]) as MethodDecl;
                         if (md != null) {
-                            ms[mc] = FuncImplExtractor._implMethod(view, md, implD.TargetParamNames);
+                            ExportedMethodZ method = FuncImplExtractor._implMethod(view, md, implD.TargetParamNames);
+                            if (md.HasBody && target != null && md.RegKey != "") {
+                                method.ImplFunctionName = ImplTargets.FunctionName(target, targetName, md.RegKey,
+                                    cu.HasNamespace ? cu.Namespace : "");
+                            }
+                            ms[mc] = method;
                             mc = mc + 1;
                         }
                     }

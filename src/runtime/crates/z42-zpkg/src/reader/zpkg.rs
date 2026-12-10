@@ -130,8 +130,6 @@ pub(super) fn read_deps_section(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<
         let record = record?;
         deps.push(ZpkgDep {
             file: pool_str_owned(pool, record.file)?,
-            namespaces: pool_indices(record.namespaces)
-                .map(|index| pool_str_owned(pool, index)).collect::<Result<_>>()?,
             symbols: pool_indices(record.symbols)
                 .map(|index| pool_str_owned(pool, index)).collect::<Result<_>>()?,
         });
@@ -141,7 +139,6 @@ pub(super) fn read_deps_section(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<
 
 struct DependencyRecord<'a> {
     file: u32,
-    namespaces: &'a [u8],
     symbols: &'a [u8],
 }
 
@@ -150,13 +147,10 @@ fn dependency_records(sec: &[u8]) -> Result<impl ExactSizeIterator<Item = Result
     let count = c.read_u32()?;
     Ok((0..count).map(move |_| {
         let file = c.read_u32()?;
-        let ns_count = u32::from(c.read_u16()?);
-        let namespaces = read_index_bytes(&mut c, ns_count)?;
         let sym_count = c.read_u32()?;
         let symbols = read_index_bytes(&mut c, sym_count)?;
         Ok(DependencyRecord {
             file,
-            namespaces,
             symbols,
         })
     }))
@@ -175,7 +169,6 @@ fn pool_indices(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
 
 struct PackedMember<'a> {
     namespace_index: u32,
-    signature_start: usize,
     function_count: usize,
     functions: &'a [u8],
     types: &'a [u8],
@@ -187,7 +180,6 @@ impl<'a> PackedMember<'a> {
     fn read(cursor: &mut Cursor<'a>) -> Result<Self> {
         let namespace_index = cursor.read_u32()?;
         let function_count = cursor.read_u16()? as usize;
-        let signature_start = cursor.read_u32()? as usize;
         let function_len = cursor.read_u32()? as usize;
         let functions = cursor.read_bytes(function_len)?;
         let type_len = cursor.read_u32()? as usize;
@@ -196,7 +188,7 @@ impl<'a> PackedMember<'a> {
         let debug = cursor.read_bytes(debug_len)?;
         let register_len = cursor.read_u32()? as usize;
         let registers = cursor.read_bytes(register_len)?;
-        Ok(Self { namespace_index, signature_start, function_count, functions, types, debug, registers })
+        Ok(Self { namespace_index, function_count, functions, types, debug, registers })
     }
 }
 
@@ -216,7 +208,7 @@ pub(super) fn read_mods_section(
     for _ in 0..module_count {
         let member = PackedMember::read(&mut cursor)?;
         let namespace = pool_str_owned(pool, member.namespace_index)?;
-        sigs.read_member(pool, member.signature_start, member.function_count, &mut signatures)?;
+        sigs.read_member(pool, member.function_count, &mut signatures)?;
 
         let classes = if member.types.is_empty() { Vec::new() } else { read_type(member.types, pool)? };
         let id_map = IdMap::for_v1(pool, &signatures, &classes);
@@ -246,7 +238,7 @@ pub(super) fn read_mods_section(
             func_index: rustc_hash::FxHashMap::default(),
         }, namespace));
     }
-    sigs.finish(pool, &mut signatures)?;
+    sigs.finish()?;
     Ok(result)
 }
 
@@ -264,7 +256,6 @@ pub fn read_zpkg_candidate_namespaces(data: &[u8]) -> Result<Vec<String>> {
             // All dependency references are valid if their largest index fits.
             max_dependency_index = max_dependency_index.into_iter()
                 .chain(std::iter::once(record.file))
-                .chain(pool_indices(record.namespaces))
                 .chain(pool_indices(record.symbols))
                 .max();
         }

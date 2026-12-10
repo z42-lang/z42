@@ -511,7 +511,7 @@ public sealed class IrBlock {
 }
 
 // 源码行表条目（DBUG section；镜像 C# IrLineEntry(BlockIdx,InstrIdx,Line,File,Column)）。
-// HasFile=false → 写 0xFFFFFFFF（C# File==null）。File 为 basename（跨机器可复现）。
+// HasFile=false 对应 DBUG 的空文件引用。File 记录源码身份。
 public sealed class IrLineEntry {
     public int    BlockIdx;
     public int    InstrIdx;

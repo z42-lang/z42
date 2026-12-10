@@ -47,68 +47,40 @@ pub(super) fn read_sigs(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<Func
     Ok(signatures)
 }
 
-/// Decode forward through packed SIGS, remembering validated row starts so
-/// overlapping or out-of-order MODS ranges can revisit the original bytes.
+/// Packed MODS partitions SIGS into consecutive module-local slices.
 pub(super) struct PackedSignatures<'a> {
-    bytes: &'a [u8],
     cursor: Cursor<'a>,
-    count: usize,
-    offsets: Vec<usize>,
+    remaining: usize,
 }
 
 impl<'a> PackedSignatures<'a> {
     pub(super) fn new(section: Option<&'a [u8]>) -> Result<Self> {
-        let bytes = section.unwrap_or_default();
-        let mut cursor = Cursor::new(bytes);
-        let count = match section {
-            Some(_) => cursor.read_u32()? as usize,
-            None => 0,
-        };
-        Ok(Self { bytes, cursor, count, offsets: Vec::new() })
-    }
-
-    fn advance(&mut self, pool: &[impl AsRef<str>], signatures: &mut Vec<FuncSig>) -> Result<()> {
-        let offset = self.cursor.position();
-        read_signature(&mut self.cursor, pool, signatures)?;
-        self.offsets.push(offset);
-        Ok(())
-    }
-
-    fn skip_to(
-        &mut self, pool: &[impl AsRef<str>], row: usize, signatures: &mut Vec<FuncSig>,
-    ) -> Result<()> {
-        while self.offsets.len() < row {
-            self.advance(pool, signatures)?;
-            signatures.pop();
-        }
-        Ok(())
+        let mut cursor = Cursor::new(section.unwrap_or_default());
+        let remaining = if section.is_some() { cursor.read_u32()? as usize } else { 0 };
+        Ok(Self { cursor, remaining })
     }
 
     pub(super) fn read_member(
         &mut self,
         pool: &[impl AsRef<str>],
-        start: usize,
         count: usize,
         signatures: &mut Vec<FuncSig>,
     ) -> Result<()> {
-        let end = start.saturating_add(count).min(self.count);
-        if start >= end {
-            return Ok(());
+        if count > self.remaining {
+            bail!("MODS function count exceeds SIGS");
         }
-        self.skip_to(pool, start, signatures)?;
-        signatures.reserve(end - start);
-        for row in start..end {
-            match self.offsets.get(row) {
-                Some(&offset) => read_signature(&mut Cursor::new(&self.bytes[offset..]), pool, signatures)?,
-                None => self.advance(pool, signatures)?,
-            }
+        for _ in 0..count {
+            read_signature(&mut self.cursor, pool, signatures)?;
         }
+        self.remaining -= count;
         Ok(())
     }
 
-    /// Every declared row is validated, including rows never used by a member.
-    pub(super) fn finish(mut self, pool: &[impl AsRef<str>], signatures: &mut Vec<FuncSig>) -> Result<()> {
-        self.skip_to(pool, self.count, signatures)
+    pub(super) fn finish(self) -> Result<()> {
+        if self.remaining != 0 || self.cursor.remaining() != 0 {
+            bail!("SIGS contains data outside MODS");
+        }
+        Ok(())
     }
 }
 

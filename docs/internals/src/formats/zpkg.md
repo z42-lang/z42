@@ -18,7 +18,7 @@
 0     magic       3 B    ASCII "ZPK"
 3     (补零)      u8     0x00
 4     major       u16    0
-6     minor       u16    32
+6     minor       u16    当前 minor
 8     flags       u16    见下
 10    sec_count   u16
 12    reserved    u32    0
@@ -32,11 +32,11 @@ Section 目录同 zbc：每条 12 字节（tag 4B + offset u32 + size u32），�
 
 | 模式 | 固定段 | 可选 |
 |------|--------|------|
-| packed | `META` `STRS` `NSPC` `DEPS` `SIGS` `MODS` | `IMPL`（有导出成员时）、`PLGS`（有携带插件时，1c）、`BLID`（release strip 的主包末尾） |
-| indexed | `META` `STRS` `NSPC` `DEPS` `SIGS` `FILE` | `IMPL`、`PLGS` |
+| packed | `META` `STRS` `NSPC` `DEPS` `SIGS` `MODS` | `IMPL`（有 impl 声明时）、`PLGS`（有携带插件时，1c）、`BLID`（release strip 的主包末尾） |
+| indexed | `META` `STRS` `NSPC` `DEPS` `FILE` | `IMPL`、`PLGS` |
 | sidecar (.zsym) | `META` `STRS` `MDBG` `BLID` | — |
 
-packed 与 indexed 只在"模块体段"不同（`MODS` ↔ `FILE`），其余段共用同一构建器。
+Packed 包将签名和模块体放在主文件的 `SIGS`、`MODS`。Indexed 包通过 `FILE` 引用包含完整模块的散装 `.zbc`。
 
 ## Sections
 
@@ -52,7 +52,7 @@ packed 与 indexed 只在"模块体段"不同（`MODS` ↔ `FILE`），其余段
 
 ### STRS — 字符串池
 
-与 [zbc STRS](zbc.md) 逐字节同构（segment-dict 编码）。packed 模式池含全部模块的串；indexed 模式主文件池只含元数据 + SIGS + IMPL 串，散装 zbc 各自带局部池。
+与 [zbc STRS](zbc.md) 采用相同的 segment-dict 编码。Packed 包的主文件池保存各模块运行所需的字符串，release strip 的调试专用字符串保存在 `.zsym` 自己的池中。Indexed 包的主文件池包含包级元数据、散装文件路径和 impl 的关联信息。各散装文件带自己的字符串池。
 
 ### NSPC — 命名空间表
 
@@ -60,9 +60,9 @@ packed 与 indexed 只在"模块体段"不同（`MODS` ↔ `FILE`），其余段
 
 ### DEPS — 依赖表
 
-`u32 dep_count`，每条 `{ file pool idx; u16 ns_count; u32 × ns_count; u32 sym_count; u32 × sym_count }`——依赖 zpkg 文件名 + 本包在它里面用到的命名空间 + 本包引用到的、**由它定义**的类型 / 自由函数全名（符号键：去掉泛型实参 `<…>` 与签名后缀 `$…`，`Symbols.DepRef.SymKey`）。
+`u32 dep_count`，每条 `{ file pool idx; u32 sym_count; u32 × sym_count }`。条目记录依赖的 zpkg 文件名和该包定义的被引用类型或自由函数全名。符号键去掉泛型实参 `<…>` 与签名后缀 `$…`，见 `Symbols.DepRef.SymKey`。
 
-符号表是 VM 惰性加载的精确路由依据：缺一个名字时直接加载定义它的那个包（.NET TypeRef 的 ResolutionScope 同理），见 [VM 架构](../runtime/vm-architecture.md)。命名空间列表留给没有静态引用的名字按前缀兜底。
+VM 优先根据符号键找到定义包。缺少精确符号时，VM 用候选包自己的 `NSPC` 做命名空间路由。[VM 架构](../runtime/vm-architecture.md)
 
 **记哪些包**（`z42c.pipeline/src/ZpkgDeps.z42`）：记录符号的归属包，以及编译时已合入方法或接口的跨包 `impl` 提供包。测试和 benchmark 目标还记录父包。普通命名空间导入和未使用的清单依赖不会产生条目。
 
@@ -74,9 +74,9 @@ packed 与 indexed 只在"模块体段"不同（`MODS` ↔ `FILE`），其余段
 
 **为什么不能只记 `[dependencies]`**：标准库（`z42.*`）免声明可用，未声明照样能引用；反之 `[dependencies]` 里声明了但未实际引用的包不应污染运行时依赖闭包。运行期加载器只在 DEPS 传递闭包里找候选包，记少了就是 `undefined function`；记多了则会拖入不必要的分发与加载候选。
 
-### SIGS — 全局签名表
+### SIGS — 全局签名表（仅 packed）
 
-`u32 total`（全模块函数总数）+ 平铺条目，每条与 [zbc SIGS](zbc.md) 逐字节同构。模块经 `first_sig_idx` 定位自己在此表中的首函数。
+`u32 total`（全模块函数总数）后接平铺的 [zbc SIGS](zbc.md) 条目。条目按 `MODS` 模块顺序排列，每模块消耗 `fn_count` 条。各模块函数数之和须等于 `total`。
 
 ### MODS — 模块体（仅 packed）
 
@@ -85,7 +85,6 @@ packed 与 indexed 只在"模块体段"不同（`MODS` ↔ `FILE`），其余段
 ```
 ns             pool idx
 fn_count       u16
-first_sig_idx  u32（本模块首函数在全局 SIGS 中的下标）
 func_len  u32 + func 体      （zbc FUNC 段字节）
 type_len  u32 + type 体      （zbc TYPE 段字节；无则 0）
 dbug_len  u32 + dbug 体      （release strip 时 0）
@@ -99,17 +98,26 @@ regt_len  u32 + regt 体
 `u32 module_count`，每条：
 
 ```
-src            pool idx（项目相对源路径）
-fn_count       u16
-first_sig_idx  u32
-zbc_hash       pool idx（散装 zbc 内容 BLAKE3-128 hex，一致性校验）
+zbc_rel        u32（池下标，散装 .zbc 相对主文件的路径）
+zbc_hash       16 字节（散装 .zbc 原始字节的 BLAKE3-128 摘要）
 ```
 
-`FILE` 索引散装 `.zbc` 文件并划分全局 `SIGS`。包级 `NSPC` 汇总命名空间，模块命名空间取自各散装 `.zbc` 的 `NSPC`。编译器按 `src` 定位 `<pkgDir>/<src 去 .z42>.zbc`，读取模块命名空间和 `TYPE`，再按 `FILE` 的模块顺序与 `SIGS` 对齐。
+编译器和 VM 用 `zbc_hash` 核对散装文件内容。编译器从同一份散装 `.zbc` 读取 `NSPC`、`TYPE` 和 `SIGS`，包级 `NSPC` 汇总对外提供的命名空间。
 
 ### IMPL — 跨包 impl 块
 
-`u16 exported_count`，每模块 `{ ns pool idx; u16 impl_count; impl × }`。每 impl：`target_fq` + `trait_fq` + `u8 type_arg_count` + `u32 × type_arg` + `u16 method_count` + 方法定义。方法定义含名、返回类型、可见性、`u8 flags`（bit0 static / bit1 virtual / bit2 abstract）、min_arg、param_count、params_from、各参数（名 + 类型名）。
+这一段只在包有 impl 声明时写出。它包含 `u32 group_count`，其后每组写 `varint module_index`、`varint impl_count` 和实现条目。模块索引从零开始，按 `MODS` 或 `FILE` 顺序递增。每条实现依序包含：
+
+```text
+target_fq      u32 pool idx
+trait_fq       u32 pool idx
+type_arg_count varint
+type_args      u32 pool idx × type_arg_count
+method_count   varint
+methods        { name varint pool idx; sig_ref varint; [sig_len varint; SIGS 条目] } × method_count
+```
+
+`sig_ref` 为该模块的 SIGS 条目序号加一。只有声明且没有函数体的方法用 0 表示，后接一个带字节长度的 SIGS 条目。编译器据此还原方法，VM 用目标类型与接口的关联支持反射。
 
 ### MDBG — 调试信息（仅 sidecar）
 
@@ -147,31 +155,6 @@ impl 方法合并进 target class 的 `Methods` 字典 + trait 加到
 `_classInterfaces[target]`），但**跨 zpkg 不可见**：z42.numerics 给 z42.core
 的 `int` 实现 `INumber<int>`，下游消费者读 z42.core TSIG 看不到这个 trait
 → `where T: INumber<int>` + `int` 类型实参编译报错。
-
-#### IMPL section
-
-zpkg 的 `IMPL` section：每个 ExportedModule 携带本 CU 的 `impl Trait for Type`
-列表（仅 declarations，方法 body 仍走 MODS section）。
-
-```
-IMPL section layout
-─────────────────────
-[Module Count: u16]
-For each module:
-    [Namespace pool idx: u32]   ← 与 TSIG 模块顺序一致（positional matching）
-    [Impl Count: u16]
-    For each impl:
-        [Target FQ name pool idx: u32]   ← 例如 "Std.Int32"
-        [Trait FQ name pool idx: u32]    ← 例如 "Std.INumber"
-        [Trait TypeArg Count: u8]
-        For each trait type arg: [Type string pool idx: u32]
-        [Method Count: u16]
-        For each method: WriteMethodDef(...)   ← 复用 TSIG 的 MethodDef 序列化
-```
-
-**重要**：IMPL 模块顺序与 TSIG 模块顺序一致（positional matching），不能按
-namespace 索引 —— 一个包内多个 .z42 文件可能共享 namespace（z42.core 的所有
-文件都用 `Std`），按 namespace 唯一索引会撞键。
 
 ### ImportedSymbolLoader Phase 3
 
@@ -219,7 +202,7 @@ z42.core `int` 加方法）走 source namespace，生成 `Std.Int32.op_Add`
 | flags bit0 | 置位 | 不置 |
 | 模块体 | MODS（内嵌 func/type/dbug/regt） | FILE（仅目录 + zbc_hash） |
 | zbc 位置 | 内嵌主文件 | 散装 `.zbc` 外挂 |
-| 字符串池 | 主文件全量 | 主文件仅元数据/SIGS/IMPL 串 |
+| 字符串池 | 主文件运行串，release 的调试专用串写入 sidecar | 主文件包级元数据、路径和 impl 关联 |
 | strip / sidecar | 支持 | 无（开发态 debug-only） |
 | 用途 | 分发、单包、测试 | 开发态增量（未变文件 zbc 字节不动） |
 
@@ -271,7 +254,7 @@ trace 里每帧的函数名携带参数类型签名（`at MyApp.Greeter.greet(Gr
 ## zpkg 与 zbc 的关系
 
 - **packed**：每模块的 zbc FUNC/TYPE/DBUG/REGT 段字节内嵌进 MODS，与独立 `.zbc` 逐字节同构，唯一区别是字符串池全局共享而非文件局部。SIGS 复用同一条目构建器。
-- **indexed**：主文件只存目录 + 全局 SIGS，zbc 作散装文件外挂，主文件用 `zbc_hash` 校验一致性。
+- **indexed**：每个散装 `.zbc` 自带模块命名空间、类型、签名与函数体，主文件用 `FILE` 记录路径与内容哈希。
 
 ## 版本
 
