@@ -84,3 +84,13 @@ void test_dependent_constraint_keeps_namespaces_inside_constructed_arguments() {
     Assert.Equal(1, cidCount(diagnostics, "E0402"));
     Assert.Equal(1, cidCount(diagnostics, "does not satisfy constraint `T` on `Need`"));
 }
+
+[Test]
+void test_dependent_constraint_distinguishes_constructed_interfaces_with_the_same_name() {
+    string[] sources = new string[] { "namespace A; public interface IMark<T> { }",
+        "namespace B; interface IMark<T> { } class Pair<T, U> where U : T { } "
+        + "void Use() { Pair<A.IMark<int>, IMark<int>> value = null; }" };
+    string[] diagnostics = cidDiags(sources);
+    Assert.Equal(1, cidCount(diagnostics, "E0402"));
+    Assert.Equal(1, cidCount(diagnostics, "does not satisfy constraint `T` on `Pair`"));
+}
