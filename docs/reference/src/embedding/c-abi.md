@@ -8,8 +8,7 @@
 每个导出函数的签名、参数语义、返回码、生命周期与线程约束、以及**当前明确不支持什么**。
 VM 内部怎么实现这套 ABI 不在本页。
 
-调用序列永远是：`initialize` → `load_bytes` → `resolve_entry` → `invoke` → `shutdown`。
-从终端运行已打包的程序时，使用 `z42vm <app.zpkg>`。
+直接运行一个 packed 应用时，初始化宿主后调用 `z42_host_run_app`，再关闭会话。需要复用已加载模块或自行解析函数时，使用 `load_bytes` → `resolve_entry` → `invoke`。从终端运行应用可以用 `z42vm <app.zpkg>`。
 
 ```c
 #include <z42.h>

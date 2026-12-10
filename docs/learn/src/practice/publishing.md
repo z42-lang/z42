@@ -82,21 +82,9 @@ $ z42 publish --self-contained --output publish-standalone
 
 **目前只有桌面 RID 能 `publish`**（`macos-*` / `linux-*` / `windows-*`）。手机和浏览器走下一节。
 
-## 手机与浏览器：`z42 export`
+## 手机与浏览器导出
 
-iOS、Android、浏览器没有「一个可执行文件」这回事——它们各有自己的工程格式和构建工具。
-`z42 export --rid <rid>` 默认先做一次 release 增量构建，再生成工程。之后把工程交给 Xcode、Gradle 或网页服务器。已有合适产物时可以用 `--no-build`。
-
-```console
-{{#include ../../../../examples/practice/publishing/run.console:export}}
-```
-
-生成的目录按 `<工程名>-<平台>` 命名（`--output` 可改）。浏览器目标得到一页 `index.html` 加装载脚本；
-iOS / Android 分别得到 Xcode 与 Gradle 工程，各自还要几个必填项（`--bundle-id` / `--app-id`，
-或写在清单的 `[platform.ios]` / `[platform.android]` 里）。
-
-和 `publish` 一样，真正编出来要先装对应平台的 workload（`z42 workload install wasm` / `ios` / `android`），
-没装时 `export` 会在输出里提示缺什么——上面省略掉的几行就是这类提示。
+`z42 export --rid <rid>` 默认先做 release 增量构建，再生成平台工程。已有 release 产物时可以用 `--no-build`。动手步骤见 [在浏览器中运行 z42](../platforms/wasm.md) 和 [导出 iOS 与 Android 工程](../platforms/mobile.md)。
 
 ## 小结
 

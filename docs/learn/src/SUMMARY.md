@@ -62,3 +62,11 @@
 - [发布到别人的机器上](practice/publishing.md)
 - [运行时配置](practice/runtime-config.md)
 - [给编译器加一条检查：插件](practice/plugins.md)
+
+---
+
+# 跨平台与嵌入
+
+- [在浏览器中运行 z42](platforms/wasm.md)
+- [导出 iOS 与 Android 工程](platforms/mobile.md)
+- [在 C 或 Rust 宿主中嵌入 z42](platforms/embedding.md)

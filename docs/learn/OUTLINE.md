@@ -72,9 +72,9 @@
 
 | # | 章节 | 路径 | 要点 | 状态 |
 |---|------|------|------|------|
-| 39 | WebAssembly | `platforms/wasm` | wasm workload、在网页中运行 | 🧪 |
-| 40 | iOS 与 Android | `platforms/mobile` | workload 安装、`z42 export` 生成原生工程 | 🧪 |
-| 41 | 在 C / Rust 程序中嵌入 z42 | `platforms/embedding` | C ABI、全平台同一份 `main.c`、Rust 宿主 | 🧪（会话脚本需支持外部工具 `cc` / `cargo`） |
+| 39 | WebAssembly | `platforms/wasm` | wasm workload、在网页中运行 | 🟢（会话校验导出骨架） |
+| 40 | iOS 与 Android | `platforms/mobile` | workload 安装、`z42 export` 生成原生工程 | 🟢（会话校验 Android 骨架和 iOS 缺少运行时诊断） |
+| 41 | 在 C / Rust 程序中嵌入 z42 | `platforms/embedding` | C ABI、Rust 宿主、文件解析回调 | 🟢（会话校验应用包，宿主需要本机工具） |
 
 ## 附录（appendix）
 
@@ -93,4 +93,4 @@
 | 3 | 第二部分 | 🟢 |
 | 4 | 第三部分 | 🟢 |
 | 5 | 第四、五部分（🧪 章节先核实） | |
-| 6 | 第六部分 + 附录（嵌入章节需要会话脚本支持外部工具） | |
+| 6 | 第六部分 + 附录 | 🟡 第六部分已发布 |
