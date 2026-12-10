@@ -222,7 +222,8 @@ public sealed class DeclBinder {
                         env.Define("this", ct);
                         DeclBinder._defineInstanceFields(env, ct);
                     }
-                    this._tc.StartUnionBody(trackUnionBody && mtpc == 0, true);
+                    bool staticUnionMethod = DeclBinder._tracksStaticUnionMethod(symbols, ct, ms);
+                    this._tc.StartUnionBody(staticUnionMethod || (trackUnionBody && mtpc == 0), !staticUnionMethod);
                     BoundStmt body = this._bindMethodBody(symbols, env, md);
                     // 实例 ctor：注入实例字段初始化器（`int x=1`）到体首（base 调用后、用户体前）。
                     // 此前完全未注入 → 字段停留类型默认值（got 0/null）。仅 ctor-exists 路径；
@@ -231,8 +232,14 @@ public sealed class DeclBinder {
                     // add-static-constructors：静态 ctor = 该类型的**类型初始化器**——
                     // 字段初始化器在前、用户体在后（C# 顺序）。与上面的 per-CU 跳过成对。
                     if (md.IsCtor && ms.IsStatic) { body = this._injectStaticFieldInits(c, ct, env, body); }
-                    this._finishUnionHostBody(ct);
-                    model.AddBody(ctKey + "." + mkey, body);   // GS3：body 键用 mkey（重载时=Name$arity）；arity-mangle 时用 ctKey（Name$N）
+                    string bodyKey = ctKey + "." + mkey;
+                    if (staticUnionMethod) {
+                        if (this._tc.FoundOpenUnion) { model.MarkUnionSpecialization(bodyKey); }
+                        this._tc.StartUnionBody(false);
+                    } else {
+                        this._finishUnionHostBody(ct);
+                    }
+                    model.AddBody(bodyKey, body);
                 }
             } else if (mem is PropertyDecl) {
                 // add-property-getter：计算属性 getter body 绑定 → get_<Name>（镜像 IndexerDecl get，无索引参数）。
@@ -382,6 +389,12 @@ public sealed class DeclBinder {
             // free-function-overloads：体按 RegKey 存（primary=裸名→与旧键相同；重载各份键唯一，避免同名撞体）。
             model.AddBody(md.RegKey, body);
         }
+    }
+
+    private static bool _tracksStaticUnionMethod(SymbolTable symbols, Z42ClassType owner, MethodSymbol method) {
+        return symbols.FirstUnionDeclaration != null && owner.GenericParamCount == 0
+            && !owner.IsPartial && owner.Name().IndexOf('+') < 0 && method.IsStatic && method.TypeParamCount > 0
+            && (method.Visibility == "internal" || method.Visibility == "private");
     }
 
     private void _finishUnionHostBody(Z42ClassType owner) {

@@ -597,6 +597,32 @@ void test_union_free_function_bodies_bound_expanding_recursion() {
 }
 
 [Test]
+void test_static_generic_methods_specialize_union_bodies_across_sources() {
+    string[] sources = new string[]{
+        "namespace Data; union U<T> { Empty, Item(T) } struct Tool { "
+            + "internal static bool Read<T>() { return U<T>.Empty is U.Empty; } }",
+        "namespace Use; using Data; bool Run() => Tool.Read<int>() && Tool.Read<string>();"
+    };
+    string[] files = new string[]{ "data.z42", "use.z42" };
+    CompiledModuleZ[] units = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    foreach (var unit in units) { Assert.Equal(0, unit.ErrorCount); }
+    Assert.True(!units[0].Module.Dump().Contains("fn @Data.Tool.Read$0("));
+    string ir = units[1].Module.Dump();
+    Assert.True(ir.Contains("fn @Data.Tool.Read$0:int("));
+    Assert.True(ir.Contains("fn @Data.Tool.Read$0:string("));
+}
+
+[Test]
+void test_static_generic_union_method_requires_a_concrete_direct_call() {
+    string prefix = "union U<T> { Empty, Item(T) } class Tool { "
+        + "internal static bool Read<T>() { return U<T>.Empty is U.Empty; } } ";
+    var open = IrDump.BuildModuleD(prefix + "bool Run<T>() => Tool.Read<T>();", "open.z42", null, null);
+    Assert.True(open.DiagMsgs()[0].Contains("this union function needs concrete type arguments"));
+    var group = IrDump.BuildModuleD(prefix + "void Run() { () -> bool call = Tool.Read; }", "group.z42", null, null);
+    Assert.True(group.DiagMsgs()[0].Contains("this union function needs concrete type arguments"));
+}
+
+[Test]
 void test_union_host_bodies_and_static_initializers_specialize_across_sources() {
     string[] sources = new string[]{
         "namespace Data; union U<T> { Empty, Code(int), Item(T) } class Slot<T> { "
