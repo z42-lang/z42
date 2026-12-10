@@ -879,7 +879,8 @@ jobs:
       fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix:
         shard: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('[1,2,3]') || fromJSON('[0]') }}
-    runs-on: ubuntu-latest
+    # Playwright `--with-deps` requires Ubuntu 24.04 LTS apt packages; ubuntu-latest (26.04 resolute) can fail apt font deps
+    runs-on: ubuntu-24.04
     permissions:
       actions: read     # setup-z42-sdk 回退（gh run download）
       contents: read
