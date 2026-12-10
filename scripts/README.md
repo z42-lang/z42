@@ -195,6 +195,7 @@ scripts/
     │   ├── dispatch.z42          sdk / runtime / workload 入口、cargo 助手、native/stdlib 拷贝与 source-identity 门
     │   ├── {desktop,ios,ios_dynamic,android,wasm}.z42  各 RID 类别的管道
     │   ├── dev.z42               `package dev-sdk` / `package ci`（只组装已编好的产物）
+    │   ├── editors.z42           发布汇总用的独立编辑器扩展归档
     │   ├── install.z42           组件安装：按 packages.toml 安装产物，将所有者 C 声明聚合为 native 统一头
     │   ├── installer_smoke.z42   `package installer-smoke`：用真实 install-z42.{sh,ps1} 对打包出的 SDK 归档跑离线安装冒烟
     │   ├── layout.z42            包结构门（`_pkgLayoutCheck`）
@@ -207,7 +208,7 @@ scripts/
     │   │   ├── wasm_components.rs    链接发行 .a 的 C-ABI 消费者（no_std，不经 Cargo 依赖）
     │   │   └── wasm_components.mjs   Node 侧加载 wasm 组件并执行探针的驱动脚本
     │   ├── test_workload.z42     **`package workload test`**：打 payload-only 的 test workload（`test` 是 workload 名，不是「测试」）
-    │   ├── release.z42           `--archive`（包目录 → 归档）/ `package release`（desktop 合并 → SHA256SUMS → index → release-notes）
+    │   ├── release.z42           `--archive`（包目录 → 归档）/ `package release`（合并桌面零件、打包扩展、生成校验清单与索引）
     │   └── release_rid.z42       `package release-rid`（单 RID 发布归档编排）、`--stage-dir` 暂存与已打包宿主 SDK/runtime 定位
     ├── flow/               `flow plan / run / graph / check / layout`：按改动文件选择要跑的流程（机制见 flows.md）
     │   ├── command.z42           `flow` 族的命令类

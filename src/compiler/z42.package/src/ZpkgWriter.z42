@@ -33,7 +33,7 @@ public sealed class ZpkgSectionList {
 public static class ZpkgWriterZ {
     // 版本（须与 Rust reader 的 ZPKG_VERSION_* 一致；strict-pin。bump 清单见 docs/internals/src/devinfra/format-bump.md）。
     public static int Major = 0;
-    public static int Minor = 58;   // 清理格式冗余（内嵌 zbc 1.52 删 IMPT/EXPT；MODS 删死 src/src_hash；FILE 删冗余 ns/src_hash）。
+    public static int Minor = 59;   // 内嵌 zbc 1.53，保留每条依赖型参约束。
     // 0.57 紧凑 wire（内嵌 zbc 1.51：FUNC/SIGS/REGT/STRS）。
     // 0.56 内联 union 类型布局：内嵌 zbc 1.50。
     // 0.54   //  fix-interface-overload-dispatch：内嵌 zbc 1.48（TYPE 接口槽表）。outer 布局不变。

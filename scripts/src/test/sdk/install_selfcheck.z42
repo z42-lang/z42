@@ -63,14 +63,14 @@ int _testPackagesInstall() {
     File.WriteAllText(Path.Join(fakeCargoOut, "libunrelated_platform.a"), "must-be-excluded");
     File.WriteAllText(Path.Join(fakeCargoOut, "libz42_repl.dylib"), "fake-repl-cdylib");
 
-    // 一个假包：四种固定 kind 各一个组件（真 kind，假 cargoOut），按 include 顺序装进临时包目录。
+    // 一个假包：按 include 顺序把三种固定组件装进临时包目录。
     string pkgDir = _xtaskWork(root, "install-test-pkg");
     _resetDir(pkgDir);
     _PkgComponent[] comps = new _PkgComponent[]{
         _instComp("z42vm", "cargo-bin", ""), _instComp("native", "cargo-native", ""),
-        _instComp("stdlib", "stdlib-glob", ""), _instComp("editor-assets", "editor-assets", "") };
+        _instComp("stdlib", "stdlib-glob", "") };
     _PackagesConfig cfg = _instConfig("install-test-pkg",
-        new string[]{ "z42vm", "native", "stdlib", "editor-assets" }, comps);
+        new string[]{ "z42vm", "native", "stdlib" }, comps);
     _PkgInstallCtx ctx = new _PkgInstallCtx();
     ctx.CargoOut = fakeCargoOut;
     _gateAssert(_pkgInstallPackage(cfg, root, "install-test-pkg", pkgDir, ctx) == 0, "install ok");
@@ -212,20 +212,6 @@ int _testPackagesInstall() {
         _gateAssert(!f.StartsWith("z42.workload."), "no workload zpkg in shipped libs/ (" + f + ")");
     }
 
-    // editor-assets: 资产从仓库源码树拷到 editors/<target>/；生成器模板不得进包
-    // （*.tpl.json 是 xtask 的输入，出现在用户扩展目录里只会造成困惑）。
-    string edDir = Path.Join(pkgDir, "editors/vscode");
-    _gateAssert(File.ReadAllText(Path.Join(edDir, "LICENSE")) == File.ReadAllText(Path.Join(root, "LICENSE")),
-        "extension uses the repository license");
-    _gateAssert(!Directory.Exists(Path.Join(edDir, "tests")), "host tests excluded");
-    _gateAssert(File.Exists(Path.Join(edDir, "package.json")), "editors/vscode/package.json exists");
-    _gateAssert(File.Exists(Path.Join(edDir, "extension.js")) && File.Exists(Path.Join(edDir, "connection.js")),
-        "VS Code diagnostic client installed");
-    _gateAssert(File.Exists(Path.Join(edDir, "language-configuration.json")),
-        "editors/vscode/language-configuration.json exists");
-    _gateAssert(File.Exists(Path.Join(edDir, "syntaxes/z42.tmLanguage.json")), "editors/vscode grammar exists");
-    _gateAssert(!File.Exists(Path.Join(edDir, "syntaxes/z42.tmLanguage.tpl.json")), "generator template NOT packaged");
-
     // 失败要响亮（不留半个包当成功）：① kind 装不了（apphost-stub 归 desktop workload）；② apphost 组件缺 z42b 上下文。
     string badDir = _xtaskWork(root, "install-test-bad");
     _resetDir(badDir);
@@ -249,6 +235,6 @@ int _testPackagesInstall() {
     Directory.Delete(pkgDir, true);
     Directory.Delete(sdkDir, true);
     Directory.Delete(badDir, true);
-    Console.WriteLine("packages-install: PASS (z42vm+closure/native/stdlib/editor-assets installers + hermetic libs + failure paths)");
+    Console.WriteLine("packages-install: PASS (z42vm+closure/native/stdlib installers + hermetic libs + failure paths)");
     return 0;
 }

@@ -660,7 +660,9 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
                 ConstraintSet cs = env.Symbols.GetConstraints(ckey);
                 int pi = cs.IndexOf(paramName);
                 if (pi >= 0 && cs.Bundles[pi].HasBaseClass) {
-                    return env.Symbols.GetClass(cs.Bundles[pi].BaseClassName);
+                    var bound = cs.Bundles[pi].BaseClassType;
+                    var instance = bound as Z42InstantiatedType;
+                    return instance == null ? bound as Z42ClassType : instance.Def;
                 }
             }
         }

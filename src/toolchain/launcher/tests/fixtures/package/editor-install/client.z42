@@ -1,0 +1,93 @@
+using Std.Archive;
+using Std.Compression;
+using Std.Crypto;
+using Std.Encoding;
+using Std.IO;
+using Std.Net.Sockets;
+using Std.Threading;
+using Std.Toml;
+
+void Verify(bool condition, string message) {
+    if (!condition) { throw new Exception(message); }
+}
+
+byte[] Extension(string text) {
+    return Gzip.Compress(Tar.Write(new TarEntry[] {
+        new TarEntry("package.json", Utf8.GetBytes("{\"publisher\":\"z42\",\"name\":\"z42-lang\"}"), 420),
+        new TarEntry("extension.js", Utf8.GetBytes(text), 420)
+    }));
+}
+
+void Serve(TcpListener server, byte[] index, string archive, byte[] payload) {
+    while (true) {
+        using (var peer = server.AcceptTcpClient()) {
+            peer.SetReadTimeout(5000);
+            Stream stream = peer.GetStream();
+            var reader = new StreamReader(stream);
+            string request = reader.ReadLine();
+            if (request == null) { return; }
+            string header = reader.ReadLine();
+            while (header != null && header.Length > 0) { header = reader.ReadLine(); }
+            byte[] body = new byte[0];
+            string status = "404 Not Found";
+            if (request.StartsWith("GET /release-index.json ")) {
+                status = "200 OK";
+                body = index;
+            } else if (request.StartsWith("GET /" + archive + " ")) {
+                status = "200 OK";
+                body = payload;
+            }
+            byte[] reply = Utf8.GetBytes("HTTP/1.1 " + status + "\r\nContent-Length: "
+                + body.Length.ToString() + "\r\nConnection: close\r\n\r\n");
+            stream.Write(reply, 0, reply.Length);
+            stream.Write(body, 0, body.Length);
+        }
+    }
+}
+
+ProcessResult Install(string exe, string home, string tag, byte[] archive, bool validHash) {
+    string fileName = "z42-editor-test-vscode.tar.gz";
+    string digest = validHash ? Sha256.HashHex(archive) : Sha256.HashHex(new byte[0]);
+    byte[] index = Utf8.GetBytes("{\"tag\":\"" + tag + "\",\"editors\":{\"vscode\":{\"archive\":\""
+        + fileName + "\",\"sha256\":\"" + digest + "\"}}}");
+    using (var server = new TcpListener()) {
+        server.Bind("127.0.0.1", 0);
+        int port = server.LocalPort();
+        var worker = Thread.Start(() => Serve(server, index, fileName, archive));
+        try {
+            return new Process(exe).Arg("install").Arg("vscode").Arg("--base-url")
+                .Arg("http://127.0.0.1:" + port.ToString()).Env("HOME", home).Env("USERPROFILE", home).Run();
+        } finally {
+            using (var stop = new TcpClient()) { stop.Connect("127.0.0.1", port); }
+            worker.Join();
+        }
+    }
+}
+
+void Main() {
+    string[] args = Environment.GetCommandLineArgs();
+    string sdk = args[0];
+    string exe = args[1];
+    string home = args[2];
+    Verify(!Directory.Exists(Path.Join(sdk, "editors")), "editor assets bundled in SDK");
+    var manifest = TomlValue.Parse(File.ReadAllText(Path.Join(sdk, "manifest.toml")));
+    string tag = manifest.Get("package").Get("release-tag").AsString();
+    string dest = Path.Join(home, ".vscode/extensions/z42.z42-lang");
+    string entry = Path.Join(dest, "extension.js");
+    Install(exe, home, tag, Extension("first"), true).EnsureSuccess();
+    Verify(File.ReadAllText(entry) == "first", "first extension was not installed");
+
+    var failed = Install(exe, home, tag, Extension("second"), false);
+    Verify(failed.ExitCode == 1 && failed.Stderr.Contains("checksum mismatch"), "checksum error was not reported");
+    Verify(File.ReadAllText(entry) == "first", "checksum failure changed the installed extension");
+
+    var wrongTag = Install(exe, home, "other", Extension("second"), true);
+    Verify(wrongTag.ExitCode == 1 && wrongTag.Stderr.Contains("does not match SDK release"), "wrong release accepted");
+    Verify(File.ReadAllText(entry) == "first", "release mismatch changed the installed extension");
+
+    File.WriteAllText(Path.Join(dest, "obsolete.js"), "stale");
+    Install(exe, home, tag, Extension("second"), true).EnsureSuccess();
+    Verify(File.ReadAllText(entry) == "second", "extension did not update");
+    Verify(!File.Exists(Path.Join(dest, "obsolete.js")), "old extension files survived update");
+    Console.WriteLine("editor install passed");
+}

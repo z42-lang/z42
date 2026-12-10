@@ -129,14 +129,13 @@ fn verify_allows_std_namespace_reference() {
 }
 
 #[test]
-fn loader_preserves_type_param_constraint() {
-    // L3-G2.5 bare-typeparam: constraint `U: T` stored as type_param_constraint.
+fn loader_preserves_type_param_bounds() {
     let mut cls = simple_class("Container");
     cls.type_params = vec!["T".into(), "U".into()].into_boxed_slice();
     cls.type_param_constraints = vec![
         ConstraintBundle::default(),
         ConstraintBundle {
-            type_param_constraint: Some("T".into()),
+            type_param_refs: vec!["T".into()],
             ..Default::default()
         },
     ].into_boxed_slice();
@@ -146,8 +145,8 @@ fn loader_preserves_type_param_constraint() {
 
     let td = m.type_registry.get("Container").expect("Container in registry");
     assert_eq!(td.type_param_constraints().len(), 2);
-    assert_eq!(td.type_param_constraints()[0].type_param_constraint, None);
-    assert_eq!(td.type_param_constraints()[1].type_param_constraint.as_deref(), Some("T"));
+    assert!(td.type_param_constraints()[0].type_param_refs.is_empty());
+    assert_eq!(td.type_param_constraints()[1].type_param_refs, ["T"]);
 
     // verify pass passes through bare-tp constraints without registry lookup.
     verify_constraints(&m).expect("bare typeparam is local-only, no registry lookup needed");

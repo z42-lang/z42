@@ -21,6 +21,7 @@ pack    = true
 include = ["src/**/*.z42"]
 
 [dependencies]
+"z42.distribution" = { path = "../distribution" }
 "z42c.semantics" = { version = "0.1.0", deploy = "shared" }
 "z42c.symbols"   = { version = "0.1.0", deploy = "shared" }
 "z42c.core"     = { version = "0.1.0", deploy = "shared" }

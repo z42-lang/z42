@@ -1,0 +1,35 @@
+namespace Z42Xtask;
+
+using Std.IO;
+using Std.Json;
+
+string[] _releasedEditors() { return new string[]{ "vscode" }; }
+
+string _editorArchiveName(string label, string target) {
+    return "z42-editor-" + label + "-" + target + ".tar.gz";
+}
+
+// VSIX and the release archive use the same list of runtime assets.
+int _releasePackageEditors(string root, string label, string distDir) {
+    string stage = Directory.CreateTempDir("z42-editors");
+    try {
+        foreach (var editor in _releasedEditors()) {
+            string src = Path.Join(root, "src/toolchain/editors/" + editor);
+            string dest = Path.Join(stage, editor);
+            var files = JsonValue.Parse(File.ReadAllText(Path.Join(src, "package.json"))).Get("files");
+            for (int i = 0; i < files.Length(); i++) {
+                string name = files.At(i).AsString();
+                string to = Path.Join(dest, name);
+                Directory.Create(Path.GetDirectoryName(to));
+                File.Copy(Path.Join(src, name), to);
+            }
+            string archive = _editorArchiveName(label, editor);
+            int rc = _exec(_relTar(dest, Path.Join(distDir, archive)));
+            if (rc != 0) { return rc; }
+            Console.WriteLine("✓ editor " + editor + " → " + archive);
+        }
+        return 0;
+    } finally {
+        Directory.Delete(stage, true);
+    }
+}

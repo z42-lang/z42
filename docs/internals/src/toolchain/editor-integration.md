@@ -1,7 +1,7 @@
 # 编辑器集成、语法诊断与方法导航
 
 > 代码：
-> `src/toolchain/devtools/editors/vscode/`（扩展资产）、`src/toolchain/devtools/src/lsp/transport.z42`、
+> `src/toolchain/editors/vscode/`（扩展资产）、`src/toolchain/devtools/src/lsp/transport.z42`、
 > `src/toolchain/devtools/src/lsp/session.z42`（语言服务器传输与会话）、
 > `scripts/src/setup/vscode.z42`（生成器 + 门禁检查）、
 > `src/compiler/z42c.syntax/src/Lexer.z42`（关键字 SoT）、
@@ -23,7 +23,7 @@ SDK 的语法诊断与方法导航可由一次性 CLI 查询或持续运行的 L
 | Xcode | 优先验证当前缓冲区的一次性 JSON 查询 | 规划从 XcodeKit 编辑器命令取得未保存文本。先在 macOS 验证签名、沙箱下与本机 SDK 的通信及结果呈现，再确定可发布的功能。原生实时诊断和工作区导航分别验收。[Apple XcodeKit](https://developer.apple.com/documentation/xcodekit/creating-a-source-editor-extension) |
 | Chrome（可选） | 浏览器扩展经 Native Messaging 转发一次性 JSON 查询 | 网页内出现具体需求后接入。扩展把用户选中的源码交给单独注册的本机桥接程序，由它调用 `z42d query diagnostics --stdin` 并返回结果。桥接程序只接受扩展 ID 和已定义的查询，封装 Chrome 的消息帧。[Chrome Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) |
 
-各插件位于仓库的 `src/toolchain/devtools/editors/<宿主>/`，分别维护清单、用户设置、SDK 定位、界面映射、宿主测试及发布流程。SDK 只打包已交付的插件产物。插件交付后，统一用 `z42d install <宿主>` 安装当前 SDK 对应的版本。当前 `vscode` 将 SDK 自带资产安装到用户扩展目录，再运行同一命令即可更新。新增目标按真实可安装的产物登记，在干净的宿主环境验证首次安装、重复安装与升级。Visual Studio 使用 VSIX，IntelliJ 使用插件 ZIP，Xcode 使用带扩展的签名应用，Chrome 还需要部署本机桥接并完成浏览器授权。每个目标负责调用宿主支持的安装机制和提示所需的确认。
+各插件位于仓库的 `src/toolchain/editors/<宿主>/`，分别维护清单、用户设置、SDK 定位、界面映射、宿主测试及发布流程。发布汇总为每个已交付的宿主生成独立归档，SDK 用户使用 `z42d install <宿主>` 安装所需扩展。新增目标按真实可安装的产物登记，在干净的宿主环境验证首次安装、重复安装与升级。每个目标负责调用宿主支持的安装机制和提示所需的确认。
 
 不同 IDE 可以使用各自的 LSP 客户端库。它们从 `initialize` 返回的能力表启用功能，处理未保存文档并丢弃过期结果。
 
@@ -97,8 +97,8 @@ syntaxes/z42.tmLanguage.json              ← 生成产物，入库
 
 | 命令 | 谁用 | 做什么 |
 |---|---|---|
-| `z42d install vscode` | **SDK 用户** | 从 `<sdk>/editors/vscode/` 拷到 `~/.vscode/extensions/z42.z42-lang/`（用户级，重复执行即更新） |
-| `xtask setup vscode` | **仓库开发者** | 重新生成 grammar 写回入库路径，然后建 symlink `<repo>/.vscode/extensions/z42.z42-lang` → `src/toolchain/devtools/editors/vscode` |
+| `z42d install vscode` | **SDK 用户** | 按当前 SDK 发版标签下载扩展，安装到 `~/.vscode/extensions/z42.z42-lang/` |
+| `xtask setup vscode` | **仓库开发者** | 重新生成 grammar 写回入库路径，然后建 symlink `<repo>/.vscode/extensions/z42.z42-lang` → `src/toolchain/editors/vscode` |
 | `xtask check vscode-syntax` | 门禁 | **in-process** 调同一个生成函数渲染到内存，与入库文件做字节 diff（分类穷尽校验顺带跑了）；产物缺失 → 提示去跑 install |
 
 **为什么两条安装路而不是一条**：SDK 里没有生成器（`--dump-keywords` 那套是编译器的调试面），
@@ -114,23 +114,20 @@ syntaxes/z42.tmLanguage.json              ← 生成产物，入库
 守的是跨子系统的 SoT 一致性，性质同自举字节不动点。成本≈一次 z42c fork，可忽略。
 CI 的分腿 job 用 `xtask test --skip vscode` 把它挪到别的腿上。
 
-## 4. 资产怎么随 SDK 走
+## 4. 编辑器扩展的发布与安装
 
-`packages.toml` 的 `[component.editor-assets]`（`kind = "editor-assets"`, `dest = "editors/"`）
-在打包时读取 `src/toolchain/devtools/editors/vscode/package.json` 的 `files` 字段，将列出的文件装进 SDK 的 `editors/vscode/`。独立的 VSIX 由官方打包工具读取同一清单生成。两种产物都包含插件许可、高亮和诊断客户端。
+`xtask package release` 读取 `src/toolchain/editors/vscode/package.json` 的 `files`，生成独立归档 `z42-editor-<label>-vscode.tar.gz`。发布索引的 `editors.vscode` 记录归档名称和 SHA-256。独立 VSIX 读取同一份扩展清单。
 
-⚠️ 发行包仅包含扩展运行资产与说明。宿主测试留在客户端的 `tests/`，生成器输入 `*.tpl.json` 留在源码仓库。
-这条由 `xtask package sdk --verify` 里 packages.toml 自检的组件安装一层守着（`generator template NOT packaged`）。
+扩展归档包含运行资产、许可与说明。宿主测试留在客户端的 `tests/`，生成器输入 `*.tpl.json` 留在源码仓库。发行包验证检查独立归档内容和下载后安装行为。
 
-`z42d install` 定位 SDK 根用的是与 launcher 同一套优先级：
-`Z42_HOME` > apphost 注入的 `Z42_PORTABLE_VM` 反推 > `~/.z42`。
+`z42d install` 按 `Z42_HOME`、apphost 注入的 `Z42_PORTABLE_VM`、`~/.z42` 的次序定位 SDK，读取清单中的 `package.release-tag`。下载器校验索引标签和归档摘要。解包通过后，安装器替换用户扩展目录。
 
 ## 5. 开发者那条为什么装在项目目录
 
 symlink 落 `<repo>/.vscode/extensions/z42.z42-lang`（**工作区本地扩展**），不是 `~/.vscode/extensions/`：
 
 - 随仓库走——clone 下来跑一条命令就有高亮，不污染 `~`；
-- symlink 用**相对路径**（`ln -sfn ../../src/toolchain/devtools/editors/vscode`），仓库整体移动不破链；
+- symlink 用**相对路径**（`ln -sfn ../../src/toolchain/editors/vscode`），仓库整体移动不破链；
 - grammar 改动重载窗口即生效（源码目录就是扩展目录，没有拷贝步）；
 - 链接路径已在 `.gitignore`（`.vscode/extensions/z42.z42-lang`）。
 

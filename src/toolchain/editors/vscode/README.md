@@ -1,4 +1,4 @@
-# toolchain/devtools/editors/vscode — VSCode z42 语言扩展
+# toolchain/editors/vscode — VS Code z42 语言扩展
 
 ## 职责
 
@@ -24,13 +24,13 @@ VS Code 扩展提供语法高亮、语言编辑配置、未保存文档的编译
 
 ## 安装与打包
 
-SDK 用户运行 `z42d install vscode`。拿到独立扩展包后，也可以在 VS Code 的扩展菜单选择 **Install from VSIX…**，或在终端运行以下命令。
+SDK 用户联网运行 `z42d install vscode`，下载后重启 VS Code。拿到独立 VSIX 后，也可以在 VS Code 的扩展菜单选择 **Install from VSIX…**，或在终端运行以下命令。
 
 ```sh
 code --install-extension z42-lang-0.3.0.vsix
 ```
 
-实时诊断和方法导航使用 SDK 的 `z42d`。发布维护者在此目录运行以下命令生成通用 VSIX。SDK 打包与 VSIX 共用 `package.json` 的 `files` 清单，各条目都是相对文件路径。
+实时诊断、导航和调试使用 SDK 的 `z42d`。发布维护者在此目录运行以下命令生成通用 VSIX。独立发行归档与 VSIX 共用 `package.json` 的 `files` 清单，各条目都是相对文件路径。
 
 ```sh
 npx --yes --package @vscode/vsce@4.1.1 vsce package --no-dependencies
@@ -58,8 +58,8 @@ xtask check vscode-syntax    # 生成器一致性：关键字分类穷尽 + 入�
 从仓库根目录用已安装的 SDK 和 VS Code 运行扩展宿主测试：
 
 ```sh
-code --extensionDevelopmentPath="$PWD/src/toolchain/devtools/editors/vscode" \
-     --extensionTestsPath="$PWD/src/toolchain/devtools/editors/vscode/tests/diagnostics.js"
+code --extensionDevelopmentPath="$PWD/src/toolchain/editors/vscode" \
+     --extensionTestsPath="$PWD/src/toolchain/editors/vscode/tests/diagnostics.js"
 ```
 
 视觉验收：安装后打开任意 `.z42`（如 `examples/getting-started/hello-world/greet/src/Main.z42` 或 `src/tests/` 下的用例），核对注释/字符串（普通、raw `"""`、插值 `$"{}"`、
