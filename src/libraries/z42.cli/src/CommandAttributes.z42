@@ -8,6 +8,8 @@ namespace Std.Cli;
 public sealed class OptionAttribute : Attribute {
     /// 帮助说明，使用 `Option.Description` 的占位符规则。
     public string Description;
+    /// 带值选项的取值标签，见 `Option.ValueName`。
+    public string ValueName;
     /// long 名；空 = 由字段名转 kebab-case（`NoBuild` → `no-build`）。
     public string Name;
     /// 单字符短名（`-j`）；空 = 无。
@@ -24,8 +26,9 @@ public sealed class OptionAttribute : Attribute {
     /// 全部状态走命名实参：`[Option(description: "...", shortName: "j")]`。
     public OptionAttribute(string description = "", string name = "", string shortName = "",
                            string[] alias = null, string[] choices = null,
-                           bool global = false, bool required = false) {
+                           bool global = false, bool required = false, string valueName = "") {
         this.Description = description;
+        this.ValueName = valueName;
         this.Name = name;
         this.ShortName = shortName;
         this.Alias = alias;
@@ -42,6 +45,8 @@ public sealed class OptionAttribute : Attribute {
 public sealed class ArgumentAttribute : Attribute {
     /// 帮助说明，使用 `Argument.Description` 的占位符规则。
     public string Description;
+    /// 位置参数的取值标签，见 `Argument.ValueName`。
+    public string ValueName;
     /// 帮助里显示的名字；空 = 由字段名转 kebab-case。
     public string Name;
     /// 允许的取值；null = 不限（enum 字段自动注入）。数组逐项检查。
@@ -53,8 +58,9 @@ public sealed class ArgumentAttribute : Attribute {
 
     /// 全部状态走命名实参：`[Argument(description: "...", required: true)]`。
     public ArgumentAttribute(string description = "", string name = "", string[] choices = null,
-                             bool required = false, bool passthrough = false) {
+                             bool required = false, bool passthrough = false, string valueName = "") {
         this.Description = description;
+        this.ValueName = valueName;
         this.Name = name;
         this.Choices = choices;
         this.Required = required;
