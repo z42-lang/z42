@@ -88,14 +88,18 @@ public sealed class ReconPreset {
 
     // == ReadOneModuleTypes：按 MODS 序累积所有 ns 匹配模块的 classes。
     public ZpkgModuleTypes TypesOf(string ns) {
+        return ReconPreset.MergeTypes(this.Types, ns);
+    }
+
+    internal static ZpkgModuleTypes MergeTypes(ZpkgModuleTypes[] types, string ns) {
         IrClassDesc[] acc = new IrClassDesc[8]; int accn = 0;
         int a = 0;
-        while (a < this.Types.Length) {
-            if (this.Types[a].Namespace == ns) {
+        while (a < types.Length) {
+            if (types[a].Namespace == ns) {
                 int c = 0;
-                while (c < this.Types[a].ClassCount) {
+                while (c < types[a].ClassCount) {
                     if (accn == acc.Length) { IrClassDesc[] b = new IrClassDesc[acc.Length * 2]; int k = 0; while (k < accn) { b[k] = acc[k]; k = k + 1; } acc = b; }
-                    acc[accn] = this.Types[a].Classes[c]; accn = accn + 1; c = c + 1;
+                    acc[accn] = types[a].Classes[c]; accn = accn + 1; c = c + 1;
                 }
             }
             a = a + 1;
@@ -105,14 +109,18 @@ public sealed class ReconPreset {
 
     // == ReadOneModuleSigs：按 MODS 序累积所有 ns 匹配模块的函数。
     public ZpkgModuleSigs SigsOf(string ns) {
+        return ReconPreset.MergeSigs(this.Sigs, ns);
+    }
+
+    internal static ZpkgModuleSigs MergeSigs(ZpkgModuleSigs[] sigs, string ns) {
         IrFunction[] acc = new IrFunction[8]; int accn = 0;
         int i = 0;
-        while (i < this.Sigs.Length) {
-            if (this.Sigs[i].Namespace == ns) {
+        while (i < sigs.Length) {
+            if (sigs[i].Namespace == ns) {
                 int f = 0;
-                while (f < this.Sigs[i].FuncCount) {
+                while (f < sigs[i].FuncCount) {
                     if (accn == acc.Length) { IrFunction[] b = new IrFunction[acc.Length * 2]; int k = 0; while (k < accn) { b[k] = acc[k]; k = k + 1; } acc = b; }
-                    acc[accn] = this.Sigs[i].Functions[f]; accn = accn + 1; f = f + 1;
+                    acc[accn] = sigs[i].Functions[f]; accn = accn + 1; f = f + 1;
                 }
             }
             i = i + 1;

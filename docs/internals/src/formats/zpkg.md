@@ -64,7 +64,7 @@ packed 与 indexed 只在"模块体段"不同（`MODS` ↔ `FILE`），其余段
 
 符号表是 VM 惰性加载的精确路由依据：缺一个名字时直接加载定义它的那个包（.NET TypeRef 的 ResolutionScope 同理），见 [VM 架构](../runtime/vm-architecture.md)。命名空间列表留给没有静态引用的名字按前缀兜底。
 
-**记哪些包**（`z42c.pipeline/src/ZpkgDeps.z42`）：本包**实际引用到的符号**来自哪个包，就记哪个包（测试 / bench 目标另加父包）。`using` 本身与未实际引用的 `[dependencies]` 声明均不进入 `DEPS`。
+**记哪些包**（`z42c.pipeline/src/ZpkgDeps.z42`）：记录符号的归属包，以及编译时已合入方法或接口的跨包 `impl` 提供包。测试和 benchmark 目标还记录父包。普通命名空间导入和未使用的清单依赖不会产生条目。
 
 - 引用来源有两路，汇进每个模块的 `UsedDepNs`（`CuCompile.DepRefsOf`），**都不经代码生成**：类型检查期源码里写出的导入类型、枚举、静态成员、自由函数 / 方法组（`SymbolTable.NoteDepUse`），以及绑定树 visitor `DepUseCollector` 补的「接收者类型没写出来」的实例调用（按接收者静态类型的归属包）。代码生成只读不写依赖集：去虚化到**别的包里的基类**方法会让直接 Call 指向依赖集之外的包，故该形状回落 VCall。
 - 归属包取自符号表的来源表：类 / 接口 / enum 查 `ClassPkgAll`（FQN → 包），自由函数查 `FuncOriginAll`。条目编码为 `ns#pkg#sym`（`Symbols.DepRef`；sym 是被引用的类型 / 自由函数全名，成员访问记其所属类型）。编进字符串而不加字段，是因为 `UsedDepNs` 随增量 meta 由 driver 原样搬运。
@@ -105,7 +105,7 @@ first_sig_idx  u32
 zbc_hash       pool idx（散装 zbc 内容 BLAKE3-128 hex，一致性校验）
 ```
 
-`FILE` 只负责索引散装 `.zbc` 文件与切分全局 `SIGS`：不内嵌 zbc 体，也不在主索引硬绑单一命名空间（模块命名空间由各散装 `.zbc` 自身的 `NSPC` 段承载，包级命名空间汇总于顶层 `NSPC`）。装载时按 `src` 定位 `<pkgDir>/<src 去 .z42>.zbc`。
+`FILE` 索引散装 `.zbc` 文件并划分全局 `SIGS`。包级 `NSPC` 汇总命名空间，模块命名空间取自各散装 `.zbc` 的 `NSPC`。编译器按 `src` 定位 `<pkgDir>/<src 去 .z42>.zbc`，读取模块命名空间和 `TYPE`，再按 `FILE` 的模块顺序与 `SIGS` 对齐。
 
 ### IMPL — 跨包 impl 块
 
@@ -198,13 +198,9 @@ target / trait FQ 名按声明方 CU 作用域解析（`FuncImplExtractor._fqOf`
 z42.core `int` 加方法）走 source namespace，生成 `Std.Int32.op_Add`
 而非 `numerics.int.op_Add`，与消费者 VCall 期望的 `func_index` 符号一致；local target 等同 QualifyName。
 
-### VM 端零改动
+### 运行时加载
 
-方法 body 走 z42.numerics 自己的 MODS section，函数符号 `Std.Int32.op_Add`。
-当用户代码 `using z42.numerics`，lazy loader 注册该 zpkg 所有函数到 `func_index`，
-VCall(int_obj, "op_Add") 通过 `primitive_class_name(I64) = "Std.Int32"` + method
-拼出 `Std.Int32.op_Add` → 命中 z42.numerics body。VM decoder 不需要解析 IMPL
-section（基于 tag 查找天然跳过未识别 section）。
+实现方法保存在提供包中，函数符号以目标类型限定。编译器合入实现后把提供包写入 `DEPS`，运行时就能按需找到方法体。`VCall` 按目标类型和方法名解析函数，包加载时也会将 `IMPL` 中的目标类型和接口关系登记给反射查询使用。
 
 ### 兼容性
 

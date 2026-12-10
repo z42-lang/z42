@@ -1,6 +1,5 @@
-// packed `.zpkg` 读取器子集（port-z42c-import CI-1）。镜像 C# ZpkgReader 的消费侧所需面：
-// META（名/版本/entry/kind）/ NSPC / SIGS（签名条目 → IrFunction stub）/ TSIG（→ ExportedModuleZ）。
-// **不解码 FUNC 体**（DependencyIndex 只需签名——C# survey 实证）；indexed 模式/DBUG/REGT 不读。
+// 编译器侧 `.zpkg` 元数据读取器。packed 从 MODS 读取模块元数据，indexed 从散装 .zbc 读取 NSPC/TYPE。
+// 只导入声明和签名，不解码 FUNC 体。
 namespace Z42.Package;
 
 using Std.IO;
@@ -194,14 +193,19 @@ public static class ZpkgReader {
         return r;
     }
 
-    // SIGS + MODS/FILE 头 → 每模块 (ns, IrFunction 签名 stub 列表)。
-    // SIGS 条目布局 = zbc WriteSigEntries（名/арity/retTag/retIdx/exec/static/paramTypes/tp 块/attr 块）。
-    // packed：MODS 只读头（ns/src/hash/fnCount/firstSigIdx）+ 按 len 跳过四个体；
-    // indexed：FILE 条目（同五字段 + zbcHash u32，无体）——配对逻辑同构。
+    // 仅有主文件时也能读取 SIGS，indexed 的 Namespace 留空。
     public static ZpkgModuleSigs[] ReadModuleSigs(ZpkgInfo z) {
+        return ZpkgReader.ReadModuleSigs(z, null);
+    }
+
+    // indexed 的 FILE 与 ReadModuleTypes 按模块位置对齐，命名空间取自对应 .zbc 的 NSPC。
+    public static ZpkgModuleSigs[] ReadModuleSigs(ZpkgInfo z, ZpkgModuleTypes[] indexedTypes) {
         ZpkgSection sig = z.Section("SIGS");
         ZpkgSection mods = z.Packed ? z.Section("MODS") : z.Section("FILE");
         if (sig == null || mods == null) { return new ZpkgModuleSigs[0]; }
+        var m = new ZpkgCursor(z.Data, mods.Offset);
+        int modCount = m.U32();
+        bool hasIndexedTypes = indexedTypes != null && indexedTypes.Length == modCount;
         // 全量 SIGS 平铺
         var c = new ZpkgCursor(z.Data, sig.Offset);
         int total = c.U32();
@@ -213,18 +217,12 @@ public static class ZpkgReader {
             all[i] = SigsCodec.ToFunction(SigsCodec.ReadEntry(c, z.Pool), new IrBlock[0], 0, 0);
             i = i + 1;
         }
-        // MODS/FILE 头切分（zpkg 0.58：MODS 删 src/src_hash；FILE 删 ns/src_hash，ns 由散装 .zbc 自身 NSPC 承载）
-        var m = new ZpkgCursor(z.Data, mods.Offset);
-        int modCount = m.U32();
+        // MODS/FILE 按 firstSig 和 fnCount 切分。
         ZpkgModuleSigs[] r = new ZpkgModuleSigs[modCount];
         i = 0;
         while (i < modCount) {
-            string ns = "";
-            if (z.Packed) {
-                ns = z.Pool[m.U32()];
-            } else {
-                m.U32();                        // FILE：srcRel（ReadModuleSigs 不需要）
-            }
+            int nsOrPath = m.U32();
+            string ns = z.Packed ? z.Pool[nsOrPath] : (hasIndexedTypes ? indexedTypes[i].Namespace : "");
             int fnCount = m.U16();
             int firstSig = m.U32();
             if (z.Packed) {
@@ -248,8 +246,7 @@ public static class ZpkgReader {
 
     // MODS/FILE → 每模块 TYPE 段体解析（reconcile P2 / drop-tsig-expt P3）。
     // packed：MODS 记录第二个 len+体是 TYPE 字节（与 zbc TYPE 段同构）→ ZbcReader.ReadTypeAt。
-    // indexed（drop-tsig-expt）：TYPE 在散装 zbc → 经 FILE 目录 + pkgDir 逐个 load 完整 zbc
-    // （各自含局部池）→ ZbcReader.Read → 取 Classes 与模块自身 NSPC。pkgDir="" 时 indexed 返空（无路径上下文）。
+    // indexed：按 FILE 目录读取散装 zbc 的 NSPC/TYPE。pkgDir 为空时无法定位散装文件。
     public static ZpkgModuleTypes[] ReadModuleTypes(ZpkgInfo z, string pkgDir) {
         if (!z.Packed) { return ZpkgReader._readIndexedTypes(z, pkgDir); }
         ZpkgSection mods = z.Section("MODS");
@@ -287,22 +284,10 @@ public static class ZpkgReader {
     // 合并所有匹配 ns 的模块**（按 MODS 顺序累积 classes），否则漏掉同 ns 其他文件的类/方法（DiagnosticBag
     // bug）。产出 == `ReadModuleTypes(z)` 中所有 ns 模块的 classes 合并（同 ReadTypeAt、同 MODS 序）→ byte-identical。
     public static ZpkgModuleTypes ReadOneModuleTypes(ZpkgInfo z, string pkgDir, string targetNs) {
-        IrClassDesc[] acc = new IrClassDesc[8]; int accn = 0;
         if (!z.Packed) {
-            ZpkgModuleTypes[] all = ZpkgReader._readIndexedTypes(z, pkgDir);
-            int a = 0;
-            while (a < all.Length) {
-                if (all[a].Namespace == targetNs) {
-                    int c = 0;
-                    while (c < all[a].ClassCount) {
-                        if (accn == acc.Length) { IrClassDesc[] b = new IrClassDesc[acc.Length * 2]; int k = 0; while (k < accn) { b[k] = acc[k]; k = k + 1; } acc = b; }
-                        acc[accn] = all[a].Classes[c]; accn = accn + 1; c = c + 1;
-                    }
-                }
-                a = a + 1;
-            }
-            return new ZpkgModuleTypes(targetNs, acc, accn);
+            return ReconPreset.MergeTypes(ZpkgReader._readIndexedTypes(z, pkgDir), targetNs);
         }
+        IrClassDesc[] acc = new IrClassDesc[8]; int accn = 0;
         ZpkgSection mods = z.Section("MODS");
         if (mods == null) { return new ZpkgModuleTypes(targetNs, acc, 0); }
         var m = new ZpkgCursor(z.Data, mods.Offset);
@@ -330,27 +315,9 @@ public static class ZpkgReader {
         return new ZpkgModuleTypes(targetNs, acc, accn);
     }
 
-    // repl-per-symbol-reconcile（T2 Phase 1）：只读 `targetNs` 的 SIGS——**合并同 ns 的所有模块**函数（按
-    // ReadModuleSigs 的 MODS/FILE 序），与 ReadOneModuleTypes 的 classes 合并平行对齐。
-    // indexed 模式 FILE 不再硬绑单一 ns（Namespace == ""），按函数 FQN 前缀 `<targetNs>.` 精确匹配。
+    // packed 惰性路径：按 MODS 序合并同一命名空间的签名。
     public static ZpkgModuleSigs ReadOneModuleSigs(ZpkgInfo z, string targetNs) {
-        ZpkgModuleSigs[] all = ZpkgReader.ReadModuleSigs(z);
-        IrFunction[] acc = new IrFunction[8]; int accn = 0;
-        string prefix = targetNs + ".";
-        int i = 0;
-        while (i < all.Length) {
-            bool matchAll = z.Packed ? (all[i].Namespace == targetNs) : false;
-            int j = 0;
-            while (j < all[i].FuncCount) {
-                if (matchAll || (!z.Packed && all[i].Functions[j].Name.StartsWith(prefix))) {
-                    if (accn == acc.Length) { IrFunction[] b = new IrFunction[acc.Length * 2]; int k = 0; while (k < accn) { b[k] = acc[k]; k = k + 1; } acc = b; }
-                    acc[accn] = all[i].Functions[j]; accn = accn + 1;
-                }
-                j = j + 1;
-            }
-            i = i + 1;
-        }
-        return new ZpkgModuleSigs(targetNs, acc, accn);
+        return ReconPreset.MergeSigs(ZpkgReader.ReadModuleSigs(z), targetNs);
     }
 
     // indexed 主文件的 FILE 目录 → 每个散装 zbc 相对主文件所在目录的路径（`<src_rel 去 .z42>.zbc`，
@@ -375,30 +342,16 @@ public static class ZpkgReader {
         return r;
     }
 
-    // indexed 散装 TYPE 读取（drop-tsig-expt P3）：FILE 目录每条 src_rel → 散装 zbc 路径
-    // `<pkgDir>/<src_rel 去 .z42>.zbc`（镜像 Rust load_zpkg_indexed）→ ZbcReader.Read → 取 Classes 与 .zbc 自身 NSPC。
     private static ZpkgModuleTypes[] _readIndexedTypes(ZpkgInfo z, string pkgDir) {
-        ZpkgSection file = z.Section("FILE");
-        if (file == null || pkgDir == "") { return new ZpkgModuleTypes[0]; }
-        var m = new ZpkgCursor(z.Data, file.Offset);
-        int modCount = m.U32();
-        ZpkgModuleTypes[] r = new ZpkgModuleTypes[modCount];
-        int i = 0;
-        while (i < modCount) {
-            string srcRel = z.Pool[m.U32()];    // 项目相对源路径（.z42, fwd-slash）
-            m.U16();                            // fnCount
-            m.U32();                            // firstSig
-            m.U32();                            // zbcHash idx
-            string stem = srcRel;
-            if (stem.EndsWith(".z42")) { stem = stem.Substring(0, stem.Length - 4); }
-            string zbcPath = Path.Join(pkgDir, stem + ".zbc");
-            IrClassDesc[] classes = new IrClassDesc[0];
+        if (pkgDir == "") { return new ZpkgModuleTypes[0]; }
+        string[] paths = ZpkgReader.ReadIndexedZbcRels(z);
+        ZpkgModuleTypes[] r = new ZpkgModuleTypes[paths.Length];
+        for (int i = 0; i < paths.Length; i = i + 1) {
+            string zbcPath = Path.Join(pkgDir, paths[i]);
             if (File.Exists(zbcPath)) {
-                IrModule mod = ZbcReader.Read(File.ReadAllBytes(zbcPath));
-                if (mod != null) { r[i] = new ZpkgModuleTypes(mod.Name, mod.Classes, mod.ClassCount); i = i + 1; continue; }
+                r[i] = ZbcReader.ReadModuleTypes(File.ReadAllBytes(zbcPath));
             }
-            r[i] = new ZpkgModuleTypes("", classes, classes.Length);
-            i = i + 1;
+            if (r[i] == null) { r[i] = new ZpkgModuleTypes("", new IrClassDesc[0], 0); }
         }
         return r;
     }

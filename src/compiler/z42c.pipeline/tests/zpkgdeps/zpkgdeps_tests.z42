@@ -14,7 +14,10 @@ using Std.Harness;
 
 ZpkgFileZ zdCompile(string src) {
     string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
-    string[] dirs = libs.Split(":");
+    return zdCompileIn(src, new string[] { libs }, "demo.zd", new string[0]);
+}
+
+ZpkgFileZ zdCompileIn(string src, string[] dirs, string name, string[] deps) {
     string[] texts = new string[1]; texts[0] = src;
     string[] files = new string[1]; files[0] = "a.z42";
     string[] hashes = new string[1]; hashes[0] = "DEADBEEF";
@@ -22,11 +25,11 @@ ZpkgFileZ zdCompile(string src) {
     cin.Texts = texts; cin.Files = files; cin.SrcHashes = hashes; cin.SrcCount = 1;
     cin.Cus = IrDump.ParseAll(texts, files, 1);
     cin.CachedMods = null; cin.CachedMetas = null;
-    cin.Name = "demo.zd"; cin.Version = "0.1.0"; cin.Kind = "lib";
+    cin.Name = name; cin.Version = "0.1.0"; cin.Kind = "lib";
     cin.HasEntry = false; cin.Entry = "";
     cin.IsRelease = false;
     cin.LibsDirs = dirs; cin.LibsDirsN = dirs.Length;
-    cin.DeclaredDeps = new string[0]; cin.DepCount = 0;
+    cin.DeclaredDeps = deps; cin.DepCount = deps.Length;
     CompileArtifacts art = PackageCompile.Compile(cin);
     Assert.Equal(0, art.ErrorCount);
     return art.Z;
@@ -78,23 +81,35 @@ void test_unused_using_is_not_a_dependency() {
 void test_unused_declared_dep_is_not_written_to_deps() {
     if (!zdHasLibs()) { return; }
     string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
-    string[] dirs = libs.Split(":");
-    string[] texts = new string[] { "namespace Demo;\npublic static class A {\n    public static int F() { return 1; }\n}\n" };
-    string[] files = new string[] { "a.z42" };
-    string[] hashes = new string[] { "DEADBEEF" };
-    CompileInputs cin = new CompileInputs();
-    cin.Texts = texts; cin.Files = files; cin.SrcHashes = hashes; cin.SrcCount = 1;
-    cin.Cus = IrDump.ParseAll(texts, files, 1);
-    cin.CachedMods = null; cin.CachedMetas = null;
-    cin.Name = "demo.zd"; cin.Version = "0.1.0"; cin.Kind = "lib";
-    cin.HasEntry = false; cin.Entry = "";
-    cin.IsRelease = false;
-    cin.LibsDirs = dirs; cin.LibsDirsN = dirs.Length;
-    cin.DeclaredDeps = new string[] { "z42.regex", "z42.json" }; cin.DepCount = 2;
-    CompileArtifacts art = PackageCompile.Compile(cin);
-    Assert.Equal(0, art.ErrorCount);
-    Assert.Equal(false, zdHas(art.Z, "z42.regex.zpkg"));
-    Assert.Equal(false, zdHas(art.Z, "z42.json.zpkg"));
+    var z = zdCompileIn("namespace Demo; public int F() { return 1; }", new string[] { libs },
+                        "demo.zd", new string[] { "z42.regex", "z42.json" });
+    Assert.False(zdHas(z, "z42.regex.zpkg"));
+    Assert.False(zdHas(z, "z42.json.zpkg"));
+}
+
+[Test]
+void test_only_applied_cross_package_impl_becomes_a_dependency() {
+    if (!zdHasLibs()) { return; }
+    string dir = File.CreateTempDir("z42-impl-deps");
+    try {
+        string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+        string[] dirs = new string[] { libs, dir };
+        var target = zdCompileIn("namespace Demo.Target; public class C {} public interface I { int Value(); }",
+                                 dirs, "demo.target", new string[0]);
+        File.WriteAllBytes(Path.Join(dir, "demo.target.zpkg"), ZpkgWriterZ.WritePacked(target, false).ToBytes());
+        var ext = zdCompileIn("namespace Demo.Extension; using Demo.Target; impl I for C { public int Value() { return 1; } }",
+                              dirs, "demo.extension", new string[] { "demo.target" });
+        File.WriteAllBytes(Path.Join(dir, "demo.extension.zpkg"), ZpkgWriterZ.WritePacked(ext, false).ToBytes());
+        string[] declared = new string[] { "demo.target", "demo.extension" };
+        var inactive = zdCompileIn("namespace Demo.App; using Demo.Target; public C Make() { return new C(); }",
+                                   dirs, "demo.app", declared);
+        var active = zdCompileIn("namespace Demo.App; using Demo.Target; using Demo.Extension; public int F(C c) { return c.Value(); }",
+                                 dirs, "demo.app", declared);
+        Assert.False(zdHas(inactive, "demo.extension.zpkg"));
+        Assert.True(zdHas(active, "demo.extension.zpkg"));
+    } finally {
+        Directory.Delete(dir, true);
+    }
 }
 
 // 真用到另一个包的类型 ⇒ 记它（归属来自来源表，不是按 ns 猜）。
@@ -114,7 +129,7 @@ void test_type_from_other_package_is_recorded() {
 void test_unwritten_receiver_type_is_recorded() {
     if (!zdHasLibs()) { return; }
     string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
-    string[] dirs = libs.Split(":");
+    string[] dirs = new string[] { libs };
     string[] texts = new string[1];
     texts[0] = "namespace Demo;\nusing Std.Yaml;\nusing Std.Time;\npublic static class A {\n    public static string F(YamlValue v) { return v.AsTimestamp().ToIso8601(); }\n}\n";
     string[] files = new string[1]; files[0] = "a.z42";

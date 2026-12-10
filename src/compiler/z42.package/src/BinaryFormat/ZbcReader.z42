@@ -1,7 +1,7 @@
 // fullMode .zbc → IrModule 读取器（add-file-level-incremental D5；对照 git 历史 C#
 // ZbcReader.cs 移植，覆盖 z42 ZbcWriter 实际发射面）。消费方 = 增量编译 cached 文件重建。
 // 严格 strict-pin：major/minor 与 writer 不符 → null（调用方按坏 cache 降级 fresh）。
-// IMPT/EXPT 不解码（writer 从函数集重推导）；FRCS/BLID z42 writer 不发射，目录驱动天然跳过。
+// FRCS/BLID z42 writer 不发射，目录驱动天然跳过。
 // 占位块 label + C#-style 模块池重建（ConstStr 首现序）——真实 label / 池原序
 // 是 writer 残留，由集成层持 cache meta 回填（design D5a）。
 namespace Z42.IR.BinaryFormat;
@@ -50,16 +50,8 @@ public static class ZbcReader {
     // 顶层：zbc 字节 → IrModule；任何不符（magic/pin/未知 opcode/截断）→ null。
     [Suppress("style.fnLinesHard", "69 body lines；拆分见 code-organization.md")]
     public static IrModule Read(byte[] data) {
-        if (data.Length < 16) { return null; }
-        if ((int)data[0] != 90 || (int)data[1] != 66 || (int)data[2] != 67 || (int)data[3] != 0) { return null; }   // "ZBC\0"
-        ZpkgCursor h = new ZpkgCursor(data, 4);
-        int major = h.U16();
-        int minor = h.U16();
-        int flags = h.U16();
-        int secCount = h.U16();
-        if (major != ZbcVersion.Major || minor != ZbcVersion.Minor) { return null; }
-        if (secCount == 0) { return null; }   // z42 writer 恒写目录
-        ZpkgSection[] dir = SectionDir.Read(data, secCount);
+        ZpkgSection[] dir = ZbcReader._readDirectory(data);
+        if (dir == null) { return null; }
 
         string nspc = ZbcReader._readNspc(data, dir);
         string[] pool = ZbcReader._readStrs(data, dir);
@@ -132,6 +124,27 @@ public static class ZbcReader {
     }
 
     // ── 目录与基础段 ────────────────────────────────────────────────────────────
+
+    private static ZpkgSection[] _readDirectory(byte[] data) {
+        if (data.Length < 16) { return null; }
+        if ((int)data[0] != 90 || (int)data[1] != 66 || (int)data[2] != 67 || (int)data[3] != 0) { return null; }
+        ZpkgCursor h = new ZpkgCursor(data, 4);
+        int major = h.U16();
+        int minor = h.U16();
+        h.U16();                             // flags
+        int secCount = h.U16();
+        if (major != ZbcVersion.Major || minor != ZbcVersion.Minor || secCount == 0) { return null; }
+        return SectionDir.Read(data, secCount);
+    }
+
+    internal static ZpkgModuleTypes ReadModuleTypes(byte[] data) {
+        ZpkgSection[] dir = ZbcReader._readDirectory(data);
+        if (dir == null) { return null; }
+        string[] pool = ZbcReader._readStrs(data, dir);
+        if (pool == null) { return null; }
+        IrClassDesc[] classes = ZbcReader._readType(data, dir, pool);
+        return new ZpkgModuleTypes(ZbcReader._readNspc(data, dir), classes, classes.Length);
+    }
 
     private static string _readNspc(byte[] data, ZpkgSection[] dir) {
         ZpkgSection s = SectionDir.Find(dir, "NSPC");

@@ -32,7 +32,8 @@ public static class TsigReconcile {
         ReconWorldPkg[] wp = new ReconWorldPkg[wc];
         int wi = 0;
         while (wi < wc) {
-            wp[wi] = new ReconWorldPkg(ZpkgReader.ReadModuleTypes(world[wi], worldDirs[wi]), ZpkgReader.ReadModuleSigs(world[wi]));
+            var types = ZpkgReader.ReadModuleTypes(world[wi], worldDirs[wi]);
+            wp[wi] = new ReconWorldPkg(types, ZpkgReader.ReadModuleSigs(world[wi], types));
             wi = wi + 1;
         }
         return wp;
@@ -47,7 +48,8 @@ public static class TsigReconcile {
 
     // 从 TYPE/SIGS/IMPL 重建 z 的 ExportedModuleZ[]（world = 惰性跨包类型世界，见 LazyReconWorld）。
     public static ExportedModuleZ[] Rebuild(ZpkgInfo z, string zDir, LazyReconWorld world) {
-        return TsigReconcile.Rebuild(z, zDir, world, ZpkgReader.ReadModuleTypes(z, zDir), ZpkgReader.ReadModuleSigs(z));
+        var types = ZpkgReader.ReadModuleTypes(z, zDir);
+        return TsigReconcile.Rebuild(z, zDir, world, types, ZpkgReader.ReadModuleSigs(z, types));
     }
     // perf-tsig-reconcile-index：调用方已解析整包 TYPE/SIGS（DepScan 与 DepIndex / world 预设共用一份）。
     public static ExportedModuleZ[] Rebuild(ZpkgInfo z, string zDir, LazyReconWorld world,

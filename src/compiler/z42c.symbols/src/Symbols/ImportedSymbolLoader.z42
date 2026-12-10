@@ -5,6 +5,7 @@
 // 延后：Phase3 impl 合并 / 接口·委托·枚举 / 泛型实例化串解析 / E0601 冲突诊断。
 namespace Z42.Symbols;
 
+using Std.Collections;
 using Z42.IR;
 using Z42.Package;   // IParallelTask
 using Z42.Core;   // Span（导入接口的父接口形态包成 ResolvedTypeExpr 时要）
@@ -56,6 +57,7 @@ public sealed class ImportedSymbols {
     public StrMap Constraints;
     public StrMap ImplOrigins;
     public DiagnosticBag ImplDiagnostics;
+    public List<string> AppliedImplPackages;
     // fix-crosspkg-ns-reachability：依赖契约三件套的**搬运载体**。放在这里而不是给
     // `BuildPackageCus` 加参：本类已经是「跨包信息进符号表」的唯一通道（ClassPkgAll 就走这条），
     // 而改签名要动十几个调用点。由 `SymbolCollector._mergeImports` 并进 SymbolTable。
@@ -66,6 +68,7 @@ public sealed class ImportedSymbols {
         this.Constraints = new StrMap();
         this.ImplOrigins = new StrMap();
         this.ImplDiagnostics = new DiagnosticBag();
+        this.AppliedImplPackages = new List<string>();
         this.FunctionsByFqn = new StrMap();
         this.ClassNsAll = new StrMap();
         this.IfaceNsAll = new StrMap();   // enforce-fqn-name-identity 阶段 2
@@ -225,7 +228,9 @@ public static partial class ImportedSymbolLoader {
                 while (c < em.ImplCount) {
                     ExportedImplZ entry = em.Impls[c];
                     ImportedSymbolLoader._noteImpl(r, entry, pkgNames[i]);
-                    if (tier0[i]) { ImportedSymbolLoader._mergeImpl(r, entry); }
+                    if (tier0[i] && ImportedSymbolLoader._mergeImpl(r, entry) && !r.AppliedImplPackages.Contains(pkgNames[i])) {
+                        r.AppliedImplPackages.Add(pkgNames[i]);
+                    }
                     c = c + 1;
                 }
             }
@@ -283,16 +288,16 @@ public static partial class ImportedSymbolLoader {
     }
 
     // 单条 impl 合并到 imported target class（镜像 C# MergeImpls 内层）。
-    private static void _mergeImpl(ImportedSymbols r, ExportedImplZ im) {
+    private static bool _mergeImpl(ImportedSymbols r, ExportedImplZ im) {
         string targetShort = ImportedSymbolLoader._shortName(im.TargetFq);
-        if (targetShort == "") { return; }
+        if (targetShort == "") { return false; }
         // A5b-2c：target / trait 都按 IMPL 段里的 **FQ** 走 —— 剥成短名后，trait 进了 `InterfaceNames` 也只能靠
         // 已删的裸名回落归一（根表上 `IGreet` 查不到 `Demo.Target.IGreet`），`Implements` 便与它失配。
         // target 不在 FQN 视图 = 不在 import 集 → 跳过（不再剥短名去撞别的 ns 的同名类；fqn-tables 3b：全量 GREEN 0 命中）。
         Z42ClassType ct = r.ClassesByFqn.Get(im.TargetFq) as Z42ClassType;
-        if (ct == null) { return; }
+        if (ct == null) { return false; }
         string traitShort = ImportedSymbolLoader._shortName(im.TraitFq);
-        if (traitShort == "") { return; }
+        if (traitShort == "") { return false; }
         string traitName = ImportedSymbolLoader._fqTrimTypeArgs(im.TraitFq);
         // 注：不校验 r.Interfaces.ContainsKey(traitShort)——z42c 不 import 接口进表（会破坏
         // stdlib byte-identical），且 impl 块由生产端（greeter 编译期）已校验 trait 合法性。
@@ -301,6 +306,7 @@ public static partial class ImportedSymbolLoader {
         bool open = contract != null && contract.TypeParamCount == 0 && ct.GenericParamCount > 0
             && im.TypeArgCount == ct.GenericParamCount;
         string[] classParams = open ? im.TypeArgs : new string[0];
+        bool addedMethod = false;
         int m = 0;
         while (m < im.MethodCount) {
             ExportedMethodZ me = im.Methods[m];
@@ -323,6 +329,7 @@ public static partial class ImportedSymbolLoader {
                 sym.TypeParamNames = ImportedSymbolLoader._tpNames(me.TypeParams);   // fix-explicit-type-arg-not-substituted
                 sym.TypeParamConstraints = ImportedSymbolLoader._methodConstraints(r, sym, me.TypeParamConstraints, etps);
                 ct.Methods.Put(me.Name, sym);
+                addedMethod = true;
                 if (!me.IsStatic) { ct.AddOwnMethod(me.Name, me.IsVirtual, me.IsAbstract); }
             }
             m = m + 1;
@@ -336,6 +343,7 @@ public static partial class ImportedSymbolLoader {
         int ix = 0;
         while (ix < ct.InterfaceCount) { string inm = ct.InterfaceNames[ix]; if (inm == traitName || inm == traitShort) { seen = true; } ix = ix + 1; }
         if (!seen) { ct.AddInterfaceName(traitName); }
+        return addedMethod || !seen;
     }
 
     // FQ "Demo.Target.Robot" → 短名 "Robot"（无点 → 原串）。镜像 C# SplitFqName 取 ShortName。
