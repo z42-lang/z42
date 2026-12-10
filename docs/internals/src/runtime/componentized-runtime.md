@@ -191,7 +191,7 @@ LOH 覆盖、native 扩展加载、固定地址登记和 TLAB/SATB 顺序保持�
 
 profiler 的算法与线程位于 z42-profiler，diagnostics 只持有中立契约和按需 provider。关闭采样时不实例化 Sampler；开启时在托管执行前加载并检查身份，堆分析在首次请求时加载。组件装配校验 Core 身份并保留代码，再调用附着回调。profiler 通过 `components::bridge::install_profiler_backend` 登记后端，采样状态由 diagnostics 持有。每 VM 的 provider 先于其组件代码租约释放，租约不反向持有 Core。
 
-启用 `debugger-hooks` 的 Rust 宿主通过 `LoadedProgram::prepare_debugger` 显式请求调试。Core 校验组件及 Core 身份，保留组件代码后装配。解释器只在已装配调试会话的 VM 使用带停点的执行循环。调试器发布包、工具链集成和 AOT 执行支持需各自验证。
+启用 `debugger-hooks` 的 Rust 宿主通过 `LoadedProgram::prepare_debugger` 显式请求调试。Core 验证组件 ABI 并保留组件代码后装配。解释器只在已装配调试会话的 VM 使用带停点的执行循环。桌面 SDK 的专用调试 Core 和组件安装在 `programs/z42d/debug-native/`，由 `z42d dbg --dap` 选用。发行验证通过 SDK 入口运行断点、单步、输出和断开夹具。
 
 ## Deferred
 

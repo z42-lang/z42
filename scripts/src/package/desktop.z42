@@ -48,6 +48,12 @@ int _packageDesktop(string root, string pkgDir, string rid, string version, stri
     Console.WriteLine("[2/5] z42vm + libz42 + z42-compression (cargo " + cargoTarget + ", " + profile + ")");
     c = _pkgBuildRuntime(rid, profile); if (c != 0) { return c; }
     string cargoOut = _componentCargoOut(root, profile);
+    string debuggerBuild = _rtTargetDir(root, "debugger");
+    Process debugger = _componentAliasProc(root, "z42-desktop-debugger")
+        .Arg("--target-dir").Arg(debuggerBuild).Arg("--profile").Arg(_componentCargoProfile(root, profile));
+    if (cargoTarget.Length != 0) { debugger.Arg("--target").Arg(cargoTarget); }
+    c = _execIn(debugger, Path.Join(root, "src/runtime")); if (c != 0) { return c; }
+    string debuggerOut = cargoTarget.Length == 0 ? debuggerBuild : Path.Join(debuggerBuild, cargoTarget);
 
     // [2c/5] build the toolchain zpkgs (workloads / launcher / z42b / devtools / interactive) + the apphost stub.
     // Only builds; the 5 apphost components are published straight into pkgDir at [install].
@@ -59,6 +65,7 @@ int _packageDesktop(string root, string pkgDir, string rid, string version, stri
     bool isWin = rid.StartsWith("windows-");
     _PkgInstallCtx ictx = new _PkgInstallCtx();
     ictx.CargoOut    = cargoOut;
+    ictx.DebuggerOut = Path.Join(debuggerOut, _componentDirName(root, profile));
     ictx.Z42bZpkg    = _toolchainZpkg(root, _z42bToml());   // z42b publishes itself deploy-only (`--no-build`)
     // 解析面在此刻取：[2c/5] 已把 workload ×4 / launcher / z42b / z42d / z42i 全建完，快照这时才完整。
     ictx.Libs        = _toolchainCompileLibs(root);

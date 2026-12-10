@@ -21,9 +21,17 @@ impl VmFrame {
     /// `func` + `pc` here. Strips the raw pointers — snapshots are not
     /// GC-root-scanner targets.
     pub fn snapshot(&self) -> FrameSnapshot {
-        let (func_name, file) = self.func().frame_name_file();
-        let (line, column) = self.line_col();
-        FrameSnapshot { func_name, file, line, column, offset: self.pc.get() }
+        let function = self.func();
+        let (func_name, fallback_file) = function.frame_name_file();
+        let offset = self.pc.get();
+        let mapped = (offset != super::frames::PC_UNSET).then(|| {
+            crate::zpkg::debug::resolve_line_entry(function.line_table(), offset >> 16, offset & 0xffff)
+        }).flatten();
+        let (file, line, column) = match mapped {
+            Some(entry) => (entry.file.as_deref().map_or(fallback_file, std::sync::Arc::from), entry.line, entry.column),
+            None => (fallback_file, 0, 0),
+        };
+        FrameSnapshot { func_name, file, line, column, offset }
     }
 }
 

@@ -1,0 +1,25 @@
+namespace Z42Devtools;
+
+using Std.IO;
+
+internal static class DebugCommand {
+    public static int Run(bool dap) {
+        if (!dap) {
+            ConsoleError.WriteLine("z42d dbg: select --dap for a stdio debug adapter");
+            return 2;
+        }
+        string root = EditorInstall.SdkRoot();
+        string debugDir = Path.Join(root, "programs/z42d/debug-native");
+        string vm = Path.Join(root, Platform.IsWindows() ? "bin/z42vm.exe" : "bin/z42vm");
+        string extension = Platform.IsWindows() ? ".dll" : (Platform.IsMacOS() ? ".dylib" : ".so");
+        string prefix = Platform.IsWindows() ? "" : "lib";
+        string core = Path.Join(debugDir, prefix + "z42" + extension);
+        string component = Path.Join(debugDir, prefix + "z42_debugger" + extension);
+        if (!File.Exists(vm) || !File.Exists(core) || !File.Exists(component)) {
+            ConsoleError.WriteLine("z42d dbg: desktop SDK debug host is missing from " + debugDir);
+            return 1;
+        }
+        return new Process(vm).Arg("--debug-adapter").Env("Z42_RUNTIME_LIBRARY", core)
+            .Stdin(Stdio.Inherit()).Stdout(Stdio.Inherit()).Stderr(Stdio.Inherit()).Run().ExitCode;
+    }
+}

@@ -1,7 +1,7 @@
 {
   "name": "z42-lang",
   "displayName": "z42 Language",
-  "description": "Language support for z42 with diagnostics, method definitions and references",
+  "description": "Language support for z42 with diagnostics, navigation and debugging",
   "version": "0.3.0",
   "publisher": "z42",
   "license": "MIT",
@@ -22,11 +22,11 @@
   "engines": { "vscode": "^1.75.0" },
   "categories": ["Programming Languages"],
   "main": "./extension.js",
-  "activationEvents": ["onLanguage:z42"],
+  "activationEvents": ["onLanguage:z42", "onDebugResolve:z42"],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Syntax highlighting is available in Restricted Mode. Live diagnostics require a trusted workspace."
+      "description": "Syntax highlighting is available in Restricted Mode. Live diagnostics and debugging require a trusted workspace."
     }
   },
   "contributes": {
@@ -43,10 +43,35 @@
           "type": "string",
           "default": "z42d",
           "scope": "machine",
-          "description": "Path to the SDK z42d executable used for live diagnostics."
+          "description": "Path to the SDK z42d executable used for live diagnostics and debugging."
         }
       }
     },
+    "breakpoints": [{ "language": "z42" }],
+    "debuggers": [{
+      "type": "z42",
+      "label": "z42 Debugger",
+      "languages": ["z42"],
+      "configurationAttributes": {
+        "launch": {
+          "required": ["program"],
+          "properties": {
+            "program": { "type": "string", "description": "Path to the built debug .zpkg." },
+            "cwd": { "type": "string", "default": "${workspaceFolder}", "description": "Working directory of the launched program." },
+            "sourceRoot": { "type": "string", "default": "${workspaceFolder}", "description": "Directory containing the package manifest and sources." },
+            "args": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Arguments passed to the program." }
+          }
+        }
+      },
+      "initialConfigurations": [{
+        "type": "z42",
+        "request": "launch",
+        "name": "Debug a z42 package",
+        "program": "${workspaceFolder}/dist/app.zpkg",
+        "sourceRoot": "${workspaceFolder}",
+        "cwd": "${workspaceFolder}"
+      }]
+    }],
     "languages": [
       {
         "id": "z42",

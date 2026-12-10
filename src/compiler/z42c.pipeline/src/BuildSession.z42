@@ -247,6 +247,7 @@ public sealed class BuildSession {
         CompilationUnit[] cus = incremental != null ? incremental.Prep.Cus : null;
         if (incremental == null) { cus = BuildSession._parseSources(texts, srcs, kn); }
         CompileInputs inp = new CompileInputs();
+        inp.SourceRoot = o.ProjectDir;
         inp.Texts = texts; inp.Files = srcs; inp.SrcHashes = hashes; inp.SrcCount = srcs.Length;
         inp.Cus = cus;
         inp.CachedMods = incremental != null ? incremental.Prep.Cached : null;

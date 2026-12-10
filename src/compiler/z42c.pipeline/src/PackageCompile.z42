@@ -52,6 +52,7 @@ public sealed class CuDiagSnapshot {
 // 编译核心输入（纯数据；调用方备齐内存源 + 已 parse 的 CU + 依赖目录 + manifest 派生标量）。
 public sealed class CompileInputs {
     public string[] Texts; public string[] Files; public string[] SrcHashes; public int SrcCount;
+    public string SourceRoot;
     public CompilationUnit[] Cus;          // 已 parse 的当前源码 AST（缓存复用只跳过 typecheck/codegen）
     public IrModule[] CachedMods;          // 增量 cached IrModule（null = 全量）
     public CachedNsMeta[] CachedMetas;     // 平行 cached UsedDepNs 回填（null / 逐项 null 允许）
@@ -168,6 +169,22 @@ public sealed class DepResolution {
 
 public static class PackageCompile {
 
+    private static StrMap _debugSources(CompileInputs inp, string[] files, CompilationUnit[] cus, int count) {
+        if (inp.IsRelease || inp.SourceRoot == null || inp.SourceRoot.Length == 0) { return null; }
+        string cwd = Environment.GetCurrentDirectory();
+        string root = Path.Normalize(Path.Join(cwd, inp.SourceRoot));
+        if (!root.EndsWith("/")) { root = root + "/"; }
+        var sources = new StrMap();
+        for (int i = 0; i < count; i = i + 1) {
+            string path = Path.Normalize(Path.Join(cwd, files[i]));
+            if (path.StartsWith(root)) {
+                string relative = path.Substring(root.Length);
+                sources.Put(cus[i].Span.File, inp.Name + ":/" + relative);
+            }
+        }
+        return sources;
+    }
+
     // 纯核心：② 依赖解析 → ③④ 前置线（FrontLine）→ ⑤ 包级编译 → ⑥⑦ 诊断收口 + 错误门 → ⑧ 组装。零落盘 / 零 Console / 零 ExitCode。
     public static CompileArtifacts Compile(CompileInputs inp) {
         // ── ② 跨包依赖解析（`_resolveDeps`：libsDirs 扫描 → DepIndex + nsMap + usings 聚合 → ImportedSymbols）──
@@ -195,7 +212,7 @@ public static class PackageCompile {
         // 但跳过代码生成与优化：这次编译不会产出，白做的那段恰是最贵的。
         CompiledModuleZ[] cms = IrDump.BuildPackageCusGated(texts, files, srcCount, cus,
                                                             depIndex, imported, inp.IsRelease, cachedMods, optSet,
-                                                            fl.HasErrors());
+                                                            fl.HasErrors(), PackageCompile._debugSources(inp, files, cus, srcCount));
         // cached meta 回填（warnings-survive-cache / UsedDepNs / UsedNs，叙事见 `_backfillCached` 头注）。
         PackageCompile._backfillCached(cms, cachedMods, inp);
         // per-CU typecheck 诊断快照 —— **必须在下面两层之前**取：`EnforceFileScopeAll`（E0436）、`UsingLintGate`

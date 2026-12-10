@@ -10,7 +10,7 @@
 |------|------|
 | [launcher/](launcher) | `z42` launcher（muxer）：原生 trampoline + `launcher.zpkg`（run / publish / export / workload / 转发 z42b·z42c·z42i）+ per-app 原生 apphost |
 | [builder/](builder) | `z42b` 构建编排器：读 `z42.toml` / `--rid` 驱动 `z42.build` 管线（compile → trim → assets → workload），launcher 分发调用（`new` / `build` / `publish` / `export` / `test` / `bench`）；兼作 stdlib / 工程 `[Test]` / `[Benchmark]` 的反射运行器 |
-| [devtools/](devtools) | `z42d` 开发者工具，提供 JSON 语法诊断、静态与实例方法的定义和引用查询、文档查询、符号化、编辑器安装与 LSP 服务 |
+| [devtools/](devtools) | `z42d` 开发者工具，提供源码调试、JSON 语法诊断、方法导航、文档查询、符号化、编辑器安装与 LSP 服务 |
 | [devtools/editors/vscode/](devtools/editors/vscode) | VS Code 语法高亮、实时语法诊断与静态与实例方法导航 |
 | [interactive/](interactive) | `z42i` 交互式 REPL（apphost，非 muxer）：片段 → 编译 → VM 求值 → 打印 |
 | [interactive/repl/](interactive/repl) | `z42.repl`（`Std.Repl`）：REPL 终端交互层（rustyline 行编辑 + 缩进感知键位） |

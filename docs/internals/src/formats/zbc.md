@@ -202,6 +202,8 @@ instr_bytes   instr_len 字节（各块指令 + 终结符）
 
 `u32 fn_count`，每函数：`u16 line_count` + 每行 `{ blk u16; instr u16; line u32; file u32(0xFFFFFFFF=无); col u32 }`；`u16 var_count` + 每变量 `{ name pool idx; reg u16 }`。
 
+工程内源码的 `file` 字符串使用 `<包名>:/<包相对路径>`，路径分隔符统一为 `/`。调试宿主用这一身份区分不同包和目录中的同名文件。独立源码片段的行表可记录文件名。
+
 ## 外部文件依赖
 
 单独的 ZBC 用于编译器输出、字节码验证和 indexed ZPKG 的散装模块。部署所需的文件依赖由

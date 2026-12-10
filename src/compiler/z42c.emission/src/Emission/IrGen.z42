@@ -151,6 +151,7 @@ public sealed class IrGen {
     public StrMap IfaceDecls;   // 本 CU 接口 FQN → 其 ClassDecl（add-reflection-transitive-interfaces：接口传递闭包展开）
     public StrMap MgThunks;     // 实例方法组 thunk 去重（cacheKey "<qualClass>.<method>$<arity>" → "1"）
     public string SourceFile;   // add-partial-types：当前 CU 源文件全路径（与 Z42ClassType.PartialMainFile 比对判主碎片）
+    public StrMap DebugSources;
     public StrMap PartialMerged; // add-partial-types：partial 类型名 → 合并后 ClassDecl（成员拼接+基表并集）；仅主碎片发其 TYPE record
 
     // complete-generic-class-identity P1：按**规范名**登记一个实例化（供 TYPE 段尾投送描述符 +

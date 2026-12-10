@@ -46,6 +46,11 @@ pub fn frame_file(func: &Function) -> &str {
 /// emitter didn't capture it (gracefully degraded by `format_stack_trace`
 /// — `(file:line)` instead of `(file:line:col)`).
 pub fn resolve_line(table: &[crate::debug::LineEntry], block: u32, instr: u32) -> (u32, u32) {
+    resolve_line_entry(table, block, instr).map_or((0, 0), |entry| (entry.line, entry.column))
+}
+
+/// The source record in effect at the bytecode position.
+pub fn resolve_line_entry(table: &[crate::debug::LineEntry], block: u32, instr: u32) -> Option<&crate::debug::LineEntry> {
     // S2a (perf-interp-hot-paths): the line table is emitted in non-decreasing
     // (block, instr) order — the previous linear forward-scan already relied on
     // that (it `break`s on the first overshoot). Binary-search the last entry
@@ -53,9 +58,6 @@ pub fn resolve_line(table: &[crate::debug::LineEntry], block: u32, instr: u32) -
     // Call / VCall / throw. Behaviour is byte-identical to the linear scan for a
     // sorted table (which is the only shape the emitter produces).
     let hi = table.partition_point(|e| (e.block, e.instr) <= (block, instr));
-    match hi.checked_sub(1).and_then(|i| table.get(i)) {
-        Some(e) => (e.line, e.column),
-        None    => (0, 0),
-    }
+    hi.checked_sub(1).and_then(|i| table.get(i))
 }
 

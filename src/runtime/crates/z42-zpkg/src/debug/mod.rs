@@ -4,5 +4,5 @@ mod frames;
 mod symbols;
 
 pub use frames::{format_frame_name, for_each_frame_name_piece, frame_file};
-pub use symbols::{DbugFuncEntry, LineEntry, LocalVar};
-pub use frames::resolve_line;
+pub use symbols::{breakpoint_line, DbugFuncEntry, LineEntry, LocalVar};
+pub use frames::{resolve_line, resolve_line_entry};

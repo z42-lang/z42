@@ -59,6 +59,8 @@ z42-test-dyn = [
 z42-dynamic = ["z42-dyn", "-p", "z42", "-p", "z42-profiler", "-p", "z42-jit",
     "--no-default-features",
     "--features", "z42/desktop-dynamic,z42-jit/dynamic"]
+z42-desktop-debugger = ["z42-dyn", "-p", "z42", "-p", "z42-debugger", "--lib",
+    "--no-default-features", "--features", "z42/desktop-debugger"]
 # compression / crypto 动态图（默认特性 = backend；桌面与移动同配方，移动由调用方追加 --target）。
 z42-compression-dynamic = ["z42-dyn", "-p", "z42-compression", "--lib"]
 z42-crypto-dynamic = ["z42-dyn", "-p", "z42-crypto", "--lib"]
