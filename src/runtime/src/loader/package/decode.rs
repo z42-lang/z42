@@ -210,7 +210,8 @@ fn load_zpkg_indexed(fs: &dyn Vfs, path: &str, raw: &[u8], fusion_inputs: Fusion
         }
         let module = read_zbc(&bytes)
             .with_context(|| format!("decoding scattered zbc `{}`", zbc_path.display()))?;
-        module_pairs.push((Module::from_ir(module), e.namespace.clone()));
+        let ns = module.name.clone();
+        module_pairs.push((Module::from_ir(module), ns));
     }
     let impl_pairs = package.impl_pairs().context("cannot read zpkg IMPL section")?;
     drop(package);

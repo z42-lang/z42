@@ -63,14 +63,12 @@ fn read_impl_pairs(impl_sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<(Str
     Ok(pairs)
 }
 
-/// One FILE-section entry of an indexed zpkg (add-indexed-zpkg-min-patch,
-/// zpkg 0.24): source rel path + namespace + content hash of the scattered
-/// self-contained fullMode `<stem>.zbc` (BLAKE3-128 hex). `fn_count` /
-/// `first_sig` mirror the MODS header so SIGS pairing stays isomorphic.
+/// One FILE-section entry of an indexed zpkg (zpkg 0.58): source rel path +
+/// content hash of the scattered self-contained `<stem>.zbc` (BLAKE3-128 hex).
+/// Namespace is carried by each scattered `.zbc`'s own `NSPC` section rather
+/// than pinned to a single string in the outer `FILE` index.
 pub struct ZpkgFileEntry {
     pub rel: String,
-    pub src_hash: String,
-    pub namespace: String,
     pub fn_count: u16,
     pub first_sig: u32,
     pub zbc_hash: String,
@@ -86,19 +84,15 @@ fn read_file_entries(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<ZpkgFil
     let count = c.read_u32()? as usize;
     let mut entries = Vec::with_capacity(count);
     for _ in 0..count {
-        let ns_idx   = c.read_u32()?;
-        let src_idx  = c.read_u32()?;
-        let hash_idx = c.read_u32()?;
-        let fn_count = c.read_u16()?;
+        let src_idx   = c.read_u32()?;
+        let fn_count  = c.read_u16()?;
         let first_sig = c.read_u32()?;
-        let zbc_idx  = c.read_u32()?;
+        let zbc_idx   = c.read_u32()?;
         entries.push(ZpkgFileEntry {
-            rel:       pool_str_owned(pool, src_idx)?,
-            src_hash:  pool_str_owned(pool, hash_idx)?,
-            namespace: pool_str_owned(pool, ns_idx)?,
+            rel:      pool_str_owned(pool, src_idx)?,
             fn_count,
             first_sig,
-            zbc_hash:  pool_str_owned(pool, zbc_idx)?,
+            zbc_hash: pool_str_owned(pool, zbc_idx)?,
         });
     }
     Ok(entries)

@@ -258,32 +258,7 @@ public static class PackageCompile {
         }
 
         // ── ⑧ 组装（`_assembleZpkg`：ZbcFileZ[] → BuildDependencyMap → BuildPackedD → ZpkgFileZ）──
-        return PackageCompile._assembleZpkg(inp, cms, srcCount, files, scan, depIndex, pluginCaps, fl, snap);
-    }
-
-
-
-    // fix-crosspkg-ns-split-deps：把 toml 声明的依赖并入 DEPS（file = "<name>.zpkg"），
-    // 已存在 / 自依赖跳过；命名空间跨包时（ns-first-wins 漏第二提供包）确保声明依赖成为运行时
-    // 惰性候选。Namespaces 惰性路径不读（lazy_loader 读候选自身导出 ns），填空、确定序（toml 声明序）。
-    private static ZpkgDepList _unionDeclaredDeps(ZpkgDepList depList, string[] declaredDeps, int depCount, string selfZpkgFile) {
-        if (depCount <= 0) { return depList; }
-        ZpkgDepZ[] merged = new ZpkgDepZ[depList.Count + depCount];
-        int n = 0;
-        while (n < depList.Count) { merged[n] = depList.Items[n]; n = n + 1; }
-        int d = 0;
-        while (d < depCount) {
-            string file = declaredDeps[d] + ".zpkg";
-            bool skip = (file == selfZpkgFile);
-            int k = 0;
-            while (k < n) { if (merged[k].File == file) { skip = true; } k = k + 1; }
-            if (!skip) {
-                merged[n] = new ZpkgDepZ(file, new string[0], 0);
-                n = n + 1;
-            }
-            d = d + 1;
-        }
-        return new ZpkgDepList(merged, n);
+        return PackageCompile._assembleZpkg(inp, cms, srcCount, files, deps, pluginCaps, fl, snap);
     }
 
     // 加载 [plugins] zpkg → 对每个已 parse 的 CU 跑 AnalyzerDriver → 诊断合入 cms[i]（PR3a-load）。
@@ -392,9 +367,7 @@ public static class PackageCompile {
             //
             // retire-member-dep-decls：成员清单不再声明同 workspace 依赖（WS032）——`z42c.*` 不带
             // `z42.` 前缀、吃不到 stdlib 豁免 ⇒ **E0497 的放行集**并入所属 workspace 的成员名。
-            // 🔴 只扩这里的两处消费，**不进 `inp.DeclaredDeps`**：那份会经 `_unionDeclaredDeps`
-            // 写进 zpkg 的 DEPS 段（把入口包变成假运行期候选 → 双代注册、类型拒用），也会误开
-            // DepIndex 的过滤白名单。
+            // workspace 成员的放行范围只用于符号导入和 E0497，DepIndex 仍使用清单依赖过滤。
             string[] contractDeps = inp.DeclaredDeps;
             int contractN = inp.DepCount;
             if (wsMembers.Length > 0) {
@@ -580,7 +553,7 @@ public static class PackageCompile {
     // 也是 `ObjNew.CtorKnown` 唯一算得准的地方——同包其它文件的构造器到这时才都在手上。
     // 见 `CtorKnownFixup` 的文件头注释。
     private static CompileArtifacts _assembleZpkg(CompileInputs inp, CompiledModuleZ[] cms, int srcCount, string[] files,
-                                                  DepScanResult scan, DependencyIndex depIndex, int pluginCaps,
+                                                  DepResolution deps, int pluginCaps,
                                                   FrontLineResult fl, CuDiagSnapshot[] snap) {
         string[] hashes = inp.SrcHashes;
         if (srcCount != inp.SrcCount) {
@@ -591,7 +564,7 @@ public static class PackageCompile {
         IrModule[] irms = new IrModule[srcCount];
         int ci = 0;
         while (ci < srcCount) { irms[ci] = cms[ci].Module; ci = ci + 1; }
-        CtorKnownFixup.Apply(irms, srcCount, depIndex);
+        CtorKnownFixup.Apply(irms, srcCount, deps.DepIndex);
 
         // Benchmarks may also expose a standalone Main for profiling. The annotated cases own a harness invocation.
         bool detectEntry = inp.HarnessUnit ? !PackageCompile._hasHarnessCases(irms) : inp.Kind == "exe";
@@ -615,18 +588,13 @@ public static class PackageCompile {
         ExportedModuleZ[] exported = new ExportedModuleZ[srcCount];
         i = 0;
         while (i < srcCount) { exported[i] = cms[i].Exported; i = i + 1; }
-        // DEPS 条目：每个符号实际来自的包（规则与来龙去脉见 ZpkgDeps.z42）。
+        // DEPS 记录符号引用、已应用的跨包 impl 及测试或 benchmark 的父包。
+        DepScanResult scan = deps.Scan;
         ZpkgDepList depList = new ZpkgDepList(new ZpkgDepZ[0], 0);
         if (scan != null) {
-            depList = ZpkgDeps.Build(mods, srcCount, scan.NsNames, scan.NsFiles, scan.NsCount, inp.Name, inp.ParentPkg == null ? "" : inp.ParentPkg);
+            depList = ZpkgDeps.Build(mods, srcCount, scan.NsNames, scan.NsFiles, scan.NsCount,
+                                     inp.Name, inp.ParentPkg == null ? "" : inp.ParentPkg, deps.Imported.AppliedImplPackages);
         }
-        // fix-crosspkg-ns-split-deps（refine-interop-native-separation）：命名空间跨包时
-        // （如 Std.IO 分布在 z42.core + z42.io），BuildDependencyMap 的 ns→file 是 first-wins，
-        // 只记第一个提供包（prelude 优先 = core），漏掉第二个（z42.io）→ 运行时惰性加载拿不到
-        // z42.io 作候选 → Std.IO.Process/Stdio undefined。补救：把 toml 声明的依赖并入 DEPS，
-        // 确保每个声明依赖都成为运行时候选（lazy_loader 按 dep.file 发现候选、读候选自身导出 ns
-        // 匹配，故 Namespaces 字段惰性路径不读；填空即可、确定性）。
-        depList = PackageCompile._unionDeclaredDeps(depList, inp.DeclaredDeps, inp.DepCount, inp.Name + ".zpkg");
         ZpkgFileZ z = ZpkgBuilder.BuildPackedD(inp.Name, inp.Version, detectEntry, inp.HasEntry, inp.Entry,
                                                mods, srcCount, depList.Items, depList.Count);
         z.Exported = exported;

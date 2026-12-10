@@ -33,7 +33,8 @@ public sealed class ZpkgSectionList {
 public static class ZpkgWriterZ {
     // 版本（须与 Rust reader 的 ZPKG_VERSION_* 一致；strict-pin。bump 清单见 docs/internals/src/devinfra/format-bump.md）。
     public static int Major = 0;
-    public static int Minor = 57;   // 紧凑 wire（内嵌 zbc 1.51：FUNC/SIGS/REGT/STRS）。
+    public static int Minor = 58;   // 清理格式冗余（内嵌 zbc 1.52 删 IMPT/EXPT；MODS 删死 src/src_hash；FILE 删冗余 ns/src_hash）。
+    // 0.57 紧凑 wire（内嵌 zbc 1.51：FUNC/SIGS/REGT/STRS）。
     // 0.56 内联 union 类型布局：内嵌 zbc 1.50。
     // 0.54   //  fix-interface-overload-dispatch：内嵌 zbc 1.48（TYPE 接口槽表）。outer 布局不变。
     // 0.53  retire-tidx：内嵌 zbc 1.47；MODS 每模块删掉 `tidx_len` + 体
@@ -210,15 +211,13 @@ public static class ZpkgWriterZ {
         // ── intern：IMPL 串（drop-tsig-expt P3：TSIG 段已删；仅保 IMPL 需要的 target/trait/method 串）──
         i = 0;
         while (i < zpkg.ExportedCount) { ZpkgWriterZ._internImplStrings(pool, zpkg.Exported[i]); i = i + 1; }
-        // ── intern：逐模块（ns → src → hash → 模块全量串）。
+        // ── intern：逐模块（ns → 模块全量串；MODS 已删死字段 src/src_hash）。
         // z42 无交错数组 int[][] → per-module remap 不在此持有；_buildMods 内按模块重算
         //（ZbcStringPool.Intern 幂等：全部串已入池 → 重算得到相同索引，零新增）。
         int mi = 0;
         while (mi < zpkg.ModuleCount) {
             ZbcFileZ m = zpkg.Modules[mi];
             pool.Intern(m.Namespace);
-            pool.Intern(m.SourceFile);
-            pool.Intern(m.SourceHash);
             int[] remap = new int[m.Module.StringCount];
             ZbcWriter.InternPoolStrings(m.Module, pool, remap);
             mi = mi + 1;
@@ -321,7 +320,7 @@ public static class ZpkgWriterZ {
         return w;
     }
 
-    // MODS：count + 每模块{ns,src,hash idx + fnCount u16 + firstSigIdx u32 +
+    // MODS：count + 每模块{ns idx u32 + fnCount u16 + firstSigIdx u32 +
     //        func_len+体, type_len+体, dbug_len+体, regt_len+体}。
     // 体复用 zbc 段构建器（全局池 + per-module remap + per-module TokenAllocator）。
     //
@@ -339,8 +338,6 @@ public static class ZpkgWriterZ {
             ZbcFileZ m = zpkg.Modules[mi];
             IrModule irm = m.Module;
             w.WriteU32(pool.Idx(m.Namespace));
-            w.WriteU32(pool.Idx(m.SourceFile));
-            w.WriteU32(pool.Idx(m.SourceHash));
             w.WriteU16(irm.FuncCount);
             w.WriteU32(firstSigIdx);
             ZpkgWriterZ._appendSized(w, bodies.Func[mi], true);

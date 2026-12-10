@@ -64,7 +64,7 @@ packed 与 indexed 只在"模块体段"不同（`MODS` ↔ `FILE`），其余段
 
 符号表是 VM 惰性加载的精确路由依据：缺一个名字时直接加载定义它的那个包（.NET TypeRef 的 ResolutionScope 同理），见 [VM 架构](../runtime/vm-architecture.md)。命名空间列表留给没有静态引用的名字按前缀兜底。
 
-**记哪些包**（`z42c.pipeline/src/ZpkgDeps.z42`）：本包**实际引用到的符号**来自哪个包，就记哪个包；再并上 `[dependencies]` 声明的包，测试 / bench 目标另加父包。`using` 本身不贡献依赖。
+**记哪些包**（`z42c.pipeline/src/ZpkgDeps.z42`）：记录符号的归属包，以及编译时已合入方法或接口的跨包 `impl` 提供包。测试和 benchmark 目标还记录父包。普通命名空间导入和未使用的清单依赖不会产生条目。
 
 - 引用来源有两路，汇进每个模块的 `UsedDepNs`（`CuCompile.DepRefsOf`），**都不经代码生成**：类型检查期源码里写出的导入类型、枚举、静态成员、自由函数 / 方法组（`SymbolTable.NoteDepUse`），以及绑定树 visitor `DepUseCollector` 补的「接收者类型没写出来」的实例调用（按接收者静态类型的归属包）。代码生成只读不写依赖集：去虚化到**别的包里的基类**方法会让直接 Call 指向依赖集之外的包，故该形状回落 VCall。
 - 归属包取自符号表的来源表：类 / 接口 / enum 查 `ClassPkgAll`（FQN → 包），自由函数查 `FuncOriginAll`。条目编码为 `ns#pkg#sym`（`Symbols.DepRef`；sym 是被引用的类型 / 自由函数全名，成员访问记其所属类型）。编进字符串而不加字段，是因为 `UsedDepNs` 随增量 meta 由 driver 原样搬运。
@@ -72,7 +72,7 @@ packed 与 indexed 只在"模块体段"不同（`MODS` ↔ `FILE`），其余段
 
 只有回落那一支依赖「本次构建能看到哪些包」，所以 DEPS 与构建方式（workspace 拓扑分档 / 单包 / flat 目录里已有什么）无关。
 
-**为什么不能只记 `[dependencies]`**：标准库（`z42.*`）免声明可用，未声明照样能引用。运行期加载器只在 DEPS 传递闭包里找候选包，记少了就是 `undefined function`；记多了只是多一个候选。
+**为什么不能只记 `[dependencies]`**：标准库（`z42.*`）免声明可用，未声明照样能引用；反之 `[dependencies]` 里声明了但未实际引用的包不应污染运行时依赖闭包。运行期加载器只在 DEPS 传递闭包里找候选包，记少了就是 `undefined function`；记多了则会拖入不必要的分发与加载候选。
 
 ### SIGS — 全局签名表
 
@@ -84,8 +84,6 @@ packed 与 indexed 只在"模块体段"不同（`MODS` ↔ `FILE`），其余段
 
 ```
 ns             pool idx
-src            pool idx（源文件）
-hash           pool idx（源码哈希）
 fn_count       u16
 first_sig_idx  u32（本模块首函数在全局 SIGS 中的下标）
 func_len  u32 + func 体      （zbc FUNC 段字节）
@@ -96,26 +94,18 @@ regt_len  u32 + regt 体
 
 四个 `len + 体` 即各模块内嵌的 zbc section 字节，用同一套 `ZbcWriter` 构建器产出，但共享 zpkg 全局字符串池（加 per-module remap 与 token 分配）。
 
-`hash` 是**源码哈希**，形如 `mmh3:<32 hex>`（`Z42.Package.ZpkgBuilder.SourceHashHex`，MurmurHash3
-x86_128）。它只服务增量构建的**变更检测**——「这个 `.z42` 与上次编译时是否一字不差」，纯相等性比较，
-不参与信任决策；Rust 侧（`reader/zpkg_index.rs` 的 `src_hash`）只把它当不透明字段存取，从不重算或校验。理由与 [BLID](#blid--build-id)
-同（解释执行下 SHA-256 需 6.38 G 指令 / 800 KB，Murmur3 只需 0.41 G）。算法前缀带在值里：`mmh3:` 与
-旧的 `sha256:` 天然不等 ⇒ 跨版本混用的缓存一次全量失效，正是想要的语义。
-
 ### FILE — 模块目录（仅 indexed）
 
 `u32 module_count`，每条：
 
 ```
-ns             pool idx
 src            pool idx（项目相对源路径）
-src_hash       pool idx
 fn_count       u16
 first_sig_idx  u32
-zbc_hash       pool idx（散装 zbc 内容 SHA-256，一致性校验）
+zbc_hash       pool idx（散装 zbc 内容 BLAKE3-128 hex，一致性校验）
 ```
 
-头五字段与 MODS 对齐（故与 SIGS 配对方式相同），但**不内嵌 zbc 体**——zbc 作为散装文件外挂，装载时按 `src` 定位 `<pkgDir>/<src 去 .z42>.zbc`。
+`FILE` 索引散装 `.zbc` 文件并划分全局 `SIGS`。包级 `NSPC` 汇总命名空间，模块命名空间取自各散装 `.zbc` 的 `NSPC`。编译器按 `src` 定位 `<pkgDir>/<src 去 .z42>.zbc`，读取模块命名空间和 `TYPE`，再按 `FILE` 的模块顺序与 `SIGS` 对齐。
 
 ### IMPL — 跨包 impl 块
 
@@ -208,13 +198,9 @@ target / trait FQ 名按声明方 CU 作用域解析（`FuncImplExtractor._fqOf`
 z42.core `int` 加方法）走 source namespace，生成 `Std.Int32.op_Add`
 而非 `numerics.int.op_Add`，与消费者 VCall 期望的 `func_index` 符号一致；local target 等同 QualifyName。
 
-### VM 端零改动
+### 运行时加载
 
-方法 body 走 z42.numerics 自己的 MODS section，函数符号 `Std.Int32.op_Add`。
-当用户代码 `using z42.numerics`，lazy loader 注册该 zpkg 所有函数到 `func_index`，
-VCall(int_obj, "op_Add") 通过 `primitive_class_name(I64) = "Std.Int32"` + method
-拼出 `Std.Int32.op_Add` → 命中 z42.numerics body。VM decoder 不需要解析 IMPL
-section（基于 tag 查找天然跳过未识别 section）。
+实现方法保存在提供包中，函数符号以目标类型限定。编译器合入实现后把提供包写入 `DEPS`，运行时就能按需找到方法体。`VCall` 按目标类型和方法名解析函数，包加载时也会将 `IMPL` 中的目标类型和接口关系登记给反射查询使用。
 
 ### 兼容性
 

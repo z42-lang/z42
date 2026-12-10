@@ -84,8 +84,15 @@ public sealed class LazyReconWorld {
             ms = this._preset[i].SigsOf(ns);
         } else {
             ZpkgInfo z = this._openPkg(i);
-            mt = ZpkgReader.ReadOneModuleTypes(z, this.WorldDirs[i], ns);
-            ms = ZpkgReader.ReadOneModuleSigs(z, ns);
+            if (z.Packed) {
+                mt = ZpkgReader.ReadOneModuleTypes(z, this.WorldDirs[i], ns);
+                ms = ZpkgReader.ReadOneModuleSigs(z, ns);
+            } else {
+                var types = ZpkgReader.ReadModuleTypes(z, this.WorldDirs[i]);
+                this.Preset(i, types, ZpkgReader.ReadModuleSigs(z, types));
+                mt = this._preset[i].TypesOf(ns);
+                ms = this._preset[i].SigsOf(ns);
+            }
         }
         if (this.Wp[i] == null) { this.Wp[i] = new ReconWorldPkg(new ZpkgModuleTypes[0], new ZpkgModuleSigs[0]); }
         ReconWorldPkg wp = this.Wp[i];

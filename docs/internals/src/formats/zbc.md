@@ -57,7 +57,7 @@ size     u32    该段字节数
 
 ### Section 顺序
 
-固定写出 8 段：`NSPC` → `STRS` → `TYPE` → `SIGS` → `IMPT` → `EXPT` → `FUNC` → `REGT`；其后按需追加 `DBUG`（任一函数有行号/局部变量名）。
+固定写出 6 段：`NSPC` → `STRS` → `TYPE` → `SIGS` → `FUNC` → `REGT`；其后按需追加 `DBUG`（任一函数有行号/局部变量名）。
 
 ## Sections
 
@@ -170,14 +170,6 @@ ret_name      varint（pool idx）
 ```
 
 `default_kind` 载荷：`2` = i64(8B)、`3` = f64 bits 以 i64 存(8B)、`4` = bool(u8)、`5` = str(u32 pool idx)；其余无载荷。
-
-### IMPT — 导入符号
-
-`u32 n` + `n × pool idx`。为本模块调用到的外部函数名，按 Ordinal 排序去重。
-
-### EXPT — 导出函数
-
-`u32 fn_count` + 每项 `{ name pool idx; kind u8 }`（kind 恒 `0`）。
 
 ### FUNC — 函数体
 

@@ -8,11 +8,12 @@
 // 此前的规则是「每个 `using` 和用到的 ns ⇒ 本次扫描里该 ns 的全部提供包」。`Std` 有十来个包在提供，于是写了
 // `using Std;` 的包会把**当时看得见的**那几个全记成依赖（z42.json 带着 z42.regex / z42.uri）——而看得见哪些，
 // 随构建方式（workspace 拓扑分档 / 单包 / flat 目录里已有什么）而变 ⇒ 同一份源码产出不同的 DEPS 字节。
-// 现在 `using` 本身不再贡献依赖；只有「归属不明」的条目还走按 ns 的保守回落，`Z42C_TRACE_DEPS=1` 打印它们。
+// 符号归属不明时按 ns 保守回落，`Z42C_TRACE_DEPS=1` 打印这些条目。
 //
 // 记少的后果是运行期 `undefined function`（候选闭包里没有那个包），记多只是多一个候选 —— 所以归属不明时宁可多记。
 namespace Z42.Pipeline;
 
+using Std.Collections;
 using Std.IO;
 using Z42.Package;
 using Z42.IR;   // StrMap
@@ -21,7 +22,7 @@ using Z42.Symbols;
 public static class ZpkgDeps {
     public static ZpkgDepList Build(ZbcFileZ[] modules, int moduleCount,
                                     string[] nsNames, string[] nsFiles, int nsCount,
-                                    string selfPkg, string parentPkg) {
+                                    string selfPkg, string parentPkg, List<string> implPackages) {
         string selfFile = selfPkg + ".zpkg";
         bool trace = Environment.GetEnvironmentVariable("Z42C_TRACE_DEPS", "") == "1";
         ZpkgDepPairs buf = new ZpkgDepPairs();
@@ -66,6 +67,11 @@ public static class ZpkgDeps {
                 u = u + 1;
             }
             mi = mi + 1;
+        }
+        // 跨包 impl 修改导入类的接口集和方法表，运行期需要提供方包中的方法体及 IMPL 元数据。
+        implPackages.Sort();
+        foreach (string pkg in implPackages) {
+            if (pkg != "" && pkg != selfPkg) { buf.Add(pkg + ".zpkg", ""); }
         }
         // 测试 / bench 目标：父包按同包待遇编译（其符号不进来源表 ⇒ 永远归属不明），而运行期必须能加载它。
         if (parentPkg != "" && parentPkg != selfPkg) { buf.Add(parentPkg + ".zpkg", ""); }

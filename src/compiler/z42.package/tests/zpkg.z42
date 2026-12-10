@@ -2,6 +2,7 @@
 // 全文件 byte-identical 对真 C# CLI 由 xtask e2e 承担（TSIG/IMPL follow-up 后升级为全等）。
 namespace Z42cProjectZpkgTests;
 
+using Std.IO;
 using Z42.Package;
 using Z42.IR;
 using Z42.IR.BinaryFormat;   // 此前漏写（using 不作用于子命名空间）—— 旧的裸 `--emit-zbc`
@@ -231,6 +232,42 @@ void test_indexed_sigs_intern_placeholder_param_name_and_method_type_params() {
     Assert.Equal("UOnlyHere", got.TypeParams[0]);
     Assert.Equal("Demo.OnlyInConstraint", got.TypeParamConstraints[0].BaseClass);
     Assert.True(got.TypeParamConstraints[0].RequiresCtor);
+}
+
+ZbcFileZ _indexedModule(string stem, string ns, string functionName) {
+    IrFunction f = new IrFunction(functionName, 0, "void", true, new IrBlock[0], 0, 0, "Interp",
+                                    new string[0], 0, new int[0], 0, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+    var irm = new IrModule(ns, new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    return new ZbcFileZ(stem + ".z42", "", ns, new string[] { functionName }, 1, irm);
+}
+
+[Test]
+void test_indexed_signatures_keep_their_loose_module_namespace() {
+    var outer = _indexedModule("outer", "Demo", "Demo.Inner.Target.Extend");
+    var inner = _indexedModule("inner", "Demo.Inner", "Demo.Inner.F");
+    var modules = new ZbcFileZ[] { outer, inner };
+    var z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", modules, modules.Length);
+    var info = ZpkgReader.Open(ZpkgIndexedWriter.WriteIndexedMain(z, new string[] { "x", "y" },
+                                                                 new string[] { "outer.z42", "inner.z42" }).ToBytes());
+    string dir = File.CreateTempDir("z42-indexed-sigs");
+    try {
+        File.WriteAllBytes(Path.Join(dir, "outer.zbc"), ZbcWriter.Write(outer.Module).ToBytes());
+        File.WriteAllBytes(Path.Join(dir, "inner.zbc"), ZbcWriter.Write(inner.Module).ToBytes());
+        var types = ZpkgReader.ReadModuleTypes(info, dir);
+        var sigs = ZpkgReader.ReadModuleSigs(info, types);
+        Assert.Equal("Demo", sigs[0].Namespace);
+        Assert.Equal("Demo.Inner", sigs[1].Namespace);
+
+        var world = new LazyReconWorld(new ZpkgInfo[] { info }, new string[] { dir }, 1);
+        world.EnsureNs(0, "Demo.Inner");
+        world.EnsureNs(0, "Demo");
+        Assert.Equal(1, world.Wp[0].Sigs[0].FuncCount);
+        Assert.Equal("Demo.Inner.F", world.Wp[0].Sigs[0].Functions[0].Name);
+        Assert.Equal(1, world.Wp[0].Sigs[1].FuncCount);
+        Assert.Equal("Demo.Inner.Target.Extend", world.Wp[0].Sigs[1].Functions[0].Name);
+    } finally {
+        Directory.Delete(dir, true);
+    }
 }
 
 // ── 读端响亮失败（fix-zbc-reader-strict）─────────────────────────────────────────────
