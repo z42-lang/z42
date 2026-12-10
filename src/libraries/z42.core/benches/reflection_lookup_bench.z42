@@ -26,3 +26,25 @@ void unique_short_name_lookup(Bencher b) {
 void qualified_name_lookup(Bencher b) {
     measure_type_lookup(b, "Z42ReflectionLookupBench.LookupTarget", typeof(LookupTarget));
 }
+
+[Benchmark]
+void projected_full_name(Bencher b) {
+    Type type = typeof(LookupTarget);
+    Assert.Equal("Z42ReflectionLookupBench.LookupTarget", type.FullName);
+    b.iter(() => {
+        for (int i = 0; i < 128; i = i + 1) {
+            GC.KeepAlive(type.FullName);
+        }
+    });
+}
+
+[Benchmark]
+void projected_element_type(Bencher b) {
+    Type type = typeof(LookupTarget[]);
+    Assert.True(Object.ReferenceEquals(typeof(LookupTarget), type.GetElementType()));
+    b.iter(() => {
+        for (int i = 0; i < 128; i = i + 1) {
+            GC.KeepAlive(type.GetElementType());
+        }
+    });
+}

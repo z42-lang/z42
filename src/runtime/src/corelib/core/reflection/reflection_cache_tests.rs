@@ -221,7 +221,7 @@ fn array_element_keeps_identity_and_reads_current_metadata() {
     let mut updated = (*initial).clone();
     updated.class_flags |= crate::zpkg::ir::CLASS_FLAG_SEALED;
     publish(&ctx, &Arc::new(updated));
-    let projected = type_element(&array);
+    let projected = read_obj_slot(&array, "__elementType");
     assert!(same_object(&element, &projected));
     assert!(type_is_sealed(&projected));
 }
