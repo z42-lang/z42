@@ -21,6 +21,8 @@ public class Option {
     /// `{choices}` 用 ` | ` 分隔候选值。已填入的默认值和候选值省去自动附注。
     /// 双花括号显示字面值。未知或缺少元数据的占位符原样保留。
     public string Description;
+    /// 带值选项在帮助中的取值标签。空串沿用长名。
+    public string ValueName;
     /// 单字符短名；空 = 无。
     public string ShortName;
     /// 额外的 long 名；null = 无。
@@ -39,12 +41,13 @@ public class Option {
     /// 全部可选状态走命名实参：`new Option("jobs", typeof(int), 1, description: "parallel jobs")`。
     public Option(string name, Type valueType, object defaultValue = null, string description = "",
                   string shortName = "", string[] alias = null, string[] choices = null,
-                  bool global = false, bool required = false) {
+                  bool global = false, bool required = false, string valueName = "") {
         this.Name = name;
         this.ValueType = valueType;
         this.Kind = _ParamType.KindOf(valueType, "option '--" + name + "'");
         this.DefaultValue = defaultValue != null ? defaultValue : _ParamType.TypeDefault(this.Kind, valueType);
         this.Description = description;
+        this.ValueName = valueName;
         this.ShortName = shortName;
         this.Alias = alias;
         this.Choices = choices;

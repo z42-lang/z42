@@ -136,13 +136,14 @@ internal class _CmdParams {
     internal static Option OptionOf(FieldInfo f, OptionAttribute oa, Command owner) {
         string name = oa.Name.Length > 0 ? oa.Name : _ParamType.Kebab(f.Name);
         return new Option(name, f.FieldType, f.GetValue(owner), oa.Description, oa.ShortName, oa.Alias,
-            oa.Choices, oa.Global, oa.Required);
+            oa.Choices, oa.Global, oa.Required, oa.ValueName);
     }
 
     // 字段 + `[Argument]` → Argument。
     internal static Argument ArgumentOf(FieldInfo f, ArgumentAttribute aa, Command owner) {
         string name = aa.Name.Length > 0 ? aa.Name : _ParamType.Kebab(f.Name);
-        return new Argument(name, f.FieldType, f.GetValue(owner), aa.Description, aa.Choices, aa.Required, aa.Passthrough);
+        return new Argument(name, f.FieldType, f.GetValue(owner), aa.Description, aa.Choices,
+            aa.Required, aa.Passthrough, aa.ValueName);
     }
 
     internal static void DeclareOption(ArgParser p, Option o) {
@@ -153,6 +154,9 @@ internal class _CmdParams {
         string help = template == null ? o.HelpLine() : template.Text;
         if (o.Kind == _ParamType.KBool) {
             if (o.Required) { throw new CliException("option " + o.Display() + ": a flag (bool) cannot be required"); }
+            if (o.ValueName.Length > 0) {
+                throw new CliException("option " + o.Display() + ": a flag (bool) cannot have a value name");
+            }
             p.AddFlag(o.Name, o.ShortName, help);
         } else if (o.Kind == _ParamType.KStrings) {
             p.AddRepeatedOption(o.Name, o.ShortName, help, o.Required);
@@ -162,6 +166,7 @@ internal class _CmdParams {
             p.AddOption(o.Name, o.ShortName, help, defaultText);
             if (template != null && template.IncludesDefault) { p.HideLastOptionDefault(); }
         }
+        if (o.ValueName.Length > 0) { p.SetLastOptionValueName(o.ValueName); }
         string[] al = o.Alias == null ? new string[0] : o.Alias;
         int i = 0;
         while (i < al.Length) { p.AddAlias(o.Name, al[i]); i = i + 1; }
@@ -173,10 +178,12 @@ internal class _CmdParams {
             : a.HelpLine();
         if (a.Kind == _ParamType.KStrings) {
             p.AddVariadicPositional(a.Name, help, a.Required, a.Passthrough);
-            return;
+        } else if (a.Required) {
+            p.AddPositional(a.Name, help);
+        } else {
+            p.AddOptionalPositional(a.Name, help);
         }
-        if (a.Required) { p.AddPositional(a.Name, help); }
-        else { p.AddOptionalPositional(a.Name, help); }
+        if (a.ValueName.Length > 0) { p.SetLastArgumentValueName(a.ValueName); }
     }
 
 }

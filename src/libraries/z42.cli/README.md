@@ -22,7 +22,7 @@ using Std.Cli;
 using Std.IO;
 
 class GreetCommand : Command {
-    [Option(description: "repeat count", shortName: "n")] public int Count = 1;
+    [Option(description: "repeat count", shortName: "n", valueName: "COUNT")] public int Count = 1;
     [Argument(description: "target name")] public string Name = "world";
     public GreetCommand() : base("greet", "print a greeting") {}
     public override int Run() {

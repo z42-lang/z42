@@ -1,0 +1,90 @@
+namespace Z42CliValueNameTests;
+
+using Std.Cli;
+using Std.Harness;
+
+class CopyCommand : Command {
+    [Option(shortName: "o", alias: new string[]{ "out" },
+        description: "Destination for {name}.", valueName: "PATH")]
+    public string Output = "";
+
+    [Argument(required: true, description: "File to copy.", valueName: "SOURCE")]
+    public string Input = "";
+
+    public CopyCommand() : base("copy", "") {}
+}
+
+[Test]
+void test_field_labels_keep_canonical_names_and_aliases() {
+    var command = new CopyCommand();
+    string help = command.HelpText();
+    Assert.True(help.Contains("copy [OPTIONS] <SOURCE>"));
+    Assert.True(help.Contains("--output, --out <PATH>    Destination for --output."));
+    Assert.True(help.Contains("<SOURCE>    File to copy."));
+
+    var result = command.Resolve(new string[]{ "--out", "dest.txt", "input.txt" });
+    Assert.Equal("dest.txt", result.Result().GetOption("output"));
+    command.Bind(result);
+    Assert.Equal("dest.txt", command.Output);
+    Assert.Equal("input.txt", command.Input);
+
+    string error = "";
+    try { command.Resolve(new string[0]); }
+    catch (CliException e) { error = e.Message; }
+    Assert.Equal("missing positional argument: 'input'", error);
+}
+
+[Test]
+void test_global_label_and_optional_default_action_label() {
+    var command = new Command("tool", "");
+    command.AddCommand(new CopyCommand());
+    command.SetDefaultAction("run the tool");
+    var config = command.AddOption<string>("config", "", global: true, valueName: "FILE");
+    var source = command.AddArgument<string>("source", "", valueName: "INPUT");
+    string help = command.HelpText();
+    Assert.True(help.Contains("tool [OPTIONS] -- [INPUT]"));
+    Assert.True(help.Contains("GLOBAL OPTIONS"));
+    Assert.True(help.Contains("--config <FILE>"));
+    command.Bind(command.Resolve(new string[]{ "--config", "tool.json", "--", "input.txt" }));
+    Assert.Equal("tool.json", config.Value);
+    Assert.Equal("input.txt", source.Value);
+}
+
+[Test]
+void test_repeated_option_and_variadic_argument_labels() {
+    var command = new Command("pack", "");
+    var labels = command.AddOption<string[]>("label", new string[0], required: true, valueName: "TAG");
+    var files = new Argument("files", typeof(string[]), required: true, valueName: "FILE");
+    command.AddArgument(files);
+    string help = command.HelpText();
+    Assert.True(help.Contains("--label <TAG>"));
+    Assert.True(help.Contains("pack [OPTIONS] <FILE...>"));
+    Assert.True(help.Contains("ARGS:\n    <FILE...>"));
+    command.Bind(command.Resolve(new string[]{ "--label", "one", "--label", "two", "a", "b" }));
+    Assert.Equal("two", labels.Value[1]);
+    string[] fileValues = (string[])files.Value;
+    Assert.Equal("b", fileValues[1]);
+}
+
+[Test]
+void test_optional_tail_label_and_low_level_fallback() {
+    var command = new Command("run", "");
+    command.AddArgument<string[]>("tail", new string[0], valueName: "ARG");
+    Assert.True(command.HelpText().Contains("run [OPTIONS] [ARG...]"));
+
+    var parser = new ArgParser("plain", "");
+    parser.AddOption("output", "", "", "");
+    parser.AddOptionalPositional("input", "");
+    Assert.True(parser.HelpText().Contains("--output <output>"));
+    Assert.True(parser.HelpText().Contains("plain [OPTIONS] [input]"));
+}
+
+[Test]
+void test_flag_rejects_a_value_label() {
+    var command = new Command("test", "");
+    command.AddOption(new Option("verbose", typeof(bool), valueName: "LEVEL"));
+    string error = "";
+    try { command.HelpText(); }
+    catch (CliException e) { error = e.Message; }
+    Assert.Equal("option '--verbose': a flag (bool) cannot have a value name", error);
+}

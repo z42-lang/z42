@@ -9,14 +9,14 @@ $ z42 run -- --help
 log-summary — Count log entries by level
 
 USAGE:
-    log-summary [OPTIONS] <input>
+    log-summary [OPTIONS] <FILE>
 
 OPTIONS:
-    -l, --level <level>    Count ERROR | WARN | INFO entries. Default: ERROR.
+    -l, --level <LEVEL>    Count ERROR | WARN | INFO entries. Default: ERROR.
     -h, --help    Print this help and exit
 
 ARGS:
-    <input>    path to the UTF-8 log file
+    <FILE>    path to the UTF-8 log file
 
 # ANCHOR_END: help
 # ANCHOR: errors
