@@ -88,8 +88,8 @@ public sealed class LazyReconWorld {
                 mt = ZpkgReader.ReadOneModuleTypes(z, this.WorldDirs[i], ns);
                 ms = ZpkgReader.ReadOneModuleSigs(z, ns);
             } else {
-                var types = ZpkgReader.ReadModuleTypes(z, this.WorldDirs[i]);
-                this.Preset(i, types, ZpkgReader.ReadModuleSigs(z, types));
+                var metadata = ZpkgReader.ReadModuleMetadata(z, this.WorldDirs[i]);
+                this.Preset(i, metadata.Types, metadata.Sigs);
                 mt = this._preset[i].TypesOf(ns);
                 ms = this._preset[i].SigsOf(ns);
             }

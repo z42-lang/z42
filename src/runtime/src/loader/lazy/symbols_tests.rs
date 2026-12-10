@@ -1,7 +1,7 @@
 use super::*;
 
 fn dep(file: &str, syms: &[&str]) -> ZpkgDep {
-    ZpkgDep { file: file.to_string(), namespaces: vec![], symbols: syms.iter().map(|s| s.to_string()).collect() }
+    ZpkgDep { file: file.to_string(), symbols: syms.iter().map(|s| s.to_string()).collect() }
 }
 
 fn loader_with(deps: &[ZpkgDep]) -> LazyLoader {

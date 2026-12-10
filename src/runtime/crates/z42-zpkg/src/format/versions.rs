@@ -218,7 +218,8 @@ pub const ZBC_VERSION_MAJOR: u16 = 1;
 // sections from standalone .zbc (now 6 fixed sections: NSPC/STRS/TYPE/SIGS/FUNC/REGT
 // + optional DBUG). Coupled with zpkg 0.58.
 // 1.53: TYPE/SIGS dependent generic bounds store a count followed by name indices.
-pub const ZBC_VERSION_MINOR: u16 = 53;
+// 1.54: register counts live in REGT; DBUG uses deltas and file changes.
+pub const ZBC_VERSION_MINOR: u16 = 54;
 
 // ── zpkg wire format version (mirror of C# ZpkgWriter.VersionMajor/Minor) ────
 //
@@ -358,7 +359,9 @@ pub const ZPKG_VERSION_MAJOR: u16 = 0;
 // MODS drops dead src/src_hash fields; indexed FILE drops redundant ns and dead
 // src_hash fields (indexed loader reads namespace from each scattered .zbc).
 // 0.59 embeds zbc 1.53 and uses the same dependent bounds in indexed SIGS.
-pub const ZPKG_VERSION_MINOR: u16 = 59;
+// 0.60 embeds zbc 1.54. FILE points to loose zbc; MODS consumes SIGS in order;
+// DEPS drops namespace copies; IMPL references local SIGS.
+pub const ZPKG_VERSION_MINOR: u16 = 60;
 
 // ── Strict-pin header verification ────────────────────────────────────────────
 //

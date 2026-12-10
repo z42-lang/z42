@@ -9,6 +9,7 @@
 namespace Z42.Package;
 
 using Z42.IR;
+using Z42.IR.BinaryFormat;
 
 // 单函数符号：frame-name key（`ns.Name(t0,t1)`）+ 行表。
 public sealed class SidecarFuncSym {
@@ -92,7 +93,7 @@ public static class SidecarReader {
             while (f < funcCount) { fnIdx[f] = mc.U32(); f = f + 1; }
             int dbugLen = mc.U32();
             int dbugEnd = mc.Pos + dbugLen;
-            // dbug 体：u32 func_count；每函数 {u16 lineCount; 行×; u16 varCount; 变量×}。
+            // MDBG 复用独立 zbc 的 DBUG 编码。
             SidecarFuncSym[] modFuncs = SidecarReader._readDbug(mc, pool, fnIdx, funcCount);
             mc.Pos = dbugEnd;               // 跳到下一模块（防解析游标漂移）
             // 追加 modFuncs 到 funcs。
@@ -116,35 +117,17 @@ public static class SidecarReader {
         SidecarFuncSym[] syms = new SidecarFuncSym[n];
         int fi = 0;
         while (fi < dbFuncCount) {
-            int lineCount = c.U16();
-            IrLineEntry[] lines = new IrLineEntry[lineCount];
-            int li = 0;
-            while (li < lineCount) {
-                int blk = c.U16();
-                int ins = c.U16();
-                int line = c.U32();
-                int fileIdx = c.U32();
-                int col = c.U32();
-                bool hasFile = !SidecarReader._isNone(fileIdx);
-                string file = hasFile ? SidecarReader._p(pool, fileIdx) : "";
-                lines[li] = new IrLineEntry(blk, ins, line, hasFile, file, col);
-                li = li + 1;
-            }
-            int varCount = c.U16();
+            IrLineEntry[] lines = ZbcReader.ReadDebugLines(c, pool);
+            int varCount = c.Varint();
             int vi = 0;
-            while (vi < varCount) { c.U32(); c.U16(); vi = vi + 1; }   // 局部变量表：跳过（symbolicate 不需）
+            while (vi < varCount) { c.Varint(); c.Varint(); vi = vi + 1; }   // 离线符号化只读行表
             if (fi < n) {
                 string fqn = (fi < funcCount) ? SidecarReader._p(pool, fnIdx[fi]) : "";
-                syms[fi] = new SidecarFuncSym(fqn, lines, lineCount);
+                syms[fi] = new SidecarFuncSym(fqn, lines, lines.Length);
             }
             fi = fi + 1;
         }
         return syms;
-    }
-
-    // file-idx none sentinel（镜像 ZbcReader._isNoneU32：0xFFFFFFFF）。
-    private static bool _isNone(int v) {
-        return (v & 0x7FFFFFFF) == 0x7FFFFFFF && ((v >> 31) & 1) == 1;
     }
 
     private static string _p(string[] pool, int idx) {

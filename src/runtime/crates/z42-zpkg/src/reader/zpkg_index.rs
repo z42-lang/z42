@@ -32,46 +32,42 @@ impl ZpkgReader<'_> {
     }
 }
 
-// IMPL carries method records too. Reflection needs only the type-to-trait pairs.
+// Reflection needs only the type-to-trait pairs, so it skips local SIGS ordinals.
 fn read_impl_pairs(impl_sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<(String, String)>> {
     let mut c = Cursor::new(impl_sec);
     let mut pairs = Vec::new();
-    let mod_count = c.read_u16()?;
+    let mod_count = c.read_u32()?;
+    let mut previous_module = None;
     for _ in 0..mod_count {
-        let _ns = c.read_u32()?;
-        let impl_count = c.read_u16()?;
+        let module = c.read_varint()?;
+        let impl_count = c.read_varint()?;
+        if previous_module.is_some_and(|previous| module <= previous) || impl_count == 0 {
+            bail!("invalid IMPL group");
+        }
+        previous_module = Some(module);
         for _ in 0..impl_count {
             let target_idx = c.read_u32()?;
             let trait_idx = c.read_u32()?;
-            let tac = c.read_u8()? as usize;
-            for _ in 0..tac { c.read_u32()?; }
-            let method_count = c.read_u16()?;
+            let type_arg_count = c.read_varint()?;
+            for _ in 0..type_arg_count { c.read_u32()?; }
+            let method_count = c.read_varint()?;
             for _ in 0..method_count {
-                c.read_u32()?; c.read_u32()?; c.read_u32()?;   // name / ret / visibility
-                c.read_u8()?;                                   // flags
-                c.read_u16()?;                                  // min_arg
-                let pc = c.read_u8()? as usize;                 // param_count
-                c.read_u8()?;                                   // params_from
-                for _ in 0..pc { c.read_u32()?; c.read_u32()?; }
+                c.read_varint()?; // source method name
+                if c.read_varint()? == 0 {
+                    let length = c.read_varint()? as usize;
+                    c.read_bytes(length)?;
+                }
             }
-            pairs.push((
-                c.pool_str(pool, target_idx)?.to_owned(),
-                c.pool_str(pool, trait_idx)?.to_owned(),
-            ));
+            pairs.push((pool_str_owned(pool, target_idx)?, pool_str_owned(pool, trait_idx)?));
         }
     }
     Ok(pairs)
 }
 
-/// One FILE-section entry of an indexed zpkg (zpkg 0.58): source rel path +
-/// content hash of the scattered self-contained `<stem>.zbc` (BLAKE3-128 hex).
-/// Namespace is carried by each scattered `.zbc`'s own `NSPC` section rather
-/// than pinned to a single string in the outer `FILE` index.
+/// A loose .zbc path relative to the indexed zpkg and its BLAKE3-128 digest.
 pub struct ZpkgFileEntry {
     pub rel: String,
-    pub fn_count: u16,
-    pub first_sig: u32,
-    pub zbc_hash: String,
+    pub zbc_hash: [u8; 16],
 }
 
 /// Read the FILE directory of an indexed zpkg main file.
@@ -82,18 +78,14 @@ pub fn read_zpkg_file_entries(data: &[u8]) -> Result<Vec<ZpkgFileEntry>> {
 fn read_file_entries(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<ZpkgFileEntry>> {
     let mut c = Cursor::new(sec);
     let count = c.read_u32()? as usize;
+    if c.remaining() % 20 != 0 || count != c.remaining() / 20 {
+        bail!("invalid indexed FILE directory size");
+    }
     let mut entries = Vec::with_capacity(count);
     for _ in 0..count {
-        let src_idx   = c.read_u32()?;
-        let fn_count  = c.read_u16()?;
-        let first_sig = c.read_u32()?;
-        let zbc_idx   = c.read_u32()?;
-        entries.push(ZpkgFileEntry {
-            rel:      pool_str_owned(pool, src_idx)?,
-            fn_count,
-            first_sig,
-            zbc_hash: pool_str_owned(pool, zbc_idx)?,
-        });
+        let path_index = c.read_u32()?;
+        let zbc_hash = c.read_bytes(16)?.try_into().unwrap();
+        entries.push(ZpkgFileEntry { rel: pool_str_owned(pool, path_index)?, zbc_hash });
     }
     Ok(entries)
 }

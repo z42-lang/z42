@@ -371,7 +371,7 @@ void test_indexed_main_roundtrip() {
     z.Exported = ex;
     z.ExportedCount = 1;
     string[] hashes = new string[1]; hashes[0] = "deadbeefdeadbeefdeadbeefdeadbeef";
-    string[] rels = new string[1];   rels[0] = "t.z42";
+    string[] rels = new string[1];   rels[0] = "t.zbc";
     byte[] main = ZpkgIndexedWriter.WriteIndexedMain(z, hashes, rels).ToBytes();
     // flags：无 Packed 位（indexed）；读侧放行 + FILE 配对
     ZpkgInfo zi = ZpkgReader.Open(main);
@@ -380,9 +380,8 @@ void test_indexed_main_roundtrip() {
     Assert.Equal("idxpkg", zi.Name);
     Assert.True(zi.HasSection("FILE"));
     Assert.False(zi.HasSection("MODS"));
-    ZpkgModuleSigs[] sigs = ZpkgReader.ReadModuleSigs(zi);
-    Assert.Equal(1, sigs.Length);
-    Assert.Equal(cm.Module.FuncCount, sigs[0].FuncCount);
+    Assert.False(zi.HasSection("SIGS"));
+    Assert.False(zi.HasSection("IMPL"));
     string[] nss = ZpkgReader.ReadNamespaces(zi);
     Assert.Equal(1, nss.Length);
     Assert.Equal("T", nss[0]);
@@ -415,16 +414,17 @@ void test_indexed_main_covers_generated_cu() {
     hashes[0] = "deadbeefdeadbeefdeadbeefdeadbeef";
     hashes[1] = "feedfacefeedfacefeedfacefeedface";
     string[] rels = new string[2];
-    rels[0] = "t.z42";
-    rels[1] = "__gen$T$add.z42";
+    rels[0] = "t.zbc";
+    rels[1] = "__gen$T$add.zbc";
     byte[] main = ZpkgIndexedWriter.WriteIndexedMain(z, hashes, rels).ToBytes();
     ZpkgInfo zi = ZpkgReader.Open(main);
     Assert.True(zi != null);
     Assert.False(zi.Packed);
     // 两个模块都在 FILE 目录里 —— 少一个就是生成 CU 被截断（运行期表现为 AddSource 出来的类
     // 没有 TypeDesc / Augment 的 override 丢失）。
-    ZpkgModuleSigs[] sigs = ZpkgReader.ReadModuleSigs(zi);
-    Assert.Equal(2, sigs.Length);
+    string[] files = ZpkgReader.ReadIndexedZbcRels(zi);
+    Assert.Equal(2, files.Length);
+    Assert.Equal("__gen$T$add.zbc", files[1]);
 }
 
 // 三处 fixture 共用：从编译结果拼 ZbcFileZ（exports 取模块全部函数名）。

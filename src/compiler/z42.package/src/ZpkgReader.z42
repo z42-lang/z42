@@ -2,6 +2,7 @@
 // 只导入声明和签名，不解码 FUNC 体。
 namespace Z42.Package;
 
+using Std.Crypto;
 using Std.IO;
 using Z42.IR;
 using Z42.IR.BinaryFormat;   // reconcile: ZbcReader.ReadTypeAt（MODS 内嵌 TYPE 解析）
@@ -182,73 +183,59 @@ public static class ZpkgReader {
         int i = 0;
         while (i < n) {
             r[i] = z.Pool[c.U32()];
-            int ns = c.U16();
-            int j = 0;
-            while (j < ns) { c.U32(); j = j + 1; }
             int sc = c.U32();
-            j = 0;
+            int j = 0;
             while (j < sc) { c.U32(); j = j + 1; }
             i = i + 1;
         }
         return r;
     }
 
-    // 仅有主文件时也能读取 SIGS，indexed 的 Namespace 留空。
+    // Packed signatures follow the module order declared by MODS.
     public static ZpkgModuleSigs[] ReadModuleSigs(ZpkgInfo z) {
-        return ZpkgReader.ReadModuleSigs(z, null);
-    }
-
-    // indexed 的 FILE 与 ReadModuleTypes 按模块位置对齐，命名空间取自对应 .zbc 的 NSPC。
-    public static ZpkgModuleSigs[] ReadModuleSigs(ZpkgInfo z, ZpkgModuleTypes[] indexedTypes) {
         ZpkgSection sig = z.Section("SIGS");
-        ZpkgSection mods = z.Packed ? z.Section("MODS") : z.Section("FILE");
+        ZpkgSection mods = z.Section("MODS");
         if (sig == null || mods == null) { return new ZpkgModuleSigs[0]; }
         var m = new ZpkgCursor(z.Data, mods.Offset);
-        int modCount = m.U32();
-        bool hasIndexedTypes = indexedTypes != null && indexedTypes.Length == modCount;
-        // 全量 SIGS 平铺
         var c = new ZpkgCursor(z.Data, sig.Offset);
-        int total = c.U32();
-        IrFunction[] all = new IrFunction[total];
-        int i = 0;
-        while (i < total) {
-            // 签名 stub：体为空（消费侧不需要）；P1 元数据（vis/mflags/minArg/paramsFrom/参数名与默认值/
-            // 方法级泛型形参名/方法与参数 attr）全灌——TsigReconcile / ImportedSymbolLoader 消费。
-            all[i] = SigsCodec.ToFunction(SigsCodec.ReadEntry(c, z.Pool), new IrBlock[0], 0, 0);
-            i = i + 1;
-        }
-        // MODS/FILE 按 firstSig 和 fnCount 切分。
+        int modCount = m.U32();
+        int remaining = c.U32();
         ZpkgModuleSigs[] r = new ZpkgModuleSigs[modCount];
-        i = 0;
+        int i = 0;
         while (i < modCount) {
-            int nsOrPath = m.U32();
-            string ns = z.Packed ? z.Pool[nsOrPath] : (hasIndexedTypes ? indexedTypes[i].Namespace : "");
+            string ns = z.Pool[m.U32()];
             int fnCount = m.U16();
-            int firstSig = m.U32();
-            if (z.Packed) {
-                int k = 0;
-                while (k < 4) {                 // func/type/dbug/regt 四个 len+体
-                    int len = m.U32();
-                    m.Pos = m.Pos + len;
-                    k = k + 1;
-                }
-            } else {
-                m.U32();                        // FILE：zbcHash idx（消费面不需要）
+            if (fnCount > remaining) { throw new Exception("zpkg: MODS function count exceeds SIGS"); }
+            int k = 0;
+            while (k < 4) {
+                int len = m.U32();
+                m.Pos = m.Pos + len;
+                k = k + 1;
             }
             IrFunction[] fns = new IrFunction[fnCount];
             int j = 0;
-            while (j < fnCount) { fns[j] = all[firstSig + j]; j = j + 1; }
+            while (j < fnCount) {
+                fns[j] = SigsCodec.ToFunction(SigsCodec.ReadEntry(c, z.Pool), new IrBlock[0], 0, 0);
+                j = j + 1;
+            }
             r[i] = new ZpkgModuleSigs(ns, fns, fnCount);
+            remaining = remaining - fnCount;
             i = i + 1;
         }
+        if (remaining != 0) { throw new Exception("zpkg: SIGS contains functions outside MODS"); }
         return r;
+    }
+
+    public static ReconWorldPkg ReadModuleMetadata(ZpkgInfo z, string pkgDir) {
+        if (!z.Packed) { return ZpkgReader._readIndexedMetadata(z, pkgDir); }
+        return new ReconWorldPkg(ZpkgReader.ReadModuleTypes(z, pkgDir), ZpkgReader.ReadModuleSigs(z));
     }
 
     // MODS/FILE → 每模块 TYPE 段体解析（reconcile P2 / drop-tsig-expt P3）。
     // packed：MODS 记录第二个 len+体是 TYPE 字节（与 zbc TYPE 段同构）→ ZbcReader.ReadTypeAt。
     // indexed：按 FILE 目录读取散装 zbc 的 NSPC/TYPE。pkgDir 为空时无法定位散装文件。
     public static ZpkgModuleTypes[] ReadModuleTypes(ZpkgInfo z, string pkgDir) {
-        if (!z.Packed) { return ZpkgReader._readIndexedTypes(z, pkgDir); }
+        if (!z.Packed) { return ZpkgReader._readIndexedMetadata(z, pkgDir).Types; }
         ZpkgSection mods = z.Section("MODS");
         if (mods == null) { return new ZpkgModuleTypes[0]; }
         var m = new ZpkgCursor(z.Data, mods.Offset);
@@ -258,7 +245,6 @@ public static class ZpkgReader {
         while (i < modCount) {
             string ns = z.Pool[m.U32()];
             m.U16();                            // fnCount
-            m.U32();                            // firstSig
             int funcLen = m.U32();              // ① func 体（跳过）
             m.Pos = m.Pos + funcLen;
             int typeLen = m.U32();              // ② TYPE 体
@@ -285,7 +271,7 @@ public static class ZpkgReader {
     // bug）。产出 == `ReadModuleTypes(z)` 中所有 ns 模块的 classes 合并（同 ReadTypeAt、同 MODS 序）→ byte-identical。
     public static ZpkgModuleTypes ReadOneModuleTypes(ZpkgInfo z, string pkgDir, string targetNs) {
         if (!z.Packed) {
-            return ReconPreset.MergeTypes(ZpkgReader._readIndexedTypes(z, pkgDir), targetNs);
+            return ReconPreset.MergeTypes(ZpkgReader._readIndexedMetadata(z, pkgDir).Types, targetNs);
         }
         IrClassDesc[] acc = new IrClassDesc[8]; int accn = 0;
         ZpkgSection mods = z.Section("MODS");
@@ -295,7 +281,7 @@ public static class ZpkgReader {
         int i = 0;
         while (i < modCount) {
             string ns = z.Pool[m.U32()];
-            m.U16(); m.U32();                      // fnCount / firstSig（跳过头）
+            m.U16();                             // fnCount
             int funcLen = m.U32();                 // ① func 体
             m.Pos = m.Pos + funcLen;
             int typeLen = m.U32();                 // ② TYPE 体
@@ -320,9 +306,7 @@ public static class ZpkgReader {
         return ReconPreset.MergeSigs(ZpkgReader.ReadModuleSigs(z), targetNs);
     }
 
-    // indexed 主文件的 FILE 目录 → 每个散装 zbc 相对主文件所在目录的路径（`<src_rel 去 .z42>.zbc`，
-    // 与 `_readIndexedTypes` / Rust load_zpkg_indexed 同一走法）。packed → 空数组。
-    // 用途：exe 装配 indexed 依赖时连它的散装 zbc 一起拷（fix-bundle-indexed-deps）。
+    // Paths relative to the indexed main file, also used by dependency bundling.
     public static string[] ReadIndexedZbcRels(ZpkgInfo z) {
         if (z.Packed) { return new string[0]; }
         ZpkgSection file = z.Section("FILE");
@@ -332,89 +316,97 @@ public static class ZpkgReader {
         string[] r = new string[modCount];
         int i = 0;
         while (i < modCount) {
-            string srcRel = z.Pool[m.U32()];
-            m.U16(); m.U32(); m.U32();          // fnCount / firstSig / zbcHash
-            string stem = srcRel;
-            if (stem.EndsWith(".z42")) { stem = stem.Substring(0, stem.Length - 4); }
-            r[i] = stem + ".zbc";
+            r[i] = z.Pool[m.U32()];
+            m.Pos = m.Pos + 16;
             i = i + 1;
         }
         return r;
     }
 
-    private static ZpkgModuleTypes[] _readIndexedTypes(ZpkgInfo z, string pkgDir) {
-        if (pkgDir == "") { return new ZpkgModuleTypes[0]; }
-        string[] paths = ZpkgReader.ReadIndexedZbcRels(z);
-        ZpkgModuleTypes[] r = new ZpkgModuleTypes[paths.Length];
-        for (int i = 0; i < paths.Length; i = i + 1) {
-            string zbcPath = Path.Join(pkgDir, paths[i]);
-            if (File.Exists(zbcPath)) {
-                r[i] = ZbcReader.ReadModuleTypes(File.ReadAllBytes(zbcPath));
-            }
-            if (r[i] == null) { r[i] = new ZpkgModuleTypes("", new IrClassDesc[0], 0); }
+    private static ReconWorldPkg _readIndexedMetadata(ZpkgInfo z, string pkgDir) {
+        var types = new ZpkgModuleTypes[0];
+        var sigs = new ZpkgModuleSigs[0];
+        if (pkgDir == "") { return new ReconWorldPkg(types, sigs); }
+        ZpkgSection file = z.Section("FILE");
+        if (file == null) { throw new Exception("indexed zpkg " + z.Name + " is missing FILE"); }
+        var c = new ZpkgCursor(z.Data, file.Offset);
+        int count = c.U32();
+        if (file.Size < 4 || count != (file.Size - 4) / 20 || (file.Size - 4) % 20 != 0) {
+            throw new Exception("indexed zpkg " + z.Name + " has an invalid FILE directory");
         }
-        return r;
+        types = new ZpkgModuleTypes[count];
+        sigs = new ZpkgModuleSigs[count];
+        for (int i = 0; i < count; i = i + 1) {
+            string path = Path.Join(pkgDir, z.Pool[c.U32()]);
+            if (!File.Exists(path)) { throw new Exception("indexed zpkg " + z.Name + " is missing " + path); }
+            byte[] data = File.ReadAllBytes(path);
+            byte[] digest = Blake3.HashLen(data, 16);
+            int j = 0;
+            while (j < digest.Length) {
+                if ((int)digest[j] != c.U8()) {
+                    throw new Exception("indexed zpkg " + z.Name + " content hash mismatch for " + path + "; rebuild the package");
+                }
+                j = j + 1;
+            }
+            IrModule irm = ZbcReader.ReadMetadata(data);
+            if (irm == null) { throw new Exception("indexed zpkg " + z.Name + " has invalid metadata in " + path); }
+            types[i] = new ZpkgModuleTypes(irm.Name, irm.Classes, irm.ClassCount);
+            sigs[i] = new ZpkgModuleSigs(irm.Name, irm.Functions, irm.FuncCount);
+        }
+        return new ReconWorldPkg(types, sigs);
     }
 
-    // 读 IMPL → 按位置挂到 r[mi].Impls（镜像 C# ReadImplSection；老 zpkg 无 IMPL → 留空）。
-    public static void ReadImplInto(ZpkgInfo z, ExportedModuleZ[] r, int modCount) {
-        ZpkgSection s = z.Section("IMPL");
-        if (s == null) { return; }
-        var c = new ZpkgCursor(z.Data, s.Offset);
-        int imc = c.U16();
-        int mi = 0;
-        while (mi < imc) {
-            c.U32();                              // ns idx（位置匹配，不用）
-            int implCount = c.U16();
-            ExportedImplZ[] impls = new ExportedImplZ[implCount];
-            int ii = 0;
-            while (ii < implCount) {
-                string targetFq = z.Pool[c.U32()];
-                string traitFq = z.Pool[c.U32()];
-                int argc = c.U8();
-                string[] args = new string[argc];
-                int a = 0;
-                while (a < argc) { args[a] = z.Pool[c.U32()]; a = a + 1; }
-                int mthCount = c.U16();
-                ExportedMethodZ[] ms = new ExportedMethodZ[mthCount];
-                int m = 0;
-                while (m < mthCount) { ms[m] = ZpkgReader._method(c, z); m = m + 1; }
-                impls[ii] = new ExportedImplZ(targetFq, traitFq, args, argc, ms, mthCount);
-                ii = ii + 1;
-            }
-            if (mi < r.Length && implCount > 0) { r[mi].Impls = impls; r[mi].ImplCount = implCount; }
-            mi = mi + 1;
-        }
-    }
-
-    // ── 私有助手 ─────────────────────────────────────────────────────────────
-
-    private static ExportedMethodZ _method(ZpkgCursor c, ZpkgInfo z) {
-        string name = z.Pool[c.U32()];
-        string ret = z.Pool[c.U32()];
-        string vis = z.Pool[c.U32()];
-        int flags = c.U8();
-        int minArg = c.U16();
-        int pc = c.U8();
-        int paramsFrom = ZpkgReader._paramsFromInt(c.U8());
-        ExportedParamZ[] ps = new ExportedParamZ[pc];
+    // The module and function ordinals are shared with MODS or FILE and SIGS.
+    internal static void ReadImplInto(ZpkgInfo z, ExportedModuleZ[] exports, ZpkgModuleSigs[] sigs) {
+        ZpkgSection section = z.Section("IMPL");
+        if (section == null) { return; }
+        var c = new ZpkgCursor(z.Data, section.Offset);
+        int count = c.U32();
+        int previous = 0 - 1;
         int i = 0;
-        while (i < pc) {
-            string pn = z.Pool[c.U32()];
-            ps[i] = new ExportedParamZ(pn, z.Pool[c.U32()]);
+        while (i < count) {
+            int mi = c.Varint();
+            int n = c.Varint();
+            if (mi <= previous || mi >= exports.Length || n <= 0) { throw new Exception("zpkg: invalid IMPL group"); }
+            var impls = new ExportedImplZ[n];
+            int j = 0;
+            while (j < n) {
+                impls[j] = ZpkgReader._readImpl(c, z.Pool, sigs[mi]);
+                j = j + 1;
+            }
+            exports[mi].Impls = impls;
+            exports[mi].ImplCount = n;
+            previous = mi;
             i = i + 1;
         }
-        ExportedMethodZ em = new ExportedMethodZ(name, ret, vis,
-                                   (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0,
-                                   minArg, ps, pc);
-        em.ParamsFrom = paramsFrom;
-        return em;
     }
 
-    // add-params-varargs：TSIG 字节 0xFF（255）哨兵 ↔ in-memory -1（design D2）。
-    private static int _paramsFromInt(int paramsFromByte) {
-        if (paramsFromByte == 255) { return 0 - 1; }
-        return paramsFromByte;
+    private static ExportedImplZ _readImpl(ZpkgCursor c, string[] pool, ZpkgModuleSigs sigs) {
+        string target = pool[c.U32()];
+        string trait = pool[c.U32()];
+        string[] args = new string[c.Varint()];
+        int a = 0;
+        while (a < args.Length) { args[a] = pool[c.U32()]; a = a + 1; }
+        var methods = new ExportedMethodZ[c.Varint()];
+        int m = 0;
+        while (m < methods.Length) {
+            string name = pool[c.Varint()];
+            IrFunction f = ZpkgReader._readImplSignature(c, pool, sigs);
+            methods[m] = TsigReconcile._methodFromSig(f, name);
+            m = m + 1;
+        }
+        return new ExportedImplZ(target, trait, args, args.Length, methods, methods.Length);
+    }
+
+    private static IrFunction _readImplSignature(ZpkgCursor c, string[] pool, ZpkgModuleSigs sigs) {
+        int refIndex = c.Varint();
+        if (refIndex > 0 && refIndex <= sigs.FuncCount) { return sigs.Functions[refIndex - 1]; }
+        if (refIndex != 0) { throw new Exception("zpkg: invalid impl method ordinal"); }
+        int length = c.Varint();
+        int end = c.Pos + length;
+        IrFunction f = SigsCodec.ToFunction(SigsCodec.ReadEntry(c, pool), new IrBlock[0], 0, 0);
+        if (c.Pos != end) { throw new Exception("zpkg: invalid inline impl signature length"); }
+        return f;
     }
 
     private static string _str(ZpkgCursor c) {
