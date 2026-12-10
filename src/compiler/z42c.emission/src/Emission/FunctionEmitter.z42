@@ -5,6 +5,7 @@
 // 表达式 lowering 在 ExprEmitter，共享状态在 EmitContext（按职责抽成多个类分文件）。
 namespace Z42.Emission;
 
+using Z42.Core;
 using Z42.Semantics;
 using Z42.Symbols;
 
@@ -47,7 +48,8 @@ public sealed class FunctionEmitter {
     // owner = 实例方法所属类（裸字段识别）；classTp = 类活跃型参（CG-2，ResolveTypeP）。
     [Suppress("style.fnLinesHard", "107 body lines；拆分见 code-organization.md")]
     public IrFunction EmitFunction(string name, MethodDecl md, BoundStmt body, bool isInstance, bool isStaticMethod,
-                                   Z42ClassType owner, string[] classTp, int classTpCount, ITypeParamMap unionArgs = null) {
+                                   Z42ClassType owner, string[] classTp, int classTpCount, ITypeParamMap unionArgs = null,
+                                   Z42FuncType unionSignature = null) {
         this._ctx = new EmitContext(this._symbols, this._gen);
         this._ctx.UnionTypeArgs = this._functionUnionArgs(md, owner, unionArgs);
         this._finBodies = null; this._finDepth = 0;   // 每函数重置 finally 栈
@@ -112,7 +114,8 @@ public sealed class FunctionEmitter {
         }
         int p = 0;
         while (p < md.ParamCount) {
-            Z42Type pt = this._symbols.ResolveTypeP(md.Params[p].Type, tp, tpc);
+            Z42Type pt = unionSignature == null ? this._symbols.ResolveTypeP(md.Params[p].Type, tp, tpc)
+                : this._ctx.ConcreteUnionType(unionSignature.ParamTypes[p]);
             // 形参 REGT tag 镜像 C# 语法重载 ToIrType(TypeExpr)=TypeRegistry.GetIrType(name)：
             // prim 名→prim tag / array→Ref / 其它非基本 NamedType（class·interface·func·泛型）→Unknown
             // （GetIrType 表只含 prim；体内局部值才走语义 ToIrType→class=Ref。REGT 字节实证两形态）。
@@ -122,7 +125,8 @@ public sealed class FunctionEmitter {
             else if (pt is Z42ArrayType) { ptag = IrType.Ref; }
             this._ctx.Locals.Put(md.Params[p].Name, new TypedReg(p + paramOffset, ptag));
             this._ctx.RecordReg(p + paramOffset, ptag);
-            paramTypes[p + paramOffset] = this._sigTypeName(md.Params[p].Type, tp, tpc);   // G18f：SIGS 用源拼写（byte[]）
+            string unionName = unionSignature == null ? "" : this._specializedUnionSigName(pt, md.Span);
+            paramTypes[p + paramOffset] = unionName != "" ? unionName : this._sigTypeName(md.Params[p].Type, tp, tpc);
             p = p + 1;
         }
         // add-struct-value-semantics A-use sret：函数返回 blob 值 struct → 末尾加隐藏 sret 参数（reg=totalParams，
@@ -131,8 +135,12 @@ public sealed class FunctionEmitter {
         // ctor 除外（ctor 填的是传入 handle、隐式返回，不走 sret）。
         int regCount = totalParams;   // reg 分配总数（含 sret）；totalParams 仍是 SIGS param count（**不含 sret**，
                                       // 故 paramTypes 数组 len==totalParams 不越界）。
+        string retName = "void";
         if (!md.IsCtor) {
-            Z42Type rt = this._symbols.ResolveTypeP(md.RetType, tp, tpc);
+            Z42Type rt = unionSignature == null ? this._symbols.ResolveTypeP(md.RetType, tp, tpc)
+                : this._ctx.ConcreteUnionType(unionSignature.Ret);
+            retName = unionSignature == null ? "" : this._specializedUnionSigName(rt, md.Span);
+            if (retName == "") { retName = this._sigTypeName(md.RetType, tp, tpc); }
             UnionStorageLayout union = rt is Z42InstantiatedType ? UnionStorageLayout.WideFor(rt) : null;
             string rsn = union == null ? this._blobStructNameT(rt) : "";
             if (union != null || rsn != "") {
@@ -158,8 +166,6 @@ public sealed class FunctionEmitter {
         }
         if (!this._ctx.Ended) { this._ctx.EndBlock(new RetTerm(false, null)); }   // 隐式 ret
         this._ctx.PrependValueSlots();
-        string retName = "void";   // G11：ctor 返回 void（RetType 占位空名）
-        if (!md.IsCtor) { retName = this._sigTypeName(md.RetType, tp, tpc); }   // G18f：SIGS 用源拼写（byte[]，非 u8[]）
         int[] regTypes = new int[this._ctx.RegTagCount];
         int rt = 0;
         while (rt < this._ctx.RegTagCount) { regTypes[rt] = this._ctx.RegTags[rt]; rt = rt + 1; }
@@ -192,6 +198,15 @@ public sealed class FunctionEmitter {
             this._gen._classDescB.FillMethodConstraints(irf, md, this._symbols);
         }
         return irf;
+    }
+
+    private string _specializedUnionSigName(Z42Type type, Span span) {
+        Z42Type value = PackedUnion._elementOrValue(type);
+        if (UnionCaseSymbol.UnionOf(value) == null || !PackedUnion.CheckInstance(type, this._gen.Diags, span)) {
+            return "";
+        }
+        this._gen.NoteUnionInstance(value);
+        return LayoutKey.Of(type);
     }
 
     // ── add-struct-object-methods (PR2b)：合成 blob 值 struct 的 `Equals(object)` IR 函数 ──────

@@ -56,6 +56,12 @@ public sealed class MethodSymbol {
         this.IfaceBridgeRet = "";
         this.MethodErasedSig = null;
     }
+
+    public bool CanSpecializeUnionFunction() {
+        return this.ContainingTypeName == "" && this.TypeParamCount > 0 && this.Decl != null
+            && this.Decl.HasBody && !Mod.Has(this.Decl.ModFlags, Mod.Extern)
+            && (this.Visibility == "internal" || this.Visibility == "private");
+    }
     // fix-explicit-type-arg-not-substituted：同一符号、换一条签名的浅拷贝。
     //
     // 🔴 **加字段就要在这里补一行**——本方法必须与上面的字段清单逐字段对应。之所以放在

@@ -87,8 +87,10 @@ public sealed partial class MemberResolver {
         TypeArgBindings inf = TypeArgInference.Infer(env.GetSymbols(), esig, ms.TypeParamNames,
                                                      ms.TypeParamCount, bc.Args, bc.ArgCount);
         bool local = ms.HasDecl && ms.Decl != null;
+        bool unionSignature = env.Symbols.FirstUnionDeclaration != null && ms.CanSpecializeUnionFunction()
+            && TypeChecker.HasOpenUnionSignature(esig);
         if (!inf.Ok) {
-            if ((local && MethodTypeParamUse.Consumes(ms.Decl)) || this._requiresStaticWitnesses(bc, ms, env)) {
+            if (unionSignature || (local && MethodTypeParamUse.Consumes(ms.Decl)) || this._requiresStaticWitnesses(bc, ms, env)) {
                 this._tc._diags.Error(DiagnosticCodes.GenericTypeArgRequired,
                     "cannot infer all type arguments for generic method `" + ms.Name
                     + "`, which uses its type parameters at runtime. Specify the type arguments explicitly.", call.Span);
@@ -101,7 +103,7 @@ public sealed partial class MemberResolver {
             MustDisposeCheck.CheckDisallowedSlot(this._tc._diags, env.Symbols, inf.Args[mti], "type argument", Z42Type.DiagName(inf.Args[mti]), call.Span);
             mti = mti + 1;
         }
-        if (local) {
+        if (local && !(unionSignature && ms.MethodErasedSig != null)) {
             MethodTypeArgSubst.CheckSubstMethodArgs(this._tc, bc, esig, ms.TypeParamNames, inf.Count, inf.Args, env);
         }
         MemberResolver._setMethodTypeArgs(bc, inf.Args, inf.Count, env);

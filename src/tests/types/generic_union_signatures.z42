@@ -1,0 +1,98 @@
+namespace GenericUnionSignatures;
+
+union Result<T> { Missing, Ok(T), Code(int) }
+
+struct Pair {
+    internal int First;
+    internal int Second;
+    internal Pair(int first, int second) { First = first; Second = second; }
+}
+
+class Item {
+    internal int Id;
+    internal Item(int id) { Id = id; }
+}
+
+class Watch { internal WeakHandle Weak; }
+
+Result<T> Make<T>(T value) => Result<T>.Ok(value);
+Result<T> DefaultResult<T>() => default(Result<T>);
+Result<T> KeepFirst<T>(Result<T> first, Result<T> second) => first;
+Result<T> Forward<T>(Result<T> value) => KeepFirst(value, DefaultResult<T>());
+int Ignore<T>(Result<T> value) => 1;
+
+bool Reset<T>(Result<T> value) {
+    value = Result<T>.Missing;
+    return value is Result.Missing;
+}
+
+T Extract<T>(Result<T> value, T fallback) {
+    if (value is Result.Ok(payload)) { return payload; }
+    return fallback;
+}
+
+Result<T>[] KeepArray<T>(Result<T>[] values) {
+    values[0] = Result<T>.Code(13);
+    return values;
+}
+
+Result<Item> MakeTracked(Watch watch) {
+    var item = new Item(43);
+    watch.Weak = WeakHandle.MakeWeak(item);
+    return Forward(Make(item));
+}
+
+void CheckScalarAndWide() {
+    Assert.Equal(1, Ignore<int>(Make(7)));
+    Assert.True(DefaultResult<int>() is Result.Missing);
+    Assert.True(DefaultResult<string>() is Result.Missing);
+
+    var scalar = Make(17);
+    Assert.True(KeepFirst(scalar, scalar = Result<int>.Code(19)) is Result.Ok(17));
+    Assert.True(scalar is Result.Code(19));
+    var wide = Make("before");
+    Assert.True(KeepFirst(wide, wide = Result<string>.Code(23)) is Result.Ok("before"));
+    Assert.True(wide is Result.Code(23));
+
+    var carried = Forward(Make("preserved"));
+    Assert.True(Reset(carried));
+    Assert.True(carried is Result.Ok("preserved"));
+    var pair = Extract(Forward(Make(new Pair(29, 31))), new Pair(0, 0));
+    Assert.Equal(29, pair.First);
+    Assert.Equal(31, pair.Second);
+}
+
+void CheckArrays() {
+    var packed = new Result<int>[] { Make(1) };
+    var packedAlias = KeepArray(packed);
+    Assert.True(packedAlias == packed);
+    Assert.True(packed[0] is Result.Code(13));
+    var wide = new Result<string>[] { Make("before") };
+    var wideAlias = KeepArray(wide);
+    Assert.True(wideAlias == wide);
+    Assert.True(wide[0] is Result.Code(13));
+}
+
+void CheckLive(Result<Item> value) {
+    GC.ForceCollect();
+    if (value is Result.Ok(item)) { Assert.Equal(43, item.Id); }
+    else { Assert.True(false); }
+}
+
+void HoldTracked(Watch watch) {
+    var value = MakeTracked(watch);
+    CheckLive(value);
+}
+
+void CheckGC() {
+    var watch = new Watch();
+    HoldTracked(watch);
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(watch.Weak) == null);
+}
+
+void Main() {
+    CheckScalarAndWide();
+    CheckArrays();
+    CheckGC();
+}
