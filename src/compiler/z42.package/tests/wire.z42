@@ -50,11 +50,11 @@ void test_strs_codec_rejects_out_of_range_segment() {
 // 否则后续字节整段错位。末尾放一个哨兵字节，断言读完后游标正好停在它上面。
 [Test]
 void test_constraint_codec_consumes_full_layout() {
-    string[] pool = new string[] { "I", "B", "T" };
+    string[] pool = new string[] { "I", "B", "T", "U" };
     var w = new ByteWriter();
     w.WriteU8(0x01 | 0x04 | 0x08 | 0x10 | 0x40 | 0x80);
     w.WriteU32(1);                                  // bit2 base = "B"
-    w.WriteU32(2);                                  // bit3 tpRef = "T"
+    w.WriteU8(2); w.WriteU32(2); w.WriteU32(3);     // bit3 依赖上界 ["T", "U"]
     w.WriteU8(1); w.WriteU32(0);                    // 接口 ["I"]
     w.WriteU8(2); w.WriteU32(0); w.WriteU32(1); w.WriteU32(2);   // bit6 funcSig：2 参 + ret（读而不存）
     w.WriteU8(1); w.WriteU32(0); w.WriteU32(1);     // bit7 assoc：I = B
@@ -67,7 +67,9 @@ void test_constraint_codec_consumes_full_layout() {
     Assert.True(d.RequiresCtor);
     Assert.False(d.RequiresStruct);
     Assert.Equal("B", d.BaseClass);
-    Assert.Equal("T", d.TypeParamConstraint);
+    Assert.Equal(2, d.TypeParamRefs.Length);
+    Assert.Equal("T", d.TypeParamRefs[0]);
+    Assert.Equal("U", d.TypeParamRefs[1]);
     Assert.Equal(1, d.InterfaceCount);
     Assert.Equal("I", d.Interfaces[0]);
     Assert.Equal(1, d.AssocBindingCount);

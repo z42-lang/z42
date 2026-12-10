@@ -807,10 +807,10 @@ int v = b.value;        // 字段 value 为 int
 ### 类型引用中的嵌套约束
 
 `ConstraintChecker.Check` 从声明位和表达式中的类型引用接收解析后的类型。
-它递归检查类与接口的类型实参、数组元素、函数形参与返回类型。遇到泛型类实例时，
-先检查实参里的实例，再按类定义的全名查找该实例自身的约束。诊断指向整处源码类型引用。
+它递归检查类与接口的类型实参、数组元素、函数形参与返回类型。先检查内层实例，
+再按类或接口定义的全名查找当前实例的约束。诊断指向整处源码类型引用。
 声明的类型引用携带所属类、接口或方法的类型环境，体内引用沿用绑定环境。
-依赖约束两侧都是形参时，复用泛型调用的依赖遍历，并按声明位置识别形参。
+依赖约束和开放形参的名义约束复用泛型调用的依赖遍历，并按声明位置识别形参。
 
 ### 导入函数类型约束
 
@@ -832,13 +832,12 @@ var x = new Container<Animal, Vehicle>(...);      // ❌ E0402
 ```
 
 **实现要点**：
-- `GenericConstraintBundle.TypeParamConstraint: string?` 存另一 type-param 名
+- `ConstraintBundle.TypeParamRefs` 保存当前形参依赖的名称列表
 - `ResolveWhereConstraints` 优先识别 NamedType ∈ active type params（早于 class/interface 分派）
 - 体内成员查找：`SymbolTable.LookupEffectiveConstraints` 做"一跳"合并 — U 查找命中不了走 T 的 bundle
 - `ConstraintChecker` 将依赖的两侧映射到本次实例化的实参。两侧都是当前作用域的形参时，
   从子项沿类或方法声明的依赖边查找上界，访问集合用于终止循环。
-- bundle flag bit3 + 条件 `type_param_name_idx`
-- Rust VM `verify_constraints` 对裸 type-param 引用跳过（本地即解）
+- TYPE/SIGS 的 bit3 携带依赖列表，反射构造逐项验证实参
 
 **限制**：
 - 体内成员查找的约束合并目前只走一跳。

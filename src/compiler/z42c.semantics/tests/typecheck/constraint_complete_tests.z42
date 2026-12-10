@@ -1,0 +1,63 @@
+namespace Z42cSemanticsCompleteConstraintTests;
+
+using Z42.Semantics;
+using Std.Harness;
+
+[Test]
+void test_dependent_bound_checks_open_child_against_concrete_parent() {
+    string start = "class Animal { } class Dog : Animal { } class Vehicle { } "
+        + "class Pair<P, C> where C : P { } "
+        + "void Need<P, C>(P p, C c) where C : P { } ";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start
+        + "void Bad<T>() { Pair<Animal, T> p = null; } void Use() { Bad<Vehicle>(); }"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start
+        + "void Bad<T>(Animal p, T c) { Need(p, c); }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "void Good<T, U>(Animal p, T c) where T : U where U : Dog { "
+        + "Pair<Animal, T> ok = null; Need(p, c); }"));
+}
+
+[Test]
+void test_instantiated_interface_checks_own_constraints() {
+    string start = "interface IBound<T> where T : class { } class Reference { } ";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start
+        + "void Use() { IBound<int> value = null; }"));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start
+        + "void Use(IBound<int> value) { }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "void Use(IBound<Reference> value) { }"));
+}
+
+[Test]
+void test_generic_base_bound_compares_projected_arguments() {
+    string start = "class Box<T> { } class Middle<T> : Box<T> { } "
+        + "class IntBox : Middle<int> { } class StringBox : Middle<string> { } "
+        + "void Need<T>(T value) where T : Box<int> { } ";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start
+        + "void Use(StringBox value) { Need(value); }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "void Use(IntBox value) { Need(value); }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "void Forward<T>(T value) where T : Middle<int> { Need(value); }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "void Use<P, T>(T value) where T : Box<P> { } "
+        + "void Forward<P, T>(T value) where T : Middle<P> { Use<P, T>(value); }"));
+}
+
+[Test]
+void test_each_dependent_bound_is_required_in_either_order() {
+    string start = "interface IA { } interface IB { } class OnlyB : IB { } class Both : IA, IB { } ";
+    string declaration = "class Triple<A, B, C> where C : ";
+    string bad = " { } void Use() { Triple<IA, IB, OnlyB> value = null; }";
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + declaration + "A + B" + bad));
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start + declaration + "B + A" + bad));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start + declaration
+        + "A + B { } void Use() { Triple<IA, IB, Both> value = null; }"));
+}
+
+[Test]
+void test_dependent_forwarding_reaches_both_upper_bounds() {
+    string src = "class Pair<P, C> where C : P { } "
+        + "void Use<A, B, C>() where C : A + B { Pair<A, C> first = null; Pair<B, C> second = null; }";
+    Assert.Equal("", SemanticDump.FirstErrorCode(src));
+}

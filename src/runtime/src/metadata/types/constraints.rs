@@ -13,7 +13,8 @@ pub(crate) fn verify_constraints(module: &Module) -> Result<()> {
     for cls in module.type_registry.values() {
         let tp_names: Vec<&str> = cls.type_params().iter().map(|s| s.as_str()).collect();
         for bundle in cls.type_param_constraints() {
-            check_one(bundle.base_class.as_deref(), &module.type_registry, &cls.name, false)?;
+            let base = bundle.base_class.as_deref().map(|name| name.split('<').next().unwrap_or(name));
+            check_one(base, &module.type_registry, &cls.name, false)?;
             check_constraint_refs(bundle, &module.type_registry, &cls.name, &tp_names)?;
         }
     }
@@ -34,6 +35,11 @@ fn check_constraint_refs(
     owner: &str,
     type_params: &[&str],
 ) -> Result<()> {
+    for name in &b.type_param_refs {
+        if !type_params.contains(&name.as_str()) {
+            bail!("InvalidConstraintReference: `{name}` on `{owner}` is not a type parameter");
+        }
+    }
     // fix-runtime-constraint-unresolved-refs (C1): interface refs are soft.
     // `verify_constraints` runs before the program context installs its lazy loader, so a
     // constraint naming an interface in a not-yet-loaded dependency zpkg is legitimately

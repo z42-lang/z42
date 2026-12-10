@@ -1,0 +1,14 @@
+namespace Demo.ConstraintBundle;
+
+public interface IA { }
+public interface IB { }
+public class OnlyB : IB { }
+public class Both : IA, IB { }
+public class Triple<A, B, C> where C : A + B { }
+public interface IBound<T> where T : IA { }
+public class Box<T> { }
+public class IntBox : Box<int> { }
+public class StringBox : Box<string> { }
+public class Bounded<T> where T : Box<int> { }
+
+public void Need<A, B, C>(C value) where C : A + B { }

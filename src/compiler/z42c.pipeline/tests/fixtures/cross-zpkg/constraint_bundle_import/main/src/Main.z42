@@ -1,0 +1,9 @@
+namespace Demo.ConstraintBundleConsumer;
+
+using Demo.ConstraintBundle;
+
+void Invalid(Triple<IA, IB, OnlyB> triple, IBound<OnlyB> iface, Bounded<StringBox> bounded) {
+    Need<IA, IB, OnlyB>(new OnlyB());
+}
+
+void Main() { }

@@ -9,7 +9,12 @@ public static class IrIfaceMethodGenerics {
         var d = desc == null ? new IrConstraintDesc() : desc;
         string flags = (d.RequiresClass ? "c" : "-") + (d.RequiresStruct ? "s" : "-")
             + (d.RequiresCtor ? "n" : "-") + (d.RequiresEnum ? "e" : "-");
-        string values = slot.ToString() + "\n" + name + "\n" + flags + "\n" + d.BaseClass + "\n" + d.TypeParamConstraint;
+        string refs = "";
+        for (int i = 0; i < d.TypeParamRefs.Length; i = i + 1) {
+            if (i > 0) { refs = refs + "\t"; }
+            refs = refs + d.TypeParamRefs[i];
+        }
+        string values = slot.ToString() + "\n" + name + "\n" + flags + "\n" + d.BaseClass + "\n" + refs;
         string interfaces = "";
         int i = 0;
         while (i < d.InterfaceCount) {
@@ -91,7 +96,7 @@ public static class IrIfaceMethodGenerics {
         d.RequiresCtor = flags.CharAt(2) == 'n';
         d.RequiresEnum = flags.CharAt(3) == 'e';
         d.BaseClass = parts[3];
-        d.TypeParamConstraint = parts[4];
+        if (parts[4] != "") { d.TypeParamRefs = parts[4].Split("\t"); }
         if (parts[5] != "") {
             d.Interfaces = parts[5].Split("\t");
             d.InterfaceCount = d.Interfaces.Length;

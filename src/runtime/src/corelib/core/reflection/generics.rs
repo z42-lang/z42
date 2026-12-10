@@ -97,7 +97,8 @@ pub(super) fn validate_type_arg_constraint(
         bail!("MakeGenericType: `{arg_name}` for type parameter `{param_name}` must be an enum (constraint `enum`)");
     }
     if let Some(base) = &cb.base_class {
-        if !constraint_satisfied_by(ctx, arg_name, base) {
+        let required = crate::zpkg::index::type_names::substitute(base, type_params, all_arg_names);
+        if !type_name_assignable(ctx, arg_name, &required) {
             bail!("MakeGenericType: `{arg_name}` for type parameter `{param_name}` must derive from `{base}`");
         }
     }
@@ -124,12 +125,12 @@ pub(super) fn validate_type_arg_constraint(
     }
     // where <param>: <other type parameter> (bare-typeparam L3-G2.5): the arg for
     // `param` must be assignable to the arg bound to `other_tp`.
-    if let Some(other_tp) = &cb.type_param_constraint {
-        if let Some(idx) = type_params.iter().position(|p| p == other_tp) {
-            if let Some(other_arg) = all_arg_names.get(idx) {
-                if !type_name_assignable(ctx, arg_name, other_arg) {
-                    bail!("MakeGenericType: `{arg_name}` for type parameter `{param_name}` must be assignable to `{other_arg}` (constraint `{other_tp}`)");
-                }
+    for other_tp in &cb.type_param_refs {
+        if let Some(other_arg) = type_params.iter().position(|p| p == other_tp)
+            .and_then(|idx| all_arg_names.get(idx))
+        {
+            if !type_name_assignable(ctx, arg_name, other_arg) {
+                bail!("MakeGenericType: `{arg_name}` for type parameter `{param_name}` must be assignable to `{other_arg}` (constraint `{other_tp}`)");
             }
         }
     }

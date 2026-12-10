@@ -94,3 +94,20 @@ void test_dependent_constraint_distinguishes_constructed_interfaces_with_the_sam
     Assert.Equal(1, cidCount(diagnostics, "E0402"));
     Assert.Equal(1, cidCount(diagnostics, "does not satisfy constraint `T` on `Pair`"));
 }
+
+[Test]
+void test_dependent_constraint_distinguishes_plain_interfaces_with_the_same_name() {
+    string[] sources = new string[] { "namespace A; public interface ITag { }",
+        "namespace B; interface ITag { } class Pair<T, U> where U : T { } "
+        + "void Use() { Pair<A.ITag, ITag> value = null; }" };
+    Assert.Equal(1, cidCount(cidDiags(sources), "E0402"));
+}
+
+[Test]
+void test_dependent_constraint_uses_resolved_plain_interface_inheritance() {
+    string[] sources = new string[] { "namespace A; public interface ITag { }",
+        "namespace B; interface ITag { } interface IOther : A.ITag { } "
+        + "class Related : IOther { } class Pair<T, U> where U : T { } "
+        + "void Use() { Pair<A.ITag, IOther> i = null; Pair<A.ITag, Related> c = null; }" };
+    Assert.Equal(0, cidCount(cidDiags(sources), "E0402"));
+}
