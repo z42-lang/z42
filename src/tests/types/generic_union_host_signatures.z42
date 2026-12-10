@@ -7,6 +7,12 @@ class Item {
     internal Item(int id) { Id = id; }
 }
 
+struct Pair {
+    internal int First;
+    internal int Second;
+    internal Pair(int first, int second) { First = first; Second = second; }
+}
+
 sealed class Slot<T> {
     private Result<T> _value;
     private int _code;
@@ -43,6 +49,7 @@ class Checks<U> {
 
 class Sink<T> {
     internal int Ignore(Result<T> value) => 17;
+    internal T KeepOrdinary(Result<T> ignored, T value) => value;
 }
 
 class BaseSlot<T> {
@@ -84,6 +91,22 @@ void CheckCalls() {
     Assert.True(new LeafSlot(Result<string>.Value("leaf")).Stored is Result.Value("leaf"));
 }
 
+void CheckMixedSignature() {
+    var value = Result<Pair>.Value(new Pair(3, 5));
+    var ordinary = Checks<Pair>.KeepOrdinary(value, new Pair(7, 11));
+    Assert.Equal(7, ordinary.First);
+    Assert.Equal(11, ordinary.Second);
+    var instance = new Sink<Pair>().KeepOrdinary(value, ordinary);
+    Assert.Equal(7, instance.First);
+    Assert.Equal(11, instance.Second);
+    if (Checks<Pair>.Forward(value) is Result.Value(pair)) {
+        Assert.Equal(3, pair.First);
+        Assert.Equal(5, pair.Second);
+    } else {
+        Assert.True(false);
+    }
+}
+
 Result<Item> ReadTrackedItem() => new Slot<Item>(Result<Item>.Value(new Item(29))).Forward();
 
 void CheckArraysAndGC() {
@@ -102,5 +125,6 @@ void CheckArraysAndGC() {
 
 void Main() {
     CheckCalls();
+    CheckMixedSignature();
     CheckArraysAndGC();
 }
