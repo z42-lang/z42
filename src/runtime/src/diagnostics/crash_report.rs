@@ -230,14 +230,15 @@ fn write_frame(fd: i32, frame: &crate::exec::frames::VmFrame) {
         Some((name, file)) => {
             sigsafe::write_str(fd, name.as_bytes());
             sigsafe::write_str(fd, b" at ");
-            sigsafe::write_str(fd, file.as_bytes());
+            sigsafe::write_str(fd, crate::zpkg::debug::display_source_file(file).as_bytes());
         }
         None => {
             crate::zpkg::debug::for_each_frame_name_piece(func, |piece| {
                 sigsafe::write_str(fd, piece.as_bytes());
             });
             sigsafe::write_str(fd, b" at ");
-            sigsafe::write_str(fd, crate::zpkg::debug::frame_file(func).as_bytes());
+            let file = crate::zpkg::debug::frame_file(func);
+            sigsafe::write_str(fd, crate::zpkg::debug::display_source_file(file).as_bytes());
         }
     }
     let (line, column) = frame.line_col();

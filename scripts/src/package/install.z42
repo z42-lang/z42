@@ -19,6 +19,7 @@ using Z42.Doc;
 
 // 装组件需要的构建上下文。runtime 包只用到 CargoOut；apphost 组件还要求其余四项齐全（缺则报错，不静默跳过）。
 class _PkgInstallCtx {
+    public string DebuggerOut;
     public string CargoOut;      // 完整 runtime 输出目录（唯一 z42vm + libz42.* 等共享库）
     public string Z42bZpkg;      // 已编好的 z42.builder.zpkg
     public string Libs;          // z42b 自身的解析面（_toolchainCompileLibs）
@@ -55,6 +56,15 @@ int _pkgInstallPackage(_PackagesConfig cfg, string root, string packageName, str
 
 int _pkgInstallComponent(string root, _PkgComponent comp, string pkgDir, _PkgInstallCtx ctx) {
     if (comp.kind == "cargo-bin" && comp.name == "z42vm") { return _pkgInstallZ42vm(ctx, pkgDir); }
+    if (comp.kind == "desktop-debugger") {
+        string native = Path.Join(pkgDir, comp.dest);
+        Directory.Create(native);
+        foreach (var stem in new string[]{ "z42", "z42_debugger" }) {
+            string file = _componentLibrary(stem, ctx.Rid);
+            _componentCopyRequired(Path.Join(ctx.DebuggerOut, file), Path.Join(native, file));
+        }
+        return _componentRelocate(native);
+    }
     if (comp.kind == "cargo-native")  { return _pkgInstallNative(root, ctx.CargoOut, pkgDir); }
     if (comp.kind == "stdlib-glob")   { return _pkgCopyLibs(_libsDir(root), pkgDir); }
     if (comp.kind == "editor-assets") { return _pkgInstallEditorAssets(root, pkgDir) > 0 ? 0 : 1; }

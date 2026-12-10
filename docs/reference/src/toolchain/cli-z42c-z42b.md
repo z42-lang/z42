@@ -226,6 +226,26 @@ stdout 返回 JSON 数组，每项含本地文件的 `uri` 与标识符的 `rang
 服务端响应 `initialize` 与 `shutdown`。收到 `exit` 后，已经关闭的会话退出码为 0，
 提前退出为 1。初始化声明全文文档同步。客户端可发送 `textDocument/didOpen`、`didChange` 和 `didClose`，并接收 `textDocument/publishDiagnostics`。客户端通过 `textDocument/definition` 和 `textDocument/references` 获得与 CLI 相同的导航结果。服务端优先读取已打开文档的当前文本。常驻模型工具也可使用此接口。
 
+## `z42d dbg --dap`
+
+桌面 SDK 提供本地源码调试。先在工程目录运行 `z42 build`，再用 VS Code 的 **运行和调试** 选择 z42 启动配置。扩展通过 `z42.serverPath` 查找 SDK 的 `z42d`。
+
+```json
+{
+  "type": "z42",
+  "request": "launch",
+  "name": "Debug the package",
+  "program": "${workspaceFolder}/dist/app.zpkg",
+  "sourceRoot": "${workspaceFolder}",
+  "cwd": "${workspaceFolder}",
+  "args": []
+}
+```
+
+`program` 指向带调试行表的 `.zpkg`，`sourceRoot` 是编译该包时的工程目录。`cwd` 默认为适配器的工作目录，`program` 和 `sourceRoot` 的相对路径从 `cwd` 解析。`args` 传给被调试程序。
+
+首版支持入口包的行断点、暂停、继续、单步和调用栈。最内层帧可查看只读字节码寄存器。断点按实际可执行行绑定，同名文件按包内路径区分。托管控制台输出显示在调试控制台，程序的标准输入到达 EOF。
+
 ## `z42d install <target>`
 
 把**这个 SDK 自带的**编辑器集成装进你的编辑器。

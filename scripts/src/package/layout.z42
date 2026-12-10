@@ -49,6 +49,8 @@ void _plSdk(string root, _PkgLayout L, string rid) {
     L.AnyOf(new string[]{ "native/libz42_crypto.dylib", "native/libz42_crypto.so", "native/z42_crypto.dll" },
         "ext 动态库 libz42_crypto.*（z42.net TLS 运行期 dlopen 它）");
     L.HasFile("libs/z42.compression.zpkg");
+    L.HasFile("programs/z42d/debug-native/" + _componentLibrary("z42", rid));
+    L.HasFile("programs/z42d/debug-native/" + _componentLibrary("z42_debugger", rid));
     _plComponentLibraries(L, rid);
     // 名字按平台分叉（MSVC：`z42.lib` 是静态库、`z42.dll.lib` 是 import lib），逐个列出。
     // import lib 也不进 SDK：z42vm 只 dlopen，链接期文件属于 runtime 包（嵌入者直接链接用）。

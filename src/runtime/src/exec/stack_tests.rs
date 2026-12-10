@@ -47,7 +47,7 @@ fn vm_frame_stays_thin() {
 fn snapshot_resolves_position_from_pc() {
     let func = test_function("Foo", &["int", "string"], vec![
         line(0, 0, 3, 5, Some("f.z42")),
-        line(0, 4, 7, 13, Some("f.z42")),
+        line(0, 4, 7, 13, Some("app:/src/other.z42")),
         line(1, 0, 9, 2, Some("f.z42")),
     ]);
     let f = VmFrame::new(&func, std::ptr::null());
@@ -57,7 +57,8 @@ fn snapshot_resolves_position_from_pc() {
     assert_eq!((snap.line, snap.column), (7, 13));
     assert_eq!(snap.offset, 6);
     assert_eq!(&*snap.func_name, "Foo(int,string)");
-    assert_eq!(&*snap.file, "f.z42");
+    assert_eq!(&*snap.file, "app:/src/other.z42");
+    assert_eq!(format_stack_trace(&[snap]), "  at Foo(int,string) (other.z42:7:13)");
     assert_eq!(f.line_col(), (9, 2));
 }
 

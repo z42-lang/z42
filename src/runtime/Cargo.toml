@@ -51,6 +51,7 @@ libffi     = { version = "5.1", optional = true }
 libloading = { version = "0.9", optional = true }
 z42-abi    = { path = "crates/z42-abi" }
 z42-macros = { path = "crates/z42-macros" }
+serde_json = { version = "1", optional = true } # Desktop debug host protocol
 
 [features]
 cli = []
@@ -66,6 +67,7 @@ mimalloc-alloc       = ["dep:mimalloc"]
 dhat-heap            = ["dep:dhat"]
 profile-contention = []
 debugger-hooks = []
+desktop-debugger = ["cli", "interp", "debugger-hooks", "native-interop", "net", "dep:serde_json"]
 z42-test-fixtures    = []
 jit-test-support     = []
 static-embedding = []

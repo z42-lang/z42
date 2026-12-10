@@ -1,6 +1,8 @@
 //! Program lifetime, loading and first-call preparation.
 #[cfg(feature = "debugger-hooks")]
 pub use crate::components::bridge::{DebugRegisterValue, DebugRegisters, DebugStopReason, DebugThreadId, StepMode};
+#[cfg(feature = "desktop-debugger")]
+pub(crate) use crate::components::bridge::{DebugSession, DebugStop};
 use crate::components::api::BackendSource;
 use super::{
     assembly::{self, ComponentInputs},
@@ -122,6 +124,8 @@ fn load_program_with_components(
             request.native,
         ),
     };
+    #[cfg(feature = "desktop-debugger")]
+    let debug_package_name = decoded.package_name.clone();
     let prepared = loader::prepare_startup(
         decoded,
         path,
@@ -149,7 +153,10 @@ fn load_program_with_components(
         },
         prepared.initial_events,
     )?;
-    LoadedProgram::new(ctx, request.mode, prepared.entry_hint)
+    let program = LoadedProgram::new(ctx, request.mode, prepared.entry_hint)?;
+    #[cfg(feature = "desktop-debugger")]
+    let program = LoadedProgram { debug_package_name, ..program };
+    Ok(program)
 }
 
 /// Query whether this host can prepare an execution mode, without loading code
@@ -171,6 +178,8 @@ pub struct LoadedProgram {
     mode: ExecMode,
     entry_hint: Option<String>,
     initialized: OnceLock<()>,
+    #[cfg(feature = "desktop-debugger")]
+    pub(crate) debug_package_name: Option<String>,
 }
 
 impl LoadedProgram {
@@ -187,6 +196,16 @@ impl LoadedProgram {
         options: LoadOptions,
     ) -> Result<Self> {
         load_program(ProgramSource::File { path, search, properties }, options, None, None)
+    }
+
+    #[cfg(feature = "desktop-debugger")]
+    pub(crate) fn load_debug_file(
+        path: &str,
+        search: PackageSearch,
+        options: LoadOptions,
+        host_sinks: &crate::pal::console::HostSinks,
+    ) -> Result<Self> {
+        load_program(ProgramSource::File { path, search, properties: None }, options, None, Some(host_sinks))
     }
 
     pub fn load_bytes(bytes: &[u8], options: LoadOptions) -> Result<Self> {
@@ -252,6 +271,8 @@ impl LoadedProgram {
             mode,
             entry_hint,
             initialized: OnceLock::new(),
+            #[cfg(feature = "desktop-debugger")]
+            debug_package_name: None,
         })
     }
 

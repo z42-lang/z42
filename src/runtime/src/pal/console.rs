@@ -6,6 +6,13 @@
 use std::os::raw::{c_char, c_void};
 use std::sync::{Arc, RwLock};
 
+/// Reserve stdin/stdout for the adapter and leave the debuggee with EOF input.
+/// Unmanaged writes go to the diagnostic stream, outside the protocol.
+#[cfg(feature = "desktop-debugger")]
+pub(crate) fn reserve_debug_stdio() -> std::io::Result<(std::fs::File, std::fs::File)> {
+    crate::pal::sys::reserve_debug_stdio()
+}
+
 /// A host callback receiving `Console` output bytes. `user_data` is opaque to the runtime —
 /// the host alone owns its lifetime; the runtime only passes it back to the callback.
 #[derive(Clone, Copy)]

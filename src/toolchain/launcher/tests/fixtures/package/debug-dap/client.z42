@@ -1,0 +1,120 @@
+using Std.IO;
+using Std.Json;
+
+sealed class DapClient {
+    private ProcessHandle _process;
+    private Stream _output;
+    private int _sequence;
+    public string Text;
+
+    public DapClient(ProcessHandle process) {
+        this._process = process;
+        this._output = process.GetStdoutStream();
+        this._sequence = 0;
+        this.Text = "";
+    }
+
+    private JsonValue Read() {
+        string header = "";
+        while (!header.EndsWith("\r\n\r\n")) {
+            int ch = this._output.ReadByte();
+            if (ch < 0 || header.Length >= 256) { throw new Exception("invalid DAP header: " + header); }
+            header += ((char)ch).ToString();
+        }
+        if (!header.StartsWith("Content-Length: ")) { throw new Exception("missing DAP body size"); }
+        int size = Int32.Parse(header.Substring(16).Trim());
+        return JsonValue.Parse(String.FromUtf8(this._output.ReadExactly(size), 0, size));
+    }
+
+    public JsonValue Request(string command, string arguments) {
+        this._sequence += 1;
+        string seq = this._sequence.ToString();
+        string body = "{\"type\":\"request\",\"command\":\"" + command + "\",\"seq\":" + seq
+            + ",\"arguments\":" + arguments + "}";
+        this._process.WriteStdinString("Content-Length: " + body.ByteLength.ToString() + "\r\n\r\n" + body);
+        var response = this.Read();
+        Verify(response.Get("type").AsString() == "response", "unexpected message for " + command);
+        Verify(response.Get("request_seq").AsLong() == this._sequence, "wrong request sequence");
+        Verify(response.Get("success").AsBool(), "failed request: " + JsonValue.Stringify(response));
+        return response.Get("body");
+    }
+
+    public JsonValue Event(string name) {
+        var message = this.Read();
+        while (message.Get("event").AsString() == "output") {
+            this.Text += message.Get("body").Get("output").AsString();
+            message = this.Read();
+        }
+        Verify(message.Get("event").AsString() == name, "unexpected event: " + JsonValue.Stringify(message));
+        return message.Get("body");
+    }
+}
+
+void Verify(bool condition, string error) {
+    if (!condition) { throw new Exception(error); }
+}
+
+string Quote(string value) { return JsonValue.Stringify(JsonValue.OfString(value)); }
+
+void Configure(DapClient client, string root) {
+    client.Request("initialize", "{\"adapterID\":\"z42\",\"linesStartAt1\":true,\"columnsStartAt1\":true}");
+    client.Request("launch", "{\"cwd\":" + Quote(root) + ",\"sourceRoot\":" + Quote(root)
+        + ",\"program\":\"dist/debug-app.zpkg\"}");
+    client.Event("initialized");
+    string first = Quote(Path.Join(root, "src/first/Value.z42"));
+    string second = Quote(Path.Join(root, "src/second/Value.z42"));
+    var temporary = client.Request("setBreakpoints", "{\"source\":{\"path\":" + first + "},\"breakpoints\":[{\"line\":5}]}");
+    Verify(temporary.Get("breakpoints").At(0).Get("verified").AsBool(), "first file did not bind");
+    client.Request("setBreakpoints", "{\"source\":{\"path\":" + first + "},\"breakpoints\":[]}");
+    var bindings = client.Request("setBreakpoints", "{\"source\":{\"path\":" + second
+        + "},\"breakpoints\":[{\"line\":5},{\"line\":100}]}").Get("breakpoints");
+    Verify(bindings.At(0).Get("verified").AsBool(), "second file did not bind");
+    Verify(!bindings.At(1).Get("verified").AsBool(), "missing line claims to be verified");
+    client.Request("configurationDone", "{}");
+}
+
+JsonValue CheckStop(DapClient client, string reason, int line) {
+    var stopped = client.Event("stopped");
+    Verify(stopped.Get("reason").AsString() == reason, "incorrect stop reason");
+    string thread = stopped.Get("threadId").AsLong().ToString();
+    var threads = client.Request("threads", "{}").Get("threads");
+    Verify(threads.At(0).Get("id").AsLong().ToString() == thread, "stopped thread is missing");
+    var stack = client.Request("stackTrace", "{\"threadId\":" + thread + "}").Get("stackFrames");
+    var frame = stack.At(0);
+    var path = frame.Get("source").Get("path").AsString().Replace("\\", "/");
+    Verify(path.EndsWith("/src/second/Value.z42"), "stopped in the wrong same-named file: " + path);
+    Verify(frame.Get("line").AsLong() == (long)line, "incorrect stop line");
+    if (line == 6) {
+        string frameId = frame.Get("id").AsLong().ToString();
+        var scope = client.Request("scopes", "{\"frameId\":" + frameId + "}").Get("scopes").At(0);
+        string reference = scope.Get("variablesReference").AsLong().ToString();
+        var values = client.Request("variables", "{\"variablesReference\":" + reference + "}").Get("variables");
+        Verify(values.Length() > 0, "missing register snapshot");
+    }
+    return stopped;
+}
+
+void CheckSession(string exe, string root, bool disconnect) {
+    using var process = new Process(exe).Arg("dbg").Arg("--dap").Stdin(Stdio.Pipe()).Stderr(Stdio.Inherit()).Spawn();
+    var client = new DapClient(process);
+    Configure(client, root);
+    string thread = CheckStop(client, "breakpoint", 5).Get("threadId").AsLong().ToString();
+    if (disconnect) {
+        client.Request("disconnect", "{}");
+    } else {
+        client.Request("next", "{\"threadId\":" + thread + "}");
+        CheckStop(client, "step", 6);
+        client.Request("continue", "{\"threadId\":" + thread + "}");
+        Verify(client.Event("exited").Get("exitCode").AsLong() == 0, "debuggee failed");
+        Verify(client.Text.Replace("\r", "").Contains("1\n") && client.Text.Contains("2 界"), "missing debuggee output: " + client.Text);
+    }
+    client.Event("terminated");
+    Verify(process.Wait().ExitCode == 0, "debug adapter did not exit cleanly");
+}
+
+void Main() {
+    string[] args = Environment.GetCommandLineArgs();
+    CheckSession(args[0], args[1], false);
+    CheckSession(args[0], args[1], true);
+    Console.WriteLine("DAP session passed");
+}

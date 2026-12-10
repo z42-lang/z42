@@ -602,6 +602,7 @@ CompileInputs _fillCompileInputs(ProjectManifest pm, string[] srcs, string[] tex
                                  string[] azPaths, string projectDir, KnobResult kn, string internalOf,
                                  string[] routedDeps, int routedN) {
     CompileInputs cin = new CompileInputs();
+    cin.SourceRoot = projectDir;
     // 🔴 cin.Files 必须是**真实路径**，不能换成显示名：它直接成为 `ZbcFileZ.SourceFile`
     // （PackageCompile.z42 `string rel = files[i]`）进而进入 zpkg，由 `_stabilizeSourceIdentity`
     // 按 projectDir 相对化来保证「同一份源换目录编出的字节相同」。换成 cwd 相对的显示名后，

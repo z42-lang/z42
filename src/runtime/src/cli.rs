@@ -12,7 +12,7 @@ use crate::tracing;
 /// No Rust values or allocations cross the launcher boundary.
 #[unsafe(no_mangle)]
 extern "C" fn z42_main_v1() -> i32 {
-    match std::panic::catch_unwind(|| run_from(std::env::args_os())) {
+    match std::panic::catch_unwind(run_process) {
         Ok(Ok(())) => 0,
         Ok(Err(error)) => {
             eprintln!("Error: {error:?}");
@@ -23,6 +23,15 @@ extern "C" fn z42_main_v1() -> i32 {
             1
         }
     }
+}
+
+fn run_process() -> Result<()> {
+    let args = std::env::args_os();
+    #[cfg(feature = "desktop-debugger")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--debug-adapter")) {
+        return crate::host::desktop_debug::run(resolve_libs_dir());
+    }
+    run_from(args)
 }
 
 #[derive(Default)]

@@ -3,7 +3,7 @@
 # `fmt` / `doc` / `dbg` / `prof` / `lint`. Mirrors z42b (builder): one exe, one
 # router, launcher forwards `z42 fmt` → `z42d fmt`.
 #
-# Implemented: doc / symbolicate / install / lsp / query diagnostics. fmt / dbg / prof / lint only
+# Implemented: doc / symbolicate / install / lsp / query / dbg. fmt / prof / lint only
 # register their command face and print "planned" until their engines land
 # (see README.md). Shipped in the SDK via packages.toml [component.z42d].
 [project]
