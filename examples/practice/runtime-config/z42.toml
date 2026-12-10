@@ -1,0 +1,13 @@
+[project]
+name = "runtime-config"
+version = "0.1.0"
+kind = "exe"
+
+[properties]
+greeting = "hello"
+
+[profile.release.properties]
+greeting = "welcome"
+
+[profile.debug.runtime]
+gc-mode = "stw"

@@ -109,7 +109,7 @@ z42c 只用**种子编译器**（上一个 nightly）编得过的语言子集写
   `BuildDbug` / `BuildTidx`、`TokenAllocator.ResolveMethod/Type`）只 `Idx` 查（漏扫直接抛，不静默追加）。zpkg 写出因此能把
   逐模块段体并行算（`ZpkgWriterZ._buildMods` → `ParallelFor`，各模块写自己的槽，按模块序串行拼装 ⇒ 产物与串行逐字节一致）。
   新加的构建器若在构建期 `Intern`，会在并行下写共享池 —— 改到预扫里。
-- **确定性铁律**：字符串池 intern 序须固定（模块名 → const.str 池 → 类 → "?" → 每函数[名/ret/param → 每块 label→指令串]）；IMPT 写前 Ordinal 排序。
+- **确定性铁律**：字符串池 intern 序须固定（模块名 → const.str 池 → 类 → "?" → 每函数[名/ret/param → 每块 label→指令串]）。
 - runtime builtin 在 z42 侧直接 `[Native("__double_to_bits")]` 自声明。
 
 ## 自举：环与破环

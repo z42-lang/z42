@@ -1,0 +1,17 @@
+# ANCHOR: profile
+$ z42 run --mode interp
+greeting=hello
+gc-mode=stw
+$ z42 run --release --mode interp --set gc-mode=stw
+greeting=welcome
+gc-mode=stw
+# ANCHOR_END: profile
+
+# ANCHOR: override
+$ z42 run --config local.toml --mode interp
+greeting=hello
+gc-mode=generational
+$ z42 run --config local.toml --mode interp --set gc-mode=stw
+greeting=hello
+gc-mode=stw
+# ANCHOR_END: override

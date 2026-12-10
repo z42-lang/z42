@@ -324,77 +324,7 @@ union 的 `switch` 表达式和语句需要覆盖所有分支及其载荷值，�
 带守卫的臂只在守卫成立时匹配，穷尽检查由无守卫的臂提供覆盖。
 对 `bool` 和嵌套 union 载荷，多个臂可组合覆盖全部值。其它载荷可用绑定或通配覆盖。
 
-单包内可以构造、复制、按值传参、返回和匹配具体 union。载荷可以包含标量、字符串、对象引用、数组引用，以及由这些值组成的结构体和嵌套 union。
-构造与匹配绑定复制载荷值。复制引用时，两个值持有同一个对象的引用。匹配可以继续检查聚合字段和内层分支。
-具体 union 可用作数组元素，也可用作同包非泛型类和结构体的 `private` 或 `internal` 实例字段及静态字段。数组和字段的默认值选择首分支并使用默认载荷，读取取得独立的 union 值。静态字段遵循同类其他字段的初始化顺序。分支含引用时，复制保留对同一对象的引用。相同类型的数组可以用 `Array.CopyRange` 批量复制。
-
-union 按其大小和对齐直接存入结构体，复制结构体会同时复制它的 union 字段。含引用载荷时，GC 跟踪当前分支中的引用。
-
-同包非泛型类和结构体的 `private` 或 `internal` 字段也可以使用 `U[]`。这两类成员类型同样适用于自动属性，例如 `internal Result Current { get; set; }`。只读自动属性可在所属类型的构造器中赋值。`U[]` 成员默认值为 `null`，赋值及复制所属结构体时会共享数组。
-
-同一包内，闭合泛型 union 也支持构造、默认值、复制、按值传参与返回、匹配以及数组元素。不同实参产生独立的类型和布局。匹配时从被匹配值取得类型实参。
-
-```z42
-union Result<T, E> { Missing, Ok(T), Error(E) }
-
-Result<int, string> result = Result<int, string>.Ok(42);
-int value = result switch {
-    Result.Missing => 0,
-    Result.Ok(n) => n,
-    Result.Error(_) => -1,
-};
-```
-
-同包类和结构体的 `private`、`internal` 字段及自动属性可使用在声明处就已确定的 union 或其数组，例如 `Slot<T>` 中的 `Result<int, string>`。实例与静态成员都支持这种声明。`Slot<int>` 和 `Slot<string>` 各有自己的静态槽及初始化器，宿主内部可直接使用自己的静态成员。通过其他泛型类型访问静态 union 时，需要确定宿主的具体实参。
-
-同包内部泛型类和结构体也可在实例或静态字段及自动属性中使用 `Result<T, string>` 和 `Result<T, string>[]`。在 `Slot<int>` 这样的闭合宿主上，成员的类型与布局按宿主实参确定。
-
-```z42
-class Slot<T> {
-    internal static Result<T, string> Last { get; set; }
-    internal Result<T, string>[] History;
-}
-
-Slot<int>.Last = Result<int, string>.Ok(42);
-var slot = new Slot<int>();
-slot.History = new Result<int, string>[2];
-```
-
-每个闭合宿主的静态联合值独立初始化。省略初始化器时，默认联合值选择首分支。依赖型参的数组成员默认值为 `null`，赋值及复制所属结构体时共享数组。
-
-同包内部的非分部泛型类和结构体可以在普通成员体、构造器和字段或自动属性初始化器中，读写依赖宿主型参的联合值。构造闭合宿主时，联合字段和局部值使用该宿主实参对应的布局。
-
-```z42
-class Remembered<T> {
-    internal Result<T, string> Current { get; private set; } = Result<T, string>.Missing;
-
-    internal void Save(T value) { Current = Result<T, string>.Ok(value); }
-    internal bool HasValue() { return Current is Result.Ok(_); }
-}
-
-var saved = new Remembered<int>();
-saved.Save(42);
-bool present = saved.HasValue();
-```
-
-同包的 `internal` 或 `private` 泛型自由函数可以在局部值、按值参数及返回值中使用依赖函数型参的联合。直接调用可显式传入类型实参，也可由实参推断。联合参数按值复制，联合数组的参数和返回值共享数组。编译器按具体类型实参为每份函数体确定联合布局。
-
-```z42
-internal bool HasValue<T>(T input) {
-    var value = Result<T, string>.Ok(input);
-    return value is Result.Ok(_);
-}
-
-bool found = HasValue<int>(42);
-```
-
-同包顶层的非分部、非泛型类和结构体中，`internal` 或 `private` 静态泛型方法也可在直接调用时使用依赖方法型参的联合局部值和数组。
-
-上述泛型自由函数和支持联合值的泛型宿主成员体可以创建、遍历和按下标读写依赖型参的联合数组。每个元素采用具体联合的布局，读取元素得到独立的值。
-
-泛型宿主中依赖型参的普通成员签名、泛型实例方法以及泛型宿主中依赖方法自身型参的成员体仍需接通布局支持。闭包捕获联合值需要装箱支持。布局依赖尚未闭合的型参时，开放调用或直接委托引用报告 `E0501`。
-
-泛型容器中的 union 值、包含 union 的公开或跨包签名，以及将内嵌含引用 union 的结构体用于公开声明，仍报告 `E0501`。union 的反射和 union 数组的 `GetValue`、`SetValue` 需要装箱支持。
+联合的声明、构造、值语义和支持范围见[具名联合](unions.md)。
 
 ### 运行期：switch **表达式**落空抛 `SwitchExpressionException`
 

@@ -52,6 +52,14 @@ CLI 在配置解析后请求安装崩溃报告。`composition` 通过 `diagnosti
 
 POSIX 致命信号由 diagnostics 的信号处理器通过 PAL 报告。native shim 捕获的 panic 则经 `interop` 转发到调用线程的 Tier 1 错误槽，C 调用方用 `z42_last_error()` 读取。崩溃报告的输出示例见[调试与运行时诊断](../devinfra/debugging.md)。
 
+## 调试符号与离线符号化
+
+按路径加载时，Loader 在主文件旁探测同名的 `.zsym`。对于 packed zpkg，读端验证文件头、`BLID` 和模块数，再按模块与函数的位置把行表及局部变量表合入仍可变的模块。合入发生在包内装配之前，运行时构造堆栈可以直接读行表。单个模块的函数数不符时跳过该模块；缺少 sidecar 或校验失败时仍可执行。indexed 包的调试记录随各独立的 zbc 读取。
+
+有行表时，堆栈带源码位置。没有行表而帧带字节码位置时，堆栈用 `+0x<offset>` 标识位置，编码为 `(block << 16) | instr`。工具可用独立保存的 `.zsym` 按帧键和偏移恢复位置。[命令参考](https://z42-lang.github.io/z42/reference/toolchain/cli-z42c-z42b.html#z42d-symbolicate)
+
+配对和调试段的编码见 [zpkg 包格式](../formats/zpkg.md#mdbg--调试信息仅-sidecar)。运行期合入实现在 `src/runtime/src/loader/package/decode.rs`。
+
 ## 2. Safepoint 采样 profiler（P2）—— 核心
 
 ### 2.1 动机
@@ -148,5 +156,5 @@ chrome/perfetto trace 常见于「每帧 enter/exit 精确计时」的 **span �
 
 - 设计蓝图（含 span/事件流/统一总线的未实施部分）：[`docs/internals/src/runtime/diagnostics-design.md`](diagnostics-design.md)
 - 堆保留诊断（whyRetained）：[heap-diagnostics.md](heap-diagnostics.md)
-- safepoint / GC 暂停机制：[GC]() ·（`threads/safepoint.rs`）
+- safepoint 与 GC 暂停机制见 [GC](gc.md)。
 - interp/JIT 语义单一真相源：[interp-jit-semantics.md](interp-jit-semantics.md)

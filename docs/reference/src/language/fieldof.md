@@ -45,9 +45,8 @@ fieldof(Derived.Tag)        // 继承字段可经派生类指代
 
 ### 声明类型
 
-运行时用编译器绑定的名称定位声明并分配成员 handle。`DeclaringContext` 返回实际声明类型。
-跨包 TSIG 展平继承字段时，VM 沿基类链找到声明行，`fieldof(Leaf.Mark)` 与 `GetFields()`
-查询到该行时得到相同的身份。跨包属性通过 `get_P` 和 `set_P` 定位声明。
+`DeclaringContext` 返回实际声明类型，包括从别的包继承字段或属性的情形。
+`fieldof(Leaf.Mark)` 与 `GetFields()` 查询到同一字段声明时得到相同的成员身份。
 
 ### 指不了的成员（诚实的残余）
 

@@ -47,8 +47,8 @@ launcher 用它决定把活派给谁，z42b 用它选 workload 族。
 
 | | `export` | `publish` |
 |---|---|---|
-| 交付物 | 原生工程目录 | 可分发件（apphost / `.ipa` / `.aab` / wasm bundle） |
-| 跑原生构建？ | 否（只渲染模板，快） | 是 |
+| 当前交付物 | iOS、Android 或浏览器工程目录 | 桌面应用目录与 apphost |
+| 平台工具链接手点 | 导出完成后，用目标平台工具链构建或部署 | 发布器已组装桌面交付目录 |
 | 给谁 | 人 / IDE / 第三方 CI | 分发渠道 |
 
 两者不合并，因为 export 的关键价值就是**只要工程、不 build**：在 Xcode 里配签名、
@@ -64,7 +64,7 @@ launcher 用它决定把活派给谁，z42b 用它选 workload 族。
 
 | 在范围内 | 出范围（用户自己做） |
 |---|---|
-| 产 apphost / `.ipa` / `.aab` / wasm bundle | 上传 App Store / Play / npm |
+| 组装桌面应用与 apphost | 上传到分发渠道 |
 | 按清单里的身份引用做 dev / ad-hoc 签名 | 发布级签名、notarization、provisioning 全流程 |
 | 嵌 VM + 打 zpkg + 平台构建配置 | 商店元数据、截图、审核、渠道 |
 

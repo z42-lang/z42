@@ -26,7 +26,7 @@ git clone https://github.com/z42-lang/z42 && cd z42
 
 - **①** `scripts/install-z42.sh` / `.ps1` 就是发给用户的那份安装器；以仓库内的路径运行时它选开发默认值：
   版本取 `scripts/versions.toml` 的 `[toolchain.z42].launcher`，目标是 gitignore 掉的 `./.z42/`，不动 PATH，
-  也不受外部 `Z42_HOME` / `Z42_VERSION` 影响（规则见 [scripts/README](../../../../scripts/README.md)）。
+  也不受外部 `Z42_HOME` / `Z42_VERSION` 影响（规则见 [scripts/README](https://github.com/z42-lang/z42/blob/main/scripts/README.md)）。
   重跑即更新；它是整条链上**唯一**的非 z42 环节。联网下载需要 curl / wget（Windows 用 PowerShell），也可用
   `--archive` 离线供种——工具链没有任何非 z42 的逃生编译器。
 - **②** `z42 publish` 产出的 `./xtask` 是原生 apphost，自己能定位 `./.z42` 运行时，**不需要

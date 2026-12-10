@@ -1,0 +1,12 @@
+# ANCHOR: run
+$ z42 run union.z42
+读到 3 字节
+已读完
+# ANCHOR_END: run
+
+# ANCHOR: missing
+$ z42 run missing.z42
+z42c build: 1 error(s) in missing.z42
+  missing.z42(4,19): E0510: switch on union is not exhaustive: missing ReadResult.Bytes
+[exit: 1]
+# ANCHOR_END: missing
