@@ -1,0 +1,8 @@
+[project]
+name = "demo.paramref-constructed-interface-control"
+version = "0.1.0"
+kind = "lib"
+pack = true
+
+[dependencies]
+"demo.paramref-constructed-interface" = "0.1.0"

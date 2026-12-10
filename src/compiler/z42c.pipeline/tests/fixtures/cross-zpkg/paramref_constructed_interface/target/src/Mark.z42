@@ -1,0 +1,5 @@
+namespace Demo.DependentInterface;
+
+public interface IMark<T> { }
+public class Mark<T> : IMark<T> { }
+public class IntMark : Mark<int> { }

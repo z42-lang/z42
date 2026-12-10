@@ -708,6 +708,10 @@ public sealed partial class ConstraintChecker {
         if (other is Z42ClassType || other is Z42InstantiatedType) {
             return ConstraintChecker._satisfiesClassParamRef(symbols, arg, other);
         }
+        var constructed = other as Z42InstantiatedInterfaceType;
+        if (constructed != null && IfaceSlotKeys.IsClosed(constructed) && IfaceSlotKeys.IsClosed(arg)) {
+            return symbols.ImplementsInterfaceType(arg, constructed);
+        }
         if (arg.Name() == other.Name()) { return true; }
         // The interface bound uses the symbol table to follow declared implementations.
         if (other is Z42InterfaceType) { return this._satisfiesInterface(symbols, arg, other.Name()); }

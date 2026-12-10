@@ -46,6 +46,8 @@ class B { }
 class S : B { }
 class Box<T> { }
 class IntBox : Box<int> { }
+interface ITag<T> { }
+class Tagged : ITag<int> { }
 
 class Pair<T, U> where U : T { }
 
@@ -57,9 +59,12 @@ Pair<IDerived, IBase>   // ❌ 方向反了 —— IBase 不是 IDerived 的子�
 Pair<long, int>         // ❌ int 到 long 只有数值拓宽
 Pair<Box<int>, IntBox>  // ✅ 实例化后的基类为 Box<int>
 Pair<Box<string>, IntBox> // ❌ 实例化后的基类实参为 int
+Pair<ITag<int>, Tagged>   // ✅ Tagged 实现 ITag<int>
+Pair<ITag<string>, Tagged> // ❌ 实现的接口实参为 int
 ```
 
 类上界按声明的全限定身份比较。闭合泛型类沿基类链逐级代换类型实参，再比较得到的实例化类型。
+闭合泛型接口上界也比较全限定身份和类型实参，并沿类和接口的继承链代换实参。
 
 > 基元实参（`Pair<IBase, int>`）走的是与直接接口约束（`where T : IBase` + `Box<int>`）
 > **同一个出口**（`ConstraintChecker._satisfiesInterface`），两条路的判定一致 —— 本行没有
