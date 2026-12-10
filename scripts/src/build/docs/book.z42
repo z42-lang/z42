@@ -6,12 +6,13 @@ using Std.Cli;
 using Std.Collections;
 using Std.IO;
 using Std.Regex;
+using Std.Uri;
 
 class BuildDocsBookCommand : Command {
     [Option("output site directory (default: <repo>/_site)")] public string Out = "";
     [Option("skip regenerating reference stdlib pages before mdBook build")] public bool NoGen;
 
-    public BuildDocsBookCommand() : base("book", "build all four mdBooks + verify output (no [ERROR], no unresolved includes or empty code blocks)") {}
+    public BuildDocsBookCommand() : base("book", "build all four mdBooks and verify includes, code blocks, and published links") {}
 
     public override int Run() { return _docBuildBooks(_root(), this.Out, this.NoGen); }
 }
@@ -100,6 +101,71 @@ string[] _bookFindEmptyCodeBlocks(string htmlDir) {
     return bad.ToArray();
 }
 
+string _bookHtmlText(string value) {
+    return value.Replace("&quot;", "\"").Replace("&#39;", "'").Replace("&lt;", "<").Replace("&gt;", ">").Replace("&amp;", "&");
+}
+
+string _bookUrlComponent(string value) {
+    if (!value.Contains("%")) { return value; }
+    try { return Uri.DecodeComponent(value.Replace("+", "%2B")); }
+    catch (UriException e) { return value; }
+}
+
+string[] _bookFindBrokenLinks(string site) {
+    string root = Path.Normalize(site);
+    string sitePrefix = "https://z42-lang.github.io/z42/";
+    Regex links = Regex.Compile("<a\\b[^>]*\\shref=\"([^\"]*)\"[^>]*>");
+    Regex ids = Regex.Compile("\\sid=\"([^\"]+)\"");
+    Regex scheme = Regex.Compile("^[a-zA-Z][a-zA-Z0-9+.-]*:");
+    var anchorsByFile = new Dictionary<string, HashSet<string>>();
+    var bodies = new Dictionary<string, string>();
+    foreach (var rel in Directory.EnumerateRecursive(root)) {
+        if (!rel.EndsWith(".html")) { continue; }
+        string file = Path.Normalize(Path.Join(root, rel));
+        string html = File.ReadAllText(file);
+        var anchors = new HashSet<string>();
+        foreach (var id in ids.FindAll(html)) { anchors.Add(_bookHtmlText(id.Group(1))); }
+        anchorsByFile[file] = anchors;
+
+        // print.html has its own combined chapter navigation. Check each canonical chapter.
+        if (Path.GetFileName(file) == "print.html") { continue; }
+        int start = html.IndexOf("<main>");
+        int stop = html.IndexOf("</main>");
+        if (start >= 0 && stop > start) { bodies[file] = html.Substring(start, stop - start); }
+    }
+
+    var seen = new HashSet<string>();
+    var missing = new List<string>();
+    foreach (var body in bodies) {
+        foreach (var link in links.FindAll(body.Value)) {
+            string href = _bookHtmlText(link.Group(1));
+            if (href.Length == 0 || href.StartsWith("//")) { continue; }
+            bool sameSite = href.StartsWith(sitePrefix) || href.StartsWith("/z42/");
+            if (!sameSite && scheme.IsMatch(href)) { continue; }
+            string url = href;
+            if (sameSite) { url = href.Substring(href.StartsWith(sitePrefix) ? sitePrefix.Length : 5); }
+            int hash = url.IndexOf("#");
+            string fragment = hash >= 0 ? _bookUrlComponent(url.Substring(hash + 1)) : "";
+            string path = hash >= 0 ? url.Substring(0, hash) : url;
+            int query = path.IndexOf("?");
+            if (query >= 0) { path = path.Substring(0, query); }
+            string dir = sameSite ? root : Path.GetDirectoryName(body.Key);
+            string target = path.Length == 0 && !sameSite
+                ? body.Key : Path.Normalize(Path.Join(dir, _bookUrlComponent(path)));
+            bool inside = target == root || target.StartsWith(root + "/");
+            if (inside && Directory.Exists(target)) { target = Path.Join(target, "index.html"); }
+            if (!inside || !File.Exists(target)
+                || (fragment.Length > 0 && anchorsByFile.ContainsKey(target) && !anchorsByFile[target].Contains(fragment))) {
+                string problem = body.Key.Substring(root.Length + 1) + " → " + href;
+                if (seen.Add(problem)) { missing.Add(problem); }
+            }
+        }
+    }
+    string[] sorted = missing.ToArray();
+    Array.Sort(sorted);
+    return sorted;
+}
+
 int _docBuildBooks(string root, string outArg, bool noGen) {
     if (!noGen) {
         int rc = _docGen();
@@ -142,6 +208,12 @@ int _docBuildBooks(string root, string outArg, bool noGen) {
 
     File.Copy(Path.Join(root, "scripts/install-z42.sh"), Path.Join(site, "install-z42.sh"));
     File.Copy(Path.Join(root, "scripts/install-z42.ps1"), Path.Join(site, "install-z42.ps1"));
+    string[] broken = _bookFindBrokenLinks(site);
+    if (broken.Length > 0) {
+        foreach (var link in broken) { ConsoleError.WriteLine("  " + link); }
+        ConsoleError.WriteLine("::error::broken page or fragment links in the generated site");
+        return 1;
+    }
     Console.WriteLine("✅ build docs book → " + site);
     return 0;
 }
@@ -165,9 +237,21 @@ int _selfcheckBookValidation() {
         File.WriteAllText(Path.Join(work, "empty.html"), "<pre><code class=\"language-z42\">\n  \n</code></pre>\n");
         string[] emp = _bookFindEmptyCodeBlocks(work);
         _gateAssert(emp.Length == 1 && emp[0] == "empty.html", "detects empty code block");
+
+        Directory.Create(Path.Join(work, "reference"));
+        File.WriteAllText(Path.Join(work, "reference/index.html"), "<main><h1 id=\"List&lt;T&gt;\">List</h1></main>");
+        File.WriteAllText(Path.Join(work, "index.html"),
+            "<main><a href=\"https://z42-lang.github.io/z42/reference/#List%3CT%3E\">ok</a>"
+            + "<a href=\"https://example.com/missing.html#anchor\">external</a>"
+            + "<a href=\"reference/index.html#missing\">bad id</a>"
+            + "<a href=\"/z42/missing.html\">bad file</a></main>");
+        string[] broken = _bookFindBrokenLinks(work);
+        _gateAssert(broken.Length == 2, "only missing pages and fragments on the site fail");
+        _gateAssert(broken[0].EndsWith("/z42/missing.html") && broken[1].EndsWith("reference/index.html#missing"),
+            "reports bad page and anchor with their original link");
     } finally {
         Directory.Delete(work, true);
     }
-    Console.WriteLine("  ✓ book validation: [ERROR] log, unresolved {{#include}}, empty code blocks");
+    Console.WriteLine("  ✓ book validation: build errors, unresolved includes, empty code blocks, and published links");
     return 0;
 }

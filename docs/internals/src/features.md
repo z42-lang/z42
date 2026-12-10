@@ -192,8 +192,7 @@ record 位置解构、属性模式、嵌套、裸绑定、`if` 守卫，外加 o
 = 多一份文法、多一份教学负担，换不来任何表达力。record 的位置解构也不需要
 `Deconstruct` 方法或 `out` 参数——主构造器的声明序就是解构序。
 
-穷尽性目前是**警告 W0700**，覆盖 `bool` / `enum` / 封闭的非公开类层次；`sealed` 不在范围内。
-强制穷尽要等原生 ADT。
+具名联合是一组封闭分支，其 `switch` 语句和表达式漏掉分支或载荷取值时报告 E0510。`bool`、枚举和符合封闭条件的类层次使用 W0700 检查表达式。
 
 → [模式匹配](https://z42-lang.github.io/z42/reference/language/pattern-matching.html)
 
@@ -218,25 +217,20 @@ record 位置解构、属性模式、嵌套、裸绑定、`if` 守卫，外加 o
 
 ## 九、并发
 
-### 真 OS 线程 + 库级原语，没有语言级关键字
+### OS 线程、同步原语与显式异步
 
 `Thread` / `Channel<T>` / `Mutex<T>` / `RwLock<T>` / `Timer`，全在 `z42.threading` 包里。
-没有 `lock` 关键字，没有 `async` / `await`，没有 `Task`，没有线程池。
 
 **为什么临界区不做成关键字**：`Mutex<T>.With(body)` 用闭包表达同一件事，零新语法。
 `lock` 关键字还会诱导「锁住任意对象」这种 C# 式反模式——`Mutex<T>` 把锁和它保护的数据绑在一起。
 
-**为什么 async 还没有**：底层按需 `Continuation` 同 ABI（`AsyncRuntime2`）+ 去 `Task<T>` 包装的显式 `async`/`await`/`sync` +
-`sync <: async` 效应收窄 + 结构化 `TaskScope` 与分层取消，是一套跨编译器与运行时的完整设计，按里程碑分阶段落地，不做半套状态机过渡。
-
-⚠️ 词法器认得 `async` / `await` 两个 token，但语义层没有任何消费者。`async void Foo() { }`
-**能编过**——`async` 被当成一个无操作的修饰词吃掉（实测）。这是**静默接受，不是支持**，
-别被关键字表误导。
+异步调用用 `async`、`await` 和 `sync` 明示。同步和异步函数共享物理调用约定，真正挂起时才捕获续体。已实现直接调用、按需挂起与恢复；任务调度器、结构化任务作用域与非阻塞 Reactor 属于后续设计。
 
 ⚠️ 线程间**共享 GC 堆与静态字段**，**数据竞争由程序员负责**。「类型系统防竞争」不是当前状态。
 
 → [z42.threading](https://z42-lang.github.io/z42/reference/stdlib/threading.html)；
-长期设计见[并发与 async](runtime/concurrency.md)
+[异步语言契约](https://z42-lang.github.io/z42/reference/language/async.html)；
+实现与后续设计见[并发与异步](runtime/concurrency.md)。
 
 ## 十、模块与产物
 

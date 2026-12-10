@@ -567,63 +567,7 @@ JIT 的冷回落和热点提升通过已注册的基线引擎 / `TierApi` 交接
 
 ## Sidecar 调试符号加载
 
-### 加载策略：eager + 同步
-
-`loader::decode_program_file`（zbc / zpkg 两条路径）加载主 artifact 完成后**立即**探测同目录 `<basename>.zsym` 并按 BLID 校验合并。设计选择：
-
-| 选项 | 选择 | 理由 |
-|------|------|------|
-| eager vs lazy | **eager** | 异常路径（trace 构造）必须零 IO；startup 开销可控（典型 sidecar < 100KB） |
-| sidecar 路径 | `<basename>.zsym` 同目录 | 不需要 search path 概念；CI/CD 部署单一目录即可 |
-| BLID 算法 | MurmurHash3 x86_128 + payload 零填 hash | 只做配对识别、runtime 从不重算 ⇒ 不需密码学强度；解释执行下比 BLAKE3 快 15×。payload 零填使 sidecar 与 main 字节同步 |
-| BLID 不匹配 | warn + ignore，加载继续 | 调试符号缺失不应让程序无法启动 |
-
-### 合并机制：直接在已加载的 `Module` 上 mutate
-
-主 zpkg/zbc 解析返回 `Vec<(Module, namespace, TestEntry[])>` 后立刻 mutate per-module Function：
-
-```rust
-for ((module, ns, _tidx), (sym_ns, fns)) in module_pairs.iter_mut().zip(sidecar.modules) {
-    for (i, fb) in fns.into_iter().enumerate() {
-        if !fb.line_table.is_empty() { module.functions[i].cold_mut().line_table = fb.line_table.into_boxed_slice(); }
-        if !fb.local_vars.is_empty() { module.functions[i].cold_mut().local_vars = fb.local_vars.into_boxed_slice(); }
-    }
-}
-```
-
-不用 `RefCell` / `OnceCell` 包装 `line_table` / `local_vars` — sidecar merge 发生在 `merge_modules` 之前的可变所有权窗口内。这避免引入运行期 borrow check 开销。
-
-### 与 `merge_modules` 的顺序
-
-`load_zpkg_bytes_with_sidecar`（`loader/package/decode.rs`）调用顺序：
-
-1. `ZpkgReader` 校验主包并读取元数据和模块。这些读取共享段目录和 STRS。
-2. `apply_zpkg_sidecar(&mut module_pairs, raw, sym, sym_path)` — 把 sidecar DBUG 合入 per-module funcs
-3. 同一 reader 读取 IMPL 后释放字符串池。`assemble_zpkg_program` 调用 `merge_modules(modules)`（命名空间扁平化 + 函数表合并）
-4. `build_type_registry` / `verify_constraints` / `build_block_indices` / `build_func_index`
-
-Indexed 包的元数据、FILE 和 IMPL 也共享同一份段目录和 STRS。读取 STRS 时，单片段条目
-借用包中已验证的 UTF-8 字节，多片段条目拼接一次。各段解码器共享这些条目，输出模块拥有运行时
-需要保留的名称和签名。
-
-Packed 包按 MODS 成员从 SIGS 字节读签名。解码器在模块之间复用临时签名数组，最终函数接管已解码的
-元数据。签名行的字节偏移只在解码期间存活，用于重访被多个成员引用的行及倒序范围。结束前校验未被
-成员引用的行。参数默认值或特性整列为空时省略该列。有内容的列按 SIGS 的参数位置对齐。
-
-为什么 sidecar 在 merge 之前：sidecar 的 MDBG section 按 module namespace 索引，merge 后 namespace 信息丢失到扁平化 IR；提前 merge 会让 sidecar 的"按 ns 配对"丢失对应关系。
-
-### 容错路径
-
-| 情况 | 行为 |
-|------|------|
-| sidecar 文件不存在 | 静默继续；trace 退化为 `at <FQN>(<sig>)` |
-| sidecar 文件 magic 错 / 缺 BLID | `tracing::warn` + 忽略，加载继续 |
-| BLID 不匹配 | `tracing::warn` 显示 `main=<8hex>` / `sidecar=<8hex>` + 忽略 |
-| sidecar module 数 ≠ main module 数 | warn + 忽略 |
-| 单个 module 内 function 数不一致 | warn + 跳过该 module，其他 module 仍合并 |
-| Module 加载主 zbc / zpkg 被发现 `SymOnly` flag | `bail!` —— sidecar 不可作为主模块加载 |
-
-> **实现位置**：[src/runtime/src/loader/](https://github.com/z42-lang/z42/tree/main/src/runtime/src/loader) `apply_zbc_sidecar` / `apply_zpkg_sidecar`；解析在 [reader/](https://github.com/z42-lang/z42/tree/main/src/runtime/crates/z42-zpkg/src/reader)（`sidecar.rs`）`parse_zbc_sidecar` / `parse_zpkg_sidecar`。
+调试信息在单包装配前写入模块，随模块进入执行态。见[调试符号与离线符号化](diagnostics.md#调试符号与离线符号化)和[包装配与程序集身份](merge-retirement.md)。
 
 ## Embedding Entry
 

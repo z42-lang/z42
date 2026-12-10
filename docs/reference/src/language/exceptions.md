@@ -179,8 +179,8 @@ I/O 异常位于 `Std.IO` 命名空间（`using Std.IO;`）：
 
 同步原语的误用异常位于 `Std.Threading`（同在 `z42.core`）：`LockRecursionException`（同一线程再次获取
 不可重入的锁）、`SynchronizationLockException`（没持有锁却释放 / 等待），见
-[z42.threading](../stdlib/threading.md#lockrecursionexception--synchronizationlockexception)。网络与 TLS 的异常
-（`SocketException` 带 `SocketErrorCode`、`AuthenticationException`）在 `z42.net`，见 [z42.net · 异常](../stdlib/net.md#异常)。
+[`LockRecursionException`](../stdlib/core.LockRecursionException.md)和[`SynchronizationLockException`](../stdlib/core.SynchronizationLockException.md)。
+网络错误包括 [`SocketException`](../stdlib/net.md#socketexception)，它携带 `SocketErrorCode`。
 
 文件 / 目录 / 进程操作的失败按 .NET 的口径抛这些类型（文件不存在 → `FileNotFoundException`，
 目录不存在 → `DirectoryNotFoundException`，权限不足 → `UnauthorizedAccessException`……），对照见

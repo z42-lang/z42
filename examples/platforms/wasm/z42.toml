@@ -1,0 +1,8 @@
+[project]
+name = "hello-web"
+kind = "exe"
+version = "0.1.0"
+pack = true
+
+[platform.wasm]
+title = "Z42 in the browser"

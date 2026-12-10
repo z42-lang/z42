@@ -1,0 +1,9 @@
+union ReadResult { End, Bytes(int) }
+
+int Size(ReadResult result) {
+    return result switch { ReadResult.End => 0 };
+}
+
+int Main() {
+    return Size(ReadResult.Bytes(3));
+}

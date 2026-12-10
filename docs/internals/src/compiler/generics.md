@@ -321,7 +321,7 @@ TypeDesc {
 （`ObjNew` 的 type args）。两种表示是同一个类型：身份是一个**规范名**（类全名、实参里的内建类型写关键字、
 无空格；编译器经 `LayoutKey` 发射），`GetType` / `typeof` / `IsAssignableFrom` / 反射构造 / `is` 都按它比。
 运行期侧（规范名函数、构造类型的 `Type`、反射构造）见
-[反射 Type 身份 §构造类型](../runtime/reflection-type-identity.md#构造类型一个规范名一种-type)。
+[反射 Type 身份](../runtime/reflection-type-identity.md#构造类型的名称与比较键)。
 
 ### 型参具化的两个载体（`typeof(T)` / `default(T)` / `new T()` / `new T[n]` / 类型测试）
 
@@ -513,7 +513,7 @@ void Main() {
 
 **实现范围**：
 - 编译期**校验**完整（`ConstraintChecker._hasNoArgCtor`）
-- zbc / TSIG flags bit `0x10` 承载 `RequiresConstructor`；与现有 class/struct/base/tp-ref
+- zbc 约束 flags 的 bit `0x10` 承载 `RequiresConstructor`；与 class/struct/base/tp-ref
   共享 flags 字节，所有 flag 可组合
 
 #### `new T()` 走哪条路（两条，都要记住）
@@ -580,7 +580,7 @@ void Main() {
   （enum 是值类型），不满足 `class` 约束
 - body 内 `T.Values` / `T.Parse` / flags 位运算等反射式操作**依赖 L3-R**
   运行时 type_args 传递；本迭代只做约束校验
-- zbc / TSIG flags bit `0x20` 承载 `RequiresEnum`
+- zbc 约束 flags 的 bit `0x20` 承载 `RequiresEnum`
 
 **互斥规则**：
 - `class + enum` 被拒（enum 是值类型）
@@ -590,7 +590,7 @@ void Main() {
 
 ### extern impl — 追溯接口实现
 
-**动机**：在类型定义之外声明接口实现，支持组织性分离 + stdlib 模块化扩展（下一阶段接通 extern 方法 + TSIG 后，z42.numerics 可为 z42.core 的 `int` 追加 `INumber<int>`）。
+在类型之外声明接口实现可以把类型的定义与扩展实现放在不同包中。例如，数值库可为核心库的类型提供额外接口实现。
 
 **语法**：
 
@@ -639,9 +639,7 @@ Parser 在 `impl` 块见到 `extern` 修饰符直接报错（`TopLevelParser.Par
   `impl Trait for Type` 声明（仅签名，方法 body 仍在 MODS）
 - 当目标是泛型类定义而接口是非泛型接口时，`IMPL` 的类型实参向量按目标签名顺序记录实现形参名。
   导入端先用这些名字解析方法签名，再归一为目标定义的形参名。实例方法从接收者读取类型实参。
-- 消费者 `ImportedSymbolLoader` 的 Phase 3 合并把 impl 方法 TryAdd
-  到 imported `Z42ClassType.Methods`，trait 加进 `ClassInterfaces[target]`
-- 详细机制见 [架构总览](architecture.md) 的跨 zpkg impl 块传播
+- 消费者按限定类型名合并已激活的 impl。见[跨包符号导入](imported-symbols.md#符号表装载)。
 
 **后续迭代规划**：
 - **+孤儿规则收紧**：Rust 风完整规则 — impl 必须与 Trait OR Target 同 zpkg
@@ -737,12 +735,9 @@ public struct int : IComparable<int>, IEquatable<int> {
 避免 `IsAssignableTo` / `IsReferenceType` / 全局 `== Z42Type.Int` 比较面临
 大面积审计。仅 "接口实现查询" 和 "方法派发查询" 两条路径改走数据驱动。
 
-#### TSIG 扩展
+#### 接口实现元数据
 
-新增 `ImportedSymbols.ClassInterfaces: Dictionary<string, List<string>>`
-承载 "class X 声明了哪些接口" 的导出数据。`ExportedTypeExtractor` 从
-`SemanticModel.ClassInterfaces` 读取；消费者 `SymbolCollector.MergeImported`
-填充 `_classInterfaces` 以供 `PrimitiveImplementsInterface` 查询。
+类的接口来自 `TYPE`，独立实现块来自 `IMPL`。编译器将重建的接口记录合入符号表，基元的接口判定也使用这些记录。
 
 #### struct 可实现接口
 
@@ -760,8 +755,7 @@ C# 对齐：struct 可以
 让 user 代码能直接 `new Stack<int>()` 指向 stdlib 的 `Std.Collections.Stack<T>`。
 
 **实现要点**：
-- **TSIG 格式扩展**：`ExportedClassDef` 新增 `TypeParams: List<string>?`；ZpkgReader/Writer 在 class 条目尾部增加 `tp_count + name_idx[]`（向前兼容：reader 在 section 剩余空间不足时按 0 处理）
-- **ExportedTypeExtractor / ImportedSymbolLoader**：跨 zpkg 保留 TypeParams，imported 泛型类在消费方重建时保持泛型性质
+- **型参与约束**由 `TYPE` 中的类记录承载。`TsigReconcile` 还原导出记录，`ImportedSymbolLoader` 恢复声明的型参作用域。
 - **SymbolCollector 冲突裁决**：local 同名覆盖 imported — 发现 `_classes` 已有同名且属于 `_importedClassNames`，移除 imported 记录，继续注册 local（不报 duplicate）
 - **发射端类名限定**：取类型对象的声明 ns（fqn-tables 5，2026-10；此前按「短名 → ns」图、local 优先）
 - **FunctionEmitterCalls DepIndex 守卫**：仅在接收者非本地类时查 DepIndex（否则 local class 方法会被同名 stdlib 方法劫持）
@@ -848,7 +842,7 @@ var x = new Container<Animal, Vehicle>(...);      // ❌ E0402
 - SIGS / TYPE section 每个 type_param 追加约束布局
   - `flags: u8`（bit0 RequiresClass / bit1 RequiresStruct / bit2 HasBaseClass）
     —— ⚠️ 这里只列最初三位；该 u8 已长到 8 位并已满，现状表见
-    [zbc.md 的「约束 flags」](../formats/zbc.md#type--类型元数据)，别照这一行分配新位。
+    [zbc TYPE 段](../formats/zbc.md#type--类型描述符)。
   - `[if bit2] base_class_name_idx: u32`
   - `interface_count: u8 + interface_name_idx[] × u32`
 - C# IR: `IrFunction.TypeParamConstraints` / `IrClassDesc.TypeParamConstraints` 与 `TypeParams` 按索引对齐

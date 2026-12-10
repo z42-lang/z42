@@ -30,6 +30,7 @@ AGENTS.md           AI 协作入口   跨工具薄指针 → docs/agent/
 三本书各是一个 mdBook，同站发布；[`book/`](book) 仅作为站点根分流门户页，不放正文。
 本地渲染：`cargo install mdbook` 后进对应目录跑 `mdbook serve --open`（reference 先在仓库根跑 `xtask build docs`：标准库页由源码 `///` 生成、不入库）。
 本地校验：`xtask check docs`（链接、分层边界、摘要孤页、诊断码、布局与 scripts 源码树）；改了 `learn` / `examples` 追加 `xtask test docs examples`；改了 stdlib 注释追加 `xtask check doc-lints`。
+用 `xtask build docs book` 构建发布站点，并核对生成页面里的站内链接与锚点。
 
 语种：`learn` / `reference` 中文先行，内容稳定后出英文版（另一套 SUMMARY，共用 `examples/`）；
 `internals` 只有中文。关键术语一律保留英文原词。

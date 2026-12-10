@@ -1,0 +1,6 @@
+$ z42 run
+Hello from the host!
+$ z42 build --release --quiet
+$ ls dist
+hello-host.zpkg
+hello-host.zsym

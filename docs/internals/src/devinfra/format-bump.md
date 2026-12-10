@@ -89,7 +89,7 @@ z42 pre-1.0 是 **strict-pin**：Rust reader 精确匹配 writer 的 major + min
    （该目录下全部 committed 基线）。
    每个 fixture 目录自带 **committed 构建配方 `<fixture>.z42.toml`**：`[project].pack` 决定 packed / indexed，
    是否带 `--release` 决定 strip / sidecar。完整重生命令见
-   [zpkg-format fixture README](../../../../src/compiler/z42.package/tests/fixtures/zpkg-format/README.md)「维护流程」。
+   [zpkg-format fixture README](https://github.com/z42-lang/z42/blob/main/src/compiler/z42.package/tests/fixtures/zpkg-format/README.md)「维护流程」。
 
    > 🔒 **有防腐门**：`cargo test --test format_fixture_versions` 读 committed 字节、断言 header 版本 == 当前常量，
    > **陈旧即红**（zbc 与 zpkg 两套一起覆盖）。
@@ -191,7 +191,7 @@ cp <temp>/dist/demo.minimal.zpkg src/compiler/z42.package/tests/fixtures/zpkg-fo
 
 `sym-only-sidecar` 没有 Rust 字节读测试 → 保持旧格式不动。各 fixture 目录自带 committed 构建配方
 （`[project].pack` 决定 packed / indexed，是否带 `--release` 决定 strip / sidecar），完整重生命令见
-[zpkg-format fixture README](../../../../src/compiler/z42.package/tests/fixtures/zpkg-format/README.md)。
+[zpkg-format fixture README](https://github.com/z42-lang/z42/blob/main/src/compiler/z42.package/tests/fixtures/zpkg-format/README.md)。
 
 ### 5. 收尾
 

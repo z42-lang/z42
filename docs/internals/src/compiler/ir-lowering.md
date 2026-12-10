@@ -1,0 +1,297 @@
+# 从绑定树到 IR 的降级规则
+
+> **代码** `src/compiler/z42c.emission/src/Emission/` · `src/compiler/z42c.semantics/src/Binding/`
+>
+> **相关** [源代码编译流程](source-compile.md) · [泛型体特化](generic-specialization.md) · [struct 值语义](../runtime/struct-value-semantics.md)
+
+有些语言结构由 binder 改写为现有节点，也有结构由发射器用分支、寄存器和字段操作展开。下面记录两层之间须保持一致的约束。
+
+## 控制流与表达式
+
+### `break` / `continue` 的合法上下文（binder ↔ emitter 对称）
+
+`StmtBinder` 用两个计数器判定 `break` / `continue` 是否合法，二者**不等价**：
+
+| 语句 | 合法条件 | 计数器 |
+|------|---------|--------|
+| `break` | 在**循环或 `switch` 臂**内 | `_loopDepth > 0 \|\| _switchDepth > 0` |
+| `continue` | 只在**循环**内（`switch` 不是循环） | `_loopDepth > 0` |
+
+`_switchDepth` 由 `_bindSwitchStmt` 只包住**臂体**（subject / guard / 模式里不可能出现 `break`）。
+这条判据必须与发射端对称：`StmtEmitter._emitSwitch` 本就 `PushLoop(outerCont, endL, …)` 把 switch
+登记为 break 目标（`continue` 转发外层循环），**binder 若只看 `_loopDepth`** → `switch` 内的
+`break` 会被误报 `E0410`。凡改一侧必须同步另一侧。
+
+**两个计数器都不跨函数边界**：lambda 体发射成独立函数、有自己的 `EmitContext`，其 `InLoop()` 恒 false，
+而 `StmtEmitter` 对 `!InLoop()` 的 `break` / `continue` **什么也不发**。故 `_bindLambda` 在绑定体之前把
+两个计数器**归零**、绑完恢复——否则外层循环 / switch 的上下文会泄漏进 lambda，让 lambda 内的
+`break` 通过类型检查后**静默编译成 no-op**。
+
+回归守卫：`src/compiler/z42c.semantics/tests/typecheck/break_context_tests.z42`（9 例，覆盖 switch/循环/
+裸语句/lambda 四类上下文的正负例）。
+
+### switch **表达式**的落空块（`result` 为什么不会被未初始化读）
+
+`OperatorEmitter._emitSwitchExpr` 一开头就 `Alloc` 一个 `result` 寄存器，**每个被采纳的臂各自写它**，
+汇合在 `endL`。于是有一个天然的洞：**没有任何臂被采纳时谁写 `result`？**
+
+throw-on-switch-expr-no-match 之前的答案是「没人写」—— 循环走完仍未 `Ended`（= 没有兜底臂）时
+直接 `Br(endL)`，`return result` 交出一个**从没写过的槽位**。现象不是崩溃、不是类型默认值，而是
+垃圾值：`int a = n switch { 1 => 10 }` 在 n=5 时 `a` 打成 `null`、`a + 1` 打出 17179869186。
+
+现在那一支发 `ConstStr` + `ToStr(subject)` + `StrConcat` + `ObjNew Std.SwitchExpressionException`
++ **`ThrowTerm`**。机制的关键不是「抛了个异常」，而是：
+
+> **`ThrowTerm` 让这个块 `Ended` ⇒ 落空路径根本到不了 `endL` ⇒ `endL` 的每条入边都写过 `result`。**
+
+不变式因此从「靠调用方不读」变成「按构造成立」。三条连带事实，改这段时都要记着：
+
+- **有兜底臂时这一支不可达**（那一支 `ai = sw.ArmCount` 提前结束、块已 `Ended`）⇒ 产物
+  **byte-identical**，一条指令都不多发。这也是唯一能分辨「改动是否误伤正常路径」的阴性判据。
+- **ctor 键从符号表现查**（`_swxCtorFq`），不硬编码。键规则不平凡：primary ctor 注册为**裸类名**、
+  非-primary 才是全签名 mangle（`OverloadBinder._ctorKey`）。
+  写成 `SwitchExpressionException$1` 会在运行期变 `MissingSymbolException`（实测）。
+- **消息里不放源码位置**：`Throw` 运行期已做 `resolve_line` + `populate_stack_trace`，位置免费；
+  而 `Span.File` 是构建机路径，嵌进去会把它烤进 zbc 字符串池、破坏字节不动点与可复现构建。
+
+`switch` **语句**没有这个洞（不产值），发射不变。
+
+> ⚡ 副作用（用户可见，已记入 reference）：`IrInline._termInlinable` 白名单只有
+> `Ret`/`Br`/`BrCond`、`IrPureFunctionTable._isFuncPure` 遇 `ThrowTerm` 判非纯 ⇒
+> **含不穷尽 switch 表达式的函数不可内联、且非纯**。产品代码里这种站点 0 个，故 z42c / stdlib
+> 自身发码不变；用户热路径上应加 `_ =>` 兜底臂。
+
+### lambda / 局部函数体内：「本函数局部」vs「捕获」
+
+绑定 lambda 体时，读一个名字要先判它是**体内声明的局部**还是**外层变量的捕获**（后者发
+`BoundCapturedIdent`、进 `_lambdaCaps`，发射端从闭包 env 取）。判据是「名字在不在本 lambda 的局部表
+`_lambdaLocals` 里」。
+
+这张表的**唯一写入口是 `TypeEnv.Define`**：lambda / 局部函数的作用域带
+`TypeEnv.FnLocals`（指向本函数的 `_lambdaLocals`），`PushScope` 继承，`Define` 顺手登记。于是体内
+**任何**声明形式——`var`、foreach 变量、模式变量（`is T x` / `case C c` / 属性·位置模式）、catch 变量、
+`out var`、解构——都自动算本函数局部。形参在建作用域时先把 `FnLocals` 置空，免得登记进**外层** lambda 的表。
+
+> 若由各声明点各自 `_lambdaLocals.Put`，容易漏掉 foreach 与模式变量
+> ⇒ 被当成捕获 ⇒ 外层根本没有这个变量 ⇒ 发射端往捕获槽塞 `ConstNull` ⇒
+> `() => { foreach (int x in xs) { s = s + x; } }` 运行期 `type mismatch in arithmetic: I64(0) vs Null`。
+> 新增声明形式只要走 `env.Define`，就不会漏。
+
+### 属性的「源名 ↔ 后备字段名」落差（binder ↔ emitter 对称）
+
+属性在符号表里以**源名** `X` 登记一个 `FieldSymbol`（`MemberCollector` 处理 `PropertyDecl` 时
+`ct.Fields.Put(pd.Name, …)`）——这样类型检查可以像字段一样查它的类型。但**存储不叫 `X`**：
+`MemberCollector` 另外合成一个后备字段 `__prop_X`（`ct.AddOwnField("__prop_" + pd.Name, …)`），
+`get_X` / `set_X` 访问器读写的都是它。计算属性（`X { get {..} }`，`HasGetBody`）**没有存储**，
+getter 是真实函数体。
+
+于是有一条**不变量**：凡是属性，发射端要么走访问器（`vcall get_X` / `vcall set_X`），要么落到
+`__prop_X`——**永远不能按源名 `X` 发 `field_get` / `field_set`**，那是一个不存在的字段。
+
+这条不变量有四个潜在漏口，全部表现为**编译干净、运行期读回 `null` 或写入丢失**：
+
+| 路径 | 违反时的行为 | 根因 |
+|------|--------|------|
+| `this.X = v`，`X` 无 setter | 按源名 `field_set` | setter 派发只在 `ct.Methods` 有 `set_X` 时触发 |
+| 类内裸写 `X = v` | 当成「首次赋值一个新局部」，属性根本没被写 | 裸 ident 路径只认 `_ctx.Fields`，未命中就落局部分配 |
+| 类内裸读 `X` | `field_get %0.X` → 恒 `Null` | 同上，`_ctx.Fields` 由 `owner.Fields.Keys()`（**源名**）填 |
+| 经子类引用读/写基类属性 | `field_get obj.X` → 恒 `Null` | `ct.Methods` **不含继承来的**访问器（只有 `_passInheritFields` 把基类 `FieldSymbol` 并进子类 `Fields`） |
+
+做法是把这条落差**显式带给下游**，而不是在每个发射点各自猜：
+
+- `FieldSymbol` 带三个标志：`IsProp`（这其实是属性）/ `IsPropNoSetter`（没有 setter）/
+  `PropBackingName`（`__prop_X`；计算属性为 `""`）。**继承自动带过来**——`_passInheritFields`
+  把基类的 `FieldSymbol` **对象本身**放进子类 `Fields`，所以子类那份带着同样的标志。
+- 成员路径（`obj.X`）的 getter / setter 判据，从「`ct.Methods` 有 `get_X`/`set_X`」放宽为
+  「有 `get_X`/`set_X` **或** 该成员是属性」——继承来的访问器编译期不在 `ct.Methods`，但运行期经
+  vtable 找得到。无 setter 的属性落 `field_set obj.__prop_X`。
+- 裸 ident 路径（`X`）：`EmitContext` 带 `InstProps` / `InstPropHasSet`（`FunctionEmitter` 从
+  `owner.Fields` 填），判定**先于** `_ctx.Fields`，让裸 `X` 与 `this.X` 同义。局部遮蔽不受影响——
+  `Locals` 的查找本来就在更前面。**struct 属主（`OwnerStructName != ""`）保守不启用**，其 blob
+  布局另有一套 `StructFieldGet/SetPrim` 翻转路径。
+
+配套的**合法性**判据在 binder 侧（`AssignTyper`，新码 **E0452**）：get-only auto-property 只能在
+构造函数内经 `this` 写（对标 C# CS0200 的只读自动属性），计算属性任何位置都不可赋值。没有它，
+上面「无 setter 就落 `__prop_X`」会把 `{ get; }` 变成一个**处处可写**的字段。
+两者必须同时成立。
+
+回归守卫：`src/tests/classes/auto_property_access.z42`（e2e，四条路径 + 继承）+
+`src/compiler/z42c.semantics/tests/typecheck/property_access_tests.z42`（E0452 边界 9 例，含
+「普通字段 / `readonly` 字段不受影响」的不回归断言）。
+
+## 嵌套类型的展平（NestedFlatten）
+
+嵌套类型（`class Outer { class Inner { … } }`）**不是**在符号收集 / IR 发射的各 pass 里各自
+特判的，而是被一个**语义前置 pass** 一次性抹平：
+
+1. **parser**：类成员位置遇 `class` / `struct` / `interface` / `enum` / `record` 关键字 → 按类型声明
+   解析（其成员体递归解析成员 ⇒ 深层嵌套天然支持）。
+2. **展平（`NestedFlatten`）**：把嵌套类型**提升为顶层声明**、名改 `Outer+Inner`（任意深度
+   `A+B+C`）。此后符号收集 / 名解析 / TYPE·SIGS·FUNC 发射全部把它们当**普通顶层类型**处理——
+   零新机制。pass 幂等（每个编译单元只展平一次）。它同时在 AST 上把嵌套类型的 base / 接口引用
+   限定到 `+` 全名，于是 `class Inner : Outer.Other` 这类兄弟嵌套继承不必在下游再解释一次。
+3. **名解析**：类型位置的点串 `Outer.Inner` → 转 `+` 键（`Outer+Inner`）查表；namespace 限定名
+   （`Std.Console` → `Std+Console` 未注册）自然跳过，无需先判断点号是哪种含义。
+4. **runtime 反射**：`GetNestedTypes` 扫已加载类型取 `<this>+<simple>`（直接子）；
+   `GetDeclaringType` / `IsNested` 从 `+` 派生；`Type.Name` 的简单名同时按 `.` 和 `+` 取末段。
+
+**格式代价为零**：嵌套关系纯从名字派生（找 `+`），类型元数据不加字段 ⇒ 无 zbc / zpkg bump
+（与数组 `[]` 后缀、构造泛型 `<>` 串同一设计路数）。
+
+> 自举纪律：z42c / stdlib 源码**不使用**嵌套类型，`NestedFlatten` 对它们零改动 ⇒
+> 自举字节不动点零扰动。
+
+面向用户的规则见 [嵌套类型](https://z42-lang.github.io/z42/reference/language/nested-types.html)。
+
+## 继承链的不变量：无环、无层数上限（E0502）
+
+编译器里沿继承链走的循环有二十来处（子类判定 / 成员查找 / 重载适用性 / 虚派发判定 / devirt 目标 /
+导出字段合并 / 父接口闭包 …）。它们共同依赖一条**收集期建立的不变量**：
+
+1. **无环**：`SymbolCollector._passRejectBaseCycles` 跑在 `BindTypeRefs` 之后（基类句柄已绑）、任何沿
+   继承链走的 pass 之前，挂在唯一的收集序列 `CollectAll` 上（`Collect` / `CollectWithImports` 只是它的单 CU 包装）。类沿
+   `BaseOf` 走、接口沿父接口图做可达性，走回起点即报 E0502，并**清掉起点的基类型**断环。每个环只报一次。
+   同一个 pass 先判 **struct 不参与继承**（`_rejectStructBase`，E0504）：struct 有基类、或类的基类是 struct，
+   同样报错并清掉基类。不拦的后果是布局错位——struct 的字段布局不含基类字段（写基类字段时 emitter 崩），
+   类按引用布局读 struct 基类的字段会**静默读错偏移**。
+2. **无层数上限**：环断开后链必然有限，所以走查循环**不设层数上限**，只经 `SymbolTable.NextBaseHop`
+   计跳——超过 10 万跳只可能是不变量被破坏（某条环没断 / 名字回落绕回自身），此时**抛内部错误**。
+
+不要回到「`hops < 32` 到上限就当链到头」：那会让深于上限的类层次**静默**丢继承成员（`IRoot r = deep;`
+误报 E0402、父接口方法 E0401），而且没设上限的那一半循环在真有环时直接死循环。
+
+另一条纪律：**每跳走句柄（`BaseOf`），不按 `BaseName` 短名重查**。跨 ns 同短名（`A.Foo : B.Foo`）按短名
+查会查回自己 —— 那是一条假环，过去被层数上限掩盖。导入侧的 `TsigReconcile._rebuildClass` 对 zbc 里的
+基类链同理：链长不设上限，按 FQ 名判出环即视为包损坏（源码里的环编译期就报了）抛错。
+
+## 数组类型（`Z42ArrayType`）的检查
+
+`T[]` 在语义层是 `Z42ArrayType { Elem }`（Z42Type.z42（`HasAssocType`），
+**不变，无协变**）。TypeChecker 侧三条：`new T[n]` 校验 `n` 为 `int`；`arr[i]` 校验 `arr` 是数组
+类型、`i` 是 `int`，结果类型取元素类型；`.Length` 仅允许在数组类型上访问、返回 `int`。
+多维下标 `a[i, j]` 报 E0402（ExprTyper.z42（`_bindLambdaArg`），提示改用 `a[i][j]`）。
+
+## IR 生成（IrGen）
+
+Bound 树 + `SemanticModel` → `IrModule`。逐个类方法与顶层函数交给 `FunctionEmitter` 发射为寄存器式 IR 函数，汇总类描述与字符串池成 `IrModule`。函数以 `Class.Method`（类方法）或函数名（顶层函数）为键。
+
+代码生成只依赖 `SemanticModel` 这一接口，与前端类型检查解耦。观察：`--dump-ir`。
+
+### 方法体的查找键是两端**手拼**的，落空必须大声失败
+
+`SemanticModel` 只存「键 → 已绑定的体」，键是 `ownerKey + "." + methKey` 这样**手拼的字符串**：
+写端在 `DeclBinder` 有 7 处各拼一遍（普通方法 / ctor / 属性 get·set / 索引器 get·set / 自由函数），
+读端在 `IrGenMemberEmitter` / `IrGenTypeEmitter` / `IrGenAuxEmitter` 约 10 处各重拼一遍，
+**没有共享的键构造器**（只有 `OverloadResolver.MethodKeyOf` 覆盖了 `methKey` 那一半）。
+
+而发射侧同时还有**另外两套名字**：`emitKey`（会被改写成 `IrStaticCtor.MethodKey` 或
+`methKey + "$struct"`）与 `irName`（FQ / 实例化名）。三套名字 + 两处特例改写。
+
+> 🔴 **落空的后果若不处理就是「零诊断丢掉整个方法」**：`md.HasBody` 为真（AST 亲口说有体）而
+> `bodyM.HasBody(key)` 为假时，若那个 `if` **没有 else** ⇒ 这个方法一个字节都不发，
+> 编译成功，直到运行期才以 `undefined function …` / `MissingSymbolException` 现形 ——
+> 位置离原因很远，而原因是**编译器自己的键构造 bug**，不是用户的错。
+>
+> 所以那里 `throw` 一条内部不变式（同 `OverloadResolver.MethodKeyOf` 的不变量），消息里同时打出两个键。
+
+> 🔴 **有错误就不进代码生成**（`CuCompile.GenerateIfClean`）：本文件有 parse / 类型检查错误，或包里有收集期
+> 错误（收集期诊断要到并行段之后才分发到各文件，故由 `CompileCuTask.PkgHasErrors` 单独带进来）⇒ 不调
+> `IrGen.Generate`，回空模块（产物本就不落盘）。于是 emission 只处理通过检查的程序，内部**不为绑定器的错误
+> 恢复节点设守卫**：没绑的体、没建的布局（如撞内建基元拼写的 `[Record] struct Single`，E0499 ⇒ `StructLayout`
+> 判它是标量、根本不建布局）都到不了 emitter。曾经的形态是 emitter 里一族 `!HasTypeErrors` 守卫，漏一处就把
+> 「一条诊断」变成「编译器崩栈、诊断一个字都没打出来」（实测：struct 上拼错字段名）。
+> 代码生成在有错时也没有别的产出要交：依赖集来自绑定期 + `DepUseCollector`，using 告警在有错时本就跳过。
+
+> 🔴 **访问器与方法同源**：属性 get/set、索引器 get/set 四处读端也必须用 `ownerKey` 拼键、体从
+> `SpecBodyModel ?? model` 取、落空走同一个 throw（`_requireBody`）。
+> 若读端拼 `c.Name + ".get_X"`、只查本 CU 的 `model`、查不到静默跳过，而写端（`DeclBinder`）用的是 `ctKey`
+> （arity-mangle 时是 `Name$N`），那么同包里既有 `class Box` 又有 `class Box<T>` ⇒ `Box<T>` 的计算属性 / 索引器
+> 一个字节都不发，运行期才 `VCall: function Box$1<int>.get_X not found`。
+
+**改键的纪律**：动 `methKey` 的拼法必须同时看写读两端。代码里有一条注释记着实测教训 ——
+「只改**发射名**，不能改 `methKey`：两者一起改会让 `model.HasBody` 落空 → 函数根本不发射」。
+
+### 字节布局表（StructLayout）是包级单例，不随 CU 重建
+
+`StructLayout`（struct blob 布局 / class 合成内联布局 / 对象全字段布局）由
+`StructLayout.BuildFromSymbols(symbols)` **一次性全量预计算**：先抽符号表里每个类型的
+`OwnFieldNames`/`OwnFieldSpellings`，再依次填满 `_cache`（struct）、`_inlineCache`、
+`_objectCache` 三张表。ClassDescBuilder（写 zbc 布局块）与 ExprEmitter/AccessEmitter/
+PatternEmitter（烘焙 `struct_fget_prim` 等指令的立即数 offset）**同源查这一张表** → 写侧与
+读侧偏移必然一致。
+
+这张表的输入只有 `SymbolTable.Classes` / `SymbolTable.Interfaces`，二者是**包级**数据：
+
+- 唯一的写入口 `Z42ClassType.AddOwnField` 只在 `SymbolCollector`（本包源码）与
+  `ImportedSymbolLoader`（跨包导入符号）阶段调用，二者都在 per-file 编译循环**之前**跑完；
+  `TypeChecker.Infer` / `IrGen.Generate` 全程不写。
+- 每个 CU 拿到的 `model.Symbols` 是 `SymbolTable.WithAliases` 的**浅拷贝视图**——只换
+  `CurrentAliases`，`Classes`/`Interfaces` 与包级表**共享同一引用**。
+
+所以「逐 CU 各建一份」与「整包建一份」结果恒等。故布局表由 `IrDump.BuildPackageCus`
+在 per-file 循环前算一次，经 `CuCompile._compileCu` 注入 `IrGen.Layouts`；`IrGen.Generate`
+只在**未注入**时（单文件 `--dump-ir` / 单测路径）自行计算。
+
+> **为什么这不是可有可无的微优化**：若每个 CU 都把**整包 + 全部导入符号**的布局重算一遍
+> ——以拆出 `z42c.symbols` 之前的 `z42c.semantics`（95 个文件）为测量对象，就是重建 95 次，实测占该编译总指令数的 31.8%。
+> 提出循环后指令数 165.0 G → 114.7 G（−30.5%）、峰值 RSS 2.96 GB → 1.42 GB（−52%），
+> 产物逐字节不变。
+
+**并行安全：基表只读，按需计算进各 CU 的视图**。预计算只覆盖**定义名**；泛型**实例化名**
+（`Pair$1<P>`）的布局（`LayoutOf` / `InlineLayoutOf` / `ObjectLayoutOf` 的实例化分支）只能在代码生成
+时按需算，那一步要写缓存与环检测在途集（`_inProgress`）。若并行 worker 直接共享基表：两个 worker 同算
+一个实例化时，后到者在在途集里看见先到者的键、误判为递归自含而拿到**空布局**
+（`FieldIndexOf` = -1 ⇒ `struct field path: layout lookup failed`，CI 上偶发）；`StrMap` 并发读写本身也
+不安全。故 `CuCompile._compileCu` 给每个 CU 一个 `StructLayout.ForkView()`：定义表与基表的预计算缓存
+只读共享，未命中时回落基表，按需算出的布局只进视图自己的缓存。基表在 `BuildFromSymbols` 之后不再被写。
+新增惰性计算路径时，缓存读必须同样「先查自己、再查基表」，写只写自己。
+`z42c.semantics/tests/layout` 的 `test_views_compute_same_instantiation_concurrently` 用真线程压这条
+（退回共享基表时几乎每次都红）。
+
+### try/catch/finally 的控制流下沉（finally 非局部退出）
+
+z42 无独立的 finally 执行机制——`StmtEmitter._emitTry`（语句 & 控制流簇，从 `FunctionEmitter` 分出）把 `finally` **desugar 成普通基本块**，接到每条离开 try 区域的边上：
+
+| 退出边 | finally 如何接上 |
+|--------|------------------|
+| try 体正常 fall-through | `try_end → br finally → after` |
+| 各 catch 子句 fall-through | `catch_start … → br finally` |
+| 未捕获异常（无 user catch 时） | 合成 `"*"` catch-all → 内联 finally → `rethrow`（异常表回卷） |
+| **`return` / `break` / `continue`（非局部退出）** | 见下 |
+
+前三条是结构化 fall-through / 异常回卷，天然经过 finally。**非局部退出**（try 体或 catch 体里的 `return` / `break` / `continue`）会直接发射终结指令离开当前块——若不特殊处理就**跳过 finally**（例如 `Std.Json`/`Std.Toml` 递归深度守卫 `try{return}finally{_depth--}` 的 `_depth` 会只增不减而误报 nesting too deep）。
+
+正确下沉靠 **finally handler 栈**（状态 `FunctionEmitter._finBodies`/`_finDepth` 存于 hub、内层在顶；推/弹/内联在 `StmtEmitter`）：
+
+- `_emitTry` 在发射 try 体 + catch 体**前** `_pushFinally(t.Finally)`、发射 finally 三处副本**前** `_popFinally`（副本本身不含自己）。
+- `return`：先求值返回值（**finally 运行前**捕获，`_finDepth>0` 时物化到独立寄存器，使 finally 对局部的写不污染返回值——镜像 C#/Java），再 `_emitPendingFinallys(0)` 内→外内联发射**全部**外层 finally，最后 `RetTerm`。
+- `break`/`continue`：`_emitPendingFinallys(floor)`，`floor` = 目标循环入栈时记录的 finally 栈深（`EmitContext` 循环栈每层存 `BreakFinFloor`/`ContFinFloor` 两个底——`switch` 的 `continue` 转发外层循环，continue-floor 继承外层，故与 break 分开），只跑跨越目标层边界的 finally。
+- 发射 `finally[i]` 时把 `_finDepth` 临时截断到 `i` → finally 内部的 `return` 只跑更外层、绝不自我重入；某层 finally 自身非局部退出（块 `Ended`）即止。嵌套 try-finally、return-in-finally 覆盖 supersede 语义。
+
+**关键不变量（自举）**：`_finDepth==0`（无 finally 包裹）时发射路径不变 → z42c 自身零 `try/finally`，故 gen1==gen2 不动点不受影响。用例见 `src/tests/exceptions/finally_nonlocal_exit`。
+
+### foreach 三-path 下沉（数组 / 索引 / IEnumerable）
+
+`foreach (T x in coll)` 按目标静态类型走**三-path 决策树**（`StmtBinder._bindForeach`，优先级从上到下、首个命中即用）：
+
+1. **数组**（`coll` 是 `Z42ArrayType`）→ `ArrayLen` 求长 + `ConstI32` 计数器 + `ArrayGet` 取元素（`_emitForeach` 计数器循环）。
+2. **索引鸭子**（类有 `get_Item` **且** `Count` 字段、方法或属性）→ 循环前读取 `Count`，再以 `get_Item(i)` 访问元素（`List` 等；比 C# 更快，省 enumerator 构造 + 每步两次 VCall）。
+3. **IEnumerable 协议**（既非数组、也无 `get_Item`+`Count`，但有 `GetEnumerator()`）→ **binder 脱糖**（`_bindForeachEnumerable`）成既有 AST：
+   ```
+   { var __e = <coll>.GetEnumerator();
+     try { while (__e.MoveNext()) { <T> x = __e.Current; <body> } }
+     finally { __e.Dispose(); } }
+   ```
+   再交 `_bindStmt`——**复用** struct 值返回（sret）/ try-finally 栈（上节）/ break-continue-return 经 finally / 方法·属性派发**全部既有 lowering**，零新 Bound 节点、零新 emitter。`__e` 取 `GetEnumerator()` 的**具体 struct 类型**（pattern-based 无装箱），`__e.Current` 是 struct 属性 getter（经 `get_Current` 静态 Call / sret-aware）。
+
+**关键不变量（自举）**：path 1/2 的 `_emitForeach` 完全不动、path 3 的脱糖只在 IEnumerable-only 类型上触发——z42c 源自身 foreach 均走数组/索引 path，从不进脱糖分支 → gen1==gen2 逐字节不动点不受影响。无新 IR 指令 / 无格式 bump（`GetEnumerator`/`MoveNext`/`get_Current`/`Dispose` 全是既有 `Call`/`VCall`）。`ListEnumerator<T>`/`DictionaryEnumerator<K,V>` 是 `Std.Collections` 的 `[Record] struct`（值语义、迭代零堆分配）。用例见 `src/tests/basic/foreach_ienumerable.z42`。
+
+> **配套要求**：foreach 脱糖用的 `__e.Current` 依赖 struct **属性 getter** 读的两点：① 成员不能一律当字段发 `struct_fget_prim @-1`（见 [struct 值语义](../runtime/struct-value-semantics.md)）；② imported 泛型 struct 属性 getter 返回类型须经 `_substGeneric` 替换（否则松绑 `Unknown` → sret 失配；`MemberResolver` 的 `Z42InstantiatedType` 成员访问分支处理属性 getter + 替换）。
+
+## sealed 调用的去虚化
+
+`InheritanceResolver._passSealedEnforce` 在覆盖关系确定之后检查 sealed 类及方法。发射时，`CallEmitter._emitCall` 在 `Opt.Devirt` 启用时尝试将目标唯一的虚调用降级成直接 `Call`，让后续 `IrInline` 有机会内联。
+
+`EmitContext.DevirtReceiverClass` 对泛型实例取定义类。`ResolveSealedTarget` 沿接收者基链查找相应注册键的最近声明。接收者类型为 sealed 或命中声明为 sealed override 时，且目标有可确定的函数名，才生成直接调用。复用声明类的命名空间和条件 arity 后缀，保证函数名与发射端一致。
+
+跨包导入的成员表可能在派生类下列出继承的方法。`_depHasFunction` 按目标函数的真实全限定名在依赖索引中校验，别名命中不能当作声明。继承行的派生类名查不到已发射函数时继续沿基链寻找实际声明。找不到确切目标时保留 `VCall`。

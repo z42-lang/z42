@@ -57,7 +57,7 @@
 | `src/SdkLibs.z42` | **SDK 库的可见性**：`Plan` 算放行集（exe / lib = 按名声明的 SDK 库 + DEPS 传递闭包；plugin = 编译器目录里的全部包，已在基础解析域里的不重复挂目录、仍进放行集），不放行的经 `MergeTier` 并入扫描 tier 的 `Hidden`；`ExtendDeclared` 把放行集并进声明白名单；`HiddenProviderOf` 给 E0494 点名未声明的 SDK 库。driver 与 BuildSession 共用；放行集为空 ⇒ 什么都不动 |
 | `src/GeneratedSources.z42` | generator 产出源码落盘（拒落 `src/` 目录，支持单工程 `--output-dir` 覆盖）。**唯一实现**：driver 与 BuildSession 共用 |
 | `src/RuntimeConfigSidecar.z42` | `<distDir>/<name>.runtimeconfig.toml` 侧车生成（`[runtime]` + `[properties]` + `deploy = "sdk"` probing、清理旧生成文件、保护用户手写文件）。**唯一实现**：driver 与 z42b 共用 |
-| `src/ZpkgDeps.z42` | zpkg **DEPS 段**计算（含每个依赖的符号表，供运行期精确路由）：每个模块 `UsedDepNs` 里带归属包的条目只记那个包，归属不明的按 ns 保守回落为全部提供包（`Z42C_TRACE_DEPS=1` 打印）；`using` 本身不贡献依赖；测试 / bench 目标加父包。规则见 internals `formats/zpkg.md` 的 DEPS 小节 |
+| `src/ZpkgDeps.z42` | 按模块引用计算包依赖与符号归属。参见[写出依赖声明](../../../docs/internals/src/compiler/imported-symbols.md#写出依赖声明) |
 
 ### 依赖扫描
 | 文件 | 职责 |

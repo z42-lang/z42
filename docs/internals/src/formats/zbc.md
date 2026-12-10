@@ -22,7 +22,7 @@
 | `svarint32` / `svarint64` | ZigZag + 无符号 LEB128（`0→0, -1→1, 1→2, -2→3, …`） |
 | `str` | `u16 字节长` + UTF-8 字节 |
 | `utf8` | 裸 UTF-8 字节，无长度前缀（用于 magic、section tag） |
-| `pool idx` | 指向 STRS 字符串池（0-based）；TYPE/IMPT/EXPT/DBUG 为 `u32`，SIGS 与指令操作数为 `varint` |
+| `pool idx` | STRS 字符串池中的零基索引，宽度由所在字段规定。TYPE、DBUG 的字符串索引用 `u32`，SIGS 与指令操作数中的索引用 `varint` |
 | `reg_id` / `blk_id` | 函数 `flags` `bit0`（`wide_regs`）/ `bit1`（`wide_blocks`）置位时为 `u16`，否则为 `u8` |
 
 - **寄存器**：每函数前 `param_count` 个为入参；类型存于 `REGT` 段。
@@ -36,14 +36,14 @@
 偏移  字段            宽度   值
 0     magic           3 B    ASCII "ZBC"
 3     (补零)          u8     0x00
-4     version_major   u16    1
-6     version_minor   u16    27
+4     version_major   u16    见版本常量
+6     version_minor   u16    见版本常量
 8     flags           u16    见下
 10    section_count   u16
 12    reserved        u32    0
 ```
 
-**flags**：`bit1 (0x02) = HasDebug`（含 DBUG section）。zbc 仅使用此位。
+普通 zbc 写端在包含 DBUG 时设置 `bit1 (0x02)`，表示 `HasDebug`。读端另识别 `bit2 (0x04)`，表示 `SymOnly`，仅供调试符号入口读取。
 
 ### Section 目录
 
@@ -318,8 +318,7 @@ Tokenizable IR 字段（`Call.func` / `LoadFn.func` /
 Decoder（z42c `ZbcReader` / Rust `z42_zpkg::reader::IdMap`）按值分发：
 `0` → `<unresolved>`；奇数 `v` → `local[(v - 1) >> 1]`；非零偶数 `v` → `pool[(v - 2) >> 1]`。
 
-Cross-zpkg 引用直接复用 STRS 池，**不引入新 IMPT entry 格式**；IMPT 区段只承载
-namespace 提取语义（用于 lazy zpkg 路由）。
+跨包 token 直接引用本模块 STRS 中保存的符号名。包级依赖索引的编码见 [zpkg DEPS](zpkg.md#deps--依赖表)。
 
 **不 tokenize** 的字段：`BuiltinInstr.Name`（closed set runtime 解析）、
 `VCallInstr.Method`（receiver-type-dependent，IC 路径）、

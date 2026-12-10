@@ -11,7 +11,7 @@ z42 允许把**你自己的代码加载进工具链**（编译器 z42c / 构建�
 不链入目标产物**。旧名 `kind = "analyzer"` 与 `[analyzers]` 段已删除（写了按未知键/未知段报错）。
 
 `kind = "plugin"` 做两件事：让工具链的契约包对这个工程**自动可见**、免声明（见
-[解析域](#解析域编译期扩展自动看得见-sdk-库)），并声明「我是插件」——`[plugins]` 的
+[解析域](#解析域插件自动看得见-sdk-库)），并声明「我是插件」——`[plugins]` 的
 path 条目据此校验，`[dependencies]` 据此拒收。
 
 > 契约包（`z42c.plugin` / `z42c.syntax` / `z42c.core` / `z42c.semantics`）是 **SDK 库**：住在 `programs/z42c/`、

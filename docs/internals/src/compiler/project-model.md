@@ -5,13 +5,13 @@
 
 ## 概述
 
-一个包由 manifest（`z42.toml`）描述；编译时它对外部包的引用经**依赖索引**与 **TSIG** 解析成跨包符号；多个包组成的工作区按依赖拓扑序逐个编译，最终组装成 dist。本章讲这三件事——从"包怎么被描述"到"依赖怎么跨包解析"，再到"工作区怎么按序编译"。
+清单（`z42.toml`）定义包的源码与依赖。编译会话根据清单得到库路径，用依赖索引和重建的模块元数据解析跨包引用。工作区按依赖拓扑规划各包的构建，最终把产物写入各自的 dist。
 
 ```mermaid
 graph LR
     W[workspace.toml] --> D[成员发现] --> T[依赖拓扑排序]
     T --> B[逐包编译<br/>复用源代码编译流程] --> A[ZpkgBuilder 组装] --> O[dist]
-    B -.跨包符号.-> R[DependencyIndex + TSIG]
+    B -.跨包符号.-> R[依赖索引与导入模块元数据]
 ```
 
 ## 机制
@@ -223,28 +223,7 @@ pipeline 组件时，追加 `ModuleSearch.Dirs()` 中实际包含 `z42c.pipeline
 
 ### 依赖解析（跨包符号）
 
-编译一个包前，`DepScan` 扫描扁平的 `Z42_LIBS` 目录（运行期所有可见 zpkg 汇聚于此），一次产出三样东西：
-
-- **DependencyIndex** — 调用签名键表（静态键 `Cls.Method[$arity]`、实例键 `Method$arity`），供代码生成把跨包调用解析成全限定名；
-- **nsMap** — 命名空间到 zpkg 文件名的映射。DEPS 段对查不到归属包的引用用它保守回落（规则见 [zpkg DEPS](../formats/zpkg.md#deps--依赖表)）；
-- **TSIG 池** — 各依赖包导出的类型签名（`ExportedModuleZ`）。
-
-类型检查阶段由 `ImportedSymbolLoader` 消费 TSIG 池：先按导出签名还原出类型骨架，再填入方法、字段与自由函数，最后合并 impl 块。
-
-#### 包参与名字查找，与命名空间解耦
-
-**候选包全体**进符号表：prelude ∪ stdlib（`z42.` 前缀）∪ 本包声明的依赖 ∪ 提供本包某个 `using` / 外围命名空间的包（未声明依赖时仍要它，好报 `E0497` 指路）。名字查找落到哪个包就用哪个包；**能不能用短名**另由命名空间规则判（`SymbolTable._resolveClass` 的外围链 → 全限定 → using → prelude，未命中即不可见），与包是否「激活」无关。于是：
-
-- 全限定名不需要 `using`：`Std.Toml.TomlDocument` 在 FQN 视图里直接命中。
-- `using` 只决定短名可见性，`W0607` 只按「本文件写出来的短名用到了它没有」判（`UsedNs`），不会再把「激活这个包的那条 using」误报成多余。
-
-建表分两档，保证既有产物逐字节不变：**第 0 档** = prelude ∪ 提供 using / 外围 ns 的包（旧口径），**第 1 档** = 其余候选。Phase 1/2 先走第 0 档再走第 1 档，短名表的 first-wins 赢家与 arity-mangle 判定对第 0 档不受新增包影响；第 1 档的类只按全体候选判 arity-mangle。impl 合并（Phase 3）只认第 0 档——它改写被合并的导入类，等同 C# 扩展方法，必须 `using` 才生效。
-
-短名同名跨命名空间时，短名表只留一份（first-wins），其余每一份都在 FQN 视图里建型并填好成员（`ClassesByFqn` / `InterfacesByFqn`）；歧义判据（`IsBareNameAmbiguous`、自由函数的 `AmbiguousFuncNameMsg`）只算本文件可见的命名空间。自由函数裸名若只在不可见命名空间里有，先让类体内同名方法绑定，都不是才按自由函数绑定并由文件级检查报 `E0436`。
-
-#### 加载顺序确定性
-
-扫描 `Z42_LIBS` 必须先按稳定键排序再迭代——**prelude 包在前、其余按 Ordinal 字母序**，注册采用 first-wins。原因是依赖索引对同一签名键只保留第一个登记者；若迭代顺序依赖文件系统或哈希容器，跨操作系统就会不一致，导致同一签名解析到不同包、进而 zbc 字节漂移——文件系统与哈希容器的迭代顺序都不保证字母序，必须显式排序。
+会话把源码依赖的输出目录、预构建依赖与 SDK 库目录交给 `DepScan`。扫描生成依赖索引，并从包元数据重建绑定所需的模块记录。符号表的装载顺序、名称查找和 `DEPS` 计算见[跨包符号导入](imported-symbols.md)。
 
 ### 包依赖的规划与调度
 
@@ -277,26 +256,18 @@ pipeline 组件时，追加 `ModuleSearch.Dirs()` 中实际包含 `z42c.pipeline
 
 driver 拿到拓扑序后逐个调用单包编译（即[源代码编译流程](source-compile.md)），每个包编完由 `ZpkgBuilder` 组装进 dist。重复构建时，`IncrementalBuild` 的文件级探测可跳过未变动文件的类型检查与代码生成。
 
-#### 跨成员依赖扫描 memo（F2）
+#### 跨成员依赖扫描 memo
 
-工作区逐成员编译时，每个成员编译前都要 `DepScan` 一遍 `Z42_LIBS`：把里面**所有** zpkg（外部 stdlib + 已建成员）逐个 `ZpkgReader.Open` + `TsigReconcile.Rebuild`。同一个依赖包被 N 个成员各解一遍，是 O(N²) 的重复劳动——实测占工作区编译核心时间的约 60%，且每成员固定开销（与成员自身大小无关）。
+`DepScanCache` 以绝对路径缓存已打开的包、解码后的 `TYPE` 和 `SIGS`，以及重建的模块记录，供同一进程的不同工作区成员复用。拓扑序保证重建时需要的祖先定义已经可读。扫描与符号登记仍按稳定次序执行。
 
-`DepScanCache`（`z42c.pipeline/src/DepScanCache.z42`）把这两块**最贵的纯函数原语** memo 到进程级缓存：按绝对 path 缓存打开的 `ZpkgInfo` 与该包的 `Rebuild` 结果。`ScanDirs` 的算法、排序（prelude-first + Ordinal）、`declaredDeps` 过滤、self-exclude 全都不变——只把两处原语换成缓存查——因此**产物逐字节不变**（字节不动点天然成立）。合法性有两条：`Open` 是 zpkg 字节的纯函数；某包 `P` 的 TSIG 重建结果只依赖 `P` 自身与其祖先字段/方法，而拓扑序保证 `P` 被任何成员扫到时其依赖都已建、在类型世界里，故 `P` 的 TSIG 跨成员恒定（后续成员的世界只是超集，不改 `P` 的输出）。
-
-**重建本身的复杂度**：memo 解决的是"同一包被 N 个成员重复重建"；
-单次 `Rebuild` 内部若不加索引，有两处随 world 规模平方增长的扫描——每个类 `_locate` / 基链定位在**整个 world**（全部包 × 模块 × 类）
-按名线性查找，每个祖先层再扫祖先模块**全部** SIGS 函数做 `StartsWith(类名 + ".")`。25 包 world 下单次 DepScan 三段实测
-open 73 ms / sigs 140 ms / **tsig 939 ms**（`Z42C_TRACE_DEPSCAN=1` 打印）。`z42.package/src/TsigIndex.z42` 的两张索引消掉它们：
-`ReconClassIndex`（类 FQ → (包, 模块, 类)，模块进入 `LazyReconWorld.Wp` 时登记；重名保留 (p,m,t) 字典序最小者，等价于原
-p→m→t 升序 first-wins）与 `SigsClassIndex`（每 `ZpkgModuleSigs` 按"函数名最后一个 `.` 之前"分桶的函数链，桶内保持原下标序，
-等价于原 `StartsWith` + "余名无 `.`" 过滤）。产物逐字节不变（自举不动点 + 全 stdlib 逐包 `cmp` 对账）。
+重建世界用 `ReconClassIndex` 按限定类名定位定义，遇到重名时保留按包、模块、类顺序最先遇到的定义。`SigsClassIndex` 按签名所属的类分桶，桶内保持签名的原有顺序，避免重建每个类时遍历整个模块的签名。
 
 z42c 的携带插件发现和按名依赖分类复用同一进程的包头解析结果。插件目录和显式制品路径的加载与
 插件内容指纹仍按原流程读取。编译器重写主包前失效该输出及其词法路径别名，后续扫描即使遇到同大小、
 同毫秒时间戳的文件也会重新打开。
 
 缓存以绝对 path 查找，命中时核对文件大小与毫秒 mtime；任一变化都会重新读取，并清空
-TSIG、SIGS、TYPE 和身份等派生缓存。文件元数据读取失败时，移除该路径的缓存条目并传播原始
+导入模块记录、SIGS、TYPE 和身份等派生缓存。文件元数据读取失败时，移除该路径的缓存条目并传播原始
 I/O 异常；依赖消失或路径被目录替代不能继续提供旧符号。路径恢复后必须重新加载，即使大小和
 mtime 恰好相同。大小与毫秒 mtime 都未变化的原地覆写仍无法检测，这是当前缓存的边界。
 
@@ -506,7 +477,7 @@ zbc、meta、`package.meta` 的**写盘是普通写**（`File.Write*`）：缓�
 | 包级缓存身份 | `z42c.pipeline/src/BuildCacheIdentity.z42`、`DepIdentity.z42`、`IncrementalCompilation.z42`、`CacheStore.z42` |
 | 依赖扫描 | `z42c.pipeline/src/DepScan.z42`；跨成员 memo：`DepScanCache.z42`（F2） |
 | 依赖索引 | `z42.package/src/DependencyIndex.z42` |
-| 跨包符号加载（TSIG） | `z42c.symbols/src/Symbols/ImportedSymbolLoader.z42`；调和：`z42.package/src/TsigReconcile.z42` |
+| 跨包符号导入 | [扫描、重建与符号表装载](imported-symbols.md) |
 | 工作区规划 | `z42.project/src/WorkspacePlan.z42`（z42c driver 与 z42b 共用）；z42b 逐成员编排：`src/toolchain/builder/src/builder_workspace.z42`；增量：`IncrementalBuild.z42` |
 | 产物组装 | `z42.package/src/ZpkgBuilder.z42`、`ZpkgWriter.z42` |
 | 插件解析域 / `[plugins]` 解析 | 编译器目录 `z42c.pipeline/src/BuildSession.z42`（`CompilerDomain.Dirs`）；SDK 库可见性 `z42c.pipeline/src/SdkLibs.z42`；`[plugins]` 条目规划 / 验头与 `[dependencies]` 分流的判据 `z42c.pipeline/src/PluginResolution.z42`、携带的消费侧解析 `z42c.pipeline/src/PluginCarry.z42`（z42c 与 z42b 共用）；`z42c.driver/src/PluginRefs.z42`（`_resolvePluginZpkgs` 代建 / `_pluginFingerprint`）；`${compiler_libs}` 宏 `ExeDeps.z42`；接线在 `Main.z42` |
@@ -516,12 +487,10 @@ zbc、meta、`package.meta` 的**写盘是普通写**（`File.Write*`）：缓�
 
 - **工作区成员**：仅支持 `members = ["*"]`；显式 path 与多 pattern 尚未实现。
 - **扁平 `Z42_LIBS`**：所有 zpkg 同处一目录，不同包的同名短类名存在跨包解析串味风险——已由 using-scoped 解析（按 `using` 限定命名空间）根治。
-- **TSIG 覆盖面**：`ImportedSymbolLoader` 当前覆盖方法、字段、自由函数；接口 / 委托 / 枚举、以及泛型实例化签名串的解析尚未纳入。
 
 ## Deferred
 
 - 工作区显式 `members` 与多 pattern 匹配。
-- `ImportedSymbolLoader` 的 `impl` 块合并、接口 / 委托 / 枚举支持。
 
 显式工作区图的 builder worker 对 hook 的 `Inputs.Deps` 采用相同成员边界：图前置成员仅取其所属目录的主产物；
 外部框架目录中与任何工作区成员同名的副本都排除。未选择成员的旧部署包不能借框架目录进入 hook 输入，

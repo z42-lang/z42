@@ -195,8 +195,8 @@ compiler's Codegen stage: an *expanded-form* call site (`Sum(1, 2, 3)` against
 arguments (`new int[3]` + per-element stores) followed by an ordinary `call`/`call.virt`
 with that array as the last argument — identical to a hand-written
 `Sum(new int[] { 1, 2, 3 })` *normal-form* call. Cross-package calls resolve
-normal/expanded form using a `paramsFrom` marker carried in the callee's TSIG record
-(see [zpkg.md](zpkg.md)); this only affects which parameter the compiler treats as the
+normal/expanded form using a `paramsFrom` marker restored from the callee's package metadata
+(see [跨包符号导入](../compiler/imported-symbols.md)). It determines which parameter the compiler treats as the
 trailing array when deciding how to lower a call, not IR/zbc semantics.
 
 JSON wire format:

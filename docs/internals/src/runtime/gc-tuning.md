@@ -48,7 +48,7 @@ GC 的「何时自动回收」由几个**比率魔数**决定（near-limit 90%�
 |------|------|--------|
 | `Z42_GC_TRACE` | 每次回收一行：种类（这次停顿**实际做的工作**：`Minor` / `Slice`（增量 major 的一个切片）/ `Major`（整堆回收做完：STW、一次性 major、或同步做完的增量周期）——不按入口命名，分代下的 `GC.Collect()` 通常就是 `Minor`）、堆 used 前后、回收字节、停顿 ms、第几个周期；外加近上限 / 超预算两条边沿。关掉时连 observer 都不装 | `gc/trace.rs` |
 | `Z42_GC_PHASES` | 把那一行停顿**拆开**：每个阶段一行耗时 + 处理条目数，外加一行「这次回收是被哪个闸门触发的」 | `gc/phase_timer.rs` |
-| `Z42_GC_VERIFY_CARDS` | **分代专用**：每次 minor 开始前从头核对记忆集不变量（老对象 / 老数组持有年轻引用 ⇒ 它在记忆集里），不成立就 panic 并报出属主——漏写屏障在第一次 minor 就现形，而不是几次回收后的 UAF。O(老年代)/次，只用于排障与压力测试。见 [GC · 记忆集不变量核对](gc.md#记忆集不变量核对z42_gc_verify_cards) | `gc/heap/card_verify.rs` |
+| `Z42_GC_VERIFY_CARDS` | **分代专用**：每次 minor 开始前从头核对记忆集不变量（老对象 / 老数组持有年轻引用 ⇒ 它在记忆集里），不成立就 panic 并报出属主——漏写屏障在第一次 minor 就现形，而不是几次回收后的 UAF。O(老年代)/次，只用于排障与压力测试。见 [GC · 记忆集不变量核对](gc-barriers.md#记忆集不变量核对z42_gc_verify_cards) | `gc/heap/card_verify.rs` |
 
 `Z42_GC_PHASES=1` 的一次 minor、和随后被年轻代策略换成的一次 tenure，长这样（`z42c` 工作区构建）：
 
@@ -77,7 +77,7 @@ major 打的是另一组名字：`full mark` / `sweep` 的四个半程 +
 是定下降线的那次 minor 本身——`promotion  age 3 -> 2 after a minor  (cohort: …)` 与 `promotion/lower after minor`
 （新线刚划成老的那批块摘出年轻集合，持有年轻孩子的对象 / 数组进记忆集，条目数是这批的个数）；周期开着时，
 降线等到周期收尾，那次切片在 `promotion  age 3 -> 2` 之后有 `promotion/remember cohort`（`O(年轻集合)`，见
-[GC · 记忆集](gc.md#记忆集对象模型-r6--r9)）。
+[GC · 记忆集](gc-barriers.md#记忆集对象模型-r6--r9)）。
 
 **怎么读这些行**——耗时单独看没有意义，要看它和**条目数的比值**：
 

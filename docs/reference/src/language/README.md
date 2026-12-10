@@ -10,6 +10,7 @@ z42 的语法规则：每页讲完一个主题，可跳读。
 **基础**
 
 - [源文件的顶层结构](syntax.md)
+- [doc 注释](doc-comments.md)
 - [基本类型与字面量](types.md)
 - [类型转换](conversions.md)
 - [运算符](operators.md)
@@ -22,6 +23,7 @@ z42 的语法规则：每页讲完一个主题，可跳读。
 **函数**
 
 - [函数与方法](functions.md)
+- [异步函数与调用](async.md)
 - [参数修饰符（`ref` / `params`）](parameter-modifiers.md)
 - [命名实参](named-arguments.md)
 - [委托与事件](delegates-events.md)
@@ -36,6 +38,7 @@ z42 的语法规则：每页讲完一个主题，可跳读。
 - [结构体](structs.md)
 - [接口](interfaces.md)
 - [enum（枚举）](enums.md)
+- [具名联合（union）](unions.md)
 - [`[Record]` 与主构造器](record-attribute.md)
 - [嵌套类型](nested-types.md)
 - [partial 类型（跨文件类型定义）](partial-types.md)

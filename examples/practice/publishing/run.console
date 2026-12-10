@@ -35,14 +35,3 @@ z42b publish: desktop apphost not available (the apphost ships with the desktop 
 $ z42 workload list
 (no workloads installed)
 # ANCHOR_END: list
-# ANCHOR: export
-$ z42 build --release --quiet
-$ z42 export --rid browser-wasm
-z42 export wasm → ./greet-wasm
-...
-$ ls greet-wasm
-app.zpkg
-index.html
-index.js
-libs/
-# ANCHOR_END: export
