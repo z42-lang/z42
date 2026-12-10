@@ -40,7 +40,7 @@ int _pkgFinish(string root, string pkgDir, string kind, string rid) {
 }
 
 // ── package sdk (host SDK only) ─────────────────────────────────────────────
-int _packageSdk(string profile, string variant, bool noBuild) {
+int _packageSdk(string profile, string variant, bool noBuild, string label) {
     Stopwatch sw = _procStart("package sdk");
     string root = _root();
     string rid = _detectHostRid();
@@ -50,7 +50,8 @@ int _packageSdk(string profile, string variant, bool noBuild) {
     string version = _versionsGet(root);
     if (version.Length == 0) { ConsoleError.WriteLine("error: versions.toml [project].version missing"); return 1; }
     string pkgDir = _pkgSetupDir(root, rid, version, profile, variant);
-    int c = _packageDesktop(root, pkgDir, rid, version, profile, rid, noBuild); if (c != 0) { return c; }
+    string releaseTag = label == "nightly" ? "nightly" : "v" + version;
+    int c = _packageDesktop(root, pkgDir, rid, version, profile, rid, noBuild, releaseTag); if (c != 0) { return c; }
     c = _pkgFinish(root, pkgDir, "sdk", rid); if (c != 0) { return c; }
     _procEnd("package sdk", sw); return 0;
 }

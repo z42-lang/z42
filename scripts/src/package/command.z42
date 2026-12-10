@@ -49,7 +49,7 @@ class PackageSdkCommand : Command {
     // 先出归档、再验证：--verify 可能顺带打一份桌面 workload，它不属于本次要出归档的产出。
     public override int Run() {
         _pkgCheckArchive(this.Archive, this.Profile);
-        int c = _pkgAfterAssemble(_packageSdk(this.Profile, this.Variant, this.NoBuild), this.Archive, this.Label);
+        int c = _pkgAfterAssemble(_packageSdk(this.Profile, this.Variant, this.NoBuild, this.Label), this.Archive, this.Label);
         if (c != 0 || !this.Verify) { return c; }
         return _packageVerify(PackageOutputs.All()[0]);
     }

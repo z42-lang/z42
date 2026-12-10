@@ -1,0 +1,25 @@
+namespace Z42.Distribution;
+
+using Std.Crypto;
+using Std.Net.Http;
+
+/// Fetches release metadata and archives for SDK commands.
+public static class ReleaseDownload {
+    public static HttpResponse Get(string baseUrl, string fileName) {
+        using (var client = new HttpClient()) {
+            client.SetMaxRedirects(10);
+            return client.Get(baseUrl.TrimEnd('/') + "/" + fileName);
+        }
+    }
+
+    public static byte[] Archive(string baseUrl, string fileName, string sha256) {
+        var response = ReleaseDownload.Get(baseUrl, fileName);
+        if (!response.IsSuccess()) {
+            throw new Exception("download failed (HTTP " + response.StatusCode.ToString() + ") for " + fileName);
+        }
+        if (sha256.Length > 0 && Sha256.HashHex(response.Body) != sha256) {
+            throw new Exception("checksum mismatch for " + fileName);
+        }
+        return response.Body;
+    }
+}

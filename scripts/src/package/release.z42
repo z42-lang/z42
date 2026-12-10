@@ -102,6 +102,7 @@ int _releaseGenIndex(string label, string dist, string channel, string tag, stri
     List<string> required = new List<string>();
     foreach (var rid in dRids) { required.Add(_sdkName(label, rid)); required.Add(_rtName(label, rid)); }
     for (int i = 0; i < pRids.Count; i = i + 1) { required.Add(_rtName(label, pRids[i])); }
+    foreach (var editor in _releasedEditors()) { required.Add(_editorArchiveName(label, editor)); }
     int missing = 0;
     for (int i = 0; i < required.Count; i = i + 1) {
         if (_shaOf(sums, required[i]).Length == 0) {
@@ -145,6 +146,12 @@ int _releaseGenIndex(string label, string dist, string channel, string tag, stri
     idx.Set("published", JsonValue.OfString(ts));
     idx.Set("runtimes",  runtimes);
     idx.Set("workloads", workloads);
+    JsonValue editors = JsonValue.OfObject();
+    foreach (var editor in _releasedEditors()) {
+        string archive = _editorArchiveName(label, editor);
+        editors.Set(editor, _jArch(archive, _shaOf(sums, archive)));
+    }
+    idx.Set("editors", editors);
 
     string outPath = Path.Join(distDir, "release-index.json");
     File.WriteAllText(outPath, JsonValue.StringifyPretty(idx));
@@ -338,6 +345,8 @@ int _packageRelease(string label, string dist, string channel, string tag, strin
     string distDir = Path.IsRooted(dist) ? dist : Path.Join(root, dist);
     int rc = _releaseAssembleDesktop(label, distDir);
     if (rc != 0) { return rc; }
+    rc = _releasePackageEditors(root, label, distDir);
+    if (rc != 0) { return rc; }
     rc = _releaseWriteSums(distDir);
     if (rc != 0) { return rc; }
     rc = _releaseGenIndex(label, distDir, channel, tag, version);
@@ -379,6 +388,12 @@ int _releaseGenNotes(string label, string distDir, string channel, string versio
         md.Add("| " + _vWorkloadTitle(root, wl) + " | `" + _wlArchiveName(label, wl) + "` |");
     }
     md.Add("| Test (capability; test-agent payload) | `" + _wlArchiveName(label, "test") + "` |");
+    md.Add("");
+    md.Add("## Editor extensions");
+    md.Add("");
+    foreach (var editor in _releasedEditors()) {
+        md.Add("- `z42d install " + editor + "` downloads `" + _editorArchiveName(label, editor) + "`.");
+    }
     md.Add("");
     md.Add("Verify: `shasum -a 256 -c SHA256SUMS --ignore-missing`");
     string outPath = Path.Join(distDir, "release-notes.md");

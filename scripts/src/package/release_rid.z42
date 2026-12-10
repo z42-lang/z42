@@ -37,7 +37,7 @@ int _packageReleaseRid(string rid, string label, bool noBuild, bool verify) {
     foreach (var step in steps) {
         int rc;
         if (step == "sdk") {
-            rc = _pkgAfterAssemble(_packageSdk("release", "", noBuild), true, label);
+            rc = _pkgAfterAssemble(_packageSdk("release", "", noBuild, label), true, label);
             if (rc == 0 && verify) { rc = _packageVerify(PackageOutputs.All()[0]); }
         } else if (step == "runtime") {
             rc = _packageRuntime("", "release", "", noBuild);
