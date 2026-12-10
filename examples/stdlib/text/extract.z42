@@ -1,0 +1,31 @@
+using Std.IO;
+using Std.Regex;
+using Std.Text;
+
+void Main() {
+    string[] lines = [
+        "TASK-104: 修复拼写",
+        "临时记一笔",
+        "BUG-27: 更新手册",
+        "TASK-X: 编号有误"
+    ];
+    Regex entry = Regex.Compile("""^(?<id>[A-Z]+-\d+): (?<title>.+)$""");
+    var report = new StringBuilder();
+    report.AppendLine("待办摘要");
+    int skipped = 0;
+
+    foreach (string line in lines) {
+        Match match = entry.Find(line);
+        if (match == null) {
+            skipped = skipped + 1;
+            continue;
+        }
+        report.Append("- ")
+              .Append(match.GroupByName("id"))
+              .Append(" ")
+              .AppendLine(match.GroupByName("title"));
+    }
+
+    report.AppendLine($"跳过 {skipped} 行");
+    Console.Write(report.ToString());
+}
