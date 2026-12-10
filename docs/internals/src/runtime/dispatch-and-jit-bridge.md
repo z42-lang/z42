@@ -574,7 +574,7 @@ pub struct ResolvedTokens {
 
 id 永不复用，所以它也是比地址更稳的缓存键：描述符释放后地址可能被别的类型复用（可回收的 load context、REPL 轮次），id 不会。`isa_cache` 因此按 `(接收者 TypeId, 目标键)` 做键（见 [interp-jit-semantics.md](interp-jit-semantics.md)「类型判定的缓存键」）。同一类型可能有多个描述符版本（急切主模块里只含自身字段的那份、惰性加载器 fixup 出的合并副本），它们同 id、同名、同基类链——按 id 做键的缓存对它们给出同一判定；`TypeTable` 的槽位指向最新版本。
 
-> **无锁读 type_id**：PIC scan 读 receiver `type_id` 不拿锁。`ObjRef::type_desc()`（`object/storage.rs`）经 `borrow()` 直接读对象头里的 `type_desc`（发布前写定、之后不变），没有每对象锁。详见 `docs/internals/src/runtime/gc.md`。这是 PIC inline 入 Cranelift IR（待办）的前置条件 —— 需 lock 的话 PIC 不能 inline。
+> **无锁读 type_id**。PIC 读接收者的 `type_id` 时，`ObjRef::type_desc()` 经 `borrow()` 直接访问发布前写定的对象头。[GC 堆布局与对象访问](gc-heap.md)
 
 ### 跨 zpkg 时序
 
@@ -587,9 +587,7 @@ id 永不复用，所以它也是比地址更稳的缓存键：描述符释放�
 - **JIT**：JIT helper 走 token / IC 形态，但 dispatch 仍走 helper-call 一次（helper carries IC）。IC hit 时直接通过
   被缓存目标的 JIT 槽位（`JitRuntime` 的 `slots[id]`）跳到目标 native 代码，无 HashMap 哈希、无 vtable 解析，
   hot path 与 interp 行为对齐。
-- **wire**：zbc 中 IR 字段 token 化——本地 = `module.Functions/Classes` 索引；cross-zpkg = `IMPORT_BASE + STRS idx`
-  （STRS 池复用 + IMPORT_BASE bit 编码，无需单独 IMPT 格式）；token id 按源序分配；IR enum 字段在内存里保持
-  `String`，token 化只在 wire 边界发生。
+- **文件编码**。IR 中的名字在序列化时编码为本地索引或跨包字符串索引。解码和运行时缓存使用不同的编号空间。[zbc Token 编码](../formats/zbc.md#token-编码)
 - **待办**：JIT 机器码 inline IC check（跳过 helper 调用本身，需要 cranelift 端的复杂 control-flow）；
   compiler 端 token-aware emit perf。
 

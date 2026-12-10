@@ -287,3 +287,11 @@ z42 无独立的 finally 执行机制——`StmtEmitter._emitTry`（语句 & 控
 **关键不变量（自举）**：path 1/2 的 `_emitForeach` 完全不动、path 3 的脱糖只在 IEnumerable-only 类型上触发——z42c 源自身 foreach 均走数组/索引 path，从不进脱糖分支 → gen1==gen2 逐字节不动点不受影响。无新 IR 指令 / 无格式 bump（`GetEnumerator`/`MoveNext`/`get_Current`/`Dispose` 全是既有 `Call`/`VCall`）。`ListEnumerator<T>`/`DictionaryEnumerator<K,V>` 是 `Std.Collections` 的 `[Record] struct`（值语义、迭代零堆分配）。用例见 `src/tests/basic/foreach_ienumerable.z42`。
 
 > **配套要求**：foreach 脱糖用的 `__e.Current` 依赖 struct **属性 getter** 读的两点：① 成员不能一律当字段发 `struct_fget_prim @-1`（见 [struct 值语义](../runtime/struct-value-semantics.md)）；② imported 泛型 struct 属性 getter 返回类型须经 `_substGeneric` 替换（否则松绑 `Unknown` → sret 失配；`MemberResolver` 的 `Z42InstantiatedType` 成员访问分支处理属性 getter + 替换）。
+
+## sealed 调用的去虚化
+
+`InheritanceResolver._passSealedEnforce` 在覆盖关系确定之后检查 sealed 类及方法。发射时，`CallEmitter._emitCall` 在 `Opt.Devirt` 启用时尝试将目标唯一的虚调用降级成直接 `Call`，让后续 `IrInline` 有机会内联。
+
+`EmitContext.DevirtReceiverClass` 对泛型实例取定义类。`ResolveSealedTarget` 沿接收者基链查找相应注册键的最近声明。接收者类型为 sealed 或命中声明为 sealed override 时，且目标有可确定的函数名，才生成直接调用。复用声明类的命名空间和条件 arity 后缀，保证函数名与发射端一致。
+
+跨包导入的成员表可能在派生类下列出继承的方法。`_depHasFunction` 按目标函数的真实全限定名在依赖索引中校验，别名命中不能当作声明。继承行的派生类名查不到已发射函数时继续沿基链寻找实际声明。找不到确切目标时保留 `VCall`。
