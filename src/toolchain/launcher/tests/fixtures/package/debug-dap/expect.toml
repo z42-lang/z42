@@ -1,0 +1,29 @@
+desc = "SDK DAP 的同名文件断点、单步、托管输出和停点断开"
+tags = ["launcher"]
+
+[[step]]
+args = ["build", "app"]
+exit = 0
+exists = ["app/dist/debug-app.zpkg"]
+
+[[step]]
+tool = "copy"
+from = "{sdk}"
+to = "relocated sdk"
+
+[[step]]
+args = ["run", "client.z42", "--", "{case}/relocated sdk/bin/z42d{exe}", "{case}/app"]
+env = { Z42_CACHE_DIR = "{case}/cache" }
+exit = 0
+stdout_contains = ["DAP session passed"]
+
+[[step]]
+tool = "remove"
+paths = ["relocated sdk/programs/z42d/debug-native/{native_prefix}z42_debugger{native_suffix}"]
+
+[[step]]
+tool = "exec"
+target = "relocated sdk/bin/z42d{exe}"
+args = ["dbg", "--dap"]
+exit = 1
+stderr_contains = ["desktop SDK debug host is missing"]

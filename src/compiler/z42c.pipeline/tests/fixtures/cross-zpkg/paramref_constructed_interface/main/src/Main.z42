@@ -1,0 +1,9 @@
+namespace Demo.DependentInterfaceConsumer;
+
+using Demo.DependentInterface;
+
+class Pair<T, U> where U : T { }
+
+void Main() {
+    Pair<IMark<string>, IntMark> value = null;
+}

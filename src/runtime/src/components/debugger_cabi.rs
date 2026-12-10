@@ -50,29 +50,17 @@ fn duration_to_ns(timeout: Duration) -> u64 {
     timeout.as_nanos().min(u64::MAX as u128) as u64
 }
 
-fn starts_line(table: &[LineEntry], index: usize) -> bool {
-    let entry = &table[index];
-    let previous = table[..index]
-        .iter()
-        .rev()
-        .find(|previous| (previous.block, previous.instr) != (entry.block, entry.instr));
-    previous.is_none_or(|previous| {
-        previous.block != entry.block || previous.line != entry.line || previous.file != entry.file
-    })
-}
-
 fn resolve_source_line(table: &[LineEntry], block: u32, instruction: u32) -> DebugSourceLine {
     let end = table.partition_point(|entry| (entry.block, entry.instr) <= (block, instruction));
     let Some(index) = end.checked_sub(1) else {
         return DebugSourceLine::NONE;
     };
-    let entry = &table[index];
-    if entry.line == 0
-        || (entry.block, entry.instr) != (block, instruction)
-        || !starts_line(table, index)
-    {
+    if (table[index].block, table[index].instr) != (block, instruction) {
         return DebugSourceLine::NONE;
     }
+    let Some(entry) = crate::zpkg::debug::breakpoint_line(table, index) else {
+        return DebugSourceLine::NONE;
+    };
     let Some(file) = entry.file.as_deref() else {
         return DebugSourceLine::NONE;
     };

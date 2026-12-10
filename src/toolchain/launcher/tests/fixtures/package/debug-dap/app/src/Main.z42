@@ -1,0 +1,4 @@
+void Main() {
+    First.Run();
+    Second.Run();
+}

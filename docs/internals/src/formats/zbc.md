@@ -57,7 +57,7 @@ size     u32    该段字节数
 
 ### Section 顺序
 
-固定写出 8 段：`NSPC` → `STRS` → `TYPE` → `SIGS` → `IMPT` → `EXPT` → `FUNC` → `REGT`；其后按需追加 `DBUG`（任一函数有行号/局部变量名）。
+固定写出 6 段：`NSPC` → `STRS` → `TYPE` → `SIGS` → `FUNC` → `REGT`；其后按需追加 `DBUG`（任一函数有行号/局部变量名）。
 
 ## Sections
 
@@ -171,14 +171,6 @@ ret_name      varint（pool idx）
 
 `default_kind` 载荷：`2` = i64(8B)、`3` = f64 bits 以 i64 存(8B)、`4` = bool(u8)、`5` = str(u32 pool idx)；其余无载荷。
 
-### IMPT — 导入符号
-
-`u32 n` + `n × pool idx`。为本模块调用到的外部函数名，按 Ordinal 排序去重。
-
-### EXPT — 导出函数
-
-`u32 fn_count` + 每项 `{ name pool idx; kind u8 }`（kind 恒 `0`）。
-
 ### FUNC — 函数体
 
 `u32 fn_count`，随后每函数：
@@ -201,6 +193,8 @@ instr_bytes   instr_len 字节（各块指令 + 终结符）
 ### DBUG — 调试信息（可选）
 
 `u32 fn_count`，每函数：`u16 line_count` + 每行 `{ blk u16; instr u16; line u32; file u32(0xFFFFFFFF=无); col u32 }`；`u16 var_count` + 每变量 `{ name pool idx; reg u16 }`。
+
+工程内源码的 `file` 字符串使用 `<包名>:/<包相对路径>`，路径分隔符统一为 `/`。调试宿主用这一身份区分不同包和目录中的同名文件。异常栈和符号化输出显示文件名。独立源码片段的行表可记录文件名。
 
 ## 外部文件依赖
 

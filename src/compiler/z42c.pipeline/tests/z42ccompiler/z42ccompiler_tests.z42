@@ -5,7 +5,6 @@ namespace Z42cPipelineZ42cCompilerTests;
 using Std.IO;
 using Z42.Pipeline;
 using Z42.Build;
-using Z42.Package;   // ZpkgReader（读回 MODS 头的 SourceFile / SourceHash）
 using Z42.Project;   // add-build-session：CompileRequest.Manifest
 using Std.Harness;
 
@@ -115,10 +114,6 @@ void test_release_zpkg_reproducible_across_dirs_and_comments() {
     Assert.Equal(true, _bytesEq(a, b));    // 换目录
     Assert.Equal(true, _bytesEq(a, c));    // 只改注释 / 空白 / 行号
     Assert.Equal(false, _bytesEq(a, d));   // 真改代码
-    ZpkgSourceHash[] hs = ZpkgReader.ReadSourceHashes(ZpkgReader.Open(a));
-    Assert.Equal(1, hs.Length);
-    Assert.Equal("lib.z42", hs[0].SourceFile);
-    Assert.Equal("", hs[0].SourceHash);
 }
 
 // ── 清单决策（add-build-session）────────────────────────────────────────────

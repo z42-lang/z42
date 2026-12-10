@@ -7,6 +7,14 @@ const { connect } = require('./connection');
 let server;
 
 function activate(context) {
+    context.subscriptions.push(vscode.debug.registerDebugAdapterDescriptorFactory('z42', {
+        createDebugAdapterDescriptor(session) {
+            if (!vscode.workspace.isTrusted) throw new Error('z42 debugging requires a trusted workspace.');
+            const folder = session.workspaceFolder && session.workspaceFolder.uri;
+            const executable = vscode.workspace.getConfiguration('z42', folder).get('serverPath', 'z42d');
+            return new vscode.DebugAdapterExecutable(executable, ['dbg', '--dap']);
+        }
+    }));
     if (vscode.workspace.isTrusted) return start(context);
     context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(() => start(context)));
 }

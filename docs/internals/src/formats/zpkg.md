@@ -84,8 +84,6 @@ sym_idx        u32 × sym_count     由该包定义的被引用符号
 
 ```text
 ns_idx         u32     命名空间
-src_idx        u32     源文件路径
-src_hash_idx   u32     源码哈希
 fn_count       u16
 first_sig_idx  u32     在全局 SIGS 中的零基起点
 func           u32 字节长度 + FUNC 段体
@@ -94,13 +92,13 @@ dbug           u32 字节长度 + DBUG 段体
 regt           u32 字节长度 + REGT 段体
 ```
 
-四个段体复用 zbc 编码，引用主包共享的 `STRS`。没有类型记录时 `TYPE` 长度为零，缺少或剥离调试信息时 `DBUG` 长度为零。源码哈希为 `mmh3:<32 hex>`，用于增量变更检测。
+四个段体复用 zbc 编码，引用主包共享的 `STRS`。没有类型记录时 `TYPE` 长度为零，缺少或剥离调试信息时 `DBUG` 长度为零。
 
 ### FILE — 模块目录（仅 indexed）
 
-`u32 module_count` 后逐模块写入 `ns_idx:u32`、`src_idx:u32`、`src_hash_idx:u32`、`fn_count:u16`、`first_sig_idx:u32`、`zbc_hash_idx:u32`。
+`u32 module_count` 后逐模块写入 `src_idx:u32`、`fn_count:u16`、`first_sig_idx:u32`、`zbc_hash_idx:u32`。
 
-`src_idx` 指向包目录下的相对源文件路径，替换扩展名为 `.zbc` 得到对应的散装文件。运行时按完整 zbc 文件的 **BLAKE3-128** 十六进制值比对 `zbc_hash_idx` 指向的字符串。
+`src_idx` 指向包目录下的相对源文件路径，替换扩展名为 `.zbc` 得到对应的散装文件。模块命名空间取自散装 zbc 的 `NSPC`。运行时将完整文件的 **BLAKE3-128** 小写十六进制值与 `zbc_hash_idx` 指向的字符串比对。
 
 ### IMPL — 跨包 impl 块
 

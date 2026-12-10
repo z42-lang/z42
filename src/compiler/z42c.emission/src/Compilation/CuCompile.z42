@@ -166,7 +166,7 @@ public static class CuCompile {
     // perf-layouts-once：`layouts` = 包级预计算的 StructLayout（BuildPackageCus 算一次；此前每 CU
     // 各建一份 = 整包符号表重建 count 次）。并行 CU 共享它，但实例化名的布局要在代码生成时按需算 ——
     // 所以每个 CU 用 `ForkView()` 拿自己的视图（按需算出的只进视图），基表保持只读。null=自行计算。
-    internal static CompiledModuleZ _compileCu(CompilationUnit cu, string file, SymbolTable symbols, DependencyIndex deps, ImportedSymbols imported, LocalClassSet localClasses, bool isRelease, StrMap partialMerged, int optSet, StructLayout layouts, StrMap pkgGenerics, StrMap pkgGenericTypes, bool pkgHasErrors, CuBinding binding) {
+    internal static CompiledModuleZ _compileCu(CompilationUnit cu, string file, SymbolTable symbols, DependencyIndex deps, ImportedSymbols imported, LocalClassSet localClasses, bool isRelease, StrMap partialMerged, int optSet, StructLayout layouts, StrMap pkgGenerics, StrMap pkgGenericTypes, bool pkgHasErrors, CuBinding binding, StrMap debugSources) {
         if (binding == null) { binding = CuCompile.Bind(cu, symbols); }
         var diags = binding.Diags;
         var model = binding.Model;
@@ -180,6 +180,7 @@ public static class CuCompile {
         gen.IsRelease = isRelease;   // 传入 release 标志（strip debug info）
         gen.SourceStem = CuPreprocess._stem(cu);
         gen.SourceFile = file;           // add-partial-types：主碎片判定（对 Z42ClassType.PartialMainFile）
+        gen.DebugSources = debugSources;
         gen.PartialMerged = partialMerged;   // add-partial-types：partial 类型 → 合并 ClassDecl（主碎片发 TYPE record）
         gen.LocalClasses = localClasses; // G18：ChainHasMethod 反劫持守卫仅认本地类
         string[] actNs = CuPreprocess._activeNamespaces(cu);   // path C：static call using-scoped 消歧

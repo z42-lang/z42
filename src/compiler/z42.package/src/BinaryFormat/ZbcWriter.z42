@@ -18,14 +18,12 @@ public static class ZbcWriter {
         var strs = ZbcWriter.BuildStrs(pool);
         var type = ZbcWriter.BuildType(irm.Classes, irm.ClassCount, pool);
         var sigs = ZbcWriter.BuildSigs(irm.Functions, irm.FuncCount, pool);
-        var impt = ZbcWriter._buildImpt(irm, pool);
-        var expt = ZbcWriter._buildExpt(irm, pool);
         var func = ZbcWriter.BuildFunc(irm.Functions, irm.FuncCount, pool, strRemap, alloc);
         var regt = ZbcWriter.BuildRegt(irm.Functions, irm.FuncCount);
 
-        // DBUG（add-z42c-source-spans）：任一函数有行表/局部表 → flags.HasDebug + 第 9 section（镜像 C#）。
+        // DBUG（add-z42c-source-spans）：任一函数有行表/局部表 → flags.HasDebug + 追加 DBUG 段。
         bool hasDebug = ZbcWriter.HasDebug(irm);
-        int secCount = 8;
+        int secCount = 6;
         if (hasDebug) { secCount = secCount + 1; }
         string[]     tags   = new string[secCount];
         ByteWriter[] datas  = new ByteWriter[secCount];
@@ -33,12 +31,9 @@ public static class ZbcWriter {
         tags[1] = "STRS"; datas[1] = strs;
         tags[2] = "TYPE"; datas[2] = type;
         tags[3] = "SIGS"; datas[3] = sigs;
-        tags[4] = "IMPT"; datas[4] = impt;
-        tags[5] = "EXPT"; datas[5] = expt;
-        tags[6] = "FUNC"; datas[6] = func;
-        tags[7] = "REGT"; datas[7] = regt;
-        int next = 8;
-        // section 顺序镜像 C# AssembleFile：REGT 后 DBUG（仅 !strip）。
+        tags[4] = "FUNC"; datas[4] = func;
+        tags[5] = "REGT"; datas[5] = regt;
+        int next = 6;
         if (hasDebug) { tags[next] = "DBUG"; datas[next] = ZbcWriter.BuildDbug(irm.Functions, irm.FuncCount, pool); next = next + 1; }
         int flags = 0;
         if (hasDebug) { flags = 2; }   // ZbcFlags.HasDebug
@@ -644,78 +639,6 @@ public static class ZbcWriter {
             }
             pa = pa + 1;
         }
-    }
-
-    // ── IMPT：导入名 = Call 目标中非本模块函数（镜像 C# BuildImptSection；z42c 无 Builtin 指令）。
-    //    HashSet 迭代非确定 → 写前 Ordinal sort（插入排序 + String.CompareTo）。──────────────
-    private static ByteWriter _buildImpt(IrModule irm, ZbcStringPool pool) {
-        // 本模块函数名、已收集导入名各一张 O(1) 索引：每条 Call 查两次，不随函数数 / 导入数线性增长。
-        StrIndex locals = new StrIndex();
-        int li = 0;
-        while (li < irm.FuncCount) { locals.Put(irm.Functions[li].Name, li); li = li + 1; }
-        StrIndex seen = new StrIndex();
-        string[] imports = new string[8];
-        int n = 0;
-        int fi = 0;
-        while (fi < irm.FuncCount) {
-            IrFunction f = irm.Functions[fi];
-            int b = 0;
-            while (b < f.BlockCount) {
-                IrBlock blk = f.Blocks[b];
-                int ii = 0;
-                while (ii < blk.InstrCount) {
-                    if (blk.Instrs[ii] is CallInstr) {
-                        CallInstr ci = blk.Instrs[ii] as CallInstr;
-                        if (locals.Get(ci.Func) < 0 && seen.Get(ci.Func) < 0) {
-                            seen.Put(ci.Func, n);
-                            if (n == imports.Length) {
-                                string[] bigger = new string[imports.Length * 2];
-                                int k = 0; while (k < n) { bigger[k] = imports[k]; k = k + 1; }
-                                imports = bigger;
-                            }
-                            imports[n] = ci.Func; n = n + 1;
-                        }
-                    }
-                    ii = ii + 1;
-                }
-                b = b + 1;
-            }
-            fi = fi + 1;
-        }
-        // 插入排序（Ordinal；CompareTo 是 scalar 序）。
-        int i = 1;
-        while (i < n) {
-            string key = imports[i];
-            int j = i - 1;
-            bool more = j >= 0;
-            while (more) {
-                if (imports[j].CompareTo(key) > 0) {
-                    imports[j + 1] = imports[j];
-                    j = j - 1;
-                    more = j >= 0;
-                } else { more = false; }
-            }
-            imports[j + 1] = key;
-            i = i + 1;
-        }
-        var w = new ByteWriter();
-        w.WriteU32(n);
-        i = 0;
-        while (i < n) { w.WriteU32(pool.Idx(imports[i])); i = i + 1; }
-        return w;
-    }
-
-    // ── EXPT：导出函数（默认全部）+ kind u8=0 ─────────────────────────────────────────
-    private static ByteWriter _buildExpt(IrModule irm, ZbcStringPool pool) {
-        var w = new ByteWriter();
-        w.WriteU32(irm.FuncCount);
-        int fi = 0;
-        while (fi < irm.FuncCount) {
-            w.WriteU32(pool.Idx(irm.Functions[fi].Name));
-            w.WriteU8(0);
-            fi = fi + 1;
-        }
-        return w;
     }
 
     // ── FUNC / REGT：委托 ZbcWriterFunc（保持单文件行数上限）─────────────────────────────────────

@@ -130,15 +130,15 @@ fn zbc_version_constants_pinned() {
     // `ZbcFormat.z42` / `ZpkgWriter.z42` and compares against these constants.
     assert_eq!(ZBC_VERSION_MAJOR, 1, "zbc major locked at 1 by freeze-zbc-v1");
     assert_eq!(
-        ZBC_VERSION_MINOR, 51,
-        "zbc minor at 1.51 (compact FUNC/SIGS/REGT/STRS wire format)"
+        ZBC_VERSION_MINOR, 52,
+        "zbc minor at 1.52 (IMPT/EXPT dropped; coupled with zpkg 0.58)"
     );
 }
 
 #[test]
 fn zpkg_version_constants_pinned() {
     assert_eq!(ZPKG_VERSION_MAJOR, 0, "zpkg major locked at 0 by freeze-zpkg-v0");
-    assert_eq!(ZPKG_VERSION_MINOR, 57, "zpkg minor at 0.57 (embeds zbc 1.51)");
+    assert_eq!(ZPKG_VERSION_MINOR, 58, "zpkg minor at 0.58 (embeds zbc 1.52)");
 }
 
 #[test]
@@ -484,7 +484,7 @@ fn packed_member_signature_offsets(fixture: &[u8]) -> Vec<usize> {
     let mut cursor = Cursor::new(&fixture[mods_start..mods_start + mods_len]);
     let member_count = cursor.read_u32().unwrap();
     (0..member_count).map(|_| {
-        cursor.read_bytes(14).unwrap();
+        cursor.read_bytes(6).unwrap();
         let offset = mods_start + cursor.position();
         cursor.read_u32().unwrap();
         for _ in 0..4 {
@@ -561,7 +561,8 @@ fn indexed_reader_loads_metadata_and_file_entries_from_one_buffer() {
     let files = reader.file_entries().unwrap();
     assert!(!meta.is_packed);
     assert_eq!(files.len(), 1);
-    assert!(meta.namespaces.contains(&files[0].namespace));
+    assert!(files[0].rel.ends_with(".z42"));
+    assert!(!files[0].zbc_hash.is_empty());
     assert!(reader.impl_pairs().unwrap().is_empty());
 }
 

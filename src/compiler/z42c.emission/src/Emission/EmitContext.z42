@@ -595,14 +595,16 @@ public sealed class EmitContext {
     }
 
     // 每语句记源码行（镜像 C# FunctionEmitter.TrackLine）：行号≤0 或与上条同行 → 跳过；
-    // blockIdx = 当前块（= 已封块数），instrIdx = 当前块内指令数；file 取 basename（跨机器可复现）。
+    // 工程源码使用可搬移的源码身份，独立编译的片段使用文件名。
     public void TrackLine(Span sp) {
-        if (sp.Line <= 0 || sp.Line == this.LastLine) { return; }
+        if (sp.Line <= 0 || (sp.Line == this.LastLine && sp.File == this._tlPath)) { return; }
         this.LastLine = sp.Line;
         // 每条语句都从完整路径倒扫截文件名，编 z42c.semantics 时占 ~1% —— 路径没变就复用上一次的结果。
         string file = this._tlBase;
         if (this._tlPath == null || sp.File != this._tlPath) {
-            file = EmitContext.BaseName(sp.File);
+            StrMap sources = this.Gen.DebugSources;
+            file = sources != null && sources.ContainsKey(sp.File)
+                ? (string)sources.Get(sp.File) : EmitContext.BaseName(sp.File);
             this._tlPath = sp.File; this._tlBase = file;
         }
         bool hasFile = file != "";

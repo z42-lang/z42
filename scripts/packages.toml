@@ -40,7 +40,7 @@
 #    runtime 包（docs/internals/src/devinfra/packaging.md §1）。
 [package.sdk]
 artifact = "z42-sdk-{version}-{rid}"
-include  = ["z42vm", "stdlib", "z42c", "launcher", "z42b", "z42d", "z42i", "editor-assets", "docs"]
+include  = ["z42vm", "stdlib", "z42c", "launcher", "z42b", "z42d", "z42i", "desktop-debugger", "editor-assets", "docs"]
 manifest = "auto"
 
 # ── 可嵌入运行时：只含 native + stdlib，纯粹给嵌入场景用。
@@ -102,6 +102,11 @@ dest = "bin/z42vm"
 # R1：SDK 的 native/ 是 z42vm 的部署伴随闭包（组件动态库 + 共享 std）—— 与 native-ext 时代
 # 同一内容，但现在归 z42vm 自己声明（runtime 包的嵌入件仍走 [component.native]）。
 native_closure = "native/"
+
+[component.desktop-debugger]
+kind = "desktop-debugger"
+project = "src/runtime/Cargo.toml"
+dest = "programs/z42d/debug-native"
 
 [component.apphost-stub]
 kind = "cargo-bin"
@@ -224,4 +229,5 @@ workspace = "."                          # 默认图：z42vm 工具图、apphost
 dynamic   = "components"                 # 动态组件图（桌面与移动端）
 static    = "components/static"          # 静态组件图（桌面与 browser-wasm）
 entry     = "components/entry"           # 入口图：独立编译的 z42vm
+debugger  = "components/debugger"        # 桌面 SDK 独立调试 Core 与调试组件
 tests     = "components/tests/runtime"   # Rust 单测图（`xtask test runtime`）

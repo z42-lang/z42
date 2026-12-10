@@ -9,13 +9,14 @@
 | `query diagnostics` | 一次性查询文件或标准输入，返回 JSON 语法诊断，适合脚本和模型工具调用 |
 | `query definition`、`query references` | 按文件与光标查询同一工程中静态与实例方法的定义和引用，按接收者类型和重载区分调用点 |
 | `lsp` | 同步打开的文档，推送语法诊断，响应标准定义与引用请求 |
+| `dbg --dap` | 启动桌面 SDK 的本地源码调试会话 |
 | `doc` | 按名字查符号：签名、doc 注释、`file:line`（`z42 doc` 转发到这里；引擎在 `z42.doc`）|
 | `symbolicate` | 离线还原剥离档崩溃栈（`at <fn> +0x<off>` + `.zsym` → `file:line:col`）|
 | `install` | 把 SDK 自带的编辑器集成装进用户编辑器（`z42d install vscode`）|
 
 当源码目录有多份清单时，`z42d query definition|references` 可用 `--manifest <工程清单>` 指定源码范围。LSP 同一请求可传 `params.z42Manifest`，VS Code 通过资源设置 `z42.projectManifest` 提供该路径。
 
-待办：`fmt`（源码格式化）、`dbg`（调试器 / DAP）、`prof`（性能剖析）、`lint`（静态检查）四个子命令已登记命令面，
+待办：`fmt`（源码格式化）、`prof`（性能剖析）、`lint`（静态检查）已登记命令面，
 运行时只打印 "planned" 并返回 1。
 
 形态对照 z42b（builder）：**一个 exe + 一个 Std.Cli 嵌套 router**，launcher 命令分发
@@ -28,8 +29,7 @@ src/toolchain/devtools/src/{cli,core,lsp}/*.z42  →  z42.devtools.zpkg  →  ap
 
 **不做**：
 - **编译本身** —— 经编译器库（z42c）。`doc`/`lint` 需要语义信息时调编译器 API，不 fork 子进程。
-- **VM 级钩子** —— `dbg` 的断点/单步、`prof` 的采样都对接 `runtime/` 的 VM 调试/profiling 钩子
-  （读 zbc DBUG 源位置）；z42d 侧只做前端 + 协议适配（DAP），不在此实现 VM 钩子本身。
+- **VM 级钩子** —— `dbg --dap` 启动桌面调试宿主，断点和单步由 `runtime/` 的解释器调试钩子执行。
 
 ## 功能索引
 

@@ -21,6 +21,24 @@ pub struct LineEntry {
     pub column: u32,
 }
 
+/// An executable source-line start in a table sorted by bytecode position.
+/// The last mapping at a position wins. A line can bind once in each run within
+/// a basic block, regardless of column changes.
+pub fn breakpoint_line(table: &[LineEntry], index: usize) -> Option<&LineEntry> {
+    let entry = table.get(index)?;
+    let position = (entry.block, entry.instr);
+    if entry.line == 0 || entry.file.is_none()
+        || table.get(index + 1).is_some_and(|next| (next.block, next.instr) == position)
+    {
+        return None;
+    }
+    let previous = table[..index].iter().rev()
+        .find(|previous| (previous.block, previous.instr) != position);
+    previous.is_none_or(|previous| {
+        previous.block != entry.block || previous.line != entry.line || previous.file != entry.file
+    }).then_some(entry)
+}
+
 #[derive(Default, Clone, Debug)]
 pub struct DbugFuncEntry {
     pub line_table: Vec<crate::debug::LineEntry>,

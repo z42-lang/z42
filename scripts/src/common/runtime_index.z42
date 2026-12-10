@@ -217,6 +217,7 @@ string _rtOutputBuiltin(string kind) {
     if (kind == "dynamic") { return "components"; }
     if (kind == "static") { return "components/static"; }
     if (kind == "entry") { return "components/entry"; }
+    if (kind == "debugger") { return "components/debugger"; }
     if (kind == "tests") { return "components/tests/runtime"; }
     throw new CliException("[runtime.output]: unknown runtime build graph: " + kind);
 }

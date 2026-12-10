@@ -26,4 +26,4 @@ packed 主包的 `TYPE` 在 `MODS` 内，indexed 主包的 `TYPE` 来自 `FILE` 
 
 `ZpkgDeps.Build` 从各编译单元的依赖引用收集包名、命名空间与被引用的符号键。类型检查记录源码中的外部符号，绑定树的 `DepUseCollector` 补齐通过推断得到接收者类型的调用。已知归属时只登记定义包，未知时记录扫描中该命名空间的全部提供包。`Z42C_TRACE_DEPS=1` 会报告归属不明的条目。
 
-`using` 只改变名字查找，依赖由实际引用与显式依赖声明决定。测试和基准目标还记录父包。字段编码见 [zpkg DEPS](../formats/zpkg.md#deps--依赖表)，运行时如何使用这些数据见[依赖懒加载](../runtime/lazy-loader.md)。
+跨包 `impl` 成功加入方法或接口关系时，导入阶段记录提供包，确保运行时可找到方法体。普通 `using` 和未使用的清单依赖都不会生成条目。测试和基准目标还记录父包。字段编码见 [zpkg DEPS](../formats/zpkg.md#deps--依赖表)，运行时如何使用这些数据见[依赖懒加载](../runtime/lazy-loader.md)。

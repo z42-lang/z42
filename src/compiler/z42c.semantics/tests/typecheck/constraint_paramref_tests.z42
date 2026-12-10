@@ -129,3 +129,36 @@ void test_paramref_type_param_forward_with_declared_bound() {
     string src = _prelude() + "class Outer<X, Y> where Y : X { Pair<X, Y> p; }\n";
     Assert.Equal("", SemanticDump.FirstErrorCode(src));
 }
+
+string paramRefConstructedInterfacePrelude() {
+    return "interface IMark<T> { } interface IRelay<T> : IMark<T> { } "
+        + "class Mark<T> : IRelay<T> { } class IntMark : Mark<int> { } "
+        + "class Pair<T, U> where U : T { } ";
+}
+
+[Test]
+void test_dependent_interface_bound_requires_matching_interface_arguments() {
+    string start = paramRefConstructedInterfacePrelude();
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start
+        + "void F() { Pair<IMark<string>, IMark<int>> value = null; }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "void F() { Pair<IMark<int>, IMark<int>> value = null; }"));
+}
+
+[Test]
+void test_dependent_interface_bound_preserves_arguments_through_interface_inheritance() {
+    string start = paramRefConstructedInterfacePrelude();
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start
+        + "void F() { Pair<IMark<string>, IRelay<int>> value = null; }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "void F() { Pair<IMark<int>, IRelay<int>> value = null; }"));
+}
+
+[Test]
+void test_dependent_interface_bound_preserves_arguments_through_generic_base_classes() {
+    string start = paramRefConstructedInterfacePrelude();
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start
+        + "void Need<T, U>(U value) where U : T { } void F(IntMark value) { Need<IMark<string>, IntMark>(value); }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "void Need<T, U>(U value) where U : T { } void F(IntMark value) { Need<IMark<int>, IntMark>(value); }"));
+}

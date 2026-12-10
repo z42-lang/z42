@@ -1,0 +1,8 @@
+using Std.IO;
+
+class First {
+    public static void Run() {
+        int value = 1;
+        Console.WriteLine(value.ToString());
+    }
+}

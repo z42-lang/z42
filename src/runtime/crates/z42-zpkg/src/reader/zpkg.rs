@@ -186,8 +186,6 @@ struct PackedMember<'a> {
 impl<'a> PackedMember<'a> {
     fn read(cursor: &mut Cursor<'a>) -> Result<Self> {
         let namespace_index = cursor.read_u32()?;
-        let _source_index = cursor.read_u32()?;
-        let _hash_index = cursor.read_u32()?;
         let function_count = cursor.read_u16()? as usize;
         let signature_start = cursor.read_u32()? as usize;
         let function_len = cursor.read_u32()? as usize;
