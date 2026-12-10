@@ -22,6 +22,7 @@ public sealed partial class ExprTyper {
             // 无重载：现状即走此（经 _bindIdent），此处 target 在场同样直接取用（相容由后续 CheckImplicitConvert 校验）。
             MethodSymbol only = env.Symbols.GetFuncIn(ns, id.Name);
             if (only == null) { return null; }
+            this._tc._overload.CheckUnionSignature(only, env.Symbols, id.Span);
             return new BoundFuncRef(id.Name, ns, !only.HasDecl, only.Signature, only.RegKey, id.Span);
         }
         // 多重载：按目标委托签名精确过滤。
@@ -34,6 +35,7 @@ public sealed partial class ExprTyper {
             i = i + 1;
         }
         if (nmatch == 1) {
+            this._tc._overload.CheckUnionSignature(chosen, env.Symbols, id.Span);
             return new BoundFuncRef(id.Name, ns, !chosen.HasDecl, chosen.Signature, chosen.RegKey, id.Span);
         }
         if (nmatch == 0) {

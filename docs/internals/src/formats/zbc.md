@@ -119,6 +119,8 @@ TYPE 同时带值布局，其根尺寸和帧内引用槽数必须与布局图一
 
 **公开联合分支签名**。非泛型公开联合用声明的限定名登记 TYPE，类级 attribute 的 `type_name` 为 `$UnionCases`。其 `factory` 字符串以换行分隔分支，行顺序即 tag。每行以分支名开头，后续是制表符分隔的载荷名和限定类型名对。位置载荷的名字为空。定义包的 `$union.<FQN>` 记录保存实际值布局。
 
+公开自由函数在 SIGS 使用 `$UnionSignatureTypes` 标出参返需要的联合。attribute 的 `factory` 字符串以换行分隔联合的限定名。
+
 **接口槽表**：类实现的每个接口方法一项——键是接口槽键（`Demo.IFoo<string>#Get` 带实参的精确键，
 或 `Demo.IFoo#Get` 擦除键），值是实现该方法的 vtable 键（`Get$1$string`）。编译器按签名定案；运行期
 建 vtable 时作为别名指向实现所在的槽，接口调用点的 `VCall.Method` 就是这个键（见

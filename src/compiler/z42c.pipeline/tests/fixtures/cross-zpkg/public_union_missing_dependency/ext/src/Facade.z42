@@ -1,0 +1,5 @@
+namespace Demo.UnionFacade;
+
+using Demo.UnionLayout;
+
+public Value Expose() => Value.Text("hello");

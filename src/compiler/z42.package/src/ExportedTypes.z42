@@ -233,6 +233,7 @@ public sealed class ExportedEnumZ {
 }
 
 public sealed class ExportedFuncZ {
+    public string[] UnionTypes;
     public IrConstraintDesc[] TypeParamConstraints;
     public string           Name;        // 短名（sem.Funcs 键；非 FQ——C# 字节实测）
     public string           ReturnType;

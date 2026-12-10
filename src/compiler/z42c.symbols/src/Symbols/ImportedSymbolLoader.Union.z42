@@ -11,6 +11,7 @@ public static partial class ImportedSymbolLoader {
             for (int i = 0; i < types.Length; i = i + 1) {
                 types[i] = ImportedSymbolLoader._resolve(imported, branch.ParameterTypes[i], owner.GenericParamNames,
                     owner.GenericParamCount);
+                if (!ImportedSymbolLoader._resolvedUnionPayload(imported, types[i])) { types[i] = new Z42ErrorType(); }
             }
             var signature = new Z42FuncType(types, types.Length, owner);
             signature.ParamNames = branch.ParameterNames;
@@ -18,8 +19,20 @@ public static partial class ImportedSymbolLoader {
         }
     }
 
+    private static bool _resolvedUnionPayload(ImportedSymbols imported, Z42Type type) {
+        if (type is Z42ArrayType array) { return ImportedSymbolLoader._resolvedUnionPayload(imported, array.Elem); }
+        if (type is Z42InstantiatedType instance) {
+            for (int i = 0; i < instance.ArgCount; i = i + 1) {
+                if (!ImportedSymbolLoader._resolvedUnionPayload(imported, instance.TypeArgs[i])) { return false; }
+            }
+        }
+        var owner = type as Z42ClassType;
+        return owner == null || owner.PrimCode() >= 0 || owner.IsEnum || imported.ClassesByFqn.ContainsKey(owner.Fqn());
+    }
+
     private static void _buildUnionLayouts(ImportedSymbols imported) {
         var layouts = new UnionLayoutBuilder();
+        layouts.ImportedClasses = imported.ClassesByFqn;
         foreach (var key in imported.ClassesByFqn.Keys()) {
             var owner = imported.ClassesByFqn.Get(key) as Z42ClassType;
             if (owner.UnionCases != null) { owner.UnionStorage = layouts.Build(owner); }

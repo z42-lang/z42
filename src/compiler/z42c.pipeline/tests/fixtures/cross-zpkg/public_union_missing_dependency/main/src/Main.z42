@@ -1,0 +1,7 @@
+namespace Demo.UnionFacadeApp;
+
+using Demo.UnionFacade;
+
+void Main() {
+    var result = Expose();
+}

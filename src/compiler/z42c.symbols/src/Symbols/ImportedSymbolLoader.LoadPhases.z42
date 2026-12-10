@@ -248,6 +248,7 @@ public static partial class ImportedSymbolLoader {
                 ImportedSymbolLoader._fillParamMeta(sig, fz.Params, fz.ParamCount, fz.RefInfoKnown, fz.RetIsNullable);
                 ImportedSymbolLoader._fillAsyncMeta(sig, fz.Params, fz.ParamCount, fz.IsAsync, fz.IsPassthroughAsync, fz.RetIsAsyncDelegate);
                 MethodSymbol fsym = new MethodSymbol(fzBase, "public", sig, false, "", false, null);
+                fsym.RequiredUnionTypes = fz.UnionTypes;
                 fsym.RegKey = fz.Name;
                 fsym.IsDeprecated = fz.IsDeprecated; fsym.DeprecationMsg = fz.DeprecationMsg;
                 fsym.TypeParamCount = fz.TypeParamCount;
