@@ -1,0 +1,14 @@
+namespace Data;
+
+struct Spare {
+    internal int Count;
+    internal long Extra;
+}
+
+union Result { Empty, Second, First(int), Reserved(Spare) }
+
+Result Make() => Result.First(9);
+
+int Read(Result value) {
+    return value is Result.First(n) ? n : 0;
+}

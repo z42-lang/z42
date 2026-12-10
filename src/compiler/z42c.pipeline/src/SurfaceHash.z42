@@ -99,6 +99,7 @@ sealed class DeclSitesZ {
     public string[] Names;
     public int[]    Starts;
     public int      Count;
+    public bool     ContainsUnion;
     public DeclSitesZ() { this.Names = new string[16]; this.Starts = new int[16]; this.Count = 0; }
     public void Add(string name, Span sp) {
         if (name == null || name.Length == 0 || sp == null || sp.Start < 0) { return; }
@@ -237,6 +238,7 @@ public static class SurfaceHash {
             hi = hi + 1;
         }
         string headerStr = head.Take();
+        string nameHeader = tops.ContainsUnion ? headerStr + SurfaceHash._unionLayoutContext(sv) : headerStr;
 
         // ⑤ 单遍派发：每条活 token 进「它所属的顶层名」与「它所属的成员名」两个桶。
         //    同名（重载 / 成员名与顶层名撞名）合并进同一个桶 —— 保守且与增量边的名字口径一致。
@@ -257,9 +259,10 @@ public static class SurfaceHash {
         }
         SurfaceSlotsZ slots = new SurfaceSlotsZ();
         string globals = SurfaceHash._globalUsings(raw);
+        int globalSlot = -1;
         if (globals != "") {
-            int gs = slots.SlotOf(SurfaceHash.GlobalImports);
-            slots.Bufs[gs].Put(globals);
+            globalSlot = slots.SlotOf(SurfaceHash.GlobalImports);
+            slots.Bufs[globalSlot].Put(globals);
         }
         int tc = 0;
         int mc = 0;
@@ -284,10 +287,20 @@ public static class SurfaceHash {
         int q = 0;
         while (q < slots.N) {
             names[q] = slots.Names[q];
-            hashes[q] = ZpkgBuilder.SourceHashHex(headerStr + slots.Bufs[q].Take());
+            string header = q == globalSlot ? headerStr : nameHeader;
+            hashes[q] = ZpkgBuilder.SourceHashHex(header + slots.Bufs[q].Take());
             q = q + 1;
         }
         return new NameSurfacesZ(names, hashes, slots.N, idents, identN);
+    }
+
+    // 同文件的载荷类型可能改变联合布局。经函数或成员推断出联合的调用方未必写出联合名。
+    private static string _unionLayoutContext(SurviveZ tokens) {
+        var surface = new SurfaceBufZ();
+        for (int i = 0; i < tokens.Count; i = i + 1) {
+            surface.Put(SurfaceHash._enc(tokens, i));
+        }
+        return "union-layout:" + ZpkgBuilder.SourceHashHex(surface.Take()) + "\n";
     }
 
     private static string _globalUsings(CompilationUnit raw) {
@@ -380,6 +393,11 @@ public static class SurfaceHash {
             tops.Add(e.Name, d.Span);
             int m = 0;
             while (m < e.MemberCount) { mems.Add(e.Members[m].Name, e.Members[m].Span); m = m + 1; }
+            return;
+        }
+        if (inner is UnionDecl unionDecl) {
+            tops.Add(unionDecl.Name, d.Span);
+            tops.ContainsUnion = true;
             return;
         }
         if (inner is ImplDecl) {

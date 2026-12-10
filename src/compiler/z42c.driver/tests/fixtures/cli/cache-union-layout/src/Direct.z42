@@ -1,0 +1,9 @@
+using Data;
+
+int Match() {
+    return Make() switch {
+        Result.First(n) => n,
+        Result.Second => 2,
+        _ => 0,
+    };
+}
