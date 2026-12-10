@@ -121,6 +121,31 @@ fn build_large_array(heap: &Heap, n: usize) -> Value {
     heap.alloc_array(elems)
 }
 
+fn bench_stw_softref_frontiers(c: &mut Criterion) {
+    for (name, width, depth) in [("chain_4096", 1, 4096), ("wide_256x16", 256, 16)] {
+        let heap = Heap::new(z42::gc::GcConfig {
+            mode: GcMode::StwMarkSweep,
+            ..Default::default()
+        });
+        heap.pause();
+        let mut heads = vec![Value::Null; width];
+        for _ in 0..depth {
+            for head in &mut heads {
+                *head = heap.alloc_array(vec![*head]);
+            }
+        }
+        let root = heap.alloc_array(heads);
+        let soft = heap.register_soft_ref(&root);
+        heap.resume();
+        assert_ne!(soft, 0);
+
+        c.bench_function(&format!("gc_cycle/stw_softref_{name}"), |b| {
+            b.iter(|| black_box(heap.force_collect()));
+        });
+        assert!(matches!(heap.soft_ref_get(soft), Value::Array(_)));
+    }
+}
+
 fn bench_cycle_heavy_100(c: &mut Criterion) {
     c.bench_function("gc_cycle/cycle_heavy_100", |b| {
         b.iter_batched(
@@ -394,6 +419,7 @@ fn bench_full_collect_with_large_pinned_old_baseline(c: &mut Criterion) {
 criterion_group!(
     benches,
     bench_cycle_heavy_100,
+    bench_stw_softref_frontiers,
     bench_shallow_tree_1k,
     bench_large_array_10k,
     bench_alloc_throughput_10k_objects,

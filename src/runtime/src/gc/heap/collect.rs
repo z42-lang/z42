@@ -64,7 +64,7 @@ impl crate::gc::Heap {
         v.gc_block().is_some_and(|block| block.mark(kind))
     }
 
-    /// Drain the gray-set (`mark_queue`) until empty. Trace each popped
+    /// Drain the gray-set (`mark_queue`) until empty. Trace each queued
     /// value's children and shade newly-discovered heap refs gray (mark +
     /// enqueue). Runs inside a pause (mutators parked), so emptiness is
     /// final.
@@ -78,15 +78,11 @@ impl crate::gc::Heap {
         // header misses are in flight at a time; what is left in it is marked at the end of the
         // round.
         let mut ring = super::mark_ring::MarkRing::new();
-        loop {
-            // Take ownership of the current queue contents in one swap;
-            // tracing below pushes newly-marked children for the next round.
-            let local: Vec<Value> = std::mem::take(&mut *self.mark_queue.lock());
-            if local.is_empty() {
-                break;
-            }
-            let mut grey = Vec::new();
-            for v in &local {
+        // This pause owns both frontiers, so they can stay local throughout the drain.
+        let mut current = std::mem::take(&mut *self.mark_queue.lock());
+        let mut next = Vec::new();
+        while !current.is_empty() {
+            for v in &current {
                 traced += 1;
                 v.trace_children(kind, &mut |child| {
                     if !child.is_heap_ref() {
@@ -94,19 +90,18 @@ impl crate::gc::Heap {
                     }
                     if let Some(c) = ring.push(*child) {
                         if Self::mark_if_unmarked(&c, kind) {
-                            grey.push(c);
+                            next.push(c);
                         }
                     }
                 });
             }
             while let Some(c) = ring.pop_oldest() {
                 if Self::mark_if_unmarked(&c, kind) {
-                    grey.push(c);
+                    next.push(c);
                 }
             }
-            self.mark_queue.lock().append(&mut grey);
-            // `local` drops here; any heap-ref values it held that are
-            // also reachable elsewhere stay alive via those other refs.
+            current.clear();
+            std::mem::swap(&mut current, &mut next);
         }
         traced
     }
