@@ -49,6 +49,9 @@ z42 workload install ios --version nightly
 z42 export --rid ios-arm64 --sdk-ver nightly --output ios-app
 ```
 
-成功后打开 `ios-app/hello-mobile.xcodeproj`，检查项目含有应用包、Swift 宿主和运行时 framework。选择与框架架构相匹配的运行目标，用 Xcode 构建并启动。真机运行前在 Xcode 设置签名。Swift 宿主将 z42 的标准输出写到进程输出，可在 Xcode 的调试控制台查看。
+成功后打开 `ios-app/hello-mobile.xcodeproj`，检查项目含有应用包、Swift 宿主和运行时 framework。在 Xcode 的构建设置中选择 iOS SDK，再选择与 framework 平台相匹配的运行目标。真机运行前在 Xcode 设置签名。Swift 宿主将 z42 的标准输出写到进程输出，可在 Xcode 的调试控制台查看。
+
+当前导出器优先取所选版本的 `ios-arm64` Runtime，缺少时才取 `iossim-arm64`。要导出到模拟器，请用只装有同版本模拟器 Runtime 的 SDK 环境。
+使用 `iossim-arm64` Runtime 从命令行构建时，向 `xcodebuild` 传入 `-sdk iphonesimulator ARCHS=arm64`。
 
 自定义包标识、平台字段和更多导出选项，见 [平台配置](https://z42-lang.github.io/z42/reference/toolchain/platform-manifest.html) 和 [导出命令参考](https://z42-lang.github.io/z42/reference/toolchain/cli-z42.html#z42-export---rid-rid-options-manifest)。如果已有自己的原生宿主，可以在其中直接[嵌入 z42](embedding.md)。
