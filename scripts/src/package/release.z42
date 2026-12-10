@@ -2,7 +2,7 @@
 // workload → SHA256SUMS → release-index.json）。
 //
 // Release-time packaging glue, shared by release.yml (tagged) + ci.yml
-// publish-nightly (rolling). tar / unzip are driven as external subprocesses
+// publish-nightly (rolling). Archive tools run as external subprocesses
 // (same as cargo elsewhere); the orchestration logic lives here in z42.
 namespace Z42Xtask;
 
@@ -36,9 +36,7 @@ int _releaseAssembleDesktop(string label, string dist) {
         }
         string tmp = Path.Join(work, "x-" + rid);
         Directory.Create(tmp);
-        int xc;
-        if (ar.EndsWith(".zip")) { xc = _exec(new Process("unzip").Arg("-q").Arg(ar).Arg("-d").Arg(tmp)); }
-        else { xc = _exec(_relTarTool().Arg("-xzf").Arg(ar).Arg("-C").Arg(tmp)); }
+        int xc = _exec(_relExtractArchive(ar, tmp));
         if (xc != 0) { ConsoleError.WriteLine("extract failed: " + ar); return 1; }
         foreach (var h in Path.Glob(tmp, "apphost-" + rid + "*")) {
             File.Copy(h, Path.Join(merged, Path.GetFileName(h)));
@@ -281,6 +279,22 @@ Process _relTarTool() {
     // may reject PAX names outside its ANSI code page even when correctly encoded.
     Process p = new Process(tool);
     return Platform.IsMacOS() ? p : p.Env("LC_ALL", "C.UTF-8").Arg("--force-local");
+}
+
+// Windows system tar supports ZIP. Git's GNU tar handles tar.gz archives.
+Process _relWindowsZipTar() {
+    string systemRoot = Environment.GetEnvironmentVariable("SystemRoot", "C:/Windows");
+    return new Process(Path.Join(systemRoot, "System32/tar.exe"));
+}
+
+Process _relExtractArchive(string archive, string destination) {
+    if (!archive.EndsWith(".zip")) {
+        return _relTarTool().Arg("-xzf").Arg(archive).Arg("-C").Arg(destination);
+    }
+    if (Platform.IsWindows()) {
+        return _relWindowsZipTar().Arg("-xf").Arg(archive).Arg("-C").Arg(destination);
+    }
+    return new Process("unzip").Arg("-q").Arg(archive).Arg("-d").Arg(destination);
 }
 
 Process _relTar(string dir, string ar) {
