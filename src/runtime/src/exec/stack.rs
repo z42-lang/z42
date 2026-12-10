@@ -28,7 +28,10 @@ impl VmFrame {
             crate::zpkg::debug::resolve_line_entry(function.line_table(), offset >> 16, offset & 0xffff)
         }).flatten();
         let (file, line, column) = match mapped {
-            Some(entry) => (entry.file.as_deref().map_or(fallback_file, std::sync::Arc::from), entry.line, entry.column),
+            Some(entry) => {
+                let file = entry.file.as_deref().filter(|file| *file != fallback_file.as_ref());
+                (file.map_or(fallback_file, std::sync::Arc::from), entry.line, entry.column)
+            }
             None => (fallback_file, 0, 0),
         };
         FrameSnapshot { func_name, file, line, column, offset }
@@ -51,7 +54,7 @@ pub fn format_stack_trace(frames: &[FrameSnapshot]) -> String {
         out.push_str(&f.func_name);
         if !f.file.is_empty() {
             out.push_str(" (");
-            out.push_str(&f.file);
+            out.push_str(crate::zpkg::debug::display_source_file(&f.file));
             if f.line > 0 {
                 out.push(':');
                 out.push_str(&f.line.to_string());

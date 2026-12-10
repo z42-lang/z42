@@ -39,6 +39,14 @@ pub fn frame_file(func: &Function) -> &str {
     func.line_table().first().and_then(|e| e.file.as_deref()).unwrap_or("")
 }
 
+/// Render a package-qualified source identity as a file name in diagnostics.
+pub fn display_source_file(file: &str) -> &str {
+    match file.split_once(":/") {
+        Some((_, relative)) => relative.rsplit_once('/').map_or(relative, |(_, name)| name),
+        None => file,
+    }
+}
+
 
 /// Resolve `(line, column)` covering a given (block, instr) site by walking
 /// the function's line table forward to the latest entry that doesn't

@@ -133,6 +133,7 @@ public static class Symbolicate {
 
     private static string _fmtLoc(string file, int line, int col) {
         if (file.Length > 0) {
+            if (file.Contains(":/")) { file = Path.GetFileName(file); }
             string s = "(" + file;
             if (line > 0) {
                 s = s + ":" + line.ToString();
