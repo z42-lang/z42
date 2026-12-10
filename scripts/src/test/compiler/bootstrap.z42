@@ -71,13 +71,11 @@ int _bootstrapCheck(string ridArg) {
 
     string nightly = Path.Join(work, "nightly");
     Directory.Create(nightly);
-    int xc;
-    if (ext == ".zip") {
-        if (!_have("unzip")) { ConsoleError.WriteLine("error: `unzip` required to extract the windows nightly"); return 2; }
-        xc = _exec(new Process("unzip").Arg("-q").Arg(archive).Arg("-d").Arg(nightly));
-    } else {
-        xc = _exec(new Process("tar").Arg("-C").Arg(nightly).Arg("-xzf").Arg(archive));
+    if (ext == ".zip" && !Platform.IsWindows() && !_have("unzip")) {
+        ConsoleError.WriteLine("error: `unzip` required to extract the windows nightly");
+        return 2;
     }
+    int xc = _exec(_relExtractArchive(archive, nightly));
     if (xc != 0) { ConsoleError.WriteLine("error: failed to extract " + archive); return 1; }
 
     // The SDK package's z42vm lives under bin/ (managed layout: z42 apphost at root,

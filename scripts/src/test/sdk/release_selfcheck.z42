@@ -83,7 +83,7 @@ int _testPackagesRelease() {
         _gateAssert(Path.Glob(dist, "z42-workload-" + label + "-desktop-*").Length == 0, "per-RID desktop pieces removed");
         string x = Path.Join(work, "x");
         Directory.Create(x);
-        _gateAssert(_exec(_relTarTool().Arg("-xzf").Arg(merged).Arg("-C").Arg(x)) == 0, "extract merged");
+        _gateAssert(_exec(_relExtractArchive(merged, x)) == 0, "extract merged");
         _gateAssert(Path.Glob(x, "apphost-*").Length == nD, "merged has " + nD.ToString() + " apphosts");
         // 合并后：nD × (sdk + runtime) + desktop + nP runtime + nW workload + test
         int wantSums = nD * 2 + nP + nW + 2;
@@ -125,10 +125,14 @@ int _testPackagesRelease() {
 }
 
 void _relCanonicalEntries(string archive) {
-    Process list = archive.EndsWith(".zip") ? new Process("unzip").Arg("-Z1") : _relTarTool().Arg("-tf");
-    foreach (var entry in list.Arg(archive).Run().EnsureSuccess().Stdout.Split("\n")) {
+    bool zip = archive.EndsWith(".zip");
+    Process list;
+    if (!zip) { list = _relTarTool().Arg("-tf"); }
+    else if (Platform.IsWindows()) { list = _relWindowsZipTar().Arg("-tf"); }
+    else { list = new Process("unzip").Arg("-Z1"); }
+    foreach (var entry in list.Arg(archive).Run().EnsureSuccess().Stdout.Replace("\r\n", "\n").Split("\n")) {
         _gateAssert(entry != "." && !entry.StartsWith("./") && !entry.Contains("/./")
-            && (!archive.EndsWith(".zip") || !entry.Contains("\\")), "canonical archive entry " + entry);
+            && (!zip || !entry.Contains("\\")), "canonical archive entry " + entry);
     }
 }
 
@@ -142,7 +146,7 @@ void _relZipRoundtrip(string work) {
     _gateAssert(_relZipDir(source, archive) == 0, "zip roundtrip");
     _relCanonicalEntries(archive);
     string target = Path.Join(work, "zip output"); Directory.Create(target);
-    new Process("unzip").Arg("-q").Arg(archive).Arg("-d").Arg(target).Run().EnsureSuccess();
+    _relExtractArchive(archive, target).Run().EnsureSuccess();
     _gateAssert(File.ReadAllText(Path.Join(target, "libs/nested/with spaces.zpkg")) == "nested bytes", "zip preserves nested paths");
     _relCheckBinary(Path.Join(target, "libs/nested/payload"));
     _gateAssert(File.ReadAllText(Path.Join(target, ".hidden")) == "hidden bytes", "zip preserves hidden files");
