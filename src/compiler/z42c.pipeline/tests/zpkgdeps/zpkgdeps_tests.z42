@@ -73,6 +73,30 @@ void test_unused_using_is_not_a_dependency() {
     Assert.Equal(false, zdHas(z, "z42.text.zpkg"));
 }
 
+// toml [dependencies] 声明了但源码未实际引用 ⇒ 不写进 .zpkg DEPS。
+[Test]
+void test_unused_declared_dep_is_not_written_to_deps() {
+    if (!zdHasLibs()) { return; }
+    string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
+    string[] dirs = libs.Split(":");
+    string[] texts = new string[] { "namespace Demo;\npublic static class A {\n    public static int F() { return 1; }\n}\n" };
+    string[] files = new string[] { "a.z42" };
+    string[] hashes = new string[] { "DEADBEEF" };
+    CompileInputs cin = new CompileInputs();
+    cin.Texts = texts; cin.Files = files; cin.SrcHashes = hashes; cin.SrcCount = 1;
+    cin.Cus = IrDump.ParseAll(texts, files, 1);
+    cin.CachedMods = null; cin.CachedMetas = null;
+    cin.Name = "demo.zd"; cin.Version = "0.1.0"; cin.Kind = "lib";
+    cin.HasEntry = false; cin.Entry = "";
+    cin.IsRelease = false;
+    cin.LibsDirs = dirs; cin.LibsDirsN = dirs.Length;
+    cin.DeclaredDeps = new string[] { "z42.regex", "z42.json" }; cin.DepCount = 2;
+    CompileArtifacts art = PackageCompile.Compile(cin);
+    Assert.Equal(0, art.ErrorCount);
+    Assert.Equal(false, zdHas(art.Z, "z42.regex.zpkg"));
+    Assert.Equal(false, zdHas(art.Z, "z42.json.zpkg"));
+}
+
 // 真用到另一个包的类型 ⇒ 记它（归属来自来源表，不是按 ns 猜）。
 [Test]
 void test_type_from_other_package_is_recorded() {

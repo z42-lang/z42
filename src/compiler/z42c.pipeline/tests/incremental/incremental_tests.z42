@@ -346,33 +346,6 @@ void test_src_list_roundtrip_and_pin() {
     Assert.True(CacheStore.LoadSrcList(dir, "deps-b") == null);
 }
 
-// ── ZpkgReader.ReadSourceHashes（wire 消费面保留：MODS 头源 hash）───────────
-
-[Test]
-void test_read_source_hashes() {
-    string proj = Path.Join(_tmpRoot(), "readsrc");
-    Directory.Create(Path.Join(proj, "dist"));
-    CompiledModuleZ cm = IrDump.BuildModuleD(_src(), "t.z42", null, null);
-    string[] exports = new string[cm.Module.FuncCount];
-    int e = 0;
-    while (e < cm.Module.FuncCount) { exports[e] = cm.Module.Functions[e].Name; e = e + 1; }
-    string ns = cm.Namespace == "" ? "main" : cm.Namespace;
-    ZbcFileZ[] mods = new ZbcFileZ[1];
-    mods[0] = new ZbcFileZ("t.z42", ZpkgBuilder.SourceHashHex(_src()), ns, exports, cm.Module.FuncCount, cm.Module);
-    ZpkgFileZ z = ZpkgBuilder.BuildPackedD("incrpkg", "0.1.0", false, false, "", mods, 1, new ZpkgDepZ[0], 0);
-    ExportedModuleZ[] ex = new ExportedModuleZ[1];
-    ex[0] = FrontEnd.ExtractExports(_src(), "t.z42", ns);
-    z.Exported = ex; z.ExportedCount = 1;
-    ZpkgWriteResult w = ZpkgWriterZ.WritePackedWithSidecar(z, false);
-    File.WriteAllBytes(Path.Join(proj, "dist/incrpkg.zpkg"), w.Main);
-    ZpkgInfo zi = ZpkgReader.Open(File.ReadAllBytes(Path.Join(proj, "dist/incrpkg.zpkg")));
-    ZpkgSourceHash[] hs = ZpkgReader.ReadSourceHashes(zi);
-    Assert.Equal(1, hs.Length);
-    Assert.Equal("t.z42", hs[0].SourceFile);
-    Assert.Equal("T", hs[0].Namespace);
-    Assert.Equal(ZpkgBuilder.SourceHashHex(_src()), hs[0].SourceHash);
-}
-
 // ── indexed 主文件写→读往返（add-indexed-zpkg-min-patch）────────────────────
 
 [Test]
@@ -403,8 +376,13 @@ void test_indexed_main_roundtrip() {
     Assert.False(zi.HasSection("MODS"));
     ZpkgModuleSigs[] sigs = ZpkgReader.ReadModuleSigs(zi);
     Assert.Equal(1, sigs.Length);
-    Assert.Equal("T", sigs[0].Namespace);
     Assert.Equal(cm.Module.FuncCount, sigs[0].FuncCount);
+    string[] nss = ZpkgReader.ReadNamespaces(zi);
+    Assert.Equal(1, nss.Length);
+    Assert.Equal("T", nss[0]);
+    string[] zbcs = ZpkgReader.ReadIndexedZbcRels(zi);
+    Assert.Equal(1, zbcs.Length);
+    Assert.Equal("t.zbc", zbcs[0]);
     // drop-tsig-expt（unify P3）：TSIG + EXPT 段已删（跨包解析改走 TsigReconcile.Rebuild
     // 从 TYPE/SIGS/IMPL 重建）。indexed 主文件不再含这两段；IMPL 保留（本例无 impl → 无 IMPL）。
     Assert.False(zi.HasSection("TSIG"));

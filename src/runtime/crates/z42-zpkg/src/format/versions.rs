@@ -214,7 +214,10 @@ pub const ZBC_VERSION_MAJOR: u16 = 1;
 // 1.51: compact wire — FUNC flags (u8/u16 reg+blk, conditional exc, block_lens, no typ/void-dst,
 //   ConstI64=0x06, ZigZag svarint32/64, varint pool/tokens); SIGS flags + varint; REGT 4-bit nibbles;
 //   STRS drops dead block labels.
-pub const ZBC_VERSION_MINOR: u16 = 51;
+// cleanup-zbc-zpkg-format: bumped to 1.52 — drop write-only IMPT and EXPT
+// sections from standalone .zbc (now 6 fixed sections: NSPC/STRS/TYPE/SIGS/FUNC/REGT
+// + optional DBUG). Coupled with zpkg 0.58.
+pub const ZBC_VERSION_MINOR: u16 = 52;
 
 // ── zpkg wire format version (mirror of C# ZpkgWriter.VersionMajor/Minor) ────
 //
@@ -350,7 +353,10 @@ pub const ZPKG_VERSION_MAJOR: u16 = 0;
 // 0.55 embeds zbc 1.49 (static interface witnesses).
 // #2065: 0.56 embeds zbc 1.50.
 // 0.57 embeds zbc 1.51 (compact FUNC/SIGS/REGT/STRS wire format).
-pub const ZPKG_VERSION_MINOR: u16 = 57;
+// cleanup-zbc-zpkg-format: bumped to 0.58 — embeds zbc 1.52 (IMPT/EXPT dropped);
+// MODS drops dead src/src_hash fields; indexed FILE drops redundant ns and dead
+// src_hash fields (indexed loader reads namespace from each scattered .zbc).
+pub const ZPKG_VERSION_MINOR: u16 = 58;
 
 // ── Strict-pin header verification ────────────────────────────────────────────
 //

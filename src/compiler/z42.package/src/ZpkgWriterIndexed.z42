@@ -42,13 +42,10 @@ public static class ZpkgIndexedWriter {
         while (i < zpkg.ExportedCount) { ZpkgWriterZ._internImplStrings(pool, zpkg.Exported[i]); i = i + 1; }
         // SIGS 串（packed 靠 InternPoolStrings 顺带入池；indexed 无 MODS 体 → 显式入池）
         ZpkgIndexedWriter._internSigStrings(zpkg, pool);
-        // FILE 串（镜像 MODS 头序 ns → src → hash，再 zbc 内容 hash）
+        // FILE 串：仅散装定位 rel 与 zbc 内容 hash（ns 归散装 .zbc 自身 NSPC，src_hash 已删）。
         int mi = 0;
         while (mi < zpkg.ModuleCount) {
-            ZbcFileZ m = zpkg.Modules[mi];
-            pool.Intern(m.Namespace);
             pool.Intern(srcRels[mi]);
-            pool.Intern(m.SourceHash);
             pool.Intern(zbcHashes[mi]);
             mi = mi + 1;
         }
@@ -140,9 +137,8 @@ public static class ZpkgIndexedWriter {
         }
     }
 
-    // FILE：u32 count + 每条{ns idx u32, src idx u32, srcHash idx u32, fnCount u16,
-    //        firstSigIdx u32, zbcHash idx u32}。头五项镜像 MODS 头（ReadModuleSigs 的
-    //        SIGS 配对在 indexed 上同构成立），zbcHash 为散装文件一致性校验。
+    // FILE：u32 count + 每条{srcRel idx u32, fnCount u16, firstSigIdx u32, zbcHash idx u32}。
+    // ns 由散装 .zbc 自身 NSPC 承载（不再在主索引硬绑单一 ns），src_hash 已删。
     private static ByteWriter _buildFile(ZpkgFileZ zpkg, ZbcStringPool pool, string[] zbcHashes, string[] srcRels) {
         var w = new ByteWriter();
         w.WriteU32(zpkg.ModuleCount);
@@ -150,9 +146,7 @@ public static class ZpkgIndexedWriter {
         int mi = 0;
         while (mi < zpkg.ModuleCount) {
             ZbcFileZ m = zpkg.Modules[mi];
-            w.WriteU32(pool.Idx(m.Namespace));
             w.WriteU32(pool.Idx(srcRels[mi]));
-            w.WriteU32(pool.Idx(m.SourceHash));
             w.WriteU16(m.Module.FuncCount);
             w.WriteU32(firstSigIdx);
             w.WriteU32(pool.Idx(zbcHashes[mi]));
