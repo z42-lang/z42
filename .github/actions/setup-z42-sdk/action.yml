@@ -41,7 +41,7 @@ runs:
             *) echo "::error::unsupported host for setup-z42-sdk; pass rid"; exit 2 ;;
           esac
         fi
-        # nightly archive: Windows ships .zip (unzip), Unix ships .tar.gz (tar).
+        # Windows ships ZIP archives. Use the Windows PowerShell archive module.
         case "$RID" in windows-*) EXT=zip ;; *) EXT=tar.gz ;; esac
         DEST="$PWD/.z42"
         work="$(mktemp -d)"
@@ -49,7 +49,16 @@ runs:
         # 解包到 .z42 + 确认包里真有 z42c 种子。回退路径要原样再做一遍，故成函数。
         unpack_and_check() {
           rm -rf "$DEST"; mkdir -p "$DEST"
-          if [ "$EXT" = zip ]; then unzip -q "$1" -d "$DEST"; else tar -C "$DEST" -xzf "$1"; fi
+          if [ "$EXT" = zip ]; then
+            local archive destination
+            archive="$(cygpath -aw "$1")" || return
+            destination="$(cygpath -aw "$DEST")" || return
+            Z42_SDK_ARCHIVE="$archive" Z42_SDK_DESTINATION="$destination" \
+              powershell.exe -NoProfile -NonInteractive -Command \
+                'Expand-Archive -LiteralPath $env:Z42_SDK_ARCHIVE -DestinationPath $env:Z42_SDK_DESTINATION -ErrorAction Stop' || return
+          else
+            tar -C "$DEST" -xzf "$1" || return
+          fi
           ls "$DEST/programs/z42c/"*.zpkg >/dev/null 2>&1
         }
 
