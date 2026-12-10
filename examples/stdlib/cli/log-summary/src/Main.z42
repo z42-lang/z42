@@ -7,10 +7,10 @@ using Std.Json;
 
 class LogSummaryCommand : Command {
     // ANCHOR: parameters
-    [Argument(description: "path to the UTF-8 log file", required: true)]
+    [Argument(description: "path to the UTF-8 log file", required: true, valueName: "FILE")]
     public string Input = "";
 
-    [Option(shortName: "l", description: "Count {choices} entries. Default: {default}.",
+    [Option(shortName: "l", description: "Count {choices} entries. Default: {default}.", valueName: "LEVEL",
         choices: new string[]{ "ERROR", "WARN", "INFO" })]
     public string Level = "ERROR";
 

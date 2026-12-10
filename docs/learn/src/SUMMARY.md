@@ -49,6 +49,7 @@
 - [文件与目录](stdlib/files.md)
 - [流式 I/O](stdlib/streams.md)
 - [数据格式](stdlib/data-formats.md)
+- [文本处理](stdlib/text.md)
 - [命令行程序](stdlib/cli.md)
 
 ---

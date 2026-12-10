@@ -7,12 +7,37 @@ public partial class ArgParser {
 
     internal const string HelpOptionLine = "    -h, --help    Print this help and exit\n";
     private HashSet<int>? _defaultsInDescription;
+    private Dictionary<int, string>? _optionValueNames;
+    private Dictionary<int, string>? _positionalValueNames;
+    private string? _variadicValueName;
 
     internal void HideLastOptionDefault() {
         var defaults = this._defaultsInDescription;
         if (defaults == null) { defaults = new HashSet<int>(); }
         defaults.Add(this._optionCount - 1);
         this._defaultsInDescription = defaults;
+    }
+
+    internal void SetLastOptionValueName(string valueName) {
+        this._optionValueNames = _SetValueName(this._optionValueNames, this._optionCount - 1, valueName);
+    }
+
+    internal void SetLastArgumentValueName(string valueName) {
+        if (this._hasVariadic) {
+            this._variadicValueName = valueName;
+        } else {
+            this._positionalValueNames = _SetValueName(this._positionalValueNames, this._positionalCount - 1, valueName);
+        }
+    }
+
+    private static Dictionary<int, string> _SetValueName(Dictionary<int, string>? names, int index, string valueName) {
+        if (names == null) { names = new Dictionary<int, string>(); }
+        names[index] = valueName;
+        return names;
+    }
+
+    private static string _GetValueName(Dictionary<int, string>? names, int index, string fallback) {
+        return names == null ? fallback : names.GetValueOrDefault(index, fallback);
     }
 
     // ── HelpText ─────────────────────────────────────────────────────────
@@ -45,15 +70,8 @@ public partial class ArgParser {
         }
         int p = 0;
         while (p < this._positionalCount) {
-            if (this._positionalOptional[p]) {
-                sb.Append(" [");
-                sb.Append(this._positionalNames[p]);
-                sb.Append("]");
-            } else {
-                sb.Append(" <");
-                sb.Append(this._positionalNames[p]);
-                sb.Append(">");
-            }
+            sb.Append(" ");
+            this._AppendPositionalLabel(sb, p);
             p = p + 1;
         }
         if (this._hasVariadic) {
@@ -97,7 +115,7 @@ public partial class ArgParser {
             sb.Append(this._optionLongs[i]);
             sb.Append(this.AliasesOf(this._optionLongs[i]));
             sb.Append(" <");
-            sb.Append(this._optionLongs[i]);
+            sb.Append(_GetValueName(this._optionValueNames, i, this._optionLongs[i]));
             sb.Append(">    ");
             sb.Append(this._optionHelps[i]);
             if (this._optionDefaults[i].Length > 0 &&
@@ -119,15 +137,9 @@ public partial class ArgParser {
         sb.Append("ARGS:\n");
         int i = 0;
         while (i < this._positionalCount) {
-            if (this._positionalOptional[i]) {
-                sb.Append("    [");
-                sb.Append(this._positionalNames[i]);
-                sb.Append("]    ");
-            } else {
-                sb.Append("    <");
-                sb.Append(this._positionalNames[i]);
-                sb.Append(">    ");
-            }
+            sb.Append("    ");
+            this._AppendPositionalLabel(sb, i);
+            sb.Append("    ");
             sb.Append(this._positionalHelps[i]);
             sb.Append("\n");
             i = i + 1;
@@ -141,9 +153,17 @@ public partial class ArgParser {
         }
     }
 
+    private void _AppendPositionalLabel(StringBuilder sb, int index) {
+        bool optional = this._positionalOptional[index];
+        sb.Append(optional ? "[" : "<");
+        sb.Append(_GetValueName(this._positionalValueNames, index, this._positionalNames[index]));
+        sb.Append(optional ? "]" : ">");
+    }
+
     private void _AppendVariadicLabel(StringBuilder sb) {
+        var valueName = this._variadicValueName;
         sb.Append(this._variadicRequired ? "<" : "[");
-        sb.Append(this._variadicName);
+        sb.Append(valueName == null ? this._variadicName : valueName);
         sb.Append(this._variadicRequired ? "...>" : "...]");
     }
 }

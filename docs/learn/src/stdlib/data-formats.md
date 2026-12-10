@@ -338,4 +338,4 @@ YAML 支持缩进嵌套、序列、多文档、块标量。kind 比另两个多�
 - 异常：`JsonException` / `TomlException` 带 `Line` / `Column`，⚠️ **`YamlException` 没有**
   （位置在消息里）。
 
-下一章用 JSON 输出[命令行程序](cli.md)的统计结果。
+下一章学习用 `StringBuilder` 和正则整理[文本](text.md)。
