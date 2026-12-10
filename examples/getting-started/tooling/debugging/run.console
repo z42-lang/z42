@@ -1,0 +1,3 @@
+$ z42 build --quiet
+$ z42 run
+5

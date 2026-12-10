@@ -1,7 +1,6 @@
 # 开发环境
 
-到这里为止一直在用「任何编辑器 + 终端」。这一章把手边的工具配齐：让编辑器认识 z42 代码，
-学会用 REPL 随手试一段代码，以及——最重要的——**读懂编译器报的错**。
+这一章用 VS Code 浏览和调试 z42 工程，用 REPL 试跑一段代码，再练习读懂编译错误。
 
 ## 编辑器
 
@@ -17,6 +16,31 @@ z42d install vscode
 在可信工作区中，扩展会启动 SDK 的 `z42d lsp`。试着删掉类末尾的右花括号，未保存时就能在「问题」面板看到错误。补上右花括号，提示随之消失。在工程内静态或实例方法的调用处按 F12，可跳到所选重载的定义。按 Shift+F12 可列出引用。
 
 终端和模型工具可直接运行 `z42d query diagnostics src/Main.z42` 获取相同的 JSON 语法诊断。要检查一段尚未写入文件的代码，可以把文本传给 `z42d query diagnostics --stdin`。同一套导航也支持终端，例如 `z42d query references src/Main.z42 --line 4 --character 12` 查询第 5 行、零基 UTF-16 列 12 的方法名。
+
+## 在断点停下来
+
+使用带调试组件的桌面 SDK，并按上节安装 VS Code 扩展。用 VS Code 打开本章的 `examples/getting-started/tooling/debugging/` 目录。先在工程根目录构建并运行，确认程序会打印 `5`。
+
+```z42
+// examples/getting-started/tooling/debugging/src/Main.z42
+{{#include ../../../../examples/getting-started/tooling/debugging/src/Main.z42}}
+```
+
+```console
+{{#include ../../../../examples/getting-started/tooling/debugging/run.console}}
+```
+
+示例的 `.vscode/launch.json` 指向构建产物 `dist/debug-demo.zpkg`，源码根目录是当前工作区。
+
+```json
+{{#include ../../../../examples/getting-started/tooling/debugging/.vscode/launch.json}}
+```
+
+1. 打开 `src/Main.z42`，在 `count += 3;` 所在行的左边距设置断点。
+2. 在「运行和调试」选择 **Debug z42** 并启动。程序会停在这里，可在调用栈中看到 `Main()`。
+3. 选择「单步跳过」，执行加法后停在下一处源码位置。选择「继续」，在「调试控制台」查看输出 `5`。
+
+修改源码后重新运行 `z42 build`，让程序包中的行表与编辑器内容一致。最内层帧的「变量」面板显示只读字节码寄存器。配置项和调试范围见 [z42d 调试参考](https://z42-lang.github.io/z42/reference/toolchain/cli-z42c-z42b.html#z42d-dbg---dap)。
 
 ## REPL：随手试一段代码
 
@@ -98,6 +122,7 @@ REPL 里以 `.` 开头的是**元指令**（不是 z42 代码）：
 ## 小结
 
 - `z42d install vscode` 安装高亮、实时语法诊断和静态与实例方法导航，重启编辑器生效。终端使用 `z42d query diagnostics`。
+- 用 `z42 build` 生成带调试信息的包，再在 VS Code 中设置断点和单步执行。
 - `z42 repl` 开交互会话随手试代码，`.` 开头是元指令；`z42 repl -c '<表达式>'` 只算一个表达式。
 - 编译错误的格式是 `文件(行,列): E错误码: 说明`，一次报全部，先改第一个。
 - 错误码的完整清单在语言参考里，遇到不认识的码就去查。
