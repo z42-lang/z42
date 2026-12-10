@@ -37,6 +37,20 @@ public static class MethodTypeArgSubst {
     public static MethodSymbol ForExplicitTypeArgs(MethodSymbol ms, CallExpr call, TypeEnv env) {
         return MethodTypeArgSubst.Substitute(ms, MethodTypeArgSubst.ExplicitTypeArgs(call, env));
     }
+
+    public static MethodSymbol ForFreeCall(MethodSymbol method, CallExpr call, BoundExpr[] args, int count, TypeEnv env) {
+        if (call != null && call.TypeArgCount > 0) {
+            return MethodTypeArgSubst.ForExplicitTypeArgs(method, call, env);
+        }
+        if (env.Symbols.FirstUnionDeclaration == null || !method.CanSpecializeUnionFunction()
+            || !TypeChecker.HasOpenUnionSignature(method.Signature)) {
+            return method;
+        }
+        // The union signature uses the inferred layout for argument checking as well as emission.
+        TypeArgBindings inferred = TypeArgInference.Infer(env.Symbols, method.Signature,
+            method.TypeParamNames, method.TypeParamCount, args, count);
+        return inferred.Ok ? MethodTypeArgSubst.Substitute(method, inferred.Args) : method;
+    }
     // 调用点显式写出的类型实参（解析后，声明序）；没写 `<>` ⇒ null。只解析、不报诊断
     // （可访问性 / 存在性由 `_applyMethodTypeArgs` 的 `_chkTypeRef` 报，别在这里报第二遍）。
     public static Z42Type[] ExplicitTypeArgs(CallExpr call, TypeEnv env) {

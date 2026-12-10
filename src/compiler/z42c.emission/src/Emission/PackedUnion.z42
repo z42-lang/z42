@@ -222,7 +222,8 @@ internal static class PackedUnion {
         foreach (var name in methods.Keys()) {
             var method = methods.Get(name) as MethodSymbol;
             if (method == null || !PackedUnion.Contains(method.Signature)) { continue; }
-            if (PackedUnion._exported(method.Visibility) || method.TypeParamCount > 0
+            bool specialize = !needsMetadata && owner == null && method.CanSpecializeUnionFunction();
+            if (PackedUnion._exported(method.Visibility) || (method.TypeParamCount > 0 && !specialize)
                 || (method.Decl != null && Mod.Has(method.Decl.ModFlags, Mod.Extern))) { return true; }
             if (needsMetadata) {
                 FieldSymbol field = PackedUnion._autoAccessorField(owner, method);
@@ -230,20 +231,23 @@ internal static class PackedUnion {
                 if (PackedUnion.FieldStorageName(owner, field) == "") { return true; }
             }
             Z42FuncType signature = method.Signature;
-            if (PackedUnion._unsupportedValueSignature(signature.Ret)) { return true; }
+            if (PackedUnion._unsupportedValueSignature(signature.Ret, specialize)) { return true; }
             for (int i = 0; i < signature.ParamCount; i = i + 1) {
                 Z42Type type = signature.ParamTypes[i];
-                if (PackedUnion._unsupportedValueSignature(type)) { return true; }
+                if (PackedUnion._unsupportedValueSignature(type, specialize)) { return true; }
                 if (signature.IsRefParam(i) && PackedUnion.Contains(type)) { return true; }
             }
         }
         return false;
     }
 
-    private static bool _unsupportedValueSignature(Z42Type type) {
+    private static bool _unsupportedValueSignature(Z42Type type, bool specialize) {
         Z42Type value = PackedUnion._elementOrValue(type);
         Z42ClassType owner = UnionCaseSymbol.UnionOf(value);
-        if (owner != null && owner.GenericParamCount > 0) { return !PackedUnion.HasInlineStorage(value); }
+        if (owner != null && owner.GenericParamCount > 0) {
+            return !(specialize && value is Z42InstantiatedType && !IfaceSlotKeys.IsClosed(value))
+                && !PackedUnion.HasInlineStorage(value);
+        }
         return PackedUnion._nested(type);
     }
 

@@ -1,0 +1,55 @@
+namespace StaticGenericUnionBodies;
+
+union Result<T> { Missing, Ok(T) }
+
+struct Pair {
+    internal int First;
+    internal int Second;
+    internal Pair(int first, int second) { First = first; Second = second; }
+}
+
+class Cell {
+    internal int Id;
+    internal Cell(int id) { Id = id; }
+}
+
+class Methods {
+    private static int Defaults<T>() {
+        var entries = new Result<T>[2];
+        int count = 0;
+        foreach (var entry in entries) {
+            if (entry is Result.Missing) { count = count + 1; }
+        }
+        return count;
+    }
+
+    internal static int CountDefaults() { return Defaults<int>() + Defaults<string>(); }
+
+    internal static bool Check<T>(T payload, int depth) {
+        var value = Result<T>.Ok(payload);
+        var saved = value;
+        value = Result<T>.Missing;
+        if (depth > 0) { return Check<T>(payload, depth - 1); }
+        return value is Result.Missing && saved is Result.Ok(_);
+    }
+}
+
+struct Picker {
+    internal static T Pick<T>(T payload, T fallback) {
+        var value = Result<T>.Ok(payload);
+        if (value is Result.Ok(item)) { return item; }
+        return fallback;
+    }
+}
+
+void Main() {
+    Assert.Equal(4, Methods.CountDefaults());
+    Assert.True(Methods.Check(13, 2));
+    Assert.True(Methods.Check<string>("wide", 2));
+    var pair = Picker.Pick(new Pair(17, 19), new Pair(0, 0));
+    Assert.Equal(17, pair.First);
+    Assert.Equal(19, pair.Second);
+    var cell = Picker.Pick<Cell>(new Cell(23), null);
+    GC.ForceCollect();
+    Assert.Equal(23, cell.Id);
+}
