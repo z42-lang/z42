@@ -85,13 +85,15 @@ int _testPackagesRelease() {
         Directory.Create(x);
         _gateAssert(_exec(_relExtractArchive(merged, x)) == 0, "extract merged");
         _gateAssert(Path.Glob(x, "apphost-*").Length == nD, "merged has " + nD.ToString() + " apphosts");
-        // 合并后：nD × (sdk + runtime) + desktop + nP runtime + nW workload + test
-        int wantSums = nD * 2 + nP + nW + 2;
+        // 合并后的校验清单还包含单独发布的编辑器归档。
+        int wantSums = nD * 2 + nP + nW + 2 + _releasedEditors().Length;
         string sums = File.ReadAllText(Path.Join(dist, "SHA256SUMS"));
         int lines = sums.Trim().Split("\n").Length;
         _gateAssert(lines == wantSums, "SHA256SUMS has " + wantSums.ToString() + " lines (got " + lines.ToString() + ")");
         _gateAssert(File.Exists(Path.Join(dist, "release-index.json")), "release-index.json");
-        JsonValue wls = JsonValue.Parse(File.ReadAllText(Path.Join(dist, "release-index.json"))).Get("workloads");
+        JsonValue index = JsonValue.Parse(File.ReadAllText(Path.Join(dist, "release-index.json")));
+        _relCheckEditorArchive(root, dist, label, sums, index.Get("editors"));
+        JsonValue wls = index.Get("workloads");
         foreach (var wl in _vWorkloads(root)) {
             JsonValue e = wls.Get(wl);
             _gateAssert(_relJoin(e.Get("host")) == String.Join(",", _vWorkloadHosts(root, wl)),
@@ -122,6 +124,25 @@ int _testPackagesRelease() {
     Directory.Delete(work, true);
     Console.WriteLine("  ✓ archive / release: 命名映射 + 归档计数 + 桌面 workload 合并 + SHA256SUMS + index");
     return 0;
+}
+
+void _relCheckEditorArchive(string root, string dist, string label, string sums, JsonValue editors) {
+    string archive = _editorArchiveName(label, "vscode");
+    string path = Path.Join(dist, archive);
+    JsonValue vscode = editors.Get("vscode");
+    _gateAssert(vscode.Get("archive").AsString() == archive, "index includes VS Code extension");
+    _gateAssert(vscode.Get("sha256").AsString() == _shaOf(sums, archive), "index has the VS Code archive SHA-256");
+    string dest = Path.Join(Path.GetDirectoryName(dist), "extension");
+    Directory.Create(dest);
+    _gateAssert(_exec(_relExtractArchive(path, dest)) == 0, "extract VS Code extension");
+    _gateAssert(File.ReadAllText(Path.Join(dest, "LICENSE")) == File.ReadAllText(Path.Join(root, "LICENSE")),
+        "extension uses the repository license");
+    foreach (var file in new string[]{ "package.json", "extension.js", "connection.js",
+                                      "language-configuration.json", "syntaxes/z42.tmLanguage.json" }) {
+        _gateAssert(File.Exists(Path.Join(dest, file)), "extension archive contains " + file);
+    }
+    _gateAssert(!Directory.Exists(Path.Join(dest, "tests")), "extension host tests excluded");
+    _gateAssert(!File.Exists(Path.Join(dest, "syntaxes/z42.tmLanguage.tpl.json")), "generator template excluded");
 }
 
 void _relCanonicalEntries(string archive) {

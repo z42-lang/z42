@@ -13,7 +13,7 @@ using Std.Time;
 
 // ── desktop SDK pipeline ────────────────────────────────────────────────────
 
-int _packageDesktop(string root, string pkgDir, string rid, string version, string profile, string hostRid, bool noBuild) {
+int _packageDesktop(string root, string pkgDir, string rid, string version, string profile, string hostRid, bool noBuild, string releaseTag) {
     Stopwatch sw = _procStart("package desktop");
     string cargoTarget = _cargoTargetFor(rid);   // "" for host → reuse warm build dir
     bool rel = (profile == "release");
@@ -92,7 +92,7 @@ int _packageDesktop(string root, string pkgDir, string rid, string version, stri
 
     // [5/5] manifest.toml
     Console.WriteLine("[5/5] manifest.toml");
-    _pkgEmitManifest(pkgDir, rid, version, profile, hostRid);
+    _pkgEmitManifest(pkgDir, rid, version, profile, hostRid, releaseTag);
     _procEnd("package desktop", sw);
     return 0;
 }
@@ -232,7 +232,7 @@ int _buildRuntimePackage(string root, string rid, string version, string profile
 
 // ── manifest (desktop SDK) ───────────────────────────────────────────────────
 
-void _pkgEmitManifest(string pkgDir, string rid, string version, string profile, string buildHost) {
+void _pkgEmitManifest(string pkgDir, string rid, string version, string profile, string buildHost, string releaseTag) {
     string buildDate = _utcNow();
     string binList = _quotedDirList(Path.Join(pkgDir, "bin"), "");
     string libsList = _quotedDirList(Path.Join(pkgDir, "libs"), ".zpkg");
@@ -248,6 +248,7 @@ void _pkgEmitManifest(string pkgDir, string rid, string version, string profile,
     m = m + "[package]\n";
     m = m + "name        = \"z42-" + rid + "\"\n";
     m = m + "version     = \"" + version + "\"\n";
+    m = m + "release-tag = \"" + releaseTag + "\"\n";
     m = m + "abi-version = 1\n";
     m = m + "rid         = \"" + rid + "\"\n";
     m = m + "profile     = \"" + profile + "\"\n";

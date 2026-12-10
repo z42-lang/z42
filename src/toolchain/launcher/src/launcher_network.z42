@@ -7,10 +7,9 @@ namespace Z42Launcher;
 
 using Std.IO;
 using Std.Json;
-using Std.Net.Http;
 using Std.Compression;
 using Std.Archive;
-using Std.Crypto;
+using Z42.Distribution;
 
 // ── shared helpers ────────────────────────────────────────────────────────────
 
@@ -33,9 +32,8 @@ string _hostRid() {
 string[] _fetchManifest(string baseUrl, string rid, string packageType) {
     string[] empty = new string[2];
     empty[0] = ""; empty[1] = "";
-    HttpClient hc = new HttpClient(); hc.SetMaxRedirects(10);
     try {
-        HttpResponse resp = hc.Get(baseUrl + "/release-index.json");
+        var resp = ReleaseDownload.Get(baseUrl, "release-index.json");
         if (!resp.IsSuccess()) { return empty; }
         JsonValue m = JsonValue.Parse(resp.BodyAsString());
         if (!m.IsObject() || !m.ContainsKey("runtimes")) { return empty; }
@@ -78,23 +76,15 @@ string[] _fetchManifest(string baseUrl, string rid, string packageType) {
 // bytes, or exits the process (non-zero) on HTTP failure / checksum mismatch.
 // Used by workload network install.
 byte[] _downloadVerified(string baseUrl, string asset, string sha) {
-    HttpClient hc = new HttpClient(); hc.SetMaxRedirects(10);
-    HttpResponse resp = hc.Get(baseUrl + "/" + asset);
-    if (!resp.IsSuccess()) {
-        ConsoleError.WriteLine("z42: download failed (HTTP " + resp.StatusCode.ToString() + ") for " + asset);
+    try {
+        byte[] body = ReleaseDownload.Archive(baseUrl, asset, sha);
+        if (sha.Length > 0) { Console.WriteLine("  ✓ sha256 ok"); }
+        return body;
+    } catch (Exception e) {
+        ConsoleError.WriteLine("z42: " + e.Message);
         Environment.Exit(1);
         return new byte[0];
     }
-    byte[] body = resp.Body;
-    if (sha.Length > 0) {
-        if (Sha256.HashHex(body) != sha) {
-            ConsoleError.WriteLine("z42: checksum mismatch for " + asset);
-            Environment.Exit(1);
-            return new byte[0];
-        }
-        Console.WriteLine("  ✓ sha256 ok");
-    }
-    return body;
 }
 
 // Fetch release-index.json → the `workloads.<wl>` JSON object (archive / sha256 /
@@ -102,9 +92,8 @@ byte[] _downloadVerified(string baseUrl, string asset, string sha) {
 // or workload entry is absent. Caller extracts fields with _jsonStr/_jsonStrArray.
 JsonValue _fetchWorkloadEntry(string baseUrl, string wl) {
     JsonValue nullVal = JsonValue.Parse("null");
-    HttpClient hc = new HttpClient(); hc.SetMaxRedirects(10);
     try {
-        HttpResponse resp = hc.Get(baseUrl + "/release-index.json");
+        var resp = ReleaseDownload.Get(baseUrl, "release-index.json");
         if (!resp.IsSuccess()) { return nullVal; }
         JsonValue m = JsonValue.Parse(resp.BodyAsString());
         if (!m.IsObject() || !m.ContainsKey("workloads")) { return nullVal; }
