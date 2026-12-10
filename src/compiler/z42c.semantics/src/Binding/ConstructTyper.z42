@@ -300,10 +300,10 @@ public sealed class ConstructTyper {
     // 🔴 **两个返回点都要调**：局部声明的 ctor（有 Decl）走 `_adaptArgs` 分支并**提前
     // return**，只在函数尾部补一次等于没改——初稿就是这么错的，构建能过、行为未变。
     private void _chkCtorSubstArgs(MethodSymbol cms, BoundExpr[] args, Expr[] rawArgs, int argc,
-                                   Z42InstantiatedType inst, TypeEnv env) {
+                                   Z42InstantiatedType inst, TypeEnv env, bool unionProjected) {
         if (cms == null || cms.Signature == null || inst == null) { return; }
         this._tc._overload.CheckSubstitutedArgs(args, rawArgs, argc, cms.Signature,
-            MemberResolver._substGenericSig(cms.Signature, inst), env);
+            MemberResolver._substGenericSig(cms.Signature, inst), env, unionProjected);
     }
 
     // `inst`（fix-generic-ctor-args）= 本次 `new` 的**实例化类型**，用于按类级型参代换后补查
@@ -323,6 +323,9 @@ public sealed class ConstructTyper {
         // 注册侧本就给了不同的键（首个裸名、其余全签名 mangle），所以这里只是把「选哪个」
         // 修对，**不动任何发射键** ⇒ 今天能正确解析的程序（ctor arity 唯一）字节零漂移。
         MethodSymbol[] cands = cls != null ? cls.InstanceCtors() : new MethodSymbol[0];
+        if (inst != null && env.Symbols.FirstUnionDeclaration != null) {
+            cands = MemberResolver.ProjectUnionHostOverloads(cands, inst);
+        }
         bool hasNamed = cands.Length > 1 && this._tc._overload._hasNamedArg(rawArgs, argc, env);
         bool resolvedByType = false;
         // fix-ctor-overload-speculative-bind：下面这段只为**选重载**而绑定实参（不带目标类型），是试探性的——
@@ -383,18 +386,19 @@ public sealed class ConstructTyper {
         // fix-crosspkg-named-args：导入构造器带命名实参时同走 `_adaptArgs`（按签名上的形参名归位）；
         // 纯位置的导入调用仍走下方跨包补位路径（发射不变）。
         bool adaptImported = cms != null && CallParams.DeclOf(cms) == null && this._tc._overload._hasNamedArg(rawArgs, argc, env);
+        var adaptedCtor = MemberResolver.ProjectUnionHostSignature(cms, inst);
         if (cms != null && (CallParams.DeclOf(cms) != null || adaptImported)) {
-            BoundExpr[] adapted = this._tc._overload._adaptArgs(cms, rawArgs, argc, env, sp);   // PR6b：sp = 调用点，供 caller 宏注入
+            BoundExpr[] adapted = this._tc._overload._adaptArgs(adaptedCtor, rawArgs, argc, env, sp);   // PR6b：sp = 调用点，供 caller 宏注入
             if (adapted != null) {
                 // `_adaptArgs` 只做命名实参重排 + 默认值填充，**不打包 params 尾参**。
                 // 等 arity 且尾参不是数组时它给回的是「一个元素」，这里补成尾包
                 // （方法路径由 `_withParamsExpansion` 做同一件事）。
-                adapted = this._packParamsTail(cms, adapted, sp, env);
+                adapted = this._packParamsTail(adaptedCtor, adapted, sp, env);
                 // fix-generic-ctor-args：**这条分支会提前 return**，下方那次补查走不到 ——
                 // 局部声明的 ctor（有 Decl）全走这里，恰恰是 `new Box<int>("x")` 的形状。
                 // ⚠️ rawArgs 传 null：`_adaptArgs` 做过命名实参重排，位置可能已与 rawArgs 不对应；
                 // 它只用于取 span，null 时回落 `args[i].Span`（仍指向实参本身）。
-                this._chkCtorSubstArgs(cms, adapted, null, adapted.Length, inst, env);
+                this._chkCtorSubstArgs(cms, adapted, null, adapted.Length, inst, env, adaptedCtor != cms);
                 return new BoundCtorArgs(ctorName, adapted);
             }
         }
@@ -437,7 +441,9 @@ public sealed class ConstructTyper {
         // 无可解析 Decl 的 ctor（imported / 无 Decl）→ 目标类型 null，target-typed 实参会报 E0437。
         while (i < argc) {
             Z42Type ptv = null;
-            if (cms != null && cms.Signature != null && i < cms.Signature.ParamCount) { ptv = cms.Signature.ParamTypes[i]; }
+            if (adaptedCtor != null && adaptedCtor.Signature != null && i < adaptedCtor.Signature.ParamCount) {
+                ptv = adaptedCtor.Signature.ParamTypes[i];
+            }
             args[i] = this._et.BindWithTarget(rawArgs[i], ptv, env);
             i = i + 1;
         }
@@ -446,7 +452,9 @@ public sealed class ConstructTyper {
         // 复用与调用路径**同一个** CheckArgTypes（而非逐位 CheckArg）——它统一处理 params 尾位
         // （`P(params int[] xs)` 接 `new P(1,2,3)`：形参是 int[]、实参是元素，逐位比会误报）
         // 与定长/越界位。cms==null（imported / 无 Decl，签名不可知）→ 自身 no-op。
-        if (cms != null) { this._tc._overload.CheckArgTypes(args, rawArgs, argc, cms.Signature, env); }
+        if (adaptedCtor != null) {
+            this._tc._overload.CheckArgTypes(args, rawArgs, argc, adaptedCtor.Signature, env);
+        }
         AsyncSemantics.CheckRefArgsAcrossAwait(this._tc, args, argc);
         // fix-generic-ctor-args：**泛型实例化的 ctor 要按代换后的型参再查一遍**。
         //
@@ -463,7 +471,7 @@ public sealed class ConstructTyper {
         // （那条注释在 `MemberResolver.z42:196-201`，别重踩）。
         // ⚠️ 用 `CheckSubstitutedArgs` 而非 `CheckArgTypes`：**只补查原签名含型参的那些位**——
         // 具体类型的位上面已经查过并报过，整条重查会同 span 同消息报两条。
-        this._chkCtorSubstArgs(cms, args, rawArgs, argc, inst, env);
+        this._chkCtorSubstArgs(cms, args, rawArgs, argc, inst, env, adaptedCtor != cms);
         // 🔴 `params` 尾包在这条路径上**从来没被打包过** —— callee 拿到的是 N 个裸实参而不是
         // 一个数组，运行期 `xs.Length` 读到 Null（实测 `new P(a, b)` 对 `P(params object[] xs)`
         // 直接 `VCall: expected object, got Null`）。方法路径一直有 `_withParamsExpansion`，

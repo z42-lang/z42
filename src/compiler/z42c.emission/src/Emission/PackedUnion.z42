@@ -222,10 +222,11 @@ internal static class PackedUnion {
         foreach (var name in methods.Keys()) {
             var method = methods.Get(name) as MethodSymbol;
             if (method == null || !PackedUnion.Contains(method.Signature)) { continue; }
-            bool specialize = !needsMetadata && owner == null && method.CanSpecializeUnionFunction();
+            bool specializeHost = needsMetadata && method.CanSpecializeUnionHostSignature(owner);
+            bool specialize = specializeHost || (!needsMetadata && owner == null && method.CanSpecializeUnionFunction());
             if (PackedUnion._exported(method.Visibility) || (method.TypeParamCount > 0 && !specialize)
                 || (method.Decl != null && Mod.Has(method.Decl.ModFlags, Mod.Extern))) { return true; }
-            if (needsMetadata) {
+            if (needsMetadata && !specializeHost) {
                 FieldSymbol field = PackedUnion._autoAccessorField(owner, method);
                 if (PackedUnion.IsDependentField(owner, field)) { continue; }
                 if (PackedUnion.FieldStorageName(owner, field) == "") { return true; }

@@ -224,6 +224,9 @@ public sealed class DeclBinder {
                     }
                     bool staticUnionMethod = DeclBinder._tracksStaticUnionMethod(symbols, ct, ms);
                     this._tc.StartUnionBody(staticUnionMethod || (trackUnionBody && mtpc == 0), !staticUnionMethod);
+                    if (trackUnionBody && ms.CanSpecializeUnionHostSignature(ct)) {
+                        this._tc.FoundOpenUnion = true;
+                    }
                     BoundStmt body = this._bindMethodBody(symbols, env, md);
                     // 实例 ctor：注入实例字段初始化器（`int x=1`）到体首（base 调用后、用户体前）。
                     // 此前完全未注入 → 字段停留类型默认值（got 0/null）。仅 ctor-exists 路径；
@@ -380,7 +383,7 @@ public sealed class DeclBinder {
             MethodSymbol method = symbols.FirstUnionDeclaration != null && md.TypeParams.Count > 0
                 ? symbols.GetFuncIn(this._tc._currentNs, md.RegKey) : null;
             this._tc.StartUnionBody(method != null && method.CanSpecializeUnionFunction());
-            if (this._tc.TrackOpenUnionBody && TypeChecker.HasOpenUnionSignature(method.Signature)) {
+            if (this._tc.TrackOpenUnionBody && UnionCaseSymbol.HasOpenSignature(method.Signature)) {
                 this._tc.FoundOpenUnion = true;
             }
             BoundStmt body = this._bindMethodBody(symbols, env, md);
@@ -656,7 +659,11 @@ public sealed class DeclBinder {
                 }
                 if (targetCls != null) {
                     Expr[] rawArgs = md.HasCtorInit ? md.BaseArgs : new Expr[0];
-                    BoundCtorArgs ca = this._tc._expr.BindCtorArgs(targetCls, rawArgs, argc, env, md.Span);
+                    Z42InstantiatedType instance = null;
+                    if (symbols.FirstUnionDeclaration != null && targetCls != curCls) {
+                        instance = curCls.BoundBaseInstance;
+                    }
+                    BoundCtorArgs ca = this._tc._expr.BindCtorArgs(targetCls, rawArgs, argc, env, md.Span, instance);
                     BoundExpr[] callArgs = new BoundExpr[ca.Args.Length + 1];
                     callArgs[0] = new BoundIdent("this", thisType, md.Span);
                     int ba = 0;

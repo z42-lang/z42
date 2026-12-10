@@ -13,6 +13,19 @@ public sealed class IrGenMemberEmitter {
     private SemanticModel _model;
     private IrGenSink _out;
 
+    private IrFunction _emitMethodBody(string name, MethodDecl method, BoundStmt body, bool instance,
+                                       Z42ClassType owner, ClassDecl declaration) {
+        Z42FuncType unionSignature = null;
+        if (this._g.SpecUnionHost != null) {
+            var symbol = owner.Methods.Get(method.RegKey) as MethodSymbol;
+            if (symbol != null && symbol.CanSpecializeUnionHostSignature(owner)) {
+                unionSignature = symbol.Signature;
+            }
+        }
+        return new FunctionEmitter(this._model.Symbols, this._g).EmitFunction(name, method, body, instance, !instance,
+            owner, declaration.TypeParams.Names, declaration.TypeParams.Count, null, unionSignature);
+    }
+
     public IrGenMemberEmitter(IrGen g, SemanticModel model, IrGenSink sink) { this._g = g; this._model = model; this._out = sink; }
 
     // 方法：GS3 重载键 Name$arity / unique 裸名；HasBody → 编译体；extern → builtin 桩；实例 abstract → signature-only 桩。
@@ -55,9 +68,7 @@ public sealed class IrGenMemberEmitter {
             if (bodyM.HasBody(key)) {
                 bool isStaticMethod = Mod.Has(md.ModFlags, Mod.Static);
                 bool isInstance = !isStaticMethod;   // 实例方法有 this；静态方法无
-                var fe = new FunctionEmitter(model.Symbols, g);
-                IrFunction irf = fe.EmitFunction(irName, md, bodyM.GetBody(key), isInstance, isStaticMethod,
-                                                 owner, c.TypeParams.Names, c.TypeParams.Count);
+                IrFunction irf = this._emitMethodBody(irName, md, bodyM.GetBody(key), isInstance, owner, c);
                 irf.Attrs = g._classDescB._attrRefs(rawMem); irf.AttrCount = irf.Attrs.Length;   // add-attribute-reflection
                 irf.ParamAttrs = g._classDescB._paramAttrRefs(md, isInstance); irf.ParamAttrsLen = irf.ParamAttrs.Length;
                 irf.Visibility = DeclFacts._visCode(md.ModFlags, 1);   // add-member-visibility（成员默认 private）

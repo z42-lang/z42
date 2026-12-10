@@ -108,6 +108,12 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
         TypedReg rv = null;
         if (hasV) {
             rv = this._fe._expr.Emit(ret.Value);
+            // A plain generic argument can still arrive boxed in a union-specialized member.
+            var erased = this._fe._ctx.SretErasedType;
+            if (erased != null) {
+                string identity = this._fe._expr._typeTestName(erased, erased.Name());
+                rv = this._fe._expr._emitCastWithLayout(rv, erased, identity);
+            }
             // Emit 对裸局部返回其活寄存器别名；有 finally 待跑时先物化到独立寄存器，
             // 否则 finally 若改到该局部会污染返回值。仅在 _finDepth>0 时插 Copy——无 finally
             // 路径字节不变（z42c 自身零 try/finally → 自举不动点不破）。

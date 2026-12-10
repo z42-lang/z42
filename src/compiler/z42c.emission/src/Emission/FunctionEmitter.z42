@@ -146,6 +146,9 @@ public sealed class FunctionEmitter {
             if (union != null || rsn != "") {
                 this._ctx.RetIsStruct = true;
                 this._ctx.RetStructSize = union != null ? union.Size : this._gen.Layouts.StructSize(rsn);
+                if (this._gen.SpecUnionHost != null && unionSignature != null && rt is Z42GenericParamType param) {
+                    this._ctx.SretErasedType = this._ctx.UnionTypeArgs.Map(param);
+                }
                 this._ctx.SretReg = new TypedReg(totalParams, IrType.Ref);   // sret reg = 末尾（totalParams）
                 this._ctx.RecordReg(totalParams, IrType.Ref);
                 regCount = totalParams + 1;   // sret 占额外 reg，但不计入 SIGS param count
