@@ -1,0 +1,7 @@
+using Std.IO;
+
+void Main() {
+    int count = 2;
+    count += 3;
+    Console.WriteLine(count);
+}

@@ -201,7 +201,6 @@ gdb --args ./artifacts/build/runtime/debug/z42vm <file.zbc>
 
 rust-analyzer + VS Code 的 `launch.json` 照常 `cargo run` / `cargo test`。
 
-z42 **源码级**的断点 / 单步（`z42d dbg`）目前是 scaffold，子命令都还是 planned；
-`z42d` 上真正能用的是 `symbolicate`。
+调 z42 源码时，用桌面 SDK 的 `z42d dbg --dap`。VS Code 的 z42 扩展启动该入口，可在程序包的源码行上设断点、单步和检查调用栈。实际的启动步骤见[开发环境](https://z42-lang.github.io/z42/learn/getting-started/tooling.html#在断点停下来)，适配器与运行时的装配见[编辑器集成](../toolchain/editor-integration.md#桌面调试)。
 
 看编译中间产物用 `z42c --dump-*`，见[开发环境与工具链自举 §5](dev-setup.md#5-z42c-的编译阶段转储)。

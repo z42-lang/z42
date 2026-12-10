@@ -1,7 +1,6 @@
 # 泛型约束（`where` 子句）
 
-> 本页是**泛型约束语义与校验范围的 SoT**（代码共享、运行期具化与跨 zpkg 元数据属实现细节，本参考页不展开）；
-> 方法级类型参数见 [泛型方法](generic-methods.md)。
+本页介绍 `where` 对泛型类型和调用的约束、违反约束时的诊断及当前限制。方法类型参数的写法见[泛型方法](generic-methods.md)。
 
 ## 语法
 
@@ -16,9 +15,7 @@ void Sort<T>(T[] xs) where T : IComparable { }                // 方法级
 
 ## 可用约束
 
-判定规则的**唯一真相源是运行期** [`validate_type_arg_constraint`](https://github.com/z42-lang/z42/blob/main/src/runtime/src/corelib/core/reflection/generics.rs)
-——它是 `MakeGenericType` 这条绕过编译期的反射入口的自我把关。编译期照抄同一套规则，
-两边不各判各的。
+下表列出编译器在类型引用和泛型调用中检查的约束。反射构造类型时，`Type.MakeGenericType` 也会检查运行时支持的约束。
 
 | 约束 | 语法 | 满足条件 | 编译期校验 |
 |------|------|---------|-----------|
@@ -129,22 +126,12 @@ string s = new string(cs); // ✗ E0426（提示改用 `String.FromChars(cs)`）
 
 | 时机 | 位置 | 报什么 |
 |------|------|--------|
-| 声明期 | 每个泛型类 / **接口**的 `where` 解析成约束集；**类成员方法与顶层自由函数的 `where` 也在此过一遍**（只发诊断，方法级不预登记符号表） | 未知型参 `E0401`、`class`/`struct` 互斥 `E0402`、未知约束名 `E0443`、func 约束并置 `E0423`、关联类型绑定名笔误 `E0453` —— 每条**只发一次**，与是否被实例化 / 被调用无关 |
-| 类型引用位（use-site） | 受约束的泛型类和接口实例化。包括局部变量、构造和转换表达式、字段、方法签名及继承列表，以及数组元素、函数签名或其他类型实参中的嵌套实例化 | 违反约束 `E0402`，Span 指向该类型引用处 |
+| 声明期 | 在声明所在作用域检查泛型类型、方法和自由函数的 `where` | 未知型参 `E0401`、`class` 与 `struct` 互斥 `E0402`、未知约束名 `E0443`、函数类型约束与其他约束并置 `E0423`、未知关联类型绑定名 `E0453`。即使声明从未被实例化或调用，声明错误也会报一次 |
+| 类型引用位 | 受约束的泛型类和接口实例化。包括局部变量、构造和转换表达式、字段、方法签名及继承列表，以及数组元素、函数签名或其他类型实参中的嵌套实例化 | 违反约束 `E0402`，指向该类型引用处 |
 | 方法调用点 | `obj.m<T>(...)` / `C.m<T>(...)`（显式写类型实参）**及 `m(...)`（推断成功时）**；顶层自由函数同样走这条 | 违反约束 `E0402`、**函数类型签名不符 `E0422`** |
 | 方法调用点（**细化类级型参**）| `list.Sort()` —— 方法的 `where` 约束的是**所属类**的型参（见下「方法级 `where` 细化类级型参」）；按**收者的**类型实参校验 | 违反约束 `E0402` |
 
-> 调用点只报**违反**（`E0402` / `E0422`）——那本来就是 per-call-site 的事实，同一个方法被调 3 次
-> 传 3 个不合格实参就该报 3 条。**声明级**诊断（约束名写错、并置非法等）全部在
-> 声明期，见「已知限制 4」。
-
-> **类型引用位的实现分两条 choke point**：体内位由绑定期的
-> `TypeChecker._chkTypeRef` 覆盖（access / 弃用 / 跨包重复诊断都挂在这，约束校验并入）；声明位由
-> `ConstraintChecker.CheckDeclTypeRefs` 覆盖——它必须放绑定期，因为声明位的收集期入口
-> `SymbolCollector._chkTypeRefT` 在 `CollectAll` 时跑、约束尚未 `Resolve`。
-> 两条入口共用 `ConstraintChecker.Check` 遍历解析后的复合类型，检查内层实例化并保留引用位置。
-
-诊断都携带真实 Span：约束声明错误指向 `where` 所在行，违反错误指向实例化 / 调用处。
+约束声明错误指向 `where` 子句。同一方法在多处调用时，每处不符合约束的调用各有一条诊断，指向该调用处。
 
 调用泛型方法时，可以从当前泛型函数的实参推断类型形参。两个声明可以使用不同的形参名。
 当调用把当前作用域的类型形参用作实参时，编译器用调用方的接口和基类约束检查被调用方法的接口要求。
@@ -157,11 +144,6 @@ string s = new string(cs); // ✗ E0426（提示改用 `String.FromChars(cs)`）
 则 `Pair<A, B>` 需要当前声明提供 `where B : A` 或等效的依赖链。缺少关系时在类型引用处报告 `E0402`。
 上界是具体类型时，编译器沿当前形参的约束和依赖链证明关系。例如 `Pair<Animal, T>` 可由 `where T : Dog` 证明，
 前提是 `Dog` 继承 `Animal`。受约束泛型接口的自身约束也在类型引用处检查。
-
-导入类型、泛型方法和自由函数的约束随包传播。名义约束和函数类型约束都按相同规则检查显式和推断的类型实参。
-实参违反名义约束时报告 `E0402`，函数类型签名不符时报告 `E0422`。
-
-方法对所属类型参的细化目前由本包编译器校验。
 
 ## 方法级 `where` 细化类级型参
 
@@ -183,38 +165,7 @@ List<Opaque> ys;  ys.Add(o);   // ✅ —— 类级无约束，构造与其余�
 
 ## 跨包约束是怎么传过来的
 
-类级约束由 zbc `TYPE` 型参记录携带，方法自己的类型形参约束由 `SIGS` 型参记录携带。
-`TsigReconcile` 从这两段重建导出签名。类级约束的链路如下。
-
-```
-源码 where 子句
-   │  ConstraintChecker.Resolve（包级 hoist，早于 per-file 并行段）
-   ▼
-SymbolTable.ClassConstraints          ← 键 = 类的 FQN（SymbolTable.ClassConstraintKey() / Fqn()）
-   │  ClassDescBuilder 直接复用这份分类（不从 AST 重推 → writer 与 checker 不会漂移）
-   ▼
-IrConstraintDesc[]  ──ZbcWriter──▶  zbc TYPE 段 bundle
-                                        flags u8：bit0 class / bit1 struct / bit2 base
-                                                  bit3 型参引用 / bit4 new() / bit5 enum
-                                                  bit6 函数签名 / bit7 关联类型绑定
-                                        载荷序：base → 型参引用 → 接口列表 → 函数签名 → 关联类型绑定
-   │  ConstraintCodec.Read（z42.package ZpkgWire.z42：三个读者共用）
-   ▼
-IrClassDesc.TypeParamConstraints ──TsigReconcile──▶ ExportedClassZ.TypeParamConstraints
-   │  ImportedSymbolLoader._constraintSetOf
-   ▼
-SymbolTable.ClassConstraints（导入侧 seed，local-wins）→ 与本包**同一个** _checkBundle
-```
-
-三点值得记住：
-
-- **bit0–bit6 的 wire 布局早已规约**，reader（Rust `type_reader.rs`，以及 z42 侧 `.zbc` / `.zpkg` /
-  `.zsym` 三个读者共用的 `ConstraintCodec.Read`）一直按完整布局消费。所以接通跨包**没有格式 bump**——
-  只是写端从「仅置 bit3」改成置全位。
-- **键是类的 FQN**：`ns.Name`，同短名多 arity 时带 `$N`（与 `Z42ClassType.Fqn()` 同形）。写入 / 查询 /
-  导入三处都按它取，否则 `Foo<T>` 与 `Foo<T,U>`、`A.Box<T>` 与 `B.Box<T>` 的约束会互相覆盖。
-- **local-wins 有守卫**：导入约束只在该 FQN 上登记的确实是导入类时才 seed，避免本地同 FQN 的类
-  （可能压根没有 `where`）被别的包的约束污染。
+导入的泛型类型、方法和自由函数携带已声明的名义约束和函数类型约束。消费方检查显式写出和推断得到的类型实参。实参不满足名义约束时报告 `E0402`，函数类型签名不符时报告 `E0422`。
 
 ## `Self` 类型（仅接口）
 
@@ -453,15 +404,14 @@ blob struct 走 **sret**（调用方传一个隐藏返回槽），而泛型体�
 
 ### 实现接口静态成员：四项校验（含跨包）
 
-无函数体的静态接口方法要求实现方提供 `public static` 方法。满足性校验会逐项比对。
-`MangleKey` 只比「名 + 形参」，所以 static 位与返回类型要另行比对：
+无函数体的静态接口方法要求实现方提供 `public static` 方法。来自依赖包的接口也适用下表。
 
 | 比对项 | 口径 | 不符 |
 |---|---|---|
-| 名 + 形参 | `MangleKey`（`String[]≡string[]`、`Int32≡int`、数组叶子 keyword 化） | 不算同一成员，继续找下一个重载 |
+| 名字与形参 | 比较方法名和形参类型，`String[]` 与 `string[]` 等价 | 继续查找匹配的重载 |
 | **static / instance** | 接口声明是 `static` 的，实现也必须是 `static`（反之亦然） | **E0412** |
 | **可见性** | 必须显式 `public` —— 类成员**无修饰默认 private**，`int M(){…}` 同样被拦 | **E0412** |
-| **返回类型** | `TypeKey` 归一相等，或**协变**（子类 / 实现该接口）。数值拓宽 `int→long` **不**放行 | **E0412** |
+| **返回类型** | 类型相同或满足协变。单凭 `int` 转 `long` 这样的数值拓宽无法匹配 | **E0412** |
 
 ```z42
 interface INum2 { static int MakeZero(); }
@@ -471,23 +421,7 @@ struct Bad  : INum2 { public int MakeZero() { return 0; } }                   //
 struct Priv : INum2 { static int MakeZero() { return 0; } }          // ❌ E0412：默认 private，必须写 public
 ```
 
-发射点：`InheritanceResolver.z42` 的 `_nearestBaseMethod`（static）/ `InheritanceResolver.IfaceChecks.z42` 的 `_checkAssocBindingsComplete`（可见性）
-/ `_checkOneIfaceAssoc`（返回类型）。
-
-**跨包同口径**。接口方法的 static 位随 **zbc 1.41** 的接口方法块 `is_static:u8` 过 wire，
-导入侧还原真值，因此**导入接口**与本包接口接受完全相同的四项校验。回归门：`src/compiler/z42c.pipeline/tests/fixtures/cross-zpkg/iface_static_impl_mismatch/`（负例 fixture，期望 build
-error 含 `is \`static\` in the interface and an instance method here`）。
-
-> 齐备性也校验：声明了接口
-> 就必须实现它的**每个**成员——缺成员编译期报 **E0412** `\`C\` implements \`I\` but does not define
-> member \`X\``。属性 `{ get; set; }` 的 `get_X`/`set_X`、索引器的 `get_Item`/`set_Item` 各是**独立契约**
-> （满足性键含成员名），缺任一半都报。[关联类型](#关联类型type-item)另走 E0453（必须绑齐）。
-> 本节上面讲的是「成员在、但**签名对不对**」那一层（static / 可见性 / 返回类型）；「成员**在不在**」由
-> E0412 缺成员分支兜。
->
-> 跨包也覆盖：接口的属性 / 索引器访问器（get_X/set_X/get_Item/
-> set_Item）作为普通方法进 TYPE record 过 wire，导入侧 `ImportedSymbolLoader` 恢复进 `it.Methods`——**无需
-> 格式 bump**（走既有通用方法块）。跨包接口属性/索引器的满足性与经接口读写与本包同口径。
+缺少必需的接口成员也报 `E0412`。属性和索引器的 getter、setter 分别检查。实现方缺少[关联类型](#关联类型type-item)绑定时报告 `E0453`。
 
 ## 关联类型（`type Item;`）
 
@@ -520,6 +454,7 @@ new Use<StrBag>()   // ❌ E0453：binds `Item` to `string`, but `int` is requir
 - **绑定显式声明，不推断**：`type Item = int;`，而不是从方法签名反推。推断需要跨成员的统一算法
   （且要处理 F-bounded 递归），代价与收益不成比例。
 - 全部相关诊断都是 **`E0453`**。
+- 跨包引用也检查关联类型绑定。绑定名须由接口声明，实现方须提供绑定，绑定类型须满足使用点上的约束。
 
 ### 语法边界（两处刻意的取舍）
 
@@ -584,30 +519,7 @@ Run(g, 3);   // E0422: … parameter 1 is `String`, the constraint requires it t
 | **推断失败的调用点完全不校验** | `R Apply<T,R>(T f, int x) where T : Func<int,R>` 的 `R` 不出现在任何形参位 ⇒ `TypeArgInference` 边界 ①（任一型参未绑定即整体失败）⇒ `CheckMethod` 根本不跑 |
 | **实参是 lambda / target-typed `new`** | 延迟位类型是 Unknown ⇒ 推断跳过 ⇒ 同上 |
 
-### 3. 方法级 `where` 的声明级诊断
-
-**声明级**诊断（`E0401` 未知型参 / `E0443` 未知约束名 / `E0402` class·struct 互斥 / `E0423` func 约束并置 /
-`E0453` 关联类型绑定名笔误）一律在**声明期**（Pass 0.5 `Resolve`）发出，且只发一次：类级、方法级（无论被调用几次，
-包括从不被调用的泛型方法）；`where U : IFoo`（U 不是该方法的型参）报 `E0401`（与类级同款）。
-
-- 两条路（单文件 / 包并行）各有且只有一个 `Resolve`。
-- `Resolve` 除了走 `ClassDecl` 的 where，还走**类成员方法**与**顶层自由函数**
-  （`MethodDecl.IsFree`）的 where，只为发诊断、bundle 丢弃；`CheckMethod` 照旧在调用点即席建 bundle，
-  但**不报**声明级诊断（`_fillBundle(..., report: false)`）。
-- **不缓存声明期算出的 bundle**：方法级约束没有一把稳定的键（同名同 arity 的重载各有各的 where），
-  造一张键不可靠的缓存表比即席重建（约束项个位数）危险得多。拆的是「报诊断」与「建 bundle」，不是加缓存。
-
-> **违反约束**（`E0402` 实参不满足 / `E0422` 函数签名不符）**仍然每个调用点各报一条**——那本来就是
-> per-call-site 的事实。
-
-### 4. 关联类型：同包 + 跨包均已实现（zbc 1.42）
-
-同包（见上「关联类型」一节）与**跨包**都已完整校验。跨包由三份数据经 wire 承载打通：
-① 接口关联类型名单（`type Item;`）+ ② 类侧绑定（`type Item = int;`）→ zbc TYPE 记录尾部**统一 assoc 块**
-（接口写 `(Item,"")`、类写 `(Item,int)`）；③ 约束绑定（`where T:IEnum<Item=int>`）→ 约束 bundle **bit7**。
-`TsigReconcile`/`ImportedSymbolLoader` 恢复这三份数据后，跨包
-导入类/接口与同包一样接受完整校验（约束声明处绑定名合法性、使用点绑定匹配、实现方补齐强制都不对导入侧特判）：绑定名不是该接口的关联类型 / 未绑定 / 绑定类型与要求不符，均报 E0453。
-关联类型是纯编译期概念，runtime 只消费这两处新载荷保游标对齐（`validate_type_arg_constraint` 无关联类型分支）。
+### 3. 关联类型绑定中的型参
 
 嵌套约束（`where T : IIterator<Item = U>, U : IDisplay` 里 `U` 再被约束）仍未实现。
 

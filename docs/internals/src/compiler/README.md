@@ -48,6 +48,7 @@ z42c —— **用 z42 自己写的编译器**，把 `.z42` 源码编成 `.zpkg`�
 | [Attribute 的编译期管线](attribute-pipeline.md) | `[X]` 怎么变成运行期可读回的实例 |
 | [泛型的实现](generics.md) | 代码共享策略、约束、reified 类型 |
 | [泛型类型实参推断](generic-inference.md) | 调用点怎么推出 `T` |
+| [泛型约束的解析与校验](constraint-checking.md) | 声明期解析、使用点检查和跨包约束 |
 | [编译器语义指纹](compiler-fingerprint.md) | 增量缓存的失效判据 |
 | [语法开关与解析规则表](syntax-customization.md) | 已实现的项目开关、解析规则表，以及后续自定义语法设计 |
 | [元编程 / 宏](metaprogramming.md) | 📋 设计已定 / 未实施 |
