@@ -24,12 +24,17 @@ pub(crate) fn reserve_debug_stdio() -> io::Result<(File, File)> {
 
 #[cfg(windows)]
 pub(crate) fn reserve_debug_stdio() -> io::Result<(File, File)> {
-    use std::ffi::c_void;
+    use std::ffi::{c_char, c_void};
     use std::os::windows::io::{AsHandle, AsRawHandle, IntoRawHandle};
 
     #[link(name = "kernel32")]
     extern "system" {
         fn SetStdHandle(which: u32, handle: *mut c_void) -> i32;
+    }
+    extern "C" {
+        fn _open(path: *const c_char, flags: i32, ...) -> i32;
+        fn _dup2(source: i32, target: i32) -> i32;
+        fn _close(fd: i32) -> i32;
     }
 
     io::stdout().flush()?;
@@ -37,6 +42,19 @@ pub(crate) fn reserve_debug_stdio() -> io::Result<(File, File)> {
     let output = File::from(io::stdout().as_handle().try_clone_to_owned()?);
     let null = File::open("NUL")?;
     let error = io::stderr().as_handle().try_clone_to_owned()?;
+    // C stdio may have cached descriptors before SetStdHandle. Redirect those
+    // as well so native libraries cannot write into the protocol pipe.
+    let null_fd = unsafe { _open(c"NUL".as_ptr(), 0) };
+    if null_fd < 0 {
+        return Err(io::Error::other("cannot open NUL for native stdin"));
+    }
+    let input_redirected = unsafe { _dup2(null_fd, 0) } == 0;
+    if null_fd != 0 {
+        unsafe { _close(null_fd) };
+    }
+    if !input_redirected || unsafe { _dup2(2, 1) } != 0 {
+        return Err(io::Error::other("cannot redirect native debuggee I/O"));
+    }
     for (which, handle) in [
         (-10i32 as u32, null.as_raw_handle()),
         (-11i32 as u32, error.as_raw_handle()),

@@ -13,6 +13,7 @@
 | C 嵌入 | [`z42_host.h`](../../include/z42_host.h) 声明会话、句柄、回调与状态码。宿主统一包含 [`z42.h`](../../include/z42.h) |
 | 从 Rust 调用宿主 C 接口 | 函数、句柄和签名类型从 `z42::host` 导入，包括 `Z42WriteSink`、`Z42HostStatus` 和 `Z42Error` |
 | 直接加载并持有程序 | `host::{LoadOptions, LoadedProgram, execution_available}`。程序实现见 [`vm/program.rs`](../vm/program.rs) |
+| 桌面源码调试 | `desktop_debug` 负责专用调试子进程的 DAP 会话、停点和程序输出 |
 | 文件读取 | `host::{FileResolver, FileKind}`。loader 请求文件名与类型，C 入口适配 writer 与线程局部错误 |
 | 崩溃报告和 profiler | `host::signal::install`。profiler 的准备、查询和快照函数由 [diagnostics](../diagnostics/README.md) 提供，经宿主根导出 |
 
@@ -46,6 +47,7 @@
 
 - [嵌入 C ABI 契约](../../../../docs/reference/src/embedding/c-abi.md)
 - [嵌入宿主实现](../../../../docs/internals/src/runtime/embedding.md)
+- [桌面编辑器调试](../../../../docs/internals/src/toolchain/editor-integration.md#桌面调试)
 - [运行时模块边界](../../../../docs/internals/src/runtime/module-boundaries.md)
 
 ## 核心文件
