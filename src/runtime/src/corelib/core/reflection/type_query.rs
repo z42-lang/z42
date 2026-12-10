@@ -27,11 +27,6 @@ pub(crate) fn member_declaring_type(ctx: &VmContext, this: &Value) -> Value {
     td.map_or(Value::Null, wrap)
 }
 
-/// The element Type captured when this array Type was built.
-pub(crate) fn type_element(ty: &Value) -> Value {
-    read_obj_slot(ty, "__elementType")
-}
-
 // ── Base type & generic arguments ───────────────────────────────────────────
 
 /// `__type_base(typeObj) -> Type | null` — base class Type, including `Std.Array`
@@ -432,9 +427,6 @@ pub(crate) fn type_visibility(ty: &Value) -> i64 {
 pub(crate) mod typed {
     use super::*;
 
-    #[builtin(name = "__type_full_name")]
-    pub(crate) fn full_name(ty: &Value) -> Value { type_full_name(ty) }
-
     #[builtin(name = "__type_get_method", reenters)]
     pub(crate) fn get_method(
         ctx: &VmContext, ty: &Value, name: &crate::object::Str, parameters: &Value,
@@ -444,9 +436,6 @@ pub(crate) mod typed {
 
     #[builtin(name = "__memberinfo_declaring_type", this = "__declaringTypeOf", reenters)]
     pub(crate) fn member_declaring_type_of(ctx: &VmContext, this: &Value) -> Value { member_declaring_type(ctx, this) }
-
-    #[builtin(name = "__type_element", reenters)]
-    pub(crate) fn element(ty: &Value) -> Value { type_element(ty) }
 
     #[builtin(name = "__type_base", reenters)]
     pub(crate) fn base(ctx: &VmContext, ty: &Value) -> Value { type_base(ctx, ty) }

@@ -16,8 +16,8 @@ public sealed class Type : MemberInfo, IEquatable {
 
     /// VM 写入：`typeof(int[])`、数组字段/参数类型、`arr.GetType()` 为 true。
     public bool IsArray;
-    // VM 在数组 Type 创建时写入已解析的元素投影。
-    private Type? __elementType;
+    // VM 在数组 Type 创建时写入元素投影，其余类型保留 null 初值。
+    private Type __elementType;
 
     /// VM 写入：定义该类型的 assembly 的 AssemblyId（0 = root）。内部（`__` 前缀），非用户读取。
     public long __asmId;
@@ -37,12 +37,10 @@ public sealed class Type : MemberInfo, IEquatable {
     ///
     /// 例如 `typeof(int[]).GetElementType()` 返回 `typeof(int)`。
     /// 非数组或没有元素标签的数组返回 null。
-    [Native("__type_element")]
-    public extern Type GetElementType();
+    public Type GetElementType() { return this.__elementType; }
 
     /// 含命名空间的全限定名，如 `"geometry.Circle"`。
-    [Native("__type_full_name")]
-    public extern string FullName { get; }
+    public string FullName { get { return this.__fullName; } }
 
     /// IEquatable 的 Self 签名沿用 MemberInfo 的相等语义。
     public bool Equals(Type other) { return MemberInfo.SameHandle(this, other); }
