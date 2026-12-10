@@ -113,16 +113,17 @@ public partial class Command {
     /// 挂一个强类型 option，返回句柄（调用处写明类型实参：`AddOption<int>("jobs", 1, description: "…")`）。
     public CliOption<T> AddOption<T>(string name, T defaultValue, string description = "", string shortName = "",
                                      string[] alias = null, string[] choices = null,
-                                     bool global = false, bool required = false) {
-        Option o = new Option(name, typeof(T), defaultValue, description, shortName, alias, choices, global, required);
+                                     bool global = false, bool required = false, string valueName = "") {
+        Option o = new Option(name, typeof(T), defaultValue, description, shortName, alias, choices,
+            global, required, valueName);
         this.AddOption(o);
         return new CliOption<T>(o);
     }
 
     /// 挂一个强类型位置参数，返回句柄（调用处写明类型实参）。
     public CliArgument<T> AddArgument<T>(string name, T defaultValue, string description = "", string[] choices = null,
-                                         bool required = false, bool passthrough = false) {
-        Argument a = new Argument(name, typeof(T), defaultValue, description, choices, required, passthrough);
+                                         bool required = false, bool passthrough = false, string valueName = "") {
+        Argument a = new Argument(name, typeof(T), defaultValue, description, choices, required, passthrough, valueName);
         this.AddArgument(a);
         return new CliArgument<T>(a);
     }

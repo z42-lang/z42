@@ -19,6 +19,8 @@ public class Argument {
     ///
     /// `{name}` 显示位置参数名。默认值、候选值与转义规则见 `Option.Description`。
     public string Description;
+    /// 帮助中的取值标签。空串沿用位置参数名。
+    public string ValueName;
     /// 允许的取值；null = 不限（enum 自动注入）。数组逐项检查。
     public string[] Choices;
     /// 必填参数排在可选参数之前；必填尾参至少接收一个值。
@@ -34,7 +36,8 @@ public class Argument {
     ///
     /// 例：`new Argument("target", typeof(string), description: "app", required: true)`。
     public Argument(string name, Type valueType, object defaultValue = null, string description = "",
-                    string[] choices = null, bool required = false, bool passthrough = false) {
+                    string[] choices = null, bool required = false, bool passthrough = false,
+                    string valueName = "") {
         this.Name = name;
         this.ValueType = valueType;
         this.Kind = _ParamType.KindOf(valueType, "argument <" + name + ">");
@@ -46,6 +49,7 @@ public class Argument {
         }
         this.DefaultValue = defaultValue != null ? defaultValue : _ParamType.TypeDefault(this.Kind, valueType);
         this.Description = description;
+        this.ValueName = valueName;
         this.Choices = choices;
         this.Required = required;
         this.Passthrough = passthrough;
