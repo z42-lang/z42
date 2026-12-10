@@ -56,22 +56,26 @@ public sealed class DependencyEditFixture {
     }
 }
 
-void exercise(int files) {
+void exercise(Bencher b, int files) {
     DependencyEditFixture fixture = new DependencyEditFixture(files);
     try {
         fixture.EditAndBuild();
         string expected = fixture.Hash();
-        var b = new Bencher(2, 8);
         b.iter(() => { fixture.EditAndBuild(); });
         if (fixture.Hash() != expected) { throw new Exception("body edit changed consumer products"); }
-        b.printSummary("dependency_body_edit_" + files.ToString());
     } finally { Directory.Delete(fixture.Root, true); }
 }
 
 [Benchmark]
-void bench_dependency_body_edit_8_files() { exercise(8); }
+void bench_dependency_body_edit_8_files(Bencher b) { exercise(b, 8); }
 
 [Benchmark]
-void bench_dependency_body_edit_1_file() { exercise(1); }
+void bench_dependency_body_edit_1_file(Bencher b) { exercise(b, 1); }
 
-void Main() { bench_dependency_body_edit_8_files(); bench_dependency_body_edit_1_file(); }
+void Main() {
+    var b = Bencher.fixed(2, 8);
+    bench_dependency_body_edit_8_files(b);
+    b.printSummary("dependency_body_edit_8");
+    bench_dependency_body_edit_1_file(b);
+    b.printSummary("dependency_body_edit_1");
+}

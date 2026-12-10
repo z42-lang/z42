@@ -4,25 +4,31 @@ using Std.Harness;
 using Z42.Package;
 using CachedReadFixture;
 
-void exercise(int files, int jobs, string label) {
+void exercise(Bencher b, int files, int jobs) {
     ParallelConfig.SetJobs(1); string root = File.CreateTempDir("cached-read-fixture");
     try {
         CacheFixture f = new CacheFixture(root, files);
         ParallelConfig.SetJobs(jobs); f.Check(f.Read());
-        var b = new Bencher(2, 8);
         b.iter(() => { var result = f.Read(); if (!result.Plan.AllCached) { throw new Exception("lost cache hit"); } });
-        f.Check(f.Read()); b.printSummary(label);
+        f.Check(f.Read());
     } finally { ParallelConfig.SetJobs(1); Directory.Delete(root, true); }
 }
 [Benchmark]
-void bench_cached_ir_restore_8_jobs_1() { exercise(8, 1, "cached_ir_restore_8_jobs_1"); }
+void bench_cached_ir_restore_8_jobs_1(Bencher b) { exercise(b, 8, 1); }
 [Benchmark]
-void bench_cached_ir_restore_8_jobs_4() { exercise(8, 4, "cached_ir_restore_8_jobs_4"); }
+void bench_cached_ir_restore_8_jobs_4(Bencher b) { exercise(b, 8, 4); }
 [Benchmark]
-void bench_cached_ir_restore_64_jobs_1() { exercise(64, 1, "cached_ir_restore_64_jobs_1"); }
+void bench_cached_ir_restore_64_jobs_1(Bencher b) { exercise(b, 64, 1); }
 [Benchmark]
-void bench_cached_ir_restore_64_jobs_4() { exercise(64, 4, "cached_ir_restore_64_jobs_4"); }
+void bench_cached_ir_restore_64_jobs_4(Bencher b) { exercise(b, 64, 4); }
 void Main() {
-    bench_cached_ir_restore_8_jobs_1(); bench_cached_ir_restore_8_jobs_4();
-    bench_cached_ir_restore_64_jobs_1(); bench_cached_ir_restore_64_jobs_4();
+    var b = Bencher.fixed(2, 8);
+    bench_cached_ir_restore_8_jobs_1(b);
+    b.printSummary("cached_ir_restore_8_jobs_1");
+    bench_cached_ir_restore_8_jobs_4(b);
+    b.printSummary("cached_ir_restore_8_jobs_4");
+    bench_cached_ir_restore_64_jobs_1(b);
+    b.printSummary("cached_ir_restore_64_jobs_1");
+    bench_cached_ir_restore_64_jobs_4(b);
+    b.printSummary("cached_ir_restore_64_jobs_4");
 }
