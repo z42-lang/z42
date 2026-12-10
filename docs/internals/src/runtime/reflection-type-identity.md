@@ -153,7 +153,7 @@ index 对齐，构建时从 `Function.is_static` 采）。`merge_with_base` 跳�
 `typeof(int[]).FullName` 是 `Std.Int32[]`（不是丢掉元素类型的 `Std.Array`），与 C# 一致（元素 FQN + `[]`）。
 
 **机制**（`corelib::reflection::make_type_from_name` 的 `[]` 臂）：数组名以 `[]` 结尾时，
-**递归解析元素 Type**（`make_type_from_name(elem)`），读其 `__name` / `__fullName`，拼成
+**递归解析元素 Type**（`make_type_from_name(elem)`），读其 `Name` / `__fullName`，拼成
 `{elemName}[]` / `{elemFullName}[]`：
 
 - `int[]` → 元素 `int` 解析到 `Std.Int32` 真句柄（含 `int→Std.Int32`）→ `Int32[]` /
@@ -161,8 +161,8 @@ index 对齐，构建时从 `Function.is_static` 采）。`merge_with_base` 跳�
 - `int[][]` → 元素 `int[]` 再递归 → `Int32[][]` / `Std.Int32[][]`（任意深度）。
 - 用户类 `Box[]` → `Test.Box[]`。
 - **空元素标签**（少数无元素信息的数组）保留合成名 `Std.Array`。
-- 数组 Type 的内部引用槽保留生成名称所用的元素 Type。`GetElementType()` 返回这个投影，后续加载仅影响
-  新创建的数组 Type。
+- 数组 Type 的内部引用槽保留生成名称所用的元素 Type。`GetElementType()` 在脚本层读取该槽。
+  `FullName` 同样直接读取投影的名称字段。
 
 `typeof(T[])` 与运行期 `arr.GetType()` 走**同一** `make_type_from_name`（后者经
 `builtin_obj_get_type` 用数组值的 `element_type`）→ 两路名字一致。
