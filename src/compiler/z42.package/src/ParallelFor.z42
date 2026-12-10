@@ -4,8 +4,8 @@
 // （Std.Threading.Thread，共享 GC 堆 + static；per-thread 执行栈）并发。
 //
 // 设计要点：
-//   · 静态连续分块 —— worker w 处理 [w*n/jobs, (w+1)*n/jobs)。分发零同步（索引区间
-//     预算好），只靠 Thread.Start/Join。任务大致均匀时负载均衡够用。
+//   · 动态领取 —— 调用线程也当 worker（只额外起 jobs-1 个线程），各 worker 从共享计数器
+//     按小颗粒（n/(8·jobs)）领取索引段；任务耗时不均时不会被最长的静态块拖尾。
 //   · 确定性 —— body.Run(i) 只写自己的输出槽 out[i]，完成顺序与结果无关；故并行产物
 //     与串行逐字节一致（自举不动点前提）。
 //   · jobs<=1 → 串行内联，不起线程（逃生舱：格式-bump 窗口 / 确定性审计 / 调试）。
@@ -52,9 +52,11 @@ public static class ParallelConfig {
 }
 
 public static class ParallelFor {
-    // 跑 body.Run(i) for i in [0,n)，jobs 线程静态分块。jobs<=1 串行内联。
-    // worker 内抛的异常经 Join 变 ThreadException；Join 全部后把首个异常重抛（不吞、
-    // 不泄漏未 join 的线程）。
+    // 跑 body.Run(i) for i in [0,n)。jobs<=1 串行内联；否则调用线程自己也当 worker，只额外起
+    // w-1 个线程，各 worker 从共享计数器动态领取一小段索引（任务耗时不均时不会被最长的静态块拖尾）。
+    // body.Run(i) 只写自己的槽，领取顺序不影响结果。
+    // 异常：任何 worker（含调用线程）抛出的首个异常，在所有已启动线程 Join 之后重抛——不吞、不泄漏线程；
+    // 线程启动本身失败时，已启动的线程同样先 Join 再抛。
     public static void Run(int n, int jobs, IParallelTask body) {
         if (n <= 0) { return; }
         int w = jobs;
@@ -64,39 +66,57 @@ public static class ParallelFor {
             while (si < n) { body.Run(si); si = si + 1; }
             return;
         }
-        Thread[] ts = new Thread[w];
-        int k = 0;
-        while (k < w) {
-            // 均衡边界：[k*n/w, (k+1)*n/w)（long 中间量防溢出）。
-            int start = (int)(((long)k * (long)n) / (long)w);
-            int end = (int)(((long)(k + 1) * (long)n) / (long)w);
-            ts[k] = ParallelFor._spawnChunk(body, start, end);
-            k = k + 1;
+        int grain = n / (w * 8);
+        if (grain < 1) { grain = 1; }
+        Mutex<int> next = new Mutex<int>(0);
+        Thread[] ts = new Thread[w - 1];
+        int started = 0;
+        Exception firstErr = null;
+        try {
+            while (started < w - 1) {
+                ts[started] = ParallelFor._spawnWorker(body, next, n, grain);
+                started = started + 1;
+            }
+        } catch (Exception spawnErr) {
+            firstErr = spawnErr;
         }
-        // Join 全部；聚合首个 worker 异常，join 完再重抛（保证不泄漏线程）。
-        ThreadException firstErr = null;
+        if (firstErr == null) {
+            try {
+                ParallelFor._drain(body, next, n, grain);
+            } catch (Exception selfErr) {
+                firstErr = selfErr;
+            }
+        }
+        // Join 全部已启动线程；聚合首个异常，join 完再重抛（保证不泄漏线程）。
         int j = 0;
-        while (j < w) {
+        while (j < started) {
             try {
                 ts[j].Join();
-            } catch (ThreadException e) {
-                if (firstErr == null) { firstErr = e; }
+            } catch (Exception joinErr) {
+                if (firstErr == null) { firstErr = joinErr; }
             }
             j = j + 1;
         }
         if (firstErr != null) { throw firstErr; }
     }
 
-    // 每 chunk 独立参数绑定：z42 局部变量非块作用域 shadow（compiler-z42c.md）——循环体里
-    // 声明的 start/end 会被下一轮复用，闭包会全部捕获到最后一轮的值。故必须经方法参数
-    // （每次调用是新的栈槽）让闭包捕获正确的 [start,end)。
-    private static Thread _spawnChunk(IParallelTask body, int start, int end) {
-        return Thread.Start(() => {
-            int i = start;
-            while (i < end) {
-                body.Run(i);
-                i = i + 1;
+    // 领取 [s, s+grain) 并执行，直到耗尽。
+    private static void _drain(IParallelTask body, Mutex<int> next, int n, int grain) {
+        bool more = true;
+        while (more) {
+            int s = next.Update<int>((int c) => (c + grain, c));
+            if (s >= n) { more = false; }
+            else {
+                int e = s + grain;
+                if (e > n) { e = n; }
+                int i = s;
+                while (i < e) { body.Run(i); i = i + 1; }
             }
-        });
+        }
+    }
+
+    // 闭包经方法参数捕获（z42 局部变量非块作用域，见 compiler-z42c.md）。
+    private static Thread _spawnWorker(IParallelTask body, Mutex<int> next, int n, int grain) {
+        return Thread.Start(() => { ParallelFor._drain(body, next, n, grain); });
     }
 }
