@@ -101,10 +101,11 @@ void test_bit2_and_bit3_together_keep_read_order() {
     ByteWriter b = new ByteWriter();
     b.WriteU8(0x0C);  // bit2 | bit3
     b.WriteU32(2);    // base → "Base"
-    b.WriteU32(1);    // tpRef → "T"
+    b.WriteU8(1); b.WriteU32(1);   // tpRef → ["T"]
     b.WriteU8(0);     // 无接口
     IrClassDesc cd = _readOne(b);
-    Assert.Equal("T", cd.TypeParamConstraints[0].TypeParamConstraint);
+    Assert.Equal(1, cd.TypeParamConstraints[0].TypeParamRefs.Length);
+    Assert.Equal("T", cd.TypeParamConstraints[0].TypeParamRefs[0]);
     Assert.Equal(0, cd.TypeParamConstraints[0].InterfaceCount);
 }
 

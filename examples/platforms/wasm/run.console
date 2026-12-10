@@ -1,0 +1,13 @@
+$ z42 run
+Hello from the browser!
+$ z42 build --release --quiet
+$ z42 export --rid browser-wasm --no-build --output web
+z42 export wasm → web
+...
+$ ls web
+app.zpkg
+index.html
+index.js
+libs/
+$ ls web/libs
+files.json

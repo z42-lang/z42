@@ -1,0 +1,10 @@
+[project]
+name = "z42.distribution"
+version = "0.1.0"
+kind = "lib"
+
+[sources]
+include = ["src/*.z42"]
+
+[build]
+output_dir = "../../../artifacts/build/toolchain/distribution"

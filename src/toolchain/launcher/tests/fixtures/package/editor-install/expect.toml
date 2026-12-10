@@ -1,0 +1,15 @@
+desc = "按发行索引下载并更新 VS Code 扩展，校验失败保留已安装版本"
+tags = ["launcher"]
+
+[[step]]
+tool = "exec"
+target = "{sdk}/bin/z42d{exe}"
+args = ["install", "unknown-editor"]
+exit = 2
+stderr_contains = ["unknown target"]
+
+[[step]]
+args = ["run", "client.z42", "--", "{sdk}", "{sdk}/bin/z42d{exe}", "{case}/home"]
+env = { Z42_CACHE_DIR = "{case}/cache" }
+exit = 0
+stdout_contains = ["editor install passed"]

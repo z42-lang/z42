@@ -1,4 +1,4 @@
-# 枚举与模式匹配
+# 枚举、具名联合与模式匹配
 
 前面四章讲的都是**怎么造**类型。这一章讲怎么**用**它们——当一个值可能是几种情形之一时，
 怎么把「是哪一种」和「里面装了什么」一次问清楚。
@@ -49,7 +49,7 @@
 两者用的是**同一套模式**，下面讲的每种写法在两边都能用。表达式形态更常用：它逼着你为每种
 情形给出一个值，读起来也更像「这个值映射到那个值」。
 
-## 🔴 穷尽性：编译期给警告，运行期给异常
+## 枚举的穷尽性检查
 
 漏掉一种情形，编译器会警告：
 
@@ -206,12 +206,37 @@
 > 当前类的字段，字段一个都不会动（编译器会警告）。给字段赋值就老老实实写
 > `this.A = a;`。
 
+## 具名联合：给分支带上自己的数据
+
+枚举可以用来描述「读完」和「读到了数据」，但还要另外保存读到的字节数。用具名联合（`union`）可以把字节数放进有数据的分支，而结束分支只保留一个名字。
+
+```z42
+// examples/types/patterns/union/union.z42
+{{#include ../../../../examples/types/patterns/union/union.z42}}
+```
+
+```console
+{{#include ../../../../examples/types/patterns/union/run.console:run}}
+```
+
+`ReadResult.Bytes(n)` 会匹配带载荷的分支，并把字节数绑定给 `n`。对具名联合，`switch` 语句和表达式都必须覆盖所有分支。下面只写 `End`，编译器会指出缺少 `Bytes`。
+
+```z42
+// examples/types/patterns/union/missing.z42
+{{#include ../../../../examples/types/patterns/union/missing.z42}}
+```
+
+```console
+{{#include ../../../../examples/types/patterns/union/run.console:missing}}
+```
+
+构造和传值规则见[具名联合](https://z42-lang.github.io/z42/reference/language/unions.html)。
+
 ## 小结
 
 - `enum` 把「几种情形」写成一个类型；它是**独立类型**，不和整数隐式互换。
 - `switch` 有语句和**表达式**两副面孔，共用同一套模式；表达式形态更常用。
-- 🔴 **穷尽性在编译期只是警告**（而且只覆盖封闭域），漏掉的情形在**运行期抛
-  `SwitchExpressionException`**——自己补齐，或者加 `_ =>` 兜底。`switch` 语句不抛。
+- 枚举示例漏掉分支时报告 `W0700`，运行时表达式落空会抛 `SwitchExpressionException`。具名联合漏掉分支或载荷取值时报编译错误 `E0510`。
 - 模式能做的事：常量、类型、**按位置拆 record**、**按字段名拆**、嵌套、守卫 `if`。
 - 组合子：范围 `..=`、关系 `>`、或 `|`（可带绑定，多变体同处理）、`名字 @ 模式`。
 - 用模式的四个地方：`switch` 语句、`switch` 表达式、`is` 表达式、**解构声明**。

@@ -43,7 +43,7 @@ public static class MethodTypeArgSubst {
             return MethodTypeArgSubst.ForExplicitTypeArgs(method, call, env);
         }
         if (env.Symbols.FirstUnionDeclaration == null || !method.CanSpecializeUnionFunction()
-            || !TypeChecker.HasOpenUnionSignature(method.Signature)) {
+            || !UnionCaseSymbol.HasOpenSignature(method.Signature)) {
             return method;
         }
         // The union signature uses the inferred layout for argument checking as well as emission.

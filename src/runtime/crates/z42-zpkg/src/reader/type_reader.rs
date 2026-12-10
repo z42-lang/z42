@@ -307,9 +307,6 @@ pub(super) fn read_type(sec: &[u8], pool: &[impl AsRef<str>]) -> Result<Vec<Clas
     Ok(classes)
 }
 
-/// Decode one constraint bundle. Mirrors ZbcWriter.WriteConstraintBundle (v0.6).
-/// Layout: `flags: u8, [if bit2] base_class_idx: u32, [if bit3] type_param_constraint_idx: u32,
-///          interface_count: u8, iface_idx[]: u32`.
 /// add-field-attribute-reflection (zbc 1.14): read a per-field attr-ref block
 /// (u16 count + (type-name, factory) str-idx pairs).
 pub(super) fn read_attr_refs(
@@ -329,6 +326,7 @@ pub(super) fn read_attr_refs(
     Ok(refs.into_boxed_slice())
 }
 
+/// Decode the constraint layout shared by TYPE and SIGS.
 pub(super) fn read_constraint_bundle(c: &mut Cursor, pool: &[impl AsRef<str>]) -> Result<ConstraintBundle> {
     let flags = c.read_u8()?;
     let requires_class       = (flags & 0x01) != 0;
@@ -342,10 +340,12 @@ pub(super) fn read_constraint_bundle(c: &mut Cursor, pool: &[impl AsRef<str>]) -
         let idx = c.read_u32()?;
         Some(c.pool_str(pool, idx)?.to_owned())
     } else { None };
-    let type_param_constraint = if has_type_param {
+    let ref_count = if has_type_param { c.read_u8()? as usize } else { 0 };
+    let mut type_param_refs = Vec::with_capacity(ref_count);
+    for _ in 0..ref_count {
         let idx = c.read_u32()?;
-        Some(c.pool_str(pool, idx)?.to_owned())
-    } else { None };
+        type_param_refs.push(c.pool_str(pool, idx)?.to_owned());
+    }
     let iface_count = c.read_u8()? as usize;
     let mut interfaces = Vec::with_capacity(iface_count);
     for _ in 0..iface_count {
@@ -371,7 +371,7 @@ pub(super) fn read_constraint_bundle(c: &mut Cursor, pool: &[impl AsRef<str>]) -
         for _ in 0..assoc_count { c.read_u32()?; c.read_u32()?; }
     }
     Ok(ConstraintBundle {
-        requires_class, requires_struct, base_class, interfaces, type_param_constraint,
+        requires_class, requires_struct, base_class, interfaces, type_param_refs,
         requires_constructor, requires_enum,
         func_signature,
     })

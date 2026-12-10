@@ -15,6 +15,7 @@ pack    = true
 include = ["src/*.z42"]
 
 [dependencies]
+"z42.distribution" = { path = "../distribution" }
 "z42.project"     = { version = "0.1.0", deploy = "shared" }   # ManifestLocator / ManifestLoader / BuildLayout: `z42 run` / publish / export（SDK 库：不复制，运行期经 probing-paths "../z42c"）
 # 🔴 三个 workload 包走 **path 依赖**（2026-09-28）：它们不在任何 `libs/` 里。
 # 原先靠「把 workload 的 dist_dir 指向 stdlib flat」让这里的名字依赖解析得到，代价是它们

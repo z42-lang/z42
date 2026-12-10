@@ -1,0 +1,4 @@
+using Std.IO;
+void Main() {
+    Console.WriteLine("Hello from the browser!");
+}

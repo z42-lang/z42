@@ -114,19 +114,21 @@ public sealed partial class MemberResolver {
         // `GetClass` 取类、不作类型引用检查。实测两个包各声明 `Demo.FnNs.Util` 时
         // `Util.go()` 零诊断、字母序靠前的包赢。
         this._tc._chkStaticOwnerQualified(env.Symbols, ct, MemberResolver._dottedPath(mem.Target), sp);
-        MethodSymbol ms = this._tc._overload._resolveOverload(env.Symbols, ct, mem.Name, args, argCount, MethodTypeArgSubst.ExplicitTypeArgs(call, env), sp, rawArgs, env);   // 限定名静态调用（Array.Sort<int>）→ 显式类型实参参与预筛
+        MethodSymbol ms = this._tc._overload._resolveOverload(env.Symbols, ct, mem.Name, args, argCount,
+            MethodTypeArgSubst.ExplicitTypeArgs(call, env), sp, rawArgs, env, instance);
         if (MemberResolver.IsBaseStaticMethod(ct, ms)) { return this.ErrBaseStaticCall(recvName, ms, mem.Name, args, argCount, rawArgs, env, sp); }   // reject-derived-static-access
         if (ms != null) {
             ms = MethodTypeArgSubst.ForExplicitTypeArgs(ms, call, env);   // 显式 `<T>` → 先代换签名再绑实参
             this._tc._access.CheckAccess(ms.Visibility, ms.ContainingTypeName, env, env.Symbols, "method", mem.Name, sp,
                 instance == null ? null : instance.Def);
             this._tc._access.CheckDeprecatedM(ms, mem.Name, sp);   // add-deprecated-directive
-            BoundExpr[] fa = this._tc._overload._withDefaults(ms, args, rawArgs, argCount, env, sp, true);
-            BoundCall bc = BoundCall.WithOwner(BoundCall.Marked(new BoundCall("static", false, null, ct.Name(), ms.CallKey(), fa, fa.Length, ms.Signature.Ret, sp), ms.Signature), ct);
+            var adapted = MemberResolver.ProjectUnionHostSignature(ms, instance);
+            BoundExpr[] fa = this._tc._overload._withDefaults(adapted, args, rawArgs, argCount, env, sp, true);
+            BoundCall bc = BoundCall.WithOwner(BoundCall.Marked(new BoundCall("static", false, null, ct.Name(), ms.CallKey(), fa, fa.Length, adapted.Signature.Ret, sp), ms.Signature), ct);
             bc.StaticOwnerInstance = instance;
             if (instance != null && !ct.IsImported && ms.TypeParamCount == 0) {
                 Z42FuncType signature = MemberResolver._substGenericSig(ms.Signature, instance);
-                this._tc._overload.CheckSubstitutedArgs(fa, rawArgs, argCount, ms.Signature, signature, env);
+                this._tc._overload.CheckSubstitutedArgs(fa, rawArgs, argCount, ms.Signature, signature, env, adapted != ms);
                 if (ms.Signature.Ret is Z42GenericParamType) {
                     Z42Type unbox = this._tc.StructUnboxTarget(ms.Signature.Ret, instance);
                     if (unbox != null) {

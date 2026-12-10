@@ -90,13 +90,13 @@ graph LR
 |---|---|---|
 | 包定义 | `[package.<name>]` | `artifact` 命名模板 + `include` 组件清单 + `manifest` 策略 |
 | 组件注册表 | `[component.<name>]` | `kind`（产出方式）+ `project` + `dest`（包内落点）|
-| 产出方式 | `kind` 枚举 | `apphost`（`z42 publish`）/ `cargo-bin` / `cargo-native` / `cargo-native-ext` / `stdlib-glob` / `editor-assets` |
+| 产出方式 | `kind` 枚举 | `apphost`（`z42 publish`）/ `cargo-bin` / `cargo-native` / `cargo-native-ext` / `stdlib-glob` |
 
 三个包：
 
 | 包 | include | 用途 |
 |---|---|---|
-| `sdk` | `z42vm`、`native-ext`、`stdlib`、`z42c`、`launcher`、`z42b`、`z42d`、`z42i`、`editor-assets` | 完整开发包 |
+| `sdk` | `z42vm`、`stdlib`、`z42c`、`launcher`、`z42b`、`z42d`、`z42i`、`desktop-debugger`、`docs` | 完整开发包 |
 | `runtime` | `native`、`stdlib` | 嵌入场景（唯一带 libz42 + C 头的桌面包）；跨 host 安装 |
 | `workload-desktop` | `apphost-stub` | 仅 apphost stub，per-RID 产出，`package release` 合并四 RID |
 
@@ -205,11 +205,11 @@ source-identity 只比「拷进来的东西和源一不一致」，管不到「�
 | 组件与共享调用 | `scripts/src/common/components.z42` / `scripts/src/common/process.z42` / `scripts/src/common/publish.z42` | 构建/打包共用组件列表、路径与工具进程参数 |
 | runtime 组件图 | `scripts/src/common/runtime_index.z42` / `runtime_graph.z42` / `runtime_build.z42` / `runtime_static.z42` | `[runtime]` 域读取；各构建图的 target-dir 与 cargo 配方；动态 / 入口 / 移动端 / compression 图与静态图的构建、共享 std 暂存（`build runtime`、打包、设备测试共用）|
 | runtime 组件装包 | `scripts/src/package/components.z42` | 从产物目录拷进包内 `native/`：桌面动态闭包、移动端动态组件、静态归档与它们点名的第三方导入库 |
-| 组件安装 | `scripts/src/package/install.z42` | `_pkgInstallPackage`：按 include 逐组件、按 kind 分派直接装进包目录（cargo-bin / cargo-native / cargo-native-ext / stdlib-glob / editor-assets 拷贝；apphost `z42b publish --output`）|
+| 组件安装 | `scripts/src/package/install.z42` | `_pkgInstallPackage`：按 include 逐组件、按 kind 分派直接装进包目录（固定形态组件拷贝，apphost 走 `z42b publish --output`）|
 | desktop 管道 | `scripts/src/package/desktop.z42` | SDK 分段组装 |
 | 移动 / 浏览器管道 | `scripts/src/package/{ios,android,wasm}.z42` | native 产物 + 平台 facade（SwiftPM / Gradle / npm）|
 | 能力 workload | `scripts/src/package/test_workload.z42` | 见 §4 |
-| 发布归档 / 索引 | `scripts/src/package/release.z42` | 打包命令的 `--archive`（本次产出的包目录 → 同目录下的归档，命名规则唯一出处）、`package release`（合并 desktop workload → `SHA256SUMS` → `release-index.json`，launcher 的供给契约）|
+| 发布归档 / 索引 | `scripts/src/package/release.z42` | 打包命令的 `--archive` 归档包目录。`package release` 合并桌面 workload、打包独立编辑器扩展、生成 `SHA256SUMS` 与 `release-index.json` |
 | 自检 + 端到端 | `scripts/src/test/sdk/` 中的自检、`scripts/src/test/sdk/verify.z42` 与 `scripts/src/test/sdk/goldens.z42`，入口 `package sdk --verify` | 解析 / 组件安装 / 发布归档三层自检，再在这份 SDK 上跑发行包夹具 + golden；golden 要求退出 0 且输出匹配 |
 
 ## 7. 边界与限制

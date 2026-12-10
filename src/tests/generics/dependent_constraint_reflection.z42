@@ -1,0 +1,27 @@
+namespace DependentConstraintReflection;
+
+interface IA { }
+interface IB { }
+class OnlyB : IB { }
+class Both : IA, IB { }
+class Triple<A, B, C> where C : A + B { }
+class Box<T> { }
+class IntBox : Box<int> { }
+class StringBox : Box<string> { }
+class Bounded<T> where T : Box<int> { }
+
+void Main() {
+    Type triple = typeof(Triple<IA, IB, Both>).GetGenericTypeDefinition();
+    Assert.True(triple.MakeGenericType(typeof(IA), typeof(IB), typeof(Both)) == typeof(Triple<IA, IB, Both>));
+    bool rejectedDependent = false;
+    try { triple.MakeGenericType(typeof(IA), typeof(IB), typeof(OnlyB)); }
+    catch (Exception) { rejectedDependent = true; }
+    Assert.True(rejectedDependent);
+
+    Type bounded = typeof(Bounded<>);
+    Assert.True(bounded.MakeGenericType(typeof(IntBox)) == typeof(Bounded<IntBox>));
+    bool rejectedBase = false;
+    try { bounded.MakeGenericType(typeof(StringBox)); }
+    catch (Exception) { rejectedBase = true; }
+    Assert.True(rejectedBase);
+}

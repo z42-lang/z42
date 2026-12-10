@@ -49,9 +49,9 @@ void test_package_page_structure() {
     Assert.Contains("Random(long seed)", page);
     Assert.Contains("int NextIntRange(int min, int max)", page);
     // 成员标题 + 参数表 + 异常。
-    Assert.Contains("### Random(long seed)", page);
+    Assert.Contains("### `Random(long seed)`", page);
     Assert.Contains("| `seed` | 种子 |", page);
-    Assert.Contains("### int NextIntRange(int min, int max)", page);
+    Assert.Contains("### `int NextIntRange(int min, int max)`", page);
     Assert.Contains("| `min` | 下界 |", page);
     Assert.Contains("| `max` | 上界 |", page);
     Assert.Contains("抛 `ArgumentException`：`max <= min`", page);
@@ -68,7 +68,7 @@ void test_private_members_excluded() {
         + "    private void Hidden() { }\n"
         + "}\n");
     string page = DocMd.PackagePage("p", "src", ix);
-    Assert.Contains("### void Pub()", page);
+    Assert.Contains("### `void Pub()`", page);
     Assert.True(!page.Contains("_secret"));
     Assert.True(!page.Contains("Hidden"));
 }
@@ -148,7 +148,7 @@ void test_type_split_pages() {
     Assert.True(!tp.Contains("\n# Math"));
     Assert.Contains("数学工具。", tp);
     Assert.Contains("`Random.z42:", tp);
-    Assert.Contains("### int Abs(int x)", tp);
+    Assert.Contains("### `int Abs(int x)`", tp);
     Assert.Contains("| `x` | 输入 |", tp);
 
     // 索引页：//! 概述 + 类型链接清单。
@@ -188,16 +188,16 @@ void test_type_split_same_name_groups() {
     // 合并页：页标题一次，两个声明各一节，节题带元数；索引页只链接一次。
     string ap = DocMd.TypePage("z42.core", "src/libraries/z42.core", "Std", groups[0], ix);
     Assert.Contains("# z42.core.Action", ap);
-    Assert.Contains("## Action<T>", ap);
-    Assert.Contains("## Action<T1,T2>", ap);
+    Assert.Contains("## `Action<T>`", ap);
+    Assert.Contains("## `Action<T1,T2>`", ap);
     Assert.Contains("一参数。", ap);
     Assert.Contains("两参数。", ap);
 
     // partial 去重：两个文件的成员都在同一节里，类型文档取有 /// 的代表。
     string lp = DocMd.TypePage("z42.core", "src/libraries/z42.core", "Std", groups[1], ix);
     Assert.Contains("列表。", lp);
-    Assert.Contains("### void Add(T item)", lp);
-    Assert.Contains("### int Count()", lp);
+    Assert.Contains("### `void Add(T item)`", lp);
+    Assert.Contains("### `int Count()`", lp);
 
     string ti = DocMd.TypeIndex("z42.core", "src", ix);
     Assert.Equal(1, _count(ti, "- [Action](core.Action.md)"));
@@ -255,9 +255,9 @@ void test_package_page_delegate_and_enum() {
     Assert.Contains("public enum Kind {", page);
     Assert.Contains("Round", page);
     Assert.Contains("Polygon", page);
-    Assert.Contains("### Round", page);
+    Assert.Contains("### `Round", page);
     Assert.Contains("圆形。", page);
-    Assert.True(!page.Contains("### Polygon"));
+    Assert.True(!page.Contains("### `Polygon"));
     Assert.True(!page.Contains("专用"));
 }
 
@@ -276,9 +276,9 @@ void test_package_page_union() {
     Assert.Contains("public union Result<T,E> {", page);
     Assert.Contains("    Ok(T)", page);
     Assert.Contains("    Error(E)", page);
-    Assert.Contains("### Missing", page);
+    Assert.Contains("### `Missing", page);
     Assert.Contains("没有值。", page);
-    Assert.True(!page.Contains("### Ok"));
+    Assert.True(!page.Contains("### `Ok"));
 }
 
 [Test]

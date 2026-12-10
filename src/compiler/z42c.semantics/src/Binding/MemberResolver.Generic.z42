@@ -88,7 +88,7 @@ public sealed partial class MemberResolver {
                                                      ms.TypeParamCount, bc.Args, bc.ArgCount);
         bool local = ms.HasDecl && ms.Decl != null;
         bool unionSignature = env.Symbols.FirstUnionDeclaration != null && ms.CanSpecializeUnionFunction()
-            && TypeChecker.HasOpenUnionSignature(esig);
+            && UnionCaseSymbol.HasOpenSignature(esig);
         if (!inf.Ok) {
             if (unionSignature || (local && MethodTypeParamUse.Consumes(ms.Decl)) || this._requiresStaticWitnesses(bc, ms, env)) {
                 this._tc._diags.Error(DiagnosticCodes.GenericTypeArgRequired,

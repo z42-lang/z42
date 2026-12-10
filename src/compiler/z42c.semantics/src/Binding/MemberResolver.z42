@@ -225,7 +225,8 @@ public sealed partial class MemberResolver {
             bool compound = ProtocolNames.IsCompoundAssignName(mem.Name);
             MethodSymbol itms = compound
                 ? this._tc._overload.ResolveCompoundOverload(instRecv, mem.Name, args, argCount, rawArgs, env, sp)
-                : this._tc._overload._resolveOverload(env.Symbols, itDef2, mem.Name, args, argCount, MethodTypeArgSubst.ExplicitTypeArgs(call, env), sp, rawArgs, env);
+                : this._tc._overload._resolveOverload(env.Symbols, itDef2, mem.Name, args, argCount,
+                    MethodTypeArgSubst.ExplicitTypeArgs(call, env), sp, rawArgs, env, instRecv);
             if (itms != null) {
                 itms = MethodTypeArgSubst.ForExplicitTypeArgs(itms, call, env);   // 显式 `<T>` → 先代换签名再绑实参
                 Z42Type itRet = MemberResolver._substGeneric(itms.Signature.Ret, instRecv);
@@ -236,7 +237,12 @@ public sealed partial class MemberResolver {
                     Z42Type operandType = MemberResolver._substGeneric(itms.Signature.ParamTypes[0], instRecv);
                     args[0] = this._tc._expr.BindWithTarget(rawArgs[0], operandType, env);
                 }
-                BoundExpr[] fa = this._tc._overload._withDefaults(itms, args, rawArgs, argCount, env, sp, false);
+                var adapted = MemberResolver.ProjectUnionHostSignature(itms, instRecv);
+                if (adapted != itms) {
+                    this._tc._access.CheckAccess(itms.Visibility, itms.ContainingTypeName, env, env.Symbols,
+                        "method", mem.Name, sp, itDef2);
+                }
+                BoundExpr[] fa = this._tc._overload._withDefaults(adapted, args, rawArgs, argCount, env, sp, false);
                 // add-generic-type-arg-inference 阶段 A：形参位也按 receiver 的 TypeArgs 代换，再查一遍实参。
                 //
                 // 为什么必须**另起一次检查**而不是把代换后的签名喂给上面的 `_withDefaults`（不变式 I1）：
@@ -255,7 +261,7 @@ public sealed partial class MemberResolver {
                 // Z42UnknownType（见其 :365）⇒ 落 Conversion 分支 A 的 Absorb ⇒ 放行。所以「类级 + 方法级
                 // 混合泛型」在本阶段不产生假红，要等阶段 C 求出方法级绑定后才真检查。
                 this._tc._overload.CheckSubstitutedArgs(fa, rawArgs, argCount, itms.Signature,
-                    MemberResolver._substGenericSig(itms.Signature, instRecv), env);
+                    MemberResolver._substGenericSig(itms.Signature, instRecv), env, adapted != itms);
                 // check-bare-type-param-member-access C：被调方法的 where 若**细化**了 owner 类的
                 // 类级型参（`class List<T> { void Sort() where T : IComparable }`），用**收者的**
                 // 类型实参验它 —— 此前无人校验（声明期早退 + 调用点静默跳过，两边互相推诿）。

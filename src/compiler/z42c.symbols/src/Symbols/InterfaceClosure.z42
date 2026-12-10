@@ -87,6 +87,9 @@ public sealed class InterfaceClosure {
             }
             if (bt is Z42InterfaceType) { return bt as Z42InterfaceType; }
         }
+        if (i < it.Bases.Length && it.Bases[i] != 0) {
+            return symbols.Intern.At(it.Bases[i]) as Z42InterfaceType;
+        }
         if (!symbols.HasInterface(it.BaseNames[i])) { return null; }
         return symbols.GetInterface(it.BaseNames[i]);
     }
@@ -150,7 +153,7 @@ public sealed class InterfaceClosure {
         if (requireConstructed && !(from is Z42InstantiatedInterfaceType) && from.TypeParamCount > 0) {
             return false;
         }
-        if ((!requireConstructed || from is Z42InstantiatedInterfaceType)
+        if ((requireConstructed ? from is Z42InstantiatedInterfaceType : from.Namespace == to.Namespace)
             && Z42InterfaceType.SameInterface(from, to)) { return true; }
         if (symbols == null) { return false; }
         for (int i = 0; i < from.BaseCount; i = i + 1) {

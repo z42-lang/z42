@@ -22,7 +22,7 @@
 | `svarint32` / `svarint64` | ZigZag + 无符号 LEB128（`0→0, -1→1, 1→2, -2→3, …`） |
 | `str` | `u16 字节长` + UTF-8 字节 |
 | `utf8` | 裸 UTF-8 字节，无长度前缀（用于 magic、section tag） |
-| `pool idx` | 指向 STRS 字符串池（0-based）；TYPE 为 `u32`，SIGS、DBUG 和指令操作数为 `varint` |
+| `pool idx` | STRS 字符串池中的零基索引，宽度由所在字段规定。TYPE 的字符串索引通常用 `u32`，SIGS、DBUG 和指令操作数中的索引通常用 `varint` |
 | `reg_id` / `blk_id` | 函数 `flags` `bit0`（`wide_regs`）/ `bit1`（`wide_blocks`）置位时为 `u16`，否则为 `u8` |
 
 - **寄存器**：每函数前 `param_count` 个为入参；类型存于 `REGT` 段。
@@ -36,14 +36,14 @@
 偏移  字段            宽度   值
 0     magic           3 B    ASCII "ZBC"
 3     (补零)          u8     0x00
-4     version_major   u16    1
-6     version_minor   u16    当前 minor
+4     version_major   u16    见版本常量
+6     version_minor   u16    见版本常量
 8     flags           u16    见下
 10    section_count   u16
 12    reserved        u32    0
 ```
 
-**flags**：`bit1 (0x02) = HasDebug`（含 DBUG section）。zbc 仅使用此位。
+普通 zbc 写端在包含 DBUG 时设置 `bit1 (0x02)`，表示 `HasDebug`。读端另识别 `bit2 (0x04)`，表示 `SymOnly`，仅供调试符号入口读取。
 
 ### Section 目录
 
@@ -90,7 +90,7 @@ field_count     u16
                   attr_count u16; attr×{type_name u32, factory u32}; visibility u8 }
 tp_count        u8（泛型形参数）
 每 tp ×         { tp_name pool idx; constraint_flags u8（见下）;
-                  [base_class pool idx 当 bit2]; [tp_ref pool idx 当 bit3];
+                  [base_class pool idx 当 bit2]; [tp_ref_count u8; tp_ref × pool idx 当 bit3];
                   iface_count u8; iface × pool idx; [assoc 块 当 bit7] }
 attr_count      u16（类级 attribute）
 attr ×          { type_name u32; factory u32 }
@@ -123,12 +123,12 @@ TYPE 同时带值布局，其根尺寸和帧内引用槽数必须与布局图一
 [dispatch-and-jit-bridge.md「接口调用：接口槽」](../runtime/dispatch-and-jit-bridge.md#接口调用接口槽)）。
 
 **约束 flags（`constraint_flags` u8）**：`bit0` requires-class（`where T : class`）、
-`bit1` requires-struct、`bit2` has-base-class（载荷 `base_class` pool idx）、
-`bit3` has-type-param（载荷 `tp_ref` pool idx）、`bit4` requires-constructor（`new()`）、
+`bit1` requires-struct、`bit2` has-base-class（载荷为完整基类类型的 pool idx）、
+`bit3` has-type-param（载荷为 `u8` 计数及各形参名的 `u32` pool idx）、`bit4` requires-constructor（`new()`）、
 `bit5` requires-enum、`bit6` has-func-sig（形参数 `u8`、每个形参类型的 `u32` 串池索引、返回类型的 `u32` 串池索引）、
 `bit7` has-assoc-binding（`where T : IEnum<Item=int>` 的绑定；载荷在 iface 列表**之后**）。
 
-> **这个 u8 也满了（8/8）。** 载荷顺序是 `base → tp_ref → iface_count + names → [bit6 func] → [bit7 assoc]`，
+> **这个 u8 也满了（8/8）。** 载荷顺序是 `base → tp_ref_count + names → iface_count + names → [bit6 func] → [bit7 assoc]`，
 > 三方 reader（z42 `TsigReconcile` / z42 `ZbcReader` / Rust `read_constraint_bundle`）必须同序读。
 > 三处都用裸数字，无常量副本；Rust 侧见 `reader/type_reader.rs`。
 
@@ -145,8 +145,8 @@ TYPE 同时带值布局，其根尺寸和帧内引用槽数必须与布局图一
 
 接口泛型方法的形参和约束保存在 TYPE 记录已有的类型属性块中。每个形参按声明顺序写入一条
 `$IfaceMethodGeneric` 属性，负载用换行分隔，依次为方法下标、形参名、四位约束标记（`csne`
-对应 `class`、`struct`、`new()`、`enum`，缺席用 `-`）、基类约束、形参约束、接口列表和
-关联类型绑定列表。两个列表内部用制表符分隔；绑定列表交替记录名称和类型。
+对应 `class`、`struct`、`new()`、`enum`，缺席用 `-`）、基类约束、依赖形参列表、接口列表和
+关联类型绑定列表。列表内部用制表符分隔，绑定列表交替记录名称和类型。
 带函数类型约束的形参另写一条 `$IfaceMethodFuncConstraint` 属性。负载依次记录方法下标、
 形参名、函数的返回类型和每个参数类型，各项用换行分隔。前两项对应同一条 `$IfaceMethodGeneric` 记录。
 
@@ -326,8 +326,7 @@ Tokenizable IR 字段（`Call.func` / `LoadFn.func` /
 Decoder（z42c `ZbcReader` / Rust `z42_zpkg::reader::IdMap`）按值分发：
 `0` → `<unresolved>`；奇数 `v` → `local[(v - 1) >> 1]`；非零偶数 `v` → `pool[(v - 2) >> 1]`。
 
-Cross-zpkg 引用直接复用 STRS 池，**不引入新 IMPT entry 格式**；IMPT 区段只承载
-namespace 提取语义（用于 lazy zpkg 路由）。
+跨包 token 直接引用本模块 STRS 中保存的符号名。包级依赖索引的编码见 [zpkg DEPS](zpkg.md#deps--依赖表)。
 
 **不 tokenize** 的字段：`BuiltinInstr.Name`（closed set runtime 解析）、
 `VCallInstr.Method`（receiver-type-dependent，IC 路径）、

@@ -1,320 +1,145 @@
 # zpkg 包格式
 
-> **页型**: 参考页｜ **代码**: `src/compiler/z42.package/src/`（`ZpkgWriter.z42` / `ZpkgWriterIndexed.z42` / `ZpkgReader.z42`）
-> **相关**: [zbc 字节码格式](zbc.md) · [工程模型、依赖解析与工作区编译](../compiler/project-model.md)
+> 代码：`src/compiler/z42.package/src/`（`ZpkgWriter.z42`、`ZpkgWriterIndexed.z42`、`ZpkgReader.z42`）
+> 读端：`src/runtime/crates/z42-zpkg/src/reader/`（`zpkg.rs`、`zpkg_index.rs`、`sidecar.rs`）
 
-## 概述
+zpkg 把一个包的元数据和编译单元组织成一个容器。**packed** 把模块段体写入主文件，**indexed** 写入模块目录并引用独立的 `.zbc` 文件。剥离调试信息的 packed 包可以配套一个 `.zsym`，它使用同一容器头和独立的段集。
 
-`.zpkg` 是 z42c 把一个包的多个模块打成的分发单元：包级元数据 + 各模块的 zbc 内容。版本与内嵌的 zbc 版本强耦合，zbc 变则两者同步 bump；当前版本号以写端常量为准（坐标见[格式 bump 清单](../devinfra/format-bump.md)）。
+## 编码约定
 
-它有两种布局：**packed**（模块 zbc 字节内嵌，用于分发与测试）与 **indexed**（模块 zbc 外挂为散装 `.zbc` 文件，用于开发态增量）。字节原语与 section 目录结构与 [zbc](zbc.md) 一致，本页只列 zpkg 特有部分。
+多字节整数使用小端。除非另有标注，池索引是指向本文件 `STRS` 的 **从零开始的 u32** 下标。
+`str` 表示 `u16` 字节长度加 UTF-8 字节。嵌入的段体沿用 [zbc 的编码](zbc.md#约定)，字符串引用使用所在容器的字符串池。
 
 ## 文件布局
 
 ### 文件头（16 字节）
 
-```
-偏移  字段        宽度   值
-0     magic       3 B    ASCII "ZPK"
-3     (补零)      u8     0x00
-4     major       u16    0
-6     minor       u16    当前 minor
-8     flags       u16    见下
-10    sec_count   u16
-12    reserved    u32    0
-```
+| 偏移 | 字段 | 类型 | 含义 |
+|---:|---|---|---|
+| 0 | magic | 4 字节 | `ZPK\0` |
+| 4 | major | u16 | 格式主版本 |
+| 6 | minor | u16 | 格式次版本 |
+| 8 | flags | u16 | 见下表 |
+| 10 | sec_count | u16 | 段目录条目数 |
+| 12 | reserved | u32 | 写端置零 |
 
-**flags**：`bit0 (0x01)` Packed、`bit1 (0x02)` Exe、`bit2 (0x04)` SymOnly（`.zsym` sidecar，reader 见此位即拒绝作工程包加载）、`bit3–5 (0x08/0x10/0x20)` 插件能力位 Analyzer / Generator / Hook（unify-plugin-packages：`kind = "plugin"` 的包构建时按实现的契约推导写入，消费方读头即可分流——z42c 取 Analyzer/Generator、z42b 取 Hook；三位全 0 = 非插件包。位落在此前恒 0 的闲置位，旧 reader 只认 bit0–2，故未 bump 版本）。
+| flags 位 | 含义 |
+|---|---|
+| 0 | `Packed`。主包置位使用 `MODS`，未置位使用 `FILE`。 |
+| 1 | `Exe`。可执行包。 |
+| 2 | `SymOnly`。纯符号文件。zpkg sidecar 使用 `Packed \| SymOnly`，值为 `0x05`。 |
+| 3、4、5 | 插件能力位，依次为 Analyzer、Generator、Hook。 |
+| 6–7 | 包类型码。0 为 lib，1 为 exe，2 为 plugin，3 为 harness。 |
+| 8–15 | 写端保留为零。 |
 
-Section 目录同 zbc：每条 12 字节（tag 4B + offset u32 + size u32），首段偏移 `= 16 + sec_count × 12`。reader strict-pin，`major`/`minor` 任一不符即拒绝该文件（**不静默跳过**，见 [版本](#版本)）。
+### Section 目录
+
+目录紧跟文件头。每条占 12 字节，包括 4 字节 ASCII tag、文件起点算起的 `u32 offset`、`u32 size`。写端从 `16 + sec_count × 12` 开始连续写入段体。
 
 ### Section 顺序
 
-| 模式 | 固定段 | 可选 |
-|------|--------|------|
-| packed | `META` `STRS` `NSPC` `DEPS` `SIGS` `MODS` | `IMPL`（有 impl 声明时）、`PLGS`（有携带插件时，1c）、`BLID`（release strip 的主包末尾） |
-| indexed | `META` `STRS` `NSPC` `DEPS` `FILE` | `IMPL`、`PLGS` |
-| sidecar (.zsym) | `META` `STRS` `MDBG` `BLID` | — |
+| 模式 | 固定段顺序 | 按序追加的可选段 |
+|---|---|---|
+| packed | `META STRS NSPC DEPS SIGS MODS` | `IMPL`、`PLGS`、`BLID` |
+| indexed | `META STRS NSPC DEPS FILE` | `IMPL`、`PLGS` |
+| zpkg `.zsym` | `META STRS MDBG BLID` | — |
 
-Packed 包将签名和模块体放在主文件的 `SIGS`、`MODS`。Indexed 包通过 `FILE` 引用包含完整模块的散装 `.zbc`。
+有 impl 声明时写 `IMPL`，有携带插件时写 `PLGS`。剥离且产出 sidecar 的主包追加 `BLID`。读端按 tag 定位所需的段。
 
 ## Sections
 
 ### META — 包元数据
 
-`str name` + `str version` + `str entry`（lib 的 entry 为空串）。
-
-### PLGS — 携带插件表（unify-plugin-packages 1c）
-
-`u32 count`，每条 `{ u32 name_idx; u32 ver_idx }`（走 STRS 池）——lib 的 `[plugins.export]`
-构建时记入：消费方沿依赖闭包读到后按名在插件目录解析、按版本对齐。仅携带包写此段；旧 reader 按
-段目录寻址、未见过的 tag 查不到即跳过——对旧代透明，未 bump 版本（同头能力位的不 bump 理由）。
+依次为 `str name`、`str version`、`str entry`。无入口的包使用空的 `entry`。
 
 ### STRS — 字符串池
 
-与 [zbc STRS](zbc.md) 采用相同的 segment-dict 编码。Packed 包的主文件池保存各模块运行所需的字符串，release strip 的调试专用字符串保存在 `.zsym` 自己的池中。Indexed 包的主文件池包含包级元数据、散装文件路径和 impl 的关联信息。各散装文件带自己的字符串池。
+使用 [zbc STRS](zbc.md#strs--字符串池segment-dict) 的 segment-dict 编码。Packed 主包的全部模块共享一个池，剥离的调试专用字符串保存在 sidecar 的独立符号池。Indexed 主包只保留主文件各段引用的字符串，每个散装 zbc 使用自己的池。
 
 ### NSPC — 命名空间表
 
-`u32 ns_count` + `u32 × ns_count`（pool idx）。
+`u32 ns_count`，随后是 `ns_count` 个命名空间池索引。
 
 ### DEPS — 依赖表
 
-`u32 dep_count`，每条 `{ file pool idx; u32 sym_count; u32 × sym_count }`。条目记录依赖的 zpkg 文件名和该包定义的被引用类型或自由函数全名。符号键去掉泛型实参 `<…>` 与签名后缀 `$…`，见 `Symbols.DepRef.SymKey`。
+`u32 dep_count`，随后依次是每条依赖：
 
-VM 优先根据符号键找到定义包。缺少精确符号时，VM 用候选包自己的 `NSPC` 做命名空间路由。[VM 架构](../runtime/vm-architecture.md)
+```text
+file_idx       u32                 依赖包文件名
+sym_count      u32
+sym_idx        u32 × sym_count     由该包定义的被引用符号
+```
 
-**记哪些包**（`z42c.pipeline/src/ZpkgDeps.z42`）：记录符号的归属包，以及编译时已合入方法或接口的跨包 `impl` 提供包。测试和 benchmark 目标还记录父包。普通命名空间导入和未使用的清单依赖不会产生条目。
-
-- 引用来源有两路，汇进每个模块的 `UsedDepNs`（`CuCompile.DepRefsOf`），**都不经代码生成**：类型检查期源码里写出的导入类型、枚举、静态成员、自由函数 / 方法组（`SymbolTable.NoteDepUse`），以及绑定树 visitor `DepUseCollector` 补的「接收者类型没写出来」的实例调用（按接收者静态类型的归属包）。代码生成只读不写依赖集：去虚化到**别的包里的基类**方法会让直接 Call 指向依赖集之外的包，故该形状回落 VCall。
-- 归属包取自符号表的来源表：类 / 接口 / enum 查 `ClassPkgAll`（FQN → 包），自由函数查 `FuncOriginAll`。条目编码为 `ns#pkg#sym`（`Symbols.DepRef`；sym 是被引用的类型 / 自由函数全名，成员访问记其所属类型）。编进字符串而不加字段，是因为 `UsedDepNs` 随增量 meta 由 driver 原样搬运。
-- 查不到归属（来源表里没有、或多包同 FQN）的条目保守回落：记该 ns 在本次扫描里的**全部**提供包。本包自己声明的类型直接跳过。`Z42C_TRACE_DEPS=1` 打印走了回落的条目；stdlib 全量构建为 0 条。
-
-只有回落那一支依赖「本次构建能看到哪些包」，所以 DEPS 与构建方式（workspace 拓扑分档 / 单包 / flat 目录里已有什么）无关。
-
-**为什么不能只记 `[dependencies]`**：标准库（`z42.*`）免声明可用，未声明照样能引用；反之 `[dependencies]` 里声明了但未实际引用的包不应污染运行时依赖闭包。运行期加载器只在 DEPS 传递闭包里找候选包，记少了就是 `undefined function`；记多了则会拖入不必要的分发与加载候选。
+符号键为类型或自由函数的限定名，去掉泛型实参 `<…>` 与签名后缀 `$…`。VM 缺少符号归属时，用候选依赖包自己的 `NSPC` 做命名空间路由。
 
 ### SIGS — 全局签名表（仅 packed）
 
-`u32 total`（全模块函数总数）后接平铺的 [zbc SIGS](zbc.md) 条目。条目按 `MODS` 模块顺序排列，每模块消耗 `fn_count` 条。各模块函数数之和须等于 `total`。
+`u32 fn_count` 后依模块及模块内函数的顺序平铺签名，条目复用 [zbc SIGS](zbc.md#sigs--函数签名) 编码。每个模块按 `MODS` 中的函数数顺序消耗签名条目。
 
 ### MODS — 模块体（仅 packed）
 
-`u32 module_count`，每模块：
+`u32 module_count` 后逐模块写入：
 
-```
-ns             pool idx
+```text
+ns_idx         u32     命名空间
 fn_count       u16
-func_len  u32 + func 体      （zbc FUNC 段字节）
-type_len  u32 + type 体      （zbc TYPE 段字节；无则 0）
-dbug_len  u32 + dbug 体      （release strip 时 0）
-regt_len  u32 + regt 体
+func           u32 字节长度 + FUNC 段体
+type           u32 字节长度 + TYPE 段体
+dbug           u32 字节长度 + DBUG 段体
+regt           u32 字节长度 + REGT 段体
 ```
 
-四个 `len + 体` 即各模块内嵌的 zbc section 字节，用同一套 `ZbcWriter` 构建器产出，但共享 zpkg 全局字符串池（加 per-module remap 与 token 分配）。
+四个段体复用 zbc 编码，引用主包共享的 `STRS`。没有类型记录时 `TYPE` 长度为零，缺少或剥离调试信息时 `DBUG` 长度为零。
 
 ### FILE — 模块目录（仅 indexed）
 
-`u32 module_count`，每条：
+`u32 module_count` 后逐模块写入：
 
-```
-zbc_rel        u32（池下标，散装 .zbc 相对主文件的路径）
-zbc_hash       16 字节（散装 .zbc 原始字节的 BLAKE3-128 摘要）
+```text
+zbc_rel_idx   u32         散装 .zbc 相对主文件的路径
+zbc_hash      16 字节     散装 .zbc 内容的 BLAKE3-128 摘要
 ```
 
-编译器和 VM 用 `zbc_hash` 核对散装文件内容。编译器从同一份散装 `.zbc` 读取 `NSPC`、`TYPE` 和 `SIGS`，包级 `NSPC` 汇总对外提供的命名空间。
+编译器和 VM 都校验散装文件的内容摘要。编译器从该文件的 `NSPC`、`TYPE` 和 `SIGS` 读取模块元数据，包级的 `NSPC` 汇总对外提供的命名空间。
 
 ### IMPL — 跨包 impl 块
 
-这一段只在包有 impl 声明时写出。它包含 `u32 group_count`，其后每组写 `varint module_index`、`varint impl_count` 和实现条目。模块索引从零开始，按 `MODS` 或 `FILE` 顺序递增。每条实现依序包含：
-
 ```text
-target_fq      u32 pool idx
-trait_fq       u32 pool idx
-type_arg_count varint
-type_args      u32 pool idx × type_arg_count
-method_count   varint
-methods        { name varint pool idx; sig_ref varint; [sig_len varint; SIGS 条目] } × method_count
+group_count    u32
+每个非空模块组：
+    module_index   varint
+    impl_count     varint
+    每条 impl：
+        target_idx     u32      目标类型限定名
+        trait_idx      u32      接口限定名
+        type_arg_count varint
+        type_arg_idx   u32 × type_arg_count
+        method_count   varint
+        methods        { name_idx:varint, sig_ref:varint, [sig_len:varint + SIGS 条目] } × method_count
 ```
 
-`sig_ref` 为该模块的 SIGS 条目序号加一。只有声明且没有函数体的方法用 0 表示，后接一个带字节长度的 SIGS 条目。编译器据此还原方法，VM 用目标类型与接口的关联支持反射。
+`module_index` 是 `MODS` 或 `FILE` 中递增的零基模块下标。`sig_ref` 是该模块中 SIGS 条目序号加一。只有声明、没有函数体的方法以 0 标识，后接带字节长度的 SIGS 条目。编译器据此还原方法，VM 用目标类型与接口的关联支持反射。
+
+### PLGS — 携带插件表
+
+`u32 count` 后逐条写入 `{ name_idx:u32, version_idx:u32 }`。每条标识一个随包声明的插件及其版本。
 
 ### MDBG — 调试信息（仅 sidecar）
 
-`u32 module_count`，每模块 `{ ns_idx; u32 funcCount; frameName_idx × funcCount; u32 dbug_len; dbug 体 }`
-（dbug 体同 zbc DBUG，用符号池）。`frameName_idx[i]` 与 dbug 的第 `i` 个函数行表按 index 对齐，
-存该函数的 **frame-name(带签名) key**（`ns.Name(t0,t1)`，镜像 runtime `format_frame_name`）——使
-`.zsym` **自足**映射「函数名 → 行表」，供离线 `z42d symbolicate` 还原剥离档崩溃栈的
-`at <name>(<types>) +0x<offset>`（offset 打包 `(block<<16)|instr`）为 `file:line:col`。
+`u32 module_count` 后逐模块写入 `ns_idx:u32`、`func_count:u32`、`frame_name_idx:u32 × func_count`、`dbug_len:u32` 及对应长度的 zbc `DBUG` 段体。模块顺序沿用主包顺序，`frame_name_idx[i]` 与本模块第 `i` 个函数的调试条目对应。
 
-> **frameName 是 within-minor 演进**：MDBG 只在临时、
-> 每次 release 重生的 `.zsym`（非分发稳定件），写读同版，故**不 bump 共享 minor**（依据见
-> [`docs/internals/src/formats/zpkg.md`](zpkg.md) within-minor 例外）。runtime
-> 加载相邻 .zsym 时按 index merge（跳过 frameName，名来自主包）；z42d 离线时用 frameName 直接查。
+帧键形如 `Name(t0,t1)`，包含函数名与参数类型。缺少参数类型记录时使用 `?` 占位。段体内的字符串引用指向 sidecar 自己的 `STRS`。
 
 ### BLID — Build ID
 
-16 字节 **MurmurHash3 x86_128**（`Std.Hashing.Murmur3.Hash128`）。release strip 的主 packed 包先写 16 字节占位、装配后对全字节 hash 回填；sidecar 直接写同一 build id。runtime 据此把 sidecar 与主包配对。
+固定 16 字节。写端先把主包末尾的 `BLID` 置零，对整个主包计算 **MurmurHash3 x86_128**，再将结果回填主包与 sidecar 的 `BLID`。读端比较两个已存的值来配对。
 
-> **为什么不是密码学哈希**：build_id 只做「这个 `.zsym` 配不配这个 `.zpkg`」的**配对识别**，不参与
-> 任何信任决策；runtime 只**读取两个值比相等**，从不重算（`metadata::format::build_id::compute` 在整个
-> runtime 里没有调用点）。而 z42c 是解释执行的，BLAKE3 在这条路径上贵得离谱——800 KB 输入实测
-> BLAKE3-128 需 6.21 G 指令，MurmurHash3 x86_128 只需 0.41 G（**15×**）。选 x86 而非 x64 变体是因为
-> z42 没有逻辑右移也没有无符号整数：x86 的 lane 是 32 位，用 `long` 承载 + `& 0xFFFFFFFF` 掩码即可
-> 保证值恒非负、`>>` 等价逻辑右移，无需模拟 64 位无符号移位。
->
-> **注意**：indexed 包的散装 `.zbc` 内容哈希（`FILE` 段的 `zbc_hash`）**仍是 BLAKE3-128** ——
-> 那个值 Rust 侧 `loader/decode.rs` 会**重算校验**，是真的跨语言契约，与本节的 BLID 无关。
+## 读写校验与版本边界
 
-### 跨 zpkg `impl` 块传播 — IMPL section + Phase 3 merge
+工程包读端拒绝 `SymOnly`；符号文件专用读端要求该位。主包、sidecar 都要求文件头的 major 和 minor 精确匹配读端。indexed 包引用的独立 zbc 还要通过 zbc 的版本检查。版本以[读写常量](../devinfra/format-bump.md#版本常量坐标唯一真相表)为准，zpkg 与 zbc 格式变更联动。
 
-#### 背景
+## 相关机制
 
-L3-Impl1 让 `impl Trait for Type { ... }` 在同 CU 内工作（SymbolCollector 把
-impl 方法合并进 target class 的 `Methods` 字典 + trait 加到
-`_classInterfaces[target]`），但**跨 zpkg 不可见**：z42.numerics 给 z42.core
-的 `int` 实现 `INumber<int>`，下游消费者读 z42.core TSIG 看不到这个 trait
-→ `where T: INumber<int>` + `int` 类型实参编译报错。
-
-### ImportedSymbolLoader Phase 3
-
-`ImportedSymbolLoader.Load` 分三阶段：
-
-```
-Phase 1 — 骨架登记
-Phase 2 — 成员填充
-Phase 3 — impl merge
-  foreach module.Impls:
-    targetClass = classes[short_name(impl.TargetFqName)]
-    foreach method in impl.Methods:
-      targetClass.Methods.TryAdd(method.Name, method.Sig)   // first-wins
-    classInterfaces[short_name].Add(impl.TraitName)         // dedupe
-```
-
-冲突策略：first-wins（与 SymbolCollector.MergeImported `TryAdd` 一致）。
-`target` 按 FQN 查导入类表（`ClassesByFqn`）；不在表里（不在 import 集）就跳过，不剥短名去撞别的 ns 的同名类。
-
-### IrGen — QualifyClassName 对齐 imported target
-
-`IrGenTypeEmitter` 按 impl target 的**类型对象**的声明 ns（`IrGen._qType`）生成方法 body 的 IR 函数符号；导出端的
-target / trait FQ 名按声明方 CU 作用域解析（`FuncImplExtractor._fqOf`）。imported target（如 z42.numerics 给
-z42.core `int` 加方法）走 source namespace，生成 `Std.Int32.op_Add`
-而非 `numerics.int.op_Add`，与消费者 VCall 期望的 `func_index` 符号一致；local target 等同 QualifyName。
-
-### 运行时加载
-
-实现方法保存在提供包中，函数符号以目标类型限定。编译器合入实现后把提供包写入 `DEPS`，运行时就能按需找到方法体。`VCall` 按目标类型和方法名解析函数，包加载时也会将 `IMPL` 中的目标类型和接口关系登记给反射查询使用。
-
-### 兼容性
-
-旧版本 zbc 不可读，需要 `./xtask build test` 重生。
-
----
-
-## 泛型接口 dispatch — Z42InterfaceType.TypeParams
-
-> 写出/读取实现：`z42.package/src/ZpkgWriter.z42` 的 IMPL 段 · `ZpkgReader.z42` 按位置挂回 `Impls`。
-
-## Packed vs Indexed
-
-| 维度 | Packed | Indexed |
-|------|--------|---------|
-| flags bit0 | 置位 | 不置 |
-| 模块体 | MODS（内嵌 func/type/dbug/regt） | FILE（仅目录 + zbc_hash） |
-| zbc 位置 | 内嵌主文件 | 散装 `.zbc` 外挂 |
-| 字符串池 | 主文件运行串，release 的调试专用串写入 sidecar | 主文件包级元数据、路径和 impl 关联 |
-| strip / sidecar | 支持 | 无（开发态 debug-only） |
-| 用途 | 分发、单包、测试 | 开发态增量（未变文件 zbc 字节不动） |
-
-## sidecar（.zsym）
-
-release strip 时，调试信息剥离到旁挂 `.zsym`：flags = `Packed | SymOnly = 0x05`，段集 `META / STRS(符号串) / MDBG / BLID`。reader 遇 SymOnly 位拒绝作工程包，仅由专门入口按 build id 与主包配对后把调试信息合入。
-
-**两种消费路径**（add-offline-symbolication）：① **运行时自动合并**——loader 探测与主包同目录的
-`.zsym`，build_id 匹配则按 index 把行表 merge 回模块 → 栈跟踪直接出 `file:line:col`（`.zsym`
-不在旁 → 栈出 `at <fn> +0x<offset>`）。② **离线符号化**——部署常不带 `.zsym`；归档 `.zsym` 后用
-`z42d symbolicate <trace> --syms <file|dir>...`（多路径递归，参考 addr2line/Breakpad）据 MDBG 的
-frameName → 行表 把 `+0x<offset>` 还原成 `file:line:col`。z42 侧读 `.zsym` 见 `z42.package` 的 `SidecarReader`。
-
-### 两种构建形态
-
-| 构建 | 主 `.zpkg` | sidecar | 栈跟踪 |
-|---|---|---|---|
-| debug（默认） | 内嵌 DBUG（LineTable + LocalVarTable） | 无 | `at <FQN>(<sig>) (<file>:<line>:<col>)` |
-| release strip（`[profile.release].strip = true` 或 `--strip-symbols=true`） | 剥离 DBUG bodies + 写 16B BLID | `<name>.zsym`（`ZpkgFlags.SymOnly`，独立 STRS 子集 + MDBG + BLID） | 有 sidecar 时与 debug 无差异；无则 `at <FQN>(<sig>) +0x<offset>` |
-
-### 加载期探测
-
-loader 打开 `<path>/<name>.zpkg`（或 `.zbc`）后，按 stem 探同目录 `.zsym`：
-
-```
-load_zpkg(path):
-  1. parse main zpkg (FUNC bodies, SIGS, ...)
-  2. probe `<path-stem>.zsym`
-     ├─ 存在 & SymOnly 位 & BLID 相等 → 按 index 把 MDBG 合入 per-module funcs
-     ├─ 存在但 BLID 不符 / 损坏      → warn + 忽略（**加载不失败**）
-     └─ 不存在                        → 静默退化（trace 走 fallback 形式）
-  3. 照常走 load pipeline
-```
-
-**探测只看同目录**——没有 debuginfod 风格的环境变量 / URL 搜索路径。
-
-### 帧签名来自 SIGS
-
-trace 里每帧的函数名携带参数类型签名（`at MyApp.Greeter.greet(Greeter,str) (Greeter.z42:14:5)`）。
-来源是 [SIGS](#sigs--全局签名表) 中每函数的 `paramCount × u32 strIdx`。实例方法把隐式 `this`
-（类型 = 接收者类裸名）编为 index-0 条目；SIGS 里没有对应名称时（旧产物 / 合成函数）填 `?` 占位。
-
-### Deferred
-
-- **eager 加载**：sidecar 现在是一次性全量读，启动 IO 一次付清；启动延迟敏感场景可加 lazy / mmap 路径。
-- **跨目录 sidecar 搜索**：见上，仅同目录。
-- **stdlib 公开 `Std.Reflection.Symbolicate`**：让 z42 程序内部触发符号化，尚未提供。
-
-## zpkg 与 zbc 的关系
-
-- **packed**：每模块的 zbc FUNC/TYPE/DBUG/REGT 段字节内嵌进 MODS，与独立 `.zbc` 逐字节同构，唯一区别是字符串池全局共享而非文件局部。SIGS 复用同一条目构建器。
-- **indexed**：每个散装 `.zbc` 自带模块命名空间、类型、签名与函数体，主文件用 `FILE` 记录路径与内容哈希。
-
-## 版本
-
-Strict-pin，与 zbc 同政策；zpkg 版本与 zbc 版本强耦合，bump 联动。同步清单见[格式 bump：清单与本地验证](../devinfra/format-bump.md)。
-
-> 📌 **本页不记版本历史**。zpkg 的逐 minor 记录写在写端常量旁 ——
-> `src/compiler/z42.package/src/ZpkgWriter.z42` 的 `ZpkgWriterZ.Minor` 注释，那里逐条记着
-> 「这一版内嵌哪个 zbc、outer 布局有没有变」。bump 时更新的是那条注释，本页不写当前版本号。
-
-### 版本失配怎么表现
-
-Strict-pin 是**双向**的：reader 只认与自己 writer 完全相同的 `major.minor`，比自己**旧**的
-zpkg 同样读不了。所以 **一个 z42vm 与它加载的每一个 `.zpkg` 必须同代**，没有兼容层可退。
-
-由此推出一条运行期规则：**版本失配不是「跳过这个文件继续跑」，而是致命的**。
-
-| 失配位置 | 行为 |
-|---|---|
-| 入口 `.zpkg`/`.zbc` | 直接报错退出（一直如此） |
-| `Z42_LIBS` 里的 **`z42.core.zpkg`** | **报错退出**，并给出补救命令 |
-| 依赖 / 命名空间解析出的其它 `.zpkg` | 警告（一个命名空间可能有多个候选，未必致命），但警告文案里点明是版本失配 + 补救命令 |
-| `.zsym` sidecar | 警告（调试符号是可选的，缺了只影响栈回溯可读性） |
-
-若 `z42.core` 加载失败只是一条 `WARN`，程序照跑，会在很远处才以
-`undefined function Std.IO.Environment.GetCommandLineArgs$0` 这种**完全误导**的形式炸掉
-（比运行时更旧的 VM 上则直接挂死），故取致命。典型触发场景：仓库里 `install-z42.sh` 下载的
-`.z42/` 种子还停在旧格式，而构建树已经跟着 main 的格式 bump 走到了新版本。
-
-实现：`format/versions.rs` 的 `FormatVersionMismatch`（带类型的错误，Display 文案与
-历史字符串逐字相同）+ 早期的宿主加载流程从 anyhow 链里 `downcast` 出它来与「普通读失败」区分。
-补救命令由错误类型自带：zpkg → `xtask build stdlib`，zbc → `xtask regen`；也可以改用
-`Z42_PORTABLE_VM=<配套的 z42vm>` 反过来迁就产物。
-
-### 有**两个** reader，这条政策要各实现一遍
-
-`.zpkg` 有两个独立的读取实现，走的是完全不同的路径：
-
-| reader | 谁在用 | 什么时候读 |
-|---|---|---|
-| `src/runtime/crates/z42-zpkg/src/reader`（Rust） | z42vm | **运行期**加载包 |
-| `src/compiler/z42.package/src/ZpkgReader.z42`（z42） | z42c / z42b / REPL / 分析工具 | **编译期**跨包扫描（`DepScan.ScanDirs` 把 libsDirs 下所有 `z42.*.zpkg` 当数据盲读） |
-
-上一节那套「点名 + 给补救命令」在 Rust 侧是失败路径；z42 侧的 `ZpkgReader.Open` 对版本
-失配若只 `return null`、一个字都不打，后果与上一节一模一样，只是搬到了编译期：
-依赖包被**整包跳过**，而「跳过」不会失败 —— 它会在很远的地方以满屏
-
-```
-E0401: undefined: DiagnosticCodes
-E0443: undefined type: Span
-```
-
-的形态浮出来。**真因是「整个包不见了」，症状却是「你引用了不存在的类型」**，中间没有任何桥。
-
-z42 侧因此也在**检测点**点名（`_warnVersionSkew`），三行：跳过了谁 + 它是哪个版本 / 为什么你
-会在别处看到一堆 `undefined` / 怎么修。两点设计取舍：
-
-- **按版本去重**：一个过期的 libs 目录常有几十个同代旧包，逐个报会把真信号淹在噪声里
-  ⇒ 同一个 `<major>.<minor>` 只报一次，并明说同版本的其余包不重复报。
-- **只有版本失配会出声**；坏 magic / 长度不足 / SymOnly sidecar 维持静默跳过 —— 那些确实
-  可能是无关产物，与 Rust 侧「version mismatch 点名，其余 warn-and-continue」的分界一致。
-
-`Open(byte[])` 保留原签名（委托给 `Open(byte[], string origin)`），`origin` 只用于告警措辞：
-文件路径，或 REPL 那种内存包的包名。
+- [跨包符号导入](../compiler/imported-symbols.md)
+- [运行时包加载](../runtime/merge-retirement.md)与[调试符号](../runtime/diagnostics.md#调试符号与离线符号化)
+- [格式变更与验证](../devinfra/format-bump.md)

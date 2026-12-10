@@ -1,0 +1,15 @@
+using Std.IO;
+
+union ReadResult { End, Bytes(int) }
+
+string Describe(ReadResult result) {
+    return result switch {
+        ReadResult.End => "已读完",
+        ReadResult.Bytes(n) => $"读到 {n} 字节",
+    };
+}
+
+void Main() {
+    Console.WriteLine(Describe(ReadResult.Bytes(3)));
+    Console.WriteLine(Describe(ReadResult.End));
+}

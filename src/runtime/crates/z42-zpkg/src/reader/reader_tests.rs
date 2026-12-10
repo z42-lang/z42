@@ -130,15 +130,15 @@ fn zbc_version_constants_pinned() {
     // `ZbcFormat.z42` / `ZpkgWriter.z42` and compares against these constants.
     assert_eq!(ZBC_VERSION_MAJOR, 1, "zbc major locked at 1 by freeze-zbc-v1");
     assert_eq!(
-        ZBC_VERSION_MINOR, 53,
-        "zbc minor at 1.53 (compact DBUG and single register count; coupled with zpkg 0.59)"
+        ZBC_VERSION_MINOR, 54,
+        "zbc minor at 1.54 (compact DBUG and single register count; coupled with zpkg 0.60)"
     );
 }
 
 #[test]
 fn zpkg_version_constants_pinned() {
     assert_eq!(ZPKG_VERSION_MAJOR, 0, "zpkg major locked at 0 by freeze-zpkg-v0");
-    assert_eq!(ZPKG_VERSION_MINOR, 59, "zpkg minor at 0.59 (embeds zbc 1.53)");
+    assert_eq!(ZPKG_VERSION_MINOR, 60, "zpkg minor at 0.60 (embeds zbc 1.54)");
 }
 
 #[test]

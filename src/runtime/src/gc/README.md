@@ -26,7 +26,7 @@ observers / allocation sampling / weak refs / finalizers / strict OOM / ...）�
 | `heap/generational.rs` / `barrier.rs` | 分代 GC：minor/major/promotion + `gen_age`；分代写屏障（老属主进记忆集） |
 | `heap/remembered.rs` | 记忆集（对象模型 R6 / R9）：变长区没有卡表，老对象 / 老数组收到年轻引用 / 带着年轻引用晋升时置块头 `REMEMBERED_BIT` 入集，minor 从它出根、排空。见 [book: GC](../../../../docs/internals/src/runtime/gc.md)「记忆集」 |
 | `heap/side_tables.rs` | 对象与数组的侧表（对象模型 R6 / R9）：弱引用（带 chunk 复用 epoch）、finalizer、软引用按块头地址记账；`process_flagged_dead` 在 chunk 回收前处理死掉的带标记块 |
-| `heap/card_verify.rs` | 记忆集不变量的从头核对（`verify_card_invariant`；`Z42_GC_VERIFY_CARDS` 每次 minor 前跑）——抓漏掉的写屏障。见 [book: GC · 记忆集不变量核对](../../../../docs/internals/src/runtime/gc.md#记忆集不变量核对z42_gc_verify_cards) |
+| `heap/card_verify.rs` | 记忆集不变量的从头核对（`verify_card_invariant`；`Z42_GC_VERIFY_CARDS` 每次 minor 前跑）——抓漏掉的写屏障。见 [book: GC · 记忆集不变量核对](../../../../docs/internals/src/runtime/gc-barriers.md#记忆集不变量核对z42_gc_verify_cards) |
 | `heap/promotion_policy.rs` / `pause_budget.rs` | 自适应晋升判定 / 停顿预算化 nursery |
 | `heap/young_policy.rs` | 年轻代策略：按回收收益（对比上一次 major）判定 minor，不划算时把 minor 换成 **tenure**（年轻代整体晋升、不标记）。机制见 [book: GC 调参 · 年轻代策略](../../../../docs/internals/src/runtime/gc-tuning.md#年轻代策略按收益判定-minor不划算就-tenure) |
 | `heap/roots.rs` | 收集与诊断共用的根遍历、根快照和 marked-context 扫描 |

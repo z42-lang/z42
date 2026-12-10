@@ -36,7 +36,7 @@
 |------|------|
 | `src/Symbols/SymbolTable.z42`（4 碎片） | 类名→Z42ClassType / 顶层函数表 + 作用域解析 / FQN 视图 / 起源表 |
 | `src/Symbols/SymbolCollector.z42` | 声明收集（类/接口/枚举/函数/属性；各簇 pass） |
-| `src/Symbols/ImportedSymbolLoader*.z42` | 跨包 zpkg 符号装载（TSIG/TYPE/SIGS 重建） |
+| `src/Symbols/ImportedSymbolLoader*.z42` | 消费从 TYPE、SIGS 与 IMPL 重建的模块记录，建立[跨包符号表](../../../docs/internals/src/compiler/imported-symbols.md#符号表装载) |
 | `src/Types/Z42Type.z42` | 语义类型层次（Prim/Class/Interface + Array/Void/Error/Unknown） |
 | `src/Types/Z42FuncType.z42` | 函数签名类型（形参 / 返回 + 跨包随签名搬运的逐参标注） |
 | `src/Types/StructLayout.z42`（+ `.Query`） | struct 字节精确布局（计算/缓存 + 读端查询面） |

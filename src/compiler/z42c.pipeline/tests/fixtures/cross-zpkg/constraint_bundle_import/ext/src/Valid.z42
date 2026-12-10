@@ -1,0 +1,7 @@
+namespace Demo.ValidConstraintBundle;
+
+using Demo.ConstraintBundle;
+
+public void Valid(Triple<IA, IB, Both> triple, IBound<Both> iface, Bounded<IntBox> bounded) {
+    Need<IA, IB, Both>(new Both());
+}

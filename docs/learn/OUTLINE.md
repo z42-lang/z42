@@ -11,7 +11,7 @@
 | 1 | 安装 z42 | `getting-started/install` | 平台支持表（无 Intel Mac）、一行命令安装、PATH、`z42 --version` 验证、安装选项、更新与卸载 | 🟢 |
 | 2 | Hello, World | `getting-started/hello-world` | 写 `hello.z42`（5 行，无 namespace / 无清单）→ `z42 run hello.z42` → 读懂代码 → 命令行参数 → 编译错误 | 🟢 |
 | 3 | 工程与构建 | `getting-started/projects` | 什么时候需要工程 → `z42 new` → `z42.toml` 各字段 → 多源文件与 `namespace` → `z42 build` / `--release` / 产物 → `z42 clean` | 🟢 |
-| 4 | 开发环境 | `getting-started/tooling` | `z42d install vscode`、`z42 repl` + 元指令、读懂编译错误（错误码链接语言参考） | 🟢 |
+| 4 | 开发环境 | `getting-started/tooling` | 按需下载 VS Code 扩展、`z42 repl` + 元指令、读懂编译错误（错误码链接语言参考） | 🟢 |
 | 5 | 阅读说明 | `getting-started/how-to-read` | 按顺序读、代码从哪来（片段 vs 完整文件、路径标注约定）、跟着做的两种方式、终端画面怎么读、语言参考与坑标记 —— **全书通用约定只在这里说一次** | 🟢 |
 
 ## 第二部分 · 语言基础（basics）
@@ -34,7 +34,7 @@
 | 14 | 继承与多态 | `types/inheritance` | `virtual`/`override`、多态按运行时派发、构造顺序与 `base`、`abstract`（**不能 new**）、`sealed`、无 `new` 方法隐藏 | 🟢 |
 | 15 | 接口 | `types/interfaces` | 声明与实现（E0412）、多接口、`is`/`as`、接口属性（get/set 两份契约）、接口继承与向上转换、接口 vs 抽象类 | 🟢 |
 | 16 | 值类型与记录 | `types/structs-records` | `struct` 值语义与不参与继承（**字段数无关**）、`[Record]` 四样合成、`with`（仅 record class）、🔴 表达式体构造器里的元组赋值不动字段（报 E0482）、打印 struct 走 `ToString` | 🟢 |
-| 17 | 枚举与模式匹配 | `types/patterns` | `enum`（独立类型）、`switch` 语句/表达式、🔴 穷尽性在编译期只是警告（运行期无匹配臂抛 `Std.SwitchExpressionException`）、位置与属性解构、嵌套、守卫、组合子 `..=`/关系/`\|`/`@`、解构声明 | 🟢 |
+| 17 | 枚举、具名联合与模式匹配 | `types/patterns` | `enum`、具名 `union` 与载荷、`switch` 的覆盖检查、位置与属性解构、守卫、组合子和解构声明 | 🟢 |
 | 18 | 泛型基础 | `types/generics` | 类型参数与类型实参、泛型类与泛型方法、类型推断、`typeof(T)` | 🟢 |
 | 19 | 泛型约束与接口 | `types/generic-constraints` | `where`、接口成员与构造器约束、`Self`、关联类型、数值运算 | 🟢 |
 | 20 | 异常处理 | `types/exceptions` | 抛出与捕获，`finally` 与调用栈，自定义异常，`using` 与 `IDisposable` | 🟢 |
@@ -55,7 +55,7 @@
 | 30 | 命令行程序 | `stdlib/cli` | 参数解析、逐行读取、输出 JSON、退出码，串联测试与发布 | 🟢 |
 | 31 | 线程与并发 | `stdlib/concurrency` | `Thread`、`Channel`、同步原语 | 🧪 |
 | 32 | 网络 | `stdlib/networking` | HTTP 客户端 | 🧪（使用本地服务端重放） |
-| — | async / await | — | 等待语言与标准库支持 | ⏸ |
+| — | 结构化异步任务 | — | 等待任务调度与可重放的库示例。直接异步调用见语言参考 | ⏸ |
 
 ## 第五部分 · 工程实践（practice）
 
@@ -64,17 +64,17 @@
 | 33 | 文档注释与 `z42 doc` | `practice/doc-comments` | 文档注释、符号查询、命名空间摘要 | 🟢 |
 | 34 | 写测试 | `practice/testing` | `[Test]`、`Assert`、测试发现与筛选、`[Setup]` / `[Teardown]` | 🟢 |
 | 35 | 依赖与工作区 | `practice/workspaces` | 库工程、路径依赖、`z42.workspace.toml`、多成员构建 | 🟢 |
-| 36 | 给编译器加一条检查：插件 | `practice/plugins` | 编写 analyzer，接入工程并设置诊断等级 | 🟢 |
-| 37 | 发布到别人的机器上 | `practice/publishing` | `z42 publish`、desktop workload、目标 RID 与平台导出 | 🟢 |
-| 38 | 运行时配置 | `practice/runtime-config` | `--mode interp/jit`、`--set`、配置文件、`AppProperties` | ✅ |
+| 36 | 发布到别人的机器上 | `practice/publishing` | `z42 publish`、desktop workload、目标 RID 与平台导出 | 🟢 |
+| 37 | 运行时配置 | `practice/runtime-config` | `--mode`、`--set`、配置文件、`AppProperties` | 🟢 |
+| 38 | 给编译器加一条检查：插件 | `practice/plugins` | 编写 analyzer，接入工程并设置诊断等级 | 🟢 |
 
 ## 第六部分 · 跨平台与嵌入（platforms）
 
 | # | 章节 | 路径 | 要点 | 状态 |
 |---|------|------|------|------|
-| 39 | WebAssembly | `platforms/wasm` | wasm workload、在网页中运行 | 🧪 |
-| 40 | iOS 与 Android | `platforms/mobile` | workload 安装、`z42 export` 生成原生工程 | 🧪 |
-| 41 | 在 C / Rust 程序中嵌入 z42 | `platforms/embedding` | C ABI、全平台同一份 `main.c`、Rust 宿主 | 🧪（会话脚本需支持外部工具 `cc` / `cargo`） |
+| 39 | WebAssembly | `platforms/wasm` | wasm workload、在网页中运行 | 🟢（会话校验导出骨架） |
+| 40 | iOS 与 Android | `platforms/mobile` | workload 安装、`z42 export` 生成原生工程 | 🟢（会话校验 Android 骨架和 iOS 缺少运行时诊断） |
+| 41 | 在 C / Rust 程序中嵌入 z42 | `platforms/embedding` | C ABI、Rust 宿主、文件解析回调 | 🟢（会话校验应用包，宿主需要本机工具） |
 
 ## 附录（appendix）
 
@@ -93,4 +93,4 @@
 | 3 | 第二部分 | 🟢 |
 | 4 | 第三部分 | 🟢 |
 | 5 | 第四、五部分（🧪 章节先核实） | |
-| 6 | 第六部分 + 附录（嵌入章节需要会话脚本支持外部工具） | |
+| 6 | 第六部分 + 附录 | 🟡 第六部分已发布 |

@@ -2,8 +2,7 @@
 
 > 代码：本页无单一实现物；每节末尾指向承载该决定的实现页
 >
-> 待办：`T?` 是被擦除的纯注解（**当前没有空安全**）、`async`/`await` 只有 token 没有语义、
-> hot reload 与 AOT 只有设计页——完整清单见文末[已知边界](#已知边界)。
+> 功能和取舍见文末[已知边界](#已知边界)。
 
 这页是 z42 的**设计北极星**：语言为谁设计、往哪演进、哪些决定永不改变。
 改 z42 时拿不准「该不该加这个特性」「这样实现对不对」，先读这里再动手。
@@ -247,15 +246,15 @@ z42 的演进分三段，每段有自己的**收特性标准**。
 
 | 看起来 | 实际 |
 |---|---|
-| `T?` 是可空类型 | **纯注解，类型解析时被擦除**。没有 `Nullable<T>`，没有空安全流分析，`string s = null;` 编得过 |
-| `async` / `await` 是关键字 | **词法器认得，语义层没有任何消费者**。没有 `Task` / `ValueTask`，没有线程池 |
+| `T?` | 空值注解参与流检查和调用契约。运行时保持同一类型表示。 |
+| `async` / `await` | 支持显式异步调用与按需续体。调度器和非阻塞 Reactor 的状态见[并发与异步](runtime/concurrency.md)。 |
 | 泛型是单态化的 | **代码共享 + 运行期具化**——一份字节码服务所有实例化，type_args 在 TypeDesc 里。源码注释说的「类型擦除」只指方法体内看不到具体 class name |
 | 有 hot reload | 设计页在，`src/` 里**零命中**。`[HotReload]` 不是编译器认识的 attribute |
 | `[ExecMode]` 是 attribute | 编译器的内建 attribute 集里**没有它**。ExecMode 是 zbc 的每函数元数据字节加 CLI 旗标，IrGen 目前一律发 `Interp` |
-| 有 `match` 表达式 | 结构化模式长在 `switch` 上；穷尽性目前是**警告**（W0700），且只覆盖 `bool` / `enum` / 封闭的非公开类层次 |
+| 有 `match` 表达式 | 结构化模式使用 `switch`。具名 union 必须穷尽，部分其他封闭域的非穷尽表达式报告 W0700。 |
 | 有 `trait` | 关键字是 `impl`；被 `impl` 的那个东西是 `interface` |
 | 有 AOT | `aot.rs` 是自述的 stub。规划的后端是 cranelift-object，**不是 LLVM** |
-| 有 `[language]` 特性开关 | `LanguageFeatures` 类存在且有 21 个开关位，**零调用方**；工程清单也不解析这一节 |
+| 有项目级语法开关 | 工程清单的 `[syntax]` 向解析器提供特性开关。用户自定义语法见[语法定制](compiler/syntax-customization.md)。 |
 
 另有几项是明确的**未来工作**，不是缺陷：`Result<T, E>` 与 `?` 传播、原生 ADT 与穷尽 `match`、
 迭代器链、`Send` / `Sync` 类型层并发安全、局部变量不可变性（`let` / `mut`）。

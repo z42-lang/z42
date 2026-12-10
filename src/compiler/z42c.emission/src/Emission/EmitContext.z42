@@ -30,6 +30,7 @@ public sealed class EmitContext {
     public bool        RetIsStruct;
     public int         RetStructSize;
     public TypedReg    SretReg;
+    internal Z42Type   SretErasedType;
     public StrMap      ReadonlyFields; // add-readonly-fields-opt：其中声明为 readonly 的字段名子集（裸 ident field_get 打 Readonly 标志）
     // fix-autoprop-getonly-backing-write：本类**实例属性**名 → 后备字段名（auto-property 为 `__prop_X`；
     // 计算属性无存储 → ""）。属性在符号表以**源名**登记 FieldSymbol 供类型检查，但存储叫 __prop_X ——

@@ -1,7 +1,7 @@
 namespace Z42.Symbols;
 
 public sealed partial class ConstraintChecker {
-    private static bool _satisfiesForwardedInterface(TypeEnv caller, string parameter, Z42InterfaceType required) {
+    private static bool _satisfiesForwardedBound(TypeEnv caller, string parameter, Z42Type required) {
         int slot = ConstraintChecker._callerParamSlot(caller, parameter);
         return slot < 0 || ConstraintChecker._hasForwardedBound(caller, slot, -1, required);
     }
@@ -21,7 +21,7 @@ public sealed partial class ConstraintChecker {
         return methodIndex >= 0 ? caller.ClassTypeParamCount + methodIndex : caller.ClassParamIndexOf(parameter);
     }
 
-    private static bool _hasForwardedBound(TypeEnv caller, int slot, int upperSlot, Z42InterfaceType required) {
+    private static bool _hasForwardedBound(TypeEnv caller, int slot, int upperSlot, Z42Type required) {
         SymbolTable symbols = caller.Symbols;
         var method = symbols.FindMethodConstraints(caller.EnclosingMethod);
         int classCount = caller.ClassTypeParamCount;
@@ -42,7 +42,7 @@ public sealed partial class ConstraintChecker {
     }
 
     private static bool _walkForwardedBounds(SymbolTable symbols, ConstraintSet declared, ConstraintSet refined,
-                                             int parameter, int upperSlot, Z42InterfaceType required, ITypeParamMap aliases) {
+                                             int parameter, int upperSlot, Z42Type required, ITypeParamMap aliases) {
         bool[] seen = null;
         int[] pending = null;
         int head = 0;
@@ -52,22 +52,21 @@ public sealed partial class ConstraintChecker {
             if (slot == upperSlot) { return true; }
             var original = ConstraintChecker._bundleAt(declared, slot);
             var refinement = ConstraintChecker._bundleAt(refined, slot);
-            if (required != null && (ConstraintChecker._impliesInterface(symbols, refinement, required)
-                || ConstraintChecker._impliesInterface(symbols, original, required, aliases))) { return true; }
+            if (required != null && (ConstraintChecker._impliesBound(symbols, refinement, required, null)
+                || ConstraintChecker._impliesBound(symbols, original, required, aliases))) { return true; }
 
             // Resolve each edge in its declaring set. Both class sets use target slot order,
             // even when an impl block gives those slots different names.
-            int fromDeclaration = ConstraintChecker._dependencySlot(declared, original);
-            int fromRefinement = ConstraintChecker._dependencySlot(refined, refinement);
-            if (fromDeclaration >= 0 || fromRefinement >= 0) {
+            if ((original != null && original.TypeParamRefs.Length > 0)
+                || (refinement != null && refinement.TypeParamRefs.Length > 0)) {
                 if (pending == null) {
                     int count = declared == null ? refined.Count : declared.Count;
                     seen = new bool[count];
                     pending = new int[count];
                     seen[parameter] = true;
                 }
-                tail = ConstraintChecker._enqueueDependency(fromDeclaration, seen, pending, tail);
-                tail = ConstraintChecker._enqueueDependency(fromRefinement, seen, pending, tail);
+                tail = ConstraintChecker._enqueueDependencies(declared, original, seen, pending, tail);
+                tail = ConstraintChecker._enqueueDependencies(refined, refinement, seen, pending, tail);
             }
             if (head == tail) { return false; }
             slot = pending[head];
@@ -75,15 +74,18 @@ public sealed partial class ConstraintChecker {
         }
     }
 
-    private static int _dependencySlot(ConstraintSet set, ConstraintBundle bundle) {
-        return bundle != null && bundle.HasTypeParamRef ? set.IndexOf(bundle.TypeParamRef) : -1;
-    }
-
-    private static int _enqueueDependency(int slot, bool[] seen, int[] pending, int tail) {
-        if (slot < 0 || seen[slot]) { return tail; }
-        seen[slot] = true;
-        pending[tail] = slot;
-        return tail + 1;
+    private static int _enqueueDependencies(ConstraintSet set, ConstraintBundle bundle,
+                                            bool[] seen, int[] pending, int tail) {
+        if (bundle == null) { return tail; }
+        foreach (var name in bundle.TypeParamRefs) {
+            int slot = set.IndexOf(name);
+            if (slot >= 0 && !seen[slot]) {
+                seen[slot] = true;
+                pending[tail] = slot;
+                tail = tail + 1;
+            }
+        }
+        return tail;
     }
 
     private static ITypeParamMap _implAliases(TypeEnv caller, ConstraintSet owner) {
@@ -100,20 +102,25 @@ public sealed partial class ConstraintChecker {
         return set != null && slot < set.Count ? set.Bundles[slot] : null;
     }
 
-    private static bool _impliesInterface(SymbolTable symbols, ConstraintBundle bounds,
-                                          Z42InterfaceType required, ITypeParamMap aliases = null) {
+    private static bool _impliesBound(SymbolTable symbols, ConstraintBundle bounds,
+                                     Z42Type required, ITypeParamMap aliases) {
         if (bounds == null) { return false; }
-        if ((bounds.RequiresStruct || bounds.RequiresEnum) && required.Fqn() == "Std.IEquatable"
-            && !(required is Z42InstantiatedInterfaceType)) { return true; }
+        Z42Type baseType = bounds.BaseClassType;
+        if (baseType != null && aliases != null) { baseType = TypeSubst.Apply(baseType, aliases); }
+        var target = required as Z42InterfaceType;
+        if (target == null) {
+            if (required is Z42ClassType || required is Z42InstantiatedType) {
+                return baseType != null && ConstraintChecker._satisfiesClassParamRef(symbols, baseType, required);
+            }
+            return bounds.FuncType != null && bounds.FuncType.IsAssignableTo(required);
+        }
+        if ((bounds.RequiresStruct || bounds.RequiresEnum) && ConstraintChecker._isEquatableBound(target)) { return true; }
         for (int i = 0; i < bounds.InterfaceCount; i = i + 1) {
             Z42InterfaceType found = bounds.ConstructedInterfaces[i];
             if (found == null) { found = symbols.GetInterface(bounds.InterfaceNames[i]); }
             else if (aliases != null) { found = TypeSubst.Apply(found, aliases) as Z42InterfaceType; }
-            if (found != null && symbols.ImplementsInterfaceType(found, required)) { return true; }
+            if (found != null && symbols.ImplementsInterfaceType(found, target)) { return true; }
         }
-        if (!bounds.HasBaseClass) { return false; }
-        var baseType = symbols.GetClass(bounds.BaseClassName);
-        return baseType != null && (baseType.GenericParamCount == 0 || IfaceSlotKeys.IsClosed(required))
-            && symbols.ImplementsInterfaceType(baseType, required);
+        return baseType != null && symbols.ImplementsInterfaceType(baseType, target);
     }
 }

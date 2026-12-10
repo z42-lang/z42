@@ -198,7 +198,7 @@ public class MulticastDelegate<THandler> where THandler : Delegate {
 }
 
 /// 基类默认退订凭据：各族覆写 `NewSubscription` 后通常不可达，留作兜底。
-public sealed class MulticastDelegateSubscription<THandler> : IDisposable {
+public sealed class MulticastDelegateSubscription<THandler> : IDisposable where THandler : Delegate {
     MulticastDelegate<THandler> bus;
     int idx;
     bool isAdvanced;

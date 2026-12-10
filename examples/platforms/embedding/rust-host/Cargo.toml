@@ -1,0 +1,8 @@
+[package]
+name = "hello-z42-host"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+z42 = { path = "../../../../src/runtime", default-features = false, features = ["interp"] }

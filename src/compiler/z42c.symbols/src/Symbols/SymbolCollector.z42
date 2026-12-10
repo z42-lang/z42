@@ -286,9 +286,14 @@ public sealed class SymbolCollector {
         string[] cks = imported.Constraints.Keys();
         i = 0;
         while (i < cks.Length) {
-            Z42ClassType owner = table.ClassesByFqn.Get(cks[i]) as Z42ClassType;
-            if (owner != null && owner.IsImported && !table.ClassConstraints.ContainsKey(cks[i])) {
-                table.ClassConstraints.Put(cks[i], imported.Constraints.Get(cks[i]));
+            string key = cks[i];
+            Z42ClassType owner = table.ClassesByFqn.Get(key) as Z42ClassType;
+            Z42InterfaceType iface = table.InterfacesByFqn.Get(key) as Z42InterfaceType;
+            var constraints = imported.Constraints.Get(key);
+            if (owner != null && owner.IsImported && !table.ClassConstraints.ContainsKey(key)) {
+                table.ClassConstraints.Put(key, constraints);
+            } else if (iface != null && iface.IsImported && !table.InterfaceConstraints.ContainsKey(key)) {
+                table.InterfaceConstraints.Put(key, constraints);
             }
             i = i + 1;
         }

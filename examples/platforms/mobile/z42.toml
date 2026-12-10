@@ -1,0 +1,13 @@
+[project]
+name = "hello-mobile"
+kind = "exe"
+version = "0.1.0"
+pack = true
+
+[platform.ios]
+bundle_id = "com.example.hellomobile"
+display_name = "Z42 Mobile"
+
+[platform.android]
+app_id = "com.example.hellomobile"
+display_name = "Z42 Mobile"

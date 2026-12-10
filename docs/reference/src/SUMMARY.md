@@ -24,6 +24,7 @@
 # 语言 · 函数
 
 - [函数与方法](language/functions.md)
+- [异步函数与调用](language/async.md)
 - [参数修饰符（`ref` / `params`）](language/parameter-modifiers.md)
 - [命名实参](language/named-arguments.md)
 - [委托与事件](language/delegates-events.md)
@@ -38,6 +39,7 @@
 - [结构体](language/structs.md)
 - [接口](language/interfaces.md)
 - [enum（枚举）](language/enums.md)
+- [具名联合（union）](language/unions.md)
 - [`[Record]` 与主构造器](language/record-attribute.md)
 - [嵌套类型](language/nested-types.md)
 - [partial 类型（跨文件类型定义）](language/partial-types.md)
@@ -298,6 +300,11 @@
 - [`z42` 命令参考](toolchain/cli-z42.md)
 - [`z42c` / `z42b` / `z42d` 命令参考](toolchain/cli-z42c-z42b.md)
 - [工程清单 z42.toml](toolchain/z42-toml.md)
+  - [工程依赖与部署](toolchain/project-dependencies.md)
+  - [测试、基准与示例目标](toolchain/test-targets.md)
+  - [插件、诊断与编译开关](toolchain/project-extensions.md)
+  - [工作区清单](toolchain/workspace-manifest.md)
+  - [平台配置与原生库](toolchain/platform-manifest.md)
 - [插件（Analyzer / Generator / Hook）](toolchain/compile-time-extensions.md)
 - [运行时设置（旋钮清单）](toolchain/runtime-settings.md)
 

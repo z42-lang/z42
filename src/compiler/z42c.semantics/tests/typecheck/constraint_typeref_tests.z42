@@ -156,8 +156,10 @@ void test_constraints_satisfied_across_composite_types() {
 // ── 型参转发不误报（泛型类内部把型参转发给受约束类）──────────────────────────
 
 [Test]
-void test_generic_param_forward_no_false_positive() {
-    // `class Outer<T> { Box<T> b; }` —— T 未解析，约束由 Outer 的实例化点校验，声明位放行免假红。
-    string src = _prelude() + "class Outer<T> { Box<T> b; }\n";
-    Assert.Equal("", SemanticDump.FirstErrorCode(src));
+void test_generic_param_forward_requires_interface_bound() {
+    string start = _prelude();
+    Assert.Equal("E0402", SemanticDump.FirstErrorCode(start
+        + "class Outer<T> { Box<T> b; }"));
+    Assert.Equal("", SemanticDump.FirstErrorCode(start
+        + "class Outer<T> where T : IFoo { Box<T> b; }"));
 }

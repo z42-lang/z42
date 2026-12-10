@@ -12,7 +12,7 @@
 > [`src/compiler/z42c.semantics/README.md`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.semantics/README.md)
 > 的 `AnalyzerDriver` / `GeneratorDriver` 两行。
 >
-> 相关：[reflection.md](https://z42-lang.github.io/z42/reference/stdlib/reflection.html)（共用语义 API）、[syntax-customization.md](syntax-customization.md)（语法层定制，正交）。
+> 相关：[反射 Type API](https://z42-lang.github.io/z42/reference/stdlib/core.Type.html)与[语法定制](syntax-customization.md)。
 > 受众友好：没接触过 Rust 宏 / C# Source Generator 也能读，先看「概念扫盲」。
 
 ---

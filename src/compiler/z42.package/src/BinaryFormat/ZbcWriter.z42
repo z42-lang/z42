@@ -360,7 +360,7 @@ public static class ZbcWriter {
             if (bundle != null) {
                 int j = 0;
                 while (j < bundle.InterfaceCount) { pool.Intern(bundle.Interfaces[j]); j = j + 1; }
-                if (bundle.TypeParamConstraint != "") { pool.Intern(bundle.TypeParamConstraint); }
+                foreach (var name in bundle.TypeParamRefs) { pool.Intern(name); }
                 if (bundle.BaseClass != "") { pool.Intern(bundle.BaseClass); }
                 if (bundle.FuncReturnType != "") {
                     foreach (var param in bundle.FuncParamTypes) { pool.Intern(param); }
@@ -392,7 +392,7 @@ public static class ZbcWriter {
         bool reqClass  = (cDesc != null) && cDesc.RequiresClass;
         bool reqStruct = (cDesc != null) && cDesc.RequiresStruct;
         bool hasBase   = (cDesc != null) && cDesc.BaseClass != "";
-        bool hasTpRef  = (cDesc != null) && cDesc.TypeParamConstraint != "";
+        bool hasTpRef  = (cDesc != null) && cDesc.TypeParamRefs.Length > 0;
         bool reqCtor   = (cDesc != null) && cDesc.RequiresCtor;
         bool reqEnum   = (cDesc != null) && cDesc.RequiresEnum;
         bool hasFunc   = (cDesc != null) && cDesc.FuncReturnType != "";
@@ -409,7 +409,10 @@ public static class ZbcWriter {
         w.WriteU8(cflags);
         // 载荷顺序为 base、tpRef、接口列表、函数签名、关联类型绑定。
         if (hasBase)  { w.WriteU32(pool.Idx(cDesc.BaseClass)); }
-        if (hasTpRef) { w.WriteU32(pool.Idx(cDesc.TypeParamConstraint)); }
+        if (hasTpRef) {
+            w.WriteU8(cDesc.TypeParamRefs.Length);
+            foreach (var name in cDesc.TypeParamRefs) { w.WriteU32(pool.Idx(name)); }
+        }
         int ifc = (cDesc != null) ? cDesc.InterfaceCount : 0;
         w.WriteU8(ifc);
         int ifi = 0;

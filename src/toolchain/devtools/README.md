@@ -12,7 +12,7 @@
 | `dbg --dap` | 启动桌面 SDK 的本地源码调试会话 |
 | `doc` | 按名字查符号：签名、doc 注释、`file:line`（`z42 doc` 转发到这里；引擎在 `z42.doc`）|
 | `symbolicate` | 离线还原剥离档崩溃栈（`at <fn> +0x<off>` + `.zsym` → `file:line:col`）|
-| `install` | 把 SDK 自带的编辑器集成装进用户编辑器（`z42d install vscode`）|
+| `install` | 下载当前 SDK 发行版的编辑器扩展并安装（`z42d install vscode`） |
 
 当源码目录有多份清单时，`z42d query definition|references` 可用 `--manifest <工程清单>` 指定源码范围。LSP 同一请求可传 `params.z42Manifest`，VS Code 通过资源设置 `z42.projectManifest` 提供该路径。
 
@@ -38,20 +38,19 @@ src/toolchain/devtools/src/{cli,core,lsp}/*.z42  →  z42.devtools.zpkg  →  ap
 | `src/core/` | 查询语法诊断和包内静态与实例方法的位置，统一生成 UTF-16 区间。CLI 与 LSP 都调用这一层 |
 | `src/cli/` | `z42d` 入口、一次性 JSON 查询、文档查询、符号化和编辑器安装 |
 | `src/lsp/` | stdio JSON-RPC、会话协商、文档版本和诊断通知 |
-| [editors/vscode/](editors/vscode) | VS Code 扩展、语言配置、语法高亮与真实宿主测试 |
+| [../editors/](../editors) | 各宿主的扩展源码、配置和测试 |
 | [rust-index/](rust-index) | 构建 Rust 文档索引的仓库工具 |
 
-每个插件在 `editors/<宿主>/` 中维护自己的清单、宿主代码、测试与发布方式。后续目录名为 `visual-studio`、`intellij`、`xcode`，有网页查询需求时再加入 `chrome`。目录随第一个可运行的客户端创建。各宿主入口与验收方式见[编辑器集成设计](../../../docs/internals/src/toolchain/editor-integration.md)。
+各宿主入口与验收方式见[编辑器集成设计](../../../docs/internals/src/toolchain/editor-integration.md)。
 
 **两条安装路，服务不同的人，落点故意不同、互不覆盖：**
 
 | 谁 | 命令 | 落点 | 特点 |
 |---|------|------|------|
-| **SDK 用户** | `z42d install vscode` | `~/.vscode/extensions/z42.z42-lang/`（用户级） | 从 `<sdk>/editors/vscode/` 拷贝；装了 SDK 就能用，不需要仓库 |
+| **SDK 用户** | `z42d install vscode` | `~/.vscode/extensions/z42.z42-lang/`（用户级） | 按 SDK 发行标签下载并校验扩展归档 |
 | **仓库开发者** | `xtask setup vscode` | `<repo>/.vscode/extensions/`（工作区） | **symlink 回源码树**，且先经 `z42c --dump-keywords` 重新生成 grammar——改 Lexer 关键字即时生效 |
 
-资产随 SDK 分发靠 `packages.toml` 的 `[component.editor-assets]`
-（`*.tpl.json` 生成器模板**不进包**，由 `xtask package sdk --verify` 里 packages.toml 自检的组件安装一层守着）。
+发行汇总按扩展清单打出独立归档，`xtask package sdk --verify` 检查发行索引、归档内容和安装流程。
 grammar 防漂移 = `xtask check vscode-syntax`（GREEN gate）。
 
 ## 基础用法
@@ -87,7 +86,7 @@ xtask check vscode-syntax    # 编辑器 grammar 一致性
 | `src/cli/devtools_cli.z42` | **CLI 路由**（对照 `builder_cli.z42`）：`Std.Cli` 嵌套 router 登记全部子命令（每层 `-h`）+ dispatch |
 | `src/cli/doc_cmd.z42` | `z42d doc`：命令行 → `DocQueryOptions`，定索引根与缓存路径，打印 `DocQuery.Run` 的结果 |
 | `src/cli/symbolicate.z42` | **离线符号化引擎**：读崩溃栈 + `.zsym`（多目录递归）→ `SidecarReader` 建 frame-name→行表 索引 → `+0x<off>` 解包(block<<16\|instr) → `file:line:col` |
-| `src/cli/editor_install.z42` | `z42d install <target>`：把 `<sdk>/editors/vscode/` 拷到 `~/.vscode/extensions/z42.z42-lang/` |
+| `src/cli/editor_install.z42` | `z42d install <target>`：从当前 SDK 的发布索引下载安装扩展 |
 | `z42.toml` | 包清单（exe / pack / apphost；依赖 z42.package / z42.project，path 依赖 z42.doc）|
 
 ## 依赖关系

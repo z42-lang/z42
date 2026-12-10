@@ -86,7 +86,7 @@ public static class DocMd {
         sb.Append("> 包路径 `").Append(pkgPath).Append("/`；命名空间 `").Append(nsId).Append("`\n\n");
         int i = 0;
         while (i < g.Decls.Length) {
-            if (g.Decls.Length > 1) { sb.Append("## ").Append(DocMd._declName(g.Decls[i])).Append("\n\n"); }
+            if (g.Decls.Length > 1) { sb.Append("## `").Append(DocMd._declName(g.Decls[i])).Append("`\n\n"); }
             DocMd._loc(sb, g.Decls[i]);
             DocMd._typeDoc(sb, g.Decls[i]);
             DocMd._typeBody(sb, ix, g.Decls[i]);
@@ -334,7 +334,7 @@ public static class DocMd {
     private static void _member(StringBuilder sb, DocItem m) {
         DocComment d = DocParser.Parse(m.Doc);
         sb.Append("<a id=\"").Append(m.Id).Append("\"></a>\n");
-        sb.Append("### ").Append(DocMd._memberSig(m)).Append("\n\n");
+        sb.Append("### `").Append(DocMd._memberSig(m)).Append("`\n\n");
         DocMd._loc(sb, m);
         if (d.Summary.Length > 0) { sb.Append(d.Summary).Append("\n"); }
         if (d.Body.Length > 0) { sb.Append("\n").Append(d.Body).Append("\n"); }

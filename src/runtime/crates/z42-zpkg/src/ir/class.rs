@@ -261,9 +261,8 @@ pub struct ConstraintBundle {
     pub requires_struct: bool,
     pub base_class: Option<String>,
     pub interfaces: Vec<String>,
-    /// L3-G2.5 bare-typeparam: name of another type parameter in the same decl
-    /// that this parameter must be a subtype of. None when no such constraint.
-    pub type_param_constraint: Option<String>,
+    /// Names of declared parameters that this parameter must be a subtype of.
+    pub type_param_refs: Vec<String>,
     /// L3-G2.5 ctor: `where T: new()` — type arg must have a no-arg constructor.
     pub requires_constructor: bool,
     /// L3-G2.5 enum: `where T: enum` — type arg must be an enum type.
@@ -287,7 +286,7 @@ impl ConstraintBundle {
     pub fn is_empty(&self) -> bool {
         !self.requires_class && !self.requires_struct
             && self.base_class.is_none() && self.interfaces.is_empty()
-            && self.type_param_constraint.is_none()
+            && self.type_param_refs.is_empty()
             && !self.requires_constructor
             && !self.requires_enum
             && self.func_signature.is_none()
