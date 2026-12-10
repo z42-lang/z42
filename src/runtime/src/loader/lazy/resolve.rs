@@ -179,7 +179,9 @@ impl LazyLoader {
             return Some(Arc::clone(td));
         }
         // precise-pkg-refs: see `resolve_function`.
-        if let Some(route) = self.symbol_route(class_name) {
+        // A union's storage has the same defining package as its nominal type.
+        let owner_name = class_name.strip_prefix("$union.").unwrap_or(class_name);
+        if let Some(route) = self.symbol_route(owner_name) {
             if self.load_routed(&route) {
                 if let Some(td) = self.type_registry.get(class_name) {
                     return Some(Arc::clone(td));
@@ -190,7 +192,7 @@ impl LazyLoader {
         // Strategy C: use the class's enclosing namespace (strip last segment). Generic
         // arguments are cut first — `Std.List<Std.Int32>` must route by `Std`, not split
         // inside the brackets.
-        if let Some((ns, _)) = symbol_key(class_name).rsplit_once('.') {
+        if let Some((ns, _)) = symbol_key(owner_name).rsplit_once('.') {
             for zpkg_file in self.candidates_for_namespace(ns) {
                 let _ = self.load_zpkg_file(&zpkg_file);
                 if let Some(td) = self.type_registry.get(class_name) {

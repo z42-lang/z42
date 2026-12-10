@@ -1,0 +1,28 @@
+namespace Z42.Symbols;
+
+using Z42.IR;
+
+public static partial class ImportedSymbolLoader {
+    private static void _fillUnion(ImportedSymbols imported, Z42ClassType owner, IrUnionCaseSignature[] branches) {
+        owner.UnionCases = new UnionCaseSymbol[branches.Length];
+        for (int tag = 0; tag < branches.Length; tag = tag + 1) {
+            IrUnionCaseSignature branch = branches[tag];
+            Z42Type[] types = new Z42Type[branch.ParameterTypes.Length];
+            for (int i = 0; i < types.Length; i = i + 1) {
+                types[i] = ImportedSymbolLoader._resolve(imported, branch.ParameterTypes[i], owner.GenericParamNames,
+                    owner.GenericParamCount);
+            }
+            var signature = new Z42FuncType(types, types.Length, owner);
+            signature.ParamNames = branch.ParameterNames;
+            owner.UnionCases[tag] = new UnionCaseSymbol(branch.Name, tag, signature);
+        }
+    }
+
+    private static void _buildUnionLayouts(ImportedSymbols imported) {
+        var layouts = new UnionLayoutBuilder();
+        foreach (var key in imported.ClassesByFqn.Keys()) {
+            var owner = imported.ClassesByFqn.Get(key) as Z42ClassType;
+            if (owner.UnionCases != null) { owner.UnionStorage = layouts.Build(owner); }
+        }
+    }
+}

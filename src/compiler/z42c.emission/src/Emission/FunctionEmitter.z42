@@ -141,7 +141,7 @@ public sealed class FunctionEmitter {
                 : this._ctx.ConcreteUnionType(unionSignature.Ret);
             retName = unionSignature == null ? "" : this._specializedUnionSigName(rt, md.Span);
             if (retName == "") { retName = this._sigTypeName(md.RetType, tp, tpc); }
-            UnionStorageLayout union = rt is Z42InstantiatedType ? UnionStorageLayout.WideFor(rt) : null;
+            UnionStorageLayout union = UnionStorageLayout.WideFor(rt);
             string rsn = union == null ? this._blobStructNameT(rt) : "";
             if (union != null || rsn != "") {
                 this._ctx.RetIsStruct = true;

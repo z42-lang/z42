@@ -87,7 +87,7 @@ public sealed partial class MemberResolver {
         TypeArgBindings inf = TypeArgInference.Infer(env.GetSymbols(), esig, ms.TypeParamNames,
                                                      ms.TypeParamCount, bc.Args, bc.ArgCount);
         bool local = ms.HasDecl && ms.Decl != null;
-        bool unionSignature = env.Symbols.FirstUnionDeclaration != null && ms.CanSpecializeUnionFunction()
+        bool unionSignature = env.Symbols.HasUnions() && ms.CanSpecializeUnionFunction()
             && UnionCaseSymbol.HasOpenSignature(esig);
         if (!inf.Ok) {
             if (unionSignature || (local && MethodTypeParamUse.Consumes(ms.Decl)) || this._requiresStaticWitnesses(bc, ms, env)) {

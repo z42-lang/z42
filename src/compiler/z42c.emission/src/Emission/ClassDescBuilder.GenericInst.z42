@@ -120,7 +120,7 @@ public sealed partial class ClassDescBuilder {
     private string _qInst(string name) { return this._qDecl(name); }
 
     private string _instFieldStorage(string layoutName) {
-        if (this._scope().FirstUnionDeclaration != null) {
+        if (this._scope().HasUnions()) {
             bool array = layoutName.EndsWith("[]");
             string element = array ? layoutName.Substring(0, layoutName.Length - 2) : layoutName;
             Z42Type union = this._g.Layouts.UnionTypeOf(element);
@@ -174,7 +174,7 @@ public sealed partial class ClassDescBuilder {
         desc.StaticFields = template.StaticFields;
         desc.StaticFieldCount = template.StaticFieldCount;
         Z42InstantiatedType instance = null;
-        if (desc.StaticFieldCount > 0 && this._scope().FirstUnionDeclaration != null) {
+        if (desc.StaticFieldCount > 0 && this._scope().HasUnions()) {
             instance = this._g.Layouts.PreparedUnionHost(instName);
         }
         ClassArgsMap args = instance == null ? null : new ClassArgsMap(instance);

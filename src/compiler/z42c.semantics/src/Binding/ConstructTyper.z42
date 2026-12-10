@@ -220,7 +220,7 @@ public sealed class ConstructTyper {
             // 单一 choke point，不再在此另发 E0401，避免同一未定义类型双重报错）。
             this._tc._chkTypeRef(t, env, n.Type.Span);   // enforce-class-access + 未定义类型 E0443：new 类型引用
         }
-        if (env.Symbols.FirstUnionDeclaration != null && UnionCaseSymbol.UnionOf(t) != null) { return this._unionNewError(t, n.Span); }
+        if (env.Symbols.HasUnions() && UnionCaseSymbol.UnionOf(t) != null) { return this._unionNewError(t, n.Span); }
         // fix-new-prim-value：`new <基元>()` 折成**零值**，不是「分配一个空的包装类对象」。
         //
         // 此前两支汇合后径直去解析 ctor 键 ⇒ 发 `obj_new int int.int()` ⇒ VM 按 `Std.Int32` 的
@@ -323,7 +323,7 @@ public sealed class ConstructTyper {
         // 注册侧本就给了不同的键（首个裸名、其余全签名 mangle），所以这里只是把「选哪个」
         // 修对，**不动任何发射键** ⇒ 今天能正确解析的程序（ctor arity 唯一）字节零漂移。
         MethodSymbol[] cands = cls != null ? cls.InstanceCtors() : new MethodSymbol[0];
-        if (inst != null && env.Symbols.FirstUnionDeclaration != null) {
+        if (inst != null && env.Symbols.HasUnions()) {
             cands = MemberResolver.ProjectUnionHostOverloads(cands, inst);
         }
         bool hasNamed = cands.Length > 1 && this._tc._overload._hasNamedArg(rawArgs, argc, env);

@@ -1,0 +1,12 @@
+namespace Demo.UnionSwitchApp;
+
+using Demo.UnionSwitch;
+
+void Main() {
+    State state = State.Stopped;
+    int count = state switch {
+        State.Stopped => 0,
+        State.Running(n) => n,
+    };
+    Assert.Equal(0, count);
+}

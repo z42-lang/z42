@@ -89,6 +89,7 @@ public sealed class ExportedFieldZ {
 }
 
 public sealed class ExportedClassZ {
+    public IrUnionCaseSignature[] UnionCases;
     public string            Name;        // 裸名（非 FQ；C# ct.Name 实测）
     public bool              HasBase;
     public string            BaseName;    // 短名（"Object"——TSIG 用符号表基名，区别于 TYPE 段的 "Std.Object"）

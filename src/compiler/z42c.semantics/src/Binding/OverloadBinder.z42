@@ -733,7 +733,7 @@ public sealed partial class OverloadBinder {
                                           BoundExpr[] args, int argCount, Z42Type[] typeArgs, Span sp,
                                           Expr[] rawArgs, TypeEnv env, Z42InstantiatedType receiver = null) {
         MethodSymbol[] candidates = this._collectOverloads(symbols, ct, name);
-        MethodSymbol[] projected = symbols.FirstUnionDeclaration == null ? candidates
+        MethodSymbol[] projected = !symbols.HasUnions() ? candidates
             : MemberResolver.ProjectUnionHostOverloads(candidates, receiver);
         if (projected != candidates) {
             MethodSymbol selected = this._resolveOverloadCands(symbols, projected, name, args, argCount,

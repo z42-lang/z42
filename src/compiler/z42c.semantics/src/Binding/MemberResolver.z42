@@ -25,7 +25,7 @@ public sealed partial class MemberResolver {
     }
 
     internal BoundExpr _bindMember(MemberExpr m, TypeEnv env) {
-        if (env.Symbols.FirstUnionDeclaration != null) {
+        if (env.Symbols.HasUnions()) {
             BoundExpr unionValue = this._tryBindUnionCase(m, null, env);
             if (unionValue != null) { return unionValue; }
         }

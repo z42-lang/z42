@@ -33,7 +33,7 @@ public sealed partial class MemberResolver {
 
     [Suppress("style.fnLinesHard", "78 body lines；拆分见 code-organization.md")]
     private BoundExpr _bindCallCore(CallExpr call, TypeEnv env) {
-        if (env.Symbols.FirstUnionDeclaration != null && call.Callee is MemberExpr) {
+        if (env.Symbols.HasUnions() && call.Callee is MemberExpr) {
             BoundExpr unionValue = this._tryBindUnionCase(call.Callee as MemberExpr, call, env);
             if (unionValue != null) { return unionValue; }
         }

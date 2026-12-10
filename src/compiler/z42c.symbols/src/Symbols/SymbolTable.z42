@@ -133,6 +133,8 @@ public sealed partial class SymbolTable {
     // 由 SymbolCollector 在**任何** stub 注册之前一次算好，两个生产点都读这里。
     public StrMap MultiArityNames;
     public Span FirstUnionDeclaration;
+    internal bool HasImportedUnions;
+    public bool HasUnions() { return this.FirstUnionDeclaration != null || this.HasImportedUnions; }
     private StrMap _firstArity;   // NoteArities 的中间态：短名 → 首次见到的 arity
     public StrMap CurrentAliases;   // add-type-alias：当前 CU 的文件级类型别名 name → TypeExpr（null=无）；per-CU 设置
     // 正在收集成员的类（展平名，嵌套为 `Outer+Inner`；"" = 不在类里）。裸类型名主解析落空时沿它的 `+` 链上溯找
@@ -230,6 +232,7 @@ public sealed partial class SymbolTable {
     private SymbolTable(SymbolTable parent) {
         this._methodConstraints = parent._methodConstraints;
         this.FirstUnionDeclaration = parent.FirstUnionDeclaration;
+        this.HasImportedUnions = parent.HasImportedUnions;
         this.ClassesByFqn = parent.ClassesByFqn;   // fix-type-ref-ns-collision：共享 FQN 视图（并行段内只读）
         this.FunctionsByFqn = parent.FunctionsByFqn;   // 共享（并行段内只读）
         this.FuncOverloadsByFqn = parent.FuncOverloadsByFqn;   // free-function-overloads：共享（并行段内只读）

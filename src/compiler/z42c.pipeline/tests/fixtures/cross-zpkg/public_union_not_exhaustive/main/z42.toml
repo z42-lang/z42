@@ -1,0 +1,8 @@
+[project]
+name = "demo.unionswitchapp"
+version = "0.1.0"
+kind = "exe"
+pack = true
+
+[dependencies]
+"demo.unionswitch" = "0.1.0"

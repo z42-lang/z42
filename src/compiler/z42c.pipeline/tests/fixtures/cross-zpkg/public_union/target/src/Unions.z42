@@ -1,0 +1,37 @@
+namespace Demo.UnionContract;
+
+public union Small { Empty, Count(int) }
+
+public union Wide { Empty, Amount(long) }
+
+public class Item {
+    public int Code;
+    public Item(int code) { this.Code = code; }
+}
+
+public struct Ticket {
+    public int Number;
+    public Item Owner;
+
+    public Ticket(int number, Item owner) {
+        this.Number = number;
+        this.Owner = owner;
+    }
+}
+
+public union Value { Empty, Text(string text), Number(long), Data(Ticket ticket) }
+
+public Small Next(Small value) => value switch {
+    Small.Empty => Small.Count(0),
+    Small.Count(n) => Small.Count(n + 1),
+};
+
+public Wide CopyWide(Wide value) => value;
+
+public Value CopyValue(Value value) => value;
+
+public Value[] Remember(Value value) {
+    var values = new Value[2];
+    values[1] = value;
+    return values;
+}

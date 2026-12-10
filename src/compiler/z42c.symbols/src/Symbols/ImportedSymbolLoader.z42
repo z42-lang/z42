@@ -25,6 +25,7 @@ public sealed class StrBox {
 
 // 加载产物（镜像 C# ImportedSymbols 子集）。
 public sealed class ImportedSymbols {
+    internal bool HasUnions;
     public StrMap FunctionsByFqn;   // `ns.name` → MethodSymbol（自由函数；resolve-free-functions-by-namespace：此前按裸名、同名跨 ns 塌成一份）
     // add-bare-name-ambiguity-diagnostic：短名 → **全部**声明 ns（"|" 连接，加载序）。每个 active 模块都记一笔
     // （歧义判据 / 诊断指路用）。
@@ -222,6 +223,7 @@ public static partial class ImportedSymbolLoader {
         // 独占）。先收集再一次 ParallelFor；收集序 = 原逐模块序，所以每个类拿到的成员与登记顺序和串行逐字节一致。
         // 委托 / 自由函数 / 接口方法不依赖已填的类成员（`_resolve` 只查骨架表），仍在下面逐模块串行。
         ImportedSymbolLoader._fillClasses(r, exported, order, orderN, tier0, impMultiArity, impMultiAll);
+        if (r.HasUnions) { ImportedSymbolLoader._buildUnionLayouts(r); }
         oi = 0;
         while (oi < orderN) {
             i = order[oi];
@@ -472,6 +474,10 @@ private static string _fqTrimTypeArgs(string fq) {
     }
 
     internal static void _fillClass(ImportedSymbols r, Z42ClassType ct, ExportedClassZ cl) {
+        if (cl.UnionCases != null) {
+            ImportedSymbolLoader._fillUnion(r, ct, cl.UnionCases);
+            return;
+        }
         ImportedSymbolLoader._fillConstructedInterfaces(r, ct, cl);
         string[] tps = cl.TypeParams;
         int tpc = cl.TpCount;

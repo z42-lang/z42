@@ -6,7 +6,7 @@ using Z42.Symbols;
 
 public sealed partial class PatternBinder {
     internal BoundPattern TryBindUnionCase(TypeExpr type, Pattern[] children, int count, Z42Type subject, TypeEnv env, Span span) {
-        if (env.Symbols.FirstUnionDeclaration == null) { return null; }
+        if (!env.Symbols.HasUnions()) { return null; }
         NamedType name = type as NamedType;
         if (name == null) { return null; }
         int dot = name.Name.LastIndexOf('.');

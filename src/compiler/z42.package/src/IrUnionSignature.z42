@@ -1,0 +1,58 @@
+namespace Z42.IR;
+
+public sealed class IrUnionCaseSignature {
+    public string Name;
+    public string[] ParameterNames;
+    public string[] ParameterTypes;
+
+    public IrUnionCaseSignature(string name, string[] parameterNames, string[] parameterTypes) {
+        this.Name = name;
+        this.ParameterNames = parameterNames;
+        this.ParameterTypes = parameterTypes;
+    }
+}
+
+public static class IrUnionSignature {
+    private static string _sentinel = "$UnionCases";
+
+    public static IrAttrRef Encode(IrUnionCaseSignature[] cases) {
+        string[] rows = new string[cases.Length];
+        for (int tag = 0; tag < cases.Length; tag = tag + 1) {
+            IrUnionCaseSignature branch = cases[tag];
+            string[] parts = new string[1 + 2 * branch.ParameterTypes.Length];
+            parts[0] = branch.Name;
+            for (int i = 0; i < branch.ParameterTypes.Length; i = i + 1) {
+                parts[1 + 2 * i] = branch.ParameterNames[i];
+                parts[2 + 2 * i] = branch.ParameterTypes[i];
+            }
+            rows[tag] = String.Join("\t", parts);
+        }
+        return new IrAttrRef(_sentinel, String.Join("\n", rows));
+    }
+
+    public static IrUnionCaseSignature[] Decode(IrAttrRef[] attrs, int count) {
+        for (int i = 0; i < count; i = i + 1) {
+            if (attrs[i].TypeName == _sentinel) { return IrUnionSignature._decodeCases(attrs[i].FactoryFunc); }
+        }
+        return null;
+    }
+
+    private static IrUnionCaseSignature[] _decodeCases(string payload) {
+        string[] rows = payload.Split("\n");
+        var cases = new IrUnionCaseSignature[rows.Length];
+        for (int tag = 0; tag < rows.Length; tag = tag + 1) {
+            string[] parts = rows[tag].Split("\t");
+            if (parts.Length % 2 != 1 || parts[0] == "") { return null; }
+            int count = (parts.Length - 1) / 2;
+            string[] names = new string[count];
+            string[] types = new string[count];
+            for (int i = 0; i < count; i = i + 1) {
+                names[i] = parts[1 + 2 * i];
+                types[i] = parts[2 + 2 * i];
+                if (types[i] == "") { return null; }
+            }
+            cases[tag] = new IrUnionCaseSignature(parts[0], names, types);
+        }
+        return cases;
+    }
+}

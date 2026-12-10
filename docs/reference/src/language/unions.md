@@ -24,6 +24,32 @@ union 按其大小和对齐直接存入结构体，复制结构体会同时复�
 
 同包非泛型类和结构体的 `private` 或 `internal` 字段也可以使用 `U[]`。这两类成员类型同样适用于自动属性，例如 `internal Result Current { get; set; }`。只读自动属性可在所属类型的构造器中赋值。`U[]` 成员默认值为 `null`，赋值及复制所属结构体时会共享数组。
 
+## 跨包使用
+
+依赖包可以声明非泛型的 `public union`。消费包可以构造和匹配它的分支，穷尽检查使用定义方声明的全部分支。载荷可按位置传入，也可在声明提供名字时按名字传入。
+
+```z42
+// 库
+namespace Storage;
+
+public union ReadResult { End, Bytes(int), Error(string message) }
+public ReadResult Read() => ReadResult.Bytes(42);
+```
+
+```z42
+// 消费包
+using Storage;
+
+ReadResult result = Read();
+int count = result switch {
+    ReadResult.End => 0,
+    ReadResult.Bytes(n) => n,
+    ReadResult.Error(_) => -1,
+};
+```
+
+公开的非泛型自由函数可以按值接收、返回这类联合，也可以传递它的一维数组。联合值使用定义方的紧凑布局并按值复制。联合数组共享数组引用。
+
 ## 泛型联合
 
 同一包内，闭合泛型 union 也支持构造、默认值、复制、按值传参与返回、匹配以及数组元素。不同实参产生独立的类型和布局。匹配时从被匹配值取得类型实参。
@@ -94,4 +120,4 @@ bool found = HasValue<int>(42);
 
 泛型实例方法以及泛型宿主中依赖方法自身型参的成员体仍需接通布局支持。闭包捕获联合值需要装箱支持。布局依赖尚未闭合的型参时，开放调用或直接委托引用报告 `E0501`。
 
-泛型容器中的 union 值、包含 union 的公开或跨包签名，以及将内嵌含引用 union 的结构体用于公开声明，仍报告 `E0501`。union 的反射和 union 数组的 `GetValue`、`SetValue` 需要装箱支持。
+泛型容器中的 union 值、使用 union 的公开成员签名、公开泛型联合的跨包使用、`ref` 联合参数，以及在消费包中将导入的联合值直接存入字段，仍需布局或类型元数据支持。内嵌含引用 union 的结构体仍不能用于公开声明。union 的反射和 union 数组的 `GetValue`、`SetValue` 需要装箱支持。

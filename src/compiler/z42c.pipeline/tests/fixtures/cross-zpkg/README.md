@@ -78,6 +78,7 @@ zpkg colocate 进 main dist，而惰性加载器**先搜 entry zpkg 同目录**�
 
 | 测试 | 覆盖 | 关键路径 |
 |------|------|---------|
+| `public_union` / `public_union_not_exhaustive` | 跨包构造、按值传参和返回、联合数组、GC 与穷尽检查诊断 | TYPE 的 `$UnionCases` → 导入符号和布局 → 运行期按定义包解析联合存储 |
 | `impl_propagation` | 跨 zpkg `impl IGreet for Robot` | IMPL section 序列化 → merge → IrGen QualifyClassName → VM lazy loader |
 | `dup_fqn_crosspkg` | **负例**：两个包同 FQN → E0601 | ImportedSymbolLoader 包名累积 → SymbolTable 判据 → 两个 choke point |
 | `available_skew` / `available_present` | `available!()` 按**实际依赖图**折常量 + 剪分支 | 加载期常量折叠 → CFG 剪枝（`skew-absent.txt`） |

@@ -1,0 +1,31 @@
+namespace Demo.UnionApp;
+
+using Demo.UnionContract;
+
+int Read(Value value) => value switch {
+    Value.Empty => 0,
+    Value.Text(text) => text.Length,
+    Value.Number(_) => -1,
+    Value.Data(ticket) => ticket.Number + ticket.Owner.Code,
+};
+
+void Main() {
+    Value cold = Value.Text(text = "hello");
+    Assert.Equal(5, Read(cold));
+
+    Small count = Next(Small.Count(41));
+    Assert.True(count is Small.Count(42));
+
+    Wide wide = CopyWide(Wide.Amount(5000000000L));
+    Assert.True(wide is Wide.Amount(5000000000L));
+
+    Value original = Value.Data(ticket = new Ticket(17, new Item(25)));
+    Value copy = CopyValue(original);
+    original = Value.Number(1L);
+    Assert.Equal(-1, Read(original));
+    Value[] history = Remember(copy);
+    copy = Value.Empty;
+    GC.ForceCollect();
+    Assert.Equal(0, Read(history[0]));
+    Assert.Equal(42, Read(history[1]));
+}

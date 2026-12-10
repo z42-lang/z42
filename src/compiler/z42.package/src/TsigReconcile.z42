@@ -297,6 +297,9 @@ public static class TsigReconcile {
                                   cd.TypeParams == null ? new string[0] : cd.TypeParams, cd.TypeParamCount);
         TsigReconcile._reconClassTail(cd, ecz, isStruct);   // Interfaces / BaseFqn / flags / 约束搬运
         ecz.ConstructedInterfaces = TsigReconcile._constructedInterfaces(cd);
+        if (isStruct && cd.AttrCount > 0) {
+            ecz.UnionCases = IrUnionSignature.Decode(cd.Attrs, cd.AttrCount);
+        }
         return ecz;
     }
 

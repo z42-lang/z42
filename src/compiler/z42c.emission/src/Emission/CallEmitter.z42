@@ -86,10 +86,8 @@ public sealed partial class CallEmitter {
 
     private TypedReg _allocReturnSlot(Z42Type type, string layout) {
         type = this._ctx.ConcreteUnionType(type);
-        if (type is Z42InstantiatedType) {
-            UnionStorageLayout union = UnionStorageLayout.WideFor(type);
-            if (union != null) { return this._ee._allocWideUnion(type, union); }
-        }
+        UnionStorageLayout union = UnionStorageLayout.WideFor(type);
+        if (union != null) { return this._ee._allocWideUnion(type, union); }
         string name = layout != "" ? layout : this._ee._blobStructName(type);
         TypedReg slot = this._ctx.Alloc(IrType.Ref);
         this._ctx.Emit(new StructAllocInstr(slot, this._ee._blobAllocationName(type, name),
@@ -470,7 +468,7 @@ public sealed partial class CallEmitter {
     }
 
     private bool _requiresUnionHost(BoundCall call) {
-        return this._ctx.Symbols.FirstUnionDeclaration != null && call.OwnerCt != null
+        return this._ctx.Symbols.HasUnions() && call.OwnerCt != null
             && call.MethodTypeArgCount == 0 && call.OwnerCt.NeedsConcreteUnionBody();
     }
 
@@ -574,7 +572,7 @@ public sealed partial class CallEmitter {
     // 含尖括号（`ReadSecondS$1$Loc<T,int>`），再套一层没法无歧义解析。
     private string _specializeGenericBody(string func, BoundCall c) {
         if (c.MethodTypeArgCount <= 0) {
-            if (this._ctx.Symbols.FirstUnionDeclaration != null && this._ctx.Gen != null
+            if (this._ctx.Symbols.HasUnions() && this._ctx.Gen != null
                 && this._ctx.Gen.RequiresUnionSpecialization(func)) {
                 this._ctx.Gen.Diags.Error(DiagnosticCodes.UnsupportedSyntax,
                     "this union function needs concrete type arguments", c.Span);

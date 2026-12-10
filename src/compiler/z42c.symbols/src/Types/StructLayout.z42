@@ -227,7 +227,7 @@ public sealed partial class StructLayout {
             ii = ii + 1;
         }
         sl._erasureNames = erasure;
-        if (table.FirstUnionDeclaration != null) {
+        if (table.HasUnions()) {
             sl._registerMemberUnions(all);
             if (sl._hasDependentUnionMembers) { sl._prepareDeclaredUnionHosts(all); }
         }

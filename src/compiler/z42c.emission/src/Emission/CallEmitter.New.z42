@@ -153,7 +153,7 @@ public sealed partial class CallEmitter {
             string sfq = (mg.OwnerCt != null ? this._ctx.QualifyType(mg.OwnerCt, mg.ClassName) : this._ctx.QualifyClass(mg.ClassName))
                        + "." + mg.StaticKey;
             TypedReg sdst = this._ctx.Alloc(IrType.Ref);
-            if (this._ctx.Symbols.FirstUnionDeclaration != null && this._ctx.Gen.RequiresUnionSpecialization(sfq)) {
+            if (this._ctx.Symbols.HasUnions() && this._ctx.Gen.RequiresUnionSpecialization(sfq)) {
                 this._ctx.Gen.Diags.Error(DiagnosticCodes.UnsupportedSyntax,
                     "this union function needs concrete type arguments", mg.Span);
                 this._ctx.Emit(new ConstNullInstr(sdst));

@@ -105,7 +105,7 @@ void test_wide_union_allocates_exact_layout_slots_at_function_entry() {
 void test_package_union_rejects_emission_before_compiling_consumers() {
     string[] sources = new string[]{
         "U Make() => U.End;",
-        "public union U { End, Bytes(string) } public U Exported() => U.End;",
+        "public union U { End, Bytes(string) } public void Exported(ref U value) {}",
     };
     string[] files = new string[]{ "consumer.z42", "union.z42" };
     CompiledModuleZ[] result = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
@@ -131,10 +131,28 @@ void test_wide_union_can_be_constructed_and_matched_across_files() {
 }
 
 [Test]
-void test_packed_union_exports_require_metadata() {
+void test_public_union_exports_branch_metadata_and_native_layout() {
+    string prefix = "public union U { End, Bytes(int) } ";
+    var result = IrDump.BuildModuleD(prefix + "public U Make() => U.End;", "export.z42", null, null);
+    Assert.Equal(0, result.ErrorCount);
+    Assert.Equal("U", result.Module.Classes[0].Name);
+    var branches = IrUnionSignature.Decode(result.Module.Classes[0].Attrs, result.Module.Classes[0].AttrCount);
+    Assert.Equal("End", branches[0].Name);
+    Assert.Equal("int", branches[1].ParameterTypes[0]);
+    Assert.Equal("$union.U", result.Module.Classes[1].Name);
+    Assert.Equal(8, result.Module.Classes[1].StructSize);
+}
+
+[Test]
+void test_union_exports_require_metadata() {
     string prefix = "public union U { End, Bytes(int) } ";
     Assert.True(IrDump.BuildModuleD(prefix + "class C { public U Field; }", "field.z42", null, null).DiagMsgs()[0].Contains("E0501"));
-    Assert.True(IrDump.BuildModuleD(prefix + "public U Make() => U.End;", "export.z42", null, null).DiagMsgs()[0].Contains("E0501"));
+    string hidden = "union U { End, Bytes(int) } public U Make() => U.End;";
+    Assert.True(IrDump.BuildModuleD(hidden, "hidden.z42", null, null).DiagMsgs()[0].Contains("E0501"));
+    string generic = "public union G<T> { End, Data(T) } public union U { End, Data(G<int>) }";
+    Assert.True(IrDump.BuildModuleD(generic, "generic.z42", null, null).DiagMsgs()[0].Contains("E0501"));
+    string nested = prefix + "public struct S { internal U Field; } public union V { Data(S) }";
+    Assert.True(IrDump.BuildModuleD(nested, "nested.z42", null, null).DiagMsgs()[0].Contains("E0501"));
 }
 
 [Test]

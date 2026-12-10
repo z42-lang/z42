@@ -42,7 +42,7 @@ public static class MethodTypeArgSubst {
         if (call != null && call.TypeArgCount > 0) {
             return MethodTypeArgSubst.ForExplicitTypeArgs(method, call, env);
         }
-        if (env.Symbols.FirstUnionDeclaration == null || !method.CanSpecializeUnionFunction()
+        if (!env.Symbols.HasUnions() || !method.CanSpecializeUnionFunction()
             || !UnionCaseSymbol.HasOpenSignature(method.Signature)) {
             return method;
         }
