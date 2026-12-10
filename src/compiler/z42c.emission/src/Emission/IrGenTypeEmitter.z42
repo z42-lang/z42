@@ -306,9 +306,9 @@ public sealed class IrGenTypeEmitter {
                         if (model.HasBody(ikey)) {
                             bool ist = Mod.Has(imd.ModFlags, Mod.Static);
                             var ife = new FunctionEmitter(model.Symbols, g);
-                            IrFunction iirf = ife.EmitFunction(g._qType(iowner, itn) + "." + imk, imd,
+                            IrFunction iirf = ife.EmitFunction(ImplTargets.FunctionName(iowner, itn, imk, g.Ns), imd,
                                                                model.GetBody(ikey), !ist, ist, iowner, im.TargetParamNames, im.TargetParamNames.Length);
-                            iirf.Visibility = DeclFacts._visCode(imd.ModFlags, 1);   // add-member-visibility
+                            iirf.Visibility = DeclFacts._visCode(imd.ModFlags, 0);   // 与 impl 导出面保持同一默认可见性
                             iirf.MethodFlags = iirf.MethodFlags | IrGenFacts._methodFlags(imd.ModFlags);   // 或：保住 FunctionEmitter 置的 sret 位   // add-method-modifiers
                             iirf.Attrs = g._classDescB._attrRefs(im.Methods[ij]); iirf.AttrCount = iirf.Attrs.Length;
                             iirf.ParamAttrs = g._classDescB._paramAttrRefs(imd, !ist); iirf.ParamAttrsLen = iirf.ParamAttrs.Length;

@@ -16,15 +16,15 @@ public static class DepReconcile {
             scan.Opened[idx] = z;
         }
         string dir = scan.OpenedDirs[idx];
-        ZpkgModuleTypes[] types = ZpkgReader.ReadModuleTypes(z, dir);
-        ZpkgModuleSigs[] mods = ZpkgReader.ReadModuleSigs(z, types);
+        var metadata = ZpkgReader.ReadModuleMetadata(z, dir);
+        ZpkgModuleSigs[] mods = metadata.Sigs;
         int i = 0;
         while (i < mods.Length) {
             scan.Index.AddModule(mods[i].Functions, mods[i].FuncCount, mods[i].Namespace);
             i = i + 1;
         }
         scan.Index.Seal();
-        ExportedModuleZ[] tsig = TsigReconcile.Rebuild(z, dir, scan.World, types, mods);
+        ExportedModuleZ[] tsig = TsigReconcile.Rebuild(z, dir, scan.World, metadata.Types, mods);
         i = 0;
         while (i < tsig.Length) {
             if (scan.ExportedCount == scan.Exported.Length) {

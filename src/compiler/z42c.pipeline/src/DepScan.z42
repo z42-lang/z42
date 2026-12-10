@@ -84,8 +84,11 @@ public static class DepScan {
         int ppi = 0;
         while (ppi < paths.Length) {
             if (worldIdxOf[ppi] >= 0) {
-                if (cached[ppi].Types == null) { cached[ppi].Types = ZpkgReader.ReadModuleTypes(opened[ppi], Path.GetDirectoryName(paths[ppi])); }
-                if (cached[ppi].Mods == null) { cached[ppi].Mods = ZpkgReader.ReadModuleSigs(opened[ppi], cached[ppi].Types); }
+                if (cached[ppi].Types == null || cached[ppi].Mods == null) {
+                    var metadata = ZpkgReader.ReadModuleMetadata(opened[ppi], Path.GetDirectoryName(paths[ppi]));
+                    cached[ppi].Types = metadata.Types;
+                    cached[ppi].Mods = metadata.Sigs;
+                }
                 lazyWorld.Preset(worldIdxOf[ppi], cached[ppi].Types, cached[ppi].Mods);
             }
             ppi = ppi + 1;

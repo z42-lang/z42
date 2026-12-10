@@ -32,8 +32,7 @@ public static class TsigReconcile {
         ReconWorldPkg[] wp = new ReconWorldPkg[wc];
         int wi = 0;
         while (wi < wc) {
-            var types = ZpkgReader.ReadModuleTypes(world[wi], worldDirs[wi]);
-            wp[wi] = new ReconWorldPkg(types, ZpkgReader.ReadModuleSigs(world[wi], types));
+            wp[wi] = ZpkgReader.ReadModuleMetadata(world[wi], worldDirs[wi]);
             wi = wi + 1;
         }
         return wp;
@@ -48,8 +47,8 @@ public static class TsigReconcile {
 
     // 从 TYPE/SIGS/IMPL 重建 z 的 ExportedModuleZ[]（world = 惰性跨包类型世界，见 LazyReconWorld）。
     public static ExportedModuleZ[] Rebuild(ZpkgInfo z, string zDir, LazyReconWorld world) {
-        var types = ZpkgReader.ReadModuleTypes(z, zDir);
-        return TsigReconcile.Rebuild(z, zDir, world, types, ZpkgReader.ReadModuleSigs(z, types));
+        var metadata = ZpkgReader.ReadModuleMetadata(z, zDir);
+        return TsigReconcile.Rebuild(z, zDir, world, metadata.Types, metadata.Sigs);
     }
     // perf-tsig-reconcile-index：调用方已解析整包 TYPE/SIGS（DepScan 与 DepIndex / world 预设共用一份）。
     public static ExportedModuleZ[] Rebuild(ZpkgInfo z, string zDir, LazyReconWorld world,
@@ -102,7 +101,7 @@ public static class TsigReconcile {
         }
         // drop-tsig-expt（P3）：IMPL 段（跨包 impl Trait for Type）仍写——读进 Impls
         // （取代 ReadTsig 的 _readImpl；DepScan 消费侧靠它做跨包 impl 传播）。
-        ZpkgReader.ReadImplInto(z, r, n);
+        ZpkgReader.ReadImplInto(z, r, sigs);
         return r;
     }
 
@@ -666,7 +665,7 @@ public static class TsigReconcile {
     }
 
 
-    private static ExportedMethodZ _methodFromSig(IrFunction f, string mkey) {
+    internal static ExportedMethodZ _methodFromSig(IrFunction f, string mkey) {
         bool isInstance = !f.IsStatic;
         ExportedParamZ[] ps = TsigReconcile._params(f, isInstance);
         ExportedMethodZ em = new ExportedMethodZ(mkey, f.RetType, TsigReconcile._visStr(f.Visibility),

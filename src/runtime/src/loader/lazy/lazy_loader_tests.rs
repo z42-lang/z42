@@ -249,7 +249,6 @@ fn dependency_candidates_require_the_declared_file_name() {
     let mut entry = crate::loader::decode_program_bytes(&empty_zbc()).unwrap();
     entry.dependencies.push(ZpkgDep {
         file: "chosen.zpkg".into(),
-        namespaces: vec!["Demo.Minimal".into()],
         symbols: vec![],
     });
     let same_namespace = crate::loader::resolve_namespace(&LocalFs, "Demo.Minimal", dirs).unwrap();
@@ -286,7 +285,6 @@ fn missing_exact_symbol_owner_does_not_load_other_candidates() {
     loader.vfs = fs;
     loader.note_symbol_owners(&[ZpkgDep {
         file: "chosen.zpkg".into(),
-        namespaces: vec!["Demo.Minimal".into()],
         symbols: vec![super::symbols::symbol_key(&function).to_owned(), type_name.into()],
     }]);
 
@@ -361,7 +359,7 @@ fn ll_inmem_program(
         entry_hint: None,
         dependencies: deps
             .iter()
-            .map(|f| crate::zpkg::format::ZpkgDep { file: (*f).to_string(), namespaces: vec![], symbols: vec![] })
+            .map(|f| crate::zpkg::format::ZpkgDep { file: (*f).to_string(), symbols: vec![] })
             .collect(),
         import_namespaces: vec![],
         impl_pairs: vec![],

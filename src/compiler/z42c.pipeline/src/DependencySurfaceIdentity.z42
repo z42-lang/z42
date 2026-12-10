@@ -20,7 +20,7 @@ public static class DependencySurfaceIdentity {
                 && tag != "SIGS" && tag != "MODS" && tag != "IMPL" && tag != "BLID") { return ""; }
             si = si + 1;
         }
-        if (!DependencySurfaceIdentity._emptyImpl(z)) { return ""; }
+        if (z.HasSection("IMPL")) { return ""; }
         if (ce.Mods == null) { ce.Mods = ZpkgReader.ReadModuleSigs(z); }
         if (ce.Types == null) { ce.Types = ZpkgReader.ReadModuleTypes(z, Path.GetDirectoryName(ce.Path)); }
         if (ce.Mods.Length != ce.Types.Length) { return ""; }
@@ -62,17 +62,4 @@ public static class DependencySurfaceIdentity {
     }
 
     // Nonempty cross-package impl metadata needs its own canonical projection before this path can reuse it.
-    private static bool _emptyImpl(ZpkgInfo z) {
-        ZpkgSection section = z.Section("IMPL");
-        if (section == null) { return true; }
-        var c = new ZpkgCursor(z.Data, section.Offset);
-        int count = c.U16();
-        int i = 0;
-        while (i < count) {
-            c.U32();
-            if (c.U16() != 0) { return false; }
-            i = i + 1;
-        }
-        return true;
-    }
 }

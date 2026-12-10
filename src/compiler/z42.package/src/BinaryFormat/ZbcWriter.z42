@@ -46,6 +46,11 @@ public static class ZbcWriter {
     // ── 字符串池预扫（顺序即 STRS 字节序，须 1:1 复刻 C# InternPoolStrings full 模式）──────────
     [Suppress("style.fnLinesHard", "100 body lines；拆分见 code-organization.md")]
     public static void InternPoolStrings(IrModule irm, ZbcStringPool pool, int[] strRemap) {
+        ZbcWriter.InternPoolStrings(irm, pool, strRemap, true);
+    }
+
+    [Suppress("style.fnLinesHard", "字符串池按各段的引用顺序预扫")]
+    public static void InternPoolStrings(IrModule irm, ZbcStringPool pool, int[] strRemap, bool includeDebug) {
         pool.Intern(irm.Name);
         // const.str 池（z42c StringPool 1-based，[0]="" 占位 → 从 1 起）→ 记 remap。
         int s = 1;
@@ -101,30 +106,7 @@ public static class ZbcWriter {
         int fi = 0;
         while (fi < irm.FuncCount) {
             IrFunction fdef = irm.Functions[fi];
-            pool.Intern(fdef.Name);
-            pool.Intern(fdef.RetType);
-            int p = 0;
-            while (p < fdef.ParamTypeCount) { pool.Intern(fdef.ParamTypes[p]); p = p + 1; }
-            // add-param-metadata（zbc 1.25）：参数名 + str 默认值（kind 5）入池。
-            int pn = 0;
-            while (pn < fdef.ParamNames.Length) { pool.Intern(fdef.ParamNames[pn]); pn = pn + 1; }
-            int pdk = 0;
-            while (pdk < fdef.ParamDefaultKinds.Length) { if (fdef.ParamDefaultKinds[pdk] == 5) { pool.Intern(fdef.ParamDefaultStrs[pdk]); } pdk = pdk + 1; }
-            // add-reflective-invoke：方法级泛型类型形参名（写序=params 后、attr 前，与 WriteSigEntries 一致）。
-            // 非泛型方法 TypeParamCount=0 → 不 intern → STRS 池逐字节不变。
-            int ftp = 0;
-            while (ftp < fdef.TypeParamCount) { pool.Intern(fdef.TypeParams[ftp]); ftp = ftp + 1; }
-            ZbcWriter.InternConstraintBundles(fdef.TypeParamConstraints, pool);
-            // SIGS attr-ref 串（add-attribute-reflection）：函数级 + 每参数级。
-            int fax = 0;
-            while (fax < fdef.AttrCount) { pool.Intern(fdef.Attrs[fax].TypeName); pool.Intern(fdef.Attrs[fax].FactoryFunc); fax = fax + 1; }
-            int pax = 0;
-            while (pax < fdef.ParamAttrsLen) {
-                IrAttrRefList pal = fdef.ParamAttrs[pax];
-                int paj = 0;
-                while (paj < pal.Count) { pool.Intern(pal.Items[paj].TypeName); pool.Intern(pal.Items[paj].FactoryFunc); paj = paj + 1; }
-                pax = pax + 1;
-            }
+            ZbcWriter.InternSigStrings(fdef, pool);
             // 各块指令引用串（Call.Func/VCall.Method/Field/ObjNew 类名+ctor 等）；zbc 1.51 不再 intern 死块标签。
             int b = 0;
             while (b < fdef.BlockCount) {
@@ -133,23 +115,51 @@ public static class ZbcWriter {
                 while (ii < blk.InstrCount) { ZbcInstr.InternStrings(pool, blk.Instrs[ii]); ii = ii + 1; }
                 b = b + 1;
             }
-            // 异常表串（C# 实证：块循环后、LineTable 前；TryStart/TryEnd/CatchLabel + CatchType 非 null）
+            // 异常表的跳转目标用块序号编码，只有捕获类型引用字符串池。
             int xi = 0;
             while (xi < fdef.ExcCount) {
                 IrExcEntry x = fdef.ExcTable[xi];
-                pool.Intern(x.TryStart); pool.Intern(x.TryEnd); pool.Intern(x.CatchLabel);
                 if (x.HasCatchType) { pool.Intern(x.CatchType); }
                 xi = xi + 1;
             }
             // DBUG 串（镜像 C# InternPoolStrings：块循环后 LineTable.File → LocalVar.Name）。
-            int le = 0;
-            while (le < fdef.LineCount) {
-                if (fdef.LineTable[le].HasFile) { pool.Intern(fdef.LineTable[le].File); }
-                le = le + 1;
+            if (includeDebug) {
+                int le = 0;
+                while (le < fdef.LineCount) {
+                    if (fdef.LineTable[le].HasFile) { pool.Intern(fdef.LineTable[le].File); }
+                    le = le + 1;
+                }
+                int lv = 0;
+                while (lv < fdef.LocalVarCount) { pool.Intern(fdef.LocalVars[lv].Name); lv = lv + 1; }
             }
-            int lv = 0;
-            while (lv < fdef.LocalVarCount) { pool.Intern(fdef.LocalVars[lv].Name); lv = lv + 1; }
             fi = fi + 1;
+        }
+    }
+
+    internal static void InternSigStrings(IrFunction fdef, ZbcStringPool pool) {
+        pool.Intern(fdef.Name);
+        pool.Intern(fdef.RetType);
+        int p = 0;
+        while (p < fdef.ParamTypeCount) { pool.Intern(fdef.ParamTypes[p]); p = p + 1; }
+        // add-param-metadata（zbc 1.25）：参数名 + str 默认值（kind 5）入池。
+        int pn = 0;
+        while (pn < fdef.ParamNames.Length) { pool.Intern(fdef.ParamNames[pn]); pn = pn + 1; }
+        int pdk = 0;
+        while (pdk < fdef.ParamDefaultKinds.Length) { if (fdef.ParamDefaultKinds[pdk] == 5) { pool.Intern(fdef.ParamDefaultStrs[pdk]); } pdk = pdk + 1; }
+        // add-reflective-invoke：方法级泛型类型形参名（写序=params 后、attr 前，与 WriteSigEntries 一致）。
+        // 非泛型方法 TypeParamCount=0 → 不 intern → STRS 池逐字节不变。
+        int ftp = 0;
+        while (ftp < fdef.TypeParamCount) { pool.Intern(fdef.TypeParams[ftp]); ftp = ftp + 1; }
+        ZbcWriter.InternConstraintBundles(fdef.TypeParamConstraints, pool);
+        // SIGS attr-ref 串（add-attribute-reflection）：函数级 + 每参数级。
+        int fax = 0;
+        while (fax < fdef.AttrCount) { pool.Intern(fdef.Attrs[fax].TypeName); pool.Intern(fdef.Attrs[fax].FactoryFunc); fax = fax + 1; }
+        int pax = 0;
+        while (pax < fdef.ParamAttrsLen) {
+            IrAttrRefList pal = fdef.ParamAttrs[pax];
+            int paj = 0;
+            while (paj < pal.Count) { pool.Intern(pal.Items[paj].TypeName); pool.Intern(pal.Items[paj].FactoryFunc); paj = paj + 1; }
+            pax = pax + 1;
         }
     }
 
@@ -545,12 +555,12 @@ public static class ZbcWriter {
     public static void WriteSigEntries(ByteWriter w, IrFunction[] fns, int fnCount, ZbcStringPool pool) {
         int fi = 0;
         while (fi < fnCount) {
-            ZbcWriter._writeSigEntry(w, fns[fi], pool);
+            ZbcWriter.WriteSigEntry(w, fns[fi], pool);
             fi = fi + 1;
         }
     }
 
-    private static void _writeSigEntry(ByteWriter w, IrFunction f, ZbcStringPool pool) {
+    internal static void WriteSigEntry(ByteWriter w, IrFunction f, ZbcStringPool pool) {
         int pc = f.ParamCount;
         int em = ExecMode.FromName(f.ExecMode);
         int dfltMin = f.IsStatic ? pc : (pc > 0 ? pc - 1 : 0);
@@ -653,8 +663,7 @@ public static class ZbcWriter {
         return ZbcWriterFunc.BuildRegt(fns, fnCount);
     }
 
-    // ── DBUG：u32 fnCount；每函数 u16 lineCount + 条目(blk u16,instr u16,line u32,file u32|FFFFFFFF,col u32)
-    //          + u16 varCount + 条目(name u32, reg u16)。镜像 C# BuildDbugSection。──────────────────
+    // DBUG：每函数的坐标从零开始做 ZigZag 差分，只在源文件切换时写入文件索引。
     public static bool HasDebug(IrModule irm) {
         int fi = 0;
         while (fi < irm.FuncCount) {
@@ -670,22 +679,34 @@ public static class ZbcWriter {
         int fi = 0;
         while (fi < fnCount) {
             IrFunction f = fns[fi];
-            w.WriteU16(f.LineCount);
+            w.WriteVarint(f.LineCount);
+            int block = 0;
+            int instr = 0;
+            int line = 0;
+            int column = 0;
+            int file = 0;
             int le = 0;
             while (le < f.LineCount) {
                 IrLineEntry e = f.LineTable[le];
-                w.WriteU16(e.BlockIdx);
-                w.WriteU16(e.InstrIdx);
-                w.WriteU32(e.Line);
-                if (e.HasFile) { w.WriteU32(pool.Idx(e.File)); } else { w.WriteU32(-1); }   // -1 = 0xFFFFFFFF
-                w.WriteU32(e.Column);
+                w.WriteSVarint32(e.BlockIdx - block);
+                w.WriteSVarint32(e.InstrIdx - instr);
+                w.WriteSVarint32(e.Line - line);
+                w.WriteSVarint32(e.Column - column);
+                int nextFile = e.HasFile ? pool.Idx(e.File) + 1 : 0;
+                w.WriteU8(nextFile != file ? 1 : 0);
+                if (nextFile != file) { w.WriteVarint(nextFile); }
+                block = e.BlockIdx;
+                instr = e.InstrIdx;
+                line = e.Line;
+                column = e.Column;
+                file = nextFile;
                 le = le + 1;
             }
-            w.WriteU16(f.LocalVarCount);
+            w.WriteVarint(f.LocalVarCount);
             int lv = 0;
             while (lv < f.LocalVarCount) {
-                w.WriteU32(pool.Idx(f.LocalVars[lv].Name));
-                w.WriteU16(f.LocalVars[lv].RegId);
+                w.WriteVarint(pool.Idx(f.LocalVars[lv].Name));
+                w.WriteVarint(f.LocalVars[lv].RegId);
                 lv = lv + 1;
             }
             fi = fi + 1;

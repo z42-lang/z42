@@ -7,12 +7,12 @@
 
 | Fixture | 覆盖 |
 |---------|------|
-| `packed-minimal/`     | 单 class 单模块；packed mode 基础形态（META + STRS + NSPC + DEPS + SIGS + MODS + IMPL + BLID）|
-| `packed-multi-module/`| 多 .z42 → 同一 zpkg；MODS 多条目 + 共享 STRS pool |
-| `indexed-minimal/`    | indexed 模式：主文件 = packed 段面去 MODS 加 FILE；配套散装 `source.zbc`（自包含 fullMode）供 VM indexed 装载测试 |
+| `packed-minimal/`     | 单 class 单模块；packed 基础形态（META + STRS + NSPC + DEPS + SIGS + MODS + BLID） |
+| `packed-multi-module/` | 多 .z42 → 同一 zpkg，MODS 按模块顺序引用 SIGS 并共享 STRS |
+| `indexed-minimal/`     | FILE 提供路径和内容摘要，散装 `source.zbc` 提供完整模块，供 VM indexed 装载测试 |
 | `sym-only-sidecar/`   | `FlagSymOnly` set；只含 META + STRS + MDBG + BLID（sym-only sidecar 形态）|
 
-`packed-*` 只要 zpkg 内有 ≥1 个模块即触发 TSIG + IMPL section emit（`ZpkgWriterZ._buildSectionList`：`ExportedCount > 0`），故已覆盖 TSIG/IMPL 布局。
+`IMPL` 仅出现在包含 impl 声明的包里，由编译器的包测试和跨包运行夹具覆盖。
 
 ## 如何测试验证
 ```bash

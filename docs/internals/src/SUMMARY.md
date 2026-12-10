@@ -27,6 +27,7 @@
 - [Attribute 的编译期管线](compiler/attribute-pipeline.md)
 - [泛型的实现](compiler/generics.md)
   - [泛型类型实参推断](compiler/generic-inference.md)
+  - [泛型约束的解析与校验](compiler/constraint-checking.md)
   - [泛型体特化与实例布局](compiler/generic-specialization.md)
 - [从绑定树到 IR 的降级规则](compiler/ir-lowering.md)
 - [错误码体系：分段与新增流程](compiler/error-codes.md)

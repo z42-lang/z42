@@ -189,8 +189,7 @@ fn load_zpkg_indexed(fs: &dyn Vfs, path: &str, raw: &[u8], fusion_inputs: Fusion
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let mut module_pairs = Vec::with_capacity(entries.len());
     for e in &entries {
-        let stem = e.rel.strip_suffix(".z42").unwrap_or(&e.rel);
-        let zbc_path = base.join(format!("{stem}.zbc"));
+        let zbc_path = base.join(&e.rel);
         let zbc_path_str = zbc_path.to_str().with_context(|| {
             format!("indexed zpkg: non-UTF8 scattered zbc path `{}`", zbc_path.display())
         })?;
@@ -200,12 +199,13 @@ fn load_zpkg_indexed(fs: &dyn Vfs, path: &str, raw: &[u8], fusion_inputs: Fusion
         // plain BLAKE3-128（区别于 BLID：那个是"尾 16B 清零"后的写入端标签、runtime
         // 只比相等不重算；散装 zbc 是内容原样哈希，这里**真的重算校验** ⇒ 它才是跨
         // 语言契约，算法不可单方面改）。
-        let got = hex_lower(&blake3::hash(&bytes).as_bytes()[..16]);
-        if got != e.zbc_hash {
+        let hashed = blake3::hash(&bytes);
+        let digest = &hashed.as_bytes()[..16];
+        if digest != e.zbc_hash {
             bail!(
                 "indexed zpkg: `{}` content hash mismatch (index has {}, file is {}) — \
                  scattered zbc out of sync with the main index; rebuild the package",
-                zbc_path.display(), e.zbc_hash, got
+                zbc_path.display(), hex_lower(&e.zbc_hash), hex_lower(digest)
             );
         }
         let module = read_zbc(&bytes)

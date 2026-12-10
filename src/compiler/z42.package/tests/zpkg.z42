@@ -2,6 +2,8 @@
 // 全文件 byte-identical 对真 C# CLI 由 xtask e2e 承担（TSIG/IMPL follow-up 后升级为全等）。
 namespace Z42cProjectZpkgTests;
 
+using Std.Crypto;
+using Std.Encoding;
 using Std.IO;
 using Z42.Package;
 using Z42.IR;
@@ -146,28 +148,18 @@ void matching_version_does_not_warn() {
     Assert.Equal(before, ZpkgReader.SkewWarningCount());
 }
 
-// ── DEPS 往返：写进去的依赖文件名，读得回来（add-deployment-model 批 2 support）──────────
-//
-// `ReadDependencies` 的生产调用方 = `_bundleExeDeps`（#849，按 DEPS 段建传递闭包）。
-// （原注写「今天没有生产调用方」—— 那是 support 阶段的事实，消费落地后没跟着改。）
-// 正因为没人用，写错了也不会有任何东西变红 —— 等到 use 那一轮才发现解码是歪的，届时要同时
-// 怀疑「闭包逻辑」和「解码」两处。往返测试把解码**现在**就钉住。
-//
-// 顺带守住段布局本身：`u32 count` + 每项 `u32 fileIdx` / `u16 nsCount` / `u32[] nsIdx`。
-//
-// 🔴 **多命名空间的那项必须排在前面**。初稿把它放在最后 —— 把「按 nsCount 跳过」改成
-// 「恒跳 1 个」注入进去，测试**照样绿**：最后一项跳错多少都无所谓，后面没有东西要读了。
-// 多 ns 的项排在前面，跳错才会让**后一项的文件名读错位**，断言才抓得住。
-// ⭐ 「故意构造了一个复杂输入」不等于那个复杂度真的被验到了。
+// ReadDependencies drives dependency bundling. A nonempty symbol list before
+// the second dependency checks that the reader advances to the next record.
 [Test]
 void test_deps_roundtrip_reads_file_names() {
     var mods = new ZbcFileZ[1];
     mods[0] = _mod("Demo", "Demo.Main");
     var deps = new ZpkgDepZ[2];
-    string[] ns0 = new string[3]; ns0[0] = "Std.IO"; ns0[1] = "Std.Net"; ns0[2] = "Std.Text";
-    deps[0] = new ZpkgDepZ("z42.io.zpkg", ns0, 3);     // 多 ns 在前 —— 跳错就会带歪下一项
-    string[] ns1 = new string[1]; ns1[0] = "Std";
-    deps[1] = new ZpkgDepZ("z42.core.zpkg", ns1, 1);
+    string[] ns = new string[] { "UnusedDependencyNamespace" };
+    deps[0] = new ZpkgDepZ("z42.io.zpkg", ns, 1);
+    deps[0].Symbols = new string[] { "Std.IO.File", "Std.IO.Directory" };
+    deps[0].SymCount = 2;
+    deps[1] = new ZpkgDepZ("z42.core.zpkg", new string[0], 0);
     ZpkgFileZ z = ZpkgBuilder.BuildPackedD("p", "0.1.0", false, false, "", mods, 1, deps, 2);
 
     ZpkgInfo info = ZpkgReader.Open(ZpkgWriterZ.WritePacked(z, false).ToBytes(), "p.zpkg");
@@ -175,7 +167,8 @@ void test_deps_roundtrip_reads_file_names() {
     string[] got = ZpkgReader.ReadDependencies(info);
     Assert.Equal(2, got.Length);
     Assert.Equal("z42.io.zpkg", got[0]);
-    Assert.Equal("z42.core.zpkg", got[1]);   // 读错 nsCount 跳法 → 这里错位
+    Assert.Equal("z42.core.zpkg", got[1]);
+    foreach (string value in info.Pool) { Assert.False(value == ns[0]); }
 }
 
 [Test]
@@ -197,7 +190,7 @@ void test_deps_roundtrip_empty_when_no_deps() {
 // 未命中即抛之后，是写包当场失败。夹具故意让两个串**只**出现在这两个位置：
 // 型参名不出现在参数/返回类型里，参数没有名字。
 [Test]
-void test_indexed_sigs_intern_placeholder_param_name_and_method_type_params() {
+void test_loose_signatures_preserve_placeholder_and_method_constraints() {
     IrBlock[] blocks = new IrBlock[0];
     string[] pts = new string[1]; pts[0] = "int";
     int[] rts = new int[0];
@@ -218,12 +211,20 @@ void test_indexed_sigs_intern_placeholder_param_name_and_method_type_params() {
     var mods = new ZbcFileZ[1];
     mods[0] = new ZbcFileZ("a.z42", "HASH", "Demo", exports, 1, irm);
     ZpkgFileZ z = ZpkgBuilder.BuildPackedD("p", "0.1.0", false, false, "", mods, 1, new ZpkgDepZ[0], 0);
-    string[] hashes = new string[1]; hashes[0] = "ZH";
-    string[] rels = new string[1]; rels[0] = "src/a.zbc";
-
+    byte[] zbc = ZbcWriter.Write(irm).ToBytes();
+    string[] hashes = new string[] { Hex.Encode(Blake3.HashLen(zbc, 16)) };
+    string[] rels = new string[] { "a.zbc" };
     ZpkgInfo info = ZpkgReader.Open(ZpkgIndexedWriter.WriteIndexedMain(z, hashes, rels).ToBytes(), "p.zpkg");
     Assert.NotNull(info);
-    ZpkgModuleSigs[] sigs = ZpkgReader.ReadModuleSigs(info);
+    Assert.False(info.HasSection("SIGS"));
+    ZpkgModuleSigs[] sigs;
+    string dir = File.CreateTempDir("z42-indexed-generic");
+    try {
+        File.WriteAllBytes(Path.Join(dir, rels[0]), zbc);
+        sigs = ZpkgReader.ReadModuleMetadata(info, dir).Sigs;
+    } finally {
+        Directory.Delete(dir, true);
+    }
     Assert.Equal(1, sigs.Length);
     Assert.Equal(1, sigs[0].FuncCount);
     IrFunction got = sigs[0].Functions[0];
@@ -242,19 +243,91 @@ ZbcFileZ _indexedModule(string stem, string ns, string functionName) {
 }
 
 [Test]
+void test_release_debug_strings_and_delta_locations() {
+    var mod = _indexedModule("debug", "Demo", "Demo.Debug");
+    IrFunction f = mod.Module.Functions[0];
+    f.MaxReg = 3;
+    f.LineTable = new IrLineEntry[] {
+        new IrLineEntry(0, 12, 120, true, "OnlyDebugPath.z42", 17),
+        new IrLineEntry(0, 13, 118, true, "OnlyDebugPath.z42", 5),
+        new IrLineEntry(1, 0, 10, true, "SecondDebugPath.z42", 4),
+        new IrLineEntry(1, 1, 11, false, "", 6)
+    };
+    f.LineCount = f.LineTable.Length;
+    f.LocalVars = new IrLocalVarEntry[] { new IrLocalVarEntry("onlyDebugLocal", 2) };
+    f.LocalVarCount = 1;
+
+    IrFunction roundtrip = ZbcReader.Read(ZbcWriter.Write(mod.Module).ToBytes()).Functions[0];
+    Assert.Equal(3, roundtrip.MaxReg);
+    Assert.Equal("onlyDebugLocal", roundtrip.LocalVars[0].Name);
+    Assert.Equal(2, roundtrip.LocalVars[0].RegId);
+    Assert.Equal(118, roundtrip.LineTable[1].Line);
+    Assert.Equal(0, roundtrip.LineTable[2].InstrIdx);
+
+    var z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", new ZbcFileZ[] { mod }, 1);
+    ZpkgWriteResult release = ZpkgWriterZ.WritePackedWithSidecar(z, true);
+    foreach (string value in ZpkgReader.Open(release.Main).Pool) {
+        Assert.False(value == "OnlyDebugPath.z42" || value == "SecondDebugPath.z42" || value == "onlyDebugLocal");
+    }
+    var lines = SidecarReader.Read(release.Sidecar).Funcs[0].Lines;
+    Assert.Equal(4, lines.Length);
+    Assert.Equal("OnlyDebugPath.z42", lines[0].File);
+    Assert.Equal("OnlyDebugPath.z42", lines[1].File);
+    Assert.Equal(5, lines[1].Column);
+    Assert.Equal("SecondDebugPath.z42", lines[2].File);
+    Assert.False(lines[3].HasFile);
+}
+
+[Test]
+void test_sparse_impl_methods_reuse_function_signatures_and_keep_declarations() {
+    var mod = _indexedModule("impl", "Demo", "Demo.Target.Read");
+    IrFunction f = mod.Module.Functions[0];
+    f.Attrs = new IrAttrRef[] { new IrAttrRef(IrAsync.Sentinel, "") };
+    f.AttrCount = 1;
+    var method = new ExportedMethodZ("Read", "void", "public", true, false, false, 0, new ExportedParamZ[0], 0);
+    method.ImplFunctionName = f.Name;
+    var declaration = new ExportedMethodZ("Query", "int", "public", false, false, false, 1,
+        new ExportedParamZ[] { new ExportedParamZ("key", "string") }, 1);
+    declaration.RetIsAsyncDelegate = true;
+    var entry = new ExportedImplZ("Demo.Target", "Demo.ITarget", new string[0], 0,
+        new ExportedMethodZ[] { method, declaration }, 2);
+    var empty = new ExportedModuleZ("Demo", new ExportedClassZ[0], 0, new ExportedInterfaceZ[0], 0,
+        new ExportedEnumZ[0], 0, new ExportedFuncZ[0], 0, new ExportedDelegateZ[0], 0);
+    var active = new ExportedModuleZ("Demo", new ExportedClassZ[0], 0, new ExportedInterfaceZ[0], 0,
+        new ExportedEnumZ[0], 0, new ExportedFuncZ[0], 0, new ExportedDelegateZ[0], 0);
+    active.Impls = new ExportedImplZ[] { entry };
+    active.ImplCount = 1;
+    var z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", new ZbcFileZ[] { _mod("Demo", ""), mod }, 2);
+    z.Exported = new ExportedModuleZ[] { empty, active };
+    z.ExportedCount = 2;
+    ZpkgInfo info = ZpkgReader.Open(ZpkgWriterZ.WritePacked(z, false).ToBytes());
+    var world = new LazyReconWorld(new ZpkgInfo[] { info }, new string[] { "" }, 1);
+    ExportedModuleZ[] modules = TsigReconcile.Rebuild(info, "", world);
+    Assert.Equal(0, modules[0].ImplCount);
+    Assert.Equal(1, modules[1].ImplCount);
+    var methods = modules[1].Impls[0].Methods;
+    Assert.True(methods[0].IsAsync);
+    Assert.Equal("Read", methods[0].Name);
+    Assert.Equal("Query", methods[1].Name);
+    Assert.Equal("key", methods[1].Params[0].Name);
+    Assert.True(methods[1].RetIsAsyncDelegate);
+}
+
+[Test]
 void test_indexed_signatures_keep_their_loose_module_namespace() {
     var outer = _indexedModule("outer", "Demo", "Demo.Inner.Target.Extend");
     var inner = _indexedModule("inner", "Demo.Inner", "Demo.Inner.F");
     var modules = new ZbcFileZ[] { outer, inner };
     var z = ZpkgBuilder.BuildPacked("p", "0.1.0", false, false, "", modules, modules.Length);
-    var info = ZpkgReader.Open(ZpkgIndexedWriter.WriteIndexedMain(z, new string[] { "x", "y" },
-                                                                 new string[] { "outer.z42", "inner.z42" }).ToBytes());
+    byte[] outerZbc = ZbcWriter.Write(outer.Module).ToBytes();
+    byte[] innerZbc = ZbcWriter.Write(inner.Module).ToBytes();
+    string[] hashes = new string[] { Hex.Encode(Blake3.HashLen(outerZbc, 16)), Hex.Encode(Blake3.HashLen(innerZbc, 16)) };
+    var info = ZpkgReader.Open(ZpkgIndexedWriter.WriteIndexedMain(z, hashes, new string[] { "outer.zbc", "inner.zbc" }).ToBytes());
     string dir = File.CreateTempDir("z42-indexed-sigs");
     try {
-        File.WriteAllBytes(Path.Join(dir, "outer.zbc"), ZbcWriter.Write(outer.Module).ToBytes());
-        File.WriteAllBytes(Path.Join(dir, "inner.zbc"), ZbcWriter.Write(inner.Module).ToBytes());
-        var types = ZpkgReader.ReadModuleTypes(info, dir);
-        var sigs = ZpkgReader.ReadModuleSigs(info, types);
+        File.WriteAllBytes(Path.Join(dir, "outer.zbc"), outerZbc);
+        File.WriteAllBytes(Path.Join(dir, "inner.zbc"), innerZbc);
+        var sigs = ZpkgReader.ReadModuleMetadata(info, dir).Sigs;
         Assert.Equal("Demo", sigs[0].Namespace);
         Assert.Equal("Demo.Inner", sigs[1].Namespace);
 
@@ -265,6 +338,16 @@ void test_indexed_signatures_keep_their_loose_module_namespace() {
         Assert.Equal("Demo.Inner.F", world.Wp[0].Sigs[0].Functions[0].Name);
         Assert.Equal(1, world.Wp[0].Sigs[1].FuncCount);
         Assert.Equal("Demo.Inner.Target.Extend", world.Wp[0].Sigs[1].Functions[0].Name);
+
+        // Another valid loose module cannot be substituted for a FILE entry.
+        File.WriteAllBytes(Path.Join(dir, "outer.zbc"), innerZbc);
+        bool mismatch = false;
+        try {
+            ZpkgReader.ReadModuleMetadata(info, dir);
+        } catch (Exception e) {
+            mismatch = e.Message.Contains("content hash mismatch");
+        }
+        Assert.True(mismatch);
     } finally {
         Directory.Delete(dir, true);
     }

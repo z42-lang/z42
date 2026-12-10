@@ -1069,15 +1069,13 @@ fn packed_zpkg(name: &str, dependencies: &[&str]) -> Vec<u8> {
     let mut deps = (dependencies.len() as u32).to_le_bytes().to_vec();
     for index in 1..=dependencies.len() {
         deps.extend_from_slice(&(index as u32).to_le_bytes());
-        deps.extend_from_slice(&1u16.to_le_bytes());
-        deps.extend_from_slice(&0u32.to_le_bytes()); // Shared
         deps.extend_from_slice(&0u32.to_le_bytes()); // no symbols
     }
     let nspc = b"\x01\0\0\0\0\0\0\0";
-    // One empty module (10-byte MODS header: ns u32 + fn_count u16 + first_sig u32)
+    // One empty module (6-byte MODS header: ns u32 + fn_count u16)
     // with a four-byte FUNC section containing a zero count.
     let mut mods = 1u32.to_le_bytes().to_vec();
-    mods.extend_from_slice(&[0; 10]);
+    mods.extend_from_slice(&[0; 6]);
     mods.extend_from_slice(&4u32.to_le_bytes());
     mods.extend_from_slice(&[0; 16]);
     let sections: [(&[u8; 4], &[u8]); 5] = [

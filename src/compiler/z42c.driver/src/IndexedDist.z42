@@ -26,14 +26,12 @@ int _writeIndexedDist(string distDir, string cacheDir, string projectDir, string
                       ZpkgFileZ z, ZbcFileZ[] mods, int n, IncrPrep prep) {
     string[] zbcHashes = new string[n];
     string[] rels = new string[n];
-    string[] srcRels = new string[n];
     int srcN = srcs.Length;
     // 空 cacheDir = 这次构建不使用缓存目录，记忆只在进程内有效。
     Blake3Memo hashes = Blake3Memo.Open(cacheDir);
     int i = 0;
     while (i < n) {
         string relSrc = IncrementalBuild.Rel(projectDir, mods[i].SourceFile);
-        srcRels[i] = relSrc;
         string stem = relSrc.EndsWith(".z42") ? relSrc.Substring(0, relSrc.Length - 4) : relSrc;
         rels[i] = stem + ".zbc";
         byte[] bytes;
@@ -59,7 +57,7 @@ int _writeIndexedDist(string distDir, string cacheDir, string projectDir, string
         i = i + 1;
     }
     hashes.Save();
-    byte[] main = ZpkgIndexedWriter.WriteIndexedMain(z, zbcHashes, srcRels).ToBytes();
+    byte[] main = ZpkgIndexedWriter.WriteIndexedMain(z, zbcHashes, rels).ToBytes();
     string output = Path.Join(distDir, z.Name + ".zpkg");
     _cleanOrphanZbc(output, distDir, rels);
     DepScanCache.InvalidateOutput(output);

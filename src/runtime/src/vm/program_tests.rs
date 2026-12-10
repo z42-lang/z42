@@ -215,7 +215,7 @@ fn malformed_selected_eager_dependency_fails_during_load() {
     fs.mount(std::path::Path::new("/libs").join("broken.zpkg").to_str().unwrap(), b"broken dependency".to_vec());
     let mut decoded = crate::loader::decode_program_bytes(&empty_zbc()).unwrap();
     decoded.dependencies.push(zpkg::format::ZpkgDep {
-        file: "broken.zpkg".into(), namespaces: Vec::new(), symbols: Vec::new(),
+        file: "broken.zpkg".into(), symbols: Vec::new(),
     });
     let error = crate::loader::prepare_startup(
         decoded, None, None, &*fs,

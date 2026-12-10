@@ -137,13 +137,23 @@ public static class ZbcReader {
         return SectionDir.Read(data, secCount);
     }
 
-    internal static ZpkgModuleTypes ReadModuleTypes(byte[] data) {
+    internal static IrModule ReadMetadata(byte[] data) {
         ZpkgSection[] dir = ZbcReader._readDirectory(data);
         if (dir == null) { return null; }
         string[] pool = ZbcReader._readStrs(data, dir);
         if (pool == null) { return null; }
         IrClassDesc[] classes = ZbcReader._readType(data, dir, pool);
-        return new ZpkgModuleTypes(ZbcReader._readNspc(data, dir), classes, classes.Length);
+        ZpkgSection section = SectionDir.Find(dir, "SIGS");
+        if (section == null || section.Size < 4) { return null; }
+        var c = new ZpkgCursor(data, section.Offset);
+        IrFunction[] functions = new IrFunction[c.U32()];
+        int i = 0;
+        while (i < functions.Length) {
+            functions[i] = SigsCodec.ToFunction(SigsCodec.ReadEntry(c, pool), new IrBlock[0], 0, 0);
+            i = i + 1;
+        }
+        return new IrModule(ZbcReader._readNspc(data, dir), pool, pool.Length,
+            classes, classes.Length, functions, functions.Length);
     }
 
     private static string _readNspc(byte[] data, ZpkgSection[] dir) {
@@ -441,7 +451,6 @@ public static class ZbcReader {
         bool wideRegs   = (flags & 1) != 0;
         bool wideBlocks = (flags & 2) != 0;
         bool hasExc     = (flags & 4) != 0;
-        int regCount   = c.Varint();
         int blockCount = c.Varint();
         int instrLen   = c.Varint();
 
@@ -483,7 +492,7 @@ public static class ZbcReader {
         }
         if (curPos != instrBase + instrLen) { return null; }
         c.Pos = instrBase + instrLen;
-        IrFunction f = SigsCodec.ToFunction(sig, blocks, blockCount, regCount);
+        IrFunction f = SigsCodec.ToFunction(sig, blocks, blockCount, 0);
         if (excCount > 0) { f.ExcTable = excTable; f.ExcCount = excCount; }
         return f;
     }
@@ -512,6 +521,7 @@ public static class ZbcReader {
                 if (i + 1 < rc) { rt[i + 1] = (b >> 4) & 0x0F; }
                 i = i + 2;
             }
+            fns[fi].MaxReg = rc;
             fns[fi].RegTypes = rt; fns[fi].RegTypeCount = rc;
             fi = fi + 1;
         }
@@ -526,32 +536,39 @@ public static class ZbcReader {
         if (n != fnCount) { return; }
         int fi = 0;
         while (fi < n) {
-            int lc = c.U16();
-            IrLineEntry[] lines = new IrLineEntry[lc];
-            int i = 0;
-            while (i < lc) {
-                int blk = c.U16();
-                int ins = c.U16();
-                int line = c.U32();
-                int fileIdx = c.U32();
-                int col = c.U32();
-                bool hasFile = !ZbcReader._isNoneU32(fileIdx);
-                string file = hasFile ? ZbcReader._p(pool, fileIdx) : "";
-                lines[i] = new IrLineEntry(blk, ins, line, hasFile, file, col);
-                i = i + 1;
-            }
-            int vc = c.U16();
+            IrLineEntry[] lines = ZbcReader.ReadDebugLines(c, pool);
+            int vc = c.Varint();
             IrLocalVarEntry[] vars = new IrLocalVarEntry[vc];
-            i = 0;
+            int i = 0;
             while (i < vc) {
-                string name = ZbcReader._p(pool, c.U32());
-                vars[i] = new IrLocalVarEntry(name, c.U16());
+                string name = ZbcReader._p(pool, c.Varint());
+                vars[i] = new IrLocalVarEntry(name, c.Varint());
                 i = i + 1;
             }
-            fns[fi].LineTable = lines; fns[fi].LineCount = lc;
+            fns[fi].LineTable = lines; fns[fi].LineCount = lines.Length;
             fns[fi].LocalVars = vars; fns[fi].LocalVarCount = vc;
             fi = fi + 1;
         }
+    }
+
+    internal static IrLineEntry[] ReadDebugLines(ZpkgCursor c, string[] pool) {
+        IrLineEntry[] lines = new IrLineEntry[c.Varint()];
+        int block = 0;
+        int instr = 0;
+        int line = 0;
+        int column = 0;
+        int file = 0;
+        int i = 0;
+        while (i < lines.Length) {
+            block = block + c.SVarint32();
+            instr = instr + c.SVarint32();
+            line = line + c.SVarint32();
+            column = column + c.SVarint32();
+            if (c.U8() != 0) { file = c.Varint(); }
+            lines[i] = new IrLineEntry(block, instr, line, file != 0, ZbcReader._p(pool, file - 1), column);
+            i = i + 1;
+        }
+        return lines;
     }
 
     private static string _p(string[] pool, int idx) {

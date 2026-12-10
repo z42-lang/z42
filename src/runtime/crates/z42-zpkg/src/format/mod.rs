@@ -13,8 +13,6 @@ pub const ZPKG_MAGIC: [u8; 4] = [0x5A, 0x50, 0x4B, 0x00];
 pub struct ZpkgDep {
     /// Filename of the dependency (e.g. `"z42-io.zpkg"` or `"utils.zbc"`).
     pub file: String,
-    /// Namespaces provided by this dependency that are used by this package.
-    pub namespaces: Vec<String>,
     /// precise-pkg-refs (zpkg 0.52): full names of the types / free functions this
     /// package references that are **defined by** this dependency (symbol keys —
     /// generic args and `$` suffixes stripped, see `lazy_loader::symbol_key`). The

@@ -22,11 +22,11 @@
 | `svarint32` / `svarint64` | ZigZag + 无符号 LEB128（`0→0, -1→1, 1→2, -2→3, …`） |
 | `str` | `u16 字节长` + UTF-8 字节 |
 | `utf8` | 裸 UTF-8 字节，无长度前缀（用于 magic、section tag） |
-| `pool idx` | STRS 字符串池中的零基索引，宽度由所在字段规定。TYPE、DBUG 的字符串索引用 `u32`，SIGS 与指令操作数中的索引用 `varint` |
+| `pool idx` | STRS 字符串池中的零基索引，宽度由所在字段规定。TYPE 的字符串索引通常用 `u32`，SIGS、DBUG 和指令操作数中的索引通常用 `varint` |
 | `reg_id` / `blk_id` | 函数 `flags` `bit0`（`wide_regs`）/ `bit1`（`wide_blocks`）置位时为 `u16`，否则为 `u8` |
 
 - **寄存器**：每函数前 `param_count` 个为入参；类型存于 `REGT` 段。
-- `u32` 字段无值时约定为 `0xFFFFFFFF`（如无基类、DBUG 无文件）。
+- TYPE 的基类索引使用 `0xFFFFFFFF` 表示无基类。
 
 ## 文件布局
 
@@ -179,7 +179,6 @@ ret_name      varint（pool idx）
 
 ```
 flags         u8（bit0=wide_regs / bit1=wide_blocks / bit2=has_exc）
-reg_count     varint
 block_count   varint
 instr_len     varint（指令字节区总长）
 [异常表]      仅 bit2 置位：exc_count varint + 每项 { try_start blk_id; try_end blk_id; catch_label blk_id;
@@ -190,11 +189,20 @@ instr_bytes   instr_len 字节（各块指令 + 终结符）
 
 ### REGT — 每寄存器类型
 
-`u32 fn_count`，每函数 `varint reg_count` +（reg_count>0 时）`ceil(reg_count / 2)` 字节 nibble 打包的各寄存器 `IrType`（每字节低 4 位偶槽、高 4 位奇槽；尾奇槽高 4 位补 0）。供解码恢复寄存器类型及 JIT 按类型选指令。
+`u32 fn_count`，每函数 `varint reg_count` + `ceil(reg_count / 2)` 字节，每字节用低 4 位存偶槽、高 4 位存奇槽，最后一字节的高 4 位在缺少奇槽时填零。编译器从该段恢复寄存器槽数和类型，JIT 据类型选指令。
 
 ### DBUG — 调试信息（可选）
 
-`u32 fn_count`，每函数：`u16 line_count` + 每行 `{ blk u16; instr u16; line u32; file u32(0xFFFFFFFF=无); col u32 }`；`u16 var_count` + 每变量 `{ name pool idx; reg u16 }`。
+`u32 fn_count`，每函数依序编码：
+
+```text
+line_count  varint
+每行       { block_delta; instr_delta; line_delta; column_delta; file_changed u8; [file_ref varint] }
+var_count   varint
+每变量     { name pool idx; reg varint }
+```
+
+四个坐标差分各用 `svarint32`。每个函数的坐标从零开始，文件初始为空。只有 `file_changed = 1` 时才写 `file_ref`，其中 0 代表无文件，其余值是字符串池下标加一。同一文件的后续行复用文件引用。坐标允许回退，以保留优化重排后的行号、列号与指令位置。
 
 工程内源码的 `file` 字符串使用 `<包名>:/<包相对路径>`，路径分隔符统一为 `/`。调试宿主用这一身份区分不同包和目录中的同名文件。异常栈和符号化输出显示文件名。独立源码片段的行表可记录文件名。
 

@@ -1,157 +1,48 @@
-// indexed 主文件写入器（add-indexed-zpkg-min-patch）。与 packed 写入器（ZpkgWriterZ）
-// 同 minor 版本；共享段构建助手（_buildMeta/_buildNspc/…/_assemble，均在 ZpkgWriter.z42）。
-// 拆独立文件守 500 行硬限（code-organization）。
 namespace Z42.Package;
 
-using Z42.IR;
+using Std.Encoding;
 using Z42.IR.BinaryFormat;
 
 public static class ZpkgIndexedWriter {
-    // ── indexed 主文件（add-indexed-zpkg-min-patch，开发态 debug-only）────────────
-    // 段序：META STRS NSPC DEPS SIGS FILE [IMPL] [PLGS]。
-    // 无 BLID / sidecar（与 debug packed 同款——release strip × indexed 由 driver 拦截）。
-    // FILE 记录散装路径、SIGS 范围和内容 BLAKE3-128，zbcHashes[i] 与 Modules[i] 对齐。
-    // 散装 zbc 自包含（fullMode，文件局部池）→ 主文件池只含元数据、SIGS 和 IMPL 串，
-    // 不做 InternPoolStrings（这正是「未变文件 zbc 字节不动」的格式前提）。
-    // srcRels[i] = 项目相对源路径（.z42，fwd-slash）——FILE 的装载定位键（散装 zbc 在 dist
-    // 的布局 = 同 rel 去 .z42 加 .zbc）。
-    public static ByteWriter WriteIndexedMain(ZpkgFileZ zpkg, string[] zbcHashes, string[] srcRels) {
+    // FILE entries are in module order. Each loose .zbc supplies its own NSPC, TYPE and SIGS.
+    public static ByteWriter WriteIndexedMain(ZpkgFileZ zpkg, string[] zbcHashes, string[] zbcRels) {
         var pool = new ZbcStringPool();
-        // intern 序与 packed _buildSectionList 一致：namespaces → deps → IMPL（drop-tsig-expt P3：删 EXPT/TSIG）
-        int i = 0;
-        while (i < zpkg.NsCount) { pool.Intern(zpkg.Namespaces[i]); i = i + 1; }
-        i = 0;
-        while (i < zpkg.DepCount) {
-            pool.Intern(zpkg.Deps[i].File);
-            int j = 0;
-            while (j < zpkg.Deps[i].NsCount) { pool.Intern(zpkg.Deps[i].Namespaces[j]); j = j + 1; }
-            j = 0;
-            while (j < zpkg.Deps[i].SymCount) { pool.Intern(zpkg.Deps[i].Symbols[j]); j = j + 1; }
-            i = i + 1;
-        }
-        // PLGS 串（1c 携带表：名 + 版本；无携带零新增）
-        i = 0;
-        while (i < zpkg.CarriedCount) {
-            pool.Intern(zpkg.Carried[i].Name);
-            pool.Intern(zpkg.Carried[i].Version);
-            i = i + 1;
-        }
-        i = 0;
-        while (i < zpkg.ExportedCount) { ZpkgWriterZ._internImplStrings(pool, zpkg.Exported[i]); i = i + 1; }
-        // SIGS 串（packed 靠 InternPoolStrings 顺带入池；indexed 无 MODS 体 → 显式入池）
-        ZpkgIndexedWriter._internSigStrings(zpkg, pool);
-        // FILE 串：仅散装定位 rel 与 zbc 内容 hash（ns 归散装 .zbc 自身 NSPC，src_hash 已删）。
+        ZpkgWriterZ._internMetadata(zpkg, pool);
         int mi = 0;
-        while (mi < zpkg.ModuleCount) {
-            pool.Intern(srcRels[mi]);
-            pool.Intern(zbcHashes[mi]);
-            mi = mi + 1;
-        }
+        while (mi < zpkg.ModuleCount) { pool.Intern(zbcRels[mi]); mi = mi + 1; }
 
-        // drop-tsig-expt（P3）：删 EXPT + TSIG（IMPL 保留）。
-        var meta = ZpkgWriterZ._buildMeta(zpkg);
-        var strs = ZbcWriter.BuildStrs(pool);
-        var nspc = ZpkgWriterZ._buildNspc(zpkg, pool);
-        var deps = ZpkgWriterZ._buildDeps(zpkg, pool);
-        var sigs = ZpkgWriterZ._buildSigs(zpkg, pool);
-        var file = ZpkgIndexedWriter._buildFile(zpkg, pool, zbcHashes, srcRels);
-
-        int secCount = 6;
-        if (zpkg.ExportedCount > 0) { secCount = secCount + 1; }
-        if (zpkg.CarriedCount > 0)   { secCount = secCount + 1; }   // PLGS（1c 携带表，dev 态同样带）
-        string[]     tags  = new string[secCount];
+        int implCount = ZpkgWriterZ._implModuleCount(zpkg);
+        int secCount = 5;
+        if (implCount > 0) { secCount = secCount + 1; }
+        if (zpkg.CarriedCount > 0) { secCount = secCount + 1; }
+        string[] tags = new string[secCount];
         ByteWriter[] datas = new ByteWriter[secCount];
-        tags[0] = "META"; datas[0] = meta;
-        tags[1] = "STRS"; datas[1] = strs;
-        tags[2] = "NSPC"; datas[2] = nspc;
-        tags[3] = "DEPS"; datas[3] = deps;
-        tags[4] = "SIGS"; datas[4] = sigs;
-        tags[5] = "FILE"; datas[5] = file;
-        int si = 6;
-        if (zpkg.ExportedCount > 0) { tags[si] = "IMPL"; datas[si] = ZpkgWriterZ._buildImpl(zpkg, pool); si = si + 1; }
-        if (zpkg.CarriedCount > 0)   { tags[si] = "PLGS"; datas[si] = ZpkgWriterZ._buildPlgs(zpkg, pool); }
-        int flags = 0;                            // 无 FlagPacked = indexed
-        if (zpkg.IsExe) { flags = flags | 2; }    // FlagExe
-        flags = flags | PluginCaps.Mask(zpkg.PluginCaps);   // 插件能力位（bit3–5）
+        tags[0] = "META"; datas[0] = ZpkgWriterZ._buildMeta(zpkg);
+        tags[1] = "STRS"; datas[1] = ZbcWriter.BuildStrs(pool);
+        tags[2] = "NSPC"; datas[2] = ZpkgWriterZ._buildNspc(zpkg, pool);
+        tags[3] = "DEPS"; datas[3] = ZpkgWriterZ._buildDeps(zpkg, pool);
+        tags[4] = "FILE"; datas[4] = ZpkgIndexedWriter._buildFile(zpkg, pool, zbcHashes, zbcRels);
+        int si = 5;
+        if (implCount > 0) { tags[si] = "IMPL"; datas[si] = ZpkgImplWriter.Build(zpkg, pool, implCount); si = si + 1; }
+        if (zpkg.CarriedCount > 0) { tags[si] = "PLGS"; datas[si] = ZpkgWriterZ._buildPlgs(zpkg, pool); }
+        int flags = zpkg.IsExe ? 2 : 0;
+        flags = flags | PluginCaps.Mask(zpkg.PluginCaps);
+        flags = PkgKind.Put(flags, zpkg.PkgKind);
         return ZpkgWriterZ._assemble(tags, datas, secCount, flags);
     }
 
-    // SIGS 串显式入池——**镜像 ZbcWriter.WriteSigEntries 的 Idx 读取面**（同序：名/RetType/
-    // 参数类型（缺省 "?"）/参数名（缺省 "?"）/方法级型参/函数 attr 对/参数 attr 对）。
-    // WriteSigEntries 加新串字段时此处必须同步——漂移现在由 `ZbcStringPool.Idx` 当场抛出
-    // （fix-zbc-writer-silent-truncation；此前写成 0xFFFFFFFF、读侧才越界）。
-    private static void _internSigStrings(ZpkgFileZ zpkg, ZbcStringPool pool) {
-        int mi = 0;
-        while (mi < zpkg.ModuleCount) {
-            IrModule m = zpkg.Modules[mi].Module;
-            int fi = 0;
-            while (fi < m.FuncCount) {
-                IrFunction f = m.Functions[fi];
-                pool.Intern(f.Name);
-                pool.Intern(f.RetType);
-                int p = 0;
-                while (p < f.ParamCount) {
-                    string pt = "?";
-                    if (p < f.ParamTypeCount) { pt = f.ParamTypes[p]; }
-                    pool.Intern(pt);
-                    p = p + 1;
-                }
-                // add-param-metadata（zbc 1.25）：参数名 + str 默认值（kind 5）入池——镜像
-                // packed ZbcWriter.InternPoolStrings（indexed 无 MODS 体，须在此显式入池，
-                // 否则 WriteSigEntries 的 name_str_idx / default str_idx 落 0xFFFFFFFF）。
-                int pn = 0;
-                while (pn < f.ParamNames.Length) { pool.Intern(f.ParamNames[pn]); pn = pn + 1; }
-                // 参数名缺省占位：WriteSigEntries 对 `p >= ParamNames.Length` 写 "?"（合成函数无参数名）。
-                // packed 路径在 InternPoolStrings 里显式 intern 了它，这里此前漏了。
-                if (f.ParamNames.Length < f.ParamCount) { pool.Intern("?"); }
-                // 方法级泛型型参名（add-reflective-invoke 起 SIGS 写真实值）——此前漏 intern。
-                int tpi = 0;
-                while (tpi < f.TypeParamCount) { pool.Intern(f.TypeParams[tpi]); tpi = tpi + 1; }
-                ZbcWriter.InternConstraintBundles(f.TypeParamConstraints, pool);
-                int pdk = 0;
-                while (pdk < f.ParamDefaultKinds.Length) { if (f.ParamDefaultKinds[pdk] == 5) { pool.Intern(f.ParamDefaultStrs[pdk]); } pdk = pdk + 1; }
-                int a = 0;
-                while (a < f.AttrCount) {
-                    pool.Intern(f.Attrs[a].TypeName);
-                    pool.Intern(f.Attrs[a].FactoryFunc);
-                    a = a + 1;
-                }
-                int pa = 0;
-                while (pa < f.ParamCount) {
-                    if (pa < f.ParamAttrsLen) {
-                        IrAttrRefList pl = f.ParamAttrs[pa];
-                        int pj = 0;
-                        while (pj < pl.Count) {
-                            pool.Intern(pl.Items[pj].TypeName);
-                            pool.Intern(pl.Items[pj].FactoryFunc);
-                            pj = pj + 1;
-                        }
-                    }
-                    pa = pa + 1;
-                }
-                fi = fi + 1;
-            }
-            mi = mi + 1;
-        }
-    }
-
-    // FILE：u32 count + 每条{srcRel idx u32, fnCount u16, firstSigIdx u32, zbcHash idx u32}。
-    // ns 由散装 .zbc 自身 NSPC 承载（不再在主索引硬绑单一 ns），src_hash 已删。
-    private static ByteWriter _buildFile(ZpkgFileZ zpkg, ZbcStringPool pool, string[] zbcHashes, string[] srcRels) {
+    private static ByteWriter _buildFile(ZpkgFileZ zpkg, ZbcStringPool pool, string[] hashes, string[] rels) {
         var w = new ByteWriter();
         w.WriteU32(zpkg.ModuleCount);
-        int firstSigIdx = 0;
         int mi = 0;
         while (mi < zpkg.ModuleCount) {
-            ZbcFileZ m = zpkg.Modules[mi];
-            w.WriteU32(pool.Idx(srcRels[mi]));
-            w.WriteU16(m.Module.FuncCount);
-            w.WriteU32(firstSigIdx);
-            w.WriteU32(pool.Idx(zbcHashes[mi]));
-            firstSigIdx = firstSigIdx + m.Module.FuncCount;
+            w.WriteU32(pool.Idx(rels[mi]));
+            byte[] digest = Hex.Decode(hashes[mi]);
+            if (digest.Length != 16) { throw new Exception("indexed zpkg: expected a BLAKE3-128 digest for " + rels[mi]); }
+            int j = 0;
+            while (j < digest.Length) { w.WriteU8((int)digest[j]); j = j + 1; }
             mi = mi + 1;
         }
         return w;
     }
-
 }

@@ -25,7 +25,7 @@ public static class ZpkgDeps {
                                     string selfPkg, string parentPkg, List<string> implPackages) {
         string selfFile = selfPkg + ".zpkg";
         bool trace = Environment.GetEnvironmentVariable("Z42C_TRACE_DEPS", "") == "1";
-        ZpkgDepPairs buf = new ZpkgDepPairs();
+        var files = new List<string>();
         // precise-pkg-refs：每个依赖文件 → 本包引用到的、由它定义的符号（首现序去重）。
         StrMap symSeen = new StrMap();
         string[] symFiles = new string[16];
@@ -42,7 +42,7 @@ public static class ZpkgDeps {
                 if (pkg != "") {
                     string file = pkg + ".zpkg";
                     if (file != selfFile) {
-                        buf.Add(file, ns);
+                        if (!files.Contains(file)) { files.Add(file); }
                         string sym = DepRef.SymOf(e);
                         string sk = file + "|" + sym;
                         if (sym != "" && !symSeen.ContainsKey(sk)) {
@@ -60,7 +60,7 @@ public static class ZpkgDeps {
                     if (trace) { ConsoleError.WriteLine("deps-unattributed " + selfPkg + " " + m.SourceFile + " " + ns); }
                     int i = 0;
                     while (i < nsCount) {
-                        if (nsNames[i] == ns && nsFiles[i] != selfFile) { buf.Add(nsFiles[i], ns); }
+                        if (nsNames[i] == ns && nsFiles[i] != selfFile && !files.Contains(nsFiles[i])) { files.Add(nsFiles[i]); }
                         i = i + 1;
                     }
                 }
@@ -71,11 +71,18 @@ public static class ZpkgDeps {
         // 跨包 impl 修改导入类的接口集和方法表，运行期需要提供方包中的方法体及 IMPL 元数据。
         implPackages.Sort();
         foreach (string pkg in implPackages) {
-            if (pkg != "" && pkg != selfPkg) { buf.Add(pkg + ".zpkg", ""); }
+            string file = pkg + ".zpkg";
+            if (pkg != "" && pkg != selfPkg && !files.Contains(file)) { files.Add(file); }
         }
         // 测试 / bench 目标：父包按同包待遇编译（其符号不进来源表 ⇒ 永远归属不明），而运行期必须能加载它。
-        if (parentPkg != "" && parentPkg != selfPkg) { buf.Add(parentPkg + ".zpkg", ""); }
-        ZpkgDepList list = ZpkgDeps._group(buf);
+        string parentFile = parentPkg + ".zpkg";
+        if (parentPkg != "" && parentPkg != selfPkg && !files.Contains(parentFile)) { files.Add(parentFile); }
+        string[] names = files.ToArray();
+        ZpkgDepZ[] deps = new ZpkgDepZ[names.Length];
+        string[] noNamespaces = new string[0];
+        int di = 0;
+        while (di < names.Length) { deps[di] = new ZpkgDepZ(names[di], noNamespaces, 0); di = di + 1; }
+        var list = new ZpkgDepList(deps, deps.Length);
         ZpkgDeps._attachSymbols(list, symFiles, symNames, symCount);
         return list;
     }
@@ -106,34 +113,4 @@ public static class ZpkgDeps {
         }
     }
 
-    // (file, ns) 对 → 按 file 首现序聚合成 DEPS 条目（ns 列表保首现序；空 ns 不进列表）。
-    private static ZpkgDepList _group(ZpkgDepPairs buf) {
-        string[] files = new string[buf.Count + 1];
-        int fileCount = 0;
-        int i = 0;
-        while (i < buf.Count) {
-            bool seen = false;
-            int j = 0;
-            while (j < fileCount) { if (files[j] == buf.Files[i]) { seen = true; } j = j + 1; }
-            if (!seen) { files[fileCount] = buf.Files[i]; fileCount = fileCount + 1; }
-            i = i + 1;
-        }
-        ZpkgDepZ[] deps = new ZpkgDepZ[fileCount];
-        i = 0;
-        while (i < fileCount) {
-            int n = 0;
-            int j = 0;
-            while (j < buf.Count) { if (buf.Files[j] == files[i] && buf.Nss[j] != "") { n = n + 1; } j = j + 1; }
-            string[] nsList = new string[n];
-            int k = 0;
-            j = 0;
-            while (j < buf.Count) {
-                if (buf.Files[j] == files[i] && buf.Nss[j] != "") { nsList[k] = buf.Nss[j]; k = k + 1; }
-                j = j + 1;
-            }
-            deps[i] = new ZpkgDepZ(files[i], nsList, n);
-            i = i + 1;
-        }
-        return new ZpkgDepList(deps, fileCount);
-    }
 }

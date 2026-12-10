@@ -16,9 +16,6 @@ impl<'a> Cursor<'a> {
     pub(super) fn remaining(&self) -> usize { self.data.len() - self.pos }
 
     #[inline(always)]
-    pub(super) fn position(&self) -> usize { self.pos }
-
-    #[inline(always)]
     pub(super) fn read_u8(&mut self) -> Result<u8> {
         let Some(&v) = self.data.get(self.pos) else {
             bail!("unexpected end of data (u8)")

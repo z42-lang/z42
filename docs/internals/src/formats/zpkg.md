@@ -41,10 +41,10 @@ zpkg 把一个包的元数据和编译单元组织成一个容器。**packed** �
 | 模式 | 固定段顺序 | 按序追加的可选段 |
 |---|---|---|
 | packed | `META STRS NSPC DEPS SIGS MODS` | `IMPL`、`PLGS`、`BLID` |
-| indexed | `META STRS NSPC DEPS SIGS FILE` | `IMPL`、`PLGS` |
+| indexed | `META STRS NSPC DEPS FILE` | `IMPL`、`PLGS` |
 | zpkg `.zsym` | `META STRS MDBG BLID` | — |
 
-有导出模块记录时写 `IMPL`，有携带插件时写 `PLGS`。剥离且产出 sidecar 的主包追加 `BLID`。读端按 tag 定位所需的段。
+有 impl 声明时写 `IMPL`，有携带插件时写 `PLGS`。剥离且产出 sidecar 的主包追加 `BLID`。读端按 tag 定位所需的段。
 
 ## Sections
 
@@ -54,7 +54,7 @@ zpkg 把一个包的元数据和编译单元组织成一个容器。**packed** �
 
 ### STRS — 字符串池
 
-使用 [zbc STRS](zbc.md#strs--字符串池segment-dict) 的 segment-dict 编码。packed 主包的全部模块共享一个池。indexed 主包只保留主文件各段引用的字符串，每个散装 zbc 使用自己的池。sidecar 使用独立的符号池。
+使用 [zbc STRS](zbc.md#strs--字符串池segment-dict) 的 segment-dict 编码。Packed 主包的全部模块共享一个池，剥离的调试专用字符串保存在 sidecar 的独立符号池。Indexed 主包只保留主文件各段引用的字符串，每个散装 zbc 使用自己的池。
 
 ### NSPC — 命名空间表
 
@@ -66,17 +66,15 @@ zpkg 把一个包的元数据和编译单元组织成一个容器。**packed** �
 
 ```text
 file_idx       u32                 依赖包文件名
-ns_count       u16
-ns_idx         u32 × ns_count      本包引用到的命名空间
 sym_count      u32
 sym_idx        u32 × sym_count     由该包定义的被引用符号
 ```
 
-符号键为类型或自由函数的限定名，去掉泛型实参 `<…>` 与签名后缀 `$…`。
+符号键为类型或自由函数的限定名，去掉泛型实参 `<…>` 与签名后缀 `$…`。VM 缺少符号归属时，用候选依赖包自己的 `NSPC` 做命名空间路由。
 
-### SIGS — 全局签名表
+### SIGS — 全局签名表（仅 packed）
 
-`u32 fn_count` 后依模块及模块内函数的顺序平铺签名，条目复用 [zbc SIGS](zbc.md#sigs--函数签名) 编码。每个模块的记录用 `first_sig_idx` 和 `fn_count` 指定自己的区间。
+`u32 fn_count` 后依模块及模块内函数的顺序平铺签名，条目复用 [zbc SIGS](zbc.md#sigs--函数签名) 编码。每个模块按 `MODS` 中的函数数顺序消耗签名条目。
 
 ### MODS — 模块体（仅 packed）
 
@@ -85,7 +83,6 @@ sym_idx        u32 × sym_count     由该包定义的被引用符号
 ```text
 ns_idx         u32     命名空间
 fn_count       u16
-first_sig_idx  u32     在全局 SIGS 中的零基起点
 func           u32 字节长度 + FUNC 段体
 type           u32 字节长度 + TYPE 段体
 dbug           u32 字节长度 + DBUG 段体
@@ -96,40 +93,32 @@ regt           u32 字节长度 + REGT 段体
 
 ### FILE — 模块目录（仅 indexed）
 
-`u32 module_count` 后逐模块写入 `src_idx:u32`、`fn_count:u16`、`first_sig_idx:u32`、`zbc_hash_idx:u32`。
+`u32 module_count` 后逐模块写入：
 
-`src_idx` 指向包目录下的相对源文件路径，替换扩展名为 `.zbc` 得到对应的散装文件。模块命名空间取自散装 zbc 的 `NSPC`。运行时将完整文件的 **BLAKE3-128** 小写十六进制值与 `zbc_hash_idx` 指向的字符串比对。
+```text
+zbc_rel_idx   u32         散装 .zbc 相对主文件的路径
+zbc_hash      16 字节     散装 .zbc 内容的 BLAKE3-128 摘要
+```
+
+编译器和 VM 都校验散装文件的内容摘要。编译器从该文件的 `NSPC`、`TYPE` 和 `SIGS` 读取模块元数据，包级的 `NSPC` 汇总对外提供的命名空间。
 
 ### IMPL — 跨包 impl 块
 
 ```text
-module_count   u16
-每个模块：
-    ns_idx      u32
-    impl_count  u16
-    每个 impl：
-        target_idx     u32          目标类型限定名
-        trait_idx      u32          接口限定名
-        type_arg_count u8
+group_count    u32
+每个非空模块组：
+    module_index   varint
+    impl_count     varint
+    每条 impl：
+        target_idx     u32      目标类型限定名
+        trait_idx      u32      接口限定名
+        type_arg_count varint
         type_arg_idx   u32 × type_arg_count
-        method_count   u16
-        methods        method × method_count
+        method_count   varint
+        methods        { name_idx:varint, sig_ref:varint, [sig_len:varint + SIGS 条目] } × method_count
 ```
 
-模块条目按位置与 `MODS` 或 `FILE` 的模块对应，同一命名空间可以出现在多个条目中。每条 `method` 依次记录：
-
-```text
-name_idx       u32
-ret_idx        u32
-visibility_idx u32
-flags          u8      bit0 static / bit1 virtual / bit2 abstract
-min_arg_count  u16
-param_count    u8
-params_from    u8      变长形参的零基下标，0xFF 表示没有
-params         { name_idx:u32, type_idx:u32 } × param_count
-```
-
-方法体位于所属模块的 `FUNC`。缺少此段表示没有跨包 impl 记录。
+`module_index` 是 `MODS` 或 `FILE` 中递增的零基模块下标。`sig_ref` 是该模块中 SIGS 条目序号加一。只有声明、没有函数体的方法以 0 标识，后接带字节长度的 SIGS 条目。编译器据此还原方法，VM 用目标类型与接口的关联支持反射。
 
 ### PLGS — 携带插件表
 

@@ -43,11 +43,8 @@ public static class ZbcWriterFunc {
             b = b + 1;
         }
 
-        int regCount = f.MaxReg;
-        if (f.ParamCount > regCount) { regCount = f.ParamCount; }
         int flags = (wideRegs ? 1 : 0) | (wideBlocks ? 2 : 0) | (hasExc ? 4 : 0);
         w.WriteU8(flags);
-        w.WriteVarint(regCount);
         w.WriteVarint(f.BlockCount);
         w.WriteVarint(instrs.Len());
         if (hasExc) { ZbcWriterFunc._writeFuncExc(w, f, pool, wideRegs, wideBlocks); }
