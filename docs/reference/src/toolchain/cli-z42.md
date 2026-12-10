@@ -447,7 +447,7 @@ stderr 提示重建，查询照常进行。
 退出码：`0` 找到；`1` 没有匹配；`2` 用法错误（既没给名字也没给 `--search`，或 `--root` 不是目录）。
 
 **生成 reference 包页**：`z42 doc --format mdbook --out <目录> --pkg <包名>` 把该包渲染成
-`<目录>/<包名>.md`（页面结构见[标准库](../stdlib/README.md)各页）。`@param` / `@throws` 等标记会渲染成
+`<目录>/<包名>.md`（页面结构见[标准库](../stdlib/index.md)各页）。`@param` / `@throws` 等标记会渲染成
 参数表与异常条目，private 成员不进页。仓库内批量重生成由 `xtask build docs` 驱动。
 
 **无源码查询**。先导出一个包的文档，再将旁挂文件交给需要查询的人。
@@ -478,7 +478,7 @@ $ z42 doc --zdoc ./api/z42.random.zdoc Std.Random.Random --members
 | `--rid <rid>` | 目标 RID（默认宿主） |
 | `--output <dir>` | 输出目录（覆盖 `[platform.*].publish_dir`） |
 | `--no-build` | 直接部署已构建的 zpkg（默认先编译，只重建改动过的） |
-| `--self-contained` | 嵌入 z42 运行时（自包含 app，不依赖外部 z42vm）；静态 / 动态链接由 `[platform.desktop] link` 决定 |
+| `--self-contained` | 随应用交付 z42 运行时，由 `[platform.desktop] link` 选择静态链接或附带动态运行库。 |
 
 **当前只支持桌面 RID**（`macos-*` / `linux-*` / `windows-*`）；其它平台类别报错退出 2。
 工程须声明 `[platform.desktop] apphost = true`，apphost 本身随 desktop workload 安装：
@@ -492,9 +492,7 @@ z42b publish: desktop apphost not available (the apphost ships with the desktop 
        run: z42 workload install desktop
 ```
 
-`--self-contained` 的输出是一个 app 目录：可执行文件 + `app.zpkg` + `libs/`（侧车随之
-改名为 `app.runtimeconfig.toml`）。默认输出根：`--output` → `[platform.desktop].publish_dir`
-→ `<output_dir>/publish` → `<工程目录>/publish`。
+`--self-contained` 输出一个应用目录，包括可执行文件、`app.zpkg` 和 `libs/`。动态链接时还包含运行时动态库与其依赖。应用有配置侧车时，发布目录中的文件名为 `app.runtimeconfig.toml`。输出根依次取 `--output`、`[platform.desktop].publish_dir`、`<output_dir>/publish`。
 
 复用发布目录时，工具会移除自己登记过、当前不再需要且内容未被修改的文件。
 未登记的文件与用户修改过的文件会保留。托管依赖只发布应用主包 DEPS 可达且已位于 dist 的包；共用 dist 中的其他应用与无关 `.zpkg` 不会被带走或阻断发布。可达包损坏仍会报错。indexed 输入的散装字节码随主包和依赖一起发布；dist 中 native 库仍按原生库文件名规则携带。

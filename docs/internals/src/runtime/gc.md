@@ -740,7 +740,7 @@ profiler 返回只持有自有节点、边和名称的写出操作。诊断层�
   - `Std.SoftHandle` 类（`z42.core/GC/SoftHandle.z42`）暴露给 z42 脚本
   - 原子值（int / string / bool）无法被软引用；`Create(atomicVal)` 返回 `Get()` 始终 null 的句柄
   - **复活必须 trace 子对象（不变量）**：压力低于阈值时 revive 不仅要 mark 软目标本身，还要把它**入灰队列继续 trace**——否则仅经该目标可达的对象 / 数组在随后的 sweep 被回收，留下悬垂句柄（release UAF / debug generation mismatch）。**三条收集路径都要满足**：增量 major 走 `revive_soft_refs_into`（push 进 mark 栈），STW / one-shot-major 走 `revive_soft_refs`（push 进 `mark_queue` 后 `drain_mark_queue`）。回归测试 `stw_softref_revive_keeps_the_targets_children`；**新增收集路径必须同时接这条不变量**。
-- **延后**：泛型 `SoftRef<T>`（待 L2 泛型落地）—— 详见 [Deferred 段](#softref-generic-upgrade)
+- **延后**：泛型 `SoftRef<T>`，见[升级计划](#softref-generic-upgrade-泛型-softreft-升级)。
 
 ## 字符串脚本化的未来动机
 

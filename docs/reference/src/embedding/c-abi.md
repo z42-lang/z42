@@ -17,7 +17,7 @@ VM 内部怎么实现这套 ABI 不在本页。
 
 宿主 API 声明位于 `z42_host.h`，可直接包含。需要组件登记或 native 模块接口时包含 `z42.h`。
 
-嵌入所需的头文件随 **Runtime 包**（`z42-runtime-<版本>-<rid>`）发布在 `native/include/`，源码位于 `src/runtime/include/`。平台绑定和安装方式见 [workload 文档](../../../../src/toolchain/workload/README.md)。
+嵌入所需的头文件随 **Runtime 包**（`z42-runtime-<版本>-<rid>`）发布在 `native/include/`，源码位于 `src/runtime/include/`。平台绑定和安装方式见 [workload 文档](https://github.com/z42-lang/z42/blob/main/src/toolchain/workload/README.md)。
 
 
 ---
@@ -305,13 +305,13 @@ static int32_t resolve_file(const Z42FileRequest* request,
 }
 ```
 
-将 `resolve_file` 设为配置的 `file_resolver`，并用 `file_resolver_user_data` 传入文件表。用 `z42_host_load_bytes` 加载应用包时传入逻辑文件名，例如 `hello.zpkg`，Runtime 据此请求应用的运行配置。下载、读取和缓存依赖由宿主负责。见[可执行的桌面 C 测试](../../../../src/toolchain/workload/desktop/tests/r1_r7.c)。
+将 `resolve_file` 设为配置的 `file_resolver`，并用 `file_resolver_user_data` 传入文件表。用 `z42_host_load_bytes` 加载应用包时传入逻辑文件名，例如 `hello.zpkg`，Runtime 据此请求应用的运行配置。下载、读取和缓存依赖由宿主负责。见[可执行的桌面 C 测试](https://github.com/z42-lang/z42/blob/main/src/toolchain/workload/desktop/tests/r1_r7.c)。
 
 ---
 
 ## 链接与组件组装
 
-选择目标 Runtime 包，按包内 `manifest.toml` 提供的归档顺序、链接参数和初始化入口链接。组件、核心和共享库使用同一构建的产物。各平台的链接方式、文件名和可用组件见 [workload 文档](../../../../src/toolchain/workload/README.md)。
+选择目标 Runtime 包，按包内 `manifest.toml` 提供的归档顺序、链接参数和初始化入口链接。组件、核心和共享库使用同一构建的产物。各平台的链接方式、文件名和可用组件见 [workload 文档](https://github.com/z42-lang/z42/blob/main/src/toolchain/workload/README.md)。
 
 自行组装静态 Runtime 时，在加载程序前登记所选执行组件。解释器工厂的登记示例如下。
 

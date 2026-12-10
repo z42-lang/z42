@@ -24,6 +24,7 @@
 # 语言 · 函数
 
 - [函数与方法](language/functions.md)
+- [异步函数与调用](language/async.md)
 - [参数修饰符（`ref` / `params`）](language/parameter-modifiers.md)
 - [命名实参](language/named-arguments.md)
 - [委托与事件](language/delegates-events.md)
@@ -38,6 +39,7 @@
 - [结构体](language/structs.md)
 - [接口](language/interfaces.md)
 - [enum（枚举）](language/enums.md)
+- [具名联合（union）](language/unions.md)
 - [`[Record]` 与主构造器](language/record-attribute.md)
 - [嵌套类型](language/nested-types.md)
 - [partial 类型（跨文件类型定义）](language/partial-types.md)

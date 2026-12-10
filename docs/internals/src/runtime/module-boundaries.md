@@ -211,7 +211,7 @@ flowchart TD
 未配置的多提供方歧义与能力缺失均显式报错；能力查询仍不触发绑定、装库或创建实例。
 
 组件实例间的语义依赖决定创建/销毁顺序；代码/外部依赖的装载由 loader 处理。普通 Rust/Cargo 依赖已在构建时组合，
-不因拆成 crate 而增加运行时加载。三类 crate 的实际接入关系见[组件化运行时](componentized-runtime.md#1-库边界)。
+不因拆成 crate 而增加运行时加载。三类 crate 的实际接入关系见[组件化运行时](componentized-runtime.md#1-库边界与四层制品分层tier-04)。
 
 ### 宿主输入与初始化分工
 

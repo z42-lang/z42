@@ -64,27 +64,28 @@ $ z42 workload install desktop
 装好之后，在工程目录里：
 
 ```text
-$ z42 publish                    # 当前机器的 RID，产出到 ./publish
-$ z42 publish --self-contained   # 把 z42 运行时一起打进去
+$ z42 publish --output publish
+$ z42 publish --self-contained --output publish-standalone
 ```
 
-产出落在工程目录下的 `publish/`（`--output` 或清单的 `[platform.desktop] publish_dir` 可改）。
-两种形态的区别只有一条：目标机器上**有没有装 z42**。
+这两条命令显式指定了两个产出目录。把整个目录一起交给使用者，在目录内运行与工程同名的可执行文件。目标 RID 默认与当前机器一致。
+
+在 macOS 或 Linux 上运行 `./publish/greet`，在 Windows PowerShell 里运行 `.\publish\greet.exe`。这个示例输出「你好，世界！」。
 
 | | 目录里有什么 | 目标机器要求 |
 |---|---|---|
-| 默认 | 可执行文件、`app.zpkg`、`libs/`（用到的标准库）、`app.runtimeconfig.toml` | 装了 z42 运行时 |
-| `--self-contained` | 同上，可执行文件里**嵌入**了运行时 | 什么都不用装 |
+| 默认 | apphost、`app.zpkg` 及所需的随包文件 | 安装配套的 z42 运行时 |
+| `--self-contained`，静态链接（默认） | apphost 内含运行时，应用包和库随目录交付 | 运行整个应用目录 |
+| `--self-contained`，清单设置 `[platform.desktop] link = "dynamic"` | apphost、应用包、附带的运行时动态库及其依赖 | 运行整个应用目录 |
 
-`app.runtimeconfig.toml` 就是[运行时设置](https://z42-lang.github.io/z42/reference/toolchain/runtime-settings.html)
-的侧车文件：改 GC、JIT 之类的旋钮不用重新发布，改这个文件就行。
+应用带有运行时配置时，发布器会复制 `app.runtimeconfig.toml`。下一章演示怎样[设置和覆盖运行时配置](runtime-config.md)。
 
 **目前只有桌面 RID 能 `publish`**（`macos-*` / `linux-*` / `windows-*`）。手机和浏览器走下一节。
 
 ## 手机与浏览器：`z42 export`
 
 iOS、Android、浏览器没有「一个可执行文件」这回事——它们各有自己的工程格式和构建工具。
-`z42 export --rid <rid>` 替你生成那个**原生工程**，之后交给 Xcode、Gradle 或网页服务器。浏览器导出前先构建 packed 应用包。
+`z42 export --rid <rid>` 默认先做一次 release 增量构建，再生成工程。之后把工程交给 Xcode、Gradle 或网页服务器。已有合适产物时可以用 `--no-build`。
 
 ```console
 {{#include ../../../../examples/practice/publishing/run.console:export}}
@@ -101,8 +102,7 @@ iOS / Android 分别得到 Xcode 与 Gradle 工程，各自还要几个必填项
 
 - 两个动词：桌面用 `publish`（可执行目录），手机 / 浏览器用 `export --rid`（原生工程）。
 - `publish` 前要两步：清单 `[platform.desktop] apphost = true`、本机 `z42 workload install desktop`（一次）。
-- 默认形态依赖目标机器上的 z42 运行时；`--self-contained` 把运行时嵌进去，目标机器零安装。
-- 产出里的 `app.runtimeconfig.toml` 可以事后调运行时旋钮，不必重新发布。
+- 默认形态依赖目标机器上的 z42 运行时。`--self-contained` 静态链接运行时，或随目录带上运行时动态库，取决于清单里的链接方式。
 
 旗标全表与清单字段见[语言参考 · `z42 publish`](https://z42-lang.github.io/z42/reference/toolchain/cli-z42.html#z42-publish-options-manifest)
 与 [`z42.toml` 的 `[platform.*]`](https://z42-lang.github.io/z42/reference/toolchain/z42-toml.html)。

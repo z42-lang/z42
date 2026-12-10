@@ -190,10 +190,10 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 | E0467 | 同一作用域里**重复声明**同名局部变量（局部 / foreach / catch / 模式变量 / `ref var`）。对齐 C# CS0128。消息指出第一处的位置。字段、`this`、编译器合成名不参与（局部遮蔽字段合法） | ✅ `TypeChecker.DefineLocal`（常量 `DuplicateLocal`） | `int x = 1; int x = 2;` |
 | E0491 | 内层作用域声明的名字与**外层**（同一函数体内）的局部变量或形参重名。对齐 C# CS0136。🔴 否则发射端按名字复用寄存器槽 ⇒ **内层那份覆盖外层的值**：`string pm = "o"; while (…) { int pm = 42; }` 之后 `pm` 读到 42；形参 `a` 被块内 `string a` 覆盖。只查到**函数边界**为止：lambda / 局部函数的形参与体内局部可以遮蔽外层名字（C# 8 起允许）；并列作用域各自声明同名、局部遮蔽字段都合法。消息指出外层那处的位置 | ✅ `TypeChecker.DefineLocal`（常量 `LocalShadowsOuter`） | `void F(int a) { if (a > 0) { string a = "s"; } }` |
 | E0492 | 插值洞里表达式之后还有**剩余 token**：`$"{d:F2}"`（格式说明符）/ `$"{a b}"`（手误）。z42 没有格式说明符，若放行，`:F2` 会被静默忽略、`{d:F2}` 原样打出 `3.14159`。⚠️ 位置用整个 `$"…"` token 的 Span，不用子 parser 产的（那些 Span 的 File 是合成的 `"<interp>"`、列号是洞内坐标）。⚠️ 只管「读完了但有剩余」；洞内**解析失败**时诊断仍带假位置 `<interp>(1,4)`，是独立缺口 | ✅ `ExprParser.z42`（`_parseInterpolated`；常量 `InterpHoleTrailing`） | `Console.WriteLine($"{x:F2}");` |
-| E0493 | `[analyzers]` 段声明的 handler zpkg（analyzer / generator）**加载失败**。最常见成因是**只拷了主文件**：开发态（非 `--release`）构建产出的是 indexed zpkg —— 主文件 + 散装 `.zbc`，把 `<name>.zpkg` 单独拷进依赖目录，加载端就报 `cannot load indexed zpkg`。处置：连同旁边的 `.zbc` 一起放，或用 `--release` 构建 handler 工程得到单文件 packed zpkg。⚠️ 该失败是诊断、不是崩溃：消息指明哪个 `[analyzers]` 条目出错并给出处置 | ✅ `PackageCompile.z42`（generator 侧与 `_runAnalyzers` 两处各一个 try/catch；常量 `HandlerZpkgLoadFailed`） | 把 debug 构建的 `demo.mygen.zpkg` 单独拷进 `Z42_LIBS`，消费方清单写 `[analyzers] "demo.mygen" = "0.1.0"` |
+| E0493 | analyzer 或 generator 插件包加载失败。格式失配时用当前工具链重建；indexed 产物要携带其独立 zbc 文件。插件引用方式见[插件](../toolchain/compile-time-extensions.md)。 | ✅ `FrontLine.z42`（`HandlerZpkgLoadFailed`） | 在 `[dependencies]` 中引用一个缺少配套 zbc 的 indexed 插件包。 |
 | E0494 | `using X;` 里的 `X` **不存在** —— 依赖的包里没有它，本包也没有声明它。不报本码的话，拼错命名空间拿到的不是「没有这个命名空间」，而是后面一堆**位置在别处**的 `E0401` / `E0443`。与 E0436（「用了却没 using」）互为反向：那条查漏，这条查错。⚠️ **父命名空间算已知**——`using Std;` 合法，即便注册的只有 `Std.IO` / `Std.Text`；无依赖目录的单文件路径整条跳过（已知集为空，否则全量误报） | ✅ `PackageCompile.z42`（常量 `UnknownNamespace`） | `using Z42.Totally.Bogus;` |
 | E0495 | `operator X` 重载的写法不成立：**符号不在可重载表里**（`++` / `&&` / `??` …），或**形参个数与该符号的形态不符**（如 `!` 给两个形参——`!` 只有一元形态）。z42 重载[运算符](../language/operators.md#运算符重载用户类型)那张表里的二元运算符与一元 `-` `+` `!` `~`（fix-unary-op-overload）。⚠️ 两种写法若放行，都会产出永远派发不到的方法：表外符号回落 `"op_" + op` 造出**非法名**，`fn @Vec.op_!$1$Vec` 真的被发进 zbc；一元 `-` 撞进表里的 `op_Subtract`、产出 `op_Subtract$1$T`，而派发侧只按二元形态查。用户能看到的唯一提示是使用处那句与真因无关的 `E0402: operator `-` requires numeric operand, got `Vec``。⚠️ arity 判定必须在**形参列表解析之后**——一元与二元共用同一个符号，算名字的那一刻 arity 还不知道 | ✅ `MemberParser.z42`（`_parseMember` 的 `operator` 分支；常量 `OperatorNotOverloadable`） | `public static bool operator !(Vec a) { return a.X == 0; }` |
-| E0496 | `[analyzers]` 声明的 handler zpkg **加载成功、却一个 handler 都没发现** —— 里面没有实现 `Analyzer` / `Generator` / `ModuleGenerator` 的类型。两个成因：**挂错了包**（那是个普通库），或 handler 由**另一代编译器**编出、契约接口对不上 ⇒ 反射实例化后 `as Generator` 全部返回 null ⇒ 同样零发现；后者用当前工具链重建该 handler 工程即可。⚠️ 必须报错：否则扩展干脆不跑而编译照常成功 —— 一个「声明了、也没报错、就是不生效」的静默空转。⚠️ 与 E0493 分工：格式代差在**加载**时被 VM strict-pin 拦下、落 E0493；本码盖的是**格式相同、接口形状不同**的那半 | ✅ `PackageCompile.z42`（`_runAnalyzers` 调用点之后；常量 `HandlerZpkgNoHandlers`） | 把一个普通库按名挂进 `[analyzers]`：`"plain.lib" = "0.1.0"` |
+| E0496 | 插件包已成功加载，但编译器未发现可用的 `Analyzer`、`Generator` 或 `ModuleGenerator`。用当前工具链重建插件并检查实现的契约。 | ✅ `PackageCompile.z42`（`HandlerZpkgNoHandlers`） | 引用格式匹配、可加载但不符合编译器当前 handler 契约的插件产物。 |
 | E0497 | 用到的类型（含 enum 常量 `Color.Red`）或自由函数来自一个**第三方包**，但本工程的 `z42.toml` 没有在 `[dependencies]` 里声明它。不检查的话，编得过、跑到那一行才抛 `Std.MissingSymbolException`——一条与「你少写了一行依赖」毫无关系的运行期错误。⚠️ **标准库（`z42.` 前缀）不在管辖内**：它们随工具链分发、自动可用，`[dependencies]` 只写第三方（Rust-std 模型，见[工程清单](../toolchain/z42-toml.md)）。⚠️ **判据是「类型的归属包」，不是 `using` 的命名空间**——`Std` 这一个命名空间就由 **11 个包**共同声明，`using Std;` 完全不意味着你用了其中任何一个。⚠️ 同 FQN 多包时让位给 E0601。每个缺失的包**只报一次**（去重键是包名） | ✅ `SymbolTable.Origins.z42`（`UndeclaredDepMsg`），消费端：`SymbolCollector._chkTypeRefPkg`（声明位）/ `TypeChecker._chkTypeRefPkg`（使用位）/ `TypeChecker.ChkEnumOrigins`（enum 常量）/ `TypeChecker.ChkFuncDep`（自由函数调用与引用，按 `UndeclaredDepPkgMsg`） | 用了 `acme.web` 的类型，却没写 `"acme.web" = "1.2.0"` |
 | E0498 | `using` 语句的目标类型**没有实现 `Std.IDisposable`**。判定是**名义**的（对齐 C#）：光有一个 `Dispose()` 方法**不够**，必须在基表里声明 `: IDisposable`。⚠️ 这与 **foreach 刻意不同源** —— foreach 的枚举器走鸭子类型（形状匹配 `Dispose` 成员），`using` 走名义；那个差异是裁决，不是漏改。⚠️ 判据问的是**接口闭包**（沿基类链 + 接口上溯父接口），不是直接基表：`class A : B` 而 `B : IDisposable` 时 `A` 也可 dispose。⚠️ 判据不足（型参 / `<unknown>` / 错误类型）时**保守放行**，不叠误报 | ✅ `StmtBinder._bindUsing`（判据 `_isDisposable`）| `class R { public void Dispose() { } }` 之后写 `using (new R()) { }` —— 加上 `: IDisposable` 即可 |
 | E0499 | 在 `Std` 之外声明的**顶层 `class` / `struct`**，名字与内建基元的 BCL 拼写相同（`Byte` `SByte` `Int16` `Int32` `Int64` `UInt16` `UInt32` `UInt64` `Single` `Double` `Boolean` `Char` `String` `Object`）。这些名字是基元的合法写法（`Single x = 1.5f;` 成立），拿来命名自己的类型就是重定义内建类型：该类型的布局**根本不会被计算**，字段访问在运行期崩。⚠️ **不受限**：`enum` / `interface` / 嵌套类型（`class Outer { struct Single { } }`）/ `Std` 里的声明。⚠️ 往 `Std` 里声明**这 14 个名字**由 E0606 拦截；往 `Std` 里声明**别的**名字完全合法 | ✅ `DeclEnforcer._passBuiltinNameClash` | `struct Single { public int X; }` —— 改名即可（如 `Solo`）|
@@ -484,18 +484,4 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 
 ## 新增一个码
 
-1. 在 [`DiagnosticCodes.z42`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.core/src/DiagnosticCodes.z42) 加一个码常量。
-   **这是唯一能占号的地方**——`xtask check diagcodes` 不许发射任何没在这里登记过的码，于是两个并行
-   PR 抢同一个号会在这个文件上产生 git 冲突（而不是双双静默合并）。
-2. **加发射点**，确认这个码确实会被报出。新常量尚未进入上一版 nightly 时，先用已登记的
-   字面量发码，等种子包含该常量后再改为常量引用（自举与种子边界属实现细节，本参考页不展开）。
-3. 在本页对应分段加一行：码号 → 含义 → 状态（带 `file:line`）→ 触发示例。
-   **这一步不是可选的**——检查要求本页的码表与登记表双向相等，漏了就红。反过来也一样：
-   想在本页「预留」或「退役」一个号，必须同时在登记表里给它一个零发射点的占号常量，
-   否则门看不见它，下一个扫登记表找空位的人会把它当空号拿走。
-4. 加一条回归测试，断言这个码真的被报出。
-
-> **运行期**错误不要分配错误码：在
-> [`src/libraries/z42.core/src/Exceptions/`](https://github.com/z42-lang/z42/tree/main/src/libraries/z42.core/src/Exceptions)
-> 下定义一个 `Std.*Exception` 子类并抛出即可。类名 + `Message` 字段就是诊断身份，
-> `StackTrace` 自动填充。
+本表随编译器诊断登记更新。运行期异常通过异常类型、消息和堆栈定位。参见[异常](../language/exceptions.md)。

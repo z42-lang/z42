@@ -24,15 +24,16 @@ z42c —— **用 z42 自己写的编译器**，把 `.z42` 源码编成 `.zpkg`�
 
 1. [架构总览](architecture.md) —— 全景，先看这页
 2. [源代码编译流程](source-compile.md) —— 主力页：Lexer → Parser → TypeCheck → IrGen → Emit
-3. [工程模型、依赖解析与工作区编译](project-model.md) —— 一个「工程」怎么变成一次编译
-4. [自举与种子](self-hosting.md) —— z42c 自己怎么被编出来；**改构建链前必读**
+3. [工程模型、依赖解析与工作区编译](project-model.md) —— 清单如何形成构建计划
+4. [跨包符号导入](imported-symbols.md) —— 依赖产物如何进入编译器的符号表
+5. [自举与种子](self-hosting.md) —— z42c 如何从种子构建
 
 ## 各页
 
 | 页 | 讲什么 |
 |---|---|
 | [架构总览](architecture.md) | 组件关系与数据流 |
-| [源代码编译流程](source-compile.md) | 五个阶段的机制与踩过的坑 |
+| [源代码编译流程](source-compile.md) | 从词法和绑定到 IR 与写出的主线 |
 | [工程模型](project-model.md) | 清单 → 源发现 → 依赖解析 → 工作区拓扑 |
 | [自举与种子](self-hosting.md) | warm / cold 种子、两代自举、破环预建 |
 | [Binder 层次](binder-hierarchy.md) | 多态 Binder 链 |
@@ -44,7 +45,7 @@ z42c —— **用 z42 自己写的编译器**，把 `.z42` 源码编成 `.zpkg`�
 | [泛型的实现](generics.md) | 代码共享策略、约束、reified 类型 |
 | [泛型类型实参推断](generic-inference.md) | 调用点怎么推出 `T` |
 | [编译器语义指纹](compiler-fingerprint.md) | 增量缓存的失效判据 |
-| [语法定制](syntax-customization.md) | 📋 设计已定 / 未实施 |
+| [语法开关与解析规则表](syntax-customization.md) | 已实现的项目开关、解析规则表，以及后续自定义语法设计 |
 | [元编程 / 宏](metaprogramming.md) | 📋 设计已定 / 未实施 |
 | [脚本化 charter](scripting-charter.md) | 📋 设计已定 / 未实施 |
 

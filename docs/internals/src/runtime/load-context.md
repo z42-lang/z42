@@ -13,10 +13,7 @@
 
 ## 为什么需要
 
-z42 的 root 区域**没有代码边界**：`loader::package::merge::merge_modules` 把所有 zpkg 塌成
-**一个扁平 `Module`**，zpkg 身份在运行时被销毁。没有边界 = 没有可卸载的单元、没有可问
-"被谁引用"的对象、没有可界定"重载范围"的粒度。加载上下文（dotnet `AssemblyLoadContext`
-对标）引入这个边界。边界只承载反射身份与惰性卸载；强制卸载、热重载见上。
+每个 zpkg 有独立的程序集身份。Loader 用上下文组织程序集的反射归属和卸载生命周期。入口与依赖的执行注册见[包装配与程序集身份](merge-retirement.md)。
 
 ## 模型：root + collectible
 
@@ -26,19 +23,12 @@ z42 的 root 区域**没有代码边界**：`loader::package::merge::merge_modul
               ▼                   ▼                           ▼
       root context(0)     collectible "A"(1)          collectible "B"(2)
       IsCollectible=F     IsCollectible=T             IsCollectible=T
-      现有扁平 Module      独立 arena（owned Module）    独立 arena
-      O(1) MethodId       载入的 zpkg → 反射可见         ...
-      dispatch（不动）
+      入口与依赖逐包登记   上下文持有已加载模块          上下文持有已加载模块
+      执行查找             载入的 zpkg → 反射可见         ...
 ```
 
-- **root**（`ContextId(0)`，永驻不可回收）：core / stdlib / 主程序所在。**保持现有扁平
-  merge + `MethodId` 位置索引 dispatch，一字不改**——99% 代码在 root，热路径零回归。
-- **collectible**（`CreateCollectible` 按需创建）：各持一个独立 arena（一个
-  context-owned `Module`）承载载入的 zpkg，反射可见。
-
-**"粒度比 dotnet 更小"的落点**：dotnet 加载单元固定在 assembly；z42 的 context 单元大小
-**由用户决定**（root 一大块 + 任意多个可细到单 zpkg 的 collectible），只在用户显式画的边界上
-付跨 context 间接成本。
+- **root**（`ContextId(0)`，VM 存活期间常驻）承载入口与已登记的执行依赖。
+- **collectible** 由 `CreateCollectible` 建立。上下文拥有自己加载的模块，回收时以整个上下文为单位。
 
 ## 对外 API（z42）
 
@@ -79,7 +69,7 @@ owned `Module`）。root context(0) + root assembly(0) 由 `ContextRegistry::new
 `type identity = (context, type)`（版本共存）留出可达路径（Type → asmId → context）。
 
 ### 加载路径分叉（`loader/runtime/contexts.rs`）
-root 的执行加载沿用 `merge_modules`。`AssemblyLoadContext.Load` 调用
+root 的执行依赖逐包登记。`AssemblyLoadContext.Load` 调用
 `RuntimeLoader::load_context_program`，由 Loader 检查 context 活动状态，通过配置的 VFS 读取并解码产物，
 再将模块注册到指定 context 的反射表。此操作不向 root 执行注册表发布符号。Builtin 将返回的 assembly ID
 包装为托管对象，并负责映射加载错误。`GetTypes()` 按 FQ 名有序返回（`assembly_types` sort，避免 HashMap 非确定序）。

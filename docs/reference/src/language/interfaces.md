@@ -220,7 +220,7 @@ ILeaf l = new C();
 int n = l.Get() + 1;                   // 经接口静态类型读出来也是 int
 ```
 
-跨包同样成立（父接口的实参随 TSIG 过 wire）。
+跨包引用同样保留父接口的类型实参。
 
 ### 类型实参是不变的
 
@@ -360,7 +360,7 @@ d.Extra();        // ✓
 d.Base();         // ✓ 继承自 IBase
 ```
 
-**跨包同样成立**：从别的包 `using` 进来的接口，其父接口链随 TSIG 过 wire，继承来的成员在
+**跨包同样成立**：从别的包导入的接口保留父接口链，继承来的成员在
 导入侧一样可调 —— 实现 `Std.IEnumerable<T>` 的类型能 `foreach`，靠的正是这条（`foreach`
 脱糖出的 `__e.Dispose()` 走 `IEnumerator<T> : IDisposable` 继承来的成员）。
 

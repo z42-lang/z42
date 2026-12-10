@@ -36,14 +36,14 @@
 偏移  字段            宽度   值
 0     magic           3 B    ASCII "ZBC"
 3     (补零)          u8     0x00
-4     version_major   u16    1
-6     version_minor   u16    27
+4     version_major   u16    见版本常量
+6     version_minor   u16    见版本常量
 8     flags           u16    见下
 10    section_count   u16
 12    reserved        u32    0
 ```
 
-**flags**：`bit1 (0x02) = HasDebug`（含 DBUG section）。zbc 仅使用此位。
+普通 zbc 写端在包含 DBUG 时设置 `bit1 (0x02)`，表示 `HasDebug`。读端另识别 `bit2 (0x04)`，表示 `SymOnly`，仅供调试符号入口读取。
 
 ### Section 目录
 

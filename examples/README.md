@@ -13,7 +13,7 @@ z42 run greet.z42 -- 小明
 | `basics/` | [基础](../docs/learn/src/basics)：`variables` / `operators` / `strings` / `control-flow` / `functions` / `collections` / `tuples` |
 | `types/` | [类型](../docs/learn/src/types)：`classes` / `structs-records` / `inheritance` / `interfaces` / `generics` / `generic-constraints` / `exceptions` / `lambdas` / `subscriptions` / `patterns` / `attributes-reflection` / `attributes` / `organization` |
 | `stdlib/` | [标准库](../docs/learn/src/stdlib)：`files` / `streams` / `data-formats` / `text` / `cli` |
-| `practice/` | [工程实践](../docs/learn/src/practice)：`doc-comments` / `testing` / `workspaces` / `plugins` / `publishing` |
+| `practice/` | [工程实践](../docs/learn/src/practice)：`doc-comments` / `testing` / `workspaces` / `publishing` / `runtime-config` / `plugins` |
 
 ## 给贡献者
 
