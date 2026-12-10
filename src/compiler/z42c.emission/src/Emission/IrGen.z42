@@ -574,6 +574,11 @@ public sealed class IrGen {
         return r;
     }
 
+    internal bool RequiresUnionSpecialization(string name) {
+        var body = this.GenericBodies == null ? null : this.GenericBodies.Get(name) as GenericBodySrc;
+        return body != null && body.Model != null && body.Model.RequiresUnionSpecialization(body.BodyKey);
+    }
+
     internal string NoteUnionFunctionCall(string name, BoundCall call, GenericBodySrc body, ITypeParamMap currentArgs) {
         Z42Type[] args = new Z42Type[call.MethodTypeArgCount];
         string key = name;

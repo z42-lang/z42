@@ -39,8 +39,7 @@ public sealed class IrGenMemberEmitter {
         // ⚠️ 只改**发射名**，不能改 methKey —— 后者还用作 SemanticModel 的**体查找键**
         // （body 是按 RegKey 存的）。两者一起改会让 model.HasBody 落空 → 函数根本不发射
         // （实测：报 `static ctor C.$cctor not found`）。
-        string emitKey = methKey;
-        if (md.IsCtor && Mod.Has(md.ModFlags, Mod.Static)) { emitKey = IrStaticCtor.MethodKey; }
+        string emitKey = md.IsCtor && Mod.Has(md.ModFlags, Mod.Static) ? IrStaticCtor.MethodKey : methKey;
         // add-iface-return-bridge：实现了接口成员、但返回 **blob struct** 而接口声明返回引用型 ⇒
         // 两侧 ABI 不一致（sret 多一个隐藏物理参）。让**桥接**占裸名 vtable 槽（接口派发按方法名
         // 索引，见 CallEmitter「VCall 按 vtable slot(方法名)派发」），具体实现挪到 `<m>$struct`。
@@ -52,6 +51,7 @@ public sealed class IrGenMemberEmitter {
             string key = ownerKey + "." + methKey;    // SemanticModel 键（arity-mangle 时 ownerKey=Name$N）
             // S1-f：特化跨文件声明的泛型时，体只存在于**声明所属 CU** 的 model 里。
             SemanticModel bodyM = g.SpecBodyModel != null ? g.SpecBodyModel : model;
+            if (bodyM.RequiresUnionSpecialization(key)) { return; }
             if (bodyM.HasBody(key)) {
                 bool isStaticMethod = Mod.Has(md.ModFlags, Mod.Static);
                 bool isInstance = !isStaticMethod;   // 实例方法有 this；静态方法无

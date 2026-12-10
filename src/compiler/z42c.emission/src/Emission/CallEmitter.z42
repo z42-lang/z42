@@ -571,7 +571,14 @@ public sealed partial class CallEmitter {
     // 特化名的拼法与 `IrGen.GenericFnInsts` 的注释一致：用 `:` 而非 `<…>` —— RegKey 本身就可能
     // 含尖括号（`ReadSecondS$1$Loc<T,int>`），再套一层没法无歧义解析。
     private string _specializeGenericBody(string func, BoundCall c) {
-        if (c.MethodTypeArgCount <= 0) { return func; }
+        if (c.MethodTypeArgCount <= 0) {
+            if (this._ctx.Symbols.FirstUnionDeclaration != null && this._ctx.Gen != null
+                && this._ctx.Gen.RequiresUnionSpecialization(func)) {
+                this._ctx.Gen.Diags.Error(DiagnosticCodes.UnsupportedSyntax,
+                    "this union function needs concrete type arguments", c.Span);
+            }
+            return func;
+        }
         IrGen g = this._ctx.Gen;
         if (g == null || g.GenericBodies == null) { return func; }
         // 体登记表按 IR 名建键（静态方法 `ns.Owner.RegKey` / 自由函数 `ns.RegKey`），`func` 就是它。
