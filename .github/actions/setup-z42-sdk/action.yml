@@ -41,7 +41,7 @@ runs:
             *) echo "::error::unsupported host for setup-z42-sdk; pass rid"; exit 2 ;;
           esac
         fi
-        # Windows ships ZIP archives. Use the Windows PowerShell archive module.
+        # Windows ships ZIP archives. Use the system tar.exe (bsdtar) for ZIP support.
         case "$RID" in windows-*) EXT=zip ;; *) EXT=tar.gz ;; esac
         DEST="$PWD/.z42"
         work="$(mktemp -d)"
@@ -50,12 +50,11 @@ runs:
         unpack_and_check() {
           rm -rf "$DEST"; mkdir -p "$DEST"
           if [ "$EXT" = zip ]; then
-            local archive destination
+            local system_dir archive destination
+            system_dir="$(cygpath -u -S)" || return
             archive="$(cygpath -aw "$1")" || return
             destination="$(cygpath -aw "$DEST")" || return
-            Z42_SDK_ARCHIVE="$archive" Z42_SDK_DESTINATION="$destination" \
-              powershell.exe -NoProfile -NonInteractive -Command \
-                'Expand-Archive -LiteralPath $env:Z42_SDK_ARCHIVE -DestinationPath $env:Z42_SDK_DESTINATION -ErrorAction Stop' || return
+            "$system_dir/tar.exe" -C "$destination" -xf "$archive" || return
           else
             tar -C "$DEST" -xzf "$1" || return
           fi
