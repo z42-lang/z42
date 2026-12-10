@@ -1,0 +1,8 @@
+[project]
+name = "demo.paramref-constructed-interface-app"
+version = "0.1.0"
+kind = "exe"
+pack = true
+
+[dependencies]
+"demo.paramref-constructed-interface" = "0.1.0"
