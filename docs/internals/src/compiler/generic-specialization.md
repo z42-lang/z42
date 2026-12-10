@@ -2,7 +2,7 @@
 
 > **代码** `src/compiler/z42c.emission/src/Emission/IrGen.z42` · `src/compiler/z42c.emission/src/Emission/CallEmitter.z42`
 >
-> **相关** [泛型的实现](generics.md) · [struct 值语义](../runtime/struct-value-semantics.md)
+> **相关** [泛型的实现](generics.md) · [泛型约束的解析与校验](constraint-checking.md) · [struct 值语义](../runtime/struct-value-semantics.md)
 
 实例化类型和执行其操作的函数体必须使用相同的字节布局。特化工作表把能发现新实例的两类工作项处理到不动点。
 
@@ -72,12 +72,5 @@ z42 的 IR 把**字节偏移烘焙进指令**（`struct_fget_prim %0 @8`）。�
 命名空间各有一个 `Util.Tag<T>` 时，短键 first-wins 会让另一份的调用**静默特化出前一份的体**
 （cross-zpkg `generic_body_crossns_collision`）。`GenericBodySrc.BodyKey` 另存 model 里的短体键——
 `SemanticModel` 按 CU 建、一个 CU 一个 ns，短键在其内唯一。
-
-## 方法约束解析
-
-方法的 `where` 在声明文件的作用域解析。符号表按 `MethodDecl` 身份保存结果，
-区分同名重载，也供实参检查、静态接口见证和签名发射读取。类级型参的方法约束也保存于该方法的声明条目，
-校验时使用接收者的实际类型实参。
-
 
 登记条目带有声明文件的 `SemanticModel`。并行发射前，编译器准备本轮需要的泛型声明绑定体，包括 IR 命中缓存的声明文件。这样调用文件可以读声明文件中的绑定体，仍按本文件的实参特化。
