@@ -1,0 +1,53 @@
+desc = "联合分支换序或同文件载荷类型增宽使匹配端和只用推断类型的调用端重新编译"
+
+[[step]]
+args = ["build", "z42.toml"]
+exit = 0
+
+[[step]]
+tool = "run"
+target = "dist/cache.union.zpkg"
+exit = 0
+stdout_equals = "9\n9"
+
+[[step]]
+tool = "copy"
+from = "variants/Reordered.z42"
+to = "src/Result.z42"
+
+[[step]]
+args = ["build", "z42.toml"]
+exit = 0
+output_contains = ["cached: 1/4 files"]
+
+[[step]]
+tool = "run"
+target = "dist/cache.union.zpkg"
+exit = 0
+stdout_equals = "9\n9"
+
+[[step]]
+tool = "copy"
+from = "variants/Widened.z42"
+to = "src/Result.z42"
+
+[[step]]
+args = ["build", "z42.toml"]
+exit = 0
+output_contains = ["cached: 1/4 files"]
+
+[[step]]
+tool = "run"
+target = "dist/cache.union.zpkg"
+exit = 0
+stdout_equals = "9\n9"
+
+[[step]]
+tool = "copy"
+from = "dist/cache.union.zpkg"
+to = "incremental.zpkg"
+
+[[step]]
+args = ["build", "z42.toml", "--no-incremental"]
+exit = 0
+same_bytes = [["dist/cache.union.zpkg", "incremental.zpkg"]]
