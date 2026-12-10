@@ -249,7 +249,10 @@ CacheMeta _meta() {
 [Test]
 void test_cache_meta_roundtrip() {
     string dir = Path.Join(_tmpRoot(), "meta-rt/cache");
-    CacheStore.Save(dir, _meta());
+    CacheMeta source = _meta();
+    source.Tokens = new string[] { "Add", "Rect", "Read", "Write", "Left", "Right", "Result", "Option", "字段" };
+    source.TokenCount = source.Tokens.Length;
+    CacheStore.Save(dir, source);
     File.WriteAllBytes(CacheStore.ZbcPath(dir, "sub/a.z42"), new byte[1]);   // 条目 = zbc+meta 成对
     CacheMeta m = CacheStore.Load(dir, "sub/a.z42");
     Assert.True(m != null);
@@ -264,8 +267,10 @@ void test_cache_meta_roundtrip() {
     Assert.Equal("Std.IO", m.UsedDepNs[1]);
     Assert.Equal(2, m.UsedNsCount);
     Assert.Equal("T.Shapes", m.UsedNs[1]);
-    Assert.Equal(2, m.TokenCount);
-    Assert.Equal("Rect", m.Tokens[1]);            // v2：token 集入 meta（D8 修正）
+    Assert.Equal(source.TokenCount, m.TokenCount);
+    for (int i = 0; i < source.TokenCount; i = i + 1) {
+        Assert.Equal(source.Tokens[i], m.Tokens[i]);
+    }
     Assert.Equal(2, m.PoolCount);
     Assert.Equal("hello world", m.Pool[0]);       // 空格值经 hex 编码往返
     Assert.Equal("多字节→串", m.Pool[1]);          // 多字节 UTF-8 往返
@@ -309,6 +314,7 @@ void test_cache_meta_truncated_rejected() {
     string noEnd = good.Substring(0, good.IndexOf("end "));
     Assert.True(CacheStore.Parse(noEnd, "a.z42") == null);                            // 只缺哨兵
     Assert.True(CacheStore.Parse(good.Replace("token Rect\n", ""), "a.z42") == null);  // 少一行 → 计数不符
+    Assert.True(CacheStore.Parse(good + "token Trailing\n", "a.z42") == null);
 }
 
 // zbc↔meta 配对：没有 `zbchash` 行的条目（v7 及以前 / 写坏）一律作废，由读回处的哈希比对兜住新旧混搭。
