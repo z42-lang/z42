@@ -48,33 +48,36 @@ public sealed class HostFixture {
     }
 }
 
-void exercise(int files, bool release, bool incremental, string label) {
+void exercise(Bencher b, int files, bool release, bool incremental) {
     HostFixture fixture = new HostFixture(files, release, incremental);
     try {
         fixture.Build();
         string expected = fixture.Hash();
-        var b = new Bencher(2, 8);
         b.iter(() => { fixture.Build(); });
         if (fixture.Hash() != expected) { throw new Exception("host request changed unchanged-source products"); }
-        b.printSummary(label);
     } finally { Directory.Delete(fixture.Root, true); }
 }
 
 [Benchmark]
-void bench_host_noop_8_files() { exercise(8, false, true, "host_noop_8_files"); }
+void bench_host_noop_8_files(Bencher b) { exercise(b, 8, false, true); }
 
 [Benchmark]
-void bench_host_noop_release_8_files() { exercise(8, true, true, "host_noop_release_8_files"); }
+void bench_host_noop_release_8_files(Bencher b) { exercise(b, 8, true, true); }
 
 [Benchmark]
-void bench_host_noop_1_file() { exercise(1, false, true, "host_noop_1_file"); }
+void bench_host_noop_1_file(Bencher b) { exercise(b, 1, false, true); }
 
 [Benchmark]
-void bench_host_forced_fresh_8_files() { exercise(8, false, false, "host_forced_fresh_8_files"); }
+void bench_host_forced_fresh_8_files(Bencher b) { exercise(b, 8, false, false); }
 
 void Main() {
-    bench_host_noop_8_files();
-    bench_host_noop_release_8_files();
-    bench_host_noop_1_file();
-    bench_host_forced_fresh_8_files();
+    var b = Bencher.fixed(2, 8);
+    bench_host_noop_8_files(b);
+    b.printSummary("host_noop_8_files");
+    bench_host_noop_release_8_files(b);
+    b.printSummary("host_noop_release_8_files");
+    bench_host_noop_1_file(b);
+    b.printSummary("host_noop_1_file");
+    bench_host_forced_fresh_8_files(b);
+    b.printSummary("host_forced_fresh_8_files");
 }

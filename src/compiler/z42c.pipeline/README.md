@@ -31,6 +31,8 @@
 
 依赖函数体修改的完整请求基准：`benches/z42c.pipeline.bench.dependency-edit.z42.toml`，规范产物为 `artifacts/build/compiler/z42c.pipeline/<profile>/benches/dependency-edit/`。每次修改并编译提供包，再编译 8 文件消费者或 1 文件小控制；初建在计时外，计时后核验消费者产物未变。
 
+HostTarget、依赖函数体修改和缓存 IR 恢复基准都使用 runner 提供的 `Bencher`，每个样本计时一次被测请求。直接运行各基准项目时预热 2 次、采样 8 次。
+
 闭包性能载体：`benches/z42c.pipeline.bench.invalidation.z42.toml`（exe），运行参数为文件数、重复次数、`chain|sparse`；输出累计失效文件数。`[Benchmark]` 入口为 `bench_reverse_chain_256`。
 
 ## 关联文档
