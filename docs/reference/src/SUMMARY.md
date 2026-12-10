@@ -300,6 +300,11 @@
 - [`z42` 命令参考](toolchain/cli-z42.md)
 - [`z42c` / `z42b` / `z42d` 命令参考](toolchain/cli-z42c-z42b.md)
 - [工程清单 z42.toml](toolchain/z42-toml.md)
+  - [工程依赖与部署](toolchain/project-dependencies.md)
+  - [测试、基准与示例目标](toolchain/test-targets.md)
+  - [插件、诊断与编译开关](toolchain/project-extensions.md)
+  - [工作区清单](toolchain/workspace-manifest.md)
+  - [平台配置与原生库](toolchain/platform-manifest.md)
 - [插件（Analyzer / Generator / Hook）](toolchain/compile-time-extensions.md)
 - [运行时设置（旋钮清单）](toolchain/runtime-settings.md)
 

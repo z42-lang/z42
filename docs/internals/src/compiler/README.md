@@ -34,6 +34,10 @@ z42c —— **用 z42 自己写的编译器**，把 `.z42` 源码编成 `.zpkg`�
 |---|---|
 | [架构总览](architecture.md) | 组件关系与数据流 |
 | [源代码编译流程](source-compile.md) | 从词法和绑定到 IR 与写出的主线 |
+| [名称绑定](name-binding.md) · [调用绑定](call-binding.md) | 命名空间、冲突诊断、重载与派发键 |
+| [从绑定树到 IR 的降级规则](ir-lowering.md) | 控制流、访存、类型形态与发射键 |
+| [泛型体特化与实例布局](generic-specialization.md) | 泛型工作表、布局与跨文件绑定体 |
+| [内建扩展、生成器与分析器](compiler-extensions.md) | AST 改写、生成轮次、分析器诊断 |
 | [工程模型](project-model.md) | 清单 → 源发现 → 依赖解析 → 工作区拓扑 |
 | [自举与种子](self-hosting.md) | warm / cold 种子、两代自举、破环预建 |
 | [Binder 层次](binder-hierarchy.md) | 多态 Binder 链 |

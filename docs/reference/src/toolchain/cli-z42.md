@@ -86,7 +86,7 @@ error: could not find z42.toml in the current directory or any parent directory
 `z42 build <workspace> --package-jobs 2` 同时最多运行两个就绪成员，默认预算为 `1`。
 前置闭包中的共享成员只构建一次；失败阻断其下游，已经运行的独立成员完成并收尾，日志按规划顺序回放。
 无图工作区和普通单工程不支持大于 `1` 的包级预算。图必须列出全部成员及直接前置关系，具体规则与
-输出、插件限制见[工作区构建图](z42-toml.md#显式构建图与包级并行)。
+输出、插件限制见[工作区构建图](workspace-manifest.md#显式构建图与包级并行)。
 
 **`run` / `publish` / `export`：只落地一个工程。** `default_members` 恰好选中一个成员时用它；
 否则报错退出，列出选中的成员清单，由用户给出其中一个。
@@ -213,7 +213,7 @@ kind = "exe"
 include = ["src/**/*.z42"]
 ```
 
-`z42 test` 默认发现 `tests/*.z42`，`z42 bench` 默认发现 `benches/*.z42`。可分别用 `[tests].auto = false` 和 `[benches].auto = false` 关闭。 [工程清单](z42-toml.md#约定自动发现)
+`z42 test` 默认发现 `tests/*.z42`，`z42 bench` 默认发现 `benches/*.z42`。可分别用 `[tests].auto = false` 和 `[benches].auto = false` 关闭。 [工程清单](test-targets.md#约定自动发现)
 
 ## `z42 build [<目标>] [options]`
 

@@ -19,12 +19,16 @@
 
 - [语法开关与解析规则表](compiler/syntax-customization.md)
 - [Binder 层次](compiler/binder-hierarchy.md)
+- [名称绑定、作用域与符号冲突](compiler/name-binding.md)
+- [调用绑定、重载与派发键](compiler/call-binding.md)
 - [访问权限强制](compiler/access-control.md)
 - [构造器继承与隐式 base()](compiler/ctor-inheritance.md)
 - [类型转换的实现](compiler/conversions.md)
 - [Attribute 的编译期管线](compiler/attribute-pipeline.md)
 - [泛型的实现](compiler/generics.md)
   - [泛型类型实参推断](compiler/generic-inference.md)
+  - [泛型体特化与实例布局](compiler/generic-specialization.md)
+- [从绑定树到 IR 的降级规则](compiler/ir-lowering.md)
 - [错误码体系：分段与新增流程](compiler/error-codes.md)
 
 # 编译器 · 工程、跨包与增量
@@ -35,6 +39,7 @@
 
 # 编译器 · 自举与扩展
 
+- [内建扩展、生成器与分析器](compiler/compiler-extensions.md)
 - [自举与种子](compiler/self-hosting.md)
 - [扩展语言与 IR](compiler/extending-language.md)
 
@@ -58,6 +63,9 @@
 - [方法派发、JIT 桥接与内建调用](runtime/dispatch-and-jit-bridge.md)
 - [JIT 惰性逐函数编译](runtime/jit.md)
   - [JIT 后端（Cranelift）](runtime/jit-design.md)
+  - [JIT 分层与 OSR](runtime/jit-tiering.md)
+  - [JIT 内联与操作快路径](runtime/jit-inlining.md)
+  - [JIT 寄存器访问与标量驻留](runtime/jit-registers.md)
 - [优化管线](runtime/optimization-pipeline.md)
   - [逃逸分析与栈上分配](runtime/escape-analysis.md)
   - [超级指令融合](runtime/superinstr-fusion.md)
@@ -67,6 +75,9 @@
 # 运行时 · 内存与 GC
 
 - [GC 子系统与 safepoint 协议](runtime/gc.md)
+  - [GC 堆布局、分配与引用](runtime/gc-heap.md)
+  - [GC 写屏障与记忆集](runtime/gc-barriers.md)
+  - [GC 验证与停顿诊断](runtime/gc-verification.md)
   - [增量 major：SATB 屏障](runtime/gc-incremental-major.md)
   - [GC TLAB：线程本地分配](runtime/gc-tlab.md)
   - [GC 调参与诊断旋钮](runtime/gc-tuning.md)
