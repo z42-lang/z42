@@ -30,6 +30,14 @@ public sealed class TypeChecker {
         return type is Z42InstantiatedType && UnionCaseSymbol.UnionOf(type) != null && !IfaceSlotKeys.IsClosed(type);
     }
 
+    internal static bool HasOpenUnionSignature(Z42FuncType signature) {
+        if (TypeChecker.IsOpenUnion(signature.Ret)) { return true; }
+        for (int i = 0; i < signature.ParamCount; i = i + 1) {
+            if (TypeChecker.IsOpenUnion(signature.ParamTypes[i])) { return true; }
+        }
+        return false;
+    }
+
     internal void NoteOpenUnion(Z42Type type) {
         if (this.TrackOpenUnionBody && !this._lambdaActive && TypeChecker.IsOpenUnion(type)) {
             this.FoundOpenUnion = true;

@@ -62,6 +62,7 @@ public sealed partial class CallEmitter {
     // add-generic-methods：带方法类型实参的变体（mta = FQ 名数组，写入 CallInstr.MethodTypeArgs）。
     private TypedReg _emitCallSretAwareG(string fq, TypedReg recv, TypedReg[] args, int argCount, Z42Type retType,
                                          string[] mta, int mtaCount) {
+        retType = this._ctx.ConcreteUnionType(retType);
         bool hasRecv = recv != null;
         bool retStruct = this._ee._isBlobStruct(retType);
         int total = argCount + (hasRecv ? 1 : 0) + (retStruct ? 1 : 0);

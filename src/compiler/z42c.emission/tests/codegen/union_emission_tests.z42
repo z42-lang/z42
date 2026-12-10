@@ -520,6 +520,50 @@ void test_union_free_function_bodies_specialize_across_source_files() {
 }
 
 [Test]
+void test_union_free_function_signatures_specialize_with_declaration_types() {
+    string[] sources = new string[]{
+        "namespace Data; union U<T> { Empty, Item(T) } U<T> Echo<T>(U<T> value) => value; "
+            + "U<T> Make<T>(T value) => U<T>.Item(value); bool Has<T>(U<T> value) => value is U.Item(_);",
+        "namespace App; using Data; union U<T> { Empty, Code(int) } "
+            + "bool Run() => Has(Echo(Make(7))) && Has(Echo(Make(\"test\")));"
+    };
+    string[] files = new string[]{ "data.z42", "app.z42" };
+    CompiledModuleZ[] compiled = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    foreach (var unit in compiled) { Assert.Equal(0, unit.ErrorCount); }
+    Assert.True(!compiled[0].Module.Dump().Contains("fn @Data.Echo("));
+    IrModule module = compiled[1].Module;
+    int found = 0;
+    for (int i = 0; i < module.FuncCount; i = i + 1) {
+        IrFunction fn = module.Functions[i];
+        bool wide = fn.Name == "Data.Echo:string";
+        if (!wide && fn.Name != "Data.Echo:int") { continue; }
+        string name = wide ? "Data.U<string>" : "Data.U<int>";
+        Assert.Equal(name, fn.RetType);
+        Assert.Equal(name, fn.ParamTypes[0]);
+        Assert.Equal(wide ? IrType.Ref : IrType.I64, fn.RegTypes[0]);
+        found = found + 1;
+    }
+    Assert.Equal(2, found);
+}
+
+[Test]
+void test_union_generic_signatures_reject_indirect_and_ref_uses() {
+    string prefix = "union U<T> { Empty, Item(T) } ";
+    var exported = IrDump.BuildModuleD(prefix + "public U<T> Echo<T>(U<T> value) => value;",
+        "exported.z42", null, null);
+    Assert.True(exported.DiagMsgs()[0].Contains("E0501"));
+    var byref = IrDump.BuildModuleD(prefix + "void Reset<T>(ref U<T> value) {}",
+        "byref.z42", null, null);
+    Assert.True(byref.DiagMsgs()[0].Contains("E0501"));
+    var nested = IrDump.BuildModuleD(prefix + "void Reset<T>((U<T>) -> void value) {}",
+        "indirect.z42", null, null);
+    Assert.True(nested.DiagMsgs()[0].Contains("E0501"));
+    var uninferred = IrDump.BuildModuleD(prefix + "bool Has<T>(U<T>[] values) => values != null; "
+        + "bool Run() => Has(null);", "uninferred.z42", null, null);
+    Assert.True(uninferred.DiagMsgs()[0].Contains("cannot infer all type arguments"));
+}
+
+[Test]
 void test_union_free_function_bodies_still_require_closed_calls() {
     string prefix = "union U<T> { Empty, Item(T) } ";
     string func = "bool Has<T>(T input) { return U<T>.Item(input) is U.Item(_); } ";

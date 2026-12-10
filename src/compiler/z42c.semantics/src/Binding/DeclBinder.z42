@@ -370,9 +370,12 @@ public sealed class DeclBinder {
             // add-generic-methods：自由函数无类形参 → 全部型参为**方法级**（ClassTypeParamCount=0），
             // 使 typeof(T)/new T()/default(T) 走 frame.method_type_args 通道（否则默认全类级 → 占位名）。
             env.ClassTypeParamCount = 0;
-            int visibility = DeclFacts._visCode(md.ModFlags, 3);
-            this._tc.StartUnionBody(symbols.FirstUnionDeclaration != null && md.TypeParams.Count > 0
-                && (visibility == 1 || visibility == 3));
+            MethodSymbol method = symbols.FirstUnionDeclaration != null && md.TypeParams.Count > 0
+                ? symbols.GetFuncIn(this._tc._currentNs, md.RegKey) : null;
+            this._tc.StartUnionBody(method != null && method.CanSpecializeUnionFunction());
+            if (this._tc.TrackOpenUnionBody && TypeChecker.HasOpenUnionSignature(method.Signature)) {
+                this._tc.FoundOpenUnion = true;
+            }
             BoundStmt body = this._bindMethodBody(symbols, env, md);
             if (this._tc.FoundOpenUnion) { model.MarkUnionSpecialization(md.RegKey); }
             this._tc.StartUnionBody(false);
