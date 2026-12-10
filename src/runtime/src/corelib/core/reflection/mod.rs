@@ -72,7 +72,7 @@ pub(crate) use methods::type_methods;
 pub(crate) use properties::type_properties;
 #[cfg(test)]
 pub(crate) use type_query::{
-    type_base, type_element, type_generic_args, type_is_abstract, type_is_assignable_from,
+    type_base, type_generic_args, type_is_abstract, type_is_assignable_from,
     type_is_nested, type_is_record, type_is_sealed, type_is_value_type, type_visibility,
 };
 
