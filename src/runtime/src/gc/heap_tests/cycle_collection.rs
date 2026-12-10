@@ -234,20 +234,24 @@ fn iterate_live_objects_dedupes_cycle() {
 /// `parent` is reachable only via the soft registry; `child` only via
 /// `parent.f0`. Neither is a GC root (Rust locals are not roots). A fresh heap
 /// has `max_bytes == 0`, so the pressure ratio is 0.0 < threshold and revive
-/// always fires. After a full STW major collect both must survive.
+/// always fires. After a full STW major collect the target and its descendants must survive.
 #[test]
 fn stw_softref_revive_keeps_the_targets_children() {
     let heap = Heap::default();
     heap.set_mode(crate::gc::GcMode::StwMarkSweep);
 
-    let child = heap.alloc_object(dummy_type_desc("Child"), vec![], NativeData::None);
+    let grandchild = heap.alloc_array(vec![Value::I64(42)]);
+    let child = heap.alloc_object(dummy_type_desc("Child"), vec![Value::Null], NativeData::None);
     let parent = heap.alloc_object(dummy_type_desc("Parent"), vec![Value::Null], NativeData::None);
     {
         let Value::Object(parent_gc) = &parent else { panic!() };
-        parent_gc.borrow().set_ref_raw_for_test(0, &child.clone());
+        let Value::Object(child_gc) = &child else { panic!() };
+        parent_gc.borrow().set_ref_raw_for_test(0, &child);
+        child_gc.borrow().set_ref_raw_for_test(0, &grandchild);
     }
     let key = heap.register_soft_ref(&parent);
     let weak_child = heap.make_weak(&child).expect("object");
+    let weak_grandchild = heap.make_weak(&grandchild).expect("array");
 
     heap.force_collect(); // STW major: mark (no strong roots) → revive_soft_refs → sweep
 
@@ -261,6 +265,7 @@ fn stw_softref_revive_keeps_the_targets_children() {
         heap.upgrade_weak(&weak_child).is_some(),
         "a soft-revived object's child must be traced and kept, not swept (fresh-audit B)",
     );
+    assert!(heap.upgrade_weak(&weak_grandchild).is_some());
 }
 
 
