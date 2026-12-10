@@ -15,8 +15,8 @@ public sealed class ConstI32Instr : IrDefOnlyInstr {
     public override TypedReg TagReg() { return null; }
     public override bool IsPure() { return true; }
     public override void Write(ZbcEncoder e) {
-        e.HeadTag(Op.ConstI, Tag.I32, this.Dst);
-        e.U32((int)ZbcInstr._parseIntLit(this.Text));
+        e.Head(Op.ConstI, this.Dst);
+        e.SVarint32((int)ZbcInstr._parseIntLit(this.Text));
     }
 }
 
@@ -28,8 +28,8 @@ public sealed class ConstI64Instr : IrDefOnlyInstr {
     public override TypedReg TagReg() { return null; }
     public override bool IsPure() { return true; }
     public override void Write(ZbcEncoder e) {
-        e.HeadTag(Op.ConstI, Tag.I64, this.Dst);
-        e.I64(ZbcInstr._parseIntLit(this.Text));
+        e.Head(Op.ConstI64, this.Dst);
+        e.SVarint64(ZbcInstr._parseIntLit(this.Text));
     }
 }
 
@@ -53,7 +53,7 @@ public sealed class ConstCharInstr : IrDefOnlyInstr {
     public override bool IsPure() { return true; }
     public override void Write(ZbcEncoder e) {
         e.Head(Op.ConstChar, this.Dst);
-        e.U32((int)this.Val);
+        e.Varint((int)this.Val);
     }
 }
 
@@ -129,7 +129,7 @@ public sealed class MethodStructAllocInsn : IrDefOnlyInstr {
     public override IrInstr Clone() { return new MethodStructAllocInsn(this.Dst, this.ParamIndex); }
     public override void Write(ZbcEncoder e) {
         e.Head(Op.MethodStructAlloc, this.Dst);
-        e.U16(this.ParamIndex);
+        e.Varint(this.ParamIndex);
     }
 }
 
@@ -140,7 +140,7 @@ public sealed class LoadMethodWitnessInsn : IrDefOnlyInstr {
     public override IrInstr Clone() { return new LoadMethodWitnessInsn(this.Dst, this.Slot); }
     public override void Write(ZbcEncoder e) {
         e.Head(Op.LoadMethodWitness, this.Dst);
-        e.U16(this.Slot);
+        e.Varint(this.Slot);
     }
 }
 

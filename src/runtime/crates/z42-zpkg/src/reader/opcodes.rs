@@ -14,6 +14,7 @@ pub(super) const OP_CONST_BOOL: u8  = 0x02;
 pub(super) const OP_CONST_STR: u8   = 0x03;
 pub(super) const OP_CONST_NULL: u8  = 0x04;
 pub(super) const OP_COPY: u8        = 0x05;
+pub(super) const OP_CONST_I64: u8   = 0x06;
 pub(super) const OP_CONST_CHAR: u8  = 0x08;
 
 pub(super) const OP_ADD: u8         = 0x10;
@@ -101,7 +102,3 @@ pub(super) const OP_STRUCT_COPY: u8           = 0xC1;
 pub(super) const OP_STRUCT_COPY_DYNAMIC: u8   = 0xC4;
 pub(super) const OP_STRUCT_FIELD_GET_PRIM: u8 = 0xC2;
 pub(super) const OP_STRUCT_FIELD_SET_PRIM: u8 = 0xC3;
-
-// ── Type tag constants ────────────────────────────────────────────────────────
-
-pub(super) const TAG_I64: u8 = 0x05;

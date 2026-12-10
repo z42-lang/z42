@@ -225,7 +225,9 @@ public sealed class ConvertInstr : IrUnInstr {
     public override IrInstr Clone() { return new ConvertInstr(this.Dst, this.Src); }
     public override bool IsPure() { return true; }
     public override void Write(ZbcEncoder e) {
-        e.Un(Op.Convert, this.Dst, this.Src);
+        e.Head(Op.Convert, this.Dst);
+        e.U8(Tag.FromIrType(this.Dst.Type));
+        e.Reg(this.Src);
     }
 }
 

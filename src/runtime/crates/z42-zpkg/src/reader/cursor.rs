@@ -37,11 +37,6 @@ impl<'a> Cursor<'a> {
         Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
     #[inline(always)]
-    pub(super) fn read_i32(&mut self) -> Result<i32> {
-        let b = self.read_bytes(4)?;
-        Ok(i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-    }
-    #[inline(always)]
     pub(super) fn read_i64(&mut self) -> Result<i64> {
         let b = self.read_bytes(8)?;
         Ok(i64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
@@ -80,6 +75,49 @@ impl<'a> Cursor<'a> {
             shift += 7;
         }
         bail!("varint too long (>5 bytes)")
+    }
+    #[inline(always)]
+    pub(super) fn read_svarint32(&mut self) -> Result<i32> {
+        let u = self.read_varint()?;
+        Ok(((u >> 1) as i32) ^ -((u & 1) as i32))
+    }
+    #[inline(always)]
+    pub(super) fn read_varint_u64(&mut self) -> Result<u64> {
+        let b0 = self.read_u8()?;
+        if b0 < 0x80 {
+            return Ok(b0 as u64);
+        }
+        self.read_varint_u64_slow(b0)
+    }
+    #[cold]
+    fn read_varint_u64_slow(&mut self, b0: u8) -> Result<u64> {
+        let mut result: u64 = (b0 & 0x7F) as u64;
+        let mut shift: u32 = 7;
+        for _ in 0..9 {
+            let b = self.read_u8()?;
+            result |= ((b & 0x7F) as u64) << shift;
+            if b & 0x80 == 0 { return Ok(result); }
+            shift += 7;
+        }
+        bail!("varint64 too long (>10 bytes)")
+    }
+    #[inline(always)]
+    pub(super) fn read_svarint64(&mut self) -> Result<i64> {
+        let u = self.read_varint_u64()?;
+        Ok(((u >> 1) as i64) ^ -((u & 1) as i64))
+    }
+    /// Decode zbc 1.51 compact token varint into IdMap's u32 token space:
+    /// 0 -> UNRESOLVED_TOKEN, (local<<1)|1 -> local, (import<<1)+2 -> IMPORT_BASE_TOKEN | import.
+    #[inline(always)]
+    pub(super) fn read_compact_tok(&mut self) -> Result<u32> {
+        let v = self.read_varint()?;
+        if v == 0 {
+            Ok(UNRESOLVED_TOKEN)
+        } else if (v & 1) == 1 {
+            Ok(v >> 1)
+        } else {
+            Ok(IMPORT_BASE_TOKEN | ((v >> 1) - 1))
+        }
     }
     pub(super) fn read_utf8_u16len(&mut self) -> Result<String> {
         let len = self.read_u16()? as usize;

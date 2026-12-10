@@ -55,6 +55,58 @@ public sealed class ZpkgCursor {
         this.Pos = p;
         return result;
     }
+    public int SVarint32() {
+        byte[] d = this.Data;
+        int p = this.Pos;
+        long b0 = (long)((int)d[p]);
+        if (b0 < 128L) {
+            this.Pos = p + 1;
+            return (int)((b0 >> 1) ^ -(b0 & 1L));
+        }
+        long u = b0 & 0x7FL;
+        p = p + 1;
+        int shift = 7;
+        int guard = 1;
+        while (guard < 5) {
+            long b = (long)((int)d[p]);
+            p = p + 1;
+            u = u | ((b & 0x7FL) << shift);
+            if ((b & 0x80L) == 0L) {
+                this.Pos = p;
+                return (int)(((u >> 1) & 0x7FFFFFFFL) ^ -(u & 1L));
+            }
+            shift = shift + 7;
+            guard = guard + 1;
+        }
+        this.Pos = p;
+        return (int)(((u >> 1) & 0x7FFFFFFFL) ^ -(u & 1L));
+    }
+    public long SVarint64() {
+        byte[] d = this.Data;
+        int p = this.Pos;
+        long b0 = (long)((int)d[p]);
+        if (b0 < 128L) {
+            this.Pos = p + 1;
+            return (b0 >> 1) ^ -(b0 & 1L);
+        }
+        long u = b0 & 0x7FL;
+        p = p + 1;
+        int shift = 7;
+        int guard = 1;
+        while (guard < 10) {
+            long b = (long)((int)d[p]);
+            p = p + 1;
+            u = u | ((b & 0x7FL) << shift);
+            if ((b & 0x80L) == 0L) {
+                this.Pos = p;
+                return ((u >> 1) & 0x7FFFFFFFFFFFFFFFL) ^ -(u & 1L);
+            }
+            shift = shift + 7;
+            guard = guard + 1;
+        }
+        this.Pos = p;
+        return ((u >> 1) & 0x7FFFFFFFFFFFFFFFL) ^ -(u & 1L);
+    }
     public long I64() {
         byte[] d = this.Data;
         int p = this.Pos;
@@ -204,25 +256,49 @@ public static class ConstraintCodec {
     }
 }
 
-// SIGS 条目（写端 = ZbcWriter.WriteSigEntries）：名/arity/retTag/ret/exec/static/vis/mflags/minArg/paramsFrom
-// → 每参 {type, name, default} → 方法级 tp {name, 约束包}× → 方法 attr 块 → 每参 attr 块。
-// 返回**原样**条目（参数名占位 "?"、全空的每参 attr 块都保留）；各读者的归一化留在调用方。
+// SIGS 条目（写端 = ZbcWriter.WriteSigEntries，zbc 1.51 紧凑格式）：
+//   sig_flags:u8 + name:varint + paramCount:varint + retType:varint
+//   + [bit7 execMode:u8] + [bit3 methodFlags:u8] + [bit4 minArg:varint, paramsFrom:u8]
+//   + params×{ type:varint, name:varint, [bit4 defaultKind+payload] }
+//   + [bit5 tpCount:u8 + tp×{ name:varint, 约束包 }]
+//   + [bit6 attrCount:varint + attr× + paramCount×{ pn:varint + attr× }]
 public static class SigsCodec {
-    [Suppress("style.fnLinesHard", "63 body lines；拆分见 code-organization.md")]
     public static SigEntryZ ReadEntry(ZpkgCursor c, string[] pool) {
         SigEntryZ e = new SigEntryZ();
-        e.Name = WireStr.At(pool, c.U32());
-        e.ParamCount = c.U16();
-        c.U8();   // ret_tag（提示位；串为准）
-        e.RetType = WireStr.At(pool, c.U32());
-        int em = c.U8();
-        if (em == 1) { e.ExecMode = "Jit"; } else if (em == 2) { e.ExecMode = "Aot"; } else { e.ExecMode = "Interp"; }
-        e.IsStatic = c.U8() != 0;
-        e.Visibility = c.U8();
-        e.MethodFlags = c.U8();
-        e.MinArg = c.U16();
-        e.ParamsFrom = c.U8();   // 255 = 无（in-memory 语义由调用方换算）
-        int pc = e.ParamCount;
+        int flags = c.U8();
+        e.IsStatic = (flags & 1) != 0;
+        e.Visibility = (flags >> 1) & 3;
+        bool hasMethodFlags = (flags & 8) != 0;
+        bool hasOptOrParams = (flags & 16) != 0;
+        bool hasTypeParams  = (flags & 32) != 0;
+        bool hasAttrs       = (flags & 64) != 0;
+        bool hasExecMode    = (flags & 128) != 0;
+
+        e.Name = WireStr.At(pool, c.Varint());
+        int pc = c.Varint();
+        e.ParamCount = pc;
+        e.RetType = WireStr.At(pool, c.Varint());
+        if (hasExecMode) {
+            int em = c.U8();
+            if (em == 1) { e.ExecMode = "Jit"; } else if (em == 2) { e.ExecMode = "Aot"; } else { e.ExecMode = "Interp"; }
+        }
+        if (hasMethodFlags) { e.MethodFlags = c.U8(); }
+        if (hasOptOrParams) {
+            e.MinArg = c.Varint();
+            e.ParamsFrom = c.U8();
+        } else {
+            if (e.IsStatic) { e.MinArg = pc; }
+            else if (pc > 0) { e.MinArg = pc - 1; }
+            else { e.MinArg = 0; }
+            e.ParamsFrom = 255;
+        }
+        SigsCodec._readParams(c, pool, e, pc, hasOptOrParams);
+        if (hasTypeParams) { SigsCodec._readTypeParams(c, pool, e); }
+        SigsCodec._readAttrs(c, pool, e, pc, hasAttrs);
+        return e;
+    }
+
+    private static void _readParams(ZpkgCursor c, string[] pool, SigEntryZ e, int pc, bool hasOpt) {
         e.ParamTypes = new string[pc]; e.ParamTypeCount = pc;
         e.ParamNames = new string[pc];
         e.ParamDefaultKinds = new int[pc];
@@ -230,50 +306,64 @@ public static class SigsCodec {
         e.ParamDefaultStrs = new string[pc];
         int p = 0;
         while (p < pc) {
-            e.ParamTypes[p] = WireStr.At(pool, c.U32());
-            e.ParamNames[p] = WireStr.At(pool, c.U32());
-            int dk = c.U8();   // 0=无/1=null/2=i64/3=f64bits/4=bool/5=str
-            e.ParamDefaultKinds[p] = dk;
-            long dv = 0; string ds = "";
-            if (dk == 2 || dk == 3) { dv = c.I64(); }
-            else if (dk == 4) { dv = (long)c.U8(); }
-            else if (dk == 5) { ds = WireStr.At(pool, c.U32()); }
-            e.ParamDefaultVals[p] = dv; e.ParamDefaultStrs[p] = ds;
+            e.ParamTypes[p] = WireStr.At(pool, c.Varint());
+            e.ParamNames[p] = WireStr.At(pool, c.Varint());
+            if (hasOpt) {
+                int dk = c.U8();
+                e.ParamDefaultKinds[p] = dk;
+                long dv = 0; string ds = "";
+                if (dk == 2 || dk == 3) { dv = c.I64(); }
+                else if (dk == 4) { dv = (long)c.U8(); }
+                else if (dk == 5) { ds = WireStr.At(pool, c.Varint()); }
+                e.ParamDefaultVals[p] = dv; e.ParamDefaultStrs[p] = ds;
+            } else {
+                e.ParamDefaultStrs[p] = "";
+            }
             p = p + 1;
         }
+    }
+
+    private static void _readTypeParams(ZpkgCursor c, string[] pool, SigEntryZ e) {
         int tpc = c.U8();
         e.TypeParamCount = tpc;
         e.TypeParams = new string[tpc];
         e.TypeParamConstraints = new IrConstraintDesc[tpc];
         int t = 0;
         while (t < tpc) {
-            e.TypeParams[t] = WireStr.At(pool, c.U32());
+            e.TypeParams[t] = WireStr.At(pool, c.Varint());
             e.TypeParamConstraints[t] = ConstraintCodec.Read(c, pool);
             t = t + 1;
         }
-        int ac = c.U16();
+    }
+
+    private static void _readAttrs(ZpkgCursor c, string[] pool, SigEntryZ e, int pc, bool hasAttrs) {
+        e.ParamAttrs = new IrAttrRefList[pc]; e.ParamAttrsLen = pc;
+        if (!hasAttrs) {
+            int pa0 = 0;
+            while (pa0 < pc) { e.ParamAttrs[pa0] = new IrAttrRefList(new IrAttrRef[0], 0); pa0 = pa0 + 1; }
+            return;
+        }
+        int ac = c.Varint();
         e.Attrs = new IrAttrRef[ac]; e.AttrCount = ac;
         int a = 0;
         while (a < ac) {
-            string tn = WireStr.At(pool, c.U32());
-            e.Attrs[a] = new IrAttrRef(tn, WireStr.At(pool, c.U32()));
+            string tn = WireStr.At(pool, c.Varint());
+            e.Attrs[a] = new IrAttrRef(tn, WireStr.At(pool, c.Varint()));
             a = a + 1;
         }
-        e.ParamAttrs = new IrAttrRefList[pc]; e.ParamAttrsLen = pc;
         int pa = 0;
         while (pa < pc) {
-            int pn = c.U16();
+            int pn = c.Varint();
             IrAttrRef[] items = new IrAttrRef[pn];
             int pj = 0;
             while (pj < pn) {
-                string tn = WireStr.At(pool, c.U32());
-                items[pj] = new IrAttrRef(tn, WireStr.At(pool, c.U32()));
+                string tn = WireStr.At(pool, c.Varint());
+                items[pj] = new IrAttrRef(tn, WireStr.At(pool, c.Varint()));
                 pj = pj + 1;
             }
             e.ParamAttrs[pa] = new IrAttrRefList(items, pn);
             pa = pa + 1;
         }
-        return e;
     }
 
     // 条目 → IrFunction（签名 stub 传空块）。字段映射只此一处。

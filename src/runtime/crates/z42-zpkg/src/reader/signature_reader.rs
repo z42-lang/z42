@@ -112,65 +112,117 @@ impl<'a> PackedSignatures<'a> {
     }
 }
 
+fn read_sig_attr_refs(
+    cursor: &mut Cursor<'_>,
+    pool: &[impl AsRef<str>],
+) -> Result<Box<[crate::ir::AttributeRef]>> {
+    let count = cursor.read_varint()? as usize;
+    if count == 0 {
+        return Ok(Box::new([]));
+    }
+    let mut attrs = Vec::with_capacity(count);
+    for _ in 0..count {
+        let type_idx = cursor.read_varint()?;
+        let factory_idx = cursor.read_varint()?;
+        attrs.push(crate::ir::AttributeRef {
+            type_name: cursor.pool_str(pool, type_idx)?.to_owned(),
+            factory_func: cursor.pool_str(pool, factory_idx)?.to_owned(),
+        });
+    }
+    Ok(attrs.into_boxed_slice())
+}
+
 fn read_signature(
     cursor: &mut Cursor<'_>, pool: &[impl AsRef<str>], signatures: &mut Vec<FuncSig>,
 ) -> Result<()> {
-    let name_index = cursor.read_u32()?;
-    let param_count = cursor.read_u16()? as usize;
-    let _return_tag_hint = cursor.read_u8()?;
-    let return_type_index = cursor.read_u32()?;
-    let exec_mode = exec_mode_from_byte(cursor.read_u8()?);
-    let is_static = cursor.read_u8()? != 0;
-    let visibility = cursor.read_u8()?;
-    let method_flags = cursor.read_u8()?;
-    let min_arg = cursor.read_u16()?;
-    let params_from = cursor.read_u8()?;
+    let flags = cursor.read_u8()?;
+    let is_static = (flags & 1) != 0;
+    let visibility = (flags >> 1) & 3;
+    let has_method_flags = (flags & 8) != 0;
+    let has_opt_or_params = (flags & 16) != 0;
+    let has_type_params = (flags & 32) != 0;
+    let has_attrs = (flags & 64) != 0;
+    let has_exec_mode = (flags & 128) != 0;
+
+    let name_index = cursor.read_varint()?;
+    let param_count = cursor.read_varint()? as usize;
+    let return_type_index = cursor.read_varint()?;
+    let exec_mode = if has_exec_mode {
+        exec_mode_from_byte(cursor.read_u8()?)
+    } else {
+        ExecMode::Interp
+    };
+    let method_flags = if has_method_flags { cursor.read_u8()? } else { 0 };
+    let (min_arg, params_from) = if has_opt_or_params {
+        (cursor.read_varint()? as u16, cursor.read_u8()?)
+    } else {
+        let dflt = if is_static {
+            param_count as u16
+        } else {
+            param_count.saturating_sub(1) as u16
+        };
+        (dflt, 0xFF)
+    };
 
     let mut param_types = Vec::with_capacity(param_count);
     let mut param_names = Vec::with_capacity(param_count);
     let mut param_defaults = Vec::new();
     for index in 0..param_count {
-        let type_index = cursor.read_u32()?;
+        let type_index = cursor.read_varint()?;
         param_types.push(cursor.pool_str(pool, type_index)?.to_owned());
-        let name_index = cursor.read_u32()?;
+        let name_index = cursor.read_varint()?;
         param_names.push(cursor.pool_str(pool, name_index)?.to_owned());
-        let kind = cursor.read_u8()?;
-        if param_defaults.is_empty() {
-            if kind == 0 { continue; }
-            param_defaults.reserve_exact(param_count);
-            param_defaults.resize_with(index, Default::default);
-        }
-        let (integer, string) = match kind {
-            2 | 3 => (cursor.read_i64()?, String::new()),
-            4 => (i64::from(cursor.read_u8()?), String::new()),
-            5 => {
-                let index = cursor.read_u32()?;
-                (0, cursor.pool_str(pool, index)?.to_owned())
+        if has_opt_or_params {
+            let kind = cursor.read_u8()?;
+            if param_defaults.is_empty() {
+                if kind == 0 { continue; }
+                param_defaults.reserve_exact(param_count);
+                param_defaults.resize_with(index, Default::default);
             }
-            _ => (0, String::new()),
-        };
-        param_defaults.push((kind, integer, string));
+            let (integer, string) = match kind {
+                2 | 3 => (cursor.read_i64()?, String::new()),
+                4 => (i64::from(cursor.read_u8()?), String::new()),
+                5 => {
+                    let index = cursor.read_varint()?;
+                    (0, cursor.pool_str(pool, index)?.to_owned())
+                }
+                _ => (0, String::new()),
+            };
+            param_defaults.push((kind, integer, string));
+        }
     }
 
-    let type_param_count = cursor.read_u8()? as usize;
-    let mut type_params = Vec::with_capacity(type_param_count);
-    let mut type_param_constraints = Vec::with_capacity(type_param_count);
-    for _ in 0..type_param_count {
-        let index = cursor.read_u32()?;
-        type_params.push(cursor.pool_str(pool, index)?.to_owned());
-        type_param_constraints.push(read_constraint_bundle(cursor, pool)?);
-    }
-    let custom_attributes = read_attr_refs(cursor, pool)?;
-    let mut param_attributes = Vec::new();
-    for index in 0..param_count {
-        let attributes = read_attr_refs(cursor, pool)?;
-        if param_attributes.is_empty() {
-            if attributes.is_empty() { continue; }
-            param_attributes.reserve_exact(param_count);
-            param_attributes.resize_with(index, Default::default);
+    let (type_params, type_param_constraints) = if has_type_params {
+        let type_param_count = cursor.read_u8()? as usize;
+        let mut tps = Vec::with_capacity(type_param_count);
+        let mut tcs = Vec::with_capacity(type_param_count);
+        for _ in 0..type_param_count {
+            let index = cursor.read_varint()?;
+            tps.push(cursor.pool_str(pool, index)?.to_owned());
+            tcs.push(read_constraint_bundle(cursor, pool)?);
         }
-        param_attributes.push(attributes);
-    }
+        (tps, tcs)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+
+    let (custom_attributes, param_attributes) = if has_attrs {
+        let ca = read_sig_attr_refs(cursor, pool)?;
+        let mut pas = Vec::new();
+        for index in 0..param_count {
+            let attributes = read_sig_attr_refs(cursor, pool)?;
+            if pas.is_empty() {
+                if attributes.is_empty() { continue; }
+                pas.reserve_exact(param_count);
+                pas.resize_with(index, Default::default);
+            }
+            pas.push(attributes);
+        }
+        (ca, pas)
+    } else {
+        (Box::new([]) as Box<[crate::ir::AttributeRef]>, Vec::new())
+    };
+
     signatures.push(FuncSig {
         name: cursor.pool_str(pool, name_index)?.to_owned(),
         param_count,
@@ -202,32 +254,37 @@ mod tests {
         let pool = ["Example", "void", "string", "value", "Tag", "make_tag"];
         let mut bytes = Vec::new();
         bytes.extend(1u32.to_le_bytes()); // one SIGS row
-        bytes.extend(0u32.to_le_bytes()); // function name
-        bytes.extend(3u16.to_le_bytes()); // parameter count
-        bytes.push(0); // return type hint
-        bytes.extend(1u32.to_le_bytes()); // return type
-        bytes.extend([0, 1, 0, 0]); // mode, static, visibility, method flags
-        bytes.extend(3u16.to_le_bytes()); // min args
-        bytes.push(0xff); // no params array
+        let flags: u8 = 1 | if annotated { 16 | 64 } else { 0 }; // is_static + [opt|attrs]
+        bytes.push(flags);
+        bytes.push(0); // function name (varint)
+        bytes.push(3); // parameter count (varint)
+        bytes.push(1); // return type (varint)
+        if annotated {
+            bytes.push(3); // min_arg (varint)
+            bytes.push(0xff); // no params array
+        }
         for index in 0..3 {
-            bytes.extend(2u32.to_le_bytes()); // parameter type
-            bytes.extend(3u32.to_le_bytes()); // parameter name
-            if annotated && index == 1 {
-                bytes.push(5);
-                bytes.extend(3u32.to_le_bytes());
-            } else {
-                bytes.push(0);
+            bytes.push(2); // parameter type (varint)
+            bytes.push(3); // parameter name (varint)
+            if annotated {
+                if index == 1 {
+                    bytes.push(5); // str default
+                    bytes.push(3); // pool[3] = "value"
+                } else {
+                    bytes.push(0);
+                }
             }
         }
-        bytes.push(0); // no generic parameters
-        bytes.extend(0u16.to_le_bytes()); // no method attributes
-        for index in 0..3 {
-            if annotated && index == 1 {
-                bytes.extend(1u16.to_le_bytes());
-                bytes.extend(4u32.to_le_bytes());
-                bytes.extend(5u32.to_le_bytes());
-            } else {
-                bytes.extend(0u16.to_le_bytes());
+        if annotated {
+            bytes.push(0); // no method attributes
+            for index in 0..3 {
+                if index == 1 {
+                    bytes.push(1); // 1 param attr
+                    bytes.push(4); // Tag
+                    bytes.push(5); // make_tag
+                } else {
+                    bytes.push(0);
+                }
             }
         }
         read_sigs(&bytes, &pool).unwrap().pop().unwrap()

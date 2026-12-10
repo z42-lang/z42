@@ -130,15 +130,15 @@ fn zbc_version_constants_pinned() {
     // `ZbcFormat.z42` / `ZpkgWriter.z42` and compares against these constants.
     assert_eq!(ZBC_VERSION_MAJOR, 1, "zbc major locked at 1 by freeze-zbc-v1");
     assert_eq!(
-        ZBC_VERSION_MINOR, 50,
-        "zbc minor at 1.50 (inline union layouts)"
+        ZBC_VERSION_MINOR, 51,
+        "zbc minor at 1.51 (compact FUNC/SIGS/REGT/STRS wire format)"
     );
 }
 
 #[test]
 fn zpkg_version_constants_pinned() {
     assert_eq!(ZPKG_VERSION_MAJOR, 0, "zpkg major locked at 0 by freeze-zpkg-v0");
-    assert_eq!(ZPKG_VERSION_MINOR, 56, "zpkg minor at 0.56 (embeds zbc 1.50)");
+    assert_eq!(ZPKG_VERSION_MINOR, 57, "zpkg minor at 0.57 (embeds zbc 1.51)");
 }
 
 #[test]
@@ -383,27 +383,29 @@ fn ordinary_read_failures_are_not_version_mismatches() {
 }
 
 #[test]
-fn decode_load_method_witness_uses_a_u16_slot() {
+fn decode_load_method_witness_uses_a_varint_slot() {
     let pool: [&str; 0] = [];
     let map = IdMap::for_v1(&pool, &[], &[]);
     let mut local_strings = LocalStringPool::default();
-    let bytes = [OP_LOAD_METHOD_WITNESS, 0x20, 3, 0, 1, 2, OP_RET, 0, 0, 0];
-    let (instructions, _, target, max_reg) = decode_block(&bytes, 1, &pool, &map, &mut local_strings).unwrap();
+    // 513 in LEB128 = [0x81, 0x04]
+    let bytes = [OP_LOAD_METHOD_WITNESS, 3, 0x81, 0x04, OP_RET];
+    let (instructions, _, target, max_reg) = decode_block(&bytes, 1, false, false, &pool, &map, &mut local_strings).unwrap();
     assert!(matches!(&instructions[..], [Instruction::LoadMethodWitness { dst: 3, slot: 513 }]));
     assert_eq!(target, crate::ir::BranchTargets::NoBranch);
     assert_eq!(max_reg, 3);
 }
 
 #[test]
-fn decode_method_struct_alloc_uses_a_u16_type_parameter_index() {
+fn decode_method_struct_alloc_uses_a_varint_type_parameter_index() {
     let pool: [&str; 0] = [];
     let map = IdMap::for_v1(&pool, &[], &[]);
     let mut local_strings = LocalStringPool::default();
-    let bytes = [OP_METHOD_STRUCT_ALLOC, 0x20, 3, 0, 1, 2, OP_RET, 0, 0, 0];
-    let (instructions, _, _, max_reg) = decode_block(&bytes, 1, &pool, &map, &mut local_strings).unwrap();
+    // 513 in LEB128 = [0x81, 0x04]
+    let bytes = [OP_METHOD_STRUCT_ALLOC, 3, 0x81, 0x04, OP_RET];
+    let (instructions, _, _, max_reg) = decode_block(&bytes, 1, false, false, &pool, &map, &mut local_strings).unwrap();
     assert!(matches!(&instructions[..], [Instruction::MethodStructAlloc { dst: 3, param_index: 513 }]));
     assert_eq!(max_reg, 3);
-    assert!(decode_block(&bytes[..5], 1, &pool, &map, &mut local_strings).is_err());
+    assert!(decode_block(&bytes[..3], 1, false, false, &pool, &map, &mut local_strings).is_err());
 }
 
 #[test]
@@ -411,11 +413,12 @@ fn decode_struct_copy_dynamic_uses_two_registers_without_a_size() {
     let pool: [&str; 0] = [];
     let map = IdMap::for_v1(&pool, &[], &[]);
     let mut local_strings = LocalStringPool::default();
-    let bytes = [OP_STRUCT_COPY_DYNAMIC, 0x20, 3, 0, 1, 2, OP_RET, 0, 0, 0];
-    let (instructions, _, _, _) = decode_block(&bytes, 1, &pool, &map, &mut local_strings).unwrap();
+    // wide_regs=true so src=513 fits in u16: [op, dst_lo, dst_hi, src_lo, src_hi, OP_RET]
+    let bytes = [OP_STRUCT_COPY_DYNAMIC, 3, 0, 1, 2, OP_RET];
+    let (instructions, _, _, _) = decode_block(&bytes, 1, true, false, &pool, &map, &mut local_strings).unwrap();
     assert!(matches!(&instructions[..], [Instruction::StructCopyDynamic { dst: 3, src: 513 }]));
     assert_eq!(instructions[0].written_reg(), None);
-    assert!(decode_block(&bytes[..5], 1, &pool, &map, &mut local_strings).is_err());
+    assert!(decode_block(&bytes[..4], 1, true, false, &pool, &map, &mut local_strings).is_err());
 }
 
 fn zpkg_with_namespace_indices(pool: &[u8], indices: &[u32]) -> Vec<u8> {
@@ -636,17 +639,14 @@ fn decode_block_remaps_const_str_inline_via_local_string_pool() {
     let map = IdMap::for_v1(&pool, &[], &[]);
     let mut local_strings = LocalStringPool::default();
     // ConstStr dst=0 idx=2 ("gamma"), ConstStr dst=1 idx=0 ("alpha"), ConstStr dst=2 idx=2 (dedup -> 0), Br label=1
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&[OP_CONST_STR, 0, 0, 0]);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[OP_CONST_STR, 0, 1, 0]);
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&[OP_CONST_STR, 0, 2, 0]);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[OP_BR, 0, 0, 0]);
-    bytes.extend_from_slice(&1u16.to_le_bytes());
+    let bytes = [
+        OP_CONST_STR, 0, 2,
+        OP_CONST_STR, 1, 0,
+        OP_CONST_STR, 2, 2,
+        OP_BR, 1,
+    ];
 
-    let (instrs, term, target, max_reg) = decode_block(&bytes, 2, &pool, &map, &mut local_strings).unwrap();
+    let (instrs, term, target, max_reg) = decode_block(&bytes, 2, false, false, &pool, &map, &mut local_strings).unwrap();
     assert!(matches!(
         &instrs[..],
         [
@@ -659,4 +659,66 @@ fn decode_block_remaps_const_str_inline_via_local_string_pool() {
     assert_eq!(target, crate::ir::BranchTargets::Br(1));
     assert_eq!(max_reg, 2);
     assert_eq!(local_strings.into_vec(), vec!["gamma", "alpha"]);
+}
+
+#[test]
+fn cursor_zigzag_svarint32_and_svarint64_roundtrip_edge_values() {
+    fn enc_u64(mut u: u64, out: &mut Vec<u8>) {
+        while u >= 0x80 {
+            out.push(((u & 0x7F) as u8) | 0x80);
+            u >>= 7;
+        }
+        out.push(u as u8);
+    }
+    let vals32 = [0i32, 1, -1, 63, -64, 64, -65, 123456, -123456, i32::MAX, i32::MIN];
+    let mut buf32 = Vec::new();
+    for &v in &vals32 {
+        let zz = ((v << 1) ^ (v >> 31)) as u32;
+        enc_u64(zz as u64, &mut buf32);
+    }
+    let mut c32 = Cursor::new(&buf32);
+    for &v in &vals32 {
+        assert_eq!(c32.read_svarint32().unwrap(), v);
+    }
+    assert_eq!(c32.remaining(), 0);
+
+    let vals64 = [0i64, 1, -1, 63, -64, 64, -65, i32::MAX as i64, i32::MIN as i64, i64::MAX, i64::MIN];
+    let mut buf64 = Vec::new();
+    for &v in &vals64 {
+        let zz = ((v << 1) ^ (v >> 63)) as u64;
+        enc_u64(zz, &mut buf64);
+    }
+    let mut c64 = Cursor::new(&buf64);
+    for &v in &vals64 {
+        assert_eq!(c64.read_svarint64().unwrap(), v);
+    }
+    assert_eq!(c64.remaining(), 0);
+}
+
+#[test]
+fn cursor_compact_tok_decodes_unresolved_local_and_import() {
+    // 0 -> UNRESOLVED, 1 -> local 0, 2 -> import 0, 3 -> local 1, 4 -> import 1
+    let buf = [0u8, 1, 2, 3, 4];
+    let mut c = Cursor::new(&buf);
+    assert_eq!(c.read_compact_tok().unwrap(), UNRESOLVED_TOKEN);
+    assert_eq!(c.read_compact_tok().unwrap(), 0);
+    assert_eq!(c.read_compact_tok().unwrap(), IMPORT_BASE_TOKEN | 0);
+    assert_eq!(c.read_compact_tok().unwrap(), 1);
+    assert_eq!(c.read_compact_tok().unwrap(), IMPORT_BASE_TOKEN | 1);
+}
+
+#[test]
+fn read_regt_unpacks_odd_and_even_nibble_counts() {
+    use crate::IrType;
+    // 2 functions: func 0 has 3 regs [I32, U64, Ref], func 1 has 0 regs
+    let mut sec = Vec::new();
+    sec.extend_from_slice(&2u32.to_le_bytes());
+    sec.push(3); // reg_count = 3 (varint)
+    sec.push(((IrType::I32 as u8) & 0x0F) | (((IrType::U64 as u8) & 0x0F) << 4));
+    sec.push((IrType::Ref as u8) & 0x0F);
+    sec.push(0); // reg_count = 0 (varint)
+    let regt = read_regt(&sec).unwrap();
+    assert_eq!(regt.len(), 2);
+    assert_eq!(&*regt[0], &[IrType::I32, IrType::U64, IrType::Ref]);
+    assert!(regt[1].is_empty());
 }

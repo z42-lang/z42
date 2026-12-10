@@ -130,11 +130,10 @@ public static class ZbcWriter {
                 while (paj < pal.Count) { pool.Intern(pal.Items[paj].TypeName); pool.Intern(pal.Items[paj].FactoryFunc); paj = paj + 1; }
                 pax = pax + 1;
             }
-            // 镜像 C#：每块先 label 再该块指令引用串（Call.Func/VCall.Method/Field/ObjNew 类名+ctor 等）。
+            // 各块指令引用串（Call.Func/VCall.Method/Field/ObjNew 类名+ctor 等）；zbc 1.51 不再 intern 死块标签。
             int b = 0;
             while (b < fdef.BlockCount) {
                 IrBlock blk = fdef.Blocks[b];
-                pool.Intern(blk.Label);
                 int ii = 0;
                 while (ii < blk.InstrCount) { ZbcInstr.InternStrings(pool, blk.Instrs[ii]); ii = ii + 1; }
                 b = b + 1;
@@ -544,71 +543,106 @@ public static class ZbcWriter {
         return w;
     }
 
-    // SIGS 条目（无 count 头；zbc 单模块与 zpkg 全模块平铺共用——单源防漂移）。
-    [Suppress("style.fnLinesHard", "63 body lines；拆分见 code-organization.md")]
+    // SIGS 条目（无 count 头；zbc 1.51 紧凑格式：sig_flags + varint + 条件子块，与 SigsCodec / Rust 对称）。
     public static void WriteSigEntries(ByteWriter w, IrFunction[] fns, int fnCount, ZbcStringPool pool) {
         int fi = 0;
         while (fi < fnCount) {
-            IrFunction f = fns[fi];
-            w.WriteU32(pool.Idx(f.Name));
-            w.WriteU16(f.ParamCount);
-            w.WriteU8(Tag.FromName(f.RetType));
-            w.WriteU32(pool.Idx(f.RetType));
-            w.WriteU8(ExecMode.FromName(f.ExecMode));
-            if (f.IsStatic) { w.WriteU8(1); } else { w.WriteU8(0); }
-            w.WriteU8(f.Visibility);   // add-member-visibility（zbc 1.23）：is_static 后、params 前
-            w.WriteU8(f.MethodFlags);  // add-method-modifiers（zbc 1.24）：visibility 后、params 前
-            w.WriteU16(f.MinArg);      // add-param-metadata（zbc 1.25）：必填逻辑参数个数
-            w.WriteU8(f.ParamsFrom);   // add-param-metadata：params 变长参数逻辑 index（255=无）
-            int p = 0;
-            while (p < f.ParamCount) {
-                string pt = "?";
-                if (p < f.ParamTypeCount) { pt = f.ParamTypes[p]; }
-                w.WriteU32(pool.Idx(pt));
-                // add-param-metadata：参数名 str_idx + 默认值 kind+payload。
-                string pname = "?";
-                if (p < f.ParamNames.Length) { pname = f.ParamNames[p]; }
-                w.WriteU32(pool.Idx(pname));
-                int dk = 0;
-                if (p < f.ParamDefaultKinds.Length) { dk = f.ParamDefaultKinds[p]; }
+            ZbcWriter._writeSigEntry(w, fns[fi], pool);
+            fi = fi + 1;
+        }
+    }
+
+    private static void _writeSigEntry(ByteWriter w, IrFunction f, ZbcStringPool pool) {
+        int pc = f.ParamCount;
+        int em = ExecMode.FromName(f.ExecMode);
+        int dfltMin = f.IsStatic ? pc : (pc > 0 ? pc - 1 : 0);
+        bool hasOpt = f.MinArg != dfltMin || f.ParamsFrom != 255 || ZbcWriter._hasParamDefaults(f, pc);
+        bool hasAttrs = f.AttrCount > 0 || ZbcWriter._hasParamAttrs(f, pc);
+        int flags = (f.IsStatic ? 1 : 0) | ((f.Visibility & 3) << 1);
+        if (f.MethodFlags != 0)   { flags = flags | 8; }
+        if (hasOpt)               { flags = flags | 16; }
+        if (f.TypeParamCount > 0) { flags = flags | 32; }
+        if (hasAttrs)             { flags = flags | 64; }
+        if (em != 0)              { flags = flags | 128; }
+
+        w.WriteU8(flags);
+        w.WriteVarint(pool.Idx(f.Name));
+        w.WriteVarint(pc);
+        w.WriteVarint(pool.Idx(f.RetType));
+        if (em != 0)            { w.WriteU8(em); }
+        if (f.MethodFlags != 0) { w.WriteU8(f.MethodFlags); }
+        if (hasOpt) {
+            w.WriteVarint(f.MinArg);
+            w.WriteU8(f.ParamsFrom);
+        }
+        int p = 0;
+        while (p < pc) {
+            string pt = (p < f.ParamTypeCount) ? f.ParamTypes[p] : "?";
+            w.WriteVarint(pool.Idx(pt));
+            string pname = (p < f.ParamNames.Length) ? f.ParamNames[p] : "?";
+            w.WriteVarint(pool.Idx(pname));
+            if (hasOpt) {
+                int dk = (p < f.ParamDefaultKinds.Length) ? f.ParamDefaultKinds[p] : 0;
                 w.WriteU8(dk);
-                if (dk == 2 || dk == 3) { w.WriteI64(f.ParamDefaultVals[p]); }        // i64 / f64 bits
-                else if (dk == 4) { w.WriteU8((int)f.ParamDefaultVals[p]); }          // bool
-                else if (dk == 5) { w.WriteU32(pool.Idx(f.ParamDefaultStrs[p])); }    // str idx
-                p = p + 1;
+                if (dk == 2 || dk == 3) { w.WriteI64(f.ParamDefaultVals[p]); }
+                else if (dk == 4) { w.WriteU8((int)f.ParamDefaultVals[p]); }
+                else if (dk == 5) { w.WriteVarint(pool.Idx(f.ParamDefaultStrs[p])); }
             }
+            p = p + 1;
+        }
+        if (f.TypeParamCount > 0) {
             w.WriteU8(f.TypeParamCount);
             int mtpi = 0;
             while (mtpi < f.TypeParamCount) {
-                w.WriteU32(pool.Idx(f.TypeParams[mtpi]));
+                w.WriteVarint(pool.Idx(f.TypeParams[mtpi]));
                 ZbcWriter._writeConstraintBundle(w, f.TypeParamConstraints, mtpi, pool);
                 mtpi = mtpi + 1;
             }
-            w.WriteU16(f.AttrCount);   // attrCount（zbc 1.11，add-attribute-reflection）
-            int fai = 0;
-            while (fai < f.AttrCount) {
-                w.WriteU32(pool.Idx(f.Attrs[fai].TypeName));
-                w.WriteU32(pool.Idx(f.Attrs[fai].FactoryFunc));
-                fai = fai + 1;
-            }
-            // zbc 1.15 add-parameter-attribute-reflection：每参数 attr-ref 块（按 SIGS 参数序对齐，含 this 槽）。
-            int pa = 0;
-            while (pa < f.ParamCount) {
-                if (pa < f.ParamAttrsLen) {
-                    IrAttrRefList pl = f.ParamAttrs[pa];
-                    w.WriteU16(pl.Count);
-                    int pj = 0;
-                    while (pj < pl.Count) {
-                        w.WriteU32(pool.Idx(pl.Items[pj].TypeName));
-                        w.WriteU32(pool.Idx(pl.Items[pj].FactoryFunc));
-                        pj = pj + 1;
-                    }
-                } else {
-                    w.WriteU16(0);
+        }
+        if (hasAttrs) { ZbcWriter._writeSigAttrs(w, f, pc, pool); }
+    }
+
+    private static bool _hasParamDefaults(IrFunction f, int pc) {
+        int i = 0;
+        while (i < pc && i < f.ParamDefaultKinds.Length) {
+            if (f.ParamDefaultKinds[i] != 0) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    private static bool _hasParamAttrs(IrFunction f, int pc) {
+        int i = 0;
+        while (i < pc && i < f.ParamAttrsLen) {
+            if (f.ParamAttrs[i].Count > 0) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    private static void _writeSigAttrs(ByteWriter w, IrFunction f, int pc, ZbcStringPool pool) {
+        w.WriteVarint(f.AttrCount);
+        int fai = 0;
+        while (fai < f.AttrCount) {
+            w.WriteVarint(pool.Idx(f.Attrs[fai].TypeName));
+            w.WriteVarint(pool.Idx(f.Attrs[fai].FactoryFunc));
+            fai = fai + 1;
+        }
+        int pa = 0;
+        while (pa < pc) {
+            if (pa < f.ParamAttrsLen) {
+                IrAttrRefList pl = f.ParamAttrs[pa];
+                w.WriteVarint(pl.Count);
+                int pj = 0;
+                while (pj < pl.Count) {
+                    w.WriteVarint(pool.Idx(pl.Items[pj].TypeName));
+                    w.WriteVarint(pool.Idx(pl.Items[pj].FactoryFunc));
+                    pj = pj + 1;
                 }
-                pa = pa + 1;
+            } else {
+                w.WriteVarint(0);
             }
-            fi = fi + 1;
+            pa = pa + 1;
         }
     }
 
@@ -684,125 +718,13 @@ public static class ZbcWriter {
         return w;
     }
 
-    // ── FUNC：count + 每函数体（regCount/blockCount/instrLen/excCount + blockOffsets + instrBytes）─
+    // ── FUNC / REGT：委托 ZbcWriterFunc（保持单文件行数上限）─────────────────────────────────────
     public static ByteWriter BuildFunc(IrFunction[] fns, int fnCount, ZbcStringPool pool, int[] strRemap, TokenAllocator alloc) {
-        var w = new ByteWriter();
-        w.WriteU32(fnCount);
-        int fi = 0;
-        while (fi < fnCount) {
-            IrFunction f = fns[fi];
-            // 块 label 序（终结符目标 → 索引）。
-            string[] labels = new string[f.BlockCount];
-            int li = 0;
-            while (li < f.BlockCount) { labels[li] = f.Blocks[li].Label; li = li + 1; }
-            // 块多时建 label → 下标索引（首个同名块胜，与线性查找同答案）；块少时线性找更便宜。
-            StrIndex labelIdx = null;
-            if (f.BlockCount > 16) {
-                labelIdx = new StrIndex();
-                li = 0;
-                while (li < f.BlockCount) { if (labelIdx.Get(labels[li]) < 0) { labelIdx.Put(labels[li], li); } li = li + 1; }
-            }
-            // 指令字节 + 块偏移。
-            var instrs = new ByteWriter();
-            ZbcEncoder enc = new ZbcEncoder(instrs, pool, strRemap, alloc);
-            int[] blockOffsets = new int[f.BlockCount];
-            int b = 0;
-            while (b < f.BlockCount) {
-                blockOffsets[b] = instrs.Len();
-                IrBlock blk = f.Blocks[b];
-                int ii = 0;
-                while (ii < blk.InstrCount) { blk.Instrs[ii].Write(enc); ii = ii + 1; }
-                if (blk.HasTerm) { ZbcInstr.WriteTermIndexed(instrs, blk.Term, labels, f.BlockCount, labelIdx); }
-                b = b + 1;
-            }
-            int regCount = f.MaxReg;
-            if (f.ParamCount > regCount) { regCount = f.ParamCount; }
-            w.WriteU16(regCount);
-            w.WriteU16(f.BlockCount);
-            w.WriteU32(instrs.Len());
-            w.WriteU16(f.ExcCount);
-            int bo = 0;
-            while (bo < f.BlockCount) { w.WriteU32(blockOffsets[bo]); bo = bo + 1; }
-            // 异常表条目（port-z42c-try；镜像 C#：blockOffsets 后、instrBytes 前）：
-            // tryStart/tryEnd/catchLabel 块号 u16×3 + catchType u32(pool|0xFFFFFFFF) + catchReg u16
-            int xe = 0;
-            while (xe < f.ExcCount) {
-                IrExcEntry x = f.ExcTable[xe];
-                w.WriteU16(ZbcWriter._blockIdxOf(f, x.TryStart, 0));
-                w.WriteU16(ZbcWriter._blockIdxOf(f, x.TryEnd, f.BlockCount));
-                w.WriteU16(ZbcWriter._blockIdxOf(f, x.CatchLabel, 0));
-                if (x.HasCatchType) { w.WriteU32(pool.Idx(x.CatchType)); } else { w.WriteU32(0 - 1); }
-                w.WriteU16(x.CatchReg.Id);
-                xe = xe + 1;
-            }
-            w.AppendWriter(instrs);
-            fi = fi + 1;
-        }
-        return w;
+        return ZbcWriterFunc.BuildFunc(fns, fnCount, pool, strRemap, alloc);
     }
 
-    private static int _blockIdxOf(IrFunction f, string label, int dflt) {
-        int b = 0;
-        while (b < f.BlockCount) {
-            if (f.Blocks[b].Label == label) { return b; }
-            b = b + 1;
-        }
-        return dflt;
-    }
-
-    // ── REGT：count + 每函数 (regCount u32 + regTypes u8×)。
-    // 值 = **指令遍历收集**（dst 先、操作数序；首个非 Unknown 赢；未引用寄存器=Unknown(0)）——
-    // 镜像 C# BuildRegtSection 的 TypedReg-walk（zpkg 对账实证：Hello 未引用的 this → 0x00，
-    // 预填参数类型是错的；callcheck 碰巧对是因 this 都被 field_get 引用过）。──
     public static ByteWriter BuildRegt(IrFunction[] fns, int fnCount) {
-        var w = new ByteWriter();
-        w.WriteU32(fnCount);
-        int fi = 0;
-        while (fi < fnCount) {
-            IrFunction f = fns[fi];
-            int regCount = f.MaxReg;
-            if (f.ParamCount > regCount) { regCount = f.ParamCount; }
-            w.WriteU32(regCount);
-            if (regCount > 0) {
-                int[] rt = new int[regCount];   // 0 = IrType.Unknown
-                int bi = 0;
-                while (bi < f.BlockCount) {
-                    IrBlock blk = f.Blocks[bi];
-                    int ii = 0;
-                    while (ii < blk.InstrCount) { ZbcWriter._regtInstr(rt, blk.Instrs[ii]); ii = ii + 1; }
-                    if (blk.HasTerm) { ZbcWriter._regtTerm(rt, blk.Term); }
-                    bi = bi + 1;
-                }
-                int r = 0;
-                while (r < regCount) { w.WriteU8(rt[r]); r = r + 1; }
-            }
-            fi = fi + 1;
-        }
-        return w;
-    }
-
-    private static void _regtVis(int[] rt, TypedReg r) {
-        if (r == null) { return; }
-        if (r.Id < 0 || r.Id >= rt.Length) { return; }
-        if (rt[r.Id] == 0 && r.Type != IrType.Unknown) { rt[r.Id] = r.Type; }
-    }
-
-    private static void _regtArgs(int[] rt, TypedReg[] args, int argCount) {
-        int i = 0;
-        while (i < argCount) { ZbcWriter._regtVis(rt, args[i]); i = i + 1; }
-    }
-
-    // 访问序 1:1 C# VisitInstrRegs（dst 先）。z42c 指令子集。
-    private static void _regtInstr(int[] rt, IrInstr ins) {
-        // 统一操作数接口（unify-ir-operand-access）：dst 先、读操作数序——与各指令 ReadAt 的固定序一致。
-        ZbcWriter._regtVis(rt, ins.DefReg());
-        int n = ins.ReadCount();
-        int i = 0;
-        while (i < n) { ZbcWriter._regtVis(rt, ins.ReadAt(i)); i = i + 1; }
-    }
-
-    private static void _regtTerm(int[] rt, IrTerminator t) {
-        ZbcWriter._regtVis(rt, t.ReadReg());
+        return ZbcWriterFunc.BuildRegt(fns, fnCount);
     }
 
     // ── DBUG：u32 fnCount；每函数 u16 lineCount + 条目(blk u16,instr u16,line u32,file u32|FFFFFFFF,col u32)

@@ -298,9 +298,9 @@ void test_dynamic_struct_copy_roundtrips_as_two_use_operands() {
     var pool = new ZbcStringPool();
     var tokens = new TokenAllocator(new string[0], 0, new string[0], 0);
     var copy = new StructCopyDynamicInstr(new TypedReg(3, IrType.Ref), new TypedReg(513, IrType.Ref));
-    ZbcInstr.WriteInstr(writer, copy, pool, new int[0], tokens);
-    ZbcInstr.WriteTerm(writer, new RetTerm(false, null), new string[]{ "entry" }, 1);
-    var block = ZbcReaderInstr.DecodeBlock(new ZpkgCursor(writer.ToBytes(), 0), writer.Len(),
+    copy.Write(new ZbcEncoder(writer, pool, new int[0], tokens, true));
+    ZbcInstr.WriteTermCompact(writer, new RetTerm(false, null), new string[]{ "entry" }, 1, null, true, false);
+    var block = ZbcReaderInstr.DecodeBlockCompact(new ZpkgCursor(writer.ToBytes(), 0), writer.Len(), true, false,
         new string[0], new string[0], 0, new string[0], 0);
     Assert.True(block.Ok);
     Assert.Equal(1, block.InstrCount);
