@@ -1,0 +1,13 @@
+# ANCHOR: build
+$ z42 run build.z42
+待办摘要
+- 修复拼写
+- 更新手册
+# ANCHOR_END: build
+# ANCHOR: extract
+$ z42 run extract.z42
+待办摘要
+- TASK-104 修复拼写
+- BUG-27 更新手册
+跳过 2 行
+# ANCHOR_END: extract
