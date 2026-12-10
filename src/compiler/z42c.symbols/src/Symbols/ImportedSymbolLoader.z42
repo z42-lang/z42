@@ -109,8 +109,12 @@ public static partial class ImportedSymbolLoader {
                 ConstraintBundle b = bundles[k];
                 b.RequiresClass  = d.RequiresClass;
                 b.RequiresStruct = d.RequiresStruct;
-                if (d.BaseClass != "") { b.HasBaseClass = true; b.BaseClassName = d.BaseClass; }
-                if (d.TypeParamConstraint != "") { b.HasTypeParamRef = true; b.TypeParamRef = d.TypeParamConstraint; }
+                if (d.BaseClass != "") {
+                    b.HasBaseClass = true;
+                    b.BaseClassName = d.BaseClass;
+                    b.BaseClassType = ImportedSymbolLoader._resolve(r, d.BaseClass, visibleParams, visibleParams.Length);
+                }
+                b.TypeParamRefs = d.TypeParamRefs;
                 b.RequiresCtor = d.RequiresCtor;
                 b.RequiresEnum = d.RequiresEnum;
                 ImportedSymbolLoader._decodeInterfaceConstraints(r, b, d, names, pc);
@@ -155,6 +159,13 @@ public static partial class ImportedSymbolLoader {
     private static void _importClassConstraints(ImportedSymbols r, string fqn, ExportedClassZ cl) {
         if (r.Constraints.ContainsKey(fqn)) { return; }
         ConstraintSet constraints = ImportedSymbolLoader._constraintSetOf(r, cl);
+        if (constraints != null) { r.Constraints.Put(fqn, constraints); }
+    }
+
+    private static void _importInterfaceConstraints(ImportedSymbols r, string fqn, ExportedInterfaceZ iface) {
+        if (iface.TypeParamConstraints == null || r.Constraints.ContainsKey(fqn)) { return; }
+        var constraints = ImportedSymbolLoader._decodeConstraints(r, iface.TypeParams, iface.TpCount,
+            iface.TypeParamConstraints, iface.TypeParamConstraints.Length, iface.TypeParams);
         if (constraints != null) { r.Constraints.Put(fqn, constraints); }
     }
 

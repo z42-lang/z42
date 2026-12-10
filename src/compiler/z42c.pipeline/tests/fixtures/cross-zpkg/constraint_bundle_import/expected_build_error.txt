@@ -1,0 +1,1 @@
+type argument `OnlyB` for `T` does not satisfy constraint `IA` on `IBound`

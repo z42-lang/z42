@@ -20,7 +20,7 @@ class Derived : Target {
 
 T ForwardVirtual<T>(Target receiver) { return receiver.Zero<T>(); }
 
-class ClassArgument<U> {
+class ClassArgument<U> where U : IEquatable {
     public Type ForwardMixed<T>() { return Actual<Dictionary<U,T>>(); }
 }
 

@@ -535,12 +535,9 @@ public sealed partial class ClassDescBuilder {
             IrConstraintDesc d = descs[i];
             d.RequiresClass  = b.RequiresClass;      // bit0
             d.RequiresStruct = b.RequiresStruct;     // bit1
-            // bit2 base-class：**必须写 FQ 名**，不能像 bundle 里的接口名那样写裸名。
-            // 运行期 vm/runtime/types/constraints.rs 在加载期按类型注册表校验基类约束，
-            // 名称必须与注册键一致。接口约束允许依赖尚未加载，在使用处再解析。
-            // 与类级 cd.Interfaces 的既有约定一致：TYPE 段存 FQ，读端（TsigReconcile）剥回裸名。
-            if (b.HasBaseClass)    { d.BaseClass = this._qDecl(b.BaseClassName); }   // bit2
-            if (b.HasTypeParamRef) { d.TypeParamConstraint = b.TypeParamRef; }   // bit3
+            // 加载器按全限定定义名查类型注册表。保留实参，供反射及跨包编译校验。
+            if (b.HasBaseClass) { d.BaseClass = b.BaseClassName; }
+            d.TypeParamRefs = b.TypeParamRefs;
             d.RequiresCtor = b.RequiresCtor;         // bit4
             d.RequiresEnum = b.RequiresEnum;         // bit5
             if (b.HasFuncType) {

@@ -172,6 +172,7 @@ public sealed class ExportedClassZ {
 }
 
 public sealed class ExportedInterfaceZ {
+    public IrConstraintDesc[] TypeParamConstraints;
     public string            Name;
     public ExportedMethodZ[] Methods;     public int MethodCount;
     public string[]          TypeParams;  public int TpCount;

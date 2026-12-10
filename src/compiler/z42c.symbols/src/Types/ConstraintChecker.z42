@@ -122,10 +122,6 @@ public sealed partial class ConstraintChecker {
 
     private static void _qualifyMethodBounds(SymbolTable symbols, ConstraintSet set) {
         foreach (ConstraintBundle bundle in set.Bundles) {
-            if (bundle.HasBaseClass) {
-                var baseType = symbols.GetClass(bundle.BaseClassName);
-                if (baseType != null) { bundle.BaseClassName = baseType.Fqn(); }
-            }
             for (int i = 0; i < bundle.InterfaceCount; i = i + 1) {
                 bundle.InterfaceNames[i] = SymbolTable.IfaceFqnOf(symbols, bundle.InterfaceNames[i]);
             }
@@ -197,13 +193,14 @@ public sealed partial class ConstraintChecker {
             } else if (con.Type is NamedType) {
                 NamedType nt = con.Type as NamedType;
                 if (this._indexOfName(pnames, pc, nt.Name) >= 0) {
-                    bundle.HasTypeParamRef = true; bundle.TypeParamRef = nt.Name;
+                    bundle.AddTypeParamRef(nt.Name);
                 } else if (symbols.HasInterface(nt.Name)) {
                     this._fillInterfaceConstraint(symbols, bundle, nt, pnames, pc, report);
                 } else if (symbols.HasClass(nt.Name)) {
-                    // 泛型 base（`where T : Box<int>`）仍只记裸名——本轮不校验其类型实参
-                    // （与接口的裸名匹配同口径，design D1）。
-                    bundle.HasBaseClass = true; bundle.BaseClassName = nt.Name;
+                    bundle.HasBaseClass = true;
+                    bundle.BaseClassType = symbols.ResolveTypeP(nt, pnames, pc);
+                    var baseClass = bundle.BaseClassType as Z42ClassType;
+                    bundle.BaseClassName = baseClass == null ? LayoutKey.Of(bundle.BaseClassType) : baseClass.Fqn();
                 } else {
                     Z42Type conT = symbols.ResolveTypeP(con.Type, pnames, pc);
                     if (conT is Z42FuncType) {
@@ -409,6 +406,8 @@ public sealed partial class ConstraintChecker {
         } else if (type is Z42InstantiatedInterfaceType) {
             var inst = type as Z42InstantiatedInterfaceType;
             this._checkTypeArgs(scope, inst.TypeArgs, inst.ArgCount, sp);
+            this._checkSet(scope.Symbols, scope.Symbols.GetIfaceConstraints(inst.Def.Fqn()),
+                           inst.TypeArgs, inst.ArgCount, inst.Def.Name(), sp, scope);
         } else if (type is Z42ArrayType) {
             this.Check(scope, (type as Z42ArrayType).Elem, sp);
         } else if (type is Z42FuncType) {
@@ -426,10 +425,13 @@ public sealed partial class ConstraintChecker {
 
     private void _checkBundle(SymbolTable symbols, string[] pnames, int pc, Z42Type[] args, int argCount,
                               ConstraintBundle b, Z42Type arg, string ownerName, int idx, Span sp,
-                              TypeEnv caller, bool checkForwardedInterfaces) {
+                              TypeEnv caller) {
         string pn = pnames[idx];
-        if (b.HasBaseClass && !this._satisfiesBase(symbols, arg, b.BaseClassName)) {
-            this._err(arg, pn, b.BaseClassName, ownerName, sp);
+        if (b.HasBaseClass) {
+            var target = TypeSubst.Apply(b.BaseClassType, new NameListMap(pnames, pc, args));
+            if (!this._satisfiesBase(symbols, arg, target, caller)) {
+                this._err(arg, pn, LayoutKey.Of(target), ownerName, sp);
+            }
         }
         if (b.RequiresClass && !this._isClassArg(symbols, arg)) {
             this._err(arg, pn, "class", ownerName, sp);
@@ -437,14 +439,13 @@ public sealed partial class ConstraintChecker {
         if (b.RequiresStruct && !this._isStructArg(symbols, arg)) {
             this._err(arg, pn, "struct", ownerName, sp);
         }
-        if (b.HasTypeParamRef) {
-            int j = this._indexOfName(pnames, pc, b.TypeParamRef);
+        foreach (var upper in b.TypeParamRefs) {
+            int j = this._indexOfName(pnames, pc, upper);
             if (j >= 0 && j < argCount && !this._satisfiesParamRef(symbols, arg, args[j], caller)) {
-                this._err(arg, pn, b.TypeParamRef, ownerName, sp);
+                this._err(arg, pn, upper, ownerName, sp);
             }
         }
-        this._checkInterfaces(symbols, pnames, pc, args, b, arg, pn, ownerName, sp,
-                              checkForwardedInterfaces ? caller : null);
+        this._checkInterfaces(symbols, pnames, pc, args, b, arg, pn, ownerName, sp, caller);
         if (b.RequiresEnum && !this._isEnumArg(symbols, arg)) {
             this._err(arg, pn, "enum", ownerName, sp);
         }
@@ -471,7 +472,7 @@ public sealed partial class ConstraintChecker {
                 var required = template == null ? symbols.GetInterface(bundle.InterfaceNames[i])
                     : TypeSubst.Apply(template, new NameListMap(pnames, pc, args)) as Z42InterfaceType;
                 string requiredName = LayoutKey.Of(required);
-                if (requiredName != "" && !ConstraintChecker._satisfiesForwardedInterface(caller, arg.Name(), required)) {
+                if (requiredName != "" && !ConstraintChecker._satisfiesForwardedBound(caller, arg.Name(), required)) {
                     this._err(arg, param, requiredName, owner, sp);
                 }
             } else if (template == null) {
@@ -568,7 +569,7 @@ public sealed partial class ConstraintChecker {
 
     // bundle 里除 func 约束外一个都没有？（E0423 的判据）
     private static bool _onlyFuncType(ConstraintBundle b) {
-        return !b.HasBaseClass && !b.RequiresClass && !b.RequiresStruct && !b.HasTypeParamRef
+        return !b.HasBaseClass && !b.RequiresClass && !b.RequiresStruct && b.TypeParamRefs.Length == 0
             && b.InterfaceCount == 0 && !b.RequiresEnum && !b.RequiresCtor && b.AssocBindingCount == 0;
     }
 
@@ -681,41 +682,40 @@ public sealed partial class ConstraintChecker {
     }
 
     // arg 满足 base-class 约束：arg 是 baseName 或其子类（prim/array 不满足）。
-    private bool _satisfiesBase(SymbolTable symbols, Z42Type arg, string baseName) {
-        // fix-iface-satisfaction-gaps #2：未解析型参 / error / unknown 放行（与 _satisfiesInterface 统一口径）。
-        // 泛型类内部转发 `new Inner<T>()` 时实参 T 尚不透明 → 由**外层实例化点**校验，此处放行免假红。
-        if ((arg is Z42GenericParamType) || (arg is Z42ErrorType) || (arg is Z42UnknownType)) { return true; }
-        // feat/delegate-base-class：函数类型满足委托族基类约束（`where TD : Delegate`，
-        // internals §6 的 `.AsWeak()` 门面即此形态）。func → object 隐式转换既有（Conversion C 分支），
-        // Object 约束一并认。
+    private bool _satisfiesBase(SymbolTable symbols, Z42Type arg, Z42Type target, TypeEnv caller) {
+        if (target == null || target is Z42UnknownType || target is Z42ErrorType) { return true; }
         if (arg is Z42FuncType) {
+            string baseName = LayoutKey.Of(target);
             return baseName == "Delegate" || baseName == "Std.Delegate"
-                || baseName == "Object" || baseName == "Std.Object";
+                || baseName == "object" || baseName == "Object" || baseName == "Std.Object";
         }
-        Z42ClassType target = symbols.GetClass(baseName);
-        if (arg is Z42ClassType) { return symbols.IsSubclassOfType(arg as Z42ClassType, target); }
-        if (arg is Z42InstantiatedType) { return symbols.IsSubclassOfType((arg as Z42InstantiatedType).Def, target); }
-        return false;
+        return this._satisfiesParamRef(symbols, arg, target, caller);
     }
 
     // where U : T —— U 的实参须在名义类型关系上可赋给 T 的实参。
     private bool _satisfiesParamRef(SymbolTable symbols, Z42Type arg, Z42Type other, TypeEnv caller) {
-        if (caller != null && arg is Z42GenericParamType && other is Z42GenericParamType) {
-            return ConstraintChecker._satisfiesForwardedParamRef(caller, arg.Name(), other.Name());
+        if (arg is Z42GenericParamType) {
+            if (caller == null || other is Z42ErrorType || other is Z42UnknownType) { return true; }
+            if (other is Z42GenericParamType) {
+                return ConstraintChecker._satisfiesForwardedParamRef(caller, arg.Name(), other.Name());
+            }
+            return ConstraintChecker._satisfiesForwardedBound(caller, arg.Name(), other);
         }
-        // fix-iface-satisfaction-gaps #2：未解析型参 / error / unknown 放行（同 _satisfiesBase / _satisfiesInterface）。
-        if ((arg is Z42GenericParamType) || (arg is Z42ErrorType) || (arg is Z42UnknownType)) { return true; }
+        if (arg is Z42ErrorType || arg is Z42UnknownType) { return true; }
         if (other is Z42ClassType || other is Z42InstantiatedType) {
             return ConstraintChecker._satisfiesClassParamRef(symbols, arg, other);
         }
-        var constructed = other as Z42InstantiatedInterfaceType;
-        if (constructed != null && IfaceSlotKeys.IsClosed(constructed) && IfaceSlotKeys.IsClosed(arg)) {
-            return symbols.ImplementsInterfaceType(arg, constructed);
+        if (other is Z42InterfaceType) {
+            var target = other as Z42InterfaceType;
+            return (ConstraintChecker._isEquatableBound(target) && TypeFacts.IsNonNullableValueType(arg))
+                || symbols.ImplementsInterfaceType(arg, target);
         }
         if (arg.Name() == other.Name()) { return true; }
-        // The interface bound uses the symbol table to follow declared implementations.
-        if (other is Z42InterfaceType) { return this._satisfiesInterface(symbols, arg, other.Name()); }
         return arg.IsAssignableTo(other);
+    }
+
+    private static bool _isEquatableBound(Z42InterfaceType target) {
+        return !(target is Z42InstantiatedInterfaceType) && target.Fqn() == "Std.IEquatable";
     }
 
     private static bool _satisfiesClassParamRef(SymbolTable symbols, Z42Type arg, Z42Type other) {
@@ -728,7 +728,7 @@ public sealed partial class ConstraintChecker {
         if (other is Z42ClassType) {
             return symbols.IsSubclassOfType(source, other as Z42ClassType);
         }
-        return symbols.HasExactConstructedBase(source, instance, other as Z42InstantiatedType);
+        return symbols.HasExactConstructedBase(source, instance, other as Z42InstantiatedType, false);
     }
 
     // 值类型判定 —— **镜像运行期** `validate_type_arg_constraint` 的 `is_value`
@@ -785,19 +785,18 @@ public sealed partial class ConstraintChecker {
     public void CheckMethod(TypeEnv caller, MethodSymbol method, Z42Type[] args, int argCount, Span sp) {
         SymbolTable symbols = caller.GetSymbols();
         ConstraintSet constraints = method.HasDecl ? symbols.MethodConstraintsOf(method.Decl) : method.TypeParamConstraints;
-        this._checkSet(symbols, constraints, args, argCount, method.Name, sp, caller, true);
+        this._checkSet(symbols, constraints, args, argCount, method.Name, sp, caller);
     }
 
     private void _checkSet(SymbolTable symbols, ConstraintSet constraints, Z42Type[] args,
-                           int argCount, string owner, Span sp, TypeEnv caller = null,
-                           bool checkForwardedInterfaces = false) {
+                           int argCount, string owner, Span sp, TypeEnv caller = null) {
         if (constraints == null) { return; }
         int n = argCount < constraints.Count ? argCount : constraints.Count;
         for (int i = 0; i < n; i = i + 1) {
             ConstraintBundle bundle = constraints.Bundles[i];
             if (!bundle.IsEmpty()) {
                 this._checkBundle(symbols, constraints.ParamNames, constraints.Count, args, argCount,
-                                  bundle, args[i], owner, i, sp, caller, checkForwardedInterfaces);
+                                  bundle, args[i], owner, i, sp, caller);
             }
         }
     }

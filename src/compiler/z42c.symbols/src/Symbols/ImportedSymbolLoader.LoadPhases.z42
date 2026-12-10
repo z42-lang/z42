@@ -301,6 +301,7 @@ public static partial class ImportedSymbolLoader {
             // 按 FQN 取（短名表只有赢家 —— 按短名取会把同短名别 ns 接口的方法灌进赢家）。
             Z42InterfaceType it2 = r.InterfacesByFqn.Get(em.Namespace == "" ? iz2.Name : em.Namespace + "." + iz2.Name) as Z42InterfaceType;
             if (it2 != null) {
+                ImportedSymbolLoader._importInterfaceConstraints(r, it2.Fqn(), iz2);
                 // add-associated-types PR-2：接口方法签名的型参上下文 = 接口 TypeParams ∪ {"Self"}。
                 // **顺带修既有缺口**：此前这里走 `_resolve(r, name)` 单参版（无型参上下文）⇒ 跨包
                 // 泛型接口方法里的 `T` 落到 `Z42ClassType.Builtin("T")` 兜底垃圾类型，而非

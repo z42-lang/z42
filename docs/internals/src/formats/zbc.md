@@ -90,7 +90,7 @@ field_count     u16
                   attr_count u16; attr×{type_name u32, factory u32}; visibility u8 }
 tp_count        u8（泛型形参数）
 每 tp ×         { tp_name pool idx; constraint_flags u8（见下）;
-                  [base_class pool idx 当 bit2]; [tp_ref pool idx 当 bit3];
+                  [base_class pool idx 当 bit2]; [tp_ref_count u8; tp_ref × pool idx 当 bit3];
                   iface_count u8; iface × pool idx; [assoc 块 当 bit7] }
 attr_count      u16（类级 attribute）
 attr ×          { type_name u32; factory u32 }
@@ -123,12 +123,12 @@ TYPE 同时带值布局，其根尺寸和帧内引用槽数必须与布局图一
 [dispatch-and-jit-bridge.md「接口调用：接口槽」](../runtime/dispatch-and-jit-bridge.md#接口调用接口槽)）。
 
 **约束 flags（`constraint_flags` u8）**：`bit0` requires-class（`where T : class`）、
-`bit1` requires-struct、`bit2` has-base-class（载荷 `base_class` pool idx）、
-`bit3` has-type-param（载荷 `tp_ref` pool idx）、`bit4` requires-constructor（`new()`）、
+`bit1` requires-struct、`bit2` has-base-class（载荷为完整基类类型的 pool idx）、
+`bit3` has-type-param（载荷为 `u8` 计数及各形参名的 `u32` pool idx）、`bit4` requires-constructor（`new()`）、
 `bit5` requires-enum、`bit6` has-func-sig（形参数 `u8`、每个形参类型的 `u32` 串池索引、返回类型的 `u32` 串池索引）、
 `bit7` has-assoc-binding（`where T : IEnum<Item=int>` 的绑定；载荷在 iface 列表**之后**）。
 
-> **这个 u8 也满了（8/8）。** 载荷顺序是 `base → tp_ref → iface_count + names → [bit6 func] → [bit7 assoc]`，
+> **这个 u8 也满了（8/8）。** 载荷顺序是 `base → tp_ref_count + names → iface_count + names → [bit6 func] → [bit7 assoc]`，
 > 三方 reader（z42 `TsigReconcile` / z42 `ZbcReader` / Rust `read_constraint_bundle`）必须同序读。
 > 三处都用裸数字，无常量副本；Rust 侧见 `reader/type_reader.rs`。
 
@@ -145,8 +145,8 @@ TYPE 同时带值布局，其根尺寸和帧内引用槽数必须与布局图一
 
 接口泛型方法的形参和约束保存在 TYPE 记录已有的类型属性块中。每个形参按声明顺序写入一条
 `$IfaceMethodGeneric` 属性，负载用换行分隔，依次为方法下标、形参名、四位约束标记（`csne`
-对应 `class`、`struct`、`new()`、`enum`，缺席用 `-`）、基类约束、形参约束、接口列表和
-关联类型绑定列表。两个列表内部用制表符分隔；绑定列表交替记录名称和类型。
+对应 `class`、`struct`、`new()`、`enum`，缺席用 `-`）、基类约束、依赖形参列表、接口列表和
+关联类型绑定列表。列表内部用制表符分隔，绑定列表交替记录名称和类型。
 带函数类型约束的形参另写一条 `$IfaceMethodFuncConstraint` 属性。负载依次记录方法下标、
 形参名、函数的返回类型和每个参数类型，各项用换行分隔。前两项对应同一条 `$IfaceMethodGeneric` 记录。
 

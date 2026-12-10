@@ -539,7 +539,7 @@ public sealed partial class SymbolTable {
         var instance = source as Z42InstantiatedType;
         var current = instance == null ? source as Z42ClassType : instance.Def;
         if (current == null) { return false; }
-        if (constructed == null) { return this.Implements(current.Fqn(), target.Fqn()); }
+        if (constructed == null) { return this._implementsPlainInterface(current, target); }
         int hops = 0;
         while (current != null) {
             hops = SymbolTable.NextBaseHop(hops);
@@ -553,6 +553,22 @@ public sealed partial class SymbolTable {
                 instance = null;
             }
             current = parent;
+        }
+        return false;
+    }
+
+    private bool _implementsPlainInterface(Z42ClassType current, Z42InterfaceType target) {
+        int hops = 0;
+        while (current != null) {
+            hops = SymbolTable.NextBaseHop(hops);
+            for (int i = 0; current.InterfaceNames != null
+                && i < current.InterfaceCount && i < current.InterfaceNames.Length; i = i + 1) {
+                var candidate = i < current.Interfaces.Length && current.Interfaces[i] != 0
+                    ? this.Intern.At(current.Interfaces[i]) as Z42InterfaceType
+                    : this.GetInterface(current.InterfaceNames[i]);
+                if (InterfaceClosure.IsInterfaceSubtype(this, candidate, target)) { return true; }
+            }
+            current = this.BaseOf(current);
         }
         return false;
     }
@@ -590,7 +606,7 @@ public sealed partial class SymbolTable {
     // A constructed ancestor must match after applying the arguments at every hop.
     // An erased or unresolved generic hop cannot establish an exact ancestor.
     public bool HasExactConstructedBase(Z42ClassType current, Z42InstantiatedType instance,
-                                        Z42InstantiatedType target) {
+                                        Z42InstantiatedType target, bool requireClosed = true) {
         string targetKey = LayoutKey.Of(target);
         if (targetKey == "") { return false; }
         int hops = 0;
@@ -601,7 +617,8 @@ public sealed partial class SymbolTable {
             if (parent.GenericParamCount > 0) {
                 instance = this.ProjectBaseInstance(current, instance);
                 if (instance == null || instance.Def.Fqn() != parent.Fqn()
-                    || instance.ArgCount != parent.GenericParamCount || !IfaceSlotKeys.IsClosed(instance)) { return false; }
+                    || instance.ArgCount != parent.GenericParamCount
+                    || (requireClosed && !IfaceSlotKeys.IsClosed(instance))) { return false; }
                 if (parent.Fqn() == target.Def.Fqn()) { return LayoutKey.Of(instance) == targetKey; }
             } else {
                 instance = null;
