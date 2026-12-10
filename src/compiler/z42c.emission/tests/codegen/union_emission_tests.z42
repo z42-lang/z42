@@ -645,6 +645,24 @@ void test_union_host_bodies_and_static_initializers_specialize_across_sources() 
 }
 
 [Test]
+void test_union_host_member_signatures_specialize_across_sources() {
+    string[] sources = new string[]{
+        "namespace Data; union U<T> { Empty, Item(T) } class Slot<T> { "
+            + "internal static U<T> Keep(U<T> value) => value; }",
+        "namespace Use; using Data; bool Run() { "
+            + "return Slot<int>.Keep(U<int>.Item(7)) is U.Item(7) "
+            + "&& Slot<string>.Keep(U<string>.Item(\"wide\")) is U.Item(\"wide\"); }"
+    };
+    string[] files = new string[]{ "data.z42", "use.z42" };
+    var units = IrDump.BuildPackage(sources, files, sources.Length, null, null, false);
+    foreach (var unit in units) { Assert.Equal(0, unit.ErrorCount); }
+    Assert.True(!units[0].Module.Dump().Contains("fn @Data.Slot.Keep"));
+    string ir = units[1].Module.Dump();
+    Assert.True(ir.Contains("fn @Data.Slot<int>.Keep"));
+    Assert.True(ir.Contains("fn @Data.Slot<string>.Keep"));
+}
+
+[Test]
 void test_union_host_body_calls_require_concrete_storage() {
     string prefix = "union U<T> { Empty, Item(T) } class Slot<T> { "
         + "internal static bool Ready() { var local = U<T>.Empty; return local is U.Empty; } } ";

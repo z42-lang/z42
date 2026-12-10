@@ -85,6 +85,7 @@ public sealed partial class CallEmitter {
     }
 
     private TypedReg _allocReturnSlot(Z42Type type, string layout) {
+        type = this._ctx.ConcreteUnionType(type);
         if (type is Z42InstantiatedType) {
             UnionStorageLayout union = UnionStorageLayout.WideFor(type);
             if (union != null) { return this._ee._allocWideUnion(type, union); }
@@ -448,7 +449,7 @@ public sealed partial class CallEmitter {
         // A-use：返回 blob 值 struct 走 sret（如 operator 脱糖的静态 struct 工厂 Vec2.op_Add）；否则普通 Call。
         // add-generic-methods：静态/自由泛型方法调用携方法类型实参（same-program 直呼的 e2e 主路径）。
         string[] payload = this._methodTypeArgNames(c);
-        Z42Type ret = c.Type();
+        Z42Type ret = this._ctx.ConcreteUnionType(c.Type());
         if (c.Kind == "static" && this._requiresUnionHost(c)) {
             if (c.InstRetType != null) { ret = c.InstRetType; }
             else if (this._ee._hasTypeParam(ret)) {

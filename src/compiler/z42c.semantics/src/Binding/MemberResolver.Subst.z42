@@ -32,6 +32,40 @@ public sealed partial class MemberResolver {
         return TypeSubst.ApplySig(sig, new ClassArgsMap(recv));
     }
 
+    // Only union slots use the closed ABI. Other generic slots keep their erased argument adaptation.
+    internal static MethodSymbol ProjectUnionHostSignature(MethodSymbol method, Z42InstantiatedType receiver) {
+        if (receiver == null || method == null || !method.CanSpecializeUnionHostSignature(receiver.Def)) {
+            return method;
+        }
+        Z42FuncType signature = method.Signature;
+        var map = new ClassArgsMap(receiver);
+        var parameters = new Z42Type[signature.ParamCount];
+        for (int i = 0; i < parameters.Length; i = i + 1) {
+            Z42Type type = signature.ParamTypes[i];
+            parameters[i] = UnionCaseSymbol.IsOpenValue(type) ? TypeSubst.Apply(type, map) : type;
+        }
+        var ret = signature.Ret;
+        if (UnionCaseSymbol.IsOpenValue(ret)) { ret = TypeSubst.Apply(ret, map); }
+        return method.WithSignature(signature.WithTypes(parameters, parameters.Length, ret));
+    }
+
+    // Rank competing ordinary host overloads with the same type arguments. The original
+    // symbols still govern argument adaptation and the erased slots of the selected method.
+    internal static MethodSymbol[] ProjectUnionHostOverloads(MethodSymbol[] candidates, Z42InstantiatedType receiver) {
+        if (receiver == null) { return candidates; }
+        foreach (var candidate in candidates) {
+            if (!candidate.CanSpecializeUnionHostSignature(receiver.Def)) { continue; }
+            var projected = new MethodSymbol[candidates.Length];
+            for (int i = 0; i < candidates.Length; i = i + 1) {
+                var method = candidates[i];
+                projected[i] = method.TypeParamCount == 0 && receiver.Def.Methods.Get(method.RegKey) == method
+                    ? method.WithSignature(MemberResolver._substGenericSig(method.Signature, receiver)) : method;
+            }
+            return projected;
+        }
+        return candidates;
+    }
+
     // 接口版的类级型参代换：把 t 里的**接口型参**按实例化接口的实参替换。
     // 与 `_substGeneric`（实例化**类**）同构 —— 类那条路早就做了、接口这条一直没做，于是经接口
     // 静态类型访问成员时型参裸奔：返回位拿到 `T` 参与运算被**误报**（`b.Get() + 1` → E0402

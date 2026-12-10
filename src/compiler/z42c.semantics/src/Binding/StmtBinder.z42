@@ -584,7 +584,7 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
             for (int lci = 0; lci < this._tc._lambdaCapCount; lci = lci + 1) {
                 BoundCapture capture = this._tc._lambdaCaps[lci];
                 lcaps[lci] = capture;
-                if (this._tc.TrackOpenUnionBody && TypeChecker.IsOpenUnion(capture.CapType)) {
+                if (this._tc.TrackOpenUnionBody && UnionCaseSymbol.IsOpenValue(capture.CapType)) {
                     this._tc._diags.Error(DiagnosticCodes.UnsupportedSyntax, "capturing a union requires runtime type metadata", lf.Span);
                 }
             }

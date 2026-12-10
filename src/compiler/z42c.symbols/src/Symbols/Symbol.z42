@@ -62,6 +62,15 @@ public sealed class MethodSymbol {
             && this.Decl.HasBody && !Mod.Has(this.Decl.ModFlags, Mod.Extern)
             && (this.Visibility == "internal" || this.Visibility == "private");
     }
+    public bool CanSpecializeUnionHostSignature(Z42ClassType owner) {
+        return owner != null && owner.GenericParamCount > 0 && !owner.IsImported && !owner.IsPartial
+            && owner.Visibility != "public" && owner.Visibility != "protected"
+            && owner.Methods.Get(this.RegKey) == this && this.TypeParamCount == 0 && this.Decl != null
+            && this.Decl.HasBody && !Mod.Has(this.Decl.ModFlags, Mod.Extern | Mod.Override | Mod.Virtual)
+            && (this.Visibility == "internal" || this.Visibility == "private")
+            && UnionCaseSymbol.HasOpenSignature(this.Signature);
+    }
+
     // fix-explicit-type-arg-not-substituted：同一符号、换一条签名的浅拷贝。
     //
     // 🔴 **加字段就要在这里补一行**——本方法必须与上面的字段清单逐字段对应。之所以放在

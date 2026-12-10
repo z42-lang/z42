@@ -1,0 +1,106 @@
+namespace GenericUnionHostSignatures;
+
+union Result<T> { Empty, Code(int), Value(T) }
+
+class Item {
+    internal int Id;
+    internal Item(int id) { Id = id; }
+}
+
+sealed class Slot<T> {
+    private Result<T> _value;
+    private int _code;
+
+    internal Slot(Result<T> value, int code = 3) { _value = value; _code = code; }
+    internal Slot(string code, int ignored = 3) { _value = Result<T>.Empty; _code = code.Length; }
+
+    private Result<T> Read() => _value;
+    internal Result<T> Forward() => this.Read();
+    internal int Code() => _code;
+    internal bool Has(Result<T> value) => value is Result.Value(_);
+    internal bool Has(string text) => text.Length > 0;
+    internal Result<T> First(Result<T> first, Result<T> second) => first;
+    internal static Result<T> Keep(Result<T> value) => value;
+    internal static Result<T>[] KeepArray(Result<T>[] values) {
+        values[0] = Result<T>.Code(19);
+        return values;
+    }
+}
+
+struct Storage<T> {
+    private Result<T> _value;
+    private int _guard;
+
+    internal Storage(Result<T> value) { _value = value; _guard = 23; }
+    internal Result<T> Value() => _value;
+    internal int Guard() => _guard;
+}
+
+class Checks<U> {
+    internal static Result<U> Forward(Result<U> value) => Slot<U>.Keep(value);
+    internal static U KeepOrdinary(Result<U> ignored, U value) => value;
+}
+
+class Sink<T> {
+    internal int Ignore(Result<T> value) => 17;
+}
+
+class BaseSlot<T> {
+    internal Result<T> Stored;
+    internal BaseSlot(Result<T> value) { Stored = value; }
+    internal BaseSlot(T value) : this(Result<T>.Value(value)) {}
+}
+
+class LeafSlot : BaseSlot<string> {
+    internal LeafSlot(Result<string> value) : base(value) {}
+}
+
+void CheckCalls() {
+    var packed = new Slot<int>(Result<int>.Value(7));
+    Assert.True(packed.Has(packed.Forward()));
+    Assert.True(packed.Has("overload"));
+    Assert.Equal(3, packed.Code());
+    Assert.Equal(17, new Sink<int>().Ignore(Result<int>.Empty));
+    Assert.True(Slot<int>.Keep(packed.Forward()) is Result.Value(7));
+    Assert.True(new Slot<int>("overload").Forward() is Result.Empty);
+    Assert.Equal(8, new Slot<int>("overload").Code());
+
+    var wide = new Slot<string>(code: 11, value: Result<string>.Value("wide"));
+    Assert.Equal(11, wide.Code());
+    Assert.True(wide.Forward() is Result.Value("wide"));
+    Assert.True(Checks<string>.Forward(wide.Forward()) is Result.Value("wide"));
+    Assert.Equal("erased", Checks<string>.KeepOrdinary(Result<string>.Empty, "erased"));
+    var first = wide.Forward();
+    Assert.True(wide.First(first, first = Result<string>.Empty) is Result.Value("wide"));
+    Assert.True(first is Result.Empty);
+
+    var compactStorage = new Storage<int>(Result<int>.Value(13));
+    Assert.Equal(23, compactStorage.Guard());
+    Assert.True(compactStorage.Value() is Result.Value(13));
+    var wideStorage = new Storage<string>(Result<string>.Value("struct"));
+    Assert.Equal(23, wideStorage.Guard());
+    Assert.True(wideStorage.Value() is Result.Value("struct"));
+    Assert.True(new BaseSlot<int>(27).Stored is Result.Value(27));
+    Assert.True(new LeafSlot(Result<string>.Value("leaf")).Stored is Result.Value("leaf"));
+}
+
+Result<Item> ReadTrackedItem() => new Slot<Item>(Result<Item>.Value(new Item(29))).Forward();
+
+void CheckArraysAndGC() {
+    var small = new Result<int>[] { Result<int>.Value(1) };
+    Assert.True(Slot<int>.KeepArray(small) == small);
+    Assert.True(small[0] is Result.Code(19));
+    var wide = new Result<string>[] { Result<string>.Value("before") };
+    Assert.True(Slot<string>.KeepArray(wide) == wide);
+    Assert.True(wide[0] is Result.Code(19));
+
+    var result = ReadTrackedItem();
+    GC.ForceCollect();
+    if (result is Result.Value(item)) { Assert.Equal(29, item.Id); }
+    else { Assert.True(false); }
+}
+
+void Main() {
+    CheckCalls();
+    CheckArraysAndGC();
+}
