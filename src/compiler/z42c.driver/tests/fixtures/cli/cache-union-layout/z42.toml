@@ -1,0 +1,8 @@
+[project]
+name = "cache.union"
+version = "0.1.0"
+kind = "exe"
+pack = true
+
+[plugins]
+"z42.harness.lint" = false
