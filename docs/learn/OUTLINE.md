@@ -35,46 +35,52 @@
 | 15 | 值类型与记录 | `types/structs-records` | `struct` 值语义与不参与继承（**字段数无关**）、`[Record]` 四样合成、`with`（仅 record class）、🔴 表达式体构造器里的元组赋值不动字段（报 E0482）、打印 struct 走 `ToString` | 🟢 |
 | 16 | 枚举、具名联合与模式匹配 | `types/patterns` | `enum`、具名 `union` 与载荷、`switch` 的覆盖检查、位置与属性解构、守卫、组合子和解构声明 | 🟢 |
 | 17 | 泛型基础 | `types/generics` | 类型参数与类型实参、泛型类与泛型方法、类型推断、`typeof(T)` | 🟢 |
-| 18 | 泛型约束与接口 | `types/generic-constraints` | `where`、接口成员与构造器约束、`Self`、关联类型、数值运算 | 🟢 |
-| 19 | 异常处理 | `types/exceptions` | 抛出与捕获，`finally` 与调用栈，自定义异常，`using` 与 `IDisposable` | 🟢 |
-| 20 | Lambda、闭包与委托 | `types/lambdas` | 函数类型与捕获，`Action` / `Func` / `Predicate`，方法组与委托身份 | 🟢 |
-| 21 | 回调与多播订阅 | `types/subscriptions` | 单播回调、多播、退订凭据、异常处理与订阅策略 | 🟢 |
-| 22 | 组织代码 | `types/organization` | 文件级和全局导入、命名空间、别名、访问控制、`partial` | 🟢 |
+| 18 | 异常处理 | `types/exceptions` | 抛出与捕获，`finally` 与调用栈，自定义异常，`using` 与 `IDisposable` | 🟢 |
+| 19 | Lambda、闭包与委托 | `types/lambdas` | 函数类型与捕获，`Action` / `Func` / `Predicate`，方法组与委托身份 | 🟢 |
+| 20 | 回调与多播订阅 | `types/subscriptions` | 单播回调、多播、退订凭据、异常处理与订阅策略 | 🟢 |
+| 21 | 组织代码 | `types/organization` | 文件级和全局导入、命名空间、别名、访问控制、`partial` | 🟢 |
+
+## 第四部分 · 语言进阶
+
+| # | 章节 | 路径 | 要点 | 状态 |
+|---|------|------|------|------|
+| 22 | 泛型约束与接口 | `types/generic-constraints` | `where`、接口成员与构造器约束、`Self`、关联类型、数值运算 | 🟢 |
 | 23 | 反射入门 | `types/attributes-reflection` | `typeof` / `GetType`、成员查询、`methodof`、反射读写与调用 | 🟢 |
 | 24 | 自定义特性 | `types/attributes` | 应用、定义、查询特性，生成命令表 | 🟢 |
+| 25 | 异步函数 | `advanced/async` | `async` 声明、`await` 调用、用 `sync` 从普通入口取得结果 | 🟢 |
+| — | 结构化异步任务 | — | 等待任务调度与可重放的库示例 | ⏸ |
 
-## 第四部分 · 标准库实战（stdlib）
-
-| # | 章节 | 路径 | 要点 | 状态 |
-|---|------|------|------|------|
-| 25 | 文件与目录 | `stdlib/files` | 整读整写、路径、目录与 Glob，按异常类型处理失败 | 🟢 |
-| 26 | 流式 I/O | `stdlib/streams` | 用 `FileStream` / `StreamReader` 逐行处理输入，用 `using` 释放资源 | 🟢 |
-| 27 | 数据格式 | `stdlib/data-formats` | JSON 值树及序列化，读取 TOML / YAML，解析错误与格式差异 | 🟢 |
-| 28 | 文本处理 | `stdlib/text` | 用 `StringBuilder` 生成多行文本，用正则校验并提取命名字段 | 🟢 |
-| 29 | 命令行程序 | `stdlib/cli` | 参数解析、逐行读取、输出 JSON、退出码，串联测试与发布 | 🟢 |
-| 30 | 线程与并发 | `stdlib/concurrency` | `Thread`、`Channel`、同步原语 | 🧪 |
-| 31 | 网络 | `stdlib/networking` | HTTP 客户端 | 🧪（使用本地服务端重放） |
-| — | 结构化异步任务 | — | 等待任务调度与可重放的库示例。直接异步调用见语言参考 | ⏸ |
-
-## 第五部分 · 工程实践（practice）
+## 第五部分 · 标准库实战（stdlib）
 
 | # | 章节 | 路径 | 要点 | 状态 |
 |---|------|------|------|------|
-| 32 | 编辑、调试与 REPL | `practice/dev-tools` | VS Code 扩展、断点与单步、`z42 repl` | 🟢 |
-| 33 | 文档注释与 `z42 doc` | `practice/doc-comments` | 文档注释、符号查询、命名空间摘要 | 🟢 |
-| 34 | 写测试 | `practice/testing` | `[Test]`、`Assert`、测试发现与筛选、`[Setup]` / `[Teardown]` | 🟢 |
-| 35 | 依赖与工作区 | `practice/workspaces` | 库工程、路径依赖、`z42.workspace.toml`、多成员构建 | 🟢 |
-| 36 | 发布到别人的机器上 | `practice/publishing` | `z42 publish`、desktop workload、目标 RID 与平台导出 | 🟢 |
-| 37 | 运行时配置 | `practice/runtime-config` | `--mode`、`--set`、配置文件、`AppProperties` | 🟢 |
-| 38 | 给编译器加一条检查：插件 | `practice/plugins` | 编写 analyzer，接入工程并设置诊断等级 | 🟢 |
+| 26 | 文件与目录 | `stdlib/files` | 整读整写、路径、目录与 Glob，按异常类型处理失败 | 🟢 |
+| 27 | 流式 I/O | `stdlib/streams` | 用 `FileStream` / `StreamReader` 逐行处理输入，用 `using` 释放资源 | 🟢 |
+| 28 | 数据格式 | `stdlib/data-formats` | JSON 值树及序列化，读取 TOML / YAML，解析错误与格式差异 | 🟢 |
+| 29 | 文本处理 | `stdlib/text` | 用 `StringBuilder` 生成多行文本，用正则校验并提取命名字段 | 🟢 |
+| 30 | 命令行程序 | `stdlib/cli` | 参数解析、逐行读取、输出 JSON、退出码，串联测试与发布 | 🟢 |
+| 31 | 线程与并发 | `stdlib/concurrency` | `Thread`、`Channel`、同步原语 | 🧪 |
+| 32 | 网络 | `stdlib/networking` | HTTP 客户端 | 🧪（使用本地服务端重放） |
 
-## 第六部分 · 跨平台与嵌入（platforms）
+## 第六部分 · 工程实践（practice）
 
 | # | 章节 | 路径 | 要点 | 状态 |
 |---|------|------|------|------|
-| 39 | WebAssembly | `platforms/wasm` | 工程清单、导出浏览器工程、用 `z42d serve` 预览 | 🟢（会话校验离线导出） |
-| 40 | iOS 与 Android | `platforms/mobile` | 应用标识、workload 安装、导出并在平台开发工具中运行 | 🟢（会话校验 Android 骨架和 iOS 缺少运行时诊断） |
-| 41 | 在 C / Rust 程序中嵌入 z42 | `platforms/embedding` | 应用包、SDK 运行库、C 编译与 Cargo 配置 | 🟢（会话校验应用包，宿主需要本机工具） |
+| 33 | 编辑、调试与 REPL | `practice/dev-tools` | VS Code 扩展、断点与单步、`z42 repl` | 🟢 |
+| 34 | 文档注释与 `z42 doc` | `practice/doc-comments` | 文档注释、符号查询、命名空间摘要 | 🟢 |
+| 35 | 写测试 | `practice/testing` | `[Test]`、`Assert`、测试发现与筛选、`[Setup]` / `[Teardown]` | 🟢 |
+| 36 | 依赖与工作区 | `practice/workspaces` | 库工程、路径依赖、`z42.workspace.toml`、多成员构建 | 🟢 |
+| 37 | 发布到别人的机器上 | `practice/publishing` | `z42 publish`、desktop workload、目标 RID 与平台导出 | 🟢 |
+| 38 | 运行时配置 | `practice/runtime-config` | `--mode`、`--set`、配置文件、`AppProperties` | 🟢 |
+| 39 | 给编译器加一条检查：插件 | `practice/plugins` | 编写 analyzer，接入工程并设置诊断等级 | 🟢 |
+
+## 第七部分 · 跨平台与嵌入（platforms）
+
+| # | 章节 | 路径 | 要点 | 状态 |
+|---|------|------|------|------|
+| 40 | WebAssembly | `platforms/wasm` | 工程清单、导出浏览器工程、用 `z42d serve` 预览 | 🟢（会话校验离线导出） |
+| 41 | iOS 与 Android | `platforms/mobile` | 应用标识、workload 安装、导出并在平台开发工具中运行 | 🟢（会话校验 Android 骨架和 iOS 缺少运行时诊断） |
+| 42 | 在 C / Rust 程序中嵌入 z42 | `platforms/embedding` | 应用包、SDK 运行库、C 编译与 Cargo 配置 | 🟢（会话校验应用包，宿主需要本机工具） |
 
 ## 附录（appendix）
 
@@ -91,6 +97,6 @@
 | 1 | 手册骨架 + 示例门禁 + 第 1、2 章 | 🟢 |
 | 2 | 第 3、4 章（第 3 章的单文件运行依赖 `z42 run hello.z42`） | 🟢 |
 | 3 | 第二部分 | 🟢 |
-| 4 | 第三部分 | 🟢 |
-| 4 | 第四、五部分（🧪 章节先核实） | |
-| 5 | 第六部分 + 附录 | 🟡 第六部分已发布 |
+| 4 | 类型与抽象、语言进阶 | 🟢 |
+| 5 | 标准库实战、工程实践（🧪 章节先核实） | |
+| 6 | 跨平台与嵌入、附录 | 🟡 跨平台与嵌入已发布 |

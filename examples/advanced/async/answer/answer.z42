@@ -1,0 +1,16 @@
+using Std.IO;
+
+async int Double(int value) {
+    return value * 2;
+}
+
+async int Answer() {
+    int doubled = await Double(20);
+    return doubled + 2;
+}
+
+int Main() {
+    int answer = sync Answer();
+    Console.WriteLine(answer);
+    return 0;
+}

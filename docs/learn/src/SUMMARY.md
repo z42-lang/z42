@@ -33,13 +33,19 @@
 - [值类型与记录](types/structs-records.md)
 - [枚举、具名联合与模式匹配](types/patterns.md)
 - [泛型基础](types/generics.md)
-    - [泛型约束与接口](types/generic-constraints.md)
 - [异常处理](types/exceptions.md)
 - [Lambda、闭包与委托](types/lambdas.md)
     - [回调与多播订阅](types/subscriptions.md)
 - [组织代码](types/organization.md)
+
+---
+
+# 语言进阶
+
+- [泛型约束与接口](types/generic-constraints.md)
 - [反射入门](types/attributes-reflection.md)
     - [自定义特性](types/attributes.md)
+- [异步函数](advanced/async.md)
 
 ---
 
