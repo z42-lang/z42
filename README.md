@@ -18,9 +18,6 @@ z42 is a statically typed language with C#-style syntax and an embeddable runtim
 | **Cross-platform development** | Compile application logic into platform-independent packages and prepare them for distribution or embedding on different targets. | [Publishing and export](https://z42-lang.github.io/z42/internals/toolchain/platform-export.html) · [Embedding reference](https://z42-lang.github.io/z42/reference/embedding/) |
 | **Development workflow** | Use one extensible SDK from interactive exploration through project development, validation, and delivery. | [Toolchain reference](https://z42-lang.github.io/z42/reference/toolchain/) |
 
-Async functions support `async`, `await`, and `sync` today. Structured task scheduling,
-AOT compilation, and hot reload are planned. [Async functions](https://z42-lang.github.io/z42/reference/language/async.html) · [Design philosophy](docs/internals/src/philosophy.md)
-
 ---
 
 ## Quick Start
@@ -47,6 +44,9 @@ z42 new hello
 cd hello
 z42 run
 ```
+
+`z42 new hello` generates the starter program in `src/Main.z42` inside the `hello` project.
+`z42 run` builds and runs it, printing `Hello, World!`. [Write your first program from scratch](https://z42-lang.github.io/z42/learn/getting-started/hello-world.html)
 
 For building and testing z42 from source, see the [development setup guide](docs/internals/src/devinfra/dev-setup.md).
 
