@@ -414,7 +414,8 @@ public class Task {
                     done[i] = true;
                     rem = rem - 1;
                     if (!tasks[i].IsCompletedSuccessfully) {
-                        await tasks[i];
+                        long first = TaskNative.FindFirstCompleted(tasks, false);
+                        await tasks[first >= 0 ? (int)first : i];
                     }
                 }
                 i = i + 1;
@@ -451,8 +452,9 @@ public class Task {
         while (i < tasks.Length) {
             if (!done[i] && tasks[i].IsCompleted) {
                 if (tasks[i].IsCompletedSuccessfully) {
+                    long first = TaskNative.FindFirstCompleted(tasks, true);
                     Task._observeSettledFailures(tasks);
-                    return i;
+                    return first >= 0 ? (int)first : i;
                 }
                 done[i] = true;
                 rem = rem - 1;

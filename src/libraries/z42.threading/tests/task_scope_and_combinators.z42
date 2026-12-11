@@ -170,6 +170,46 @@ async void test_when_any_first_success_wins_over_fast_failure() {
 }
 
 [Test]
+async void test_when_any_returns_earliest_success_of_already_completed_tasks() {
+    var later = new TaskPromise<int>();
+    var earlier = new TaskPromise<int>();
+    var failure = new TaskPromise<int>();
+    Assert.True(failure.TrySetException(new InvalidOperationException("first to settle")));
+    Assert.True(earlier.TrySetResult(2));
+    Assert.True(later.TrySetResult(1));
+
+    Assert.Equal(2, await Task.WhenAny(later.Task, earlier.Task, failure.Task));
+}
+
+[Test]
+async void test_when_any_keeps_order_when_one_producer_settles_multiple_tasks() {
+    using var scope = Task.Scope();
+    var later = new TaskPromise<int>();
+    var earlier = new TaskPromise<int>();
+    scope.Spawn(async () => {
+        Assert.True(earlier.TrySetResult(2));
+        Assert.True(later.TrySetResult(1));
+    });
+
+    Assert.Equal(2, await Task.WhenAny(later.Task, earlier.Task));
+}
+
+[Test]
+async void test_when_all_throws_earliest_failure_of_already_completed_tasks() {
+    var later = new TaskPromise<int>();
+    var earlier = new TaskPromise<int>();
+    var success = new TaskPromise<int>();
+    Assert.True(success.TrySetResult(3));
+    Assert.True(earlier.TrySetException(new InvalidOperationException("earlier")));
+    Assert.True(later.TrySetException(new InvalidOperationException("later")));
+
+    string message = "";
+    try { await Task.WhenAll(later.Task, earlier.Task, success.Task); }
+    catch (InvalidOperationException error) { message = error.Message; }
+    Assert.Equal("earlier", message);
+}
+
+[Test]
 async void test_when_any_all_fail_throws_aggregate() {
     using var s = Task.Supervise();
     Task<int> a = s.Spawn(Fail("1"));

@@ -948,18 +948,8 @@ impl TaskRuntime {
         if self.is_current_timed_out(ctx) {
             return Ok(-3);
         }
-        let Value::Array(arr) = tasks_arr else {
-            return Err(BuiltinError::Argument(
-                "__task_wait_any_settled: expected Task[]".to_string(),
-            ));
-        };
-        let elems = arr.borrow().to_boxed_vec();
-        let mut ids = Vec::with_capacity(elems.len());
-        for tv in &elems {
-            let (_obj, tid) = Self::extract_task(tv)?;
-            ids.push(tid);
-        }
-        if let Some(first) = self.first_settled(&ids) {
+        let ids = Self::extract_task_ids(tasks_arr)?;
+        if let Some(first) = self.first_settled(&ids, is_terminal_status) {
             return Ok(first as i64);
         }
         let ids: Arc<[u64]> = ids.into();
@@ -1006,15 +996,47 @@ impl TaskRuntime {
         Ok(-1)
     }
 
-    fn first_settled(&self, targets: &[u64]) -> Option<usize> {
+    pub(crate) fn find_first_completed(
+        &self,
+        tasks: &Value,
+        successful: bool,
+    ) -> Result<i64, BuiltinError> {
+        let ids = Self::extract_task_ids(tasks)?;
+        Ok(self
+            .first_settled(&ids, |status| (status == TASK_COMPLETED) == successful)
+            .map_or(-1, |index| index as i64))
+    }
+
+    fn extract_task_ids(tasks: &Value) -> Result<Vec<u64>, BuiltinError> {
+        let Value::Array(array) = tasks else {
+            return Err(BuiltinError::Argument("expected Task[]".to_string()));
+        };
+        array
+            .borrow()
+            .to_boxed_vec()
+            .iter()
+            .map(|task| Self::extract_task(task).map(|(_, id)| id))
+            .collect()
+    }
+
+    fn first_settled(
+        &self,
+        targets: &[u64],
+        matches_status: impl Fn(u8) -> bool,
+    ) -> Option<usize> {
         // Take a snapshot before scanning so a newly settled task cannot overtake one we already visited.
         let next = self.next_completion.load(Ordering::Relaxed);
         targets
             .iter()
             .enumerate()
             .filter_map(|(index, &id)| {
-                let order = self.tasks.with(id, |task| task.completion_order)?;
-                (order != 0 && order < next).then_some((index, order))
+                self.tasks
+                    .with(id, |task| {
+                        let order = task.completion_order;
+                        (order != 0 && order < next && matches_status(task.status))
+                            .then_some((index, order))
+                    })
+                    .flatten()
             })
             .min_by_key(|&(_, order)| order)
             .map(|(index, _)| index)
