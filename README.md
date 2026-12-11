@@ -1,22 +1,30 @@
 # <img src="docs/logo/z42-icon.svg" width="32" align="absmiddle" alt="z42 logo"> z42
 
-z42 is a statically typed language with C#-style syntax and an embeddable runtime written in Rust.
+A **full-stack programming language** designed for simplicity, productivity, and performance.
 
 - **z** — the last letter, standing for the final evolution
 - **42** — the answer to the ultimate question
 
-> **z42 is pre-1.0.** Nightly builds are available for experimentation, and releases may introduce breaking changes.
+> 🚧 **z42 is under active development.** The language, compiler, runtime, and toolchain are evolving rapidly and are not yet stable for production use. Star the repository to follow progress.
 
 ---
 
 ## Why z42?
 
-| Area | What z42 offers | Read more |
-|---|---|---|
-| **Language design** | Write concise programs and use types to model data, express contracts, and build reusable libraries. | [Language reference](https://z42-lang.github.io/z42/reference/language/) |
-| **Runtime and performance** | A common bytecode format supports multiple execution strategies in a managed runtime. The compiler and runtime optimize execution and memory use. | [Runtime internals](https://z42-lang.github.io/z42/internals/runtime/) |
-| **Cross-platform development** | Compile application logic into platform-independent packages and prepare them for distribution or embedding on different targets. | [Publishing and export](https://z42-lang.github.io/z42/internals/toolchain/platform-export.html) · [Embedding reference](https://z42-lang.github.io/z42/reference/embedding/) |
-| **Development workflow** | Use one extensible SDK from interactive exploration through project development, validation, and delivery. | [Toolchain reference](https://z42-lang.github.io/z42/reference/toolchain/) |
+z42 is designed to combine productive application development with an embeddable, performance-oriented runtime.
+
+| Area | What z42 offers |
+|---|---|
+| **Language design** | Write concise programs and use types to model data, express contracts, and build reusable libraries. [Language reference][language-reference] |
+| **Runtime and performance** | A common bytecode format supports multiple execution strategies in a managed runtime. The compiler and runtime optimize execution and memory use. [Runtime internals][runtime-internals] |
+| **Cross-platform development** | Compile application logic into platform-independent packages and prepare them for distribution or embedding on different targets. [Publishing and export][publishing-and-export] · [Embedding reference][embedding-reference] |
+| **Development workflow** | Use one extensible SDK from interactive exploration through project development, validation, and delivery. [Toolchain reference][toolchain-reference] |
+
+[language-reference]: https://z42-lang.github.io/z42/reference/language/
+[runtime-internals]: https://z42-lang.github.io/z42/internals/runtime/
+[publishing-and-export]: https://z42-lang.github.io/z42/internals/toolchain/platform-export.html
+[embedding-reference]: https://z42-lang.github.io/z42/reference/embedding/
+[toolchain-reference]: https://z42-lang.github.io/z42/reference/toolchain/
 
 ---
 
