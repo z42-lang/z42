@@ -183,6 +183,8 @@ M2 的 `TaskRuntime` 使用载体本地就绪队列启动子任务，使用共�
 
 `Task.Cancel()` 从任务创建时的取消树根节点传播。`Cancellation.Bind` 为当前代码建立关联外部令牌的活动节点，任务本身仍可取消在绑定前派生的后代。
 
+派生任务挂起时随 continuation 保存取消屏蔽状态。恢复等待结果前，调度器先恢复该状态，退出任务时还原载体原有的状态。
+
 ### Deferred
 
 #### async-future-send-sync: 类型层跨任务数据竞争检查（`Send` / `Sync`）

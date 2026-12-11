@@ -123,6 +123,7 @@ pub(crate) enum TaskEntry {
     Continuation {
         cont_root: RootHandle,
         wait_slot_id: u64,
+        cancel_shielded: bool,
     },
     /// External `TaskPromise<T>` or timer-completed `Task.Delay` (never scheduled onto ready queue).
     Promise,
