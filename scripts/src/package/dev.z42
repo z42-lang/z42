@@ -64,6 +64,7 @@ int _packageDevSdk(string outOpt) {
     c = _componentRelocate(Path.Join(outDir, "native")); if (c != 0) { return c; }
     c = _componentRelocateLauncher(outDir); if (c != 0) { return c; }
     _devSdkMergeApphosts(root, outDir);
+    _sdkRemovePublishReceipts(outDir);
     _PackagesConfig config = _pkgcfgLoad(root);
     if (Directory.Exists(Path.Join(outDir, "programs/launcher")) || Directory.Exists(Path.Join(outDir, "programs/z42d"))) {
         c = _pkgInstallZpkg(root, _pkgcfgFindComponent(config, "distribution"), outDir);

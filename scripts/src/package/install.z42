@@ -13,6 +13,7 @@
 // `_buildDesktopWorkload` 自己装（落点按 RID 变）。
 namespace Z42Xtask;
 
+using Std.Collections;
 using Std.IO;
 using Z42.Doc;
 
@@ -51,6 +52,22 @@ int _pkgInstallPackage(_PackagesConfig cfg, string root, string packageName, str
         Console.WriteLine("      ✓ " + comp.name);
     }
     return 0;
+}
+
+// Each SDK apphost publishes its payload under programs/<app>/. The receipts
+// track ownership for incremental publish. The SDK is assembled into a fresh tree.
+string[] _sdkPublishReceipts(string sdkDir) {
+    List<string> receipts = new List<string>();
+    foreach (var dir in Path.Glob(Path.Join(sdkDir, "programs"), "*")) {
+        if (Directory.Exists(dir)) {
+            receipts.AddRange(Path.Glob(dir, ".z42-publish-*"));
+        }
+    }
+    return receipts.ToArray();
+}
+
+void _sdkRemovePublishReceipts(string sdkDir) {
+    foreach (var receipt in _sdkPublishReceipts(sdkDir)) { File.Delete(receipt); }
 }
 
 int _pkgInstallComponent(string root, _PkgComponent comp, string pkgDir, _PkgInstallCtx ctx) {

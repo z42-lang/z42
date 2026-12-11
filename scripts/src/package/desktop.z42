@@ -74,6 +74,7 @@ int _packageDesktop(string root, string pkgDir, string rid, string version, stri
     _PackagesConfig cfg = _pkgcfgLoad(root);
     c = _pkgInstallPackage(cfg, root, "sdk", pkgDir, ictx);
     if (c != 0) { return c; }
+    _sdkRemovePublishReceipts(pkgDir);
 
     c = _componentRelocate(Path.Join(pkgDir, "native")); if (c != 0) { return c; }
     c = _componentRelocateLauncher(pkgDir); if (c != 0) { return c; }
@@ -127,12 +128,8 @@ int _pkgBuildToolchainComponents(string root, string z42cDir, string cargoOut, s
         c = _z42cBuildToml(hostVm, z42cDir, _toolchainCompileLibs(root), buildTomls[bi]);
         if (c != 0) { return c; }
     }
-    // z42.interactive（z42i）：z42.repl 是其**私有 path 依赖**（见 `interactive/z42.toml`）——`z42c build`
-    // 自动建 z42.repl 闭包 + 经 _bundleExeDeps colocate z42.repl.zpkg 进 z42.interactive dist，
-    // 随后 publish 的 _pubCopyDistDeps 带进 programs/z42i/ payload。libz42_repl 由 z42.repl 的 ProvideNative
-    // build hook 在 publish 时 colocate 进 programs/z42i/。
-    // z42i 运行期 lazy-load programs/z42c/z42c.pipeline.zpkg + 其传递闭包：ModuleLoader 把被加载 zpkg 自身所在
-    // 目录并入 search_dirs，无需把编译器闭包复制进 z42i payload。
+    // z42.repl 是 z42i 的私有 path 依赖。z42c 将行编辑器的托管包装进 dist，发布时再通过
+    // ProvideNative 装入它的原生库。z42i 和 z42.repl 经 probing-paths 共享 programs/z42c/ 中的编译器包。
     c = _z42cBuildToml(hostVm, z42cDir, _toolchainCompileLibs(root), z42iToml);
     if (c != 0) { return c; }
     Console.WriteLine("      ✓ toolchain zpkgs built");
