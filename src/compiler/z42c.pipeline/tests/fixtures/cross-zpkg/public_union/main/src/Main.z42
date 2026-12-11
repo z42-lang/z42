@@ -28,4 +28,13 @@ void Main() {
     GC.ForceCollect();
     Assert.Equal(0, Read(history[0]));
     Assert.Equal(42, Read(history[1]));
+
+    Assert.True(Results.Amount(6000000000L) is Wide.Amount(6000000000L));
+    Assert.True(Results.Increment(count) is Small.Count(43));
+    var reader = new Reader(42);
+    Assert.Equal(42, Read(reader.Echo(history[1])));
+    Assert.True(reader.History(history) == history);
+    var sender = new Sender(17);
+    Assert.Equal(5, Read(sender.Send("hello")));
+    Assert.Equal(42, Read(sender.Echo(history[1])));
 }

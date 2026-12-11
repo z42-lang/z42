@@ -2,7 +2,6 @@
 // 接口 TYPE 条目 → enum 类型 → delegate 类型（TYPE + Invoke 桩）→ 自由函数。调用顺序由 Generate 固定（byte-identical）。
 namespace Z42.Emission;
 
-using Std.Collections;
 using Z42.Semantics;
 using Z42.Symbols;
 
@@ -128,7 +127,8 @@ public sealed class IrGenAuxEmitter {
                     // `$Cctor` 哨兵与自由函数无关（`_cctorFuncName` 只认 ClassDecl → 恒 ""）。
                     irf.Attrs = AttributeDataEmitter.Attach(md.Name, body, model.Symbols, this._g._classDescB._attrRefs(rawD));
                     if (model.Symbols.HasUnions() && Mod.Has(md.ModFlags, Mod.Public)) {
-                        irf.Attrs = this._attachUnionTypes(irf.Name, irf.Attrs);
+                        var method = model.Symbols.FunctionsByFqn.Get(irf.Name) as MethodSymbol;
+                        irf.Attrs = PackedUnion.AttachSignatureTypes(irf.Attrs, method);
                     }
                     irf.AttrCount = irf.Attrs.Length;
                     IrGenFacts._fillParamMeta(irf, md, false);   // add-param-metadata：自由函数无 this
@@ -139,19 +139,4 @@ public sealed class IrGenAuxEmitter {
         }
     }
 
-    private IrAttrRef[] _attachUnionTypes(string name, IrAttrRef[] attrs) {
-        var method = this._model.Symbols.FunctionsByFqn.Get(name) as MethodSymbol;
-        if (method == null || !PackedUnion.Contains(method.Signature)) { return attrs; }
-        var names = new List<string>();
-        IrGenAuxEmitter._addUnionType(names, method.Signature.Ret);
-        for (int i = 0; i < method.Signature.ParamCount; i = i + 1) {
-            IrGenAuxEmitter._addUnionType(names, method.Signature.ParamTypes[i]);
-        }
-        return IrUnionSignature.AttachFunctionTypes(attrs, names.ToArray());
-    }
-
-    private static void _addUnionType(List<string> names, Z42Type type) {
-        var owner = UnionCaseSymbol.UnionOf(PackedUnion._elementOrValue(type));
-        if (owner != null && !names.Contains(owner.Fqn())) { names.Add(owner.Fqn()); }
-    }
 }

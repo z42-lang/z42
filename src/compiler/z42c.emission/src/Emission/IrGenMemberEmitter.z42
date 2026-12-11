@@ -14,7 +14,7 @@ public sealed class IrGenMemberEmitter {
     private IrGenSink _out;
 
     private IrFunction _emitMethodBody(string name, MethodDecl method, BoundStmt body, bool instance,
-                                       Z42ClassType owner, ClassDecl declaration) {
+                                       Z42ClassType owner, ClassDecl declaration, Decl rawMethod) {
         Z42FuncType unionSignature = null;
         if (this._g.SpecUnionHost != null) {
             var symbol = owner.Methods.Get(method.RegKey) as MethodSymbol;
@@ -22,8 +22,15 @@ public sealed class IrGenMemberEmitter {
                 unionSignature = symbol.Signature;
             }
         }
-        return new FunctionEmitter(this._model.Symbols, this._g).EmitFunction(name, method, body, instance, !instance,
+        IrFunction irf = new FunctionEmitter(this._model.Symbols, this._g).EmitFunction(name, method, body, instance, !instance,
             owner, declaration.TypeParams.Names, declaration.TypeParams.Count, null, unionSignature);
+        irf.Attrs = this._g._classDescB._attrRefs(rawMethod);
+        if (this._model.Symbols.HasUnions() && Mod.Has(method.ModFlags, Mod.Public)) {
+            var symbol = owner.Methods.Get(OverloadResolver.MethodKeyOf(method)) as MethodSymbol;
+            irf.Attrs = PackedUnion.AttachSignatureTypes(irf.Attrs, symbol);
+        }
+        irf.AttrCount = irf.Attrs.Length;
+        return irf;
     }
 
     public IrGenMemberEmitter(IrGen g, SemanticModel model, IrGenSink sink) { this._g = g; this._model = model; this._out = sink; }
@@ -68,8 +75,7 @@ public sealed class IrGenMemberEmitter {
             if (bodyM.HasBody(key)) {
                 bool isStaticMethod = Mod.Has(md.ModFlags, Mod.Static);
                 bool isInstance = !isStaticMethod;   // 实例方法有 this；静态方法无
-                IrFunction irf = this._emitMethodBody(irName, md, bodyM.GetBody(key), isInstance, owner, c);
-                irf.Attrs = g._classDescB._attrRefs(rawMem); irf.AttrCount = irf.Attrs.Length;   // add-attribute-reflection
+                IrFunction irf = this._emitMethodBody(irName, md, bodyM.GetBody(key), isInstance, owner, c, rawMem);
                 irf.ParamAttrs = g._classDescB._paramAttrRefs(md, isInstance); irf.ParamAttrsLen = irf.ParamAttrs.Length;
                 irf.Visibility = DeclFacts._visCode(md.ModFlags, 1);   // add-member-visibility（成员默认 private）
                 irf.MethodFlags = irf.MethodFlags | IrGenFacts._methodFlags(md.ModFlags);   // 或：保住 FunctionEmitter 置的 sret 位   // add-method-modifiers

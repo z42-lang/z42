@@ -739,11 +739,16 @@ public sealed partial class OverloadBinder {
             MethodSymbol selected = this._resolveOverloadCands(symbols, projected, name, args, argCount,
                 typeArgs, sp, rawArgs, env);
             for (int i = 0; i < projected.Length; i = i + 1) {
-                if (projected[i] == selected) { return candidates[i]; }
+                if (projected[i] == selected) {
+                    this.CheckUnionSignature(candidates[i], symbols, sp);
+                    return candidates[i];
+                }
             }
             return null;
         }
-        return this._resolveOverloadCands(symbols, candidates, name, args, argCount, typeArgs, sp, rawArgs, env);
+        MethodSymbol method = this._resolveOverloadCands(symbols, candidates, name, args, argCount, typeArgs, sp, rawArgs, env);
+        if (method != null) { this.CheckUnionSignature(method, symbols, sp); }
+        return method;
     }
 
     // free-function-overloads：自由函数重载决议——候选来自 SymbolTable.GetFuncCandidates（跨 ns 由调用点先定好 ns），

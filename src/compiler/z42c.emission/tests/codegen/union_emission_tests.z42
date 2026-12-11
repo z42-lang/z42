@@ -153,6 +153,8 @@ void test_union_exports_require_metadata() {
     Assert.True(IrDump.BuildModuleD(generic, "generic.z42", null, null).DiagMsgs()[0].Contains("E0501"));
     string nested = prefix + "public struct S { internal U Field; } public union V { Data(S) }";
     Assert.True(IrDump.BuildModuleD(nested, "nested.z42", null, null).DiagMsgs()[0].Contains("E0501"));
+    string virtualMethod = prefix + "public class C { public virtual U Read() => U.End; }";
+    Assert.True(IrDump.BuildModuleD(virtualMethod, "virtual.z42", null, null).DiagMsgs()[0].Contains("E0501"));
 }
 
 [Test]

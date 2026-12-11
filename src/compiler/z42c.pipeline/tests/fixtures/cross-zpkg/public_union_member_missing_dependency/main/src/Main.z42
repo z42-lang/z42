@@ -1,0 +1,5 @@
+namespace Demo.UnionMemberFacadeApp;
+
+using Demo.UnionMemberFacade;
+
+void Main() { var value = Facade.Expose(); }
