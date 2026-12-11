@@ -1,0 +1,9 @@
+namespace Demo.PublicFieldFacadeApp;
+
+using Demo.PublicFieldFacade;
+
+class Derived : Facade {
+    public void Check() { var inferred = Current; }
+}
+
+void Main() { new Derived().Check(); }

@@ -1,0 +1,16 @@
+namespace Demo.PublicFieldHolders;
+
+using Demo.PublicFieldValues;
+
+public class Holder {
+    public Packet Value;
+    protected Packet Saved;
+    public readonly Packet Initial = Packet.Count(19);
+    public Demo.PublicFieldCompact.Packet Compact;
+    public int Marker = 23;
+    public Packet[] History;
+
+    public static Packet Last = Packet.Count(29);
+    public static Demo.PublicFieldCompact.Packet Short;
+    public static Packet[] Buffer;
+}

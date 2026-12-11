@@ -1,0 +1,12 @@
+namespace Demo.PublicFieldValues;
+
+public sealed class Payload {
+    public int Code;
+    public Payload(int code) { this.Code = code; }
+}
+
+public union Packet { Empty, Count(long), Item(Payload, string) }
+
+public class LocalSlot {
+    public Packet Value;
+}

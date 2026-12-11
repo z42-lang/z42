@@ -1,0 +1,9 @@
+[project]
+name = "demo.publicfieldapp"
+version = "0.1.0"
+kind = "exe"
+pack = true
+
+[dependencies]
+"demo.publicfieldholders" = "0.1.0"
+"demo.publicfieldvalues" = "0.1.0"

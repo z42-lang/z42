@@ -778,16 +778,25 @@ public sealed partial class OverloadBinder {
     internal void CheckUnionSignature(MethodSymbol method, SymbolTable symbols, Span span) {
         if (method.RequiredUnionTypes == null) { return; }
         foreach (string name in method.RequiredUnionTypes) {
-            var owner = symbols.ClassesByFqn.Get(name) as Z42ClassType;
-            if (owner == null || owner.UnionStorage == null || !owner.UnionStorage.SupportsInlineStorage()) {
-                this._tc._diags.Error(DiagnosticCodes.InvalidUnionLayout,
-                    "signature of `" + method.Name + "` requires the layout of union `" + name
-                    + "`; add its defining package and payload type packages to the project dependencies", span);
-                return;
-            }
-            symbols.ReportTypeOrigin(name, this._tc._diags, span);
-            symbols.NoteDepUse(owner.Namespace, symbols.ImportedPkgOf(name), name);
+            if (!this._checkUnionLayout(name, method.Name, "signature of", symbols, span)) { return; }
         }
     }
 
+    internal bool CheckUnionField(FieldSymbol field, SymbolTable symbols, Span span) {
+        return field.RequiredUnionType == null
+            || this._checkUnionLayout(field.RequiredUnionType, field.Name, "field", symbols, span);
+    }
+
+    private bool _checkUnionLayout(string name, string member, string kind, SymbolTable symbols, Span span) {
+        var owner = symbols.ClassesByFqn.Get(name) as Z42ClassType;
+        if (owner == null || owner.UnionStorage == null || !owner.UnionStorage.SupportsInlineStorage()) {
+            this._tc._diags.Error(DiagnosticCodes.InvalidUnionLayout,
+                kind + " `" + member + "` requires the layout of union `" + name
+                + "`; add its defining package and payload type packages to the project dependencies", span);
+            return false;
+        }
+        symbols.ReportTypeOrigin(name, this._tc._diags, span);
+        symbols.NoteDepUse(owner.Namespace, symbols.ImportedPkgOf(name), name);
+        return true;
+    }
 }
