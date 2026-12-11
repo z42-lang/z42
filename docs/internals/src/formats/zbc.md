@@ -121,7 +121,7 @@ TYPE 同时带值布局，其根尺寸和帧内引用槽数必须与布局图一
 
 公开或受保护的类字段使用 `$union.<FQN>` 或 `$union.<FQN>[]` 作为 TYPE 字段类型。字段属性 `$UnionReadonlyField` 标记声明为只读的字段，`factory` 为空。
 
-公开自由函数、支持联合签名的公开方法和可跨包调用的构造器在 SIGS 使用 `$UnionSignatureTypes` 标出参返需要的联合。接口方法在 TYPE 的属性中使用 `$UnionSignatureTypes:<方法序号>`，序号从零开始。两种属性的 `factory` 字符串均以换行分隔联合的限定名。
+支持联合签名的自由函数、方法、构造器和类属性访问器在 SIGS 使用 `$UnionSignatureTypes` 标出参返需要的联合。接口方法和属性访问器在 TYPE 的属性中使用 `$UnionSignatureTypes:<方法序号>`，序号从零开始。两种属性的 `factory` 字符串均以换行分隔联合的限定名。
 
 **接口槽表**：类实现的每个接口方法一项——键是接口槽键（`Demo.IFoo<string>#Get` 带实参的精确键，
 或 `Demo.IFoo#Get` 擦除键），值是实现该方法的 vtable 键（`Get$1$string`）。编译器按签名定案；运行期

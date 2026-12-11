@@ -206,11 +206,12 @@ public sealed class IrGenMemberEmitter {
                                                      new Param[0], 0, true, pd.GetBody, new Expr[0], 0, false, pd.Span);
                 var fePg = new FunctionEmitter(model.Symbols, g);
                 IrFunction pgIrf = fePg.EmitFunction(pgIrName, synthPg, bodyM.GetBody(pgKey),
-                                                      !pdStatic, pdStatic, owner, c.TypeParams.Names, c.TypeParams.Count);
+                    !pdStatic, pdStatic, owner, c.TypeParams.Names, c.TypeParams.Count, null,
+                    this._propertyUnionSignature(owner, synthPg.Name));
                 IrGenFacts._fillParamMeta(pgIrf, synthPg, !pdStatic);   // add-param-metadata（reconcile 补齐）
                 pgIrf.Visibility = pdGetVis;   // add-accessor-visibility（synthPg.Mods 为空，须显式覆盖）
                 pgIrf.MethodFlags = pgIrf.MethodFlags | pdMethodFlags;   // fix-emit-zbc-virtual-dispatch
-                this._out.AddFunc(pgIrf);
+                this._addPropertyAccessor(pgIrf, owner, synthPg.Name);
             }
         } else if (pd.HasGet && pdExtern) {
             string nat2 = g._stubE._nativeIntrinsic(rawMem);
@@ -242,7 +243,7 @@ public sealed class IrGenMemberEmitter {
             ag.MinArg = 0;   // getter 逻辑参数 0（reconcile：ctor 默认=含 this 总数，需覆盖）
             ag.Visibility = pdGetVis;   // add-accessor-visibility
             ag.MethodFlags = ag.MethodFlags | pdMethodFlags;   // fix-emit-zbc-virtual-dispatch
-            this._out.AddFunc(ag);
+            this._addPropertyAccessor(ag, owner, "get_" + pd.Name);
             if (pd.HasSet) {
                 string setIrNm = this._irOwner(c) + ".set_" + pd.Name;
                 IrFunction sg = union == null
@@ -251,7 +252,7 @@ public sealed class IrGenMemberEmitter {
                 sg.MinArg = 1;   // setter 逻辑参数 1
                 sg.Visibility = pdSetVis;   // add-accessor-visibility（`private set` 等）
                 sg.MethodFlags = sg.MethodFlags | pdMethodFlags;   // fix-emit-zbc-virtual-dispatch
-                this._out.AddFunc(sg);
+                this._addPropertyAccessor(sg, owner, "set_" + pd.Name);
             }
         }
         // add-property-custom-setter：自定义 setter（HasSetBody）→ 真实 set_X（镜像上面计算 getter + 索引器 set_Item）。
@@ -271,13 +272,31 @@ public sealed class IrGenMemberEmitter {
                                                      setPsP, 1, true, pd.SetBody, new Expr[0], 0, false, pd.Span);
                 var fePs = new FunctionEmitter(model.Symbols, g);
                 IrFunction psIrf = fePs.EmitFunction(psIrName, synthPs, bodyM.GetBody(psKey),
-                                                      !pdStatic, pdStatic, owner, c.TypeParams.Names, c.TypeParams.Count);
+                    !pdStatic, pdStatic, owner, c.TypeParams.Names, c.TypeParams.Count, null,
+                    this._propertyUnionSignature(owner, synthPs.Name));
                 IrGenFacts._fillParamMeta(psIrf, synthPs, !pdStatic);   // add-param-metadata（reconcile 补齐）
                 psIrf.Visibility = pdSetVis;   // add-accessor-visibility（synthPs.Mods 为空，须显式覆盖）
                 psIrf.MethodFlags = psIrf.MethodFlags | pdMethodFlags;   // fix-emit-zbc-virtual-dispatch
-                this._out.AddFunc(psIrf);
+                this._addPropertyAccessor(psIrf, owner, synthPs.Name);
             }
         }
+    }
+
+    private Z42FuncType _propertyUnionSignature(Z42ClassType owner, string name) {
+        if (!this._model.Symbols.HasUnions() || owner.GenericParamCount != 0) { return null; }
+        var method = owner.Methods.Get(name) as MethodSymbol;
+        return method != null && PackedUnion.Contains(method.Signature) ? method.Signature : null;
+    }
+
+    private void _addPropertyAccessor(IrFunction accessor, Z42ClassType owner, string name) {
+        if (this._model.Symbols.HasUnions() && owner.GenericParamCount == 0) {
+            var method = owner.Methods.Get(name) as MethodSymbol;
+            if (method != null && (method.Visibility == "public" || method.Visibility == "protected")) {
+                accessor.Attrs = PackedUnion.AttachSignatureTypes(accessor.Attrs, method);
+                accessor.AttrCount = accessor.Attrs.Length;
+            }
+        }
+        this._out.AddFunc(accessor);
     }
 
     // 索引器 → get_Item / set_Item 编译函数（镜像 C# IndexerDecl lowering）。

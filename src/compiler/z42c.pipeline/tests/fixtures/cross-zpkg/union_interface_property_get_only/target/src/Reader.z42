@@ -1,0 +1,11 @@
+namespace Demo.UnionGetOnly;
+
+public union Packet { Empty, Entry(string, long) }
+
+public interface IReader {
+    Packet Item { get; }
+}
+
+public class Reader : IReader {
+    public Packet Item { get; } = Packet.Empty;
+}

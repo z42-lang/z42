@@ -664,12 +664,20 @@ public sealed partial class ClassDescBuilder {
                     buf.Add("get_" + ipd.Name, this._typeFieldName(ipd.Type, c.TypeParams), 0, pst);
                     signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, IrIfaceNullable.RetSlot, ipd.Type);
                     signatureAttrs = this._ifaceAsyncTypeSlot(signatureAttrs, buf.count - 1, IrAsync.RetSlot, ipd.Type);
+                    if (stI != null && stI.HasUnions() && itSym != null) {
+                        var getter = itSym.Methods.Get("get_" + ipd.Name) as MethodSymbol;
+                        signatureAttrs = PackedUnion.AttachInterfaceSignatureTypes(signatureAttrs, buf.count - 1, getter);
+                    }
                 }
                 if (ipd.HasSet) {
                     buf.Add("set_" + ipd.Name, "void", 1, pst); buf.AddPt(this._typeFieldName(ipd.Type, c.TypeParams));
                     // setter 的 value 参承载属性类型 ⇒ 标记落在**形参 0**（返回位是 void）。
                     signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, "0", ipd.Type);
                     signatureAttrs = this._ifaceAsyncTypeSlot(signatureAttrs, buf.count - 1, "0", ipd.Type);
+                    if (stI != null && stI.HasUnions() && itSym != null) {
+                        var setter = itSym.Methods.Get("set_" + ipd.Name) as MethodSymbol;
+                        signatureAttrs = PackedUnion.AttachInterfaceSignatureTypes(signatureAttrs, buf.count - 1, setter);
+                    }
                 }
             } else if (imem is IndexerDecl) {
                 IndexerDecl iid = imem as IndexerDecl;

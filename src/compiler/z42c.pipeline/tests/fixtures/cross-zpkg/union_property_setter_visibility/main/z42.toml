@@ -1,0 +1,8 @@
+[project]
+name = "demo.unionprop.external"
+version = "0.1.0"
+kind = "exe"
+pack = true
+
+[dependencies]
+"demo.unionprop.visibility" = "0.1.0"

@@ -79,7 +79,13 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
         return new BoundLitNull(new Z42UnknownType(), e.Span);   // NullLitExpr（dispatch 已保证是字面量之一）
     }
 
-    private BoundExpr _bindIdent(IdentExpr id, TypeEnv env) {
+    internal BoundExpr BindAssignmentTarget(Expr target, TypeEnv env) {
+        if (target is MemberExpr) { return this._tc._member._bindMember(target as MemberExpr, env, true); }
+        if (target is IdentExpr) { return this._bindIdent(target as IdentExpr, env, true); }
+        return this._bindExpr(target, env);
+    }
+
+    private BoundExpr _bindIdent(IdentExpr id, TypeEnv env, bool writing = false) {
             // PR6b：编译期宏 `name!()`（parser 译成 IdentExpr("$macro:*") 哨兵）只合法于参数默认值位——
             // 那两条路径（同包 OverloadBinder._adaptArgs / 跨包 _crossPkgDefault / 持久化 ClassDescBuilder）
             // 都在此之前截住。落到这里 = 出现在普通表达式位（方法体 / 字段初始化等）→ E0450。
@@ -95,11 +101,16 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
                 if (!this._tc._overload.CheckUnionField(field, env.Symbols, id.Span)) {
                     return new BoundError("unavailable union field layout", new Z42ErrorType(), id.Span);
                 }
+                if (!writing && field.GetterVis != "") {
+                    this._tc._access.CheckAccess(field.GetterVis, field.ContainingTypeName, env, env.Symbols, "property getter", field.Name, id.Span);
+                }
                 t = field.FieldType;
             }
             if (t == null) {
+                MemberExpr inherited = this._tc._member.ImportedUnionPropertyAccess(id, env);
+                if (inherited != null) { return this._tc._member._bindMember(inherited, env, writing); }
                 // add-static-properties：类内裸名静态字段 / 属性 / const ≡ `C.x`（先于类型名 / 自由函数：成员作用域更内层）。
-                BoundExpr bs = this._tc._member.BindBareStatic(id.Name, id.Span, env);
+                BoundExpr bs = this._tc._member.BindBareStatic(id.Name, id.Span, env, writing);
                 if (bs != null) { return bs; }
                 // feat/static-method-group：类内裸名静态方法组（`Func<int,int> f = Twice;`）——
                 // 同 BindBareStatic 的查找序（本类 → 基类链 → 外层），先于自由函数（成员作用域更内层）。

@@ -24,7 +24,7 @@ public sealed partial class MemberResolver {
             + " cannot be chosen — give the receiver an explicit type", sp);
     }
 
-    internal BoundExpr _bindMember(MemberExpr m, TypeEnv env) {
+    internal BoundExpr _bindMember(MemberExpr m, TypeEnv env, bool writing = false) {
         if (env.Symbols.HasUnions()) {
             BoundExpr unionValue = this._tryBindUnionCase(m, null, env);
             if (unionValue != null) { return unionValue; }
@@ -52,7 +52,7 @@ public sealed partial class MemberResolver {
                 // （E0601）/ 本包遮蔽（E0606）。此前只有「静态**调用**」那条被覆盖 ⇒ 实测
                 // `Cfg.N` 与 `Demo.Ns.Cfg.N` 都零诊断，而它们读到的是**哪个包**的那份 N 完全是撞出来的。
                 this._tc._chkStaticOwner(env.Symbols, sct, m.Span);
-                BoundExpr sm = this.BindStaticMember(sct, clsName, m.Name, m.Span, env);
+                BoundExpr sm = this.BindStaticMember(sct, clsName, m.Name, m.Span, env, writing);
                 // P5-b/P3：所有者是闭合泛型 ⇒ 记下解析后的实例化类型，发射端据此拼**按实例化**
                 // 的静态字段键（`Demo.GBox<int>.Count`）。解析不出实例化 → 保持 null ⇒ 回落擦除键。
                 if (sm != null && tid.TypeArgCount > 0 && (sm is BoundStaticGet)) {
@@ -80,7 +80,7 @@ public sealed partial class MemberResolver {
             string etk = env.LookupVar(tid.Name) == null ? env.Symbols.EnumKey(tid.Name) : null;   // enum 表键（FQN）
             if (etk != null) { return this._bindEnumMember(etk, tid.Name, m, env); }
         }
-        BoundExpr nsm = this._bindNestedStaticMember(m, env); if (nsm != null) { return nsm; }   // `Outer.Inner.X` / `Outer.Kind.B` / 外层体内 `Inner.X`
+        BoundExpr nsm = this._bindNestedStaticMember(m, env, writing); if (nsm != null) { return nsm; }
         BoundExpr target = this._tc._expr._bindExpr(m.Target, env);
         Z42Type tt = target.Type();
         if (MustDisposeCheck.IsMustDispose(env.Symbols, tt) && !(target is BoundIdent)) {
@@ -88,7 +88,7 @@ public sealed partial class MemberResolver {
                 "temporary value of `[MustDispose]` type `" + Z42Type.DiagName(tt)
                 + "` must be bound in a `using` statement before accessing `" + m.Name + "`", m.Span);
         }
-        return this._bindInstanceMember(m, target, tt, env);
+        return this._bindInstanceMember(m, target, tt, env, writing);
     }
 
     // `call` 把**已解析出的 MethodSymbol** 接进 `_applyMethodTypeArgs`
@@ -370,10 +370,10 @@ public sealed partial class MemberResolver {
     }
 
     [Suppress("style.fnLinesHard", "72 body lines；拆分见 code-organization.md")]
-    private BoundExpr _bindInstanceMember(MemberExpr m, BoundExpr target, Z42Type tt, TypeEnv env) {
+    private BoundExpr _bindInstanceMember(MemberExpr m, BoundExpr target, Z42Type tt, TypeEnv env, bool writing = false) {
         // unify-value-types Phase 1：排除内建 Z42ClassType，让 string.Length（下方特例）+ 其余基元成员
         // 走 prim-wrapper 路径，与翻转前 Z42PrimType 收者同款。用户 class/struct 仍走类成员访问。
-        if ((tt is Z42ClassType) && !tt.IsBuiltinType()) { return this._bindClassMemberAccess(m, target, tt as Z42ClassType, env); }
+        if ((tt is Z42ClassType) && !tt.IsBuiltinType()) { return this._bindClassMemberAccess(m, target, tt as Z42ClassType, env, writing); }
         // 接口收者属性访问：get_<Name>() 虚调用（接口 getter 已注册为 get_X 方法符号）；同走父接口闭包。
         if (tt is Z42InterfaceType) {
             Z42InterfaceType it = tt as Z42InterfaceType;
@@ -382,6 +382,9 @@ public sealed partial class MemberResolver {
             Z42InterfaceType gown = it;   // 代换基准 = 归属接口（同方法那条路，见其注释）
             if (ghit != null) { ig = ghit.Sym; gown = ghit.Owner; }
             if (ig != null && ig.Signature != null) {
+                if (!this._tc._overload.CheckUnionSignature(ig, env.Symbols, m.Span)) {
+                    return new BoundError("unavailable getter layout", new Z42ErrorType(), m.Span);
+                }
                 // self-return-type-substitution：属性 getter 同款（`interface IBox { Self Inner { get; } }`）；
                 // 接口型参也同款代换（`IBox<int>.Cur` 是 int 而非 T）。getter 无形参，不必补查实参。
                 Z42Type gRet = MemberResolver._substSelf(ig.Signature.Ret, it);
@@ -437,6 +440,9 @@ public sealed partial class MemberResolver {
             IfaceMethodHit cghit = this._tc._expr._constraintIfaceHit(env, tt.Name(), "get_" + m.Name);
             MethodSymbol cgs = cghit != null ? cghit.Sym : null;
             if (cgs != null && cgs.Signature != null) {
+                if (!this._tc._overload.CheckUnionSignature(cgs, env.Symbols, m.Span)) {
+                    return new BoundError("unavailable getter layout", new Z42ErrorType(), m.Span);
+                }
                 Z42FuncType cgsig = MemberResolver._substSelfSig(cgs.Signature, tt);
                 this._tc._access.CheckDeprecatedM(cgs, m.Name, m.Span);
                 BoundCall cgcall = BoundCall.Marked(new BoundCall("instance", true, target, tt.Name(), "get_" + m.Name,
@@ -492,6 +498,9 @@ public sealed partial class MemberResolver {
             if (itGetter != null && itGetter.Signature != null) {
                 this._tc._access.CheckAccess(itGetter.Visibility, itGetter.ContainingTypeName, env, env.Symbols, "property", m.Name, m.Span);
                 this._tc._access.CheckDeprecatedM(itGetter, m.Name, m.Span);
+                if (!this._tc._overload.CheckUnionSignature(itGetter, env.Symbols, m.Span)) {
+                    return new BoundError("unavailable getter layout", new Z42ErrorType(), m.Span);
+                }
                 BoundExpr tpg = this._instTypeParamGetter(target, itDef, itGetter, instT, m.Span);
                 if (tpg != null) { return tpg; }
                 Z42Type gret = MemberResolver._substGeneric(itGetter.Signature.Ret, instT);
@@ -541,10 +550,13 @@ public sealed partial class MemberResolver {
         return new BoundMember(target, m.Name, new Z42ErrorType(), m.Span);
     }
 
-    private BoundExpr _bindClassMemberAccess(MemberExpr m, BoundExpr target, Z42ClassType ct, TypeEnv env) {
+    private BoundExpr _bindClassMemberAccess(MemberExpr m, BoundExpr target, Z42ClassType ct, TypeEnv env, bool writing = false) {
             FieldSymbol fs = this._findField(env.Symbols, ct, m.Name);
             if (fs != null) {
                 this._tc._access.CheckAccess(fs.Visibility, fs.ContainingTypeName, env, env.Symbols, "field", m.Name, m.Span);   // enforce-access-control
+                if (!writing && fs.GetterVis != "" && MemberResolver.IsUnionPropertyType(fs.FieldType)) {
+                    this._tc._access.CheckAccess(fs.GetterVis, fs.ContainingTypeName, env, env.Symbols, "property getter", fs.Name, m.Span);
+                }
                 this._tc._access.CheckDeprecatedF(fs, m.Name, m.Span);   // add-deprecated-directive
                 if (fs.RequiredUnionType != null && !this._tc._overload.CheckUnionField(fs, env.Symbols, m.Span)) {
                     return new BoundError("unavailable union field layout", new Z42ErrorType(), m.Span);
@@ -556,6 +568,9 @@ public sealed partial class MemberResolver {
             if (getter != null && getter.Signature != null) {
                 this._tc._access.CheckAccess(getter.Visibility, getter.ContainingTypeName, env, env.Symbols, "property", m.Name, m.Span);   // enforce-access-control
                 this._tc._access.CheckDeprecatedM(getter, m.Name, m.Span);   // add-deprecated-directive
+                if (!this._tc._overload.CheckUnionSignature(getter, env.Symbols, m.Span)) {
+                    return new BoundError("unavailable getter layout", new Z42ErrorType(), m.Span);
+                }
                 return BoundCall.Marked(new BoundCall("instance", true, target, ct.Name(), "get_" + m.Name, new BoundExpr[0], 0, getter.Signature.Ret, m.Span), getter.Signature);
             }
             // 实例方法组（D-1b）：`obj.Method` 作值（非调用）→ BoundMethodGroup（emit 合成 thunk+MkClos）。

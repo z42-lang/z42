@@ -1,0 +1,8 @@
+[project]
+name = "demo.unionprop.getonly.app"
+version = "0.1.0"
+kind = "exe"
+pack = true
+
+[dependencies]
+"demo.unionprop.getonly" = "0.1.0"

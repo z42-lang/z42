@@ -144,6 +144,31 @@ void test_public_union_exports_branch_metadata_and_native_layout() {
 }
 
 [Test]
+void test_public_union_autoproperty_uses_inline_backing_and_signature_dependency() {
+    string source = "namespace Demo; public union U { End, Pair(long, long) } "
+        + "public class C { public U Current { get; set; } internal U Other { get; set; } }";
+    var result = IrDump.BuildModuleD(source, "property.z42", null, null);
+    Assert.Equal(0, result.ErrorCount);
+    IrClassDesc storage = result.Module.Classes[1];
+    IrClassDesc owner = result.Module.Classes[2];
+    Assert.Equal("Demo.C", owner.Name);
+    Assert.Equal("$union.Demo.U", owner.Fields[0].Type);
+    Assert.Equal(owner.Fields[0].Type, owner.Fields[1].Type);
+    Assert.Equal(storage.StructSize, owner.ObjFieldOffsets[1] - owner.ObjFieldOffsets[0]);
+    int accessors = 0;
+    for (int i = 0; i < result.Module.FuncCount; i = i + 1) {
+        IrFunction fn = result.Module.Functions[i];
+        if (fn.Name == "Demo.C.get_Current" || fn.Name == "Demo.C.set_Current") {
+            string[] dependencies = IrUnionSignature.FunctionTypes(fn.Attrs, fn.AttrCount);
+            Assert.True(dependencies != null);
+            Assert.Equal("Demo.U", dependencies[0]);
+            accessors = accessors + 1;
+        }
+    }
+    Assert.Equal(2, accessors);
+}
+
+[Test]
 void test_union_exports_require_metadata() {
     string prefix = "public union U { End, Bytes(int) } ";
     var structField = IrDump.BuildModuleD(prefix + "public struct S { public U Field; }", "field.z42", null, null);

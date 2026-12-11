@@ -1,0 +1,18 @@
+namespace Demo.UnionProperties;
+
+public sealed class Payload {
+    public int Code;
+    public Payload(int code) { this.Code = code; }
+}
+
+public union Packet { Empty, Number(long), Entry(Payload, string) }
+public union Compact { Empty, Number(int) }
+
+public interface IStock {
+    Packet Current { get; set; }
+    Packet[] History { get; set; }
+}
+
+public interface IStore : IStock {
+    Packet Snapshot { get; }
+}

@@ -1,0 +1,86 @@
+namespace Demo.UnionPropertyApp;
+
+using Demo.UnionProperties;
+using Demo.UnionPropertyStore;
+
+class Derived : Store {
+    private Packet _current;
+    public int Writes;
+    public override Packet Current {
+        get { return _current; }
+        set { _current = value; this.Writes = this.Writes + 1; }
+    }
+
+    public Packet Save(Packet value) {
+        Saved = value;
+        return Saved;
+    }
+}
+
+int Code(Packet packet) => packet switch {
+    Packet.Empty => -1,
+    Packet.Number(n) => (int)n,
+    Packet.Entry(p, label) => label == "entry" ? p.Code : -2,
+};
+
+bool Alive(WeakHandle weak) => WeakHandle.Upgrade(weak) != null;
+
+WeakHandle Populate(IStore store) {
+    var item = new Payload(53);
+    store.Current = Packet.Entry(item, "entry");
+    return WeakHandle.MakeWeak(item);
+}
+
+void VerifyCopy(IStore store) {
+    var copy = store.Current;
+    store.Current = default(Packet);
+    Assert.Equal(53, Code(copy));
+}
+
+void VerifyConstrained<T>(T store) where T : IStore {
+    store.Current = Packet.Number(23);
+    Assert.Equal(23, Code(store.Current));
+}
+
+void Main() {
+    var original = new Store();
+    Assert.True(original.Current is Packet.Empty);
+    original.Current = Packet.Number(11);
+    Assert.Equal(11, Code(original.Current));
+
+    var concrete = new Derived();
+    Store store = concrete;
+    IStore contract = concrete;
+    store.Current = Packet.Number(20);
+    Assert.Equal(1, concrete.Writes);
+    Assert.Equal(20, Code(store.Current));
+    Assert.Equal(20, Code(contract.Current));
+    Assert.Equal(18, Code(contract.Snapshot));
+
+    VerifyConstrained<Derived>(concrete);
+    Assert.Equal(2, concrete.Writes);
+    var weak = Populate(contract);
+    Assert.Equal(3, concrete.Writes);
+    GC.ForceCollect();
+    Assert.True(Alive(weak));
+    VerifyCopy(contract);
+    Assert.Equal(4, concrete.Writes);
+    Assert.True(contract.Current is Packet.Empty);
+    GC.ForceCollect();
+    Assert.True(!Alive(weak));
+
+    contract.History = new Packet[2];
+    store.History[0] = Packet.Number(21);
+    Assert.Equal(21, Code(contract.History[0]));
+    Assert.Equal(31, Code(concrete.Save(Packet.Number(31))));
+    store.Computed = Packet.Number(43);
+    Assert.Equal(43, Code(store.Computed));
+
+    Assert.Equal(12, Code(Store.Last));
+    Store.SetLast(Packet.Number(41));
+    Assert.Equal(41, Code(Store.Last));
+    Store.WriteOnly = Packet.Number(42);
+    Assert.Equal(42, Code(Store.ReadWriteOnly()));
+    Store.CompactState = Compact.Number(7);
+    Assert.True(Store.CompactState is Compact.Number(7));
+}

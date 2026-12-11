@@ -1,0 +1,5 @@
+namespace Demo.UnionPropertyExternal;
+
+using Demo.UnionPropertyVisibility;
+
+void Main() { Holder.Latest = Packet.Empty; }

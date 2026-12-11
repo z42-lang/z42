@@ -1,0 +1,5 @@
+namespace Demo.UnionPropertyMissing;
+
+using Demo.UnionPropertyFacade;
+
+void Main() { Facade.Latest = Facade.Latest; }

@@ -5,6 +5,24 @@ using Z42.Syntax;
 using Z42.Symbols;
 
 public sealed partial class MemberResolver {
+    internal static bool IsUnionPropertyType(Z42Type type) {
+        Z42Type value = type is Z42ArrayType ? (type as Z42ArrayType).Elem : type;
+        return UnionCaseSymbol.UnionOf(value) != null;
+    }
+
+    internal MemberExpr ImportedUnionPropertyAccess(IdentExpr id, TypeEnv env) {
+        if (!env.HasClass()) { return null; }
+        Z42Type receiver = env.LookupVar("this");
+        Z42ClassType owner = receiver is Z42InstantiatedType ? (receiver as Z42InstantiatedType).Def : receiver as Z42ClassType;
+        if (owner == null) { return null; }
+        MethodSymbol getter = this._tc._overload._findMethod(env.Symbols, owner, "get_" + id.Name);
+        if (getter == null || getter.IsStatic) { return null; }
+        if (getter.RequiredUnionTypes == null) {
+            MethodSymbol setter = this._tc._overload._findMethod(env.Symbols, owner, "set_" + id.Name);
+            if (setter == null || setter.RequiredUnionTypes == null) { return null; }
+        }
+        return new MemberExpr(new IdentExpr("this", id.Span), id.Name, id.Span);
+    }
     private BoundExpr _tryBindUnionCase(MemberExpr member, CallExpr call, TypeEnv env) {
         string path = MemberResolver._dottedPath(member.Target);
         if (path == "" || env.LookupVar(MemberResolver._rootIdent(member.Target)) != null) { return null; }
