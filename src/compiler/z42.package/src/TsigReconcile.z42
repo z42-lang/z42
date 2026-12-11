@@ -672,6 +672,7 @@ public static class TsigReconcile {
         ExportedMethodZ em = new ExportedMethodZ(mkey, f.RetType, TsigReconcile._visStr(f.Visibility),
                                   f.IsStatic, (f.MethodFlags & 1) != 0, (f.MethodFlags & 2) != 0,
                                   f.MinArg, ps, ps.Length);
+        em.UnionTypes = IrUnionSignature.FunctionTypes(f.Attrs, f.AttrCount);
         em.RefInfoKnown = TsigReconcile.RefInfoKnown(f);   // record-ref-in-signature
         em.ParamsFrom = TsigReconcile._pfInt(f.ParamsFrom);
         em.IsSealed = (f.MethodFlags & 4) != 0;   // impl-sealed-semantics-devirt：METHOD_FLAG_SEALED

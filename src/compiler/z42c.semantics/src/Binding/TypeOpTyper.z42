@@ -279,6 +279,7 @@ public sealed class TypeOpTyper {
                 chosen = cands[0]; chosenKey = candKeys[0]; chosenOwnerFq = candOwnerFq[0];
             }
 
+            this._tc._overload.CheckUnionSignature(chosen, env.Symbols, mx.Span);
             return new BoundMethodOf(mx.OwnerName, ownerCt, chosenOwnerFq, chosenKey, chosen, resultT, mx.Span);
     }
 

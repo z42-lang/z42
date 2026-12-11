@@ -201,6 +201,7 @@ public sealed partial class MemberResolver {
                 + "`; take its reference through the declaring class: `" + ms.ContainingTypeName + "." + name + "`", sp);
             return new BoundError("base static method group " + name, new Z42ErrorType(), sp);
         }
+        this._tc._overload.CheckUnionSignature(ms, env.Symbols, sp);
         return MemberResolver._staticMethodGroup(owner, name, ms, sp);
     }
 
@@ -263,6 +264,7 @@ public sealed partial class MemberResolver {
         if (nmatch == 1) {
             this._tc._access.CheckAccess(chosen.Visibility, chosen.ContainingTypeName, env, env.Symbols, "method", name, sp);
             this._tc._access.CheckDeprecatedM(chosen, name, sp);
+            this._tc._overload.CheckUnionSignature(chosen, env.Symbols, sp);
             return MemberResolver._staticMethodGroup(owner, name, chosen, sp);
         }
         if (nmatch == 0) {

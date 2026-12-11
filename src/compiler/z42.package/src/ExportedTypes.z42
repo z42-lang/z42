@@ -16,6 +16,7 @@ public sealed class ExportedParamZ {
 }
 
 public sealed class ExportedMethodZ {
+    public string[] UnionTypes;
     public string ImplFunctionName;   // Emitted function key for IMPL; null for declaration-only methods.
     public IrConstraintDesc[] TypeParamConstraints;
     public string           Name;

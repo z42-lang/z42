@@ -552,6 +552,7 @@ public sealed partial class MemberResolver {
             // bare / arity 重载 Name$arity）。静态-only 不 mangle 实例方法，此路径不变。
             MethodSymbol mg = this._tc._overload._findMethod(env.Symbols, ct, m.Name);
             if (mg != null && mg.Signature != null) {
+                this._tc._overload.CheckUnionSignature(mg, env.Symbols, m.Span);
                 this._tc._access.CheckAccess(mg.Visibility, mg.ContainingTypeName, env, env.Symbols, "method", m.Name, m.Span);   // enforce-access-control
                 this._tc._access.CheckDeprecatedM(mg, m.Name, m.Span);   // add-deprecated-directive
                 if (target != null && MustDisposeCheck.IsMustDispose(env.Symbols, target.Type())) {

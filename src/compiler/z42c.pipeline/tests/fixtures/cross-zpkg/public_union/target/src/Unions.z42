@@ -35,3 +35,26 @@ public Value[] Remember(Value value) {
     values[1] = value;
     return values;
 }
+
+public static class Results {
+    public static Wide Amount(long value) => Wide.Amount(value);
+    public static Small Increment(Small value) => Next(value);
+}
+
+public sealed class Reader {
+    private int _expected;
+
+    public Reader(int expected) { this._expected = expected; }
+
+    public Value Echo(Value value) => this._expected == 42 ? value : Value.Empty;
+    public Value[] History(Value[] values) => values;
+}
+
+public struct Sender {
+    public int Number;
+
+    public Sender(int number) { this.Number = number; }
+
+    public Value Send(string text) => this.Number == 17 ? Value.Text(text) : Value.Empty;
+    public Value Echo(Value value) => value;
+}
