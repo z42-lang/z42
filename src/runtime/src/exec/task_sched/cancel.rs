@@ -25,7 +25,7 @@ impl TaskRuntime {
         id
     }
 
-    /// Link an existing `child_id` under an additional `parent_id` (`Cancellation.Bind` DAG edge).
+    /// Link `child_id` under `parent_id`. Callers add each edge once.
     /// If `parent_id` is already canceled, immediately cascades cancellation to `child_id`.
     pub(crate) fn link_cancel_child(&self, parent_id: u64, child_id: u64) {
         if parent_id == 0 || child_id == 0 || parent_id == child_id {
@@ -35,13 +35,10 @@ impl TaskRuntime {
             .cancel_nodes
             .with_mut(parent_id, |parent| {
                 if parent.canceled {
-                    true
-                } else {
-                    if !parent.children.contains(&child_id) {
-                        parent.children.push(child_id);
-                    }
-                    false
+                    return true;
                 }
+                parent.children.push(child_id);
+                false
             })
             .unwrap_or(false);
         if parent_already_canceled {
