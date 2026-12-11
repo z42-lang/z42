@@ -1,0 +1,13 @@
+namespace Demo.UnionCtorsDerived;
+
+using Demo.UnionCtors;
+
+public class InheritedPacket : Packet {
+    public int Stamp = 17;
+}
+public class InheritedArrayPacket : ArrayPacket {
+    public int Stamp = 19;
+}
+public class CountPacket : ProtectedPacket {
+    public CountPacket(Mark mark) : base(mark) {}
+}
