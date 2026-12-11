@@ -1,10 +1,16 @@
 # 在 C 或 Rust 宿主中嵌入 z42
 
-让现有原生程序在进程内执行一个 z42 包。本章先构建同一个包，再分别从 C ABI 和 Rust 宿主 API 调用。C 示例使用 macOS 或 Linux 的 C 编译器和匹配 SDK 的 Runtime 包。Rust 示例需要 Rust 工具链和 z42 源码 checkout。
+让现有原生程序在进程内执行一个 z42 包。本章先构建应用包，再分别从 C 和 Rust 宿主调用。
 
 ## 构建供宿主调用的包
 
-进入 `examples/platforms/embedding`。应用入口写入标准输出，项目清单将它打成单文件包。
+使用与 SDK 同版本的 z42 源码仓库，进入 `examples/platforms/embedding/`。这里的 `z42.toml` 用 `kind = "exe"` 声明应用，用 `pack = true` 打出宿主可加载的单文件包。
+
+```toml
+{{#include ../../../../examples/platforms/embedding/z42.toml}}
+```
+
+应用入口放在 `src/Main.z42`，向标准输出写一行文字。
 
 ```z42
 // examples/platforms/embedding/src/Main.z42
@@ -15,9 +21,15 @@
 {{#include ../../../../examples/platforms/embedding/run.console}}
 ```
 
-宿主以逻辑文件名请求应用和依赖。两份示例把 `hello-host.zpkg` 绑定到刚构建的文件，把 `z42.core.zpkg` 绑定到 SDK 同版本的标准库。
+接下来的两个宿主都需要刚构建的 `dist/hello-host.zpkg`，以及同一 SDK 的标准库 `libs/z42.core.zpkg`。在示例目录的终端设置 SDK 路径。若 SDK 装在其他目录，把 `sdk` 设为实际路径。
+
+```sh
+sdk="${Z42_HOME:-$HOME/.z42}"
+```
 
 ## 从 C 调用
+
+在 macOS 或 Linux 上使用 C 编译器。头文件取自本仓库的 `src/runtime/include/`，运行库由安装好的 SDK 提供，位于 `$sdk/native/`。
 
 `Z42HostConfig` 带 ABI 版本、结构大小和解析回调。`z42_host_run_app` 读取包入口并运行，回调为 VM 提供文件字节。调用完毕后关闭宿主会话。
 
@@ -25,11 +37,11 @@
 {{#include ../../../../examples/platforms/embedding/host.c}}
 ```
 
-在示例目录下设置 `runtime` 为解压后的桌面 Runtime 包绝对路径，`sdk` 为构建应用所用 SDK 的绝对路径。Runtime 包的 `native/include/` 提供头文件，`native/` 提供动态库。
+在示例目录下编译并运行：
 
 ```sh
-cc -std=c11 -I "$runtime/native/include" host.c -L "$runtime/native" \
-  -Wl,-rpath,"$runtime/native" -lz42 -o embed-c
+cc -std=c11 -I ../../../src/runtime/include host.c -L "$sdk/native" \
+  -Wl,-rpath,"$sdk/native" -lz42 -o embed-c
 ./embed-c dist/hello-host.zpkg "$sdk/libs/z42.core.zpkg"
 ```
 
@@ -37,7 +49,13 @@ cc -std=c11 -I "$runtime/native/include" host.c -L "$runtime/native" \
 
 ## 从 Rust 调用
 
-Rust 示例的 Cargo 清单从源码 checkout 引入 `z42`，启用解释器。它用 `MapResolver` 提供同样两个文件，`Host` 离开作用域时关闭会话。
+准备 Rust 工具链。保留示例在仓库中的目录位置，`rust-host/Cargo.toml` 通过相对路径引用 `src/runtime` 并启用解释器。
+
+```toml
+{{#include ../../../../examples/platforms/embedding/rust-host/Cargo.toml}}
+```
+
+在 `rust-host/src/main.rs` 中用 `MapResolver` 提供应用包和核心库。
 
 ```rust
 {{#include ../../../../examples/platforms/embedding/rust-host/src/main.rs}}
@@ -50,6 +68,6 @@ cargo run --manifest-path rust-host/Cargo.toml -- \
   dist/hello-host.zpkg "$sdk/libs/z42.core.zpkg"
 ```
 
-Rust 源码与应用包须使用相同的字节码版本。如果 SDK 的格式校验失败，改用与源码 checkout 匹配的 SDK 重建包。
+看到 `Hello from the host!` 表示包入口已在 Rust 宿主内运行。若报错提示字节码版本不匹配，用与当前源码匹配的 SDK 重建应用包。
 
 实际应用还可以由 resolver 提供其他依赖和 `app.runtimeconfig.toml`，或将 VM 的输出接到宿主日志。[文件解析回调与输出重定向](https://z42-lang.github.io/z42/reference/embedding/c-abi.html)

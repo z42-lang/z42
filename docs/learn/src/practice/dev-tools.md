@@ -14,18 +14,20 @@ z42d install vscode
 
 使用其他编辑器时，可以照常从终端运行 `z42 build` 和 `z42 run`。安装选项见[工具链命令参考](https://z42-lang.github.io/z42/reference/toolchain/cli-z42c-z42b.html#z42d-install-target)。
 
-打开可信工作区后，试着删掉类末尾的右花括号，未保存时就能在「问题」面板看到错误。补上右花括号，提示随之消失。在工程内静态或实例方法的调用处按 F12，可跳到所选重载的定义。按 Shift+F12 可列出引用。
+用 VS Code 打开下节的 `examples/practice/dev-tools/debugging/` 文件夹，信任这个工作区。试着删掉 `src/Main.z42` 末尾的右花括号，未保存时就能在「问题」面板看到错误。补上右花括号，提示随之消失。在自己的工程里，选中工程内声明的静态或实例方法的调用，按 F12 跳到定义，按 Shift+F12 列出引用。
 
-在终端可以运行 `z42d query diagnostics src/Main.z42` 获取相同的 JSON 语法诊断。要检查一段尚未写入文件的代码，可以把文本传给 `z42d query diagnostics --stdin`。
+在工程根目录的终端运行 `z42d query diagnostics src/Main.z42`，可以查看 JSON 语法诊断。要检查一段尚未写入文件的代码，可以把文本传给 `z42d query diagnostics --stdin`。
 
 ## 在断点停下来
 
-使用带调试组件的桌面 SDK，并按上节安装 VS Code 扩展。用 VS Code 打开本章的 `examples/practice/dev-tools/debugging/` 目录。先在工程根目录构建并运行，确认程序会打印 `5`。
+使用带调试组件的桌面 SDK 和上节安装的 VS Code 扩展。用 VS Code 打开 `z42.toml` 所在目录，确认清单的 `[project].name` 是 `debug-demo`。入口在 `src/Main.z42`。
 
 ```z42
 // examples/practice/dev-tools/debugging/src/Main.z42
 {{#include ../../../../examples/practice/dev-tools/debugging/src/Main.z42}}
 ```
+
+从工作区根目录做一次默认构建并运行，确认程序会打印 `5`。
 
 ```console
 {{#include ../../../../examples/practice/dev-tools/debugging/run.console}}

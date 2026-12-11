@@ -9,8 +9,9 @@
 
 ## 测试住在 `tests/`
 
-下面这个库工程只有一个源文件，`tests/` 里放了三个测试文件。**一个文件就是一个测试目标**，
-目标名就是文件名去掉扩展名：
+进入 `examples/practice/testing/math/`。这里的 `z42.toml` 用 `kind = "lib"` 声明库工程。`z42 test` 会发现与 `src/` 同级的 `tests/` 里的测试文件。
+
+**一个测试文件就是一个测试目标**，目标名是文件名去掉扩展名：
 
 ```console
 {{#include ../../../../examples/practice/testing/math/run.console:files}}

@@ -11,7 +11,8 @@
 {{#include ../../../../examples/practice/workspaces/bootstrap/new.console}}
 ```
 
-配套示例里的 `libs/greeting/src/Greeting.z42` 公开一个方法供应用调用：
+接下来使用完整示例 `examples/practice/workspaces/greetings/`。它的 `libs/greeting/z42.toml` 沿用上面创建的库，
+工程名是 `greeting-core`。在 `libs/greeting/src/Greeting.z42` 里公开一个方法供应用调用：
 
 ```z42
 // examples/practice/workspaces/greetings/libs/greeting/src/Greeting.z42

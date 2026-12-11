@@ -5,8 +5,7 @@
 
 ## 跑一次
 
-进入配套工程 `examples/stdlib/cli/log-summary/`，运行下面两条命令。输入文件 `events.txt`
-已放在工程目录里。
+进入 `examples/stdlib/cli/log-summary/`，用工程自带的 `events.txt` 作为输入，运行下面两条命令。
 
 ```console
 {{#include ../../../../examples/stdlib/cli/log-summary/run.console:success}}
@@ -44,7 +43,14 @@
 
 ## 输出结果，报告失败
 
-计数逻辑放在本地库 `counter/`。应用的清单通过 `path = "counter"` 引用它，构建应用时也会构建这个库。
+应用的 `z42.toml` 用以下配置引用 `counter/` 中的计数库。依赖名与 `counter/z42.toml` 中的工程名一致。
+
+```toml
+[dependencies]
+log-summary-counter = { path = "counter" }
+```
+
+工具链会先构建该库，再构建应用。
 `CountByLevel` 接收一个流和级别，[逐行读取](streams.md#逐行统计)输入，遇到匹配的前缀就加一。
 
 ```z42

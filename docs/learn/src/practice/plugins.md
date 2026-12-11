@@ -18,7 +18,7 @@
 
 ## 三个工程，一张图
 
-示例目录里有一个插件工程和三个用它的工程。先看插件：
+从仓库根目录进入 `examples/practice/plugins/noemptycatch/`。目录里有一个插件工程和三个使用它的应用。先看插件：
 
 ```console
 {{#include ../../../../examples/practice/plugins/noemptycatch/run.console:layout}}
@@ -69,9 +69,7 @@
 诊断的形状和编译器自带的一样：文件、行列、规则 id、消息。默认级别是警告，所以产物照常生成、
 退出码 0。改了插件的源码，下一次构建 `app` 时它会被自动重编——不用手动拷任何东西。
 
-> `[plugins]` 与 `[dependencies]` 是两个世界：前者加载进**工具链进程**、只在构建期运行；
-> 后者链进**你的程序**。把一个插件写进 `[dependencies]`，或把一个普通库写进 `[plugins]`，
-> 都会被拒绝。
+> 本章引用的是插件工程目录，路径写在 `[plugins]`。已经独立分发的插件包用 `[dependencies]` 声明，工具链会在构建时加载它。[插件声明规则](https://z42-lang.github.io/z42/reference/toolchain/compile-time-extensions.html#plugins-段)
 
 ## 把警告升级成错误：`[lints]`
 
