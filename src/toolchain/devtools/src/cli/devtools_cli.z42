@@ -1,6 +1,6 @@
 // z42d CLI 路由 —— Std.Cli 嵌套 router（对照 builder_cli.z42 / launcher_cli.z42）。
 //
-// 已实现：doc / symbolicate / install / lsp / query diagnostics / definition / references。
+// 已实现：doc / symbolicate / install / serve / lsp / query diagnostics / definition / references。
 namespace Z42Devtools;
 
 using Std.IO;
@@ -83,6 +83,11 @@ SubcommandRouter _devtoolsRoot() {
     inst.AddOption("base-url", "", "release mirror containing release-index.json and its archives", "");
     root.Add("install", "download and install an editor extension (vscode)", inst);
 
+    ArgParser serve = new ArgParser("z42d serve", "preview a z42 browser export locally");
+    serve.AddPositional("directory", "browser export directory");
+    serve.AddOption("port", "", "loopback port (0 selects an available port)", "8080");
+    root.Add("serve", "preview a z42 browser export", serve);
+
     return root;
 }
 
@@ -105,6 +110,9 @@ int _dispatchDevtools(CommandResolution res) {
     if (top == "dbg") { return DebugCommand.Run(res.Result().GetFlag("dap")); }
     if (top == "install") {
         return EditorInstall.Run(res.Result().GetPositional(0), res.Result().GetOption("base-url"));
+    }
+    if (top == "serve") {
+        return WasmPreview.Run(res.Result().GetPositional(0), res.Result().GetOption("port"));
     }
     // scaffold：其余子命令尚未实现，统一报 planned。各工具实现期替换为真实处理。
     ConsoleError.WriteLine("z42d " + top + ": planned — not yet implemented "

@@ -6,8 +6,8 @@
 > export 与其它动词的分工 → [平台发布与导出](platform-export.md)。
 
 `z42 export <manifest> --rid <rid>` 从一份平台无关的工程描述生成对应平台的原生工程骨架，
-交给开发者在 Xcode / Android Studio / 浏览器里继续配置。生成器是**确定性模板渲染**：
-没有原生编译、没有平台工具链依赖，缺 SDK 也照样产出工程。
+交给开发者在 Xcode / Android Studio / 浏览器里继续配置。生成器负责确定性渲染。
+浏览器导出在渲染前准备同发行版的组件。离线可选择只生成工程骨架。
 **改生成模板、加平台配置键、查「导出的工程为什么缺 xcframework / 缺字节码」时读这页。**
 
 ## 谁拥有生成器
@@ -27,8 +27,8 @@
 ⚠️ **这三个包是 launcher 的编译期依赖**（`z42.toml` 的 `[dependencies]`），
 随 SDK 一起分发（`programs/launcher/z42.workload.*.zpkg`），**不是** `z42 workload install` 之后才被发现的。
 `workload install` 装的是**平台 SDK 载荷**（xcframework / `.so` / wasm 包），不是生成器代码。
-所以「没装 workload 也能 export 出工程」不是降级行为，是设计——工程骨架本身有独立价值
-（填 UI 代码、配签名），SDK 可以后补。
+工程骨架可以提前准备，例如填写 UI 或配置签名。iOS 和 Android 生成器使用已安装的组件。
+浏览器默认走完整导出路径，`--no-install` 保留离线生成骨架的用法。
 
 ## 配置解析
 
@@ -46,7 +46,7 @@
 输出目录：`--output`，缺省 `<工程目录>/<name>-{ios,android,wasm}`。
 
 平台 SDK 目录：`<SDK 根>/runtimes/<rid>/<ver>/`。`<ver>` 取 `--sdk-ver`，
-缺省 ios/android 用 `[project].version`、wasm 用 `nightly`。
+缺省 ios/android 用 `[project].version`，wasm 由 SDK 清单的发行标签解析。
 
 ## 生成的工程
 
@@ -107,9 +107,10 @@
   libs/*.zpkg + libs/files.json        ← 应用依赖，供浏览器端 resolver 按名解析
 ```
 
-先运行 `z42 build --release` 生成 packed 应用包。导出沿包内 `DEPS` 收集应用目录和平台 SDK 中的依赖。
-页面先通过 HTTP 预取这些文件，再用同步 `FileResolver` 按逻辑文件名交付给 VM。
-本地预览可以使用任意静态 HTTP 服务器。
+Launcher 检查浏览器运行时、核心库与 workload 的 resolver。缺件时复用 workload 的发行索引下载和归档校验，再检查安装结果。
+生成器沿应用包的 `DEPS` 收集私有依赖与平台标准库。网页通过 HTTP 预取这些文件，再用同步 `FileResolver` 按逻辑文件名交付给 VM。
+
+`z42d serve` 用 `z42.net` 在回环地址处理预览请求。启动时从导出目录和 `libs/files.json` 建立 URL 到文件的映射，响应时直接查询该映射。JavaScript 和 Wasm 分别使用 `text/javascript` 和 `application/wasm`。
 
 ## 设计取舍
 
@@ -127,6 +128,7 @@
 | iOS 工程渲染（pbxproj / AppDelegate.swift / Info.plist） | `src/toolchain/workload/ios/appbuilder/export.z42` |
 | Android 工程渲染（gradle / manifest / MainActivity） | `src/toolchain/workload/android/appbuilder/export.z42` |
 | WASM 页面渲染 + stdlib 铺设 | `src/toolchain/workload/wasm/appbuilder/export.z42` |
+| WASM 本地预览 | `src/toolchain/devtools/src/cli/wasm_preview.z42` |
 | 平台模板与原生绑定 | `src/toolchain/workload/<plat>/{template,platform}/` |
 
 ## 边界与限制

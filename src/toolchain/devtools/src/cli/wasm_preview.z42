@@ -1,0 +1,112 @@
+namespace Z42Devtools;
+
+using Std.Collections;
+using Std.IO;
+using Std.Json;
+using Std.Net.Http;
+
+public static class WasmPreview {
+    public static int Run(string directory, string portOption) {
+        int port = 0;
+        if (!Int32.TryParse(portOption, ref port) || port < 0 || port > 65535) {
+            ConsoleError.WriteLine("z42d serve: --port must be between 0 and 65535");
+            return 2;
+        }
+        try {
+            var assets = _loadAssets(directory);
+            using var server = new HttpServer();
+            server.Bind("127.0.0.1", port);
+            string authority = "127.0.0.1:" + server.LocalPort().ToString();
+            string localAlias = "localhost:" + server.LocalPort().ToString();
+            Console.WriteLine("Preview: http://" + authority + "/");
+            server.ServeWithPool(ctx => _respond(ctx, assets, authority, localAlias), 4, 16);
+            return 0;
+        } catch (Exception error) {
+            ConsoleError.WriteLine("z42d serve: " + error.Message);
+            return 1;
+        }
+    }
+
+    static Dictionary<string, string> _loadAssets(string root) {
+        if (!Directory.Exists(root)) { throw new Exception("directory not found: " + root); }
+        var assets = new Dictionary<string, string>();
+        string[] required = new string[]{
+            "index.html", "index.js", "z42_wasm.js", "z42_wasm_bg.wasm",
+            "stdlib-resolver.js", "app.zpkg", "libs/files.json"
+        };
+        foreach (var name in required) { _addAsset(assets, root, name); }
+        assets["/"] = assets["/index.html"];
+        if (File.Exists(Path.Join(root, "app.runtimeconfig.toml"))) {
+            _addAsset(assets, root, "app.runtimeconfig.toml");
+        }
+        var list = JsonValue.Parse(File.ReadAllText(assets["/libs/files.json"]));
+        if (!list.IsArray()) { throw new Exception("expected a package list in libs/files.json"); }
+        for (int i = 0; i < list.Count(); i++) {
+            var entry = list.At(i);
+            if (!entry.IsString() || !_isPackageName(entry.AsString())) {
+                throw new Exception("invalid package name in libs/files.json");
+            }
+            _addAsset(assets, root, "libs/" + entry.AsString());
+        }
+        if (!assets.ContainsKey("/libs/z42.core.zpkg")) {
+            throw new Exception("export is missing z42.core.zpkg; run z42 export --rid browser-wasm");
+        }
+        return assets;
+    }
+
+    static void _addAsset(Dictionary<string, string> assets, string root, string name) {
+        string file = Path.Join(root, name);
+        if (!File.Exists(file) || Directory.Exists(file)) {
+            throw new Exception("export is missing " + name + "; run z42 export --rid browser-wasm");
+        }
+        assets["/" + name] = file;
+    }
+
+    static bool _isPackageName(string name) {
+        if (!name.EndsWith(".zpkg") || name.StartsWith(".")) { return false; }
+        for (int i = 0; i < name.Length; i++) {
+            char c = name.CharAt(i);
+            bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+            if (!letter && (c < '0' || c > '9') && c != '.' && c != '-' && c != '_') { return false; }
+        }
+        return true;
+    }
+
+    static void _respond(HttpServerContext context, Dictionary<string, string> assets,
+                         string authority, string localAlias) {
+        string host = context.Request.Headers.Get("Host");
+        if (host != authority && host != localAlias) { context.SendStatus(400); return; }
+        string method = context.Request.Method;
+        if (method != "GET" && method != "HEAD") {
+            var errorHeaders = new HttpHeaders();
+            errorHeaders.Set("Allow", "GET, HEAD");
+            context.Send(new HttpResponse(405, "Method Not Allowed", errorHeaders, new byte[0]));
+            return;
+        }
+        string route = context.Request.Url;
+        int query = route.IndexOf("?");
+        if (query >= 0) { route = route.Substring(0, query); }
+        string file = assets[route];
+        if (file == null || !File.Exists(file)) {
+            context.SendStatus(404);
+            return;
+        }
+        var headers = new HttpHeaders();
+        headers.Set("Content-Type", _contentType(file));
+        headers.Set("Cache-Control", "no-store");
+        byte[] body = new byte[0];
+        if (method == "HEAD") { headers.Set("Content-Length", File.GetSize(file).ToString()); }
+        else { body = File.ReadAllBytes(file); }
+        context.Send(new HttpResponse(200, "OK", headers, body));
+    }
+
+    static string _contentType(string file) {
+        string ext = Path.GetExtension(file);
+        if (ext == "html") { return "text/html; charset=utf-8"; }
+        if (ext == "js") { return "text/javascript; charset=utf-8"; }
+        if (ext == "wasm") { return "application/wasm"; }
+        if (ext == "json") { return "application/json"; }
+        if (ext == "toml") { return "application/toml"; }
+        return "application/octet-stream";
+    }
+}

@@ -77,9 +77,8 @@ JUnit 落 `artifacts/reports/tests/wasm/junit.xml`。
 
 `pkg-web/`（浏览器）与 `pkg-nodejs/`（Node）是标准 wasm-bindgen npm 包，宿主 `import` 后加载
 `.zpkg` + `js/stdlib/`。JS / TS API 与错误码见 `src/toolchain/workload/wasm/README.md`。
-可跑的最小示例在 `src/toolchain/workload/wasm/platform/demo/`：浏览器 demo 需要一个会正确
-发送 `application/wasm` 与 `text/javascript` MIME 的静态服务器（`miniserve` 或
-`python3 -m http.server`），**必须走 HTTP**——`file://` 直接打开会因 CORS + 不能 fetch wasm 而失败。
+可跑的最小示例见[在浏览器中运行 z42](https://z42-lang.github.io/z42/learn/platforms/wasm.html)。
+导出后用 `z42d serve` 本地预览。工具链的浏览器验证由 `xtask test app wasm run` 运行。
 
 | 症状 | 原因 |
 |---|---|

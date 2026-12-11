@@ -9,7 +9,6 @@
 - [安装 z42](getting-started/install.md)
 - [Hello, World](getting-started/hello-world.md)
 - [工程与构建](getting-started/projects.md)
-- [开发环境](getting-started/tooling.md)
 - [阅读说明](getting-started/how-to-read.md)
 
 ---
@@ -56,6 +55,7 @@
 
 # 工程实践
 
+- [编辑、调试与 REPL](practice/dev-tools.md)
 - [文档注释与 `z42 doc`](practice/doc-comments.md)
 - [写测试](practice/testing.md)
 - [依赖与工作区](practice/workspaces.md)

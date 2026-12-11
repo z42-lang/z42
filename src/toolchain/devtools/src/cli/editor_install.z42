@@ -4,7 +4,6 @@ using Std.Archive;
 using Std.Compression;
 using Std.IO;
 using Std.Json;
-using Std.Toml;
 using Z42.Distribution;
 
 public static class EditorInstall {
@@ -21,7 +20,7 @@ public static class EditorInstall {
         }
         string dest = Path.Join(home, ".vscode/extensions/z42.z42-lang");
         try {
-            string tag = _releaseTag();
+            string tag = ReleaseDownload.SdkTag(SdkRoot());
             if (baseUrl.Length == 0) { baseUrl = "https://github.com/z42-lang/z42/releases/download/" + tag; }
             _installVsCode(_download(target, tag, baseUrl), dest);
         } catch (Exception error) {
@@ -31,20 +30,6 @@ public static class EditorInstall {
         Console.WriteLine("installed " + target + " -> " + dest);
         Console.WriteLine("restart VS Code to pick it up");
         return 0;
-    }
-
-    static string _releaseTag() {
-        string path = Path.Join(SdkRoot(), "manifest.toml");
-        if (!File.Exists(path)) { throw new Exception("SDK manifest missing at " + path); }
-        var package = TomlValue.Parse(File.ReadAllText(path)).Get("package");
-        if (!package.IsTable() || !package.ContainsKey("release-tag")) {
-            throw new Exception("SDK manifest does not declare package.release-tag");
-        }
-        string tag = package.Get("release-tag").AsString();
-        if (tag.Length == 0 || tag.Contains("/") || tag.Contains("\\") || tag.Contains("..")) {
-            throw new Exception("invalid SDK release tag");
-        }
-        return tag;
     }
 
     static byte[] _download(string target, string tag, string baseUrl) {

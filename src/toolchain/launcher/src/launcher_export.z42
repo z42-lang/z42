@@ -16,6 +16,7 @@ using Z42.Project;      // ManifestLocator / ManifestLoader / BuildLayout / Plat
 using Z42.Workload.Ios;       // IosExport.Generate — iOS export lives in the workload package
 using Z42.Workload.Android;   // AndroidExport.Generate — Android export lives in the workload package
 using Z42.Workload.Wasm;      // WasmExport.Generate — WASM export lives in the workload package
+using Z42.Distribution;
 
 // ── entry points ──────────────────────────────────────────────────────────────
 
@@ -101,25 +102,49 @@ void _cmdExportWasm(ParseResult r) {
     string projName = pm.Project.Name;
     WasmConfig wasm = pm.Platform.HasWasm ? pm.Platform.Wasm : null;
     string title = (wasm != null && wasm.HasTitle && wasm.Title.Length > 0) ? wasm.Title : projName;
-    string sdkVer = r.GetOption("sdk-ver");
-    if (sdkVer.Length == 0) { sdkVer = "nightly"; }
     string outputDir = r.GetOption("output");
     if (outputDir.Length == 0) { outputDir = _expDefaultOutputDir(tomlPath, projName, "-wasm"); }
 
     string zpkg = _expEnsureZpkg(tomlPath, pm, r.GetFlag("no-build"));
     if (zpkg.Length == 0) { return; }
-    string sdkDir = _platformSdkDir("browser-wasm", sdkVer);
-    string workloadDir = Path.Join(_workloadsDir(sdkVer), "wasm");
-    Console.WriteLine("z42 export wasm → " + outputDir);
     try {
-        WasmExport.Generate(outputDir, title, r.GetOption("entry"), zpkg, sdkDir, workloadDir);
+        string entryOverride = r.GetOption("entry");
+        var app = WasmExport.ReadApp(zpkg, entryOverride);
+        bool noInstall = r.GetFlag("no-install");
+        string sdkVer = _wasmSdkVersion(r.GetOption("sdk-ver"), noInstall);
+        string sdkDir = _platformSdkDir("browser-wasm", sdkVer);
+        string workloadDir = Path.Join(_workloadsDir(sdkVer), "wasm");
+        bool ready = WasmExport.HasSdk(sdkDir, workloadDir);
+        if (!ready && !noInstall) {
+            _workloadInstallNetwork("wasm", sdkVer, r.GetOption("base-url"));
+            ready = WasmExport.HasSdk(sdkDir, workloadDir);
+            if (!ready) { throw new Exception("installed browser components are incomplete for " + sdkVer); }
+        }
+        Console.WriteLine("z42 export wasm → " + outputDir);
+        WasmExport.Generate(outputDir, title, entryOverride, zpkg, app, sdkDir, workloadDir);
+        if (ready) { Console.WriteLine("✅ WASM project ready. Preview the output directory with z42d serve."); }
+        else { Console.WriteLine("WASM project skeleton ready."); }
     } catch (Exception e) {
         ConsoleError.WriteLine("z42 export wasm: " + e.Message);
         Environment.Exit(1); return;
     }
-    Console.WriteLine("✅ WASM project ready.");
-    Console.WriteLine("   Serve with:  python3 -m http.server 8080 --directory " + outputDir);
-    Console.WriteLine("   Then open:   http://localhost:8080/");
+}
+
+string _wasmSdkVersion(string version, bool noInstall) {
+    if (version.Length > 0) {
+        if (version.Contains("/") || version.Contains("\\") || version.Contains(":") || version.Contains("..")
+            || version == ".") { throw new Exception("invalid --sdk-ver"); }
+        return version;
+    }
+    string tag;
+    try { tag = ReleaseDownload.SdkTag(_home()); }
+    catch (Exception error) {
+        if (noInstall) { return "nightly"; }
+        throw new Exception(error.Message + "; specify --sdk-ver or use --no-install for an offline skeleton");
+    }
+    if (tag == "nightly") { return tag; }
+    if (tag.StartsWith("v") && tag.Length > 1) { return tag.Substring(1); }
+    throw new Exception("unrecognized SDK release tag " + tag + "; specify --sdk-ver");
 }
 
 // rid → platform category (desktop / ios / android / wasm); "" if unknown.
@@ -209,6 +234,10 @@ void _cmdExport(ParseResult r) {
         Environment.Exit(2); return;
     }
     string cat = _ridCategory(rid);
+    if (cat != "wasm" && (r.GetFlag("no-install") || r.GetOption("base-url").Length > 0)) {
+        ConsoleError.WriteLine("z42 export: --no-install and --base-url require browser-wasm");
+        Environment.Exit(2); return;
+    }
     if (cat == "ios")     { _cmdExportIos(r);     return; }
     if (cat == "android") { _cmdExportAndroid(r); return; }
     if (cat == "wasm")    { _cmdExportWasm(r);    return; }

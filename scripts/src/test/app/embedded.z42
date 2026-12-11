@@ -33,7 +33,7 @@ string _buildWasmTesthost(string root, string filter, int shardK, int shardN, st
     if (ac != 0) { ConsoleError.WriteLine("error: z42b build/stage wasm deployable failed"); return ""; }
 
     Console.WriteLine("  wasm test-host → " + outDir);
-    Console.WriteLine("  serve that dir (e.g. `python3 -m http.server`) and open index.html;");
+    Console.WriteLine("  run in the browser with: xtask test app wasm run");
     Console.WriteLine("  Playwright/CI reads window.__report (the JSON report) once window.__done.");
     return outDir;
 }

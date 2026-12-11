@@ -10,6 +10,7 @@
 | `query definition`、`query references` | 按文件与光标查询同一工程中静态与实例方法的定义和引用，按接收者类型和重载区分调用点 |
 | `lsp` | 同步打开的文档，推送语法诊断，响应标准定义与引用请求 |
 | `dbg --dap` | 启动桌面 SDK 的本地源码调试会话 |
+| `serve <directory>` | 在本地浏览器中预览导出的 z42 网页 |
 | `doc` | 按名字查符号：签名、doc 注释、`file:line`（`z42 doc` 转发到这里；引擎在 `z42.doc`）|
 | `symbolicate` | 离线还原剥离档崩溃栈（`at <fn> +0x<off>` + `.zsym` → `file:line:col`）|
 | `install` | 下载当前 SDK 发行版的编辑器扩展并安装（`z42d install vscode`） |
@@ -87,6 +88,7 @@ xtask check vscode-syntax    # 编辑器 grammar 一致性
 | `src/cli/doc_cmd.z42` | `z42d doc`：命令行 → `DocQueryOptions`，定索引根与缓存路径，打印 `DocQuery.Run` 的结果 |
 | `src/cli/symbolicate.z42` | **离线符号化引擎**：读崩溃栈 + `.zsym`（多目录递归）→ `SidecarReader` 建 frame-name→行表 索引 → `+0x<off>` 解包(block<<16\|instr) → `file:line:col` |
 | `src/cli/editor_install.z42` | `z42d install <target>`：从当前 SDK 的发布索引下载安装扩展 |
+| `src/cli/wasm_preview.z42` | `z42d serve`：读取导出清单，经本地 HTTP 提供页面与程序包 |
 | `z42.toml` | 包清单（exe / pack / apphost；依赖 z42.package / z42.project，path 依赖 z42.doc）|
 
 ## 依赖关系
