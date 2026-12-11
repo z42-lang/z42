@@ -489,7 +489,7 @@ public sealed class EmitContext {
             // 只在**可限定**类上构造目标名（按类型对象的声明 ns；泛型经 _classShortName 的 $N 条件 mangle）。
             if (!this._devirtQualifiable(ct)) { return ""; }
             if (ct.Methods.ContainsKey(methodKey)) {
-                if (this.Symbols.FirstUnionDeclaration != null && ct.NeedsConcreteUnionBody()) { return ""; }
+                if (this.Symbols.HasUnions() && ct.NeedsConcreteUnionBody()) { return ""; }
                 MethodSymbol ms = ct.Methods.Get(methodKey) as MethodSymbol;
                 if (ms == null) { return ""; }
                 // abstract 无 body 不可直呼（sealed 具体类应已 override，防御性）。

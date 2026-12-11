@@ -23,7 +23,7 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
     // ── IBoundStmtVisitor<Unit, Unit>（方法序 = 接口声明序）──
     public Unit VisitVarDecl(BoundVarDeclStmt v, Unit d) {
         Z42Type type = this._fe._ctx.ConcreteUnionType(v.VarType);
-        if (this._fe._ctx.Symbols.FirstUnionDeclaration != null
+        if (this._fe._ctx.Symbols.HasUnions()
             && !PackedUnion.CheckInstance(type, this._fe._gen.Diags, v.Span)) { return d; }
         UnionStorageLayout unionLayout = UnionStorageLayout.WideFor(type);
         if (unionLayout != null) {

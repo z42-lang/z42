@@ -104,7 +104,7 @@ public sealed partial class MemberResolver {
                                             Expr[] rawArgs, TypeEnv env, Span sp, CallExpr call) {
         var target = mem.Target as IdentExpr;
         Z42InstantiatedType instance = null;
-        if (target != null && target.TypeArgCount > 0 && env.Symbols.FirstUnionDeclaration != null) {
+        if (target != null && target.TypeArgCount > 0 && env.Symbols.HasUnions()) {
             instance = env.ResolveType(new NamedType(target.Name, target.TypeArgs, target.TypeArgCount, target.Span))
                 as Z42InstantiatedType;
             if (instance != null) { ct = instance.Def; }

@@ -1,0 +1,1 @@
+E0510: switch on union is not exhaustive: missing State.Failed

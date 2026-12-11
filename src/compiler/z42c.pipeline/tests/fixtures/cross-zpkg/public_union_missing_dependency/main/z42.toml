@@ -1,0 +1,8 @@
+[project]
+name = "demo.unionfacadeapp"
+version = "0.1.0"
+kind = "exe"
+pack = true
+
+[dependencies]
+"demo.unionfacade" = "0.1.0"

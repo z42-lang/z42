@@ -170,7 +170,7 @@ public sealed class DeclBinder {
         string ctKey = c.Name;
         if (c.TypeParams.Count > 0) { string mk = c.Name + "$" + c.TypeParams.Count.ToString(); if (symbols.HasClass(mk)) { ctKey = mk; } }
         Z42ClassType ct = symbols.GetClass(ctKey);
-        bool trackUnionBody = symbols.FirstUnionDeclaration != null && c.TypeParams.Count > 0
+        bool trackUnionBody = symbols.HasUnions() && c.TypeParams.Count > 0
             && !ct.IsPartial && ct.Visibility != "public" && ct.Visibility != "protected";
         this._checkDuplicateStaticOverloads(c, ct);
         this._checkExposure(symbols, c, ct);   // complete-class-access-control ②：不一致可访问性（E0441）
@@ -380,7 +380,7 @@ public sealed class DeclBinder {
             // add-generic-methods：自由函数无类形参 → 全部型参为**方法级**（ClassTypeParamCount=0），
             // 使 typeof(T)/new T()/default(T) 走 frame.method_type_args 通道（否则默认全类级 → 占位名）。
             env.ClassTypeParamCount = 0;
-            MethodSymbol method = symbols.FirstUnionDeclaration != null && md.TypeParams.Count > 0
+            MethodSymbol method = symbols.HasUnions() && md.TypeParams.Count > 0
                 ? symbols.GetFuncIn(this._tc._currentNs, md.RegKey) : null;
             this._tc.StartUnionBody(method != null && method.CanSpecializeUnionFunction());
             if (this._tc.TrackOpenUnionBody && UnionCaseSymbol.HasOpenSignature(method.Signature)) {
@@ -395,7 +395,7 @@ public sealed class DeclBinder {
     }
 
     private static bool _tracksStaticUnionMethod(SymbolTable symbols, Z42ClassType owner, MethodSymbol method) {
-        return symbols.FirstUnionDeclaration != null && owner.GenericParamCount == 0
+        return symbols.HasUnions() && owner.GenericParamCount == 0
             && !owner.IsPartial && owner.Name().IndexOf('+') < 0 && method.IsStatic && method.TypeParamCount > 0
             && (method.Visibility == "internal" || method.Visibility == "private");
     }
@@ -660,7 +660,7 @@ public sealed class DeclBinder {
                 if (targetCls != null) {
                     Expr[] rawArgs = md.HasCtorInit ? md.BaseArgs : new Expr[0];
                     Z42InstantiatedType instance = null;
-                    if (symbols.FirstUnionDeclaration != null && targetCls != curCls) {
+                    if (symbols.HasUnions() && targetCls != curCls) {
                         instance = curCls.BoundBaseInstance;
                     }
                     BoundCtorArgs ca = this._tc._expr.BindCtorArgs(targetCls, rawArgs, argc, env, md.Span, instance);

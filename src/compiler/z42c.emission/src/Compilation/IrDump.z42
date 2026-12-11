@@ -190,7 +190,7 @@ public static class IrDump {
         // infer-var-field-types：SymbolCollect 后、TSIG Export 前——从初始化器推断 static var
         // 字段类型、回写 fs.FieldType（消除「var」降级态，使导出 + 跨包消费得真实类型）。
         VarFieldInfer.Run(cus, count, symbols);
-        CuCompile.CheckUnionEmission(symbols, coll.Diags);
+        if (count > 0) { CuCompile.CheckUnionEmission(symbols, coll.Diags, cus[0].Span); }
         StrMap partialMerged = CuCompile._buildMergedPartial(cus, count, symbols);   // add-partial-types：partial 类型名 → 合并 ClassDecl
         // F4+F12：符号收集后的独立全 CU 扫融成一趟——
         // localClasses（G18 本地类集）/ pkgClassMap（跨文件基类 map）/ allFuncs（全包自由函数聚合）

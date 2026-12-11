@@ -146,7 +146,7 @@ public static class Conversion {
         // A: error / unknown 吸收
         if ((from is Z42ErrorType) || (from is Z42UnknownType)) { return new ConvResult(ConvKind.Absorb); }
         if ((to is Z42ErrorType) || (to is Z42UnknownType)) { return new ConvResult(ConvKind.Absorb); }
-        if (symbols != null && symbols.FirstUnionDeclaration != null
+        if (symbols != null && symbols.HasUnions()
             && (UnionCaseSymbol.UnionOf(from) != null || UnionCaseSymbol.UnionOf(to) != null)) {
             if (from != null && to != null && from.IsAssignableTo(to)) { return new ConvResult(ConvKind.Identity); }
             return new ConvResult(ConvKind.None);

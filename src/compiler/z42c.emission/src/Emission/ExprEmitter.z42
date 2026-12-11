@@ -52,7 +52,7 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
     // 合成 __static_init__ 走 EmitStaticInit 丢弃行表，不受此影响（镜像 C#）。
     public TypedReg Emit(BoundExpr e) {
         this._ctx.TrackLine(e.Span);
-        if (this._ctx.Symbols.FirstUnionDeclaration != null) {
+        if (this._ctx.Symbols.HasUnions()) {
             Z42Type type = e.Type();
             if (this._ctx.UnionTypeArgs != null && this._canProjectUnion(e)) {
                 type = this._ctx.ConcreteUnionType(type);
@@ -131,7 +131,7 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
         // add-target-typed-funcref-resolution：发 **RegKey**（非-primary 重载=mangle 键）；LoadFn 与 free-call
         // 走同一 func_index（QualOf(ns, RegKey)）⇒ 选中的具体重载运行期可解析。primary 时 RegKey==FuncName、字节不变。
         string name = SymbolTable.QualOf(fr.FuncNs, fr.RegKey);
-        if (!fr.FuncImported && this._ctx.Symbols.FirstUnionDeclaration != null && this._ctx.Gen.RequiresUnionSpecialization(name)) {
+        if (!fr.FuncImported && this._ctx.Symbols.HasUnions() && this._ctx.Gen.RequiresUnionSpecialization(name)) {
             this._ctx.Gen.Diags.Error(DiagnosticCodes.UnsupportedSyntax, "this union function needs concrete type arguments", fr.Span);
             this._ctx.Emit(new ConstNullInstr(frdst));
             return frdst;
@@ -161,7 +161,7 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
         ConstValue cfv = this._constFieldVal(sg.ClassName, sg.FieldName);
         if (cfv != null) { return this._emitConstVal(cfv, this._ctx.ToIrType(sg.Type())); }
         TypedReg dst = this._access._emitStaticGetRaw(sg);
-        if (this._ctx.Symbols.FirstUnionDeclaration != null && UnionCaseSymbol.UnionOf(sg.Type()) != null) { return dst; }
+        if (this._ctx.Symbols.HasUnions() && UnionCaseSymbol.UnionOf(sg.Type()) != null) { return dst; }
         // add-static-struct-bytecization (PR-2 S)：static struct 字段存的是**装箱盒**
         // （StaticSet 时 __box_struct 全局化，进程存活 + 引用身份）。**整读**（`var q = Holder.P`）
         // 发 AsCast 拆回当前帧 arena StructRef（值语义拷贝）。**叶子访问**（`Holder.P.X`）不走这里——

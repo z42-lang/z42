@@ -23,12 +23,32 @@ public sealed class IrGenTypeEmitter {
     internal void EmitUnion(UnionDecl decl) {
         string name = this._g._q(decl.Name);
         var owner = this._model.Symbols.ClassesByFqn.Get(name) as Z42ClassType;
-        UnionStorageLayout layout = owner == null ? null : owner.UnionStorage;
+        if (owner == null) { return; }
+        if (owner.Visibility == "public" && owner.GenericParamCount == 0) { this._emitPublicUnion(owner, decl); }
+        UnionStorageLayout layout = owner.UnionStorage;
         if (layout == null || !layout.SupportsInlineStorage()) { return; }
         IrClassDesc storage = layout.ReferenceCount > 0 || layout.Size <= 8
             ? this._opaqueUnionDesc(name, layout) : this._g._classDescB._instLayoutDesc(name);
         if (storage == null) { return; }
         this._addUnionDesc(name, layout, storage);
+    }
+
+    private void _emitPublicUnion(Z42ClassType owner, UnionDecl decl) {
+        var branches = new IrUnionCaseSignature[owner.UnionCases.Length];
+        foreach (var branch in owner.UnionCases) {
+            Z42FuncType signature = branch.Signature;
+            string[] types = new string[signature.ParamCount];
+            for (int i = 0; i < types.Length; i = i + 1) {
+                types[i] = SigTypeNames.OfResolved(signature.ParamTypes[i]);
+            }
+            branches[branch.Tag] = new IrUnionCaseSignature(branch.Name, signature.ParamNames, types);
+        }
+        var nominal = new IrClassDesc(owner.Fqn(), false, "", new IrFieldDesc[0], 0);
+        nominal.Flags = 6;
+        nominal.Visibility = DeclFacts.classVisCode(decl.ModFlags, false);
+        nominal.Attrs = new IrAttrRef[] { IrUnionSignature.Encode(branches) };
+        nominal.AttrCount = nominal.Attrs.Length;
+        this._out.AddClass(nominal);
     }
 
     internal void EmitUnionInstance(string name, Z42Type type) {
@@ -69,7 +89,7 @@ public sealed class IrGenTypeEmitter {
         string ownerKey = c.Name;
         if (c.TypeParams.Count > 0) { string om = c.Name + "$" + c.TypeParams.Count.ToString(); if (model.Symbols.HasClass(om)) { ownerKey = om; } }
         Z42ClassType owner = model.Symbols.GetClass(ownerKey) as Z42ClassType;
-        bool hasUnion = model.Symbols.FirstUnionDeclaration != null;
+        bool hasUnion = model.Symbols.HasUnions();
         if (hasUnion && owner != null && owner.BoundBaseInstance != null && owner.BoundBaseInstance.Def.NeedsConcreteUnionBody()) {
             g.Layouts.PrepareUnionHost(owner.BoundBaseInstance);
             if (IfaceSlotKeys.IsClosed(owner.BoundBaseInstance)) { g.NoteInstName(LayoutKey.Of(owner.BoundBaseInstance)); }
@@ -147,7 +167,7 @@ public sealed class IrGenTypeEmitter {
         ClassDecl c = dd as ClassDecl;
         // 定义类取自布局表（实例化名的基名是全名）：按实例化点所在 CU 的作用域查短名会撞另一个 ns 的同名类。
         Z42ClassType owner = g.Layouts != null ? g.Layouts.OwnerOf(instName) : null;
-        if (g._symbols.FirstUnionDeclaration != null && PackedUnion.HasDependentFields(owner)
+        if (g._symbols.HasUnions() && PackedUnion.HasDependentFields(owner)
             && !PackedUnion.CheckDependentHost(owner, g.Layouts.PreparedUnionHost(instName), g.Diags, c.Span)) { return; }
         string ownerKey = owner != null ? SymbolTable.ClassKeyOf(owner) : c.Name;
         string saved = g.SpecInstName; string savedOwner = g.SpecOwnerName;
@@ -155,7 +175,7 @@ public sealed class IrGenTypeEmitter {
         SemanticModel savedBM = g.SpecBodyModel;
         StrMap savedTA = g.SpecTypeArgs;
         g.SpecInstName = instName; g.SpecOwnerName = owner != null ? LayoutKey.OfClass(owner) : c.Name;
-        g.SpecUnionHost = model.Symbols.FirstUnionDeclaration != null && owner != null && owner.NeedsConcreteUnionBody()
+        g.SpecUnionHost = model.Symbols.HasUnions() && owner != null && owner.NeedsConcreteUnionBody()
             ? g.Layouts.PreparedUnionHost(instName) : null;
         g.SpecBodyModel = bodyModel;   // S1-f：成员体从**声明所属 CU** 的 model 取
         // complete-generic-class-identity P4：特化通道也要铺**类级**型参代换表。

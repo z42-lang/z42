@@ -78,6 +78,7 @@ public static partial class ImportedSymbolLoader {
                     baseName = ImportedSymbolLoader._fqTrimTypeArgs(baseSpelling);
                 }
                 Z42ClassType nct = new Z42ClassType(cl.Name, hasBase, baseName);
+                if (cl.UnionCases != null) { r.HasUnions = true; }
                 // feat/multicast-base-class（跨包段）：开放泛型基重建 BaseRef（TypeExpr 形态）——
                 // #1923 的 _substBaseHop 在跨包消费时按它代换基类成员签名（本地类由 StubCollector
                 // 从 AST 回填，导入类只有这里）。旧包或非泛型基没有拼写时，BaseRef 保持 null。
@@ -247,6 +248,7 @@ public static partial class ImportedSymbolLoader {
                 ImportedSymbolLoader._fillParamMeta(sig, fz.Params, fz.ParamCount, fz.RefInfoKnown, fz.RetIsNullable);
                 ImportedSymbolLoader._fillAsyncMeta(sig, fz.Params, fz.ParamCount, fz.IsAsync, fz.IsPassthroughAsync, fz.RetIsAsyncDelegate);
                 MethodSymbol fsym = new MethodSymbol(fzBase, "public", sig, false, "", false, null);
+                fsym.RequiredUnionTypes = fz.UnionTypes;
                 fsym.RegKey = fz.Name;
                 fsym.IsDeprecated = fz.IsDeprecated; fsym.DeprecationMsg = fz.DeprecationMsg;
                 fsym.TypeParamCount = fz.TypeParamCount;

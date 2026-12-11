@@ -67,6 +67,7 @@ public static class TsigReconcile {
                 if (rest.IndexOf('.') < 0 && !TsigReconcile._hasNativeAttr(f) && rest.IndexOf("__lambda") < 0 && rest.IndexOf("__local_") < 0) {
                     ExportedParamZ[] ps = TsigReconcile._params(f, false);
                     ExportedFuncZ ef = new ExportedFuncZ(rest, f.RetType, f.MinArg, ps, ps.Length);
+                    ef.UnionTypes = IrUnionSignature.FunctionTypes(f.Attrs, f.AttrCount);
                     ef.RefInfoKnown = TsigReconcile.RefInfoKnown(f);   // record-ref-in-signature
                     ef.ParamsFrom = TsigReconcile._pfInt(f.ParamsFrom);
                     // imported-generic-func-type-param-fidelity：自由函数的型参名/个数（镜像
@@ -296,6 +297,9 @@ public static class TsigReconcile {
                                   cd.TypeParams == null ? new string[0] : cd.TypeParams, cd.TypeParamCount);
         TsigReconcile._reconClassTail(cd, ecz, isStruct);   // Interfaces / BaseFqn / flags / 约束搬运
         ecz.ConstructedInterfaces = TsigReconcile._constructedInterfaces(cd);
+        if (isStruct && cd.AttrCount > 0) {
+            ecz.UnionCases = IrUnionSignature.Decode(cd.Attrs, cd.AttrCount);
+        }
         return ecz;
     }
 

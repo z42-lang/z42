@@ -213,7 +213,7 @@ public sealed class IrGen {
         if (this.Layouts != null && this.Layouts.InstDiffersFromDef(instName)) { return true; }
         if (this.Layouts == null) { return false; }
         Z42ClassType owner = this.Layouts.OwnerOf(instName);
-        return (this._symbols.FirstUnionDeclaration != null
+        return (this._symbols.HasUnions()
                 && ((owner != null && owner.NeedsConcreteUnionBody()) || PackedUnion.HasDependentFields(owner, true)))
             || IrGen.DefHasStaticState(owner);
     }
@@ -326,7 +326,7 @@ public sealed class IrGen {
                         && !this.SynthCctorClasses.ContainsKey(ownerKey)
                         && model.HasStaticInitFor(ownerKey)) {
                         var owner = this._symbols.GetClass(ownerKey);
-                        if (this._symbols.FirstUnionDeclaration == null || owner == null || !owner.NeedsConcreteUnionBody()) {
+                        if (!this._symbols.HasUnions() || owner == null || !owner.NeedsConcreteUnionBody()) {
                             this.SynthCctorClasses.Put(ownerKey, "1");
                             var sfe = new FunctionEmitter(this._symbols, this);
                             sink.AddFunc(sfe.EmitStaticInit(this._q(ownerKey) + "." + IrStaticCtor.MethodKey, model, ownerKey));
@@ -378,7 +378,7 @@ public sealed class IrGen {
                 if (!specDone.ContainsKey(pend[pi])) {
                     specDone.Put(pend[pi], "1"); SpecializationGuard.Note(this, pend[pi]);
                     // A closed base can own union accessors that require their own specialized bodies.
-                    if (this._symbols.FirstUnionDeclaration != null) { this._noteUnionBaseInstance(pend[pi]); }
+                    if (this._symbols.HasUnions()) { this._noteUnionBaseInstance(pend[pi]); }
                     // 身份与布局解耦：**描述符**对所有实例化都投送（见下方 InstLayouts 循环），
                     // 但**成员特化**只对「需要自己一份体」的做 —— 判据与派发侧共用
                     // `InstNeedsOwnBody`（布局不同 或 定义有静态状态），见其注释。

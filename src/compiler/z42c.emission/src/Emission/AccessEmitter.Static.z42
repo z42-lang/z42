@@ -17,7 +17,7 @@ public sealed partial class AccessEmitter {
             return this._ee._qualifyInstName(g.SpecInstName) + "." + member;
         }
         if (st.OwnerCt != null) {
-            if (st.OwnerCt.GenericParamCount > 0 && this._ctx.Symbols.FirstUnionDeclaration != null
+            if (st.OwnerCt.GenericParamCount > 0 && this._ctx.Symbols.HasUnions()
                 && (st.OwnerCt.NeedsConcreteUnionBody()
                     || (PackedUnion.Contains(st.Type()) && !this._isCurrentStaticUnionOwner(st)))) {
                 this._ctx.Gen.Diags.Error(DiagnosticCodes.UnsupportedSyntax,

@@ -116,6 +116,7 @@ public sealed partial class ExprTyper : IExprVisitor<BoundExpr, TypeEnv> {
                         return new BoundError("overloaded funcref " + id.Name, new Z42ErrorType(), id.Span);
                     }
                     MethodSymbol mfs = env.Symbols.GetFuncIn(mfns, id.Name);
+                    this._tc._overload.CheckUnionSignature(mfs, env.Symbols, id.Span);
                     return new BoundFuncRef(id.Name, mfns, !mfs.HasDecl, mfs.Signature, mfs.RegKey, id.Span);
                 }
                 // `<error>` = 解析器错误恢复的占位（ExprParser：表达式位的坏 token，已报 E0201）——不是用户写的名字，
