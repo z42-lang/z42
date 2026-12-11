@@ -292,7 +292,7 @@ impl TaskRuntime {
     pub(crate) fn bind_cancel_enter(&self, ctx: &VmContext, source_node_id: u64) -> (u64, u64) {
         let prev_node = self.current_cancel_node(ctx);
         let bound_node = self.new_cancel_node(prev_node);
-        if source_node_id != 0 {
+        if source_node_id != prev_node {
             self.link_cancel_child(source_node_id, bound_node);
         }
         let tid = ctx.exec().current_task_id();
@@ -316,7 +316,7 @@ impl TaskRuntime {
         bound_node: u64,
     ) {
         self.unlink_cancel_node(prev_node, bound_node);
-        if source_node_id != 0 {
+        if source_node_id != prev_node {
             self.unlink_cancel_node(source_node_id, bound_node);
         }
         let tid = ctx.exec().current_task_id();
