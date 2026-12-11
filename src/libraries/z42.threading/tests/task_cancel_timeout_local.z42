@@ -192,6 +192,34 @@ async void test_register_runs_callbacks_lifo_and_immediately_when_already_cancel
 }
 
 [Test]
+async void test_token_from_completed_task_observes_its_scope_cancellation() {
+    CancellationToken token;
+    {
+        using var scope = Task.Supervise();
+        var child = scope.Spawn(async () => { return Cancellation.CurrentToken; });
+        token = await child;
+        Assert.False(token.IsCanceled);
+        scope.Cancel();
+    }
+    Assert.True(token.IsCanceled);
+    using var binding = Cancellation.Bind(token);
+    Assert.True(Cancellation.IsRequested);
+}
+
+[Test]
+void test_exported_token_observes_cancellation_after_its_binding_exits() {
+    var source = new CancellationSource();
+    CancellationToken token;
+    {
+        using var binding = Cancellation.Bind(source);
+        token = Cancellation.CurrentToken;
+        source.Cancel();
+    }
+    Assert.True(token.IsCanceled);
+    Assert.False(Cancellation.IsRequested);
+}
+
+[Test]
 async void test_task_local_survives_await_and_is_copy_on_write_for_children() {
     Locals.Name.Value = "parent";
     Assert.Equal("parent", await ReadName());

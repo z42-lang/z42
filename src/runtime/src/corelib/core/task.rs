@@ -382,6 +382,14 @@ pub(crate) mod typed {
 
     #[builtin(name = "__cancel_current_node")]
     pub(crate) fn cancel_current_node(ctx: &VmContext) -> i64 {
+        let rt = &ctx.core().exec().task_runtime;
+        let node_id = rt.current_cancel_node(ctx);
+        rt.export_cancel_token(node_id);
+        node_id as i64
+    }
+
+    #[builtin(name = "__cancel_local_node")]
+    pub(crate) fn cancel_local_node(ctx: &VmContext) -> i64 {
         ctx.core().exec().task_runtime.current_cancel_node(ctx) as i64
     }
 

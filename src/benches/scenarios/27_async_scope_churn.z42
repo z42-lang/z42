@@ -1,0 +1,24 @@
+// tier: full
+// Exercises cancellation-node retirement across repeated task and scope exits.
+// Expected output: 200000.
+namespace Bench.AsyncScopeChurn;
+
+using Std.IO;
+using Std.Threading;
+
+async int Unit() { return 1; }
+
+async int Run() {
+    int completed = 0;
+    for (int batch = 0; batch < 200; batch++) {
+        using var scope = Task.Scope();
+        for (int i = 0; i < 1000; i++) {
+            completed += await scope.Spawn(Unit);
+        }
+    }
+    return completed;
+}
+
+void Main() {
+    Console.WriteLine(Task.BlockOn(async () => { return await Run(); }));
+}

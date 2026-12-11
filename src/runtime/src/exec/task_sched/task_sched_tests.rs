@@ -133,3 +133,45 @@ fn cancel_node_dag_cascades_downward_and_fires_callbacks_lifo_without_affecting_
     assert!(rt.is_cancel_node_canceled(child_a));
     assert!(rt.is_cancel_node_canceled(child_b));
 }
+
+#[test]
+fn releasing_finished_tasks_and_scopes_reclaims_their_cancel_nodes() {
+    let rt = TaskRuntime::new();
+    for _ in 0..4 {
+        let scope = rt.new_cancel_node(0);
+        let tasks: Vec<_> = (0..1024).map(|_| rt.new_cancel_node(scope)).collect();
+        for task in tasks {
+            rt.release_cancel_owner(task);
+        }
+        assert_eq!(rt.cancel_nodes.with(scope, |node| node.children.len()), Some(0));
+        rt.release_cancel_owner(scope);
+        assert!(rt.cancel_nodes.collect_ids(|_| true).is_empty());
+    }
+}
+
+#[test]
+fn a_retired_branch_delivers_its_remaining_callback_before_reclamation() {
+    let rt = TaskRuntime::new();
+    let parent = rt.new_cancel_node(0);
+    let child = rt.new_cancel_node(parent);
+    assert!(rt.register_cancel_callback(child, 11));
+
+    rt.release_cancel_owner(child);
+    rt.release_cancel_owner(parent);
+
+    assert_eq!(rt.cancel_node_cascade(parent), vec![11]);
+    assert_eq!(rt.pop_fired_callback(), 11);
+    assert!(rt.cancel_nodes.collect_ids(|_| true).is_empty());
+}
+
+#[test]
+fn a_retired_node_keeps_its_wait_slot_binding_until_the_wait_exits() {
+    let rt = TaskRuntime::new();
+    let node = rt.new_cancel_node(0);
+    assert!(rt.bind_wait_slot_to_cancel(node, 22));
+    rt.release_cancel_owner(node);
+    assert_eq!(rt.cancel_nodes.with(node, |node| node.bound_wait_slots.len()), Some(1));
+
+    rt.unbind_wait_slot_from_cancel(node, 22);
+    assert!(rt.cancel_nodes.collect_ids(|_| true).is_empty());
+}
