@@ -16,6 +16,24 @@ public static class IrUnionSignature {
     private static string _sentinel = "$UnionCases";
     private static string _functionTypes = "$UnionSignatureTypes";
     private static string _interfaceTypes = "$UnionSignatureTypes:";
+    private static string _storagePrefix = "$union.";
+    public static string ReadonlyFieldMark = "$UnionReadonlyField";
+
+    public static string StorageName(string name) { return _storagePrefix + name; }
+    public static bool IsStorageName(string name) {
+        return name.Length > _storagePrefix.Length && name.CharAt(0) == '$' && name.StartsWith(_storagePrefix);
+    }
+
+    public static string ValueNameOfStorage(string name) {
+        return IrUnionSignature.IsStorageName(name) ? name.Substring(_storagePrefix.Length) : "";
+    }
+
+    public static bool IsReadonlyField(IrAttrRef[] attrs, int count) {
+        for (int i = 0; i < count; i = i + 1) {
+            if (attrs[i].TypeName == ReadonlyFieldMark) { return true; }
+        }
+        return false;
+    }
 
     public static IrAttrRef[] AttachFunctionTypes(IrAttrRef[] attrs, string[] names) {
         return IrUnionSignature._attachTypes(attrs, _functionTypes, names);

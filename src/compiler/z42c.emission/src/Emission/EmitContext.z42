@@ -681,7 +681,7 @@ public sealed class EmitContext {
     }
 
     public void Emit(IrInstr ins) {
-        if (ins is StructAllocInstr && PackedUnion.IsStorageName((ins as StructAllocInstr).TypeName)) {
+        if (ins is StructAllocInstr && IrUnionSignature.IsStorageName((ins as StructAllocInstr).TypeName)) {
             this.ReserveValueSlot(ins as StructAllocInstr);
             return;
         }

@@ -19,6 +19,9 @@ public sealed partial class MemberResolver {
         if (sfs != null && sfs.IsStatic) {
             this._tc._access.CheckAccess(sfs.Visibility, sfs.ContainingTypeName, env, env.Symbols, sfs.IsProp ? "property" : "field", name, sp);   // enforce-access-control
             this._tc._access.CheckDeprecatedF(sfs, name, sp);   // add-deprecated-directive
+            if (sfs.RequiredUnionType != null && !this._tc._overload.CheckUnionField(sfs, env.Symbols, sp)) {
+                return new BoundError("unavailable union field layout", new Z42ErrorType(), sp);
+            }
             BoundStaticGet sg = new BoundStaticGet(clsName, name, sfs.FieldType, sp);
             sg.OwnerCt = sct;
             if (sfs.IsProp) {

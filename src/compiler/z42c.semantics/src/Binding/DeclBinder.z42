@@ -34,7 +34,10 @@ public sealed class DeclBinder {
         int k = 0;
         while (k < fnames.Length) {
             FieldSymbol fs = ct.Fields.Get(fnames[k]) as FieldSymbol;
-            if (!fs.IsStatic) { env.Define(fnames[k], map == null ? fs.FieldType : TypeSubst.Apply(fs.FieldType, map)); }
+            if (!fs.IsStatic) {
+                if (fs.RequiredUnionType != null) { env.DefineImportedUnionField(fs); }
+                else { env.Define(fnames[k], map == null ? fs.FieldType : TypeSubst.Apply(fs.FieldType, map)); }
+            }
             k = k + 1;
         }
     }

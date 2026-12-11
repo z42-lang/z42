@@ -235,6 +235,7 @@ public sealed partial class InheritanceResolver {
         if (ft.Name() == bfs.FieldType.Name()) { return bfs; }
         FieldSymbol ns = new FieldSymbol(bfs.Name, bfs.Visibility, ft, bfs.IsStatic, bfs.ContainingTypeName);
         ns.StorageType = bfs.StorageType;
+        ns.RequiredUnionType = bfs.RequiredUnionType;
         ns.IsReadonly = bfs.IsReadonly;
         ns.IsConst = bfs.IsConst; ns.ConstVal = bfs.ConstVal;
         ns.IsDeprecated = bfs.IsDeprecated; ns.DeprecationMsg = bfs.DeprecationMsg;

@@ -1,0 +1,1 @@
+E0511: field `Current` requires the layout of union `Demo.PublicFieldLayout.Value`

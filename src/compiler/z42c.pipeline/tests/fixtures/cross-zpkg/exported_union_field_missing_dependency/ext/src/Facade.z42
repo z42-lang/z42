@@ -1,0 +1,7 @@
+namespace Demo.PublicFieldFacade;
+
+using Demo.PublicFieldLayout;
+
+public class Facade {
+    protected Value Current;
+}

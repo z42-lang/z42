@@ -1,0 +1,1 @@
+E0415: cannot assign to readonly field `Current`

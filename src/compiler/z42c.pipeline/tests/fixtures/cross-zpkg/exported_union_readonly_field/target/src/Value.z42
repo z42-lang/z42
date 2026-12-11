@@ -1,0 +1,7 @@
+namespace Demo.ReadonlyUnionField;
+
+public union Value { Empty, Item(string, long) }
+
+public class Holder {
+    public readonly Value Current = Value.Item("value", 17);
+}

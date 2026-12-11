@@ -60,7 +60,7 @@ public sealed class IrGenTypeEmitter {
     }
 
     private void _addUnionDesc(string name, UnionStorageLayout layout, IrClassDesc storage) {
-        storage.Name = PackedUnion.StorageName(name);
+        storage.Name = IrUnionSignature.StorageName(name);
         storage.Visibility = 1;
         storage.Flags2 = storage.Flags2 | 4;
         storage.UnionLayout = new UnionLayoutEmitter().Build(name, layout);

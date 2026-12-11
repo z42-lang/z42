@@ -1,0 +1,2 @@
+namespace Demo.PublicFieldLayout;
+public union Value { Empty, Item(string, long) }

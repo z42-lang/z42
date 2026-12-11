@@ -1,0 +1,83 @@
+namespace Demo.PublicFieldApp;
+
+using Demo.PublicFieldHolders;
+using Demo.PublicFieldValues;
+
+class Derived : Holder {
+    public string Label = "derived";
+
+    public void Save() { Saved = this.Value; }
+    public Packet Take() => Saved;
+    public void Clear() { this.Saved = Packet.Empty; }
+
+    public int ShadowReadonlyField() {
+        int Initial = 3;
+        Initial = Initial + 1;
+        return Initial;
+    }
+}
+
+bool Alive(WeakHandle weak) => WeakHandle.Upgrade(weak) != null;
+
+WeakHandle Populate(Holder holder) {
+    var item = new Payload(41);
+    holder.Value = Packet.Item(item, "item");
+    return WeakHandle.MakeWeak(item);
+}
+
+int Code(Packet packet) => packet switch {
+    Packet.Item(payload, text) => text == "item" ? payload.Code : -2,
+    Packet.Count(n) => (int)n,
+    Packet.Empty => -1,
+};
+
+void CheckCopy(Derived holder) {
+    var snapshot = holder.Take();
+    holder.Clear();
+    Assert.Equal(41, Code(snapshot));
+    holder.Value = snapshot;
+    holder.Save();
+    holder.Value = Packet.Empty;
+}
+
+void Main() {
+    var local = new LocalSlot();
+    Assert.True(local.Value is Packet.Empty);
+    local.Value = Packet.Count(17);
+    Assert.Equal(17, Code(local.Value));
+
+    var holder = new Derived();
+    Assert.True(holder.Value is Packet.Empty);
+    Assert.True(holder.History == null);
+    Assert.Equal(19, Code(holder.Initial));
+    Assert.Equal(4, holder.ShadowReadonlyField());
+    Assert.Equal(29, Code(Holder.Last));
+
+    var weak = Populate(holder);
+    holder.Save();
+    holder.Value = Packet.Empty;
+    GC.ForceCollect();
+    Assert.True(Alive(weak));
+    CheckCopy(holder);
+    holder.Clear();
+    GC.ForceCollect();
+    Assert.True(!Alive(weak));
+
+    holder.Compact = Demo.PublicFieldCompact.Packet.Count(31);
+    Holder.Short = holder.Compact;
+    int compact = Holder.Short switch {
+        Demo.PublicFieldCompact.Packet.Count(n) => n,
+        _ => -1,
+    };
+    Assert.Equal(31, compact);
+    Assert.Equal(23, holder.Marker);
+    Assert.Equal("derived", holder.Label);
+
+    Holder.Last = Packet.Count(47);
+    Assert.Equal(47, Code(Holder.Last));
+    Holder.Buffer = new Packet[2];
+    holder.History = Holder.Buffer;
+    holder.History[0] = Holder.Last;
+    Assert.Equal(47, Code(Holder.Buffer[0]));
+    Assert.True(Holder.Buffer[1] is Packet.Empty);
+}
