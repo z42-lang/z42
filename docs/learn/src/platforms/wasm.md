@@ -29,6 +29,6 @@ z42d serve web
 {{#include ../../../../examples/platforms/wasm/run.console:output}}
 ```
 
-按 `Ctrl+C` 停止预览。改完源码后，重新导出并刷新网页。发布时上传整个 `web/` 目录，保留其中的相对路径。
+按 `Ctrl+C` 停止预览。改完源码后，重新导出、启动预览，再刷新网页。发布时上传整个 `web/` 目录，保留其中的相对路径。
 
 下一章将程序导出为 [iOS 与 Android 工程](mobile.md)。
