@@ -31,10 +31,10 @@ struct TaskQuantumGuard<'a> {
 }
 
 impl<'a> TaskQuantumGuard<'a> {
-    fn enter(ctx: &'a VmContext, task_id: u64) -> Self {
+    fn enter(ctx: &'a VmContext, task_id: u64, cancel_shielded: bool) -> Self {
         let prev_task = ctx.exec().set_current_task_id(task_id);
         let prev_shield = ctx.exec().is_cancel_shielded();
-        ctx.exec().exit_cancel_shield(false);
+        ctx.exec().exit_cancel_shield(cancel_shielded);
         Self {
             ctx,
             prev_task,
@@ -284,7 +284,14 @@ impl TaskRuntime {
             return Ok(());
         };
 
-        let _guard = TaskQuantumGuard::enter(ctx, task_id);
+        let cancel_shielded = matches!(
+            &entry,
+            TaskEntry::Continuation {
+                cancel_shielded: true,
+                ..
+            }
+        );
+        let _guard = TaskQuantumGuard::enter(ctx, task_id, cancel_shielded);
 
         let step_result: ContinuationStep = match entry {
             TaskEntry::None | TaskEntry::Promise => return Ok(()),
@@ -341,6 +348,7 @@ impl TaskRuntime {
             TaskEntry::Continuation {
                 cont_root,
                 wait_slot_id,
+                ..
             } => {
                 let cont_val = ctx.heap().read_root(cont_root);
                 let Some(Value::Object(head)) = cont_val else {
@@ -368,6 +376,7 @@ impl TaskRuntime {
                     rec.entry = TaskEntry::Continuation {
                         cont_root,
                         wait_slot_id: slot_id,
+                        cancel_shielded: ctx.exec().is_cancel_shielded(),
                     };
                 });
                 if slot_id == 0 {

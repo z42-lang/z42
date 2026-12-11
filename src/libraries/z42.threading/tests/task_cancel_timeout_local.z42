@@ -113,6 +113,72 @@ async void test_shield_defers_cancellation_until_exit() {
 }
 
 [Test]
+async void test_spawned_task_retains_nested_shields_across_suspension() {
+    using var scope = Task.Supervise();
+    var entered = new TaskPromise<int>();
+    var resume = new TaskPromise<int>();
+    bool[] finishedShielded = new bool[1];
+
+    Task child = scope.Spawn(async () => {
+        {
+            using var shield = Cancellation.Shield();
+            {
+                using var inner = Cancellation.Shield();
+                entered.TrySetResult(1);
+                await resume.Task;
+                Cancellation.ThrowIfRequested();
+            }
+            await Task.Yield();
+            Cancellation.ThrowIfRequested();
+            finishedShielded[0] = true;
+        }
+        Cancellation.ThrowIfRequested();
+    });
+
+    await entered.Task;
+    child.Cancel();
+    resume.TrySetResult(1);
+    await Task.WhenAllSettled(child);
+    Assert.True(finishedShielded[0]);
+    Assert.True(child.IsCanceled);
+}
+
+[Test]
+async void test_detached_task_ignores_carrier_cancellation_binding() {
+    var source = new CancellationSource();
+    using var binding = Cancellation.Bind(source);
+    source.Cancel();
+    {
+        using var shield = Cancellation.Shield();
+        await Task.Detach(async () => {
+            await Task.Yield();
+            Assert.False(Cancellation.IsRequested);
+            var taskSource = new CancellationSource();
+            {
+                using var taskBinding = Cancellation.Bind(taskSource);
+                taskSource.Cancel();
+                Assert.True(Cancellation.IsRequested);
+            }
+            Assert.False(Cancellation.IsRequested);
+        });
+    }
+    Assert.True(Cancellation.IsRequested);
+}
+
+[Test]
+async void test_detached_task_ignores_carrier_deadline() {
+    using var deadline = Task.Timeout(0);
+    {
+        using var shield = Cancellation.Shield();
+        await Task.Detach(async () => {
+            await Task.Yield();
+            Assert.False(Cancellation.IsRequested);
+        });
+    }
+    Assert.True(Cancellation.IsRequested);
+}
+
+[Test]
 async void test_register_runs_callbacks_lifo_and_immediately_when_already_canceled() {
     var src = new CancellationSource();
     string[] order = new string[] { "" };

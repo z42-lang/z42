@@ -192,26 +192,19 @@ impl TaskRuntime {
     // ── Ambient / Current Task Context ───────────────────────────────────────
 
     pub(crate) fn current_cancel_node(&self, ctx: &VmContext) -> u64 {
-        let amb = ctx.exec().ambient_cancel_node();
-        if amb != 0 {
-            return amb;
-        }
         let tid = ctx.exec().current_task_id();
         if tid != 0 {
             return self.tasks.with(tid, |r| r.active_cancel_node_id).unwrap_or(0);
         }
-        0
+        ctx.exec().ambient_cancel_node()
     }
 
     pub(crate) fn current_deadline_ns(&self, ctx: &VmContext) -> i64 {
-        let amb = ctx.exec().ambient_deadline_ns();
         let tid = ctx.exec().current_task_id();
-        let tdl = if tid != 0 {
-            self.tasks.with(tid, |r| r.deadline_ns).unwrap_or(0)
-        } else {
-            0
-        };
-        min_nonzero_deadline(amb, tdl)
+        if tid != 0 {
+            return self.tasks.with(tid, |r| r.deadline_ns).unwrap_or(0);
+        }
+        ctx.exec().ambient_deadline_ns()
     }
 
     pub(crate) fn is_current_canceled(&self, ctx: &VmContext) -> bool {
@@ -303,7 +296,7 @@ impl TaskRuntime {
             self.link_cancel_child(source_node_id, bound_node);
         }
         let tid = ctx.exec().current_task_id();
-        if tid != 0 && ctx.exec().ambient_cancel_node() == 0 {
+        if tid != 0 {
             let updated = self.tasks.with_mut(tid, |r| {
                 r.active_cancel_node_id = bound_node;
             });
@@ -327,7 +320,7 @@ impl TaskRuntime {
             self.unlink_cancel_node(source_node_id, bound_node);
         }
         let tid = ctx.exec().current_task_id();
-        if tid != 0 && ctx.exec().ambient_cancel_node() == 0 {
+        if tid != 0 {
             let updated = self.tasks.with_mut(tid, |r| {
                 r.active_cancel_node_id = prev_node;
             });
