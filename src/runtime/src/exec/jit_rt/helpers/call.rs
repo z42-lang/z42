@@ -254,22 +254,28 @@ pub(crate) unsafe extern "C" fn jit_builtin(
     let frame_ref = &mut *frame;
     let arg_regs  = std::slice::from_raw_parts(args_ptr, argc);
     let vm = vm_ctx_ref(ctx);
+    let raw_name = std::str::from_utf8(std::slice::from_raw_parts(name_ptr, name_len)).unwrap_or("<invalid>");
     #[cfg(feature = "interp")]
-    if vm.exec().has_async_cont() {
-        let raw_name = std::str::from_utf8(std::slice::from_raw_parts(name_ptr, name_len)).unwrap_or("");
-        if raw_name == "__async_suspend" {
-            return match crate::exec::async_cont::capture_jit_frame(vm, frame_ref, dst, arg_regs) {
-                Ok(()) => crate::exec::jit_rt::runtime::invoke::JIT_STATUS_SUSPEND,
-                Err(e) => { set_exception(vm, Value::Str(e.to_string().into())); 1 }
-            };
-        }
+    if vm.exec().has_async_cont() && raw_name == "__async_suspend" {
+        return match crate::exec::async_cont::capture_jit_frame(vm, frame_ref, dst, arg_regs) {
+            Ok(()) => crate::exec::jit_rt::runtime::invoke::JIT_STATUS_SUSPEND,
+            Err(e) => { set_exception(vm, Value::Str(e.to_string().into())); 1 }
+        };
     }
-    let name = if builtin_id != crate::object::tokens::UNRESOLVED { "" } else {
-        std::str::from_utf8(std::slice::from_raw_parts(name_ptr, name_len)).unwrap_or("<invalid>")
-    };
+    let name = if builtin_id != crate::object::tokens::UNRESOLVED { "" } else { raw_name };
     match crate::exec::builtins::invoke_builtin(vm, builtin_id, name, None, &frame_ref.regs, arg_regs) {
-        Ok(Some(v)) => { frame_ref.regs[dst as usize] = v; 0 }
-        Ok(None)    => 0,
+        Ok(Some(v)) => {
+            #[cfg(feature = "interp")]
+            if vm.exec().has_async_cont() && raw_name == "__await_task" {
+                return match crate::exec::async_cont::capture_jit_await_task_frame(vm, frame_ref, dst) {
+                    Ok(()) => crate::exec::jit_rt::runtime::invoke::JIT_STATUS_SUSPEND,
+                    Err(e) => { set_exception(vm, Value::Str(e.to_string().into())); 1 }
+                };
+            }
+            frame_ref.regs[dst as usize] = v;
+            0
+        }
+        Ok(None) => 0,
         Err(e) => {
             let module = super::jit_module(ctx);
             let who = if name.is_empty() { vm.core().runtime().builtins.name(builtin_id, "?") } else { name };

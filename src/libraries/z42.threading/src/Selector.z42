@@ -1,0 +1,260 @@
+namespace Std.Threading;
+
+using Std.Collections;
+
+internal abstract class SelectArmNode {
+    internal abstract int    ArmCaseId();
+    internal abstract object ArmMonitor();
+    internal abstract bool   TryClaim();
+}
+
+internal sealed class RecvArmNode<T> : SelectArmNode {
+    private readonly SelectRecv<T> _arm;
+    internal RecvArmNode(SelectRecv<T> arm) { this._arm = arm; }
+    internal override int    ArmCaseId()  { return this._arm.CaseId; }
+    internal override object ArmMonitor() { return this._arm.ArmMonitor(); }
+    internal override bool   TryClaim()   { return this._arm.TryClaim(); }
+}
+
+internal sealed class SendArmNode<T> : SelectArmNode {
+    private readonly SelectSend<T> _arm;
+    internal SendArmNode(SelectSend<T> arm) { this._arm = arm; }
+    internal override int    ArmCaseId()  { return this._arm.CaseId; }
+    internal override object ArmMonitor() { return this._arm.ArmMonitor(); }
+    internal override bool   TryClaim()   { return this._arm.TryClaim(); }
+}
+
+internal sealed class TimerArmNode : SelectArmNode {
+    private readonly SelectTimer _arm;
+    internal TimerArmNode(SelectTimer arm) { this._arm = arm; }
+    internal override int    ArmCaseId()  { return this._arm.CaseId; }
+    internal override object ArmMonitor() { return null; }
+    internal override bool   TryClaim()   { return this._arm.TryClaim(); }
+}
+
+/// `Selector` 的通道接收分支句柄：命中本分支时，元素已在通道锁内原子摘入本对象，无多消费者竞争丢失。
+public sealed class SelectRecv<T> {
+    /// 本分支在所属 `Selector` 中的唯一非负编号（与 `await selector.Wait()` 返回值比较）。
+    public readonly int CaseId;
+    private readonly Channel<T> _ch;
+    private T    _value;
+    private bool _closed;
+
+    internal SelectRecv(int caseId, Channel<T> ch) {
+        this.CaseId  = caseId;
+        this._ch     = ch;
+        this._value  = default(T);
+        this._closed = false;
+    }
+
+    /// 读取最近一次命中本分支时从通道摘出的元素值（若通道已关闭且排空则返回 `default(T)`）。
+    public T Value() {
+        return this._value;
+    }
+
+    /// 最近一次命中本分支时通道是否已关闭且排空。
+    public bool IsClosed() {
+        return this._closed;
+    }
+
+    internal object ArmMonitor() {
+        return this._ch.MonitorHandle;
+    }
+
+    internal bool TryClaim() {
+        T got = default(T);
+        int code = this._ch.TrySelectRecv(ref got);
+        if (code == 1) {
+            this._value  = got;
+            this._closed = false;
+            return true;
+        }
+        if (code == 2) {
+            this._value  = default(T);
+            this._closed = true;
+            return true;
+        }
+        return false;
+    }
+}
+
+/// `Selector` 的通道发送分支句柄：通过 `Arm(value)` 装填待发值，命中并发送成功后自动卸除装填态。
+public sealed class SelectSend<T> {
+    /// 本分支在所属 `Selector` 中的唯一非负编号（与 `await selector.Wait()` 返回值比较）。
+    public readonly int CaseId;
+    private readonly Channel<T> _ch;
+    private T    _pending;
+    private bool _armed;
+
+    internal SelectSend(int caseId, Channel<T> ch) {
+        this.CaseId   = caseId;
+        this._ch      = ch;
+        this._pending = default(T);
+        this._armed   = false;
+    }
+
+    /// 装填本轮准备向通道发送的值（保存在托管字段中，对 GC 完全可见）。
+    public void Arm(T value) {
+        this._pending = value;
+        this._armed   = true;
+    }
+
+    internal object ArmMonitor() {
+        return this._armed ? this._ch.MonitorHandle : null;
+    }
+
+    internal bool TryClaim() {
+        if (!this._armed) { return false; }
+        if (this._ch.TrySelectSend(this._pending)) {
+            this._pending = default(T);
+            this._armed   = false;
+            return true;
+        }
+        return false;
+    }
+}
+
+/// `Selector` 的相对超时分支句柄：可在循环内通过 `Reset(millis)` 零分配重置空闲/截止计时。
+public sealed class SelectTimer {
+    /// 本分支在所属 `Selector` 中的唯一非负编号（与 `await selector.Wait()` 返回值比较）。
+    public readonly int CaseId;
+    internal long _deadlineNs;
+
+    internal SelectTimer(int caseId, long millis) {
+        this.CaseId = caseId;
+        this._deadlineNs = 0;
+        this.Reset(millis);
+    }
+
+    /// 将本定时器分支的截止时间重置为相对当前时刻 `millis` 毫秒后。
+    /// @throws ArgumentOutOfRangeException `millis < 0` 时。
+    public void Reset(long millis) {
+        if (millis < 0) {
+            throw new ArgumentOutOfRangeException("millis");
+        }
+        long now = TaskNative.MonotonicNs();
+        this._deadlineNs = millis == 0 ? now : now + millis * 1000000L;
+    }
+
+    internal bool TryClaim() {
+        return this._deadlineNs > 0 && TaskNative.MonotonicNs() >= this._deadlineNs;
+    }
+}
+
+/// 循环内零闭包、零分配的多 `Channel` 收发与超时多路复用选择器。
+public sealed class Selector {
+    private readonly List<SelectArmNode> _arms;
+    private readonly List<SelectTimer>   _timers;
+    private object[] _mons;
+    private long[]   _epochs;
+    private long     _rng;
+
+    /// 创建一个空的 `Selector` 实例。
+    public Selector() {
+        this._arms   = new List<SelectArmNode>();
+        this._timers = new List<SelectTimer>();
+        this._mons   = new object[0];
+        this._epochs = new long[0];
+        this._rng    = 0x9E3779B97F4A7C15L;
+    }
+
+    /// 注册一个通道接收分支并返回其强类型句柄。
+    /// @throws ArgumentNullException `ch` 为 null 时。
+    public SelectRecv<T> Recv<T>(Channel<T> ch) {
+        if (ch == null) { throw new ArgumentNullException("ch"); }
+        int id = this._arms.Count;
+        SelectRecv<T> arm = new SelectRecv<T>(id, ch);
+        // 经基类型局部变量中转：直接传 `new RecvArmNode<T>(...)` 会触发编译器把方法级 `T`
+        // 与 `List<T>.Add` 的类级 `T` 混淆（同名型参，E0402）。
+        SelectArmNode node = new RecvArmNode<T>(arm);
+        this._arms.Add(node);
+        return arm;
+    }
+
+    /// 注册一个通道发送分支并返回其强类型句柄（发送前调用 `Arm(value)` 装填元素）。
+    /// @throws ArgumentNullException `ch` 为 null 时。
+    public SelectSend<T> Send<T>(Channel<T> ch) {
+        if (ch == null) { throw new ArgumentNullException("ch"); }
+        int id = this._arms.Count;
+        SelectSend<T> arm = new SelectSend<T>(id, ch);
+        SelectArmNode node = new SendArmNode<T>(arm);
+        this._arms.Add(node);
+        return arm;
+    }
+
+    /// 注册一个超时分支并返回其句柄（可在循环内调用 `Reset(millis)` 反复复用）。
+    /// @throws ArgumentOutOfRangeException `millis < 0` 时。
+    public SelectTimer After(long millis) {
+        if (millis < 0) { throw new ArgumentOutOfRangeException("millis"); }
+        int id = this._arms.Count;
+        SelectTimer arm = new SelectTimer(id, millis);
+        this._arms.Add(new TimerArmNode(arm));
+        this._timers.Add(arm);
+        return arm;
+    }
+
+    /// 等待并原子认领一个就绪分支，返回其 `CaseId`。
+    ///
+    /// 从伪随机起点轮询各分支。所有分支都未就绪时挂起当前任务，外层取消或超时时抛出对应异常。
+    /// @throws InvalidOperationException 未注册任何分支时。
+    public async int Wait() {
+        int n = this._arms.Count;
+        if (n == 0) {
+            throw new InvalidOperationException("Selector.Wait requires at least one registered arm.");
+        }
+        if (this._mons.Length < n) {
+            this._mons   = new object[n];
+            this._epochs = new long[n];
+        }
+        object[] mons = this._mons;
+        long[] epochs = this._epochs;
+
+        while (true) {
+            TaskNative.CancelThrowIfRequested();
+            this._snapshotEpochs(mons, epochs, n);
+            int hit = this._tryClaimFair(n);
+            if (hit >= 0) {
+                return hit;
+            }
+            long earliestTimer = this._earliestTimerDeadline();
+            await TaskNative.WaitSignals(mons, epochs, earliestTimer);
+        }
+    }
+
+    private void _snapshotEpochs(object[] mons, long[] epochs, int n) {
+        int i = 0;
+        while (i < n) {
+            object m = this._arms[i].ArmMonitor();
+            mons[i]   = m;
+            epochs[i] = m != null ? MonitorNative.SignalEpoch(m) : 0L;
+            i = i + 1;
+        }
+    }
+
+    private int _tryClaimFair(int n) {
+        this._rng = this._rng * 6364136223846793005L + 1442695040888963407L;
+        int start = (int)(((this._rng >> 33) & 0x7FFFFFFFL) % (long)n);
+        int k = 0;
+        while (k < n) {
+            int idx = (start + k) % n;
+            if (this._arms[idx].TryClaim()) {
+                return this._arms[idx].ArmCaseId();
+            }
+            k = k + 1;
+        }
+        return -1;
+    }
+
+    private long _earliestTimerDeadline() {
+        long best = 0L;
+        int i = 0;
+        while (i < this._timers.Count) {
+            long dl = this._timers[i]._deadlineNs;
+            if (dl > 0L && (best == 0L || dl < best)) {
+                best = dl;
+            }
+            i = i + 1;
+        }
+        return best;
+    }
+}

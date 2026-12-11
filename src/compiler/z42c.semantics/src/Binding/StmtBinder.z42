@@ -814,8 +814,15 @@ public sealed class StmtBinder : IStmtVisitor<BoundStmt, StmtCtx> {
         // 仅 expr-body 从表达式类型推断（void call 得 void）；block-body 保留 Unknown
         // （C# 对无 expected 的 block lambda 不推断，如 `=> { throw }`）。
         Z42FuncType finalSig = expected;
-        if ((expected.Ret is Z42UnknownType) && exprBody != null) {
-            finalSig = new Z42FuncType(ptypes, lam.ParamCount, exprBody.Type());
+        if (expected.Ret is Z42UnknownType) {
+            if (exprBody != null) {
+                finalSig = new Z42FuncType(ptypes, lam.ParamCount, exprBody.Type());
+            } else if (blockBody != null) {
+                Z42Type blkRet = AsyncSemantics.InferBlockLambdaReturn(blockBody);
+                if (blkRet != null) {
+                    finalSig = new Z42FuncType(ptypes, lam.ParamCount, blkRet);
+                }
+            }
         }
         if (finalSig.IsAsync != lam.IsAsync) {
             finalSig = finalSig.WithTypes(finalSig.ParamTypes, finalSig.ParamCount, finalSig.Ret);

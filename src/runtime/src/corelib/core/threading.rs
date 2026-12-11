@@ -209,10 +209,30 @@ pub(crate) mod typed {
         value.clone()
     }
 
-    /// Fast-path pass-through stub for `await <task_handle>`.
+    /// Await a `Std.Threading.Task` handle: returns its result immediately on the fast path
+    /// when already settled, or parks the current continuation on a `WaitSlot`.
     #[builtin(name = "__await_task")]
-    pub(crate) fn await_task(task: &crate::object::Value) -> crate::object::Value {
-        task.clone()
+    pub(crate) fn await_task(
+        ctx: &VmContext,
+        task: &crate::object::Value,
+    ) -> std::result::Result<crate::object::Value, BuiltinError> {
+        #[cfg(feature = "interp")]
+        {
+            let module_arc = ctx
+                .core()
+                .runtime()
+                .module
+                .as_ref()
+                .ok_or_else(|| BuiltinError::Internal("__await_task: VmCore.module is None".into()))?
+                .clone();
+            let rt = &ctx.core().exec().task_runtime;
+            rt.await_task(rt, ctx, module_arc.as_ref(), task)
+        }
+        #[cfg(not(feature = "interp"))]
+        {
+            let _ = ctx;
+            Ok(task.clone())
+        }
     }
 
     /// Synchronous bridge (`sync <async_call>`): returns `%raw` directly on the
@@ -257,10 +277,32 @@ pub(crate) mod typed {
         }
     }
 
-    /// Fast-path pass-through stub for `sync <task_handle>`.
-    #[builtin(name = "__sync_task")]
-    pub(crate) fn sync_task(task: &crate::object::Value) -> crate::object::Value {
-        task.clone()
+    /// Synchronous bridge (`sync <task_handle>` / `Task.BlockOn(task)`): drives the task
+    /// scheduler until `task` reaches a terminal state and unwraps its result or rethrows.
+    #[builtin(name = "__sync_task", reenters)]
+    pub(crate) fn sync_task(
+        ctx: &VmContext,
+        task: &crate::object::Value,
+    ) -> std::result::Result<crate::object::Value, BuiltinError> {
+        #[cfg(feature = "interp")]
+        {
+            let module_arc = ctx
+                .core()
+                .runtime()
+                .module
+                .as_ref()
+                .ok_or_else(|| BuiltinError::Internal("__sync_task: VmCore.module is None".into()))?
+                .clone();
+            ctx.core()
+                .exec()
+                .task_runtime
+                .sync_task(ctx, module_arc.as_ref(), task)
+        }
+        #[cfg(not(feature = "interp"))]
+        {
+            let _ = ctx;
+            Ok(task.clone())
+        }
     }
 
     /// Enter cancellation shield for `using` async disposal; returns previous shield state.

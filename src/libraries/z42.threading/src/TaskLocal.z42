@@ -1,0 +1,120 @@
+namespace Std.Threading;
+
+internal sealed class TaskLocalSnap {
+    internal long[]   Keys;
+    internal object[] Values;
+    internal int      Count;
+    internal bool     Shared;
+
+    internal TaskLocalSnap(int cap) {
+        this.Keys   = new long[cap];
+        this.Values = new object[cap];
+        this.Count  = 0;
+        this.Shared = false;
+    }
+
+    internal static object CaptureForChild() {
+        object raw = TaskNative.GetLocals();
+        if (raw == null) { return null; }
+        TaskLocalSnap snap = (TaskLocalSnap)raw;
+        snap.Shared = true;
+        return snap;
+    }
+
+    internal static object CaptureForScope() {
+        return TaskLocalSnap.CaptureForChild();
+    }
+
+    internal bool TryGet(long key, ref object val) {
+        int i = 0;
+        while (i < this.Count) {
+            if (this.Keys[i] == key) {
+                val = this.Values[i];
+                return true;
+            }
+            i = i + 1;
+        }
+        val = null;
+        return false;
+    }
+
+    internal static TaskLocalSnap PutCow(TaskLocalSnap cur, long key, object val) {
+        if (cur == null) {
+            TaskLocalSnap first = new TaskLocalSnap(4);
+            first.Keys[0]   = key;
+            first.Values[0] = val;
+            first.Count     = 1;
+            return first;
+        }
+        TaskLocalSnap target = cur.Shared ? cur._clone(cur.Count + 1) : cur;
+        int i = 0;
+        while (i < target.Count) {
+            if (target.Keys[i] == key) {
+                target.Values[i] = val;
+                return target;
+            }
+            i = i + 1;
+        }
+        if (target.Count == target.Keys.Length) {
+            target = target._clone(target.Keys.Length * 2);
+        }
+        target.Keys[target.Count]   = key;
+        target.Values[target.Count] = val;
+        target.Count                = target.Count + 1;
+        return target;
+    }
+
+    private TaskLocalSnap _clone(int cap) {
+        int n = cap < this.Count ? this.Count : cap;
+        if (n < 4) { n = 4; }
+        TaskLocalSnap copy = new TaskLocalSnap(n);
+        int i = 0;
+        while (i < this.Count) {
+            copy.Keys[i]   = this.Keys[i];
+            copy.Values[i] = this.Values[i];
+            i = i + 1;
+        }
+        copy.Count = this.Count;
+        return copy;
+    }
+}
+
+/// 异步任务局部上下文槽位，随任务跨 `await` 与跨线程迁移自动保留，并由 `Spawn` 子任务写时复制继承。
+public sealed class TaskLocal<T> {
+    private readonly long _key;
+
+    /// 创建一个初始值为 `default(T)` 的独立 `TaskLocal<T>` 槽位。
+    public TaskLocal() {
+        this._key = TaskNative.NextLocalKey();
+    }
+
+    /// 读取或写入当前任务（或当前线程环境）在本槽位中的上下文值。
+    public T Value {
+        get {
+            object raw = TaskNative.GetLocals();
+            if (raw == null) { return default(T); }
+            TaskLocalSnap snap = (TaskLocalSnap)raw;
+            object found = null;
+            if (snap.TryGet(this._key, ref found)) {
+                if (found == null) { return default(T); }
+                return (T)found;
+            }
+            return default(T);
+        }
+        set {
+            object raw = TaskNative.GetLocals();
+            TaskLocalSnap cur = raw == null ? null : (TaskLocalSnap)raw;
+            TaskLocalSnap next = TaskLocalSnap.PutCow(cur, this._key, value);
+            if ((object)next != raw) {
+                TaskNative.SetLocals(next);
+            }
+        }
+    }
+
+    /// 在 `using` 作用域内临时将本槽位设为 `scopedValue`，离开作用域时自动恢复进入前快照。
+    public ScopeGuard With(T scopedValue) {
+        object prev = TaskLocalSnap.CaptureForScope();
+        this.Value = scopedValue;
+        return ScopeGuard.ForTaskLocal(prev);
+    }
+}

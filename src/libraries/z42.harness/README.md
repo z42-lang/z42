@@ -19,7 +19,7 @@ attribute 的写法见 `docs/reference/`。
 | bench 摘要解析 | `BenchStats.parse`（`Bencher.printSummary` 输出行的反向解析；执行器据此写 `bench_stats`） |
 | 测试 attribute | `[Test]` / `[Benchmark]` / `[Setup]` / `[Teardown]` / `[Skip]` / `[Ignore]` / `[Timeout]` / `[ShouldThrow<E>]`（+ `IExpectsException`）（`src/TestAttributes.z42`）|
 | 发现测试 | `TestDiscovery.Discover(path) → TestCase[]`：并入产物，经 `Assembly.GetFunctions()` + 各类型静态方法反射读测试 attribute（`src/TestDiscovery.z42`）|
-| 单模块执行 | `Runner.RunModule(path, format)` → 退出码；`Runner.RunModuleResults(path)` → `TestResult[]`（`src/Runner.z42`）|
+| 单模块执行 | `Runner.RunModule(path, format)` → 退出码；`Runner.RunModuleResults(path)` → `TestResult[]`（`src/Runner.z42`；支持同步 `[Test] void` 与异步 `[Test] async void`，异步用例由 `MethodInfo.Invoke` 自动驱动任务调度循环直至收敛）|
 | bundle 执行 | `BundleRunner.RunBundle(cases, dir, libs)`：golden 经 `ModuleLoader.RunIsolated` 各自隔离、unit 共享 VM、能力门（`src/BundleRunner.z42`）；清单读写 `BundleManifest.ToJson` / `Parse` / `Load`（`src/BundleManifest.z42`）|
 | 报告 | 默认 pretty；`--format json` 产 `TestReport.toJson`（`src/TestReport.z42`）|
 | 零发现判红 | `Runner.ExitCodeFor(runnable, failed)` |

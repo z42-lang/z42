@@ -271,6 +271,9 @@ public sealed partial class AccessEmitter {
                                || this._isPropMember(propCt, m.MemberName))) {
             TypedReg wide = this._tryReadWideUnionProperty(obj, "get_" + m.MemberName, m.Type());
             if (wide != null) { return wide; }
+            if (this._ee._isBlobStruct(m.Type())) {
+                return this._ee._emitStructReturningGetterVCall(obj, "get_" + m.MemberName, m.Type());
+            }
             TypedReg[] noArgs = new TypedReg[0];
             this._ctx.Emit(new VCallInstr(dst, obj, "get_" + m.MemberName, noArgs, 0));
             return dst;

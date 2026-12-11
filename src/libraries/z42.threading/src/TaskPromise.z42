@@ -1,0 +1,33 @@
+namespace Std.Threading;
+
+/// 手动驱动 `Task<T>` 进入终态的外部回调桥接器（对标 `TaskCompletionSource<T>`）。
+public sealed class TaskPromise<T> {
+    private readonly Task<T> _task;
+
+    /// 创建一个处于 `Running` 初始态的 `TaskPromise<T>` 及其关联的 `Task<T>` 句柄。
+    public TaskPromise() {
+        Task<T> t = new Task<T>();
+        TaskNative.PromiseNew(t);
+        this._task = t;
+    }
+
+    /// 获取由本 `TaskPromise<T>` 驱动的消费者侧只读 `Task<T>` 句柄。
+    public Task<T> Task => this._task;
+
+    /// 尝试将关联任务置为成功完成并写入返回值 `value`；首次进入终态返回 true，已完成则返回 false。
+    public bool TrySetResult(T value) {
+        return TaskNative.PromiseComplete(this._task, 0, value);
+    }
+
+    /// 尝试将关联任务置为失败态并写入异常 `error`；首次进入终态返回 true，已完成则返回 false。
+    /// @throws ArgumentNullException `error` 为 null 时。
+    public bool TrySetException(Exception error) {
+        if (error == null) { throw new ArgumentNullException("error"); }
+        return TaskNative.PromiseComplete(this._task, 1, error);
+    }
+
+    /// 尝试将关联任务置为协作式取消态（`Canceled`）；首次进入终态返回 true，已完成则返回 false。
+    public bool TrySetCanceled() {
+        return TaskNative.PromiseComplete(this._task, 2, null);
+    }
+}

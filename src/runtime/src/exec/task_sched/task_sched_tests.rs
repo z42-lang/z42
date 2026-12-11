@@ -1,0 +1,135 @@
+//! Concurrency unit tests for `TaskRuntime`: single-winner `WaitSlot` CAS race,
+//! `ExecOwner` task-aware `Monitor` ownership & epoch signal subscription, and
+//! hierarchical `CancelNode` DAG cascade.
+
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, Barrier,
+};
+
+use crate::object::{Acquired, ExecOwner, Monitor, MonitorWaker};
+
+use super::types::{
+    WaitKind, WaitSlot, WAIT_CANCELED, WAIT_READY, WAIT_TIMEOUT, WAIT_WAITING,
+};
+use super::TaskRuntime;
+
+#[test]
+fn wait_slot_single_winner_cas_race_allows_exactly_one_winner() {
+    for round in 0..64u32 {
+        let slot = Arc::new(WaitSlot::new(
+            42,
+            WaitKind::AnyTask(Arc::from([])),
+            0,
+            None,
+        ));
+        let barrier = Arc::new(Barrier::new(8));
+        let wins = Arc::new(AtomicUsize::new(0));
+        let mut handles = Vec::with_capacity(8);
+
+        for tid in 0..8u32 {
+            let slot_c = Arc::clone(&slot);
+            let bar_c = Arc::clone(&barrier);
+            let wins_c = Arc::clone(&wins);
+            let winner_code = match (tid + round) % 3 {
+                0 => WAIT_READY,
+                1 => WAIT_CANCELED,
+                _ => WAIT_TIMEOUT,
+            };
+            handles.push(std::thread::spawn(move || {
+                bar_c.wait();
+                if slot_c.try_win(winner_code, tid + 100) {
+                    wins_c.fetch_add(1, Ordering::SeqCst);
+                }
+            }));
+        }
+
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(wins.load(Ordering::SeqCst), 1);
+        let (winner, hint) = slot.outcome();
+        assert_ne!(winner, WAIT_WAITING);
+        assert!((100..108).contains(&hint));
+    }
+}
+
+#[derive(Debug)]
+struct CountingWaker(AtomicUsize);
+
+impl MonitorWaker for CountingWaker {
+    fn wake(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn monitor_distinguishes_distinct_task_owners_on_same_os_thread_and_tracks_signal_epoch() {
+    let mon = Monitor::new();
+    let t1 = ExecOwner::Task(101);
+    let t2 = ExecOwner::Task(202);
+
+    assert_eq!(mon.acquire(t1), Acquired::Taken);
+    assert_eq!(mon.acquire(t1), Acquired::HeldByCaller);
+    // Same OS thread, different logical TaskId -> HeldByAnother, NOT recursive!
+    assert_eq!(mon.acquire(t2), Acquired::HeldByAnother);
+    assert!(!mon.release(t2));
+
+    let ep0 = mon.signal_epoch();
+    let waker = Arc::new(CountingWaker(AtomicUsize::new(0)));
+    assert!(mon.subscribe_signal_if_epoch(ep0, waker.clone()));
+    assert!(mon.release(t1));
+    assert_eq!(waker.0.load(Ordering::SeqCst), 1);
+    assert_eq!(mon.signal_epoch(), ep0 + 1);
+    // Stale epoch subscription rejects immediately without losing wakeup.
+    assert!(!mon.subscribe_signal_if_epoch(ep0, waker));
+}
+
+#[test]
+fn releasing_an_unchanged_channel_keeps_selector_subscription_valid() {
+    let mon = Monitor::new();
+    let owner = ExecOwner::Task(101);
+    let waker = Arc::new(CountingWaker(AtomicUsize::new(0)));
+    let epoch = mon.signal_epoch();
+
+    assert_eq!(mon.acquire(owner), Acquired::Taken);
+    assert!(mon.release_unchanged(owner));
+    assert!(mon.subscribe_signal_if_epoch(epoch, waker.clone()));
+    assert_eq!(waker.0.load(Ordering::SeqCst), 0);
+
+    assert_eq!(mon.acquire(owner), Acquired::Taken);
+    assert!(mon.release(owner));
+    assert_eq!(waker.0.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn cancel_node_dag_cascades_downward_and_fires_callbacks_lifo_without_affecting_ancestors() {
+    let rt = TaskRuntime::new();
+    let root = rt.new_cancel_node(0);
+    let child_a = rt.new_cancel_node(root);
+    let child_b = rt.new_cancel_node(root);
+    let external_src = rt.new_cancel_node(0);
+    let bound = rt.new_cancel_node(child_a);
+    rt.link_cancel_child(external_src, bound);
+
+    assert!(rt.register_cancel_callback(bound, 11));
+    assert!(rt.register_cancel_callback(bound, 22));
+
+    // Canceling `external_src` cancels `bound`, leaves `root`, `child_a`, `child_b` untouched!
+    let fired = rt.cancel_node_cascade(external_src);
+    assert_eq!(fired, vec![22, 11]);
+    assert_eq!(rt.pop_fired_callback(), 22);
+    assert_eq!(rt.pop_fired_callback(), 11);
+    assert_eq!(rt.pop_fired_callback(), 0);
+    assert!(rt.is_cancel_node_canceled(external_src));
+    assert!(rt.is_cancel_node_canceled(bound));
+    assert!(!rt.is_cancel_node_canceled(root));
+    assert!(!rt.is_cancel_node_canceled(child_a));
+    assert!(!rt.is_cancel_node_canceled(child_b));
+
+    // Cascading `root` now cancels `child_a` and `child_b`.
+    rt.cancel_node_cascade(root);
+    assert!(rt.is_cancel_node_canceled(root));
+    assert!(rt.is_cancel_node_canceled(child_a));
+    assert!(rt.is_cancel_node_canceled(child_b));
+}

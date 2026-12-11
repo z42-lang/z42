@@ -87,6 +87,31 @@ fn capture_async_suspend(
     Ok(Some(Value::Null))
 }
 
+#[cold]
+#[inline(never)]
+fn capture_async_await_task(
+    ctx: &VmContext,
+    frame: &Frame,
+    func: &Function,
+    block_idx: usize,
+    instr_idx: usize,
+    dst: u32,
+) -> Result<Option<Value>> {
+    let site = func.linear_offset(block_idx as u32, instr_idx as u32);
+    crate::exec::async_cont::capture_frame(
+        ctx,
+        func,
+        block_idx,
+        instr_idx,
+        site,
+        dst,
+        Value::Null,
+        &frame.regs,
+        frame.method_type_args,
+    )?;
+    Ok(Some(Value::Null))
+}
+
 /// Execute a single instruction.
 /// Returns:
 ///   Ok(None)              — normal completion
@@ -385,7 +410,11 @@ pub fn exec_instr(
             }
             let _site_idx = site_idx_of!(resolved, block_idx, instr_idx);
             let builtin_id = cached_token_of!(resolved, _site_idx, builtin_tokens).copied();
-            return exec_call::builtin(ctx, module, frame, *dst, name, args, builtin_id);
+            let res = exec_call::builtin(ctx, module, frame, *dst, name, args, builtin_id)?;
+            if name == "__await_task" && res.is_none() && ctx.exec().has_async_cont() {
+                return capture_async_await_task(ctx, frame, func, block_idx, instr_idx, *dst);
+            }
+            return Ok(res);
         }
         Instruction::CallIndirect { dst, callee, args } => {
             stamp_call_site(ctx, func, block_idx, instr_idx);
@@ -441,7 +470,11 @@ pub fn exec_instr(
             }
             let site_idx = site_idx_of!(resolved, block_idx, instr_idx);
             let builtin_id = cached_token_of!(resolved, site_idx, builtin_tokens).copied();
-            exec_call::builtin(ctx, module, frame, *dst, name, args, builtin_id)
+            let res = exec_call::builtin(ctx, module, frame, *dst, name, args, builtin_id)?;
+            if name == "__await_task" && res.is_none() && ctx.exec().has_async_cont() {
+                return capture_async_await_task(ctx, frame, func, block_idx, instr_idx, *dst);
+            }
+            Ok(res)
         }
         Instruction::CallIndirect { dst, callee, args } => {
             stamp_call_site(ctx, func, block_idx, instr_idx);

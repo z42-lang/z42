@@ -1,0 +1,13 @@
+namespace Std.Threading;
+
+/// 异步任务的生命周期状态。
+public enum TaskStatus {
+    /// 任务已入队或正在执行中。
+    Running,
+    /// 任务已正常完成。
+    Succeeded,
+    /// 任务因未捕获的非取消异常而失败。
+    Faulted,
+    /// 任务因协作式取消而终止。
+    Canceled
+}

@@ -203,6 +203,14 @@ public static class SemanticDump {
         return SemanticDump._diagsMulti(srcs, files).ErrorCount();
     }
 
+    // 多文件版首条诊断摘要 "CODE@file line:col: message"（无诊断 → ""）；断言失败时直接带出定位信息。
+    public static string FirstErrorMulti(string[] srcs, string[] files) {
+        DiagnosticBag diags = SemanticDump._diagsMulti(srcs, files);
+        if (diags.Count() == 0) { return ""; }
+        Diagnostic d = diags.Get(0);
+        return d.Code + "@" + d.Span.Line.ToString() + ":" + d.Span.Column.ToString() + ": " + d.Message;
+    }
+
     // 多文件版 HasErrorCode：跨文件用例只锁「关心的码报没报」，不锁总条数（同 HasErrorCode 的理由）。
     public static bool HasErrorCodeMulti(string[] srcs, string[] files, string code) {
         DiagnosticBag diags = SemanticDump._diagsMulti(srcs, files);

@@ -18,6 +18,8 @@ const TYPED: &[&[abi::BuiltinDesc]] = &[
     crate::corelib::reflection::DESCS,
     crate::corelib::core::assemblyloadcontext::typed::DESCS,
     crate::corelib::core::threading::typed::DESCS,
+    #[cfg(feature = "interp")]
+    crate::corelib::core::task::typed::DESCS,
     crate::corelib::io::fs::typed::DESCS,
     crate::corelib::os::process::typed::DESCS,
     crate::corelib::io::typed::DESCS,

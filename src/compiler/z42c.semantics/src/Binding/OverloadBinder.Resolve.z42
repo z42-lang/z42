@@ -31,6 +31,7 @@ public sealed partial class OverloadBinder {
         bool hasOverloads = all.Length > 1;
         if (hasOverloads) {
             all = RefArgCheck.MatchingOverloads(all, args, argCount);
+            all = AsyncSemantics.FilterLambdaOverloads(this._tc, all, args, rawArgs, argCount, env);
         }
         GenericCandidatePool gpool = AsyncSemantics.FilterGenericCandidates(symbols, all, args, rawArgs, argCount, env);
         if (gpool.Filtered) {
@@ -141,12 +142,7 @@ public sealed partial class OverloadBinder {
             }
             i = i + 1;
         }
-        if (nn == 1) { return normalCand[0]; }
-        if (nn > 1) {
-            this._tc._diags.Error(DiagnosticCodes.AmbiguousOverload,
-                "ambiguous call to overloaded params method; add an explicit cast to disambiguate", sp);
-            return null;
-        }
+        if (nn > 0) { return this._pickParamsTier(normalCand, nn, sp, symbols, false); }
         // expanded form：非 object element type 胜 object（更具体优先）
         MethodSymbol[] specific = new MethodSymbol[nc];
         int ns = 0;
@@ -171,19 +167,60 @@ public sealed partial class OverloadBinder {
             }
             i = i + 1;
         }
-        if (ns == 1) { return specific[0]; }
-        if (ns > 1) {
-            this._tc._diags.Error(DiagnosticCodes.AmbiguousOverload,
-                "ambiguous call to overloaded params method; add an explicit cast to disambiguate", sp);
-            return null;
-        }
-        if (no == 1) { return objectTier[0]; }
-        if (no > 1) {
-            this._tc._diags.Error(DiagnosticCodes.AmbiguousOverload,
-                "ambiguous call to overloaded params method; add an explicit cast to disambiguate", sp);
-            return null;
-        }
+        if (ns > 0) { return this._pickParamsTier(specific, ns, sp, symbols, true); }
+        if (no > 0) { return this._pickParamsTier(objectTier, no, sp, symbols, false); }
         return null;
+    }
+
+    // 同一层（规范形态 / 展开具体元素 / 展开 object 元素）内选定：唯一即选中；多个时 `tieBreak` 层先按
+    // 「元素类型更具体者胜」裁决，仍分不出 → 报 E0425 并返回 null。调用方已保证 n > 0。
+    private MethodSymbol _pickParamsTier(MethodSymbol[] tier, int n, Span sp, SymbolTable symbols, bool tieBreak) {
+        if (n == 1) { return tier[0]; }
+        if (tieBreak) {
+            MethodSymbol best = OverloadBinder._mostSpecificParamsElem(tier, n, symbols);
+            if (best != null) { return best; }
+        }
+        this._tc._diags.Error(DiagnosticCodes.AmbiguousOverload,
+            "ambiguous call to overloaded params method; add an explicit cast to disambiguate", sp);
+        return null;
+    }
+
+    // 展开形态多个具体元素类型候选的「更具体者胜」（对齐 C# better conversion target）：元素类型 Eᵢ 能隐式转到
+    // 其余每个 Eⱼ、而反向都不行 ⇒ 唯一胜出。`WhenAll(params Task[])` + `WhenAll<T>(params Task<T>[])`（已代换为
+    // `Task<int>`）收三个 `Task<int>` → 后者胜。无唯一胜者 → null（仍报歧义）。
+    // ⚠️ 只裁决非基元元素类型：数值宽化（`params int[]` vs `params double[]` 收 `A(1, 2)`）在 z42 里按既定设计
+    // 仍是歧义（typecheck_params_tests 锁定），任一候选元素为基元 → null。
+    private static MethodSymbol _mostSpecificParamsElem(MethodSymbol[] cands, int n, SymbolTable symbols) {
+        MethodSymbol winner = null;
+        int i = 0;
+        while (i < n) {
+            Z42Type ei = OverloadBinder._paramsElem(cands[i]);
+            if (ei == null || ei.IsScalarType()) { return null; }
+            bool beatsAll = true;
+            int j = 0;
+            while (beatsAll && j < n) {
+                if (j != i) {
+                    Z42Type ej = OverloadBinder._paramsElem(cands[j]);
+                    if (ej == null || !TypeFactsTc._isAssignable(ei, ej, symbols) || TypeFactsTc._isAssignable(ej, ei, symbols)) {
+                        beatsAll = false;
+                    }
+                }
+                j = j + 1;
+            }
+            if (beatsAll) {
+                if (winner != null) { return null; }
+                winner = cands[i];
+            }
+            i = i + 1;
+        }
+        return winner;
+    }
+
+    private static Z42Type _paramsElem(MethodSymbol m) {
+        Z42FuncType sig = m.Signature;
+        if (sig == null || sig.ParamsFrom < 0) { return null; }
+        Z42ArrayType at = sig.ParamTypes[sig.ParamsFrom] as Z42ArrayType;
+        return at == null ? null : at.Elem;
     }
 
 }

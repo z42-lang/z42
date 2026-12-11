@@ -146,6 +146,8 @@ pub use thread_state::{ThreadExecState, current_tier, push_frame, refresh_tier};
 
 #[cfg(feature = "interp")]
 pub(crate) mod async_cont;
+#[cfg(feature = "interp")]
+pub(crate) mod task_sched;
 
 #[cfg(feature = "interp")]
 pub(crate) mod interp;

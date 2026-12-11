@@ -1,0 +1,61 @@
+namespace Std.Threading;
+
+/// 离开同步作用域时恢复先前的任务上下文。
+///
+/// 由 `Task.Timeout`、`Cancellation.Shield`、`Cancellation.Bind` 和 `TaskLocal<T>.With` 返回。
+[MustDispose]
+public sealed class ScopeGuard : IDisposable {
+    private int    _kind;
+    private long   _a;
+    private long   _b;
+    private long   _c;
+    private object _obj;
+    private bool   _flag;
+
+    private ScopeGuard(int kind, long a, long b, long c, object obj, bool flag) {
+        this._kind = kind;
+        this._a    = a;
+        this._b    = b;
+        this._c    = c;
+        this._obj  = obj;
+        this._flag = flag;
+    }
+
+    internal static ScopeGuard Noop() {
+        return new ScopeGuard(0, 0, 0, 0, null, false);
+    }
+
+    internal static ScopeGuard ForDeadline(long prevDeadlineNs) {
+        return new ScopeGuard(1, prevDeadlineNs, 0, 0, null, false);
+    }
+
+    internal static ScopeGuard ForShield(bool prevShield) {
+        return new ScopeGuard(2, 0, 0, 0, null, prevShield);
+    }
+
+    internal static ScopeGuard ForCancelBind(long prevNodeId, long sourceNodeId, long boundNodeId) {
+        return new ScopeGuard(3, prevNodeId, sourceNodeId, boundNodeId, null, false);
+    }
+
+    internal static ScopeGuard ForTaskLocal(object prevSnapshot) {
+        return new ScopeGuard(4, 0, 0, 0, prevSnapshot, false);
+    }
+
+    /// 退出作用域时幂等恢复进入前的超时、取消屏蔽、取消节点绑定或 `TaskLocal` 快照。
+    public void Dispose() {
+        int k = this._kind;
+        if (k == 0) { return; }
+        this._kind = 0;
+        if (k == 1) {
+            TaskNative.PopDeadline(this._a);
+        } else if (k == 2) {
+            TaskNative.CancelShieldExit(this._flag);
+        } else if (k == 3) {
+            TaskNative.CancelBindExit(this._a, this._b, this._c);
+        } else if (k == 4) {
+            object snap = this._obj;
+            this._obj = null;
+            TaskNative.SetLocals(snap);
+        }
+    }
+}
