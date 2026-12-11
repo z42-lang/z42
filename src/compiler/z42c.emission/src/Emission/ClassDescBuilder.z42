@@ -704,7 +704,11 @@ public sealed partial class ClassDescBuilder {
 
     private string _noteUnionFieldStorage(Z42ClassType owner, FieldSymbol field, Z42Type type = null) {
         string name = PackedUnion.FieldStorageName(owner, field, type);
-        if (name != "") { this._g.NoteUnionInstance(PackedUnion._elementOrValue(type == null ? field.FieldType : type)); }
+        if (name != "") {
+            Z42Type fieldType = type == null ? field.FieldType : type;
+            if (!field.IsStatic && !(fieldType is Z42ArrayType)) { this._g.NoteInlineUnionField(fieldType); }
+            else { this._g.NoteUnionInstance(PackedUnion._elementOrValue(fieldType)); }
+        }
         return name;
     }
 

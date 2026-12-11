@@ -90,6 +90,42 @@ fn a_duplicate_type_name_keeps_the_first_id() {
     assert_eq!(table.len(), 1);
 }
 
+#[test]
+fn identical_union_storage_names_require_identical_branch_layouts() {
+    use crate::object::STRUCT_REF_GCREF;
+    use crate::zpkg::ir::{
+        CLASS_FLAG_STRUCT, StructLayoutDesc, UnionLayoutDesc, UnionLayoutEntry, UnionLayoutNode,
+    };
+
+    let name = "$union.Demo.Item";
+    let make = |offset| {
+        let mut desc = class(name, None, &[]);
+        desc.class_flags = CLASS_FLAG_STRUCT;
+        desc.struct_layout = Some(StructLayoutDesc {
+            size: 24,
+            ref_offsets: Box::new([8]),
+            ref_kinds: Box::new([STRUCT_REF_GCREF]),
+        });
+        desc.union_layout = Some(Arc::new(UnionLayoutDesc {
+            nodes: Box::new([UnionLayoutNode {
+                size: 24,
+                align: 8,
+                tag_bytes: 1,
+                reference_count: 1,
+                cases: Box::new([
+                    Box::new([]) as Box<[UnionLayoutEntry]>,
+                    Box::new([UnionLayoutEntry { offset, slot: 0, child: None }]),
+                ]),
+            }]),
+        }));
+        decoded("storage", vec![desc]).module.type_registry[name].clone()
+    };
+
+    let defining = make(8);
+    assert!(super::registry::same_type_shape(&defining, &make(8)));
+    assert!(!super::registry::same_type_shape(&defining, &make(16)));
+}
+
 /// A subclass loaded before its cross-package base is published own-only; when the base
 /// arrives, the fixup replaces it (same id) and the slot follows — ids never move.
 #[test]
