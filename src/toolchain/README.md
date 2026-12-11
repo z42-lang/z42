@@ -12,7 +12,7 @@
 | [builder/](builder) | `z42b` 构建编排器：读 `z42.toml` / `--rid` 驱动 `z42.build` 管线（compile → trim → assets → workload），launcher 分发调用（`new` / `build` / `publish` / `export` / `test` / `bench`）；兼作 stdlib / 工程 `[Test]` / `[Benchmark]` 的反射运行器 |
 | [devtools/](devtools) | `z42d` 开发者工具，提供源码调试、JSON 语法诊断、方法导航、文档查询、符号化、编辑器安装与 LSP 服务 |
 | [editors/](editors) | 编辑器扩展，按宿主维护。当前提供 VS Code 的语法高亮、诊断、导航和调试 |
-| [distribution/](distribution) | SDK 命令共用的发布资产下载与摘要校验 |
+| [distribution/](distribution) | 统一解析、下载和安装 Runtime、workload 与编辑器资产，SDK 中只部署一份 |
 | [interactive/](interactive) | `z42i` 交互式 REPL（apphost，非 muxer）：片段 → 编译 → VM 求值 → 打印 |
 | [interactive/repl/](interactive/repl) | `z42.repl`（`Std.Repl`）：REPL 终端交互层（rustyline 行编辑 + 缩进感知键位） |
 | [workload/](workload) | 平台 / 能力 workload：`{ios,android,wasm,desktop}/`（appbuilder · platform · template）+ `test/`（on-device test-agent）；按需 `z42 workload install` |
