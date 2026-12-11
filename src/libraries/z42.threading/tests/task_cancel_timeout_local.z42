@@ -68,6 +68,35 @@ async void test_cancellation_source_bind_cancels_bound_work() {
 }
 
 [Test]
+async void test_cancel_task_reaches_descendants_started_before_binding() {
+    using var scope = Task.Supervise();
+    var source = new CancellationSource();
+    var registered = new TaskPromise<int>();
+    var bound = new TaskPromise<Task>();
+    bool[] sawCancel = new bool[1];
+
+    Task parent = scope.Spawn(async () => {
+        using var children = Task.Supervise();
+        Task child = children.Spawn(async () => {
+            using var callback = Cancellation.Register(() => { sawCancel[0] = true; });
+            registered.TrySetResult(1);
+            await Task.Delay(10000);
+        });
+        await registered.Task;
+        using var binding = Cancellation.Bind(source);
+        bound.TrySetResult(child);
+        await Task.Delay(10000);
+    });
+
+    Task child = await bound.Task;
+    parent.Cancel();
+    bool cascaded = sawCancel[0];
+    child.Cancel();
+    await Task.WhenAllSettled(parent, child);
+    Assert.True(cascaded);
+}
+
+[Test]
 async void test_shield_defers_cancellation_until_exit() {
     var src = new CancellationSource();
     bool finishedShielded = false;

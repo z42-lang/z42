@@ -131,7 +131,9 @@ pub(crate) enum TaskEntry {
 /// Per-task runtime record (`TaskId >= 1`).
 pub(crate) struct TaskRecord {
     pub(crate) scope_id: u64,
+    /// The root of this task's cancellation subtree. Bind keeps it as an ancestor.
     pub(crate) cancel_node_id: u64,
+    pub(crate) active_cancel_node_id: u64,
     pub(crate) deadline_ns: i64,
     pub(crate) status: u8,
     /// Zero until terminal status is published.
