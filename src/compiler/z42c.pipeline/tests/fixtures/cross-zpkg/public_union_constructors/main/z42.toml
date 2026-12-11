@@ -1,0 +1,9 @@
+[project]
+name = "demo.unionctorsapp"
+version = "0.1.0"
+kind = "exe"
+pack = true
+
+[dependencies]
+"demo.unionctors" = "0.1.0"
+"demo.unionctorsderived" = "0.1.0"

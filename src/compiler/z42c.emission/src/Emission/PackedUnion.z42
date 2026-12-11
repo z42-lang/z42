@@ -275,8 +275,8 @@ internal static class PackedUnion {
     }
 
     private static bool _canExportMethod(Z42ClassType owner, MethodSymbol method) {
-        return owner == null || (method.Visibility == "public"
-            && method.Decl != null && !method.Decl.IsCtor);
+        return owner == null || (method.Decl != null && (method.Visibility == "public"
+            || (method.Decl.IsCtor && method.Visibility == "protected")));
     }
 
     internal static IrAttrRef[] AttachSignatureTypes(IrAttrRef[] attrs, MethodSymbol method) {

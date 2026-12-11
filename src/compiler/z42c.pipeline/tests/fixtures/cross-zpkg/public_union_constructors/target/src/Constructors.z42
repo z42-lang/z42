@@ -1,0 +1,50 @@
+namespace Demo.UnionCtors;
+
+public sealed class Payload {
+    public int Code;
+    public Payload(int code) { this.Code = code; }
+}
+public union Value { Empty, Data(Payload, int) }
+public union Mark { End, Count(int) }
+
+public class Packet {
+    public int Code;
+    public Packet(int code) { this.Code = code; }
+    public Packet(Value data) : this(data, 1) {}
+    public Packet(Value data, int salt) {
+        var saved = data;
+        data = Value.Empty;
+        GC.ForceCollect();
+        this.Code = saved switch {
+            Value.Empty => salt,
+            Value.Data(payload, n) => payload.Code + n + salt,
+        };
+    }
+}
+
+public class ArrayPacket {
+    public int Code;
+    public ArrayPacket(Value[] entries) {
+        this.Code = entries[0] switch {
+            Value.Empty => 0,
+            Value.Data(payload, n) => payload.Code + n,
+        };
+        entries[0] = Value.Empty;
+    }
+}
+
+public class ProtectedPacket {
+    public int Code;
+    protected ProtectedPacket(Mark mark) {
+        this.Code = mark switch { Mark.End => 0, Mark.Count(n) => n };
+    }
+}
+
+public struct Summary {
+    public int Code;
+    public int Length;
+    public Summary(Value data) {
+        this.Code = data switch { Value.Empty => 0, Value.Data(payload, n) => payload.Code + n };
+        this.Length = 1;
+    }
+}

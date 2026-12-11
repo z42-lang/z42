@@ -382,6 +382,7 @@ public sealed class ConstructTyper {
         // add-implicit-base-ctor-call 起初始化子句（显式 / 隐式 `base()`、`: this()`、继承构造器的转发）也走本函数，同一处检查覆盖。
         if (cls != null && cms != null && !cms.IsStatic) {
             this._tc._access.CheckAccess(cms.Visibility, cms.ContainingTypeName, env, env.Symbols, "constructor", cls.Name(), sp);
+            this._tc._overload.CheckUnionSignature(cms, env.Symbols, sp);
         }
         // fix-crosspkg-named-args：导入构造器带命名实参时同走 `_adaptArgs`（按签名上的形参名归位）；
         // 纯位置的导入调用仍走下方跨包补位路径（发射不变）。

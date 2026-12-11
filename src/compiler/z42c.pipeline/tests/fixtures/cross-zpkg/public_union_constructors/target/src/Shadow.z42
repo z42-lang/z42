@@ -1,0 +1,3 @@
+namespace Demo.ConstructorShadow;
+
+public union Value { Empty, Code(int) }

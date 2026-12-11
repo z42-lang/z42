@@ -157,6 +157,8 @@ void test_union_exports_require_metadata() {
     Assert.True(IrDump.BuildModuleD(refMethod, "virtual.z42", null, null).DiagMsgs()[0].Contains("E0501"));
     string genericInterface = prefix + "public interface I<T> { U Read(); }";
     Assert.True(IrDump.BuildModuleD(genericInterface, "interface.z42", null, null).DiagMsgs()[0].Contains("E0501"));
+    string refCtor = prefix + "public class C { public C(ref U value) {} }";
+    Assert.True(IrDump.BuildModuleD(refCtor, "ctor.z42", null, null).DiagMsgs()[0].Contains("E0501"));
 }
 
 [Test]
