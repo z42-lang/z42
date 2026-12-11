@@ -14,7 +14,7 @@ sealed class DapClient {
         this.Text = "";
     }
 
-    private JsonValue Read() {
+    private JsonValue ReadFrame() {
         string header = "";
         while (!header.EndsWith("\r\n\r\n")) {
             int ch = this._output.ReadByte();
@@ -24,6 +24,15 @@ sealed class DapClient {
         if (!header.StartsWith("Content-Length: ")) { throw new Exception("missing DAP body size"); }
         int size = Int32.Parse(header.Substring(16).Trim());
         return JsonValue.Parse(String.FromUtf8(this._output.ReadExactly(size), 0, size));
+    }
+
+    private JsonValue Read() {
+        var message = this.ReadFrame();
+        while (message.Get("type").AsString() == "event" && message.Get("event").AsString() == "output") {
+            this.Text += message.Get("body").Get("output").AsString();
+            message = this.ReadFrame();
+        }
+        return message;
     }
 
     public JsonValue Request(string command, string arguments) {
@@ -41,10 +50,6 @@ sealed class DapClient {
 
     public JsonValue Event(string name) {
         var message = this.Read();
-        while (message.Get("event").AsString() == "output") {
-            this.Text += message.Get("body").Get("output").AsString();
-            message = this.Read();
-        }
         Verify(message.Get("event").AsString() == name, "unexpected event: " + JsonValue.Stringify(message));
         return message.Get("body");
     }
