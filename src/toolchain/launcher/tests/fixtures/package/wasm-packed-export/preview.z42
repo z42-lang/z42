@@ -35,11 +35,13 @@ string InstallAndExport(string sdk, string exe) {
     using var mirror = new HttpServer();
     mirror.Bind("127.0.0.1", 0);
     string url = "http://127.0.0.1:" + mirror.LocalPort().ToString();
-    int indexRequests = 0;
+    string indexRequest = Path.Join(sdk, "index-requested");
     var worker = Thread.Start(() => mirror.Serve(ctx => {
         string route = ctx.Request.Url;
         if (route == "/release-index.json") {
-            indexRequests = indexRequests + 1;
+            // A second request fails so the fixture can check this across VM threads.
+            if (File.Exists(indexRequest)) { ctx.SendStatus(409); return; }
+            File.WriteAllText(indexRequest, "");
             ctx.SendJson(200, index);
         }
         else if (route == "/tooling.tar.gz") { ctx.SendBytes(200, "OK", tooling, "application/gzip"); }
@@ -56,7 +58,6 @@ string InstallAndExport(string sdk, string exe) {
         mirror.Stop();
         worker.Join();
     }
-    Verify(indexRequests == 1, "workload and runtime did not share one index request");
     return url;
 }
 
