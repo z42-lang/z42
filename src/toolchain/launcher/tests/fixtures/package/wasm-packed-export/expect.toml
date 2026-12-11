@@ -19,7 +19,7 @@ stderr_contains = ["Wasm export requires a packed .zpkg"]
 absent = ["web-nobuild"]
 
 [[step]]
-args = ["export", "app/z42.toml", "--rid", "browser-wasm", "--output", "web"]
+args = ["export", "app/z42.toml", "--rid", "browser-wasm", "--output", "web", "--no-install"]
 exit = 0
 same_bytes = [
     ["app/build/release/dist/wasm-export.zpkg", "web/app.zpkg"],
@@ -34,7 +34,7 @@ file_contains = [
 absent = ["web/app.zbc", "web/app.zbc.deps"]
 
 [[step]]
-args = ["export", "app/z42.toml", "--rid", "browser-wasm", "--output", "web-reuse", "--no-build"]
+args = ["export", "app/z42.toml", "--rid", "browser-wasm", "--output", "web-reuse", "--no-build", "--no-install"]
 exit = 0
 same_bytes = [
     ["app/build/release/dist/wasm-export.zpkg", "web-reuse/app.zpkg"],
@@ -47,3 +47,9 @@ args = ["export", "bad-manifest/z42.toml", "--rid", "browser-wasm", "--output", 
 exit = 2
 stderr_contains = ["unknown key `bogus_key`"]
 absent = ["web-bad"]
+
+[[step]]
+args = ["run", "preview.z42", "--", "{sdk}", "{exe}"]
+env = { Z42_CACHE_DIR = "{case}/cache" }
+exit = 0
+stdout_contains = ["browser export and preview passed"]

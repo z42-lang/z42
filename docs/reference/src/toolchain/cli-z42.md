@@ -514,6 +514,8 @@ z42b publish: desktop apphost not available (the apphost ships with the desktop 
 | `--app-id <id>` | Android application ID（仅 android） |
 | `--entry <Type.Method>` | wasm 入口点，如 `Hello.Main`（仅 wasm） |
 | `--no-build` | 直接导出已构建的 zpkg（默认先执行一次 release 增量构建，与 `z42 publish` 一致） |
+| `--no-install` | 只使用本机已有的 Wasm 组件。组件缺失时生成可离线编辑的工程骨架（仅 wasm） |
+| `--base-url <url>` | 下载 Wasm 组件所用的发行索引根地址（仅 wasm） |
 
 CLI 旗标覆盖清单里 `[platform.ios]` / `[platform.android]` / `[platform.wasm]` 的同名字段；
 必填项两处都没有就报错：
@@ -523,8 +525,11 @@ $ z42 export --rid ios-arm64
 z42 export ios: bundle_id required — add [platform.ios] bundle_id in ./z42.toml or pass --bundle-id
 ```
 
-桌面 RID 没有 IDE 工程，会被指回 `z42 publish`。平台工具与运行时包需先
-`z42 workload install <平台>`。
+桌面 RID 使用 `z42 publish`。iOS 和 Android 的平台组件由 `z42 workload install` 安装。
+
+浏览器导出默认选用当前 SDK 对应的 Wasm workload 和运行时，可用 `--sdk-ver` 指定版本。
+缺少组件时会自动下载，安装失败时导出报错。仅需工程骨架时用 `--no-install`。
+导出结果可用 [`z42d serve`](cli-z42c-z42b.md#z42d-serve-directory) 本地预览。
 
 ## `z42 workload install|list|uninstall`
 

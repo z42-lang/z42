@@ -1,10 +1,26 @@
 namespace Z42.Distribution;
 
 using Std.Crypto;
+using Std.IO;
 using Std.Net.Http;
+using Std.Toml;
 
 /// Fetches release metadata and archives for SDK commands.
 public static class ReleaseDownload {
+    public static string SdkTag(string sdkRoot) {
+        string path = Path.Join(sdkRoot, "manifest.toml");
+        if (!File.Exists(path)) { throw new Exception("SDK manifest missing at " + path); }
+        var package = TomlValue.Parse(File.ReadAllText(path)).Get("package");
+        if (!package.IsTable() || !package.ContainsKey("release-tag")) {
+            throw new Exception("SDK manifest does not declare package.release-tag");
+        }
+        string tag = package.Get("release-tag").AsString();
+        if (tag.Length == 0 || tag.Contains("/") || tag.Contains("\\") || tag.Contains("..")) {
+            throw new Exception("invalid SDK release tag");
+        }
+        return tag;
+    }
+
     public static HttpResponse Get(string baseUrl, string fileName) {
         using (var client = new HttpClient()) {
             client.SetMaxRedirects(10);

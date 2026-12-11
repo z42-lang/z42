@@ -11,7 +11,7 @@
 | 1 | 安装 z42 | `getting-started/install` | 平台支持表（无 Intel Mac）、一行命令安装、PATH、`z42 --version` 验证、安装选项、更新与卸载 | 🟢 |
 | 2 | Hello, World | `getting-started/hello-world` | 写 `hello.z42`（5 行，无 namespace / 无清单）→ `z42 run hello.z42` → 读懂代码 → 命令行参数 → 编译错误 | 🟢 |
 | 3 | 工程与构建 | `getting-started/projects` | 什么时候需要工程 → `z42 new` → `z42.toml` 各字段 → 多源文件与 `namespace` → `z42 build` / `--release` / 产物 → `z42 clean` | 🟢 |
-| 4 | 开发环境 | `getting-started/tooling` | 按需安装 VS Code 扩展、断点与单步、`z42 repl` 和编译错误 | 🟢 |
+| 4 | 读懂编译错误 | `getting-started/tooling` | 通过文件、行列和错误码定位编译错误 | 🟢 |
 | 5 | 阅读说明 | `getting-started/how-to-read` | 按顺序读、代码从哪来（片段 vs 完整文件、路径标注约定）、跟着做的两种方式、终端画面怎么读、语言参考与坑标记 —— **全书通用约定只在这里说一次** | 🟢 |
 
 ## 第二部分 · 语言基础（basics）
@@ -61,20 +61,21 @@
 
 | # | 章节 | 路径 | 要点 | 状态 |
 |---|------|------|------|------|
-| 33 | 文档注释与 `z42 doc` | `practice/doc-comments` | 文档注释、符号查询、命名空间摘要 | 🟢 |
-| 34 | 写测试 | `practice/testing` | `[Test]`、`Assert`、测试发现与筛选、`[Setup]` / `[Teardown]` | 🟢 |
-| 35 | 依赖与工作区 | `practice/workspaces` | 库工程、路径依赖、`z42.workspace.toml`、多成员构建 | 🟢 |
-| 36 | 发布到别人的机器上 | `practice/publishing` | `z42 publish`、desktop workload、目标 RID 与平台导出 | 🟢 |
-| 37 | 运行时配置 | `practice/runtime-config` | `--mode`、`--set`、配置文件、`AppProperties` | 🟢 |
-| 38 | 给编译器加一条检查：插件 | `practice/plugins` | 编写 analyzer，接入工程并设置诊断等级 | 🟢 |
+| 33 | 编辑、调试与 REPL | `practice/dev-tools` | VS Code 扩展、断点与单步、`z42 repl` | 🟢 |
+| 34 | 文档注释与 `z42 doc` | `practice/doc-comments` | 文档注释、符号查询、命名空间摘要 | 🟢 |
+| 35 | 写测试 | `practice/testing` | `[Test]`、`Assert`、测试发现与筛选、`[Setup]` / `[Teardown]` | 🟢 |
+| 36 | 依赖与工作区 | `practice/workspaces` | 库工程、路径依赖、`z42.workspace.toml`、多成员构建 | 🟢 |
+| 37 | 发布到别人的机器上 | `practice/publishing` | `z42 publish`、desktop workload、目标 RID 与平台导出 | 🟢 |
+| 38 | 运行时配置 | `practice/runtime-config` | `--mode`、`--set`、配置文件、`AppProperties` | 🟢 |
+| 39 | 给编译器加一条检查：插件 | `practice/plugins` | 编写 analyzer，接入工程并设置诊断等级 | 🟢 |
 
 ## 第六部分 · 跨平台与嵌入（platforms）
 
 | # | 章节 | 路径 | 要点 | 状态 |
 |---|------|------|------|------|
-| 39 | WebAssembly | `platforms/wasm` | wasm workload、在网页中运行 | 🟢（会话校验导出骨架） |
-| 40 | iOS 与 Android | `platforms/mobile` | workload 安装、`z42 export` 生成原生工程 | 🟢（会话校验 Android 骨架和 iOS 缺少运行时诊断） |
-| 41 | 在 C / Rust 程序中嵌入 z42 | `platforms/embedding` | C ABI、Rust 宿主、文件解析回调 | 🟢（会话校验应用包，宿主需要本机工具） |
+| 40 | WebAssembly | `platforms/wasm` | 导出浏览器工程，用 `z42d serve` 预览 | 🟢（会话校验离线导出） |
+| 41 | iOS 与 Android | `platforms/mobile` | workload 安装、`z42 export` 生成原生工程 | 🟢（会话校验 Android 骨架和 iOS 缺少运行时诊断） |
+| 42 | 在 C / Rust 程序中嵌入 z42 | `platforms/embedding` | C ABI、Rust 宿主、文件解析回调 | 🟢（会话校验应用包，宿主需要本机工具） |
 
 ## 附录（appendix）
 

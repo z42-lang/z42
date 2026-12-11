@@ -17,7 +17,7 @@ payload=`programs/launcher/launcher.zpkg`；本目录只有 launcher 核心的 z
 | SDK 布局解析（`_home` / `_sdkVm` / `_sdkLibs` / `_sdkBin`） | `src/launcher.z42` |
 | `run`（工程 / 示例 / 单文件构建、`-p` 选成员、`--release` → z42vm） | `src/launcher_run.z42` 的 `_cmdRun` |
 | `version` | `src/launcher.z42` 的 `_cmdVersion` |
-| `publish` / `export`（含工程定位 `_resolveSingleManifest`） | `src/launcher_export.z42` |
+| `publish` / `export`（含工程定位与 Wasm 组件准备） | `src/launcher_export.z42` |
 | `workload install / list / uninstall` | `src/launcher_workload.z42` |
 | release-index 下载 / 校验 / 解压（workload 网络安装用） | `src/launcher_network.z42` |
 

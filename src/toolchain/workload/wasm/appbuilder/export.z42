@@ -11,8 +11,7 @@
 //     stdlib-resolver.js  from the workload
 //     libs/               dependency packages + files.json (for bundleStdlibBrowser)
 //
-// Serve with any static HTTP server, e.g.:
-//   python3 -m http.server 8080 --directory <output>
+// Preview with z42d serve <output>.
 namespace Z42.Workload.Wasm;
 
 using Std.IO;
@@ -21,20 +20,32 @@ using Std.Json;
 using Z42.Package;
 
 public static class WasmExport {
-    public static void Generate(string outputDir, string title,
-                                string entryOverride, string zpkgSrc, string sdkDir, string workloadDir) {
+    public static bool HasSdk(string sdkDir, string workloadDir) {
+        return File.Exists(Path.Join(sdkDir, "pkg-web/z42_wasm.js"))
+            && File.Exists(Path.Join(sdkDir, "pkg-web/z42_wasm_bg.wasm"))
+            && File.Exists(Path.Join(sdkDir, "libs/z42.core.zpkg"))
+            && File.Exists(Path.Join(workloadDir, "js/stdlib-resolver.js"));
+    }
+
+    public static ZpkgInfo ReadApp(string zpkgSrc, string entryOverride) {
         if (!File.Exists(zpkgSrc)) {
             throw new Exception("application package missing: " + zpkgSrc + ". Run z42 build --release first.");
         }
-        byte[] bytes = File.ReadAllBytes(zpkgSrc);
-        ZpkgInfo app = ZpkgReader.Open(bytes, zpkgSrc);
+        ZpkgInfo app = ZpkgReader.Open(File.ReadAllBytes(zpkgSrc), zpkgSrc);
         if (app == null || !app.Packed) {
             throw new Exception("Wasm export requires a packed .zpkg. Run z42 build --release with pack enabled.");
         }
+        if (entryOverride.Length == 0 && app.Entry.Length == 0) {
+            throw new Exception("application has no entry point; pass --entry or build an executable");
+        }
+        return app;
+    }
+
+    public static void Generate(string outputDir, string title, string entryOverride,
+                                string zpkgSrc, ZpkgInfo app, string sdkDir, string workloadDir) {
         string entry = entryOverride.Length > 0 ? entryOverride : app.Entry;
-        if (entry.Length == 0) { throw new Exception("application has no entry point; pass --entry or build an executable"); }
         Directory.Create(outputDir);
-        File.WriteAllBytes(Path.Join(outputDir, "app.zpkg"), bytes);
+        File.WriteAllBytes(Path.Join(outputDir, "app.zpkg"), app.Data);
         _copyWasmRuntimeConfig(zpkgSrc, outputDir);
         _copyWasmSdk(sdkDir, workloadDir, outputDir);
         _writeWasmLibraries(app, Path.GetDirectoryName(zpkgSrc), Path.Join(sdkDir, "libs"), outputDir);
@@ -56,15 +67,14 @@ void _copyWasmSdk(string sdkDir, string workloadDir, string outputDir) {
     string js = Path.Join(sdkDir, "pkg-web/z42_wasm.js");
     string wasm = Path.Join(sdkDir, "pkg-web/z42_wasm_bg.wasm");
     string resolver = Path.Join(workloadDir, "js/stdlib-resolver.js");
-    if (File.Exists(js) && File.Exists(wasm) && File.Exists(resolver)) {
+    if (WasmExport.HasSdk(sdkDir, workloadDir)) {
         File.Copy(js, Path.Join(outputDir, "z42_wasm.js"));
         File.Copy(wasm, Path.Join(outputDir, "z42_wasm_bg.wasm"));
         File.Copy(resolver, Path.Join(outputDir, "stdlib-resolver.js"));
         return;
     }
     Console.WriteLine("  ⚠  Wasm runtime or workload missing: " + sdkDir + ", " + workloadDir);
-    Console.WriteLine("     Install: z42 workload install wasm --version <sdk-ver>");
-    Console.WriteLine("     Then rerun: z42 export <project.z42.toml> --rid browser-wasm");
+    Console.WriteLine("     Run z42 export --rid browser-wasm without --no-install to prepare a runnable export.");
 }
 
 void _writeWasmLibraries(ZpkgInfo app, string distDir, string sdkLibs, string outputDir) {

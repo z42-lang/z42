@@ -51,7 +51,7 @@ void _cmdWorkloadInstall(ParseResult r) {
     if (from.Length > 0 || runtimeFrom.Length > 0) {
         _workloadInstallLocal(r, wl, from, runtimeFrom);
     } else {
-        _workloadInstallNetwork(r, wl, r.GetOption("base-url"));
+        _workloadInstallNetwork(wl, r.GetOption("version"), r.GetOption("base-url"));
     }
 }
 
@@ -101,8 +101,7 @@ void _workloadInstallLocal(ParseResult r, string wl, string from, string runtime
 // NETWORK install: resolve release-index.json (GitHub release tag, or --base-url
 // for mirrors / local testing), download + verify the workload tooling, then each
 // runtime pack it depends on (workloads.<wl>.runtimes), bedding each into tooling.
-void _workloadInstallNetwork(ParseResult r, string wl, string baseUrlOpt) {
-    string ver = r.GetOption("version");
+void _workloadInstallNetwork(string wl, string ver, string baseUrlOpt) {
     if (ver.Length == 0) {
         ConsoleError.WriteLine("z42 workload install: --version <ver> required for network install (or use --from <dir>)");
         Environment.Exit(2); return;
@@ -189,13 +188,16 @@ void _bedRuntimeIntoWorkload(string wlDest, string rtDest, string rid, string ve
             File.WriteAllText(pkgSwift, body);
         }
     } else if (Directory.Exists(Path.Join(rtDest, "pkg-web"))) {
-        // wasm: symlink runtime pkg-web/pkg-nodejs into tooling root (exports resolve, no rewrite).
+        // The tooling package exports pkg-web/pkg-nodejs from its own root.
         foreach (var sub in new string[]{ "pkg-web", "pkg-nodejs" }) {
-            string link = Path.Join(wlDest, sub);
-            if (File.Exists(link) || Directory.Exists(link)) { Directory.Delete(link, true); }
-            File.SymLink(Path.Join(rtDest, sub), link);
+            string src = Path.Join(rtDest, sub);
+            if (!Directory.Exists(src)) { continue; }
+            string dest = Path.Join(wlDest, sub);
+            if (Directory.Exists(dest)) { Directory.Delete(dest, true); }
+            if (Platform.IsWindows()) { Directory.Copy(src, dest, true); }
+            else { File.SymLink(src, dest); }
         }
-        Console.WriteLine("      ✓ pkg-web/pkg-nodejs symlinked from runtime");
+        Console.WriteLine("      ✓ browser and Node runtime files available to the workload");
     } else if (rid.StartsWith("android-") && File.Exists(Path.Join(nativeDir, "libz42.so"))) {
         // android: gradle bakes the AAR from jniLibs (per-ABI .so) + assets/stdlib (zpkgs).
         string abi = _androidAbi(rid);
