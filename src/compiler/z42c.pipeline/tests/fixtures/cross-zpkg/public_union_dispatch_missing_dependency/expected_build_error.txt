@@ -1,0 +1,1 @@
+E0511: signature of `Expose` requires the layout of union `Demo.UnionMemberLayout.Value`

@@ -645,6 +645,10 @@ public sealed partial class ClassDescBuilder {
                 signatureAttrs = ClassDescBuilder._ifaceRefAttrs(signatureAttrs, buf.count - 1, imd);
                 signatureAttrs = this._ifaceAsyncAttrs(signatureAttrs, buf.count - 1, imd);
                 signatureAttrs = this._ifaceGenericAttrs(signatureAttrs, buf.count - 1, imd);
+                if (stI != null && stI.HasUnions() && itSym != null) {
+                    var method = itSym.Methods.Get(imd.Name) as MethodSymbol;
+                    signatureAttrs = PackedUnion.AttachInterfaceSignatureTypes(signatureAttrs, buf.count - 1, method);
+                }
                 int pj = 0;
                 while (pj < imd.ParamCount) {
                     signatureAttrs = ClassDescBuilder._ifaceNullRef(signatureAttrs, buf.count - 1, pj.ToString(), imd.Params[pj].Type);

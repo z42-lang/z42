@@ -1,0 +1,33 @@
+namespace Demo.UnionDispatchApp;
+
+using Demo.UnionDispatch;
+using Demo.UnionDispatchImpl;
+
+Value ConstrainedRead<T>(T reader, Value value) where T : IReader => reader.Read(value);
+
+int ReadCode(Value value) => value switch {
+    Value.Empty => 0,
+    Value.Data(payload, n) => payload.Code + n,
+};
+
+void Main() {
+    Value original = Value.Data(new Payload(100), 41);
+    Reader reader = CreateReader();
+    Value copy = reader.Read(original);
+    Assert.Equal(142, ReadCode(copy));
+    Assert.Equal(141, ReadCode(original));
+    Assert.True(reader.Advance(Mark.Count(15)) is Mark.Count(16));
+
+    IHistoryReader historyReader = CreateHistoryReader();
+    Assert.Equal(3, historyReader.Version());
+    Value next = historyReader.Read(copy);
+    Assert.Equal(143, ReadCode(next));
+    Assert.True(historyReader.Advance(Mark.Count(42)) is Mark.Count(43));
+    var history = new Value[2];
+    history[1] = next;
+    Assert.True(historyReader.History(history) == history);
+
+    var concrete = new Counter();
+    Assert.Equal(101, concrete.Read(1));
+    Assert.Equal(144, ReadCode(ConstrainedRead(concrete, next)));
+}

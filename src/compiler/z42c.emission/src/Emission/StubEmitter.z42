@@ -121,7 +121,7 @@ public sealed partial class StubEmitter {
                               new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
     }
 
-    internal IrFunction _emitAbstractStub(string name, MethodDecl md) {
+    internal IrFunction _emitAbstractStub(string name, MethodDecl md, bool unionSret) {
         int totalParams = md.ParamCount + 1;   // 实例 → +this
         // RetType 是 TypeExpr（非 string）→ 必须解析为类型名字符串（同 EmitFunction），否则
         // NamedType 对象被当串塞进 SIGS/池 → STRS 池污染崩溃。
@@ -134,7 +134,7 @@ public sealed partial class StubEmitter {
         TypedReg dst = new TypedReg(totalParams, isVoid ? IrType.Void : IrType.Ref);
         IrInstr[] instrs;
         RetTerm term;
-        if (isVoid) {
+        if (isVoid || unionSret) {
             instrs = new IrInstr[0];
             term = new RetTerm(false, dst);
         } else {
@@ -152,6 +152,7 @@ public sealed partial class StubEmitter {
         IrFunction stub = new IrFunction(name, totalParams, retName, false, blocks, 1, totalParams + 1,
                               "Interp", ptypes, totalParams, new int[0], 0,
                               new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
+        if (unionSret) { stub.MethodFlags = stub.MethodFlags | IrGenFacts.MethodFlagSret; }
         // 方法级泛型形参名（同 EmitFunction 的 add-reflective-invoke）：reconcile 据此给跨包
         // 调用点建型参上下文（`Accept<R, D>` 的 R/D 替换才有据）。
         if (md.TypeParams.Count > 0) {

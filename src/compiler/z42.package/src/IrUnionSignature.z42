@@ -15,17 +15,39 @@ public sealed class IrUnionCaseSignature {
 public static class IrUnionSignature {
     private static string _sentinel = "$UnionCases";
     private static string _functionTypes = "$UnionSignatureTypes";
+    private static string _interfaceTypes = "$UnionSignatureTypes:";
 
     public static IrAttrRef[] AttachFunctionTypes(IrAttrRef[] attrs, string[] names) {
+        return IrUnionSignature._attachTypes(attrs, _functionTypes, names);
+    }
+
+    public static IrAttrRef[] AttachInterfaceTypes(IrAttrRef[] attrs, int methodSlot, string[] names) {
+        return IrUnionSignature._attachTypes(attrs, _interfaceTypes + methodSlot.ToString(), names);
+    }
+
+    private static IrAttrRef[] _attachTypes(IrAttrRef[] attrs, string key, string[] names) {
         var withTypes = new IrAttrRef[attrs.Length + 1];
         for (int i = 0; i < attrs.Length; i = i + 1) { withTypes[i] = attrs[i]; }
-        withTypes[attrs.Length] = new IrAttrRef(_functionTypes, String.Join("\n", names));
+        withTypes[attrs.Length] = new IrAttrRef(key, String.Join("\n", names));
         return withTypes;
     }
 
     public static string[] FunctionTypes(IrAttrRef[] attrs, int count) {
+        return IrUnionSignature._types(attrs, count, _functionTypes);
+    }
+
+    public static string[] InterfaceTypes(IrAttrRef[] attrs, int count, int methodSlot) {
         for (int i = 0; i < count; i = i + 1) {
-            if (attrs[i].TypeName == _functionTypes) { return attrs[i].FactoryFunc.Split("\n"); }
+            if (attrs[i].TypeName.StartsWith(_interfaceTypes)) {
+                return IrUnionSignature._types(attrs, count, _interfaceTypes + methodSlot.ToString());
+            }
+        }
+        return null;
+    }
+
+    private static string[] _types(IrAttrRef[] attrs, int count, string key) {
+        for (int i = 0; i < count; i = i + 1) {
+            if (attrs[i].TypeName == key) { return attrs[i].FactoryFunc.Split("\n"); }
         }
         return null;
     }

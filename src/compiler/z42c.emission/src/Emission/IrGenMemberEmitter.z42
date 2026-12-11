@@ -141,15 +141,25 @@ public sealed class IrGenMemberEmitter {
                 this._out.AddFunc(stub);
             }
         } else if (Mod.Has(md.ModFlags, Mod.Abstract) && !Mod.Has(md.ModFlags, Mod.Static)) {
-            // add-method-modifiers（unify P1-c）：实例 abstract 方法无 body → signature-only 死体桩，进 SIGS/FUNC 使反射可见。
-            IrFunction astub = g._stubE._emitAbstractStub(irName, md);
-            astub.Attrs = g._classDescB._attrRefs(rawMem); astub.AttrCount = astub.Attrs.Length;
-            astub.ParamAttrs = g._classDescB._paramAttrRefs(md, true); astub.ParamAttrsLen = astub.ParamAttrs.Length;
-            astub.Visibility = DeclFacts._visCode(md.ModFlags, 1);
-            astub.MethodFlags = astub.MethodFlags | IrGenFacts._methodFlags(md.ModFlags);   // 同上：按位或，守住不变式
-            IrGenFacts._fillParamMeta(astub, md, true);   // add-param-metadata：abstract 恒实例
-            this._out.AddFunc(astub);
+            this._emitAbstractMethod(irName, md, rawMem, owner.Methods.Get(methKey) as MethodSymbol);
         }
+    }
+
+    private void _emitAbstractMethod(string name, MethodDecl method, Decl raw, MethodSymbol symbol) {
+        // Abstract methods still export a signature and physical argument count.
+        bool unionSret = symbol != null && UnionStorageLayout.WideFor(symbol.Signature.Ret) != null;
+        IrFunction stub = this._g._stubE._emitAbstractStub(name, method, unionSret);
+        stub.Attrs = this._g._classDescB._attrRefs(raw);
+        if (this._model.Symbols.HasUnions() && Mod.Has(method.ModFlags, Mod.Public)) {
+            stub.Attrs = PackedUnion.AttachSignatureTypes(stub.Attrs, symbol);
+        }
+        stub.AttrCount = stub.Attrs.Length;
+        stub.ParamAttrs = this._g._classDescB._paramAttrRefs(method, true);
+        stub.ParamAttrsLen = stub.ParamAttrs.Length;
+        stub.Visibility = DeclFacts._visCode(method.ModFlags, 1);
+        stub.MethodFlags = stub.MethodFlags | IrGenFacts._methodFlags(method.ModFlags);
+        IrGenFacts._fillParamMeta(stub, method, true);
+        this._out.AddFunc(stub);
     }
 
     // 属性：计算 getter（HasGetBody）→ 真实 get_X；extern getter → builtin 桩；auto-prop → field.get/set @__prop_X 桩。

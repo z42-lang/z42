@@ -1,0 +1,25 @@
+namespace Demo.UnionDispatchImpl;
+
+using Demo.UnionDispatch;
+
+public sealed class Counter : Reader, IHistoryReader {
+    public int Version() => 3;
+    public int Read(int n) => n + 100;
+    public override Value Read(Value value) {
+        var saved = value;
+        value = Value.Empty;
+        GC.ForceCollect();
+        return saved switch {
+            Value.Empty => value,
+            Value.Data(payload, n) => Value.Data(payload, n + 1),
+        };
+    }
+    public override Mark Advance(Mark mark) => mark switch {
+        Mark.End => mark,
+        Mark.Count(n) => Mark.Count(n + 1),
+    };
+    public Value[] History(Value[] values) => values;
+}
+
+public Reader CreateReader() => new Counter();
+public IHistoryReader CreateHistoryReader() => new Counter();
