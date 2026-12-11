@@ -4,7 +4,7 @@
 
 ## 构建供宿主调用的包
 
-从仓库根目录进入 `examples/platforms/embedding/`。工程根目录的 `z42.toml` 用 `kind = "exe"` 声明应用，用 `pack = true` 打出宿主可加载的单文件包。
+使用与 SDK 同版本的 z42 源码仓库，进入 `examples/platforms/embedding/`。这里的 `z42.toml` 用 `kind = "exe"` 声明应用，用 `pack = true` 打出宿主可加载的单文件包。
 
 ```toml
 {{#include ../../../../examples/platforms/embedding/z42.toml}}
@@ -29,7 +29,7 @@ sdk="${Z42_HOME:-$HOME/.z42}"
 
 ## 从 C 调用
 
-准备 macOS 或 Linux 的 C 编译器。从安装 SDK 的同一发行版下载相同宿主架构的 Runtime 包，例如 macOS arm64 夜间版的 `z42-runtime-nightly-macos-arm64.tar.gz`，并解压到独立目录。[发行包下载](https://github.com/z42-lang/z42/releases)
+在 macOS 或 Linux 上使用 C 编译器。头文件取自本仓库的 `src/runtime/include/`，运行库由安装好的 SDK 提供，位于 `$sdk/native/`。
 
 `Z42HostConfig` 带 ABI 版本、结构大小和解析回调。`z42_host_run_app` 读取包入口并运行，回调为 VM 提供文件字节。调用完毕后关闭宿主会话。
 
@@ -37,12 +37,11 @@ sdk="${Z42_HOME:-$HOME/.z42}"
 {{#include ../../../../examples/platforms/embedding/host.c}}
 ```
 
-仍在示例目录下，将 `runtime` 改为解压后包含 `native/` 的目录。编译时从 `native/include/` 取头文件，从 `native/` 链接运行时库。
+在示例目录下编译并运行：
 
 ```sh
-runtime="/path/to/extracted-runtime"
-cc -std=c11 -I "$runtime/native/include" host.c -L "$runtime/native" \
-  -Wl,-rpath,"$runtime/native" -lz42 -o embed-c
+cc -std=c11 -I ../../../src/runtime/include host.c -L "$sdk/native" \
+  -Wl,-rpath,"$sdk/native" -lz42 -o embed-c
 ./embed-c dist/hello-host.zpkg "$sdk/libs/z42.core.zpkg"
 ```
 
@@ -50,7 +49,7 @@ cc -std=c11 -I "$runtime/native/include" host.c -L "$runtime/native" \
 
 ## 从 Rust 调用
 
-准备 Rust 工具链和与 SDK 同版本的 z42 源码，保留示例在仓库中的目录位置。下面的 `rust-host/Cargo.toml` 通过相对路径引用 `src/runtime`，并启用解释器。
+准备 Rust 工具链。保留示例在仓库中的目录位置，`rust-host/Cargo.toml` 通过相对路径引用 `src/runtime` 并启用解释器。
 
 ```toml
 {{#include ../../../../examples/platforms/embedding/rust-host/Cargo.toml}}

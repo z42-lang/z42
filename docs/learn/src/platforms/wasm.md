@@ -10,8 +10,7 @@
 {{#include ../../../../examples/platforms/wasm/z42.toml}}
 ```
 
-`kind = "exe"` 声明可执行工程，`pack = true` 让构建产出浏览器可加载的单文件 `.zpkg`。`[platform.wasm].title` 是可选的网页标题。
-程序会输出 `Hello from the browser!`。
+`kind = "exe"` 声明可执行工程，`pack = true` 生成浏览器可加载的单文件 `.zpkg`。可选的 `title` 设置网页标题。
 
 ```z42
 // examples/platforms/wasm/src/Main.z42
@@ -42,7 +41,5 @@ z42d serve web
 ```
 
 按 `Ctrl+C` 停止预览。改完源码后，重新导出、启动预览，再刷新网页。发布时上传整个 `web/` 目录，保留其中的相对路径。
-
-更多清单字段和旗标见[平台配置](https://z42-lang.github.io/z42/reference/toolchain/platform-manifest.html#platformwasm)和[导出命令参考](https://z42-lang.github.io/z42/reference/toolchain/cli-z42.html#z42-export---rid-rid-options-manifest)。
 
 下一章将程序导出为 [iOS 与 Android 工程](mobile.md)。

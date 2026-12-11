@@ -9,12 +9,7 @@
 
 ## 测试住在 `tests/`
 
-进入 `examples/practice/testing/math/`。工程根目录的 `z42.toml` 声明一个库工程，`[sources]` 只收录 `src/` 下的库代码。
-`z42 test` 自动发现同级 `tests/` 里的测试文件。
-
-```toml
-{{#include ../../../../examples/practice/testing/math/z42.toml}}
-```
+进入 `examples/practice/testing/math/`。这里的 `z42.toml` 用 `kind = "lib"` 声明库工程。`z42 test` 会发现与 `src/` 同级的 `tests/` 里的测试文件。
 
 **一个测试文件就是一个测试目标**，目标名是文件名去掉扩展名：
 

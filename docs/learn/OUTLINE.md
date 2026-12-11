@@ -74,7 +74,7 @@
 |---|------|------|------|------|
 | 39 | WebAssembly | `platforms/wasm` | 工程清单、导出浏览器工程、用 `z42d serve` 预览 | 🟢（会话校验离线导出） |
 | 40 | iOS 与 Android | `platforms/mobile` | 应用标识、workload 安装、导出并在平台开发工具中运行 | 🟢（会话校验 Android 骨架和 iOS 缺少运行时诊断） |
-| 41 | 在 C / Rust 程序中嵌入 z42 | `platforms/embedding` | 应用包、匹配的 Runtime、C 编译与 Cargo 配置 | 🟢（会话校验应用包，宿主需要本机工具） |
+| 41 | 在 C / Rust 程序中嵌入 z42 | `platforms/embedding` | 应用包、SDK 运行库、C 编译与 Cargo 配置 | 🟢（会话校验应用包，宿主需要本机工具） |
 
 ## 附录（appendix）
 

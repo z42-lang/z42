@@ -3,23 +3,9 @@
 把[流式 I/O](streams.md)里的计数程序做成一个可交付的工具。这个工具接收日志路径和级别，
 逐行统计匹配的记录，并输出一行 JSON，供人或脚本读取。
 
-## 准备工程和输入
-
-进入配套工程 `examples/stdlib/cli/log-summary/`。清单把程序声明为可执行工程，并从 `counter/` 引用计数库。该目录也有自己的 `z42.toml`，工程名是 `log-summary-counter`。
-
-```toml
-{{#include ../../../../examples/stdlib/cli/log-summary/z42.toml}}
-```
-
-程序读取工程根目录的 `events.txt`。自己建示例时，将以下内容保存到这个文件。
-
-```text
-{{#include ../../../../examples/stdlib/cli/log-summary/events.txt}}
-```
-
 ## 跑一次
 
-从 `log-summary/` 运行下面两条命令。
+进入 `examples/stdlib/cli/log-summary/`，用工程自带的 `events.txt` 作为输入，运行下面两条命令。
 
 ```console
 {{#include ../../../../examples/stdlib/cli/log-summary/run.console:success}}
@@ -57,7 +43,14 @@
 
 ## 输出结果，报告失败
 
-构建应用时，工具链会先构建 `counter/` 中的计数库。
+应用的 `z42.toml` 用以下配置引用 `counter/` 中的计数库。依赖名与 `counter/z42.toml` 中的工程名一致。
+
+```toml
+[dependencies]
+log-summary-counter = { path = "counter" }
+```
+
+工具链会先构建该库，再构建应用。
 `CountByLevel` 接收一个流和级别，[逐行读取](streams.md#逐行统计)输入，遇到匹配的前缀就加一。
 
 ```z42

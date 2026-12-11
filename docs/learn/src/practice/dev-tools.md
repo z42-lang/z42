@@ -20,13 +20,7 @@ z42d install vscode
 
 ## 在断点停下来
 
-使用带调试组件的桌面 SDK 和上节安装的 VS Code 扩展。工作区根目录应同时包含 `z42.toml`、`src/` 和 `.vscode/`。
-
-```toml
-{{#include ../../../../examples/practice/dev-tools/debugging/z42.toml}}
-```
-
-工程名 `debug-demo` 决定构建产物的文件名。把下面的入口放在 `src/Main.z42`。
+使用带调试组件的桌面 SDK 和上节安装的 VS Code 扩展。用 VS Code 打开 `z42.toml` 所在目录，确认清单的 `[project].name` 是 `debug-demo`。入口在 `src/Main.z42`。
 
 ```z42
 // examples/practice/dev-tools/debugging/src/Main.z42

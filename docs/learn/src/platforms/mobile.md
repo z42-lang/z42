@@ -16,7 +16,7 @@
 ```
 
 `kind = "exe"` 和 `pack = true` 让工程构建出包含入口的单文件应用包。`bundle_id` 是 iOS 应用的标识，`app_id` 是 Android 应用的标识。两处 `display_name` 设置显示名称。
-下面以 nightly SDK 为例。使用其他发行版时，将安装和导出命令里的 `nightly` 改成对应版本。
+下面以 nightly SDK 为例。使用其他发行版时，将命令里的 `nightly` 改为对应版本。`z42 workload install` 会下载相应平台的运行时。
 
 ## Android
 

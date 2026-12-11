@@ -70,7 +70,7 @@ z42 publish --output publish
 
 ### 随应用交付运行时
 
-要让未安装 z42 的机器运行应用，使用 `--self-contained`。发布前需要准备目标 RID 的嵌入式 apphost 和同版本标准库；选用动态链接时还要准备运行时动态库。将这些产物通过构建钩子或环境变量交给发布命令。[自包含发布配置](https://z42-lang.github.io/z42/reference/toolchain/cli-z42.html#z42-publish-options-manifest)
+要随应用提供运行时，先按参考配置嵌入式宿主和标准库，再使用 `--self-contained`。[自包含发布配置](https://z42-lang.github.io/z42/reference/toolchain/cli-z42.html#z42-publish-options-manifest)
 
 应用带有运行时配置时，发布器会复制 `app.runtimeconfig.toml`。下一章演示怎样[设置和覆盖运行时配置](runtime-config.md)。
 
