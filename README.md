@@ -11,12 +11,12 @@ z42 is a statically typed language with C#-style syntax and an embeddable runtim
 
 ## Why z42?
 
-| Area | What z42 offers |
-|---|---|
-| **Language design** | Top-level functions and local type inference keep programs concise. Model data with value-type structs, `[Record]`, and named unions with exhaustive `switch` matching. Generics and interfaces support reusable libraries. |
-| **Runtime and performance** | The interpreter and Cranelift JIT execute the same bytecode. Garbage collection manages heap objects, and escape analysis can keep eligible objects off the managed heap. [Execution model](docs/internals/src/runtime/execution-model.md) |
-| **Cross-platform development** | Publish desktop applications, export browser apps with WebAssembly, or generate iOS and Android projects. Embed z42 in C or Rust hosts, and use explicit bindings to call native code. [Embedding reference](https://z42-lang.github.io/z42/reference/embedding/) |
-| **Development workflow** | Run a single source file, explore code in the REPL, or build and test projects with the SDK. Analyzers, source generators, and build hooks extend the toolchain. |
+| Area | What z42 offers | Read more |
+|---|---|---|
+| **Language design** | Write concise programs and use types to model data, express contracts, and build reusable libraries. | [Language reference](https://z42-lang.github.io/z42/reference/language/) |
+| **Runtime and performance** | A common bytecode format supports multiple execution strategies in a managed runtime. The compiler and runtime optimize execution and memory use. | [Runtime internals](https://z42-lang.github.io/z42/internals/runtime/) |
+| **Cross-platform development** | Compile application logic into platform-independent packages and prepare them for distribution or embedding on different targets. | [Publishing and export](https://z42-lang.github.io/z42/internals/toolchain/platform-export.html) · [Embedding reference](https://z42-lang.github.io/z42/reference/embedding/) |
+| **Development workflow** | Use one extensible SDK from interactive exploration through project development, validation, and delivery. | [Toolchain reference](https://z42-lang.github.io/z42/reference/toolchain/) |
 
 Async functions support `async`, `await`, and `sync` today. Structured task scheduling,
 AOT compilation, and hot reload are planned. [Async functions](https://z42-lang.github.io/z42/reference/language/async.html) · [Design philosophy](docs/internals/src/philosophy.md)
