@@ -12,6 +12,7 @@ z42 run greet.z42 -- 小明
 | `getting-started/` | [入门](../docs/learn/src/getting-started)：`hello-world/`、`projects/` |
 | `basics/` | [基础](../docs/learn/src/basics)：`variables` / `operators` / `strings` / `control-flow` / `functions` / `collections` / `tuples` |
 | `types/` | [类型](../docs/learn/src/types)：`classes` / `structs-records` / `inheritance` / `interfaces` / `generics` / `generic-constraints` / `exceptions` / `lambdas` / `subscriptions` / `patterns` / `attributes-reflection` / `attributes` / `organization` |
+| `advanced/` | [异步函数](../docs/learn/src/advanced/async.md) |
 | `stdlib/` | [标准库](../docs/learn/src/stdlib)：`files` / `streams` / `data-formats` / `text` / `cli` |
 | `practice/` | [工程实践](../docs/learn/src/practice)：`dev-tools` / `doc-comments` / `testing` / `workspaces` / `publishing` / `runtime-config` / `plugins` |
 
