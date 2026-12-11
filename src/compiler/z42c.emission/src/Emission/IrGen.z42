@@ -169,12 +169,27 @@ public sealed class IrGen {
 
     internal void NoteUnionInstance(Z42Type type, UnionStorageLayout layout = null) {
         if (!(type is Z42InstantiatedType)) { return; }
-        if (this._unionInstances == null) { this._unionInstances = new StrMap(); }
         string key = LayoutKey.Of(type);
-        if (this._unionInstances.ContainsKey(key)) { return; }
+        if (!this._rememberUnionStorage(key, type)) { return; }
         if (layout == null) { layout = UnionStorageLayout.For(type); }
         this.Layouts.RegisterUnionInstance(key, layout);
+    }
+
+    internal void NoteInlineUnionField(Z42Type type) {
+        var owner = UnionCaseSymbol.UnionOf(type);
+        if (owner != null && owner.IsImported) {
+            // The loader validates inline regions against the package's own TYPE records.
+            this._rememberUnionStorage(LayoutKey.Of(type), type);
+        } else {
+            this.NoteUnionInstance(type);
+        }
+    }
+
+    private bool _rememberUnionStorage(string key, Z42Type type) {
+        if (this._unionInstances == null) { this._unionInstances = new StrMap(); }
+        if (this._unionInstances.ContainsKey(key)) { return false; }
         this._unionInstances.Put(key, type);
+        return true;
     }
 
     public void NoteInstName(string instName) {
@@ -433,7 +448,7 @@ public sealed class IrGen {
             if (SpecializationGuard.Exceeded(this, cu, ilDone)) { break; }
         }
         // lift 函数末尾追加（port-z42c-closures；镜像 C# _liftedFunctions AddRange）
-        // Constructed host descriptors can be the first use of a concrete union in this CU.
+        // Constructed hosts and inline fields can require additional union storage descriptors.
         if (this._unionInstances != null) {
             foreach (var key in this._unionInstances.Keys()) {
                 types.EmitUnionInstance(key, this._unionInstances.Get(key) as Z42Type);

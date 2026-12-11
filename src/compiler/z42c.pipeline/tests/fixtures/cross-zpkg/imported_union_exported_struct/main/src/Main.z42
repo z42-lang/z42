@@ -1,0 +1,13 @@
+namespace Demo.UnionExportApp;
+
+using Demo.UnionExportTypes;
+
+internal struct Inner {
+    private Compact _value;
+}
+
+public struct Outer {
+    internal Inner Storage;
+}
+
+void Main() {}

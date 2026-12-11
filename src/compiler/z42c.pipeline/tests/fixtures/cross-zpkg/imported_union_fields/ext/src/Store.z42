@@ -1,0 +1,65 @@
+namespace Demo.UnionFieldStores;
+
+using Demo.UnionFieldTypes;
+
+public class Store {
+    private Packet _value;
+    private Demo.OtherUnionFieldTypes.Packet _compact;
+    internal Packet Current { get; set; }
+    private static SharedValue _shared = SharedValue.Count(23L);
+
+    public WeakHandle Fill(int code) {
+        var item = new Payload(code);
+        this._value = Packet.Nested(Atom.Item(item), "value");
+        this._compact = Demo.OtherUnionFieldTypes.Packet.Number(code + 1);
+        return WeakHandle.MakeWeak(item);
+    }
+
+    public int Read() => ReadCode(this._value);
+
+    public bool IsEmpty() => this._value is Packet.Empty;
+
+    public int ReadCompact() => this._compact switch {
+        Demo.OtherUnionFieldTypes.Packet.Number(n) => n,
+        _ => 0,
+    };
+
+    public void Clear() { this._value = Packet.Nested(Atom.Count(-1L), "replaced"); }
+
+    internal static int ReadCode(Packet value) => value switch {
+        Packet.Empty => 0,
+        Packet.Nested(Atom.Empty, _) => 0,
+        Packet.Nested(Atom.Count(n), _) => (int)n,
+        Packet.Nested(Atom.Item(item), _) => item.Code,
+    };
+
+    private static WeakHandle FillShared(int code) {
+        var item = new Payload(code);
+        _shared = SharedValue.Item(item);
+        return WeakHandle.MakeWeak(item);
+    }
+
+    private static bool SharedHasCode(int code) =>
+        _shared is SharedValue.Item(item) && item.Code == code;
+
+    internal static bool IsAlive(WeakHandle weak) => WeakHandle.Upgrade(weak) != null;
+
+    public static void VerifyPropertiesAndStatics() {
+        var owner = new Store();
+        Assert.True(owner.Current is Packet.Empty);
+        owner.Current = Packet.Nested(Atom.Count(11L), "property");
+        var copy = owner.Current;
+        owner.Current = Packet.Empty;
+        Assert.Equal(11, ReadCode(copy));
+        Assert.True(owner.Current is Packet.Empty);
+
+        Assert.True(_shared is SharedValue.Count(23L));
+        var weak = FillShared(29);
+        GC.ForceCollect();
+        Assert.True(SharedHasCode(29));
+        Assert.True(IsAlive(weak));
+        _shared = SharedValue.Empty;
+        GC.ForceCollect();
+        Assert.True(!IsAlive(weak));
+    }
+}
