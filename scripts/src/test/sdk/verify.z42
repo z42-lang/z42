@@ -81,6 +81,10 @@ int _verifyDist(string distDir) {
     if (!File.Exists(Path.Join(distDir, "programs/launcher/launcher.zpkg"))) {
         ConsoleError.WriteLine("error: programs/launcher/launcher.zpkg not in package at " + distDir); bad = true;
     }
+    foreach (var receipt in _sdkPublishReceipts(distDir)) {
+        ConsoleError.WriteLine("error: publish receipt in SDK: " + receipt);
+        bad = true;
+    }
     if (!_verifySharedDistribution(distDir)) { bad = true; }
     string apphostTmpl = "";
     if (onlyTag != "launcher") {

@@ -107,6 +107,8 @@ graph LR
   用的都是它。`z42c.driver` 的非 stdlib 项目依赖（`z42c.optimization` / `z42c.semantics` / `z42c.emission` / `z42c.pipeline` 等）由
   `z42 publish` 自动解析、拷到同一落点 `programs/z42c/`，**因此不单独登记组件**，include 里只写
   一次 `"z42c"`（编译器域的其它包同样随 publish 落进 `programs/z42c/`，不进 `libs/`）。
+  `z42i` 的托管入口和终端行编辑器部署在 `programs/z42i/`，共享的编译器包由运行时配置中的
+  `probing-paths = "../z42c"` 解析。发行和开发 SDK 组装时都移除 apphost 的发布回执，回执用于增量发布时追踪文件归属。
 - **② 固定形态组件**不经 publish，由 `scripts/src/package/install.z42` 按 kind 从构建产物
   拷进包，但**同样逐个登记**，不留「隐形」组件：`z42vm` / `apphost-stub` 是 `cargo-bin`；
   `native` 是 `cargo-native`（嵌入件 `libz42.{a,dylib,so}` / `z42.{lib,dll,dll.lib}` + 头文件 + ext 动态库，
