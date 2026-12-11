@@ -124,6 +124,10 @@ public static class TaskNative {
     [Native("__task_wait_any_settled")]
     public static extern async long WaitAnySettled(object tasks);
 
+    /// 查询最早成功或未成功完成的任务下标，无匹配时返回 `-1`。
+    [Native("__task_find_first_completed")]
+    public static extern long FindFirstCompleted(object tasks, bool successful);
+
     /// 异步延时指定毫秒数；若期间触发取消或超时则分别抛 `OperationCanceledException` / `TimeoutException`。
     [Native("__task_delay")]
     public static extern async void Delay(long millis);

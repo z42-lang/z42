@@ -209,7 +209,9 @@ impl TaskRuntime {
             WaitKind::AnyTask(targets) => {
                 let code = match winner {
                     // Notification order can differ from publication order across producers.
-                    WAIT_READY => self.first_settled(&targets).map_or(hint as i64, |idx| idx as i64),
+                    WAIT_READY => self
+                        .first_settled(&targets, is_terminal_status)
+                        .map_or(hint as i64, |idx| idx as i64),
                     WAIT_CANCELED => -2,
                     WAIT_TIMEOUT => -3,
                     _ => -1,

@@ -304,6 +304,15 @@ pub(crate) mod typed {
         rt.wait_any_settled(rt, ctx, tasks)
     }
 
+    #[builtin(name = "__task_find_first_completed")]
+    pub(crate) fn task_find_first_completed(
+        ctx: &VmContext,
+        tasks: &Value,
+        successful: bool,
+    ) -> Result<i64, BuiltinError> {
+        ctx.core().exec().task_runtime.find_first_completed(tasks, successful)
+    }
+
     #[builtin(name = "__task_delay")]
     pub(crate) fn task_delay(ctx: &VmContext, millis: i64) -> Result<(), BuiltinError> {
         let m = module_arc(ctx)?;
