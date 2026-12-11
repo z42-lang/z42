@@ -494,6 +494,8 @@ z42b publish: desktop apphost not available (the apphost ships with the desktop 
 
 `--self-contained` 输出一个应用目录，包括可执行文件、`app.zpkg` 和 `libs/`。动态链接时还包含运行时动态库与其依赖。应用有配置侧车时，发布目录中的文件名为 `app.runtimeconfig.toml`。输出根依次取 `--output`、`[platform.desktop].publish_dir`、`<output_dir>/publish`。
 
+自包含发布需要目标 RID 的嵌入式 apphost 和配套标准库。通过工程的 `[build]` 钩子登记这些产物，或把宿主与标准库目录分别传给 `Z42_EMBED_APPHOST` 和 `Z42_EMBED_LIBS`。使用 `[platform.desktop] link = "dynamic"` 时，还须通过钩子或 `Z42_EMBED_DYLIB` 提供运行时动态库。
+
 复用发布目录时，工具会移除自己登记过、当前不再需要且内容未被修改的文件。
 未登记的文件与用户修改过的文件会保留。托管依赖只发布应用主包 DEPS 可达且已位于 dist 的包；共用 dist 中的其他应用与无关 `.zpkg` 不会被带走或阻断发布。可达包损坏仍会报错。indexed 输入的散装字节码随主包和依赖一起发布；dist 中 native 库仍按原生库文件名规则携带。
 多个项目共用目录时，相同依赖内容可以共享；覆盖另一个项目仍登记使用的不同内容会报 `conflicting deployment payload`，且不写入该批复制文件。请分开输出目录，或先让其他项目移除该依赖并重新构建/发布以解除归属。
