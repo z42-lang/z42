@@ -9,7 +9,6 @@
 - [安装 z42](getting-started/install.md)
 - [Hello, World](getting-started/hello-world.md)
 - [工程与构建](getting-started/projects.md)
-- [读懂编译错误](getting-started/tooling.md)
 - [阅读说明](getting-started/how-to-read.md)
 
 ---
