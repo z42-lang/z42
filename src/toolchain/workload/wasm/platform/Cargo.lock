@@ -565,6 +565,7 @@ dependencies = [
  "blake3",
  "cc",
  "getrandom",
+ "indexmap",
  "libc",
  "parking_lot",
  "rustc-hash",
