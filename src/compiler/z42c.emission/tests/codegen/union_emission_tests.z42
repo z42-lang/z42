@@ -146,7 +146,13 @@ void test_public_union_exports_branch_metadata_and_native_layout() {
 [Test]
 void test_union_exports_require_metadata() {
     string prefix = "public union U { End, Bytes(int) } ";
-    Assert.True(IrDump.BuildModuleD(prefix + "class C { public U Field; }", "field.z42", null, null).DiagMsgs()[0].Contains("E0501"));
+    var structField = IrDump.BuildModuleD(prefix + "public struct S { public U Field; }", "field.z42", null, null);
+    Assert.Equal(1, structField.ErrorCount);
+    Assert.True(structField.DiagMsgs()[0].Contains("E0501"));
+    var hiddenField = IrDump.BuildModuleD("union U { End, Bytes(int) } public class C { public U Field; }",
+        "hidden-field.z42", null, null);
+    Assert.Equal(1, hiddenField.ErrorCount);
+    Assert.True(hiddenField.DiagMsgs()[0].Contains("E0441"));
     string hidden = "union U { End, Bytes(int) } public U Make() => U.End;";
     Assert.True(IrDump.BuildModuleD(hidden, "hidden.z42", null, null).DiagMsgs()[0].Contains("E0501"));
     string generic = "public union G<T> { End, Data(T) } public union U { End, Data(G<int>) }";
@@ -259,9 +265,15 @@ void test_union_array_field_keeps_the_element_identity_in_one_reference_slot() {
 }
 
 [Test]
-void test_union_array_fields_respect_member_visibility() {
+void test_public_union_array_fields_keep_the_storage_name() {
     string prefix = "public union U { End, Bytes(int) } ";
-    Assert.True(IrDump.BuildModuleD(prefix + "class C { public U[] Values; }", "public.z42", null, null).DiagMsgs()[0].Contains("E0501"));
+    var exported = IrDump.BuildModuleD(prefix + "public class C { public U[] Values; protected static U[] Shared; }",
+        "public.z42", null, null);
+    Assert.Equal(0, exported.ErrorCount);
+    var owner = exported.Module.Classes[2];
+    Assert.Equal("C", owner.Name);
+    Assert.Equal("$union.U[]", owner.Fields[0].Type);
+    Assert.Equal("$union.U[]", owner.StaticFields[0].Type);
     var local = IrDump.BuildModuleD(prefix + "struct S<T> { internal U[] Values; }", "generic.z42", null, null);
     Assert.Equal(0, local.ErrorCount);
 }
