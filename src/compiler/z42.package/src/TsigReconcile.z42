@@ -244,6 +244,7 @@ public static class TsigReconcile {
             methods[mi].IsAsync = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfaceSentinel, mi.ToString());
             methods[mi].IsPassthroughAsync = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfacePassthroughSentinel, mi.ToString());
             methods[mi].RetIsAsyncDelegate = IrAsync.HasPayload(cd.Attrs, cd.AttrCount, IrAsync.IfaceDelegateSentinel, IrAsync.EncodeSlot(mi, IrAsync.RetSlot));
+            methods[mi].UnionTypes = IrUnionSignature.InterfaceTypes(cd.Attrs, cd.AttrCount, mi);
             IrIfaceMethodGenerics.Restore(cd.Attrs, cd.AttrCount, mi, methods[mi]);
             ipbase = ipbase + ipc;
             mi = mi + 1;

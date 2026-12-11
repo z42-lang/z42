@@ -1,0 +1,9 @@
+namespace Demo.UnionMemberFacadeApp;
+
+using Demo.UnionMemberFacade;
+
+void Main() {
+    var reader = Create();
+    Assert.Equal(1, reader.Version());
+    var value = reader.Expose();
+}

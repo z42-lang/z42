@@ -1,0 +1,16 @@
+namespace Demo.UnionMemberFacade;
+
+using Demo.UnionMemberLayout;
+
+public interface IReader {
+    int Version();
+    Value Expose();
+}
+public interface IChild : IReader {}
+
+internal class Reader : IChild {
+    public int Version() => 1;
+    public Value Expose() => Value.Text("hello");
+}
+
+public IChild Create() => new Reader();

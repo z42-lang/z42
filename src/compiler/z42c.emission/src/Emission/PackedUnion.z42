@@ -147,7 +147,7 @@ internal static class PackedUnion {
         }
         foreach (var name in symbols.InterfacesByFqn.Keys()) {
             var owner = symbols.InterfacesByFqn.Get(name) as Z42InterfaceType;
-            if (owner != null && !owner.IsImported && PackedUnion._unsupportedSignatures(owner.Methods, true)) {
+            if (owner != null && !owner.IsImported && PackedUnion._unsupportedInterfaceSignatures(owner)) {
                 return "union values in interface signatures require runtime type metadata";
             }
         }
@@ -235,7 +235,7 @@ internal static class PackedUnion {
             if (method == null || !PackedUnion.Contains(method.Signature)) { continue; }
             bool specializeHost = needsMetadata && method.CanSpecializeUnionHostSignature(owner);
             bool specialize = specializeHost || (!needsMetadata && owner == null && method.CanSpecializeUnionFunction());
-            if ((PackedUnion._exported(method.Visibility) && (needsMetadata || !PackedUnion._directExport(owner, method)
+            if ((PackedUnion._exported(method.Visibility) && (needsMetadata || !PackedUnion._canExportMethod(owner, method)
                     || !PackedUnion._canExportSignature(method.Signature)))
                 || (method.TypeParamCount > 0 && !specialize)
                 || (method.Decl != null && Mod.Has(method.Decl.ModFlags, Mod.Extern))) { return true; }
@@ -259,22 +259,43 @@ internal static class PackedUnion {
         return PackedUnion._canExportValue(signature.Ret) && PackedUnion._canExportParameters(signature);
     }
 
-    private static bool _directExport(Z42ClassType owner, MethodSymbol method) {
-        if (owner == null) { return true; }
-        MethodDecl decl = method.Decl;
-        return owner.Visibility == "public" && method.Visibility == "public"
-            && decl != null && !decl.IsCtor && (method.IsStatic || owner.IsSealed || owner.IsStruct)
-            && !Mod.Has(decl.ModFlags, Mod.Virtual | Mod.Override | Mod.Abstract | Mod.Sealed);
+    private static bool _unsupportedInterfaceSignatures(Z42InterfaceType owner) {
+        foreach (var name in owner.Methods.Keys()) {
+            var method = owner.Methods.Get(name) as MethodSymbol;
+            if (method == null || !PackedUnion.Contains(method.Signature)) { continue; }
+            if (owner.Visibility != "public" || owner.TypeParamCount != 0 || method.Decl == null
+                || method.IsStatic || method.TypeParamCount != 0 || !PackedUnion._canExportSignature(method.Signature)) {
+                return true;
+            }
+            for (int i = 0; i < method.Signature.ParamCount; i = i + 1) {
+                if (method.Signature.IsRefParam(i) && PackedUnion.Contains(method.Signature.ParamTypes[i])) { return true; }
+            }
+        }
+        return false;
+    }
+
+    private static bool _canExportMethod(Z42ClassType owner, MethodSymbol method) {
+        return owner == null || (method.Visibility == "public"
+            && method.Decl != null && !method.Decl.IsCtor);
     }
 
     internal static IrAttrRef[] AttachSignatureTypes(IrAttrRef[] attrs, MethodSymbol method) {
         if (method == null || !PackedUnion.Contains(method.Signature)) { return attrs; }
+        return IrUnionSignature.AttachFunctionTypes(attrs, PackedUnion._signatureTypeNames(method.Signature));
+    }
+
+    internal static IrAttrRef[] AttachInterfaceSignatureTypes(IrAttrRef[] attrs, int slot, MethodSymbol method) {
+        if (method == null || !PackedUnion.Contains(method.Signature)) { return attrs; }
+        return IrUnionSignature.AttachInterfaceTypes(attrs, slot, PackedUnion._signatureTypeNames(method.Signature));
+    }
+
+    private static string[] _signatureTypeNames(Z42FuncType signature) {
         var names = new List<string>();
-        PackedUnion._addSignatureType(names, method.Signature.Ret);
-        for (int i = 0; i < method.Signature.ParamCount; i = i + 1) {
-            PackedUnion._addSignatureType(names, method.Signature.ParamTypes[i]);
+        PackedUnion._addSignatureType(names, signature.Ret);
+        for (int i = 0; i < signature.ParamCount; i = i + 1) {
+            PackedUnion._addSignatureType(names, signature.ParamTypes[i]);
         }
-        return IrUnionSignature.AttachFunctionTypes(attrs, names.ToArray());
+        return names.ToArray();
     }
 
     private static void _addSignatureType(List<string> names, Z42Type type) {

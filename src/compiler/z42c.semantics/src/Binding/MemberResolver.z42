@@ -186,6 +186,7 @@ public sealed partial class MemberResolver {
                         + "`: a `Self` parameter has no safe bound here — use a type parameter instead, e.g. `where T : "
                         + it.Name() + "`", sp);
                 }
+                this._tc._overload.CheckUnionSignature(ims, env.Symbols, sp);
                 var iRecv = iown as Z42InstantiatedInterfaceType;
                 Z42Type[] explicitArgs = MethodTypeArgSubst.ExplicitTypeArgs(call, env);
                 var declaration = ims.Signature;
@@ -325,6 +326,7 @@ public sealed partial class MemberResolver {
             IfaceMethodHit chit = this._tc._expr._constraintIfaceHit(env, rt.Name(), mem.Name);
             MethodSymbol cms = chit != null ? chit.Sym : null;
             if (cms != null && cms.Signature != null) {
+                this._tc._overload.CheckUnionSignature(cms, env.Symbols, sp);
                 Z42FuncType csig = MemberResolver._substSelfSig(cms.Signature, rt);
                 args = this._tc._overload.BindArgsToSignature(args, rawArgs, argCount, csig, env);
                 // check-constraint-iface-method-args：`Self→rt` 替换后形参是**裸型参**，`BindArgsToSignature`

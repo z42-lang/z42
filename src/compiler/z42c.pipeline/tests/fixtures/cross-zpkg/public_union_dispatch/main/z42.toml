@@ -1,0 +1,9 @@
+[project]
+name = "demo.uniondispatchapp"
+version = "0.1.0"
+kind = "exe"
+pack = true
+
+[dependencies]
+"demo.uniondispatch" = "0.1.0"
+"demo.uniondispatchimpl" = "0.1.0"

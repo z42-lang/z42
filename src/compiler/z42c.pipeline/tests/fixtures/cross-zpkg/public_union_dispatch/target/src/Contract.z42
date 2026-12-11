@@ -1,0 +1,18 @@
+namespace Demo.UnionDispatch;
+
+public union Value { Empty, Text(string, int) }
+public union Mark { End, Count(int) }
+
+public interface IReader {
+    int Version();
+    Value Read(Value value);
+    Mark Advance(Mark mark);
+}
+public interface IHistoryReader : IReader {
+    Value[] History(Value[] values);
+}
+
+public abstract class Reader {
+    public abstract Value Read(Value value);
+    public virtual Mark Advance(Mark mark) => Mark.End;
+}
