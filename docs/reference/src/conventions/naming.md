@@ -533,8 +533,8 @@ switch (p) { case (_, 0): … }
 
 ## 22. Async 后缀：当前不约束
 
-C# 公约是 `async Task<T> LoadAsync()`（`Async` 后缀）。z42 的 async/await 尚未落地，
-后缀策略留待彼时决定。**目前不要**主动给方法加 `Async` 后缀。
+C# 公约是 `async Task<T> LoadAsync()`（`Async` 后缀）。z42 的[异步函数](../language/async.md)
+沿用普通方法的命名方式，例如 `async string Load()`。
 
 ---
 

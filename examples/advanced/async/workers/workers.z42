@@ -1,0 +1,41 @@
+using Std.IO;
+using Std.Threading;
+
+async int CountCharacters(string text) {
+    return text.Length;
+}
+
+async void ReportCount(string text, Channel<int> entered, Channel<int> resume, Channel<int> result) {
+    entered.Send(1);
+    resume.Recv();
+    int count = await CountCharacters(text);
+    result.Send(count);
+}
+
+void Main() {
+    var entered = new Channel<int>();
+    var resume = new Channel<int>();
+    var resultA = new Channel<int>();
+    var resultB = new Channel<int>();
+
+    Thread a = Thread.Start(() => {
+        sync ReportCount("hello", entered, resume, resultA);
+    });
+    entered.Recv();
+    Console.WriteLine("A 已进入异步函数");
+
+    Thread b = Thread.Start(() => {
+        sync ReportCount("z42", entered, resume, resultB);
+    });
+    entered.Recv();
+    Console.WriteLine("B 已进入异步函数");
+
+    Console.WriteLine("两个异步调用都在进行中");
+    resume.Send(1);
+    resume.Send(1);
+    Console.WriteLine($"A 完成：{resultA.Recv()} 个字符");
+    Console.WriteLine($"B 完成：{resultB.Recv()} 个字符");
+
+    a.Join();
+    b.Join();
+}
