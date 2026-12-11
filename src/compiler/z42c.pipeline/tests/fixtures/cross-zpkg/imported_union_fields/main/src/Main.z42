@@ -1,0 +1,29 @@
+namespace Demo.UnionFieldApp;
+
+using Demo.UnionFieldStores;
+
+class Derived : Store {
+    public string Label = "derived";
+}
+
+bool IsAlive(WeakHandle weak) => WeakHandle.Upgrade(weak) != null;
+
+void Main() {
+    var owner = new Derived();
+    Assert.True(owner.IsEmpty());
+    var weak = owner.Fill(41);
+    GC.ForceCollect();
+    Assert.True(IsAlive(weak));
+    Assert.Equal(41, owner.Read());
+    Assert.Equal(42, owner.ReadCompact());
+    Assert.Equal("derived", owner.Label);
+    owner.Clear();
+    GC.ForceCollect();
+    Assert.True(!IsAlive(weak));
+    Assert.Equal(-1, owner.Read());
+    Assert.Equal(42, owner.ReadCompact());
+    Assert.Equal("derived", owner.Label);
+
+    Store.VerifyPropertiesAndStatics();
+    StructStore.Verify();
+}

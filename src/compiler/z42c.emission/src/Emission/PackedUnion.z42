@@ -132,10 +132,6 @@ internal static class PackedUnion {
             foreach (var name in owner.Fields.Keys()) {
                 var field = owner.Fields.Get(name) as FieldSymbol;
                 if (field == null) { continue; }
-                var fieldUnion = UnionCaseSymbol.UnionOf(field.FieldType);
-                if (fieldUnion != null && fieldUnion.IsImported) {
-                    return "direct fields of an imported union type require cross-package field layout support";
-                }
                 if (PackedUnion.Contains(field.FieldType)
                     && PackedUnion.FieldStorageName(owner, field) == "" && !PackedUnion.IsDependentField(owner, field)) {
                     return "union field storage requires runtime layout support";

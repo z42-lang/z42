@@ -1,0 +1,57 @@
+namespace Demo.UnionFieldStores;
+
+using Demo.UnionFieldTypes;
+
+internal struct Cell {
+    internal int Marker;
+    internal Packet Value;
+    internal Packet Current { get; set; }
+    internal string Neighbor;
+}
+
+internal sealed class Root {
+    internal Cell Cell;
+    internal WeakHandle Watch;
+
+    internal void Fill() {
+        var item = new Payload(42);
+        this.Watch = WeakHandle.MakeWeak(item);
+        this.Cell.Marker = 17;
+        this.Cell.Neighbor = "neighbor";
+        this.Cell.Value = Packet.Nested(Atom.Item(item), "nested");
+    }
+}
+
+public static class StructStore {
+    private static void CheckCopy(Root owner) {
+        var local = owner.Cell;
+        var copy = local;
+        local.Value = Packet.Empty;
+        Assert.True(local.Value is Packet.Empty);
+        Assert.Equal(42, Store.ReadCode(copy.Value));
+        Assert.Equal(17, copy.Marker);
+        Assert.Equal("neighbor", copy.Neighbor);
+        var entries = new Cell[2];
+        entries[0] = copy;
+        Array.CopyRange(entries, 0, entries, 1, 1);
+        Assert.Equal(42, Store.ReadCode(entries[1].Value));
+
+        copy.Current = Packet.Nested(Atom.Count(7L), "property");
+        Assert.Equal(7, Store.ReadCode(copy.Current));
+        Assert.True(owner.Cell.Current is Packet.Empty);
+    }
+
+    public static void Verify() {
+        var owner = new Root();
+        Assert.True(owner.Cell.Value is Packet.Empty);
+        for (int i = 0; i < 4; i = i + 1) { GC.ForceCollect(); }
+        owner.Fill();
+        GC.ForceCollect();
+        Assert.True(Store.IsAlive(owner.Watch));
+        CheckCopy(owner);
+        owner.Cell.Value = Packet.Empty;
+        GC.ForceCollect();
+        Assert.True(!Store.IsAlive(owner.Watch));
+        Assert.Equal(17, owner.Cell.Marker);
+    }
+}

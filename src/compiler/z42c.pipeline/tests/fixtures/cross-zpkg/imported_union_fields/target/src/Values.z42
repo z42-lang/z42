@@ -1,0 +1,9 @@
+namespace Demo.UnionFieldTypes;
+
+public sealed class Payload {
+    public int Code;
+    public Payload(int code) { this.Code = code; }
+}
+public union Atom { Empty, Item(Payload), Count(long) }
+public union Packet { Empty, Nested(Atom, string) }
+public union SharedValue { Empty, Item(Payload), Count(long) }

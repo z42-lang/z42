@@ -327,9 +327,10 @@ impl LazyLoader {
             // complete-generic-instantiation D4-fix：同上，类型侧。结构**不**一致时仍按歧义
             // 处理（两个消费方对着不同版本的生产方编出来的布局真会不同），不静默取第一份。
             if let Some(prev) = self.type_registry.get(&name) {
-                if !(is_generic_instantiation(&name) && same_type_shape(prev, &desc)) {
+                let generated = is_generic_instantiation(&name)
+                    || crate::object::value::is_storage_name(&name);
+                if !(generated && same_type_shape(prev, &desc)) {
                     self.note_redefined_type(&name, source, redefined);
-                    continue;
                 }
                 continue;
             }
@@ -433,7 +434,12 @@ pub(super) fn same_type_shape(a: &TypeDesc, b: &TypeDesc) -> bool {
     {
         return false;
     }
-    match (a.struct_layout(), b.struct_layout()) {
+    let layouts = (a.struct_layout_ref(), b.struct_layout_ref());
+    if crate::object::value::is_storage_name(&a.name) {
+        // The consumer's embedded layout must agree on the branches as well as the offsets.
+        return matches!(layouts, (Some(x), Some(y)) if x.union_layout.is_some() && x == y);
+    }
+    match layouts {
         (None, None) => true,
         (Some(x), Some(y)) => {
             x.size == y.size && x.ref_offsets == y.ref_offsets && x.ref_kinds == y.ref_kinds
