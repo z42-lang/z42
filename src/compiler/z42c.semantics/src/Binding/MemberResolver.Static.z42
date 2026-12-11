@@ -14,7 +14,7 @@ public sealed partial class MemberResolver {
     //   · 本包类：属性有 FieldSymbol（IsProp，MemberCollector 登记）。
     //   · 跨包类：TSIG 不带属性名字段，只有静态访问器方法 → 按 `get_X` 认。
     // 只查**本类**（不沿基链）：`Derived.baseStatic` 不在本 change 范围，且发射端要用声明类限定。
-    internal BoundExpr BindStaticMember(Z42ClassType sct, string clsName, string name, Span sp, TypeEnv env) {
+    internal BoundExpr BindStaticMember(Z42ClassType sct, string clsName, string name, Span sp, TypeEnv env, bool writing = false) {
         FieldSymbol sfs = sct.Fields.Get(name) as FieldSymbol;
         if (sfs != null && sfs.IsStatic) {
             this._tc._access.CheckAccess(sfs.Visibility, sfs.ContainingTypeName, env, env.Symbols, sfs.IsProp ? "property" : "field", name, sp);   // enforce-access-control
@@ -28,22 +28,44 @@ public sealed partial class MemberResolver {
                 sg.IsProp = true;
                 sg.PropBacking = sfs.PropBackingName;
                 if (!sfs.IsPropNoSetter) { sg.PropSetter = "set_" + name; }
+                if (MemberResolver.IsUnionPropertyType(sfs.FieldType)) {
+                    if (!writing && sfs.GetterVis != "") {
+                        this._tc._access.CheckAccess(sfs.GetterVis, sfs.ContainingTypeName, env, env.Symbols, "property getter", name, sp);
+                    }
+                    sg.PropSetterSymbol = sct.Methods.Get(sg.PropSetter) as MethodSymbol;
+                }
             }
             return sg;
         }
         if (sfs != null) { return null; }
         MethodSymbol getter = sct.Methods.Get("get_" + name) as MethodSymbol;
         if (getter != null && getter.IsStatic && getter.Signature != null) {
-            this._tc._access.CheckAccess(getter.Visibility, getter.ContainingTypeName, env, env.Symbols, "property", name, sp);   // enforce-access-control
-            this._tc._access.CheckDeprecatedM(getter, name, sp);   // add-deprecated-directive
-            BoundStaticGet pg = new BoundStaticGet(clsName, name, getter.Signature.Ret, sp);
-            pg.OwnerCt = sct;
-            pg.IsProp = true;
-            MethodSymbol setter = sct.Methods.Get("set_" + name) as MethodSymbol;
-            if (setter != null && setter.IsStatic) { pg.PropSetter = "set_" + name; }
-            return pg;
+            return this._bindImportedStaticProperty(sct, clsName, name, getter, sp, env, writing);
         }
         return null;
+    }
+
+    private BoundExpr _bindImportedStaticProperty(Z42ClassType owner, string clsName, string name,
+                                                 MethodSymbol getter, Span sp, TypeEnv env, bool writing) {
+        MethodSymbol setter = owner.Methods.Get("set_" + name) as MethodSymbol;
+        if (setter != null && !setter.IsStatic) { setter = null; }
+        bool union = getter.RequiredUnionTypes != null || (setter != null && setter.RequiredUnionTypes != null);
+        MethodSymbol accessor = union && writing && setter != null ? setter : getter;
+        if (accessor == getter) {
+            this._tc._access.CheckAccess(getter.Visibility, getter.ContainingTypeName, env, env.Symbols, "property", name, sp);
+            this._tc._access.CheckDeprecatedM(getter, name, sp);
+        }
+        if (!this._tc._overload.CheckUnionSignature(accessor, env.Symbols, sp)) {
+            return new BoundError("unavailable property layout", new Z42ErrorType(), sp);
+        }
+        var access = new BoundStaticGet(clsName, name, getter.Signature.Ret, sp);
+        access.OwnerCt = owner;
+        access.IsProp = true;
+        if (setter != null) {
+            access.PropSetter = "set_" + name;
+            if (union) { access.PropSetterSymbol = setter; }
+        }
+        return access;
     }
 
     private void _bindStaticInstance(BoundStaticGet access, IdentExpr target, TypeEnv env) {
@@ -145,18 +167,18 @@ public sealed partial class MemberResolver {
     //   本类 → 本类的基类链 → 外层类型（嵌套类型体内）→ 外层的基类链 → 再往外一层 …
     // 命中基类 / 外层的成员时按**声明类**发 `static_get`（BoundStaticGet 的类名就是发射目标）。
     // 经派生类名限定的 `Derived.x` 不走这里，仍报 E0401（StaticMemberMiss）。
-    internal BoundExpr BindBareStatic(string name, Span sp, TypeEnv env) {
+    internal BoundExpr BindBareStatic(string name, Span sp, TypeEnv env, bool writing = false) {
         if (!env.HasClass()) { return null; }
         string scope = env.CurrentClassKey();
         while (scope != "") {
             if (env.Symbols.HasClass(scope)) {
                 Z42ClassType ct = env.Symbols.GetClass(scope);
-                BoundExpr own = this.BindStaticMember(ct, scope, name, sp, env);
+                BoundExpr own = this.BindStaticMember(ct, scope, name, sp, env, writing);
                 if (own != null) { return own; }
                 Z42ClassType b = env.Symbols.BaseOf(ct);
                 int hops = 0;
                 while (b != null) {
-                    BoundExpr inh = this.BindStaticMember(b, b.Name(), name, sp, env);
+                    BoundExpr inh = this.BindStaticMember(b, b.Name(), name, sp, env, writing);
                     if (inh != null) { return inh; }
                     b = env.Symbols.BaseOf(b);
                     hops = SymbolTable.NextBaseHop(hops);

@@ -1,0 +1,8 @@
+[project]
+name = "demo.unionprop.missing"
+version = "0.1.0"
+kind = "exe"
+pack = true
+
+[dependencies]
+"demo.unionprop.facade" = "0.1.0"

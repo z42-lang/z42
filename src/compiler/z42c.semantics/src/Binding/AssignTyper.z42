@@ -15,6 +15,13 @@ public sealed class AssignTyper {
 
     [Suppress("style.fnLinesHard", "赋值的专用路径与普通路径共同使用同一绑定入口；拆分见 code-organization.md")]
     internal BoundExpr _bindAssign(AssignExpr a, TypeEnv env) {
+            if (a.Op == "=" && a.Target is IdentExpr) {
+                var id = a.Target as IdentExpr;
+                if (env.LookupVar(id.Name) == null) {
+                    MemberExpr inherited = this._tc._member.ImportedUnionPropertyAccess(id, env);
+                    if (inherited != null) { a = new AssignExpr(a.Op, inherited, a.Value, a.Span); }
+                }
+            }
             // 类索引器写 obj[i] = v → set_Item(i, v) 虚调用（仅简单 `=`；否则落普通路径）。
             if (a.Op == "=" && a.Target is IndexExpr) {
                 IndexExpr aix = a.Target as IndexExpr;
@@ -86,6 +93,10 @@ public sealed class AssignTyper {
                 else {
                 BoundExpr precv = this._et._bindExpr(pmt.Target, env);
                 Z42Type prt = precv.Type();
+                if (prt is Z42GenericParamType) {
+                    BoundExpr constrained = this._bindConstrainedUnionSetter(a, pmt.Name, precv, env);
+                    if (constrained != null) { return constrained; }
+                }
                 // fix-iface-property-setter：接口静态类型收者的属性写 `IMutBox b; b.V = x` → set_V 虚调用
                 // （镜像上面索引器的 set_Item 接口分支 + 下面类的 set_X 路径）。接口成员恒 public 无需 CheckAccess。
                 // 此前接口收者不进本分支（pcls 恒 null）→ 落普通赋值路径、set_V 从不派发 → 赋值静默丢弃（与
@@ -93,6 +104,14 @@ public sealed class AssignTyper {
                 if (prt is Z42InterfaceType) {
                     Z42InterfaceType pIf = prt as Z42InterfaceType;
                     string psetKey = "set_" + pmt.Name;
+                    IfaceMethodHit slot = InterfaceClosure.Find(env.Symbols, pIf, psetKey);
+                    if (slot != null && AssignTyper._unionSetter(slot.Sym)) {
+                        return this._bindUnionSetter(a, precv, pIf.Name(), slot.Sym, env, slot.Owner);
+                    }
+                    IfaceMethodHit getter = InterfaceClosure.Find(env.Symbols, pIf, "get_" + pmt.Name);
+                    if (slot == null && getter != null && AssignTyper._unionGetter(getter.Sym)) {
+                        return this._reportGetOnly(pmt.Name, a.Span);
+                    }
                     if (pIf.Methods.ContainsKey(psetKey)) {
                         MethodSymbol isetter = pIf.Methods.Get(psetKey) as MethodSymbol;
                         if (isetter != null && isetter.Signature != null) {
@@ -114,15 +133,22 @@ public sealed class AssignTyper {
                     MethodSymbol setter = this._tc._overload._findMethod(env.Symbols, pcls, "set_" + pmt.Name);
                     if (setter != null && setter.Signature != null) {
                         this._tc._access.CheckAccess(setter.Visibility, setter.ContainingTypeName, env, env.Symbols, "property", pmt.Name, a.Span);   // enforce-access-control
+                        if (AssignTyper._unionSetter(setter)) {
+                            return this._bindUnionSetter(a, precv, pcls.Name(), setter, env);
+                        }
                         BoundExpr pval = this._et._bindExpr(a.Value, env);
                         this._rejectMustDisposeValue(pval, a.Value.Span, env);
                         BoundExpr[] pargs = new BoundExpr[1]; pargs[0] = pval;
                         return new BoundCall("instance", true, precv, pcls.Name(), "set_" + pmt.Name, pargs, 1, new Z42VoidType(), a.Span);
                     }
+                    MethodSymbol getter = this._tc._overload._findMethod(env.Symbols, pcls, "get_" + pmt.Name);
+                    if (setter == null && AssignTyper._unionGetter(getter)) {
+                        return this._reportGetOnly(pmt.Name, a.Span);
+                    }
                 }
                 }
             }
-            BoundExpr target = this._et._bindExpr(a.Target, env);
+            BoundExpr target = a.Op == "=" ? this._et.BindAssignmentTarget(a.Target, env) : this._et._bindExpr(a.Target, env);
             string method = ProtocolNames.CompoundAssign(a.Op);
             if (method != "" && this._hasCompoundAssignment(target.Type(), method, env)) {
                 return this._tc._member.BindCompoundAssignment(a, target, method, env);
@@ -159,6 +185,47 @@ public sealed class AssignTyper {
             }
             value = this._finishValue(value, target.Type(), a.Value.Span, env);
             return new BoundAssign(target, value, target.Type(), a.Span);
+    }
+
+    private static bool _unionGetter(MethodSymbol getter) {
+        return getter != null && getter.Signature != null
+            && (getter.RequiredUnionTypes != null || MemberResolver.IsUnionPropertyType(getter.Signature.Ret));
+    }
+
+    private static bool _unionSetter(MethodSymbol setter) {
+        return setter != null && setter.Signature != null && setter.Signature.ParamCount == 1
+            && (setter.RequiredUnionTypes != null || MemberResolver.IsUnionPropertyType(setter.Signature.ParamTypes[0]));
+    }
+
+    private BoundExpr _bindConstrainedUnionSetter(AssignExpr assignment, string name, BoundExpr receiver, TypeEnv env) {
+        string owner = receiver.Type().Name();
+        IfaceMethodHit setter = this._et._constraintIfaceHit(env, owner, "set_" + name);
+        if (setter != null) {
+            if (!_unionSetter(setter.Sym)) { return null; }
+            return this._bindUnionSetter(assignment, receiver, owner, setter.Sym, env, setter.Owner);
+        }
+        IfaceMethodHit getter = this._et._constraintIfaceHit(env, owner, "get_" + name);
+        return getter != null && _unionGetter(getter.Sym) ? this._reportGetOnly(name, assignment.Span) : null;
+    }
+
+    private BoundExpr _bindUnionSetter(AssignExpr a, BoundExpr receiver, string owner, MethodSymbol setter,
+                                      TypeEnv env, Z42InterfaceType ifaceOwner = null) {
+        if (!this._tc._overload.CheckUnionSignature(setter, env.Symbols, a.Span)) {
+            return new BoundError("unavailable setter layout", new Z42ErrorType(), a.Span);
+        }
+        Z42Type type = setter.Signature.ParamTypes[0];
+        BoundExpr value = this._et.BindWithTarget(a.Value, type, env);
+        this._rejectMustDisposeValue(value, a.Value.Span, env);
+        value = this._finishValue(value, type, a.Value.Span, env);
+        var call = BoundCall.Marked(new BoundCall("instance", true, receiver, owner, setter.CallKey(),
+            new BoundExpr[] { value }, 1, new Z42VoidType(), a.Span), setter.Signature);
+        if (ifaceOwner != null) { call.BindIfaceSlot(ifaceOwner, setter.Name); }
+        return call;
+    }
+
+    private BoundExpr _reportGetOnly(string name, Span span) {
+        this._tc._diags.Error(DiagnosticCodes.PropertyNoSetter, "cannot assign to property `" + name + "`: it has no setter", span);
+        return new BoundError("missing property setter", new Z42ErrorType(), span);
     }
 
     private bool _hasCompoundAssignment(Z42Type receiver, string method, TypeEnv env) {
@@ -298,18 +365,7 @@ public sealed class AssignTyper {
             if (thisT != null) { fs = this._fieldOf(thisT, nm); recvIsThis = true; }
             if (fs != null && fs.RequiredUnionType != null) { fs = env.LookupVarBinding(nm) as FieldSymbol; }
         } else if (target is BoundStaticGet && (target as BoundStaticGet).IsProp) {
-            // add-static-properties：静态**属性**的赋值边界（对称下面实例属性那段），判据来自节点元数据——
-            // 跨包类没有属性 FieldSymbol 可查。get-only auto 仅本类静态 ctor 内可写（对标 C#）；计算属性无存储。
-            BoundStaticGet sp = target as BoundStaticGet;
-            if (sp.PropSetter == "") {
-                if (sp.PropBacking == "") {
-                    this._tc._diags.Error(DiagnosticCodes.PropertyNoSetter,
-                        "cannot assign to property `" + sp.FieldName + "`: it has no setter", a.Span);
-                } else if (!(env.InStaticCtor && sp.ClassName == env.ClassName)) {
-                    this._tc._diags.Error(DiagnosticCodes.PropertyNoSetter,
-                        "cannot assign to get-only property `" + sp.FieldName + "` outside its static constructor", a.Span);
-                }
-            }
+            this._checkStaticPropertyAssign(target as BoundStaticGet, env, a.Span);
             return;
         } else if (target is BoundStaticGet) {
             // fix-static-readonly-not-enforced：**静态**字段的 readonly 此前完全没进这个检查
@@ -365,6 +421,23 @@ public sealed class AssignTyper {
         // 对 SetterVis 额外做一道 CheckAccess（本地类属性走 FieldSymbol 路径，不经导入类的 set_X CheckAccess）。
         if (fs != null && fs.IsProp && !fs.IsPropNoSetter && fs.SetterVis != "") {
             this._tc._access.CheckAccess(fs.SetterVis, fs.ContainingTypeName, env, env.Symbols, "property setter", fs.Name, a.Span);
+        }
+    }
+
+    private void _checkStaticPropertyAssign(BoundStaticGet property, TypeEnv env, Span span) {
+        var setter = property.PropSetterSymbol;
+        if (setter != null) {
+            this._tc._access.CheckAccess(setter.Visibility, setter.ContainingTypeName, env, env.Symbols,
+                "property setter", property.FieldName, span);
+            this._tc._overload.CheckUnionSignature(setter, env.Symbols, span);
+        }
+        if (property.PropSetter != "") { return; }
+        if (property.PropBacking == "") {
+            this._tc._diags.Error(DiagnosticCodes.PropertyNoSetter,
+                "cannot assign to property `" + property.FieldName + "`: it has no setter", span);
+        } else if (!(env.InStaticCtor && property.ClassName == env.ClassName)) {
+            this._tc._diags.Error(DiagnosticCodes.PropertyNoSetter,
+                "cannot assign to get-only property `" + property.FieldName + "` outside its static constructor", span);
         }
     }
 

@@ -171,6 +171,7 @@ public sealed class BoundStaticGet : BoundExpr {
     //   PropBacking — auto 属性后备名 "__prop_X"（仅静态 ctor 内无 setter 写入时用）；计算属性 ""
     public bool   IsProp;
     public string PropSetter;
+    public MethodSymbol PropSetterSymbol;
     public string PropBacking;
     // complete-generic-class-identity P3：所有者写成**闭合泛型**时（`GBox<int>.Count`）的解析后类型。
     // 非泛型 / 未限定（类内裸名）为 null —— 后者的所有者是「当前正在特化的那个实例化」，

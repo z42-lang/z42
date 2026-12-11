@@ -775,11 +775,12 @@ public sealed partial class OverloadBinder {
         return method;
     }
 
-    internal void CheckUnionSignature(MethodSymbol method, SymbolTable symbols, Span span) {
-        if (method.RequiredUnionTypes == null) { return; }
+    internal bool CheckUnionSignature(MethodSymbol method, SymbolTable symbols, Span span) {
+        if (method.RequiredUnionTypes == null) { return true; }
         foreach (string name in method.RequiredUnionTypes) {
-            if (!this._checkUnionLayout(name, method.Name, "signature of", symbols, span)) { return; }
+            if (!this._checkUnionLayout(name, method.Name, "signature of", symbols, span)) { return false; }
         }
+        return true;
     }
 
     internal bool CheckUnionField(FieldSymbol field, SymbolTable symbols, Span span) {

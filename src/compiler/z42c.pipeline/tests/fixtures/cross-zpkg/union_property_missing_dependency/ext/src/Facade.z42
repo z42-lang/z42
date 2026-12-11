@@ -1,0 +1,7 @@
+namespace Demo.UnionPropertyFacade;
+
+using Demo.UnionPropertyLayout;
+
+public class Facade {
+    public static Packet Latest { get; set; }
+}

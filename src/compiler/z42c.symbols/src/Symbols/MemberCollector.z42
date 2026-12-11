@@ -141,7 +141,9 @@ public sealed class MemberCollector {
                     // 也不受检（跨包那半由 `$IfaceNull` 哨兵携带，两边必须同时有，否则导入侧
                     // 比声明包自己还严）。判据同 `_methodSymbol`：AST 里 `NullableType` 还在。
                     gsig.RetIsNullable = (pd.Type is NullableType);
-                    it.AddDeclaredMethod(gkey, new MethodSymbol(gkey, "public", gsig, false, c.Name, false, null));
+                    var getter = new MethodSymbol(gkey, "public", gsig, false, c.Name, false, null);
+                    getter.Property = pd;
+                    it.AddDeclaredMethod(gkey, getter);
                 }
                 if (pd.HasSet) {
                     // fix-iface-property-setter：接口属性 setter → set_X(value) 方法符号（镜像下面索引器的
@@ -154,7 +156,9 @@ public sealed class MemberCollector {
                     var ssig = new Z42FuncType(sps, 1, new Z42VoidType());
                     bool[] snull = new bool[1]; snull[0] = (pd.Type is NullableType);   // carry-iface-null-marks：value 参
                     ssig.ParamIsNullable = snull;
-                    it.AddDeclaredMethod(skey, new MethodSymbol(skey, "public", ssig, false, c.Name, false, null));
+                    var setter = new MethodSymbol(skey, "public", ssig, false, c.Name, false, null);
+                    setter.Property = pd;
+                    it.AddDeclaredMethod(skey, setter);
                 }
             } else if (mem is IndexerDecl) {
                 // fix-iface-self-completeness-gaps A3：接口索引器 `T this[params]` → get_Item / set_Item
@@ -363,11 +367,14 @@ public sealed class MemberCollector {
                 string psetVis = this._sc._vis(pd.SetModFlags, pvis);
                 // 仅访问器级修饰符存在时带上 setter 可见性（否则与属性级同、普通字段访问检查已覆盖）。
                 if (pd.SetMods != "") { pfsym.SetterVis = psetVis; }
+                if (pd.GetMods != "") { pfsym.GetterVis = pgetVis; }
                 Z42Type[] getPs0 = new Z42Type[0];
                 if (pd.HasGet) {
                     var gsig0 = new Z42FuncType(getPs0, 0, pft);
                     gsig0.RetIsNullable = (pd.Type is NullableType);   // carry-iface-null-marks：类侧访问器同款
-                    ct.Methods.Put("get_" + pd.Name, new MethodSymbol("get_" + pd.Name, pgetVis, gsig0, pfstatic, c.Name, false, null));
+                    var getter = new MethodSymbol("get_" + pd.Name, pgetVis, gsig0, pfstatic, c.Name, false, null);
+                    getter.Property = pd;
+                    ct.Methods.Put(getter.Name, getter);
                 }
                 if (pd.HasSet) {
                     Z42Type[] setPs0 = new Z42Type[1];
@@ -375,7 +382,9 @@ public sealed class MemberCollector {
                     var ssig0 = new Z42FuncType(setPs0, 1, new Z42VoidType());
                     bool[] snull0 = new bool[1]; snull0[0] = (pd.Type is NullableType);   // value 参
                     ssig0.ParamIsNullable = snull0;
-                    ct.Methods.Put("set_" + pd.Name, new MethodSymbol("set_" + pd.Name, psetVis, ssig0, pfstatic, c.Name, false, null));
+                    var setter = new MethodSymbol("set_" + pd.Name, psetVis, ssig0, pfstatic, c.Name, false, null);
+                    setter.Property = pd;
+                    ct.Methods.Put(setter.Name, setter);
                 }
             } else if (mem is IndexerDecl) {
                 // get_Item / set_Item accessor 方法符号（IndexerDecl lowering；镜像 C# IndexerDecl → get_Item/set_Item）。

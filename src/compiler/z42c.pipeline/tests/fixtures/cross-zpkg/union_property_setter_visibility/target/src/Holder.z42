@@ -1,0 +1,7 @@
+namespace Demo.UnionPropertyVisibility;
+
+public union Packet { Empty, Entry(string, long) }
+
+public class Holder {
+    public static Packet Latest { get; private set; }
+}

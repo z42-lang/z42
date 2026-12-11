@@ -6,6 +6,7 @@ namespace Z42.Symbols;
 using Z42.Syntax;
 
 public sealed class MethodSymbol {
+    public PropertyDecl Property;
     public string[] RequiredUnionTypes;
     public string      Name;
     public string      Visibility;
@@ -82,6 +83,8 @@ public sealed class MethodSymbol {
         var c = new MethodSymbol(this.Name, this.Visibility, sig, this.IsStatic,
                                  this.ContainingTypeName, this.HasDecl, this.Decl);
         c.RegKey = this.RegKey;
+        c.Property = this.Property;
+        c.RequiredUnionTypes = this.RequiredUnionTypes;
         c.IsSealed = this.IsSealed;
         c.IsDeprecated = this.IsDeprecated; c.DeprecationMsg = this.DeprecationMsg;
         c.TypeParamCount = this.TypeParamCount; c.TypeParamNames = this.TypeParamNames;
@@ -155,6 +158,7 @@ public sealed class FieldSymbol {
     // CheckAccess（本地类属性以源名 FieldSymbol 登记、不走导入类的 set_X 路径，故写限制须在这里补）。
     // 空 = 与属性级同（无需额外检查）。
     public string     SetterVis;
+    public string     GetterVis;
     // define-null-check-marks：字段/属性的类型标了 `?`。**不是类型身份的一部分**（与
     // `Z42FuncType.ParamIsNullable` 同构：旁路位、不进 `Name()` / `Dump()`），只表达
     // 「请编译器在这里强制检查」这个请求。未标 = 不强制（缺席不等于「保证非空」）。
@@ -169,6 +173,7 @@ public sealed class FieldSymbol {
         this.IsDeprecated = false; this.DeprecationMsg = "";
         this.IsProp = false; this.IsPropNoSetter = false; this.PropBackingName = "";
         this.SetterVis = "";
+        this.GetterVis = "";
         this.IsNullable = false;
     }
     public string Dump() { return "(field " + this.Name + " " + this.FieldType.Dump() + ")"; }

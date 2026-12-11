@@ -56,7 +56,7 @@ public sealed partial class MemberResolver {
 
     // 成员读的目标是嵌套类型名：`Outer.Inner.X`（静态字段 / 属性 / const）、`Outer.Kind.B`（嵌套枚举成员）。
     // 目标不是嵌套类型名 → null（调用方继续按实例成员绑定）。
-    internal BoundExpr _bindNestedStaticMember(MemberExpr m, TypeEnv env) {
+    internal BoundExpr _bindNestedStaticMember(MemberExpr m, TypeEnv env, bool writing = false) {
         string nk = this._nestedTypeKey(m.Target, env);
         if (nk == "") { return null; }
         string ek = env.Symbols.EnumKey(nk);
@@ -65,7 +65,7 @@ public sealed partial class MemberResolver {
         if (sct == null) { return null; }
         // 写出的类名是一次类型引用（跨包同名判定 + 用量）；全限定写法只记依赖、不需要 using。
         this._tc._chkStaticOwnerQualified(env.Symbols, sct, MemberResolver._dottedPath(m.Target), m.Span);
-        BoundExpr sm = this.BindStaticMember(sct, nk, m.Name, m.Span, env);
+        BoundExpr sm = this.BindStaticMember(sct, nk, m.Name, m.Span, env, writing);
         if (sm != null) { return sm; }
         // feat/static-method-group：ns 限定 / 嵌套类型目标的静态方法组回落（与主路径 `_bindMember`
         // 同款，含「先于 StaticMemberMiss」的次序约束，见其注释）。

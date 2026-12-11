@@ -144,7 +144,7 @@ public sealed class TypeEnv {
         if (this.FnLocals != null) { this.FnLocals.Put(name, type); }
     }
 
-    public void DefineImportedUnionField(FieldSymbol field) {
+    public void DefineFieldBinding(FieldSymbol field) {
         this.Vars.Put(field.Name, field);
     }
 

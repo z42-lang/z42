@@ -1,0 +1,8 @@
+namespace Demo.UnionGetOnlyApp;
+
+using Demo.UnionGetOnly;
+
+void Main() {
+    IReader reader = new Reader();
+    reader.Item = Packet.Empty;
+}

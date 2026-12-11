@@ -18,9 +18,8 @@ internal static class PackedUnion {
     }
 
     private static bool _canStoreField(Z42ClassType owner, FieldSymbol field) {
-        if (owner == null || field == null) { return false; }
-        if (!PackedUnion._exported(field.Visibility)) { return !field.IsProp || field.PropBackingName != ""; }
-        return !owner.IsStruct && !field.IsProp && owner.GenericParamCount == 0;
+        if (owner == null || field == null || (field.IsProp && field.PropBackingName == "")) { return false; }
+        return !PackedUnion._exported(field.Visibility) || (!owner.IsStruct && owner.GenericParamCount == 0);
     }
 
     internal static bool IsDependentField(Z42ClassType owner, FieldSymbol field) {
@@ -130,7 +129,7 @@ internal static class PackedUnion {
             }
             foreach (var name in owner.Fields.Keys()) {
                 var field = owner.Fields.Get(name) as FieldSymbol;
-                if (field == null) { continue; }
+                if (field == null || (field.IsProp && field.PropBackingName == "")) { continue; }
                 if (PackedUnion.Contains(field.FieldType)
                     && PackedUnion.FieldStorageName(owner, field) == "" && !PackedUnion.IsDependentField(owner, field)) {
                     return "union field storage requires runtime layout support";
@@ -241,11 +240,8 @@ internal static class PackedUnion {
     }
 
     private static FieldSymbol _autoAccessorField(Z42ClassType owner, MethodSymbol method) {
-        if (owner == null || method.Decl != null) { return null; }
-        bool getter = method.Name.StartsWith("get_") && method.Signature.ParamCount == 0;
-        bool setter = method.Name.StartsWith("set_") && method.Signature.ParamCount == 1;
-        if (!getter && !setter) { return null; }
-        var field = owner.Fields.Get(method.Name.Substring(4)) as FieldSymbol;
+        if (owner == null || method.Property == null) { return null; }
+        var field = owner.Fields.Get(method.Property.Name) as FieldSymbol;
         return field != null && field.IsProp && field.PropBackingName != "" ? field : null;
     }
 
@@ -258,7 +254,8 @@ internal static class PackedUnion {
             if ((PackedUnion._exported(method.Visibility) && (needsMetadata || !PackedUnion._canExportMethod(owner, method)
                     || !PackedUnion._canExportSignature(method.Signature)))
                 || (method.TypeParamCount > 0 && !specialize)
-                || (method.Decl != null && Mod.Has(method.Decl.ModFlags, Mod.Extern))) { return true; }
+                || (method.Decl != null && Mod.Has(method.Decl.ModFlags, Mod.Extern))
+                || (method.Property != null && Mod.Has(method.Property.ModFlags, Mod.Extern))) { return true; }
             if (needsMetadata && !specializeHost) {
                 FieldSymbol field = PackedUnion._autoAccessorField(owner, method);
                 if (PackedUnion.IsDependentField(owner, field)) { continue; }
@@ -283,8 +280,9 @@ internal static class PackedUnion {
         foreach (var name in owner.Methods.Keys()) {
             var method = owner.Methods.Get(name) as MethodSymbol;
             if (method == null || !PackedUnion.Contains(method.Signature)) { continue; }
-            if (owner.Visibility != "public" || owner.TypeParamCount != 0 || method.Decl == null
-                || method.IsStatic || method.TypeParamCount != 0 || !PackedUnion._canExportSignature(method.Signature)) {
+            if (owner.Visibility != "public" || owner.TypeParamCount != 0 || (method.Decl == null && method.Property == null)
+                || method.IsStatic || (method.Property != null && Mod.Has(method.Property.ModFlags, Mod.Static))
+                || method.TypeParamCount != 0 || !PackedUnion._canExportSignature(method.Signature)) {
                 return true;
             }
             for (int i = 0; i < method.Signature.ParamCount; i = i + 1) {
@@ -295,8 +293,10 @@ internal static class PackedUnion {
     }
 
     private static bool _canExportMethod(Z42ClassType owner, MethodSymbol method) {
-        return owner == null || (method.Decl != null && (method.Visibility == "public"
-            || (method.Decl.IsCtor && method.Visibility == "protected")));
+        if (owner == null) { return true; }
+        if (method.Property != null) { return !owner.IsStruct && !Mod.Has(method.Property.ModFlags, Mod.Abstract); }
+        return method.Decl != null && (method.Visibility == "public"
+            || (method.Decl.IsCtor && method.Visibility == "protected"));
     }
 
     internal static IrAttrRef[] AttachSignatureTypes(IrAttrRef[] attrs, MethodSymbol method) {

@@ -243,6 +243,7 @@ public sealed partial class InheritanceResolver {
         ns.IsPropNoSetter = bfs.IsPropNoSetter;
         ns.PropBackingName = bfs.PropBackingName;
         ns.SetterVis = bfs.SetterVis;
+        ns.GetterVis = bfs.GetterVis;
         ns.IsNullable = bfs.IsNullable;   // define-null-check-marks：`?` 标记跟着字段走
         return ns;
     }

@@ -1,0 +1,28 @@
+namespace Demo.UnionPropertyStore;
+
+using Demo.UnionProperties;
+
+public class Store : IStore {
+    public virtual Packet Current { get; set; }
+    public Packet[] History { get; set; }
+    public Packet Snapshot { get; }
+    protected Packet Saved { get; set; }
+    public static Packet Last { get; private set; } = Packet.Number(12);
+    public static Packet WriteOnly { private get; set; }
+    private static Compact _compact;
+
+    public Store() { this.Snapshot = Packet.Number(18); }
+
+    public Packet Computed {
+        get { return this.Saved; }
+        set { this.Saved = value; }
+    }
+
+    public static Compact CompactState {
+        get { return _compact; }
+        set { _compact = value; }
+    }
+
+    public static void SetLast(Packet packet) { Last = packet; }
+    public static Packet ReadWriteOnly() => WriteOnly;
+}
