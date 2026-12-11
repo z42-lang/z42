@@ -418,7 +418,8 @@ impl TaskRuntime {
                     && self
                         .tasks
                         .with(task_id, |rec| {
-                            rec.cancel_requested || self.is_cancel_node_canceled(rec.cancel_node_id)
+                            rec.cancel_requested
+                                || self.is_cancel_node_canceled(rec.active_cancel_node_id)
                         })
                         .unwrap_or(false);
                 let st = if is_canc { TASK_CANCELED } else { TASK_FAULTED };

@@ -198,7 +198,7 @@ impl TaskRuntime {
         }
         let tid = ctx.exec().current_task_id();
         if tid != 0 {
-            return self.tasks.with(tid, |r| r.cancel_node_id).unwrap_or(0);
+            return self.tasks.with(tid, |r| r.active_cancel_node_id).unwrap_or(0);
         }
         0
     }
@@ -305,7 +305,7 @@ impl TaskRuntime {
         let tid = ctx.exec().current_task_id();
         if tid != 0 && ctx.exec().ambient_cancel_node() == 0 {
             let updated = self.tasks.with_mut(tid, |r| {
-                r.cancel_node_id = bound_node;
+                r.active_cancel_node_id = bound_node;
             });
             if updated.is_some() {
                 return (prev_node, bound_node);
@@ -329,7 +329,7 @@ impl TaskRuntime {
         let tid = ctx.exec().current_task_id();
         if tid != 0 && ctx.exec().ambient_cancel_node() == 0 {
             let updated = self.tasks.with_mut(tid, |r| {
-                r.cancel_node_id = prev_node;
+                r.active_cancel_node_id = prev_node;
             });
             if updated.is_some() {
                 return;
@@ -555,6 +555,7 @@ impl TaskRuntime {
             TaskRecord {
                 scope_id,
                 cancel_node_id,
+                active_cancel_node_id: cancel_node_id,
                 deadline_ns,
                 status: TASK_RUNNING,
                 completion_order: 0,
@@ -594,6 +595,7 @@ impl TaskRuntime {
             TaskRecord {
                 scope_id: 0,
                 cancel_node_id: 0,
+                active_cancel_node_id: 0,
                 deadline_ns: 0,
                 status: TASK_RUNNING,
                 completion_order: 0,
