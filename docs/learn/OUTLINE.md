@@ -47,7 +47,7 @@
 | 22 | 泛型约束与接口 | `types/generic-constraints` | `where`、接口成员与构造器约束、`Self`、关联类型、数值运算 | 🟢 |
 | 23 | 反射入门 | `types/attributes-reflection` | `typeof` / `GetType`、成员查询、`methodof`、反射读写与调用 | 🟢 |
 | 24 | 自定义特性 | `types/attributes` | 应用、定义、查询特性，生成命令表 | 🟢 |
-| 25 | 异步函数 | `advanced/async` | `async` 声明、`await` 调用、用 `sync` 从普通入口取得结果 | 🟢 |
+| 25 | 异步函数 | `advanced/async` | `async`、`await` 和 `sync`，用两个工作线程调用异步函数并输出结果 | 🟢 |
 | — | 结构化异步任务 | — | 等待任务调度与可重放的库示例 | ⏸ |
 
 ## 第五部分 · 标准库实战（stdlib）
