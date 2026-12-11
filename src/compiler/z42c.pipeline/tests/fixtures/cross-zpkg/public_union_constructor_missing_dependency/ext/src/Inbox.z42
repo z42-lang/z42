@@ -1,0 +1,7 @@
+namespace Demo.UnionMemberFacade;
+
+using Demo.UnionMemberLayout;
+
+public sealed class Inbox {
+    public Inbox(Value[] rows) {}
+}

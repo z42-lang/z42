@@ -1,0 +1,35 @@
+namespace Demo.UnionCtorsApp;
+
+using Demo.UnionCtors;
+using Demo.UnionCtorsDerived;
+
+int CodeOf(Value value) => value switch {
+    Value.Empty => 0,
+    Value.Data(payload, n) => payload.Code + n,
+};
+
+void Main() {
+    Value original = Value.Data(new Payload(100), 40);
+    Assert.Equal(9, new Packet(9).Code);
+    Assert.Equal(141, new Packet(original).Code);
+    Assert.Equal(142, new Packet(salt = 2, data = original).Code);
+    Assert.Equal(140, CodeOf(original));
+
+    var inherited = new InheritedPacket(original);
+    Assert.Equal(141, inherited.Code);
+    Assert.Equal(17, inherited.Stamp);
+    Assert.Equal(11, new InheritedPacket(11).Code);
+
+    var entries = new Value[1];
+    entries[0] = original;
+    var inheritedArray = new InheritedArrayPacket(entries);
+    Assert.Equal(140, inheritedArray.Code);
+    Assert.Equal(19, inheritedArray.Stamp);
+    Assert.True(entries[0] is Value.Empty);
+
+    CountPacket counted = new(Mark.Count(42));
+    Assert.Equal(42, counted.Code);
+    Summary summary = new(original);
+    Assert.Equal(140, summary.Code);
+    Assert.Equal(1, summary.Length);
+}

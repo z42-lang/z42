@@ -25,7 +25,8 @@ public sealed class IrGenMemberEmitter {
         IrFunction irf = new FunctionEmitter(this._model.Symbols, this._g).EmitFunction(name, method, body, instance, !instance,
             owner, declaration.TypeParams.Names, declaration.TypeParams.Count, null, unionSignature);
         irf.Attrs = this._g._classDescB._attrRefs(rawMethod);
-        if (this._model.Symbols.HasUnions() && Mod.Has(method.ModFlags, Mod.Public)) {
+        if (this._model.Symbols.HasUnions()
+            && (Mod.Has(method.ModFlags, Mod.Public) || (method.IsCtor && Mod.Has(method.ModFlags, Mod.Protected)))) {
             var symbol = owner.Methods.Get(OverloadResolver.MethodKeyOf(method)) as MethodSymbol;
             irf.Attrs = PackedUnion.AttachSignatureTypes(irf.Attrs, symbol);
         }

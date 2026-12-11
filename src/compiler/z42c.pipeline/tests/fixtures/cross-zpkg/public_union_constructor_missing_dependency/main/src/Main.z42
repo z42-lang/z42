@@ -1,0 +1,7 @@
+namespace Demo.UnionMemberFacadeApp;
+
+using Demo.UnionMemberFacade;
+
+void Main() {
+    var inbox = new Inbox(null);
+}

@@ -273,6 +273,8 @@ public sealed class FunctionEmitter {
         }
         Z42Type resolved = this._symbols.ResolveTypeP(te, tp, tpc);
         if (resolved is Z42UnknownType) { return "unknown"; }   // <unknown> → unknown（真·哨兵：确实解析不出来）
+        // Inherited constructors carry resolved array types without an ArrayType AST node.
+        if (te is ResolvedTypeExpr && resolved is Z42ArrayType) { return SigTypeNames.OfResolved(resolved); }
         // unify-type-identity-fqn：歧义裸名不写 FQN（理由同 ClassDescBuilder._fqnOf 的守卫）。
         // 走下方 SurfaceName 回落到既有短名拼写。
         bool ambiguous = (te is NamedType) && this._symbols.IsBareNameAmbiguous((te as NamedType).Name);
