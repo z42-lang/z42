@@ -139,6 +139,30 @@ impl Heap {
         handle
     }
 
+    /// Pin a GC root whose lifetime is independent of C-ABI `enter_frame`/`leave_frame` scopes
+    /// (e.g. active `Task` handles and suspended continuations managed by `TaskRuntime`).
+    pub fn pin_persistent_root(&self, value: Value) -> RootHandle {
+        let mut i = self.inner.lock();
+        let handle = RootHandle(i.next_root_id);
+        i.next_root_id += 1;
+        i.roots.insert(handle, value);
+        i.stats.roots_pinned += 1;
+        handle
+    }
+
+    /// Read the current `Value` stored under a pinned [`RootHandle`] (updated in place by moving GC).
+    pub fn read_root(&self, handle: RootHandle) -> Option<Value> {
+        self.inner.lock().roots.get(&handle).copied()
+    }
+
+    /// Replace the `Value` stored under an existing [`RootHandle`].
+    pub fn replace_root(&self, handle: RootHandle, value: Value) {
+        let mut i = self.inner.lock();
+        if let Some(slot) = i.roots.get_mut(&handle) {
+            *slot = value;
+        }
+    }
+
     pub fn unpin_root(&self, handle: RootHandle) {
         let mut i = self.inner.lock();
         if i.roots.remove(&handle).is_some() {

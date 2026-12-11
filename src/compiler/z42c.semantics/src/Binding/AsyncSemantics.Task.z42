@@ -1,0 +1,732 @@
+// AsyncSemantics.Task —— M2 结构化并发编译器前端规则与降级：
+//   - `Task<Struct>`（含 `WhenAll` 元组）解包拆箱；
+//   - 泛型委托返回类型推断（`s.Spawn(async () => ...)` / `Task.BlockOn(...)` / `Task.RunBlocking(...)`）
+//     与 `Func<T>` vs `Action` 延迟 lambda 重载消歧；
+//   - `TaskScope.Spawn(AsyncCall(...))` 单次异步调用直传降级（调用帧前置参数快照）；
+//   - `await Task.WhenAll(...)` / `await Task.WhenAny(...)` 表达式级临时任务作用域包裹
+//     （分别对应 `Task.Scope()` Fail-Fast 与 `Task.Supervise()` + `finally { Cancel(); }` 真容灾）。
+namespace Z42.Semantics;
+
+using Z42.Core;
+using Z42.Syntax;
+using Z42.Symbols;
+
+internal sealed class StmtBuf {
+    public BoundStmt[] Items;
+    public int         Count;
+    public StmtBuf() { this.Items = new BoundStmt[4]; this.Count = 0; }
+    public void Add(BoundStmt s) {
+        if (this.Count == this.Items.Length) {
+            BoundStmt[] next = new BoundStmt[this.Items.Length * 2];
+            int i = 0;
+            while (i < this.Count) { next[i] = this.Items[i]; i = i + 1; }
+            this.Items = next;
+        }
+        this.Items[this.Count] = s;
+        this.Count = this.Count + 1;
+    }
+    public BoundStmt[] ToArray() {
+        BoundStmt[] r = new BoundStmt[this.Count];
+        int i = 0;
+        while (i < this.Count) { r[i] = this.Items[i]; i = i + 1; }
+        return r;
+    }
+}
+
+internal sealed class CapBuf {
+    public BoundCapture[] Items;
+    public int            Count;
+    public CapBuf() { this.Items = new BoundCapture[4]; this.Count = 0; }
+    public int Add(string name, Z42Type capType) {
+        if (this.Count == this.Items.Length) {
+            BoundCapture[] next = new BoundCapture[this.Items.Length * 2];
+            int i = 0;
+            while (i < this.Count) { next[i] = this.Items[i]; i = i + 1; }
+            this.Items = next;
+        }
+        int idx = this.Count;
+        this.Items[idx] = new BoundCapture(name, capType);
+        this.Count = idx + 1;
+        return idx;
+    }
+    public BoundCapture[] ToArray() {
+        BoundCapture[] r = new BoundCapture[this.Count];
+        int i = 0;
+        while (i < this.Count) { r[i] = this.Items[i]; i = i + 1; }
+        return r;
+    }
+}
+
+public static partial class AsyncSemantics {
+
+    internal static BoundExpr _wrapTaskUnwrap(string op, BoundExpr operand, Z42Type taskPayload, Span sp) {
+        if (GenericCallRet.IsStruct(taskPayload)) {
+            BoundUnary raw = new BoundUnary(op, operand, new Z42UnknownType(), sp);
+            return new BoundConvert(raw, taskPayload, sp);
+        }
+        return new BoundUnary(op, operand, taskPayload, sp);
+    }
+
+    // ── 泛型方法延迟 lambda 返回类型推断与重载消歧 ──────────────────────────
+    public static MethodSymbol SubstituteFuncParamsAndRet(MethodSymbol ms, string[] names,
+                                                          int nameCount, Z42Type[] part) {
+        MethodSymbol sub = MethodTypeArgSubst.SubstituteFuncParams(ms, names, nameCount, part);
+        Z42FuncType sig = sub.Signature;
+        if (sig == null) { return sub; }
+        Z42Type[] np = new Z42Type[sig.ParamCount];
+        bool changed = false;
+        int p = 0;
+        while (p < sig.ParamCount) {
+            Z42Type pt = sig.ParamTypes[p];
+            if (pt is Z42FuncType) {
+                Z42FuncType ft = pt as Z42FuncType;
+                if ((ft.Ret is Z42GenericParamType)
+                    && AsyncSemantics._isUnboundMethodParam(ft.Ret.Name(), names, nameCount, part)
+                    && !AsyncSemantics._typesMentionName(ft.ParamTypes, ft.ParamCount, ft.Ret.Name())) {
+                    pt = ft.WithTypes(ft.ParamTypes, ft.ParamCount, new Z42UnknownType());
+                    changed = true;
+                }
+            }
+            np[p] = pt;
+            p = p + 1;
+        }
+        if (!changed) { return sub; }
+        MethodSymbol r = sub.WithSignature(sig.WithTypes(np, sig.ParamCount, sig.Ret));
+        r.MethodErasedSig = MethodTypeArgSubst.ErasedSig(ms);
+        return r;
+    }
+
+    private static bool _isUnboundMethodParam(string name, string[] names, int count, Z42Type[] part) {
+        int i = 0;
+        while (i < count) {
+            if (names[i] == name) { return part == null || i >= part.Length || part[i] == null; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    private static bool _typesMentionName(Z42Type[] ts, int count, string name) {
+        int i = 0;
+        while (i < count) {
+            if (AsyncSemantics._typeMentionsName(ts[i], name)) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    private static bool _typeMentionsName(Z42Type t, string name) {
+        if (t == null) { return false; }
+        if (t is Z42GenericParamType) { return t.Name() == name; }
+        if (t is Z42ArrayType) { return AsyncSemantics._typeMentionsName((t as Z42ArrayType).Elem, name); }
+        if (t is Z42InstantiatedType) {
+            Z42InstantiatedType it = t as Z42InstantiatedType;
+            return AsyncSemantics._typesMentionName(it.TypeArgs, it.ArgCount, name);
+        }
+        if (t is Z42InstantiatedInterfaceType) {
+            Z42InstantiatedInterfaceType ii = t as Z42InstantiatedInterfaceType;
+            return AsyncSemantics._typesMentionName(ii.TypeArgs, ii.ArgCount, name);
+        }
+        if (t is Z42FuncType) {
+            Z42FuncType ft = t as Z42FuncType;
+            return AsyncSemantics._typesMentionName(ft.ParamTypes, ft.ParamCount, name)
+                || AsyncSemantics._typeMentionsName(ft.Ret, name);
+        }
+        return false;
+    }
+
+    public static Z42Type InferBlockLambdaReturn(BoundStmt s) {
+        if (s == null || (s is BoundLocalFunction)) { return null; }
+        if (s is BoundReturn) {
+            BoundReturn r = s as BoundReturn;
+            if (!r.HasValue || r.Value == null) { return null; }
+            Z42Type vt = r.Value.Type();
+            if (vt == null || (vt is Z42UnknownType) || (vt is Z42ErrorType)) { return null; }
+            return vt;
+        }
+        if (s is BoundBlock) {
+            BoundBlock b = s as BoundBlock;
+            int i = 0;
+            while (i < b.Count) {
+                Z42Type rt = AsyncSemantics.InferBlockLambdaReturn(b.Stmts[i]);
+                if (rt != null) { return rt; }
+                i = i + 1;
+            }
+            return null;
+        }
+        if (s is BoundIf) {
+            BoundIf f = s as BoundIf;
+            Z42Type t1 = AsyncSemantics.InferBlockLambdaReturn(f.Then);
+            if (t1 != null || !f.HasElse) { return t1; }
+            return AsyncSemantics.InferBlockLambdaReturn(f.Else);
+        }
+        return AsyncSemantics._inferBlockLambdaReturnCompound(s);
+    }
+
+    private static Z42Type _inferBlockLambdaReturnCompound(BoundStmt s) {
+        if (s is BoundTry) {
+            BoundTry bt = s as BoundTry;
+            Z42Type t0 = AsyncSemantics.InferBlockLambdaReturn(bt.TryBody);
+            if (t0 != null) { return t0; }
+            int ci = 0;
+            while (ci < bt.CatchCount) {
+                Z42Type tc = AsyncSemantics.InferBlockLambdaReturn(bt.Catches[ci].Body);
+                if (tc != null) { return tc; }
+                ci = ci + 1;
+            }
+            return bt.HasFinally ? AsyncSemantics.InferBlockLambdaReturn(bt.Finally) : null;
+        }
+        if (s is BoundWhile)   { return AsyncSemantics.InferBlockLambdaReturn((s as BoundWhile).Body); }
+        if (s is BoundDoWhile) { return AsyncSemantics.InferBlockLambdaReturn((s as BoundDoWhile).Body); }
+        if (s is BoundFor)     { return AsyncSemantics.InferBlockLambdaReturn((s as BoundFor).Body); }
+        if (s is BoundForeach) { return AsyncSemantics.InferBlockLambdaReturn((s as BoundForeach).Body); }
+        if (s is BoundSwitch) {
+            BoundSwitch sw = s as BoundSwitch;
+            int i = 0;
+            while (i < sw.CaseCount) {
+                int j = 0;
+                while (j < sw.Cases[i].BodyCount) {
+                    Z42Type tr = AsyncSemantics.InferBlockLambdaReturn(sw.Cases[i].Body[j]);
+                    if (tr != null) { return tr; }
+                    j = j + 1;
+                }
+                i = i + 1;
+            }
+        }
+        return null;
+    }
+
+    public static MethodSymbol[] FilterLambdaOverloads(TypeChecker tc, MethodSymbol[] all,
+                                                       BoundExpr[] args, Expr[] rawArgs,
+                                                       int argCount, TypeEnv env) {
+        if (all.Length <= 1 || rawArgs == null) { return all; }
+        MethodSymbol[] cur = all;
+        int i = 0;
+        while (i < argCount && i < rawArgs.Length) {
+            if ((args == null || i >= args.Length || args[i] == null) && (rawArgs[i] is LambdaExpr)) {
+                cur = AsyncSemantics._filterLambdaAt(tc, cur, i, rawArgs[i] as LambdaExpr, env);
+            }
+            i = i + 1;
+        }
+        return cur;
+    }
+
+    private static MethodSymbol[] _filterLambdaAt(TypeChecker tc, MethodSymbol[] cur, int pos,
+                                                  LambdaExpr lam, TypeEnv env) {
+        bool anyFunc = false;
+        int i = 0;
+        while (i < cur.Length) {
+            if (AsyncSemantics._paramTypeAt(cur[i].Signature, pos) is Z42FuncType) { anyFunc = true; }
+            i = i + 1;
+        }
+        if (!anyFunc) { return cur; }
+        MethodSymbol[] pass1 = new MethodSymbol[cur.Length];
+        int k1 = 0;
+        i = 0;
+        while (i < cur.Length) {
+            Z42FuncType ft = AsyncSemantics._paramTypeAt(cur[i].Signature, pos) as Z42FuncType;
+            if (ft != null && ft.ParamCount == lam.ParamCount && (!lam.IsAsync || ft.IsAsync)) {
+                pass1[k1] = cur[i]; k1 = k1 + 1;
+            }
+            i = i + 1;
+        }
+        if (k1 > 0 && k1 < cur.Length) { cur = AsyncSemantics._sliceMethods(pass1, k1); }
+        if (cur.Length <= 1 || !AsyncSemantics._hasVoidAndValueFuncOverloads(cur, pos)) { return cur; }
+        int retKind = AsyncSemantics._classifyLambdaReturnKind(tc, lam, cur, pos, env);
+        if (retKind == 0) { return cur; }
+        MethodSymbol[] pass2 = new MethodSymbol[cur.Length];
+        int k2 = 0;
+        i = 0;
+        while (i < cur.Length) {
+            Z42FuncType ft2 = AsyncSemantics._paramTypeAt(cur[i].Signature, pos) as Z42FuncType;
+            bool isVoid = ft2 != null && (ft2.Ret is Z42VoidType);
+            if ((retKind == 1 && isVoid) || (retKind == 2 && !isVoid)) {
+                pass2[k2] = cur[i]; k2 = k2 + 1;
+            }
+            i = i + 1;
+        }
+        return (k2 > 0 && k2 < cur.Length) ? AsyncSemantics._sliceMethods(pass2, k2) : cur;
+    }
+
+    private static Z42Type _paramTypeAt(Z42FuncType sig, int pos) {
+        if (sig == null) { return null; }
+        if (sig.ParamsFrom >= 0 && pos >= sig.ParamsFrom) {
+            Z42ArrayType arr = sig.ParamTypes[sig.ParamsFrom] as Z42ArrayType;
+            return arr != null ? arr.Elem : null;
+        }
+        return pos < sig.ParamCount ? sig.ParamTypes[pos] : null;
+    }
+
+    private static MethodSymbol[] _sliceMethods(MethodSymbol[] src, int count) {
+        MethodSymbol[] r = new MethodSymbol[count];
+        int i = 0;
+        while (i < count) { r[i] = src[i]; i = i + 1; }
+        return r;
+    }
+
+    private static bool _hasVoidAndValueFuncOverloads(MethodSymbol[] cur, int pos) {
+        bool sawVoid = false;
+        bool sawVal = false;
+        int i = 0;
+        while (i < cur.Length) {
+            Z42FuncType ft = AsyncSemantics._paramTypeAt(cur[i].Signature, pos) as Z42FuncType;
+            if (ft != null) {
+                if (ft.Ret is Z42VoidType) { sawVoid = true; }
+                else { sawVal = true; }
+            }
+            i = i + 1;
+        }
+        return sawVoid && sawVal;
+    }
+
+    private static int _classifyLambdaReturnKind(TypeChecker tc, LambdaExpr lam, MethodSymbol[] cur,
+                                                 int pos, TypeEnv env) {
+        if (lam.HasBlock) {
+            return AsyncSemantics._astHasValueReturn(lam.BlockBody) ? 2 : 1;
+        }
+        if (tc == null || env == null || lam.ExprBody == null) { return 0; }
+        return AsyncSemantics._probeExprLambdaRetKind(tc, lam, cur, pos, env);
+    }
+
+    private static int _probeExprLambdaRetKind(TypeChecker tc, LambdaExpr lam, MethodSymbol[] cur,
+                                               int pos, TypeEnv env) {
+        int diagMark = tc._diags.Count();
+        int seqMark = tc._awaitSeq;
+        bool savedInAsync = tc._inAsyncFn;
+        bool savedActive = tc._lambdaActive;
+        Z42.IR.StrMap savedLocals = tc._lambdaLocals;
+        BoundCapture[] savedCaps = tc._lambdaCaps;
+        int savedCapCount = tc._lambdaCapCount;
+
+        TypeEnv lenv = env.PushScope();
+        lenv.MarkFnBoundary();
+        tc._lambdaActive = true;
+        tc._lambdaLocals = new Z42.IR.StrMap();
+        lenv.FnLocals = tc._lambdaLocals;
+        tc._lambdaCaps = new BoundCapture[2];
+        tc._lambdaCapCount = 0;
+        int p = 0;
+        while (p < lam.ParamCount) {
+            Z42Type pt = lam.Params[p].HasType ? env.ResolveType(lam.Params[p].Type)
+                                               : AsyncSemantics._candidateLambdaParam(cur, pos, p);
+            lenv.DefineParam(lam.Params[p].Name, pt, lam.Params[p].Span);
+            tc._lambdaLocals.Put(lam.Params[p].Name, pt);
+            p = p + 1;
+        }
+        tc._inAsyncFn = lam.IsAsync;
+        BoundExpr probe = tc._expr._bindExpr(lam.ExprBody, lenv);
+
+        tc._diags.TruncateTo(diagMark);
+        tc._awaitSeq = seqMark;
+        tc._inAsyncFn = savedInAsync;
+        tc._lambdaActive = savedActive;
+        tc._lambdaLocals = savedLocals;
+        tc._lambdaCaps = savedCaps;
+        tc._lambdaCapCount = savedCapCount;
+
+        if (probe == null || probe.Type() == null) { return 0; }
+        Z42Type rt = probe.Type();
+        if ((rt is Z42ErrorType) || (rt is Z42UnknownType)) { return 0; }
+        return (rt is Z42VoidType) ? 1 : 2;
+    }
+
+    private static Z42Type _candidateLambdaParam(MethodSymbol[] cur, int pos, int paramIdx) {
+        int i = 0;
+        while (i < cur.Length) {
+            Z42FuncType ft = AsyncSemantics._paramTypeAt(cur[i].Signature, pos) as Z42FuncType;
+            if (ft != null && paramIdx < ft.ParamCount && !Conversion._hasGenericParam(ft.ParamTypes[paramIdx])) {
+                return ft.ParamTypes[paramIdx];
+            }
+            i = i + 1;
+        }
+        return new Z42UnknownType();
+    }
+
+    private static bool _astHasValueReturn(Stmt s) {
+        if (s == null || (s is LocalFunctionStmt)) { return false; }
+        if (s is ReturnStmt) { return (s as ReturnStmt).HasValue; }
+        if (s is BlockStmt) {
+            BlockStmt b = s as BlockStmt;
+            int i = 0;
+            while (i < b.Count) {
+                if (AsyncSemantics._astHasValueReturn(b.Stmts[i])) { return true; }
+                i = i + 1;
+            }
+            return false;
+        }
+        if (s is IfStmt) {
+            IfStmt f = s as IfStmt;
+            return AsyncSemantics._astHasValueReturn(f.Then) || (f.HasElse && AsyncSemantics._astHasValueReturn(f.Else));
+        }
+        if (s is UsingStmt)   { return AsyncSemantics._astHasValueReturn((s as UsingStmt).Body); }
+        if (s is WhileStmt)   { return AsyncSemantics._astHasValueReturn((s as WhileStmt).Body); }
+        if (s is DoWhileStmt) { return AsyncSemantics._astHasValueReturn((s as DoWhileStmt).Body); }
+        if (s is ForStmt)     { return AsyncSemantics._astHasValueReturn((s as ForStmt).Body); }
+        if (s is ForeachStmt) { return AsyncSemantics._astHasValueReturn((s as ForeachStmt).Body); }
+        return AsyncSemantics._astHasValueReturnTryOrSwitch(s);
+    }
+
+    private static bool _astHasValueReturnTryOrSwitch(Stmt s) {
+        if (s is TryCatchStmt) {
+            TryCatchStmt t = s as TryCatchStmt;
+            if (AsyncSemantics._astHasValueReturn(t.TryBody)) { return true; }
+            int i = 0;
+            while (i < t.CatchCount) {
+                if (AsyncSemantics._astHasValueReturn(t.Catches[i].Body)) { return true; }
+                i = i + 1;
+            }
+            return t.HasFinally && AsyncSemantics._astHasValueReturn(t.Finally);
+        }
+        if (s is SwitchStmt) {
+            SwitchStmt sw = s as SwitchStmt;
+            int i = 0;
+            while (i < sw.CaseCount) {
+                int j = 0;
+                while (j < sw.Cases[i].BodyCount) {
+                    if (AsyncSemantics._astHasValueReturn(sw.Cases[i].Body[j])) { return true; }
+                    j = j + 1;
+                }
+                i = i + 1;
+            }
+        }
+        return false;
+    }
+
+    // ── `s.Spawn(Call(...))` 单次异步调用直传降级 ────────────────────────────
+    public static BoundExpr TryBindTaskScopeSpawn(TypeChecker tc, CallExpr call, TypeEnv env) {
+        if (call == null || call.TypeArgCount > 0 || call.ArgCount != 1) { return null; }
+        if (!(call.Callee is MemberExpr) || !(call.Args[0] is CallExpr)) { return null; }
+        MemberExpr mem = call.Callee as MemberExpr;
+        if (mem.Name != "Spawn" || AsyncSemantics._isStaticOrNsTarget(tc, mem.Target, env)) { return null; }
+
+        BoundExpr recv = tc._expr._bindExpr(mem.Target, env);
+        Z42Type rt = recv.Type();
+        bool isScope = (rt is Z42ClassType) && ((rt as Z42ClassType).Fqn() == "Std.Threading.TaskScope");
+        if (!isScope) {
+            BoundExpr[] normArgs = new BoundExpr[1];
+            normArgs[0] = tc._member._bindCallArg(call.Args[0], env);
+            return tc._member._bindInstanceMemberCall(mem, recv, rt, normArgs, 1, call.Args, env, call.Span, call);
+        }
+
+        CallExpr innerCall = call.Args[0] as CallExpr;
+        if (AsyncSemantics._isTaskCombinatorAst(innerCall, env)) {
+            return AsyncSemantics._bindSpawnNestedCombinator(tc, mem, recv, rt, innerCall, call, env);
+        }
+        BoundExpr boundInner = null;
+        int res = AsyncSemantics._bindWithSpawnConsume(tc, innerCall, env, ref boundInner);
+        if (res == 0) {
+            BoundExpr[] syncArgs = new BoundExpr[1];
+            syncArgs[0] = boundInner;
+            return tc._member._bindInstanceMemberCall(mem, recv, rt, syncArgs, 1, call.Args, env, call.Span, call);
+        }
+        StmtBuf prelude = new StmtBuf();
+        BoundExpr scopeExpr = AsyncSemantics._ensureScopeIdent(tc, recv, rt, mem.Name, call.Span, prelude);
+        BoundLambda lam = AsyncSemantics._hoistCallToAsyncLambda(tc, boundInner, res == 1, call.Span, env, prelude);
+        BoundExpr spawnCall = AsyncSemantics._invokeScopeSpawn(tc, scopeExpr, rt, lam, call.Span, env);
+        if (prelude.Count == 0) { return spawnCall; }
+        return new BoundSeqExpr(prelude.ToArray(), prelude.Count, spawnCall, spawnCall.Type(), call.Span);
+    }
+
+    private static BoundExpr _bindSpawnNestedCombinator(TypeChecker tc, MemberExpr mem, BoundExpr recv,
+                                                        Z42Type rt, CallExpr innerCall, CallExpr outerCall,
+                                                        TypeEnv env) {
+        Span sp = outerCall.Span;
+        LambdaExpr synth = new LambdaExpr(new LambdaParam[0], 0, false, new UnaryExpr("await", innerCall, sp), null, sp);
+        synth.IsAsync = true;
+        Expr[] synthRaw = new Expr[1];
+        synthRaw[0] = synth;
+        BoundExpr[] deferred = new BoundExpr[1];
+        deferred[0] = null;
+        CallExpr synthCall = new CallExpr(mem, synthRaw, 1, sp);
+        return tc._member._bindInstanceMemberCall(mem, recv, rt, deferred, 1, synthRaw, env, sp, synthCall);
+    }
+
+    private static BoundExpr _ensureScopeIdent(TypeChecker tc, BoundExpr recv, Z42Type rt,
+                                               string method, Span sp, StmtBuf prelude) {
+        if (recv is BoundIdent) { return recv; }
+        tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
+            "temporary value of `[MustDispose]` type `" + Z42Type.DiagName(rt)
+            + "` must be bound in a `using` statement before calling `" + method + "`", sp);
+        string tmp = "$sc_" + AsyncSemantics._nextTaskId(tc);
+        prelude.Add(new BoundVarDeclStmt(tmp, rt, recv, sp));
+        return new BoundIdent(tmp, rt, sp);
+    }
+
+    private static int _bindWithSpawnConsume(TypeChecker tc, Expr rawExpr, TypeEnv env, ref BoundExpr boundOut) {
+        Expr savedTarget = tc._asyncConsumeTarget;
+        int savedMode = tc._asyncConsumeMode;
+        int savedRes = tc._asyncConsumeResult;
+        tc._asyncConsumeTarget = rawExpr;
+        tc._asyncConsumeMode = 3;
+        tc._asyncConsumeResult = 0;
+        boundOut = tc._expr._bindExpr(rawExpr, env);
+        int res = tc._asyncConsumeResult;
+        tc._asyncConsumeTarget = savedTarget;
+        tc._asyncConsumeMode = savedMode;
+        tc._asyncConsumeResult = savedRes;
+        return res;
+    }
+
+    private static BoundLambda _hoistCallToAsyncLambda(TypeChecker tc, BoundExpr boundInner, bool isAsyncCall,
+                                                       Span sp, TypeEnv env, StmtBuf prelude) {
+        CapBuf caps = new CapBuf();
+        BoundExpr inner = boundInner;
+        while (inner is BoundConvert) { inner = (inner as BoundConvert).E; }
+        if (inner is BoundCall) {
+            BoundCall bc = inner as BoundCall;
+            if (bc.Receiver != null) {
+                bc.Receiver = AsyncSemantics._hoistOneVal(tc, bc.Receiver, sp, env, prelude, caps);
+            }
+            int i = 0;
+            while (i < bc.ArgCount) {
+                bc.Args[i] = AsyncSemantics._hoistOneVal(tc, bc.Args[i], sp, env, prelude, caps);
+                i = i + 1;
+            }
+            bc.AsyncConsume = isAsyncCall ? 1 : 0;
+        } else if (inner is BoundIndirectCall) {
+            BoundIndirectCall bic = inner as BoundIndirectCall;
+            if (bic.Callee != null) {
+                bic.Callee = AsyncSemantics._hoistOneVal(tc, bic.Callee, sp, env, prelude, caps);
+            }
+            int j = 0;
+            while (j < bic.ArgCount) {
+                bic.Args[j] = AsyncSemantics._hoistOneVal(tc, bic.Args[j], sp, env, prelude, caps);
+                j = j + 1;
+            }
+            bic.AsyncConsume = isAsyncCall ? 1 : 0;
+        }
+        Z42Type retT = boundInner.Type();
+        Z42FuncType ft = new Z42FuncType(new Z42Type[0], 0, retT);
+        ft.IsAsync = true;
+        BoundCapture[] capArr = caps.ToArray();
+        if (retT is Z42VoidType) {
+            BoundStmt[] bs = new BoundStmt[1];
+            bs[0] = new BoundExprStmt(boundInner, sp);
+            return new BoundLambda(new string[0], new Z42Type[0], 0, true, null,
+                                   new BoundBlock(bs, 1, sp), capArr, caps.Count, ft, sp);
+        }
+        return new BoundLambda(new string[0], new Z42Type[0], 0, false, boundInner, null,
+                               capArr, caps.Count, ft, sp);
+    }
+
+    private static BoundExpr _hoistOneVal(TypeChecker tc, BoundExpr val, Span sp, TypeEnv env,
+                                          StmtBuf prelude, CapBuf caps) {
+        if (val == null) { return null; }
+        Z42Type vt = val.Type();
+        if (MustDisposeCheck.IsMustDispose(env.Symbols, vt)) {
+            MustDisposeCheck.CheckDisallowedSlot(tc._diags, env.Symbols, vt, "spawned task argument", Z42Type.DiagName(vt), val.Span);
+        }
+        bool blobStruct = GenericCallRet.IsStruct(vt) && !((vt is Z42ClassType) && (vt as Z42ClassType).IsBuiltinType());
+        string tmp = "$sp_" + AsyncSemantics._nextTaskId(tc);
+        if (blobStruct) {
+            Z42Type objT = Z42ClassType.Builtin("object");
+            string sname = (vt is Z42InstantiatedType) ? (vt as Z42InstantiatedType).Def.Name() : vt.Name();
+            prelude.Add(new BoundVarDeclStmt(tmp, objT, new BoundBox(val, sname, objT, sp), sp));
+            int cidx = caps.Add(tmp, objT);
+            return new BoundConvert(new BoundCapturedIdent(tmp, cidx, objT, sp), vt, sp);
+        }
+        prelude.Add(new BoundVarDeclStmt(tmp, vt, val, sp));
+        int idx = caps.Add(tmp, vt);
+        return new BoundCapturedIdent(tmp, idx, vt, sp);
+    }
+
+    private static BoundExpr _invokeScopeSpawn(TypeChecker tc, BoundExpr scopeIdent, Z42Type scopeType,
+                                               BoundLambda lam, Span sp, TypeEnv env) {
+        MemberExpr smem = new MemberExpr(new IdentExpr("$scope", sp), "Spawn", sp);
+        BoundExpr[] sargs = new BoundExpr[1];
+        sargs[0] = lam;
+        CallExpr dummyCall = new CallExpr(smem, new Expr[0], 0, sp);
+        return tc._member._bindInstanceMemberCall(smem, scopeIdent, scopeType, sargs, 1, null, env, sp, dummyCall);
+    }
+
+    // ── `await Task.WhenAll(...)` / `await Task.WhenAny(...)` 临时任务作用域包裹 ──
+    public static BoundExpr TryBindAwaitedCombinator(TypeChecker tc, Expr rawOperand, Span awaitSp, TypeEnv env) {
+        if (!(rawOperand is CallExpr)) { return null; }
+        CallExpr call = rawOperand as CallExpr;
+        if (call.ArgCount == 0 || !AsyncSemantics._isTaskCombinatorAst(call, env)) { return null; }
+        MemberExpr mem = call.Callee as MemberExpr;
+        Z42ClassType taskCt = AsyncSemantics._resolveStdTaskClass(env);
+        if (taskCt == null) { return null; }
+
+        BoundExpr[] args = new BoundExpr[call.ArgCount];
+        bool[] isAsyncArg = new bool[call.ArgCount];
+        bool[] isRealAsync = new bool[call.ArgCount];
+        bool anyAsync = false;
+        int i = 0;
+        while (i < call.ArgCount) {
+            Expr raw = call.Args[i];
+            if (AsyncSemantics._isTaskCombinatorAst(raw, env)) {
+                LambdaExpr nestedLam = new LambdaExpr(new LambdaParam[0], 0, false, new UnaryExpr("await", raw, raw.Span), null, raw.Span);
+                nestedLam.IsAsync = true;
+                args[i] = tc._expr._bindExpr(nestedLam, env);
+                isAsyncArg[i] = true;
+                isRealAsync[i] = false;
+                anyAsync = true;
+            } else if (ExprTyper.IsTargetTypedNew(raw) || ExprTyper.IsLambdaArg(raw)
+                       || ExprTyper.IsNamedArg(raw, env) || ExprTyper.IsOverloadedFuncRefArg(raw, env)) {
+                args[i] = null;
+            } else {
+                BoundExpr bi = null;
+                int res = AsyncSemantics._bindWithSpawnConsume(tc, raw, env, ref bi);
+                args[i] = bi;
+                if (res == 1 || res == 2) {
+                    isAsyncArg[i] = true;
+                    isRealAsync[i] = (res == 1);
+                    anyAsync = true;
+                }
+            }
+            i = i + 1;
+        }
+        if (!anyAsync) {
+            BoundExpr direct = tc._member._bindClassStaticCall(taskCt, taskCt.Name(), mem, args, call.ArgCount, call.Args, env, call.Span, call);
+            AsyncSemantics._markConsumedAwait(direct);
+            return direct;
+        }
+        return AsyncSemantics._lowerCombinatorTempScope(tc, taskCt, mem, call, args, isAsyncArg, isRealAsync, awaitSp, env);
+    }
+
+    private static BoundExpr _lowerCombinatorTempScope(TypeChecker tc, Z42ClassType taskCt, MemberExpr mem,
+                                                       CallExpr call, BoundExpr[] args, bool[] isAsyncArg,
+                                                       bool[] isRealAsync, Span sp, TypeEnv env) {
+        bool isWhenAny = mem.Name == "WhenAny";
+        Z42ClassType scopeCt = env.Symbols.GetClass("Std.Threading.TaskScope");
+        if (scopeCt == null) { return new BoundError("missing Std.Threading.TaskScope", new Z42ErrorType(), sp); }
+
+        string scopeVar = "$sc_" + AsyncSemantics._nextTaskId(tc);
+        BoundExpr scopeNew = AsyncSemantics._callZeroArgTaskStatic(tc, taskCt, isWhenAny ? "Supervise" : "Scope", sp, env);
+        BoundIdent scopeIdent = new BoundIdent(scopeVar, scopeCt, sp);
+
+        StmtBuf tryStmts = new StmtBuf();
+        BoundExpr[] taskArgs = new BoundExpr[call.ArgCount];
+        int i = 0;
+        while (i < call.ArgCount) {
+            BoundExpr taskExpr = null;
+            if (isAsyncArg[i]) {
+                BoundLambda lam = (args[i] is BoundLambda)
+                    ? (args[i] as BoundLambda)
+                    : AsyncSemantics._hoistCallToAsyncLambda(tc, args[i], isRealAsync[i], args[i].Span, env, tryStmts);
+                taskExpr = AsyncSemantics._invokeScopeSpawn(tc, scopeIdent, scopeCt, lam, args[i].Span, env);
+            } else {
+                taskExpr = args[i];
+            }
+            string tkName = "$tk_" + AsyncSemantics._nextTaskId(tc);
+            Z42Type tkType = taskExpr != null ? taskExpr.Type() : new Z42ErrorType();
+            tryStmts.Add(new BoundVarDeclStmt(tkName, tkType, taskExpr, sp));
+            taskArgs[i] = new BoundIdent(tkName, tkType, sp);
+            i = i + 1;
+        }
+
+        BoundExpr combCall = tc._member._bindClassStaticCall(taskCt, taskCt.Name(), mem, taskArgs, call.ArgCount, null, env, call.Span, call);
+        AsyncSemantics._markConsumedAwait(combCall);
+        Z42Type combRet = combCall.Type();
+
+        StmtBuf outer = new StmtBuf();
+        outer.Add(new BoundVarDeclStmt(scopeVar, scopeCt, scopeNew, sp));
+        BoundExpr outVal = null;
+        if (combRet is Z42VoidType) {
+            tryStmts.Add(new BoundExprStmt(combCall, sp));
+            outVal = new BoundLitNull(combRet, sp);
+        } else {
+            string resVar = "$cr_" + AsyncSemantics._nextTaskId(tc);
+            outer.Add(new BoundVarDeclStmt(resVar, combRet, new BoundDefault(combRet, 0 - 1, sp), sp));
+            BoundIdent resIdent = new BoundIdent(resVar, combRet, sp);
+            tryStmts.Add(new BoundExprStmt(new BoundAssign(resIdent, combCall, combRet, sp), sp));
+            outVal = new BoundIdent(resVar, combRet, sp);
+        }
+
+        BoundTry bt = AsyncSemantics._buildTempScopeTry(tc, scopeIdent, scopeCt, isWhenAny,
+            new BoundBlock(tryStmts.ToArray(), tryStmts.Count, sp), sp, env);
+        outer.Add(bt);
+        return new BoundSeqExpr(outer.ToArray(), outer.Count, outVal, combRet, sp);
+    }
+
+    private static BoundTry _buildTempScopeTry(TypeChecker tc, BoundIdent scopeIdent, Z42ClassType scopeCt,
+                                               bool isWhenAny, BoundStmt tryBlock, Span sp, TypeEnv env) {
+        BoundExpr cancelCall = AsyncSemantics._callZeroArgScopeMethod(tc, scopeIdent, scopeCt, "Cancel", false, sp, env);
+        BoundStmt cancelStmt = new BoundExprStmt(cancelCall, sp);
+
+        BoundExpr disposeCall = AsyncSemantics._callZeroArgScopeMethod(tc, scopeIdent, scopeCt, ProtocolNames.Dispose, true, sp, env);
+        BoundStmt shieldedDispose = AsyncSemantics.WrapShieldedStmt(tc, new BoundExprStmt(disposeCall, sp), sp);
+
+        if (isWhenAny) {
+            BoundStmt[] finStmts = new BoundStmt[2];
+            finStmts[0] = cancelStmt;
+            finStmts[1] = shieldedDispose;
+            return new BoundTry(tryBlock, new BoundCatchClause[0], 0, true, new BoundBlock(finStmts, 2, sp), sp);
+        }
+        BoundTry bt = new BoundTry(tryBlock, new BoundCatchClause[0], 0, true, shieldedDispose, sp);
+        bt.FaultPreFinally = cancelStmt;
+        return bt;
+    }
+
+    private static BoundExpr _callZeroArgTaskStatic(TypeChecker tc, Z42ClassType taskCt, string name,
+                                                    Span sp, TypeEnv env) {
+        MemberExpr mem = new MemberExpr(new IdentExpr("Task", sp), name, sp);
+        CallExpr call = new CallExpr(mem, new Expr[0], 0, sp);
+        return tc._member._bindClassStaticCall(taskCt, taskCt.Name(), mem, new BoundExpr[0], 0, new Expr[0], env, sp, call);
+    }
+
+    private static BoundExpr _callZeroArgScopeMethod(TypeChecker tc, BoundIdent scopeIdent, Z42ClassType scopeCt,
+                                                     string name, bool isAwait, Span sp, TypeEnv env) {
+        MemberExpr mem = new MemberExpr(new IdentExpr(scopeIdent.Name, sp), name, sp);
+        CallExpr call = new CallExpr(mem, new Expr[0], 0, sp);
+        BoundExpr res = tc._member._bindInstanceMemberCall(mem, scopeIdent, scopeCt, new BoundExpr[0], 0, new Expr[0], env, sp, call);
+        if (isAwait) { AsyncSemantics._markConsumedAwait(res); }
+        return res;
+    }
+
+    private static void _markConsumedAwait(BoundExpr e) {
+        BoundExpr cur = e;
+        while (cur is BoundConvert) { cur = (cur as BoundConvert).E; }
+        if (cur is BoundCall) { (cur as BoundCall).AsyncConsume = 1; }
+        else if (cur is BoundIndirectCall) { (cur as BoundIndirectCall).AsyncConsume = 1; }
+    }
+
+    private static bool _isTaskCombinatorAst(Expr e, TypeEnv env) {
+        if (!(e is CallExpr)) { return false; }
+        CallExpr c = e as CallExpr;
+        if (!(c.Callee is MemberExpr)) { return false; }
+        MemberExpr m = c.Callee as MemberExpr;
+        if (m.Name != "WhenAll" && m.Name != "WhenAny") { return false; }
+        string path = MemberResolver._dottedPath(m.Target);
+        if (path == "" || env == null || env.Symbols == null) { return false; }
+        string root = MemberResolver._rootIdent(m.Target);
+        if (env.LookupVar(root) != null) { return false; }
+        if (path == "Std.Threading.Task") { return env.Symbols.HasClass("Std.Threading.Task"); }
+        if (path == "Task") {
+            Z42ClassType ct = env.Symbols.GetClass("Task");
+            return ct != null && ct.Fqn() == "Std.Threading.Task";
+        }
+        return false;
+    }
+
+    private static Z42ClassType _resolveStdTaskClass(TypeEnv env) {
+        if (env == null || env.Symbols == null) { return null; }
+        Z42ClassType ct = env.Symbols.GetClass("Std.Threading.Task");
+        if (ct != null) { return ct; }
+        Z42ClassType bare = env.Symbols.GetClass("Task");
+        return (bare != null && bare.Fqn() == "Std.Threading.Task") ? bare : null;
+    }
+
+    private static bool _isStaticOrNsTarget(TypeChecker tc, Expr target, TypeEnv env) {
+        if (env == null || env.Symbols == null) { return false; }
+        if (target is IdentExpr) {
+            string n = (target as IdentExpr).Name;
+            if (env.LookupVar(n) != null) { return false; }
+            return env.Symbols.HasClass(n) || TypeFactsTc._isPrimKeyword(n) || env.Symbols.EnumKey(n) != null;
+        }
+        string path = MemberResolver._dottedPath(target);
+        if (path != "") {
+            string root = MemberResolver._rootIdent(target);
+            if (env.LookupVar(root) == null && (path == tc._currentNs || !env.Symbols.HasClass(root))) {
+                return env.Symbols.HasClass(path);
+            }
+        }
+        return false;
+    }
+
+    private static string _nextTaskId(TypeChecker tc) {
+        string s = tc._taskSeq.ToString();
+        tc._taskSeq = tc._taskSeq + 1;
+        return s;
+    }
+}

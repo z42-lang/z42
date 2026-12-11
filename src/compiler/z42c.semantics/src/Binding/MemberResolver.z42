@@ -101,7 +101,7 @@ public sealed partial class MemberResolver {
     // 显式类型实参也进重载决议（fix-explicit-type-arg-overload）：只留同 arity 的泛型重载、代换后判适用，
     // 见 `OverloadBinder._resolveOverloadCands`。
     [Suppress("style.fnLinesHard", "117 body lines；拆分见 code-organization.md")]
-    private BoundExpr _bindInstanceMemberCall(MemberExpr mem, BoundExpr recv, Z42Type rt, BoundExpr[] args, int argCount, Expr[] rawArgs, TypeEnv env, Span sp, CallExpr call) {
+    internal BoundExpr _bindInstanceMemberCall(MemberExpr mem, BoundExpr recv, Z42Type rt, BoundExpr[] args, int argCount, Expr[] rawArgs, TypeEnv env, Span sp, CallExpr call) {
         if (MustDisposeCheck.IsMustDispose(env.Symbols, rt) && !(recv is BoundIdent)) {
             this._tc._diags.Error(DiagnosticCodes.MustDisposeViolation,
                 "temporary value of `[MustDispose]` type `" + Z42Type.DiagName(rt)

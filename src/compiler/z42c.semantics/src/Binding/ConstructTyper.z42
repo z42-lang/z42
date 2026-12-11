@@ -447,31 +447,17 @@ public sealed class ConstructTyper {
             args[i] = this._et.BindWithTarget(rawArgs[i], ptv, env);
             i = i + 1;
         }
-        // add-argument-type-check（Q3）：构造器实参与 `f(x)` 同口径。此前 `new C(x)` **只有 arity
-        // 检查**（E0426），类型不符静默通过；不接就留下「f(x) 查、new C(x) 不查」的不对称。
-        // 复用与调用路径**同一个** CheckArgTypes（而非逐位 CheckArg）——它统一处理 params 尾位
-        // （`P(params int[] xs)` 接 `new P(1,2,3)`：形参是 int[]、实参是元素，逐位比会误报）
-        // 与定长/越界位。cms==null（imported / 无 Decl，签名不可知）→ 自身 no-op。
-        if (adaptedCtor != null) {
-            this._tc._overload.CheckArgTypes(args, rawArgs, argc, adaptedCtor.Signature, env);
+        // Compare against the constructed type once. An open parameter such as ValueTuple's
+        // T1 and the caller's A have distinct identities even when T1 is instantiated with A.
+        // Keep the erased argument adaptation and union slot projection on adaptedCtor.
+        if (cms != null) {
+            Z42FuncType checkSig = cms.Signature;
+            if (inst != null && checkSig != null) {
+                checkSig = MemberResolver._substGenericSig(checkSig, inst);
+            }
+            this._tc._overload.CheckArgTypes(args, rawArgs, argc, checkSig, env);
         }
         AsyncSemantics.CheckRefArgsAcrossAwait(this._tc, args, argc);
-        // fix-generic-ctor-args：**泛型实例化的 ctor 要按代换后的型参再查一遍**。
-        //
-        // 上面那次 `CheckArgTypes` 拿的是**未代换**的签名——`Box<T>` 的 ctor 形参还是裸 `T`，
-        // 而 `Conversion` 分支 B 恰恰擦除「具体实参 → 裸型参形参」⇒ `new Box<int>("x")`
-        // **编译期零诊断**（运行期才 `Std.InvalidCastException: cannot cast string to int`）。
-        // 同一个类上的 `b.Set("x")` 却报 E0402 —— **两条路两个口径**，而它们表达的是同一件事。
-        //
-        // 方法那条路早就有这一支（`MemberResolver` 的 `Z42InstantiatedType` 收者，
-        // `add-generic-type-arg-inference` 加的），ctor 漏了。照抄它，连同两条纪律：
-        //
-        // ⚠️ **代换结果只作诊断入参、绝不回灌**：`_withDefaults` / `BoxArgs` / params 的
-        // normal-expanded 翻转 / ConvertInstr 插入 都对形参类型敏感，回灌是确定性的自举字节漂移
-        // （那条注释在 `MemberResolver.z42:196-201`，别重踩）。
-        // ⚠️ 用 `CheckSubstitutedArgs` 而非 `CheckArgTypes`：**只补查原签名含型参的那些位**——
-        // 具体类型的位上面已经查过并报过，整条重查会同 span 同消息报两条。
-        this._chkCtorSubstArgs(cms, args, rawArgs, argc, inst, env, adaptedCtor != cms);
         // 🔴 `params` 尾包在这条路径上**从来没被打包过** —— callee 拿到的是 N 个裸实参而不是
         // 一个数组，运行期 `xs.Length` 读到 Null（实测 `new P(a, b)` 对 `P(params object[] xs)`
         // 直接 `VCall: expected object, got Null`）。方法路径一直有 `_withParamsExpansion`，

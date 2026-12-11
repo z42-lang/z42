@@ -119,6 +119,19 @@ public sealed partial class CallEmitter {
         return this._emitCallSretAware(fqGetter, recv, new TypedReg[0], 0, retType);
     }
 
+    // **class / 引用接收者**上返回 blob 值 struct 的属性 getter（`src.Token`，`Token` 是 struct）：
+    // getter 按 sret 编（末尾隐藏返回槽，FunctionEmitter 置 METHOD_FLAG_SRET），此前 AccessEmitter 发的是
+    // 0 参 VCall ⇒ 运行期 `get_Token ... takes 2 physical argument(s), the call passes 1`。
+    // 与实例方法返回 struct 的 VCall 同款（见 `_emitInstanceCall` 的 retStruct 分支）：预留槽作末尾实参。
+    internal TypedReg _emitStructReturningGetterVCall(TypedReg recv, string getterName, Z42Type retType) {
+        TypedReg sretH = this._allocReturnSlot(retType, "");
+        TypedReg[] vargs = new TypedReg[1];
+        vargs[0] = sretH;
+        TypedReg vvoid = this._ctx.Alloc(IrType.Void);
+        this._ctx.Emit(new VCallInstr(vvoid, recv, getterName, vargs, 1));
+        return sretH;
+    }
+
     // add-generic-methods：BoundCall 的解析后类型实参（Z42Type[]）→ FQ 名 string[]（与 typeof 同款
     // _typeofArgName：FQ + 递归带尖括号，基元/数组保源拼写）。非泛型调用返回空数组。
     private string[] _methodTypeArgNames(BoundCall c) {

@@ -1,0 +1,246 @@
+//! Core data structures for `TaskRuntime`: sharded maps, `TaskRecord`, `ScopeRecord`,
+//! `CancelNode`, and two-phase single-winner `WaitSlot`.
+//!
+//! GC Invariant: None of these structs ever store a raw `Value` or `ObjRef`. All managed
+//! references (`Task` object, pending `Continuation`, initial callable arguments, and
+//! scope exceptions) are stored in `Heap`'s pinned root table and referenced here solely
+//! by integer `RootHandle`s.
+
+use crate::gc::RootHandle;
+use parking_lot::{Condvar, Mutex};
+use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
+use std::sync::{
+    atomic::{AtomicU64, AtomicU8, Ordering},
+    Arc,
+};
+
+pub(crate) const SHARD_COUNT: usize = 64;
+
+/// Managed `Std.Threading.TaskStatus` discriminant values (`Running = 0, Succeeded = 1, Faulted = 2, Canceled = 3`).
+pub(crate) const TASK_RUNNING: u8 = 0;
+pub(crate) const TASK_COMPLETED: u8 = 1;
+pub(crate) const TASK_FAULTED: u8 = 2;
+pub(crate) const TASK_CANCELED: u8 = 3;
+
+#[inline]
+pub(crate) fn is_terminal_status(status: u8) -> bool {
+    matches!(status, TASK_COMPLETED | TASK_FAULTED | TASK_CANCELED)
+}
+
+/// `WaitSlot` single-winner arbitration codes (`0` = still waiting).
+pub(crate) const WAIT_WAITING: u8 = 0;
+pub(crate) const WAIT_READY: u8 = 1;
+pub(crate) const WAIT_CANCELED: u8 = 2;
+pub(crate) const WAIT_TIMEOUT: u8 = 3;
+
+/// Two-phase park state preventing resume before stack unwind completes.
+pub(crate) const PARK_UNWINDING: u8 = 0;
+pub(crate) const PARK_PARKED: u8 = 1;
+pub(crate) const PARK_WOKEN_BEFORE_PARK: u8 = 2;
+
+/// 64-way sharded concurrent table keyed by `u64` IDs to avoid global lock contention.
+pub(crate) struct ShardedTable<V> {
+    shards: Box<[Mutex<FxHashMap<u64, V>>; SHARD_COUNT]>,
+}
+
+impl<V> Default for ShardedTable<V> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<V> ShardedTable<V> {
+    pub(crate) fn new() -> Self {
+        let shards = std::array::from_fn(|_| Mutex::new(FxHashMap::default()));
+        Self {
+            shards: Box::new(shards),
+        }
+    }
+
+    #[inline]
+    fn shard_index(id: u64) -> usize {
+        ((id.wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 58) as usize
+    }
+
+    #[inline]
+    pub(crate) fn insert(&self, id: u64, value: V) -> Option<V> {
+        self.shards[Self::shard_index(id)].lock().insert(id, value)
+    }
+
+    #[inline]
+    pub(crate) fn remove(&self, id: u64) -> Option<V> {
+        self.shards[Self::shard_index(id)].lock().remove(&id)
+    }
+
+    #[inline]
+    pub(crate) fn with<R>(&self, id: u64, f: impl FnOnce(&V) -> R) -> Option<R> {
+        let guard = self.shards[Self::shard_index(id)].lock();
+        guard.get(&id).map(f)
+    }
+
+    #[inline]
+    pub(crate) fn with_mut<R>(&self, id: u64, f: impl FnOnce(&mut V) -> R) -> Option<R> {
+        let mut guard = self.shards[Self::shard_index(id)].lock();
+        guard.get_mut(&id).map(f)
+    }
+
+    pub(crate) fn collect_ids(&self, mut pred: impl FnMut(&V) -> bool) -> Vec<u64> {
+        let mut out = Vec::new();
+        for shard in self.shards.iter() {
+            let guard = shard.lock();
+            for (&id, v) in guard.iter() {
+                if pred(v) {
+                    out.push(id);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Execution payload for the next quantum of a queued or parked task.
+pub(crate) enum TaskEntry {
+    /// Currently running on a worker, or already in a terminal state.
+    None,
+    /// Newly spawned task waiting for its first quantum (`Queued Start`).
+    InitialCallable {
+        fn_id: u32,
+        /// Optional pinned frozen `Array` holding `[arg0, arg1, ...]` (e.g. closure env or
+        /// snapshotted direct-call arguments).
+        args_root: Option<RootHandle>,
+    },
+    /// Suspended task holding a pinned `Continuation` head; `wait_slot_id == 0` for `Yield()`.
+    Continuation {
+        cont_root: RootHandle,
+        wait_slot_id: u64,
+    },
+    /// External `TaskPromise<T>` or timer-completed `Task.Delay` (never scheduled onto ready queue).
+    Promise,
+}
+
+/// Per-task runtime record (`TaskId >= 1`).
+pub(crate) struct TaskRecord {
+    pub(crate) scope_id: u64,
+    pub(crate) cancel_node_id: u64,
+    pub(crate) deadline_ns: i64,
+    pub(crate) status: u8,
+    pub(crate) detached: bool,
+    pub(crate) exception_observed: bool,
+    pub(crate) cancel_requested: bool,
+    /// Set by the single completer that won the race to settle this task. The result /
+    /// exception field is written *after* the claim and *before* `status` turns terminal,
+    /// so no observer can see a terminal status with a not-yet-written result.
+    pub(crate) completing: bool,
+    /// Pins the managed `Std.Threading.Task` instance while active so detached tasks and
+    /// background promises remain rooted until completion.
+    pub(crate) task_obj_root: Option<RootHandle>,
+    pub(crate) entry: TaskEntry,
+    /// `(wait_slot_id, hint)` subscribers waiting for this task to reach a terminal state.
+    pub(crate) waiters: SmallVec<[(u64, u32); 2]>,
+}
+
+/// Structured concurrency scope record (`Task.Scope()` or `Task.Supervise()`).
+pub(crate) struct ScopeRecord {
+    pub(crate) supervise: bool,
+    pub(crate) cancel_node_id: u64,
+    pub(crate) canceled: bool,
+    pub(crate) closing: bool,
+    pub(crate) active_children: usize,
+    pub(crate) children: Vec<u64>,
+    pub(crate) faulted_children: Vec<(u64, RootHandle)>,
+    pub(crate) cleanup_error_count: u32,
+    pub(crate) join_wait_slot: Option<u64>,
+}
+
+/// Hierarchical cancellation tree node (`CancellationSource`, `TaskScope`, or child `Task`).
+pub(crate) struct CancelNode {
+    pub(crate) parent_id: u64,
+    pub(crate) canceled: bool,
+    pub(crate) children: SmallVec<[u64; 4]>,
+    pub(crate) bound_wait_slots: SmallVec<[u64; 2]>,
+    pub(crate) callback_ids: SmallVec<[i64; 2]>,
+}
+
+/// What a `WaitSlot` is waiting on, used on resumption to construct the `StepInput`.
+#[derive(Clone)]
+pub(crate) enum WaitKind {
+    /// `__await_task(task)` (`rethrow = true`) or `__task_wait_single_settled(task)` (`rethrow = false`).
+    SingleTask {
+        target_task_id: u64,
+        rethrow: bool,
+    },
+    /// `__task_wait_any_settled(tasks)`: returns winning task index (`0..N`) or negative code.
+    AnyTask,
+    /// `Task.Delay(ms)` suspension: returns `Null` on `WAIT_READY`, throws on cancel/timeout.
+    Delay,
+    /// `TaskScope.Dispose()` join barrier: returns `Null` when `active_children == 0`.
+    ScopeJoin,
+    /// `Selector.Wait()` suspension: returns `1` on signal, `0` on selector timer, throws on cancel/ambient timeout.
+    SignalWait,
+}
+
+/// Synchronous notification primitive for OS-thread blockers (`sync`, `drive_root_continuation`).
+#[derive(Default)]
+pub(crate) struct SyncWaiter {
+    done: Mutex<bool>,
+    cv: Condvar,
+}
+
+impl SyncWaiter {
+    pub(crate) fn notify(&self) {
+        let mut g = self.done.lock();
+        *g = true;
+        self.cv.notify_all();
+    }
+}
+
+/// Single-winner arbitration slot shared across primary completion, cancellation, and deadlines.
+///
+/// `winner_word` packs `((hint as u64) << 8) | (winner as u64)` (`0` = `WAIT_WAITING`), so
+/// both the winning reason (`WAIT_READY | WAIT_CANCELED | WAIT_TIMEOUT`) and the `u32` hint
+/// (e.g. winning branch index in `WhenAny` or selector timeout vs ambient timeout) commit
+/// atomically in one `compare_exchange`.
+pub(crate) struct WaitSlot {
+    pub(crate) waiter_task_id: u64,
+    winner_word: AtomicU64,
+    pub(crate) park_state: AtomicU8,
+    pub(crate) kind: WaitKind,
+    pub(crate) cancel_node_id: u64,
+    pub(crate) sync_waiter: Option<Arc<SyncWaiter>>,
+}
+
+impl WaitSlot {
+    pub(crate) fn new(
+        waiter_task_id: u64,
+        kind: WaitKind,
+        cancel_node_id: u64,
+        sync_waiter: Option<Arc<SyncWaiter>>,
+    ) -> Self {
+        Self {
+            waiter_task_id,
+            winner_word: AtomicU64::new(0),
+            park_state: AtomicU8::new(PARK_UNWINDING),
+            kind,
+            cancel_node_id,
+            sync_waiter,
+        }
+    }
+
+    /// Attempt to claim this `WaitSlot` as the sole winner. Returns `true` iff this call won.
+    #[inline]
+    pub(crate) fn try_win(&self, winner: u8, hint: u32) -> bool {
+        debug_assert!(winner != WAIT_WAITING);
+        let packed = ((hint as u64) << 8) | (winner as u64);
+        self.winner_word
+            .compare_exchange(0, packed, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+
+    /// Read `(winner, hint)`; `winner == WAIT_WAITING` (`0`) if nobody has won yet.
+    #[inline]
+    pub(crate) fn outcome(&self) -> (u8, u32) {
+        let w = self.winner_word.load(Ordering::Acquire);
+        ((w & 0xFF) as u8, (w >> 8) as u32)
+    }
+}

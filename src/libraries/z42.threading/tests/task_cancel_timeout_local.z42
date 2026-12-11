@@ -1,0 +1,170 @@
+// requires-caps: threads
+// async-m2：协作式取消、Task.Timeout、Cancellation.Shield/Register/Bind、TaskLocal 与 TaskPromise。
+namespace Z42ThreadingTaskCancelTimeoutLocalTests;
+
+using Std.Threading;
+using Std.Harness;
+
+async int Sleepy(long ms) {
+    await Task.Delay(ms);
+    return 1;
+}
+
+public static class Locals {
+    public static TaskLocal<string> Name = new TaskLocal<string>();
+}
+
+async string ReadName() {
+    await Task.Yield();
+    return Locals.Name.Value;
+}
+
+[Test]
+async void test_timeout_throws_timeout_exception_not_operation_canceled() {
+    bool timedOut = false;
+    bool canceled = false;
+    try {
+        using var g = Task.Timeout(20);
+        await Sleepy(5000);
+    } catch (OperationCanceledException e) {
+        canceled = true;
+    } catch (TimeoutException e) {
+        timedOut = true;
+    }
+    Assert.True(timedOut);
+    Assert.False(canceled);
+}
+
+[Test]
+async void test_timeout_not_reached_completes_normally() {
+    using var g = Task.Timeout(5000);
+    Assert.Equal(1, await Sleepy(1));
+}
+
+[Test]
+async void test_task_cancel_cancels_only_that_subtree() {
+    using var s = Task.Supervise();
+    Task<int> victim = s.Spawn(Sleepy(5000));
+    Task<int> sibling = s.Spawn(Sleepy(10));
+    victim.Cancel();
+    Assert.Equal(1, await sibling);
+    Assert.Equal(-1, await victim.ResultOr(-1));
+    Assert.True(victim.IsCanceled);
+}
+
+[Test]
+async void test_cancellation_source_bind_cancels_bound_work() {
+    var src = new CancellationSource();
+    src.CancelAfter(20);
+    bool canceled = false;
+    try {
+        using var b = Cancellation.Bind(src);
+        await Sleepy(5000);
+    } catch (OperationCanceledException e) {
+        canceled = true;
+    }
+    Assert.True(canceled);
+    Assert.True(src.IsCanceled);
+}
+
+[Test]
+async void test_shield_defers_cancellation_until_exit() {
+    var src = new CancellationSource();
+    bool finishedShielded = false;
+    using var b = Cancellation.Bind(src);
+    src.Cancel();
+    {
+        using var shield = Cancellation.Shield();
+        Assert.False(Cancellation.IsRequested);
+        await Sleepy(5);
+        finishedShielded = true;
+    }
+    Assert.True(finishedShielded);
+    Assert.True(Cancellation.IsRequested);
+}
+
+[Test]
+async void test_register_runs_callbacks_lifo_and_immediately_when_already_canceled() {
+    var src = new CancellationSource();
+    string[] order = new string[] { "" };
+    using var b = Cancellation.Bind(src);
+    using var r1 = Cancellation.Register(() => { order[0] = order[0] + "1"; });
+    using var r2 = Cancellation.Register(() => { order[0] = order[0] + "2"; });
+    src.Cancel();
+    Assert.Equal("21", order[0]);
+    using var r3 = Cancellation.Register(() => { order[0] = order[0] + "3"; });
+    Assert.Equal("213", order[0]);
+}
+
+[Test]
+async void test_task_local_survives_await_and_is_copy_on_write_for_children() {
+    Locals.Name.Value = "parent";
+    Assert.Equal("parent", await ReadName());
+    using var s = Task.Scope();
+    Task<string> child = s.Spawn(async () => {
+        string seen = await ReadName();
+        Locals.Name.Value = "child";
+        return seen + ":" + await ReadName();
+    });
+    Assert.Equal("parent:child", await child);
+    Assert.Equal("parent", Locals.Name.Value);
+}
+
+[Test]
+async void test_task_local_with_restores_previous_value() {
+    Locals.Name.Value = "outer";
+    {
+        using var g = Locals.Name.With("inner");
+        Assert.Equal("inner", await ReadName());
+    }
+    Assert.Equal("outer", Locals.Name.Value);
+}
+
+[Test]
+async void test_task_promise_first_completion_wins() {
+    var p = new TaskPromise<int>();
+    Assert.True(p.TrySetResult(5));
+    Assert.False(p.TrySetResult(6));
+    Assert.False(p.TrySetException(new InvalidOperationException("late")));
+    Assert.False(p.TrySetCanceled());
+    Assert.Equal(5, await p.Task);
+}
+
+[Test]
+async void test_task_promise_publishes_the_winning_worker_result() {
+    var promise = new TaskPromise<int>();
+    bool[] won = new bool[2];
+    var start = new Channel<int>();
+    Thread first = Thread.Start(() => {
+        start.Recv();
+        won[0] = promise.TrySetResult(11);
+    });
+    Thread second = Thread.Start(() => {
+        start.Recv();
+        won[1] = promise.TrySetResult(22);
+    });
+
+    start.Send(0);
+    start.Send(0);
+    int result = await promise.Task;
+    first.Join();
+    second.Join();
+
+    Assert.True(won[0] != won[1]);
+    Assert.Equal(won[0] ? 11 : 22, result);
+}
+
+[Test]
+async void test_task_promise_exception_propagates_to_awaiter() {
+    var p = new TaskPromise<int>();
+    p.TrySetException(new InvalidOperationException("bad"));
+    string msg = "";
+    try { await p.Task; } catch (InvalidOperationException e) { msg = e.Message; }
+    Assert.Equal("bad", msg);
+}
+
+[Test]
+async void test_run_blocking_offloads_sync_work() {
+    int v = await Task.RunBlocking(() => { return 40 + 2; });
+    Assert.Equal(42, v);
+}

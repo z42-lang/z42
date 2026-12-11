@@ -30,14 +30,22 @@ int Main() {
 
 使用 `async (int) -> int` 表示异步函数类型，或用 `async delegate int Transform(int value);` 声明有名字的委托。异步 Lambda 在参数前写 `async`，例如 `async value => await Twice(value)`。调用异步委托时同样写 `await` 或 `sync`。
 
+## 并发任务
+
+直接调用异步函数沿用当前执行上下文。需要并发执行时，可以在 `using var scope = Task.Scope()` 或 `Task.Supervise()` 内调用 `scope.Spawn(F())`。`Spawn` 即时求值实参，再把异步调用排入调度队列。也可以传入异步 Lambda。
+
+`Task<T>` 表示并发任务的句柄。用 `await task` 或 `sync task` 等待结果。离开 `using` 时，作用域会等待已派生的子任务结束。
+
+`await Task.WhenAll(A(), B())` 和 `await Task.WhenAny(A(), B())` 可以直接接收异步调用。`WhenAny` 返回成功结果前会取消并收尾由该表达式创建的其他任务。传入已有句柄时，句柄仍归原作用域管理。`WhenAllSettled`、`WhenAnySettled` 和 `WhenEach` 需要已有句柄。
+
 ## 诊断与限制
 
 | 诊断 | 条件 |
 |---|---|
-| E0514 | 异步调用缺少 `await` 或 `sync`，包括返回 `void` 的异步调用。 |
+| E0514 | 异步调用缺少 `await`、`sync` 或支持直传异步调用的并发入口，包括返回 `void` 的异步调用。 |
 | E0515 | 在同步代码中写 `await`，或对普通同步值写 `await`。 |
 | E0516 | 在异步代码中写 `sync`，或将普通同步值传给桥接运算符。 |
 | E0517 | 异步签名或调用组合非法，例如异步构造器、异步函数的 `ref` 形参，或同一调用中已取址的 `ref` 实参跨越后续实参的挂起点。 |
 | W0702 | 调用点静态确定为同步的部分情形仍写了 `await`。 |
 
-直接调用异步函数不会启动独立任务。当前 SDK 的语言支持覆盖直接调用及其挂起、恢复；结构化任务调度与非阻塞 Reactor 属于后续能力。
+标准库签名与任务状态见 [z42.threading](https://z42-lang.github.io/z42/reference/stdlib/threading.html)。

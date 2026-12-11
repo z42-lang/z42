@@ -1,0 +1,172 @@
+// requires-caps: threads
+// async-m2：Task.Scope / Task.Supervise 结构化并发、BlockOn、组合子的基础语义。
+namespace Z42ThreadingTaskScopeTests;
+
+using Std.Threading;
+using Std.Harness;
+
+async int Add(int a, int b) {
+    await Task.Yield();
+    return a + b;
+}
+
+async int Fail(string msg) {
+    await Task.Yield();
+    throw new InvalidOperationException(msg);
+}
+
+async int SlowValue(int v, long ms) {
+    await Task.Delay(ms);
+    return v;
+}
+
+async int WaitForCancellation(int[] cleaned) {
+    try {
+        await Task.Delay(10000);
+        return -1;
+    } finally {
+        cleaned[0] = cleaned[0] + 1;
+    }
+}
+
+async void SendAfterYield(Channel<int> channel) {
+    await Task.Yield();
+    Assert.True(channel.TrySend(42));
+}
+
+[Test]
+async void test_scope_spawn_direct_call_and_lambda() {
+    using var s = Task.Scope();
+    Task<int> a = s.Spawn(Add(1, 2));
+    Task<int> b = s.Spawn(async () => { return await Add(3, 4) * 2; });
+    Assert.Equal(3, await a);
+    Assert.Equal(14, await b);
+}
+
+[Test]
+async void test_scope_args_are_snapshotted_at_spawn() {
+    using var s = Task.Scope();
+    int x = 10;
+    Task<int> t = s.Spawn(Add(x, 1));
+    x = 100;
+    Assert.Equal(11, await t);
+}
+
+[Test]
+async void test_scope_fail_fast_rethrows_primary_and_cancels_siblings() {
+    bool caught = false;
+    Task<int> slow = null;
+    try {
+        using var s = Task.Scope();
+        slow = s.Spawn(SlowValue(1, 5000));
+        s.Spawn(Fail("boom"));
+    } catch (InvalidOperationException e) {
+        caught = e.Message == "boom";
+    }
+    Assert.True(caught);
+    Assert.True(slow.IsCanceled);
+}
+
+[Test]
+async void test_supervise_aggregates_unobserved_failures() {
+    int inner = 0;
+    try {
+        using var s = Task.Supervise();
+        s.Spawn(Fail("a"));
+        s.Spawn(Fail("b"));
+        s.Spawn(Add(1, 1));
+    } catch (AggregateException e) {
+        inner = e.InnerExceptions.Length;
+    }
+    Assert.Equal(2, inner);
+}
+
+[Test]
+async void test_supervise_observed_failure_is_not_aggregated() {
+    using var s = Task.Supervise();
+    Task<int> bad = s.Spawn(Fail("x"));
+    int v = await bad.ResultOr(-1);
+    Assert.Equal(-1, v);
+}
+
+[Test]
+void test_block_on_drives_async_entry_from_sync_code() {
+    int v = Task.BlockOn(async () => { return await Add(20, 22); });
+    Assert.Equal(42, v);
+}
+
+[Test]
+async void test_temporary_when_any_cancels_and_joins_loser() {
+    int[] cleaned = new int[1];
+    int result = await Task.WhenAny(WaitForCancellation(cleaned), Add(20, 22));
+    Assert.Equal(42, result);
+    Assert.Equal(1, cleaned[0]);
+}
+
+[Test]
+async void test_selector_yields_to_a_queued_channel_producer() {
+    using var deadline = Task.Timeout(3000);
+    using var scope = Task.Scope();
+    var channel = new Channel<int>();
+    var selector = new Selector();
+    var receive = selector.Recv(channel);
+    scope.Spawn(SendAfterYield(channel));
+
+    Assert.Equal(receive.CaseId, await selector.Wait());
+    Assert.Equal(42, receive.Value());
+}
+
+[Test]
+async void test_when_all_array_preserves_input_order() {
+    using var s = Task.Scope();
+    Task<int>[] ts = new Task<int>[] { s.Spawn(SlowValue(1, 30)), s.Spawn(SlowValue(2, 1)), s.Spawn(SlowValue(3, 10)) };
+    int[] r = await Task.WhenAll(ts);
+    Assert.Equal(3, r.Length);
+    Assert.Equal(1, r[0]);
+    Assert.Equal(2, r[1]);
+    Assert.Equal(3, r[2]);
+}
+
+[Test]
+async void test_when_all_empty_array_returns_empty() {
+    int[] r = await Task.WhenAll(new Task<int>[0]);
+    Assert.Equal(0, r.Length);
+}
+
+[Test]
+async void test_when_all_tuple_heterogeneous() {
+    using var s = Task.Scope();
+    Task<int> a = s.Spawn(Add(1, 1));
+    Task<string> b = s.Spawn(async () => {
+        await Task.Yield();
+        return "four";
+    });
+    var pair = await Task.WhenAll(a, b);
+    Assert.Equal(2, pair.Item1);
+    Assert.Equal("four", pair.Item2);
+}
+
+[Test]
+async void test_when_any_first_success_wins_over_fast_failure() {
+    using var s = Task.Supervise();
+    Task<int> bad = s.Spawn(Fail("fast"));
+    Task<int> good = s.Spawn(SlowValue(7, 20));
+    Assert.Equal(7, await Task.WhenAny(bad, good));
+}
+
+[Test]
+async void test_when_any_all_fail_throws_aggregate() {
+    using var s = Task.Supervise();
+    Task<int> a = s.Spawn(Fail("1"));
+    Task<int> b = s.Spawn(Fail("2"));
+    bool agg = false;
+    try { await Task.WhenAny(a, b); } catch (AggregateException e) { agg = e.InnerExceptions.Length == 2; }
+    Assert.True(agg);
+}
+
+[Test]
+async void test_when_any_empty_throws_argument_exception() {
+    bool thrown = false;
+    try { await Task.WhenAny(new Task<int>[0]); } catch (ArgumentException e) { thrown = true; }
+    Assert.True(thrown);
+}

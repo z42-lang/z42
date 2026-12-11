@@ -14,6 +14,8 @@ pub(crate) mod char;
 pub(crate) mod gc;
 pub(crate) mod bench;
 pub(crate) mod threading;
+#[cfg(feature = "interp")]
+pub(crate) mod task;
 pub(crate) mod monitor;
 pub(crate) mod crypto;
 pub(crate) mod symavail;

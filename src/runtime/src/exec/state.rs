@@ -9,6 +9,8 @@ pub(crate) struct ExecState {
     #[cfg(feature = "debugger-hooks")]
     pub debugger: std::sync::OnceLock<Box<dyn super::engine::DebuggerBackend>>,
     pub engines: EngineRegistry,
+    #[cfg(feature = "interp")]
+    pub task_runtime: std::sync::Arc<super::task_sched::TaskRuntime>,
 }
 
 impl ExecState {
@@ -25,6 +27,8 @@ impl ExecState {
             native_call_entered,
             #[cfg(feature = "debugger-hooks")]
             debugger: std::sync::OnceLock::new(),
+            #[cfg(feature = "interp")]
+            task_runtime: std::sync::Arc::new(super::task_sched::TaskRuntime::new()),
         }
     }
 }

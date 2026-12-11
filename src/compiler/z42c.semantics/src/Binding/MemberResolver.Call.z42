@@ -8,7 +8,7 @@ using Z42.Core;
 using Z42.Symbols;
 
 public sealed partial class MemberResolver {
-    private BoundExpr _bindCallArg(Expr arg, TypeEnv env) {
+    internal BoundExpr _bindCallArg(Expr arg, TypeEnv env) {
         // These arguments need the selected signature before binding.
         if (ExprTyper.IsTargetTypedNew(arg) || ExprTyper.IsLambdaArg(arg)
             || ExprTyper.IsNamedArg(arg, env) || ExprTyper.IsOverloadedFuncRefArg(arg, env)) { return null; }
@@ -37,6 +37,8 @@ public sealed partial class MemberResolver {
             BoundExpr unionValue = this._tryBindUnionCase(call.Callee as MemberExpr, call, env);
             if (unionValue != null) { return unionValue; }
         }
+        BoundExpr directSpawn = AsyncSemantics.TryBindTaskScopeSpawn(this._tc, call, env);
+        if (directSpawn != null) { return directSpawn; }
         BoundExpr[] args = new BoundExpr[call.ArgCount];
         int i = 0;
         // add-target-typed-new：target-typed new 实参延迟绑定（留 null）——形参类型要等重载选定后才知道。
@@ -266,7 +268,7 @@ public sealed partial class MemberResolver {
 
     // 纯 Ident/Member 链 → 点串（`Std.IO.Console`）。链上出现任何别的表达式（调用 / 下标 / this…）
     // 返回 ""——只有纯名字链才可能是 ns 限定。
-    private static string _dottedPath(Expr e) {
+    internal static string _dottedPath(Expr e) {
         if (e is IdentExpr) { return (e as IdentExpr).Name; }
         if (e is MemberExpr) {
             MemberExpr m = e as MemberExpr;
@@ -278,7 +280,7 @@ public sealed partial class MemberResolver {
     }
 
     // 点串链最里层的标识符名（`Std.IO.Console` → `Std`）；非名字链返回 ""。
-    private static string _rootIdent(Expr e) {
+    internal static string _rootIdent(Expr e) {
         if (e is IdentExpr) { return (e as IdentExpr).Name; }
         if (e is MemberExpr) { return MemberResolver._rootIdent((e as MemberExpr).Target); }
         return "";

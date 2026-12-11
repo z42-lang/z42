@@ -1,11 +1,26 @@
 //! Native monitor storage and its ownership transitions, owned by a managed object's payload.
-//! The state is thread identities and counters; a transition parks or wakes on the monitor's
-//! own condition variables. Contention reporting, GC parking and the managed exceptions are
-//! supplied by `threads` (the blocking adapters) and corelib.
+//! The state tracks [`ExecOwner`] identities (`OsThread` or async `Task`), counters, and
+//! non-GC async signal wakers (`Selector` / async channel waiters). Contention reporting,
+//! GC parking and managed exceptions are supplied by `threads` and `corelib`.
 
 use parking_lot::{Condvar, Mutex};
+use std::sync::Arc;
 use std::thread::ThreadId;
 use std::time::Duration;
+
+/// Execution identity owning a [`Monitor`]: either an OS carrier/worker thread (outside any
+/// scheduled async task) or a distinct logical `TaskId` (`>= 1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecOwner {
+    OsThread(ThreadId),
+    Task(u64),
+}
+
+/// Non-GC notification hook triggered outside the monitor lock whenever [`Monitor::release`]
+/// signals the monitor (used by `Selector.Wait()` and async waiters).
+pub trait MonitorWaker: Send + Sync + std::fmt::Debug {
+    fn wake(&self);
+}
 
 #[derive(Debug, Default)]
 pub struct Monitor {
@@ -16,9 +31,11 @@ pub struct Monitor {
 
 #[derive(Debug, Default)]
 struct MonitorState {
-    owner:          Option<ThreadId>,
-    entry_waiters:  u32,
-    signal_waiters: u32,
+    owner:               Option<ExecOwner>,
+    entry_waiters:       u32,
+    signal_waiters:      u32,
+    signal_epoch:        u64,
+    async_signal_wakers: Vec<Arc<dyn MonitorWaker>>,
 }
 
 /// What [`Monitor::acquire`] found.
@@ -30,8 +47,8 @@ pub(crate) enum Acquired {
     HeldByAnother,
 }
 
-fn me() -> ThreadId {
-    std::thread::current().id()
+fn os_me() -> ExecOwner {
+    ExecOwner::OsThread(std::thread::current().id())
 }
 
 impl Monitor {
@@ -39,13 +56,18 @@ impl Monitor {
         Self::default()
     }
 
-    /// Take the monitor if nobody holds it; `false` while any thread (this one included) does.
+    /// Take the monitor for the calling OS thread if nobody holds it; `false` otherwise.
     pub fn try_enter(&self) -> bool {
-        self.acquire(me()) == Acquired::Taken
+        self.acquire(os_me()) == Acquired::Taken
+    }
+
+    /// Take the monitor for `owner` if nobody holds it; `false` otherwise.
+    pub(crate) fn try_enter_owner(&self, owner: ExecOwner) -> bool {
+        self.acquire(owner) == Acquired::Taken
     }
 
     /// Take the monitor if it is free, or say who holds it, without blocking.
-    pub(crate) fn acquire(&self, me: ThreadId) -> Acquired {
+    pub(crate) fn acquire(&self, me: ExecOwner) -> Acquired {
         let mut st = self.state.lock();
         if st.owner == Some(me) {
             return Acquired::HeldByCaller;
@@ -57,8 +79,8 @@ impl Monitor {
         Acquired::Taken
     }
 
-    /// Park until the monitor is free, then hold it.
-    pub(crate) fn park_until_held(&self, me: ThreadId) {
+    /// Park until the monitor is free, then hold it for `me`.
+    pub(crate) fn park_until_held(&self, me: ExecOwner) {
         let mut st = self.state.lock();
         st.entry_waiters += 1;
         while st.owner.is_some() {
@@ -68,26 +90,63 @@ impl Monitor {
         st.owner = Some(me);
     }
 
-    /// Release the monitor and wake its waiters; `false` when `me` does not hold it.
-    pub(crate) fn release(&self, me: ThreadId) -> bool {
-        let mut st = self.state.lock();
-        if st.owner != Some(me) {
-            return false;
-        }
-        st.owner = None;
-        if st.entry_waiters > 0 {
-            self.entry_cv.notify_one();
-        }
-        if st.signal_waiters > 0 {
-            self.signal_cv.notify_all();
+    /// Release the monitor and wake both OS-thread and async signal waiters; `false` when `me` does not hold it.
+    pub(crate) fn release(&self, me: ExecOwner) -> bool {
+        self.release_with_signal(me, true)
+    }
+
+    /// Release after a channel readiness probe that left the protected state unchanged.
+    pub(crate) fn release_unchanged(&self, me: ExecOwner) -> bool {
+        self.release_with_signal(me, false)
+    }
+
+    fn release_with_signal(&self, me: ExecOwner, signal: bool) -> bool {
+        let wakers = {
+            let mut st = self.state.lock();
+            if st.owner != Some(me) {
+                return false;
+            }
+            st.owner = None;
+            if st.entry_waiters > 0 {
+                self.entry_cv.notify_one();
+            }
+            if !signal {
+                return true;
+            }
+            st.signal_epoch = st.signal_epoch.wrapping_add(1);
+            if st.signal_waiters > 0 {
+                self.signal_cv.notify_all();
+            }
+            std::mem::take(&mut st.async_signal_wakers)
+        };
+        for waker in wakers {
+            waker.wake();
         }
         true
     }
 
-    /// Release, wait for one signal, then hold the monitor again. `timeout` bounds the wait for
-    /// the signal; holding again afterwards is unbounded. `Err(())` when `me` does not hold the
-    /// monitor. The flag says whether a signal, rather than the timeout, ended the wait.
-    pub(crate) fn release_wait_reacquire(&self, me: ThreadId, timeout: Option<Duration>) -> Result<bool, ()> {
+    /// Current monotonic signal epoch bumped on every [`Monitor::release`].
+    pub(crate) fn signal_epoch(&self) -> u64 {
+        self.state.lock().signal_epoch
+    }
+
+    /// Atomically subscribe `waker` iff `signal_epoch == expected_epoch`; returns `false` if a signal
+    /// already arrived since `expected_epoch` was observed (preventing lost wakeups in `Selector`).
+    pub(crate) fn subscribe_signal_if_epoch(
+        &self,
+        expected_epoch: u64,
+        waker: Arc<dyn MonitorWaker>,
+    ) -> bool {
+        let mut st = self.state.lock();
+        if st.signal_epoch != expected_epoch {
+            return false;
+        }
+        st.async_signal_wakers.push(waker);
+        true
+    }
+
+    /// Release, wait for one signal, then hold the monitor again.
+    pub(crate) fn release_wait_reacquire(&self, me: ExecOwner, timeout: Option<Duration>) -> Result<bool, ()> {
         let mut st = self.state.lock();
         if st.owner != Some(me) {
             return Err(());

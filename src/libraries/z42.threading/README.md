@@ -1,25 +1,28 @@
-# z42.threading — 线程库
+# z42.threading — 线程与结构化并发库
 
 ## 职责
 
-OS 线程级并发原语 — 用户层 `Thread.Start(Action) / Join()` API。底层通过
-`__thread_spawn` / `__thread_wait` builtin 接入 runtime 的 `VmCore.threads`
-slot table。
+提供 OS 线程原语（`Thread.Start(Action) / Join()`）、基于 Task-aware `MonitorNative` 的跨线程/跨任务同步原语（`Mutex<T>` / `RwLock<T>` / `Channel<T>`）、以及 `AsyncRuntime2` 结构化并发任务体系（`Task` / `Task<T>` / `TaskScope` / `ScopeGuard` / `TaskLocal<T>` / `TaskPromise<T>` / 四象限组合子 / `Cancellation` & `CancellationSource` / `Selector`）。
 
-`Mutex<T>` / `RwLock<T>` / `Channel<T>` **用 z42 写在 `MonitorNative` 之上**，值 / 队列缓冲区是对象字段——
-GC 可见、随对象回收。原生层只提供不含值的 Monitor。机制见
-[docs/internals/src/runtime/sync-primitives.md](../../../docs/internals/src/runtime/sync-primitives.md)。
+`Mutex<T>`、`RwLock<T>`、`Channel<T>`、任务结果及 `TaskLocal<T>` 快照通过托管对象字段供 GC 追踪。原生层维护 `ExecOwner`、任务及作用域状态、`WaitSlot` 仲裁和运行中对象的 GC 根句柄。机制见
+[docs/internals/src/runtime/sync-primitives.md](../../../docs/internals/src/runtime/sync-primitives.md) 与 [docs/internals/src/runtime/concurrency.md](../../../docs/internals/src/runtime/concurrency.md)。
 
 定时器的失败日志由 `z42.core` 写入 stderr，并遵循 `Std.Diagnostics.Log` 设置的进程级阈值。
 
 ## 功能索引
 
-公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/threading.md)（由源码 `///` 生成）；核心入口为 `Std.Threading.{Thread,Mutex<T>,RwLock<T>,Channel<T>,Timer}` 与 `Std.{ThreadException,ChannelDisconnectedException}`。
+公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/threading.md)（由源码 `///` 生成）；核心入口为 `Std.Threading.{Task,Task<T>,TaskScope,ScopeGuard,TaskStatus,TaskLocal<T>,TaskPromise<T>,TaskEachSequence<T>,Cancellation,CancellationSource,CancellationToken,Selector,Thread,Mutex<T>,RwLock<T>,Channel<T>,Timer}` 与 `Std.{ThreadException,ChannelDisconnectedException}`。
 
 ## 核心文件
 
 | 文件 | 类型 | 说明 |
 |------|------|------|
+| `Task.z42` / `TaskEach.z42` | `Std.Threading.Task` / `Task<T>` / `TaskEachSequence<T>` | 任务句柄、状态查询、`ResultOr`、`Scope`/`Supervise`/`Timeout`/`Delay`/`Yield`/`RunBlocking`/`BlockOn`/`Detach` 及四象限 `WhenAll*`/`WhenAny*`/`WhenEach` 组合子 |
+| `TaskScope.z42` / `ScopeGuard.z42` / `TaskStatus.z42` | `TaskScope` / `ScopeGuard` / `TaskStatus` | `[MustDispose]` 结构化并发作用域围栏与通用同步作用域守卫 |
+| `TaskLocal.z42` | `Std.Threading.TaskLocal<T>` | 随任务迁移、子任务写时复制继承的局部上下文槽位（未用时零开销） |
+| `TaskPromise.z42` | `Std.Threading.TaskPromise<T>` | 外部回调驱动 `Task<T>` 完成的手动承诺桥接器 |
+| `Cancellation.z42` | `Cancellation` / `CancellationSource` / `CancellationToken` | 分层取消查询、外部令牌动态绑定、`Shield()` 清理屏蔽与 `Register(Action)` 回调 |
+| `Selector.z42` | `Selector` / `SelectRecv<T>` / `SelectSend<T>` / `SelectTimer` | 循环内零闭包、零分配的多 `Channel` 收发与超时公平多路复用 |
 | `Thread.z42` | `Std.Threading.Thread` | OS 线程句柄；`Start(Action)` 工厂 + `Join()` 同步等待 + 静态 `Sleep(long millis)` 阻塞当前线程 |
 | `ThreadException.z42` | `Std.ThreadException` | 跨线程异常封装（worker `throw` 或 Rust panic 经由 Join 透传） |
 | `Mutex.z42` | `Std.Threading.Mutex<T>` | 排他互斥；`Lock` 写回状态，`Read` 返回读取结果，`Update` 同时写回状态并返回结果；同线程重入抛异常 |

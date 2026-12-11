@@ -142,9 +142,35 @@ public class Channel<T> {
                 }
             }
         } finally {
-            MonitorNative.Exit(this._mon);
+            if (ok) { MonitorNative.Exit(this._mon); }
+            else { MonitorNative.ExitUnchanged(this._mon); }
         }
         return ok;
+    }
+
+    internal object MonitorHandle => this._mon;
+
+    internal int TrySelectRecv(ref T value) {
+        int code = 0;
+        T got = default(T);
+        MonitorNative.Enter(this._mon);
+        try {
+            if (this._count > 0) {
+                got = this._dequeue();
+                code = 1;
+            } else if (this._closed) {
+                code = 2;
+            }
+        } finally {
+            if (code == 1) { MonitorNative.Exit(this._mon); }
+            else { MonitorNative.ExitUnchanged(this._mon); }
+        }
+        value = got;
+        return code;
+    }
+
+    internal bool TrySelectSend(T value) {
+        return this.TrySend(value);
     }
 
     // ── 内部实现：调用方已持有 monitor ──────────────────────────────────
