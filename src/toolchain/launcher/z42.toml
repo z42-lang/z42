@@ -15,7 +15,7 @@ pack    = true
 include = ["src/*.z42"]
 
 [dependencies]
-"z42.distribution" = { path = "../distribution" }
+"z42.distribution" = { path = "../distribution", deploy = "shared" }
 "z42.project"     = { version = "0.1.0", deploy = "shared" }   # ManifestLocator / ManifestLoader / BuildLayout: `z42 run` / publish / export（SDK 库：不复制，运行期经 probing-paths "../z42c"）
 # 🔴 三个 workload 包走 **path 依赖**（2026-09-28）：它们不在任何 `libs/` 里。
 # 原先靠「把 workload 的 dist_dir 指向 stdlib flat」让这里的名字依赖解析得到，代价是它们
@@ -38,10 +38,8 @@ output_dir = "../../../artifacts/build/toolchain/launcher"
 [profile.release.runtime]
 # 🔴 relocate-compiler-domain-libs（2026-09-27）：`Z42.Project` / `Z42.Package` / `Z42.Build` 等
 # 编译器域包已不在 shipped `libs/`，改住 `<sdk>/programs/z42c/`。本程序运行期靠这条搜索路径找它们
-# —— **不复制**（`deploy = "shared"` 的效果，与 z42b / z42i 同形态）。
-# ⚠️ **只能配一条**：`probing-paths` 按**平台分隔符**分隔（unix `:` / windows `;`），跨平台清单里
-# 写两条必在一个平台上错（#816 的教训，z42i 那边踩过一次）。
-probing-paths = "../z42c"
+# SDK 共享的发行资产客户端位于 programs/distribution/。
+probing-paths = ["../z42c", "../distribution"]
 
 # apphost-as-config: this binary publishes a native desktop apphost.
 #   apphost = true  → gate（无此则 `z42 publish` 不产 apphost）。

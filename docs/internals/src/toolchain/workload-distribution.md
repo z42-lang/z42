@@ -1,6 +1,6 @@
 # workload 分发：装什么、从哪来、怎么铺
 
-> 代码：`src/toolchain/launcher/src/launcher_workload.z42`、`src/toolchain/launcher/src/launcher_network.z42`、`scripts/src/package/release.z42`
+> 代码：`src/toolchain/launcher/src/launcher_workload.z42`、`src/toolchain/distribution/`、`scripts/src/package/release.z42`
 >
 > 命令与旗标怎么敲 → [工具链参考](https://z42-lang.github.io/z42/reference/toolchain/index.html)；
 > 谁在消费这些 workload → [平台发布与导出](platform-export.md)。
@@ -26,7 +26,7 @@
 
 ## runtime 是 per-RID 的名词，不是第二条安装入口
 
-`runtime` 指某个 RID 的 z42vm 与嵌入件。宿主 RID（macos/linux/windows）和目标 RID
+`runtime` 指某个 RID 的运行库、配套标准库和嵌入所需文件。宿主 RID（macos/linux/windows）和目标 RID
 （ios/android/wasm）**都是 runtime**，在供给契约里都是 `runtimes` 段下的条目。
 
 但用户面**只有两个入口**，目标 runtime 不开第二条直装路径：
@@ -49,7 +49,9 @@ SDK 是单版本的，由安装脚本装与更新。
 `release-index.json` 资产作为稳定契约（对标 rustup channel manifest / dotnet release-index）。
 
 生成方是 `xtask package release` 的最后一步（`_releaseGenIndex`），release 与 nightly 共用同一份实现，
-**schema 只有这一处定义**。当前形状：
+**schema 只有这一处定义**。Launcher 与 `z42d` 加载 SDK 中同一份 `z42.distribution.zpkg`。一次联网安装只读取一次发行索引，
+并从中查询所需的 workload、Runtime 或 `editors` 条目。共享客户端校验发行标签和归档摘要，在暂存目录解包后替换目标目录。
+平台组装由 launcher 完成，编辑器扩展内容由 `z42d` 验证。以下是与 Runtime 和 workload 相关的字段：
 
 ```json
 {
@@ -145,7 +147,7 @@ C 头以 `src/runtime/include/` 为源，发布在 Runtime 包的 `native/includ
 | 组件 | 位置 |
 |---|---|
 | `workload install/list/uninstall`、铺设策略 | `src/toolchain/launcher/src/launcher_workload.z42` |
-| index 读取、下载校验、tar.gz / zip 解包 | `src/toolchain/launcher/src/launcher_network.z42` |
+| index 读取、下载校验、tar.gz / zip 解包与替换 | `src/toolchain/distribution/` |
 | `release-index.json` 生成与校验 | `scripts/src/package/release.z42` |
 | workload 包的组装 | `scripts/src/package/desktop.z42` |
 | 各 workload 的内容 | `src/toolchain/workload/<plat>/`、`src/toolchain/workload/test/` |

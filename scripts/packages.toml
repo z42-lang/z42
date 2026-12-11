@@ -40,7 +40,7 @@
 #    runtime 包（docs/internals/src/devinfra/packaging.md §1）。
 [package.sdk]
 artifact = "z42-sdk-{version}-{rid}"
-include  = ["z42vm", "stdlib", "z42c", "launcher", "z42b", "z42d", "z42i", "desktop-debugger", "docs"]
+include  = ["z42vm", "stdlib", "z42c", "launcher", "z42b", "z42d", "z42i", "desktop-debugger", "docs", "distribution"]
 manifest = "auto"
 
 # ── 可嵌入运行时：只含 native + stdlib，纯粹给嵌入场景用。
@@ -93,7 +93,12 @@ project = "src/compiler/z42c.driver/z42c.driver.z42.toml"
 #   + 它的非 stdlib 项目依赖（z42c.* / z42.package 等编译器成员）由 `z42 publish` 自动解析拷贝到
 #     programs/z42c/ 同目录（编译器域不进 libs/）。
 
-# ② 固定形态组件（非 z42-toml 驱动，xtask 按 kind 各一个固定函数产出）
+# ② 固定形态组件（xtask 按 kind 从构建产物拷贝）
+[component.distribution]
+kind = "zpkg"
+project = "src/toolchain/distribution/z42.toml"
+dest = "programs/distribution/"
+
 [component.z42vm]
 # The Rust host links libz42 directly; Windows bin/ forwards to native/z42vm.exe.
 kind = "cargo-bin"

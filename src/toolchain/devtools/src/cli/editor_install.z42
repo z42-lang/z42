@@ -1,7 +1,5 @@
 namespace Z42Devtools;
 
-using Std.Archive;
-using Std.Compression;
 using Std.IO;
 using Std.Json;
 using Z42.Distribution;
@@ -21,8 +19,10 @@ public static class EditorInstall {
         string dest = Path.Join(home, ".vscode/extensions/z42.z42-lang");
         try {
             string tag = ReleaseDownload.SdkTag(SdkRoot());
-            if (baseUrl.Length == 0) { baseUrl = "https://github.com/z42-lang/z42/releases/download/" + tag; }
-            _installVsCode(_download(target, tag, baseUrl), dest);
+            var release = ReleaseIndex.Open(tag, baseUrl);
+            var asset = release.Editor(target);
+            Console.WriteLine("downloading " + asset.Archive + " (" + tag + ") ...");
+            release.Install(asset, dest, _validateVsCode);
         } catch (Exception error) {
             ConsoleError.WriteLine("z42d install: " + error.Message);
             return 1;
@@ -32,71 +32,18 @@ public static class EditorInstall {
         return 0;
     }
 
-    static byte[] _download(string target, string tag, string baseUrl) {
-        var response = ReleaseDownload.Get(baseUrl, "release-index.json");
-        if (!response.IsSuccess()) {
-            throw new Exception("could not download release-index.json (HTTP " + response.StatusCode.ToString() + ")");
-        }
-        var index = JsonValue.Parse(response.BodyAsString());
-        if (_jsonString(index, "tag") != tag) {
-            throw new Exception("release index does not match SDK release " + tag);
-        }
-        if (!index.ContainsKey("editors") || !index.Get("editors").ContainsKey(target)) {
-            throw new Exception("release " + tag + " has no editor extension for " + target);
-        }
-        var entry = index.Get("editors").Get(target);
-        string archive = _jsonString(entry, "archive");
-        string sha = _jsonString(entry, "sha256");
-        if (!archive.StartsWith("z42-editor-") || !archive.EndsWith(".tar.gz")
-            || archive.Contains("/") || archive.Contains("\\") || sha.Length != 64) {
-            throw new Exception("invalid archive or SHA-256 for editor " + target);
-        }
-        Console.WriteLine("downloading " + archive + " (" + tag + ") ...");
-        return ReleaseDownload.Archive(baseUrl, archive, sha);
-    }
-
     static string _jsonString(JsonValue obj, string name) {
         if (!obj.IsObject() || !obj.ContainsKey(name)) { return ""; }
         var value = obj.Get(name);
         return value.IsString() ? value.AsString() : "";
     }
 
-    static void _installVsCode(byte[] body, string dest) {
-        // Sibling directories keep install and rollback on the same filesystem.
-        string parent = Path.GetDirectoryName(dest);
-        string suffix = Guid.NewGuid().ToString();
-        string stage = Path.Join(parent, ".z42-stage-" + suffix);
-        string backup = Path.Join(parent, ".z42-previous-" + suffix);
-        Directory.Create(stage);
-        try {
-            using (Stream input = Gzip.WrapRead(new MemoryStream(body))) {
-                Tar.ExtractStream(input, stage);
-            }
-            var manifest = JsonValue.Parse(File.ReadAllText(Path.Join(stage, "package.json")));
-            if (_jsonString(manifest, "publisher") != "z42" || _jsonString(manifest, "name") != "z42-lang"
-                || !File.Exists(Path.Join(stage, "extension.js"))) {
-                throw new Exception("invalid VS Code extension archive");
-            }
-            _replaceInstall(stage, dest, backup);
-        } finally {
-            if (Directory.Exists(stage)) { Directory.Delete(stage, true); }
+    static void _validateVsCode(string stage) {
+        var manifest = JsonValue.Parse(File.ReadAllText(Path.Join(stage, "package.json")));
+        if (_jsonString(manifest, "publisher") != "z42" || _jsonString(manifest, "name") != "z42-lang"
+            || !File.Exists(Path.Join(stage, "extension.js"))) {
+            throw new Exception("invalid VS Code extension archive");
         }
-    }
-
-    static void _replaceInstall(string stage, string dest, string backup) {
-        if (Directory.Exists(dest)) { File.Move(dest, backup); }
-        try {
-            File.Move(stage, dest);
-        } catch (Exception error) {
-            if (Directory.Exists(backup) && !Directory.Exists(dest)) {
-                try { File.Move(backup, dest); }
-                catch (Exception restore) {
-                    throw new Exception(error.Message + "; previous installation is at " + backup + ": " + restore.Message);
-                }
-            }
-            throw error;
-        }
-        if (Directory.Exists(backup)) { Directory.Delete(backup, true); }
     }
 
     // SDK 根：Z42_HOME > apphost 注入的 Z42_PORTABLE_VM（<sdk>/bin/z42vm）反推 > ~/.z42。

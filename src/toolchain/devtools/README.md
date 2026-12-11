@@ -51,7 +51,8 @@ src/toolchain/devtools/src/{cli,core,lsp}/*.z42  →  z42.devtools.zpkg  →  ap
 | **SDK 用户** | `z42d install vscode` | `~/.vscode/extensions/z42.z42-lang/`（用户级） | 按 SDK 发行标签下载并校验扩展归档 |
 | **仓库开发者** | `xtask setup vscode` | `<repo>/.vscode/extensions/`（工作区） | **symlink 回源码树**，且先经 `z42c --dump-keywords` 重新生成 grammar——改 Lexer 关键字即时生效 |
 
-发行汇总按扩展清单打出独立归档，`xtask package sdk --verify` 检查发行索引、归档内容和安装流程。
+发行汇总按扩展清单打出独立归档。安装命令调用 SDK 共享的 [distribution](../distribution/) 解析和下载资产，
+`xtask package sdk --verify` 检查发行索引、归档内容和安装流程。
 grammar 防漂移 = `xtask check vscode-syntax`（GREEN gate）。
 
 ## 基础用法

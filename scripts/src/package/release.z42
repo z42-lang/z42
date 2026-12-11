@@ -74,7 +74,7 @@ void _deleteGlob(string dir, string pattern) {
 }
 
 // `package release` 第三步：generate <dist>/release-index.json from <dist>/SHA256SUMS — the launcher's supply
-// contract (`z42 workload install` / runtime resolution read it, see src/toolchain/launcher/src/launcher_network.z42;
+// contract (the shared SDK client reads it, see src/toolchain/distribution/;
 // the install scripts only consume SHA256SUMS). Shared by release.yml (tagged) and ci.yml publish-nightly
 // (rolling), so the schema lives in ONE place.
 int _releaseGenIndex(string label, string dist, string channel, string tag, string version) {

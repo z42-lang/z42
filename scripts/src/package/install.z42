@@ -67,10 +67,23 @@ int _pkgInstallComponent(string root, _PkgComponent comp, string pkgDir, _PkgIns
     if (comp.kind == "cargo-native")  { return _pkgInstallNative(root, ctx.CargoOut, pkgDir); }
     if (comp.kind == "stdlib-glob")   { return _pkgCopyLibs(_libsDir(root), pkgDir); }
     if (comp.kind == "stdlib-docs")  { return _pkgInstallDocs(root, Path.Join(pkgDir, comp.dest)); }
+    if (comp.kind == "zpkg")         { return _pkgInstallZpkg(root, comp, pkgDir); }
     if (comp.kind == "apphost")       { return _pkgInstallApphost(comp, pkgDir, ctx); }
     ConsoleError.WriteLine("error: packages.toml component '" + comp.name + "' kind '" + comp.kind
         + "' cannot be installed into a package here (apphost-stub belongs to the desktop workload)");
     return 1;
+}
+
+int _pkgInstallZpkg(string root, _PkgComponent comp, string pkgDir) {
+    string pkg = _toolchainZpkg(root, comp.project);
+    if (!File.Exists(pkg)) {
+        ConsoleError.WriteLine("error: SDK library build output is missing: " + pkg);
+        return 1;
+    }
+    string dest = Path.Join(pkgDir, comp.dest);
+    Directory.Create(dest);
+    _copyFile(pkg, Path.Join(dest, Path.GetFileName(pkg)));
+    return 0;
 }
 
 // The only SDK executable lives in bin and loads the native Core in-process.

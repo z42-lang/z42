@@ -2,21 +2,22 @@
 
 ## 职责
 
-为 SDK 命令下载发布索引和归档，并在调用方提供摘要时校验 SHA-256。
+为 SDK 命令解析发行索引，下载和安装 Runtime、workload 及编辑器扩展。
 
 ## 功能索引
 
 | 文件 | 职责 |
 |---|---|
-| `src/ReleaseDownload.z42` | HTTP 获取、重定向和归档摘要校验 |
+| `src/ReleaseIndex.z42` | 读取指定发行版的索引，查询三类资产 |
+| `src/ReleaseDownload.z42` | SDK 发行标签、HTTP 获取、摘要校验、解包和安装替换 |
 
 ## 基础用法
 
-调用方解析相应的发布索引条目，并把资产文件名与摘要传给 `ReleaseDownload.Archive`。
+调用方打开一次 `ReleaseIndex`，按目标查询资产，再交给 `Install`。调用方提供安装目录，也可在替换前验证解包后的文件。
 
 ## 如何测试验证
 
-`xtask package sdk --verify` 通过发行包夹具检查编辑器扩展下载和摘要拒绝路径。
+`xtask package sdk --verify` 检查 SDK 只有一份共享库，发行包夹具覆盖浏览器组件和编辑器扩展的下载。
 
 ## 关联文档
 
@@ -25,4 +26,4 @@
 
 ## 依赖关系
 
-使用标准库 HTTP 客户端及 SHA-256，由 launcher 和 `z42d` 消费。
+使用标准库 HTTP 客户端、归档和 SHA-256。SDK 将它装在 `programs/distribution/`，由 launcher 和 `z42d` 共同加载。

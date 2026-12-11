@@ -1,0 +1,107 @@
+namespace Z42.Distribution;
+
+using Std.Json;
+
+public class ReleaseAsset {
+    public string Archive { get; }
+    internal string Sha256 { get; }
+
+    internal ReleaseAsset(string archive, string sha256) {
+        Archive = archive;
+        Sha256 = sha256;
+    }
+}
+
+public class ReleaseWorkload {
+    public ReleaseAsset Tooling { get; }
+    public string[] Hosts { get; }
+    public string[] RuntimeRids { get; }
+
+    internal ReleaseWorkload(ReleaseAsset tooling, string[] hosts, string[] runtimeRids) {
+        Tooling = tooling;
+        Hosts = hosts;
+        RuntimeRids = runtimeRids;
+    }
+}
+
+/// Resolves all assets for one command from the same release index.
+public class ReleaseIndex {
+    readonly string _baseUrl;
+    readonly JsonValue _index;
+
+    ReleaseIndex(string baseUrl, JsonValue index) {
+        _baseUrl = baseUrl;
+        _index = index;
+    }
+
+    public static ReleaseIndex Open(string tag, string baseUrl) {
+        if (baseUrl.Length == 0) { baseUrl = "https://github.com/z42-lang/z42/releases/download/" + tag; }
+        var response = ReleaseDownload.Get(baseUrl, "release-index.json");
+        if (!response.IsSuccess()) {
+            throw new Exception("could not download release-index.json (HTTP " + response.StatusCode.ToString() + ")");
+        }
+        var index = JsonValue.Parse(response.BodyAsString());
+        if (_stringValue(index, "tag") != tag) {
+            throw new Exception("release index does not match SDK release " + tag);
+        }
+        return new ReleaseIndex(baseUrl, index);
+    }
+
+    public ReleaseAsset Editor(string target) {
+        var entry = _entry(_entry(_index, "editors"), target);
+        if (!entry.IsObject()) { throw new Exception("release has no editor extension for " + target); }
+        var asset = _asset(entry, "editor " + target);
+        if (!asset.Archive.StartsWith("z42-editor-") || !asset.Archive.EndsWith(".tar.gz")) {
+            throw new Exception("invalid archive for editor " + target);
+        }
+        return asset;
+    }
+
+    public ReleaseWorkload Workload(string name) {
+        var entry = _entry(_entry(_index, "workloads"), name);
+        if (!entry.IsObject()) { throw new Exception("workload '" + name + "' not found in release index"); }
+        return new ReleaseWorkload(_asset(entry, "workload " + name),
+            _strings(entry, "host"), _strings(entry, "runtimes"));
+    }
+
+    public ReleaseAsset Runtime(string rid) {
+        var entry = _entry(_entry(_entry(_index, "runtimes"), rid), "runtime");
+        if (!entry.IsObject()) { throw new Exception("no runtime pack for rid '" + rid + "' in release index"); }
+        return _asset(entry, "runtime " + rid);
+    }
+
+    public void Install(ReleaseAsset asset, string destination, Action<string> validate = null) {
+        ReleaseDownload.Install(_baseUrl, asset, destination, validate);
+    }
+
+    static ReleaseAsset _asset(JsonValue entry, string description) {
+        string archive = _stringValue(entry, "archive");
+        string sha = _stringValue(entry, "sha256");
+        if ((!archive.EndsWith(".tar.gz") && !archive.EndsWith(".zip"))
+            || archive.StartsWith(".") || archive.Contains("/") || archive.Contains("\\")
+            || archive.Contains(":") || archive.Contains("?") || archive.Contains("#")
+            || sha.Length != 64) {
+            throw new Exception("invalid archive or SHA-256 for " + description);
+        }
+        return new ReleaseAsset(archive, sha);
+    }
+
+    static JsonValue _entry(JsonValue parent, string key) {
+        if (parent.IsObject() && parent.ContainsKey(key)) { return parent.Get(key); }
+        return JsonValue.Parse("null");
+    }
+
+    static string _stringValue(JsonValue parent, string key) {
+        var value = _entry(parent, key);
+        return value.IsString() ? value.AsString() : "";
+    }
+
+    static string[] _strings(JsonValue parent, string key) {
+        var value = _entry(parent, key);
+        if (value.IsNull()) { return new string[0]; }
+        int count = value.Count();
+        string[] entries = new string[count];
+        for (int i = 0; i < count; i = i + 1) { entries[i] = value.At(i).AsString(); }
+        return entries;
+    }
+}

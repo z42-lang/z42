@@ -81,6 +81,7 @@ int _verifyDist(string distDir) {
     if (!File.Exists(Path.Join(distDir, "programs/launcher/launcher.zpkg"))) {
         ConsoleError.WriteLine("error: programs/launcher/launcher.zpkg not in package at " + distDir); bad = true;
     }
+    if (!_verifySharedDistribution(distDir)) { bad = true; }
     string apphostTmpl = "";
     if (onlyTag != "launcher") {
         apphostTmpl = _distApphostTemplate(root);
@@ -128,6 +129,23 @@ int _verifyDist(string distDir) {
     return 0;
 }
 
+bool _verifySharedDistribution(string sdkDir) {
+    var component = _pkgcfgFindComponent(_pkgcfgLoad(_root()), "distribution");
+    string name = Path.GetFileName(_toolchainZpkg(_root(), component.project));
+    string shared = Path.Join(Path.Join(sdkDir, component.dest), name);
+    if (!File.Exists(shared)) {
+        ConsoleError.WriteLine("error: shared distribution library not in package at " + shared);
+        return false;
+    }
+    foreach (var directory in new string[]{ "programs/launcher", "programs/z42d", "libs" }) {
+        string duplicate = Path.Join(Path.Join(sdkDir, directory), name);
+        if (File.Exists(duplicate)) {
+            ConsoleError.WriteLine("error: duplicate distribution library at " + duplicate);
+            return false;
+        }
+    }
+    return true;
+}
 // 发行包夹具套件：工具全部取自包内，环境按「用户机器」清理（不继承 xtask / CI 注入的 z42 变量）。
 //   z42   包根的 launcher（缺省工具）。清掉 Z42_HOME 等 ⇒ 便携形态：launcher 由自己的位置找到所在的 SDK。
 //   z42c  bin/z42c。Z42_HOME = 包根 ⇒ 安装形态（编译器域的 SDK 库从 Z42_HOME/programs/z42c 解析）。
