@@ -1,0 +1,51 @@
+// fix-class-struct-property-sret 回归测试：**class / 接口以外的引用接收者**上返回 blob 值 struct 的属性 getter。
+//
+// 历史 bug：getter `public Tok Token => new Tok(...)` 按 sret 编（末尾隐藏返回槽，METHOD_FLAG_SRET），
+// 但 AccessEmitter._emitMember 对 class 接收者的属性读发的是 0 参 VCall ⇒ 运行期
+// `get_Token ... takes 2 physical argument(s), the call passes 1`（Std.Threading.CancellationSource.Token
+// 实测）。修复：返回 blob struct 的属性 getter 走与实例方法返回 struct 同款的 sret-aware VCall。
+//
+// 覆盖：表达式体 / 块体 getter、读后取字段、作为实参传递、经基类引用读（虚派发）、连续两次读互不别名。
+namespace Demo.ClassStructPropSret;
+
+struct Tok {
+    long id;
+    int flags;
+    public Tok(long id, int flags) { this.id = id; this.flags = flags; }
+    public long Id => this.id;
+    public int Flags => this.flags;
+}
+
+class Source {
+    long _n;
+    public Source(long n) { this._n = n; }
+    public Tok Token => new Tok(this._n, 3);
+    public Tok Block { get { return new Tok(this._n * 2, 5); } }
+    public virtual Tok Virt => new Tok(1, 1);
+    public void Bump() { this._n = this._n + 1; }
+}
+
+class Derived : Source {
+    public Derived(long n) : base(n) {}
+    public override Tok Virt => new Tok(42, 7);
+}
+
+long Use(Tok t) { return t.Id + (long)t.Flags; }
+
+void Main() {
+    var s = new Source(10);
+    Assert.Equal(10L, s.Token.Id);
+    Assert.Equal(3, s.Token.Flags);
+    Assert.Equal(20L, s.Block.Id);
+    Assert.Equal(13L, Use(s.Token));
+
+    Tok a = s.Token;
+    s.Bump();
+    Tok b = s.Token;
+    Assert.Equal(10L, a.Id);
+    Assert.Equal(11L, b.Id);
+
+    Source viaBase = new Derived(0);
+    Assert.Equal(42L, viaBase.Virt.Id);
+    Assert.Equal(7, viaBase.Virt.Flags);
+}

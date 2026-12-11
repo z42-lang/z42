@@ -54,6 +54,7 @@ void Main() {
     Assert.Equal(3, h.Map<string>((int x) => "n" + x).Length);
     Holder<Vec2> hv = new Holder<Vec2>(new Vec2(4, 5));
     Assert.Equal(9, hv.Map((Vec2 v) => v.X + v.Y));
+    Assert.Equal(20L, hv.Map<long>((Vec2 v) => v.X * v.Y));
 
     IMaker m = new Maker();
     Assert.Equal(6, m.Make(5) + 1);

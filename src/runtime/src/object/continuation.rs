@@ -26,8 +26,10 @@ pub const CONTINUATION_SLOT_VALUES: usize = 1;
 #[derive(Debug)]
 pub struct ContinuationMeta {
     /// True for a leaf yield/park sentinel that has no z42 activation frame to
-    /// reconstruct (e.g. `__async_yield`).
+    /// reconstruct (e.g. `__async_yield` or `WaitSlot` park sentinel).
     pub is_yield_sentinel: bool,
+    /// Non-zero when this leaf sentinel parks the unwinding task on `WaitSlot` #`wait_slot_id`.
+    pub wait_slot_id: u64,
     pub func_id: Option<FnId>,
     pub func_name: Arc<str>,
     pub display_name: Arc<str>,
@@ -69,6 +71,7 @@ impl ContinuationMeta {
         let display_name = Arc::clone(&func_name);
         Self {
             is_yield_sentinel: false,
+            wait_slot_id: 0,
             func_id,
             func_name,
             display_name,
@@ -88,8 +91,13 @@ impl ContinuationMeta {
     }
 
     pub fn yield_sentinel() -> Self {
+        Self::park_sentinel(0)
+    }
+
+    pub fn park_sentinel(wait_slot_id: u64) -> Self {
         Self {
             is_yield_sentinel: true,
+            wait_slot_id,
             func_id: None,
             func_name: Arc::from("$async_yield"),
             display_name: Arc::from("$async_yield"),

@@ -37,27 +37,27 @@ public static class TypeArgInference {
             return new TypeArgBindings(false, new Z42Type[0], 0);
         }
         Z42Type[] bound = new Z42Type[nameCount];
-        // 只在**定长段**上推断：params 尾位的规范形态（直接传数组）与展开形态在这里无法区分，
-        // 误判会污染绑定 ⇒ v1 整段跳过。若型参只出现在 params 尾位 → 落边界 ①（整体失败）。
+        // 定长段逐位推断；params 尾位另由 `_unifyParamsTail` 处理（规范形态 / 展开形态各自试一遍，
+        // 失败的那种不污染绑定）。此前整段跳过 ⇒ 型参只出现在 params 尾位的方法
+        // （`WhenAll<T>(params Task<T>[] tasks)` 收 `Task<int>[]`）永远推不出、候选被整个丢掉。
         int fixedEnd = argCount;
         if (sig.ParamCount < fixedEnd) { fixedEnd = sig.ParamCount; }
         if (sig.ParamsFrom >= 0 && sig.ParamsFrom < fixedEnd) { fixedEnd = sig.ParamsFrom; }
         int i = 0;
         while (i < fixedEnd) {
             if (args[i] != null) {
-                Z42Type at = RefArgCheck.ArgumentType(args[i]);
-                // Boxing for a type parameter changes the ABI, not the source type being inferred.
-                if (at is Z42GenericParamType && args[i] is BoundBox) {
-                    at = (args[i] as BoundBox).E.Type();
-                }
+                Z42Type at = TypeArgInference._inferArgType(args[i]);
                 // 边界 ③：Unknown / Error 不携带信息，跳过（不算冲突）。
-                if (at != null && !(at is Z42UnknownType) && !(at is Z42ErrorType)) {
+                if (at != null) {
                     if (!TypeArgInference._unify(symbols, sig.ParamTypes[i], at, names, nameCount, bound)) {
                         return new TypeArgBindings(false, new Z42Type[0], 0);   // 边界 ②
                     }
                 }
             }
             i = i + 1;
+        }
+        if (!TypeArgInference._unifyParamsTail(symbols, sig, args, argCount, names, nameCount, bound)) {
+            return new TypeArgBindings(false, new Z42Type[0], 0);
         }
         // 边界 ①：必须全部绑定。
         int k = 0;
@@ -67,6 +67,58 @@ public static class TypeArgInference {
             k = k + 1;
         }
         return new TypeArgBindings(true, bound, nameCount);
+    }
+
+    // 推断用实参类型：型参装箱只改 ABI 不改源类型（取被装箱者）；Unknown / Error 不携带信息 → null。
+    private static Z42Type _inferArgType(BoundExpr arg) {
+        Z42Type at = RefArgCheck.ArgumentType(arg);
+        if (at is Z42GenericParamType && arg is BoundBox) { at = (arg as BoundBox).E.Type(); }
+        if (at == null || (at is Z42UnknownType) || (at is Z42ErrorType)) { return null; }
+        return at;
+    }
+
+    // params 尾位推断：先试**规范形态**（实参个数 == 形参个数且该位实参本身是数组 ⇒ 按整个数组 unify），
+    // 不成再试**展开形态**（逐个实参 unify 元素类型）。每种都在副本上试，成功才回写 ⇒ 失败形态不污染绑定。
+    // 两种都冲突 → false（边界 ②）。无 params / 尾位无实参 → true（无信息）。
+    private static bool _unifyParamsTail(SymbolTable symbols, Z42FuncType sig, BoundExpr[] args, int argCount,
+                                         string[] names, int nameCount, Z42Type[] bound) {
+        int pf = sig.ParamsFrom;
+        if (pf < 0 || argCount <= pf || pf >= sig.ParamCount) { return true; }
+        Z42ArrayType pt = sig.ParamTypes[pf] as Z42ArrayType;
+        if (pt == null) { return true; }
+        if (argCount == sig.ParamCount && args[pf] != null) {
+            Z42Type at = TypeArgInference._inferArgType(args[pf]);
+            if (at is Z42ArrayType) {
+                Z42Type[] trial = TypeArgInference._copyBound(bound, nameCount);
+                if (TypeArgInference._unify(symbols, pt, at, names, nameCount, trial)) {
+                    TypeArgInference._commitBound(trial, bound, nameCount);
+                    return true;
+                }
+            }
+        }
+        Z42Type[] expanded = TypeArgInference._copyBound(bound, nameCount);
+        int p = pf;
+        while (p < argCount) {
+            if (args[p] != null) {
+                Z42Type et = TypeArgInference._inferArgType(args[p]);
+                if (et != null && !TypeArgInference._unify(symbols, pt.Elem, et, names, nameCount, expanded)) { return false; }
+            }
+            p = p + 1;
+        }
+        TypeArgInference._commitBound(expanded, bound, nameCount);
+        return true;
+    }
+
+    private static Z42Type[] _copyBound(Z42Type[] bound, int n) {
+        Z42Type[] c = new Z42Type[n];
+        int i = 0;
+        while (i < n) { c[i] = bound[i]; i = i + 1; }
+        return c;
+    }
+
+    private static void _commitBound(Z42Type[] from, Z42Type[] to, int n) {
+        int i = 0;
+        while (i < n) { to[i] = from[i]; i = i + 1; }
     }
 
     // generic-inference-lambda-args：绑定 lambda 延迟位**之前**跑的推断，返回**部分**绑定

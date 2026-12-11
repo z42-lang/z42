@@ -41,12 +41,12 @@
 //! `state` 只在 O(1) 临界区里被持有，短暂等它不需要 park。
 
 use std::sync::Arc;
-use std::{thread::ThreadId, time::Duration};
+use std::time::Duration;
 
 use crate::exec::builtin_abi::{Blocking, BuiltinError};
 #[cfg(test)]
 use crate::exec::builtin_abi::IntoRet;
-use crate::object::{tokens::TypeId, NativeData, TypeDesc};
+use crate::object::{tokens::TypeId, ExecOwner, NativeData, TypeDesc};
 use crate::object::Value;
 use crate::vm::VmContext;
 
@@ -128,8 +128,18 @@ fn not_a_monitor(h: &Value) -> BuiltinError {
 const SPIN_ROUNDS: u32 = 40;
 const SPIN_BUSY_ROUNDS: u32 = 32;
 
-fn me() -> ThreadId {
-    std::thread::current().id()
+fn me() -> ExecOwner {
+    ExecOwner::OsThread(std::thread::current().id())
+}
+
+#[inline]
+fn owner_of(ctx: &VmContext) -> ExecOwner {
+    let tid = ctx.exec().current_task_id();
+    if tid != 0 {
+        ExecOwner::Task(tid)
+    } else {
+        me()
+    }
 }
 
 /// 非持有者 `Exit` / `Wait`：.NET `Monitor.Exit` / `Wait` 的异常与原文。
@@ -157,7 +167,7 @@ impl Monitor {
     /// 仍拿不到时返回 park 运行的等待（[`Blocking::new`]，闭包只握 `Arc<Monitor>`）。
     pub(crate) fn begin_enter(self: &Arc<Self>, ctx: &VmContext) -> Result<Blocking<()>, BuiltinError> {
         use crate::object::Acquired;
-        let me = me();
+        let me = owner_of(ctx);
         match self.acquire(me) {
             Acquired::Taken => return Ok(Blocking::ready(())),
             Acquired::HeldByCaller => return Err(recursion()),
@@ -194,30 +204,55 @@ impl Monitor {
         self.begin_enter(ctx)?.into_ret(ctx).map(|_| ()).map_err(|e| *e)
     }
 
+    #[cfg(test)]
     pub(crate) fn exit(&self) -> Result<(), BuiltinError> {
         self.release(me()).then_some(()).ok_or_else(not_held)
+    }
+
+    pub(crate) fn exit_ctx(&self, ctx: &VmContext) -> Result<(), BuiltinError> {
+        self.release(owner_of(ctx)).then_some(()).ok_or_else(not_held)
     }
 
     /// `wait` 整段 park 运行：持有检查、释放 → 等信号 → 重新持有，一次拿内部锁（与先在
     /// unpark 状态下单独查一次持有相比，争用的 Channel 少一次内部锁往返）。非持有者的错误
     /// 是纯 Rust 数据，在 park 中构造无妨。
+    #[cfg(test)]
     pub(crate) fn begin_wait(self: &Arc<Self>) -> Result<Blocking<()>, BuiltinError> {
         let m = Arc::clone(self);
-        Ok(Blocking::new(move || m.release_wait_reacquire(me(), None).map(|_| ()).map_err(|()| not_held())))
+        let owner = me();
+        Ok(Blocking::new(move || m.release_wait_reacquire(owner, None).map(|_| ()).map_err(|()| not_held())))
+    }
+
+    pub(crate) fn begin_wait_ctx(self: &Arc<Self>, ctx: &VmContext) -> Result<Blocking<()>, BuiltinError> {
+        let m = Arc::clone(self);
+        let owner = owner_of(ctx);
+        Ok(Blocking::new(move || m.release_wait_reacquire(owner, None).map(|_| ()).map_err(|()| not_held())))
     }
 
     /// Timed signal wait; reacquiring ownership remains unbounded.
+    #[cfg(test)]
     pub(crate) fn begin_wait_for(self: &Arc<Self>, timeout_ms: i64) -> Result<Blocking<bool>, BuiltinError> {
+        self.begin_wait_for_owner(me(), timeout_ms)
+    }
+
+    pub(crate) fn begin_wait_for_ctx(self: &Arc<Self>, ctx: &VmContext, timeout_ms: i64) -> Result<Blocking<bool>, BuiltinError> {
+        self.begin_wait_for_owner(owner_of(ctx), timeout_ms)
+    }
+
+    fn begin_wait_for_owner(self: &Arc<Self>, owner: ExecOwner, timeout_ms: i64) -> Result<Blocking<bool>, BuiltinError> {
         if timeout_ms < 0 {
             return Err(BuiltinError::ArgumentOutOfRange("timeoutMs must be non-negative".into()));
         }
         #[cfg(target_arch = "wasm32")]
-        { Err(BuiltinError::NotSupported("timed monitor waits require thread support".into())) }
+        {
+            let _ = owner;
+            Err(BuiltinError::NotSupported("timed monitor waits require thread support".into()))
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             let m = Arc::clone(self);
             let timeout = Duration::from_millis(timeout_ms as u64);
-            Ok(Blocking::new(move || m.release_wait_reacquire(me(), Some(timeout)).map_err(|()| not_held())))
+            Ok(Blocking::new(move || m.release_wait_reacquire(owner, Some(timeout)).map_err(|()| not_held())))
         }
     }
 
@@ -249,26 +284,40 @@ pub(crate) mod typed {
     }
 
     #[builtin(name = "__monitor_try_enter")]
-    pub(crate) fn monitor_try_enter(monitor: &Value) -> Result<bool, BuiltinError> {
-        Ok(monitor_ref(monitor)?.try_enter())
+    pub(crate) fn monitor_try_enter(ctx: &VmContext, monitor: &Value) -> Result<bool, BuiltinError> {
+        Ok(monitor_ref(monitor)?.try_enter_owner(super::owner_of(ctx)))
     }
 
     /// 非持有者 → `SynchronizationLockException`。
     #[builtin(name = "__monitor_exit")]
-    pub(crate) fn monitor_exit(monitor: &Value) -> Result<(), BuiltinError> {
-        monitor_ref(monitor)?.exit()
+    pub(crate) fn monitor_exit(ctx: &VmContext, monitor: &Value) -> Result<(), BuiltinError> {
+        monitor_ref(monitor)?.exit_ctx(ctx)
+    }
+
+    #[builtin(name = "__monitor_exit_unchanged")]
+    pub(crate) fn monitor_exit_unchanged(ctx: &VmContext, monitor: &Value) -> Result<(), BuiltinError> {
+        monitor_ref(monitor)?
+            .release_unchanged(super::owner_of(ctx))
+            .then_some(())
+            .ok_or_else(super::not_held)
     }
 
     /// 非持有者 → `SynchronizationLockException`；其余整段 park。
     #[builtin(name = "__monitor_wait")]
-    pub(crate) fn monitor_wait(monitor: &Value) -> Result<Blocking<()>, BuiltinError> {
-        monitor_ref(monitor)?.begin_wait()
+    pub(crate) fn monitor_wait(ctx: &VmContext, monitor: &Value) -> Result<Blocking<()>, BuiltinError> {
+        monitor_ref(monitor)?.begin_wait_ctx(ctx)
     }
 
     /// Timed wait, sharing ownership and GC parking with the infinite form.
     #[builtin(name = "__monitor_wait_for")]
-    pub(crate) fn monitor_wait_for(monitor: &Value, timeout_ms: i64) -> Result<Blocking<bool>, BuiltinError> {
-        monitor_ref(monitor)?.begin_wait_for(timeout_ms)
+    pub(crate) fn monitor_wait_for(ctx: &VmContext, monitor: &Value, timeout_ms: i64) -> Result<Blocking<bool>, BuiltinError> {
+        monitor_ref(monitor)?.begin_wait_for_ctx(ctx, timeout_ms)
+    }
+
+    /// Read current monotonic signal epoch of `monitor` for lost-wakeup-free `Selector.Wait()`.
+    #[builtin(name = "__monitor_signal_epoch")]
+    pub(crate) fn monitor_signal_epoch(monitor: &Value) -> Result<i64, BuiltinError> {
+        Ok(monitor_ref(monitor)?.signal_epoch() as i64)
     }
 }
 

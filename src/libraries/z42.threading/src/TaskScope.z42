@@ -1,0 +1,62 @@
+namespace Std.Threading;
+
+/// 结构化并发作用域围栏，保证所有派生的子任务在离开 `using` 块前全部收敛进入终态。
+[MustDispose]
+public sealed class TaskScope {
+    internal long _id;
+    internal bool _supervise;
+    private bool  _disposed;
+
+    internal TaskScope(bool supervise) {
+        this._id        = TaskNative.ScopeNew(supervise);
+        this._supervise = supervise;
+        this._disposed  = false;
+    }
+
+    /// 在当前作用域内入队派生一个带返回值的异步子任务（Queued Start），并写时复制继承当前 `TaskLocal` 上下文。
+    /// @throws ArgumentNullException `body` 为 null 时。
+    /// @throws ObjectDisposedException 作用域已开始收敛或已释放时。
+    public Task<T> Spawn<T>(async Func<T> body) {
+        if (body == null) { throw new ArgumentNullException("body"); }
+        Task<T> t = new Task<T>();
+        t._locals = TaskLocalSnap.CaptureForChild();
+        TaskNative.Spawn(t, this._id, body);
+        return t;
+    }
+
+    /// 在当前作用域内入队派生一个无返回值的异步子任务（Queued Start），并写时复制继承当前 `TaskLocal` 上下文。
+    /// @throws ArgumentNullException `body` 为 null 时。
+    /// @throws ObjectDisposedException 作用域已开始收敛或已释放时。
+    public Task Spawn(async Action body) {
+        if (body == null) { throw new ArgumentNullException("body"); }
+        Task t = new Task();
+        t._locals = TaskLocalSnap.CaptureForChild();
+        TaskNative.Spawn(t, this._id, body);
+        return t;
+    }
+
+    /// 主动向当前作用域内所有未完成的子任务及其后代广播协作式取消信号。
+    public void Cancel() {
+        TaskNative.ScopeCancel(this._id);
+        Cancellation.DrainFiredCallbacks();
+    }
+
+    /// 读取当前作用域在清理收敛阶段额外记录的非取消子任务失败次数。
+    public long CleanupErrorCount => TaskNative.ScopeCleanupErrorCount(this._id);
+
+    /// 等待作用域内全部子任务进入终态，并按 `Scope`（重抛首个未接管异常）或 `Supervise`（聚合未接管异常）结算错误。
+    public async void Dispose() {
+        if (this._disposed) { return; }
+        this._disposed = true;
+        await TaskNative.ScopeJoin(this._id);
+        Cancellation.DrainFiredCallbacks();
+        object raw = TaskNative.ScopeHarvestFaults(this._id);
+        if (raw == null) { return; }
+        Exception[] faults = (Exception[])raw;
+        if (faults.Length == 0) { return; }
+        if (this._supervise) {
+            throw new AggregateException(faults);
+        }
+        throw faults[0];
+    }
+}

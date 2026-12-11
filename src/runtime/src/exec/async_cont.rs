@@ -28,7 +28,7 @@ pub(crate) enum ContinuationStep {
     Yielded { head: ObjRef },
 }
 
-enum StepInput {
+pub(crate) enum StepInput {
     Value(Value),
     Thrown(Value),
 }
@@ -52,10 +52,15 @@ impl Drop for ActiveAsyncParentGuard<'_> {
 
 /// Push a leaf yield sentinel continuation onto `ctx.exec().async_cont` (`__async_yield`).
 pub(crate) fn push_yield_sentinel(ctx: &VmContext) -> Result<()> {
-    let meta = Arc::new(ContinuationMeta::yield_sentinel());
+    push_park_sentinel(ctx, 0)
+}
+
+/// Push a leaf park sentinel continuation carrying `wait_slot_id` (`0` = plain yield).
+pub(crate) fn push_park_sentinel(ctx: &VmContext, wait_slot_id: u64) -> Result<()> {
+    let meta = Arc::new(ContinuationMeta::park_sentinel(wait_slot_id));
     let val = alloc_continuation(ctx.heap(), meta, &[]);
     let Value::Object(obj) = val else {
-        bail!("__async_yield: alloc_continuation did not return an object");
+        bail!("push_park_sentinel: alloc_continuation did not return an object");
     };
     ctx.exec().set_async_cont(obj, obj);
     Ok(())
@@ -187,6 +192,37 @@ pub(crate) fn capture_jit_frame(
     )
 }
 
+/// Capture a Cranelift JIT frame at `__await_task` (passing `Value::Null` raw value so
+/// `expects_sret` remains false — `BoundConvert` unboxes any struct result after `__await_task`).
+#[cfg(feature = "jit")]
+pub(crate) fn capture_jit_await_task_frame(
+    ctx: &VmContext,
+    frame: &crate::exec::jit_rt::runtime::frame::JitFrame<'_>,
+    dst_reg: u32,
+) -> Result<()> {
+    let Some((func_ptr, _)) = ctx.exec().top_vm_frame_site() else {
+        bail!("JIT __await_task: missing top VmFrame");
+    };
+    if func_ptr.is_null() {
+        bail!("JIT __await_task: null Function pointer on VmFrame");
+    }
+    // SAFETY: `enter_compiled` keeps `func_ptr` alive for the entire JIT activation.
+    let func = unsafe { &*func_ptr };
+    let (block_idx, suspend_instr_idx) = locate_suspend_site(func, u32::MAX, dst_reg)?;
+    let effective_site = func.linear_offset(block_idx as u32, suspend_instr_idx as u32);
+    capture_frame(
+        ctx,
+        func,
+        block_idx,
+        suspend_instr_idx,
+        effective_site,
+        dst_reg,
+        Value::Null,
+        &frame.regs,
+        frame.method_type_args,
+    )
+}
+
 #[cfg(feature = "jit")]
 fn locate_suspend_site(func: &Function, call_site_offset: u32, dst_reg: u32) -> Result<(usize, usize)> {
     let matches_site = |ins: &Instruction| -> bool {
@@ -221,10 +257,41 @@ fn locate_suspend_site(func: &Function, call_site_offset: u32, dst_reg: u32) -> 
 
 /// Drive one resumption quantum starting from `head` until either the entire chain
 /// completes (`Completed`) or an active frame suspends again (`Yielded`).
+#[cfg(test)]
 pub(crate) fn resume_continuation_step(
     ctx: &VmContext,
     module: &Module,
+    head: ObjRef,
+) -> Result<ContinuationStep> {
+    resume_continuation_with_input(ctx, module, head, StepInput::Value(Value::Null))
+}
+
+/// Peel leading leaf yield/park sentinels off `head`, returning `(wait_slot_id, remaining_head)`.
+pub(crate) fn peel_park_sentinel(mut head: ObjRef) -> Result<(u64, Option<ObjRef>)> {
+    let mut slot_id = 0u64;
+    loop {
+        let meta = continuation_meta(&head)
+            .ok_or_else(|| anyhow!("corrupt continuation object: missing ContinuationMeta"))?;
+        if !meta.is_yield_sentinel {
+            return Ok((slot_id, Some(head)));
+        }
+        if slot_id == 0 && meta.wait_slot_id != 0 {
+            slot_id = meta.wait_slot_id;
+        }
+        match continuation_next(&head) {
+            Some(next) => head = next,
+            None => return Ok((slot_id, None)),
+        }
+    }
+}
+
+/// Drive one resumption quantum starting from `head` with an explicit initial `StepInput`
+/// (value or thrown exception from a completed `WaitSlot`).
+pub(crate) fn resume_continuation_with_input(
+    ctx: &VmContext,
+    module: &Module,
     mut head: ObjRef,
+    mut incoming: StepInput,
 ) -> Result<ContinuationStep> {
     let split_depth = ctx.exec().frame_stack_depth();
     let _guard = ActiveAsyncParentGuard::enter(ctx, Some(head), split_depth);
@@ -241,12 +308,16 @@ pub(crate) fn resume_continuation_step(
                 head = next;
                 ctx.exec().set_top_active_async_parent(Some(head));
             }
-            None => return Ok(ContinuationStep::Completed(ExecOutcome::Returned(None))),
+            None => {
+                return Ok(ContinuationStep::Completed(match incoming {
+                    StepInput::Value(_) => ExecOutcome::Returned(None),
+                    StepInput::Thrown(exc) => ExecOutcome::Thrown(exc),
+                }));
+            }
         }
     }
 
     let mut cur = head;
-    let mut incoming = StepInput::Value(Value::Null);
 
     loop {
         let parent_opt = continuation_next(&cur);
@@ -254,10 +325,7 @@ pub(crate) fn resume_continuation_step(
 
         let meta = continuation_meta(&cur)
             .ok_or_else(|| anyhow!("corrupt continuation object: missing ContinuationMeta"))?;
-        let mut lazy_holder: Option<Arc<Function>> = None;
-        let func = resolve_continuation_fn(ctx, module, &meta, &mut lazy_holder)?;
-
-        let outcome = run_single_resumed_frame(ctx, module, func, &cur, &meta, incoming)?;
+        let outcome = run_single_resumed_frame(ctx, module, &cur, &meta, incoming)?;
         match outcome {
             ExecOutcome::Returned(ret_opt) => match parent_opt {
                 Some(parent) => {
@@ -317,7 +385,6 @@ fn resolve_continuation_fn<'a>(
 fn run_single_resumed_frame(
     ctx: &VmContext,
     module: &Module,
-    func: &Function,
     cur: &ObjRef,
     meta: &ContinuationMeta,
     incoming: StepInput,
@@ -327,6 +394,8 @@ fn run_single_resumed_frame(
     let (StepInput::Value(v) | StepInput::Thrown(v)) = incoming;
     pins.pin(v);
 
+    let mut lazy_holder = None;
+    let func = resolve_continuation_fn(ctx, module, meta, &mut lazy_holder)?;
     let mut frame = Frame::new(ctx, &[], func.max_reg);
     frame.method_type_args = &meta.method_type_args;
 
@@ -390,20 +459,7 @@ fn unbox_for_frame(
 /// Synchronously drive the pending `Continuation` chain in `ctx.exec().async_cont`
 /// to completion (`sync` bridge / top-level entry / `MethodInfo.Invoke`).
 pub(crate) fn block_on_continuation(ctx: &VmContext, module: &Module) -> Result<ExecOutcome> {
-    let Some((mut head, _)) = ctx.exec().take_async_cont() else {
-        return Ok(ExecOutcome::Returned(None));
-    };
-    loop {
-        match resume_continuation_step(ctx, module, head)? {
-            ContinuationStep::Completed(outcome) => return Ok(outcome),
-            ContinuationStep::Yielded { head: next_head } => {
-                head = next_head;
-                let pin = ctx.heap().pin_root(Value::Object(head));
-                crate::threads::safepoint::check_safepoint(ctx);
-                ctx.heap().unpin_root(pin);
-            }
-        }
-    }
+    crate::exec::task_sched::drive_root_continuation(ctx, module)
 }
 
 /// Unpack the final `ExecOutcome` of `block_on_continuation` for `__sync_await([%raw])`,

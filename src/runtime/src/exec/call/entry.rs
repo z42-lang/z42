@@ -60,6 +60,11 @@ pub(crate) fn invoke_entry(
         outcome = crate::exec::async_cont::block_on_continuation(ctx, module)
             .map_err(EntryError::Internal)?;
     }
+    #[cfg(feature = "interp")]
+    ctx.core()
+        .exec()
+        .task_runtime
+        .shutdown_detached_tasks(ctx, module);
     match outcome {
         ExecOutcome::Returned(value) => Ok(value),
         ExecOutcome::Thrown(value) => Err(EntryError::Uncaught(

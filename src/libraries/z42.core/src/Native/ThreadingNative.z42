@@ -38,6 +38,9 @@ public static class MonitorNative {
     /// 释放；非持有者抛异常。
     [Native("__monitor_exit")]
     public static extern void Exit(object monitor);
+    /// 读取受保护状态后释放 monitor，只唤醒等待获取锁的线程。
+    [Native("__monitor_exit_unchanged")]
+    public static extern void ExitUnchanged(object monitor);
     /// 原子释放 → 等一次 Exit 信号 → 重新持有（允许伪唤醒）。
     [Native("__monitor_wait")]
     public static extern void Wait(object monitor);
@@ -51,6 +54,9 @@ public static class MonitorNative {
     /// @throws NotSupportedException wasm 目标不支持阻塞线程等待时。
     [Native("__monitor_wait_for")]
     public static extern bool WaitFor(object monitor, long timeoutMs);
+    /// 读取 monitor 当前单调递增的通知纪元号，供 `Selector.Wait()` 无丢唤醒订阅比较。
+    [Native("__monitor_signal_epoch")]
+    public static extern long SignalEpoch(object monitor);
 }
 
 /// 异步执行基座原语（__async_yield），供 z42.threading 与运行时测试封装调用。
@@ -58,4 +64,155 @@ public static class AsyncNative {
     /// 主动挂起当前异步调用链一次，交由恢复器或调度器在下一拍继续推进。
     [Native("__async_yield")]
     public static extern async void Yield();
+}
+
+/// 结构化并发、取消树、`TaskLocal` 与多路复用原生底座，供 `z42.threading` 封装调用。
+public static class TaskNative {
+    /// 创建结构化并发任务作用域（`supervise == false` 为 Fail-Fast，`true` 为独立监督）。
+    [Native("__task_scope_new")]
+    public static extern long ScopeNew(bool supervise);
+
+    /// 触发指定任务作用域级联取消。
+    [Native("__task_scope_cancel")]
+    public static extern void ScopeCancel(long scopeId);
+
+    /// 异步等待指定任务作用域内全部子任务进入终态。
+    [Native("__task_scope_join")]
+    public static extern async void ScopeJoin(long scopeId);
+
+    /// 回收任务作用域并返回未被显式接管的子任务异常数组（无未接管异常时返回 null）。
+    [Native("__task_scope_harvest_faults")]
+    public static extern object ScopeHarvestFaults(long scopeId);
+
+    /// 读取任务作用域在清理阶段额外捕获的非取消子任务错误计数。
+    [Native("__task_scope_cleanup_error_count")]
+    public static extern long ScopeCleanupErrorCount(long scopeId);
+
+    /// 在指定作用域内入队启动异步子任务（Queued Start），写入 `task._id` 并返回任务编号。
+    [Native("__task_spawn")]
+    public static extern long Spawn(object task, long scopeId, object callable);
+
+    /// 入队启动脱离当前作用域的根级后台守护任务，进程退出时由运行时统一取消收尾。
+    [Native("__task_detach")]
+    public static extern long Detach(object task, object callable);
+
+    /// 将托管 `Task` 对象登记为外部可完成的 `TaskPromise` 状态槽并返回任务编号。
+    [Native("__task_promise_new")]
+    public static extern long PromiseNew(object task);
+
+    /// 尝试推进 `TaskPromise` 进入终态（`0` = 成功结果、`1` = 异常、`2` = 取消）；首次生效返回 true。
+    [Native("__task_promise_complete")]
+    public static extern bool PromiseComplete(object task, int mode, object payload);
+
+    /// 无副作用查询任务状态码（`0 = Running, 1 = Succeeded, 2 = Faulted, 3 = Canceled`）。
+    [Native("__task_status")]
+    public static extern int Status(long taskId);
+
+    /// 标记指定任务的异常已被显式接管（Observed）。
+    [Native("__task_mark_observed")]
+    public static extern void MarkObserved(long taskId);
+
+    /// 仅取消指定任务及其子树，不影响兄弟任务或父作用域。
+    [Native("__task_cancel")]
+    public static extern void Cancel(long taskId);
+
+    /// 异步等待单个任务进入终态（不重抛任务自身异常），返回 `1 = 就绪, 2 = 外层取消, 3 = 外层超时`。
+    [Native("__task_wait_single_settled")]
+    public static extern async int WaitSingleSettled(object task);
+
+    /// 异步等待数组中任一任务进入终态，返回首个完成下标（`>= 0`）、`-2`（取消）或 `-3`（超时）。
+    [Native("__task_wait_any_settled")]
+    public static extern async long WaitAnySettled(object tasks);
+
+    /// 异步延时指定毫秒数；若期间触发取消或超时则分别抛 `OperationCanceledException` / `TimeoutException`。
+    [Native("__task_delay")]
+    public static extern async void Delay(long millis);
+
+    /// 将同步阻塞委托卸载到独立 OS 工作线程执行，并在完成时唤醒 `task`。
+    [Native("__task_run_blocking")]
+    public static extern void RunBlocking(object task, object callable);
+
+    /// 压入相对当前时刻 `millis` 毫秒的单调截止时间戳（取与既有截止时间的较早值），返回旧截止时间戳。
+    [Native("__task_push_deadline")]
+    public static extern long PushDeadline(long millis);
+
+    /// 恢复 `PushDeadline` 保存的旧单调截止时间戳。
+    [Native("__task_pop_deadline")]
+    public static extern void PopDeadline(long prevDeadlineNs);
+
+    /// 读取运行时单调时钟纳秒值（`>= 1`）。
+    [Native("__task_monotonic_ns")]
+    public static extern long MonotonicNs();
+
+    /// 创建独立根级取消节点（`CancellationSource`）。
+    [Native("__cancel_source_new")]
+    public static extern long CancelSourceNew();
+
+    /// 查询指定取消节点是否已触发取消。
+    [Native("__cancel_node_is_canceled")]
+    public static extern bool CancelNodeIsCanceled(long nodeId);
+
+    /// 触发指定取消节点并向全部后代级联广播。
+    [Native("__cancel_node_cancel")]
+    public static extern void CancelNodeCancel(long nodeId);
+
+    /// 安排指定取消节点在 `millis` 毫秒后自动触发级联取消。
+    [Native("__cancel_node_cancel_after")]
+    public static extern void CancelNodeCancelAfter(long nodeId, long millis);
+
+    /// 读取当前任务或线程绑定的活跃取消节点编号（`0` 表示无绑定节点）。
+    [Native("__cancel_current_node")]
+    public static extern long CancelCurrentNode();
+
+    /// 查询当前上下文是否已收到取消请求或截止时间已到期（取消屏蔽期内恒返回 false）。
+    [Native("__cancel_is_requested")]
+    public static extern bool CancelIsRequested();
+
+    /// 若当前上下文已取消或已超时（且不在取消屏蔽期内），立即抛出对应异常。
+    [Native("__cancel_throw_if_requested")]
+    public static extern void CancelThrowIfRequested();
+
+    /// 将外部取消节点绑定到当前上下文，返回新建的派生绑定节点编号。
+    [Native("__cancel_bind_enter")]
+    public static extern long CancelBindEnter(long sourceNodeId);
+
+    /// 解除 `CancelBindEnter` 建立的取消节点绑定并恢复原节点。
+    [Native("__cancel_bind_exit")]
+    public static extern void CancelBindExit(long prevNodeId, long sourceNodeId, long boundNodeId);
+
+    /// 在取消节点上登记托管回调编号；若节点已处于取消态则返回 false。
+    [Native("__cancel_register_cb")]
+    public static extern bool CancelRegisterCallback(long nodeId, long callbackId);
+
+    /// 从取消节点注销托管回调编号。
+    [Native("__cancel_unregister_cb")]
+    public static extern void CancelUnregisterCallback(long nodeId, long callbackId);
+
+    /// 弹出一条已触发的托管取消回调编号（队列为空时返回 `0`）。
+    [Native("__cancel_pop_fired")]
+    public static extern long CancelPopFired();
+
+    /// 分配全局唯一递增的 `TaskLocal<T>` 槽位键。
+    [Native("__task_next_local_key")]
+    public static extern long NextLocalKey();
+
+    /// 读取当前任务（或线程环境）的托管 `TaskLocal` 快照对象。
+    [Native("__task_get_locals")]
+    public static extern object GetLocals();
+
+    /// 更新当前任务（或线程环境）的托管 `TaskLocal` 快照对象。
+    [Native("__task_set_locals")]
+    public static extern void SetLocals(object snapshot);
+
+    /// 原子校验一组 `Monitor` 的通知纪元并在未变化时挂起等待任一信号或 `selectorDeadlineNs` 到期。
+    [Native("__task_wait_signals")]
+    public static extern async int WaitSignals(object monitors, object epochs, long selectorDeadlineNs);
+
+    /// 进入取消屏蔽区间并返回进入前的屏蔽标志。
+    [Native("__cancel_shield_enter")]
+    public static extern bool CancelShieldEnter();
+
+    /// 退出取消屏蔽区间并恢复进入前的屏蔽标志。
+    [Native("__cancel_shield_exit")]
+    public static extern void CancelShieldExit(bool prev);
 }

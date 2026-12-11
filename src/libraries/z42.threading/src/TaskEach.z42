@@ -1,0 +1,68 @@
+namespace Std.Threading;
+
+/// 按任务完成先后顺序流式产出结果的异步序列（由 `Task.WhenEach<T>` 创建）。
+public sealed class TaskEachSequence<T> {
+    private readonly Task<T>[] _tasks;
+
+    internal TaskEachSequence(Task<T>[] tasks) {
+        int n = tasks.Length;
+        Task<T>[] copy = new Task<T>[n];
+        int i = 0;
+        while (i < n) {
+            copy[i] = tasks[i];
+            i = i + 1;
+        }
+        this._tasks = copy;
+    }
+
+    /// 创建按完成顺序迭代结果的异步枚举器。
+    public TaskEachEnumerator<T> GetEnumerator() {
+        return new TaskEachEnumerator<T>(this._tasks);
+    }
+}
+
+/// `Task.WhenEach<T>` 的异步形状枚举器（配合 `async` 函数内的 `foreach` 自动异步步进）。
+public sealed class TaskEachEnumerator<T> {
+    private Task<T>[] _rem;
+    private int       _remCount;
+    private T         _current;
+
+    internal TaskEachEnumerator(Task<T>[] src) {
+        int n = src.Length;
+        Task<T>[] copy = new Task<T>[n];
+        int i = 0;
+        while (i < n) {
+            copy[i] = src[i];
+            i = i + 1;
+        }
+        this._rem      = copy;
+        this._remCount = n;
+        this._current  = default(T);
+    }
+
+    /// 当前已完成任务产出的结果值。
+    public T Current => this._current;
+
+    /// 异步等待下一个尚未消费的任务进入终态并读取其结果；全部消费完毕后返回 false。
+    public async bool MoveNext() {
+        if (this._remCount == 0) {
+            return false;
+        }
+        Task[] pending = new Task[this._remCount];
+        int i = 0;
+        while (i < this._remCount) {
+            pending[i] = this._rem[i];
+            i = i + 1;
+        }
+        long winIdx = await TaskNative.WaitAnySettled(pending);
+        Task._checkAnyWaitCode(winIdx);
+        int idx = (int)winIdx;
+        Task<T> picked = this._rem[idx];
+        int last = this._remCount - 1;
+        this._rem[idx]  = this._rem[last];
+        this._rem[last] = null;
+        this._remCount  = last;
+        this._current   = await picked;
+        return true;
+    }
+}

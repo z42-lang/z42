@@ -625,6 +625,11 @@ public sealed partial class ExprEmitter : IBoundExprVisitor<TypedReg, Unit> {
         return this._call._emitStructInstanceGetter(fqGetter, recv, retType);
     }
 
+    // 引用接收者上返回 blob 值 struct 的属性 getter → sret-aware VCall（见 CallEmitter 同名注释）。
+    internal TypedReg _emitStructReturningGetterVCall(TypedReg recv, string getterName, Z42Type retType) {
+        return this._call._emitStructReturningGetterVCall(recv, getterName, retType);
+    }
+
     // fix-ref-lvalue-addressing：按 inner 的**左值形态**发不同的取址指令。
     //
     // 此前一律 `slotReg = Emit(ra.Inner)` 再 `LoadLocalAddr(slotReg)` —— 对局部变量恰好正确

@@ -1,5 +1,6 @@
 //! Execution state owned by one running context, independent of concrete engines.
-use std::sync::{Arc, atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering}};
+use std::sync::{Arc, atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering}};
+use std::collections::VecDeque;
 use parking_lot::Mutex;
 use crate::object::{ObjRef, PinnedViewData, RefKind, StructArrayElem, Value};
 use super::call::struct_arena::{StructArena, StructSlot};
@@ -33,6 +34,16 @@ pub struct ThreadExecState {
     pub next_frame_id: AtomicU32,
     /// True while executing inside an uninterruptible cancellation shield (`using` async Dispose).
     cancel_shield: AtomicBool,
+    /// Strictly non-nested `TaskId` (`0` outside scheduler task quantum).
+    current_task: AtomicU64,
+    /// Worker-local Queued Start deque for newly spawned or locally unparked tasks.
+    local_ready_queue: Mutex<VecDeque<u64>>,
+    /// GC-rooted `TaskLocalSnap` when `TaskLocal<T>` is used outside a scheduled `Task`.
+    ambient_task_locals: Mutex<Value>,
+    /// Monotonic deadline (`ns`, `0` = none) when `Task.Timeout` is used outside a scheduled `Task`.
+    ambient_deadline_ns: AtomicI64,
+    /// Active `CancelNodeId` (`0` = none) when `Cancellation` is used outside a scheduled `Task`.
+    ambient_cancel_node: AtomicU64,
     pub jit_head: JitHead,
 }
 
@@ -69,6 +80,11 @@ impl ThreadExecState {
             transient_len: AtomicUsize::new(0),
             next_frame_id: AtomicU32::new(1),
             cancel_shield: AtomicBool::new(false),
+            current_task: AtomicU64::new(0),
+            local_ready_queue: Mutex::new(VecDeque::new()),
+            ambient_task_locals: Mutex::new(Value::Null),
+            ambient_deadline_ns: AtomicI64::new(0),
+            ambient_cancel_node: AtomicU64::new(0),
             jit_head: JitHead::new(cctors, engines),
         }
     }
@@ -86,6 +102,70 @@ impl ThreadExecState {
     #[inline]
     pub fn is_cancel_shielded(&self) -> bool {
         self.cancel_shield.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub fn current_task_id(&self) -> u64 {
+        self.current_task.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn set_current_task_id(&self, task_id: u64) -> u64 {
+        self.current_task.swap(task_id, Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn push_local_ready(&self, task_id: u64) {
+        self.local_ready_queue.lock().push_back(task_id);
+    }
+
+    #[inline]
+    pub(crate) fn pop_local_ready(&self) -> Option<u64> {
+        self.local_ready_queue.lock().pop_front()
+    }
+
+    #[inline]
+    pub(crate) fn get_ambient_task_locals(&self) -> Value {
+        *self.ambient_task_locals.lock()
+    }
+
+    #[inline]
+    pub(crate) fn set_ambient_task_locals(&self, val: Value) {
+        *self.ambient_task_locals.lock() = val;
+    }
+
+    #[inline]
+    pub(crate) fn ambient_deadline_ns(&self) -> i64 {
+        self.ambient_deadline_ns.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn set_ambient_deadline_ns(&self, ns: i64) {
+        self.ambient_deadline_ns.store(ns, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn ambient_cancel_node(&self) -> u64 {
+        self.ambient_cancel_node.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn set_ambient_cancel_node(&self, node_id: u64) {
+        self.ambient_cancel_node.store(node_id, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn struct_arena_mark(&self) -> usize {
+        self.struct_len.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn truncate_struct_arena(&self, mark: usize) {
+        if self.struct_len.load(Ordering::Relaxed) > mark {
+            let mut a = self.struct_arena.lock();
+            a.truncate(mark);
+            self.struct_len.store(a.base(), Ordering::Relaxed);
+        }
     }
 }
 
@@ -207,6 +287,10 @@ impl ThreadExecState {
                 let v = Value::Object(*parent);
                 visit(&v);
             }
+        }
+        let ambient_locals = self.ambient_task_locals.lock();
+        if !matches!(*ambient_locals, Value::Null) {
+            visit(&ambient_locals);
         }
     }
 

@@ -116,7 +116,7 @@ pub(crate) use continuation::{
     alloc_continuation, continuation_live_values, continuation_meta, continuation_next,
     set_continuation_next,
 };
-pub(crate) use monitor::Acquired;
+pub(crate) use monitor::{Acquired, ExecOwner, MonitorWaker};
 pub(crate) use reflected_type::{
     ReflectedTypeHandle, ReflectedTypeKey, ReflectedTypeShape, TypeDescriptorTable,
 };

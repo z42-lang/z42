@@ -205,11 +205,11 @@ public sealed partial class OverloadBinder {
     // 与既有 arity/where 校验同一道门，不新增跨包能力）。InferPreBinding 对无信息位天然跳过、
     // SubstituteFuncParams 对无绑定/无 Func 位 no-op ⇒ 非泛型/普通调用零开销、零改动。
     private MethodSymbol _inferFuncParamSubst(MethodSymbol ms, BoundExpr[] args, Expr[] rawArgs, int rawArgCount, TypeEnv env) {
-        if (ms == null || !ms.HasDecl || ms.Decl == null || ms.Signature == null) { return ms; }
-        if (ms.Decl.TypeParams.Count == 0) { return ms; }
+        if (ms == null || ms.Signature == null || ms.TypeParamCount == 0 || ms.MethodErasedSig != null) { return ms; }
+        if (ms.TypeParamNames == null || ms.TypeParamNames.Length != ms.TypeParamCount) { return ms; }
         Z42Type[] part = TypeArgInference.InferPreBinding(ms.Signature,
-            ms.Decl.TypeParams.Names, ms.Decl.TypeParams.Count, args, rawArgs, rawArgCount, env);
-        return MethodTypeArgSubst.SubstituteFuncParams(ms, ms.Decl.TypeParams.Names, ms.Decl.TypeParams.Count, part);
+            ms.TypeParamNames, ms.TypeParamCount, args, rawArgs, rawArgCount, env);
+        return AsyncSemantics.SubstituteFuncParamsAndRet(ms, ms.TypeParamNames, ms.TypeParamCount, part);
     }
 
     // add-call-arity-diagnostics：`staticForm` = 调用点是**静态形式**（`Class.m(...)` / `int.m(...)` / `A.B.Class.m(...)`）。
@@ -462,12 +462,25 @@ public sealed partial class OverloadBinder {
         return new BoundLitStr("\"\"\"" + val + "\"\"\"", pty, sp);
     }
 
+    // params 尾位「直接传数组」（规范形态）判定。具体形参类型照旧按 `IsAssignableTo`；形参元素类型**含型参**
+    // （`params T[]` / `params Task<T>[]`）时 `IsAssignableTo` 按元素 CanonName 比（`"Task<int>" != "Task<T>"`）恒 false
+    // ⇒ 此前一律走展开形态，把整个数组再包一层（`WhenAll<T>(ts)` 收到 `Task<int>[][]`，运行期
+    // `VCall: expected object, got Array`）。含型参时改按元素级隐式可转判定（对齐 C#：能按规范形态就按规范形态）。
+    private static bool _isParamsNormalForm(Z42Type argType, Z42ArrayType paramType, SymbolTable syms) {
+        if (argType == null) { return false; }
+        if (argType.IsAssignableTo(paramType)) { return true; }
+        if (!Conversion._hasGenericParam(paramType.Elem)) { return false; }
+        Z42ArrayType argArr = argType as Z42ArrayType;
+        if (argArr == null || syms == null) { return false; }
+        return Conversion.Classify(argArr.Elem, paramType.Elem, syms).ImplicitOk();
+    }
+
     internal BoundExpr[] _withParamsExpansion(MethodSymbol ms, BoundExpr[] args, int rawArgCount, Span sp, SymbolTable syms) {
         Z42FuncType sig = ms.Signature;
         int pf = sig.ParamsFrom;
         Z42ArrayType at = sig.ParamTypes[pf] as Z42ArrayType;
         Z42Type elem = at.Elem;
-        if (rawArgCount == sig.ParamCount && args[pf].Type().IsAssignableTo(at)) {
+        if (rawArgCount == sig.ParamCount && OverloadBinder._isParamsNormalForm(args[pf].Type(), at, syms)) {
             return args;
         }
         int packCount = rawArgCount - pf;

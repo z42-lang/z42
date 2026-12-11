@@ -234,6 +234,7 @@ public sealed class TypeChecker {
     internal int  _asyncConsumeMode;
     internal int  _asyncConsumeResult;
     internal int  _shieldSeq;
+    internal int  _taskSeq;
 
     public TypeChecker(DiagnosticBag diags) {
         this._diags = diags;
@@ -243,6 +244,7 @@ public sealed class TypeChecker {
         this._asyncConsumeMode = 0;
         this._asyncConsumeResult = 0;
         this._shieldSeq = 0;
+        this._taskSeq = 0;
         this._loopDepth = 0;
         this._switchDepth = 0;
         this._lambdaActive = false;
