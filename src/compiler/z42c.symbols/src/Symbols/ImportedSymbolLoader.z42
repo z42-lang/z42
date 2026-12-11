@@ -529,8 +529,13 @@ private static string _fqTrimTypeArgs(string fq) {
                 Z42Type ft = ImportedSymbolLoader._resolve(r, fd.TypeName, tps, tpc);
                 if (fd.IsAsyncDelegate && (ft is Z42FuncType)) { ft = Z42FuncType.AsAsync(ft as Z42FuncType); }
                 FieldSymbol fsym = new FieldSymbol(fd.Name, fd.Visibility, ft, fd.IsStatic, ct.Name());
+                if (fd.StorageTypeName != null && IrUnionSignature.IsStorageName(fd.StorageTypeName)) {
+                    fsym.RequiredUnionType = ft is Z42ArrayType
+                        ? fd.TypeName.Substring(0, fd.TypeName.Length - 2) : fd.TypeName;
+                }
                 fsym.IsDeprecated = fd.IsDeprecated; fsym.DeprecationMsg = fd.DeprecationMsg;
                 fsym.IsNullable = fd.IsNullable;
+                fsym.IsReadonly = fd.IsReadonly;
                 ct.Fields.Put(fd.Name, fsym);
                 if (!fd.IsStatic) {
                     Z42Type storage = fsym.FieldType;

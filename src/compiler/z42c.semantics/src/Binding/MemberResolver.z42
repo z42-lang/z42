@@ -466,6 +466,12 @@ public sealed partial class MemberResolver {
             Z42ClassType itDef = instT.Def;
             FieldSymbol itFs = this._findField(env.Symbols, itDef, m.Name);
             if (itFs != null) {
+                if (itFs.RequiredUnionType != null) {
+                    this._tc._access.CheckAccess(itFs.Visibility, itFs.ContainingTypeName, env, env.Symbols, "field", m.Name, m.Span);
+                    if (!this._tc._overload.CheckUnionField(itFs, env.Symbols, m.Span)) {
+                        return new BoundError("unavailable union field layout", new Z42ErrorType(), m.Span);
+                    }
+                }
                 Z42Type fType = MemberResolver._substGeneric(itFs.FieldType, instT);
                 BoundMember bm = new BoundMember(target, m.Name, fType, m.Span);
                 if (itFs.IsProp) {
@@ -540,6 +546,9 @@ public sealed partial class MemberResolver {
             if (fs != null) {
                 this._tc._access.CheckAccess(fs.Visibility, fs.ContainingTypeName, env, env.Symbols, "field", m.Name, m.Span);   // enforce-access-control
                 this._tc._access.CheckDeprecatedF(fs, m.Name, m.Span);   // add-deprecated-directive
+                if (fs.RequiredUnionType != null && !this._tc._overload.CheckUnionField(fs, env.Symbols, m.Span)) {
+                    return new BoundError("unavailable union field layout", new Z42ErrorType(), m.Span);
+                }
                 return new BoundMember(target, m.Name, fs.FieldType, m.Span);
             }
             // 属性 getter 派发：无字段但有 get_<Name>(0 参) → 虚调用 getter（镜像 C#）。

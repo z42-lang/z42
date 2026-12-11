@@ -81,7 +81,8 @@ public sealed class ExportedFieldZ {
     // **缺席 = 不强制**（不是「保证非空」）⇒ 旧包落成 false 恰好正确，无需完备性标记。
     public bool   IsNullable;
     public bool   IsAsyncDelegate;
-    // 仅重建祖先字段时使用：投影后的 TypeName 用于类型检查，原拼写用于布局。
+    public bool   IsReadonly;
+    // 投影的祖先字段和内联联合有独立的绑定类型与存储名。
     public string StorageTypeName;
     public ExportedFieldZ(string name, string typeName, string visibility, bool isStatic) {
         this.Name = name; this.TypeName = typeName; this.Visibility = visibility; this.IsStatic = isStatic;

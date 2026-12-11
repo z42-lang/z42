@@ -1,0 +1,11 @@
+namespace Demo.ReadonlyUnionFieldApp;
+
+using Demo.ReadonlyUnionField;
+
+class Derived : Holder {
+    public Derived() {
+        this.Current = Value.Empty;
+    }
+}
+
+void Main() { var holder = new Derived(); }

@@ -296,6 +296,7 @@ public sealed class AssignTyper {
             string nm = (target as BoundIdent).Name;
             Z42Type thisT = env.LookupVar("this");
             if (thisT != null) { fs = this._fieldOf(thisT, nm); recvIsThis = true; }
+            if (fs != null && fs.RequiredUnionType != null) { fs = env.LookupVarBinding(nm) as FieldSymbol; }
         } else if (target is BoundStaticGet && (target as BoundStaticGet).IsProp) {
             // add-static-properties：静态**属性**的赋值边界（对称下面实例属性那段），判据来自节点元数据——
             // 跨包类没有属性 FieldSymbol 可查。get-only auto 仅本类静态 ctor 内可写（对标 C#）；计算属性无存储。
@@ -336,7 +337,7 @@ public sealed class AssignTyper {
                 BoundStaticGet sgt = target as BoundStaticGet;
                 ok = env.InStaticCtor && sgt.ClassName == env.ClassName;
             } else {
-                ok = recvIsThis && env.InCtor();
+                ok = recvIsThis && env.InCtor() && fs.RequiredUnionType == null;
             }
             if (!ok) {
                 string whereTxt = isStatic ? "outside its initializer" : "outside constructor";

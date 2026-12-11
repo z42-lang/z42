@@ -1,0 +1,8 @@
+[project]
+name = "demo.publicfieldholders"
+version = "0.1.0"
+kind = "lib"
+pack = true
+
+[dependencies]
+"demo.publicfieldvalues" = "0.1.0"

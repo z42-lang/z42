@@ -8,23 +8,19 @@ using Z42.Symbols;
 using Z42.Syntax;
 
 internal static class PackedUnion {
-    private static string _storagePrefix = "$union.";
-    internal static string StorageName(string name) { return PackedUnion._storagePrefix + name; }
-    internal static bool IsStorageName(string name) { return name.StartsWith(PackedUnion._storagePrefix); }
-
     internal static bool HasInlineStorage(Z42Type type) {
         UnionStorageLayout layout = UnionStorageLayout.For(type);
         return layout != null && layout.SupportsInlineStorage();
     }
 
     internal static bool IsInlineField(Z42ClassType owner, FieldSymbol field) {
-        return PackedUnion._canStoreField(owner, field) && !field.IsProp && !owner.IsStruct && !field.IsStatic;
+        return owner != null && field != null && !field.IsProp && !owner.IsStruct && !field.IsStatic;
     }
 
     private static bool _canStoreField(Z42ClassType owner, FieldSymbol field) {
-        return owner != null && field != null
-            && (!field.IsProp || field.PropBackingName != "")
-            && !PackedUnion._exported(field.Visibility);
+        if (owner == null || field == null) { return false; }
+        if (!PackedUnion._exported(field.Visibility)) { return !field.IsProp || field.PropBackingName != ""; }
+        return !owner.IsStruct && !field.IsProp && owner.GenericParamCount == 0;
     }
 
     internal static bool IsDependentField(Z42ClassType owner, FieldSymbol field) {
@@ -72,15 +68,18 @@ internal static class PackedUnion {
     internal static string FieldStorageName(Z42ClassType owner, FieldSymbol field, Z42Type type = null) {
         if (!PackedUnion._canStoreField(owner, field)) { return ""; }
         if (type == null) { type = field.FieldType; }
-        if (PackedUnion._hasArrayStorage(type)) {
-            return PackedUnion.ValueStorageName((type as Z42ArrayType).Elem) + "[]";
+        Z42Type value = PackedUnion._elementOrValue(type);
+        if (!PackedUnion.HasInlineStorage(value)) { return ""; }
+        var union = UnionCaseSymbol.UnionOf(value);
+        if (PackedUnion._exported(field.Visibility) && (union.Visibility != "public" || union.GenericParamCount != 0)) {
+            return "";
         }
-        if (!PackedUnion.HasInlineStorage(type)) { return ""; }
-        return PackedUnion.ValueStorageName(type);
+        string name = PackedUnion.ValueStorageName(value);
+        return type is Z42ArrayType ? name + "[]" : name;
     }
 
     internal static string ValueStorageName(Z42Type type) {
-        return PackedUnion.StorageName(LayoutKey.Of(type));
+        return IrUnionSignature.StorageName(LayoutKey.Of(type));
     }
 
     internal static Z42Type _elementOrValue(Z42Type type) {
@@ -350,7 +349,7 @@ internal static class PackedUnion {
             }
             // An imported struct can describe its private fields by their storage names.
             string type = field.Type.CanonName();
-            if (PackedUnion.IsStorageName(type) && !type.EndsWith("[]")) { return true; }
+            if (IrUnionSignature.IsStorageName(type) && !type.EndsWith("[]")) { return true; }
         }
         return false;
     }

@@ -84,10 +84,13 @@ public sealed partial class ClassDescBuilder {
         return ClassDescBuilder._appendAttrRef(refs, IrParamDefault.NullableSentinel, "");
     }
 
-    private IrAttrRef[] _withFieldMarks(IrAttrRef[] refs, TypeExpr t, FieldSymbol fsy) {
+    private IrAttrRef[] _withFieldMarks(IrAttrRef[] refs, TypeExpr t, FieldSymbol fsy, string unionStorage = "") {
         IrAttrRef[] outRefs = this._withNullableMark(refs, t);
         if (fsy != null && (fsy.FieldType is Z42FuncType) && (fsy.FieldType as Z42FuncType).IsAsync) {
             outRefs = ClassDescBuilder._appendAttrRef(outRefs, IrAsync.DelegateSentinel, "");
+        }
+        if (unionStorage != "" && fsy.IsReadonly && (fsy.Visibility == "public" || fsy.Visibility == "protected")) {
+            outRefs = ClassDescBuilder._appendAttrRef(outRefs, IrUnionSignature.ReadonlyFieldMark, "");
         }
         return outRefs;
     }
@@ -314,7 +317,7 @@ public sealed partial class ClassDescBuilder {
                         sfields = b2;
                     }
                     IrFieldDesc sfdesc = new IrFieldDesc(fd.Name, tn);
-                    sfdesc.Attrs = this._withFieldMarks(this._attrRefs(c.Members[j]), fd.Type, fsy); sfdesc.AttrCount = sfdesc.Attrs.Length;
+                    sfdesc.Attrs = this._withFieldMarks(this._attrRefs(c.Members[j]), fd.Type, fsy, unionStorage); sfdesc.AttrCount = sfdesc.Attrs.Length;
                     sfdesc.Visibility = DeclFacts._visCode(fd.ModFlags, 1);   // add-member-visibility
                     sfields[sfcount] = sfdesc;
                     sfcount = sfcount + 1;
@@ -325,7 +328,7 @@ public sealed partial class ClassDescBuilder {
                         fields = bigger;
                     }
                     IrFieldDesc fdesc = new IrFieldDesc(fd.Name, tn);
-                    fdesc.Attrs = this._withFieldMarks(this._attrRefs(c.Members[j]), fd.Type, fsy); fdesc.AttrCount = fdesc.Attrs.Length;
+                    fdesc.Attrs = this._withFieldMarks(this._attrRefs(c.Members[j]), fd.Type, fsy, unionStorage); fdesc.AttrCount = fdesc.Attrs.Length;
                     fdesc.Visibility = DeclFacts._visCode(fd.ModFlags, 1);   // add-member-visibility
                     fields[fcount] = fdesc;
                     fcount = fcount + 1;
