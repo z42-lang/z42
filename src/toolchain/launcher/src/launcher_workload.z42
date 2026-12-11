@@ -12,8 +12,7 @@
 //   z42 workload uninstall <wl> [--version <ver>]
 //
 // `--from` / `--runtime` take a LOCAL package dir (produced by `xtask package`)
-// — the no-release local path (B2-2). The manifest-driven download path (B2-3)
-// reuses launcher_network's _extractArchive; not wired here yet.
+// — the local path (B2-2). Network installs resolve assets via Z42.Distribution.
 //
 // `--from` (re)installs the workload tooling; omit it (give only --runtime/--rid)
 // to add a runtime slice ADDITIVELY to an already-installed workload. android has
@@ -27,7 +26,7 @@ namespace Z42Launcher;
 
 using Std.IO;
 using Std.Cli;
-using Std.Json;
+using Z42.Distribution;
 using Z42.Workload.Ios;
 
 string _workloadsDir(string ver) {
@@ -51,7 +50,11 @@ void _cmdWorkloadInstall(ParseResult r) {
     if (from.Length > 0 || runtimeFrom.Length > 0) {
         _workloadInstallLocal(r, wl, from, runtimeFrom);
     } else {
-        _workloadInstallNetwork(wl, r.GetOption("version"), r.GetOption("base-url"));
+        try { _workloadInstallNetwork(wl, r.GetOption("version"), r.GetOption("base-url")); }
+        catch (Exception error) {
+            ConsoleError.WriteLine("z42 workload install: " + error.Message);
+            Environment.Exit(1);
+        }
     }
 }
 
@@ -107,69 +110,37 @@ void _workloadInstallNetwork(string wl, string ver, string baseUrlOpt) {
         Environment.Exit(2); return;
     }
     string tag = (ver == "nightly") ? "nightly" : ("v" + ver);
-    string baseUrl = (baseUrlOpt.Length > 0) ? baseUrlOpt
-        : ("https://github.com/z42-lang/z42/releases/download/" + tag);
-
-    JsonValue we = _fetchWorkloadEntry(baseUrl, wl);
-    if (!we.IsObject()) {
-        ConsoleError.WriteLine("z42 workload install: workload '" + wl + "' not found in manifest at " + baseUrl + "/release-index.json");
-        Environment.Exit(1); return;
-    }
-    string toolingArchive = _jsonStr(we, "archive");
-    string toolingSha = _jsonStr(we, "sha256");
-    if (toolingArchive.Length == 0) {
-        ConsoleError.WriteLine("z42 workload install: workload '" + wl + "' has no archive in manifest");
-        Environment.Exit(1); return;
-    }
-    // host gate (BEFORE any download): refuse workloads this host can't use.
-    // desktop is RID-agnostic (host:["*"]) — it carries every RID's apphost-<rid>.
-    string[] hosts = _jsonStrArray(we, "host");
-    if (!_hostAllowed(hosts)) {
+    var release = ReleaseIndex.Open(tag, baseUrlOpt);
+    var workload = release.Workload(wl);
+    if (!_hostAllowed(workload.Hosts)) {
         ConsoleError.WriteLine("z42 workload install: workload '" + wl + "' not supported on this host ("
-            + _hostRid() + "); requires one of: " + _joinComma(hosts));
+            + _hostRid() + "); requires one of: " + _joinComma(workload.Hosts));
         Environment.Exit(2); return;
     }
-    string[] rids = _jsonStrArray(we, "runtimes");
-
-    // 1. tooling → runtimes/<ver>/workloads/<wl>/ (download + verify + atomic move)
-    Console.WriteLine("downloading " + toolingArchive + " (" + tag + ") ...");
-    byte[] tbody = _downloadVerified(baseUrl, toolingArchive, toolingSha);
     string wlDest = Path.Join(_workloadsDir(ver), wl);
-    Directory.Create(_workloadsDir(ver));
-    string wlStage = Path.Join(_workloadsDir(ver), "." + wl + ".stage");
-    if (Directory.Exists(wlStage)) { Directory.Delete(wlStage, true); }
-    Directory.Create(wlStage);
-    _extractArchive(tbody, false, wlStage);
-    if (Directory.Exists(wlDest)) { Directory.Delete(wlDest, true); }
-    File.Move(wlStage, wlDest);
+    Console.WriteLine("downloading " + workload.Tooling.Archive + " (" + tag + ") ...");
+    release.Install(workload.Tooling, wlDest);
     Console.WriteLine("workload " + wl + " (" + ver + ") → " + wlDest);
 
-    // 2. each runtime RID it depends on (android = 2 ABIs, ios = device + sim)
-    int i = 0;
-    while (i < rids.Length) {
-        string rid = rids[i];
-        string[] mf = _fetchManifest(baseUrl, rid, "runtime");
-        if (mf[0].Length == 0) {
-            ConsoleError.WriteLine("z42 workload install: no runtime pack for rid '" + rid + "' in manifest");
-            Environment.Exit(1); return;
-        }
-        Console.WriteLine("downloading " + mf[0] + " (" + rid + ") ...");
-        byte[] rbody = _downloadVerified(baseUrl, mf[0], mf[1]);
-        string rtDest = Path.Join(Path.Join(_runtimesDir(), rid), ver);
-        Directory.Create(Path.Join(_runtimesDir(), rid));
-        string rtStage = Path.Join(Path.Join(_runtimesDir(), rid), "." + ver + ".stage");
-        if (Directory.Exists(rtStage)) { Directory.Delete(rtStage, true); }
-        Directory.Create(rtStage);
-        _extractArchive(rbody, false, rtStage);
-        if (Directory.Exists(rtDest)) { Directory.Delete(rtDest, true); }
-        File.Move(rtStage, rtDest);
+    foreach (var rid in workload.RuntimeRids) {
+        var asset = release.Runtime(rid);
+        Console.WriteLine("downloading " + asset.Archive + " (" + rid + ") ...");
+        string rtDest = _platformSdkDir(rid, ver);
+        release.Install(asset, rtDest);
         Console.WriteLine("runtime " + rid + " (" + ver + ") → " + rtDest);
         _bedRuntimeIntoWorkload(wlDest, rtDest, rid, ver);
-        i = i + 1;
     }
     Console.WriteLine("✅ workload install " + wl + " done");
 }
 
+bool _hostAllowed(string[] hosts) {
+    if (hosts.Length == 0) { return true; }
+    string host = _hostRid();
+    foreach (var allowed in hosts) {
+        if (allowed == "*" || allowed == host) { return true; }
+    }
+    return false;
+}
 // Bed a runtime pack (rtDest) into the workload tooling (wlDest) for `rid`. The
 // strategy is detected from the runtime pack's content (shared by LOCAL + NETWORK):
 //   - ios   : rewrite Package.swift binaryTarget → RELATIVE installed xcframework path

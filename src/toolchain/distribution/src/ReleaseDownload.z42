@@ -1,11 +1,13 @@
 namespace Z42.Distribution;
 
+using Std.Archive;
+using Std.Compression;
 using Std.Crypto;
 using Std.IO;
 using Std.Net.Http;
 using Std.Toml;
 
-/// Fetches release metadata and archives for SDK commands.
+/// SDK release identity and verified archive transport.
 public static class ReleaseDownload {
     public static string SdkTag(string sdkRoot) {
         string path = Path.Join(sdkRoot, "manifest.toml");
@@ -21,21 +23,59 @@ public static class ReleaseDownload {
         return tag;
     }
 
-    public static HttpResponse Get(string baseUrl, string fileName) {
+    internal static HttpResponse Get(string baseUrl, string fileName) {
         using (var client = new HttpClient()) {
             client.SetMaxRedirects(10);
             return client.Get(baseUrl.TrimEnd('/') + "/" + fileName);
         }
     }
 
-    public static byte[] Archive(string baseUrl, string fileName, string sha256) {
-        var response = ReleaseDownload.Get(baseUrl, fileName);
+    internal static void Install(string baseUrl, ReleaseAsset asset, string destination, Action<string> validate) {
+        var response = ReleaseDownload.Get(baseUrl, asset.Archive);
         if (!response.IsSuccess()) {
-            throw new Exception("download failed (HTTP " + response.StatusCode.ToString() + ") for " + fileName);
+            throw new Exception("download failed (HTTP " + response.StatusCode.ToString() + ") for " + asset.Archive);
         }
-        if (sha256.Length > 0 && Sha256.HashHex(response.Body) != sha256) {
-            throw new Exception("checksum mismatch for " + fileName);
+        if (Sha256.HashHex(response.Body) != asset.Sha256) {
+            throw new Exception("checksum mismatch for " + asset.Archive);
         }
-        return response.Body;
+        // Sibling paths keep the final moves on the destination filesystem.
+        string parent = Path.GetDirectoryName(destination);
+        string suffix = Guid.NewGuid().ToString();
+        string stage = Path.Join(parent, ".z42-stage-" + suffix);
+        string backup = Path.Join(parent, ".z42-previous-" + suffix);
+        Directory.Create(stage);
+        try {
+            _extract(asset.Archive, response.Body, stage);
+            if (validate != null) { validate(stage); }
+            _replace(stage, destination, backup);
+        } finally {
+            if (Directory.Exists(stage)) { Directory.Delete(stage, true); }
+        }
+    }
+
+    static void _extract(string archive, byte[] body, string destination) {
+        if (archive.EndsWith(".zip")) {
+            Zip.ExtractAllTo(body, destination);
+        } else {
+            using (Stream input = Gzip.WrapRead(new MemoryStream(body))) {
+                Tar.ExtractStream(input, destination);
+            }
+        }
+    }
+
+    static void _replace(string stage, string destination, string backup) {
+        if (Directory.Exists(destination)) { File.Move(destination, backup); }
+        try {
+            File.Move(stage, destination);
+        } catch (Exception error) {
+            if (Directory.Exists(backup) && !Directory.Exists(destination)) {
+                try { File.Move(backup, destination); }
+                catch (Exception restore) {
+                    throw new Exception(error.Message + "; previous installation is at " + backup + ": " + restore.Message);
+                }
+            }
+            throw error;
+        }
+        if (Directory.Exists(backup)) { Directory.Delete(backup, true); }
     }
 }

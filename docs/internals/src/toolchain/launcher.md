@@ -39,7 +39,8 @@ patch 机制与 macOS 重签名见[部署模型](deployment-model.md)。
 │   ├── z42b                # apphost → programs/z42b/z42.builder.zpkg
 │   ├── z42d                # apphost → programs/z42d/z42.devtools.zpkg
 │   └── z42i                # apphost → programs/z42i/z42.interactive.zpkg
-├── libs/                   # stdlib + 工具链库 zpkg
+├── libs/                   # stdlib
+├── programs/distribution/ # launcher 与 z42d 共用的发行资产客户端
 ├── programs/<tool>/        # 各工具的 zpkg 与其同址兄弟包
 ├── native/                 # stdlib native 扩展动态库（libz42_compression.*，z42vm 启动时 dlopen）；嵌入件在 runtime 包
 ├── manifest.toml           # [package] version / rid / build-date + [contents] 清单
@@ -195,7 +196,7 @@ launcher 自己不解析旋钮，只负责把两个文件路径交给 z42vm，�
 | 命令树、dispatch、三个转发函数 | `src/toolchain/launcher/src/launcher_cli.z42` |
 | `export` 入口、`publish` 转发、apphost stub 解析、清单/产物定位 | `src/toolchain/launcher/src/launcher_export.z42` |
 | `workload install/list/uninstall` | `src/toolchain/launcher/src/launcher_workload.z42` |
-| `release-index.json` 读取、下载校验、解包 | `src/toolchain/launcher/src/launcher_network.z42` |
+| `release-index.json` 读取、下载校验、解包 | `src/toolchain/distribution/` |
 | apphost stub（MAGIC 占位区、运行时探测、exec） | `src/toolchain/workload/desktop/platform/apphost/src/{main.rs,hostrun.rs}` |
 
 ## 边界与限制

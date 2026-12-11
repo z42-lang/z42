@@ -64,6 +64,16 @@ string _sdkBin(string name) {
     return p;
 }
 
+string _hostRid() {
+    string os = Platform.OS();
+    string arch = Platform.Arch();
+    if (arch == "aarch64") { arch = "arm64"; }
+    else if (arch == "x86_64") { arch = "x64"; }
+    else { return ""; }
+    if (os == "macos" || os == "linux" || os == "windows") { return os + "-" + arch; }
+    return "";
+}
+
 string _runtimesDir() { return Path.Join(_home(), "runtimes"); }
 
 // runtimes/ 下的版本目录名（workload 按版本安装在 runtimes/<ver>/workloads/）。
