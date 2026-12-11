@@ -117,8 +117,8 @@ internal static class PackedUnion {
     }
 
     private static string _packageError(SymbolTable symbols) {
-        if (PackedUnion._exportsTaggedLayout(symbols)) {
-            return "exported structs with reference-bearing union fields require cross-package layout support";
+        if (PackedUnion._exportsUnsupportedLayout(symbols)) {
+            return "exported structs with embedded union fields require cross-package layout support";
         }
         foreach (var owner in symbols.SortedClasses()) {
             if (owner.IsImported) { continue; }
@@ -153,65 +153,90 @@ internal static class PackedUnion {
         return "";
     }
 
-    private static bool _exportsTaggedLayout(SymbolTable symbols) {
+    private static bool _exportsUnsupportedLayout(SymbolTable symbols) {
         StructLayout layouts = StructLayout.BuildFromSymbols(symbols);
+        var checked = new StrMap();
         foreach (var owner in symbols.SortedClasses()) {
             if (owner.IsImported) { continue; }
             if (owner.IsStruct && owner.UnionCases == null && owner.Visibility == "public"
-                && PackedUnion._hasTaggedLayout(owner, layouts)) { return true; }
+                && PackedUnion._hasUnsupportedLayout(owner, layouts, checked)) { return true; }
+            if (owner.UnionCases != null && owner.Visibility == "public") {
+                foreach (var branch in owner.UnionCases) {
+                    if (PackedUnion._hasUnsupportedLayout(branch.Signature, layouts, checked)) { return true; }
+                }
+            }
             foreach (var name in owner.Fields.Keys()) {
                 var field = owner.Fields.Get(name) as FieldSymbol;
                 if (field != null && PackedUnion._exported(field.Visibility)
-                    && PackedUnion._hasTaggedLayout(field.FieldType, layouts)) { return true; }
+                    && PackedUnion._hasUnsupportedLayout(field.FieldType, layouts, checked)) { return true; }
             }
-            if (PackedUnion._exposesTaggedSignature(owner.Methods, layouts)) { return true; }
+            if (PackedUnion._exposesUnsupportedSignature(owner.Methods, layouts, checked)) { return true; }
         }
         foreach (var name in symbols.InterfacesByFqn.Keys()) {
             var owner = symbols.InterfacesByFqn.Get(name) as Z42InterfaceType;
-            if (owner != null && !owner.IsImported && PackedUnion._exposesTaggedSignature(owner.Methods, layouts)) {
+            if (owner != null && !owner.IsImported
+                && PackedUnion._exposesUnsupportedSignature(owner.Methods, layouts, checked)) {
                 return true;
             }
         }
-        return PackedUnion._exposesTaggedSignature(symbols.FunctionsByFqn, layouts);
+        return PackedUnion._exposesUnsupportedSignature(symbols.FunctionsByFqn, layouts, checked);
     }
 
     private static bool _exported(string visibility) {
         return visibility == "public" || visibility == "protected";
     }
 
-    private static bool _exposesTaggedSignature(StrMap methods, StructLayout layouts) {
+    private static bool _exposesUnsupportedSignature(StrMap methods, StructLayout layouts, StrMap checked) {
         foreach (var name in methods.Keys()) {
             var method = methods.Get(name) as MethodSymbol;
             if (method != null && PackedUnion._exported(method.Visibility)
-                && PackedUnion._hasTaggedLayout(method.Signature, layouts)) { return true; }
+                && PackedUnion._hasUnsupportedLayout(method.Signature, layouts, checked)) { return true; }
         }
         return false;
     }
 
-    private static bool _hasTaggedLayout(Z42Type type, StructLayout layouts) {
-        if (type is Z42ArrayType) { return PackedUnion._hasTaggedLayout((type as Z42ArrayType).Elem, layouts); }
+    private static bool _hasUnsupportedLayout(Z42Type type, StructLayout layouts, StrMap checked) {
+        if (type is Z42ArrayType) {
+            return PackedUnion._hasUnsupportedLayout((type as Z42ArrayType).Elem, layouts, checked);
+        }
         if (type is Z42FuncType) {
             var signature = type as Z42FuncType;
-            return PackedUnion._hasTaggedLayout(signature.Ret, layouts)
-                || PackedUnion._anyTagged(signature.ParamTypes, signature.ParamCount, layouts);
+            return PackedUnion._hasUnsupportedLayout(signature.Ret, layouts, checked)
+                || PackedUnion._anyUnsupportedLayout(signature.ParamTypes, signature.ParamCount, layouts, checked);
         }
         if (type is Z42InstantiatedInterfaceType) {
             var instance = type as Z42InstantiatedInterfaceType;
-            return PackedUnion._anyTagged(instance.TypeArgs, instance.ArgCount, layouts);
+            return PackedUnion._anyUnsupportedLayout(instance.TypeArgs, instance.ArgCount, layouts, checked);
         }
         if (type is Z42InstantiatedType) {
             var instance = type as Z42InstantiatedType;
-            if (PackedUnion._anyTagged(instance.TypeArgs, instance.ArgCount, layouts)) { return true; }
+            if (PackedUnion._anyUnsupportedLayout(instance.TypeArgs, instance.ArgCount, layouts, checked)) { return true; }
             if (!instance.Def.IsStruct) { return false; }
         } else if (!(type is Z42ClassType) || !(type as Z42ClassType).IsStruct
             || UnionCaseSymbol.UnionOf(type) != null) { return false; }
         string key = LayoutKey.Of(type);
-        return layouts.IsStructType(key) && layouts.LayoutOf(key).HasTaggedReferences;
+        return layouts.IsStructType(key) && PackedUnion._unsupportedStructLayout(key, layouts, checked);
     }
 
-    private static bool _anyTagged(Z42Type[] types, int count, StructLayout layouts) {
+    private static bool _unsupportedStructLayout(string key, StructLayout layouts, StrMap checked) {
+        object prior = checked.Get(key);
+        if (prior != null) { return (prior as string) == "1"; }
+        checked.Put(key, "0");
+        StructLayoutInfo layout = layouts.LayoutOf(key);
+        bool unsupported = layout.HasTaggedReferences;
+        for (int i = 0; !unsupported && i < layout.FieldCount; i = i + 1) {
+            if (layout.FieldKinds[i] != StructLeafKind.Struct) { continue; }
+            string field = layout.FieldTypeNames[i];
+            var union = UnionCaseSymbol.UnionOf(layouts.UnionTypeOf(field));
+            unsupported = union != null ? union.IsImported : PackedUnion._unsupportedStructLayout(field, layouts, checked);
+        }
+        if (unsupported) { checked.Put(key, "1"); }
+        return unsupported;
+    }
+
+    private static bool _anyUnsupportedLayout(Z42Type[] types, int count, StructLayout layouts, StrMap checked) {
         for (int i = 0; i < count; i = i + 1) {
-            if (PackedUnion._hasTaggedLayout(types[i], layouts)) { return true; }
+            if (PackedUnion._hasUnsupportedLayout(types[i], layouts, checked)) { return true; }
         }
         return false;
     }

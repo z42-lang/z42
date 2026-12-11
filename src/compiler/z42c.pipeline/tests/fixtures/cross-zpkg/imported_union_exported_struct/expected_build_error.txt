@@ -1,0 +1,1 @@
+E0501: exported structs with embedded union fields require cross-package layout support
