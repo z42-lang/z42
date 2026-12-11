@@ -186,23 +186,30 @@ impl TaskRuntime {
             return StepInput::Value(Value::Null);
         };
         let (winner, hint) = slot.outcome();
-        match slot.kind {
+        let input = match slot.kind {
             WaitKind::SingleTask {
                 target_task_id,
                 rethrow,
             } => {
-                if !rethrow {
-                    return StepInput::Value(Value::I64(winner as i64));
-                }
-                match winner {
-                    WAIT_CANCELED => StepInput::Thrown(make_canceled_exception(ctx, module)),
-                    WAIT_TIMEOUT => StepInput::Thrown(make_timeout_exception(ctx, module)),
-                    _ => self.deliver_awaited_task_value(ctx, module, target_task_id),
+                if rethrow {
+                    match winner {
+                        WAIT_CANCELED => StepInput::Thrown(make_canceled_exception(ctx, module)),
+                        WAIT_TIMEOUT => StepInput::Thrown(make_timeout_exception(ctx, module)),
+                        _ => match slot.target_root.and_then(|root| ctx.heap().read_root(root)) {
+                            Some(Value::Object(target)) => {
+                                self.deliver_awaited_task_value(ctx, module, target_task_id, &target)
+                            }
+                            _ => StepInput::Value(Value::Null),
+                        },
+                    }
+                } else {
+                    StepInput::Value(Value::I64(winner as i64))
                 }
             }
-            WaitKind::AnyTask => {
+            WaitKind::AnyTask(targets) => {
                 let code = match winner {
-                    WAIT_READY => hint as i64,
+                    // Notification order can differ from publication order across producers.
+                    WAIT_READY => self.first_settled(&targets).map_or(hint as i64, |idx| idx as i64),
                     WAIT_CANCELED => -2,
                     WAIT_TIMEOUT => -3,
                     _ => -1,
@@ -224,7 +231,11 @@ impl TaskRuntime {
                 WAIT_TIMEOUT => StepInput::Thrown(make_timeout_exception(ctx, module)),
                 _ => StepInput::Value(Value::I64(1)),
             },
+        };
+        if let Some(root) = slot.target_root {
+            ctx.heap().unpin_root(root);
         }
+        input
     }
 
     pub(crate) fn deliver_awaited_task_value(
@@ -232,32 +243,24 @@ impl TaskRuntime {
         ctx: &VmContext,
         module: &Module,
         target_task_id: u64,
+        target: &ObjRef,
     ) -> StepInput {
-        let info = self.tasks.with_mut(target_task_id, |rec| {
+        let status = self.tasks.with_mut(target_task_id, |rec| {
             rec.exception_observed = true;
-            (rec.status, rec.task_obj_root)
+            rec.status
         });
-        let Some((status, root_opt)) = info else {
+        let Some(status) = status else {
             return StepInput::Value(Value::Null);
         };
-        let obj_opt = root_opt
-            .and_then(|h| ctx.heap().read_root(h))
-            .and_then(|v| match v {
-                Value::Object(o) => Some(o),
-                _ => None,
-            });
         match status {
-            TASK_COMPLETED => {
-                let res = obj_opt
-                    .map(|o| read_task_field(&o, "_result"))
-                    .unwrap_or(Value::Null);
-                StepInput::Value(res)
-            }
+            TASK_COMPLETED => StepInput::Value(read_task_field(target, "_result")),
             TASK_FAULTED | TASK_CANCELED => {
-                let exc = obj_opt
-                    .map(|o| read_task_field(&o, "_exception"))
-                    .filter(|v| !matches!(v, Value::Null))
-                    .unwrap_or_else(|| make_canceled_exception(ctx, module));
+                let exception = read_task_field(target, "_exception");
+                let exc = if matches!(exception, Value::Null) {
+                    make_canceled_exception(ctx, module)
+                } else {
+                    exception
+                };
                 stitch_awaiter_stack_trace(&exc, ctx, module);
                 StepInput::Thrown(exc)
             }
@@ -338,11 +341,12 @@ impl TaskRuntime {
                 wait_slot_id,
             } => {
                 let cont_val = ctx.heap().read_root(cont_root);
-                ctx.heap().unpin_root(cont_root);
                 let Some(Value::Object(head)) = cont_val else {
+                    ctx.heap().unpin_root(cont_root);
                     bail!("TaskRuntime: corrupt continuation root for task {task_id}");
                 };
                 let input = self.resolve_wait_slot_input(ctx, module, wait_slot_id);
+                ctx.heap().unpin_root(cont_root);
                 resume_continuation_with_input(ctx, module, head, input)?
             }
         };
@@ -443,30 +447,14 @@ impl TaskRuntime {
             }
         }
         let settled = self.tasks.with_mut(task_id, |rec| {
+            rec.completion_order = self.next_completion.fetch_add(1, Ordering::Relaxed);
             rec.status = final_status;
-            let waiters: Vec<(u64, u32)> = rec.waiters.drain(..).collect();
-            (rec.scope_id, waiters, rec.detached)
+            let waiters = std::mem::take(&mut rec.waiters);
+            (rec.scope_id, waiters, rec.detached, rec.task_obj_root.take())
         });
-        let Some((scope_id, waiters, detached)) = settled else {
+        let Some((scope_id, waiters, detached, root)) = settled else {
             return;
         };
-
-        if task_root_opt.is_some() {
-            // Note: Keep `task_obj_root` pinned until callers / scopes finish reading `_result` or
-            // `_exception`? Even better: managed `Task` references held by callers keep `task_obj`
-            // alive naturally through GC, and for `deliver_awaited_task_value(target_task_id)` by ID,
-            // keeping `task_obj_root` pinned while `scope_id != 0` (unpinned on scope dispose) OR
-            // when `!waiters.is_empty()` ensures ID-based lookup succeeds! To avoid leaks on detached
-            // fire-and-forget tasks with zero waiters, unpin immediately if `detached && waiters.is_empty()`.
-            if detached && waiters.is_empty() {
-                if let Some(r) = self.tasks.with_mut(task_id, |rec| rec.task_obj_root.take()) {
-                    if let Some(h) = r {
-                        ctx.heap().unpin_root(h);
-                    }
-                }
-                self.tasks.remove(task_id);
-            }
-        }
 
         if detached {
             self.active_detached.fetch_sub(1, Ordering::AcqRel);
@@ -478,6 +466,9 @@ impl TaskRuntime {
 
         if scope_id != 0 {
             self.on_scope_child_settled(ctx, scope_id, task_id, final_status, exc_val);
+        }
+        if let Some(root) = root {
+            ctx.heap().unpin_root(root);
         }
         self.driver_cv.notify_all();
     }
@@ -554,11 +545,23 @@ impl TaskRuntime {
         module: &Module,
         initial_head: ObjRef,
     ) -> Result<ExecOutcome> {
-        let (mut root_slot_id, next_opt) = peel_park_sentinel(initial_head)?;
+        let (root_slot_id, next_opt) = peel_park_sentinel(initial_head)?;
         let Some(first_head) = next_opt else {
             return Ok(ExecOutcome::Returned(None));
         };
         let root_cont_pin = ctx.heap().pin_persistent_root(Value::Object(first_head));
+        let result = self.resume_root_loop(ctx, module, root_cont_pin, root_slot_id);
+        ctx.heap().unpin_root(root_cont_pin);
+        result
+    }
+
+    fn resume_root_loop(
+        &self,
+        ctx: &VmContext,
+        module: &Module,
+        root_cont_pin: crate::gc::RootHandle,
+        mut root_slot_id: u64,
+    ) -> Result<ExecOutcome> {
         let mut root_sync_waiter: Option<std::sync::Arc<SyncWaiter>> = None;
         if root_slot_id != 0 {
             let sw = std::sync::Arc::new(SyncWaiter::default());
@@ -576,22 +579,25 @@ impl TaskRuntime {
                     .unwrap_or(true);
 
             if root_ready {
+                // A root yield gives a ready task a quantum, including the initial yield.
+                if root_slot_id == 0 {
+                    if let Some(tid) = self.pop_next_ready(ctx) {
+                        self.run_task_quantum(ctx, module, tid)?;
+                    }
+                }
                 let head_val = ctx.heap().read_root(root_cont_pin);
                 let Some(Value::Object(head_obj)) = head_val else {
-                    ctx.heap().unpin_root(root_cont_pin);
                     bail!("drive_root_loop: lost root continuation");
                 };
                 let input = self.resolve_wait_slot_input(ctx, module, root_slot_id);
                 root_sync_waiter = None;
+                // ActiveAsyncParentGuard takes over tracing the resumed chain.
+                ctx.heap().replace_root(root_cont_pin, Value::Null);
                 match resume_continuation_with_input(ctx, module, head_obj, input)? {
-                    ContinuationStep::Completed(outcome) => {
-                        ctx.heap().unpin_root(root_cont_pin);
-                        return Ok(outcome);
-                    }
+                    ContinuationStep::Completed(outcome) => return Ok(outcome),
                     ContinuationStep::Yielded { head } => {
                         let (next_slot, next_head_opt) = peel_park_sentinel(head)?;
                         let Some(nh) = next_head_opt else {
-                            ctx.heap().unpin_root(root_cont_pin);
                             return Ok(ExecOutcome::Returned(None));
                         };
                         ctx.heap().replace_root(root_cont_pin, Value::Object(nh));
@@ -600,9 +606,6 @@ impl TaskRuntime {
                             let sw = std::sync::Arc::new(SyncWaiter::default());
                             self.attach_sync_waiter_to_slot(root_slot_id, std::sync::Arc::clone(&sw));
                             root_sync_waiter = Some(sw);
-                        } else if let Some(tid) = self.pop_next_ready(ctx) {
-                            // Fair cooperative yield: let one queued task run before re-entering root.
-                            self.run_task_quantum(ctx, module, tid)?;
                         }
                         continue;
                     }
@@ -626,6 +629,7 @@ impl TaskRuntime {
         ctx: &VmContext,
         module: &Module,
         target_task_id: u64,
+        target: &ObjRef,
     ) -> Result<StepInput> {
         let saved_task = ctx.exec().set_current_task_id(0);
         let res = (|| -> Result<StepInput> {
@@ -636,7 +640,7 @@ impl TaskRuntime {
                     .with(target_task_id, |r| is_terminal_status(r.status))
                     .unwrap_or(true);
                 if done {
-                    return Ok(self.deliver_awaited_task_value(ctx, module, target_task_id));
+                    return Ok(self.deliver_awaited_task_value(ctx, module, target_task_id, target));
                 }
                 if let Some(tid) = self.pop_next_ready(ctx) {
                     self.run_task_quantum(ctx, module, tid)?;

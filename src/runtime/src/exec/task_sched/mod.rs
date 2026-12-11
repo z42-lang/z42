@@ -49,6 +49,7 @@ impl MonitorWaker for SlotMonitorWaker {
 
 pub(crate) struct TaskRuntime {
     next_id: AtomicU64,
+    next_completion: AtomicU64,
     next_local_key: AtomicI64,
     pub(crate) tasks: ShardedTable<TaskRecord>,
     pub(crate) scopes: ShardedTable<ScopeRecord>,
@@ -88,6 +89,7 @@ impl TaskRuntime {
     pub(crate) fn new() -> Self {
         Self {
             next_id: AtomicU64::new(1),
+            next_completion: AtomicU64::new(1),
             next_local_key: AtomicI64::new(1),
             tasks: ShardedTable::new(),
             scopes: ShardedTable::new(),
@@ -161,7 +163,30 @@ impl TaskRuntime {
         if slot.cancel_node_id != 0 {
             self.unbind_wait_slot_from_cancel(slot.cancel_node_id, slot_id);
         }
+        let targets: &[u64] = match &slot.kind {
+            WaitKind::SingleTask { target_task_id, .. } => std::slice::from_ref(target_task_id),
+            WaitKind::AnyTask(targets) => targets,
+            _ => &[],
+        };
+        for &target in targets {
+            self.tasks.with_mut(target, |task| {
+                task.waiters.retain(|entry| entry.0 != slot_id);
+            });
+        }
         Some(slot)
+    }
+
+    fn park_task_wait(&self, ctx: &VmContext, slot_id: u64) -> Result<(), BuiltinError> {
+        if let Err(err) = push_park_sentinel(ctx, slot_id) {
+            if let Some(root) = self
+                .take_and_cleanup_wait_slot(slot_id)
+                .and_then(|slot| slot.target_root)
+            {
+                ctx.heap().unpin_root(root);
+            }
+            return Err(BuiltinError::Internal(err.to_string()));
+        }
+        Ok(())
     }
 
     // ── Ambient / Current Task Context ───────────────────────────────────────
@@ -405,6 +430,12 @@ impl TaskRuntime {
             }
             ctx.heap().unpin_root(eroot);
         }
+        for child_id in scope.children {
+            self.tasks.remove_if(child_id, |task| {
+                task.scope_id = 0;
+                task.handle_collected
+            });
+        }
 
         if unobserved.is_empty() {
             return Value::Null;
@@ -446,7 +477,7 @@ impl TaskRuntime {
     }
 
     pub(crate) fn spawn_task(
-        &self,
+        self: &Arc<Self>,
         ctx: &VmContext,
         task_val: &Value,
         scope_id: u64,
@@ -526,8 +557,10 @@ impl TaskRuntime {
                 cancel_node_id,
                 deadline_ns,
                 status: TASK_RUNNING,
+                completion_order: 0,
                 detached,
                 exception_observed: false,
+                handle_collected: false,
                 cancel_requested,
                 completing: false,
                 task_obj_root,
@@ -535,13 +568,19 @@ impl TaskRuntime {
                 waiters: SmallVec::new(),
             },
         );
+        self.track_task_handle(ctx, task_val, task_id);
 
         // Queued Start: push onto worker-local ready queue without preempting caller!
         ctx.exec().push_local_ready(task_id);
         Ok(task_id as i64)
     }
 
-    pub(crate) fn promise_new(&self, ctx: &VmContext, task_val: &Value) -> Result<i64, BuiltinError> {
+    pub(crate) fn promise_new(
+        self: &Arc<Self>,
+        ctx: &VmContext,
+        task_val: &Value,
+        worker_owned: bool,
+    ) -> Result<i64, BuiltinError> {
         let Value::Object(task_obj) = task_val else {
             return Err(BuiltinError::Argument(
                 "__task_promise_new: expected Task object".to_string(),
@@ -549,17 +588,18 @@ impl TaskRuntime {
         };
         let task_id = self.alloc_id();
         write_task_field(ctx, task_obj, "_id", &Value::I64(task_id as i64));
-        let cancel_node_id = self.new_cancel_node(0);
-        let task_obj_root = Some(ctx.heap().pin_persistent_root(Value::Object(ObjRef::clone(task_obj))));
+        let task_obj_root = worker_owned.then(|| ctx.heap().pin_persistent_root(*task_val));
         self.tasks.insert(
             task_id,
             TaskRecord {
                 scope_id: 0,
-                cancel_node_id,
+                cancel_node_id: 0,
                 deadline_ns: 0,
                 status: TASK_RUNNING,
+                completion_order: 0,
                 detached: false,
                 exception_observed: false,
+                handle_collected: false,
                 cancel_requested: false,
                 completing: false,
                 task_obj_root,
@@ -567,7 +607,27 @@ impl TaskRuntime {
                 waiters: SmallVec::new(),
             },
         );
+        self.track_task_handle(ctx, task_val, task_id);
         Ok(task_id as i64)
+    }
+
+    pub(crate) fn abandon_worker_promise(&self, ctx: &VmContext, task_id: u64) {
+        if let Some(root) = self.tasks.remove(task_id).and_then(|task| task.task_obj_root) {
+            ctx.heap().unpin_root(root);
+        }
+    }
+
+    fn track_task_handle(self: &Arc<Self>, ctx: &VmContext, task: &Value, id: u64) {
+        let runtime = Arc::downgrade(self);
+        ctx.heap().register_finalizer(task, Arc::new(move || {
+            if let Some(runtime) = runtime.upgrade() {
+                runtime.tasks.remove_if(id, |task| {
+                    task.handle_collected = true;
+                    // A scope can still need the observation flag for a collected faulted task.
+                    task.scope_id == 0
+                });
+            }
+        }));
     }
 
     pub(crate) fn promise_complete(
@@ -575,6 +635,7 @@ impl TaskRuntime {
         ctx: &VmContext,
         module: &Module,
         task_id: u64,
+        managed_target: Option<&ObjRef>,
         mode: i32,
         payload: &Value,
     ) -> Result<bool, BuiltinError> {
@@ -600,7 +661,7 @@ impl TaskRuntime {
         // observe `Succeeded` while `_result` was still unwritten (`RunBlocking` completes from
         // a worker thread and lost its value this way).
         let claimed = self.tasks.with_mut(task_id, |rec| {
-            if is_terminal_status(rec.status) || rec.completing {
+            if !matches!(rec.entry, TaskEntry::Promise) || is_terminal_status(rec.status) || rec.completing {
                 return None;
             }
             rec.completing = true;
@@ -609,28 +670,33 @@ impl TaskRuntime {
         let Some(Some(root_opt)) = claimed else {
             return Ok(false);
         };
-        if let Some(root) = root_opt {
-            if let Some(Value::Object(task_obj)) = ctx.heap().read_root(root) {
-                let field = if target_status == TASK_COMPLETED {
-                    "_result"
-                } else {
-                    "_exception"
-                };
-                write_task_field(ctx, &task_obj, field, &val_to_write);
+        let target = managed_target.copied().or_else(|| {
+            match root_opt.and_then(|root| ctx.heap().read_root(root)) {
+                Some(Value::Object(task)) => Some(task),
+                _ => None,
             }
-        }
-        let waiters = self
-            .tasks
-            .with_mut(task_id, |rec| {
-                rec.status = target_status;
-                if target_status == TASK_CANCELED {
-                    rec.cancel_requested = true;
-                }
-                rec.waiters.drain(..).collect::<Vec<(u64, u32)>>()
-            })
-            .unwrap_or_default();
+        });
+        let Some(target) = target else {
+            self.tasks.with_mut(task_id, |task| task.completing = false);
+            return Err(BuiltinError::Internal("promise completion has no live task handle".into()));
+        };
+        let field = if target_status == TASK_COMPLETED { "_result" } else { "_exception" };
+        write_task_field(ctx, &target, field, &val_to_write);
+        let Some((root, waiters)) = self.tasks.with_mut(task_id, |rec| {
+            rec.completion_order = self.next_completion.fetch_add(1, Ordering::Relaxed);
+            rec.status = target_status;
+            if target_status == TASK_CANCELED {
+                rec.cancel_requested = true;
+            }
+            (rec.task_obj_root.take(), std::mem::take(&mut rec.waiters))
+        }) else {
+            return Ok(false);
+        };
         for (slot_id, hint) in waiters {
             self.win_wait_slot(slot_id, WAIT_READY, hint);
+        }
+        if let Some(root) = root {
+            ctx.heap().unpin_root(root);
         }
         self.driver_cv.notify_all();
         Ok(true)
@@ -756,18 +822,17 @@ impl TaskRuntime {
         let cancel_nid = if shielded { 0 } else { self.current_cancel_node(ctx) };
         let deadline_ns = if shielded { 0 } else { self.current_deadline_ns(ctx) };
 
-        self.wait_slots.insert(
-            slot_id,
-            WaitSlot::new(
-                waiter_tid,
-                WaitKind::SingleTask {
-                    target_task_id: target_id,
-                    rethrow: true,
-                },
-                cancel_nid,
-                None,
-            ),
+        let mut slot = WaitSlot::new(
+            waiter_tid,
+            WaitKind::SingleTask {
+                target_task_id: target_id,
+                rethrow: true,
+            },
+            cancel_nid,
+            None,
         );
+        slot.target_root = Some(ctx.heap().pin_persistent_root(*task_val));
+        self.wait_slots.insert(slot_id, slot);
 
         let already_done = self
             .tasks
@@ -787,7 +852,7 @@ impl TaskRuntime {
             self.arm_slot_cancel_and_deadline(rt_arc, ctx, slot_id, cancel_nid, deadline_ns);
         }
 
-        push_park_sentinel(ctx, slot_id).map_err(|e| BuiltinError::Internal(e.to_string()))?;
+        self.park_task_wait(ctx, slot_id)?;
         Ok(Value::Null)
     }
 
@@ -798,9 +863,10 @@ impl TaskRuntime {
         module: &Module,
         task_val: &Value,
     ) -> Result<Value, BuiltinError> {
-        let (_task_obj, target_id) = Self::extract_task(task_val)?;
+        let (task_obj, target_id) = Self::extract_task(task_val)?;
+        let _target = ctx.heap().pin_all([*task_val]);
         let step = self
-            .drive_until_task_done(ctx, module, target_id)
+            .drive_until_task_done(ctx, module, target_id, &task_obj)
             .map_err(|e| BuiltinError::Internal(e.to_string()))?;
         match step {
             StepInput::Value(v) => Ok(v),
@@ -837,18 +903,17 @@ impl TaskRuntime {
         let cancel_nid = if shielded { 0 } else { self.current_cancel_node(ctx) };
         let deadline_ns = if shielded { 0 } else { self.current_deadline_ns(ctx) };
 
-        self.wait_slots.insert(
-            slot_id,
-            WaitSlot::new(
-                waiter_tid,
-                WaitKind::SingleTask {
-                    target_task_id: target_id,
-                    rethrow: false,
-                },
-                cancel_nid,
-                None,
-            ),
+        let mut slot = WaitSlot::new(
+            waiter_tid,
+            WaitKind::SingleTask {
+                target_task_id: target_id,
+                rethrow: false,
+            },
+            cancel_nid,
+            None,
         );
+        slot.target_root = Some(ctx.heap().pin_persistent_root(*task_val));
+        self.wait_slots.insert(slot_id, slot);
         let settled_now = self
             .tasks
             .with_mut(target_id, |rec| {
@@ -865,7 +930,7 @@ impl TaskRuntime {
         } else {
             self.arm_slot_cancel_and_deadline(rt_arc, ctx, slot_id, cancel_nid, deadline_ns);
         }
-        push_park_sentinel(ctx, slot_id).map_err(|e| BuiltinError::Internal(e.to_string()))?;
+        self.park_task_wait(ctx, slot_id)?;
         Ok(0)
     }
 
@@ -890,17 +955,14 @@ impl TaskRuntime {
         };
         let elems = arr.borrow().to_boxed_vec();
         let mut ids = Vec::with_capacity(elems.len());
-        for (idx, tv) in elems.iter().enumerate() {
+        for tv in &elems {
             let (_obj, tid) = Self::extract_task(tv)?;
-            let done = self
-                .tasks
-                .with(tid, |r| is_terminal_status(r.status))
-                .unwrap_or(true);
-            if done {
-                return Ok(idx as i64);
-            }
-            ids.push((idx as u32, tid));
+            ids.push(tid);
         }
+        if let Some(first) = self.first_settled(&ids) {
+            return Ok(first as i64);
+        }
+        let ids: Arc<[u64]> = ids.into();
 
         let slot_id = self.alloc_id();
         let waiter_tid = ctx.exec().current_task_id();
@@ -908,13 +970,18 @@ impl TaskRuntime {
         let cancel_nid = if shielded { 0 } else { self.current_cancel_node(ctx) };
         let deadline_ns = if shielded { 0 } else { self.current_deadline_ns(ctx) };
 
-        self.wait_slots.insert(
-            slot_id,
-            WaitSlot::new(waiter_tid, WaitKind::AnyTask, cancel_nid, None),
+        let mut slot = WaitSlot::new(
+            waiter_tid,
+            WaitKind::AnyTask(Arc::clone(&ids)),
+            cancel_nid,
+            None,
         );
+        slot.target_root = Some(ctx.heap().pin_persistent_root(*tasks_arr));
+        self.wait_slots.insert(slot_id, slot);
 
         let mut already_won = false;
-        for (idx, tid) in ids {
+        for (idx, &tid) in ids.iter().enumerate() {
+            let idx = idx as u32;
             let done_now = self
                 .tasks
                 .with_mut(tid, |rec| {
@@ -935,8 +1002,22 @@ impl TaskRuntime {
         if !already_won {
             self.arm_slot_cancel_and_deadline(rt_arc, ctx, slot_id, cancel_nid, deadline_ns);
         }
-        push_park_sentinel(ctx, slot_id).map_err(|e| BuiltinError::Internal(e.to_string()))?;
+        self.park_task_wait(ctx, slot_id)?;
         Ok(-1)
+    }
+
+    fn first_settled(&self, targets: &[u64]) -> Option<usize> {
+        // Take a snapshot before scanning so a newly settled task cannot overtake one we already visited.
+        let next = self.next_completion.load(Ordering::Relaxed);
+        targets
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &id)| {
+                let order = self.tasks.with(id, |task| task.completion_order)?;
+                (order != 0 && order < next).then_some((index, order))
+            })
+            .min_by_key(|&(_, order)| order)
+            .map(|(index, _)| index)
     }
 
     /// `__task_delay(millis)`: suspends for `millis` ms (or returns immediately for `<= 0`

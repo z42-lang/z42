@@ -168,3 +168,69 @@ async void test_run_blocking_offloads_sync_work() {
     int v = await Task.RunBlocking(() => { return 40 + 2; });
     Assert.Equal(42, v);
 }
+
+WeakHandle AbandonCompletedPromise() {
+    var promise = new TaskPromise<object>();
+    Assert.True(promise.TrySetResult(new object()));
+    return WeakHandle.MakeWeak(promise.Task);
+}
+
+[Test]
+void test_completed_promise_handle_can_be_collected() {
+    WeakHandle handle = AbandonCompletedPromise();
+    GC.ForceCollect();
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(handle) == null);
+}
+
+WeakHandle AbandonPendingPromise() {
+    var promise = new TaskPromise<int>();
+    return WeakHandle.MakeWeak(promise.Task);
+}
+
+[Test]
+void test_abandoned_pending_promise_handle_can_be_collected() {
+    WeakHandle handle = AbandonPendingPromise();
+    GC.ForceCollect();
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(handle) == null);
+}
+
+async WeakHandle AbandonCompletedChild() {
+    using var scope = Task.Scope();
+    Task<int> child = scope.Spawn(Sleepy(0));
+    Assert.Equal(1, await child);
+    return WeakHandle.MakeWeak(child);
+}
+
+[Test]
+async void test_completed_scoped_handle_can_be_collected() {
+    WeakHandle handle = await AbandonCompletedChild();
+    GC.ForceCollect();
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(handle) == null);
+}
+
+[Test]
+void test_live_handle_keeps_result_after_scope_disposal_and_collection() {
+    Task<int> child = Task.BlockOn(async () => {
+        using var scope = Task.Scope();
+        return scope.Spawn(Sleepy(0));
+    });
+    GC.ForceCollect();
+    Assert.True(child.IsCompletedSuccessfully);
+    Assert.Equal(1, Task.BlockOn(child));
+}
+
+[Test]
+async void test_completed_detached_handle_keeps_its_failure() {
+    Task task = Task.Detach(async () => {
+        throw new InvalidOperationException("detached failure");
+    });
+    await Task.Yield();
+    GC.ForceCollect();
+    Assert.True(task.IsFaulted);
+    string message = "";
+    try { await task; } catch (InvalidOperationException err) { message = err.Message; }
+    Assert.Equal("detached failure", message);
+}

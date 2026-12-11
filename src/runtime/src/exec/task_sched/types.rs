@@ -85,6 +85,15 @@ impl<V> ShardedTable<V> {
         guard.get_mut(&id).map(f)
     }
 
+    pub(crate) fn remove_if(&self, id: u64, predicate: impl FnOnce(&mut V) -> bool) -> Option<V> {
+        let mut guard = self.shards[Self::shard_index(id)].lock();
+        if predicate(guard.get_mut(&id)?) {
+            guard.remove(&id)
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn collect_ids(&self, mut pred: impl FnMut(&V) -> bool) -> Vec<u64> {
         let mut out = Vec::new();
         for shard in self.shards.iter() {
@@ -125,8 +134,11 @@ pub(crate) struct TaskRecord {
     pub(crate) cancel_node_id: u64,
     pub(crate) deadline_ns: i64,
     pub(crate) status: u8,
+    /// Zero until terminal status is published.
+    pub(crate) completion_order: u64,
     pub(crate) detached: bool,
     pub(crate) exception_observed: bool,
+    pub(crate) handle_collected: bool,
     pub(crate) cancel_requested: bool,
     /// Set by the single completer that won the race to settle this task. The result /
     /// exception field is written *after* the claim and *before* `status` turns terminal,
@@ -171,7 +183,7 @@ pub(crate) enum WaitKind {
         rethrow: bool,
     },
     /// `__task_wait_any_settled(tasks)`: returns winning task index (`0..N`) or negative code.
-    AnyTask,
+    AnyTask(Arc<[u64]>),
     /// `Task.Delay(ms)` suspension: returns `Null` on `WAIT_READY`, throws on cancel/timeout.
     Delay,
     /// `TaskScope.Dispose()` join barrier: returns `Null` when `active_children == 0`.
@@ -208,6 +220,8 @@ pub(crate) struct WaitSlot {
     pub(crate) kind: WaitKind,
     pub(crate) cancel_node_id: u64,
     pub(crate) sync_waiter: Option<Arc<SyncWaiter>>,
+    /// Retains the task or task array consumed by this suspended wait.
+    pub(crate) target_root: Option<RootHandle>,
 }
 
 impl WaitSlot {
@@ -224,6 +238,7 @@ impl WaitSlot {
             kind,
             cancel_node_id,
             sync_waiter,
+            target_root: None,
         }
     }
 

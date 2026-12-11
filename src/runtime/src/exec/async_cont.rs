@@ -325,10 +325,7 @@ pub(crate) fn resume_continuation_with_input(
 
         let meta = continuation_meta(&cur)
             .ok_or_else(|| anyhow!("corrupt continuation object: missing ContinuationMeta"))?;
-        let mut lazy_holder: Option<Arc<Function>> = None;
-        let func = resolve_continuation_fn(ctx, module, &meta, &mut lazy_holder)?;
-
-        let outcome = run_single_resumed_frame(ctx, module, func, &cur, &meta, incoming)?;
+        let outcome = run_single_resumed_frame(ctx, module, &cur, &meta, incoming)?;
         match outcome {
             ExecOutcome::Returned(ret_opt) => match parent_opt {
                 Some(parent) => {
@@ -388,7 +385,6 @@ fn resolve_continuation_fn<'a>(
 fn run_single_resumed_frame(
     ctx: &VmContext,
     module: &Module,
-    func: &Function,
     cur: &ObjRef,
     meta: &ContinuationMeta,
     incoming: StepInput,
@@ -398,6 +394,8 @@ fn run_single_resumed_frame(
     let (StepInput::Value(v) | StepInput::Thrown(v)) = incoming;
     pins.pin(v);
 
+    let mut lazy_holder = None;
+    let func = resolve_continuation_fn(ctx, module, meta, &mut lazy_holder)?;
     let mut frame = Frame::new(ctx, &[], func.max_reg);
     frame.method_type_args = &meta.method_type_args;
 

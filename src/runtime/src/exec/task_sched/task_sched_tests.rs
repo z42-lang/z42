@@ -19,7 +19,7 @@ fn wait_slot_single_winner_cas_race_allows_exactly_one_winner() {
     for round in 0..64u32 {
         let slot = Arc::new(WaitSlot::new(
             42,
-            WaitKind::AnyTask,
+            WaitKind::AnyTask(Arc::from([])),
             0,
             None,
         ));

@@ -89,6 +89,21 @@ async void test_supervise_observed_failure_is_not_aggregated() {
     Assert.Equal(-1, v);
 }
 
+async WeakHandle ObserveFailureAndKeepWeakHandle(Task<int> child) {
+    Assert.Equal(-1, await child.ResultOr(-1));
+    return WeakHandle.MakeWeak(child);
+}
+
+[Test]
+async void test_supervise_remembers_observation_after_handle_collection() {
+    using var scope = Task.Supervise();
+    var handle = await ObserveFailureAndKeepWeakHandle(scope.Spawn(Fail("observed")));
+    await Task.Yield();
+    GC.ForceCollect();
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(handle) == null);
+}
+
 [Test]
 void test_block_on_drives_async_entry_from_sync_code() {
     int v = Task.BlockOn(async () => { return await Add(20, 22); });
@@ -169,4 +184,20 @@ async void test_when_any_empty_throws_argument_exception() {
     bool thrown = false;
     try { await Task.WhenAny(new Task<int>[0]); } catch (ArgumentException e) { thrown = true; }
     Assert.True(thrown);
+}
+
+[Test]
+async void test_when_each_orders_tasks_that_completed_before_iteration() {
+    var first = new TaskPromise<int>();
+    var second = new TaskPromise<int>();
+    var third = new TaskPromise<int>();
+    Assert.True(second.TrySetResult(2));
+    Assert.True(third.TrySetResult(3));
+    Assert.True(first.TrySetResult(1));
+
+    int order = 0;
+    foreach (int result in Task.WhenEach(first.Task, second.Task, third.Task)) {
+        order = order * 10 + result;
+    }
+    Assert.Equal(231, order);
 }

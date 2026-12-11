@@ -102,7 +102,7 @@ public static class TaskNative {
 
     /// 尝试推进 `TaskPromise` 进入终态（`0` = 成功结果、`1` = 异常、`2` = 取消）；首次生效返回 true。
     [Native("__task_promise_complete")]
-    public static extern bool PromiseComplete(long taskId, int mode, object payload);
+    public static extern bool PromiseComplete(object task, int mode, object payload);
 
     /// 无副作用查询任务状态码（`0 = Running, 1 = Succeeded, 2 = Faulted, 3 = Canceled`）。
     [Native("__task_status")]

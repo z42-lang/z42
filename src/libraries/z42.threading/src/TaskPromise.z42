@@ -16,18 +16,18 @@ public sealed class TaskPromise<T> {
 
     /// 尝试将关联任务置为成功完成并写入返回值 `value`；首次进入终态返回 true，已完成则返回 false。
     public bool TrySetResult(T value) {
-        return TaskNative.PromiseComplete(this._task._id, 0, value);
+        return TaskNative.PromiseComplete(this._task, 0, value);
     }
 
     /// 尝试将关联任务置为失败态并写入异常 `error`；首次进入终态返回 true，已完成则返回 false。
     /// @throws ArgumentNullException `error` 为 null 时。
     public bool TrySetException(Exception error) {
         if (error == null) { throw new ArgumentNullException("error"); }
-        return TaskNative.PromiseComplete(this._task._id, 1, error);
+        return TaskNative.PromiseComplete(this._task, 1, error);
     }
 
     /// 尝试将关联任务置为协作式取消态（`Canceled`）；首次进入终态返回 true，已完成则返回 false。
     public bool TrySetCanceled() {
-        return TaskNative.PromiseComplete(this._task._id, 2, null);
+        return TaskNative.PromiseComplete(this._task, 2, null);
     }
 }

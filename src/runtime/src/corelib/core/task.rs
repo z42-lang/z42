@@ -44,7 +44,7 @@ pub(crate) fn spawn_run_blocking(
     }
 
     let rt = &ctx.core().exec().task_runtime;
-    let task_id = rt.promise_new(ctx, task_val)? as u64;
+    let task_id = rt.promise_new(ctx, task_val, true)? as u64;
 
     let env_root = env_vec.as_ref().map(|env| BlockingEnvRoot {
         core: Arc::clone(&ctx.core()),
@@ -96,7 +96,7 @@ pub(crate) fn spawn_run_blocking(
             match run_res {
                 Ok(Ok(ExecOutcome::Returned(val))) => {
                     let v = val.unwrap_or(Value::Null);
-                    let _ = rt.promise_complete(&worker_ctx, module, task_id, 0, &v);
+                    let _ = rt.promise_complete(&worker_ctx, module, task_id, None, 0, &v);
                 }
                 Ok(Ok(ExecOutcome::Thrown(exc))) => {
                     let is_canc = crate::exec::task_sched::is_operation_canceled_exception(
@@ -105,9 +105,9 @@ pub(crate) fn spawn_run_blocking(
                         module,
                     );
                     if is_canc {
-                        let _ = rt.promise_complete(&worker_ctx, module, task_id, 2, &exc);
+                        let _ = rt.promise_complete(&worker_ctx, module, task_id, None, 2, &exc);
                     } else {
-                        let _ = rt.promise_complete(&worker_ctx, module, task_id, 1, &exc);
+                        let _ = rt.promise_complete(&worker_ctx, module, task_id, None, 1, &exc);
                     }
                 }
                 Ok(Ok(ExecOutcome::Suspended)) => {
@@ -118,7 +118,7 @@ pub(crate) fn spawn_run_blocking(
                         "RunBlocking callback cannot suspend asynchronously.".into(),
                     )
                     .unwrap_or(Value::Null);
-                    let _ = rt.promise_complete(&worker_ctx, module, task_id, 1, &exc);
+                    let _ = rt.promise_complete(&worker_ctx, module, task_id, None, 1, &exc);
                 }
                 Ok(Err(err)) => {
                     let exc = crate::exec::exception::make_stdlib_exception(
@@ -128,7 +128,7 @@ pub(crate) fn spawn_run_blocking(
                         format!("RunBlocking failed: {err}"),
                     )
                     .unwrap_or(Value::Null);
-                    let _ = rt.promise_complete(&worker_ctx, module, task_id, 1, &exc);
+                    let _ = rt.promise_complete(&worker_ctx, module, task_id, None, 1, &exc);
                 }
                 Err(_) => {
                     let exc = crate::exec::exception::make_stdlib_exception(
@@ -138,13 +138,16 @@ pub(crate) fn spawn_run_blocking(
                         "RunBlocking worker panicked.".into(),
                     )
                     .unwrap_or(Value::Null);
-                    let _ = rt.promise_complete(&worker_ctx, module, task_id, 1, &exc);
+                    let _ = rt.promise_complete(&worker_ctx, module, task_id, None, 1, &exc);
                 }
             }
         })
-        .map_err(|e| BuiltinError::Exception {
-            class: "Std.Threading.ThreadException",
-            message: format!("__task_run_blocking: cannot create worker thread: {e}"),
+        .map_err(|e| {
+            rt.abandon_worker_promise(ctx, task_id);
+            BuiltinError::Exception {
+                class: "Std.Threading.ThreadException",
+                message: format!("__task_run_blocking: cannot create worker thread: {e}"),
+            }
         })?;
     Ok(())
 }
@@ -236,24 +239,23 @@ pub(crate) mod typed {
 
     #[builtin(name = "__task_promise_new")]
     pub(crate) fn task_promise_new(ctx: &VmContext, task: &Value) -> Result<i64, BuiltinError> {
-        ctx.core().exec().task_runtime.promise_new(ctx, task)
+        ctx.core().exec().task_runtime.promise_new(ctx, task, false)
     }
 
     #[builtin(name = "__task_promise_complete")]
     pub(crate) fn task_promise_complete(
         ctx: &VmContext,
-        task_id: i64,
+        task: &Value,
         mode: i64,
         payload: &Value,
     ) -> Result<bool, BuiltinError> {
-        if task_id <= 0 {
-            return Ok(false);
-        }
+        let _target_pin = ctx.heap().pin_all([*task]);
+        let (target, task_id) = crate::exec::task_sched::TaskRuntime::extract_task(task)?;
         let m = module_arc(ctx)?;
         ctx.core()
             .exec()
             .task_runtime
-            .promise_complete(ctx, m.as_ref(), task_id as u64, mode as i32, payload)
+            .promise_complete(ctx, m.as_ref(), task_id, Some(&target), mode as i32, payload)
     }
 
     #[builtin(name = "__task_status")]
