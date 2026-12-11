@@ -1,6 +1,10 @@
 namespace Demo.UnionDispatch;
 
-public union Value { Empty, Text(string, int) }
+public sealed class Payload {
+    public int Code;
+    public Payload(int code) { this.Code = code; }
+}
+public union Value { Empty, Data(Payload, int) }
 public union Mark { End, Count(int) }
 
 public interface IReader {

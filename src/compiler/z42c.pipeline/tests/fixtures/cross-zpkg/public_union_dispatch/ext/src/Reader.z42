@@ -11,7 +11,7 @@ public sealed class Counter : Reader, IHistoryReader {
         GC.ForceCollect();
         return saved switch {
             Value.Empty => value,
-            Value.Text(text, n) => Value.Text(text, n + 1),
+            Value.Data(payload, n) => Value.Data(payload, n + 1),
         };
     }
     public override Mark Advance(Mark mark) => mark switch {
