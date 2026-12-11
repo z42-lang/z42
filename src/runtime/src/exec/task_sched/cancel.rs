@@ -5,6 +5,16 @@ use smallvec::SmallVec;
 use super::types::{CancelNode, WAIT_CANCELED};
 use super::TaskRuntime;
 
+impl CancelNode {
+    fn reclaimable(&self) -> bool {
+        self.owner_released
+            && !self.token_exported
+            && self.children.is_empty()
+            && self.bound_wait_slots.is_empty()
+            && self.callback_ids.is_empty()
+    }
+}
+
 impl TaskRuntime {
     /// Allocate a new `CancelNode`, optionally linked under `parent_id` (`0` = root).
     /// If the parent is already canceled, the new node starts in the `canceled = true` state.
@@ -15,7 +25,9 @@ impl TaskRuntime {
             CancelNode {
                 parent_id,
                 canceled: false,
-                children: SmallVec::new(),
+                owner_released: false,
+                token_exported: false,
+                children: Default::default(),
                 bound_wait_slots: SmallVec::new(),
                 callback_ids: SmallVec::new(),
             },
@@ -23,6 +35,35 @@ impl TaskRuntime {
         // The parent can start a cascade as soon as it sees the edge.
         self.link_cancel_child(parent_id, id);
         id
+    }
+
+    /// A copied managed CancellationToken can observe this node after its owner exits.
+    pub(crate) fn export_cancel_token(&self, node_id: u64) {
+        if node_id != 0 {
+            self.cancel_nodes.with_mut(node_id, |node| node.token_exported = true);
+        }
+    }
+
+    pub(crate) fn release_cancel_owner(&self, node_id: u64) {
+        self.reclaim_cancel_nodes(node_id, true);
+    }
+
+    /// Drop retired leaves and follow their primary edges upwards. Bound nodes detach
+    /// their secondary edge before retirement. No two node shards are locked together.
+    fn reclaim_cancel_nodes(&self, mut node_id: u64, mut release_owner: bool) {
+        while node_id != 0 {
+            let Some(node) = self.cancel_nodes.remove_if(node_id, |node| {
+                node.owner_released |= release_owner;
+                node.reclaimable()
+            }) else {
+                return;
+            };
+            if !self.remove_cancel_child(node.parent_id, node_id) {
+                return;
+            }
+            node_id = node.parent_id;
+            release_owner = false;
+        }
     }
 
     /// Link `child_id` under `parent_id`. Callers add each edge once.
@@ -37,7 +78,7 @@ impl TaskRuntime {
                 if parent.canceled {
                     return true;
                 }
-                parent.children.push(child_id);
+                parent.children.insert(child_id);
                 false
             })
             .unwrap_or(false);
@@ -46,16 +87,29 @@ impl TaskRuntime {
         }
     }
 
-    /// Remove `child_id` from `parent_id`'s children list (`Cancellation.Bind` ScopeGuard disposal).
-    pub(crate) fn unlink_cancel_node(&self, parent_id: u64, child_id: u64) {
+    fn remove_cancel_child(&self, parent_id: u64, child_id: u64) -> bool {
         if parent_id == 0 || child_id == 0 {
-            return;
+            return false;
         }
-        self.cancel_nodes.with_mut(parent_id, |parent| {
-            if let Some(pos) = parent.children.iter().position(|&c| c == child_id) {
-                parent.children.swap_remove(pos);
-            }
-        });
+        self.cancel_nodes
+            .with_mut(parent_id, |parent| {
+                parent.children.swap_remove(&child_id) && parent.reclaimable()
+            })
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn unlink_cancel_node(&self, parent_id: u64, child_id: u64) {
+        if self.remove_cancel_child(parent_id, child_id) {
+            self.reclaim_cancel_nodes(parent_id, false);
+        }
+    }
+
+    pub(crate) fn detach_cancel_parent(&self, child_id: u64) {
+        let parent_id = self
+            .cancel_nodes
+            .with_mut(child_id, |child| std::mem::take(&mut child.parent_id))
+            .unwrap_or(0);
+        self.unlink_cancel_node(parent_id, child_id);
     }
 
     #[inline]
@@ -89,11 +143,15 @@ impl TaskRuntime {
         if node_id == 0 || slot_id == 0 {
             return;
         }
-        self.cancel_nodes.with_mut(node_id, |node| {
+        let reclaimable = self.cancel_nodes.with_mut(node_id, |node| {
             if let Some(pos) = node.bound_wait_slots.iter().position(|&s| s == slot_id) {
                 node.bound_wait_slots.swap_remove(pos);
             }
+            node.reclaimable()
         });
+        if reclaimable == Some(true) {
+            self.reclaim_cancel_nodes(node_id, false);
+        }
     }
 
     /// Register a managed callback ID on `node_id`. Returns `false` if `node_id` is already
@@ -118,11 +176,15 @@ impl TaskRuntime {
         if node_id == 0 {
             return;
         }
-        self.cancel_nodes.with_mut(node_id, |node| {
+        let reclaimable = self.cancel_nodes.with_mut(node_id, |node| {
             if let Some(pos) = node.callback_ids.iter().position(|&c| c == callback_id) {
                 node.callback_ids.remove(pos);
             }
+            node.reclaimable()
         });
+        if reclaimable == Some(true) {
+            self.reclaim_cancel_nodes(node_id, false);
+        }
     }
 
     /// Cascade cancellation across `root_node_id` and all descendants.
@@ -135,6 +197,7 @@ impl TaskRuntime {
         let mut stack = vec![root_node_id];
         let mut slots_to_win: Vec<u64> = Vec::new();
         let mut callbacks_lifo: Vec<i64> = Vec::new();
+        let mut retired_leaves = Vec::new();
 
         while let Some(nid) = stack.pop() {
             let step = self.cancel_nodes.with_mut(nid, |node| {
@@ -146,14 +209,17 @@ impl TaskRuntime {
                 let slots: Vec<u64> = node.bound_wait_slots.drain(..).collect();
                 let mut cbs: Vec<i64> = node.callback_ids.drain(..).collect();
                 cbs.reverse();
-                Some((children, slots, cbs))
+                Some((children, slots, cbs, node.reclaimable()))
             });
-            if let Some(Some((children, slots, cbs))) = step {
+            if let Some(Some((children, slots, cbs, reclaimable))) = step {
                 for child in children {
                     stack.push(child);
                 }
                 slots_to_win.extend(slots);
                 callbacks_lifo.extend(cbs);
+                if reclaimable {
+                    retired_leaves.push(nid);
+                }
             }
         }
 
@@ -162,6 +228,9 @@ impl TaskRuntime {
         }
         for slot_id in slots_to_win {
             self.win_wait_slot(slot_id, WAIT_CANCELED, 0);
+        }
+        for node_id in retired_leaves {
+            self.reclaim_cancel_nodes(node_id, false);
         }
         callbacks_lifo
     }

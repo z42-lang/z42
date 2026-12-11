@@ -2163,6 +2163,7 @@ dependencies = [
  "criterion",
  "dhat",
  "getrandom 0.4.3",
+ "indexmap",
  "jsonschema",
  "libc",
  "libffi",

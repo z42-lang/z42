@@ -66,7 +66,7 @@ public static class Cancellation {
         if (srcNode <= 0) {
             return ScopeGuard.Noop();
         }
-        long prevNode  = TaskNative.CancelCurrentNode();
+        long prevNode  = TaskNative.CancelLocalNode();
         long boundNode = TaskNative.CancelBindEnter(srcNode);
         return ScopeGuard.ForCancelBind(prevNode, srcNode, boundNode);
     }
@@ -81,7 +81,7 @@ public static class Cancellation {
         }
         TaskNative.CancelShieldExit(false);
 
-        long nodeId = TaskNative.CancelCurrentNode();
+        long nodeId = TaskNative.CancelLocalNode();
         if (nodeId <= 0) {
             if (TaskNative.CancelIsRequested()) {
                 onCancel();

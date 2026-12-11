@@ -462,11 +462,19 @@ impl TaskRuntime {
             rec.completion_order = self.next_completion.fetch_add(1, Ordering::Relaxed);
             rec.status = final_status;
             let waiters = std::mem::take(&mut rec.waiters);
-            (rec.scope_id, waiters, rec.detached, rec.task_obj_root.take())
+            (
+                rec.scope_id,
+                waiters,
+                rec.detached,
+                rec.task_obj_root.take(),
+                rec.cancel_node_id,
+            )
         });
-        let Some((scope_id, waiters, detached, root)) = settled else {
+        let Some((scope_id, waiters, detached, root, cancel_node_id)) = settled else {
             return;
         };
+
+        self.release_cancel_owner(cancel_node_id);
 
         if detached {
             self.active_detached.fetch_sub(1, Ordering::AcqRel);

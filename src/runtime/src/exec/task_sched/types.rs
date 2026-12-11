@@ -7,8 +7,9 @@
 //! by integer `RootHandle`s.
 
 use crate::gc::RootHandle;
+use indexmap::IndexSet;
 use parking_lot::{Condvar, Mutex};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use smallvec::SmallVec;
 use std::sync::{
     atomic::{AtomicU64, AtomicU8, Ordering},
@@ -172,7 +173,9 @@ pub(crate) struct ScopeRecord {
 pub(crate) struct CancelNode {
     pub(crate) parent_id: u64,
     pub(crate) canceled: bool,
-    pub(crate) children: SmallVec<[u64; 4]>,
+    pub(crate) owner_released: bool,
+    pub(crate) token_exported: bool,
+    pub(crate) children: IndexSet<u64, FxBuildHasher>,
     pub(crate) bound_wait_slots: SmallVec<[u64; 2]>,
     pub(crate) callback_ids: SmallVec<[i64; 2]>,
 }

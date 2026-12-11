@@ -32,6 +32,7 @@ dhat = { version = "0.3", optional = true }
 toml = "1"         # runtime config files: `[runtime]` tables, app sidecars (config/)
 
 smallvec = "1"
+indexmap = "2"
 
 anyhow = "1"
 

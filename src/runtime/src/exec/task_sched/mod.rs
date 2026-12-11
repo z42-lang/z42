@@ -315,20 +315,20 @@ impl TaskRuntime {
         source_node_id: u64,
         bound_node: u64,
     ) {
-        self.unlink_cancel_node(prev_node, bound_node);
+        self.detach_cancel_parent(bound_node);
         if source_node_id != prev_node {
             self.unlink_cancel_node(source_node_id, bound_node);
         }
         let tid = ctx.exec().current_task_id();
-        if tid != 0 {
-            let updated = self.tasks.with_mut(tid, |r| {
-                r.active_cancel_node_id = prev_node;
-            });
-            if updated.is_some() {
-                return;
-            }
+        let restored = tid != 0
+            && self
+                .tasks
+                .with_mut(tid, |r| r.active_cancel_node_id = prev_node)
+                .is_some();
+        if !restored {
+            ctx.exec().set_ambient_cancel_node(prev_node);
         }
-        ctx.exec().set_ambient_cancel_node(prev_node);
+        self.release_cancel_owner(bound_node);
     }
 
     // ── Scopes ───────────────────────────────────────────────────────────────
@@ -402,13 +402,8 @@ impl TaskRuntime {
         let Some(scope) = self.scopes.remove(scope_id) else {
             return Value::Null;
         };
-        let parent_cancel = self
-            .cancel_nodes
-            .with(scope.cancel_node_id, |n| n.parent_id)
-            .unwrap_or(0);
-        if parent_cancel != 0 {
-            self.unlink_cancel_node(parent_cancel, scope.cancel_node_id);
-        }
+        self.detach_cancel_parent(scope.cancel_node_id);
+        self.release_cancel_owner(scope.cancel_node_id);
 
         let mut unobserved = Vec::new();
         for (child_id, eroot) in scope.faulted_children {
@@ -528,6 +523,7 @@ impl TaskRuntime {
                 }
             });
             if ok != Some(true) {
+                self.release_cancel_owner(cancel_node_id);
                 if let Some(h) = args_root {
                     ctx.heap().unpin_root(h);
                 }
