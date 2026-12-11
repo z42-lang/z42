@@ -11,63 +11,63 @@ A **full-stack programming language** designed for simplicity, productivity, and
 
 ## Why z42?
 
-z42 is designed to combine productive application development with an embeddable,
-performance-oriented runtime.
+z42 is designed to combine productive application development with an embeddable, performance-oriented runtime.
 
-There is always something beyond — a simpler abstraction, a better design, a faster implementation, a new possibility.
-
-| What matters | z42's approach |
+| Area | What z42 offers |
 |---|---|
-| **Development experience** | Familiar C#-style syntax, local type inference, and integrated build, test, and REPL tools support everyday development. |
-| **Execution performance** | A common bytecode format supports interpretation and JIT compilation; value types and escape-analysis stack allocation reduce heap allocation where applicable. |
-| **Program reliability** | Static type checking catches type errors before execution, garbage collection manages object lifetimes, and exceptions provide structured error handling. |
-| **Native integration** | A C API lets native applications load and invoke z42 code, while explicit native bindings let z42 programs use host functionality. |
-| **Code organization** | Namespaces and packages organize larger programs, while generics and interfaces support reusable libraries. |
+| **Language design** | Write concise programs and use types to model data, express contracts, and build reusable libraries. [Language reference][language-reference] |
+| **Runtime and performance** | A common bytecode format supports multiple execution strategies in a managed runtime. The compiler and runtime optimize execution and memory use. [Runtime internals][runtime-internals] |
+| **Cross-platform development** | Compile application logic into platform-independent packages and prepare them for distribution or embedding on different targets. [Publishing and export][publishing-and-export] · [Embedding reference][embedding-reference] |
+| **Development workflow** | Use one extensible SDK from interactive exploration through project development, validation, and delivery. [Toolchain reference][toolchain-reference] |
 
-z42 is under active development. AOT compilation, structured async/await, and hot reload
-are planned. See the [design philosophy](docs/internals/src/philosophy.md) for design goals
-and trade-offs.
+[language-reference]: https://z42-lang.github.io/z42/reference/language/
+[runtime-internals]: https://z42-lang.github.io/z42/internals/runtime/
+[publishing-and-export]: https://z42-lang.github.io/z42/internals/toolchain/platform-export.html
+[embedding-reference]: https://z42-lang.github.io/z42/reference/embedding/
+[toolchain-reference]: https://z42-lang.github.io/z42/reference/toolchain/
 
 ---
 
 ## Quick Start
 
-**Use z42** (macOS arm64 / Linux / Windows x64) — installs the latest nightly into `~/.z42`:
+Install the latest nightly SDK.
 
-```bash
-curl -fsSL https://z42-lang.github.io/z42/install-z42.sh | sh          # Windows: irm https://z42-lang.github.io/z42/install-z42.ps1 | iex
-z42 new hello && cd hello && z42 run
+**macOS arm64 and Linux x64 or arm64**
+
+```sh
+curl -fsSL https://z42-lang.github.io/z42/install-z42.sh | sh
 ```
 
-Continue with the [Learn book](https://z42-lang.github.io/z42/learn/) for a guided introduction
-to projects and the language.
+**Windows x64 (PowerShell)**
 
-**Work on z42 itself** — bootstrap a repo-local SDK, build the `xtask` dev CLI, run the gate
-(full steps, per-platform notes and escape hatches in
-**[docs/internals/src/devinfra/dev-setup.md](docs/internals/src/devinfra/dev-setup.md)**):
-
-```bash
-git clone https://github.com/z42-lang/z42 && cd z42
-./scripts/install-z42.sh                     # → ./.z42/  (launcher + z42c + z42vm + stdlib)
-.z42/z42 publish scripts/xtask.z42.toml      # build + deploy → ./xtask
-./xtask build all                            # compiler + VM + stdlib, all from source
-./xtask test                                 # full GREEN gate; ./xtask auto-locates ./.z42
+```powershell
+irm https://z42-lang.github.io/z42/install-z42.ps1 | iex
 ```
+
+Open a new terminal to pick up the updated `PATH`, then create and run a project.
+
+```text
+z42 --version
+z42 new hello
+cd hello
+z42 run
+```
+
+`z42 new hello` generates the starter program in `src/Main.z42` inside the `hello` project.
+`z42 run` builds and runs it, printing `Hello, World!`. [Write your first program from scratch](https://z42-lang.github.io/z42/learn/getting-started/hello-world.html)
+
+For building and testing z42 from source, see the [development setup guide](docs/internals/src/devinfra/dev-setup.md).
 
 ---
 
 ## Documentation
 
-Three books, one site. Which one you want depends on what you are doing —
-see [`docs/README.md`](docs/README.md) for the full split.
-
-| Book | For | Online |
-|---|---|---|
-| [`docs/learn/`](docs/learn) | Writing z42 programs — read in order, install → first project → language | <https://z42-lang.github.io/z42/learn/> |
-| [`docs/reference/`](docs/reference) | Looking things up — language rules, stdlib API, CLI, `z42.toml` fields, error codes | <https://z42-lang.github.io/z42/reference/> |
-| [`docs/internals/`](docs/internals) | Changing z42 itself — architecture, mechanisms, decisions, build/test/release | <https://z42-lang.github.io/z42/internals/> |
-
-[`docs/agent/`](docs/agent) contains the collaboration rules for AI and human contributors.
+| What you want to do | Where to start |
+|---|---|
+| Write your first program and learn how to build, test, and ship an application. | [Learn](https://z42-lang.github.io/z42/learn/) |
+| Look up language rules, library APIs, CLI flags, or project settings. | [Reference](https://z42-lang.github.io/z42/reference/) |
+| Understand or change the compiler, runtime, or toolchain. | [Internals](https://z42-lang.github.io/z42/internals/) |
+| Follow the repository's contribution and review workflow. | [Contributor and agent guide](docs/agent/README.md) |
 
 ---
 
@@ -82,7 +82,7 @@ z42/
 │   ├── tests/             # End-to-end golden tests
 │   ├── benches/           # Whole-program performance scenarios
 │   └── toolchain/         # Launcher (z42), builder (z42b), REPL, workloads, devtools
-├── scripts/               # xtask dev CLI (build / test / package) + install primers
+├── scripts/               # SDK installers and xtask (build / test / package)
 ├── .github/               # CI workflows and composite actions
 ├── docs/                  # learn/ + reference/ + internals/ books, book/ site root,
 │                          # agent/ rules
