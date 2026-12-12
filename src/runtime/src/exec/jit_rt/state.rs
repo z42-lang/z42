@@ -118,6 +118,9 @@ pub struct JitRuntime {
     /// Mutex-guarded so concurrent first-calls compile each function exactly
     /// once; see [`Self::lock_compiler`].
     lazy:        Mutex<CabiCompiler>,
+    /// Opt-in, per-VM experiment. Count deferrals separately from permanent rejection.
+    #[cfg(all(test, feature = "interp"))]
+    pub(super) busy_deferrals: Option<std::sync::atomic::AtomicUsize>,
     /// Tier-up threshold: compile a function on its `jit_threshold`-th tiered
     /// call (N=1 → compile-on-first-call). From the `jit-threshold` runtime knob
     /// (default 2; see `jit/mod.rs`), clamped ≥ 1.
@@ -190,6 +193,8 @@ impl JitRuntime {
             funcs: Arc::clone(&vm.core().runtime().funcs),
             lazy_ids: vm.core().runtime().funcs.is_entry(module),
             lazy: Mutex::new(CabiCompiler::setup(api, config)?),
+            #[cfg(all(test, feature = "interp"))]
+            busy_deferrals: None,
             jit_threshold: config.threshold,
             interp_tierup: config.interp_tierup,
             osr_entries: Mutex::new(HashMap::new()),
@@ -303,6 +308,12 @@ impl JitRuntime {
         match self.lazy.lock() { Ok(g) => g, Err(p) => p.into_inner() }
     }
 
+    #[cfg(all(test, feature = "interp"))]
+    pub(super) fn with_compiler_held(&self, f: impl FnOnce()) {
+        let _guard = self.lock_compiler();
+        f();
+    }
+
     /// The not-yet-compiled half of [`Self::resolve_fn_by_id_thr`]: Rejected →
     /// `None` at once; otherwise count (tiered), then decide once — untranslatable
     /// or compile-failed ⇒ Rejected, else compile under the compiler lock.
@@ -339,7 +350,22 @@ impl JitRuntime {
         let forward = crate::exec::forward::forward_of(vm, self.module(), func);
         #[cfg(test)]
         let waiting = std::time::Instant::now();
+        #[cfg(not(all(test, feature = "interp")))]
         let mut guard = self.lock_compiler();
+        #[cfg(all(test, feature = "interp"))]
+        let mut guard = match &self.busy_deferrals {
+            // Only tiered calls can opt in. A busy compiler leaves the slot
+            // eligible for retry; the current owner still publishes as usual.
+            Some(count) if thr > 0 => match self.lazy.try_lock() {
+                Ok(guard) => guard,
+                Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    count.fetch_add(1, Ordering::Relaxed);
+                    return slot.entry.get();
+                }
+            },
+            _ => self.lock_compiler(),
+        };
         #[cfg(test)]
         let mut sample = FirstTouch {
             prepare: waiting.duration_since(preparing), wait: waiting.elapsed(), compile: None,

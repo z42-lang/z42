@@ -239,3 +239,95 @@ fn first_touch_profiles_shared_and_distinct_slots() {
         }
     }
 }
+
+#[cfg(feature = "interp")]
+#[test]
+fn busy_tiered_call_interprets_then_retries() {
+    let module = module_of("M", vec![caller_of("A", "B"), empty_fn("B"), interp_only_fn("C")]);
+    let vm = VmContext::new();
+    let rt = install_tuned(&vm, &module, |rt| {
+        rt.jit_threshold = 1;
+        rt.interp_tierup = 0;
+        rt.busy_deferrals = Some(Default::default());
+    });
+    assert!(rt.resolve_fn_by_id(&vm, 0).is_some());
+    // Hold the compiler on a separate thread. Bound the wait so a regression
+    // to blocking resolution fails this test instead of wedging the suite.
+    std::thread::scope(|s| {
+        let (ready, acquired) = std::sync::mpsc::channel();
+        let (release, done) = std::sync::mpsc::channel();
+        s.spawn(move || rt.with_compiler_held(|| {
+            ready.send(()).unwrap();
+            done.recv_timeout(std::time::Duration::from_secs(10)).expect("callee blocked");
+        }));
+        acquired.recv().unwrap();
+        run_fn(&vm, "A").expect("execute with B interpreted");
+        assert_eq!(rt.slot_probe(1), (1, false));
+        assert!(rt.peek_fn_by_id(1).is_none());
+        assert!(rt.resolve_fn_by_id_tiered(&vm, 2).is_none());
+        assert_eq!(rt.slot_probe(2), (1, true));
+        release.send(()).unwrap();
+    });
+    assert_eq!(rt.busy_deferrals.as_ref().unwrap().load(std::sync::atomic::Ordering::Relaxed), 1);
+    run_fn(&vm, "A").expect("retry B");
+    run_fn(&vm, "A").expect("reuse B");
+    assert!(rt.peek_fn_by_id(1).is_some());
+    assert_eq!(rt.slot_probe(1), (2, false));
+    assert_eq!(compiled_count(&vm), 2);
+}
+
+#[cfg(feature = "interp")]
+#[test]
+#[ignore = "manual paired measurement of tiered compiler contention"]
+fn busy_tiered_call_profile() {
+    use std::time::Instant;
+    const WORKERS: usize = 8;
+    for slots in [1, WORKERS] {
+        for defer in [false, true, true, false] {
+            let callers = (0..slots).map(|i| caller_of(&format!("a{i}"), &format!("b{i}")));
+            let callees = (0..slots).map(|i| empty_fn(&format!("b{i}")));
+            let module = module_of("M", callers.chain(callees).collect());
+            let vm = VmContext::new();
+            let rt = install_tuned(&vm, &module, |rt| {
+                rt.jit_threshold = 1;
+                rt.interp_tierup = 0;
+                rt.busy_deferrals = defer.then(Default::default);
+            });
+            for id in 0..slots {
+                assert!(rt.resolve_fn_by_id(&vm, id).is_some());
+            }
+            let gate = std::sync::Barrier::new(WORKERS);
+            let calls = std::thread::scope(|s| {
+                let mut workers = Vec::new();
+                for i in 0..WORKERS {
+                    let core = vm.core_arc();
+                    let gate = &gate;
+                    workers.push(s.spawn(move || {
+                        let w = VmContext::new_with_core(core);
+                        let name = format!("a{}", i % slots);
+                        gate.wait();
+                        let start = Instant::now();
+                        run_fn(&w, &name).expect("first call");
+                        (start, Instant::now())
+                    }));
+                }
+                workers.into_iter().map(|w| w.join().unwrap()).collect::<Vec<_>>()
+            });
+            let first = calls.iter().map(|c| c.1).max().unwrap() - calls.iter().map(|c| c.0).min().unwrap();
+            let pending = (slots..2 * slots).filter(|&id| rt.peek_fn_by_id(id).is_none()).count();
+            let names: Vec<_> = (0..slots).map(|i| format!("a{i}")).collect();
+            // Include deferred work in a separate serial sweep, then compare
+            // identical fully published states over the same number of calls.
+            let start = Instant::now();
+            for name in &names { run_fn(&vm, name).unwrap(); }
+            let retry = start.elapsed();
+            assert_eq!(compiled_count(&vm), (2 * slots) as u64);
+            let start = Instant::now();
+            for i in 0..1024 { run_fn(&vm, &names[i % slots]).unwrap(); }
+            let warm = start.elapsed();
+            let busy = rt.busy_deferrals.as_ref().map_or(0, |c| c.load(std::sync::atomic::Ordering::Relaxed));
+            eprintln!("slots={slots} defer={defer} busy={busy} pending={pending} first_ns={} retry_ns={} warm_ns={}",
+                first.as_nanos(), retry.as_nanos(), warm.as_nanos());
+        }
+    }
+}
