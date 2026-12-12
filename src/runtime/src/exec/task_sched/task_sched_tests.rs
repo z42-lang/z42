@@ -175,3 +175,70 @@ fn a_retired_node_keeps_its_wait_slot_binding_until_the_wait_exits() {
     rt.unbind_wait_slot_from_cancel(node, 22);
     assert!(rt.cancel_nodes.collect_ids(|_| true).is_empty());
 }
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CancelSnapshot {
+    active: usize,
+    retired_exported: usize,
+    retired_other: usize,
+    wait_bindings: usize,
+    callbacks: usize,
+}
+
+// Inspect only a quiescent runtime. Return false to avoid copying a potentially
+// large list of node IDs into the observation itself.
+fn cancel_snapshot(rt: &TaskRuntime) -> CancelSnapshot {
+    let mut snapshot = CancelSnapshot::default();
+    let _ = rt.cancel_nodes.collect_ids(|node| {
+        if !node.owner_released {
+            snapshot.active += 1;
+        } else if node.token_exported {
+            snapshot.retired_exported += 1;
+        } else {
+            snapshot.retired_other += 1;
+        }
+        snapshot.wait_bindings += node.bound_wait_slots.len();
+        snapshot.callbacks += node.callback_ids.len();
+        false
+    });
+    snapshot
+}
+
+#[test]
+fn cancel_snapshot_distinguishes_exported_tokens_from_transient_bindings() {
+    let rt = TaskRuntime::new();
+    let scope = rt.new_cancel_node(0);
+    let saved = rt.new_cancel_node(scope);
+    rt.export_cancel_token(saved);
+    rt.release_cancel_owner(saved);
+
+    for _ in 0..1000 {
+        let task = rt.new_cancel_node(scope);
+        assert!(!rt.is_cancel_node_canceled(task));
+        assert!(rt.register_cancel_callback(task, 11));
+        assert!(rt.bind_wait_slot_to_cancel(task, 22));
+        rt.release_cancel_owner(task);
+        rt.unregister_cancel_callback(task, 11);
+        rt.unbind_wait_slot_from_cancel(task, 22);
+    }
+    assert_eq!(cancel_snapshot(&rt), CancelSnapshot {
+        active: 1,
+        retired_exported: 1,
+        ..CancelSnapshot::default()
+    });
+
+    // The scope must still deliver cancellation to the completed task's token.
+    assert!(rt.cancel_node_cascade(scope).is_empty());
+    rt.release_cancel_owner(scope);
+    assert!(rt.is_cancel_node_canceled(saved));
+    let bound = rt.new_cancel_node(0);
+    rt.link_cancel_child(saved, bound);
+    assert!(rt.is_cancel_node_canceled(bound));
+    rt.unlink_cancel_node(saved, bound);
+    rt.release_cancel_owner(bound);
+    let snapshot = cancel_snapshot(&rt);
+    assert_eq!(snapshot.active, 0);
+    assert_eq!(snapshot.retired_exported, 1);
+    assert_eq!(snapshot.callbacks, 0);
+    assert_eq!(snapshot.wait_bindings, 0);
+}
