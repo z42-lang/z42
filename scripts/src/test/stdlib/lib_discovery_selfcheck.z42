@@ -9,6 +9,11 @@ bool _projectListHas(string[] projects, string name) {
 }
 
 int _selfcheckLibDiscovery() {
+    Console.WriteLine("  (expected unmatched filter and failed target diagnostics follow)");
+    _gateAssert(_unitSummary("stdlib", "test", 0, 0, 0, "missing", true) == 2, "empty filter match passed");
+    _gateAssert(_unitSummary("stdlib", "test", 1, 0, 0, "missing", true) == 1, "filter masked a failed target");
+    _gateAssert(_unitSummary("stdlib", "test", 0, 1, 1, "env", true) == 0, "matching target rejected");
+    _gateAssert(_unitSummary("stdlib", "test", 0, 0, 0, "env", false) == 0, "empty shard rejected");
     string dir = _xtaskWork(_root(), "lib-discovery");
     _resetDir(dir);
     try {
