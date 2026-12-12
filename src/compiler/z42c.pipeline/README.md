@@ -100,6 +100,10 @@ HostTarget、依赖函数体修改和缓存 IR 恢复基准都使用 runner 提�
 
 缓存 IR 恢复先按现有文件 jobs 预算并行读取、校验 zbc/meta 配对并解码；Join 后按源序回填残留、处理降级与失效闭包。它不改变全命中时的诊断执行策略。`benches/z42c.pipeline.bench.cached-read.z42.toml` 覆盖 8/64 文件、jobs 1/4 的完整 Prepare 请求（真实缓存 setup 与字节检查在计时外）。
 
+同一基准传入 `deps` 可单独复测依赖缓存。将 `Z42_LIBS` 指向含 `z42.core.zpkg` 的库目录。
+每组预先打开 8、64 或 256 个不同路径的包。预热 5 轮后输出 30 行 CSV，`invalidate_ns` 为 16 次无关输出失效检查的单次均值，
+`scan_ns` 为遍历所有路径并通过 `DepScanCache.Get` 校验缓存身份的总耗时。两者均以纳秒计，均不含首次解码。
+
 `benches/cached_read/` 是默认发现器的一个目录单元：共享夹具和四个基准一起编译，夹具文件不单独作为基准执行。
 
 `tests/incremental/cached_dependency_tests.z42` 用真实整包声明与缓存覆盖 A→B→C 的 API 失效传播、错误诊断和四类缓存损坏，按正反源序、jobs 1/2/4 与全新编译的模块字节对账。缺失 zbc 使条目整体作废并保守传播；哈希、解码或残留失败保留已知声明面，未改动的依赖方仍可命中；测试和基准的临时目录由调用方在夹具构造前持有，构造失败也会清理。

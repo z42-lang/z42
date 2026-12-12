@@ -126,3 +126,31 @@ void test_packed_writer_evicts_all_lexical_paths_for_same_size_output() {
         Assert.True(DepScanCache.Get(other) == keep);
     } finally { Directory.Delete(dir, true); }
 }
+
+[Test]
+void test_output_suffix_filter_preserves_unrelated_names_and_evicts_normalized_aliases() {
+    string dir = File.CreateTempDir("depscan-suffix");
+    try {
+        string child = Path.Join(dir, "sub");
+        Directory.Create(child);
+        string output = Path.Join(dir, "包.zpkg");
+        string alias = Path.Join(child, "../包.zpkg");
+        string other = Path.Join(child, "包.zpkg");
+        string suffix = Path.Join(dir, "另一个包.zpkg");
+        byte[] bytes = _header(ZpkgWriterZ.Major, ZpkgWriterZ.Minor, 0);
+        File.WriteAllBytes(output, bytes);
+        File.WriteAllBytes(other, bytes);
+        File.WriteAllBytes(suffix, bytes);
+        CachedZpkg first = DepScanCache.Get(output);
+        CachedZpkg second = DepScanCache.Get(alias);
+        CachedZpkg keep = DepScanCache.Get(other);
+        CachedZpkg longer = DepScanCache.Get(suffix);
+        DepScanCache.InvalidateOutput(Path.Join(dir, "app.zpkg"));
+        Assert.True(DepScanCache.Get(output) == first);
+        DepScanCache.InvalidateOutput(output);
+        Assert.True(DepScanCache.Get(output) != first);
+        Assert.True(DepScanCache.Get(alias) != second);
+        Assert.True(DepScanCache.Get(other) == keep);
+        Assert.True(DepScanCache.Get(suffix) == longer);
+    } finally { Directory.Delete(dir, true); }
+}
