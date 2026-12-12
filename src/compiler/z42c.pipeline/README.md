@@ -27,7 +27,7 @@
 `tests/fixtures/` 放 harness 驱动的夹具工程，不是 `[Test]` 单元；约定见
 [测试用例组织规范](../../../docs/internals/src/devinfra/test-layout.md)。
 
-完整 HostTarget 请求基准：`benches/z42c.pipeline.bench.host-session.z42.toml`，规范产物为 `artifacts/build/compiler/z42c.pipeline/<profile>/benches/host-session/`。四个 `[Benchmark]` 覆盖 8 文件 debug/release 无改动、1 文件小控制和显式关闭增量的完整请求；夹具与初建不计入 Bencher，计时后核对产物并清理。它不含 VM 启动和 workspace 编排，也不代表首次建立缓存的代价。
+完整 HostTarget 请求基准：`benches/z42c.pipeline.bench.host-session.z42.toml`，规范产物为 `artifacts/build/compiler/z42c.pipeline/<profile>/benches/host-session/`。五个 `[Benchmark]` 覆盖 8 文件 debug/release 无改动、两个文件中 64 对 partial 碎片全命中、1 文件小控制和显式关闭增量的完整请求；夹具与初建不计入 Bencher，计时后核对产物并清理。它不含 VM 启动和 workspace 编排，也不代表首次建立缓存的代价。
 
 依赖函数体修改的完整请求基准：`benches/z42c.pipeline.bench.dependency-edit.z42.toml`，规范产物为 `artifacts/build/compiler/z42c.pipeline/<profile>/benches/dependency-edit/`。每次修改并编译提供包，再编译 8 文件消费者或 1 文件小控制；初建在计时外，计时后核验消费者产物未变。
 

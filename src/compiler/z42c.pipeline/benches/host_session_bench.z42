@@ -37,6 +37,18 @@ public sealed class HostFixture {
         if (!result.Ok) { throw new Exception(result.Diagnostics); }
     }
 
+    public void WritePartialPairs(int pairs) {
+        string heads = "namespace Example;\n";
+        string tails = heads;
+        for (int i = 0; i < pairs; i = i + 1) {
+            string name = "public partial class Pair" + i.ToString();
+            heads = heads + name + " { public int Read() { return this.Value; } }\n";
+            tails = tails + name + " { public int Value; }\n";
+        }
+        File.WriteAllText(Path.Join(this.Root, "src/Item0.z42"), heads);
+        File.WriteAllText(Path.Join(this.Root, "src/Item1.z42"), tails);
+    }
+
     public string Hash() {
         string value = Std.Hashing.Murmur3.Hash128Hex(File.ReadAllBytes(this._request.OutputZpkg));
         if (this._request.Profile == "release") {
@@ -48,9 +60,10 @@ public sealed class HostFixture {
     }
 }
 
-void exercise(Bencher b, int files, bool release, bool incremental) {
+void exercise(Bencher b, int files, bool release, bool incremental, int pairs = 0) {
     HostFixture fixture = new HostFixture(files, release, incremental);
     try {
+        if (pairs > 0) { fixture.WritePartialPairs(pairs); }
         fixture.Build();
         string expected = fixture.Hash();
         b.iter(() => { fixture.Build(); });
@@ -60,6 +73,9 @@ void exercise(Bencher b, int files, bool release, bool incremental) {
 
 [Benchmark]
 void bench_host_noop_8_files(Bencher b) { exercise(b, 8, false, true); }
+
+[Benchmark]
+void bench_host_noop_64_partial_pairs(Bencher b) { exercise(b, 2, false, true, 64); }
 
 [Benchmark]
 void bench_host_noop_release_8_files(Bencher b) { exercise(b, 8, true, true); }
@@ -74,6 +90,8 @@ void Main() {
     var b = Bencher.fixed(2, 8);
     bench_host_noop_8_files(b);
     b.printSummary("host_noop_8_files");
+    bench_host_noop_64_partial_pairs(b);
+    b.printSummary("host_noop_64_partial_pairs");
     bench_host_noop_release_8_files(b);
     b.printSummary("host_noop_release_8_files");
     bench_host_noop_1_file(b);

@@ -65,7 +65,7 @@ flowchart TD
 flowchart TD
   subgraph SER["包级串行（所有 CU 一起）"]
     A1["global using 注入"] --> A2["SymbolCollector.CollectAll（Pass 0）<br/>Stub → Member → Inheritance → DeclEnforcer 各 pass<br/>D8 后缀 · Native · ModuleInit；TestAttrEnforcer E0911–17"]
-    A2 --> A3["VarFieldInfer · partial 合并 · StructLayout 布局表<br/>泛型体扫描（pkgGenerics）"]
+    A2 --> A3["VarFieldInfer · 包内类声明索引<br/>有 CU 需重编时准备 partial 合并、布局表与泛型体"]
   end
   A3 --> PAR
   subgraph PAR["逐 CU 并行 CuCompile._compileCu（无共享可变状态）"]
@@ -85,6 +85,7 @@ flowchart TD
   end
 ```
 
+- **声明索引与 IR 复用**：`LocalClassSet` 在每次包编译中按文件序和声明序保存各全限定名的首个类或结构体声明。发射器用它判断本包归属，导出器用它查找跨文件基类。即使所有 CU 都复用 IR，当前声明的收集、诊断和导出仍照常执行。此时跳过仅供发射的 partial 合并、布局表和泛型体准备。只要有一个 CU 需要重编，这些准备就要考虑全包声明，包括已命中缓存的文件。
 - **优化的位置与粒度**：`IrOptPipeline` 由 `IrGen.Generate` 末尾调用，**每个 CU 的 `IrModule` 单独优化**，所以 Inline 只能内联同一 CU 内的 callee；
   跨 CU / 跨包的调用点不内联。开关由 `optSet` 决定：release 默认 `Opt.All`，debug 默认 `Opt.None`（`CompileInputs.OptSet` 可显式覆盖）。
 - **优化之后还有一步包级处理**：⑧ 里的 `CtorKnownFixup` 需要「本包全部已发射函数 ∪ 依赖索引」才能判定某个 `new` 的构造器是否存在，把结果写进 `ObjNew.CtorKnown`；单个 CU 看不到同包其它文件，所以只能在整包装配后做。
