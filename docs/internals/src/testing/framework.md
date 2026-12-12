@@ -4,7 +4,7 @@
 > `src/libraries/z42.harness/src/TestAttributes.z42`（`[Test]` 等 attribute 类）、
 > `src/libraries/z42.core/src/Runtime/ModuleLoader.z42`（加载 / 隔离运行）、
 > `src/libraries/z42.harness/src/`（`TestDiscovery` · `Runner` · `BundleRunner` · `TestReport`，以及作者侧 `Bencher` · `BenchStats` · `TestIO`）、
-> `src/compiler/z42c.semantics/src/Testing/`（编译期校验）、
+> `src/compiler/z42c.symbols/src/Declarations/`（编译期校验）、
 > `src/toolchain/builder/src/builder_test.z42`（z42b test/bench）、
 > `scripts/src/test/gate.z42`（GREEN gate）、`scripts/src/test/stdlib/runner.z42`（stdlib 单元编排）。
 >
@@ -55,7 +55,7 @@ attribute 一样为每处应用合成反射工厂；runner（`Std.Harness.Runner
 ### 2.3 编译侧
 
 编译器对测试**只做校验**，不改写、不生成任何测试专用的东西。一条 `[Test]` / `[Benchmark]` 经过两个点，
-校验代码在 `z42c.semantics/src/Testing/`（名字表除外——它是全部 attribute 的分流表）：
+校验代码在 `z42c.symbols/src/Declarations/`：
 
 ```mermaid
 flowchart LR
@@ -311,7 +311,7 @@ build wave 也算一个 stage：它同样走 `_stageStart` 打 banner、同样�
 |---|---|
 | 加一个测试 attribute / 改它的字段 | `src/libraries/z42.harness/src/TestAttributes.z42` + 发现 `src/libraries/z42.harness/src/TestDiscovery.z42` + 编译期名字表 / 校验 |
 | 一个 attribute 的运行期行为 | `src/libraries/z42.harness/src/Runner.z42` |
-| 一个 attribute 的编译期校验 | `src/compiler/z42c.symbols/src/Symbols/TestAttrEnforcer.z42`（名字表在 `Symbols/HandlerRegistry.z42`） |
+| 一个 attribute 的编译期校验 | `src/compiler/z42c.symbols/src/Declarations/TestAttrEnforcer.z42`（名字表在 `Declarations/HandlerRegistry.z42`） |
 | `[Benchmark]` 的调用形状（零参 / 单个 `Bencher`） | `TestCase.Invoke` / `TakesBencher`（`TestDiscovery.z42`）**和** `TestAttrEnforcer` 的 R3，同一个 commit |
 | 报告字段 | `src/libraries/z42.harness/src/TestReport.z42`（json）+ `Runner._runOne`（pretty） |
 | benchmark 统计形状 | `Bencher.printSummary` **和** `BenchStats._parseLine`，同一个 commit |

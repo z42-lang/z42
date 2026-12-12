@@ -1,6 +1,6 @@
 # doc 注释
 
-> 代码：`src/compiler/z42c.syntax/src/DocBlock.z42`（收集与挂靠）、`src/compiler/z42.doc/src/DocParser.z42`（标记解析）、`src/compiler/z42.doc/src/`（`z42 doc` 查询）
+> 代码：`src/compiler/z42c.syntax/src/Lexer/DocBlock.z42`（收集与挂靠）、`src/compiler/z42.doc/src/DocParser.z42`（标记解析）、`src/compiler/z42.doc/src/`（`z42 doc` 查询）
 
 doc 注释是写给 API **调用者**的说明：它挂在声明上，`z42 doc` 按名字查到的就是它。写给维护者的实现笔记
 用普通注释 `//`。

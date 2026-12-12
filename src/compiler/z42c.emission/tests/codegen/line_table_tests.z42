@@ -197,3 +197,22 @@ void test_nooptimization_body_keeps_its_table() {
     Assert.True(_sameTable(_fn(raw, "Frozen"), _fn(opt, "Frozen")));
     Assert.False(_sameBody(_fn(raw, "Work"), _fn(opt, "Work")));
 }
+
+[Test]
+void test_debug_locals_snapshot_is_sorted_and_independent() {
+    var ctx = new EmitContext(null, new IrGen());
+    Assert.Equal(0, ctx.SnapshotLocals().Length);
+    ctx.Locals.Put("a", new TypedReg(9, IrType.I64));
+    ctx.Locals.Put("z", new TypedReg(2, IrType.I64));
+    ctx.Locals.Put("b", new TypedReg(5, IrType.I64));
+    IrLocalVarEntry[] snapshot = ctx.SnapshotLocals();
+    ctx.Locals.Put("z", new TypedReg(12, IrType.I64));
+    Assert.Equal(3, snapshot.Length);
+    Assert.Equal("z", snapshot[0].Name);
+    Assert.Equal(2, snapshot[0].RegId);
+    Assert.Equal("b", snapshot[1].Name);
+    Assert.Equal(5, snapshot[1].RegId);
+    Assert.Equal("a", snapshot[2].Name);
+    Assert.Equal(9, snapshot[2].RegId);
+    Assert.Equal(12, ctx.SnapshotLocals()[2].RegId);
+}

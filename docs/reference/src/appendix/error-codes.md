@@ -55,7 +55,7 @@
 
 ## E01xx — 词法（Lexer）
 
-发射点全在 [`src/compiler/z42c.syntax/src/Lexer.z42`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.syntax/src/Lexer.z42)。
+发射点全在 [`src/compiler/z42c.syntax/src/Lexer/Lexer.z42`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.syntax/src/Lexer/Lexer.z42)。
 
 | 码 | 含义 | 状态 | 触发示例 |
 |---|---|---|---|
@@ -105,7 +105,7 @@
 
 发射点全在 `src/compiler/z42c.semantics/src/`（本节表中的路径均相对该目录），
 E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层发射点**
-（`z42c.syntax/src/TypeParser.z42`，元组类型元数越界）—— 刻意与字面量侧同码：同一个用户
+（`z42c.syntax/src/Parser/TypeParser.z42`，元组类型元数越界）—— 刻意与字面量侧同码：同一个用户
 错误不该因为写在类型位还是表达式位就拿到两个不同的码。
 
 ### 基础诊断
@@ -113,7 +113,7 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 | 码 | 含义 | 状态 | 触发示例 |
 |---|---|---|---|
 | E0401 | 未定义符号：变量 / 函数 / 字段 / 方法找不到。**基元收者同样适用**（`int` / `string` / `double` / `bool` … → 各自的包装类）：`int x = 5; x.Bogus();` 报「no method \`Bogus\` on \`Int32\`」。仍然松绑定的唯一情形：包装类是**成员表为空的 stub**（懒加载 / 冷启动未载真类，候选集不完整，判「不存在」会误报）。**也覆盖泛型型参收者**：`T f<T>(T a) { return a.Bogue; }` 报「no field or property \`Bogue\` on type parameter \`T\`, and no known type declares that name」。⚠️ 判据刻意收窄到「**全仓无此成员名**」，不是「不由 `where` 约束提供就报」——后者会误报 `var m = Max(a,b); m.value` 这类对引用类型完全正常的惯用写法（实测被既有 e2e 判红）。同一变更还让「方法级 `where` 挂在既非方法级也非类级的型参名上」报本码。**也覆盖委托 / 函数类型收者**：委托值上**只有 `Invoke` 一个成员**，`f.Bogus()` 报「no method \`Bogus\` on delegate type \`Func<Int32, Int32>\`」。**不套用 prim 那条 stub 豁免**：委托的成员面是语言固定的，不存在候选集不完整的情形。**也覆盖 enum 类型名后的未知成员**：`Color.Nope` 报「enum \`Color\` has no member \`Nope\`」。**也覆盖数组收者**：`T[]` 上能调的实例方法是 `Std.Array` 的（`Clone` / `GetValue` / `SetValue`）加上 `Object` 继承来的，别的名字报「no method \`Sort\` on \`String[]\`」；名字是 `Array` 的**静态**方法时附提示改写成 `Array.Sort(…)`。`Array` 未加载 / 是成员表为空的 stub 时同 prim 一样仍松绑定。**也覆盖泛型实例化收者**：`Dictionary<string, int> d; d.Add(k, v)` 报「no method \`Add\` on \`Dictionary<String, Int32>\`」，找不到的字段同理（成员表为空的 stub、以及名字其实是方法的方法组取值仍松绑定） | ✅ MemberResolver.z42（`BoundCall` / `BoundMember`）、MemberResolver.Call.z42（`_bindMemberCall`）、MemberResolver.Prim.z42（`BindPrimNoApplicableOverload`）（prim 收者）、`MemberResolver.Prim.z42` 的 `BindArrayInstanceCall`（数组收者）、`MemberResolver.TypeParam.z42`（型参收者）、`ConstraintChecker.z42`（未知型参）、PatternBinder.z42（`BoundWildcardPattern`） | 调用未声明的 `foo()`；`int x = 5; x.Bogus();`；`T f<T>(T a) { return a.Bogue; }`；`string[] a = …; a.Sort();` |
-| E0402 | 类型不匹配（含不支持的语句 / 模式、空集合字面量缺目标类型、**元组元数越界**等兜底场景） | ✅ StmtBinder.z42（`_chkCatchType` / `_bindTryCatch`）、CollectionTyper.z42（`BoundError`）、PatternBinder.z42（`Bind`）、ConstructTyper.z42（`BoundError`）（元组字面量元数）、`z42c.syntax/src/TypeParser.z42`（元组**类型**元数——语法层） | `var a = [];`、`(int,int,int,int,int,int,int,int,int) t;` |
+| E0402 | 类型不匹配（含不支持的语句 / 模式、空集合字面量缺目标类型、**元组元数越界**等兜底场景） | ✅ StmtBinder.z42（`_chkCatchType` / `_bindTryCatch`）、CollectionTyper.z42（`BoundError`）、PatternBinder.z42（`Bind`）、ConstructTyper.z42（`BoundError`）（元组字面量元数）、`z42c.syntax/src/Parser/TypeParser.z42`（元组**类型**元数——语法层） | `var a = [];`、`(int,int,int,int,int,int,int,int,int) t;` |
 | E0403 | 非 void 函数存在无 `return` 的路径。漏 return 的函数以前**编得过**，运行期返回 `Null`，调用方在**毫不相干的地方**崩成 `VCall: expected object, got Null` | ✅ `FlowAnalyzer._checkMissingReturn`（谓词 `NeverCompletes`） | `int f(int x) { if (x > 0) { return 1; } }` |
 | E0404 | 访问控制违规：`private`/`protected` 成员跨界访问，或引用 `private`/`protected` 嵌套类型（对标 C# CS0122） | ✅ AccessChecker.z42（`_derivesFrom` / `_derivesFromOrEq`） | 类外读 `private` 字段 |
 | E0405 | 非法修饰符组合（如同时写两个访问修饰符） | ✅ DeclParser.z42（`_parseModifiers`）（语法层） | `public private int x;` |
@@ -341,7 +341,7 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 ### E0911–E0920 测试框架
 
 发射点全在
-[`TestAttrEnforcer.z42`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.symbols/src/Symbols/TestAttrEnforcer.z42)
+[`TestAttrEnforcer.z42`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.symbols/src/Declarations/TestAttrEnforcer.z42)
 的 `_passTestAttrEnforce`（纯语法检查，不依赖符号表）与相邻的 `_passTestAttrSemantic`。
 
 强制五条规则：**零接收者**（顶层自由函数或 `static` 方法）、**返回 `void`**、**无参数**、
@@ -364,7 +364,7 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 
 ## E10xx — 调用实参绑定
 
-发射点在 [`OverloadBinder.z42`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.semantics/src/Binding/OverloadBinder.z42)。
+发射点在 [`OverloadBinder.z42`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.semantics/src/OverloadResolution/OverloadBinder.z42)。
 
 | 码 | 含义 | 状态 | 触发示例 |
 |---|---|---|---|
@@ -381,7 +381,7 @@ E0442 / E0457 / E0462 除外（见上一节）。**E0402 另有一处语法层�
 
 ## E11xx — `available!()` 宏
 
-发射点在 [`ExprTyper.z42`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.semantics/src/Binding/ExprTyper.z42)。
+发射点在 [`ExprTyper.z42`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.semantics/src/TypeChecking/ExprTyper.z42)。
 
 | 码 | 含义 | 状态 | 触发示例 |
 |---|---|---|---|

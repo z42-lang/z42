@@ -97,10 +97,10 @@ flowchart TD
 
 | 阶段 | 实现 | 活动 |
 |---|---|---|
-| 词法 | `z42c.syntax/src/Lexer.z42` | 字符流转换为 token，项目文档注释作为旁表保存 |
-| 语法 | `z42c.syntax/src/Parser.z42` 及子解析器 | Pratt 表解析表达式，递归下降解析语句与声明 |
+| 词法 | `z42c.syntax/src/Lexer/Lexer.z42` | 字符流转换为 token，项目文档注释作为旁表保存 |
+| 语法 | `z42c.syntax/src/Parser/Parser.z42` 及子解析器 | Pratt 表解析表达式，递归下降解析语句与声明 |
 | 类型检查 | `SymbolCollector.CollectAll`、`TypeChecker.Infer` | 建包级符号表，再逐文件绑定与检查 |
-| IR 生成 | `z42c.emission/src/Emission/IrGen.z42` | Bound 树转换为带函数、类型和常量池的 `IrModule`，并执行模块内优化 |
+| IR 生成 | `z42c.emission/src/IRBuilder/IrGen.z42` | Bound 树转换为带函数、类型和常量池的 `IrModule`，并执行模块内优化 |
 | 写出 | `z42.package/src/BinaryFormat/ZbcWriter.z42`、`z42.package/src/ZpkgBuilder.z42` | 写出 `.zbc`，由包级路径组装 `.zpkg` |
 
 用 `z42c --dump-tokens`、`--dump-ast`、`--dump-bound`、`--dump-ir` 观测单文件的中间产物；`--dump-doc` 输出文档注释。包级插件、工作区调度与文件级缓存通过相应的构建入口观察。[命令参考](https://z42-lang.github.io/z42/reference/toolchain/cli-z42c-z42b.html)

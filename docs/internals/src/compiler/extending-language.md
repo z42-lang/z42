@@ -61,7 +61,7 @@
 4. `.../ZbcReaderInstr.z42` — 解码分支 + 寄存器上界 / 重映射
 5. `src/compiler/z42c.optimization/src/IrOptInfo.z42` — **4 处**：Dst / args 计数 / args 替换 / Dst 改写
 6. `src/compiler/z42c.optimization/src/IrEscapeAnalysis.z42` — args 逃逸标记
-7. 发射点（`src/compiler/z42c.emission/src/Emission/` 各 `*Emitter.z42`）
+7. 发射点（`src/compiler/z42c.emission/src/IRBuilder/` 各 `*Emitter.z42`）
 
 **运行时侧**（Rust）：
 
