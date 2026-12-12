@@ -164,9 +164,9 @@ public static class TaskNative {
     [Native("__cancel_node_cancel_after")]
     public static extern void CancelNodeCancelAfter(long nodeId, long millis);
 
-    /// 导出当前取消节点编号，供可脱离当前任务使用的令牌读取。
-    [Native("__cancel_current_node")]
-    public static extern long CancelCurrentNode();
+    /// 导出当前取消节点的托管句柄。无当前节点时返回 null。
+    [Native("__cancel_current_handle")]
+    public static extern long[] CancelCurrentHandle();
 
     /// 读取本任务或线程的活动取消节点编号，供绑定和回调登记使用。
     [Native("__cancel_local_node")]

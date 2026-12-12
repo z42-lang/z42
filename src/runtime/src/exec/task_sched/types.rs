@@ -184,7 +184,7 @@ pub(crate) struct CancelNode {
     pub(crate) parent_id: u64,
     pub(crate) canceled: bool,
     pub(crate) owner_released: bool,
-    pub(crate) token_exported: bool,
+    pub(crate) token_exports: usize,
     pub(crate) children: IndexSet<u64, FxBuildHasher>,
     pub(crate) bound_wait_slots: SmallVec<[u64; 2]>,
     pub(crate) callback_ids: SmallVec<[i64; 2]>,
