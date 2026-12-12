@@ -37,7 +37,7 @@ mod runtime_tests;
 pub(crate) mod reflection;
 mod state;
 pub use state::RuntimeState;
-pub(crate) use state::ThreadRuntimeState;
+pub(crate) use state::{ThreadRuntimeState, TypeQueries};
 
 pub mod statics;
 pub mod builtins;

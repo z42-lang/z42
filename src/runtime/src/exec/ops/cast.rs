@@ -120,7 +120,7 @@ pub(crate) fn is_subclass_or_eq_td(
     if derived == target {
         return true;
     }
-    let Some(td) = registry.get(derived).cloned().or_else(|| ctx.loader().try_lookup_type(derived)) else {
+    let Some(td) = ctx.loader().resolve_declaration(derived, registry.get(derived)) else {
         return constructed_name_isa(ctx, registry, derived, target);
     };
     if td.name != derived && derived.contains('<') {
@@ -154,7 +154,7 @@ fn constructed_name_isa(
         return v;
     }
     if target.contains('<') {
-        let td = registry.get(def).cloned().or_else(|| ctx.loader().try_lookup_type(def));
+        let td = ctx.loader().resolve_declaration(def, registry.get(def));
         if td.is_some_and(|td| td.has_bound_ancestry_metadata()) {
             return is_subclass_or_eq_td_walk(ctx, registry, def, target, &args);
         }
@@ -165,7 +165,7 @@ fn constructed_name_isa(
 /// Type test for a **receiver descriptor** — the single entry used by interp `is` / `as` /
 /// typed `catch` and their JIT helpers. `key` is the site's cached target key
 /// ([`TypeKeyCell`](crate::object::tokens::TypeKeyCell): instruction / exception-table row /
-/// a `static`), resolved here on first use. Then: `ctx.runtime.isa_cache` keyed by
+/// a `static`), resolved here on first use. Then: `ctx.type_queries().isa_cache` keyed by
 /// `(td.id, key)` (one load on a hit) → `subclass_memo` → base/interface chain walk.
 ///
 /// Descriptors without an id (`UNRESOLVED`: transient fallbacks, native-handle singletons)
@@ -225,7 +225,7 @@ pub fn isa_object(
                 k
             }
         };
-        return ctx.runtime.cached_inst_isa(td.id.0, inst_args.id(), k, || {
+        return ctx.type_queries().cached_inst_isa(td.id.0, inst_args.id(), k, || {
             instance_isa(ctx, registry, td, &inst_args, target, key)
         });
     }
@@ -311,7 +311,7 @@ fn callable_isa(
         return false;
     }
     let erased = class_name.split('<').next().unwrap_or(class_name);
-    match registry.get(erased).cloned().or_else(|| ctx.loader().try_lookup_type(erased)) {
+    match ctx.loader().resolve_declaration(erased, registry.get(erased)) {
         Some(td) => td.is_delegate(),
         None => true,
     }
@@ -327,7 +327,7 @@ fn integer_as_enum_isa(
     registry: &rustc_hash::FxHashMap<String, std::sync::Arc<TypeDesc>>,
     class_name: &str,
 ) -> bool {
-    registry.get(class_name).cloned().or_else(|| ctx.loader().try_lookup_type(class_name)).is_some_and(|td| td.is_enum())
+    ctx.loader().resolve_declaration(class_name, registry.get(class_name)).is_some_and(|td| td.is_enum())
 }
 
 /// An **unboxed** value struct (`StructRef` — a `T`-typed value in a generic body, a struct that
@@ -365,7 +365,7 @@ fn isa_keyed(
     target: &str,
     key: u32,
 ) -> bool {
-    match ctx.runtime.isa_get(td.id.0, key) {
+    match ctx.type_queries().isa_get(td.id.0, key) {
         Some(v) => v,
         None => isa_slow(ctx, registry, td, target, key),
     }
@@ -383,7 +383,7 @@ fn isa_slow(
     // optimize-subclass-check: the (type, target) verdict is a global, monotonic fact — a
     // loaded type's base/interface chain never changes and lazy loading only ADDs types — so it
     // is memoised. Cleared on explicit module (re)load (REPL) — see `load_module_*`.
-    ctx.runtime.cached_subclass(recv, key, || {
+    ctx.type_queries().cached_subclass(recv, key, || {
         // `recv == key`: the key is the target's own TypeId and `td` is (a version of) it.
         recv == key || td.name == target || is_subclass_or_eq_td_walk(ctx, registry, &td.name, target, &[])
     })
@@ -417,8 +417,7 @@ fn is_subclass_or_eq_td_walk(
     target: &str,
     instance_args: &[String],
 ) -> bool {
-    let resolve = |name: &str| registry.get(name).cloned()
-        .or_else(|| ctx.loader().try_lookup_type(name));
+    let resolve = |name: &str| ctx.loader().resolve_declaration(name, registry.get(name));
     crate::metadata::types::chain_reaches(derived, target, instance_args, &resolve)
 }
 

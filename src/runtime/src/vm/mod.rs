@@ -78,7 +78,7 @@ pub struct VmContext {
     pub(crate) core: Arc<VmCore>,
     pub(crate) exec: crate::exec::ThreadExecState,
     pub(crate) diagnostics: crate::diagnostics::ThreadDiagnosticsState,
-    pub(crate) runtime: crate::metadata::ThreadRuntimeState,
+    runtime: crate::metadata::ThreadRuntimeState,
     pub(crate) threads: crate::threads::ThreadLocalState,
     /// Keeps the registered context and nested JIT fields at stable addresses.
     pub(crate) _pin: PhantomPinned,
@@ -103,6 +103,7 @@ pub const VM_CONTEXT_ASYNC_PENDING_OFFSET: usize =
 
 impl VmContext {
     #[inline] pub fn core(&self) -> &Arc<VmCore> { &self.core }
+    #[inline] pub(crate) fn type_queries(&self) -> &crate::metadata::TypeQueries { self.runtime.queries() }
     #[inline] pub fn exec(&self) -> &crate::exec::ThreadExecState { &self.exec }
     #[inline] pub fn diagnostics(&self) -> &crate::diagnostics::ThreadDiagnosticsState { &self.diagnostics }
     #[inline] pub fn threads(&self) -> &crate::threads::ThreadLocalState { &self.threads }
