@@ -158,8 +158,8 @@ where
                     out.diagnostics.push(Diagnostic {
                         layer,
                         message: format!(
-                            "z42: knob `{}` ({}, from [{}]) got {raw:?}: {why}.\n     -> value ignored; using default ({}).",
-                            display_key(spec), spec.name, layer.label(), spec.default_hint
+                            "z42: knob `{}` ({}, from [{}]): {why}.\n     -> value ignored.",
+                            display_key(spec), spec.name, layer.label()
                         ),
                     });
                 }
