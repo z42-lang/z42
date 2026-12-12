@@ -162,7 +162,7 @@ DEPS 边开始沿用这些目录。搜索目录只交给部署队列，消费方
 编译器域的包（`z42c.semantics` 等 Generator 契约所在，以及 `z42.project` / `z42.build` …，统称 **SDK 库**）**不在 SDK 的
 `libs/`**，而在**编译器目录**：SDK 的 `programs/z42c/`（z42c.driver 的自包含闭包）。
 
-编译器目录由 `CompilerDomain.Dirs()`（`z42c.pipeline/src/BuildSession.z42`）按序探测，存在者都收，同名包取先到的：
+编译器目录由 `CompilerDomain.Dirs()`（`z42c.pipeline/src/Session/BuildSession.z42`）按序探测，存在者都收，同名包取先到的：
 ① 开发树——自 `Z42_LIBS` 逐级上溯（至多 4 级），第一个含 `build/compiler/z42c.driver/release/dist/` 的祖先命中（与
 `programs/z42c/` 同形）；② `Z42_HOME/programs/z42c/`；③ 由 `Z42_PORTABLE_VM` 反推 SDK 根 → `programs/z42c/`。
 上溯不按固定层数：stdlib flat 在 `artifacts/` 下的深度属于 xtask 的布局，挪位置时编译器不必跟着改。
@@ -174,7 +174,7 @@ SDK 安装态 `Z42_LIBS = <sdk>/libs`，上溯找不到开发树，① 落空。
 pipeline 组件时，追加 `ModuleSearch.Dirs()` 中实际包含 `z42c.pipeline.zpkg` 的目录。这样 program-only 入口可以
 通过声明的 runtime probing 定位编译器组件；已有完整开发树或 SDK 编译器目录仍保持优先，不把任意运行时目录当作 SDK 库。
 
-**可见性规则**（实现在 `z42c.pipeline/src/SdkLibs.z42`，driver 与 BuildSession 共用）：
+**可见性规则**（实现在 `z42c.pipeline/src/Dependency/SdkLibs.z42`，driver 与 BuildSession 共用）：
 
 | 工程 | SDK 库可见 | 机制 |
 |---|---|---|
@@ -202,7 +202,7 @@ pipeline 组件时，追加 `ModuleSearch.Dirs()` 中实际包含 `z42c.pipeline
 
 #### path 条目：z42c 代建那一个工程
 
-`[plugins]` 的值与 `[dependencies]` 同为 `DepEntry`，但 path 的消费语义**刻意不同**（z42c 的代建在 `_resolvePluginZpkgs`，`PluginRefs.z42`；定位、校验与验头的判据在 z42c 与 z42b 共用的 `z42c.pipeline/src/PluginResolution.z42`）：
+`[plugins]` 的值与 `[dependencies]` 同为 `DepEntry`，但 path 的消费语义**刻意不同**（z42c 的代建在 `_resolvePluginZpkgs`，`PluginRefs.z42`；定位、校验与验头的判据在 z42c 与 z42b 共用的 `z42c.pipeline/src/Plugins/PluginResolution.z42`）：
 
 | | `[dependencies]` 的 path | `[plugins]` 的 path |
 |---|---|---|
@@ -482,15 +482,15 @@ zbc、meta、`package.meta` 的**写盘是普通写**（`File.Write*`）：缓�
 | 关注点 | 关键文件 |
 |--------|---------|
 | 工程模型 | `z42.project/src/ManifestLoader.z42`、`ProjectManifest.z42`、`SourceDiscovery.z42`；`z42.package/src/PackageTypes.z42` |
-| 清单键审计 | `z42.project/src/ManifestKeys.z42`；呈现：`z42c.pipeline/src/ManifestKnobs.z42`、`z42.project/src/WorkspacePlan.z42`、`z42c.driver/src/WorkspaceBuild.z42` |
-| 包级缓存身份 | `z42c.pipeline/src/BuildCacheIdentity.z42`、`DepIdentity.z42`、`IncrementalCompilation.z42`、`CacheStore.z42` |
-| 依赖扫描 | `z42c.pipeline/src/DepScan.z42`；跨成员 memo：`DepScanCache.z42`（F2） |
+| 清单键审计 | `z42.project/src/ManifestKeys.z42`；呈现：`z42c.pipeline/src/Session/ManifestKnobs.z42`、`z42.project/src/WorkspacePlan.z42`、`z42c.driver/src/WorkspaceBuild.z42` |
+| 包级缓存身份 | `z42c.pipeline/src/Incremental/BuildCacheIdentity.z42`、`DepIdentity.z42`、`IncrementalCompilation.z42`、`CacheStore.z42` |
+| 依赖扫描 | `z42c.pipeline/src/Dependency/DepScan.z42`；跨成员 memo：`DepScanCache.z42`（F2） |
 | 依赖索引 | `z42.package/src/DependencyIndex.z42` |
 | 跨包符号导入 | [扫描、重建与符号表装载](imported-symbols.md) |
 | 工作区规划 | `z42.project/src/WorkspacePlan.z42`（z42c driver 与 z42b 共用）；z42b 逐成员编排：`src/toolchain/builder/src/builder_workspace.z42`；增量：`IncrementalBuild.z42` |
 | 产物组装 | `z42.package/src/ZpkgBuilder.z42`、`ZpkgWriter.z42` |
-| 插件解析域 / `[plugins]` 解析 | 编译器目录 `z42c.pipeline/src/BuildSession.z42`（`CompilerDomain.Dirs`）；SDK 库可见性 `z42c.pipeline/src/SdkLibs.z42`；`[plugins]` 条目规划 / 验头与 `[dependencies]` 分流的判据 `z42c.pipeline/src/PluginResolution.z42`、携带的消费侧解析 `z42c.pipeline/src/PluginCarry.z42`（z42c 与 z42b 共用）；`z42c.driver/src/PluginRefs.z42`（`_resolvePluginZpkgs` 代建 / `_pluginFingerprint`）；`${compiler_libs}` 宏 `ExeDeps.z42`；接线在 `Main.z42` |
-| handler 加载与执行 | `z42c.pipeline/src/AnalyzerLoader.z42`、`GeneratorLoader.z42`、`PackageCompile.z42` |
+| 插件解析域 / `[plugins]` 解析 | 编译器目录 `z42c.pipeline/src/Session/BuildSession.z42`（`CompilerDomain.Dirs`）；SDK 库可见性 `z42c.pipeline/src/Dependency/SdkLibs.z42`；`[plugins]` 条目规划 / 验头与 `[dependencies]` 分流的判据 `z42c.pipeline/src/Plugins/PluginResolution.z42`、携带的消费侧解析 `z42c.pipeline/src/Plugins/PluginCarry.z42`（z42c 与 z42b 共用）；`z42c.driver/src/PluginRefs.z42`（`_resolvePluginZpkgs` 代建 / `_pluginFingerprint`）；`${compiler_libs}` 宏 `ExeDeps.z42`；接线在 `Main.z42` |
+| handler 加载与执行 | `z42c.plugin/src/AnalyzerLoader.z42`、`z42c.plugin/src/GeneratorLoader.z42`、`z42c.pipeline/src/Session/PackageCompile.z42` |
 
 ## 边界与限制
 

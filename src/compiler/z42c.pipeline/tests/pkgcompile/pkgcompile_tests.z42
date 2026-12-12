@@ -748,18 +748,23 @@ void test_no_generator_zpkgs_no_change() {
 // 本组守的是**数据侧的那个前提**：错误确实落在 `srcCount` 之后那段 `Cms` 里。
 // 这正是「按 srcs.Length 迭代」之所以错的原因；driver 侧改成按 `art.CmCount` 迭代。
 
+CompileInputs _brokenGeneratorInput(string[] dirs, string gzPath) {
+    CompileInputs cin = _inputs("namespace GenBad;\n[Broken] class Widget { }\n", "lib");
+    cin.Name = "demo.genbad";
+    cin.LibsDirs = dirs; cin.LibsDirsN = dirs.Length;
+    string[] az = new string[1]; az[0] = gzPath;
+    cin.AnalyzerZpkgs = az; cin.AnalyzerZpkgCount = 1;
+    return cin;
+}
+
 [Test]
 void test_generator_broken_output_errors_land_in_union_cms() {
     string libs = Environment.GetEnvironmentVariable("Z42_LIBS", "");
     if (libs == "") { return; }   // 无 libs 环境 → 跳过（同本文件其它 fixture 用例）
     string[] dirs = _depDirs(libs);
     string gzPath = _writeFixtureGeneratorZpkg(dirs);
-    CompileInputs cin = _inputs("namespace GenBad;\n[Broken] class Widget { }\n", "lib");
-    cin.Name = "demo.genbad";
+    CompileInputs cin = _brokenGeneratorInput(dirs, gzPath);
     cin.Report = new CompileStageReport();
-    cin.LibsDirs = dirs; cin.LibsDirsN = dirs.Length;
-    string[] az = new string[1]; az[0] = gzPath;
-    cin.AnalyzerZpkgs = az; cin.AnalyzerZpkgCount = 1;
     CompileArtifacts art = PackageCompile.Compile(cin);
 
     // ① 确实报错了（生成的 `NoSuchThing.nope()` 编不过）
@@ -778,6 +783,23 @@ void test_generator_broken_output_errors_land_in_union_cms() {
         i = i + 1;
     }
     Assert.True(errorBeyondSources);
+
+    // 重新解析源文件，不复用已被生成器扩展的语法树。比较每个单元的快照和最终诊断。
+    CompileArtifacts plain = PackageCompile.Compile(_brokenGeneratorInput(dirs, gzPath));
+    Assert.Null(plain.Z);
+    Assert.Equal(art.ErrorCount, plain.ErrorCount);
+    Assert.Equal(art.CmCount, plain.CmCount);
+    for (int cu = 0; cu < art.CmCount; cu = cu + 1) {
+        Assert.Equal(art.CuDiags[cu].Count, plain.CuDiags[cu].Count);
+        for (int j = 0; j < art.CuDiags[cu].Count; j = j + 1) {
+            Assert.Equal(art.CuDiags[cu].Msgs[j], plain.CuDiags[cu].Msgs[j]);
+        }
+        Assert.Equal(art.Cms[cu].DiagCount, plain.Cms[cu].DiagCount);
+        for (int k = 0; k < art.Cms[cu].DiagCount; k = k + 1) {
+            Assert.Equal(art.Cms[cu].DiagText(k), plain.Cms[cu].DiagText(k));
+            Assert.Equal(art.Cms[cu].DiagAt(k).IsError(), plain.Cms[cu].DiagAt(k).IsError());
+        }
+    }
 }
 
 // ── Augment 生成的碎片继承宿主 CU 的 usings ────────────────────────────────────────

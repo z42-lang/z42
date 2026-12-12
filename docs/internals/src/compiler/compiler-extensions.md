@@ -1,6 +1,6 @@
 # 内建扩展、生成器与分析器
 
-> **代码** `src/compiler/z42c.pipeline/src/FrontLine.z42` · `src/compiler/z42c.plugin/`
+> **代码** `src/compiler/z42c.pipeline/src/Plugins/FrontLine.z42` · `src/compiler/z42c.plugin/`
 >
 > **相关** [源代码编译流程](source-compile.md) · [Attribute 的编译期管线](attribute-pipeline.md) · [插件配置与编写](https://z42-lang.github.io/z42/reference/toolchain/compile-time-extensions.html)
 

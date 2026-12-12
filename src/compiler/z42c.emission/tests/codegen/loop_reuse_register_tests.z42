@@ -1,0 +1,59 @@
+namespace LoopCfgRegression;
+using Z42.Optimization;
+using LoopCfgBench;
+using Z42.IR;
+using Std.Harness;
+
+void _checkReuseRegisters(bool nested) {
+    var f = LicmFixture.Make(2, 2);
+    if (nested) {
+        // 内层头 b1 先于外层头 b4 处理。外层扫描会遇到内层新增的两个寄存器，
+        // 第二个的编号已等于入口分析数组长度 MaxReg + 2。
+        f.Blocks[0].Term = new BrTerm("b4");
+        f.Blocks[4].Term = new BrCondTerm(new TypedReg(0, IrType.Bool), "b3", "b6");
+        f.Blocks[3].Term = new BrTerm("b1");
+        f.Blocks[1].Term = new BrCondTerm(new TypedReg(0, IrType.Bool), "b2", "b5");
+    }
+    var ctor = LoopCfgFixture.Make(1, 0);
+    ctor.Name = "Cell.Cell";
+    ctor.ParamCount = 1;
+    ctor.IsStatic = false;
+    var cls = new IrClassDesc("Cell", false, "", new IrFieldDesc[0], 0);
+    var m = new IrModule("reuse", new string[] { "" }, 1, new IrClassDesc[] { cls }, 1,
+                         new IrFunction[] { f, ctor }, 2);
+    int before = f.MaxReg;
+    for (int i = 0; i < 4; i = i + 1) {
+        var obj = new TypedReg(i + 1, IrType.Ref);
+        var alloc = new ObjNewInstr(obj, "Cell", ctor.Name, new string[0], 0, new TypedReg[0], 0);
+        alloc.StackAlloc = true;
+        alloc.LineRef = i + 1;
+        f.Blocks[i < 2 ? 2 : 5].Instrs[i % 2] = alloc;
+    }
+    IrLoopAllocReuse.Run(m);
+    Assert.Equal(before + 4, f.MaxReg);
+    var defs = IrRegCounts.Defs(f);
+    for (int i = 0; i < 4; i = i + 1) {
+        var ph = f.Blocks[(i < 2) == nested ? 3 : 0];
+        Assert.Equal(2, ph.InstrCount);
+        var bare = ph.Instrs[i % 2] as ObjNewInstr;
+        var call = f.Blocks[i < 2 ? 2 : 5].Instrs[i % 2] as CallInstr;
+        Assert.Equal("", bare.CtorName);
+        Assert.Equal(i + 1, bare.Dst.Id);
+        Assert.Equal(ctor.Name, call.Func);
+        Assert.Equal(bare.Dst.Id, call.Args[0].Id);
+        Assert.Equal(before + i + 1, call.Dst.Id);
+        Assert.Equal(1, defs[call.Dst.Id]);
+        Assert.Equal(i + 1, call.LineRef);
+        Assert.Equal(call.LineRef, bare.LineRef);
+    }
+    string once = f.Dump();
+    IrLoopAllocReuse.Run(m);
+    Assert.Equal(once, f.Dump());
+    Assert.Equal(before + 4, f.MaxReg);
+}
+
+[Test]
+void test_reuse_registers_in_sequential_loops() { _checkReuseRegisters(false); }
+
+[Test]
+void test_reuse_registers_in_nested_loops() { _checkReuseRegisters(true); }

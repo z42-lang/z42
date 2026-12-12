@@ -367,3 +367,53 @@ void test_generated_sources_write_and_reject_src_tree() {
         Assert.True(badRep.ErrorsText().Contains("inside the source tree"));
     } finally { Directory.Delete(root, true); }
 }
+
+[Test]
+void test_generated_sources_sibling_stays_out_of_default_inputs() {
+    string header = _hdr("bs.gen", "lib");
+    string build = "[build]\ngenerated_dir = \"src-gen\"\n";
+    string root = _mkProj("gen-sibling", header + build, "main.z42", "// main\n");
+    try {
+        string manifest = Path.Join(root, "z42.toml");
+        ProjectManifest pm = ManifestLoader.Load(manifest);
+        CompileArtifacts art = new CompileArtifacts(null, null, 0, null, 0, 0, "ok");
+        art.GenCount = 1;
+        art.GenFiles = new string[] { "sample.z42" };
+        art.GenTexts = new string[] { "// generated sample\n" };
+        CollectingReporter rep = new CollectingReporter();
+        Assert.True(GeneratedSources.Write(pm, root, false, "", false, art, rep));
+        Assert.True(File.Exists(Path.Join(root, "src-gen", "sample.z42")));
+        Sources s = pm.Sources;
+        string[] inputs = SourceDiscovery.DiscoverWithExclude(root, s.Include, s.IncludeCount, s.Exclude, s.ExcludeCount);
+        Assert.Equal(1, inputs.Length);
+        Assert.Equal("main.z42", Path.GetFileName(inputs[0]));
+
+        File.WriteAllText(manifest, header + "[sources]\ninclude = [\"**/*.z42\"]\n" + build);
+        Assert.False(GeneratedSources.Write(ManifestLoader.Load(manifest), root, false, "", false, art, rep));
+    } finally { Directory.Delete(root, true); }
+}
+
+[Test]
+void test_generated_sources_normalize_before_checking_source_root() {
+    string header = _hdr("bs.gen", "lib");
+    string root = _mkProj("gen-normalize", header, "main.z42", "// main\n");
+    try {
+        string manifest = Path.Join(root, "z42.toml");
+        CompileArtifacts art = new CompileArtifacts(null, null, 0, null, 0, 0, "ok");
+        art.GenCount = 1;
+        art.GenFiles = new string[] { "sample.z42" };
+        art.GenTexts = new string[] { "// generated sample\n" };
+        CollectingReporter rep = new CollectingReporter();
+        ProjectManifest pm = ManifestLoader.Load(manifest);
+        string dest = BuildLayout.Display(Path.Join(root, "src"));
+        Assert.False(GeneratedSources.Write(pm, root, false, dest, true, art, rep));
+        Assert.False(Directory.Exists(Path.Join(root, "src", "generated")));
+        foreach (var dir in new string[]{ "src", "./src", "out/../src/gen" }) {
+            File.WriteAllText(manifest, header + "[build]\ngenerated_dir = \"" + dir + "\"\n");
+            Assert.False(GeneratedSources.Write(ManifestLoader.Load(manifest), root, false, "", false, art, rep));
+        }
+        File.WriteAllText(manifest, header + "[build]\ngenerated_dir = \"\"\n");
+        Assert.True(GeneratedSources.Write(ManifestLoader.Load(manifest), root, false, dest, true, art, rep));
+        Assert.False(Directory.Exists(Path.Join(root, "src", "generated")));
+    } finally { Directory.Delete(root, true); }
+}

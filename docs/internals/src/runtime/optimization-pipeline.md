@@ -65,8 +65,10 @@ z42 源码 ──z42c──> z42 IR
 
 ## 机制 / 实现
 
-**位置**：编译器包 `z42c.optimization`（`src/compiler/z42c.optimization/src/`：`IrOpt{Info,Pipeline}.z42` + `OptSet.z42` +
-`IrInline.z42` 等各 pass）。只依赖 IR 模型 `z42.package`（只用其现有 public 字段 type-switch，零 bootstrap API-face 延迟），
+**位置**：`src/compiler/z42c.optimization/src/`。
+`Pipeline` 管理开关、执行顺序与行表更新，`Analysis` 计算寄存器、逃逸和循环信息，`Transform` 实施改写。
+循环分配复用在改写前调用 `Verification/LoopReuseSafety.z42` 判断对象和数组能否安全复用。
+优化包只依赖 IR 模型 `z42.package`，
 由 `z42c.emission` 的 `IrGen.Generate` 在出 IR 后调用。挂
 `IrGen.Generate` 末尾。
 
@@ -208,8 +210,9 @@ pre-header）；⑤ **不变量**：循环体内 IsPure + **单赋值 dst** 指�
   （单赋值 temp）的**前向 copy 闭包**不含任何**多赋值 reg（defs>1）**，否则对象引用被循环携带（`head=new Node(i,head)`
   / `prev=p`），复用会让携带别名看到改写 → miscompile；**C3 形状固定**——`ArrayNew.Size` 不在循环体内定义
   （循环不变；LICM 已把不变 const 提到 pre-header）；**C4 重初始化完整**——对象 = ctor **单基本块且对 this 无条件写全
-  本类每一个实例字段**、基类只能是隐式 `Std.Object`（类描述不在本模块 → 不复用）。⚠️ 判据不能只看「单块」：裸分配只在 pre-header 做**一次**，未被 ctor 写的字段会带着**上一迭代**的值
-  （`Counter(int x){X=x;}` + 循环里 `c.Hits = c.Hits + 1`：关 pass 得 5、开得 15；继承来的基类字段同理），数组 = 常量下标**读前写全**（单块线性扫：ArraySet
+  本类每一个实例字段**，基类只能是隐式 `Std.Object`。类描述缺失时禁止复用。每个字段首次读取前必须已写入，
+  写全前若复制或传出 `this`，也保守拒绝复用。否则，构造器内的 `this.Hits = this.Hits + 1` 会读到上一轮的值，
+  五次新建对象的计数总和就会从 5 变成 15。数组要求常量下标**读前写全**（单块线性扫：ArraySet
   常量下标入已写集、ArrayGet 常量下标要求已写、动态下标/其它读 → 失败）；**C5** 干净 pre-header 的自然循环。
 - **变换（无格式 bump、无新指令）**：**对象** `%r = ObjNew(Cls, ctor, [args])` → pre-header 追加 `%r = ObjNew(Cls, ctor="", [])`
   （**空 ctor 名哨兵 = 裸分配**，走运行时 `obj_new` 的 `outcome=None` 路径：`func_index.get("")` 皆 None → 跳过

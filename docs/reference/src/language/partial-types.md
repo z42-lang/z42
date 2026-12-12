@@ -2,7 +2,7 @@
 
 > 代码：`src/compiler/z42c.syntax`（词法/语法）、
 > `src/compiler/z42c.semantics/…/SymbolCollector.z42`（合并）、`src/compiler/z42c.emission/…/{IrGen,IrDump,CuCompile}.z42`（codegen）、
-> `src/compiler/z42c.pipeline/src/IncrementalBuild.z42`（增量联动）。
+> `src/compiler/z42c.pipeline/src/Incremental/IncrementalBuild.z42`（增量联动）。
 
 一个类型（`class` / `struct` / `record` / `interface`）可由多个 `partial` 声明碎片拼成，
 碎片可分处不同源文件。**合并完全在编译期完成**——zbc/zpkg 格式、Rust VM、加载器全部零改动，

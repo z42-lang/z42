@@ -5,7 +5,7 @@
 > `src/toolchain/interactive/src/interactive_main.z42`（宿主主循环）、
 > `src/toolchain/interactive/repl/src/`（tty 行编辑绑定 + 键位策略）、
 > `src/compiler/z42c.pipeline/src/Contracts/IReplCompiler.z42`（编译门面）、
-> `src/compiler/z42c.pipeline/src/Z42cReplCompiler.z42`（门面实现）、
+> `src/compiler/z42c.pipeline/src/Session/Z42cReplCompiler.z42`（门面实现）、
 > `src/runtime/crates/z42-repl/`（行编辑 cdylib）、
 > `src/runtime/crates/z42-repl/src/registration.rs`（脚本描述符、每 VM 会话和通用 C 回调）、
 > `src/toolchain/launcher/src/launcher_cli.z42`（`z42 repl` 转发）。
@@ -384,7 +384,7 @@ worker 只做 `DepScan.ScanDirsLazy`——命名空间路由 nsMap + 惰性 worl
   路由表定位到声明该 ns 的那几个包 → 只解析它们，递归覆盖传递闭包。首轮解析量因此是
   **O(引用闭包)** 而非 O(标准库总量)——库变多首轮不会变慢。每包解析确定性，懒填与 eager 全量产出
   逐字节相同。
-- **ns 索引落盘**（`z42c.pipeline/src/NsIndexCache.z42`）：`ScanDirsLazy` 把「每 zpkg → 命名空间列表 +
+- **ns 索引落盘**（`z42c.pipeline/src/Dependency/NsIndexCache.z42`）：`ScanDirsLazy` 把「每 zpkg → 命名空间列表 +
   每 ns 声明的类型短名」缓存到**用户缓存目录**的 `nsindex/<目录集 key>`（`Z42_CACHE_DIR` 覆盖；规则同 launcher 单文件运行缓存，不写进 SDK 的 `libs/`），失效靠 libs 指纹
   `basename:size:mtime`。命中则直接从缓存建路由，**不 open-all** 全部包，只按需 `Open` 引用闭包。
   这是 Windows 的对症解——消除二十多次被 Defender 逐个扫的文件打开。文件头是 `NSIDX2`
@@ -472,7 +472,7 @@ park 期间它的 z42 根是冻结的，收集器可以安全扫描。Tab 补全
 | 输入怎么分类（新的声明形态） | `z42.scripting/src/Classifier.z42`（`Classify` / `_typeRefEnd`） |
 | 续读判定 | `z42.scripting/src/Completeness.z42` + parser 的置位点（`Parser.z42` 的 `_expect` / `_expectSemi` / `_errorOrIncomplete`） |
 | 每轮生成源的形状（prelude / wrapper / carry-forward） | `z42.scripting/src/Script.z42` |
-| 编译器侧的增量世界 / 回退重试 / 补全遍历 | `z42c.pipeline/src/Z42cReplCompiler.z42`（改门面签名要同步 `z42c.pipeline/src/Contracts/IReplCompiler.z42`） |
+| 编译器侧的增量世界 / 回退重试 / 补全遍历 | `z42c.pipeline/src/Session/Z42cReplCompiler.z42`（改门面签名要同步 `z42c.pipeline/src/Contracts/IReplCompiler.z42`） |
 | 键位行为 | `interactive/repl/src/ReplEditing.z42`（策略）+ `crates/z42-repl/src/editing.rs`（`parse_action` 译码）+ `lib.rs`（键绑定） |
 | 补全候选来源 | `z42.scripting/src/Completer.z42`（过滤/上下文）+ 门面三个查询方法（世界遍历） |
 | `z42 repl` 的旗标 | `launcher/src/launcher_cli.z42` 的 `_forwardRepl` / `_printReplHelp` |
