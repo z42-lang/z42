@@ -10,9 +10,7 @@ using Std.Net.Http;
 using Std.Encoding;
 using Std.Harness;
 
-// Read one HTTP request (headers + optional body) from a Stream.
-// Returns the request text. Drains exactly Content-Length bytes if
-// the request carries one (POST), otherwise stops at \r\n\r\n.
+// Only the lost-reply fixtures carry a body, exactly one byte when present.
 static string _readOneRequest(Stream s) {
     byte[] buf = new byte[8192];
     int total = 0;
@@ -40,7 +38,12 @@ static string _readOneRequest(Stream s) {
     char[] chars = new char[headerEnd];
     int j = 0;
     while (j < headerEnd) { chars[j] = (char)((int)buf[j] & 0xFF); j = j + 1; }
-    return String.FromChars(chars);
+    string header = String.FromChars(chars);
+    if (header.Contains("Content-Length: 1\r\n")) {
+        if (total == headerEnd && s.Read(buf, headerEnd, 1) != 1) { throw new Exception("missing request body"); }
+        if (buf[headerEnd] != (byte)120) { throw new Exception("unexpected request body"); }
+    }
+    return header;
 }
 
 [Test]
@@ -198,4 +201,153 @@ void test_keepalive_dispose_closes_pooled_connection() {
 
     srv.Join();
     server.Stop();
+}
+
+static void _reply(Stream stream, string body, string connection) {
+    byte[] bytes = Utf8.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: " + Int32.ToString(body.Length)
+        + "\r\nConnection: " + connection + "\r\n\r\n" + body);
+    stream.Write(bytes, 0, bytes.Length);
+}
+
+// Drop the connection after consuming the complete second request. The
+// next connection sees either the automatic retry or the caller's probe.
+static void _serveLostReply(TcpListener listener, string[] seen) {
+    var peer = listener.AcceptTcpClient();
+    peer.SetReadTimeout(10000);
+    var s = peer.GetStream();
+    _readOneRequest(s);
+    _reply(s, "warm", "keep-alive");
+    seen[0] = _readOneRequest(s);
+    peer.Dispose();
+
+    using var next = listener.AcceptTcpClient();
+    next.SetReadTimeout(10000);
+    seen[1] = _readOneRequest(next.GetStream());
+    _reply(next.GetStream(), "fresh", "close");
+}
+
+static void _lostReply(string method, bool retry) {
+    using var listener = TcpListener.Create("127.0.0.1", 0);
+    string baseUrl = "http://127.0.0.1:" + Int32.ToString(listener.LocalPort());
+    string[] seen = new string[2];
+    var worker = Thread.Start(() => _serveLostReply(listener, seen));
+    using var client = new HttpClient();
+    client.SetTimeout(10000);
+    client.SetKeepAlive(true);
+    Assert.Equal("warm", client.Get(baseUrl + "/warm").BodyAsString());
+    bool failed = false;
+    string body = "";
+    var req = new HttpRequest(method, baseUrl + "/lost");
+    if (method != "GET") { req.SetBody(Utf8.GetBytes("x")); }
+    try { body = client.Send(req).BodyAsString(); }
+    catch (Exception e) { failed = true; }
+    if (failed) { body = client.Get(baseUrl + "/probe").BodyAsString(); }
+    worker.Join();
+    Assert.Equal("fresh", body);
+    Assert.True(seen[0].StartsWith(method + " /lost "));
+    Assert.True(seen[1].StartsWith(retry ? method + " /lost " : "GET /probe "));
+    Assert.Equal(!retry, failed);
+}
+
+[Test]
+void test_keepalive_idempotent_methods_recover_after_lost_response() {
+    _lostReply("GET", true);
+    _lostReply("PUT", true);
+}
+
+[Test]
+void test_keepalive_post_not_replayed_after_lost_response() {
+    _lostReply("POST", false);
+}
+
+[Test]
+void test_keepalive_patch_and_unknown_methods_not_replayed() {
+    _lostReply("PATCH", false);
+    _lostReply("CUSTOM", false);
+}
+
+// A second response closes its socket so that probing the pool cannot evict
+// another idle endpoint. Count total accepts, without assuming eviction order.
+static void _serveEndpoint(TcpListener server, int[] accepted, int index) {
+    string body = Int32.ToString(server.LocalPort());
+    using var first = server.AcceptTcpClient();
+    accepted[index] = 1;
+    first.SetReadTimeout(15000);
+    var stream = first.GetStream();
+    _readOneRequest(stream);
+    _reply(stream, body, "keep-alive");
+    if (_readOneRequest(stream).Length > 0) {
+        _reply(stream, body, "close");
+        return;
+    }
+    using var next = server.AcceptTcpClient();
+    accepted[index] = 2;
+    next.SetReadTimeout(15000);
+    _readOneRequest(next.GetStream());
+    _reply(next.GetStream(), body, "close");
+}
+
+static Thread _startEndpoint(TcpListener server, int[] accepted, int index) {
+    return Thread.Start(() => _serveEndpoint(server, accepted, index));
+}
+
+static void _checkPool(int count, int expected) {
+    var servers = new TcpListener[count];
+    var workers = new Thread[count];
+    var accepted = new int[count];
+    using var client = new HttpClient();
+    client.SetTimeout(15000);
+    client.SetKeepAlive(true);
+    for (int i = 0; i < count; i++) {
+        servers[i] = TcpListener.Create("127.0.0.1", 0);
+        workers[i] = _startEndpoint(servers[i], accepted, i);
+    }
+    for (int round = 0; round < 2; round++) {
+        for (int i = 0; i < count; i++) {
+            string port = Int32.ToString(servers[i].LocalPort());
+            Assert.Equal(port, client.Get("http://127.0.0.1:" + port + "/").BodyAsString());
+        }
+    }
+    int total = 0;
+    for (int i = 0; i < count; i++) {
+        workers[i].Join();
+        servers[i].Dispose();
+        total = total + accepted[i];
+    }
+    Assert.Equal(expected, total);
+}
+
+[Test]
+void test_keepalive_isolates_ports_and_bounds_idle_connections() {
+    _checkPool(1, 1);
+    _checkPool(8, 8);
+    _checkPool(9, 10);
+}
+
+static void _checkIdleClose(bool disable) {
+    using var listener = TcpListener.Create("127.0.0.1", 0);
+    var closed = new bool[1];
+    var worker = Thread.Start(() => {
+        using var peer = listener.AcceptTcpClient();
+        peer.SetReadTimeout(10000);
+        var stream = peer.GetStream();
+        _readOneRequest(stream);
+        _reply(stream, "ok", "keep-alive");
+        closed[0] = stream.Read(new byte[1], 0, 1) == 0;
+    });
+    using var client = new HttpClient();
+    client.SetTimeout(10000);
+    client.SetKeepAlive(true);
+    string url = "http://127.0.0.1:" + Int32.ToString(listener.LocalPort()) + "/";
+    Assert.Equal("ok", client.Get(url).BodyAsString());
+    if (disable) { client.SetKeepAlive(false); }
+    else { client.Dispose(); }
+    worker.Join();
+    Assert.True(closed[0]);
+}
+
+[Test]
+void test_keepalive_disable_and_dispose_release_idle_sockets() {
+    _checkIdleClose(true);
+    _checkIdleClose(false);
 }

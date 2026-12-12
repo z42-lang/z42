@@ -34,7 +34,10 @@ public class HttpClient : IDisposable {
         this._poolCount      = 0;
     }
 
-    /// 启用 TCP 连接复用（HTTP/1.1 keep-alive）；按 host:port 缓存连接（上限 8 条），陈旧连接失败静默重试一次。
+    /// 启用 HTTP/1.1 TCP 连接复用，按 host:port 缓存最多 8 条。
+    ///
+    /// 复用失败时仅对已缓冲的 GET、HEAD、OPTIONS、TRACE、PUT、DELETE 换新连接重试一次。
+    /// POST、PATCH 和未知方法直接报告失败。
     public void SetKeepAlive(bool enable) {
         this._keepAlive = enable;
         if (!enable) { this._closeAllPooled(); }
@@ -566,6 +569,12 @@ public class HttpClient : IDisposable {
         return _HttpBodyStream.OfEof(client, stream, lr);
     }
 
+    // 丢失响应不表示服务端没执行请求。仅对已完整序列化且已知幂等的方法重放原字节。
+    private static bool _canReplayBuffered(string method) {
+        return method == "GET" || method == "HEAD" || method == "OPTIONS"
+            || method == "TRACE" || method == "PUT" || method == "DELETE";
+    }
+
     // 单次发送（不含重定向处理），供 Send 与测试使用。
     [Suppress("style.fnLinesHard", "77 body lines；拆分见 code-organization.md")]
     private HttpResponse _sendOnce(HttpRequest request) {
@@ -619,8 +628,7 @@ public class HttpClient : IDisposable {
             client = this._takeFromPool(poolKey);
             fromPool = client != null;
         }
-        // First attempt — may fail if the pooled connection was closed
-        // by the server during idle. One silent retry with a fresh socket.
+        // Only a pooled socket can be retried, once on a fresh connection.
         bool succeeded = false;
         int attempt = 0;
         while (!succeeded && attempt < 2) {
@@ -641,7 +649,7 @@ public class HttpClient : IDisposable {
             } catch (Exception e) {
                 try { client.Dispose(); } catch (Exception e2) { /* swallow */ }
                 client = null;
-                if (!fromPool || attempt == 1) { throw e; }
+                if (!fromPool || attempt == 1 || !HttpClient._canReplayBuffered(request.Method)) { throw e; }
                 fromPool = false;
                 attempt = attempt + 1;
             }
