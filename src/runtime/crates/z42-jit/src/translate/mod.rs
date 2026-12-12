@@ -58,6 +58,7 @@ pub(crate) fn translate_function(
     func_id: FuncId,
     osr_entry: Option<usize>,
     debug_promote: bool,
+    #[cfg(test)] body_len: &mut usize,
 ) -> Result<(), String> {
     debug_assert_eq!(layout.value_stride, reg_access::VALUE_STRIDE);
 
@@ -476,6 +477,11 @@ pub(crate) fn translate_function(
 
     jit.define_function(func_id, &mut ctx)
         .map_err(|e| format!("define {func_name}: {e}"))?;
+    #[cfg(test)]
+    {
+        // The emitted buffer excludes backend veneer/GOT reservations and page padding.
+        *body_len = ctx.compiled_code().unwrap().code_buffer().len();
+    }
     jit.clear_context(&mut ctx);
     Ok(())
 }
