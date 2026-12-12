@@ -3,9 +3,6 @@ name = "sample.service.log"
 version = "0.1.0"
 kind = "lib"
 
-[build]
-output_dir = "../../../../../artifacts/build/libraries/z42.diagnostics/${profile}/samples/service-log"
-
 [[example]]
 name = "service"
 include = ["main.z42"]
