@@ -1,6 +1,6 @@
 # 泛型体特化与实例布局
 
-> **代码** `src/compiler/z42c.emission/src/Emission/IrGen.z42` · `src/compiler/z42c.emission/src/Emission/CallEmitter.z42`
+> **代码** `src/compiler/z42c.emission/src/IRBuilder/IrGen.z42` · `src/compiler/z42c.emission/src/IRBuilder/CallEmitter.z42`
 >
 > **相关** [泛型的实现](generics.md) · [泛型约束的解析与校验](constraint-checking.md) · [struct 值语义](../runtime/struct-value-semantics.md)
 

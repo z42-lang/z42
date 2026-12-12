@@ -18,6 +18,15 @@ graph LR
 
 ## z42c 的组成
 
+在各包的 `src/` 下按处理阶段查找代码。目录划分不引入新的包或命名空间。
+
+| 包 | 从输入到输出的查找路径 |
+|---|---|
+| `z42c.syntax` | `Lexer` 生成词元，`Parser` 解析并恢复错误，`SyntaxTree` 定义语法节点 |
+| `z42c.symbols` | `Declarations` 收集声明，`Imports` 加载外部符号，`SymbolTable` 管理作用域和查询，`TypeModel` 表达类型与布局 |
+| `z42c.semantics` | `Binding` 发起绑定，`TypeChecking` 和 `OverloadResolution` 决定类型与调用目标，`Constraints` 检查访问与实参限制，`FlowAnalysis` 检查控制流与覆盖性，结果由 `BoundTree` 表达 |
+| `z42c.emission` | `Compilation` 编排编译，`Lowering` 降低高层结构，`IRBuilder` 生成指令，`DebugInfo` 生成行表与局部变量快照 |
+
 z42c 按职责与依赖顺序分层；`driver` 是唯一的可执行程序，也就是 `z42c` 命令。**物理布局**：全部在 `src/compiler/` 这一个 workspace 里——可移植前端 `z42c.core` / `z42c.syntax`，符号层 `z42c.symbols`（符号收集 / 符号表 / 跨包导入装载 / 类型模型 / struct 布局；物理上独立成包，命名空间 `Z42.Symbols`），语义层 `z42c.semantics`（绑定 / 类型检查 / 校验 / 导出抽取），后端四包 `z42c.optimization` / `z42c.emission` / `z42c.pipeline` / `z42c.driver`，编译期扩展 `z42c.plugin`（一个包双命名空间：`Z42.Analyzers` analyzer 契约 + 引擎只读 AST；`Z42.Generators` generator 契约 + 多轮引擎改写源码结构），IR·后端库 `z42.package`（含 zbc/zpkg 后端），清单模型 `z42.project`。依赖单向无环，各包细节见后续各章。符号层与语义层零引用代码生成层（`emission`：Bound → IR + 编译编排），代码生成只对无错误的程序运行。同一 workspace 还住着三个不属于 z42c 本体的编译器域库：`z42.build`（z42b 构建框架，见下）、`z42.doc`（文档索引与 `z42 doc`，见[文档索引与 `z42 doc`](../toolchain/doc.md)）、`z42.scripting`（REPL / 脚本引擎，见 [REPL](../toolchain/repl.md)）。
 
 | 包 | 职责 | 关键文件 |

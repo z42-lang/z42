@@ -1,0 +1,40 @@
+namespace Z42.Emission;
+
+using Z42.IR;
+
+// 函数封口时只复制已记录的行，保留指令顺序和位置。空表也返回数组。
+internal static class DebugSnapshot {
+    public static IrLineEntry[] Lines(IrLineEntry[] entries, int count) {
+        IrLineEntry[] lines = new IrLineEntry[count];
+        int i = 0;
+        while (i < count) { lines[i] = entries[i]; i = i + 1; }
+        return lines;
+    }
+
+    // 从名称表生成稳定的寄存器顺序，不改变发射上下文的局部变量映射。
+    public static IrLocalVarEntry[] Locals(StrMap locals) {
+        string[] names = locals.Keys();
+        int n = names.Length;
+        IrLocalVarEntry[] r = new IrLocalVarEntry[n];
+        int i = 0;
+        while (i < n) {
+            TypedReg tr = locals.Get(names[i]) as TypedReg;
+            r[i] = new IrLocalVarEntry(names[i], tr.Id);
+            i = i + 1;
+        }
+        // 插入排序 by RegId
+        i = 1;
+        while (i < n) {
+            IrLocalVarEntry key = r[i];
+            int j = i - 1;
+            bool m2 = j >= 0;
+            while (m2) {
+                if (r[j].RegId > key.RegId) { r[j + 1] = r[j]; j = j - 1; m2 = j >= 0; }
+                else { m2 = false; }
+            }
+            r[j + 1] = key;
+            i = i + 1;
+        }
+        return r;
+    }
+}

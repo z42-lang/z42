@@ -633,31 +633,8 @@ public sealed class EmitContext {
         return path.Substring(cut + 1, path.Length - cut - 1);
     }
 
-    // 局部变量表快照（镜像 C# SnapshotLocalVarTable：全部 locals 按 RegId 升序——hash 序经排序后确定）。
     public IrLocalVarEntry[] SnapshotLocals() {
-        string[] names = this.Locals.Keys();
-        int n = names.Length;
-        IrLocalVarEntry[] r = new IrLocalVarEntry[n];
-        int i = 0;
-        while (i < n) {
-            TypedReg tr = this.Locals.Get(names[i]) as TypedReg;
-            r[i] = new IrLocalVarEntry(names[i], tr.Id);
-            i = i + 1;
-        }
-        // 插入排序 by RegId
-        i = 1;
-        while (i < n) {
-            IrLocalVarEntry key = r[i];
-            int j = i - 1;
-            bool m2 = j >= 0;
-            while (m2) {
-                if (r[j].RegId > key.RegId) { r[j + 1] = r[j]; j = j - 1; m2 = j >= 0; }
-                else { m2 = false; }
-            }
-            r[j + 1] = key;
-            i = i + 1;
-        }
-        return r;
+        return DebugSnapshot.Locals(this.Locals);
     }
 
     // 线性寄存器分配（不复用）。记 reg→tag（REGT）。

@@ -156,7 +156,7 @@ local / ref return，这套表示要连同 §2.2 一起重做。
 #### 现状缺口（与上面的模型不符的部分）
 
 - **三个修饰符在 AST 上塌成一个布尔**：`MemberParser` 对 `ref`/`out`/`in` 一律置 `Param.IsRef`
-  （`src/compiler/z42c.syntax/src/Decl.z42`），调用点同理塌成 `RefArgExpr`。于是 `out` 定值分析、`in` 写保护、
+  （`src/compiler/z42c.syntax/src/SyntaxTree/Decl.z42`），调用点同理塌成 `RefArgExpr`。于是 `out` 定值分析、`in` 写保护、
   修饰符参与重载**全都无处可挂**，也确实都没实现。
 - **`callee 的 IR 看不见 `ref``**：`Param.IsRef` 只影响 **caller** 侧发不发地址加载指令，callee 寄存器类型不变。
   逃逸分析因此没有任何指令可以认出"写回汇点"，只能保守地把**被函数体重新定义过的参数槽一律标逃逸**——

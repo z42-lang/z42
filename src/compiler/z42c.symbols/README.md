@@ -13,10 +13,10 @@
 ## 功能索引
 | 功能 | 入口 |
 |------|------|
-| 符号收集 | `SymbolCollector.CollectAll`（各簇 pass 见 `Symbols/StubCollector` 等） |
+| 符号收集 | `SymbolCollector.CollectAll`（各簇 pass 见 `src/Declarations/StubCollector.z42` 等） |
 | 接口方差分析 | `Z42InterfaceType.ParameterVariance`，基于已收集的声明签名 |
 | 类型解析 | `SymbolTable.ResolveTypeP` / `GetClass` / `GetInterface` |
-| 导入装载 | `ImportedSymbolLoader.Load`（+ `.Fill` / `.Resolve` 分片） |
+| 导入装载 | `ImportedSymbolLoader.Load`（分阶段装载见 `src/Imports/ImportedSymbolLoader.LoadPhases.z42`） |
 | struct 布局 | `StructLayout`（+ `.Query` 读端查询面分片） |
 | 派发键 | `DispatchKeys.MangleKey` / `TypeKey` |
 | 常量求值 | `ConstEval.Eval` |
@@ -36,15 +36,17 @@
 独立基准清单为 `benches/z42c.symbols.bench.interface.z42.toml`；产物落在 `artifacts/build/compiler/z42c.symbols/<profile>/benches/interface/`。十个 `[Benchmark]` 入口覆盖类回落、using 接口、内外层接口命中、全局接口、基元、未解析名字和泛型接口，另含直接 `GetInterface` 的 using 与内层命中控制。可执行入口接受作用域深度与场景编号（0–9），每次迭代解析同一类型表达式 256 次，符号表与表达式的创建不计入测量。
 
 ## 核心文件
+`Declarations` 从本包声明收集符号，`Imports` 从依赖模块恢复符号。两条路径共用 `SymbolTable` 中的作用域与查询规则，类型表示、代换与布局归 `TypeModel`。
+
 | 文件 | 职责 |
 |------|------|
-| `src/Symbols/SymbolTable.z42`（4 碎片） | 类名→Z42ClassType / 顶层函数表 + 作用域解析 / FQN 视图 / 起源表 |
-| `src/Symbols/SymbolCollector.z42` | 声明收集（类/接口/枚举/函数/属性；各簇 pass） |
-| `src/Symbols/ImportedSymbolLoader*.z42` | 消费从 TYPE、SIGS 与 IMPL 重建的模块记录，建立[跨包符号表](../../../docs/internals/src/compiler/imported-symbols.md#符号表装载) |
-| `src/Types/Z42Type.z42` | 语义类型层次（Prim/Class/Interface + Array/Void/Error/Unknown） |
-| `src/Types/Z42FuncType.z42` | 函数签名类型（形参 / 返回 + 跨包随签名搬运的逐参标注） |
-| `src/Types/StructLayout.z42`（+ `.Query`） | struct 字节精确布局（计算/缓存 + 读端查询面） |
-| `src/Types/DispatchKeys.z42` | 派发键派生（MangleKey/TypeKey，定义与导入两侧共用） |
-| `src/Symbols/ConstEval.z42` | 常量表达式求值（AST → ConstValue） |
-| `src/Symbols/TypeRefAccess.z42` | 类级访问强制（静态簇） |
-| `src/Symbols/PassthroughAsyncInfer.z42` | 高阶 `async` 函数/方法的 `$PassthroughAsync` 透传效应推导 |
+| `src/SymbolTable/SymbolTable.z42`（4 碎片） | 类名→Z42ClassType / 顶层函数表 + 作用域解析 / FQN 视图 / 起源表 |
+| `src/Declarations/SymbolCollector.z42` | 声明收集（类/接口/枚举/函数/属性；各簇 pass） |
+| `src/Imports/ImportedSymbolLoader*.z42` | 消费从 TYPE、SIGS 与 IMPL 重建的模块记录，建立[跨包符号表](../../../docs/internals/src/compiler/imported-symbols.md#符号表装载) |
+| `src/TypeModel/Z42Type.z42` | 语义类型层次（Prim/Class/Interface + Array/Void/Error/Unknown） |
+| `src/TypeModel/Z42FuncType.z42` | 函数签名类型（形参 / 返回 + 跨包随签名搬运的逐参标注） |
+| `src/TypeModel/StructLayout.z42`（+ `.Query`） | struct 字节精确布局（计算/缓存 + 读端查询面） |
+| `src/TypeModel/DispatchKeys.z42` | 派发键派生（MangleKey/TypeKey，定义与导入两侧共用） |
+| `src/Declarations/ConstEval.z42` | 常量表达式求值（AST → ConstValue） |
+| `src/SymbolTable/TypeRefAccess.z42` | 类级访问强制（静态簇） |
+| `src/Declarations/PassthroughAsyncInfer.z42` | 高阶 `async` 函数/方法的 `$PassthroughAsync` 透传效应推导 |

@@ -1,6 +1,6 @@
 # 跨包符号导入
 
-> 代码：`src/compiler/z42c.pipeline/src/DepScan.z42`、`src/compiler/z42.package/src/TsigReconcile.z42`、`src/compiler/z42c.symbols/src/Symbols/ImportedSymbolLoader.z42`
+> 代码：`src/compiler/z42c.pipeline/src/DepScan.z42`、`src/compiler/z42.package/src/TsigReconcile.z42`、`src/compiler/z42c.symbols/src/Imports/ImportedSymbolLoader.z42`
 
 ## 依赖扫描和元数据重建
 

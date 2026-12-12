@@ -1,6 +1,6 @@
 # 名称绑定、作用域与符号冲突
 
-> **代码** `src/compiler/z42c.symbols/src/Symbols/` · `src/compiler/z42c.semantics/src/Binding/`
+> **代码** `src/compiler/z42c.symbols/src/SymbolTable/` · `src/compiler/z42c.symbols/src/Declarations/` · `src/compiler/z42c.semantics/src/Binding/`
 >
 > **相关** [源代码编译流程](source-compile.md) · [调用绑定](call-binding.md) · [跨包符号导入](imported-symbols.md)
 

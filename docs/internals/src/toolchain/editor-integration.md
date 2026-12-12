@@ -4,7 +4,7 @@
 > `src/toolchain/editors/vscode/`（扩展资产）、`src/toolchain/devtools/src/lsp/transport.z42`、
 > `src/toolchain/devtools/src/lsp/session.z42`（语言服务器传输与会话）、
 > `scripts/src/setup/vscode.z42`（生成器 + 门禁检查）、
-> `src/compiler/z42c.syntax/src/Lexer.z42`（关键字 SoT）、
+> `src/compiler/z42c.syntax/src/Lexer/Lexer.z42`（关键字 SoT）、
 > Main.z42（`Main`）（`--dump-keywords` 路由）、
 > `scripts/src/test/gate.z42`（gate 挂接）。
 

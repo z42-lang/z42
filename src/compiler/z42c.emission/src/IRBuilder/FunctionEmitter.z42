@@ -174,15 +174,12 @@ public sealed class FunctionEmitter {
         while (rt < this._ctx.RegTagCount) { regTypes[rt] = this._ctx.RegTags[rt]; rt = rt + 1; }
         // 始终填充行表/局部变量表（供 InternPoolStrings 把 DBUG 串入 STRS 池）；
         // release 模式下 DBUG 字节不写入 MODS——由 ZpkgWriter._buildMods(isRelease) 控制。
-        IrLineEntry[] lines = new IrLineEntry[this._ctx.LineCount];
-        int lineCount = this._ctx.LineCount;
-        int li = 0;
-        while (li < this._ctx.LineCount) { lines[li] = this._ctx.Lines[li]; li = li + 1; }
+        IrLineEntry[] lines = DebugSnapshot.Lines(this._ctx.Lines, this._ctx.LineCount);
         IrLocalVarEntry[] localVars = this._ctx.SnapshotLocals();
         IrFunction irf = new IrFunction(name, totalParams, retName, isStaticMethod,
                               this._ctx.Blocks, this._ctx.BlockCount, this._ctx.MaxReg,
                               "Interp", paramTypes, totalParams, regTypes, this._ctx.RegTagCount,
-                              lines, lineCount, localVars, localVars.Length);
+                              lines, lines.Length, localVars, localVars.Length);
         // fix-call-arity-skew：sret 是**物理签名**的一部分（末尾隐藏返回槽），却不计入 ParamCount。把它显式记进
         // 元数据，运行期才能精确判「这条调用的实参数和被调方签名对不对得上」——否则只能猜（见 proposal 方案 A/B）。
         if (this._ctx.RetIsStruct) { irf.MethodFlags = irf.MethodFlags | IrGenFacts.MethodFlagSret; }
@@ -243,15 +240,12 @@ public sealed class FunctionEmitter {
         int[] regTypes = new int[this._ctx.RegTagCount];
         int rti = 0;
         while (rti < this._ctx.RegTagCount) { regTypes[rti] = this._ctx.RegTags[rti]; rti = rti + 1; }
-        IrLineEntry[] lines = new IrLineEntry[this._ctx.LineCount];
-        int lc = this._ctx.LineCount;
-        int li = 0;
-        while (li < this._ctx.LineCount) { lines[li] = this._ctx.Lines[li]; li = li + 1; }
+        IrLineEntry[] lines = DebugSnapshot.Lines(this._ctx.Lines, this._ctx.LineCount);
         IrLocalVarEntry[] localVars = this._ctx.SnapshotLocals();
         IrFunction irf = new IrFunction(name, 2, "bool", false,
                               this._ctx.Blocks, this._ctx.BlockCount, this._ctx.MaxReg,
                               "Interp", paramTypes, 2, regTypes, this._ctx.RegTagCount,
-                              lines, lc, localVars, localVars.Length);
+                              lines, lines.Length, localVars, localVars.Length);
         return irf;
     }
 
@@ -455,16 +449,13 @@ public sealed class FunctionEmitter {
         int[] regTypes = new int[this._ctx.RegTagCount];
         int rt = 0;
         while (rt < this._ctx.RegTagCount) { regTypes[rt] = this._ctx.RegTags[rt]; rt = rt + 1; }
-        IrLineEntry[] lines = new IrLineEntry[this._ctx.LineCount];
-        int lineCount = this._ctx.LineCount;
-        int li = 0;
-        while (li < this._ctx.LineCount) { lines[li] = this._ctx.Lines[li]; li = li + 1; }
+        IrLineEntry[] lines = DebugSnapshot.Lines(this._ctx.Lines, this._ctx.LineCount);
         IrLocalVarEntry[] localVars = this._ctx.SnapshotLocals();
         // IsStatic=false（SIGS 字节实证——survey 报告与字节相左，以字节为准）
         IrFunction lifted = new IrFunction(name, totalParams, retName, false,
                               this._ctx.Blocks, this._ctx.BlockCount, this._ctx.MaxReg,
                               "Interp", paramTypes, totalParams, regTypes, this._ctx.RegTagCount,
-                              lines, lineCount, localVars, localVars.Length);
+                              lines, lines.Length, localVars, localVars.Length);
         if (this._ctx.RetIsStruct) { lifted.MethodFlags = lifted.MethodFlags | IrGenFacts.MethodFlagSret; }
         if (ft != null && ft.IsAsync) {
             IrAttrRef[] la = new IrAttrRef[1];

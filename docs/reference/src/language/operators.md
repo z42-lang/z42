@@ -26,7 +26,7 @@
 
 这套次序与 C# 一致，除了 z42 **没有** `??`（已移除，见下）。
 
-> **这张表的真相源是编译器里的 `ParseTable`**（`src/compiler/z42c.syntax/src/ParseTable.z42`：
+> **这张表的真相源是编译器里的 `ParseTable`**（`src/compiler/z42c.syntax/src/Parser/ParseTable.z42`：
 > 每个 token 的绑定力 + led 角色 + 可选特性名），本页是它的人类可读镜像。数值与不变式
 > 由 `tests/parse_table.z42` 钉住（改动某个绑定力会让那道门红）。
 >
