@@ -84,3 +84,119 @@ fn runtime_drop_discards_outstanding_deadlines_and_rejects_late_schedules() {
     driver.schedule(weak, i64::MAX, action);
     assert!(driver.inner.lock().heap.is_empty());
 }
+
+fn park_delay(rt: &TaskRuntime, owner: u64) -> (u64, u64) {
+    let task = rt.alloc_id();
+    let slot_id = rt.alloc_id();
+    let slot = WaitSlot::new(task, WaitKind::Delay, owner, None);
+    slot.park_state.store(PARK_PARKED, Ordering::Release);
+    rt.wait_slots.insert(slot_id, slot);
+    assert!(rt.bind_wait_slot_to_cancel(owner, slot_id));
+    (task, slot_id)
+}
+
+// Only inspect a quiescent manual runtime. Count actionable entries separately
+// from allocated heap storage; a future pruning policy may reduce either.
+fn timer_occupancy(rt: &TaskRuntime, batches: usize, phase: &str) -> (usize, usize) {
+    let timers = rt.timers.inner.lock();
+    let mut delays = 0;
+    let mut cancellations = 0;
+    for entry in &timers.heap {
+        match entry.0.action {
+            TimerAction::WinSlot { slot_id, .. } => {
+                if rt.wait_slots.with(slot_id, |s| s.outcome().0) == Some(super::super::types::WAIT_WAITING) {
+                    delays += 1;
+                }
+            }
+            TimerAction::CancelNode { node_id } => {
+                if rt.cancel_nodes.with(node_id, |n| n.canceled) == Some(false) {
+                    cancellations += 1;
+                }
+            }
+        }
+    }
+    eprintln!(
+        "timer_occupancy phase={phase} batches={batches} queued={} capacity={} live_delays={delays} live_cancellations={cancellations}",
+        timers.heap.len(),
+        timers.heap.capacity(),
+    );
+    (delays, cancellations)
+}
+
+#[test]
+fn far_deadlines_after_early_winners_only_wake_live_targets() {
+    const FAR: i64 = 86_400_000_000_000;
+    let rt = manual_runtime();
+    let schedule = |action| rt.timers.schedule(Arc::downgrade(&rt), FAR, action);
+    let delay_owner = rt.new_cancel_node(0);
+    let (task, slot_id) = park_delay(&rt, delay_owner);
+    schedule(TimerAction::WinSlot { slot_id, winner: WAIT_READY, hint: 0 });
+    let source = rt.new_cancel_node(0);
+    assert!(rt.register_cancel_callback(source, 17));
+    schedule(TimerAction::CancelNode { node_id: source });
+    assert_eq!(timer_occupancy(&rt, 0, "armed"), (1, 1));
+
+    for batch in 1..=16 {
+        for i in 0..128 {
+            let owner = rt.new_cancel_node(0);
+            let (stale_task, stale_slot) = park_delay(&rt, owner);
+            schedule(TimerAction::WinSlot { slot_id: stale_slot, winner: WAIT_READY, hint: 0 });
+            schedule(TimerAction::CancelNode { node_id: owner });
+            let expected = if i % 2 == 0 {
+                rt.cancel_node_cascade(owner);
+                WAIT_CANCELED
+            } else {
+                assert!(rt.win_wait_slot(stale_slot, WAIT_TIMEOUT, 0));
+                WAIT_TIMEOUT
+            };
+            assert_eq!(rt.global_ready.lock().pop_front(), Some(stale_task));
+            let slot = rt.take_and_cleanup_wait_slot(stale_slot).unwrap();
+            assert_eq!(slot.outcome(), (expected, 0));
+            rt.release_cancel_owner(owner);
+        }
+        if matches!(batch, 1 | 4 | 16) {
+            assert_eq!(timer_occupancy(&rt, batch, "before"), (1, 1));
+        }
+    }
+    let (early, next) = rt.timers.pop_due(FAR - 1);
+    assert!(early.is_empty());
+    assert_eq!(next, Some(FAR));
+    assert!(rt.global_ready.lock().is_empty());
+    assert_eq!(rt.pop_fired_callback(), 0);
+
+    drain(&rt, FAR);
+    assert_eq!(rt.global_ready.lock().pop_front(), Some(task));
+    assert_eq!(rt.take_and_cleanup_wait_slot(slot_id).unwrap().outcome(), (WAIT_READY, 0));
+    assert!(rt.is_cancel_node_canceled(source));
+    assert_eq!(rt.pop_fired_callback(), 17);
+    rt.release_cancel_owner(delay_owner);
+    rt.release_cancel_owner(source);
+    drain(&rt, FAR + 1);
+    assert_eq!(rt.pop_fired_callback(), 0);
+    assert!(rt.global_ready.lock().is_empty());
+    assert!(rt.cancel_nodes.collect_ids(|_| true).is_empty());
+    assert!(rt.wait_slots.collect_ids(|_| true).is_empty());
+    assert_eq!(timer_occupancy(&rt, 16, "after"), (0, 0));
+    assert!(rt.timers.inner.lock().heap.is_empty());
+}
+
+#[test]
+fn equal_deadline_timeout_and_cancel_follow_schedule_order_and_wake_once() {
+    for expected in [WAIT_TIMEOUT, WAIT_CANCELED] {
+        let rt = manual_runtime();
+        let owner = rt.new_cancel_node(0);
+        let (task, slot_id) = park_delay(&rt, owner);
+        let timeout = TimerAction::WinSlot { slot_id, winner: WAIT_TIMEOUT, hint: 0 };
+        let cancel = TimerAction::CancelNode { node_id: owner };
+        let actions = if expected == WAIT_TIMEOUT { [timeout, cancel] } else { [cancel, timeout] };
+        for action in actions {
+            rt.timers.schedule(Arc::downgrade(&rt), 10, action);
+        }
+        drain(&rt, 10);
+        assert_eq!(rt.global_ready.lock().pop_front(), Some(task));
+        assert!(rt.global_ready.lock().is_empty());
+        assert_eq!(rt.take_and_cleanup_wait_slot(slot_id).unwrap().outcome(), (expected, 0));
+        assert!(rt.is_cancel_node_canceled(owner));
+        rt.release_cancel_owner(owner);
+    }
+}
