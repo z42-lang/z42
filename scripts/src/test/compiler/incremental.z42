@@ -25,6 +25,7 @@ using Std.Crypto;
 using Std.Encoding;
 using Std.Collections;
 using Z42.Project;
+using Z42.Package;
 
 int _testIncremental() {
     Stopwatch sw = _procStart("test compiler incremental");
@@ -36,6 +37,7 @@ int _testIncremental() {
         if (bc != 0) { return bc; }
     }
     string libs = _libsDir(root);
+    if (!_incrCheckCandidates(root, Path.GetDirectoryName(driver), libs)) { return 1; }
     string scratch = _workOut(root, "src/compiler/z42c.pipeline", "incremental");
     if (Directory.Exists(scratch)) { Directory.Delete(scratch, true); }
 
@@ -51,6 +53,66 @@ int _testIncremental() {
     Console.WriteLine("\n✅ incremental reconciler: all dist files byte-identical (demo + demo-packed + xtask + stdlib readback)");
     _procEnd("test compiler incremental", sw);
     return 0;
+}
+
+// driver 先从入口目录加载兄弟包。必须与本轮成员产物一致，不能缺包后回落到 SDK。
+// stdlib 以 flat 为准，旧 driver 若带了同名库，运行时优先加载那份，也要比对。
+bool _incrCheckCandidates(string root, string dist, string libs) {
+    int minor = _treeZpkgMinor(root);
+    foreach (var name in _compilerMembers(root)) {
+        string actual = Path.Join(dist, name + ".zpkg");
+        string expected = _compilerMemberZpkg(root, name, "release");
+        if (!_incrCheckCandidate(actual, expected, minor, "compiler")) { return false; }
+    }
+    foreach (var name in _stdlibList(root)) {
+        string local = Path.Join(dist, name + ".zpkg");
+        string flat = Path.Join(libs, name + ".zpkg");
+        if (!_incrCheckCandidate(File.Exists(local) ? local : flat, flat, minor, "stdlib")) { return false; }
+    }
+    _vNormal("  incremental candidates: " + dist + " (stdlib: " + libs + ")");
+    return true;
+}
+
+bool _incrCheckCandidate(string actual, string expected, int minor, string target) {
+    string error = "";
+    try { error = _incrCandidateError(actual, expected, minor); }
+    catch (Exception e) { error = e.Message; }
+    if (error == "") { return true; }
+    ConsoleError.WriteLine("incremental: " + actual + ": " + error + " (expected " + expected
+        + "). Rebuild with ./xtask build " + target);
+    return false;
+}
+
+// xtask 由上一代 SDK 执行。只读稳定的头和段目录，不用种子的格式版本解码新一代调试数据。
+string _incrCandidateError(string actual, string expected, int minor) {
+    if (!File.Exists(actual)) { return "missing candidate"; }
+    if (!File.Exists(expected)) { return "missing reference package"; }
+    byte[] main = File.ReadAllBytes(actual);
+    if (!_selfHostDirectoryValid(main) || _zpkgU16(main, 6) != minor || (_zpkgU16(main, 8) & 4) != 0) {
+        return "invalid package header, directory or format version";
+    }
+    if (actual != expected && Hex.Encode(Blake3.HashLen(main, 32))
+        != Hex.Encode(Blake3.HashLen(File.ReadAllBytes(expected), 32))) {
+        return "shadowed candidate (different package contents)";
+    }
+    // indexed 的符号跟随散装模块；packed 也允许不分发旁文件。
+    string path = ZpkgWriterZ.SidecarPath(actual);
+    if ((_zpkgU16(main, 8) & 1) == 0 || !File.Exists(path)) { return ""; }
+    byte[] side = File.ReadAllBytes(path);
+    if (!_selfHostDirectoryValid(side) || (_zpkgU16(side, 8) & 4) == 0
+        || _zpkgU32(side, 4) != _zpkgU32(main, 4)) {
+        return "invalid symbol sidecar " + path;
+    }
+    var sections = SectionDir.Read(side, _zpkgU16(side, 10));
+    var a = SectionDir.Find(SectionDir.Read(main, _zpkgU16(main, 10)), "BLID");
+    var b = SectionDir.Find(sections, "BLID");
+    if (SectionDir.Find(sections, "MDBG") == null || a == null || b == null || a.Size < 16 || b.Size < 16) {
+        return "missing MDBG or invalid BLID for " + path;
+    }
+    for (int i = 0; i < 16; i = i + 1) {
+        if (main[a.Offset + i] != side[b.Offset + i]) { return "build_id mismatch: " + path; }
+    }
+    return "";
 }
 
 // 逐文件 touch 对账一个工程。projDir 内须有 t.z42.toml（dist 落 projDir/dist）。

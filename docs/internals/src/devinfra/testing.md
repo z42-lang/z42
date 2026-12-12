@@ -25,7 +25,7 @@
 | 语言 / VM | `xtask test e2e` | `src/tests/**` 的 golden，interp + JIT 双模；`--dir cross-zpkg` / `multi-exe` 是多包夹具 |
 | 库 | `xtask test stdlib [<lib>]` | `src/libraries/<lib>/tests/` 与编译器域库的 `[Test]`，由 `z42b` 调度 |
 | 编译器 | `xtask test compiler` | 自举不动点（gen1 == gen2 逐字节）+ 编译器 `[Test]` 单元 + 编译器 e2e |
-| | `xtask test compiler incremental` | 逐文件 touch，增量结果与全量**逐字节**相同 |
+| | `xtask test compiler incremental` | 清理夹具前核对 driver 目录中的编译器包、同名标准库副本及可选调试旁文件的构建 ID。逐文件 touch，增量结果与全量**逐字节**相同 |
 | | `xtask test compiler bootstrap [--rid <rid>]` | 自举边界：上一 nightly 的 z42c 能不能编当前 z42c 源 |
 | 工具链 | `xtask test toolchain [<comp>] [--target <name>]` | 各工程约定的 `tests/`、清单显式声明的 `[[test]]` 或 `[tests].include` 匹配的源。builder 的清单和命令行夹具单独执行 |
 | VM（Rust） | `xtask test runtime` | `src/runtime/src/*_tests.rs` + `src/runtime/tests/*.rs` |
