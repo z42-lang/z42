@@ -1,0 +1,103 @@
+namespace Z42DelegateDispatchBench;
+
+using Std;
+using Std.Harness;
+using Std.Runtime;
+
+// Each invocation sample runs two callbacks per round. Their shared checksum
+// is twice the sum of the first n odd numbers. Keep Apply indirect in release.
+long Rounds() { return 128L; }
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+long Apply((long) -> long f, long x) { return f(x); }
+
+long Score(long x) { return x * 2L + 1L; }
+
+void RepeatedCalls(Bencher b, (long) -> long f) {
+    long n = Rounds();
+    b.iter(() => {
+        long sum = 0L;
+        for (long i = 0L; i < n; i++) {
+            sum = sum + Apply(f, i) + Apply(f, i);
+        }
+        Assert.Equal(2L * n * n, sum);
+    });
+}
+
+[Benchmark]
+void delegate_prebuilt_closure(Bencher b) {
+    long bias = 1L;
+    RepeatedCalls(b, (long x) => x * 2L + bias);
+}
+
+[Benchmark]
+void delegate_method_group(Bencher b) {
+    (long) -> long f = Score;
+    RepeatedCalls(b, f);
+}
+
+long FreshCalls(long n, long bias) {
+    long sum = 0L;
+    for (long i = 0L; i < n; i++) {
+        (long) -> long f = (long x) => x * 2L + bias;
+        sum = sum + Apply(f, i) + Apply(f, i);
+    }
+    return sum;
+}
+
+[Benchmark]
+void delegate_fresh_closure(Bencher b) {
+    long n = Rounds();
+    b.iter(() => { Assert.Equal(2L * n * n, FreshCalls(n, 1L)); });
+}
+
+class Sink {
+    public long Total;
+    public void Add(long x) { this.Total = this.Total + x * 2L + 1L; }
+}
+
+MulticastAction<long> Pair(Sink sink, bool mixed) {
+    var bus = new MulticastAction<long>();
+    bus.Subscribe(sink.Add);
+    Action<long> handler = (long x) => { sink.Total = sink.Total + x * 2L + 1L; };
+    if (mixed) {
+        bus.SubscribeAdvanced(new StrongRef<Action<long>>(handler));
+    } else {
+        bus.Subscribe(handler);
+    }
+    return bus;
+}
+
+void FirePair(Bencher b, bool mixed) {
+    long n = Rounds();
+    Sink sink = new Sink();
+    var bus = Pair(sink, mixed);
+    b.iter(() => {
+        sink.Total = 0L;
+        for (long i = 0L; i < n; i++) { bus.Invoke(i); }
+        Assert.Equal(2L * n * n, sink.Total);
+    });
+}
+
+[Benchmark]
+void multicast_two_strong(Bencher b) { FirePair(b, false); }
+
+[Benchmark]
+void multicast_strong_and_advanced(Bencher b) { FirePair(b, true); }
+
+// Measure construction and subscription separately. Count observes both
+// registrations without dispatching either callback.
+[Benchmark]
+void multicast_subscribe_pair(Bencher b) {
+    long n = Rounds();
+    Sink sink = new Sink();
+    b.iter(() => {
+        long total = 0L;
+        for (long i = 0L; i < n; i++) {
+            var bus = Pair(sink, false);
+            total = total + (long)bus.Count();
+        }
+        Assert.Equal(2L * n, total);
+        Assert.Equal(0L, sink.Total);
+    });
+}

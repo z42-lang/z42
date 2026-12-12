@@ -219,7 +219,9 @@ advanced[] + advancedAlive[]   ← ISubscription 包装，slow loop 走 IsAlive/
 比较，**命中不 break**——同一 handler 订阅多次，一次 `Unsubscribe` 全清，对齐用户对
 `x -= h` 的预期"h 不再被通知"）。
 
-`Invoke` 先把两个数组各拷一份快照再遍历（COW）；`continueOnException=true` 时用一个
+`Invoke` 在首个回调前固定普通和高级通道的处理器及存活位快照。高级通道没有槽位时，
+内部遍历跳过两个空数组的复制。回调期间新增的订阅从下次调用起生效。
+`continueOnException=true` 时用一个
 初始容量 8、翻倍扩容的失败缓冲累积 `(exception, index)`，跑完后 trim 成精确长度再抛。
 
 **索引口径**：`FailureIndices` 是"实际调用序"的 0-based 下标（strong 先、advanced 后），

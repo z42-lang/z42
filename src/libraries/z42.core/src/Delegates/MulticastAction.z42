@@ -43,10 +43,10 @@ public sealed class MulticastAction<T> : MulticastDelegate<Action<T>> {
     public void Invoke(T arg, bool continueOnException = false) {
         Action<T>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Action<T>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Action<T>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         if (!continueOnException) {
@@ -208,10 +208,10 @@ public sealed class MulticastAction : MulticastDelegate<Action> {
     public void Invoke(bool continueOnException = false) {
         Action[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Action>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Action>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         if (!continueOnException) {
@@ -373,10 +373,10 @@ public sealed class MulticastAction<T1, T2> : MulticastDelegate<Action<T1, T2>> 
     public void Invoke(T1 a, T2 b, bool continueOnException = false) {
         Action<T1, T2>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Action<T1, T2>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Action<T1, T2>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         if (!continueOnException) {
@@ -538,10 +538,10 @@ public sealed class MulticastAction<T1, T2, T3> : MulticastDelegate<Action<T1, T
     public void Invoke(T1 a, T2 b, T3 c, bool continueOnException = false) {
         Action<T1, T2, T3>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Action<T1, T2, T3>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Action<T1, T2, T3>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         if (!continueOnException) {
@@ -703,10 +703,10 @@ public sealed class MulticastAction<T1, T2, T3, T4> : MulticastDelegate<Action<T
     public void Invoke(T1 a, T2 b, T3 c, T4 d, bool continueOnException = false) {
         Action<T1, T2, T3, T4>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Action<T1, T2, T3, T4>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Action<T1, T2, T3, T4>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         if (!continueOnException) {

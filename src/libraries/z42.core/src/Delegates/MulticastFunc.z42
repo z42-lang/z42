@@ -48,10 +48,10 @@ public sealed class MulticastFunc<TArg, TResult> : MulticastDelegate<Func<TArg, 
         // ── strong snapshot + fast loop ──
         Func<TArg, TResult>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Func<TArg, TResult>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Func<TArg, TResult>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         // 先统计活跃 handler 总数确定 result 长度
@@ -238,10 +238,10 @@ public sealed class MulticastFunc<T1, T2, TResult> : MulticastDelegate<Func<T1, 
         // ── strong snapshot + fast loop ──
         Func<T1, T2, TResult>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Func<T1, T2, TResult>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Func<T1, T2, TResult>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         // 先统计活跃 handler 总数确定 result 长度
@@ -428,10 +428,10 @@ public sealed class MulticastFunc<T1, T2, T3, TResult> : MulticastDelegate<Func<
         // ── strong snapshot + fast loop ──
         Func<T1, T2, T3, TResult>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Func<T1, T2, T3, TResult>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Func<T1, T2, T3, TResult>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         // 先统计活跃 handler 总数确定 result 长度
@@ -618,10 +618,10 @@ public sealed class MulticastFunc<T1, T2, T3, T4, TResult> : MulticastDelegate<F
         // ── strong snapshot + fast loop ──
         Func<T1, T2, T3, T4, TResult>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Func<T1, T2, T3, T4, TResult>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Func<T1, T2, T3, T4, TResult>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         // 先统计活跃 handler 总数确定 result 长度

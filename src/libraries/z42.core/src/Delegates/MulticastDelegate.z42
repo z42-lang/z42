@@ -122,8 +122,8 @@ public class MulticastDelegate<THandler> where THandler : Delegate {
 
     // ── 遍历快照（Invoke 的公共前置）─────────────────────────────────────────
     // 各族 Invoke 的循环体（fail-fast / 聚合 / 结果收集 / All/Any 短路）语义逐族不同，
-    // 留在具体类；这里只提供 COW 快照的统一取法。四个数组在 Invoke 开始时连续取，
-    // 与原内联双循环同一时点 ⇒ 单线程下逐位一致。
+    // 留在具体类；这里只提供 COW 快照的统一取法。在首个回调前固定两通道的边界，
+    // 高级通道没有槽位时，内部遍历无需创建两个空快照。
 
     /// strong 通道 handler 快照。
     public THandler[] StrongSnapshot() {
@@ -142,6 +142,9 @@ public class MulticastDelegate<THandler> where THandler : Delegate {
         while (i < sn) { snap[i] = this.strongAlive[i]; i = i + 1; }
         return snap;
     }
+
+    // 退订会留下空位。这里需要物理槽数，不能用活跃订阅数替代。
+    internal int AdvancedSlotCount() { return this.advancedCount; }
 
     /// advanced 通道包装器快照。
     public ISubscription<THandler>[] AdvancedSnapshot() {
