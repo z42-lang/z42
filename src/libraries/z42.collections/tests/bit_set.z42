@@ -1,0 +1,77 @@
+namespace Z42BitSetTests;
+
+using Std.Collections;
+using Std.Harness;
+
+[Test]
+void test_bit_set_boundaries() {
+    foreach (int n in new int[]{ 0, 1, 31, 32, 63, 64, 65, 127, 128, 129 }) {
+        var set = new BitSet(n);
+        Assert.Equal(n, set.Length);
+        Assert.Equal(0, set.Count());
+        set.SetAll(true);
+        Assert.Equal(n, set.Count());
+        for (int i = 0; i < n; i++) { Assert.True(set[i]); }
+        set.IntersectWith(set);
+        set.UnionWith(set);
+        Assert.Equal(n, set.Count());
+        set.ExceptWith(set);
+        Assert.Equal(0, set.Count());
+    }
+}
+
+[Test]
+void test_bit_set_rejects_invalid_inputs_before_mutation() {
+    var set = new BitSet(65);
+    set[64] = true;
+    Assert.Throws("ArgumentOutOfRangeException", () => new BitSet(-1));
+    Assert.Throws("ArgumentOutOfRangeException", () => { set[-1] = true; });
+    Assert.Throws("ArgumentOutOfRangeException", () => { bool b = set[65]; });
+    Assert.Throws("ArgumentException", () => set.IntersectWith(new BitSet(66)));
+    Assert.Throws("ArgumentException", () => set.UnionWith(new BitSet(64)));
+    Assert.Throws("ArgumentNullException", () => set.ExceptWith(null));
+    Assert.True(set[64]);
+    Assert.Equal(1, set.Count());
+}
+
+[Test]
+void test_bit_set_matches_boolean_array() {
+    int n = 131;
+    var left = new BitSet(n);
+    var right = new BitSet(n);
+    bool[] a = new bool[n];
+    bool[] b = new bool[n];
+    int seed = 17;
+    for (int step = 0; step < 180; step++) {
+        seed = (seed * 251 + 101) % 65521;
+        int index = seed % n;
+        int op = seed % 10;
+        if (op < 3) {
+            a[index] = !a[index];
+            left[index] = !left[index];
+        } else if (op < 6) {
+            b[index] = !b[index];
+            right[index] = !right[index];
+        } else if (op == 6) {
+            left.UnionWith(right);
+            for (int i = 0; i < n; i++) { a[i] = a[i] || b[i]; }
+        } else if (op == 7) {
+            left.IntersectWith(right);
+            for (int i = 0; i < n; i++) { a[i] = a[i] && b[i]; }
+        } else if (op == 8) {
+            left.ExceptWith(right);
+            for (int i = 0; i < n; i++) { a[i] = a[i] && !b[i]; }
+        } else {
+            bool value = seed % 3 == 0;
+            left.SetAll(value);
+            for (int i = 0; i < n; i++) { a[i] = value; }
+        }
+        int members = 0;
+        for (int i = 0; i < n; i++) {
+            Assert.Equal(a[i], left[i]);
+            Assert.Equal(b[i], right[i]);
+            if (a[i]) { members++; }
+        }
+        Assert.Equal(members, left.Count());
+    }
+}

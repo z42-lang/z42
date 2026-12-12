@@ -16,6 +16,7 @@ z42 **次级集合类型**（FIFO / LIFO / 有序 / 专用场景容器）。
 |---|---|
 | 队列 / 栈 | `Std.Collections.Queue<T>`（`src/Queue.z42`）、`Stack<T>`（`src/Stack.z42`） |
 | 双向链表 | `Std.Collections.LinkedList<T>` / `LinkedListNode<T>`（`src/LinkedList.z42`） |
+| 固定范围位集合 | `Std.Collections.BitSet`（`src/BitSet.z42`） |
 | 有序集合 / 优先队列 | `Std.Collections.SortedSet<T>`（`src/SortedSet.z42`）、`PriorityQueue<T>`（`src/PriorityQueue.z42`） |
 
 ## 核心文件
@@ -25,6 +26,7 @@ z42 **次级集合类型**（FIFO / LIFO / 有序 / 专用场景容器）。
 | `Queue.z42` | `Queue<T>` | 队列（FIFO） |
 | `Stack.z42` | `Stack<T>` | 栈（LIFO） |
 | `LinkedList.z42` | `LinkedList<T>` / `LinkedListNode<T>` | 双向链表（O(1) 端点 / O(n) Find） |
+| `BitSet.z42` | `BitSet` | 按位索引，按 64 位字原地计算并集、交集与差集 |
 | `SortedSet.z42` | `SortedSet<T> where T: IComparable` | 有序集合，CompareTo == 0 判定成员等价 |
 | `PriorityQueue.z42` | `PriorityQueue<T> where T: IComparable` | 最小堆优先队列（O(log n) Enqueue/Dequeue / O(1) Peek） |
 

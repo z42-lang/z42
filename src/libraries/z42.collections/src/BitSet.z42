@@ -1,0 +1,99 @@
+namespace Std.Collections;
+
+/// 在固定范围 `[0, Length)` 内记录成员，初始为空。用索引器读写单个位。
+/// 并、交、差原地更新当前集合，要求两个集合的 Length 相同。
+///
+/// ```z42
+/// var live = new BitSet(128);
+/// live[64] = true;
+/// var defined = new BitSet(128);
+/// defined[64] = true;
+/// live.ExceptWith(defined);
+/// Assert.False(live[64]);
+/// ```
+public sealed class BitSet {
+    private long[] _words;
+    private int _length;
+
+    /// 创建可容纳 length 个位的空集合。负长度抛 ArgumentOutOfRangeException。
+    public BitSet(int length) {
+        if (length < 0) { throw new ArgumentOutOfRangeException("BitSet: negative length"); }
+        this._length = length;
+        int words = length >> 6;
+        if ((length & 63) != 0) { words = words + 1; }
+        this._words = new long[words];
+    }
+
+    /// 可用的位数，固定不变。
+    public int Length { get { return this._length; } }
+
+    /// 查询或设置 index 是否属于集合。越界抛 ArgumentOutOfRangeException。
+    public bool this[int index] {
+        get {
+            this.CheckIndex(index);
+            return (this._words[index >> 6] & (1L << (index & 63))) != 0L;
+        }
+        set {
+            this.CheckIndex(index);
+            int i = index >> 6;
+            long mask = 1L << (index & 63);
+            if (value) { this._words[i] = this._words[i] | mask; }
+            else { this._words[i] = this._words[i] & ~mask; }
+        }
+    }
+
+    /// 返回置位的成员数。
+    public int Count() {
+        int count = 0;
+        for (int i = 0; i < this._words.Length; i++) {
+            long word = this._words[i];
+            if (word < 0L) { count++; word = word & ~(1L << 63); }
+            while (word != 0L) { word = word & (word - 1L); count++; }
+        }
+        return count;
+    }
+
+    /// 将所有有效位设为 value。尾字中超出 Length 的位始终为零。
+    public void SetAll(bool value) {
+        long fill = value ? -1L : 0L;
+        int n = this._words.Length;
+        for (int i = 0; i < n; i++) { this._words[i] = fill; }
+        int tail = this._length & 63;
+        if (value && tail != 0) { this._words[n - 1] = ~(-1L << tail); }
+    }
+
+    /// 加入 other 的全部成员。传入 null 或长度不一致时抛 ArgumentException 或其子类。
+    public void UnionWith(BitSet other) {
+        this.CheckOther(other);
+        for (int i = 0; i < this._words.Length; i++) {
+            this._words[i] = this._words[i] | other._words[i];
+        }
+    }
+
+    /// 仅保留 other 中也有的成员。传入 null 或长度不一致时抛 ArgumentException 或其子类。
+    public void IntersectWith(BitSet other) {
+        this.CheckOther(other);
+        for (int i = 0; i < this._words.Length; i++) {
+            this._words[i] = this._words[i] & other._words[i];
+        }
+    }
+
+    /// 删除 other 的全部成员。传入 null 或长度不一致时抛 ArgumentException 或其子类。
+    public void ExceptWith(BitSet other) {
+        this.CheckOther(other);
+        for (int i = 0; i < this._words.Length; i++) {
+            this._words[i] = this._words[i] & ~other._words[i];
+        }
+    }
+
+    private void CheckIndex(int index) {
+        if (index < 0 || index >= this._length) {
+            throw new ArgumentOutOfRangeException("BitSet: index out of range");
+        }
+    }
+
+    private void CheckOther(BitSet other) {
+        if (other == null) { throw new ArgumentNullException("BitSet: other is null"); }
+        if (other._length != this._length) { throw new ArgumentException("BitSet: different lengths"); }
+    }
+}

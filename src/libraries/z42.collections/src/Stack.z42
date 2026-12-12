@@ -1,16 +1,15 @@
 //! 进阶集合容器。
 //!
 //! Stack（LIFO）/ Queue（FIFO）/ LinkedList / LinkedListNode（双向链表）、
-//! PriorityQueue（最小堆）、SortedSet（有序去重集合）。
+//! PriorityQueue（最小堆）、SortedSet（有序去重集合）、BitSet（固定范围位集合）。
 //! 最基础的 List / Dictionary / HashSet 不在本包，它们随 z42.core 隐式可用。
-//! 本包的五个类型共用同一个 Std.Collections 命名空间，但要显式声明包依赖才能用。
+//! 本包各类型共用 Std.Collections 命名空间，要显式声明包依赖才能用。
 //!
 //! ## 不支持
 //!
-//! - 五个类型都不能直接 foreach（都没有 GetEnumerator()，也没有索引器）。
-//!   写了能通过编译，但运行期以 ArrayLen: expected array, got Object(...) 终止。
-//!   Stack / Queue / LinkedList / SortedSet 请用 ToArray()；PriorityQueue 连 ToArray() 都没有。
-//! - 没有预分配容量的构造器：五个类型都只有无参构造器。
+//! - 不支持直接 foreach。Stack / Queue / LinkedList / SortedSet 请用 ToArray()。
+//!   PriorityQueue 没有 ToArray()。BitSet 可按索引读取 [0, Length) 范围内的成员状态。
+//! - Stack / Queue / LinkedList / SortedSet / PriorityQueue 只有无参构造器。BitSet 创建时须指定长度。
 //! - 不能从既有集合 / 数组构造：没有 new Queue<T>(items) 这类构造器，只能逐个加。
 //! - 没有自定义比较器：顺序固定由元素的 CompareTo（PriorityQueue / SortedSet）、
 //!   SortedSet 的成员等价由 CompareTo == 0 决定；LinkedList 的相等由 Equals 决定，构造器不接受比较器。
