@@ -64,6 +64,7 @@ public sealed class JsonTokenReader {
         this._kind = this.Next();
         this._failed = false;
         this._done = this._kind == JsonTokenKind.None;
+        if (this._done) { this._buffer = null; }
         return !this._done;
     }
 
