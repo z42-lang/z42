@@ -21,12 +21,18 @@ public sealed class IrLicm {
         if (cfg == null) { return; }   // <2 块 / 有异常表 → 跳过
         int n = cfg.N;
         bool[] isHeader = IrLoopUtil.Headers(cfg);
+        // 外提只移动原指令，保留每个 dst 和取址槽位的全函数计数。只在本次 Run 内共享；
+        // 若以后新增、删除或改写定义，必须在下一循环前丢弃计数。定义所在块仍按循环重算。
+        int[] defsGlobal = null;
         int h = 0;
         while (h < n) {
             if (isHeader[h]) {
                 bool[] inLoop = IrLoopUtil.LoopBody(cfg, h);
                 int ph = IrLoopUtil.CleanPreheader(f, cfg, h, inLoop);
-                if (ph >= 0) { IrLicm._hoistInvariants(f, n, inLoop, ph, h, cfg, optSet, pureTable); }
+                if (ph >= 0 && !IrSuspendLiveness.LoopHasSuspend(f, inLoop)) {
+                    if (defsGlobal == null) { defsGlobal = IrRegCounts.Defs(f); }
+                    IrLicm._hoistInvariants(f, n, inLoop, ph, h, cfg, optSet, pureTable, defsGlobal);
+                }
             }
             h = h + 1;
         }
@@ -34,8 +40,8 @@ public sealed class IrLicm {
 
     // 不变量分析 + 外提到 pre-header。
     [Suppress("style.fnLinesHard", "80 body lines；拆分见 code-organization.md")]
-    private static void _hoistInvariants(IrFunction f, int n, bool[] inLoop, int ph, int h, LoopCfg cfg, int optSet, PureTable pureTable) {
-        if (IrSuspendLiveness.LoopHasSuspend(f, inLoop)) { return; }
+    private static void _hoistInvariants(IrFunction f, int n, bool[] inLoop, int ph, int h, LoopCfg cfg,
+                                         int optSet, PureTable pureTable, int[] defsGlobal) {
         int rc = f.MaxReg + 2;
         // defInLoop[reg] = 该 reg 在**被 header 支配的任一块**中定义（= 循环支配域，**含**异常/多出口退出块——
         // 后者被「latch 反向可达」的循环体排除，但仍受 header 支配。用 header 支配域而非反向可达体，
@@ -43,9 +49,7 @@ public sealed class IrLicm {
         // ：TopoOrder 嵌套循环+throw 的 undefined register 即此因）。所有真循环块都受 header 支配 ⊆ 支配域，
         // 故此判定对不变性**保守安全**（可能少提循环外后继块的定义，但绝不误提）。
         bool[] defInLoop = new bool[rc];
-        // defsGlobal 复用 IrRegCounts.DefsCap（含 LoadLocalAddrInstr 取址计数），避免取址局部被误判单赋值外提；
         // 被取址的槽位同步标入 defInLoop，防止读该槽位的循环内表达式被误判不变而外提。
-        int[] defsGlobal = IrRegCounts.DefsCap(f, rc);
         int b = 0;
         while (b < n) {
             bool headerDom = IrLoopUtil.DomHas(cfg, b, h);

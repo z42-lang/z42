@@ -152,3 +152,27 @@ void test_loop_reuse_requires_full_ctor_and_local_aliases() {
     Assert.True(f.Blocks[0].Instrs[0] is ObjNewInstr);
     Assert.True(body.Instrs[0] is CallInstr);
 }
+
+[Test]
+void test_licm_preserves_global_defs_across_loops_and_recomputes_on_next_run() {
+    var f = LicmFixture.Make(3, 2);
+    // 两个循环都定义 r1，第三个循环取 r5 的地址；两者都不能按单赋值外提。
+    f.Blocks[5].Instrs[0] = new ConstI64Instr(new TypedReg(1, IrType.I64), "2");
+    f.Blocks[8].Instrs[1] = new LoadLocalAddrInstr(new TypedReg(6, IrType.Ref), new TypedReg(5, IrType.I64));
+    var before = IrRegCounts.Defs(f);
+    IrLicm.Run(f, Opt.Licm, null);
+    var after = IrRegCounts.Defs(f);
+    for (int i = 0; i < before.Length; i = i + 1) { Assert.Equal(before[i], after[i]); }
+    Assert.Equal(1, f.Blocks[0].InstrCount);
+    Assert.Equal(1, f.Blocks[3].InstrCount);
+    Assert.Equal(0, f.Blocks[6].InstrCount);
+    Assert.Equal(2, f.Blocks[8].InstrCount);
+
+    // 模拟后续变换移除第二个定义和取址，再次运行必须重新识别唯一写入。
+    f.Blocks[5].InstrCount = 0;
+    f.Blocks[8].InstrCount = 1;
+    IrLicm.Run(f, Opt.Licm, null);
+    Assert.Equal(2, f.Blocks[0].InstrCount);
+    Assert.Equal(1, f.Blocks[6].InstrCount);
+    Assert.Equal(0, f.Blocks[8].InstrCount);
+}
