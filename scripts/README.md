@@ -228,6 +228,7 @@ scripts/
     │   └── merge_selfcheck.z42   PR 合并基线与 bench 拒绝条件的回归
     ├── ci/                 `ci <op>`：GitHub Actions 上的控制策略（验证范围、重试、发布、取消被取代的运行）
     │   ├── command.z42           `ci` 族的命令类
+    │   ├── compiler_graph_selfcheck.z42  编译器工作区的依赖方向、成员与循环检查，随 `check xtask` 执行
     │   ├── github.z42            GitHub API 传输层（可注入，离线自检用假实现）
     │   ├── host.z42              `ci test-host`：按共享计划选本机要跑的 stage 与 stdlib 矩阵
     │   ├── host_selfcheck.z42    宿主验证策略回归

@@ -1,0 +1,91 @@
+namespace Z42Xtask;
+
+using Std.IO;
+using Z42.Project;
+
+// 拓扑校验归 SDK。仅在失败时从显式图补出一条闭环，便于定位到具体的清单行。
+string _compilerCycle(WorkspaceGraph graph, int node, int[] stack, int depth, bool[] done) {
+    if (done[node]) { return ""; }
+    for (int i = 0; i < depth; i++) {
+        if (stack[i] != node) { continue; }
+        string path = graph.Names[node];
+        for (int j = i + 1; j < depth; j++) { path = path + " -> " + graph.Names[stack[j]]; }
+        return path + " -> " + graph.Names[node];
+    }
+    stack[depth] = node;
+    for (int i = 0; i < graph.Lengths[node]; i++) {
+        string dep = graph.Dependencies[graph.Offsets[node] + i];
+        int next = WorkspacePlan.IndexOfName(graph.Names, graph.Names.Length, dep);
+        if (next < 0) { continue; }
+        string path = _compilerCycle(graph, next, stack, depth + 1, done);
+        if (path.Length > 0) { return path; }
+    }
+    done[node] = true;
+    return "";
+}
+
+string _compilerGraphDetail(WorkspaceGraph graph) {
+    int[] stack = new int[graph.Names.Length];
+    bool[] done = new bool[graph.Names.Length];
+    for (int i = 0; i < graph.Names.Length; i++) {
+        string path = _compilerCycle(graph, i, stack, 0, done);
+        if (path.Length > 0) { return " (" + path + ")"; }
+    }
+    return "";
+}
+
+void _checkCompilerGraph(string toml) {
+    WorkspaceManifest ws = ManifestLoader.LoadWorkspace(toml);
+    WorkspacePlan.RejectUnknownKeys(ws, toml);
+    WorkspaceGraph graph = ws.Graph;
+    if (graph == null) { throw new Exception(toml + ": missing workspace.build.graph"); }
+    // driver 是可执行入口。上一代 driver 预建当前源码属于跨代工具调用，不在同一代成员图中。
+    for (int i = 0; i < graph.Names.Length; i++) {
+        for (int j = 0; j < graph.Lengths[i]; j++) {
+            if (graph.Dependencies[graph.Offsets[i] + j] == "z42c.driver") {
+                throw new Exception(toml + ": forbidden compiler dependency: " + graph.Names[i] + " -> z42c.driver");
+            }
+        }
+    }
+    string dir = Path.GetDirectoryName(toml);
+    try {
+        // DiscoverMembers 自动把成员清单中的内部引用绑定到显式图，非默认成员也参与验证。
+        WorkspaceMembers members = WorkspacePlan.DiscoverMembers(dir, ws);
+        WorkspacePlan.SelectDefault(dir, ws, members);
+    } catch (Exception e) {
+        throw new Exception(toml + ": " + e.Message + _compilerGraphDetail(graph));
+    }
+}
+
+void _rejectCompilerGraph(string toml, string text, string reason) {
+    File.WriteAllText(toml, text);
+    string error = "";
+    try { _checkCompilerGraph(toml); } catch (Exception e) { error = e.Message; }
+    _gateAssert(error.Contains(reason), "expected compiler graph error " + reason + ", got " + error);
+}
+
+int _selfcheckCompilerGraph() {
+    _checkCompilerGraph(_compilerWsToml(_root()));
+    string dir = _xtaskWork(_root(), "compiler-graph");
+    _resetDir(dir);
+    try {
+        _scWrite(dir, "core/z42.toml", "[project]\nname='z42c.core'\n");
+        _scWrite(dir, "driver/z42.toml", "[project]\nname='z42c.driver'\n");
+        _scWrite(dir, "doc/z42.toml", "[project]\nname='z42.doc'\n[dependencies]\n'z42c.core'={version='*',deploy='sdk'}\n");
+        _scWrite(dir, "doc/tests/unit/unit.z42.toml", "[project]\nname='unit'\n");
+        string toml = Path.Join(dir, "z42.workspace.toml");
+        string header = "[workspace]\nmembers=['*']\ndefault_members=['z42c.driver']\n[workspace.build.graph]\n";
+        string driver = "'z42c.driver'=['z42c.core']\n";
+        string core = "'z42c.core'=[]\n";
+        string doc = "'z42.doc'=['z42c.core']\n";
+        File.WriteAllText(toml, header + driver + core + doc);
+        _checkCompilerGraph(toml);
+        _rejectCompilerGraph(toml, header + driver + core, "every discovered member");
+        _rejectCompilerGraph(toml, header + driver + doc + "'z42c.core'=['missing']\n", "unknown prerequisite: missing");
+        _rejectCompilerGraph(toml, header + driver + core + "'z42.doc'=[]\n", "omits declared prerequisite: z42c.core");
+        _rejectCompilerGraph(toml, header + driver + doc + "'z42c.core'=['z42.doc']\n", "z42.doc -> z42c.core -> z42.doc");
+        _rejectCompilerGraph(toml, header + driver + doc + "'z42c.core'=['z42c.driver']\n", "forbidden compiler dependency: z42c.core -> z42c.driver");
+        _rejectCompilerGraph(toml, header + driver + core + "'z42.doc'=['z42c.core','z42c.driver']\n", "forbidden compiler dependency: z42.doc -> z42c.driver");
+    } finally { Directory.Delete(dir, true); }
+    return 0;
+}
