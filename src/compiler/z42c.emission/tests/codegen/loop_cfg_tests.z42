@@ -4,6 +4,16 @@ using LoopCfgBench;
 using Z42.IR;
 using Std.Harness;
 
+void _checkDomQueries(DenseCfg dense, LoopCfg cfg) {
+    for (int b = 0; b < cfg.N; b = b + 1) {
+        for (int x = 0; x < cfg.N; x = x + 1) {
+            if (DenseLoopReference.DomHas(dense, b, x) != IrLoopUtil.DomHas(cfg, b, x)) {
+                throw new Exception("dominance mismatch: block " + b.ToString() + ", dominator " + x.ToString());
+            }
+        }
+    }
+}
+
 [Test]
 void test_sparse_cfg_matches_dense_reference() {
     int trial = 0;
@@ -11,12 +21,10 @@ void test_sparse_cfg_matches_dense_reference() {
         IrFunction f = LoopCfgFixture.Make(2 + trial % 131, trial % 4);
         LoopCfg sparse = IrLoopUtil.BuildCfg(f);
         DenseCfg dense = DenseLoopReference.BuildCfg(f);
-        Assert.Equal(dense.Dom.Length, sparse.Dom.Length);
-        int i = 0;
-        while (i < dense.Dom.Length) { Assert.Equal(dense.Dom[i], sparse.Dom[i]); i = i + 1; }
+        _checkDomQueries(dense, sparse);
         bool[] a = IrLoopUtil.Headers(sparse);
         bool[] b = DenseLoopReference.Headers(dense);
-        i = 0;
+        int i = 0;
         while (i < sparse.N) {
             Assert.Equal(b[i], a[i]);
             if (a[i]) {
@@ -51,6 +59,32 @@ void test_cfg_label_index_preserves_first_duplicate_and_missing_targets() {
     Assert.Equal(-1, cfg.S0[31]);
     int i = 0;
     while (i < cfg.N) { Assert.Equal(dense.S0[i], cfg.S0[i]); Assert.Equal(dense.S1[i], cfg.S1[i]); i = i + 1; }
-    i = 0;
-    while (i < cfg.Dom.Length) { Assert.Equal(dense.Dom[i], cfg.Dom[i]); i = i + 1; }
+    _checkDomQueries(dense, cfg);
+}
+
+[Test]
+void test_dominator_intervals_match_dense_cycles_and_merges() {
+    IrFunction f = LoopCfgFixture.Make(145, 0);
+    var cond = new TypedReg(0, IrType.Bool);
+    // Diamond and irreducible loop with two distinct entries.
+    f.Blocks[0].Term = new BrCondTerm(cond, "b1", "b2");
+    f.Blocks[1].Term = new BrTerm("b3");
+    f.Blocks[3].Term = new BrCondTerm(cond, "b4", "b5");
+    f.Blocks[5].Term = new BrCondTerm(cond, "b4", "b6");
+    f.Blocks[9].Term = new BrCondTerm(cond, "b9", "b10");
+    // An unreachable cycle points into the reachable tail. Its original rows stay universal.
+    f.Blocks[10].Term = new BrTerm("b13");
+    f.Blocks[12].Term = new BrCondTerm(cond, "b11", "b14");
+    _checkDomQueries(DenseLoopReference.BuildCfg(f), IrLoopUtil.BuildCfg(f));
+    f.Blocks[0].Term = new BrTerm("b0");
+    _checkDomQueries(DenseLoopReference.BuildCfg(f), IrLoopUtil.BuildCfg(f));
+}
+
+[Test]
+void test_deep_dominator_tree_has_linear_storage() {
+    int n = 16384;
+    LoopCfg cfg = IrLoopUtil.BuildCfg(LoopCfgFixture.Make(n, 1));
+    Assert.Equal(n * 2, cfg.Dom.Length);
+    Assert.True(IrLoopUtil.DomHas(cfg, n - 1, 1));
+    Assert.False(IrLoopUtil.DomHas(cfg, 1, n - 1));
 }

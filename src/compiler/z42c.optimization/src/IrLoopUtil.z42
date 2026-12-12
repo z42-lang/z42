@@ -5,7 +5,7 @@
 //
 // ── 分析步骤与安全边界──────────────────────────────────────────────
 //   ① CFG：从各块终结子取后继（Br→1 / BrCond→2 / Ret·Throw→0），反转得前驱稀疏邻接表。
-//   ② 支配：迭代数据流 `dom[b] = {b} ∪ (∩ dom[preds])`（entry=Blocks[0]）。
+//   ② 支配：小图使用位图，大图使用直接支配树区间（entry=Blocks[0]）。
 //   ③ 回边：边 b→h 且 h 支配 b → 自然循环，header=h；循环体 = h + 从各 latch 反向可达（不过 h）。
 //   ④ pre-header（保守）：h 的**唯一**循环外前驱 `ph` 且 `ph` 终结子 = `br h` → 干净；否则 -1（调用方跳过）。
 //
@@ -22,14 +22,15 @@ public sealed class LoopCfg {
     public int[]  S1;        // 后继 1（-1=无）
     public int[] PredOff;   // 块 b 的前驱区间 [PredOff[b], PredOff[b+1])
     public int[] Preds;     // 各区间按源块下标升序，同一源块只登记一次
-    // 支配集位图：x 支配 b ⟺ `(Dom[b*DW + (x>>4)] & (1 << (x & 15))) != 0`。
+    // DW=0 时 Dom 是支配树的先序区间 [Dom[2*b],Dom[2*b+1])。调用方统一经过 DomHas 查询。
+    // DW>0 时为支配集位图。
     // 原来是 bool[N*N]，改成每 **16** 个块一个 int —— 交集/写回的内层循环宽度 /16，分配量同理。
     // ⚠ 为什么是 16 而不是 32：z42 的整数运算在运行时走 i64（`1 << 31` = 2147483648），
     // 但 `int[]` 是 packed **i32** 存储 —— 存进去再读回来是 -2147483648。32 位/字会让第 31 位
     // 存读不一致，迭代不动点永不收敛（实测挂死）。16 位/字让所有字值恒在 [0, 65535]，
     // 不碰符号位，存读逐位相等。点查询只有 4 处（Headers ×2、LoopBody ×1、IrLicm ×1）。
     public int[]  Dom;
-    public int    DW;        // = (N + 15) / 16，Dom 的行宽（字数）
+    public int    DW;
 }
 
 public sealed class IrLoopUtil {
@@ -68,6 +69,11 @@ public sealed class IrLoopUtil {
         LoopCfg cfg = new LoopCfg();
         cfg.N = n; cfg.S0 = s0; cfg.S1 = s1;
         IrLoopUtil._buildPreds(cfg);
+        if (n >= 128) {
+            cfg.DW = 0;
+            cfg.Dom = IrLoopUtil._domIntervals(cfg);
+            return cfg;
+        }
         int dw = (n + 15) / 16;
         cfg.DW = dw;
         cfg.Dom = IrLoopUtil._computeDom(n, dw, cfg.PredOff, cfg.Preds);
@@ -175,9 +181,102 @@ public sealed class IrLoopUtil {
         return -1;
     }
 
-    // 支配位图点查询：x 是否支配 b。
+    // 不可达块的所有前驱也不可达，因此原位图的不动点始终是全集。
+    // 用零起点标记它们，查询不可达 b 恒为真；不可达 x 的空区间不支配可达块。
     public static bool DomHas(LoopCfg cfg, int b, int x) {
+        if (cfg.DW == 0) {
+            int pos = cfg.Dom[b * 2];
+            return pos == 0 || (cfg.Dom[x * 2] <= pos && pos < cfg.Dom[x * 2 + 1]);
+        }
         return (cfg.Dom[b * cfg.DW + (x >> 4)] & (1 << (x & 15))) != 0;
+    }
+
+    // 从入口迭代 DFS，返回逆后序在 order 中的起点。rank 暂存栈帧的后继游标，
+    // 正数为出栈后的一基逆后序编号，0 为未访问。缺失标签沿用无边语义。
+    private static int _reversePostorder(LoopCfg cfg, int[] stack, int[] order, int[] rank) {
+        int start = cfg.N;
+        int top = 0;
+        stack[0] = 0;
+        rank[0] = -1;
+        while (top >= 0) {
+            int b = stack[top];
+            if (rank[b] == -3) {
+                rank[b] = start;
+                start = start - 1;
+                order[start] = b;
+                top = top - 1;
+            } else {
+                int child = rank[b] == -1 ? cfg.S0[b] : cfg.S1[b];
+                rank[b] = rank[b] - 1;
+                if (child >= 0 && rank[child] == 0) {
+                    top = top + 1;
+                    stack[top] = child;
+                    rank[child] = -1;
+                }
+            }
+        }
+        return start;
+    }
+
+    // Cooper–Harvey–Kennedy：按逆后序迭代，已知的支配链沿 rank 严格递减。
+    // DFS 树父节点一定先于子节点处理，不可达前驱的全集对交集无影响。
+    private static int[] _immediateDominators(LoopCfg cfg, int[] order, int[] rank, int start) {
+        int[] parent = new int[cfg.N];
+        for (int i = 1; i < cfg.N; i = i + 1) { parent[i] = -1; }
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (int i = start + 1; i < cfg.N; i = i + 1) {
+                int b = order[i];
+                int d = -1;
+                for (int j = cfg.PredOff[b]; j < cfg.PredOff[b + 1]; j = j + 1) {
+                    int p = cfg.Preds[j];
+                    if (parent[p] < 0) { continue; }
+                    if (d < 0) { d = p; }
+                    while (d != p) {
+                        if (rank[d] > rank[p]) { d = parent[d]; }
+                        else { p = parent[p]; }
+                    }
+                }
+                if (parent[b] != d) { parent[b] = d; changed = true; }
+            }
+        }
+        return parent;
+    }
+
+    private static int[] _domIntervals(LoopCfg cfg) {
+        int n = cfg.N;
+        int[] stack = new int[n];
+        int[] order = new int[n];
+        int[] rank = new int[n];
+        int start = IrLoopUtil._reversePostorder(cfg, stack, order, rank);
+        int[] parent = IrLoopUtil._immediateDominators(cfg, order, rank, start);
+        // 复用逆后序工作区存子链，入口不会成为子节点，故 0 可作链尾。
+        int[] first = order;
+        int[] next = rank;
+        for (int i = 0; i < n; i = i + 1) { first[i] = 0; }
+        for (int b = 1; b < n; b = b + 1) {
+            int p = parent[b];
+            if (p >= 0) { next[b] = first[p]; first[p] = b; }
+        }
+        int[] span = new int[n * 2];
+        int top = 0;
+        stack[0] = 0;
+        span[0] = 1;
+        int tick = 2;
+        while (top >= 0) {
+            int b = stack[top];
+            int child = first[b];
+            if (child == 0) { span[b * 2 + 1] = tick; top = top - 1; }
+            else {
+                first[b] = next[child];
+                top = top + 1;
+                stack[top] = child;
+                span[child * 2] = tick;
+                tick = tick + 1;
+            }
+        }
+        return span;
     }
 
     // ② 支配：位图，x 支配 b ⟺ Dom 里对应位为 1。迭代 `dom[b] = {b} ∪ (∩ dom[preds])`，entry=0。

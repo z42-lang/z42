@@ -20,6 +20,10 @@ int exercise(int n, int repeats) {
 void bench_loop_cfg_256(Bencher b) {
     b.iter(() => { GC.KeepAlive(exercise(256, 1)); });
 }
+[Benchmark]
+void bench_loop_cfg_2048(Bencher b) {
+    b.iter(() => { GC.KeepAlive(exercise(2048, 1)); });
+}
 void Main() {
     string[] args = Environment.GetCommandLineArgs();
     int n = args.Length > 0 ? int.Parse(args[0]) : 256;
