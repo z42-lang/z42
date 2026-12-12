@@ -1,7 +1,7 @@
 //! Unit tests for context lifecycle + GC-driven reclamation
 //! (add-lazy-context-unload). Covers the state machine (`unload`), the
-//! `td_to_ctx` reverse map, and the `reclaim` decision — all pure registry
-//! logic (no real GC needed). z42-level end-to-end (Unload + ForceCollect) is
+//! `td_to_ctx` reverse map, and the `reclaim` decision, including full collections
+//! with pinned reflection handles. z42-level end-to-end (Unload + ForceCollect) is
 //! covered by `src/tests/reflection/load_context_unload/`.
 
 use super::{ContextId, ContextRegistry, ContextState, UnloadOutcome};
@@ -169,6 +169,69 @@ fn reclaim_considers_only_contexts_unloading_when_marking_finished() {
     assert_eq!(registry.context_state(active), Some(ContextState::Reclaimed));
     assert_eq!(registry.context_state(new_context), Some(ContextState::Reclaimed));
     assert!(registry.assembly_types(new_assembly).is_empty());
+}
+
+#[test]
+fn full_gc_releases_same_named_modules_after_last_assembly_handle() {
+    use crate::gc::{GcConfig, GcMode, Heap};
+
+    for mode in [GcMode::GenerationalMarkSweep, GcMode::StwMarkSweep] {
+        let heap = Heap::new(GcConfig { mode, ..Default::default() });
+        let loader = crate::loader::LoaderState::new(
+            Arc::new(crate::pal::fs::MemoryFs::new()),
+            crate::loader::FUSION_INPUTS,
+        );
+        heap.set_context_reclaimer(loader.context_reclaimer(Arc::new(|_, _| {})));
+        let pending = loader.context_registry.lock().unloading_flag();
+        let assembly_type = dummy_type_desc("Std.Reflection.Assembly");
+        let mut roots = heap.pinned_roots();
+        let mut probes = Vec::new();
+        for i in 0..16 {
+            let (ctx, aid) = {
+                let mut registry = loader.context_registry.lock();
+                let ctx = registry.create_collectible("plugin");
+                let aid = registry.load_into(ctx, "dep", mk_module(&["Demo.A"]));
+                // Weak probes must not keep the arena or its descriptors alive.
+                let module = Arc::downgrade(&registry.assembly_module(aid).unwrap());
+                let ty = Arc::downgrade(&registry.assembly_types(aid)[0]);
+                probes.push((ctx, aid, module, ty));
+                (ctx, aid)
+            };
+            let handle = heap.alloc_object(assembly_type.clone(), vec![], NativeData::AssemblyHandle(aid));
+            if i % 2 == 0 {
+                roots.pin(handle);
+            }
+            assert_eq!(loader.context_registry.lock().unload(ctx), UnloadOutcome::Marked);
+        }
+        assert_eq!(pending.load(Ordering::Relaxed), probes.len());
+
+        heap.collect_full();
+        assert_eq!(pending.load(Ordering::Relaxed), probes.len() / 2);
+        {
+            let registry = loader.context_registry.lock();
+            for (i, (ctx, aid, module, ty)) in probes.iter().enumerate() {
+                if i % 2 == 0 {
+                    assert_eq!(registry.context_state(*ctx), Some(ContextState::Unloading));
+                    assert!(Arc::ptr_eq(&module.upgrade().unwrap(), &registry.assembly_module(*aid).unwrap()));
+                    assert!(Arc::ptr_eq(&ty.upgrade().unwrap(), &registry.assembly_types(*aid)[0]));
+                } else {
+                    assert_eq!(registry.context_state(*ctx), Some(ContextState::Reclaimed));
+                    assert!(module.upgrade().is_none() && ty.upgrade().is_none());
+                }
+            }
+        }
+
+        drop(roots);
+        heap.collect_full();
+        assert_eq!(pending.load(Ordering::Relaxed), 0);
+        let registry = loader.context_registry.lock();
+        assert!(registry.liveness_snapshot().is_empty());
+        for (ctx, aid, module, ty) in probes {
+            assert_eq!(registry.context_state(ctx), Some(ContextState::Reclaimed));
+            assert!(registry.assembly_module(aid).is_none());
+            assert!(module.upgrade().is_none() && ty.upgrade().is_none());
+        }
+    }
 }
 
 #[test]

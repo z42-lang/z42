@@ -66,6 +66,7 @@ CheckSpec[] _xtaskContracts() {
         new CheckSpec("layout-caps", "requires-caps declarations parse once, the runtime reads the first line and the gate rejects a second", () => _selfcheckLayoutCaps()),
         new CheckSpec("gate-stages", "stage runner registry, required and skipped stages, short circuit and exit codes", () => _selfcheckGateStages()),
         new CheckSpec("lib-discovery", "workspace members, declared package names and test / bench shards", () => _selfcheckLibDiscovery()),
+        new CheckSpec("compiler-graph", "compiler workspace prerequisites, cycles and driver boundary", () => _selfcheckCompilerGraph()),
         new CheckSpec("ci-shell-scanner", "the ci-shell scan reports only references that would trip set -u", () => _selfcheckCiShell()),
         new CheckSpec("rid-derivation", "host RID detection, shared std naming and workflow projection parsing", () => _selfcheckRidDerivation()),
         new CheckSpec("diagcodes-scanner", "the diagnostic registration checks on an isolated fixture repository", () => _selfcheckDiagCodes(_root())),

@@ -30,7 +30,10 @@ z42c 是用 z42 写的编译器，由上一代 z42c 编译自己。结论：**�
 
 各包另依赖 stdlib（`z42.core` / `z42.io` / `z42.toml` 等，自动可用）。`z42.package` / `z42.project` / `z42c.core` / `z42c.syntax` 与 `z42.core` 合称**自依赖库**：z42c 运行期与编译期都要用它们，而它们又由 z42c 构建（见轴 ④）。普通工程的解析域只有 shipped `libs/`，要用编译器域库须在 `[dependencies]` 按名声明。
 
-依赖解析：成员从**当前 workspace** 解析 toml 声明的兄弟依赖，与输出位置无关；除 stdlib 外的依赖必须在 `[dependencies]` 声明。远程依赖（registry / git URL）见 [Deferred](#deferred--future-work)。
+编译器成员间的构建顺序和编译期可见性由显式图决定。成员 `[dependencies]` 中的内部引用必须在图中有直接边，图中的边无需逐条写回成员清单。
+`xtask check xtask` 校验全部成员（含非默认的 `z42.doc`），独立测试项目不参与。成员不能反向依赖可执行入口 `z42c.driver`。上一代 driver 执行预建属于跨代工具调用，不引入当前图的边。
+
+远程依赖（registry / git URL）见 [Deferred](#deferred--future-work)。
 
 ### 编译契约与预建解析域
 
@@ -145,7 +148,7 @@ z42c / stdlib / xtask (z42)  ──互为前置──►  自举环
 `_ensureBootstrapSelfDepLibs`（`scripts/src/build/compiler.z42`）在 workspace 自建**前**，用当前 driver（冷启动 = 上一 nightly 种子）把**当前源**的 `z42.core` → `z42.project` → `z42.package` → `z42c.core` → `z42c.syntax` 依次编进 flat（顺序即依赖序，先于其消费者）。理由：z42c 源若消费这些库的新 API 而 flat 里是种子带来的旧版，自建会 `unknown type` / `no field`；若 fresh z42c emit 的调用钉在旧库上，运行期加载真库时解析不到（`undefined function`）。
 
 - **不 warm-skip**：「已在 flat 就跳过」等价于「z42c 不消费这些库的新 API」，不成立；源未变时增量缓存近零成本，源变了本就该重建。
-- **推论**：对这 6 个自依赖库，「z42c 源用它们的新 API」由预建自动破环，可同 commit 加成员并消费，无需等 nightly。轴 ③ 的「晚一个 nightly」只约束**其余 stdlib 库**（`z42.collections` / `z42.threading` / …）与 **xtask 源**（xtask 用种子 SDK 编，不受预建保护）。
+- **推论**：对上述自依赖库，「z42c 源用它们的新 API」由预建自动破环，可同 commit 加成员并消费，无需等 nightly。轴 ③ 的「晚一个 nightly」只约束**其余 stdlib 库**（`z42.collections` / `z42.threading` / …）与 **xtask 源**（xtask 用种子 SDK 编，不受预建保护）。
 - **种子 ABI 残余约束**：给这些库的既有导出类型加字段时，新字段不得进构造函数签名——ctor 内给默认值，由消费方构造后赋值。
 - 预建前先 `_breakHardLink`：flat 由硬链接装配，就地写会穿透到规范 dist。
 - 自建完成后 `_purgeBootstrapPrebuildsFromFlat` 把非 stdlib 成员从 flat 清走（规范产物在各成员 dist），使 flat 保持「只有 stdlib」，否则开发树的 `Z42_LIBS` 里会出现 `z42.project` 等包被误判为框架包。
