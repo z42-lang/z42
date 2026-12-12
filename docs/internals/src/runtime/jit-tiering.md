@@ -42,6 +42,27 @@
 **验证**：`Z42_JIT_PROFILE=1` 下，冷静态函数不出现在编译列表、热函数出现（阈值为 N 时，调用不足 N 次的
 冷函数留 interp；调试可 `Z42_JIT_THRESHOLD=1` 强制首调即编）；`test e2e --mode jit` 全绿（输出与 interp 逐字节一致）。
 
+### 对照调用阈值和循环回边
+
+用同一份字节码、每个阈值一个新进程，先固定回边阈值。以下命令使用仓库内的种子 SDK，测当前源码时换成同一次构建的编译器、运行时和标准库。
+
+```bash
+mkdir -p artifacts
+.z42/bin/z42c --emit-zbc src/benches/scenarios/31_jit_call_threshold.z42 artifacts/threshold.zbc
+for n in 1 2 4 8; do
+  .z42/bin/z42vm --mode jit --set jit-threshold="$n" --set osr-threshold=10000 \
+    artifacts/threshold.zbc Bench.JitCallThreshold.Main -- profile
+done
+```
+
+校验和应为 `1601360`。首段 `burst_ns` 中，`Seed`、`Twice`、`Four` 各调用 1、2、4 次，
+`Identity<int>` 和 `Identity<long>` 各调用 4 次。对照这两个实例，能看出阈值按实例还是按源函数累计。
+后两段各调 8 次 `Hot`，每次循环 10 万轮，分别记录预热和预热后时间。进程启动和入口函数编译需另测墙钟时间。
+
+另外一轮在 VM 参数中加 `--set jit-profile=true --stats=json`，分别观察 `lazy-compile` 和 `osr-compile`。
+同一函数可能先编译 OSR 入口，再编译普通入口。`jit_methods_compiled` 包含两者的成功编译次数，
+`jit_compile_us_total` 只累加普通入口成功编译的时间。编译日志本身不能证明 OSR 交接成功，也不提供机器码字节数。
+
 ### 阈值对惰性函数同样生效
 
 惰性加载包的函数与入口模块函数共用一张 `slots` 表、同一个计数器和阈值：从 JIT 调用（`jit_call` /
