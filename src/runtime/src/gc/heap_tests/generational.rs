@@ -1459,3 +1459,66 @@ fn minor_phase_attribution_preserves_all_root_sources() {
         }
     }
 }
+
+#[test]
+fn old_field_and_bulk_copy_keep_independent_young_targets_until_unlinked() {
+    let heap = Heap::default();
+    heap.set_mode(GcMode::GenerationalMarkSweep);
+
+    // Only the outer object is a root. Directly pinning either old owner
+    // would allow a minor's one-level root scan to hide a missing barrier.
+    let owner = alloc_obj(&heap, "FieldOwner");
+    let array = alloc_arr(&heap, 5);
+    let outer = heap.alloc_object(dummy_type_desc("Root"), vec![owner, array], NativeData::None);
+    let root = heap.pin_root(outer);
+    for _ in 0..PROMOTION_THRESHOLD {
+        assert_eq!(heap.force_collect().kind, Some(GcKind::Minor));
+    }
+    for value in [outer, owner, array] {
+        assert!(gen_age_of(&value) >= PROMOTION_THRESHOLD);
+    }
+
+    let Value::Object(field) = owner else { panic!("expected object") };
+    let Value::Array(dst) = array else { panic!("expected array") };
+    let children = [alloc_obj(&heap, "ViaField"), alloc_obj(&heap, "ViaRange")];
+    let weak = children.map(|child| heap.make_weak(&child).unwrap());
+    let finalized = children.map(|child| {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&calls);
+        heap.register_finalizer(&child, Arc::new(move || {
+            observed.fetch_add(1, Ordering::SeqCst);
+        }));
+        calls
+    });
+
+    crate::object::store_field_slot(&heap, &field, 0, &children[0]).unwrap();
+    let source = heap.alloc_array(vec![Value::Null, Value::Null, children[1]]);
+    let source_weak = heap.make_weak(&source).unwrap();
+    let Value::Array(src) = source else { panic!("expected source") };
+    dst.borrow().copy_elems_from(src.borrow(), 1, 2, 2);
+    crate::object::barrier_array_range(&heap, &dst, 2, 2);
+    assert_eq!(heap.verify_card_invariant(), Ok(()));
+
+    assert_eq!(heap.force_collect().kind, Some(GcKind::Minor));
+    assert!(heap.upgrade_weak(&source_weak).is_none());
+    assert_eq!(heap.collect_full().kind, Some(GcKind::Major));
+    for i in 0..2 {
+        assert!(heap.upgrade_weak(&weak[i]).is_some());
+        assert_eq!(finalized[i].load(Ordering::SeqCst), 0);
+    }
+
+    crate::object::store_field_slot(&heap, &field, 0, &Value::Null).unwrap();
+    heap.force_collect();
+    heap.collect_full();
+    assert!(heap.upgrade_weak(&weak[0]).is_none());
+    assert!(heap.upgrade_weak(&weak[1]).is_some());
+    crate::object::store_array_element(&heap, &dst, 3, &Value::Null);
+    heap.force_collect();
+    heap.collect_full();
+    heap.unpin_root(root);
+    heap.collect_full();
+    for i in 0..2 {
+        assert!(heap.upgrade_weak(&weak[i]).is_none());
+        assert_eq!(finalized[i].load(Ordering::SeqCst), 1);
+    }
+}
