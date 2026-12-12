@@ -23,7 +23,14 @@ long Field(string text) {
     return Int64.Parse(text.Split("=")[1]);
 }
 
-void Cycles(string path, StringBuilder csv) {
+string CsvPath(string path) {
+    if (!path.Contains(",") && !path.Contains("\"") && !path.Contains("\r") && !path.Contains("\n")) {
+        return path;
+    }
+    return "\"" + path.Replace("\"", "\"\"") + "\"";
+}
+
+void Cycles(string path, string run, StringBuilder csv) {
     string[] start = new string[0];
     string[] end = new string[0];
     int cycle = 0;
@@ -37,7 +44,7 @@ void Cycles(string path, StringBuilder csv) {
         }
         string pause = line.Split("pause ")[1].Split("ms")[0];
         long elapsed = Int64.Parse(end[1]) - Int64.Parse(start[1]);
-        csv.Append(path + "," + cycle.ToString() + "," + line.Split(" ")[1] + ","
+        csv.Append(run + "," + cycle.ToString() + "," + line.Split(" ")[1] + ","
             + pause + "," + elapsed.ToString());
         for (int i = 2; i <= 4; i++) {
             csv.Append(",");
@@ -67,10 +74,11 @@ void Main() {
             string path = line.Substring(0, pos);
             string[] fields = line.Substring(pos + 1).Trim().Split(" ");
             string[] cpu = File.ReadAllText(path + ".cpu").Split("\n---\n");
-            runs.Append(path + "," + Field(fields[4]).ToString() + "," + Field(fields[3]).ToString()
+            string run = CsvPath(path);
+            runs.Append(run + "," + Field(fields[4]).ToString() + "," + Field(fields[3]).ToString()
                 + "," + Field(fields[2]).ToString() + "," + Delta(cpu, "nr_periods") + ","
                 + Delta(cpu, "nr_throttled") + "," + Delta(cpu, "throttled_usec") + "\n");
-            Cycles(path, cycles);
+            Cycles(path, run, cycles);
         }
     }
     File.WriteAllText(args[0] + "-runs.csv", runs.ToString());

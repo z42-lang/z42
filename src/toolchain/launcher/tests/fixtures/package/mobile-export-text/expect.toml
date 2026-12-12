@@ -1,0 +1,19 @@
+desc = "移动端导出将显示名按 XML 文本转义一次，保留 Unicode 和字面实体"
+tags = ["launcher"]
+
+[[step]]
+args = ["export", "z42.toml", "--rid", "android-arm64", "--output", "android", "--no-build"]
+exit = 0
+file_contains = [
+    ["android/app/src/main/res/values/strings.xml", "<string name=\"app_name\">茶 &amp; &lt;demo&gt; &amp;amp;</string>"],
+]
+
+[[step]]
+# 仅生成工程，使用本地占位 framework 目录，不安装 iOS SDK。
+env = { Z42_HOME = "{case}" }
+args = ["export", "z42.toml", "--rid", "ios-arm64", "--output", "ios", "--no-build"]
+exit = 0
+file_contains = [
+    ["ios/mobile/Info.plist", "<key>CFBundleDisplayName</key>\n\t<string>茶 &amp; &lt;demo&gt; &amp;amp;</string>"],
+    ["ios/mobile/Info.plist", "<key>CFBundleName</key>\n\t<string>茶 &amp; &lt;demo&gt; &amp;amp;</string>"],
+]

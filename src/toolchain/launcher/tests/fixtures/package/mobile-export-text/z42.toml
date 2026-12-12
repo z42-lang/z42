@@ -1,0 +1,12 @@
+[project]
+name = "mobile"
+kind = "exe"
+version = "0.1.0"
+
+[platform.android]
+app_id = "org.example.mobile"
+display_name = "茶 & <demo> &amp;"
+
+[platform.ios]
+bundle_id = "org.example.mobile"
+display_name = "茶 & <demo> &amp;"
