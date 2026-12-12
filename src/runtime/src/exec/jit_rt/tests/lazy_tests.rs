@@ -292,12 +292,39 @@ fn busy_tiered_call_interprets_then_retries() {
 #[test]
 #[ignore = "manual paired measurement of tiered compiler contention"]
 fn busy_tiered_call_profile() {
+    use crate::exec::jit_rt::state::FIRST_TOUCH;
+    use crate::exec::outcome::ExecOutcome;
+    use crate::object::Value;
     use std::time::Instant;
+
+    fn returning(mut f: Function) -> Function {
+        f.ret_type = "long".to_string();
+        f.blocks[0].terminator = Terminator::Ret { reg: Some(0) };
+        f
+    }
+
+    fn check_score(vm: &VmContext, module: &Module, slot: usize) {
+        let outcome = crate::exec::jit_rt::invoke_host(
+            vm, module, &module.functions[slot], &[], crate::config::runtime_config().jit_config(),
+        ).expect("execute caller");
+        assert!(matches!(outcome, ExecOutcome::Returned(Some(Value::I64(n))) if n == 42 + slot as i64),
+            "slot={slot} outcome={outcome:?}");
+    }
+
     const WORKERS: usize = 8;
-    for slots in [1, WORKERS] {
+    for (width, slots) in [(1, 1), (WORKERS, 1), (WORKERS, WORKERS)] {
         for defer in [false, true, true, false] {
-            let callers = (0..slots).map(|i| caller_of(&format!("a{i}"), &format!("b{i}")));
-            let callees = (0..slots).map(|i| empty_fn(&format!("b{i}")));
+            let callers = (0..slots).map(|i| returning(caller_of(&format!("a{i}"), &format!("b{i}"))));
+            let callees = (0..slots).map(|i| {
+                let mut f = returning(empty_fn(&format!("b{i}")));
+                f.max_reg = 1;
+                f.blocks[0].instructions = vec![
+                    Instruction::ConstI64 { dst: 0, val: 35 + i as i64 },
+                    Instruction::ConstI64 { dst: 1, val: 7 },
+                    Instruction::Add { dst: 0, a: 0, b: 1 },
+                ];
+                f
+            });
             let module = module_of("M", callers.chain(callees).collect());
             let vm = VmContext::new();
             let rt = install_tuned(&vm, &module, |rt| {
@@ -308,38 +335,57 @@ fn busy_tiered_call_profile() {
             for id in 0..slots {
                 assert!(rt.resolve_fn_by_id(&vm, id).is_some());
             }
-            let gate = std::sync::Barrier::new(WORKERS);
+            assert_eq!(compiled_count(&vm), slots as u64);
+            let gate = std::sync::Barrier::new(width);
             let calls = std::thread::scope(|s| {
                 let mut workers = Vec::new();
-                for i in 0..WORKERS {
+                for i in 0..width {
                     let core = vm.core_arc();
                     let gate = &gate;
+                    let module = &module;
                     workers.push(s.spawn(move || {
                         let w = VmContext::new_with_core(core);
-                        let name = format!("a{}", i % slots);
+                        FIRST_TOUCH.take();
                         gate.wait();
                         let start = Instant::now();
-                        run_fn(&w, &name).expect("first call");
-                        (start, Instant::now())
+                        check_score(&w, module, i % slots);
+                        (start, Instant::now(), FIRST_TOUCH.take())
                     }));
                 }
                 workers.into_iter().map(|w| w.join().unwrap()).collect::<Vec<_>>()
             });
-            let first = calls.iter().map(|c| c.1).max().unwrap() - calls.iter().map(|c| c.0).min().unwrap();
+            let origin = calls.iter().map(|c| c.0).min().unwrap();
+            let first = calls.iter().map(|c| c.1).min().unwrap() - origin;
+            let batch = calls.iter().map(|c| c.1).max().unwrap() - origin;
             let pending = (slots..2 * slots).filter(|&id| rt.peek_fn_by_id(id).is_none()).count();
-            let names: Vec<_> = (0..slots).map(|i| format!("a{i}")).collect();
+            let busy = rt.busy_deferrals.as_ref().map_or(0, |c| c.load(std::sync::atomic::Ordering::Relaxed));
+            let compiled = calls.iter().filter_map(|c| c.2?.compile).count();
+            assert_eq!(compiled + pending, slots);
+            assert_eq!(compiled_count(&vm), (slots + compiled) as u64);
+            if width == 1 || !defer {
+                assert_eq!((busy, pending), (0, 0));
+            }
             // Include deferred work in a separate serial sweep, then compare
             // identical fully published states over the same number of calls.
             let start = Instant::now();
-            for name in &names { run_fn(&vm, name).unwrap(); }
+            for slot in 0..slots { check_score(&vm, &module, slot); }
             let retry = start.elapsed();
+            assert!((slots..2 * slots).all(|id| rt.peek_fn_by_id(id).is_some()));
             assert_eq!(compiled_count(&vm), (2 * slots) as u64);
             let start = Instant::now();
-            for i in 0..1024 { run_fn(&vm, &names[i % slots]).unwrap(); }
+            for i in 0..1024 { check_score(&vm, &module, i % slots); }
             let warm = start.elapsed();
-            let busy = rt.busy_deferrals.as_ref().map_or(0, |c| c.load(std::sync::atomic::Ordering::Relaxed));
-            eprintln!("slots={slots} defer={defer} busy={busy} pending={pending} first_ns={} retry_ns={} warm_ns={}",
-                first.as_nanos(), retry.as_nanos(), warm.as_nanos());
+            assert_eq!(compiled_count(&vm), (2 * slots) as u64);
+            eprintln!("workers={width} slots={slots} defer={defer} busy={busy} pending={pending} first_ns={} batch_ns={} retry_ns={} warm_ns={}",
+                first.as_nanos(), batch.as_nanos(), retry.as_nanos(), warm.as_nanos());
+            // FIRST_TOUCH records wall time only after acquiring the lock.
+            // No sample can mean a fast hit or a busy deferral, not proof of interpretation.
+            for (i, (start, end, sample)) in calls.into_iter().enumerate() {
+                eprintln!("request={i} slot={} start_ns={} end_ns={} prepare_ns={:?} wait_ns={:?} compile_ns={:?}",
+                    i % slots, (start - origin).as_nanos(), (end - origin).as_nanos(),
+                    sample.map(|s| s.prepare.as_nanos()), sample.map(|s| s.wait.as_nanos()),
+                    sample.and_then(|s| s.compile).map(|d| d.as_nanos()));
+            }
         }
     }
 }
