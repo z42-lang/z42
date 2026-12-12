@@ -1,0 +1,55 @@
+// requires-caps: threads
+namespace Demo;
+
+using Std.Threading;
+
+// Return through a separate frame so the collector cannot find the original
+// source in the caller. Only a copied value in the array survives collection.
+CancellationToken[] SavedTokens() {
+    var source = new CancellationSource();
+    var copy = source.Token;
+    source.Cancel();
+    var tokens = new CancellationToken[3];
+    tokens[0] = copy;
+    tokens[1] = new CancellationSource().Token;
+    var timed = new CancellationSource();
+    tokens[2] = timed.Token;
+    timed.CancelAfter(50);
+    return tokens;
+}
+
+// The binding must preserve the pending timer even after its source leaves scope.
+ScopeGuard TimedBinding() {
+    var source = new CancellationSource();
+    source.CancelAfter(50);
+    return Cancellation.Bind(source);
+}
+
+async int WaitForCancellation() {
+    try {
+        using var binding = TimedBinding();
+        GC.ForceCollect();
+        GC.ForceCollect();
+        await Task.Delay(5000);
+    } catch (OperationCanceledException e) {
+        return 1;
+    }
+    return 0;
+}
+
+void Main() {
+    var tokens = SavedTokens();
+    GC.ForceCollect();
+    GC.ForceCollect();
+    Assert.True(tokens[0].IsCanceled);
+    Assert.False(tokens[1].IsCanceled);
+    for (int i = 0; i < 1000 && !tokens[2].IsCanceled; i++) { Thread.Sleep(5); }
+    Assert.True(tokens[2].IsCanceled);
+    {
+        using var binding = Cancellation.Bind(tokens[0]);
+        Assert.True(Cancellation.IsRequested);
+    }
+    Assert.False(Cancellation.IsRequested);
+    Assert.Equal(1, Task.BlockOn(async () => { return await WaitForCancellation(); }));
+    Assert.False(Cancellation.IsRequested);
+}
