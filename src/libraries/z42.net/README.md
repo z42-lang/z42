@@ -28,7 +28,7 @@ HTTP 与 WebSocket 为纯脚本，构建在 `TcpClient` / `TcpListener`（https 
 | `src/Http/HttpMethod.z42` / `HttpStatusCode.z42` / `HttpUrl.z42` | 常量 / URL 解析 | method 与常见状态码常量；scheme / host / port / path / query 解析 |
 | `src/Http/Cookie.z42` / `CookieJar.z42` | `Cookie` / `CookieJar` | RFC 6265 子集的 cookie 记录、存储与匹配 |
 | `src/Http/HttpServer.z42` / `HttpServerContext.z42` | `HttpServer` / `HttpServerContext` | HTTP/1.1 服务端（路由、线程池 / thread-per-accept）与 per-request 上下文 |
-| `src/Http/_HttpRequestParser.z42` / `_HttpBodyStream.z42` | internal | 服务端请求解析；流式 body 的 framing 感知 Stream |
+| `src/Http/_HttpRedirect.z42` / `_HttpRequestParser.z42` / `_HttpBodyStream.z42` | internal | 客户端单跳请求构造；服务端请求解析；流式 body 的 framing 感知 Stream |
 | `src/Http/HttpException.z42` / `HttpProtocolException.z42` | 异常 | HTTP 基类异常 / wire format 违规 |
 | `src/WebSockets/WebSocketClient.z42` / `WebSocketServer.z42` / `WebSocketConnection.z42` | RFC 6455 客户端 / 服务端 / 连接句柄 | Connect·Accept / SendText / SendBinary / SendPing / Receive / Close |
 | `src/WebSockets/WebSocketMessage.z42` / `WebSocketMessageType.z42` / `WebSocketState.z42` | 消息 / opcode 常量 / 状态常量 | `IsText` / `IsBinary` / `IsClose` / `AsString` 等 |

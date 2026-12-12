@@ -169,7 +169,6 @@ public class HttpClient : IDisposable {
         return this.Post(url, Utf8.GetBytes(body), contentType);
     }
 
-    [Suppress("style.fnLinesHard", "73 body lines；拆分见 code-organization.md")]
     /// 发送任意 `HttpRequest`，返回解析后的 `HttpResponse`。
     ///
     /// 设置了 `SetMaxRedirects(n > 0)` 时会自动跟随 3xx 至多 n 跳。
@@ -204,110 +203,13 @@ public class HttpClient : IDisposable {
                     continue;
                 }
             }
-            // Auto-follow disabled? Return immediately.
-            if (this._maxRedirects <= 0) return resp;
-            // Decide if this response should be followed.
-            int code = resp.StatusCode;
-            bool shouldFollow = code == 301 || code == 302 || code == 303
-                             || code == 307 || code == 308;
-            if (!shouldFollow) return resp;
-            string location = resp.Headers.Get("Location");
-            if (location == null || location.Length == 0) {
-                // No Location → cannot follow, return as-is.
-                return resp;
-            }
-            hops = hops + 1;
-            if (hops > this._maxRedirects) {
-                throw new HttpException(
-                    "Exceeded redirect limit (" + Int32.ToString(this._maxRedirects)
-                    + ") at " + cur.Url);
-            }
-            string nextUrl = HttpClient._resolveRedirectUrl(cur.Url, location);
-            string nextMethod = cur.Method;
-            byte[] nextBody = cur.Body;
-            // 301/302/303 → switch method to GET per RFC 7231 §6.4. Drop body.
-            // 307/308 → preserve method + body.
-            if (code == 301 || code == 302 || code == 303) {
-                nextMethod = HttpMethod.Get;
-                nextBody = null;
-            }
-            HttpRequest next = new HttpRequest(nextMethod, nextUrl);
-            if (nextBody != null) {
-                next.SetBody(nextBody);
-            }
-            // Copy non-host-specific headers. Host header gets re-derived; we
-            // intentionally drop Authorization on cross-host hops to avoid
-            // credential leakage (per common HTTP client convention; not
-            // strict RFC 7231 but matches `curl --location` default).
-            HttpUrl oldUrlParsed = HttpUrl.Parse(cur.Url);
-            HttpUrl newUrlParsed = HttpUrl.Parse(nextUrl);
-            string oldHost = oldUrlParsed.Host;
-            string newHost = newUrlParsed.Host;
-            bool crossHost = oldHost.ToLower() != newHost.ToLower();
-            int i = 0;
-            int n = cur.Headers.Count();
-            while (i < n) {
-                string name = cur.Headers.GetNameAt(i);
-                string lower = name.ToLower();
-                if (lower != "host" && lower != "content-length" && lower != "cookie") {
-                    if (crossHost && lower == "authorization") {
-                        // skip
-                    } else {
-                        next.Headers.Add(name, cur.Headers.GetValueAt(i));
-                    }
-                }
-                i = i + 1;
-            }
+            HttpRequest next = _HttpRedirect.Next(cur, resp, hops, this._maxRedirects);
+            if (next == null) return resp;
             cur = next;
+            hops = hops + 1;
         }
         // Unreachable.
         return null;
-    }
-
-    // 把重定向 Location 相对当前请求 URL 解析为绝对 URL（支持绝对 URL、绝对路径与相对路径）。
-    static string _resolveRedirectUrl(string currentUrl, string location) {
-        if (HttpClient._startsWithStr(location, "http://")
-            || HttpClient._startsWithStr(location, "https://")) {
-            return location;
-        }
-        HttpUrl base_ = HttpUrl.Parse(currentUrl);
-        string portStr = "";
-        if (base_.Port != 80) portStr = ":" + Int32.ToString(base_.Port);
-        if (location.Length > 0 && location.CharAt(0) == '/') {
-            // Absolute path
-            return base_.Scheme + "://" + base_.Host + portStr + location;
-        }
-        // Relative — strip last path component of base, append location.
-        string basePath = base_.Path;
-        int lastSlash = -1;
-        int i = 0;
-        while (i < basePath.Length) {
-            if (basePath.CharAt(i) == '/') lastSlash = i;
-            i = i + 1;
-        }
-        string parent;
-        if (lastSlash < 0) {
-            parent = "/";
-        } else {
-            char[] buf = new char[lastSlash + 1];
-            int j = 0;
-            while (j <= lastSlash) {
-                buf[j] = basePath.CharAt(j);
-                j = j + 1;
-            }
-            parent = String.FromChars(buf);
-        }
-        return base_.Scheme + "://" + base_.Host + portStr + parent + location;
-    }
-
-    static bool _startsWithStr(string s, string prefix) {
-        if (s.Length < prefix.Length) return false;
-        int i = 0;
-        while (i < prefix.Length) {
-            if (s.CharAt(i) != prefix.CharAt(i)) return false;
-            i = i + 1;
-        }
-        return true;
     }
 
     // ── Digest 认证（RFC 7616 / RFC 2617）───────────────────────────────

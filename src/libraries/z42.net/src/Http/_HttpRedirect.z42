@@ -1,0 +1,80 @@
+namespace Std.Net.Http;
+
+// 单跳决策只依赖请求和响应。连接、CookieJar、Digest 重试和总跳数留在 HttpClient。
+internal static class _HttpRedirect {
+    internal static HttpRequest Next(HttpRequest cur, HttpResponse resp, int hops, int limit) {
+        if (limit <= 0) return null;
+        int code = resp.StatusCode;
+        if (code != 301 && code != 302 && code != 303 && code != 307 && code != 308) return null;
+        string location = resp.Headers.Get("Location");
+        if (location == null || location.Length == 0) return null;
+        if (hops >= limit) {
+            throw new HttpException("Exceeded redirect limit (" + Int32.ToString(limit) + ") at " + cur.Url);
+        }
+
+        string nextUrl = _HttpRedirect.Resolve(cur.Url, location);
+        bool preserveBody = code == 307 || code == 308;
+        var next = new HttpRequest(preserveBody ? cur.Method : HttpMethod.Get, nextUrl);
+        if (preserveBody && cur.Body != null) next.SetBody(cur.Body);
+
+        // 下一跳由发送端重新生成 Host、Content-Length 和 Cookie。跨主机时不转发 Authorization。
+        HttpUrl oldUrl = HttpUrl.Parse(cur.Url);
+        HttpUrl newUrl = HttpUrl.Parse(nextUrl);
+        bool crossHost = oldUrl.Host.ToLower() != newUrl.Host.ToLower();
+        int n = cur.Headers.Count();
+        for (int i = 0; i < n; i++) {
+            string name = cur.Headers.GetNameAt(i);
+            string lower = name.ToLower();
+            if (lower == "host" || lower == "content-length" || lower == "cookie") continue;
+            if (crossHost && lower == "authorization") continue;
+            next.Headers.Add(name, cur.Headers.GetValueAt(i));
+        }
+        return next;
+    }
+
+    // 把重定向 Location 相对当前请求 URL 解析为绝对 URL（支持绝对 URL、绝对路径与相对路径）。
+    private static string Resolve(string currentUrl, string location) {
+        if (_HttpRedirect.StartsWith(location, "http://")
+            || _HttpRedirect.StartsWith(location, "https://")) {
+            return location;
+        }
+        HttpUrl base_ = HttpUrl.Parse(currentUrl);
+        string portStr = "";
+        if (base_.Port != 80) portStr = ":" + Int32.ToString(base_.Port);
+        if (location.Length > 0 && location.CharAt(0) == '/') {
+            // Absolute path
+            return base_.Scheme + "://" + base_.Host + portStr + location;
+        }
+        // Relative — strip last path component of base, append location.
+        string basePath = base_.Path;
+        int lastSlash = -1;
+        int i = 0;
+        while (i < basePath.Length) {
+            if (basePath.CharAt(i) == '/') lastSlash = i;
+            i = i + 1;
+        }
+        string parent;
+        if (lastSlash < 0) {
+            parent = "/";
+        } else {
+            char[] buf = new char[lastSlash + 1];
+            int j = 0;
+            while (j <= lastSlash) {
+                buf[j] = basePath.CharAt(j);
+                j = j + 1;
+            }
+            parent = String.FromChars(buf);
+        }
+        return base_.Scheme + "://" + base_.Host + portStr + parent + location;
+    }
+
+    private static bool StartsWith(string s, string prefix) {
+        if (s.Length < prefix.Length) return false;
+        int i = 0;
+        while (i < prefix.Length) {
+            if (s.CharAt(i) != prefix.CharAt(i)) return false;
+            i = i + 1;
+        }
+        return true;
+    }
+}

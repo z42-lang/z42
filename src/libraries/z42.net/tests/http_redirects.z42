@@ -217,3 +217,55 @@ void test_302_without_location_returns_as_is() {
     server.Stop();
     srv.Join();
 }
+
+[Test]
+void test_relative_then_cross_port_redirect_rebuilds_request_headers() {
+    var source = new HttpServer();
+    var target = new HttpServer();
+    source.Bind("127.0.0.1", 0);
+    target.Bind("127.0.0.1", 0);
+    string origin = "http://127.0.0.1:" + Int32.ToString(source.LocalPort());
+    string destination = "127.0.0.1:" + Int32.ToString(target.LocalPort());
+
+    Thread srv = Thread.Start(() => {
+        source.HandleNext((HttpServerContext ctx) => {
+            Assert.Equal("/dir/start?old=1", ctx.Request.Url);
+            Assert.Equal("manual=1", ctx.Request.Headers.Get("Cookie"));
+            var resp = new HttpResponse(308, "Permanent Redirect", new HttpHeaders(), new byte[0]);
+            resp.Headers.Set("Location", "step?new=2");
+            ctx.Send(resp);
+        });
+        source.HandleNext((HttpServerContext ctx) => {
+            Assert.Equal("/dir/step?new=2", ctx.Request.Url);
+            Assert.Equal("POST", ctx.Request.Method);
+            Assert.Equal("data", Utf8.GetString(ctx.Request.Body));
+            Assert.False(ctx.Request.Headers.Contains("Cookie"));
+            var resp = new HttpResponse(303, "See Other", new HttpHeaders(), new byte[0]);
+            resp.Headers.Set("Location", "http://" + destination + "/done");
+            ctx.Send(resp);
+        });
+        target.HandleNext((HttpServerContext ctx) => {
+            Assert.Equal("/done", ctx.Request.Url);
+            Assert.Equal("GET", ctx.Request.Method);
+            Assert.Equal(destination, ctx.Request.Headers.Get("Host"));
+            Assert.Equal("abc", ctx.Request.Headers.Get("X-Flow"));
+            Assert.False(ctx.Request.Headers.Contains("Content-Length"));
+            ctx.SendText(200, "done");
+        });
+    });
+
+    var client = new HttpClient();
+    client.SetMaxRedirects(2);
+    client.SetTimeout(5000);
+    var req = new HttpRequest(HttpMethod.Post, origin + "/dir/start?old=1");
+    req.SetHeader("Cookie", "manual=1").SetHeader("X-Flow", "abc");
+    req.SetBody(Utf8.GetBytes("data"));
+    try {
+        Assert.Equal("done", client.Send(req).BodyAsString());
+    } finally {
+        client.Dispose();
+        source.Stop();
+        target.Stop();
+        srv.Join();
+    }
+}
