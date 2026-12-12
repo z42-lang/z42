@@ -1,5 +1,6 @@
 namespace Z42Xtask;
 
+using Std.Collections;
 using Std.IO;
 using Std.Json;
 
@@ -37,6 +38,7 @@ void _ciSelectionChecks(FlowConfig cfg) {
     hostPackage = hostPackage.Substring(0, hostPackage.IndexOf("\n  toolchain-bootstrap:")).Replace("\r\n", "\n");
     _gateAssert(hostPackage.Contains("cache-key: package-host-v4\n          vm: deferred")
         && hostPackage.Contains("xtask package sdk --no-build"), "SDK packaging owns its runtime build without a bootstrap VM");
+    _ciAggregateChecks(workflow);
     _ciLearnExamplesChecks(cfg, root, workflow);
     _ciWasmArtifactChecks(workflow);
     _ciSchedulingChecks();
@@ -160,4 +162,65 @@ void _ciWasmArtifactChecks(string workflow) {
             "Tier-2 test job reuses prebuilt runtime pack without cross-compiling Rust: " + parts[0]);
     }
     Console.WriteLine("  ✓ WASM tool artifact & Tier-2 runtime pack reuse: single producers, zero redundant cross-compiles");
+}
+
+// GitHub only exposes direct dependencies in needs. Read the repository's
+// two-space job headers and ci-ok's block list, ignoring nested step bodies.
+string _ciAggregateGap(string workflow) {
+    var jobs = new HashSet<string>();
+    var needs = new HashSet<string>();
+    bool inside = false;
+    bool reading = false;
+    string job = "";
+    foreach (var line in workflow.Split("\n")) {
+        string text = line.Split("#")[0].Trim();
+        if (text == "") { continue; }
+        if (!line.StartsWith(" ")) { inside = text == "jobs:"; continue; }
+        if (!inside) { continue; }
+        if (!line.StartsWith("   ")) {
+            if (!line.StartsWith("  ") || !text.EndsWith(":")) { return "unexpected job header: " + text; }
+            job = text.Substring(0, text.Length - 1);
+            if (!jobs.Add(job)) { return "duplicate job: " + job; }
+            reading = false;
+        } else if (job == "ci-ok") {
+            if (reading && line.StartsWith("      - ")) {
+                string id = text.Substring(2).Trim();
+                if (!needs.Add(id)) { return "duplicate dependency: " + id; }
+            } else { reading = text == "needs:"; }
+        }
+    }
+    if (!jobs.Contains("ci-ok")) { return "missing ci-ok"; }
+    foreach (var id in jobs.ToArray()) {
+        if (id != "ci-ok" && !needs.Contains(id)) { return "missing dependency: " + id; }
+    }
+    foreach (var id in needs.ToArray()) {
+        if (id == "ci-ok" || !jobs.Contains(id)) { return "unexpected dependency: " + id; }
+    }
+    return "";
+}
+
+void _ciAggregateChecks(string workflow) {
+    string gap = _ciAggregateGap(workflow);
+    _gateAssert(gap == "", "ci-ok must directly cover all other jobs: " + gap);
+    string fixture = "jobs:\n  prepare:\n  build:\n    needs: prepare\n  ci-ok:\n    needs:\n      - prepare\n      - build # comment\n";
+    _gateAssert(_ciAggregateGap(fixture) == "", "ci-ok ignores other jobs' needs");
+    _gateAssert(_ciAggregateGap(fixture + "  extra:\n") == "missing dependency: extra", "ci-ok catches added jobs");
+    _gateAssert(_ciAggregateGap(fixture.Replace("build:", "renamed:")) == "missing dependency: renamed", "ci-ok catches renamed jobs");
+    _gateAssert(_ciAggregateGap(fixture + "      - build\n") == "duplicate dependency: build", "ci-ok catches duplicate dependencies");
+    _gateAssert(_ciAggregateGap(fixture + "      - stale\n") == "unexpected dependency: stale", "ci-ok catches stale dependencies");
+
+    // jq is installed on the aggregate runner but optional for local development.
+    if (new Process("bash").Arg("-c").Arg("command -v jq").Run().ExitCode != 0) {
+        Console.WriteLine("  ci-ok: skipping result fixtures (jq unavailable)");
+        return;
+    }
+    string script = _ciShellBody(workflow, "\n  ci-ok:");
+    foreach (var result in new string[]{ "success", "skipped", "failure", "cancelled" }) {
+        foreach (var nightly in new string[]{ "success", "failure", "cancelled" }) {
+            string inputs = "{\"build\":{\"result\":\"" + result + "\"},\"publish-nightly\":{\"result\":\"" + nightly + "\"}}";
+            ProcessResult r = new Process("bash").Arg("-c").Arg(script).Env("RESULTS", inputs).Run();
+            bool pass = (result == "success" || result == "skipped") && nightly != "failure";
+            _gateAssert(r.ExitCode == (pass ? 0 : 1), "ci-ok build=" + result + " nightly=" + nightly + ": " + r.Stdout + r.Stderr);
+        }
+    }
 }
