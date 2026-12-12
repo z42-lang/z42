@@ -283,8 +283,15 @@ void _ciAggregateChecks(string workflow) {
     string script = _ciShellBody(workflow, "\n  ci-ok:");
     foreach (var result in new string[]{ "success", "skipped", "failure", "cancelled" }) {
         foreach (var nightly in new string[]{ "success", "failure", "cancelled" }) {
-            string inputs = "{\"build\":{\"result\":\"" + result + "\"},\"publish-nightly\":{\"result\":\"" + nightly + "\"}}";
-            ProcessResult r = new Process("bash").Arg("-c").Arg(script).Env("RESULTS", inputs).Run();
+            string inputs = "{\"build\":{\"outputs\":{\"detail\":\"SECRET\"},\"result\":\"" + result + "\"},\"publish-nightly\":{\"result\":\"" + nightly + "\"}}";
+            string summary = _xtaskWork(_root(), "ci-job-results.md");
+            File.WriteAllText(summary, "");
+            ProcessResult r = new Process("bash").Arg("-c").Arg(script).Env("RESULTS", inputs)
+                .Env("GITHUB_STEP_SUMMARY", summary).Run();
+            string report = File.ReadAllText(summary);
+            File.Delete(summary);
+            _gateAssert(report.Contains("| `build` | " + result + " |") && report.Contains("| `publish-nightly` | " + nightly + " |")
+                && !report.Contains("SECRET"), "ci-ok reports results without job outputs");
             bool pass = (result == "success" || result == "skipped") && nightly != "failure";
             _gateAssert(r.ExitCode == (pass ? 0 : 1), "ci-ok build=" + result + " nightly=" + nightly + ": " + r.Stdout + r.Stderr);
         }

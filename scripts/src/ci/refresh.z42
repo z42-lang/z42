@@ -54,6 +54,8 @@ int _ciRefresh(string path, string role, CiGitHub api) {
         finally { if (File.Exists(staging)) { File.Delete(staging); } }
         File.WriteAllText(path, JsonValue.StringifyPretty(_flowJson(cfg, fresh)));
         needed = _ciRoleRequired(cfg, original, role) && _ciRoleRequired(cfg, fresh, role);
+        string reason = fresh.Base == original.Base && fresh.Full == original.Full ? "base retained" : "validated ancestor";
+        _flowReportPlan(fresh, "Queued " + role + " · " + reason + (needed ? " · run" : " · skip"));
         Console.WriteLine("queued main " + role + ": base " + original.Base + " -> " + fresh.Base + ", needed=" + needed.ToString());
     }
     string text = "needed=" + (needed ? "true" : "false") + "\n";

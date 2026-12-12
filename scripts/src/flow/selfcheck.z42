@@ -114,10 +114,19 @@ void _flowRemovedOwnerChecks(FlowConfig cfg) {
 void _flowSummaryChecks(FlowConfig cfg, string root) {
     FlowPlan empty = _flowSelect(cfg, new string[0], root);
     string text = _flowSummary(cfg, empty, _flowLocalSteps(cfg, empty), "", "");
+    empty.Event = "pull_request";
+    _gateAssert(_flowPlanMarkdown(empty, "Initial selection").Contains("Affected flows: none"), "empty PR summary");
+    var privatePath = _flowSelect(cfg, new string[]{ "docs/SECRET`|@name.md" }, root);
+    privatePath.Event = "pull_request"; privatePath.Base = "SECRET"; privatePath.Fallback = "SECRET";
+    string markdown = _flowPlanMarkdown(privatePath, "Initial selection");
+    _gateAssert(markdown.Contains("pull_request") && markdown.Contains("`docs`") && !markdown.Contains("SECRET"), "summaries omit filenames, unverified IDs and fallback details");
     _gateAssert(text.Contains("no affected flows") && text.Contains("local commands:\n  (none)"), "empty plan preview");
     FlowPlan full = _flowSelect(cfg, new string[0], root, true);
-    full.Full = true; full.Policy = "ci"; full.Event = "push"; full.Head = "abc";
-    full.Fallback = "missing event base";
+    full.Full = true; full.Policy = "ci"; full.Event = "schedule"; full.Head = "abc";
+    _gateAssert(_flowPlanMarkdown(full, "Initial selection").Contains("Scope full"), "scheduled validation summary");
+    _gateAssert(_flowPlanMarkdown(full, "Failed flow job", "compiler-checks").Contains("--job compiler-checks --dry-run")
+        && !_flowPlanMarkdown(full, "Failed flow job", "SECRET`").Contains("SECRET"), "failed job replay uses only a safe job identifier");
+    full.Event = "push"; full.Fallback = "missing event base";
     text = _flowSummary(cfg, full, _flowJobSteps(cfg, full, "compiler-checks"), "compiler-checks", "ci-plan.json");
     _gateAssert(text.Contains("ci push full at abc") && text.Contains("missing event base")
         && text.Contains("saved: ci-plan.json") && !text.Contains("changed files: 0"), "full policy has no diff count");

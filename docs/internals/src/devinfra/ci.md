@@ -260,6 +260,9 @@ gh workflow run retry-ci-runner.yml --ref main -f run_id=<失败运行ID>
 所有目录分类、stage 选择与发布输入规则集中在 `scripts/flows.toml`，不在 YAML 中复制路径清单。
 配置、两种依赖边与本地复现方式见[按改动规划流程](flows.md)。
 
+在 Actions 摘要中，`Initial selection` 列出受测提交、初始范围和受影响的 flow。排队后复核的任务另列本地基线与执行决定，原始 `ci-plan` 附件不会更新。
+`CI job results` 汇总各 job 的结果。定位失败时，打开对应 job 首个失败步骤，查找 `▶ flow` 命令行。使用保存计划的 flow 任务还会给出 `--dry-run` 预览命令，需在对应提交的干净工作树中准备同一份计划。
+
 Runtime 私有集成测试仅保留完整 Rust harness；build.rs 使用的 C 源码、未知数据及生产改动继续选择消费者。
 SDK 私有验证与学习手册示例选择桌面 SDK，不因此选择移动 / 浏览器消费者；生产打包输入选择对应平台。
 编译器私有测试保留目录工程及扁平单元两种发现方式，生产输入还选择 IR 的消费者。
