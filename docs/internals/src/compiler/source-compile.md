@@ -165,6 +165,19 @@ CLI 与 BuildSession 共用 pipeline 的 `SourceReader.Read`，返回按输入�
 并行度由调用方决定：CLI 使用 `ParallelConfig.Jobs`，HostTarget 保持串行，避免与外层批量构建超订。
 
 
+## 宿主编译请求的生命周期
+
+每次调用 `BuildSession.Run()` 都会清空上一次的 `Report`，并在清单校验通过后创建本次的
+`CompileInputs`。工程源码和 SDK 搜索范围先确定，随后解析插件、核对声明依赖，再准备编译单元。
+插件的编译路径和需从运行时依赖中排除的包名分别记录，只有构建钩子的包也会影响后者。
+
+通过路径引用的插件工程使用独立的 `AnalyzerChild` 会话，与父请求共用诊断接收器。
+子工程失败时，父请求在进入包编译前返回，保留上次主包，报告为空。修正配置后可再次调用同一会话。
+包编译返回后，宿主先转交诊断并检查入口，再发布产物和保存增量缓存。
+
+编译输入、插件解析结果和增量计划只用于本次请求。会话保留构建选项和最近一次请求的报告。
+进程级依赖缓存 `DepScanCache` 可被其他会话复用，结束单次请求时不清空。
+
 ## HostTarget 文件级复用
 
 CLI 与进程内 `BuildSession` 使用 pipeline 的 `IncrementalCompilation`、`SurfaceHash`、

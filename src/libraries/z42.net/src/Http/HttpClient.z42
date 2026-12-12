@@ -497,6 +497,7 @@ public class HttpClient : IDisposable {
     /// 发送请求并以流式返回响应（body 留在 `BodyStream`，不缓冲）；只支持 http://。
     ///
     /// 流式连接不入池。返回前失败时释放连接；成功后由调用方关闭 BodyStream。
+    /// 定长或分块正文截断时，BodyStream.Read 抛出 HttpProtocolException 并关闭连接。
     public HttpResponse SendStreaming(HttpRequest request) {
         HttpUrl url = HttpUrl.Parse(request.Url);
         // 流式 over TLS 尚未支持；_HttpBodyStream 持有 TcpClient 负责释放，
@@ -531,7 +532,13 @@ public class HttpClient : IDisposable {
             stream.Write(reqBytes, 0, reqBytes.Length);
             _HttpResponseHead head = HttpClient._readResponseHead(stream);
             HttpResponse resp = new HttpResponse(head.StatusCode, head.ReasonPhrase, head.Headers, new byte[0]);
-            resp.BodyStream = HttpClient._buildBodyStream(client, stream, head.Reader, head.Headers);
+            // HEAD 和 304 的 Content-Length 可描述对应 GET 的表示长度，不能据此读取正文。
+            if (request.Method == HttpMethod.Head || head.StatusCode == 304 || head.StatusCode == 204
+                || (head.StatusCode >= 100 && head.StatusCode < 200)) {
+                resp.BodyStream = _HttpBodyStream.OfLength(client, stream, head.Reader, 0);
+            } else {
+                resp.BodyStream = HttpClient._buildBodyStream(client, stream, head.Reader, head.Headers);
+            }
             return resp;
         } catch (Exception e) {
             // Until the caller receives BodyStream there is no other owner.
@@ -553,6 +560,7 @@ public class HttpClient : IDisposable {
             } catch (Exception e) {
                 throw new HttpProtocolException("invalid Content-Length: '" + cl + "'");
             }
+            if (len < 0) { throw new HttpProtocolException("negative Content-Length"); }
             return _HttpBodyStream.OfLength(client, stream, lr, len);
         }
         return _HttpBodyStream.OfEof(client, stream, lr);
@@ -1131,12 +1139,32 @@ public class _LineReader {
     }
 
     /// 读一行（不含行尾 CRLF/LF）；EOF 无字节返回 null，空行返回空串。
-    public string ReadLine() {
+    public string ReadLine() { return this._readLine(false); }
+
+    // 分块尺寸、正文分隔符和尾部字段都需要完整 CRLF。其他行读取仍沿用原来的宽松规则。
+    internal string ReadChunkLine() { return this._readLine(true); }
+
+    // 数据后的分隔符固定为两个字节。首字节已非法时不能继续等对端换行。
+    internal void ReadChunkEnd() {
+        for (int i = 0; i < 2; i++) {
+            if (this._bufStart >= this._bufEnd && !this._refill()) {
+                throw new HttpProtocolException("unexpected EOF after chunk payload");
+            }
+            int expected = i == 0 ? 13 : 10;
+            if ((int)this._buf[this._bufStart] != expected) {
+                throw new HttpProtocolException("missing CRLF after chunk payload");
+            }
+            this._bufStart = this._bufStart + 1;
+        }
+    }
+
+    private string _readLine(bool chunk) {
         this._lineLen = 0;
         bool any = false;
         while (true) {
             if (this._bufStart >= this._bufEnd) {
                 if (!this._refill()) {
+                    if (chunk) { throw new HttpProtocolException("unexpected EOF in chunk framing"); }
                     if (!any) return null;
                     return this._finishLine();
                 }
@@ -1145,6 +1173,7 @@ public class _LineReader {
             this._bufStart = this._bufStart + 1;
             any = true;
             if (b == 10) {   // LF — end of line
+                if (chunk) { throw new HttpProtocolException("missing CR before LF in chunk framing"); }
                 return this._finishLine();
             }
             if (b == 13) {   // CR — peek next for LF; skip both
@@ -1153,6 +1182,8 @@ public class _LineReader {
                 }
                 if (this._bufStart < this._bufEnd && (int)this._buf[this._bufStart] == 10) {
                     this._bufStart = this._bufStart + 1;
+                } else if (chunk) {
+                    throw new HttpProtocolException("missing LF after CR in chunk framing");
                 }
                 return this._finishLine();
             }

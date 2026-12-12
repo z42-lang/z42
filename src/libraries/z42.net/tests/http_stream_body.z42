@@ -320,3 +320,96 @@ void streaming_closes_on_invalid_framing() {
 void streaming_closes_on_header_timeout() {
     _checkFailedStream("");
 }
+
+// 仅响应头交接成功后的 Read 才允许报告截断。每次只读一个字节，覆盖跨次读取的帧状态。
+void _checkFraming(string method, string status, string framing, string body, bool truncated) {
+    using var listener = new TcpListener();
+    listener.Bind("127.0.0.1", 0);
+    string url = "http://127.0.0.1:" + listener.LocalPort().ToString() + "/";
+    using var client = new HttpClient();
+    client.SetTimeout(2000);
+    Thread worker = Thread.Start(() => {
+        using var peer = listener.AcceptTcpClient();
+        var stream = peer.GetStream();
+        _drainReq(stream);
+        byte[] bytes = Utf8.GetBytes("HTTP/1.1 " + status + "\r\n" + framing + "\r\n\r\n" + body);
+        stream.Write(bytes, 0, bytes.Length);
+    });
+    var response = client.SendStreaming(new HttpRequest(method, url));
+    var input = response.BodyStream;
+    bool rejected = false;
+    byte[] buf = new byte[1];
+    try {
+        Assert.Equal(0, input.Read(buf, 0, 0));
+        while (input.Read(buf, 0, 1) != 0) { }
+        Assert.Equal(0, input.Read(buf, 0, 1));
+    } catch (HttpProtocolException e) {
+        rejected = true;
+        Assert.False(input.CanRead());
+    } finally {
+        input.Close();
+        input.Close();
+        worker.Join();
+    }
+    Assert.Equal(truncated, rejected);
+}
+
+void _checkChunk(string body, bool truncated) {
+    _checkFraming(HttpMethod.Get, "200 OK", "Transfer-Encoding: chunked", body, truncated);
+}
+
+[Test]
+void streaming_rejects_short_content_length() {
+    _checkFraming(HttpMethod.Get, "200 OK", "Content-Length: 3", "ab", true);
+}
+
+[Test]
+void streaming_rejects_short_chunk_payload() { _checkChunk("3\r\nab", true); }
+
+[Test]
+void streaming_requires_chunk_separator() {
+    _checkChunk("2\r\nab0\r\n\r\n", true);
+    _checkChunk("2\r\nab\r", true);
+}
+
+[Test]
+void streaming_requires_last_chunk_and_complete_trailers() {
+    _checkChunk("2\r\nab\r\n", true);
+    _checkChunk("0\r\n", true);
+    _checkChunk("0\r\n\n", true);
+    _checkChunk("0\r\nX-T: 1\r\n\r", true);
+}
+
+[Test]
+void streaming_accepts_complete_empty_and_bodyless_responses() {
+    _checkChunk("0\r\n\r\n", false);
+    _checkChunk("0\r\nX-T: 1\r\n\r\n", false);
+    _checkFraming(HttpMethod.Head, "200 OK", "Content-Length: 123", "", false);
+    _checkFraming(HttpMethod.Get, "304 Not Modified", "Content-Length: 123", "", false);
+}
+
+[Test]
+void streaming_read_error_closes_socket_before_caller_cleanup() {
+    using var listener = new TcpListener();
+    listener.Bind("127.0.0.1", 0);
+    string url = "http://127.0.0.1:" + listener.LocalPort().ToString() + "/";
+    using var client = new HttpClient();
+    client.SetTimeout(2000);
+    bool[] closed = new bool[1];
+    // 分块数据后的首字节就不对。服务端不发换行，等待客户端主动关闭。
+    string invalid = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\naX";
+    Thread worker = Thread.Start(() => _observeClose(listener, invalid, closed));
+    var response = client.SendStreaming(new HttpRequest(HttpMethod.Get, url));
+    bool rejected = false;
+    try {
+        response.BodyStream.Read(new byte[1], 0, 1);
+    } catch (HttpProtocolException e) {
+        rejected = true;
+    } finally {
+        worker.Join();
+        response.BodyStream.Close();
+        response.BodyStream.Close();
+    }
+    Assert.True(rejected);
+    Assert.True(closed[0]);
+}
