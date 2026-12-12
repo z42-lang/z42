@@ -478,6 +478,33 @@ void test_suppress_region_silences_one_using() {
 }
 
 [Test]
+void test_cached_warning_survives_snapshot_without_replaying_using_lint() {
+    if (!ugHasLibs()) { return; }
+    string[] srcs = ug2(ugLibA(), "namespace B;\nusing A;\nint F() { return 1; }\n");
+    CompileArtifacts cold = ugCompile(srcs);
+    Assert.Equal(0, cold.ErrorCount);
+    IrModule[] mods = new IrModule[2];
+    mods[1] = cold.Cms[1].Module;
+    CachedNsMeta[] meta = new CachedNsMeta[2];
+    meta[1] = new CachedNsMeta(cold.Cms[1].UsedDepNs, cold.Cms[1].UsedDepNsCount);
+    meta[1].UsedNs = cold.Cms[1].UsedNs;
+    string warning = "f1.z42(3,1): W0700: cached warning";
+    meta[1].Diags = ugOne(warning);
+    meta[1].DiagCount = 1;
+    for (int i = 0; i < 2; i++) {
+        CompileArtifacts hit = ugCompileCached(srcs, mods, meta);
+        Assert.Equal(0, hit.ErrorCount);
+        Assert.Equal(1, hit.CuDiags[1].Count);
+        Assert.Equal(warning, hit.CuDiags[1].Msgs[0]);
+        Assert.Equal(2, hit.Cms[1].DiagCount);
+        Assert.Equal(warning, hit.Cms[1].DiagText(0));
+        Assert.True(hit.Cms[1].DiagText(1).Contains("W0607"));
+        meta[1].Diags = hit.CuDiags[1].Msgs;
+        meta[1].DiagCount = hit.CuDiags[1].Count;
+    }
+}
+
+[Test]
 void test_lints_error_on_cached_file_is_judged_again() {
     // 第一次按默认编过并缓存；第二次源码不动、只把 W0607 升 error。判定每次构建重做（UsedNs 由 meta 回填），
     // 不能因为 cached 文件只重放旧 warning 而放行；第一次的快照里也不该存 W0607，否则重放加重判会报两遍。

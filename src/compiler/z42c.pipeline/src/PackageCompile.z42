@@ -289,24 +289,10 @@ public static class PackageCompile {
         CompiledModuleZ[] cms = IrDump.BuildPackageCusGated(texts, files, srcCount, cus,
                                                             depIndex, imported, inp.IsRelease, cachedMods, optSet,
                                                             fl.HasErrors(), PackageCompile._debugSources(inp, files, cus, srcCount));
-        // cached meta 回填（warnings-survive-cache / UsedDepNs / UsedNs，叙事见 `_backfillCached` 头注）。
         if (report != null) { report.PackageNs = report.Lap(); }
-        PackageCompile._backfillCached(cms, cachedMods, inp);
-        // per-CU typecheck 诊断快照 —— **必须在下面两层之前**取：`EnforceFileScopeAll`（E0436）、`UsingLintGate`
-        // （W0607 / W0608）与 `_runAnalyzers` 每次构建都重新发（analyzer 跑在 AST 上，cached CU 的 AST 是在的；
-        // using 判据由 meta 回填），把它们也存进 meta 就会在 cached 命中时**重复打印**。
-        CuDiagSnapshot[] snap = new CuDiagSnapshot[srcCount];
-        int si = 0;
-        while (si < srcCount) {
-            snap[si] = new CuDiagSnapshot(cms[si].DiagMsgs(), cms[si].DiagCount);
-            si = si + 1;
-        }
+        CuDiagSnapshot[] snap = PackageCompile._restoreAndSnapshot(inp, cms, cachedMods, srcCount);
 
-        // 文件级 using 强制（E0436）——**必须在上面那段回填之后**。
-        // 它曾挂在 `IrDump` 的 per-file 并行体里，那时 cached 文件的 `UsedDepNs` 还是空数组
-        // ⇒ cached 文件永远不报 E0436（fix-incremental-file-scope-diagnostics）。
-        // 上界用 `srcCount` 而非 `cms.Length` —— 与紧邻的 `ModuleInitScan.CheckExePackage(cus, srcCount, …)`
-        // 同口径：generator 路径下 `cus`/`files`/`srcCount` 是三者一起被替换的（见上方 ro.Cus 那一支）。
+        // 文件级 using 强制（E0436）依赖回填后的 UsedDepNs 和 UsedNs。
         IrDump.EnforceFileScopeAll(cus, files, cms, srcCount);
         // 多余 / 重复 using（W0607 / W0608）：同一层、同一份用法集合；级别走 [lints]。
         UsingLintGate.Check(cus, cms, srcCount, inp.Lints);
@@ -476,12 +462,18 @@ public static class PackageCompile {
     }
 
 
-    // ── ⑤后 cached meta 回填（增量条目 → cms 槽位）──────────────────────────────────
-    // cached 的 UsedDepNs 是 typecheck 产物（本轮跳过）→ 从 meta 回填（源不变即不变）。
-    // 诊断同理（warnings-survive-cache）：`CompileCuTask.Run` 的 cached 分支不给诊断，
-    // 此前无人回填 ⇒ **警告只在冷构建那一次可见**（实测 W0700：第 ① 次打印，第 ②
-    // 次起 `cached: 1/1` 彻底消失、源码一字未改）。与 E0436 那条（#879
-    // fix-incremental-file-scope-diagnostics）是**同一个毛病的第三例**。
+    // 只回填本轮选中的原始 CU，快照则覆盖生成 CU 在内的整个包。
+    // using 检查和 analyzer 诊断每轮重发，必须在它们合入前取快照，否则下次命中会重复打印。
+    private static CuDiagSnapshot[] _restoreAndSnapshot(CompileInputs inp, CompiledModuleZ[] cms,
+                                                        IrModule[] selected, int unitCount) {
+        PackageCompile._backfillCached(cms, selected, inp);
+        CuDiagSnapshot[] snap = new CuDiagSnapshot[unitCount];
+        for (int i = 0; i < unitCount; i++) {
+            snap[i] = new CuDiagSnapshot(cms[i].DiagMsgs(), cms[i].DiagCount);
+        }
+        return snap;
+    }
+
     private static void _backfillCached(CompiledModuleZ[] cms, IrModule[] cachedMods, CompileInputs inp) {
         if (cachedMods != null && inp.CachedMetas != null) {
             int ci = 0;
