@@ -6,6 +6,10 @@
 ## 职责
 符号收集（SymbolCollector 及各簇 pass）、符号表（SymbolTable 4 碎片）、导入符号装载（ImportedSymbolLoader + TsigReconcile 世界）、类型模型（Z42Type 家族）、类型代换/转换分类/基元模型/泛型约束/类型实参推断、struct 布局（StructLayout + Query 分片）、常量求值（ConstEval）、类级访问强制（TypeRefAccess）。
 
+`ImportedSymbolLoader` 先按命名空间汇总命中 `using` 的包。同包模块即使不连续也一起激活。
+装载时优先处理这些包和 `z42.core`，再处理其余标准库和已声明的依赖，各档内保留输入顺序。
+只有第一档时，两次泛型元数查询共用一张只读表。
+
 ## 功能索引
 | 功能 | 入口 |
 |------|------|
