@@ -1,0 +1,170 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+internal sealed class IrCopyProp {
+    public static void Run(IrFunction f) {
+        int[] reads = IrRegCounts.Reads(f);
+        int[] defs = IrRegCounts.Defs(f);
+        IrCopyProp._passCopyProp(f, reads, defs);
+        IrCopyProp._passCopyPropUse(f);
+    }
+
+    private static void _passCopyProp(IrFunction f, int[] reads, int[] defs) {
+        int bi = 0;
+        while (bi < f.BlockCount) {
+            IrCopyProp._copyPropBlock(f.Blocks[bi], reads, defs);
+            bi = bi + 1;
+        }
+    }
+
+    private static void _copyPropBlock(IrBlock blk, int[] reads, int[] defs) {
+        bool[] removed = new bool[blk.InstrCount];
+        int removedCount = 0;
+        int i = 0;
+        while (i + 1 < blk.InstrCount) {
+            IrInstr x = blk.Instrs[i];
+            IrInstr c = blk.Instrs[i + 1];
+            if (c is CopyInstr) {
+                CopyInstr cc = c as CopyInstr;
+                int t = cc.Src.Id;
+                int local = cc.Dst.Id;
+                // 条件：t≠local；t 由 x 写（x.Dst==t）；t 全函数单赋值、单读（那唯一读即本 Copy）；
+                // ConvertInstr 以 Dst.Type 定目标类型，跨类型不可 retarget。
+                if (t != local && t >= 0 && t < reads.Length
+                    && IrOptInfo.DstId(x) == t && defs[t] == 1 && reads[t] == 1
+                    && (!(x is ConvertInstr) || cc.Dst.Type == cc.Src.Type)) {
+                    if (IrOptInfo.SetDst(x, cc.Dst)) {   // 把 x 的 Dst 换成 local 的 TypedReg（带类型）
+                        removed[i + 1] = true;
+                        removedCount = removedCount + 1;
+                        i = i + 2;   // 跳过已消的 Copy
+                        continue;
+                    }
+                }
+            }
+            i = i + 1;
+        }
+        if (removedCount == 0) { return; }
+        IrInstr[] nw = new IrInstr[blk.InstrCount - removedCount];
+        int j = 0;
+        int k = 0;
+        while (k < blk.InstrCount) {
+            if (!removed[k]) { nw[j] = blk.Instrs[k]; j = j + 1; }
+            k = k + 1;
+        }
+        blk.Instrs = nw;
+        blk.InstrCount = blk.InstrCount - removedCount;
+    }
+
+    // ── pass 1b: use-site copy 级联传播（improve-copy-prop-cascade）──────────────────
+    // 对单赋值 `dst = copy src`（dst 非形参、src 稳定）建 dst→src 映射（链式解析到最终稳定 src），
+    // 用 IrOptInfo.ReplaceReads 改写全函数所有 dst 使用点为 src，再删这些已死的 copy。
+    // 安全：src 稳定（单赋值 temp / 从不重写的形参）→ 其值在 dst 所有使用点相同（IR 有效 = def 支配 use）；
+    // 禁止跨 U64 / 非 U64 域传播（VM 按 REGT 的 U64 静态类型分派无符号除/余/右移/比较与格式化）。
+    private static void _passCopyPropUse(IrFunction f) {
+        int[] defs = IrRegCounts.Defs(f);
+        int pc = f.ParamCount;
+        TypedReg[] map = new TypedReg[f.MaxReg + 2];   // dst id -> src TypedReg（直接映射）
+        // 收集合格 copy
+        int bi = 0;
+        while (bi < f.BlockCount) {
+            IrBlock blk = f.Blocks[bi];
+            int ii = 0;
+            while (ii < blk.InstrCount) {
+                if (blk.Instrs[ii] is CopyInstr) {
+                    CopyInstr c = blk.Instrs[ii] as CopyInstr;
+                    int d = c.Dst.Id;
+                    if (d >= pc && d >= 0 && d < map.Length && defs[d] == 1
+                        && d != c.Src.Id && IrCopyProp._stable(c.Src, defs, pc)
+                        && (c.Dst.Type == IrType.U64) == (c.Src.Type == IrType.U64)) {
+                        map[d] = c.Src;
+                    }
+                }
+                ii = ii + 1;
+            }
+            bi = bi + 1;
+        }
+        TypedReg[] res = IrCopyProp._resolveCopySources(map);
+        if (res == null || !IrCopyProp._anyNonNull(res)) { return; }
+        // 改写所有读操作数 + 终结子
+        bi = 0;
+        while (bi < f.BlockCount) {
+            IrBlock blk = f.Blocks[bi];
+            int ii = 0;
+            while (ii < blk.InstrCount) { IrOptInfo.ReplaceReads(blk.Instrs[ii], res); ii = ii + 1; }
+            if (blk.HasTerm) { IrOptInfo.ReplaceTermReads(blk.Term, res); }
+            bi = bi + 1;
+        }
+        // 删已死 copy（dst 被映射的那些——使用点已全改写 → dst 零读）
+        bi = 0;
+        while (bi < f.BlockCount) {
+            IrBlock blk = f.Blocks[bi];
+            int keep = 0;
+            int ii = 0;
+            while (ii < blk.InstrCount) {
+                if (!IrCopyProp._isMappedCopy(blk.Instrs[ii], map)) { keep = keep + 1; }
+                ii = ii + 1;
+            }
+            if (keep != blk.InstrCount) {
+                IrInstr[] nw = new IrInstr[keep];
+                int j = 0;
+                ii = 0;
+                while (ii < blk.InstrCount) {
+                    if (!IrCopyProp._isMappedCopy(blk.Instrs[ii], map)) { nw[j] = blk.Instrs[ii]; j = j + 1; }
+                    ii = ii + 1;
+                }
+                blk.Instrs = nw;
+                blk.InstrCount = keep;
+            }
+            bi = bi + 1;
+        }
+    }
+
+    // 每条已解析路径都登记到 res；后续来源链在首次命中时直接复用终点。
+    private static TypedReg[] _resolveCopySources(TypedReg[] map) {
+        TypedReg[] res = new TypedReg[map.Length];
+        int r = 0;
+        while (r < map.Length) {
+            if (map[r] != null && res[r] == null) {
+                TypedReg cur = map[r];
+                int guard = 0;
+                while (cur.Id >= 0 && cur.Id < map.Length && map[cur.Id] != null
+                    && res[cur.Id] == null && guard < map.Length) {
+                    cur = map[cur.Id]; guard = guard + 1;
+                }
+                // 有效 IR 的稳定 copy 来源无环；损坏的环不参与改写或删除。
+                if (guard >= map.Length) { return null; }
+                if (cur.Id >= 0 && cur.Id < map.Length && res[cur.Id] != null) { cur = res[cur.Id]; }
+                int at = r;
+                while (at >= 0 && at < map.Length && map[at] != null && res[at] == null) {
+                    int next = map[at].Id;
+                    res[at] = cur;
+                    at = next;
+                }
+            }
+            r = r + 1;
+        }
+        return res;
+    }
+
+    // src 稳定：形参须从不被重写（defs==0）；temp/local 须单赋值（defs==1）。
+    private static bool _stable(TypedReg r, int[] defs, int paramCount) {
+        int id = r.Id;
+        if (id < 0 || id >= defs.Length) { return false; }
+        if (id < paramCount) { return defs[id] == 0; }
+        return defs[id] == 1;
+    }
+
+    private static bool _anyNonNull(TypedReg[] a) {
+        int i = 0;
+        while (i < a.Length) { if (a[i] != null) { return true; } i = i + 1; }
+        return false;
+    }
+
+    // 是否为「被映射（要删）的 copy」：CopyInstr 且其 Dst 在 map 中。
+    private static bool _isMappedCopy(IrInstr ins, TypedReg[] map) {
+        if (!(ins is CopyInstr)) { return false; }
+        int d = (ins as CopyInstr).Dst.Id;
+        return d >= 0 && d < map.Length && map[d] != null;
+    }
+}

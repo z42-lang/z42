@@ -1,0 +1,51 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+internal sealed class IrConstFold {
+    // ── pass: const-fold ──────────────────────────────────────────────────────────
+    // 建 int 常量表（单赋值 ConstI64）→ 前向扫，两操作数皆常量的运算/比较就地折成 Const 指令，
+    // 并把折出的新 const 登记回表（前向传播链式 const）。返回是否由代数恒等式产出了 CopyInstr。
+    public static bool Run(IrFunction f) {
+        int[] defs = IrRegCounts.Defs(f);
+        bool[] cint = new bool[f.MaxReg + 2];
+        long[] cval = new long[f.MaxReg + 2];
+        // 全函数常量表只接纳非参数的单赋值寄存器；参数另有调用方提供的入口初值。
+        int bi = 0;
+        while (bi < f.BlockCount) {
+            IrBlock blk = f.Blocks[bi];
+            int ii = 0;
+            while (ii < blk.InstrCount) {
+                IrInstr ins = blk.Instrs[ii];
+                if (IrOptInfo.IsConstI64(ins)) {
+                    int d = IrOptInfo.DstId(ins);
+                    if (d >= f.ParamCount && d >= 0 && d < cint.Length && defs[d] == 1) { cint[d] = true; cval[d] = IrOptInfo.ConstI64Val(ins); }
+                }
+                ii = ii + 1;
+            }
+            bi = bi + 1;
+        }
+        // 前向折叠
+        bool emittedCopy = false;
+        bi = 0;
+        while (bi < f.BlockCount) {
+            IrBlock blk = f.Blocks[bi];
+            int ii = 0;
+            while (ii < blk.InstrCount) {
+                IrInstr folded = IrOptInfo.TryConstFold(blk.Instrs[ii], cint, cval);
+                if (folded != null) {
+                    folded.LineRef = blk.Instrs[ii].LineRef;
+                    blk.Instrs[ii] = folded;
+                    if (folded is CopyInstr) { emittedCopy = true; }
+                    if (IrOptInfo.IsConstI64(folded)) {
+                        int d = IrOptInfo.DstId(folded);
+                        if (d >= f.ParamCount && d >= 0 && d < cint.Length && defs[d] == 1) { cint[d] = true; cval[d] = IrOptInfo.ConstI64Val(folded); }
+                    }
+                }
+                ii = ii + 1;
+            }
+            bi = bi + 1;
+        }
+        return emittedCopy;
+    }
+}
