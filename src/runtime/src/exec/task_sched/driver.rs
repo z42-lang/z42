@@ -268,6 +268,26 @@ impl TaskRuntime {
             return Ok(());
         };
 
+        self.run_claimed_quantum(ctx, module, task_id, entry, cancel_req, cancel_nid)
+            .inspect_err(|error| {
+                // This is a VM failure. Publish the fatal flag before waking waiters,
+                // and never introduce a managed exception into the enclosing scope.
+                if !crate::exec::stack_guard::is_fatal(ctx) {
+                    let _ = crate::exec::stack_guard::fatal_error(ctx, &error.to_string());
+                }
+                self.settle_task(ctx, task_id, TASK_FAULTED, Value::Null, Value::Null);
+            })
+    }
+
+    fn run_claimed_quantum(
+        &self,
+        ctx: &VmContext,
+        module: &Module,
+        task_id: u64,
+        entry: TaskEntry,
+        cancel_req: bool,
+        cancel_nid: u64,
+    ) -> Result<()> {
         let cancel_shielded = matches!(
             &entry,
             TaskEntry::Continuation {
@@ -328,6 +348,9 @@ impl TaskRuntime {
                 let cont_val = ctx.heap().read_root(cont_root);
                 let Some(Value::Object(head)) = cont_val else {
                     ctx.heap().unpin_root(cont_root);
+                    if let Some(root) = self.take_and_cleanup_wait_slot(wait_slot_id).and_then(|s| s.target_root) {
+                        ctx.heap().unpin_root(root);
+                    }
                     bail!("TaskRuntime: corrupt continuation root for task {task_id}");
                 };
                 let input = self.resolve_wait_slot_input(ctx, module, wait_slot_id);
@@ -412,6 +435,17 @@ impl TaskRuntime {
             ExecOutcome::Suspended => (TASK_COMPLETED, Value::Null, Value::Null),
         };
 
+        self.settle_task(ctx, task_id, final_status, res_val, exc_val);
+    }
+
+    fn settle_task(
+        &self,
+        ctx: &VmContext,
+        task_id: u64,
+        final_status: u8,
+        res_val: Value,
+        exc_val: Value,
+    ) {
         // Claim -> write field -> publish terminal status (see `promise_complete`): an observer
         // must never see a terminal status before `_result` / `_exception` is written.
         let claimed = self.tasks.with_mut(task_id, |rec| {

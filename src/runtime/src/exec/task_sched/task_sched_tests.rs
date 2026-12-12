@@ -399,3 +399,79 @@ fn closing_scope_rejects_new_children() {
     rt.scope_harvest_faults(&ctx, id);
     assert_eq!(rt.scope_cancel_node(id), None);
 }
+
+fn empty_module() -> crate::metadata::Module {
+    crate::metadata::Module::new(crate::zpkg::image::ModuleData {
+        name: "test".into(),
+        string_pool: vec![],
+        classes: vec![],
+        func_index: Default::default(),
+    }, vec![], Default::default())
+}
+
+#[test]
+fn failed_start_releases_task_and_scope_without_managed_fault() {
+    use crate::exec::stack_guard;
+    use crate::object::{tokens::FnId, Value};
+    let _guard = stack_guard::FATAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = crate::vm::VmContext::new();
+    let rt = Arc::new(TaskRuntime::new());
+    let scope = rt.scope_new(&ctx, false) as u64;
+    let task = task_fixture(&ctx, 0);
+    let id = rt.spawn_task(&ctx, &task, scope, &Value::FuncRef(FnId(77)), false).unwrap() as u64;
+    assert_eq!(ctx.exec().pop_local_ready(), Some(id));
+    let slot = rt.alloc_id();
+    rt.wait_slots.insert(slot, WaitSlot::new(0, WaitKind::AnyTask(Arc::from([id])), 0, None));
+    let root = rt.tasks.with_mut(id, |r| {
+        r.waiters.push((slot, 3));
+        r.task_obj_root.unwrap()
+    }).unwrap();
+
+    let err = rt.run_task_quantum(&ctx, &empty_module(), id).unwrap_err();
+    assert!(err.to_string().contains("unknown spawned FnId 77"));
+    assert!(stack_guard::is_fatal(&ctx));
+    assert!(stack_guard::take_report().unwrap().contains("unknown spawned FnId 77"));
+    assert_eq!(rt.task_status(id), super::TASK_FAULTED as i32);
+    assert_eq!(rt.take_and_cleanup_wait_slot(slot).unwrap().outcome(), (WAIT_READY, 3));
+    assert!(ctx.heap().read_root(root).is_none());
+    assert_eq!(rt.scopes.with(scope, |s| s.active_children), Some(0));
+    assert_eq!(rt.scope_harvest_faults(&ctx, scope), Value::Null);
+    assert_eq!(cancel_snapshot(&rt), CancelSnapshot::default());
+}
+
+#[test]
+fn corrupt_continuation_releases_wait_target_and_retires_detached_task_once() {
+    use crate::exec::stack_guard;
+    use crate::object::{tokens::FnId, Value};
+    let _guard = stack_guard::FATAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = crate::vm::VmContext::new();
+    let rt = Arc::new(TaskRuntime::new());
+    let task = task_fixture(&ctx, 0);
+    let id = rt.spawn_task(&ctx, &task, 0, &Value::FuncRef(FnId(77)), true).unwrap() as u64;
+    assert_eq!(ctx.exec().pop_local_ready(), Some(id));
+    let target = ctx.heap().pin_persistent_root(task_fixture(&ctx, 9));
+    let cont_root = ctx.heap().pin_persistent_root(Value::Null);
+    let wait_slot_id = rt.alloc_id();
+    let mut slot = WaitSlot::new(id, WaitKind::SingleTask { target_task_id: 9, rethrow: true }, 0, None);
+    slot.target_root = Some(target);
+    rt.wait_slots.insert(wait_slot_id, slot);
+    rt.tasks.with_mut(id, |r| {
+        r.entry = super::types::TaskEntry::Continuation {
+            cont_root, wait_slot_id, cancel_shielded: true,
+        };
+    });
+
+    let module = empty_module();
+    let _ = stack_guard::fatal_error(&ctx, "original failure");
+    let err = rt.run_task_quantum(&ctx, &module, id).unwrap_err();
+    assert!(err.to_string().contains("corrupt continuation"));
+    assert!(stack_guard::take_report().unwrap().contains("original failure"));
+    assert!(rt.take_and_cleanup_wait_slot(wait_slot_id).is_none());
+    assert!(ctx.heap().read_root(target).is_none());
+    assert!(ctx.heap().read_root(cont_root).is_none());
+    assert!(!ctx.exec().is_cancel_shielded());
+    assert_eq!(ctx.exec().current_task_id(), 0);
+    rt.run_task_quantum(&ctx, &module, id).unwrap();
+    assert_eq!(rt.active_detached.load(Ordering::Acquire), 0);
+    assert_eq!(cancel_snapshot(&rt), CancelSnapshot::default());
+}
