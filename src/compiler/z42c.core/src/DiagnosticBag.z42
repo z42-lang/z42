@@ -32,7 +32,7 @@ public sealed class DiagnosticBag {
     public bool IsIncompleteSemiAtEof() { return this._incompleteSemiAtEof; }
 
     public void Add(Diagnostic d) {
-        if (this._count == this._items.Length) { this.Grow(); }
+        if (this._count == this._items.Length) { this._ensureCapacity(this._count + 1); }
         this._items[this._count] = d;
         this._count = this._count + 1;
     }
@@ -50,18 +50,24 @@ public sealed class DiagnosticBag {
     // 把另一个 bag 的诊断条目追加进来（仅 items，不复制 incomplete 标志——那些是本 bag 语义）。
     // 用途：Parser 收尾把 Lexer 的诊断（E0101/E0102/E0103）并入自身 bag，让 lexer 错端到端上浮。
     public void MergeFrom(DiagnosticBag other) {
-        int i = 0;
-        while (i < other._count) {
-            this.Add(other._items[i]);
-            i = i + 1;
-        }
+        // 先固定来源范围。即使两个引用指向同一收集器，也只追加调用前的条目。
+        int added = other._count;
+        if (added == 0) { return; }
+        this._ensureCapacity(this._count + added);
+        Array.Copy(other._items, 0, this._items, this._count, added);
+        this._count = this._count + added;
     }
 
     public int Count() { return this._count; }
 
     /// 回滚到之前 Count() 的快照——speculative 解析失败时丢弃期间产生的诊断
     /// （如泛型调用歧义消解 `名<T>(` 试解析失败后回退为 `<` 比较）。n >= 当前 count 无副作用。
-    public void TruncateTo(int n) { if (n >= 0 && n < this._count) { this._count = n; } }
+    public void TruncateTo(int n) {
+        if (n < 0 || n >= this._count) { return; }
+        // 丢弃的诊断不能继续持有 Span 和消息。Parser 去级联时也会清空重填，保留本次解析的 EOF 信号。
+        Array.Clear(this._items, n, this._count - n);
+        this._count = n;
+    }
 
     /// 返回第 i 条诊断（调用方按 0 <= i < Count() 迭代）。
     public Diagnostic Get(int i) { return this._items[i]; }
@@ -94,14 +100,12 @@ public sealed class DiagnosticBag {
         return false;
     }
 
-    private void Grow() {
+    private void _ensureCapacity(int required) {
+        if (required <= this._items.Length) { return; }
         int newCap = this._items.Length * 2;
+        if (newCap < required) { newCap = required; }
         Diagnostic[] bigger = new Diagnostic[newCap];
-        int i = 0;
-        while (i < this._count) {
-            bigger[i] = this._items[i];
-            i = i + 1;
-        }
+        Array.Copy(this._items, bigger, this._count);
         this._items = bigger;
     }
 }
