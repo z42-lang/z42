@@ -347,9 +347,24 @@ pub(crate) mod typed {
         crate::exec::task_sched::monotonic_ns()
     }
 
-    #[builtin(name = "__cancel_source_new")]
-    pub(crate) fn cancel_source_new(ctx: &VmContext) -> i64 {
-        ctx.core().exec().task_runtime.new_cancel_node(0) as i64
+    // A dedicated managed handle gives all copies of a source token one GC
+    // lifetime without replacing another object's finalizer.
+    #[builtin(name = "__cancel_source_owned")]
+    pub(crate) fn cancel_source_owned(ctx: &VmContext) -> Value {
+        use crate::object::{ArrayObj, ElemType};
+        use std::sync::Arc;
+
+        let rt = &ctx.core().exec().task_runtime;
+        let id = rt.new_cancel_node(0);
+        let elem = ElemType::intern("long");
+        let handle = ArrayObj::alloc_filled(ctx.heap(), elem, elem.kind(), 1, Value::I64(id as i64));
+        let weak = Arc::downgrade(rt);
+        ctx.heap().register_finalizer(&handle, Arc::new(move || {
+            if let Some(rt) = weak.upgrade() {
+                rt.release_cancel_owner(id);
+            }
+        }));
+        handle
     }
 
     #[builtin(name = "__cancel_node_is_canceled")]
@@ -499,3 +514,7 @@ pub(crate) mod typed {
             .map(|v| v as i64)
     }
 }
+
+#[cfg(all(test, z42_test_facade))]
+#[path = "task_tests.rs"]
+mod tests;
