@@ -33,16 +33,16 @@ JsonValue _flowJson(FlowConfig cfg, FlowPlan plan) {
 FlowPlan _flowReadPlan(FlowConfig cfg, string path, string root) {
     JsonValue saved = JsonValue.Parse(File.ReadAllText(path));
     if (saved.Get("version").AsLong() != 1L || saved.Get("config_digest").AsString() != cfg.Digest) {
-        throw new Exception("saved plan has a different schema or configuration; regenerate it");
+        throw new Exception("saved plan has a different schema or configuration; rerun xtask flow plan --out with the original inputs and current config");
     }
     string head = saved.Get("head").AsString();
-    if (_flowCommit(root, "HEAD") != head) { throw new Exception("saved plan belongs to a different HEAD; regenerate it"); }
+    if (_flowCommit(root, "HEAD") != head) { throw new Exception("saved plan belongs to a different HEAD; check out the planned commit or regenerate with xtask flow plan --out"); }
     string policy = saved.Get("policy").AsString();
     if (!_strIn(new string[]{ "local", "commits", "ci" }, policy)) { throw new Exception("unknown saved plan policy"); }
     string tree = policy == "local" ? _flowSnapshot(root) : "";
     if (tree != saved.Get("tree").AsString()) { throw new Exception("worktree changed since planning; regenerate the plan"); }
     if (policy != "local" && _changedFiles("HEAD", root).Length > 0) {
-        throw new Exception("commit plan requires a clean worktree");
+        throw new Exception("commit plan requires a clean worktree; commit local changes or create a workspace plan without --head");
     }
     string base_ = saved.Get("base").AsString();
     bool full = saved.Get("full").AsBool();
@@ -75,21 +75,41 @@ int _flowCommand(FlowPlanCommand options, bool run) {
     if (options.Out.Length > 0) { Directory.Create(Path.GetDirectoryName(Path.IsRooted(options.Out) ? options.Out : Path.Join(Environment.GetCurrentDirectory(), options.Out))); File.WriteAllText(options.Out, json + "\n"); }
     if (options.GithubOutput.Length > 0) { _flowWriteOutputs(cfg, plan, options.GithubOutput); }
     if (options.Format == "json") { Console.WriteLine(json); }
-    else { _flowPrint(cfg, plan); }
     FlowStep[] execution = options.Job.Length == 0 ? _flowLocalSteps(cfg, plan) : _flowJobSteps(cfg, plan, options.Job);
+    if (options.Format != "json") { Console.WriteLine(_flowSummary(cfg, plan, execution, options.Job, options.Out)); }
     if (!run || options.DryRun) { return 0; }
     return _flowExecute(cfg, execution, options.Job.Length > 0, options.Job.Length == 0 ? plan : null);
 }
 
-void _flowPrint(FlowConfig cfg, FlowPlan plan) {
-    Console.WriteLine("flow: " + plan.Policy + " " + plan.Base + " -> " + plan.Head);
-    if (plan.Fallback.Length > 0) { Console.WriteLine("  full: " + plan.Fallback); }
+string _flowSummary(FlowConfig cfg, FlowPlan plan, FlowStep[] execution, string job, string outPath) {
+    var lines = new List<string>();
+    string scope = plan.Policy + (plan.Event.Length > 0 ? " " + plan.Event : "");
+    string range = plan.Full ? "full" : plan.Base + " -> " + plan.Head;
+    if (plan.Full) { range = range + " at " + plan.Head; }
+    else if (plan.Policy == "local") { range = range + " + worktree"; }
+    lines.Add("flow: " + scope + " " + range);
+    if (plan.Fallback.Length > 0) { lines.Add("  full: " + plan.Fallback); }
+    if (outPath.Length > 0) { lines.Add("  saved: " + outPath); }
+    if (!plan.Full) { lines.Add("  changed files: " + plan.Files.Length.ToString()); }
+    if (plan.Steps.Length == 0) { lines.Add("  no affected flows"); }
     foreach (var s in plan.Steps) {
-        Console.WriteLine("  " + s.Id + " ← " + s.Reason);
-        string[] args = _flowArgs(cfg.Find(s.Id), s);
-        if (args.Length > 0) { Console.WriteLine("    xtask " + String.Join(" ", args)); }
+        string role = s.Prerequisite ? "prerequisite" : "affected";
+        string assigned = cfg.Find(s.Id).Job;
+        if (assigned.Length > 0) { role = role + ", job=" + assigned; }
+        lines.Add("  [" + role + "] " + s.Id + " ← " + s.Reason);
     }
-    if (plan.Steps.Length == 0) { Console.WriteLine("  no affected flows"); }
+    if (execution.Length < plan.Steps.Length) {
+        lines.Add(job.Length > 0 ? "  filtered to job " + job : "  covered flows omitted from local commands");
+    }
+    lines.Add(job.Length == 0 ? "local commands:" : "job commands: " + job);
+    var seen = new List<string>();
+    foreach (var step in execution) {
+        string[] args = _flowUniqueArgs(cfg.Find(step.Id), step, job.Length > 0, job.Length == 0 ? plan : null, seen);
+        if (args.Length == 0) { continue; }
+        lines.Add("  xtask " + String.Join(" ", args));
+    }
+    if (seen.Count == 0) { lines.Add("  (none)"); }
+    return String.Join("\n", lines.ToArray());
 }
 
 bool _flowReleaseRequired(FlowPlan plan) { return plan.Event != "pull_request" && plan.ReleaseRequired != "false"; }
@@ -127,15 +147,23 @@ string _flowSkipStages(FlowConfig cfg, FlowPlan plan) {
     return String.Join(",", skip.ToArray());
 }
 
+// The text preview and executor must agree on argv boundaries, job overrides and duplicates.
+string[] _flowUniqueArgs(FlowNode node, FlowStep step, bool ci, FlowPlan localPlan, List<string> seen) {
+    string[] args = localPlan != null ? _flowLocalArgs(node, step, localPlan)
+        : _flowExpandArgs(ci && node.CiCommand.Length > 0 ? node.CiCommand : node.Command, step);
+    if (args.Length == 0) { return args; }
+    string key = JsonValue.StringifyPretty(_jStrs(args));
+    if (seen.Contains(key)) { return new string[0]; }
+    seen.Add(key);
+    return args;
+}
+
 int _flowExecute(FlowConfig cfg, FlowStep[] execution, bool ci, FlowPlan localPlan = null) {
     var commands = new List<string>();
     foreach (var step in execution) {
         FlowNode node = cfg.Find(step.Id);
-        string[] args = localPlan != null ? _flowLocalArgs(node, step, localPlan)
-            : _flowExpandArgs(ci && node.CiCommand.Length > 0 ? node.CiCommand : node.Command, step);
+        string[] args = _flowUniqueArgs(node, step, ci, localPlan, commands);
         if (args.Length == 0) { continue; }
-        string key = JsonValue.StringifyPretty(_jStrs(args));
-        if (commands.Contains(key)) { continue; } commands.Add(key);
         Console.WriteLine("▶ flow " + step.Id + ": xtask " + String.Join(" ", args));
         int rc = new XtaskCommand().Invoke(args);
         if (rc != 0) { return rc; }

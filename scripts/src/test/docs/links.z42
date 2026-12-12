@@ -6,7 +6,7 @@
 //   ② 书 / book.toml / README / 代码不引用 docs/agent（含反引号纯文本路径）
 //   ③ 必选目录 README 存在且含四段必备（职责 / 功能索引 / 如何测试验证 / 关联文档）；其余 src/ 第 2–3 层 README 含「关联文档」
 //   ④ 三本书间链接边界：learn / reference 正文不链 internals；书内不使用跨书相对路径
-//   ⑤ reference / internals 的 SUMMARY.md 无孤页（learn 由 examples_book.z42 核对）
+//   ⑤ 三本书都有 SUMMARY.md 且无重复登记；reference / internals 另查孤页（learn 由 examples_book.z42 核对）
 //
 // 有意不查：外部 URL（联网让门禁慢且不稳）、纯锚点 `#section`（要解析标题生成 slug）、
 // 代码块内容（示例文本，见 _stripFences）。
@@ -34,7 +34,7 @@ int _testDocs(string root) {
     if (_checkReadmeRelatedDocs(root, false) != 0) { return 1; }
     // ④ 三本书间边界（doc-system §2.2）：learn / reference 正文不链 internals；书内禁跨书相对路径。
     if (_checkBookBoundaries(root, false) != 0) { return 1; }
-    // ⑤ SUMMARY 孤页检查：reference / internals 手写页必须挂入 SUMMARY.md。
+    // ⑤ 目录完整性与手写页登记。
     if (_checkBookSummaries(root, false) != 0) { return 1; }
     Console.WriteLine("✔ test docs");
     return 0;
@@ -182,27 +182,38 @@ int _checkBookBoundaries(string root, bool quiet) {
     return 0;
 }
 
-// ⑤ SUMMARY 孤页检查：reference 与 internals 的手写页必须登记在各自 SUMMARY.md（learn 由 examples_book.z42 核对）。
+// 每本书内按相对路径去重。生成页也不能重复登记，但不从磁盘反推它是否应当出现在侧边栏。
 int _checkBookSummaries(string root, bool quiet) {
-    if (!quiet) { Console.WriteLine("⑤ SUMMARY.md 孤页检查（reference / internals）"); }
+    if (!quiet) { Console.WriteLine("⑤ SUMMARY.md 目录与书页登记检查"); }
     int bad = 0;
-    foreach (var book in new string[]{ "reference", "internals" }) {
+    foreach (var book in new string[]{ "learn", "reference", "internals" }) {
         string srcDir = Path.Join(root, "docs/" + book + "/src");
         string summaryPath = Path.Join(srcDir, "SUMMARY.md");
-        if (!File.Exists(summaryPath)) { continue; }
-        var listed = new List<string>();
+        string source = _relToRoot(root, summaryPath);
+        if (!File.Exists(summaryPath)) {
+            if (!quiet) { ConsoleError.WriteLine("  ✗ [书目缺失] " + source); }
+            bad = bad + 1;
+            continue;
+        }
+        var listed = new HashSet<string>();
+        int lineNo = 0;
         foreach (var line in _stripFences(File.ReadAllText(summaryPath)).Split("\n")) {
+            lineNo = lineNo + 1;
             foreach (var target in _linkTargets(line)) {
+                if (!_isRepoRelative(target)) { continue; }
                 string clean = _stripAnchor(target).Replace("\\", "/");
-                if (clean.EndsWith(".md")) { listed.Add(clean); }
+                if (clean.EndsWith(".md") && !listed.Add(Path.Normalize(clean).Replace("\\", "/"))) {
+                    if (!quiet) { ConsoleError.WriteLine("  ✗ [重复登记] " + source + ":" + lineNo.ToString() + " -> " + target); }
+                    bad = bad + 1;
+                }
             }
         }
-        string[] listedArr = listed.ToArray();
+        if (book == "learn") { continue; }  // Learn 页与示例的双向核对由 examples_book.z42 B10 负责。
         foreach (var f in Directory.EnumerateRecursive(srcDir)) {
             string sub = f.Replace("\\", "/");
             if (!sub.EndsWith(".md") || sub == "SUMMARY.md") { continue; }
             if (book == "reference" && sub.StartsWith("stdlib/") && sub != "stdlib/README.md") { continue; }
-            if (!_strIn(listedArr, sub)) {
+            if (!listed.Contains(sub)) {
                 if (!quiet) { ConsoleError.WriteLine("  ✗ [未登记到 SUMMARY.md] docs/" + book + "/src/" + sub); }
                 bad = bad + 1;
             }
@@ -211,11 +222,11 @@ int _checkBookSummaries(string root, bool quiet) {
     if (bad > 0) {
         if (!quiet) {
             Console.WriteLine("");
-            ConsoleError.WriteLine("  ❌ docs: " + bad.ToString() + " 篇书页未挂入 SUMMARY.md");
+            ConsoleError.WriteLine("  ❌ docs: " + bad.ToString() + " 处书目错误");
         }
         return 1;
     }
-    if (!quiet) { Console.WriteLine("  ✓ reference / internals 无孤页"); }
+    if (!quiet) { Console.WriteLine("  ✓ 三本书目录无重复，reference / internals 无孤页"); }
     return 0;
 }
 
@@ -226,6 +237,7 @@ int _selfcheckDocLinks(string root) {
     _scWrite(tree, "AGENTS.md", "[ok](docs/agent/README.md)\n");
     _scWrite(tree, "docs/README.md", "[agent](agent/README.md)\n");
     _scWrite(tree, "docs/agent/README.md", "# agent\n");
+    _scWrite(tree, "docs/learn/src/README.md", "# learn\n");
     _scWrite(tree, "docs/reference/book.toml", "# clean\n");
     _scWrite(tree, "docs/reference/src/SUMMARY.md", "- [前言](README.md)\n- [A](a.md)\n");
     _scWrite(tree, "docs/reference/src/README.md", "[internals](https://z42-lang.github.io/z42/internals/)\n");
@@ -236,7 +248,22 @@ int _selfcheckDocLinks(string root) {
     _gateAssert(_collectDeadLinksQuiet(tree).Length == 0, "clean fixture has no dead links");
     _gateAssert(_checkAgentRefs(tree, true) == 0, "allowed entry points pass agent ref check");
     _gateAssert(_checkBookBoundaries(tree, true) == 0, "book home link to internals is allowed");
-    _gateAssert(_checkBookSummaries(tree, true) == 0, "registered pages pass summary check");
+    _gateAssert(_checkBookSummaries(tree, true) == 1, "missing Learn summary is caught");
+    _scWrite(tree, "docs/learn/src/SUMMARY.md", "[Intro](README.md)\n");
+    _gateAssert(_checkBookSummaries(tree, true) == 0, "same page name in different books is valid");
+    string summary = "[Intro](README.md)\n- [A](a.md)\n- [Generated](stdlib/core.md)\n";
+    _scWrite(tree, "docs/reference/src/SUMMARY.md", summary);
+    string[] missing = _collectDeadLinksQuiet(tree);
+    _gateAssert(missing.Length == 1 && missing[0].Contains("docs/reference/src/SUMMARY.md -> stdlib/core.md"),
+        "missing generated target after generation reports the book, source and target");
+    _scWrite(tree, "docs/reference/src/stdlib/core.md", "# Core\n");
+    _gateAssert(_collectDeadLinksQuiet(tree).Length == 0, "generated target resolves once emitted");
+    _scWrite(tree, "docs/reference/src/SUMMARY.md", summary + "- [Again](./stdlib/core.md)\n");
+    _gateAssert(_checkBookSummaries(tree, true) == 1, "duplicate generated page via relative alias is caught");
+    _scWrite(tree, "docs/reference/src/SUMMARY.md", summary + "- [Again](a.md)\n");
+    _gateAssert(_checkBookSummaries(tree, true) == 1, "duplicate handwritten page is caught");
+    _scWrite(tree, "docs/reference/src/SUMMARY.md", summary + "~~~\n- [Example](a.md)\n~~~\n");
+    _gateAssert(_checkBookSummaries(tree, true) == 0, "fenced examples do not register pages");
 
     _scWrite(tree, "AGENTS.md", "[dead](docs/agent/missing.md)\n");
     _gateAssert(_collectDeadLinksQuiet(tree).Length == 1, "dead link in AGENTS.md is caught");

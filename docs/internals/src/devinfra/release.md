@@ -169,7 +169,7 @@ git tag vY && git push origin vY           # ⑤ 触发 .github/workflows/releas
 | `verify-version(linux-x64)` | 校验 `tag` 去掉 `v` 后等于 `versions.toml [project].version`，不等就 fail-fast |
 | `compile-toolchain(linux-x64)` / `prepare-wasm-opt(linux-x64)` | 在 `linux-x64` 上一次自举当前 `z42c` + `stdlib` + `z42b` 并缓存/准备钉版 `wasm-opt`，供全部下游打包 job 复用 |
 | `package-<rid>`（9 个 RID matrix） | 每 RID 一台 runner，通过 `xtask-bootstrap-artifact` 复用工具链快照再打包：desktop RID 跑 `package sdk` + `package runtime` + `package workload`（外加在 `macos-arm64` 上 `package workload test`），平台 RID 跑 `package runtime --rid <rid>`；各打包命令带 `--archive --label <version>`，在本 runner 上随打包出归档（保留可执行位；Windows 出 zip） |
-| `publish-release(linux-x64)` | 仅用种子 SDK 启动 `xtask`（`xtask-only`），汇总归档运行 `xtask package release <version> --dir dist`（合并 desktop workload → `SHA256SUMS` → `release-index.json` → `release-notes.md`），再由 `gh release create v<version>` 上传 |
+| `publish-release(linux-x64)` | 仅用种子 SDK 启动 `xtask`（`xtask-only`），汇总归档运行 `xtask package release <version> --dir dist`（合并 desktop workload → `SHA256SUMS` → `release-index.json` → `release-notes.md`），再由 `xtask ci publish-release <version> --dir dist` 核对版本和附件并创建发布 |
 
 **artifact 命名**（`<v>` 在 nightly 里是字面量 `nightly`）：
 
@@ -204,9 +204,10 @@ Actions UI 的 "Run workflow" 可以手动触发（输入的 version 必须与 `
 
 ## 6. nightly
 
-每次 push 到 `main`，`ci.yml` 的 `publish-nightly` 汇总全部 package artifact，**强制覆盖**
-名为 `nightly` 的 GitHub Release（delete + recreate，URL 永远稳定）。它标 `--prerelease`、
-不签名、文件名不带版本号（`z42-sdk-nightly-<rid>.tar.gz`）。
+`main` 上的 push 或手动 CI 满足发布条件后，`publish-nightly` 在串行队列内复核提交和发布范围。
+通过后才汇总归档并**原地更新**已有的 `nightly` Release 和 tag。只有首次查询明确返回 HTTP 404
+才走创建路径。不要删除重建，否则延迟删除可能让新发布失去 tag，下一轮 CI 也会失去自举种子。
+nightly 标为预发布、不签名，文件名使用固定标签（`z42-sdk-nightly-<rid>.tar.gz`）。
 
 nightly 同时是**下一轮自举的种子**（`install-z42.sh` 默认拉它）。因此它的 `needs` 故意
 **不**挂在几条下载种子的 job（`test-vm-jit` / `test-stdlib-jit`）上——
@@ -225,3 +226,23 @@ nightly 是 main 的最新快照，不保证稳定；生产 / 集成用 tag rele
 `deploy-book.yml` 发到 Pages 站点根，`ci.yml` 的 `package-host` 会用刚打出的包对它跑一遍离线安装冒烟。
 附件里的安装器不带参数时装的是 nightly，所以 tag release 页面顶部由 `release.yml` 写一段安装区，命令显式带上
 本版本（`sh -s -- --version <v>` / `$env:Z42_VERSION = "<v>"`），自动生成的变更记录接在其后。
+
+
+## 7. 发布异常排查与离线演练
+
+先记录运行 ID、尝试次数、目标 SHA、当前 tag SHA 和第一个失败步骤。
+`ci-ok` 接受 `publish-nightly` 被取消，不能据此断定新版本已发布。先查接管运行，再核对远端发布回执。
+
+| 现场证据 | 处理和停止条件 |
+|---|---|
+| 旧运行被跳过 | 对照 `check-publication` 的 `stale` 输出。已有更新的 nightly、工作流版本过期或 push 的等价资产已验证时，保留现有发布，不重跑旧提交。 |
+| 无法核实提交关系或读取发布 | 先查权限、网络与 API 响应。首次读取遇到 403、服务错误或无效响应时停止写入。上传后的清单刷新或最终复核遇到 404 也必须停止，不能改走创建。 |
+| 缺少归档、摘要不符或上传中断 | 确认各 RID 产物来自同一运行，核对 `SHA256SUMS` 和 `release-index.json`。写入可能已部分完成，暂停使用这批种子。按 [CI 的种子回退与恢复步骤](ci.md#31-自举种子从哪来) 检查最后可用的 SDK。 |
+| 格式切换时下载的种子无法读取新包 | 先按[格式切换验证](format-bump.md)区分格式代差和真实构建失败，确认当前源码的编译、测试和打包结果。不要把依赖旧种子的检查加为发布前置。 |
+| PR 未分配到 hosted runner | 核对当前 PR 提交、空步骤和获取失败注解。只有符合[重试条件](ci.md#macos-并行与-runner-获取失败恢复)的运行可自动重试，至多两次。已有测试步骤失败或混合故障时，直接查失败日志。 |
+
+恢复后核对 nightly 为非草稿的预发布，tag 和目标提交都指向受测 SHA，每个预期附件都处于
+`uploaded` 状态且字节数和 SHA-256 一致。正式版按第 5 节核验版本，不能套用 nightly 的更新流程。
+
+在已有开发环境的仓库根目录运行 `./xtask flow check`。其中的发布与重试演练使用本地夹具和模拟 API，
+覆盖过期运行、资产缺失、写入后复核失败和 runner 重试边界。演练不需要发布凭据，也不要手动触发发布工作流。

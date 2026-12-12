@@ -27,6 +27,8 @@ class CiNightlyFake : CiNightlyTransport {
             }
             if (this.Mode == "invalid") { return _scResult(0, "not JSON"); }
             if (this.Reads > 1 && this.Mode == "read-after-upload") { return _scResult(1, "HTTP 403"); }
+            if (this.Reads == 2 && this.Mode == "missing-after-upload") { return _scResult(1, "HTTP 404"); }
+            if (this.Reads == 3 && this.Mode == "missing-after-edit") { return _scResult(1, "HTTP 404"); }
             return _scResult(0, this.Receipt());
         }
         if (args[0] == "api") {
@@ -79,7 +81,7 @@ void _ciNightlyChecks() {
         _gateAssert(assets.Length == 6 && Path.GetFileName(assets[2]) == "z42-a.tar.gz" && Path.GetFileName(assets[3]) == "z42-b archive.zip", "local assets have complete deterministic coverage");
         string notes = _ciNightlyNotes(root, "abc123", "2026-01-02");
         _gateAssert(File.ReadAllText(notes).Contains("commit `abc123`") && File.ReadAllText(notes).Contains("generated table"), "notes retain identity and aggregate content");
-        foreach (var mode in new string[]{ "ok", "create", "create-fail", "403", "500", "network", "invalid", "wrong-release", "upload", "read-after-upload", "delete-asset", "tag", "edit", "draft", "stable", "wrong-target", "wrong-tag", "missing", "size", "digest", "pending" }) {
+        foreach (var mode in new string[]{ "ok", "create", "create-fail", "403", "500", "network", "invalid", "wrong-release", "upload", "read-after-upload", "missing-after-upload", "missing-after-edit", "delete-asset", "tag", "edit", "draft", "stable", "wrong-target", "wrong-tag", "missing", "size", "digest", "pending" }) {
             var fake = new CiNightlyFake(); fake.Assets = assets; fake.Mode = mode; bool failed = false; string error = "";
             try { _ciNightlyPublish(fake, "owner/repo", "head", "title with spaces", notes, assets); } catch (Exception e) { failed = true; error = e.Message; }
             _gateAssert(failed == (mode != "ok" && mode != "create"), "publication outcome: " + mode + " " + error);
@@ -87,7 +89,13 @@ void _ciNightlyChecks() {
             if (mode == "ok") { _gateAssert(calls == "read,upload,read,delete-asset,tag,edit,read,verify-tag", "existing release mutation and verification ordering"); }
             if (mode == "create") { _gateAssert(calls == "read,create,read,verify-tag", "first release is created once without deleting the tag"); }
             if (_strIn(new string[]{ "403", "500", "network", "invalid", "wrong-release" }, mode)) { _gateAssert(calls == "read", "read errors cannot authorize writes: " + mode); }
-            if (mode == "upload" || mode == "read-after-upload") { _gateAssert(!fake.Calls.Contains("delete-asset") && !fake.Calls.Contains("tag"), "incomplete upload cannot remove assets or move the tag"); }
+            if (mode == "upload") { _gateAssert(calls == "read,upload", "failed upload stops the update"); }
+            if (mode == "read-after-upload" || mode == "missing-after-upload") {
+                _gateAssert(calls == "read,upload,read", "failed inventory refresh cannot recreate the release or mutate assets: " + mode);
+            }
+            if (mode == "missing-after-edit") {
+                _gateAssert(calls == "read,upload,read,delete-asset,tag,edit,read", "a missing final receipt cannot trigger a second write");
+            }
             if (mode == "delete-asset") { _gateAssert(!fake.Calls.Contains("tag"), "cleanup failure prevents tag movement"); }
             if (mode == "tag") { _gateAssert(!fake.Calls.Contains("edit"), "tag failure stops metadata updates"); }
             if (mode == "edit") { _gateAssert(!fake.Calls.Contains("verify-tag"), "metadata failure cannot claim a successful publication"); }

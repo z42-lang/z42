@@ -17,10 +17,14 @@
 ./xtask flow layout                       # 打印 artifacts/ 布局树；带路径参数打印该条目的绝对路径
 ```
 
-`flow plan` 打印所选节点、命中规则和前置依赖；`--format json` 提供结构化结果。保存与执行可分离：
+`flow plan` 先显示比较范围和变更文件数，再列出受影响的节点（`affected`）和前置依赖（`prerequisite`）。
+用 `local commands` 查看合并重复验证后的本地命令。指定 `--job` 时，`job commands` 只列出该任务会执行的命令。
+全量策略不统计变更文件数，因基线不可用而回退时会显示原因。`--format json` 提供完整的结构化计划。
+保存与执行可分离，先用 `--dry-run` 核对命令。
 
 ```bash
 ./xtask flow plan --out artifacts/local-plan.json
+./xtask flow run --plan artifacts/local-plan.json --dry-run
 ./xtask flow run --plan artifacts/local-plan.json
 ```
 

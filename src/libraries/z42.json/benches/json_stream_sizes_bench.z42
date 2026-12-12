@@ -1,0 +1,106 @@
+namespace Z42JsonStreamSizesBench;
+using Std.Harness;
+using Std.IO;
+using Std.Json;
+
+// The timed path only discards output. Set Z42_JSON_STREAM_PROBE=1 for a
+// separate, deliberately slow byte consumer before warmup. Its peak is the
+// process high-water mark, which can already include earlier benchmark cases.
+class CountingSink : Stream {
+    public int Bytes;
+    public int Writes;
+    public int Largest;
+    public int Flushes;
+    public long Checksum;
+    public long StartNs;
+    public long FirstNs;
+    public long UsedAtWrite;
+
+    public override void Write(byte[] buffer, int offset, int count) {
+        if (this.StartNs != 0L) {
+            if (this.Writes == 0) {
+                this.FirstNs = Clock.MonoNanos() - this.StartNs;
+                this.UsedAtWrite = GC.UsedBytes();
+            }
+            long sum = this.Checksum;
+            for (int i = offset; i < offset + count; i++) {
+                sum = (sum * 31L + (long)buffer[i]) % 1000000007L;
+            }
+            this.Checksum = sum;
+        }
+        this.Writes++;
+        this.Bytes += count;
+        if (count > this.Largest) { this.Largest = count; }
+    }
+
+    public override void Flush() { this.Flushes++; }
+}
+
+string peakKiB() {
+    if (File.Exists("/proc/self/status")) {
+        foreach (var line in File.ReadAllText("/proc/self/status").Split("\n")) {
+            if (line.StartsWith("VmHWM:")) { return line.Substring(6).Trim().Split(" ")[0]; }
+        }
+    }
+    return "unavailable";
+}
+
+// Each repeated piece produces 16 UTF-8 bytes including JSON escapes.
+// Fourteen plain bytes plus the enclosing quotes complete the last block.
+string payload(int size) {
+    string piece = "中😀\n\\\"abc";
+    string result = "abcdefghijklmn";
+    for (int blocks = size / 16 - 1; blocks > 0; blocks = blocks / 2) {
+        if (blocks % 2 == 1) { result = result + piece; }
+        if (blocks > 1) { piece = piece + piece; }
+    }
+    return result;
+}
+
+void writeValue(CountingSink sink, object value, bool pretty) {
+    if (pretty) { JsonSerializer.SerializeToPretty(sink, value); }
+    else { JsonSerializer.SerializeTo(sink, value); }
+}
+
+void probe(string name, object value, bool pretty) {
+    CountingSink sink = new CountingSink();
+    GC.ForceCollect();
+    long used = GC.UsedBytes();
+    string startPeak = peakKiB();
+    sink.StartNs = Clock.MonoNanos();
+    writeValue(sink, value, pretty);
+    string endPeak = peakKiB();
+    Console.WriteLine("json-probe " + name + " bytes=" + sink.Bytes.ToString()
+        + " writes=" + sink.Writes.ToString() + " largest=" + sink.Largest.ToString()
+        + " flushes=" + sink.Flushes.ToString() + " checksum=" + sink.Checksum.ToString()
+        + " first_ns=" + sink.FirstNs.ToString() + " used_before=" + used.ToString()
+        + " used_at_write=" + sink.UsedAtWrite.ToString()
+        + " hwm_before_kib=" + startPeak + " hwm_after_kib=" + endPeak);
+}
+
+void measure(Bencher b, string name, int size, bool pretty) {
+    object value = payload(size);
+    if (pretty) {
+        for (int depth = 0; depth < 32; depth++) { value = new object[] { value }; }
+    }
+    if (Environment.GetEnvironmentVariable("Z42_JSON_STREAM_PROBE", "") == "1") {
+        probe(name, value, pretty);
+    }
+    CountingSink sink = new CountingSink();
+    b.iter(() => {
+        writeValue(sink, value, pretty);
+        GC.KeepAlive(sink.Bytes);
+    });
+}
+
+[Benchmark]
+void json_object_stream_256b(Bencher b) { measure(b, "json_object_stream_256b", 256, false); }
+
+[Benchmark]
+void json_object_stream_4k(Bencher b) { measure(b, "json_object_stream_4k", 4096, false); }
+
+[Benchmark]
+void json_object_stream_1m(Bencher b) { measure(b, "json_object_stream_1m", 1048576, false); }
+
+[Benchmark]
+void json_object_stream_nested_pretty(Bencher b) { measure(b, "json_object_stream_nested_pretty", 4096, true); }
