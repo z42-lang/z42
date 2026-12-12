@@ -1,7 +1,10 @@
 namespace Z42Xtask;
 
+using Std.Collections;
 using Std.IO;
 using Std.Json;
+using Std.Yaml;
+using Z42.Project;
 
 void _ciSelectionChecks(FlowConfig cfg) {
     string root = _root();
@@ -40,6 +43,7 @@ void _ciSelectionChecks(FlowConfig cfg) {
     _ciLearnExamplesChecks(cfg, root, workflow);
     _ciWasmArtifactChecks(workflow);
     _ciSchedulingChecks();
+    _ciTriggerChecks(cfg, root);
     _ciMainScopeChecks();
     _ciQueuedChecks(cfg);
     _ciMainSupersedeChecks();
@@ -105,6 +109,69 @@ void _ciLearnExamplesChecks(FlowConfig cfg, string root, string workflow) {
         && _skipHas(_ciHostSkips(cfg, mixed, "linux-x64"), "examples")
         && _skipHas(_ciHostSkips(cfg, mixed, "macos-arm64"), "examples"),
         "explicit Linux replay avoids duplicating examples in mixed host validation");
+}
+
+// Read only the on: mapping. Job bodies use Actions expressions outside the YAML reader's subset.
+YamlValue _ciTriggers(string root, string workflow) {
+    string source = File.ReadAllText(Path.Join(root, ".github/workflows/" + workflow)).Replace("\r\n", "\n");
+    var lines = new List<string>();
+    foreach (var line in source.Split("\n")) {
+        if (lines.Count == 0 && line.Trim() != "on:") { continue; }
+        if (lines.Count > 0 && line.Trim() != "" && !line.StartsWith(" ") && !line.StartsWith("#")) { break; }
+        lines.Add(line);
+    }
+    return YamlValue.Parse(String.Join("\n", lines.ToArray())).Get("on");
+}
+
+// For the *, ** and ! patterns used here, the last match wins per file.
+// A negative match on a README must not cancel another file's positive match.
+bool _ciPathsMatch(YamlValue paths, string[] files) {
+    foreach (var file in files) {
+        bool selected = false;
+        for (int i = 0; i < paths.Length(); i++) {
+            string pattern = paths.At(i).AsString();
+            bool exclude = pattern.StartsWith("!");
+            if (PathGlob.Match(file, exclude ? pattern.Substring(1) : pattern)) { selected = !exclude; }
+        }
+        if (selected) { return true; }
+    }
+    return false;
+}
+
+void _ciTriggerChecks(FlowConfig cfg, string root) {
+    YamlValue pages = _ciTriggers(root, "deploy-book.yml");
+    foreach (var eventName in new string[]{ "pull_request", "push" }) {
+        YamlValue paths = pages.Get(eventName).Get("paths");
+        foreach (var file in new string[]{ "docs/book/src/README.md", "docs/learn/src/SUMMARY.md",
+            "docs/reference/src/toolchain/runtime-settings.md", "docs/internals/src/devinfra/flows.md",
+            "examples/basics/hello/source.z42", "scripts/install-z42.sh", "scripts/install-z42.ps1",
+            "src/libraries/z42.crypto/src/Sha3.z42", "src/compiler/z42.doc/src/DocMd.z42",
+            "scripts/src/build/docs/generate.z42", "scripts/versions.toml" }) {
+            _gateAssert(_ciPathsMatch(paths, new string[]{ file }), "Pages " + eventName + " must cover " + file);
+        }
+        _gateAssert(!_ciPathsMatch(paths, new string[]{ "docs/README.md", "src/runtime/src/lib.rs" }),
+            "Pages " + eventName + " skips non-book inputs");
+    }
+    YamlValue bench = _ciTriggers(root, "bench-pr.yml");
+    YamlValue pr = bench.Get("pull_request").Get("paths");
+    string readme = "src/libraries/z42.crypto/README.md";
+    _gateAssert(!_ciPathsMatch(pr, new string[]{ readme, "src/runtime/README.md", "src/tests/basic/test.z42" }),
+        "benchmark PR excludes Markdown after matching source directories and skips golden tests");
+    foreach (var file in new string[]{ "src/runtime/src/lib.rs", "src/libraries/z42.crypto/src/Sha3.z42",
+        "src/compiler/z42.doc/src/DocMd.z42", "src/benches/scenarios/03_startup.z42", "scripts/src/bench/prepare.z42" }) {
+        string[] mixed = new string[]{ readme, file };
+        _gateAssert(_ciPathsMatch(pr, mixed) && !_ciBenchOnly(cfg, mixed, root),
+            "benchmark PR must admit and measure mixed changes: " + file);
+    }
+    foreach (var file in new string[]{ "scripts/flows.toml", "scripts/src/build/docs/generate.z42", "src/benches/testdata/sample.json" }) {
+        string[] files = new string[]{ file };
+        _gateAssert(_ciPathsMatch(pr, files) && _ciBenchOnly(cfg, files, root),
+            "benchmark PR must reach the lightweight checks without measurements: " + file);
+    }
+    YamlValue warm = bench.Get("push").Get("paths");
+    _gateAssert(_ciPathsMatch(warm, new string[]{ "src/runtime/Cargo.lock" })
+        && !_ciPathsMatch(warm, new string[]{ "src/runtime/README.md", "src/libraries/z42.crypto/src/Sha3.z42" }),
+        "push warms the Rust cache independently of PR measurement paths");
 }
 
 JsonValue _ciCompareFiles(string file, string previous) {

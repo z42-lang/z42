@@ -76,6 +76,7 @@ void _flowPlannerChecks(FlowConfig cfg) {
     }
     FlowPlan fullPlan = _flowSelect(cfg, new string[0], root, true);
     _gateAssert(_flowJobSteps(cfg, fullPlan, "compiler-checks").Length > 0 && _strIn(_flowOutputs(cfg, fullPlan), "stdlib"), "full gate retains delegated CI obligations");
+    _flowSummaryChecks(cfg, root);
     _flowExpectBad(minimal.Replace("command =", "ci_command =").Replace("[\"check\", \"flows\"]", "[\"bash\"]"), "external CI command");
     _flowExpectBad(minimal.Replace("command =", "commnad ="), "unknown field");
     _flowExpectBad(minimal.Replace("version = 1", "version = 2"), "schema version");
@@ -110,6 +111,20 @@ void _flowRemovedOwnerChecks(FlowConfig cfg) {
     Console.WriteLine("  ✓ removed ownership: explicit domains, conservative compiler consumers and unknown fallback");
 }
 
+void _flowSummaryChecks(FlowConfig cfg, string root) {
+    FlowPlan empty = _flowSelect(cfg, new string[0], root);
+    string text = _flowSummary(cfg, empty, _flowLocalSteps(cfg, empty), "", "");
+    _gateAssert(text.Contains("no affected flows") && text.Contains("local commands:\n  (none)"), "empty plan preview");
+    FlowPlan full = _flowSelect(cfg, new string[0], root, true);
+    full.Full = true; full.Policy = "ci"; full.Event = "push"; full.Head = "abc";
+    full.Fallback = "missing event base";
+    text = _flowSummary(cfg, full, _flowJobSteps(cfg, full, "compiler-checks"), "compiler-checks", "ci-plan.json");
+    _gateAssert(text.Contains("ci push full at abc") && text.Contains("missing event base")
+        && text.Contains("saved: ci-plan.json") && !text.Contains("changed files: 0"), "full policy has no diff count");
+    _gateAssert(text.Contains("job=compiler-checks") && text.Contains("xtask test compiler --no-build")
+        && !text.Contains("xtask package sdk"), "job preview honors CI command overrides and filtering");
+}
+
 // Existing local change contracts are checked on FlowPlan directly, once in the flows stage.
 void _checkChangedPlans(FlowConfig cfg) {
     string root = _root();
@@ -127,6 +142,9 @@ void _checkChangedPlans(FlowConfig cfg) {
         && _strIn(fixtureCommands, "xtask test e2e --dir multi-exe"), "fixture-only changes keep both focused commands");
     FlowPlan e2e = _flowSelect(cfg, new string[]{ crossFile, "src/tests/classes/example.z42", multiFile }, root);
     string[] e2eCommands = _flowLocalCommands(cfg, e2e);
+    string summary = _flowSummary(cfg, e2e, _flowLocalSteps(cfg, e2e), "", "");
+    _gateAssert(summary.Contains("changed files: 3") && summary.Contains(crossFile) && summary.Contains("[prerequisite")
+        && summary.Contains("xtask test e2e") && !summary.Contains("xtask test e2e --dir"), "show all reasons but only the effective local commands");
     string[] e2eStages = _flowStages(cfg, e2e);
     _gateAssert(_strIn(e2eCommands, "xtask test e2e") && !_strIn(e2eCommands, "xtask test e2e --dir cross-zpkg")
         && !_strIn(e2eCommands, "xtask test e2e --dir multi-exe"), "full local e2e subsumes both fixture commands");

@@ -160,3 +160,40 @@ void test_object_stream_propagates_sink_failures() {
     Assert.Equal(1, badFlush.Flushes);
     Assert.False(badFlush.Closed);
 }
+
+[Test]
+void test_object_stream_pretty_late_getter_error_leaves_sink_untouched() {
+    object[] values = new object[] { rows(256), "中😀\n\\\"", new BrokenValue() };
+    Sink sink = new Sink();
+    Assert.Throws("InvalidOperationException", () => JsonSerializer.SerializeToPretty(sink, values));
+    Assert.Equal(0, sink.Writes);
+    Assert.Equal(0, sink.Flushes);
+    Assert.False(sink.Closed);
+
+    values[2] = null;
+    JsonSerializer.SerializeToPretty(sink, values);
+    Assert.Equal(1, sink.Writes);
+    Assert.Equal(1, sink.Flushes);
+    Assert.Equal(Encoding.GetUtf8().GetByteCount(JsonSerializer.SerializePretty(values)), sink.Bytes);
+    Assert.False(sink.Closed);
+}
+
+[Test]
+void test_object_stream_pretty_write_and_flush_failure_order() {
+    object value = "中😀\t";
+    for (int depth = 0; depth < 32; depth++) { value = new object[] { value }; }
+    Assert.Equal(JsonSerializer.SerializePretty(value), toText(value, true));
+    Sink sink = new Sink();
+    sink.FailWrite = true;
+    Assert.Throws("InvalidOperationException", () => JsonSerializer.SerializeToPretty(sink, value));
+    Assert.Equal(1, sink.Writes);
+    Assert.Equal(0, sink.Flushes);
+    Assert.False(sink.Closed);
+
+    sink.FailWrite = false;
+    sink.FailFlush = true;
+    Assert.Throws("InvalidOperationException", () => JsonSerializer.SerializeToPretty(sink, value));
+    Assert.Equal(2, sink.Writes);
+    Assert.Equal(1, sink.Flushes);
+    Assert.False(sink.Closed);
+}
