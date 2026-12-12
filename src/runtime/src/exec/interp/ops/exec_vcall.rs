@@ -69,6 +69,8 @@ pub(crate) fn vcall(
         if let Some(loc) = site.reader_location(object.type_desc().id.0) {
             let object = object.borrow();
             if let Some(access) = object.access_at(loc) {
+                #[cfg(test)]
+                super::super::call_probe::field_hit();
                 frame.set(dst, object.load_access(access));
                 return Ok(None);
             }
@@ -77,11 +79,15 @@ pub(crate) fn vcall(
 
     if let Some(id) = vcall_ic_hit(vcall_ic, &obj_val) {
         if let Some(func) = crate::metadata::dispatch::fn_by_id((ctx).funcs(), module, id as u32) {
+            #[cfg(test)]
+            super::super::call_probe::pic_hit();
             crate::exec::ops::vcall::assert_pic_target(ctx, module, &obj_val, method, func);
             return invoke(ctx, module, frame, dst, func, Some(id), &obj_val, args, method_type_args, reader_site);
         }
     }
 
+    #[cfg(test)]
+    super::super::call_probe::slow_lookup();
     let resolved = resolve_frame_vcall(ctx, module, &obj_val, method, args.len(), vcall_ic, frame.method_type_args, frame.get(0).ok())?;
     match resolved.target {
         VCallTarget::Immediate(v) => { frame.set(dst, v); Ok(None) }
@@ -182,11 +188,15 @@ fn vcall_debug_inner(
         None
     };
     if let Some(val) = try_vcall_field_reader(reader_site, &obj_val) {
+        #[cfg(test)]
+        super::super::call_probe::field_hit();
         frame.set(dst, val);
         return Ok(None);
     }
     if let Some(id) = vcall_ic_hit(vcall_ic, &obj_val) {
         if let Some(func) = crate::metadata::dispatch::fn_by_id((ctx).funcs(), module, id as u32) {
+            #[cfg(test)]
+            super::super::call_probe::pic_hit();
             crate::exec::ops::vcall::assert_pic_target(ctx, module, &obj_val, method, func);
             return invoke_debug(ctx, module, frame, dst, func, Some(id), &obj_val, args, method_type_args, reader_site);
         }
@@ -203,6 +213,8 @@ fn vcall_miss_debug(
     dst: u32, obj_val: &Value, method: &str, args: &[u32],
     vcall_ic: Option<&VCallIC>, method_type_args: &[String], reader_site: Option<&FieldICEntry>,
 ) -> Result<Option<Value>> {
+    #[cfg(test)]
+    super::super::call_probe::slow_lookup();
     let resolved = resolve_frame_vcall(ctx, module, obj_val, method, args.len(), vcall_ic, frame.method_type_args, frame.get(0).ok())?;
     match resolved.target {
         VCallTarget::Immediate(v) => { frame.set(dst, v); Ok(None) }

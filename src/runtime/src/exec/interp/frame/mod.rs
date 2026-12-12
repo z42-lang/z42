@@ -67,6 +67,8 @@ impl<'args> Frame<'args> {
         for (i, v) in args.iter().enumerate() {
             regs[i] = v.clone();
         }
+        #[cfg(test)]
+        super::call_probe::frame(args.len(), need);
         Frame {
             regs,
             ref_writebacks: Vec::new(),
@@ -92,6 +94,8 @@ impl<'args> Frame<'args> {
                 .ok_or_else(|| anyhow::anyhow!("undefined register %{r}"))?;
             regs[i] = v.clone();
         }
+        #[cfg(test)]
+        super::call_probe::frame(argc, need);
         Ok(Frame {
             regs,
             ref_writebacks: Vec::new(),
@@ -120,6 +124,8 @@ impl<'args> Frame<'args> {
                 .ok_or_else(|| anyhow::anyhow!("undefined register %{r}"))?;
             regs[i + 1] = v.clone();
         }
+        #[cfg(test)]
+        super::call_probe::frame(total, need);
         Ok(Frame {
             regs,
             ref_writebacks: Vec::new(),
