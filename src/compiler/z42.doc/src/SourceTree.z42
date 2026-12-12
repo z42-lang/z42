@@ -1,5 +1,5 @@
 // 索引根与源文件发现：从根目录递归找 `.z42` 源文件，每个文件归属到离它最近的上层工程清单。
-// 根默认取起点向上第一个含 `.git` 的目录（整个仓库一份索引）；不在 git 仓库里时取最近的清单所在目录。
+// 根默认取起点向上第一个含 `.git/HEAD` 或 worktree 指针文件的目录（整个仓库一份索引）；不在 git 仓库里时取最近的清单所在目录。
 namespace Z42.Doc;
 
 using Std.IO;
@@ -23,7 +23,10 @@ public sealed class SourceTree {
         string d = start;
         while (d.Length > 0) {
             string g = Path.Join(d, ".git");
-            if (Directory.Exists(g) || File.Exists(g)) { return d; }
+            // 沙箱可能在临时目录预建空 .git。误认会将同级无关工程一并索引。
+            if (Directory.Exists(g)) {
+                if (File.Exists(Path.Join(g, "HEAD"))) { return d; }
+            } else if (File.Exists(g)) { return d; }
             string up = Path.GetDirectoryName(d);
             if (up == d || up.Length == 0) { break; }
             d = up;

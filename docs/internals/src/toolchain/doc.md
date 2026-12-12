@@ -65,7 +65,7 @@ z42 doc <args>                      launcher：`doc` 原样转发
 
 ## 4. 索引根与缓存
 
-- **根**：起点向上第一个含 `.git` 的目录（目录或 worktree 的 `.git` 文件），否则最近的工程清单所在目录，
+- **根**：起点向上第一个含 `.git/HEAD` 或 worktree 的 `.git` 文件的目录（跳过空 `.git` 目录），否则最近的工程清单所在目录，
   都没有就用起点。遍历跳过隐藏目录与 `artifacts` `target` `node_modules` `tests` `benches` `examples` `fixtures`。
 - **归包**：每个文件归到离它最近的上层清单（`z42.toml` 或 `<name>.z42.toml`，只认文件——stdlib 的 TOML 包
   目录就叫 `z42.toml`）。`--pkg` 只索引该包，且不读写共享缓存，免得把整份缓存冲掉。
