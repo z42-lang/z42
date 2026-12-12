@@ -258,6 +258,9 @@ match callee_value {
   PR 7 的每线程函数名驻留表（`fn_name_cache`）随之删除。`Value` 仍是 16 B。线程 `spawn` 把 id 原样交给 worker
   （同一个 `FuncTable`）。
 
+解释器和 JIT 经 `make_closure_from_regs` 校验全部捕获寄存器，再按索引顺序直接填充冻结的环境数组。
+重复索引保留各自的槽位。构造成功后才写目标寄存器，因此目标与捕获源重叠时读到的是原值。
+
 `MkClos` 恒堆分配：env 是 GC 数组，`ClosureData` 在 GC var region。callee 直接拿到已有的 env `ArrRef`
 （不拷贝）。没有栈闭包变体，帧里也没有闭包 env arena——见[逃逸分析](escape-analysis.md)末节「闭包：一律堆分配」。
 

@@ -136,18 +136,52 @@ pub fn bind_fn_ref(
 pub enum ClosureAllocError {
     /// The exception to throw.
     Thrown(Value),
-    /// The environment allocation answered with a value it never produces.
+    /// Invalid capture register or unexpected environment allocation result.
     Internal(anyhow::Error),
 }
 
 /// Allocate a closure: the captured environment as a frozen array, then the closure
 /// block. Under a strict heap limit either allocation returns `Null`, which becomes
-/// `Std.OutOfMemoryException`. Both engines create closures through here.
+/// `Std.OutOfMemoryException`.
 pub fn make_closure(
     ctx: &VmContext, module: &Module, fn_name: &str, fn_id: FnId, captured: Vec<Value>,
 ) -> Result<Value, ClosureAllocError> {
+    let env = crate::object::ArrayObj::alloc_frozen(ctx.heap(), &captured);
+    finish_closure(ctx, module, fn_name, fn_id, env)
+}
+
+/// Both engines capture directly from the current frame. Validate before
+/// allocating so the unpublished array initializer only copies values.
+pub(crate) fn make_closure_from_regs(
+    ctx: &VmContext,
+    module: &Module,
+    fn_name: &str,
+    fn_id: FnId,
+    regs: &[Value],
+    captures: &[u32],
+) -> Result<Value, ClosureAllocError> {
+    for &reg in captures {
+        if reg as usize >= regs.len() {
+            return Err(ClosureAllocError::Internal(anyhow::anyhow!(
+                "undefined register %{reg}"
+            )));
+        }
+    }
+    let env = crate::object::ArrayObj::alloc_frozen_from(ctx.heap(), captures.len(), |i| {
+        regs[captures[i] as usize]
+    });
+    finish_closure(ctx, module, fn_name, fn_id, env)
+}
+
+fn finish_closure(
+    ctx: &VmContext,
+    module: &Module,
+    fn_name: &str,
+    fn_id: FnId,
+    env: Value,
+) -> Result<Value, ClosureAllocError> {
     use crate::exec::exception::make_oom_exception;
-    let env = match crate::object::ArrayObj::alloc_frozen(ctx.heap(), &captured) {
+    let env = match env {
         Value::Array(env) => env,
         Value::Null => return Err(ClosureAllocError::Thrown(make_oom_exception(ctx, module,
             format!("cannot allocate closure `{fn_name}` env: heap limit exceeded")))),
