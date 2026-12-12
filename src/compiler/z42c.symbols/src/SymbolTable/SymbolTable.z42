@@ -628,19 +628,6 @@ public sealed partial class SymbolTable {
         }
     }
 
-    // 按委托声明的形参顺序代入。返回位可能是第一个类型参数，也可能只在返回位出现。
-    private Z42FuncType _delegateSignature(string key, NamedType nt, string[] paramNames, int paramCount) {
-        Z42FuncType sig = this.Delegates.Get(key) as Z42FuncType;
-        if (nt.ArgCount > 0 && nt.ArgCount == sig.DelegateTypeParamCount) {
-            Z42Type[] args = new Z42Type[nt.ArgCount];
-            for (int i = 0; i < nt.ArgCount; i++) {
-                args[i] = this.ResolveTypeP(nt.Args[i], paramNames, paramCount);
-            }
-            sig = TypeSubst.ApplySig(sig, new NameListMap(sig.DelegateTypeParamNames, nt.ArgCount, args));
-        }
-        return nt.IsAsync ? Z42FuncType.AsAsync(sig) : sig;
-    }
-
     [Suppress("style.fnLinesHard", "163 body lines；拆分见 code-organization.md")]
     private Z42Type _resolveTypePCore(TypeExpr te, string[] paramNames, int paramCount) {
         if (te is ResolvedTypeExpr) { return (te as ResolvedTypeExpr).Resolved; }   // add-implicit-base-ctor-call：合成声明已解析的形参类型
