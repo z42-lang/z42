@@ -98,6 +98,11 @@ void test_find_root_skips_empty_git_directory() {
 [Test]
 void test_query_on_temp_tree_with_cache() {
     string root = Directory.CreateTempDir("z42doc");
+    try { _queryTempTree(root); }
+    finally { Directory.Delete(root, true); }
+}
+
+void _queryTempTree(string root) {
     Directory.Create(Path.Join(root, "lib/src"));
     Directory.Create(Path.Join(root, "lib/tests"));
     File.WriteAllText(Path.Join(root, "lib/variant.z42.toml"), "[project]\nname = \"mylib\"\n");
@@ -125,10 +130,11 @@ void test_query_on_temp_tree_with_cache() {
     _eq("public class A    L\n  甲。\n  @ lib/src/A.z42:3\n", r.Out);
     Assert.True(File.Exists(cache));
 
-    // 改源码后再查：缓存里该文件失效、重新解析，新符号立即可查。
+    // 等长覆盖可能与缓存写入落在同一时间刻度，仍须立即更新符号和文档。
     File.WriteAllText(Path.Join(root, "lib/src/A.z42"), "namespace L;\n/// 乙。\npublic class A { public void N() { } }\n");
     o.Query = "A.N";
-    Assert.Equal(0, DocQuery.Run(o).Exit);
+    DocQueryResult updated = DocQuery.Run(o);
+    if (updated.Exit != 0) { Assert.Fail("A.N missing after equal-size edit: " + updated.Err); }
     o.Query = "A.M";
     Assert.Equal(1, DocQuery.Run(o).Exit);
 
@@ -137,7 +143,6 @@ void test_query_on_temp_tree_with_cache() {
     Assert.Equal(1, DocQuery.Run(o).Exit);
     o.Pkg = ""; o.Query = "L";
     _eq("namespace L\n  +class A  乙。  lib/src/A.z42:3\n", DocQuery.Run(o).Out);
-    Directory.Delete(root, true);
 }
 
 [Test]
