@@ -8,7 +8,7 @@ use super::TaskRuntime;
 impl CancelNode {
     fn reclaimable(&self) -> bool {
         self.owner_released
-            && !self.token_exported
+            && self.token_exports == 0
             && self.children.is_empty()
             && self.bound_wait_slots.is_empty()
             && self.callback_ids.is_empty()
@@ -26,7 +26,7 @@ impl TaskRuntime {
                 parent_id,
                 canceled: false,
                 owner_released: false,
-                token_exported: false,
+                token_exports: 0,
                 children: Default::default(),
                 bound_wait_slots: SmallVec::new(),
                 callback_ids: SmallVec::new(),
@@ -37,10 +37,18 @@ impl TaskRuntime {
         id
     }
 
-    /// A copied managed CancellationToken can observe this node after its owner exits.
-    pub(crate) fn export_cancel_token(&self, node_id: u64) {
-        if node_id != 0 {
-            self.cancel_nodes.with_mut(node_id, |node| node.token_exported = true);
+    // One hold per CurrentToken read. Value copies share the same GC handle.
+    pub(crate) fn export_cancel_token(&self, node_id: u64) -> bool {
+        node_id != 0 && self.cancel_nodes.with_mut(node_id, |node| node.token_exports += 1).is_some()
+    }
+
+    pub(crate) fn release_cancel_export(&self, node_id: u64) {
+        let retired = self.cancel_nodes.with_mut(node_id, |node| {
+            node.token_exports -= 1;
+            node.reclaimable()
+        });
+        if retired == Some(true) {
+            self.reclaim_cancel_nodes(node_id, false);
         }
     }
 

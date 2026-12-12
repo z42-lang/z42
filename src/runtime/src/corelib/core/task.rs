@@ -347,24 +347,27 @@ pub(crate) mod typed {
         crate::exec::task_sched::monotonic_ns()
     }
 
-    // A dedicated managed handle gives all copies of a source token one GC
-    // lifetime without replacing another object's finalizer.
-    #[builtin(name = "__cancel_source_owned")]
-    pub(crate) fn cancel_source_owned(ctx: &VmContext) -> Value {
+    // Capture the ID separately: the managed handle lives in a movable heap.
+    fn cancel_handle(ctx: &VmContext, id: u64, release: fn(&crate::exec::task_sched::TaskRuntime, u64)) -> Value {
         use crate::object::{ArrayObj, ElemType};
         use std::sync::Arc;
 
         let rt = &ctx.core().exec().task_runtime;
-        let id = rt.new_cancel_node(0);
         let elem = ElemType::intern("long");
         let handle = ArrayObj::alloc_filled(ctx.heap(), elem, elem.kind(), 1, Value::I64(id as i64));
         let weak = Arc::downgrade(rt);
         ctx.heap().register_finalizer(&handle, Arc::new(move || {
             if let Some(rt) = weak.upgrade() {
-                rt.release_cancel_owner(id);
+                release(&rt, id);
             }
         }));
         handle
+    }
+
+    #[builtin(name = "__cancel_source_owned")]
+    pub(crate) fn cancel_source_owned(ctx: &VmContext) -> Value {
+        let id = ctx.core().exec().task_runtime.new_cancel_node(0);
+        cancel_handle(ctx, id, crate::exec::task_sched::TaskRuntime::release_cancel_owner)
     }
 
     #[builtin(name = "__cancel_node_is_canceled")]
@@ -395,12 +398,14 @@ pub(crate) mod typed {
         }
     }
 
-    #[builtin(name = "__cancel_current_node")]
-    pub(crate) fn cancel_current_node(ctx: &VmContext) -> i64 {
+    #[builtin(name = "__cancel_current_handle")]
+    pub(crate) fn cancel_current_handle(ctx: &VmContext) -> Value {
         let rt = &ctx.core().exec().task_runtime;
-        let node_id = rt.current_cancel_node(ctx);
-        rt.export_cancel_token(node_id);
-        node_id as i64
+        let id = rt.current_cancel_node(ctx);
+        if !rt.export_cancel_token(id) {
+            return Value::Null;
+        }
+        cancel_handle(ctx, id, crate::exec::task_sched::TaskRuntime::release_cancel_export)
     }
 
     #[builtin(name = "__cancel_local_node")]

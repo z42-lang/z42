@@ -39,7 +39,15 @@ public static class Cancellation {
     }
 
     /// 获取绑定到当前任务或当前作用域的只读 `CancellationToken` 快照。
-    public static CancellationToken CurrentToken => new CancellationToken(TaskNative.CancelCurrentNode());
+    ///
+    /// 每次读取有效节点都会分配句柄。仅检查当前取消或超时状态时可用 IsRequested。
+    public static CancellationToken CurrentToken {
+        get {
+            long[] handle = TaskNative.CancelCurrentHandle();
+            if (handle == null) { return new CancellationToken(0); }
+            return new CancellationToken(handle[0], handle);
+        }
+    }
 
     /// 若当前上下文已取消或已超时（且不在取消屏蔽期内），立即抛出 `OperationCanceledException` 或 `TimeoutException`。
     public static void ThrowIfRequested() {
@@ -189,7 +197,7 @@ public sealed class CancellationSource {
 public struct CancellationToken {
     internal readonly long _nodeId;
 
-    // Copies of a source token keep the same native node alive.
+    // Copies of a token keep the same native node alive.
     internal readonly long[] _owner;
 
     internal CancellationToken(long nodeId, long[] owner = null) {

@@ -1,0 +1,51 @@
+// requires-caps: threads
+namespace Demo;
+
+using Std.Threading;
+
+// Two reads export the same task node. Only one copy leaves this frame.
+void SaveCurrent(CancellationToken[] saved, bool keepFirst) {
+    var first = Cancellation.CurrentToken;
+    var second = Cancellation.CurrentToken;
+    Assert.False(first.IsCanceled);
+    Assert.False(second.IsCanceled);
+    if (keepFirst) { saved[0] = first; }
+    else { saved[0] = second; }
+}
+
+async int CancelAfterChildExit(CancellationToken[] saved, bool keepFirst) {
+    using var parent = Task.Supervise();
+    var child = parent.Spawn(async () => {
+        SaveCurrent(saved, keepFirst);
+        return 1;
+    });
+    int result = await child;
+    // Cancel after completion and GC while the parent scope still owns its edge.
+    GC.ForceCollect();
+    GC.ForceCollect();
+    Assert.False(saved[0].IsCanceled);
+    await Task.Delay(1);
+    parent.Cancel();
+    Assert.True(saved[0].IsCanceled);
+    return result;
+}
+
+void CheckExport(bool keepFirst) {
+    var saved = new CancellationToken[1];
+    Assert.Equal(1, Task.BlockOn(async () => {
+        return await CancelAfterChildExit(saved, keepFirst);
+    }));
+    GC.ForceCollect();
+    GC.ForceCollect();
+    Assert.True(saved[0].IsCanceled);
+    {
+        using var binding = Cancellation.Bind(saved[0]);
+        Assert.True(Cancellation.IsRequested);
+    }
+    Assert.False(Cancellation.IsRequested);
+}
+
+void Main() {
+    CheckExport(true);
+    CheckExport(false);
+}
