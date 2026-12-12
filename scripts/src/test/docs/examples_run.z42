@@ -54,15 +54,19 @@ ExampleRunResult _runTranscript(string sdk, string consolePath, int timeoutMs, b
             }
             else { serr = "unsupported command `" + argv[0] + "` (allowed: z42, cd, cat, ls)"; rc = 127; }
 
-            string[] actual = _normalizeOutput(sout + serr, work);
-            if (rc != st.ExitCode || !_matchLines(st.Expected, actual)) {
-                if (bless && rc != 124 && rc != 127) {
+            bool wrongStream = st.StderrOnly && sout.Length > 0;
+            string[] actual = _normalizeOutput(st.StderrOnly ? serr : sout + serr, work);
+            if (wrongStream || rc != st.ExitCode || !_matchLines(st.Expected, actual)) {
+                if (bless && !wrongStream && rc != 124 && rc != 127) {
                     st.Expected = actual;
                     st.ExitCode = rc;
                     res.Blessed = true;
                 } else {
                     res.Failed = true;
                     res.Diagnostics = res.Diagnostics + "    ✗ " + consolePath + ":" + st.Line.ToString() + "  $ " + st.Command + "\n";
+                    if (wrongStream) {
+                        res.Diagnostics = res.Diagnostics + "      expected empty stdout for [stderr] step\n";
+                    }
                     if (rc != st.ExitCode) {
                         res.Diagnostics = res.Diagnostics + "      exit code: expected " + st.ExitCode.ToString() + ", got " + rc.ToString() + "\n";
                     }
@@ -71,7 +75,7 @@ ExampleRunResult _runTranscript(string sdk, string consolePath, int timeoutMs, b
             }
         }
     }
-    if (res.Blessed) { File.WriteAllText(consolePath, _renderTranscript(items)); }
+    if (res.Blessed && !res.Failed) { File.WriteAllText(consolePath, _renderTranscript(items)); }
     if (res.Failed || keep) {
         res.Diagnostics = res.Diagnostics + "      sandbox kept: " + root + "\n";
     } else {
