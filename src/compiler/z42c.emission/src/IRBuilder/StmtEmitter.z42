@@ -34,20 +34,14 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
         // 保留存储让被 lambda 捕获的 const 局部仍可 lift）。
         if (v.IsConst && v.ConstVal != null) { this._fe._ctx.ConstLocals.Put(v.Name, v.ConstVal); }
         // 有 init：专用寄存器 + copy（byte-identical：FUNC 指令流/REGT/DBUG instrIdx）。
-        // 无 init（G8）：不发 IR——变量首次赋值时 _emitAssign 绑定寄存器（镜像 C# VisitVarDecl）。
+        // 无 init 的普通局部可等首次赋值再绑定。结构体赋值会向已有槽复制，声明时就要准备好目标。
         if (v.Init != null) {
             TypedReg r = this._fe._expr.Emit(v.Init);
-            TypedReg existing = this._fe._ctx.Locals.Get(v.Name) as TypedReg;
-            // Keep reserved frame slots live across sibling scopes.
-            if (this._fe._ctx.IsReservedValueSlot(existing)) { existing = null; }
-            // add-struct-value-semantics A-use：blob 值 struct 局部。new-rvalue（fresh 句柄）直接别名；
-            // 否则（`P b = a`）新分配 blob + StructCopy（值语义，b 独立于 a）。重声明同名 → StructCopy
-            // 进已有 blob。
+            // 兄弟分支中同名局部的分配不一定执行过。每条声明独立绑定槽，
+            // new 已产生新句柄，其余表达式按值复制。只有赋值才复用目标槽。
             string bsn = this._fe._blobStructNameT(v.Init.Type());
             if (bsn != "") {
-                if (existing != null) {
-                    if (existing.Id != r.Id) { this._fe._ctx.Emit(new StructCopyInstr(existing, r, this._fe._gen.Layouts.StructSize(bsn))); }
-                } else if (v.Init is BoundNew) {
+                if (v.Init is BoundNew) {
                     this._fe._ctx.Locals.Put(v.Name, r);
                 } else {
                     int sz = this._fe._gen.Layouts.StructSize(bsn);
@@ -61,6 +55,8 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
             // 镜像 C# WriteBackName：locals 是函数级平表，同名变量（兄弟作用域重声明，
             // 如大 if-else 各分支 `XxxInstr i = ins as ...`）复用首次分配的寄存器，不新分配
             // → 寄存器数不随分支膨胀（否则 REGT 多出大量条目，z42c.ir WriteInstr 实证 +73B）。
+            TypedReg existing = this._fe._ctx.Locals.Get(v.Name) as TypedReg;
+            if (this._fe._ctx.IsReservedValueSlot(existing)) { existing = null; }
             TypedReg dst;
             if (existing != null) {
                 dst = existing;
@@ -72,7 +68,8 @@ public sealed class StmtEmitter : IBoundStmtVisitor<Unit, Unit> {
                 this._fe._ctx.Locals.Put(v.Name, dst);
             }
             if (dst.Id != r.Id) { this._fe._ctx.Emit(new CopyInstr(dst, r)); }
-        } else if (this._fe._ctx.IsReservedValueSlot(this._fe._ctx.Locals.Get(v.Name) as TypedReg)) {
+        } else if (this._fe._expr._isBlobStruct(v.VarType)
+            || this._fe._ctx.IsReservedValueSlot(this._fe._ctx.Locals.Get(v.Name) as TypedReg)) {
             this._fe._ctx.Locals.Put(v.Name, this._fe._expr._emitConcreteDefault(v.VarType));
         }
         return d;
