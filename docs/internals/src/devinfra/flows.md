@@ -37,6 +37,7 @@ tracked diff 与未跟踪文件的内容。配置在解析时将 CRLF 规范为 
 `test changed [base]` 与 `test --changed <base>` 与 `flow plan` 走同一份改动检测与规划（`_flowCreate`，上表三种范围的写法相同），
 再分别取得本地命令或 gate stage 的补集；执行前的前提（`HEAD` 与计划一致、提交区间要求工作区干净）也与 `flow run` 共用。
 若本地计划已运行完整的 `test e2e`，它会负责 cross-zpkg 和 multi-exe，两套夹具各跑一次。仅修改夹具时仍运行对应的单套命令。
+同理，完整的 `test stdlib` 已覆盖各单包测试，本地不再重复执行这些命令。单包基准与 CI 的包归属信息仍保留。
 改动整程序 benchmark 时，本地流程用一条 `bench --quick` 命令点名所有当前存在的改动场景。仅删除场景时抽样剩余语料。
 配置按每次操作读取；workspace 归属缓存仅存活于本次规划中。Git 读取由 `common/git.z42` 共用，成员归属在 `flow/owners.z42`，stage 键从 GREEN 执行注册表取得。
 两者互补：本地命令只含带 `command` 的节点，仅以 `stages` 登记的聚合节点（`@z42` 消费者）由 `test --changed` 执行；

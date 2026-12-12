@@ -167,7 +167,7 @@ FlowStep[] _flowJobSteps(FlowConfig cfg, FlowPlan plan, string job) {
 }
 
 FlowStep[] _flowLocalSteps(FlowConfig cfg, FlowPlan plan) {
-    if (!_flowHas(plan.Steps, "green")) { return _flowLocalE2eSteps(cfg, plan.Steps); }
+    if (!_flowHas(plan.Steps, "green")) { return _flowLocalSuiteSteps(cfg, plan.Steps); }
     var result = new List<FlowStep>(); var visited = new List<string>();
     foreach (var step in plan.Steps) { if (step.Id == "green") { _flowOrder(cfg, step, result, visited); } }
     foreach (var step in plan.Steps) {
@@ -176,19 +176,28 @@ FlowStep[] _flowLocalSteps(FlowConfig cfg, FlowPlan plan) {
     return result.ToArray();
 }
 
-// Bare `test e2e` already runs both fixture suites. Keep the original plan for CI.
-FlowStep[] _flowLocalE2eSteps(FlowConfig cfg, FlowStep[] steps) {
-    bool full = false;
+// Full local suites subsume their focused commands regardless of input order.
+// Preserve the original steps for CI stages, package ownership and diagnostics.
+FlowStep[] _flowLocalSuiteSteps(FlowConfig cfg, FlowStep[] steps) {
+    bool e2e = false;
+    bool stdlib = false;
+    foreach (var step in steps) {
+        string[] args = _flowArgs(cfg.Find(step.Id), step);
+        if (args.Length != 2 || args[0] != "test") { continue; }
+        if (args[1] == "e2e") { e2e = true; }
+        if (args[1] == "stdlib") { stdlib = true; }
+    }
+    if (!e2e && !stdlib) { return steps; }
     var result = new List<FlowStep>();
     foreach (var step in steps) {
         string[] args = _flowArgs(cfg.Find(step.Id), step);
-        if (args.Length >= 2 && args[0] == "test" && args[1] == "e2e") {
-            if (args.Length == 2) { full = true; }
-            if (args.Length == 4 && args[2] == "--dir" && (args[3] == "cross-zpkg" || args[3] == "multi-exe")) { continue; }
-        }
+        if (e2e && args.Length == 4 && args[0] == "test" && args[1] == "e2e" && args[2] == "--dir"
+            && (args[3] == "cross-zpkg" || args[3] == "multi-exe")) { continue; }
+        if (stdlib && args.Length == 3 && args[0] == "test" && args[1] == "stdlib"
+            && step.Owner.Length > 0 && args[2] == step.Owner) { continue; }
         result.Add(step);
     }
-    return full ? result.ToArray() : steps;
+    return result.ToArray();
 }
 
 string[] _flowLocalCommands(FlowConfig cfg, FlowPlan plan) {
