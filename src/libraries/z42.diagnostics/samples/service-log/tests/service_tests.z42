@@ -1,0 +1,101 @@
+// requires-caps: threads
+namespace ServiceTests;
+using ServiceExample;
+using Std.Diagnostics;
+using Std.IO;
+using Std.Threading;
+using Std.Harness;
+
+class Probe : TextWriter {
+    public string Text = "";
+    public int Calls;
+    public bool Fail;
+    public Service Reenter;
+    public override void Write(string s) {
+        this.Calls++;
+        if (this.Fail) { throw new InvalidOperationException("write failed"); }
+        if (this.Reenter != null) { this.Reenter.Completed(new Request(0, "")); }
+        this.Text = this.Text + s;
+    }
+}
+
+[Test]
+void test_configuration_order_and_validation() {
+    string text = "level = \"warn\"";
+    Assert.Equal(LogLevel.Info, Settings.Level("", "", null));
+    Assert.Equal(LogLevel.Warn, Settings.Level(text, "", null));
+    Assert.Equal(LogLevel.Debug, Settings.Level(text, "debug", null));
+    Assert.Equal(LogLevel.Trace, Settings.Level(text, "debug", "trace"));
+    Assert.Throws("TomlException", () => { Settings.Level("[", "", null); });
+    Assert.Throws("ArgumentException", () => { Settings.Level("level = 1", "", "info"); });
+    Assert.Throws("ArgumentException", () => { Settings.Level("typo = 1", "", null); });
+    Assert.Throws("ArgumentException", () => { Settings.Level(text, "bad", "info"); });
+    Assert.Throws("ArgumentException", () => { Settings.Level(text, "", ""); });
+}
+
+[Test]
+void test_filter_before_access_and_allowlist() {
+    int old = Log.GetMinLevel();
+    try {
+        var writer = new Probe();
+        var service = new Service(writer);
+        Log.SetMinLevel(LogLevel.Warn);
+        service.Completed(null);
+        Assert.Equal(0, writer.Calls);
+        Log.SetMinLevel(LogLevel.Info);
+        service.Completed(new Request(42, "secret\nforged"));
+        Assert.Equal(1, writer.Calls);
+        Assert.True(writer.Text.StartsWith("["));
+        Assert.True(writer.Text.EndsWith("] completed request=\"42\"\n"));
+        Assert.False(writer.Text.Contains("secret"));
+    } finally { Log.SetMinLevel(old); }
+}
+
+[Test]
+void test_failure_and_recursion_release_writer() {
+    int old = Log.GetMinLevel();
+    try {
+        Log.SetMinLevel(LogLevel.Info);
+        var writer = new Probe();
+        var service = new Service(writer);
+        var request = new Request(1, "");
+        writer.Fail = true;
+        Assert.Throws("InvalidOperationException", () => { service.Completed(request); });
+        writer.Fail = false;
+        writer.Reenter = service;
+        Assert.Throws("LockRecursionException", () => { service.Completed(request); });
+        writer.Reenter = null;
+        service.Completed(request);
+        Assert.Equal(3, writer.Calls);
+        Assert.True(writer.Text.EndsWith("] completed request=\"1\"\n"));
+    } finally { Log.SetMinLevel(old); }
+}
+
+void send(Service service, int id) {
+    for (int i = 0; i < 25; i++) { service.Completed(new Request(id, "secret")); }
+}
+
+[Test]
+void test_two_workers_share_whole_lines() {
+    int old = Log.GetMinLevel();
+    try {
+        Log.SetMinLevel(LogLevel.Info);
+        var writer = new Probe();
+        var service = new Service(writer);
+        Thread a = Thread.Start(() => { send(service, 1); });
+        Thread b = Thread.Start(() => { send(service, 2); });
+        a.Join();
+        b.Join();
+        Assert.Equal(50, writer.Calls);
+        int first = 0;
+        int second = 0;
+        foreach (var line in writer.Text.Split("\n")) {
+            if (line == "") { continue; }
+            Assert.True(line.StartsWith("["));
+            if (line.EndsWith("] completed request=\"1\"")) { first++; }
+            if (line.EndsWith("] completed request=\"2\"")) { second++; }
+        }
+        Assert.Equal(25, first);
+        Assert.Equal(25, second);
+    } finally { Log.SetMinLevel(old); }
+}

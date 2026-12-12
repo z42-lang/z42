@@ -1,0 +1,58 @@
+namespace ServiceExample;
+using Std.Diagnostics;
+using Std.IO;
+using Std.Threading;
+using Std.Time;
+using Std.Toml;
+
+// Validate every supplied layer before changing the process-wide filter.
+public static class Settings {
+    public static int Level(string text, string env, string? arg) {
+        TomlValue root = TomlValue.Parse(text);
+        int level = LogLevel.Info;
+        foreach (var key in root.Keys()) {
+            if (key != "level" || !root.Get(key).IsString()) {
+                throw new ArgumentException("expected a string level");
+            }
+            level = Settings.Parse(root.Get(key).AsString());
+        }
+        if (env != "") { level = Settings.Parse(env); }
+        if (arg != null) { level = Settings.Parse(arg); }
+        return level;
+    }
+
+    private static int Parse(string value) {
+        for (int i = LogLevel.Trace; i <= LogLevel.Error; i++) {
+            if (LogLevel.Name(i).ToLower() == value) { return i; }
+        }
+        throw new ArgumentException("invalid log level");
+    }
+}
+
+public sealed class Request {
+    public int Id;
+    public string Authorization;
+    public Request(int id, string authorization) {
+        this.Id = id;
+        this.Authorization = authorization;
+    }
+}
+
+public sealed class Service {
+    private Mutex<TextWriter> _output;
+    public Service(TextWriter? writer) {
+        if (writer != null) { this._output = new Mutex<TextWriter>(writer); }
+    }
+
+    public void Completed(Request request) {
+        if (!Log.IsEnabled(LogLevel.Info)) { return; }
+        // Allowlist numeric metadata only. Never serialize the request or its headers.
+        var fields = new LogFields().Add("request", request.Id.ToString());
+        if (this._output == null) { Log.Info("completed", fields); return; }
+        string line = Log.FormatHeader(LogLevel.Info, DateTime.UtcNow()) + " completed" + fields.Format() + "\n";
+        this._output.Lock((TextWriter writer) => {
+            writer.Write(line);
+            return writer;
+        });
+    }
+}

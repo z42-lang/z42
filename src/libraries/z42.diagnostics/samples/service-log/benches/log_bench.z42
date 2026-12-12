@@ -1,0 +1,34 @@
+namespace ServiceBench;
+using ServiceExample;
+using Std.Diagnostics;
+using Std.Harness;
+using Std.IO;
+
+class CountingWriter : TextWriter {
+    public int Writes;
+    public override void Write(string line) {
+        GC.KeepAlive(line);
+        this.Writes++;
+    }
+}
+
+void measure(Bencher b, int threshold, int expected) {
+    int old = Log.GetMinLevel();
+    try {
+        Log.SetMinLevel(threshold);
+        var writer = new CountingWriter();
+        var service = new Service(writer);
+        var request = new Request(7, "");
+        b.iter(() => {
+            int before = writer.Writes;
+            for (int i = 0; i < 64; i++) { service.Completed(request); }
+            Assert.Equal(expected, writer.Writes - before);
+        });
+    } finally { Log.SetMinLevel(old); }
+}
+
+[Benchmark]
+void filtered_64(Bencher b) { measure(b, LogLevel.Warn, 0); }
+
+[Benchmark]
+void emitted_64(Bencher b) { measure(b, LogLevel.Info, 64); }
