@@ -10,7 +10,48 @@ string[] _checkNames(CheckSpec[] specs) {
     return names.ToArray();
 }
 
+// Resolve / Bind inspect the real root command without running BeforeRun or starting a build.
+void _checkHelpOptions(XtaskCommand cli, string args, string options) {
+    var result = cli.Resolve(_splitWords(args));
+    _gateAssert(result.IsHelp(), "expected help for xtask " + args);
+    foreach (var option in _splitWords(options)) {
+        _gateAssert(result.HelpText().Contains(option), "xtask " + args + " must list " + option);
+    }
+}
+
+void _checkXtaskRoutes() {
+    var cli = new XtaskCommand();
+    _checkHelpOptions(cli, "--help", "--toolchain --verbosity");
+    _checkHelpOptions(cli, "test -h", "--changed --merge-base --plan");
+    _checkHelpOptions(cli, "test changed -h", "--dry-run --head");
+    _checkHelpOptions(cli, "flow plan -h", "--format --out");
+    _checkHelpOptions(cli, "flow run -h", "--plan --dry-run");
+    _checkHelpOptions(cli, "check -h", "docs flows");
+    _gateAssert(cli.Resolve(_splitWords("check xtask --help")).IsHelp(), "xtask aggregate is reachable");
+
+    var plan = cli.Bind(cli.Resolve(_splitWords("--toolchain sdk flow plan --format json -v diag")));
+    _gateAssert(plan.CommandName() == "plan" && cli.Toolchain == "sdk" && cli.Verbosity == "diag",
+        "global options on either side of flow plan must bind to the root");
+    var replay = cli.Bind(cli.Resolve(_splitWords("flow run --plan local.json --dry-run"))) as FlowPlanCommand;
+    _gateAssert(replay.CommandName() == "run" && replay.Plan == "local.json" && replay.DryRun,
+        "a saved plan can be inspected without executing flows");
+    var narrow = cli.Bind(cli.Resolve(_splitWords("test changed HEAD --dry-run"))) as TestChangedCommand;
+    _gateAssert(narrow.Base == "HEAD" && narrow.DryRun, "test changed selects local commands");
+    var gate = cli.Bind(cli.Resolve(_splitWords("test --changed origin/main --merge-base"))) as TestCommand;
+    _gateAssert(gate.Changed == "origin/main" && gate.MergeBase, "test --changed selects GREEN stages");
+    var fresh = new XtaskCommand();
+    var full = fresh.Bind(fresh.Resolve(new string[]{ "test" })) as TestCommand;
+    _gateAssert(full.Changed.Length == 0 && !full.MergeBase && full.Plan.Length == 0, "bare test runs full GREEN");
+
+    Console.WriteLine("  xtask CLI checks (expected usage errors below)");
+    foreach (var args in new string[]{ "flow plan --unknown-option", "flow plan --verbosity invalid",
+        "test --plan local.json --changed HEAD", "test --merge-base" }) {
+        _gateAssert(new XtaskCommand().Invoke(_splitWords(args)) == 2, "expected usage error for xtask " + args);
+    }
+}
+
 int _selfcheckCheckRegistry() {
+    _checkXtaskRoutes();
     var groups = new List<string>();
     foreach (var group in _checkGroups()) {
         _gateAssert(group.Name.Length > 0 && group.Description.Length > 0 && !groups.Contains(group.Name), "aggregate names are unique and described");
