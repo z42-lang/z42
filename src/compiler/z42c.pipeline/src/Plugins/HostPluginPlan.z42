@@ -1,0 +1,116 @@
+namespace Z42.Pipeline;
+
+using Std.IO;
+using Z42.Package;
+using Z42.Project;
+
+// 单次宿主请求的插件路由。hook-only 依赖也要从运行时移除，但不传给编译器。
+internal sealed class HostPluginPlan {
+    public string[] Paths;
+    public string[] RoutedNames;
+    public bool HasCarriedGenerator;
+
+    public static HostPluginPlan Prepare(BuildOptions o, string[] libs, int libsN) {
+        ProjectManifest pm = o.Manifest;
+        IBuildReporter rep = o.Reporter;
+        // ④ [plugins] → 编译器侧插件 zpkg 路径（工程 path / 源集条目由 AnalyzerChild 代建；定位、清单校验、验头
+        //    在 `PluginResolution`，与 z42c 共用）。只带 hook 位的插件归 z42b 的 hook 加载，这里跳过；一个编译器侧
+        //    插件都没有 → null。deps-plugin-routing（④前置）：[dependencies] 分流解析一次——routedNames = 全位
+        //    （含 hook-only，供 ⑤ 豁免与 E0497 白名单排除），编译器侧位并入 azPaths。依赖闭包里 lib 携带的编译器侧
+        //    插件经 `PluginCarry.CollectCarried` 并入 azPaths（与 z42c 同源）。失败在此报。
+        string[] routedNames = null; string[] routedPaths = null; int[] routedCaps = null;
+        if (!PluginResolution.TryRouteDeps(pm, o.ProjectDir, libs, libsN, rep, ref routedNames, ref routedPaths, ref routedCaps)) {
+            return null;
+        }
+        string[] azPaths = null;
+        if (pm.PluginCount > 0) {
+            PluginPaths pp0 = HostPluginPlan._resolvePlugins(o);
+            if (pp0 == null) { return null; }
+            if (pp0.Count > 0) { azPaths = pp0.Paths; }
+        }
+        string[] routedAz = PluginResolution.CompilerSide(routedPaths, routedCaps);
+        if (routedAz.Length > 0) { azPaths = HostPluginPlan._mergePaths(azPaths, routedAz); }
+        string[] carryNames = null; string[] carryPaths = null; int[] carryCaps = null;
+        if (!PluginCarry.CollectCarried(pm, libs, libsN, rep, ref carryNames, ref carryPaths, ref carryCaps)) {
+            return null;
+        }
+        string[] carryAz = PluginResolution.CompilerSide(carryPaths, carryCaps);
+        if (carryAz.Length > 0) { azPaths = HostPluginPlan._mergePaths(azPaths, carryAz); }
+        HostPluginPlan plugins = new HostPluginPlan();
+        plugins.Paths = azPaths;
+        plugins.RoutedNames = routedNames;
+        plugins.HasCarriedGenerator = HostPluginPlan._hasGeneratorCap(carryCaps);
+        return plugins;
+    }
+
+    // [plugins] 条目 → 编译器侧插件 zpkg 路径（按清单顺序）；失败经 reporter 报错并返回 null。
+    // 定位 / 清单校验与验头在 `PluginResolution`（与 z42c 共用）；这里只做代建。
+    // 代建产物**不并入**消费方解析域（插件只加载进工具链进程）。
+    private static PluginPaths _resolvePlugins(BuildOptions o) {
+        ProjectManifest pm = o.Manifest;
+        IBuildReporter rep = o.Reporter;
+        string[] planNames = null; string[] planTomls = null;
+        if (!PluginResolution.PlanEntries(pm, o.ProjectDir, "", o.IsRelease, rep, ref planNames, ref planTomls)) { return null; }
+        string[] zpkgs = new string[planTomls.Length];
+        int i = 0;
+        while (i < planTomls.Length) {
+            zpkgs[i] = HostPluginPlan._buildPluginProject(o, planTomls[i], planNames[i]);
+            if (zpkgs[i] == "") { return null; }
+            i = i + 1;
+        }
+        string[] names = null; string[] paths = null;
+        if (!PluginResolution.CollectEntries(planNames, zpkgs, rep, ref names, ref paths)) { return null; }
+        return new PluginPaths(paths, paths.Length);
+    }
+
+    // azPaths ∪ depPaths（azPaths 可能 null）；都空 → null。
+    private static string[] _mergePaths(string[] azPaths, string[] depPaths) {
+        int a = (azPaths == null ? 0 : azPaths.Length);
+        string[] r = new string[a + depPaths.Length];
+        int i = 0;
+        while (i < a) { r[i] = azPaths[i]; i = i + 1; }
+        int j = 0;
+        while (j < depPaths.Length) { r[a + j] = depPaths[j]; j = j + 1; }
+        return r;
+    }
+
+    private static bool _hasGeneratorCap(int[] caps) {
+        if (caps == null) { return false; }
+        int i = 0;
+        while (i < caps.Length) {
+            if ((caps[i] & PluginCaps.Generator) != 0) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    // 代建一个 `[plugins]` 条目指向的插件工程（清单已由 `PluginResolution.PlanEntries` 校验过）：AnalyzerChild
+    // 子会话 → 产物路径；失败报错返回 ""。源集条目（include/exclude）的清单由 `PluginSynth` 合成（落消费方
+    // cache 目录）→ 与工程条目同路。
+    private static string _buildPluginProject(BuildOptions o, string atoml, string aname) {
+        IBuildReporter rep = o.Reporter;
+        ProjectManifest apm = ManifestLoader.Load(atoml);
+        if (apm.DepCount > 0 && HostPluginPlan._hasPathDep(apm)) {
+            rep.Fail("[plugins] `" + aname + "` 自带 path 依赖；本构建路径暂不代建插件的依赖闭包，"
+                + "请先用 `z42c build " + atoml + "` 构建它。");
+            return "";
+        }
+        // 插件工程的解析域 = 消费方基础域（stdlib）；编译器域在子会话里按 kind 并入。
+        BuildOptions co = new BuildOptions(apm, Path.GetDirectoryName(atoml), BuildRole.AnalyzerChild,
+                                           o.IsRelease, rep);
+        co.Label = atoml;
+        co.BaseLibs = o.BaseLibs; co.BaseLibsN = o.BaseLibsN;
+        BuildResult cr = new BuildSession(co).Run();
+        if (cr.Code != BuildExit.Ok) {
+            rep.Fail("[plugins] `" + aname + "` 的工程构建失败（见上）。");
+            return "";
+        }
+        return cr.OutZpkg;
+    }
+
+    private static bool _hasPathDep(ProjectManifest pm) {
+        int i = 0;
+        while (i < pm.DepCount) { if (pm.Deps[i].Path.Length > 0) { return true; } i = i + 1; }
+        return false;
+    }
+}

@@ -258,7 +258,16 @@ void test_host_carried_analyzer_keeps_ir_cache_and_stays_live() {
 
 [Test]
 void test_failed_plugin_child_leaves_parent_product_and_reuse_intact() {
-    BuildOptions o = _options("child_failure", "int Value() { return 1; }\n");
+    _checkPluginFailure("child_failure", "", "E0301");
+}
+
+[Test]
+void test_plugin_path_dependency_rejected_before_child_compilation() {
+    _checkPluginFailure("child_path_dep", "[dependencies]\n\"child.dep\" = { path = \"../dep\" }\n", "自带 path 依赖");
+}
+
+void _checkPluginFailure(string fixture, string deps, string expected) {
+    BuildOptions o = _options(fixture, "int Value() { return 1; }\n");
     try {
         string original = File.ReadAllText(Path.Join(o.ProjectDir, "z42.toml"));
         o.MeasureCompilation = true;
@@ -271,13 +280,14 @@ void test_failed_plugin_child_leaves_parent_product_and_reuse_intact() {
         string child = Path.Join(o.ProjectDir, "plugin");
         Directory.Create(Path.Join(child, "src"));
         File.WriteAllText(Path.Join(child, "z42.toml"),
-            "[project]\nname = \"bad.child\"\nversion = \"0.1.0\"\nkind = \"plugin\"\n[syntax]\nternary = false\n");
+            "[project]\nname = \"bad.child\"\nversion = \"0.1.0\"\nkind = \"plugin\"\n[syntax]\nternary = false\n" + deps);
         File.WriteAllText(Path.Join(child, "src/child.z42"), "int Pick(bool b) { return b ? 1 : 2; }\n");
         _reload(o, original + "\n[plugins]\n\"bad.child\" = { path = \"plugin\" }\n");
         CollectingReporter failed = new CollectingReporter();
         o.Reporter = failed;
         Assert.Equal(BuildExit.BuildError, session.Run().Code);
-        Assert.True(failed.ErrorsText().Contains("E0301"));
+        Assert.True(failed.ErrorsText().Contains(expected));
+        if (deps != "") { Assert.Equal(1, failed.ErrorCount); }
         Assert.True(failed.ErrorsText().Contains("[plugins] `bad.child`"));
         Assert.True(session.Report == null);
         Assert.Equal(product, _hash(o));
