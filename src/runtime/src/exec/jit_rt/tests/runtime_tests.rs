@@ -281,3 +281,30 @@ fn explicit_mixed_entry_config_counts_before_compiling() {
     assert!(matches!(outcome, ExecOutcome::Returned(Some(Value::I64(11)))));
     assert_eq!(compiled_here(&vm), 1);
 }
+
+#[cfg(z42_test_facade)]
+#[test]
+fn jit_mk_clos_strict_limit_boundaries() {
+    crate::exec::exception::tests::check_closure_limits(
+        || module_of(vec![returns("Entry.F$0", 1)]),
+        |vm, module| {
+            install(vm, module, crate::config::runtime_config().jit_config()).expect("install");
+        },
+        |vm, _, captures| {
+            let mut frame = JitFrame::new(vm, 3, &[Value::I64(29)]);
+            let name = b"Entry.F$0";
+            let token = std::sync::atomic::AtomicU32::new(0);
+            // SAFETY: the installed module, frame, name and register list live
+            // through this synchronous call. Target 0 is already bound.
+            let status = unsafe {
+                crate::exec::jit_rt::helpers::closure::jit_mk_clos(
+                    &mut frame, vm, 0, 0, name.as_ptr(), name.len(), &token,
+                    captures.as_ptr(), captures.len(),
+                )
+            };
+            let thrown = vm.exec().take_exception();
+            assert_eq!(status, u8::from(thrown.is_some()));
+            (frame.regs[0], thrown)
+        },
+    );
+}

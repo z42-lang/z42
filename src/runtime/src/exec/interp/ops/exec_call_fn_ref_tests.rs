@@ -306,3 +306,18 @@ fn non_entry_module_binds_local_indices_only() {
     assert_eq!(*frame.get(1).unwrap(), Value::I64(2));
     assert!(load_fn_with(&ctx, &m, &mut frame, "Lazy.G$0", None).is_some(), "no id outside the entry module");
 }
+
+#[test]
+fn mk_clos_strict_limit_boundaries() {
+    crate::exec::exception::tests::check_closure_limits(
+        || module("Entry", vec![const_fn("Entry.F$0", 1)]),
+        |_, _| {},
+        |vm, entry, captures| {
+            let mut frame = Frame::new(vm, &[], 4);
+            frame.set(0, Value::I64(29));
+            let token = AtomicU32::new(0);
+            let thrown = super::mk_clos(vm, entry, &mut frame, 0, "Entry.F$0", captures, Some(&token)).unwrap();
+            (*frame.get(0).unwrap(), thrown)
+        },
+    );
+}
