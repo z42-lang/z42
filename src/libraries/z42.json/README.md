@@ -7,6 +7,7 @@ JSON RFC 8259 reader / writer + **对象 ↔ JSON serde**（`JsonSerializer`）�
 | 功能 | 入口 / 文件 |
 |------|-----------|
 | DOM Parse / Stringify | `JsonValue.z42` 的 `Parse` / `Stringify` / `StringifyPretty` |
+| 严格 UTF-8 流式读 | `JsonTokenReader.z42` 的 `Read` / `SkipValue` |
 | DOM 构造 / 谓词 / 访问 | `JsonValue.z42` 的 `Of*` / `Is*` / `As*` / `Get`/`Set`/`At`/`Add` |
 | JSONPath 选择 | `JsonPath.z42` 的 `Select(root, "$.a.b[0]")` |
 | **对象 → JSON** | `JsonSerializer.z42` 的 `Serialize` / `SerializePretty` / `SerializeTo` / `SerializeToPretty` |
@@ -19,6 +20,7 @@ JSON RFC 8259 reader / writer + **对象 ↔ JSON serde**（`JsonSerializer`）�
 | `src/JsonValue.z42` | 值类型 + 公开入口（`Parse` / `Stringify` / `StringifyPretty` / `Of*` 工厂 / `Is*` / `As*` / 容器操作） |
 | `src/JsonException.z42` | `JsonException : Std.Exception`，带 1-based line / column |
 | `src/JsonParser.z42` | 内部 recursive-descent parser + tokenizer，含 surrogate-pair 处理 |
+| `src/JsonTokenReader.z42` | 单向词元读取，容器栈校验嵌套，单个标量复用严格解析器 |
 | `src/JsonWriter.z42` | 可复用 writer 与单次调用的内部缓冲（compact + pretty 两模式） |
 | `src/JsonPath.z42` | `static class JsonPath` — `Select(root, "$.api.users[0].name")` 嵌套访问；支持 `.name` / `[N]` / `["key"]` |
 | `src/JsonSerializer.z42` | 公开 serde API（`Serialize` / `SerializePretty` / `Deserialize<T>` / `Deserialize(Type,...)`）+ 序列化核 `_toJson` |

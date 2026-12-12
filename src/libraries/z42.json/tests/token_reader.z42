@@ -1,0 +1,139 @@
+namespace Z42JsonTokenReaderTests;
+
+using Std.Json;
+using Std.Harness;
+using Std.Encoding;
+using Std.IO;
+using Std.Text;
+
+class Segments : Stream {
+    public byte[] Data;
+    public int PositionRead;
+    public int First;
+    public int Chunk;
+    public bool Closed;
+    public Segments(string text, int first, int chunk) {
+        this.Data = Encoding.GetUtf8().GetBytes(text);
+        this.First = first;
+        this.Chunk = chunk;
+    }
+    public override bool CanRead() { return true; }
+    public override void Close() { this.Closed = true; }
+    public override int Read(byte[] bytes, int offset, int count) {
+        int remaining = this.Data.Length - this.PositionRead;
+        int available = this.PositionRead == 0 ? this.First : this.Chunk;
+        if (available == 0) { available = 1 + (this.PositionRead * 37 % 53); }
+        if (count > available) { count = available; }
+        if (count > remaining) { count = remaining; }
+        for (int i = 0; i < count; i++) { bytes[offset + i] = this.Data[this.PositionRead + i]; }
+        this.PositionRead += count;
+        return count;
+    }
+}
+
+void expect(JsonTokenReader r, JsonTokenKind kind) {
+    Assert.True(r.Read());
+    Assert.True(r.Kind == kind);
+}
+
+[Test]
+void every_byte_boundary() {
+    string doc = "{\"中\":[\"😀\\uD83D\\uDE00\\\"\\\\\",-1.25e+2,true,null],\"中\":false}";
+    int n = Encoding.GetUtf8().GetBytes(doc).Length;
+    for (int cut = 1; cut < n; cut++) {
+        var stream = new Segments(doc, cut, n);
+        var r = new JsonTokenReader(stream);
+        Assert.Equal(0, stream.PositionRead);
+        expect(r, JsonTokenKind.StartObject);
+        expect(r, JsonTokenKind.PropertyName);
+        Assert.Equal("中", r.Value.AsString());
+        expect(r, JsonTokenKind.StartArray);
+        expect(r, JsonTokenKind.Scalar);
+        Assert.Equal("😀😀\"\\", r.Value.AsString());
+        expect(r, JsonTokenKind.Scalar);
+        Assert.EqualApprox(-125.0, r.Value.AsDouble(), 1e-9);
+        expect(r, JsonTokenKind.Scalar);
+        Assert.True(r.Value.AsBool());
+        expect(r, JsonTokenKind.Scalar);
+        Assert.True(r.Value.IsNull());
+        expect(r, JsonTokenKind.EndArray);
+        expect(r, JsonTokenKind.PropertyName);
+        Assert.Equal("中", r.Value.AsString());
+        expect(r, JsonTokenKind.Scalar);
+        Assert.False(r.Value.AsBool());
+        expect(r, JsonTokenKind.EndObject);
+        Assert.False(r.Read());
+        Assert.False(r.Read());
+        Assert.False(stream.Closed);
+    }
+}
+
+[Test]
+void skips_nested_values_and_long_strings() {
+    var text = new StringBuilder();
+    for (int i = 0; i < 1200; i++) { text.Append("abc😀"); }
+    string doc = "{\"skip\":[{},[],{\"x\":\"" + text.ToString() + "\"}],\"keep\":3}";
+    var s = new Segments(doc, 1, 0);
+    var r = new JsonTokenReader(s);
+    expect(r, JsonTokenKind.StartObject);
+    Assert.Equal(1, s.PositionRead);
+    expect(r, JsonTokenKind.PropertyName);
+    r.SkipValue();
+    Assert.True(r.Kind == JsonTokenKind.EndArray);
+    expect(r, JsonTokenKind.PropertyName);
+    Assert.Equal("keep", r.Value.AsString());
+    expect(r, JsonTokenKind.Scalar);
+    Assert.Equal(JsonValue.Parse(doc).Get("keep").AsLong(), r.Value.AsLong());
+    expect(r, JsonTokenKind.EndObject);
+    Assert.False(r.Read());
+}
+
+[Test]
+void strict_errors_match_dom_positions() {
+    foreach (var text in new string[]{ "", "[] true", "[1,]", "{\"k\":1,}", "{\"a\":}", "{\"a\" 3}",
+        "[true false]", "[null", "tru", "1e+", "[01]", "[\n  \"bad\\uD800\"]", "[\"\\q\"]", "\"abc", "[/* c */1]" }) {
+        JsonException expected = null;
+        try { JsonValue.Parse(text); } catch (JsonException e) { expected = e; }
+        Assert.True(expected != null);
+        var r = new JsonTokenReader(new Segments(text, 1, 1));
+        JsonException error = null;
+        try { while (r.Read()) {} } catch (JsonException e) { error = e; }
+        Assert.True(error != null);
+        Assert.Equal(expected.Line, error.Line);
+        Assert.Equal(expected.Column, error.Column);
+    }
+}
+
+[Test]
+void rejects_invalid_and_truncated_utf8() {
+    foreach (var length in new int[]{ 2, 3 }) {
+        var s = new Segments("", 1, 1);
+        s.Data = new byte[length];
+        s.Data[0] = (byte)34;
+        s.Data[1] = (byte)226;
+        if (length == 3) { s.Data[2] = (byte)34; }
+        var r = new JsonTokenReader(s);
+        bool bad = false;
+        try { r.Read(); } catch (FormatException e) { bad = true; }
+        Assert.True(bad);
+        bool failed = false;
+        try { r.Read(); } catch (InvalidOperationException e) { failed = true; }
+        Assert.True(failed);
+    }
+}
+
+[Test]
+void limits_and_skip_validation() {
+    var ok = new JsonTokenReader(new Segments("\"😀\"", 1, 1), 3);
+    expect(ok, JsonTokenKind.Scalar);
+    Assert.Equal("😀", ok.Value.AsString());
+    string deep = "";
+    for (int i = 0; i < 256; i++) { deep += "["; }
+    foreach (var text in new string[]{ "[\"ab\"]", "[{},[1,]]", deep + "0" }) {
+        var r = new JsonTokenReader(new Segments(text, 1, 1), 3);
+        expect(r, JsonTokenKind.StartArray);
+        bool bad = false;
+        try { r.SkipValue(); } catch (JsonException e) { bad = true; }
+        Assert.True(bad);
+    }
+}

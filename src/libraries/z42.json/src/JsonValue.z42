@@ -1,15 +1,15 @@
 //! JSON 读写与对象序列化。
 //!
-//! 两层 API，按需取用：DOM 层（[`JsonValue`]）把 JSON 文本解析成值树，逐键 / 逐下标访问，
+//! DOM 层（[`JsonValue`]）把 JSON 文本解析成值树，逐键 / 逐下标访问，
 //! 也可手工搭树再输出；serde 层（[`JsonSerializer`]）经反射在用户对象与 JSON 文本之间直转，
 //! 不用写 DOM 代码。
 //!
-//! 整份文档一次性读进内存：没有增量 / 流式 reader，超大 JSON 需自行分块。解析失败一律
-//! fail-fast，抛第一个错误，不聚合错误列表。
+//! `JsonValue.ParseStream` 读到 EOF 后整体解析。大型文档可用 [`JsonTokenReader`] 顺序
+//! 读取严格 UTF-8 JSON，逐个处理键和标量，跳过不需要的子树。解析失败时抛第一个错误。
 //!
 //! ## 不支持
 //!
-//! - 增量 / 流式解析：`ParseStream` 只是「读到 EOF 再整体解析」，不是逐 token 的流式 reader。
+//! - 流式宽松解析。注释和尾逗号仅在宽松 DOM 解析时接受。
 //! - 注释保留：relaxed 模式解析掉的注释不进值树，也不会被 `Stringify` 写回。
 //! - JSON Schema 校验、自定义命名策略、自定义转换器。
 //! - `Stringify` 的两个非法输出（读进来能原样写回去不成立的场景）：
