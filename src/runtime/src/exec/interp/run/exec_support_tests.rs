@@ -53,3 +53,38 @@ fn find_handler_skips_an_entry_whose_try_end_does_not_resolve() {
         crate::exec::type_param_env::TypeParamEnv::new(&[], None));
     assert_eq!(found, Some(1));
 }
+
+#[test]
+fn register_pool_unwind_drops_wide_frame_roots_before_reuse() {
+    use crate::exec::stack::stack_tests::test_function;
+
+    let ctx = VmContext::new();
+    let func = test_function("pool_unwind", &[], Vec::new());
+    let collect = || {
+        let _pause = crate::threads::safepoint::request_gc_pause(&ctx).unwrap();
+        ctx.heap().collect_full();
+    };
+    let mut caller = Frame::new(&ctx, &[], 8);
+    let _caller_guard = enter_frame(&ctx, &func, &mut caller).unwrap();
+    let value = ctx.heap().alloc_array(vec![Value::I64(42)]);
+    let weak = ctx.heap().make_weak(&value).unwrap();
+    let fail = || -> Result<()> {
+        let mut child = Frame::new(&ctx, &[], 4096);
+        child.regs[4095] = value;
+        let _child_guard = enter_frame(&ctx, &func, &mut child)?;
+        collect();
+        assert!(ctx.heap().upgrade_weak(&weak).is_some());
+        anyhow::bail!("unwind wide frame")
+    };
+    assert_eq!(fail().unwrap_err().to_string(), "unwind wide frame");
+    assert_eq!(ctx.exec().frame_stack_depth(), 1);
+    collect();
+    assert!(ctx.heap().upgrade_weak(&weak).is_none());
+
+    for width in [8, 4096] {
+        let mut next = Frame::new(&ctx, &[], width);
+        assert!(next.regs.iter().all(|v| matches!(v, Value::Null)));
+        let _guard = enter_frame(&ctx, &func, &mut next).unwrap();
+        collect();
+    }
+}

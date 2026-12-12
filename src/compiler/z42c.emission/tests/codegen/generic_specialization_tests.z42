@@ -46,6 +46,18 @@ string gsMsg(CompiledModuleZ cm, string code) {
 }
 
 [Test]
+void test_invalid_type_arguments_stop_before_call_emission() {
+    string src = "namespace D;\n"
+        + "class C { public int F(int x) { return 0; } public int F(string s) { return 1; } }\n"
+        + "class U { int M(C c) { return c.F<int>(1); } }";
+    CompiledModuleZ cm = IrDump.BuildModuleD(src, "bad-call.z42", null, null);
+    Assert.Equal(1, cm.ErrorCount);
+    Assert.True(gsHasCode(cm, "E0446"));
+    Assert.Equal(0, cm.Module.FuncCount);
+    Assert.Equal(0, cm.Module.ClassCount);
+}
+
+[Test]
 void test_recursive_struct_generic_reports_e0503() {
     string src = "namespace D;\n"
                + "struct Rec<T> { public T V; public Rec<Rec<T>> Next() { return new Rec<Rec<T>>(); } }\n"

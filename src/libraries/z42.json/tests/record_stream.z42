@@ -9,10 +9,16 @@ using Std.Harness;
 // 仅试验无参构造、标量成员的这一种记录，不改变 Deserialize 的整份文档验证顺序。
 class Row {
     public static string Trace;
+    public static string Fault;
+    public static int Constructed;
     private long _id;
     private string _label = "default";
 
-    public Row() { Row.Note("C"); }
+    public Row() {
+        Row.Note("C");
+        Row.Constructed++;
+        if (Row.Fault == "ctor" && Row.Constructed == 2) { throw new InvalidOperationException("ctor"); }
+    }
     private static void Note(string eventName) {
         if (Row.Trace != null) { Row.Trace = Row.Trace + eventName; }
     }
@@ -26,7 +32,11 @@ class Row {
 
     public string Label {
         get { return this._label; }
-        set { Row.Note("L"); this._label = value; }
+        set {
+            Row.Note("L");
+            if (Row.Fault == "setter" && Row.Constructed == 2) { throw new InvalidOperationException("setter"); }
+            this._label = value;
+        }
     }
 
     [JsonIgnore] public string Hidden = "kept";
@@ -167,4 +177,74 @@ void late_syntax_failure_exposes_prior_effects_and_returns_input() {
     Assert.True(partialText.Length > 1 && "[123".StartsWith(partialText));
     Assert.Equal(64, pool.RetainedBytes());
     Row.Trace = null;
+}
+
+// C/I/L 是构造与 setter，<id> 表示进入消费回调，+ 表示该次回调正常返回。
+// 整组绑定后再消费只能推迟回调，无法回滚构造、setter 或消费方自己的副作用。
+void checkVisit(string text, bool direct, string fault, string expectedError, string expectedTrace) {
+    var source = sourceOf(text);
+    Row.Trace = "";
+    Row.Constructed = 0;
+    Row.Fault = fault;
+    try {
+        Action<Row> consume = row => {
+            Row.Trace += "<" + row.Id.ToString() + ">";
+            if (fault == "stop" && row.Id == 2) { throw new InvalidOperationException("stop"); }
+            Row.Trace += "+";
+        };
+        string error = "";
+        try {
+            if (direct) {
+                var reader = new RecordReader();
+                reader.Visit(source, consume);
+            } else {
+                Row[] rows = (Row[])JsonBinder.FromJson(typeof(Row[]), JsonValue.ParseStream(source));
+                foreach (var row in rows) { consume(row); }
+            }
+        } catch (JsonException e) { error = "json"; }
+        catch (InvalidOperationException e) { error = e.Message; }
+        Assert.True(source.CanRead());
+        if (error != expectedError || Row.Trace != expectedTrace) {
+            Assert.Fail("expected " + expectedError + " " + expectedTrace + ", got " + error + " " + Row.Trace);
+        }
+    } finally {
+        Row.Trace = null;
+        Row.Fault = null;
+        Row.Constructed = 0;
+        source.Close();
+    }
+}
+
+[Test]
+void callbacks_see_final_duplicate_once_and_skip_unknown_values() {
+    string text = "[{\"Id\":{},\"extra\":[{\"Id\":9}],\"Id\":1},{\"Label\":\"ok\",\"Id\":2}]";
+    checkVisit(text, true, "", "", "CI<1>+CIL<2>+");
+    checkVisit(text, false, "", "", "CICIL<1>+<2>+");
+}
+
+[Test]
+void invalid_tail_leaves_only_completed_records_visible() {
+    foreach (var text in new string[]{"[{\"Id\":1},{\"Id\":2", "[{\"Id\":1},{\"extra\":[1,]}]", "[{\"Id\":1}] false"}) {
+        checkVisit(text, true, "", "json", "CI<1>+");
+        checkVisit(text, false, "", "json", "");
+    }
+}
+
+[Test]
+void second_row_binding_failure_prevents_its_callback() {
+    string text = "[{\"Id\":1},{\"Label\":\"bad\",\"Id\":2},{\"Id\":3}]";
+    checkVisit(text, true, "ctor", "ctor", "CI<1>+C");
+    checkVisit(text, false, "ctor", "ctor", "CIC");
+    checkVisit(text, true, "setter", "setter", "CI<1>+CIL");
+    checkVisit(text, false, "setter", "setter", "CICIL");
+}
+
+[Test]
+void consumer_exception_stops_visits_but_only_streaming_stops_binding() {
+    string text = "[{\"Id\":1},{\"Id\":2},{\"Id\":3}]";
+    checkVisit(text, true, "stop", "stop", "CI<1>+CI<2>");
+    checkVisit(text, false, "stop", "stop", "CICICI<1>+<2>");
+    string truncated = "[{\"Id\":1},{\"Id\":2},";
+    checkVisit(truncated, true, "stop", "stop", "CI<1>+CI<2>");
+    checkVisit(truncated, false, "stop", "json", "");
 }
