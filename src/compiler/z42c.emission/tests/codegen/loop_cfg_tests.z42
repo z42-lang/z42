@@ -176,3 +176,17 @@ void test_licm_preserves_global_defs_across_loops_and_recomputes_on_next_run() {
     Assert.Equal(1, f.Blocks[6].InstrCount);
     Assert.Equal(0, f.Blocks[8].InstrCount);
 }
+
+[Test]
+void test_specialized_hoists_do_not_enable_ordinary_licm() {
+    // 只读字段和纯调用也会进入 LICM，但普通常量外提只受 Licm 位控制。
+    foreach (int extra in new int[] { Opt.None, Opt.ReadonlyLoad, Opt.PureCall, Opt.ReadonlyLoad | Opt.PureCall }) {
+        for (int enabled = 0; enabled <= 1; enabled = enabled + 1) {
+            var f = LicmFixture.Make(1, 1);
+            var m = new IrModule("licm_bits", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+            IrOptPipeline.Run(m, enabled == 1 ? extra | Opt.Licm : extra);
+            Assert.Equal(enabled, f.Blocks[0].InstrCount);
+            Assert.Equal(1 - enabled, f.Blocks[2].InstrCount);
+        }
+    }
+}
