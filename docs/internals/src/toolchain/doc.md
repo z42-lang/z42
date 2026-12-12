@@ -3,7 +3,7 @@
 > 代码：`src/compiler/z42.doc/src/`（引擎，含 `DocParser.z42` / `DocLint.z42` / `DocRefs.z42` / `DocMd.z42`）、`src/toolchain/devtools/src/cli/doc_cmd.z42`（`DocCommand`）、
 > `src/toolchain/devtools/rust-index/`（Rust 索引器）、`scripts/src/build/docs/generate.z42`（`build docs` / `build docs index` CLI）、
 > `scripts/src/build/docs/index.z42`（Rust 索引构建）、`scripts/src/test/check/doc_lints.z42`（注释检查）、
-> `src/toolchain/launcher/src/launcher_cli.z42`（`_forwardZ42d`）、`src/compiler/z42c.syntax/src/DocBlock.z42`（doc 挂靠）
+> `src/toolchain/launcher/src/launcher_cli.z42`（`_forwardZ42d`）、`src/compiler/z42c.syntax/src/Lexer/DocBlock.z42`（doc 挂靠）
 >
 > 要查**怎么用**（旗标、输出、名字怎么写）→ 语言参考的 `z42` 命令页与 doc 注释页。
 

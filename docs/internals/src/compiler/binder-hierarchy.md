@@ -16,7 +16,7 @@ dictionaries 持各种 scope 信息 —— 重构为多态 `Binder` 子类链。
 
 ## 为什么不继续用 TypeEnv
 
-当前 `TypeEnv`（`src/compiler/z42c.symbols/src/Types/TypeEnv.z42`）
+当前 `TypeEnv`（`src/compiler/z42c.symbols/src/SymbolTable/TypeEnv.z42`）
 聚合了所有 scope 的所有 slot 类型：
 
 - 父链：`Parent`
@@ -66,7 +66,7 @@ Binder
 
 ## 现状
 
-Binder 链是设计目标，代码中尚无 `Binder` 基类或子类；`TypeChecker`（`src/compiler/z42c.semantics/src/Binding/TypeChecker.z42`）与各 `*Typer` / `*Binder` 统一经 `TypeEnv` 查 scope。
+Binder 链是设计目标，代码中尚无 `Binder` 基类或子类；`TypeChecker`（`src/compiler/z42c.semantics/src/TypeChecking/TypeChecker.z42`）与各 `*Typer` / `*Binder` 统一经 `TypeEnv` 查 scope。
 
 拟引入的子类与 `TypeEnv` 概念的对应：
 

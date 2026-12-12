@@ -1,6 +1,6 @@
 # 泛型约束的解析与校验
 
-> 代码：`src/compiler/z42c.symbols/src/Types/ConstraintChecker.z42`、`src/compiler/z42c.symbols/src/Symbols/SymbolTable.z42`
+> 代码：`src/compiler/z42c.symbols/src/TypeModel/ConstraintChecker.z42`、`src/compiler/z42c.symbols/src/SymbolTable/SymbolTable.z42`
 >
 > 相关：[泛型的实现](generics.md) · [泛型类型实参推断](generic-inference.md) · [where 语言规则](https://z42-lang.github.io/z42/reference/language/generic-constraints.html)
 

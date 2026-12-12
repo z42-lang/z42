@@ -1,6 +1,6 @@
 # 调用绑定、重载与派发键
 
-> **代码** `src/compiler/z42c.semantics/src/Binding/` · `src/compiler/z42c.symbols/src/Symbols/MemberCollector.z42` · `src/compiler/z42c.emission/src/Emission/CallEmitter.z42`
+> **代码** `src/compiler/z42c.semantics/src/Binding/` · `src/compiler/z42c.symbols/src/Declarations/MemberCollector.z42` · `src/compiler/z42c.emission/src/IRBuilder/CallEmitter.z42`
 >
 > **相关** [名称绑定](name-binding.md) · [方法派发、JIT 桥接与内建调用](../runtime/dispatch-and-jit-bridge.md)
 
@@ -65,7 +65,7 @@ ResolveMapped: 适用集里找唯一「支配所有其它」的候选
 经 `TypeChecker.CheckImplicitConvert`，因此**没有实参专用的诊断码**：无转换报 `E0402`，
 存在显式转换但缺 cast 报 `E0439`（并自动继承「常量在范围内例外」，`TakeByte(48)` 与 `byte b = 48;` 同待遇）。
 
-**汇聚点**：`OverloadBinder.BindArgsToSignature`（`z42c.semantics/src/Binding/OverloadBinder.z42`）。
+**汇聚点**：`OverloadBinder.BindArgsToSignature`（`z42c.semantics/src/OverloadResolution/OverloadBinder.z42`）。
 全仓 20+ 处调用它，覆盖 free / local-fn / static / instance / interface / instantiated /
 prim-wrapper / indirect 全部调用形态；每处都在构造 `BoundCall` **之前**、默认值填充与 params 打包
 **之前**——即实参仍是「原始位置形状」的时刻。

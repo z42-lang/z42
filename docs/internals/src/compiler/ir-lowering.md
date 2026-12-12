@@ -1,6 +1,6 @@
 # 从绑定树到 IR 的降级规则
 
-> **代码** `src/compiler/z42c.emission/src/Emission/` · `src/compiler/z42c.semantics/src/Binding/`
+> **代码** `src/compiler/z42c.emission/src/IRBuilder/` · `src/compiler/z42c.semantics/src/Binding/`
 >
 > **相关** [源代码编译流程](source-compile.md) · [泛型体特化](generic-specialization.md) · [struct 值语义](../runtime/struct-value-semantics.md)
 
@@ -187,7 +187,7 @@ Bound 树 + `SemanticModel` → `IrModule`。逐个类方法与顶层函数交�
 | 发射 | `CallInstr.Func` 或虚调用槽、实参寄存器、运行期类型实参 | `ExprEmitter.VisitCall` 将普通调用交给 `CallEmitter`。直接调用按需在实参前放接收者、末尾放结构体返回槽。转发下标编码为 `$mta:<idx>` |
 | 错误恢复 | 原始诊断和空模块 | 前端已有类型错误时，`CuCompile.GenerateIfClean` 跳过整个编译单元的 IR 生成，避免对恢复节点继续发射 |
 
-发射端仍需根据已选键限定命名空间、查依赖索引、选择特化体或做去虚化。这些步骤解决物理目标和布局问题，不能用寄存器类型重新选择源语言重载。普通调用的入口位于 `z42c.emission/src/Emission`，同包的 `Lowering` 目录负责接口桥、模块初始化和记录类型等合成。
+发射端仍需根据已选键限定命名空间、查依赖索引、选择特化体或做去虚化。这些步骤解决物理目标和布局问题，不能用寄存器类型重新选择源语言重载。普通调用的入口位于 `z42c.emission/src/IRBuilder`，同包的 `Lowering` 目录负责接口桥、模块初始化和记录类型等合成。
 
 源码定位沿用绑定节点的 `Span`，`StmtEmitter` 按语句调用 `TrackLine`，同一语句中的多个调用可以共享行表条目。局部函数提升时仍要读取 `BoundLocalFunction.Decl` 的形参和修饰符，函数体则取自已绑定的 `Body`。这些信息无需通过重新遍历原始调用表达式获得。
 

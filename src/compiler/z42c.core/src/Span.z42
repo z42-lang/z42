@@ -1,4 +1,5 @@
-// 源码位置范围：byte offset [Start, End) + 行列号（用于诊断显示）。
+// Lexer 的 [Start, End) 与 string.Substring 使用相同的 Unicode 标量索引。
+// 行列从 1 开始，EOF 为零宽区间。生成单元可直接提供位置，诊断层原样传递。
 // 镜像 C# z42.Core 的 `readonly record struct Span`；受限写法用 class + public 字段
 // （z42 无 record；byte-identical 目标针对 z42c 的产物字节，不要求内部表示与 C# 同）。
 namespace Z42.Core;

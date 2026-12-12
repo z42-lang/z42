@@ -254,7 +254,7 @@ struct 的同名布局会分叉。
 ### 布局名与实例化名一律全名（`LayoutKey`）
 
 `StructLayout` 的键、发射进 IR 的布局名（`StructAlloc` 的类型名、合成实例化描述符名、特化成员的
-owner 前缀）都出自 `z42c.symbols/src/Types/LayoutKey.z42`：
+owner 前缀）都出自 `z42c.symbols/src/TypeModel/LayoutKey.z42`：
 
 | 输入 | 拼法 |
 |---|---|
@@ -678,7 +678,7 @@ var d = v * 10;   // Vec2.op_Multiply(v, 10) — heterogeneous OK
 方法名与 `INumber<T>` 的实例方法名相同（非 C# IL 的 `op_Addition`），确保两套机制
 互不冲突且可共存。
 
-**Desugar 优先级**（`src/compiler/z42c.semantics/src/Binding/ExprTyper.z42` 的运算符重载派发）：
+**Desugar 优先级**（`src/compiler/z42c.semantics/src/TypeChecking/ExprTyper.z42` 的运算符重载派发）：
 1. Primitive 双方（int + int 等）→ **早退，走 BinaryTypeTable / AddInstr 快路径**
 2. 静态 `op_Add(L, R)` on left.Type 或 right.Type（签名匹配）→ Static call；
    也覆盖 generic T 的静态抽象接口派发（VCall 值驱动）
@@ -873,7 +873,7 @@ VM interp:  ObjNew：本包实例化 → 实例化描述符；导入泛型 → �
 
 ### 设计：shadow-only mangling
 
-[`Z42ClassType`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.symbols/src/Types/Z42Type.z42) 增 `IrName` 派生属性 + `HasArityMangle` 标志：
+[`Z42ClassType`](https://github.com/z42-lang/z42/blob/main/src/compiler/z42c.symbols/src/TypeModel/Z42Type.z42) 增 `IrName` 派生属性 + `HasArityMangle` 标志：
 
 | 场景 | Registry key | `IrName` | `HasArityMangle` |
 |------|-------------|---------|-----------------|
@@ -887,7 +887,7 @@ VM interp:  ObjNew：本包实例化 → 实例化描述符；导入泛型 → �
 
 ### Pre-pass 检测
 
-`src/compiler/z42c.symbols/src/Symbols/SymbolCollector.z42` 先 group `cu.Classes` by source name；同源名两个以上时，仅 generic 兄弟（arity > 0）需要 mangling。非泛型永远占 bare 槽位。同 arity 重复仍走 E0408 duplicate path。
+`src/compiler/z42c.symbols/src/Declarations/SymbolCollector.z42` 先 group `cu.Classes` by source name；同源名两个以上时，仅 generic 兄弟（arity > 0）需要 mangling。非泛型永远占 bare 槽位。同 arity 重复仍走 E0408 duplicate path。
 
 ### 类型解析路由
 

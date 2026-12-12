@@ -70,7 +70,7 @@ interp 走 `fn_by_id`，JIT 走槽位表 `resolve_fn_by_id_tiered`——不碰�
 不受影响——目标是编译器自己发出的函数名，总能解析到。
 
 delegate 类型自身在 IR 里由 `StubEmitter._emitDelegateInvoke`
-（`src/compiler/z42c.emission/src/Emission/StubEmitter.z42`）合成一个 `Invoke` 桩函数，
+（`src/compiler/z42c.emission/src/IRBuilder/StubEmitter.z42`）合成一个 `Invoke` 桩函数，
 由 `IrGenAuxEmitter` 挂进模块；跨 zpkg 导出走通用类型元数据通道。
 
 ### 2.1a `.Invoke(args)` 为什么不派发到那个桩
