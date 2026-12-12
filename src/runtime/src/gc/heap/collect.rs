@@ -48,6 +48,7 @@ impl crate::gc::Heap {
                 queue.push(child.clone());
             });
         }
+        self.recycle_roots(queue);
         newly_marked
     }
 

@@ -10,14 +10,24 @@ impl RcHeapInner {
         self.handle_slab.for_each_strong_target(visit);
     }
 
-    pub(super) fn copy_roots(&self) -> Vec<Value> {
-        let mut roots = Vec::with_capacity(self.roots.len());
+    pub(super) fn copy_roots(&mut self) -> Vec<Value> {
+        let mut roots = std::mem::take(&mut self.root_scratch);
+        roots.reserve(self.roots.len() + self.handle_slab.strong_count);
         self.visit_roots(|value| roots.push(*value));
         roots
     }
 }
 
 impl crate::gc::Heap {
+    // Return only empty storage. Never retain a spike in the graph traversal
+    // queue or alias the incremental marker's still-live grey set.
+    pub(super) fn recycle_roots(&self, mut roots: Vec<Value>) {
+        if roots.capacity() <= 256 * 1024 / std::mem::size_of::<Value>() {
+            roots.clear();
+            self.inner.lock().root_scratch = roots;
+        }
+    }
+
     /// Root snapshot for an incremental major. Walks pinned roots +
     /// external root scanner output, marks each as gray (via
     /// `mark_if_unmarked`), and pushes newly-marked roots into
@@ -37,12 +47,13 @@ impl crate::gc::Heap {
         let mut count = 0usize;
         // Release the heap state lock before processing the root snapshot.
         let roots = self.inner.lock().copy_roots();
-        for v in roots {
+        for &v in &roots {
             if Self::mark_if_unmarked(&v, kind) {
                 queue.push(v);
                 count += 1;
             }
         }
+        self.recycle_roots(roots);
         // External root scanner (e.g. VmContext static_fields).
         let scanner_borrow = self.external_root_scanner.lock();
         if let Some(scan) = scanner_borrow.as_ref() {

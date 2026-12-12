@@ -221,6 +221,7 @@ grey {grey_n} (skipped old {grey_old})"));
                 }
             });
         }
+        self.recycle_roots(queue);
         bfs_timer.count(visited);
         drop(bfs_timer);
         self.phase_note(format_args!(
