@@ -26,6 +26,14 @@ void bench_loop_cfg_2048(Bencher b) {
 }
 void Main() {
     string[] args = Environment.GetCommandLineArgs();
+    if (args.Length > 0 && args[0] == "threshold") {
+        Console.WriteLine("shape,n,dw,dom_words,build_ns,query_ns,hits");
+        foreach (string shape in thresholdShapes()) {
+            if (args.Length > 1 && args[1] != shape) { continue; }
+            foreach (int size in new int[] { 127, 128, 129, 512 }) { measureThreshold(size, shape); }
+        }
+        return;
+    }
     int n = args.Length > 0 ? int.Parse(args[0]) : 256;
     int repeats = args.Length > 1 ? int.Parse(args[1]) : 10;
     Console.WriteLine(exercise(n, repeats));
@@ -107,4 +115,118 @@ public static class LicmFixture {
         }
         return f;
     }
+}
+
+// 在固定的块数下重复同一子图，尾部不足四块时保留原直链。
+// 每组 a,b,c,d 的 d 接下一组。不可达环仍有指向可达块 d 的出边。
+IrFunction thresholdGraph(int n, string shape) {
+    var f = LoopCfgFixture.Make(n, 0);
+    var cond = new TypedReg(0, IrType.Bool);
+    f.ParamCount = 1;
+    for (int i = 0; i + 3 < n; i = i + 4) {
+        var a = f.Blocks[i];
+        var b = f.Blocks[i + 1];
+        var c = f.Blocks[i + 2];
+        var d = f.Blocks[i + 3];
+        a.Term = new BrCondTerm(cond, b.Label, c.Label);
+        if (shape == "diamond") {
+            b.Term = new BrTerm(d.Label);
+        } else if (shape == "latches") {
+            b.Term = new BrCondTerm(cond, a.Label, d.Label);
+            c.Term = new BrCondTerm(cond, a.Label, d.Label);
+        } else if (shape == "unreachable") {
+            a.Term = new BrTerm(d.Label);
+            c.Term = new BrCondTerm(cond, b.Label, d.Label);
+        } else if (shape == "irreducible") {
+            c.Term = new BrCondTerm(cond, b.Label, d.Label);
+        } else { throw new Exception("unknown CFG shape: " + shape); }
+    }
+    return f;
+}
+
+// 删去 x 后从入口仍可到达 b，等价于 x 不支配 b。原本不可达的块按现有语义接受任意支配点。
+// 用访问代次标记，参考实现只需两个长度为 N 的数组。
+int checkDominance(LoopCfg cfg, string shape) {
+    int[] seen = new int[cfg.N];
+    int[] queue = new int[cfg.N];
+    int hits = 0;
+    for (int x = 0; x < cfg.N; x = x + 1) {
+        int tag = x + 1;
+        int end = 0;
+        if (x != 0) { seen[0] = tag; queue[0] = 0; end = 1; }
+        for (int head = 0; head < end; head = head + 1) {
+            int v = queue[head];
+            for (int j = 0; j < 2; j = j + 1) {
+                int w = j == 0 ? cfg.S0[v] : cfg.S1[v];
+                if (w >= 0 && w != x && seen[w] != tag) {
+                    seen[w] = tag; queue[end] = w; end = end + 1;
+                }
+            }
+        }
+        for (int b = 0; b < cfg.N; b = b + 1) {
+            bool expected = seen[b] != tag;
+            if (IrLoopUtil.DomHas(cfg, b, x) != expected) {
+                throw new Exception(shape + " n=" + cfg.N.ToString() + " b=" + b.ToString() + " x=" + x.ToString());
+            }
+            if (expected) { hits = hits + 1; }
+        }
+    }
+    return hits;
+}
+
+string[] thresholdShapes() {
+    return new string[] { "diamond", "latches", "unreachable", "irreducible" };
+}
+
+[Test]
+void test_dominance_threshold_all_pairs() {
+    foreach (string shape in thresholdShapes()) {
+        for (int n = 127; n <= 129; n = n + 1) {
+            var cfg = IrLoopUtil.BuildCfg(thresholdGraph(n, shape));
+            checkDominance(cfg, shape);
+        }
+    }
+}
+
+int countDominance(LoopCfg cfg) {
+    int hits = 0;
+    for (int b = 0; b < cfg.N; b = b + 1) {
+        for (int x = 0; x < cfg.N; x = x + 1) {
+            if (IrLoopUtil.DomHas(cfg, b, x)) { hits = hits + 1; }
+        }
+    }
+    return hits;
+}
+
+// 单独计构图与全部 N² 次查询。夹具创建、独立校验及输出均在计时区外。
+void measureThreshold(int n, string shape) {
+    var f = thresholdGraph(n, shape);
+    int expected = checkDominance(IrLoopUtil.BuildCfg(f), shape);
+    for (int i = 0; i < 12; i = i + 1) {
+        long start = Clock.MonoNanos();
+        var cfg = IrLoopUtil.BuildCfg(f);
+        long built = Clock.MonoNanos();
+        int hits = countDominance(cfg);
+        long end = Clock.MonoNanos();
+        if (hits != expected) { throw new Exception("inconsistent dominance count"); }
+        if (i >= 2) {
+            Console.WriteLine(shape + "," + n.ToString() + "," + cfg.DW.ToString() + "," + cfg.Dom.Length.ToString()
+                + "," + (built - start).ToString() + "," + (end - built).ToString() + "," + hits.ToString());
+        }
+    }
+}
+
+[Benchmark]
+void bench_loop_cfg_threshold(Bencher b) {
+    IrFunction[] graphs = new IrFunction[12];
+    int i = 0;
+    foreach (string shape in thresholdShapes()) {
+        for (int n = 127; n <= 129; n = n + 1) {
+            graphs[i] = thresholdGraph(n, shape);
+            i = i + 1;
+        }
+    }
+    b.iter(() => {
+        foreach (var f in graphs) { GC.KeepAlive(IrLoopUtil.BuildCfg(f).Dom); }
+    });
 }
