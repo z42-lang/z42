@@ -31,7 +31,7 @@ ABI 支持整数、浮点、布尔、UTF-8 字符串、可空字符串、字节�
 
 `HostApi` 提供参数读取、返回值复制、异常报告、脚本回调和逻辑库符号查询。native 状态仅由所属模块解释，运行时不解引用。Rust SDK 的 `dispatch` 捕获 panic，避免展开穿过 C 边界。返回值在 native 等待区间结束后才转换为托管值，错误类名和消息也复制保存。
 
-函数显式声明 `BLOCKING` 与 `REENTERS`。阻塞调用前 park mutator；回调脚本前临时 unpark，并在执行期间固定转换后的托管参数根，返回后恢复 park。回调结果复制到当前调用的 arena；脚本抛出通过 `THROWN` 与 VM 异常槽传播。Repl 编辑回调按原契约把错误转为无动作；显式 completion probe 保留脚本异常。
+函数显式声明 `BLOCKING` 与 `REENTERS`。阻塞调用前 park mutator；回调脚本前临时 unpark，并在执行期间固定转换后的托管参数根，返回后恢复 park。回调结果复制到当前调用的 arena；脚本抛出通过 `THROWN` 和当前调用帧持有的独立根传播，嵌套调用各自释放自己的根。Repl 编辑回调按原契约把错误转为无动作；显式 completion probe 保留脚本异常。
 
 ## 平台能力与代码寿命
 

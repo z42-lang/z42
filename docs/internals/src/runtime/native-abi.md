@@ -362,7 +362,6 @@ GC 等不到它到达 safepoint（规则见 runtime-rust.md「阻塞的 native �
 | `UnauthorizedAccess` / `Timeout` | `Std.UnauthorizedAccessException` / `Std.TimeoutException` |
 | `Exception { class, message }` | 任意类（包级异常，如 `Std.Threading.ThreadException`、`Std.Security.Authentication.AuthenticationException`） |
 | `Detailed { classes, message, fields }` | 按序取第一个已加载的类，另外填公开字段（`Std.IO.ProcessTimeoutException` 的 `Program` / `TimeoutMs`、`Std.Net.Sockets.SocketException` 的 `SocketErrorCode` / `ErrorCode`，退到基类时跳过它没有的字段）。`BuiltinError::object_disposed(name, msg)` 用它造 `Std.ObjectDisposedException`（→ `InvalidOperationException`），带 `ObjectName` |
-| `Thrown(Value)` | 已构造好的异常值，原样抛（回调里 z42 代码抛的） |
 | `Internal(String)` | **致命错误**，不可 catch |
 | `Thrown(Value)` | 回调原样返回托管异常对象。原生调用帧在重新挂起线程前持有独立的持久根，调用结束时释放。 |
 
