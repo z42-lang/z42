@@ -278,14 +278,26 @@ void _checkSelectionGapPlans(FlowConfig cfg) {
             "format version pins keep every compiler consumer and their Rust reader test: " + file);
     }
     // 同级单测与组件 crate 的集成测试只在 cfg(test) 下编译，不触发 z42 消费者。
-    foreach (var file in new string[]{ "src/runtime/src/threads/roots_tests.rs", "src/runtime/crates/z42-macros/tests/fail/case.rs",
+    foreach (var file in new string[]{ "src/runtime/src/threads/roots_tests.rs", "src/runtime/src/gc/heap_tests/finalization.rs",
+        "src/runtime/src/gc/heap_tests/mod.rs", "src/runtime/src/exec/jit_rt/tests/mod.rs",
+        "src/runtime/src/corelib/tests.rs", "src/runtime/src/loader/runtime/tests.rs",
+        "src/runtime/src/object/tests.rs", "src/runtime/src/pal/fs/tests.rs",
+        "src/runtime/src/vm/tests.rs", "src/runtime/src/loader/test_support.rs",
+        "src/runtime/crates/z42-macros/tests/fail/case.rs",
         "src/runtime/crates/z42-macros/tests/fail/case.stderr" }) {
         FlowPlan unit = _flowSelect(cfg, new string[]{ file }, root);
         _gateAssert(String.Join(",", _flowStages(cfg, unit)) == "rust-units"
             && _strIn(_flowLocalCommands(cfg, unit), "xtask test runtime")
-            && !_strIn(_flowOutputs(cfg, unit), "platform") && !_strIn(_flowOutputs(cfg, unit), "vm"),
+            && !_strIn(_flowOutputs(cfg, unit), "platform") && !_strIn(_flowOutputs(cfg, unit), "vm")
+            && !_strIn(_flowOutputs(cfg, unit), "bench_vm") && !unit.Publish,
             "Rust test code stays in the Rust harness: " + file);
     }
+    FlowPlan heapMixed = _flowSelect(cfg, new string[]{ "src/runtime/src/gc/heap_tests/finalization.rs", "src/runtime/src/gc/heap.rs" }, root);
+    _gateAssert(_strIn(_flowOutputs(cfg, heapMixed), "vm") && _strIn(_flowOutputs(cfg, heapMixed), "bench_vm"),
+        "heap production changes retain VM and performance coverage alongside unit tests");
+    FlowPlan builtins = _flowSelect(cfg, new string[]{ "src/runtime/src/exec/call/builtin_abi/test_builtins.rs" }, root);
+    _gateAssert(_strIn(_flowOutputs(cfg, builtins), "vm") && builtins.Publish,
+        "jit-test-support can compile test builtins outside cfg(test)");
     // examples 下的 README 是文档，不是章节。
     foreach (var file in new string[]{ "examples/README.md", "examples/getting-started/projects/greeter/README.md" }) {
         _gateAssert(String.Join(";", _flowLocalCommands(cfg, _flowSelect(cfg, new string[]{ file }, root))) == "xtask check docs",

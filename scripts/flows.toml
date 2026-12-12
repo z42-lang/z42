@@ -290,7 +290,13 @@ publish = false
 
 [[inputs]]
 id = "runtime-test-code"
-include = ["src/runtime/**/*_tests.rs", "src/runtime/crates/*/tests/**"]
+include = [
+    "src/runtime/**/*_tests.rs", "src/runtime/crates/*/tests/**",
+    "src/runtime/src/gc/heap_tests/*.rs", "src/runtime/src/exec/jit_rt/tests/mod.rs",
+    "src/runtime/src/corelib/tests.rs", "src/runtime/src/loader/runtime/tests.rs",
+    "src/runtime/src/object/tests.rs", "src/runtime/src/pal/fs/tests.rs",
+    "src/runtime/src/vm/tests.rs", "src/runtime/src/loader/test_support.rs",
+]
 select = ["runtime"]
 publish = false
 

@@ -132,7 +132,7 @@ xtask flow plan --event-file "$GITHUB_EVENT_PATH" \
 | 发布归档与索引实现、归档自检 | 四平台种子 SDK 执行 `check release-archives`，覆盖所有 RID / workload 归档与真实解包；生产归档仍保留发布义务，选中 SDK 时由 SDK 验证覆盖 |
 | 私有标准库测试 | 准备工具链，仅执行所属包；不测性能 |
 | 标准库 `tests/<name>/` 目录 | golden 重放、JIT 一致性，加所属包的单测——该目录可能是 golden，也可能是带 `[Test]` 的目录型 unit，路径分不出来，取并集 |
-| 运行时同级单测、组件 crate 的集成测试 | 仅完整 Rust harness；`*_tests.rs` 只在 `cfg(test)` 下编译 |
+| 运行时同级单测、`gc/heap_tests/*.rs`、明确登记的测试模块和组件 crate 集成测试 | 仅完整 Rust harness。堆单测由 `heap.rs` 在 `cfg(all(test, z42_test_facade))` 下引入。可由 `jit-test-support` 单独启用的 `test_builtins.rs` 保留生产验证 |
 | 私有 benchmark | 仅所属性能类别；不自动选择正确性 job |
 | 标准库实现文件 | 按依赖选标准库单元与 micro；保留宿主、编译器和整程序性能验证 |
 | 入库字节基线夹具（`{zbc,zpkg}-format/`） | 编译器、标准库单测，加读取它们的 Rust strict-pin 测试 |
