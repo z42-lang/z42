@@ -5,6 +5,7 @@ namespace Demo;
 using Std;
 
 void Main() {
+    CheckFirstAdvancedSubscription();
     var bus = new MulticastAction<int>();
 
     // strong fast path —— 裸 handler
@@ -57,4 +58,22 @@ static class EventTrace {
     public static Std.Collections.List<string> Events = new Std.Collections.List<string>();
 
     public static void Record(object value) { Events.Add("" + value); }
+}
+
+void CheckFirstAdvancedSubscription() {
+    var bus = new MulticastAction<int>();
+    Assert.Equal(0, bus.AdvancedSnapshot().Length);
+    Assert.Equal(0, bus.AdvancedAliveSnapshot().Length);
+    int[] calls = new int[1];
+    bus.Subscribe((int value) => {
+        if (value == 1) {
+            bus.SubscribeAdvanced(new OnceRef<Action<int>>((int x) => { calls[0] = calls[0] + x; }));
+        }
+    });
+    bus.Invoke(1);
+    Assert.Equal(0, calls[0]);
+    bus.Invoke(2);
+    Assert.Equal(2, calls[0]);
+    bus.Invoke(3);
+    Assert.Equal(2, calls[0]);
 }

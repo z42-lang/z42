@@ -43,10 +43,10 @@ public sealed class MulticastPredicate<T> : MulticastDelegate<Predicate<T>> {
     public bool[] Invoke(T arg, bool continueOnException = false) {
         Predicate<T>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Predicate<T>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Predicate<T>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         int total = 0;
@@ -180,10 +180,10 @@ public sealed class MulticastPredicate<T> : MulticastDelegate<Predicate<T>> {
     public bool All(T arg) {
         Predicate<T>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Predicate<T>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Predicate<T>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         i = 0;
@@ -214,10 +214,10 @@ public sealed class MulticastPredicate<T> : MulticastDelegate<Predicate<T>> {
     public bool Any(T arg) {
         Predicate<T>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Predicate<T>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Predicate<T>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         i = 0;
@@ -301,10 +301,10 @@ public sealed class MulticastPredicate<T1, T2> : MulticastDelegate<Func<T1, T2, 
     public bool[] Invoke(T1 a, T2 b, bool continueOnException = false) {
         Func<T1, T2, bool>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Func<T1, T2, bool>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Func<T1, T2, bool>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         int total = 0;
@@ -438,10 +438,10 @@ public sealed class MulticastPredicate<T1, T2> : MulticastDelegate<Func<T1, T2, 
     public bool All(T1 a, T2 b) {
         Func<T1, T2, bool>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Func<T1, T2, bool>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Func<T1, T2, bool>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         i = 0;
@@ -472,10 +472,10 @@ public sealed class MulticastPredicate<T1, T2> : MulticastDelegate<Func<T1, T2, 
     public bool Any(T1 a, T2 b) {
         Func<T1, T2, bool>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Func<T1, T2, bool>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Func<T1, T2, bool>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         i = 0;
@@ -559,10 +559,10 @@ public sealed class MulticastPredicate<T1, T2, T3> : MulticastDelegate<Func<T1, 
     public bool[] Invoke(T1 a, T2 b, T3 c, bool continueOnException = false) {
         Func<T1, T2, T3, bool>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Func<T1, T2, T3, bool>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Func<T1, T2, T3, bool>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         int total = 0;
@@ -696,10 +696,10 @@ public sealed class MulticastPredicate<T1, T2, T3> : MulticastDelegate<Func<T1, 
     public bool All(T1 a, T2 b, T3 c) {
         Func<T1, T2, T3, bool>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Func<T1, T2, T3, bool>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Func<T1, T2, T3, bool>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         i = 0;
@@ -730,10 +730,10 @@ public sealed class MulticastPredicate<T1, T2, T3> : MulticastDelegate<Func<T1, 
     public bool Any(T1 a, T2 b, T3 c) {
         Func<T1, T2, T3, bool>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Func<T1, T2, T3, bool>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Func<T1, T2, T3, bool>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         i = 0;
@@ -817,10 +817,10 @@ public sealed class MulticastPredicate<T1, T2, T3, T4> : MulticastDelegate<Func<
     public bool[] Invoke(T1 a, T2 b, T3 c, T4 d, bool continueOnException = false) {
         Func<T1, T2, T3, T4, bool>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Func<T1, T2, T3, T4, bool>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Func<T1, T2, T3, T4, bool>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         int total = 0;
@@ -954,10 +954,10 @@ public sealed class MulticastPredicate<T1, T2, T3, T4> : MulticastDelegate<Func<
     public bool All(T1 a, T2 b, T3 c, T4 d) {
         Func<T1, T2, T3, T4, bool>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Func<T1, T2, T3, T4, bool>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Func<T1, T2, T3, T4, bool>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         i = 0;
@@ -988,10 +988,10 @@ public sealed class MulticastPredicate<T1, T2, T3, T4> : MulticastDelegate<Func<
     public bool Any(T1 a, T2 b, T3 c, T4 d) {
         Func<T1, T2, T3, T4, bool>[] snapStrong = this.StrongSnapshot();
         bool[] snapStrongAlive = this.StrongAliveSnapshot();
-        ISubscription<Func<T1, T2, T3, T4, bool>>[] snapAdv = this.AdvancedSnapshot();
-        bool[] snapAdvAlive = this.AdvancedAliveSnapshot();
+        int an = this.AdvancedSlotCount();
+        ISubscription<Func<T1, T2, T3, T4, bool>>[] snapAdv = an == 0 ? null : this.AdvancedSnapshot();
+        bool[] snapAdvAlive = an == 0 ? null : this.AdvancedAliveSnapshot();
         int sn = snapStrong.Length;
-        int an = snapAdv.Length;
         int i = 0;
 
         i = 0;
