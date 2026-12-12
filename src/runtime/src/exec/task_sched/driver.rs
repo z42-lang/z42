@@ -20,7 +20,7 @@ use super::types::{
     PARK_WOKEN_BEFORE_PARK, TASK_CANCELED, TASK_COMPLETED, TASK_FAULTED, TASK_RUNNING,
     WAIT_CANCELED, WAIT_READY, WAIT_TIMEOUT, WAIT_WAITING,
 };
-use super::TaskRuntime;
+use super::{read_task_field, write_task_field, TaskRuntime};
 
 const SPAWNED_TRACE_DIVIDER: &str = "\n--- End of stack trace from spawned task ---\n";
 
@@ -139,22 +139,6 @@ pub(crate) fn stitch_awaiter_stack_trace(exc: &Value, ctx: &VmContext, module: &
         let val = Value::Str(combined.into());
         let _ = store_field_slot(ctx.heap(), rc, slot, &val);
     }
-}
-
-pub(crate) fn write_task_field(ctx: &VmContext, task_obj: &ObjRef, name: &str, val: &Value) {
-    let slot = task_obj.type_desc().field_index.get(name).copied();
-    if let Some(slot) = slot {
-        let _ = store_field_slot(ctx.heap(), task_obj, slot, val);
-    }
-}
-
-pub(crate) fn read_task_field(task_obj: &ObjRef, name: &str) -> Value {
-    let b = task_obj.borrow();
-    b.type_desc
-        .field_index
-        .get(name)
-        .map(|&s| b.field_value(s))
-        .unwrap_or(Value::Null)
 }
 
 impl TaskRuntime {
@@ -304,18 +288,9 @@ impl TaskRuntime {
                     self.complete_task(ctx, module, task_id, ExecOutcome::Thrown(exc));
                     return Ok(());
                 }
-                let args_vec = match args_root {
-                    None => Vec::new(),
-                    Some(h) => {
-                        let val = ctx.heap().read_root(h);
-                        ctx.heap().unpin_root(h);
-                        match val {
-                            Some(env_arr @ Value::Array(_)) => vec![env_arr],
-                            _ => Vec::new(),
-                        }
-                    }
-                };
-                let _arg_pins = ctx.heap().pin_all(args_vec.iter().copied());
+                // Keep the original persistent root across lookup, invocation and error exits.
+                let root = super::task_object::TaskRoot::new(ctx.heap(), args_root);
+                let environment = root.value().filter(|v| matches!(v, Value::Array(_)));
                 let Some(func) = ctx
                     .core()
                     .runtime()
@@ -326,13 +301,13 @@ impl TaskRuntime {
                 };
                 let arena_mark = ctx.exec().struct_arena_mark();
                 let fid = ctx.exec().next_frame_id();
-                let invoke_res = crate::exec::indirect_return::invoke(
+                let invoke_res = crate::exec::indirect_return::invoke_task(
                     ctx,
                     module,
                     func,
                     fn_id as usize,
                     fid,
-                    args_vec,
+                    environment,
                 );
                 ctx.exec().truncate_struct_arena(arena_mark);
                 let outcome = invoke_res?;
@@ -452,9 +427,9 @@ impl TaskRuntime {
         if let Some(root) = task_root_opt {
             if let Some(Value::Object(task_obj)) = ctx.heap().read_root(root) {
                 if final_status == TASK_COMPLETED {
-                    write_task_field(ctx, &task_obj, "_result", &res_val);
+                    write_task_field(ctx.heap(), &task_obj, "_result", &res_val);
                 } else {
-                    write_task_field(ctx, &task_obj, "_exception", &exc_val);
+                    write_task_field(ctx.heap(), &task_obj, "_exception", &exc_val);
                 }
             }
         }
@@ -491,56 +466,6 @@ impl TaskRuntime {
             ctx.heap().unpin_root(root);
         }
         self.driver_cv.notify_all();
-    }
-
-    fn on_scope_child_settled(
-        &self,
-        ctx: &VmContext,
-        scope_id: u64,
-        child_task_id: u64,
-        final_status: u8,
-        exc_val: Value,
-    ) {
-        let mut cancel_node_to_cascade = 0u64;
-        let mut join_slot_to_wake = 0u64;
-
-        let fault_root = if final_status == TASK_FAULTED && !matches!(exc_val, Value::Null) {
-            Some(ctx.heap().pin_persistent_root(exc_val))
-        } else {
-            None
-        };
-
-        let found = self.scopes.with_mut(scope_id, |scope| {
-            scope.active_children = scope.active_children.saturating_sub(1);
-            if let Some(eroot) = fault_root {
-                let was_empty = scope.faulted_children.is_empty();
-                if !was_empty && scope.closing {
-                    scope.cleanup_error_count = scope.cleanup_error_count.saturating_add(1);
-                }
-                scope.faulted_children.push((child_task_id, eroot));
-                if !scope.supervise && !scope.canceled {
-                    scope.canceled = true;
-                    cancel_node_to_cascade = scope.cancel_node_id;
-                }
-            }
-            if scope.active_children == 0 {
-                if let Some(jslot) = scope.join_wait_slot.take() {
-                    join_slot_to_wake = jslot;
-                }
-            }
-        });
-
-        if found.is_none() {
-            if let Some(eroot) = fault_root {
-                ctx.heap().unpin_root(eroot);
-            }
-        }
-        if cancel_node_to_cascade != 0 {
-            self.cancel_node_cascade(cancel_node_to_cascade);
-        }
-        if join_slot_to_wake != 0 {
-            self.win_wait_slot(join_slot_to_wake, WAIT_READY, 0);
-        }
     }
 
     /// Drive a top-level suspended continuation (`async Main`, `[Test] async void`, REPL, `sync <call>`)

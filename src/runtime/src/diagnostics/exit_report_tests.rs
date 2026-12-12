@@ -75,8 +75,7 @@ fn exit_memory_tracks_retirement_and_reports_busy_shard_as_missing() {
         rt.release_cancel_owner(id);
     }
     assert_eq!(snapshot(&ctx)["cancel_nodes"], 1);
-    let busy = rt.cancel_nodes
-        .with(keep, |_| capture_stats(&ctx))
+    let busy = rt.with_cancel_exports(keep, |_| capture_stats(&ctx))
         .unwrap();
     // The shard is available again. Both formats must use the missing sample
     // captured under contention, even after a successful fresh sample.

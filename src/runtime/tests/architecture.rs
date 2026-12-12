@@ -138,6 +138,8 @@ struct CExport {
 /// What the production code of one file names and declares.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct FileRefs {
+    /// Concrete backends are not dependencies of shared execution semantics.
+    backends: BTreeSet<String>,
     /// Core modules (and `z42-zpkg`) named through crate paths.
     modules: BTreeSet<String>,
     /// A caller reached through the compatibility namespace for Tier 1 C exports.
@@ -296,6 +298,12 @@ impl Collector {
         let [root, domain, rest @ ..] = path else { return };
         if self.in_interop && matches!(root.as_str(), "self" | "super") && domain == "exports" {
             self.refs.legacy_interop_exports = true;
+        }
+        if matches!(root.as_str(), "crate" | "z42" | "super" | "self") {
+            let leaf = if domain == "exec" { rest.first() } else { Some(domain) };
+            if let Some(name) = leaf.filter(|s| matches!(s.as_str(), "interp" | "jit_rt")) {
+                self.refs.backends.insert(name.clone());
+            }
         }
         if let Some(t) = self.kind.target([root, domain]) {
             if t == "interop" && rest.first().map(String::as_str) == Some("exports") {
@@ -471,6 +479,15 @@ fn check_forbidden_deps(files: &[(String, FileRefs)]) -> Vec<String> {
     let mut violations = Vec::new();
     for (rel, refs) in files {
         let owner = owner_of(rel);
+        let shared = ["src/exec/ops/", "src/exec/call/", "src/exec/task_sched/"]
+            .iter().any(|prefix| rel.starts_with(prefix));
+        for backend in &refs.backends {
+            if shared || (rel.starts_with("src/exec/interp/") && backend == "jit_rt")
+                || (rel.starts_with("src/exec/jit_rt/") && backend == "interp")
+            {
+                violations.push(format!("{rel}: concrete backend dependency on {backend}"));
+            }
+        }
         for target in &refs.modules {
             if target == owner {
                 continue;
@@ -875,4 +892,17 @@ fn pure_cabi_crates_have_no_production_dependency_on_core() {
         offenders.is_empty(),
         "pure C-ABI crates must not depend on `z42` Core in production [dependencies]: {offenders:?}"
     );
+}
+
+#[test]
+fn shared_operations_and_backends_use_the_engine_boundary() {
+    for (path, source) in [
+        ("src/exec/task_sched/wait.rs", "use crate::exec::jit_rt::runtime;"),
+        ("src/exec/ops/cast.rs", "use crate::interp::frame;"),
+        ("src/exec/call/args.rs", "use super::interp;"),
+        ("src/exec/interp/run/mod.rs", "use crate::exec::{jit_rt, engine};"),
+        ("src/exec/jit_rt/helpers/call.rs", "use crate::exec::interp;"),
+    ] {
+        assert_eq!(check_forbidden_deps(&[(path.into(), scan_source(path, source))]).len(), 1, "{path}");
+    }
 }

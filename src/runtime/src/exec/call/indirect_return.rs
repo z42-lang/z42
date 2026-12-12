@@ -54,13 +54,7 @@ pub fn invoke(
         arguments.push(slot);
         Some(slot)
     } else { None };
-    let native = crate::exec::current_tier(ctx).and_then(|tier| tier.invoke(
-        ctx, crate::exec::engine::TierTarget::Site(id), CallArgs::Values(&arguments), &[],
-    ));
-    let outcome = match native {
-        Some(result) => result?,
-        None => crate::exec::engine::invoke(ctx, module, function, &arguments)?,
-    };
+    let outcome = invoke_prepared(ctx, module, function, id, &arguments)?;
     match (caller_slot, result_slot, outcome) {
         (Some(destination), _, ExecOutcome::Returned(value)) => {
             let value = value.unwrap_or(Value::Null);
@@ -82,4 +76,29 @@ pub fn invoke(
         }
         (_, _, outcome) => Ok(outcome),
     }
+}
+
+fn invoke_prepared(
+    ctx: &VmContext, module: &Module, function: &Function, id: usize, arguments: &[Value],
+) -> Result<ExecOutcome> {
+    let native = crate::exec::current_tier(ctx).and_then(|tier| tier.invoke(
+        ctx, crate::exec::engine::TierTarget::Site(id), CallArgs::Values(arguments), &[],
+    ));
+    match native {
+        Some(result) => result,
+        None => crate::exec::engine::invoke(ctx, module, function, arguments),
+    }
+}
+
+/// Spawned callables have no arguments except a possible frozen environment.
+/// Only unusual struct-return signatures need a mutable argument vector.
+pub(crate) fn invoke_task(
+    ctx: &VmContext, module: &Module, function: &Function, id: usize, frame_id: u32,
+    environment: Option<Value>,
+) -> Result<ExecOutcome> {
+    let args = environment.as_slice();
+    if needs_boxed_return(function, args.len()) || has_caller_return_slot(function, args.len()) {
+        return invoke(ctx, module, function, id, frame_id, args.to_vec());
+    }
+    invoke_prepared(ctx, module, function, id, args)
 }

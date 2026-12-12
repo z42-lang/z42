@@ -107,12 +107,7 @@ fn capture_stats(ctx: &VmContext) -> ExitStats {
     #[cfg(feature = "interp")]
     let counts = {
         let tasks = &ctx.core().exec().task_runtime;
-        [
-            tasks.tasks.diagnostic_len(),
-            tasks.scopes.diagnostic_len(),
-            tasks.cancel_nodes.diagnostic_len(),
-            tasks.wait_slots.diagnostic_len(),
-        ]
+        tasks.diagnostic_counts()
         .map(|n| n.map(|v| v as u64))
     };
     #[cfg(not(feature = "interp"))]
