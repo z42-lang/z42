@@ -631,6 +631,18 @@ jobs:
           cache-key: ios-v2
           rust-targets: aarch64-apple-ios,aarch64-apple-ios-sim
 
+      # Publish the host VM before cross-compiling, separately from simulator and release packs.
+      - name: Upload macOS ARM64 host VM for simulator tests
+        if: steps.refresh.outputs.needed != 'false'
+        uses: actions/upload-artifact@v7
+        with:
+          name: z42vm-macos-arm64
+          path: |
+            artifacts/build/runtime/release-dynamic/z42vm
+            artifacts/build/runtime/release-dynamic/*.dylib
+          retention-days: 3
+          if-no-files-found: error
+
       - name: Package ios-arm64 + iossim-arm64 (xtask package)
         if: steps.refresh.outputs.needed != 'false'
         shell: bash
@@ -970,6 +982,8 @@ jobs:
           role: ios
       - uses: ./.github/actions/xtask-bootstrap-artifact
         if: steps.refresh.outputs.needed != 'false'
+        with:
+          vm: prebuilt-macos-arm64
       - name: Download prebuilt iossim-arm64 runtime pack
         if: steps.refresh.outputs.needed != 'false'
         uses: actions/download-artifact@v8

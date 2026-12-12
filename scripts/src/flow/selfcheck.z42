@@ -18,6 +18,7 @@ int _checkFlows() {
         _ciReleaseChecks();
         _ciBootstrapChecks();
         _ciGoldenChecks();
+        _ciSimulatorHostChecks();
         if (_ciInstallerChecks("all") != 0) { return 1; }
         _checkChangedPlans(cfg);
         _checkSelectionGapPlans(cfg);
