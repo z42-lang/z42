@@ -55,16 +55,14 @@ impl RegPool {
         regs
     }
 
-    #[inline]
+    #[inline(always)]
     fn checkout(&self, need: usize) -> Vec<Value> {
         // SAFETY: owner-thread access; the borrow ends here.
         let free = unsafe { &mut *self.free.get() };
         let regs = if need <= SMALL {
             free.small.pop().unwrap_or_default()
         } else {
-            let regs = free.files.pop().unwrap_or_default();
-            free.slots -= regs.capacity();
-            regs
+            free.take_large()
         };
         debug_assert!(regs.is_empty(), "pooled register file not cleared");
         regs
@@ -100,7 +98,7 @@ impl RegPool {
     }
 
     /// Owner only. Return a register file once no frame points at it any more.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn give(&self, mut regs: Vec<Value>) {
         regs.clear();
         // SAFETY: owner-thread access; the borrow ends here.
@@ -109,10 +107,27 @@ impl RegPool {
             if free.small.len() < CAP {
                 free.small.push(regs);
             }
-        } else if (SMALL + 1..=MAX_FILE).contains(&regs.capacity())
-            && free.files.len() < CAP && regs.capacity() <= LARGE_BUDGET - free.slots {
-            free.slots += regs.capacity();
-            free.files.push(regs);
+        } else if regs.capacity() > SMALL {
+            free.give_large(regs);
+        }
+    }
+}
+
+impl Idle {
+    // Keep capacity accounting off the small-frame call path.
+    #[inline(never)]
+    fn take_large(&mut self) -> Vec<Value> {
+        let regs = self.files.pop().unwrap_or_default();
+        self.slots -= regs.capacity();
+        regs
+    }
+
+    #[inline(never)]
+    fn give_large(&mut self, regs: Vec<Value>) {
+        if regs.capacity() <= MAX_FILE && self.files.len() < CAP
+            && regs.capacity() <= LARGE_BUDGET - self.slots {
+            self.slots += regs.capacity();
+            self.files.push(regs);
         }
     }
 }

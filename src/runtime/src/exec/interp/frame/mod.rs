@@ -58,7 +58,7 @@ impl<'args> Frame<'args> {
     }
 
     /// A frame whose first registers are `args`. The register file comes from
-    /// the context's execution state (all `Null`); the
+    /// the context's execution state; unused slots are `Null`. The
     /// frame's [`FrameGuard`] hands it back after popping the frame. A `Frame`
     /// dropped without ever being entered just frees it.
     pub fn new(ctx: &VmContext, args: &[Value], max_reg: u32) -> Self {
