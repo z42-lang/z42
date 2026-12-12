@@ -241,14 +241,19 @@ string _iosAppDelegateSwift() {
     return c;
 }
 
+string _iosXmlText(string value) {
+    return value.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
+}
+
 string _iosInfoPlist(string bundleId, string displayName) {
+    string text = _iosXmlText(displayName);
     string c = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     c = c + "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n";
     c = c + "<plist version=\"1.0\">\n<dict>\n";
-    c = c + "\t<key>CFBundleDisplayName</key>\n\t<string>" + displayName + "</string>\n";
-    c = c + "\t<key>CFBundleIdentifier</key>\n\t<string>" + bundleId + "</string>\n";
+    c = c + "\t<key>CFBundleDisplayName</key>\n\t<string>" + text + "</string>\n";
+    c = c + "\t<key>CFBundleIdentifier</key>\n\t<string>" + _iosXmlText(bundleId) + "</string>\n";
     c = c + "\t<key>CFBundleInfoDictionaryVersion</key>\n\t<string>6.0</string>\n";
-    c = c + "\t<key>CFBundleName</key>\n\t<string>" + displayName + "</string>\n";
+    c = c + "\t<key>CFBundleName</key>\n\t<string>" + text + "</string>\n";
     c = c + "\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n";
     c = c + "\t<key>CFBundleShortVersionString</key>\n\t<string>1.0</string>\n";
     c = c + "\t<key>CFBundleVersion</key>\n\t<string>1</string>\n";

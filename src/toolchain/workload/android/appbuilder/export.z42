@@ -167,7 +167,8 @@ string _droidMainActivity(string appId) {
 }
 
 string _droidStrings(string displayName) {
-    return "<resources>\n    <string name=\"app_name\">" + displayName + "</string>\n</resources>\n";
+    string text = displayName.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
+    return "<resources>\n    <string name=\"app_name\">" + text + "</string>\n</resources>\n";
 }
 
 string _droidLayout() {
