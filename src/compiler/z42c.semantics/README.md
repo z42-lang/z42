@@ -89,7 +89,8 @@
 | `src/Binding/MemberResolver.z42`（+ `.Bare` / `.Func` / `.Generic` / `.Nested` / `.Prim` / `.Static` / `.Subst` / `.TypeParam` 碎片） | 成员解析：实例 / 静态 / 基元 / 型参 / 函数类型成员，含泛型代换；`.Generic` = 泛型方法调用的类型实参解析 / 推断与返回类型代换（收尾在 `GenericCallRet.z42`） |
 | `src/Binding/OverloadResolver.z42` / `OverloadBinder.z42`（+ `.Candidates`） | 重载决议与实参归位 ；`MangleKey`/`TypeKey` 实现已移 `Types/DispatchKeys.z42`（Binding→Types 单向） |
 | `src/Binding/DeclBinder.z42` / `StmtBinder.z42` | 声明（类 / 方法体 / 属性）与语句绑定 |
-| `src/Binding/AsyncSemantics.z42` | 异步前端语义集中实现：`await`/`sync` 绑定与 `Task` 解包、必消费检查（E0514）、`$PassthroughAsync` 调用点收窄与单调覆写冗余 `await` 告警（W0702）、`ref` 跨 `await` 校验（E0517）、异步 `using` 取消屏蔽与异常前序 `Cancel()`、前置泛型重载统一 |
+| `src/Binding/AsyncSemantics.z42` | 异步前端语义集中实现：`await`/`sync` 绑定与 `Task` 解包、必消费检查（E0514）、`$PassthroughAsync` 调用点收窄与单调覆写冗余 `await` 告警（W0702）、`ref` 跨 `await` 校验（E0517）、异步 `using` 取消屏蔽与异常前序 `Cancel()` |
+| `src/Binding/GenericCandidateFilter.z42` | 泛型重载候选预筛。按原顺序保留原始方法与代换签名，供重载决议使用，最终绑定时才提交诊断。 |
 | `src/Binding/ExhaustCheck.z42` / `MacroRegistry.z42` / `RefArgCheck.z42` / `VarFieldInfer.z42` | switch 穷尽性检查 / 编译期宏注册 / `ref`·`out` 实参校验 / `var` 字段类型推断 |
 | `../z42c.symbols/src/Types/TypeSubst.z42` / `TypeArgInference.z42` / `MethodTypeArgSubst.z42` / `MethodTypeParamUse.z42` / `TypeFactsTc.z42` / `PrimModel.z42` / `StructLayout.z42`（+ `.Query` 读端查询面分片）/ `LayoutKey.z42` | 类型代换 / 类型实参推断 / 方法级型参代换与使用分析 / 类型谓词 / 基元模型 / struct 布局（计算与缓存在主文件，IsStructType/字段下标·偏移等查询在分片）/ 布局名与实例化名的唯一拼法（全名） |
 | `../z42c.symbols/src/Types/DispatchKeys.z42` | **派发键派生**：`MangleKey`（统一签名键 `名$参数数$类型键…`）与 `TypeKey`（参数类型键片段，复合类型内建叶子用 keyword 拼写）——定义点与跨包 import 两侧共用的唯一实现（原在 `Binding/OverloadResolver.z42`） |
