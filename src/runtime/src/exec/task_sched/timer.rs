@@ -74,6 +74,8 @@ pub(crate) struct TimerDriver {
     inner: Mutex<TimerHeap>,
     cv: Condvar,
     thread_started: AtomicBool,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) worker: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl Default for TimerDriver {
@@ -88,6 +90,8 @@ impl TimerDriver {
             inner: Mutex::new(TimerHeap::default()),
             cv: Condvar::new(),
             thread_started: AtomicBool::new(false),
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            worker: Mutex::new(None),
         }
     }
 
@@ -163,6 +167,10 @@ impl TimerDriver {
             .spawn(move || driver.run_loop(rt_weak));
         if spawned.is_err() {
             self.thread_started.store(false, Ordering::Release);
+        }
+        #[cfg(test)]
+        if let Ok(handle) = spawned {
+            *self.worker.lock() = Some(handle);
         }
     }
 

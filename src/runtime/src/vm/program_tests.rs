@@ -133,6 +133,55 @@ fn interpreted_exceptions_are_reported_by_the_program() {
         .contains("uncaught exception"));
 }
 
+#[cfg(all(feature = "interp", not(target_arch = "wasm32")))]
+#[test]
+fn closing_programs_retires_timer_workers_and_isolates_cancellation_callbacks() {
+    use std::time::{Duration, Instant};
+
+    let mut first_node = None;
+    for generation in 1..=8 {
+        let throws = generation % 2 == 0;
+        let program = program(ExecMode::Interp, throws);
+        let core = program.context().core();
+        let rt = &core.exec().task_runtime;
+        let weak_core = Arc::downgrade(core);
+        let weak_rt = Arc::downgrade(rt);
+        let weak_driver = Arc::downgrade(&rt.timers);
+
+        // Reuse the numeric target in every VM, but tag callbacks by generation.
+        let node = rt.new_cancel_node(0);
+        assert_eq!(*first_node.get_or_insert(node), node);
+        assert_eq!(rt.pop_fired_callback(), 0);
+        assert!(rt.register_cancel_callback(node, generation));
+        rt.schedule_cancel_after(rt, node, 60_000);
+        let worker = rt.timers.worker.lock().take().expect("timer worker started");
+        assert!(!worker.is_finished());
+
+        let result = program.invoke("Demo.Main", &[]);
+        if throws {
+            assert!(result.unwrap_err().to_string().contains("uncaught exception"));
+        } else {
+            assert_eq!(result.unwrap(), Some(Value::I64(42)));
+        }
+        assert!(!rt.is_cancel_node_canceled(node));
+        if generation % 4 < 2 {
+            // Leave the callback queued on purpose when closing this VM.
+            assert_eq!(rt.cancel_node_cascade(node), vec![generation]);
+        }
+        drop(program);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !worker.is_finished() {
+            assert!(Instant::now() < deadline, "timer worker outlived VM {generation}");
+            std::thread::yield_now();
+        }
+        worker.join().unwrap();
+        assert!(weak_core.upgrade().is_none());
+        assert!(weak_rt.upgrade().is_none());
+        assert!(weak_driver.upgrade().is_none());
+    }
+}
+
 #[test]
 fn unsupported_mode_fails_before_execution() {
     let program = program(ExecMode::Aot, false);
