@@ -145,10 +145,14 @@ impl crate::gc::Heap {
                 return Some(unsafe { stash.fill(size_class, payload, block_type) });
             }
             if tlab.var.as_ref().map_or(true, |c| !c.has_room(footprint)) {
-                if let Some(mut full) = tlab.var.take() {
-                    self.region_var.lock().retire_chunk(&mut full);
+                // Publish the previous claim and borrow its replacement under one
+                // region lock. The owner initializes the new block after unlocking.
+                let mut previous = tlab.var.take();
+                let mut region = self.region_var.lock();
+                if let Some(full) = previous.as_mut() {
+                    region.retire_chunk(full);
                 }
-                tlab.var = Some(self.region_var.lock().borrow_chunk());
+                tlab.var = Some(region.borrow_chunk());
             }
             // A fresh chunk (cap == CHUNK_BYTES) fits any non-oversized footprint,
             // so fill only returns None on a genuinely full reused claim — which

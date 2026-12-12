@@ -460,3 +460,47 @@ fn tlab_concurrent_shared_heap_stress() {
     heap.retire_thread_tlab();
     crate::gc::tlab::disarm();
 }
+
+#[test]
+fn tlab_refill_publishes_only_the_previous_claim() {
+    let heap = Heap::default();
+    heap.set_mode(crate::gc::GcMode::GenerationalMarkSweep);
+    let _arm = ArmGuard::new(&heap);
+    // Each string fits a bump chunk but leaves too little space for the next.
+    let payload = "x".repeat(40 * 1024);
+    let mut pins = heap.pinned_roots();
+    for retired in 0..4 {
+        let value = Value::Str(heap.alloc_str(&payload));
+        pins.pin(value);
+        let region = heap.region_var_for_test().lock();
+        assert_eq!(region.chunk_count(), retired + 1);
+        assert_eq!(region.live_count(), retired);
+        assert_eq!(region.young_blocks_for_test().len(), retired);
+    }
+    heap.retire_thread_tlab();
+    let region = heap.region_var_for_test().lock();
+    assert_eq!(region.live_count(), 4);
+    assert_eq!(region.young_blocks_for_test().len(), 4);
+}
+
+/// Exercise repeated claim replacement separately from steady-state small allocations.
+/// Warm the reusable chunk pool before measuring and exclude collection time.
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn tlab_refill_probe() {
+    let heap = Heap::default();
+    let _arm = ArmGuard::new(&heap);
+    let payload = "x".repeat(40 * 1024);
+    let mut elapsed = std::time::Duration::ZERO;
+    for round in 0..=128 {
+        let start = std::time::Instant::now();
+        for _ in 0..128 {
+            std::hint::black_box(heap.alloc_str(&payload));
+        }
+        if round != 0 {
+            elapsed += start.elapsed();
+        }
+        heap.force_collect();
+    }
+    println!("tlab_refill_ns_per_alloc={:.2}", elapsed.as_nanos() as f64 / (128 * 128) as f64);
+}

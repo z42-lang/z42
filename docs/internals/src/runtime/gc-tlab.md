@@ -31,9 +31,9 @@ flowchart TB
   subgraph B["VmContext B（线程 B）"]
     TB["Tlab { var, holes }"]
   end
-  TA -- "borrow_chunk（锁一次）" --> RV
+  TA -- "首次借块或换块（retire + borrow，锁一次）" --> RV
   TA -. "本地 bump 填对象（零锁）" .-> TA
-  TA -- "retire_chunk（锁一次，批量并元数据）" --> RV
+  TA -- "安全点归还（锁一次，批量并元数据）" --> RV
   TB -- "borrow_chunk" --> RV
   RV -- "sweep 尾：全死 chunk → 池" --> POOL
   POOL -- "borrow 优先复用" --> RV
@@ -42,8 +42,9 @@ flowchart TB
 - **TLAB** = per-`VmContext` 持有（挂 thread-local，见「arm 门」）的一个「借来的活跃 chunk 句柄」加一个空洞暂存
   （对象、数组、字符串、闭包都是块，共用这一块 chunk）。
 - **分配**（零锁）：在活跃 chunk 的 bump 偏移（或认领来的空洞）写块，`VarGcRef` 从块头指针直接建。
-- **retire**（借新 / safepoint 时，锁一次）：把 chunk 已填部分一次性并回共享 region（发布高水位、把 claim 的块起点位图
-  OR 进年轻位图、`live_count`），没用上的空洞还回 free list。
+- **换块**：当前 chunk 剩余空间不足时，在同一次 `region_var` 加锁期间归还旧块（发布高水位、把 claim 的块起点位图
+  OR 进年轻位图、更新 `live_count`）并借出新块。释放锁后再初始化新块中的对象。空洞暂存仍归当前线程所有。
+- **安全点归还**：归还当前 chunk 和未用的空洞，解除线程与堆的绑定。
 - **GC 侧**：`iterate_alive`/`iterate_young`/sweep 全不变——「未 retire 的 chunk 高水位为 0」天然不可见。
 
 ## borrow / retire / reclaim 契约
