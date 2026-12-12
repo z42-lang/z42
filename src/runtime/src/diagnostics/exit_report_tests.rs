@@ -1,17 +1,8 @@
-use super::{render_stats, VmContext};
-use crate::diagnostics::{capture_counters, ProfileSnapshot};
+use super::{capture_stats, render_stats, VmContext};
 
 fn snapshot(ctx: &VmContext) -> serde_json::Value {
-    let (counters, h) = capture_counters(ctx);
-    let snap = ProfileSnapshot::new(
-        counters,
-        h.allocations,
-        h.minor_collections,
-        h.major_collections,
-        h.reclaimed_bytes,
-    )
-    .with_heap_footprint(&h);
-    let line = render_stats(ctx, &snap, h.roots_pinned, true);
+    let h = ctx.heap().stats();
+    let line = render_stats(&capture_stats(ctx), true);
     assert_eq!(line.lines().count(), 1);
     assert!(line.starts_with("{\"z42vm_counters\":1,"));
     let report: serde_json::Value = serde_json::from_str(&line).unwrap();
@@ -37,11 +28,38 @@ fn exit_memory_distinguishes_unavailable_from_zero() {
     assert_eq!(report["gc_remembered_entries"], 0);
     assert!(report["gc_mark_capacity_bytes"].is_u64());
     assert!(report["gc_satb_capacity_bytes"].is_u64());
-    let snap = ProfileSnapshot::new(Default::default(), 0, 0, 0, 0);
-    let text = render_stats(&ctx, &snap, 0, false);
+    let text = render_stats(&capture_stats(&ctx), false);
     #[cfg(feature = "interp")]
     assert!(text.contains("\ncancel_nodes: 0\n"));
     assert!(text.ends_with("process_rss_bytes: unavailable\n---"));
+}
+
+#[test]
+fn exit_formats_share_the_same_ordered_gauges_after_vm_drop() {
+    let stats = capture_stats(&VmContext::new());
+    let json = render_stats(&stats, true);
+    let text = render_stats(&stats, false);
+    let fields: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let mut expected_json = stats.profile.to_json();
+    assert_eq!(expected_json.pop(), Some('}'));
+    let mut expected_text = stats.profile.to_string();
+    assert!(expected_text.ends_with("---"));
+    expected_text.truncate(expected_text.len() - 3);
+    for name in [
+        "roots_pinned", "gc_remembered_entries", "gc_remembered_capacity_bytes",
+        "gc_mark_entries", "gc_mark_capacity_bytes", "gc_satb_entries",
+        "gc_satb_capacity_bytes", "task_records", "task_scopes", "cancel_nodes",
+        "wait_slots", "registered_type_ids", "metadata_bytes", "jit_code_page_bytes",
+        "process_rss_bytes",
+    ] {
+        let value = fields.get(name).unwrap();
+        assert!(value.is_u64() || value.is_null());
+        expected_json.push_str(&format!(",\"{name}\":{value}"));
+        let display = if value.is_null() { "unavailable".to_owned() } else { value.to_string() };
+        expected_text.push_str(&format!("{name}: {display}\n"));
+    }
+    assert_eq!(json, expected_json + "}");
+    assert_eq!(text, expected_text + "---");
 }
 
 #[cfg(feature = "interp")]
@@ -57,10 +75,13 @@ fn exit_memory_tracks_retirement_and_reports_busy_shard_as_missing() {
         rt.release_cancel_owner(id);
     }
     assert_eq!(snapshot(&ctx)["cancel_nodes"], 1);
-    rt.cancel_nodes
-        .with(keep, |_| {
-            assert_eq!(rt.cancel_nodes.diagnostic_len(), None);
-        })
+    let busy = rt.cancel_nodes
+        .with(keep, |_| capture_stats(&ctx))
         .unwrap();
+    // The shard is available again. Both formats must use the missing sample
+    // captured under contention, even after a successful fresh sample.
+    assert_eq!(snapshot(&ctx)["cancel_nodes"], 1);
+    assert!(render_stats(&busy, true).contains("\"cancel_nodes\":null,"));
+    assert!(render_stats(&busy, false).contains("\ncancel_nodes: unavailable\n"));
     assert_eq!(snapshot(&VmContext::new())["cancel_nodes"], 0);
 }
