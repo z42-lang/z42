@@ -151,3 +151,23 @@ void output_failure_is_terminal() {
     Assert.Equal(1, sink.Flushes);
     Assert.False(sink.Closed);
 }
+
+[Test]
+void flush_restarts_full_partial_and_empty_windows() {
+    var dest = new MemoryStream();
+    var w = new JsonTokenWriter(dest, 4);
+    w.Flush();
+    w.WriteStartArray();
+    w.WriteString("a");
+    w.Flush();
+    byte[] prefix = dest.ToArray();
+    Assert.Equal("[\"a\"", String.FromUtf8(prefix, 0, prefix.Length));
+    w.Flush();
+    w.WriteBoolean(true);
+    w.Flush();
+    w.WriteString("中\"");
+    w.WriteEndArray();
+    w.Finish();
+    byte[] bytes = dest.ToArray();
+    Assert.Equal("[\"a\",true,\"中\\\"\"]", String.FromUtf8(bytes, 0, bytes.Length));
+}

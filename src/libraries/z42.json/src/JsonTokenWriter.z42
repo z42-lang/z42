@@ -12,6 +12,8 @@ internal enum JsonWriteState {
 /// 顺序、参数或流错误均使实例失效，不能重试或回滚。不要并发、重入或交替写底层流。
 public sealed class JsonTokenWriter {
     private StreamBufferWriter _output;
+    private byte[] _window;
+    private int _offset;
     private JsonWriteState[] _stack = new JsonWriteState[257];
     private int _depth;
     private bool _blocked;
@@ -20,32 +22,33 @@ public sealed class JsonTokenWriter {
     /// 使用可写的目标流和固定容量的输出窗口（字节数必须为正）。
     public JsonTokenWriter(Stream destination, int capacity = 4096) {
         this._output = new StreamBufferWriter(destination, capacity);
+        this._window = this._output.GetBuffer(1);
         this._stack[0] = JsonWriteState.Root;
     }
 
     /// 开始一个对象，随后可写属性名或结束对象。
-    public void WriteStartObject() { this.Open("{", JsonWriteState.EmptyObject); }
+    public void WriteStartObject() { this.Open((byte)'{', JsonWriteState.EmptyObject); }
 
     /// 结束对象，不能缺少属性值。
     public void WriteEndObject() {
-        this.End("}", JsonWriteState.EmptyObject, JsonWriteState.PropertyName);
+        this.End((byte)'}', JsonWriteState.EmptyObject, JsonWriteState.PropertyName);
     }
 
     /// 开始一个数组，随后可写值或结束数组。
-    public void WriteStartArray() { this.Open("[", JsonWriteState.EmptyArray); }
+    public void WriteStartArray() { this.Open((byte)'[', JsonWriteState.EmptyArray); }
 
     /// 结束数组。
     public void WriteEndArray() {
-        this.End("]", JsonWriteState.EmptyArray, JsonWriteState.ArrayItem);
+        this.End((byte)']', JsonWriteState.EmptyArray, JsonWriteState.ArrayItem);
     }
 
     /// 写入非空引用的对象键和冒号，随后必须写一个值。
     public void WritePropertyName(string name) {
         JsonWriteState state = this.Enter();
-        if (state == JsonWriteState.PropertyName) { this.Put(","); }
+        if (state == JsonWriteState.PropertyName) { this.Punct((byte)','); }
         else if (state != JsonWriteState.EmptyObject) { throw new InvalidOperationException("unexpected property"); }
         this.Quote(name);
-        this.Put(":");
+        this.Punct((byte)':');
         this._stack[this._depth] = JsonWriteState.PropertyValue;
         this._blocked = false;
     }
@@ -77,13 +80,16 @@ public sealed class JsonTokenWriter {
     /// 在词元之间主动刷新窗口和底层流，允许文档尚未完成。
     public void Flush() {
         this.Enter();
+        this.Commit();
         this._output.Flush();
+        this._window = this._output.GetBuffer(1);
         this._blocked = false;
     }
 
     /// 确认文档完整并刷新底层流。此后再调用任何写入、刷新或结束方法均抛 InvalidOperationException。
     public void Finish() {
         if (this.Enter() != JsonWriteState.Complete) { throw new InvalidOperationException("incomplete JSON"); }
+        this.Commit();
         this._output.Close();
     }
 
@@ -99,23 +105,23 @@ public sealed class JsonTokenWriter {
         if (this._depth >= 256) { throw new InvalidOperationException("JSON depth limit"); }
         if (state == JsonWriteState.Root) { this._stack[0] = JsonWriteState.Complete; }
         else if (state == JsonWriteState.EmptyArray) { this._stack[this._depth] = JsonWriteState.ArrayItem; }
-        else if (state == JsonWriteState.ArrayItem) { this.Put(","); }
+        else if (state == JsonWriteState.ArrayItem) { this.Punct((byte)','); }
         else if (state == JsonWriteState.PropertyValue) { this._stack[this._depth] = JsonWriteState.PropertyName; }
         else { throw new InvalidOperationException("unexpected JSON value"); }
     }
 
-    private void Open(string token, JsonWriteState state) {
+    private void Open(byte token, JsonWriteState state) {
         this.BeginValue();
-        this.Put(token);
+        this.Punct(token);
         this._depth = this._depth + 1;
         this._stack[this._depth] = state;
         this._blocked = false;
     }
 
-    private void End(string token, JsonWriteState empty, JsonWriteState nonempty) {
+    private void End(byte token, JsonWriteState empty, JsonWriteState nonempty) {
         JsonWriteState state = this.Enter();
         if (state != empty && state != nonempty) { throw new InvalidOperationException("unexpected JSON end"); }
-        this.Put(token);
+        this.Punct(token);
         this._depth = this._depth - 1;
         this._blocked = false;
     }
@@ -126,26 +132,44 @@ public sealed class JsonTokenWriter {
         this._blocked = false;
     }
 
+    // Keep one window across tokens. A full window or explicit flush drains it
+    // before the next acquisition, so every new window starts at offset zero.
+    private void Commit() {
+        this._output.Advance(this._offset);
+        this._window = null;
+        this._offset = 0;
+    }
+
+    private void NextWindow() {
+        this.Commit();
+        this._window = this._output.GetBuffer(1);
+    }
+
+    private void Punct(byte token) {
+        if (this._offset == this._window.Length) { this.NextWindow(); }
+        this._window[this._offset] = token;
+        this._offset++;
+    }
+
     private void Put(string text) { this.Copy(text, 0, text.ByteLength); }
 
     private void Copy(string text, int start, int end) {
         while (start < end) {
-            byte[] window = this._output.GetBuffer(1);
-            int offset = this._output.Offset();
-            int count = window.Length - offset;
+            if (this._offset == this._window.Length) { this.NextWindow(); }
+            int count = this._window.Length - this._offset;
             if (count > end - start) { count = end - start; }
-            text.CopyUtf8To(start, window, offset, count);
-            this._output.Advance(count);
+            text.CopyUtf8To(start, this._window, this._offset, count);
+            this._offset += count;
             start = start + count;
         }
     }
 
     private void Quote(string text) {
         if (text == null) { throw new ArgumentNullException("text"); }
-        this.Put("\"");
+        this.Punct((byte)'"');
         if (text.IndexOfAnyAscii(JsonWriteBuffer._escapeChars) < 0) { this.Put(text); }
         else { this.Escaped(text); }
-        this.Put("\"");
+        this.Punct((byte)'"');
     }
 
     // Only ASCII bytes can trigger escapes, so a UTF-8 scalar may straddle either window.
