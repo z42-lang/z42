@@ -1,0 +1,63 @@
+namespace HostIncrementalTests;
+
+using Std.IO;
+using Std.Harness;
+using Z42.Pipeline;
+
+// 分开收集警告和错误会丢失它们在各源文件间的交错顺序。
+class FailureTranscript : IBuildReporter {
+    public string Text = "";
+    public void Progress(string line) { }
+    public void Diag(bool error, string line) { this.Text += (error ? "E " : "W ") + line + "\n"; }
+    public void Warn(string line) { this.Diag(false, line); }
+    public void Fail(string line) { this.Diag(true, line); }
+}
+
+string _failedRun(BuildOptions o, bool measured, bool incremental) {
+    var log = new FailureTranscript();
+    o.Reporter = log;
+    o.MeasureCompilation = measured;
+    o.Incremental = incremental;
+    var session = new BuildSession(o);
+    Assert.Equal(BuildExit.BuildError, session.Run().Code);
+    if (measured) {
+        Assert.False(session.Report.AssemblyStarted || session.Report.ProductWritten || session.Report.CacheSaveStarted);
+        if (incremental) { Assert.Equal(1, session.Report.ReusedIr); }
+    } else { Assert.True(session.Report == null); }
+    return log.Text;
+}
+
+[Test]
+void test_failed_edit_preserves_diagnostics_and_previous_package() {
+    BuildOptions o = _options("transcript", "namespace A;\npublic enum Color { Red, Blue }\n"
+        + "int Rank(Color c) { return c switch { Color.Red => 1 }; }\n");
+    try {
+        string lib = Path.Join(o.ProjectDir, "lib");
+        Directory.Create(lib);
+        string core = Path.Join(Environment.GetEnvironmentVariable("Z42_LIBS", ""), "z42.core.zpkg");
+        File.WriteAllBytes(Path.Join(lib, "z42.core.zpkg"), File.ReadAllBytes(core));
+        o.BaseLibs = new string[] { lib };
+        o.BaseLibsN = 1;
+        string path = Path.Join(o.ProjectDir, "src/use.z42");
+        string good = "namespace B;\nint Value() { return 1; }\n";
+        File.WriteAllText(path, good);
+        _ok(o);
+        string original = _hash(o);
+        File.WriteAllText(path, "namespace B;\nusing Missing.Namespace;\nint Value() { return false; }\n");
+        string expected = _failedRun(o, false, false);
+        Assert.True(expected.Contains("W0700"));
+        Assert.True(expected.Contains("E0494"));
+        Assert.True(expected.Contains("E0402"));
+        Assert.Equal(expected, _failedRun(o, true, false));
+        Assert.Equal(expected, _failedRun(o, false, true));
+        Assert.Equal(expected, _failedRun(o, true, true));
+        Assert.Equal(original, _hash(o));
+        File.Delete(o.OutputZpkg);
+        Assert.Equal(expected, _failedRun(o, true, true));
+        Assert.False(File.Exists(o.OutputZpkg));
+        File.WriteAllText(path, good);
+        _ok(o);
+        Assert.Equal(original, _hash(o));
+        _freshMatches(o);
+    } finally { Directory.Delete(o.ProjectDir, true); }
+}
