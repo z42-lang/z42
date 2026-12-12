@@ -1,0 +1,126 @@
+namespace Std.IO;
+
+using Std.Threading;
+
+internal sealed class ByteArraySlot {
+    public byte[] Buffer;
+}
+
+/// 可跨线程共享的字节数组池。每个容量桶最多保留一块空闲数组。
+///
+/// 预算只统计空闲数组的字节容量，不限制在租数组或对象头。池不阻塞等待归还。
+/// 只在所有使用者（含异步操作）完成后归还。归还后不得再读写之前取得的数组。
+///
+/// ```z42
+/// var pool = new ByteArrayPool(65536);
+/// var lease = pool.Rent(4096);
+/// try { lease.Buffer()[0] = 42; }
+/// finally { lease.Dispose(); }
+/// ```
+public sealed class ByteArrayPool {
+    private object _gate;
+    private ByteArraySlot[] _slots;
+    private int _limit;
+    private int _retained;
+
+    /// 设置非负的空闲字节总预算。零表示不保留。
+    public ByteArrayPool(int maxRetainedBytes) {
+        if (maxRetainedBytes < 0) { throw new ArgumentOutOfRangeException("maxRetainedBytes"); }
+        this._gate = MonitorNative.New();
+        this._limit = maxRetainedBytes;
+        this._slots = new ByteArraySlot[11];
+        for (int i = 0; i < this._slots.Length; i++) {
+            this._slots[i] = new ByteArraySlot();
+        }
+    }
+
+    /// 租用全零数组。1 至 65536 向上取整到至少 64 的二次幂，零和超大请求按原长直通，负值抛异常。
+    public ByteArrayLease Rent(int minimum) {
+        if (minimum < 0) { throw new ArgumentOutOfRangeException("minimum"); }
+        if (minimum == 0 || minimum > 65536) {
+            return new ByteArrayLease(this, this._gate, -1, new byte[minimum]);
+        }
+        int size = 64;
+        int index = 0;
+        while (size < minimum) {
+            size = size * 2;
+            index++;
+        }
+        byte[] bytes = null;
+        MonitorNative.Enter(this._gate);
+        try {
+            bytes = this._slots[index].Buffer;
+            if (bytes != null) {
+                this._slots[index].Buffer = null;
+                this._retained -= size;
+            }
+        } finally { MonitorNative.Exit(this._gate); }
+        if (bytes == null) { bytes = new byte[size]; }
+        return new ByteArrayLease(this, this._gate, index, bytes);
+    }
+
+    internal void Recycle(int index, byte[] bytes) {
+        MonitorNative.Enter(this._gate);
+        try {
+            if (this._slots[index].Buffer == null && bytes.Length <= this._limit - this._retained) {
+                this._slots[index].Buffer = bytes;
+                this._retained += bytes.Length;
+            }
+        } finally { MonitorNative.Exit(this._gate); }
+    }
+
+    /// 返回当前空闲数组的字节容量总和。
+    public int RetainedBytes() {
+        MonitorNative.Enter(this._gate);
+        try { return this._retained; }
+        finally { MonitorNative.Exit(this._gate); }
+    }
+
+    /// 丢弃所有空闲数组。在租数组不受影响，后续归还仍可填充池。
+    public void Trim() {
+        MonitorNative.Enter(this._gate);
+        try {
+            for (int i = 0; i < this._slots.Length; i++) {
+                this._slots[i].Buffer = null;
+            }
+            this._retained = 0;
+        } finally { MonitorNative.Exit(this._gate); }
+    }
+}
+
+/// 字节数组的独占租约。不得并发使用数组和归还租约。
+public sealed class ByteArrayLease : IDisposable {
+    private ByteArrayPool _owner;
+    private object _gate;
+    private int _index;
+    private byte[] _bytes;
+
+    internal ByteArrayLease(ByteArrayPool owner, object gate, int index, byte[] bytes) {
+        this._owner = owner;
+        this._gate = gate;
+        this._index = index;
+        this._bytes = bytes;
+    }
+
+    /// 获取租期内的数组。归还后抛 InvalidOperationException。
+    public byte[] Buffer() {
+        if (this._bytes == null) { throw new InvalidOperationException("ByteArrayLease: disposed"); }
+        return this._bytes;
+    }
+
+    /// 首次归还清零整个数组，再按池预算决定是否保留。重复归还无操作。
+    public void Dispose() {
+        ByteArrayPool owner = null;
+        byte[] bytes = null;
+        MonitorNative.Enter(this._gate);
+        try {
+            owner = this._owner;
+            bytes = this._bytes;
+            this._owner = null;
+            this._bytes = null;
+        } finally { MonitorNative.Exit(this._gate); }
+        if (bytes == null) { return; }
+        Array.Clear<byte>(bytes, 0, bytes.Length);
+        if (this._index >= 0) { owner.Recycle(this._index, bytes); }
+    }
+}
