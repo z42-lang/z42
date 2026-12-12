@@ -65,8 +65,10 @@ z42 源码 ──z42c──> z42 IR
 
 ## 机制 / 实现
 
-**位置**：编译器包 `z42c.optimization`（`src/compiler/z42c.optimization/src/`：`IrOpt{Info,Pipeline}.z42` + `OptSet.z42` +
-`IrInline.z42` 等各 pass）。只依赖 IR 模型 `z42.package`（只用其现有 public 字段 type-switch，零 bootstrap API-face 延迟），
+**位置**：`src/compiler/z42c.optimization/src/`。
+`Pipeline` 管理开关、执行顺序与行表更新，`Analysis` 计算寄存器、逃逸和循环信息，`Transform` 实施改写。
+循环分配复用在改写前调用 `Verification/LoopReuseSafety.z42` 判断对象和数组能否安全复用。
+优化包只依赖 IR 模型 `z42.package`，
 由 `z42c.emission` 的 `IrGen.Generate` 在出 IR 后调用。挂
 `IrGen.Generate` 末尾。
 

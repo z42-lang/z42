@@ -1,0 +1,193 @@
+// IrLoopAllocReuse —— 循环内分配 hoist + 对象复用（add-loop-alloc-hoist-reuse，Opt.LoopAllocReuse）。
+//
+// 目标：循环体内每迭代 `new` 的临时对象 / 数组，若**迭代内可复用**，把分配 hoist 到 pre-header
+// （只分配一次），循环体改为重初始化 → 消除累积 + per-迭代分配。设计见
+// 变更 add-loop-alloc-hoist-reuse/design.md（D1–D6）。
+//
+// ── 资格（5 条全满足才变换，任一不足即跳过，安全兜底）──────────────────────────────────
+//   C1 非逃逸：alloc.StackAlloc==true（逃逸分析已证；对象另含「ctor 不泄漏 this」）。可复用 ⟹ 不逃逸。
+//   C2 迭代内局部：alloc 的 dst（单赋值 temp）的**前向 copy 闭包**不含任何多赋值（defs>1）reg
+//      —— 否则对象引用被循环携带（`prev=p`），复用会让携带别名看到改写 → miscompile。
+//   C3 形状固定：ArrayNew.Size 循环不变（不在循环体内定义；LICM 已把不变 const 提到 pre-header）。
+//   C4 重初始化完整：对象 = ctor 单基本块且无条件写全本类实例字段（基类仅隐式 Object）；
+//      数组 = 常量下标「读前写全」（单块线性）。
+//   C5 干净 pre-header 的自然循环（IrLoopUtil）。
+//
+// ── 变换（无格式 bump / 无新指令）──────────────────────────────────────────────────
+//   对象：pre-header 追加 `%r = ObjNew(Cls, ctor="", [])`（空 ctor 名 = 裸分配，运行时 outcome=None 路径）；
+//         循环体原址 → `Call ctor(%r, [args])`（静态调 ctor，this=%r；运行时 obj_new 内部本就这样调）。
+//   数组：`%r = ArrayNew(Size, elem)` 整条移到 pre-header；循环体依赖既有元素写回重初始化。
+//   SSA 铁律：dst 单赋值、定义支配所有使用点 → 变换后 ctor-Call/元素写仍支配所有读 → 每迭代读到重初始化值。
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+public sealed class IrLoopAllocReuse {
+
+    // 模块入口：逐函数处理。
+    public static void Run(IrModule m) {
+        int fi = 0;
+        while (fi < m.FuncCount) { IrLoopAllocReuse._runFunc(m, m.Functions[fi]); fi = fi + 1; }
+    }
+
+    private static void _runFunc(IrModule m, IrFunction f) {
+        if (IrMethodImpl.Has(f, IrMethodImpl.NoOptimization)) { return; }   // 体原样保留
+        if (!IrLoopAllocReuse._hasCandidate(f)) { return; }
+        LoopCfg cfg = IrLoopUtil.BuildCfg(f);
+        if (cfg == null) { return; }   // <2 块 / 有异常表
+        int n = cfg.N;
+        int rc = f.MaxReg + 2;
+        int[]    defs      = IrRegCounts.DefsCap(f, rc);
+        string[] constText = IrLoopAllocReuse._computeConstText(f, rc);
+        bool[] isHeader = IrLoopUtil.Headers(cfg);
+        int h = 0;
+        while (h < n) {
+            if (isHeader[h]) {
+                bool[] inLoop = IrLoopUtil.LoopBody(cfg, h);
+                int ph = IrLoopUtil.CleanPreheader(f, cfg, h, inLoop);
+                if (ph >= 0) { IrLoopAllocReuse._processLoop(m, f, inLoop, ph, defs, constText, rc); }
+            }
+            h = h + 1;
+        }
+    }
+
+    // 只预筛必要条件 C1。直接读当前 IR 上的标记，单独运行时也不依赖逃逸分析的旁表。
+    private static bool _hasCandidate(IrFunction f) {
+        if (f.BlockCount < 2 || f.ExcCount != 0) { return false; }
+        for (int b = 0; b < f.BlockCount; b = b + 1) {
+            IrBlock blk = f.Blocks[b];
+            for (int i = 0; i < blk.InstrCount; i = i + 1) {
+                IrInstr ins = blk.Instrs[i];
+                if (ins is ObjNewInstr && (ins as ObjNewInstr).StackAlloc) { return true; }
+                if (ins is ArrayNewInstr && (ins as ArrayNewInstr).StackAlloc) { return true; }
+            }
+        }
+        return false;
+    }
+
+    // 处理一个「自然循环 + 干净 pre-header」：判资格 → 变换。
+    [Suppress("style.fnLinesHard", "63 body lines；拆分见 code-organization.md")]
+    private static void _processLoop(IrModule m, IrFunction f, bool[] inLoop, int ph,
+                                     int[] defs, string[] constText, int rc) {
+        if (IrSuspendLiveness.LoopHasSuspend(f, inLoop)) { return; }
+        int n = f.BlockCount;
+        // 循环体内定义的 reg（C3：Size 不变性用）。
+        bool[] defInLoop = new bool[rc];
+        int b = 0;
+        while (b < n) {
+            if (inLoop[b]) {
+                IrBlock blk = f.Blocks[b];
+                int ii = 0;
+                while (ii < blk.InstrCount) {
+                    int d = IrOptInfo.DstId(blk.Instrs[ii]);
+                    if (d >= 0 && d < rc) { defInLoop[d] = true; }
+                    ii = ii + 1;
+                }
+            }
+            b = b + 1;
+        }
+        // 变换收集：pre-header 追加的裸分配。逐块重写循环体。
+        IrInstr[] hoist = new IrInstr[4];
+        int hc = 0;
+        b = 0;
+        while (b < n) {
+            if (inLoop[b]) {
+                IrBlock blk = f.Blocks[b];
+                bool changed = false;
+                // 先判本块每条指令是否变换（objReplace=ctorCall / arrDrop=移除），产出新指令序列。
+                IrInstr[] nw = new IrInstr[blk.InstrCount];
+                int j = 0;
+                int ii = 0;
+                while (ii < blk.InstrCount) {
+                    IrInstr ins = blk.Instrs[ii];
+                    if (ins is ObjNewInstr
+                        && LoopReuseSafety.CanReuseObject(m, f, ins as ObjNewInstr, defs, rc)) {
+                        ObjNewInstr o = ins as ObjNewInstr;
+                        hoist = IrLoopAllocReuse._push(hoist, hc, IrLoopAllocReuse._bareObjNew(o)); hc = hc + 1;
+                        nw[j] = IrLoopAllocReuse._ctorCall(f, o); j = j + 1;
+                        changed = true;
+                    } else if (ins is ArrayNewInstr
+                        && LoopReuseSafety.CanReuseArray(f, ins as ArrayNewInstr, inLoop, b, ii, defInLoop, defs, constText, rc)) {
+                        ArrayNewInstr a = ins as ArrayNewInstr;
+                        hoist = IrLoopAllocReuse._push(hoist, hc, a); hc = hc + 1;   // 整条移走
+                        changed = true;   // 不写入 nw（丢弃）
+                    } else {
+                        nw[j] = ins; j = j + 1;
+                    }
+                    ii = ii + 1;
+                }
+                if (changed) {
+                    IrInstr[] tight = new IrInstr[j];
+                    int k = 0;
+                    while (k < j) { tight[k] = nw[k]; k = k + 1; }
+                    blk.Instrs = tight;
+                    blk.InstrCount = j;
+                }
+            }
+            b = b + 1;
+        }
+        // 裸分配 append 到 pre-header 终结子之前（append 到指令尾——pre-header 终结子在 Term，非 Instrs）。
+        if (hc > 0) {
+            IrBlock phb = f.Blocks[ph];
+            IrInstr[] merged = new IrInstr[phb.InstrCount + hc];
+            int k = 0;
+            while (k < phb.InstrCount) { merged[k] = phb.Instrs[k]; k = k + 1; }
+            int t = 0;
+            while (t < hc) { merged[phb.InstrCount + t] = hoist[t]; t = t + 1; }
+            phb.Instrs = merged;
+            phb.InstrCount = phb.InstrCount + hc;
+        }
+    }
+
+    // ── 变换构造 ─────────────────────────────────────────────────────────────────────
+    // 裸分配：空 ctor 名 + 无 args，保留 StackAlloc / TypeArgs（泛型 type_args）与源码行标注。
+    private static ObjNewInstr _bareObjNew(ObjNewInstr o) {
+        ObjNewInstr b = new ObjNewInstr(o.Dst, o.ClassName, "", o.TypeArgs, o.TypeArgCount, new TypedReg[0], 0);
+        b.StackAlloc = o.StackAlloc;
+        b.LineRef = o.LineRef;
+        return b;
+    }
+
+    // ctor 重初始化：Call ctor(%r, [args...])，this=%r 前置；dummy dst（ctor 返回 void，不得覆写 %r）。
+    // 顶替循环体内原来的 ObjNew，源码行标注照搬。
+    private static IrInstr _ctorCall(IrFunction f, ObjNewInstr o) {
+        TypedReg[] callArgs = new TypedReg[o.ArgCount + 1];
+        callArgs[0] = o.Dst;
+        int a = 0;
+        while (a < o.ArgCount) { callArgs[a + 1] = o.Args[a]; a = a + 1; }
+        f.MaxReg = f.MaxReg + 1;
+        TypedReg dummy = new TypedReg(f.MaxReg, IrType.Ref);
+        CallInstr c = new CallInstr(dummy, o.CtorName, callArgs, o.ArgCount + 1);
+        c.LineRef = o.LineRef;
+        return c;
+    }
+
+    // reg → const 文本（ConstI32/I64 的 Text；非 const 为 null）。
+    private static string[] _computeConstText(IrFunction f, int rc) {
+        string[] ct = new string[rc];
+        int bi = 0;
+        while (bi < f.BlockCount) {
+            IrBlock b = f.Blocks[bi];
+            int ii = 0;
+            while (ii < b.InstrCount) {
+                IrInstr ins = b.Instrs[ii];
+                if (ins is ConstI32Instr) { ConstI32Instr c = ins as ConstI32Instr; if (c.Dst.Id >= 0 && c.Dst.Id < rc) { ct[c.Dst.Id] = c.Text; } }
+                if (ins is ConstI64Instr) { ConstI64Instr c = ins as ConstI64Instr; if (c.Dst.Id >= 0 && c.Dst.Id < rc) { ct[c.Dst.Id] = c.Text; } }
+                ii = ii + 1;
+            }
+            bi = bi + 1;
+        }
+        return ct;
+    }
+
+    private static IrInstr[] _push(IrInstr[] arr, int count, IrInstr x) {
+        if (count >= arr.Length) {
+            IrInstr[] nw = new IrInstr[arr.Length * 2 + 4];
+            int i = 0;
+            while (i < count) { nw[i] = arr[i]; i = i + 1; }
+            arr = nw;
+        }
+        arr[count] = x;
+        return arr;
+    }
+}

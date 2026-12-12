@@ -1,0 +1,196 @@
+namespace Z42.Optimization;
+
+using Z42.IR;
+
+// 只读取当前 IR 和本轮分析结果。变换通过检查后才移动分配并改写构造调用。
+internal static class LoopReuseSafety {
+    // ── 对象资格 ──────────────────────────────────────────────────────────────────────
+    public static bool CanReuseObject(IrModule m, IrFunction f, ObjNewInstr o, int[] defs, int rc) {
+        if (!o.StackAlloc) { return false; }                                   // C1
+        if (!LoopReuseSafety._iterationLocal(f, o.Dst.Id, defs, rc)) { return false; }   // C2
+        if (!LoopReuseSafety._ctorReinitsAllFields(m, o.ClassName, o.CtorName)) { return false; }   // C4-obj
+        return true;
+    }
+
+    // ── 数组资格 ──────────────────────────────────────────────────────────────────────
+    public static bool CanReuseArray(IrFunction f, ArrayNewInstr a, bool[] inLoop, int allocBlk, int allocIi,
+                                       bool[] defInLoop, int[] defs, string[] constText, int rc) {
+        if (!a.StackAlloc) { return false; }                                   // C1
+        if (!LoopReuseSafety._iterationLocal(f, a.Dst.Id, defs, rc)) { return false; }   // C2
+        if (a.Size.Id >= 0 && a.Size.Id < rc && defInLoop[a.Size.Id]) { return false; }   // C3：Size 循环不变
+        return LoopReuseSafety._arrayReinitSafe(f, inLoop, allocBlk, allocIi, a.Dst.Id, constText, rc);   // C4-arr
+    }
+
+    // C4-arr：单块「常量下标读前写全」。r 的所有使用须在 alloc 块内；线性扫描：ArraySet(常量下标) 记入已写集，
+    // ArrayGet(常量下标) 要求已写；ArrayLen / FieldGet(.Length) 放行；任何动态下标 / 其它读 r 的用法 → 失败。
+    private static bool _arrayReinitSafe(IrFunction f, bool[] inLoop, int allocBlk, int allocIi, int r,
+                                         string[] constText, int rc) {
+        int n = f.BlockCount;
+        // r 不得在 alloc 块之外的循环块被读（保守单块）。
+        int b = 0;
+        while (b < n) {
+            if (inLoop[b] && b != allocBlk) {
+                IrBlock blk = f.Blocks[b];
+                int ii = 0;
+                while (ii < blk.InstrCount) {
+                    if (LoopReuseSafety._reads(blk.Instrs[ii], r, rc)) { return false; }
+                    ii = ii + 1;
+                }
+            }
+            b = b + 1;
+        }
+        // alloc 块内从 alloc 之后线性扫描。
+        string[] written = new string[4];
+        int wc = 0;
+        IrBlock ab = f.Blocks[allocBlk];
+        int ai = allocIi + 1;
+        while (ai < ab.InstrCount) {
+            IrInstr ins = ab.Instrs[ai];
+            if (ins is ArraySetInstr) {
+                ArraySetInstr s = ins as ArraySetInstr;
+                if (s.Arr.Id == r) {
+                    string it = LoopReuseSafety._constOf(constText, s.Idx.Id, rc);
+                    if (it == null) { return false; }   // 动态写下标 → 保守失败
+                    written = LoopReuseSafety._pushStr(written, wc, it); wc = wc + 1;
+                    ai = ai + 1;
+                    continue;
+                }
+                // s.Val / 其它 == r？值写入别处不涉及 r 作数组；若 r 是 Val → r 逃逸（StackAlloc 本应 false），保守失败
+                if (s.Val.Id == r || s.Idx.Id == r) { return false; }
+            }
+            if (ins is ArrayGetInstr) {
+                ArrayGetInstr g = ins as ArrayGetInstr;
+                if (g.Arr.Id == r) {
+                    string it = LoopReuseSafety._constOf(constText, g.Idx.Id, rc);
+                    if (it == null) { return false; }
+                    if (!LoopReuseSafety._containsStr(written, wc, it)) { return false; }   // 读前未写 → 失败
+                    ai = ai + 1;
+                    continue;
+                }
+                if (g.Idx.Id == r) { return false; }
+            }
+            if (ins is ArrayLenInstr) {
+                ArrayLenInstr l = ins as ArrayLenInstr;
+                if (l.Arr.Id == r) { ai = ai + 1; continue; }   // 长度不变，放行
+            }
+            if (ins is FieldGetInstr) {
+                FieldGetInstr fg = ins as FieldGetInstr;
+                if (fg.Obj.Id == r) { ai = ai + 1; continue; }   // .Length / .Count 经 FieldGet，放行（不变）
+            }
+            // 其它任何读 r 的用法（含把 r 当算术/调用/copy 操作数）→ 保守失败。
+            if (LoopReuseSafety._reads(ins, r, rc)) { return false; }
+            ai = ai + 1;
+        }
+        return true;
+    }
+
+    // ── C2：前向 copy 闭包不含多赋值 reg ─────────────────────────────────────────────────
+    private static bool _iterationLocal(IrFunction f, int r, int[] defs, int rc) {
+        if (r < 0 || r >= rc) { return false; }
+        bool[] seen = new bool[rc];
+        int[] stack = new int[rc];
+        int top = 0;
+        seen[r] = true; stack[top] = r; top = top + 1;
+        while (top > 0) {
+            top = top - 1;
+            int cur = stack[top];
+            if (cur >= 0 && cur < rc && defs[cur] > 1) { return false; }   // 多赋值 → 循环携带
+            // 找 src==cur 的 copy，dst 入栈
+            int b = 0;
+            while (b < f.BlockCount) {
+                IrBlock blk = f.Blocks[b];
+                int ii = 0;
+                while (ii < blk.InstrCount) {
+                    if (blk.Instrs[ii] is CopyInstr) {
+                        CopyInstr c = blk.Instrs[ii] as CopyInstr;
+                        if (c.Src.Id == cur && c.Dst.Id >= 0 && c.Dst.Id < rc && !seen[c.Dst.Id]) {
+                            seen[c.Dst.Id] = true; stack[top] = c.Dst.Id; top = top + 1;
+                        }
+                    }
+                    ii = ii + 1;
+                }
+                b = b + 1;
+            }
+        }
+        return true;
+    }
+
+    // ── C4-obj：ctor 单基本块 **且** 无条件写到本类每一个实例字段 ─────────────────────────────
+    // 复用 = 裸分配只做一次、之后每迭代只重跑 ctor。ctor 没写到的字段不会被 ObjNew 再清零 ⇒ 读到
+    // 上一迭代留下的值（fix-release-opt-soundness：`Counter(int x){X=x;}` + 循环里
+    // `c.Hits = c.Hits + 1` —— 关本 pass 得 5、开得 15）。「单块」只保证 ctor 里的写是无条件的，
+    // 不保证写**全**。判据取保守侧：
+    //   · 类描述必须在本模块（拿不到字段表 → 不复用）；
+    //   · 基类只能是隐式 `Std.Object`（基类字段由基类 ctor 写，这里看不见 → 不复用）；
+    //   · ctor 单块内对 this（reg0）的 FieldSet 覆盖全部实例字段（字段初始化器也发在 ctor 里，同样计入）。
+    private static bool _ctorReinitsAllFields(IrModule m, string className, string ctorName) {
+        IrFunction f = LoopReuseSafety._findFunc(m, ctorName);
+        if (f == null) { return false; }        // 跨包 / 找不到 → 保守（StackAlloc=true 时通常找得到）
+        if (f.BlockCount != 1) { return false; }
+        IrClassDesc cd = null;
+        int ci = 0;
+        while (ci < m.ClassCount) {
+            if (m.Classes[ci].Name == className) { cd = m.Classes[ci]; }
+            ci = ci + 1;
+        }
+        if (cd == null) { return false; }
+        if (cd.HasBase && cd.BaseName != "Std.Object") { return false; }
+        IrBlock b = f.Blocks[0];
+        int fi = 0;
+        while (fi < cd.FieldCount) {
+            string fname = cd.Fields[fi].Name;
+            bool written = false;
+            int ii = 0;
+            while (ii < b.InstrCount && !written) {
+                IrInstr ins = b.Instrs[ii];
+                if (ins is FieldSetInstr) {
+                    FieldSetInstr fs = ins as FieldSetInstr;
+                    if (fs.Obj.Id == 0 && fs.Field == fname) { written = true; }
+                }
+                ii = ii + 1;
+            }
+            if (!written) { return false; }
+            fi = fi + 1;
+        }
+        return true;
+    }
+
+    private static string _constOf(string[] constText, int id, int rc) {
+        if (id < 0 || id >= rc) { return null; }
+        return constText[id];
+    }
+
+    // 指令是否**读** reg r（复用 IrOptInfo.AddReads 权威读枚举）。
+    private static bool _reads(IrInstr ins, int r, int rc) {
+        int[] counts = new int[rc];
+        IrOptInfo.AddReads(counts, ins);
+        if (r >= 0 && r < rc) { return counts[r] > 0; }
+        return false;
+    }
+
+    private static IrFunction _findFunc(IrModule m, string name) {
+        int i = 0;
+        while (i < m.FuncCount) {
+            if (m.Functions[i].Name == name) { return m.Functions[i]; }
+            i = i + 1;
+        }
+        return null;
+    }
+
+    private static string[] _pushStr(string[] arr, int count, string x) {
+        if (count >= arr.Length) {
+            string[] nw = new string[arr.Length * 2 + 4];
+            int i = 0;
+            while (i < count) { nw[i] = arr[i]; i = i + 1; }
+            arr = nw;
+        }
+        arr[count] = x;
+        return arr;
+    }
+
+    private static bool _containsStr(string[] arr, int count, string x) {
+        int i = 0;
+        while (i < count) { if (arr[i] == x) { return true; } i = i + 1; }
+        return false;
+    }
+}
