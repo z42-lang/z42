@@ -536,7 +536,7 @@ jobs:
           # --no-rebuild：直接跑共享 .zbc；--shard 1/1 跑全量 golden 且不重复执行 cross-zpkg / multi-exe。
           xtask test e2e --mode jit --no-rebuild --shard 1/1 --jobs=4
 
-  # One matrix covers JIT's two shards and the three host-dependent interp legs.
+  # The planner emits JIT shards and interpreter runs not already assigned to test-host.
   stdlib-consistency:
     name: test-stdlib-${{ matrix.mode }}(${{ matrix.platform }})${{ matrix.shard && format(' shard {0}', matrix.shard) || '' }}
     timeout-minutes: 45

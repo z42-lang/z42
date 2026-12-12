@@ -52,10 +52,19 @@ void _ciHostStdlibChecks(FlowConfig cfg, string root) {
         string[] outputs = _flowOutputs(cfg, plan);
         bool delegated = event_ == "pull_request";
         bool nightly = event_ == "schedule" || event_ == "workflow_dispatch";
-        int expected = delegated ? 4 : (nightly ? 7 : 6);
+        int expected = delegated ? 3 : (nightly ? 7 : 6);
         var matrix = JsonValue.Parse(_ciStdlibMatrix(cfg, plan, outputs)).Get("include");
-        _gateAssert(_ciHostStdlibInHost(plan, outputs) == delegated
-            && matrix.Count() == expected, "PR delegates macOS/Windows stdlib to host; nightly adds ARM64 JIT: " + event_);
+        _gateAssert(matrix.Count() == expected, "stdlib matrix size: " + event_);
+        foreach (var rid in new string[]{ "linux-x64", "linux-arm64", "macos-arm64", "windows-x64" }) {
+            bool inHost = _ciHostStdlibInHost(plan, outputs, rid);
+            int runs = inHost ? 1 : 0;
+            for (int i = 0; i < matrix.Count(); i++) {
+                if (matrix.At(i).Get("platform").AsString() == rid
+                    && matrix.At(i).Get("mode").AsString() == "interp") { runs++; }
+            }
+            _gateAssert(inHost == (delegated && rid != "linux-x64") && runs == 1,
+                "exactly one interpreter run across host and standalone jobs: " + event_ + " " + rid);
+        }
         _gateAssert(matrix.At(0).Get("shard").AsString() == "1/2"
             && matrix.At(1).Get("shard").AsString() == "2/2", "stdlib matrix preserves both Linux JIT shards");
         if (nightly) {
@@ -73,8 +82,9 @@ void _ciHostStdlibChecks(FlowConfig cfg, string root) {
     units.Event = "pull_request";
     string[] unitOutputs = _flowOutputs(cfg, units);
     var single = JsonValue.Parse(_ciStdlibMatrix(cfg, units, unitOutputs)).Get("include");
-    _gateAssert(!_ciHostStdlibInHost(units, unitOutputs) && single.Count() == 5
+    _gateAssert(!_ciHostStdlibInHost(units, unitOutputs, "linux-arm64") && single.Count() == 5
         && single.At(0).Get("mode").AsString() == "jit" && !single.At(0).ContainsKey("shard")
+        && single.At(2).Get("platform").AsString() == "linux-arm64"
         && single.At(3).Get("platform").AsString() == "macos-arm64"
         && single.At(4).Get("platform").AsString() == "windows-x64",
         "one test project uses one unsharded JIT runner and keeps all interpreter platforms");

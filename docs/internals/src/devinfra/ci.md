@@ -348,8 +348,8 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 其余 OS（`linux-arm64`、`macos-arm64`、`windows-x64`）再多跳 `cross-zpkg,bench` 以及 OS 无关的静态检查
 （`doc-links,diagcodes,flows,ci-shell,proc-env,layout,versions,doc-lints,readme-tree`），只保留各自平台真正依赖 OS/架构的验证。
 各腿下载 `ci-plan` artifact，用 `xtask ci test-host --plan artifacts/ci-plan.json` 消费统一 stage 选择，执行前核对提交、配置与工作区。
-PR 同时选择宿主和标准库验证时，规划器从独立矩阵移出 macOS 与 Windows 解释器项，由对应宿主在已有工具链上执行同一计划选出的标准库用例。
-仅标准库验证的 PR、main push 和定期或手动运行使用独立 macOS / Windows 项；定期与手动运行还追加 `linux-arm64` JIT 标准库腿。
+PR 同时选择宿主和标准库验证时，规划器从独立矩阵移出 Linux ARM64、macOS 与 Windows 解释器项，由对应宿主在已有工具链上执行同一计划选出的标准库用例。
+仅标准库验证的 PR、main push 和定期或手动运行保留独立 Linux ARM64 / macOS / Windows 解释器项；定期与手动运行还追加 `linux-arm64` JIT 标准库腿。
 Linux x64 宿主的 micro 可运行检查与 A/B 使用同一计划的包范围。
 首次 push、缺失或无法获取基线及 schedule / dispatch 使用完整策略。编译器专项以
 `xtask flow run --plan artifacts/ci-plan.json --job compiler-checks` 消费同一份计划。
