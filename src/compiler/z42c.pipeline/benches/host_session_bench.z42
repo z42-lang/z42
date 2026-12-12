@@ -183,9 +183,13 @@ void generations(string root) {
             if (hash != expected || rep.WarningsText() != warnings) { throw new Exception("undo changed host output"); }
         }
         int keys = 0;
+        int modules = 0;
         foreach (var name in Directory.EnumerateRecursive(cache)) {
             if (name.EndsWith(".meta")) { keys++; }
+            if (name.EndsWith(".zbc")) { modules++; }
         }
+        // 夹具最多同时有四份源码，改名和删除不应累积历史路径。
+        if (keys > 5 || modules > 4) { throw new Exception("unbounded host source cache"); }
         CompileStageReport report = session.Report;
         int sources = phase == 1 || phase == 2 ? 4 : 3;
         if (report.SourceCount != sources || !report.Regenerated || (phase == 4 && report.ReusedIr != sources)) {

@@ -5,7 +5,6 @@ using Z42.Build;
 using Z42.Project;
 using Z42.Pipeline;
 using Z42.Package;
-using Z42.IR;
 
 BuildOptions _options(string name, string text) {
     string dir = File.CreateTempDir("host-incremental-" + name);
@@ -32,7 +31,11 @@ BuildSessionIncremental _probe(BuildOptions o) {
 }
 
 string _hash(BuildOptions o) { return Std.Hashing.Murmur3.Hash128Hex(File.ReadAllBytes(o.OutputZpkg)); }
-string _cache(BuildOptions o) { return Path.Join(BuildLayout.Resolve(o.Manifest, o.ProjectDir, o.IsRelease).CacheDir, "host-target"); }
+string _cache(BuildOptions o) {
+    BuildLayout layout = BuildLayout.Resolve(o.Manifest, o.ProjectDir, o.IsRelease);
+    string owner = Std.Hashing.Murmur3.Hash128Hex(layout.ProjectDir + "\n" + o.Manifest.Project.Name + "\n" + layout.Profile);
+    return Path.Join(layout.CacheDir, "host-target/slots-" + owner);
+}
 void _ok(BuildOptions o) { Assert.Equal(BuildExit.Ok, new BuildSession(o).Run().Code); }
 
 [Test]
@@ -97,7 +100,7 @@ void test_host_body_edit_reuses_other_file_and_api_change_reports_error() {
 void test_host_corrupt_cache_and_missing_output_rebuild() {
     BuildOptions o = _options("corrupt", "int Value() { return 1; }\n");
     _ok(o); string expected = _hash(o);
-    File.WriteAllText(CacheStore.ZbcPath(_cache(o), "src/lib.z42"), "broken");
+    File.WriteAllText(CacheStore.ZbcPath(_cache(o), "0.z42"), "broken");
     Assert.Equal(1, _probe(o).Prep.Plan.FreshCount);
     _ok(o); Assert.Equal(expected, _hash(o));
     File.Delete(o.OutputZpkg);
@@ -149,7 +152,7 @@ void test_compilation_report_tracks_reuse_without_changing_products() {
         Assert.Equal(expected, _hash(o));
 
         o.MeasureCompilation = true;
-        File.WriteAllText(CacheStore.ZbcPath(_cache(o), "src/lib.z42"), "broken");
+        File.WriteAllText(CacheStore.ZbcPath(_cache(o), "0.z42"), "broken");
         Assert.Equal(BuildExit.Ok, session.Run().Code);
         Assert.Equal(1, session.Report.RestoreMisses);
         Assert.Equal(1, session.Report.ReusedIr);
@@ -196,7 +199,7 @@ void test_host_forward_reuses_unchanged_original_units_and_invalidates_on_remova
         Assert.Equal(expected, _hash(o));
         _freshMatches(o);
 
-        string meta = CacheStore.MetaPath(_cache(o), "src/use.z42");
+        string meta = CacheStore.MetaPath(_cache(o), "1.z42");
         string saved = File.ReadAllText(meta);
         Assert.True(saved.Contains("generated "));
         File.WriteAllText(meta, saved.Replace("generated ", "generated stale-"));

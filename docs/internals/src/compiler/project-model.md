@@ -323,7 +323,14 @@ worker 复用已成功前置成员的产物，绕过递归源码闭包和装配�
 
 构建器经 `Z42cCompiler.Compile` 将 `CompileRequest.Incremental` 传入 `BuildOptions`。
 请求和清单 `[build].incremental` 必须同时开启才读取缓存；AnalyzerChild 和带插件的构建保留全量路径。
-HostTarget 的缓存位于清单解析出的 cache 目录下的 `host-target/`，不与 CLI 的 indexed/preserved 投影混用。
+HostTarget 在清单解析出的 cache 目录下使用 `host-target/slots-<指纹>/`。工程绝对目录、包名和 profile
+共同确定子目录，允许多个工程共享 `cache_dir`。CLI 的 indexed/preserved 投影仍独立保存。
+
+每个源文件按发现顺序占用一对编号的 `.meta` 与 `.zbc` 文件，同时保留一份 `package.meta`。
+真实源路径按顺序写入包级身份的指纹，改名或换序仍触发全量编译。每个槽的源码校验值还绑定该身份，
+防止写回中断时用旧清单误读新槽。编译诊断继续显示真实路径。
+增删临时文件可复用原来的槽，文件对数量上限为该工程同时编译过的最大源文件数。
+缩小工程后不主动删除尾部槽，也不清理旧版按源码路径存放的缓存。
 包级身份另含宿主/测试上下文、strip 与 lint 决策，依赖身份采用与实际解析相同的目录和可见性分档。
 
 两入口共享文件级准备和写出引擎：验证源码、源清单、语义指纹及依赖后恢复 IR，同时恢复 UsedDepNs、

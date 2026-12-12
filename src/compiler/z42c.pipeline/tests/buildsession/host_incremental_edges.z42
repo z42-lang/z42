@@ -107,7 +107,7 @@ void test_host_optimize_and_syntax_inputs_invalidate_cached_ir() {
 void test_host_broken_meta_and_cache_writer_failure_are_safe() {
     BuildOptions o = _options("broken_meta", "int Value() { return 1; }\n");
     _ok(o); string original = _hash(o);
-    File.WriteAllText(CacheStore.MetaPath(_cache(o), "src/lib.z42"), "truncated");
+    File.WriteAllText(CacheStore.MetaPath(_cache(o), "0.z42"), "truncated");
     Assert.Equal(1, _probe(o).Prep.Plan.FreshCount);
     _ok(o); Assert.Equal(original, _hash(o));
     Directory.Delete(_cache(o), true);
