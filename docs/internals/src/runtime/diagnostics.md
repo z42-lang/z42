@@ -38,6 +38,26 @@ z42 的观测遵循**两层成本**原则（design §6）：
 报告配置和发出状态归 VM。一次性入口结束或托管 `Environment.Exit` 先报告当前 VM，同一 VM 的 worker 共用一次报告。
 独立或嵌套运行各自管理报告。采样输出路径来自进程配置，使用同一路径的写入串行完成，后完成的报告覆盖之前的文件。
 
+### 退出时的联合内存报告
+
+启用 `--stats=json` 后，退出路径在原有单行对象末尾追加下列观测值，保留 `z42vm_counters` 标识。
+文本报告使用相同的键。没有开启统计时，不读取这些额外的表和队列，也不分配报告字符串。
+这些扩展只出现在退出报告中，Rust 的 `ProfileSnapshot` 和托管的 `RuntimeStats.Counters()` 保持原样。
+
+| 来源 | 字段与单位 | 取值与生命周期 |
+|---|---|---|
+| `HeapStats` | `used_bytes`、`committed_bytes`、`pooled_bytes`、`occupied_bytes`（字节），`roots_pinned`（个） | 当前堆估算值与固定根数。池内和池外字节合计等于已提交字节，存活量不能再加入合计。 |
+| `Heap::worklist_usage` | `gc_remembered_entries`、`gc_mark_entries`、`gc_satb_entries`（项）与对应的 `gc_remembered_capacity_bytes`、`gc_mark_capacity_bytes`、`gc_satb_capacity_bytes`（字节） | 采样时各向量的长度、容量乘元素大小。清空后容量可能保留。收集器临时移走的缓冲区、元素引用的对象及分配器开销不计入。 |
+| `TaskRuntime` | `task_records`、`task_scopes`、`cancel_nodes`、`wait_slots`（条） | 表中当前记录数，含尚未清理的终态记录。导出令牌可在所有者释放后保留取消节点。这里没有统计散列表的字节容量。 |
+| `TypeTable` | `registered_type_ids`（个） | 该 VM 已注册的不同类型 ID 数。仅在可卸载上下文中持有的模块不在此表中，卸载效果需单独验证。 |
+| `RuntimeCounters` | `jit_methods_compiled`（次）、`jit_compile_us_total`（微秒） | 随 VM 累计。普通编译和 OSR 成功都计次数，仅普通编译累计耗时。锁等待需专门测量。 |
+| 暂无测量来源 | `metadata_bytes`、`jit_code_page_bytes`、`process_rss_bytes`（字节） | 固定为 JSON `null`，文本为 `unavailable`。进程 RSS 可在外部采样，减去堆统计无法精确得到原生分配量，共享页也不能按 VM 重复累加。 |
+
+读数不会重置状态。新 VM 独立计数。各队列、各表分片依次尝试加锁，遇忙时整个对应指标缺失，
+用与上表相同的缺失标记，零表示成功测得空值。报告没有冻结其他线程，跨分片甚至同一行内各字段都可能有时间差。
+比较压力前后时，保持 VM 配置和退出时点一致，分开看累计量、当前项数和保留容量。
+
+
 ---
 
 可选 z42-profiler 提供分析算法。VM 装配在发布前调用 diagnostics 准备已开启的采样。堆快照、直接引用及保活根查询通过 diagnostics 按需准备同一个后端。组件层负责绑定和校验。堆引用查询由 diagnostics 暂停 mutator 并执行，托管内建将结果转换为返回对象和异常。
