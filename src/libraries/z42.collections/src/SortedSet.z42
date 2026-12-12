@@ -5,7 +5,7 @@ namespace Std.Collections;
 /// 顺序与成员等价均由 CompareTo 决定：返回 0 即同一成员，不调用 Equals。
 /// where T: IComparable。
 public class SortedSet<T> : IBasicCollection<T> where T: IComparable {
-    // 底层用有序 T[] 存储，Contains/Remove 二分查找，Add 二分定位 + O(n) 搬移。
+    // 升序输入直接尾插，其他位置二分定位。区间复制允许重叠，搬移仍是 O(n)。
     T[] items;
     int count;
     int capacity;
@@ -26,15 +26,18 @@ public class SortedSet<T> : IBasicCollection<T> where T: IComparable {
 
     /// 新元素返回 true；已存在返回 false 且不改变集合。
     public bool Add(T item) {
-        int idx = this.LowerBound(item);
-        if (idx < this.count && this.items[idx].CompareTo(item) == 0) {
-            return false;
+        int idx = this.count;
+        if (idx > 0) {
+            int order = this.items[idx - 1].CompareTo(item);
+            if (order == 0) return false;
+            if (order > 0) {
+                idx = this.LowerBound(item);
+                if (this.items[idx].CompareTo(item) == 0) return false;
+            }
         }
         if (this.count == this.capacity) this.Grow();
-        int i = this.count;
-        while (i > idx) {
-            this.items[i] = this.items[i - 1];
-            i = i - 1;
+        if (idx < this.count) {
+            Array.CopyRange(this.items, idx, this.items, idx + 1, this.count - idx);
         }
         this.items[idx] = item;
         this.count = this.count + 1;
@@ -56,10 +59,9 @@ public class SortedSet<T> : IBasicCollection<T> where T: IComparable {
         if (idx >= this.count || this.items[idx].CompareTo(item) != 0) {
             return false;
         }
-        int i = idx;
-        while (i < this.count - 1) {
-            this.items[i] = this.items[i + 1];
-            i = i + 1;
+        int moved = this.count - idx - 1;
+        if (moved > 0) {
+            Array.CopyRange(this.items, idx + 1, this.items, idx, moved);
         }
         this.count = this.count - 1;
         if (this.clearSlots) this.items[this.count] = default(T);
@@ -103,7 +105,10 @@ public class SortedSet<T> : IBasicCollection<T> where T: IComparable {
         int hi = this.count;
         while (lo < hi) {
             int mid = (lo + hi) / 2;
-            if (this.items[mid].CompareTo(item) < 0) {
+            int order = this.items[mid].CompareTo(item);
+            // 集合中不会有第二个等价成员。
+            if (order == 0) return mid;
+            if (order < 0) {
                 lo = mid + 1;
             } else {
                 hi = mid;
