@@ -25,7 +25,7 @@ AGENTS.md           AI 协作入口   跨工具薄指针 → docs/agent/
 |---|---|---|---|
 | [`learn/`](learn) | 用 z42 写程序的人（**学**）：按顺序读一遍就会用 | 怎么上手做成一件事 | <https://z42-lang.github.io/z42/learn/> |
 | [`reference/`](reference) | 用 z42 写程序的人（**查**）：不读实现也能用对 | 规则是什么、有哪些、怎么写 | <https://z42-lang.github.io/z42/reference/> |
-| [`internals/`](internals) | 改 z42 本身的人：要动这块代码才需要读 | 怎么实现的、为什么这样、在哪改、怎么构建测试 | <https://z42-lang.github.io/z42/internals/> |
+| [`internals/`](internals) | 改 z42 本身的人：要动这块代码才需要读 | 怎么实现的、为什么这样、在哪改。构建、选测和发布从[开发基础设施](internals/src/devinfra/README.md)进入 | <https://z42-lang.github.io/z42/internals/> |
 
 三本书各是一个 mdBook，同站发布；[`book/`](book) 仅作为站点根分流门户页，不放正文。
 本地渲染：`cargo install mdbook` 后进对应目录跑 `mdbook serve --open`（reference 先在仓库根跑 `xtask build docs`：标准库页由源码 `///` 生成、不入库）。

@@ -1,18 +1,20 @@
 # 开发基础设施
 
-**在这个仓库里干活**要用的东西：怎么把环境搭起来、怎么构建、怎么跑测试与门禁、怎么打包发版、怎么排查。
+第一次从源码构建时，先准备种子 SDK 和 `xtask`。已有开发环境时，按这次要完成的任务选入口。
 
-这里混着两类页，按你的需要挑：
+| 任务 | 从这里开始 | 预期结果 | 遇到问题 |
+|---|---|---|---|
+| 首次构建 | [开发环境准备](dev-setup.md) | 能运行 `./xtask` 并从源码构建各组件 | [检查构建顺序与依赖](build.md) |
+| 按改动选测 | [按改动规划流程](flows.md) | 能从计划中看出哪些文件触发了哪些检查 | [区分开发时选测和提交前验证](testing.md) |
+| 定位 CI 失败 | [CI 拓扑与本地复现](ci.md) | 找到失败的 job、前置产物和对应的本地命令 | [追踪失败的 GREEN 阶段](test-gate.md) |
+| 修改文档 | [文档与静态检查](testing.md) | 文档检查通过，涉及的学习手册示例可重放 | [排查示例和会话脚本](learn-examples.md) |
+| 比较优化前后性能 | [性能基准与回归门禁](benchmarking.md) | 取得同一 runner 的 A/B 结果和复测结论 | [对照 CI 触发条件](ci.md) |
+| 排查发布失败 | [发版流程](release.md) | 确认目标平台应有的包和校验结果 | [排查打包步骤](packaging.md)或[格式变更后的自举](format-bump.md) |
 
-| 类型 | 回答 | 页 |
-|---|---|---|
-| **操作页** | 照着敲就能跑 | [开发环境准备](dev-setup.md) · [平台构建](build-platforms.md) · [怎么跑测试](testing.md) · [学习手册示例与会话脚本](learn-examples.md) · [格式 bump 期的本地验证](format-bump.md) · [CI 拓扑](ci.md) · [发版流程](release.md) · [调试手法](debugging.md) |
-| **机制页** | 为什么这样编排、在哪改 | [xtask](xtask.md) · [构建编排](build.md) · [GREEN gate](test-gate.md) · [测试流水线](test-pipeline.md) · [声明式夹具](fixture-harness.md) · [性能门禁](benchmarking.md) · [打包引擎](packaging.md) · [产物目录布局](artifacts-layout.md) |
+## 深入了解
 
-另有两页是约定而非流程：[本仓命名与目录约定](repo-conventions.md)——改 z42 本身时用；
-**用户代码的命名规则在语言参考**，那里才是 SoT。[测试用例组织规范](test-layout.md)——用例放哪、
-写成什么形态、在哪些平台跑、输出落哪。
+- **构建与调试**　[xtask](xtask.md) · [平台构建](build-platforms.md) · [产物目录布局](artifacts-layout.md) · [调试手法](debugging.md)
+- **测试组织**　[测试流水线](test-pipeline.md) · [测试用例组织规范](test-layout.md) · [声明式夹具](fixture-harness.md)
+- **仓库约定**　[本仓命名与目录约定](repo-conventions.md)适用于 z42 仓库本身。用户程序的命名规则见语言参考。
 
-> **与「测试体系」部分的分工**：本部分的 [怎么跑测试](testing.md) / [GREEN gate](test-gate.md) /
-> [测试流水线](test-pipeline.md) 讲的是**仓库侧怎么组织和跑**；
-> 测试框架本身（反射发现、runner 协议、平台后端）在[测试体系](../testing/index.md)。
+本部分介绍仓库如何组织和运行测试。反射发现、runner 协议和平台后端见[测试体系](../testing/index.md)。
