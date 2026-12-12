@@ -257,6 +257,23 @@ void _flowLibraryImpactChecks(FlowConfig cfg, string root) {
     foreach (var key in new string[]{ "host_checks", "compiler_checks", "bench_integration", "bench_stdlib", "stdlib" }) {
         _gateAssert(_strIn(flags, key), "scoped library implementation preserves CI obligation " + key);
     }
+    // 文档规则先于 workspace 规则。混改时应同时保留文档验证和原包的选测范围。
+    string readme = "src/libraries/z42.crypto/README.md";
+    FlowPlan docs = _flowSelect(cfg, new string[]{ readme }, root);
+    _gateAssert(docs.DocsOnly && !docs.Publish && String.Join(",", _flowOutputs(cfg, docs)) == "docs_checks",
+        "a library README alone has no production or measurement obligations");
+    foreach (var first in new bool[]{ true, false }) {
+        string[] files = first ? new string[]{ readme, sha3 } : new string[]{ sha3, readme };
+        FlowPlan combined = _flowSelect(cfg, files, root);
+        string[] outputs = _flowOutputs(cfg, combined);
+        _gateAssert(!combined.DocsOnly && combined.Publish && _strIn(outputs, "docs_checks")
+            && outputs.Length == flags.Length + 1, "mixed library documentation adds only the docs check");
+        foreach (var key in flags) {
+            _gateAssert(_strIn(outputs, key), "mixed library documentation keeps " + key);
+        }
+        _gateAssert(_strIn(_flowLocalCommands(cfg, combined), "xtask test stdlib z42.crypto")
+            && !_ciBenchOnly(cfg, files, root), "mixed library documentation keeps the owner and A/B measurements");
+    }
     foreach (var kind in new string[]{ "test", "bench" }) {
         string[] all = _allUnitProjects(root, kind);
         string[] affected = _flowUnitProjects(cfg, crypto, kind, "");

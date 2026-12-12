@@ -21,6 +21,55 @@ using Z42.Project;   // WorkspaceMemberDeps（E0497 的 workspace 成员放行�
 using Z42.Optimization;
 using Z42.Emission;
 
+// Request-local wall times. The package stage includes parallel CU work, never a sum of worker times.
+// Assignment to CompileInputs.Report opts in without making observations part of the product or cache.
+public sealed class CompileStageReport {
+    // Host-only preparation. Direct PackageCompile callers supply pre-parsed units.
+    public long PreparationNs;
+    public bool Incremental;
+    public int ProbeMisses;
+    public int Invalidated;
+    public int RestoreMisses;
+    public long DependenciesNs;
+    public long FrontLineNs;
+    public long PackageNs;
+    public long DiagnosticsNs;
+    public long AssemblyNs;
+    public bool AssemblyStarted;
+    public int SourceCount;
+    public int UnitCount;
+    public int CachedInputs;
+    public int ReusedIr;
+    public bool Regenerated;
+    private long _last;
+
+    internal void Begin() {
+        this.AssemblyStarted = false;
+        this.AssemblyNs = 0L;
+        this._last = Clock.MonoNanos();
+    }
+
+    internal long Lap() {
+        long now = Clock.MonoNanos();
+        long delta = now - this._last;
+        this._last = now;
+        return delta;
+    }
+
+    internal void Units(CompileInputs inp, FrontLineResult fl) {
+        this.SourceCount = inp.SrcCount;
+        this.UnitCount = fl.Count;
+        this.Regenerated = fl.Regenerated;
+        this.CachedInputs = 0;
+        if (inp.CachedMods != null) {
+            for (int i = 0; i < inp.SrcCount; i = i + 1) {
+                if (inp.CachedMods[i] != null) { this.CachedInputs = this.CachedInputs + 1; }
+            }
+        }
+        this.ReusedIr = fl.Regenerated ? 0 : this.CachedInputs;
+    }
+}
+
 // cached 文件的 UsedDepNs 回填元数据（driver 增量 meta → 本核心；typecheck 本轮跳过时从 meta 补）。
 // 由共享 IncrementalMetadata 投影缓存观测，不把缓存落盘类型耦合进编译核心。
 public sealed class CachedNsMeta {
@@ -51,6 +100,7 @@ public sealed class CuDiagSnapshot {
 
 // 编译核心输入（纯数据；调用方备齐内存源 + 已 parse 的 CU + 依赖目录 + manifest 派生标量）。
 public sealed class CompileInputs {
+    public CompileStageReport Report;
     public string[] Texts; public string[] Files; public string[] SrcHashes; public int SrcCount;
     public string SourceRoot;
     public CompilationUnit[] Cus;          // 已 parse 的当前源码 AST（缓存复用只跳过 typecheck/codegen）
@@ -187,6 +237,8 @@ public static class PackageCompile {
 
     // 纯核心：② 依赖解析 → ③④ 前置线（FrontLine）→ ⑤ 包级编译 → ⑥⑦ 诊断收口 + 错误门 → ⑧ 组装。零落盘 / 零 Console / 零 ExitCode。
     public static CompileArtifacts Compile(CompileInputs inp) {
+        CompileStageReport report = inp.Report;
+        if (report != null) { report.Begin(); }
         // ── ② 跨包依赖解析（`_resolveDeps`：libsDirs 扫描 → DepIndex + nsMap + usings 聚合 → ImportedSymbols）──
         // perf ②：inp.CachedScan 非 null → 跳过 DepScan.ScanDirs，直接复用（REPL 每轮省 ~98%）。
         DepResolution deps = PackageCompile._resolveDeps(inp);
@@ -196,7 +248,9 @@ public static class PackageCompile {
 
         // ── ③④ 前置线（generator → analyzer）：只动源码层，产出 union CU + 暂存诊断（见 FrontLine.z42）──
         // 无 generator / analyzer 的包（z42c 自建 / REPL / 绝大多数包）两段都不进 ⇒ 逐字节不动。
+        if (report != null) { report.DependenciesNs = report.Lap(); }
         FrontLineResult fl = FrontLine.Run(inp, imported);
+        if (report != null) { report.FrontLineNs = report.Lap(); }
         CompilationUnit[] cus = fl.Cus;
         string[] files = fl.Files;
         string[] texts = fl.Texts;
@@ -214,6 +268,7 @@ public static class PackageCompile {
                                                             depIndex, imported, inp.IsRelease, cachedMods, optSet,
                                                             fl.HasErrors(), PackageCompile._debugSources(inp, files, cus, srcCount));
         // cached meta 回填（warnings-survive-cache / UsedDepNs / UsedNs，叙事见 `_backfillCached` 头注）。
+        if (report != null) { report.PackageNs = report.Lap(); }
         PackageCompile._backfillCached(cms, cachedMods, inp);
         // per-CU typecheck 诊断快照 —— **必须在下面两层之前**取：`EnforceFileScopeAll`（E0436）、`UsingLintGate`
         // （W0607 / W0608）与 `_runAnalyzers` 每次构建都重新发（analyzer 跑在 AST 上，cached CU 的 AST 是在的；
@@ -250,15 +305,23 @@ public static class PackageCompile {
 
         // 诊断门（聚合）：任一文件有错 → 不组装，携 Cms 返回供调用方逐文件呈现。
         int totalErr = PackageCompile._errorCount(cms, srcCount);
+        if (report != null) { report.DiagnosticsNs = report.Lap(); }
         if (totalErr > 0) {
             CompileArtifacts errArt = new CompileArtifacts(null, null, 0, cms, srcCount, totalErr, "");
             errArt.Scan = scan;   // perf ②：回显 scan（首轮出错也让调用方缓存已建 scan）
             errArt.CuDiags = snap;
+            if (report != null) { report.Units(inp, fl); }
             return errArt;
         }
 
         // ── ⑧ 组装（`_assembleZpkg`：ZbcFileZ[] → BuildDependencyMap → BuildPackedD → ZpkgFileZ）──
-        return PackageCompile._assembleZpkg(inp, cms, srcCount, files, deps, pluginCaps, fl, snap);
+        CompileArtifacts result = PackageCompile._assembleZpkg(inp, cms, srcCount, files, deps, pluginCaps, fl, snap);
+        if (report != null) {
+            report.AssemblyNs = report.Lap();
+            report.AssemblyStarted = true;
+            report.Units(inp, fl);
+        }
+        return result;
     }
 
     // 加载 [plugins] zpkg → 对每个已 parse 的 CU 跑 AnalyzerDriver → 诊断合入 cms[i]（PR3a-load）。

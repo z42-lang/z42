@@ -691,11 +691,15 @@ void test_external_module_generator_vm_execution_golden() {
         + "public class EntityAttribute : Attribute { public EntityAttribute() { } }\n"
         + "[Entity] class Foo { }\n[Entity] class Bar { }\nclass Plain { }\n", "lib");
     cin.Name = "demo.genconsumer.module";
+    cin.Report = new CompileStageReport();
     cin.LibsDirs = dirs; cin.LibsDirsN = dirs.Length;   // 消费者用 Std.Attribute 基类 → 需 libs 解析
     string[] gz = new string[1]; gz[0] = gzPath;
     cin.AnalyzerZpkgs = gz; cin.AnalyzerZpkgCount = 1;
     CompileArtifacts cArt = PackageCompile.Compile(cin);
     Assert.Equal(0, cArt.ErrorCount);
+    Assert.True(cin.Report.Regenerated);
+    Assert.Equal(cArt.CmCount, cin.Report.UnitCount);
+    Assert.Equal(0, cin.Report.ReusedIr);
     // VM 执行：生成的 EntityRegistry.ToString() == count().ToString() == "2"（module 发现了 2 个 [Entity]）。
     string s = _loadAndToString(cArt, "demo.genconsumer.module.zpkg", "ModConsumer.EntityRegistry");
     Assert.Equal("2", s);

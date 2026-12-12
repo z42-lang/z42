@@ -121,3 +121,48 @@ void test_compiler_request_incremental_flag_is_consumed() {
     Assert.Equal(0, _probe(o).Prep.Plan.FreshCount);
     Directory.Delete(o.ProjectDir, true);
 }
+
+[Test]
+void test_compilation_report_tracks_reuse_without_changing_products() {
+    BuildOptions o = _options("measured", "int Value() { return 1; }\n");
+    try {
+        File.WriteAllText(Path.Join(o.ProjectDir, "src/use.z42"), "int Read() { return Value(); }\n");
+        BuildSession session = new BuildSession(o);
+        o.MeasureCompilation = true;
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        CompileStageReport cold = session.Report;
+        Assert.True(cold.Incremental && cold.AssemblyStarted && !cold.Regenerated);
+        Assert.Equal(2, cold.SourceCount);
+        Assert.Equal(2, cold.UnitCount);
+        Assert.Equal(2, cold.ProbeMisses);
+        Assert.Equal(0, cold.ReusedIr);
+        Assert.True(cold.PreparationNs >= 0L && cold.DependenciesNs >= 0L && cold.FrontLineNs >= 0L);
+        Assert.True(cold.PackageNs >= 0L && cold.DiagnosticsNs >= 0L && cold.AssemblyNs >= 0L);
+        string expected = _hash(o);
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.Equal(2, session.Report.ReusedIr);
+        Assert.Equal(0, session.Report.ProbeMisses);
+        Assert.Equal(0, cold.ReusedIr);
+        o.MeasureCompilation = false;
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.True(session.Report == null);
+        Assert.Equal(expected, _hash(o));
+
+        o.MeasureCompilation = true;
+        File.WriteAllText(CacheStore.ZbcPath(_cache(o), "src/lib.z42"), "broken");
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.Equal(1, session.Report.RestoreMisses);
+        Assert.Equal(1, session.Report.ReusedIr);
+        string path = Path.Join(o.ProjectDir, "src/lib.z42");
+        File.WriteAllText(path, "int Value() { return 2; }\n");
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.Equal(1, session.Report.ProbeMisses);
+        Assert.Equal(1, session.Report.ReusedIr);
+        File.WriteAllText(path, "int Value(int x) { return x; }\n");
+        Assert.Equal(BuildExit.BuildError, session.Run().Code);
+        Assert.Equal(1, session.Report.ProbeMisses);
+        Assert.Equal(1, session.Report.Invalidated);
+        Assert.Equal(0, session.Report.ReusedIr);
+        Assert.False(session.Report.AssemblyStarted);
+    } finally { Directory.Delete(o.ProjectDir, true); }
+}

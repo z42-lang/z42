@@ -21,7 +21,7 @@ class FlowPlanCommand : Command {
     [Option("configuration path relative to repository root")] public string Config = "scripts/flows.toml";
     [Option("text | json", choices: new string[]{ "text", "json" })] public string Format = "text";
     [Option("save JSON plan")] public string Out = "";
-    [Option("execute a previously saved, validated plan")] public string Plan = "";
+    [Option("load a saved plan instead of selecting a new diff range")] public string Plan = "";
     [Option("select the full flow policy")] public bool Full;
     [Option("only print commands")] public bool DryRun;
     [Option("append CI selectors to this GitHub output file")] public string GithubOutput = "";

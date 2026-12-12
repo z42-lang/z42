@@ -101,6 +101,7 @@ public sealed class BuildOptions {
     public string          ParentPkg;     // 测试 / bench 目标的父包（其 internal 可见）；"" = 普通编译
     public bool            HarnessUnit;   // 测试 / bench 派生目标 ⇒ 产物头类型位 harness（PkgKind）
     public bool            Incremental;   // HostTarget request policy; manifest false also disables reuse
+    public bool            MeasureCompilation;
     public IBuildReporter  Reporter;
     public BuildOptions(ProjectManifest pm, string projectDir, int role, bool isRelease, IBuildReporter reporter) {
         this.Manifest = pm; this.Label = pm.Project.Name; this.ProjectDir = projectDir; this.Role = role;
@@ -119,6 +120,8 @@ public sealed class BuildResult {
 
 public sealed class BuildSession {
     private BuildOptions _o;
+    // Null when measurement is disabled or the session never reached package compilation.
+    public CompileStageReport Report;
 
     public BuildSession(BuildOptions o) { this._o = o; }
 
@@ -145,6 +148,7 @@ public sealed class BuildSession {
 
     [Suppress("style.fnLinesHard", "114 body lines；拆分见 code-organization.md")]
     public BuildResult Run() {
+        this.Report = null;
         BuildOptions o = this._o;
         ProjectManifest pm = o.Manifest;
         IBuildReporter rep = o.Reporter;
@@ -242,11 +246,22 @@ public sealed class BuildSession {
         }
         // Reuse per-file IR only; package checks, analyzers, and diagnostics still run on every build.
         // Carried analyzer-only plugins (such as z42.harness.lint) never alter AST or IR, so IR reuse stays active.
+        long startNs = o.MeasureCompilation ? Clock.MonoNanos() : 0L;
         BuildSessionIncremental incremental = BuildSessionIncremental.Prepare(o, kn, srcs, texts, hashes,
             libs, libsN, tier, routedNames != null || pm.PluginCount > 0 || carryHasGen);
         CompilationUnit[] cus = incremental != null ? incremental.Prep.Cus : null;
         if (incremental == null) { cus = BuildSession._parseSources(texts, srcs, kn); }
         CompileInputs inp = new CompileInputs();
+        if (o.MeasureCompilation) {
+            inp.Report = new CompileStageReport();
+            inp.Report.PreparationNs = Clock.MonoNanos() - startNs;
+            if (incremental != null) {
+                inp.Report.Incremental = true;
+                inp.Report.ProbeMisses = incremental.Prep.ProbeMisses;
+                inp.Report.Invalidated = incremental.Prep.Invalidated;
+                inp.Report.RestoreMisses = incremental.Prep.RestoreMisses;
+            }
+        }
         inp.SourceRoot = o.ProjectDir;
         inp.Texts = texts; inp.Files = srcs; inp.SrcHashes = hashes; inp.SrcCount = srcs.Length;
         inp.Cus = cus;
@@ -267,6 +282,7 @@ public sealed class BuildSession {
         if (!_attachCarried(inp, pm, o, azPaths)) { return BuildSession._fail(BuildExit.BuildError); }   // 显式插件挂载 + 携带；失败即构建失败
         inp.Lints = kn.Lints;
         CompileArtifacts art = PackageCompile.Compile(inp);
+        this.Report = inp.Report;
         // ⑦ 诊断：逐 CU、逐条按自己的级别交给 reporter（上界 art.CmCount——generator 产出的 CU 排在
         // 用户 CU 之后）。同一个文件既有错又有警告时，警告仍是警告。
         int ci2 = 0;
