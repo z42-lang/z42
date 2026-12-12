@@ -75,6 +75,7 @@ public sealed class IrLicm {
         // add-readonly-fields-opt：循环体内被 field_set 写过的字段 → 其 readonly 读**不**外提（值可能变，
         // 仅可能出现在 ctor 内 `for(..){ this.x = i; ..this.x.. }` 这类）。
         StrMap loopWrittenFields = IrLicm._collectLoopWrittenFields(f, n, inLoop);
+        bool ordinary = Opt.Has(optSet, Opt.Licm);
         bool[] invariantReg = new bool[rc];
         b = 0;
         while (b < n) {
@@ -85,7 +86,7 @@ public sealed class IrLicm {
                     IrInstr ins = blk.Instrs[ii];
                     int d = IrOptInfo.DstId(ins);
                     if (d >= 0 && d < rc && defsGlobal[d] == 1
-                        && ((ins.IsPure() && IrLicm._operandsExternal(ins, defInLoop, rc))
+                        && ((ordinary && ins.IsPure() && IrLicm._operandsExternal(ins, defInLoop, rc))
                             || IrLicm._isHoistableReadonlyFget(ins, f, optSet, defInLoop, rc, loopWrittenFields)
                             || IrLicm._isHoistablePureCall(ins, optSet, pureTable, defInLoop, rc))) {
                         invariantReg[d] = true;
