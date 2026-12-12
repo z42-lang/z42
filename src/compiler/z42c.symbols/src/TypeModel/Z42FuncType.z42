@@ -23,6 +23,7 @@ public sealed class Z42FuncType : Z42Type {
         this.ParamIsRef = new bool[0]; this.RefInfoKnown = false;
         this.ParamIsNullable = new bool[0]; this.RetIsNullable = false;
         this.IsAsync = false; this.IsPassthroughAsync = false;
+        this.DelegateTypeParamCount = 0;
     }
     // record-ref-in-signature：ref 信息是否**写全了**，由填充点显式置真。
     // 本地方法签名由 AST 填；导入方法签名读取 `$RefSig` 或 `$IfaceRefSig`。
@@ -34,8 +35,11 @@ public sealed class Z42FuncType : Z42Type {
     // 空数组 / false = 未标 = 不强制，故不需要 ParamIsRef 那样的「已知」位。
     public bool[] ParamIsNullable;
     public bool   RetIsNullable;
-    // access-top-scope：**命名 delegate** 的声明事实（`delegate void D();`），仅本地 _passDelegates
-    // 在显式 private/protected 时填（"" = 未标 / 匿名函数类型 / 导入重建——一律放行，绝不误报）。
+    // 命名委托的型参按声明顺序代换，包括仅用于返回值或未出现在签名中的型参。
+    // 共享本地声明或导入元数据中的名字数组。计数为零时不读取数组。
+    public string[] DelegateTypeParamNames;
+    public int DelegateTypeParamCount;
+    // access-top-scope：命名委托显式声明 private/protected 时由本地收集或导入填入。
     // **不进 Name()/Dump()**——可见性不参与结构相等的类型身份。DeclVis 为 "private"（文件作用域）
     // 或 "protected"（本包 ∩ DeclNs 同名命名空间），由 TypeRefAccess 的 Z42FuncType 分支消费。
     public string DeclVis;
@@ -80,13 +84,16 @@ public sealed class Z42FuncType : Z42Type {
         r.RetIsNullable = this.RetIsNullable;
         r.IsAsync = this.IsAsync;
         r.IsPassthroughAsync = this.IsPassthroughAsync;
+        r.DelegateTypeParamNames = this.DelegateTypeParamNames;
+        r.DelegateTypeParamCount = this.DelegateTypeParamCount;
+        r.DeclVis = this.DeclVis; r.DeclFile = this.DeclFile; r.DeclNs = this.DeclNs;
+        r.DeclName = this.DeclName; r.DeclImported = this.DeclImported;
         return r;
     }
 
     public static Z42FuncType AsAsync(Z42FuncType f) {
         if (f == null || f.IsAsync) { return f; }
         Z42FuncType c = f.WithTypes(f.ParamTypes, f.ParamCount, f.Ret);
-        c.DeclVis = f.DeclVis; c.DeclFile = f.DeclFile; c.DeclNs = f.DeclNs; c.DeclName = f.DeclName; c.DeclImported = f.DeclImported;
         c.IsAsync = true;
         return c;
     }

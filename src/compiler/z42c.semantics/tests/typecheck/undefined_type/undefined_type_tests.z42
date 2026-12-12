@@ -144,3 +144,14 @@ void test_unresolved_typeof_emits_no_angle_bracket_sentinel() {
     string ir = IrDump.DumpModule("class A { void f() { var t = typeof(NoSuchType); } }");
     Assert.Equal(false, ir.Contains("<unknown>"));
 }
+
+[Test]
+void test_delegate_wrong_arity_is_not_a_missing_import() {
+    string decl = "delegate A Factory<A, B>(B x); ";
+    foreach (string name in new string[]{ "Factory", "Factory<int>", "Factory<int, int, int>" }) {
+        string src = decl + "void f() { " + name + " make; }";
+        Assert.Equal("E0402", SemanticDump.FirstErrorCode(src));
+        Assert.True(SemanticDump.FirstErrorMessage(src).Contains("delegate Factory expects 2 type argument(s)"));
+    }
+    Assert.True(hasCode(collectDiags("delegate void Notify(); class A { Notify<int> handler; }"), "E0402"));
+}

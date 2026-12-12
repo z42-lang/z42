@@ -279,6 +279,26 @@ public sealed partial class SymbolTable {
     public void NoteEnumKey(string key) { this.EnumShortNames.Put(SymbolTable._lastSeg(key), "1"); }
     public void NoteDelegateKey(string key) { this.DelegateShortNames.Put(SymbolTable._lastSeg(key), "1"); }
 
+    // 按委托声明的形参顺序代入。返回位可能是第一个类型参数，也可能只在返回位出现。
+    private Z42Type _delegateSignature(string key, NamedType nt, string[] paramNames, int paramCount) {
+        Z42FuncType sig = this.Delegates.Get(key) as Z42FuncType;
+        // 形参数量不符时不能把开放签名交给调用端，否则结构体返回可能丢失隐藏返回槽。
+        if (nt.ArgCount != sig.DelegateTypeParamCount) {
+            Z42UnknownType un = new Z42UnknownType();
+            un.TypeArgumentError = "delegate " + nt.Name + " expects " + sig.DelegateTypeParamCount.ToString()
+                + " type argument(s), got " + nt.ArgCount.ToString();
+            return un;
+        }
+        if (nt.ArgCount > 0) {
+            Z42Type[] args = new Z42Type[nt.ArgCount];
+            for (int i = 0; i < nt.ArgCount; i++) {
+                args[i] = this.ResolveTypeP(nt.Args[i], paramNames, paramCount);
+            }
+            sig = TypeSubst.ApplySig(sig, new NameListMap(sig.DelegateTypeParamNames, nt.ArgCount, args));
+        }
+        return nt.IsAsync ? Z42FuncType.AsAsync(sig) : sig;
+    }
+
     private static string _lastSeg(string s) {
         int dot = s.LastIndexOf('.');
         return dot < 0 ? s : s.Substring(dot + 1, s.Length - dot - 1);

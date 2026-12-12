@@ -4,6 +4,10 @@ using Demo.DgLib;
 
 int Inc(int x) { return x + 1; }
 
+[Record] struct Item(int Value);
+
+T Create<T>(Factory<T> factory) { return factory(); }
+
 class Holder {
     public Fmt F;
     public Holder(Fmt f) { this.F = f; }
@@ -18,4 +22,10 @@ void Main() {
     var h = new Holder((string s, int n) => s + n.ToString());   // 字段（`h.F(...)` 直接调字段同包也还不支持，另案）
     Fmt g = h.F;
     Assert.Equal("n=3", g("n=", 3));
+    // 只有返回位引用型参。导入后 lambda 仍须采用 Item 的结构体返回约定。
+    int offset = 30;
+    Factory<Item> make = () => new Item(offset + 12);
+    Item item = Create<Item>(make);
+    GC.ForceCollect();
+    Assert.Equal(42, item.Value);
 }

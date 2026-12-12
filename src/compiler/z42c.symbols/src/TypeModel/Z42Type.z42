@@ -806,7 +806,9 @@ public sealed class Z42UnknownType : Z42Type {
     // 使 AccessChecker.CheckTypeRef 能报「undefined type: <name>」（E0443）。
     // 空串 = 匿名 Unknown（var 无 init / 错误恢复），不触发 E0443（非「具名未定义类型」）。
     public string UnresolvedName;
-    public Z42UnknownType() { this.UnresolvedName = ""; }
+    // 名称已解析但类型实参无效，不能当成缺失 using。
+    public string TypeArgumentError;
+    public Z42UnknownType() { this.UnresolvedName = ""; this.TypeArgumentError = ""; }
     public override string Name() { return "<unknown>"; }
     public override bool IsAssignableTo(Z42Type other) {
         if (other is Z42ErrorType) { return true; }
