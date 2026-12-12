@@ -756,6 +756,7 @@ void test_generator_broken_output_errors_land_in_union_cms() {
     string gzPath = _writeFixtureGeneratorZpkg(dirs);
     CompileInputs cin = _inputs("namespace GenBad;\n[Broken] class Widget { }\n", "lib");
     cin.Name = "demo.genbad";
+    cin.Report = new CompileStageReport();
     cin.LibsDirs = dirs; cin.LibsDirsN = dirs.Length;
     string[] az = new string[1]; az[0] = gzPath;
     cin.AnalyzerZpkgs = az; cin.AnalyzerZpkgCount = 1;
@@ -768,10 +769,12 @@ void test_generator_broken_output_errors_land_in_union_cms() {
     // ③ 🔴 关键：`Cms` 比**用户源文件数**多，且出错的那个 CU 就在多出来的那段里。
     //    按 srcs.Length（这里 = 1）迭代的循环，恰好**看不到**它。
     Assert.True(art.CmCount > cin.SrcCount);
+    Assert.Equal(art.CmCount, art.CuDiags.Length);
+    Assert.False(cin.Report.AssemblyStarted);
     bool errorBeyondSources = false;
     int i = cin.SrcCount;
     while (i < art.CmCount) {
-        if (art.Cms[i].ErrorCount > 0 && art.Cms[i].DiagCount > 0) { errorBeyondSources = true; }
+        if (art.Cms[i].ErrorCount > 0 && art.CuDiags[i].Count > 0) { errorBeyondSources = true; }
         i = i + 1;
     }
     Assert.True(errorBeyondSources);

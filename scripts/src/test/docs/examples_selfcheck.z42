@@ -7,6 +7,7 @@ using Std.Threading;
 
 int _selfcheckExamplesStage() {
     _selfcheckExampleParallel();
+    _selfcheckExampleStderr();
     string root = _root();
     string dir = _xtaskWork(root, "examples-stage");
     string? home = Environment.GetEnvironmentVariable("Z42_HOME");
@@ -43,6 +44,30 @@ int _selfcheckExamplesStage() {
     }
     Console.WriteLine("  ✅ examples stage: skip and explicit SDK without local build");
     return 0;
+}
+
+void _selfcheckExampleStderr() {
+    string dir = Directory.CreateTempDir("xtask-example-stream");
+    try {
+        string path = Path.Join(dir, "stream.console");
+        string error = "$ cat missing.txt\n[stderr]\ncat: no such file\n[exit: 1]\n";
+        _gateAssert(_renderTranscript(_parseTranscript(error)) == error, "stderr marker survives rendering");
+        File.WriteAllText(path, error);
+        _gateAssert(!_runTranscript("", path, 1000, false, false).Failed, "stderr and nonzero exit match together");
+
+        // Identical text on stdout must fail, including in update mode.
+        File.WriteAllText(Path.Join(dir, "value.txt"), "cat: no such file");
+        string wrong = "$ cat value.txt\n[stderr]\ncat: no such file\n";
+        File.WriteAllText(path, wrong);
+        ExampleRunResult bad = _runTranscript("", path, 1000, true, false);
+        foreach (var line in bad.Diagnostics.Split("\n")) {
+            string kept = line.Trim();
+            if (kept.StartsWith("sandbox kept: ")) { Directory.Delete(kept.Substring(14), true); }
+        }
+        _gateAssert(bad.Failed && bad.Diagnostics.Contains("expected empty stdout")
+            && bad.Diagnostics.Contains(path + ":1") && File.ReadAllText(path) == wrong,
+            "bless cannot accept output on the wrong stream");
+    } finally { Directory.Delete(dir, true); }
 }
 
 class ExampleVisits { public int[] Counts = new int[3]; }

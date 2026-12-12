@@ -215,7 +215,11 @@ void test_host_forward_reuses_unchanged_original_units_and_invalidates_on_remova
         string meta = CacheStore.MetaPath(_cache(o), "1.z42");
         string saved = File.ReadAllText(meta);
         Assert.True(saved.Contains("generated "));
-        File.WriteAllText(meta, saved.Replace("generated ", "generated stale-"));
+        // 生成键失效后，旧诊断也不能回填进本轮快照。重写的 meta 应与原始冷构建一致。
+        CacheMeta stale = CacheStore.Parse(saved, "1.z42");
+        stale.Diags = new string[] { "stale warning" };
+        stale.DiagCount = 1;
+        File.WriteAllText(meta, CacheStore.Serialize(stale).Replace("generated ", "generated stale-"));
         Assert.Equal(BuildExit.Ok, session.Run().Code);
         Assert.Equal(2, session.Report.CachedInputs);
         Assert.Equal(0, session.Report.ReusedIr);
