@@ -60,19 +60,6 @@ runs:
         name: z42vm-macos-arm64
         path: artifacts/build/runtime/release-dynamic
 
-    - name: Validate simulator host VM
-      if: ${{ inputs.vm == 'prebuilt-macos-arm64' }}
-      shell: bash
-      run: |
-        set -euo pipefail
-        test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
-        cd artifacts/build/runtime/release-dynamic
-        for lib in libz42 libz42_jit libz42_compression libz42_crypto; do
-          test -s "$lib.dylib" || { echo "Missing host library: $lib.dylib" >&2; exit 1; }
-        done
-        chmod +x z42vm
-        ./z42vm --version
-
     - name: Setup Rust
       if: ${{ inputs.setup-rust == 'true' || inputs.rust-targets != '' || (inputs.vm != 'prebuilt-macos-arm64' && !(inputs.vm == 'prebuilt' && runner.os == 'Linux' && runner.arch == 'X64')) }}
       uses: dtolnay/rust-toolchain@stable
@@ -134,6 +121,22 @@ runs:
     - name: Put the xtask CI shim on PATH
       shell: bash
       run: echo "$GITHUB_WORKSPACE/.github/ci" >> "$GITHUB_PATH"
+
+    # The shim uses the seed SDK, independently of the VM being checked.
+    - name: Validate simulator host VM
+      if: ${{ inputs.vm == 'prebuilt-macos-arm64' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
+        bin=artifacts/build/runtime/release-dynamic
+        for lib in libz42 libz42_jit libz42_compression libz42_crypto; do
+          test -s "$bin/$lib.dylib" || { echo "Missing host library: $lib.dylib" >&2; exit 1; }
+        done
+        chmod +x "$bin/z42vm"
+        reported=$("$bin/z42vm" --version)
+        [[ "$reported" == "z42vm "[0-9]* ]] || { echo "Invalid simulator host VM version output" >&2; exit 1; }
+        GITHUB_OUTPUT='' xtask ci verify-release-version --version "${reported#z42vm }"
 
     # z42vm + native cdylibs (libz42, libz42_compression, …) — host-matched, fresh.
     # `xtask build runtime` = the workspace `cargo build --release` (target-dir

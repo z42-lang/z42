@@ -139,7 +139,15 @@ void _ciBootstrapAvailabilityChecks() {
         && retry.Contains("github.event.action == 'requested'"), "stale cleanup starts from a requested event before the old run can finish");
 }
 
-// Exercise the same-run macOS host artifact contract without requiring Xcode.
+// Exercise the actual action body without Xcode. The real verifier is tested in release.z42.
+bool _ciSimulatorHostAccepts(string dir, string body, string os = "macOS", string arch = "ARM64") {
+    string shim = "xtask() { test \"$#\" = 4 && test \"$1 $2 $3\" = 'ci verify-release-version --version' "
+        + "&& test \"$4\" = \"$EXPECTED_VM_VERSION\" && test -z \"$GITHUB_OUTPUT\"; }\n";
+    return new Process("bash").Arg("-c").Arg(shim + body).WorkingDirectory(dir)
+        .Env("RUNNER_OS", os).Env("RUNNER_ARCH", arch).Env("GITHUB_OUTPUT", "not-for-release")
+        .Env("EXPECTED_VM_VERSION", _vRead(_root(), "project.version")).Run().ExitCode == 0;
+}
+
 void _ciSimulatorHostChecks() {
     string workflow = File.ReadAllText(Path.Join(_root(), ".github/workflows/ci.yml"));
     string action = File.ReadAllText(Path.Join(_root(), ".github/actions/xtask-bootstrap-artifact/action.yml"));
@@ -154,21 +162,27 @@ void _ciSimulatorHostChecks() {
         && !action.Contains("run-id:") && action.Contains("inputs.vm != 'deferred' && inputs.vm != 'prebuilt-macos-arm64'"),
         "simulator jobs consume their producer's host executable and libraries without rebuilding");
     string body = _ciShellBody(action, "Validate simulator host VM");
+    int shim = action.IndexOf("Put the xtask CI shim on PATH");
+    _gateAssert(shim >= 0 && shim < action.IndexOf("Validate simulator host VM"), "host version check needs the seed SDK shim");
     string dir = _xtaskWork(_root(), "ci simulator host");
     string bin = "artifacts/build/runtime/release-dynamic/";
     _resetDir(dir);
     try {
-        _scWrite(dir, bin + "z42vm", "#!/bin/sh\ntest \"$1\" = --version\n");
         foreach (var name in new string[]{ "libz42", "libz42_jit", "libz42_compression", "libz42_crypto" }) {
             _scWrite(dir, bin + name + ".dylib", "fixture");
         }
-        string host = "export RUNNER_OS=macOS RUNNER_ARCH=ARM64\n";
-        new Process("bash").Arg("-c").Arg(host + body).WorkingDirectory(dir).Run().EnsureSuccess();
-        _gateAssert(new Process("bash").Arg("-c").Arg("export RUNNER_OS=Linux RUNNER_ARCH=X64\n" + body)
-            .WorkingDirectory(dir).Run().ExitCode != 0, "reject wrong simulator host");
+        string vm = "#!/bin/sh\nset -eu\ntest \"$1\" = --version\n";
+        string valid = "echo \"z42vm $EXPECTED_VM_VERSION\"\n";
+        foreach (var invalid in new string[]{ "exit 0\n", "echo \"z42vm $EXPECTED_VM_VERSION-wrong\"\n",
+            "echo \"$EXPECTED_VM_VERSION\"\n", valid + "exit 7\n" }) {
+            _scWrite(dir, bin + "z42vm", vm + invalid);
+            _gateAssert(!_ciSimulatorHostAccepts(dir, body), "reject invalid simulator host version: " + invalid);
+        }
+        _scWrite(dir, bin + "z42vm", vm + valid);
+        _gateAssert(_ciSimulatorHostAccepts(dir, body), "accept matching simulator host version");
+        _gateAssert(!_ciSimulatorHostAccepts(dir, body, "Linux", "X64"), "reject wrong simulator host");
         File.Delete(Path.Join(dir, bin + "libz42_crypto.dylib"));
-        _gateAssert(new Process("bash").Arg("-c").Arg(host + body).WorkingDirectory(dir).Run().ExitCode != 0,
-            "reject missing simulator host dependencies");
+        _gateAssert(!_ciSimulatorHostAccepts(dir, body), "reject missing simulator host dependencies");
     } finally { Directory.Delete(dir, true); }
-    Console.WriteLine("  ✓ simulator host VM: same-run reuse, platform and missing-library checks");
+    Console.WriteLine("  ✓ simulator host VM: same-run reuse, version, platform and missing-library checks");
 }
