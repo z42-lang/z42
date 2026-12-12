@@ -4,7 +4,6 @@
 namespace Z42.Pipeline;
 
 using Std.IO;
-using Z42.IR;
 using Z42.Package;
 using Z42.Project;   // UserCache
 
@@ -131,12 +130,9 @@ public static class NsIndexCache {
     // nsMap + 路由 + 惰性 world + 惰性 libOpened，**不 open 任何包**；仅 prelude 现开 + reconcile
     // （首轮需要）。产出与未命中（open-all）路径等价：同一 sorted 顺序 → nsMap first-wins 一致、
     // 路由等价（EnsureFq 扫全部匹配 pair，非 first-wins，与顺序无关）。
-    [Suppress("style.fnLinesHard", "63 body lines；拆分见 code-organization.md")]
     internal static DepScanResult _scanFromIndex(string[] paths, NsIndexEntry[] idx, string excludeName,
                                                 string excludeZpkg, string[] declaredDeps, int declaredCount) {
-        var index = new DependencyIndex();
-        string[] nsNames = new string[8]; string[] nsFiles = new string[8]; int nsCount = 0;
-        ExportedModuleZ[] exported = new ExportedModuleZ[8]; string[] exportedPkg = new string[8]; int exportedCount = 0;
+        DepScanResult res = DepScan._emptyScan();
         int cap = paths.Length;
         // 惰性 world（LazyFromPairs）+ 路由 pair
         string[] worldPaths = new string[cap]; string[] worldDirs = new string[cap]; int worldCount = 0;
@@ -154,20 +150,10 @@ public static class NsIndexCache {
                 string basename = e.Basename;
                 int wIdx = worldCount;
                 worldPaths[wIdx] = paths[pi]; worldDirs[wIdx] = dir; worldCount = worldCount + 1;
+                DepScan._addProviders(res, e.Nss, basename);
                 int a = 0;
                 while (a < e.Nss.Length) {
                     string nsv = e.Nss[a];
-                    // fix-crosspkg-ns-reachability：判重改 (ns, file) 整对 —— **必须与
-                    // `DepScan.ScanDirs` 的非缓存路径逐字一致**，否则命中缓存与否会产出两份不同的
-                    // nsMap（该函数头注写着「产出与 open-all 路径等价」，这就是那条等价性）。
-                    if (DepScan._nsPairIndexOf(nsNames, nsFiles, nsCount, nsv, basename) < 0) {
-                        if (nsCount == nsNames.Length) {
-                            string[] b1 = new string[nsNames.Length * 2]; string[] b2 = new string[nsNames.Length * 2];
-                            int k = 0; while (k < nsCount) { b1[k] = nsNames[k]; b2[k] = nsFiles[k]; k = k + 1; }
-                            nsNames = b1; nsFiles = b2;
-                        }
-                        nsNames[nsCount] = nsv; nsFiles[nsCount] = basename; nsCount = nsCount + 1;
-                    }
                     if (pairN == pairNs.Length) {
                         string[] c1 = new string[pairNs.Length * 2]; int[] c2 = new int[pairIdx.Length * 2];
                         int k = 0; while (k < pairN) { c1[k] = pairNs[k]; c2[k] = pairIdx[k]; k = k + 1; }
@@ -193,9 +179,7 @@ public static class NsIndexCache {
             }
             pi = pi + 1;
         }
-        LazyReconWorld lazyWorld = LazyReconWorld.LazyFromPairs(worldPaths, worldDirs, worldCount, pairNs, pairIdx, pairN);
-        DepScanResult res = new DepScanResult(index, nsNames, nsFiles, nsCount, exported, exportedPkg, exportedCount);
-        res.World = lazyWorld;
+        res.World = LazyReconWorld.LazyFromPairs(worldPaths, worldDirs, worldCount, pairNs, pairIdx, pairN);
         res.Opened = libOpened; res.OpenedDirs = libDirs; res.OpenedNames = libNames;
         res.Loaded = libLoaded; res.OpenedCount = libCount;
         res.OpenedPaths = libPaths;

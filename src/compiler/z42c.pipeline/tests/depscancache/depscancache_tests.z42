@@ -66,6 +66,22 @@ void test_untouched_zpkg_still_hits_the_cache() {
 }
 
 [Test]
+void test_timestamp_change_alone_discards_decoded_metadata() {
+    string dir = File.CreateTempDir("depscan-mtime");
+    try {
+        string path = Path.Join(dir, "steady-size.zpkg");
+        File.WriteAllBytes(path, _header(ZpkgWriterZ.Major, ZpkgWriterZ.Minor, 0));
+        CachedZpkg old = DepScanCache.Get(path);
+        old.Tsig = new ExportedModuleZ[0];
+        // 只改变缓存的时间戳，避免依赖文件系统的时间粒度。
+        old.MtimeMs = old.MtimeMs - 1L;
+        CachedZpkg fresh = DepScanCache.Get(path);
+        Assert.True(fresh != old && fresh.Tsig == null);
+        Assert.True(DepScanCache.Get(path) == fresh);
+    } finally { Directory.Delete(dir, true); }
+}
+
+[Test]
 void test_deleted_dependency_does_not_return_cached_types() {
     string dir = File.CreateTempDir("depscan-delete");
     string path = Path.Join(dir, "gone.zpkg");

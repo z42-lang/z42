@@ -103,6 +103,21 @@ public static class DepScanCache {
         DepScanCache._count = DepScanCache._count + 1;
         return e;
     }
+    // 同一个经文件守卫验证过的条目同时提供类型与签名，扫描之间只复用解码结果。
+    internal static void PresetMetadata(CachedZpkg entry, LazyReconWorld world, int index) {
+        if (entry.Types == null || entry.Mods == null) {
+            var metadata = ZpkgReader.ReadModuleMetadata(entry.Z, Path.GetDirectoryName(entry.Path));
+            entry.Types = metadata.Types;
+            entry.Mods = metadata.Sigs;
+        }
+        world.Preset(index, entry.Types, entry.Mods);
+    }
+
+    internal static ExportedModuleZ[] RebuildExports(CachedZpkg entry, LazyReconWorld world) {
+        entry.Tsig = TsigReconcile.Rebuild(entry.Z, Path.GetDirectoryName(entry.Path), world, entry.Types, entry.Mods);
+        return entry.Tsig;
+    }
+
     /// Drop cached views of an output before this process rewrites it.
     /// Same-size overwrites can land in the same filesystem timestamp tick.
     public static void InvalidateOutput(string path) {
