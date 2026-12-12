@@ -185,6 +185,7 @@ void _checkChangedPlans(FlowConfig cfg) {
     }
     FlowPlan bench = _flowSelect(cfg, new string[]{ "src/compiler/z42c.optimization/benches/cfg_bench.z42" }, root);
     _gateAssert(String.Join(",", _flowStages(cfg, bench)) == "bench", "private compiler benchmarks select performance independently");
+    _checkCompilerBenchOwner(cfg, root);
     FlowPlan source = _flowSelect(cfg, new string[]{ "src/compiler/z42c.optimization/src/IrOpt.z42" }, root);
     _gateAssert(_strIn(_flowStages(cfg, source), "stdlib"), "production compiler source keeps consumers");
     _gateAssert(_strIn(_flowTestCommands(new string[]{ "examples/basics/hello/source.z42" }), "xtask test docs examples basics/hello"), "chapter context survives planning");
@@ -194,6 +195,23 @@ void _checkChangedPlans(FlowConfig cfg) {
     }
     FlowPlan native = _flowSelect(cfg, new string[]{ "src/runtime/tests/data/numz42-c/numz42.c" }, root);
     _gateAssert(_strIn(_flowStages(cfg, native), "stdlib"), "build.rs C input changes consumers");
+}
+
+// The standalone probe manifest omits the parent's lints. Keep the parent suite even when both change.
+void _checkCompilerBenchOwner(FlowConfig cfg, string root) {
+    string dir = "src/compiler/z42c.pipeline/benches/";
+    FlowPlan plan = _flowSelect(cfg, new string[]{
+        dir + "host_session_bench.z42", dir + "z42c.pipeline.bench.host-session.z42.toml",
+        dir + "cached_read/cached_read_fixture.z42"
+    }, root);
+    _gateAssert(String.Join(";", _flowLocalCommands(cfg, plan)) == "xtask bench stdlib z42c.pipeline",
+        "changed runs the parent benchmark suite once for multiple inputs");
+    string[] projects = _flowUnitProjects(cfg, plan, "bench", "");
+    _gateAssert(projects.Length == 1 && projects[0] == _selectUnitProject(_allUnitProjects(root, "bench"), "z42c.pipeline"),
+        "benchmark units inherit the workspace member manifest, not the standalone probe");
+    _gateAssert(String.Join(",", _flowStages(cfg, plan)) == "bench"
+        && String.Join(",", _flowOutputs(cfg, plan)) == "bench_stdlib" && !plan.Publish,
+        "compiler benchmark changes stay within the benchmark stage and CI measurement job");
 }
 
 // 选测漏选与过选的回归：这些路径的真实消费者不看目录名，看谁读它。
