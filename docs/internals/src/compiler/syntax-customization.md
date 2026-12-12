@@ -1,6 +1,6 @@
 # 语法定制：三层配置机制
 
-> **页型**: 决策页 ｜ **代码**: `src/compiler/z42c.core/src/LanguageFeatures.z42`（特性表）· `src/compiler/z42c.syntax/src/ParseTable.z42`（规则表）
+> **页型**: 决策页 ｜ **代码**: `src/compiler/z42c.core/src/LanguageFeatures.z42`（特性表）· `src/compiler/z42c.syntax/src/Parser/ParseTable.z42`（规则表）
 > **相关**: [源代码编译流程](source-compile.md) · [架构总览](architecture.md) · [工程模型、依赖解析与工作区编译](project-model.md) · [元编程 / 宏](metaprogramming.md) · [脚本化 charter（未实施）](scripting-charter.md)
 > **待办**: 第 3 层（`using syntax` 指令与 `operator` / `keyword` 用户声明）未实施
 
@@ -9,7 +9,7 @@
 > | 设计物 | 现状 |
 > |--------|------|
 > | `LanguageFeatures` 类 | **已接线**。`z42.toml [syntax]` → `ManifestLoader._parseSyntax` → `ManifestKnobs.Resolve`（唯一一次 resolve，未知名报错退出）→ `CompileInput.Features` → 解析入口喂给 `Parser`（`IncrementalTasks` / `IncrementalCompilation` / `BuildSession`）→ `Parser._requireFeature` 发 **E0301** |
-> | `ParseTable` 类 | **已存在**：`src/compiler/z42c.syntax/src/ParseTable.z42` —— 绑定力 / led 角色 / 特性名 + 语句步骤顺序 `StmtRules` |
+> | `ParseTable` 类 | **已存在**：`src/compiler/z42c.syntax/src/Parser/ParseTable.z42` —— 绑定力 / led 角色 / 特性名 + 语句步骤顺序 `StmtRules` |
 > | `z42.toml` 的 `[syntax]` 节 | **已存在**；字段见[清单参考](https://z42-lang.github.io/z42/reference/toolchain/z42-toml.html) |
 > | `using syntax` 指令（配置来源②）| **不存在** |
 > | `operator` / `keyword` 用户声明（第 3 层）| **不存在** |
@@ -138,7 +138,7 @@ using syntax bitwise = true;
 
 **🔴 实际形态与下面这几段画的不同**：z42 **无 delegate**（且命名 delegate 跨 zpkg 会丢 FQ 名），
 所以 `nud:` / `led:` / `handler:` **函数指针在 z42c 里写不出来**。实际形态照
-`z42c.symbols/src/Types/BinaryTypeTable.z42` 的在仓先例：**int tag + if 链 + 一处集中派发**
+`z42c.symbols/src/TypeModel/BinaryTypeTable.z42` 的在仓先例：**int tag + if 链 + 一处集中派发**
 （`LedKind` / `PostfixKind` / `StmtStep` 是 tag，`ParseTable.LeftBp/Led/Postfix/Feature`
 是查询函数，`_parseExpr` 主循环按 tag 派发）。另外为避开热路径上的每轮分配，表是
 「常量 + 查询函数」而**不是**返回 `ParseRule` 对象。下面的概念形态仍然成立，读时把
@@ -359,8 +359,8 @@ var x = 2 ** 10;   // 展开为 Math.Pow(2, 10)
 | 批次 | 内容 | 落点 |
 |:----:|------|------|
 | **1** | 第 1 层配置来源 ①：`z42.toml` 解析出 `[syntax]` 节并构造 `LanguageFeatures`；把它一路传进解析器，**让第一个特性门真正生效**（当前所有开关都是死的） | `src/compiler/z42.project/`（manifest 模型 + loader）、`src/compiler/z42c.pipeline/`、`src/compiler/z42c.syntax/` |
-| **2** | 第 1 层配置来源 ②：词法/解析入口识别 `using syntax` 指令，按并集规则叠加到项目配置上 | `src/compiler/z42c.syntax/src/Lexer.z42` · `Parser.z42` |
-| **3** | 第 2 层：把 `_infixBp()` 与 `StmtParser` 的分发提取成 `ParseTable` / `StmtRules` 数据表，表项挂 `feature`；补一致性守门 | `src/compiler/z42c.syntax/src/ExprParser.z42` · `StmtParser.z42` |
+| **2** | 第 1 层配置来源 ②：词法/解析入口识别 `using syntax` 指令，按并集规则叠加到项目配置上 | `src/compiler/z42c.syntax/src/Lexer/Lexer.z42` · `Parser.z42` |
+| **3** | 第 2 层：把 `_infixBp()` 与 `StmtParser` 的分发提取成 `ParseTable` / `StmtRules` 数据表，表项挂 `feature`；补一致性守门 | `src/compiler/z42c.syntax/src/Parser/ExprParser.z42` · `StmtParser.z42` |
 | **4** | 第 3 层：词法器支持运行时注册 token pattern，`ParseTable` 支持运行时插入表项，实现 `operator` / `keyword` / `keyword alias` 的解析与展开 | 同上 + 新增脱糖模块 |
 
 顺序不可换：批 3 的表格化是批 4 运行时插入的前提，没有批 1 则任何特性门都无从验证。

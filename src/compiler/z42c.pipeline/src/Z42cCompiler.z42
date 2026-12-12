@@ -1,6 +1,6 @@
 // 编译服务实现与 Z42.Build 编译契约同包，供宿主静态绑定。
 // BuildSession 的 HostTarget 薄封装：Manifest 必填，编译选项与 CLI 共用决议；
-// req.Deps 的包目录组成依赖解析域，诊断经结构化结果返回。
+// 显式工作区域优先，普通请求使用 req.Deps 的包目录。诊断经结构化结果返回。
 namespace Z42.Pipeline;
 
 using Std.IO;
@@ -15,6 +15,9 @@ public class Z42cCompiler : ICompiler {
             return new CompileResult("", "", false,
                 "z42c: CompileRequest.Manifest is required (the flat-field request form was removed; pass the project manifest)");
         }
+        if (req.WorkspaceDomain != null && req.Manifest.Project.Name != req.WorkspaceDomain.Target) {
+            return new CompileResult("", "", false, "workspace request does not match its planned package");
+        }
         return Z42cCompiler._viaSession(req);
     }
 
@@ -23,9 +26,15 @@ public class Z42cCompiler : ICompiler {
         return new PluginCheck(pi.Error, PluginCaps.ForBuild(pi.Caps), PluginCaps.Describe(pi.Caps));
     }
 
-    // HostTarget：packed 单产物、不解析 path 闭包（z42b 自己编排闭包）、增量按请求（req.Incremental）。
-    // 解析域 = req.Deps 各 zpkg 的父目录集。
-    private static CompileResult _viaSession(CompileRequest req) {
+    // 工作区必须沿用计划的目录顺序和可见性。普通请求按首次出现顺序保留依赖父目录。
+    private static void _selectBaseLibs(CompileRequest req, BuildOptions o) {
+        if (req.WorkspaceDomain != null) {
+            o.WorkspaceDomain = req.WorkspaceDomain;
+            o.BaseLibs = req.WorkspaceDomain.Directories;
+            o.BaseLibsN = o.BaseLibs.Length;
+            return;
+        }
+        if (req.Deps.Length == 0) { return; }
         string[] libs = new string[req.Deps.Length];
         int libsN = 0;
         int d = 0;
@@ -34,26 +43,24 @@ public class Z42cCompiler : ICompiler {
             if (dir == "") { dir = "."; }
             bool seen = false;
             int k = 0;
-            while (k < libsN) { if (libs[k] == dir) { seen = true; } k = k + 1; }
+            while (k < libsN) { if (libs[k] == dir) { seen = true; break; } k = k + 1; }
             if (!seen) { libs[libsN] = dir; libsN = libsN + 1; }
             d = d + 1;
         }
+        o.BaseLibs = libs; o.BaseLibsN = libsN;
+    }
+
+    // HostTarget：packed 单产物、不解析 path 闭包（z42b 自己编排闭包）、增量按请求（req.Incremental）。
+    private static CompileResult _viaSession(CompileRequest req) {
         CollectingReporter rep = new CollectingReporter();
-        if (req.WorkspaceDomain != null) {
-            if (req.Manifest.Project.Name != req.WorkspaceDomain.Target) {
-                return new CompileResult("", "", false, "workspace request does not match its planned package");
-            }
-            libs = req.WorkspaceDomain.Directories; libsN = libs.Length;
-        }
         BuildOptions o = new BuildOptions(req.Manifest, req.SourceDir, BuildRole.HostTarget, req.Profile == "release", rep);
         if (req.PackageName != "") { o.Label = req.PackageName; }
-        o.BaseLibs = libs; o.BaseLibsN = libsN;
+        Z42cCompiler._selectBaseLibs(req, o);
         o.OutputZpkg = req.OutputZpkg;
         o.Excludes = req.Excludes; o.ExcludesCount = req.ExcludesCount;
         o.ParentPkg = req.ParentPkg;
         o.HarnessUnit = req.HarnessUnit;   // 类型位 harness（deps-plugin-routing 第③刀）
         o.Incremental = req.Incremental;
-        o.WorkspaceDomain = req.WorkspaceDomain;
         BuildResult br = new BuildSession(o).Run();
         CompileResult res = new CompileResult(br.OutZpkg, br.OutZsym, br.Code == BuildExit.Ok, rep.ErrorsText());
         res.Warnings = rep.WarningsText();
