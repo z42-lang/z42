@@ -220,6 +220,71 @@ void test_exported_token_observes_cancellation_after_its_binding_exits() {
 }
 
 [Test]
+async void test_token_tracks_bound_node_across_await_and_shield() {
+    var outer = new CancellationSource();
+    var inner = new CancellationSource();
+    using var binding = Cancellation.Bind(outer);
+    var saved = Cancellation.CurrentToken;
+    {
+        using var nested = Cancellation.Bind(inner);
+        var first = Cancellation.CurrentToken;
+        Assert.False(first.IsCanceled);
+        Assert.False(Cancellation.IsRequested);
+        {
+            using var shield = Cancellation.Shield();
+            await Task.Yield();
+            inner.Cancel();
+            Assert.False(Cancellation.IsRequested);
+            Assert.True(first.IsCanceled);
+            Assert.True(Cancellation.CurrentToken.IsCanceled);
+            Assert.False(saved.IsCanceled);
+        }
+        Assert.True(Cancellation.IsRequested);
+    }
+    Assert.False(Cancellation.IsRequested);
+    Assert.False(Cancellation.CurrentToken.IsCanceled);
+    outer.Cancel();
+    Assert.True(saved.IsCanceled);
+    Assert.True(Cancellation.IsRequested);
+}
+
+[Test]
+void test_deadline_changes_request_without_canceling_token() {
+    using var binding = Cancellation.Bind(new CancellationSource());
+    var saved = Cancellation.CurrentToken;
+    {
+        using var deadline = Task.Timeout(0);
+        Assert.True(Cancellation.IsRequested);
+        Assert.False(saved.IsCanceled);
+        Assert.False(Cancellation.CurrentToken.IsCanceled);
+    }
+    Assert.False(Cancellation.IsRequested);
+}
+
+CancellationToken[] CaptureCanceledCopies() {
+    var source = new CancellationSource();
+    using var binding = Cancellation.Bind(source);
+    var first = Cancellation.CurrentToken;
+    var copies = new CancellationToken[] { first, first, Cancellation.CurrentToken };
+    source.Cancel();
+    return copies;
+}
+
+[Test]
+void test_token_array_keeps_shared_and_independent_exports_alive() {
+    var copies = CaptureCanceledCopies();
+    copies[0] = default(CancellationToken);
+    GC.ForceCollect();
+    Assert.False(copies[0].IsCanceled);
+    Assert.True(copies[1].IsCanceled);
+    Assert.True(copies[2].IsCanceled);
+    copies[2] = default(CancellationToken);
+    GC.ForceCollect();
+    using var binding = Cancellation.Bind(copies[1]);
+    Assert.True(Cancellation.IsRequested);
+}
+
+[Test]
 async void test_task_local_survives_await_and_is_copy_on_write_for_children() {
     Locals.Name.Value = "parent";
     Assert.Equal("parent", await ReadName());
