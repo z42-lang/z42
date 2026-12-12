@@ -1,0 +1,143 @@
+// requires-caps: threads
+namespace Z42PoolCopyBench;
+
+using Std.Harness;
+using Std.IO;
+using Std.Threading;
+
+// Read 的上限仍是调用方请求的大小，不能被桶的向上取整放大。
+void copyStream(Stream source, Stream dest, int size, ByteArrayPool pool) {
+    if (pool == null) {
+        source.CopyTo(dest, size);
+        return;
+    }
+    if (!source.CanRead() || !dest.CanWrite()) { throw new NotSupportedException("copy"); }
+    if (size <= 0) { throw new ArgumentException("size"); }
+    var lease = pool.Rent(size);
+    try {
+        byte[] buf = lease.Buffer();
+        while (true) {
+            int n = source.Read(buf, 0, size);
+            if (n <= 0) { break; }
+            dest.Write(buf, 0, n);
+        }
+    } finally { lease.Dispose(); }
+}
+
+byte[] payload(int size, int salt) {
+    byte[] data = new byte[size * 2 + 3];
+    for (int i = 0; i < data.Length; i++) { data[i] = (byte)((i * 31 + salt) % 251); }
+    return data;
+}
+
+class CopyWorker {
+    public Channel<int> Jobs = new Channel<int>(1);
+    public Channel<string> Done = new Channel<string>(1);
+    public Thread Handle;
+    private byte[] _data;
+    private MemoryStream _source;
+    private MemoryStream _dest = new MemoryStream();
+
+    public CopyWorker(int size, int salt) {
+        this._data = payload(size, salt);
+        this._source = new MemoryStream(this._data);
+    }
+
+    public void Run(int size, ByteArrayPool pool) {
+        this.Done.Send("");
+        while (true) {
+            int job = this.Jobs.Recv();
+            if (job == 0) { return; }
+            string error = "";
+            try {
+                this._source.Seek(0, 0);
+                this._dest.Seek(0, 0);
+                copyStream(this._source, this._dest, size, job == 1 ? null : pool);
+                if (this._dest.Position() != this._data.Length) { error = "incomplete copy"; }
+            } catch (Exception e) { error = "copy failed: " + e.Message; }
+            this.Done.Send(error);
+        }
+    }
+
+    public void Check() {
+        byte[] got = this._dest.ToArray();
+        Assert.Equal(this._data.Length, got.Length);
+        for (int i = 0; i < got.Length; i++) {
+            if (got[i] != this._data[i]) { throw new Exception("bad copy at " + i.ToString()); }
+        }
+    }
+}
+
+// 每个工作线程独占两个流和一条任务通道，所有线程共享同一个池。
+// 一次采样派发每线程一次复制，包含同步往返，不含线程启动与最终校验。
+void dispatch(CopyWorker[] workers, bool pooled) {
+    foreach (var w in workers) { w.Jobs.Send(pooled ? 2 : 1); }
+    string failure = "";
+    foreach (var w in workers) {
+        string error = w.Done.Recv();
+        if (error != "") { failure = error; }
+    }
+    if (failure != "") { throw new Exception(failure); }
+}
+
+void withWorkers(int size, int count, Action<CopyWorker[]> run, int retained) {
+    var pool = new ByteArrayPool(65536);
+    CopyWorker[] workers = new CopyWorker[count];
+    try {
+        for (int i = 0; i < count; i++) {
+            var worker = new CopyWorker(size, i + 1);
+            worker.Handle = Thread.Start(() => worker.Run(size, pool));
+            workers[i] = worker;
+            worker.Done.Recv();
+        }
+        run(workers);
+        foreach (var w in workers) { w.Check(); }
+        Assert.Equal(retained, pool.RetainedBytes());
+    } finally {
+        foreach (var w in workers) {
+            if (w != null) { w.Jobs.Send(0); w.Handle.Join(); }
+        }
+        pool.Trim();
+    }
+}
+
+void copyBatch(Bencher b, int size, int count, bool pooled) {
+    int retained = pooled && size <= 65536 ? size : 0;
+    withWorkers(size, count, workers => {
+        dispatch(workers, pooled);
+        b.iter(() => dispatch(workers, pooled));
+    }, retained);
+}
+
+[Benchmark]
+void copy_64_fresh_1(Bencher b) { copyBatch(b, 64, 1, false); }
+[Benchmark]
+void copy_64_pool_1(Bencher b) { copyBatch(b, 64, 1, true); }
+[Benchmark]
+void copy_4k_fresh_1(Bencher b) { copyBatch(b, 4096, 1, false); }
+[Benchmark]
+void copy_4k_pool_1(Bencher b) { copyBatch(b, 4096, 1, true); }
+[Benchmark]
+void copy_64k_fresh_1(Bencher b) { copyBatch(b, 65536, 1, false); }
+[Benchmark]
+void copy_64k_pool_1(Bencher b) { copyBatch(b, 65536, 1, true); }
+[Benchmark]
+void copy_oversize_fresh_1(Bencher b) { copyBatch(b, 65537, 1, false); }
+[Benchmark]
+void copy_oversize_pool_1(Bencher b) { copyBatch(b, 65537, 1, true); }
+[Benchmark]
+void copy_64_fresh_4(Bencher b) { copyBatch(b, 64, 4, false); }
+[Benchmark]
+void copy_64_pool_4(Bencher b) { copyBatch(b, 64, 4, true); }
+[Benchmark]
+void copy_4k_fresh_4(Bencher b) { copyBatch(b, 4096, 4, false); }
+[Benchmark]
+void copy_4k_pool_4(Bencher b) { copyBatch(b, 4096, 4, true); }
+[Benchmark]
+void copy_64k_fresh_4(Bencher b) { copyBatch(b, 65536, 4, false); }
+[Benchmark]
+void copy_64k_pool_4(Bencher b) { copyBatch(b, 65536, 4, true); }
+[Benchmark]
+void copy_oversize_fresh_4(Bencher b) { copyBatch(b, 65537, 4, false); }
+[Benchmark]
+void copy_oversize_pool_4(Bencher b) { copyBatch(b, 65537, 4, true); }

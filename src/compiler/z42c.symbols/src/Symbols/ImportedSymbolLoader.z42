@@ -87,6 +87,25 @@ public sealed class ImportedSymbols {
     }
 }
 
+// 每次 Load 独立创建。数组与元数表在预扫描后只读，符号写入本次的 ImportedSymbols。
+internal sealed class ImportActivation {
+    public readonly int[] Order;
+    public readonly int Count;
+    public readonly bool[] Tier0;
+    public readonly bool[] Active;
+    public readonly StrMap PrimaryArity;
+    public readonly StrMap AllArity;
+
+    public ImportActivation(int[] order, int count, bool[] tier0, bool[] active, StrMap primary, StrMap all) {
+        this.Order = order;
+        this.Count = count;
+        this.Tier0 = tier0;
+        this.Active = active;
+        this.PrimaryArity = primary;
+        this.AllArity = all;
+    }
+}
+
 public static partial class ImportedSymbolLoader {
 
     private static ConstraintSet _constraintSetOf(ImportedSymbols r, ExportedClassZ cl) {
@@ -189,7 +208,17 @@ public static partial class ImportedSymbolLoader {
     public static ImportedSymbols Load(ExportedModuleZ[] exported, string[] pkgNames, int exportedCount,
                                        string[] usings, int usingCount, string parentPkg,
                                        string[] allowedDeps, int allowedCount) {
+        ImportActivation plan = ImportedSymbolLoader._prepare(exported, pkgNames, exportedCount,
+            usings, usingCount, allowedDeps, allowedCount);
         var r = new ImportedSymbols();
+        ImportedSymbolLoader._registerSkeletons(r, exported, pkgNames, parentPkg, plan);
+        ImportedSymbolLoader._fillMembers(r, exported, pkgNames, parentPkg, plan);
+        ImportedSymbolLoader._applyImpls(r, exported, pkgNames, plan);
+        return r;
+    }
+
+    private static ImportActivation _prepare(ExportedModuleZ[] exported, string[] pkgNames, int exportedCount,
+                                             string[] usings, int usingCount, string[] allowedDeps, int allowedCount) {
         // ── 激活集与建表序（`_activationOrder`，LoadPhases 分片）：第 0 档 = 旧口径 prelude ∪ 提供 using 的包，
         // 第 1 档 = 其余候选（先 0 档后 1 档建表 ⇒ 短名 first-wins 与 arity-mangle 对第 0 档逐字节不变）。
         bool[] tier0 = new bool[exportedCount];
@@ -197,8 +226,6 @@ public static partial class ImportedSymbolLoader {
         int orderN = 0;
         int[] order = ImportedSymbolLoader._activationOrder(exported, pkgNames, exportedCount, usings, usingCount,
             allowedDeps, allowedCount, tier0, active, ref orderN);
-        int i = 0;   // 后续各相位循环共用的槽位（函数级槽位语义，与拆分前同款）
-        int oi = 0;
         // ── Pre-scan：检测 imported 同名不同 arity 的类，泛型版需 arity-mangle（镜像 local
         // SymbolCollector pre-scan + C# NeedsMangle）。否则 arity-0 base 与 arity-N 泛型
         // （如 MulticastException / MulticastException<TResult>）撞键 → first-wins 丢泛型 →
@@ -210,63 +237,67 @@ public static partial class ImportedSymbolLoader {
         if (orderN > 0 && !tier0[order[orderN - 1]]) {
             impMultiAll = ImportedSymbolLoader._multiArity(exported, exportedCount, active);
         }
-        // ── Phase1：骨架（短名 → 空成员 Z42ClassType + 接口名表）── 单模块实现见 LoadPhases 分片
-        //（类 / 接口 / 枚举三段：`_skeletonClasses` / `_skeletonInterfaces` / `_skeletonEnums`）。
-        oi = 0;
-        while (oi < orderN) {
-            i = order[oi];
+        return new ImportActivation(order, orderN, tier0, active, impMultiArity, impMultiAll);
+    }
+
+    // 短名首次登记优先。所有模块的骨架齐备后，成员和约束才能解析跨模块引用。
+    private static void _registerSkeletons(ImportedSymbols r, ExportedModuleZ[] exported, string[] pkgNames,
+                                           string parentPkg, ImportActivation plan) {
+        for (int oi = 0; oi < plan.Count; oi++) {
+            int i = plan.Order[oi];
             ExportedModuleZ em = exported[i];
-            ImportedSymbolLoader._skeletonClasses(r, em, pkgNames[i], tier0[i], impMultiArity, impMultiAll, parentPkg);
+            ImportedSymbolLoader._skeletonClasses(r, em, pkgNames[i], plan.Tier0[i], plan.PrimaryArity, plan.AllArity, parentPkg);
             ImportedSymbolLoader._skeletonInterfaces(r, em, pkgNames[i], parentPkg);
             ImportedSymbolLoader._skeletonEnums(r, em, pkgNames[i], parentPkg);
-            oi = oi + 1;
         }
+    }
+
+    private static void _fillMembers(ImportedSymbols r, ExportedModuleZ[] exported, string[] pkgNames,
+                                      string parentPkg, ImportActivation plan) {
         // ── Phase2：成员填充（骨架齐备后解析类型可互指）──
         // 类成员先填（perf-parallel-import-fill）：`_fillClass` 只读 Phase1 建好的表、只写它自己那个类对象，
         // 类与类之间互不依赖 ⇒ 按「类」分组并行（同一个类的多份——partial 跨模块——同组、保原序，由一个任务
         // 独占）。先收集再一次 ParallelFor；收集序 = 原逐模块序，所以每个类拿到的成员与登记顺序和串行逐字节一致。
         // 委托 / 自由函数 / 接口方法不依赖已填的类成员（`_resolve` 只查骨架表），仍在下面逐模块串行。
-        ImportedSymbolLoader._fillClasses(r, exported, order, orderN, tier0, impMultiArity, impMultiAll);
+        ImportedSymbolLoader._fillClasses(r, exported, plan);
         if (r.HasUnions) { ImportedSymbolLoader._buildUnionLayouts(r); }
-        oi = 0;
-        while (oi < orderN) {
-            i = order[oi];
+        for (int oi = 0; oi < plan.Count; oi++) {
+            int i = plan.Order[oi];
             ExportedModuleZ em = exported[i];
             ImportedSymbolLoader._fillDelegatesAndFunctions(r, em, pkgNames[i], parentPkg);   // delegate + 自由函数（LoadPhases 分片）
             ImportedSymbolLoader._fillInterfaceMethods(r, em);   // imported 接口方法 + 父接口实参（LoadPhases 分片）
-            oi = oi + 1;
         }
-        // ── Phase3：impl 合并（L3-Impl2；镜像 C# MergeImpls）——方法并入 imported target，trait 入其接口集 ──
-        i = 0;
-        while (i < exportedCount) {
-            if (active[i]) {
+    }
+
+    // impl 必须按原始输入顺序登记以保持重复诊断顺序，仅第 0 档可合并到目标类。
+    private static void _applyImpls(ImportedSymbols r, ExportedModuleZ[] exported, string[] pkgNames, ImportActivation plan) {
+        for (int i = 0; i < plan.Active.Length; i++) {
+            if (plan.Active[i]) {
                 ExportedModuleZ em = exported[i];
                 int c = 0;
                 while (c < em.ImplCount) {
                     ExportedImplZ entry = em.Impls[c];
                     ImportedSymbolLoader._noteImpl(r, entry, pkgNames[i]);
-                    if (tier0[i] && ImportedSymbolLoader._mergeImpl(r, entry) && !r.AppliedImplPackages.Contains(pkgNames[i])) {
+                    if (plan.Tier0[i] && ImportedSymbolLoader._mergeImpl(r, entry) && !r.AppliedImplPackages.Contains(pkgNames[i])) {
                         r.AppliedImplPackages.Add(pkgNames[i]);
                     }
                     c = c + 1;
                 }
             }
-            i = i + 1;
         }
-        return r;
     }
 
-    private static void _fillClasses(ImportedSymbols r, ExportedModuleZ[] exported, int[] order,
-                                     int orderN, bool[] tier0, StrMap impMultiArity, StrMap impMultiAll) {
+    private static void _fillClasses(ImportedSymbols r, ExportedModuleZ[] exported, ImportActivation plan) {
         ClassFillTask fill = new ClassFillTask(r);
         int oi = 0;
-        while (oi < orderN) {
-            int i = order[oi];
+        while (oi < plan.Count) {
+            int i = plan.Order[oi];
             ExportedModuleZ fem = exported[i];
+            StrMap arity = plan.Tier0[i] ? plan.PrimaryArity : plan.AllArity;
             int c = 0;
             while (c < fem.ClassCount) {
                 ExportedClassZ cl = fem.Classes[c];
-                bool needsMangle = cl.TpCount > 0 && (tier0[i] ? impMultiArity : impMultiAll).ContainsKey(cl.Name);
+                bool needsMangle = cl.TpCount > 0 && arity.ContainsKey(cl.Name);
                 string clKey = needsMangle ? (cl.Name + "$" + cl.TpCount.ToString()) : cl.Name;
                 string fqnKey = fem.Namespace == "" ? clKey : fem.Namespace + "." + clKey;
                 // 填进 Phase1 为这个 FQN 建的那一份（同 FQN 多份时 first-wins 只建一份）。同一个类的多份
