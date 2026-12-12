@@ -40,36 +40,71 @@ fn categorized_and_collector_roots_preserve_pending_exceptions() {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn paused_heap_inspection_reads_a_parked_workers_register_roots() {
+    // Fixed frame width and live heap, varying reference slots and distinct targets.
+    for (references, distinct) in [(0, 0), (1, 1), (64, 1), (64, 64)] {
+        check_parked_roots(references, distinct);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn check_parked_roots(references: usize, distinct: usize) {
     use crate::exec::frames::VmFrame;
     use crate::threads::safepoint::{request_gc_pause, NativeParkGuard};
     use std::sync::mpsc;
 
+    const SLOTS: usize = 64;
     let ctx = VmContext::new();
+    let heap = ctx.heap();
+    let targets: Vec<_> = (0..SLOTS).map(|i| heap.alloc_array(vec![Value::I64(i as i64)])).collect();
+    let weak: Vec<_> = targets.iter().map(|v| heap.make_weak(v).unwrap()).collect();
+    let anchor = heap.pin_all([heap.alloc_array(targets.clone())]);
+    let mut regs = vec![Value::I64(0); SLOTS];
+    for (slot, target) in regs[..references].iter_mut().zip(targets[..distinct].iter().cycle()) {
+        *slot = *target;
+    }
+
     std::thread::scope(|scope| {
         let (parked_tx, parked_rx) = mpsc::channel();
         let (resume_tx, resume_rx) = mpsc::channel::<()>();
         let core = ctx.core_arc();
         scope.spawn(move || {
             let worker = VmContext::new_with_core(core);
-            let value = worker.heap().alloc_array(vec![Value::I64(42)]);
-            let regs = vec![value];
             crate::exec::push_frame(&worker, VmFrame::new(std::ptr::null(), &regs));
             let parked = NativeParkGuard::enter(&worker);
-            parked_tx.send(value).unwrap();
+            parked_tx.send(()).unwrap();
             let _ = resume_rx.recv();
             drop(parked);
             worker.exec().pop_frame();
         });
 
-        let worker_root = parked_rx.recv().unwrap();
+        parked_rx.recv().unwrap();
         let pause = request_gc_pause(&ctx).unwrap();
-        ctx.heap().collect_full();
-        let mut found = false;
+        let mut slots = 0;
+        let mut hits = [0usize; SLOTS];
         pause.inspect_heap().roots(&mut |value, kind| {
-            found |= *value == worker_root && kind == RootKind::StackFrame;
+            if kind == RootKind::StackFrame {
+                slots += 1;
+                if let Some(i) = targets.iter().position(|v| v == value) {
+                    hits[i] += 1;
+                }
+            }
         });
-        assert!(found);
+        assert_eq!(slots, SLOTS);
+        assert_eq!(hits.iter().sum::<usize>(), references);
+        assert_eq!(hits.iter().filter(|&&n| n != 0).count(), distinct);
+
+        heap.collect_full();
+        assert!(weak.iter().all(|w| heap.upgrade_weak(w).is_some()));
+        // Remove the common owner. Only targets referenced by the parked frame survive.
+        drop(anchor);
+        heap.collect_full();
+        for (i, w) in weak.iter().enumerate() {
+            assert_eq!(heap.upgrade_weak(w).is_some(), i < distinct, "target {i}");
+        }
         drop(pause);
         drop(resume_tx);
     });
+    let _pause = request_gc_pause(&ctx).unwrap();
+    heap.collect_full();
+    assert!(weak.iter().all(|w| heap.upgrade_weak(w).is_none()));
 }
