@@ -68,6 +68,7 @@ mod object_model;
 mod objects;
 mod oom;
 mod pause_histogram;
+pub(super) mod remembered;
 mod roots;
 mod send_sync;
 mod stress;
