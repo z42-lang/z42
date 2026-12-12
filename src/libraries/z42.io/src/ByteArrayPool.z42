@@ -3,7 +3,7 @@ namespace Std.IO;
 using Std.Threading;
 
 internal sealed class ByteArraySlot {
-    public byte[] Buffer;
+    internal byte[] Buffer;
 }
 
 /// 可跨线程共享的字节数组池。每个容量桶最多保留一块空闲数组。

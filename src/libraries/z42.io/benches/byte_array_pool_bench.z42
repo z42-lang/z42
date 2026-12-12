@@ -19,32 +19,26 @@ void Batch(ByteArrayPool pool, int size, int iterations) {
     }
 }
 
-void Measure(string name, ByteArrayPool pool, int size, int iterations) {
-    var bench = new Bencher(3, 12);
-    bench.iter(() => Batch(pool, size, iterations));
-    bench.printSummary(name);
-}
+[Benchmark]
+void fresh_64() { Batch(null, 64, 1024); }
 
 [Benchmark]
-void fresh_64() { Measure("fresh_64", null, 64, 1024); }
+void pooled_64() { Batch(new ByteArrayPool(65536), 64, 1024); }
 
 [Benchmark]
-void pooled_64() { Measure("pooled_64", new ByteArrayPool(65536), 64, 1024); }
+void fresh_4k() { Batch(null, 4096, 256); }
 
 [Benchmark]
-void fresh_4k() { Measure("fresh_4k", null, 4096, 256); }
+void pooled_4k() { Batch(new ByteArrayPool(65536), 4096, 256); }
 
 [Benchmark]
-void pooled_4k() { Measure("pooled_4k", new ByteArrayPool(65536), 4096, 256); }
+void fresh_64k() { Batch(null, 65536, 64); }
 
 [Benchmark]
-void fresh_64k() { Measure("fresh_64k", null, 65536, 64); }
+void pooled_64k() { Batch(new ByteArrayPool(65536), 65536, 64); }
 
 [Benchmark]
-void pooled_64k() { Measure("pooled_64k", new ByteArrayPool(65536), 65536, 64); }
+void fresh_oversize() { Batch(null, 65537, 64); }
 
 [Benchmark]
-void fresh_oversize() { Measure("fresh_oversize", null, 65537, 64); }
-
-[Benchmark]
-void pooled_oversize() { Measure("pooled_oversize", new ByteArrayPool(65536), 65537, 64); }
+void pooled_oversize() { Batch(new ByteArrayPool(65536), 65537, 64); }
