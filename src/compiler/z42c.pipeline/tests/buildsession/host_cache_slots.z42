@@ -4,6 +4,37 @@ using Std.Harness;
 using Z42.Pipeline;
 
 [Test]
+void test_host_full_hit_preserves_manifest_but_rebuilds_missing_product() {
+    BuildOptions o = _options("warm_save", "int Value() { return 1; }\n");
+    try {
+        _ok(o);
+        string expected = _hash(o);
+        string manifest = Path.Join(_cache(o), "package.meta");
+        string canonical = File.ReadAllText(manifest);
+        // 清单允许空行，用它检测重写，避免依赖文件时间戳精度。
+        string marked = canonical + "\n";
+        File.WriteAllText(manifest, marked);
+        File.Delete(o.OutputZpkg);
+        o.MeasureCompilation = true;
+        BuildSession warm = new BuildSession(o);
+        Assert.Equal(BuildExit.Ok, warm.Run().Code);
+        Assert.Equal(1, warm.Report.ReusedIr);
+        Assert.Equal(expected, _hash(o));
+        Assert.Equal(marked, File.ReadAllText(manifest));
+
+        File.Delete(manifest);
+        Assert.False(_probe(o).Prep.Plan.AllCached);
+        _ok(o);
+        Assert.Equal(canonical, File.ReadAllText(manifest));
+        File.WriteAllText(manifest, canonical.Substring(0, canonical.Length / 2));
+        Assert.False(_probe(o).Prep.Plan.AllCached);
+        _ok(o);
+        Assert.Equal(canonical, File.ReadAllText(manifest));
+        Assert.True(_probe(o).Prep.Plan.AllCached);
+    } finally { Directory.Delete(o.ProjectDir, true); }
+}
+
+[Test]
 void test_host_cache_bounds_renames_and_rejects_interrupted_publication() {
     BuildOptions o = _options("slot_rename", "int Value() { return 1; }\n");
     try {
