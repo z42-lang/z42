@@ -3,23 +3,12 @@
 //   - 所有异步调用（含 `async void`、虚调用、委托间接调用）的必消费检查（E0514）；
 //   - `$PassthroughAsync` 调用点静态收窄与单调同步覆写冗余 `await` 告警（W0702）；
 //   - `ref` 实参跨越同一调用表达式内 `await` 挂起点的禁令（E0517）；
-//   - `using` 异步 `public async void Dispose()` 形状降糖、`FaultPreFinally` `Cancel()` 与取消屏蔽；
-//   - 泛型方法重载前置型参统一与代换适用性预筛。
+//   - `using` 异步 `public async void Dispose()` 形状降糖、`FaultPreFinally` `Cancel()` 与取消屏蔽。
 namespace Z42.Semantics;
 
 using Z42.Core;
 using Z42.Syntax;
 using Z42.Symbols;
-
-public sealed class GenericCandidatePool {
-    public MethodSymbol[] Orig;
-    public MethodSymbol[] Subst;
-    public int            Count;
-    public bool           Filtered;
-    public GenericCandidatePool(MethodSymbol[] orig, MethodSymbol[] subst, int count, bool filtered) {
-        this.Orig = orig; this.Subst = subst; this.Count = count; this.Filtered = filtered;
-    }
-}
 
 public static partial class AsyncSemantics {
 
@@ -417,160 +406,5 @@ public static partial class AsyncSemantics {
         if (TypeFacts.IsNonNullableValueType(rt)) { return block; }
         Expr notNull = new BinaryExpr("!=", new IdentExpr(rname, sp), new NullLitExpr(sp), sp);
         return new IfStmt(notNull, block, false, block, sp);
-    }
-
-    // ── 泛型方法重载前置型参统一与代换适用性预筛 ───────────────────────────
-    public static GenericCandidatePool FilterGenericCandidates(SymbolTable symbols, MethodSymbol[] all,
-                                                               BoundExpr[] args, Expr[] rawArgs,
-                                                               int argCount, TypeEnv env) {
-        if (all.Length <= 1 || !AsyncSemantics._hasUninstantiatedGeneric(all)) {
-            return new GenericCandidatePool(all, all, all.Length, false);
-        }
-        bool anyDeferred = AsyncSemantics._hasDeferredOrUnknownArg(args, argCount);
-        MethodSymbol[] orig = new MethodSymbol[all.Length];
-        MethodSymbol[] subst = new MethodSymbol[all.Length];
-        int keep = 0;
-        bool anyChanged = false;
-        int i = 0;
-        while (i < all.Length) {
-            MethodSymbol sub = AsyncSemantics._evalGenericCandidate(symbols, all[i], args, rawArgs, argCount, env, anyDeferred);
-            if (sub != null) {
-                if (sub != all[i]) { anyChanged = true; }
-                orig[keep] = all[i];
-                subst[keep] = sub;
-                keep = keep + 1;
-            } else {
-                anyChanged = true;
-            }
-            i = i + 1;
-        }
-        if (!anyChanged || keep == 0 || !AsyncSemantics._anyArityPlausible(subst, keep, argCount)) {
-            return new GenericCandidatePool(all, all, all.Length, false);
-        }
-        MethodSymbol[] tightOrig = new MethodSymbol[keep];
-        MethodSymbol[] tightSubst = new MethodSymbol[keep];
-        int k = 0;
-        while (k < keep) { tightOrig[k] = orig[k]; tightSubst[k] = subst[k]; k = k + 1; }
-        return new GenericCandidatePool(tightOrig, tightSubst, keep, true);
-    }
-
-    private static bool _hasUninstantiatedGeneric(MethodSymbol[] all) {
-        int i = 0;
-        while (i < all.Length) {
-            if (all[i].TypeParamCount > 0 && all[i].MethodErasedSig == null) { return true; }
-            i = i + 1;
-        }
-        return false;
-    }
-
-    private static bool _hasDeferredOrUnknownArg(BoundExpr[] args, int argCount) {
-        int i = 0;
-        while (i < argCount) {
-            if (args[i] == null) { return true; }
-            Z42Type at = RefArgCheck.ArgumentType(args[i]);
-            if (at == null || (at is Z42UnknownType) || (at is Z42ErrorType)) { return true; }
-            i = i + 1;
-        }
-        return false;
-    }
-
-    private static MethodSymbol _evalGenericCandidate(SymbolTable symbols, MethodSymbol cm, BoundExpr[] args,
-                                                      Expr[] rawArgs, int argCount, TypeEnv env, bool anyDeferred) {
-        if (cm.TypeParamCount == 0 || cm.MethodErasedSig != null) { return cm; }
-        if (anyDeferred) {
-            return AsyncSemantics._tryPartialSubstIfConsistent(symbols, cm, args, rawArgs, argCount, env);
-        }
-        TypeArgBindings inf = TypeArgInference.Infer(symbols, cm.Signature, cm.TypeParamNames, cm.TypeParamCount, args, argCount);
-        if (!inf.Ok) { return null; }
-        MethodSymbol sub = MethodTypeArgSubst.Substitute(cm, inf.Args);
-        return AsyncSemantics._isSubstApplicable(sub, args, argCount, symbols) ? sub : null;
-    }
-
-    private static bool _anyArityPlausible(MethodSymbol[] cands, int count, int argCount) {
-        int i = 0;
-        while (i < count) {
-            Z42FuncType sig = cands[i].Signature;
-            if (sig != null) {
-                if (sig.ParamsFrom >= 0 && argCount >= sig.ParamsFrom) { return true; }
-                if (sig.ParamsFrom < 0 && sig.ParamCount >= argCount) { return true; }
-            }
-            i = i + 1;
-        }
-        return false;
-    }
-
-    private static bool _isSubstApplicable(MethodSymbol sub, BoundExpr[] args, int argCount, SymbolTable symbols) {
-        Z42FuncType sig = sub.Signature;
-        if (sig == null) { return false; }
-        int fixedEnd = sig.ParamsFrom >= 0 ? sig.ParamsFrom : sig.ParamCount;
-        if (sig.ParamsFrom < 0 && argCount > sig.ParamCount) { return false; }
-        if (sig.ParamsFrom >= 0 && argCount < sig.ParamsFrom) { return false; }
-        int checkFixed = argCount < fixedEnd ? argCount : fixedEnd;
-        int i = 0;
-        while (i < checkFixed) {
-            if (!AsyncSemantics._argFitsParam(args[i], sig.ParamTypes[i], sig.IsRefParam(i), symbols)) { return false; }
-            i = i + 1;
-        }
-        if (sig.ParamsFrom >= 0 && argCount > sig.ParamsFrom) {
-            Z42ArrayType arr = sig.ParamTypes[sig.ParamsFrom] as Z42ArrayType;
-            if (arr == null) { return false; }
-            if (argCount == sig.ParamCount && AsyncSemantics._argFitsParam(args[sig.ParamsFrom], arr, false, symbols)) {
-                return true;
-            }
-            int p = sig.ParamsFrom;
-            while (p < argCount) {
-                if (!AsyncSemantics._argFitsParam(args[p], arr.Elem, false, symbols)) { return false; }
-                p = p + 1;
-            }
-        }
-        return true;
-    }
-
-    private static bool _argFitsParam(BoundExpr arg, Z42Type paramType, bool isRef, SymbolTable symbols) {
-        if (arg == null || paramType == null) { return true; }
-        if (isRef) {
-            return RefArgCheck.MatchesStorage(RefArgCheck.ArgumentType(arg), paramType, true);
-        }
-        Z42Type at = arg.Type();
-        if (at == null) { return true; }
-        if (symbols != null) {
-            return Conversion.Classify(at, paramType, symbols).ImplicitOk();
-        }
-        return at.IsAssignableTo(paramType);
-    }
-
-    private static MethodSymbol _tryPartialSubstIfConsistent(SymbolTable symbols, MethodSymbol cm,
-                                                             BoundExpr[] args, Expr[] rawArgs,
-                                                             int argCount, TypeEnv env) {
-        Z42Type[] inferred = TypeArgInference.InferPreBindingStrict(symbols, cm.Signature, cm.TypeParamNames,
-            cm.TypeParamCount, args, rawArgs, argCount, env);
-        if (inferred == null) { return null; }
-        string[] bn = new string[cm.TypeParamCount];
-        Z42Type[] bt = new Z42Type[cm.TypeParamCount];
-        int bc = 0;
-        int k = 0;
-        while (k < cm.TypeParamCount) {
-            if (inferred[k] != null) { bn[bc] = cm.TypeParamNames[k]; bt[bc] = inferred[k]; bc = bc + 1; }
-            k = k + 1;
-        }
-        if (bc == 0) { return cm; }
-        Z42FuncType sig = cm.Signature;
-        Z42Type[] np = new Z42Type[sig.ParamCount];
-        int p = 0;
-        while (p < sig.ParamCount) {
-            np[p] = MethodTypeArgSubst.ByName(sig.ParamTypes[p], bn, bc, bt);
-            p = p + 1;
-        }
-        int fixedEnd = sig.ParamsFrom >= 0 ? sig.ParamsFrom : sig.ParamCount;
-        int checkFixed = argCount < fixedEnd ? argCount : fixedEnd;
-        int i = 0;
-        while (i < checkFixed) {
-            if (args[i] != null && !Conversion._hasGenericParam(np[i])) {
-                if (!AsyncSemantics._argFitsParam(args[i], np[i], sig.IsRefParam(i), symbols)) { return null; }
-            }
-            i = i + 1;
-        }
-        Z42FuncType ps = sig.WithTypes(np, sig.ParamCount, MethodTypeArgSubst.ByName(sig.Ret, bn, bc, bt));
-        return cm.WithSignature(ps);
     }
 }

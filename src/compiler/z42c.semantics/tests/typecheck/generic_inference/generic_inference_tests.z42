@@ -422,3 +422,13 @@ void test_inferred_forwarding_still_rejects_incompatible_arguments() {
         + "void Forward<U>(U value) { Consume(value, true); }";
     Assert.Equal(1, countCode(bodyDiags(src), "E0402"));
 }
+
+[Test]
+void test_rejected_inference_does_not_leak_between_overloads() {
+    // 第一个签名要求两个实参具有相同的类型，另一个只从首参推断。
+    string conflict = "public static string Pick<T>(T x, T y) { return \"rejected\"; }";
+    string valid = "public static T Pick<T>(T x, string y) { return x; }";
+    string use = "int M() { return C.Pick(1, \"s\"); }";
+    Assert.Equal(0, bodyDiags("class C {" + conflict + valid + use + "}").Count());
+    Assert.Equal(0, bodyDiags("class C {" + valid + conflict + use + "}").Count());
+}

@@ -33,7 +33,7 @@ public sealed partial class OverloadBinder {
             all = RefArgCheck.MatchingOverloads(all, args, argCount);
             all = AsyncSemantics.FilterLambdaOverloads(this._tc, all, args, rawArgs, argCount, env);
         }
-        GenericCandidatePool gpool = AsyncSemantics.FilterGenericCandidates(symbols, all, args, rawArgs, argCount, env);
+        GenericCandidatePool gpool = GenericCandidateFilter.Filter(symbols, all, args, rawArgs, argCount, env);
         if (gpool.Filtered) {
             MethodSymbol picked = this._resolveOverloadCoreFiltered(symbols, gpool.Subst, name, args, argCount, sp, rawArgs, env, hasOverloads);
             int gi = 0;
