@@ -293,3 +293,77 @@ fn register_finalizer_on_atomic_value_is_noop() {
     assert_eq!(heap.stats().finalizers_pending, 0);
 }
 
+#[test]
+fn allocation_pressure_drains_cancel_handles_and_object_finalizers() {
+    use crate::corelib::core::task::typed;
+    use crate::gc::GcMode;
+    use crate::threads::safepoint::check_safepoint;
+
+    for mode in [GcMode::GenerationalMarkSweep, GcMode::StwMarkSweep] {
+        let mut config = crate::config::RuntimeConfig::from_getter(|_| None);
+        config.gc_mode = mode;
+        config.gc_nursery_bytes = Some(4096);
+        // Compare pending registrations and callbacks at completed sweep boundaries.
+        config.gc_incremental = false;
+        config.safepoint_throttle = 1;
+        let ctx = crate::vm::jit_test_context(config);
+        let heap = ctx.heap();
+        let rt = &ctx.core().exec().task_runtime;
+        let node = rt.new_cancel_node(0);
+        ctx.exec().set_ambient_cancel_node(node);
+        let token = typed::cancel_current_handle(&ctx);
+        let weak = heap.make_weak(&token).unwrap();
+        let original = heap.pin_persistent_root(token);
+        let copy = heap.pin_persistent_root(token);
+        heap.unpin_root(original);
+
+        let td = dummy_type_desc("Finalizable");
+        let mut callbacks = Vec::new();
+        let mut previous = (0, 0, 0);
+        for _ in 0..4 {
+            for _ in 0..256 {
+                typed::cancel_source_owned(&ctx);
+                typed::cancel_current_handle(&ctx);
+                let obj = heap.alloc_object(td.clone(), vec![], NativeData::None);
+                let fired = Arc::new(AtomicUsize::new(0));
+                callbacks.push(fired.clone());
+                heap.register_finalizer(&obj, Arc::new(move || {
+                    assert_eq!(fired.fetch_add(1, Ordering::SeqCst), 0);
+                }));
+                check_safepoint(&ctx);
+            }
+
+            assert!(heap.upgrade_weak(&weak).is_some());
+            // One ambient node, one pinned export shared by both token copies.
+            let sources = rt.cancel_nodes.diagnostic_len().unwrap() - 1;
+            let exports = rt.cancel_nodes.with(node, |n| n.token_exports).unwrap();
+            assert!(exports >= 1);
+            let fired: usize = callbacks.iter().map(|n| n.load(Ordering::SeqCst)).sum();
+            let registered = 3 * callbacks.len() + 1;
+            let completed = (callbacks.len() - sources, callbacks.len() + 1 - exports, fired);
+            let stats = heap.stats();
+            let pending = stats.finalizers_pending as usize;
+            assert_eq!(registered, pending + completed.0 + completed.1 + fired);
+            assert!(completed.0 > previous.0 && completed.1 > previous.1 && fired > previous.2,
+                "{mode:?} stalled at {completed:?} after {previous:?}");
+            previous = completed;
+            eprintln!("{mode:?} cycles={} registered={registered} pending={pending} completed={completed:?}",
+                stats.gc_cycles);
+        }
+
+        ctx.exec().set_ambient_cancel_node(0);
+        rt.release_cancel_owner(node);
+        heap.collect_full();
+        assert_eq!(heap.stats().finalizers_pending, 1);
+        assert_eq!(rt.cancel_nodes.with(node, |n| n.token_exports), Some(1));
+        assert!(heap.upgrade_weak(&weak).is_some());
+        heap.unpin_root(copy);
+        for _ in 0..2 {
+            heap.collect_full();
+            assert_eq!(heap.stats().finalizers_pending, 0);
+            assert_eq!(rt.cancel_nodes.diagnostic_len(), Some(0));
+            assert!(heap.upgrade_weak(&weak).is_none());
+            assert!(callbacks.iter().all(|n| n.load(Ordering::SeqCst) == 1));
+        }
+    }
+}
