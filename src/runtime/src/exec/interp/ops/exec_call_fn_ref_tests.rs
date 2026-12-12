@@ -151,6 +151,62 @@ fn closure_binds_its_fn_id_and_passes_the_env() {
     assert_eq!(*frame.get(1).unwrap(), Value::I64(42));
 }
 
+#[test]
+fn mk_clos_snapshots_repeated_registers_before_overwriting_dst() {
+    let ctx = VmContext::with_module(module("Entry", vec![const_fn("Entry.F$0", 1)]));
+    let entry = ctx.module().unwrap();
+    let mut frame = Frame::new(&ctx, &[], 4);
+    frame.set(1, Value::I64(23));
+    frame.set(3, Value::Str(ctx.heap().alloc_str("captured")));
+    assert!(
+        super::mk_clos(&ctx, entry, &mut frame, 3, "Entry.F$0", &[3, 1, 3], None)
+            .unwrap()
+            .is_none()
+    );
+    frame.set(1, Value::Null);
+
+    // Only the closure keeps the string alive across collection.
+    let value = *frame.get(3).unwrap();
+    let root = ctx.heap().pin_persistent_root(value);
+    ctx.heap().collect_full();
+    let Value::Closure(c) = value else {
+        panic!("expected a closure")
+    };
+    let env = crate::object::closure_data_of(&c).env.borrow();
+    assert_eq!(env.len(), 3);
+    assert!(matches!(env.get_boxed(0), Value::Str(s) if &*s == "captured"));
+    assert_eq!(env.get_boxed(1), Value::I64(23));
+    assert_eq!(env.get_boxed(2), env.get_boxed(0));
+    ctx.heap().unpin_root(root);
+}
+
+#[test]
+fn mk_clos_checks_all_registers_before_allocating_an_environment() {
+    let ctx = VmContext::with_module(module("Entry", vec![const_fn("Entry.F$0", 1)]));
+    let entry = ctx.module().unwrap();
+    let mut frame = Frame::new(&ctx, &[], 4);
+    frame.set(0, Value::I64(29));
+    let before = ctx.heap().stats().allocations;
+    let err =
+        super::mk_clos(&ctx, entry, &mut frame, 0, "Entry.F$0", &[0, 9, 8], None).unwrap_err();
+    assert_eq!(err.to_string(), "undefined register %9");
+    assert_eq!(*frame.get(0).unwrap(), Value::I64(29));
+    assert_eq!(ctx.heap().stats().allocations, before);
+}
+
+#[test]
+fn mk_clos_strict_oom_preserves_dst() {
+    let ctx = VmContext::with_module(module("Entry", vec![const_fn("Entry.F$0", 1)]));
+    let entry = ctx.module().unwrap();
+    let mut frame = Frame::new(&ctx, &[], 4);
+    frame.set(0, Value::I64(29));
+    ctx.heap().set_max_heap_bytes(Some(1));
+    ctx.heap().set_strict_oom(true);
+    let thrown = super::mk_clos(&ctx, entry, &mut frame, 0, "Entry.F$0", &[0], None).unwrap();
+    assert!(thrown.is_some());
+    assert_eq!(*frame.get(0).unwrap(), Value::I64(29));
+}
+
 /// An undefined target throws when the value is created (catchable, the `Call` path's
 /// wording) — not at the first invocation — and nothing is cached.
 #[test]

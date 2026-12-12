@@ -456,11 +456,9 @@ pub(super) fn mk_clos(
         Ok(id) => id,
         Err(exc) => return Ok(Some(exc)),
     };
-    let mut env_vec: Vec<Value> = Vec::with_capacity(captures.len());
-    for r in captures {
-        env_vec.push(frame.get(*r)?.clone());
-    }
-    let value = match crate::exec::ops::call::make_closure(ctx, module, fn_name, fn_id, env_vec) {
+    let value = match crate::exec::ops::call::make_closure_from_regs(
+        ctx, module, fn_name, fn_id, &frame.regs, captures,
+    ) {
         Ok(value) => value,
         Err(crate::exec::ops::call::ClosureAllocError::Thrown(exc)) => return Ok(Some(exc)),
         Err(crate::exec::ops::call::ClosureAllocError::Internal(err)) => return Err(err),

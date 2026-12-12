@@ -228,7 +228,8 @@ auto-collect）→ GC 从不在单条指令/builtin 的 Rust 执行中途运行 
   - `exec/ops/obj_new.rs`：`alloc_heap_instance`——解释器与 JIT 的对象堆分配共用，分配返回 `Null` 即抛
     OOM，构造器不执行
   - `exec/ops/object/array.rs`：`array_new` / `array_new_lit` 同样 OOM 检测，两引擎共用
-  - `exec/ops/call.rs`：`make_closure`——闭包的环境数组与闭包块两次分配都检测，两引擎共用；
+  - `exec/ops/call.rs`：两引擎通过 `make_closure_from_regs` 创建环境，与 `make_closure` 共用 `finish_closure`。
+    两次分配均检查返回值。当前严格限额由环境数组执行，闭包块分配没有单独的限额拒绝路径。
     double-OOM 防卫（构造异常对象期间暂时关闭 strict）
   - `GC.SetMaxHeapBytes(n)` / `GC.SetStrictOOM(b)` 两个 builtin 暴露给脚本
 - 两个引擎经同一批分配函数抛同一异常，`interp` 与 `jit` 模式对同一程序行为一致
