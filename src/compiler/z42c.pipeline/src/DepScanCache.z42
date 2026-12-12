@@ -112,7 +112,10 @@ public static class DepScanCache {
         int i = DepScanCache._count - 1;
         while (i >= 0) {
             string cached = DepScanCache._entries[i].Path;
-            if (Path.GetFileName(cached) == basename && DepScanCache._absolute(cached) == output) {
+            // 无关输出不必逐项截取文件名。GetFileName 会跳过末尾的两种分隔符，
+            // 此时仍走原判定；后缀相同也须核对文件名和规范化后的完整路径。
+            bool possible = cached.EndsWith(basename) || cached.EndsWith("/") || cached.EndsWith("\\");
+            if (possible && Path.GetFileName(cached) == basename && DepScanCache._absolute(cached) == output) {
                 DepScanCache._removeAt(i);
             }
             i = i - 1;

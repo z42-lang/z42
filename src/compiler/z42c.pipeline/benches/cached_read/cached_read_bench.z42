@@ -2,6 +2,7 @@ namespace CachedReadBench;
 using Std.IO;
 using Std.Harness;
 using Z42.Package;
+using Z42.Pipeline;
 using CachedReadFixture;
 
 void exercise(Bencher b, int files, int jobs) {
@@ -21,7 +22,48 @@ void bench_cached_ir_restore_8_jobs_4(Bencher b) { exercise(b, 8, 4); }
 void bench_cached_ir_restore_64_jobs_1(Bencher b) { exercise(b, 64, 1); }
 [Benchmark]
 void bench_cached_ir_restore_64_jobs_4(Bencher b) { exercise(b, 64, 4); }
+// Repeated workspace scans with distinct paths. Keep decoding and file setup outside the samples.
+void dependencyHits(int count) {
+    string root = File.CreateTempDir("depscan-hit");
+    string[] paths = new string[count];
+    int ready = 0;
+    try {
+        byte[] bytes = File.ReadAllBytes(Path.Join(Environment.GetEnvironmentVariable("Z42_LIBS", ""), "z42.core.zpkg"));
+        for (int i = 0; i < count; i++) {
+            paths[i] = Path.Join(root, "lib" + i.ToString() + ".zpkg");
+            File.WriteAllBytes(paths[i], bytes);
+            CachedZpkg entry = DepScanCache.Get(paths[i]);
+            ready++;
+            if (entry.Z == null) { throw new Exception("invalid benchmark package"); }
+            entry.Identity = paths[i];
+        }
+        string output = Path.Join(root, "app.zpkg");
+        for (int round = 0; round < 35; round++) {
+            long before = Clock.MonoNanos();
+            for (int n = 0; n < 16; n++) { DepScanCache.InvalidateOutput(output); }
+            long start = Clock.MonoNanos();
+            for (int i = 0; i < count; i++) {
+                if (DepScanCache.Get(paths[i]).Identity != paths[i]) { throw new Exception("lost dependency cache entry"); }
+            }
+            long elapsed = Clock.MonoNanos() - start;
+            if (round >= 5) { Console.WriteLine(count.ToString() + "," + (round - 5).ToString() + "," + elapsed.ToString()
+                + "," + ((start - before) / 16L).ToString()); }
+        }
+    } finally {
+        for (int i = 0; i < ready; i++) { DepScanCache.InvalidateOutput(paths[i]); }
+        Directory.Delete(root, true);
+    }
+}
+
 void Main() {
+    string[] args = Environment.GetCommandLineArgs();
+    if (args.Length > 0 && args[0] == "deps") {
+        Console.WriteLine("packages,round,scan_ns,invalidate_ns");
+        dependencyHits(8);
+        dependencyHits(64);
+        dependencyHits(256);
+        return;
+    }
     var b = Bencher.fixed(2, 8);
     bench_cached_ir_restore_8_jobs_1(b);
     b.printSummary("cached_ir_restore_8_jobs_1");
