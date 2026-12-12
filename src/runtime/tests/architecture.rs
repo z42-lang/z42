@@ -300,7 +300,12 @@ impl Collector {
             self.refs.legacy_interop_exports = true;
         }
         if matches!(root.as_str(), "crate" | "z42" | "super" | "self") {
-            let leaf = if domain == "exec" { rest.first() } else { Some(domain) };
+            // A nested implementation can reach exec through repeated super segments.
+            let mut relative = path[1..].iter().skip_while(|s| s.as_str() == "super");
+            let leaf = match relative.next() {
+                Some(name) if name == "exec" => relative.next(),
+                name => name,
+            };
             if let Some(name) = leaf.filter(|s| matches!(s.as_str(), "interp" | "jit_rt")) {
                 self.refs.backends.insert(name.clone());
             }
@@ -899,6 +904,7 @@ fn shared_operations_and_backends_use_the_engine_boundary() {
     for (path, source) in [
         ("src/exec/task_sched/wait.rs", "use crate::exec::jit_rt::runtime;"),
         ("src/exec/ops/cast.rs", "use crate::interp::frame;"),
+        ("src/exec/ops/object/array.rs", "use super::super::super::jit_rt::runtime;"),
         ("src/exec/call/args.rs", "use super::interp;"),
         ("src/exec/interp/run/mod.rs", "use crate::exec::{jit_rt, engine};"),
         ("src/exec/jit_rt/helpers/call.rs", "use crate::exec::interp;"),
