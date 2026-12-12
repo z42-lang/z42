@@ -9,11 +9,25 @@ using Z42.Project;
 void _ciSelectionChecks(FlowConfig cfg) {
     string root = _root();
     var api = new CiFakeGitHub();
+    string data = "src/runtime/tests/data/";
+    foreach (var file in new string[]{ "cli_entry.rs", "file_resolver.rs", "native_module/registration.rs", "component/src/lib.rs" }) {
+        FlowPlan fixture = _flowSelect(cfg, new string[]{ data + file }, root);
+        string[] flags = _flowOutputs(cfg, fixture);
+        _gateAssert(!fixture.Publish && flags.Length == 2 && _strIn(flags, "runtime_checks") && _strIn(flags, "host_checks"),
+            "private Rust fixture runs only host and runtime checks: " + file);
+    }
+    FlowPlan mixed = _flowSelect(cfg, new string[]{ data + "file_resolver.rs", "src/runtime/src/lib.rs" }, root);
+    string[] mixedFlags = _flowOutputs(cfg, mixed);
+    _gateAssert(mixed.Publish && _strIn(mixedFlags, "vm") && _strIn(mixedFlags, "platform")
+        && _strIn(mixedFlags, "runtime_checks") && _strIn(mixedFlags, "bench_integration"),
+        "private fixture cannot narrow a production runtime change");
     foreach (var path in new string[]{ "README.md", "docs/learn/src/hello.md", "src/runtime/tests/private.rs", "scripts/src/test/sdk/verify.z42", "src/compiler/z42c.emission/tests/unit.z42" }) {
         api.Compare = _ciCompareFiles(path, "");
         _gateAssert(!_ciSdkBetween(api, cfg, root, "owner/repo", "base", "head"), "private inputs do not publish: " + path);
     }
-    foreach (var path in new string[]{ "src/runtime/src/lib.rs", "src/runtime/tests/data/numz42-c/numz42.c", "scripts/install-z42.sh", "scripts/src/package/desktop.z42", "unknown.production" }) {
+    foreach (var path in new string[]{ "src/runtime/src/lib.rs", data + "numz42-c/numz42.c", data + "c_file_resolver.h",
+        data + "engine_component/host.c", data + "component/Cargo.toml",
+        "scripts/install-z42.sh", "scripts/src/package/desktop.z42", "unknown.production" }) {
         api.Compare = _ciCompareFiles(path, "");
         _gateAssert(_ciSdkBetween(api, cfg, root, "owner/repo", "base", "head"), "production inputs publish: " + path);
         api.Compare = _ciCompareFiles("docs/moved.md", path);

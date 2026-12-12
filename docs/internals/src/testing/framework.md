@@ -281,29 +281,29 @@ build wave 也算一个 stage：它同样走 `_stageStart` 打 banner、同样�
 
 ### 6.2 `--skip`：让 CI 拆解这块整料
 
-`xtask test --skip stdlib,cross-zpkg` 按名跳过 stage。CI 用它给每条 leg 减负——
-被跳掉的 stage 由专门的并行 job 覆盖（见 §7）。本地 `xtask test` 传空串 → 全量 gate，不变。
+`xtask test --skip stdlib,cross-zpkg` 按名跳过 stage。本地 `xtask test` 默认运行完整 gate。
+CI 由 `scripts/src/ci/host.z42` 的 `_ciHostSkips` 按改动范围和宿主平台计算跳过项（见 §7）。
 
 ## 7. CI 拓扑（谁跑哪一段）
 
-真实 job 名（`.github/workflows/ci.yml`）：
+以下是 `.github/workflows/ci.yml` 中测试用例的主要执行入口。完整触发条件和矩阵见 [CI 拓扑](../devinfra/ci.md)。
 
 | job | 显示名 | 跑什么 |
 |---|---|---|
-| `build-and-test` | `test-host(<platform>)` | 4 个 OS 各跑一遍 gate，`--skip stdlib,cross-zpkg` |
-| `stdlib-interp-consistency` | `test-stdlib-interp(<platform>)` | 3 个 OS 各跑**全量** stdlib `[Test]`（interp，不分片） |
-| `stdlib-jit-consistency` | `test-stdlib-jit(linux-x64) shard k` | stdlib `[Test]` 在 `--mode jit` 下，2 分片 × `--jobs 4` |
-| `vm-jit-consistency` | `test-vm-jit(linux-x64) shard k` | golden 的 JIT pass，2 分片；消费 `assemble-current-sdk` 编好的 `.zbc`，`--no-rebuild` |
+| `build-and-test` | `test-host(<platform>)` | 四个宿主按计划跑 gate。选中 `cross-zpkg` 或 `bench` 时，仅 Linux x64 宿主执行相应 stage。选中 `runtime_checks` 时，在 gate 之后执行完整的 `test runtime` |
+| `consume-current-sdk` | `test-consume(linux-x64)` | 用下载的工具链验证共享 golden、跨包与多可执行文件用例 |
+| `stdlib-consistency` | `test-stdlib-<mode>(<platform>)` | 按计划运行标准库 `[Test]`。PR 同时选中宿主与标准库时，Linux ARM64、macOS ARM64、Windows x64 的解释器测试由对应宿主接管 |
+| `vm-jit-consistency` | `test-vm-jit(<platform>)` | Linux x64、Linux ARM64、Windows x64 各用 JIT 跑整套共享 golden `.zbc`，`--shard 1/1` 避免重复跑跨包和多可执行文件用例 |
 | `test-desktop` | `test-desktop-cabi(linux-x64)` | desktop Tier-1 C ABI 冒烟（R1–R7） |
-| `test-wasm` / `test-ios` / `test-android` | 各带 `shard k` | Tier-2 平台语料，见 [跨平台测试](cross-platform.md) |
+| `test-wasm` / `test-ios` / `test-android` | `test-wasm-browser` / `test-ios-sim` / `test-android-emu` | 浏览器及移动端模拟器验证，见 [跨平台测试](cross-platform.md) |
 
 两条非显然的门控规则：
 
 - **JIT 的 leg 要看 compiler 的改动，不只看 vm**。编译器的优化 pass（inline / LICM / CSE…）
   会重构 IR，于是 JIT 的**输入**变了、它对新 IR 的 lowering 才被跑到。test-host 的 interp golden
   只覆盖新 `.zbc` 的解释执行，**不覆盖**它的 JIT lowering。跳过这条 leg，优化后的 IR 就从没被 JIT 测过。
-- **Tier-2（浏览器 / 模拟器 / 真机模拟器）是 nightly-only + 手动**，不进每个 PR；
-  Tier-1 的 `test-desktop` 仍按 `platform` 变更过滤器进 PR。
+- **Tier-2 按平台选测**。PR 选中 `platform_package` 或对应的 `wasm`、`ios`、`android` 时跑该平台冒烟测试。
+  定时和手动工作流将完整语料分三片运行。Tier-1 的 `test-desktop` 由 `platform` 触发。
 
 ## 8. 在哪改
 

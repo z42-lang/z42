@@ -278,7 +278,19 @@ publish = false
 
 [[inputs]]
 id = "runtime-private"
-include = ["src/runtime/tests/*.rs", "src/runtime/tests/data/example-manifest.json", "src/runtime/tests/data/invalid-manifest-missing-types.json", "src/runtime/tests/data/manifest-with-extra-fields.json", "src/runtime/tests/data/embedding_hello/**", "src/runtime/tests/data/z42_native_e2e/**"]
+# Pin test-only sources individually. Other data files feed SDK checks or build.rs.
+include = [
+    "src/runtime/tests/*.rs",
+    "src/runtime/tests/data/cli_entry.rs",
+    "src/runtime/tests/data/file_resolver.rs",
+    "src/runtime/tests/data/native_module/registration.rs",
+    "src/runtime/tests/data/component/src/lib.rs",
+    "src/runtime/tests/data/example-manifest.json",
+    "src/runtime/tests/data/invalid-manifest-missing-types.json",
+    "src/runtime/tests/data/manifest-with-extra-fields.json",
+    "src/runtime/tests/data/embedding_hello/**",
+    "src/runtime/tests/data/z42_native_e2e/**",
+]
 select = ["runtime"]
 publish = false
 
