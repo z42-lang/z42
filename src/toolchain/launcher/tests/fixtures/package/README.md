@@ -42,8 +42,8 @@
 ## tags 与 `DIST_SMOKE_ONLY`
 
 `DIST_SMOKE_ONLY=<tag> xtask package sdk --verify` 只跑 `tags` 含 `<tag>` 的用例，并跳过 golden 腿。现有的 tag 只有
-`launcher`（命令行路径的用例：不需要 apphost stub，只跑它们时 preflight 也不要求 workload）。本地快跑用；
-CI 跑全量。
+`launcher`。其中 `publish-runtime-selection` 会执行桌面发布，因此验证器仍会准备并检查本机 desktop workload 的
+apphost stub。按标签筛选仅供本地快跑，CI 跑全量。
 
 ## 加用例
 

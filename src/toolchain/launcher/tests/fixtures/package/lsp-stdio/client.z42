@@ -135,6 +135,18 @@ void CheckInstanceNavigation(ProcessHandle proc, Stream output, string exe, stri
     CheckLocation(LspLocations(proc, output, "definition", useUri, 6, 44, false).At(0), "/Models.z42", 9, 24);
 }
 
+void CheckProjectFiles(string root, string src, string[] paths, string[] contents) {
+    // The project contains the manifest, the excluded file and one directory with two sources.
+    if (Directory.Enumerate(root).Length != 3 || Directory.Enumerate(src).Length != 2) {
+        throw new Exception("navigation changed project entries");
+    }
+    for (int i = 0; i < paths.Length; i++) {
+        if (File.ReadAllText(paths[i]) != contents[i]) {
+            throw new Exception("navigation modified " + paths[i]);
+        }
+    }
+}
+
 void CheckNavigation(ProcessHandle proc, Stream output, string exe, string root) {
     string src = Path.Join(root, "space + files");
     Directory.Create(src);
@@ -147,6 +159,9 @@ void CheckNavigation(ProcessHandle proc, Stream output, string exe, string root)
     File.WriteAllText(caller, "/* 😀 */ int First() { return Choices.Pick(3); }\r\n"
         + "int Second() { return Choices.Pick(\"s\"); }\r\nint Nested() { return Choices.Pick(Choices.Pick(4)); }\r\n// Choices.Pick(3)");
     File.WriteAllText(Path.Join(root, "Excluded.z42"), "int Excluded() { return Choices.Pick(3); }");
+    var paths = new string[]{ Path.Join(root, "z42.toml"), Path.Join(root, "Excluded.z42"), choices, caller };
+    var contents = new string[paths.Length];
+    for (int i = 0; i < paths.Length; i++) { contents[i] = File.ReadAllText(paths[i]); }
 
     var definition = CliLocations(exe, "definition", caller, 0, 38, false);
     var refs = CliLocations(exe, "references", choices, 1, 23, true);
@@ -161,6 +176,7 @@ void CheckNavigation(ProcessHandle proc, Stream output, string exe, string root)
         .Arg("--stdin").Stdin(Stdio.Pipe()).StdinBytes(Utf8.GetBytes("int First() { return Choices.Pick(\"s\"); }")).Timeout(15000).Run();
     if (overlay.ExitCode != 0) { throw new Exception("stdin navigation: " + overlay.Stderr); }
     CheckLocation(JsonValue.Parse(overlay.Stdout).At(0), dir + "Choices.z42", 2, 22);
+    CheckProjectFiles(root, src, paths, contents);
     var invalid = new Process(exe).Arg("query").Arg("references").Arg(caller).Arg("--line").Arg("bad").Arg("--character").Arg("0").Run();
     if (invalid.ExitCode != 2 || invalid.Stdout.Length > 0) { throw new Exception("invalid cursor accepted"); }
     string calleeUri = definition.At(0).Get("uri").AsString();
@@ -177,9 +193,16 @@ void CheckNavigation(ProcessHandle proc, Stream output, string exe, string root)
     Notify(proc, "didOpen", "{\"textDocument\":{\"uri\":\"" + callerUri + "\",\"version\":1,\"text\":\"class Empty {}\"}}");
     Published(output, callerUri, 0);
     if (LspLocations(proc, output, "references", calleeUri, 1, 23, false).Length() != 0) { throw new Exception("stale references"); }
+    CheckProjectFiles(root, src, paths, contents);
+    Notify(proc, "didChange", "{\"textDocument\":{\"uri\":\"" + callerUri + "\",\"version\":2},"
+        + "\"contentChanges\":[{\"text\":\"int First() { return Choices.Pick(3); }\"}]}");
+    Published(output, callerUri, 0);
+    if (LspLocations(proc, output, "references", calleeUri, 1, 23, false).Length() != 1) { throw new Exception("unsaved edit not applied"); }
+    CheckProjectFiles(root, src, paths, contents);
     Notify(proc, "didClose", "{\"textDocument\":{\"uri\":\"" + callerUri + "\"}}");
     Published(output, callerUri, 0);
     if (LspLocations(proc, output, "references", calleeUri, 1, 23, false).Length() != 3) { throw new Exception("close lost disk contents"); }
+    CheckProjectFiles(root, src, paths, contents);
     CheckInstanceNavigation(proc, output, exe, src);
     CheckManifestSelection(proc, output, exe, root, caller, callerUri, definition);
 }

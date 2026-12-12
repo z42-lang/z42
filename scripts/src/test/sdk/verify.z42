@@ -72,7 +72,6 @@ int _verifyDist(string distDir) {
 
     // ── Preflight ───────────────────────────────────────────────────────
     // 被测对象缺件必须红在这里：缺件时退化成「静默 SKIP」的门，全部 SKIP 也会报绿，而缺件恰恰是这个检查存在的理由。
-    // 只断言**本次真要跑的**那几条腿的被测对象：只跑 launcher 夹具时不需要 apphost 模板。
     bool bad = false;
     if (!File.Exists(z42c))         { ConsoleError.WriteLine("error: z42c not found at " + z42c); bad = true; }
     if (!File.Exists(z42vm))        { ConsoleError.WriteLine("error: z42vm not found at " + z42vm); bad = true; }
@@ -86,14 +85,12 @@ int _verifyDist(string distDir) {
         bad = true;
     }
     if (!_verifySharedDistribution(distDir)) { bad = true; }
-    string apphostTmpl = "";
-    if (onlyTag != "launcher") {
-        apphostTmpl = _distApphostTemplate(root);
-        if (apphostTmpl.Length == 0) {
-            ConsoleError.WriteLine("error: desktop workload apphost stub not built at "
-                + _distWorkloadDir(root) + " — run: xtask package workload");
-            bad = true;
-        }
+    // launcher 也包含 publish-runtime-selection，发布时需要显式传入同一份 apphost 模板。
+    string apphostTmpl = _distApphostTemplate(root);
+    if (apphostTmpl.Length == 0) {
+        ConsoleError.WriteLine("error: desktop workload apphost stub not built at "
+            + _distWorkloadDir(root) + " — run: xtask package workload");
+        bad = true;
     }
     if (bad) { return 1; }
 
@@ -156,7 +153,7 @@ bool _verifySharedDistribution(string sdkDir) {
 //   z42b  bin/z42b。清掉 Z42_HOME 等（便携形态）。
 //   run   bin/z42vm 跑 `target`。Z42_HOME = 包根。
 //   exec  直接跑 `target`（如 `z42 publish` 发布出的 apphost）。清掉 Z42_HOME 等，用例按需用 `env` 指定。
-// 占位符：{sdk} = 包根；{apphost_template} = desktop workload 的 apphost stub（只跑 launcher 夹具时为空）；
+// 占位符：{sdk} = 包根；{apphost_template} = desktop workload 的 apphost stub；
 // {rid} = 包的 rid；{native_prefix} / {native_suffix} = 该 rid 的 native 库文件名前后缀（lib…so / lib…dylib / ….dll）。
 FixtureSuite _distFixtureSuite(string root, string distDir, string apphostTmpl, string stageDir) {
     string[] userEnv = new string[]{ "Z42_HOME", "Z42_PORTABLE_VM", "Z42_PORTABLE_LIBS", "Z42_LIBS", "Z42_CONFIG", "Z42_MODE" };
