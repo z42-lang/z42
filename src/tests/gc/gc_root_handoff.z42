@@ -1,0 +1,87 @@
+// requires-caps: threads
+namespace Demo;
+using Std.Threading;
+
+class Leaf {
+    public int Tag;
+    public Leaf(int tag) { this.Tag = tag; }
+}
+
+static class Roots {
+    public static Func<int> Read;
+    public static WeakHandle Captured;
+    public static WeakHandle Local;
+    public static WeakHandle Inner;
+    public static Channel<int> Ready;
+    public static Channel<int> Resume;
+    public static int WorkerResult;
+}
+
+bool Alive(WeakHandle weak) { return WeakHandle.Upgrade(weak) != null; }
+
+void Publish() {
+    var captured = new Leaf(42);
+    var local = new Leaf(99);
+    Roots.Captured = WeakHandle.MakeWeak(captured);
+    Roots.Local = WeakHandle.MakeWeak(local);
+    Roots.Read = () => captured.Tag;
+    // Only the parked worker frame holds local while the main thread collects.
+    Roots.Ready.Send(1);
+    Roots.Resume.Recv();
+    Roots.WorkerResult = local.Tag;
+}
+
+void CheckPublished() {
+    Roots.Ready = new Channel<int>(1);
+    Roots.Resume = new Channel<int>(1);
+    Thread worker = Thread.Start(() => { Publish(); });
+    Roots.Ready.Recv();
+    GC.Collect();
+    GC.ForceCollect();
+    bool survived = Alive(Roots.Local);
+    Roots.Resume.Send(1);
+    worker.Join();
+    Assert.True(survived);
+    Assert.Equal(99, Roots.WorkerResult);
+    GC.Collect();
+    GC.ForceCollect();
+    Assert.False(Alive(Roots.Local));
+    Assert.True(Alive(Roots.Captured));
+    Assert.Equal(42, Roots.Read());
+    Roots.Read = null;
+}
+
+void Raise() {
+    var inner = new Exception("inner");
+    Roots.Inner = WeakHandle.MakeWeak(inner);
+    throw new Exception("outer", inner);
+}
+
+void Unwind() {
+    try { Raise(); }
+    finally {
+        // Raise's frame is gone. The pending exception owns the inner exception.
+        GC.Collect();
+        GC.ForceCollect();
+    }
+}
+
+void CheckException() {
+    bool caught = false;
+    try { Unwind(); }
+    catch (Exception e) {
+        Assert.True(Alive(Roots.Inner));
+        Assert.Equal("inner", e.InnerException.Message);
+        caught = true;
+    }
+    Assert.True(caught);
+}
+
+void Main() {
+    CheckPublished();
+    GC.ForceCollect();
+    Assert.False(Alive(Roots.Captured));
+    CheckException();
+    GC.ForceCollect();
+    Assert.False(Alive(Roots.Inner));
+}

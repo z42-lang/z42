@@ -1,0 +1,56 @@
+namespace Demo;
+
+class Leaf {
+    public int Tag;
+    public Leaf(int tag) { this.Tag = tag; }
+}
+
+class Root {
+    public Leaf[] Cells = new Leaf[5];
+}
+
+// The caller must never directly root the old destination or the fresh values.
+WeakHandle[] CopyLeaves(Root owner) {
+    var src = new Leaf[]{ new Leaf(1), new Leaf(2), null, new Leaf(3) };
+    var weak = new WeakHandle[]{
+        WeakHandle.MakeWeak(src[0]), WeakHandle.MakeWeak(src[1]), WeakHandle.MakeWeak(src[3])
+    };
+    Array.CopyRange(src, 1, owner.Cells, 1, 3);
+    return weak;
+}
+
+bool Alive(WeakHandle weak) { return WeakHandle.Upgrade(weak) != null; }
+
+void Slide(Root owner) {
+    // The overlapping move leaves two edges to #2, one to #3.
+    Array.CopyRange(owner.Cells, 1, owner.Cells, 2, 3);
+    owner.Cells[1] = null;
+    Assert.Equal(2, owner.Cells[2].Tag);
+    Assert.Null(owner.Cells[3]);
+    Assert.Equal(3, owner.Cells[4].Tag);
+}
+
+void ClearCell(Root owner, int index) { owner.Cells[index] = null; }
+
+void Main() {
+    var root = new Root();
+    for (int i = 0; i < 8; i++) { GC.Collect(); }
+    for (int round = 0; round < 3; round++) {
+        var weak = CopyLeaves(root);
+        GC.Collect();
+        Assert.True(Alive(weak[1]));
+        Assert.True(Alive(weak[2]));
+        GC.ForceCollect();
+        Assert.False(Alive(weak[0]));
+        Slide(root);
+        GC.Collect();
+        Assert.True(Alive(weak[1]));
+        ClearCell(root, 2);
+        GC.ForceCollect();
+        Assert.False(Alive(weak[1]));
+        Assert.True(Alive(weak[2]));
+        ClearCell(root, 4);
+        GC.ForceCollect();
+        Assert.False(Alive(weak[2]));
+    }
+}

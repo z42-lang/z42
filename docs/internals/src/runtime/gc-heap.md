@@ -229,10 +229,29 @@ auto-collect）→ GC 从不在单条指令/builtin 的 Rust 执行中途运行 
     OOM，构造器不执行
   - `exec/ops/object/array.rs`：`array_new` / `array_new_lit` 同样 OOM 检测，两引擎共用
   - `exec/ops/call.rs`：两引擎通过 `make_closure_from_regs` 创建环境，与 `make_closure` 共用 `finish_closure`。
-    两次分配均检查返回值。当前严格限额由环境数组执行，闭包块分配没有单独的限额拒绝路径。
-    double-OOM 防卫（构造异常对象期间暂时关闭 strict）
+    两次分配均检查返回值。当前严格限额由环境数组执行，闭包块分配没有单独的限额拒绝路径，详见下表。
   - `GC.SetMaxHeapBytes(n)` / `GC.SetStrictOOM(b)` 两个 builtin 暴露给脚本
 - 两个引擎经同一批分配函数抛同一异常，`interp` 与 `jit` 模式对同一程序行为一致
+
+### 闭包创建的限额边界
+
+`MkClos` 先创建冻结环境数组，再创建引用它的闭包块。两次分配分别记账。
+环境数组取得槽位后，严格检查比较 `occupied_bytes + 数组块字节数` 和限额。
+这里的占用已计入可能新增的整个堆区块，数组块字节数含块头和载荷。两者之和等于限额时允许分配。
+
+| 边界 | 目标寄存器和异常 | 事件与记账 |
+|---|---|---|
+| 环境检查超过限额 | 保留原值，抛 `Std.OutOfMemoryException` | 作废环境槽位并发出 `OutOfMemory`，环境不计入成功分配，也不创建闭包块 |
+| 环境通过，闭包块使实际占用超过限额 | 写入闭包，调用方可继续执行 | 两块均记账，分配后的压力检查发出 `OutOfMemory`，不回滚 |
+| 两块均在限额内 | 写入闭包 | 两块均记账，不发出 `OutOfMemory` |
+
+因此，观察到 `GcEvent::OutOfMemory` 不能单独判定脚本抛出了异常。构造异常时
+`make_oom_exception` 暂时关闭严格检查，消息和异常对象仍记账，也可能触发压力事件。
+构造后恢复严格检查。环境槽位作废也不保证立刻释放其所在的整个区块。
+
+回归测试 `cargo test --locked -p z42 --lib strict_limit_boundaries` 使用默认分配配置，
+在解释器指令和 JIT 运行时辅助函数上分别覆盖 STW 与分代 GC。测试先占用半个区块，
+使环境数组用完剩余空间，迫使闭包块申请新区块，避免复用现有空间掩盖超限事件。
 
 ## 软引用（SoftHandle）
 - 内存压力下 GC 可主动回收的引用，介于 strong 与 weak 之间
