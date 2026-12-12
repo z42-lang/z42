@@ -64,6 +64,7 @@ struct HandleSlab {
     entries:      Vec<Option<HandleEntry>>,
     free_list:    Vec<u64>,
     strong_slots: Vec<u64>,
+    strong_count: usize,
 }
 
 impl HandleSlab {
@@ -82,6 +83,7 @@ impl HandleSlab {
             slot
         };
         if strong {
+            self.strong_count += 1;
             let index = slot as usize;
             let words = (index >> 6) + 1;
             if self.strong_slots.len() < words {
@@ -112,6 +114,7 @@ impl HandleSlab {
         if idx >= self.entries.len() { return; }
         if let Some(entry) = self.entries[idx].take() {
             if matches!(entry.kind(), GcHandleKind::Strong) {
+                self.strong_count -= 1;
                 side_bits::clear(&mut self.strong_slots, idx);
             }
             self.free_list.push(slot);
@@ -125,6 +128,7 @@ impl HandleSlab {
 struct RcHeapInner {
     stats:             HeapStats,
     roots:             HashMap<RootHandle, Value>,
+    root_scratch: Vec<Value>,
     /// 每个 frame 的 pin 列表，用于 leave_frame 时整批 unpin。
     frame_pins:        Vec<Vec<RootHandle>>,
     observers:         Vec<(ObserverId, Arc<dyn GcObserver>)>,

@@ -368,3 +368,38 @@ fn a_value_held_only_by_the_guard_survives_a_collection() {
     assert_eq!(array.borrow().len(), 1);
     drop(roots);
 }
+
+#[test]
+fn snapshot_storage_reuses_capacity_without_retaining_old_targets() {
+    let heap = Heap::default();
+    let slots: Vec<_> = (0..129).map(|i| heap.handle_alloc(&Value::I64(i), GcHandleKind::Strong)).collect();
+    let first = heap.inner.lock().copy_roots();
+    assert_eq!(first.len(), slots.len());
+    let ptr = first.as_ptr();
+    heap.recycle_roots(first);
+    for slot in slots {
+        heap.handle_free(slot);
+        heap.handle_free(slot);
+    }
+    let mut inner = heap.inner.lock();
+    assert_eq!(inner.handle_slab.strong_count, 0);
+    let next = inner.copy_roots();
+    assert!(next.is_empty());
+    assert_eq!(ptr, next.as_ptr());
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_root_snapshot() {
+    for count in [64, 4096, 65536] {
+        let heap = Heap::default();
+        for i in 0..count {
+            heap.handle_alloc(&Value::I64(i), GcHandleKind::Strong);
+        }
+        let start = std::time::Instant::now();
+        for _ in 0..(1_048_576 / count) {
+            heap.force_collect();
+        }
+        println!("roots {count} {:?}", start.elapsed());
+    }
+}
