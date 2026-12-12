@@ -7,14 +7,18 @@ using Z42.IR;
 using Z42.Package;
 
 public static class DepReconcile {
-    // 把第 idx 个 lib 包产出 Exported/DepIndex 并并入 scan（对完整 world 重建）。
-    // repl-scan-nsindex-cache: Opened[idx]==null（命中路径惰性）→ 按 OpenedPaths[idx] 现开、缓存回。
-    internal static void _loadOpenedPackage(DepScanResult scan, int idx) {
+    // 整包加载与候选类型补全共用本次扫描的惰性视图，不留存到进程缓存。
+    internal static ZpkgInfo _open(DepScanResult scan, int idx) {
         ZpkgInfo z = scan.Opened[idx];
         if (z == null && idx < scan.OpenedPaths.Length) {
             z = ZpkgReader.Open(File.ReadAllBytes(scan.OpenedPaths[idx]), scan.OpenedPaths[idx]);
             scan.Opened[idx] = z;
         }
+        return z;
+    }
+
+    internal static void _loadOpenedPackage(DepScanResult scan, int idx) {
+        ZpkgInfo z = DepReconcile._open(scan, idx);
         string dir = scan.OpenedDirs[idx];
         var metadata = ZpkgReader.ReadModuleMetadata(z, dir);
         ZpkgModuleSigs[] mods = metadata.Sigs;

@@ -30,22 +30,20 @@ public static class DepScan {
     // dirs[0..dirCount) 全部 *.zpkg 合并后**prelude-first + Ordinal**（按 basename）排序——
     // first-wins 跨目录确定（加载顺序确定性规则：成员名唯一，无跨目录同名碰撞）。
     // tier：解析分档 + 不可见包名（见 WsTier.z42 / ZpkgPathSort._sortedZpkgsMulti）；null = 全可见。
-    [Suppress("style.fnLinesHard", "118 body lines；拆分见 code-organization.md")]
+    [Suppress("style.fnLinesHard", "依赖预开、world 初始化与按声明建索引须保持顺序")]
     public static DepScanResult ScanDirs(string[] dirs, int dirCount, string excludeName, string[] declaredDeps, int declaredCount,
                                          WsTier tier) {
-        var index = new DependencyIndex();
-        string[] nsNames = new string[8];
-        string[] nsFiles = new string[8];
-        int nsCount = 0;
-        ExportedModuleZ[] exported = new ExportedModuleZ[8];
-        string[] exportedPkg = new string[8];
+        DepScanResult res = DepScan._emptyScan();
+        DependencyIndex index = res.Index;
+        ExportedModuleZ[] exported = res.Exported;
+        string[] exportedPkg = res.ExportedPkg;
         int exportedCount = 0;
         // 包不导入自己：构建某包时把它自己的 .zpkg 排除出扫描（flat libs 含 self 时——
         // 否则同包符号经 DepIndex 解析 → 自依赖 DEPS + FQ 调用，与 C#[libs 不含 self]不一致）。
         string excludeZpkg = excludeName + ".zpkg";
         string[] paths = ZpkgPathSort._sortedZpkgsMulti(dirs, dirCount, tier);
         if (paths.Length == 0) {
-            return new DepScanResult(index, nsNames, nsFiles, 0, exported, exportedPkg, 0);
+            return res;
         }
         // drop-tsig-expt（unify P3）：先预开全部 dep zpkg → world，供 TsigReconcile.Rebuild 解析
         // 跨包 base 链（imported 祖先字段/方法从 dep 包 TYPE/SIGS 取，替代已删的 TSIG 段）。
@@ -84,12 +82,7 @@ public static class DepScan {
         int ppi = 0;
         while (ppi < paths.Length) {
             if (worldIdxOf[ppi] >= 0) {
-                if (cached[ppi].Types == null || cached[ppi].Mods == null) {
-                    var metadata = ZpkgReader.ReadModuleMetadata(opened[ppi], Path.GetDirectoryName(paths[ppi]));
-                    cached[ppi].Types = metadata.Types;
-                    cached[ppi].Mods = metadata.Sigs;
-                }
-                lazyWorld.Preset(worldIdxOf[ppi], cached[ppi].Types, cached[ppi].Mods);
+                DepScanCache.PresetMetadata(cached[ppi], lazyWorld, worldIdxOf[ppi]);
             }
             ppi = ppi + 1;
         }
@@ -101,23 +94,7 @@ public static class DepScan {
                 // nsMap：NSPC 全名单 first-wins（**含 self**；BuildDependencyMap 用 selfZpkgFile 过滤自依赖
                 // 镜像 C# ScanLibsForNamespaces 不排除 self → BuildDependencyMap 排除——确保 self
                 // namespace 映射到 self.zpkg 而非被其他声明同 ns 的包抢占）
-                string[] nss = ZpkgReader.ReadNamespaces(z);
-                int i = 0;
-                while (i < nss.Length) {
-                    if (DepScan._nsPairIndexOf(nsNames, nsFiles, nsCount, nss[i], basename) < 0) {
-                        if (nsCount == nsNames.Length) {
-                            string[] b1 = new string[nsNames.Length * 2];
-                            string[] b2 = new string[nsNames.Length * 2];
-                            int k = 0;
-                            while (k < nsCount) { b1[k] = nsNames[k]; b2[k] = nsFiles[k]; k = k + 1; }
-                            nsNames = b1; nsFiles = b2;
-                        }
-                        nsNames[nsCount] = nss[i];
-                        nsFiles[nsCount] = basename;
-                        nsCount = nsCount + 1;
-                    }
-                    i = i + 1;
-                }
+                DepScan._addProviders(res, ZpkgReader.ReadNamespaces(z), basename);
                 // DepIndex 和 TSIG：排除 self（避免自引用；镜像 C# BuildDepIndex excludeName 语义）
                 if (basename != excludeZpkg) {
                     // DepIndex：每模块 SIGS 签名（声明依赖过滤——镜像 C# BuildDepIndex allowedPkgs）
@@ -125,10 +102,8 @@ public static class DepScan {
                         // AddModule 仍每成员执行（按 declaredDeps 建各自过滤 index，不可跨成员共享）。
                         Stopwatch swS = Stopwatch.StartNew();
                         ZpkgModuleSigs[] mods = cached[pi].Mods;
-                        i = 0;
-                        while (i < mods.Length) {
+                        for (int i = 0; i < mods.Length; i++) {
                             index.AddModule(mods[i].Functions, mods[i].FuncCount, mods[i].Namespace);
-                            i = i + 1;
                         }
                         msSigs = msSigs + swS.Elapsed().TotalMilliseconds();
                     }
@@ -139,12 +114,10 @@ public static class DepScan {
                         tsig = cached[pi].Tsig;
                     } else {
                         Stopwatch swT = Stopwatch.StartNew();
-                        tsig = TsigReconcile.Rebuild(z, Path.GetDirectoryName(paths[pi]), lazyWorld, cached[pi].Types, cached[pi].Mods);
-                        cached[pi].Tsig = tsig;
+                        tsig = DepScanCache.RebuildExports(cached[pi], lazyWorld);
                         msTsig = msTsig + swT.Elapsed().TotalMilliseconds();
                     }
-                    i = 0;
-                    while (i < tsig.Length) {
+                    for (int i = 0; i < tsig.Length; i++) {
                         if (exportedCount == exported.Length) {
                             ExportedModuleZ[] b1 = new ExportedModuleZ[exported.Length * 2];
                             string[] b2 = new string[exported.Length * 2];
@@ -155,14 +128,13 @@ public static class DepScan {
                         exported[exportedCount] = tsig[i];
                         exportedPkg[exportedCount] = z.Name;
                         exportedCount = exportedCount + 1;
-                        i = i + 1;
                     }
                 }
             }
             pi = pi + 1;
         }
         index.Seal();
-        DepScanResult res = new DepScanResult(index, nsNames, nsFiles, nsCount, exported, exportedPkg, exportedCount);
+        res.Exported = exported; res.ExportedPkg = exportedPkg; res.ExportedCount = exportedCount;
         if (trace) {
             ConsoleError.WriteLine("[depscan] zpkgs=" + paths.Length.ToString() + " open=" + msOpen.ToString()
                 + "ms sigs=" + msSigs.ToString() + "ms tsig=" + msTsig.ToString() + "ms");
@@ -182,26 +154,10 @@ public static class DepScan {
         string basename = pkgName + ".zpkg";
         // ① namespaces：追加到 nsMap（fix-crosspkg-ns-reachability：按 (ns, file) 整对判重，
         //    同一 ns 的多个提供包各占一行；`FileOf` 仍取第一行 ⇒ 路由语义不变）
-        string[] nss = ZpkgReader.ReadNamespaces(z);
-        int i = 0;
-        while (i < nss.Length) {
-            if (DepScan._nsPairIndexOf(scan.NsNames, scan.NsFiles, scan.NsCount, nss[i], basename) < 0) {
-                if (scan.NsCount == scan.NsNames.Length) {
-                    string[] b1 = new string[scan.NsNames.Length * 2];
-                    string[] b2 = new string[scan.NsNames.Length * 2];
-                    int k = 0;
-                    while (k < scan.NsCount) { b1[k] = scan.NsNames[k]; b2[k] = scan.NsFiles[k]; k = k + 1; }
-                    scan.NsNames = b1; scan.NsFiles = b2;
-                }
-                scan.NsNames[scan.NsCount] = nss[i];
-                scan.NsFiles[scan.NsCount] = basename;
-                scan.NsCount = scan.NsCount + 1;
-            }
-            i = i + 1;
-        }
+        DepScan._addProviders(scan, ZpkgReader.ReadNamespaces(z), basename);
         // ② DepIndex：本包 SIGS 注册（repl 包非 self，无需 exclude）
         ZpkgModuleSigs[] mods = ZpkgReader.ReadModuleSigs(z);
-        i = 0;
+        int i = 0;
         while (i < mods.Length) {
             scan.Index.AddModule(mods[i].Functions, mods[i].FuncCount, mods[i].Namespace);
             i = i + 1;
@@ -232,24 +188,13 @@ public static class DepScan {
     }
 
     // ── 惰性扫描（lazy-repl-depscan + lazy-type-world）───────────────────────────
-    // 首轮只对 prelude 做 Rebuild/DepIndex + 全量廉价 nsMap；其余包在 `EnsurePackageLoaded` 按需
-    // 产出 Exported/DepIndex。**lazy-type-world**：类型世界 `LazyReconWorld` 按包懒填——不再一次性
-    // 全量解析 world 的 TYPE/SIGS，Rebuild 基类链遇祖先按命名空间路由只解析引用闭包（实测 `1+2`
-    // 解析 14/34 包 = prelude + 默认 using 闭包，且**不随库总量增长**）。仅用于 REPL 交互路径；
-    // build/test 全量编译走 ScanDirs（同惰性 world，Rebuild 全部包 → 填满，byte-identical 不受影响）。
-    [Suppress("style.fnLinesHard", "96 body lines；拆分见 code-organization.md")]
+    // 惰性扫描保留全量命名空间映射，所有包（含 prelude）按需加载。
+    [Suppress("style.fnLinesHard", "索引未命中时一次建立惰性 world 与命名空间路由")]
     public static DepScanResult ScanDirsLazy(string[] dirs, int dirCount, string excludeName, string[] declaredDeps, int declaredCount) {
-        var index = new DependencyIndex();
-        string[] nsNames = new string[8];
-        string[] nsFiles = new string[8];
-        int nsCount = 0;
-        ExportedModuleZ[] exported = new ExportedModuleZ[8];
-        string[] exportedPkg = new string[8];
-        int exportedCount = 0;
         string excludeZpkg = excludeName + ".zpkg";
         string[] paths = ZpkgPathSort._sortedZpkgsMulti(dirs, dirCount, null);
         if (paths.Length == 0) {
-            return new DepScanResult(index, nsNames, nsFiles, 0, exported, exportedPkg, 0);
+            return DepScan._emptyScan();
         }
         // repl-scan-nsindex-cache: 试命中 ns 索引（指纹匹配）→ 跳过 open-all，只 open prelude + 引用闭包。
         string fp = NsIndexCache._libsFingerprint(paths);
@@ -258,6 +203,7 @@ public static class DepScan {
         if (idxHit != null) {
             return NsIndexCache._scanFromIndex(paths, idxHit, excludeName, excludeZpkg, declaredDeps, declaredCount);
         }
+        DepScanResult res = DepScan._emptyScan();
         // Open 全部 → world（建惰性 LazyReconWorld + nsMap 路由）；同时留存 lib 包供按需 Rebuild。
         ZpkgInfo[] opened = new ZpkgInfo[paths.Length];
         ZpkgInfo[] world = new ZpkgInfo[paths.Length];
@@ -296,22 +242,7 @@ public static class DepScan {
             if (z != null && !z.IsExe) {
                 // nsMap：全量（触发时靠它 FileOf(ns) 定位包）
                 string[] nss = ZpkgReader.ReadNamespaces(z);
-                int i = 0;
-                while (i < nss.Length) {
-                    if (DepScan._nsPairIndexOf(nsNames, nsFiles, nsCount, nss[i], basename) < 0) {
-                        if (nsCount == nsNames.Length) {
-                            string[] b1 = new string[nsNames.Length * 2];
-                            string[] b2 = new string[nsNames.Length * 2];
-                            int k = 0;
-                            while (k < nsCount) { b1[k] = nsNames[k]; b2[k] = nsFiles[k]; k = k + 1; }
-                            nsNames = b1; nsFiles = b2;
-                        }
-                        nsNames[nsCount] = nss[i];
-                        nsFiles[nsCount] = basename;
-                        nsCount = nsCount + 1;
-                    }
-                    i = i + 1;
-                }
+                DepScan._addProviders(res, nss, basename);
                 // 留存该 lib 包供按需加载（记录目录/名/初始未加载）
                 libOpened[libCount] = z; libDirs[libCount] = Path.GetDirectoryName(paths[pi]);
                 libNames[libCount] = basename;
@@ -338,8 +269,7 @@ public static class DepScan {
             }
             pi = pi + 1;
         }
-        index.Seal();
-        DepScanResult res = new DepScanResult(index, nsNames, nsFiles, nsCount, exported, exportedPkg, exportedCount);
+        res.Index.Seal();
         res.World = lazyWorld;
         res.Opened = libOpened; res.OpenedDirs = libDirs; res.OpenedNames = libNames;
         res.Loaded = libLoaded; res.OpenedCount = libCount;
@@ -351,28 +281,28 @@ public static class DepScan {
         return res;
     }
 
+    // 只按索引选择候选包，不能为了判断命名空间而打开无关包。
+    private static bool _declares(DepScanResult scan, int i, string ns) {
+        if (i < scan.OpenedNsLen.Length) {
+            int start = scan.OpenedNsStart[i];
+            for (int k = 0; k < scan.OpenedNsLen[i]; k++) {
+                if (scan.OpenedNsFlat[start + k] == ns) { return true; }
+            }
+            return false;
+        }
+        if (scan.Opened[i] == null) { return false; }
+        string[] nss = ZpkgReader.ReadNamespaces(scan.Opened[i]);
+        return DepScan._nsIndexOf(nss, nss.Length, ns) >= 0;
+    }
+
     // 按需加载命名空间 `ns` 所在的**全部**包：对每个做 Rebuild（world 已完整 → base 链正确）+
     // DepIndex。**不是 first-wins**——多个包可共享同一 ns（如 Std），全量 ScanDirs 会把它们都
     // Rebuild、其符号都进 Exported（ImportedSymbolLoader 按 ns 激活全部匹配模块）；故惰性必须
     // 加载所有声明该 ns 的包，否则与全量不一致（漏共享 ns 的次包符号）。幂等；未知 ns / 非惰性
     // scan（OpenedCount==0）no-op。lazy-repl-depscan。
     public static void EnsurePackageLoaded(DepScanResult scan, string ns) {
-        int i = 0;
-        while (i < scan.OpenedCount) {
-            if (!scan.Loaded[i]) {
-                // repl-scan-nsindex-cache: 用存储的 ns 列表判该包是否声明 ns（不 open 未命中的包）；
-                // 无 ns 列表（理论上不达——两条 ScanDirsLazy 路径都填）→ 回退 ReadNamespaces（需 Opened 非 null）。
-                bool declares = false;
-                if (i < scan.OpenedNsLen.Length) {
-                    int st = scan.OpenedNsStart[i]; int ln = scan.OpenedNsLen[i]; int k = 0;
-                    while (k < ln) { if (scan.OpenedNsFlat[st + k] == ns) { declares = true; } k = k + 1; }
-                } else if (scan.Opened[i] != null) {
-                    string[] nss = ZpkgReader.ReadNamespaces(scan.Opened[i]);
-                    if (DepScan._nsIndexOf(nss, nss.Length, ns) >= 0) { declares = true; }
-                }
-                if (declares) { DepReconcile._loadOpenedPackage(scan, i); }
-            }
-            i = i + 1;
+        for (int i = 0; i < scan.OpenedCount; i++) {
+            if (!scan.Loaded[i] && DepScan._declares(scan, i, ns)) { DepReconcile._loadOpenedPackage(scan, i); }
         }
     }
 
@@ -387,11 +317,7 @@ public static class DepScan {
         int i = 0;
         while (i < scan.OpenedCount) { if (scan.OpenedNames[i] == basename) { idx = i; } i = i + 1; }
         if (idx < 0) { return false; }
-        ZpkgInfo z = scan.Opened[idx];
-        if (z == null && idx < scan.OpenedPaths.Length) {
-            z = ZpkgReader.Open(File.ReadAllBytes(scan.OpenedPaths[idx]), scan.OpenedPaths[idx]);
-            scan.Opened[idx] = z;
-        }
+        ZpkgInfo z = DepReconcile._open(scan, idx);
         ZpkgModuleTypes mt = ZpkgReader.ReadOneModuleTypes(z, scan.OpenedDirs[idx], ns);   // 读一次
         string pkgName = DepScan._nameOfBasename(basename);
         bool added = false;
@@ -427,6 +353,30 @@ public static class DepScan {
             i = i + 1;
         }
         return 0 - 1;
+    }
+
+    internal static DepScanResult _emptyScan() {
+        return new DepScanResult(new DependencyIndex(), new string[8], new string[8], 0,
+                                 new ExportedModuleZ[8], new string[8], 0);
+    }
+
+    // 全量、惰性、索引命中与 REPL 增量路径都保留枚举顺序。FileOf 取首项，DEPS 需要全部提供包。
+    internal static void _addProviders(DepScanResult scan, string[] namespaces, string basename) {
+        foreach (var ns in namespaces) {
+            if (DepScan._nsPairIndexOf(scan.NsNames, scan.NsFiles, scan.NsCount, ns, basename) >= 0) { continue; }
+            if (scan.NsCount == scan.NsNames.Length) {
+                int cap = scan.NsCount == 0 ? 8 : scan.NsCount * 2;
+                string[] names = new string[cap];
+                string[] files = new string[cap];
+                Array.Copy(scan.NsNames, names, scan.NsCount);
+                Array.Copy(scan.NsFiles, files, scan.NsCount);
+                scan.NsNames = names;
+                scan.NsFiles = files;
+            }
+            scan.NsNames[scan.NsCount] = ns;
+            scan.NsFiles[scan.NsCount] = basename;
+            scan.NsCount = scan.NsCount + 1;
+        }
     }
 
     // fix-crosspkg-ns-reachability：nsMap 现在是**多值**（一个 ns 每个提供包一行），

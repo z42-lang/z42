@@ -102,17 +102,30 @@ impl crate::gc::Heap {
             return;
         }
         let mut set = self.remembered.lock();
+        #[cfg(all(test, z42_test_facade))]
+        let sample = super::tests::remembered::begin(dead.len(), set.len());
         if set.is_empty() {
             return;
         }
         // A small sweep slice fits in a single short scan per owner. Bound the
         // linear search so large batches still take O(dead + remembered) on average.
-        if dead.len() <= 8 {
+        let linear = dead.len() <= 8;
+        #[cfg(all(test, z42_test_facade))]
+        let linear = linear && !sample.as_ref().is_some_and(|s| s.hash_only);
+        if linear {
             set.retain(|b| !dead.contains(&b.addr()));
+            #[cfg(all(test, z42_test_facade))]
+            if let Some(sample) = sample { sample.finish(set.len(), 0); }
             return;
         }
         let dead: std::collections::HashSet<usize> = dead.iter().copied().collect();
         set.retain(|b| !dead.contains(&b.addr()));
+        #[cfg(all(test, z42_test_facade))]
+        if let Some(sample) = sample {
+            let capacity = dead.capacity();
+            drop(dead);
+            sample.finish(set.len(), capacity);
+        }
     }
 
     /// Adaptive promotion lowered the promotion age: owners that were young under the old line may

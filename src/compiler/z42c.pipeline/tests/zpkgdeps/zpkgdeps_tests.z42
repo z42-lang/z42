@@ -18,6 +18,12 @@ ZpkgFileZ zdCompile(string src) {
 }
 
 ZpkgFileZ zdCompileIn(string src, string[] dirs, string name, string[] deps) {
+    CompileArtifacts art = PackageCompile.Compile(zdInputs(src, dirs, name, deps));
+    Assert.Equal(0, art.ErrorCount);
+    return art.Z;
+}
+
+CompileInputs zdInputs(string src, string[] dirs, string name, string[] deps) {
     string[] texts = new string[1]; texts[0] = src;
     string[] files = new string[1]; files[0] = "a.z42";
     string[] hashes = new string[1]; hashes[0] = "DEADBEEF";
@@ -30,9 +36,7 @@ ZpkgFileZ zdCompileIn(string src, string[] dirs, string name, string[] deps) {
     cin.IsRelease = false;
     cin.LibsDirs = dirs; cin.LibsDirsN = dirs.Length;
     cin.DeclaredDeps = deps; cin.DepCount = deps.Length;
-    CompileArtifacts art = PackageCompile.Compile(cin);
-    Assert.Equal(0, art.ErrorCount);
-    return art.Z;
+    return cin;
 }
 
 bool zdHasLibs() { return Environment.GetEnvironmentVariable("Z42_LIBS", "") != ""; }
@@ -158,4 +162,65 @@ void test_unwritten_receiver_type_is_recorded() {
     Assert.Equal(true, zdHas(art.Z, "z42.yaml.zpkg"));
     // 写出的形参类型 `YamlValue` 进 z42.yaml 那一项的符号表（运行期缺这个名字时只加载 z42.yaml）。
     Assert.Equal(true, zdHasSym(art.Z, "z42.yaml.zpkg", "Std.Yaml.YamlValue"));
+}
+
+void zdWriteProvider(string dir, string name, string typeName) {
+    var z = zdCompileIn("namespace Shared; public class " + typeName + " {}", new string[0], name, new string[0]);
+    File.WriteAllBytes(Path.Join(dir, name + ".zpkg"), ZpkgWriterZ.WritePacked(z, false).ToBytes());
+}
+
+CompileArtifacts zdConsumer(DepScanResult scan, string typeName) {
+    string src = "namespace Consumer; using Shared; public " + typeName + " Make() { return new " + typeName + "(); }";
+    CompileInputs input = zdInputs(src, new string[0], "consumer", new string[0]);
+    input.CachedScan = scan;
+    return PackageCompile.Compile(input);
+}
+
+[Test]
+void test_eager_and_lazy_scans_preserve_provider_order_symbols_and_diagnostics() {
+    string dir = File.CreateTempDir("scan-providers");
+    try {
+        string first = Path.Join(dir, "依赖");
+        Directory.Create(first);
+        // 每个包声明同一命名空间。同名包只保留前一个目录的版本。
+        zdWriteProvider(first, "b.lib", "Chosen");
+        zdWriteProvider(dir, "b.lib", "Shadowed");
+        zdWriteProvider(dir, "a.lib", "Other");
+        zdWriteProvider(dir, "z42.core", "Prelude");
+        string[] dirs = new string[] { first, first, dir };
+        var eager = DepScan.ScanDirs(dirs, dirs.Length, "consumer", new string[0], 0, null);
+        Assert.Equal(3, eager.NsCount);
+        Assert.Equal("z42.core.zpkg", eager.FileOf("Shared"));
+        Assert.Equal("a.lib.zpkg", eager.NsFiles[1]);
+        Assert.Equal("b.lib.zpkg", eager.NsFiles[2]);
+        var ok = zdConsumer(eager, "Chosen");
+        Assert.Equal(0, ok.ErrorCount);
+        Assert.True(zdHas(ok.Z, "b.lib.zpkg"));
+        var bad = zdConsumer(eager, "Shadowed");
+        Assert.True(bad.ErrorCount > 0);
+
+        // 第二轮允许复用落盘命名空间索引，缓存目录不可写时仍应得到相同结果。
+        for (int pass = 0; pass < 2; pass++) {
+            var lazy = DepScan.ScanDirsLazy(dirs, dirs.Length, "consumer", new string[0], 0);
+            Assert.Equal(eager.NsCount, lazy.NsCount);
+            for (int i = 0; i < eager.NsCount; i++) {
+                Assert.Equal(eager.NsFiles[i], lazy.NsFiles[i]);
+                Assert.Equal(eager.NsNames[i], lazy.NsNames[i]);
+            }
+            DepScan.EnsurePackageLoaded(lazy, "Absent");
+            Assert.Equal(0, lazy.ExportedCount);
+            DepScan.EnsurePackageLoaded(lazy, "Shared");
+            DepScan.EnsurePackageLoaded(lazy, "Shared");
+            Assert.Equal(eager.ExportedCount, lazy.ExportedCount);
+            var used = zdConsumer(lazy, "Chosen");
+            Assert.Equal(0, used.ErrorCount);
+            Assert.True(zdHas(used.Z, "b.lib.zpkg"));
+            var missing = zdConsumer(lazy, "Shadowed");
+            Assert.Equal(bad.ErrorCount, missing.ErrorCount);
+            Assert.Equal(bad.Cms[0].DiagCount, missing.Cms[0].DiagCount);
+            for (int i = 0; i < bad.Cms[0].DiagCount; i++) {
+                Assert.Equal(bad.Cms[0].DiagText(i), missing.Cms[0].DiagText(i));
+            }
+        }
+    } finally { Directory.Delete(dir, true); }
 }
