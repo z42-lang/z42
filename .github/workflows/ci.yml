@@ -931,12 +931,9 @@ jobs:
           # Ubuntu runners often already have the Chromium libraries. Avoid updating
           # unrelated apt repositories unless the pinned browser fails to start.
           npx playwright install chromium
-          probe_chromium() {
-            node --input-type=module -e 'import { chromium } from "@playwright/test"; const browser = await chromium.launch(); await browser.close();'
-          }
-          if ! probe_chromium; then
+          if ! npx playwright screenshot --browser chromium --timeout 15000 about:blank "$RUNNER_TEMP/chromium-probe.png"; then
             npx playwright install-deps chromium
-            probe_chromium
+            npx playwright screenshot --browser chromium --timeout 15000 about:blank "$RUNNER_TEMP/chromium-probe.png"
           fi
       # 整条设备流水线就是一条命令，与本地相同（test-layout §6）；Z42_RUNTIME_DIR 跳过 wasm-pack 重编。
       - name: xtask test app wasm (shard ${{ matrix.shard }}/3)
