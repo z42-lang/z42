@@ -1,0 +1,122 @@
+namespace Z42Xtask;
+
+using Std.IO;
+using Std.Json;
+
+// 每次选测只追加到自己的日志。日志是执行证据，永远不从中还原命令或跳过工作。
+class ChangedRun {
+    private FlowPlan _plan;
+    private string _rootDir;
+    private string _tools;
+    private string _digest;
+    private JsonValue _steps = JsonValue.OfArray();
+    private int _selected;
+    private int _completed;
+    public string Report = "";
+
+    public ChangedRun(FlowPlan plan, string root, string digest) {
+        this._plan = plan;
+        this._rootDir = root;
+        this._digest = digest;
+        this._requireCurrent();
+        this._tools = this._toolIdentity();
+    }
+
+    private void _requireCurrent() {
+        _flowRequireCurrent(this._plan, this._rootDir);
+        if (this._digest != _flowConfigFor(this._rootDir).Digest) {
+            throw new Exception("flow configuration changed since test selection");
+        }
+        if (this._plan.Policy == "local" && this._plan.Tree != _flowSnapshot(this._rootDir)) {
+            throw new Exception("worktree changed since test selection");
+        }
+    }
+
+    // 只绑定入口工具，构建阶段生成的产物允许从无到有。
+    private string _toolIdentity() {
+        string sdk = _seedSdkDir(this._rootDir);
+        JsonValue tools = JsonValue.OfObject();
+        tools.Set("sdk", JsonValue.OfString(sdk));
+        tools.Set("toolchain", JsonValue.OfString(_toolchainDir(this._rootDir)));
+        ChangedRun._identify(tools, "vm", _z42vm());
+        if (sdk.Length > 0) {
+            ChangedRun._identify(tools, "driver", Path.Join(_toolchainDriverHome(sdk), "z42c.driver.zpkg"));
+        }
+        if (File.Exists(Path.Join(this._rootDir, "scripts/xtask.z42.toml"))) {
+            ChangedRun._identify(tools, "xtask", _xtaskZpkg(this._rootDir));
+        }
+        return JsonValue.Stringify(tools);
+    }
+
+    private static void _identify(JsonValue tools, string key, string path) {
+        tools.Set(key, JsonValue.OfString(path));
+        if (File.Exists(path)) { tools.Set(key + "_sha256", JsonValue.OfString(_flowDigestBytes(path))); }
+    }
+
+    public void Select(string name, string[] args) {
+        JsonValue item = JsonValue.OfObject();
+        item.Set("name", JsonValue.OfString(name));
+        item.Set("argv", _jStrs(args));
+        item.Set("state", JsonValue.OfString("not_started"));
+        this._steps.Add(item);
+        this._selected++;
+    }
+
+    public void Begin(string kind, string skip = "", bool noBuild = false) {
+        string dir = Path.Join(_testReportsDir(this._rootDir), "changed");
+        Directory.Create(dir);
+        this.Report = Path.Join(dir, Guid.NewGuid().ToString() + ".jsonl");
+        JsonValue v = JsonValue.OfObject();
+        v.Set("version", JsonValue.OfLong(1L));
+        v.Set("kind", JsonValue.OfString(kind));
+        v.Set("config_digest", JsonValue.OfString(this._digest));
+        v.Set("base", JsonValue.OfString(this._plan.Base));
+        v.Set("head", JsonValue.OfString(this._plan.Head));
+        v.Set("policy", JsonValue.OfString(this._plan.Policy));
+        v.Set("tree", JsonValue.OfString(this._plan.Policy == "local" ? this._plan.Tree : "clean"));
+        v.Set("tools", JsonValue.Parse(this._tools));
+        v.Set("skip", JsonValue.OfString(skip));
+        v.Set("no_build", JsonValue.OfBool(noBuild));
+        v.Set("steps", this._steps);
+        File.WriteAllText(this.Report, JsonValue.Stringify(v) + "\n");
+        Console.WriteLine("[test-changed] report: " + this.Report);
+    }
+
+    private void _event(string state, int rc, bool step) {
+        JsonValue v = JsonValue.OfObject();
+        if (step) { v.Set("step", JsonValue.OfLong((long)this._completed)); }
+        v.Set("state", JsonValue.OfString(state));
+        if (state != "running") { v.Set("exit", JsonValue.OfLong((long)rc)); }
+        File.AppendAllText(this.Report, JsonValue.Stringify(v) + "\n");
+    }
+
+    public int Execute(Func<int> body) {
+        this._event("running", 0, true);
+        int rc;
+        try { rc = body(); }
+        catch (Exception e) {
+            this._event("failed", 1, true);
+            this.Finish(1);
+            throw e;
+        }
+        this._event(rc == 0 ? "passed" : "failed", rc, true);
+        if (rc == 0) { this._completed++; }
+        return rc;
+    }
+
+    public int Finish(int rc) {
+        string state = rc == 0 ? "passed" : "failed";
+        if (rc == 0 && this._selected == 0) { state = "not_started"; }
+        if (rc == 0 && this._completed != this._selected) { rc = 2; state = "incomplete"; }
+        try {
+            this._requireCurrent();
+            if (this._tools != this._toolIdentity()) { throw new Exception("toolchain changed since test selection"); }
+        } catch (Exception e) {
+            ConsoleError.WriteLine("[test-changed] inputs changed or unverifiable: " + e.Message + ". Rerun test selection.");
+            state = "inputs_changed";
+            if (rc == 0) { rc = 2; }
+        }
+        if (this.Report.Length > 0) { this._event(state, rc, false); }
+        return rc;
+    }
+}
