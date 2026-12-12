@@ -293,6 +293,8 @@ public static partial class ImportedSymbolLoader {
                 }
                 Z42FuncType dft = new Z42FuncType(dps, dz.ParamCount, dret);
                 dft.IsAsync = dz.IsAsync;
+                dft.DelegateTypeParamNames = dz.TypeParams;
+                dft.DelegateTypeParamCount = dz.TpCount;
                 r.DelegatesByFqn.Put(dfqn, dft);
                 if (dz.Visibility == "private" || dz.Visibility == "protected") {
                     dft.DeclVis = dz.Visibility;

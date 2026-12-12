@@ -628,6 +628,19 @@ public sealed partial class SymbolTable {
         }
     }
 
+    // 按委托声明的形参顺序代入。返回位可能是第一个类型参数，也可能只在返回位出现。
+    private Z42FuncType _delegateSignature(string key, NamedType nt, string[] paramNames, int paramCount) {
+        Z42FuncType sig = this.Delegates.Get(key) as Z42FuncType;
+        if (nt.ArgCount > 0 && nt.ArgCount == sig.DelegateTypeParamCount) {
+            Z42Type[] args = new Z42Type[nt.ArgCount];
+            for (int i = 0; i < nt.ArgCount; i++) {
+                args[i] = this.ResolveTypeP(nt.Args[i], paramNames, paramCount);
+            }
+            sig = TypeSubst.ApplySig(sig, new NameListMap(sig.DelegateTypeParamNames, nt.ArgCount, args));
+        }
+        return nt.IsAsync ? Z42FuncType.AsAsync(sig) : sig;
+    }
+
     [Suppress("style.fnLinesHard", "163 body lines；拆分见 code-organization.md")]
     private Z42Type _resolveTypePCore(TypeExpr te, string[] paramNames, int paramCount) {
         if (te is ResolvedTypeExpr) { return (te as ResolvedTypeExpr).Resolved; }   // add-implicit-base-ctor-call：合成声明已解析的形参类型
@@ -680,7 +693,7 @@ public sealed partial class SymbolTable {
             }
             string _ek0 = this.EnumKey(n); if (_ek0 != null) { return this.EnumType(_ek0); }
             string _dk0 = this.DelegateKey(n);
-            if (_dk0 != null) { Z42FuncType dft0 = this.Delegates.Get(_dk0) as Z42FuncType; return nt.IsAsync ? Z42FuncType.AsAsync(dft0) : dft0; }
+            if (_dk0 != null) { return this._delegateSignature(_dk0, nt, paramNames, paramCount); }
             // add-associated-types PR-3：泛型接口引用 `IFoo<int>` 解析成**实例化接口类型**，把类型
             // 实参带上。此前这里恒返回裸 `Z42InterfaceType`、`nt.Args` 整条丢弃 —— 那正是「接口约束
             // 只比裸名」（Deferred where-constraint-future-type-arg-matching）在类型模型层面的根。
@@ -795,10 +808,7 @@ public sealed partial class SymbolTable {
                 // fix-nested-delegate-decl（bug B1）：嵌套 delegate `Outer.Inner` → `Outer+Inner` 键。
                 // 与上面嵌套 enum / 接口的 plusKey 兜底同款（NestedFlatten 已按 `+` 名注册）。
                 string _dkp = this.DelegateKey(plusKey);
-                if (_dkp != null) {
-                    Z42FuncType dftp = this.Delegates.Get(_dkp) as Z42FuncType;
-                    return nt.IsAsync ? Z42FuncType.AsAsync(dftp) : dftp;
-                }
+                if (_dkp != null) { return this._delegateSignature(_dkp, nt, paramNames, paramCount); }
                 if (nt.ArgCount > 0) {
                     string pm = plusKey + "$" + nt.ArgCount.ToString();
                     Z42ClassType pgdef = this._resolveClass(pm);   // A5b-2d：同上
