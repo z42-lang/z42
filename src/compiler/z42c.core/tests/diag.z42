@@ -58,7 +58,7 @@ void test_bag_counts() {
 void test_bag_get_and_grow() {
     var sp = new Span(0, 0, 1, 1, "x");
     var bag = new DiagnosticBag();
-    // 超过初始容量 4，触发 Grow()
+    // 超过初始容量 4，触发扩容。
     int i = 0;
     while (i < 10) {
         bag.Error(DiagnosticCodes.InternalCompilerError, "e" + i.ToString(), sp);
@@ -76,4 +76,67 @@ void test_diagnostic_codes_values() {
     Assert.Equal("E0602", DiagnosticCodes.UnresolvedUsing);
     Assert.Equal("E1005", DiagnosticCodes.MissingRequiredArgument);
     Assert.Equal("E1006", DiagnosticCodes.TooManyArguments);
+}
+
+WeakHandle addSpeculativeError(DiagnosticBag bag) {
+    var sp = new Span(1, 2, 1, 2, "trial.z42");
+    bag.Error(DiagnosticCodes.UnexpectedToken, "discard me", sp);
+    return WeakHandle.MakeWeak(sp);
+}
+
+[Test]
+void test_truncate_releases_discarded_positions_but_keeps_prior_diagnostics() {
+    var bag = new DiagnosticBag();
+    bag.Warning(DiagnosticCodes.ReservedNamespace, "keep", new Span(0, 1, 1, 1, "f.z42"));
+    int mark = bag.Count();
+    var discarded = addSpeculativeError(bag);
+    bag.TruncateTo(mark);
+    GC.ForceCollect();
+    Assert.True(WeakHandle.Upgrade(discarded) == null);
+    Assert.True(bag.HasWarnings());
+    Assert.False(bag.HasErrors());
+    Assert.Equal("keep", bag.Get(0).Message);
+}
+
+[Test]
+void test_merge_preserves_generated_span_order_and_local_eof_state() {
+    string src = "//中😀\r\n\"😀\"";
+    string file = "<生成😀.z42>";
+    var incoming = new DiagnosticBag();
+    incoming.MarkIncompleteAtEof();
+    incoming.Error(DiagnosticCodes.UnexpectedEof, "missing )", new Span(src.Length, src.Length, 2, 4, file));
+    var bag = new DiagnosticBag();
+    bag.Info("I0001", "first", new Span(0, 0, 1, 1, file));
+    bag.MarkIncompleteSemiAtEof();
+    bag.MergeFrom(incoming);
+    incoming.TruncateTo(0);
+    Assert.True(incoming.IsIncompleteAtEof());
+    Assert.False(bag.IsIncompleteAtEof());
+    Assert.True(bag.IsIncompleteSemiAtEof());
+    Assert.Equal("first", bag.Get(0).Message);
+    Assert.Equal(9, bag.Get(1).Span.Start);
+    Assert.Equal(9, bag.Get(1).Span.End);
+    Assert.Equal("<生成😀.z42>(2,4): E0203: missing )", bag.Get(1).Format());
+}
+
+[Test]
+void test_merge_grows_past_double_capacity_and_reuses_truncated_storage() {
+    var bag = new DiagnosticBag();
+    var more = new DiagnosticBag();
+    var sp = new Span(2, 3, 1, 3, "f.z42");
+    bag.Error(DiagnosticCodes.UnexpectedToken, "first", sp);
+    for (int i = 0; i < 8; i++) {
+        more.Error(DiagnosticCodes.UnexpectedToken, i.ToString(), sp);
+    }
+    more.Warning(DiagnosticCodes.ReservedNamespace, "last", sp);
+    bag.MergeFrom(more);
+    Assert.Equal(10, bag.Count());
+    Assert.Equal("first", bag.Get(0).Message);
+    Assert.Equal("7", bag.Get(8).Message);
+    Assert.Equal("last", bag.Get(9).Message);
+    Assert.Equal(9, bag.ErrorCount());
+    bag.TruncateTo(2);
+    bag.Error(DiagnosticCodes.ExpectedToken, "next", sp);
+    Assert.Equal("next", bag.Get(2).Message);
+    Assert.False(bag.HasWarnings());
 }

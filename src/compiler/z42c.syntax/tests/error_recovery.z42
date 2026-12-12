@@ -49,3 +49,22 @@ void test_independent_errors_all_reported() {
     Assert.Equal(2, parseErrors("void Main() {\n    int x = 1\n    int y = 2\n    F(x);\n}\n"));
     Assert.Equal(3, parseErrors("void Main() {\n    int a = (1 + ;\n    if (a > 1 { a = 2; }\n    G(1, 2;\n}\n"));
 }
+
+[Test]
+void test_generated_eof_after_unicode_and_crlf_keeps_scalar_position() {
+    string src = "//中😀\r\nF(\"😀\"";
+    var p = new Parser(src, "<生成😀.z42>");
+    p.ParseExpression();
+    var bag = p.Diagnostics();
+    Assert.True(bag.IsIncompleteAtEof());
+    Assert.False(bag.IsIncompleteSemiAtEof());
+    Assert.Equal(1, bag.ErrorCount());
+    var d = bag.Get(0);
+    Assert.Equal("E0203", d.Code);
+    Assert.Equal("<生成😀.z42>", d.Span.File);
+    Assert.Equal(11, d.Span.Start);
+    Assert.Equal(11, d.Span.End);
+    Assert.Equal(2, d.Span.Line);
+    Assert.Equal(6, d.Span.Column);
+    Assert.Equal(1, p.Diagnostics().Count());
+}
