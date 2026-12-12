@@ -1,6 +1,7 @@
 namespace Z42Xtask;
 
 using Std.IO;
+using Std.Regex;
 
 bool _ciNightlyStale(CiGitHub api, string repo, string head) {
     string prefix = "repos/" + repo;
@@ -13,7 +14,14 @@ bool _ciNightlyStale(CiGitHub api, string repo, string head) {
             throw new Exception("main publication relationship is unverified");
         }
         for (int i = 0; i < files.Count(); i = i + 1) {
-            foreach (var file in new string[]{ _ciString(files.At(i), "filename"), _ciString(files.At(i), "previous_filename") }) {
+            var item = files.At(i);
+            string current = _ciString(item, "filename");
+            string previous = _ciString(item, "previous_filename");
+            if (current.Length == 0 || (previous.Length == 0
+                && (item.ContainsKey("previous_filename") || _ciString(item, "status") == "renamed"))) {
+                throw new Exception("main publication comparison has incomplete paths");
+            }
+            foreach (var file in new string[]{ current, previous }) {
                 // GITHUB_TOKEN cannot move a release to an outdated workflow revision.
                 if (file.StartsWith(".github/workflows/")) { return true; }
             }
@@ -21,7 +29,7 @@ bool _ciNightlyStale(CiGitHub api, string repo, string head) {
     }
     string nightly = "";
     try { nightly = _ciString(api.Get(prefix + "/git/ref/tags/nightly").Get("object"), "sha"); }
-    catch (Exception e) { if (!e.Message.Contains("HTTP 404")) { throw e; } return false; }
+    catch (Exception e) { if (!Regex.Compile("\\bHTTP 404\\b").IsMatch(e.Message)) { throw e; } return false; }
     if (nightly.Length == 0 || head.Length == 0) { throw new Exception("missing publication identity"); }
     if (nightly == head) { return false; }
     string status = _ciString(api.Get(prefix + "/compare/" + head + "..." + nightly), "status");

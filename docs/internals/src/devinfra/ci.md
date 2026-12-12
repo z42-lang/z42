@@ -188,6 +188,7 @@ gh api repos/z42-lang/z42/compare/<阶段1 的 main 提交>...$(gh api repos/z42
 
 `publish-nightly` 自身仍是全局串行（job 级 `cancel-in-progress: false`）。获得发布锁后，`xtask ci check-publication` 确认标签祖先关系：
 nightly 已指向本 commit 的后代，或当前 main 已更新 `.github/workflows/`，则在上传前跳过旧发布；API 失败、分叉或身份缺失时拒绝写入，不拿旧资产覆盖新 nightly。
+核对 main 差异时同时检查当前路径和重命名前的路径。文件名缺失、类型错误或重命名缺少原路径时停止发布。查询 nightly 标签时，只有明确的 HTTP 404 允许按首次发布处理。
 过时 workflow 不能使用 `GITHUB_TOKEN` 移动发布到该版本（[GitHub 权限规则](https://docs.github.com/en/rest/releases/releases#update-a-release)）；当前 main 继续承担累计发布，仅后续文档改动不阻止旧发布。
 发布 job 的 `always()` 同时排除失败或取消的前置 job；只有归档汇总成功且防回退检查通过，资产更新步骤才用 `always()` 抵御普通取消。
 取消可终止构建和准备工作，不中断已开始的上传、移动标签和完整性校验。
