@@ -25,7 +25,8 @@
 
 包间依赖由 `[workspace.build.graph]` 声明，`z42c build --workspace` 只解析当前成员的前置闭包和外部依赖。冷启动由 `_ensureBootstrapSelfDepLibs` 破 z42c ⇄ z42.package 环预建，见 [self-hosting.md](../../docs/internals/src/compiler/self-hosting.md) 轴 ④。
 
-用户入口：`z42c.driver.zpkg`（exe）= `z42c` 命令别名，路由 `build` 等命令（`z42c.driver/src/Main.z42`）。CLI 与 HostTarget 共享 `z42c.pipeline/src/IncrementalCompilation.z42` 的文件增量引擎，各自保留入口策略。
+`z42c` 通过 `z42c.driver/src/Main.z42` 路由 `build` 等命令。CLI 与 HostTarget 共享
+`z42c.pipeline/src/Incremental/IncrementalCompilation.z42` 的文件增量引擎，各自保留入口策略。
 
 ## 基础用法
 ```bash
