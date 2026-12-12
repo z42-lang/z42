@@ -65,7 +65,7 @@ impl ThreadExecState {
 
     /// Recycle a register file on the thread driving this execution context
     /// after its frame has been removed from the GC root stack.
-    #[inline]
+    #[inline(always)]
     pub fn recycle_registers(&self, regs: Vec<Value>) {
         self.reg_pool.give(regs)
     }

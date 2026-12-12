@@ -61,17 +61,20 @@ impl<'args> Frame<'args> {
     /// the context's execution state; unused slots are `Null`. The
     /// frame's [`FrameGuard`] hands it back after popping the frame. A `Frame`
     /// dropped without ever being entered just frees it.
+    #[inline]
     pub fn new(ctx: &VmContext, args: &[Value], max_reg: u32) -> Self {
         Self::prepare(ctx, max_reg, args.len(), CallArgs::Values(args))
             .expect("contiguous arguments have no register indices")
     }
 
+    #[inline]
     pub fn new_from_regs(
         ctx: &VmContext, regs: &[Value], indices: &[u32], max_reg: u32,
     ) -> Result<Self> {
         Self::prepare(ctx, max_reg, indices.len(), CallArgs::Registers { regs, indices })
     }
 
+    #[inline]
     pub fn new_from_receiver_regs(
         ctx: &VmContext, receiver: &Value, regs: &[Value], indices: &[u32], max_reg: u32,
     ) -> Result<Self> {

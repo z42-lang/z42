@@ -87,7 +87,6 @@ impl RegPool {
                 }
                 for (dst, &r) in destinations.zip(indices) {
                     let Some(&value) = regs.get(r as usize) else {
-                        self.give(file);
                         anyhow::bail!("undefined register %{r}");
                     };
                     *dst = value;
