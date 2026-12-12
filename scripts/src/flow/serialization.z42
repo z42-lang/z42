@@ -3,6 +3,7 @@ namespace Z42Xtask;
 using Std.IO;
 using Std.Json;
 using Std.Collections;
+using Std.Regex;
 
 JsonValue _flowJson(FlowConfig cfg, FlowPlan plan) {
     JsonValue v = JsonValue.OfObject();
@@ -73,12 +74,45 @@ int _flowCommand(FlowPlanCommand options, bool run) {
     if (run) { _flowRequireCurrent(plan, root); }
     string json = JsonValue.StringifyPretty(_flowJson(cfg, plan));
     if (options.Out.Length > 0) { Directory.Create(Path.GetDirectoryName(Path.IsRooted(options.Out) ? options.Out : Path.Join(Environment.GetCurrentDirectory(), options.Out))); File.WriteAllText(options.Out, json + "\n"); }
-    if (options.GithubOutput.Length > 0) { _flowWriteOutputs(cfg, plan, options.GithubOutput); }
+    if (options.GithubOutput.Length > 0) {
+        _flowWriteOutputs(cfg, plan, options.GithubOutput);
+        if (options.EventFile.Length > 0) { _flowReportPlan(plan, "Initial selection"); }
+    }
     if (options.Format == "json") { Console.WriteLine(json); }
     FlowStep[] execution = options.Job.Length == 0 ? _flowLocalSteps(cfg, plan) : _flowJobSteps(cfg, plan, options.Job);
     if (options.Format != "json") { Console.WriteLine(_flowSummary(cfg, plan, execution, options.Job, options.Out)); }
     if (!run || options.DryRun) { return 0; }
-    return _flowExecute(cfg, execution, options.Job.Length > 0, options.Job.Length == 0 ? plan : null);
+    int rc = _flowExecute(cfg, execution, options.Job.Length > 0, options.Job.Length == 0 ? plan : null);
+    if (rc != 0 && options.Plan == "artifacts/ci-plan.json" && options.Job.Length > 0) {
+        _flowReportPlan(plan, "Failed flow job", options.Job);
+    }
+    return rc;
+}
+
+// GitHub summaries are public Markdown. Keep paths, raw reasons, plugin arguments
+// and error messages in the plan/log only. Reporting must not change the gate.
+void _flowReportPlan(FlowPlan plan, string title, string job = "") {
+    string path = Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY", "");
+    if (path.Length == 0) { return; }
+    try { File.AppendAllText(path, _flowPlanMarkdown(plan, title, job)); }
+    catch (Exception e) { ConsoleError.WriteLine("CI plan summary unavailable"); }
+}
+
+string _flowPlanMarkdown(FlowPlan plan, string title, string job = "") {
+    Regex sha = Regex.Compile("^[0-9a-f]{40}$");
+    Regex name = Regex.Compile("^[a-zA-Z0-9_-]+$");
+    string head = sha.IsMatch(plan.Head) ? plan.Head : "unknown";
+    string base_ = sha.IsMatch(plan.Base) ? plan.Base : "unknown";
+    string eventName = name.IsMatch(plan.Event) ? plan.Event : "unknown";
+    string scope = plan.Full ? "full" : "`" + base_ + "` → " + plan.Files.Length.ToString() + " changed files";
+    var ids = new List<string>();
+    foreach (var step in plan.Steps) {
+        if (!step.Prerequisite && name.IsMatch(step.Id) && !ids.Contains(step.Id)) { ids.Add(step.Id); }
+    }
+    string selected = ids.Count == 0 ? "none" : "`" + String.Join("`, `", ids.ToArray()) + "`";
+    string replay = name.IsMatch(job) ? "\n\nPreview failed job commands: `./xtask flow run --plan artifacts/ci-plan.json --job " + job + " --dry-run`" : "";
+    return "### " + title + " (" + eventName + ")\n\nHead `" + head + "` · Scope " + scope
+        + "\n\nAffected flows: " + selected + replay + "\n\nInspect the job's `artifacts/ci-plan.json` and the planning step log.\n\n";
 }
 
 string _flowSummary(FlowConfig cfg, FlowPlan plan, FlowStep[] execution, string job, string outPath) {

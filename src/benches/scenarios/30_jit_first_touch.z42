@@ -1,0 +1,85 @@
+// tier: full
+// requires-caps: threads
+// One fresh process per case: -- [same|distinct] [1|2|4|8] (default distinct 8).
+// Compare --mode interp with --mode jit --set jit-threshold=1. Two calls
+// also reach the default threshold. Batch times include channel wakeups.
+namespace Bench.JitFirstTouch;
+
+using Std;
+using Std.IO;
+using Std.Threading;
+using Std.Runtime;
+
+public static class Shared {
+    public static Channel<int> Ready;
+    public static Channel<int> Start;
+    public static Channel<int> Done;
+    public static Channel<int> Release;
+}
+
+// Separate slots with identical work. Keep the calls visible in release IR.
+[MethodImpl(MethodImplOptions.NoInlining)] int F0(int x) { return x * 3 + 1; }
+[MethodImpl(MethodImplOptions.NoInlining)] int F1(int x) { return x * 3 + 1; }
+[MethodImpl(MethodImplOptions.NoInlining)] int F2(int x) { return x * 3 + 1; }
+[MethodImpl(MethodImplOptions.NoInlining)] int F3(int x) { return x * 3 + 1; }
+[MethodImpl(MethodImplOptions.NoInlining)] int F4(int x) { return x * 3 + 1; }
+[MethodImpl(MethodImplOptions.NoInlining)] int F5(int x) { return x * 3 + 1; }
+[MethodImpl(MethodImplOptions.NoInlining)] int F6(int x) { return x * 3 + 1; }
+[MethodImpl(MethodImplOptions.NoInlining)] int F7(int x) { return x * 3 + 1; }
+
+int Call(int id, int x) {
+    if (id < 0) { return x * 3 + 1; }
+    if (id == 0) { return F0(x); }
+    if (id == 1) { return F1(x); }
+    if (id == 2) { return F2(x); }
+    if (id == 3) { return F3(x); }
+    if (id == 4) { return F4(x); }
+    if (id == 5) { return F5(x); }
+    if (id == 6) { return F6(x); }
+    return F7(x);
+}
+
+long Batch(int width, bool same, bool prime) {
+    for (int i = 0; i < width; i++) { Shared.Ready.Recv(); }
+    long start = Clock.MonoNanos();
+    for (int i = 0; i < width; i++) { Shared.Start.Send(prime ? -1 : (same ? 0 : i)); }
+    int sum = 0;
+    for (int i = 0; i < width; i++) { sum += Shared.Done.Recv(); }
+    long elapsed = Clock.MonoNanos() - start;
+    // A fast worker must not consume another worker's dispatch in this round.
+    for (int i = 0; i < width; i++) { Shared.Release.Send(1); }
+    if (sum != 22 * width) { throw new Exception("wrong batch checksum"); }
+    return elapsed;
+}
+
+void Main() {
+    string[] args = Environment.GetCommandLineArgs();
+    string mode = args.Length > 0 ? args[0] : "distinct";
+    int n = args.Length > 1 ? int.Parse(args[1]) : 8;
+    if ((mode != "same" && mode != "distinct") || (n != 1 && n != 2 && n != 4 && n != 8)) {
+        throw new Exception("expected same|distinct and 1|2|4|8");
+    }
+    Shared.Ready = new Channel<int>(n);
+    Shared.Start = new Channel<int>(n);
+    Shared.Done = new Channel<int>(n);
+    Shared.Release = new Channel<int>(n);
+    Thread[] workers = new Thread[n];
+    for (int i = 0; i < n; i++) {
+        workers[i] = Thread.Start(() => {
+            for (int round = 0; round < 4; round++) {
+                Shared.Ready.Send(1);
+                int id = Shared.Start.Recv();
+                Shared.Done.Send(Call(id, Call(id, 2)));
+                Shared.Release.Recv();
+            }
+        });
+    }
+    bool same = mode == "same";
+    Batch(n, same, true);
+    Batch(n, same, true);
+    long cold = Batch(n, same, false);
+    long warm = Batch(n, same, false);
+    for (int i = 0; i < n; i++) { workers[i].Join(); }
+    Console.WriteLine("mode=" + mode + " workers=" + n.ToString()
+        + " first_ns=" + cold.ToString() + " warm_ns=" + warm.ToString());
+}

@@ -108,7 +108,7 @@ void _ciRefreshWorkflowTextChecks(string text) {
 
 void _ciQueuedGitChecks(FlowConfig cfg) {
     string root = _root(); string dir = _xtaskWork(root, "queued-main-git"); _resetDir(dir);
-    string[] keys = new string[]{ "GITHUB_REPOSITORY", "GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_SHA", "GITHUB_OUTPUT" };
+    string[] keys = new string[]{ "GITHUB_REPOSITORY", "GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_SHA", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY" };
     string[] saved = new string[keys.Length];
     for (int i = 0; i < keys.Length; i = i + 1) { saved[i] = Environment.GetEnvironmentVariable(keys[i], ""); }
     try {
@@ -133,11 +133,15 @@ void _ciQueuedGitChecks(FlowConfig cfg) {
         api.Compare = _ciCompareFiles("src/runtime/tests/private.rs", ""); api.Compare.Set("status", JsonValue.OfString("ahead"));
         string plan = Path.Join(dir, "artifacts/plan.json"); string output = Path.Join(dir, "artifacts/output");
         Directory.Create(Path.Join(dir, "artifacts"));
-        string[] values = new string[]{ "owner/repo", "push", "refs/heads/main", head, output };
+        string summary = Path.Join(dir, "artifacts/summary");
+        string[] values = new string[]{ "owner/repo", "push", "refs/heads/main", head, output, summary };
         for (int i = 0; i < keys.Length; i = i + 1) { Environment.SetEnvironmentVariable(keys[i], values[i]); }
         foreach (var role in new string[]{ "host", "host-package" }) {
             File.WriteAllText(plan, JsonValue.StringifyPretty(_flowJson(cfg, original))); File.WriteAllText(output, "");
             _gateAssert(_ciRefresh(plan, role, api) == 0, "real Git refresh succeeds");
+            string report = File.ReadAllText(summary);
+            _gateAssert(report.Contains("Queued " + role + " · validated ancestor · " + (role == "host" ? "run" : "skip"))
+                && report.Contains(head) && report.Contains(validated), "queued summary names the verified base and role decision");
             FlowPlan fresh = _flowReadPlan(cfg, plan, dir);
             _gateAssert(fresh.Base == validated && fresh.ReleaseRequired == "false"
                 && String.Join(";", _flowLocalCommands(cfg, fresh)) == "xtask test runtime", "refreshed plan roundtrip retains pending private tests only");
@@ -146,6 +150,7 @@ void _ciQueuedGitChecks(FlowConfig cfg) {
         api.Compare.Get("files").At(0).Set("filename", JsonValue.OfString("README.md"));
         File.WriteAllText(plan, JsonValue.StringifyPretty(_flowJson(cfg, original))); File.WriteAllText(output, "");
         _ciRefresh(plan, "host-package", api);
+        _gateAssert(File.ReadAllText(summary).Contains("base retained · run"), "unverified projection reports the retained scope");
         _gateAssert(_flowReadPlan(cfg, plan, dir).Base == old && File.ReadAllText(output).Contains("needed=true\n"), "API and real Git mismatch retains original work");
     } finally {
         RepoRoot.Value = root;

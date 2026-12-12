@@ -202,6 +202,85 @@ fn barrier_array_path_remembers_the_array_on_cross_gen() {
 // ── P2: Minor GC dispatch + dirty card re-root + promotion ────────────────
 
 #[test]
+fn remembered_scan_reuses_storage_and_releases_a_one_off_peak() {
+    let heap = Heap::default();
+    let child = alloc_obj(&heap, "Young");
+    let owners: Vec<_> = (0..128).map(|_| {
+        let owner = alloc_obj(&heap, "Old");
+        promote_to_old(&owner);
+        remembered_probe(&owner).borrow().set_ref_raw_for_test(0, &child);
+        heap.write_barrier_field(&owner, 0, &child);
+        owner
+    }).collect();
+    let mut queue = Vec::with_capacity(owners.len());
+    let peak = heap.remembered.lock().capacity();
+    let buffer = heap.remembered.lock().as_ptr();
+    // Only two edges survive, at opposite ends of the original range.
+    for owner in &owners[1..127] {
+        remembered_probe(owner).borrow().set_ref_raw_for_test(0, &Value::Null);
+    }
+    assert_eq!(heap.seed_from_remembered(&mut queue, PROMOTION_THRESHOLD), 128);
+    assert_eq!(queue, [child.clone(), child.clone()]);
+    assert_eq!(heap.remembered.lock().as_ptr(), buffer);
+    assert_eq!(heap.remembered.lock().capacity(), peak);
+    for (i, owner) in owners.iter().enumerate() {
+        assert_eq!(heap.is_remembered_for_test(owner), i == 0 || i == 127);
+    }
+    // Re-enlisting a removed owner twice still inserts it exactly once.
+    remembered_probe(&owners[1]).borrow().set_ref_raw_for_test(0, &child);
+    for _ in 0..2 { heap.write_barrier_field(&owners[1], 0, &child); }
+    queue.clear();
+    assert_eq!(heap.seed_from_remembered(&mut queue, PROMOTION_THRESHOLD), 3);
+    assert_eq!(queue.len(), 3);
+    assert!(heap.remembered.lock().capacity() < peak);
+    promote_to_old(&child);
+    queue.clear();
+    assert_eq!(heap.seed_from_remembered(&mut queue, PROMOTION_THRESHOLD), 3);
+    assert!(queue.is_empty());
+    assert!(owners.iter().all(|owner| !heap.is_remembered_for_test(owner)));
+    assert_eq!(heap.seed_from_remembered(&mut queue, PROMOTION_THRESHOLD), 0);
+    assert_eq!(heap.remembered.lock().capacity(), 0);
+}
+
+// Probe only the remembered scan. Prepare the owners and the work queue outside
+// the timer, and restore dropped owners between scans without collecting.
+// cargo test --lib -p z42 remembered_scan_probe -- --ignored --nocapture
+#[test]
+#[ignore = "timing probe for the minor remembered-set scan"]
+fn remembered_scan_probe() {
+    const ROUNDS: usize = 256;
+    for (count, keep) in [(0, 0), (4096, 64), (4096, 4096)] {
+        let heap = Heap::default();
+        let child = alloc_obj(&heap, "Young");
+        let mut queue = Vec::with_capacity(count);
+        let owners: Vec<_> = (0..count).map(|i| {
+            let owner = alloc_obj(&heap, "Old");
+            promote_to_old(&owner);
+            if i < keep {
+                remembered_probe(&owner).borrow().set_ref_raw_for_test(0, &child);
+            }
+            owner
+        }).collect();
+        let mut elapsed = Vec::with_capacity(ROUNDS);
+        let mut replacements = 0;
+        for _ in 0..ROUNDS {
+            for owner in &owners { heap.write_barrier_field(owner, 0, &child); }
+            queue.clear();
+            let ptr = heap.remembered.lock().as_ptr();
+            let start = std::time::Instant::now();
+            let seen = heap.seed_from_remembered(&mut queue, PROMOTION_THRESHOLD);
+            elapsed.push(start.elapsed().as_nanos());
+            replacements += usize::from(heap.remembered.lock().as_ptr() != ptr);
+            assert_eq!((seen, queue.len(), heap.remembered_len_for_test()), (count, keep, keep));
+        }
+        elapsed.sort_unstable();
+        let mean = elapsed.iter().sum::<u128>() / ROUNDS as u128;
+        println!("owners={count} keep={keep} rounds={ROUNDS} replacements={replacements} mean_ns={mean} p99_ns={} max_ns={}",
+            elapsed[(99 * ROUNDS).div_ceil(100) - 1], elapsed[ROUNDS - 1]);
+    }
+}
+
+#[test]
 fn minor_gc_tombstones_unrooted_young_entry() {
     let heap = Heap::default();
     heap.set_mode(GcMode::GenerationalMarkSweep);

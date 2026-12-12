@@ -242,3 +242,104 @@ fn cancel_snapshot_distinguishes_exported_tokens_from_transient_bindings() {
     assert_eq!(snapshot.callbacks, 0);
     assert_eq!(snapshot.wait_bindings, 0);
 }
+
+// Model an exact post-mark set at a quiescent point. Real token IDs are currently
+// scalar values, so the VM cannot build this set by scanning managed references.
+// Drop only the export hold; the ordinary runtime still arbitrates every other
+// hold, including children, callback registrations and pending wait slots.
+fn sweep_unobserved_exports(rt: &TaskRuntime, marked: &[u64]) {
+    let retired = rt.cancel_nodes.collect_ids(|n| n.owner_released && n.token_exported);
+    for id in retired {
+        if !marked.contains(&id) {
+            rt.cancel_nodes.with_mut(id, |n| n.token_exported = false);
+            rt.release_cancel_owner(id);
+        }
+    }
+}
+
+#[test]
+fn export_reachability_bounds_retired_nodes_by_live_copies() {
+    let rt = TaskRuntime::new();
+    let mut ring = [0u64; 100];
+    for batch in 1..=5 {
+        let scope = rt.new_cancel_node(0);
+        for i in 0..1000 {
+            let task = rt.new_cancel_node(scope);
+            rt.export_cancel_token(task);
+            let index = i % ring.len();
+            ring[index] = task;
+            rt.release_cancel_owner(task);
+        }
+        rt.release_cancel_owner(scope);
+        let before = cancel_snapshot(&rt);
+        assert_eq!(before.retired_exported, 1000 + if batch == 1 { 0 } else { ring.len() });
+        sweep_unobserved_exports(&rt, &ring);
+        let after = cancel_snapshot(&rt);
+        assert_eq!(after, CancelSnapshot {
+            retired_exported: ring.len(),
+            retired_other: 1, // current scope is still the tokens' parent
+            ..CancelSnapshot::default()
+        });
+        eprintln!(
+            "batch={batch} inline_node_bytes={} retired_before={} retired_after={}",
+            std::mem::size_of::<super::types::CancelNode>(),
+            before.retired_exported + before.retired_other,
+            after.retired_exported + after.retired_other,
+        );
+    }
+    sweep_unobserved_exports(&rt, &[]);
+    assert_eq!(cancel_snapshot(&rt), CancelSnapshot::default());
+}
+
+#[test]
+fn export_reachability_preserves_parent_cancellation_and_cross_thread_binding() {
+    let rt = TaskRuntime::new();
+    let parent = rt.new_cancel_node(0);
+    let token = rt.new_cancel_node(parent);
+    rt.export_cancel_token(token);
+    rt.release_cancel_owner(token);
+    let copy = token;
+    sweep_unobserved_exports(&rt, &[copy]);
+    let bound = rt.new_cancel_node(0);
+    std::thread::scope(|threads| {
+        let runtime = &rt;
+        threads.spawn(move || runtime.link_cancel_child(copy, bound));
+    });
+    // Even if all token copies die during the binding, its secondary edge
+    // must still propagate a later cancellation from the primary parent.
+    sweep_unobserved_exports(&rt, &[]);
+    assert!(!rt.is_cancel_node_canceled(bound));
+    rt.cancel_node_cascade(parent);
+    assert!(rt.is_cancel_node_canceled(bound));
+    rt.unlink_cancel_node(token, bound);
+    rt.unlink_cancel_node(token, bound);
+    rt.release_cancel_owner(bound);
+    rt.release_cancel_owner(parent);
+    assert_eq!(cancel_snapshot(&rt), CancelSnapshot::default());
+}
+
+#[test]
+fn export_reachability_defers_reclamation_until_wait_and_callback_exit() {
+    let rt = TaskRuntime::new();
+    let token = rt.new_cancel_node(0);
+    rt.export_cancel_token(token);
+    let slot = rt.alloc_id();
+    rt.wait_slots.insert(slot, WaitSlot::new(0, WaitKind::Delay, token, None));
+    assert!(rt.bind_wait_slot_to_cancel(token, slot));
+    assert!(rt.register_cancel_callback(token, 11));
+    rt.release_cancel_owner(token);
+    sweep_unobserved_exports(&rt, &[]);
+    assert_eq!(cancel_snapshot(&rt).wait_bindings, 1);
+    assert!(rt.win_wait_slot(slot, WAIT_TIMEOUT, 0));
+    assert_eq!(rt.cancel_node_cascade(token), vec![11]);
+    assert_eq!(rt.take_and_cleanup_wait_slot(slot).unwrap().outcome(), (WAIT_TIMEOUT, 0));
+    assert_eq!(rt.pop_fired_callback(), 11);
+    assert_eq!(rt.pop_fired_callback(), 0);
+    assert_eq!(cancel_snapshot(&rt), CancelSnapshot::default());
+
+    let fresh = rt.new_cancel_node(0);
+    assert_ne!(fresh, token);
+    rt.fire_timer_action(super::timer::TimerAction::CancelNode { node_id: token });
+    assert!(!rt.is_cancel_node_canceled(fresh));
+    rt.release_cancel_owner(fresh);
+}

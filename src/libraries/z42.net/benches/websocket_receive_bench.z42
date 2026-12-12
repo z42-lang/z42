@@ -4,6 +4,7 @@ namespace Z42WebSocketReceiveBench;
 using Std.Crypto;
 using Std.Encoding;
 using Std.Harness;
+using Std.IO;
 using Std.Net.Sockets;
 using Std.Net.WebSockets;
 using Std.Threading;
@@ -52,7 +53,10 @@ void handshake(NetworkStream stream) {
 
 void receiveBinary(int fragments, string label) {
     int length = 32768;
-    var bencher = new Bencher(2, 12);
+    // Match the receiver before starting the producer. Smoke mode runs one
+    // sample with no warmup, so a normal 14-message burst can outlive the peer.
+    bool smoke = Environment.GetEnvironmentVariable("Z42_BENCH_SMOKE", "") == "1";
+    var bencher = smoke ? Bencher.fixed(0, 1) : Bencher.fixed(2, 12);
     int repetitions = bencher.WarmupIters + bencher.Samples;
     byte[] encoded = binaryMessage(length, fragments);
 
@@ -83,6 +87,7 @@ void receiveBinary(int fragments, string label) {
             Assert.Equal(89, (int)message.Buffer[length - 1]);
             GC.KeepAlive(message.Buffer);
         });
+        Assert.Equal(repetitions, bencher.WarmupIters + bencher.Samples);
         bencher.printSummary(label);
     } finally {
         client.Dispose();

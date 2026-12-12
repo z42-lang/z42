@@ -25,7 +25,7 @@
 ./xtask test e2e --dir optimization
 ```
 
-性能载体：`benches/z42c.optimization.bench.cfg.z42.toml`，Main 接收块数和重复次数；`[Benchmark]` 入口 `bench_loop_cfg_256`。稠密参考算法与稀疏结果对拍位于 emission 的 codegen 单测中。
+性能载体：`benches/z42c.optimization.bench.cfg.z42.toml`，Main 接收块数和重复次数；`[Benchmark]` 入口为 `bench_loop_cfg_256` 与 `bench_loop_cfg_2048`。emission 的 codegen 单测将两种支配关系表示的查询结果与稠密参考算法逐对比较。
 
 性能载体：`benches/z42c.optimization.bench.copy.z42.toml`；Main 接收拷贝链长度，`[Benchmark] bench_copy_chain_1024` 测量夹具构建与复制传播。基准夹具由 emission 的 codegen 单测复用。
 

@@ -1171,6 +1171,18 @@ jobs:
           set -euo pipefail
           results="${RESULTS:?}"
           echo "$results" | jq -r 'to_entries[] | "  \(.key): \(.value.result)"'
+          # Render only job IDs and results. Never expose arbitrary needs outputs.
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            jq -r '
+              "### CI job results", "", "| Job | Result |", "|---|---|",
+              (to_entries[] | select(.key | test("^[A-Za-z0-9_-]+$"))
+                | .value.result |= (if test("^(success|skipped|failure|cancelled|abandoned)$") then . else "unknown" end)
+                | "| `\(.key)` | \(.value.result) |"),
+              "", "Open the failed job in this run for its first failing step. For flow jobs, see `▶ flow` in the log.",
+              "Inspect the saved selection with `./xtask flow plan --plan artifacts/ci-plan.json` on the matching clean checkout.",
+              "A cancelled nightly job does not confirm publication."
+            ' <<< "$results" >> "$GITHUB_STEP_SUMMARY" || echo "Job summary unavailable"
+          fi
           # publish-nightly 的发布按 job 级 concurrency 串行，等待中的会被更新的运行顶掉（GitHub 每组只留一个等待者）。
           # 顶掉它的那个已过全部前置 job、发布的是超集 ⇒ 这里的 cancelled 是正常结局，不算红。
           bad=$(echo "$results" | jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped")
