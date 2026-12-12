@@ -173,9 +173,14 @@ void test_host_forward_reuses_unchanged_original_units_and_invalidates_on_remova
         + "public class G : IG { public int Hi() { return 1; } }\n"
         + "public class Svc { [Forward(typeof(IG))] private G _g; public Svc() { this._g = new G(); } }\n";
     BuildOptions o = _options("forward", src);
-    o.BaseLibs = new string[] { Environment.GetEnvironmentVariable("Z42_LIBS", "") };
-    o.BaseLibsN = o.BaseLibs.Length;
     try {
+        // 只提供 Forward 所需的 core，避免宿主的 z42.harness 自动携带外部分析器。
+        string lib = Path.Join(o.ProjectDir, "lib");
+        Directory.Create(lib);
+        string core = Path.Join(Environment.GetEnvironmentVariable("Z42_LIBS", ""), "z42.core.zpkg");
+        File.WriteAllBytes(Path.Join(lib, "z42.core.zpkg"), File.ReadAllBytes(core));
+        o.BaseLibs = new string[] { lib };
+        o.BaseLibsN = 1;
         File.WriteAllText(Path.Join(o.ProjectDir, "src/use.z42"), "int Read() { return new Svc().Hi(); }\n");
         o.MeasureCompilation = true;
         BuildSession session = new BuildSession(o);
