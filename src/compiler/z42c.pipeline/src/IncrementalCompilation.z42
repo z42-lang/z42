@@ -51,6 +51,7 @@ public static class IncrementalCompilation {
                                    string projectDir, string cacheDir, string depsId, bool canPreserve,
                                    LanguageFeatures feats, bool reportDegradation = true) {
         IncrFilePlan plan = IncrementalBuild.ProbeFiles(srcs, hashes, n, projectDir, cacheDir, depsId);
+        int probeMisses = plan.FreshCount;
         IrModule[] cached = new IrModule[n];
         if (plan.AllCached && canPreserve) { return new IncrPrep(plan, null, cached); }   // 调用方马上 preserved → 不必读回
 
@@ -96,6 +97,7 @@ public static class IncrementalCompilation {
         IncrementalBuild.Close(plan, srcs, projectDir, tokens, surfIdents, names, seedChanged);
 
         // cached 读回 + 残留回填；任一失败 → 该文件 fresh + 重闭包（依赖方连带失效）。
+        int beforeRestore = plan.FreshCount;
         bool stable = false;
         while (!stable) {
             stable = true;
@@ -156,6 +158,9 @@ public static class IncrementalCompilation {
             i = i + 1;
         }
         IncrPrep prep = new IncrPrep(plan, cus, cached);
+        prep.ProbeMisses = probeMisses;
+        prep.Invalidated = beforeRestore - probeMisses;
+        prep.RestoreMisses = plan.FreshCount - beforeRestore;
         prep.Idents = idents;
         prep.Surfaces = surfaces;
         return prep;

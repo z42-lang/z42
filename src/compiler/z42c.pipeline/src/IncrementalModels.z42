@@ -5,6 +5,10 @@ using Z42.IR;
 // 增量准备结论：plan + 复用的 CU + cached IrModule（残留已回填；Fresh[i] 处 null）
 // + fresh 行的标识符集（parse 时捕获，WriteMetas 消费——零第二遍 lex，D8 修正）。
 public sealed class IncrPrep {
+    // Disjoint increments in FreshCount, including any propagation after a cache read failure.
+    public int ProbeMisses;
+    public int Invalidated;
+    public int RestoreMisses;
     public IncrFilePlan       Plan;
     public CompilationUnit[]  Cus;
     public IrModule[]         Cached;
