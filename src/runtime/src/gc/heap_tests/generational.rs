@@ -202,6 +202,69 @@ fn barrier_array_path_remembers_the_array_on_cross_gen() {
 // ── P2: Minor GC dispatch + dirty card re-root + promotion ────────────────
 
 #[test]
+fn remembered_death_batches_preserve_live_owners_across_collections() {
+    for (total, dead) in [(0, 0), (8, 0), (8, 1), (8, 8), (16, 8), (16, 9), (256, 255)] {
+        let heap = Heap::default();
+        let child = alloc_obj(&heap, "Young");
+        let mut pins = Vec::new();
+        let mut live = Vec::new();
+        for i in 0..total {
+            let owner = alloc_obj(&heap, "Old");
+            promote_to_old(&owner);
+            let obj = remembered_probe(&owner);
+            obj.borrow().set_ref_raw_for_test(0, &child);
+            heap.write_barrier_field(&owner, 0, &child);
+            if i >= dead {
+                live.push(obj.var_ref().addr());
+                pins.push(heap.pin_root(owner));
+            }
+        }
+        assert_eq!(heap.remembered_len_for_test(), total);
+        heap.collect_full();
+        let kept: Vec<_> = heap.remembered.lock().iter().map(|b| b.addr()).collect();
+        assert_eq!(kept, live);
+        heap.force_collect();
+        for pin in pins { heap.unpin_root(pin); }
+        heap.collect_full();
+        assert_eq!(heap.remembered_len_for_test(), 0);
+        heap.force_collect();
+    }
+}
+
+// cargo test --lib -p z42 remembered_death_filter_probe -- --ignored --nocapture
+#[test]
+#[ignore = "timing probe for removing dead owners from the remembered set"]
+fn remembered_death_filter_probe() {
+    use std::time::Instant;
+    const ROUNDS: usize = 128;
+    for n in [8, 4096] {
+        let heap = Heap::default();
+        let owners: Vec<_> = (0..n).map(|_| {
+            let owner = alloc_obj(&heap, "Old");
+            promote_to_old(&owner);
+            remembered_probe(&owner).var_ref()
+        }).collect();
+        for count in [0, 1, 8, 9, 128] {
+            for hit in [false, true] {
+                let dead: Vec<_> = (0..count).map(|i| {
+                    if hit && i < n { owners[i].addr() } else { i + 1 }
+                }).collect();
+                let expected: Vec<_> = owners.iter().map(|b| b.addr()).filter(|a| !dead.contains(a)).collect();
+                let mut elapsed = std::time::Duration::ZERO;
+                for _ in 0..ROUNDS {
+                    heap.remembered.lock().clone_from(&owners);
+                    let start = Instant::now();
+                    heap.forget_remembered(&dead);
+                    elapsed += start.elapsed();
+                    assert!(heap.remembered.lock().iter().map(|b| b.addr()).eq(expected.iter().copied()));
+                }
+                println!("owners={n} dead={count} hit={hit} rounds={ROUNDS} mean_ns={}", elapsed.as_nanos() / ROUNDS as u128);
+            }
+        }
+    }
+}
+
+#[test]
 fn remembered_scan_reuses_storage_and_releases_a_one_off_peak() {
     let heap = Heap::default();
     let child = alloc_obj(&heap, "Young");

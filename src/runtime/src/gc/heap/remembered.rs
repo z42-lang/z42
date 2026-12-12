@@ -98,8 +98,17 @@ impl crate::gc::Heap {
 
     /// Drop the owners at the given block addresses (they just died) from the set.
     pub(super) fn forget_remembered(&self, dead: &[usize]) {
+        if dead.is_empty() {
+            return;
+        }
         let mut set = self.remembered.lock();
         if set.is_empty() {
+            return;
+        }
+        // A small sweep slice fits in a single short scan per owner. Bound the
+        // linear search so large batches still take O(dead + remembered) on average.
+        if dead.len() <= 8 {
+            set.retain(|b| !dead.contains(&b.addr()));
             return;
         }
         let dead: std::collections::HashSet<usize> = dead.iter().copied().collect();
