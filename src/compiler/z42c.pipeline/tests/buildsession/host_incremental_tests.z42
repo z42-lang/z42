@@ -166,3 +166,52 @@ void test_compilation_report_tracks_reuse_without_changing_products() {
         Assert.False(session.Report.AssemblyStarted);
     } finally { Directory.Delete(o.ProjectDir, true); }
 }
+
+[Test]
+void test_host_forward_reuses_unchanged_original_units_and_invalidates_on_removal() {
+    string src = "public interface IG { int Hi(); }\n"
+        + "public class G : IG { public int Hi() { return 1; } }\n"
+        + "public class Svc { [Forward(typeof(IG))] private G _g; public Svc() { this._g = new G(); } }\n";
+    BuildOptions o = _options("forward", src);
+    o.BaseLibs = new string[] { Environment.GetEnvironmentVariable("Z42_LIBS", "") };
+    o.BaseLibsN = o.BaseLibs.Length;
+    try {
+        File.WriteAllText(Path.Join(o.ProjectDir, "src/use.z42"), "int Read() { return new Svc().Hi(); }\n");
+        o.MeasureCompilation = true;
+        BuildSession session = new BuildSession(o);
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.True(session.Report.Regenerated);
+        Assert.True(session.Report.UnitCount > 2);
+        Assert.Equal(0, session.Report.ReusedIr);
+        string expected = _hash(o);
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.True(session.Report.Regenerated);
+        Assert.Equal(2, session.Report.CachedInputs);
+        Assert.Equal(2, session.Report.ReusedIr);
+        Assert.Equal(expected, _hash(o));
+        _freshMatches(o);
+
+        string meta = CacheStore.MetaPath(_cache(o), "src/use.z42");
+        string saved = File.ReadAllText(meta);
+        Assert.True(saved.Contains("generated "));
+        File.WriteAllText(meta, saved.Replace("generated ", "generated stale-"));
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.Equal(2, session.Report.CachedInputs);
+        Assert.Equal(0, session.Report.ReusedIr);
+        Assert.Equal(saved, File.ReadAllText(meta));
+        Assert.Equal(expected, _hash(o));
+
+        string path = Path.Join(o.ProjectDir, "src/lib.z42");
+        File.WriteAllText(path, src.Replace("return 1", "return 2"));
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.Equal(0, session.Report.ReusedIr);
+        _freshMatches(o);
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.Equal(2, session.Report.ReusedIr);
+        File.WriteAllText(path, src.Replace("[Forward(typeof(IG))] ", ""));
+        Assert.Equal(BuildExit.BuildError, session.Run().Code);
+        Assert.Equal(0, session.Report.ReusedIr);
+        o.Incremental = false;
+        Assert.Equal(BuildExit.BuildError, session.Run().Code);
+    } finally { Directory.Delete(o.ProjectDir, true); }
+}

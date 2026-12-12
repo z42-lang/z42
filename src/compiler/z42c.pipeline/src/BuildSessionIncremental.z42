@@ -2,6 +2,8 @@
 namespace Z42.Pipeline;
 using Std.IO;
 using Z42.Project;
+using Z42.IR;
+using Z42.Package;
 
 public sealed class BuildSessionIncremental {
     public IncrPrep Prep;
@@ -38,6 +40,33 @@ public sealed class BuildSessionIncremental {
     }
 
     public CachedNsMeta[] Metas() { return IncrementalMetadata.From(this.Prep, this._sources.Length); }
+
+    internal static IrModule[] SelectCached(CompileInputs inp, FrontLineResult fl) {
+        IncrFilePlan plan = inp.HostPlan;
+        if (plan == null) { return fl.Regenerated ? null : inp.CachedMods; }
+        string key = FrontLine.GenerationKey(inp, fl);
+        plan.GenerationKey = key;
+        bool reset = fl.Regenerated && (!plan.AllCached || key == "unknown");
+        for (int i = 0; !reset && i < plan.Total; i++) {
+            CacheMeta meta = plan.Metas[i];
+            if (meta != null && meta.GenerationKey != key) { reset = true; }
+        }
+        if (reset) {
+            // 生成变化（含删除）使整个 union 失效。同步写回计划，避免旧 IR 和诊断留在盘上。
+            plan.AllCached = false;
+            plan.FreshCount = plan.Total;
+            for (int j = 0; j < plan.Total; j++) {
+                plan.Fresh[j] = true;
+                plan.Metas[j] = null;
+            }
+            return null;
+        }
+        if (!fl.Regenerated) { return inp.CachedMods; }
+        // 生成 CU 没有单独的缓存元数据，尾部保留 null，始终重新绑定与发射。
+        IrModule[] union = new IrModule[fl.Count];
+        Array.Copy(inp.CachedMods, union, inp.SrcCount);
+        return union;
+    }
 
     public void Save(CompileArtifacts art, IBuildReporter reporter) {
         string error = IncrementalCacheWriter.Write(this._cacheDir, this._options.ProjectDir,

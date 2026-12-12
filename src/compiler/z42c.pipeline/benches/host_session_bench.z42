@@ -32,6 +32,15 @@ public sealed class HostFixture {
         this._compiler = new Z42cCompiler();
     }
 
+    public void UseCore() {
+        string core = Path.Join(Environment.GetEnvironmentVariable("Z42_LIBS", ""), "z42.core.zpkg");
+        string lib = Path.Join(this.Root, "lib");
+        Directory.Create(lib);
+        string path = Path.Join(lib, "z42.core.zpkg");
+        File.WriteAllBytes(path, File.ReadAllBytes(core));
+        this._request.Deps = new string[] { path };
+    }
+
     public void Build() {
         CompileResult result = this._compiler.Compile(this._request);
         if (!result.Ok) { throw new Exception(result.Diagnostics); }
@@ -86,8 +95,26 @@ void bench_host_noop_1_file(Bencher b) { exercise(b, 1, false, true); }
 [Benchmark]
 void bench_host_forced_fresh_8_files(Bencher b) { exercise(b, 8, false, false); }
 
+[Benchmark]
+void bench_host_forward_noop(Bencher b) {
+    HostFixture fixture = new HostFixture(8, false, true);
+    try {
+        fixture.UseCore();
+        File.WriteAllText(Path.Join(fixture.Root, "src/Service.z42"),
+            "namespace Example;\npublic interface IG { int Hi(); }\n"
+            + "public class G : IG { public int Hi() { return 1; } }\n"
+            + "public class Svc { [Forward(typeof(IG))] private G _g; public Svc() { this._g = new G(); } }\n");
+        fixture.Build();
+        string expected = fixture.Hash();
+        b.iter(() => { fixture.Build(); });
+        if (fixture.Hash() != expected) { throw new Exception("Forward changed unchanged-source products"); }
+    } finally { Directory.Delete(fixture.Root, true); }
+}
+
 void Main() {
     var b = Bencher.fixed(2, 8);
+    bench_host_forward_noop(b);
+    b.printSummary("host_forward_noop");
     bench_host_noop_8_files(b);
     b.printSummary("host_noop_8_files");
     bench_host_noop_64_partial_pairs(b);
