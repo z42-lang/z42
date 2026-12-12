@@ -1421,3 +1421,41 @@ fn promotion_feeds_the_old_gen_budget_and_a_major_resets_it() {
     );
     let _ = (pins, Ordering::Relaxed);
 }
+
+// Each root source owns a distinct young object. Change only the multiplicity
+// of the pinned / external roots and the number of old-to-young edges.
+#[test]
+fn minor_phase_attribution_preserves_all_root_sources() {
+    for phases in [false, true] {
+        for (pins, external, edges) in [(1, 1, 1), (128, 1, 1), (1, 128, 1), (1, 1, 128)] {
+            let heap = Heap::new(crate::gc::GcConfig { phases, ..Default::default() });
+            heap.set_mode(GcMode::GenerationalMarkSweep);
+            let pinned = alloc_obj(&heap, "Pinned");
+            let scanned = alloc_obj(&heap, "External");
+            let remembered = alloc_obj(&heap, "Remembered");
+            let satb = alloc_obj(&heap, "Satb");
+            let grey = alloc_obj(&heap, "Grey");
+            let _roots: Vec<_> = (0..pins).map(|_| heap.pin_root(pinned.clone())).collect();
+            heap.set_external_root_scanner(Box::new(move |visit: &mut dyn FnMut(&Value)| {
+                for _ in 0..external { visit(&scanned); }
+            }));
+            heap.satb_queue.lock().push(satb);
+            heap.mark_queue.lock().push(grey);
+
+            for i in 0..128 {
+                let owner = alloc_obj(&heap, "Owner");
+                promote_to_old(&owner);
+                if i < edges {
+                    remembered_probe(&owner).borrow().set_ref_raw_for_test(0, &remembered);
+                    heap.write_barrier_field(&owner, 0, &remembered);
+                }
+            }
+            heap.retire_thread_tlab();
+            assert_eq!(heap.remembered_len_for_test(), edges);
+            assert_eq!(heap.mark_phase_minor(), 5);
+            assert_eq!(heap.satb_queue.lock().len(), 1);
+            assert_eq!(heap.mark_queue.lock().len(), 1);
+            assert_eq!(heap.remembered_len_for_test(), edges);
+        }
+    }
+}

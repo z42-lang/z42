@@ -203,9 +203,15 @@ impl crate::gc::Heap {
     }
 
     pub(crate) fn collect_cycles_with_vm(&self, vm: &dyn crate::gc::to_vm::GcToVm) {
+        // Suspension includes waiting for mutators and precedes the GC pause
+        // histogram. A competing collector can satisfy this request instead.
+        let suspend = || {
+            let _t = self.phase_timer("vm/suspend all");
+            vm.suspend_all()
+        };
         match self.mode() {
             crate::gc::GcMode::StwMarkSweep => {
-                if let Some(_pause) = vm.suspend_all() {
+                if let Some(_pause) = suspend() {
                     self.take_collect_request();
                     self.collect_cycles();
                 }
@@ -215,7 +221,7 @@ impl crate::gc::Heap {
                 // fix-minor-and-major-in-one-pause : one cycle runs a minor **or**
                 // a major, never both — escalation now asks for the major on the *next* cycle
                 // (see the note further down).
-                let _pause = match vm.suspend_all() {
+                let _pause = match suspend() {
                     Some(p) => p,
                     None => return,
                 };

@@ -128,7 +128,12 @@ impl crate::gc::Heap {
         self.maybe_verify_cards_before_minor();
         let threshold = self.promotion_age();
         // Old strong targets are traced through like any other old root.
-        let mut queue = self.inner.lock().copy_roots();
+        let mut queue = {
+            let t = self.phase_timer("minor/pinned roots");
+            let roots = self.inner.lock().copy_roots();
+            t.count(roots.len());
+            roots
+        };
         // add-incremental-major-gc M2a: a major mark's grey set and SATB records are roots for a
         // minor that runs while that mark is outstanding — otherwise a young object the barrier
         // recorded could be swept here and handed back to the marker as a dangling handle.
@@ -137,26 +142,38 @@ impl crate::gc::Heap {
         // extent that its work is proportional to the young set. These notes say how much of it
         // is not — see [`super::pause_budget`].
         let pinned_n = queue.len();
+        let roots_timer = self.phase_timer("minor/cycle roots");
         let satb_old = Self::seed_cycle_queue(&mut queue, &self.satb_queue.lock(), threshold);
         let satb_n = queue.len() - pinned_n;
         let grey_old = Self::seed_cycle_queue(&mut queue, &self.mark_queue.lock(), threshold);
         let grey_n = queue.len() - pinned_n - satb_n;
+        roots_timer.count(satb_n + grey_n + satb_old + grey_old);
+        drop(roots_timer);
         self.phase_note(format_args!(
             "  minor roots  pinned+handles {pinned_n}, satb {satb_n} (skipped old {satb_old}), \
 grey {grey_n} (skipped old {grey_old})"));
         {
+            let t = self.phase_timer("minor/external roots");
+            let before = queue.len();
             let scanner = self.external_root_scanner.lock();
             if let Some(scan) = scanner.as_ref() {
                 // SAFETY: mutators are paused, or this is a standalone heap.
                 unsafe { scan.visit_roots(&mut |v| queue.push(v.clone())) };
             }
+            t.count(queue.len() - before);
         }
 
         // The remembered set: every old owner of a young reference is traced through here (its
         // young children queued), and dropped from the set once it reaches nothing young.
-        let remembered = self.seed_from_remembered(&mut queue, threshold);
+        let remembered = {
+            let t = self.phase_timer("minor/remembered owners");
+            let seen = self.seed_from_remembered(&mut queue, threshold);
+            t.count(seen);
+            seen
+        };
         self.phase_note(format_args!("  remembered seed  {remembered} blocks"));
 
+        let bfs_timer = self.phase_timer("minor/bfs");
         let mut marked = 0usize;
         let (mut visited, mut children, mut old_traced) = (0usize, 0usize, 0usize);
         // Each value waits in the prefetching ring (`mark_ring`) before it is marked and traced,
@@ -204,6 +221,8 @@ grey {grey_n} (skipped old {grey_old})"));
                 }
             });
         }
+        bfs_timer.count(visited);
+        drop(bfs_timer);
         self.phase_note(format_args!(
             "  minor bfs  popped {visited} (old {old_traced}), children {children}, marked {marked}"));
         marked
@@ -349,6 +368,8 @@ grey {grey_n} (skipped old {grey_old})"));
             freed_bytes += var.credited;
             reclaimed_entries += var.reclaimed;
             promoted_bytes += var.promoted_bytes;
+            let promoted = self.phase_timer("minor/promoted owners");
+            promoted.count(var.newly_old.len());
             self.remember_newly_old(&var.newly_old);
         }
 
