@@ -1,0 +1,171 @@
+namespace Std.Json;
+
+using Std.IO;
+
+internal enum JsonWriteState {
+    Root, Complete, EmptyArray, ArrayItem, EmptyObject, PropertyName, PropertyValue,
+}
+
+/// 按调用顺序输出单个紧凑 UTF-8 JSON 文档。保留重复键，根值算第一层，值深度上限 256。
+///
+/// 窗口满后可提前写出部分文档。调用方必须以 Finish 结束，负责关闭底层流。
+/// 顺序、参数或流错误均使实例失效，不能重试或回滚。不要并发、重入或交替写底层流。
+public sealed class JsonTokenWriter {
+    private StreamBufferWriter _output;
+    private JsonWriteState[] _stack = new JsonWriteState[257];
+    private int _depth;
+    private bool _blocked;
+    private byte[] _scan = new byte[1024];
+
+    /// 使用可写的目标流和固定容量的输出窗口（字节数必须为正）。
+    public JsonTokenWriter(Stream destination, int capacity = 4096) {
+        this._output = new StreamBufferWriter(destination, capacity);
+        this._stack[0] = JsonWriteState.Root;
+    }
+
+    /// 开始一个对象，随后可写属性名或结束对象。
+    public void WriteStartObject() { this.Open("{", JsonWriteState.EmptyObject); }
+
+    /// 结束对象，不能缺少属性值。
+    public void WriteEndObject() {
+        this.End("}", JsonWriteState.EmptyObject, JsonWriteState.PropertyName);
+    }
+
+    /// 开始一个数组，随后可写值或结束数组。
+    public void WriteStartArray() { this.Open("[", JsonWriteState.EmptyArray); }
+
+    /// 结束数组。
+    public void WriteEndArray() {
+        this.End("]", JsonWriteState.EmptyArray, JsonWriteState.ArrayItem);
+    }
+
+    /// 写入非空引用的对象键和冒号，随后必须写一个值。
+    public void WritePropertyName(string name) {
+        JsonWriteState state = this.Enter();
+        if (state == JsonWriteState.PropertyName) { this.Put(","); }
+        else if (state != JsonWriteState.EmptyObject) { throw new InvalidOperationException("unexpected property"); }
+        this.Quote(name);
+        this.Put(":");
+        this._stack[this._depth] = JsonWriteState.PropertyValue;
+        this._blocked = false;
+    }
+
+    /// 写入 JSON null。
+    public void WriteNull() { this.Literal("null"); }
+
+    /// 写入布尔值。
+    public void WriteBoolean(bool value) { this.Literal(value ? "true" : "false"); }
+
+    /// 写入整数。
+    public void WriteLong(long value) { this.Literal(value.ToString()); }
+
+    /// 写入有限浮点数。NaN 和无穷抛 ArgumentOutOfRangeException。
+    public void WriteDouble(double value) {
+        this.BeginValue();
+        if (!Double.IsFinite(value)) { throw new ArgumentOutOfRangeException("value"); }
+        this.Put(value.ToString());
+        this._blocked = false;
+    }
+
+    /// 写入字符串。空引用请改用 WriteNull。
+    public void WriteString(string value) {
+        this.BeginValue();
+        this.Quote(value);
+        this._blocked = false;
+    }
+
+    /// 在词元之间主动刷新窗口和底层流，允许文档尚未完成。
+    public void Flush() {
+        this.Enter();
+        this._output.Flush();
+        this._blocked = false;
+    }
+
+    /// 确认文档完整并刷新底层流。此后再调用任何写入、刷新或结束方法均抛 InvalidOperationException。
+    public void Finish() {
+        if (this.Enter() != JsonWriteState.Complete) { throw new InvalidOperationException("incomplete JSON"); }
+        this._output.Close();
+    }
+
+    private JsonWriteState Enter() {
+        if (this._blocked) { throw new InvalidOperationException("JsonTokenWriter: finished or failed"); }
+        this._blocked = true;
+        return this._stack[this._depth];
+    }
+
+    // Reserve the parent's value before pushing a child. Popping restores its next legal token.
+    private void BeginValue() {
+        JsonWriteState state = this.Enter();
+        if (this._depth >= 256) { throw new InvalidOperationException("JSON depth limit"); }
+        if (state == JsonWriteState.Root) { this._stack[0] = JsonWriteState.Complete; }
+        else if (state == JsonWriteState.EmptyArray) { this._stack[this._depth] = JsonWriteState.ArrayItem; }
+        else if (state == JsonWriteState.ArrayItem) { this.Put(","); }
+        else if (state == JsonWriteState.PropertyValue) { this._stack[this._depth] = JsonWriteState.PropertyName; }
+        else { throw new InvalidOperationException("unexpected JSON value"); }
+    }
+
+    private void Open(string token, JsonWriteState state) {
+        this.BeginValue();
+        this.Put(token);
+        this._depth = this._depth + 1;
+        this._stack[this._depth] = state;
+        this._blocked = false;
+    }
+
+    private void End(string token, JsonWriteState empty, JsonWriteState nonempty) {
+        JsonWriteState state = this.Enter();
+        if (state != empty && state != nonempty) { throw new InvalidOperationException("unexpected JSON end"); }
+        this.Put(token);
+        this._depth = this._depth - 1;
+        this._blocked = false;
+    }
+
+    private void Literal(string text) {
+        this.BeginValue();
+        this.Put(text);
+        this._blocked = false;
+    }
+
+    private void Put(string text) { this.Copy(text, 0, text.ByteLength); }
+
+    private void Copy(string text, int start, int end) {
+        while (start < end) {
+            byte[] window = this._output.GetBuffer(1);
+            int offset = this._output.Offset();
+            int count = window.Length - offset;
+            if (count > end - start) { count = end - start; }
+            text.CopyUtf8To(start, window, offset, count);
+            this._output.Advance(count);
+            start = start + count;
+        }
+    }
+
+    private void Quote(string text) {
+        if (text == null) { throw new ArgumentNullException("text"); }
+        this.Put("\"");
+        if (text.IndexOfAnyAscii(JsonWriteBuffer._escapeChars) < 0) { this.Put(text); }
+        else { this.Escaped(text); }
+        this.Put("\"");
+    }
+
+    // Only ASCII bytes can trigger escapes, so a UTF-8 scalar may straddle either window.
+    private void Escaped(string text) {
+        int end = text.ByteLength;
+        int start = 0;
+        int run = 0;
+        while (start < end) {
+            int count = end - start;
+            if (count > this._scan.Length) { count = this._scan.Length; }
+            text.CopyUtf8To(start, this._scan, 0, count);
+            for (int i = 0; i < count; i++) {
+                int b = (int)this._scan[i] & 255;
+                if (b >= 32 && b != 34 && b != 92) { continue; }
+                this.Copy(text, run, start + i);
+                this.Put(JsonWriteBuffer.Escape(b));
+                run = start + i + 1;
+            }
+            start = start + count;
+        }
+        this.Copy(text, run, end);
+    }
+}

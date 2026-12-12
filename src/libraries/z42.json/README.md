@@ -8,6 +8,7 @@ JSON RFC 8259 reader / writer + **对象 ↔ JSON serde**（`JsonSerializer`）�
 |------|-----------|
 | DOM Parse / Stringify | `JsonValue.z42` 的 `Parse` / `Stringify` / `StringifyPretty` |
 | 严格 UTF-8 流式读 | `JsonTokenReader.z42` 的 `Read` / `SkipValue` |
+| 紧凑 UTF-8 流式写 | `JsonTokenWriter.z42` 的 `WriteStartArray` / `WriteString` / `WriteEndArray` / `Finish` |
 | DOM 构造 / 谓词 / 访问 | `JsonValue.z42` 的 `Of*` / `Is*` / `As*` / `Get`/`Set`/`At`/`Add` |
 | JSONPath 选择 | `JsonPath.z42` 的 `Select(root, "$.a.b[0]")` |
 | **对象 → JSON** | `JsonSerializer.z42` 的 `Serialize` / `SerializePretty` / `SerializeTo` / `SerializeToPretty` |
@@ -21,6 +22,7 @@ JSON RFC 8259 reader / writer + **对象 ↔ JSON serde**（`JsonSerializer`）�
 | `src/JsonException.z42` | `JsonException : Std.Exception`，带 1-based line / column |
 | `src/JsonParser.z42` | 内部 recursive-descent parser + tokenizer，含 surrogate-pair 处理 |
 | `src/JsonTokenReader.z42` | 单向词元读取，容器栈校验嵌套，单个标量复用严格解析器 |
+| `src/JsonTokenWriter.z42` | 单文档词元写入，校验属性和值顺序，固定窗口输出 |
 | `src/JsonWriter.z42` | 可复用 writer 与单次调用的内部缓冲（compact + pretty 两模式） |
 | `src/JsonPath.z42` | `static class JsonPath` — `Select(root, "$.api.users[0].name")` 嵌套访问；支持 `.name` / `[N]` / `["key"]` |
 | `src/JsonSerializer.z42` | 公开 serde API（`Serialize` / `SerializePretty` / `Deserialize<T>` / `Deserialize(Type,...)`）+ 序列化核 `_toJson` |
@@ -78,6 +80,21 @@ auto-prop）。不支持：Dict 非字符串键 / Set / enum / nullable。
 
 字符串键和值先在 UTF-8 存储中检查转义字符。无需转义的字符串直接作为输出片段，
 含转义字符的字符串从首个命中处按原有规则逐标量处理。
+
+### 逐个写入词元
+
+```z42
+var writer = new JsonTokenWriter(destination, 4096);
+writer.WriteStartArray();
+foreach (string name in names) { writer.WriteString(name); }
+writer.WriteEndArray();
+writer.Finish();
+```
+
+`JsonTokenWriter` 使用固定输出窗口、1024 字节扫描区和最多 256 层的值栈，根值计一层。
+调用方提供的字符串和目标流的存储另计。保留重复键，拒绝非有限浮点值。
+窗口满后可提前输出，`Flush` 可在词元之间主动刷新。`Finish` 检查文档完整并刷新一次，
+不关闭目标流。结束或出错后不能继续使用，已输出的部分文档不会回滚。
 
 ## 如何测试验证
 

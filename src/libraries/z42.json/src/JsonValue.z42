@@ -6,6 +6,9 @@
 //!
 //! `JsonValue.ParseStream` 读到 EOF 后整体解析。大型文档可用 [`JsonTokenReader`] 顺序
 //! 读取严格 UTF-8 JSON，逐个处理键和标量，跳过不需要的子树。解析失败时抛第一个错误。
+//! [`JsonTokenWriter`] 逐个写入词元，可在文档完成前输出部分字节。用 `Finish` 验证文档
+//! 完整并刷新流，出错后丢弃写入器。流由调用方关闭。需要先准备完整文档再写出时，
+//! 使用 `JsonValue.WriteTo` 或 `JsonSerializer.SerializeTo`。
 //!
 //! ## 不支持
 //!

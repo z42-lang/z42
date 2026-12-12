@@ -1,0 +1,153 @@
+namespace Z42JsonTokenWriterTests;
+
+using Std.IO;
+using Std.Json;
+using Std.Harness;
+
+class Sink : Stream {
+    public int Bytes;
+    public int Largest;
+    public int Flushes;
+    public bool Closed;
+    public bool FailWrite;
+    public bool FailFlush;
+
+    public override bool CanWrite() { return true; }
+    public override void Write(byte[] buffer, int offset, int count) {
+        if (this.FailWrite) { throw new InvalidOperationException("write"); }
+        this.Bytes = this.Bytes + count;
+        if (count > this.Largest) { this.Largest = count; }
+    }
+    public override void Flush() {
+        this.Flushes = this.Flushes + 1;
+        if (this.FailFlush) { throw new InvalidOperationException("flush"); }
+    }
+    public override void Close() { this.Closed = true; }
+}
+
+[Test]
+void nested_tokens_and_escapes_match_compact_json() {
+    char[] controls = new char[32];
+    for (int i = 0; i < 32; i++) { controls[i] = (char)i; }
+    string value = String.FromChars(controls) + "aé中😀\\\"";
+    string expected = "{\"😀\\\"\":[" + JsonValue.Stringify(JsonValue.OfString(value))
+        + ",true,false,null,-5000000000,1.5,{},[]],\"😀\\\"\":\"\"}";
+    int size = 1;
+    for (int i = 0; i < 16; i++) {
+        MemoryStream dest = new MemoryStream();
+        JsonTokenWriter w = new JsonTokenWriter(dest, size);
+        w.WriteStartObject();
+        w.WritePropertyName("😀\"");
+        w.WriteStartArray();
+        w.WriteString(value);
+        w.WriteBoolean(true);
+        w.WriteBoolean(false);
+        w.WriteNull();
+        w.WriteLong(-5000000000L);
+        w.WriteDouble(1.5);
+        w.WriteStartObject();
+        w.WriteEndObject();
+        w.WriteStartArray();
+        w.WriteEndArray();
+        w.WriteEndArray();
+        w.WritePropertyName("😀\"");
+        w.WriteString("");
+        w.WriteEndObject();
+        w.Finish();
+        byte[] bytes = dest.ToArray();
+        Assert.Equal(expected, String.FromUtf8(bytes, 0, bytes.Length));
+        size = (size * 5 + 1) % 32 + 1;
+    }
+}
+
+[Test]
+void long_scalar_crosses_scan_and_output_windows() {
+    string text = "中😀\"\\\n";
+    for (int i = 0; i < 14; i++) { text = text + text; }
+    MemoryStream dest = new MemoryStream();
+    JsonTokenWriter w = new JsonTokenWriter(dest, 113);
+    w.WriteString(text);
+    w.Finish();
+    byte[] bytes = dest.ToArray();
+    Assert.Equal(JsonValue.Stringify(JsonValue.OfString(text)), String.FromUtf8(bytes, 0, bytes.Length));
+}
+
+[Test]
+void arrays_stream_before_finish_with_bounded_writes() {
+    for (int n = 16; n <= 4096; n = n * 16) {
+        Sink sink = new Sink();
+        JsonTokenWriter w = new JsonTokenWriter(sink, 17);
+        w.WriteStartArray();
+        for (int i = 0; i < n; i++) { w.WriteString("中"); }
+        Assert.True(sink.Bytes > 0);
+        Assert.Equal(0, sink.Flushes);
+        w.Flush();
+        Assert.Equal(6 * n, sink.Bytes);
+        w.WriteEndArray();
+        w.Finish();
+        Assert.Equal(6 * n + 1, sink.Bytes);
+        Assert.Equal(17, sink.Largest);
+        Assert.Equal(2, sink.Flushes);
+        Assert.False(sink.Closed);
+        Assert.Throws("InvalidOperationException", () => w.Finish());
+        Assert.Throws("InvalidOperationException", () => w.WriteNull());
+        Assert.Equal(2, sink.Flushes);
+    }
+}
+
+[Test]
+void incomplete_or_unexpected_tokens_fail_closed() {
+    JsonTokenWriter a = new JsonTokenWriter(new Sink());
+    a.WriteStartObject();
+    a.WritePropertyName("key");
+    Assert.Throws("InvalidOperationException", () => a.WriteEndObject());
+    Assert.Throws("InvalidOperationException", () => a.WriteNull());
+    JsonTokenWriter b = new JsonTokenWriter(new Sink());
+    b.WriteStartArray();
+    Assert.Throws("InvalidOperationException", () => b.WriteEndObject());
+    JsonTokenWriter c = new JsonTokenWriter(new Sink());
+    Assert.Throws("InvalidOperationException", () => c.Finish());
+    JsonTokenWriter d = new JsonTokenWriter(new Sink());
+    d.WriteLong(1L);
+    Assert.Throws("InvalidOperationException", () => d.WriteNull());
+    JsonTokenWriter e = new JsonTokenWriter(new Sink());
+    Assert.Throws("InvalidOperationException", () => e.WritePropertyName("x"));
+    JsonTokenWriter f = new JsonTokenWriter(new Sink());
+    f.WriteStartObject();
+    Assert.Throws("InvalidOperationException", () => f.WriteString("x"));
+    JsonTokenWriter g = new JsonTokenWriter(new Sink());
+    Assert.Throws("ArgumentOutOfRangeException", () => g.WriteDouble(Double.NaN));
+    Assert.Throws("InvalidOperationException", () => g.Flush());
+}
+
+[Test]
+void depth_limit_counts_root_as_one() {
+    JsonTokenWriter ok = new JsonTokenWriter(new Sink());
+    JsonTokenWriter bad = new JsonTokenWriter(new Sink());
+    for (int i = 0; i < 256; i++) { ok.WriteStartArray(); bad.WriteStartArray(); }
+    Assert.Throws("InvalidOperationException", () => bad.WriteNull());
+    for (int i = 0; i < 256; i++) { ok.WriteEndArray(); }
+    ok.Finish();
+}
+
+[Test]
+void output_failure_is_terminal() {
+    Sink sink = new Sink();
+    JsonTokenWriter w = new JsonTokenWriter(sink, 2);
+    w.WriteStartArray();
+    w.WriteNull();
+    Assert.True(sink.Bytes > 0);
+    sink.FailWrite = true;
+    Assert.Throws("InvalidOperationException", () => w.WriteString("abc"));
+    sink.FailWrite = false;
+    Assert.Throws("InvalidOperationException", () => w.Flush());
+    Assert.Equal(0, sink.Flushes);
+    JsonTokenWriter next = new JsonTokenWriter(sink);
+    next.WriteNull();
+    sink.FailFlush = true;
+    Assert.Throws("InvalidOperationException", () => next.Finish());
+    sink.FailFlush = false;
+    Assert.Throws("InvalidOperationException", () => next.Finish());
+    Assert.Equal(1, sink.Flushes);
+    Assert.False(sink.Closed);
+}
