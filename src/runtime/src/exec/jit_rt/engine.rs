@@ -37,7 +37,13 @@ impl TierBackend for JitRuntime {
         -> Option<Result<ExecOutcome>> {
         if state.has_ref_writebacks { return None; }
         let id = self.id_of_func(func)?;
-        let entry = self.resolve_osr_entry(ctx, id, header)?;
+        #[cfg(test)]
+        use crate::exec::engine::osr_trace::{record, Event};
+        let Some(entry) = self.resolve_osr_entry(ctx, id, header) else {
+            #[cfg(test)]
+            record(Event::Rejected);
+            return None;
+        };
         ctx.counters().jit_native_from_interp.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut osr = JitFrame::from_interp_regs(ctx, state.regs, entry.max_reg);
         osr.frame_id = state.frame_id;
@@ -45,6 +51,13 @@ impl TierBackend for JitRuntime {
         // Keep both existing VmFrame records: the interpreter guard still owns
         // its roots until this native continuation returns to that caller.
         let outcome = unsafe { super::runtime::invoke::enter_compiled(ctx, entry.ptr, entry.func, osr) };
+        #[cfg(test)]
+        {
+            record(Event::Handoff);
+            if matches!(outcome, super::runtime::invoke::NativeOutcome::Threw) {
+                record(Event::Threw);
+            }
+        }
         Some(Ok(outcome.into_exec(ctx)))
     }
 }

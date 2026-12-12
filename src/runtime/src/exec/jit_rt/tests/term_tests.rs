@@ -160,3 +160,76 @@ fn br_cond_back_edge_polls_every_iteration() {
             "the seventh poll resets the countdown before four more polls (indexed: {indexed})");
     }
 }
+
+#[cfg(feature = "interp")]
+mod osr {
+    use super::*;
+    use crate::exec::engine::osr_trace::{capture, Event::{self, *}};
+    use crate::exec::outcome::ExecOutcome;
+    use crate::object::Value;
+
+    fn run(vm: &VmContext, module: &Module, throws: bool) -> Vec<Event> {
+        let (outcome, events) = capture(|| {
+            invoke_baseline(vm, module, &module.functions()[0], &[]).expect("loop execution")
+        });
+        if throws {
+            assert!(matches!(outcome, ExecOutcome::Thrown(Value::I64(10))));
+        } else {
+            assert!(matches!(outcome, ExecOutcome::Returned(Some(Value::I64(10)))));
+        }
+        assert!(vm.exec().take_exception().is_none(), "exception escaped the activation");
+        events
+    }
+
+    fn tiered(module: &Module, threshold: u32) -> std::pin::Pin<Box<VmContext>> {
+        let vm = VmContext::new();
+        let mut config = crate::config::RuntimeConfig::from_getter(|_| None).jit_config();
+        config.interp_tierup = 0; // Only the loop, never the function entry, may tier up.
+        config.osr_threshold = threshold;
+        install(&vm, module, config).expect("install");
+        vm
+    }
+
+    #[test]
+    fn osr_handoff_matches_interpreter_on_return_and_throw() {
+        for throws in [false, true] {
+            let mut f = br_cond_loop();
+            f.ret_type = "long".to_string();
+            f.blocks[2].terminator = if throws {
+                Terminator::Throw { reg: 0 }
+            } else {
+                Terminator::Ret { reg: Some(0) }
+            };
+            let mut module = module(f);
+            crate::loader::build_block_indices(&mut module);
+
+            // The identical loop takes nine back-edges. A threshold above that
+            // disables OSR for this activation without introducing a zero setting.
+            assert!(run(&VmContext::new(), &module, throws).is_empty());
+            assert!(run(&tiered(&module, 10), &module, throws).is_empty());
+
+            let vm = tiered(&module, 2);
+            for cached in [false, true] {
+                let mut expected = vec![Request { header: 1, back_edges: 2 }];
+                if cached { expected.push(CacheHit); }
+                expected.push(Handoff);
+                if throws { expected.push(Threw); }
+                assert_eq!(run(&vm, &module, throws), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn osr_rejection_keeps_interpreting_and_never_counts_as_a_hit() {
+        let mut f = br_cond_loop();
+        f.ret_type = "long".to_string();
+        f.blocks[2].instructions.push(Instruction::LoadLocalAddr { dst: 3, slot: 0 });
+        f.blocks[2].terminator = Terminator::Ret { reg: Some(0) };
+        let mut module = module(f);
+        crate::loader::build_block_indices(&mut module);
+        let vm = tiered(&module, 2);
+        for _ in 0..2 {
+            assert_eq!(run(&vm, &module, false), [Request { header: 1, back_edges: 2 }, Rejected]);
+        }
+    }
+}

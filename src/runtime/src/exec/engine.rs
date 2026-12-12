@@ -159,6 +159,44 @@ pub struct OsrState<'a> {
     pub has_ref_writebacks: bool,
 }
 
+/// Synchronous, thread-local trace for one test activation. A cache hit or
+/// compilation alone is not evidence that native code actually ran.
+#[cfg(all(test, feature = "jit"))]
+pub(crate) mod osr_trace {
+    use std::cell::RefCell;
+
+    #[derive(Debug, PartialEq, Eq)]
+    pub(crate) enum Event {
+        Request { header: usize, back_edges: u32 },
+        Rejected,
+        CacheHit,
+        Handoff,
+        Threw,
+    }
+
+    thread_local! {
+        static TRACE: RefCell<Option<Vec<Event>>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn record(event: Event) {
+        TRACE.with_borrow_mut(|trace| {
+            if let Some(events) = trace { events.push(event); }
+        });
+    }
+
+    pub(crate) fn capture<T>(run: impl FnOnce() -> T) -> (T, Vec<Event>) {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) { TRACE.set(None); }
+        }
+        assert!(TRACE.with_borrow(Option::is_none));
+        let _reset = Reset;
+        TRACE.set(Some(Vec::new()));
+        let result = run();
+        (result, TRACE.take().unwrap())
+    }
+}
+
 pub trait TierBackend: Any + Send + Sync {
     fn osr_threshold(&self) -> u32;
     fn invoke(&self, ctx: &VmContext, target: TierTarget<'_>, args: CallArgs<'_>, method_type_args: &[String])
