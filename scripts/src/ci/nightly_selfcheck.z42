@@ -7,11 +7,15 @@ using Std.Collections;
 class CiNightlyFake : CiNightlyTransport {
     public string Mode = "ok";
     public int Reads;
+    public int Uploaded;
     public string[] Assets = new string[0];
     public List<string> Calls = new List<string>();
     public override int Upload(string[] assets) {
         _gateAssert(String.Join("|", assets) == String.Join("|", this.Assets), "upload receives the complete ordered asset set");
-        this.Calls.Add("upload"); return this.Mode == "upload" ? 17 : 0;
+        this.Calls.Add("upload");
+        if (this.Mode == "partial") { this.Uploaded = 1; return 17; }
+        this.Uploaded = assets.Length;
+        return this.Mode == "upload" ? 17 : 0;
     }
     public override ProcessResult Run(string[] args) {
         if (args[0] == "api" && args.Length == 2) {
@@ -56,6 +60,7 @@ class CiNightlyFake : CiNightlyTransport {
         release.Set("prerelease", JsonValue.OfBool(this.Mode != "stable"));
         release.Set("target_commitish", JsonValue.OfString(this.Mode == "wrong-target" ? "other" : "head"));
         foreach (var path in this.Assets) {
+            if (this.Mode == "retry" && assets.Count() >= this.Uploaded) { break; }
             if (this.Mode == "missing") { continue; }
             JsonValue asset = JsonValue.OfObject(); asset.Set("name", JsonValue.OfString(Path.GetFileName(path)));
             asset.Set("size", JsonValue.OfLong(File.GetSize(path) + (this.Mode == "size" ? 1L : 0L)));
@@ -100,6 +105,18 @@ void _ciNightlyChecks() {
             if (mode == "tag") { _gateAssert(!fake.Calls.Contains("edit"), "tag failure stops metadata updates"); }
             if (mode == "edit") { _gateAssert(!fake.Calls.Contains("verify-tag"), "metadata failure cannot claim a successful publication"); }
         }
+        var retry = new CiNightlyFake();
+        retry.Assets = assets;
+        retry.Mode = "partial";
+        bool interrupted = false;
+        try { _ciNightlyPublish(retry, "owner/repo", "head", "title with spaces", notes, assets); }
+        catch (Exception e) { interrupted = true; }
+        _gateAssert(interrupted && retry.Uploaded == 1 && String.Join(",", retry.Calls.ToArray()) == "read,upload",
+            "partial upload stops before cleanup, tag or metadata changes");
+        retry.Mode = "retry";
+        _ciNightlyPublish(retry, "owner/repo", "head", "title with spaces", notes, assets);
+        _gateAssert(String.Join(",", retry.Calls.ToArray()) == "read,upload,read,upload,read,tag,edit,read,verify-tag",
+            "retry repairs the partial release without recreating it");
         File.Delete(notes);
         File.WriteAllText(assets[0], ""); bool empty = false;
         try { _ciNightlyAssets(root); } catch (Exception e) { empty = true; }

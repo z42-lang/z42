@@ -2,6 +2,8 @@
 namespace Z42Xtask;
 
 using Std.IO;
+using Std.Json;
+using Std.Collections;
 
 int _selfcheckChangedGit() {
     string dir = File.CreateTempDir("z42-changed-git-");
@@ -19,7 +21,7 @@ int _selfcheckChangedGit() {
         _gateAssert(_testChangedRun("HEAD", "", false, true) == 2, "explicit changed command rejects a non-repository");
         _gateAssert(_changedGateScope("HEAD", "", false).Skip.Length == 0, "non-repository retains every GREEN stage");
         _gitOutput(new string[]{ "init", "--quiet" });
-        File.WriteAllText(Path.Join(dir, ".gitignore"), "fixture-index*\n");
+        File.WriteAllText(Path.Join(dir, ".gitignore"), "fixture-index*\nartifacts/\n");
         File.WriteAllText(Path.Join(dir, "README.md"), "base\n");
         _writeChangedWorkspaces(dir);
         _gitOutput(new string[]{ "add", "." });
@@ -99,6 +101,7 @@ void _checkChangedRanges(string dir) {
     _gateAssert(_changedGateScope(trunk, "", false).Skip.Length == 0, "a moved base branch keeps every stage without merge-base");
 
     _gateAssert(_testChangedRun(trunk, "HEAD", true, true) == 0, "commit range dry run needs no clean worktree");
+    _gateAssert(!Directory.Exists(Path.Join(_testReportsDir(dir), "changed")), "dry run writes no execution record");
     _gateAssert(_testChangedRun(trunk, "HEAD", true, false) == 2, "commit range refuses to run over a dirty worktree");
     bool refused = false;
     try { _testChangedGate(trunk, "HEAD", true, true, ""); } catch (Exception) { refused = true; }
@@ -109,6 +112,67 @@ void _checkChangedRanges(string dir) {
 
     File.Delete(Path.Join(dir, local));
     _flowRequireCurrent(_changedPlan(cfg, trunk, "HEAD", true, dir), dir);
+    _checkChangedRunInputs(cfg, dir, trunk, local);
+}
+
+void _checkChangedRunInputs(FlowConfig cfg, string dir, string trunk, string local) {
+    string path = Path.Join(dir, local);
+    File.WriteAllText(path, "// before\n");
+    FlowPlan plan = _changedPlan(cfg, trunk, "", true, dir);
+    _checkChangedReports(cfg, plan, dir);
+    var run = new ChangedRun(plan, dir, cfg.Digest);
+    _gateAssert(run.Finish(0) == 0 && run.Finish(17) == 17, "unchanged selection preserves command results");
+    File.WriteAllText(path, "// edited\n");
+    _gateAssert(run.Finish(0) == 2 && run.Finish(17) == 17, "same untracked filename with new content invalidates success only");
+    bool refused = false;
+    try { new ChangedRun(plan, dir, cfg.Digest); } catch (Exception) { refused = true; }
+    _gateAssert(refused, "a stale workspace plan cannot start");
+    File.Delete(path);
+
+    var commits = new ChangedRun(_changedPlan(cfg, trunk, "HEAD", true, dir), dir, cfg.Digest);
+    File.WriteAllText(path, "// dirty\n");
+    _gateAssert(commits.Finish(0) == 2, "a commit range cannot finish with extra worktree inputs");
+    File.Delete(path);
+    var clean = new ChangedRun(_changedPlan(cfg, trunk, "", true, dir), dir, cfg.Digest);
+    _gitOutput(new string[]{ "-c", "user.name=xtask", "-c", "user.email=xtask@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "advance head" });
+    _gateAssert(clean.Finish(0) == 2 && commits.Finish(0) == 2, "a new HEAD invalidates both selections even with identical files");
+}
+
+void _checkChangedReports(FlowConfig cfg, FlowPlan plan, string dir) {
+    var failed = new ChangedRun(plan, dir, cfg.Digest);
+    GateStage[] stages = new GateStage[]{
+        new GateStage("omit", "skip me", () => 91),
+        new GateStage("", "required", () => 17),
+        new GateStage("later", "later", () => 0)
+    };
+    int rc = _runGateStages(stages, "omit", new List<StageTiming>(), false, failed);
+    _gateAssert(failed.Finish(rc) == 17, "selected gate preserves first failure");
+    string[] rows = File.ReadAllText(failed.Report).Trim().Split("\n");
+    JsonValue header = JsonValue.Parse(rows[0]);
+    _gateAssert(header.Get("steps").Count() == 2 && header.Get("steps").At(1).Get("state").AsString() == "not_started"
+        && header.Get("tree").AsString() == plan.Tree && header.Get("config_digest").AsString() == cfg.Digest,
+        "report records selection before short circuit");
+    _gateAssert(rows.Length == 4 && JsonValue.Parse(rows[1]).Get("state").AsString() == "running"
+        && JsonValue.Parse(rows[2]).Get("exit").AsLong() == 17L
+        && JsonValue.Parse(rows[3]).Get("state").AsString() == "failed", "failed step and failed run are distinct");
+
+    // 模拟进程在写出 running 后中断。新一轮不续跑旧日志里的命令。
+    var interrupted = new ChangedRun(plan, dir, cfg.Digest);
+    interrupted.Select("old", new string[]{ "not-a-command" });
+    interrupted.Begin("commands");
+    File.AppendAllText(interrupted.Report, "{\"step\":0,\"state\":\"running\"}\n");
+    var retry = new ChangedRun(plan, dir, cfg.Digest);
+    retry.Select("new", new string[]{ "check", "docs" });
+    retry.Begin("commands");
+    _gateAssert(retry.Report != interrupted.Report && retry.Finish(retry.Execute(() => 0)) == 0, "fresh independent report");
+    rows = File.ReadAllText(retry.Report).Trim().Split("\n");
+    _gateAssert(JsonValue.Parse(rows[0]).Get("steps").At(0).Get("argv").At(1).AsString() == "docs"
+        && JsonValue.Parse(rows[3]).Get("state").AsString() == "passed", "complete command report");
+    var incomplete = new ChangedRun(plan, dir, cfg.Digest);
+    incomplete.Select("later", new string[0]);
+    incomplete.Begin("commands");
+    _gateAssert(incomplete.Finish(0) == 2, "pending command prevents success");
 }
 
 void _changedCommit(string message) {

@@ -49,11 +49,23 @@ void _ciMainScopeChecks() {
     api.Compare.Get("files").At(0).Set("filename", JsonValue.OfString("README.md"));
     api.TagError = "not found (HTTP 404)";
     _gateAssert(!_ciNightlyStale(api, "owner/repo", "head"), "a later documentation commit does not block the previous publisher");
+    api.Compare.Get("files").At(0).Set("previous_filename", JsonValue.OfString(".github/workflows/old.yml"));
+    _gateAssert(_ciNightlyStale(api, "owner/repo", "head"), "moving a workflow out of its directory still invalidates an older writer");
+    foreach (var record in new string[]{ "{}", "{\"filename\":3}", "{\"filename\":\"\"}",
+        "{\"filename\":\"README.md\",\"status\":\"renamed\"}", "{\"filename\":\"README.md\",\"previous_filename\":false}" }) {
+        api.Compare = JsonValue.Parse("{\"status\":\"ahead\",\"files\":[" + record + "]}");
+        bool invalid = false;
+        try { _ciNightlyStale(api, "owner/repo", "head"); } catch (Exception e) { invalid = true; }
+        _gateAssert(invalid, "incomplete compare paths must stop publication: " + record);
+    }
     api = new CiMainFake(); api.TagError = "not found (HTTP 404)";
     _gateAssert(!_ciNightlyStale(api, "owner/repo", "head"), "the first nightly may be created when its tag is absent");
-    api.TagError = "rate limited (HTTP 403)"; bool tagRejected = false;
-    try { _ciNightlyStale(api, "owner/repo", "head"); } catch (Exception e) { tagRejected = true; }
-    _gateAssert(tagRejected, "a tag API failure is not mistaken for the first publication");
+    foreach (var error in new string[]{ "rate limited (HTTP 403)", "unexpected response (HTTP 4040)" }) {
+        api.TagError = error;
+        bool tagRejected = false;
+        try { _ciNightlyStale(api, "owner/repo", "head"); } catch (Exception e) { tagRejected = true; }
+        _gateAssert(tagRejected, "a tag API failure is not mistaken for the first publication: " + error);
+    }
     api = new CiMainFake();
     _gateAssert(_ciMainBase(api, "owner/repo", "head") == "base", "main validation starts at the last successful push");
     api.Fail = "/compare/";
@@ -73,6 +85,9 @@ void _ciMainScopeChecks() {
     }
     api = new CiMainFake(); api.Runs = JsonValue.Parse("{\"workflow_runs\":[]}");
     _gateAssert(_ciMainBase(api, "owner/repo", "head").Length == 0, "first main run validates everything");
+    api = new CiMainFake();
+    api.Runs.Get("workflow_runs").At(0).Set("event", JsonValue.OfString("pull_request"));
+    _gateAssert(_ciMainBase(api, "owner/repo", "head").Length == 0, "a successful PR cannot stand in for a main push");
     string repo = Environment.GetEnvironmentVariable("GITHUB_REPOSITORY", "");
     string head = Environment.GetEnvironmentVariable("GITHUB_SHA", "");
     string output = Environment.GetEnvironmentVariable("GITHUB_OUTPUT", "");

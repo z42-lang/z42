@@ -137,6 +137,21 @@ CI 的宿主 job 经 `xtask ci test-host --plan artifacts/ci-plan.json` 消费 d
 `xtask test --plan <计划>` 是同一份计划的本地入口。
 `flows` 是完整 GREEN 的必跑 stage，执行配置、Git、计划及 CI 控制回归。
 
+**选测执行记录**
+
+`test changed` 和 `test --changed` 开始执行有效计划时会打印本次记录路径
+`artifacts/reports/tests/changed/<id>.jsonl`。首行保存解析后的 base、HEAD、工作区摘要或干净提交区间标记、
+配置摘要、SDK 路径及可定位的 VM、driver、xtask 入口文件散列。命令记录参数数组，gate 记录本次执行的阶段和跳过设置。
+`--dry-run`、没有改动而直接返回、无法规划而回退的全量 gate 不生成选测执行记录。
+
+首行的步骤按执行顺序编号，从 0 开始，初始状态为 `not_started`。后续行按 `step` 记录 `running` 和
+`passed` 或 `failed`。只有不带 `step` 的末行才是本次汇总。中断导致缺少汇总时，重新运行原命令；
+新一轮重新规划并单独写入记录，不从旧记录执行命令或复用成功状态。
+
+汇总前再次核对 HEAD、工作区和入口工具。输入变化或无法复核时记作 `inputs_changed`，原先成功的执行返回 2，
+已有失败保留其退出码。步骤未完成不能汇总为通过。前后两次核对无法发现中途修改后又完全还原的输入，
+也不校验运行中生成的全部忽略产物。选测通过的范围只包括本轮实际列出的命令或阶段。
+
 ### 7.1 确认基准实际跑到了哪一步
 
 同一个 `host_session_bench.z42` 有两个编译入口。独立清单

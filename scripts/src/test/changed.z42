@@ -26,13 +26,14 @@ int _testChangedRun(string base_, string head, bool mergeBase, bool dryRun) {
     string root;
     FlowConfig cfg;
     FlowPlan plan;
+    ChangedRun run = null;
     try {
         root = _changedGitRoot();
         cfg = _flowConfigFor(root);
         plan = _changedPlan(cfg, base_, head, mergeBase, root);
         // flow 读不了 diff 时回退完整策略；这里要执行的是重命令，基线不可信就不执行。
         if (plan.Full) { throw new Exception(plan.Fallback); }
-        if (!dryRun) { _flowRequireCurrent(plan, root); }
+        if (!dryRun) { run = new ChangedRun(plan, root, cfg.Digest); }
     } catch (Exception e) {
         ConsoleError.WriteLine("[test-changed] error: " + e.Message);
         return 2;
@@ -53,7 +54,7 @@ int _testChangedRun(string base_, string head, bool mergeBase, bool dryRun) {
         Console.WriteLine("[test-changed] --dry-run: not executing");
         return 0;
     }
-    int rc = _flowExecute(cfg, _flowLocalSteps(cfg, plan), false, plan);
+    int rc = run.Finish(_flowExecute(cfg, _flowLocalSteps(cfg, plan), false, plan, run));
     if (rc == 0) { _procEnd("test changed", sw); }
     return rc;
 }
@@ -63,6 +64,7 @@ int _testChangedRun(string base_, string head, bool mergeBase, bool dryRun) {
 class ChangedGateScope {
     public string Skip = "";
     public FlowPlan Plan;
+    public FlowConfig Config;
 }
 
 ChangedGateScope _changedGateScope(string base_, string head, bool mergeBase) {
@@ -71,13 +73,14 @@ ChangedGateScope _changedGateScope(string base_, string head, bool mergeBase) {
     string root;
     try {
         root = _changedGitRoot();
-        scope.Plan = _changedPlan(_flowConfigFor(root), base_, head, mergeBase, root);
+        scope.Config = _flowConfigFor(root);
+        scope.Plan = _changedPlan(scope.Config, base_, head, mergeBase, root);
         if (scope.Plan.Full) {
             Console.WriteLine("[test --changed] 无法读取改动 —— 全跑: " + scope.Plan.Fallback);
             scope.Plan = null;
             return scope;
         }
-        scope.Skip = _changedStageSkips(_flowConfigFor(root), scope.Plan);
+        scope.Skip = _changedStageSkips(scope.Config, scope.Plan);
     } catch (Exception e) {
         Console.WriteLine("[test --changed] 无法读取改动 —— 全跑: " + e.Message);
         scope.Plan = null;
@@ -93,14 +96,15 @@ int _testChangedGate(string base_, string head, bool mergeBase, bool noBuild, st
     if (scope.Plan == null) { return _testAll(noBuild, skip); }
     string root = _changedGitRoot();
     // 按提交区间选出的 stage 只对应那个提交；工作区另有改动时，被跳过的可能正是它们。
-    try { _flowRequireCurrent(scope.Plan, root); }
+    ChangedRun run;
+    try { run = new ChangedRun(scope.Plan, root, scope.Config.Digest); }
     catch (Exception e) { throw new CliException(e.Message); }
-    return _testScopedGate(_flowConfigFor(root), scope.Plan, noBuild, skip);
+    return _testScopedGate(scope.Config, scope.Plan, noBuild, skip, run);
 }
 
 // 计划点名的包只在这里收窄；没点名或解析不了时 stage 跑全集。
-int _testScopedGate(FlowConfig cfg, FlowPlan plan, bool noBuild, string skip) {
-    return _testAll(noBuild, skip, _scopedUnitProjects(cfg, plan, "bench"), _scopedUnitProjects(cfg, plan, "test"));
+int _testScopedGate(FlowConfig cfg, FlowPlan plan, bool noBuild, string skip, ChangedRun run = null) {
+    return _testAll(noBuild, skip, _scopedUnitProjects(cfg, plan, "bench"), _scopedUnitProjects(cfg, plan, "test"), run);
 }
 
 string[] _scopedUnitProjects(FlowConfig cfg, FlowPlan plan, string kind) {

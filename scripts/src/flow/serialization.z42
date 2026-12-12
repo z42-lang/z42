@@ -192,14 +192,27 @@ string[] _flowUniqueArgs(FlowNode node, FlowStep step, bool ci, FlowPlan localPl
     return args;
 }
 
-int _flowExecute(FlowConfig cfg, FlowStep[] execution, bool ci, FlowPlan localPlan = null) {
+class FlowInvocation {
+    public string Id;
+    public string[] Args;
+    public FlowInvocation(string id, string[] args) { this.Id = id; this.Args = args; }
+    public int Invoke() { return new XtaskCommand().Invoke(this.Args); }
+}
+
+int _flowExecute(FlowConfig cfg, FlowStep[] execution, bool ci, FlowPlan localPlan = null, ChangedRun run = null) {
     var commands = new List<string>();
+    var pending = new List<FlowInvocation>();
     foreach (var step in execution) {
         FlowNode node = cfg.Find(step.Id);
         string[] args = _flowUniqueArgs(node, step, ci, localPlan, commands);
         if (args.Length == 0) { continue; }
-        Console.WriteLine("▶ flow " + step.Id + ": xtask " + String.Join(" ", args));
-        int rc = new XtaskCommand().Invoke(args);
+        pending.Add(new FlowInvocation(step.Id, args));
+        if (run != null) { run.Select(step.Id, args); }
+    }
+    if (run != null) { run.Begin("commands"); }
+    foreach (var call in pending) {
+        Console.WriteLine("▶ flow " + call.Id + ": xtask " + String.Join(" ", call.Args));
+        int rc = run == null ? call.Invoke() : run.Execute(() => call.Invoke());
         if (rc != 0) { return rc; }
     }
     return 0;

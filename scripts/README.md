@@ -122,6 +122,7 @@ scripts/
     │   ├── gate.z42              GREEN / e2e 编排 + stage 单源登记 / 只读列表 / 计时
     │   ├── gate_selfcheck.z42    stage 编排回归（skip / 必跑 / 首败 / 退出码），随 `check xtask` 与 GREEN 的 `xtask contracts` stage 跑
     │   ├── changed.z42           `test changed` / `test --changed`：直接消费 flow 计划的命令与 stage
+    │   ├── changed_run.z42       选测输入复核与每次执行的独立 JSONL 记录
     │   ├── changed_selfcheck.z42 真实 Git 的工作区归属、重命名、SDK 职责与读取失败回归，由必跑 flows stage 执行
     │   ├── catalog.z42           `test list`：只读语料目录（pretty / json）
     │   ├── runtime/

@@ -265,17 +265,25 @@ string _unknownGateSkip(GateStage[] stages, string skip) {
 }
 
 // announce=false 时不打 stage 首尾行：stage 编排的自检会嵌套调用它，假的 `=== stage:` 行会混进真实日志。
-int _runGateStages(GateStage[] stages, string skip, List<StageTiming> log, bool announce = true) {
+int _runGateStages(GateStage[] stages, string skip, List<StageTiming> log, bool announce = true, ChangedRun run = null, bool noBuild = false) {
     string bad = _unknownGateSkip(stages, skip);
     if (bad.Length > 0) {
         ConsoleError.WriteLine("error: unknown gate stage in --skip: " + bad + " (see xtask test --list)");
         return 2;
     }
+    if (run != null) {
+        foreach (var stage in stages) {
+            if (stage.Key.Length == 0 || !_skipHas(skip, stage.Key)) {
+                run.Select(stage.Name, new string[0]);
+            }
+        }
+        run.Begin("stages", skip, noBuild);
+    }
     foreach (var stage in stages) {
         if (stage.Key.Length > 0 && _skipHas(skip, stage.Key)) { continue; }
         if (announce) { Console.WriteLine("\n=== stage: " + stage.Name + " ==="); }
         Stopwatch sw = Stopwatch.StartNew();
-        int rc = stage.Body();
+        int rc = run == null ? stage.Body() : run.Execute(stage.Body);
         if (rc != 0) { return rc; }
         long ms = sw.Elapsed().TotalMilliseconds();
         log.Add(new StageTiming(stage.Name, ms));
@@ -285,10 +293,11 @@ int _runGateStages(GateStage[] stages, string skip, List<StageTiming> log, bool 
 }
 
 // 顺序、首败短路、skip 与只读列表均消费同一张 stage 表；静态部分见 _checkStages。
-int _testAll(bool noBuild, string skip, string[] benchProjects = null, string[] testProjects = null) {
+int _testAll(bool noBuild, string skip, string[] benchProjects = null, string[] testProjects = null, ChangedRun run = null) {
     Stopwatch sw = _procStart("test");
     List<StageTiming> log = new List<StageTiming>();
-    int rc = _runGateStages(_gateStages(noBuild, benchProjects, testProjects), skip, log);
+    int rc = _runGateStages(_gateStages(noBuild, benchProjects, testProjects), skip, log, true, run, noBuild);
+    if (run != null) { rc = run.Finish(rc); }
     if (rc != 0) { return rc; }
     Console.WriteLine("\n✅ GREEN — all stages passed");
     _stageSummary(log, sw.Elapsed().TotalMilliseconds());
