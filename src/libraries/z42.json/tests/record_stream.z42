@@ -1,0 +1,170 @@
+namespace Z42JsonRecordStreamTests;
+
+using Std.IO;
+using Std.Collections;
+using Std.Json;
+using Std.Encoding;
+using Std.Harness;
+
+// 仅试验无参构造、标量成员的这一种记录，不改变 Deserialize 的整份文档验证顺序。
+class Row {
+    public static string Trace;
+    private long _id;
+    private string _label = "default";
+
+    public Row() { Row.Note("C"); }
+    private static void Note(string eventName) {
+        if (Row.Trace != null) { Row.Trace = Row.Trace + eventName; }
+    }
+
+    [JsonProperty("alias")] public string Alias;
+
+    public long Id {
+        get { return this._id; }
+        set { Row.Note("I"); this._id = value; }
+    }
+
+    public string Label {
+        get { return this._label; }
+        set { Row.Note("L"); this._label = value; }
+    }
+
+    [JsonIgnore] public string Hidden = "kept";
+}
+
+// 每条记录只保留各目标成员最后一次出现的值。缺失槽是空引用，JSON null 是 JsonValue。
+class RecordReader {
+    private JsonMember[] _members = JsonMembers.For(typeof(Row));
+
+    public void Visit(Stream source, Action<Row> consume) {
+        var input = new JsonTokenReader(source);
+        if (!input.Read() || input.Kind != JsonTokenKind.StartArray) { throw new JsonException("expected array"); }
+        while (input.Read() && input.Kind != JsonTokenKind.EndArray) {
+            if (input.Kind != JsonTokenKind.StartObject) { throw new JsonException("expected record"); }
+            consume(this.ReadRow(input));
+        }
+        // 继续读取以拒绝数组后的尾随内容。
+        input.Read();
+    }
+
+    private Row ReadRow(JsonTokenReader input) {
+        JsonValue[] slots = new JsonValue[this._members.Length];
+        while (input.Read() && input.Kind != JsonTokenKind.EndObject) {
+            string name = input.Value.AsString();
+            input.Read();
+            for (int i = 0; i < this._members.Length; i++) {
+                JsonMember m = this._members[i];
+                if (!m.CanWrite || m.JsonKey != name) { continue; }
+                // 只需保留容器种类以延迟标量类型错误，后续同名键仍可覆盖它。
+                if (input.Kind == JsonTokenKind.StartArray) { slots[i] = JsonValue.OfArray(); }
+                else if (input.Kind == JsonTokenKind.StartObject) { slots[i] = JsonValue.OfObject(); }
+                else { slots[i] = input.Value; }
+            }
+            input.SkipValue();
+        }
+        Row row = new Row();
+        for (int i = 0; i < this._members.Length; i++) {
+            JsonMember m = this._members[i];
+            if (slots[i] != null) { m.Set(row, JsonBinder.FromJson(m.MemberType, slots[i])); }
+        }
+        return row;
+    }
+}
+
+MemoryStream sourceOf(string json) { return new MemoryStream(Encoding.GetUtf8().GetBytes(json)); }
+
+void project(Stream source, Stream dest, bool direct) {
+    var writer = new JsonTokenWriter(dest, 1);
+    writer.WriteStartArray();
+    if (direct) {
+        var reader = new RecordReader();
+        reader.Visit(source, row => writer.WriteLong(row.Id));
+    } else {
+        Row[] rows = (Row[])JsonBinder.FromJson(typeof(Row[]), JsonValue.ParseStream(source));
+        foreach (Row row in rows) { writer.WriteLong(row.Id); }
+    }
+    writer.WriteEndArray();
+    writer.Finish();
+}
+
+[Test]
+void record_members_match_dom_in_member_order() {
+    string text = "[{\"Label\":\"a\",\"Id\":{},\"alias\":\"A\",\"Hidden\":\"changed\",\"Id\":7,\"x\":[{},[]]},"
+        + "{\"Id\":9223372036854775807},{\"Label\":null}]";
+    Row.Trace = "";
+    Row[] expected = JsonSerializer.Deserialize<Row[]>(text);
+    string events = Row.Trace;
+    Row.Trace = "";
+    var actual = new List<Row>();
+    var reader = new RecordReader();
+    reader.Visit(sourceOf(text), row => actual.Add(row));
+    Assert.Equal(events, Row.Trace);
+    Assert.Equal("CILCICL", events);
+    Assert.Equal(3, actual.Count);
+    Assert.Equal(JsonSerializer.Serialize(expected), JsonSerializer.Serialize(actual));
+    Assert.Equal("kept", actual[0].Hidden);
+    Assert.Equal("A", actual[0].Alias);
+    Assert.Equal("default", actual[1].Label);
+    Assert.True(actual[2].Label == null);
+    Row.Trace = null;
+}
+
+[Test]
+void only_arrays_of_records_are_accepted_and_eof_is_checked() {
+    var dest = new MemoryStream();
+    project(sourceOf("[]"), dest, true);
+    Assert.Equal("[]", Encoding.GetUtf8().GetString(dest.ToArray()));
+    Assert.Throws("JsonException", () => project(sourceOf("{}"), new MemoryStream(), true));
+    Assert.Throws("JsonException", () => project(sourceOf("[null]"), new MemoryStream(), true));
+    Assert.Throws("JsonException", () => project(sourceOf("[]{}"), new MemoryStream(), true));
+}
+
+[Test]
+void record_projection_matches_dom() {
+    string text = "[{\"Id\":1},{\"Id\":2,\"Id\":-4},{}]";
+    var expected = new MemoryStream();
+    var actual = new MemoryStream();
+    project(sourceOf(text), expected, false);
+    project(sourceOf(text), actual, true);
+    Assert.Equal("[1,-4,0]", Encoding.GetUtf8().GetString(expected.ToArray()));
+    Assert.Equal(Encoding.GetUtf8().GetString(expected.ToArray()), Encoding.GetUtf8().GetString(actual.ToArray()));
+}
+
+[Test]
+void numeric_overflow_fails_at_same_member() {
+    string text = "[{\"Label\":\"bad\",\"Id\":9223372036854775808}]";
+    Row.Trace = "";
+    Assert.Throws("JsonException", () => project(sourceOf(text), new MemoryStream(), false));
+    string events = Row.Trace;
+    Row.Trace = "";
+    Assert.Throws("JsonException", () => project(sourceOf(text), new MemoryStream(), true));
+    Assert.Equal(events, Row.Trace);
+    Row.Trace = null;
+}
+
+void projectLeased(ByteArrayPool pool, string text, Stream dest) {
+    var lease = pool.Rent(text.ByteLength);
+    try {
+        byte[] bytes = lease.Buffer();
+        text.CopyUtf8To(0, bytes, 0, text.ByteLength);
+        for (int i = text.ByteLength; i < bytes.Length; i++) { bytes[i] = 32; }
+        project(new MemoryStream(bytes), dest, true);
+    } finally { lease.Dispose(); }
+}
+
+[Test]
+void late_syntax_failure_exposes_prior_effects_and_returns_input() {
+    string text = "[{\"Id\":123},{\"Id\":]";
+    var dest = new MemoryStream();
+    var pool = new ByteArrayPool(64);
+    Row.Trace = "";
+    Assert.Throws("JsonException", () => project(sourceOf(text), dest, false));
+    Assert.Equal("", Row.Trace);
+    Assert.Equal(0, dest.ToArray().Length);
+    Assert.Throws("JsonException", () => projectLeased(pool, text, dest));
+    Assert.Equal("CI", Row.Trace);
+    string partialText = Encoding.GetUtf8().GetString(dest.ToArray());
+    Assert.True(partialText.Length > 1 && "[123".StartsWith(partialText));
+    Assert.Equal(64, pool.RetainedBytes());
+    Row.Trace = null;
+}
