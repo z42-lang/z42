@@ -397,6 +397,7 @@ impl<'ast> Visit<'ast> for Collector {
     }
 
     fn visit_macro(&mut self, m: &'ast syn::Macro) {
+        self.visit_path(&m.path);
         self.scan_tokens(&m.tokens);
     }
 }
@@ -540,6 +541,29 @@ fn forbidden_dependency_rule_catches_reverse_edges() {
     assert!(violations.iter().any(|v| v.starts_with("src/loader/bad.rs: `loader` -> `diagnostics`")));
     assert!(violations.iter().any(|v| v.starts_with("crates/z42-jit/src/bad.rs: `z42-jit` -> `vm`")));
     assert!(violations.iter().any(|v| v.starts_with("crates/z42-compression/src/bad.rs: `z42-compression` -> `vm`")));
+}
+
+#[test]
+fn execution_dependencies_include_macro_paths_and_arguments() {
+    let rel = "src/exec/probe.rs";
+    for (src, target) in [
+        ("use crate::host::LoadedProgram;", "host"),
+        ("use crate::{loader::LoaderState as L};", "loader"),
+        ("fn f() { emit!(crate::diagnostics::RuntimeEvent); }", "diagnostics"),
+        ("fn f() { crate::host::trace!(); }", "host"),
+        ("fn f() { z42::diagnostics::event!(); }", "diagnostics"),
+    ] {
+        let violations = check_forbidden_deps(&[(rel.to_owned(), scan_source(rel, src))]);
+        assert_eq!(violations.len(), 1, "expected one forbidden dependency in {src}: {violations:?}");
+        assert!(violations[0].starts_with(&format!("{rel}: `exec` -> `{target}`")), "{violations:?}");
+    }
+    let allowed = r#"
+        use crate::vm::VmContext;
+        fn f() { crate::exec::probe!(crate::metadata::Function); }
+        #[cfg(test)] fn test_only() { crate::host::trace!(); }
+    "#;
+    assert_eq!(names(rel, allowed), ["exec", "metadata", "vm"]);
+    assert!(check_forbidden_deps(&[(rel.to_owned(), scan_source(rel, allowed))]).is_empty());
 }
 
 #[test]
