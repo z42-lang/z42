@@ -176,11 +176,20 @@ void _ciTriggerChecks(FlowConfig cfg, string root) {
             "docs/reference/src/toolchain/runtime-settings.md", "docs/internals/src/devinfra/flows.md",
             "examples/basics/hello/source.z42", "scripts/install-z42.sh", "scripts/install-z42.ps1",
             "src/libraries/z42.crypto/src/Sha3.z42", "src/compiler/z42.doc/src/DocMd.z42",
-            "scripts/src/build/docs/generate.z42", "scripts/versions.toml" }) {
+            "scripts/src/build/docs/generate.z42", "scripts/versions.toml", ".github/workflows/deploy-book.yml",
+            "scripts/src/setup/book_tools.z42", "scripts/src/setup/ci_tools.z42",
+            "scripts/src/setup/ci_installers_selfcheck.z42", "scripts/src/setup/command.z42" }) {
             _gateAssert(_ciPathsMatch(paths, new string[]{ file }), "Pages " + eventName + " must cover " + file);
         }
         _gateAssert(!_ciPathsMatch(paths, new string[]{ "docs/README.md", "src/runtime/src/lib.rs" }),
             "Pages " + eventName + " skips non-book inputs");
+        _gateAssert(!_ciPathsMatch(paths, new string[]{ ".github/actions/setup-android-gradle/action.yml" }),
+            "Pages " + eventName + " skips Android tooling");
+        foreach (var bootstrap in new string[]{ ".github/actions/ci-bootstrap/action.yml",
+            ".github/actions/setup-z42-sdk/action.yml", ".github/ci/xtask" }) {
+            _gateAssert(_ciPathsMatch(paths, new string[]{ "docs/book/src/README.md", bootstrap }),
+                "Pages " + eventName + " retains book edits alongside " + bootstrap);
+        }
     }
     YamlValue bench = _ciTriggers(root, "bench-pr.yml");
     YamlValue pr = bench.Get("pull_request").Get("paths");
