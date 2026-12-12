@@ -20,11 +20,23 @@ public static partial class ImportedSymbolLoader {
     private static int[] _activationOrder(ExportedModuleZ[] exported, string[] pkgNames, int exportedCount,
                                           string[] usings, int usingCount, string[] allowedDeps, int allowedCount,
                                           bool[] tier0, bool[] active, ref int orderN) {
+        // using 命中任一模块就激活整包。先汇总提供包，避免每个模块反复扫描全部模块；
+        // 同包模块可以不连续，下面仍按原模块顺序分档。
+        StrMap providers = new StrMap();
+        if (usingCount > 0) {
+            StrMap wanted = new StrMap();
+            for (int u = 0; u < usingCount; u++) { wanted.TryAdd(usings[u], "1"); }
+            for (int m = 0; m < exportedCount; m++) {
+                if (wanted.ContainsKey(exported[m].Namespace)) { providers.TryAdd(pkgNames[m], "1"); }
+            }
+        }
+        StrMap declared = new StrMap();
+        for (int d = 0; d < allowedCount; d++) { declared.TryAdd(allowedDeps[d], "1"); }
         int i = 0;
         while (i < exportedCount) {
-            if (ImportedSymbolLoader._isPrelude(pkgNames[i])) { tier0[i] = true; }
-            else { tier0[i] = ImportedSymbolLoader._pkgProvidesUsing(exported, pkgNames, exportedCount, pkgNames[i], usings, usingCount); }
-            active[i] = tier0[i] || ImportedSymbolLoader._allowedDep(pkgNames[i], allowedDeps, allowedCount);
+            string pkg = pkgNames[i];
+            tier0[i] = ImportedSymbolLoader._isPrelude(pkg) || providers.ContainsKey(pkg);
+            active[i] = tier0[i] || pkg.StartsWith("z42.") || declared.ContainsKey(pkg);
             i = i + 1;
         }
         int[] order = new int[exportedCount];
