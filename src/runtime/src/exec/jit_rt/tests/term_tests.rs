@@ -224,6 +224,35 @@ mod osr {
     }
 
     #[test]
+    fn add_br_hands_the_incremented_counter_to_osr() {
+        use crate::metadata::SuperInstr;
+        use crate::zpkg::IrType;
+
+        let mut f = br_cond_loop();
+        f.ret_type = "long".into();
+        f.max_reg = 5;
+        f.reg_types = Box::new([IrType::I64, IrType::I64, IrType::I64, IrType::Bool, IrType::I64]);
+        // Count iterations separately: handing OSR a stale r0 would execute
+        // one extra iteration and return 11 instead of 10.
+        f.blocks[0].instructions.push(Instruction::ConstI64 { dst: 4, val: 0 });
+        let increment = f.blocks[1].instructions.remove(0);
+        f.blocks[1].terminator = br_cond(3, "body", "exit");
+        f.blocks[2].terminator = Terminator::Ret { reg: Some(4) };
+        f.blocks.push(block("body", vec![
+            Instruction::Add { dst: 4, a: 4, b: 1 },
+            increment,
+        ], Terminator::Br { label: "loop".into() }));
+        let mut module = module(f);
+        crate::loader::build_block_indices(&mut module);
+        let func = &mut module.functions[0];
+        let tail = SuperInstr::recognize(&func.blocks[3], &func.branch_targets[3], &func.reg_types, true);
+        assert!(matches!(tail, Some(SuperInstr::AddBr { target: 1, .. })));
+        func.fused_tails[3] = tail;
+        let vm = tiered(&module, 2);
+        assert_eq!(run(&vm, &module, false), [Request { header: 1, back_edges: 2 }, Handoff]);
+    }
+
+    #[test]
     fn osr_rejection_keeps_interpreting_and_never_counts_as_a_hit() {
         let mut f = br_cond_loop();
         f.ret_type = "long".to_string();

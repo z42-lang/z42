@@ -88,3 +88,37 @@ fn register_pool_unwind_drops_wide_frame_roots_before_reuse() {
         collect();
     }
 }
+
+#[test]
+fn add_br_wraps_checks_tags_and_resumes_after_the_add() {
+    use crate::exec::stack::stack_tests::test_function;
+
+    let mut first = block("first");
+    first.instructions.push(Instruction::Add { dst: 0, a: 0, b: 1 });
+    first.terminator = Terminator::Br { label: "exit".into() };
+    let mut exit = block("exit");
+    exit.terminator = Terminator::Ret { reg: Some(0) };
+    let mut f = test_function("T.Sum", &["long", "long"], vec![]);
+    f.ret_type = "long".into();
+    f.blocks = vec![first, exit];
+    f.reg_types = Box::new([crate::zpkg::IrType::I64; 2]);
+    f.prepare();
+    let tail = SuperInstr::recognize(&f.blocks[0], &f.branch_targets[0], &f.reg_types, true).unwrap();
+    f.fused_tails = vec![Some(tail), None];
+    let module = Module::new(crate::zpkg::image::ModuleData {
+        name: "T".into(), string_pool: vec![], classes: vec![], func_index: Default::default(),
+    }, vec![f], Default::default());
+    let ctx = VmContext::new();
+    let func = &module.functions[0];
+    let call = |a, b| exec_function(&ctx, &module, func, &[a, b]);
+    assert!(matches!(call(Value::I64(i64::MAX), Value::I64(1)).unwrap(),
+        ExecOutcome::Returned(Some(Value::I64(i64::MIN)))));
+    assert!(matches!(call(Value::F64(1.5), Value::F64(2.0)).unwrap(),
+        ExecOutcome::Returned(Some(Value::F64(3.5)))));
+    let message = call(Value::Bool(false), Value::I64(1)).unwrap_err().to_string();
+    assert!(message.contains("type mismatch in arithmetic") && message.contains("at T.Sum"), "{message}");
+    let frame = Frame::new(&ctx, &[Value::I64(41), Value::I64(1)], 2);
+    let resume = ResumeEntry::At { block_idx: 0, instr_idx: 1 };
+    assert!(matches!(resume_function_body(&ctx, &module, func, frame, resume).unwrap(),
+        ExecOutcome::Returned(Some(Value::I64(41)))));
+}

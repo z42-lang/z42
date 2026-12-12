@@ -102,3 +102,20 @@ fn no_fusion_when_terminator_is_not_brcond_on_the_cmp_dst() {
     assert!(SuperInstr::recognize(&block, &targets, &reg_types, true).is_none(),
         "BrCond on a different reg than the cmp dst ⇒ no fusion");
 }
+
+#[test]
+fn add_br_requires_typed_integer_operands_and_resolved_branch() {
+    let block = BasicBlock {
+        label: "L".into(),
+        instructions: vec![Instruction::Add { dst: 0, a: 0, b: 1 }],
+        terminator: Terminator::Br { label: "L".into() },
+    };
+    let targets = BranchTargets::Br(0);
+    let ints = [IrType::I32, IrType::U64];
+    assert!(matches!(SuperInstr::recognize(&block, &targets, &ints, true),
+        Some(SuperInstr::AddBr { dst: 0, a: 0, b: 1, target: 0 })));
+    assert!(SuperInstr::recognize(&block, &targets, &ints, false).is_none());
+    assert!(SuperInstr::recognize(&block, &targets, &ints[..1], true).is_none());
+    assert!(SuperInstr::recognize(&block, &targets, &[IrType::Str, IrType::I32], true).is_none());
+    assert!(SuperInstr::recognize(&block, &BranchTargets::BrCond(0, 0), &ints, true).is_none());
+}
