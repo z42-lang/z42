@@ -52,6 +52,16 @@ impl<V> Default for ShardedTable<V> {
 }
 
 impl<V> ShardedTable<V> {
+    /// Exit diagnostics only. Never copy IDs or block a worker. A busy shard
+    /// invalidates the whole gauge, and separate shards may reflect different times.
+    pub(crate) fn diagnostic_len(&self) -> Option<usize> {
+        let mut total = 0;
+        for shard in self.shards.iter() {
+            total += shard.try_lock()?.len();
+        }
+        Some(total)
+    }
+
     pub(crate) fn new() -> Self {
         let shards = std::array::from_fn(|_| Mutex::new(FxHashMap::default()));
         Self {

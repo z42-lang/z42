@@ -11,6 +11,16 @@ use crate::object::Value;
 use crate::gc::types::{GcEvent, HeapStats};
 
 impl crate::gc::Heap {
+    /// Entry count and reserved element bytes for remembered, mark and SATB
+    /// buffers respectively. Never retain a guard while probing another queue.
+    pub(crate) fn worklist_usage(&self) -> [Option<(usize, usize)>; 3] {
+        fn usage<T>(queue: &parking_lot::Mutex<Vec<T>>) -> Option<(usize, usize)> {
+            let items = queue.try_lock()?;
+            Some((items.len(), items.capacity() * std::mem::size_of::<T>()))
+        }
+        [usage(&self.remembered), usage(&self.mark_queue), usage(&self.satb_queue)]
+    }
+
     /// Pause-timing clock. fix-wasm-embed-gc-time: GC pause timing runs on every
     /// collection, and wasm32 has no clock — `pal::time` counts ticks there instead.
     pub(super) fn now_us() -> u64 {
