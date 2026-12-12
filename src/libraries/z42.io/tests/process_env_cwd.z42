@@ -16,6 +16,19 @@ void test_env_override_visible_in_child() {
 }
 
 [Test]
+void test_env_last_operation_wins_per_key() {
+    var p = new Process("sh").Arg("-c")
+        .Arg("echo ${Z42_A-unset}:${Z42_B-unset}:${Z42_C-unset}")
+        .Env("Z42_B", "old").EnvRemove("Z42_A").EnvRemove("Z42_B").EnvRemove("Z42_A")
+        .Env("Z42_A", "restored").Env("Z42_C", "old").EnvRemove("Z42_C");
+    var r = p.Run().EnsureSuccess();
+    Assert.Equal("restored:unset:unset", r.Stdout.Trim());
+    var s = p.EnvRemove("Z42_A").Env("Z42_B", "new")
+        .Stdout(Stdio.Pipe()).Spawn().Wait().EnsureSuccess();
+    Assert.Equal("unset:new:unset", s.Stdout.Trim());
+}
+
+[Test]
 void test_clear_env_strips_parent_environment() {
     // After ClearEnv, only what we Env() in is visible.
     var r = new Process("sh")
