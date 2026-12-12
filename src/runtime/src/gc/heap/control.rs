@@ -41,8 +41,7 @@ impl crate::gc::Heap {
         }
     }
 
-    /// STW mark-sweep collect — the one-shot whole-heap path. Called when
-    /// `mode() == StwMarkSweep`.
+    /// One-shot whole-heap path shared by STW and generational major collections.
     ///
     /// Assumes a clean slate at start: a fresh epoch (every slot white) and an
     /// empty `mark_queue`. A pre-marked entry would fail the mark CAS, so its
@@ -56,8 +55,10 @@ impl crate::gc::Heap {
         // borrowed chunk from being skipped by sweep. Idempotent when unbound.
         self.retire_thread_tlab();
         // add-incremental-major-gc M2b: a one-shot cycle cannot start inside an open incremental one
-        // (both would own the epoch and the SATB registration) — only reachable across a mode change.
-        self.finish_major_cycle("one-shot major requested");
+        // (both would own the epoch and the SATB registration).
+        // A full collection can finish an incremental sweep before its own sweep.
+        // The caller accounts for both together at the end of this pause.
+        let finish = self.finish_major_cycle("one-shot major requested");
         // add-incremental-major-gc M1: no reset pass — a new epoch whitens every slot, including
         // anything marked outside a cycle (see `MarkKind`).
         self.open_major_cycle();
@@ -94,7 +95,7 @@ impl crate::gc::Heap {
         if let Some(snapshot) = ctx_snapshot { snapshot.reclaim(); }
         // Prune dead soft-ref entries after sweep.
         self.inner.lock().soft_registry.prune_dead();
-        freed
+        finish.freed_bytes + freed
     }
 
     /// What [`Self::run_cycle_collection`] runs in the current mode: a generational heap's

@@ -157,3 +157,28 @@ fn a_generational_force_collect_that_finishes_a_cycle_reports_major() {
     assert_eq!(heap.force_collect().kind, Some(GcKind::Major));
     assert_eq!(minor_major(&heap), (1, 1));
 }
+
+#[test]
+fn collect_full_accounts_for_sweep_of_an_open_major_cycle() {
+    let heap = Heap::default();
+    heap.set_mode(crate::gc::GcMode::GenerationalMarkSweep);
+    heap.set_nursery_bytes_for_test(1 << 40);
+    let root = heap.alloc_object(dummy_type_desc("Root"), vec![Value::Null], NativeData::None);
+    let pin = heap.pin_root(root);
+    let pinned = heap.used_bytes();
+    let _ = heap.alloc_array(vec![Value::Null; 32]);
+    let total = heap.used_bytes();
+    assert!(total > pinned && pinned > 0);
+    let before = heap.stats().reclaimed_bytes;
+    assert!(!heap.run_major_slice_for_test(1), "cycle open");
+    assert!(heap.major_cycle_marking_for_test());
+    // The open cycle already saw the root. Only the second sweep can reclaim it.
+    heap.unpin_root(pin);
+
+    let full = heap.collect_full();
+    assert_eq!(full.freed_bytes, total);
+    assert_eq!(heap.stats().reclaimed_bytes - before, total);
+    assert_eq!(heap.used_bytes(), 0);
+    assert_eq!(heap.collect_full().freed_bytes, 0);
+    assert_eq!(heap.used_bytes(), 0);
+}
