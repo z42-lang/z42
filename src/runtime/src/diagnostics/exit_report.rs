@@ -30,7 +30,8 @@ pub(crate) fn report_on_exit<'a>(
     sampling_paths: impl FnOnce() -> (&'a Path, Option<&'a Path>),
 ) {
     let exit = &ctx.core().diagnostics().exit_report;
-    exit.emitted.get_or_init(|| emit_report(ctx, exit.options.get(), sampling_paths));
+    exit.emitted
+        .get_or_init(|| emit_report(ctx, exit.options.get(), sampling_paths));
 }
 
 fn emit_report<'a>(
@@ -74,7 +75,10 @@ fn emit_report<'a>(
             diagnostics.lock_contentions.load(Relaxed),
             diagnostics.lock_wait_us.load(Relaxed),
         );
-        eprintln!("{}", render_stats(ctx, &snap, h.roots_pinned, report.stats_json));
+        eprintln!(
+            "{}",
+            render_stats(ctx, &snap, h.roots_pinned, report.stats_json)
+        );
     }
 
     // Sampling output is independent of counter reporting.
@@ -115,26 +119,46 @@ fn render_stats(
     use std::fmt::Write;
 
     let [remembered, mark, satb] = ctx.heap().worklist_usage();
-    let tasks = &ctx.core().exec().task_runtime;
+    #[cfg(feature = "interp")]
+    let counts = {
+        let tasks = &ctx.core().exec().task_runtime;
+        [
+            tasks.tasks.diagnostic_len(),
+            tasks.scopes.diagnostic_len(),
+            tasks.cancel_nodes.diagnostic_len(),
+            tasks.wait_slots.diagnostic_len(),
+        ]
+        .map(|n| n.map(|v| v as u64))
+    };
+    #[cfg(not(feature = "interp"))]
+    let counts = [None; 4];
+    let [records, scopes, nodes, slots] = counts;
     let fields = [
         ("roots_pinned", Some(roots_pinned)),
         ("gc_remembered_entries", remembered.map(|v| v.0 as u64)),
-        ("gc_remembered_capacity_bytes", remembered.map(|v| v.1 as u64)),
+        (
+            "gc_remembered_capacity_bytes",
+            remembered.map(|v| v.1 as u64),
+        ),
         ("gc_mark_entries", mark.map(|v| v.0 as u64)),
         ("gc_mark_capacity_bytes", mark.map(|v| v.1 as u64)),
         ("gc_satb_entries", satb.map(|v| v.0 as u64)),
         ("gc_satb_capacity_bytes", satb.map(|v| v.1 as u64)),
-        ("task_records", tasks.tasks.diagnostic_len().map(|v| v as u64)),
-        ("task_scopes", tasks.scopes.diagnostic_len().map(|v| v as u64)),
-        ("cancel_nodes", tasks.cancel_nodes.diagnostic_len().map(|v| v as u64)),
-        ("wait_slots", tasks.wait_slots.diagnostic_len().map(|v| v as u64)),
+        ("task_records", records),
+        ("task_scopes", scopes),
+        ("cancel_nodes", nodes),
+        ("wait_slots", slots),
         ("registered_type_ids", Some(ctx.types().len() as u64)),
         ("metadata_bytes", None),
         ("jit_code_page_bytes", None),
         ("process_rss_bytes", None),
     ];
 
-    let mut out = if json { snap.to_json() } else { snap.to_string() };
+    let mut out = if json {
+        snap.to_json()
+    } else {
+        snap.to_string()
+    };
     let end = if json { "}" } else { "---" };
     if !out.ends_with(end) {
         return out;
