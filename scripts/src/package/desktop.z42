@@ -22,13 +22,15 @@ int _packageDesktop(string root, string pkgDir, string rid, string version, stri
     // compiler runs on z42vm; the z42c.* seed zpkgs are colocated so the VM
     // resolves the driver's sibling compiler members next to the payload (stdlib via libs/). The
     // `bin/z42c` entry is the apphost trampoline produced in [2c].
-    // _buildCompiler builds host z42vm + stdlib + z42c seed (self-seeded). --no-build
+    // A cold bootstrap stages SDK libraries to run the compiler. Rebuild the libraries
+    // from source before shipping them alongside the current runtime. --no-build
     // SKIPS that rebuild and reuses what the CI bootstrap already produced (warm) —
     // it only verifies the z42c seed is present, then the steps below assemble it.
     Console.WriteLine("[1/5] z42c seed");
     int c = 0;
     if (!noBuild) {
-        c = _buildCompiler(); if (c != 0) { return c; }
+        c = _buildRuntime(); if (c != 0) { return c; }
+        c = _buildStdlib(); if (c != 0) { return c; }
     } else {
         string drv = _driverZpkg(root, "release");
         if (!File.Exists(drv) || File.GetSize(drv) <= 0L) {
