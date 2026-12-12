@@ -50,6 +50,21 @@ use super::compiler::CabiCompiler;
 use super::lookup::CompileLookup;
 use super::runtime::frame::FnEntry;
 
+// Last ordinary (non-OSR) compiler acquisition on this test worker. A second
+// check hit is distinct from a fast hit, which never takes the lock.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FirstTouch {
+    pub(super) prepare: std::time::Duration,
+    pub(super) wait: std::time::Duration,
+    pub(super) compile: Option<std::time::Duration>,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static FIRST_TOUCH: std::cell::Cell<Option<FirstTouch>> = const { std::cell::Cell::new(None) };
+}
+
 // ── JitSlot ──────────────────────────────────────────────────────────────────
 
 /// [`JitSlot::state`]: not decided yet (cold, or never reached the threshold).
@@ -303,6 +318,8 @@ impl JitRuntime {
             let n = slot.count.fetch_add(1, Ordering::Relaxed) + 1;
             if n < thr { return None; }
         }
+        #[cfg(test)]
+        let preparing = std::time::Instant::now();
         // fix-jit-first-compile-unresolved-builtin: populate the function's token
         // table before translating — at `jit_threshold == 1` a function compiles
         // on its FIRST call, before the interpreter ever resolved it, and the JIT's
@@ -320,7 +337,13 @@ impl JitRuntime {
         // `[Native]` forwarder? (Shared with the interpreter and the cold call paths;
         // the probe never loads anything.)
         let forward = crate::exec::forward::forward_of(vm, self.module(), func);
+        #[cfg(test)]
+        let waiting = std::time::Instant::now();
         let mut guard = self.lock_compiler();
+        #[cfg(test)]
+        let mut sample = FirstTouch {
+            prepare: waiting.duration_since(preparing), wait: waiting.elapsed(), compile: None,
+        };
         if slot.entry.get().is_none() {
             if slot.state.load(Ordering::Relaxed) == SLOT_REJECTED { return None; }
             let t0 = std::time::Instant::now();
@@ -329,6 +352,8 @@ impl JitRuntime {
                 Ok(mut entry) => {
                     entry.forward = forward;
                     let _ = slot.entry.set(entry);
+                    #[cfg(test)]
+                    { sample.compile = Some(t0.elapsed()); }
                     bump_compile_counters(vm, t0);
                 }
                 // Compilation is deterministic → never re-attempt.
@@ -336,6 +361,8 @@ impl JitRuntime {
             }
         }
         drop(guard);
+        #[cfg(test)]
+        FIRST_TOUCH.set(Some(sample));
         slot.entry.get()
     }
 

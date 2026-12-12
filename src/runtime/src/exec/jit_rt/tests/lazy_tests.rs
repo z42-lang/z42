@@ -193,3 +193,49 @@ fn concurrent_first_call_compiles_exactly_once() {
     });
     assert_eq!(compiled_count(&vm), 1, "concurrent first-calls compile the function exactly once");
 }
+
+#[test]
+fn first_touch_profiles_shared_and_distinct_slots() {
+    use crate::exec::jit_rt::state::FIRST_TOUCH;
+    use std::sync::Barrier;
+
+    for width in [1, 2, 4, 8] {
+        for shared in [true, false] {
+            let slots = if shared { 1 } else { width };
+            let module = module_of("M", (0..slots).map(|id| empty_fn(&format!("f{id}"))).collect());
+            let vm = VmContext::new();
+            let rt = install(&vm, &module, crate::config::runtime_config().jit_config()).expect("install");
+            let start = Barrier::new(width);
+            let samples = std::thread::scope(|s| {
+                let mut workers = Vec::new();
+                for worker in 0..width {
+                    let core = vm.core_arc();
+                    let gate = &start;
+                    workers.push(s.spawn(move || {
+                        let w = VmContext::new_with_core(core);
+                        let id = worker % slots;
+                        FIRST_TOUCH.take();
+                        gate.wait();
+                        assert!(rt.resolve_fn_by_id(&w, id).is_some());
+                        let cold = FIRST_TOUCH.take();
+                        assert!(rt.resolve_fn_by_id(&w, id).is_some());
+                        assert!(FIRST_TOUCH.take().is_none(), "warm hit took the compiler lock");
+                        cold
+                    }));
+                }
+                workers.into_iter().filter_map(|h| h.join().expect("worker")).collect::<Vec<_>>()
+            });
+            let compiled = samples.iter().filter(|s| s.compile.is_some()).count();
+            assert_eq!(compiled, slots);
+            assert_eq!(compiled_count(&vm), slots as u64);
+            // Scheduling determines who queues or hits the fast path. Report
+            // individual samples without asserting a minimum wall-clock delay.
+            for sample in &samples {
+                eprintln!("workers={width} shared={shared} prepare_ns={} wait_ns={} compile_ns={:?}",
+                    sample.prepare.as_nanos(), sample.wait.as_nanos(), sample.compile.map(|d| d.as_nanos()));
+            }
+            eprintln!("compiled={compiled} recheck_hits={} fast_hits={}",
+                samples.len() - compiled, width - samples.len());
+        }
+    }
+}

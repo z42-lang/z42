@@ -9,13 +9,12 @@
 //!
 //! - `builtin_calls`         ← `exec::call::builtins::exec_builtin`
 //! - `native_calls`          ← `interp::ops::exec_ffi::ffi_call`
-//! - `jit_methods_compiled`  ← `jit::compile::state` compilation
+//! - `jit_methods_compiled`  ← successful ordinary and OSR compiles in `exec::jit_rt::state`
+//! - `jit_compile_us_total`  ← successful ordinary compiles after taking the compiler lock,
+//!   through entry publication. Excludes lock wait, rejected attempts and OSR.
 //! - `jit_native_from_interp`← `interp::ops::exec_call` / `exec_vcall` native routing
 //! - `exceptions_thrown`     ← `interp::run::exec_support::fire_exception_thrown`
 //! - `exceptions_caught`     ← `interp::run::exec_support::fire_exception_caught`
-//!
-//! Still at 0 (not yet wired): `jit_compile_us_total` — per-compile wall time
-//! is tracked as a diagnostics.md §4.2 span item, deferred.
 //!
 //! Heap-derived numbers (`allocations`, GC minor/major/reclaimed) live in
 //! `gc::HeapStats`, not here; the profile snapshot ([`ProfileSnapshot`])
@@ -56,8 +55,8 @@ pub struct RuntimeCounters {
     /// Number of methods compiled by the JIT backend.
     pub jit_methods_compiled: AtomicU64,
 
-    /// Total wallclock JIT compile time, microseconds. Not yet wired (0);
-    /// per-compile timing tracked as a diagnostics.md §4.2 span item (deferred).
+    /// Successful ordinary JIT compile time through publication in microseconds,
+    /// excluding compiler lock wait and OSR.
     pub jit_compile_us_total: AtomicU64,
 
     /// runtime-jit-tiering Phase 1.5 (mixed-mode): calls where an INTERP frame
