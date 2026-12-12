@@ -1,6 +1,6 @@
 # 并发与异步（AsyncRuntime2）
 
-> 代码：`src/runtime/src/threads/`、`src/runtime/src/exec/async_cont.rs`、`src/runtime/src/object/continuation.rs`、`src/runtime/src/corelib/core/threading.rs`、`src/runtime/src/corelib/core/monitor.rs`、`src/libraries/z42.threading/`
+> 代码：`src/runtime/src/exec/task_sched/`、`src/runtime/src/corelib/core/task.rs`、`src/runtime/src/threads/`、`src/runtime/src/exec/async_cont.rs`、`src/runtime/src/object/continuation.rs`、`src/runtime/src/corelib/core/threading.rs`、`src/runtime/src/corelib/core/monitor.rs`、`src/libraries/z42.threading/`
 > 相关：[VM 总体架构](vm-architecture.md) · [JIT 后端](jit-design.md) · [同步原语](sync-primitives.md) · [GC 子系统](gc.md) · [逃逸分析](escape-analysis.md)
 > 状态：M0、M1 已落地。M2 已接入本地任务调度、结构化作用域与取消。计划在 M3 接入多核调度与非阻塞 Reactor。
 
@@ -183,13 +183,36 @@ M2 的 `TaskRuntime` 使用载体本地就绪队列启动子任务，使用共�
 
 `Task.Cancel()` 从任务创建时的取消树根节点传播。`Cancellation.Bind` 为当前代码建立关联外部令牌的活动节点，任务本身仍可取消在绑定前派生的后代。
 
-任务进入终态、作用域收敛或取消绑定退出时释放对取消节点的所有权。调度器在子链接、等待槽和回调全部退出后回收节点。已导出的值令牌可在原任务结束后继续观察取消状态，关联节点由 VM 保留。
-
 调度器运行任务时从任务记录读取活动取消节点和截止时间。根调用在载体上保存自己的取消节点与截止时间。分离任务从独立的取消根开始，初始截止时间为空。
 
 派生任务挂起时随 continuation 保存取消屏蔽状态。恢复等待结果前，调度器先恢复该状态，退出任务时还原载体原有的状态。
 
+### 取消节点的所有权和回收
+
+一个任务已经完成，保存它的 `Cancellation.CurrentToken` 的调用方仍可观察父作用域稍后发出的取消，并可用该令牌建立新的绑定。因此 `owner_released` 只表示原所有者退出。`cancel.rs` 的 `reclaimable` 还要求没有导出令牌、子链接、等待槽和待触发回调。
+
+| 持有关系 | 解除时机与保留条件 |
+|---|---|
+| 任务、作用域、绑定 | 任务终态、派生失败、作用域收敛或绑定退出时释放所有权。绑定退出先移除原父节点和外部来源的链接 |
+| 子链接 | 叶节点回收时从主父节点摘除，沿主链向上尝试回收。外部绑定的第二条边在解绑时单独摘除 |
+| 等待槽 | 等待清理时解绑，取消级联也可先取走等待槽。超时与取消通过同一个单赢家仲裁决定恢复原因 |
+| 回调 | 注销或取消级联取走回调 ID 后解除。已排队的回调由待分发队列接管 |
+| 定时器 | `CancelAfter` 保存节点 ID，超时等待保存槽 ID。两者均不直接持有节点对象。迟到的事件不得命中新对象 |
+| 值令牌与独立取消源 | 当前值令牌只含整数 ID，导出标志无法随最后一个副本消失而清除。独立源另有自己的根节点，当前两者都可保留到 VM 退出 |
+
+**设计取舍。** 仅把已取消的叶节点压缩为终态记录仍要保存历史 ID，空间随累计导出量增长。未取消的叶节点还可能收到父取消，不能提前冻结状态。优先验证由托管可达性解除导出保留的路径，保留既有的树、等待槽和回调仲裁。
+
+`task_sched_tests.rs` 中的 `sweep_unobserved_exports` 仅模拟所有线程静止且已知全部存活令牌 ID 的情况。它只清除已退役且无令牌副本的导出标记，再走正常回收路径。固定保留最近一批令牌仍会保留其祖先。实际占用还包括表容量、子链接和临时扫描空间，不能只根据节点的内联尺寸推算进程内存。
+
 ### Deferred
+
+#### async-future-token-reachability: 取消令牌与独立取消源的可达性
+
+- **来源**：取消节点回收条件与 `28_cancel_retention.z42` 长跑场景。
+- **触发原因**：整数 ID 不能作为精确托管引用跟踪。提前清除导出标记会让仍在使用的副本错过取消。
+- **前置依赖**：评审令牌布局及 ABI，验证解释器、JIT、挂起帧和跨线程复制都能保留托管句柄。定义并发导出与回收同步，另行处理独立源、其派生令牌和定时器的共同寿命。
+- **触发条件**：可准确识别最后一个副本退出，并能在解绑、超时竞争、派生失败和 VM 关闭时验证没有遗漏或错误复用节点 ID。
+- **当前 workaround**：仅需检查当前上下文的取消或超时时使用 `Cancellation.IsRequested`。需要跨作用域传递令牌时保留原有导出语义。
 
 #### async-future-send-sync: 类型层跨任务数据竞争检查（`Send` / `Sync`）
 
