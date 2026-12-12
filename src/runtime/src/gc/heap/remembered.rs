@@ -65,28 +65,34 @@ impl crate::gc::Heap {
     /// and a doomed one while an incremental major sweeps (garbage the cursor has not reached; its
     /// children may be gone).
     pub(super) fn seed_from_remembered(&self, queue: &mut Vec<Value>, threshold: u8) -> usize {
-        let set = std::mem::take(&mut *self.remembered.lock());
+        let mut set = std::mem::take(&mut *self.remembered.lock());
         let seen = set.len();
         let doomed = self.doomed_unless_marked();
-        let mut keep = Vec::with_capacity(set.len());
-        for b in set {
+        set.retain(|&b| {
             if !b.is_live() {
-                continue;
+                return false;
             }
             if doomed.is_some_and(|k| !b.is_marked(k)) {
                 b.clear_remembered();
-                continue;
+                return false;
             }
             if Self::seed_old_owner(Self::owner_value(b), queue, threshold) {
-                keep.push(b);
+                true
             } else {
                 b.clear_remembered();
+                false
             }
+        });
+        // Size against the incoming workload: even if most edges vanish, the next
+        // batch of writes can refill the same buffer. Release a spike only if it
+        // stayed below a quarter full until this scan, keeping room for growth.
+        if seen < set.capacity() / 4 {
+            set.shrink_to(2 * seen);
         }
         // Nothing can have been pushed meanwhile (the world is stopped), but merge anyway.
         let mut cur = self.remembered.lock();
-        keep.append(&mut cur);
-        *cur = keep;
+        set.append(&mut cur);
+        *cur = set;
         seen
     }
 
