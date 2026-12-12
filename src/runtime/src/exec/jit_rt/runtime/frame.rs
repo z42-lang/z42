@@ -8,6 +8,7 @@
 use crate::metadata::Function;
 use crate::object::Value;
 use crate::vm::VmContext;
+use crate::exec::args::CallArgs;
 
 // ── JitFrame ─────────────────────────────────────────────────────────────────
 
@@ -55,13 +56,8 @@ impl<'a> JitFrame<'a> {
     /// pool (all `Null`). The first `args.len()` registers are initialised with
     /// the call arguments.
     pub fn new(vm: &VmContext, max_reg: usize, args: &[Value]) -> Self {
-        let size = max_reg + 1;
-        let mut regs = vm.exec().take_registers(size);
-        for (i, v) in args.iter().enumerate() {
-            if i < size {
-                regs[i] = v.clone();
-            }
-        }
+        let regs = vm.exec().prepare_registers(max_reg + 1, CallArgs::Values(args))
+            .expect("JIT call requires valid argument registers");
         Self::with_regs(regs)
     }
 
@@ -85,13 +81,8 @@ impl<'a> JitFrame<'a> {
     pub fn new_args_from(
         vm: &VmContext, max_reg: usize, caller_regs: &[Value], arg_indices: &[u32],
     ) -> Self {
-        let size = max_reg + 1;
-        let mut regs = vm.exec().take_registers(size);
-        for (i, &r) in arg_indices.iter().enumerate() {
-            if i < size {
-                regs[i] = caller_regs[r as usize].clone();
-            }
-        }
+        let regs = vm.exec().prepare_registers(max_reg + 1, CallArgs::Registers { regs: caller_regs, indices: arg_indices })
+            .expect("JIT call requires valid argument registers");
         Self::with_regs(regs)
     }
 
@@ -103,15 +94,8 @@ impl<'a> JitFrame<'a> {
     pub fn new_method_args_from(
         vm: &VmContext, max_reg: usize, receiver: Value, caller_regs: &[Value], arg_indices: &[u32],
     ) -> Self {
-        let size = max_reg + 1;
-        let mut regs = vm.exec().take_registers(size);
-        if size > 0 { regs[0] = receiver; }
-        for (i, &r) in arg_indices.iter().enumerate() {
-            let slot = i + 1;
-            if slot < size {
-                regs[slot] = caller_regs[r as usize].clone();
-            }
-        }
+        let regs = vm.exec().prepare_registers(max_reg + 1, CallArgs::Receiver { receiver, regs: caller_regs, indices: arg_indices })
+            .expect("JIT call requires valid argument registers");
         Self::with_regs(regs)
     }
 

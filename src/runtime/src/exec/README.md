@@ -43,7 +43,7 @@
 
 解释器和 JIT 通过共享执行操作分配、复制和访问帧内 struct。装箱从执行层取得快照，GC 通过执行层扫描 struct 的引用叶子。
 
-两个引擎通过 `ThreadExecState::take_registers` 领用全为 `Null` 的寄存器文件。帧退出根栈后，经 `recycle_registers` 归还。
+两个引擎通过 `ThreadExecState::prepare_registers` 填入参数并将其余寄存器置为 `Null`。帧退出根栈后，经 `recycle_registers` 归还。
 
 解释器和 JIT helper 从 `z42::exec::ops::scalar` 调用共享函数；JIT 内联发码遵循相同规则，由双模式 golden 验证。异常对象的构造和传播由调用方处理。
 
