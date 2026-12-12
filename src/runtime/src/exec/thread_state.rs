@@ -9,8 +9,6 @@ use super::call::transient_arena::{StructView, TransientArena, TransientPayload}
 pub struct ThreadExecState {
     /// GC-rooted handoff across a JIT error boundary.
     pending_exception: Mutex<Option<Value>>,
-    /// Callback builtins preserve the original thrown object through this root.
-    pending_thrown: Mutex<Option<Value>>,
     /// GC-rooted `(head, tail)` continuation chain while an async suspension unwinds.
     async_cont: Mutex<Option<(ObjRef, ObjRef)>>,
     /// GC-rooted stack of `(parent_cont_head, split_frame_depth)` while resuming async frames.
@@ -65,7 +63,6 @@ impl ThreadExecState {
     pub(crate) fn new(cctors: &Arc<crate::metadata::statics::CctorRegistry>, engines: &super::engine::EngineRegistry) -> Self {
         Self {
             pending_exception: Mutex::new(None),
-            pending_thrown: Mutex::new(None),
             async_cont: Mutex::new(None),
             active_async_parents: Mutex::new(Vec::new()),
             call_stack: Default::default(),
@@ -253,29 +250,10 @@ impl ThreadExecState {
     pub fn peek_exception(&self) -> Option<Value> {
         *self.pending_exception.lock()
     }
-    // ── Pending reflected throw (add-method-invoke-non-generic) ──────────────
-
-    /// Stash a z42 exception value to propagate through a callback builtin's
-    /// error channel (see `pending_thrown`). Set immediately before the builtin
-    /// returns `Err`; consumed once by `take_pending_thrown`.
-    pub fn set_pending_thrown(&self, val: Value) {
-        *self.pending_thrown.lock() = Some(val);
-    }
-
-    /// Take (and clear) a pending thrown exception value, if any. Called by
-    /// `exec_call::builtin` in its error handler so the ORIGINAL thrown value
-    /// (with its real type) re-enters z42 exception handling.
-    pub fn take_pending_thrown(&self) -> Option<Value> {
-        self.pending_thrown.lock().take()
-    }
-
     /// Visit the values held in the exception and async continuation handoffs during a root scan.
     /// The visitor runs under each slot's lock and must not access the handoff.
     pub(crate) fn visit_exception_roots(&self, visit: &mut dyn FnMut(&Value)) {
         if let Some(value) = self.pending_exception.lock().as_ref() {
-            visit(value);
-        }
-        if let Some(value) = self.pending_thrown.lock().as_ref() {
             visit(value);
         }
         if let Some((head, _)) = self.async_cont.lock().as_ref() {

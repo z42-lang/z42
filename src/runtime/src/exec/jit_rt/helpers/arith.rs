@@ -30,11 +30,11 @@ unsafe fn jit_with_str<R>(ctx: *const VmContext, v: &Value, f: impl FnOnce(&str)
 }
 
 /// Raise a stringification failure: the user `ToString`'s own exception when it
-/// threw (`dispatch::tostring_threw` parks it in `pending_thrown`), otherwise
+/// threw, otherwise
 /// the error text. Returns the "thrown" sentinel.
 pub(crate) unsafe fn stringify_failed(ctx: *const VmContext, e: anyhow::Error) -> u8 {
     let vm = vm_ctx_ref(ctx);
-    let exc = vm.exec().take_pending_thrown().unwrap_or_else(|| Value::Str(e.to_string().into()));
+    let exc = crate::exec::ops::stringify::thrown(e).unwrap_or_else(|e| Value::Str(e.to_string().into()));
     set_exception(vm, exc);
     1
 }

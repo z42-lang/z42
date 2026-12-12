@@ -27,16 +27,6 @@ pub(super) fn unbox_reflective_arg(v: Value) -> Value {
     v
 }
 
-/// 其余返回 `anyhow::Result` 的反射重入入口（如 `field_get_value` / `load_module`）的统一错误出口：
-/// 若底层回调已将 z42 异常写入 `pending_thrown` 则转为 `BuiltinError::Thrown` 原样传播，
-/// 其余错误转为 `BuiltinError::Legacy`（`Std.Exception`）。
-pub(crate) fn reentry<T>(ctx: &VmContext, r: anyhow::Result<T>) -> Result<T, BuiltinError> {
-    r.map_err(|e| match ctx.exec().take_pending_thrown() {
-        Some(v) => BuiltinError::Thrown(v),
-        None => BuiltinError::Legacy(e),
-    })
-}
-
 /// `__type_get_type(fqn: str) -> Type` — FQN string → `Std.Type` (null if unknown).
 ///
 /// fix-emit-zbc-swallows-diagnostics: honour the documented "null if unknown"
@@ -101,22 +91,22 @@ fn method_invoke_mode(
 
     let method_type_args = read_type_arg_names(&mi);
     let key = ctx.core().runtime().reflection_members.method(member_handle_of(&mi))
-        .ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("MethodInfo.Invoke: missing method declaration")))?;
+        .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("MethodInfo.Invoke: missing method declaration")))?;
     match key.declaration {
         MethodDeclarationKey::Function(id) => {
             let function = ctx.funcs().get(id)
-                .ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("MethodInfo.Invoke: invalid function handle")))?;
+                .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("MethodInfo.Invoke: invalid function handle")))?;
             invoke_function_mode(ctx, function, &call_args, &method_type_args, allow_suspend)
         }
-        MethodDeclarationKey::Interface(..) => Err(BuiltinError::Legacy(anyhow::anyhow!("MethodInfo.Invoke: interface method has no executable body"))),
+        MethodDeclarationKey::Interface(..) => Err(BuiltinError::from_exception(anyhow::anyhow!("MethodInfo.Invoke: interface method has no executable body"))),
         _ if ctx.loader().assembly_is_collectible(key.assembly) => {
-            Err(BuiltinError::Legacy(anyhow::anyhow!("MethodInfo.Invoke: collectible assembly is reflection-only")))
+            Err(BuiltinError::from_exception(anyhow::anyhow!("MethodInfo.Invoke: collectible assembly is reflection-only")))
         }
         declaration => {
             let name = declaration_name(ctx, &declaration, key.assembly)
-                .ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("MethodInfo.Invoke: missing method declaration")))?;
+                .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("MethodInfo.Invoke: missing method declaration")))?;
             let func = ctx.loader().resolve_function(&name).ok_or_else(|| {
-                BuiltinError::Legacy(anyhow::anyhow!("reflective invoke: function `{name}` not found"))
+                BuiltinError::from_exception(anyhow::anyhow!("reflective invoke: function `{name}` not found"))
             })?;
             invoke_function_mode(ctx, func.as_ref(), &call_args, &method_type_args, allow_suspend)
         }
@@ -242,9 +232,9 @@ fn project_generic_method(
         handle,
         native,
     )
-    .map_err(BuiltinError::Legacy)?);
+    .map_err(BuiltinError::from_exception)?);
     // Parameter wrappers retain the exact method projection that publishes them.
-    let owned_params = reown_params(ctx, &def_params, &constructed).map_err(BuiltinError::Legacy)?;
+    let owned_params = reown_params(ctx, &def_params, &constructed).map_err(BuiltinError::from_exception)?;
     write_published_slot(ctx, &constructed, "__parameters", &owned_params);
     Ok(constructed)
 }
@@ -301,23 +291,23 @@ fn invoke_function_mode(
         .core()
         .runtime().module
         .as_ref()
-        .ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("reflective invoke: VmCore.module is None")))?
+        .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("reflective invoke: VmCore.module is None")))?
         .clone();
     let module = module_arc.as_ref();
 
-    invoke_arity_check(&func.name, func.param_count, call_args.len()).map_err(BuiltinError::Legacy)?;
+    invoke_arity_check(&func.name, func.param_count, call_args.len()).map_err(BuiltinError::from_exception)?;
 
     let mut sret_args_buf: Option<Vec<Value>> = None;
     let mut sret_slot: Option<(u32, u32)> = None;
     if func.method_flags & crate::zpkg::ir::METHOD_FLAG_SRET != 0 {
         let descriptor = ctx.loader().try_lookup_type(&func.ret_type).ok_or_else(|| {
-            BuiltinError::Legacy(anyhow::anyhow!(
+            BuiltinError::from_exception(anyhow::anyhow!(
                 "MethodInfo.Invoke: unknown sret type `{}`",
                 func.ret_type
             ))
         })?;
         let layout = descriptor.struct_layout().ok_or_else(|| {
-            BuiltinError::Legacy(anyhow::anyhow!(
+            BuiltinError::from_exception(anyhow::anyhow!(
                 "MethodInfo.Invoke: `{}` has no struct layout",
                 func.ret_type
             ))
@@ -330,7 +320,7 @@ fn invoke_function_mode(
             layout.size as u32,
         );
         let (idx, owner) = crate::exec::ops::object::struct_leaf::as_struct_ref(&slot, "reflective sret")
-            .map_err(BuiltinError::Legacy)?;
+            .map_err(BuiltinError::from_exception)?;
         sret_slot = Some((idx, owner));
         let mut buf = call_args.to_vec();
         buf.push(slot);
@@ -340,7 +330,7 @@ fn invoke_function_mode(
     let effective_args = sret_args_buf.as_deref().unwrap_or(call_args);
     #[cfg_attr(not(feature = "interp"), allow(unused_mut))]
     let mut outcome = exec::invoke_args(ctx, module, func, CallArgs::Values(effective_args), method_type_args)
-        .map_err(BuiltinError::Legacy)?;
+        .map_err(BuiltinError::from_exception)?;
     if matches!(outcome, ExecOutcome::Suspended) {
         if allow_suspend {
             return Ok(Value::Null);
@@ -348,7 +338,7 @@ fn invoke_function_mode(
         #[cfg(feature = "interp")]
         {
             outcome = crate::exec::async_cont::block_on_continuation(ctx, module)
-                .map_err(BuiltinError::Legacy)?;
+                .map_err(BuiltinError::from_exception)?;
             // `resume_function_body` already boxed any sret result into `Returned(Some(BoxedStruct))`.
             sret_slot = None;
         }
@@ -359,13 +349,13 @@ fn invoke_function_mode(
         ExecOutcome::Returned(None) => {
             if let Some((idx, owner)) = sret_slot {
                 let boxed = crate::exec::ops::structs::box_struct_slot(ctx, idx, owner)
-                    .map_err(BuiltinError::Legacy)?;
+                    .map_err(BuiltinError::from_exception)?;
                 return Ok(boxed);
             }
             Ok(Value::Null)
         }
         ExecOutcome::Thrown(val) => Err(BuiltinError::Thrown(val)),
-        ExecOutcome::Suspended => Err(BuiltinError::Legacy(anyhow::anyhow!(
+        ExecOutcome::Suspended => Err(BuiltinError::from_exception(anyhow::anyhow!(
             "MethodInfo.Invoke: `{}` remained suspended",
             func.name
         ))),
@@ -385,29 +375,29 @@ pub(crate) fn invoke_static(ctx: &VmContext, fqn: &crate::object::Str) -> Result
         .core()
         .runtime().module
         .as_ref()
-        .ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("__invoke_static: VmCore.module is None")))?
+        .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("__invoke_static: VmCore.module is None")))?
         .clone();
     let module = module_arc.as_ref();
 
     let mut outcome = {
         let f = ctx.loader().resolve_function(&qualified).ok_or_else(|| {
-            BuiltinError::Legacy(anyhow::anyhow!("__invoke_static: function `{qualified}` not found"))
+            BuiltinError::from_exception(anyhow::anyhow!("__invoke_static: function `{qualified}` not found"))
         })?;
         let f = f.as_ref();
-        invoke_arity_check(&qualified, f.param_count, 0).map_err(BuiltinError::Legacy)?;
-        exec::invoke(ctx, module, f, &[]).map_err(BuiltinError::Legacy)?
+        invoke_arity_check(&qualified, f.param_count, 0).map_err(BuiltinError::from_exception)?;
+        exec::invoke(ctx, module, f, &[]).map_err(BuiltinError::from_exception)?
     };
     #[cfg(feature = "interp")]
     if matches!(outcome, ExecOutcome::Suspended) {
         outcome = crate::exec::async_cont::block_on_continuation(ctx, module)
-            .map_err(BuiltinError::Legacy)?;
+            .map_err(BuiltinError::from_exception)?;
     }
 
     match outcome {
         ExecOutcome::Returned(Some(v)) => Ok(v),
         ExecOutcome::Returned(None) => Ok(Value::Null),
         ExecOutcome::Thrown(val) => Err(BuiltinError::Thrown(val)),
-        ExecOutcome::Suspended => Err(BuiltinError::Legacy(anyhow::anyhow!(
+        ExecOutcome::Suspended => Err(BuiltinError::from_exception(anyhow::anyhow!(
             "__invoke_static: `{qualified}` remained suspended"
         ))),
     }
@@ -467,10 +457,10 @@ pub(crate) fn activator_create(ctx: &VmContext, t: &Value) -> Result<Value, Buil
     let args: &[Value] = &args;
     let td = match type_handle(args) {
         Some(td) => td,
-        None => return Err(BuiltinError::Legacy(anyhow::anyhow!("Activator.CreateInstance: type has no runtime handle (primitive/array/synthetic?)"))),
+        None => return Err(BuiltinError::from_exception(anyhow::anyhow!("Activator.CreateInstance: type has no runtime handle (primitive/array/synthetic?)"))),
     };
     if td.class_flags & crate::zpkg::ir::CLASS_FLAG_ABSTRACT != 0 {
-        return Err(BuiltinError::Legacy(anyhow::anyhow!("Activator.CreateInstance: cannot instantiate abstract type `{}`", td.name)));
+        return Err(BuiltinError::from_exception(anyhow::anyhow!("Activator.CreateInstance: cannot instantiate abstract type `{}`", td.name)));
     }
 
     // fix-new-prim-value: 构造一个基元 = 它的零值，不是「一个 0 字段的 ScriptObject」。
@@ -504,14 +494,14 @@ pub(crate) fn activator_create(ctx: &VmContext, t: &Value) -> Result<Value, Buil
     let class_name = td.name.clone();
     let obj = alloc_default(ctx, &td, type_args);
     if matches!(obj, Value::Null) {
-        return Err(BuiltinError::Legacy(anyhow::anyhow!("Activator.CreateInstance: allocation failed for `{class_name}`")));
+        return Err(BuiltinError::from_exception(anyhow::anyhow!("Activator.CreateInstance: allocation failed for `{class_name}`")));
     }
 
     let module_arc = ctx
         .core()
         .runtime().module
         .as_ref()
-        .ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("Activator.CreateInstance: VmCore.module is None")))?
+        .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("Activator.CreateInstance: VmCore.module is None")))?
         .clone();
     let module = module_arc.as_ref();
 
@@ -561,7 +551,7 @@ fn run_first_noarg_ctor(
         // A definition the entry module has under this name decides alone, whatever its arity.
         let outcome = match ctx.loader().resolve_function(cand) {
             Some(f) if arity_ok(f.as_ref()) => Some(
-                exec::invoke(ctx, module, f.as_ref(), &[obj.clone()]).map_err(BuiltinError::Legacy)?
+                exec::invoke(ctx, module, f.as_ref(), &[obj.clone()]).map_err(BuiltinError::from_exception)?
             ),
             _ => None,
         };
@@ -596,23 +586,23 @@ pub(crate) fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> Resu
     let ci = ci.clone();
     let args_arr = args_arr.clone();
     let key = ctx.core().runtime().reflection_members.method(member_handle_of(&ci))
-        .ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("ConstructorInfo.Invoke: missing constructor declaration")))?;
+        .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("ConstructorInfo.Invoke: missing constructor declaration")))?;
     let linked = match key.declaration {
         MethodDeclarationKey::Function(id) => ctx.funcs().get(id),
         _ => None,
     };
     let qualified = linked.map(|f| f.name.as_str().into())
         .or_else(|| declaration_name(ctx, &key.declaration, key.assembly))
-        .ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("ConstructorInfo.Invoke: missing constructor declaration")))?;
+        .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("ConstructorInfo.Invoke: missing constructor declaration")))?;
     let qualified = qualified.to_string();
     // Class FQN = ctor func name minus its last `.` segment (the constructor's own name).
     let class_name = declaration_owner_name(&qualified)
-        .ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("ConstructorInfo.Invoke: malformed constructor name {qualified}")))?;
+        .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("ConstructorInfo.Invoke: malformed constructor name {qualified}")))?;
     // A constructor projected from a constructed Type builds that instantiation.
     let owner = projected_declaring_type(ctx, &ci).and_then(|ty| type_value_name(&ty))
         .unwrap_or_else(|| class_name.to_string());
     let (td, type_args) = construction_target(ctx, &owner)
-        .ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("ConstructorInfo.Invoke: type `{owner}` not found")))?;
+        .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("ConstructorInfo.Invoke: type `{owner}` not found")))?;
     // An instantiation with its own (layout-specialised) constructor runs that one.
     let specialized = if td.name != class_name {
         let name = format!("{}{}", td.name, &qualified[class_name.len()..]);
@@ -623,10 +613,10 @@ pub(crate) fn ctor_invoke(ctx: &VmContext, ci: &Value, args_arr: &Value) -> Resu
     let fallback = if specialized.is_none() && linked.is_none() { ctx.loader().resolve_function(&qualified) } else { None };
     let function = specialized.as_ref().map(AsRef::as_ref).or(linked)
         .or_else(|| fallback.as_ref().map(AsRef::as_ref))
-        .ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("ConstructorInfo.Invoke: constructor `{qualified}` not found")))?;
+        .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("ConstructorInfo.Invoke: constructor `{qualified}` not found")))?;
     let obj = alloc_default(ctx, &td, type_args);
     if matches!(obj, Value::Null) {
-        return Err(BuiltinError::Legacy(anyhow::anyhow!("ConstructorInfo.Invoke: allocation failed for `{class_name}`")));
+        return Err(BuiltinError::from_exception(anyhow::anyhow!("ConstructorInfo.Invoke: allocation failed for `{class_name}`")));
     }
     // Assemble call args: new object as reg-0 receiver, then the object[] elements.
     let mut call_args: Vec<Value> = vec![obj.clone()];

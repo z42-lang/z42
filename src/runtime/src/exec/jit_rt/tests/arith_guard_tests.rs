@@ -167,3 +167,16 @@ fn guarded_add_sub_mul_on_i64_and_str() {
     assert_eq!(interp(&vm, &m, "add_ss"), s!("abcd"));
     assert_eq!(interp(&vm, &m, "add_si"), s!("x5"));
 }
+
+#[test]
+fn stringification_preserves_the_same_exception_in_both_backends() {
+    let vm = VmContext::new();
+    let value = vm.heap().alloc_array(vec![Value::I64(12)]);
+    let error = || anyhow::Error::new(crate::exec::builtin_abi::BuiltinError::Thrown(value));
+    let expected = crate::exec::ops::stringify::thrown(error()).unwrap();
+    // SAFETY: the context stays pinned and alive throughout this helper call.
+    let status = unsafe { crate::exec::jit_rt::helpers::arith::stringify_failed(&*vm, error()) };
+    assert_eq!(status, 1);
+    assert_eq!(vm.exec().take_exception(), Some(expected));
+    assert_eq!(vm.exec().take_exception(), None);
+}

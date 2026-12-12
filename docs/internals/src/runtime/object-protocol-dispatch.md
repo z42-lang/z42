@@ -43,11 +43,9 @@ reference 的[类](https://z42-lang.github.io/z42/reference/language/classes.htm
    - `Returned(Some(Value::Str(s)))` → `s`
    - `Returned(Some(other))` → 退回 `value_to_str(&other)`（防御；返回类型已是 `string`，不该发生）
    - `Returned(None)` → 空串（同上，防御）
-   - `Thrown(v)` → **按原类型传播**：异常值放进 `pending_thrown`（callback builtin 的同一条通道），
-     返回 `Err`。每个调用方都要在 `Err` 时取走它：interp 的 `Add` / `ToStr`、JIT 的 `jit_add` /
-     `jit_to_str` 把它当 z42 异常抛出，`Console.WriteLine` 一族 builtin 由 `exec_call::builtin` /
-     `jit_builtin` 取走。于是拼接、插值、`WriteLine(obj)` 都是可抛点，与直接调 `ToString()` 一致。
-     （此前渲染成 `<exception: …>` 字符串、程序照常往下跑。）golden：`exceptions/tostring_throws`。
+   - `Thrown(v)` 通过 `BuiltinError::Thrown` 携带原对象。解释器与 JIT 通过
+     `exec::ops::stringify::thrown` 提取同一异常，控制台 builtin 通过类型化错误出口传播。
+     拼接、插值与 `WriteLine(obj)` 都是可抛点，见 `exceptions/tostring_throws`。
 3. 未命中 vtable（类没覆写 `ToString`，继承 `Std.Object` 的那个）→ 调 `__obj_to_str` builtin，
    返回不含命名空间的短类名。
 

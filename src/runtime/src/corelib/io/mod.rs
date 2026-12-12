@@ -104,7 +104,7 @@ pub(crate) mod typed {
     /// produce — a user `ToString` is dispatched (boxed structs, record synthesis, enum
     /// member names), the short type name only without one.
     fn stringify(ctx: &VmContext, value: &Value) -> Result<String, BuiltinError> {
-        crate::exec::ops::stringify_dispatch(ctx, value).map_err(BuiltinError::Legacy)
+        crate::exec::ops::stringify_dispatch(ctx, value).map_err(BuiltinError::from_exception)
     }
 
     #[builtin(name = "__println", reenters)]

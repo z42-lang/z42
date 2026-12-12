@@ -429,7 +429,7 @@ pub(crate) mod typed {
 
     #[builtin(name = "__gc_force_collect")]
     pub(crate) fn force_collect(ctx: &VmContext) -> Result<i64, BuiltinError> {
-        gc_force_collect(ctx).map_err(BuiltinError::Legacy)
+        gc_force_collect(ctx).map_err(BuiltinError::from_exception)
     }
 
     #[builtin(name = "__gc_finalize")]

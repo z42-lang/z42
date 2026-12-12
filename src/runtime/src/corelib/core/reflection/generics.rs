@@ -270,7 +270,7 @@ pub(crate) fn type_make_generic(ctx: &VmContext, def: &Value, arg_types_arr: &Va
     for (i, param) in type_params.iter().enumerate() {
         if let Some(cb) = constraints.get(i) {
             validate_type_arg_constraint(ctx, param, cb, &arg_names[i], &type_params, &arg_names)
-                .map_err(BuiltinError::Legacy)?;
+                .map_err(BuiltinError::from_exception)?;
         }
     }
     let name = def_td.name.clone();

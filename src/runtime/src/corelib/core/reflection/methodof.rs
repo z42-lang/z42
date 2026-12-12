@@ -33,7 +33,7 @@ pub(crate) fn methodof(ctx: &VmContext, qualified: &crate::object::Str) -> Resul
     // and the owning-class prefix. `build_method_info` re-strips the mangle itself,
     // so passing the last path segment is enough.
     let simple = qualified.rsplit('.').next().unwrap_or(qualified.as_str());
-    build_method_info(ctx, simple, &qualified, false).map_err(BuiltinError::Legacy)
+    build_method_info(ctx, simple, &qualified, false).map_err(BuiltinError::from_exception)
 }
 
 /// `__methodof` 迁 builtin ABI v2(P1-8 批次 5)。名字解析按需查表,

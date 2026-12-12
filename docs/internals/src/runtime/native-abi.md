@@ -364,7 +364,7 @@ GC 等不到它到达 safepoint（规则见 runtime-rust.md「阻塞的 native �
 | `Detailed { classes, message, fields }` | 按序取第一个已加载的类，另外填公开字段（`Std.IO.ProcessTimeoutException` 的 `Program` / `TimeoutMs`、`Std.Net.Sockets.SocketException` 的 `SocketErrorCode` / `ErrorCode`，退到基类时跳过它没有的字段）。`BuiltinError::object_disposed(name, msg)` 用它造 `Std.ObjectDisposedException`（→ `InvalidOperationException`），带 `ObjectName` |
 | `Thrown(Value)` | 已构造好的异常值，原样抛（回调里 z42 代码抛的） |
 | `Internal(String)` | **致命错误**，不可 catch |
-| `Legacy(anyhow::Error)` | `anyhow` 桥：类型化 builtin 包装旧 helper（`obj_get_type` 等）与 **ext** builtin 的错误（`objops::Throw` 按其类，其余 `Std.Exception`；typed 可下插恢复） |
+| `Thrown(Value)` | 回调原样返回托管异常对象。原生调用帧在重新挂起线程前持有独立的持久根，调用结束时释放。 |
 
 `From<std::io::Error>` 按 .NET 的口径映射 OS 错误（不存在 → `FileNotFound`，无权限 →
 `UnauthorizedAccess`，超时 → `Timeout`，提前 EOF → `EndOfStream`，平台不支持 → `NotSupported`，其余 → `Io`）；
@@ -380,8 +380,8 @@ socket 的（OS 错误 → `SocketException` + Winsock 码 `SocketErrorCode`，�
 **唯一的出口** `exec::call::builtin_abi::error::raise`，两个引擎共用（interp `exec_call::builtin` / 折叠调用，
 JIT `jit_builtin` / `call_forward`），判定顺序：
 
-1. 回调里 z42 代码抛出的原异常（`pending_thrown`）优先，原样抛出；
-2. **致命错误正在展开**（`exec::stack_guard::is_fatal`）⇒ 不构造任何异常，原错误继续向外传；
+1. 致命错误正在展开时继续传递原错误。
+2. `Thrown(v)` 保留原异常身份。
 3. `Internal` ⇒ `exec::stack_guard::fatal_error`：与栈溢出**同一套机制**——置 VM 的致命标志、记下
    `fatal error: internal error in builtin `__x`: …` 加 z42 调用栈，此后不再有 z42 handler 运行，
    `z42vm` 打印报告并以退出码 3 结束，嵌入 API 返回 `Z42_HOST_ERR_FATAL`；
@@ -390,9 +390,8 @@ JIT `jit_builtin` / `call_forward`），判定顺序：
 
 「内部错误」指 VM / stdlib 自身的缺陷：`[Native]` 声明与 Rust 签名不一致、句柄失效、不变式被破
 （如 `__box_prim` 在 debug 构建收到 `Null`）。用户代码能触发的失败一律用对应的异常类。
-`Legacy(anyhow)` 不再对应旧表（已删），只剩两个用途：类型化 builtin 包装 anyhow 返回的旧 helper
-（如 `obj_get_type`），以及 **ext** builtin 的 `fn(&VmContext, &[Value])` 错误通道（`objops::Throw`
-按其类、其余 `Std.Exception`）。
+在可捕获的 API 边界，`BuiltinError::from_exception` 优先恢复已有的类型化错误和对象操作的异常类。
+普通错误文本映射为 `Std.Exception`。VM 内部故障使用 `Internal`。
 
 ### 6.4 `[Native]` 桩折叠（两个引擎，VM 链接期）
 
