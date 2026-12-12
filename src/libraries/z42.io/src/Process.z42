@@ -64,15 +64,30 @@ public class Process {
         return this;
     }
 
-    /// 在继承的环境之上覆盖 / 新增一项。
+    /// 覆盖或新增一项。同名键（Windows 另忽略 ASCII 大小写）的 Env 和 EnvRemove 以最后一次调用为准。
     public Process Env(string k, string v) {
+        // Run 和 Spawn 都先设置再删除。撤销该键此前的所有删除，保留其他键。
+        if (this._envRemoveCount > 0) {
+            bool windows = Platform.IsWindows();
+            int i = 0;
+            while (i < this._envRemoveCount) {
+                string key = this._envRemove[i];
+                if (key == k || (windows && key.ToUpper() == k.ToUpper())) {
+                    this._envRemoveCount--;
+                    this._envRemove[i] = this._envRemove[this._envRemoveCount];
+                    this._envRemove[this._envRemoveCount] = "";
+                } else {
+                    i++;
+                }
+            }
+        }
         this._envKeys = AppendString(this._envKeys, this._envCount, k);
         this._envVals = AppendString(this._envVals, this._envCount, v);
         this._envCount = this._envCount + 1;
         return this;
     }
 
-    /// 从继承的环境里删掉一项。
+    /// 删除继承或此前设置的项。后续 Env 可以重新设置它。
     public Process EnvRemove(string k) {
         this._envRemove = AppendString(this._envRemove, this._envRemoveCount, k);
         this._envRemoveCount = this._envRemoveCount + 1;
