@@ -1,4 +1,4 @@
-// 语法级索引的增量缓存：每个源文件记 (大小, 修改时间, 包名) 和它的条目；下次查询时只重解析变过的文件。
+// 语法级索引的增量缓存：每个源文件记 (大小, 修改时间, 包名) 和它的条目。
 // 整棵仓库冷建一次要解析上千个文件，热查询只需逐个 stat。
 //
 // 缓存是本工具私有的行格式（不是 `.zdoc`）：
@@ -18,7 +18,8 @@ public static class IndexCache {
 
     // 建 root 下全部源文件的索引；cachePath 为 "" 时不读写缓存。
     public static DocIndex Build(string root, SourceFile[] files, string cachePath) {
-        string[] lines = IndexCache._readLines(root, cachePath);
+        long cachedAt = 0;
+        string[] lines = IndexCache._readLines(root, cachePath, ref cachedAt);
         // 缓存里每个文件记录的行号（相对路径 → 下标）。
         Dictionary<string, int> at = new Dictionary<string, int>();
         int cachedFiles = 0;
@@ -37,7 +38,8 @@ public static class IndexCache {
             long size = File.GetSize(f.Abs);
             long mtime = File.GetLastWriteTime(f.Abs).UnixMs();
             bool reused = false;
-            if (at.ContainsKey(f.Rel)) {
+            // 同一时间刻度内，建索引后的等长覆写也会命中原记录。只复用严格早于缓存的源文件。
+            if (mtime < cachedAt && at.ContainsKey(f.Rel)) {
                 int start = at.Get(f.Rel);
                 string[] fr = lines[start].Split("\t");
                 if (fr.Length >= 5 && fr[2] == size.ToString() && fr[3] == mtime.ToString() && IndexCache._unesc(fr[4]) == f.Pkg) {
@@ -90,10 +92,13 @@ public static class IndexCache {
         return h1.ToString() + "-" + h2.ToString();
     }
 
-    private static string[] _readLines(string root, string cachePath) {
+    private static string[] _readLines(string root, string cachePath, ref long cachedAt) {
         if (cachePath.Length == 0 || !File.Exists(cachePath)) { return new string[0]; }
         string text = "";
-        try { text = File.ReadAllText(cachePath); } catch (Exception e) { return new string[0]; }
+        try {
+            cachedAt = File.GetLastWriteTime(cachePath).UnixMs();
+            text = File.ReadAllText(cachePath);
+        } catch (Exception e) { return new string[0]; }
         string[] lines = text.Split("\n");
         if (lines.Length == 0 || lines[0] != IndexCache.Header + "\t" + root) { return new string[0]; }
         if (lines[lines.Length - 1].Length == 0) {

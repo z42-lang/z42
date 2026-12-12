@@ -423,7 +423,12 @@ impl JitRuntime {
     /// the compiler lock, so racing threads compile a variant once.
     pub fn resolve_osr_entry(&self, vm: &VmContext, id: usize, k: usize) -> Option<FnEntry> {
         let cached = |map: &HashMap<(usize, usize), FnEntry>| {
-            map.get(&(id, k)).map(|e| if e.is_rejected() { None } else { Some(e.clone()) })
+            map.get(&(id, k)).map(|e| {
+                if e.is_rejected() { return None; }
+                #[cfg(test)]
+                crate::exec::engine::osr_trace::record(crate::exec::engine::osr_trace::Event::CacheHit);
+                Some(e.clone())
+            })
         };
         if let Some(hit) = cached(&self.lock_osr()) {
             return hit;

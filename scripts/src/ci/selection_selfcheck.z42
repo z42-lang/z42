@@ -139,6 +139,35 @@ bool _ciPathsMatch(YamlValue paths, string[] files) {
     return false;
 }
 
+void _ciBenchBootstrapChecks(FlowConfig cfg, string root, YamlValue pr, YamlValue warm) {
+    foreach (var file in new string[]{ ".github/actions/ci-bootstrap/action.yml",
+        ".github/actions/setup-z42-sdk/action.yml", ".github/ci/xtask" }) {
+        string[] files = new string[]{ file };
+        _gateAssert(_ciPathsMatch(pr, files) && !_ciPathsMatch(warm, files),
+            "bench bootstrap inputs are PR-only: " + file);
+        string[] flags = _flowOutputs(cfg, _flowSelect(cfg, files, root));
+        foreach (var key in _ciBenchKinds()) {
+            _gateAssert(_strIn(flags, key), "shared bench bootstrap reaches " + key + ": " + file);
+        }
+    }
+    string artifact = ".github/actions/xtask-bootstrap-artifact/action.yml";
+    string[] alone = new string[]{ artifact };
+    _gateAssert(!_ciPathsMatch(pr, alone) && !_ciPathsMatch(warm, alone) && _ciBenchOnly(cfg, alone, root),
+        "bench jobs do not restore the CI toolchain artifact");
+    string[] checks = _flowOutputs(cfg, _flowSelect(cfg, alone, root));
+    foreach (var key in new string[]{ "host_checks", "test_assets", "compiler_checks", "sdk_checks", "runtime_checks" }) {
+        _gateAssert(_strIn(checks, key), "artifact bootstrap retains " + key);
+    }
+    string[] tests = new string[]{ artifact, "src/runtime/tests/architecture.rs" };
+    _gateAssert(_ciPathsMatch(pr, tests) && _ciBenchOnly(cfg, tests, root),
+        "artifact plus tests keeps only the lightweight benchmark checks");
+    string[] mixed = new string[]{ artifact, "src/compiler/z42c.pipeline/src/PackageCompile.z42" };
+    string[] selected = _flowOutputs(cfg, _flowSelect(cfg, mixed, root));
+    _gateAssert(_ciPathsMatch(pr, mixed) && _strIn(selected, "bench_stdlib")
+        && _strIn(selected, "bench_integration") && !_strIn(selected, "bench_vm"),
+        "artifact changes must not widen compiler benchmarks to Criterion");
+}
+
 void _ciTriggerChecks(FlowConfig cfg, string root) {
     YamlValue pages = _ciTriggers(root, "deploy-book.yml");
     foreach (var eventName in new string[]{ "pull_request", "push" }) {
@@ -170,6 +199,7 @@ void _ciTriggerChecks(FlowConfig cfg, string root) {
             "benchmark PR must reach the lightweight checks without measurements: " + file);
     }
     YamlValue warm = bench.Get("push").Get("paths");
+    _ciBenchBootstrapChecks(cfg, root, pr, warm);
     _gateAssert(_ciPathsMatch(warm, new string[]{ "src/runtime/Cargo.lock" })
         && !_ciPathsMatch(warm, new string[]{ "src/runtime/README.md", "src/libraries/z42.crypto/src/Sha3.z42" }),
         "push warms the Rust cache independently of PR measurement paths");

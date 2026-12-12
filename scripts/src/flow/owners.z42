@@ -15,6 +15,26 @@ class FlowOwner {
     }
 }
 
+// Keep the member found before relative-path filtering separate from the rule
+// that actually won. A later domain rule can still claim a non-member.
+class FlowInputMatch {
+    public FlowInput Rule;
+    public FlowOwner Member;
+    public bool CheckedWorkspace;
+
+    public string Describe() {
+        if (this.Rule != null) {
+            string package = this.Rule.Workspace.Length > 0 ? " package=" + this.Member.Name : "";
+            return "rule=" + this.Rule.Id + package;
+        }
+        if (this.Member != null) {
+            return "full: no relative rule for package=" + this.Member.Name + " path=" + this.Member.RelativePath;
+        }
+        if (this.CheckedWorkspace) { return "full: no workspace member resolved"; }
+        return "full: no matching input rule";
+    }
+}
+
 class FlowOwners {
     public string Root;
     private Dictionary<string, WorkspaceMembers> workspaces = new Dictionary<string, WorkspaceMembers>();

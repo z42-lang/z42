@@ -891,7 +891,7 @@ jobs:
       fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix:
         shard: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('[1,2,3]') || fromJSON('[0]') }}
-    # Playwright `--with-deps` requires Ubuntu 24.04 LTS apt packages; ubuntu-latest (26.04 resolute) can fail apt font deps
+    # Playwright `install-deps` requires Ubuntu 24.04 LTS apt packages; ubuntu-latest (26.04 resolute) can fail apt font deps
     runs-on: ubuntu-24.04
     permissions:
       actions: read     # setup-z42-sdk 回退（gh run download）
@@ -927,8 +927,14 @@ jobs:
           # node deps go into the staged host copy (where `test app wasm` runs Playwright).
           xtask test app wasm stage
           cd artifacts/intermediate/toolchain/workload/wasm/host/tests
-          npm install --no-audit --no-fund
-          npx playwright install --with-deps chromium
+          npm ci --no-audit --no-fund
+          # Ubuntu runners often already have the Chromium libraries. Avoid updating
+          # unrelated apt repositories unless the pinned browser fails to start.
+          npx playwright install chromium
+          if ! npx playwright screenshot --browser chromium --timeout 15000 about:blank "$RUNNER_TEMP/chromium-probe.png"; then
+            npx playwright install-deps chromium
+            npx playwright screenshot --browser chromium --timeout 15000 about:blank "$RUNNER_TEMP/chromium-probe.png"
+          fi
       # 整条设备流水线就是一条命令，与本地相同（test-layout §6）；Z42_RUNTIME_DIR 跳过 wasm-pack 重编。
       - name: xtask test app wasm (shard ${{ matrix.shard }}/3)
         shell: bash

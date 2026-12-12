@@ -22,6 +22,12 @@
 全量策略不统计变更文件数，因基线不可用而回退时会显示原因。`--format json` 提供完整的结构化计划。
 保存与执行可分离，先用 `--dry-run` 核对命令。
 
+新增文件或移动目录后，用 `./xtask test changed --dry-run` 逐文件核对归属。预览包含未跟踪文件，
+重命名分别列出旧、新路径。每行显示首条命中的 `rule`，按工作区选包时还显示清单声明的 `package`。
+若出现 `full`，先看是找不到工作区成员、包内相对路径未命中，还是没有匹配的输入规则。
+例如把手册项目放入标准库包的 `samples/` 会触发全量验证。移到对应的 `examples/` 章节后，
+还要检查同批生产源码的消费者是否保留。预览不执行命令。
+
 ```bash
 ./xtask flow plan --out artifacts/local-plan.json
 ./xtask flow run --plan artifacts/local-plan.json --dry-run

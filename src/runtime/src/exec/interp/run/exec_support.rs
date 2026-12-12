@@ -172,6 +172,11 @@ pub(super) fn try_osr<const DEBUG: bool>(ctx: &VmContext, frame: &mut Frame, fun
     let tier = crate::exec::current_tier(ctx)?;
     frame.back_edge_count = frame.back_edge_count.wrapping_add(1);
     if frame.back_edge_count != tier.osr_threshold { return None; }
+    #[cfg(test)]
+    {
+        use crate::exec::engine::osr_trace::{record, Event};
+        record(Event::Request { header: loop_header, back_edges: frame.back_edge_count });
+    }
     tier.osr(ctx, func, loop_header, crate::exec::OsrState {
         regs: &frame.regs, frame_id: frame.frame_id_if_taken(),
         method_type_args: frame.method_type_args,

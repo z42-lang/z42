@@ -160,8 +160,11 @@ command = ["bench", "check"]
 outside = true
 
 [flows.ci-all]
+affects = ["ci-validation", "bench-measure"]
+
+[flows.ci-validation]
 requires = ["host-validation", "test-assets"]
-affects = ["compiler", "bench-measure"]
+affects = ["compiler"]
 outputs = ["platform", "compiler", "compiler_checks", "vm", "runtime_checks", "stdlib", "sdk_checks", "examples"]
 
 # Preparation does not imply running every consumer test.
@@ -708,8 +711,14 @@ select = ["green", "platform", "sdk"]
 
 [[inputs]]
 id = "ci-bootstrap"
-include = [".github/actions/ci-bootstrap/**", ".github/actions/xtask-bootstrap-artifact/**", ".github/actions/setup-z42-sdk/**", ".github/ci/xtask"]
+include = [".github/actions/ci-bootstrap/**", ".github/actions/setup-z42-sdk/**", ".github/ci/xtask"]
 select = ["xtask", "green", "ci-all"]
+publish = false
+
+[[inputs]]
+id = "ci-bootstrap-artifact"
+include = [".github/actions/xtask-bootstrap-artifact/**"]
+select = ["xtask", "green", "ci-validation"]
 publish = false
 
 [[inputs]]

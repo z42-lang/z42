@@ -63,6 +63,7 @@ void _flowPlannerChecks(FlowConfig cfg) {
     _flowExpectBad(minimal.Replace("[flows.build]", "[flows.build]\nrequires = [\"check\"]"), "execution cycle");
     _flowExpectBad(minimal.Replace("[flows.unrelated]", "[flows.unrelated]\naffects = [\"build\"]"), "impact cycle");
     FlowPlan unknownScript = _flowSelect(cfg, new string[]{ "scripts/src/common/new-owner.z42" }, root);
+    _gateAssert(unknownScript.InputMatches[0].Describe() == "full: no matching input rule", "unknown path reports full selection");
     _gateAssert(_strIn(_flowOutputs(cfg, unknownScript), "platform") && _flowHas(unknownScript.Steps, "sdk"), "unclassified scripts retain full CI and SDK obligations");
     _gateAssert(_strIn(_flowLocalCommands(cfg, _flowSelect(cfg, new string[]{ "scripts/src/package/desktop.z42" }, root)), "xtask package sdk --verify"), "local packaging changes verify SDK outside GREEN");
     foreach (var helper in new string[]{ "scripts/src/common/cargo_artifacts.z42", "scripts/src/common/cargo_capture.rs" }) {
@@ -78,6 +79,7 @@ void _flowPlannerChecks(FlowConfig cfg) {
     FlowPlan fullPlan = _flowSelect(cfg, new string[0], root, true);
     _gateAssert(_flowJobSteps(cfg, fullPlan, "compiler-checks").Length > 0 && _strIn(_flowOutputs(cfg, fullPlan), "stdlib"), "full gate retains delegated CI obligations");
     _flowSummaryChecks(cfg, root);
+    _flowInputPreviewChecks(cfg, root);
     _flowExpectBad(minimal.Replace("command =", "ci_command =").Replace("[\"check\", \"flows\"]", "[\"bash\"]"), "external CI command");
     _flowExpectBad(minimal.Replace("command =", "commnad ="), "unknown field");
     _flowExpectBad(minimal.Replace("version = 1", "version = 2"), "schema version");
@@ -108,8 +110,35 @@ void _flowRemovedOwnerChecks(FlowConfig cfg) {
     _gateAssert(_flowHas(_flowSelect(_flowParse(text), new string[]{ "domain/src/file.z42" }, root).Steps, "all"), "unavailable workspace without fallback stays full");
     FlowConfig fallback = _flowParse(text + "[[inputs]]\nid = \"domain\"\ninclude = [\"domain/**\"]\nselect = [\"domain\"]\n");
     FlowPlan domain = _flowSelect(fallback, new string[]{ "domain/src/file.z42" }, root);
+    _gateAssert(domain.InputMatches[0].Describe() == "rule=domain", "later domain match supersedes unresolved workspace");
     _gateAssert(_flowHas(domain.Steps, "domain") && !_flowHas(domain.Steps, "member") && !_flowHas(domain.Steps, "all"), "unavailable member uses only an explicit later domain rule");
     Console.WriteLine("  ✓ removed ownership: explicit domains, conservative compiler consumers and unknown fallback");
+}
+
+void _flowInputPreviewChecks(FlowConfig cfg, string root) {
+    string lib = "src/libraries/z42.diagnostics/";
+    string sample = "samples/service-log/main.z42";
+    FlowPlan previous = _flowSelect(cfg, new string[]{ lib + sample }, root);
+    _gateAssert(previous.InputMatches[0].Describe() == "full: no relative rule for package=z42.diagnostics path=" + sample
+        && _flowHas(previous.Steps, "green") && _flowHas(previous.Steps, "ci-all") && previous.Publish,
+        "new directory inside a known member keeps the full selection");
+    FlowPlan missing = _flowSelect(cfg, new string[]{ "src/libraries/deleted-package/src/old.z42" }, root);
+    _gateAssert(missing.InputMatches[0].Describe() == "full: no workspace member resolved",
+        "a removed package differs from an unmatched relative path");
+
+    string example = "examples/stdlib/cli/service-log/main.z42";
+    FlowPlan moved = _flowSelect(cfg, new string[]{ example, "docs/learn/src/stdlib/cli.md", lib + "README.md" }, root);
+    moved.Event = "pull_request";
+    string[] flags = _flowOutputs(cfg, moved);
+    _gateAssert(moved.Files[1] == example && moved.InputMatches[1].Describe() == "rule=examples" && !moved.Publish && flags.Length == 3
+        && _strIn(flags, "toolchain_build") && _strIn(flags, "examples") && _strIn(flags, "docs_checks")
+        && !_flowPackageRequired(moved, flags, true), "manual example stays on the lightweight PR path");
+    FlowPlan mixed = _flowSelect(cfg, new string[]{ example, lib + "src/Log.z42" }, root);
+    flags = _flowOutputs(cfg, mixed);
+    _gateAssert(mixed.InputMatches[1].Describe() == "rule=library-implementation package=z42.diagnostics"
+        && mixed.Publish && _strIn(flags, "examples") && _strIn(flags, "bench_stdlib")
+        && _strIn(flags, "compiler_checks") && _strIn(flags, "host_checks") && _flowHas(mixed.Steps, "e2e"),
+        "a production change retains its consumers alongside example replay");
 }
 
 void _flowSummaryChecks(FlowConfig cfg, string root) {
