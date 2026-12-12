@@ -1,0 +1,39 @@
+namespace SiblingStorage;
+
+struct Point {
+    public int X;
+    public Point(int x) { this.X = x; }
+}
+
+int choose(bool first, Point source) {
+    if (first) {
+        Point local = source;
+        local.X = local.X + 1;
+        return local.X;
+    } else {
+        Point local = source;
+        local.X = local.X + 2;
+        return local.X;
+    }
+}
+
+int assigned(bool first, Point source) {
+    if (first) {
+        Point local = new Point(9);
+        return local.X;
+    } else {
+        Point local;
+        local = source;
+        local.X = 11;
+        return local.X;
+    }
+}
+
+void main() {
+    Point source = new Point(4);
+    Assert.Equal(6, choose(false, source));
+    Assert.Equal(5, choose(true, source));
+    Assert.Equal(11, assigned(false, source));
+    Assert.Equal(9, assigned(true, source));
+    Assert.Equal(4, source.X);
+}
