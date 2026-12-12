@@ -16,6 +16,8 @@ pub(crate) struct LazyCompiler {
     layout: JitVmLayout,
     profile: bool,
     debug_promote: bool,
+    #[cfg(test)]
+    finalized: Vec<tests::Body>,
 }
 
 impl LazyCompiler {
@@ -50,6 +52,8 @@ impl LazyCompiler {
             layout,
             profile: config.profile != 0,
             debug_promote: config.debug_promote != 0,
+            #[cfg(test)]
+            finalized: Vec::new(),
         })
     }
 
@@ -85,6 +89,8 @@ impl LazyCompiler {
             }
         }
 
+        #[cfg(test)]
+        let mut body_len = 0;
         translate::translate_function(
             &mut self.jit,
             &self.helper_ids,
@@ -93,11 +99,20 @@ impl LazyCompiler {
             func_id,
             osr_entry,
             self.debug_promote,
+            #[cfg(test)]
+            &mut body_len,
         )?;
         self.jit
             .finalize_definitions()
             .map_err(|e| format!("finalize {sym_name}: {e}"))?;
 
-        Ok(self.jit.get_finalized_function(func_id))
+        let ptr = self.jit.get_finalized_function(func_id);
+        #[cfg(test)]
+        self.finalized.push(tests::Body { osr_entry, start: ptr as usize, len: body_len });
+        Ok(ptr)
     }
 }
+
+#[cfg(test)]
+#[path = "compiler_tests.rs"]
+mod tests;

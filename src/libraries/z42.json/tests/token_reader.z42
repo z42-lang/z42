@@ -137,3 +137,23 @@ void limits_and_skip_validation() {
         Assert.True(bad);
     }
 }
+
+[Test]
+void eof_releases_scalar_scratch_and_preserves_returned_value() {
+    string text = "a".PadRight(65535, 'a');
+    var source = new Segments("\"" + text + "\"", 1, 0);
+    var reader = new JsonTokenReader(source);
+    expect(reader, JsonTokenKind.Scalar);
+    JsonValue saved = reader.Value;
+    Assert.False(reader.Read());
+    Assert.False(reader.Read());
+    Assert.False(source.Closed);
+    Assert.Equal(text, saved.AsString());
+    foreach (var field in reader.GetType().GetFields()) {
+        if (field.Name == "_buffer") {
+            Assert.True(field.GetValue(reader) == null);
+            return;
+        }
+    }
+    Assert.Fail("missing token buffer");
+}

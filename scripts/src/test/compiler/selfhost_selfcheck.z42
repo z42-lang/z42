@@ -2,6 +2,7 @@
 namespace Z42Xtask;
 
 using Std.IO;
+using Z42.Package;
 
 int _selfcheckSelfHostSections() {
     byte[] first = _selfHostSectionFixture(true, 11);
@@ -49,8 +50,47 @@ int _selfcheckSelfHostSections() {
     duplicate[36] = 1; duplicate[41] = 7;
     _selfHostRejectMalformed(duplicate, first, "duplicate section tags with identical payloads");
     _selfcheckFixpointConvergence();
+    _selfcheckIncrCandidates();
     Console.WriteLine("  ✅ self-host packages: BLID ignored, headers and sections compared, malformed ranges rejected, fixpoint convergence verified");
     return 0;
+}
+
+ZpkgWriteResult _incrFixture(string version, bool release) {
+    var package = new ZpkgFileZ("probe", version, false, "", new string[0], 0,
+        new ZpkgExportZ[0], 0, new ZpkgDepZ[0], 0, new ZbcFileZ[0], 0);
+    return ZpkgWriterZ.WritePackedWithSidecar(package, release);
+}
+
+void _selfcheckIncrCandidates() {
+    string dir = File.CreateTempDir("xtask-incremental-");
+    try {
+        string dist = Path.Join(dir, "driver");
+        Directory.Create(dist);
+        string actual = Path.Join(dist, "probe.zpkg");
+        string expected = Path.Join(dir, "probe.zpkg");
+        string symbols = ZpkgWriterZ.SidecarPath(actual);
+        var current = _incrFixture("2.0.0", true);
+        var old = _incrFixture("1.0.0", true);
+        int minor = ZpkgWriterZ.Minor;
+        File.WriteAllBytes(expected, current.Main);
+        _gateAssert(_incrCandidateError(actual, expected, minor).Contains("missing candidate"), "no SDK fallback");
+        File.WriteAllBytes(actual, current.Main);
+        _gateAssert(_incrCandidateError(actual, expected, minor) == "", "stripped package without symbols");
+        File.WriteAllBytes(symbols, current.Sidecar);
+        _gateAssert(_incrCandidateError(actual, expected, minor) == "", "matching symbols");
+        File.WriteAllBytes(symbols, old.Sidecar);
+        _gateAssert(_incrCandidateError(actual, expected, minor).Contains("build_id mismatch"), "stale symbols");
+        File.WriteAllBytes(actual, old.Main);
+        _gateAssert(_incrCandidateError(actual, expected, minor).Contains("shadowed"), "old matching pair");
+        File.WriteAllBytes(symbols, new byte[6]);
+        _gateAssert(_incrCandidateError(actual, actual, minor).Contains("invalid symbol"), "truncated symbols");
+        File.WriteAllBytes(actual, _incrFixture("2.0.0", false).Main);
+        File.WriteAllBytes(symbols, old.Sidecar);
+        _gateAssert(_incrCandidateError(actual, actual, minor).Contains("BLID"), "orphan symbols");
+        File.Delete(symbols);
+        _gateAssert(_incrCandidateError(actual, actual, minor) == "", "inline symbols");
+    } finally { Directory.Delete(dir, true); }
+    Console.WriteLine("  ✅ incremental candidates: package identity, optional symbols and build IDs");
 }
 
 void _selfcheckFixpointConvergence() {

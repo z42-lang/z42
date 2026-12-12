@@ -1,0 +1,150 @@
+//! Count finalized machine-code buffers separately from pages intersecting them.
+use super::*;
+use z42_abi::jit::JIT_VM_LAYOUT_VERSION;
+use z42_abi::jit_ir::{JitBlock, JitByteSpan, JitTerminator, JIT_IR_VERSION};
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Body {
+    pub(super) osr_entry: Option<usize>,
+    pub(super) start: usize,
+    pub(super) len: usize,
+}
+
+fn compiler() -> LazyCompiler {
+    // SAFETY: JitVmLayout contains only integers and raw pointers. This RetVoid
+    // fixture needs no lookup tables. The generated code is never executed.
+    let mut layout: JitVmLayout = unsafe { std::mem::zeroed() };
+    layout.abi_version = JIT_VM_LAYOUT_VERSION;
+    layout.struct_size = std::mem::size_of::<JitVmLayout>() as u32;
+    layout.value_stride = 16;
+    // The entry checks still need two symbols for relocation at finalize time.
+    extern "C" fn unused(_: *mut u8, _: *const u8) {}
+    let symbols = ["jit_stack_overflow", "jit_check_safepoint_slow"]
+        .map(|name| JitSymbol::new(name, unused as *const core::ffi::c_void));
+    LazyCompiler::setup(layout, &symbols, JitCompilerConfig::default()).unwrap()
+}
+
+fn compile_pair(compiler: &mut LazyCompiler) {
+    let block = JitBlock {
+        insns_start: 0,
+        insns_len: 0,
+        terminator: JitTerminator::RetVoid,
+    };
+    let ir = JitFunctionIr {
+        abi_version: JIT_IR_VERSION,
+        struct_size: std::mem::size_of::<JitFunctionIr>() as u32,
+        name: JitByteSpan::from_str("test_body"),
+        blocks_ptr: &block,
+        blocks_len: 1,
+        max_reg: 0,
+        reg_types_ptr: std::ptr::null(),
+        reg_types_len: 0,
+        insns_ptr: std::ptr::null(),
+        insns_len: 0,
+        exceptions_ptr: std::ptr::null(),
+        exceptions_len: 0,
+        barrier_mode_ptr: std::ptr::null(),
+        barrier_promo_ptr: std::ptr::null(),
+    };
+    assert!(compiler.compile_fn(&ir, Some(1)).is_err());
+    assert!(compiler.finalized.is_empty());
+    for entry in [None, Some(0)] {
+        let ptr = compiler.compile_fn(&ir, entry).unwrap();
+        let body = compiler.finalized.last().unwrap();
+        assert_eq!(body.osr_entry, entry);
+        assert_eq!(body.start, ptr as usize);
+        assert!(body.len > 0);
+    }
+    assert_eq!(compiler.finalized.len(), 2);
+}
+
+#[test]
+fn finalized_bodies_distinguish_normal_osr_and_failed_translation() {
+    compile_pair(&mut compiler());
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn pages(bodies: &[Body], size: usize) -> BTreeSet<usize> {
+        bodies
+            .iter()
+            .flat_map(|body| {
+                let last = body.start + body.len - 1;
+                (body.start / size..=last / size).map(move |page| page * size)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn shared_and_crossing_body_pages_are_counted_once() {
+        let body = Body {
+            osr_entry: None,
+            start: 4090,
+            len: 6,
+        };
+        let other = Body {
+            osr_entry: Some(0),
+            start: 4096,
+            len: 4097,
+        };
+        assert_eq!(pages(&[body], 4096), BTreeSet::from([0]));
+        assert_eq!(
+            pages(&[body, other, other], 4096),
+            BTreeSet::from([0, 4096, 8192])
+        );
+    }
+
+    // AT_PAGESZ from this process's native-width Linux auxiliary vector.
+    fn page_size() -> usize {
+        let auxv = std::fs::read("/proc/self/auxv").unwrap();
+        let width = std::mem::size_of::<usize>();
+        let word = |bytes: &[u8]| usize::from_ne_bytes(bytes.try_into().unwrap());
+        auxv.chunks_exact(2 * width)
+            .find(|row| word(&row[..width]) == 6)
+            .map(|row| word(&row[width..]))
+            .unwrap()
+    }
+
+    // Only count observed RX pages intersecting code, never whole VMAs or RSS.
+    fn mapped(pages: &BTreeSet<usize>) -> usize {
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+        maps.lines()
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace();
+                let (lo, hi) = fields.next()?.split_once('-')?;
+                if !fields.next()?.starts_with("r-x") {
+                    return None;
+                }
+                let start = usize::from_str_radix(lo, 16).ok()?;
+                let end = usize::from_str_radix(hi, 16).ok()?;
+                Some(pages.range(start..end).count())
+            })
+            .sum()
+    }
+
+    #[test]
+    #[ignore = "run alone with procfs to observe mappings across compiler destruction"]
+    fn observe_body_pages_across_compiler_drop() {
+        let mut a = compiler();
+        let mut b = compiler();
+        compile_pair(&mut a);
+        compile_pair(&mut b);
+        let size = page_size();
+        let bodies = [a.finalized.as_slice(), b.finalized.as_slice()].concat();
+        let all = pages(&bodies, size);
+        for body in bodies {
+            println!("osr_entry={:?} emitted_bytes={}", body.osr_entry, body.len);
+        }
+        assert_eq!(mapped(&all), all.len());
+        println!("both_live_rx_bytes={}", all.len() * size);
+        drop(a);
+        let live = pages(&b.finalized, size);
+        assert_eq!(mapped(&live), live.len());
+        println!("after_one_drop_rx_bytes={}", mapped(&all) * size);
+        drop(b);
+        println!("after_both_drop_rx_bytes={}", mapped(&all) * size);
+    }
+}
