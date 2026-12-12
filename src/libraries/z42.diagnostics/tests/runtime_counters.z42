@@ -61,22 +61,25 @@ void test_allocations_monotonic() {
     Assert.Equal(1, b.V);
 }
 
-// ── 异常计数字段读取后不回退（单调，mode-independent） ────────────────
-//
-// 注：ExceptionsThrown/Caught 的**增量**埋点在 interp 路径（`interp::run::exec_support::fire_exception_*`），
-// JIT 下不递增（已知 gap）——故本测试只断言「读取安全且非回退」（mode-robust），不断言
-// 严格增量。投影字段可读性由 test_counters_all_fields_readable 覆盖。
+// 跨帧传播不应重复计数。循环覆盖解释执行、热点编译和已编译调用。
+void ThrowProbe() {
+    throw new FormatException("probe");
+}
+
 [Test]
-void test_exception_fields_monotonic_across_throw() {
-    long t0 = RuntimeStats.Counters().ExceptionsThrown;
-    long c0 = RuntimeStats.Counters().ExceptionsCaught;
-    try {
-        throw new Exception("probe");
-    } catch (Exception e) {
-        // 捕获，忽略。
+void test_exception_counts_across_calls() {
+    var before = RuntimeStats.Counters();
+    int caught = 0;
+    for (int i = 0; i < 64; i++) {
+        try {
+            ThrowProbe();
+        } catch (FormatException e) {
+            Assert.Equal("probe", e.Message);
+            caught++;
+        }
     }
-    long t1 = RuntimeStats.Counters().ExceptionsThrown;
-    long c1 = RuntimeStats.Counters().ExceptionsCaught;
-    Assert.GreaterOrEqual(t1, t0);
-    Assert.GreaterOrEqual(c1, c0);
+    var after = RuntimeStats.Counters();
+    Assert.Equal(64, caught);
+    Assert.Equal(64L, after.ExceptionsThrown - before.ExceptionsThrown);
+    Assert.Equal(64L, after.ExceptionsCaught - before.ExceptionsCaught);
 }

@@ -169,6 +169,7 @@ mod osr {
     use crate::object::Value;
 
     fn run(vm: &VmContext, module: &Module, throws: bool) -> Vec<Event> {
+        let before = vm.counters().snapshot();
         let (outcome, events) = capture(|| {
             invoke_baseline(vm, module, &module.functions()[0], &[]).expect("loop execution")
         });
@@ -178,6 +179,9 @@ mod osr {
             assert!(matches!(outcome, ExecOutcome::Returned(Some(Value::I64(10)))));
         }
         assert!(vm.exec().take_exception().is_none(), "exception escaped the activation");
+        let after = vm.counters().snapshot();
+        assert_eq!(after.exceptions_thrown - before.exceptions_thrown, u64::from(throws));
+        assert_eq!(after.exceptions_caught, before.exceptions_caught);
         events
     }
 
