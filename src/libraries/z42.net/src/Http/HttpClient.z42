@@ -34,7 +34,10 @@ public class HttpClient : IDisposable {
         this._poolCount      = 0;
     }
 
-    /// 启用 HTTP/1.1 TCP 连接复用，按 host:port 缓存最多 8 条。复用失败时仅对已缓冲的 GET、HEAD、OPTIONS、TRACE、PUT、DELETE 换新连接重试一次。POST、PATCH 和未知方法直接报告失败。
+    /// 启用 HTTP/1.1 TCP 连接复用，按 host:port 缓存最多 8 条。
+    ///
+    /// 复用失败时仅对已缓冲的 GET、HEAD、OPTIONS、TRACE、PUT、DELETE 换新连接重试一次。
+    /// POST、PATCH 和未知方法直接报告失败。
     public void SetKeepAlive(bool enable) {
         this._keepAlive = enable;
         if (!enable) { this._closeAllPooled(); }
