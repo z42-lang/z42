@@ -13,8 +13,8 @@
 //! - `jit_compile_us_total`  ← successful ordinary compiles after taking the compiler lock,
 //!   through entry publication. Excludes lock wait, rejected attempts and OSR.
 //! - `jit_native_from_interp`← `interp::ops::exec_call` / `exec_vcall` native routing
-//! - `exceptions_thrown`     ← `interp::run::exec_support::fire_exception_thrown`
-//! - `exceptions_caught`     ← `interp::run::exec_support::fire_exception_caught`
+//! - `exceptions_thrown`     ← interpreter `fire_exception_thrown` and JIT `jit_throw`
+//! - `exceptions_caught`     ← interpreter `fire_exception_caught` and JIT `jit_install_catch`
 //!
 //! Heap-derived numbers (`allocations`, GC minor/major/reclaimed) live in
 //! `gc::HeapStats`, not here; the profile snapshot ([`ProfileSnapshot`])
@@ -67,11 +67,11 @@ pub struct RuntimeCounters {
 
     /// User exceptions thrown (z42 `throw expr` statements + VM-raised
     /// arithmetic / type errors that bubble as exceptions).
-    /// Incremented in `interp::run::exec_support::fire_exception_thrown` .
+    /// Explicit throws are counted once at the throw site, not at each caller.
     pub exceptions_thrown:    AtomicU64,
 
     /// User exceptions caught by `try { ... } catch` blocks.
-    /// Incremented in `interp::run::exec_support::fire_exception_caught` .
+    /// Count entry into the selected handler, not each candidate match.
     pub exceptions_caught:    AtomicU64,
 }
 
