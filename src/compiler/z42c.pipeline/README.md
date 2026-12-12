@@ -59,7 +59,7 @@ HostTarget、依赖函数体修改和缓存 IR 恢复基准都使用 runner 提�
 | `src/PluginResolution.z42` | 插件解析的判据：`[plugins]` 条目的规划（`PlanEntries`：定位清单、拒自指、须是 kind = plugin 且名字一致）与收尾（`CollectEntries`：验头、只收编译器侧能力位），中间的代建留在各宿主（driver 走整条 `z42c build`，BuildSession 走 `AnalyzerChild` 子会话）；`[dependencies]` 插件分流（`TryRouteDeps`：依赖目录命中插件包即污染报错、插件目录按名、`.zpkg` path 直连，候选包读不出来即报错）。诊断经 `IBuildReporter`。**唯一实现**：driver、BuildSession 与 z42b 的 hook 加载共用 |
 | `src/PluginCarry.z42` | 携带的两侧：引用侧 `Resolve`（lib 的 `[plugins.export]` → PLGS 段条目，名 + 精确版本；release 验产物）；消费侧 `CollectCarried`（沿依赖闭包 BFS 读各 lib 的 PLGS → 插件 zpkg：声明闭包是硬承诺——缺件、读不出来、包名或版本不符都报错点名携带方，ambient 标准库尽力而为；输出名 / 路径 / 能力位平行数组）。driver 与 `BuildSession` 取编译器侧位、z42b hook 加载取 hook 位，解析只有这一份。`IsToolchainProject` 是各入口共用的自举域守卫 |
 | `src/SdkLibs.z42` | **SDK 库的可见性**：`Plan` 算放行集（exe / lib = 按名声明的 SDK 库 + DEPS 传递闭包；plugin = 编译器目录里的全部包，已在基础解析域里的不重复挂目录、仍进放行集），不放行的经 `MergeTier` 并入扫描 tier 的 `Hidden`；`ExtendDeclared` 把放行集并进声明白名单；`HiddenProviderOf` 给 E0494 点名未声明的 SDK 库。driver 与 BuildSession 共用；放行集为空 ⇒ 什么都不动 |
-| `src/GeneratedSources.z42` | generator 产出源码落盘（拒落 `src/` 目录，支持单工程 `--output-dir` 覆盖）。**唯一实现**：driver 与 BuildSession 共用 |
+| `src/GeneratedSources.z42` | generator 产出源码落盘（按规范化目录段拒绝 `src` 及子目录，默认源码规则允许同级 `src-gen`。自定义扫描仍保守限制同前缀目录。单工程支持 `--output-dir` 覆盖）。**唯一实现**：driver 与 BuildSession 共用 |
 | `src/RuntimeConfigSidecar.z42` | `<distDir>/<name>.runtimeconfig.toml` 侧车生成（`[runtime]` + `[properties]` + `deploy = "sdk"` probing、清理旧生成文件、保护用户手写文件）。**唯一实现**：driver 与 z42b 共用 |
 | `src/ZpkgDeps.z42` | 按模块引用计算包依赖与符号归属。参见[写出依赖声明](../../../docs/internals/src/compiler/imported-symbols.md#写出依赖声明) |
 

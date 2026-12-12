@@ -12,18 +12,27 @@ public static class GeneratedSources {
                              string outputDirOverride, bool allowOutputOverride,
                              CompileArtifacts art, IBuildReporter rep) {
         if (art.GenCount == 0) { return true; }
-        string genDir = BuildLayout.Resolve(pm, projectDir, isRelease).GeneratedDir;
+        BuildLayout layout = BuildLayout.Resolve(pm, projectDir, isRelease);
+        string genDir = layout.GeneratedDir;
         if (genDir != "" && allowOutputOverride && outputDirOverride.Length > 0) {
             genDir = Path.Join(Path.Join(outputDirOverride, "generated"), pm.Project.Name);
         }
         if (genDir == "") { return true; }
-        string absProjG = Path.IsRooted(projectDir) ? projectDir
-            : Path.Join(Environment.GetCurrentDirectory(), projectDir);
-        if (genDir.StartsWith(Path.Join(absProjG, "src"))) {
+        // 清单目录相对工程根，命令行覆盖相对当前目录。先统一为绝对路径再比较目录段。
+        string target = Path.Normalize(Path.IsRooted(genDir) ? genDir
+            : Path.Join(Environment.GetCurrentDirectory(), genDir));
+        string src = Path.Join(layout.ProjectDir, "src");
+        if (target == src || target.StartsWith(src + "/")) {
             rep.Fail("[build] generated_dir (" + genDir
                 + ") is inside the source tree; generated fragments would be re-compiled as user "
                 + "sources on the next build and silently shadow your own members. Point it outside "
                 + "[sources].include (the default is <output_dir>/generated)");
+            return false;
+        }
+        // 只有默认扫描规则能保证 src-gen 等同级目录不被收集。自定义 include 保留原限制。
+        if (target.StartsWith(src) && (pm.Sources.IncludeCount != 1 || pm.Sources.Include[0] != "src/**/*.z42")) {
+            rep.Fail("[build] generated_dir (" + genDir
+                + ") shares the src prefix with custom [sources].include; choose a separate output directory");
             return false;
         }
         Directory.Create(genDir);
