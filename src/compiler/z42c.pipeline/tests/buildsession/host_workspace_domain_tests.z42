@@ -86,6 +86,36 @@ void test_host_domain_hides_existing_nonancestor_and_invalidates_warm_cache() {
 }
 
 [Test]
+void test_host_domain_replaces_the_ordered_dependency_search_path() {
+    string root = File.CreateTempDir("host-dependency-dirs");
+    try {
+        Directory.Create(Path.Join(root, "src"));
+        File.WriteAllText(Path.Join(root, "src/lib.z42"), "int Value() { return 1; }\n");
+        string first = Path.Join(root, "first");
+        string last = Path.Join(root, "last");
+        string[] deps = new string[] {
+            Path.Join(first, "a.zpkg"), "local.zpkg", Path.Join(first, "b.zpkg"), Path.Join(last, "c.zpkg")
+        };
+        var req = new CompileRequest(root, Path.Join(root, "out.zpkg"), deps, "debug", false, false, "lib", new string[0], 0);
+        req.Manifest = ManifestLoader.ParseText("[project]\nname='ctx.consumer'\nkind='lib'\n[dependencies]\n'ctx.missing'='0.1.0'\n");
+        var compiler = new Z42cCompiler();
+        CompileResult ordinary = compiler.Compile(req);
+        Assert.False(ordinary.Ok);
+        if (!ordinary.Diagnostics.Contains(first + ", ., " + last)) {
+            throw new Exception("ordinary dependency search order: " + ordinary.Diagnostics);
+        }
+        req.WorkspaceDomain = _domain(root, true);
+        CompileResult planned = compiler.Compile(req);
+        Assert.False(planned.Ok);
+        if (!planned.Diagnostics.Contains(String.Join(", ", req.WorkspaceDomain.Directories))) {
+            throw new Exception("workspace dependency search order: " + planned.Diagnostics);
+        }
+        Assert.False(planned.Diagnostics.Contains(first));
+        Assert.False(planned.Diagnostics.Contains(last));
+    } finally { Directory.Delete(root, true); }
+}
+
+[Test]
 void test_host_domain_rejects_request_for_different_member() {
     string root = File.CreateTempDir("host-workspace-mismatch");
     try {

@@ -28,7 +28,6 @@ int _orchestrate(ProjectManifest manifest, Target target, string sourceDir,
     p.HarnessUnit = parentPkg.Length > 0;   // z42b 里 parentPkg 非空 ⟺ 派生 test/bench 目标 ⇒ 类型位 harness
     p.NoIncremental = noIncremental;
     p.Quiet = quiet;
-    p.Compiler = _hostCompiler();                  // 共享 z42c 编译实现（ICompiler），in-process
     p.Workload = _selectWorkload(target.Family);   // 标准平台 workload 库
 
     Dirs dirs = _computeDirs(manifest, sourceDir, target.Profile);
@@ -70,14 +69,10 @@ void _copyBuilderPackage(string source, string dest, bool includeSymbols) {
 
 // ── 注入点 ───────────────────────────────────────────────────────────────────
 
-// 默认编译器与 driver 共用同一后端；接口仍允许宿主替换实现。
+// 在运行 Pipeline 前独立检查和编译 hook。工程编译沿用 Pipeline 的默认编译器。
 ICompiler _hostCompiler() { return new Z42cCompiler(); }
 
-// 定位编译器组件 zpkg（z42c.pipeline.zpkg；其 6 个 z42c.* 兄弟须与之同目录——ModuleLoader
-// 依赖闭包按 entry-dir + Z42_LIBS 解析）。探测序：
-//   ① Z42_HOME/programs/z42c/（SDK 安装态；launcher 转发时已设）
-//   ② Z42_PORTABLE_VM 反推 SDK 根（<sdk>/bin/z42vm → <sdk>/programs/z42c/）
-//   ③ 开发树 artifacts/build/compiler/z42c.driver/release/dist/（exe 自包含 bundle，7 兄弟共存）
+// 为 hook 和预建依赖定位编译器组件。优先使用 VM 搜索序，再尝试开发树的自包含 bundle。
 string _findCompilerZpkg() {
     // ① **VM 已解析的 zpkg 搜索序**（add-deployment-model 批 5 use，#832）。
     //    `ModuleSearch.Dirs()` 给的是结果——相对项已按 entry zpkg 解析、`probing-paths` 的通配符
