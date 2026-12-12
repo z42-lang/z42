@@ -2,7 +2,7 @@
 //! Execution control, instruction adapters and register frames are owned separately.
 
 #[cfg(test)]
-mod call_probe;
+pub(crate) mod call_probe;
 pub mod engine;
 pub(crate) mod frame;
 pub(crate) mod ops;
