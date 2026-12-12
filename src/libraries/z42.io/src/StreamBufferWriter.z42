@@ -1,0 +1,100 @@
+namespace Std.IO;
+
+/// 用一块固定容量的字节数组向流分段写入。适合能直接填充目标数组的编码器。
+///
+/// 每次 GetBuffer 后只写入从 Offset() 到数组末尾的空闲区，随后调用一次 Advance。
+/// 提交后不得再访问旧数组引用。单实例不支持并发或重入，写入期间不要交替操作底层流。
+/// 底层 Write 失败可能已输出部分字节，写入器随即失效，不能重放该批数据。
+///
+/// ```z42
+/// var dest = new MemoryStream();
+/// var writer = new StreamBufferWriter(dest, 4096);
+/// byte[] buffer = writer.GetBuffer(1);
+/// buffer[writer.Offset()] = 42;
+/// writer.Advance(1);
+/// writer.Close();
+/// ```
+public sealed class StreamBufferWriter : IDisposable {
+    private Stream _dest;
+    private byte[] _buffer;
+    private int _used;
+    private bool _acquired;
+
+    /// 创建写入器。目标流须可写，容量必须大于零，流的所有权保留给调用方。
+    public StreamBufferWriter(Stream destination, int capacity) {
+        if (destination == null) { throw new ArgumentNullException("destination"); }
+        if (capacity <= 0) { throw new ArgumentOutOfRangeException("capacity"); }
+        if (!destination.CanWrite()) { throw new NotSupportedException("StreamBufferWriter: stream not writable"); }
+        this._dest = destination;
+        this._buffer = new byte[capacity];
+    }
+
+    /// 获取至少 minimum 个连续空位，零表示至少一个。负值或超过容量时抛 ArgumentOutOfRangeException。
+    ///
+    /// 上一段必须已提交。空间不足时先写出已提交字节，不刷新底层流。
+    public byte[] GetBuffer(int minimum) {
+        this.RequireWindow(false);
+        if (minimum < 0 || minimum > this._buffer.Length) { throw new ArgumentOutOfRangeException("minimum"); }
+        if (minimum == 0) { minimum = 1; }
+        if (minimum > this._buffer.Length - this._used) { this.Drain(); }
+        this._acquired = true;
+        return this._buffer;
+    }
+
+    /// 返回本次获取的空闲区起点。未获取或已提交时抛 InvalidOperationException。
+    public int Offset() {
+        this.RequireWindow(true);
+        return this._used;
+    }
+
+    /// 提交从 Offset() 起已填写的 count 个字节，零表示放弃本段。
+    ///
+    /// 越界时抛 ArgumentOutOfRangeException 并保留本段，允许修正后提交。
+    public void Advance(int count) {
+        this.RequireWindow(true);
+        if (count < 0 || count > this._buffer.Length - this._used) {
+            throw new ArgumentOutOfRangeException("count");
+        }
+        this._used = this._used + count;
+        this._acquired = false;
+    }
+
+    /// 写出已提交字节并刷新底层流。存在未提交段时拒绝刷新。底层 Flush 失败可重试。
+    public void Flush() {
+        this.RequireWindow(false);
+        this.Drain();
+        this._dest.Flush();
+    }
+
+    /// 放弃未提交段，刷新已提交字节并释放缓冲区，不关闭目标流。重复关闭安全。
+    public void Close() {
+        if (this._dest == null) { return; }
+        this._acquired = false;
+        this.Flush();
+        this._dest = null;
+        this._buffer = null;
+    }
+
+    /// 等价于 Close()。
+    public void Dispose() { this.Close(); }
+
+    private void RequireWindow(bool acquired) {
+        if (this._dest == null) { throw new InvalidOperationException("StreamBufferWriter: closed"); }
+        if (this._acquired != acquired) {
+            throw new InvalidOperationException(acquired ? "GetBuffer required" : "Advance required");
+        }
+    }
+
+    private void Drain() {
+        if (this._used == 0) { return; }
+        // Write has no partial-count return. Only a successful write permits reuse.
+        Stream dest = this._dest;
+        byte[] buffer = this._buffer;
+        this._dest = null;
+        this._buffer = null;
+        dest.Write(buffer, 0, this._used);
+        this._used = 0;
+        this._buffer = buffer;
+        this._dest = dest;
+    }
+}
