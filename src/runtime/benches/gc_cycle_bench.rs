@@ -6,16 +6,15 @@
 //!    "many small cycles to reclaim" — the case where trial-deletion's
 //!    O(N²) tentative-count bookkeeping was the worst against mark-sweep.
 //!
-//! 2. **shallow_tree_1k** — single pinned root → 1000-node tree (10-wide,
+//! 2. **shallow_tree_1k** — single pinned root → 1111-node tree (10-wide,
 //!    3-deep object graph), nothing to reclaim. Stresses pure mark-phase
 //!    BFS throughput.
 //!
 //! 3. **large_array_10k** — 1 pinned array with 10k object elements, all
 //!    survivors. Stresses single-large-payload mark + Vec iteration.
 //!
-//! Bench shape: `iter_batched` separates the heap setup (cycle / tree
-//! build) from the timed phase (`force_collect`). Reported numbers are
-//! collect-cycle wall time only.
+//! `iter_batched_ref` keeps the heap and its roots alive across collection
+//! and excludes both setup and teardown from the measured interval.
 //!
 //! Run via: `cargo bench --bench gc_cycle_bench`.
 
@@ -24,12 +23,11 @@ use std::sync::Arc;
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 
-use z42::gc::{Heap, GcMode};
+use z42::gc::{GcKind, GcMode, Heap};
 use z42::{
     object::{NativeData, TypeDesc, Value},
     object::tokens::TypeId,
 };
-use z42::vm::VmContext;
 
 fn make_type_desc(name: &str) -> Arc<TypeDesc> {
     Arc::new(TypeDesc {
@@ -91,34 +89,21 @@ fn build_cycle_heavy(heap: &Heap, num_cycles: usize) {
 fn build_shallow_tree(heap: &Heap) -> Value {
     // 1 root → 10 children → each 10 grandchildren → each 10 great-grandchildren
     // Total = 1 + 10 + 100 + 1000 = 1111 nodes.
-    let td = make_type_desc("Node");
-    let leaves: Vec<Value> = (0..1000)
-        .map(|_| heap.alloc_object(td.clone(), vec![Value::Null], NativeData::None))
-        .collect();
-    let mid: Vec<Value> = (0..100)
-        .map(|i| {
-            let kids: Vec<Value> = leaves[i * 10..(i + 1) * 10].to_vec();
-            let kids_arr = heap.alloc_array(kids);
-            heap.alloc_object(td.clone(), vec![kids_arr], NativeData::None)
-        })
-        .collect();
-    let top: Vec<Value> = (0..10)
-        .map(|i| {
-            let kids: Vec<Value> = mid[i * 10..(i + 1) * 10].to_vec();
-            let kids_arr = heap.alloc_array(kids);
-            heap.alloc_object(td.clone(), vec![kids_arr], NativeData::None)
-        })
-        .collect();
-    let top_arr = heap.alloc_array(top);
-    heap.alloc_object(td, vec![top_arr], NativeData::None)
+    // Arrays trace each child without requiring a synthetic object field layout.
+    let mut level = build_leaves(heap, 1000);
+    while level.len() > 1 {
+        level = level.chunks_exact(10).map(|children| heap.alloc_array(children.to_vec())).collect();
+    }
+    level[0]
+}
+
+fn build_leaves(heap: &Heap, n: usize) -> Vec<Value> {
+    let td = make_type_desc("Elem");
+    (0..n).map(|_| heap.alloc_object(td.clone(), vec![], NativeData::None)).collect()
 }
 
 fn build_large_array(heap: &Heap, n: usize) -> Value {
-    let td = make_type_desc("Elem");
-    let elems: Vec<Value> = (0..n)
-        .map(|_| heap.alloc_object(td.clone(), vec![Value::Null], NativeData::None))
-        .collect();
-    heap.alloc_array(elems)
+    heap.alloc_array(build_leaves(heap, n))
 }
 
 fn bench_stw_softref_frontiers(c: &mut Criterion) {
@@ -148,7 +133,7 @@ fn bench_stw_softref_frontiers(c: &mut Criterion) {
 
 fn bench_cycle_heavy_100(c: &mut Criterion) {
     c.bench_function("gc_cycle/cycle_heavy_100", |b| {
-        b.iter_batched(
+        b.iter_batched_ref(
             || {
                 let heap = Heap::new(z42::config::runtime_config().gc_config());
                 heap.pause(); // disable auto-collect during setup
@@ -160,47 +145,49 @@ fn bench_cycle_heavy_100(c: &mut Criterion) {
                 let stats = heap.force_collect();
                 black_box(stats);
             },
-            BatchSize::SmallInput,
+            BatchSize::PerIteration,
         );
     });
 }
 
 fn bench_shallow_tree_1k(c: &mut Criterion) {
     c.bench_function("gc_cycle/shallow_tree_1k", |b| {
-        b.iter_batched(
+        b.iter_batched_ref(
             || {
                 let heap = Heap::new(z42::config::runtime_config().gc_config());
                 heap.pause();
                 let root = build_shallow_tree(&heap);
-                let _pin = heap.pin_root(root);
+                heap.pin_root(root);
                 heap.resume();
                 heap
             },
             |heap| {
                 let stats = heap.force_collect();
+                assert_eq!(stats.freed_bytes, 0, "the entire graph must remain reachable");
                 black_box(stats);
             },
-            BatchSize::SmallInput,
+            BatchSize::PerIteration,
         );
     });
 }
 
 fn bench_large_array_10k(c: &mut Criterion) {
     c.bench_function("gc_cycle/large_array_10k", |b| {
-        b.iter_batched(
+        b.iter_batched_ref(
             || {
                 let heap = Heap::new(z42::config::runtime_config().gc_config());
                 heap.pause();
                 let arr = build_large_array(&heap, 10_000);
-                let _pin = heap.pin_root(arr);
+                heap.pin_root(arr);
                 heap.resume();
                 heap
             },
             |heap| {
                 let stats = heap.force_collect();
+                assert_eq!(stats.freed_bytes, 0, "the entire graph must remain reachable");
                 black_box(stats);
             },
-            BatchSize::SmallInput,
+            BatchSize::PerIteration,
         );
     });
 }
@@ -214,7 +201,7 @@ fn bench_large_array_10k(c: &mut Criterion) {
 
 fn bench_alloc_throughput_10k_objects(c: &mut Criterion) {
     c.bench_function("gc_alloc/object_throughput_10k", |b| {
-        b.iter_batched(
+        b.iter_batched_ref(
             || Heap::new(z42::config::runtime_config().gc_config()),
             |heap| {
                 heap.pause();  // disable auto-collect during the loop
@@ -228,14 +215,14 @@ fn bench_alloc_throughput_10k_objects(c: &mut Criterion) {
                 heap.resume();
                 black_box(heap);
             },
-            BatchSize::SmallInput,
+            BatchSize::PerIteration,
         );
     });
 }
 
 fn bench_alloc_throughput_10k_arrays(c: &mut Criterion) {
     c.bench_function("gc_alloc/array_throughput_10k", |b| {
-        b.iter_batched(
+        b.iter_batched_ref(
             || Heap::new(z42::config::runtime_config().gc_config()),
             |heap| {
                 heap.pause();
@@ -245,7 +232,7 @@ fn bench_alloc_throughput_10k_arrays(c: &mut Criterion) {
                 heap.resume();
                 black_box(heap);
             },
-            BatchSize::SmallInput,
+            BatchSize::PerIteration,
         );
     });
 }
@@ -254,27 +241,26 @@ fn bench_sweep_10k_survivors(c: &mut Criterion) {
     // 10k pinned objects → sweep visits every entry, all survive → mostly
     // measures the per-entry "is_marked → clear_mark" loop cost.
     c.bench_function("gc_sweep/10k_survivors", |b| {
-        b.iter_batched(
+        b.iter_batched_ref(
             || {
                 let heap = Heap::new(z42::config::runtime_config().gc_config());
                 heap.pause();
-                let mut pins = Vec::with_capacity(10_000);
                 for _ in 0..10_000 {
                     let v = heap.alloc_object(
                         make_type_desc("Survivor"),
                         vec![],
                         NativeData::None,
                     );
-                    pins.push(heap.pin_root(v));
+                    heap.pin_root(v);
                 }
                 heap.resume();
-                (heap, pins)
+                heap
             },
-            |(heap, _pins)| {
+            |heap| {
                 let stats = heap.force_collect();
                 black_box(stats);
             },
-            BatchSize::SmallInput,
+            BatchSize::PerIteration,
         );
     });
 }
@@ -283,7 +269,7 @@ fn bench_sweep_10k_garbage(c: &mut Criterion) {
     // 10k unpinned objects → sweep tombstones every entry → measures the
     // unmarked-tombstone path (finalize_now-style overhead × 10k).
     c.bench_function("gc_sweep/10k_garbage", |b| {
-        b.iter_batched(
+        b.iter_batched_ref(
             || {
                 let heap = Heap::new(z42::config::runtime_config().gc_config());
                 heap.pause();
@@ -301,119 +287,57 @@ fn bench_sweep_10k_garbage(c: &mut Criterion) {
                 let stats = heap.force_collect();
                 black_box(stats);
             },
-            BatchSize::SmallInput,
+            BatchSize::PerIteration,
         );
     });
 }
 
-// ── add-generational-gc P4 (2026-05-22): minor vs major pause time ─────────
-//
-// Workloads that exhibit generational hypothesis: large pinned old-gen +
-// small ephemeral young churn. Compare:
-//   - StwMarkSweep (baseline): every collect = full O(reachable) scan
-//   - GenerationalMarkSweep: minor = O(young + dirty cards) ≪ full
-
-fn bench_minor_only_pure_young_churn(c: &mut Criterion) {
-    // 1000 small unrooted young objects → minor sweeps them all.
-    // Pure young workload — no old, no cross-gen.
-    c.bench_function("gc_minor/pure_young_churn_1k", |b| {
-        b.iter_batched(
-            || {
-                let ctx = VmContext::new();
-                ctx.heap().set_mode(GcMode::GenerationalMarkSweep);
-                ctx.heap().pause();
-                for _ in 0..1000 {
-                    let _ = ctx.heap().alloc_object(
-                        make_type_desc("Y"), vec![], NativeData::None,
-                    );
-                }
-                ctx.heap().resume();
-                ctx
-            },
-            |ctx| {
-                ctx.collect_gc();
-                black_box(&ctx);
-            },
-            BatchSize::SmallInput,
-        );
-    });
+// Use the same setup and explicit one-shot collection for both modes.
+// A VM-driven request may escalate to a major, which would mix pause kinds.
+fn prepare_churn(mode: GcMode, pinned: usize) -> Heap {
+    let mut config = z42::config::runtime_config().gc_config();
+    config.mode = mode;
+    let age = config.promotion_age();
+    let heap = Heap::new(config);
+    heap.pause();
+    for _ in 0..pinned {
+        let v = heap.alloc_object(make_type_desc("OldPinned"), vec![], NativeData::None);
+        heap.pin_root(v);
+    }
+    heap.resume();
+    if pinned > 0 {
+        // Use the configured promotion line even when it differs from the default.
+        for _ in 0..age {
+            heap.force_collect();
+        }
+    }
+    heap.pause();
+    for _ in 0..1000 {
+        let _ = heap.alloc_object(make_type_desc("Y"), vec![], NativeData::None);
+    }
+    heap.resume();
+    heap
 }
 
-fn bench_minor_pause_with_large_pinned_old_gen(c: &mut Criterion) {
-    // 10k pinned old objects (simulated by repeated minors) + 1k
-    // ephemeral young → minor's young-list-only sweep should be much
-    // smaller than full STW.
-    //
-    // Note: setup cost is high (10 minors to promote) but excluded by
-    // iter_batched. Steady-state minor runs over 1k young.
-    c.bench_function("gc_minor/1k_young_with_10k_pinned_old", |b| {
-        b.iter_batched(
-            || {
-                let ctx = VmContext::new();
-                ctx.heap().set_mode(GcMode::GenerationalMarkSweep);
-                // Build pinned old gen
-                let mut pins = Vec::with_capacity(10_000);
-                for _ in 0..10_000 {
-                    let v = ctx.heap().alloc_object(
-                        make_type_desc("OldPinned"), vec![], NativeData::None,
-                    );
-                    pins.push(ctx.heap().pin_root(v));
-                }
-                // Promote to old gen.
-                for _ in 0..2 {
-                    ctx.heap().force_collect();
-                }
-                // Now add 1k young (unrooted = ephemeral).
-                ctx.heap().pause();
-                for _ in 0..1000 {
-                    let _ = ctx.heap().alloc_object(
-                        make_type_desc("Y"), vec![], NativeData::None,
-                    );
-                }
-                ctx.heap().resume();
-                (ctx, pins)
-            },
-            |(ctx, _pins)| {
-                ctx.collect_gc();
-                black_box(&ctx);
-            },
-            BatchSize::SmallInput,
-        );
-    });
-}
-
-fn bench_full_collect_with_large_pinned_old_baseline(c: &mut Criterion) {
-    // Same workload but under StwMarkSweep. Every collect is full
-    // O(reachable) — the baseline that generational is supposed to beat.
-    c.bench_function("gc_minor/baseline_full_collect_10k_old_1k_young", |b| {
-        b.iter_batched(
-            || {
-                let ctx = VmContext::new();
-                // Default StwMarkSweep.
-                let mut pins = Vec::with_capacity(10_000);
-                for _ in 0..10_000 {
-                    let v = ctx.heap().alloc_object(
-                        make_type_desc("OldPinned"), vec![], NativeData::None,
-                    );
-                    pins.push(ctx.heap().pin_root(v));
-                }
-                ctx.heap().force_collect();
-                ctx.heap().pause();
-                for _ in 0..1000 {
-                    let _ = ctx.heap().alloc_object(
-                        make_type_desc("Y"), vec![], NativeData::None,
-                    );
-                }
-                ctx.heap().resume();
-                (ctx, pins)
-            },
-            |(ctx, _pins)| {
-                ctx.collect_gc();
-                black_box(&ctx);
-            },
-            BatchSize::SmallInput,
-        );
-    });
+fn bench_minor_pauses(c: &mut Criterion) {
+    for (name, mode, pinned, expected) in [
+        ("pure_young_churn_1k", GcMode::GenerationalMarkSweep, 0, GcKind::Minor),
+        ("1k_young_with_10k_pinned_old", GcMode::GenerationalMarkSweep, 10_000, GcKind::Minor),
+        ("baseline_full_collect_10k_old_1k_young", GcMode::StwMarkSweep, 10_000, GcKind::Major),
+    ] {
+        c.bench_function(&format!("gc_minor/{name}"), |b| {
+            b.iter_batched_ref(
+                || prepare_churn(mode, pinned),
+                |heap| {
+                    let stats = heap.force_collect();
+                    assert_eq!(stats.kind, Some(expected));
+                    assert!(stats.freed_bytes > 0, "young garbage must reach the measured pause");
+                    black_box(stats);
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
 }
 
 criterion_group!(
@@ -426,8 +350,6 @@ criterion_group!(
     bench_alloc_throughput_10k_arrays,
     bench_sweep_10k_survivors,
     bench_sweep_10k_garbage,
-    bench_minor_only_pure_young_churn,
-    bench_minor_pause_with_large_pinned_old_gen,
-    bench_full_collect_with_large_pinned_old_baseline,
+    bench_minor_pauses,
 );
 criterion_main!(benches);
