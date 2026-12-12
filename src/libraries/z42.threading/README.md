@@ -9,6 +9,8 @@
 
 定时器的失败日志由 `z42.core` 写入 stderr，并遵循 `Std.Diagnostics.Log` 设置的进程级阈值。
 
+独立取消源及其令牌副本共享生命周期。即使原始源已经离开作用域，仍可查询和绑定保存的令牌。最后一个引用消失后，节点在 GC 和现有绑定清理后回收。任务的 `Cancellation.CurrentToken` 另按任务树规则保留。
+
 ## 功能索引
 
 公开 API 完整签名见 [reference 包页](../../../docs/reference/src/stdlib/threading.md)（由源码 `///` 生成）；核心入口为 `Std.Threading.{Task,Task<T>,TaskScope,ScopeGuard,TaskStatus,TaskLocal<T>,TaskPromise<T>,TaskEachSequence<T>,Cancellation,CancellationSource,CancellationToken,Selector,Thread,Mutex<T>,RwLock<T>,Channel<T>,Timer}` 与 `Std.{ThreadException,ChannelDisconnectedException}`。

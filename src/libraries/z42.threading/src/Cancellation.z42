@@ -68,6 +68,7 @@ public static class Cancellation {
         }
         long prevNode  = TaskNative.CancelLocalNode();
         long boundNode = TaskNative.CancelBindEnter(srcNode);
+        GC.KeepAlive(token._owner);
         return ScopeGuard.ForCancelBind(prevNode, srcNode, boundNode);
     }
 
@@ -144,22 +145,29 @@ public static class Cancellation {
 
 /// 外部事件驱动的独立协作式取消信号源，可通过 `Cancellation.Bind` 接入任意任务子树。
 public sealed class CancellationSource {
-    internal readonly long _nodeId;
+    private readonly long[] _handle;
 
     /// 创建一个初始未取消的独立 `CancellationSource`。
     public CancellationSource() {
-        this._nodeId = TaskNative.CancelSourceNew();
+        this._handle = TaskNative.CancelSourceOwned();
     }
 
     /// 该取消源是否已触发取消。
-    public bool IsCanceled => TaskNative.CancelNodeIsCanceled(this._nodeId);
+    public bool IsCanceled {
+        get {
+            bool canceled = TaskNative.CancelNodeIsCanceled(this._handle[0]);
+            GC.KeepAlive(this._handle);
+            return canceled;
+        }
+    }
 
     /// 获取与本取消源关联的轻量只读 `CancellationToken`。
-    public CancellationToken Token => new CancellationToken(this._nodeId);
+    public CancellationToken Token => new CancellationToken(this._handle[0], this._handle);
 
     /// 立即幂等触发取消，并向所有绑定到本取消源的任务子树级联广播。
     public void Cancel() {
-        TaskNative.CancelNodeCancel(this._nodeId);
+        TaskNative.CancelNodeCancel(this._handle[0]);
+        GC.KeepAlive(this._handle);
         Cancellation.DrainFiredCallbacks();
     }
 
@@ -169,7 +177,8 @@ public sealed class CancellationSource {
         if (millis < 0) {
             throw new ArgumentOutOfRangeException("millis");
         }
-        TaskNative.CancelNodeCancelAfter(this._nodeId, millis);
+        TaskNative.CancelNodeCancelAfter(this._handle[0], millis);
+        GC.KeepAlive(this._handle);
         if (millis == 0) {
             Cancellation.DrainFiredCallbacks();
         }
@@ -180,10 +189,20 @@ public sealed class CancellationSource {
 public struct CancellationToken {
     internal readonly long _nodeId;
 
-    internal CancellationToken(long nodeId) {
+    // Copies of a source token keep the same native node alive.
+    internal readonly long[] _owner;
+
+    internal CancellationToken(long nodeId, long[] owner = null) {
+        this._owner = owner;
         this._nodeId = nodeId;
     }
 
     /// 关联的取消节点是否已触发取消（默认空令牌恒返回 false）。
-    public bool IsCanceled => this._nodeId > 0 && TaskNative.CancelNodeIsCanceled(this._nodeId);
+    public bool IsCanceled {
+        get {
+            bool canceled = this._nodeId > 0 && TaskNative.CancelNodeIsCanceled(this._nodeId);
+            GC.KeepAlive(this._owner);
+            return canceled;
+        }
+    }
 }

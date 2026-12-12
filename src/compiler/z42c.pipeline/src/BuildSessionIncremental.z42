@@ -2,12 +2,14 @@
 namespace Z42.Pipeline;
 using Std.IO;
 using Z42.Project;
+using Z42.IR;
+using Z42.Package;
 
 public sealed class BuildSessionIncremental {
     public IncrPrep Prep;
     private BuildOptions _options;
     private KnobResult _knobs;
-    private string[] _sources;
+    private string[] _slots;
     private string[] _texts;
     private string[] _hashes;
     private string _cacheDir;
@@ -18,8 +20,11 @@ public sealed class BuildSessionIncremental {
         if (!o.Incremental || !o.Manifest.Build.Incremental || o.Role != BuildRole.HostTarget || hasPlugins) { return null; }
         BuildSessionIncremental state = new BuildSessionIncremental();
         state._options = o; state._knobs = kn;
-        state._sources = srcs; state._texts = texts; state._hashes = hashes;
-        state._cacheDir = Path.Join(BuildLayout.Resolve(o.Manifest, o.ProjectDir, o.IsRelease).CacheDir, "host-target");
+        state._texts = texts;
+        BuildLayout layout = BuildLayout.Resolve(o.Manifest, o.ProjectDir, o.IsRelease);
+        // cache_dir 可跨工程和 profile 共享。只覆盖本工程的槽，不根据旧清单删除文件。
+        string owner = Std.Hashing.Murmur3.Hash128Hex(layout.ProjectDir + "\n" + o.Manifest.Project.Name + "\n" + layout.Profile);
+        state._cacheDir = Path.Join(layout.CacheDir, "host-target/slots-" + owner);
         // Small consumers retain byte identity to bound the fixed cost of normalizing a dependency world.
         state._identity = BuildCacheIdentity.ForHost(o.Manifest, kn.OptSet, o.IsRelease, libs, libsN, tier, state._cacheDir, srcs.Length >= 8)
             + "|host:" + o.ParentPkg + ":" + (o.HarnessUnit ? "harness" : "normal") + ":" + (kn.Strip ? "strip" : "full");
@@ -31,17 +36,62 @@ public sealed class BuildSessionIncremental {
                 li = li + 1;
             }
         }
+        state._bindSlots(srcs, hashes);
         // No preserved shortcut: line lints, package scopes and products remain live.
-        state.Prep = IncrementalCompilation.Prepare(srcs, srcs, texts, hashes, srcs.Length,
+        state.Prep = IncrementalCompilation.Prepare(state._slots, srcs, texts, state._hashes, srcs.Length,
             o.ProjectDir, state._cacheDir, state._identity, false, kn.Features, false);
         return state;
     }
 
-    public CachedNsMeta[] Metas() { return IncrementalMetadata.From(this.Prep, this._sources.Length); }
+    // 槽数只随同时编译的源文件数增长。真实路径按顺序、带长度入键，改名或换序仍使整包失效。
+    // 将整包上下文也绑定到各槽，避免部分写入后旧 package.meta 配上另一份源清单的同内容文件。
+    private void _bindSlots(string[] srcs, string[] hashes) {
+        this._slots = new string[srcs.Length];
+        this._hashes = new string[srcs.Length];
+        string[] paths = new string[srcs.Length];
+        for (int i = 0; i < srcs.Length; i++) {
+            this._slots[i] = i.ToString() + ".z42";
+            paths[i] = srcs[i].Length.ToString() + ":" + srcs[i];
+        }
+        this._identity = this._identity + "|paths:" + Std.Hashing.Murmur3.Hash128Hex(String.ConcatParts(paths, paths.Length));
+        string scope = Std.Hashing.Murmur3.Hash128Hex(this._identity);
+        for (int i = 0; i < srcs.Length; i++) {
+            this._hashes[i] = scope + ":" + hashes[i];
+        }
+    }
+
+    public CachedNsMeta[] Metas() { return IncrementalMetadata.From(this.Prep, this._slots.Length); }
+
+    internal static IrModule[] SelectCached(CompileInputs inp, FrontLineResult fl) {
+        IncrFilePlan plan = inp.HostPlan;
+        if (plan == null) { return fl.Regenerated ? null : inp.CachedMods; }
+        string key = FrontLine.GenerationKey(inp, fl);
+        plan.GenerationKey = key;
+        bool reset = fl.Regenerated && (!plan.AllCached || key == "unknown");
+        for (int i = 0; !reset && i < plan.Total; i++) {
+            CacheMeta meta = plan.Metas[i];
+            if (meta != null && meta.GenerationKey != key) { reset = true; }
+        }
+        if (reset) {
+            // 生成变化（含删除）使整个 union 失效。同步写回计划，避免旧 IR 和诊断留在盘上。
+            plan.AllCached = false;
+            plan.FreshCount = plan.Total;
+            for (int j = 0; j < plan.Total; j++) {
+                plan.Fresh[j] = true;
+                plan.Metas[j] = null;
+            }
+            return null;
+        }
+        if (!fl.Regenerated) { return inp.CachedMods; }
+        // 生成 CU 没有单独的缓存元数据，尾部保留 null，始终重新绑定与发射。
+        IrModule[] union = new IrModule[fl.Count];
+        Array.Copy(inp.CachedMods, union, inp.SrcCount);
+        return union;
+    }
 
     public void Save(CompileArtifacts art, IBuildReporter reporter) {
         string error = IncrementalCacheWriter.Write(this._cacheDir, this._options.ProjectDir,
-            this._sources, this._texts, this._hashes, art.Cms, art.Mods, this.Prep,
+            this._slots, this._texts, this._hashes, art.Cms, art.Mods, this.Prep,
             this.Prep.Idents, this.Prep.Surfaces, this._identity, this._knobs.Features, art.CuDiags);
         if (error != "") { reporter.Warn("cache write skipped (non-fatal): " + error); }
     }

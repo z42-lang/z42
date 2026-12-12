@@ -1,0 +1,86 @@
+// requires-caps: threads
+// tier: full
+// Spawn every child before joining. Each result is 100 batches of one width.
+// "cancel" cancels before the first yield to the scheduler. "timer" waits for
+// actual delay completion; elapsed time is reported, never a correctness gate.
+namespace Bench.AsyncFanout;
+using Std.IO;
+using Std.Threading;
+
+async void Child(int mode) {
+    if (mode == 2) { await Task.Delay(1L); }
+    else {
+        await Task.Yield();
+        Cancellation.ThrowIfRequested();
+    }
+}
+
+long P99(long[] samples) {
+    for (int i = 1; i < samples.Length; i++) {
+        long value = samples[i];
+        int j = i;
+        while (j > 0 && samples[j - 1] > value) {
+            samples[j] = samples[j - 1];
+            j--;
+        }
+        samples[j] = value;
+    }
+    return samples[(99 * samples.Length - 1) / 100];
+}
+
+async void Measure(int width, int mode, string name) {
+    long[] elapsed = new long[100];
+    long[] close = new long[elapsed.Length];
+    int completed = 0;
+    int cancelled = 0;
+    long total = 0L;
+    for (int batch = 0; batch < elapsed.Length; batch++) {
+        long start = Clock.MonoNanos();
+        long joined = 0L;
+        {
+            using var scope = Task.Supervise();
+            Task[] tasks = new Task[width];
+            for (int i = 0; i < width; i++) {
+                tasks[i] = scope.Spawn(async () => { await Child(mode); });
+            }
+            if (mode == 1) { scope.Cancel(); }
+            await Task.WhenAllSettled(tasks);
+            foreach (var task in tasks) {
+                if (task.IsCompletedSuccessfully) { completed++; }
+                else if (task.IsCanceled) { cancelled++; }
+                else { throw new Exception("unsettled or faulted child"); }
+            }
+            joined = Clock.MonoNanos();
+        }
+        long end = Clock.MonoNanos();
+        close[batch] = end - joined;
+        elapsed[batch] = end - start;
+        total += elapsed[batch];
+    }
+    int expected = width * elapsed.Length;
+    if (completed + cancelled != expected || cancelled != (mode == 1 ? expected : 0)) {
+        throw new Exception("unexpected completion or cancellation count");
+    }
+    GC.ForceCollect();
+    long used = GC.UsedBytes();
+    long rate = total > 0L ? (long)expected * 1000000000L / total : 0L;
+    Console.WriteLine("mode=" + name + " width=" + width.ToString()
+        + " completed=" + completed.ToString() + " cancelled=" + cancelled.ToString()
+        + " batch_p99_ns=" + P99(elapsed).ToString() + " close_p99_ns=" + P99(close).ToString()
+        + " total_ns=" + total.ToString() + " tasks_per_s=" + rate.ToString()
+        + " managed_bytes=" + used.ToString());
+}
+
+async int Run() {
+    int[] widths = new int[] { 1, 32, 256 };
+    foreach (int width in widths) {
+        await Measure(width, 0, "normal");
+        await Measure(width, 1, "cancel");
+        await Measure(width, 2, "timer");
+    }
+    return 0;
+}
+
+void Main() {
+    Task.BlockOn(async () => { return await Run(); });
+}

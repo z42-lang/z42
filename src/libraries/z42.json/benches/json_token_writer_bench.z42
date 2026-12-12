@@ -1,0 +1,35 @@
+namespace Z42JsonTokenWriterBench;
+
+using Std.IO;
+using Std.Json;
+using Std.Harness;
+
+class CountingSink : Stream {
+    public int Bytes;
+
+    public override bool CanWrite() { return true; }
+
+    public override void Write(byte[] buffer, int offset, int count) {
+        this.Bytes += count;
+    }
+}
+
+[Benchmark]
+void json_token_writer_records() {
+    var sink = new CountingSink();
+    var writer = new JsonTokenWriter(sink);
+    writer.WriteStartArray();
+    for (int i = 0; i < 128; i++) {
+        writer.WriteStartObject();
+        writer.WritePropertyName("id");
+        writer.WriteLong((long)i);
+        writer.WritePropertyName("label");
+        writer.WriteString(i % 2 == 0 ? "z42-中文😀" : "quoted \"text\"\n\\tail");
+        writer.WritePropertyName("ok");
+        writer.WriteBoolean(i % 3 == 0);
+        writer.WriteEndObject();
+    }
+    writer.WriteEndArray();
+    writer.Finish();
+    GC.KeepAlive(sink.Bytes);
+}

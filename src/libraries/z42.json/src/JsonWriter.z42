@@ -34,7 +34,7 @@ internal class JsonWriteBuffer {
     private static string[] _indentPrefixes = new string[] {
         "\n", "\n  ", "\n    ", "\n      ", "\n        ", "\n          ", "\n            ", "\n              "
     };
-    private static readonly string _escapeChars = JsonWriteBuffer.MakeEscapeChars();
+    internal static readonly string _escapeChars = JsonWriteBuffer.MakeEscapeChars();
 
     private static string MakeEscapeChars() {
         char[] chars = new char[34];
@@ -200,24 +200,22 @@ internal class JsonWriteBuffer {
         for (int i = firstEscape; i < n; i++) {
             int cc = (int)cs[i];
             if (cc >= 32 && cc != 34 && cc != 92) { continue; }
-            string esc = "";
-            if (cc == 34)      { esc = "\\\""; }
-            else if (cc == 92) { esc = "\\\\"; }
-            else if (cc == 10) { esc = "\\n"; }
-            else if (cc == 9)  { esc = "\\t"; }
-            else if (cc == 13) { esc = "\\r"; }
-            else if (cc == 8)  { esc = "\\b"; }
-            else if (cc == 12) { esc = "\\f"; }
-            else               { esc = this.UnicodeEscape(cc); }
             if (i > runStart) { this.Put(s.Substring(runStart, i - runStart)); }
-            this.Put(esc);
+            this.Put(JsonWriteBuffer.Escape(cc));
             runStart = i + 1;
         }
         if (n > runStart) { this.Put(s.Substring(runStart, n - runStart)); }
         this.Put("\"");
     }
 
-    private string UnicodeEscape(int v) {
+    internal static string Escape(int v) {
+        if (v == 34) { return "\\\""; }
+        if (v == 92) { return "\\\\"; }
+        if (v == 10) { return "\\n"; }
+        if (v == 9)  { return "\\t"; }
+        if (v == 13) { return "\\r"; }
+        if (v == 8)  { return "\\b"; }
+        if (v == 12) { return "\\f"; }
         string hex = "0123456789ABCDEF";
         char[] arr = new char[6];
         arr[0] = '\\';

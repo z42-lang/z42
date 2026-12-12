@@ -27,7 +27,7 @@
 `tests/fixtures/` 放 harness 驱动的夹具工程，不是 `[Test]` 单元；约定见
 [测试用例组织规范](../../../docs/internals/src/devinfra/test-layout.md)。
 
-完整 HostTarget 请求基准：`benches/z42c.pipeline.bench.host-session.z42.toml`，规范产物为 `artifacts/build/compiler/z42c.pipeline/<profile>/benches/host-session/`。四个 `[Benchmark]` 覆盖 8 文件 debug/release 无改动、1 文件小控制和显式关闭增量的完整请求；夹具与初建不计入 Bencher，计时后核对产物并清理。它不含 VM 启动和 workspace 编排，也不代表首次建立缓存的代价。
+完整 HostTarget 请求基准：`benches/z42c.pipeline.bench.host-session.z42.toml`，规范产物为 `artifacts/build/compiler/z42c.pipeline/<profile>/benches/host-session/`。六个 `[Benchmark]` 覆盖内建 `[Forward]` 重生成、8 文件 debug/release 无改动、两个文件中 64 对 partial 碎片全命中、1 文件小控制和显式关闭增量的完整请求；夹具与初建不计入 Bencher，计时后核对产物并清理。它不含 VM 启动和 workspace 编排，也不代表首次建立缓存的代价。
 
 依赖函数体修改的完整请求基准：`benches/z42c.pipeline.bench.dependency-edit.z42.toml`，规范产物为 `artifacts/build/compiler/z42c.pipeline/<profile>/benches/dependency-edit/`。每次修改并编译提供包，再编译 8 文件消费者或 1 文件小控制；初建在计时外，计时后核验消费者产物未变。
 
@@ -49,7 +49,7 @@ HostTarget、依赖函数体修改和缓存 IR 恢复基准都使用 runner 提�
 | `src/BuildSession.z42` | 清单驱动的**一次包编译**：`BuildOptions`（清单 / 源根 / `BuildRole` / 解析域 / 产物路径）→ 旋钮决议 → 源发现 → `[plugins]` / `[dependencies]` 分流 / `PluginCarry.CollectCarried` 携带插件解析（条目经 `PluginResolution` 规划，工程由 `AnalyzerChild` 子会话代建，再经验头收尾；仅携带纯 analyzer 时保留文件级 IR 缓存）→ `PackageCompile.Compile` → 写 packed + `.zsym`。**从不打印**，消息经 `IBuildReporter`（`CollectingReporter` 收集型实现）。目前由 z42b（`HostTarget`）使用；driver 共用其中的 `ManifestKnobs` / `ManifestChecks` / `PluginResolution` / `PluginCarry` / `SdkLibs.PlanForProject` 与 `CompilerDomain`，其余步骤仍在 driver 的 `BuildRun.z42`。同文件含 `CompilerDomain`（编译器域解析域）|
 | `src/ConsoleReporter.z42` | `IBuildReporter` 的 stderr 呈现实现：构建级错误 / 告警带调用方给定的前缀，诊断与进度原样输出。供没有会话调用方的入口使用（如 `PluginCarry` 的 CLI 重载）|
 | `src/PackageCompile.z42` | 单包编译核心的**顺序骨架**：② 依赖解析 → ③④ 前置线 → ⑤ 包级编译 → ⑥⑦ 诊断收口 + 错误门 → ⑧ 组装（编号同 source-compile.md）|
-| `src/FrontLine.z42` | **前置线**：③ generator（`z42c.plugin`（generator 面），含内建 `[Forward]`）→ ④ analyzer（`z42c.plugin`（analyzer 面））；只动 AST，产出 union CU + 暂存诊断（`FrontLineResult`，`HasErrors()` ⇒ 主编译线跳过代码生成）|
+| `src/FrontLine.z42` | **前置线**：③ generator（`z42c.plugin`（generator 面），含内建 `[Forward]`）→ ④ analyzer（`z42c.plugin`（analyzer 面））；产出生成内容指纹、union CU + 暂存诊断（`FrontLineResult`，`HasErrors()` ⇒ 主编译线跳过代码生成）|
 | `src/CtorKnownFixup.z42` | 整包装配后的 `ObjNew.CtorKnown` 置位（区分「零构造器类」与「构造器名解析不到」）|
 | `src/UsingLintGate.z42` | **多余 / 重复 `using`（W0607 / W0608）的 `[lints]` 决策与报告点**：紧跟 `EnforceFileScopeAll`（E0436）之后，对整包编译与 cached 回填后的 `CompiledModuleZ.UsedNs` 判；逐文件那半调 `z42c.semantics` 的 `UsingLint`、全包 `global using` 那半调 `z42c.emission` 的 `GlobalUsingLint`，级别由 `LintConfig` 按诊断码定（默认 warning）|
 | `src/ManifestKnobs.z42` | `[optimize]` / `[syntax]` / `[lints]` / pack / strip 决议为 `KnobResult`（错误行收集、不打印）。**唯一实现**：driver 与 BuildSession 共用 |

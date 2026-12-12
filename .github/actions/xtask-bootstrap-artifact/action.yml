@@ -39,6 +39,7 @@ inputs:
       on other hosts, build them locally. Combine with `rust-targets` or `setup-rust: "true"` when
       downstream steps still run Cargo (e.g. cross-compiling or building staticlib) while reusing
       the prebuilt host z42vm.
+      prebuilt-macos-arm64: restore the same-run package-ios host VM on the simulator runner.
       deferred: set up Rust and its cache so the calling command can build the profile it needs.
     required: false
     default: build
@@ -52,14 +53,34 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Download simulator host VM
+      if: ${{ inputs.vm == 'prebuilt-macos-arm64' }}
+      uses: actions/download-artifact@v8
+      with:
+        name: z42vm-macos-arm64
+        path: artifacts/build/runtime/release-dynamic
+
+    - name: Validate simulator host VM
+      if: ${{ inputs.vm == 'prebuilt-macos-arm64' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
+        cd artifacts/build/runtime/release-dynamic
+        for lib in libz42 libz42_jit libz42_compression libz42_crypto; do
+          test -s "$lib.dylib" || { echo "Missing host library: $lib.dylib" >&2; exit 1; }
+        done
+        chmod +x z42vm
+        ./z42vm --version
+
     - name: Setup Rust
-      if: ${{ inputs.setup-rust == 'true' || inputs.rust-targets != '' || !(inputs.vm == 'prebuilt' && runner.os == 'Linux' && runner.arch == 'X64') }}
+      if: ${{ inputs.setup-rust == 'true' || inputs.rust-targets != '' || (inputs.vm != 'prebuilt-macos-arm64' && !(inputs.vm == 'prebuilt' && runner.os == 'Linux' && runner.arch == 'X64')) }}
       uses: dtolnay/rust-toolchain@stable
       with:
         targets: ${{ inputs.rust-targets }}
 
     - name: Cache Rust deps (Swatinem)
-      if: ${{ inputs.setup-rust == 'true' || inputs.rust-targets != '' || !(inputs.vm == 'prebuilt' && runner.os == 'Linux' && runner.arch == 'X64') }}
+      if: ${{ inputs.setup-rust == 'true' || inputs.rust-targets != '' || (inputs.vm != 'prebuilt-macos-arm64' && !(inputs.vm == 'prebuilt' && runner.os == 'Linux' && runner.arch == 'X64')) }}
       uses: Swatinem/rust-cache@v2
       with:
         workspaces: src/runtime -> ../../artifacts/build/runtime
@@ -120,6 +141,6 @@ runs:
     # artifacts/build/runtime/release/z42vm the zpkg artifact expects. Runs after the
     # shim so every cargo invocation goes through xtask (one place owns the cargo config).
     - name: Build z42vm + native libs (release)
-      if: ${{ inputs.vm != 'deferred' && !(inputs.vm == 'prebuilt' && runner.os == 'Linux' && runner.arch == 'X64') }}
+      if: ${{ inputs.vm != 'deferred' && inputs.vm != 'prebuilt-macos-arm64' && !(inputs.vm == 'prebuilt' && runner.os == 'Linux' && runner.arch == 'X64') }}
       shell: bash
       run: xtask build runtime

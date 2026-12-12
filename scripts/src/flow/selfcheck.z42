@@ -18,6 +18,7 @@ int _checkFlows() {
         _ciReleaseChecks();
         _ciBootstrapChecks();
         _ciGoldenChecks();
+        _ciSimulatorHostChecks();
         if (_ciInstallerChecks("all") != 0) { return 1; }
         _checkChangedPlans(cfg);
         _checkSelectionGapPlans(cfg);
@@ -143,6 +144,16 @@ void _checkChangedPlans(FlowConfig cfg) {
     _gateAssert(commands.Length == 2 && _strIn(commands, "xtask test stdlib z42.core") && _strIn(commands, "xtask test runtime"), "owner commands deduplicate and keep runtime outside GREEN");
     string skip = _flowSkipStages(cfg, mixed);
     _gateAssert(!_skipHas(skip, "stdlib") && !_skipHas(skip, "rust-units") && _skipHas(skip, "compiler"), "mixed inputs use the same stage union as CI");
+    string unit = "src/libraries/z42.json/tests/object_stream.z42";
+    string compilerTest = "src/compiler/z42c.pipeline/tests/buildsession/host_incremental_tests.z42";
+    foreach (var first in new bool[]{ true, false }) {
+        FlowPlan suites = _flowSelect(cfg, new string[]{ first ? unit : compilerTest,
+            first ? compilerTest : unit, "src/libraries/z42.json/benches/json_stream_sizes_bench.z42" }, root);
+        string[] local = _flowLocalCommands(cfg, suites);
+        _gateAssert(_strIn(local, "xtask test stdlib") && !_strIn(local, "xtask test stdlib z42.json")
+            && _strIn(local, "xtask bench stdlib z42.json") && _flowHas(suites.Steps, "library"),
+            "full local stdlib covers owner tests, preserving benchmarks and CI ownership");
+    }
     string crossFile = "src/compiler/z42c.pipeline/tests/fixtures/cross-zpkg/example/main/src/Main.z42";
     string multiFile = "src/compiler/z42c.pipeline/tests/fixtures/multi-exe/example/Main.z42";
     FlowPlan fixtures = _flowSelect(cfg, new string[]{ crossFile, multiFile }, root);

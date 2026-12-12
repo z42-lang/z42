@@ -266,6 +266,7 @@ public sealed class BuildSession {
         inp.Texts = texts; inp.Files = srcs; inp.SrcHashes = hashes; inp.SrcCount = srcs.Length;
         inp.Cus = cus;
         inp.CachedMods = incremental != null ? incremental.Prep.Cached : null;
+        inp.HostPlan = incremental != null ? incremental.Prep.Plan : null;
         inp.CachedMetas = incremental != null ? incremental.Metas() : null;
         inp.Name = pm.Project.Name; inp.Version = pm.Project.Version; inp.Kind = pm.Project.Kind;
         inp.HasEntry = pm.Project.HasEntry; inp.Entry = pm.Project.Entry;

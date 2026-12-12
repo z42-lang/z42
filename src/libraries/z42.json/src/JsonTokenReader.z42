@@ -1,0 +1,178 @@
+namespace Std.Json;
+
+using Std.IO;
+
+/// 严格 JSON 流中的词元类别。
+public enum JsonTokenKind {
+    /// 尚未开始或已完整读到 EOF。
+    None,
+    /// 左花括号。
+    StartObject,
+    /// 右花括号。
+    EndObject,
+    /// 左方括号。
+    StartArray,
+    /// 右方括号。
+    EndArray,
+    /// 已解码的对象键，冒号已消费。
+    PropertyName,
+    /// 字符串、数字、布尔值或 JSON null。
+    Scalar,
+}
+
+/// 按顺序读取单个严格 UTF-8 JSON 文档，保留重复键及出现顺序。
+///
+/// 底层 StreamReader 允许短读，Read 会继续取数直到能返回词元或确认 EOF。
+/// 不关闭源流；可能预读，不能与直接读取源流交替使用。读到 Read 返回 false
+/// 才确认没有尾随内容。出错后不能继续读取。值深度上限 256，根值算第一层。
+/// 仅保留固定输入缓冲、容器栈和单个词元的工作空间，不构造容器值树。
+public sealed class JsonTokenReader {
+    private StreamReader _input;
+    private bool[] _objects = new bool[256];
+    private int _depth;
+    private int _line = 1;
+    private int _column = 1;
+    private bool _failed;
+    private bool _done;
+    private JsonTokenKind _kind = JsonTokenKind.None;
+    private JsonValue _value;
+    private char[] _buffer = new char[64];
+    private int _limit;
+
+    /// 从可读流按需读取。单个标量或键最多 maxTokenChars 个源 Unicode 标量
+    /// （含引号和转义），默认 1,048,576。限制必须为正数。
+    public JsonTokenReader(Stream source, int maxTokenChars = 1048576) {
+        if (maxTokenChars <= 0) { throw new ArgumentException("maxTokenChars must be positive"); }
+        this._input = new StreamReader(source);
+        this._limit = maxTokenChars;
+    }
+
+    /// 当前词元类别。初始及 EOF 时为 None。
+    public JsonTokenKind Kind => this._kind;
+
+    /// 当前属性名或标量；JSON null 对应 IsNull() 为真的值，其余词元返回空引用。
+    public JsonValue Value => this._value;
+
+    /// 前进一个词元。完整文档结束后重复调用均返回 false。
+    /// @throws JsonException 语法错误或超过限制，含从 1 开始的行列号。
+    /// @throws FormatException UTF-8 编码无效或截断。
+    public bool Read() {
+        if (this._failed) { throw new InvalidOperationException("JsonTokenReader: failed"); }
+        if (this._done) { return false; }
+        this._value = null;
+        this._failed = true;
+        this._kind = this.Next();
+        this._failed = false;
+        this._done = this._kind == JsonTokenKind.None;
+        return !this._done;
+    }
+
+    /// 跳过当前值或当前属性名对应的值，仍校验内容。停在标量或匹配的结束词元上。
+    public void SkipValue() {
+        if (this._failed) { throw new InvalidOperationException("JsonTokenReader: failed"); }
+        if (this._kind == JsonTokenKind.PropertyName) { this.Read(); }
+        if (this._kind == JsonTokenKind.Scalar) { return; }
+        if (this._kind != JsonTokenKind.StartObject && this._kind != JsonTokenKind.StartArray) {
+            throw new InvalidOperationException("expected a JSON value or property");
+        }
+        int depth = this._depth;
+        while (this._depth >= depth) { this.Read(); }
+    }
+
+    private JsonException Error(string message) {
+        return new JsonException(message, this._line, this._column);
+    }
+
+    private char Peek() {
+        int next = this._input.Peek();
+        if (next == 0) { throw this.Error("unexpected NUL"); }
+        if (next < 0) { return '\0'; }
+        return (char)next;
+    }
+
+    private void Consume() {
+        int c = this._input.Read();
+        if (c == (int)'\n') { this._line++; this._column = 1; }
+        else { this._column++; }
+    }
+
+    private bool Space(char c) {
+        return c == ' ' || c == '\n' || c == '\r' || c == '\t';
+    }
+
+    private char NextChar() {
+        char c = this.Peek();
+        while (this.Space(c)) { this.Consume(); c = this.Peek(); }
+        return c;
+    }
+
+    private JsonTokenKind Next() {
+        char c = this.NextChar();
+        if (this._depth == 0 && this._kind != JsonTokenKind.None) {
+            if (c != '\0') { throw this.Error("unexpected trailing characters after root value"); }
+            return JsonTokenKind.None;
+        }
+        if (this._depth > 0 && this._kind != JsonTokenKind.PropertyName) {
+            bool obj = this._objects[this._depth - 1];
+            if ((obj && c == '}') || (!obj && c == ']')) {
+                this.Consume();
+                this._depth--;
+                return obj ? JsonTokenKind.EndObject : JsonTokenKind.EndArray;
+            }
+            if (this._kind != JsonTokenKind.StartObject && this._kind != JsonTokenKind.StartArray) {
+                if (c != ',') { throw this.Error("expected comma or end of container"); }
+                this.Consume();
+                c = this.NextChar();
+            }
+            if (obj) {
+                if (c != '"') { throw this.Error("expected property name"); }
+                this._value = this.Scalar(true);
+                if (this.NextChar() != ':') { throw this.Error("expected colon"); }
+                this.Consume();
+                return JsonTokenKind.PropertyName;
+            }
+        }
+        if (this._depth >= this._objects.Length) { throw this.Error("nesting too deep (max 256)"); }
+        if (c == '{' || c == '[') {
+            this._objects[this._depth] = c == '{';
+            this._depth++;
+            this.Consume();
+            return c == '{' ? JsonTokenKind.StartObject : JsonTokenKind.StartArray;
+        }
+        this._value = this.Scalar(c == '"');
+        return JsonTokenKind.Scalar;
+    }
+
+    // Frame one scalar, then reuse strict escape, surrogate and number semantics.
+    private JsonValue Scalar(bool quoted) {
+        int line = this._line;
+        int column = this._column;
+        int n = 0;
+        bool escaped = false;
+        while (true) {
+            char c = this.Peek();
+            if (c == '\0' || (!quoted && (this.Space(c) || c == ',' || c == ']' || c == '}'))) { break; }
+            if (n == this._limit) { throw this.Error("JSON token too long"); }
+            if (n == this._buffer.Length) {
+                int size = n > this._limit / 2 ? this._limit : n * 2;
+                char[] grown = new char[size];
+                Array.Copy(this._buffer, grown, n);
+                this._buffer = grown;
+            }
+            this._buffer[n] = c;
+            n++;
+            this.Consume();
+            if (quoted && n > 1 && !escaped && c == '"') { break; }
+            escaped = !escaped && c == '\\';
+        }
+        if (n == 0) { throw this.Error("expected JSON value"); }
+        char[] chars = new char[n];
+        Array.Copy(this._buffer, chars, n);
+        try {
+            return JsonValue.Parse(String.FromChars(chars));
+        } catch (JsonException e) {
+            int col = e.Line == 1 ? column + e.Column - 1 : e.Column;
+            throw new JsonException(e.Message, line + e.Line - 1, col);
+        }
+    }
+}

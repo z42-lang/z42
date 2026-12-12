@@ -18,6 +18,30 @@ void _freshMatches(BuildOptions o) {
 }
 
 [Test]
+void test_host_cached_exports_and_mixed_partial_fragments_match_fresh() {
+    string head = "namespace Demo;\npublic partial class Base { public int Read() { return this.X; } }\n";
+    BuildOptions o = _options("partial_exports", head);
+    try {
+        File.WriteAllText(Path.Join(o.ProjectDir, "src/more.z42"),
+            "namespace Demo;\npublic partial class Base { public int X; }\n");
+        File.WriteAllText(Path.Join(o.ProjectDir, "src/sub.z42"),
+            "namespace Demo;\npublic class Sub : Base { public int Get() { return this.Read(); } }\n");
+        o.MeasureCompilation = true;
+        _ok(o);
+        string cold = _hash(o);
+        BuildSession session = new BuildSession(o);
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.Equal(3, session.Report.ReusedIr);
+        Assert.Equal(cold, _hash(o));
+        File.WriteAllText(Path.Join(o.ProjectDir, "src/lib.z42"), head.Replace("this.X;", "this.X + 1;"));
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.Equal(2, session.Report.ReusedIr);
+        Assert.True(cold != _hash(o));
+        _freshMatches(o);
+    } finally { Directory.Delete(o.ProjectDir, true); }
+}
+
+[Test]
 void test_host_cached_line_warning_and_changed_wae_remain_live() {
     string source = "int Value() {\n    int x = 0;\n";
     int i = 0;
@@ -83,7 +107,7 @@ void test_host_optimize_and_syntax_inputs_invalidate_cached_ir() {
 void test_host_broken_meta_and_cache_writer_failure_are_safe() {
     BuildOptions o = _options("broken_meta", "int Value() { return 1; }\n");
     _ok(o); string original = _hash(o);
-    File.WriteAllText(CacheStore.MetaPath(_cache(o), "src/lib.z42"), "truncated");
+    File.WriteAllText(CacheStore.MetaPath(_cache(o), "0.z42"), "truncated");
     Assert.Equal(1, _probe(o).Prep.Plan.FreshCount);
     _ok(o); Assert.Equal(original, _hash(o));
     Directory.Delete(_cache(o), true);

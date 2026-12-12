@@ -19,8 +19,7 @@ using Z42.Analyzers;
 
 public sealed class FrontLineResult {
     public CompilationUnit[] Cus; public string[] Files; public string[] Texts; public int Count;
-    // generator 有产出 ⇒ union 全 fresh 编译（调用方丢弃增量缓存）；跨 build 的 generator 身份失效
-    // 由增量 probe 的 handler 指纹兜底（BuildPaths._handlerFingerprint）。
+    // 有生成结果时，原始 CU 的缓存选择由 BuildSessionIncremental.SelectCached 在所有生成轮次结束后判定。
     public bool Regenerated;
     // generator 产出的 CU 文件名 + 文本（落盘与否由 driver 按 `[build] generated_dir` 决定）。
     public string[] GenFiles; public string[] GenTexts; public int GenCount;
@@ -55,6 +54,21 @@ public sealed class FrontLineResult {
 }
 
 public static class FrontLine {
+    // 仅 HostTarget 的内建 Forward 可复用。输入源码、编译器、配置与依赖已经过文件级
+    // probe；生成结果必须比较实际文本 GenTexts，不能用发射阶段的空占位 Texts。
+    internal static string GenerationKey(CompileInputs inp, FrontLineResult fl) {
+        if (!fl.Regenerated) { return ""; }
+        if (inp.AnalyzerZpkgCount != 0 || inp.GeneratorCount != 0 || inp.ModuleGeneratorCount != 0
+            || fl.Count <= inp.SrcCount || fl.HasErrors()) { return "unknown"; }
+        string[] parts = new string[fl.Count];
+        for (int i = 0; i < fl.Count; i++) {
+            string path = fl.Files[i];
+            if (i >= inp.SrcCount && fl.GenTexts[i] == "") { return "unknown"; }
+            string hash = i < inp.SrcCount ? inp.SrcHashes[i] : Std.Hashing.Murmur3.Hash128Hex(fl.GenTexts[i]);
+            parts[i] = path.Length.ToString() + ":" + path + ":" + hash + "\n";
+        }
+        return Std.Hashing.Murmur3.Hash128Hex(String.ConcatParts(parts, fl.Count));
+    }
 
     public static FrontLineResult Run(CompileInputs inp, ImportedSymbols imported) {
         FrontLineResult r = new FrontLineResult();

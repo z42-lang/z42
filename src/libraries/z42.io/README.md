@@ -19,6 +19,8 @@
 | `Stream.z42` | `Stream` | 流 base class（capability + Read/Write/Seek + ReadAllBytes / WriteAllBytes / ReadExactly） |
 | `MemoryStream.z42` | `MemoryStream` | `byte[]`-backed Stream（可写可增长 / 只读视图 + `ToArray()`） |
 | `FileStream.z42` | `FileStream` | OS 文件 Stream（Read / Write / Append，走 `VmCore.file_handles` slot table；`Seek` 拒绝负位置） |
+| `StreamBufferWriter.z42` | `StreamBufferWriter` | 向固定缓冲区直接填充字节，分段写入目标流 |
+| `ByteArrayPool.z42` | `ByteArrayPool` / `ByteArrayLease` | 按预算复用字节数组，独占租约归还时清零 |
 | `BufferedStream.z42` | `BufferedStream` | 单缓冲包装，合并小读写（默认 4 KB） |
 | `FileMode.z42` / `SeekOrigin.z42` | 常量类 | `FileStream` 构造模式（Read / Write / Append）/ `Seek` origin（Begin / Current / End） |
 | `TextReader.z42` / `TextWriter.z42` | `TextReader` / `TextWriter` | 字符读写基类（`IDisposable`） |
@@ -41,6 +43,10 @@ xtask test stdlib z42.io    # 本库全部 [Test]（含 core/IO 门面的 consol
 
 StringReader 的标量游标与批量写入边界由 `tests/string_reader.z42` 覆盖；
 批量拷贝、单字符和零 count 的基准位于 `benches/string_reader_copy_bench.z42`。
+
+`tests/stream_buffer_writer.z42` 覆盖固定窗口分段写入、提交边界、关闭和流异常。
+`tests/byte_array_pool.z42` 和 `tests/byte_array_pool_threads.z42` 覆盖租约、清零、预算与并发。
+`benches/byte_array_pool_bench.z42` 对比直接分配和池化成本。只在实测受益时接入，所有异步使用结束后才能归还。
 
 StreamWriter 的行写入基准位于 `benches/stream_writer_line_bench.z42`。
 

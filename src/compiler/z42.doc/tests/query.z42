@@ -76,6 +76,26 @@ void test_format_outline_and_show() {
 }
 
 [Test]
+void test_find_root_skips_empty_git_directory() {
+    string root = Directory.CreateTempDir("z42doc-root");
+    try {
+        string sandbox = Path.Join(root, "sandbox");
+        string work = Path.Join(sandbox, "work");
+        Directory.Create(Path.Join(root, ".git"));
+        File.WriteAllText(Path.Join(root, ".git/HEAD"), "ref: refs/heads/main\n");
+        Directory.Create(Path.Join(sandbox, ".git"));
+        Directory.Create(work);
+        _eq(root, SourceTree.FindRoot(work));
+
+        // worktree 的 .git 是文件，仍优先于上层仓库。
+        File.WriteAllText(Path.Join(work, ".git"), "gitdir: ../../.git/worktrees/work\n");
+        _eq(work, SourceTree.FindRoot(work));
+    } finally {
+        Directory.Delete(root, true);
+    }
+}
+
+[Test]
 void test_query_on_temp_tree_with_cache() {
     string root = Directory.CreateTempDir("z42doc");
     Directory.Create(Path.Join(root, "lib/src"));

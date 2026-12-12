@@ -536,7 +536,7 @@ jobs:
           # --no-rebuild：直接跑共享 .zbc；--shard 1/1 跑全量 golden 且不重复执行 cross-zpkg / multi-exe。
           xtask test e2e --mode jit --no-rebuild --shard 1/1 --jobs=4
 
-  # One matrix covers JIT's two shards and the three host-dependent interp legs.
+  # The planner emits JIT shards and interpreter runs not already assigned to test-host.
   stdlib-consistency:
     name: test-stdlib-${{ matrix.mode }}(${{ matrix.platform }})${{ matrix.shard && format(' shard {0}', matrix.shard) || '' }}
     timeout-minutes: 45
@@ -630,6 +630,18 @@ jobs:
         with:
           cache-key: ios-v2
           rust-targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      # Publish the host VM before cross-compiling, separately from simulator and release packs.
+      - name: Upload macOS ARM64 host VM for simulator tests
+        if: steps.refresh.outputs.needed != 'false'
+        uses: actions/upload-artifact@v7
+        with:
+          name: z42vm-macos-arm64
+          path: |
+            artifacts/build/runtime/release-dynamic/z42vm
+            artifacts/build/runtime/release-dynamic/*.dylib
+          retention-days: 3
+          if-no-files-found: error
 
       - name: Package ios-arm64 + iossim-arm64 (xtask package)
         if: steps.refresh.outputs.needed != 'false'
@@ -970,6 +982,8 @@ jobs:
           role: ios
       - uses: ./.github/actions/xtask-bootstrap-artifact
         if: steps.refresh.outputs.needed != 'false'
+        with:
+          vm: prebuilt-macos-arm64
       - name: Download prebuilt iossim-arm64 runtime pack
         if: steps.refresh.outputs.needed != 'false'
         uses: actions/download-artifact@v8

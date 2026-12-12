@@ -1,0 +1,34 @@
+namespace Z42BitSetBench;
+
+using Std.Collections;
+using Std.Harness;
+
+// Backward liveness transfer: liveIn = use ∪ ((left ∪ right) − def).
+// Reuse all five sets across iterations, including the destination.
+void measureLiveness(Bencher b, int length) {
+    var left = new BitSet(length);
+    var right = new BitSet(length);
+    var defined = new BitSet(length);
+    var used = new BitSet(length);
+    var live = new BitSet(length);
+    for (int i = 0; i < length; i++) {
+        left[i] = i % 2 == 0;
+        right[i] = i % 3 == 0;
+        defined[i] = i % 5 == 0;
+        used[i] = i % 7 == 0;
+    }
+    b.iter(() => {
+        live.SetAll(false);
+        live.UnionWith(left);
+        live.UnionWith(right);
+        live.ExceptWith(defined);
+        live.UnionWith(used);
+        GC.KeepAlive(live[length - 1]);
+    });
+}
+
+[Benchmark]
+void bench_bitset_liveness_64(Bencher b) { measureLiveness(b, 64); }
+
+[Benchmark]
+void bench_bitset_liveness_4096(Bencher b) { measureLiveness(b, 4096); }

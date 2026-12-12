@@ -1,0 +1,64 @@
+// tier: full
+// One process per jit-threshold (1, 2, 4, 8). Leave the OSR threshold fixed.
+// The initial burst calls Seed once, Twice twice, Four four times and Identity
+// eight times across two type arguments. Only Hot and its callee stay active.
+// Expected output: 1601360. Pass -- profile for phase times in ns.
+namespace Bench.JitCallThreshold;
+
+using Std;
+using Std.IO;
+using Std.Runtime;
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Seed(int x) {
+    int a = 3 * x + 1;
+    int b = 5 * x + 2;
+    if (a < b) { a = a * 7 + b; }
+    if (a > 100) { b = b + a / 2; }
+    if (b < 200) { a = a + 13; }
+    return a + b;
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Twice(int x) { return x * 2; }
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Four(int x) { return x + 4; }
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+T Identity<T>(T x) { return x; }
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Increment(int x) { return x + 1; }
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Hot(int x) {
+    for (int i = 0; i < 100000; i++) { x = Increment(x); }
+    return x;
+}
+
+void Main() {
+    string[] args = Environment.GetCommandLineArgs();
+    // Keep compilation of the clock wrapper out of the burst for thresholds 1..8.
+    for (int i = 0; i < 8; i++) { Clock.MonoNanos(); }
+    long start = Clock.MonoNanos();
+    int value = Seed(7);
+    for (int i = 0; i < 2; i++) { value = Twice(value); }
+    for (int i = 0; i < 4; i++) {
+        value = Four(value);
+        value = Identity<int>(value);
+        value = (int)Identity<long>((long)value);
+    }
+    long burst = Clock.MonoNanos();
+    for (int i = 0; i < 8; i++) { value = Hot(value); }
+    long warm = Clock.MonoNanos();
+    for (int i = 0; i < 8; i++) { value = Hot(value); }
+    long end = Clock.MonoNanos();
+    if (value != 1601360) { throw new Exception("wrong threshold checksum"); }
+    if (args.Length > 0 && args[0] == "profile") {
+        Console.WriteLine(value.ToString() + " burst_ns=" + (burst - start).ToString()
+            + " warmup_ns=" + (warm - burst).ToString() + " steady_ns=" + (end - warm).ToString());
+    } else {
+        Console.WriteLine(value);
+    }
+}

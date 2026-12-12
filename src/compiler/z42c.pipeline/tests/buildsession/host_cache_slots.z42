@@ -1,0 +1,71 @@
+namespace HostIncrementalTests;
+using Std.IO;
+using Std.Harness;
+using Z42.Pipeline;
+
+[Test]
+void test_host_cache_bounds_renames_and_rejects_interrupted_publication() {
+    BuildOptions o = _options("slot_rename", "int Value() { return 1; }\n");
+    try {
+        _ok(o);
+        string expected = _hash(o);
+        string manifest = Path.Join(_cache(o), "package.meta");
+        string old = File.ReadAllText(manifest);
+        string first = Path.Join(o.ProjectDir, "src/lib.z42");
+        string text = File.ReadAllText(first);
+        File.Delete(first);
+        for (int i = 0; i < 6; i++) {
+            string renamed = Path.Join(o.ProjectDir, "src/temp" + i.ToString() + ".z42");
+            File.WriteAllText(renamed, text);
+            Assert.Equal(1, _probe(o).Prep.Plan.FreshCount);
+            _ok(o);
+            Assert.Equal(0, _probe(o).Prep.Plan.FreshCount);
+            _freshMatches(o);
+            File.Delete(renamed);
+        }
+        // 模拟新槽已写完、包清单尚未更新就中止，然后撤销改名。
+        File.WriteAllText(manifest, old);
+        File.WriteAllText(first, text);
+        Assert.Equal(1, _probe(o).Prep.Plan.FreshCount);
+        _ok(o);
+        Assert.Equal(expected, _hash(o));
+        Assert.Equal(0, _probe(o).Prep.Plan.FreshCount);
+        int entries = 0;
+        foreach (string path in Directory.EnumerateRecursive(_cache(o))) {
+            if (path.EndsWith(".meta") || path.EndsWith(".zbc")) { entries++; }
+        }
+        Assert.Equal(3, entries);
+    } finally { Directory.Delete(o.ProjectDir, true); }
+}
+
+[Test]
+void test_host_cache_shared_root_keeps_other_project_and_legacy_files() {
+    BuildOptions a = _options("shared", "int Value() { return 1; }\n");
+    BuildOptions b = _options("shared", "int Value() { return 2; }\n");
+    try {
+        string shared = Path.Join(a.ProjectDir, "shared-cache");
+        a.Manifest.Build.HasCacheDir = true; a.Manifest.Build.CacheDir = shared;
+        b.Manifest.Build.HasCacheDir = true; b.Manifest.Build.CacheDir = shared;
+        Directory.Create(Path.Join(shared, "host-target/src"));
+        string legacy = Path.Join(shared, "host-target/src/lib.meta");
+        string cli = Path.Join(shared, "package.meta");
+        File.WriteAllText(legacy, "legacy");
+        File.WriteAllText(cli, "cli");
+        _ok(a);
+        _ok(b);
+        Assert.Equal(0, _probe(a).Prep.Plan.FreshCount);
+        string extra = Path.Join(a.ProjectDir, "src/extra.z42");
+        File.WriteAllText(extra, "int Read() { return Value(); }\n");
+        _ok(a);
+        File.Delete(extra);
+        _ok(a);
+        Assert.Equal(0, _probe(b).Prep.Plan.FreshCount);
+        _freshMatches(a);
+        _freshMatches(b);
+        Assert.Equal("legacy", File.ReadAllText(legacy));
+        Assert.Equal("cli", File.ReadAllText(cli));
+    } finally {
+        Directory.Delete(a.ProjectDir, true);
+        Directory.Delete(b.ProjectDir, true);
+    }
+}

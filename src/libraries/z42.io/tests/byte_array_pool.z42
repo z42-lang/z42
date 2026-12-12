@@ -1,0 +1,69 @@
+namespace Z42ByteArrayPoolTests;
+
+using Std.IO;
+using Std.Harness;
+
+[Test]
+void bucket_boundaries_and_bypass() {
+    Assert.Throws("ArgumentOutOfRangeException", () => new ByteArrayPool(-1));
+    var pool = new ByteArrayPool(200000);
+    Assert.Throws("ArgumentOutOfRangeException", () => pool.Rent(-1));
+    var empty = pool.Rent(0);
+    Assert.Equal(0, empty.Buffer().Length);
+    empty.Dispose();
+    var huge = pool.Rent(65537);
+    Assert.Equal(65537, huge.Buffer().Length);
+    huge.Dispose();
+    Assert.Equal(0, pool.RetainedBytes());
+    int total = 0;
+    for (int size = 64; size <= 65536; size = size * 2) {
+        var lease = pool.Rent(size / 2 + 1);
+        Assert.Equal(size, lease.Buffer().Length);
+        lease.Dispose();
+        total += size;
+        Assert.Equal(total, pool.RetainedBytes());
+    }
+    pool.Trim();
+    Assert.Equal(0, pool.RetainedBytes());
+}
+
+[Test]
+void return_clears_full_capacity_and_invalidates_only_that_lease() {
+    var pool = new ByteArrayPool(128);
+    var first = pool.Rent(1);
+    byte[] original = first.Buffer();
+    for (int i = 0; i < original.Length; i++) { original[i] = 99; }
+    first.Dispose();
+    Assert.Throws("InvalidOperationException", () => first.Buffer());
+    var next = pool.Rent(64);
+    byte[] reused = next.Buffer();
+    Assert.True(Object.ReferenceEquals(original, reused));
+    for (int i = 0; i < reused.Length; i++) { Assert.Equal(0, (int)reused[i]); }
+    reused[0] = 5;
+    first.Dispose();
+    var other = pool.Rent(64);
+    Assert.False(Object.ReferenceEquals(reused, other.Buffer()));
+    Assert.Equal(5, (int)reused[0]);
+    other.Dispose();
+    next.Dispose();
+    Assert.Equal(64, pool.RetainedBytes());
+}
+
+[Test]
+void budget_is_shared_and_trim_preserves_active_leases() {
+    var pool = new ByteArrayPool(65536);
+    var small = pool.Rent(64);
+    var large = pool.Rent(65536);
+    var active = pool.Rent(4096);
+    active.Buffer()[0] = 7;
+    small.Dispose();
+    large.Dispose();
+    Assert.Equal(64, pool.RetainedBytes());
+    pool.Trim();
+    Assert.Equal(7, (int)active.Buffer()[0]);
+    active.Dispose();
+    Assert.Equal(4096, pool.RetainedBytes());
+    var disabled = new ByteArrayPool(0);
+    disabled.Rent(64).Dispose();
+    Assert.Equal(0, disabled.RetainedBytes());
+}

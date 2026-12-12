@@ -1,0 +1,131 @@
+namespace Z42StreamBufferWriterTests;
+
+using Std.IO;
+using Std.Harness;
+
+class Sink : Stream {
+    public int Writes;
+    public int Flushes;
+    public int Bytes;
+    public bool FailWrite;
+    public bool FailFlush;
+    public bool Closed;
+
+    public override bool CanWrite() { return true; }
+    public override void Write(byte[] buffer, int offset, int count) {
+        this.Writes = this.Writes + 1;
+        if (this.FailWrite) {
+            this.Bytes = this.Bytes + 1;
+            throw new IOException("partial write");
+        }
+        this.Bytes = this.Bytes + count;
+    }
+    public override void Flush() {
+        this.Flushes = this.Flushes + 1;
+        if (this.FailFlush) { throw new IOException("flush failed"); }
+    }
+    public override void Close() { this.Closed = true; }
+}
+
+[Test]
+void bounded_windows_preserve_order_and_leave_destination_open() {
+    MemoryStream dest = new MemoryStream();
+    var writer = new StreamBufferWriter(dest, 7);
+    for (int i = 0; i < 1025; i = i + 1) {
+        byte[] bytes = writer.GetBuffer(0);
+        Assert.Equal(7, bytes.Length);
+        Assert.Equal(i % 7, writer.Offset());
+        bytes[writer.Offset()] = (byte)(i % 251);
+        writer.Advance(1);
+    }
+    byte[] tail = writer.GetBuffer(7);
+    Assert.Equal(0, writer.Offset());
+    Assert.Equal(1025L, dest.Length());
+    tail[0] = 123;
+    writer.Close();
+    writer.Dispose();
+    Assert.True(dest.CanWrite());
+    byte[] result = dest.ToArray();
+    Assert.Equal(1025, result.Length);
+    for (int i = 0; i < result.Length; i = i + 1) { Assert.Equal(i % 251, (int)result[i]); }
+}
+
+[Test]
+void invalid_requests_leave_the_current_window_intact() {
+    var sink = new Sink();
+    Assert.Throws("ArgumentOutOfRangeException", () => new StreamBufferWriter(sink, 0));
+    Assert.Throws("ArgumentNullException", () => new StreamBufferWriter(null, 4));
+    Assert.Throws("NotSupportedException", () => new StreamBufferWriter(new MemoryStream(new byte[1]), 4));
+    var writer = new StreamBufferWriter(sink, 4);
+    Assert.Throws("ArgumentOutOfRangeException", () => writer.GetBuffer(-1));
+    Assert.Throws("ArgumentOutOfRangeException", () => writer.GetBuffer(5));
+    Assert.Throws("InvalidOperationException", () => writer.Offset());
+    byte[] first = writer.GetBuffer(1);
+    first[writer.Offset()] = 42;
+    writer.Advance(1);
+    Assert.Throws("InvalidOperationException", () => writer.Advance(0));
+    writer.GetBuffer(3);
+    Assert.Throws("InvalidOperationException", () => writer.GetBuffer(1));
+    Assert.Throws("InvalidOperationException", () => writer.Flush());
+    Assert.Throws("ArgumentOutOfRangeException", () => writer.Advance(-1));
+    Assert.Throws("ArgumentOutOfRangeException", () => writer.Advance(4));
+    Assert.Throws("ArgumentOutOfRangeException", () => writer.Advance(int.MaxValue));
+    Assert.Equal(1, writer.Offset());
+    writer.Advance(0);
+    Assert.Equal(0, sink.Writes);
+    writer.Close();
+    Assert.Throws("InvalidOperationException", () => writer.GetBuffer(1));
+    Assert.Equal(1, sink.Bytes);
+    Assert.Equal(1, sink.Flushes);
+    Assert.False(sink.Closed);
+}
+
+[Test]
+void partial_write_failure_does_not_replay_on_close() {
+    var sink = new Sink();
+    sink.FailWrite = true;
+    var writer = new StreamBufferWriter(sink, 2);
+    byte[] bytes = writer.GetBuffer(2);
+    bytes[0] = 1;
+    bytes[1] = 2;
+    writer.Advance(2);
+    Assert.Throws("IOException", () => writer.GetBuffer(0));
+    Assert.Throws("InvalidOperationException", () => writer.Flush());
+    writer.Close();
+    Assert.Equal(1, sink.Writes);
+    Assert.Equal(1, sink.Bytes);
+    Assert.False(sink.Closed);
+}
+
+[Test]
+void retrying_flush_does_not_duplicate_committed_bytes() {
+    var sink = new Sink();
+    sink.FailFlush = true;
+    var writer = new StreamBufferWriter(sink, 4);
+    byte[] bytes = writer.GetBuffer(1);
+    bytes[0] = 42;
+    writer.Advance(1);
+    Assert.Throws("IOException", () => writer.Close());
+    sink.FailFlush = false;
+    writer.Dispose();
+    writer.Close();
+    Assert.Equal(1, sink.Writes);
+    Assert.Equal(1, sink.Bytes);
+    Assert.Equal(2, sink.Flushes);
+    Assert.False(sink.Closed);
+}
+
+[Test]
+void close_discards_only_the_uncommitted_suffix() {
+    var dest = new MemoryStream();
+    var writer = new StreamBufferWriter(dest, 4);
+    byte[] bytes = writer.GetBuffer(2);
+    bytes[0] = 7;
+    bytes[1] = 8;
+    writer.Advance(2);
+    byte[] extra = writer.GetBuffer(1);
+    extra[writer.Offset()] = 9;
+    writer.Close();
+    Assert.Equal(2L, dest.Length());
+    Assert.Equal(8, (int)dest.ToArray()[1]);
+}

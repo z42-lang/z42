@@ -1,0 +1,44 @@
+namespace Z42ByteArrayPoolBench;
+
+using Std.IO;
+using Std.Harness;
+
+void Batch(ByteArrayPool pool, int size, int iterations) {
+    for (int i = 0; i < iterations; i++) {
+        if (pool == null) {
+            byte[] bytes = new byte[size];
+            bytes[0] = 42;
+            GC.KeepAlive(bytes);
+        } else {
+            var lease = pool.Rent(size);
+            byte[] bytes = lease.Buffer();
+            bytes[0] = 42;
+            GC.KeepAlive(bytes);
+            lease.Dispose();
+        }
+    }
+}
+
+[Benchmark]
+void fresh_64() { Batch(null, 64, 1024); }
+
+[Benchmark]
+void pooled_64() { Batch(new ByteArrayPool(65536), 64, 1024); }
+
+[Benchmark]
+void fresh_4k() { Batch(null, 4096, 256); }
+
+[Benchmark]
+void pooled_4k() { Batch(new ByteArrayPool(65536), 4096, 256); }
+
+[Benchmark]
+void fresh_64k() { Batch(null, 65536, 64); }
+
+[Benchmark]
+void pooled_64k() { Batch(new ByteArrayPool(65536), 65536, 64); }
+
+[Benchmark]
+void fresh_oversize() { Batch(null, 65537, 64); }
+
+[Benchmark]
+void pooled_oversize() { Batch(new ByteArrayPool(65536), 65537, 64); }

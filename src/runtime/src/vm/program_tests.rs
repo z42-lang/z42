@@ -607,3 +607,20 @@ fn exit_diagnostics_are_scoped_to_the_application_vm() {
         assert_eq!(reports.len(), expected_reports, "{case}: {stderr}");
     }
 }
+
+// Place the compiled scenario beside its dependency packages, then run
+// CALL_PROBE_FILE=... CALL_PROBE_ENTRY=... cargo test -p z42 --lib profile_interp_calls -- --ignored --nocapture
+#[cfg(feature = "interp")]
+#[test]
+#[ignore = "requires a compiled interpreter scenario and entry name"]
+fn profile_interp_calls() {
+    let path = std::env::var("CALL_PROBE_FILE").unwrap();
+    let entry = std::env::var("CALL_PROBE_ENTRY").unwrap();
+    let options = LoadOptions { mode: ExecMode::Interp, ..Default::default() };
+    let search = crate::vm::resolve_package_search(
+        &path, std::path::Path::new(&path).parent(), &*options.vfs, crate::config::runtime_config(),
+    );
+    let program = LoadedProgram::load_file_with_package_search(&path, search, None, options).unwrap();
+    let counts = crate::exec::interp::call_probe::measure(|| program.run_entry(Some(&entry)).unwrap());
+    println!("{entry} {counts:?}");
+}

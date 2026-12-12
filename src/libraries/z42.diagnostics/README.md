@@ -37,6 +37,21 @@ RuntimeCounters c = RuntimeStats.Counters();
 Console.WriteLine("allocations so far: " + c.Allocations.ToString());
 ```
 
+## 服务示例
+
+[service-log](../../../examples/stdlib/cli/service-log/src/Service.z42) 在应用层组合配置与输出。默认最低等级为 `info`。程序依次读取 [TOML 文件](../../../examples/stdlib/cli/service-log/service.toml) 的 `level`、非空环境变量 `SERVICE_LOG_LEVEL` 和命令行第二个参数，后一项覆盖前一项。取值为小写 `trace`、`debug`、`info`、`warn` 或 `error`。各层都要合法，配置错误以状态码 2 退出。
+
+在仓库根目录运行。配置文件将最低等级设为 `warn`，显式指定 `info` 可看到一条请求日志。
+
+```sh
+sample=examples/stdlib/cli/service-log
+z42 run "$sample" --example service -- "$sample/service.toml" info
+z42 test "$sample" --release
+z42 bench "$sample" --release
+```
+
+默认输出沿用 `Log.Info` 的 stderr。自定义输出见[注入 TextWriter 的测试](../../../examples/stdlib/cli/service-log/tests/service_tests.z42)。多个线程应共享同一 `Service` 实例。调用方负责关闭写入器，写入失败和同线程重入异常直接传给调用方。
+
 ## 如何测试验证
 
 ```bash

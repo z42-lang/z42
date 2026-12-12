@@ -1,0 +1,66 @@
+namespace ServiceExample;
+using Std.Diagnostics;
+using Std.IO;
+using Std.Threading;
+using Std.Time;
+using Std.Toml;
+
+/// 服务示例的日志配置。
+public static class Settings {
+    /// 依次验证 TOML、环境变量和命令行，后者优先。省略全部配置时使用 Info。
+    public static int Level(string text, string env, string? arg) {
+        TomlValue root = TomlValue.Parse(text);
+        int level = LogLevel.Info;
+        foreach (var key in root.Keys()) {
+            if (key != "level" || !root.Get(key).IsString()) {
+                throw new ArgumentException("expected a string level");
+            }
+            level = Settings.Parse(root.Get(key).AsString());
+        }
+        if (env != "") { level = Settings.Parse(env); }
+        if (arg != null) { level = Settings.Parse(arg); }
+        return level;
+    }
+
+    private static int Parse(string value) {
+        for (int i = LogLevel.Trace; i <= LogLevel.Error; i++) {
+            if (LogLevel.Name(i).ToLower() == value) { return i; }
+        }
+        throw new ArgumentException("invalid log level");
+    }
+}
+
+/// 携带凭据的示例请求。
+public sealed class Request {
+    /// 允许写入日志的请求编号。
+    public int Id;
+    /// 仅供认证使用，禁止写入日志。
+    public string Authorization;
+    /// 保存请求编号和认证信息。
+    public Request(int id, string authorization) {
+        this.Id = id;
+        this.Authorization = authorization;
+    }
+}
+
+/// 向默认日志或调用方提供的写入器记录请求完成事件。
+public sealed class Service {
+    private Mutex<TextWriter> _output;
+    /// 借用写入器，传入 null 时沿用默认日志。调用方负责刷新和关闭。
+    public Service(TextWriter? writer) {
+        if (writer != null) { this._output = new Mutex<TextWriter>(writer); }
+    }
+
+    /// 通过级别过滤后仅记录请求编号。同一实例串行写入，写入异常传给调用方。
+    public void Completed(Request request) {
+        if (!Log.IsEnabled(LogLevel.Info)) { return; }
+        // Allowlist numeric metadata only. Never serialize the request or its headers.
+        var fields = new LogFields().Add("request", request.Id.ToString());
+        if (this._output == null) { Log.Info("completed", fields); return; }
+        string line = Log.FormatHeader(LogLevel.Info, DateTime.UtcNow()) + " completed" + fields.Format() + "\n";
+        this._output.Lock((TextWriter writer) => {
+            writer.Write(line);
+            return writer;
+        });
+    }
+}

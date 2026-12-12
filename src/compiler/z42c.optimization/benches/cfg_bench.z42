@@ -52,3 +52,59 @@ public static class LoopCfgFixture {
             new string[0], 0, new int[0], 0, new IrLineEntry[0], 0, new IrLocalVarEntry[0], 0);
     }
 }
+
+[Benchmark]
+void bench_loop_reuse_unmarked_256(Bencher b) {
+    var m = LoopReuseFixture.Make(256, false);
+    b.iter(() => { IrLoopAllocReuse.Run(m); GC.KeepAlive(m); });
+}
+
+public static class LoopReuseFixture {
+    public static IrModule Make(int n, bool marked) {
+        var f = LoopCfgFixture.Make(n, 1);
+        var size = new TypedReg(0, IrType.I64);
+        var arr = new TypedReg(1, IrType.Ref);
+        for (int i = 0; i < n - 1; i = i + 1) {
+            var dst = i == 0 ? size : new TypedReg(i + 1, IrType.I64);
+            f.Blocks[i].Instrs = new IrInstr[] { new ConstI64Instr(dst, "1") };
+            f.Blocks[i].InstrCount = 1;
+        }
+        f.MaxReg = n;
+        var alloc = new ArrayNewInstr(arr, size, IrType.I64, "i64");
+        alloc.StackAlloc = marked;
+        f.Blocks[n - 1].Instrs = new IrInstr[] { alloc };
+        f.Blocks[n - 1].InstrCount = 1;
+        return new IrModule("reuse", new string[] { "" }, 1, new IrClassDesc[0], 0, new IrFunction[] { f }, 1);
+    }
+}
+
+[Benchmark]
+void bench_licm_16_loops(Bencher b) {
+    b.iter(() => {
+        var f = LicmFixture.Make(16, 8);
+        IrLicm.Run(f, Opt.Licm, null);
+        GC.KeepAlive(f);
+    });
+}
+
+public static class LicmFixture {
+    // 串联循环，每个循环有独立的 pre-header、条件头和回边块。
+    public static IrFunction Make(int loops, int width) {
+        var f = LoopCfgFixture.Make(loops * 3 + 1, 0);
+        f.ParamCount = 1;
+        f.MaxReg = loops * width;
+        for (int i = 0; i < loops; i = i + 1) {
+            int h = 3 * i + 1;
+            var body = f.Blocks[h + 1];
+            f.Blocks[h].Term = new BrCondTerm(new TypedReg(0, IrType.Bool), body.Label, f.Blocks[h + 2].Label);
+            body.Term = new BrTerm(f.Blocks[h].Label);
+            body.Instrs = new IrInstr[width];
+            body.InstrCount = width;
+            for (int j = 0; j < width; j = j + 1) {
+                var dst = new TypedReg(1 + i * width + j, IrType.I64);
+                body.Instrs[j] = new ConstI64Instr(dst, "1");
+            }
+        }
+        return f;
+    }
+}

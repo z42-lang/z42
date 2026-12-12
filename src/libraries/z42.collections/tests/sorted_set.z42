@@ -105,3 +105,22 @@ void test_string_set_sorted() {
     Assert.Equal("banana", arr[1]);
     Assert.Equal("cherry", arr[2]);
 }
+
+[Test]
+void test_mixed_order_and_duplicates_across_growth() {
+    var set = new SortedSet<int>();
+    // 模 256 的满周期伪随机序列，恰好覆盖所有键。
+    int key = 17;
+    for (int i = 0; i < 256; i++) {
+        key = (key * 109 + 37) % 256;
+        Assert.True(set.Add(key));
+    }
+    for (int i = 0; i < 256; i++) {
+        Assert.False(set.Add(i % 8));
+    }
+    int[] values = set.ToArray();
+    Assert.Equal(256, values.Length);
+    for (int i = 0; i < values.Length; i++) {
+        Assert.Equal(i, values[i]);
+    }
+}

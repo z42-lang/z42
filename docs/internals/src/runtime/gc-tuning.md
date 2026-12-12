@@ -50,7 +50,20 @@ GC 的「何时自动回收」由几个**比率魔数**决定（near-limit 90%�
 | `Z42_GC_PHASES` | 把那一行停顿**拆开**：每个阶段一行耗时 + 处理条目数，外加一行「这次回收是被哪个闸门触发的」 | `gc/phase_timer.rs` |
 | `Z42_GC_VERIFY_CARDS` | **分代专用**：每次 minor 开始前从头核对记忆集不变量（老对象 / 老数组持有年轻引用 ⇒ 它在记忆集里），不成立就 panic 并报出属主——漏写屏障在第一次 minor 就现形，而不是几次回收后的 UAF。O(老年代)/次，只用于排障与压力测试。见 [GC · 记忆集不变量核对](gc-barriers.md#记忆集不变量核对z42_gc_verify_cards) | `gc/heap/card_verify.rs` |
 
-`Z42_GC_PHASES=1` 的一次 minor、和随后被年轻代策略换成的一次 tenure，长这样（`z42c` 工作区构建）：
+**读数边界。** 经 VM 发起的自动收集先记录 `vm/suspend all`，包括等待其他线程到达安全点及暂停准备。它在停顿直方图计时之前结束。若另一个收集者接管请求，这行后面可能没有本次收集。独立堆没有这一步。
+
+| 子阶段 | 括号内的计数 |
+|---|---|
+| `minor/pinned roots` | 从固定根和强句柄复制到队列的条目 |
+| `minor/cycle roots` | 检查过的 SATB 和灰队列条目，包含被跳过的老条目 |
+| `minor/external roots` | 外部扫描器提交的根，未去重 |
+| `minor/remembered owners` | 扫过的记忆集属主，单个大数组也只算一个 |
+| `minor/bfs` | 广度遍历弹出的条目，含重复引用和穿透的老根 |
+| `minor/promoted owners` | 晋升后需检查跨代引用的属主 |
+
+前五项包含在 `minor mark` 中，后者的计数是首次标记的年轻对象数。`minor/promoted owners` 包含在 `minor/var sweep` 和上层 `minor sweep` 中，只计晋升后的记忆集维护。分析总耗时时不要重复累加父子阶段。逐行输出本身也有开销，定位后关闭诊断复测。
+
+以下节选一次 minor 和随后被年轻代策略换成的一次 tenure（`z42c` 工作区构建）。
 
 ```text
 z42-gc:   trip minor  gate 10.6M  grown 10.6M  (last freed 13.7M)  unit 16.0M at 139 B/alloc
@@ -137,7 +150,7 @@ nursery 是**测出来的量**、不是常量：每次 minor 结束时
 | 来源 | 量级（实测） | 为什么与 nursery 无关 |
 |---|---|---|
 | 记忆集穿透 | 每个记着的老属主（含大数组）整个穿过一遍 | 与老年代里持有年轻引用的属主成比例 |
-| 增量 major 的 grey 队列 | `13_gc_large_heap --large` 上 **108 142** 个老条目，**每次** minor 都重新遍历 | 周期开着就一直是 minor 的根 |
+| 增量 major 的灰队列和 SATB 队列 | 按队列长度检查年龄，只有年轻条目入队 | 周期未结束时必须保护标记器仍在使用的年轻对象 |
 
 所以模型不会收敛到目标值，而是停在这个地板上：目标设 10 ms 时，`z42c.semantics` 落在
 **15.1 ms**（原 23.5），合成负载落在 ~25 ms。再往下缩只是让固定成本乘更多遍 ——

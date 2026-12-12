@@ -1,0 +1,8 @@
+[project]
+name = "sample.service.log"
+version = "0.1.0"
+kind = "lib"
+
+[[example]]
+name = "service"
+include = ["main.z42"]

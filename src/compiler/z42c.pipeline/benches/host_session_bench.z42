@@ -32,9 +32,30 @@ public sealed class HostFixture {
         this._compiler = new Z42cCompiler();
     }
 
+    public void UseCore() {
+        string core = Path.Join(Environment.GetEnvironmentVariable("Z42_LIBS", ""), "z42.core.zpkg");
+        string lib = Path.Join(this.Root, "lib");
+        Directory.Create(lib);
+        string path = Path.Join(lib, "z42.core.zpkg");
+        File.WriteAllBytes(path, File.ReadAllBytes(core));
+        this._request.Deps = new string[] { path };
+    }
+
     public void Build() {
         CompileResult result = this._compiler.Compile(this._request);
         if (!result.Ok) { throw new Exception(result.Diagnostics); }
+    }
+
+    public void WritePartialPairs(int pairs) {
+        string heads = "namespace Example;\n";
+        string tails = heads;
+        for (int i = 0; i < pairs; i = i + 1) {
+            string name = "public partial class Pair" + i.ToString();
+            heads = heads + name + " { public int Read() { return this.Value; } }\n";
+            tails = tails + name + " { public int Value; }\n";
+        }
+        File.WriteAllText(Path.Join(this.Root, "src/Item0.z42"), heads);
+        File.WriteAllText(Path.Join(this.Root, "src/Item1.z42"), tails);
     }
 
     public string Hash() {
@@ -48,9 +69,10 @@ public sealed class HostFixture {
     }
 }
 
-void exercise(Bencher b, int files, bool release, bool incremental) {
+void exercise(Bencher b, int files, bool release, bool incremental, int pairs = 0) {
     HostFixture fixture = new HostFixture(files, release, incremental);
     try {
+        if (pairs > 0) { fixture.WritePartialPairs(pairs); }
         fixture.Build();
         string expected = fixture.Hash();
         b.iter(() => { fixture.Build(); });
@@ -62,6 +84,9 @@ void exercise(Bencher b, int files, bool release, bool incremental) {
 void bench_host_noop_8_files(Bencher b) { exercise(b, 8, false, true); }
 
 [Benchmark]
+void bench_host_noop_64_partial_pairs(Bencher b) { exercise(b, 2, false, true, 64); }
+
+[Benchmark]
 void bench_host_noop_release_8_files(Bencher b) { exercise(b, 8, true, true); }
 
 [Benchmark]
@@ -70,10 +95,140 @@ void bench_host_noop_1_file(Bencher b) { exercise(b, 1, false, true); }
 [Benchmark]
 void bench_host_forced_fresh_8_files(Bencher b) { exercise(b, 8, false, false); }
 
+[Benchmark]
+void bench_host_forward_noop(Bencher b) {
+    HostFixture fixture = new HostFixture(8, false, true);
+    try {
+        fixture.UseCore();
+        File.WriteAllText(Path.Join(fixture.Root, "src/Service.z42"),
+            "namespace Example;\npublic interface IG { int Hi(); }\n"
+            + "public class G : IG { public int Hi() { return 1; } }\n"
+            + "public class Svc { [Forward(typeof(IG))] private G _g; public Svc() { this._g = new G(); } }\n");
+        fixture.Build();
+        string expected = fixture.Hash();
+        b.iter(() => { fixture.Build(); });
+        if (fixture.Hash() != expected) { throw new Exception("Forward changed unchanged-source products"); }
+    } finally { Directory.Delete(fixture.Root, true); }
+}
+
+// One host process, short-lived sessions, two versions of a dependency at the
+// same path. Keep forced collections, source edits and hash checks outside Run.
+byte[] dependency(string dir, string version, string extra) {
+    Directory.Create(Path.Join(dir, "src"));
+    string manifest = Path.Join(dir, "z42.toml");
+    File.WriteAllText(manifest, "[project]\nname = \"bench.dep\"\nversion = \"" + version + "\"\nkind = \"lib\"\n");
+    File.WriteAllText(Path.Join(dir, "src/dep.z42"), "namespace Dep;\npublic class Item { public int Value; " + extra + " }\n");
+    CollectingReporter rep = new CollectingReporter();
+    BuildOptions o = new BuildOptions(ManifestLoader.Load(manifest), dir, BuildRole.HostTarget, false, rep);
+    o.OutputZpkg = Path.Join(dir, "out/bench.dep.zpkg");
+    if (new BuildSession(o).Run().Code != BuildExit.Ok) { throw new Exception(rep.ErrorsText()); }
+    return File.ReadAllBytes(o.OutputZpkg);
+}
+
+ProjectManifest lifetimeProject(string dir, string libs) {
+    Directory.Create(Path.Join(dir, "src"));
+    Directory.Create(libs);
+    string core = Path.Join(libs, "z42.core.zpkg");
+    File.WriteAllBytes(core, File.ReadAllBytes(Path.Join(Environment.GetEnvironmentVariable("Z42_LIBS", ""), "z42.core.zpkg")));
+    File.WriteAllText(Path.Join(dir, "src/service.z42"), "namespace Client;\n"
+        + "public interface IG { int Hi(); }\npublic class G : IG { public int Hi() { return 1; } }\n"
+        + "public class Svc { [Forward(typeof(IG))] private G _g; public Svc() { this._g = new G(); } }\n");
+    File.WriteAllText(Path.Join(dir, "src/part.z42"), "namespace Client;\npublic partial class C { public int Value; }\n");
+    string manifest = Path.Join(dir, "z42.toml");
+    File.WriteAllText(manifest, "[project]\nname = \"bench.client\"\nversion = \"0.1.0\"\nkind = \"lib\"\n"
+        + "[dependencies]\n\"bench.dep\" = \"0.1.0\"\n");
+    return ManifestLoader.Load(manifest);
+}
+
+void generations(string root) {
+    byte[] v1 = dependency(Path.Join(root, "dep"), "0.1.0", "");
+    byte[] v2 = dependency(Path.Join(root, "dep"), "0.1.1", "public int Other;");
+    string dir = Path.Join(root, "app");
+    string libs = Path.Join(root, "libs");
+    ProjectManifest pm = lifetimeProject(dir, libs);
+    string dep = Path.Join(libs, "bench.dep.zpkg");
+    string cache = Path.Join(BuildLayout.Resolve(pm, dir, false).CacheDir, "host-target");
+    string expected = "";
+    string warnings = "";
+    string extra = "";
+    Console.WriteLine("round,run_ns,sources,cached,reused,meta_keys,heap_bytes,pinned");
+    for (int i = 0; i <= 100; i++) {
+        int phase = i % 5;
+        if (phase == 0 || phase == 2) {
+            DepScanCache.InvalidateOutput(dep);
+            File.WriteAllBytes(dep, phase == 0 ? v1 : v2);
+        }
+        if (phase == 1) {
+            extra = Path.Join(dir, "src/temp" + i.ToString() + ".z42");
+            File.WriteAllText(extra, "namespace Client;\npublic class Temp { }\n");
+        }
+        if (phase == 3) { File.Delete(extra); }
+        string value = phase == 1 ? "2" : "1";
+        File.WriteAllText(Path.Join(dir, "src/lib.z42"), "namespace Client;\nusing Dep;\n"
+            + "public partial class C { public int Read(Item item) { return item.Value + " + value + "; } }\n");
+        CollectingReporter rep = new CollectingReporter();
+        BuildOptions o = new BuildOptions(pm, dir, BuildRole.HostTarget, false, rep);
+        o.Incremental = true;
+        o.MeasureCompilation = true;
+        o.BaseLibs = new string[] { libs }; o.BaseLibsN = 1;
+        o.OutputZpkg = Path.Join(dir, "out/app.zpkg");
+        BuildSession session = new BuildSession(o);
+        long start = Clock.MonoNanos();
+        BuildResult result = session.Run();
+        long elapsed = Clock.MonoNanos() - start;
+        if (result.Code != BuildExit.Ok) { throw new Exception(rep.ErrorsText()); }
+        if (phase == 0) {
+            string hash = Std.Hashing.Murmur3.Hash128Hex(File.ReadAllBytes(o.OutputZpkg));
+            if (i == 0) { expected = hash; warnings = rep.WarningsText(); }
+            if (hash != expected || rep.WarningsText() != warnings) { throw new Exception("undo changed host output"); }
+        }
+        int keys = 0;
+        int modules = 0;
+        foreach (var name in Directory.EnumerateRecursive(cache)) {
+            if (name.EndsWith(".meta")) { keys++; }
+            if (name.EndsWith(".zbc")) { modules++; }
+        }
+        // 夹具最多同时有四份源码，改名和删除不应累积历史路径。
+        if (keys > 5 || modules > 4) { throw new Exception("unbounded host source cache"); }
+        CompileStageReport report = session.Report;
+        int sources = phase == 1 || phase == 2 ? 4 : 3;
+        if (report.SourceCount != sources || !report.Regenerated || (phase == 4 && report.ReusedIr != sources)) {
+            throw new Exception("expected generated units and full original IR reuse on unchanged input");
+        }
+        GC.ForceCollect();
+        HeapStats stats = GC.GetStats();
+        Console.WriteLine(i.ToString() + "," + elapsed.ToString() + "," + report.SourceCount.ToString()
+            + "," + report.CachedInputs.ToString() + "," + report.ReusedIr.ToString() + "," + keys.ToString()
+            + "," + stats.UsedBytes.ToString() + "," + stats.RootsPinned.ToString());
+    }
+}
+
+void lifetime() {
+    string root = File.CreateTempDir("host-lifetime");
+    try {
+        generations(root);
+        GC.ForceCollect();
+        Console.WriteLine("closed_heap_bytes=" + GC.UsedBytes().ToString());
+    } finally {
+        // The decoder memo belongs to the process, not to a BuildSession.
+        DepScanCache.InvalidateOutput(Path.Join(root, "libs/bench.dep.zpkg"));
+        DepScanCache.InvalidateOutput(Path.Join(root, "libs/z42.core.zpkg"));
+        Directory.Delete(root, true);
+    }
+    GC.ForceCollect();
+    Console.WriteLine("evicted_heap_bytes=" + GC.UsedBytes().ToString());
+}
+
 void Main() {
+    string[] args = Environment.GetCommandLineArgs();
+    if (args.Length > 0 && args[0] == "lifetime") { lifetime(); return; }
     var b = Bencher.fixed(2, 8);
+    bench_host_forward_noop(b);
+    b.printSummary("host_forward_noop");
     bench_host_noop_8_files(b);
     b.printSummary("host_noop_8_files");
+    bench_host_noop_64_partial_pairs(b);
+    b.printSummary("host_noop_64_partial_pairs");
     bench_host_noop_release_8_files(b);
     b.printSummary("host_noop_release_8_files");
     bench_host_noop_1_file(b);

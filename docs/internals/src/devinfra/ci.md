@@ -45,7 +45,8 @@ regen 一次 golden `.zbc`、连同 `.z42` 布局打成 `current-sdk-ubuntu-late
 取的是同一份（只有 z42vm 按宿主 cargo 现编）。
 
 `xtask-bootstrap-artifact` 按消费方选择 VM 准备方式与 Rust 工具链安装。默认 `vm: build` 在本机编 release VM 和原生库。
-所有 Linux x64 下游消费方（包括不调 Cargo 的 `compile-test-assets`、`compiler-checks`、`test stdlib --no-build`、`publish-nightly`，以及只需要交叉编译或静态库的 `package-android`、`package-wasm`、`test-wasm`、`test-android`、`test-desktop`）均使用 `vm: prebuilt`，直接复用 `compile-toolchain` 上传的 `z42vm-linux-x64`（VM 与同目录 cdylib），其他宿主仍在本机编译。
+所有 Linux x64 下游消费方（包括不调 Cargo 的 `compile-test-assets`、`compiler-checks`、`test stdlib --no-build`、`publish-nightly`，以及只需要交叉编译或静态库的 `package-android`、`package-wasm`、`test-wasm`、`test-android`、`test-desktop`）均使用 `vm: prebuilt`，直接复用 `compile-toolchain` 上传的 `z42vm-linux-x64`（VM 与同目录 cdylib）。
+iOS 模拟器测试通过 `vm: prebuilt-macos-arm64` 复用同一轮 `package-ios` 交叉编译前上传的 macOS ARM64 宿主 VM 和动态库。每片仍需校验宿主、启动 VM、下载独立的模拟器运行时包并运行 Xcode 测试。缺少宿主库或 VM 无法启动会直接报错。其他宿主仍在本机编译。
 需要后续执行 Cargo 的预编译消费方通过 `rust-targets` 或显式 `setup-rust: "true"` 安装 Rust 与 Swatinem 缓存，不重复编译宿主 release VM。
 `package-host` 使用 `vm: deferred` 只准备 Rust 和缓存；`package sdk` 构建完整 components 运行时图，并用同一图的 VM 编译及发布工具链程序，不再预先构建另一套普通 release VM。组件单测目标、统一 feature 和发行包验证仍保留。
 
@@ -283,7 +284,7 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 | `compile-test-assets(linux-x64)` | `assemble-current-sdk` | `test_assets` | — |
 | `test-consume(linux-x64)` | `consume-current-sdk` | 随 `compile-test-assets` | — |
 | `test-vm-jit(<plat>)` | `vm-jit-consistency` | `vm ‖ compiler` | linux-x64 / linux-arm64 / windows-x64 |
-| `test-stdlib-<mode>(<plat>)` | `stdlib-consistency` | `stdlib` | Linux JIT 2 shard + 每日 ARM64 JIT；多平台 interp 由规划器生成 |
+| `test-stdlib-<mode>(<plat>)` | `stdlib-consistency` | `stdlib` | Linux JIT 默认两片，PR 仅选中一个测试工程时不分片；每日另跑 ARM64 JIT；多平台 interp 由规划器生成 |
 | `compiler-checks(linux-x64)` | `compiler-checks` | `compiler_checks` | — |
 | `package-host(<plat>)` | `host-package` | `host_package` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
 | `package-ios(macos-arm64)` | `package-ios` | `platform_package ‖ ios` | — |
@@ -348,8 +349,8 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 其余 OS（`linux-arm64`、`macos-arm64`、`windows-x64`）再多跳 `cross-zpkg,bench` 以及 OS 无关的静态检查
 （`doc-links,diagcodes,flows,ci-shell,proc-env,layout,versions,doc-lints,readme-tree`），只保留各自平台真正依赖 OS/架构的验证。
 各腿下载 `ci-plan` artifact，用 `xtask ci test-host --plan artifacts/ci-plan.json` 消费统一 stage 选择，执行前核对提交、配置与工作区。
-PR 同时选择宿主和标准库验证时，规划器从独立矩阵移出 macOS 与 Windows 解释器项，由对应宿主在已有工具链上执行同一计划选出的标准库用例。
-仅标准库验证的 PR、main push 和定期或手动运行使用独立 macOS / Windows 项；定期与手动运行还追加 `linux-arm64` JIT 标准库腿。
+PR 同时选择宿主和标准库验证时，规划器从独立矩阵移出 Linux ARM64、macOS 与 Windows 解释器项，由对应宿主在已有工具链上执行同一计划选出的标准库用例。
+仅标准库验证的 PR、main push 和定期或手动运行保留独立 Linux ARM64 / macOS / Windows 解释器项；定期与手动运行还追加 `linux-arm64` JIT 标准库腿。
 Linux x64 宿主的 micro 可运行检查与 A/B 使用同一计划的包范围。
 首次 push、缺失或无法获取基线及 schedule / dispatch 使用完整策略。编译器专项以
 `xtask flow run --plan artifacts/ci-plan.json --job compiler-checks` 消费同一份计划。

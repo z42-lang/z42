@@ -5,7 +5,6 @@ using Z42.Build;
 using Z42.Project;
 using Z42.Pipeline;
 using Z42.Package;
-using Z42.IR;
 
 BuildOptions _options(string name, string text) {
     string dir = File.CreateTempDir("host-incremental-" + name);
@@ -32,7 +31,11 @@ BuildSessionIncremental _probe(BuildOptions o) {
 }
 
 string _hash(BuildOptions o) { return Std.Hashing.Murmur3.Hash128Hex(File.ReadAllBytes(o.OutputZpkg)); }
-string _cache(BuildOptions o) { return Path.Join(BuildLayout.Resolve(o.Manifest, o.ProjectDir, o.IsRelease).CacheDir, "host-target"); }
+string _cache(BuildOptions o) {
+    BuildLayout layout = BuildLayout.Resolve(o.Manifest, o.ProjectDir, o.IsRelease);
+    string owner = Std.Hashing.Murmur3.Hash128Hex(layout.ProjectDir + "\n" + o.Manifest.Project.Name + "\n" + layout.Profile);
+    return Path.Join(layout.CacheDir, "host-target/slots-" + owner);
+}
 void _ok(BuildOptions o) { Assert.Equal(BuildExit.Ok, new BuildSession(o).Run().Code); }
 
 [Test]
@@ -97,7 +100,7 @@ void test_host_body_edit_reuses_other_file_and_api_change_reports_error() {
 void test_host_corrupt_cache_and_missing_output_rebuild() {
     BuildOptions o = _options("corrupt", "int Value() { return 1; }\n");
     _ok(o); string expected = _hash(o);
-    File.WriteAllText(CacheStore.ZbcPath(_cache(o), "src/lib.z42"), "broken");
+    File.WriteAllText(CacheStore.ZbcPath(_cache(o), "0.z42"), "broken");
     Assert.Equal(1, _probe(o).Prep.Plan.FreshCount);
     _ok(o); Assert.Equal(expected, _hash(o));
     File.Delete(o.OutputZpkg);
@@ -149,7 +152,7 @@ void test_compilation_report_tracks_reuse_without_changing_products() {
         Assert.Equal(expected, _hash(o));
 
         o.MeasureCompilation = true;
-        File.WriteAllText(CacheStore.ZbcPath(_cache(o), "src/lib.z42"), "broken");
+        File.WriteAllText(CacheStore.ZbcPath(_cache(o), "0.z42"), "broken");
         Assert.Equal(BuildExit.Ok, session.Run().Code);
         Assert.Equal(1, session.Report.RestoreMisses);
         Assert.Equal(1, session.Report.ReusedIr);
@@ -164,5 +167,59 @@ void test_compilation_report_tracks_reuse_without_changing_products() {
         Assert.Equal(1, session.Report.Invalidated);
         Assert.Equal(0, session.Report.ReusedIr);
         Assert.False(session.Report.AssemblyStarted);
+    } finally { Directory.Delete(o.ProjectDir, true); }
+}
+
+[Test]
+void test_host_forward_reuses_unchanged_original_units_and_invalidates_on_removal() {
+    string src = "public interface IG { int Hi(); }\n"
+        + "public class G : IG { public int Hi() { return 1; } }\n"
+        + "public class Svc { [Forward(typeof(IG))] private G _g; public Svc() { this._g = new G(); } }\n";
+    BuildOptions o = _options("forward", src);
+    try {
+        // 只提供 Forward 所需的 core，避免宿主的 z42.harness 自动携带外部分析器。
+        string lib = Path.Join(o.ProjectDir, "lib");
+        Directory.Create(lib);
+        string core = Path.Join(Environment.GetEnvironmentVariable("Z42_LIBS", ""), "z42.core.zpkg");
+        File.WriteAllBytes(Path.Join(lib, "z42.core.zpkg"), File.ReadAllBytes(core));
+        o.BaseLibs = new string[] { lib };
+        o.BaseLibsN = 1;
+        File.WriteAllText(Path.Join(o.ProjectDir, "src/use.z42"), "int Read() { return new Svc().Hi(); }\n");
+        o.MeasureCompilation = true;
+        BuildSession session = new BuildSession(o);
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.True(session.Report.Regenerated);
+        Assert.True(session.Report.UnitCount > 2);
+        Assert.Equal(0, session.Report.ReusedIr);
+        string expected = _hash(o);
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.True(session.Report.Regenerated);
+        Assert.Equal(2, session.Report.CachedInputs);
+        Assert.Equal(2, session.Report.ReusedIr);
+        Assert.Equal(expected, _hash(o));
+        _freshMatches(o);
+
+        string meta = CacheStore.MetaPath(_cache(o), "1.z42");
+        string saved = File.ReadAllText(meta);
+        Assert.True(saved.Contains("generated "));
+        File.WriteAllText(meta, saved.Replace("generated ", "generated stale-"));
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.Equal(2, session.Report.CachedInputs);
+        Assert.Equal(0, session.Report.ReusedIr);
+        Assert.Equal(saved, File.ReadAllText(meta));
+        Assert.Equal(expected, _hash(o));
+
+        string path = Path.Join(o.ProjectDir, "src/lib.z42");
+        File.WriteAllText(path, src.Replace("return 1", "return 2"));
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.Equal(0, session.Report.ReusedIr);
+        _freshMatches(o);
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.Equal(2, session.Report.ReusedIr);
+        File.WriteAllText(path, src.Replace("[Forward(typeof(IG))] ", ""));
+        Assert.Equal(BuildExit.BuildError, session.Run().Code);
+        Assert.Equal(0, session.Report.ReusedIr);
+        o.Incremental = false;
+        Assert.Equal(BuildExit.BuildError, session.Run().Code);
     } finally { Directory.Delete(o.ProjectDir, true); }
 }

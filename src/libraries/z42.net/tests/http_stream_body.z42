@@ -249,3 +249,74 @@ void test_send_streaming_eof_framing() {
     srv.Join();
     server.Stop();
 }
+
+// Keep the peer open so only the client can produce EOF. A bounded read
+// distinguishes a leaked socket from successful cleanup without a sleep.
+void _observeClose(TcpListener listener, string response, bool[] closed) {
+    using var peer = listener.AcceptTcpClient();
+    peer.SetReadTimeout(2000);
+    var stream = peer.GetStream();
+    _drainReq(stream);
+    if (response.Length > 0) {
+        byte[] bytes = Utf8.GetBytes(response);
+        stream.Write(bytes, 0, bytes.Length);
+    }
+    try {
+        closed[0] = stream.Read(new byte[1], 0, 1) == 0;
+    } catch (IOException e) {
+        closed[0] = false;
+    }
+}
+
+void _checkFailedStream(string response) {
+    using var listener = new TcpListener();
+    listener.Bind("127.0.0.1", 0);
+    string url = "http://127.0.0.1:" + listener.LocalPort().ToString() + "/";
+    using var client = new HttpClient();
+    client.SetKeepAlive(true);
+    client.SetTimeout(response.Length == 0 ? 150 : 2000);
+    bool[] closed = new bool[1];
+    Thread worker = Thread.Start(() => _observeClose(listener, response, closed));
+    bool expected = false;
+    try {
+        client.SendStreaming(new HttpRequest(HttpMethod.Get, url));
+    } catch (HttpProtocolException e) {
+        expected = response.Length > 0;
+    } catch (IOException e) {
+        expected = response.Length == 0;
+    }
+    worker.Join();
+    Assert.True(expected);
+    Assert.True(closed[0]);
+
+    // The same client can open a fresh connection after failure. The caller
+    // owns a returned stream even when only part of its body was consumed.
+    client.SetTimeout(2000);
+    bool[] released = new bool[1];
+    string ok = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nok";
+    Thread retry = Thread.Start(() => _observeClose(listener, ok, released));
+    var r = client.SendStreaming(new HttpRequest(HttpMethod.Get, url));
+    byte[] prefix = new byte[1];
+    int got = r.BodyStream.Read(prefix, 0, 1);
+    r.BodyStream.Close();
+    r.BodyStream.Close();
+    retry.Join();
+    Assert.Equal(1, got);
+    Assert.Equal("o", Utf8.GetString(prefix));
+    Assert.True(released[0]);
+}
+
+[Test]
+void streaming_closes_on_invalid_header() {
+    _checkFailedStream("HTTP/1.1 200 OK\r\ninvalid\r\n\r\n");
+}
+
+[Test]
+void streaming_closes_on_invalid_framing() {
+    _checkFailedStream("HTTP/1.1 200 OK\r\nContent-Length: invalid\r\n\r\n");
+}
+
+[Test]
+void streaming_closes_on_header_timeout() {
+    _checkFailedStream("");
+}

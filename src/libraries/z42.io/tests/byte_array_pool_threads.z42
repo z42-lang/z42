@@ -1,0 +1,39 @@
+// requires-caps: threads
+namespace Z42ByteArrayPoolThreads;
+
+using Std.IO;
+using Std.Harness;
+using Std.Threading;
+
+[Test]
+void shared_pool_excludes_live_arrays_during_a_burst() {
+    var pool = new ByteArrayPool(65536);
+    int[] sizes = new int[] { 64, 4096, 65536, 65537 };
+    for (int i = 0; i < sizes.Length; i++) {
+        int size = sizes[i];
+        var seed = pool.Rent(size);
+        var a = Thread.Start(() => seed.Dispose());
+        var b = Thread.Start(() => seed.Dispose());
+        a.Join();
+        b.Join();
+        var held = pool.Rent(size);
+        held.Buffer()[0] = 17;
+        Thread[] workers = new Thread[4];
+        for (int j = 0; j < workers.Length; j++) {
+            workers[j] = Thread.Start(() => {
+                for (int k = 0; k < 16; k++) {
+                    var lease = pool.Rent(size);
+                    byte[] bytes = lease.Buffer();
+                    Assert.Equal(0, (int)bytes[0]);
+                    bytes[0] = 91;
+                    lease.Dispose();
+                }
+            });
+        }
+        for (int j = 0; j < workers.Length; j++) { workers[j].Join(); }
+        Assert.Equal(17, (int)held.Buffer()[0]);
+        held.Dispose();
+        Assert.Equal(size > 65536 ? 0 : size, pool.RetainedBytes());
+        pool.Trim();
+    }
+}

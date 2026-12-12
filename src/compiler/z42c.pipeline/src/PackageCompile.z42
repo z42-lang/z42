@@ -56,7 +56,7 @@ public sealed class CompileStageReport {
         return delta;
     }
 
-    internal void Units(CompileInputs inp, FrontLineResult fl) {
+    internal void Units(CompileInputs inp, FrontLineResult fl, IrModule[] selected) {
         this.SourceCount = inp.SrcCount;
         this.UnitCount = fl.Count;
         this.Regenerated = fl.Regenerated;
@@ -66,7 +66,7 @@ public sealed class CompileStageReport {
                 if (inp.CachedMods[i] != null) { this.CachedInputs = this.CachedInputs + 1; }
             }
         }
-        this.ReusedIr = fl.Regenerated ? 0 : this.CachedInputs;
+        this.ReusedIr = selected == null ? 0 : this.CachedInputs;
     }
 }
 
@@ -105,6 +105,7 @@ public sealed class CompileInputs {
     public string SourceRoot;
     public CompilationUnit[] Cus;          // 已 parse 的当前源码 AST（缓存复用只跳过 typecheck/codegen）
     public IrModule[] CachedMods;          // 增量 cached IrModule（null = 全量）
+    internal IncrFilePlan HostPlan;
     public CachedNsMeta[] CachedMetas;     // 平行 cached UsedDepNs 回填（null / 逐项 null 允许）
     // manifest 派生标量（composed ProjectManifest → 这些；核心不认 toml，解耦 manifest 模型）
     public string Name; public string Version; public string Kind;   // "exe" / "lib"
@@ -255,7 +256,7 @@ public static class PackageCompile {
         string[] files = fl.Files;
         string[] texts = fl.Texts;
         int srcCount = fl.Count;
-        IrModule[] cachedMods = fl.Regenerated ? null : inp.CachedMods;   // 生成内容使增量缓存失效 ⇒ union 全 fresh
+        IrModule[] cachedMods = BuildSessionIncremental.SelectCached(inp, fl);
         DiagnosticBag genDiags = fl.Diags;
 
         // ── ⑤ 包级编译（全文件先 parse 合并收集符号，再逐文件产物；cached 跳过 typecheck/codegen）──
@@ -310,7 +311,7 @@ public static class PackageCompile {
             CompileArtifacts errArt = new CompileArtifacts(null, null, 0, cms, srcCount, totalErr, "");
             errArt.Scan = scan;   // perf ②：回显 scan（首轮出错也让调用方缓存已建 scan）
             errArt.CuDiags = snap;
-            if (report != null) { report.Units(inp, fl); }
+            if (report != null) { report.Units(inp, fl, cachedMods); }
             return errArt;
         }
 
@@ -319,7 +320,7 @@ public static class PackageCompile {
         if (report != null) {
             report.AssemblyNs = report.Lap();
             report.AssemblyStarted = true;
-            report.Units(inp, fl);
+            report.Units(inp, fl, cachedMods);
         }
         return result;
     }

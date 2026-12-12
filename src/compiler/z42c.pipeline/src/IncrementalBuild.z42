@@ -38,6 +38,7 @@ public sealed class NameListZ {
 
 // 文件级 probe 结论。Fresh[i] 与 srcs[i] 对齐；Metas[i] 仅 !Fresh[i] 时有效。
 public sealed class IncrFilePlan {
+    internal string GenerationKey = "";
     public bool        AllCached;
     public bool[]      Fresh;
     public int         FreshCount;

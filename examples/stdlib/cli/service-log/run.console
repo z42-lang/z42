@@ -1,0 +1,17 @@
+$ z42 run --example service -- service.toml info
+[INFO [..]] completed request="42"
+$ z42 run --example service -- service.toml error
+$ z42 run --example service -- service.toml bad
+invalid service configuration
+[exit: 2]
+$ z42 test --name service_tests
+
+── test target: service_tests ──
+compiled: [..]
+compiled: [..]
+  PASS ServiceTests.test_configuration_order_and_validation
+  PASS ServiceTests.test_failure_and_recursion_release_writer
+  PASS ServiceTests.test_filter_before_access_and_allowlist
+  PASS ServiceTests.test_two_workers_share_whole_lines
+
+  Result: 4 passed, 0 failed, 0 skipped

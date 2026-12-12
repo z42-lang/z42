@@ -1,0 +1,55 @@
+namespace Z42SortedSetBench;
+
+using Std.Collections;
+using Std.Harness;
+
+void measureBuild(Bencher b, int start, int step, int modulus) {
+    int[] input = new int[256];
+    for (int i = 0; i < input.Length; i++) {
+        input[i] = (start + i * step) % modulus;
+    }
+    b.iter(() => {
+        var set = new SortedSet<int>();
+        for (int i = 0; i < input.Length; i++) { set.Add(input[i]); }
+        GC.KeepAlive(set.Count());
+    });
+}
+
+[Benchmark]
+void bench_sortedset_ascending(Bencher b) { measureBuild(b, 0, 1, 256); }
+
+[Benchmark]
+void bench_sortedset_descending(Bencher b) { measureBuild(b, 255, -1, 256); }
+
+[Benchmark]
+void bench_sortedset_permuted(Bencher b) { measureBuild(b, 0, 97, 256); }
+
+[Benchmark]
+void bench_sortedset_duplicates(Bencher b) { measureBuild(b, 0, 5, 8); }
+
+[Benchmark]
+void bench_sortedset_move_front(Bencher b) {
+    var set = new SortedSet<int>();
+    for (int i = 0; i < 256; i++) { set.Add(i); }
+    b.iter(() => {
+        GC.KeepAlive(set.Remove(0));
+        GC.KeepAlive(set.Add(0));
+    });
+}
+
+// 与 permuted 使用同一份输入，计入复制、排序与相邻去重的成本。
+[Benchmark]
+void bench_sortedset_sorted_bulk(Bencher b) {
+    int[] input = new int[256];
+    for (int i = 0; i < input.Length; i++) { input[i] = (i * 97) % 256; }
+    b.iter(() => {
+        int[] sorted = new int[input.Length];
+        Array.Copy(input, sorted, input.Length);
+        Array.Sort(sorted);
+        var set = new SortedSet<int>();
+        for (int i = 0; i < sorted.Length; i++) {
+            if (i == 0 || sorted[i] != sorted[i - 1]) { set.Add(sorted[i]); }
+        }
+        GC.KeepAlive(set.Count());
+    });
+}

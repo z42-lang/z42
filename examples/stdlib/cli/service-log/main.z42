@@ -1,0 +1,22 @@
+namespace ServiceExample;
+using Std.Diagnostics;
+using Std.IO;
+
+void Main() {
+    string[] args = Environment.GetCommandLineArgs();
+    if (args.Length > 2) {
+        ConsoleError.WriteLine("usage: service-log [service.toml [level]]");
+        Environment.Exit(2);
+        return;
+    }
+    try {
+        string text = args.Length == 0 ? "" : File.ReadAllText(args[0]);
+        string env = Environment.GetEnvironmentVariable("SERVICE_LOG_LEVEL", "");
+        Log.SetMinLevel(Settings.Level(text, env, args.Length == 2 ? args[1] : null));
+    } catch (Exception e) {
+        ConsoleError.WriteLine("invalid service configuration");
+        Environment.Exit(2);
+        return;
+    }
+    new Service(null).Completed(new Request(42, "private"));
+}

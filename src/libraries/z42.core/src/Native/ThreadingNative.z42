@@ -148,9 +148,9 @@ public static class TaskNative {
     [Native("__task_monotonic_ns")]
     public static extern long MonotonicNs();
 
-    /// 创建独立根级取消节点（`CancellationSource`）。
-    [Native("__cancel_source_new")]
-    public static extern long CancelSourceNew();
+    /// 创建独立取消源的托管句柄。索引 0 保存节点编号，持有者必须保留原数组。
+    [Native("__cancel_source_owned")]
+    public static extern long[] CancelSourceOwned();
 
     /// 查询指定取消节点是否已触发取消。
     [Native("__cancel_node_is_canceled")]

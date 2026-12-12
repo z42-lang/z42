@@ -56,6 +56,7 @@ public sealed class CacheMeta {
     // zbc 先写、meta 后写，中间崩溃会留下「新 zbc + 旧 meta」；源码若随后又改回旧内容，旧 meta 的
     // SourceHash 重新对上 ⇒ 命中一份由**另一版源码**编出的 zbc。
     public string   ZbcHash;
+    internal string GenerationKey = "";
     // using-csharp-rules 2.9：本文件用到的全部 ns（`CompiledModuleZ.UsedNs`；E0436 判据的另一半，见 `CachedNsMeta.UsedNs`）。
     public string[] UsedNs;    public int UsedNsCount;
     public CacheMeta(string rel) {
@@ -108,6 +109,7 @@ public static class CacheStore {
     // 逐行进 parts 再一次 ConcatParts：`s = s + …` 在大模块（token/pool 上千行）上是平方级拷贝。
     public static string Serialize(CacheMeta m) {
         int total = 8 + m.NsCount + m.SurfIdentCount + m.UsedDepNsCount + m.UsedNsCount + m.TokenCount + m.PoolCount + m.FnLabelsCount + m.DiagCount;
+        if (m.GenerationKey != "") { total = total + 1; }
         string[] parts = new string[total];
         int k = 0;
         parts[k] = "z42c-meta " + CacheStore.MetaVersion.ToString() + "\n"; k = k + 1;
@@ -117,6 +119,7 @@ public static class CacheStore {
         parts[k] = "hash " + m.SourceHash + "\n"; k = k + 1;
         parts[k] = "ns " + m.Namespace + "\n"; k = k + 1;
         parts[k] = "zbchash " + m.ZbcHash + "\n"; k = k + 1;
+        if (m.GenerationKey != "") { parts[k] = "generated " + m.GenerationKey + "\n"; k = k + 1; }
         int i = 0;
         while (i < m.NsCount) { parts[k] = "nsurf " + m.NsNames[i] + " " + m.NsHashes[i] + "\n"; k = k + 1; i = i + 1; }
         i = 0;
@@ -188,6 +191,7 @@ public static class CacheStore {
             }
             else if (key == "ns")      { m.Namespace = val; }
             else if (key == "zbchash") { m.ZbcHash = val; }
+            else if (key == "generated") { m.GenerationKey = val; }
             else if (key == "useddep") {
                 m.UsedDepNs = CacheStore._append(m.UsedDepNs, m.UsedDepNsCount, val);
                 m.UsedDepNsCount = m.UsedDepNsCount + 1;

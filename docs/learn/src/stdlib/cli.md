@@ -89,6 +89,18 @@ log-summary-counter = { path = "counter" }
 回到 `log-summary/` 后，应用的 `z42.toml` 已声明桌面应用。可以按[发布到别人的机器上](../practice/publishing.md)安装 desktop workload，
 再对这个工程执行 `z42 publish`。
 
+## 给服务配置日志等级
+
+切换到同级的 `service-log/` 工程。这里用一个请求完成事件演示如何组合配置。程序先读取 `service.toml` 中的 `level`，再读取非空环境变量 `SERVICE_LOG_LEVEL`，最后用第二个命令行参数覆盖前面的值。每一层都要合法。下面的命令假设没有设置该环境变量。
+
+配置文件把最低等级设为 `warn`。指定 `info` 可以看到请求编号，指定 `error` 会过滤这条消息。时间戳随运行时间变化。传入无效等级时，程序向标准错误报告配置错误并以状态码 2 退出。
+
+```console
+{{#include ../../../../examples/stdlib/cli/service-log/run.console}}
+```
+
+查看 `src/Service.z42` 中的 `Completed` 方法。它先判断等级，再选择要记录的字段。请求里还带有认证信息，日志只写入请求编号。测试把输出写入内存，检查字段选择、并发写入和失败后的行为。
+
 ## 小结
 
 - 用 `[Argument]` 声明位置参数，用 `[Option]` 声明选项，字段初始值提供默认值。
