@@ -255,3 +255,40 @@ void test_host_carried_analyzer_keeps_ir_cache_and_stays_live() {
         Directory.Delete(root, true);
     }
 }
+
+[Test]
+void test_failed_plugin_child_leaves_parent_product_and_reuse_intact() {
+    BuildOptions o = _options("child_failure", "int Value() { return 1; }\n");
+    try {
+        string original = File.ReadAllText(Path.Join(o.ProjectDir, "z42.toml"));
+        o.MeasureCompilation = true;
+        BuildSession session = new BuildSession(o);
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        string product = _hash(o);
+        CompileStageReport cold = session.Report;
+        Assert.True(cold.ProductWritten && cold.CacheSaveStarted);
+
+        string child = Path.Join(o.ProjectDir, "plugin");
+        Directory.Create(Path.Join(child, "src"));
+        File.WriteAllText(Path.Join(child, "z42.toml"),
+            "[project]\nname = \"bad.child\"\nversion = \"0.1.0\"\nkind = \"plugin\"\n[syntax]\nternary = false\n");
+        File.WriteAllText(Path.Join(child, "src/child.z42"), "int Pick(bool b) { return b ? 1 : 2; }\n");
+        _reload(o, original + "\n[plugins]\n\"bad.child\" = { path = \"plugin\" }\n");
+        CollectingReporter failed = new CollectingReporter();
+        o.Reporter = failed;
+        Assert.Equal(BuildExit.BuildError, session.Run().Code);
+        Assert.True(failed.ErrorsText().Contains("E0301"));
+        Assert.True(failed.ErrorsText().Contains("[plugins] `bad.child`"));
+        Assert.True(session.Report == null);
+        Assert.Equal(product, _hash(o));
+
+        _reload(o, original);
+        CollectingReporter recovered = new CollectingReporter();
+        o.Reporter = recovered;
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.Equal("", recovered.ErrorsText());
+        Assert.Equal(1, session.Report.ReusedIr);
+        Assert.Equal(0, cold.ReusedIr);
+        Assert.Equal(product, _hash(o));
+    } finally { Directory.Delete(o.ProjectDir, true); }
+}

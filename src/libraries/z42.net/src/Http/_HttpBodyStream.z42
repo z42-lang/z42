@@ -23,7 +23,6 @@ public class _HttpBodyStream : Stream {
     private int         _mode;
     private long        _remaining;   // bytes left in current chunk (chunked)
                                        // OR total bytes left (length)
-    private bool        _firstChunk;  // chunked: true before any chunk read
     private bool        _atEof;
     private bool        _closed;
 
@@ -40,7 +39,6 @@ public class _HttpBodyStream : Stream {
     public static _HttpBodyStream OfChunked(object tcp, Stream stream, object lr) {
         var s = new _HttpBodyStream(tcp, stream, lr);
         s._mode = _HttpBodyStream.MODE_CHUNKED;
-        s._firstChunk = true;
         s._remaining = 0L;
         return s;
     }
@@ -58,7 +56,6 @@ public class _HttpBodyStream : Stream {
         this._lr = lr;
         this._mode = 0;
         this._remaining = 0L;
-        this._firstChunk = false;
         this._atEof = false;
         this._closed = false;
     }
@@ -72,21 +69,25 @@ public class _HttpBodyStream : Stream {
 
     /// 按构造模式解帧读至多 `count` 字节到 `buffer[offset..]`，返回实读数；流尾返回 0。
     ///
-    /// 关闭后读抛 InvalidOperationException；非法 chunk 尺寸抛 HttpProtocolException。
+    /// 关闭后读抛 InvalidOperationException。定长或分块正文截断、非法分块抛 HttpProtocolException。
     public override int Read(byte[] buffer, int offset, int count) {
         if (this._closed) {
             throw new InvalidOperationException("_HttpBodyStream: stream is closed");
         }
         if (count == 0) { return 0; }
         if (this._atEof) { return 0; }
-        if (this._mode == _HttpBodyStream.MODE_LENGTH) {
-            return this._readLength(buffer, offset, count);
+        try {
+            if (this._mode == _HttpBodyStream.MODE_LENGTH) {
+                return this._readLength(buffer, offset, count);
+            }
+            if (this._mode == _HttpBodyStream.MODE_CHUNKED) {
+                return this._readChunked(buffer, offset, count);
+            }
+            return this._readUntilEof(buffer, offset, count);
+        } catch (Exception e) {
+            this.Close();
+            throw e;
         }
-        if (this._mode == _HttpBodyStream.MODE_CHUNKED) {
-            return this._readChunked(buffer, offset, count);
-        }
-        // MODE_EOF
-        return this._readUntilEof(buffer, offset, count);
     }
 
     private int _readLength(byte[] buffer, int offset, int count) {
@@ -94,12 +95,7 @@ public class _HttpBodyStream : Stream {
         if ((long)want > this._remaining) { want = (int)this._remaining; }
         if (want == 0) { this._atEof = true; return 0; }
         int got = this._fillFromBufferThenStream(buffer, offset, want);
-        if (got == 0) {
-            // Premature EOF — the server promised more bytes but closed early.
-            // Per HTTP/1.1 we'd raise; for simplicity we surface EOF.
-            this._atEof = true;
-            return 0;
-        }
+        if (got == 0) { throw new HttpProtocolException("unexpected EOF before Content-Length"); }
         this._remaining = this._remaining - (long)got;
         if (this._remaining == 0L) { this._atEof = true; }
         return got;
@@ -111,27 +107,17 @@ public class _HttpBodyStream : Stream {
             int want = count;
             if ((long)want > this._remaining) { want = (int)this._remaining; }
             int got = this._fillFromBufferThenStream(buffer, offset, want);
-            if (got == 0) { this._atEof = true; return 0; }
+            if (got == 0) { throw new HttpProtocolException("unexpected EOF in chunk payload"); }
             this._remaining = this._remaining - (long)got;
             if (this._remaining == 0L) {
                 // Consume the chunk's trailing CRLF.
                 _LineReader lrTrail = (_LineReader)this._lr;
-                lrTrail.ReadLine();
+                lrTrail.ReadChunkEnd();
             }
             return got;
         }
-        // No bytes left in current chunk — need to read next chunk size.
-        // For the first chunk we read directly; for subsequent chunks the
-        // trailing CRLF was already consumed above.
-        if (this._firstChunk) {
-            this._firstChunk = false;
-        }
         _LineReader lr = (_LineReader)this._lr;
-        string sizeLine = lr.ReadLine();
-        if (sizeLine == null) {
-            this._atEof = true;
-            return 0;
-        }
+        string sizeLine = lr.ReadChunkLine();
         // Strip chunk extensions: "1a;foo=bar" → "1a"
         int semi = -1;
         int i = 0;
@@ -155,8 +141,7 @@ public class _HttpBodyStream : Stream {
         if (size == 0) {
             // Trailing headers (may be empty) — read until empty line.
             while (true) {
-                string t = lr.ReadLine();
-                if (t == null || t.Length == 0) { break; }
+                if (lr.ReadChunkLine().Length == 0) { break; }
             }
             this._atEof = true;
             return 0;

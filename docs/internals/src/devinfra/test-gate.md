@@ -137,6 +137,34 @@ CI 的宿主 job 经 `xtask ci test-host --plan artifacts/ci-plan.json` 消费 d
 `xtask test --plan <计划>` 是同一份计划的本地入口。
 `flows` 是完整 GREEN 的必跑 stage，执行配置、Git、计划及 CI 控制回归。
 
+### 7.1 确认基准实际跑到了哪一步
+
+同一个 `host_session_bench.z42` 有两个编译入口。独立清单
+`src/compiler/z42c.pipeline/benches/z42c.pipeline.bench.host-session.z42.toml` 构建可执行探针，
+用 `Main` 接收 `stages` 或 `lifetime`。父工程的 `[benches]` 则派生出 `host_session_bench` 目标。
+派生目标继承父工程的 `[lints]`，其中 `style.fnLinesHard` 按错误处理。独立清单没有这项设置，因此探针运行成功仍可能在父工程编译时报错。
+
+以 [#2372](https://github.com/z42-lang/z42/pull/2372) 为例，在两个干净工作树中分别检出 `8bfd1b5` 和 `78c4ee4`，
+保留 `src/compiler/z42.workspace.toml`，按[开发环境](dev-setup.md)准备对应工具链。从仓库根目录核对以下四层证据。
+
+1. **计划**。在修复提交运行 `./xtask test changed 8bfd1b5 --dry-run`。两个提交间仅改了基准文件，
+   计划应列出 `bench stdlib z42c.pipeline`。退出 0 只说明规划成功，未编译或运行任何基准。
+2. **编译**。用 [bench 命令](https://z42-lang.github.io/z42/reference/toolchain/cli-z42.html)
+   在两个工作树中分别编译父工程目标。旧提交应在 `generations` 报 `style.fnLinesHard`（74 行，硬限 60 行）并退出 1。
+   修复提交应退出 0。`--build-only` 不运行基准。
+   `--name` 找不到目标会退出 2。若出现缺包或其他诊断，请记录提交、SDK 版本、依赖搜索路径和首条错误，不能据此判定复现成功。
+
+   ```bash
+   .z42/z42 bench src/compiler/z42c.pipeline --name host_session_bench --build-only
+   ```
+
+3. **执行**。修复后运行 `./xtask bench stdlib z42c.pipeline`，核对父工程各目标的结果与退出码。
+   在上述修复提交上应有 4 个目标、13 项通过，退出 0。若改了探针输出，另用独立清单构建后分别传入
+   `stages`、`lifetime`，各核对 0 到 100 共 101 条数据行。涉及共享编译逻辑或其他工程时，
+   按[选测范围](testing.md#4-缩窄迭代范围)执行全部选中命令与提交前检查，单包结果只覆盖该包。
+4. **远端合并态**。在 [CI](ci.md) 中核对本轮 PR 合并提交、实际运行的宿主和平台作业及 `ci-ok` 结论。
+   更新提交后重新核对，旧运行、排队和跳过的作业都不能证明新提交上对应测试已通过。
+
 ## 8. 反射 runner 的输出格式（`z42b test` / `z42b bench`）
 
 stdlib 与 compiler stage 驱动的 `Std.Harness.Runner` 支持两种输出，经 `--format` 选择（默认 `pretty`）：

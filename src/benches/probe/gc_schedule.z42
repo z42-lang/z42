@@ -1,0 +1,78 @@
+// requires-caps: fs, process
+// Linux only. For the single-threaded 13_gc_large_heap benchmark, taskset
+// execs the VM in place. Sample its main thread, never the observer's CPU.
+namespace Bench.GcSchedule;
+
+using Std.IO;
+using Std.Runtime;
+using Std.Text;
+
+// cgroup v2 counters cover the group, including other processes.
+string CpuStat() {
+    string file = "/sys/fs/cgroup/cpu.stat";
+    if (!File.Exists(file)) { return "missing"; }
+    try { return File.ReadAllText(file); }
+    catch (IOException e) { return "missing"; }
+}
+
+void Run(string vm, string program, string cpu, string path, bool trace) {
+    string before = CpuStat();
+    string enabled = trace ? "1" : "0";
+    using var child = new Process("taskset").Arg("-c").Arg(cpu)
+        .Arg(vm).Arg("--mode").Arg("jit").Arg(program).Arg("Bench.GcLargeHeap.Main")
+        .Env("Z42_GC_TRACE", enabled).Env("Z42_GC_PHASES", enabled)
+        .Stdout(Stdio.Pipe()).Stderr(Stdio.Pipe()).Spawn();
+    string stat = "/proc/" + child.Pid().ToString() + "/schedstat";
+    var reader = new StreamReader(child.GetStderrStream());
+    int starts = 0;
+    int ends = 0;
+    var log = new StringBuilder();
+    while (true) {
+        var raw = reader.ReadLine();
+        if (raw != null) {
+            string line = raw;
+            bool start = line.StartsWith("z42-gc:   vm/suspend all ");
+            bool end = line.StartsWith("z42-gc: ") && line.Contains("(cycle ");
+            if (start || end) {
+                long now = Clock.MonoNanos();
+                string counters = "";
+                try { counters = File.ReadAllText(stat).Trim(); }
+                catch (IOException e) { counters = "missing"; }
+                log.Append(start ? "start " : "end ");
+                log.Append(now.ToString() + " " + counters + "\n");
+                if (start) { starts++; } else { ends++; }
+            }
+            log.Append(line);
+            log.Append("\n");
+        } else { break; }
+    }
+    var result = child.Wait();
+    string after = CpuStat();
+    File.WriteAllText(path + ".cpu", before + "\n---\n" + after);
+    File.WriteAllText(path + ".trace", log.ToString());
+    File.WriteAllText(path + ".out", result.Stdout);
+    result.EnsureSuccess();
+    if (!result.Stdout.StartsWith("25919994799997\ngc-pause ")) {
+        throw new Exception("unexpected benchmark output");
+    }
+    if (trace && (starts == 0 || starts != ends || !result.Stdout.Trim().EndsWith(" count=" + ends.ToString()))) {
+        throw new Exception("incomplete pause trace");
+    }
+    Console.WriteLine(path + " " + result.Stdout.Trim().Replace("\n", " "));
+}
+
+void Main() {
+    if (!Platform.IsLinux()) { throw new Exception("Linux taskset and procfs required"); }
+    string[] args = Environment.GetCommandLineArgs();
+    if (args.Length != 7 || (args[6] != "trace" && args[6] != "plain")) {
+        throw new Exception("expected VM_A VM_B ZBC CPU OUT_PREFIX ORDER trace|plain");
+    }
+    string order = args[5];
+    if (order.Length == 0) { throw new Exception("expected A/B order"); }
+    for (int i = 0; i < order.Length; i++) {
+        char side = order.CharAt(i);
+        if (side != 'A' && side != 'B') { throw new Exception("expected A/B order"); }
+        string vm = side == 'A' ? args[0] : args[1];
+        Run(vm, args[2], args[3], args[4] + "-" + i.ToString() + side.ToString(), args[6] == "trace");
+    }
+}

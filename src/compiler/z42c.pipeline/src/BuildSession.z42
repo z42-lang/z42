@@ -119,6 +119,13 @@ public sealed class BuildResult {
 }
 
 public sealed class BuildSession {
+    // 单次请求的插件路由。编译期路径与应从运行时依赖摘除的名称不一一对应（hook-only）。
+    private sealed class SessionPlugins {
+        public string[] Paths;
+        public string[] RoutedNames;
+        public bool HasCarriedGenerator;
+    }
+
     private BuildOptions _o;
     // Null when measurement is disabled or the session never reached package compilation.
     public CompileStageReport Report;
@@ -146,7 +153,8 @@ public sealed class BuildSession {
         return SdkLibs.MergeTier(tier, sdk);
     }
 
-    [Suppress("style.fnLinesHard", "114 body lines；拆分见 code-organization.md")]
+    // 每次 Run 独占输入和增量计划。会话只保留选项和最近一次编译报告。
+    // 诊断交给调用方的 reporter，进程级 DepScanCache 不随请求结束清空。
     public BuildResult Run() {
         this.Report = null;
         BuildOptions o = this._o;
@@ -163,6 +171,27 @@ public sealed class BuildSession {
             while (ke < kn.ErrorCount) { rep.Fail(kn.Errors[ke]); ke = ke + 1; }
             return BuildSession._fail(BuildExit.UsageError);
         }
+        CompileInputs inp = new CompileInputs();
+        SdkLibPlan sdk = BuildSession._resolveProject(o, inp);
+        if (sdk == null) { return BuildSession._fail(BuildExit.BuildError); }
+        SessionPlugins plugins = this._preparePlugins(inp.LibsDirs, inp.LibsDirsN);
+        if (plugins == null) { return BuildSession._fail(BuildExit.BuildError); }
+        string[] declared = BuildSession._declaredDeps(o, inp, sdk, plugins.RoutedNames);
+        if (declared == null) { return BuildSession._fail(BuildExit.BuildError); }
+        inp.DeclaredDeps = declared; inp.DepCount = declared.Length;
+        bool hasPlugins = plugins.RoutedNames != null || pm.PluginCount > 0 || plugins.HasCarriedGenerator;
+        BuildSessionIncremental incremental = BuildSession._prepareUnits(o, inp, kn, hasPlugins);
+        if (!_attachCarried(inp, pm, o, plugins.Paths)) { return BuildSession._fail(BuildExit.BuildError); }
+        inp.Lints = kn.Lints;
+        CompileArtifacts art = PackageCompile.Compile(inp);
+        this.Report = inp.Report;
+        if (!BuildSession._reportAndCheck(o, art)) { return BuildSession._fail(BuildExit.BuildError); }
+        return BuildSession._publish(o, art, kn, incremental, inp.Report);
+    }
+
+    private static SdkLibPlan _resolveProject(BuildOptions o, CompileInputs inp) {
+        ProjectManifest pm = o.Manifest;
+        IBuildReporter rep = o.Reporter;
         // ② 源发现（include 缺省 `**/*.z42`；exclude 由调用方给出时以调用方为准——z42b 已并入 hooks 目录）。
         string[] incs = pm.Sources.Include;
         int incN = pm.Sources.IncludeCount;
@@ -172,11 +201,11 @@ public sealed class BuildSession {
         string[] srcs = SourceDiscovery.DiscoverWithExclude(o.ProjectDir, incs, incN, excs, excN);
         if (srcs.Length == 0) {
             rep.Fail("no .z42 sources under " + o.ProjectDir);
-            return BuildSession._fail(BuildExit.BuildError);
+            return null;
         }
         SourceInputs sources = SourceReader.Read(srcs, "", 1);
-        string[] texts = sources.Texts;
-        string[] hashes = sources.Hashes;
+        inp.SourceRoot = o.ProjectDir;
+        inp.Texts = sources.Texts; inp.Files = srcs; inp.SrcHashes = sources.Hashes; inp.SrcCount = srcs.Length;
         // ③ 解析域：调用方给的基础域 + SDK 库（add-sdk-libs，规则同 driver，见 SdkLibs.z42）：exe / lib 按名声明的
         //    SDK 库（+ 闭包）可见，插件工程全部可见；不放行的进扫描 tier 的 Hidden。成员工程自带的
         //    workspace 可见性：SDK 计划按工程形态选（`SdkLibs.PlanForProject`，与 z42c 共用）——有 workspace 域是
@@ -196,6 +225,15 @@ public sealed class BuildSession {
         if (o.ParentPkg == "") {
             ManifestChecks.WarnStdlibDeps(pm, "", libs, libsN, null, 0, BuildSession._memberTier(o, tier), rep);
         }
+        inp.LibsDirs = libs; inp.LibsDirsN = libsN;
+        inp.Tier = tier;
+        return sdkPlan;
+    }
+
+    private SessionPlugins _preparePlugins(string[] libs, int libsN) {
+        BuildOptions o = this._o;
+        ProjectManifest pm = o.Manifest;
+        IBuildReporter rep = o.Reporter;
         // ④ [plugins] → 编译器侧插件 zpkg 路径（工程 path / 源集条目由 AnalyzerChild 代建；定位、清单校验、验头
         //    在 `PluginResolution`，与 z42c 共用）。只带 hook 位的插件归 z42b 的 hook 加载，这里跳过；一个编译器侧
         //    插件都没有 → null。deps-plugin-routing（④前置）：[dependencies] 分流解析一次——routedNames = 全位
@@ -203,27 +241,36 @@ public sealed class BuildSession {
         //    插件经 `PluginCarry.CollectCarried` 并入 azPaths（与 z42c 同源）。失败在此报。
         string[] routedNames = null; string[] routedPaths = null; int[] routedCaps = null;
         if (!PluginResolution.TryRouteDeps(pm, o.ProjectDir, libs, libsN, rep, ref routedNames, ref routedPaths, ref routedCaps)) {
-            return BuildSession._fail(BuildExit.BuildError);
+            return null;
         }
         string[] azPaths = null;
         if (pm.PluginCount > 0) {
             PluginPaths pp0 = this._resolvePlugins(pm);
-            if (pp0 == null) { return BuildSession._fail(BuildExit.BuildError); }
+            if (pp0 == null) { return null; }
             if (pp0.Count > 0) { azPaths = pp0.Paths; }
         }
         string[] routedAz = PluginResolution.CompilerSide(routedPaths, routedCaps);
         if (routedAz.Length > 0) { azPaths = BuildSession._mergePaths(azPaths, routedAz); }
         string[] carryNames = null; string[] carryPaths = null; int[] carryCaps = null;
         if (!PluginCarry.CollectCarried(pm, libs, libsN, rep, ref carryNames, ref carryPaths, ref carryCaps)) {
-            return BuildSession._fail(BuildExit.BuildError);
+            return null;
         }
         string[] carryAz = PluginResolution.CompilerSide(carryPaths, carryCaps);
         if (carryAz.Length > 0) { azPaths = BuildSession._mergePaths(azPaths, carryAz); }
-        bool carryHasGen = BuildSession._hasGeneratorCap(carryCaps);
+        SessionPlugins plugins = new SessionPlugins();
+        plugins.Paths = azPaths;
+        plugins.RoutedNames = routedNames;
+        plugins.HasCarriedGenerator = BuildSession._hasGeneratorCap(carryCaps);
+        return plugins;
+    }
+
+    private static string[] _declaredDeps(BuildOptions o, CompileInputs inp, SdkLibPlan sdk, string[] routedDeps) {
+        ProjectManifest pm = o.Manifest;
+        string[] libs = inp.LibsDirs;
+        int libsN = inp.LibsDirsN;
         // ⑤ 声明的依赖必须在解析域里（此前 z42b 路径把解析域下所有 zpkg 都当成已声明，这条从不触发）。
         //    deps-plugin-routing：插件包条目（读头自述）从检查里摘出去——它们经插件目录 / .zpkg path
         //    解析进工具链、不在运行期解析域（④ 前置的 routedNames；污染拦截也在那里）。
-        string[] routedDeps = routedNames;
         string[] declared = new string[pm.DepCount];
         int dn = 0;
         int dd = 0;
@@ -238,20 +285,25 @@ public sealed class BuildSession {
             if (routed) { continue; }
             string dpath = BuildSession._findInLibs(libs, libsN, dname + ".zpkg");
             if (dpath == "") {
-                rep.Fail("[dependencies] `" + dname + "` 未找到 " + dname + ".zpkg；已查找："
+                o.Reporter.Fail("[dependencies] `" + dname + "` 未找到 " + dname + ".zpkg；已查找："
                     + BuildSession._dirList(libs, libsN) + "。检查包名拼写，或先构建该依赖。");
-                return BuildSession._fail(BuildExit.BuildError);
+                return null;
             }
             declared[dn] = dname; dn = dn + 1;
         }
+        return SdkLibs.ExtendDeclared(declared, dn, sdk);
+    }
+
+    // ⑥ null 表示走全量编译，解析结果在 inp.Cus。
+    private static BuildSessionIncremental _prepareUnits(BuildOptions o, CompileInputs inp, KnobResult kn, bool hasPlugins) {
+        ProjectManifest pm = o.Manifest;
         // Reuse per-file IR only; package checks, analyzers, and diagnostics still run on every build.
         // Carried analyzer-only plugins (such as z42.harness.lint) never alter AST or IR, so IR reuse stays active.
         long startNs = o.MeasureCompilation ? Clock.MonoNanos() : 0L;
-        BuildSessionIncremental incremental = BuildSessionIncremental.Prepare(o, kn, srcs, texts, hashes,
-            libs, libsN, tier, routedNames != null || pm.PluginCount > 0 || carryHasGen);
+        BuildSessionIncremental incremental = BuildSessionIncremental.Prepare(o, kn, inp.Files, inp.Texts, inp.SrcHashes,
+            inp.LibsDirs, inp.LibsDirsN, inp.Tier, hasPlugins);
         CompilationUnit[] cus = incremental != null ? incremental.Prep.Cus : null;
-        if (incremental == null) { cus = BuildSession._parseSources(texts, srcs, kn); }
-        CompileInputs inp = new CompileInputs();
+        if (incremental == null) { cus = BuildSession._parseSources(inp.Texts, inp.Files, kn); }
         if (o.MeasureCompilation) {
             inp.Report = new CompileStageReport();
             inp.Report.PreparationNs = Clock.MonoNanos() - startNs;
@@ -262,8 +314,6 @@ public sealed class BuildSession {
                 inp.Report.RestoreMisses = incremental.Prep.RestoreMisses;
             }
         }
-        inp.SourceRoot = o.ProjectDir;
-        inp.Texts = texts; inp.Files = srcs; inp.SrcHashes = hashes; inp.SrcCount = srcs.Length;
         inp.Cus = cus;
         inp.CachedMods = incremental != null ? incremental.Prep.Cached : null;
         inp.HostPlan = incremental != null ? incremental.Prep.Plan : null;
@@ -273,17 +323,15 @@ public sealed class BuildSession {
         inp.IsRelease = o.IsRelease;
         inp.Features = kn.Features;
         inp.OptSet = kn.OptSet;
-        inp.LibsDirs = libs; inp.LibsDirsN = libsN;
-        inp.Tier = tier;
-        string[] declaredAll = SdkLibs.ExtendDeclared(declared, dn, sdkPlan);
-        inp.DeclaredDeps = declaredAll; inp.DepCount = declaredAll.Length;
         inp.EnforceDeclaredDeps = true;          // 真的读了一份清单 ⇒ 执行依赖契约（E0497），同 z42c build
         inp.ParentPkg = o.ParentPkg;
         inp.HarnessUnit = o.HarnessUnit;
-        if (!_attachCarried(inp, pm, o, azPaths)) { return BuildSession._fail(BuildExit.BuildError); }   // 显式插件挂载 + 携带；失败即构建失败
-        inp.Lints = kn.Lints;
-        CompileArtifacts art = PackageCompile.Compile(inp);
-        this.Report = inp.Report;
+        return incremental;
+    }
+
+    private static bool _reportAndCheck(BuildOptions o, CompileArtifacts art) {
+        ProjectManifest pm = o.Manifest;
+        IBuildReporter rep = o.Reporter;
         // ⑦ 诊断：逐 CU、逐条按自己的级别交给 reporter（上界 art.CmCount——generator 产出的 CU 排在
         // 用户 CU 之后）。同一个文件既有错又有警告时，警告仍是警告。
         int ci2 = 0;
@@ -293,20 +341,27 @@ public sealed class BuildSession {
             while (di < cm.DiagCount) { rep.Diag(cm.DiagAt(di).IsError(), cm.DiagText(di)); di = di + 1; }
             ci2 = ci2 + 1;
         }
-        if (art.ErrorCount > 0) { return BuildSession._fail(BuildExit.BuildError); }
+        if (art.ErrorCount > 0) { return false; }
         bool isExe = pm.Project.Kind == "exe";
         if (o.HarnessUnit && art.EntryStatus == "ambiguous") {
             rep.Fail("multiple Main candidates in test or benchmark target");
-            return BuildSession._fail(BuildExit.BuildError);
+            return false;
         }
         if (isExe && art.EntryStatus == "ambiguous") {
             rep.Fail("multiple Main candidates; select sources containing one Main");
-            return BuildSession._fail(BuildExit.BuildError);
+            return false;
         }
         if (isExe && art.EntryStatus == "missing") {
             rep.Fail("kind=exe but no Main() found in " + o.ProjectDir);
-            return BuildSession._fail(BuildExit.BuildError);
+            return false;
         }
+        return true;
+    }
+
+    private static BuildResult _publish(BuildOptions o, CompileArtifacts art, KnobResult kn,
+                                        BuildSessionIncremental incremental, CompileStageReport report) {
+        ProjectManifest pm = o.Manifest;
+        IBuildReporter rep = o.Reporter;
         if (!o.HarnessUnit && !GeneratedSources.Write(pm, o.ProjectDir, o.IsRelease, "", false, art, rep)) {
             return BuildSession._fail(BuildExit.BuildError);
         }
@@ -323,7 +378,6 @@ public sealed class BuildSession {
         if (outZpkg == "") {
             outZpkg = Path.Join(BuildLayout.Resolve(pm, o.ProjectDir, o.IsRelease).DistDir, pm.Project.Name + ".zpkg");
         }
-        CompileStageReport report = inp.Report;
         long packStart = report != null ? Clock.MonoNanos() : 0L;
         ZpkgWriteResult wres = ZpkgWriterZ.WritePackedWithSidecar(art.Z, kn.Strip);
         long writeStart = report != null ? Clock.MonoNanos() : 0L;
