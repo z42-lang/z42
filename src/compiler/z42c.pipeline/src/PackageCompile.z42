@@ -30,7 +30,18 @@ public sealed class CompileStageReport {
     public int ProbeMisses;
     public int Invalidated;
     public int RestoreMisses;
+    // Dependency subphases partition DependenciesNs; do not add them to the total.
     public long DependenciesNs;
+    public long WorkspaceMembersNs;
+    public long DependencyScanNs;
+    public long ImportPlanNs;
+    public long SymbolImportNs;
+    // Only BuildSession publishes files after package assembly.
+    public long PackNs;
+    public long ProductWriteNs;
+    public long CacheSaveNs;
+    public bool ProductWritten;
+    public bool CacheSaveStarted;
     public long FrontLineNs;
     public long PackageNs;
     public long DiagnosticsNs;
@@ -44,6 +55,13 @@ public sealed class CompileStageReport {
     private long _last;
 
     internal void Begin() {
+        this.ImportPlanNs = 0L;
+        this.SymbolImportNs = 0L;
+        this.PackNs = 0L;
+        this.ProductWriteNs = 0L;
+        this.CacheSaveNs = 0L;
+        this.ProductWritten = false;
+        this.CacheSaveStarted = false;
         this.AssemblyStarted = false;
         this.AssemblyNs = 0L;
         this._last = Clock.MonoNanos();
@@ -249,7 +267,10 @@ public static class PackageCompile {
 
         // ── ③④ 前置线（generator → analyzer）：只动源码层，产出 union CU + 暂存诊断（见 FrontLine.z42）──
         // 无 generator / analyzer 的包（z42c 自建 / REPL / 绝大多数包）两段都不进 ⇒ 逐字节不动。
-        if (report != null) { report.DependenciesNs = report.Lap(); }
+        if (report != null) {
+            report.DependenciesNs = report.WorkspaceMembersNs + report.DependencyScanNs
+                + report.ImportPlanNs + report.SymbolImportNs;
+        }
         FrontLineResult fl = FrontLine.Run(inp, imported);
         if (report != null) { report.FrontLineNs = report.Lap(); }
         CompilationUnit[] cus = fl.Cus;
@@ -396,11 +417,14 @@ public static class PackageCompile {
             if (firstDir.Length == 0) { firstDir = "."; }
             wsMembers = WorkspaceMemberDeps.EnclosingMemberNames(firstDir);
         }
+        CompileStageReport report = inp.Report;
+        if (report != null) { report.WorkspaceMembersNs = report.Lap(); }
         if (inp.CachedScan != null) {
             o.Scan = inp.CachedScan;                                    // 复用（scan-provider）
         } else if (inp.LibsDirsN > 0) {
             o.Scan = DepScan.ScanDirs(inp.LibsDirs, inp.LibsDirsN, inp.Name, inp.DeclaredDeps, inp.DepCount, inp.Tier);   // 排除 self-zpkg
         }
+        if (report != null) { report.DependencyScanNs = report.Lap(); }
         if (o.Scan != null) {
             o.DepIndex = o.Scan.Index;
             // 全工程 usings 聚合（首现序去重；镜像 C# LoadExternalImported 跨文件聚合）
@@ -438,6 +462,7 @@ public static class PackageCompile {
                 contractDeps = SdkLibs.WithMembers(inp.DeclaredDeps, inp.DepCount, wsMembers, wsMembers.Length);
                 contractN = contractDeps.Length;
             }
+            if (report != null) { report.ImportPlanNs = report.Lap(); }
             o.Imported = ImportedSymbolLoader.Load(o.Scan.Exported, o.Scan.ExportedPkg, o.Scan.ExportedCount,
                                                    allUsings, auc, inp.ParentPkg, contractDeps, contractN);
             // fix-crosspkg-ns-reachability：依赖契约搭车进符号表（由 `SymbolCollector._mergeImports` 并入）。
@@ -445,6 +470,7 @@ public static class PackageCompile {
             o.Imported.EnforceDeclaredDeps = inp.EnforceDeclaredDeps;
             int dd = 0;
             while (dd < contractN) { o.Imported.DeclaredDeps.Put(contractDeps[dd], "1"); dd = dd + 1; }
+            if (report != null) { report.SymbolImportNs = report.Lap(); }
         }
         return o;
     }

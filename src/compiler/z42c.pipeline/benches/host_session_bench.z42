@@ -140,7 +140,7 @@ ProjectManifest lifetimeProject(string dir, string libs) {
     return ManifestLoader.Load(manifest);
 }
 
-void generations(string root) {
+void generations(string root, bool stages) {
     byte[] v1 = dependency(Path.Join(root, "dep"), "0.1.0", "");
     byte[] v2 = dependency(Path.Join(root, "dep"), "0.1.1", "public int Other;");
     string dir = Path.Join(root, "app");
@@ -151,7 +151,12 @@ void generations(string root) {
     string expected = "";
     string warnings = "";
     string extra = "";
-    Console.WriteLine("round,run_ns,sources,cached,reused,meta_keys,heap_bytes,pinned");
+    string header = "round,run_ns,sources,cached,reused,meta_keys,heap_bytes,pinned";
+    if (stages) {
+        header += ",prep_ns,deps_ns,members_ns,scan_ns,import_plan_ns,symbol_import_ns"
+            + ",front_ns,package_ns,diagnostics_ns,assembly_ns,pack_ns,write_ns,save_ns";
+    }
+    Console.WriteLine(header);
     for (int i = 0; i <= 100; i++) {
         int phase = i % 5;
         if (phase == 0 || phase == 2) {
@@ -197,16 +202,26 @@ void generations(string root) {
         }
         GC.ForceCollect();
         HeapStats stats = GC.GetStats();
-        Console.WriteLine(i.ToString() + "," + elapsed.ToString() + "," + report.SourceCount.ToString()
+        string row = i.ToString() + "," + elapsed.ToString() + "," + report.SourceCount.ToString()
             + "," + report.CachedInputs.ToString() + "," + report.ReusedIr.ToString() + "," + keys.ToString()
-            + "," + stats.UsedBytes.ToString() + "," + stats.RootsPinned.ToString());
+            + "," + stats.UsedBytes.ToString() + "," + stats.RootsPinned.ToString();
+        if (stages) {
+            row += "," + report.PreparationNs.ToString() + "," + report.DependenciesNs.ToString()
+                + "," + report.WorkspaceMembersNs.ToString() + "," + report.DependencyScanNs.ToString()
+                + "," + report.ImportPlanNs.ToString() + "," + report.SymbolImportNs.ToString()
+                + "," + report.FrontLineNs.ToString() + "," + report.PackageNs.ToString()
+                + "," + report.DiagnosticsNs.ToString() + "," + report.AssemblyNs.ToString()
+                + "," + report.PackNs.ToString() + "," + report.ProductWriteNs.ToString()
+                + "," + report.CacheSaveNs.ToString();
+        }
+        Console.WriteLine(row);
     }
 }
 
-void lifetime() {
+void lifetime(bool stages) {
     string root = File.CreateTempDir("host-lifetime");
     try {
-        generations(root);
+        generations(root, stages);
         GC.ForceCollect();
         Console.WriteLine("closed_heap_bytes=" + GC.UsedBytes().ToString());
     } finally {
@@ -221,7 +236,7 @@ void lifetime() {
 
 void Main() {
     string[] args = Environment.GetCommandLineArgs();
-    if (args.Length > 0 && args[0] == "lifetime") { lifetime(); return; }
+    if (args.Length > 0 && (args[0] == "lifetime" || args[0] == "stages")) { lifetime(args[0] == "stages"); return; }
     var b = Bencher.fixed(2, 8);
     bench_host_forward_noop(b);
     b.printSummary("host_forward_noop");
