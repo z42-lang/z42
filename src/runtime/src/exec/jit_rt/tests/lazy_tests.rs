@@ -243,7 +243,12 @@ fn first_touch_profiles_shared_and_distinct_slots() {
 #[cfg(feature = "interp")]
 #[test]
 fn busy_tiered_call_interprets_then_retries() {
-    let module = module_of("M", vec![caller_of("A", "B"), empty_fn("B"), interp_only_fn("C")]);
+    use crate::exec::outcome::ExecOutcome;
+    use crate::object::Value;
+    let mut b = empty_fn("B");
+    b.blocks[0].instructions = vec![Instruction::ConstI64 { dst: 0, val: 13 }];
+    b.blocks[0].terminator = Terminator::Throw { reg: 0 };
+    let module = module_of("M", vec![caller_of("A", "B"), b, interp_only_fn("C")]);
     let vm = VmContext::new();
     let rt = install_tuned(&vm, &module, |rt| {
         rt.jit_threshold = 1;
@@ -251,6 +256,13 @@ fn busy_tiered_call_interprets_then_retries() {
         rt.busy_deferrals = Some(Default::default());
     });
     assert!(rt.resolve_fn_by_id(&vm, 0).is_some());
+    let invoke = || {
+        let outcome = crate::exec::jit_rt::invoke_host(
+            &vm, &module, &module.functions[0], &[], crate::config::runtime_config().jit_config(),
+        ).expect("execute A");
+        assert!(matches!(outcome, ExecOutcome::Thrown(Value::I64(13))), "{outcome:?}");
+        assert_eq!(vm.exec().frame_stack_depth(), 0);
+    };
     // Hold the compiler on a separate thread. Bound the wait so a regression
     // to blocking resolution fails this test instead of wedging the suite.
     std::thread::scope(|s| {
@@ -261,7 +273,7 @@ fn busy_tiered_call_interprets_then_retries() {
             done.recv_timeout(std::time::Duration::from_secs(10)).expect("callee blocked");
         }));
         acquired.recv().unwrap();
-        run_fn(&vm, "A").expect("execute with B interpreted");
+        invoke(); // B interpreted
         assert_eq!(rt.slot_probe(1), (1, false));
         assert!(rt.peek_fn_by_id(1).is_none());
         assert!(rt.resolve_fn_by_id_tiered(&vm, 2).is_none());
@@ -269,8 +281,8 @@ fn busy_tiered_call_interprets_then_retries() {
         release.send(()).unwrap();
     });
     assert_eq!(rt.busy_deferrals.as_ref().unwrap().load(std::sync::atomic::Ordering::Relaxed), 1);
-    run_fn(&vm, "A").expect("retry B");
-    run_fn(&vm, "A").expect("reuse B");
+    invoke(); // retry B
+    invoke(); // reuse B
     assert!(rt.peek_fn_by_id(1).is_some());
     assert_eq!(rt.slot_probe(1), (2, false));
     assert_eq!(compiled_count(&vm), 2);
