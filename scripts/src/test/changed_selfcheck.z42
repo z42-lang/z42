@@ -133,6 +133,10 @@ void _checkWorkspaceChangedGit(string root) {
     _gateAssert(String.Join(";", _changedFiles("HEAD")) == newTest, "Git preserves literal paths");
     _gateAssert(String.Join(";", _flowTestCommands(_changedFiles("HEAD"), root)) == "xtask test stdlib lib.declared",
         "nested member uses the declared name");
+    FlowPlan preview = _changedPlan(_flowConfigFor(root), "HEAD", "", false, root);
+    _gateAssert(preview.Files.Length == 1 && preview.Files[0] == newTest
+        && preview.InputMatches[0].Describe() == "rule=library-tests package=lib.declared",
+        "untracked input preview uses the manifest name, not its directory");
     string skip = _changedGateScope("HEAD", "", false).Skip;
     _gateAssert(!_skipHas(skip, "stdlib") && _skipHas(skip, "compiler") && _skipHas(skip, "rust-units"),
         "private library tests stay narrow even under a workspace directory named src");

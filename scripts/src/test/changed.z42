@@ -42,7 +42,10 @@ int _testChangedRun(string base_, string head, bool mergeBase, bool dryRun) {
         return 0;
     }
     Console.WriteLine("[test-changed] changed files (" + plan.Files.Length.ToString() + "):");
-    foreach (var file in plan.Files) { Console.WriteLine("  " + file); }
+    for (int i = 0; i < plan.Files.Length; i++) {
+        string note = dryRun ? "  [" + plan.InputMatches[i].Describe() + "]" : "";
+        Console.WriteLine("  " + plan.Files[i] + note);
+    }
     Console.WriteLine("[test-changed] plan:");
     foreach (var command in _flowLocalCommands(cfg, plan)) { Console.WriteLine("  → " + command); }
     if (dryRun) {

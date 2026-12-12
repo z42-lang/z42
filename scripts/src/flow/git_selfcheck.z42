@@ -100,6 +100,11 @@ void _flowGitChecks(FlowConfig cfg) {
             _gateAssert(!move.Full && move.Base == beforeMove && move.Files.Length == 2
                 && _strIn(move.Files, "src/runtime/src/lib.rs") && _strIn(move.Files, "docs/moved.md"),
                 "rename records the deletion and addition without full fallback: " + move.Policy);
+            for (int i = 0; i < move.Files.Length; i++) {
+                string expected = move.Files[i] == "docs/moved.md" ? "documentation" : "runtime-production";
+                _gateAssert(move.InputMatches[i].Describe() == "rule=" + expected,
+                    "rename keeps each side's rule attached to its path: " + move.Policy);
+            }
             string[] outputs = _flowOutputs(cfg, move);
             _gateAssert(!move.DocsOnly && move.Publish && _strIn(outputs, "docs_checks")
                 && _strIn(outputs, "runtime_checks") && _strIn(outputs, "bench_vm"),

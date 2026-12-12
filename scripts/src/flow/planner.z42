@@ -23,6 +23,8 @@ class FlowPlan {
     public string Policy = "local";
     public string Fallback = "";
     public string[] Files = new string[0];
+    // Transient diagnostics in Files order. Never serialized or used to run a command.
+    public List<FlowInputMatch> InputMatches = new List<FlowInputMatch>();
     public FlowStep[] Steps = new FlowStep[0];
     public string Event = "";
     public string ReleaseRequired = "";
@@ -38,7 +40,9 @@ FlowPlan _flowSelect(FlowConfig cfg, string[] files, string root, bool full = fa
     var selected = new List<FlowStep>();
     var owners = new FlowOwners(root);
     foreach (var file in plan.Files) {
-        FlowInput rule = _flowInput(cfg, file, owners);
+        var detail = new FlowInputMatch();
+        FlowInput rule = _flowInput(cfg, file, owners, detail);
+        plan.InputMatches.Add(detail);
         if (rule == null) {
             plan.DocsOnly = false; plan.Publish = true;
             _flowSelectFull(cfg, selected, "unclassified: " + file);
@@ -47,7 +51,7 @@ FlowPlan _flowSelect(FlowConfig cfg, string[] files, string root, bool full = fa
         plan.DocsOnly = plan.DocsOnly && rule.Docs;
         plan.Publish = plan.Publish || rule.Publish;
         string owner = "";
-        if (rule.Workspace.Length > 0) { owner = owners.Find(file, Path.Join(root, rule.Workspace)).Name; }
+        if (rule.Workspace.Length > 0) { owner = detail.Member.Name; }
         string chapter = _segment(file, 1) + "/" + _segment(file, 2);
         foreach (var id in rule.Select) { _flowImpact(cfg, selected, new FlowStep(id, owner, chapter, file + " -> " + rule.Id, false)); }
     }
@@ -70,15 +74,20 @@ FlowPlan _flowSelect(FlowConfig cfg, string[] files, string root, bool full = fa
     return plan;
 }
 
-FlowInput _flowInput(FlowConfig cfg, string file, FlowOwners owners) {
+FlowInput _flowInput(FlowConfig cfg, string file, FlowOwners owners, FlowInputMatch detail = null) {
     foreach (var r in cfg.Inputs) {
         if (!_flowMatches(file, r.Include) || _flowMatches(file, r.Exclude)) { continue; }
         if (r.Workspace.Length > 0) {
             FlowOwner owner = owners.Find(file, Path.Join(owners.Root, r.Workspace));
+            if (detail != null) {
+                detail.CheckedWorkspace = true;
+                if (owner != null) { detail.Member = owner; }
+            }
             // Missing membership cannot supply context; a later domain rule may still own the path.
             if (owner == null) { continue; }
             if (!_flowMatches(owner.RelativePath, r.Relative)) { continue; }
         }
+        if (detail != null) { detail.Rule = r; }
         return r;
     }
     return null;
