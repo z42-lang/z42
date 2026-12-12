@@ -12,6 +12,7 @@
 | 能力 | 入口 |
 |---|---|
 | 跑优化管线 | `IrOptPipeline.Run(m, optSet)`（`z42c.emission` 的 `IrGen.Generate` 末尾调用；`Opt.None` = -O0 整体跳过） |
+| 函数内优化 | `IrCopyProp.Run` 传播拷贝，`IrConstFold.Run` 折叠常量并报告是否产生拷贝，`IrCse.Run` 消除块内重复计算，`IrTempDce.Run` 删除无用临时值。各自从当前 IR 计算所需的读写计数。 |
 | 行表随优化重排 | `IrLineTable`（`IrOptPipeline.Run` 首尾调用：入口 `Annotate` 给每条指令标 `IrInstr.LineRef`，出口 `Rebuild` 按最终指令序回写 DBUG 行表；各 pass 不直接管行表） |
 | 优化开关 | `Opt.ConstFold` / `CopyProp` / `Inline` / … / `All`、`Opt.Has` / `ByName` / `ProfileDefault` / `Resolve` / `FromToml` |
 | IR 读写分析 | `IrOptInfo`（定义 / 读操作数 / 改写 / 纯度 / 常量折叠）、`IrRegCounts` |

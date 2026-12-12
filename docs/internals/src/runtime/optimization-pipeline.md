@@ -147,6 +147,7 @@ reads/defs + 单测逐 pass 单独开跑 golden。**顺序**只影响效果不�
 > 双向用例(见 `codegen_tests.z42` const-fold 段)。
 
 **pass 顺序（`IrOptPipeline._optFunc`）**：先跑 **copy-prop**（消除局部初始化与内联留下的拷贝，把常量与规范寄存器直接暴露给下游），再依次跑 **const-fold**（若代数恒等式产出新 `CopyInstr` 则就地补跑一次 copy-prop）、**dead-branch**（若实际折叠或删块，再做一次轻量 copy-prop / const-fold 收口）、**LICM**、**CSE**，最后 **temp-DCE**。
+`IrOptPipeline._simplify` 统一首轮和死分支消除后的简化顺序。实现分布在包内的 `IrCopyProp`、`IrConstFold`、`IrCse` 与 `IrTempDce`。读写计数只在各自的变换内使用，删块之后重新计算。即使未启用复制传播，常量折叠仍独立执行。
 
 **pass copy-prop**：两相：
 - **① producer-retarget**：SSA-lite lowering 系统性 emit `t = expr; copy local, t`（每个命名局部赋值一条 Copy）。
