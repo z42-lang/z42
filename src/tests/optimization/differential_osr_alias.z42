@@ -1,0 +1,52 @@
+// 固定种子，单次调用跨越默认 OSR 阈值。结构体值字段独立，引用字段共享。
+class Ledger {
+    public int Calls;
+    public Ledger() { this.Calls = 0; }
+}
+
+struct Sample {
+    public int Value;
+    public Ledger Log;
+    public Sample(int value, Ledger log) { this.Value = value; this.Log = log; }
+}
+
+class Score {
+    public virtual int Apply(int value) { return value; }
+}
+
+class DoubleScore : Score {
+    public override int Apply(int value) { return value * 2; }
+}
+
+int Run(int seed, int rounds) {
+    Score single = new Score();
+    Score twice = new DoubleScore();
+    Sample original = new Sample(seed, new Ledger());
+    int state = seed;
+    int total = 0;
+    int i = 0;
+    while (i < rounds) {
+        state = (state * 5 + 1) % 8;
+        Sample copy = original;
+        copy.Value = state;
+        Score target = null;
+        if (state % 2 == 1) { target = twice; }
+        else if (state != 0) { target = single; }
+        if (target == null) {
+            total = total - 9;
+        } else {
+            copy.Log.Calls = copy.Log.Calls + 1;
+            total = total + target.Apply(copy.Value);
+        }
+        i = i + 1;
+    }
+    Assert.Equal(seed, original.Value);
+    Assert.Equal(14338, original.Log.Calls);
+    return total;
+}
+
+void Main() {
+    // 3 → 0,1,6,7,4,5,2,3。每周期 7 次派发，得分 -9 + 2×16 + 12 = 35。
+    // 再走 0,1,6，得 -1 分和 2 次派发，末值 6 与原值 3 不同。
+    Assert.Equal(71679, Run(3, 16387));
+}

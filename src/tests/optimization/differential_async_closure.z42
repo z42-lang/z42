@@ -1,0 +1,49 @@
+// 挂起前捕获值快照与共享引用，分别观察正常返回和异常展开时的副作用顺序。
+using Std.Threading;
+
+class Trace {
+    public string Events;
+    public int Value;
+    public Trace(int seed) { this.Events = "new"; this.Value = seed; }
+}
+
+async int Resume(Trace log, bool fail) {
+    int snapshot = log.Value;
+    (int) -> int read = (int x) => snapshot + log.Value + x;
+    snapshot = 90;
+    log.Events = log.Events + "/before";
+    await AsyncNative.Yield();
+    GC.ForceCollect();
+    log.Value = log.Value + 2;
+    log.Events = log.Events + "/after";
+    int value = read(1);
+    if (fail) { throw new InvalidOperationException(value.ToString()); }
+    return value;
+}
+
+async int Observe(Trace log, bool fail) {
+    int result = -1;
+    try {
+        result = await Resume(log, fail);
+        log.Events = log.Events + "/return";
+    } catch (InvalidOperationException ex) {
+        Assert.Equal("17", ex.Message);
+        log.Events = log.Events + "/catch";
+        await AsyncNative.Yield();
+        log.Events = log.Events + "/resume";
+        result = log.Value;
+    } finally {
+        log.Events = log.Events + "/finally";
+    }
+    return result;
+}
+
+void Main() {
+    Trace normal = new Trace(7);
+    // 捕获时的 7 + 挂起后共享对象中的 9 + 参数 1。
+    Assert.Equal(17, sync Observe(normal, false));
+    Assert.Equal("new/before/after/return/finally", normal.Events);
+    Trace failed = new Trace(7);
+    Assert.Equal(9, sync Observe(failed, true));
+    Assert.Equal("new/before/after/catch/resume/finally", failed.Events);
+}
