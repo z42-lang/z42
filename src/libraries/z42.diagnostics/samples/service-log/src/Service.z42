@@ -5,8 +5,9 @@ using Std.Threading;
 using Std.Time;
 using Std.Toml;
 
-// Validate every supplied layer before changing the process-wide filter.
+/// 服务示例的日志配置。
 public static class Settings {
+    /// 依次验证 TOML、环境变量和命令行，后者优先。省略全部配置时使用 Info。
     public static int Level(string text, string env, string? arg) {
         TomlValue root = TomlValue.Parse(text);
         int level = LogLevel.Info;
@@ -29,21 +30,28 @@ public static class Settings {
     }
 }
 
+/// 携带凭据的示例请求。
 public sealed class Request {
+    /// 允许写入日志的请求编号。
     public int Id;
+    /// 仅供认证使用，禁止写入日志。
     public string Authorization;
+    /// 保存请求编号和认证信息。
     public Request(int id, string authorization) {
         this.Id = id;
         this.Authorization = authorization;
     }
 }
 
+/// 向默认日志或调用方提供的写入器记录请求完成事件。
 public sealed class Service {
     private Mutex<TextWriter> _output;
+    /// 借用写入器，传入 null 时沿用默认日志。调用方负责刷新和关闭。
     public Service(TextWriter? writer) {
         if (writer != null) { this._output = new Mutex<TextWriter>(writer); }
     }
 
+    /// 通过级别过滤后仅记录请求编号。同一实例串行写入，写入异常传给调用方。
     public void Completed(Request request) {
         if (!Log.IsEnabled(LogLevel.Info)) { return; }
         // Allowlist numeric metadata only. Never serialize the request or its headers.
