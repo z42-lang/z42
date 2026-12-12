@@ -495,6 +495,7 @@ public class HttpClient : IDisposable {
     }
 
     /// 发送请求并以流式返回响应（body 留在 `BodyStream`，不缓冲）；只支持 http://。
+    ///
     /// 流式连接不入池。返回前失败时释放连接；成功后由调用方关闭 BodyStream。
     public HttpResponse SendStreaming(HttpRequest request) {
         HttpUrl url = HttpUrl.Parse(request.Url);
