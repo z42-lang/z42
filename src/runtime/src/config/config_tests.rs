@@ -699,6 +699,7 @@ fn rejection_message_names_the_missing_feature_and_this_builds_features() {
     assert!(msg.contains("interp-only, native-interop"),
         "message must list what this build DOES have: {msg}");
     assert!(msg.contains("value ignored"), "message must say what happens to the value: {msg}");
+    assert!(!msg.contains("using default"), "{msg}");
     assert!(msg.contains("--list-knobs --all"), "message must point at the discovery command: {msg}");
 }
 
@@ -2050,4 +2051,30 @@ fn native_source_switches_are_independent() {
     assert!(cfg.no_native_static);
     assert!(!cfg.no_native_shared);
     assert!(cfg.no_native_load);
+}
+
+#[test]
+fn malformed_properties_report_location_without_echoing_input() {
+    let text = "[runtime]\r\ngc-mode = \"stw\"\r\n[properties]\r\nkey = \"茶_CANARY\r\n";
+    let msg = parse_config_tables(text, "sample.runtimeconfig.toml").unwrap_err();
+    assert!(msg.contains("sample.runtimeconfig.toml: invalid TOML"), "{msg}");
+    assert!(msg.contains("line 4, column 16"), "{msg}");
+    assert!(!msg.contains("CANARY"), "{msg}");
+}
+
+#[test]
+fn invalid_knob_does_not_claim_default_or_echo_input() {
+    let user = rt_table("gc-mode = \"stw\"");
+    let (_, res) = resolve_all(&[], &[("Z42_GC_MODE", "CANARY")], Some(&user), None, &full_ctx());
+    assert_eq!(res.get("Z42_GC_MODE").unwrap().source, Layer::UserConfig);
+    let msg = &res.diagnostics[0].message;
+    assert!(msg.contains("[env]") && msg.contains("expected one of"), "{msg}");
+    assert!(!msg.contains("using default") && !msg.contains("CANARY"), "{msg}");
+    assert!(res.into_result(true).is_err());
+    assert!(res.into_result(false).is_ok());
+
+    let (_, cli) = resolve_all(&[("Z42_GC_MODE", "CANARY")], &[], Some(&user), None, &full_ctx());
+    assert!(!cli.diagnostics[0].message.contains("using default"));
+    assert!(!cli.diagnostics[0].message.contains("CANARY"));
+    assert!(cli.into_result(false).is_err());
 }

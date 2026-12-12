@@ -157,7 +157,7 @@ impl Rejection {
     /// 一行标题 + 缩进详情的诊断文本（grep 友好）。调用方按层的严重度决定它是
     /// `eprintln!` 的 warn 还是 `anyhow` 的致命错误——文本本身相同。
     ///
-    /// `fallback` 是被拒后实际会用的值的说明（通常取 `spec.default_hint`）。
+    /// 此时尚未检查低优先级配置，不能预判最终生效值。
     pub(crate) fn render(&self, spec: &KnobSpec, layer: Layer, ctx: &BuildCtx) -> String {
         let key = if spec.toml_key.is_empty() { spec.name } else { spec.toml_key };
         let head = format!("z42: knob `{key}` ({}, from [{}])", spec.name, layer.label());
@@ -183,8 +183,7 @@ impl Rejection {
             ),
         };
         format!(
-            "{head} {detail}\n     -> value ignored; using default ({}).\n     Run `z42vm --list-knobs --all` to see every knob's availability.",
-            spec.default_hint
+            "{head} {detail}\n     -> value ignored.\n     Run `z42vm --list-knobs --all` to see every knob's availability."
         )
     }
 }

@@ -67,8 +67,18 @@ pub(crate) fn parse_config_tables(
     text: &str,
     origin: &str,
 ) -> Result<(Option<toml::Table>, Option<toml::Table>), String> {
-    let doc: toml::Table = toml::from_str(text)
-        .map_err(|e| format!("{origin}: invalid TOML: {e}"))?;
+    let doc: toml::Table = toml::from_str(text).map_err(|error| {
+        // TOML diagnostics can quote source lines and keys from private app properties.
+        let mut message = format!("{origin}: invalid TOML");
+        if let Some(span) = error.span() {
+            let prefix = &text[..text.floor_char_boundary(span.start)];
+            let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
+            let current = prefix.rsplit('\n').next().unwrap_or_default();
+            let column = current.strip_suffix('\r').unwrap_or(current).chars().count() + 1;
+            message.push_str(&format!(" at line {line}, column {column}"));
+        }
+        message
+    })?;
     let runtime = match doc.get("runtime") {
         Some(toml::Value::Table(t)) => Some(t.clone()),
         Some(_) => return Err(format!("{origin}: [runtime] must be a table")),

@@ -25,6 +25,8 @@ z42vm 的行为由一组**旋钮**控制：GC 算法、执行模式、日志过�
 **命令行最高、内置默认最低**，中间依次是环境变量、用户配置、应用侧车。逐 key 独立——
 环境里设了 `Z42_LOG`、侧车里写了 `gc-mode`，两个都生效。
 
+TOML 语法错误会标明配置来源，在解析器提供位置时附上行列号。错误消息不回显原文。层级解析发现类型错误时会提示预期类型，普通模式继续检查较低优先级的配置。命令行错误或严格模式下的错误会终止启动。显式运行 `--show-config` 仍会显示各层的值，分享输出前请检查敏感信息。
+
 配置文件**只认 TOML**，且只读 `[runtime]` 这一张表：
 
 ```toml
@@ -294,7 +296,7 @@ probing 路径 ${Z42_HOME}/programs/z42c 无法解析 —— 是否没有安装 
 ```
 z42: knob `jit-profile` (Z42_JIT_PROFILE, from [env]) is unavailable in this build:
      requires feature `jit`; this z42vm was built with: interp-only, native-interop.
-     -> value ignored; using default (unset; JIT profiling off).
+     -> value ignored.
      Run `z42vm --list-knobs --all` to see every knob's availability.
 ```
 

@@ -191,7 +191,7 @@ feature 全部编进本二进制 → `platforms` 允许当前 OS。任一不满�
 ```
 z42: knob `jit-profile` (Z42_JIT_PROFILE, from [env]) is unavailable in this build:
      requires feature `jit`; this z42vm was built with: interp-only, native-interop.
-     -> value ignored; using default (unset; JIT profiling off).
+     -> value ignored.
      Run `z42vm --list-knobs --all` to see every knob's availability.
 ```
 
