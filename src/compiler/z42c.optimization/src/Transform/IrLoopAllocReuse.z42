@@ -9,7 +9,7 @@
 //   C2 迭代内局部：alloc 的 dst（单赋值 temp）的**前向 copy 闭包**不含任何多赋值（defs>1）reg
 //      —— 否则对象引用被循环携带（`prev=p`），复用会让携带别名看到改写 → miscompile。
 //   C3 形状固定：ArrayNew.Size 循环不变（不在循环体内定义；LICM 已把不变 const 提到 pre-header）。
-//   C4 重初始化完整：对象 = ctor 单基本块且无条件写全本类实例字段（基类仅隐式 Object）；
+//   C4 重初始化完整：对象 = ctor 单基本块且对本类各实例字段先写后读、写全（基类仅隐式 Object）；
 //      数组 = 常量下标「读前写全」（单块线性）。
 //   C5 干净 pre-header 的自然循环（IrLoopUtil）。
 //

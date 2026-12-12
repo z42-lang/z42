@@ -26,6 +26,16 @@ class Full {
     public Full(int a) { this.A = a; this.Z = 0; }   // writes every field → still reusable
 }
 
+class ReadsFirst {
+    public int Hits;
+    public ReadsFirst() { this.Hits = this.Hits + 1; }
+}
+
+class ReadsAlias {
+    public int Hits;
+    public ReadsAlias() { ReadsAlias alias = this; this.Hits = alias.Hits + 1; }
+}
+
 void Main() {
     long sum = 0L;
     int i = 0;
@@ -56,4 +66,16 @@ void Main() {
         k = k + 1;
     }
     Assert.Equal(15L, fs);               // (0+1)+(1+1)+(2+1)+(3+1)+(4+1)
+
+    // Even a constructor that writes every field may need a fresh zero value.
+    int total = 0;
+    int aliased = 0;
+    for (int n = 0; n < 5; n = n + 1) {
+        ReadsFirst c = new ReadsFirst();
+        total = total + c.Hits;
+        ReadsAlias other = new ReadsAlias();
+        aliased = aliased + other.Hits;
+    }
+    Assert.Equal(5, total);
+    Assert.Equal(5, aliased);
 }

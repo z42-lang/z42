@@ -122,7 +122,7 @@ internal static class LoopReuseSafety {
     // 不保证写**全**。判据取保守侧：
     //   · 类描述必须在本模块（拿不到字段表 → 不复用）；
     //   · 基类只能是隐式 `Std.Object`（基类字段由基类 ctor 写，这里看不见 → 不复用）；
-    //   · ctor 单块内对 this（reg0）的 FieldSet 覆盖全部实例字段（字段初始化器也发在 ctor 里，同样计入）。
+    //   · ctor 单块内对 this（reg0）的 FieldSet 覆盖全部实例字段，且每个字段先写后读。
     private static bool _ctorReinitsAllFields(IrModule m, string className, string ctorName) {
         IrFunction f = LoopReuseSafety._findFunc(m, ctorName);
         if (f == null) { return false; }        // 跨包 / 找不到 → 保守（StackAlloc=true 时通常找得到）
@@ -145,7 +145,16 @@ internal static class LoopReuseSafety {
                 IrInstr ins = b.Instrs[ii];
                 if (ins is FieldSetInstr) {
                     FieldSetInstr fs = ins as FieldSetInstr;
+                    if (fs.Val.Id == 0) { return false; }
                     if (fs.Obj.Id == 0 && fs.Field == fname) { written = true; }
+                } else if (ins is FieldGetInstr) {
+                    FieldGetInstr get = ins as FieldGetInstr;
+                    if (get.Obj.Id == 0 && get.Field == fname) { return false; }
+                } else {
+                    // 尚未写全时，复制 this 或传给其他代码可能间接读到上一轮的值。
+                    for (int k = 0; k < ins.ReadCount(); k = k + 1) {
+                        if (ins.ReadAt(k).Id == 0) { return false; }
+                    }
                 }
                 ii = ii + 1;
             }
