@@ -54,3 +54,22 @@ void test_activation_tiers_preserve_arity_and_candidate_order() {
     Assert.True(both.ClassesByFqn.ContainsKey("Active.Box$1"));
     Assert.True(both.ClassesByFqn.ContainsKey("Other.Box$2"));
 }
+
+[Test]
+void test_repeated_imports_keep_activation_and_class_state_local() {
+    var modules = new ExportedModuleZ[] {
+        _module("Chosen", "Box", 1), _module("Extra", "Box", 2), _module("Std", "Root", 0)
+    };
+    string[] packages = new string[] { "chosen", "extra", "z42.core" };
+    string[] uses = new string[] { "Chosen", "Extra" };
+    var first = ImportedSymbolLoader.Load(modules, packages, 3, uses, 1);
+    var both = ImportedSymbolLoader.Load(modules, packages, 3, uses, 2, "chosen");
+    var last = ImportedSymbolLoader.Load(modules, packages, 3, uses, 1, "", new string[0], 0);
+    Assert.True(both.ClassesByFqn.ContainsKey("Chosen.Box$1"));
+    Assert.True(both.ClassesByFqn.ContainsKey("Extra.Box$2"));
+    Assert.True(first.ClassesByFqn.ContainsKey("Chosen.Box"));
+    Assert.True(last.ClassesByFqn.ContainsKey("Chosen.Box"));
+    Assert.False(last.ClassesByFqn.ContainsKey("Extra.Box$2"));
+    Assert.True(last.ClassesByFqn.ContainsKey("Std.Root"));
+    Assert.True(first.ClassesByFqn.Get("Chosen.Box") != last.ClassesByFqn.Get("Chosen.Box"));
+}
