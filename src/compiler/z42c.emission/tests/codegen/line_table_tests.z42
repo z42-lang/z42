@@ -4,6 +4,7 @@
 namespace LineTableTests;
 
 using Z42.IR;
+using Z42.IR.BinaryFormat;
 using Z42.Optimization;
 using Z42.Emission;
 using Std.Harness;
@@ -42,6 +43,37 @@ int _callAt(IrFunction f, string func) {
         ii = ii + 1;
     }
     return -1;
+}
+
+// 两组实参都与调用方声明顺序相反，能区分按位置照抄与按绑定结果转发。
+void _checkForwardedCall(IrModule module) {
+    IrFunction f = _fn(module, "Forward");
+    Assert.True(f != null);
+    int index = _callAt(f, "Pair");
+    Assert.True(index >= 0);
+    CallInstr call = f.Blocks[0].Instrs[index] as CallInstr;
+    Assert.Equal(2, call.ArgCount);
+    Assert.Equal(1, call.Args[0].Id);
+    Assert.Equal(0, call.Args[1].Id);
+    Assert.Equal(2, call.MethodTypeArgCount);
+    Assert.Equal("$mta:1", call.MethodTypeArgs[0]);
+    Assert.Equal("$mta:0", call.MethodTypeArgs[1]);
+    Assert.Equal(3, _lineAt(f, 0, index));
+}
+
+[Test]
+void test_forwarded_call_keeps_target_arguments_and_line_through_zbc() {
+    string src = "int Pair<A,B>(int x, int y) { return x - y; }\n"
+        + "int Forward<T,U>(int a, int b) {\n"
+        + "    return Pair<U,T>(b, a);\n"
+        + "}";
+    var cm = IrDump.BuildModuleDOpt(src, "forward.z42", null, null, Opt.None);
+    Assert.Equal(0, cm.ErrorCount);
+    _checkForwardedCall(cm.Module);
+    IrModule decoded = ZbcReader.Read(ZbcWriter.Write(cm.Module).ToBytes());
+    Assert.True(decoded != null);
+    _checkForwardedCall(decoded);
+    Assert.Equal(ZbcWriter.WriteHex(cm.Module), ZbcWriter.WriteHex(decoded));
 }
 
 bool _sameBody(IrFunction a, IrFunction b) {

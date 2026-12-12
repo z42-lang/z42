@@ -175,7 +175,21 @@ getter 是真实函数体。
 
 Bound 树 + `SemanticModel` → `IrModule`。逐个类方法与顶层函数交给 `FunctionEmitter` 发射为寄存器式 IR 函数，汇总类描述与字符串池成 `IrModule`。函数以 `Class.Method`（类方法）或函数名（顶层函数）为键。
 
-代码生成只依赖 `SemanticModel` 这一接口，与前端类型检查解耦。观察：`--dump-ir`。
+生成入口 `IrGen.Generate(cu, model, optSet)` 同时接收编译单元和语义模型。前者提供声明与源码信息，后者提供已绑定的函数体和符号表。可以用 `--dump-bound` 和 `--dump-ir` 对照同一段源码。
+
+### 从调用表达式到调用指令
+
+| 阶段 | 保留的信息 | 由谁决定 |
+|---|---|---|
+| 语法 | `CallExpr.Callee`、按源码顺序排列的 `Args`、显式 `TypeArgs` 和 `Span` | 解析器记录写法，省略类型实参时数组为空 |
+| 绑定 | `BoundCall.Kind`、接收者、`MethodName`、接口槽、适配后的实参和返回类型 | `MemberResolver` 与 `OverloadBinder` 完成[重载决议与派发键选择](call-binding.md)，处理命名实参、默认值和 params |
+| 泛型绑定 | `MethodTypeArgs` 和并行的 `MethodTypeArgFwd` | `MemberResolver._applyMethodTypeArgs` 接受显式或推断结果。转发外层方法型参时保存其在**调用方**的下标 |
+| 发射 | `CallInstr.Func` 或虚调用槽、实参寄存器、运行期类型实参 | `ExprEmitter.VisitCall` 将普通调用交给 `CallEmitter`。直接调用按需在实参前放接收者、末尾放结构体返回槽。转发下标编码为 `$mta:<idx>` |
+| 错误恢复 | 原始诊断和空模块 | 前端已有类型错误时，`CuCompile.GenerateIfClean` 跳过整个编译单元的 IR 生成，避免对恢复节点继续发射 |
+
+发射端仍需根据已选键限定命名空间、查依赖索引、选择特化体或做去虚化。这些步骤解决物理目标和布局问题，不能用寄存器类型重新选择源语言重载。普通调用的入口位于 `z42c.emission/src/Emission`，同包的 `Lowering` 目录负责接口桥、模块初始化和记录类型等合成。
+
+源码定位沿用绑定节点的 `Span`，`StmtEmitter` 按语句调用 `TrackLine`，同一语句中的多个调用可以共享行表条目。局部函数提升时仍要读取 `BoundLocalFunction.Decl` 的形参和修饰符，函数体则取自已绑定的 `Body`。这些信息无需通过重新遍历原始调用表达式获得。
 
 ### 方法体的查找键是两端**手拼**的，落空必须大声失败
 
