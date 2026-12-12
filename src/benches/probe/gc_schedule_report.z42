@@ -1,0 +1,78 @@
+// Offline reader for gc_schedule.z42. Keep the measurement process free of
+// per-cycle parsing. Linux schedstat reports CPU, run-queue delay and switches.
+namespace Bench.GcScheduleReport;
+
+using Std.IO;
+using Std.Text;
+
+long Counter(string snapshot, string key) {
+    foreach (var line in snapshot.Split("\n")) {
+        if (line.StartsWith(key + " ")) { return Int64.Parse(line.Split(" ")[1]); }
+    }
+    return -1L;
+}
+
+string Delta(string[] snapshots, string key) {
+    long a = Counter(snapshots[0], key);
+    long b = Counter(snapshots[1], key);
+    if (a < 0 || b < a) { return ""; }
+    return (b - a).ToString();
+}
+
+long Field(string text) {
+    return Int64.Parse(text.Split("=")[1]);
+}
+
+void Cycles(string path, StringBuilder csv) {
+    string[] start = new string[0];
+    string[] end = new string[0];
+    int cycle = 0;
+    foreach (var line in File.ReadAllText(path + ".trace").Split("\n")) {
+        if (line.StartsWith("start ")) { start = line.Split(" "); }
+        if (line.StartsWith("end ")) { end = line.Split(" "); }
+        if (!line.Contains("(cycle ")) { continue; }
+        cycle++;
+        if (start.Length < 2 || end.Length < 2 || !line.EndsWith("(cycle " + cycle.ToString() + ")")) {
+            throw new Exception("unpaired GC events in " + path);
+        }
+        string pause = line.Split("pause ")[1].Split("ms")[0];
+        long elapsed = Int64.Parse(end[1]) - Int64.Parse(start[1]);
+        csv.Append(path + "," + cycle.ToString() + "," + line.Split(" ")[1] + ","
+            + pause + "," + elapsed.ToString());
+        for (int i = 2; i <= 4; i++) {
+            csv.Append(",");
+            if (start.Length == 5 && end.Length == 5) {
+                long delta = Int64.Parse(end[i]) - Int64.Parse(start[i]);
+                if (delta >= 0) { csv.Append(delta.ToString()); }
+            }
+        }
+        csv.Append("\n");
+        start = new string[0];
+        end = new string[0];
+    }
+}
+
+void Main() {
+    var runs = new StringBuilder();
+    var cycles = new StringBuilder();
+    runs.Append("run,count,p99_us,max_us,periods,throttled_periods,throttled_us\n");
+    cycles.Append("run,cycle,kind,pause_ms,observer_ns,cpu_ns,runqueue_ns,slices\n");
+    string[] args = Environment.GetCommandLineArgs();
+    if (args.Length < 2) { throw new Exception("expected OUT_PREFIX LOG..."); }
+    for (int i = 1; i < args.Length; i++) {
+        foreach (var line in File.ReadAllText(args[i]).Split("\n")) {
+            if (line.Length == 0) { continue; }
+            int pos = line.IndexOf(" 25919994799997 gc-pause ");
+            if (pos < 0) { throw new Exception("unexpected checksum or summary"); }
+            string path = line.Substring(0, pos);
+            string[] fields = line.Substring(pos + 1).Trim().Split(" ");
+            string[] cpu = File.ReadAllText(path + ".cpu").Split("\n---\n");
+            runs.Append(path + "," + Field(fields[4]).ToString() + "," + Field(fields[3]).ToString()
+                + "," + Field(fields[2]).ToString() + "," + Delta(cpu, "nr_periods") + ","
+                + Delta(cpu, "nr_throttled") + "," + Delta(cpu, "throttled_usec") + "\n");
+            Cycles(path, cycles);
+        }
+    }
+    File.WriteAllText(args[0] + "-runs.csv", runs.ToString());
+    File.WriteAllText(args[0] + "-cycles.csv", cycles.ToString());
+}
