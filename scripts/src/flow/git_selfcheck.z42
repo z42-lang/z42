@@ -84,9 +84,27 @@ void _flowGitChecks(FlowConfig cfg) {
         _scGit(dir, new string[]{ "add", "." }); _scGit(dir, new string[]{ "commit", "-qm", "advance" });
         _flowExpectStale(cfg, saved, dir, "HEAD advanced");
         Directory.Create(Path.Join(dir, "docs"));
+        string beforeMove = _flowCommit(dir, "HEAD");
         _scGit(dir, new string[]{ "mv", "src/runtime/src/lib.rs", "docs/moved.md" });
         local = _flowCreate(cfg, options, dir);
-        _gateAssert(!local.DocsOnly && _flowHas(local.Steps, "runtime-source"), "rename out of production preserves former owner");
+        _scGit(dir, new string[]{ "commit", "-qm", "move production file into docs" });
+        options.Base = beforeMove;
+        options.Head = "HEAD";
+        FlowPlan commits = _flowCreate(cfg, options, dir);
+        _scGit(dir, new string[]{ "remote", "add", "origin", dir });
+        Environment.SetEnvironmentVariable("GITHUB_SHA", _flowCommit(dir, "HEAD"));
+        _scWrite(dir, "artifacts/event.json", "{\"before\":\"" + beforeMove + "\"}");
+        var push = new FlowPlanCommand("plan"); push.EventFile = eventPath;
+        FlowPlan ci = _flowCreate(cfg, push, dir);
+        foreach (var move in new FlowPlan[]{ local, commits, ci }) {
+            _gateAssert(!move.Full && move.Base == beforeMove && move.Files.Length == 2
+                && _strIn(move.Files, "src/runtime/src/lib.rs") && _strIn(move.Files, "docs/moved.md"),
+                "rename records the deletion and addition without full fallback: " + move.Policy);
+            string[] outputs = _flowOutputs(cfg, move);
+            _gateAssert(!move.DocsOnly && move.Publish && _strIn(outputs, "docs_checks")
+                && _strIn(outputs, "runtime_checks") && _strIn(outputs, "bench_vm"),
+                "rename preserves both production and documentation obligations: " + move.Policy);
+        }
     } finally {
         Environment.SetEnvironmentVariable("GITHUB_EVENT_NAME", eventName);
         Environment.SetEnvironmentVariable("GITHUB_SHA", eventSha);
