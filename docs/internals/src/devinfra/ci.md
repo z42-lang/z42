@@ -283,7 +283,7 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 | `compile-test-assets(linux-x64)` | `assemble-current-sdk` | `test_assets` | — |
 | `test-consume(linux-x64)` | `consume-current-sdk` | 随 `compile-test-assets` | — |
 | `test-vm-jit(<plat>)` | `vm-jit-consistency` | `vm ‖ compiler` | linux-x64 / linux-arm64 / windows-x64 |
-| `test-stdlib-<mode>(<plat>)` | `stdlib-consistency` | `stdlib` | Linux JIT 2 shard + 每日 ARM64 JIT；多平台 interp 由规划器生成 |
+| `test-stdlib-<mode>(<plat>)` | `stdlib-consistency` | `stdlib` | Linux JIT 默认两片，PR 仅选中一个测试工程时不分片；每日另跑 ARM64 JIT；多平台 interp 由规划器生成 |
 | `compiler-checks(linux-x64)` | `compiler-checks` | `compiler_checks` | — |
 | `package-host(<plat>)` | `host-package` | `host_package` | linux-x64 / linux-arm64 / macos-arm64 / windows-x64 |
 | `package-ios(macos-arm64)` | `package-ios` | `platform_package ‖ ios` | — |

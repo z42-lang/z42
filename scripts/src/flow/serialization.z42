@@ -170,7 +170,7 @@ void _flowWriteOutputs(FlowConfig cfg, FlowPlan plan, string path) {
     bool host = _flowPackageRequired(plan, selected, true);
     text = text + "platform_package=" + (platform ? "true" : "false") + "\n";
     text = text + "host_package=" + (host ? "true" : "false") + "\n";
-    text = text + "stdlib_matrix=" + _ciStdlibMatrix(plan, selected) + "\n";
+    text = text + "stdlib_matrix=" + _ciStdlibMatrix(cfg, plan, selected) + "\n";
     File.AppendAllText(path, text);
 }
 

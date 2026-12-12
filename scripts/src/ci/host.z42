@@ -10,10 +10,17 @@ bool _ciHostStdlibInHost(FlowPlan plan, string[] outputs) {
         && _strIn(outputs, "stdlib");
 }
 
-string _ciStdlibMatrix(FlowPlan plan, string[] outputs) {
+string _ciStdlibMatrix(FlowConfig cfg, FlowPlan plan, string[] outputs) {
     var include = JsonValue.OfArray();
-    include.Add(_ciStdlibLeg("ubuntu-latest", "linux-x64", "jit", "1/2"));
-    include.Add(_ciStdlibLeg("ubuntu-latest", "linux-x64", "jit", "2/2"));
+    // A project belongs to exactly one shard. Run a single selected project
+    // without --shard so an empty sibling never bootstraps a runner.
+    if (plan.Event == "pull_request" && !plan.Full && _strIn(outputs, "stdlib")
+        && _flowUnitProjects(cfg, plan, "test", "").Length == 1) {
+        include.Add(_ciStdlibLeg("ubuntu-latest", "linux-x64", "jit", ""));
+    } else {
+        include.Add(_ciStdlibLeg("ubuntu-latest", "linux-x64", "jit", "1/2"));
+        include.Add(_ciStdlibLeg("ubuntu-latest", "linux-x64", "jit", "2/2"));
+    }
     include.Add(_ciStdlibLeg("ubuntu-latest", "linux-x64", "interp", ""));
     include.Add(_ciStdlibLeg("ubuntu-24.04-arm", "linux-arm64", "interp", ""));
     if (plan.Event == "schedule" || plan.Event == "workflow_dispatch") {
