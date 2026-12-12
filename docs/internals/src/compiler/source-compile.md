@@ -188,3 +188,20 @@ HostTarget 每次都运行生成器。只有内建 `[Forward]` 产生了有源�
 生成指纹不一致或生成结果消失时，已命中的原始文件也会重新编译并在成功后更新缓存。
 `CompileStageReport.CachedInputs` 统计前置线之前的命中数，`ReusedIr` 只统计实际复用数。
 CLI 和直接注入生成器的调用仍在生成后重编整个包。
+
+### 按阶段定位宿主编译耗时
+
+将 `BuildOptions.MeasureCompilation` 设为 `true`，读取本次 `BuildSession.Run()` 的 `Report`。默认关闭。若请求在进入包编译前失败，报告为空。各字段记录单调时钟的墙时，单位为纳秒。并行阶段只记录经过时间，不累计工作线程的 CPU 时间。
+
+`DependenciesNs` 已包含下表四项。分析总耗时时只计一次。复用调用方提供的扫描结果时，扫描项只包含选择结果的开销。没有扫描结果时，后两项为零。
+
+| 字段 | 范围 |
+|---|---|
+| `WorkspaceMembersNs` | 包编译开始至确定工作区成员可见性 |
+| `DependencyScanNs` | 选择已有扫描结果或扫描依赖目录 |
+| `ImportPlanNs` | 汇总命名空间、构造依赖契约 |
+| `SymbolImportNs` | 导入符号和挂载依赖声明 |
+
+`AssemblyNs` 截止于内存中的包组装。宿主随后分别记录序列化打包 `PackNs`、写主包与处理符号旁文件 `ProductWriteNs`、增量缓存保存调用 `CacheSaveNs`。只有 `ProductWritten` 为真时才有成功发布的产物。`CacheSaveStarted` 表示调用过保存逻辑，不能据此推断发生了磁盘写入。直接调用 `PackageCompile.Compile` 不会发布产物。源码发现、诊断上报等操作不全部包含在这些字段中，端到端墙时请单独测量。
+
+运行 host-session 基准程序并传入 `stages`，可在与 `lifetime` 相同的编辑序列上查看分段 CSV。先按 `run_ns` 找出慢轮次，再比较相同编辑操作的各段耗时。每五轮一个周期，涵盖恢复初始状态、添加并编辑、切换依赖、删除临时文件和原样重建。每轮强制 GC 与结果校验都在计时区间外。

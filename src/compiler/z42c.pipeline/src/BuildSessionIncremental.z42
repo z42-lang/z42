@@ -90,6 +90,9 @@ public sealed class BuildSessionIncremental {
     }
 
     public void Save(CompileArtifacts art, IBuildReporter reporter) {
+        // 非空全命中已核对 package.meta、逐槽 IR 和生成键；两轮写任务均无工作，
+        // 也无需重写同一源清单。空计划不能证明清单存在。产物仍由 BuildSession 正常发布。
+        if (this.Prep.Plan.Total > 0 && this.Prep.Plan.AllCached) { return; }
         string error = IncrementalCacheWriter.Write(this._cacheDir, this._options.ProjectDir,
             this._slots, this._texts, this._hashes, art.Cms, art.Mods, this.Prep,
             this.Prep.Idents, this.Prep.Surfaces, this._identity, this._knobs.Features, art.CuDiags);

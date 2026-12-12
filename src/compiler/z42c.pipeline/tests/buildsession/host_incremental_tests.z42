@@ -140,6 +140,10 @@ void test_compilation_report_tracks_reuse_without_changing_products() {
         Assert.Equal(2, cold.ProbeMisses);
         Assert.Equal(0, cold.ReusedIr);
         Assert.True(cold.PreparationNs >= 0L && cold.DependenciesNs >= 0L && cold.FrontLineNs >= 0L);
+        Assert.Equal(cold.DependenciesNs, cold.WorkspaceMembersNs + cold.DependencyScanNs
+            + cold.ImportPlanNs + cold.SymbolImportNs);
+        Assert.True(cold.ProductWritten && cold.CacheSaveStarted);
+        Assert.True(cold.PackNs >= 0L && cold.ProductWriteNs >= 0L && cold.CacheSaveNs >= 0L);
         Assert.True(cold.PackageNs >= 0L && cold.DiagnosticsNs >= 0L && cold.AssemblyNs >= 0L);
         string expected = _hash(o);
         Assert.Equal(BuildExit.Ok, session.Run().Code);
@@ -167,6 +171,15 @@ void test_compilation_report_tracks_reuse_without_changing_products() {
         Assert.Equal(1, session.Report.Invalidated);
         Assert.Equal(0, session.Report.ReusedIr);
         Assert.False(session.Report.AssemblyStarted);
+        Assert.False(session.Report.ProductWritten || session.Report.CacheSaveStarted);
+        Assert.Equal(0L, session.Report.PackNs + session.Report.ProductWriteNs + session.Report.CacheSaveNs);
+        o.Incremental = false;
+        File.WriteAllText(path, "int Value() { return 1; }\n");
+        Assert.Equal(BuildExit.Ok, session.Run().Code);
+        Assert.True(session.Report.ProductWritten);
+        Assert.False(session.Report.CacheSaveStarted);
+        Assert.Equal(0L, session.Report.CacheSaveNs);
+        Assert.Equal(expected, _hash(o));
     } finally { Directory.Delete(o.ProjectDir, true); }
 }
 

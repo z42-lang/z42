@@ -29,6 +29,8 @@
 
 完整 HostTarget 请求基准：`benches/z42c.pipeline.bench.host-session.z42.toml`，规范产物为 `artifacts/build/compiler/z42c.pipeline/<profile>/benches/host-session/`。六个 `[Benchmark]` 覆盖内建 `[Forward]` 重生成、8 文件 debug/release 无改动、两个文件中 64 对 partial 碎片全命中、1 文件小控制和显式关闭增量的完整请求；夹具与初建不计入 Bencher，计时后核对产物并清理。它不含 VM 启动和 workspace 编排，也不代表首次建立缓存的代价。
 
+运行 host-session 基准程序时传入 `lifetime` 可连续执行 101 轮编辑和撤销，传入 `stages` 可在原有八列后追加纳秒级耗时。依赖解析总耗时已包含成员查询、目录扫描、导入准备和符号导入。字段定义见[按阶段定位宿主编译耗时](../../../docs/internals/src/compiler/source-compile.md#按阶段定位宿主编译耗时)。
+
 依赖函数体修改的完整请求基准：`benches/z42c.pipeline.bench.dependency-edit.z42.toml`，规范产物为 `artifacts/build/compiler/z42c.pipeline/<profile>/benches/dependency-edit/`。每次修改并编译提供包，再编译 8 文件消费者或 1 文件小控制；初建在计时外，计时后核验消费者产物未变。
 
 HostTarget、依赖函数体修改和缓存 IR 恢复基准都使用 runner 提供的 `Bencher`，每个样本计时一次被测请求。直接运行各基准项目时预热 2 次、采样 8 次。

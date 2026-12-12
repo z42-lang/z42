@@ -205,7 +205,11 @@ public static partial class ImportedSymbolLoader {
         // new/throw/catch `C<int>` 误取 base → 运行期类型失配。
         // 两张表：第 0 档只看第 0 档（其判定与旧口径逐字节一致），第 1 档的类看全体。
         StrMap impMultiArity = ImportedSymbolLoader._multiArity(exported, exportedCount, tier0);
-        StrMap impMultiAll   = ImportedSymbolLoader._multiArity(exported, exportedCount, active);
+        // 建表序以第 1 档收尾。只有第 0 档时，两张只读表的输入完全相同。
+        StrMap impMultiAll = impMultiArity;
+        if (orderN > 0 && !tier0[order[orderN - 1]]) {
+            impMultiAll = ImportedSymbolLoader._multiArity(exported, exportedCount, active);
+        }
         // ── Phase1：骨架（短名 → 空成员 Z42ClassType + 接口名表）── 单模块实现见 LoadPhases 分片
         //（类 / 接口 / 枚举三段：`_skeletonClasses` / `_skeletonInterfaces` / `_skeletonEnums`）。
         oi = 0;
@@ -628,14 +632,6 @@ private static string _fqTrimTypeArgs(string fq) {
 
     private static bool _isPrelude(string pkg) { return pkg == "z42.core"; }
 
-    // 依赖候选：stdlib（`z42.` 前缀；`z42c.*` 不算）或本包声明的依赖（与 DepIndex 准入 `_allowedForIndex` 同口径）。
-    private static bool _allowedDep(string pkg, string[] allowed, int count) {
-        if (pkg.StartsWith("z42.")) { return true; }
-        int i = 0;
-        while (i < count) { if (allowed[i] == pkg) { return true; } i = i + 1; }
-        return false;
-    }
-
     // 同短名不同 arity 的导入类名集（泛型版需 arity-mangle，镜像本地 SymbolCollector pre-scan + C# NeedsMangle）。
     // 否则 arity-0 base 与 arity-N 泛型（如 MulticastException / MulticastException<TResult>）撞键 → first-wins
     // 丢泛型 → new/throw/catch `C<int>` 误取 base → 运行期类型失配。只统计 `on[i]` 的模块。
@@ -660,22 +656,5 @@ private static string _fqTrimTypeArgs(string fq) {
             i = i + 1;
         }
         return multi;
-    }
-
-    // 包是否提供 usings 中任一 ns（按该包全部 TSIG 模块的 ns 判断）。
-    private static bool _pkgProvidesUsing(ExportedModuleZ[] exported, string[] pkgNames, int count,
-                                          string pkg, string[] usings, int usingCount) {
-        int i = 0;
-        while (i < count) {
-            if (pkgNames[i] == pkg) {
-                int u = 0;
-                while (u < usingCount) {
-                    if (exported[i].Namespace == usings[u]) { return true; }
-                    u = u + 1;
-                }
-            }
-            i = i + 1;
-        }
-        return false;
     }
 }

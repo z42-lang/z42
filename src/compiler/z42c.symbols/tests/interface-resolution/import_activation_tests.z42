@@ -1,0 +1,56 @@
+namespace ImportActivationTests;
+
+using Std.Harness;
+using Z42.IR;
+using Z42.Symbols;
+
+ExportedModuleZ _module(string ns, string name, int arity) {
+    string[] parameters = new string[arity];
+    for (int i = 0; i < arity; i++) { parameters[i] = "T" + i.ToString(); }
+    var cl = new ExportedClassZ(name, false, "", new ExportedFieldZ[0], 0,
+        new ExportedMethodZ[0], 0, parameters, arity);
+    return new ExportedModuleZ(ns, new ExportedClassZ[] { cl }, 1, new ExportedInterfaceZ[0], 0,
+        new ExportedEnumZ[0], 0, new ExportedFuncZ[0], 0, new ExportedDelegateZ[0], 0);
+}
+
+[Test]
+void test_using_selects_the_entire_package_and_respects_input_counts() {
+    // 命中项在包的末尾，同包模块不连续。另一个包也提供相同命名空间。
+    var modules = new ExportedModuleZ[] {
+        _module("Demo.Hidden", "Sibling", 0), _module("Unused", "Other", 0),
+        _module("Demo", "First", 0), _module("Demo", "Second", 0), _module("Ignored", "Tail", 0)
+    };
+    string[] pkgs = new string[] { "one", "unrelated", "two", "one", "unrelated" };
+    string[] uses = new string[] { "Demo", "Demo", "Unused" };
+    var loaded = ImportedSymbolLoader.Load(modules, pkgs, 4, uses, 2, "", new string[] { "unrelated" }, 0);
+    Assert.Equal(3, loaded.ClassesByFqn.Count());
+    Assert.True(loaded.ClassesByFqn.ContainsKey("Demo.Hidden.Sibling"));
+    Assert.True(loaded.ClassesByFqn.ContainsKey("Demo.First"));
+    Assert.True(loaded.ClassesByFqn.ContainsKey("Demo.Second"));
+    Assert.False(loaded.ClassesByFqn.ContainsKey("Unused.Other"));
+    var empty = ImportedSymbolLoader.Load(modules, pkgs, 4, uses, 0);
+    Assert.Equal(0, empty.ClassesByFqn.Count());
+}
+
+[Test]
+void test_activation_tiers_preserve_arity_and_candidate_order() {
+    var modules = new ExportedModuleZ[] {
+        _module("Shared", "Dupe", 0), _module("Other", "Box", 2), _module("Shared", "Dupe", 0),
+        _module("Active", "Box", 1), _module("Core", "Prelude", 0), _module("Std.IO", "File", 0)
+    };
+    string[] pkgs = new string[] { "other", "other", "used", "used", "z42.core", "z42.io" };
+    var loaded = ImportedSymbolLoader.Load(modules, pkgs, 6, new string[] { "Active" }, 1,
+        "", new string[] { "other" }, 1);
+    // 非 using 候选可见，但不会改变第一档类名或抢先登记。
+    Assert.True(loaded.ClassesByFqn.ContainsKey("Active.Box"));
+    Assert.True(loaded.ClassesByFqn.ContainsKey("Other.Box$2"));
+    Assert.True(loaded.ClassesByFqn.ContainsKey("Std.IO.File"));
+    Assert.True(loaded.ClassesByFqn.ContainsKey("Core.Prelude"));
+    var origins = loaded.ClassPkgAll.Get("Shared.Dupe") as StrBox;
+    Assert.Equal("used|other", origins.Value);
+
+    // 两个包均经 using 激活时，两种元数都必须参与消歧。
+    var both = ImportedSymbolLoader.Load(modules, pkgs, 4, new string[] { "Active", "Other" }, 2);
+    Assert.True(both.ClassesByFqn.ContainsKey("Active.Box$1"));
+    Assert.True(both.ClassesByFqn.ContainsKey("Other.Box$2"));
+}

@@ -698,11 +698,33 @@ void test_external_module_generator_vm_execution_golden() {
     CompileArtifacts cArt = PackageCompile.Compile(cin);
     Assert.Equal(0, cArt.ErrorCount);
     Assert.True(cin.Report.Regenerated);
+    Assert.Equal(cin.Report.DependenciesNs, cin.Report.WorkspaceMembersNs + cin.Report.DependencyScanNs
+        + cin.Report.ImportPlanNs + cin.Report.SymbolImportNs);
+    Assert.False(cin.Report.ProductWritten || cin.Report.CacheSaveStarted);
     Assert.Equal(cArt.CmCount, cin.Report.UnitCount);
     Assert.Equal(0, cin.Report.ReusedIr);
     // VM 执行：生成的 EntityRegistry.ToString() == count().ToString() == "2"（module 发现了 2 个 [Entity]）。
     string s = _loadAndToString(cArt, "demo.genconsumer.module.zpkg", "ModConsumer.EntityRegistry");
     Assert.Equal("2", s);
+}
+
+[Test]
+void test_report_reuse_resets_skipped_import_and_host_stages() {
+    CompileInputs input = _inputs("namespace Plain;\nclass Widget { }\n", "lib");
+    CompileStageReport report = new CompileStageReport();
+    input.Report = report;
+    report.ImportPlanNs = 100L;
+    report.SymbolImportNs = 100L;
+    report.ProductWritten = true;
+    report.CacheSaveStarted = true;
+    report.PackNs = 100L;
+    report.ProductWriteNs = 100L;
+    report.CacheSaveNs = 100L;
+    Assert.Equal(0, PackageCompile.Compile(input).ErrorCount);
+    Assert.Equal(0L, report.ImportPlanNs + report.SymbolImportNs);
+    Assert.Equal(report.DependenciesNs, report.WorkspaceMembersNs + report.DependencyScanNs);
+    Assert.False(report.ProductWritten || report.CacheSaveStarted);
+    Assert.Equal(0L, report.PackNs + report.ProductWriteNs + report.CacheSaveNs);
 }
 
 [Test]
