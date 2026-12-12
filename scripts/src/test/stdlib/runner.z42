@@ -38,7 +38,9 @@ int _testLib(LibUnitsCommand c, string kind, string jsonOut) {
     // (median_ns primary metric). Only for bench; the test path passes "".
     MicroBenchAgg agg = (jsonOut.Length > 0) ? new MicroBenchAgg() : null;
     // --vm/--driver/--libs: optional explicit toolchain override (see _testLibCore).
-    int __rc = _testLibCore(kind, projects, c.NoBuild, c.Filter, c.Jobs, c.Mode, agg, c.Vm, c.Driver, c.Libs);
+    bool requireMatch = kind == "test" && c.Filter.Length > 0 && sh[1] == 0;
+    int __rc = _testLibCore(kind, projects, c.NoBuild, c.Filter, c.Jobs, c.Mode, agg, c.Vm, c.Driver, c.Libs,
+                            false, requireMatch);
     if (agg != null) {
         string outPath = _absUnder(_root(), jsonOut);
         Directory.Create(Path.GetDirectoryName(outPath));   // 结果目录（reports/benches）可能还不存在
@@ -50,7 +52,7 @@ int _testLib(LibUnitsCommand c, string kind, string jsonOut) {
 }
 
 int _testLibCore(string kind, string[] projects, bool noBuild, string filter, string jobs, string mode, MicroBenchAgg agg,
-                 string ovVm, string ovDriver, string ovLibs, bool benchSmoke = false) {
+                 string ovVm, string ovDriver, string ovLibs, bool benchSmoke = false, bool requireMatch = false) {
     // 已选中的真实工程清单；test / bench 目标由 z42b 按同一份清单发现与执行。
     // ovVm/ovDriver/ovLibs (empty = derive from in-tree): when all set, use that PROVIDED
     // toolchain (vm + z42c.driver.zpkg + flat libs dir) and skip the in-tree rebuild — the
@@ -62,14 +64,14 @@ int _testLibCore(string kind, string[] projects, bool noBuild, string filter, st
     }
     List<string> dirs = new List<string>();
     foreach (var toml in projects) { dirs.Add(Path.GetDirectoryName(toml)); }
-    return _testPkgsCore(kind, "stdlib", dirs.ToArray(), noBuild, filter, jobs, mode, agg, ovVm, ovDriver, ovLibs, benchSmoke);
+    return _testPkgsCore(kind, "stdlib", dirs.ToArray(), noBuild, filter, jobs, mode, agg, ovVm, ovDriver, ovLibs, benchSmoke, requireMatch);
 }
 
 // 共用的 [Test] / [Benchmark] 跑测器：给定一组包（目录，工程清单按 ManifestLocator 定位），先备工具链
 // （z42vm + stdlib + z42b），再逐包转发给 z42b。`suite` 只用于汇总行（stdlib / toolchain）。
 int _testPkgsCore(string kind, string suite, string[] dirs, bool noBuild, string filter,
                   string jobs, string mode, MicroBenchAgg agg, string ovVm, string ovDriver, string ovLibs,
-                  bool benchSmoke = false) {
+                  bool benchSmoke = false, bool requireMatch = false) {
     string label  = (kind == "bench") ? "bench" : "test";
     if (jobs.Length == 0) { jobs = "1"; }   // forwarded to z42b
     string root = _root();
@@ -97,6 +99,11 @@ int _testPkgsCore(string kind, string suite, string[] dirs, bool noBuild, string
         totalFailed = totalFailed + f;
         pi = pi + 1;
     }
+    return _unitSummary(suite, label, totalFailed, totalFiles, libsTested, filter, requireMatch);
+}
+
+int _unitSummary(string suite, string label, int totalFailed, int totalFiles, int libsTested,
+                 string filter, bool requireMatch) {
     Console.WriteLine("");
     Console.WriteLine("════════════════════════════════════════════════");
     // 孤儿源守卫（「tests/ 有 .z42 源、却没产出任何单元」= 假绿）住在 z42b 里（_dtOrphanSourceDir），
@@ -105,6 +112,12 @@ int _testPkgsCore(string kind, string suite, string[] dirs, bool noBuild, string
         Console.WriteLine("  ❌ " + suite + " " + label + ": " + totalFailed.ToString()
             + " file(s) failed (of " + totalFiles.ToString() + " in " + libsTested.ToString() + " lib(s))");
         return 1;
+    }
+    // z42b 逐包过滤，单包未命中合法。只有汇总所有选中包后才能判断过滤器是否落空。
+    if (totalFiles == 0 && requireMatch) {
+        ConsoleError.WriteLine("  No test target matched -k " + filter
+            + ". Use a target name (usually the file stem), not a [Test] method name.");
+        return 2;
     }
     Console.WriteLine("  ✅ " + suite + " " + label + ": all " + totalFiles.ToString()
         + " file(s) passed (in " + libsTested.ToString() + " lib(s))");

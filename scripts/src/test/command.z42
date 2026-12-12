@@ -99,7 +99,7 @@ class TestListCommand : Command {
 // `test stdlib` 与 `bench stdlib`：同一个 _testLib 实现、同一组参数，按 kind 区分。
 class LibUnitsCommand : Command {
     [Option("skip tooling rebuild")] public bool NoBuild;
-    [Option("name filter", shortName: "k")] public string Filter = "";
+    [Option("target name substring (usually the file stem)", shortName: "k")] public string Filter = "";
     [Option("select package owners from a validated flow plan")] public string Plan = "";
     [Option("comma-separated exact package owners")] public string Owners = "";
     [Option("parallel unit batch width")] public string Jobs = "";

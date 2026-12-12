@@ -140,7 +140,7 @@ interface dispatch、`using` 的跨包 namespace 解析、同名 namespace 冲�
 ```bash
 ./xtask test stdlib                    # 全部带 [Test] 的库
 ./xtask test stdlib z42.numerics       # 单库
-./xtask test stdlib z42.text -k <name> # 再按测试名过滤
+./xtask test stdlib z42.io -k process_env_cwd # 按测试目标名过滤
 ./xtask test stdlib --jobs 4           # unit 级并行批宽
 ./xtask test stdlib --mode jit         # JIT 下跑
 ./xtask test stdlib --no-build         # 消费已有工具链
@@ -148,6 +148,10 @@ interface dispatch、`using` 的跨包 namespace 解析、同名 namespace 冲�
 ```
 
 默认库枚举包含 stdlib 与编译器域；采用独立 `tests/<unit>/` 工程的编译器包由 `test compiler` 跑，不重复进入 `test stdlib`。
+
+`-k` 按目标名子串筛选，单文件目标通常使用去掉扩展名的文件名。上例运行
+`process_env_cwd.z42` 中的全部测试。直接传入其中的 `[Test]` 方法名可能匹配不到目标。
+未分片时，若已选中库但所有库均未命中，命令退出码为 2。单个包或分片可以没有匹配项。
 清单选择复用 `ManifestLocator`：同一层有多份候选时列出路径，唯一候选按顶层表判断类型。
 编译后按工程的 `BuildLayout` 与 `project.name` 执行主 zpkg，不扫描执行目录里的旧包或依赖包。
 这项测试归属规则不用于 benchmark：`bench stdlib` 仍发现这些包的 `benches/`，并按基准 unit 数估算分片负载。
