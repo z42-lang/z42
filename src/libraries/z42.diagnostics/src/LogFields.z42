@@ -28,6 +28,7 @@ public sealed class LogFields {
     public int Count() { return this._count; }
 
     /// 格式化为 ` key1="v1" key2="v2"`（非空时带前导空格），无字段时返回空字符串。
+    /// 值中的双引号、反斜线、回车和换行均转义。键原样输出，请使用固定的单行字段名。
     public string Format() {
         if (this._count == 0) return "";
         string out_ = "";
@@ -39,14 +40,14 @@ public sealed class LogFields {
         return out_;
     }
 
-    // Backslash-escape `\` and `"` inside the value, matching logfmt.
+    // Escape quotes, backslashes and physical line breaks in field values.
     static string _escape(string s) {
         // Fast path: empty or no escapes needed.
         int i = 0;
         bool needs = false;
         while (i < s.Length) {
             char c = s.CharAt(i);
-            if (c == '"' || c == '\\') { needs = true; break; }
+            if (c == '"' || c == '\\' || c == '\r' || c == '\n') { needs = true; break; }
             i = i + 1;
         }
         if (!needs) return s;
@@ -54,7 +55,11 @@ public sealed class LogFields {
         int j = 0;
         while (j < s.Length) {
             char c = s.CharAt(j);
-            if (c == '"' || c == '\\') {
+            if (c == '\r') {
+                out_ = out_ + "\\r";
+            } else if (c == '\n') {
+                out_ = out_ + "\\n";
+            } else if (c == '"' || c == '\\') {
                 out_ = out_ + "\\" + c.ToString();
             } else {
                 out_ = out_ + c.ToString();

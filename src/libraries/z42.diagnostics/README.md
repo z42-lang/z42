@@ -14,7 +14,7 @@
 | 功能 | 入口 / 文件 |
 |------|-----------|
 | 全局日志（TRACE…ERROR + level filter + logfmt 字段） | `Log.z42` 的 `Log.Info(...)` / `Log.*(msg, LogFields)` |
-| 结构化日志字段 builder | `LogFields.z42` 的 `.Add(k, v)` |
+| 结构化日志字段（固定单行键，值中的引号、反斜线和 CR、LF 自动转义） | `LogFields.z42` 的 `.Add(k, v)` |
 | 堆直接引用者查询（L1） | `Heap.z42` 的 `Heap.DirectReferrers(obj) → Retainer[]` |
 | 堆保留根查询（L2，类别级 GC 根） | `Heap.z42` 的 `Heap.RetainingRoots(obj) → RootRef[]` |
 | 运行时计数快照暴露给脚本 | `RuntimeStats.z42` 的 `RuntimeStats.Counters() → RuntimeCounters` |

@@ -90,3 +90,9 @@ void test_log_all_levels_have_fields_overload() {
     Log.Error("e", f);
     // No crash = pass; output filtering already covered by log_filter.z42.
 }
+
+[Test]
+void test_single_line_field_value() {
+    var f = new LogFields().Add("note", "中\r\n文\n\\n\r");
+    Assert.Equal(" note=\"中\\r\\n文\\n\\\\n\\r\"", f.Format());
+}
