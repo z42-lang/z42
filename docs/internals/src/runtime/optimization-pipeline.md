@@ -184,6 +184,7 @@ pre-header）；⑤ **不变量**：循环体内 IsPure + **单赋值 dst** 指�
 **重初始化**，消除 escape-栈分配的**帧 arena 累积**（量测：循环体 stack-alloc 从 1.01× 提到接近 per-call）+ 把
 堆分配的 N 次 malloc+GC 降到 1 次。复用 `IrLoopUtil`（LICM 抽出的 CFG/支配/自然循环/干净 pre-header 机件）。
 机制（保守 v1，`IrLoopAllocReuse.z42`）：
+建 CFG 之前先扫描当前函数的指令。只有找到带 `StackAlloc` 标记的 `ObjNew` 或 `ArrayNew` 才继续分析。该标记只是必要条件，单独运行此 pass 时也以当前 IR 为准。
 - **资格 5 条**（任一不足即跳过，安全兜底）：**C1** `StackAlloc==true`（逃逸分析已证不逃逸函数；对象另含
   「ctor 不泄漏 this」，可复用 ⟹ 不逃逸，故 C1 必要且直接复用已有结果）；**C2 迭代内局部**——alloc 的 dst
   （单赋值 temp）的**前向 copy 闭包**不含任何**多赋值 reg（defs>1）**，否则对象引用被循环携带（`head=new Node(i,head)`

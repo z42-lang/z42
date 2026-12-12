@@ -88,3 +88,67 @@ void test_deep_dominator_tree_has_linear_storage() {
     Assert.True(IrLoopUtil.DomHas(cfg, n - 1, 1));
     Assert.False(IrLoopUtil.DomHas(cfg, 1, n - 1));
 }
+
+[Test]
+void test_loop_reuse_standalone_respects_current_stack_flags() {
+    var m = LoopReuseFixture.Make(6, false);
+    var blocks = m.Functions[0].Blocks;
+    var alloc = blocks[5].Instrs[0] as ArrayNewInstr;
+    IrOptPipeline.Run(m, Opt.LoopAllocReuse);
+    Assert.Equal(1, blocks[0].InstrCount);
+    Assert.Equal(1, blocks[5].InstrCount);
+    alloc.StackAlloc = true;
+    IrOptPipeline.Run(m, Opt.LoopAllocReuse);
+    Assert.Equal(2, blocks[0].InstrCount);
+    Assert.True(blocks[0].Instrs[1] is ArrayNewInstr);
+    Assert.Equal(0, blocks[5].InstrCount);
+}
+
+[Test]
+void test_loop_reuse_rejects_read_before_write() {
+    var m = LoopReuseFixture.Make(6, true);
+    var blocks = m.Functions[0].Blocks;
+    var alloc = blocks[5].Instrs[0] as ArrayNewInstr;
+    blocks[1].Instrs[0] = new ConstI64Instr(new TypedReg(2, IrType.I64), "0");
+    var read = new ArrayGetInstr(new TypedReg(6, IrType.I64), alloc.Dst, new TypedReg(2, IrType.I64));
+    blocks[5].Instrs = new IrInstr[] { alloc, read };
+    blocks[5].InstrCount = 2;
+    IrLoopAllocReuse.Run(m);
+    Assert.Equal(1, blocks[0].InstrCount);
+    Assert.Equal(2, blocks[5].InstrCount);
+}
+
+[Test]
+void test_loop_reuse_requires_full_ctor_and_local_aliases() {
+    var f = LoopCfgFixture.Make(6, 1);
+    var ctor = LoopCfgFixture.Make(1, 0);
+    ctor.Name = "Cell.Cell";
+    ctor.ParamCount = 1;
+    ctor.IsStatic = false;
+    var field = new IrFieldDesc("value", "i64");
+    var cls = new IrClassDesc("Cell", false, "", new IrFieldDesc[] { field }, 1);
+    var m = new IrModule("reuse", new string[] { "" }, 1, new IrClassDesc[] { cls }, 1,
+                         new IrFunction[] { f, ctor }, 2);
+    var obj = new TypedReg(0, IrType.Ref);
+    var alloc = new ObjNewInstr(obj, "Cell", "Cell.Cell", new string[0], 0, new TypedReg[0], 0);
+    alloc.StackAlloc = true;
+    var body = f.Blocks[5];
+    body.Instrs = new IrInstr[] { alloc };
+    body.InstrCount = 1;
+    IrLoopAllocReuse.Run(m);
+    Assert.True(body.Instrs[0] is ObjNewInstr);
+
+    var val = new TypedReg(1, IrType.I64);
+    ctor.Blocks[0].Instrs = new IrInstr[] { new ConstI64Instr(val, "1"), new FieldSetInstr(obj, "value", val) };
+    ctor.Blocks[0].InstrCount = 2;
+    var alias = new TypedReg(1, IrType.Ref);
+    body.Instrs = new IrInstr[] { alloc, new CopyInstr(alias, obj), new CopyInstr(alias, obj) };
+    body.InstrCount = 3;
+    IrLoopAllocReuse.Run(m);
+    Assert.True(body.Instrs[0] is ObjNewInstr);
+
+    body.InstrCount = 2;
+    IrLoopAllocReuse.Run(m);
+    Assert.True(f.Blocks[0].Instrs[0] is ObjNewInstr);
+    Assert.True(body.Instrs[0] is CallInstr);
+}

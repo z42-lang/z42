@@ -32,6 +32,7 @@ public sealed class IrLoopAllocReuse {
 
     private static void _runFunc(IrModule m, IrFunction f) {
         if (IrMethodImpl.Has(f, IrMethodImpl.NoOptimization)) { return; }   // 体原样保留
+        if (!IrLoopAllocReuse._hasCandidate(f)) { return; }
         LoopCfg cfg = IrLoopUtil.BuildCfg(f);
         if (cfg == null) { return; }   // <2 块 / 有异常表
         int n = cfg.N;
@@ -48,6 +49,20 @@ public sealed class IrLoopAllocReuse {
             }
             h = h + 1;
         }
+    }
+
+    // 只预筛必要条件 C1。直接读当前 IR 上的标记，单独运行时也不依赖逃逸分析的旁表。
+    private static bool _hasCandidate(IrFunction f) {
+        if (f.BlockCount < 2 || f.ExcCount != 0) { return false; }
+        for (int b = 0; b < f.BlockCount; b = b + 1) {
+            IrBlock blk = f.Blocks[b];
+            for (int i = 0; i < blk.InstrCount; i = i + 1) {
+                IrInstr ins = blk.Instrs[i];
+                if (ins is ObjNewInstr && (ins as ObjNewInstr).StackAlloc) { return true; }
+                if (ins is ArrayNewInstr && (ins as ArrayNewInstr).StackAlloc) { return true; }
+            }
+        }
+        return false;
     }
 
     // 处理一个「自然循环 + 干净 pre-header」：判资格 → 变换。
