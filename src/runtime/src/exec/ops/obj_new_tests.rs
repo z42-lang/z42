@@ -134,7 +134,7 @@ fn interp_obj_new_hits_the_site_cache() {
     let entry = Arc::clone(ctx.module().unwrap());
     let site = ObjNewSite::default();
     let run = |ctx: &VmContext| {
-        let mut frame = Frame::new(ctx, &[], 4);
+        let mut frame = Frame::new(ctx.exec(), &[], 4);
         let thrown = crate::interp::ops::exec_object::obj_new(
             ctx, &entry, &mut frame, 1, "Pkg.Foo", "Pkg.Foo..ctor$0", &[], crate::object::TypeArgs::empty(), Some(&site), false, true,
         ).unwrap();

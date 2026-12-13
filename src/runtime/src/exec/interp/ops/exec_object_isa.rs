@@ -27,7 +27,7 @@ pub(crate) fn as_cast(
 ) -> Result<Option<Value>> {
     let bound = cast::bind_target(ctx, class_name, key, frame.method_type_args, || frame.get(0).ok());
     match cast::as_cast(ctx, module, frame.get(obj)?.clone(), class_name, key, bound.as_deref(),
-        || frame.frame_id(ctx)) {
+        || frame.frame_id(ctx.exec())) {
         Ok(value) => {
             frame.set(dst, value);
             Ok(None)

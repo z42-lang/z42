@@ -56,10 +56,10 @@ fn counts_successful_frame_copies_including_receiver() {
     let ctx = VmContext::new();
     let args = [Value::I64(1); 4];
     let counts = measure(|| {
-        let _ = Frame::new(&ctx, &[], 2);
-        let _ = Frame::new_from_regs(&ctx, &args, &[0, 1, 2, 3], 1).unwrap();
-        let _ = Frame::new_from_receiver_regs(&ctx, &Value::Null, &args, &[2], 3).unwrap();
-        assert!(Frame::new_from_regs(&ctx, &args, &[4], 2).is_err());
+        let _ = Frame::new(ctx.exec(), &[], 2);
+        let _ = Frame::new_from_regs(ctx.exec(), &args, &[0, 1, 2, 3], 1).unwrap();
+        let _ = Frame::new_from_receiver_regs(ctx.exec(), &Value::Null, &args, &[2], 3).unwrap();
+        assert!(Frame::new_from_regs(ctx.exec(), &args, &[4], 2).is_err());
     });
     assert_eq!(counts, Counts { frames: 3, copied_slots: 6, register_slots: 9, ..Counts::default() });
     assert_eq!(measure(|| {}), Counts::default());
@@ -76,7 +76,7 @@ fn vm_cost_call_frames() {
     for count in [0, 4, 16, 32] {
         let start = std::time::Instant::now();
         for _ in 0..200_000 {
-            let frame = Frame::new_from_regs(&ctx, &args, &indices[..count], 32).unwrap();
+            let frame = Frame::new_from_regs(ctx.exec(), &args, &indices[..count], 32).unwrap();
             ctx.exec().recycle_registers(std::hint::black_box(frame.regs));
         }
         println!("frame {count} {:?}", start.elapsed());

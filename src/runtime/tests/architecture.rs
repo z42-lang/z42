@@ -550,6 +550,10 @@ fn check_forbidden_deps(files: &[(String, FileRefs)]) -> Vec<String> {
             }
         }
         for target in &refs.modules {
+            if rel.starts_with("src/exec/interp/frame/") && target == "vm" {
+                violations.push(format!("{rel}: interpreter frames must not depend on VM assembly"));
+                continue;
+            }
             if target == owner {
                 continue;
             }
@@ -1040,6 +1044,8 @@ fn pure_cabi_crates_have_no_production_dependency_on_core() {
 #[test]
 fn shared_operations_and_backends_use_the_engine_boundary() {
     for (path, source) in [
+        ("src/exec/interp/frame/mod.rs", "use crate::vm::VmContext;"),
+        ("src/exec/interp/frame/state.rs", "use super::super::super::super::vm::VmCore;"),
         ("src/exec/async_cont.rs", "use crate::exec::jit_rt::runtime::frame::JitFrame;"),
         ("src/exec/task_sched/wait.rs", "use crate::exec::jit_rt::runtime;"),
         ("src/exec/ops/cast.rs", "use crate::interp::frame;"),

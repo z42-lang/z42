@@ -410,7 +410,7 @@ pub(super) fn call_indirect(
         let mut values = collect_args(&frame.regs, args)?;
         if let Some(environment) = env_val_opt { values.insert(0, environment); }
         let outcome = crate::exec::indirect_return::invoke(
-            ctx, module, cfn, id.0 as usize, frame.frame_id(ctx), values.into_vec(),
+            ctx, module, cfn, id.0 as usize, frame.frame_id(ctx.exec()), values.into_vec(),
         )?;
         return Ok(native_result_to_dst(frame, dst, outcome));
     }

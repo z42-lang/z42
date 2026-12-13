@@ -84,7 +84,7 @@ fn thrown_message(ctx: &VmContext, module: &Module, v: &Value) -> String {
 fn entry_target_binds_its_index_and_the_site_keeps_it() {
     let ctx = VmContext::with_module(module("Entry", vec![const_fn("Entry.A$0", 1), const_fn("Entry.B$0", 2)]));
     let entry = Arc::clone(ctx.module().unwrap());
-    let mut frame = Frame::new(&ctx, &[], 4);
+    let mut frame = Frame::new(ctx.exec(), &[], 4);
     let tok = AtomicU32::new(UNRESOLVED);
     assert!(load_fn_with(&ctx, &entry, &mut frame, "Entry.B$0", Some(&tok)).is_none());
     assert_eq!(*frame.get(0).unwrap(), Value::FuncRef(FnId(1)));
@@ -107,7 +107,7 @@ fn lazy_target_binds_its_fn_id_and_dispatches_without_its_name() {
     ctx.loader().install_lazy_loader(None, 0);
     let g = register_lazy(&ctx, const_fn("Lazy.G$0", 7));
     let entry = Arc::clone(ctx.module().unwrap());
-    let mut frame = Frame::new(&ctx, &[], 4);
+    let mut frame = Frame::new(ctx.exec(), &[], 4);
     let tok = AtomicU32::new(UNRESOLVED);
     assert!(load_fn_with(&ctx, &entry, &mut frame, "Lazy.G$0", Some(&tok)).is_none());
     let id = g.id.get().expect("registered");
@@ -120,7 +120,7 @@ fn lazy_target_binds_its_fn_id_and_dispatches_without_its_name() {
     ctx.loader().install_lazy_loader(None, 0);
     let ctx2 = VmContext::new_with_core(Arc::clone(&ctx.core));
     assert!(ctx2.loader().try_lookup_function("Lazy.G$0").is_none());
-    let mut frame2 = Frame::new(&ctx2, &[], 4);
+    let mut frame2 = Frame::new(ctx2.exec(), &[], 4);
     assert!(load_fn_with(&ctx2, &entry, &mut frame2, "Lazy.G$0", Some(&tok)).is_none());
     assert!(super::call_indirect(&ctx2, &entry, &mut frame2, 1, 0, &[]).unwrap().is_none());
     assert_eq!(*frame2.get(1).unwrap(), Value::I64(7));
@@ -139,7 +139,7 @@ fn closure_binds_its_fn_id_and_passes_the_env() {
     ctx.loader().install_lazy_loader(None, 0);
     let add = register_lazy(&ctx, add);
     let entry = Arc::clone(ctx.module().unwrap());
-    let mut frame = Frame::new(&ctx, &[], 8);
+    let mut frame = Frame::new(ctx.exec(), &[], 8);
     frame.set(5, Value::I64(40));
     frame.set(6, Value::I64(2));
     let tok = AtomicU32::new(UNRESOLVED);
@@ -155,7 +155,7 @@ fn closure_binds_its_fn_id_and_passes_the_env() {
 fn mk_clos_snapshots_repeated_registers_before_overwriting_dst() {
     let ctx = VmContext::with_module(module("Entry", vec![const_fn("Entry.F$0", 1)]));
     let entry = ctx.module().unwrap();
-    let mut frame = Frame::new(&ctx, &[], 4);
+    let mut frame = Frame::new(ctx.exec(), &[], 4);
     frame.set(1, Value::I64(23));
     frame.set(3, Value::Str(ctx.heap().alloc_str("captured")));
     assert!(
@@ -184,7 +184,7 @@ fn mk_clos_snapshots_repeated_registers_before_overwriting_dst() {
 fn mk_clos_checks_all_registers_before_allocating_an_environment() {
     let ctx = VmContext::with_module(module("Entry", vec![const_fn("Entry.F$0", 1)]));
     let entry = ctx.module().unwrap();
-    let mut frame = Frame::new(&ctx, &[], 4);
+    let mut frame = Frame::new(ctx.exec(), &[], 4);
     frame.set(0, Value::I64(29));
     let before = ctx.heap().stats().allocations;
     let err =
@@ -198,7 +198,7 @@ fn mk_clos_checks_all_registers_before_allocating_an_environment() {
 fn mk_clos_strict_oom_preserves_dst() {
     let ctx = VmContext::with_module(module("Entry", vec![const_fn("Entry.F$0", 1)]));
     let entry = ctx.module().unwrap();
-    let mut frame = Frame::new(&ctx, &[], 4);
+    let mut frame = Frame::new(ctx.exec(), &[], 4);
     frame.set(0, Value::I64(29));
     ctx.heap().set_max_heap_bytes(Some(1));
     ctx.heap().set_strict_oom(true);
@@ -214,7 +214,7 @@ fn undefined_target_throws_at_creation() {
     let ctx = VmContext::with_module(module("Entry", vec![const_fn("Entry.H$0", 1)]));
     ctx.loader().install_lazy_loader(None, 0);
     let entry = Arc::clone(ctx.module().unwrap());
-    let mut frame = Frame::new(&ctx, &[], 4);
+    let mut frame = Frame::new(ctx.exec(), &[], 4);
     frame.set(0, Value::I64(5));
     let tok = AtomicU32::new(UNRESOLVED);
     let exc = load_fn_with(&ctx, &entry, &mut frame, "Nowhere.F$0", Some(&tok)).expect("throws");
@@ -235,7 +235,7 @@ fn delegate_equality_and_name_follow_the_bound_id() {
     ctx.loader().install_lazy_loader(None, 0);
     register_lazy(&ctx, const_fn("Lazy.G$0", 7));
     let entry = Arc::clone(ctx.module().unwrap());
-    let mut frame = Frame::new(&ctx, &[], 8);
+    let mut frame = Frame::new(ctx.exec(), &[], 8);
     let (t1, t2, t3, t4) = (AtomicU32::new(UNRESOLVED), AtomicU32::new(UNRESOLVED), AtomicU32::new(UNRESOLVED), AtomicU32::new(UNRESOLVED));
     super::load_fn(&ctx, &entry, &mut frame, 0, "Entry.A$0", Some(&t1));
     super::load_fn(&ctx, &entry, &mut frame, 1, "Entry.A$0", Some(&t2));
@@ -299,7 +299,7 @@ fn non_entry_module_binds_local_indices_only() {
     ctx.loader().install_lazy_loader(None, 0);
     register_lazy(&ctx, const_fn("Lazy.G$0", 7));
     let m = module("M", vec![const_fn("M.A$0", 1), const_fn("M.B$0", 2)]);
-    let mut frame = Frame::new(&ctx, &[], 4);
+    let mut frame = Frame::new(ctx.exec(), &[], 4);
     assert!(load_fn_with(&ctx, &m, &mut frame, "M.B$0", None).is_none());
     assert_eq!(*frame.get(0).unwrap(), Value::FuncRef(FnId(1)));
     assert!(super::call_indirect(&ctx, &m, &mut frame, 1, 0, &[]).unwrap().is_none());
@@ -313,7 +313,7 @@ fn mk_clos_strict_limit_boundaries() {
         || module("Entry", vec![const_fn("Entry.F$0", 1)]),
         |_, _| {},
         |vm, entry, captures| {
-            let mut frame = Frame::new(vm, &[], 4);
+            let mut frame = Frame::new(vm.exec(), &[], 4);
             frame.set(0, Value::I64(29));
             let token = AtomicU32::new(0);
             let thrown = super::mk_clos(vm, entry, &mut frame, 0, "Entry.F$0", captures, Some(&token)).unwrap();

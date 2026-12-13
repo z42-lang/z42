@@ -1,17 +1,9 @@
 //! Interpreter register frames and ref writeback bookkeeping.
 //! Reference location access is owned by the shared execution operations.
 
-#![allow(unused_imports)]
-use crate::exec::ops::references::{deref_ref, store_thru_ref};
-use crate::metadata::{Function, Module};
-use crate::{
-    zpkg::{BranchTargets, Terminator},
-    object::Value,
-};
-use crate::vm::VmContext;
-use crate::exec::args::CallArgs;
-use anyhow::{bail, Context, Result};
-use std::collections::HashMap;
+use crate::exec::{args::CallArgs, ThreadExecState};
+use crate::object::Value;
+use anyhow::Result;
 
 pub(crate) struct Frame<'args> {
     pub regs: Vec<Value>,
@@ -62,29 +54,29 @@ impl<'args> Frame<'args> {
     /// frame's [`FrameGuard`] hands it back after popping the frame. A `Frame`
     /// dropped without ever being entered just frees it.
     #[inline]
-    pub fn new(ctx: &VmContext, args: &[Value], max_reg: u32) -> Self {
-        Self::prepare(ctx, max_reg, args.len(), CallArgs::Values(args))
+    pub fn new(exec: &ThreadExecState, args: &[Value], max_reg: u32) -> Self {
+        Self::prepare(exec, max_reg, args.len(), CallArgs::Values(args))
             .expect("contiguous arguments have no register indices")
     }
 
     #[inline]
     pub fn new_from_regs(
-        ctx: &VmContext, regs: &[Value], indices: &[u32], max_reg: u32,
+        exec: &ThreadExecState, regs: &[Value], indices: &[u32], max_reg: u32,
     ) -> Result<Self> {
-        Self::prepare(ctx, max_reg, indices.len(), CallArgs::Registers { regs, indices })
+        Self::prepare(exec, max_reg, indices.len(), CallArgs::Registers { regs, indices })
     }
 
     #[inline]
     pub fn new_from_receiver_regs(
-        ctx: &VmContext, receiver: &Value, regs: &[Value], indices: &[u32], max_reg: u32,
+        exec: &ThreadExecState, receiver: &Value, regs: &[Value], indices: &[u32], max_reg: u32,
     ) -> Result<Self> {
-        Self::prepare(ctx, max_reg, indices.len() + 1, CallArgs::Receiver { receiver: *receiver, regs, indices })
+        Self::prepare(exec, max_reg, indices.len() + 1, CallArgs::Receiver { receiver: *receiver, regs, indices })
     }
 
     #[inline(always)]
-    fn prepare(ctx: &VmContext, max_reg: u32, count: usize, args: CallArgs<'_>) -> Result<Self> {
+    fn prepare(exec: &ThreadExecState, max_reg: u32, count: usize, args: CallArgs<'_>) -> Result<Self> {
         let need = count.max(max_reg as usize);
-        let regs = ctx.exec().prepare_registers(need, args)?;
+        let regs = exec.prepare_registers(need, args)?;
         #[cfg(test)]
         super::call_probe::frame(count, need);
         Ok(Frame {
@@ -96,15 +88,15 @@ impl<'args> Frame<'args> {
         })
     }
 
-    /// This frame's id, taken from `ctx` the first time it is asked for. Ask
+    /// This frame's id, taken from `exec` the first time it is asked for. Ask
     /// only when tagging a new arena slot / handle with it.
     #[inline]
-    pub fn frame_id(&self, ctx: &VmContext) -> u32 {
+    pub fn frame_id(&self, exec: &ThreadExecState) -> u32 {
         let id = self.id.get();
         if id != 0 {
             return id;
         }
-        let id = ctx.exec().next_frame_id();
+        let id = exec.next_frame_id();
         self.id.set(id);
         id
     }
@@ -116,10 +108,6 @@ impl<'args> Frame<'args> {
         self.id.get()
     }
 
-    /// Set a register's raw value (no deref). For ref-aware store-through
-    /// (transparently writing through `Value::Ref` to the underlying
-    /// caller slot / array elem / object field), use `set_thru_ref`
-    /// (spec impl-ref-out-in-runtime).
     /// Write a register. The frame is pre-sized to `max_reg` at construction, so
     /// the in-bounds path is overwhelmingly hot — keep it inlinable into the exec
     /// loop (this is one of the two hottest interp functions, per profiling). The
@@ -142,9 +130,7 @@ impl<'args> Frame<'args> {
         self.regs[idx] = val;
     }
 
-    /// Get a register's raw value (no deref). For ref-aware read-through
-    /// (transparently dereferencing `Value::Ref`), use `get_deref`
-    /// (spec impl-ref-out-in-runtime).
+    /// Read the raw register. Function entry handles ref parameter copy-in.
     #[inline(always)]
     pub fn get(&self, reg: u32) -> Result<&Value> {
         let idx = reg as usize;
@@ -154,49 +140,7 @@ impl<'args> Frame<'args> {
             anyhow::bail!("undefined register %{reg}")
         }
     }
-
-    /// Spec impl-ref-out-in-runtime (Decision R2): read a register's value
-    /// with transparent deref. If the register holds a `Value::Ref`, the
-    /// underlying value (from caller frame / array elem / object field) is
-    /// returned. Otherwise behaves like `get` but returns owned `Value`.
-    /// Use this in instruction handlers that read user-visible values.
-    #[allow(dead_code)]
-    pub fn get_deref(&self, reg: u32, ctx: &VmContext) -> Result<Value> {
-        match self.get(reg)? {
-            // make-value-copy: resolve the Ref handle → RefKind via the transient arena,
-            // release the arena lock (clone) before deref touches heap / other locks.
-            Value::Ref { idx, frame_id } => {
-                let kind = ctx.exec().ref_kind(*idx, *frame_id)?;
-                deref_ref(&kind, ctx)
-            }
-            other => Ok(other.clone()),
-        }
-    }
-
-    /// Spec impl-ref-out-in-runtime (Decision R2): write a register with
-    /// transparent store-through. If the register currently holds a
-    /// `Value::Ref`, the write is forwarded to the underlying location and
-    /// the Ref itself is preserved so subsequent reads/writes still
-    /// indirect. Otherwise the register is overwritten.
-    #[allow(dead_code)]
-    pub fn set_thru_ref(&mut self, reg: u32, val: Value, ctx: &VmContext) -> Result<()> {
-        let idx = reg as usize;
-        if idx >= self.regs.len() {
-            self.regs.resize(idx + 1, Value::Null);
-        }
-        let kind_to_store = match &self.regs[idx] {
-            // make-value-copy: resolve the Ref handle → RefKind via the transient arena.
-            Value::Ref { idx: ai, frame_id } => Some(ctx.exec().ref_kind(*ai, *frame_id)?),
-            _ => None,
-        };
-        match kind_to_store {
-            Some(kind) => store_thru_ref(&kind, val, ctx),
-            None => { self.regs[idx] = val; Ok(()) }
-        }
-    }
 }
-
-// ── Core execution loop ──────────────────────────────────────────────────────
 
 #[cfg(all(test, z42_test_facade))]
 #[path = "frame_tests.rs"]

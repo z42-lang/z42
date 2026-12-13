@@ -4,8 +4,7 @@
 /// Address-load: `LoadLocalAddr` / `LoadElemAddr` / `LoadFieldAddr` produce
 /// `Value::Ref` pointing at the named location. Callers emit these for
 /// `ref`/`out`/`in` arg expressions before the Call; the Ref flows through
-/// `Call.args`; callee's `Frame::get_deref` / `set_thru_ref` transparently
-/// follow it.
+/// `Call.args`. The callee copies in on entry and writes back on exit.
 ///
 /// `DefaultOf` resolves `default(T)` for a generic type-parameter at runtime
 /// (D-8b-3 Phase 2).
@@ -23,7 +22,7 @@ pub(super) fn load_local_addr(ctx: &VmContext, frame: &mut Frame, dst: u32, slot
     let depth = ctx.exec().frame_stack_depth();
     // Current frame is the most recent push (depth - 1).
     let frame_idx = (depth.saturating_sub(1)) as u32;
-    let r = ctx.exec().alloc_ref(frame.frame_id(ctx), RefKind::Stack { frame_idx, slot });
+    let r = ctx.exec().alloc_ref(frame.frame_id(ctx.exec()), RefKind::Stack { frame_idx, slot });
     frame.set(dst, r);
 }
 
@@ -35,7 +34,7 @@ pub(super) fn load_elem_addr(
 ) -> Result<Option<Value>> {
     match crate::exec::ops::object::check_elem_addr(frame.get(arr)?, frame.get(idx)?) {
         Ok((gc_ref, idx)) => {
-            let r = ctx.exec().alloc_ref(frame.frame_id(ctx), RefKind::Array { gc_ref, idx });
+            let r = ctx.exec().alloc_ref(frame.frame_id(ctx.exec()), RefKind::Array { gc_ref, idx });
             frame.set(dst, r);
             Ok(None)
         }
@@ -50,7 +49,7 @@ pub(super) fn load_field_addr(
 ) -> Result<Option<Value>> {
     match crate::exec::ops::object::check_field_addr(frame.get(obj)?, field_name) {
         Ok(gc_ref) => {
-            let r = ctx.exec().alloc_ref(frame.frame_id(ctx), RefKind::Field {
+            let r = ctx.exec().alloc_ref(frame.frame_id(ctx.exec()), RefKind::Field {
                 gc_ref, field_name: field_name.to_string(),
             });
             frame.set(dst, r);

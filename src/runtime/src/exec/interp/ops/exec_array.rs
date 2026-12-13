@@ -18,7 +18,7 @@ use super::Frame;
 
 /// 编译器证明不逃逸、且运行期允许栈分配时，返回取帧号的闭包（帧号惰性分配）。
 fn stack_frame<'f>(ctx: &'f VmContext, frame: &'f Frame, stack_alloc: bool) -> Option<impl FnOnce() -> u32 + 'f> {
-    (stack_alloc && crate::exec::stack_alloc::stack_alloc_enabled(ctx)).then(|| move || frame.frame_id(ctx))
+    (stack_alloc && crate::exec::stack_alloc::stack_alloc_enabled(ctx)).then(|| move || frame.frame_id(ctx.exec()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -86,7 +86,7 @@ pub(super) fn array_get(
 ) -> Result<Option<Value>> {
     // `Value: Copy` — copy the operands out so the lazy frame-id closure can borrow `frame`.
     let (a, i) = (*frame.get(arr)?, *frame.get(idx)?);
-    match crate::exec::ops::object::array_get(ctx, &a, &i, erased, || frame.frame_id(ctx)) {
+    match crate::exec::ops::object::array_get(ctx, &a, &i, erased, || frame.frame_id(ctx.exec())) {
         Ok(v) => { frame.set(dst, v); Ok(None) }
         Err(e) => raise(ctx, module, e),
     }

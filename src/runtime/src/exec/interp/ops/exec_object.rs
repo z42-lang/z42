@@ -72,7 +72,7 @@ pub(crate) fn obj_new(
     // or flipping `Z42_STACKALLOC` changes observable values.
     let obj_val = if stack_alloc && crate::exec::stack_alloc::stack_alloc_enabled(ctx) {
         let obj = crate::object::OwnedObject::new_instance(type_desc.clone(), inst_args);
-        let frame_id = frame.frame_id(ctx);
+        let frame_id = frame.frame_id(ctx.exec());
         ctx.exec().alloc_stack_object(frame_id, obj)
     } else {
         match crate::exec::ops::obj_new::alloc_heap_instance(ctx, module, class_name, type_desc, inst_args) {
