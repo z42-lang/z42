@@ -402,9 +402,9 @@ fn cached_decodes_hand_out_functions_with_their_fused_tails() {
 /// fixture carries real stdlib dependencies (embedding hello), exercised on
 /// the interp tier.
 #[test]
-#[cfg(z42_have_embedding_hello)]
+#[cfg(feature = "z42-test-fixtures")]
 fn no_eager_merge_track_registers_packages_and_runs() {
-    let path = std::path::Path::new(env!("OUT_DIR")).join("embedding_hello.zbc");
+    let path = std::path::Path::new(env!("Z42_TEST_FIXTURE_DIR")).join("embedding_hello.zbc");
     let libs = std::path::PathBuf::from(env!("Z42_EMBEDDING_TEST_LIBS"));
     let program = LoadedProgram::load_file_with_package_search(
         path.to_str().unwrap(),
@@ -595,9 +595,9 @@ fn exit_diagnostics_are_scoped_to_the_application_vm() {
             super::composition::report_on_exit(&outer);
             return;
         }
-        #[cfg(z42_have_embedding_hello)]
+        #[cfg(feature = "z42-test-fixtures")]
         if case == "return" {
-            let fixture = include_bytes!(concat!(env!("OUT_DIR"), "/embedding_hello.zbc"));
+            let fixture = include_bytes!(concat!(env!("Z42_TEST_FIXTURE_DIR"), "/embedding_hello.zbc"));
             let path =
                 std::env::temp_dir().join(format!("z42-exit-report-{}.zbc", std::process::id()));
             std::fs::write(&path, fixture).unwrap();
@@ -628,7 +628,7 @@ fn exit_diagnostics_are_scoped_to_the_application_vm() {
         ("error", 0, 2),
         ("exit", 37, 1),
         ("nested", 0, 1),
-        #[cfg(z42_have_embedding_hello)]
+        #[cfg(feature = "z42-test-fixtures")]
         ("return", 0, 2),
     ];
     for (case, code, expected_reports) in cases {

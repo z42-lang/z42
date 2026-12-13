@@ -308,3 +308,39 @@ fn jit_mk_clos_strict_limit_boundaries() {
         },
     );
 }
+
+#[test]
+fn mixed_entry_rejects_missing_register_before_entering_native_code() {
+    use crate::exec::{args::CallArgs, TierBackend, TierTarget};
+    let module = module_of(vec![func("f", vec![Instruction::ConstI64 { dst: 2, val: 11 }],
+        Terminator::Ret { reg: Some(2) })]);
+    let vm = VmContext::new();
+    let rt = install_tuned(&vm, &module, |rt| rt.jit_threshold = 1);
+    rt.resolve_fn_by_id(&vm, 0).expect("compiled");
+    let before = vm.counters().jit_native_from_interp.load(Ordering::Relaxed);
+    for args in [
+        CallArgs::Registers { regs: &[], indices: &[3] },
+        CallArgs::Receiver { receiver: Value::Null, regs: &[], indices: &[3] },
+    ] {
+        let result = rt.invoke(&vm, TierTarget::Site(0), args, &[]).expect("compiled site");
+        let error = result.err().expect("invalid register must fail");
+        assert_eq!(error.to_string(), "undefined register %3");
+    }
+    assert_eq!(vm.counters().jit_native_from_interp.load(Ordering::Relaxed), before);
+    assert!(crate::exec::jit_rt::helpers::take_exception(&vm).is_none());
+}
+
+#[test]
+fn native_argument_failure_bypasses_managed_catches() {
+    use crate::exec::args::CallArgs;
+    let module = module_of(vec![returns("f", 11)]);
+    let vm = VmContext::new();
+    let rt = install_tuned(&vm, &module, |rt| rt.jit_threshold = 1);
+    let entry = rt.resolve_fn_by_id(&vm, 0).expect("compiled");
+    let args = CallArgs::Registers { regs: &[], indices: &[3] };
+    let outcome = unsafe { crate::exec::jit_rt::helpers::call_with_args(&vm, entry, args, &[]) };
+    assert!(matches!(outcome, NativeOutcome::Threw));
+    assert!(crate::exec::stack_guard::is_fatal(&vm));
+    let Some(Value::Str(text)) = crate::exec::jit_rt::helpers::take_exception(&vm) else { panic!() };
+    assert!(text.contains("undefined register %3"));
+}

@@ -738,6 +738,7 @@ fn build_ctx_current_reports_a_normalized_os() {
 const TEST_ONLY_ENV_NAMES: &[&str] = &[
     "Z42_CLEAR_TEST",
     "Z42_EMBEDDING_TEST_LIBS", // build-time embedding fixture path
+    "Z42_TEST_FIXTURE_DIR", // xtask test runtime only
     "Z42_DEFINITELY_NOT_SET_XYZZY_KEY",
     "Z42_PARENT_VAR",
     "Z42_STARTUP_REPOSITORY_TRAP", // cli.rs 的内联测试用这两个名字让子进程重入测试二进制
