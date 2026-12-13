@@ -543,6 +543,7 @@ fn check_forbidden_deps(files: &[(String, FileRefs)]) -> Vec<String> {
         for backend in &refs.backends {
             if shared || (rel.starts_with("src/exec/interp/") && backend == "jit_rt")
                 || (rel.starts_with("src/exec/jit_rt/") && backend == "interp")
+                || (rel == "src/exec/async_cont.rs" && backend == "interp")
             {
                 violations.push(format!("{rel}: concrete backend dependency on {backend}"));
             }
@@ -1042,6 +1043,7 @@ fn shared_operations_and_backends_use_the_engine_boundary() {
         ("src/exec/ops/cast.rs", "use crate::interp::frame;"),
         ("src/exec/ops/object/array.rs", "use super::super::super::jit_rt::runtime;"),
         ("src/exec/call/args.rs", "use super::interp;"),
+        ("src/exec/async_cont.rs", "use super::interp::frame::Frame;"),
         ("src/exec/interp/run/mod.rs", "use crate::exec::{jit_rt, engine};"),
         ("src/exec/jit_rt/helpers/call.rs", "use crate::exec::interp;"),
     ] {

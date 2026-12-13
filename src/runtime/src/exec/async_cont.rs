@@ -2,15 +2,13 @@
 //! inner-loop resumption, and `sync` blocking bridge (`block_on_continuation`).
 
 use crate::exec::builtin_abi::BuiltinError;
-use crate::exec::interp::frame::Frame;
-use crate::exec::interp::run::{resume_function_body, ResumeEntry};
 use crate::exec::ops::object::struct_leaf::as_struct_ref;
 use crate::exec::ops::structs::{box_struct_slot, struct_copy_val, unbox_struct};
 use crate::exec::outcome::ExecOutcome;
 use crate::metadata::dispatch::fn_by_id;
 use crate::metadata::{is_suspend_builtin_name, Function, Module};
 use crate::object::{
-    alloc_continuation, continuation_live_values, continuation_meta, continuation_next,
+    alloc_continuation, continuation_meta, continuation_next,
     set_continuation_next, ContinuationMeta, ObjRef, Value,
 };
 use crate::vm::VmContext;
@@ -325,7 +323,7 @@ pub(crate) fn resume_continuation_with_input(
 
         let meta = continuation_meta(&cur)
             .ok_or_else(|| anyhow!("corrupt continuation object: missing ContinuationMeta"))?;
-        let outcome = run_single_resumed_frame(ctx, module, &cur, &meta, incoming)?;
+        let outcome = super::engine::baseline(ctx)?.resume(ctx, module, &cur, &meta, incoming)?;
         match outcome {
             ExecOutcome::Returned(ret_opt) => match parent_opt {
                 Some(parent) => {
@@ -357,7 +355,7 @@ pub(crate) fn resume_continuation_with_input(
     }
 }
 
-fn resolve_continuation_fn<'a>(
+pub(super) fn resolve_continuation_fn<'a>(
     ctx: &'a VmContext,
     module: &'a Module,
     meta: &ContinuationMeta,
@@ -380,80 +378,6 @@ fn resolve_continuation_fn<'a>(
         "cannot resolve suspended async function `{}`",
         meta.func_name
     ))
-}
-
-fn run_single_resumed_frame(
-    ctx: &VmContext,
-    module: &Module,
-    cur: &ObjRef,
-    meta: &ContinuationMeta,
-    incoming: StepInput,
-) -> Result<ExecOutcome> {
-    let mut pins = ctx.heap().pinned_roots();
-    pins.pin(Value::Object(*cur));
-    let (StepInput::Value(v) | StepInput::Thrown(v)) = incoming;
-    pins.pin(v);
-
-    let mut lazy_holder = None;
-    let func = resolve_continuation_fn(ctx, module, meta, &mut lazy_holder)?;
-    let mut frame = Frame::new(ctx, &[], func.max_reg);
-    frame.method_type_args = &meta.method_type_args;
-
-    let live_vals = continuation_live_values(cur);
-    let mut unboxed_cache: SmallVec<[(ObjRef, Value); 4]> = SmallVec::new();
-    for (i, &reg_u16) in meta.live_regs.iter().enumerate() {
-        let val = live_vals.get(i).copied().unwrap_or(Value::Null);
-        let is_struct = meta.struct_flags.get(i).copied().unwrap_or(false);
-        if is_struct {
-            let unboxed = unbox_for_frame(ctx, &mut frame, val, &mut unboxed_cache)?;
-            frame.set(reg_u16 as u32, unboxed);
-        } else {
-            frame.set(reg_u16 as u32, val);
-        }
-    }
-
-    let entry = match incoming {
-        StepInput::Value(v) => {
-            let delivered = if meta.expects_sret {
-                unbox_for_frame(ctx, &mut frame, v, &mut unboxed_cache)?
-            } else {
-                v
-            };
-            frame.set(meta.dst_reg, delivered);
-            ResumeEntry::At {
-                block_idx: meta.resume_block as usize,
-                instr_idx: meta.resume_instr as usize,
-            }
-        }
-        StepInput::Thrown(exc) => ResumeEntry::ThrowAt {
-            block_idx: meta.resume_block as usize,
-            thrown: exc,
-        },
-    };
-    drop(pins);
-
-    resume_function_body(ctx, module, func, frame, entry)
-}
-
-fn unbox_for_frame(
-    ctx: &VmContext,
-    frame: &mut Frame<'_>,
-    val: Value,
-    cache: &mut SmallVec<[(ObjRef, Value); 4]>,
-) -> Result<Value> {
-    match val {
-        Value::BoxedStruct(gc) | Value::Object(gc) => {
-            if let Some(&(_, existing)) = cache.iter().find(|&&(k, _)| ObjRef::ptr_eq(&k, &gc)) {
-                return Ok(existing);
-            }
-            let fid = frame.frame_id(ctx);
-            let slot = unbox_struct(ctx, fid, &gc)?;
-            cache.push((gc, slot));
-            Ok(slot)
-        }
-        Value::StructRef { .. } => Ok(val),
-        other => bail!("expected boxed struct in resumed continuation, got {other:?}"),
-    }
 }
 
 /// Synchronously drive the pending `Continuation` chain in `ctx.exec().async_cont`

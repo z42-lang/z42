@@ -88,7 +88,7 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
 
 pub(crate) fn engine_registry() -> crate::exec::EngineRegistry {
     #[cfg(all(test, feature = "interp"))]
-    let baseline = Some(&crate::exec::interp::engine::ENGINE as &'static dyn crate::exec::Engine);
+    let baseline = Some(&crate::exec::interp::engine::ENGINE as &'static dyn crate::exec::engine::BaselineEngine);
     #[cfg(not(all(test, feature = "interp")))]
     let baseline = None;
     crate::exec::EngineRegistry::new(baseline)
