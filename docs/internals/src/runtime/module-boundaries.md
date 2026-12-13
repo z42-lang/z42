@@ -17,7 +17,7 @@
 | 层级 | 面向谁 | 可见性 | 允许的接口形式 | 自动化门禁 |
 |---|---|---|---|---|
 | **L1 宿主契约** | 外部嵌入方（Rust / C） | `host::*`、`include/z42_*.h` | 不透明句柄 + 纯值/错误 DTO + 动词入口；禁止暴露 `VmContext`、GC、组件 ID/注册表、内部锁/字段 | `tests/architecture.rs` C 导出 ↔ `.h` 1:1 对账 + 链接器导出白名单 |
-| **L2 同构建组件桥** | `z42-interp` / `jit` / `profiler` / `debugger` | `components::{abi,bridge}` 及各域根具名 `pub use` | 最多两级路径（`z42::<domain>::<item>` 或语义子模块 `z42::<domain>::<sub>::<item>`）；标注 `#[doc(hidden)]` 与 L1 区分 | 各域 `mod.rs` 正向 + `compile_fail` doctest |
+| **L2 同构建组件桥** | Core 内置的 `exec::interp` 与组件装配层 | `components::{abi,bridge}` 及各域根具名 `pub use` | 最多两级路径（`z42::<domain>::<item>` 或语义子模块 `z42::<domain>::<sub>::<item>`）；标注 `#[doc(hidden)]` 与 L1 区分 | 各域 `mod.rs` 正向 + `compile_fail` doctest |
 | **L3 Crate 内域契约** | `z42` 内部跨模块 | `pub(crate)` | 各域 `mod.rs` 为唯一域索引，显式具名 `pub(crate) use`；遵循 `FORBIDDEN_RULES` 单向分层 | `tests/architecture.rs` 静态禁止边表 |
 | **L4 域内实现** | 本域私有 | 默认私有 / `pub(super)` | 实现文件默认私有；禁止 `pub use inner::*` 通配再导出；禁止 `pub` 字段暴露可变内部锁 | `tests/architecture.rs`（禁 `pub use *`）+ Rust 编译期 |
 
@@ -43,7 +43,7 @@ components 命名空间只公开同构建必需的 abi/bridge 子模块，内部
 VM 程序准备、执行角色查询和分析请求通过内部 `components::api`。基线/优化角色绑定由每 VM 的组件注册表保存，
 先验证提供方存在、角色唯一及接口版本/大小/对齐，再创建实例；消费者不传 interp/JIT 的组件 ID。
 附着返回成功但未登记所需引擎仍失败。执行循环继续使用准备时注册的引擎，不逐指令查询组件表。
-引擎注册表及共享执行状态仅在 Runtime crate 内可见。解释器、JIT 通过同构建桥登记引擎和 tier，桥要求后端代码覆盖 VM 的使用期。
+引擎注册表及共享执行状态仅在 Runtime crate 内可见。解释器位于 Core 的 `exec::interp`。Cranelift 编译器位于独立的 `z42-jit`，通过 `z42-abi` 与 Core 交互。只有 Core 的 JIT 适配层读取原生挂起帧，共享续体代码禁止依赖 `jit_rt`。解释器、JIT 通过同构建桥登记引擎和 tier，桥要求后端代码覆盖 VM 的使用期。
 `exec::invoke_mode` 按当前上下文取引擎。托管平台能力通过 `components::api` 查询注册和来源状态。
 
 支持性查询只核对目标能力，候选查询只读路径与已装入映像缓存；Android 未知的裸库名不会因查询触发装入。
@@ -147,7 +147,7 @@ C 声明统一维护在 `include/`（宿主声明 `z42_host.h`、组件链接 `z
 
 ### 架构检查
 
-`tests/architecture.rs` 是运行时的集成测试，完整 Runtime 测试与 GREEN 的窄版都运行它。扫描器把 Core `src/`、Tier 2 组件（`z42-interp`、`z42-jit`、`z42-profiler`、`z42-debugger`）与 Tier 3 独立原生模块（`z42-compression`、`z42-crypto`、`z42-repl`）的生产代码解析成语法树，跳过测试文件与 `cfg(test)` 项，直接验证六类无基线文件的硬不变量（不维护数值快照）：
+`tests/architecture.rs` 是运行时的集成测试，完整 Runtime 测试与 GREEN 的窄版都运行它。扫描器把 Core `src/`、Tier 2 组件（`z42-jit`、`z42-profiler`、`z42-debugger`）与 Tier 3 独立原生模块（`z42-compression`、`z42-crypto`、`z42-repl`）的生产代码解析成语法树，跳过测试文件与 `cfg(test)` 项，直接验证六类无基线文件的硬不变量（不维护数值快照）：
 
 - **状态字段可见性**：对 `VmContext`、`VmCore`、`ThreadRuntimeState`、`TypeQueries`、`TaskRuntime`、`ThreadExecState`、`ThreadLocalState`、`ThreadDiagnosticsState` 的生产字段，按结构体、字段名和可见性核对现有跨域例外。调度器目录下以 `Registry` 结尾的结构体及 `TimerDriver` 的存储字段仅限定义模块及其子模块访问，父模块通过操作方法协调，唤醒结果等传输对象可单独传递。执行和诊断状态经 `exec()`、`diagnostics()` 借用。收回字段时同步删除对应例外，禁止以更换字段或扩大可见性抵消收缩。
 - **根目录布局**：`src/` 根目录只允许入口文件 `cli.rs`、`lib.rs`、`main.rs`。

@@ -8,6 +8,8 @@ z42 的并发分两层：已落地的 **OS 线程 + 托管同步原语**，以�
 
 ---
 
+JIT 的挂起适配由 `src/runtime/src/exec/jit_rt/helpers/suspend.rs` 负责。它解析机器码调用点，区分普通挂起和任务等待，向共享的 `async_cont::capture_frame` 传入位置、寄存器和方法类型实参。共享捕获逻辑不依赖 JIT 帧类型。恢复仍经解释器执行。
+
 ## 问题与目标
 
 传统编译期状态机异步模型（如早期 C# `async Task<T>`）存在八类结构性痛点：函数染色迫使同一逻辑维护同步与异步两套实现、`Task<T>` 与 `ValueTask<T>` 二分及堆分配、`SynchronizationContext` 隐式捕获死锁与 `ConfigureAwait(false)` 噪音、游离任务与 `async void` 异常丢失、阻塞占死线程池、`IDisposable`/`IEnumerable` 与高阶函数双协议分裂、`CancellationToken` 参数传染、以及 `MoveNext` 状态机膨胀与异常断栈。

@@ -2,6 +2,8 @@
 //! Direct call (`jit_call`) and corelib builtin dispatch (`jit_builtin`).
 
 use crate::object::Value;
+#[cfg(feature = "interp")]
+use super::suspend::Suspension;
 
 use crate::exec::jit_rt::runtime::frame::{FnEntry, JitFrame};
 use crate::vm::VmContext;
@@ -257,20 +259,14 @@ pub(crate) unsafe extern "C" fn jit_builtin(
     let raw_name = std::str::from_utf8(std::slice::from_raw_parts(name_ptr, name_len)).unwrap_or("<invalid>");
     #[cfg(feature = "interp")]
     if vm.exec().has_async_cont() && raw_name == "__async_suspend" {
-        return match crate::exec::async_cont::capture_jit_frame(vm, frame_ref, dst, arg_regs) {
-            Ok(()) => crate::exec::jit_rt::runtime::invoke::JIT_STATUS_SUSPEND,
-            Err(e) => { set_exception(vm, Value::Str(e.to_string().into())); 1 }
-        };
+        return Suspension::Call(arg_regs).capture(vm, frame_ref, dst);
     }
     let name = if builtin_id != crate::object::tokens::UNRESOLVED { "" } else { raw_name };
     match crate::exec::builtins::invoke_builtin(vm, builtin_id, name, None, &frame_ref.regs, arg_regs) {
         Ok(Some(v)) => {
             #[cfg(feature = "interp")]
             if vm.exec().has_async_cont() && raw_name == "__await_task" {
-                return match crate::exec::async_cont::capture_jit_await_task_frame(vm, frame_ref, dst) {
-                    Ok(()) => crate::exec::jit_rt::runtime::invoke::JIT_STATUS_SUSPEND,
-                    Err(e) => { set_exception(vm, Value::Str(e.to_string().into())); 1 }
-                };
+                return Suspension::AwaitTask.capture(vm, frame_ref, dst);
             }
             frame_ref.regs[dst as usize] = v;
             0
