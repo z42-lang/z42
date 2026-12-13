@@ -70,3 +70,67 @@ fn thread_wait_unknown_slot_throws_thread_exception() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_worker_env() {
+    let ctx = VmContext::new();
+    let heap = ctx.heap();
+    for width in [0, 8, 256, 4096] {
+        let value = heap.alloc_array(vec![Value::I64(42); width]);
+        let mut roots = heap.pinned_roots();
+        roots.pin(value);
+        let Value::Array(env) = value else { panic!() };
+        let count = 65536 / width.max(8);
+        let before = heap.stats().allocations;
+        let start = std::time::Instant::now();
+        for _ in 0..count {
+            let root = SpawnedEnvRoot::capture(&ctx, env).unwrap();
+            let arg = Some(root.read().unwrap());
+            std::hint::black_box(arg.as_slice());
+            drop(root);
+        }
+        let elapsed = start.elapsed();
+        let allocations = heap.stats().allocations - before;
+        println!("worker width={width} count={count} allocations={allocations} time={elapsed:?}");
+        heap.collect_full();
+    }
+}
+
+#[test]
+fn worker_snapshot_outlives_abi_frame_and_keeps_nested_captures_live() {
+    let ctx = VmContext::new();
+    let heap = ctx.heap();
+    let initial = heap.stats().roots_pinned;
+    let frame = heap.enter_frame();
+    let child = heap.alloc_array(vec![Value::I64(73)]);
+    let source = heap.alloc_array(vec![child]);
+    heap.pin_root(source);
+    let Value::Array(array) = source else { panic!() };
+    let before = heap.stats().allocations;
+    let root = SpawnedEnvRoot::capture(&ctx, array).unwrap();
+    assert_eq!(heap.stats().allocations - before, 1);
+    heap.leave_frame(frame);
+    assert_eq!(heap.stats().roots_pinned, initial + 1);
+    heap.collect_full();
+    let Value::Array(snapshot) = root.read().unwrap() else { panic!() };
+    let Value::Array(captured) = snapshot.borrow().get_boxed(0) else { panic!() };
+    assert!(matches!(captured.borrow().get_boxed(0), Value::I64(73)));
+    drop(root);
+    assert_eq!(heap.stats().roots_pinned, initial);
+}
+
+#[test]
+fn worker_snapshot_unpins_on_unwind_before_thread_start() {
+    let ctx = VmContext::new();
+    let heap = ctx.heap();
+    let initial = heap.stats().roots_pinned;
+    let Value::Array(source) = heap.alloc_array(vec![]) else { panic!() };
+    let root = SpawnedEnvRoot::capture(&ctx, source).unwrap();
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _root = root;
+        panic!("simulated worker startup failure");
+    }));
+    assert!(failed.is_err());
+    assert_eq!(heap.stats().roots_pinned, initial);
+}

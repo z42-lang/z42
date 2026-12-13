@@ -5,30 +5,20 @@ use std::sync::Arc;
 
 use crate::exec::builtin_abi::BuiltinError;
 use crate::exec::outcome::ExecOutcome;
-use crate::object::{ArrayObj, Value};
+use crate::object::Value;
+use super::threading::SpawnedEnvRoot;
 use crate::vm::VmContext;
-
-struct BlockingEnvRoot {
-    core: Arc<crate::vm::VmCore>,
-    handle: crate::gc::RootHandle,
-}
-
-impl Drop for BlockingEnvRoot {
-    fn drop(&mut self) {
-        self.core.heap().unpin_root(self.handle);
-    }
-}
 
 pub(crate) fn spawn_run_blocking(
     ctx: &VmContext,
     task_val: &Value,
     callable: &Value,
 ) -> Result<(), BuiltinError> {
-    let (fn_id, env_vec) = match callable {
+    let (fn_id, env) = match callable {
         Value::FuncRef(id) => (*id, None),
         Value::Closure(c) => {
             let data = crate::object::closure_data_of(c);
-            (data.fn_id, Some(data.env.borrow().to_boxed_vec()))
+            (data.fn_id, Some(data.env))
         }
         other => {
             return Err(BuiltinError::Argument(format!(
@@ -44,12 +34,9 @@ pub(crate) fn spawn_run_blocking(
     }
 
     let rt = &ctx.core().exec().task_runtime;
+    let env_root = env.map(|source| SpawnedEnvRoot::capture(ctx, source)).transpose()?;
     let task_id = rt.promise_new(ctx, task_val, true)? as u64;
 
-    let env_root = env_vec.as_ref().map(|env| BlockingEnvRoot {
-        core: Arc::clone(&ctx.core()),
-        handle: ctx.heap().pin_persistent_root(ArrayObj::alloc_frozen(ctx.heap(), env)),
-    });
     let core_for_thread = Arc::clone(&ctx.core());
     let stack = ctx.core().vm_thread_stack_size;
 
@@ -57,7 +44,6 @@ pub(crate) fn spawn_run_blocking(
         .name("z42-run-blocking".into())
         .stack_size(stack)
         .spawn(move || {
-            let _env_root = env_root;
             let worker_ctx = VmContext::new_with_core(Arc::clone(&core_for_thread));
             // Settlement runs after the last managed frame is gone and can still box a result.
             let _heap = crate::gc::ambient::HeapGuard::enter(worker_ctx.heap());
@@ -68,11 +54,7 @@ pub(crate) fn spawn_run_blocking(
             let rt = &worker_ctx.core().exec().task_runtime;
 
             let run_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let args_vec = match env_vec {
-                    None => Vec::new(),
-                    Some(env) => vec![ArrayObj::alloc_frozen(worker_ctx.heap(), &env)],
-                };
-                let _pins = worker_ctx.heap().pin_all(args_vec.iter().copied());
+                let environment = env_root.as_ref().map(SpawnedEnvRoot::read).transpose()?;
                 let Some(target) = worker_ctx.core().runtime().callable_fn(fn_id) else {
                     return Err(anyhow::anyhow!(
                         "RunBlocking: FnId {} not registered",
@@ -81,13 +63,13 @@ pub(crate) fn spawn_run_blocking(
                 };
                 let mark = worker_ctx.exec().struct_arena_mark();
                 let fid = worker_ctx.exec().next_frame_id();
-                let res = crate::exec::indirect_return::invoke(
+                let res = crate::exec::indirect_return::invoke_task(
                     &worker_ctx,
                     module,
                     target,
                     fn_id.0 as usize,
                     fid,
-                    args_vec,
+                    environment,
                 );
                 worker_ctx.exec().truncate_struct_arena(mark);
                 res
