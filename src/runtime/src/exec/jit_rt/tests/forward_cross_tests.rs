@@ -93,6 +93,7 @@ pub(crate) fn module_of(functions: Vec<Function>) -> Module {
     for (n, b) in [
         ("Std.Exception", None),
         ("Std.FormatException", Some("Std.Exception")),
+        ("Std.NullReferenceException", Some("Std.Exception")),
         ("Std.ArgumentException", Some("Std.Exception")),
         ("Std.ArgumentNullException", Some("Std.ArgumentException")),
     ] {

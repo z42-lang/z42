@@ -150,6 +150,37 @@ pub(crate) unsafe fn baked_str<'a>(ptr: *const u8, len: usize) -> &'a str {
     unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len)) }
 }
 
+/// Convert an interpreter result at the JIT boundary. Only managed throws
+/// can reach a catch handler. Native and fallback calls share destination
+/// handling, including preservation of a suspended struct return slot.
+pub(super) fn store_fallback(
+    vm: &VmContext, regs: &mut [Value], dst: u32,
+    result: anyhow::Result<crate::exec::outcome::ExecOutcome>,
+) -> u8 {
+    use crate::exec::outcome::ExecOutcome;
+    let outcome = match result {
+        Ok(ExecOutcome::Returned(value)) => NativeOutcome::Returned(value),
+        Ok(ExecOutcome::Suspended) => NativeOutcome::Suspended,
+        Ok(ExecOutcome::Thrown(value)) => {
+            set_exception(vm, value);
+            NativeOutcome::Threw
+        }
+        Err(error) => internal_failure(vm, error),
+    };
+    outcome.store_into(regs, dst)
+}
+
+#[cold]
+fn internal_failure(vm: &VmContext, error: anyhow::Error) -> NativeOutcome {
+    let fatal = crate::exec::stack_guard::fatal_error(vm, &error.to_string());
+    set_exception(vm, Value::Str(fatal.to_string().into()));
+    NativeOutcome::Threw
+}
+
+fn argument(regs: &[Value], index: u32) -> anyhow::Result<&Value> {
+    regs.get(index as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{index}"))
+}
+
 /// Fill the callee before entering native code. An invalid source register is
 /// an internal failure and must bypass managed catches on the way out.
 ///
@@ -161,11 +192,7 @@ pub(super) unsafe fn call_with_args(
 ) -> NativeOutcome {
     let mut frame = match JitFrame::prepare(vm.exec(), entry.max_reg, args) {
         Ok(frame) => frame,
-        Err(error) => {
-            let fatal = crate::exec::stack_guard::fatal_error(vm, &error.to_string());
-            set_exception(vm, Value::Str(fatal.to_string().into()));
-            return NativeOutcome::Threw;
-        }
+        Err(error) => return internal_failure(vm, error),
     };
     frame.method_type_args = method_type_args;
     unsafe { call_entry(vm, entry, frame) }
