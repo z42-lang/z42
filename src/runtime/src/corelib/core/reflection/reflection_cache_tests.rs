@@ -152,6 +152,43 @@ fn type_object_cache_is_owned_by_one_vm() {
     ));
 }
 
+fn private_assembly(ctx: &VmContext, types: &[&Arc<TypeDesc>]) -> AssemblyId {
+    let module = crate::metadata::Module::new(crate::zpkg::image::ModuleData {
+        name: "fixture".into(),
+        string_pool: vec![],
+        classes: vec![],
+        func_index: Default::default(),
+    }, vec![], types.iter().map(|td| (td.name.clone(), Arc::clone(td))).collect());
+    ctx.loader().load_reflection_fixture(module)
+}
+
+#[test]
+fn closed_type_looks_up_specializations_only_in_its_definition_assembly() {
+    use crate::corelib::core::assemblyloadcontext::set_type_asm_id;
+    let ctx = reflection_cache_context();
+    let argument = make_type_object(&ctx, declaration("Demo.Arg"));
+    let closed = |definition: &Arc<TypeDesc>| super::type_object::build_constructed_type(
+        &ctx, Some(definition.clone()), definition.name.clone(), vec![argument],
+    );
+    let root = declaration("Plugin.Box");
+    let root_ty = closed(&root);
+    let name = type_value_name(&root_ty).unwrap();
+    let root_instance = declaration(&name);
+    publish(&ctx, &root_instance);
+    assert_eq!(instantiation_desc(&ctx, &root_ty).unwrap().id, root_instance.id);
+
+    let local = declaration("Plugin.Box");
+    let instance = declaration(&name);
+    let ty = closed(&local);
+    set_type_asm_id(&ty, private_assembly(&ctx, &[&local, &instance]));
+    assert_eq!(instantiation_desc(&ctx, &ty).unwrap().id, instance.id);
+
+    let other = declaration("Plugin.Box");
+    let missing = closed(&other);
+    set_type_asm_id(&missing, private_assembly(&ctx, &[&other]));
+    assert!(instantiation_desc(&ctx, &missing).is_none());
+}
+
 #[test]
 fn base_type_preserves_private_declarations_across_collectible_assemblies() {
     use crate::corelib::core::assemblyloadcontext::{set_type_asm_id, type_asm_id};
@@ -170,17 +207,7 @@ fn base_type_preserves_private_declarations_across_collectible_assemblies() {
         }));
         let mut child = declaration("Plugin.Child");
         Arc::get_mut(&mut child).unwrap().base_name = Some(base.name.clone());
-        let module = crate::metadata::Module::new(crate::zpkg::image::ModuleData {
-            name: "fixture".into(),
-            string_pool: vec![],
-            classes: vec![],
-            func_index: Default::default(),
-        }, vec![], [
-            (interface.name.clone(), interface.clone()),
-            (base.name.clone(), base.clone()),
-            (child.name.clone(), child.clone()),
-        ].into_iter().collect());
-        let assembly = ctx.loader().load_reflection_fixture(module);
+        let assembly = private_assembly(&ctx, &[&interface, &base, &child]);
         let ty = make_type_object(&ctx, child);
         set_type_asm_id(&ty, assembly);
         let parent = type_base(&ctx, &ty);
