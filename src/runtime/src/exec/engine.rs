@@ -227,8 +227,21 @@ impl TierApi {
         -> Option<Result<ExecOutcome>> { self.backend.osr(ctx, func, header, state) }
 }
 
+/// A continuation always resumes on the baseline engine, including after JIT suspension.
+pub(crate) trait BaselineEngine: Engine {
+    #[cfg(feature = "interp")]
+    fn resume(
+        &self,
+        ctx: &VmContext,
+        module: &Module,
+        current: &crate::object::ObjRef,
+        meta: &crate::object::ContinuationMeta,
+        incoming: super::async_cont::StepInput,
+    ) -> Result<ExecOutcome>;
+}
+
 pub(crate) struct EngineRegistry {
-    baseline: OnceLock<&'static dyn Engine>,
+    baseline: OnceLock<&'static dyn BaselineEngine>,
     jit_engine: OnceLock<&'static dyn Engine>,
     jit_config: OnceLock<JitConfig>,
     #[cfg(feature = "jit")]
@@ -239,7 +252,7 @@ pub(crate) struct EngineRegistry {
 }
 
 impl EngineRegistry {
-    pub fn new(baseline: Option<&'static dyn Engine>) -> Self {
+    pub fn new(baseline: Option<&'static dyn BaselineEngine>) -> Self {
         let baseline_cell = OnceLock::new();
         if let Some(engine) = baseline { let _ = baseline_cell.set(engine); }
         Self {
@@ -252,7 +265,7 @@ impl EngineRegistry {
             code_leases: Default::default(),
         }
     }
-    pub(crate) fn register_baseline(&self, engine: &'static dyn Engine) -> Result<()> {
+    pub(crate) fn register_baseline(&self, engine: &'static dyn BaselineEngine) -> Result<()> {
         self.baseline.set(engine).map_err(|_| anyhow::anyhow!("interpreter already registered"))
     }
     pub(crate) fn register_jit(&self, engine: &'static dyn Engine, config: JitConfig) -> Result<()> {
@@ -286,6 +299,9 @@ impl EngineRegistry {
         self.jit_config.get().copied().ok_or_else(|| anyhow::anyhow!("JIT policy not registered"))
     }
     pub(crate) fn retain_code(&self, code: std::sync::Arc<dyn Send + Sync>) { self.code_leases.lock().push(code); }
+    fn baseline(&self) -> Result<&'static dyn BaselineEngine> {
+        self.baseline.get().copied().ok_or_else(|| anyhow::anyhow!("no baseline engine registered on this VM"))
+    }
     fn invoke_mode(&self, mode: ExecMode, ctx: &VmContext, module: &Module,
         func: &Function, args: &[Value]) -> Result<ExecOutcome> {
         match mode {
@@ -299,9 +315,14 @@ impl EngineRegistry {
     pub fn install_tier(&self, tier: TierApi) -> Result<(), TierApi> { self.tier.set(tier) }
     fn invoke(&self, ctx: &VmContext, module: &Module, func: &Function,
         args: CallArgs<'_>, type_args: &[String]) -> Result<ExecOutcome> {
-        self.baseline.get().ok_or_else(|| anyhow::anyhow!("no baseline engine registered on this VM"))?
+        self.baseline()?
             .invoke(ctx, module, func, args, type_args)
     }
+}
+
+#[cfg(feature = "interp")]
+pub(super) fn baseline(ctx: &VmContext) -> Result<&'static dyn BaselineEngine> {
+    ctx.core().exec().engines.baseline()
 }
 
 /// Invoke a function in the requested mode using this VM's registered engine.
