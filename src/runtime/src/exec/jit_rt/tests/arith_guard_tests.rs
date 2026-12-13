@@ -168,6 +168,28 @@ fn guarded_add_sub_mul_on_i64_and_str() {
     assert_eq!(interp(&vm, &m, "add_si"), s!("x5"));
 }
 
+fn mixed_zero_divisor(run: fn(&VmContext, &Module, &str) -> Value) {
+    let m = module_of(&[], vec![
+        func("quotient", vec![ConstF64 { dst: 1, val: -2.5 }, ConstI64 { dst: 2, val: 0 },
+            Instruction::Div { dst: 0, a: 1, b: 2 }], 0),
+        func("remainder", vec![ConstF64 { dst: 1, val: 2.5 }, ConstI64 { dst: 2, val: 0 },
+            Instruction::Rem { dst: 0, a: 1, b: 2 }], 0),
+    ]);
+    assert!(matches!(run(&VmContext::new(), &m, "quotient"), Value::F64(n) if n == f64::NEG_INFINITY));
+    assert!(matches!(run(&VmContext::new(), &m, "remainder"), Value::F64(n) if n.is_nan()));
+}
+
+#[test]
+fn interp_widens_mixed_zero_divisor() {
+    mixed_zero_divisor(interp);
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn jit_widens_mixed_zero_divisor() {
+    mixed_zero_divisor(jit);
+}
+
 #[test]
 fn stringification_preserves_the_same_exception_in_both_backends() {
     let vm = VmContext::new();

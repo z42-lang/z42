@@ -26,14 +26,14 @@ z42 的算术 / 比较 / 数值转换语义，运行时有**三条执行路径**
 ```
 int_binop(va, vb, int_op, float_op)   numeric_lt(va, vb)   eval_cmp(op, va, vb)
 int_bitop(va, vb, op)                 convert_value(v, to_tag)
-is_int_div_by_zero(divisor)  DIV_BY_ZERO_EXC  div_by_zero_msg(op)  SHIFT_MASK
+is_int_div_by_zero(lhs, rhs)  DIV_BY_ZERO_EXC  div_by_zero_msg(op)  SHIFT_MASK
 ```
 
 - interp `ops.rs` 保留**寄存器取值**（「undefined register」错误是 interp 执行模型专属），
   取到 `&Value` 后调 `scalar::*`。
 - JIT helper（`arith.rs`）不自带 `int_binop_helper`/`numeric_lt_helper` 之类副本，统一调 `scalar::*`；`jit_convert` 委托 `scalar::convert_value`。
 
-于是路径 1、2 对同一规则只有**一份**实现。
+解释器与动态 JIT helper 共用 `scalar::DivRem::eval`。只有两个操作数都是整数且除数为零时，才抛出 `Std.DivideByZeroException`。混合整数和浮点数先加宽到浮点域，因此 `-2.5 / 0` 得负无穷，`2.5 % 0` 得 NaN。
 
 > ⚠️ **相等比较必须同样走 `scalar::*`。**
 > `Value: PartialEq` 按变体配对、**没有混合数值臂**；若 `jit_eq` / `jit_ne`（或 interp 侧

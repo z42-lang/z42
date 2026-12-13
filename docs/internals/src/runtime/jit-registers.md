@@ -222,15 +222,12 @@ unbox convert 仍走 `hr_convert`。
 
 > 位置：`translate/`（`Div`/`Rem` 臂 + `emit_int_divrem!` 宏，紧邻 `check!`）。
 
-`Div`/`Rem` 与其他常见算术不同：需要特别处理**硬件除法陷阱**：x86_64 `idiv` 对 `/0` 与 `i64::MIN / -1` 溢出都触发
-SIGFPE，直接崩进程，而 interp 的 `/0` 要抛可捕获的 `Std.DivideByZeroException`、`i64::MIN/-1` 要
-panic（与 Rust `x / y` 一致）。整数 Div/Rem 走原生 `sdiv`/`srem`，用一个**冷守卫**把两个必须交给
-helper 的除数值分流出去：
+x86_64 的 `idiv` 遇到零除数或 `i64::MIN / -1` 时会触发硬件异常。JIT 通过守卫把这些输入交给
+`jit_div` 或 `jit_rem`，与解释器共用 `scalar::DivRem::eval`。
 
-- **守卫** `(b as u64).wrapping_add(1) <= 1`（一条 `iadd_imm` + 无符号 `icmp_imm`）当且仅当
-  `b ∈ {0, -1}` 为真 → 跳冷块调 `jit_div`/`jit_rem`：`b==0` 抛 `DivideByZeroException`（复刻 interp 的
-  `check_int_div_by_zero`）、`b==-1` 由 helper 在 i64 宽度算 `x/-1`（含 `i64::MIN/-1` panic、
-  `i32::MIN/-1` → i64 宽度的 `2^31`，全与 interp 一致；`-1` 除数在热循环里罕见，整值分流成本可忽略）。
+- **守卫** 对有符号整数检查 `(b as u64).wrapping_add(1) <= 1`，即 `b ∈ {0, -1}`。
+  无符号整数只需检查零。整数除零抛出可捕获的 `Std.DivideByZeroException`。
+  `i64::MIN / -1` 按回绕规则得到 `i64::MIN`，对应的余数为零。
 - **常路**（`b ∉ {0,-1}`）→ 原生 `sdiv`/`srem`，i64 宽度（所有窄整数物理存 `Value::I64`，与
   `emit_i64_binop` 同——不做窄化，结果直接存 `TAG_I64`，逐位复刻 interp 的 i64 `x/y`/`x%y`）。
 
@@ -241,4 +238,4 @@ flush）——故内存权威。冷块里 helper 按 index 读写 `frame.regs` �
 codegen 臂，promotion 白名单与 cache 汇点均不受影响。
 
 **浮点 Rem**：`double % double` 非 int-typed（`is_int_typed` 三操作数全整数才真）→ 落 helper 的
-`int_binop_helper` f64 路径（浮点取余是 `fmod` libcall，无单条 Cranelift 指令）。
+`scalar::int_binop` f64 路径（浮点取余是 `fmod` libcall，无单条 Cranelift 指令）。
