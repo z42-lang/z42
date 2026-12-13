@@ -15,6 +15,8 @@ pub enum CmpOp {
 /// A fused block-tail super-instruction. Extend with new variants as rules grow.
 #[derive(Debug, Clone)]
 pub enum SuperInstr {
+    /// A statically integer Add followed by a resolved, unconditional branch.
+    AddBr { dst: Reg, a: Reg, b: Reg, target: usize },
     /// Block's last instruction is `cmp dst, a, b` and its terminator is
     /// `BrCond(dst)`. Fused execution: evaluate the comparison and jump to
     /// `t_blk`/`f_blk` directly, skipping the separate `BrCond` dispatch + the
@@ -81,7 +83,13 @@ impl SuperInstr {
                 }
             }
         }
-        // (future rules go here: ArithChain, LoadArith, …)
+        if let (Terminator::Br { .. }, BranchTargets::Br(target), Some(Instruction::Add { dst, a, b })) =
+            (&block.terminator, targets, block.instructions.last())
+        {
+            if typing_enabled && is_int(reg_types, *a) && is_int(reg_types, *b) {
+                return Some(SuperInstr::AddBr { dst: *dst, a: *a, b: *b, target: *target });
+            }
+        }
         None
     }
 }

@@ -5,7 +5,7 @@ mod exec_body_cold;
 
 use super::frame::Frame;
 use super::ops::{self, exec_instr};
-use crate::metadata::{Function, Module};
+use crate::metadata::{Function, Module, SuperInstr};
 use crate::{zpkg::{BranchTargets, Terminator}, object::Value};
 use crate::vm::VmContext;
 use anyhow::Result;
@@ -107,8 +107,9 @@ fn execute_resumed<const DEBUG: bool>(
         Some(b) => b,
         None => return Err(block_out_of_range(block_idx)),
     };
-    let fused = if DEBUG { None } else { func.fused_tails.get(block_idx).and_then(|o| o.as_ref()) };
-    let n_instr = block.instructions.len() - usize::from(fused.is_some());
+    // A partial resume may point at the terminator after the last instruction
+    // already ran. Execute the exact suffix; the next block can fuse normally.
+    let n_instr = block.instructions.len();
     let first_instr = start_instr.min(n_instr);
     for (offset, instr) in block.instructions[first_instr..n_instr].iter().enumerate() {
         let instr_idx = first_instr + offset;
@@ -147,7 +148,7 @@ fn execute_resumed<const DEBUG: bool>(
         func,
         frame,
         block,
-        fused,
+        None,
         n_instr,
         &mut block_idx,
         #[cfg(feature = "debugger-hooks")]
@@ -279,21 +280,10 @@ fn execute_blocks<const DEBUG: bool>(
 
         #[cfg(not(debug_assertions))]
         {
-            if let Some(crate::metadata::SuperInstr::CmpBr { op, a, b, dst, t_blk, f_blk, typed, unsigned }) = fused {
-                let cond = if *typed {
-                    ops::eval_cmp_i64(*op, &frame.regs, *a, *b, *unsigned)
-                } else {
-                    ops::eval_cmp(*op, &frame.regs, *a, *b)?
-                };
-                frame.set(*dst, Value::Bool(cond));
-                let target = if cond { *t_blk } else { *f_blk };
-                if target <= block_idx {
-                    crate::threads::safepoint::check_safepoint(ctx);
-                    if let Some(outcome) = try_osr::<DEBUG>(ctx, frame, func, target) {
-                        return outcome;
-                    }
+            if let Some(tail) = fused {
+                if let Some(outcome) = step_fused::<DEBUG>(ctx, module, func, frame, tail, &mut block_idx)? {
+                    return Ok(outcome);
                 }
-                block_idx = target;
                 continue 'exec;
             }
 
@@ -370,6 +360,49 @@ fn execute_blocks<const DEBUG: bool>(
     }
 }
 
+/// Commit the tail's result before a back-edge can hand the frame to OSR.
+#[cfg_attr(not(debug_assertions), inline(always))]
+fn step_fused<const DEBUG: bool>(
+    ctx: &VmContext, module: &Module, func: &Function, frame: &mut Frame,
+    tail: &SuperInstr, block_idx: &mut usize,
+) -> Result<Option<ExecOutcome>> {
+    let target = match *tail {
+        SuperInstr::CmpBr { op, a, b, dst, t_blk, f_blk, typed, unsigned } => {
+            let cond = if typed {
+                ops::eval_cmp_i64(op, &frame.regs, a, b, unsigned)
+            } else {
+                ops::eval_cmp(op, &frame.regs, a, b)?
+            };
+            frame.set(dst, Value::Bool(cond));
+            if cond { t_blk } else { f_blk }
+        }
+        SuperInstr::AddBr { dst, a, b, target } => {
+            if let (Some(Value::I64(x)), Some(Value::I64(y))) =
+                (frame.regs.get(a as usize), frame.regs.get(b as usize))
+            {
+                frame.set(dst, Value::I64(x.wrapping_add(*y)));
+            } else if let Some(thrown) = exec_body_cold::retry_add(ctx, module, func, frame, *block_idx)? {
+                if matches!(thrown, Value::Null) && ctx.exec().has_async_cont() {
+                    return Ok(Some(ExecOutcome::Suspended));
+                }
+                return match callee_threw(ctx, module, func, frame, *block_idx, thrown)? {
+                    Unwind::Catch(handler) => { *block_idx = handler; Ok(None) }
+                    Unwind::Propagate(value) => Ok(Some(ExecOutcome::Thrown(value))),
+                };
+            }
+            target
+        }
+    };
+    if target <= *block_idx {
+        crate::threads::safepoint::check_safepoint(ctx);
+        if let Some(outcome) = try_osr::<DEBUG>(ctx, frame, func, target) {
+            return outcome.map(Some);
+        }
+    }
+    *block_idx = target;
+    Ok(None)
+}
+
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(debug_assertions), inline(always))]
 #[cfg_attr(debug_assertions, inline(never))]
@@ -379,7 +412,7 @@ fn step_block_tail<const DEBUG: bool>(
     func: &Function,
     frame: &mut Frame,
     block: &crate::zpkg::BasicBlock,
-    fused: Option<&crate::metadata::SuperInstr>,
+    fused: Option<&SuperInstr>,
     #[allow(unused_variables)] n_instr: usize,
     block_idx: &mut usize,
     #[cfg(feature = "debugger-hooks")] debugger: Option<(
@@ -388,22 +421,8 @@ fn step_block_tail<const DEBUG: bool>(
     )>,
 ) -> Result<Option<ExecOutcome>> {
     let cur_block = *block_idx;
-    if let Some(crate::metadata::SuperInstr::CmpBr { op, a, b, dst, t_blk, f_blk, typed, unsigned }) = fused {
-        let cond = if *typed {
-            ops::eval_cmp_i64(*op, &frame.regs, *a, *b, *unsigned)
-        } else {
-            ops::eval_cmp(*op, &frame.regs, *a, *b)?
-        };
-        frame.set(*dst, Value::Bool(cond));
-        let target = if cond { *t_blk } else { *f_blk };
-        if target <= cur_block {
-            crate::threads::safepoint::check_safepoint(ctx);
-            if let Some(outcome) = try_osr::<DEBUG>(ctx, frame, func, target) {
-                return outcome.map(Some);
-            }
-        }
-        *block_idx = target;
-        return Ok(None);
+    if let Some(tail) = fused {
+        return step_fused::<DEBUG>(ctx, module, func, frame, tail, block_idx);
     }
 
     #[cfg(feature = "debugger-hooks")]

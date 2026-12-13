@@ -1,9 +1,9 @@
 # 超级指令融合（super-instruction fusion）
 
-> 代码：`metadata/fusion.rs`（纯识别规则）、`metadata/fusion.rs`（缓存形态）、`interp/ops/mod.rs`（`eval_cmp` 共享原语）、
+> 代码：`metadata/fusion.rs`（识别规则和缓存形态）、`interp/ops/mod.rs`（`eval_cmp` 共享原语）、
 > `interp/run/mod.rs`（exec 循环消费）、`interp/frame/mod.rs`（帧预分配）、`z42-zpkg/src/ir/function.rs`
 > （静态 `Function::reg_file_len` / `Instruction::written_reg`）、`metadata/function.rs`（`Function.fused_tails` 缓存）、
-> `loader/package/mod.rs`（`build_block_indices` 回填 `func.max_reg`）。
+> `loader/package/indices.rs`（`build_block_indices_with_fusion` 准备融合计划）。
 
 ## 为什么
 
@@ -18,12 +18,13 @@
 ```
 metadata/fusion.rs
 ├── enum SuperInstr        // 融合形态，一个 pattern 一个 variant
-│     └── CmpBr { op,a,b,dst,t_blk,f_blk }   // v1：cmp + BrCond
+│     ├── CmpBr { op,a,b,dst,t_blk,f_blk,typed,unsigned }   // cmp + BrCond
+│     └── AddBr { dst,a,b,target }                          // 整型 add + Br
 ├── enum CmpOp             // 比较算子（与 interp 标量 cmp handler 共享语义）
+└── SuperInstr::recognize(block, targets, reg_types, typing_enabled) -> Option<SuperInstr>
 
-metadata/fusion.rs
-├── SuperInstr::recognize(block, targets) -> Option<SuperInstr>   // 规则表（加规则=加一条 arm）
-└── compute_fused_tails(blocks, branch_targets) -> Vec<Option<SuperInstr>>   // load 期一次性识别
+loader/package/indices.rs
+└── compute_fused_tails(blocks, branch_targets, reg_types, fusion_inputs) -> Vec<Option<SuperInstr>>   // load 期一次性识别
 ```
 
 - **识别一次，热路径零成本**：`compute_fused_tails` 在 load 期（`loader/package/indices.rs`，紧挨 `branch_targets`
@@ -34,7 +35,7 @@ metadata/fusion.rs
 
 ## 后端 + 共享
 
-- **解释器**（唯一 v1 消费者）：exec 循环里，若 `fused_tails[block_idx]` 命中 `CmpBr`，执行 block
+- **解释器**：exec 循环里，若 `fused_tails[block_idx]` 命中 `CmpBr`，执行 block
   的**前 n-1 条**指令，然后跑融合步——经**共享原语 `ops::eval_cmp`**（同一个函数也被独立的
   `Lt`/`Le`/…/`Eq`/`Ne` handler 调用，比较逻辑只有一处）算 bool、分支，**保留回边 safepoint + OSR
   交接**（与 `BrCond` 终结子逐一对齐）。跳过一次指令 dispatch + bool 重读。
@@ -48,7 +49,19 @@ metadata/fusion.rs
 > **未来精化**：`%dst` 若单读（只被这条 BrCond 读，循环条件恒如此）可**跳过 bool 写回**再省一点——
 > 需一次性 per-function reads 扫描（框架已留 `store_dst` 扩展位）。
 
-## 类型化维度
+## 整型 AddBr
+
+循环体末尾常用 `add %i, %i, %one` 更新计数器，再用 `Br` 跳回条件块。只有两个源寄存器的
+`reg_types` 都是整型、分支目标已解析且启用类型化融合时，加载器才生成 `AddBr`。
+解释器先读两个源值，确认都是 `Value::I64` 后用 `wrapping_add` 写回目标寄存器，允许源和目标重叠。
+运行时类型不匹配时，解释器在原指令位置执行普通 `Add`，保留动态加法、异常处理和错误位置。
+
+`AddBr` 与 `CmpBr` 共享回边处理。结果写回后才检查安全点并尝试 OSR。调试器接管时逐条执行。
+从块中间恢复时，首块只执行恢复点开始的原始指令，避免恢复到终结子时重复递增。
+`Z42_FUSION_DEBUG=1` 单列 `AddBr` 计数。`Z42_NO_TYPED_FUSION=1` 禁用 `AddBr` 并保留非类型化
+`CmpBr`，`Z42_NO_FUSION=1` 关闭全部融合。
+
+## CmpBr 类型化维度
 
 融合识别接入编译器 emit 的 `reg_types`（`compute_fused_tails` 收 `&func.reg_types`）：`CmpBr` 的
 两操作数若 `reg_types` 确认为**整型**（`is_integer()`：I8..U64——运行期都存成 `Value::I64`）则置

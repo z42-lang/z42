@@ -43,7 +43,8 @@ fn compute_fused_tails(blocks: &[BasicBlock], branch_targets: &[BranchTargets], 
     if cfg.fusion_debug {
         let n = out.iter().filter(|o| o.is_some()).count();
         let typed = out.iter().filter(|o| matches!(o, Some(SuperInstr::CmpBr { typed: true, .. }))).count();
-        if n > 0 { eprintln!("[FUSION] {} of {} blocks fused (CmpBr; {} typed i64)", n, blocks.len(), typed); }
+        let adds = out.iter().filter(|o| matches!(o, Some(SuperInstr::AddBr { .. }))).count();
+        if n > 0 { eprintln!("[FUSION] {} of {} blocks fused (CmpBr: {} typed i64; AddBr: {})", n, blocks.len(), typed, adds); }
     }
     out
 }
