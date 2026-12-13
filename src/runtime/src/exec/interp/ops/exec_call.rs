@@ -441,8 +441,7 @@ pub(super) fn mk_clos(
         ctx, module, fn_name, fn_id, &frame.regs, captures,
     ) {
         Ok(value) => value,
-        Err(crate::exec::ops::call::ClosureAllocError::Thrown(exc)) => return Ok(Some(exc)),
-        Err(crate::exec::ops::call::ClosureAllocError::Internal(err)) => return Err(err),
+        Err(error) => return super::raise(ctx, module, error),
     };
     frame.set(dst, value);
     Ok(None)

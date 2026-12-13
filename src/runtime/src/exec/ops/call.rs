@@ -1,5 +1,6 @@
 //! Shared cold call/function-reference binding, including loading and exceptions.
 use anyhow::Result;
+use super::object::OpError;
 use std::sync::Arc;
 use crate::object::Value;
 use crate::metadata::{Function, Module};
@@ -11,8 +12,7 @@ use crate::vm::VmContext;
 /// A closure shares its frozen environment with each invocation. Null is a
 /// managed failure; a non-callable value indicates an invalid instruction.
 #[inline]
-pub(crate) fn indirect_target(callee: &Value) -> Result<(FnId, Option<Value>), super::object::OpError> {
-    use super::object::OpError;
+pub(crate) fn indirect_target(callee: &Value) -> Result<(FnId, Option<Value>), OpError> {
     match callee {
         Value::FuncRef(id) => Ok((*id, None)),
         Value::Closure(c) => {
@@ -148,20 +148,12 @@ pub fn bind_fn_ref(
     Ok(FnId(id))
 }
 
-/// Why a closure could not be allocated.
-pub enum ClosureAllocError {
-    /// The exception to throw.
-    Thrown(Value),
-    /// Invalid capture register or unexpected environment allocation result.
-    Internal(anyhow::Error),
-}
-
 /// Allocate a closure: the captured environment as a frozen array, then the closure
 /// block. Under a strict heap limit either allocation returns `Null`, which becomes
 /// `Std.OutOfMemoryException`.
 pub fn make_closure(
     ctx: &VmContext, module: &Module, fn_name: &str, fn_id: FnId, captured: Vec<Value>,
-) -> Result<Value, ClosureAllocError> {
+) -> Result<Value, OpError> {
     let env = crate::object::ArrayObj::alloc_frozen(ctx.heap(), &captured);
     finish_closure(ctx, module, fn_name, fn_id, env)
 }
@@ -175,10 +167,10 @@ pub(crate) fn make_closure_from_regs(
     fn_id: FnId,
     regs: &[Value],
     captures: &[u32],
-) -> Result<Value, ClosureAllocError> {
+) -> Result<Value, OpError> {
     for &reg in captures {
         if reg as usize >= regs.len() {
-            return Err(ClosureAllocError::Internal(anyhow::anyhow!(
+            return Err(OpError::Internal(anyhow::anyhow!(
                 "undefined register %{reg}"
             )));
         }
@@ -195,18 +187,18 @@ fn finish_closure(
     fn_name: &str,
     fn_id: FnId,
     env: Value,
-) -> Result<Value, ClosureAllocError> {
+) -> Result<Value, OpError> {
     use crate::exec::exception::make_oom_exception;
     let env = match env {
         Value::Array(env) => env,
-        Value::Null => return Err(ClosureAllocError::Thrown(make_oom_exception(ctx, module,
+        Value::Null => return Err(OpError::Thrown(make_oom_exception(ctx, module,
             format!("cannot allocate closure `{fn_name}` env: heap limit exceeded")))),
-        other => return Err(ClosureAllocError::Internal(anyhow::anyhow!(
+        other => return Err(OpError::Internal(anyhow::anyhow!(
             "make_closure: alloc_array returned {other:?}"))),
     };
     let value = ctx.heap().alloc_closure(crate::object::ClosureData { env, fn_id });
     if matches!(value, Value::Null) {
-        return Err(ClosureAllocError::Thrown(make_oom_exception(ctx, module,
+        return Err(OpError::Thrown(make_oom_exception(ctx, module,
             format!("cannot allocate closure `{fn_name}`: heap limit exceeded"))));
     }
     Ok(value)

@@ -440,3 +440,23 @@ fn invalid_dispatch_targets_are_internal_but_null_calls_are_managed() {
         }
     }
 }
+
+#[test]
+fn jit_mk_clos_invalid_capture_is_internal_and_preserves_destination() {
+    let module = super::forward_cross_tests::module_of(vec![returns("f", 11)]);
+    let vm = VmContext::new();
+    install_tuned(&vm, &module, |rt| rt.jit_threshold = u32::MAX);
+    let mut frame = JitFrame::new(&vm, 1, &[Value::I64(42)]);
+    let captures = [99u32];
+    // SAFETY: target 0 is bound, and both input slices outlive the call.
+    let status = unsafe {
+        crate::exec::jit_rt::helpers::closure::jit_mk_clos(
+            &mut frame, &*vm, 0, 0, b"f".as_ptr(), 1, std::ptr::null(),
+            captures.as_ptr(), captures.len(),
+        )
+    };
+    assert_eq!(status, 1);
+    assert!(matches!(frame.regs[0], Value::I64(42)));
+    assert!(crate::exec::stack_guard::is_fatal(&vm));
+    assert!(matches!(vm.exec().take_exception(), Some(Value::Str(text)) if text.contains("undefined register %99")));
+}

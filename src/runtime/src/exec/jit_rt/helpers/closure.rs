@@ -88,11 +88,7 @@ pub(crate) unsafe extern "C" fn jit_mk_clos(
         vm, super::jit_module(ctx), fn_name, fn_id, &frame_ref.regs, cap_regs,
     ) {
         Ok(value) => value,
-        Err(crate::exec::ops::call::ClosureAllocError::Thrown(exc)) => { super::set_exception(vm, exc); return 1; }
-        Err(crate::exec::ops::call::ClosureAllocError::Internal(err)) => {
-            super::set_exception(vm, Value::Str(err.to_string().into()));
-            return 1;
-        }
+        Err(error) => return super::raise(ctx, error),
     };
     frame_ref.regs[dst as usize] = value;
     0
