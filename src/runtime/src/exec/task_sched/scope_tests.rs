@@ -53,3 +53,42 @@ fn fault_after_scope_removal_releases_its_root() {
     rt.on_scope_child_settled(&heap, 1, 3, TASK_FAULTED, Value::I64(7));
     assert_eq!(heap.stats().roots_pinned, before);
 }
+
+#[test]
+fn harvested_faults_keep_original_pins_until_drop() {
+    let heap = Heap::new(Default::default());
+    let value = heap.alloc_array(vec![Value::I64(7)]);
+    let weak = heap.make_weak(&value).unwrap();
+    let root = heap.pin_persistent_root(value);
+    let other = heap.pin_persistent_root(Value::Null);
+    let faults = HarvestedFaults { heap: &heap, entries: vec![(1, root), (2, other)] };
+    heap.collect_full();
+    assert!(heap.upgrade_weak(&weak).is_some());
+    assert!(heap.read_root(root).is_some());
+    drop(faults);
+    assert!(heap.read_root(root).is_none());
+    assert!(heap.read_root(other).is_none());
+    heap.collect_full();
+    assert!(heap.upgrade_weak(&weak).is_none());
+}
+
+#[test]
+fn scope_harvest_preserves_order_and_releases_faults_once() {
+    let heap = Heap::new(Default::default());
+    let rt = TaskRuntime::new();
+    rt.scopes.insert(1, true, 0, false);
+    let before = heap.stats().roots_pinned;
+    for id in [3, 4] {
+        assert!(rt.scopes.attach_child(1, id));
+    }
+    for id in [4, 3] {
+        rt.on_scope_child_settled(&heap, 1, id, TASK_FAULTED, Value::I64(id as i64));
+    }
+    assert_eq!(heap.stats().roots_pinned, before + 2);
+    let Value::Array(result) = rt.scope_harvest_faults(&heap, 1) else {
+        panic!("missing fault array");
+    };
+    assert_eq!(result.borrow().iter_boxed().collect::<Vec<_>>(), [Value::I64(4), Value::I64(3)]);
+    assert_eq!(heap.stats().roots_pinned, before);
+    assert_eq!(rt.scope_harvest_faults(&heap, 1), Value::Null);
+}
