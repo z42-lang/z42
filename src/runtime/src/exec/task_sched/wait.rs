@@ -75,7 +75,7 @@ impl TaskRuntime {
     pub(crate) fn take_and_cleanup_wait_slot(&self, slot_id: u64) -> Option<WaitSlot> {
         let slot = self.wait_slots.remove(slot_id)?;
         if slot.cancel_node_id != 0 {
-            self.unbind_wait_slot_from_cancel(slot.cancel_node_id, slot_id);
+            self.cancellation.unbind_wait(slot.cancel_node_id, slot_id);
         }
         let targets: &[u64] = match &slot.kind {
             WaitKind::SingleTask { target_task_id, .. } => std::slice::from_ref(target_task_id),
@@ -127,7 +127,7 @@ impl TaskRuntime {
         cancel_nid: u64,
         deadline_ns: i64,
     ) {
-        if cancel_nid != 0 && !self.bind_wait_slot_to_cancel(cancel_nid, slot_id) {
+        if cancel_nid != 0 && !self.cancellation.bind_wait(cancel_nid, slot_id) {
             self.win_wait_slot(slot_id, WAIT_CANCELED, 0);
             return;
         }

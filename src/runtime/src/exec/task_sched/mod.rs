@@ -24,6 +24,7 @@ use std::sync::{
     Arc, Weak,
 };
 
+pub(crate) use cancel::CancellationRegistry;
 pub(crate) use driver::{
     is_operation_canceled_exception, make_canceled_exception, make_timeout_exception,
     stitch_awaiter_stack_trace,
@@ -44,7 +45,7 @@ pub(crate) struct TaskRuntime {
     next_local_key: AtomicI64,
     tasks: ShardedTable<TaskRecord>,
     scopes: ShardedTable<ScopeRecord>,
-    cancel_nodes: ShardedTable<types::CancelNode>,
+    cancellation: CancellationRegistry,
     wait_slots: ShardedTable<WaitSlot>,
     global_ready: Mutex<VecDeque<u64>>,
     active_detached: AtomicUsize,
@@ -84,7 +85,7 @@ impl TaskRuntime {
             next_local_key: AtomicI64::new(1),
             tasks: ShardedTable::new(),
             scopes: ShardedTable::new(),
-            cancel_nodes: ShardedTable::new(),
+            cancellation: Default::default(),
             wait_slots: ShardedTable::new(),
             global_ready: Mutex::new(VecDeque::new()),
             active_detached: AtomicUsize::new(0),
@@ -100,12 +101,47 @@ impl TaskRuntime {
 
     pub(crate) fn diagnostic_counts(&self) -> [Option<usize>; 4] {
         [self.tasks.diagnostic_len(), self.scopes.diagnostic_len(),
-         self.cancel_nodes.diagnostic_len(), self.wait_slots.diagnostic_len()]
+         self.cancellation.diagnostic_len(), self.wait_slots.diagnostic_len()]
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_cancel_exports<R>(&self, id: u64, f: impl FnOnce(usize) -> R) -> Option<R> {
-        self.cancel_nodes.with(id, |node| f(node.token_exports))
+    pub(crate) fn cancellation(&self) -> &CancellationRegistry {
+        &self.cancellation
+    }
+
+    pub(crate) fn new_cancel_node(&self, parent_id: u64) -> u64 {
+        let id = self.alloc_id();
+        // Publish the node before its incoming edge: a concurrent parent may follow it.
+        self.cancellation.insert(id, parent_id);
+        self.link_cancel_child(parent_id, id);
+        id
+    }
+
+    fn link_cancel_child(&self, parent_id: u64, child_id: u64) {
+        if self.cancellation.link_child(parent_id, child_id) {
+            self.cancel_node_cascade(child_id);
+        }
+    }
+
+    pub(crate) fn cancel_node_cascade(&self, root_node_id: u64) -> Vec<i64> {
+        let work = self.cancellation.cascade(root_node_id);
+        self.deliver_cancellation(work)
+    }
+
+    fn deliver_cancellation(&self, work: cancel::Cascade) -> Vec<i64> {
+        // Publish callbacks before waking tasks. Release the queue lock before re-entry.
+        if !work.callbacks.is_empty() {
+            self.fired_callbacks.lock().extend(work.callbacks.iter().copied());
+        }
+        for slot_id in work.slots {
+            self.win_wait_slot(slot_id, WAIT_CANCELED, 0);
+        }
+        self.cancellation.reclaim_retired(work.retired);
+        work.callbacks
+    }
+
+    /// Pop one queued managed cancellation callback ID (`0` when empty).
+    pub(crate) fn pop_fired_callback(&self) -> i64 {
+        self.fired_callbacks.lock().pop_front().unwrap_or(0)
     }
 
     #[inline]
@@ -161,7 +197,7 @@ impl TaskRuntime {
             return false;
         }
         let nid = self.current_cancel_node(ctx);
-        if self.is_cancel_node_canceled(nid) {
+        if self.cancellation.is_canceled(nid) {
             return true;
         }
         let tid = ctx.exec().current_task_id();
@@ -264,9 +300,9 @@ impl TaskRuntime {
         source_node_id: u64,
         bound_node: u64,
     ) {
-        self.detach_cancel_parent(bound_node);
+        self.cancellation.detach_parent(bound_node);
         if source_node_id != prev_node {
-            self.unlink_cancel_node(source_node_id, bound_node);
+            self.cancellation.unlink(source_node_id, bound_node);
         }
         let tid = ctx.exec().current_task_id();
         let restored = tid != 0
@@ -277,7 +313,7 @@ impl TaskRuntime {
         if !restored {
             ctx.exec().set_ambient_cancel_node(prev_node);
         }
-        self.release_cancel_owner(bound_node);
+        self.cancellation.release_owner(bound_node);
     }
 
     // ── Task Spawn / Promise / Cancel / Status ───────────────────────────────
@@ -324,7 +360,7 @@ impl TaskRuntime {
             self.current_cancel_node(ctx)
         };
         let cancel_node_id = self.new_cancel_node(parent_cancel);
-        let cancel_requested = self.is_cancel_node_canceled(cancel_node_id);
+        let cancel_requested = self.cancellation.is_canceled(cancel_node_id);
         let deadline_ns = if detached {
             0
         } else {
@@ -333,7 +369,7 @@ impl TaskRuntime {
 
         if scope_id != 0 {
             if !self.attach_child(scope_id, task_id) {
-                self.release_cancel_owner(cancel_node_id);
+                self.cancellation.release_owner(cancel_node_id);
                 if let Some(h) = args_root {
                     ctx.heap().unpin_root(h);
                 }

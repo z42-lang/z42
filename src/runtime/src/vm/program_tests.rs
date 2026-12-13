@@ -152,7 +152,7 @@ fn closing_programs_retires_timer_workers_and_isolates_cancellation_callbacks() 
         let node = rt.new_cancel_node(0);
         assert_eq!(*first_node.get_or_insert(node), node);
         assert_eq!(rt.pop_fired_callback(), 0);
-        assert!(rt.register_cancel_callback(node, generation));
+        assert!(rt.cancellation().register_callback(node, generation));
         rt.schedule_cancel_after(rt, node, 60_000);
         let worker = rt.timer_driver().worker.lock().take().expect("timer worker started");
         assert!(!worker.is_finished());
@@ -163,7 +163,7 @@ fn closing_programs_retires_timer_workers_and_isolates_cancellation_callbacks() 
         } else {
             assert_eq!(result.unwrap(), Some(Value::I64(42)));
         }
-        assert!(!rt.is_cancel_node_canceled(node));
+        assert!(!rt.cancellation().is_canceled(node));
         if generation % 4 < 2 {
             // Leave the callback queued on purpose when closing this VM.
             assert_eq!(rt.cancel_node_cascade(node), vec![generation]);

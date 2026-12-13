@@ -22,7 +22,7 @@ impl TaskRuntime {
         let scope_id = self.alloc_id();
         let parent_cancel = self.current_cancel_node(ctx);
         let cancel_node_id = self.new_cancel_node(parent_cancel);
-        let already_canceled = self.is_cancel_node_canceled(cancel_node_id);
+        let already_canceled = self.cancellation.is_canceled(cancel_node_id);
         self.scopes.insert(
             scope_id,
             ScopeRecord {
@@ -87,8 +87,8 @@ impl TaskRuntime {
         let Some(scope) = self.scopes.remove(scope_id) else {
             return Value::Null;
         };
-        self.detach_cancel_parent(scope.cancel_node_id);
-        self.release_cancel_owner(scope.cancel_node_id);
+        self.cancellation.detach_parent(scope.cancel_node_id);
+        self.cancellation.release_owner(scope.cancel_node_id);
 
         let mut unobserved = Vec::new();
         for (child_id, eroot) in scope.faulted_children {

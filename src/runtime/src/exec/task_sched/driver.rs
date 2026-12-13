@@ -299,7 +299,7 @@ impl TaskRuntime {
             TaskEntry::None | TaskEntry::Promise => return Ok(()),
             TaskEntry::InitialCallable { fn_id, args_root } => {
                 let root = PersistentRoot::adopt(ctx.heap(), args_root);
-                if cancel_req || self.is_cancel_node_canceled(cancel_nid) {
+                if cancel_req || self.cancellation.is_canceled(cancel_nid) {
                     drop(root);
                     let exc = make_canceled_exception(ctx, module);
                     self.complete_task(ctx, module, task_id, ExecOutcome::Thrown(exc));
@@ -421,7 +421,7 @@ impl TaskRuntime {
                         .tasks
                         .with(task_id, |rec| {
                             rec.cancel_requested
-                                || self.is_cancel_node_canceled(rec.active_cancel_node_id)
+                                || self.cancellation.is_canceled(rec.active_cancel_node_id)
                         })
                         .unwrap_or(false);
                 let st = if is_canc { TASK_CANCELED } else { TASK_FAULTED };
@@ -478,7 +478,7 @@ impl TaskRuntime {
             return;
         };
 
-        self.release_cancel_owner(cancel_node_id);
+        self.cancellation.release_owner(cancel_node_id);
 
         if detached {
             self.active_detached.fetch_sub(1, Ordering::AcqRel);
