@@ -1,5 +1,7 @@
 namespace Demo;
 
+char CodePoint(int n) { return (char)n; }
+
 void Main() {
     char c = 'A';
     char d = 'z';
@@ -15,4 +17,12 @@ void Main() {
     // Escape sequences
     Assert.Equal('\n', '\n');
     Assert.Equal('\t', '\t');
+
+    Assert.Equal('A', CodePoint(65));
+    int caught = 0;
+    try { Assert.Equal('A', CodePoint(55296)); }
+    catch (InvalidCastException e) { caught++; }
+    try { Assert.Equal('A', CodePoint(1114112)); }
+    catch (InvalidCastException e) { caught++; }
+    Assert.Equal(2, caught);
 }

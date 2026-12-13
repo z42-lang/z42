@@ -45,6 +45,7 @@
 //! `Value: PartialEq`，三路口径不一致而无人发现。**新增比较 helper 时先确认它调的是本模块。**
 
 use crate::object::value_kind_name;
+use super::object::OpError;
 use crate::object::Value;
 use crate::metadata::CmpOp;
 use crate::zpkg::IrType;
@@ -276,7 +277,6 @@ pub(crate) enum DivRem { Div, Rem }
 impl DivRem {
     #[inline]
     pub(crate) fn eval(self, lhs: &Value, rhs: &Value, unsigned: bool) -> Result<Value, super::object::OpError> {
-        use super::object::OpError;
         if is_int_div_by_zero(lhs, rhs) {
             let op = match self { Self::Div => "/", Self::Rem => "%" };
             return Err(OpError::throw(DIV_BY_ZERO_EXC, div_by_zero_msg(op)));
@@ -347,7 +347,7 @@ pub use crate::object::{
 /// （`2^64-1 → 1.844e19` 而非 `-1.0`）。窄化/透传臂按低位截断，i64/u64 源逐位
 /// 等价，复用 [`convert_value`]；动态（Unknown）源沿用 [`convert_value`] 的
 /// signed 回落——与 JIT 动态站点同口径。
-pub fn convert_value_u64src(v: Value, to_tag: u8) -> Result<Value> {
+pub fn convert_value_u64src(v: Value, to_tag: u8) -> Result<Value, OpError> {
     if let Value::I64(x) = v {
         if matches!(to_tag, T_F32 | T_F64) {
             return Ok(Value::F64((x as u64) as f64));
@@ -356,7 +356,7 @@ pub fn convert_value_u64src(v: Value, to_tag: u8) -> Result<Value> {
     convert_value(v, to_tag)
 }
 
-pub fn convert_value(v: Value, to_tag: u8) -> Result<Value> {
+pub fn convert_value(v: Value, to_tag: u8) -> Result<Value, OpError> {
     // Numeric sources first: they are almost every `Convert` (int ↔ long ↔
     // double …), and none of the unbox / identity checks below applies to them.
     match v {
@@ -372,25 +372,11 @@ pub fn convert_value(v: Value, to_tag: u8) -> Result<Value> {
             return convert_value(scalar, to_tag);
         }
     }
-    // 引用类型 identity cast —— 值的动态种类已匹配窄化后的静态目标。
     match (&v, to_tag) {
-        (Value::Str(_),    T_STR)    => return Ok(v),
-        (Value::Array(_),  T_ARRAY)  => return Ok(v),
-        (Value::Object(_), T_OBJECT) => return Ok(v),
-        // 装箱 bool 拆箱：`(bool)o`（o 持 Bool）。bool 无数值转换臂（bool↔数值在 TypeCheck 拒），
-        // 故此 identity 匹配是唯一有效 bool 拆箱路径。(add-boxing-conversions)
-        (Value::Bool(_),   T_BOOL)   => return Ok(v),
-        // Null → 任意引用目标。
-        (Value::Null,      T_STR | T_OBJECT | T_ARRAY) => return Ok(v),
-        _ => {}
-    }
-    match v {
-        // bool / str / object 等 —— 不是合法的数值转换源（数值源已在开头返回）。
-        // make-hard-cast-fail-properly：此处原本 `bail!("InvalidCastException: …{:?}…")`，
-        // 那是**内部错误**——不走异常机制、`catch (Exception)` 抓不到，消息还是 Rust Debug 格式
-        // （`Str("hello")` / `type tag 0x04`）。真异常路径见 `hard_cast_failure`；本函数保留
-        // `bail!` 只为没接通新路径的残余调用方兜底（接通后应无人走到这里）。
-        other => bail!("internal: unconverted cast {:?} → tag 0x{:02X} (should have been caught by hard_cast_failure)", other, to_tag),
+        (Value::Str(_), T_STR) | (Value::Array(_), T_ARRAY)
+        | (Value::Object(_), T_OBJECT) | (Value::Bool(_), T_BOOL)
+        | (Value::Null, T_STR | T_OBJECT | T_ARRAY) => Ok(v),
+        _ => Err(hard_cast_failure(&v, to_tag)),
     }
 }
 
@@ -418,51 +404,27 @@ pub(crate) fn tag_name(to_tag: u8) -> &'static str {
     }
 }
 
-/// 这次 `Convert` 是不是一个**失败的硬转换**？是则返 (异常 FQ, 消息)，否则 None。
-///
-/// 判据与 `convert_value` 的放行条件严格互补 —— 凡 `convert_value` 会走到防御性 bail 的组合，
-/// 这里都必须给出异常；否则内部错误又会泄漏给用户。两者的分流点只有一处（本函数 `None`
-/// ⇒ `convert_value` 必定成功），加测试钉住。
-///
-/// 与 JIT 共用（同 `is_int_div_by_zero` / `div_by_zero_msg` 的分工：判据+消息在 semantics，
-/// 异常构造留在各自的宿主，因为那需要 ctx/module）。
-#[inline]
-pub fn hard_cast_failure(v: &Value, to_tag: u8) -> Option<(&'static str, String)> {
-    // 数值源从不在这里失败（见下方最后一个 match），先放行，免得热路径过一遍拆箱 / identity 判定。
-    if matches!(v, Value::I64(_) | Value::F64(_) | Value::Char(_)) { return None; }
-    hard_cast_failure_slow(v, to_tag)
-}
-
-fn hard_cast_failure_slow(v: &Value, to_tag: u8) -> Option<(&'static str, String)> {
-    // 装箱基元先拆箱再判（与 convert_value 的首个分支对齐）。
-    if let Value::BoxedStruct(gc) = v {
-        if let Some(scalar) = gc.borrow().boxed_scalar() {
-            return hard_cast_failure(&scalar, to_tag);
-        }
+/// Called only after identity conversions and primitive unboxing have failed.
+#[cold]
+fn hard_cast_failure(v: &Value, to_tag: u8) -> OpError {
+    if !matches!(to_tag, T_BOOL..=T_STR | T_OBJECT | T_ARRAY) {
+        return anyhow::anyhow!("unknown conversion target tag 0x{to_tag:02X}").into();
     }
-    // 引用类型 identity / null → 引用目标：合法，与 convert_value 的放行表逐条对齐。
-    match (v, to_tag) {
-        (Value::Str(_),    T_STR)    => return None,
-        (Value::Array(_),  T_ARRAY)  => return None,
-        (Value::Object(_), T_OBJECT) => return None,
-        (Value::Bool(_),   T_BOOL)   => return None,
-        (Value::Null,      T_STR | T_OBJECT | T_ARRAY) => return None,
-        _ => {}
-    }
-    match v {
-        // 数值源 → 走 convert_from_*，那几条自己会对非法目标报（溢出 / 非法 Unicode 标量等）。
-        Value::F64(_) | Value::I64(_) | Value::Char(_) => None,
-        // **null → 值类型**：C# 抛 NullReferenceException（不是 InvalidCast）——
-        // 「没有对象」与「对象类型不对」是两种不同的错，合成一条会让调试变难。
-        Value::Null => Some((NULL_REF_EXC,
-            format!("cannot unbox null to `{}`", tag_name(to_tag)))),
-        // 其余：类型不符。
-        other => Some((INVALID_CAST_EXC,
-            format!("cannot cast {} to `{}`", value_kind_name(other), tag_name(to_tag)))),
+    if matches!(v, Value::Null) {
+        OpError::throw(NULL_REF_EXC, format!("cannot unbox null to `{}`", tag_name(to_tag)))
+    } else {
+        OpError::throw(INVALID_CAST_EXC,
+            format!("cannot cast {} to `{}`", value_kind_name(v), tag_name(to_tag)))
     }
 }
 
-fn convert_from_f64(f: f64, to_tag: u8) -> Result<Value> {
+fn unicode_scalar(u: u32) -> Result<Value, OpError> {
+    char::from_u32(u).map(Value::Char).ok_or_else(|| {
+        OpError::throw(INVALID_CAST_EXC, format!("0x{u:X} not a valid Unicode scalar"))
+    })
+}
+
+fn convert_from_f64(f: f64, to_tag: u8) -> Result<Value, OpError> {
     Ok(match to_tag {
         T_F32 | T_F64 => Value::F64(f),
         T_I8  => Value::I64((f as i8) as i64),
@@ -475,19 +437,12 @@ fn convert_from_f64(f: f64, to_tag: u8) -> Result<Value> {
         // fix-u64-semantics: u64 饱和（NaN→0、负→0、>u64::MAX→u64::MAX），同 C# `(ulong)f`。
         // 此前 `f as i64`（signed 饱和）：-1.0 → -1 位模式 ⇒ 2^64-1，错的域。
         T_U64 => Value::I64((f as u64) as i64),
-        T_CHAR => {
-            let u = f as u32;
-            char::from_u32(u)
-                .map(Value::Char)
-                .ok_or_else(|| anyhow::anyhow!(
-                    "InvalidCastException: 0x{:X} not a valid Unicode scalar", u))?
-        }
-        T_BOOL => bail!("InvalidCastException: cannot cast f64 to bool"),
-        _ => bail!("InvalidCastException: unknown target tag 0x{:02X} for f64 source", to_tag),
+        T_CHAR => return unicode_scalar(f as u32),
+        _ => return Err(hard_cast_failure(&Value::F64(f), to_tag)),
     })
 }
 
-fn convert_from_i64(x: i64, to_tag: u8) -> Result<Value> {
+fn convert_from_i64(x: i64, to_tag: u8) -> Result<Value, OpError> {
     Ok(match to_tag {
         T_I8  => Value::I64((x as i8) as i64),
         T_I16 => Value::I64((x as i16) as i64),
@@ -498,19 +453,12 @@ fn convert_from_i64(x: i64, to_tag: u8) -> Result<Value> {
         T_U32 => Value::I64((x as u32) as i64),
         T_U64 => Value::I64(x),
         T_F32 | T_F64 => Value::F64(x as f64),
-        T_CHAR => {
-            let u = x as u32;
-            char::from_u32(u)
-                .map(Value::Char)
-                .ok_or_else(|| anyhow::anyhow!(
-                    "InvalidCastException: 0x{:X} not a valid Unicode scalar", u))?
-        }
-        T_BOOL => bail!("InvalidCastException: cannot cast int to bool"),
-        _ => bail!("InvalidCastException: unknown target tag 0x{:02X} for i64 source", to_tag),
+        T_CHAR => return unicode_scalar(x as u32),
+        _ => return Err(hard_cast_failure(&Value::I64(x), to_tag)),
     })
 }
 
-fn convert_from_char(c: char, to_tag: u8) -> Result<Value> {
+fn convert_from_char(c: char, to_tag: u8) -> Result<Value, OpError> {
     let u = c as u32;
     Ok(match to_tag {
         T_I8  => Value::I64((u as i8) as i64),
@@ -523,8 +471,7 @@ fn convert_from_char(c: char, to_tag: u8) -> Result<Value> {
         T_U64 => Value::I64(u as i64),
         T_F32 | T_F64 => Value::F64(u as f64),
         T_CHAR => Value::Char(c),
-        T_BOOL => bail!("InvalidCastException: cannot cast char to bool"),
-        _ => bail!("InvalidCastException: unknown target tag 0x{:02X} for char source", to_tag),
+        _ => return Err(hard_cast_failure(&Value::Char(c), to_tag)),
     })
 }
 
