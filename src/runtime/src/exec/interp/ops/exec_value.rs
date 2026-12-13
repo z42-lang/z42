@@ -246,15 +246,7 @@ pub(super) fn not(frame: &mut Frame, dst: u32, src: u32) -> Result<()> {
 // ── Unary arithmetic ─────────────────────────────────────────────────────
 
 pub(super) fn neg(frame: &mut Frame, dst: u32, src: u32) -> Result<()> {
-    let res = match frame.get(src)? {
-        // fix-ushr 顺手修：wrapping_neg 对齐 vm-wrapping-int-arith 契约（`-i64::MIN` ==
-        // `i64::MIN`）。此前裸 `-n` 在 debug 构建是 Rust overflow panic（`-9223372036854775808L`
-        // 字面量直接崩 VM），release 才静默 wrap —— 两模式行为分裂。
-        Value::I64(n) => Value::I64(n.wrapping_neg()),
-        Value::F64(f) => Value::F64(-f),
-        other => bail!("Neg: expected numeric, got {:?}", other),
-    };
-    frame.set(dst, res);
+    frame.set(dst, crate::exec::ops::scalar::neg(frame.get(src)?)?);
     Ok(())
 }
 
@@ -276,11 +268,7 @@ pub(super) fn bit_xor(frame: &mut Frame, dst: u32, a: u32, b: u32) -> Result<()>
 }
 
 pub(super) fn bit_not(frame: &mut Frame, dst: u32, src: u32) -> Result<()> {
-    let res = match frame.get(src)? {
-        Value::I64(n) => Value::I64(!n),
-        other => bail!("BitNot: expected integral, got {:?}", other),
-    };
-    frame.set(dst, res);
+    frame.set(dst, crate::exec::ops::scalar::bit_not(frame.get(src)?)?);
     Ok(())
 }
 

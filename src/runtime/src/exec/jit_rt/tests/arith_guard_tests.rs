@@ -180,3 +180,32 @@ fn stringification_preserves_the_same_exception_in_both_backends() {
     assert_eq!(vm.exec().take_exception(), Some(expected));
     assert_eq!(vm.exec().take_exception(), None);
 }
+
+#[test]
+fn dynamic_unary_ops_agree_in_place() {
+    let m = module_of(&[], vec![
+        func("neg_min", vec![ConstI64 { dst: 0, val: i64::MIN }, Instruction::Neg { dst: 0, src: 0 }], 0),
+        func("neg_float", vec![ConstF64 { dst: 0, val: 2.5 }, Instruction::Neg { dst: 0, src: 0 }], 0),
+        func("complement", vec![ConstI64 { dst: 0, val: 42 }, Instruction::BitNot { dst: 0, src: 0 }], 0),
+    ]);
+    both_engines(&m, "neg_min", &Value::I64(i64::MIN));
+    both_engines(&m, "neg_float", &Value::F64(-2.5));
+    both_engines(&m, "complement", &Value::I64(!42));
+}
+
+#[test]
+fn invalid_unary_operands_are_internal_and_preserve_destination() {
+    use crate::exec::jit_rt::{helpers::arith::{jit_bit_not, jit_neg}, runtime::frame::JitFrame};
+    for op in [jit_neg, jit_bit_not] {
+        for (dst, src, diagnostic) in [(1, 0, "expected"), (1, 99, "%99"), (99, 1, "%99")] {
+            let vm = VmContext::new();
+            let mut frame = JitFrame::new(&vm, 2, &[Value::Null, Value::I64(42)]);
+            // SAFETY: both pointers live through this call. The helper checks the indices.
+            let status = unsafe { op(&mut frame, &*vm, dst, src) };
+            assert_eq!(status, 1);
+            assert_eq!(frame.regs[1], Value::I64(42));
+            assert!(crate::exec::stack_guard::is_fatal(&vm));
+            assert!(matches!(vm.exec().take_exception(), Some(Value::Str(s)) if s.contains(diagnostic)));
+        }
+    }
+}

@@ -94,6 +94,24 @@ pub fn int_binop(
     })
 }
 
+/// Integer negation wraps at i64::MIN, matching the JIT's inline ineg.
+#[inline]
+pub(crate) fn neg(value: &Value) -> Result<Value> {
+    match value {
+        Value::I64(n) => Ok(Value::I64(n.wrapping_neg())),
+        Value::F64(f) => Ok(Value::F64(-f)),
+        other => bail!("Neg: expected numeric, got {:?}", other),
+    }
+}
+
+#[inline]
+pub(crate) fn bit_not(value: &Value) -> Result<Value> {
+    match value {
+        Value::I64(n) => Ok(Value::I64(!n)),
+        other => bail!("BitNot: expected integral, got {:?}", other),
+    }
+}
+
 /// 整数位运算 / 移位（拒绝浮点操作数）。移位调用方需在闭包内 `& SHIFT_MASK`。
 pub fn int_bitop(
     va: &Value, vb: &Value, op: impl Fn(i64, i64) -> i64,
