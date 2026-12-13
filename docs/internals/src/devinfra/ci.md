@@ -367,7 +367,8 @@ Linux x64 宿主的 micro 可运行检查与 A/B 使用同一计划的包范围�
 
 测量重复 Rust 阶段时，先以同一源码与 Cargo cache 预热，再交替计时三轮：原编排为
 `cargo test --lib`、`cargo test --no-run`、`cargo test --lib`，精简编排为一次 `cargo test --lib`；
-两边都带 `--locked --workspace --features z42-test-fixtures --manifest-path src/runtime/Cargo.toml` 和运行时 Cargo config，
+两边都带 `--locked --workspace --features z42-test-fixtures --manifest-path src/runtime/Cargo.toml` 和运行时 Cargo config。
+复现时需先运行 `xtask test runtime`，向 Cargo 传入[样例与标准库路径](build.md#6-rust-运行时测试的字节码样例)。
 执行测试时带 `-- --test-threads=1` 及 `RUST_MIN_STACK=8388608`。两边共同的集成 / 文档测试不计入这个重复片段。
 核对每次库测试的数量与成功状态，整条 CI 的耗时另外从 Actions 记录读取。
 

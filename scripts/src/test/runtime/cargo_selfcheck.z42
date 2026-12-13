@@ -1,6 +1,7 @@
 // Run real Cargo against tiny workspaces so directory/config discovery is exercised without VM builds.
 namespace Z42Xtask;
 using Std.IO;
+using Std.Cli;
 
 int _selfcheckRuntimeCargo() {
     string root = _root();
@@ -8,6 +9,7 @@ int _selfcheckRuntimeCargo() {
     _resetDir(dir);
     string tree = Path.Join(dir, "aliases");
     string runtime = _runtimeCargoFixture(root, tree);
+    _selfcheckRuntimeFixtures(tree);
     _runtimeCargoExpect(new Process("cargo").Arg("generate-lockfile").Arg("--offline")
         .WorkingDirectory(runtime), "aliases lockfile");
     _runtimeCargoExpect(_componentTargets(_componentCargo("build", tree, "release"), tree)
@@ -63,4 +65,24 @@ void _runtimeCargoExpect(Process cargo, string scenario) {
     if (result.ExitCode != 0) {
         throw new Exception("runtime Cargo " + scenario + ": " + result.Stderr + result.Stdout);
     }
+}
+
+void _selfcheckRuntimeFixtures(string tree) {
+    string debugVm = _builtVm(tree, "debug");
+    string releaseVm = _builtVm(tree, "release");
+    Directory.Create(Path.GetDirectoryName(debugVm));
+    Directory.Create(Path.GetDirectoryName(releaseVm));
+    File.WriteAllText(debugVm, "debug");
+    File.WriteAllText(Path.Join(_runtimeOut(tree, "debug"), _componentLibrary("z42")), "debug");
+    _gateAssert(!_fixtureHostReady(tree), "debug host cannot supply release fixtures");
+    File.WriteAllText(releaseVm, "release");
+    _gateAssert(!_fixtureHostReady(tree), "release launcher cannot use debug Core");
+    File.WriteAllText(_fixtureCore(tree), "release");
+    _gateAssert(_fixtureHostReady(tree), "complete release fixture host");
+    string stale = Path.Join(tree, "stale.zbc");
+    File.WriteAllText(stale, "old");
+    bool rejected = false;
+    try { _emitRuntimeFixture(tree, "missing", stale); }
+    catch (CliException e) { rejected = e.Message.Contains("missing runtime fixture"); }
+    _gateAssert(rejected, "a stale artifact cannot replace missing fixture source");
 }

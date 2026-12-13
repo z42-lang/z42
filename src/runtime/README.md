@@ -30,9 +30,9 @@ Cargo features（默认桌面集 `cli, interp, jit, native-interop, net, tls, re
 ## 如何测试验证
 
 ```bash
-(cd src/runtime && cargo test --workspace)           # 全部 Rust 单测与集成测试
+(cd src/runtime && cargo test --workspace)           # 默认 Rust 测试，不含需要 z42c 预编译样例的用例
 (cd src/runtime && cargo test --test architecture)   # 目录布局、分层禁止边与 C ABI 架构检查
-xtask test runtime                                   # 同上（xtask 串行封装）
+xtask test runtime                                   # 完整 Rust 测试，含原生互操作及嵌入样例
 xtask test e2e                                       # VM golden 端到端（interp + jit）
 ```
 
@@ -52,5 +52,5 @@ xtask test e2e                                       # VM golden 端到端（int
 | [`crates/README.md`](crates/README.md) | Rust workspace 独立子 crate 清单与分级说明 |
 | [`include/README.md`](include/README.md) | C ABI 头文件与聚合发布入口（`z42.h`） |
 | `examples/z42.rs` | `static-embedding` 最终静态链接 target（产出统一命名 C 静态归档 `libz42.a` / `z42.lib`） |
-| `build.rs` / `fixture_vm.rs` | 启用 `z42-test-fixtures` 时选择带有 Core 的宿主启动器，供原生互操作及嵌入测试编译样例 |
+| `build.rs` | 配置 Rust 目标和 C 互操作测试库；`xtask test runtime` 在 Cargo 前用同一 Release 宿主编译原生互操作与嵌入样例 |
 | `tests/` / [`benches/README.md`](benches/README.md) | 跨模块集成测试（含 `architecture.rs`、`zbc_compat.rs`、`native_interop_e2e.rs`）与原生基准 |
