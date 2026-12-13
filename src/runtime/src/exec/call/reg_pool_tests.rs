@@ -50,12 +50,16 @@ struct Phase {
     peak_active_bytes: usize,
     peak_idle_bytes: usize,
     end_idle_bytes: usize,
+    hits: usize,
     fresh: usize,
     grows: usize,
     discarded: usize,
 }
 
-fn exercise(pool: &RegPool, depth: usize, width: usize, rounds: usize) -> Phase {
+// Count register payload allocations separately from growth of reused files.
+// Inspect the owner-only lists outside timed probes, without production counters.
+fn exercise(pool: &RegPool, large_budget: usize, depth: usize, width: usize, rounds: usize) -> Phase {
+    assert!(width > 0);
     let mut phase = Phase { peak_idle_bytes: idle(pool).0, ..Phase::default() };
     let mut stack = Vec::with_capacity(depth);
     for _ in 0..rounds {
@@ -64,11 +68,16 @@ fn exercise(pool: &RegPool, depth: usize, width: usize, rounds: usize) -> Phase 
         for _ in 0..depth {
             // SAFETY: the test is the sole pool owner.
             let free = unsafe { &*pool.free.get() };
-            let previous = if width <= SMALL { &free.small } else { &free.files }.last().map_or(0, Vec::capacity);
+            let previous = match width {
+                1..=SMALL => free.small.last(),
+                _ if width <= MAX_FILE => free.files.last(),
+                _ => None,
+            }.map_or(0, Vec::capacity);
             let mut regs = pool.take(width);
             assert_eq!(regs.len(), width);
             assert!(regs.iter().all(|v| matches!(v, Value::Null)));
-            phase.fresh += usize::from(previous == 0 && width > 0);
+            phase.fresh += usize::from(previous == 0);
+            phase.hits += usize::from(previous >= width);
             phase.grows += usize::from(previous != 0 && regs.capacity() > previous);
             active += regs.capacity() * size_of::<Value>();
             regs.fill(Value::I64(7));
@@ -77,7 +86,7 @@ fn exercise(pool: &RegPool, depth: usize, width: usize, rounds: usize) -> Phase 
         phase.peak_active_bytes = phase.peak_active_bytes.max(active);
         while let Some(regs) = stack.pop() {
             let before = idle(pool).0;
-            pool.give(regs);
+            pool.give_with_large_budget(regs, large_budget);
             phase.end_idle_bytes = idle(pool).0;
             phase.discarded += usize::from(before == phase.end_idle_bytes);
             phase.peak_idle_bytes = phase.peak_idle_bytes.max(phase.end_idle_bytes);
@@ -86,24 +95,73 @@ fn exercise(pool: &RegPool, depth: usize, width: usize, rounds: usize) -> Phase 
     phase
 }
 
+// Hold both the small-file reservation and the single-file cap constant.
+fn wide_slots(mib: usize) -> usize {
+    mib * 1024 * 1024 / size_of::<Value>() - CAP * SMALL
+}
+
 #[test]
 fn register_pool_capacity_after_wide_recursion_and_shallow_calls() {
-    const DEPTH: usize = 64;
-    const WIDTH: usize = 4096;
-    let pool = RegPool::default();
-    let first = exercise(&pool, DEPTH, WIDTH, 1);
-    let shallow = exercise(&pool, 1, 8, 128);
-    let again = exercise(&pool, DEPTH, WIDTH, 1);
-    assert_eq!(first.fresh, DEPTH);
-    assert!(first.peak_idle_bytes <= LARGE_BUDGET * size_of::<Value>());
-    assert!(first.peak_idle_bytes < first.peak_active_bytes);
-    assert_eq!(shallow.fresh, 1);
-    assert_eq!(shallow.grows, 0);
-    assert_eq!(again.fresh, first.discarded);
-    assert_eq!(again.grows, 0);
-    assert_eq!(again.peak_active_bytes, first.peak_active_bytes);
-    assert_eq!(again.end_idle_bytes, shallow.end_idle_bytes);
+    assert_eq!(wide_slots(2), LARGE_BUDGET);
+    for mib in [1, 2, 4] {
+        let pool = RegPool::default();
+        let budget = wide_slots(mib);
+        let first = exercise(&pool, budget, 64, 4096, 1);
+        let shallow = exercise(&pool, budget, 1, 8, 128);
+        let again = exercise(&pool, budget, 64, 4096, 1);
+        assert_eq!(first.fresh, 64);
+        assert_eq!(first.peak_idle_bytes, budget * size_of::<Value>());
+        assert!(first.peak_idle_bytes < first.peak_active_bytes);
+        assert_eq!((shallow.fresh, shallow.hits, shallow.grows), (1, 127, 0));
+        assert_eq!(again.hits, budget / 4096);
+        assert_eq!(again.fresh, first.discarded);
+        assert_eq!(again.fresh + again.hits, 64);
+        assert_eq!(again.grows, 0);
+        assert_eq!(again.peak_active_bytes, first.peak_active_bytes);
+        assert_eq!(again.end_idle_bytes, shallow.end_idle_bytes);
+
+        let oversized = exercise(&pool, budget, 1, MAX_FILE + 1, 1);
+        assert_eq!((oversized.fresh, oversized.hits, oversized.grows), (1, 0, 0));
+        assert_eq!(oversized.end_idle_bytes, again.end_idle_bytes);
+        let grown = exercise(&pool, budget, 1, 4097, 1);
+        assert_eq!((grown.fresh, grown.hits, grown.grows), (0, 0, 1));
+    }
 }
+
+// Run each case in a fresh process. RSS includes allocator retention and the
+// test harness; the exact pool payload is reported separately by each phase.
+#[cfg(target_os = "linux")]
+fn measure_budget(mib: usize) {
+    fn rss_kib() -> Option<usize> {
+        std::fs::read_to_string("/proc/self/status").ok()?.lines()
+            .find_map(|line| line.strip_prefix("VmRSS:"))?
+            .split_whitespace().next()?.parse().ok()
+    }
+
+    let pool = RegPool::default();
+    let budget = wide_slots(mib);
+    let before = rss_kib();
+    let first = exercise(&pool, budget, 64, 4096, 1);
+    let shallow = exercise(&pool, budget, 1, 8, 128);
+    let after = rss_kib();
+    let again = exercise(&pool, budget, 64, 4096, 1);
+    println!("budget={mib} MiB rss_kib={before:?}->{after:?} first={first:?} shallow={shallow:?} repeat={again:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run individually with --ignored --nocapture"]
+fn vm_cost_register_budget_1mib() { measure_budget(1); }
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run individually with --ignored --nocapture"]
+fn vm_cost_register_budget_2mib() { measure_budget(2); }
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run individually with --ignored --nocapture"]
+fn vm_cost_register_budget_4mib() { measure_budget(4); }
 
 #[test]
 fn prepared_files_cover_ref_arguments_osr_truncation_and_reuse() {
