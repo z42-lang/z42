@@ -32,7 +32,7 @@ pub(crate) use driver::{
 pub(crate) use task_object::read_task_field;
 use task_object::write_task_field;
 pub(crate) use timer::monotonic_ns;
-use timer::{TimerAction, TimerDriver};
+use timer::{TimerAction, TimerDriver, TimerTarget};
 use types::{
     is_terminal_status, ScopeRecord, ShardedTable, TaskEntry, TaskRecord, WaitKind, WaitSlot,
     PARK_PARKED, PARK_WOKEN_BEFORE_PARK, TASK_CANCELED, TASK_COMPLETED, TASK_FAULTED,
@@ -58,6 +58,27 @@ pub(crate) struct TaskRuntime {
 impl Default for TaskRuntime {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl TimerTarget for TaskRuntime {
+    fn timers(&self) -> &Arc<TimerDriver> {
+        &self.timers
+    }
+
+    fn fire_timer_action(&self, action: TimerAction) {
+        match action {
+            TimerAction::WinSlot {
+                slot_id,
+                winner,
+                hint,
+            } => {
+                self.win_wait_slot(slot_id, winner, hint);
+            }
+            TimerAction::CancelNode { node_id } => {
+                self.cancel_node_cascade(node_id);
+            }
+        }
     }
 }
 
@@ -157,21 +178,6 @@ impl TaskRuntime {
     pub(crate) fn enqueue_global(&self, task_id: u64) {
         self.global_ready.lock().push_back(task_id);
         self.driver_cv.notify_one();
-    }
-
-    pub(crate) fn fire_timer_action(&self, action: TimerAction) {
-        match action {
-            TimerAction::WinSlot {
-                slot_id,
-                winner,
-                hint,
-            } => {
-                self.win_wait_slot(slot_id, winner, hint);
-            }
-            TimerAction::CancelNode { node_id } => {
-                self.cancel_node_cascade(node_id);
-            }
-        }
     }
 
     // ── Ambient / Current Task Context ───────────────────────────────────────
@@ -567,7 +573,7 @@ impl TaskRuntime {
         });
     }
 
-    pub(crate) fn schedule_cancel_after(&self, rt_arc: &Arc<Self>, node_id: u64, millis: i64) {
+    pub(crate) fn schedule_cancel_after(self: &Arc<Self>, node_id: u64, millis: i64) {
         if node_id == 0 {
             return;
         }
@@ -576,11 +582,7 @@ impl TaskRuntime {
             return;
         }
         let dl = monotonic_ns().saturating_add(millis.saturating_mul(1_000_000));
-        self.timers.schedule(
-            Arc::downgrade(rt_arc),
-            dl,
-            TimerAction::CancelNode { node_id },
-        );
+        self.schedule_timer(dl, TimerAction::CancelNode { node_id });
     }
 }
 

@@ -213,7 +213,7 @@ pub(crate) mod typed {
                 .ok_or_else(|| BuiltinError::Internal("__await_task: VmCore.module is None".into()))?
                 .clone();
             let rt = &ctx.core().exec().task_runtime;
-            rt.await_task(rt, ctx, module_arc.as_ref(), task)
+            rt.await_task(ctx, module_arc.as_ref(), task)
         }
         #[cfg(not(feature = "interp"))]
         {

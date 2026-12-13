@@ -1,7 +1,8 @@
 //! Drive deadlines explicitly so timer/cancellation interleavings need no sleeps.
 use std::sync::{atomic::Ordering, Arc};
 
-use super::{TaskRuntime, TimerAction};
+use super::{TimerAction, TimerTarget};
+use super::super::TaskRuntime;
 use super::super::types::{WaitKind, WaitSlot, PARK_PARKED, WAIT_CANCELED, WAIT_READY, WAIT_TIMEOUT};
 
 fn manual_runtime() -> Arc<TaskRuntime> {
@@ -9,13 +10,6 @@ fn manual_runtime() -> Arc<TaskRuntime> {
     // Suppress the wall-clock worker; the test is the only consumer of this heap.
     rt.timers.thread_started.store(true, Ordering::Release);
     rt
-}
-
-fn drain(rt: &TaskRuntime, now: i64) {
-    let (due, _) = rt.timers.pop_due(now);
-    for action in due {
-        rt.fire_timer_action(action);
-    }
 }
 
 #[test]
@@ -35,8 +29,7 @@ fn fanout_timer_winners_enqueue_each_parked_task_once() {
                 assert!(rt.cancellation.bind_wait(owner, slot_id));
                 for winner in [WAIT_READY, WAIT_TIMEOUT] {
                     let deadline = if expected == winner { 10 } else { 20 };
-                    rt.timers.schedule(
-                        Arc::downgrade(&rt),
+                    rt.schedule_timer(
                         deadline,
                         TimerAction::WinSlot { slot_id, winner, hint: 0 },
                     );
@@ -46,7 +39,7 @@ fn fanout_timer_winners_enqueue_each_parked_task_once() {
             if expected == WAIT_CANCELED {
                 rt.cancel_node_cascade(scope);
             }
-            drain(&rt, 10);
+            rt.poll_timers_at(10);
             // Late cancellation can race a timer before the parked task resumes.
             rt.cancel_node_cascade(scope);
             let mut ready: Vec<_> = rt.global_ready.lock().drain(..).collect();
@@ -63,7 +56,7 @@ fn fanout_timer_winners_enqueue_each_parked_task_once() {
 
             // Losing timers may remain until their deadline. Delivery after
             // cleanup must neither enqueue a stale task nor recreate its slot.
-            drain(&rt, 20);
+            rt.poll_timers_at(20);
             assert!(rt.global_ready.lock().is_empty());
             assert!(rt.wait_slots.collect_ids(|_| true).is_empty());
             assert!(rt.timers.inner.lock().heap.is_empty());
@@ -72,16 +65,15 @@ fn fanout_timer_winners_enqueue_each_parked_task_once() {
 }
 
 #[test]
-fn runtime_drop_discards_outstanding_deadlines_and_rejects_late_schedules() {
+fn runtime_drop_discards_outstanding_deadlines() {
     let rt = manual_runtime();
     let weak = Arc::downgrade(&rt);
     let driver = Arc::clone(&rt.timers);
     let action = TimerAction::CancelNode { node_id: rt.new_cancel_node(0) };
-    driver.schedule(weak.clone(), i64::MAX, action);
+    rt.schedule_timer(i64::MAX, action);
     assert_eq!(driver.inner.lock().heap.len(), 1);
     drop(rt);
     assert!(weak.upgrade().is_none());
-    driver.schedule(weak, i64::MAX, action);
     assert!(driver.inner.lock().heap.is_empty());
 }
 
@@ -127,7 +119,7 @@ fn timer_occupancy(rt: &TaskRuntime, batches: usize, phase: &str) -> (usize, usi
 fn far_deadlines_after_early_winners_only_wake_live_targets() {
     const FAR: i64 = 86_400_000_000_000;
     let rt = manual_runtime();
-    let schedule = |action| rt.timers.schedule(Arc::downgrade(&rt), FAR, action);
+    let schedule = |action| rt.schedule_timer(FAR, action);
     let delay_owner = rt.new_cancel_node(0);
     let (task, slot_id) = park_delay(&rt, delay_owner);
     schedule(TimerAction::WinSlot { slot_id, winner: WAIT_READY, hint: 0 });
@@ -164,14 +156,14 @@ fn far_deadlines_after_early_winners_only_wake_live_targets() {
     assert!(rt.global_ready.lock().is_empty());
     assert_eq!(rt.pop_fired_callback(), 0);
 
-    drain(&rt, FAR);
+    rt.poll_timers_at(FAR);
     assert_eq!(rt.global_ready.lock().pop_front(), Some(task));
     assert_eq!(rt.take_and_cleanup_wait_slot(slot_id).unwrap().outcome(), (WAIT_READY, 0));
     assert!(rt.cancellation.is_canceled(source));
     assert_eq!(rt.pop_fired_callback(), 17);
     rt.cancellation.release_owner(delay_owner);
     rt.cancellation.release_owner(source);
-    drain(&rt, FAR + 1);
+    rt.poll_timers_at(FAR + 1);
     assert_eq!(rt.pop_fired_callback(), 0);
     assert!(rt.global_ready.lock().is_empty());
     assert_eq!(rt.cancellation.diagnostic_len(), Some(0));
@@ -190,13 +182,71 @@ fn equal_deadline_timeout_and_cancel_follow_schedule_order_and_wake_once() {
         let cancel = TimerAction::CancelNode { node_id: owner };
         let actions = if expected == WAIT_TIMEOUT { [timeout, cancel] } else { [cancel, timeout] };
         for action in actions {
-            rt.timers.schedule(Arc::downgrade(&rt), 10, action);
+            rt.schedule_timer(10, action);
         }
-        drain(&rt, 10);
+        rt.poll_timers_at(10);
         assert_eq!(rt.global_ready.lock().pop_front(), Some(task));
         assert!(rt.global_ready.lock().is_empty());
         assert_eq!(rt.take_and_cleanup_wait_slot(slot_id).unwrap().outcome(), (expected, 0));
         assert!(rt.cancellation.is_canceled(owner));
         rt.cancellation.release_owner(owner);
     }
+}
+
+#[test]
+fn cancel_after_is_local_to_the_owner_even_with_identical_node_ids() {
+    let a = manual_runtime();
+    let b = manual_runtime();
+    let node = a.new_cancel_node(0);
+    assert_eq!(node, b.new_cancel_node(0));
+    for (rt, callback) in [(&a, 11), (&b, 22)] {
+        assert!(rt.cancellation.register_callback(node, callback));
+        rt.schedule_cancel_after(node, 1);
+    }
+    a.poll_timers_at(i64::MAX);
+    assert_eq!(a.pop_fired_callback(), 11);
+    assert!(!b.cancellation.is_canceled(node));
+    assert_eq!(b.pop_fired_callback(), 0);
+    b.poll_timers_at(i64::MAX);
+    assert_eq!(b.pop_fired_callback(), 22);
+    assert_eq!(a.pop_fired_callback(), 0);
+}
+
+#[test]
+fn shutdown_rejects_late_schedules_and_does_not_restart_worker() {
+    let rt = Arc::new(TaskRuntime::new());
+    let node = rt.new_cancel_node(0);
+    rt.timers.shutdown();
+    rt.schedule_cancel_after(node, 1);
+    assert!(!rt.timers.thread_started.load(Ordering::Acquire));
+    assert!(rt.timers.inner.lock().heap.is_empty());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn background_worker_delivers_without_holding_timer_lock() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    use super::TimerDriver;
+
+    struct Probe {
+        driver: Arc<TimerDriver>,
+        delivered: mpsc::Sender<bool>,
+    }
+    impl TimerTarget for Probe {
+        fn timers(&self) -> &Arc<TimerDriver> { &self.driver }
+
+        fn fire_timer_action(&self, action: TimerAction) {
+            let unlocked = self.driver.inner.try_lock().is_some();
+            self.delivered.send(unlocked && matches!(action, TimerAction::CancelNode { node_id: 7 })).unwrap();
+        }
+    }
+
+    let (delivered, rx) = mpsc::channel();
+    let probe = Arc::new(Probe { driver: Arc::default(), delivered });
+    probe.schedule_timer(1, TimerAction::CancelNode { node_id: 7 });
+    let result = rx.recv_timeout(Duration::from_secs(5));
+    probe.driver.shutdown();
+    probe.driver.worker.lock().take().unwrap().join().unwrap();
+    assert_eq!(result, Ok(true));
 }
