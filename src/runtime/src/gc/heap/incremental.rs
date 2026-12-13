@@ -451,11 +451,14 @@ impl crate::gc::Heap {
                             stack.push(c);
                         }
                     }
-                    // Mutators are parked, and only this slice writes the grey queue.
-                    // Return its buffer for the next slice and for minors' root scans.
-                    let mut queue = self.mark_queue.lock();
-                    debug_assert!(queue.is_empty());
-                    *queue = stack;
+                    // A budget can expire on the last grey value. Discard only oversized
+                    // empty storage; SATB and soft revival still need another slice.
+                    if !stack.is_empty() || stack.capacity() <= super::MAX_IDLE_VALUE_SLOTS {
+                        // Only this slice writes the grey queue while mutators are parked.
+                        let mut queue = self.mark_queue.lock();
+                        debug_assert!(queue.is_empty());
+                        *queue = stack;
+                    }
                     return false;
                 }
             }
