@@ -1,0 +1,47 @@
+// tier: full — exercise generic argument identity separately from cross-package dispatch.
+//
+// Alternate two closed types per definition. Each is/as site sees both a hit
+// and a miss with the same erased name. The dictionary also changes a nested
+// argument. All receivers are allocated before the loop.
+// Expected output: 12600000 (63 per six receivers).
+
+namespace Bench.ClosedTypeTests;
+
+using Std.Collections;
+using Std.IO;
+
+class Customer {}
+class Order {}
+
+interface ISource<T> { T Get(); }
+
+class Source<T> : ISource<T> {
+    T item;
+    public Source(T item) { this.item = item; }
+    public T Get() { return this.item; }
+}
+
+long Drive(object[] values, long count) {
+    long score = 0L;
+    for (long i = 0L; i < count; i = i + 1L) {
+        object value = values[(int)(i % 6L)];
+        if (value is List<Customer>) { score = score + 1L; }
+        if ((value as List<Order>) != null) { score = score + 2L; }
+        if (value is Dictionary<string, List<Customer>>) { score = score + 4L; }
+        if ((value as Dictionary<string, List<Order>>) != null) { score = score + 8L; }
+        if (value is ISource<Customer>) { score = score + 16L; }
+        if ((value as ISource<Order>) != null) { score = score + 32L; }
+    }
+    return score;
+}
+
+void Main() {
+    object[] values = new object[6];
+    values[0] = new List<Customer>();
+    values[1] = new List<Order>();
+    values[2] = new Dictionary<string, List<Customer>>();
+    values[3] = new Dictionary<string, List<Order>>();
+    values[4] = new Source<Customer>(new Customer());
+    values[5] = new Source<Order>(new Order());
+    Console.WriteLine(Drive(values, 1200000L).ToString());
+}
