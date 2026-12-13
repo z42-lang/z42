@@ -191,3 +191,49 @@ fn vm_cost_contiguous_frames() {
         }
     }
 }
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_class_growth() {
+    for (start_width, end_width, rounds) in [(40, SMALL, 200_000), (MAX_FILE * 3 / 4, MAX_FILE, 2000)] {
+        let start = std::time::Instant::now();
+        let mut retained = 0;
+        for _ in 0..rounds {
+            let pool = RegPool::default();
+            for width in [start_width, end_width, start_width] {
+                pool.give(std::hint::black_box(pool.take(width)));
+            }
+            retained += idle(&pool).0;
+        }
+        println!("growth {start_width}..{end_width} {:?} idle={}", start.elapsed(), retained / rounds);
+    }
+}
+
+#[test]
+fn growing_pooled_files_respects_their_capacity_class() {
+    for limit in [SMALL, MAX_FILE] {
+        let pool = RegPool::default();
+        let width = limit * 3 / 4;
+        pool.give(pool.take(width));
+        let regs = pool.prepare(width + 1, CallArgs::Values(&[Value::I64(7)])).unwrap();
+        assert_eq!(regs[0], Value::I64(7));
+        assert!(regs[1..].iter().all(|v| matches!(v, Value::Null)));
+        assert!(regs.capacity() <= limit);
+        let ptr = regs.as_ptr();
+        pool.give(regs);
+        let reused = pool.take(width);
+        assert_eq!(reused.as_ptr(), ptr);
+        assert!(reused.iter().all(|v| matches!(v, Value::Null)));
+    }
+}
+
+#[test]
+fn oversized_request_leaves_the_wide_pool_untouched() {
+    let pool = RegPool::default();
+    pool.give(pool.take(SMALL + 1));
+    let before = idle(&pool);
+    let oversized = pool.take(MAX_FILE + 1);
+    assert_eq!(idle(&pool), before);
+    pool.give(oversized);
+    assert_eq!(idle(&pool), before);
+}
