@@ -41,6 +41,7 @@ fn reflection_cache_context() -> std::pin::Pin<Box<VmContext>> {
             "IsArray",
             "__elementType",
             "__typeArgs",
+            "__asmId",
         ],
     );
     publish(&ctx, &shell);
@@ -149,6 +150,51 @@ fn type_object_cache_is_owned_by_one_vm() {
         &make_type_object(&left, td.clone()),
         &make_type_object(&right, td)
     ));
+}
+
+#[test]
+fn base_type_preserves_private_declarations_across_collectible_assemblies() {
+    use crate::corelib::core::assemblyloadcontext::{set_type_asm_id, type_asm_id};
+    let ctx = reflection_cache_context();
+    let root = declaration("Plugin.Base");
+    publish(&ctx, &root);
+    let mut derived = declaration("Plugin.Child");
+    Arc::get_mut(&mut derived).unwrap().base_name = Some(root.name.clone());
+    let root_child = make_type_object(&ctx, derived);
+    for _ in 0..2 {
+        let interface = declaration("Plugin.ITag");
+        let mut base = declaration("Plugin.Base");
+        Arc::make_mut(&mut base).cold = Some(Box::new(TypeDescCold {
+            interfaces: vec![interface.name.clone().into()].into_boxed_slice(),
+            ..Default::default()
+        }));
+        let mut child = declaration("Plugin.Child");
+        Arc::get_mut(&mut child).unwrap().base_name = Some(base.name.clone());
+        let module = crate::metadata::Module::new(crate::zpkg::image::ModuleData {
+            name: "fixture".into(),
+            string_pool: vec![],
+            classes: vec![],
+            func_index: Default::default(),
+        }, vec![], [
+            (interface.name.clone(), interface.clone()),
+            (base.name.clone(), base.clone()),
+            (child.name.clone(), child.clone()),
+        ].into_iter().collect());
+        let assembly = ctx.loader().load_reflection_fixture(module);
+        let ty = make_type_object(&ctx, child);
+        set_type_asm_id(&ty, assembly);
+        let parent = type_base(&ctx, &ty);
+        assert_eq!(type_handle_of(&parent).unwrap().id, base.id);
+        assert_eq!(type_asm_id(&[parent]), assembly);
+        let Value::Array(list) = type_query::type_interfaces(&ctx, &ty) else { panic!() };
+        let interfaces: Vec<_> = list.borrow().iter_boxed().collect();
+        assert_eq!(interfaces.len(), 1);
+        assert_eq!(type_handle_of(&interfaces[0]).unwrap().id, interface.id);
+        assert_eq!(type_asm_id(&interfaces), assembly);
+    }
+    let parent = type_base(&ctx, &root_child);
+    assert_eq!(type_handle_of(&parent).unwrap().id, root.id);
+    assert_eq!(type_asm_id(&[parent]), AssemblyId::ROOT);
 }
 
 #[test]

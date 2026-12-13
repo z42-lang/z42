@@ -5,6 +5,12 @@ use crate::object::TypeDesc;
 use crate::object::tokens::TypeId;
 
 impl RuntimeLoader<'_> {
+    #[cfg(test)]
+    pub(crate) fn load_reflection_fixture(&self, module: Module) -> AssemblyId {
+        let context = self.create_collectible_context("fixture");
+        self.state.context_registry.lock().load_into(context, "fixture", module)
+    }
+
     pub(crate) fn create_collectible_context(&self, name: &str) -> ContextId {
         self.state.context_registry.lock().create_collectible(name)
     }
