@@ -9,6 +9,23 @@ use std::ops::{Deref, DerefMut};
 use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, OnceLock};
 
+/// Prepared definitions have a label index. Hand-built IR can omit it.
+pub(crate) fn block_position(func: &ir::Function, label: &str) -> Option<usize> {
+    func.block_index.get(label).copied()
+        .or_else(|| func.blocks.iter().position(|block| block.label == label))
+}
+
+/// An unresolved boundary invalidates only this clause. Keep the original
+/// table index for generic type keys when later clauses are considered.
+pub(crate) fn protected_range(
+    func: &ir::Function,
+    entry: &ir::ExceptionEntry,
+) -> Option<std::ops::Range<usize>> {
+    let start = block_position(func, &entry.try_start)?;
+    let end = block_position(func, &entry.try_end)?;
+    Some(start..end)
+}
+
 pub type OwnerInitCell = Arc<OnceLock<Option<Arc<TypeDesc>>>>;
 #[derive(Debug)]
 pub struct Function {

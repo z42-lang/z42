@@ -269,6 +269,15 @@ mod osr {
 
 #[test]
 fn typed_catch_binds_each_method_activation_in_both_engines() {
+    check_typed_catch(true);
+}
+
+#[test]
+fn unindexed_catch_skips_missing_ranges_in_both_engines() {
+    check_typed_catch(false);
+}
+
+fn check_typed_catch(indexed: bool) {
     use crate::exec::jit_rt::runtime::frame::JitFrame;
     use crate::exec::jit_rt::runtime::invoke::{call_entry, NativeOutcome};
     use crate::exec::outcome::ExecOutcome;
@@ -284,14 +293,22 @@ fn typed_catch_binds_each_method_activation_in_both_engines() {
         block("typed", vec![Instruction::ConstI64 { dst: 2, val: 1 }], Terminator::Ret { reg: Some(2) }),
         block("fallback", vec![Instruction::ConstI64 { dst: 2, val: 0 }], Terminator::Ret { reg: Some(2) }),
     ], 3, Some(Box::new(FunctionCold {
-        exception_table: Box::new([handler("typed", Some("$mta:0")), handler("fallback", None)]),
+        exception_table: Box::new([
+            ExceptionEntry { try_end: "missing".into(), ..handler("fallback", None) },
+            handler("typed", Some("$mta:0")),
+            handler("fallback", None),
+        ]),
         ..Default::default()
     })));
     f.param_count = 1;
     f.is_static = true;
     f.ret_type = "long".into();
     let mut m = module(f);
-    crate::loader::build_block_indices(&mut m);
+    if indexed {
+        crate::loader::build_block_indices(&mut m);
+    } else {
+        assert!(m.functions[0].block_index.is_empty());
+    }
     let td = std::sync::Arc::new(TypeDesc {
         id: TypeId(alloc_type_id_block(1)), name: "Demo.Error".into(),
         class_flags: 0, visibility: 0, base_name: None, fields: vec![],

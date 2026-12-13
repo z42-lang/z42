@@ -133,15 +133,15 @@ fn build_cfg_successors(func: &IrFunction) -> Vec<Vec<usize>> {
             Some(BranchTargets::NoBranch) => {}
             None => match &b.terminator {
                 Terminator::Br { label } => {
-                    if let Some(&t) = lookup_block(func, label) {
+                    if let Some(t) = super::block_position(func, label) {
                         s.push(t);
                     }
                 }
                 Terminator::BrCond { true_label, false_label, .. } => {
-                    if let Some(&t) = lookup_block(func, true_label) {
+                    if let Some(t) = super::block_position(func, true_label) {
                         s.push(t);
                     }
-                    if let Some(&f) = lookup_block(func, false_label) {
+                    if let Some(f) = super::block_position(func, false_label) {
                         if !s.contains(&f) {
                             s.push(f);
                         }
@@ -155,10 +155,6 @@ fn build_cfg_successors(func: &IrFunction) -> Vec<Vec<usize>> {
     out
 }
 
-fn lookup_block<'a>(func: &'a IrFunction, label: &str) -> Option<&'a usize> {
-    func.block_index.get(label)
-}
-
 /// Per-block list of `(catch_block_idx, catch_reg)` covering that block.
 fn build_exception_edges(func: &IrFunction) -> Vec<Vec<(usize, Reg)>> {
     let n = func.blocks.len();
@@ -166,22 +162,10 @@ fn build_exception_edges(func: &IrFunction) -> Vec<Vec<(usize, Reg)>> {
     if func.exception_table().is_empty() {
         return out;
     }
-    let resolve = |lbl: &str| -> Option<usize> {
-        if let Some(&idx) = func.block_index.get(lbl) {
-            return Some(idx);
-        }
-        func.blocks.iter().position(|b| b.label == lbl)
-    };
     for entry in func.exception_table() {
-        let (Some(start), Some(end), Some(catch_blk)) = (
-            resolve(&entry.try_start),
-            resolve(&entry.try_end),
-            resolve(&entry.catch_label),
-        ) else {
-            continue;
-        };
-        let end = end.min(n);
-        for slot in out.iter_mut().take(end).skip(start) {
+        let Some(range) = super::protected_range(func, entry) else { continue };
+        let Some(catch_blk) = super::block_position(func, &entry.catch_label) else { continue };
+        for slot in out.iter_mut().take(range.end).skip(range.start) {
             let pair = (catch_blk, entry.catch_reg);
             if !slot.contains(&pair) {
                 slot.push(pair);
