@@ -146,7 +146,7 @@ fn closing_programs_retires_timer_workers_and_isolates_cancellation_callbacks() 
         let rt = &core.exec().task_runtime;
         let weak_core = Arc::downgrade(core);
         let weak_rt = Arc::downgrade(rt);
-        let weak_driver = Arc::downgrade(&rt.timers);
+        let weak_driver = Arc::downgrade(rt.timer_driver());
 
         // Reuse the numeric target in every VM, but tag callbacks by generation.
         let node = rt.new_cancel_node(0);
@@ -154,7 +154,7 @@ fn closing_programs_retires_timer_workers_and_isolates_cancellation_callbacks() 
         assert_eq!(rt.pop_fired_callback(), 0);
         assert!(rt.register_cancel_callback(node, generation));
         rt.schedule_cancel_after(rt, node, 60_000);
-        let worker = rt.timers.worker.lock().take().expect("timer worker started");
+        let worker = rt.timer_driver().worker.lock().take().expect("timer worker started");
         assert!(!worker.is_finished());
 
         let result = program.invoke("Demo.Main", &[]);
