@@ -179,7 +179,7 @@ impl<'a> SignatureScope<'a> {
         self.subst.and_then(|scope| scope.argument(tag, self.shadowed))
     }
 
-    fn resolve(&self, tag: &str) -> Option<Arc<TypeDesc>> {
+    pub(super) fn resolve(&self, tag: &str) -> Option<Arc<TypeDesc>> {
         self.module.as_ref().and_then(|module| module.type_registry.get(tag).cloned())
             .or_else(|| resolve_named_type(self.ctx, tag))
     }
@@ -242,7 +242,7 @@ impl<'a> SignatureScope<'a> {
         make_type_from_name(self.ctx, tag)
     }
 
-    fn definition_assembly(&self, name: &str) -> AssemblyId {
+    pub(super) fn definition_assembly(&self, name: &str) -> AssemblyId {
         if self.module.as_ref().is_some_and(|m| m.type_registry.contains_key(name)) {
             self.assembly
         } else {

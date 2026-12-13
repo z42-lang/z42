@@ -43,7 +43,13 @@ pub(crate) fn type_base(ctx: &VmContext, ty: &Value) -> Value {
     // Older definitions rely on the specialized descriptor for a closed base name.
     let Some(td) = instantiation_desc(ctx, ty).or(definition) else { return Value::Null };
     match td.nominal_base_name() {
-        Some(b) => make_type_from_name(ctx, b),
+        Some(b) => {
+            let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(ty));
+            if assembly == AssemblyId::ROOT {
+                return make_type_from_name(ctx, b);
+            }
+            SignatureScope::new(ctx, assembly, None, &[]).materialize(b)
+        }
         None => {
             if td.name == STD_OBJECT {
                 Value::Null
@@ -121,8 +127,11 @@ pub(crate) fn type_interfaces(ctx: &VmContext, ty: &Value) -> Value {
         Some(t) => t,
         None => return ctx.heap().alloc_array(Vec::new()),
     };
-    let resolve = |name: &str| {
-        ctx.loader().resolve_type(name)
+    let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(ty));
+    let private = (assembly != AssemblyId::ROOT).then(|| SignatureScope::new(ctx, assembly, None, &[]));
+    let resolve = |name: &str| match &private {
+        Some(scope) => scope.resolve(name),
+        None => ctx.loader().resolve_type(name),
     };
     // Seed the queue with the interfaces declared along the class base chain
     // (most-derived first), then BFS-expand each interface's own base interfaces
@@ -146,8 +155,12 @@ pub(crate) fn type_interfaces(ctx: &VmContext, ty: &Value) -> Value {
         // add-crosspkg-impl-reflection (unify P1-e): traits added to this class
         // via cross-package `impl Trait for Type` (IMPL section of loaded
         // packages). Same queue → transitive closure + dedup apply uniformly.
-        for tr in ctx.loader().impl_traits_for(crate::zpkg::index::type_names::erased(&c.name)) {
-            queue.push_back((tr, true));
+        // The global IMPL index is keyed by name and belongs to the root loader.
+        let target = crate::zpkg::index::type_names::erased(&c.name);
+        if private.as_ref().is_none_or(|scope| scope.definition_assembly(target) == AssemblyId::ROOT) {
+            for tr in ctx.loader().impl_traits_for(target) {
+                queue.push_back((tr, true));
+            }
         }
         let projected = c.projected_base_name(args);
         let base = projected.as_deref().or(c.base_name.as_deref());
@@ -165,7 +178,10 @@ pub(crate) fn type_interfaces(ctx: &VmContext, ty: &Value) -> Value {
         if !seen.insert(name.clone()) {
             continue;
         }
-        out.push(make_type_from_name(ctx, &name));
+        out.push(match &private {
+            Some(scope) => scope.materialize(&name),
+            None => make_type_from_name(ctx, &name),
+        });
         if let Some(itd) = expand.then(|| resolve(&name)).flatten() {
             queue.extend(itd.interfaces().iter().map(|name| (name.to_string(), true)));
         }
