@@ -266,3 +266,53 @@ mod osr {
         }
     }
 }
+
+#[test]
+fn typed_catch_binds_each_method_activation_in_both_engines() {
+    use crate::exec::jit_rt::runtime::frame::JitFrame;
+    use crate::exec::jit_rt::runtime::invoke::{call_entry, NativeOutcome};
+    use crate::exec::outcome::ExecOutcome;
+    use crate::object::{NativeData, TypeDesc, Value};
+    use crate::object::tokens::{alloc_type_id_block, TypeId};
+
+    let handler = |label: &str, target: Option<&str>| ExceptionEntry {
+        try_start: "entry".into(), try_end: "typed".into(), catch_label: label.into(),
+        catch_type: target.map(str::to_owned), catch_reg: 1,
+    };
+    let mut f = function(vec![
+        block("entry", vec![], Terminator::Throw { reg: 0 }),
+        block("typed", vec![Instruction::ConstI64 { dst: 2, val: 1 }], Terminator::Ret { reg: Some(2) }),
+        block("fallback", vec![Instruction::ConstI64 { dst: 2, val: 0 }], Terminator::Ret { reg: Some(2) }),
+    ], 3, Some(Box::new(FunctionCold {
+        exception_table: Box::new([handler("typed", Some("$mta:0")), handler("fallback", None)]),
+        ..Default::default()
+    })));
+    f.param_count = 1;
+    f.is_static = true;
+    f.ret_type = "long".into();
+    let mut m = module(f);
+    crate::loader::build_block_indices(&mut m);
+    let td = std::sync::Arc::new(TypeDesc {
+        id: TypeId(alloc_type_id_block(1)), name: "Demo.Error".into(),
+        class_flags: 0, visibility: 0, base_name: None, fields: vec![],
+        field_index: Default::default(), vtable: vec![], vtable_index: Default::default(), cold: None,
+    });
+    m.type_registry.insert(td.name.clone(), td.clone());
+    let baseline = VmContext::new();
+    let native = VmContext::new();
+    let rt = install(&native, &m, crate::config::runtime_config().jit_config()).unwrap();
+    let entry = rt.resolve_fn_by_name(&native, "f").expect("typed catch must compile without fallback");
+    for (target, expected) in [("Demo.Error", 1), ("Demo.Other", 0), ("Demo.Error", 1)] {
+        let types = [target.to_owned()];
+        let arg = baseline.heap().alloc_object(td.clone(), vec![], NativeData::None);
+        let result = crate::exec::engine::invoke_args(&baseline, &m, &m.functions[0],
+            crate::exec::args::CallArgs::Values(&[arg]), &types).unwrap();
+        assert!(matches!(result, ExecOutcome::Returned(Some(Value::I64(v))) if v == expected));
+        let arg = native.heap().alloc_object(td.clone(), vec![], NativeData::None);
+        let mut frame = JitFrame::new(&native, entry.max_reg, &[arg]);
+        frame.method_type_args = &types;
+        let result = unsafe { call_entry(&native, entry, frame) };
+        assert!(matches!(result, NativeOutcome::Returned(Some(Value::I64(v))) if v == expected));
+        assert!(native.exec().peek_exception().is_none());
+    }
+}

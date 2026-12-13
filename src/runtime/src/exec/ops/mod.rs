@@ -7,6 +7,7 @@ pub(crate) mod union_heap;
 pub mod vcall;
 pub mod obj_new;
 pub mod cast;
+pub(crate) mod exception;
 pub mod call;
 pub mod stringify;
 pub mod references;

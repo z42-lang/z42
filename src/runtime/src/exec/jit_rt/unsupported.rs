@@ -22,10 +22,6 @@ use crate::zpkg::Instruction;
 /// must degrade per-function to interp (the slot is cached as Rejected and the
 /// calling helper runs the bytecode on the interpreter), not fail the program.
 pub(crate) fn jit_unsupported_reason(func: &Function) -> Option<&'static str> {
-    // `catch (Err<T>)` on a method-level `T` binds the frame's method_type_args.
-    if func.exception_table().iter().any(|e| e.catch_type.as_deref().is_some_and(has_method_markers)) {
-        return Some("typed catch on a method type parameter ($mta:)");
-    }
     for block in &func.blocks {
         for instr in &block.instructions {
             if let Some(reason) = unsupported_reason(instr) {
