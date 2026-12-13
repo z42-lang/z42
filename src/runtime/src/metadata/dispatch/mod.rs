@@ -6,6 +6,7 @@ pub(crate) mod isa;
 pub(crate) mod receiver;
 pub(crate) mod functions;
 pub(in crate::metadata) mod isa_cache;
+pub(in crate::metadata) mod instance_isa;
 
 // Dependents outside `metadata` name these entries here; the submodules stay the owners.
 pub use ctor::{instance_type_args, site_for};

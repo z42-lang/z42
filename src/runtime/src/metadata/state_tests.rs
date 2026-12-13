@@ -42,3 +42,17 @@ fn generic_front_separates_contexts_and_reentrant_reload() {
     });
     assert!(!a.cached_inst_isa(4, 5, 6, || false));
 }
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_generic_stride() {
+    for stride in [32, 64, 128] {
+        let state = TypeQueries::new();
+        let start = std::time::Instant::now();
+        for i in 0..2_000_000 {
+            let args = std::hint::black_box((i & 15) * stride);
+            std::hint::black_box(state.cached_inst_isa(3, args, 7, || args % 3 == 0));
+        }
+        println!("generic stride {stride} {:?}", start.elapsed());
+    }
+}
