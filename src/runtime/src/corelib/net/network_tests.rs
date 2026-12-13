@@ -252,30 +252,36 @@ fn a_collection_completes_while_a_thread_is_blocked_in_read_and_closing_wakes_it
     assert_eq!(parked(&ctx), 0);
 }
 
+// Stop only the test worker inside the actual blocking builtin. A real
+// connect may finish between observing the parked count and requesting GC.
+thread_local! {
+    static CONNECT_GATE: std::cell::Cell<Option<std::sync::mpsc::Receiver<()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn wait_at_connect() {
+    if let Some(resume) = CONNECT_GATE.take() {
+        resume.recv_timeout(Duration::from_secs(10)).expect("collector released connect");
+    }
+}
+
 #[test]
 fn a_collection_completes_while_a_thread_is_blocked_in_connect() {
-    // TEST-NET-1 (RFC 5737) is never routed: the SYN goes unanswered until the timeout —
-    // unless this host has no route at all, which fails at once, or a local proxy accepts
-    // every connection (then there is nothing to observe). The TLS tests cover the same
-    // parked connect deterministically (a silent loopback peer).
     let ctx = ctx();
+    let (listener, port) = listen(&ctx);
+    let (resume, gate) = std::sync::mpsc::channel();
     let core = Arc::clone(&ctx.core);
-    let t = std::thread::spawn(move || {
+    let worker = std::thread::spawn(move || {
         let w = VmContext::new_with_core(core);
-        call(&w, "__tcp_connect", &[s("192.0.2.1"), Value::I64(9), Value::I64(1500)]).err().map(|e| detailed(&e))
+        CONNECT_GATE.set(Some(gate));
+        int(&w, "__tcp_connect", &[s("127.0.0.1"), Value::I64(port), Value::I64(1500)])
     });
-    let t0 = Instant::now();
-    while parked(&ctx) == 0 && !t.is_finished() && t0.elapsed() < Duration::from_secs(2) {
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    if parked(&ctx) == 1 {
-        collect_while_parked(&ctx);
-    }
-    match t.join().unwrap() {
-        Some((class, _code)) => assert_eq!(class, "Std.Net.Sockets.SocketException"),
-        None => eprintln!("skipped: a local proxy accepted the connection to TEST-NET-1"),
-    }
+    collect_while_parked(&ctx);
+    resume.send(()).unwrap();
+    let socket = worker.join().unwrap();
     assert_eq!(parked(&ctx), 0);
+    call(&ctx, "__tcp_close", &[Value::I64(socket)]).unwrap();
+    call(&ctx, "__tcp_listener_close", &[Value::I64(listener)]).unwrap();
 }
 
 #[test]
