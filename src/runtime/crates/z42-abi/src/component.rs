@@ -486,7 +486,9 @@ pub struct JitCompilerApi {
 unsafe impl ComponentInterface for JitCompilerApi {
     // ASCII "z42.jit.compiler"
     const ID: InterfaceId = InterfaceId::new(0x7a34322e6a69742e636f6d70696c6572);
-    const VERSION: u32 = 1;
+    // The helper span is part of the compiler contract. AsCast returns a
+    // status byte which generated code must check before using the result.
+    const VERSION: u32 = 2;
 }
 
 #[cfg(test)]

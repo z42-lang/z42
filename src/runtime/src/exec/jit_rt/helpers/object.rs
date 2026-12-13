@@ -220,19 +220,13 @@ pub(crate) unsafe extern "C" fn jit_convert(
 
 // ── IsInstance / AsCast ──────────────────────────────────────────────────────
 
-/// The site's type-test target bound for this JIT frame (receiver in reg 0; no method
-/// arguments), when it carries type-parameter markers — the interp `exec_object_isa::dynamic_target`
-/// counterpart. The site's key cell says which kind of target the site has; its spelling is
-/// read on the first execution only.
+/// The JIT receives class arguments through register zero. Sites with
+/// method arguments are handled by the baseline engine.
 pub(super) unsafe fn dynamic_target<'s>(
     frame: *mut JitFrame, ctx: *const VmContext, class_name: &'s str,
     key: &crate::object::tokens::TypeKeyCell,
 ) -> Option<Cow<'s, str>> {
-    if !key.is_dynamic(|| crate::zpkg::index::type_param_markers::has_markers(class_name)) {
-        return None;
-    }
-    let env = crate::exec::type_param_env::TypeParamEnv::new(&[], (*frame).regs.first());
-    Some(env.test_target(vm_ctx_ref(ctx), class_name))
+    cast::bind_target(vm_ctx_ref(ctx), class_name, key, &[], || (*frame).regs.first())
 }
 
 /// Bind a generic call site's method and class markers against the caller's frame.
@@ -262,11 +256,11 @@ pub(crate) unsafe extern "C" fn jit_is_instance(
     (*frame).regs[dst as usize] = Value::Bool(matches);
 }
 
-pub(crate) unsafe extern "C" fn jit_as_cast(
+pub(crate) unsafe extern "C" fn jit_as_cast_checked(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, obj: u32, cls_ptr: *const u8, cls_len: usize,
     key: *const crate::object::tokens::TypeKeyCell,
-) {
+) -> u8 {
     let class_name = super::baked_str(cls_ptr, cls_len);
     // The instruction's own key cell, baked at translate time (lives as long as the code).
     let key = &*key;
@@ -274,7 +268,13 @@ pub(crate) unsafe extern "C" fn jit_as_cast(
     let value = (*frame).regs[obj as usize].clone();
     let result = cast::as_cast(vm_ctx_ref(ctx), super::jit_module(ctx), value, class_name, key,
         dynamic.as_deref(), || super::struct_ops::frame_id_of(frame, ctx));
-    (*frame).regs[dst as usize] = result.unwrap_or(Value::Null);
+    match result {
+        Ok(value) => {
+            (*frame).regs[dst as usize] = value;
+            0
+        }
+        Err(error) => super::raise(ctx, error.into()),
+    }
 }
 
 // ── Static fields ────────────────────────────────────────────────────────────

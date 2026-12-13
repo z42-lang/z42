@@ -304,7 +304,12 @@ macro_rules! match_instr_with_call_arms {
                 }
             }
             Instruction::IsInstance(insn) => exec_object::is_instance($ctx, $module, $frame, insn.dst, insn.obj, &insn.class_name, $func.type_key($block_idx, $instr_idx))?,
-            Instruction::AsCast(insn) => exec_object::as_cast($ctx, $module, $frame, insn.dst, insn.obj, &insn.class_name, $func.type_key($block_idx, $instr_idx))?,
+            Instruction::AsCast(insn) => {
+                if let Some(thrown) = exec_object::as_cast($ctx, $module, $frame, insn.dst, insn.obj,
+                    &insn.class_name, $func.type_key($block_idx, $instr_idx))? {
+                    return Ok(Some(thrown));
+                }
+            }
             Instruction::StaticGet(insn) => {
                 let StaticGetInsn { dst, field } = &**insn;
                 let _site_idx = site_idx!();

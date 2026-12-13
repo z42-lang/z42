@@ -4,6 +4,20 @@ use crate::vm::VmContext;
 use crate::metadata::dispatch::isa::*;
 use crate::metadata::Module;
 
+/// A concrete site needs neither a receiver read nor a substitution. Only
+/// cache the marker classification here, never a particular activation's type.
+#[inline]
+pub(crate) fn bind_target<'s, 'r>(
+    ctx: &VmContext, declared: &'s str, site: &TypeKeyCell, method_args: &'s [String],
+    receiver: impl FnOnce() -> Option<&'r Value>,
+) -> Option<std::borrow::Cow<'s, str>> {
+    if !site.is_dynamic(|| crate::zpkg::index::type_param_markers::has_markers(declared)) {
+        return None;
+    }
+    let env = crate::exec::type_param_env::TypeParamEnv::new(method_args, receiver());
+    Some(env.test_target(ctx, declared))
+}
+
 /// Test a value against the instruction target after generic substitution.
 pub fn is_instance(
     ctx: &VmContext, module: &Module, value: &Value, declared: &str, site: &TypeKeyCell, bound: Option<&str>,

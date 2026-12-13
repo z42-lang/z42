@@ -126,10 +126,12 @@ impl<'a, 'b> TxCtx<'a, 'b> {
                 let o = self.ri(obj);
                 let (cp, cl) = self.span_val(class_name);
                 let kp = self.builder.ins().iconst(self.ptr, type_key_ptr as i64);
-                self.builder.ins().call(
+                let inst = self.builder.ins().call(
                     self.hr_as_cast,
                     &[self.frame_val, self.ctx_val, d, o, cp, cl, kp],
                 );
+                let status = self.builder.inst_results(inst)[0];
+                self.check(status);
             }
             JitInsn::StaticGet {
                 dst,

@@ -64,7 +64,7 @@ pub(crate) fn helper_symbols() -> Vec<JitSymbol> {
     sym!("jit_field_get", object_field::jit_field_get);
     sym!("jit_field_set", object_field::jit_field_set);
     sym!("jit_is_instance", object::jit_is_instance);
-    sym!("jit_as_cast", object::jit_as_cast);
+    sym!("jit_as_cast_checked", object::jit_as_cast_checked);
     sym!("jit_static_get", object::jit_static_get);
     sym!("jit_static_set", object::jit_static_set);
     // vcall

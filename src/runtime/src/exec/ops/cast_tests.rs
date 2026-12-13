@@ -437,3 +437,17 @@ fn null_casts_do_not_need_frame_storage_and_struct_view_copy_errors_reach_the_ad
     let missing = Value::StructRefHeap { idx: 0, frame_id: 1 };
     assert!(as_cast(&ctx, module, missing, "App.Thing", &key, None, || 2).is_err());
 }
+
+#[test]
+fn target_binding_skips_static_receivers_and_rebinds_generic_sites() {
+    let ctx = setup();
+    let concrete = TypeKeyCell::new();
+    assert!(bind_target(&ctx, "Pkg.Leaf", &concrete, &[], || panic!("static receiver read")).is_none());
+    let generic = TypeKeyCell::new();
+    for (argument, expected) in [("int", "Std.Int32"), ("string", "Std.String")] {
+        let args = [argument.to_owned()];
+        let target = bind_target(&ctx, "$mta:0", &generic, &args, || None);
+        assert_eq!(target.as_deref(), Some(expected));
+        assert_eq!(generic.get(), None);
+    }
+}

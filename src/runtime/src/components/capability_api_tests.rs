@@ -49,7 +49,7 @@ unsafe extern "C" fn query(state: InstanceHandle, id: InterfaceId, version: u32,
     ComponentStatus::OK
 }
 static SPEC: [InterfaceSpec; 1] = [InterfaceSpec::of::<JitCompilerApi>()];
-static BAD_SPEC: [InterfaceSpec; 1] = [InterfaceSpec { version: 2, ..InterfaceSpec::of::<JitCompilerApi>() }];
+static BAD_SPEC: [InterfaceSpec; 1] = [InterfaceSpec { version: 1, ..InterfaceSpec::of::<JitCompilerApi>() }];
 const fn descriptor(id: ComponentId, specs: &'static [InterfaceSpec]) -> ComponentDescriptor {
     ComponentDescriptor {
         header: ApiHeader::of::<ComponentDescriptor>(COMPONENT_ABI_VERSION), build_id: CABI_COMPONENT_BUILD_ID,
