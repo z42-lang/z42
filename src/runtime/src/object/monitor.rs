@@ -4,7 +4,7 @@
 //! GC parking and managed exceptions are supplied by `threads` and `corelib`.
 
 use parking_lot::{Condvar, Mutex};
-use std::sync::Arc;
+use std::sync::Weak;
 use std::thread::ThreadId;
 use std::time::Duration;
 
@@ -35,7 +35,7 @@ struct MonitorState {
     entry_waiters:       u32,
     signal_waiters:      u32,
     signal_epoch:        u64,
-    async_signal_wakers: Vec<Arc<dyn MonitorWaker>>,
+    async_signal_wakers: Vec<Weak<dyn MonitorWaker>>,
 }
 
 /// What [`Monitor::acquire`] found.
@@ -120,7 +120,9 @@ impl Monitor {
             std::mem::take(&mut st.async_signal_wakers)
         };
         for waker in wakers {
-            waker.wake();
+            if let Some(waker) = waker.upgrade() {
+                waker.wake();
+            }
         }
         true
     }
@@ -135,13 +137,28 @@ impl Monitor {
     pub(crate) fn subscribe_signal_if_epoch(
         &self,
         expected_epoch: u64,
-        waker: Arc<dyn MonitorWaker>,
+        waker: &Weak<dyn MonitorWaker>,
     ) -> bool {
         let mut st = self.state.lock();
         if st.signal_epoch != expected_epoch {
             return false;
         }
-        st.async_signal_wakers.push(waker);
+        let queue = &mut st.async_signal_wakers;
+        // Check the epoch even for repeated branches. Keep the common retry path O(1).
+        if let Some(last) = queue.last_mut() {
+            if last.ptr_eq(waker) {
+                return true;
+            }
+            if last.strong_count() == 0 {
+                *last = waker.clone();
+                return true;
+            }
+        }
+        // A quiet monitor may never signal. Reclaim retired slots before growing its queue.
+        if queue.len() == queue.capacity() {
+            queue.retain(|entry| entry.strong_count() != 0);
+        }
+        queue.push(waker.clone());
         true
     }
 
@@ -176,3 +193,7 @@ impl Monitor {
         Ok(signalled)
     }
 }
+
+#[cfg(test)]
+#[path = "monitor_tests.rs"]
+mod monitor_tests;

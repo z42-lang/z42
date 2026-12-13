@@ -210,7 +210,7 @@ impl TaskRuntime {
                 _ => StepInput::Value(Value::Null),
             },
             WaitKind::ScopeJoin => StepInput::Value(Value::Null),
-            WaitKind::SignalWait => match winner {
+            WaitKind::SignalWait { .. } => match winner {
                 WAIT_CANCELED => StepInput::Thrown(make_canceled_exception(ctx, module)),
                 WAIT_TIMEOUT if hint == 1 => {
                     // `hint == 1` marks the Selector's own `SelectTimer` arm rather than an ambient `Task.Timeout`.
