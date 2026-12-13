@@ -334,7 +334,9 @@ pub(super) fn instantiation_desc(ctx: &VmContext, ty: &Value) -> Option<Arc<Type
         return None;
     }
     let name = type_value_name(ty)?;
-    ctx.loader().resolve_type(&name)
+    // A missing private specialization falls back to its own definition.
+    let assembly = crate::corelib::core::assemblyloadcontext::type_asm_id(std::slice::from_ref(ty));
+    ctx.loader().reflection_scope(assembly).resolve_type(&name)
 }
 
 pub(super) fn type_handle(args: &[Value]) -> Option<Arc<TypeDesc>> {
