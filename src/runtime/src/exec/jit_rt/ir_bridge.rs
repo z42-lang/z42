@@ -92,11 +92,7 @@ fn to_jit_str_intrinsic(k: StrIntrinsic) -> JitStrIntrinsic {
 }
 
 fn resolve_label(func: &Function, label: &str) -> Result<u32> {
-    let idx = func
-        .block_index
-        .get(label)
-        .copied()
-        .or_else(|| func.blocks.iter().position(|b| b.label == label))
+    let idx = crate::metadata::block_position(func, label)
         .ok_or_else(|| anyhow::anyhow!("JIT lowering: branch label `{label}` not found"))?;
     Ok(idx as u32)
 }
@@ -253,12 +249,7 @@ pub(crate) fn lower_function(
 
     let mut exceptions = Vec::with_capacity(func.exception_table().len());
     for (ei, entry) in func.exception_table().iter().enumerate() {
-        let Some(start) = func.blocks.iter().position(|b| b.label == entry.try_start) else {
-            continue;
-        };
-        let Some(end) = func.blocks.iter().position(|b| b.label == entry.try_end) else {
-            continue;
-        };
+        let Some(range) = crate::metadata::protected_range(func, entry) else { continue };
         let catch_block = resolve_label(func, &entry.catch_label)?;
         let (catch_type, catch_key_ptr) = match entry.catch_type.as_deref() {
             None | Some("*") => (JitByteSpan::EMPTY, ptr::null()),
@@ -268,8 +259,8 @@ pub(crate) fn lower_function(
             ),
         };
         exceptions.push(JitExceptionEntry {
-            try_start_block: start as u32,
-            try_end_block: end as u32,
+            try_start_block: range.start as u32,
+            try_end_block: range.end as u32,
             catch_block,
             catch_reg: entry.catch_reg,
             catch_type,

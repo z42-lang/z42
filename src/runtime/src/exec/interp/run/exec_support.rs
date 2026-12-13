@@ -10,7 +10,6 @@ use crate::{
 };
 use crate::vm::VmContext;
 use anyhow::{bail, Context, Result};
-use std::collections::HashMap;
 
 /// RAII guard ensuring push_frame / pop_frame stay strictly paired even
 /// across `?` early-return or panic unwind from `exec_function`. After the pop
@@ -299,7 +298,6 @@ pub(super) fn find_handler(
     ctx: &VmContext,
     func: &Function,
     block_idx: usize,
-    block_map: &HashMap<String, usize>,
     type_registry: &rustc_hash::FxHashMap<String, std::sync::Arc<crate::object::TypeDesc>>,
     thrown: &Value,
     // Binds the type-parameter markers of a `catch (Err<T> e)` in a shared generic body.
@@ -308,13 +306,8 @@ pub(super) fn find_handler(
     // A fatal VM error (stack overflow) unwinds past every handler.
     if crate::exec::stack_guard::is_fatal(ctx) { return None; }
     for (i, entry) in func.exception_table().iter().enumerate() {
-        // An entry whose labels don't resolve (the zbc reader names an
-        // out-of-range `try_end` `block_{len}`) is skipped, not the end of the
-        // search — later entries may still cover `block_idx`. Same as the JIT's
-        // `find_handler_entries`.
-        let Some(&start_idx) = block_map.get(&entry.try_start) else { continue };
-        let Some(&end_idx)   = block_map.get(&entry.try_end)   else { continue };
-        if !(block_idx >= start_idx && block_idx < end_idx) { continue; }
+        let Some(range) = crate::metadata::protected_range(func, entry) else { continue };
+        if !range.contains(&block_idx) { continue; }
 
         match entry.catch_type.as_deref() {
             None      => return Some(i),                   // user untyped catch

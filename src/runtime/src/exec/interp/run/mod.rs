@@ -368,7 +368,7 @@ fn step_block_tail<const DEBUG: bool>(
         Terminator::Br { label } => {
             let target = match func.branch_targets.get(cur_block) {
                 Some(BranchTargets::Br(t)) => *t,
-                _ => label_target(&func.block_index, label)?,
+                _ => label_target(func, label)?,
             };
             take_branch::<DEBUG>(ctx, frame, func, block_idx, target)
         }
@@ -379,7 +379,7 @@ fn step_block_tail<const DEBUG: bool>(
             };
             let target = match func.branch_targets.get(cur_block) {
                 Some(BranchTargets::BrCond(t, f)) => if go_true { *t } else { *f },
-                _ => label_target(&func.block_index, if go_true { true_label } else { false_label })?,
+                _ => label_target(func, if go_true { true_label } else { false_label })?,
             };
             take_branch::<DEBUG>(ctx, frame, func, block_idx, target)
         }

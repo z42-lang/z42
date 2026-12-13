@@ -9,7 +9,6 @@ use crate::metadata::{Function, Module};
 use crate::object::Value;
 use crate::vm::VmContext;
 use anyhow::{Context, Result};
-use std::collections::HashMap;
 
 use crate::exec::ops::references::deref_ref;
 use super::{
@@ -107,9 +106,8 @@ fn catch_or_propagate(
     ctx: &VmContext, module: &Module, func: &Function, frame: &mut Frame, block_idx: usize, val: Value,
     frames_unwound: u32,
 ) -> Result<Unwind> {
-    let block_map = &func.block_index;
     let Some(entry_idx) = find_handler(
-        ctx, func, block_idx, block_map, &module.type_registry, &val,
+        ctx, func, block_idx, &module.type_registry, &val,
         frame.type_param_env(),
     ) else {
         run_ref_writebacks(frame, ctx)?;
@@ -118,7 +116,7 @@ fn catch_or_propagate(
     let entry = &func.exception_table()[entry_idx];
     fire_exception_caught(ctx, module, &val, frames_unwound);
     frame.set(entry.catch_reg, val);
-    Ok(Unwind::Catch(label_target(block_map, &entry.catch_label)?))
+    Ok(Unwind::Catch(label_target(func, &entry.catch_label)?))
 }
 
 /// An internal VM error from an instruction, with its source location. The cause is
@@ -137,8 +135,8 @@ pub(super) fn locate_error(e: anyhow::Error, func: &Function, block_idx: usize, 
 /// precomputed (hand-built test functions), and for catch labels.
 #[cold]
 #[inline(never)]
-pub(super) fn label_target(block_map: &HashMap<String, usize>, label: &str) -> Result<usize> {
-    block_map.get(label).copied().with_context(|| format!("undefined block `{label}`"))
+pub(super) fn label_target(func: &Function, label: &str) -> Result<usize> {
+    crate::metadata::block_position(func, label).with_context(|| format!("undefined block `{label}`"))
 }
 
 /// The values did not match the integer type hints. Use the original Add,
