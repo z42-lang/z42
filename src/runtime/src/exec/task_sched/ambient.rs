@@ -2,16 +2,7 @@
 use super::{monotonic_ns, read_task_field, write_task_field, TaskRuntime, Value};
 use crate::exec::ThreadExecState;
 use crate::gc::Heap;
-
-#[inline]
-fn min_nonzero_deadline(a: i64, b: i64) -> i64 {
-    match (a > 0, b > 0) {
-        (true, true) => a.min(b),
-        (true, false) => a,
-        (false, true) => b,
-        (false, false) => 0,
-    }
-}
+use super::types::min_nonzero_deadline;
 
 impl TaskRuntime {
     pub(crate) fn current_cancel_node(&self, exec: &ThreadExecState) -> u64 {
@@ -85,11 +76,7 @@ impl TaskRuntime {
         };
         let tid = exec.current_task_id();
         if tid != 0 {
-            if let Some(prev) = self.tasks.with_mut(tid, |r| {
-                let prev = r.deadline_ns;
-                r.deadline_ns = min_nonzero_deadline(prev, new_dl);
-                prev
-            }) {
+            if let Some(prev) = self.tasks.push_deadline(tid, new_dl) {
                 return prev;
             }
         }
@@ -102,10 +89,7 @@ impl TaskRuntime {
     pub(crate) fn restore_deadline(&self, exec: &ThreadExecState, prev_deadline_ns: i64) {
         let tid = exec.current_task_id();
         if tid != 0 {
-            let updated = self.tasks.with_mut(tid, |r| {
-                r.deadline_ns = prev_deadline_ns;
-            });
-            if updated.is_some() {
+            if self.tasks.restore_deadline(tid, prev_deadline_ns) {
                 return;
             }
         }
@@ -120,10 +104,7 @@ impl TaskRuntime {
         }
         let tid = exec.current_task_id();
         if tid != 0 {
-            let updated = self.tasks.with_mut(tid, |r| {
-                r.active_cancel_node_id = bound_node;
-            });
-            if updated.is_some() {
+            if self.tasks.bind_cancel(tid, bound_node) {
                 return (prev_node, bound_node);
             }
         }
@@ -143,11 +124,7 @@ impl TaskRuntime {
             self.cancellation.unlink(source_node_id, bound_node);
         }
         let tid = exec.current_task_id();
-        let restored = tid != 0
-            && self
-                .tasks
-                .with_mut(tid, |r| r.active_cancel_node_id = prev_node)
-                .is_some();
+        let restored = tid != 0 && self.tasks.bind_cancel(tid, prev_node);
         if !restored {
             exec.set_ambient_cancel_node(prev_node);
         }
