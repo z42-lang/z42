@@ -305,6 +305,11 @@ struct Collector {
 
 impl Collector {
     fn note(&mut self, path: &[String]) {
+        match path.first().map(String::as_str) {
+            Some("z42_interp") => { self.refs.backends.insert("interp".into()); }
+            Some("z42_jit") => { self.refs.backends.insert("jit_rt".into()); }
+            _ => {}
+        }
         // Only paths that climb all the way to the crate root name core
         // domains. A sibling called "vm" can be an unrelated local module.
         let parents = path.iter().take_while(|segment| segment.as_str() == "super").count();
@@ -345,7 +350,8 @@ impl Collector {
             if i < consumed { continue; }
             match tree {
                 TokenTree::Group(g) => self.scan_tokens(&g.stream()),
-                TokenTree::Ident(id) if id == "crate" || id == "z42" || id == "super" => {
+                TokenTree::Ident(id) if id == "crate" || id == "z42" || id == "super"
+                    || id == "self" || id == "z42_interp" || id == "z42_jit" => {
                     let colon = |t: Option<&TokenTree>| matches!(t, Some(TokenTree::Punct(p)) if p.as_char() == ':');
                     let mut path = vec![id.to_string()];
                     let mut j = i + 1;
@@ -538,14 +544,9 @@ fn check_forbidden_deps(files: &[(String, FileRefs)]) -> Vec<String> {
     let mut violations = Vec::new();
     for (rel, refs) in files {
         let owner = owner_of(rel);
-        let shared = ["src/exec/ops/", "src/exec/call/", "src/exec/task_sched/"]
-            .iter().any(|prefix| rel.starts_with(prefix));
         for backend in &refs.backends {
-            if shared || (rel == "src/exec/async_cont.rs" && backend == "jit_rt")
-                || (rel.starts_with("src/exec/interp/") && backend == "jit_rt")
-                || (rel.starts_with("src/exec/jit_rt/") && backend == "interp")
-                || (rel == "src/exec/async_cont.rs" && backend == "interp")
-            {
+            // New execution modules are shared unless they belong to that backend.
+            if rel.starts_with("src/exec/") && !rel.starts_with(&format!("src/exec/{backend}/")) {
                 violations.push(format!("{rel}: concrete backend dependency on {backend}"));
             }
         }
@@ -1048,8 +1049,20 @@ fn shared_operations_and_backends_use_the_engine_boundary() {
         ("src/exec/async_cont.rs", "use super::interp::frame::Frame;"),
         ("src/exec/interp/run/mod.rs", "use crate::exec::{jit_rt, engine};"),
         ("src/exec/jit_rt/helpers/call.rs", "use crate::exec::interp;"),
+        ("src/exec/engine.rs", "use super::jit_rt::engine::ENGINE;"),
+        ("src/exec/exception.rs", "use z42_interp as plans;"),
+        ("src/exec/future/dispatch.rs", "fn f() { run!(z42_jit::entry()); }"),
+        ("src/exec/jit_rt/engine.rs", "use z42_interp::SuperInstr;"),
     ] {
         assert_eq!(check_forbidden_deps(&[(path.into(), scan_source(path, source))]).len(), 1, "{path}");
+    }
+    for (path, source) in [
+        ("src/components/api.rs", "use crate::exec::{interp, jit_rt};"),
+        ("src/exec/interp/run/mod.rs", "use z42_interp::SuperInstr;"),
+        ("src/exec/jit_rt/engine.rs", "use crate::exec::jit_rt::runtime;"),
+        ("src/exec/engine.rs", "#[cfg(test)] use crate::exec::interp;"),
+    ] {
+        assert!(check_forbidden_deps(&[(path.into(), scan_source(path, source))]).is_empty(), "{path}");
     }
 }
 

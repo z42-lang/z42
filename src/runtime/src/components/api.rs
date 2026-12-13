@@ -74,7 +74,9 @@ pub(super) fn attach_execution(ctx: &VmContext, mode: ExecMode, cfg: &crate::exe
             let code = components.execution_code(ExecutionRole::Optimizing)
                 .ok_or_else(|| anyhow::anyhow!("JIT component has no code lease"))?;
             ctx.core().exec().engines.retain_code(code);
-            ctx.core().exec().engines.register_jit_compiler(*compiler, *cfg)?;
+            ctx.core().exec().engines.register_jit_compiler(
+                &crate::exec::jit_rt::engine::ENGINE, *compiler, *cfg,
+            )?;
             anyhow::ensure!(execution_registered(ctx, ExecMode::Jit), "JIT component did not register its execution engine");
         }
         #[cfg(not(feature = "jit"))]

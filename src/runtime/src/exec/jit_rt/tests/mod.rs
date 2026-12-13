@@ -19,7 +19,9 @@ pub(super) mod test_support {
         let st = unsafe { query(core::ptr::null_mut(), JitCompilerApi::ID, JitCompilerApi::VERSION, &mut iface) };
         anyhow::ensure!(st == ComponentStatus::OK && !iface.api.is_null(), "z42-jit query_interface failed");
         let api = unsafe { *iface.api.cast::<JitCompilerApi>() };
-        vm.core().exec().engines.register_jit_compiler(api, crate::config::runtime_config().jit_config())
+        vm.core().exec().engines.register_jit_compiler(
+            &crate::exec::jit_rt::engine::ENGINE, api, crate::config::runtime_config().jit_config(),
+        )
     }
 
     pub(super) fn install<'a>(

@@ -204,7 +204,9 @@ fn jit_suspend_inside_try_catch_bypasses_catch_and_resumes_cleanly() {
         vm.core()
             .exec()
             .engines
-            .register_jit_compiler(api, crate::config::runtime_config().jit_config())
+            .register_jit_compiler(
+                &crate::exec::jit_rt::engine::ENGINE, api, crate::config::runtime_config().jit_config(),
+            )
             .expect("register jit compiler");
     }
 

@@ -275,11 +275,12 @@ impl EngineRegistry {
     #[cfg(feature = "jit")]
     pub(crate) fn register_jit_compiler(
         &self,
+        engine: &'static dyn Engine,
         compiler: z42_abi::component::JitCompilerApi,
         config: JitConfig,
     ) -> Result<()> {
         self.jit_compiler.set(compiler).map_err(|_| anyhow::anyhow!("JIT compiler already registered"))?;
-        self.register_jit(&super::jit_rt::engine::ENGINE, config)
+        self.register_jit(engine, config)
     }
     #[cfg(feature = "jit")]
     pub(crate) fn jit_compiler(&self) -> Result<z42_abi::component::JitCompilerApi> {
