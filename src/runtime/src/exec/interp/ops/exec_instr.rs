@@ -18,6 +18,7 @@
 /// pop their stack temporaries immediately instead of pinning ~6 KiB per z42 call
 /// frame across deep recursion on 1 MiB Windows debug thread stacks.
 
+use crate::exec::async_cont::Suspension;
 use crate::metadata::{Function, Module};
 use crate::{zpkg::Instruction, object::Value};
 use crate::zpkg::{
@@ -50,7 +51,7 @@ macro_rules! cached_token_of {
     };
 }
 
-/// Cold slow path for `__async_suspend` when a callee suspended (`has_async_cont()`).
+/// Capture a suspended call or task await outside the dispatch loop.
 #[cold]
 #[inline(never)]
 fn capture_async_suspend(
@@ -60,54 +61,14 @@ fn capture_async_suspend(
     block_idx: usize,
     instr_idx: usize,
     dst: u32,
-    args: &[u32],
+    suspension: Suspension<'_>,
 ) -> Result<Option<Value>> {
-    let call_site = ctx
-        .exec()
-        .top_vm_frame_site()
-        .map(|(_, pc)| pc)
-        .filter(|&pc| pc != u32::MAX)
-        .unwrap_or_else(|| func.linear_offset(block_idx as u32, instr_idx.saturating_sub(1) as u32));
-    let raw_val = args
-        .first()
-        .and_then(|&r| frame.regs.get(r as usize))
-        .copied()
-        .unwrap_or(Value::Null);
+    let stamp = match suspension {
+        Suspension::Call(_) => ctx.exec().top_vm_frame_site().map_or(u32::MAX, |(_, pc)| pc),
+        Suspension::AwaitTask => u32::MAX,
+    };
     crate::exec::async_cont::capture_frame(
-        ctx,
-        func,
-        block_idx,
-        instr_idx,
-        call_site,
-        dst,
-        raw_val,
-        &frame.regs,
-        frame.method_type_args,
-    )?;
-    Ok(Some(Value::Null))
-}
-
-#[cold]
-#[inline(never)]
-fn capture_async_await_task(
-    ctx: &VmContext,
-    frame: &Frame,
-    func: &Function,
-    block_idx: usize,
-    instr_idx: usize,
-    dst: u32,
-) -> Result<Option<Value>> {
-    let site = func.linear_offset(block_idx as u32, instr_idx as u32);
-    crate::exec::async_cont::capture_frame(
-        ctx,
-        func,
-        block_idx,
-        instr_idx,
-        site,
-        dst,
-        Value::Null,
-        &frame.regs,
-        frame.method_type_args,
+        ctx, func, block_idx, instr_idx, stamp, dst, suspension, &frame.regs, frame.method_type_args,
     )?;
     Ok(Some(Value::Null))
 }
@@ -411,13 +372,13 @@ pub fn exec_instr(
         Instruction::Builtin(insn) => {
             let BuiltinInsn { dst, name, args } = &**insn;
             if ctx.exec().has_async_cont() && name == "__async_suspend" {
-                return capture_async_suspend(ctx, frame, func, block_idx, instr_idx, *dst, args);
+                return capture_async_suspend(ctx, frame, func, block_idx, instr_idx, *dst, Suspension::Call(args));
             }
             let _site_idx = site_idx_of!(resolved, block_idx, instr_idx);
             let builtin_id = cached_token_of!(resolved, _site_idx, builtin_tokens).copied();
             let res = exec_call::builtin(ctx, module, frame, *dst, name, args, builtin_id)?;
             if name == "__await_task" && res.is_none() && ctx.exec().has_async_cont() {
-                return capture_async_await_task(ctx, frame, func, block_idx, instr_idx, *dst);
+                return capture_async_suspend(ctx, frame, func, block_idx, instr_idx, *dst, Suspension::AwaitTask);
             }
             return Ok(res);
         }
@@ -471,13 +432,13 @@ pub fn exec_instr(
         Instruction::Builtin(insn) => {
             let BuiltinInsn { dst, name, args } = &**insn;
             if ctx.exec().has_async_cont() && name == "__async_suspend" {
-                return capture_async_suspend(ctx, frame, func, block_idx, instr_idx, *dst, args);
+                return capture_async_suspend(ctx, frame, func, block_idx, instr_idx, *dst, Suspension::Call(args));
             }
             let site_idx = site_idx_of!(resolved, block_idx, instr_idx);
             let builtin_id = cached_token_of!(resolved, site_idx, builtin_tokens).copied();
             let res = exec_call::builtin(ctx, module, frame, *dst, name, args, builtin_id)?;
             if name == "__await_task" && res.is_none() && ctx.exec().has_async_cont() {
-                return capture_async_await_task(ctx, frame, func, block_idx, instr_idx, *dst);
+                return capture_async_suspend(ctx, frame, func, block_idx, instr_idx, *dst, Suspension::AwaitTask);
             }
             Ok(res)
         }
