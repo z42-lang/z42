@@ -5,18 +5,15 @@
 //!
 //! All tests serialize on `HOST_TEST_LOCK` because the embedded VM is a
 //! process singleton — concurrent tests would race on `session::HOST`.
-//! The end-to-end `load_invoke_hello_world` test is gated on
-//! `cfg(z42_have_embedding_hello)` so the suite still builds when
-//! the z42c toolchain / stdlib isn't built yet (e.g. CI agents that
-//! haven't run `xtask build stdlib`).
+//! The z42-test-fixtures feature consumes bytecode prepared by xtask.
 
 use std::ffi::CStr;
-#[cfg_attr(not(z42_have_embedding_hello), allow(unused_imports))]
+#[cfg_attr(not(feature = "z42-test-fixtures"), allow(unused_imports))]
 use std::ffi::CString;
 use std::os::raw::{c_char, c_void};
 use std::ptr;
 use std::sync::{Mutex, OnceLock};
-#[cfg(z42_have_embedding_hello)]
+#[cfg(feature = "z42-test-fixtures")]
 #[path = "../../tests/data/file_resolver.rs"]
 mod file_resolver;
 
@@ -394,12 +391,12 @@ fn load_zbc_before_init_returns_not_init() {
 
 /// Captures bytes written through the host stdout sink. Pointer to this
 /// struct is the `user_data` for `host_stdout_sink_callback`.
-#[cfg_attr(not(z42_have_embedding_hello), allow(dead_code))]
+#[cfg_attr(not(feature = "z42-test-fixtures"), allow(dead_code))]
  struct StdoutCapture {
     bytes: Mutex<Vec<u8>>,
 }
 
-#[cfg_attr(not(z42_have_embedding_hello), allow(dead_code))]
+#[cfg_attr(not(feature = "z42-test-fixtures"), allow(dead_code))]
 unsafe extern "C" fn host_stdout_sink_callback(
     bytes: *const c_char,
     length: usize,
@@ -429,7 +426,7 @@ fn project_root() -> std::path::PathBuf {
         .to_path_buf()
 }
 
-#[cfg(z42_have_embedding_hello)]
+#[cfg(feature = "z42-test-fixtures")]
 fn fixture_file_resolver() -> *mut c_void {
     static SOURCE: OnceLock<file_resolver::TestFileResolver> = OnceLock::new();
     let source = SOURCE.get_or_init(|| file_resolver::TestFileResolver {
@@ -440,7 +437,7 @@ fn fixture_file_resolver() -> *mut c_void {
 }
 
 #[test]
-#[cfg(z42_have_embedding_hello)]
+#[cfg(feature = "z42-test-fixtures")]
 fn load_invoke_hello_world() {
     let _g = test_lock();
     reset_host();
@@ -478,7 +475,7 @@ fn load_invoke_hello_world() {
     );
     assert!(!host.is_null());
 
-    let zbc_bytes: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedding_hello.zbc"));
+    let zbc_bytes: &[u8] = include_bytes!(concat!(env!("Z42_TEST_FIXTURE_DIR"), "/embedding_hello.zbc"));
     let mut module: *mut Z42Module = ptr::null_mut();
     let load_status = unsafe {
         z42_host_load_bytes(host, ptr::null(), zbc_bytes.as_ptr(), zbc_bytes.len(), &mut module)
@@ -535,7 +532,7 @@ fn load_invoke_hello_world() {
 /// Helper: run a host session against the embedding_hello fixture and
 /// hand the closure a fully-initialised `(Host*, Module*)` tuple. The
 /// session is shut down on the way out regardless of test outcome.
-#[cfg(z42_have_embedding_hello)]
+#[cfg(feature = "z42-test-fixtures")]
 fn with_hello_session<R>(
     capture: &Mutex<Vec<u8>>,
     body: impl FnOnce(*mut Z42Host, *mut Z42Module) -> R,
@@ -543,7 +540,7 @@ fn with_hello_session<R>(
     with_hello_session_mode(capture, Z42ExecMode::Interp, body)
 }
 
-#[cfg(z42_have_embedding_hello)]
+#[cfg(feature = "z42-test-fixtures")]
 fn with_hello_session_mode<R>(
     capture: &Mutex<Vec<u8>>, mode: Z42ExecMode,
     body: impl FnOnce(*mut Z42Host, *mut Z42Module) -> R,
@@ -562,7 +559,7 @@ fn with_hello_session_mode<R>(
         unsafe { z42_host_initialize(&cfg, &mut host) },
         Z42HostStatus::Ok
     );
-    let zbc_bytes: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedding_hello.zbc"));
+    let zbc_bytes: &[u8] = include_bytes!(concat!(env!("Z42_TEST_FIXTURE_DIR"), "/embedding_hello.zbc"));
     let mut module: *mut Z42Module = ptr::null_mut();
     let load_status = unsafe {
         z42_host_load_bytes(host, ptr::null(), zbc_bytes.as_ptr(), zbc_bytes.len(), &mut module)
@@ -576,7 +573,7 @@ fn with_hello_session_mode<R>(
 /// Capture-only sink used by H3 tests that don't care about extra
 /// formatting — the StdoutCapture in `load_invoke_hello_world` adds an
 /// `[host]` prefix; here we keep raw bytes for ordering assertions.
-#[cfg_attr(not(z42_have_embedding_hello), allow(dead_code))]
+#[cfg_attr(not(feature = "z42-test-fixtures"), allow(dead_code))]
 unsafe extern "C" fn host_simple_capture_sink(
     bytes: *const c_char,
     length: usize,
@@ -597,7 +594,7 @@ unsafe extern "C" fn host_simple_capture_sink(
 }
 
 #[test]
-#[cfg(z42_have_embedding_hello)]
+#[cfg(feature = "z42-test-fixtures")]
 fn resolve_entry_unknown_fqn_returns_entry_not_found() {
     let _g = test_lock();
     reset_host();
@@ -624,7 +621,7 @@ fn resolve_entry_unknown_fqn_returns_entry_not_found() {
 }
 
 #[test]
-#[cfg(z42_have_embedding_hello)]
+#[cfg(feature = "z42-test-fixtures")]
 fn invoke_arg_count_mismatch_returns_arg_mismatch() {
     let _g = test_lock();
     reset_host();
@@ -665,7 +662,7 @@ fn invoke_arg_count_mismatch_returns_arg_mismatch() {
 }
 
 #[test]
-#[cfg(z42_have_embedding_hello)]
+#[cfg(feature = "z42-test-fixtures")]
 fn z42_throw_escapes_as_vm_exception_with_message() {
     let _g = test_lock();
     reset_host();
@@ -704,7 +701,7 @@ fn z42_throw_escapes_as_vm_exception_with_message() {
 }
 
 #[test]
-#[cfg(z42_have_embedding_hello)]
+#[cfg(feature = "z42-test-fixtures")]
 fn named_startup_misses_do_not_read_application_vfs() {
     use std::sync::Arc;
 
@@ -727,7 +724,7 @@ fn named_startup_misses_do_not_read_application_vfs() {
         stdout: Some(Box::new(move |bytes| output.lock().unwrap().extend_from_slice(bytes))),
         ..Default::default()
     }).unwrap();
-    let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/embedding_hello.zbc"));
+    let bytes = include_bytes!(concat!(env!("Z42_TEST_FIXTURE_DIR"), "/embedding_hello.zbc"));
     let module = host.load_bytes(Some("hello.zbc"), bytes).unwrap();
     let entry = host.resolve_entry(&module, "Embedding.Hello.Main").unwrap();
     host.invoke(&entry, &[]).unwrap();
@@ -735,7 +732,7 @@ fn named_startup_misses_do_not_read_application_vfs() {
 }
 
 #[test]
-#[cfg(z42_have_embedding_hello)]
+#[cfg(feature = "z42-test-fixtures")]
 fn resolver_both_unset_load_zbc_succeeds_if_zbc_self_contained() {
     let _g = test_lock();
     reset_host();
@@ -752,7 +749,7 @@ fn resolver_both_unset_load_zbc_succeeds_if_zbc_self_contained() {
         Z42HostStatus::Ok
     );
 
-    let zbc_bytes: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedding_hello.zbc"));
+    let zbc_bytes: &[u8] = include_bytes!(concat!(env!("Z42_TEST_FIXTURE_DIR"), "/embedding_hello.zbc"));
     let mut module: *mut Z42Module = ptr::null_mut();
     let status = unsafe {
         z42_host_load_bytes(host, ptr::null(), zbc_bytes.as_ptr(), zbc_bytes.len(), &mut module)
@@ -776,7 +773,7 @@ fn resolver_both_unset_load_zbc_succeeds_if_zbc_self_contained() {
 }
 
 #[test]
-#[cfg(z42_have_embedding_hello)]
+#[cfg(feature = "z42-test-fixtures")]
 fn resolver_corelib_miss_then_console_writeline_fails_at_invoke() {
     let _g = test_lock();
     reset_host();
@@ -790,7 +787,7 @@ fn resolver_corelib_miss_then_console_writeline_fails_at_invoke() {
         Z42HostStatus::Ok
     );
 
-    let zbc_bytes: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedding_hello.zbc"));
+    let zbc_bytes: &[u8] = include_bytes!(concat!(env!("Z42_TEST_FIXTURE_DIR"), "/embedding_hello.zbc"));
     let mut module: *mut Z42Module = ptr::null_mut();
     assert_eq!(
         unsafe { z42_host_load_bytes(host, ptr::null(), zbc_bytes.as_ptr(), zbc_bytes.len(), &mut module) },
@@ -822,7 +819,7 @@ fn resolver_corelib_miss_then_console_writeline_fails_at_invoke() {
 }
 
 /// Resolve + invoke a zero-arg `Embedding.Hello.<name>` and return the raw result.
-#[cfg(z42_have_embedding_hello)]
+#[cfg(feature = "z42-test-fixtures")]
 fn invoke_hello_fn(host: *mut Z42Host, module: *mut Z42Module, name: &str) -> z42_abi::Z42Value {
     let fqn = CString::new(format!("Embedding.Hello.{name}")).unwrap();
     let mut entry: *mut Z42Entry = ptr::null_mut();
@@ -847,7 +844,7 @@ fn invoke_hello_fn(host: *mut Z42Host, module: *mut Z42Module, name: &str) -> z4
 /// First seen on wasm (`Platform.IsWasm()` always false) but the path is shared by every
 /// embedding. Also pins "once per module": a second invoke must not re-run the initializers.
 #[test]
-#[cfg(z42_have_embedding_hello)]
+#[cfg(feature = "z42-test-fixtures")]
 fn invoke_sees_initialized_static_fields() {
     let _g = test_lock();
     reset_host();
@@ -869,7 +866,7 @@ fn invoke_sees_initialized_static_fields() {
 
 /// Sink that shuts the host down from inside the callback — a host reacting
 /// to program output by tearing the VM down.
-#[cfg(z42_have_embedding_hello)]
+#[cfg(feature = "z42-test-fixtures")]
 unsafe extern "C" fn host_shutdown_sink(_bytes: *const c_char, _length: usize, _user_data: *mut c_void) {
     let _ = unsafe { z42_host_shutdown(current_host()) };
 }
@@ -878,7 +875,7 @@ unsafe extern "C" fn host_shutdown_sink(_bytes: *const c_char, _length: usize, _
 /// sink callback under the sink slot's read lock; a callback calling back into
 /// an API that takes either write lock (`shutdown` takes both) deadlocked.
 #[test]
-#[cfg(z42_have_embedding_hello)]
+#[cfg(feature = "z42-test-fixtures")]
 fn sink_callback_can_shut_down_the_host_mid_invoke() {
     let _g = test_lock();
     reset_host();
@@ -890,7 +887,7 @@ fn sink_callback_can_shut_down_the_host_mid_invoke() {
         cfg.file_resolver_user_data = fixture_file_resolver();
         let mut host: *mut Z42Host = ptr::null_mut();
         assert_eq!(unsafe { z42_host_initialize(&cfg, &mut host) }, Z42HostStatus::Ok);
-        let zbc_bytes: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedding_hello.zbc"));
+        let zbc_bytes: &[u8] = include_bytes!(concat!(env!("Z42_TEST_FIXTURE_DIR"), "/embedding_hello.zbc"));
         let mut module: *mut Z42Module = ptr::null_mut();
         assert_eq!(
             unsafe { z42_host_load_bytes(host, ptr::null(), zbc_bytes.as_ptr(), zbc_bytes.len(), &mut module) },
@@ -918,7 +915,7 @@ fn sink_callback_can_shut_down_the_host_mid_invoke() {
 /// returns `Z42_HOST_ERR_FATAL` with the report; the z42 `catch` / `finally` around
 /// the recursion never run.
 #[test]
-#[cfg(z42_have_embedding_hello)]
+#[cfg(feature = "z42-test-fixtures")]
 fn invoke_deep_recursion_is_fatal() {
     let _g = test_lock();
     let _f = crate::exec::stack_guard::FATAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1000,7 +997,7 @@ fn a_module_handle_does_not_alias_a_reinitialized_session() {
 }
 
 #[test]
-#[cfg(z42_have_embedding_hello)]
+#[cfg(feature = "z42-test-fixtures")]
 fn an_entry_handle_does_not_alias_a_reinitialized_session() {
     let _g = test_lock();
     reset_host();

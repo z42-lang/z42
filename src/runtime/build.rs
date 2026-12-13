@@ -1,11 +1,7 @@
-#[path = "build_support/fixture_vm.rs"]
-mod fixture_vm;
-
 use std::{
     env,
     error::Error,
-    path::{Path, PathBuf},
-    process::Command,
+    path::PathBuf,
 };
 
 fn main() -> Result<(), Box<dyn Error>> { host_build() }
@@ -49,8 +45,6 @@ fn host_build() -> Result<(), Box<dyn Error>> {
     }
     // Allow rustc to recognise our custom cfg without warning.
     println!("cargo:rustc-check-cfg=cfg(z42_skip_native_poc)");
-    println!("cargo:rustc-check-cfg=cfg(z42_have_z42c)");
-    println!("cargo:rustc-check-cfg=cfg(z42_have_embedding_hello)");
     println!("cargo:rerun-if-env-changed=Z42_SKIP_NATIVE_POC");
     // Auto-skip the C PoC when the build environment can't compile it:
     //   - explicit opt-out (Z42_SKIP_NATIVE_POC=1)
@@ -111,93 +105,5 @@ fn host_build() -> Result<(), Box<dyn Error>> {
     let out_dir = env::var("OUT_DIR")?;
     println!("cargo:rustc-link-search=native={out_dir}");
 
-    // ── z42 test fixtures (C7 native e2e + embedding hello) ────────────
-    //
-    // The Rust integration tests `z42_source_calls_numz42_via_native_attr`
-    // (cfg z42_have_z42c) and `host::embedding_tests::load_invoke_hello_world`
-    // (cfg z42_have_embedding_hello) each consume a `.zbc` compiled from a fixture source.
-    // C#/dotnet was removed  — these now compile
-    // with z42c (z42vm + z42c.driver.zpkg), mirroring `xtask regen`'s
-    // _compileCase. When no warm z42c toolchain is present (e.g. the initial
-    // cold cargo build, before stdlib/z42c are built), the fixtures are
-    // skipped and their tests opt out — no hard build dependency.
-    //
-    // ⚠️ 整块由 `z42-test-fixtures` feature 门控，默认**关闭**。
-    //
-    // 原因（fix-build-rs-zpkg-invalidation）：下面的
-    // `rerun-if-changed=<z42c.driver.zpkg>` 在构建期形成一个环——
-    //     z42vm(Rust) ──要它才能跑──> z42c ──产出──> z42c.driver.zpkg
-    //          ↑                                          │
-    //          └────── build.rs rerun-if-changed ─────────┘
-    // 而 `xtask build compiler` 每轮都重写 driver.zpkg，于是**下一次** cargo 判定
-    // build script 陈旧 → 整个 crate graph（lib z42 → z42vm → 各 cdylib）全量重编。
-    // 实测：warm 树上仅 `touch` 一下 driver.zpkg 就会让 release 全量重编（debug 只需秒级，故只在
-    // release 上致命）。CI 的 ci-bootstrap 每个 job 都踩一次，一次 run 踩 7 次。
-    //
-    // 这是**纯测试便利设施**（编两个 fixture）被挂进了所有人的构建关键路径。
-    // 门控后：普通 release 构建根本不声明这条依赖 → 环在非测试路径上断开；
-    // 只有 `xtask test runtime` / CI 的 Rust 单测步骤显式带 feature 时才接上，
-    // 那些路径本来就要跑 z42c，覆盖面不变。
-    println!("cargo:rerun-if-changed=build_support/fixture_vm.rs");
-    let want_fixtures = env::var_os("CARGO_FEATURE_Z42_TEST_FIXTURES").is_some();
-    let project_root = manifest_dir.parent().and_then(Path::parent);
-    if let (true, Some(root)) = (want_fixtures, project_root) {
-        // z42c.driver is self-contained: its 6 z42c.* siblings are bundled into its
-        // own dist by `z42c build` (simplify-compiler-build). So Z42_LIBS supplies
-        // only the stdlib — the driver's siblings resolve from its own dir (z42vm's
-        // entry-zpkg dir + libs search). Both produced by `xtask build stdlib`.
-        let driver = root
-            .join("artifacts/build/compiler/z42c.driver/release/dist/z42c.driver.zpkg");
-        let home = root.join("artifacts/intermediate/libraries/flat/release");
-        println!("cargo:rerun-if-env-changed=Z42_RUNTIME_LIBRARY");
-        let configured = env::var_os("Z42_RUNTIME_LIBRARY");
-        let vm = fixture_vm::find_z42vm(root, configured.as_deref().map(Path::new));
-        let ready = driver.is_file() && vm.is_some();
-        println!("cargo:rerun-if-changed={}", driver.display());
-
-        let c7_src = manifest_dir.join("tests/data/z42_native_e2e/source.z42");
-        if c7_src.is_file() {
-            println!("cargo:rerun-if-changed={}", c7_src.display());
-            if ready {
-                let out = PathBuf::from(&out_dir).join("z42_native_e2e_source.zbc");
-                if z42c_emit_zbc(vm.as_ref().ok_or("fixture compiler unavailable")?, &driver, &home, &c7_src, &out) {
-                    println!("cargo:rustc-cfg=z42_have_z42c");
-                } else {
-                    println!("cargo:warning=z42c failed compiling C7 fixture; e2e test will be skipped");
-                }
-            } else {
-                println!("cargo:warning=no warm z42c toolchain (run `xtask build stdlib`); C7 e2e test will be skipped");
-            }
-        }
-
-        let emb_src = manifest_dir.join("tests/data/embedding_hello/source.z42");
-        if emb_src.is_file() && ready {
-            println!("cargo:rerun-if-changed={}", emb_src.display());
-            let out = PathBuf::from(&out_dir).join("embedding_hello.zbc");
-            if z42c_emit_zbc(vm.as_ref().ok_or("fixture compiler unavailable")?, &driver, &home, &emb_src, &out) {
-                println!("cargo:rustc-cfg=z42_have_embedding_hello");
-                println!("cargo:rustc-env=Z42_EMBEDDING_TEST_LIBS={}", home.display());
-            }
-        }
-    }
     Ok(())
-}
-
-/// Compile a single `.z42` → `.zbc` via z42c (z42vm running z42c.driver.zpkg),
-/// mirroring `xtask regen`'s _compileCase. `driver_home` is Z42_LIBS (stdlib); the
-/// driver's z42c.* siblings resolve from the driver's own dir (bundled, self-
-/// contained exe). Returns true on success.
-fn z42c_emit_zbc(vm: &Path, driver: &Path, driver_home: &Path, src: &Path, out: &Path) -> bool {
-    Command::new(vm)
-        .arg(driver)
-        .arg("--mode")
-        .arg("interp")
-        .arg("--")
-        .arg("--emit-zbc")
-        .arg(src)
-        .arg(out)
-        .env("Z42_LIBS", driver_home)
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
 }

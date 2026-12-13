@@ -131,9 +131,9 @@ pub fn test_interp_run_returning(
 #[cfg(feature = "jit-test-support")]
 #[doc(hidden)]
 pub fn test_embedding_hello() -> Option<(&'static [u8], &'static str)> {
-    #[cfg(z42_have_embedding_hello)]
-    { Some((include_bytes!(concat!(env!("OUT_DIR"), "/embedding_hello.zbc")), env!("Z42_EMBEDDING_TEST_LIBS"))) }
-    #[cfg(not(z42_have_embedding_hello))]
+    #[cfg(feature = "z42-test-fixtures")]
+    { Some((include_bytes!(concat!(env!("Z42_TEST_FIXTURE_DIR"), "/embedding_hello.zbc")), env!("Z42_EMBEDDING_TEST_LIBS"))) }
+    #[cfg(not(feature = "z42-test-fixtures"))]
     { None }
 }
 
