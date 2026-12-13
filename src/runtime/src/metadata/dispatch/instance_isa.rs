@@ -10,17 +10,23 @@ fn next_generation() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+const FRONT_SLOTS: usize = 64;
+
 thread_local! {
-    static INSTANCE_FRONT: [std::cell::Cell<(u64, InstanceKey, bool)>; 32] =
-        const { [const { std::cell::Cell::new((0, (0, 0, 0), false)) }; 32] };
+    static INSTANCE_FRONT: [std::cell::Cell<(u64, InstanceKey, bool)>; FRONT_SLOTS] =
+        const { [const { std::cell::Cell::new((0, (0, 0, 0), false)) }; FRONT_SLOTS] };
 }
 
-// Sequential groups of type arguments may differ only above the low five bits.
-// Fold adjacent groups into the index. Only a full key match proves identity.
+// Keep adjacent targets together, but stagger receivers and argument groups
+// by different odd strides. Fold the high argument bits for power-of-two strides.
+// This only selects a candidate. A hit still requires the full key and generation.
 #[inline]
 fn slot((def, args, target): InstanceKey) -> usize {
-    let group = args >> 5;
-    (def ^ args.wrapping_mul(17) ^ group ^ (group >> 1) ^ target.wrapping_mul(7)) as usize & 31
+    let index = def.wrapping_mul(17)
+        .wrapping_add(args.wrapping_mul(9))
+        .wrapping_add(args >> 6)
+        .wrapping_add(target);
+    index as usize & (FRONT_SLOTS - 1)
 }
 
 pub(in crate::metadata) struct InstanceIsa {
