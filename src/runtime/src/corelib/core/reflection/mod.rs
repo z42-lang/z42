@@ -90,7 +90,7 @@ use properties::property_accessor;
 use type_object::{
     alloc_member, alloc_member_with_native, alloc_named, build_constructed_type, canonical_type_name,
     declaration_key, declaration_owner_name, instantiation_desc, intern_member, make_array_type,
-    make_constructed_type_from_values, member_assembly_of, member_handle_of,
+    member_assembly_of, member_handle_of,
     primitive_fqn, projected_declaring_type, read_obj_slot, reflected_owner_desc, reflected_type_key,
     resolve_named_type, simple_method_name, split_generic_args, type_handle, type_handle_of,
     write_published_slot,

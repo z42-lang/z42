@@ -40,7 +40,9 @@ pub(super) fn member_subst(ty: &Value) -> Option<MemberSubst> {
 pub(super) fn projected_base_type(
     ctx: &VmContext, definition: &TypeDesc, subst: &MemberSubst,
 ) -> Option<Value> {
-    projected_member_type(ctx, definition.base_type_template()?, subst, &[])
+    let template = definition.base_type_template()?;
+    let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(&subst.reflected_type));
+    Some(SignatureScope::new(ctx, assembly, Some(subst), &[]).materialize(template))
 }
 
 /// Member signatures must use the arguments of the class that declared them.
@@ -124,25 +126,9 @@ pub(super) fn projected_member_type(
     if let Some(argument) = subst.argument(tag, shadowed) {
         return Some(argument);
     }
-    if let Some(elem) = tag.strip_suffix("[]") {
-        let element = projected_member_type(ctx, elem, subst, shadowed)?;
-        let name = type_value_arg_name(&element).unwrap_or_else(|| elem.to_string());
-        return Some(make_array_type(ctx, &name, element));
-    }
-    let (definition, arguments) = tag.strip_suffix('>')?.split_once('<')?;
-    let args = split_generic_args(arguments);
-    // Resolving a sibling or the generic definition may run a lazy initializer.
-    let mut roots = ProjectionRoots::new(ctx);
-    let projections: Vec<_> = args.iter().map(|arg| {
-        projected_member_type(ctx, arg, subst, shadowed).map(|value| roots.pin(value))
-    }).collect();
-    if projections.iter().all(Option::is_none) {
-        return None;
-    }
-    let arguments = projections.into_iter().zip(args).map(|(projection, arg)| {
-        projection.unwrap_or_else(|| roots.pin(make_type_from_name(ctx, &arg)))
-    }).collect();
-    Some(make_constructed_type_from_values(ctx, definition.trim(), arguments))
+    let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(&subst.reflected_type));
+    let scope = SignatureScope::new(ctx, assembly, Some(subst), shadowed);
+    scope.references_argument(tag).then(|| scope.materialize(tag))
 }
 
 /// Retain the name-based fallback for inherited metadata without its declaring
@@ -211,6 +197,14 @@ impl<'a> SignatureScope<'a> {
             || matches!(wanted, ReflectedTypeKey::Symbol(name) if name.as_ref() == canonical_type_name(tag)),
             |td| declaration_key(&td) == *wanted,
         )
+    }
+
+    // An unprojected declaration may need its specialized layout descriptor.
+    fn references_argument(&self, tag: &str) -> bool {
+        let tag = tag.trim().trim_end_matches("[]").trim_end();
+        self.argument(tag).is_some() || generic_expression(tag).is_some_and(|(_, args)| {
+            split_generic_args(args).iter().any(|arg| self.references_argument(arg))
+        })
     }
 
     pub(super) fn materialize(&self, tag: &str) -> Value {
