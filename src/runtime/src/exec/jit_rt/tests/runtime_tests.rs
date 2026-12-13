@@ -344,3 +344,63 @@ fn native_argument_failure_bypasses_managed_catches() {
     let Some(Value::Str(text)) = crate::exec::jit_rt::helpers::take_exception(&vm) else { panic!() };
     assert!(text.contains("undefined register %3"));
 }
+
+#[test]
+fn cold_indirect_call_preserves_throw_and_rejects_invalid_arguments() {
+    use crate::object::tokens::FnId;
+    let module = module_of(vec![returns("ok", 11), throws("fail", 42)]);
+    let vm = VmContext::new();
+    install_tuned(&vm, &module, |rt| rt.jit_threshold = u32::MAX);
+    let mut frame = JitFrame::new(&vm, 2, &[]);
+    for (id, indices) in [(0, &[][..]), (1, &[][..]), (0, &[99][..])] {
+        frame.regs[0] = Value::FuncRef(FnId(id));
+        frame.regs[1] = Value::I64(7);
+        let status = unsafe {
+            crate::exec::jit_rt::helpers::closure::jit_call_indirect(
+                &mut frame, &*vm, 1, 0, indices.as_ptr(), indices.len(), 0,
+            )
+        };
+        if !indices.is_empty() {
+            assert_eq!(status, 1);
+            assert!(crate::exec::stack_guard::is_fatal(&vm));
+            let Some(Value::Str(text)) = vm.exec().take_exception() else { panic!() };
+            assert!(text.contains("undefined register %99"));
+        } else if id == 1 {
+            assert_eq!(status, 1);
+            assert!(!crate::exec::stack_guard::is_fatal(&vm));
+            assert!(matches!(vm.exec().take_exception(), Some(Value::I64(42))));
+        } else {
+            assert_eq!(status, 0);
+            assert!(matches!(frame.regs[1], Value::I64(11)));
+            continue;
+        }
+        assert!(matches!(frame.regs[1], Value::I64(7)));
+    }
+}
+
+#[test]
+fn fallback_preserves_struct_slot_only_on_suspension() {
+    use crate::exec::jit_rt::helpers::store_fallback;
+    use crate::exec::outcome::ExecOutcome;
+    let vm = VmContext::new();
+    let mut regs = [Value::StructRef { idx: 5, frame_id: 9 }, Value::I64(7)];
+    for dst in [0, 1] {
+        assert_eq!(store_fallback(&vm, &mut regs, dst, Ok(ExecOutcome::Suspended)), 0);
+    }
+    assert!(matches!(regs[0], Value::StructRef { idx: 5, frame_id: 9 }));
+    assert!(matches!(regs[1], Value::Null));
+    assert_eq!(store_fallback(&vm, &mut regs, 0, Ok(ExecOutcome::Returned(None))), 0);
+    assert!(matches!(regs[0], Value::Null));
+}
+
+#[test]
+fn fallback_internal_error_is_not_a_managed_throw() {
+    let vm = VmContext::new();
+    let mut regs = [Value::I64(7)];
+    let result = Err(anyhow::anyhow!("invalid call frame"));
+    assert_eq!(crate::exec::jit_rt::helpers::store_fallback(&vm, &mut regs, 0, result), 1);
+    assert!(crate::exec::stack_guard::is_fatal(&vm));
+    assert!(matches!(regs[0], Value::I64(7)));
+    let Some(Value::Str(text)) = vm.exec().take_exception() else { panic!() };
+    assert!(text.contains("invalid call frame"));
+}

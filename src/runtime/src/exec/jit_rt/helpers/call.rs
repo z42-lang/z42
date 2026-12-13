@@ -209,20 +209,8 @@ unsafe fn call_interp(
             return 0;
         }
     }
-    match crate::exec::invoke_args(vm, module, callee, crate::exec::args::CallArgs::Registers { regs: &frame_ref.regs, indices: arg_regs }, mta) {
-        Ok(crate::exec::outcome::ExecOutcome::Returned(ret)) => {
-            frame_ref.regs[dst as usize] = ret.unwrap_or(Value::Null);
-            0
-        }
-        Ok(crate::exec::outcome::ExecOutcome::Suspended) => {
-            if !matches!(frame_ref.regs.get(dst as usize), Some(Value::StructRef { .. })) {
-                frame_ref.regs[dst as usize] = Value::Null;
-            }
-            0
-        }
-        Ok(crate::exec::outcome::ExecOutcome::Thrown(val)) => { set_exception(vm, val); 1 }
-        Err(e) => { set_exception(vm, Value::Str(e.to_string().into())); 1 }
-    }
+    let result = crate::exec::invoke_args(vm, module, callee, CallArgs::Registers { regs: &frame_ref.regs, indices: arg_regs }, mta);
+    super::store_fallback(vm, &mut frame_ref.regs, dst, result)
 }
 
 /// Package-init then type-init barrier for a static call of `callee`; `Some` = the

@@ -16,7 +16,7 @@
 use crate::object::tokens::FnId;
 use crate::object::Value;
 
-use crate::exec::jit_rt::runtime::frame::{FnEntry, JitFrame};
+use crate::exec::jit_rt::runtime::frame::JitFrame;
 use crate::vm::VmContext;
 use crate::exec::args::CallArgs;
 use super::{set_exception, vm_ctx_ref};
@@ -156,69 +156,34 @@ pub(crate) unsafe extern "C" fn jit_call_indirect(
         {
             let mut values = Vec::with_capacity(count);
             values.extend(env_val_opt);
-            values.extend(user_regs.iter().map(|&register| frame_ref.regs[register as usize].clone()));
+            for &index in user_regs {
+                match super::argument(&frame_ref.regs, index) {
+                    Ok(value) => values.push(value),
+                    Err(error) => return super::raise(ctx, error.into()),
+                }
+            }
             vm_ctx.exec().set_top_frame_pc(caller_offset);
             let frame_id = super::struct_ops::frame_id_of(frame_ref, ctx);
-            return match crate::exec::indirect_return::invoke(
+            let result = crate::exec::indirect_return::invoke(
                 vm_ctx, super::jit_module(ctx), function, id.0 as usize, frame_id, values,
-            ) {
-                Ok(crate::exec::outcome::ExecOutcome::Returned(value)) => {
-                    frame_ref.regs[dst as usize] = value.unwrap_or(Value::Null); 0
-                }
-                Ok(crate::exec::outcome::ExecOutcome::Suspended) => {
-                    if !matches!(frame_ref.regs.get(dst as usize), Some(Value::StructRef { .. })) {
-                        frame_ref.regs[dst as usize] = Value::Null;
-                    }
-                    0
-                }
-                Ok(crate::exec::outcome::ExecOutcome::Thrown(value)) => { set_exception(vm_ctx, value); 1 }
-                Err(error) => { set_exception(vm_ctx, Value::Str(error.to_string().into())); 1 }
-            };
+            );
+            return super::store_fallback(vm_ctx, &mut frame_ref.regs, dst, result);
         }
     }
 
-    // 2) The slot table, by id: no hashing, no name. runtime-jit-tiering Phase 1b: tiered —
-    //    a cold (below-threshold) or interp-only target resolves to None and is run on the
-    //    interpreter with the already-assembled `args` (env prepended for closures, exactly
-    //    as the native path receives it). At the threshold it compiles and subsequent
-    //    indirect calls take the native path.
-    let entry: &FnEntry = match rt.resolve_fn_by_id_tiered(&*ctx, id.0 as usize) {
-        Some(e) => e,
-        None => {
-            let module = super::jit_module(ctx);
-            let Some(callee) = rt.fn_of(id.0 as usize) else {
-                set_exception(vm_ctx, Value::Str(format!(
-                    "CallIndirect: function id {} is not registered in this VM", id.0).into()));
-                return 1;
-            };
-            // Cold path only: the interpreter takes the args as one `Vec` (env first).
-            let mut args: Vec<Value> = Vec::with_capacity(args_len + env_val_opt.is_some() as usize);
-            args.extend(env_val_opt);
-            args.extend(user_regs.iter().map(|&r| frame_ref.regs[r as usize].clone()));
-            vm_ctx.exec().set_top_frame_pc(caller_offset);
-            return match crate::exec::invoke(vm_ctx, module, callee, &args) {
-                Ok(crate::exec::outcome::ExecOutcome::Returned(ret)) => {
-                    frame_ref.regs[dst as usize] = ret.unwrap_or(Value::Null); 0
-                }
-                Ok(crate::exec::outcome::ExecOutcome::Suspended) => {
-                    if !matches!(frame_ref.regs.get(dst as usize), Some(Value::StructRef { .. })) {
-                        frame_ref.regs[dst as usize] = Value::Null;
-                    }
-                    0
-                }
-                Ok(crate::exec::outcome::ExecOutcome::Thrown(val)) => { set_exception(vm_ctx, val); 1 }
-                Err(e) => { set_exception(vm_ctx, Value::Str(e.to_string().into())); 1 }
-            };
-        }
-    };
-
-    // 3) Build the callee frame straight from the caller's registers (env, when a
-    //    closure was invoked, is the implicit first parameter — reg 0 like a receiver)
-    //    and run it (GC-root enrolment + trace row in `enter_compiled`).
     let args = match env_val_opt {
         Some(receiver) => CallArgs::Receiver { receiver, regs: &frame_ref.regs, indices: user_regs },
         None => CallArgs::Registers { regs: &frame_ref.regs, indices: user_regs },
     };
     vm_ctx.exec().set_top_frame_pc(caller_offset);
+    let Some(entry) = rt.resolve_fn_by_id_tiered(&*ctx, id.0 as usize) else {
+        let Some(callee) = rt.fn_of(id.0 as usize) else {
+            set_exception(vm_ctx, Value::Str(format!(
+                "CallIndirect: function id {} is not registered in this VM", id.0).into()));
+            return 1;
+        };
+        let result = crate::exec::invoke_args(vm_ctx, super::jit_module(ctx), callee, args, &[]);
+        return super::store_fallback(vm_ctx, &mut frame_ref.regs, dst, result);
+    };
     super::call_with_args(vm_ctx, entry, args, &[]).store_into(&mut frame_ref.regs, dst)
 }

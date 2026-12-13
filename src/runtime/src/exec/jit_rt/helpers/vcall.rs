@@ -124,10 +124,13 @@ unsafe fn vcall_impl(
         // caller 帧（arity 1 由解析路保证），与 receiver（resolved.this，装箱）做 payload
         // 级比较（镜像 interp exec_vcall 的同臂）。
         VCallTarget::StructValueEq => {
-            let other = frame_ref.regs[arg_regs[0] as usize].clone();
+            let other = match super::argument(&frame_ref.regs, arg_regs[0]) {
+                Ok(value) => value,
+                Err(error) => return super::raise(ctx, error.into()),
+            };
             match crate::exec::ops::object::struct_value_eq(vm_ctx, &resolved.this, &other) {
                 Ok(eq) => { frame_ref.regs[dst as usize] = Value::Bool(eq); 0 }
-                Err(e) => { set_exception(vm_ctx, Value::Str(e.to_string().into())); 1 }
+                Err(e) => super::raise(ctx, e.into()),
             }
         }
         // fix-call-arity-skew: signature mismatch under the site's key → catchable throw.
@@ -192,18 +195,6 @@ unsafe fn invoke_interp(
             return unsafe { crate::exec::jit_rt::runtime::forward::call_forward(frame_ref, ctx, dst, func, id, Some(this), arg_regs) };
         }
     }
-    match crate::exec::invoke_args(vm_ctx, module, func, crate::exec::args::CallArgs::Receiver { receiver: this, regs: &frame_ref.regs, indices: arg_regs }, mta)
-    {
-        Ok(crate::exec::outcome::ExecOutcome::Returned(ret)) => {
-            frame_ref.regs[dst as usize] = ret.unwrap_or(Value::Null); 0
-        }
-        Ok(crate::exec::outcome::ExecOutcome::Suspended) => {
-            if !matches!(frame_ref.regs.get(dst as usize), Some(Value::StructRef { .. })) {
-                frame_ref.regs[dst as usize] = Value::Null;
-            }
-            0
-        }
-        Ok(crate::exec::outcome::ExecOutcome::Thrown(val)) => { set_exception(vm_ctx, val); 1 }
-        Err(e) => { set_exception(vm_ctx, Value::Str(e.to_string().into())); 1 }
-    }
+    let result = crate::exec::invoke_args(vm_ctx, module, func, CallArgs::Receiver { receiver: this, regs: &frame_ref.regs, indices: arg_regs }, mta);
+    super::store_fallback(vm_ctx, &mut frame_ref.regs, dst, result)
 }
