@@ -76,6 +76,21 @@ fn reg_file_len_writes_exceed_params() {
 }
 
 #[test]
+fn reg_file_len_reserves_struct_allocation_destinations() {
+    // The JIT allocates a fixed frame before either helper runs.
+    for alloc in [
+        Instruction::StructAlloc(Box::new(super::StructAllocInsn {
+            dst: 7, type_name: "Demo.Pair".into(), size: 8,
+        })),
+        Instruction::MethodStructAlloc { dst: 7, param_index: 0 },
+    ] {
+        let mut f = fn_with_block_sizes(&[0]);
+        f.blocks[0].instructions.push(alloc);
+        assert_eq!(f.reg_file_len(), 8);
+    }
+}
+
+#[test]
 fn reg_file_len_folds_unreferenced_catch_reg() {
     // The catch reg (%7) is written only by the runtime at catch-install — no
     // instruction has it as `dst`. `reg_file_len` must still fold it in, else

@@ -66,6 +66,38 @@ fn jit(vm: &VmContext, m: &Module, name: &str) -> Value {
     }
 }
 
+#[cfg(feature = "jit")]
+#[test]
+fn copy_outside_the_frame_is_rejected_even_with_type_hints() {
+    use crate::zpkg::IrType;
+    let mut copy = func("typed", vec![Instruction::Copy { dst: 0, src: 1 }], 0);
+    copy.reg_types = Box::new([IrType::I64, IrType::I64]);
+    let mut stringify = func("unsigned", vec![Instruction::ToStr { dst: 0, src: 1 }], 0);
+    stringify.reg_types = Box::new([IrType::Str, IrType::U64]);
+    let m = module_of(&[], vec![copy, stringify]);
+    let vm = VmContext::new();
+    let rt = super::test_support::install(&vm, &m, crate::config::runtime_config().jit_config()).unwrap();
+    for id in 0..2 {
+        assert!(rt.resolve_fn_by_id(&vm, id).is_none(), "{}", m.functions[id].name);
+    }
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn copy_outside_the_frame_is_rejected_before_native_code_runs() {
+    let m = module_of(&[], vec![
+        func("bad", vec![Instruction::Copy { dst: 0, src: 99 }], 0),
+        func("valid", vec![
+            Instruction::ConstI64 { dst: 1, val: 42 },
+            Instruction::Copy { dst: 0, src: 1 },
+        ], 0),
+    ]);
+    let vm = VmContext::new();
+    let rt = super::test_support::install(&vm, &m, crate::config::runtime_config().jit_config()).unwrap();
+    assert!(rt.resolve_fn_by_id(&vm, 1).is_some());
+    assert!(rt.resolve_fn_by_id(&vm, 0).is_none());
+}
+
 /// Assert both engines produce `expected` (Str compared by content).
 #[cfg(feature = "jit")]
 fn both_engines(m: &Module, name: &str, expected: &Value) {
