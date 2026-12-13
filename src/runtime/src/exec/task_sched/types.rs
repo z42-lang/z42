@@ -205,7 +205,7 @@ pub(crate) enum WaitKind {
     /// `TaskScope.Dispose()` join barrier: returns `Null` when `active_children == 0`.
     ScopeJoin,
     /// `Selector.Wait()` suspension: returns `1` on signal, `0` on selector timer, throws on cancel/ambient timeout.
-    SignalWait,
+    SignalWait { _waker: Arc<dyn crate::object::MonitorWaker> },
 }
 
 /// Synchronous notification primitive for OS-thread blockers (`sync`, `drive_root_continuation`).

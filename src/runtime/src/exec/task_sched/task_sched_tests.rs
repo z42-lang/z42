@@ -77,12 +77,13 @@ fn monitor_distinguishes_distinct_task_owners_on_same_os_thread_and_tracks_signa
 
     let ep0 = mon.signal_epoch();
     let waker = Arc::new(CountingWaker(AtomicUsize::new(0)));
-    assert!(mon.subscribe_signal_if_epoch(ep0, waker.clone()));
+    let subscription = Arc::downgrade(&(waker.clone() as Arc<dyn MonitorWaker>));
+    assert!(mon.subscribe_signal_if_epoch(ep0, &subscription));
     assert!(mon.release(t1));
     assert_eq!(waker.0.load(Ordering::SeqCst), 1);
     assert_eq!(mon.signal_epoch(), ep0 + 1);
     // Stale epoch subscription rejects immediately without losing wakeup.
-    assert!(!mon.subscribe_signal_if_epoch(ep0, waker));
+    assert!(!mon.subscribe_signal_if_epoch(ep0, &subscription));
 }
 
 #[test]
@@ -90,11 +91,12 @@ fn releasing_an_unchanged_channel_keeps_selector_subscription_valid() {
     let mon = Monitor::new();
     let owner = ExecOwner::Task(101);
     let waker = Arc::new(CountingWaker(AtomicUsize::new(0)));
+    let subscription = Arc::downgrade(&(waker.clone() as Arc<dyn MonitorWaker>));
     let epoch = mon.signal_epoch();
 
     assert_eq!(mon.acquire(owner), Acquired::Taken);
     assert!(mon.release_unchanged(owner));
-    assert!(mon.subscribe_signal_if_epoch(epoch, waker.clone()));
+    assert!(mon.subscribe_signal_if_epoch(epoch, &subscription));
     assert_eq!(waker.0.load(Ordering::SeqCst), 0);
 
     assert_eq!(mon.acquire(owner), Acquired::Taken);
@@ -574,4 +576,76 @@ fn signal_wait_skips_invalid_pairs_and_cleans_up_stale_subscription() {
     assert_eq!(rt.wait_signals(&rt, &ctx, &module, &monitors, &epochs, 0).unwrap(), 1);
     assert_eq!(rt.wait_slots.diagnostic_len(), Some(0));
     assert!(!ctx.exec().has_async_cont());
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_selector_retry() {
+    use crate::object::{NativeData, Value};
+    let ctx = crate::vm::VmContext::new();
+    let rt = Arc::new(TaskRuntime::new());
+    let module = empty_module();
+    let mut roots = ctx.heap().pinned_roots();
+    let monitor = crate::exec::builtins::exec_builtin_value(&ctx, "__monitor_new", &[]).unwrap();
+    roots.pin(monitor);
+    let Value::Object(obj) = monitor else { panic!() };
+    let NativeData::Monitor(mon) = obj.borrow().native().clone() else { panic!() };
+    for n in [2, 16, 256] {
+        let monitors = ctx.heap().alloc_array(vec![monitor; n]);
+        roots.pin(monitors);
+        let mut epochs = vec![Value::I64(mon.signal_epoch() as i64); n];
+        epochs[n - 1] = Value::I64(-1);
+        let epochs = ctx.heap().alloc_array(epochs);
+        roots.pin(epochs);
+        let start = std::time::Instant::now();
+        for _ in 0..(262_144 / n) {
+            std::hint::black_box(rt.wait_signals(&rt, &ctx, &module, &monitors, &epochs, 0).unwrap());
+        }
+        println!("retry {n} {:?} runtime weak refs {}", start.elapsed(), Arc::weak_count(&rt));
+        let owner = ExecOwner::Task(101);
+        assert!(mon.try_enter_owner(owner));
+        let start = std::time::Instant::now();
+        assert!(mon.release(owner));
+        println!("release {n} {:?}", start.elapsed());
+    }
+}
+
+#[test]
+fn quiet_monitor_releases_retired_selectors_and_still_wakes_the_live_slot() {
+    use crate::object::{NativeData, Value};
+    let ctx = crate::vm::VmContext::new();
+    let rt = Arc::new(TaskRuntime::new());
+    let module = empty_module();
+    let mut roots = ctx.heap().pinned_roots();
+    let monitor = crate::exec::builtins::exec_builtin_value(&ctx, "__monitor_new", &[]).unwrap();
+    roots.pin(monitor);
+    let Value::Object(obj) = monitor else { panic!() };
+    let NativeData::Monitor(mon) = obj.borrow().native().clone() else { panic!() };
+    let monitors = ctx.heap().alloc_array(vec![monitor; 2]);
+    roots.pin(monitors);
+    let stale = ctx.heap().alloc_array(vec![Value::I64(0), Value::I64(-1)]);
+    roots.pin(stale);
+    let fresh = ctx.heap().alloc_array(vec![Value::I64(0); 2]);
+    roots.pin(fresh);
+    let baseline = Arc::weak_count(&rt);
+    for _ in 0..64 {
+        assert_eq!(rt.wait_signals(&rt, &ctx, &module, &monitors, &stale, 0).unwrap(), 1);
+        assert!(!ctx.exec().has_async_cont());
+        assert_eq!(Arc::weak_count(&rt), baseline);
+    }
+    for winner in [WAIT_CANCELED, WAIT_TIMEOUT, WAIT_READY] {
+        rt.wait_signals(&rt, &ctx, &module, &monitors, &fresh, 0).unwrap();
+        assert!(ctx.exec().take_async_cont().is_some());
+        let ids = rt.wait_slots.collect_ids(|_| true);
+        assert_eq!(ids.len(), 1);
+        if winner == WAIT_READY {
+            let owner = ExecOwner::Task(101);
+            assert!(mon.try_enter_owner(owner));
+            assert!(mon.release(owner));
+        } else {
+            assert!(rt.win_wait_slot(ids[0], winner, 0));
+        }
+        assert_eq!(rt.take_and_cleanup_wait_slot(ids[0]).unwrap().outcome(), (winner, 0));
+        assert_eq!(Arc::weak_count(&rt), baseline);
+    }
 }

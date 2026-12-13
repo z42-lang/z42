@@ -484,17 +484,17 @@ impl TaskRuntime {
         let cancel_nid = if shielded { 0 } else { self.current_cancel_node(ctx) };
         let ambient_dl = if shielded { 0 } else { self.current_deadline_ns(ctx) };
 
-        self.wait_slots.insert(
-            slot_id,
-            WaitSlot::new(waiter_tid, WaitKind::SignalWait, cancel_nid, None),
-        );
-
         let waker: Arc<dyn MonitorWaker> = Arc::new(SlotMonitorWaker {
             rt: Arc::downgrade(rt_arc),
             slot_id,
         });
+        let subscription = Arc::downgrade(&waker);
+        self.wait_slots.insert(
+            slot_id,
+            WaitSlot::new(waiter_tid, WaitKind::SignalWait { _waker: waker }, cancel_nid, None),
+        );
 
-        // Only the owned waker escapes subscription. Finish borrowing both arrays before parking.
+        // Publish the slot before subscribing. A concurrent release may win before we park.
         for (m_val, ep_val) in mons_arr.borrow().iter_boxed().zip(eps_arr.borrow().iter_boxed()) {
             let Value::Object(m_obj) = m_val else {
                 continue;
@@ -506,7 +506,7 @@ impl TaskRuntime {
                 let b = m_obj.borrow();
                 match b.native() {
                     NativeData::Monitor(mon) => {
-                        mon.subscribe_signal_if_epoch(expected_ep as u64, Arc::clone(&waker))
+                        mon.subscribe_signal_if_epoch(expected_ep as u64, &subscription)
                     }
                     _ => true,
                 }
@@ -529,7 +529,7 @@ impl TaskRuntime {
             );
         }
         self.arm_slot_cancel_and_deadline(rt_arc, ctx, slot_id, cancel_nid, ambient_dl);
-        push_park_sentinel(ctx, slot_id).map_err(|e| BuiltinError::Internal(e.to_string()))?;
+        self.park_task_wait(ctx, slot_id)?;
         Ok(1)
     }
 }
