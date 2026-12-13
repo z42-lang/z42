@@ -52,5 +52,5 @@ xtask test e2e                                       # VM golden 端到端（int
 | [`crates/README.md`](crates/README.md) | Rust workspace 独立子 crate 清单与分级说明 |
 | [`include/README.md`](include/README.md) | C ABI 头文件与聚合发布入口（`z42.h`） |
 | `examples/z42.rs` | `static-embedding` 最终静态链接 target（产出统一命名 C 静态归档 `libz42.a` / `z42.lib`） |
-| `build.rs` / `build_support/fixture_vm.rs` | 启用 `z42-test-fixtures` 时选择带有 Core 的宿主启动器，供原生互操作及嵌入测试编译样例 |
+| `build.rs` / `fixture_vm.rs` | 启用 `z42-test-fixtures` 时选择带有 Core 的宿主启动器，供原生互操作及嵌入测试编译样例 |
 | `tests/` / [`benches/README.md`](benches/README.md) | 跨模块集成测试（含 `architecture.rs`、`zbc_compat.rs`、`native_interop_e2e.rs`）与原生基准 |

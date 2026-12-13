@@ -1,4 +1,3 @@
-#[path = "build_support/fixture_vm.rs"]
 mod fixture_vm;
 
 use std::{
@@ -138,7 +137,7 @@ fn host_build() -> Result<(), Box<dyn Error>> {
     // 门控后：普通 release 构建根本不声明这条依赖 → 环在非测试路径上断开；
     // 只有 `xtask test runtime` / CI 的 Rust 单测步骤显式带 feature 时才接上，
     // 那些路径本来就要跑 z42c，覆盖面不变。
-    println!("cargo:rerun-if-changed=build_support/fixture_vm.rs");
+    println!("cargo:rerun-if-changed=fixture_vm.rs");
     let want_fixtures = env::var_os("CARGO_FEATURE_Z42_TEST_FIXTURES").is_some();
     let project_root = manifest_dir.parent().and_then(Path::parent);
     if let (true, Some(root)) = (want_fixtures, project_root) {

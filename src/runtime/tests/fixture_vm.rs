@@ -1,4 +1,4 @@
-#[path = "../build_support/fixture_vm.rs"]
+#[path = "../fixture_vm.rs"]
 mod fixture_vm;
 
 #[test]
