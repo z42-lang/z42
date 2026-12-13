@@ -180,7 +180,7 @@ pub(crate) mod typed {
         ctx.core()
             .exec()
             .task_runtime
-            .scope_harvest_faults(ctx, scope_id as u64)
+            .scope_harvest_faults(ctx.heap(), scope_id as u64)
     }
 
     #[builtin(name = "__task_scope_cleanup_error_count")]

@@ -165,9 +165,9 @@ fn closing_scope_rejects_new_children() {
     let rt = TaskRuntime::new();
     let id = rt.scope_new(&ctx, false) as u64;
     rt.scope_join(&ctx, id).unwrap();
-    assert!(!rt.attach_child(id, 7));
-    rt.scope_harvest_faults(&ctx, id);
-    assert_eq!(rt.scope_cancel_node(id), None);
+    assert!(!rt.scopes.attach_child(id, 7));
+    rt.scope_harvest_faults(ctx.heap(), id);
+    assert_eq!(rt.scopes.cancel_node(id), None);
 }
 
 fn empty_module() -> crate::metadata::Module {
@@ -204,8 +204,9 @@ fn failed_start_releases_task_and_scope_without_managed_fault() {
     assert_eq!(rt.task_status(id), super::TASK_FAULTED as i32);
     assert_eq!(rt.take_and_cleanup_wait_slot(slot).unwrap().outcome(), (WAIT_READY, 3));
     assert!(ctx.heap().read_root(root).is_none());
-    assert_eq!(rt.scopes.with(scope, |s| s.active_children), Some(0));
-    assert_eq!(rt.scope_harvest_faults(&ctx, scope), Value::Null);
+    assert!(rt.scopes.drained(scope));
+    assert!(rt.scopes.cancel_node(scope).is_some());
+    assert_eq!(rt.scope_harvest_faults(ctx.heap(), scope), Value::Null);
     assert_eq!(rt.cancellation.diagnostic_len(), Some(0));
 }
 

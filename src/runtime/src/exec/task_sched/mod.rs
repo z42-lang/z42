@@ -34,7 +34,7 @@ use task_object::write_task_field;
 pub(crate) use timer::monotonic_ns;
 use timer::{TimerAction, TimerDriver};
 use types::{
-    is_terminal_status, ScopeRecord, ShardedTable, TaskEntry, TaskRecord, WaitKind, WaitSlot,
+    is_terminal_status, ShardedTable, TaskEntry, TaskRecord, WaitKind, WaitSlot,
     PARK_PARKED, PARK_WOKEN_BEFORE_PARK, TASK_CANCELED, TASK_COMPLETED, TASK_FAULTED,
     TASK_RUNNING, WAIT_CANCELED, WAIT_READY, WAIT_TIMEOUT,
 };
@@ -44,7 +44,7 @@ pub(crate) struct TaskRuntime {
     next_completion: AtomicU64,
     next_local_key: AtomicI64,
     tasks: ShardedTable<TaskRecord>,
-    scopes: ShardedTable<ScopeRecord>,
+    scopes: scope::ScopeRegistry,
     cancellation: CancellationRegistry,
     wait_slots: ShardedTable<WaitSlot>,
     global_ready: Mutex<VecDeque<u64>>,
@@ -84,7 +84,7 @@ impl TaskRuntime {
             next_completion: AtomicU64::new(1),
             next_local_key: AtomicI64::new(1),
             tasks: ShardedTable::new(),
-            scopes: ShardedTable::new(),
+            scopes: Default::default(),
             cancellation: Default::default(),
             wait_slots: ShardedTable::new(),
             global_ready: Mutex::new(VecDeque::new()),
@@ -352,7 +352,7 @@ impl TaskRuntime {
         write_task_field(ctx.heap(), task_obj, "_id", &Value::I64(task_id as i64));
 
         let parent_cancel = if scope_id != 0 {
-            self.scope_cancel_node(scope_id)
+            self.scopes.cancel_node(scope_id)
                 .unwrap_or_else(|| self.current_cancel_node(ctx))
         } else if detached {
             0
@@ -368,7 +368,7 @@ impl TaskRuntime {
         };
 
         if scope_id != 0 {
-            if !self.attach_child(scope_id, task_id) {
+            if !self.scopes.attach_child(scope_id, task_id) {
                 self.cancellation.release_owner(cancel_node_id);
                 if let Some(h) = args_root {
                     ctx.heap().unpin_root(h);

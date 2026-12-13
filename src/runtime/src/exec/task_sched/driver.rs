@@ -489,7 +489,7 @@ impl TaskRuntime {
         }
 
         if scope_id != 0 {
-            self.on_scope_child_settled(ctx, scope_id, task_id, final_status, exc_val);
+            self.on_scope_child_settled(ctx.heap(), scope_id, task_id, final_status, exc_val);
         }
         if let Some(root) = root {
             ctx.heap().unpin_root(root);
