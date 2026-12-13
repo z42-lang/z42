@@ -238,6 +238,10 @@ fn scan_source(rel: &str, src: &str) -> FileRefs {
     let file = syn::parse_file(src).unwrap_or_else(|e| panic!("architecture: cannot parse `{rel}`: {e}"));
     let mut c = Collector {
         kind: Kind::of(rel).unwrap_or(Kind::Core),
+        // Conventional Rust module paths: foo.rs and foo/mod.rs have equal depth.
+        depth: rel.strip_prefix("src/").map_or(0, |file| {
+            if file == "lib.rs" { 0 } else { file.strip_suffix("/mod.rs").unwrap_or(file).split('/').count() }
+        }),
         in_interop: owner_of(rel) == "interop",
         refs: FileRefs::default(),
     };
@@ -292,12 +296,22 @@ fn item_attrs(i: &syn::Item) -> &[Attribute] {
 
 struct Collector {
     kind: Kind,
+    depth: usize,
     in_interop: bool,
     refs: FileRefs,
 }
 
 impl Collector {
     fn note(&mut self, path: &[String]) {
+        // Only paths that climb all the way to the crate root name core
+        // domains. A sibling called "vm" can be an unrelated local module.
+        let parents = path.iter().take_while(|segment| segment.as_str() == "super").count();
+        if self.kind == Kind::Core && parents > 0 && parents == self.depth {
+            let mut absolute = vec!["crate".to_owned()];
+            absolute.extend_from_slice(&path[parents..]);
+            self.note(&absolute);
+            return;
+        }
         let [root, domain, rest @ ..] = path else { return };
         if self.in_interop && matches!(root.as_str(), "self" | "super") && domain == "exports" {
             self.refs.legacy_interop_exports = true;
@@ -324,10 +338,12 @@ impl Collector {
     /// Macro bodies expose literal path heads as token sequences.
     fn scan_tokens(&mut self, tokens: &TokenStream) {
         let trees: Vec<TokenTree> = tokens.clone().into_iter().collect();
+        let mut consumed = 0;
         for (i, tree) in trees.iter().enumerate() {
+            if i < consumed { continue; }
             match tree {
                 TokenTree::Group(g) => self.scan_tokens(&g.stream()),
-                TokenTree::Ident(id) if id == "crate" || id == "z42" => {
+                TokenTree::Ident(id) if id == "crate" || id == "z42" || id == "super" => {
                     let colon = |t: Option<&TokenTree>| matches!(t, Some(TokenTree::Punct(p)) if p.as_char() == ':');
                     let mut path = vec![id.to_string()];
                     let mut j = i + 1;
@@ -338,6 +354,7 @@ impl Collector {
                         }
                         j += 3;
                     }
+                    consumed = j;
                     self.note(&path);
                 }
                 _ => {}
@@ -392,7 +409,12 @@ impl<'ast> Visit<'ast> for Collector {
         }
     }
 
-    /// `use` trees are idents to the visitor, not paths: flatten them here.
+    fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        self.depth += 1;
+        visit::visit_item_mod(self, item);
+        self.depth -= 1;
+    }
+
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
         let name = item.ident.to_string();
         if matches!(self.kind, Kind::Core)
@@ -414,6 +436,7 @@ impl<'ast> Visit<'ast> for Collector {
         visit::visit_item_struct(self, item);
     }
 
+    /// `use` trees are idents to the visitor, not paths: flatten them here.
     fn visit_item_use(&mut self, u: &'ast syn::ItemUse) {
         if matches!(u.vis, Visibility::Public(_)) {
             let mut globs = Vec::new();
@@ -554,6 +577,29 @@ fn paths_are_counted_wherever_the_syntax_tree_holds_them() {
     assert_eq!(names("src/exec/ops/x.rs", src), [
         "cli", "config", "corelib", "exec", "gc", "host", "loader", "metadata", "object", "vm", "z42-zpkg",
     ]);
+}
+
+#[test]
+fn relative_imports_reaching_the_core_root_obey_dependency_rules() {
+    for file in ["src/gc/heap.rs", "src/gc/heap/mod.rs"] {
+        let refs = scan_source(file, r#"
+            use super::super::{vm::VmContext as Context, exec::Engine};
+            fn f() { emit!(super::super::loader::Module); }
+            mod nested {
+                use super::super::super::host;
+                use super::super::diagnostics;
+            }
+            use super::object;
+            fn local() { emit!(super::vm::Local); }
+            #[cfg(test)] use super::super::threads;
+        "#);
+        assert_eq!(refs.modules.into_iter().collect::<Vec<_>>(), ["exec", "host", "loader", "vm"]);
+    }
+    let file = "src/loader/mod.rs";
+    let refs = scan_source(file, "use super::vm as state;");
+    assert_eq!(check_forbidden_deps(&[(file.to_owned(), refs)]).len(), 1);
+    assert!(names("src/gc/heap.rs", "use super::vm::Local;").is_empty());
+    assert!(names("src/main.rs", "mod inner { use super::vm; }").is_empty());
 }
 
 #[test]
