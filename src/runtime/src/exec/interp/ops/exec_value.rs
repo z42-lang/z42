@@ -9,7 +9,7 @@ use anyhow::{bail, Result};
 
 use crate::exec::ops::stringify::{obj_to_gc_str, with_obj_str};
 use crate::object::value::format::with_value_str;
-use super::{bool_val, int_binop, int_bitop};
+use super::{int_binop, int_bitop};
 use super::Frame;
 
 // ── Constants ────────────────────────────────────────────────────────────
@@ -122,67 +122,16 @@ pub(super) fn mul(frame: &mut Frame, dst: u32, a: u32, b: u32) -> Result<()> {
     Ok(())
 }
 
-/// fix-int-div-by-zero-panic : pre-fix, `int / 0` and
-/// `int % 0` panicked the VM via Rust's `i64::div` instead of throwing
-/// a catchable z42 exception. (Float divide-by-zero correctly yielded
-/// Infinity per IEEE 754 — no fix needed there.) Now: detect zero
-/// divisor for the integer case before the panic point and surface
-/// `Std.DivideByZeroException` via `make_stdlib_exception` so callers
-/// can `try / catch (DivideByZeroException)`.
-///
-/// Signature changed to `Result<Option<Value>>` (Some = thrown user
-/// exception, None = success) mirroring the `Call` / `Builtin`
-/// propagation pattern.
-pub(super) fn div(
-    ctx: &VmContext, module: &Module, frame: &mut Frame, dst: u32, a: u32, b: u32, u64dom: bool,
+// Keep both arithmetic domains and exception construction out of the inline dispatch loop.
+#[inline(never)]
+pub(super) fn div_rem(
+    ctx: &VmContext, module: &Module, frame: &mut Frame, dst: u32, a: u32, b: u32,
+    op: crate::exec::ops::scalar::DivRem, unsigned: bool,
 ) -> Result<Option<Value>> {
-    if let Some(thrown) = check_int_div_by_zero(ctx, module, &frame.regs, b, "/")? {
-        return Ok(Some(thrown));
+    match op.eval(frame.get(a)?, frame.get(b)?, unsigned) {
+        Ok(value) => { frame.set(dst, value); Ok(None) }
+        Err(error) => super::raise(ctx, module, error),
     }
-    // fix-u64-semantics: 任一侧静态 U64 ⇒ u64 位域除法（pair_u64 在 exec_instr 分派点算好）。
-    let result = if u64dom {
-        super::uint_binop(&frame.regs, a, b, crate::exec::ops::scalar::uint_div, |x, y| x / y)?
-    } else {
-        int_binop(&frame.regs, a, b, crate::exec::ops::scalar::int_div, |x, y| x / y)?
-    };
-    frame.set(dst, result);
-    Ok(None)
-}
-
-pub(super) fn rem(
-    ctx: &VmContext, module: &Module, frame: &mut Frame, dst: u32, a: u32, b: u32, u64dom: bool,
-) -> Result<Option<Value>> {
-    if let Some(thrown) = check_int_div_by_zero(ctx, module, &frame.regs, b, "%")? {
-        return Ok(Some(thrown));
-    }
-    let result = if u64dom {
-        super::uint_binop(&frame.regs, a, b, crate::exec::ops::scalar::uint_rem, |x, y| x % y)?
-    } else {
-        int_binop(&frame.regs, a, b, crate::exec::ops::scalar::int_rem, |x, y| x % y)?
-    };
-    frame.set(dst, result);
-    Ok(None)
-}
-
-/// Build a `Std.DivideByZeroException` if `regs[b]` is `Value::I64(0)`.
-/// Float divisors fall through (IEEE 754 gives Infinity / NaN); mixed
-/// I64/F64 also falls through (the int_binop float widening handles
-/// the zero case via float semantics). Returns `Ok(Some(exc))` to
-/// indicate a user exception to propagate, `Ok(None)` to continue.
-///
-/// The zero-divisor decision + exception name + message are sourced from
-/// [`crate::exec::ops::scalar`] (shared with the JIT helper's `throw_int_div_by_zero`);
-/// only the `make_stdlib_exception` construction (needs ctx/module) stays here.
-fn check_int_div_by_zero(
-    ctx: &VmContext, module: &Module, regs: &[Value], b: u32, op: &str,
-) -> Result<Option<Value>> {
-    if regs.get(b as usize).is_some_and(crate::exec::ops::scalar::is_int_div_by_zero) {
-        return Ok(Some(crate::exec::exception::make_stdlib_exception(
-            ctx, module, crate::exec::ops::scalar::DIV_BY_ZERO_EXC,
-            crate::exec::ops::scalar::div_by_zero_msg(op),
-        )?));
-    }
-    Ok(None)
 }
 
 // ── Comparison ───────────────────────────────────────────────────────────
@@ -229,32 +178,24 @@ pub(super) fn ge(frame: &mut Frame, dst: u32, a: u32, b: u32, u64dom: bool) -> R
 // ── Logical ──────────────────────────────────────────────────────────────
 
 pub(super) fn and(frame: &mut Frame, dst: u32, a: u32, b: u32) -> Result<()> {
-    frame.set(dst, Value::Bool(bool_val(&frame.regs, a)? && bool_val(&frame.regs, b)?));
+    frame.set(dst, crate::exec::ops::scalar::logical_and(&frame.regs, a, b)?);
     Ok(())
 }
 
 pub(super) fn or(frame: &mut Frame, dst: u32, a: u32, b: u32) -> Result<()> {
-    frame.set(dst, Value::Bool(bool_val(&frame.regs, a)? || bool_val(&frame.regs, b)?));
+    frame.set(dst, crate::exec::ops::scalar::logical_or(&frame.regs, a, b)?);
     Ok(())
 }
 
 pub(super) fn not(frame: &mut Frame, dst: u32, src: u32) -> Result<()> {
-    frame.set(dst, Value::Bool(!bool_val(&frame.regs, src)?));
+    frame.set(dst, crate::exec::ops::scalar::logical_not(&frame.regs, src)?);
     Ok(())
 }
 
 // ── Unary arithmetic ─────────────────────────────────────────────────────
 
 pub(super) fn neg(frame: &mut Frame, dst: u32, src: u32) -> Result<()> {
-    let res = match frame.get(src)? {
-        // fix-ushr 顺手修：wrapping_neg 对齐 vm-wrapping-int-arith 契约（`-i64::MIN` ==
-        // `i64::MIN`）。此前裸 `-n` 在 debug 构建是 Rust overflow panic（`-9223372036854775808L`
-        // 字面量直接崩 VM），release 才静默 wrap —— 两模式行为分裂。
-        Value::I64(n) => Value::I64(n.wrapping_neg()),
-        Value::F64(f) => Value::F64(-f),
-        other => bail!("Neg: expected numeric, got {:?}", other),
-    };
-    frame.set(dst, res);
+    frame.set(dst, crate::exec::ops::scalar::neg(frame.get(src)?)?);
     Ok(())
 }
 
@@ -276,11 +217,7 @@ pub(super) fn bit_xor(frame: &mut Frame, dst: u32, a: u32, b: u32) -> Result<()>
 }
 
 pub(super) fn bit_not(frame: &mut Frame, dst: u32, src: u32) -> Result<()> {
-    let res = match frame.get(src)? {
-        Value::I64(n) => Value::I64(!n),
-        other => bail!("BitNot: expected integral, got {:?}", other),
-    };
-    frame.set(dst, res);
+    frame.set(dst, crate::exec::ops::scalar::bit_not(frame.get(src)?)?);
     Ok(())
 }
 
@@ -344,7 +281,7 @@ pub(super) fn to_str(
 /// 此前直接 `convert_value(..)?`，而 `convert_value` 对非法组合是 `bail!` —— 内部错误，
 /// 不走异常机制（`catch (Exception)` 抓不到），消息还是 Rust Debug 格式。
 /// 现在先问 `scalar::hard_cast_failure`：它给出 (异常 FQ, 消息) 就走 `Ok(Some(exc))`
-/// 抛异常通道（同 `check_int_div_by_zero` 的分工——判据+消息在 semantics、构造留在这里，
+/// 抛异常通道（判据和消息在 scalar 中，构造留在这里，
 /// 因为构造需要 ctx/module）。
 pub(super) fn convert(
     ctx: &VmContext, module: &Module, frame: &mut Frame, dst: u32, src: u32, to_tag: u8, u64src: bool,
