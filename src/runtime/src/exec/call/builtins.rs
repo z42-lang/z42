@@ -19,7 +19,7 @@ fn native_export(ctx: &VmContext, name: &str, args: &[Value]) -> Option<abi::Cal
 /// Report a native module call to this VM's observers.
 #[inline]
 fn native_call_entered(ctx: &VmContext, module: &str, symbol: &str) {
-    (ctx.core.exec.native_call_entered)(ctx, module, symbol)
+    (ctx.core().exec().native_call_entered)(ctx, module, symbol)
 }
 
 /// Invoke only the named provider. A miss never falls back to a bare builtin.
@@ -53,8 +53,8 @@ pub fn exec_builtin(ctx: &VmContext, name: &str, args: &[Value]) -> Result<Optio
     // for consistency with invoke_builtin_id (callers may hit either).
     ctx.counters().builtin_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
-    if let Some(id) = ctx.core.runtime.builtins.id_of(name) {
-        return (ctx.core.exec.builtins[id.0 as usize].call_slice)(ctx, args).map_err(|e| anyhow::Error::new(*e));
+    if let Some(id) = ctx.core().runtime().builtins.id_of(name) {
+        return (ctx.core().exec().builtins[id.0 as usize].call_slice)(ctx, args).map_err(|e| anyhow::Error::new(*e));
     }
     if let Some(result) = native_export(ctx, name, args) {
         return result.map_err(|error| anyhow::Error::new(*error));
@@ -96,8 +96,8 @@ pub(crate) fn invoke_builtin_id(
 ) -> abi::CallResult {
     ctx.counters().builtin_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let idx = id as usize;
-    debug_assert!(idx < ctx.core.exec.builtins.len(), "BuiltinId {id} out of range");
-    (ctx.core.exec.builtins[idx].call_regs)(ctx, this, regs, args)
+    debug_assert!(idx < ctx.core().exec().builtins.len(), "BuiltinId {id} out of range");
+    (ctx.core().exec().builtins[idx].call_regs)(ctx, this, regs, args)
 }
 
 /// [`invoke_builtin`] by name: the table, else `MissingSymbolException`.
@@ -106,7 +106,7 @@ pub(crate) fn invoke_builtin_id(
 fn invoke_by_name(
     ctx: &VmContext, name: &str, this: Option<Value>, regs: &[Value], args: &[u32],
 ) -> abi::CallResult {
-    if let Some(id) = ctx.core.runtime.builtins.id_of(name) {
+    if let Some(id) = ctx.core().runtime().builtins.id_of(name) {
         return invoke_builtin_id(ctx, id.0, this, regs, args);
     }
     use abi::ArgSource;

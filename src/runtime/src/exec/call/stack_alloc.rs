@@ -157,13 +157,13 @@ pub enum StackAllocPolicy { On, Off, Stats }
 /// Whether this VM permits interpreter stack-allocation hints.
 #[inline]
 pub fn stack_alloc_enabled(ctx: &crate::vm::VmContext) -> bool {
-    ctx.core.exec.stack_alloc != StackAllocPolicy::Off
+    ctx.core().exec().stack_alloc != StackAllocPolicy::Off
 }
 
 /// Whether this VM requests the existing stack-allocation statistics.
 #[inline]
 pub fn stats_enabled(ctx: &crate::vm::VmContext) -> bool {
-    ctx.core.exec.stack_alloc == StackAllocPolicy::Stats
+    ctx.core().exec().stack_alloc == StackAllocPolicy::Stats
 }
 
 #[cfg(all(test, z42_test_facade))]

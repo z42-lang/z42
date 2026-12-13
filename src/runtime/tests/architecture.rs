@@ -1,6 +1,6 @@
 //! Runtime architectural invariants (no numeric baseline file).
 //!
-//! Enforces four structural boundaries across `src/` and component crates (`crates/z42-*`):
+//! Enforces structural boundaries across `src/` and component crates (`crates/z42-*`):
 //! 1. `src/` root contains only crate entry files (`cli.rs`, `lib.rs`, `main.rs`).
 //! 2. Layered module boundaries: forbidden reverse/cyclic edges (`FORBIDDEN_RULES`) must stay absent.
 //! 3. Interop domain API: no legacy `interop::exports` paths.
@@ -9,6 +9,8 @@
 //!    `z42_*` symbols live in `src/<domain>/ffi.rs` and backend entries in `component.rs`, matching
 //!    `include/{z42_abi,z42_host,z42_native,z42_components}.h` 1:1; independent native modules stay
 //!    decoupled from Core and export only `<crate_prefix>_*` symbols.
+//!
+//! 5. Central VM state is borrowed through accessors, with named exceptions for existing fields.
 //!
 //! See `docs/internals/src/runtime/module-boundaries.md`.
 use std::collections::BTreeSet;
@@ -138,6 +140,7 @@ struct CExport {
 /// What the production code of one file names and declares.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct FileRefs {
+    exposed_state: BTreeSet<String>,
     /// Concrete backends are not dependencies of shared execution semantics.
     backends: BTreeSet<String>,
     /// Core modules (and `z42-zpkg`) named through crate paths.
@@ -390,6 +393,27 @@ impl<'ast> Visit<'ast> for Collector {
     }
 
     /// `use` trees are idents to the visitor, not paths: flatten them here.
+    fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        let name = item.ident.to_string();
+        if matches!(self.kind, Kind::Core)
+            && matches!(name.as_str(), "VmCore" | "VmContext" | "ThreadRuntimeState" | "TypeQueries" | "TaskRuntime")
+        {
+            for (index, field) in item.fields.iter().enumerate() {
+                if test_only(&field.attrs) {
+                    continue;
+                }
+                let visibility = match &field.vis {
+                    Visibility::Public(_) => "pub",
+                    Visibility::Restricted(v) if v.path.is_ident("crate") => "pub(crate)",
+                    _ => continue,
+                };
+                let field = field.ident.as_ref().map_or_else(|| index.to_string(), ToString::to_string);
+                self.refs.exposed_state.insert(format!("{visibility} {name}.{field}"));
+            }
+        }
+        visit::visit_item_struct(self, item);
+    }
+
     fn visit_item_use(&mut self, u: &'ast syn::ItemUse) {
         if matches!(u.vis, Visibility::Public(_)) {
             let mut globs = Vec::new();
@@ -530,6 +554,41 @@ fn paths_are_counted_wherever_the_syntax_tree_holds_them() {
     assert_eq!(names("src/exec/ops/x.rs", src), [
         "cli", "config", "corelib", "exec", "gc", "host", "loader", "metadata", "object", "vm", "z42-zpkg",
     ]);
+}
+
+#[test]
+fn vm_state_fields_stay_private_outside_named_exceptions() {
+    // Retire entries as their consumers migrate. A count alone would allow
+    // exposing a different field or widening pub(crate) to pub unnoticed.
+    let expected: BTreeSet<_> = [
+        "VmContext.core", "VmContext.threads",
+        "VmCore.components", "VmCore.threads", "VmCore.vm_thread_stack_size",
+        "VmCore.object_protocol", "VmCore.heap", "VmCore.runtime", "VmCore.loader",
+        "VmCore.ext_state", "VmCore.host_sinks",
+    ].into_iter().map(|field| format!("pub(crate) {field}")).collect();
+    let actual: BTreeSet<_> = production().into_iter()
+        .flat_map(|(_, refs)| refs.exposed_state).collect();
+    assert_eq!(actual, expected, "borrow VM state via domain accessors and remove retired exceptions");
+}
+
+#[test]
+fn state_field_check_tracks_visibility_and_ignores_test_only_fields() {
+    let refs = scan_source("src/vm/mod.rs", r#"
+        struct VmContext {
+            pub core: Core,
+            pub(in crate) extra: State,
+            #[cfg(test)] pub(crate) fixture: Fixture,
+            private: Hidden,
+        }
+        struct TypeQueries(pub(crate) Table);
+        #[cfg(test)] struct VmCore { pub debug: bool }
+        struct Other { pub unrelated: u32 }
+    "#);
+    assert_eq!(refs.exposed_state, BTreeSet::from([
+        "pub VmContext.core".to_owned(),
+        "pub(crate) VmContext.extra".to_owned(),
+        "pub(crate) TypeQueries.0".to_owned(),
+    ]));
 }
 
 #[test]

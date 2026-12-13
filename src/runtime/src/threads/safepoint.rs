@@ -187,7 +187,7 @@ fn park_until_idle(ctx: &VmContext) {
     // Record park duration AFTER releasing the phase lock (park_histogram is a
     // distinct lock; recording here can't deadlock the collector). Saturating
     // µs cast is fine — a single park never approaches u64 µs.
-    ctx.core.diagnostics
+    ctx.core().diagnostics()
         .park_histogram
         .lock()
         .record(park_start.elapsed().as_micros() as u64);

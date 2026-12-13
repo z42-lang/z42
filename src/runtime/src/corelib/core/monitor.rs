@@ -68,8 +68,8 @@ struct ContentionProbe {
 impl ContentionProbe {
     #[cfg(feature = "profile-contention")]
     fn begin(ctx: &VmContext) -> Self {
-        ctx.core.diagnostics.lock_contentions.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        ContentionProbe { core: Arc::clone(&ctx.core), t0: std::time::Instant::now() }
+        ctx.core().diagnostics().lock_contentions.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        ContentionProbe { core: Arc::clone(ctx.core()), t0: std::time::Instant::now() }
     }
 
     #[cfg(not(feature = "profile-contention"))]
@@ -80,7 +80,7 @@ impl ContentionProbe {
 
     #[cfg(feature = "profile-contention")]
     fn end(&self) {
-        self.core.diagnostics.lock_wait_us.fetch_add(
+        self.core.diagnostics().lock_wait_us.fetch_add(
             self.t0.elapsed().as_micros() as u64,
             std::sync::atomic::Ordering::Relaxed,
         );

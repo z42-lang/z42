@@ -1,6 +1,15 @@
 //! VM state composition, pinned attachment and balanced lifetime management.
 //! Domain behavior belongs to exec, loader, metadata, threads and diagnostics.
 //!
+//! Consumers borrow state via the VM accessors.
+//! ```
+//! fn observe(ctx: &z42::vm::VmContext) {
+//!     let _ = (ctx.exec(), ctx.diagnostics(), ctx.core().diagnostics());
+//! }
+//! ```
+//! ```compile_fail
+//! fn bypass(ctx: &z42::vm::VmContext) { let _ = &ctx.exec; }
+//! ```
 //! The retired aggregate namespace has no compatibility export:
 //! ```compile_fail
 //! use z42::context::VmContext;
@@ -53,7 +62,7 @@ pub struct VmCore {
     /// runtime-audit P0-4). Spawns read this snapshot, never process config.
     pub(crate) vm_thread_stack_size: usize,
     /// Shared execution state, including engine registrations and backend code lifetime.
-    pub(crate) exec: crate::exec::ExecState,
+    exec: crate::exec::ExecState,
     pub(crate) object_protocol: crate::object::ObjectProtocol<VmContext, crate::exec::builtin_abi::BuiltinError>,
     /// Owned heap. Its root providers keep Weak<VmCore> to avoid ownership cycles.
     /// Metadata and interop providers remain alive until after heap teardown.
@@ -62,7 +71,7 @@ pub struct VmCore {
     pub(crate) loader: crate::loader::LoaderState,
 
     /// Observation state shared by this VM; per-thread counters stay on each context.
-    pub(crate) diagnostics: crate::diagnostics::DiagnosticsState,
+    diagnostics: crate::diagnostics::DiagnosticsState,
     // The backend in diagnostics must drop before its owning profiler instance.
     profiling: crate::components::api::ProfilingState,
 
@@ -76,12 +85,12 @@ pub struct VmCore {
 /// the aggregate adds no lock. Core remains shared while all other state is private.
 pub struct VmContext {
     pub(crate) core: Arc<VmCore>,
-    pub(crate) exec: crate::exec::ThreadExecState,
-    pub(crate) diagnostics: crate::diagnostics::ThreadDiagnosticsState,
+    exec: crate::exec::ThreadExecState,
+    diagnostics: crate::diagnostics::ThreadDiagnosticsState,
     runtime: crate::metadata::ThreadRuntimeState,
     pub(crate) threads: crate::threads::ThreadLocalState,
     /// Keeps the registered context and nested JIT fields at stable addresses.
-    pub(crate) _pin: PhantomPinned,
+    _pin: PhantomPinned,
 }
 
 /// Actual nested offset of the per-thread safepoint throttle in the context.

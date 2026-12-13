@@ -92,7 +92,7 @@ impl DiagnosticsState {
     /// lock that also guards the transfer of a departing shard into the base.
     pub fn snapshot(&self, threads: &crate::threads::ThreadState) -> CounterSnapshot {
         let mut total = self.counters.snapshot();
-        threads.visit_contexts(|ctx| total = total.add(ctx.diagnostics.counters.snapshot()));
+        threads.visit_contexts(|ctx| total = total.add(ctx.diagnostics().counters.snapshot()));
         total
     }
 }
