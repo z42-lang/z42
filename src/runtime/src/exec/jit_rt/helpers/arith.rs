@@ -1,115 +1,78 @@
 #![allow(dangerous_implicit_autorefs)]
 //! Arithmetic, comparison, logical, unary, and bitwise helpers.
 
-use crate::object::value::format::with_value_str;
+use crate::exec::ops::stringify;
 use crate::object::Value;
 // converge-vm-arith-semantics (H3): scalar rules come from the single source of
 // truth `crate::exec::ops::scalar` (shared with interp), not a JIT-local copy.
 use crate::exec::ops::scalar;
 use crate::exec::jit_rt::runtime::frame::JitFrame;
 use crate::vm::VmContext;
-use super::{set_exception, vm_ctx_ref};
+use super::{scalar_op, set_exception, vm_ctx_ref};
 
 // ── Arithmetic ───────────────────────────────────────────────────────────────
 
-// vm-wrapping-int-arith: Add/Sub/Mul 用 wrapping，与 interp 对齐 +
-// C# unchecked / Java int / Rust release default 一致。Div/Rem 不变（panic
-// on /0 是不同语义）。
-
-/// dispatch-tostring-in-native-stringify: JIT 侧的字符串化 —— 对象/装箱 struct 走
-/// `with_stringify_dispatch`（派发用户 `ToString`），其余走 `with_value_str`。
-/// 与 interp `exec_value::add` 的 `with_obj_str` 一一对应。perf-str-concat-direct：文本以
-/// `&str` 借给 `f`（标量在栈缓冲里格式化、用户 `ToString` 的 GC 串原样借用），不落地中间串。
-#[inline]
-unsafe fn jit_with_str<R>(ctx: *const VmContext, v: &Value, f: impl FnOnce(&str) -> R) -> anyhow::Result<R> {
-    match v {
-        Value::Object(_) | Value::BoxedStruct(_) =>
-            crate::exec::ops::stringify::with_stringify_dispatch(vm_ctx_ref(ctx), v, f),
-        other => Ok(with_value_str(other, f)),
+/// Only a managed throw may be caught by the caller.
+#[cold]
+pub(crate) unsafe fn stringify_failed(ctx: *const VmContext, e: anyhow::Error) -> u8 {
+    match stringify::thrown(e) {
+        Ok(value) => { set_exception(vm_ctx_ref(ctx), value); 1 }
+        Err(internal) => super::raise(ctx, internal.into()),
     }
 }
 
-/// Raise a stringification failure: the user `ToString`'s own exception when it
-/// threw, otherwise
-/// the error text. Returns the "thrown" sentinel.
-pub(crate) unsafe fn stringify_failed(ctx: *const VmContext, e: anyhow::Error) -> u8 {
-    let vm = vm_ctx_ref(ctx);
-    let exc = crate::exec::ops::stringify::thrown(e).unwrap_or_else(|e| Value::Str(e.to_string().into()));
-    set_exception(vm, exc);
-    1
+#[inline]
+fn mixed_add(vm: &VmContext, text: crate::object::Str, value: &Value, left: bool) -> anyhow::Result<Value> {
+    // Only objects and callables need dispatch or function-name resolution.
+    let module = match value {
+        Value::Object(_) | Value::BoxedStruct(_) | Value::FuncRef(_) | Value::Closure(_) =>
+            crate::exec::jit_rt::state::runtime(vm).map(|rt| rt.module()).or_else(|| vm.module().map(|m| &**m)),
+        _ => None,
+    };
+    stringify::concat_scalar(vm, module, text, value, false, left).map(Value::Str)
 }
 
 pub(crate) unsafe extern "C" fn jit_add(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
 ) -> u8 {
-    // Fast path: both I64
+    // Do not hold a mutable borrow across a reentrant ToString call.
     let regs = &(*frame).regs;
-    if let (Value::I64(x), Value::I64(y)) = (&regs[a as usize], &regs[b as usize]) {
-        (*frame).regs[dst as usize] = Value::I64(x.wrapping_add(*y));
-        return 0;
-    }
-    // Build the result under a scoped borrow — no operand clones. String concat
-    // (common in z42c name mangling / message building) allocates the result as ONE
-    // fused GC block (`alloc_str_concat2`), same as the interp `Add` / `StrConcat`.
-    let result = {
-        let va = &regs[a as usize];
-        let vb = &regs[b as usize];
-        let heap = vm_ctx_ref(ctx).heap();
+    let result = (|| {
+        let va = scalar::reg_ref(regs, a)?;
+        let vb = scalar::reg_ref(regs, b)?;
+        if dst as usize >= regs.len() { anyhow::bail!("undefined register %{dst}"); }
         match (va, vb) {
-            (Value::Str(sa), Value::Str(sb)) => Value::Str(heap.alloc_str_concat2(sa, sb)),
-            // dispatch-tostring-in-native-stringify: interp `exec_value::add` 混合臂的 JIT 对称件
-            // —— 对象/装箱 struct 操作数派发用户 `ToString`（只补一侧的话热代码与解释器不一致）。
-            // perf-str-concat-direct: 非串操作数直接格式化进结果块，不落地中间串。
-            (Value::Str(sa), vb) => {
-                let sa = *sa;
-                match jit_with_str(ctx, vb, |t| heap.alloc_str_concat2(&sa, t)) {
-                    Ok(s)  => Value::Str(s),
-                    Err(e) => return stringify_failed(ctx, e),
-                }
-            }
-            (va, Value::Str(sb)) => {
-                let sb = *sb;
-                match jit_with_str(ctx, va, |t| heap.alloc_str_concat2(t, &sb)) {
-                    Ok(s)  => Value::Str(s),
-                    Err(e) => return stringify_failed(ctx, e),
-                }
-            }
-            _ => match scalar::int_binop(va, vb, i64::wrapping_add, |x, y| x + y) {
-                Ok(r)  => r,
-                Err(e) => { set_exception(vm_ctx_ref(ctx), Value::Str(e.to_string().into())); return 1; }
-            }
+            (Value::I64(x), Value::I64(y)) => Ok(Value::I64(x.wrapping_add(*y))),
+            (Value::Str(sa), Value::Str(sb)) => Ok(Value::Str(vm_ctx_ref(ctx).heap().alloc_str_concat2(sa, sb))),
+            (Value::Str(sa), vb) => mixed_add(vm_ctx_ref(ctx), *sa, vb, false),
+            (va, Value::Str(sb)) => mixed_add(vm_ctx_ref(ctx), *sb, va, true),
+            _ => scalar::int_binop(va, vb, i64::wrapping_add, |x, y| x + y),
         }
-    };
-    (*frame).regs[dst as usize] = result;
-    0
+    })();
+    match result {
+        Ok(value) => { (*frame).regs[dst as usize] = value; 0 }
+        Err(error) => stringify_failed(ctx, error),
+    }
 }
 
-macro_rules! arith_op {
-    ($name:ident, $int_op:expr, $float_op:expr) => {
+// Pure binary helpers borrow both sources before writing a possibly aliased destination.
+// String addition and division have separate managed-exception paths.
+macro_rules! binary_op {
+    ($name:ident, $op:expr) => {
         pub(crate) unsafe extern "C" fn $name(
             frame: *mut JitFrame, ctx: *const VmContext,
             dst: u32, a: u32, b: u32,
         ) -> u8 {
-            // Fast path: both I64 — no clone, no match dispatch
-            let regs = &(*frame).regs;
-            if let (Value::I64(x), Value::I64(y)) = (&regs[a as usize], &regs[b as usize]) {
-                let int_op: fn(i64, i64) -> i64 = $int_op;
-                (*frame).regs[dst as usize] = Value::I64(int_op(*x, *y));
-                return 0;
-            }
-            let va = regs[a as usize].clone();
-            let vb = regs[b as usize].clone();
-            match scalar::int_binop(&va, &vb, $int_op, $float_op) {
-                Ok(r)  => { (*frame).regs[dst as usize] = r; 0 }
-                Err(e) => { set_exception(vm_ctx_ref(ctx), Value::Str(e.to_string().into())); 1 }
-            }
+            scalar_op(frame, ctx, dst, |regs| {
+                ($op)(scalar::reg_ref(regs, a)?, scalar::reg_ref(regs, b)?)
+            })
         }
     };
 }
 
-arith_op!(jit_sub, i64::wrapping_sub, |x, y| x - y);
-arith_op!(jit_mul, i64::wrapping_mul, |x, y| x * y);
+binary_op!(jit_sub, |a, b| scalar::int_binop(a, b, i64::wrapping_sub, |x, y| x - y));
+binary_op!(jit_mul, |a, b| scalar::int_binop(a, b, i64::wrapping_mul, |x, y| x * y));
 
 // Typed unsigned operations are emitted inline. The dynamic helpers
 // receive signed inputs or the zero divisor from a typed unsigned site.
@@ -182,36 +145,10 @@ pub(crate) unsafe extern "C" fn jit_ne(
     (*frame).regs[dst as usize] = Value::Bool(result);
 }
 
-macro_rules! cmp_op {
-    ($name:ident, $i64_op:expr, $lt_swap:expr, $negate:expr) => {
-        pub(crate) unsafe extern "C" fn $name(
-            frame: *mut JitFrame, ctx: *const VmContext,
-            dst: u32, a: u32, b: u32,
-        ) -> u8 {
-            let regs = &(*frame).regs;
-            // Fast path: both I64
-            if let (Value::I64(x), Value::I64(y)) = (&regs[a as usize], &regs[b as usize]) {
-                let cmp: fn(&i64, &i64) -> bool = $i64_op;
-                (*frame).regs[dst as usize] = Value::Bool(cmp(x, y));
-                return 0;
-            }
-            let (va, vb) = if $lt_swap {
-                (regs[b as usize].clone(), regs[a as usize].clone())
-            } else {
-                (regs[a as usize].clone(), regs[b as usize].clone())
-            };
-            match scalar::numeric_lt(&va, &vb) {
-                Ok(r)  => { (*frame).regs[dst as usize] = Value::Bool(if $negate { !r } else { r }); 0 }
-                Err(e) => { set_exception(vm_ctx_ref(ctx), Value::Str(e.to_string().into())); 1 }
-            }
-        }
-    };
-}
-
-cmp_op!(jit_lt, |x: &i64, y: &i64| x < y,  false, false);
-cmp_op!(jit_le, |x: &i64, y: &i64| x <= y, true,  true);
-cmp_op!(jit_gt, |x: &i64, y: &i64| x > y,  true,  false);
-cmp_op!(jit_ge, |x: &i64, y: &i64| x >= y, false, true);
+binary_op!(jit_lt, |a, b| scalar::eval_cmp(crate::metadata::CmpOp::Lt, a, b).map(Value::Bool));
+binary_op!(jit_le, |a, b| scalar::eval_cmp(crate::metadata::CmpOp::Le, a, b).map(Value::Bool));
+binary_op!(jit_gt, |a, b| scalar::eval_cmp(crate::metadata::CmpOp::Gt, a, b).map(Value::Bool));
+binary_op!(jit_ge, |a, b| scalar::eval_cmp(crate::metadata::CmpOp::Ge, a, b).map(Value::Bool));
 
 // ── Guard-specialized narrow helpers (dynamic-site guard inlining) ───────────
 //
@@ -241,22 +178,15 @@ pub(crate) unsafe extern "C" fn jit_add_str_u64(
     ctx: *const VmContext,
     pu64: *const Value, pstr: *const Value, pdst: *mut Value, u64_first: u8,
 ) -> u8 {
-    let heap = vm_ctx_ref(ctx).heap();
     match (&*pu64, &*pstr) {
         (v @ Value::I64(_), Value::Str(s)) => {
-            let s = *s;
-            *pdst = if u64_first != 0 {
-                Value::Str(crate::object::value::format::with_value_str_u64(v, |t| heap.alloc_str_concat2(t, &s)))
-            } else {
-                Value::Str(crate::object::value::format::with_value_str_u64(v, |t| heap.alloc_str_concat2(&s, t)))
-            };
-            0
+            match stringify::concat_scalar(vm_ctx_ref(ctx), None, *s, v, true, u64_first != 0) {
+                Ok(text) => { *pdst = Value::Str(text); 0 }
+                Err(error) => stringify_failed(ctx, error),
+            }
         }
-        _ => {
-            set_exception(vm_ctx_ref(ctx), Value::Str(
-                "jit_add_str_u64: non-(u64, str) operands (translate-side static typing broken)".into()));
-            1
-        }
+        _ => super::raise(ctx, anyhow::anyhow!(
+            "jit_add_str_u64: non-(u64, str) operands (translate-side static typing broken)").into()),
     }
 }
 
@@ -270,32 +200,12 @@ pub(crate) unsafe extern "C" fn jit_add_str(
             *pdst = Value::Str(heap.alloc_str_concat2(sa.as_str(), sb.as_str()));
             0
         }
-        _ => {
-            set_exception(vm_ctx_ref(ctx), Value::Str(
-                "jit_add_str: non-Str operand (translate-side tag guard broken)".into()));
-            1
-        }
+        _ => super::raise(ctx, anyhow::anyhow!(
+            "jit_add_str: non-Str operand (translate-side tag guard broken)").into()),
     }
 }
 
 // ── Logical ──────────────────────────────────────────────────────────────────
-
-#[inline]
-unsafe fn scalar_op(
-    frame: *mut JitFrame, ctx: *const VmContext, dst: u32,
-    op: impl FnOnce(&[Value]) -> anyhow::Result<Value>,
-) -> u8 {
-    let regs = &mut (*frame).regs;
-    let result = match op(regs) {
-        Ok(value) => value,
-        Err(error) => return super::raise(ctx, error.into()),
-    };
-    let Some(slot) = regs.get_mut(dst as usize) else {
-        return super::raise(ctx, anyhow::anyhow!("undefined register %{dst}").into());
-    };
-    *slot = result;
-    0
-}
 
 pub(crate) unsafe extern "C" fn jit_and(
     frame: *mut JitFrame, ctx: *const VmContext,
@@ -324,7 +234,7 @@ unsafe fn unary(
     op: impl FnOnce(&Value) -> anyhow::Result<Value>,
 ) -> u8 {
     scalar_op(frame, ctx, dst, |regs| {
-        op(regs.get(src as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{src}"))?)
+        op(scalar::reg_ref(regs, src)?)
     })
 }
 
@@ -337,27 +247,11 @@ pub(crate) unsafe extern "C" fn jit_neg(
 
 // ── Bitwise ──────────────────────────────────────────────────────────────────
 
-macro_rules! bitwise_op {
-    ($name:ident, $op:expr) => {
-        pub(crate) unsafe extern "C" fn $name(
-            frame: *mut JitFrame, ctx: *const VmContext,
-            dst: u32, a: u32, b: u32,
-        ) -> u8 {
-            let va = (*frame).regs[a as usize].clone();
-            let vb = (*frame).regs[b as usize].clone();
-            match scalar::int_bitop(&va, &vb, $op) {
-                Ok(r)  => { (*frame).regs[dst as usize] = r; 0 }
-                Err(e) => { set_exception(vm_ctx_ref(ctx), Value::Str(e.to_string().into())); 1 }
-            }
-        }
-    };
-}
-
-bitwise_op!(jit_bit_and, |x, y| x & y);
-bitwise_op!(jit_bit_or,  |x, y| x | y);
-bitwise_op!(jit_bit_xor, |x, y| x ^ y);
-bitwise_op!(jit_shl,     |x, y| x << (y & 63));
-bitwise_op!(jit_shr,     |x, y| x >> (y & 63));
+binary_op!(jit_bit_and, |a, b| scalar::int_bitop(a, b, |x, y| x & y));
+binary_op!(jit_bit_or, |a, b| scalar::int_bitop(a, b, |x, y| x | y));
+binary_op!(jit_bit_xor, |a, b| scalar::int_bitop(a, b, |x, y| x ^ y));
+binary_op!(jit_shl, |a, b| scalar::int_bitop(a, b, |x, y| x << (y & 63)));
+binary_op!(jit_shr, |a, b| scalar::int_bitop(a, b, |x, y| x >> (y & 63)));
 
 pub(crate) unsafe extern "C" fn jit_bit_not(
     frame: *mut JitFrame, ctx: *const VmContext,

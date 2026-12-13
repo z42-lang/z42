@@ -1,13 +1,12 @@
 /// Value-shuffling instructions: constants, copy, arithmetic, comparison,
-/// logical, unary, bitwise, string formation. Pure register operations —
-/// none of these can throw user exceptions; all errors are VM-internal.
+/// logical, unary, bitwise, string formation. Mixed concatenation may invoke user ToString.
 
 use crate::metadata::Module;
 use crate::object::Value;
 use crate::vm::VmContext;
 use anyhow::{bail, Result};
 
-use crate::exec::ops::stringify::{obj_to_gc_str, with_obj_str};
+use crate::exec::ops::stringify::{concat_scalar, obj_to_gc_str};
 use crate::object::value::format::with_value_str;
 use super::{int_binop, int_bitop};
 use super::Frame;
@@ -72,44 +71,12 @@ fn add_str(
     let result = match (frame.get(a)?, frame.get(b)?) {
         // fuse-str-concat-alloc: allocate the concatenation as one fused GC block.
         (Value::Str(sa), Value::Str(sb)) => Value::Str(ctx.heap().alloc_str_concat2(sa, sb)),
-        (Value::Str(sa), vb) => {
-            let sa = *sa;
-            // 文本次序 str ++ scalar ⇒ scalar_left = false
-            Value::Str(concat_with_scalar(ctx, module, &sa, vb, b_u64, false)?)
-        }
-        (va, Value::Str(sb)) => {
-            let sb = *sb;
-            // 文本次序 scalar ++ str ⇒ scalar_left = true
-            Value::Str(concat_with_scalar(ctx, module, &sb, va, a_u64, true)?)
-        }
+        (Value::Str(sa), vb) => Value::Str(concat_scalar(ctx, Some(module), *sa, vb, b_u64, false)?),
+        (va, Value::Str(sb)) => Value::Str(concat_scalar(ctx, Some(module), *sb, va, a_u64, true)?),
         _ => bail!("add_str: neither operand is a string"),
     };
     frame.set(dst, result);
     Ok(())
-}
-
-/// `"<str><scalar>"` 的一次性拼接：标量侧静态 U64 且载荷为 I64 ⇒ u64 格式化（与
-/// `$"{hi}"` 的 ToStr 补丁同口径）；其余（对象 / 装箱 / 其他标量）走 `with_obj_str`。
-/// `scalar_left` 只决定拼接次序。
-fn concat_with_scalar(
-    ctx: &VmContext, module: &Module, s: &crate::object::Str,
-    v: &Value, v_u64: bool, scalar_left: bool,
-) -> Result<crate::object::Str> {
-    let heap = ctx.heap();
-    if v_u64 {
-        if let Value::I64(_) = v {
-            return Ok(if scalar_left {
-                crate::object::value::format::with_value_str_u64(v, |t| heap.alloc_str_concat2(t, s))
-            } else {
-                crate::object::value::format::with_value_str_u64(v, |t| heap.alloc_str_concat2(s, t))
-            });
-        }
-    }
-    Ok(if scalar_left {
-        with_obj_str(ctx, module, v, |t| heap.alloc_str_concat2(t, s))?
-    } else {
-        with_obj_str(ctx, module, v, |t| heap.alloc_str_concat2(s, t))?
-    })
 }
 
 pub(super) fn sub(frame: &mut Frame, dst: u32, a: u32, b: u32) -> Result<()> {
@@ -241,14 +208,8 @@ pub(super) fn shr(frame: &mut Frame, dst: u32, a: u32, b: u32, u64dom: bool) -> 
 
 #[inline(never)] // 热循环布局：留在 exec_function_body 之外（见 exec_instr.rs 模块注释）
 pub(super) fn str_concat(ctx: &VmContext, frame: &mut Frame, dst: u32, a: u32, b: u32) -> Result<()> {
-    // fuse-str-concat-alloc: borrow both operands as `&str` and allocate the
-    // concatenation as a single fused GC block — no per-operand `str_val` String
-    // clone, no intermediate `format!` String (was 4 allocations, now 1).
-    let s = match (frame.get(a)?, frame.get(b)?) {
-        (Value::Str(sa), Value::Str(sb)) => ctx.heap().alloc_str_concat2(sa, sb),
-        (va, vb) => bail!("StrConcat: expected two strings, got {:?} and {:?}", va, vb),
-    };
-    frame.set(dst, Value::Str(s));
+    let result = crate::exec::ops::stringify::concat_strings(ctx.heap(), frame.get(a)?, frame.get(b)?)?;
+    frame.set(dst, result);
     Ok(())
 }
 

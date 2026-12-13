@@ -31,6 +31,36 @@ pub fn with_obj_str<R>(
     Ok(out)
 }
 
+/// Strict StrConcat does not invoke user code or coerce non-string values.
+#[inline]
+pub(crate) fn concat_strings(heap: &crate::gc::Heap, a: &Value, b: &Value) -> Result<Value> {
+    match (a, b) {
+        (Value::Str(sa), Value::Str(sb)) => Ok(Value::Str(heap.alloc_str_concat2(sa, sb))),
+        _ => anyhow::bail!("StrConcat: expected two strings, got {:?} and {:?}", a, b),
+    }
+}
+
+/// Concatenate one string and a non-string value without allocating an intermediate
+/// string. A bare host without a module can only use the value formatter.
+#[inline]
+pub(crate) fn concat_scalar(
+    ctx: &VmContext, module: Option<&Module>, text: crate::object::Str,
+    value: &Value, unsigned: bool, scalar_left: bool,
+) -> Result<crate::object::Str> {
+    let concat = |s: &str| if scalar_left {
+        ctx.heap().alloc_str_concat2(s, &text)
+    } else {
+        ctx.heap().alloc_str_concat2(&text, s)
+    };
+    if unsigned && matches!(value, Value::I64(_)) {
+        return Ok(crate::object::value::format::with_value_str_u64(value, concat));
+    }
+    match module {
+        Some(m) => with_obj_str(ctx, m, value, concat),
+        None => Ok(crate::object::value::with_value_str(value, concat)),
+    }
+}
+
 /// perf-str-concat-direct: [`with_obj_str`] as a GC string (`ToStr` / `$"{x}"`). A user
 /// `ToString`'s returned string is used as-is — no copy (the JIT's native `jit_to_str` path
 /// does the same); everything else is formatted straight into one fresh GC block.

@@ -23,6 +23,7 @@ use crate::exec::outcome::ExecOutcome;
 
 use crate::object::Value;
 use anyhow::Result;
+use crate::exec::ops::scalar::reg_ref;
 
 /// Collect register values into a Vec.
 /// Argument list for a builtin / indirect call. Inline up to [`INLINE_ARGS`]
@@ -49,8 +50,8 @@ pub(in crate::exec::interp) fn int_binop(
     int_op:   impl Fn(i64, i64) -> i64,
     float_op: impl Fn(f64, f64) -> f64,
 ) -> Result<Value> {
-    let va = regs.get(a as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{a}"))?;
-    let vb = regs.get(b as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{b}"))?;
+    let va = reg_ref(regs, a)?;
+    let vb = reg_ref(regs, b)?;
     crate::exec::ops::scalar::int_binop(va, vb, int_op, float_op)
 }
 
@@ -62,8 +63,8 @@ pub(in crate::exec::interp) fn int_bitop(
     b: u32,
     op: impl Fn(i64, i64) -> i64,
 ) -> Result<Value> {
-    let va = regs.get(a as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{a}"))?;
-    let vb = regs.get(b as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{b}"))?;
+    let va = reg_ref(regs, a)?;
+    let vb = reg_ref(regs, b)?;
     crate::exec::ops::scalar::int_bitop(va, vb, op)
 }
 
@@ -93,11 +94,6 @@ pub(in crate::exec::interp) fn eval_cmp(op: crate::metadata::CmpOp, regs: &[Valu
 #[inline]
 pub(in crate::exec::interp) fn eval_cmp_u64(op: crate::metadata::CmpOp, regs: &[Value], a: u32, b: u32) -> Result<bool> {
     crate::exec::ops::scalar::eval_cmp_u64(op, reg_ref(regs, a)?, reg_ref(regs, b)?)
-}
-
-#[inline]
-fn reg_ref(regs: &[Value], r: u32) -> Result<&Value> {
-    regs.get(r as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{r}"))
 }
 
 /// interp-typed-superinstr : the **typed** comparison primitive for

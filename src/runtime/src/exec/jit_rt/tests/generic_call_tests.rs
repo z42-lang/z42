@@ -483,6 +483,7 @@ fn jit_executes_dynamic_struct_copy_across_frames() {
     let outcome = unsafe { call_entry(&vm, entry, JitFrame::new(&vm, entry.max_reg, &[])) };
     assert!(matches!(outcome, NativeOutcome::Threw));
     assert!(matches!(vm.exec().take_exception(), Some(Value::Str(s)) if s.starts_with("StructCopyDynamic: incompatible layouts")));
+    assert!(!crate::exec::stack_guard::is_fatal(&vm));
 }
 
 #[cfg(feature = "jit")]

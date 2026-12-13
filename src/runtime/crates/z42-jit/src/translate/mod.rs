@@ -398,6 +398,11 @@ pub(crate) fn translate_function(
                 cx.cache.flush(cx.builder, cx.regs_base);
             }
             match instr {
+                // Type hints do not reserve frame slots. Copy has a void helper
+                // and unsigned ToStr forms a slot address directly.
+                JitInsn::Copy { src, .. } | JitInsn::ToStr { src, .. } if *src > func.max_reg => {
+                    return Err(format!("JIT: source register %{src} outside frame of `{func_name}`"));
+                }
                 JitInsn::ConstI32 { .. }
                 | JitInsn::ConstI64 { .. }
                 | JitInsn::ConstF64 { .. }

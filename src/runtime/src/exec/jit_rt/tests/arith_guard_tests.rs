@@ -66,6 +66,76 @@ fn jit(vm: &VmContext, m: &Module, name: &str) -> Value {
     }
 }
 
+#[cfg(feature = "jit")]
+#[test]
+fn copy_outside_the_frame_is_rejected_even_with_type_hints() {
+    use crate::zpkg::IrType;
+    let mut copy = func("typed", vec![Instruction::Copy { dst: 0, src: 1 }], 0);
+    copy.reg_types = Box::new([IrType::I64, IrType::I64]);
+    let mut stringify = func("unsigned", vec![Instruction::ToStr { dst: 0, src: 1 }], 0);
+    stringify.reg_types = Box::new([IrType::Str, IrType::U64]);
+    let m = module_of(&[], vec![copy, stringify]);
+    let vm = VmContext::new();
+    let rt = super::test_support::install(&vm, &m, crate::config::runtime_config().jit_config()).unwrap();
+    for id in 0..2 {
+        assert!(rt.resolve_fn_by_id(&vm, id).is_none(), "{}", m.functions[id].name);
+    }
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn copy_outside_the_frame_is_rejected_before_native_code_runs() {
+    let m = module_of(&[], vec![
+        func("bad", vec![Instruction::Copy { dst: 0, src: 99 }], 0),
+        func("valid", vec![
+            Instruction::ConstI64 { dst: 1, val: 42 },
+            Instruction::Copy { dst: 0, src: 1 },
+        ], 0),
+    ]);
+    let vm = VmContext::new();
+    let rt = super::test_support::install(&vm, &m, crate::config::runtime_config().jit_config()).unwrap();
+    assert!(rt.resolve_fn_by_id(&vm, 1).is_some());
+    assert!(rt.resolve_fn_by_id(&vm, 0).is_none());
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn array_sources_must_fit_the_frame_before_hoisting() {
+    use crate::zpkg::ir::{ArrayNewInsn, ArrayNewLitInsn};
+    let cases = [
+        Instruction::ArrayNew(Box::new(ArrayNewInsn {
+            dst: 0, size: 1, elem_tag: 0, element_type: "int".into(),
+            stack_alloc: false, type_param_kind: 0, type_param_index: -1,
+        })),
+        Instruction::ArrayNewLit(Box::new(ArrayNewLitInsn {
+            dst: 0, elems: Box::new([0, 1]), element_type: "int".into(), stack_alloc: false,
+        })),
+        Instruction::ArrayGet { dst: 0, arr: 1, idx: 0 },
+        Instruction::ArrayGet { dst: 0, arr: 0, idx: 1 },
+        Instruction::ArraySet { arr: 1, idx: 0, val: 0 },
+        Instruction::ArraySet { arr: 0, idx: 1, val: 0 },
+        Instruction::ArraySet { arr: 0, idx: 0, val: 1 },
+        Instruction::ArrayLen { dst: 0, arr: 1 },
+    ];
+    let mut funcs = vec![func("valid", vec![
+        Instruction::ConstNull { dst: 0 },
+        Instruction::ArrayLen { dst: 1, arr: 0 },
+    ], 1)];
+    for (i, op) in cases.into_iter().enumerate() {
+        let mut f = func(&format!("bad{i}"), vec![op], 0);
+        f.param_count = 1;
+        funcs.push(f);
+    }
+    let m = module_of(&[], funcs);
+    let vm = VmContext::new();
+    let rt = super::test_support::install(&vm, &m, crate::config::runtime_config().jit_config()).unwrap();
+    // A null array is a managed error at execution, not a malformed register.
+    assert!(rt.resolve_fn_by_id(&vm, 0).is_some());
+    let accepted: Vec<_> = (1..m.functions.len())
+        .filter(|&id| rt.resolve_fn_by_id(&vm, id).is_some()).collect();
+    assert!(accepted.is_empty(), "compiled invalid array operands: {accepted:?}");
+}
+
 /// Assert both engines produce `expected` (Str compared by content).
 #[cfg(feature = "jit")]
 fn both_engines(m: &Module, name: &str, expected: &Value) {
@@ -260,4 +330,124 @@ fn dynamic_logical_ops_reject_invalid_required_operands() {
             assert!(matches!(vm.exec().take_exception(), Some(Value::Str(s)) if s.contains(&format!("%{rhs}"))));
         }
     }
+}
+
+#[test]
+fn invalid_binary_operands_are_internal_and_preserve_destination() {
+    use crate::exec::jit_rt::{helpers::arith::*, runtime::frame::JitFrame};
+    for op in [jit_add, jit_sub, jit_mul, jit_lt, jit_le, jit_gt, jit_ge,
+               jit_bit_and, jit_bit_or, jit_bit_xor, jit_shl, jit_shr] {
+        for (dst, a, b) in [(1, 0, 1), (1, 99, 1), (1, 1, 99), (99, 1, 1)] {
+            let vm = VmContext::new();
+            let mut frame = JitFrame::new(&vm, 2, &[Value::Null, Value::I64(42)]);
+            // SAFETY: both pointers remain live and the helper validates register indices.
+            let status = unsafe { op(&mut frame, &*vm, dst, a, b) };
+            assert_eq!(status, 1);
+            assert_eq!(frame.regs[1], Value::I64(42));
+            assert!(crate::exec::stack_guard::is_fatal(&vm));
+            let Some(Value::Str(message)) = vm.exec().take_exception() else { panic!("missing diagnostic") };
+            if a != 0 { assert!(message.contains("%99")); }
+        }
+    }
+}
+
+#[test]
+fn binary_helpers_read_both_operands_before_overwriting_a_source() {
+    use crate::exec::jit_rt::{helpers::arith::*, runtime::frame::JitFrame};
+    let vm = VmContext::new();
+    for (op, rhs, expected) in [
+        (jit_mul as unsafe extern "C" fn(_, _, _, _, _) -> _, Value::F64(0.5), Value::F64(1.5)),
+        (jit_shl, Value::I64(65), Value::I64(6)),
+        (jit_ge, Value::I64(3), Value::Bool(true)),
+    ] {
+        let mut frame = JitFrame::new(&vm, 2, &[Value::I64(3), rhs]);
+        // SAFETY: both pointers remain live and both registers exist.
+        assert_eq!(unsafe { op(&mut frame, &*vm, 1, 0, 1) }, 0);
+        assert_eq!(frame.regs[1], expected);
+    }
+}
+
+#[test]
+fn stringify_internal_failures_are_not_managed_throws() {
+    let vm = VmContext::new();
+    let error = anyhow::anyhow!("broken stringify dispatch");
+    // SAFETY: the VM remains alive throughout the helper call.
+    let status = unsafe { crate::exec::jit_rt::helpers::arith::stringify_failed(&*vm, error) };
+    assert_eq!(status, 1);
+    assert!(crate::exec::stack_guard::is_fatal(&vm));
+    assert!(matches!(vm.exec().take_exception(), Some(Value::Str(s)) if s.contains("broken stringify dispatch")));
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn mixed_add_uses_the_callables_module_name_on_either_side() {
+    use crate::exec::jit_rt::{helpers::arith::jit_add, runtime::frame::JitFrame};
+    let m = module_of(&[], vec![func("target", vec![ConstNull { dst: 0 }], 0)]);
+    let vm = VmContext::new();
+    let _rt = super::test_support::install(&vm, &m, crate::config::runtime_config().jit_config()).expect("install");
+    let callable = Value::FuncRef(crate::object::tokens::FnId(0));
+    for (a, b, expected) in [(0, 1, "!<fn target>"), (1, 0, "<fn target>!")] {
+        let mut frame = JitFrame::new(&vm, 2, &[s!("!"), callable]);
+        // SAFETY: both pointers remain live, and the destination aliases a valid source.
+        assert_eq!(unsafe { jit_add(&mut frame, &*vm, 1, a, b) }, 0);
+        assert!(matches!(&frame.regs[1], Value::Str(s) if s.as_str() == expected), "{:?}", frame.regs[1]);
+    }
+}
+
+#[test]
+fn guarded_add_rejects_broken_tags_and_preserves_unsigned_formatting() {
+    use crate::exec::jit_rt::helpers::arith::{jit_add_str, jit_add_str_u64};
+    let text = s!("!");
+    let mut out = Value::Null;
+    for first in [0, 1] {
+        let vm = VmContext::new();
+        // SAFETY: all slots and the VM live through each call, with a distinct output.
+        let status = unsafe { jit_add_str_u64(&*vm, &Value::I64(-1), &text, &mut out, first) };
+        assert_eq!(status, 0);
+        let expected = if first == 0 { "!18446744073709551615" } else { "18446744073709551615!" };
+        assert!(matches!(&out, Value::Str(s) if s.as_str() == expected));
+        out = Value::Null;
+        let status = unsafe {
+            if first == 0 { jit_add_str(&*vm, &Value::Null, &text, &mut out) }
+            else { jit_add_str_u64(&*vm, &Value::Null, &text, &mut out, first) }
+        };
+        assert_eq!(status, 1);
+        assert_eq!(out, Value::Null);
+        assert!(crate::exec::stack_guard::is_fatal(&vm));
+    }
+}
+
+#[test]
+fn invalid_string_operations_are_internal_and_preserve_destination() {
+    use crate::exec::jit_rt::{helpers::value::{jit_str_concat, jit_to_str}, runtime::frame::JitFrame};
+    for (dst, a, b) in [(0, 0, Some(1)), (0, 99, Some(1)), (0, 1, Some(99)),
+                        (99, 1, Some(1)), (0, 99, None), (99, 1, None)] {
+        let vm = VmContext::new();
+        let mut frame = JitFrame::new(&vm, 2, &[Value::I64(42), s!("ok")]);
+        // SAFETY: frame and VM outlive the call. Register indices are checked by the helpers.
+        let status = unsafe {
+            match b {
+                Some(b) => jit_str_concat(&mut frame, &*vm, dst, a, b),
+                None => jit_to_str(&mut frame, &*vm, dst, a),
+            }
+        };
+        assert_eq!(status, 1);
+        assert_eq!(frame.regs[0], Value::I64(42));
+        assert!(crate::exec::stack_guard::is_fatal(&vm));
+        let Some(Value::Str(message)) = vm.exec().take_exception() else { panic!("missing failure") };
+        assert!(message.contains(if a == 0 { "expected two strings" } else { "%99" }));
+    }
+}
+
+#[test]
+fn string_helpers_allow_in_place_writes() {
+    use crate::exec::jit_rt::{helpers::value::{jit_str_concat, jit_to_str}, runtime::frame::JitFrame};
+    let vm = VmContext::new();
+    let mut frame = JitFrame::new(&vm, 2, &[Value::I64(42), s!("!")]);
+    // SAFETY: the slots are valid and the VM and frame outlive both calls.
+    unsafe {
+        assert_eq!(jit_to_str(&mut frame, &*vm, 0, 0), 0);
+        assert_eq!(jit_str_concat(&mut frame, &*vm, 1, 0, 1), 0);
+    }
+    assert!(matches!(&frame.regs[1], Value::Str(s) if s.as_str() == "42!"));
 }
