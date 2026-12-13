@@ -114,34 +114,13 @@ pub(crate) unsafe extern "C" fn jit_call_indirect(
     let rt        = super::jit_rt(ctx);
     let vm_ctx    = vm_ctx_ref(ctx);
 
-    // 1) Callee Value → (target id, optional env).
-    // JIT-S3 (perf, mirrors interp exec_call S3): `Value::Closure` 直接复用已有
-    // env ArrRef（Arc +1），不再 `to_boxed_vec()` 深拷 + `alloc_array` 重分配。
-    // 安全性同 interp S3：env 数组 MkClos 时写一次、体内只 array_get 读（编译器
-    // _emitAssign 无 BoundCapturedIdent 写回分支）→ 跨调用共享 ArrRef 字节等价。
-    // P1-2 PR 8: the value carries its target's id (bound at creation) — a JIT id, the
-    // index of the JIT runtime's slot table, for entry and lazily loaded targets alike.
-    let (id, env_val_opt): (FnId, Option<Value>) = match &frame_ref.regs[callee as usize] {
-        Value::FuncRef(id) => (*id, None),
-        Value::Closure(c) => {
-            let data = crate::object::closure_data_of(c);
-            (data.fn_id, Some(Value::Array(data.env.clone())))
-        }
-        // Match the interpreter's catchable exception for null delegate invocation.
-        Value::Null => {
-            let module = super::jit_module(ctx);
-            let exc = crate::exec::exception::make_stdlib_exception(
-                vm_ctx, module, crate::exec::ops::scalar::NULL_REF_EXC,
-                crate::exec::ops::scalar::null_invoke_msg(),
-            ).unwrap_or_else(|e| Value::Str(format!("{e}").into()));
-            set_exception(vm_ctx, exc);
-            return 1;
-        }
-        other => {
-            set_exception(vm_ctx, Value::Str(format!(
-                "CallIndirect: expected FuncRef / Closure, got {:?}", other).into()));
-            return 1;
-        }
+    let target = match super::argument(&frame_ref.regs, callee) {
+        Ok(value) => value,
+        Err(error) => return super::raise(ctx, error.into()),
+    };
+    let (id, env_val_opt) = match crate::exec::ops::call::indirect_target(&target) {
+        Ok(target) => target,
+        Err(error) => return super::raise(ctx, error),
     };
 
     let user_regs = std::slice::from_raw_parts(args_ptr, args_len);
@@ -178,9 +157,8 @@ pub(crate) unsafe extern "C" fn jit_call_indirect(
     vm_ctx.exec().set_top_frame_pc(caller_offset);
     let Some(entry) = rt.resolve_fn_by_id_tiered(&*ctx, id.0 as usize) else {
         let Some(callee) = rt.fn_of(id.0 as usize) else {
-            set_exception(vm_ctx, Value::Str(format!(
-                "CallIndirect: function id {} is not registered in this VM", id.0).into()));
-            return 1;
+            return super::raise(ctx, crate::exec::ops::object::OpError::internal(format!(
+                "CallIndirect: function id {} is not registered in this VM", id.0)));
         };
         let result = crate::exec::invoke_args(vm_ctx, super::jit_module(ctx), callee, args, &[]);
         return super::store_fallback(vm_ctx, &mut frame_ref.regs, dst, result);

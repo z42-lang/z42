@@ -404,3 +404,39 @@ fn fallback_internal_error_is_not_a_managed_throw() {
     let Some(Value::Str(text)) = vm.exec().take_exception() else { panic!() };
     assert!(text.contains("invalid call frame"));
 }
+
+#[test]
+fn invalid_dispatch_targets_are_internal_but_null_calls_are_managed() {
+    use crate::exec::jit_rt::helpers::{closure::jit_call_indirect, vcall::jit_vcall};
+    let module = super::forward_cross_tests::module_of(vec![returns("f", 11)]);
+    let method = b"Missing";
+    let args = [0u32; 0];
+    for virtual_call in [false, true] {
+        for (receiver, register, fatal) in [
+            (Value::Null, 0, false),
+            (Value::I64(7), 0, true),
+            (Value::Null, 99, true),
+        ] {
+            let vm = VmContext::new();
+            install_tuned(&vm, &module, |rt| rt.jit_threshold = u32::MAX);
+            let mut frame = JitFrame::new(&vm, 2, &[receiver, Value::I64(42)]);
+            let status = unsafe {
+                if virtual_call {
+                    jit_vcall(&mut frame, &*vm, 1, register, method.as_ptr(), method.len(),
+                        args.as_ptr(), 0, std::ptr::null(), 0)
+                } else {
+                    jit_call_indirect(&mut frame, &*vm, 1, register, args.as_ptr(), 0, 0)
+                }
+            };
+            assert_eq!(status, 1);
+            assert!(matches!(frame.regs[1], Value::I64(42)));
+            assert_eq!(crate::exec::stack_guard::is_fatal(&vm), fatal, "virtual={virtual_call}, register={register}");
+            let exception = vm.exec().take_exception().expect("pending failure");
+            if !fatal {
+                assert!(matches!(exception, Value::Object(obj) if obj.type_desc().name == "Std.NullReferenceException"));
+            } else if register == 99 {
+                assert!(matches!(exception, Value::Str(text) if text.contains("undefined register %99")));
+            }
+        }
+    }
+}

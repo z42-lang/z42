@@ -8,6 +8,22 @@ use crate::metadata::dispatch::lazy_call_id;
 use crate::vm::VmContext;
 
 
+/// A closure shares its frozen environment with each invocation. Null is a
+/// managed failure; a non-callable value indicates an invalid instruction.
+#[inline]
+pub(crate) fn indirect_target(callee: &Value) -> Result<(FnId, Option<Value>), super::object::OpError> {
+    use super::object::OpError;
+    match callee {
+        Value::FuncRef(id) => Ok((*id, None)),
+        Value::Closure(c) => {
+            let data = crate::object::closure_data_of(c);
+            Ok((data.fn_id, Some(Value::Array(data.env))))
+        }
+        Value::Null => Err(OpError::throw(super::scalar::NULL_REF_EXC, super::scalar::null_invoke_msg())),
+        other => Err(OpError::internal(format!("CallIndirect: expected FuncRef / Closure, got {other:?}"))),
+    }
+}
+
 /// The cold half of [`call`]: bind `fname` by name — this module's `func_index` first,
 /// then the lazy loader (which may load the defining package) — check the signature,
 /// and store the binding into the site's token. Returns the callee and its JIT id

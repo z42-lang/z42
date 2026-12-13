@@ -80,7 +80,10 @@ unsafe fn vcall_impl(
     // invoke path below pushes the callee frame before running.
     vm_ctx.exec().set_top_frame_pc(caller_offset);
 
-    let obj_val = frame_ref.regs[obj as usize].clone();
+    let obj_val = match super::argument(&frame_ref.regs, obj) {
+        Ok(value) => value,
+        Err(error) => return super::raise(ctx, error.into()),
+    };
     let arg_regs = std::slice::from_raw_parts(args_ptr, argc);
     let ic: Option<&VCallIC> = if ic_ptr.is_null() { None } else { Some(&*ic_ptr) };
 
@@ -116,7 +119,13 @@ unsafe fn vcall_impl(
         .unwrap_or("<invalid>");
     let resolved = match resolve_frame_vcall(vm_ctx, module, &obj_val, method, argc, ic, frame_ref.method_type_args, frame_ref.regs.first()) {
         Ok(r) => r,
-        Err(e) => { set_exception(vm_ctx, Value::Str(e.to_string().into())); return 1; }
+        // A bare module may lack the exception class. Preserve the null
+        // receiver diagnostic that the interpreter reports in that case.
+        Err(e) if matches!(obj_val, Value::Null) => {
+            set_exception(vm_ctx, Value::Str(e.to_string().into()));
+            return 1;
+        }
+        Err(e) => return super::raise(ctx, e.into()),
     };
     match resolved.target {
         VCallTarget::Immediate(v) => { frame_ref.regs[dst as usize] = v; 0 }
