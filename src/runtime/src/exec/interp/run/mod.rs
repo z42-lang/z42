@@ -10,7 +10,7 @@ use crate::{zpkg::{BranchTargets, Terminator}, object::Value};
 use crate::vm::VmContext;
 use anyhow::Result;
 use crate::exec::outcome::ExecOutcome;
-use exec_body_cold::{callee_threw, copy_in_ref_param, label_target, locate_error, throw_here, Unwind};
+use exec_body_cold::{callee_threw, copy_in_ref_param, instruction_exit, label_target, locate_error, throw_here, Unwind};
 pub use entry::{run, run_returning};
 pub(crate) use exec_support::{exec_function, exec_function_with_type_args, exec_function_from_regs, exec_function_from_receiver_regs};
 use exec_support::{enter_frame, try_osr, run_ref_writebacks, fire_exception_thrown, fire_exception_caught, find_handler};
@@ -120,24 +120,15 @@ fn execute_resumed<const DEBUG: bool>(
         }
         match exec_instr::exec_instr(ctx, module, frame, func, resolved, block_idx, instr_idx, instr) {
             Ok(None) => {}
-            Ok(Some(thrown_val)) => {
-                if matches!(thrown_val, Value::Null) && ctx.exec().has_async_cont() {
-                    return Ok(ExecOutcome::Suspended);
+            Ok(Some(value)) => {
+                if let Some(outcome) = instruction_exit(ctx, module, func, frame, &mut block_idx, value)? {
+                    return Ok(outcome);
                 }
-                match callee_threw(ctx, module, func, frame, block_idx, thrown_val)? {
-                    Unwind::Catch(target) => {
-                        return execute_blocks::<DEBUG>(
-                            ctx,
-                            module,
-                            func,
-                            frame,
-                            target,
-                            #[cfg(feature = "debugger-hooks")]
-                            debugger,
-                        );
-                    }
-                    Unwind::Propagate(val) => return Ok(ExecOutcome::Thrown(val)),
-                }
+                return execute_blocks::<DEBUG>(
+                    ctx, module, func, frame, block_idx,
+                    #[cfg(feature = "debugger-hooks")]
+                    debugger,
+                );
             }
             Err(e) => return Err(locate_error(e, func, block_idx, instr_idx)),
         }
@@ -265,14 +256,11 @@ fn execute_blocks<const DEBUG: bool>(
             }
             match exec_instr::exec_instr(ctx, module, frame, func, resolved, block_idx, instr_idx, instr) {
                 Ok(None) => {}
-                Ok(Some(thrown_val)) => {
-                    if matches!(thrown_val, Value::Null) && ctx.exec().has_async_cont() {
-                        return Ok(ExecOutcome::Suspended);
+                Ok(Some(value)) => {
+                    if let Some(outcome) = instruction_exit(ctx, module, func, frame, &mut block_idx, value)? {
+                        return Ok(outcome);
                     }
-                    match callee_threw(ctx, module, func, frame, block_idx, thrown_val)? {
-                        Unwind::Catch(target) => { block_idx = target; continue 'exec; }
-                        Unwind::Propagate(val) => return Ok(ExecOutcome::Thrown(val)),
-                    }
+                    continue 'exec;
                 }
                 Err(e) => return Err(locate_error(e, func, block_idx, instr_idx)),
             }
@@ -317,13 +305,7 @@ fn step_fused<const DEBUG: bool>(
             {
                 frame.set(dst, Value::I64(x.wrapping_add(*y)));
             } else if let Some(thrown) = exec_body_cold::retry_add(ctx, module, func, frame, *block_idx)? {
-                if matches!(thrown, Value::Null) && ctx.exec().has_async_cont() {
-                    return Ok(Some(ExecOutcome::Suspended));
-                }
-                return match callee_threw(ctx, module, func, frame, *block_idx, thrown)? {
-                    Unwind::Catch(handler) => { *block_idx = handler; Ok(None) }
-                    Unwind::Propagate(value) => Ok(Some(ExecOutcome::Thrown(value))),
-                };
+                return instruction_exit(ctx, module, func, frame, block_idx, thrown);
             }
             target
         }
@@ -403,13 +385,7 @@ fn step_block_tail<const DEBUG: bool>(
         }
         Terminator::Throw { reg } => {
             let val = frame.get(*reg)?.clone();
-            match throw_here(ctx, module, func, frame, cur_block, val)? {
-                Unwind::Catch(target) => {
-                    *block_idx = target;
-                    Ok(None)
-                }
-                Unwind::Propagate(val) => Ok(Some(ExecOutcome::Thrown(val))),
-            }
+            Ok(throw_here(ctx, module, func, frame, cur_block, val)?.apply(block_idx))
         }
     }
 }

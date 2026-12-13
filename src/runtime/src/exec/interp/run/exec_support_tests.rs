@@ -173,3 +173,26 @@ fn entry_and_partial_resume_agree_on_conditional_tails() {
         }
     }
 }
+
+#[test]
+fn null_instruction_exit_requires_a_pending_chain_to_suspend() {
+    use crate::exec::stack::stack_tests::test_function;
+    let ctx = VmContext::new();
+    let module = Module::new(crate::zpkg::image::ModuleData {
+        name: "Test".into(), string_pool: vec![], classes: vec![], func_index: Default::default(),
+    }, vec![], Default::default());
+    let func = test_function("exit", &[], Vec::new());
+    let mut frame = Frame::new(&ctx, &[], 1);
+    let mut pc = 0;
+    let mut exit = |value| instruction_exit(&ctx, &module, &func, &mut frame, &mut pc, value).unwrap();
+    assert!(matches!(exit(Value::Null), Some(ExecOutcome::Thrown(Value::Null))));
+    crate::exec::async_cont::push_yield_sentinel(&ctx).unwrap();
+    assert!(matches!(exit(Value::Null), Some(ExecOutcome::Suspended)));
+    assert!(matches!(exit(Value::I64(7)), Some(ExecOutcome::Thrown(Value::I64(7)))));
+    assert!(ctx.exec().take_async_cont().is_some());
+    let injected = ResumeEntry::ThrowAt { block_idx: 0, thrown: Value::Null };
+    crate::exec::async_cont::push_yield_sentinel(&ctx).unwrap();
+    let outcome = resume_function_body(&ctx, &module, &func, frame, injected).unwrap();
+    assert!(matches!(outcome, ExecOutcome::Thrown(Value::Null)));
+    assert!(ctx.exec().take_async_cont().is_some());
+}
