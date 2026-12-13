@@ -237,10 +237,10 @@ fn failed_start_releases_task_and_scope_without_managed_fault() {
     assert_eq!(ctx.exec().pop_local_ready(), Some(id));
     let slot = rt.alloc_id();
     rt.wait_slots.insert(slot, WaitSlot::new(0, WaitKind::AnyTask(Arc::from([id])), 0));
-    let root = rt.tasks.with_mut(id, |r| {
-        r.waiters.push((slot, 3));
-        r.task_obj_root.unwrap()
-    }).unwrap();
+    assert!(rt.tasks.subscribe(id, slot, 3));
+    let root = rt.tasks.with(id, |r| r.task_obj_root.unwrap()).unwrap();
+    assert_eq!(rt.tasks.observe_terminal(id), None);
+    assert_eq!(rt.tasks.with(id, |r| r.exception_observed), Some(false));
 
     let err = rt.run_task_quantum(&ctx, &empty_module(), id).unwrap_err();
     assert!(err.to_string().contains("unknown spawned FnId 77"));
@@ -303,11 +303,7 @@ fn corrupt_continuation_releases_wait_target_and_retires_detached_task_once() {
     let mut slot = WaitSlot::new(id, WaitKind::SingleTask { target_task_id: 9, rethrow: true }, 0);
     slot.target_root = Some(target);
     rt.wait_slots.insert(wait_slot_id, slot);
-    rt.tasks.with_mut(id, |r| {
-        r.entry = super::types::TaskEntry::Continuation {
-            cont_root, wait_slot_id, cancel_shielded: true,
-        };
-    });
+    assert!(rt.tasks.save_continuation(id, cont_root, wait_slot_id, true));
 
     let module = empty_module();
     let _ = stack_guard::fatal_error(&ctx, "original failure");
@@ -580,4 +576,21 @@ fn nested_bindings_restore_the_carrier_without_leaking_into_task_waits() {
     rt.restore_deadline(exec, original);
     rt.bind_cancel_exit(exec, prev, 0, node);
     assert_eq!(rt.wait_context(exec), (0, 0, 0));
+}
+
+#[test]
+fn missing_task_retires_both_roots_instead_of_parking() {
+    let ctx = crate::vm::VmContext::new();
+    let rt = TaskRuntime::new();
+    let heap = ctx.heap();
+    let target = heap.pin_persistent_root(task_fixture(&ctx, 9));
+    let continuation = heap.pin_persistent_root(task_fixture(&ctx, 42));
+    let slot_id = rt.alloc_id();
+    let mut slot = WaitSlot::new(42, WaitKind::SingleTask { target_task_id: 9, rethrow: true }, 0);
+    slot.target_root = Some(target);
+    rt.wait_slots.insert(slot_id, slot);
+    assert!(!rt.save_or_retire(heap, 42, continuation, slot_id, false));
+    assert!(heap.read_root(continuation).is_none());
+    assert!(heap.read_root(target).is_none());
+    assert!(rt.take_and_cleanup_wait_slot(slot_id).is_none());
 }

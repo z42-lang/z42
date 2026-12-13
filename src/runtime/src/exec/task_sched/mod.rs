@@ -382,16 +382,7 @@ impl TaskRuntime {
     }
 
     pub(crate) fn cancel_single_task(&self, task_id: u64) {
-        let nid = self
-            .tasks
-            .with_mut(task_id, |rec| {
-                if is_terminal_status(rec.status) {
-                    return 0;
-                }
-                rec.cancel_requested = true;
-                rec.cancel_node_id
-            })
-            .unwrap_or(0);
+        let nid = self.tasks.request_cancel(task_id);
         if nid != 0 {
             self.cancel_node_cascade(nid);
         }
@@ -404,9 +395,7 @@ impl TaskRuntime {
     }
 
     pub(crate) fn mark_task_observed(&self, task_id: u64) {
-        self.tasks.with_mut(task_id, |r| {
-            r.exception_observed = true;
-        });
+        self.tasks.observe(task_id);
     }
 
     pub(crate) fn schedule_cancel_after(self: &Arc<Self>, node_id: u64, millis: i64) {
