@@ -116,9 +116,9 @@ impl ScopeRegistry {
 }
 
 impl TaskRuntime {
-    pub(crate) fn scope_new(&self, ctx: &VmContext, supervise: bool) -> i64 {
+    pub(crate) fn scope_new(&self, exec: &crate::exec::ThreadExecState, supervise: bool) -> i64 {
         let scope_id = self.alloc_id();
-        let parent_cancel = self.current_cancel_node(ctx);
+        let parent_cancel = self.current_cancel_node(exec);
         let cancel_node_id = self.new_cancel_node(parent_cancel);
         let already_canceled = self.cancellation.is_canceled(cancel_node_id);
         self.scopes.insert(scope_id, supervise, cancel_node_id, already_canceled);

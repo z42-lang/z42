@@ -1,6 +1,7 @@
 //! Structured concurrency task scheduler (`TaskRuntime`): task records, scopes,
 //! hierarchical cancellation trees, single-winner `WaitSlot` arbitration, and timers.
 
+mod ambient;
 mod cancel;
 mod driver;
 mod ready_queue;
@@ -87,16 +88,6 @@ impl Drop for TaskRuntime {
     }
 }
 
-#[inline]
-fn min_nonzero_deadline(a: i64, b: i64) -> i64 {
-    match (a > 0, b > 0) {
-        (true, true) => a.min(b),
-        (true, false) => a,
-        (false, true) => b,
-        (false, false) => 0,
-    }
-}
-
 impl TaskRuntime {
     pub(crate) fn new() -> Self {
         Self {
@@ -173,144 +164,17 @@ impl TaskRuntime {
 
     // ── Ambient / Current Task Context ───────────────────────────────────────
 
-    pub(crate) fn current_cancel_node(&self, ctx: &VmContext) -> u64 {
-        let tid = ctx.exec().current_task_id();
-        if tid != 0 {
-            return self.tasks.with(tid, |r| r.active_cancel_node_id).unwrap_or(0);
+    /// A shield masks cancellation and deadline, never the identity of the waiter.
+    fn wait_context(&self, exec: &crate::exec::ThreadExecState) -> (u64, u64, i64) {
+        let id = exec.current_task_id();
+        if exec.is_cancel_shielded() {
+            return (id, 0, 0);
         }
-        ctx.exec().ambient_cancel_node()
-    }
-
-    pub(crate) fn current_deadline_ns(&self, ctx: &VmContext) -> i64 {
-        let tid = ctx.exec().current_task_id();
-        if tid != 0 {
-            return self.tasks.with(tid, |r| r.deadline_ns).unwrap_or(0);
+        if id == 0 {
+            return (id, exec.ambient_cancel_node(), exec.ambient_deadline_ns());
         }
-        ctx.exec().ambient_deadline_ns()
-    }
-
-    pub(crate) fn is_current_canceled(&self, ctx: &VmContext) -> bool {
-        if ctx.exec().is_cancel_shielded() {
-            return false;
-        }
-        let nid = self.current_cancel_node(ctx);
-        if self.cancellation.is_canceled(nid) {
-            return true;
-        }
-        let tid = ctx.exec().current_task_id();
-        tid != 0
-            && self
-                .tasks
-                .with(tid, |r| r.cancel_requested)
-                .unwrap_or(false)
-    }
-
-    pub(crate) fn is_current_timed_out(&self, ctx: &VmContext) -> bool {
-        if ctx.exec().is_cancel_shielded() {
-            return false;
-        }
-        let dl = self.current_deadline_ns(ctx);
-        dl > 0 && monotonic_ns() >= dl
-    }
-
-    pub(crate) fn get_current_locals(&self, ctx: &VmContext) -> Value {
-        let tid = ctx.exec().current_task_id();
-        if tid != 0 {
-            let root_opt = self.tasks.with(tid, |r| r.task_obj_root).flatten();
-            if let Some(Value::Object(obj)) = root_opt.and_then(|h| ctx.heap().read_root(h)) {
-                return read_task_field(&obj, "_locals");
-            }
-        }
-        ctx.exec().get_ambient_task_locals()
-    }
-
-    pub(crate) fn set_current_locals(&self, ctx: &VmContext, val: Value) {
-        let tid = ctx.exec().current_task_id();
-        if tid != 0 {
-            let root_opt = self.tasks.with(tid, |r| r.task_obj_root).flatten();
-            if let Some(Value::Object(obj)) = root_opt.and_then(|h| ctx.heap().read_root(h)) {
-                write_task_field(ctx.heap(), &obj, "_locals", &val);
-                return;
-            }
-        }
-        ctx.exec().set_ambient_task_locals(val);
-    }
-
-    pub(crate) fn push_deadline(&self, ctx: &VmContext, millis: i64) -> i64 {
-        let new_dl = if millis <= 0 {
-            monotonic_ns()
-        } else {
-            monotonic_ns().saturating_add(millis.saturating_mul(1_000_000))
-        };
-        let tid = ctx.exec().current_task_id();
-        if tid != 0 {
-            if let Some(prev) = self.tasks.with_mut(tid, |r| {
-                let prev = r.deadline_ns;
-                r.deadline_ns = min_nonzero_deadline(prev, new_dl);
-                prev
-            }) {
-                return prev;
-            }
-        }
-        let prev = ctx.exec().ambient_deadline_ns();
-        ctx.exec()
-            .set_ambient_deadline_ns(min_nonzero_deadline(prev, new_dl));
-        prev
-    }
-
-    pub(crate) fn restore_deadline(&self, ctx: &VmContext, prev_deadline_ns: i64) {
-        let tid = ctx.exec().current_task_id();
-        if tid != 0 {
-            let updated = self.tasks.with_mut(tid, |r| {
-                r.deadline_ns = prev_deadline_ns;
-            });
-            if updated.is_some() {
-                return;
-            }
-        }
-        ctx.exec().set_ambient_deadline_ns(prev_deadline_ns);
-    }
-
-    pub(crate) fn bind_cancel_enter(&self, ctx: &VmContext, source_node_id: u64) -> (u64, u64) {
-        let prev_node = self.current_cancel_node(ctx);
-        let bound_node = self.new_cancel_node(prev_node);
-        if source_node_id != prev_node {
-            self.link_cancel_child(source_node_id, bound_node);
-        }
-        let tid = ctx.exec().current_task_id();
-        if tid != 0 {
-            let updated = self.tasks.with_mut(tid, |r| {
-                r.active_cancel_node_id = bound_node;
-            });
-            if updated.is_some() {
-                return (prev_node, bound_node);
-            }
-        }
-        ctx.exec().set_ambient_cancel_node(bound_node);
-        (prev_node, bound_node)
-    }
-
-    pub(crate) fn bind_cancel_exit(
-        &self,
-        ctx: &VmContext,
-        prev_node: u64,
-        source_node_id: u64,
-        bound_node: u64,
-    ) {
-        self.cancellation.detach_parent(bound_node);
-        if source_node_id != prev_node {
-            self.cancellation.unlink(source_node_id, bound_node);
-        }
-        let tid = ctx.exec().current_task_id();
-        let restored = tid != 0
-            && self
-                .tasks
-                .with_mut(tid, |r| r.active_cancel_node_id = prev_node)
-                .is_some();
-        if !restored {
-            ctx.exec().set_ambient_cancel_node(prev_node);
-        }
-        self.cancellation.release_owner(bound_node);
+        self.tasks.with(id, |task| (id, task.active_cancel_node_id, task.deadline_ns))
+            .unwrap_or((id, 0, 0))
     }
 
     // ── Task Spawn / Promise / Cancel / Status ───────────────────────────────
@@ -350,18 +214,18 @@ impl TaskRuntime {
 
         let parent_cancel = if scope_id != 0 {
             self.scopes.cancel_node(scope_id)
-                .unwrap_or_else(|| self.current_cancel_node(ctx))
+                .unwrap_or_else(|| self.current_cancel_node(ctx.exec()))
         } else if detached {
             0
         } else {
-            self.current_cancel_node(ctx)
+            self.current_cancel_node(ctx.exec())
         };
         let cancel_node_id = self.new_cancel_node(parent_cancel);
         let cancel_requested = self.cancellation.is_canceled(cancel_node_id);
         let deadline_ns = if detached {
             0
         } else {
-            self.current_deadline_ns(ctx)
+            self.current_deadline_ns(ctx.exec())
         };
 
         if scope_id != 0 {
