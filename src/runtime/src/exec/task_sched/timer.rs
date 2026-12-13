@@ -10,7 +10,34 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use super::TaskRuntime;
+/// A deadline and its numeric target IDs belong to the same scheduler. Never
+/// accept the queue and dispatch target as separate arguments at call sites.
+pub(super) trait TimerTarget: Sized + Send + Sync + 'static {
+    fn timers(&self) -> &Arc<TimerDriver>;
+    fn fire_timer_action(&self, action: TimerAction);
+
+    fn schedule_timer(self: &Arc<Self>, deadline_ns: i64, action: TimerAction) {
+        let driver = self.timers();
+        let wake_thread = {
+            let mut g = driver.inner.lock();
+            if g.shutdown {
+                return;
+            }
+            g.push(deadline_ns, action)
+        };
+        driver.ensure_thread(self);
+        if wake_thread {
+            driver.cv.notify_one();
+        }
+    }
+
+    fn poll_timers_at(&self, now_ns: i64) {
+        let (due, _) = self.timers().pop_due(now_ns);
+        for action in due {
+            self.fire_timer_action(action);
+        }
+    }
+}
 
 /// Monotonic nanoseconds elapsed since process-wide timer origin (`>= 1`; `0` = no deadline).
 pub(crate) fn monotonic_ns() -> i64 {
@@ -22,7 +49,7 @@ pub(crate) fn monotonic_ns() -> i64 {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum TimerAction {
+pub(super) enum TimerAction {
     /// Win `WaitSlot` with `(winner, hint)`.
     WinSlot {
         slot_id: u64,
@@ -70,6 +97,17 @@ struct TimerHeap {
     shutdown: bool,
 }
 
+impl TimerHeap {
+    /// Only a new earliest deadline can shorten the worker's current wait.
+    fn push(&mut self, deadline_ns: i64, action: TimerAction) -> bool {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        let earlier = self.heap.peek().is_none_or(|top| deadline_ns < top.0.deadline_ns);
+        self.heap.push(Reverse(TimerEntry { deadline_ns, seq, action }));
+        earlier
+    }
+}
+
 pub(crate) struct TimerDriver {
     inner: Mutex<TimerHeap>,
     cv: Condvar,
@@ -95,38 +133,8 @@ impl TimerDriver {
         }
     }
 
-    pub(crate) fn schedule(
-        self: &Arc<Self>,
-        rt_weak: Weak<TaskRuntime>,
-        deadline_ns: i64,
-        action: TimerAction,
-    ) {
-        let wake_thread = {
-            let mut g = self.inner.lock();
-            if g.shutdown {
-                return;
-            }
-            let seq = g.next_seq;
-            g.next_seq = g.next_seq.wrapping_add(1);
-            let is_earliest = g
-                .heap
-                .peek()
-                .is_none_or(|top| deadline_ns < top.0.deadline_ns);
-            g.heap.push(Reverse(TimerEntry {
-                deadline_ns,
-                seq,
-                action,
-            }));
-            is_earliest
-        };
-        self.ensure_thread(rt_weak);
-        if wake_thread {
-            self.cv.notify_one();
-        }
-    }
-
     /// Pop all timer actions whose `deadline_ns <= now_ns`, returning `(due_actions, next_deadline_ns)`.
-    pub(crate) fn pop_due(&self, now_ns: i64) -> (Vec<TimerAction>, Option<i64>) {
+    fn pop_due(&self, now_ns: i64) -> (Vec<TimerAction>, Option<i64>) {
         let mut due = Vec::new();
         let mut g = self.inner.lock();
         while let Some(top) = g.heap.peek() {
@@ -142,7 +150,7 @@ impl TimerDriver {
         (due, next)
     }
 
-    pub(crate) fn shutdown(&self) {
+    pub(super) fn shutdown(&self) {
         let mut g = self.inner.lock();
         g.shutdown = true;
         g.heap.clear();
@@ -150,10 +158,10 @@ impl TimerDriver {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn ensure_thread(self: &Arc<Self>, _rt_weak: Weak<TaskRuntime>) {}
+    fn ensure_thread(self: &Arc<Self>, _owner: &Arc<impl TimerTarget>) {}
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn ensure_thread(self: &Arc<Self>, rt_weak: Weak<TaskRuntime>) {
+    fn ensure_thread(self: &Arc<Self>, owner: &Arc<impl TimerTarget>) {
         if self
             .thread_started
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -162,9 +170,10 @@ impl TimerDriver {
             return;
         }
         let driver = Arc::clone(self);
+        let target = Arc::downgrade(owner);
         let spawned = std::thread::Builder::new()
             .name("z42-async-timer".into())
-            .spawn(move || driver.run_loop(rt_weak));
+            .spawn(move || driver.run_loop(target));
         if spawned.is_err() {
             self.thread_started.store(false, Ordering::Release);
         }
@@ -175,12 +184,12 @@ impl TimerDriver {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn run_loop(&self, rt_weak: Weak<TaskRuntime>) {
+    fn run_loop(&self, target: Weak<impl TimerTarget>) {
         loop {
             let now = monotonic_ns();
             let (due, next_deadline) = self.pop_due(now);
             if !due.is_empty() {
-                let Some(rt) = rt_weak.upgrade() else {
+                let Some(rt) = target.upgrade() else {
                     return;
                 };
                 for action in due {
@@ -189,7 +198,7 @@ impl TimerDriver {
             }
 
             let mut g = self.inner.lock();
-            if g.shutdown || rt_weak.strong_count() == 0 {
+            if g.shutdown || target.strong_count() == 0 {
                 return;
             }
             match g.heap.peek().map(|top| top.0.deadline_ns).or(next_deadline) {

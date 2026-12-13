@@ -153,7 +153,7 @@ fn closing_programs_retires_timer_workers_and_isolates_cancellation_callbacks() 
         assert_eq!(*first_node.get_or_insert(node), node);
         assert_eq!(rt.pop_fired_callback(), 0);
         assert!(rt.cancellation().register_callback(node, generation));
-        rt.schedule_cancel_after(rt, node, 60_000);
+        rt.schedule_cancel_after(node, 60_000);
         let worker = rt.timer_driver().worker.lock().take().expect("timer worker started");
         assert!(!worker.is_finished());
 

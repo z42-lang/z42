@@ -287,7 +287,7 @@ fn vm_cost_stale_signal() {
         roots.pin(epochs);
         let start = std::time::Instant::now();
         for _ in 0..(262_144 / n) {
-            std::hint::black_box(rt.wait_signals(&rt, &ctx, &module, &monitors, &epochs, 0).unwrap());
+            std::hint::black_box(rt.wait_signals(&ctx, &module, &monitors, &epochs, 0).unwrap());
         }
         println!("stale {n} {:?}", start.elapsed());
     }
@@ -339,9 +339,9 @@ fn signal_wait_skips_invalid_pairs_and_cleans_up_stale_subscription() {
     roots.pin(monitors);
     let epochs = ctx.heap().alloc_array(vec![Value::I64(-1), Value::Null, Value::I64(-1)]);
     roots.pin(epochs);
-    assert!(matches!(rt.wait_signals(&rt, &ctx, &module, &monitors, &Value::Null, 0),
+    assert!(matches!(rt.wait_signals(&ctx, &module, &monitors, &Value::Null, 0),
         Err(super::BuiltinError::Argument(_))));
-    assert_eq!(rt.wait_signals(&rt, &ctx, &module, &monitors, &epochs, 0).unwrap(), 1);
+    assert_eq!(rt.wait_signals(&ctx, &module, &monitors, &epochs, 0).unwrap(), 1);
     assert_eq!(rt.wait_slots.diagnostic_len(), Some(0));
     assert!(!ctx.exec().has_async_cont());
 }
@@ -367,7 +367,7 @@ fn vm_cost_selector_retry() {
         roots.pin(epochs);
         let start = std::time::Instant::now();
         for _ in 0..(262_144 / n) {
-            std::hint::black_box(rt.wait_signals(&rt, &ctx, &module, &monitors, &epochs, 0).unwrap());
+            std::hint::black_box(rt.wait_signals(&ctx, &module, &monitors, &epochs, 0).unwrap());
         }
         println!("retry {n} {:?} runtime weak refs {}", start.elapsed(), Arc::weak_count(&rt));
         let owner = ExecOwner::Task(101);
@@ -397,12 +397,12 @@ fn quiet_monitor_releases_retired_selectors_and_still_wakes_the_live_slot() {
     roots.pin(fresh);
     let baseline = Arc::weak_count(&rt);
     for _ in 0..64 {
-        assert_eq!(rt.wait_signals(&rt, &ctx, &module, &monitors, &stale, 0).unwrap(), 1);
+        assert_eq!(rt.wait_signals(&ctx, &module, &monitors, &stale, 0).unwrap(), 1);
         assert!(!ctx.exec().has_async_cont());
         assert_eq!(Arc::weak_count(&rt), baseline);
     }
     for winner in [WAIT_CANCELED, WAIT_TIMEOUT, WAIT_READY] {
-        rt.wait_signals(&rt, &ctx, &module, &monitors, &fresh, 0).unwrap();
+        rt.wait_signals(&ctx, &module, &monitors, &fresh, 0).unwrap();
         assert!(ctx.exec().take_async_cont().is_some());
         let ids = rt.wait_slots.collect_ids(|_| true);
         assert_eq!(ids.len(), 1);

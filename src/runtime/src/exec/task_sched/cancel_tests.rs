@@ -1,5 +1,5 @@
 use super::super::{
-    TaskRuntime, timer::TimerAction,
+    TaskRuntime, timer::{TimerAction, TimerTarget},
     types::{WaitKind, WaitSlot, WAIT_CANCELED, WAIT_TIMEOUT, WAIT_WAITING},
 };
 

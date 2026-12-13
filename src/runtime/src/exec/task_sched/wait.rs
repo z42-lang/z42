@@ -1,6 +1,6 @@
 //! Wait registration, single-winner arbitration, cleanup and notification.
 use super::{Arc, BuiltinError, Module, MonitorWaker, NativeData, Ordering, TaskRuntime,
-    TimerAction, Value, VmContext, WaitKind, WaitSlot, Weak, PARK_PARKED, PARK_WOKEN_BEFORE_PARK,
+    TimerAction, TimerTarget, Value, VmContext, WaitKind, WaitSlot, Weak, PARK_PARKED, PARK_WOKEN_BEFORE_PARK,
     WAIT_READY, WAIT_TIMEOUT, WAIT_CANCELED, TASK_COMPLETED,
     StepInput, is_terminal_status, make_canceled_exception, make_timeout_exception,
     stitch_awaiter_stack_trace, monotonic_ns, push_park_sentinel, read_task_field};
@@ -120,9 +120,7 @@ impl TaskRuntime {
     }
 
     fn arm_slot_cancel_and_deadline(
-        &self,
-        rt_arc: &Arc<Self>,
-        _ctx: &VmContext,
+        self: &Arc<Self>,
         slot_id: u64,
         cancel_nid: u64,
         deadline_ns: i64,
@@ -135,8 +133,7 @@ impl TaskRuntime {
             if monotonic_ns() >= deadline_ns {
                 self.win_wait_slot(slot_id, WAIT_TIMEOUT, 0);
             } else {
-                self.timers.schedule(
-                    Arc::downgrade(rt_arc),
+                self.schedule_timer(
                     deadline_ns,
                     TimerAction::WinSlot {
                         slot_id,
@@ -151,8 +148,7 @@ impl TaskRuntime {
     /// `__await_task(task)`: fast-path returns `_result` or throws `_exception` synchronously
     /// if already settled; otherwise creates a `WaitSlot` and pushes a park sentinel continuation.
     pub(crate) fn await_task(
-        &self,
-        rt_arc: &Arc<Self>,
+        self: &Arc<Self>,
         ctx: &VmContext,
         module: &Module,
         task_val: &Value,
@@ -222,7 +218,7 @@ impl TaskRuntime {
         if already_done {
             self.win_wait_slot(slot_id, WAIT_READY, 0);
         } else {
-            self.arm_slot_cancel_and_deadline(rt_arc, ctx, slot_id, cancel_nid, deadline_ns);
+            self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, deadline_ns);
         }
 
         self.park_task_wait(ctx, slot_id)?;
@@ -250,8 +246,7 @@ impl TaskRuntime {
     /// `__task_wait_single_settled(task)`: awaits until `task` settles OR outer cancel/timeout wins,
     /// returning `1` (`WAIT_READY`), `2` (`WAIT_CANCELED`), or `3` (`WAIT_TIMEOUT`) without throwing!
     pub(crate) fn wait_single_settled(
-        &self,
-        rt_arc: &Arc<Self>,
+        self: &Arc<Self>,
         ctx: &VmContext,
         task_val: &Value,
     ) -> Result<i32, BuiltinError> {
@@ -301,7 +296,7 @@ impl TaskRuntime {
         if settled_now {
             self.win_wait_slot(slot_id, WAIT_READY, 0);
         } else {
-            self.arm_slot_cancel_and_deadline(rt_arc, ctx, slot_id, cancel_nid, deadline_ns);
+            self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, deadline_ns);
         }
         self.park_task_wait(ctx, slot_id)?;
         Ok(0)
@@ -310,8 +305,7 @@ impl TaskRuntime {
     /// `__task_wait_any_settled(tasks)`: returns winning index `0..N` if any task in `tasks`
     /// is settled (or settles first), `-2` on cancel, `-3` on timeout.
     pub(crate) fn wait_any_settled(
-        &self,
-        rt_arc: &Arc<Self>,
+        self: &Arc<Self>,
         ctx: &VmContext,
         tasks_arr: &Value,
     ) -> Result<i64, BuiltinError> {
@@ -363,7 +357,7 @@ impl TaskRuntime {
             }
         }
         if !already_won {
-            self.arm_slot_cancel_and_deadline(rt_arc, ctx, slot_id, cancel_nid, deadline_ns);
+            self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, deadline_ns);
         }
         self.park_task_wait(ctx, slot_id)?;
         Ok(-1)
@@ -416,8 +410,7 @@ impl TaskRuntime {
     /// `__task_delay(millis)`: suspends for `millis` ms (or returns immediately for `<= 0`
     /// after checking active cancellation/deadline).
     pub(crate) fn delay(
-        &self,
-        rt_arc: &Arc<Self>,
+        self: &Arc<Self>,
         ctx: &VmContext,
         module: &Module,
         millis: i64,
@@ -439,8 +432,7 @@ impl TaskRuntime {
             slot_id,
             WaitSlot::new(waiter_tid, WaitKind::Delay, cancel_nid, None),
         );
-        self.timers.schedule(
-            Arc::downgrade(rt_arc),
+        self.schedule_timer(
             delay_dl,
             TimerAction::WinSlot {
                 slot_id,
@@ -448,7 +440,7 @@ impl TaskRuntime {
                 hint: 0,
             },
         );
-        self.arm_slot_cancel_and_deadline(rt_arc, ctx, slot_id, cancel_nid, ambient_dl);
+        self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, ambient_dl);
         push_park_sentinel(ctx, slot_id).map_err(|e| BuiltinError::Internal(e.to_string()))?;
         Ok(())
     }
@@ -458,8 +450,7 @@ impl TaskRuntime {
     /// if any epoch already advanced, `0` immediately if `selector_deadline_ns` already elapsed,
     /// or parks via `WaitKind::SignalWait`.
     pub(crate) fn wait_signals(
-        &self,
-        rt_arc: &Arc<Self>,
+        self: &Arc<Self>,
         ctx: &VmContext,
         module: &Module,
         monitors_val: &Value,
@@ -485,7 +476,7 @@ impl TaskRuntime {
         let ambient_dl = if shielded { 0 } else { self.current_deadline_ns(ctx) };
 
         let waker: Arc<dyn MonitorWaker> = Arc::new(SlotMonitorWaker {
-            rt: Arc::downgrade(rt_arc),
+            rt: Arc::downgrade(self),
             slot_id,
         });
         let subscription = Arc::downgrade(&waker);
@@ -518,8 +509,7 @@ impl TaskRuntime {
         }
 
         if selector_deadline_ns > 0 {
-            self.timers.schedule(
-                Arc::downgrade(rt_arc),
+            self.schedule_timer(
                 selector_deadline_ns,
                 TimerAction::WinSlot {
                     slot_id,
@@ -528,7 +518,7 @@ impl TaskRuntime {
                 },
             );
         }
-        self.arm_slot_cancel_and_deadline(rt_arc, ctx, slot_id, cancel_nid, ambient_dl);
+        self.arm_slot_cancel_and_deadline(slot_id, cancel_nid, ambient_dl);
         self.park_task_wait(ctx, slot_id)?;
         Ok(1)
     }

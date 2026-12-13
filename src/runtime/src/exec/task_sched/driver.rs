@@ -15,7 +15,7 @@ use crate::vm::VmContext;
 use anyhow::{bail, Result};
 use std::sync::atomic::Ordering;
 
-use super::timer::monotonic_ns;
+use super::timer::{monotonic_ns, TimerTarget};
 use super::types::{
     is_terminal_status, SyncWaiter, TaskEntry, WaitKind, PARK_PARKED, PARK_UNWINDING,
     PARK_WOKEN_BEFORE_PARK, TASK_CANCELED, TASK_COMPLETED, TASK_FAULTED, TASK_RUNNING,
@@ -145,10 +145,7 @@ pub(crate) fn stitch_awaiter_stack_trace(exc: &Value, ctx: &VmContext, module: &
 impl TaskRuntime {
     /// Poll due timers synchronously (needed on single-threaded / wasm32 and to avoid wakeup lag).
     pub(crate) fn poll_timers(&self) {
-        let (due, _) = self.timers.pop_due(monotonic_ns());
-        for action in due {
-            self.fire_timer_action(action);
-        }
+        self.poll_timers_at(monotonic_ns());
     }
 
     fn pop_next_ready(&self, ctx: &VmContext) -> Option<u64> {
