@@ -16,6 +16,25 @@ pub fn plan_tails(
     }).collect()
 }
 
+/// Original instruction indices to dispatch before the (possibly fused) tail.
+/// A partial resume runs the raw suffix, even when it starts at the terminator.
+/// Debugger probes must see every instruction, including the fusion candidate.
+#[inline(always)]
+pub fn dispatch_range<'a, const DEBUG: bool>(
+    block: &BasicBlock,
+    tails: &'a [Option<SuperInstr>],
+    block_idx: usize,
+    start: usize,
+) -> (std::ops::Range<usize>, Option<&'a SuperInstr>) {
+    let fused = if DEBUG || start != 0 {
+        None
+    } else {
+        tails.get(block_idx).and_then(Option::as_ref)
+    };
+    let end = block.instructions.len() - usize::from(fused.is_some());
+    (start.min(end)..end, fused)
+}
+
 /// A fused block-tail super-instruction. Extend with new variants as rules grow.
 #[derive(Debug, Clone)]
 pub enum SuperInstr {

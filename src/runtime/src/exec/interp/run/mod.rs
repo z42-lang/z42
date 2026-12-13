@@ -90,62 +90,15 @@ fn execute_resumed<const DEBUG: bool>(
         crate::exec::engine::DebugThread,
     )>,
 ) -> Result<ExecOutcome> {
-    if start_instr == 0 {
-        return execute_blocks::<DEBUG>(
-            ctx,
-            module,
-            func,
-            frame,
-            start_block,
+    let mut block_idx = start_block;
+    if start_instr != 0 {
+        if let Some(outcome) = execute_block::<DEBUG>(
+            ctx, module, func, frame, func.resolved.get(), &mut block_idx, start_instr,
             #[cfg(feature = "debugger-hooks")]
             debugger,
-        );
-    }
-    let resolved = func.resolved.get();
-    let mut block_idx = start_block;
-    let block = match func.blocks.get(block_idx) {
-        Some(b) => b,
-        None => return Err(block_out_of_range(block_idx)),
-    };
-    // A partial resume may point at the terminator after the last instruction
-    // already ran. Execute the exact suffix; the next block can fuse normally.
-    let n_instr = block.instructions.len();
-    let first_instr = start_instr.min(n_instr);
-    for (offset, instr) in block.instructions[first_instr..n_instr].iter().enumerate() {
-        let instr_idx = first_instr + offset;
-        #[cfg(feature = "debugger-hooks")]
-        if DEBUG {
-            let (backend, thread) = debugger.expect("debug execution requires an attached backend");
-            crate::exec::engine::probe_debugger(ctx, backend, thread, func, &frame.regs, block_idx as u32, instr_idx as u32);
+        )? {
+            return Ok(outcome);
         }
-        match exec_instr::exec_instr(ctx, module, frame, func, resolved, block_idx, instr_idx, instr) {
-            Ok(None) => {}
-            Ok(Some(value)) => {
-                if let Some(outcome) = instruction_exit(ctx, module, func, frame, &mut block_idx, value)? {
-                    return Ok(outcome);
-                }
-                return execute_blocks::<DEBUG>(
-                    ctx, module, func, frame, block_idx,
-                    #[cfg(feature = "debugger-hooks")]
-                    debugger,
-                );
-            }
-            Err(e) => return Err(locate_error(e, func, block_idx, instr_idx)),
-        }
-    }
-    if let Some(outcome) = step_block_tail::<DEBUG>(
-        ctx,
-        module,
-        func,
-        frame,
-        block,
-        None,
-        n_instr,
-        &mut block_idx,
-        #[cfg(feature = "debugger-hooks")]
-        debugger,
-    )? {
-        return Ok(outcome);
     }
     execute_blocks::<DEBUG>(
         ctx,
@@ -239,48 +192,57 @@ fn execute_blocks<const DEBUG: bool>(
 ) -> Result<ExecOutcome> {
     // The resolved metadata is fixed for this activation.
     let resolved = func.resolved.get();
-    'exec: loop {
-        let block = match func.blocks.get(block_idx) {
-            Some(b) => b,
-            None => return Err(block_out_of_range(block_idx)),
-        };
-
-        let fused = if DEBUG { None } else { func.fused_tails.get(block_idx).and_then(|o| o.as_ref()) };
-        let n_instr = block.instructions.len() - usize::from(fused.is_some());
-
-        for (instr_idx, instr) in block.instructions[..n_instr].iter().enumerate() {
-            #[cfg(feature = "debugger-hooks")]
-            if DEBUG {
-                let (backend, thread) = debugger.expect("debug execution requires an attached backend");
-                crate::exec::engine::probe_debugger(ctx, backend, thread, func, &frame.regs, block_idx as u32, instr_idx as u32);
-            }
-            match exec_instr::exec_instr(ctx, module, frame, func, resolved, block_idx, instr_idx, instr) {
-                Ok(None) => {}
-                Ok(Some(value)) => {
-                    if let Some(outcome) = instruction_exit(ctx, module, func, frame, &mut block_idx, value)? {
-                        return Ok(outcome);
-                    }
-                    continue 'exec;
-                }
-                Err(e) => return Err(locate_error(e, func, block_idx, instr_idx)),
-            }
-        }
-
-        if let Some(outcome) = step_block_tail::<DEBUG>(
-            ctx,
-            module,
-            func,
-            frame,
-            block,
-            fused,
-            n_instr,
-            &mut block_idx,
+    loop {
+        if let Some(outcome) = execute_block::<DEBUG>(
+            ctx, module, func, frame, resolved, &mut block_idx, 0,
             #[cfg(feature = "debugger-hooks")]
             debugger,
         )? {
             return Ok(outcome);
         }
     }
+}
+
+// Inline both callers so a normal block entry specializes start_instr to zero.
+#[inline(always)]
+fn execute_block<const DEBUG: bool>(
+    ctx: &VmContext,
+    module: &Module,
+    func: &Function,
+    frame: &mut Frame,
+    resolved: Option<&crate::metadata::resolve::ResolvedTokens>,
+    next_block: &mut usize,
+    start_instr: usize,
+    #[cfg(feature = "debugger-hooks")] debugger: Option<(
+        &dyn crate::exec::engine::DebuggerBackend,
+        crate::exec::engine::DebugThread,
+    )>,
+) -> Result<Option<ExecOutcome>> {
+    let block_idx = *next_block;
+    let block = func.blocks.get(block_idx).ok_or_else(|| block_out_of_range(block_idx))?;
+    let (range, fused) = z42_interp::dispatch_range::<DEBUG>(block, &func.fused_tails, block_idx, start_instr);
+    let first = range.start;
+    let end = range.end;
+    for (offset, instr) in block.instructions[range].iter().enumerate() {
+        let instr_idx = first + offset;
+        #[cfg(feature = "debugger-hooks")]
+        if DEBUG {
+            let (backend, thread) = debugger.expect("debug execution requires an attached backend");
+            crate::exec::engine::probe_debugger(ctx, backend, thread, func, &frame.regs, block_idx as u32, instr_idx as u32);
+        }
+        match exec_instr::exec_instr(ctx, module, frame, func, resolved, block_idx, instr_idx, instr) {
+            Ok(None) => {}
+            Ok(Some(value)) => {
+                return instruction_exit(ctx, module, func, frame, next_block, value);
+            }
+            Err(e) => return Err(locate_error(e, func, block_idx, instr_idx)),
+        }
+    }
+    step_block_tail::<DEBUG>(
+        ctx, module, func, frame, block, fused, end, next_block,
+        #[cfg(feature = "debugger-hooks")]
+        debugger,
+    )
 }
 
 /// Commit the tail's result before a back-edge can hand the frame to OSR.
