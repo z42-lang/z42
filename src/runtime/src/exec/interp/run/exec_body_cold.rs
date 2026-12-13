@@ -4,6 +4,7 @@
 //! location, and the label-map branch fallback. See the 「热循环布局」 note in
 //! `exec_instr.rs`.
 
+use crate::exec::outcome::ExecOutcome;
 use crate::metadata::{Function, Module};
 use crate::object::Value;
 use crate::vm::VmContext;
@@ -40,6 +41,32 @@ pub(super) fn copy_in_ref_param(
     frame.regs[reg] = deref_ref(&kind, ctx)?;
     frame.ref_writebacks.push((reg as u32, kind));
     Ok(())
+}
+
+/// Only instruction results encode suspension as null plus a pending chain.
+/// Explicit throws and injected resume exceptions never use that encoding.
+#[cold]
+#[inline(never)]
+pub(super) fn instruction_exit(
+    ctx: &VmContext, module: &Module, func: &Function, frame: &mut Frame,
+    block_idx: &mut usize, value: Value,
+) -> Result<Option<ExecOutcome>> {
+    if matches!(value, Value::Null) && ctx.exec().has_async_cont() {
+        return Ok(Some(ExecOutcome::Suspended));
+    }
+    Ok(callee_threw(ctx, module, func, frame, *block_idx, value)?.apply(block_idx))
+}
+
+impl Unwind {
+    pub(super) fn apply(self, block_idx: &mut usize) -> Option<ExecOutcome> {
+        match self {
+            Self::Catch(handler) => {
+                *block_idx = handler;
+                None
+            }
+            Self::Propagate(value) => Some(ExecOutcome::Thrown(value)),
+        }
+    }
 }
 
 /// A callee threw `val` (value-based propagation). Callees may throw via the JIT's
