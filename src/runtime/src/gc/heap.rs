@@ -551,6 +551,7 @@ mod roots;
 mod observe;
 mod api;
 pub use api::PinnedRoots;
+pub(crate) use api::PersistentRoot;
 #[cfg(any(all(test, z42_test_facade), debug_assertions))]
 mod debug;
 mod footprint;

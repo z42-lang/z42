@@ -381,9 +381,9 @@ fn spawned_root_is_live_only_while_owned_by_the_quantum() {
     let heap = ctx.heap();
     let env = heap.alloc_array(vec![]);
     let weak = heap.make_weak(&env).unwrap();
-    let root = super::task_object::TaskRoot::new(heap, Some(heap.pin_persistent_root(env)));
+    let root = crate::gc::PersistentRoot::adopt(heap, Some(heap.pin_persistent_root(env)));
     heap.collect_full();
-    assert_eq!(root.value(), Some(env));
+    assert_eq!(root.read(), Some(env));
     drop(root);
     heap.collect_full();
     assert!(heap.upgrade_weak(&weak).is_none());

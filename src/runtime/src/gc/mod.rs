@@ -25,6 +25,7 @@ pub(crate) mod trace;
 pub(crate) mod types;
 
 pub use heap::{Heap, PinnedRoots};
+pub(crate) use heap::PersistentRoot;
 pub use mode::GcMode;
 
 

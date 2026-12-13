@@ -329,6 +329,49 @@ fn a_strong_handle_anchors_its_target_across_a_minor() {
     assert_eq!(alive, 1, "a strong GC handle must anchor its target across a minor too");
 }
 
+#[test]
+fn persistent_root_outlives_abi_frame_and_releases_replaced_values() {
+    let heap = Heap::default();
+    let frame = heap.enter_frame();
+    let mut root = crate::gc::PersistentRoot::empty(&heap);
+    assert_eq!(heap.stats().roots_pinned, 0);
+    let first = heap.alloc_array(vec![]);
+    let old = heap.make_weak(&first).unwrap();
+    root.store(first);
+    heap.leave_frame(frame);
+    heap.collect_full();
+    assert_eq!(root.read(), Some(first));
+    assert!(heap.upgrade_weak(&old).is_some());
+
+    let next = heap.alloc_array(vec![]);
+    let current = heap.make_weak(&next).unwrap();
+    root.store(next);
+    assert_eq!(heap.stats().roots_pinned, 1);
+    heap.collect_full();
+    assert!(heap.upgrade_weak(&old).is_none());
+    assert!(heap.upgrade_weak(&current).is_some());
+    drop(root);
+    heap.collect_full();
+    assert_eq!(heap.stats().roots_pinned, 0);
+    assert!(heap.upgrade_weak(&current).is_none());
+}
+
+#[test]
+fn adopted_root_reuses_existing_handle_and_releases_it_on_error() {
+    let heap = Heap::default();
+    let handle = heap.pin_persistent_root(Value::I64(1));
+    let update = || -> Result<(), ()> {
+        let mut guard = crate::gc::PersistentRoot::adopt(&heap, Some(handle));
+        guard.store(Value::Null);
+        assert_eq!(heap.read_root(handle), Some(Value::Null));
+        assert_eq!(heap.stats().roots_pinned, 1);
+        Err(())
+    };
+    assert!(update().is_err());
+    assert_eq!(heap.read_root(handle), None);
+    assert_eq!(heap.stats().roots_pinned, 0);
+}
+
 // ── PinnedRoots guard ───────────────────────────────────────────────────────
 
 #[test]

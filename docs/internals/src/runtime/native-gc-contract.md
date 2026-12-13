@@ -21,9 +21,14 @@ GC 只看得见帧寄存器、static 字段、几个 arena 和 pinned roots。�
 - `Mutex` / `RwLock` / `Channel` 的值存在 Rust 侧容器里。
 
 **首选：让值成为 z42 对象的字段**，原生层只提供机制（参照 `corelib/core/monitor.rs`）——追踪、写屏障、随拥有者回收
-全都免费。**确实只能暂存**（跨线程移交这类短窗口）时，用堆上的作用域守卫 `heap.pin_all(..)` / `heap.pinned_roots()`
-（`PinnedRoots`，离开作用域自动 unpin），不要手写成对的 pin / unpin；守卫还要在借用的堆之外保活其拥有者时，参照
-`corelib/core/threading.rs` 的 `SpawnedEnvRoot`。两种情况都要想清楚「谁拥有它、何时释放」，否则就是泄漏。同步原语的完整设计见
+全都免费。确实只能暂存时，按根的生命周期选择守卫。
+
+- 普通临时值用 `heap.pin_all(..)` 或 `heap.pinned_roots()`。这类根受 C ABI 帧作用域约束，`PinnedRoots` 在退出 Rust 作用域时也会释放它们。
+- 运行时内部需要跨 C ABI 帧持有一个值时，用 `gc::PersistentRoot`。原生回调每次调用独占一个守卫，重新 park 前写入异常。空守卫首次写入才固定根，后续写入替换同一槽中的值，写入 `Null` 仍保留槽。
+- 调度器从任务或等待表移走已有的持久根后，通过 `PersistentRoot::adopt` 移交释放责任。旧持有者不能再释放该句柄。守卫随作用域退出释放根，包括提前返回和错误路径。
+- 守卫还要在借用的堆之外保活其拥有者时，参照 `corelib/core/threading.rs` 的 `SpawnedEnvRoot`。
+
+同步原语的完整设计见
 [同步原语](sync-primitives.md)。
 
 ### 阻塞的 native 调用必须 park

@@ -11,34 +11,9 @@ use crate::{vm::VmContext, object::Value};
 use std::{ffi::c_void, sync::Arc};
 use z42_abi::module as abi;
 
-/// Scoped to one native invocation. Nested callbacks cannot consume an
-/// enclosing call's exception. Pin before re-parking the mutator.
-struct CallbackException<'a> {
-    heap: &'a crate::gc::Heap,
-    root: Option<crate::gc::RootHandle>,
-}
-
-impl CallbackException<'_> {
-    fn store(&mut self, value: Value) {
-        match self.root {
-            Some(handle) => self.heap.replace_root(handle, value),
-            None => self.root = Some(self.heap.pin_persistent_root(value)),
-        }
-    }
-
-    fn read(&self) -> Option<Value> {
-        self.root.and_then(|h| self.heap.read_root(h))
-    }
-}
-
-impl Drop for CallbackException<'_> {
-    fn drop(&mut self) {
-        if let Some(h) = self.root.take() { self.heap.unpin_root(h); }
-    }
-}
-
 struct Frame<'a> {
-    exception: CallbackException<'a>,
+    // Each nested invocation has its own exception pin. Store before re-parking.
+    exception: crate::gc::PersistentRoot<'a>,
     ctx: &'a VmContext,
     arguments: Vec<Owned>,
     arena: Arena,
@@ -173,7 +148,7 @@ pub(crate) fn invoke_export(
             None
         };
         let mut frame = Frame {
-            exception: CallbackException { heap: ctx.heap(), root: None },
+            exception: crate::gc::PersistentRoot::empty(ctx.heap()),
             ctx,
             arguments,
             arena: Arena::default(),
