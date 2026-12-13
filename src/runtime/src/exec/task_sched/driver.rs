@@ -419,11 +419,8 @@ impl TaskRuntime {
                 let is_canc = is_operation_canceled_exception(&exc, ctx, module)
                     && self
                         .tasks
-                        .with(task_id, |rec| {
-                            rec.cancel_requested
-                                || self.cancellation.is_canceled(rec.active_cancel_node_id)
-                        })
-                        .unwrap_or(false);
+                        .with(task_id, |rec| (rec.cancel_requested, rec.active_cancel_node_id))
+                        .is_some_and(|(requested, node)| requested || self.cancellation.is_canceled(node));
                 let st = if is_canc { TASK_CANCELED } else { TASK_FAULTED };
                 (st, Value::Null, exc)
             }
@@ -443,17 +440,10 @@ impl TaskRuntime {
     ) {
         // Claim -> write field -> publish terminal status (see `promise_complete`): an observer
         // must never see a terminal status before `_result` / `_exception` is written.
-        let claimed = self.tasks.with_mut(task_id, |rec| {
-            if is_terminal_status(rec.status) || rec.completing {
-                return None;
-            }
-            rec.completing = true;
-            Some(rec.task_obj_root)
-        });
-        let Some(task_root_opt) = claimed.flatten() else {
+        let Some(claim) = self.tasks.claim(task_id, false) else {
             return;
         };
-        if let Some(root) = task_root_opt {
+        if let Some(root) = claim.root {
             if let Some(Value::Object(task_obj)) = ctx.heap().read_root(root) {
                 if final_status == TASK_COMPLETED {
                     write_task_field(ctx.heap(), &task_obj, "_result", &res_val);
@@ -462,19 +452,9 @@ impl TaskRuntime {
                 }
             }
         }
-        let settled = self.tasks.with_mut(task_id, |rec| {
-            rec.completion_order = self.next_completion.fetch_add(1, Ordering::Relaxed);
-            rec.status = final_status;
-            let waiters = std::mem::take(&mut rec.waiters);
-            (
-                rec.scope_id,
-                waiters,
-                rec.detached,
-                rec.task_obj_root.take(),
-                rec.cancel_node_id,
-            )
-        });
-        let Some((scope_id, waiters, detached, root, cancel_node_id)) = settled else {
+        let Some(super::task::Published { scope_id, waiters, detached, root, cancel_node_id }) =
+            claim.publish(final_status)
+        else {
             return;
         };
 
@@ -622,9 +602,7 @@ impl TaskRuntime {
         if self.active_detached.load(Ordering::Acquire) == 0 {
             return;
         }
-        let detached_ids = self
-            .tasks
-            .collect_ids(|r| r.detached && !is_terminal_status(r.status));
+        let detached_ids = self.tasks.active_detached_ids();
         for tid in detached_ids {
             self.cancel_single_task(tid);
         }
