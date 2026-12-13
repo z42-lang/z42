@@ -8,7 +8,6 @@ use crate::exec::ops::call::{bind_callee, fn_ref_id};
 use crate::metadata::dispatch::fn_by_id;
 use crate::metadata::{Function, Module};
 use crate::object::Value;
-use crate::object::tokens::FnId;
 use crate::vm::VmContext;
 use anyhow::{bail, Result};
 use std::sync::Arc;
@@ -374,27 +373,9 @@ pub(super) fn call_indirect(
     ctx: &VmContext, module: &Module, frame: &mut Frame,
     dst: u32, callee: u32, args: &[u32],
 ) -> Result<Option<Value>> {
-    // env 解码：FuncRef → 无 env；Closure → 复用已有 heap ArrRef。
-    //
-    // S3 (perf-interp-hot-paths): `Value::Closure` 直接把已有 `c.env` ArrRef 交给
-    // callee（Arc 引用计数 +1），不再 `elems.clone()` 深拷 + `alloc_array` 重分配。
-    // 安全性：env 数组是 MkClos 时**写一次**、体内只 `array_get` **读**（编译器
-    // `_emitAssign` 无 BoundCapturedIdent 写回分支 → env 槽永不被 array_set 改写），
-    // 故跨调用共享 ArrRef 与旧的"每次深拷+新 ArrRef"行为字节等价，省 O(env) 拷贝 + 一次 GC 分配。
-    let (id, env_val_opt): (FnId, Option<Value>) = match frame.get(callee)? {
-        Value::FuncRef(id) => (*id, None),
-        Value::Closure(c)    => {
-            let data = crate::object::closure_data_of(&c);
-            (data.fn_id, Some(Value::Array(data.env.clone())))
-        }
-        // An unassigned delegate field can yield a null callee. Raise a catchable
-        // exception, with the same type and message as the JIT.
-        Value::Null => {
-            return Ok(Some(crate::exec::exception::make_stdlib_exception(
-                ctx, module, crate::exec::ops::scalar::NULL_REF_EXC, crate::exec::ops::scalar::null_invoke_msg(),
-            )?));
-        }
-        other => bail!("CallIndirect: expected FuncRef / Closure, got {:?}", other),
+    let (id, env_val_opt) = match crate::exec::ops::call::indirect_target(frame.get(callee)?) {
+        Ok(target) => target,
+        Err(error) => return super::raise(ctx, module, error),
     };
     let Some(cfn) = fn_by_id((ctx).funcs(), module, id.0) else {
         bail!("CallIndirect: function id {} is not registered in this VM", id.0);
@@ -460,8 +441,9 @@ pub(super) fn mk_clos(
         ctx, module, fn_name, fn_id, &frame.regs, captures,
     ) {
         Ok(value) => value,
-        Err(crate::exec::ops::call::ClosureAllocError::Thrown(exc)) => return Ok(Some(exc)),
-        Err(crate::exec::ops::call::ClosureAllocError::Internal(err)) => return Err(err),
+        // The interpreter can propagate the original error directly through Result.
+        Err(crate::exec::ops::object::OpError::Internal(error)) => return Err(error),
+        Err(error) => return super::raise(ctx, module, error),
     };
     frame.set(dst, value);
     Ok(None)
