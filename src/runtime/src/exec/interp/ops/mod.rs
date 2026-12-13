@@ -22,7 +22,7 @@ use crate::exec::outcome::ExecOutcome;
 /// Pure value formatting lives in object::value::format; builtin argument checks live in corelib::convert.
 
 use crate::object::Value;
-use anyhow::{bail, Result};
+use anyhow::Result;
 
 /// Collect register values into a Vec.
 /// Argument list for a builtin / indirect call. Inline up to [`INLINE_ARGS`]
@@ -36,15 +36,6 @@ pub(in crate::exec::interp) fn collect_args(regs: &[Value], reg_indices: &[u32])
         .collect()
 }
 
-
-/// Extract a bool from a register.
-pub(in crate::exec::interp) fn bool_val(regs: &[Value], reg: u32) -> Result<bool> {
-    match regs.get(reg as usize) {
-        Some(Value::Bool(b)) => Ok(*b),
-        Some(other) => bail!("expected bool in register %{reg}, got {:?}", other),
-        None => bail!("undefined register %{reg}"),
-    }
-}
 
 /// Integer/float binary operation with automatic widening.
 ///

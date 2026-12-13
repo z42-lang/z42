@@ -9,7 +9,7 @@ use anyhow::{bail, Result};
 
 use crate::exec::ops::stringify::{obj_to_gc_str, with_obj_str};
 use crate::object::value::format::with_value_str;
-use super::{bool_val, int_binop, int_bitop};
+use super::{int_binop, int_bitop};
 use super::Frame;
 
 // ── Constants ────────────────────────────────────────────────────────────
@@ -229,17 +229,17 @@ pub(super) fn ge(frame: &mut Frame, dst: u32, a: u32, b: u32, u64dom: bool) -> R
 // ── Logical ──────────────────────────────────────────────────────────────
 
 pub(super) fn and(frame: &mut Frame, dst: u32, a: u32, b: u32) -> Result<()> {
-    frame.set(dst, Value::Bool(bool_val(&frame.regs, a)? && bool_val(&frame.regs, b)?));
+    frame.set(dst, crate::exec::ops::scalar::logical_and(&frame.regs, a, b)?);
     Ok(())
 }
 
 pub(super) fn or(frame: &mut Frame, dst: u32, a: u32, b: u32) -> Result<()> {
-    frame.set(dst, Value::Bool(bool_val(&frame.regs, a)? || bool_val(&frame.regs, b)?));
+    frame.set(dst, crate::exec::ops::scalar::logical_or(&frame.regs, a, b)?);
     Ok(())
 }
 
 pub(super) fn not(frame: &mut Frame, dst: u32, src: u32) -> Result<()> {
-    frame.set(dst, Value::Bool(!bool_val(&frame.regs, src)?));
+    frame.set(dst, crate::exec::ops::scalar::logical_not(&frame.regs, src)?);
     Ok(())
 }
 

@@ -209,3 +209,33 @@ fn invalid_unary_operands_are_internal_and_preserve_destination() {
         }
     }
 }
+
+#[test]
+fn dynamic_logical_ops_only_read_required_operands() {
+    use Instruction::{And, ConstBool, Not, Or};
+    let m = module_of(&[], vec![
+        func("and_skip", vec![ConstBool { dst: 0, val: false }, ConstNull { dst: 1 }, And { dst: 0, a: 0, b: 1 }], 0),
+        func("or_skip", vec![ConstBool { dst: 0, val: true }, ConstNull { dst: 1 }, Or { dst: 0, a: 0, b: 1 }], 0),
+        func("not", vec![ConstBool { dst: 0, val: true }, Not { dst: 0, src: 0 }], 0),
+    ]);
+    both_engines(&m, "and_skip", &Value::Bool(false));
+    both_engines(&m, "or_skip", &Value::Bool(true));
+    both_engines(&m, "not", &Value::Bool(false));
+}
+
+#[test]
+fn dynamic_logical_ops_reject_invalid_required_operands() {
+    use crate::exec::jit_rt::{helpers::arith::{jit_and, jit_or}, runtime::frame::JitFrame};
+    for (op, left) in [jit_and, jit_or].into_iter().zip([true, false]) {
+        for rhs in [1, 99] {
+            let vm = VmContext::new();
+            let mut frame = JitFrame::new(&vm, 2, &[Value::Bool(left), Value::Null]);
+            // SAFETY: the pointers are live. Dynamic helpers validate register indices.
+            let status = unsafe { op(&mut frame, &*vm, 0, 0, rhs) };
+            assert_eq!(status, 1);
+            assert_eq!(frame.regs[0], Value::Bool(left));
+            assert!(crate::exec::stack_guard::is_fatal(&vm));
+            assert!(matches!(vm.exec().take_exception(), Some(Value::Str(s)) if s.contains(&format!("%{rhs}"))));
+        }
+    }
+}

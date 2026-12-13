@@ -312,57 +312,13 @@ pub(crate) unsafe extern "C" fn jit_add_str(
 
 // ── Logical ──────────────────────────────────────────────────────────────────
 
-pub(crate) unsafe extern "C" fn jit_and(
-    frame: *mut JitFrame, ctx: *const VmContext,
-    dst: u32, a: u32, b: u32,
-) -> u8 {
-    match (&(*frame).regs[a as usize], &(*frame).regs[b as usize]) {
-        (Value::Bool(va), Value::Bool(vb)) => { (*frame).regs[dst as usize] = Value::Bool(*va && *vb); 0 }
-        (va, vb) => {
-            set_exception(vm_ctx_ref(ctx), Value::Str(format!("And: expected bool, got {:?} and {:?}", va, vb).into()));
-            1
-        }
-    }
-}
-
-pub(crate) unsafe extern "C" fn jit_or(
-    frame: *mut JitFrame, ctx: *const VmContext,
-    dst: u32, a: u32, b: u32,
-) -> u8 {
-    match (&(*frame).regs[a as usize], &(*frame).regs[b as usize]) {
-        (Value::Bool(va), Value::Bool(vb)) => { (*frame).regs[dst as usize] = Value::Bool(*va || *vb); 0 }
-        (va, vb) => {
-            set_exception(vm_ctx_ref(ctx), Value::Str(format!("Or: expected bool, got {:?} and {:?}", va, vb).into()));
-            1
-        }
-    }
-}
-
-pub(crate) unsafe extern "C" fn jit_not(
-    frame: *mut JitFrame, ctx: *const VmContext,
-    dst: u32, src: u32,
-) -> u8 {
-    match &(*frame).regs[src as usize] {
-        Value::Bool(v) => { let b = *v; (*frame).regs[dst as usize] = Value::Bool(!b); 0 }
-        other => {
-            set_exception(vm_ctx_ref(ctx), Value::Str(format!("Not: expected bool, got {:?}", other).into()));
-            1
-        }
-    }
-}
-
-// ── Unary arithmetic ─────────────────────────────────────────────────────────
-
 #[inline]
-unsafe fn unary(
-    frame: *mut JitFrame, ctx: *const VmContext, dst: u32, src: u32,
-    op: impl FnOnce(&Value) -> anyhow::Result<Value>,
+unsafe fn scalar_op(
+    frame: *mut JitFrame, ctx: *const VmContext, dst: u32,
+    op: impl FnOnce(&[Value]) -> anyhow::Result<Value>,
 ) -> u8 {
     let regs = &mut (*frame).regs;
-    let Some(value) = regs.get(src as usize) else {
-        return super::raise(ctx, anyhow::anyhow!("undefined register %{src}").into());
-    };
-    let result = match op(value) {
+    let result = match op(regs) {
         Ok(value) => value,
         Err(error) => return super::raise(ctx, error.into()),
     };
@@ -371,6 +327,37 @@ unsafe fn unary(
     };
     *slot = result;
     0
+}
+
+pub(crate) unsafe extern "C" fn jit_and(
+    frame: *mut JitFrame, ctx: *const VmContext,
+    dst: u32, a: u32, b: u32,
+) -> u8 {
+    scalar_op(frame, ctx, dst, |regs| scalar::logical_and(regs, a, b))
+}
+
+pub(crate) unsafe extern "C" fn jit_or(
+    frame: *mut JitFrame, ctx: *const VmContext,
+    dst: u32, a: u32, b: u32,
+) -> u8 {
+    scalar_op(frame, ctx, dst, |regs| scalar::logical_or(regs, a, b))
+}
+
+pub(crate) unsafe extern "C" fn jit_not(
+    frame: *mut JitFrame, ctx: *const VmContext,
+    dst: u32, src: u32,
+) -> u8 {
+    scalar_op(frame, ctx, dst, |regs| scalar::logical_not(regs, src))
+}
+
+#[inline]
+unsafe fn unary(
+    frame: *mut JitFrame, ctx: *const VmContext, dst: u32, src: u32,
+    op: impl FnOnce(&Value) -> anyhow::Result<Value>,
+) -> u8 {
+    scalar_op(frame, ctx, dst, |regs| {
+        op(regs.get(src as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{src}"))?)
+    })
 }
 
 pub(crate) unsafe extern "C" fn jit_neg(

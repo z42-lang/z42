@@ -94,6 +94,33 @@ pub fn int_binop(
     })
 }
 
+/// Extract a bool from a register.
+#[inline]
+pub(crate) fn bool_val(regs: &[Value], reg: u32) -> Result<bool> {
+    match regs.get(reg as usize) {
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(other) => bail!("expected bool in register %{reg}, got {:?}", other),
+        None => bail!("undefined register %{reg}"),
+    }
+}
+
+// Read the right operand only if it determines the result. A dynamic
+// helper must match the interpreter even if the unused register holds Null.
+#[inline]
+pub(crate) fn logical_and(regs: &[Value], a: u32, b: u32) -> Result<Value> {
+    Ok(Value::Bool(bool_val(regs, a)? && bool_val(regs, b)?))
+}
+
+#[inline]
+pub(crate) fn logical_or(regs: &[Value], a: u32, b: u32) -> Result<Value> {
+    Ok(Value::Bool(bool_val(regs, a)? || bool_val(regs, b)?))
+}
+
+#[inline]
+pub(crate) fn logical_not(regs: &[Value], src: u32) -> Result<Value> {
+    Ok(Value::Bool(!bool_val(regs, src)?))
+}
+
 /// Integer negation wraps at i64::MIN, matching the JIT's inline ineg.
 #[inline]
 pub(crate) fn neg(value: &Value) -> Result<Value> {
