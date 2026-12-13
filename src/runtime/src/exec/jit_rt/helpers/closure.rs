@@ -18,7 +18,7 @@ use crate::object::Value;
 
 use crate::exec::jit_rt::runtime::frame::{FnEntry, JitFrame};
 use crate::vm::VmContext;
-use crate::exec::jit_rt::runtime::invoke::call_entry;
+use crate::exec::args::CallArgs;
 use super::{set_exception, vm_ctx_ref};
 
 // ── LoadFn ────────────────────────────────────────────────────────────────────
@@ -215,10 +215,10 @@ pub(crate) unsafe extern "C" fn jit_call_indirect(
     // 3) Build the callee frame straight from the caller's registers (env, when a
     //    closure was invoked, is the implicit first parameter — reg 0 like a receiver)
     //    and run it (GC-root enrolment + trace row in `enter_compiled`).
-    let callee_frame = match env_val_opt {
-        Some(env) => JitFrame::new_method_args_from(vm_ctx, entry.max_reg, env, &frame_ref.regs, user_regs),
-        None => JitFrame::new_args_from(vm_ctx, entry.max_reg, &frame_ref.regs, user_regs),
+    let args = match env_val_opt {
+        Some(receiver) => CallArgs::Receiver { receiver, regs: &frame_ref.regs, indices: user_regs },
+        None => CallArgs::Registers { regs: &frame_ref.regs, indices: user_regs },
     };
     vm_ctx.exec().set_top_frame_pc(caller_offset);
-    call_entry(vm_ctx, entry, callee_frame).store_into(&mut frame_ref.regs, dst)
+    super::call_with_args(vm_ctx, entry, args, &[]).store_into(&mut frame_ref.regs, dst)
 }

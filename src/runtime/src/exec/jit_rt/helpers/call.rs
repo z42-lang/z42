@@ -7,7 +7,7 @@ use super::suspend::Suspension;
 
 use crate::exec::jit_rt::runtime::frame::{FnEntry, JitFrame};
 use crate::vm::VmContext;
-use crate::exec::jit_rt::runtime::invoke::call_entry;
+use crate::exec::args::CallArgs;
 use super::{set_exception, vm_ctx_ref};
 
 #[cfg(test)]
@@ -170,9 +170,8 @@ unsafe fn call_compiled(
             return 0;
         }
     }
-    let mut callee_frame = JitFrame::new_args_from(vm, entry.max_reg, &frame_ref.regs, arg_regs);
-    callee_frame.method_type_args = mta;
-    call_entry(vm, entry, callee_frame).store_into(&mut frame_ref.regs, dst)
+    let args = CallArgs::Registers { regs: &frame_ref.regs, indices: arg_regs };
+    super::call_with_args(vm, entry, args, mta).store_into(&mut frame_ref.regs, dst)
 }
 
 /// Run a callee without a compiled entry (below the tier threshold, or

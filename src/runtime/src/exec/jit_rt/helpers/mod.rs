@@ -41,7 +41,8 @@ use crate::metadata::Module;
 use crate::object::Value;
 use crate::vm::VmContext;
 
-use crate::exec::jit_rt::runtime::frame::JitFrame;
+use crate::exec::jit_rt::runtime::frame::{FnEntry, JitFrame};
+use crate::exec::jit_rt::runtime::invoke::{call_entry, NativeOutcome};
 use crate::exec::jit_rt::state::JitRuntime;
 
 // ─── ABI version ────────────────────────────────────────────────────────────
@@ -147,4 +148,25 @@ pub type JitFn = unsafe extern "C" fn(frame: *mut JitFrame, ctx: *const VmContex
 #[inline(always)]
 pub(crate) unsafe fn baked_str<'a>(ptr: *const u8, len: usize) -> &'a str {
     unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len)) }
+}
+
+/// Fill the callee before entering native code. An invalid source register is
+/// an internal failure and must bypass managed catches on the way out.
+///
+/// # Safety
+/// As for `call_entry`, the entry must belong to this VM.
+#[inline]
+pub(super) unsafe fn call_with_args(
+    vm: &VmContext, entry: &FnEntry, args: crate::exec::args::CallArgs<'_>, method_type_args: &[String],
+) -> NativeOutcome {
+    let mut frame = match JitFrame::prepare(vm.exec(), entry.max_reg, args) {
+        Ok(frame) => frame,
+        Err(error) => {
+            let fatal = crate::exec::stack_guard::fatal_error(vm, &error.to_string());
+            set_exception(vm, Value::Str(fatal.to_string().into()));
+            return NativeOutcome::Threw;
+        }
+    };
+    frame.method_type_args = method_type_args;
+    unsafe { call_entry(vm, entry, frame) }
 }

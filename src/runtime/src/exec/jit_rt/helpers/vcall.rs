@@ -16,7 +16,7 @@ use crate::exec::ops::vcall::VCallTarget;
 
 use crate::exec::jit_rt::runtime::frame::{FnEntry, JitFrame};
 use crate::vm::VmContext;
-use crate::exec::jit_rt::runtime::invoke::call_entry;
+use crate::exec::args::CallArgs;
 use super::{set_exception, vm_ctx_ref};
 
 /// `jit_vcall` after formalize-jit-method-token Phase 2.E :
@@ -173,9 +173,8 @@ unsafe fn invoke_entry(
         }
     }
     let vm = vm_ctx_ref(ctx);
-    let mut callee = JitFrame::new_method_args_from(vm, entry.max_reg, this, &frame_ref.regs, arg_regs);
-    callee.method_type_args = mta;
-    call_entry(vm, entry, callee).store_into(&mut frame_ref.regs, dst)
+    let args = CallArgs::Receiver { receiver: this, regs: &frame_ref.regs, indices: arg_regs };
+    super::call_with_args(vm, entry, args, mta).store_into(&mut frame_ref.regs, dst)
 }
 
 /// Run a function on the interpreter with `this` in reg 0 and args filled from the
