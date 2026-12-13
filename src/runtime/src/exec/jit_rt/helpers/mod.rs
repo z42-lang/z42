@@ -24,6 +24,8 @@
 pub mod arith;
 pub mod array;
 pub mod call;
+#[cfg(feature = "interp")]
+mod suspend;
 pub mod closure;
 pub mod control;
 pub mod object;

@@ -8,13 +8,13 @@ use crate::exec::ops::object::struct_leaf::as_struct_ref;
 use crate::exec::ops::structs::{box_struct_slot, struct_copy_val, unbox_struct};
 use crate::exec::outcome::ExecOutcome;
 use crate::metadata::dispatch::fn_by_id;
-use crate::metadata::{is_suspend_builtin_name, Function, Module};
+use crate::metadata::{Function, Module};
 use crate::object::{
     alloc_continuation, continuation_live_values, continuation_meta, continuation_next,
     set_continuation_next, ContinuationMeta, ObjRef, Value,
 };
 use crate::vm::VmContext;
-use crate::zpkg::ir::{Instruction, METHOD_FLAG_SRET};
+use crate::zpkg::ir::METHOD_FLAG_SRET;
 use anyhow::{anyhow, bail, Result};
 use smallvec::SmallVec;
 use std::sync::Arc;
@@ -149,110 +149,6 @@ pub(crate) fn capture_frame(
     set_continuation_next(ctx.heap(), &tail, Some(caller_cont));
     ctx.exec().set_async_cont(head, caller_cont);
     Ok(())
-}
-
-/// Capture a Cranelift JIT frame at `__async_suspend` using the caller's top `VmFrame`
-/// (`func` + stamped `call_site_offset`).
-#[cfg(feature = "jit")]
-pub(crate) fn capture_jit_frame(
-    ctx: &VmContext,
-    frame: &crate::exec::jit_rt::runtime::frame::JitFrame<'_>,
-    dst_reg: u32,
-    arg_regs: &[u32],
-) -> Result<()> {
-    let Some((func_ptr, call_site_offset)) = ctx.exec().top_vm_frame_site() else {
-        bail!("JIT __async_suspend: missing top VmFrame");
-    };
-    if func_ptr.is_null() {
-        bail!("JIT __async_suspend: null Function pointer on VmFrame");
-    }
-    // SAFETY: `enter_compiled` keeps `func_ptr` alive for the entire JIT activation.
-    let func = unsafe { &*func_ptr };
-    let (block_idx, suspend_instr_idx) = locate_suspend_site(func, call_site_offset, dst_reg)?;
-    let raw_val = arg_regs
-        .first()
-        .and_then(|&r| frame.regs.get(r as usize))
-        .copied()
-        .unwrap_or(Value::Null);
-    let effective_site = if call_site_offset != u32::MAX {
-        call_site_offset
-    } else {
-        func.linear_offset(block_idx as u32, suspend_instr_idx.saturating_sub(1) as u32)
-    };
-    capture_frame(
-        ctx,
-        func,
-        block_idx,
-        suspend_instr_idx,
-        effective_site,
-        dst_reg,
-        raw_val,
-        &frame.regs,
-        frame.method_type_args,
-    )
-}
-
-/// Capture a Cranelift JIT frame at `__await_task` (passing `Value::Null` raw value so
-/// `expects_sret` remains false — `BoundConvert` unboxes any struct result after `__await_task`).
-#[cfg(feature = "jit")]
-pub(crate) fn capture_jit_await_task_frame(
-    ctx: &VmContext,
-    frame: &crate::exec::jit_rt::runtime::frame::JitFrame<'_>,
-    dst_reg: u32,
-) -> Result<()> {
-    let Some((func_ptr, _)) = ctx.exec().top_vm_frame_site() else {
-        bail!("JIT __await_task: missing top VmFrame");
-    };
-    if func_ptr.is_null() {
-        bail!("JIT __await_task: null Function pointer on VmFrame");
-    }
-    // SAFETY: `enter_compiled` keeps `func_ptr` alive for the entire JIT activation.
-    let func = unsafe { &*func_ptr };
-    let (block_idx, suspend_instr_idx) = locate_suspend_site(func, u32::MAX, dst_reg)?;
-    let effective_site = func.linear_offset(block_idx as u32, suspend_instr_idx as u32);
-    capture_frame(
-        ctx,
-        func,
-        block_idx,
-        suspend_instr_idx,
-        effective_site,
-        dst_reg,
-        Value::Null,
-        &frame.regs,
-        frame.method_type_args,
-    )
-}
-
-#[cfg(feature = "jit")]
-fn locate_suspend_site(func: &Function, call_site_offset: u32, dst_reg: u32) -> Result<(usize, usize)> {
-    let matches_site = |ins: &Instruction| -> bool {
-        matches!(ins, Instruction::Builtin(b) if b.dst == dst_reg && is_suspend_builtin_name(&b.name))
-    };
-    if call_site_offset != u32::MAX {
-        let b = (call_site_offset >> 16) as usize;
-        let call_i = (call_site_offset & 0xffff) as usize;
-        if let Some(block) = func.blocks.get(b) {
-            for (off, ins) in block.instructions[call_i.min(block.instructions.len())..]
-                .iter()
-                .enumerate()
-            {
-                if matches_site(ins) {
-                    return Ok((b, call_i.min(block.instructions.len()) + off));
-                }
-            }
-        }
-    }
-    for (b, block) in func.blocks.iter().enumerate() {
-        for (i, ins) in block.instructions.iter().enumerate() {
-            if matches_site(ins) {
-                return Ok((b, i));
-            }
-        }
-    }
-    Err(anyhow!(
-        "JIT __async_suspend: could not locate suspend builtin for dst %{dst_reg} in `{}`",
-        func.name
-    ))
 }
 
 /// Drive one resumption quantum starting from `head` until either the entire chain

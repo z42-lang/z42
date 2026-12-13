@@ -541,7 +541,8 @@ fn check_forbidden_deps(files: &[(String, FileRefs)]) -> Vec<String> {
         let shared = ["src/exec/ops/", "src/exec/call/", "src/exec/task_sched/"]
             .iter().any(|prefix| rel.starts_with(prefix));
         for backend in &refs.backends {
-            if shared || (rel.starts_with("src/exec/interp/") && backend == "jit_rt")
+            if shared || (rel == "src/exec/async_cont.rs" && backend == "jit_rt")
+                || (rel.starts_with("src/exec/interp/") && backend == "jit_rt")
                 || (rel.starts_with("src/exec/jit_rt/") && backend == "interp")
             {
                 violations.push(format!("{rel}: concrete backend dependency on {backend}"));
@@ -1038,6 +1039,7 @@ fn pure_cabi_crates_have_no_production_dependency_on_core() {
 #[test]
 fn shared_operations_and_backends_use_the_engine_boundary() {
     for (path, source) in [
+        ("src/exec/async_cont.rs", "use crate::exec::jit_rt::runtime::frame::JitFrame;"),
         ("src/exec/task_sched/wait.rs", "use crate::exec::jit_rt::runtime;"),
         ("src/exec/ops/cast.rs", "use crate::interp::frame;"),
         ("src/exec/ops/object/array.rs", "use super::super::super::jit_rt::runtime;"),
