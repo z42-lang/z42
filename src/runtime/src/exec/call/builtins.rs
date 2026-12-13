@@ -111,7 +111,7 @@ fn invoke_by_name(
     }
     use abi::ArgSource;
     let source = abi::RegArgs::new(this, regs, args);
-    let values: Vec<_> = (0..source.argc()).map(|index| *source.arg(index)).collect();
+    let values = (0..source.argc()).map(|index| source.arg(index).copied()).collect::<Result<Vec<_>, _>>()?;
     if let Some(result) = native_export(ctx, name, &values) { return result; }
     Err(Box::new(unknown_builtin(ctx, name)))
 }

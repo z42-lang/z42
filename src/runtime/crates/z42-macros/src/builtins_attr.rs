@@ -196,7 +196,7 @@ fn expand_fn(f: &mut ItemFn, args: BuiltinArgs) -> syn::Result<(TokenStream2, sy
         };
         quote! {
             let #id = <#ty as #abi::FromArg>::from_arg(
-                __a.arg(#i),
+                __a.arg(#i)?,
                 &#abi::ArgAt { builtin: #name, index: #i, param: #pname, receiver: #receiver },
             )?;
         }
