@@ -3,7 +3,7 @@
 //! Mirror the interpreter's `Terminator::Throw` and `find_handler` paths.
 
 use std::sync::atomic::Ordering;
-use crate::object::{tokens::TypeKeyCell, Value};
+use crate::object::Value;
 use crate::exec::jit_rt::runtime::frame::JitFrame;
 use crate::vm::VmContext;
 use super::{set_exception, take_exception, vm_ctx_ref};
@@ -45,7 +45,7 @@ pub(crate) unsafe extern "C" fn jit_install_catch(
 /// exception / it is not an Object). The exception is left in place for a
 /// later `jit_install_catch` call once a matching handler is selected.
 pub(crate) unsafe extern "C" fn jit_match_catch_type(
-    _frame: *mut JitFrame, ctx: *const VmContext,
+    frame: *mut JitFrame, ctx: *const VmContext,
     target_ptr: *const u8, target_len: i64,
     key: *const crate::object::tokens::TypeKeyCell,
 ) -> i8 {
@@ -59,22 +59,11 @@ pub(crate) unsafe extern "C" fn jit_match_catch_type(
         Some(v) => v,
         None    => return 0,
     };
-    let (td, inst_args) = match &exc {
-        Value::Object(rc) => (rc.type_desc(), rc.type_args_handle()),
-        _                 => return 0, // primitives / null don't match typed catches
-    };
-    let module = super::jit_module(ctx);
-    // `catch (Err<T>)` in a generic class body: bound from the receiver, own key.
-    let dynamic = super::object::dynamic_target(_frame, ctx, target, &*key);
-    let fresh = TypeKeyCell::new();
-    // `key` is the exception-table row's key cell, baked into the JIT code with `target`.
-    let (target, key) = match &dynamic { Some(t) => (&**t, &fresh), None => (target, &*key) };
-    // The thrown object's own type arguments count, as in `is` (`catch (Err<int>)` vs `Err<string>`).
-    if crate::exec::ops::cast::isa_object(vm_ctx, &module.type_registry, td, inst_args, target, key) {
-        1
-    } else {
-        0
-    }
+    let frame = &*frame;
+    let env = crate::exec::type_param_env::TypeParamEnv::new(frame.method_type_args, frame.regs.first());
+    crate::exec::ops::exception::matches_typed_catch(
+        vm_ctx, &super::jit_module(ctx).type_registry, &exc, target, &*key, env,
+    ) as i8
 }
 
 /// Slow branch of an inlined JIT safepoint poll. The VM owns the countdown

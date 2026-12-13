@@ -6,7 +6,7 @@ use crate::exec::ops::references::store_thru_ref;
 use crate::metadata::{Function, Module};
 use crate::{
     zpkg::{BranchTargets, Terminator},
-    object::{tokens::TypeKeyCell, Value},
+    object::Value,
 };
 use crate::vm::VmContext;
 use anyhow::{bail, Context, Result};
@@ -307,15 +307,6 @@ pub(super) fn find_handler(
 ) -> Option<usize> {
     // A fatal VM error (stack overflow) unwinds past every handler.
     if crate::exec::stack_guard::is_fatal(ctx) { return None; }
-    // perf-vm-isa-cache: match on the thrown object's descriptor (cached by TypeId), no
-    // per-throw `String` clone of its class name.
-    // The thrown object's own type arguments take part, as in `is` (`crate::exec::ops::cast::isa_object`):
-    // `catch (Err<int>)` must not catch an `Err<string>` of an imported generic.
-    let thrown_obj = match thrown {
-        Value::Object(rc) => Some((rc.type_desc(), rc.type_args_handle())),
-        _                 => None,
-    };
-
     for (i, entry) in func.exception_table().iter().enumerate() {
         // An entry whose labels don't resolve (the zbc reader names an
         // out-of-range `try_end` `block_{len}`) is skipped, not the end of the
@@ -328,21 +319,10 @@ pub(super) fn find_handler(
         match entry.catch_type.as_deref() {
             None      => return Some(i),                   // user untyped catch
             Some("*") => return Some(i),                   // synthetic finally fallthrough
-            Some(target) => {
-                if let Some((td, inst_args)) = thrown_obj {
-                    let hit = if crate::zpkg::index::type_param_markers::has_markers(target) {
-                        let t = tp_env.test_target(ctx, target);
-                        let key = TypeKeyCell::new();
-                        crate::exec::ops::cast::isa_object(ctx, type_registry, td, inst_args, &t, &key)
-                    } else {
-                        crate::exec::ops::cast::isa_object(ctx, type_registry, td, inst_args, target, func.catch_key(i))
-                    };
-                    if hit {
-                        return Some(i);
-                    }
-                }
-                // type mismatch — try next entry
-            }
+            Some(target) if crate::exec::ops::exception::matches_typed_catch(
+                ctx, type_registry, thrown, target, func.catch_key(i), tp_env,
+            ) => return Some(i),
+            Some(_) => continue,
         }
     }
     None

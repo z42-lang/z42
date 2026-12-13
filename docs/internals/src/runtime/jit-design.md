@@ -123,6 +123,10 @@ brif v, exc_block, next
   再按 catch 条目依次 `jit_match_catch_type` 比对类型，命中的调 `jit_install_catch` 取出异常值写进 catch 寄存器后跳转；
   通配 catch 直接进入；都不匹配 → `return 1`。
 
+解释器和 JIT 共用 `exec::ops::exception::matches_typed_catch`。方法类型参数从当前调用帧读取，
+类类型参数从接收者读取。含类型参数的捕获目标每次绑定后使用临时键，避免在不同实例间复用匹配结果。
+方法泛型的类型化捕获本身不触发整函数回退。
+
 ## 文件结构
 
 ```
