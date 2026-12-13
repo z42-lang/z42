@@ -80,7 +80,10 @@ unsafe fn vcall_impl(
     // invoke path below pushes the callee frame before running.
     vm_ctx.exec().set_top_frame_pc(caller_offset);
 
-    let obj_val = frame_ref.regs[obj as usize].clone();
+    let obj_val = match super::argument(&frame_ref.regs, obj) {
+        Ok(value) => value,
+        Err(error) => return super::raise(ctx, error.into()),
+    };
     let arg_regs = std::slice::from_raw_parts(args_ptr, argc);
     let ic: Option<&VCallIC> = if ic_ptr.is_null() { None } else { Some(&*ic_ptr) };
 
@@ -90,23 +93,23 @@ unsafe fn vcall_impl(
     // function by id (`fn_of`, lock-free) — no re-resolution, and the call is counted
     // once. `fn_of` is `None` only while the id's registration is not yet visible to this
     // thread (see `vcall_ic_hit`); the slow path then binds by name.
-    if let Some(id) = vcall_ic_hit(ic, &obj_val) {
+    if let Some(id) = vcall_ic_hit(ic, obj_val) {
         if let Some(func) = rt.fn_of(id) {
             // The check is debug-only; keep its argument (a UTF-8 validation of the
             // method name) out of release builds, where it ran on every IC hit.
             #[cfg(debug_assertions)]
             crate::exec::ops::vcall::assert_pic_target(
-                vm_ctx, module, &obj_val,
+                vm_ctx, module, obj_val,
                 std::str::from_utf8(std::slice::from_raw_parts(method_ptr, method_len)).unwrap_or("?"),
                 func);
-            if let Some(value) = read_resolved_field(vm_ctx, func, &obj_val, arg_regs, mta, ic) {
+            if let Some(value) = read_resolved_field(vm_ctx, func, obj_val, arg_regs, mta, ic) {
                 frame_ref.regs[dst as usize] = value;
                 return 0;
             }
             // Move `obj_val` in — this branch always returns.
             return match rt.resolve_fn_by_id_tiered(&*ctx, id) {
-                Some(entry) => invoke_entry(frame_ref, ctx, dst, entry, obj_val, arg_regs, mta),
-                None => invoke_interp(frame_ref, ctx, dst, func, obj_val, arg_regs, mta),
+                Some(entry) => invoke_entry(frame_ref, ctx, dst, entry, *obj_val, arg_regs, mta),
+                None => invoke_interp(frame_ref, ctx, dst, func, *obj_val, arg_regs, mta),
             };
         }
     }
@@ -114,9 +117,15 @@ unsafe fn vcall_impl(
     // ── PIC miss: decode the name now (only the slow path needs it), resolve, invoke ──
     let method = std::str::from_utf8(std::slice::from_raw_parts(method_ptr, method_len))
         .unwrap_or("<invalid>");
-    let resolved = match resolve_frame_vcall(vm_ctx, module, &obj_val, method, argc, ic, frame_ref.method_type_args, frame_ref.regs.first()) {
+    let resolved = match resolve_frame_vcall(vm_ctx, module, obj_val, method, argc, ic, frame_ref.method_type_args, frame_ref.regs.first()) {
         Ok(r) => r,
-        Err(e) => { set_exception(vm_ctx, Value::Str(e.to_string().into())); return 1; }
+        // A bare module may lack the exception class. Preserve the null
+        // receiver diagnostic that the interpreter reports in that case.
+        Err(e) if matches!(obj_val, Value::Null) => {
+            set_exception(vm_ctx, Value::Str(e.to_string().into()));
+            return 1;
+        }
+        Err(e) => return super::raise(ctx, e.into()),
     };
     match resolved.target {
         VCallTarget::Immediate(v) => { frame_ref.regs[dst as usize] = v; 0 }
@@ -124,10 +133,13 @@ unsafe fn vcall_impl(
         // caller 帧（arity 1 由解析路保证），与 receiver（resolved.this，装箱）做 payload
         // 级比较（镜像 interp exec_vcall 的同臂）。
         VCallTarget::StructValueEq => {
-            let other = frame_ref.regs[arg_regs[0] as usize].clone();
-            match crate::exec::ops::object::struct_value_eq(vm_ctx, &resolved.this, &other) {
+            let other = match super::argument(&frame_ref.regs, arg_regs[0]) {
+                Ok(value) => value,
+                Err(error) => return super::raise(ctx, error.into()),
+            };
+            match crate::exec::ops::object::struct_value_eq(vm_ctx, &resolved.this, other) {
                 Ok(eq) => { frame_ref.regs[dst as usize] = Value::Bool(eq); 0 }
-                Err(e) => { set_exception(vm_ctx, Value::Str(e.to_string().into())); 1 }
+                Err(e) => super::raise(ctx, e.into()),
             }
         }
         // fix-call-arity-skew: signature mismatch under the site's key → catchable throw.
@@ -137,7 +149,7 @@ unsafe fn vcall_impl(
         // `FnId` → interp, mirroring `jit_call`'s cross-zpkg-via-interp fallback.
         VCallTarget::Local { func, id } => {
             // Some resolution fallbacks deliberately leave the dispatch PIC empty.
-            let reader_ic = ic.filter(|_| id.is_some() && vcall_ic_hit(ic, &obj_val) == id);
+            let reader_ic = ic.filter(|_| id.is_some() && vcall_ic_hit(ic, obj_val) == id);
             if let Some(value) = read_resolved_field(vm_ctx, func, &resolved.this, arg_regs, mta, reader_ic) {
                 frame_ref.regs[dst as usize] = value;
                 return 0;
@@ -192,18 +204,6 @@ unsafe fn invoke_interp(
             return unsafe { crate::exec::jit_rt::runtime::forward::call_forward(frame_ref, ctx, dst, func, id, Some(this), arg_regs) };
         }
     }
-    match crate::exec::invoke_args(vm_ctx, module, func, crate::exec::args::CallArgs::Receiver { receiver: this, regs: &frame_ref.regs, indices: arg_regs }, mta)
-    {
-        Ok(crate::exec::outcome::ExecOutcome::Returned(ret)) => {
-            frame_ref.regs[dst as usize] = ret.unwrap_or(Value::Null); 0
-        }
-        Ok(crate::exec::outcome::ExecOutcome::Suspended) => {
-            if !matches!(frame_ref.regs.get(dst as usize), Some(Value::StructRef { .. })) {
-                frame_ref.regs[dst as usize] = Value::Null;
-            }
-            0
-        }
-        Ok(crate::exec::outcome::ExecOutcome::Thrown(val)) => { set_exception(vm_ctx, val); 1 }
-        Err(e) => { set_exception(vm_ctx, Value::Str(e.to_string().into())); 1 }
-    }
+    let result = crate::exec::invoke_args(vm_ctx, module, func, CallArgs::Receiver { receiver: this, regs: &frame_ref.regs, indices: arg_regs }, mta);
+    super::store_fallback(vm_ctx, &mut frame_ref.regs, dst, result)
 }

@@ -344,3 +344,119 @@ fn native_argument_failure_bypasses_managed_catches() {
     let Some(Value::Str(text)) = crate::exec::jit_rt::helpers::take_exception(&vm) else { panic!() };
     assert!(text.contains("undefined register %3"));
 }
+
+#[test]
+fn cold_indirect_call_preserves_throw_and_rejects_invalid_arguments() {
+    use crate::object::tokens::FnId;
+    let module = module_of(vec![returns("ok", 11), throws("fail", 42)]);
+    let vm = VmContext::new();
+    install_tuned(&vm, &module, |rt| rt.jit_threshold = u32::MAX);
+    let mut frame = JitFrame::new(&vm, 2, &[]);
+    for (id, indices) in [(0, &[][..]), (1, &[][..]), (0, &[99][..])] {
+        frame.regs[0] = Value::FuncRef(FnId(id));
+        frame.regs[1] = Value::I64(7);
+        let status = unsafe {
+            crate::exec::jit_rt::helpers::closure::jit_call_indirect(
+                &mut frame, &*vm, 1, 0, indices.as_ptr(), indices.len(), 0,
+            )
+        };
+        if !indices.is_empty() {
+            assert_eq!(status, 1);
+            assert!(crate::exec::stack_guard::is_fatal(&vm));
+            let Some(Value::Str(text)) = vm.exec().take_exception() else { panic!() };
+            assert!(text.contains("undefined register %99"));
+        } else if id == 1 {
+            assert_eq!(status, 1);
+            assert!(!crate::exec::stack_guard::is_fatal(&vm));
+            assert!(matches!(vm.exec().take_exception(), Some(Value::I64(42))));
+        } else {
+            assert_eq!(status, 0);
+            assert!(matches!(frame.regs[1], Value::I64(11)));
+            continue;
+        }
+        assert!(matches!(frame.regs[1], Value::I64(7)));
+    }
+}
+
+#[test]
+fn fallback_preserves_struct_slot_only_on_suspension() {
+    use crate::exec::jit_rt::helpers::store_fallback;
+    use crate::exec::outcome::ExecOutcome;
+    let vm = VmContext::new();
+    let mut regs = [Value::StructRef { idx: 5, frame_id: 9 }, Value::I64(7)];
+    for dst in [0, 1] {
+        assert_eq!(store_fallback(&vm, &mut regs, dst, Ok(ExecOutcome::Suspended)), 0);
+    }
+    assert!(matches!(regs[0], Value::StructRef { idx: 5, frame_id: 9 }));
+    assert!(matches!(regs[1], Value::Null));
+    assert_eq!(store_fallback(&vm, &mut regs, 0, Ok(ExecOutcome::Returned(None))), 0);
+    assert!(matches!(regs[0], Value::Null));
+}
+
+#[test]
+fn fallback_internal_error_is_not_a_managed_throw() {
+    let vm = VmContext::new();
+    let mut regs = [Value::I64(7)];
+    let result = Err(anyhow::anyhow!("invalid call frame"));
+    assert_eq!(crate::exec::jit_rt::helpers::store_fallback(&vm, &mut regs, 0, result), 1);
+    assert!(crate::exec::stack_guard::is_fatal(&vm));
+    assert!(matches!(regs[0], Value::I64(7)));
+    let Some(Value::Str(text)) = vm.exec().take_exception() else { panic!() };
+    assert!(text.contains("invalid call frame"));
+}
+
+#[test]
+fn invalid_dispatch_targets_are_internal_but_null_calls_are_managed() {
+    use crate::exec::jit_rt::helpers::{closure::jit_call_indirect, vcall::jit_vcall};
+    let module = super::forward_cross_tests::module_of(vec![returns("f", 11)]);
+    let method = b"Missing";
+    let args = [0u32; 0];
+    for virtual_call in [false, true] {
+        for (receiver, register, fatal) in [
+            (Value::Null, 0, false),
+            (Value::I64(7), 0, true),
+            (Value::Null, 99, true),
+        ] {
+            let vm = VmContext::new();
+            install_tuned(&vm, &module, |rt| rt.jit_threshold = u32::MAX);
+            let mut frame = JitFrame::new(&vm, 2, &[receiver, Value::I64(42)]);
+            let status = unsafe {
+                if virtual_call {
+                    jit_vcall(&mut frame, &*vm, 1, register, method.as_ptr(), method.len(),
+                        args.as_ptr(), 0, std::ptr::null(), 0)
+                } else {
+                    jit_call_indirect(&mut frame, &*vm, 1, register, args.as_ptr(), 0, 0)
+                }
+            };
+            assert_eq!(status, 1);
+            assert!(matches!(frame.regs[1], Value::I64(42)));
+            assert_eq!(crate::exec::stack_guard::is_fatal(&vm), fatal, "virtual={virtual_call}, register={register}");
+            let exception = vm.exec().take_exception().expect("pending failure");
+            if !fatal {
+                assert!(matches!(exception, Value::Object(obj) if obj.type_desc().name == "Std.NullReferenceException"));
+            } else if register == 99 {
+                assert!(matches!(exception, Value::Str(text) if text.contains("undefined register %99")));
+            }
+        }
+    }
+}
+
+#[test]
+fn jit_mk_clos_invalid_capture_is_internal_and_preserves_destination() {
+    let module = super::forward_cross_tests::module_of(vec![returns("f", 11)]);
+    let vm = VmContext::new();
+    install_tuned(&vm, &module, |rt| rt.jit_threshold = u32::MAX);
+    let mut frame = JitFrame::new(&vm, 1, &[Value::I64(42)]);
+    let captures = [99u32];
+    // SAFETY: target 0 is bound, and both input slices outlive the call.
+    let status = unsafe {
+        crate::exec::jit_rt::helpers::closure::jit_mk_clos(
+            &mut frame, &*vm, 0, 0, b"f".as_ptr(), 1, std::ptr::null(),
+            captures.as_ptr(), captures.len(),
+        )
+    };
+    assert_eq!(status, 1);
+    assert!(matches!(frame.regs[0], Value::I64(42)));
+    assert!(crate::exec::stack_guard::is_fatal(&vm));
+    assert!(matches!(vm.exec().take_exception(), Some(Value::Str(text)) if text.contains("undefined register %99")));
+}
