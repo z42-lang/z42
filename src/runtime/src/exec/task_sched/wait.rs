@@ -179,10 +179,10 @@ impl TaskRuntime {
         ctx: &VmContext,
         module: &Module,
     ) -> Option<Value> {
-        if self.is_current_canceled(ctx) {
+        if self.is_current_canceled(ctx.exec()) {
             return Some(make_canceled_exception(ctx, module));
         }
-        if self.is_current_timed_out(ctx) {
+        if self.is_current_timed_out(ctx.exec()) {
             return Some(make_timeout_exception(ctx, module));
         }
         None
@@ -255,10 +255,7 @@ impl TaskRuntime {
         }
 
         let slot_id = self.alloc_id();
-        let waiter_tid = ctx.exec().current_task_id();
-        let shielded = ctx.exec().is_cancel_shielded();
-        let cancel_nid = if shielded { 0 } else { self.current_cancel_node(ctx) };
-        let deadline_ns = if shielded { 0 } else { self.current_deadline_ns(ctx) };
+        let (waiter_tid, cancel_nid, deadline_ns) = self.wait_context(ctx.exec());
 
         let mut slot = WaitSlot::new(
             waiter_tid,
@@ -319,10 +316,10 @@ impl TaskRuntime {
         ctx: &VmContext,
         task_val: &Value,
     ) -> Result<i32, BuiltinError> {
-        if self.is_current_canceled(ctx) {
+        if self.is_current_canceled(ctx.exec()) {
             return Ok(WAIT_CANCELED as i32);
         }
-        if self.is_current_timed_out(ctx) {
+        if self.is_current_timed_out(ctx.exec()) {
             return Ok(WAIT_TIMEOUT as i32);
         }
         let (_obj, target_id) = Self::extract_task(task_val)?;
@@ -335,10 +332,7 @@ impl TaskRuntime {
         }
 
         let slot_id = self.alloc_id();
-        let waiter_tid = ctx.exec().current_task_id();
-        let shielded = ctx.exec().is_cancel_shielded();
-        let cancel_nid = if shielded { 0 } else { self.current_cancel_node(ctx) };
-        let deadline_ns = if shielded { 0 } else { self.current_deadline_ns(ctx) };
+        let (waiter_tid, cancel_nid, deadline_ns) = self.wait_context(ctx.exec());
 
         let mut slot = WaitSlot::new(
             waiter_tid,
@@ -378,10 +372,10 @@ impl TaskRuntime {
         ctx: &VmContext,
         tasks_arr: &Value,
     ) -> Result<i64, BuiltinError> {
-        if self.is_current_canceled(ctx) {
+        if self.is_current_canceled(ctx.exec()) {
             return Ok(-2);
         }
-        if self.is_current_timed_out(ctx) {
+        if self.is_current_timed_out(ctx.exec()) {
             return Ok(-3);
         }
         let ids = Self::extract_task_ids(tasks_arr)?;
@@ -391,10 +385,7 @@ impl TaskRuntime {
         let ids: Arc<[u64]> = ids.into();
 
         let slot_id = self.alloc_id();
-        let waiter_tid = ctx.exec().current_task_id();
-        let shielded = ctx.exec().is_cancel_shielded();
-        let cancel_nid = if shielded { 0 } else { self.current_cancel_node(ctx) };
-        let deadline_ns = if shielded { 0 } else { self.current_deadline_ns(ctx) };
+        let (waiter_tid, cancel_nid, deadline_ns) = self.wait_context(ctx.exec());
 
         let mut slot = WaitSlot::new(
             waiter_tid,
@@ -491,10 +482,7 @@ impl TaskRuntime {
             return Ok(());
         }
         let slot_id = self.alloc_id();
-        let waiter_tid = ctx.exec().current_task_id();
-        let shielded = ctx.exec().is_cancel_shielded();
-        let cancel_nid = if shielded { 0 } else { self.current_cancel_node(ctx) };
-        let ambient_dl = if shielded { 0 } else { self.current_deadline_ns(ctx) };
+        let (waiter_tid, cancel_nid, ambient_dl) = self.wait_context(ctx.exec());
         let delay_dl = monotonic_ns().saturating_add(millis.saturating_mul(1_000_000));
 
         self.wait_slots.insert(
@@ -539,10 +527,7 @@ impl TaskRuntime {
         };
 
         let slot_id = self.alloc_id();
-        let waiter_tid = ctx.exec().current_task_id();
-        let shielded = ctx.exec().is_cancel_shielded();
-        let cancel_nid = if shielded { 0 } else { self.current_cancel_node(ctx) };
-        let ambient_dl = if shielded { 0 } else { self.current_deadline_ns(ctx) };
+        let (waiter_tid, cancel_nid, ambient_dl) = self.wait_context(ctx.exec());
 
         let waker: Arc<dyn MonitorWaker> = Arc::new(SlotMonitorWaker {
             rt: Arc::downgrade(self),

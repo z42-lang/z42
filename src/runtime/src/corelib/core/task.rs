@@ -151,7 +151,7 @@ pub(crate) mod typed {
 
     #[builtin(name = "__task_scope_new")]
     pub(crate) fn task_scope_new(ctx: &VmContext, supervise: bool) -> i64 {
-        ctx.core().exec().task_runtime.scope_new(ctx, supervise)
+        ctx.core().exec().task_runtime.scope_new(ctx.exec(), supervise)
     }
 
     #[builtin(name = "__task_scope_cancel")]
@@ -313,7 +313,7 @@ pub(crate) mod typed {
 
     #[builtin(name = "__task_push_deadline")]
     pub(crate) fn task_push_deadline(ctx: &VmContext, millis: i64) -> i64 {
-        ctx.core().exec().task_runtime.push_deadline(ctx, millis)
+        ctx.core().exec().task_runtime.push_deadline(ctx.exec(), millis)
     }
 
     #[builtin(name = "__task_pop_deadline")]
@@ -321,7 +321,7 @@ pub(crate) mod typed {
         ctx.core()
             .exec()
             .task_runtime
-            .restore_deadline(ctx, prev_deadline_ns);
+            .restore_deadline(ctx.exec(), prev_deadline_ns);
     }
 
     #[builtin(name = "__task_monotonic_ns")]
@@ -384,7 +384,7 @@ pub(crate) mod typed {
     #[builtin(name = "__cancel_current_handle")]
     pub(crate) fn cancel_current_handle(ctx: &VmContext) -> Value {
         let rt = &ctx.core().exec().task_runtime;
-        let id = rt.current_cancel_node(ctx);
+        let id = rt.current_cancel_node(ctx.exec());
         if !rt.cancellation().export_token(id) {
             return Value::Null;
         }
@@ -393,25 +393,25 @@ pub(crate) mod typed {
 
     #[builtin(name = "__cancel_local_node")]
     pub(crate) fn cancel_local_node(ctx: &VmContext) -> i64 {
-        ctx.core().exec().task_runtime.current_cancel_node(ctx) as i64
+        ctx.core().exec().task_runtime.current_cancel_node(ctx.exec()) as i64
     }
 
     #[builtin(name = "__cancel_is_requested")]
     pub(crate) fn cancel_is_requested(ctx: &VmContext) -> bool {
         let rt = &ctx.core().exec().task_runtime;
-        rt.is_current_canceled(ctx) || rt.is_current_timed_out(ctx)
+        rt.is_current_canceled(ctx.exec()) || rt.is_current_timed_out(ctx.exec())
     }
 
     #[builtin(name = "__cancel_throw_if_requested")]
     pub(crate) fn cancel_throw_if_requested(ctx: &VmContext) -> Result<(), BuiltinError> {
         let rt = &ctx.core().exec().task_runtime;
-        if rt.is_current_canceled(ctx) {
+        if rt.is_current_canceled(ctx.exec()) {
             let m = module_arc(ctx)?;
             return Err(BuiltinError::Thrown(
                 crate::exec::task_sched::make_canceled_exception(ctx, m.as_ref()),
             ));
         }
-        if rt.is_current_timed_out(ctx) {
+        if rt.is_current_timed_out(ctx.exec()) {
             let m = module_arc(ctx)?;
             return Err(BuiltinError::Thrown(
                 crate::exec::task_sched::make_timeout_exception(ctx, m.as_ref()),
@@ -426,7 +426,7 @@ pub(crate) mod typed {
             .core()
             .exec()
             .task_runtime
-            .bind_cancel_enter(ctx, source_node_id.max(0) as u64);
+            .bind_cancel_enter(ctx.exec(), source_node_id.max(0) as u64);
         bound as i64
     }
 
@@ -438,7 +438,7 @@ pub(crate) mod typed {
         bound_node_id: i64,
     ) {
         ctx.core().exec().task_runtime.bind_cancel_exit(
-            ctx,
+            ctx.exec(),
             prev_node_id.max(0) as u64,
             source_node_id.max(0) as u64,
             bound_node_id.max(0) as u64,
@@ -480,7 +480,7 @@ pub(crate) mod typed {
 
     #[builtin(name = "__task_get_locals")]
     pub(crate) fn task_get_locals(ctx: &VmContext) -> Value {
-        ctx.core().exec().task_runtime.get_current_locals(ctx)
+        ctx.core().exec().task_runtime.get_current_locals(ctx.exec(), ctx.heap())
     }
 
     #[builtin(name = "__task_set_locals")]
@@ -488,7 +488,7 @@ pub(crate) mod typed {
         ctx.core()
             .exec()
             .task_runtime
-            .set_current_locals(ctx, *snap);
+            .set_current_locals(ctx.exec(), ctx.heap(), *snap);
     }
 
     #[builtin(name = "__task_wait_signals")]

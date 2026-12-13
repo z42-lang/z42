@@ -163,7 +163,7 @@ fn spawned_root_is_live_only_while_owned_by_the_quantum() {
 fn closing_scope_rejects_new_children() {
     let ctx = crate::vm::VmContext::new();
     let rt = TaskRuntime::new();
-    let id = rt.scope_new(&ctx, false) as u64;
+    let id = rt.scope_new(ctx.exec(), false) as u64;
     rt.scope_join(&ctx, id).unwrap();
     assert!(!rt.scopes.attach_child(id, 7));
     rt.scope_harvest_faults(ctx.heap(), id);
@@ -186,7 +186,7 @@ fn failed_start_releases_task_and_scope_without_managed_fault() {
     let _guard = stack_guard::FATAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let ctx = crate::vm::VmContext::new();
     let rt = Arc::new(TaskRuntime::new());
-    let scope = rt.scope_new(&ctx, false) as u64;
+    let scope = rt.scope_new(ctx.exec(), false) as u64;
     let task = task_fixture(&ctx, 0);
     let id = rt.spawn_task(&ctx, &task, scope, &Value::FuncRef(FnId(77)), false).unwrap() as u64;
     assert_eq!(ctx.exec().pop_local_ready(), Some(id));
@@ -465,4 +465,39 @@ fn sync_waiter_is_notified_before_or_after_registration_and_after_removal() {
     rt.wait_slots.attach(id, &missing);
     assert!(missing.notified());
     assert!(rt.global_ready.lock().is_empty());
+}
+
+#[test]
+fn nested_bindings_restore_the_carrier_without_leaking_into_task_waits() {
+    let ctx = crate::vm::VmContext::new();
+    let exec = ctx.exec();
+    let rt = Arc::new(TaskRuntime::new());
+    let (prev, node) = rt.bind_cancel_enter(exec, 0);
+    let original = rt.push_deadline(exec, 5000);
+    let outer = rt.current_deadline_ns(exec);
+    assert!(outer > 0);
+    assert_eq!(rt.push_deadline(exec, 10000), outer);
+    assert_eq!(rt.wait_context(exec), (0, node, outer));
+
+    let task = task_fixture(&ctx, 0);
+    let id = rt.promise_new(&ctx, &task, false).unwrap() as u64;
+    exec.set_current_task_id(id);
+    assert_eq!(rt.wait_context(exec), (id, 0, 0));
+    let (parent, local) = rt.bind_cancel_enter(exec, node);
+    let before = rt.push_deadline(exec, 100);
+    let deadline = rt.current_deadline_ns(exec);
+    assert!(deadline > 0);
+    let shield = exec.enter_cancel_shield();
+    assert_eq!(rt.wait_context(exec), (id, 0, 0));
+    exec.exit_cancel_shield(shield);
+    assert_eq!(rt.wait_context(exec), (id, local, deadline));
+    rt.restore_deadline(exec, before);
+    rt.bind_cancel_exit(exec, parent, node, local);
+    assert_eq!(rt.wait_context(exec), (id, 0, 0));
+    exec.set_current_task_id(0);
+    assert_eq!(rt.wait_context(exec), (0, node, outer));
+    rt.restore_deadline(exec, outer);
+    rt.restore_deadline(exec, original);
+    rt.bind_cancel_exit(exec, prev, 0, node);
+    assert_eq!(rt.wait_context(exec), (0, 0, 0));
 }
