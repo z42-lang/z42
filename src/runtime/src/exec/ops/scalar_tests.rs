@@ -298,10 +298,17 @@ fn eval_cmp_ne_nan_is_true() {
 }
 
 #[test]
-fn is_int_div_by_zero_only_integer_zero() {
-    assert!(is_int_div_by_zero(&Value::I64(0)));
-    assert!(!is_int_div_by_zero(&Value::F64(0.0)));   // float /0 → IEEE Infinity, not throw
-    assert!(!is_int_div_by_zero(&Value::I64(1)));
+fn only_integer_pairs_throw_on_zero_divisors() {
+    use crate::exec::ops::object::OpError;
+    for unsigned in [false, true] {
+        for op in [DivRem::Div, DivRem::Rem] {
+            assert!(matches!(op.eval(&Value::I64(1), &Value::I64(0), unsigned), Err(OpError::Throw(_))));
+            assert!(matches!(op.eval(&Value::F64(1.0), &Value::I64(0), unsigned), Ok(Value::F64(_))));
+            assert!(matches!(op.eval(&Value::I64(1), &Value::F64(0.0), unsigned), Ok(Value::F64(_))));
+            assert!(matches!(op.eval(&Value::Null, &Value::I64(0), unsigned), Err(OpError::Internal(_))));
+        }
+    }
+    assert!(!is_int_div_by_zero(&Value::I64(0), &Value::I64(1)));
 }
 
 // ── make-hard-cast-fail-properly：hard_cast_failure ─────────────────────────
