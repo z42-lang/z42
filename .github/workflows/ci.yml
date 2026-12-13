@@ -31,6 +31,7 @@ jobs:
       contents: read
     outputs:
       platform: ${{ steps.filter.outputs.platform }}
+      desktop: ${{ steps.filter.outputs.desktop }}
       # 非 PR 运行只在确认没有待发布 SDK 改动时收窄。空结果包含定期、手动与无法判定的情况。
       platform_package: ${{ steps.filter.outputs.platform_package }}
       examples: ${{ steps.filter.outputs.examples }}
@@ -1118,8 +1119,8 @@ jobs:
     name: test-desktop-cabi(linux-x64)
     timeout-minutes: 30
     needs: [changes, toolchain-bootstrap]
-    # Tier-1 (desktop C ABI, fast — no emulator/sim/browser): runs per-PR on platform changes.
-    if: ${{ needs.changes.outputs.platform == 'true' }}
+    # Keep desktop C ABI coverage even when a VM PR needs no device packages.
+    if: ${{ needs.changes.outputs.platform == 'true' || needs.changes.outputs.desktop == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       actions: read     # setup-z42-sdk 回退（gh run download）

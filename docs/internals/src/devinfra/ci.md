@@ -291,7 +291,7 @@ job 的 **key**（`needs:` 用的）与 **display 名**（PR 检查列表里显�
 | `package-ios(macos-arm64)` | `package-ios` | `platform_package ‖ ios` | — |
 | `package-android(linux-x64)` | `package-android` | `platform_package ‖ android` | — |
 | `package-wasm(linux-x64)` | `package-wasm` | `platform_package ‖ wasm` | — |
-| `test-desktop-cabi(linux-x64)` | `test-desktop` | `platform` | — |
+| `test-desktop-cabi(linux-x64)` | `test-desktop` | `platform ‖ desktop` | — |
 | `test-wasm-browser(linux-x64)` | `test-wasm` | `platform_package ‖ wasm`（PR smoke；schedule / dispatch 3 shard 全量） | smoke / 3 shard |
 | `test-ios-sim(macos-arm64)` | `test-ios` | `platform_package ‖ ios`（PR smoke；schedule / dispatch 3 shard 全量） | 1 / 3 shard |
 | `test-android-emu(linux-x64)` | `test-android` | `platform_package ‖ android`（PR smoke；schedule / dispatch 3 shard 全量） | 1 / 3 shard |
