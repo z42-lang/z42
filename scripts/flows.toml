@@ -133,9 +133,17 @@ affects = ["bench-stdlib", "bench-integration", "compiler", "e2e", "z42-consumer
 outputs = ["compiler"]
 
 [flows.runtime-source]
+affects = ["runtime-common"]
+outputs = ["platform"]
+
+[flows.runtime-execution]
+affects = ["runtime-common"]
+outputs = ["desktop", "examples"]
+
+[flows.runtime-common]
 requires = ["test-assets"]
 affects = ["bench-measure", "runtime", "e2e", "z42-consumers"]
-outputs = ["vm", "platform"]
+outputs = ["vm"]
 
 [flows.library-source]
 affects = ["bench-stdlib", "bench-integration", "library", "e2e", "z42-consumers"]
@@ -311,6 +319,15 @@ include = [
 ]
 select = ["runtime"]
 publish = false
+
+# Only internal execution algorithms. New files retain platform coverage by default.
+[[inputs]]
+id = "runtime-execution"
+include = [
+    "src/runtime/src/exec/call/reg_pool.rs",
+    "src/runtime/src/exec/task_sched/wait.rs",
+]
+select = ["runtime-execution"]
 
 [[inputs]]
 id = "runtime-production"

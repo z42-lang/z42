@@ -55,6 +55,7 @@ void _ciSelectionChecks(FlowConfig cfg) {
     _gateAssert(hostPackage.Contains("cache-key: package-host-v4\n          vm: deferred")
         && hostPackage.Contains("xtask package sdk --no-build"), "SDK packaging owns its runtime build without a bootstrap VM");
     _ciAggregateChecks(workflow);
+    _ciExecutionChecks(cfg, root, workflow);
     _ciLearnExamplesChecks(cfg, root, workflow);
     _ciWasmArtifactChecks(workflow);
     _ciSchedulingChecks();
@@ -349,4 +350,42 @@ void _ciAggregateChecks(string workflow) {
             _gateAssert(r.ExitCode == (pass ? 0 : 1), "ci-ok build=" + result + " nightly=" + nightly + ": " + r.Stdout + r.Stderr);
         }
     }
+}
+
+void _ciExecutionChecks(FlowConfig cfg, string root, string workflow) {
+    string job = workflow.Substring(workflow.IndexOf("\n  test-desktop:"));
+    _gateAssert(workflow.Contains("desktop: ${{ steps.filter.outputs.desktop }}")
+        && job.Substring(0, job.IndexOf("    steps:")).Contains("needs.changes.outputs.platform == 'true' || needs.changes.outputs.desktop == 'true'"),
+        "desktop ABI checks run independently of device packaging");
+    string src = "src/runtime/src/";
+    foreach (var file in new string[]{ "exec/call/reg_pool.rs", "exec/task_sched/wait.rs" }) {
+        FlowPlan p = _flowSelect(cfg, new string[]{ src + file, src + "exec/task_sched/task_sched_tests.rs", "docs/internals/src/runtime/concurrency.md" }, root);
+        p.Event = "pull_request";
+        string[] flags = _flowOutputs(cfg, p);
+        foreach (var key in new string[]{ "vm", "desktop", "examples", "runtime_checks", "host_checks", "toolchain_build", "test_assets",
+                "stdlib", "compiler_checks", "bench_stdlib", "bench_vm", "bench_integration" }) {
+            _gateAssert(_strIn(flags, key), "execution PR retains " + key + ": " + file);
+        }
+        _gateAssert(p.Publish && !_flowPackageRequired(p, flags, true) && !_flowPackageRequired(p, flags, false),
+            "execution PR retains publication without packaging: " + file);
+        foreach (var kind in new string[]{ "push", "schedule", "workflow_dispatch" }) {
+            p.Event = kind; p.ReleaseRequired = "false";
+            _gateAssert(_flowPackageRequired(p, flags, true) && _flowPackageRequired(p, flags, false),
+                "non-PR execution changes keep platform coverage: " + kind);
+        }
+    }
+    string wait = src + "exec/task_sched/wait.rs";
+    foreach (var other in new string[]{ src + "gc/heap.rs", src + "interop/native_call.rs", src + "corelib/net/tcp.rs",
+            src + "exec/task_sched/new.rs", "unclassified/path" }) {
+        FlowPlan p = _flowSelect(cfg, new string[]{ wait, other }, root);
+        p.Event = "pull_request";
+        string[] flags = _flowOutputs(cfg, p);
+        _gateAssert(_flowPackageRequired(p, flags, true) && _flowPackageRequired(p, flags, false),
+            "mixed execution PR retains packages: " + other);
+    }
+    FlowPlan sdk = _flowSelect(cfg, new string[]{ wait, "scripts/src/test/sdk/check.z42" }, root);
+    sdk.Event = "pull_request";
+    string[] selected = _flowOutputs(cfg, sdk);
+    _gateAssert(_flowPackageRequired(sdk, selected, true) && !_flowPackageRequired(sdk, selected, false),
+        "explicit SDK validation still runs for mixed execution PRs");
 }
