@@ -1,5 +1,5 @@
 //! Task records, completion publication and managed handle retirement.
-use super::types::{is_terminal_status, ShardedTable, TaskEntry, TaskRecord, TASK_CANCELED};
+use super::types::{is_terminal_status, ShardedTable, TaskEntry, TaskRecord, TASK_CANCELED, TASK_RUNNING};
 use crate::gc::RootHandle;
 use smallvec::SmallVec;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -43,8 +43,71 @@ impl TaskRegistry {
         self.records.with(id, read)
     }
 
-    pub(super) fn with_mut<R>(&self, id: u64, edit: impl FnOnce(&mut TaskRecord) -> R) -> Option<R> {
-        self.records.with_mut(id, edit)
+    pub(super) fn observe(&self, id: u64) -> Option<u8> {
+        self.records.with_mut(id, |task| {
+            task.exception_observed = true;
+            task.status
+        })
+    }
+
+    /// Probing a pending task must not hide a future unobserved fault.
+    pub(super) fn observe_terminal(&self, id: u64) -> Option<u8> {
+        self.records.with_mut(id, |task| {
+            if !is_terminal_status(task.status) {
+                return None;
+            }
+            task.exception_observed = true;
+            Some(task.status)
+        })?
+    }
+
+    pub(super) fn take_quantum(&self, id: u64) -> Option<(TaskEntry, bool, u64)> {
+        self.records.with_mut(id, |task| {
+            if is_terminal_status(task.status) {
+                return None;
+            }
+            task.status = TASK_RUNNING;
+            let entry = std::mem::replace(&mut task.entry, TaskEntry::None);
+            Some((entry, task.cancel_requested, task.cancel_node_id))
+        })?
+    }
+
+    pub(super) fn save_continuation(
+        &self, id: u64, cont_root: RootHandle, wait_slot_id: u64, cancel_shielded: bool,
+    ) -> bool {
+        self.records.with_mut(id, |task| {
+            task.entry = TaskEntry::Continuation { cont_root, wait_slot_id, cancel_shielded };
+        }).is_some()
+    }
+
+    pub(super) fn request_cancel(&self, id: u64) -> u64 {
+        self.records.with_mut(id, |task| {
+            if is_terminal_status(task.status) {
+                return 0;
+            }
+            task.cancel_requested = true;
+            task.cancel_node_id
+        }).unwrap_or(0)
+    }
+
+    pub(super) fn push_deadline(&self, id: u64, deadline: i64) -> Option<i64> {
+        self.records.with_mut(id, |task| {
+            let prev = task.deadline_ns;
+            task.deadline_ns = super::types::min_nonzero_deadline(prev, deadline);
+            prev
+        })
+    }
+
+    pub(super) fn restore_deadline(&self, id: u64, deadline: i64) -> bool {
+        self.records.with_mut(id, |task| task.deadline_ns = deadline).is_some()
+    }
+
+    pub(super) fn bind_cancel(&self, id: u64, node: u64) -> bool {
+        self.records.with_mut(id, |task| task.active_cancel_node_id = node).is_some()
+    }
+
+    pub(super) fn unsubscribe(&self, id: u64, slot: u64) {
+        self.records.with_mut(id, |task| task.waiters.retain(|entry| entry.0 != slot));
     }
 
     pub(super) fn active_detached_ids(&self) -> Vec<u64> {
