@@ -89,12 +89,34 @@ impl RuntimeLoader<'_> {
         self.metadata.module.as_ref()?.type_registry.get(name).cloned()
     }
 
+    #[cfg(test)]
+    pub(crate) fn seed_type_lookup(&self, td: &Arc<TypeDesc>) {
+        self.cache.cache_type_lookup(&td.name, Arc::clone(td));
+    }
+
     /// Resolve an exact name, preferring the entry module before probing packages.
     /// Package lookup can load dependencies and emit module-load events.
     pub(crate) fn resolve_type(&self, name: &str) -> Option<Arc<TypeDesc>> {
-        self.entry_type(name)
-            .map(|td| self.metadata.current_type_desc(td))
-            .or_else(|| self.try_lookup_type(name))
+        let local = self.metadata.module.as_ref().and_then(|m| m.type_registry.get(name));
+        self.resolve_declaration(name, local)
+    }
+
+    /// Resolve in the caller's module, which may differ from the entry module.
+    /// Only the loader can repair a declaration with a pending cross-package base.
+    pub(crate) fn resolve_declaration(
+        &self, name: &str, local: Option<&Arc<TypeDesc>>,
+    ) -> Option<Arc<TypeDesc>> {
+        let Some(local) = local else { return self.try_lookup_type(name) };
+        let current = self.metadata.current_type_desc(Arc::clone(local));
+        if current.base_unmerged() {
+            // A same-name type in a different load context cannot repair this declaration.
+            if let Some(complete) = self.try_lookup_type(name).filter(|td|
+                current.id.is_resolved() && td.id == current.id && !td.base_unmerged()
+            ) {
+                return Some(complete);
+            }
+        }
+        Some(current)
     }
 
     /// Probe the entry module before loaded packages, without triggering a load.

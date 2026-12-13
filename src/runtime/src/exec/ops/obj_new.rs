@@ -53,11 +53,7 @@ pub fn resolve_class(
 fn resolve_class_slow(
     ctx: &VmContext, module: &Module, class_name: &str, site: Option<&ObjNewSite>,
 ) -> Result<Arc<TypeDesc>, Value> {
-    // L3-G4d: for imported classes (e.g. Std.Collections.Stack) the TypeDesc may only exist
-    // in the lazy loader until first use; probe it before falling back to a blank
-    // synthetic descriptor.
-    let resolved = module.type_registry.get(class_name).cloned()
-        .or_else(|| ctx.loader().try_lookup_type(class_name));
+    let resolved = ctx.loader().resolve_declaration(class_name, module.type_registry.get(class_name));
     let (type_desc, cacheable) = match resolved {
         Some(td) => (td, true),
         None => {
@@ -71,16 +67,6 @@ fn resolve_class_slow(
             (Arc::new(make_fallback_type_desc(module, class_name)), false)
         }
     };
-    // fix-crosspkg-base-fields-in-eager-module：急切加载的主模块注册表在**构建期**合不进跨包
-    // 基类（那时依赖还没加载），这份描述符「只有自己的字段」；惰性加载器那份被
-    // `try_fixup_inheritance` 补齐过（`Arc::make_mut` 写时复制只让惰性注册表拿到修好的副本）。
-    // 旗子在手，这里换成修好的那份。
-    let type_desc = if type_desc.base_unmerged() {
-        match ctx.loader().try_lookup_type(class_name) {
-            Some(fixed) if !fixed.base_unmerged() => fixed,
-            _ => type_desc,
-        }
-    } else { type_desc };
     // runtime-ambiguous-use-site：**用**一个被两个包各自声明的类型 → 报错。
     if let Some(exc) = symbol_resolution::ambiguous_type_exception(ctx, module, class_name) {
         return Err(exc);

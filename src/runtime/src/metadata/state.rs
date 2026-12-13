@@ -1,5 +1,20 @@
 //! Linked identities, static storage and initialization facts owned by one VM.
-use std::sync::Arc;
+use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
+
+type InstanceKey = (u32, u32, u32);
+
+// A context may move between OS threads. A generation identifies one
+// context between reloads, without retaining any module or context pointer.
+fn next_generation() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+thread_local! {
+    static INSTANCE_FRONT: [std::cell::Cell<(u64, InstanceKey, bool)>; 32] =
+        const { [const { std::cell::Cell::new((0, (0, 0, 0), false)) }; 32] };
+}
+
 use super::{Module, ids::{func_table::FuncTable, type_table::TypeTable, str_table::StrTable}};
 use crate::object::{ElemType, TypeParamElem};
 
@@ -39,13 +54,53 @@ impl RuntimeState {
 /// Per-thread front caches contain only complete, stable lookup answers.
 /// Explicit module reload clears them all together; no cache owns its context.
 pub(crate) struct ThreadRuntimeState {
-    subclass_memo: parking_lot::Mutex<rustc_hash::FxHashMap<u64, bool>>,
-    isa_cache: super::dispatch::isa_cache::IsaCache,
+    queries: TypeQueries,
     type_lookup_cache: parking_lot::Mutex<rustc_hash::FxHashMap<Box<str>, Arc<crate::object::TypeDesc>>>,
     fn_lookup_cache: parking_lot::Mutex<rustc_hash::FxHashMap<Box<str>, Arc<super::Function>>>,
+}
+
+impl ThreadRuntimeState {
+    pub(crate) fn new() -> Self {
+        Self {
+            queries: TypeQueries::new(),
+            type_lookup_cache: Default::default(),
+            fn_lookup_cache: Default::default(),
+        }
+    }
+
+    pub(crate) fn queries(&self) -> &TypeQueries { &self.queries }
+
+    pub(crate) fn invalidate_all(&self) {
+        *self.type_lookup_cache.lock() = Default::default();
+        *self.fn_lookup_cache.lock() = Default::default();
+        self.queries.invalidate_all();
+    }
+
+    pub(crate) fn cached_fn_lookup(&self, name: &str) -> Option<Arc<super::Function>> {
+        self.fn_lookup_cache.lock().get(name).cloned()
+    }
+
+    pub(crate) fn cache_fn_lookup(&self, name: &str, func: Arc<super::Function>) {
+        self.fn_lookup_cache.lock().insert(name.into(), func);
+    }
+
+    pub(crate) fn cached_type_lookup(&self, name: &str) -> Option<Arc<crate::object::TypeDesc>> {
+        self.type_lookup_cache.lock().get(name).cloned()
+    }
+
+    pub(crate) fn cache_type_lookup(&self, name: &str, td: Arc<crate::object::TypeDesc>) {
+        self.type_lookup_cache.lock().insert(name.into(), td);
+    }
+}
+
+/// Execution can memoize type relations but cannot publish loader name bindings.
+pub(crate) struct TypeQueries {
+    subclass_memo: parking_lot::Mutex<rustc_hash::FxHashMap<u64, bool>>,
+    isa_cache: super::dispatch::isa_cache::IsaCache,
     /// `is` / `as` on a generic instance, which the descriptor cache cannot hold: keyed by
     /// (definition TypeId, type-argument entry id, target key); concrete arguments only.
-    inst_isa_memo: parking_lot::Mutex<rustc_hash::FxHashMap<(u32, u32, u32), bool>>,
+    inst_isa_memo: parking_lot::Mutex<rustc_hash::FxHashMap<InstanceKey, bool>>,
+    generation: AtomicU64,
     /// `new T[n]` element for a receiver: (receiver TypeId, type-argument entry id, owner
     /// hash, index) → (owner, bound element). The owner is compared on a hit.
     type_param_elem_memo: parking_lot::Mutex<rustc_hash::FxHashMap<
@@ -56,30 +111,28 @@ pub(crate) struct ThreadRuntimeState {
     array_elem_memo: parking_lot::Mutex<rustc_hash::FxHashMap<(usize, u32, u32), ElemType>>,
 }
 
-impl ThreadRuntimeState {
-    pub(crate) fn new() -> Self {
+impl TypeQueries {
+    fn new() -> Self {
         Self {
             subclass_memo: Default::default(),
             isa_cache: super::dispatch::isa_cache::IsaCache::new(),
-            type_lookup_cache: Default::default(),
-            fn_lookup_cache: Default::default(),
             inst_isa_memo: Default::default(),
+            generation: AtomicU64::new(next_generation()),
             type_param_elem_memo: Default::default(),
             array_elem_memo: Default::default(),
         }
     }
 
-    /// Forget every answer this thread cached. A module (re)load can change any name to
-    /// definition mapping, so the loader invalidates the state as a whole rather than
-    /// reaching into the caches; a cache added here is cleared with the rest.
-    pub(crate) fn invalidate_all(&self) {
-        self.subclass_memo.lock().clear();
+    fn invalidate_all(&self) {
+        *self.subclass_memo.lock() = Default::default();
         self.isa_cache.clear();
-        self.type_lookup_cache.lock().clear();
-        self.fn_lookup_cache.lock().clear();
-        self.inst_isa_memo.lock().clear();
-        self.type_param_elem_memo.lock().clear();
-        self.array_elem_memo.lock().clear();
+        {
+            let mut memo = self.inst_isa_memo.lock();
+            *memo = Default::default();
+            self.generation.store(next_generation(), Ordering::Release);
+        }
+        *self.type_param_elem_memo.lock() = Default::default();
+        *self.array_elem_memo.lock() = Default::default();
     }
 
     #[inline]
@@ -112,13 +165,23 @@ impl ThreadRuntimeState {
         compute: impl FnOnce() -> bool,
     ) -> bool {
         let key = (def_id, args_id, target_key);
-        let cached = self.inst_isa_memo.lock().get(&key).copied();
-        if let Some(v) = cached {
-            return v;
+        let generation = self.generation.load(Ordering::Acquire);
+        let index = (def_id ^ args_id.wrapping_mul(17) ^ target_key.wrapping_mul(7)) as usize & 31;
+        let (owner, prior, answer) = INSTANCE_FRONT.with(|slots| slots[index].get());
+        if owner == generation && prior == key {
+            return answer;
         }
-        let v = compute();
-        self.inst_isa_memo.lock().insert(key, v);
-        v
+        let cached = self.inst_isa_memo.lock().get(&key).copied();
+        let answer = cached.unwrap_or_else(|| {
+            let answer = compute();
+            let mut memo = self.inst_isa_memo.lock();
+            if self.generation.load(Ordering::Relaxed) == generation {
+                memo.insert(key, answer);
+            }
+            answer
+        });
+        INSTANCE_FRONT.with(|slots| slots[index].set((generation, key, answer)));
+        answer
     }
 
     /// Memoise a class-marker array element substitution by `(raw_elem, recv_id, args_id)`.
@@ -163,22 +226,6 @@ impl ThreadRuntimeState {
             .lock()
             .insert(key, (owner.map(str::to_owned).map(Into::into), bound));
         bound
-    }
-
-    pub(crate) fn cached_fn_lookup(&self, name: &str) -> Option<Arc<super::Function>> {
-        self.fn_lookup_cache.lock().get(name).cloned()
-    }
-
-    pub(crate) fn cache_fn_lookup(&self, name: &str, func: Arc<super::Function>) {
-        self.fn_lookup_cache.lock().insert(name.into(), func);
-    }
-
-    pub(crate) fn cached_type_lookup(&self, name: &str) -> Option<Arc<crate::object::TypeDesc>> {
-        self.type_lookup_cache.lock().get(name).cloned()
-    }
-
-    pub(crate) fn cache_type_lookup(&self, name: &str, td: Arc<crate::object::TypeDesc>) {
-        self.type_lookup_cache.lock().insert(name.into(), td);
     }
 
     #[cfg(test)]
@@ -227,3 +274,7 @@ impl RuntimeState {
         self.funcs.get(id)
     }
 }
+
+#[cfg(test)]
+#[path = "state_tests.rs"]
+mod state_tests;

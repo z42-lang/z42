@@ -225,7 +225,7 @@ pub fn array_elem_for_activation<'a>(
             _ => None,
         } {
             if id.is_resolved() && args.is_concrete() {
-                return ctx.runtime.cached_array_elem(element.as_raw() as usize, id.0, args.id(), || {
+                return ctx.type_queries().cached_array_elem(element.as_raw() as usize, id.0, args.id(), || {
                     substituted_elem(ctx, element, method_args, receiver)
                 });
             }
@@ -263,7 +263,7 @@ pub fn class_type_param_array_args(
     // owner, index): memoised by ids, leaving the name walk to the first time. The owner
     // rides beside the answer and is compared on a hit, so the key holds no string.
     if id.is_resolved() && args.is_concrete() {
-        return ctx.runtime.cached_type_param_elem(id.0, args.id(), owner, index as u32, || {
+        return ctx.type_queries().cached_type_param_elem(id.0, args.id(), owner, index as u32, || {
             class_type_param_array_args_slow(ctx, receiver, &args, index, owner)
         });
     }

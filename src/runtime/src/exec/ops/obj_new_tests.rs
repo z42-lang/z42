@@ -268,3 +268,31 @@ fn resolver_prefills_registered_class_and_ctor() {
     assert!(Arc::ptr_eq(r.obj_new[0].class.get().expect("prefilled"), &td));
     assert_eq!(r.obj_new[0].ctor.load(Ordering::Relaxed), f.id.get().unwrap().0);
 }
+
+#[test]
+fn allocation_and_lookup_use_the_same_completed_declaration() {
+    let ctx = VmContext::with_module(module(
+        "Entry", vec![ctor("Entry.Other..ctor$0", 1)], vec![class("Entry.Child", true)],
+    ));
+    ctx.loader().install_lazy_loader(None, 0);
+    let mut completed = class("Entry.Child", false);
+    Arc::make_mut(&mut completed).id = ctx.module().unwrap().type_registry["Entry.Child"].id;
+    register_lazy_type(&ctx, &completed);
+    ctx.types().publish(&completed);
+    let resolved = ctx.loader().resolve_type("Entry.Child").unwrap();
+    let allocated = resolve_class(&ctx, ctx.module().unwrap(), "Entry.Child", None).unwrap();
+    assert!(Arc::ptr_eq(&resolved, &completed));
+    assert!(Arc::ptr_eq(&allocated, &completed));
+}
+
+#[test]
+fn unresolved_base_cannot_be_repaired_by_an_unrelated_same_name_type() {
+    let ctx = VmContext::new();
+    ctx.loader().install_lazy_loader(None, 0);
+    let local = class("Pkg.Child", true);
+    let unrelated = class("Pkg.Child", false);
+    assert_ne!(local.id, unrelated.id);
+    register_lazy_type(&ctx, &unrelated);
+    let resolved = ctx.loader().resolve_declaration("Pkg.Child", Some(&local)).unwrap();
+    assert!(Arc::ptr_eq(&resolved, &local));
+}
