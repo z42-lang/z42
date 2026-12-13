@@ -341,3 +341,35 @@ fn concurrent_first_accesses_from_compiled_code_run_the_static_constructor_once(
     });
     assert_eq!(runs(&vm), Value::I64(1), "exactly one thread ran the static constructor");
 }
+
+#[test]
+fn cold_constructor_checks_registers_before_entering_the_body() {
+    let name = "T.C";
+    let ctor = "T.C..ctor$1";
+    let body = func(ctor, 2, &[IrType::Unknown, IrType::I64], vec![
+        block("entry", vec![], Terminator::Ret { reg: None }),
+    ]);
+    let vm = VmContext::with_module(module(vec![body], vec![class(name, 1, &[], false)]));
+    let m = Arc::clone(vm.module().unwrap());
+    super::test_support::install_tuned(&vm, &m, |rt| rt.jit_threshold = u32::MAX);
+    let mut frame = JitFrame::new(&vm, 2, &[Value::Null, Value::I64(7)]);
+    for index in [1u32, 99] {
+        frame.regs[0] = Value::Null;
+        let status = unsafe {
+            crate::exec::jit_rt::helpers::object::jit_obj_new(
+                &mut frame, &*vm, 0, name.as_ptr(), name.len(), ctor.as_ptr(), ctor.len(),
+                &index, 1, crate::object::TypeArgs::empty().as_raw(), std::ptr::null(), 1,
+            )
+        };
+        if index == 1 {
+            assert_eq!(status, 0);
+            assert!(matches!(frame.regs[0], Value::Object(_)));
+        } else {
+            assert_eq!(status, 1);
+            assert!(matches!(frame.regs[0], Value::Null));
+            assert!(crate::exec::stack_guard::is_fatal(&vm));
+            let Some(Value::Str(text)) = vm.exec().take_exception() else { panic!() };
+            assert!(text.contains("undefined register %99"));
+        }
+    }
+}
