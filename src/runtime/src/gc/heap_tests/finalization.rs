@@ -336,7 +336,7 @@ fn allocation_pressure_drains_cancel_handles_and_object_finalizers() {
             assert!(heap.upgrade_weak(&weak).is_some());
             // One ambient node, one pinned export shared by both token copies.
             let sources = rt.diagnostic_counts()[2].unwrap() - 1;
-            let exports = rt.with_cancel_exports(node, |count| count).unwrap();
+            let exports = rt.cancellation().with_exports(node, |count| count).unwrap();
             assert!(exports >= 1);
             let fired: usize = callbacks.iter().map(|n| n.load(Ordering::SeqCst)).sum();
             let registered = 3 * callbacks.len() + 1;
@@ -352,10 +352,10 @@ fn allocation_pressure_drains_cancel_handles_and_object_finalizers() {
         }
 
         ctx.exec().set_ambient_cancel_node(0);
-        rt.release_cancel_owner(node);
+        rt.cancellation().release_owner(node);
         heap.collect_full();
         assert_eq!(heap.stats().finalizers_pending, 1);
-        assert_eq!(rt.with_cancel_exports(node, |count| count), Some(1));
+        assert_eq!(rt.cancellation().with_exports(node, |count| count), Some(1));
         assert!(heap.upgrade_weak(&weak).is_some());
         heap.unpin_root(copy);
         for _ in 0..2 {

@@ -1,5 +1,5 @@
 //! Core data structures for `TaskRuntime`: sharded maps, `TaskRecord`, `ScopeRecord`,
-//! `CancelNode`, and two-phase single-winner `WaitSlot`.
+//! and two-phase single-winner `WaitSlot`.
 //!
 //! GC Invariant: None of these structs ever store a raw `Value` or `ObjRef`. All managed
 //! references (`Task` object, pending `Continuation`, initial callable arguments, and
@@ -7,9 +7,8 @@
 //! by integer `RootHandle`s.
 
 use crate::gc::RootHandle;
-use indexmap::IndexSet;
 use parking_lot::{Condvar, Mutex};
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::sync::{
     atomic::{AtomicU64, AtomicU8, Ordering},
@@ -177,17 +176,6 @@ pub(crate) struct ScopeRecord {
     pub(crate) faulted_children: Vec<(u64, RootHandle)>,
     pub(crate) cleanup_error_count: u32,
     pub(crate) join_wait_slot: Option<u64>,
-}
-
-/// Hierarchical cancellation tree node (`CancellationSource`, `TaskScope`, or child `Task`).
-pub(crate) struct CancelNode {
-    pub(crate) parent_id: u64,
-    pub(crate) canceled: bool,
-    pub(crate) owner_released: bool,
-    pub(crate) token_exports: usize,
-    pub(crate) children: IndexSet<u64, FxBuildHasher>,
-    pub(crate) bound_wait_slots: SmallVec<[u64; 2]>,
-    pub(crate) callback_ids: SmallVec<[i64; 2]>,
 }
 
 /// What a `WaitSlot` is waiting on, used on resumption to construct the `StepInput`.

@@ -348,7 +348,7 @@ pub(crate) mod typed {
     }
 
     // Capture the ID separately: the managed handle lives in a movable heap.
-    fn cancel_handle(ctx: &VmContext, id: u64, release: fn(&crate::exec::task_sched::TaskRuntime, u64)) -> Value {
+    fn cancel_handle(ctx: &VmContext, id: u64, release: fn(&crate::exec::task_sched::CancellationRegistry, u64)) -> Value {
         use crate::object::{ArrayObj, ElemType};
         use std::sync::Arc;
 
@@ -358,7 +358,7 @@ pub(crate) mod typed {
         let weak = Arc::downgrade(rt);
         ctx.heap().register_finalizer(&handle, Arc::new(move || {
             if let Some(rt) = weak.upgrade() {
-                release(&rt, id);
+                release(rt.cancellation(), id);
             }
         }));
         handle
@@ -367,7 +367,7 @@ pub(crate) mod typed {
     #[builtin(name = "__cancel_source_owned")]
     pub(crate) fn cancel_source_owned(ctx: &VmContext) -> Value {
         let id = ctx.core().exec().task_runtime.new_cancel_node(0);
-        cancel_handle(ctx, id, crate::exec::task_sched::TaskRuntime::release_cancel_owner)
+        cancel_handle(ctx, id, crate::exec::task_sched::CancellationRegistry::release_owner)
     }
 
     #[builtin(name = "__cancel_node_is_canceled")]
@@ -377,7 +377,8 @@ pub(crate) mod typed {
                 .core()
                 .exec()
                 .task_runtime
-                .is_cancel_node_canceled(node_id as u64)
+                .cancellation()
+                .is_canceled(node_id as u64)
     }
 
     #[builtin(name = "__cancel_node_cancel")]
@@ -402,10 +403,10 @@ pub(crate) mod typed {
     pub(crate) fn cancel_current_handle(ctx: &VmContext) -> Value {
         let rt = &ctx.core().exec().task_runtime;
         let id = rt.current_cancel_node(ctx);
-        if !rt.export_cancel_token(id) {
+        if !rt.cancellation().export_token(id) {
             return Value::Null;
         }
-        cancel_handle(ctx, id, crate::exec::task_sched::TaskRuntime::release_cancel_export)
+        cancel_handle(ctx, id, crate::exec::task_sched::CancellationRegistry::release_export)
     }
 
     #[builtin(name = "__cancel_local_node")]
@@ -470,7 +471,8 @@ pub(crate) mod typed {
         ctx.core()
             .exec()
             .task_runtime
-            .register_cancel_callback(node_id as u64, cb_id)
+            .cancellation()
+            .register_callback(node_id as u64, cb_id)
     }
 
     #[builtin(name = "__cancel_unregister_cb")]
@@ -479,7 +481,8 @@ pub(crate) mod typed {
             ctx.core()
                 .exec()
                 .task_runtime
-                .unregister_cancel_callback(node_id as u64, cb_id);
+                .cancellation()
+                .unregister_callback(node_id as u64, cb_id);
         }
     }
 
