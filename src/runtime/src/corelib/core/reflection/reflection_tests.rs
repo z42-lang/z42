@@ -459,3 +459,23 @@ fn class_type_arg_name_none_for_bad_index_arg() {
     // 剩下的是真正的越界下标:不得被当成 0 悄悄放过。
     assert_eq!(class_type_arg_name(&o, usize::MAX), None);
 }
+
+#[cfg(feature = "interp")]
+#[test]
+fn synchronous_reflection_rejects_only_the_suspended_outcome() {
+    use super::invoke::synchronous_result;
+    let ctx = ctx();
+    let object = type_obj(&ctx, bare_td("T.Owner"));
+    let _pin = ctx.heap().pin_all([object]);
+    let Value::Object(original) = object else { panic!() };
+    for site in ["constructor", "attribute factory"] {
+        crate::exec::async_cont::push_yield_sentinel(&ctx).unwrap();
+        let error = synchronous_result(&ctx, ExecOutcome::Suspended, site).unwrap_err();
+        assert!(error.to_string().contains(&format!("{site} cannot suspend")));
+        assert!(!ctx.exec().has_async_cont());
+        let thrown = synchronous_result(&ctx, ExecOutcome::Thrown(object), site);
+        assert!(matches!(thrown, Err(BuiltinError::Thrown(Value::Object(v)))
+            if crate::object::ObjRef::ptr_eq(&original, &v)));
+        assert!(matches!(synchronous_result(&ctx, ExecOutcome::Returned(None), site), Ok(Value::Null)));
+    }
+}

@@ -373,3 +373,82 @@ fn cold_constructor_checks_registers_before_entering_the_body() {
         }
     }
 }
+
+fn suspending_ctor_module() -> Module {
+    use crate::zpkg::ir::{BuiltinInsn, ObjNewInsn};
+    let ctor = "T.C.C";
+    let yield_now = Instruction::Builtin(Box::new(BuiltinInsn {
+        dst: 1, name: "__async_yield".into(), args: Box::default(),
+    }));
+    let suspend = Instruction::Builtin(Box::new(BuiltinInsn {
+        dst: 2, name: "__async_suspend".into(), args: Box::new([1]),
+    }));
+    let init = func(ctor, 1, &[IrType::Unknown; 3], vec![
+        block("entry", vec![yield_now, suspend], Terminator::Ret { reg: None }),
+    ]);
+    let new = Instruction::ObjNew(Box::new(ObjNewInsn {
+        dst: 0, class_name: "T.C".into(), ctor_name: ctor.into(), args: Box::default(),
+        type_args: Box::default(), stack_alloc: false, ctor_known: true,
+    }));
+    let create = func("T.New", 0, &[IrType::Unknown], vec![block("entry", vec![new], ret(0))]);
+    module(vec![init, create], vec![class("T.C", 1, &[], false)])
+}
+
+#[test]
+fn synchronous_constructor_rejects_suspension_in_baseline() {
+    let vm = VmContext::with_module(suspending_ctor_module());
+    let m = vm.module().unwrap();
+    let result = super::test_support::invoke_baseline(&vm, m, &m.functions[1], &[]);
+    assert!(result.unwrap_err().to_string().contains("constructor cannot suspend"));
+    assert!(!vm.exec().has_async_cont());
+}
+
+#[test]
+fn synchronous_constructor_rejects_suspension_in_native_and_fallback() {
+    for threshold in [0, u32::MAX] {
+        let vm = VmContext::with_module(suspending_ctor_module());
+        let m = vm.module().unwrap();
+        let rt = super::test_support::install_tuned(&vm, m, |rt| rt.jit_threshold = threshold);
+        if threshold == 0 {
+            assert!(rt.resolve_fn_by_id(&vm, 0).is_some());
+        }
+        let entry = rt.resolve_fn_by_id(&vm, 1).expect("compile allocation");
+        let frame = JitFrame::new(&vm, entry.max_reg, &[]);
+        // SAFETY: the module and owning runtime remain installed during the call.
+        let outcome = unsafe { call_entry(&vm, entry, frame) };
+        assert!(matches!(outcome, NativeOutcome::Threw), "threshold {threshold}");
+        assert!(crate::exec::stack_guard::is_fatal(&vm));
+        assert!(!vm.exec().has_async_cont());
+        assert!(matches!(vm.exec().take_exception(), Some(Value::Str(s)) if s.contains("constructor cannot suspend")));
+    }
+}
+
+#[test]
+fn synchronous_stringification_does_not_leave_a_pending_continuation() {
+    for native in [false, true] {
+        let vm = VmContext::with_module(suspending_ctor_module());
+        let m = vm.module().unwrap();
+        let mut desc = class("T.S", 2, &[], false);
+        let td = Arc::get_mut(&mut desc).unwrap();
+        td.vtable.push(("ToString".into(), "T.C.C".into()));
+        td.vtable_index.insert("ToString".into(), 0);
+        let obj = vm.heap().alloc_object(desc, Vec::new(), NativeData::None);
+        if native {
+            let rt = install(&vm, m, crate::config::runtime_config().jit_config()).unwrap();
+            assert!(rt.resolve_fn_by_id(&vm, 0).is_some());
+            let mut frame = JitFrame::new(&vm, 1, &[obj, Value::I64(42)]);
+            // SAFETY: both slots are in this live frame, owned by the installed VM.
+            let status = unsafe {
+                crate::exec::jit_rt::helpers::value::jit_to_str(&mut frame, &*vm, 1, 0)
+            };
+            assert_eq!(status, 1);
+            assert!(matches!(frame.regs[1], Value::I64(42)));
+            assert!(thrown_text(vm.exec().take_exception()).contains("ToString cannot suspend"));
+        } else {
+            super::test_support::ensure_baseline(&vm).unwrap();
+            let error = crate::exec::ops::stringify::obj_to_gc_str(&vm, m, &obj).unwrap_err();
+            assert!(error.to_string().contains("ToString cannot suspend"));
+        }
+        assert!(!vm.exec().has_async_cont(), "native={native}");
+    }
+}

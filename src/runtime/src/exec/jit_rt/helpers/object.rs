@@ -86,21 +86,15 @@ pub(crate) unsafe extern "C" fn jit_obj_new(
     if let Some((func, id)) = ctor {
         let arg_regs = std::slice::from_raw_parts(args_ptr, argc);
         let args = CallArgs::Receiver { receiver: obj_val, regs: &frame_ref.regs, indices: arg_regs };
-        match id.and_then(|id| rt.resolve_fn_by_id_tiered(&*ctx, id)) {
-            Some(entry) => {
-                // The ctor mutates `this` in place; its (void) return value is discarded.
-                if let NativeOutcome::Threw = super::call_with_args(vm, entry, args, &[]) { return 1; }
-            }
-            None => {
-                match crate::exec::invoke_args(vm, module, func, args, &[]) {
-                    Ok(crate::exec::outcome::ExecOutcome::Returned(_)) => {} // ctor mutated `this` in place
-                    Ok(crate::exec::outcome::ExecOutcome::Suspended) => {
-                        set_exception(vm, Value::Str("constructor cannot suspend".into()));
-                        return 1;
-                    }
-                    Ok(crate::exec::outcome::ExecOutcome::Thrown(val)) => { set_exception(vm, val); return 1; }
-                    Err(e) => return super::raise(ctx, e.into()),
-                }
+        let outcome = match id.and_then(|id| rt.resolve_fn_by_id_tiered(&*ctx, id)) {
+            Some(entry) => super::call_with_args(vm, entry, args, &[]),
+            None => super::fallback_outcome(vm, crate::exec::invoke_args(vm, module, func, args, &[])),
+        };
+        match outcome {
+            NativeOutcome::Returned(_) => {}
+            NativeOutcome::Threw => return 1,
+            NativeOutcome::Suspended => {
+                return super::raise(ctx, crate::exec::outcome::reject_suspension(vm, "constructor").into());
             }
         }
     }

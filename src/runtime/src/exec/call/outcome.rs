@@ -1,5 +1,24 @@
 //! Result shared by all VM execution engines.
 use crate::object::Value;
+use crate::vm::VmContext;
+
+/// Only for a callback that returned Suspended without a caller able to resume it.
+/// The pending chain belongs to this invocation until it is handed to the driver.
+#[cold]
+pub(crate) fn discard_suspension(ctx: &VmContext) {
+    #[cfg(feature = "interp")]
+    if let Some((head, _)) = ctx.exec().take_async_cont() {
+        crate::exec::task_sched::abandon_wait(ctx, head);
+    }
+    #[cfg(not(feature = "interp"))]
+    let _ = ctx;
+}
+
+#[cold]
+pub(crate) fn reject_suspension(ctx: &VmContext, callback: &str) -> anyhow::Error {
+    discard_suspension(ctx);
+    anyhow::anyhow!("{callback} cannot suspend")
+}
 
 /// Outcome of executing a function.
 /// User exceptions are value-based (no heap allocation), not anyhow errors.

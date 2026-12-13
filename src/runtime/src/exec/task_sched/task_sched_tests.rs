@@ -594,3 +594,59 @@ fn missing_task_retires_both_roots_instead_of_parking() {
     assert!(heap.read_root(target).is_none());
     assert!(rt.take_and_cleanup_wait_slot(slot_id).is_none());
 }
+
+#[test]
+fn failed_synchronous_capture_releases_the_wait_and_its_target() {
+    use crate::exec::async_cont::{capture_frame, Suspension};
+    use crate::exec::stack::stack_tests::test_function;
+    use crate::object::Value;
+    use crate::zpkg::ir::{BasicBlock, BuiltinInsn, Instruction, Terminator};
+
+    let ctx = crate::vm::VmContext::new();
+    let rt = &ctx.core().exec().task_runtime;
+    let task = task_fixture(&ctx, 0);
+    let task_id = rt.promise_new(&ctx, &task, false).unwrap() as u64;
+    let array = ctx.heap().alloc_array(vec![task, task]);
+    let baseline = ctx.heap().stats().roots_pinned;
+    let mut f = test_function("capture", &["object"], vec![]);
+    f.blocks.push(BasicBlock {
+        label: "entry".into(),
+        instructions: vec![Instruction::Builtin(Box::new(BuiltinInsn {
+            dst: 1, name: "__async_suspend".into(), args: Box::new([0]),
+        }))],
+        terminator: Terminator::Ret { reg: Some(0) },
+    });
+    assert_eq!(f.live_regs_after_suspend(0, 0), &[0]);
+    assert_eq!(rt.wait_any_settled(&ctx, &array).unwrap(), -1);
+    let [slot] = rt.wait_slots.ids()[..] else { panic!("one wait expected") };
+    assert_eq!(ctx.heap().stats().roots_pinned, baseline + 1);
+    let bad = Value::StructRef { idx: 99, frame_id: 123 };
+    assert!(capture_frame(&ctx, &f, 0, 0, 0, 1, Suspension::AwaitTask, &[bad], &[]).is_err());
+    assert!(!ctx.exec().has_async_cont());
+    assert_eq!(ctx.heap().stats().roots_pinned, baseline);
+    assert_eq!(rt.tasks.with(task_id, |task| task.waiters.len()), Some(0));
+    assert!(!rt.win_wait_slot(slot, WAIT_READY, 0));
+}
+
+#[test]
+fn synchronous_rejection_retires_parked_targets_even_after_an_early_wake() {
+    let ctx = crate::vm::VmContext::new();
+    let rt = &ctx.core().exec().task_runtime;
+    let task = task_fixture(&ctx, 0);
+    let id = rt.promise_new(&ctx, &task, false).unwrap() as u64;
+    let array = ctx.heap().alloc_array(vec![task, task]);
+    let baseline = ctx.heap().stats().roots_pinned;
+    for wake in [false, true] {
+        assert_eq!(rt.wait_any_settled(&ctx, &array).unwrap(), -1);
+        let [slot] = rt.wait_slots.ids()[..] else { panic!("one wait expected") };
+        if wake {
+            assert!(rt.win_wait_slot(slot, WAIT_READY, 1));
+        }
+        crate::exec::outcome::discard_suspension(&ctx);
+        assert!(!ctx.exec().has_async_cont());
+        assert!(rt.wait_slots.ids().is_empty());
+        assert_eq!(rt.tasks.with(id, |task| task.waiters.len()), Some(0));
+        assert_eq!(ctx.heap().stats().roots_pinned, baseline);
+        assert!(!rt.win_wait_slot(slot, WAIT_READY, 0));
+    }
+}

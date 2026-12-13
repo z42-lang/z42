@@ -142,7 +142,8 @@ pub(crate) unsafe extern "C" fn jit_to_str(
                 let ret = match call_entry(vm_ctx_ref(ctx), entry, callee) {
                     NativeOutcome::Returned(ret) => ret,
                     NativeOutcome::Suspended => {
-                        return super::raise(ctx, anyhow::anyhow!("ToString cannot suspend").into());
+                        let error = crate::exec::outcome::reject_suspension(vm_ctx_ref(ctx), "ToString");
+                        return super::raise(ctx, error.into());
                     }
                     NativeOutcome::Threw => return 1,
                 };

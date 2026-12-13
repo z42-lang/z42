@@ -96,8 +96,12 @@ pub(crate) fn obj_new(
     // can match. Do NOT write `obj_val` into `dst` — the object is
     // partially constructed and the caller is about to jump to a catch
     // handler that won't read it.
-    if let Some(super::ExecOutcome::Thrown(val)) = outcome {
-        return Ok(Some(val));
+    match outcome {
+        Some(super::ExecOutcome::Thrown(val)) => return Ok(Some(val)),
+        Some(super::ExecOutcome::Suspended) => {
+            return Err(crate::exec::outcome::reject_suspension(ctx, "constructor"));
+        }
+        Some(super::ExecOutcome::Returned(_)) | None => {}
     }
 
     frame.set(dst, obj_val);

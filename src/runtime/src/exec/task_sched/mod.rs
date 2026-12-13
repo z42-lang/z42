@@ -411,6 +411,16 @@ impl TaskRuntime {
     }
 }
 
+/// The caller still owns this chain: it never reached the scheduler's park step.
+#[cold]
+pub(super) fn abandon_wait(ctx: &VmContext, head: ObjRef) {
+    if let Ok((slot, _)) = crate::exec::async_cont::peel_park_sentinel(head) {
+        if slot != 0 {
+            drop(ctx.core().exec().task_runtime.retire_wait(ctx.heap(), slot));
+        }
+    }
+}
+
 /// Entry-point bridge delegated from `async_cont::block_on_continuation`.
 pub(crate) fn drive_root_continuation(ctx: &VmContext, module: &Module) -> Result<ExecOutcome> {
     ctx.core()
