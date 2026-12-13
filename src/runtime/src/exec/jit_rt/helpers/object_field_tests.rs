@@ -127,6 +127,29 @@ fn type_mismatch_into_primitive_field_also_raises() {
     assert!(take_exception(&vm).is_some());
 }
 
+#[test]
+fn invalid_field_operands_are_fatal_before_dispatch() {
+    for (get, obj, val) in [(true, 99, 0), (false, 99, 0), (false, 0, 99)] {
+        let vm = VmContext::new();
+        let ctx: &VmContext = &vm;
+        let mut frame = JitFrame::new(&vm, 1, &[]);
+        frame.regs[0] = holder();
+        frame.regs[1] = Value::I64(42);
+        // SAFETY: the name and frame stay live. A null IC disables caching.
+        let rc = unsafe {
+            if get {
+                jit_field_get(&mut frame, ctx, 1, obj, b"n".as_ptr(), 1, std::ptr::null())
+            } else {
+                jit_field_set(&mut frame, ctx, obj, b"n".as_ptr(), 1, val, std::ptr::null())
+            }
+        };
+        assert_eq!(rc, 1);
+        assert!(crate::exec::stack_guard::is_fatal(&vm));
+        assert!(matches!(take_exception(&vm), Some(Value::Str(s)) if s.contains("%99")));
+        assert!(matches!(frame.regs[1], Value::I64(42)));
+    }
+}
+
 /// P1-3 / objops：null 接收者读字段 → 置异常、返回 1；无 stdlib 时退化成字符串异常，文本与
 /// interp 的同一条（`<类名>: <消息>`，见 `objops_tests::materialization_without_stdlib_is_one_text`）。
 #[test]

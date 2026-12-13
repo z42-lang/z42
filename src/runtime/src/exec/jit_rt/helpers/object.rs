@@ -181,8 +181,9 @@ pub(crate) unsafe extern "C" fn jit_convert(
     dst: u32, src: u32, to_tag: u32,
 ) -> u8 {
     let frame_ref = &mut *frame;
-    let Some(&value) = frame_ref.regs.get(src as usize) else {
-        return super::raise(ctx, anyhow::anyhow!("undefined register %{src}").into());
+    let value = match super::argument(&frame_ref.regs, src) {
+        Ok(&value) => value,
+        Err(e) => return super::raise(ctx, e.into()),
     };
     match crate::exec::ops::scalar::convert_value(value, to_tag as u8) {
         Ok(result) => { frame_ref.regs[dst as usize] = result; 0 }
@@ -237,7 +238,10 @@ pub(crate) unsafe extern "C" fn jit_as_cast_checked(
     // The instruction's own key cell, baked at translate time (lives as long as the code).
     let key = &*key;
     let dynamic = dynamic_target(frame, ctx, class_name, key);
-    let value = (*frame).regs[obj as usize].clone();
+    let value = match super::argument(&(*frame).regs, obj) {
+        Ok(&value) => value,
+        Err(e) => return super::raise(ctx, e.into()),
+    };
     let result = cast::as_cast(vm_ctx_ref(ctx), super::jit_module(ctx), value, class_name, key,
         dynamic.as_deref(), || super::struct_ops::frame_id_of(frame, ctx));
     match result {
@@ -293,7 +297,10 @@ pub(crate) unsafe extern "C" fn jit_static_set(
     note_static_helper_call();
     let field = super::baked_str(field_ptr, field_len);
     let id = (field_id != crate::object::tokens::UNRESOLVED).then_some(field_id);
-    let v = (*frame).regs[val as usize];
+    let v = match super::argument(&(*frame).regs, val) {
+        Ok(&value) => value,
+        Err(e) => return super::raise(ctx, e.into()) as i32,
+    };
     match crate::exec::ops::object::static_set(vm_ctx_ref(ctx), super::jit_module(ctx), field, id, v) {
         Ok(()) => 0,
         Err(e) => super::raise(ctx, e) as i32,
