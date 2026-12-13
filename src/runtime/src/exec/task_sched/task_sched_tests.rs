@@ -211,6 +211,38 @@ fn failed_start_releases_task_and_scope_without_managed_fault() {
 }
 
 #[test]
+fn retired_wait_owns_target_until_delivery_or_unwind() {
+    use crate::object::Value;
+    let ctx = crate::vm::VmContext::new();
+    let heap = ctx.heap();
+    let rt = Arc::new(TaskRuntime::new());
+    let task = task_fixture(&ctx, 0);
+    let task_id = rt.promise_new(&ctx, &task, false).unwrap() as u64;
+    let array = heap.alloc_array(vec![task, task]);
+    let baseline = heap.stats().roots_pinned;
+    for unwind in [false, true] {
+        assert_eq!(rt.wait_any_settled(&ctx, &array).unwrap(), -1);
+        assert!(ctx.exec().take_async_cont().is_some());
+        let [id] = rt.wait_slots.ids()[..] else { panic!("one suspended wait expected") };
+        assert!(rt.win_wait_slot(id, WAIT_READY, 1));
+        let retired = rt.retire_wait(heap, id).unwrap();
+        assert!(rt.retire_wait(heap, id).is_none());
+        assert_eq!(retired.outcome, (WAIT_READY, 1));
+        assert!(matches!(retired.target.read(), Some(Value::Array(_))));
+        assert_eq!(heap.stats().roots_pinned, baseline + 1);
+        assert_eq!(rt.tasks.with(task_id, |task| task.waiters.len()), Some(0));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            if unwind {
+                panic!("interrupted delivery");
+            }
+            drop(retired);
+        }));
+        assert_eq!(result.is_err(), unwind);
+        assert_eq!(heap.stats().roots_pinned, baseline);
+    }
+}
+
+#[test]
 fn corrupt_continuation_releases_wait_target_and_retires_detached_task_once() {
     use crate::exec::stack_guard;
     use crate::object::{tokens::FnId, Value};

@@ -163,11 +163,10 @@ impl TaskRuntime {
         if slot_id == 0 {
             return StepInput::Value(Value::Null);
         }
-        let Some(slot) = self.take_and_cleanup_wait_slot(slot_id) else {
+        let Some(slot) = self.retire_wait(ctx.heap(), slot_id) else {
             return StepInput::Value(Value::Null);
         };
-        let (winner, hint) = slot.outcome();
-        let target_root = PersistentRoot::adopt(ctx.heap(), slot.target_root);
+        let (winner, hint) = slot.outcome;
         match slot.kind {
             WaitKind::SingleTask {
                 target_task_id,
@@ -177,7 +176,7 @@ impl TaskRuntime {
                     match winner {
                         WAIT_CANCELED => StepInput::Thrown(make_canceled_exception(ctx, module)),
                         WAIT_TIMEOUT => StepInput::Thrown(make_timeout_exception(ctx, module)),
-                        _ => match target_root.read() {
+                        _ => match slot.target.read() {
                             Some(Value::Object(target)) => {
                                 self.deliver_awaited_task_value(ctx, module, target_task_id, &target)
                             }
@@ -339,9 +338,7 @@ impl TaskRuntime {
             } => {
                 let continuation = PersistentRoot::adopt(ctx.heap(), Some(cont_root));
                 let Some(Value::Object(head)) = continuation.read() else {
-                    if let Some(root) = self.take_and_cleanup_wait_slot(wait_slot_id).and_then(|s| s.target_root) {
-                        ctx.heap().unpin_root(root);
-                    }
+                    drop(self.retire_wait(ctx.heap(), wait_slot_id));
                     bail!("TaskRuntime: corrupt continuation root for task {task_id}");
                 };
                 let input = self.resolve_wait_slot_input(ctx, module, wait_slot_id);

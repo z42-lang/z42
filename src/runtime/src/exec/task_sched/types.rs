@@ -217,7 +217,7 @@ pub(crate) struct WaitSlot {
     pub(crate) cancel_node_id: u64,
     pub(super) sync_waiter: Option<Arc<SyncWaiter>>,
     /// Retains the task or task array consumed by this suspended wait.
-    pub(crate) target_root: Option<RootHandle>,
+    pub(super) target_root: Option<RootHandle>,
 }
 
 impl WaitSlot {
