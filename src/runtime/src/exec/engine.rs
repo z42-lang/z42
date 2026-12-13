@@ -316,7 +316,7 @@ pub fn invoke(ctx: &VmContext, module: &Module, func: &Function, args: &[Value])
 }
 pub fn invoke_args(ctx: &VmContext, module: &Module, func: &Function,
     args: CallArgs<'_>, type_args: &[String]) -> Result<ExecOutcome> {
-    ctx.core.exec.engines.invoke(ctx, module, func, args, type_args)
+    ctx.core().exec().engines.invoke(ctx, module, func, args, type_args)
 }
 
 

@@ -56,7 +56,7 @@ impl EngineGuards {
     #[cold]
     #[inline(never)]
     pub(in crate::exec) fn install(&self, ctx: &VmContext) {
-        ctx.exec.jit_head.stack_limit.store(crate::exec::stack_guard::limit(), std::sync::atomic::Ordering::Relaxed);
+        ctx.exec().jit_head.stack_limit.store(crate::exec::stack_guard::limit(), std::sync::atomic::Ordering::Relaxed);
         crate::exec::refresh_tier(ctx);
         // SAFETY: the context outlives its guards — they are dropped at the
         // last pop or, at the latest, with the context itself.
