@@ -11,7 +11,7 @@
 | z42-profiler | component | CPU 采样与堆分析（纯 C ABI，零 Core 依赖）；通过 components::api 按需准备 |
 | z42-debugger | component | 调试器后端（纯 C ABI，零 Core 依赖）；通过 components::api 按需准备 |
 | z42-jit | component | Cranelift JIT 编译器（纯 C ABI，零 Core 依赖）；通过 components::api 按需准备 |
-| z42-interp | VM 模块 | 只依赖 z42-zpkg 的解释器块尾融合计划，直接编译进运行时 |
+| z42-interp | VM 模块 | 只依赖 z42-zpkg 的解释器块尾融合计划与终结指令解码，直接编译进运行时 |
 | z42-zpkg | VM 模块 | 直接 Rust 引用的 zpkg/zbc/zsym、静态 IR 和 PackageImage；无 VM 依赖 |
 | z42-abi | 配套协议模块 | 直接引用的 no_std C ABI 布局、模块描述符和值；不执行注册 |
 | z42-rs | 配套 SDK 模块 | Rust native 编写辅助，封装值/错误/回调，不链接 VM |
