@@ -17,6 +17,21 @@ struct ScopeRecord {
     join_wait_slot: Option<u64>,
 }
 
+/// A removed scope keeps its original fault pins until the result array
+/// owns the values. Dropping the batch releases even unread entries.
+struct HarvestedFaults<'a> {
+    heap: &'a Heap,
+    entries: Vec<(u64, RootHandle)>,
+}
+
+impl Drop for HarvestedFaults<'_> {
+    fn drop(&mut self) {
+        for &(_, root) in &self.entries {
+            self.heap.unpin_root(root);
+        }
+    }
+}
+
 /// No task, cancellation or waiter table is accessed under a scope lock.
 #[derive(Default)]
 pub(super) struct ScopeRegistry {
@@ -151,21 +166,21 @@ impl TaskRuntime {
         let Some(scope) = self.scopes.take(scope_id) else {
             return Value::Null;
         };
+        let faults = HarvestedFaults { heap, entries: scope.faulted_children };
         self.cancellation.detach_parent(scope.cancel_node_id);
         self.cancellation.release_owner(scope.cancel_node_id);
 
         let mut unobserved = Vec::new();
-        for (child_id, eroot) in scope.faulted_children {
+        for &(child_id, eroot) in &faults.entries {
             let observed = self
                 .tasks
                 .with(child_id, |r| r.exception_observed)
                 .unwrap_or(false);
-            if let Some(exc_val) = heap.read_root(eroot) {
-                if !observed {
+            if !observed {
+                if let Some(exc_val) = heap.read_root(eroot) {
                     unobserved.push(exc_val);
                 }
             }
-            heap.unpin_root(eroot);
         }
         for child_id in scope.children {
             self.tasks.release_scope(child_id);
@@ -173,10 +188,6 @@ impl TaskRuntime {
 
         if unobserved.is_empty() {
             return Value::Null;
-        }
-        let mut pins = heap.pinned_roots();
-        for v in &unobserved {
-            pins.pin(*v);
         }
         ArrayObj::alloc_typed(heap, "Std.Exception", unobserved)
     }
