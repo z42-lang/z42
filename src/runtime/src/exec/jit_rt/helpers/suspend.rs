@@ -8,10 +8,7 @@ use crate::vm::VmContext;
 use crate::zpkg::ir::Instruction;
 use anyhow::{anyhow, bail, Result};
 
-pub(super) enum Suspension<'a> {
-    Call(&'a [u32]),
-    AwaitTask,
-}
+pub(super) use crate::exec::async_cont::Suspension;
 
 impl Suspension<'_> {
     pub(super) fn capture(self, ctx: &VmContext, frame: &JitFrame<'_>, dst: u32) -> u8 {
@@ -37,19 +34,12 @@ impl Suspension<'_> {
         }
         // SAFETY: enter_compiled keeps this Function alive throughout the activation.
         let func = unsafe { &*func_ptr };
-        let (offset, raw) = match self {
-            Self::Call(args) => (stamp, args.first().and_then(|&r| frame.regs.get(r as usize))
-                .copied().unwrap_or(Value::Null)),
-            // BoundConvert unboxes the awaited result. Do not request a struct return slot.
-            Self::AwaitTask => (u32::MAX, Value::Null),
+        let offset = match self {
+            Self::Call(_) => stamp,
+            Self::AwaitTask => u32::MAX,
         };
         let (block, instruction) = locate_suspend_site(func, offset, dst)?;
-        let site = match self {
-            Self::Call(_) if stamp != u32::MAX => stamp,
-            Self::Call(_) => func.linear_offset(block as u32, instruction.saturating_sub(1) as u32),
-            Self::AwaitTask => func.linear_offset(block as u32, instruction as u32),
-        };
-        capture_frame(ctx, func, block, instruction, site, dst, raw, &frame.regs, frame.method_type_args)
+        capture_frame(ctx, func, block, instruction, stamp, dst, self, &frame.regs, frame.method_type_args)
     }
 }
 
