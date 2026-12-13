@@ -1,4 +1,5 @@
 //! Wait registration, single-winner arbitration, cleanup and notification.
+use crate::gc::{Heap, PersistentRoot};
 use super::{Arc, BuiltinError, Module, MonitorWaker, NativeData, Ordering, TaskRuntime,
     TimerAction, TimerTarget, Value, VmContext, WaitKind, WaitSlot, Weak, PARK_PARKED, PARK_WOKEN_BEFORE_PARK,
     WAIT_READY, WAIT_TIMEOUT, WAIT_CANCELED, TASK_COMPLETED,
@@ -109,6 +110,13 @@ impl WaitRegistry {
     }
 }
 
+/// Removing a slot transfers its target pin to the consumer until delivery ends.
+pub(super) struct RetiredWait<'a> {
+    pub(super) kind: WaitKind,
+    pub(super) outcome: (u8, u32),
+    pub(super) target: PersistentRoot<'a>,
+}
+
 impl TaskRuntime {
     /// Deliver the winning notification after releasing the slot's shard.
     pub(crate) fn win_wait_slot(&self, slot_id: u64, winner: u8, hint: u32) -> bool {
@@ -119,8 +127,22 @@ impl TaskRuntime {
         true
     }
 
-    pub(crate) fn take_and_cleanup_wait_slot(&self, slot_id: u64) -> Option<WaitSlot> {
+    pub(super) fn retire_wait<'a>(&self, heap: &'a Heap, slot_id: u64) -> Option<RetiredWait<'a>> {
+        let mut slot = self.wait_slots.take(slot_id)?;
+        let target = PersistentRoot::adopt(heap, slot.target_root.take());
+        self.unsubscribe(slot_id, &slot);
+        Some(RetiredWait { outcome: slot.outcome(), kind: slot.kind, target })
+    }
+
+    #[cfg(test)]
+    pub(super) fn take_and_cleanup_wait_slot(&self, slot_id: u64) -> Option<WaitSlot> {
         let slot = self.wait_slots.take(slot_id)?;
+        assert!(slot.target_root.is_none(), "use retire_wait for rooted slots");
+        self.unsubscribe(slot_id, &slot);
+        Some(slot)
+    }
+
+    fn unsubscribe(&self, slot_id: u64, slot: &WaitSlot) {
         if slot.cancel_node_id != 0 {
             self.cancellation.unbind_wait(slot.cancel_node_id, slot_id);
         }
@@ -134,17 +156,11 @@ impl TaskRuntime {
                 task.waiters.retain(|entry| entry.0 != slot_id);
             });
         }
-        Some(slot)
     }
 
     fn park_task_wait(&self, ctx: &VmContext, slot_id: u64) -> Result<(), BuiltinError> {
         if let Err(err) = push_park_sentinel(ctx, slot_id) {
-            if let Some(root) = self
-                .take_and_cleanup_wait_slot(slot_id)
-                .and_then(|slot| slot.target_root)
-            {
-                ctx.heap().unpin_root(root);
-            }
+            drop(self.retire_wait(ctx.heap(), slot_id));
             return Err(BuiltinError::Internal(err.to_string()));
         }
         Ok(())
@@ -517,7 +533,7 @@ impl TaskRuntime {
                 }
             };
             if !subscribed {
-                let _ = self.take_and_cleanup_wait_slot(slot_id);
+                drop(self.retire_wait(ctx.heap(), slot_id));
                 return Ok(1);
             }
         }

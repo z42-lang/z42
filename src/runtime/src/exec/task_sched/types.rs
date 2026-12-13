@@ -196,7 +196,7 @@ pub(crate) struct WaitSlot {
     pub(crate) kind: WaitKind,
     pub(crate) cancel_node_id: u64,
     /// Retains the task or task array consumed by this suspended wait.
-    pub(crate) target_root: Option<RootHandle>,
+    pub(super) target_root: Option<RootHandle>,
 }
 
 impl WaitSlot {
