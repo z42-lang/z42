@@ -235,8 +235,13 @@ impl Kind {
 
 /// Scan one source file. `rel` is relative to the runtime directory.
 fn scan_source(rel: &str, src: &str) -> FileRefs {
+    scan_with_imports(rel, src, &[])
+}
+
+fn scan_with_imports(rel: &str, src: &str, imports: &[Import]) -> FileRefs {
     let file = syn::parse_file(src).unwrap_or_else(|e| panic!("architecture: cannot parse `{rel}`: {e}"));
     let mut c = Collector {
+        imports,
         kind: Kind::of(rel).unwrap_or(Kind::Core),
         // Conventional Rust module paths: foo.rs and foo/mod.rs have equal depth.
         depth: rel.strip_prefix("src/").map_or(0, |file| {
@@ -252,6 +257,8 @@ fn scan_source(rel: &str, src: &str) -> FileRefs {
 
 /// Every production source under `root` (the runtime directory), ordered by path.
 fn scan_tree(root: &Path) -> Vec<(String, FileRefs)> {
+    let lib = std::fs::read_to_string(root.join("src/lib.rs")).expect("read Core root");
+    let imports = root_imports(&lib);
     let mut files = Vec::new();
     for dir in std::iter::once(root.join("src"))
         .chain(BACKENDS.iter().map(|b| root.join("crates").join(b).join("src")))
@@ -266,7 +273,7 @@ fn scan_tree(root: &Path) -> Vec<(String, FileRefs)> {
             return None;
         }
         let src = std::fs::read_to_string(&path).ok()?;
-        let refs = scan_source(&rel, &src);
+        let refs = scan_with_imports(&rel, &src, &imports);
         Some((rel, refs))
     }).collect()
 }
@@ -295,7 +302,8 @@ fn item_attrs(i: &syn::Item) -> &[Attribute] {
     ])
 }
 
-struct Collector {
+struct Collector<'a> {
+    imports: &'a [Import],
     kind: Kind,
     depth: usize,
     in_interop: bool,
@@ -303,13 +311,8 @@ struct Collector {
     refs: FileRefs,
 }
 
-impl Collector {
+impl Collector<'_> {
     fn note(&mut self, path: &[String]) {
-        match path.first().map(String::as_str) {
-            Some("z42_interp") => { self.refs.backends.insert("interp".into()); }
-            Some("z42_jit") => { self.refs.backends.insert("jit_rt".into()); }
-            _ => {}
-        }
         // Only paths that climb all the way to the crate root name core
         // domains. A sibling called "vm" can be an unrelated local module.
         let parents = path.iter().take_while(|segment| segment.as_str() == "super").count();
@@ -318,6 +321,36 @@ impl Collector {
             absolute.extend_from_slice(&path[parents..]);
             self.note(&absolute);
             return;
+        }
+        if self.kind == Kind::Core && !self.imports.is_empty() {
+            self.note_root(path, &mut Vec::new());
+        } else {
+            self.note_direct(path);
+        }
+    }
+
+    // Follow only explicit root bindings. Preserve the suffix for paths such as
+    // crate::engine::jit_rt, and consider every non-test cfg alternative.
+    fn note_root(&mut self, path: &[String], seen: &mut Vec<String>) {
+        self.note_direct(path);
+        let [root, name, suffix @ ..] = path else { return };
+        if root != "crate" && root != "z42" { return; }
+        if seen.contains(name) { return; }
+        for import in self.imports {
+            if import.binding.as_ref() != Some(name) { continue; }
+            seen.push(name.clone());
+            let mut expanded = import.path.clone();
+            expanded.extend_from_slice(suffix);
+            self.note_root(&expanded, seen);
+            seen.pop();
+        }
+    }
+
+    fn note_direct(&mut self, path: &[String]) {
+        match path.first().map(String::as_str) {
+            Some("z42_interp") => { self.refs.backends.insert("interp".into()); }
+            Some("z42_jit") => { self.refs.backends.insert("jit_rt".into()); }
+            _ => {}
         }
         let [root, domain, rest @ ..] = path else { return };
         if self.in_interop && matches!(root.as_str(), "self" | "super") && domain == "exports" {
@@ -371,7 +404,7 @@ impl Collector {
     }
 }
 
-impl<'ast> Visit<'ast> for Collector {
+impl<'ast> Visit<'ast> for Collector<'_> {
     fn visit_item(&mut self, i: &'ast syn::Item) {
         if !test_only(item_attrs(i)) {
             if let syn::Item::Fn(f) = i {
@@ -458,8 +491,8 @@ impl<'ast> Visit<'ast> for Collector {
         }
         let mut paths = Vec::new();
         flatten_use(&u.tree, &mut Vec::new(), &mut paths);
-        for path in &paths {
-            self.note(path);
+        for import in &paths {
+            self.note(&import.path);
         }
     }
 
@@ -513,27 +546,58 @@ fn split_commas(tokens: &TokenStream) -> Vec<TokenStream> {
     out.into_iter().filter(|t| !t.is_empty()).collect()
 }
 
-/// `use a::{b, c::d};` → `["a", "b"]`, `["a", "c", "d"]`.
-fn flatten_use(tree: &UseTree, prefix: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
+struct Import {
+    path: Vec<String>,
+    binding: Option<String>,
+}
+
+fn root_imports(src: &str) -> Vec<Import> {
+    let mut imports = Vec::new();
+    for item in syn::parse_file(src).expect("parse Core root").items {
+        if let syn::Item::Use(u) = item {
+            if !test_only(&u.attrs) {
+                flatten_use(&u.tree, &mut Vec::new(), &mut imports);
+            }
+        }
+    }
+    // Root-level "use vm::..." and "use self::vm::..." both name Core.
+    // Ignore unrelated external crates and anonymous/glob imports.
+    imports.retain_mut(|import| {
+        if import.binding.is_none() { return false; }
+        match import.path.first().map(String::as_str) {
+            Some("crate" | "z42" | "z42_interp" | "z42_jit") => {}
+            Some("self") => import.path[0] = "crate".into(),
+            Some(name) if CORE_MODULES.contains(&name) || name == "zpkg" => {
+                import.path.insert(0, "crate".into());
+            }
+            _ => return false,
+        }
+        true
+    });
+    imports
+}
+
+fn flatten_use(tree: &UseTree, prefix: &mut Vec<String>, out: &mut Vec<Import>) {
     match tree {
         UseTree::Path(p) => {
             prefix.push(p.ident.to_string());
             flatten_use(&p.tree, prefix, out);
             prefix.pop();
         }
-        UseTree::Name(n) => leaf(prefix, &n.ident.to_string(), out),
-        UseTree::Rename(r) => leaf(prefix, &r.ident.to_string(), out),
-        UseTree::Glob(_) => out.push(prefix.clone()),
+        UseTree::Name(n) => leaf(prefix, &n.ident.to_string(), None, out),
+        UseTree::Rename(r) => leaf(prefix, &r.ident.to_string(), Some(r.rename.to_string()), out),
+        UseTree::Glob(_) => out.push(Import { path: prefix.clone(), binding: None }),
         UseTree::Group(g) => g.items.iter().for_each(|item| flatten_use(item, prefix, out)),
     }
 }
 
-fn leaf(prefix: &[String], name: &str, out: &mut Vec<Vec<String>>) {
-    let mut full = prefix.to_vec();
+fn leaf(prefix: &[String], name: &str, rename: Option<String>, out: &mut Vec<Import>) {
+    let mut path = prefix.to_vec();
     if name != "self" {
-        full.push(name.to_owned());
+        path.push(name.to_owned());
     }
-    out.push(full);
+    let binding = rename.or_else(|| path.last().cloned()).filter(|name| name != "_");
+    out.push(Import { path, binding });
 }
 
 fn production() -> Vec<(String, FileRefs)> {
@@ -614,6 +678,47 @@ fn relative_imports_reaching_the_core_root_obey_dependency_rules() {
     assert_eq!(check_forbidden_deps(&[(file.to_owned(), refs)]).len(), 1);
     assert!(names("src/gc/heap.rs", "use super::vm::Local;").is_empty());
     assert!(names("src/main.rs", "mod inner { use super::vm; }").is_empty());
+}
+
+#[test]
+fn core_root_imports_do_not_hide_cross_file_dependencies() {
+    let root = r#"
+        pub(crate) use crate::{vm::{self as machine, VmContext}, exec as engine};
+        use self::machine as runtime;
+        use vm::VmCore as State;
+        use z42_interp as planner;
+        use crate::second as first;
+        use crate::first as second;
+        #[cfg(feature = "interp")] use crate::vm as selected;
+        #[cfg(not(feature = "interp"))] use crate::gc as selected;
+        #[cfg(test)] use crate::vm as tests_only;
+        mod nested { pub use crate::vm as local; }
+    "#;
+    let imports = root_imports(root);
+    let inspect = |rel: &str, src: &str| {
+        let refs = scan_with_imports(rel, src, &imports);
+        check_forbidden_deps(&[(rel.into(), refs)])
+    };
+    for (rel, src) in [
+        ("src/gc/barrier.rs", "use crate::machine::VmContext;"),
+        ("src/object/mod.rs", "fn f(_: &super::VmContext) {}"),
+        ("src/metadata/mod.rs", "invoke!(z42::runtime::start());"),
+        ("src/exec/ops/mod.rs", "use crate::engine::jit_rt::Frame;"),
+        ("src/exec/ops/mod.rs", "use crate::planner::SuperInstr;"),
+        ("src/gc/heap.rs", "use crate::State;"),
+        ("src/gc/heap.rs", "use crate::selected::State;"),
+    ] {
+        assert!(!inspect(rel, src).is_empty(), "{src}");
+    }
+    for src in [
+        "use crate::first::Thing;",
+        "use crate::tests_only::Thing;",
+        "use crate::local::Thing;",
+        "use super::machine::Thing;",
+        "use other::machine::Thing;",
+    ] {
+        assert!(inspect("src/gc/barrier.rs", src).is_empty(), "{src}");
+    }
 }
 
 #[test]
