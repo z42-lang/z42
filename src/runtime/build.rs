@@ -1,3 +1,6 @@
+#[path = "build_support/fixture_vm.rs"]
+mod fixture_vm;
+
 use std::{
     env,
     error::Error,
@@ -135,6 +138,7 @@ fn host_build() -> Result<(), Box<dyn Error>> {
     // 门控后：普通 release 构建根本不声明这条依赖 → 环在非测试路径上断开；
     // 只有 `xtask test runtime` / CI 的 Rust 单测步骤显式带 feature 时才接上，
     // 那些路径本来就要跑 z42c，覆盖面不变。
+    println!("cargo:rerun-if-changed=build_support/fixture_vm.rs");
     let want_fixtures = env::var_os("CARGO_FEATURE_Z42_TEST_FIXTURES").is_some();
     let project_root = manifest_dir.parent().and_then(Path::parent);
     if let (true, Some(root)) = (want_fixtures, project_root) {
@@ -145,8 +149,10 @@ fn host_build() -> Result<(), Box<dyn Error>> {
         let driver = root
             .join("artifacts/build/compiler/z42c.driver/release/dist/z42c.driver.zpkg");
         let home = root.join("artifacts/intermediate/libraries/flat/release");
-        let vm = find_z42vm(root);
-        let ready = driver.is_file() && vm.as_ref().is_some_and(|v| v.is_file());
+        println!("cargo:rerun-if-env-changed=Z42_RUNTIME_LIBRARY");
+        let configured = env::var_os("Z42_RUNTIME_LIBRARY");
+        let vm = fixture_vm::find_z42vm(root, configured.as_deref().map(Path::new));
+        let ready = driver.is_file() && vm.is_some();
         println!("cargo:rerun-if-changed={}", driver.display());
 
         let c7_src = manifest_dir.join("tests/data/z42_native_e2e/source.z42");
@@ -175,18 +181,6 @@ fn host_build() -> Result<(), Box<dyn Error>> {
         }
     }
     Ok(())
-}
-
-/// Locate a built z42vm (release preferred, then debug) under artifacts/build/runtime.
-fn find_z42vm(root: &Path) -> Option<PathBuf> {
-    let exe = if cfg!(windows) { "z42vm.exe" } else { "z42vm" };
-    for profile in ["release", "debug"] {
-        let p = root.join("artifacts/build/runtime").join(profile).join(exe);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    None
 }
 
 /// Compile a single `.z42` → `.zbc` via z42c (z42vm running z42c.driver.zpkg),
