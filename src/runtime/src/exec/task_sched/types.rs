@@ -1,9 +1,9 @@
-//! Core data structures for `TaskRuntime`: sharded maps, `TaskRecord`, `ScopeRecord`,
+//! Core data structures for `TaskRuntime`: sharded maps, `TaskRecord`,
 //! and two-phase single-winner `WaitSlot`.
 //!
 //! GC Invariant: None of these structs ever store a raw `Value` or `ObjRef`. All managed
-//! references (`Task` object, pending `Continuation`, initial callable arguments, and
-//! scope exceptions) are stored in `Heap`'s pinned root table and referenced here solely
+//! references (`Task` object, pending `Continuation`, initial callable arguments)
+//! are stored in `Heap`'s pinned root table and referenced here solely
 //! by integer `RootHandle`s.
 
 use crate::gc::RootHandle;
@@ -163,19 +163,6 @@ pub(crate) struct TaskRecord {
     pub(crate) entry: TaskEntry,
     /// `(wait_slot_id, hint)` subscribers waiting for this task to reach a terminal state.
     pub(crate) waiters: SmallVec<[(u64, u32); 2]>,
-}
-
-/// Structured concurrency scope record (`Task.Scope()` or `Task.Supervise()`).
-pub(crate) struct ScopeRecord {
-    pub(crate) supervise: bool,
-    pub(crate) cancel_node_id: u64,
-    pub(crate) canceled: bool,
-    pub(crate) closing: bool,
-    pub(crate) active_children: usize,
-    pub(crate) children: Vec<u64>,
-    pub(crate) faulted_children: Vec<(u64, RootHandle)>,
-    pub(crate) cleanup_error_count: u32,
-    pub(crate) join_wait_slot: Option<u64>,
 }
 
 /// What a `WaitSlot` is waiting on, used on resumption to construct the `StepInput`.
