@@ -161,7 +161,7 @@ pub(crate) fn declare_imports(jit: &mut JITModule) -> Result<HelperIds, String> 
         vcall: decl!("jit_vcall", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t], [i8t]),
         vcall_mta: decl!("jit_vcall_mta", [ptr, ptr, i32t, i32t, ptr, i64t, ptr, i64t, ptr, i32t, ptr, i64t], [i8t]),
         is_instance: decl!("jit_is_instance", [ptr, ptr, i32t, i32t, ptr, i64t, ptr], []),
-        as_cast: decl!("jit_as_cast", [ptr, ptr, i32t, i32t, ptr, i64t, ptr], []),
+        as_cast: decl!("jit_as_cast_checked", [ptr, ptr, i32t, i32t, ptr, i64t, ptr], [i8t]),
         static_get: decl!("jit_static_get", [ptr, ptr, i32t, i32t, ptr, i64t], [i32t]),
         static_set: decl!("jit_static_set", [ptr, ptr, i32t, i32t, ptr, i64t], [i32t]),
         get_bool: decl!("jit_get_bool", [ptr, ptr, i32t], [i8t]),

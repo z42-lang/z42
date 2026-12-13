@@ -1,8 +1,8 @@
 # 解释器 / JIT 标量语义的单一真相源
 
-> 代码：`src/runtime/src/exec/ops/scalar.rs`（标量真相源）、`src/runtime/src/exec/ops/object/`（对象操作真相源）、`src/runtime/crates/z42-interp/src/interp/ops/mod.rs` +
-> `interp/ops/exec_value.rs`（interp 消费）、`src/runtime/crates/z42-jit/src/jit/helpers/arith.rs` +
-> `jit/helpers/object.rs`（JIT helper 消费）、`src/runtime/crates/z42-jit/src/jit/translate/emit_int.rs` +
+> 代码：`src/runtime/src/exec/ops/scalar.rs`（标量真相源）、`src/runtime/src/exec/ops/object/`（对象操作真相源）、`src/runtime/src/exec/interp/ops/mod.rs` +
+> `interp/ops/exec_value.rs`（interp 消费）、`src/runtime/src/exec/jit_rt/helpers/arith.rs` +
+> `jit_rt/helpers/object.rs`（JIT helper 消费）、`src/runtime/crates/z42-jit/src/translate/emit_int.rs` +
 > `emit_fc.rs`（JIT 内联镜像）。
 
 ## 问题：同一语义三处实现
@@ -91,7 +91,7 @@ is_int_div_by_zero(divisor)  DIV_BY_ZERO_EXC  div_by_zero_msg(op)  SHIFT_MASK
 以下，第 31 位空出来放判定），一次 store 安装、一次 load 读出，三者不可能撕裂；空槽是 `u64::MAX`（接收者
 `UNRESOLVED`，永不匹配）。命中 = 一次 relaxed load + 一次比较，无锁无哈希；直接映射、冲突覆盖，未命中回 memo
 （`Mutex<FxHashMap<u64, bool>>`，键同一个打包值）再回填。两者在显式模块 (re)load（REPL 重定义）时一起清空。
-JIT 侧不自带子类遍历：`jit_is_instance` / `jit_as_cast` / `jit_match_catch_type` 多收一个烘焙的 `TypeKeyCell`
+JIT 侧不自带子类遍历：`jit_is_instance` / `jit_as_cast_checked` / `jit_match_catch_type` 多收一个烘焙的 `TypeKeyCell`
 指针（VM 函数侧表里的单元，与该 VM 的代码同寿），同样调 `isa_td`。
 
 目标本身带型参标记的站点（共享泛型体里的 `o is T`、`catch (Err<T>)`）不走这份键：目标每次从激活替换出来，配一个临时键。
@@ -258,7 +258,7 @@ sealed 类去虚化后的调用）发的是 `Call`，接收者只是第 0 个实
 
 「哪些 opcode JIT 不能翻译、原因是什么」在两处检查点使用（prescan `jit_unsupported_reason`
 与 translate 的 `bail!` 臂）。由单个 `unsupported_reason(&Instruction) -> Option<&str>`
-（`jit/translate/unsupported.rs`）：prescan 循环调它；每个 `bail!` 臂的原因文案也源自它，两检查点
+（`exec/jit_rt/unsupported.rs`）：prescan 循环调它；每个 `bail!` 臂的原因文案也源自它，两检查点
 不会漂移。须收 `&Instruction`（非静态 opcode 集）——generic `Call`/`VCall` 是**条件**不支持。
 
 
@@ -268,7 +268,7 @@ struct 的帧无关分配、复制、拆箱和符号化字段检查位于 `exec/
 ## 相关
 
 - JIT 内联快路径与 helper 边界：[JIT 惰性逐函数编译](jit.md)、
-  `src/runtime/crates/z42-jit/src/jit/README.md`。
+  `src/runtime/crates/z42-jit/README.md`。
 
 ## 反射类型物化
 

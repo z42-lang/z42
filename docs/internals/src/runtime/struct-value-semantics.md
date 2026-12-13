@@ -386,7 +386,7 @@ struct（object/boxed）」→ 发 `AsCast`（复用现有 opcode）。VM `as_ca
 `as object`·base·接口 保持 boxed / 不匹配 Null。`o.GetType()` 经 VCall 的 `BoxedStruct` 分支特判到
 `builtin_obj_get_type`（保留精确类型，不拆箱 this）。
 
-> **JIT**（见下「JIT 值路径」节）：`jit_as_cast` 对 boxed struct 精确匹配**拆箱**到当前帧
+> **JIT**（见下「JIT 值路径」节）：`jit_as_cast_checked` 对 boxed struct 精确匹配**拆箱**到当前帧
 > arena `StructRef`（`frame_id` 惰性分配）；`as object`·base·接口保持 boxed。`jit_is_instance`/
 > `jit_vcall`(GetType) 的 `BoxedStruct` 身份分支（无 alloc）与 interp 对称。
 
@@ -549,7 +549,7 @@ vcall Equals，代价不值）。
 
 **`as_cast` 的 StructRef 恒等臂**（关键统一点）：泛型容器迭代/取值统一走 `AsCast`，但元素运行期可能是
 `BoxedStruct`（泛型容器，Add/set 装箱）**或**已是 `StructRef`（普通 `P[]`）——静态同为 `P[]` 不可辨。故 VM
-`as_cast`/`jit_as_cast` 加 **StructRef 源 → 原样返回**（已是值 struct，`as P` 恒等；编译器仅在静态类型即该
+`as_cast`/`jit_as_cast_checked` 加 **StructRef 源 → 原样返回**（已是值 struct，`as P` 恒等；编译器仅在静态类型即该
 struct 处发此 AsCast），使两种运行期种类统一：`BoxedStruct`→拆箱 / `StructRef`→恒等。取出的 struct 是拷到
 当前帧 arena 的**独立副本**（值语义：改它不动容器）。
 
@@ -784,7 +784,7 @@ realloc 健全性风险，**待办**：待 benchmark 证明某热路径卡在 he
 
 `StructRef{idx, frame_id}` 的 `frame_id` 供共享 arena 的悬垂 guard（LIFO base 已由现有
 `push_frame`/`pop_frame` stamp `struct_base` 管理）。`JitFrame` 加 `frame_id: u32`（默认 `0`），采用
-**纯惰性**——只在**分配型** helper（`jit_struct_alloc` / `jit_as_cast` 拆箱 / `copy_array_elem_out`）里，
+**纯惰性**——只在**分配型** helper（`jit_struct_alloc` / `jit_as_cast_checked` 拆箱 / `copy_array_elem_out`）里，
 若 `frame_id==0` 则从 `next_frame_id()`（与 interp 帧共用的 id 来源；interp 帧同样惰性取号）取真值。deref（`FieldGet`/
 `Copy`）用的是句柄里**内嵌**的 frame_id（非当前帧），故只有 alloc 路径需要——一处惰性覆盖入口 + 所有嵌套
 callee，零 per-site 改动。**OSR 例外**：`from_interp_regs` 续接同一逻辑活动记录，须 eager **继承** interp
@@ -796,7 +796,7 @@ callee，零 per-site 改动。**OSR 例外**：`from_interp_regs` 续接同一�
   `objops::array` 的 `elem_mode`/`pack_struct_elem`），**`jit_array_get`** 对非空布局的 STRUCT 数组产
   `StructRefHeap` 句柄（非 `get_boxed` BoxedStruct 快照）——接通 JIT 下 `new Point[]` + `arr[i].x` +
   `foreach(P p in arr)`（元素拷出走 `copy_array_elem_out`）。
-- **`jit_as_cast`** 对 `BoxedStruct` 精确匹配**拆箱**到当前帧 arena `StructRef`（`(Point)o`），镜像 interp
+- **`jit_as_cast_checked`** 对 `BoxedStruct` 精确匹配**拆箱**到当前帧 arena `StructRef`（`(Point)o`），镜像 interp
   `unbox_struct`；`as object`·base·接口保持 boxed。
 
 ### 验证

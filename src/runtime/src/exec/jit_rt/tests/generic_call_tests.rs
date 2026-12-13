@@ -531,3 +531,37 @@ fn native_vcall_keeps_the_source_interface() {
         }
     }
 }
+
+#[cfg(feature = "jit")]
+#[test]
+fn as_cast_distinguishes_mismatch_from_invalid_storage_in_both_engines() {
+    use crate::exec::jit_rt::runtime::{frame::JitFrame, invoke::{call_entry, NativeOutcome}};
+    use crate::exec::stack_guard;
+    use crate::zpkg::ir::AsCastInsn;
+    let _lock = stack_guard::FATAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let m = module_of(vec![func("T.Cast", 1, true, vec![
+        Instruction::AsCast(Box::new(AsCastInsn { dst: 1, obj: 0, class_name: "T.Other".into() })),
+    ], Some(1))]);
+    let interp = VmContext::new();
+    let jit = VmContext::new();
+    let rt = super::test_support::install(&jit, &m, crate::config::runtime_config().jit_config()).unwrap();
+    let entry = rt.resolve_fn_by_id(&jit, 0).expect("AsCast must compile without fallback");
+    let baseline = |value| super::test_support::invoke_baseline(&interp, &m, &m.functions[0], &[value]);
+    let native = |value| unsafe { call_entry(&jit, entry, JitFrame::new(&jit, entry.max_reg, &[value])) };
+
+    for value in [Value::Null, Value::I64(7)] {
+        assert!(matches!(baseline(value).unwrap(), ExecOutcome::Returned(Some(Value::Null))));
+        assert!(matches!(native(value), NativeOutcome::Returned(Some(Value::Null))));
+        assert!(!stack_guard::is_fatal(&interp) && !stack_guard::is_fatal(&jit));
+    }
+
+    let stale = Value::StructRefHeap { idx: 0, frame_id: 17 };
+    assert!(matches!(native(stale), NativeOutcome::Threw));
+    assert!(stack_guard::is_fatal(&jit));
+    let native_report = stack_guard::take_report().unwrap();
+    assert!(baseline(stale).is_err());
+    assert!(stack_guard::is_fatal(&interp));
+    let baseline_report = stack_guard::take_report().unwrap();
+    assert!(native_report.contains("transient-value handle used after"));
+    assert_eq!(native_report.lines().next(), baseline_report.lines().next());
+}

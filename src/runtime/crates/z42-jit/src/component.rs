@@ -168,9 +168,11 @@ mod tests {
         assert_eq!(st, ComponentStatus::OK);
         assert!(!iface.api.is_null());
 
-        let st_bad = unsafe { query(core::ptr::null_mut(), JitCompilerApi::ID, JitCompilerApi::VERSION + 1, &mut iface) };
-        assert_eq!(st_bad, ComponentStatus::UNAVAILABLE);
-        assert!(iface.api.is_null());
+        for version in [1, JitCompilerApi::VERSION + 1] {
+            let st_bad = unsafe { query(core::ptr::null_mut(), JitCompilerApi::ID, version, &mut iface) };
+            assert_eq!(st_bad, ComponentStatus::UNAVAILABLE);
+            assert!(iface.api.is_null());
+        }
     }
 
     #[test]
