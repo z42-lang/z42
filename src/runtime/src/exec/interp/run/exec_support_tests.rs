@@ -122,3 +122,54 @@ fn add_br_wraps_checks_tags_and_resumes_after_the_add() {
     assert!(matches!(resume_function_body(&ctx, &module, func, frame, resume).unwrap(),
         ExecOutcome::Returned(Some(Value::I64(41)))));
 }
+
+#[test]
+fn entry_and_partial_resume_agree_on_conditional_tails() {
+    use crate::exec::stack::stack_tests::test_function;
+
+    let ctx = VmContext::new();
+    let module = Module::new(crate::zpkg::image::ModuleData {
+        name: "T".into(), string_pool: vec![], classes: vec![], func_index: Default::default(),
+    }, vec![], Default::default());
+    let mut f = test_function("T.Choose", &["bool", "long"], vec![]);
+    f.ret_type = "long".into();
+    let mut first = block("first");
+    first.instructions.push(Instruction::ConstI64 { dst: 1, val: 7 });
+    first.terminator = Terminator::BrCond {
+        cond: 0, true_label: "yes".into(), false_label: "no".into(),
+    };
+    let mut yes = block("yes");
+    yes.terminator = Terminator::Ret { reg: Some(1) };
+    let mut no = block("no");
+    no.terminator = Terminator::Throw { reg: 1 };
+    f.blocks = vec![first, yes, no];
+    f.prepare();
+    assert!(matches!(f.branch_targets[0], BranchTargets::BrCond(1, 2)));
+
+    for resolved in [true, false] {
+        if !resolved {
+            // A mutable borrow invalidates all indices. Keep the label map for the slow path.
+            let ir = &mut *f;
+            ir.prepare();
+            ir.branch_targets.clear();
+        }
+        for resume in [false, true] {
+            let run = |cond| {
+                let args = [cond, Value::I64(42)];
+                if resume {
+                    let frame = Frame::new(&ctx, &args, 2);
+                    resume_function_body(&ctx, &module, &f, frame,
+                        ResumeEntry::At { block_idx: 0, instr_idx: 1 })
+                } else {
+                    exec_function(&ctx, &module, &f, &args)
+                }
+            };
+            let expected = if resume { 42 } else { 7 };
+            assert!(matches!(run(Value::Bool(true)).unwrap(),
+                ExecOutcome::Returned(Some(Value::I64(n))) if n == expected));
+            assert!(matches!(run(Value::Bool(false)).unwrap(),
+                ExecOutcome::Thrown(Value::I64(n)) if n == expected));
+            assert!(run(Value::I64(0)).unwrap_err().to_string().contains("BrCond expects bool"));
+        }
+    }
+}
