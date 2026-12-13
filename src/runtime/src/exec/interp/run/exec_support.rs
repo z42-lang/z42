@@ -192,8 +192,8 @@ pub(super) fn try_osr<const DEBUG: bool>(_ctx: &VmContext, _frame: &mut Frame, _
 /// callee register file **directly** from the caller's registers + argument
 /// indices — no intermediate `collect_args` `Vec<Value>` alloc, and each arg is
 /// cloned **once** (caller reg → callee reg) instead of twice (caller reg →
-/// args Vec → callee reg). Mirrors the JIT's `JitFrame::new_args_from`
-/// (jit/helpers/call.rs). Used by the non-virtual `Call` path (crate::exec::interp::ops::exec_call::call),
+/// args Vec → callee reg). Mirrors the JIT frame builder
+/// (jit_rt/runtime/frame.rs). Used by the non-virtual `Call` path (crate::exec::interp::ops::exec_call::call),
 /// which passes plain register indices with no receiver prepend.
 pub(crate) fn exec_function_from_regs(
     ctx: &VmContext, module: &Module, func: &Function,
