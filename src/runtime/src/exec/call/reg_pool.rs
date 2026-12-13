@@ -117,7 +117,13 @@ impl RegPool {
 
     /// Owner only. Return a register file once no frame points at it any more.
     #[inline(always)]
-    pub(crate) fn give(&self, mut regs: Vec<Value>) {
+    pub(crate) fn give(&self, regs: Vec<Value>) {
+        self.give_with_large_budget(regs, LARGE_BUDGET);
+    }
+
+    // The owner uses one fixed budget for the entire lifetime of the pool.
+    #[inline(always)]
+    fn give_with_large_budget(&self, mut regs: Vec<Value>, large_budget: usize) {
         regs.clear();
         // SAFETY: owner-thread access; the borrow ends here.
         let free = unsafe { &mut *self.free.get() };
@@ -126,7 +132,7 @@ impl RegPool {
                 free.small.push(regs);
             }
         } else if regs.capacity() > SMALL {
-            free.give_large(regs);
+            free.give_large(regs, large_budget);
         }
     }
 }
@@ -141,9 +147,9 @@ impl Idle {
     }
 
     #[inline]
-    fn give_large(&mut self, regs: Vec<Value>) {
+    fn give_large(&mut self, regs: Vec<Value>, large_budget: usize) {
         if regs.capacity() <= MAX_FILE && self.files.len() < CAP
-            && regs.capacity() <= LARGE_BUDGET - self.slots {
+            && regs.capacity() <= large_budget - self.slots {
             self.slots += regs.capacity();
             self.files.push(regs);
         }
