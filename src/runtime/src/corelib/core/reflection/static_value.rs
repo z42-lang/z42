@@ -70,6 +70,6 @@ pub(crate) mod typed {
     // The script declaration remains a core ModuleLoader operation.
     #[builtin(name = "__repl_member_names", reenters)]
     pub(crate) fn member_names(ctx: &VmContext, fqn: &str) -> Result<Value, BuiltinError> {
-        super::reentry(ctx, super::member_names_of_static_value(ctx, fqn))
+        super::member_names_of_static_value(ctx, fqn).map_err(BuiltinError::from_exception)
     }
 }

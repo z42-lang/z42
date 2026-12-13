@@ -181,7 +181,6 @@ fn object_protocol_consumer_errors_keep_the_original_channels() {
     let root = ctx.heap().pin_root(object.clone());
     let error = with_obj_str(&ctx, &module, &object, str::to_owned).unwrap_err();
     assert!(error.to_string().contains("registered ToString failure"));
-    assert!(ctx.exec().take_pending_thrown().is_none());
     ctx.heap().unpin_root(root);
 }
 
@@ -206,7 +205,7 @@ fn object_protocol_default_services_are_shared_with_workers_without_retaining_th
     let Value::Object(ty) = reflected else { panic!("registered provider must materialize Std.Type") };
     assert_eq!(ty.type_desc().name, "Std.Type");
     worker.heap().unpin_root(root);
-    assert!(matches!((protocol.get_type)(&worker, &Value::Null), Err(BuiltinError::Legacy(_))));
+    assert!(matches!((protocol.get_type)(&worker, &Value::Null), Err(BuiltinError::Exception { .. })));
     drop(worker);
     assert!(weak.upgrade().is_none());
 }

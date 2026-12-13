@@ -76,7 +76,7 @@ pub(crate) use type_query::{
     type_is_nested, type_is_record, type_is_sealed, type_is_value_type, type_visibility,
 };
 
-pub(crate) use invoke::reentry;
+
 pub(crate) use methods::{build_free_function_info, build_method_info};
 pub(crate) use type_object::{type_value_arg_name, type_value_name};
 

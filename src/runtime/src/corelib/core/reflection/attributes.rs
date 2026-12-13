@@ -211,10 +211,10 @@ fn call_attribute_factory(
     let Some(factory) = ctx.loader().resolve_function(&entry.factory_func) else {
         return Ok(Value::Null);
     };
-    match crate::exec::invoke(ctx, module, factory.as_ref(), &[]).map_err(BuiltinError::Legacy)? {
+    match crate::exec::invoke(ctx, module, factory.as_ref(), &[]).map_err(BuiltinError::from_exception)? {
         ExecOutcome::Returned(value) => Ok(value.unwrap_or(Value::Null)),
         ExecOutcome::Thrown(value) => Err(BuiltinError::Thrown(value)),
-        ExecOutcome::Suspended => Err(BuiltinError::Legacy(anyhow::anyhow!(
+        ExecOutcome::Suspended => Err(BuiltinError::from_exception(anyhow::anyhow!(
             "attribute factory cannot suspend"
         ))),
     }

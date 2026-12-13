@@ -43,7 +43,7 @@ pub(crate) fn type_properties(ctx: &VmContext, ty: &Value) -> Result<Value, Buil
             None => ctx.loader().resolve_type(&p.declaring),
         };
         let info = alloc_property_info(ctx, class.as_deref().unwrap_or(&td), p, subst, assembly)
-            .map_err(BuiltinError::Legacy)?;
+            .map_err(BuiltinError::from_exception)?;
         out.push(if scopes.has_inherited() { roots.pin(info) } else { info });
     }
     Ok(ctx.heap().alloc_array(out))
@@ -272,7 +272,7 @@ fn accessor_method(ctx: &VmContext, prop: &Value, getter: bool) -> Result<Value,
             let mut roots = ProjectionRoots::new(ctx);
             let subst = projected_declaring_type(ctx, prop).and_then(|ty| member_subst(&roots.pin(ty)));
             return build_method_info_ex(ctx, simple_method_name(&name), &name, false, owner, subst.as_ref())
-                .map_err(BuiltinError::Legacy);
+                .map_err(BuiltinError::from_exception);
         }
     }
     Ok(Value::Null)
@@ -333,7 +333,7 @@ pub(crate) fn propertyof(ctx: &VmContext, qualified: &crate::object::Str) -> Res
         let owner = resolve(p)?;
         (owner.id == td.id).then_some((owner, p))
     }).unwrap_or_else(|| (resolve(&props[0]).unwrap_or(td), &props[0]));
-    alloc_property_info(ctx, &owner, p, None, AssemblyId::ROOT).map_err(BuiltinError::Legacy)
+    alloc_property_info(ctx, &owner, p, None, AssemblyId::ROOT).map_err(BuiltinError::from_exception)
 }
 
 /// `simple` is the `get_<X>` / `set_<X>` accessor of property `prop`?

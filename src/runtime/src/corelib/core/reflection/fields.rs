@@ -97,7 +97,7 @@ pub(crate) fn type_fields(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinE
             }
         };
         let info = build_field_info(ctx, declaring, (&f.name, f.visibility), field_type(i, f), (row, false), assembly, scope)
-            .map_err(BuiltinError::Legacy)?;
+            .map_err(BuiltinError::from_exception)?;
         out.push(if scopes.has_inherited() { roots.pin(info) } else { info });
     }
     // add-reflection-inherited-static-fields: static fields are stored per
@@ -119,7 +119,7 @@ pub(crate) fn type_fields(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinE
                 let ftype = projected.unwrap_or_else(|| make_type_from_name(ctx, &f.type_tag));
                 let declaring = scope.map_or(&c, |scope| &scope.definition);
                 let info = build_field_info(ctx, declaring, (&f.name, f.visibility), ftype, (row, true), assembly, scope)
-                    .map_err(BuiltinError::Legacy)?;
+                    .map_err(BuiltinError::from_exception)?;
                 out.push(if scopes.has_inherited() { roots.pin(info) } else { info });
             }
         }
@@ -215,12 +215,12 @@ pub(crate) fn fieldof(ctx: &VmContext, qualified: &crate::object::Str) -> Result
             // arguments accepted), mirroring the shared field layout.
             let ftype = make_type_from_name(ctx, &f.type_tag);
             return build_field_info(ctx, &c, (&f.name, f.visibility), ftype, (row, false), AssemblyId::ROOT, None)
-                .map_err(BuiltinError::Legacy);
+                .map_err(BuiltinError::from_exception);
         }
         if let Some((row, f)) = c.static_fields().iter().enumerate().find(|(_, f)| &*f.name == field && !is_autoprop_backing(&f.name)) {
             let ftype = make_type_from_name(ctx, &f.type_tag);
             return build_field_info(ctx, &c, (&f.name, f.visibility), ftype, (row, true), AssemblyId::ROOT, None)
-                .map_err(BuiltinError::Legacy);
+                .map_err(BuiltinError::from_exception);
         }
         cur = c.base_name.as_ref().and_then(|b| {
             ctx.loader().resolve_type(b)

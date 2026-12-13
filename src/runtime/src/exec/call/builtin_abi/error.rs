@@ -65,9 +65,6 @@ pub enum BuiltinError {
     /// Rust signature, a corrupted handle, "cannot happen"). **Fatal**: not catchable —
     /// the VM stops with a report, like a stack overflow.
     Internal(String),
-    /// An error from a builtin of the old table (`anyhow`): the old mapping — a typed
-    /// `exec::ops::object::Throw` keeps its class, anything else becomes `Std.Exception`.
-    Legacy(anyhow::Error),
 }
 
 /// Payload of [`BuiltinError::Detailed`].
@@ -135,7 +132,7 @@ impl BuiltinError {
             UnauthorizedAccess(_) => &["Std.UnauthorizedAccessException"],
             Timeout(_) => &["Std.TimeoutException"],
             Detailed(d) => d.classes,
-            Exception { .. } | ExceptionOwned { .. } | Thrown(_) | Internal(_) | Legacy(_) => &[],
+            Exception { .. } | ExceptionOwned { .. } | Thrown(_) | Internal(_) => &[],
         }
     }
 
@@ -150,21 +147,18 @@ impl BuiltinError {
             Exception { message, .. } | ExceptionOwned { message, .. } => message.as_str().into(),
             Detailed(d) => d.message.as_str().into(),
             Thrown(_) => "".into(),
-            Legacy(e) => e.to_string().into(),
         }
     }
 
-    /// Into the `anyhow` channel of callers that hold the old signature (`exec_builtin*`).
-    /// `Thrown` travels through `pending_thrown`, like `corelib::raise_op`; the typed kinds
-    /// stay downcastable ([`raise`] recovers them).
-    pub fn into_anyhow(self, ctx: &VmContext) -> anyhow::Error {
-        match self {
-            BuiltinError::Thrown(v) => {
-                ctx.exec().set_pending_thrown(v);
-                anyhow::anyhow!("exception")
-            }
-            BuiltinError::Legacy(e) => e,
-            other => anyhow::Error::new(other),
+    /// At a catchable API boundary preserve typed errors, including an
+    /// already materialized managed exception, before formatting plain errors.
+    pub(crate) fn from_exception(error: anyhow::Error) -> Self {
+        match error.downcast::<Self>() {
+            Ok(typed) => typed,
+            Err(error) => match error.downcast::<crate::exec::ops::object::Throw>() {
+                Ok(t) => Self::Exception { class: t.class, message: t.msg },
+                Err(error) => Self::Exception { class: "Std.Exception", message: error.to_string() },
+            },
         }
     }
 }
@@ -174,7 +168,6 @@ impl std::fmt::Display for BuiltinError {
         match self {
             BuiltinError::Internal(m) => write!(f, "internal error: {m}"),
             BuiltinError::Thrown(_) => f.write_str("exception"),
-            BuiltinError::Legacy(e) => write!(f, "{e}"),
             BuiltinError::Exception { class, message } => write!(f, "{class}: {message}"),
             BuiltinError::ExceptionOwned { class, message } => write!(f, "{class}: {message}"),
             BuiltinError::Detailed(d) => write!(f, "{}: {}", d.classes.first().copied().unwrap_or("Std.Exception"), d.message),
@@ -230,7 +223,7 @@ pub enum Raised {
 /// builtin (for an internal error's report); `extra_rows` are the stack-trace rows of
 /// the `[Native]` wrapper(s) a short-circuited call skipped, innermost last.
 ///
-/// Order: an exception a callback stashed (`pending_thrown`) wins; while a fatal error
+/// While a fatal error
 /// unwinds nothing becomes an exception; `Internal` starts a fatal error; every other
 /// kind is built as its class and gets its `StackTrace` here — at the builtin, so the
 /// trace is the same in both engines and, for a short-circuited call, still shows the
@@ -240,10 +233,6 @@ pub enum Raised {
 pub fn raise(
     ctx: &VmContext, module: &Module, builtin: &str, e: BuiltinError, extra_rows: &[FrameSnapshot],
 ) -> Raised {
-    if let Some(thrown) = ctx.exec().take_pending_thrown() {
-        crate::exec::exception::populate_stack_trace_with(&thrown, ctx, module, extra_rows);
-        return Raised::Throw(thrown);
-    }
     if crate::exec::stack_guard::is_fatal(ctx) {
         return Raised::Fatal(anyhow::anyhow!("{e}"));
     }
@@ -262,14 +251,6 @@ fn build(ctx: &VmContext, module: &Module, builtin: &str, e: BuiltinError) -> Re
         BuiltinError::Internal(msg) => Err(Raised::Fatal(crate::exec::stack_guard::fatal_error(
             ctx, &format!("internal error in builtin `{builtin}`: {msg}")))),
         BuiltinError::Thrown(v) => Ok(v),
-        BuiltinError::Legacy(err) => match err.downcast::<BuiltinError>() {
-            Ok(typed) => build(ctx, module, builtin, typed),
-            Err(err) => match err.downcast::<crate::exec::ops::object::Throw>() {
-                Ok(t) => make(ctx, module, &[t.class], t.msg),
-                Err(err) => crate::exec::exception::make_stdlib_exception(ctx, module, "Std.Exception", err.to_string())
-                    .map_err(|_| Raised::Raw(err)),
-            },
-        },
         BuiltinError::Exception { class, message } => make(ctx, module, &[class], message),
         BuiltinError::ExceptionOwned { class, message } => make(ctx, module, &[&class], message),
         BuiltinError::Detailed(d) => {

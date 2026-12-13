@@ -12,7 +12,7 @@ use std::sync::Arc;
 /// `GetFields()` / `GetMethods()` / `BaseType` / `GetGenericArguments()`.
 /// Primitive wrappers use their declarations; arrays preserve their element Type.
 pub(crate) fn obj_get_type(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
-    obj_get_type_impl(ctx, this).map_err(BuiltinError::Legacy)
+    obj_get_type_impl(ctx, this).map_err(BuiltinError::from_exception)
 }
 
 fn obj_get_type_impl(ctx: &VmContext, this: &Value) -> Result<Value> {

@@ -102,25 +102,25 @@ pub(super) fn copy_type_asm_id(source: &Value, target: &Value) {
 }
 
 fn ctx_handle_of(this: &Value) -> Result<ContextId, BuiltinError> {
-    ctx_handle(std::slice::from_ref(this)).map_err(BuiltinError::Legacy)
+    ctx_handle(std::slice::from_ref(this)).map_err(BuiltinError::from_exception)
 }
 
 fn asm_handle_of(this: &Value) -> Result<AssemblyId, BuiltinError> {
-    asm_handle(std::slice::from_ref(this)).map_err(BuiltinError::Legacy)
+    asm_handle(std::slice::from_ref(this)).map_err(BuiltinError::from_exception)
 }
 
 // ── AssemblyLoadContext builtins ─────────────────────────────────────────────
 
 /// `AssemblyLoadContext.Default` (static) → the永驻 root context.
 pub(crate) fn lctx_default(ctx: &VmContext) -> Result<Value, BuiltinError> {
-    build_loadcontext(ctx, ContextId::ROOT).map_err(BuiltinError::Legacy)
+    build_loadcontext(ctx, ContextId::ROOT).map_err(BuiltinError::from_exception)
 }
 
 /// `AssemblyLoadContext.CreateCollectible(string name)` (static) → a new collectible context.
 pub(crate) fn lctx_create_collectible(ctx: &VmContext, name: &Str) -> Result<Value, BuiltinError> {
     let name = name.as_ref();
     let cid = ctx.loader().create_collectible_context(name);
-    build_loadcontext(ctx, cid).map_err(BuiltinError::Legacy)
+    build_loadcontext(ctx, cid).map_err(BuiltinError::from_exception)
 }
 
 /// `ctx.Load(string zpkgPath)` (instance) → the loaded `Assembly`.
@@ -134,10 +134,10 @@ pub(crate) fn lctx_load(ctx: &VmContext, this: &Value, path: &Str) -> Result<Val
             "AssemblyLoadContext.Load: context is unloading (cannot load new assemblies)".into(),
         ),
         ContextLoadError::Decode(error) => {
-            BuiltinError::Legacy(anyhow::anyhow!("AssemblyLoadContext.Load(\"{path}\"): {error}"))
+            BuiltinError::from_exception(anyhow::anyhow!("AssemblyLoadContext.Load(\"{path}\"): {error}"))
         }
     })?;
-    build_assembly(ctx, aid).map_err(BuiltinError::Legacy)
+    build_assembly(ctx, aid).map_err(BuiltinError::from_exception)
 }
 
 /// `ctx.__unload()` (instance) — mark this collectible context `Unloading`
@@ -176,7 +176,7 @@ pub(crate) fn lctx_assemblies(ctx: &VmContext, this: &Value) -> Result<Value, Bu
     let aids = ctx.loader().context_assemblies(cid);
     let mut out = Vec::with_capacity(aids.len());
     for aid in aids {
-        out.push(build_assembly(ctx, aid).map_err(BuiltinError::Legacy)?);
+        out.push(build_assembly(ctx, aid).map_err(BuiltinError::from_exception)?);
     }
     Ok(ctx.heap().alloc_array(out))
 }
@@ -201,7 +201,7 @@ pub(crate) fn asm_is_collectible(ctx: &VmContext, this: &Value) -> Result<Value,
 pub(crate) fn asm_loadcontext(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
     let aid = asm_handle_of(this)?;
     let cid = ctx.loader().assembly_context(aid).unwrap_or(ContextId::ROOT);
-    build_loadcontext(ctx, cid).map_err(BuiltinError::Legacy)
+    build_loadcontext(ctx, cid).map_err(BuiltinError::from_exception)
 }
 
 /// `asm.GetTypes()` (instance) → the types defined by this assembly, each
@@ -229,7 +229,7 @@ pub(crate) fn asm_get_functions(ctx: &VmContext, this: &Value) -> Result<Value, 
     let mut out = Vec::with_capacity(names.len());
     for q in &names {
         let simple = q.rsplit('.').next().unwrap_or(q);
-        out.push(super::reflection::build_free_function_info(ctx, simple, q, aid).map_err(BuiltinError::Legacy)?);
+        out.push(super::reflection::build_free_function_info(ctx, simple, q, aid).map_err(BuiltinError::from_exception)?);
     }
     Ok(ctx.heap().alloc_array(out))
 }
@@ -246,7 +246,7 @@ pub(crate) fn type_is_collectible(ctx: &VmContext, this: &Value) -> Result<Value
 /// `Type.Assembly` (instance getter) → the assembly that defines this type.
 pub(crate) fn type_assembly(ctx: &VmContext, this: &Value) -> Result<Value, BuiltinError> {
     let aid = type_asm_id(std::slice::from_ref(this));
-    build_assembly(ctx, aid).map_err(BuiltinError::Legacy)
+    build_assembly(ctx, aid).map_err(BuiltinError::from_exception)
 }
 
 #[cfg(test)]

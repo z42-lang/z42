@@ -49,23 +49,23 @@ fn with_accessor<T>(
     ctx: &VmContext, property: &Value, getter: bool, call: impl FnOnce(&Function) -> Result<T, BuiltinError>,
 ) -> Result<T, BuiltinError> {
     let (assembly, declaration) = property_accessor(ctx, property, getter).ok_or_else(|| {
-        BuiltinError::Legacy(anyhow::anyhow!(if getter {
+        BuiltinError::from_exception(anyhow::anyhow!(if getter {
             "PropertyInfo.GetValue: property has no getter (write-only)"
         } else {
             "PropertyInfo.SetValue: property has no setter (read-only)"
         }))
     })?;
     if let MethodDeclarationKey::Function(id) = declaration {
-        let function = ctx.funcs().get(id).ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("invalid property accessor handle")))?;
+        let function = ctx.funcs().get(id).ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("invalid property accessor handle")))?;
         return call(function);
     }
     if ctx.loader().assembly_is_collectible(assembly) {
-        return Err(BuiltinError::Legacy(anyhow::anyhow!("PropertyInfo: collectible assembly is reflection-only")));
+        return Err(BuiltinError::from_exception(anyhow::anyhow!("PropertyInfo: collectible assembly is reflection-only")));
     }
     let name = declaration_name(ctx, &declaration, assembly)
-        .ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("missing property accessor declaration")))?;
+        .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("missing property accessor declaration")))?;
     let function = ctx.loader().resolve_function(&name)
-        .ok_or_else(|| BuiltinError::Legacy(anyhow::anyhow!("reflective invoke: function `{name}` not found")))?;
+        .ok_or_else(|| BuiltinError::from_exception(anyhow::anyhow!("reflective invoke: function `{name}` not found")))?;
     call(function.as_ref())
 }
 
@@ -431,11 +431,11 @@ pub(crate) mod typed {
 
     #[builtin(name = "__field_get_value", reenters)]
     pub(crate) fn field_get(ctx: &VmContext, this: &Value, obj: &Value) -> Result<Value, BuiltinError> {
-        reentry(ctx, field_get_value(ctx, this, obj))
+        field_get_value(ctx, this, obj).map_err(BuiltinError::from_exception)
     }
 
     #[builtin(name = "__field_set_value", reenters)]
     pub(crate) fn field_set(ctx: &VmContext, this: &Value, obj: &Value, value: &Value) -> Result<(), BuiltinError> {
-        reentry(ctx, field_set_value(ctx, this, obj, value))
+        field_set_value(ctx, this, obj, value).map_err(BuiltinError::from_exception)
     }
 }

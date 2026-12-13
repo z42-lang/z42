@@ -54,12 +54,12 @@ pub fn exec_builtin(ctx: &VmContext, name: &str, args: &[Value]) -> Result<Optio
     ctx.counters().builtin_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
     if let Some(id) = ctx.core.runtime.builtins.id_of(name) {
-        return (ctx.core.exec.builtins[id.0 as usize].call_slice)(ctx, args).map_err(|e| (*e).into_anyhow(ctx));
+        return (ctx.core.exec.builtins[id.0 as usize].call_slice)(ctx, args).map_err(|e| anyhow::Error::new(*e));
     }
     if let Some(result) = native_export(ctx, name, args) {
-        return result.map_err(|error| (*error).into_anyhow(ctx));
+        return result.map_err(|error| anyhow::Error::new(*error));
     }
-    Err(unknown_builtin(ctx, name).into_anyhow(ctx))
+    Err(unknown_builtin(ctx, name).into())
 }
 
 /// An unresolvable builtin name at run time — a stdlib built against another VM.

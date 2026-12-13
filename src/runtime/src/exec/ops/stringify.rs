@@ -56,11 +56,11 @@ enum ToStringResult {
 }
 
 fn tostring_result(ctx: &VmContext, module: &Module, val: &Value) -> Result<ToStringResult> {
-    fn outcome(ctx: &VmContext, o: crate::exec::outcome::ExecOutcome) -> Result<ToStringResult> {
+    fn outcome(o: crate::exec::outcome::ExecOutcome) -> Result<ToStringResult> {
         match o {
             crate::exec::outcome::ExecOutcome::Returned(Some(v)) => Ok(ToStringResult::Value(v)),
             crate::exec::outcome::ExecOutcome::Returned(None)    => Ok(ToStringResult::Empty),
-            crate::exec::outcome::ExecOutcome::Thrown(v)         => Err(tostring_threw(ctx, v)),
+            crate::exec::outcome::ExecOutcome::Thrown(v)         => Err(crate::exec::builtin_abi::BuiltinError::Thrown(v).into()),
             crate::exec::outcome::ExecOutcome::Suspended         => Err(anyhow::anyhow!("ToString cannot suspend")),
         }
     }
@@ -73,14 +73,14 @@ fn tostring_result(ctx: &VmContext, module: &Module, val: &Value) -> Result<ToSt
             let callee = module.func_index.get(func_name.as_str())
                 .and_then(|&idx| module.functions.get(idx));
             if let Some(callee) = callee {
-                return outcome(ctx, crate::exec::engine::invoke(ctx, module, callee, &[val.clone()])?);
+                return outcome(crate::exec::engine::invoke(ctx, module, callee, &[val.clone()])?);
             }
         }
         // Fallback: the Rust default ToString (unqualified type name), as the
         // `__obj_to_str` builtin behind the vtable slot would answer.
         return (ctx.core().object_protocol().default_to_string)(val)
             .map(|name| ToStringResult::Value(Value::Str(name.into())))
-            .map_err(|e| e.into_anyhow(ctx));
+            .map_err(anyhow::Error::new);
     }
     // dispatch-tostring-in-native-stringify: **装箱**接收者（值 struct 装箱 / 基元装箱 / enum 盒）。
     // 复用 `resolve_vcall` 的整套判据 —— 它已经把三种盒各自的正确答案都定好了：
@@ -101,9 +101,9 @@ fn tostring_result(ctx: &VmContext, module: &Module, val: &Value) -> Result<ToSt
         let r = crate::exec::ops::vcall::resolve_vcall(ctx, module, val, "ToString", 0, None)?;
         return match r.target {
             crate::exec::ops::vcall::VCallTarget::Immediate(v) => Ok(ToStringResult::Value(v)),
-            crate::exec::ops::vcall::VCallTarget::Thrown(v) => Err(tostring_threw(ctx, v)),
+            crate::exec::ops::vcall::VCallTarget::Thrown(v) => Err(crate::exec::builtin_abi::BuiltinError::Thrown(v).into()),
             crate::exec::ops::vcall::VCallTarget::Local { func, .. } =>
-                outcome(ctx, crate::exec::engine::invoke(ctx, module, func, &[r.this.clone()])?),
+                outcome(crate::exec::engine::invoke(ctx, module, func, &[r.this.clone()])?),
             // StructValueEq 只在 `Equals`(arity 1) 解析路产生，ToString 永不命中。
             crate::exec::ops::vcall::VCallTarget::StructValueEq => Ok(ToStringResult::NotDispatched),
         };
@@ -111,19 +111,13 @@ fn tostring_result(ctx: &VmContext, module: &Module, val: &Value) -> Result<ToSt
     Ok(ToStringResult::NotDispatched)
 }
 
-/// A user `ToString` threw while stringifying (concatenation, interpolation,
-/// `Console.WriteLine(obj)`). The exception propagates with its own type, like
-/// any other call's: the value goes into `pending_thrown` — the same channel
-/// callback builtins use — and the returned error tells the caller to take it.
-/// Every caller of [`with_obj_str`] / [`obj_to_gc_str`] / [`stringify_dispatch`] must therefore
-/// check `take_pending_thrown()` on `Err` (interp `Add` / `ToStr`, JIT
-/// `jit_add` / `jit_to_str`; builtins get it from `exec_call::builtin`).
-///
-/// Earlier the exception was swallowed into an `<exception: …>` string and the
-/// program carried on.
-fn tostring_threw(ctx: &VmContext, thrown: Value) -> anyhow::Error {
-    ctx.exec().set_pending_thrown(thrown);
-    anyhow::anyhow!("ToString threw an exception")
+/// Extract the exact managed object before either backend takes its error path.
+#[cold]
+pub(crate) fn thrown(error: anyhow::Error) -> Result<Value> {
+    match error.downcast_ref::<crate::exec::builtin_abi::BuiltinError>() {
+        Some(crate::exec::builtin_abi::BuiltinError::Thrown(value)) => Ok(*value),
+        _ => Err(error),
+    }
 }
 
 /// dispatch-tostring-in-native-stringify: `with_obj_str` 的 **ctx-only** 包装 —— 给手里只有

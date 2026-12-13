@@ -149,7 +149,7 @@ macro_rules! match_instr_with_call_arms {
                 let a_u64 = crate::exec::ops::scalar::reg_is_u64(&$func.reg_types, *a);
                 let b_u64 = crate::exec::ops::scalar::reg_is_u64(&$func.reg_types, *b);
                 if let Err(e) = exec_value::add($ctx, $module, $frame, *dst, *a, *b, a_u64, b_u64) {
-                    return $ctx.exec().take_pending_thrown().map(Some).ok_or(e);
+                    return crate::exec::ops::stringify::thrown(e).map(Some);
                 }
             }
             Instruction::Sub { dst, a, b } => exec_value::sub($frame, *dst, *a, *b)?,
@@ -196,7 +196,7 @@ macro_rules! match_instr_with_call_arms {
             Instruction::ToStr     { dst, src }  => {
                 let u64src = crate::exec::ops::scalar::reg_is_u64(&$func.reg_types, *src);
                 if let Err(e) = exec_value::to_str($ctx, $module, $frame, *dst, *src, u64src) {
-                    return $ctx.exec().take_pending_thrown().map(Some).ok_or(e);
+                    return crate::exec::ops::stringify::thrown(e).map(Some);
                 }
             }
 

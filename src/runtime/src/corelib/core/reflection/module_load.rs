@@ -207,12 +207,12 @@ pub(crate) mod typed {
 
     #[builtin(name = "__load_module", reenters)]
     pub(crate) fn load(ctx: &VmContext, path: &crate::object::Str) -> Result<Value, BuiltinError> {
-        reentry(ctx, load_module(ctx, path))
+        load_module(ctx, path).map_err(BuiltinError::from_exception)
     }
 
     #[builtin(name = "__load_bytecode_in_memory", reenters)]
     pub(crate) fn load_bytes(ctx: &VmContext, bytes: &Value) -> Result<Value, BuiltinError> {
-        reentry(ctx, load_bytecode_in_memory(ctx, bytes))
+        load_bytecode_in_memory(ctx, bytes).map_err(BuiltinError::from_exception)
     }
 
     #[builtin(name = "__run_goldens_isolated", reenters)]
@@ -220,7 +220,7 @@ pub(crate) mod typed {
         ctx: &VmContext, paths: &Value, entries: &Value,
         libs_dir: &crate::object::Str, jobs: i64,
     ) -> Result<Value, BuiltinError> {
-        reentry(ctx, run_goldens_isolated(ctx, paths, entries, libs_dir, jobs))
+        run_goldens_isolated(ctx, paths, entries, libs_dir, jobs).map_err(BuiltinError::from_exception)
     }
 
     fn not_implemented(who: &str) -> BuiltinError {

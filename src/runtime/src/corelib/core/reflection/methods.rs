@@ -102,7 +102,7 @@ impl MethodCandidate<'_> {
                     .any(|a| a.type_name == "$IfaceAsync" && a.factory_func.parse::<usize>().ok() == Some(row));
                 build_iface_method_info(ctx, &declaration.iface_methods()[row], is_async, subst, identity, owner.assembly())
             }
-        }.map_err(BuiltinError::Legacy)
+        }.map_err(BuiltinError::from_exception)
     }
 }
 
@@ -182,7 +182,7 @@ pub(crate) fn type_constructors(ctx: &VmContext, ty: &Value) -> Result<Value, Bu
     let subst = member_subst(ty);
     let mut out = Vec::with_capacity(td.own_constructors().len());
     for key in td.own_constructors() {
-        out.push(build_ctor_info(ctx, key, subst.as_ref()).map_err(BuiltinError::Legacy)?);
+        out.push(build_ctor_info(ctx, key, subst.as_ref()).map_err(BuiltinError::from_exception)?);
     }
     Ok(ctx.heap().alloc_array(out))
 }

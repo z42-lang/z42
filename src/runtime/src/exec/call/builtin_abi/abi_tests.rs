@@ -218,9 +218,9 @@ fn a_typed_error_survives_the_anyhow_channel() {
     let ctx = VmContext::new();
     let e = crate::exec::call::builtins::exec_builtin(&ctx, "__int32_parse", &[s("x")]).unwrap_err();
     let m = module_with(&["Std.FormatException"]);
-    assert_eq!(thrown_class(error::raise(&ctx, &m, "x", BuiltinError::Legacy(e), &[])), "Std.FormatException");
+    assert_eq!(thrown_class(error::raise(&ctx, &m, "x", BuiltinError::from_exception(e), &[])), "Std.FormatException");
     // An old-table error keeps the old mapping.
-    assert_eq!(thrown_class(error::raise(&ctx, &m, "x", BuiltinError::Legacy(anyhow::anyhow!("boom")), &[])),
+    assert_eq!(thrown_class(error::raise(&ctx, &m, "x", BuiltinError::from_exception(anyhow::anyhow!("boom")), &[])),
         "Std.Exception");
 }
 
@@ -283,4 +283,16 @@ fn a_blocking_builtin_lets_a_collection_run_while_it_waits() {
         assert!(matches!(&r, Value::Str(t) if t.starts_with("slept") || t.starts_with("depth")), "{r:?}");
         assert_eq!(parked(&ctx), 0, "{name}: the park is released");
     }
+}
+
+#[test]
+fn typed_throw_survives_stringification_and_builtin_adapters() {
+    let ctx = VmContext::new();
+    let value = ctx.heap().alloc_array(vec![Value::I64(7)]);
+    let error = || anyhow::Error::new(BuiltinError::Thrown(value));
+    assert_eq!(crate::exec::ops::stringify::thrown(error()).unwrap(), value);
+    assert!(matches!(BuiltinError::from_exception(error()), BuiltinError::Thrown(v) if v == value));
+    assert!(crate::exec::ops::stringify::thrown(anyhow::anyhow!("bad operand")).is_err());
+    assert!(matches!(BuiltinError::from_exception(BuiltinError::Internal("fault".into()).into()),
+        BuiltinError::Internal(_)));
 }

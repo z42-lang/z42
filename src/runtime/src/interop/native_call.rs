@@ -11,7 +11,34 @@ use crate::{vm::VmContext, object::Value};
 use std::{ffi::c_void, sync::Arc};
 use z42_abi::module as abi;
 
+/// Scoped to one native invocation. Nested callbacks cannot consume an
+/// enclosing call's exception. Pin before re-parking the mutator.
+struct CallbackException<'a> {
+    heap: &'a crate::gc::Heap,
+    root: Option<crate::gc::RootHandle>,
+}
+
+impl CallbackException<'_> {
+    fn store(&mut self, value: Value) {
+        match self.root {
+            Some(handle) => self.heap.replace_root(handle, value),
+            None => self.root = Some(self.heap.pin_persistent_root(value)),
+        }
+    }
+
+    fn read(&self) -> Option<Value> {
+        self.root.and_then(|h| self.heap.read_root(h))
+    }
+}
+
+impl Drop for CallbackException<'_> {
+    fn drop(&mut self) {
+        if let Some(h) = self.root.take() { self.heap.unpin_root(h); }
+    }
+}
+
 struct Frame<'a> {
+    exception: CallbackException<'a>,
     ctx: &'a VmContext,
     arguments: Vec<Owned>,
     arena: Arena,
@@ -146,6 +173,7 @@ pub(crate) fn invoke_export(
             None
         };
         let mut frame = Frame {
+            exception: CallbackException { heap: ctx.heap(), root: None },
             ctx,
             arguments,
             arena: Arena::default(),
@@ -185,7 +213,7 @@ pub(crate) fn invoke_export(
         };
         drop(park);
         if status == abi::THROWN {
-            return Err(Box::new(match ctx.exec().take_pending_thrown() {
+            return Err(Box::new(match frame.exception.read() {
                 Some(value) => BuiltinError::Thrown(value),
                 None => BuiltinError::Internal(
                     "native module returned THROWN without a script exception".into(),
@@ -193,13 +221,11 @@ pub(crate) fn invoke_export(
             }));
         }
         if status != abi::OK {
-            let _ = ctx.exec().take_pending_thrown();
             return Err(Box::new(frame.error.unwrap_or_else(|| {
                 BuiltinError::Internal("native module failed without an error".into())
             })));
         }
         // Editing callbacks may deliberately swallow a script exception.
-        let _ = ctx.exec().take_pending_thrown();
         let result = frame.result.ok_or_else(|| {
             Box::new(BuiltinError::Internal(
                 "native module did not return a value or void".into(),
@@ -338,11 +364,11 @@ unsafe extern "C" fn invoke_script(
                 ));
             }
             let mut outcome = crate::exec::invoke(frame.ctx, module, function, &values)
-                .map_err(BuiltinError::Legacy)?;
+                .map_err(BuiltinError::from_exception)?;
             #[cfg(feature = "interp")]
             if matches!(outcome, ExecOutcome::Suspended) {
                 outcome = crate::exec::async_cont::block_on_continuation(frame.ctx, module)
-                    .map_err(BuiltinError::Legacy)?;
+                    .map_err(BuiltinError::from_exception)?;
             }
             match outcome {
                 ExecOutcome::Returned(value) => {
@@ -352,15 +378,15 @@ unsafe extern "C" fn invoke_script(
                     };
                     Ok(frame.arena.insert(owned))
                 }
-                ExecOutcome::Thrown(value) => {
-                    frame.ctx.exec().set_pending_thrown(value);
-                    Err(BuiltinError::Thrown(value))
-                }
-                ExecOutcome::Suspended => Err(BuiltinError::Legacy(anyhow::anyhow!(
+                ExecOutcome::Thrown(value) => Err(BuiltinError::Thrown(value)),
+                ExecOutcome::Suspended => Err(BuiltinError::from_exception(anyhow::anyhow!(
                     "native callback remained suspended"
                 ))),
             }
         })();
+    if let Err(BuiltinError::Thrown(value)) = &result {
+        frame.exception.store(*value);
+    }
     drop(resume);
     match result {
         Ok(value) => {
@@ -423,3 +449,7 @@ static HOST: abi::HostApi = abi::HostApi {
 #[cfg(test)]
 #[path = "module_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "native_call_tests.rs"]
+mod native_call_tests;
