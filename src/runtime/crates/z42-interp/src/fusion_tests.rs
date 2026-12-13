@@ -129,3 +129,23 @@ fn plans_keep_unresolved_blocks_in_position() {
         Some(SuperInstr::CmpBr { t_blk: 1, f_blk: 0, typed: false, .. }), None,
     ]));
 }
+
+#[test]
+fn dispatch_preserves_original_offsets_and_never_replays_a_fused_tail() {
+    use crate::dispatch_range;
+    let mut block = cmp_br_block(2, 0, 1);
+    block.instructions.insert(0, Instruction::Lt { dst: 3, a: 0, b: 1 });
+    let tails = plan_tails(std::slice::from_ref(&block), &[BranchTargets::BrCond(3, 4)], &[], false);
+    let (range, fused) = dispatch_range::<false>(&block, &tails, 0, 0);
+    assert_eq!(range, 0..1);
+    assert!(matches!(fused, Some(SuperInstr::CmpBr { .. })));
+    for (start, expected) in [(1, 1..2), (2, 2..2), (usize::MAX, 2..2)] {
+        let (range, fused) = dispatch_range::<false>(&block, &tails, 0, start);
+        assert_eq!(range, expected);
+        assert!(fused.is_none());
+    }
+    let (range, fused) = dispatch_range::<true>(&block, &tails, 0, 0);
+    assert_eq!(range, 0..2);
+    assert!(fused.is_none());
+    assert_eq!(dispatch_range::<false>(&block, &[], 0, 0).0, 0..2);
+}

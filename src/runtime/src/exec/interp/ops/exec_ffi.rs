@@ -75,7 +75,7 @@ pub(super) fn ffi_call_vtable(vtable_slot: u16) -> Result<()> {
 pub(super) fn pin_ptr(
     ctx: &VmContext, module: &Module, frame: &mut Frame, dst: u32, src: u32,
 ) -> Result<Option<Value>> {
-    let fid = frame.frame_id(ctx);
+    let fid = frame.frame_id(ctx.exec());
     let make_view = |data| ctx.exec().alloc_pinned_view(fid, data);
     let view = match frame.get(src)? {
         Value::Str(s) => make_view(crate::object::PinnedViewData {

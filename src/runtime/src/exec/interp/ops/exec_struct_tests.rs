@@ -131,7 +131,7 @@ fn heap_object_inline_struct_field_roundtrips() {
     let obj = ctx.heap().alloc_object(td, Vec::new(), NativeData::None);
     assert!(matches!(obj, Value::Object(_)), "alloc_object must yield a heap object");
 
-    let mut frame = Frame::new(&ctx, &[], 8);
+    let mut frame = Frame::new(ctx.exec(), &[], 8);
     frame.set(0, obj);                 // reg0 = the object (base)
     frame.set(1, Value::I64(42));      // reg1 = value to store into pt.x
     frame.set(2, Value::I64(7));       // reg2 = value to store into pt.y
@@ -181,7 +181,7 @@ fn struct_array_element_leaf_access_via_handle() {
     let arr_gc = ArrayObj::struct_leaked("Demo.P", 2, layout);
 
     let ctx = VmContext::new();
-    let mut frame = Frame::new(&ctx, &[], 8);
+    let mut frame = Frame::new(ctx.exec(), &[], 8);
     // make-value-copy: StructRefHeap payload lives in the per-context transient arena; the
     // register holds an 8B handle. Alloc both element handles into `ctx`'s arena (frame_id 7).
     let mk_sr = |index| ctx.exec().alloc_struct_elem(7, StructArrayElem { arr: arr_gc, index });
@@ -253,9 +253,9 @@ fn stack_object_inline_struct_field_roundtrips() {
     });
 
     let ctx = VmContext::new();
-    let mut frame = Frame::new(&ctx, &[], 8);
+    let mut frame = Frame::new(ctx.exec(), &[], 8);
     let obj = crate::object::OwnedObject::of_type(td);
-    let base = ctx.exec().alloc_stack_object(frame.frame_id(&ctx), obj);
+    let base = ctx.exec().alloc_stack_object(frame.frame_id(ctx.exec()), obj);
 
     frame.set(0, base);
     frame.set(1, Value::I64(42));

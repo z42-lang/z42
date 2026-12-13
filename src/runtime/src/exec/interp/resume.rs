@@ -28,7 +28,7 @@ impl BaselineEngine for Interpreter {
 
         let mut lazy_holder = None;
         let func = resolve_continuation_fn(ctx, module, meta, &mut lazy_holder)?;
-        let mut frame = Frame::new(ctx, &[], func.max_reg);
+        let mut frame = Frame::new(ctx.exec(), &[], func.max_reg);
         frame.method_type_args = &meta.method_type_args;
 
         let live_vals = continuation_live_values(cur);
@@ -79,7 +79,7 @@ fn unbox_for_frame(
             if let Some(&(_, existing)) = cache.iter().find(|&&(k, _)| ObjRef::ptr_eq(&k, &gc)) {
                 return Ok(existing);
             }
-            let fid = frame.frame_id(ctx);
+            let fid = frame.frame_id(ctx.exec());
             let slot = unbox_struct(ctx, fid, &gc)?;
             cache.push((gc, slot));
             Ok(slot)

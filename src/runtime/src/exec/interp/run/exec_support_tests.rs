@@ -65,12 +65,12 @@ fn register_pool_unwind_drops_wide_frame_roots_before_reuse() {
         let _pause = crate::threads::safepoint::request_gc_pause(&ctx).unwrap();
         ctx.heap().collect_full();
     };
-    let mut caller = Frame::new(&ctx, &[], 8);
+    let mut caller = Frame::new(ctx.exec(), &[], 8);
     let _caller_guard = enter_frame(&ctx, &func, &mut caller).unwrap();
     let value = ctx.heap().alloc_array(vec![Value::I64(42)]);
     let weak = ctx.heap().make_weak(&value).unwrap();
     let fail = || -> Result<()> {
-        let mut child = Frame::new(&ctx, &[], 4096);
+        let mut child = Frame::new(ctx.exec(), &[], 4096);
         child.regs[4095] = value;
         let _child_guard = enter_frame(&ctx, &func, &mut child)?;
         collect();
@@ -83,7 +83,7 @@ fn register_pool_unwind_drops_wide_frame_roots_before_reuse() {
     assert!(ctx.heap().upgrade_weak(&weak).is_none());
 
     for width in [8, 4096] {
-        let mut next = Frame::new(&ctx, &[], width);
+        let mut next = Frame::new(ctx.exec(), &[], width);
         assert!(next.regs.iter().all(|v| matches!(v, Value::Null)));
         let _guard = enter_frame(&ctx, &func, &mut next).unwrap();
         collect();
@@ -118,7 +118,7 @@ fn add_br_wraps_checks_tags_and_resumes_after_the_add() {
         ExecOutcome::Returned(Some(Value::F64(3.5)))));
     let message = call(Value::Bool(false), Value::I64(1)).unwrap_err().to_string();
     assert!(message.contains("type mismatch in arithmetic") && message.contains("at T.Sum"), "{message}");
-    let frame = Frame::new(&ctx, &[Value::I64(41), Value::I64(1)], 2);
+    let frame = Frame::new(ctx.exec(), &[Value::I64(41), Value::I64(1)], 2);
     let resume = ResumeEntry::At { block_idx: 0, instr_idx: 1 };
     assert!(matches!(resume_function_body(&ctx, &module, func, frame, resume).unwrap(),
         ExecOutcome::Returned(Some(Value::I64(41)))));
@@ -158,7 +158,7 @@ fn entry_and_partial_resume_agree_on_conditional_tails() {
             let run = |cond| {
                 let args = [cond, Value::I64(42)];
                 if resume {
-                    let frame = Frame::new(&ctx, &args, 2);
+                    let frame = Frame::new(ctx.exec(), &args, 2);
                     resume_function_body(&ctx, &module, &f, frame,
                         ResumeEntry::At { block_idx: 0, instr_idx: 1 })
                 } else {
@@ -183,7 +183,7 @@ fn null_instruction_exit_requires_a_pending_chain_to_suspend() {
         name: "Test".into(), string_pool: vec![], classes: vec![], func_index: Default::default(),
     }, vec![], Default::default());
     let func = test_function("exit", &[], Vec::new());
-    let mut frame = Frame::new(&ctx, &[], 1);
+    let mut frame = Frame::new(ctx.exec(), &[], 1);
     let mut pc = 0;
     let mut exit = |value| instruction_exit(&ctx, &module, &func, &mut frame, &mut pc, value).unwrap();
     assert!(matches!(exit(Value::Null), Some(ExecOutcome::Thrown(Value::Null))));

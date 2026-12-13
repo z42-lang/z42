@@ -79,7 +79,7 @@ pub(crate) fn exec_function(ctx: &VmContext, module: &Module, func: &Function, a
     if let Some(outcome) = try_native_exec(ctx, func, args, &[]) {
         return outcome;
     }
-    let frame = Frame::new(ctx, args, func.max_reg);
+    let frame = Frame::new(ctx.exec(), args, func.max_reg);
     exec_function_body(ctx, module, func, frame)
 }
 
@@ -120,7 +120,7 @@ pub(crate) fn exec_function_with_type_args(
     if let Some(outcome) = try_native_exec(ctx, func, args, method_type_args) {
         return outcome;
     }
-    let mut frame = Frame::new(ctx, args, func.max_reg);
+    let mut frame = Frame::new(ctx.exec(), args, func.max_reg);
     frame.method_type_args = method_type_args;
     exec_function_body(ctx, module, func, frame)
 }
@@ -203,7 +203,7 @@ pub(crate) fn exec_function_from_regs(
     method_type_args: &[String],
 ) -> Result<ExecOutcome> {
     // fix-callee-entry-safepoint-drops-args: safepoint moved into `exec_function_body`.
-    let mut frame = Frame::new_from_regs(ctx, caller_regs, arg_indices, func.max_reg)?;
+    let mut frame = Frame::new_from_regs(ctx.exec(), caller_regs, arg_indices, func.max_reg)?;
     frame.method_type_args = method_type_args;
     exec_function_body(ctx, module, func, frame)
 }
@@ -218,7 +218,7 @@ pub(crate) fn exec_function_from_receiver_regs(
     method_type_args: &[String],   // add-generic-methods: see exec_function_from_regs
 ) -> Result<ExecOutcome> {
     // fix-callee-entry-safepoint-drops-args: safepoint moved into `exec_function_body`.
-    let mut frame = Frame::new_from_receiver_regs(ctx, receiver, caller_regs, arg_indices, func.max_reg)?;
+    let mut frame = Frame::new_from_receiver_regs(ctx.exec(), receiver, caller_regs, arg_indices, func.max_reg)?;
     frame.method_type_args = method_type_args;
     exec_function_body(ctx, module, func, frame)
 }

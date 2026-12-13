@@ -113,7 +113,7 @@ fn interp_vcall_hits_the_pic_for_a_lazy_target() {
     let obj = object(&ctx, "Pkg.Foo", "Run$0", "Pkg.Foo.Run$0");
     let ic = VCallIC::default();
 
-    let mut frame = Frame::new(&ctx, &[], 4);
+    let mut frame = Frame::new(ctx.exec(), &[], 4);
     frame.set(0, obj.clone());
     let thrown = crate::interp::ops::exec_vcall::vcall(&ctx, &entry, &mut frame, 1, 0, "Run$0", &[], Some(&ic), &[]).unwrap();
     assert!(thrown.is_none());
@@ -124,7 +124,7 @@ fn interp_vcall_hits_the_pic_for_a_lazy_target() {
     ctx.loader().install_lazy_loader(None, 0);
     let ctx2 = VmContext::new_with_core(Arc::clone(&ctx.core));
     assert!(ctx2.loader().try_lookup_function("Pkg.Foo.Run$0").is_none());
-    let mut frame = Frame::new(&ctx2, &[], 4);
+    let mut frame = Frame::new(ctx2.exec(), &[], 4);
     frame.set(0, obj);
     let thrown = crate::interp::ops::exec_vcall::vcall(&ctx2, &entry, &mut frame, 1, 0, "Run$0", &[], Some(&ic), &[]).unwrap();
     assert!(thrown.is_none());
@@ -178,7 +178,7 @@ fn non_entry_module_never_caches_a_lazy_target() {
     assert_eq!(local(&r.target), (Arc::as_ptr(&run), None));
     assert_eq!(vcall_ic_hit(Some(&ic), &obj), None, "not cached");
 
-    let mut frame = Frame::new(&ctx, &[], 4);
+    let mut frame = Frame::new(ctx.exec(), &[], 4);
     frame.set(0, obj);
     crate::interp::ops::exec_vcall::vcall(&ctx, &m, &mut frame, 1, 0, "Run$0", &[], Some(&ic), &[]).unwrap();
     assert!(matches!(frame.get(1).unwrap(), Value::I64(7)));
@@ -316,7 +316,7 @@ fn interface_view_uses_its_exact_source_slot_with_or_without_a_target_slot() {
         assert!(matches!(r.this, Value::Object(_)));
 
         for (view, expected) in [(left, 1), (right, 2)] {
-            let mut frame = Frame::new(&ctx, &[], 4);
+            let mut frame = Frame::new(ctx.exec(), &[], 4);
             frame.set(0, view);
             frame.set(1, Value::I64(0));
             let thrown = crate::interp::ops::exec_vcall::vcall(
@@ -489,7 +489,7 @@ fn resolved_template_site_dispatches_the_interpreter_call_from_its_cell() {
     let receiver = receiver_type_id(&obj).unwrap();
     let ints = ["int".to_string()];
     let strings = ["string".to_string()];
-    let mut frame = Frame::new(&ctx, &[], 6);
+    let mut frame = Frame::new(ctx.exec(), &[], 6);
     frame.set(1, obj.clone());
     frame.set(3, Value::I64(0));
     // The binding comes from the calling activation, as it does in interpreted code.

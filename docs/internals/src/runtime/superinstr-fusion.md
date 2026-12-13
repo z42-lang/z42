@@ -21,6 +21,7 @@ crates/z42-interp/src/lib.rs
 │     ├── CmpBr { op,a,b,dst,t_blk,f_blk,typed,unsigned }   // cmp + BrCond
 │     └── AddBr { dst,a,b,target }                          // 整型 add + Br
 ├── plan_tails             // 按块生成计划，未解析目标的块保留空位
+├── dispatch_range         // 根据起点和调试模式选择原始指令区间与融合尾
 └── SuperInstr::recognize(block, targets, reg_types, typing_enabled) -> Option<SuperInstr>
 
 loader/package/indices.rs
@@ -36,6 +37,11 @@ loader/package/indices.rs
   框架、缓存、load 接线都不动。候选：`load+arith`、`arith+store`、`cmp+cmp&&` 等。
 
 ## 后端 + 共享
+
+普通入口和异步恢复共用 Core 的 `execute_block`。`z42-interp::dispatch_range` 只读取基本块和加载期计划。
+从块首进入且未启用调试探针时，融合尾可以接管最后一条指令。调试模式逐条执行。
+从块内恢复时按原始下标执行剩余指令，起点已到块尾时只执行终结子，避免重复写寄存器。
+跳到下一个块后重新按块首规则选择。探针、异常定位和寄存器读写仍由 Core 处理。
 
 - **解释器**：exec 循环里，若 `fused_tails[block_idx]` 命中 `CmpBr`，执行 block
   的**前 n-1 条**指令，然后跑融合步——经**共享原语 `ops::eval_cmp`**（同一个函数也被独立的

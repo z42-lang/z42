@@ -24,7 +24,7 @@ const TAG_UNKNOWN: u8 = 0x00;
 fn method_level_generic_int_array_zero_inits() {
     let ctx = VmContext::new();
     let module = empty_module();
-    let mut frame = Frame::new(&ctx, &[], 8);
+    let mut frame = Frame::new(ctx.exec(), &[], 8);
     frame.set(0, Value::I64(3)); // reg0 = size
     let method_type_args = ["int".to_string()];
     frame.method_type_args = &method_type_args;
@@ -47,7 +47,7 @@ fn method_level_generic_int_array_zero_inits() {
 fn method_level_generic_ref_array_stays_null() {
     let ctx = VmContext::new();
     let module = empty_module();
-    let mut frame = Frame::new(&ctx, &[], 8);
+    let mut frame = Frame::new(ctx.exec(), &[], 8);
     frame.set(0, Value::I64(2));
     let method_type_args = ["string".to_string()];
     frame.method_type_args = &method_type_args;
@@ -64,7 +64,7 @@ fn method_level_generic_ref_array_stays_null() {
 fn non_generic_unknown_tag_unchanged() {
     let ctx = VmContext::new();
     let module = empty_module();
-    let mut frame = Frame::new(&ctx, &[], 8);
+    let mut frame = Frame::new(ctx.exec(), &[], 8);
     frame.set(0, Value::I64(2));
     // kind=0, index=-1: no generic resolution, no method_type_args consulted.
     array_new(&ctx, &module, &mut frame, 1, 0, TAG_UNKNOWN, crate::object::ElemType::intern("T"), false, 0, -1, None).unwrap();
@@ -78,7 +78,7 @@ fn non_generic_unknown_tag_unchanged() {
 fn method_level_oob_index_graceful_null() {
     let ctx = VmContext::new();
     let module = empty_module();
-    let mut frame = Frame::new(&ctx, &[], 8);
+    let mut frame = Frame::new(ctx.exec(), &[], 8);
     frame.set(0, Value::I64(1));
     // method_type_args empty, but kind=1 index=0 → get(0) is None → falls back to tag.
     array_new(&ctx, &module, &mut frame, 1, 0, TAG_UNKNOWN, crate::object::ElemType::intern("T"), false, 1, 0, None).unwrap();
@@ -94,7 +94,7 @@ fn method_level_oob_index_graceful_null() {
 fn null_array_read_maps_to_the_shared_text() {
     let ctx = VmContext::new();
     let module = empty_module();
-    let mut frame = Frame::new(&ctx, &[], 8);
+    let mut frame = Frame::new(ctx.exec(), &[], 8);
     frame.set(0, Value::Null);
     frame.set(1, Value::I64(0));
     let err = array_get(&ctx, &module, &mut frame, 2, 0, 1, false).unwrap_err();

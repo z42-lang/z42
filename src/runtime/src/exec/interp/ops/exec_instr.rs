@@ -184,7 +184,7 @@ macro_rules! match_instr_with_call_arms {
                 }
             }
             Instruction::MethodStructAlloc { dst, param_index } => {
-                let frame_id = $frame.frame_id($ctx);
+                let frame_id = $frame.frame_id($ctx.exec());
                 match crate::exec::ops::structs::method_struct_alloc($ctx, $module, frame_id, $frame.method_type_args, usize::from(*param_index)) {
                     Ok(value) => $frame.set(*dst, value),
                     Err(thrown) => return Ok(Some(thrown)),
@@ -331,7 +331,7 @@ macro_rules! match_instr_with_call_arms {
             Instruction::StructAlloc(insn) => {
                 let site = $func.struct_type_site($block_idx, $instr_idx);
                 let value = crate::exec::ops::structs::struct_alloc_at(
-                    $ctx, $frame.frame_id($ctx), &insn.type_name, insn.size, site);
+                    $ctx, $frame.frame_id($ctx.exec()), &insn.type_name, insn.size, site);
                 $frame.set(insn.dst, value);
             }
             Instruction::StructCopy { dst, src, size } =>
