@@ -85,31 +85,23 @@ pub(crate) unsafe extern "C" fn jit_add(
     0
 }
 
-macro_rules! arith_op {
-    ($name:ident, $int_op:expr, $float_op:expr) => {
+// Pure binary helpers borrow both sources before writing a possibly aliased destination.
+// String addition and division have separate managed-exception paths.
+macro_rules! binary_op {
+    ($name:ident, $op:expr) => {
         pub(crate) unsafe extern "C" fn $name(
             frame: *mut JitFrame, ctx: *const VmContext,
             dst: u32, a: u32, b: u32,
         ) -> u8 {
-            // Fast path: both I64 — no clone, no match dispatch
-            let regs = &(*frame).regs;
-            if let (Value::I64(x), Value::I64(y)) = (&regs[a as usize], &regs[b as usize]) {
-                let int_op: fn(i64, i64) -> i64 = $int_op;
-                (*frame).regs[dst as usize] = Value::I64(int_op(*x, *y));
-                return 0;
-            }
-            let va = regs[a as usize].clone();
-            let vb = regs[b as usize].clone();
-            match scalar::int_binop(&va, &vb, $int_op, $float_op) {
-                Ok(r)  => { (*frame).regs[dst as usize] = r; 0 }
-                Err(e) => { set_exception(vm_ctx_ref(ctx), Value::Str(e.to_string().into())); 1 }
-            }
+            scalar_op(frame, ctx, dst, |regs| {
+                ($op)(scalar::reg_ref(regs, a)?, scalar::reg_ref(regs, b)?)
+            })
         }
     };
 }
 
-arith_op!(jit_sub, i64::wrapping_sub, |x, y| x - y);
-arith_op!(jit_mul, i64::wrapping_mul, |x, y| x * y);
+binary_op!(jit_sub, |a, b| scalar::int_binop(a, b, i64::wrapping_sub, |x, y| x - y));
+binary_op!(jit_mul, |a, b| scalar::int_binop(a, b, i64::wrapping_mul, |x, y| x * y));
 
 // Typed unsigned operations are emitted inline. The dynamic helpers
 // receive signed inputs or the zero divisor from a typed unsigned site.
@@ -182,36 +174,10 @@ pub(crate) unsafe extern "C" fn jit_ne(
     (*frame).regs[dst as usize] = Value::Bool(result);
 }
 
-macro_rules! cmp_op {
-    ($name:ident, $i64_op:expr, $lt_swap:expr, $negate:expr) => {
-        pub(crate) unsafe extern "C" fn $name(
-            frame: *mut JitFrame, ctx: *const VmContext,
-            dst: u32, a: u32, b: u32,
-        ) -> u8 {
-            let regs = &(*frame).regs;
-            // Fast path: both I64
-            if let (Value::I64(x), Value::I64(y)) = (&regs[a as usize], &regs[b as usize]) {
-                let cmp: fn(&i64, &i64) -> bool = $i64_op;
-                (*frame).regs[dst as usize] = Value::Bool(cmp(x, y));
-                return 0;
-            }
-            let (va, vb) = if $lt_swap {
-                (regs[b as usize].clone(), regs[a as usize].clone())
-            } else {
-                (regs[a as usize].clone(), regs[b as usize].clone())
-            };
-            match scalar::numeric_lt(&va, &vb) {
-                Ok(r)  => { (*frame).regs[dst as usize] = Value::Bool(if $negate { !r } else { r }); 0 }
-                Err(e) => { set_exception(vm_ctx_ref(ctx), Value::Str(e.to_string().into())); 1 }
-            }
-        }
-    };
-}
-
-cmp_op!(jit_lt, |x: &i64, y: &i64| x < y,  false, false);
-cmp_op!(jit_le, |x: &i64, y: &i64| x <= y, true,  true);
-cmp_op!(jit_gt, |x: &i64, y: &i64| x > y,  true,  false);
-cmp_op!(jit_ge, |x: &i64, y: &i64| x >= y, false, true);
+binary_op!(jit_lt, |a, b| scalar::eval_cmp(crate::metadata::CmpOp::Lt, a, b).map(Value::Bool));
+binary_op!(jit_le, |a, b| scalar::eval_cmp(crate::metadata::CmpOp::Le, a, b).map(Value::Bool));
+binary_op!(jit_gt, |a, b| scalar::eval_cmp(crate::metadata::CmpOp::Gt, a, b).map(Value::Bool));
+binary_op!(jit_ge, |a, b| scalar::eval_cmp(crate::metadata::CmpOp::Ge, a, b).map(Value::Bool));
 
 // ── Guard-specialized narrow helpers (dynamic-site guard inlining) ───────────
 //
@@ -324,7 +290,7 @@ unsafe fn unary(
     op: impl FnOnce(&Value) -> anyhow::Result<Value>,
 ) -> u8 {
     scalar_op(frame, ctx, dst, |regs| {
-        op(regs.get(src as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{src}"))?)
+        op(scalar::reg_ref(regs, src)?)
     })
 }
 
@@ -337,27 +303,11 @@ pub(crate) unsafe extern "C" fn jit_neg(
 
 // ── Bitwise ──────────────────────────────────────────────────────────────────
 
-macro_rules! bitwise_op {
-    ($name:ident, $op:expr) => {
-        pub(crate) unsafe extern "C" fn $name(
-            frame: *mut JitFrame, ctx: *const VmContext,
-            dst: u32, a: u32, b: u32,
-        ) -> u8 {
-            let va = (*frame).regs[a as usize].clone();
-            let vb = (*frame).regs[b as usize].clone();
-            match scalar::int_bitop(&va, &vb, $op) {
-                Ok(r)  => { (*frame).regs[dst as usize] = r; 0 }
-                Err(e) => { set_exception(vm_ctx_ref(ctx), Value::Str(e.to_string().into())); 1 }
-            }
-        }
-    };
-}
-
-bitwise_op!(jit_bit_and, |x, y| x & y);
-bitwise_op!(jit_bit_or,  |x, y| x | y);
-bitwise_op!(jit_bit_xor, |x, y| x ^ y);
-bitwise_op!(jit_shl,     |x, y| x << (y & 63));
-bitwise_op!(jit_shr,     |x, y| x >> (y & 63));
+binary_op!(jit_bit_and, |a, b| scalar::int_bitop(a, b, |x, y| x & y));
+binary_op!(jit_bit_or, |a, b| scalar::int_bitop(a, b, |x, y| x | y));
+binary_op!(jit_bit_xor, |a, b| scalar::int_bitop(a, b, |x, y| x ^ y));
+binary_op!(jit_shl, |a, b| scalar::int_bitop(a, b, |x, y| x << (y & 63)));
+binary_op!(jit_shr, |a, b| scalar::int_bitop(a, b, |x, y| x >> (y & 63)));
 
 pub(crate) unsafe extern "C" fn jit_bit_not(
     frame: *mut JitFrame, ctx: *const VmContext,

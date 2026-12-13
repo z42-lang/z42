@@ -94,13 +94,17 @@ pub fn int_binop(
     })
 }
 
+#[inline]
+pub(crate) fn reg_ref(regs: &[Value], r: u32) -> Result<&Value> {
+    regs.get(r as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{r}"))
+}
+
 /// Extract a bool from a register.
 #[inline]
 pub(crate) fn bool_val(regs: &[Value], reg: u32) -> Result<bool> {
-    match regs.get(reg as usize) {
-        Some(Value::Bool(b)) => Ok(*b),
-        Some(other) => bail!("expected bool in register %{reg}, got {:?}", other),
-        None => bail!("undefined register %{reg}"),
+    match reg_ref(regs, reg)? {
+        Value::Bool(b) => Ok(*b),
+        other => bail!("expected bool in register %{reg}, got {:?}", other),
     }
 }
 

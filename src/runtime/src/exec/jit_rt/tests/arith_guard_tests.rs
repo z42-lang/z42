@@ -261,3 +261,38 @@ fn dynamic_logical_ops_reject_invalid_required_operands() {
         }
     }
 }
+
+#[test]
+fn invalid_binary_operands_are_internal_and_preserve_destination() {
+    use crate::exec::jit_rt::{helpers::arith::*, runtime::frame::JitFrame};
+    for op in [jit_sub, jit_mul, jit_lt, jit_le, jit_gt, jit_ge,
+               jit_bit_and, jit_bit_or, jit_bit_xor, jit_shl, jit_shr] {
+        for (dst, a, b) in [(1, 0, 1), (1, 99, 1), (1, 1, 99), (99, 1, 1)] {
+            let vm = VmContext::new();
+            let mut frame = JitFrame::new(&vm, 2, &[Value::Null, Value::I64(42)]);
+            // SAFETY: both pointers remain live and the helper validates register indices.
+            let status = unsafe { op(&mut frame, &*vm, dst, a, b) };
+            assert_eq!(status, 1);
+            assert_eq!(frame.regs[1], Value::I64(42));
+            assert!(crate::exec::stack_guard::is_fatal(&vm));
+            let Some(Value::Str(message)) = vm.exec().take_exception() else { panic!("missing diagnostic") };
+            if a != 0 { assert!(message.contains("%99")); }
+        }
+    }
+}
+
+#[test]
+fn binary_helpers_read_both_operands_before_overwriting_a_source() {
+    use crate::exec::jit_rt::{helpers::arith::*, runtime::frame::JitFrame};
+    let vm = VmContext::new();
+    for (op, rhs, expected) in [
+        (jit_mul as unsafe extern "C" fn(_, _, _, _, _) -> _, Value::F64(0.5), Value::F64(1.5)),
+        (jit_shl, Value::I64(65), Value::I64(6)),
+        (jit_ge, Value::I64(3), Value::Bool(true)),
+    ] {
+        let mut frame = JitFrame::new(&vm, 2, &[Value::I64(3), rhs]);
+        // SAFETY: both pointers remain live and both registers exist.
+        assert_eq!(unsafe { op(&mut frame, &*vm, 1, 0, 1) }, 0);
+        assert_eq!(frame.regs[1], expected);
+    }
+}
