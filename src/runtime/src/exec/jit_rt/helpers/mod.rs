@@ -177,8 +177,8 @@ fn internal_failure(vm: &VmContext, error: anyhow::Error) -> NativeOutcome {
     NativeOutcome::Threw
 }
 
-fn argument(regs: &[Value], index: u32) -> anyhow::Result<Value> {
-    regs.get(index as usize).copied().ok_or_else(|| anyhow::anyhow!("undefined register %{index}"))
+fn argument(regs: &[Value], index: u32) -> anyhow::Result<&Value> {
+    regs.get(index as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{index}"))
 }
 
 /// Fill the callee before entering native code. An invalid source register is

@@ -114,7 +114,7 @@ pub(crate) unsafe extern "C" fn jit_call_indirect(
         Ok(value) => value,
         Err(error) => return super::raise(ctx, error.into()),
     };
-    let (id, env_val_opt) = match crate::exec::ops::call::indirect_target(&target) {
+    let (id, env_val_opt) = match crate::exec::ops::call::indirect_target(target) {
         Ok(target) => target,
         Err(error) => return super::raise(ctx, error),
     };
@@ -133,7 +133,7 @@ pub(crate) unsafe extern "C" fn jit_call_indirect(
             values.extend(env_val_opt);
             for &index in user_regs {
                 match super::argument(&frame_ref.regs, index) {
-                    Ok(value) => values.push(value),
+                    Ok(value) => values.push(*value),
                     Err(error) => return super::raise(ctx, error.into()),
                 }
             }
