@@ -474,6 +474,49 @@ fn incremental_mark_slices_keep_pending_queue_storage() {
     assert!(heap.finish_major_cycle_for_test());
 }
 
+#[test]
+fn last_grey_value_releases_oversized_storage_without_closing_satb() {
+    let heap = generational_heap();
+    let _bound = Bound::to(&heap);
+    let holder = obj(&heap, "Holder");
+    let target = obj(&heap, "Target");
+    let weak = heap.make_weak(&target).unwrap();
+    let Value::Object(owner) = holder else { panic!() };
+    owner.borrow().set_field_value(0, &target);
+    heap.pin_root(heap.alloc_array(vec![holder]));
+
+    // Simulate the capacity left by a wide graph with one grey object remaining.
+    heap.mark_queue_for_test_mut().reserve(32_768);
+    assert!(!heap.run_major_slice_for_test(1));
+    let (pending, bytes) = heap.worklist_usage()[1].unwrap();
+    assert_eq!(pending, 1);
+    assert!(bytes > 256 * 1024);
+    owner.borrow().set_field_value(0, &Value::Null);
+    assert!(!heap.run_major_slice_for_test(1));
+    assert_eq!(heap.worklist_usage()[1], Some((0, 0)));
+    assert!(heap.major_cycle_marking_for_test());
+    assert!(heap.finish_major_cycle_for_test());
+    assert!(is_alive(&heap, &weak), "the pending SATB record must still be traced");
+}
+
+#[test]
+#[ignore = "measure grey storage held between slices with --ignored --nocapture"]
+fn vm_cost_empty_mark_queue() {
+    for width in [256, 16_384, 32_768, 65_536] {
+        let heap = generational_heap();
+        let td = dummy_type_desc("Leaf");
+        let leaves = (0..width).map(|_| heap.alloc_object(td.clone(), vec![], NativeData::None)).collect();
+        heap.pin_root(heap.alloc_array(leaves));
+        assert!(!heap.run_major_slice_for_test(1));
+        assert_eq!(heap.worklist_usage()[1].unwrap().0, width);
+        assert!(!heap.run_major_slice_for_test(width as u64));
+        let (len, bytes) = heap.worklist_usage()[1].unwrap();
+        assert_eq!(len, 0);
+        println!("width={width} retained_bytes={bytes}");
+        assert!(heap.finish_major_cycle_for_test());
+    }
+}
+
 /// Root → holder → x. The first slice traces only the root (holder is grey, unscanned); between
 /// slices the mutator moves `x` out of holder into a register and clears the field.
 fn run_satb_across_slices(barrier_on: bool) -> bool {

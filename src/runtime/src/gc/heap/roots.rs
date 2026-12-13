@@ -22,7 +22,7 @@ impl crate::gc::Heap {
     // Return only empty storage. Never retain a spike in the graph traversal
     // queue or alias the incremental marker's still-live grey set.
     pub(super) fn recycle_roots(&self, mut roots: Vec<Value>) {
-        if roots.capacity() <= 256 * 1024 / std::mem::size_of::<Value>() {
+        if roots.capacity() <= super::MAX_IDLE_VALUE_SLOTS {
             roots.clear();
             self.inner.lock().root_scratch = roots;
         }

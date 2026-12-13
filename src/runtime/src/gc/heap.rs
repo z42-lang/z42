@@ -124,6 +124,9 @@ impl HandleSlab {
 
 // ── Internal state ───────────────────────────────────────────────────────────
 
+/// Per-buffer retention limit for empty root snapshots and grey stacks, in Value slots.
+const MAX_IDLE_VALUE_SLOTS: usize = 256 * 1024 / std::mem::size_of::<Value>();
+
 #[derive(Default)]
 struct RcHeapInner {
     stats:             HeapStats,
