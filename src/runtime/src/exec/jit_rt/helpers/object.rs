@@ -181,38 +181,13 @@ pub(crate) unsafe extern "C" fn jit_convert(
     dst: u32, src: u32, to_tag: u32,
 ) -> u8 {
     let frame_ref = &mut *frame;
-    let src_val = match frame_ref.regs.get(src as usize) {
-        Some(v) => v.clone(),
-        None => {
-            set_exception(vm_ctx_ref(ctx),
-                Value::Str(format!("jit_convert: undefined register %{}", src).into()));
-            return 1;
-        }
+    let Some(&value) = frame_ref.regs.get(src as usize) else {
+        return super::raise(ctx, anyhow::anyhow!("undefined register %{src}").into());
     };
-    // converge-vm-arith-semantics (H3): convert dispatch moved to the shared
-    // single source of truth (was `interp::ops::exec_value::convert_value`).
-    // make-hard-cast-fail-properly：与解释器同一判据（scalar::hard_cast_failure），
-    // 并构造**真异常对象**而非 `Value::Str`——后者在 catch 机配上是 `<non-exception-value>`，
-    // `catch (Exception e)` 匹配不上，于是 interp 能 catch、JIT 不能，是一处 interp/JIT 分叉。
-    if let Some((exc_fq, msg)) = crate::exec::ops::scalar::hard_cast_failure(&src_val, to_tag as u8) {
-        let vm = vm_ctx_ref(ctx);
-        let exc = match vm.module() {
-            Some(m) => crate::exec::exception::make_stdlib_exception(vm, m, exc_fq, msg.clone())
-                .unwrap_or(Value::Str(msg.clone().into())),
-            None => Value::Str(msg.clone().into()),
-        };
-        set_exception(vm, exc);
-        return 1;
+    match crate::exec::ops::scalar::convert_value(value, to_tag as u8) {
+        Ok(result) => { frame_ref.regs[dst as usize] = result; 0 }
+        Err(error) => super::raise(ctx, error),
     }
-    let result = match crate::exec::ops::scalar::convert_value(src_val, to_tag as u8) {
-        Ok(v) => v,
-        Err(e) => {
-            set_exception(vm_ctx_ref(ctx), Value::Str(format!("{:#}", e).into()));
-            return 1;
-        }
-    };
-    frame_ref.regs[dst as usize] = result;
-    0
 }
 
 // ── IsInstance / AsCast ──────────────────────────────────────────────────────

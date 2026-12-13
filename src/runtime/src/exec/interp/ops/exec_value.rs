@@ -237,28 +237,17 @@ pub(super) fn to_str(
 // moved to `crate::exec::ops::scalar::convert_value` (shared with the JIT
 // `jit_convert` helper); this handler is now just the frame read/write wrapper.
 
-/// make-hard-cast-fail-properly：硬转换失败改抛**可 catch 的真异常**。
-///
-/// 此前直接 `convert_value(..)?`，而 `convert_value` 对非法组合是 `bail!` —— 内部错误，
-/// 不走异常机制（`catch (Exception)` 抓不到），消息还是 Rust Debug 格式。
-/// 现在先问 `scalar::hard_cast_failure`：它给出 (异常 FQ, 消息) 就走 `Ok(Some(exc))`
-/// 抛异常通道（判据和消息在 scalar 中，构造留在这里，
-/// 因为构造需要 ctx/module）。
 pub(super) fn convert(
     ctx: &VmContext, module: &Module, frame: &mut Frame, dst: u32, src: u32, to_tag: u8, u64src: bool,
 ) -> Result<Option<Value>> {
-    let v = frame.get(src)?.clone();
-    if let Some((exc_fq, msg)) = crate::exec::ops::scalar::hard_cast_failure(&v, to_tag) {
-        return Ok(Some(crate::exec::exception::make_stdlib_exception(ctx, module, exc_fq, msg)?));
-    }
-    // fix-u64-semantics: 源静态 U64 ⇒ int→float 臂按 u64 加宽（(double)hi → 1.844e19）。
-    // 判据+规则在 semantics（convert_value_u64src），这里只透传分派点算好的静态标志
-    // （与 JIT emit_int_to_f64 的 fcvt_from_uint 镜像——那条路本就已无符号）。
+    let v = *frame.get(src)?;
     let result = if u64src {
-        crate::exec::ops::scalar::convert_value_u64src(v, to_tag)?
+        crate::exec::ops::scalar::convert_value_u64src(v, to_tag)
     } else {
-        crate::exec::ops::scalar::convert_value(v, to_tag)?
+        crate::exec::ops::scalar::convert_value(v, to_tag)
     };
-    frame.set(dst, result);
-    Ok(None)
+    match result {
+        Ok(value) => { frame.set(dst, value); Ok(None) }
+        Err(error) => super::raise(ctx, module, error),
+    }
 }
