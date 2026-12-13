@@ -1,19 +1,5 @@
 //! Linked identities, static storage and initialization facts owned by one VM.
-use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
-
-type InstanceKey = (u32, u32, u32);
-
-// A context may move between OS threads. A generation identifies one
-// context between reloads, without retaining any module or context pointer.
-fn next_generation() -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
-}
-
-thread_local! {
-    static INSTANCE_FRONT: [std::cell::Cell<(u64, InstanceKey, bool)>; 32] =
-        const { [const { std::cell::Cell::new((0, (0, 0, 0), false)) }; 32] };
-}
+use std::sync::Arc;
 
 use super::{Module, ids::{func_table::FuncTable, type_table::TypeTable, str_table::StrTable}};
 use crate::object::{ElemType, TypeParamElem};
@@ -99,8 +85,7 @@ pub(crate) struct TypeQueries {
     isa_cache: super::dispatch::isa_cache::IsaCache,
     /// `is` / `as` on a generic instance, which the descriptor cache cannot hold: keyed by
     /// (definition TypeId, type-argument entry id, target key); concrete arguments only.
-    inst_isa_memo: parking_lot::Mutex<rustc_hash::FxHashMap<InstanceKey, bool>>,
-    generation: AtomicU64,
+    instances: super::dispatch::instance_isa::InstanceIsa,
     /// `new T[n]` element for a receiver: (receiver TypeId, type-argument entry id, owner
     /// hash, index) → (owner, bound element). The owner is compared on a hit.
     type_param_elem_memo: parking_lot::Mutex<rustc_hash::FxHashMap<
@@ -116,8 +101,7 @@ impl TypeQueries {
         Self {
             subclass_memo: Default::default(),
             isa_cache: super::dispatch::isa_cache::IsaCache::new(),
-            inst_isa_memo: Default::default(),
-            generation: AtomicU64::new(next_generation()),
+            instances: super::dispatch::instance_isa::InstanceIsa::new(),
             type_param_elem_memo: Default::default(),
             array_elem_memo: Default::default(),
         }
@@ -126,11 +110,7 @@ impl TypeQueries {
     fn invalidate_all(&self) {
         *self.subclass_memo.lock() = Default::default();
         self.isa_cache.clear();
-        {
-            let mut memo = self.inst_isa_memo.lock();
-            *memo = Default::default();
-            self.generation.store(next_generation(), Ordering::Release);
-        }
+        self.instances.clear();
         *self.type_param_elem_memo.lock() = Default::default();
         *self.array_elem_memo.lock() = Default::default();
     }
@@ -164,24 +144,7 @@ impl TypeQueries {
         target_key: u32,
         compute: impl FnOnce() -> bool,
     ) -> bool {
-        let key = (def_id, args_id, target_key);
-        let generation = self.generation.load(Ordering::Acquire);
-        let index = (def_id ^ args_id.wrapping_mul(17) ^ target_key.wrapping_mul(7)) as usize & 31;
-        let (owner, prior, answer) = INSTANCE_FRONT.with(|slots| slots[index].get());
-        if owner == generation && prior == key {
-            return answer;
-        }
-        let cached = self.inst_isa_memo.lock().get(&key).copied();
-        let answer = cached.unwrap_or_else(|| {
-            let answer = compute();
-            let mut memo = self.inst_isa_memo.lock();
-            if self.generation.load(Ordering::Relaxed) == generation {
-                memo.insert(key, answer);
-            }
-            answer
-        });
-        INSTANCE_FRONT.with(|slots| slots[index].set((generation, key, answer)));
-        answer
+        self.instances.query((def_id, args_id, target_key), compute)
     }
 
     /// Memoise a class-marker array element substitution by `(raw_elem, recv_id, args_id)`.
@@ -241,7 +204,7 @@ impl TypeQueries {
 
     #[cfg(test)]
     pub(crate) fn inst_isa_memo_len(&self) -> usize {
-        self.inst_isa_memo.lock().len()
+        self.instances.len()
     }
 
     #[cfg(test)]
