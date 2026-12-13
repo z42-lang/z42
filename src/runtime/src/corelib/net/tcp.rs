@@ -33,6 +33,8 @@ use std::sync::Arc;
 /// Connect to the first address of `addrs` that accepts (as `TcpStream::connect` does),
 /// bounded by `limit` per address. The error is the last address's, with its endpoint.
 fn connect_any(addrs: &[SocketAddr], limit: Option<std::time::Duration>) -> Result<TcpStream, BuiltinError> {
+    #[cfg(test)]
+    super::network_tests::wait_at_connect();
     let mut last = None;
     for addr in addrs {
         let r = match limit {
