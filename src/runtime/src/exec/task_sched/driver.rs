@@ -17,7 +17,7 @@ use std::sync::atomic::Ordering;
 
 use super::timer::{monotonic_ns, TimerTarget};
 use super::types::{
-    is_terminal_status, TaskEntry, WaitKind, TASK_CANCELED, TASK_COMPLETED, TASK_FAULTED, TASK_RUNNING,
+    is_terminal_status, TaskEntry, WaitKind, TASK_CANCELED, TASK_COMPLETED, TASK_FAULTED,
     WAIT_CANCELED, WAIT_READY, WAIT_TIMEOUT,
 };
 use super::{read_task_field, write_task_field, TaskRuntime};
@@ -142,6 +142,26 @@ pub(crate) fn stitch_awaiter_stack_trace(exc: &Value, ctx: &VmContext, module: &
 }
 
 impl TaskRuntime {
+    /// Transfer the pin to the task before parking. If the record is gone,
+    /// release both the continuation and the wait target outside the shard lock.
+    pub(super) fn save_or_retire(
+        &self,
+        heap: &crate::gc::Heap,
+        task_id: u64,
+        cont_root: crate::gc::RootHandle,
+        slot_id: u64,
+        cancel_shielded: bool,
+    ) -> bool {
+        if self.tasks.save_continuation(task_id, cont_root, slot_id, cancel_shielded) {
+            return true;
+        }
+        heap.unpin_root(cont_root);
+        if slot_id != 0 {
+            drop(self.retire_wait(heap, slot_id));
+        }
+        false
+    }
+
     /// Poll due timers synchronously (needed on single-threaded / wasm32 and to avoid wakeup lag).
     pub(crate) fn poll_timers(&self) {
         self.poll_timers_at(monotonic_ns());
@@ -218,11 +238,7 @@ impl TaskRuntime {
         target_task_id: u64,
         target: &ObjRef,
     ) -> StepInput {
-        let status = self.tasks.with_mut(target_task_id, |rec| {
-            rec.exception_observed = true;
-            rec.status
-        });
-        let Some(status) = status else {
+        let Some(status) = self.tasks.observe(target_task_id) else {
             return StepInput::Value(Value::Null);
         };
         match status {
@@ -243,15 +259,7 @@ impl TaskRuntime {
 
     /// Execute one scheduling quantum of `task_id` on `ctx`.
     pub(crate) fn run_task_quantum(&self, ctx: &VmContext, module: &Module, task_id: u64) -> Result<()> {
-        let taken = self.tasks.with_mut(task_id, |rec| {
-            if is_terminal_status(rec.status) {
-                return None;
-            }
-            rec.status = TASK_RUNNING;
-            let entry = std::mem::replace(&mut rec.entry, TaskEntry::None);
-            Some((entry, rec.cancel_requested, rec.cancel_node_id))
-        });
-        let Some(Some((entry, cancel_req, cancel_nid))) = taken else {
+        let Some((entry, cancel_req, cancel_nid)) = self.tasks.take_quantum(task_id) else {
             return Ok(());
         };
 
@@ -352,13 +360,11 @@ impl TaskRuntime {
                     return Ok(());
                 };
                 let cont_root = ctx.heap().pin_persistent_root(Value::Object(rem_head));
-                self.tasks.with_mut(task_id, |rec| {
-                    rec.entry = TaskEntry::Continuation {
-                        cont_root,
-                        wait_slot_id: slot_id,
-                        cancel_shielded: ctx.exec().is_cancel_shielded(),
-                    };
-                });
+                if !self.save_or_retire(
+                    ctx.heap(), task_id, cont_root, slot_id, ctx.exec().is_cancel_shielded(),
+                ) {
+                    return Ok(());
+                }
                 if slot_id == 0 || !self.wait_slots.park(slot_id) {
                     ctx.exec().push_local_ready(task_id);
                 }
