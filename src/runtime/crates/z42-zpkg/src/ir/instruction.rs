@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// Comparison opcode independent of the execution backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CmpOp {
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+    Ne,
+}
+
 impl Instruction {
     /// The register this instruction writes (its `dst`), or `None` for the
     /// store-only instructions (`ArraySet` / `FieldSet` / `StaticSet` /

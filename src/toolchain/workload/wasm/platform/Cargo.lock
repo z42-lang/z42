@@ -574,6 +574,7 @@ dependencies = [
  "toml",
  "z42-abi",
  "z42-compression",
+ "z42-interp",
  "z42-macros",
  "z42-rs",
  "z42-zpkg",
@@ -593,6 +594,13 @@ dependencies = [
  "z42-abi",
  "z42-rs",
  "zstd",
+]
+
+[[package]]
+name = "z42-interp"
+version = "0.8.0"
+dependencies = [
+ "z42-zpkg",
 ]
 
 [[package]]

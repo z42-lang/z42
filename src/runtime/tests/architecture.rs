@@ -1048,3 +1048,25 @@ fn shared_operations_and_backends_use_the_engine_boundary() {
         assert_eq!(check_forbidden_deps(&[(path.into(), scan_source(path, source))]).len(), 1, "{path}");
     }
 }
+
+#[test]
+fn interpreter_planning_only_depends_on_decoded_ir() {
+    let manifest = include_str!("../crates/z42-interp/Cargo.toml");
+    let manifest: toml::Table = toml::from_str(manifest).expect("interpreter manifest");
+    let check = |table: &toml::Table| {
+        for group in ["dependencies", "build-dependencies"] {
+            if let Some(deps) = table.get(group) {
+                for (name, spec) in deps.as_table().expect("dependency table") {
+                    let package = spec.get("package").and_then(toml::Value::as_str).unwrap_or(name);
+                    assert_eq!(package, "z42-zpkg", "unexpected interpreter {group} entry {name}");
+                }
+            }
+        }
+    };
+    check(&manifest);
+    if let Some(targets) = manifest.get("target") {
+        for target in targets.as_table().expect("target table").values() {
+            check(target.as_table().expect("target configuration"));
+        }
+    }
+}

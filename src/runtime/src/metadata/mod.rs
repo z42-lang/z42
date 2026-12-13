@@ -28,8 +28,8 @@ pub use function::{Function, OwnerInitCell};
 pub(crate) use suspend_liveness::is_suspend_builtin_name;
 pub use module::Module;
 
-mod fusion;
-pub use fusion::{CmpOp, SuperInstr};
+pub use crate::zpkg::ir::CmpOp;
+pub use z42_interp::SuperInstr;
 
 #[cfg(all(test, z42_test_facade))]
 mod runtime_tests;
