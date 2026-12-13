@@ -103,6 +103,10 @@ pub const VM_CONTEXT_ASYNC_PENDING_OFFSET: usize =
 
 impl VmContext {
     #[inline] pub fn core(&self) -> &Arc<VmCore> { &self.core }
+    pub(crate) fn query_cache_usage(&self) -> crate::metadata::QueryCacheUsage {
+        self.runtime.query_cache_usage()
+    }
+
     #[inline] pub(crate) fn type_queries(&self) -> &crate::metadata::TypeQueries { self.runtime.queries() }
     #[inline] pub fn exec(&self) -> &crate::exec::ThreadExecState { &self.exec }
     #[inline] pub fn diagnostics(&self) -> &crate::diagnostics::ThreadDiagnosticsState { &self.diagnostics }

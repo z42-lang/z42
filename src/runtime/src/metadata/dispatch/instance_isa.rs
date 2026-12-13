@@ -42,6 +42,11 @@ impl InstanceIsa {
         self.generation.store(next_generation(), Ordering::Release);
     }
 
+    pub(in crate::metadata) fn usage(&self) -> Option<(usize, usize)> {
+        let memo = self.memo.try_lock()?;
+        Some((memo.len(), memo.capacity()))
+    }
+
     #[cfg(test)]
     pub(in crate::metadata) fn len(&self) -> usize {
         self.memo.lock().len()

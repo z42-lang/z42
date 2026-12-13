@@ -56,3 +56,27 @@ fn vm_cost_generic_stride() {
         println!("generic stride {stride} {:?}", start.elapsed());
     }
 }
+
+#[test]
+fn cache_usage_samples_independently_and_releases_capacity_on_reload() {
+    let state = super::ThreadRuntimeState::new();
+    let queries = state.queries();
+    for id in 0..4096 {
+        queries.cached_inst_isa(1, id, 7, || false);
+    }
+    queries.cached_type_param_elem(3, 4, None, 5, || (None, None));
+    let guard = state.type_lookup_cache.lock();
+    let usage = state.query_cache_usage();
+    assert_eq!(usage.type_lookup, None);
+    assert_eq!(usage.fn_lookup, Some((0, 0)));
+    assert_eq!(usage.type_param_elem.unwrap().0, 1);
+    let (entries, capacity) = usage.inst_isa.unwrap();
+    assert_eq!(entries, 4096);
+    assert!(capacity >= entries);
+    drop(guard);
+    state.invalidate_all();
+    let cleared = state.query_cache_usage();
+    assert_eq!(cleared.type_lookup, Some((0, 0)));
+    assert_eq!(cleared.inst_isa, Some((0, 0)));
+    assert_eq!(cleared.type_param_elem, Some((0, 0)));
+}

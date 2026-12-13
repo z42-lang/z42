@@ -45,7 +45,34 @@ pub(crate) struct ThreadRuntimeState {
     fn_lookup_cache: parking_lot::Mutex<rustc_hash::FxHashMap<Box<str>, Arc<super::Function>>>,
 }
 
+/// Each sample is (entries, capacity in entries) from one lock acquisition.
+/// A busy table is unavailable independently of the other tables.
+pub(crate) struct QueryCacheUsage {
+    pub(crate) type_lookup: Option<(usize, usize)>,
+    pub(crate) fn_lookup: Option<(usize, usize)>,
+    pub(crate) subclass: Option<(usize, usize)>,
+    pub(crate) inst_isa: Option<(usize, usize)>,
+    pub(crate) array_elem: Option<(usize, usize)>,
+    pub(crate) type_param_elem: Option<(usize, usize)>,
+}
+
 impl ThreadRuntimeState {
+    pub(crate) fn query_cache_usage(&self) -> QueryCacheUsage {
+        fn sample<K, V>(table: &parking_lot::Mutex<rustc_hash::FxHashMap<K, V>>) -> Option<(usize, usize)> {
+            let map = table.try_lock()?;
+            Some((map.len(), map.capacity()))
+        }
+
+        QueryCacheUsage {
+            type_lookup: sample(&self.type_lookup_cache),
+            fn_lookup: sample(&self.fn_lookup_cache),
+            subclass: sample(&self.queries.subclass_memo),
+            inst_isa: self.queries.instances.usage(),
+            array_elem: sample(&self.queries.array_elem_memo),
+            type_param_elem: sample(&self.queries.type_param_elem_memo),
+        }
+    }
+
     pub(crate) fn new() -> Self {
         Self {
             queries: TypeQueries::new(),
