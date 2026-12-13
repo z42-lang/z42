@@ -8,7 +8,7 @@ use crate::object::Value;
 use crate::exec::ops::scalar;
 use crate::exec::jit_rt::runtime::frame::JitFrame;
 use crate::vm::VmContext;
-use super::{set_exception, vm_ctx_ref};
+use super::{scalar_op, set_exception, vm_ctx_ref};
 
 // ── Arithmetic ───────────────────────────────────────────────────────────────
 
@@ -206,23 +206,6 @@ pub(crate) unsafe extern "C" fn jit_add_str(
 }
 
 // ── Logical ──────────────────────────────────────────────────────────────────
-
-#[inline]
-unsafe fn scalar_op(
-    frame: *mut JitFrame, ctx: *const VmContext, dst: u32,
-    op: impl FnOnce(&[Value]) -> anyhow::Result<Value>,
-) -> u8 {
-    let regs = &mut (*frame).regs;
-    let result = match op(regs) {
-        Ok(value) => value,
-        Err(error) => return super::raise(ctx, error.into()),
-    };
-    let Some(slot) = regs.get_mut(dst as usize) else {
-        return super::raise(ctx, anyhow::anyhow!("undefined register %{dst}").into());
-    };
-    *slot = result;
-    0
-}
 
 pub(crate) unsafe extern "C" fn jit_and(
     frame: *mut JitFrame, ctx: *const VmContext,

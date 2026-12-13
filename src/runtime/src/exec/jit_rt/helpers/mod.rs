@@ -114,6 +114,24 @@ pub(super) unsafe fn raise(ctx: *const VmContext, e: crate::exec::ops::object::O
     1
 }
 
+/// Read all operands before committing a scalar result, even if dst aliases a source.
+#[inline]
+unsafe fn scalar_op(
+    frame: *mut JitFrame, ctx: *const VmContext, dst: u32,
+    op: impl FnOnce(&[Value]) -> anyhow::Result<Value>,
+) -> u8 {
+    let regs = &mut (*frame).regs;
+    let result = match op(regs) {
+        Ok(value) => value,
+        Err(error) => return raise(ctx, error.into()),
+    };
+    let Some(slot) = regs.get_mut(dst as usize) else {
+        return raise(ctx, anyhow::anyhow!("undefined register %{dst}").into());
+    };
+    *slot = result;
+    0
+}
+
 pub(super) fn take_exception(ctx: &VmContext) -> Option<Value> {
     ctx.exec().take_exception()
 }

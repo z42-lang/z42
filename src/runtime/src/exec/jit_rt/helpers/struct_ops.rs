@@ -27,6 +27,7 @@
 //! means "not yet allocated"; `next_frame_id()` never returns `0`.
 
 use crate::exec::ops::structs;
+use crate::exec::ops::scalar::reg_ref;
 use crate::object::Value;
 use crate::exec::jit_rt::runtime::frame::JitFrame;
 use crate::vm::VmContext;
@@ -72,17 +73,22 @@ pub(crate) unsafe extern "C" fn jit_method_struct_alloc(
     }
 }
 
+#[inline]
+fn copy_operands(regs: &[Value], dst: u32, src: u32) -> anyhow::Result<(&Value, &Value)> {
+    Ok((reg_ref(regs, dst)?, reg_ref(regs, src)?))
+}
+
 /// `StructCopy dst, src, size` — value-semantics blob copy (assign/param/return).
 /// Returns 0 on success, 1 (+ pending exception) on a stale/mismatched handle.
 pub(crate) unsafe extern "C" fn jit_struct_copy(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, src: u32, size: u32,
 ) -> u8 {
-    let dst_val = (*frame).regs[dst as usize].clone();
-    let src_val = (*frame).regs[src as usize].clone();
-    match structs::struct_copy_val(vm_ctx_ref(ctx), &dst_val, &src_val, size) {
+    let result = copy_operands(&(*frame).regs, dst, src)
+        .and_then(|(dst, src)| structs::struct_copy_val(vm_ctx_ref(ctx), dst, src, size));
+    match result {
         Ok(()) => 0,
-        Err(e) => { set_exception(vm_ctx_ref(ctx), Value::Str(format!("{e}").into())); 1 }
+        Err(e) => super::raise(ctx, e.into()),
     }
 }
 
@@ -92,7 +98,12 @@ pub(crate) unsafe extern "C" fn jit_struct_copy_dynamic(
 ) -> u8 {
     let vm = vm_ctx_ref(ctx);
     let regs = &(*frame).regs;
-    match structs::struct_copy_dynamic(vm, super::jit_module(ctx), &regs[dst as usize], &regs[src as usize]) {
+    // Invalid registers are VM errors. A valid pair can still throw a managed layout error.
+    let (dst, src) = match copy_operands(regs, dst, src) {
+        Ok(pair) => pair,
+        Err(e) => return super::raise(ctx, e.into()),
+    };
+    match structs::struct_copy_dynamic(vm, super::jit_module(ctx), dst, src) {
         Ok(()) => 0,
         Err(thrown) => { set_exception(vm, thrown); 1 }
     }
@@ -124,14 +135,12 @@ pub(crate) unsafe extern "C" fn jit_struct_field_get_prim(
     kind: u8,
 ) -> u8 {
     let (root, path) = root_and_path(root_ptr, root_len, path_ptr, path_len);
-    let base_val = (*frame).regs[base as usize].clone();
     let vm = vm_ctx_ref(ctx);
-    let r = structs::resolve_for_access(vm, root, path, &base_val, "StructFieldGetPrim")
-        .and_then(|off| crate::exec::ops::object::struct_field_get_val(vm, &base_val, off, kind));
-    match r {
-        Ok(v)  => { (*frame).regs[dst as usize] = v; 0 }
-        Err(e) => { set_exception(vm, Value::Str(format!("{e}").into())); 1 }
-    }
+    super::scalar_op(frame, ctx, dst, |regs| {
+        let base = reg_ref(regs, base)?;
+        let off = structs::resolve_for_access(vm, root, path, base, "StructFieldGetPrim")?;
+        crate::exec::ops::object::struct_field_get_val(vm, base, off, kind)
+    })
 }
 
 /// `StructFieldSetPrim base, (root_type, path), kind, val` — write the named leaf in
@@ -144,14 +153,16 @@ pub(crate) unsafe extern "C" fn jit_struct_field_set_prim(
     kind: u8, val: u32,
 ) -> u8 {
     let (root, path) = root_and_path(root_ptr, root_len, path_ptr, path_len);
-    let base_val = (*frame).regs[base as usize].clone();
-    let v        = (*frame).regs[val as usize].clone();
     let vm = vm_ctx_ref(ctx);
-    let r = structs::resolve_for_access(vm, root, path, &base_val, "StructFieldSetPrim")
-        .and_then(|off| crate::exec::ops::object::struct_field_set_val(vm, &base_val, off, kind, &v));
-    match r {
+    let regs = &(*frame).regs;
+    let write = || {
+        let base = reg_ref(regs, base)?;
+        let off = structs::resolve_for_access(vm, root, path, base, "StructFieldSetPrim")?;
+        crate::exec::ops::object::struct_field_set_val(vm, base, off, kind, reg_ref(regs, val)?)
+    };
+    match write() {
         Ok(())  => 0,
-        Err(e)  => { set_exception(vm, Value::Str(format!("{e}").into())); 1 }
+        Err(e) => super::raise(ctx, e.into()),
     }
 }
 

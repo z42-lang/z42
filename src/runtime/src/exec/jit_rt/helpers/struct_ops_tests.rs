@@ -150,7 +150,7 @@ fn field_op_on_non_struct_base_raises() {
 }
 
 #[test]
-fn stale_struct_ref_is_caught() {
+fn stale_struct_ref_is_an_internal_error() {
     let vm = VmContext::new();
     register_pair(&vm);
     let ctx: &VmContext = &vm;
@@ -160,5 +160,41 @@ fn stale_struct_ref_is_caught() {
     frame.regs[0] = Value::StructRef { idx: 999, frame_id: 424242 };
     unsafe {
         assert_eq!(jit_get(&mut frame, ctx, 1, 0, &[0], TAG_I32), 1);
+    }
+    assert!(crate::exec::stack_guard::is_fatal(&vm));
+    assert!(matches!(frame.regs[1], Value::Null));
+}
+
+#[test]
+fn invalid_static_copy_is_an_internal_error() {
+    let vm = VmContext::new();
+    let mut frame = JitFrame::new(&vm, 2, &[]);
+    assert_eq!(unsafe { jit_struct_copy(&mut frame, &*vm, 0, 1, 8) }, 1);
+    assert!(crate::exec::stack_guard::is_fatal(&vm));
+}
+
+#[test]
+fn invalid_struct_registers_do_not_unwind_or_commit() {
+    for case in 0..6 {
+        let vm = VmContext::new();
+        register_pair(&vm);
+        let mut frame = JitFrame::new(&vm, 2, &[]);
+        frame.regs[1] = Value::I64(17);
+        // SAFETY: frame and VM remain live. The helper must check register indices.
+        unsafe {
+            alloc_pair(&mut frame, &*vm, 0);
+            let status = match case {
+                0 => jit_struct_copy(&mut frame, &*vm, 0, 99, 8),
+                1 => jit_struct_copy_dynamic(&mut frame, &*vm, 99, 0),
+                2 => jit_get(&mut frame, &*vm, 1, 99, &[0], TAG_I32),
+                3 => jit_get(&mut frame, &*vm, 99, 0, &[0], TAG_I32),
+                4 => jit_set(&mut frame, &*vm, 99, &[0], TAG_I32, 1),
+                _ => jit_set(&mut frame, &*vm, 0, &[0], TAG_I32, 99),
+            };
+            assert_eq!(status, 1);
+        }
+        assert_eq!(frame.regs[1], Value::I64(17));
+        assert!(crate::exec::stack_guard::is_fatal(&vm));
+        assert!(matches!(vm.exec().take_exception(), Some(Value::Str(s)) if s.contains("%99")));
     }
 }
