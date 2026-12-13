@@ -98,6 +98,44 @@ fn copy_outside_the_frame_is_rejected_before_native_code_runs() {
     assert!(rt.resolve_fn_by_id(&vm, 0).is_none());
 }
 
+#[cfg(feature = "jit")]
+#[test]
+fn array_sources_must_fit_the_frame_before_hoisting() {
+    use crate::zpkg::ir::{ArrayNewInsn, ArrayNewLitInsn};
+    let cases = [
+        Instruction::ArrayNew(Box::new(ArrayNewInsn {
+            dst: 0, size: 1, elem_tag: 0, element_type: "int".into(),
+            stack_alloc: false, type_param_kind: 0, type_param_index: -1,
+        })),
+        Instruction::ArrayNewLit(Box::new(ArrayNewLitInsn {
+            dst: 0, elems: Box::new([0, 1]), element_type: "int".into(), stack_alloc: false,
+        })),
+        Instruction::ArrayGet { dst: 0, arr: 1, idx: 0 },
+        Instruction::ArrayGet { dst: 0, arr: 0, idx: 1 },
+        Instruction::ArraySet { arr: 1, idx: 0, val: 0 },
+        Instruction::ArraySet { arr: 0, idx: 1, val: 0 },
+        Instruction::ArraySet { arr: 0, idx: 0, val: 1 },
+        Instruction::ArrayLen { dst: 0, arr: 1 },
+    ];
+    let mut funcs = vec![func("valid", vec![
+        Instruction::ConstNull { dst: 0 },
+        Instruction::ArrayLen { dst: 1, arr: 0 },
+    ], 1)];
+    for (i, op) in cases.into_iter().enumerate() {
+        let mut f = func(&format!("bad{i}"), vec![op], 0);
+        f.param_count = 1;
+        funcs.push(f);
+    }
+    let m = module_of(&[], funcs);
+    let vm = VmContext::new();
+    let rt = super::test_support::install(&vm, &m, crate::config::runtime_config().jit_config()).unwrap();
+    // A null array is a managed error at execution, not a malformed register.
+    assert!(rt.resolve_fn_by_id(&vm, 0).is_some());
+    let accepted: Vec<_> = (1..m.functions.len())
+        .filter(|&id| rt.resolve_fn_by_id(&vm, id).is_some()).collect();
+    assert!(accepted.is_empty(), "compiled invalid array operands: {accepted:?}");
+}
+
 /// Assert both engines produce `expected` (Str compared by content).
 #[cfg(feature = "jit")]
 fn both_engines(m: &Module, name: &str, expected: &Value) {

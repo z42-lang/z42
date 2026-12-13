@@ -236,7 +236,7 @@ pub(crate) fn lower_function(
     for (bi, block) in func.blocks.iter().enumerate() {
         let start = insns.len() as u32;
         for (ii, instr) in block.instructions.iter().enumerate() {
-            insns.push(lower_insn(func, callees, bi, ii, instr)?);
+            insns.push(lower_insn(func, callees, bi, ii, instr, max_reg)?);
         }
         let len = (insns.len() as u32) - start;
         let term = lower_terminator(func, bi, block.instructions.len(), &block.terminator)?;
@@ -332,7 +332,16 @@ fn lower_insn(
     bi: usize,
     ii: usize,
     instr: &Instruction,
+    max_reg: usize,
 ) -> Result<JitInsn> {
+    // Array data probes can be hoisted before the access helper. Validate
+    // register slots here, leaving null and element bounds to execution.
+    let source = |reg: u32| -> Result<u32> {
+        if reg as usize > max_reg {
+            bail!("JIT: source register %{reg} outside frame of `{}`", func.name);
+        }
+        Ok(reg)
+    };
     Ok(match instr {
         Instruction::ConstStr { dst, idx } => JitInsn::ConstStr { dst: *dst, idx: *idx },
         Instruction::ConstI32 { dst, val } => JitInsn::ConstI32 { dst: *dst, val: *val },
@@ -472,29 +481,34 @@ fn lower_insn(
 
         Instruction::ArrayNew(insn) => JitInsn::ArrayNew {
             dst: insn.dst,
-            size: insn.size,
+            size: source(insn.size)?,
             elem_tag: insn.elem_tag,
             array_type_raw: func.array_type(bi, ii).as_raw().cast::<c_void>(),
             type_param_index: insn.type_param_index,
             type_param_kind: insn.type_param_kind,
         },
-        Instruction::ArrayNewLit(insn) => JitInsn::ArrayNewLit {
-            dst: insn.dst,
-            elems: JitRegSpan::from_slice(&insn.elems),
-            array_type_raw: func.array_type(bi, ii).as_raw().cast::<c_void>(),
-        },
+        Instruction::ArrayNewLit(insn) => {
+            for &reg in &insn.elems {
+                source(reg)?;
+            }
+            JitInsn::ArrayNewLit {
+                dst: insn.dst,
+                elems: JitRegSpan::from_slice(&insn.elems),
+                array_type_raw: func.array_type(bi, ii).as_raw().cast::<c_void>(),
+            }
+        }
         Instruction::ArrayGet { dst, arr, idx } => JitInsn::ArrayGet {
             dst: *dst,
-            arr: *arr,
-            idx: *idx,
+            arr: source(*arr)?,
+            idx: source(*idx)?,
             erased: u8::from(func.array_get_erased(*dst)),
         },
         Instruction::ArraySet { arr, idx, val } => JitInsn::ArraySet {
-            arr: *arr,
-            idx: *idx,
-            val: *val,
+            arr: source(*arr)?,
+            idx: source(*idx)?,
+            val: source(*val)?,
         },
-        Instruction::ArrayLen { dst, arr } => JitInsn::ArrayLen { dst: *dst, arr: *arr },
+        Instruction::ArrayLen { dst, arr } => JitInsn::ArrayLen { dst: *dst, arr: source(*arr)? },
 
         Instruction::ObjNew(insn) => JitInsn::ObjNew {
             dst: insn.dst,
