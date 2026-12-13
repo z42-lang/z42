@@ -32,7 +32,7 @@ pub(crate) fn read_ref(ctx: &VmContext, value: &Value, index: i64) -> Result<Val
 /// byte image followed by the case's references, including nulls for inactive nested cases.
 pub(crate) fn store(ctx: &VmContext, args: &(impl ArgSource + ?Sized)) -> Result<()> {
     if args.argc() == 0 { bail!("missing union destination"); }
-    let (slot, frame) = as_struct_ref(args.arg(0), "union destination")?;
+    let (slot, frame) = as_struct_ref(args.arg(0)?, "union destination")?;
     ctx.exec().with_struct_slot_mut(slot, frame, |slot| replace(slot, args))?
 }
 
@@ -56,23 +56,27 @@ fn replace(slot: &mut StructSlot, args: &(impl ArgSource + ?Sized)) -> Result<()
     if !(ref_start..=ref_start + slot.refs.len()).contains(&args.argc()) {
         bail!("invalid union payload length for `{}`", slot.type_name);
     }
-    if !(1..ref_start).all(|index| matches!(args.arg(index), Value::I64(_))) {
-        bail!("non-integer union cell for `{}`", slot.type_name);
+    for index in 1..ref_start {
+        if !matches!(args.arg(index)?, Value::I64(_)) {
+            bail!("non-integer union cell for `{}`", slot.type_name);
+        }
     }
-    if !(ref_start..args.argc()).all(|index| valid_reference_payload(args.arg(index))) {
-        bail!("invalid union reference payload for `{}`", slot.type_name);
+    for index in ref_start..args.argc() {
+        if !valid_reference_payload(args.arg(index)?) {
+            bail!("invalid union reference payload for `{}`", slot.type_name);
+        }
     }
 
     // Arguments are rooted in registers. After validation, update bytes and
     // references under the same lock used by the arena's root scanner.
     for (index, cell) in slot.bytes.chunks_exact_mut(WORD_BYTES).enumerate() {
-        if let Value::I64(bits) = args.arg(index + 1) {
+        if let Value::I64(bits) = args.arg(index + 1)? {
             cell.copy_from_slice(&bits.to_le_bytes());
         }
     }
     let active = args.argc() - ref_start;
     for (index, value) in slot.refs[..active].iter_mut().enumerate() {
-        *value = *args.arg(ref_start + index);
+        *value = *args.arg(ref_start + index)?;
     }
     slot.refs[active..].fill(Value::Null);
     Ok(())

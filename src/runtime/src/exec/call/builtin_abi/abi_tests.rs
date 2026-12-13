@@ -296,3 +296,18 @@ fn typed_throw_survives_stringification_and_builtin_adapters() {
     assert!(matches!(BuiltinError::from_exception(BuiltinError::Internal("fault".into()).into()),
         BuiltinError::Internal(_)));
 }
+
+#[test]
+fn missing_registers_are_internal_even_for_nullable_parameters() {
+    let ctx = VmContext::new();
+    let regs = [s("ok"), Value::I64(3), Value::F64(2.5), Value::Bool(true), Value::Char('x')];
+    let nullable = call_regs(&ctx, "__test_abi_args", None, &regs, &[0, 1, 2, 3, 4, 99]);
+    let with_receiver = call_regs(&ctx, "__test_abi_add", Some(Value::I64(40)), &regs, &[99]);
+    let by_name = invoke_builtin(&ctx, crate::object::tokens::UNRESOLVED, "__absent", None, &regs, &[99])
+        .map_err(|fault| *fault);
+    let union = call_regs(&ctx, "__union_store", None, &regs, &[99]);
+    for result in [nullable, with_receiver, by_name, union] {
+        assert!(matches!(result, Err(BuiltinError::Internal(ref message)) if message.contains("%99")),
+            "missing register was converted to {result:?}");
+    }
+}

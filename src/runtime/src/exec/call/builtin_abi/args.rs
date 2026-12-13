@@ -9,18 +9,15 @@ use crate::vm::VmContext;
 pub(crate) trait ArgSource {
     fn argc(&self) -> usize;
     /// Argument `i` (`i < argc()`).
-    fn arg(&self, i: usize) -> &Value;
+    fn arg(&self, i: usize) -> Result<&Value, BuiltinError>;
 }
 
 impl ArgSource for [Value] {
     #[inline(always)]
     fn argc(&self) -> usize { self.len() }
     #[inline(always)]
-    fn arg(&self, i: usize) -> &Value { &self[i] }
+    fn arg(&self, i: usize) -> Result<&Value, BuiltinError> { Ok(&self[i]) }
 }
-
-/// What a missing register reads as (malformed bytecode only; debug builds assert).
-static NULL_ARG: Value = Value::Null;
 
 /// Arguments read in place from the caller's register file: an optional receiver that is
 /// not in a register (the vcall short-circuit already holds it), then `regs[idx[i]]`.
@@ -42,16 +39,15 @@ impl ArgSource for RegArgs<'_> {
     #[inline(always)]
     fn argc(&self) -> usize { self.idx.len() + self.this.is_some() as usize }
     #[inline(always)]
-    fn arg(&self, i: usize) -> &Value {
+    fn arg(&self, i: usize) -> Result<&Value, BuiltinError> {
         let r = match &self.this {
             Some(t) => {
-                if i == 0 { return t; }
+                if i == 0 { return Ok(t); }
                 self.idx[i - 1]
             }
             None => self.idx[i],
         };
-        debug_assert!((r as usize) < self.regs.len(), "builtin argument register %{r} out of range");
-        self.regs.get(r as usize).unwrap_or(&NULL_ARG)
+        self.regs.get(r as usize).ok_or_else(|| BuiltinError::Internal(format!("undefined register %{r}")))
     }
 }
 
