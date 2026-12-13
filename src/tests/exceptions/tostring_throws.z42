@@ -45,7 +45,46 @@ string Caught(int kind) {
     return "not thrown: " + s;
 }
 
+// Reflection calls managed code which re-enters the VM through interpolation.
+// Handle the inner throw, then either return or propagate a distinct instance
+// of the same class. A stale callback exception must never win.
+class NestedFormat {
+    static string Render(InvalidOperationException replacement) {
+        try {
+            Grumpy g = new Grumpy();
+            return $"<{g}>";
+        } catch (InvalidOperationException inner) {
+            if (replacement != null) { throw replacement; }
+            return inner.Message;
+        }
+    }
+}
+
+void CheckNestedFormat() {
+    MethodInfo[] methods = typeof(NestedFormat).GetMethods();
+    MethodInfo render = null;
+    for (int i = 0; i < methods.Length; i = i + 1) {
+        if (methods[i].Name == "Render") { render = methods[i]; }
+    }
+    Assert.NotNull(render);
+    object[] args = new object[1];
+    for (int i = 0; i < 2; i = i + 1) {
+        InvalidOperationException expected = new InvalidOperationException("no text");
+        args[0] = expected;
+        InvalidOperationException actual = null;
+        try {
+            render.Invoke(null, args);
+        } catch (InvalidOperationException e) {
+            actual = e;
+        }
+        Assert.True(Object.ReferenceEquals(expected, actual));
+        args[0] = null;
+        Assert.Equal("no text", (string)render.Invoke(null, args));
+    }
+}
+
 void Main() {
+    CheckNestedFormat();
     Assert.Equal("no text", Caught(0));
     Assert.Equal("no text", Caught(1));
     Assert.Equal("no text", Caught(2));
