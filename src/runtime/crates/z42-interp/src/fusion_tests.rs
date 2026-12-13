@@ -2,9 +2,10 @@
 //! super-instruction rule table — covers CmpBr recognition, the `typed`
 //! (integer `reg_types`) fast-path flag, and the untyped fallback.
 
-use crate::zpkg::ir::{BasicBlock, BranchTargets, Instruction, Terminator};
-use crate::zpkg::ir::reg_type::IrType;
-use crate::metadata::{CmpOp, SuperInstr};
+use z42_zpkg::ir::{BasicBlock, BranchTargets, Instruction, Terminator};
+use z42_zpkg::ir::reg_type::IrType;
+use z42_zpkg::ir::CmpOp;
+use crate::{plan_tails, SuperInstr};
 
 /// Build a block whose last instruction is `cmp dst, a, b` and whose
 /// terminator is `BrCond(dst)` — the canonical loop-condition shape.
@@ -118,4 +119,13 @@ fn add_br_requires_typed_integer_operands_and_resolved_branch() {
     assert!(SuperInstr::recognize(&block, &targets, &ints[..1], true).is_none());
     assert!(SuperInstr::recognize(&block, &targets, &[IrType::Str, IrType::I32], true).is_none());
     assert!(SuperInstr::recognize(&block, &BranchTargets::BrCond(0, 0), &ints, true).is_none());
+}
+
+#[test]
+fn plans_keep_unresolved_blocks_in_position() {
+    let blocks = [cmp_br_block(2, 0, 1), cmp_br_block(2, 0, 1)];
+    let plan = plan_tails(&blocks, &[BranchTargets::BrCond(1, 0)], &[], false);
+    assert!(matches!(plan.as_slice(), [
+        Some(SuperInstr::CmpBr { t_blk: 1, f_blk: 0, typed: false, .. }), None,
+    ]));
 }

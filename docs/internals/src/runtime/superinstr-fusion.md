@@ -1,6 +1,6 @@
 # 超级指令融合（super-instruction fusion）
 
-> 代码：`metadata/fusion.rs`（识别规则和缓存形态）、`interp/ops/mod.rs`（`eval_cmp` 共享原语）、
+> 代码：`crates/z42-interp/src/lib.rs`（识别规则和缓存形态）、`interp/ops/mod.rs`（`eval_cmp` 共享原语）、
 > `interp/run/mod.rs`（exec 循环消费）、`interp/frame/mod.rs`（帧预分配）、`z42-zpkg/src/ir/function.rs`
 > （静态 `Function::reg_file_len` / `Instruction::written_reg`）、`metadata/function.rs`（`Function.fused_tails` 缓存）、
 > `loader/package/indices.rs`（`build_block_indices_with_fusion` 准备融合计划）。
@@ -16,16 +16,18 @@
 ## 框架（可扩展——"处理流程框架，便于后续补充"）
 
 ```
-metadata/fusion.rs
+crates/z42-interp/src/lib.rs
 ├── enum SuperInstr        // 融合形态，一个 pattern 一个 variant
 │     ├── CmpBr { op,a,b,dst,t_blk,f_blk,typed,unsigned }   // cmp + BrCond
 │     └── AddBr { dst,a,b,target }                          // 整型 add + Br
-├── enum CmpOp             // 比较算子（与 interp 标量 cmp handler 共享语义）
+├── plan_tails             // 按块生成计划，未解析目标的块保留空位
 └── SuperInstr::recognize(block, targets, reg_types, typing_enabled) -> Option<SuperInstr>
 
 loader/package/indices.rs
 └── compute_fused_tails(blocks, branch_targets, reg_types, fusion_inputs) -> Vec<Option<SuperInstr>>   // load 期一次性识别
 ```
+
+比较操作符 `CmpOp` 由 `z42-zpkg::ir` 定义，供解释器计划和运行时标量操作共用。配置读取、诊断输出和缓存归运行时。
 
 - **识别一次，热路径零成本**：`compute_fused_tails` 在 load 期（`loader/package/indices.rs`，紧挨 `branch_targets`
   之后）算好，存进 `Function.fused_tails`（运行期缓存，**无 zbc/格式影响**）。exec

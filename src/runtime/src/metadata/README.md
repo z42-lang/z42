@@ -40,6 +40,6 @@
 
 ## 核心文件
 
-`mod.rs` 汇总链接对象；`function.rs`、`module.rs`、`sites.rs`、`fusion.rs` 与 `suspend_liveness.rs` 保存 VM 侧定义和执行计划。子目录的实现及原有测试同目录组织。
+`mod.rs` 汇总链接对象；`function.rs`、`module.rs`、`sites.rs` 与 `suspend_liveness.rs` 保存 VM 侧定义和执行计划。块尾计划由 `z42-interp` 生成，链接后的函数持有计划。子目录的实现及原有测试同目录组织。
 
 包登记完成一次精确基类修正后，后续登记复用已发布的类型与基类描述符作为比较基线。更换任一描述符都会重新检查布局。泛型擦除回退单独解析其基类链。

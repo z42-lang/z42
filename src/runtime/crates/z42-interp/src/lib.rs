@@ -1,15 +1,19 @@
-//! VM-local block-tail execution plans.
+//! Interpreter execution plans derived from decoded bytecode at load time.
+#![forbid(unsafe_code)]
 
-/// A comparison operator, shared by the fused recognizer and the interp's
-/// standalone cmp handlers (via `interp::ops::eval_cmp`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CmpOp {
-    Lt,
-    Le,
-    Gt,
-    Ge,
-    Eq,
-    Ne,
+use z42_zpkg::ir::{BasicBlock, BranchTargets, CmpOp, Instruction, Reg, Terminator};
+use z42_zpkg::IrType;
+
+/// Keep one slot per block, even if a hand-built function lacks resolved targets.
+pub fn plan_tails(
+    blocks: &[BasicBlock],
+    targets: &[BranchTargets],
+    reg_types: &[IrType],
+    typing_enabled: bool,
+) -> Vec<Option<SuperInstr>> {
+    blocks.iter().enumerate().map(|(i, block)| {
+        SuperInstr::recognize(block, targets.get(i)?, reg_types, typing_enabled)
+    }).collect()
 }
 
 /// A fused block-tail super-instruction. Extend with new variants as rules grow.
@@ -43,17 +47,13 @@ pub enum SuperInstr {
     },
 }
 
-use crate::zpkg::ir::{BasicBlock, BranchTargets, Instruction, Reg, Terminator};
-use crate::zpkg::IrType;
-
-
 impl SuperInstr {
     /// Recognizer rule table. `targets` is the block's pre-resolved branch targets
     /// (must be index-resolved — fusion is skipped for label-fallback blocks, which
     /// are cold/hand-built). `reg_types` is the function's per-register static type
     /// table (empty when unavailable → all fusions stay untyped). Returns the fused
     /// tail or `None`.
-    pub(crate) fn recognize(block: &BasicBlock, targets: &BranchTargets, reg_types: &[IrType], typing_enabled: bool) -> Option<SuperInstr> {
+    pub fn recognize(block: &BasicBlock, targets: &BranchTargets, reg_types: &[IrType], typing_enabled: bool) -> Option<SuperInstr> {
         // ── rule: cmp + BrCond → CmpBr ──────────────────────────────────────
         if let (Terminator::BrCond { cond, .. }, BranchTargets::BrCond(t, f)) =
             (&block.terminator, targets)
@@ -102,7 +102,7 @@ fn is_int(reg_types: &[IrType], r: Reg) -> bool {
 }
 
 /// fix-u64-semantics: `reg_types[r]` 静态为 `U64`（判据与
-/// `exec::ops::scalar::reg_is_u64` 同源；融合器在 metadata，不便反向依赖 exec）。
+/// `exec::ops::scalar::reg_is_u64` 同源；融合计划只依赖静态 IR）。
 #[inline]
 fn is_u64(reg_types: &[IrType], r: Reg) -> bool {
     reg_types.get(r as usize).copied() == Some(IrType::U64)
@@ -121,6 +121,5 @@ fn as_cmp(ins: &Instruction) -> Option<(CmpOp, Reg, Reg, Reg)> {
     }
 }
 
-#[cfg(all(test, z42_test_facade))]
-#[path = "fusion_tests.rs"]
+#[cfg(test)]
 mod fusion_tests;
