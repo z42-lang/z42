@@ -441,6 +441,8 @@ pub(super) fn mk_clos(
         ctx, module, fn_name, fn_id, &frame.regs, captures,
     ) {
         Ok(value) => value,
+        // The interpreter can propagate the original error directly through Result.
+        Err(crate::exec::ops::object::OpError::Internal(error)) => return Err(error),
         Err(error) => return super::raise(ctx, module, error),
     };
     frame.set(dst, value);
