@@ -232,3 +232,13 @@ impl WaitSlot {
         ((w & 0xFF) as u8, (w >> 8) as u32)
     }
 }
+
+#[inline]
+pub(super) fn min_nonzero_deadline(a: i64, b: i64) -> i64 {
+    match (a > 0, b > 0) {
+        (true, true) => a.min(b),
+        (true, false) => a,
+        (false, true) => b,
+        (false, false) => 0,
+    }
+}

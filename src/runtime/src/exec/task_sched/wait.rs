@@ -152,9 +152,7 @@ impl TaskRuntime {
             _ => &[],
         };
         for &target in targets {
-            self.tasks.with_mut(target, |task| {
-                task.waiters.retain(|entry| entry.0 != slot_id);
-            });
+            self.tasks.unsubscribe(target, slot_id);
         }
     }
 
@@ -222,15 +220,7 @@ impl TaskRuntime {
         let (task_obj, target_id) = Self::extract_task(task_val)?;
 
         // Fast path: check if already in a terminal state without allocating a WaitSlot!
-        let fast = self.tasks.with_mut(target_id, |rec| {
-            if is_terminal_status(rec.status) {
-                rec.exception_observed = true;
-                Some(rec.status)
-            } else {
-                None
-            }
-        });
-        if let Some(Some(status)) = fast {
+        if let Some(status) = self.tasks.observe_terminal(target_id) {
             return match status {
                 TASK_COMPLETED => Ok(read_task_field(&task_obj, "_result")),
                 _ => {
