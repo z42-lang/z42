@@ -6,7 +6,8 @@ mod exec_body_cold;
 use super::frame::Frame;
 use super::ops::{self, exec_instr};
 use crate::metadata::{Function, Module, SuperInstr};
-use crate::{zpkg::{BranchTargets, Terminator}, object::Value};
+use crate::object::Value;
+use z42_interp::BlockExit;
 use crate::vm::VmContext;
 use anyhow::Result;
 use crate::exec::outcome::ExecOutcome;
@@ -317,36 +318,27 @@ fn step_block_tail<const DEBUG: bool>(
         let (backend, thread) = debugger.expect("debug execution requires an attached backend");
         crate::exec::engine::probe_debugger(ctx, backend, thread, func, &frame.regs, cur_block as u32, n_instr as u32);
     }
-    match &block.terminator {
-        Terminator::Ret { reg: None } => {
+    let exit = z42_interp::decode_exit(
+        &block.terminator, &func.branch_targets, cur_block,
+        |cond| match frame.get(cond)? {
+            Value::Bool(b) => Ok(*b),
+            other => Err(brcond_type_error(other)),
+        },
+        |label| label_target(func, label),
+    )?;
+    match exit {
+        BlockExit::ReturnVoid => {
             run_ref_writebacks(frame, ctx)?;
             Ok(Some(ExecOutcome::Returned(None)))
         }
-        Terminator::Ret { reg: Some(r) } => {
-            let ret_val = frame.get(*r)?.clone();
+        BlockExit::Return(reg) => {
+            let value = *frame.get(reg)?;
             run_ref_writebacks(frame, ctx)?;
-            Ok(Some(ExecOutcome::Returned(Some(ret_val))))
+            Ok(Some(ExecOutcome::Returned(Some(value))))
         }
-        Terminator::Br { label } => {
-            let target = match func.branch_targets.get(cur_block) {
-                Some(BranchTargets::Br(t)) => *t,
-                _ => label_target(func, label)?,
-            };
-            take_branch::<DEBUG>(ctx, frame, func, block_idx, target)
-        }
-        Terminator::BrCond { cond, true_label, false_label } => {
-            let go_true = match frame.get(*cond)? {
-                Value::Bool(b) => *b,
-                other => return Err(brcond_type_error(other)),
-            };
-            let target = match func.branch_targets.get(cur_block) {
-                Some(BranchTargets::BrCond(t, f)) => if go_true { *t } else { *f },
-                _ => label_target(func, if go_true { true_label } else { false_label })?,
-            };
-            take_branch::<DEBUG>(ctx, frame, func, block_idx, target)
-        }
-        Terminator::Throw { reg } => {
-            let val = frame.get(*reg)?.clone();
+        BlockExit::Branch(target) => take_branch::<DEBUG>(ctx, frame, func, block_idx, target),
+        BlockExit::Throw(reg) => {
+            let val = *frame.get(reg)?;
             Ok(throw_here(ctx, module, func, frame, cur_block, val)?.apply(block_idx))
         }
     }
