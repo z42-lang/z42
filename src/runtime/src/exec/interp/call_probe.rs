@@ -64,3 +64,21 @@ fn counts_successful_frame_copies_including_receiver() {
     assert_eq!(counts, Counts { frames: 3, copied_slots: 6, register_slots: 9, ..Counts::default() });
     assert_eq!(measure(|| {}), Counts::default());
 }
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn vm_cost_call_frames() {
+    use super::frame::Frame;
+    use crate::{object::Value, vm::VmContext};
+    let ctx = VmContext::new();
+    let args = [Value::I64(1); 32];
+    let indices: Vec<_> = (0..32).rev().collect();
+    for count in [0, 4, 16, 32] {
+        let start = std::time::Instant::now();
+        for _ in 0..200_000 {
+            let frame = Frame::new_from_regs(&ctx, &args, &indices[..count], 32).unwrap();
+            ctx.exec().recycle_registers(std::hint::black_box(frame.regs));
+        }
+        println!("frame {count} {:?}", start.elapsed());
+    }
+}

@@ -53,9 +53,17 @@ impl ThreadExecState {
         self.reg_pool.take(len)
     }
 
+    /// Owner-only preparation. The frame remains unpublished until all slots are valid.
+    #[inline(always)]
+    pub(crate) fn prepare_registers(
+        &self, len: usize, args: super::args::CallArgs<'_>,
+    ) -> anyhow::Result<Vec<Value>> {
+        self.reg_pool.prepare(len, args)
+    }
+
     /// Recycle a register file on the thread driving this execution context
     /// after its frame has been removed from the GC root stack.
-    #[inline]
+    #[inline(always)]
     pub fn recycle_registers(&self, regs: Vec<Value>) {
         self.reg_pool.give(regs)
     }

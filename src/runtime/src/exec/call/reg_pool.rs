@@ -3,12 +3,9 @@
 //!
 //! # Invariant
 //!
-//! Every pooled `Vec` has length 0. [`RegPool::take`] grows it with
-//! `resize(need, Null)` — exactly one `Null` write per slot per call, which the
-//! GC needs: a frame's `regs[0..len)` are scanned as roots as soon as the frame
-//! is pushed, so every slot must hold a valid value by then. [`RegPool::give`]
-//! only `clear()`s (`Value` is `Copy`, so that is a length store). Slots past
-//! `len` may keep stale bits; nothing reads them — a pooled `Vec` is not a root.
+//! Every pooled file has length zero. Call arguments and the Null-filled
+//! tail must be fully initialized before publishing the frame as a GC root.
+//! Storage beyond the length is never read. Only popped files can be recycled.
 //!
 //! # Who may touch it
 //!
@@ -20,15 +17,29 @@
 use std::cell::UnsafeCell;
 
 use crate::object::Value;
+use super::args::CallArgs;
 
-/// Max `Vec`s retained. Caps idle memory after a deep-then-shallow recursion;
+/// Max `Vec`s retained per class. Caps idle memory after a deep-then-shallow recursion;
 /// excess `Vec`s are freed.
 const CAP: usize = 512;
+const MAX_IDLE: usize = 2 * 1024 * 1024 / std::mem::size_of::<Value>();
+const MAX_FILE: usize = MAX_IDLE / 8;
+const SMALL: usize = 64;
+const LARGE_BUDGET: usize = MAX_IDLE - CAP * SMALL;
+
+#[derive(Default)]
+struct Idle {
+    // Small files need only a count check to bound their total capacity.
+    small: Vec<Vec<Value>>,
+    files: Vec<Vec<Value>>,
+    // Capacity in Value slots, including unused spare capacity.
+    slots: usize,
+}
 
 /// See the module docs.
 #[derive(Default)]
 pub(in crate::exec) struct RegPool {
-    free: UnsafeCell<Vec<Vec<Value>>>,
+    free: UnsafeCell<Idle>,
 }
 
 // SAFETY: only the thread currently running z42 code on the owning context
@@ -39,24 +50,83 @@ impl RegPool {
     /// Owner only. A register file of `need` `Null` slots.
     #[inline]
     pub(crate) fn take(&self, need: usize) -> Vec<Value> {
-        // SAFETY: owner-thread access; the borrow ends here.
-        let mut regs = unsafe { &mut *self.free.get() }.pop().unwrap_or_default();
-        debug_assert!(regs.is_empty(), "pooled register file not cleared");
+        let mut regs = self.checkout(need);
         regs.resize(need, Value::Null);
         regs
     }
 
+    #[inline(always)]
+    fn checkout(&self, need: usize) -> Vec<Value> {
+        // SAFETY: owner-thread access; the borrow ends here.
+        let free = unsafe { &mut *self.free.get() };
+        let regs = if need <= SMALL {
+            free.small.pop().unwrap_or_default()
+        } else {
+            free.take_large()
+        };
+        debug_assert!(regs.is_empty(), "pooled register file not cleared");
+        regs
+    }
+
+    /// Both backends supply their final register count. The interpreter
+    /// includes every argument, while the JIT may truncate at its OSR width.
+    #[inline(always)]
+    pub(crate) fn prepare(&self, need: usize, args: CallArgs<'_>) -> anyhow::Result<Vec<Value>> {
+        let mut file = self.checkout(need);
+        match args {
+            CallArgs::Values(values) => {
+                file.reserve(need);
+                file.extend_from_slice(&values[..need.min(values.len())]);
+                file.resize(need, Value::Null);
+            }
+            CallArgs::Registers { regs, indices } | CallArgs::Receiver { regs, indices, .. } => {
+                file.resize(need, Value::Null);
+                let mut destinations = file.iter_mut();
+                if let CallArgs::Receiver { receiver, .. } = args {
+                    if let Some(first) = destinations.next() { *first = receiver; }
+                }
+                for (dst, &r) in destinations.zip(indices) {
+                    let Some(&value) = regs.get(r as usize) else {
+                        anyhow::bail!("undefined register %{r}");
+                    };
+                    *dst = value;
+                }
+            }
+        };
+        Ok(file)
+    }
+
     /// Owner only. Return a register file once no frame points at it any more.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn give(&self, mut regs: Vec<Value>) {
-        if regs.capacity() == 0 {
-            return;
-        }
         regs.clear();
         // SAFETY: owner-thread access; the borrow ends here.
         let free = unsafe { &mut *self.free.get() };
-        if free.len() < CAP {
-            free.push(regs);
+        if (1..=SMALL).contains(&regs.capacity()) {
+            if free.small.len() < CAP {
+                free.small.push(regs);
+            }
+        } else if regs.capacity() > SMALL {
+            free.give_large(regs);
+        }
+    }
+}
+
+impl Idle {
+    // Keep capacity accounting off the small-frame call path.
+    #[inline(never)]
+    fn take_large(&mut self) -> Vec<Value> {
+        let regs = self.files.pop().unwrap_or_default();
+        self.slots -= regs.capacity();
+        regs
+    }
+
+    #[inline(never)]
+    fn give_large(&mut self, regs: Vec<Value>) {
+        if regs.capacity() <= MAX_FILE && self.files.len() < CAP
+            && regs.capacity() <= LARGE_BUDGET - self.slots {
+            self.slots += regs.capacity();
+            self.files.push(regs);
         }
     }
 }

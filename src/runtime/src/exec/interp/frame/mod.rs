@@ -9,6 +9,7 @@ use crate::{
     object::Value,
 };
 use crate::vm::VmContext;
+use crate::exec::args::CallArgs;
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 
@@ -57,75 +58,35 @@ impl<'args> Frame<'args> {
     }
 
     /// A frame whose first registers are `args`. The register file comes from
-    /// the context's execution state (all `Null`); the
+    /// the context's execution state; unused slots are `Null`. The
     /// frame's [`FrameGuard`] hands it back after popping the frame. A `Frame`
     /// dropped without ever being entered just frees it.
+    #[inline]
     pub fn new(ctx: &VmContext, args: &[Value], max_reg: u32) -> Self {
-        let size = if max_reg > 0 { max_reg as usize } else { args.len() };
-        let need = size.max(args.len());
-        let mut regs = ctx.exec().take_registers(need);
-        for (i, v) in args.iter().enumerate() {
-            regs[i] = v.clone();
-        }
-        #[cfg(test)]
-        super::call_probe::frame(args.len(), need);
-        Frame {
-            regs,
-            ref_writebacks: Vec::new(),
-            back_edge_count: 0,
-            id: std::cell::Cell::new(0),
-            method_type_args: &[],
-        }
+        Self::prepare(ctx, max_reg, args.len(), CallArgs::Values(args))
+            .expect("contiguous arguments have no register indices")
     }
 
-    /// perf-vm-iteration Phase 1 (Decision 3): build a frame filling the
-    /// register file directly from `caller_regs[arg_indices[i]]` — one clone per
-    /// arg, no intermediate args `Vec`. Same pooling as `new`. Returns an error
-    /// (not a panic) on an out-of-range register index, matching `collect_args`.
+    #[inline]
     pub fn new_from_regs(
-        ctx: &VmContext, caller_regs: &[Value], arg_indices: &[u32], max_reg: u32,
+        ctx: &VmContext, regs: &[Value], indices: &[u32], max_reg: u32,
     ) -> Result<Self> {
-        let argc = arg_indices.len();
-        let size = if max_reg > 0 { max_reg as usize } else { argc };
-        let need = size.max(argc);
-        let mut regs = ctx.exec().take_registers(need);
-        for (i, &r) in arg_indices.iter().enumerate() {
-            let v = caller_regs.get(r as usize)
-                .ok_or_else(|| anyhow::anyhow!("undefined register %{r}"))?;
-            regs[i] = v.clone();
-        }
-        #[cfg(test)]
-        super::call_probe::frame(argc, need);
-        Ok(Frame {
-            regs,
-            ref_writebacks: Vec::new(),
-            back_edge_count: 0,
-            id: std::cell::Cell::new(0),
-            method_type_args: &[],
-        })
+        Self::prepare(ctx, max_reg, indices.len(), CallArgs::Registers { regs, indices })
     }
 
-    /// perf-vm-iteration Phase 1 (Decision 3): like `new_from_regs` but with a
-    /// prepended receiver (`this`) in slot 0 — for the virtual-call hot path
-    /// (`exec_vcall`), which passes `regs[0] = receiver`, `regs[1+i] = args[i]`.
-    /// Eliminates the vcall path's `vec![receiver]` + `collect_args` Vecs and the
-    /// arg double-clone; receiver + each arg cloned exactly once.
+    #[inline]
     pub fn new_from_receiver_regs(
-        ctx: &VmContext, receiver: &Value, caller_regs: &[Value], arg_indices: &[u32], max_reg: u32,
+        ctx: &VmContext, receiver: &Value, regs: &[Value], indices: &[u32], max_reg: u32,
     ) -> Result<Self> {
-        let argc = arg_indices.len();
-        let total = argc + 1; // + receiver in slot 0
-        let size = if max_reg > 0 { max_reg as usize } else { total };
-        let need = size.max(total);
-        let mut regs = ctx.exec().take_registers(need);
-        regs[0] = receiver.clone();
-        for (i, &r) in arg_indices.iter().enumerate() {
-            let v = caller_regs.get(r as usize)
-                .ok_or_else(|| anyhow::anyhow!("undefined register %{r}"))?;
-            regs[i + 1] = v.clone();
-        }
+        Self::prepare(ctx, max_reg, indices.len() + 1, CallArgs::Receiver { receiver: *receiver, regs, indices })
+    }
+
+    #[inline(always)]
+    fn prepare(ctx: &VmContext, max_reg: u32, count: usize, args: CallArgs<'_>) -> Result<Self> {
+        let need = count.max(max_reg as usize);
+        let regs = ctx.exec().prepare_registers(need, args)?;
         #[cfg(test)]
-        super::call_probe::frame(total, need);
+        super::call_probe::frame(count, need);
         Ok(Frame {
             regs,
             ref_writebacks: Vec::new(),

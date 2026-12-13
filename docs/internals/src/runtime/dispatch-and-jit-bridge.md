@@ -445,7 +445,7 @@ jit/helpers/
 **Raw memory access invariants**:
 
 - `frame.regs` 是 `Vec<Value>`；data pointer 在 JitFrame 构造时分配
-  并稳定到函数结束（`take_registers(max_reg + 1)` 一次定长，不会再 grow）。
+  并稳定到函数结束（`prepare_registers(max_reg + 1, args)` 一次定长，不会再 grow）。
   `JitFrame` 是 `#[repr(C)]`，首字段 `regs_ptr` 即 `regs.as_mut_ptr()`（构造时设好）；
   函数序言按偏移 `JIT_FRAME_REGS_PTR_OFFSET`（= 0）load 一次，缓存为 SSA `regs_base`，不调 helper。
 - Slot 地址 `= regs_base + idx * 16`（`VALUE_STRIDE = size_of::<Value>()`，`jit/translate/reg_access.rs`；

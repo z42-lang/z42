@@ -337,11 +337,10 @@ regs，interp `RefKind::Stack` 跨帧 deref 通过 `frame.regs`。
 
 一次调用除了 push / pop 之外的固定开销都收在 `VmContext` 上，调用路径上不碰 thread-local、不做 RMW：
 
-- **寄存器池**由 `ThreadExecState` 私有持有。解释器和 JIT 通过 `take_registers` 领用寄存器文件，
-  `FrameGuard` / `enter_compiled` 在 pop **之后**用 `recycle_registers` 归还。池里的 `Vec` 长度为 0；
-  `take` 用 `resize(need, Null)` 把每个槽写一遍 `Null`（每次调用恰好一遍，不能省——帧一 push，GC 就扫
-  `regs[0..len)`，此前每个槽都必须是合法值）；`give` 只 `clear()`（`Value` 是 `Copy`，只改长度），容量以外的
-  旧位无人读取——池里的 `Vec` 不是根。上限 512 个。没进入过 `enter_frame` 的 `Frame`（入口拷参失败）直接释放。
+- **寄存器池**由 `ThreadExecState` 私有持有。解释器和 JIT 将借用的 `CallArgs` 交给
+  `prepare_registers`，在发布帧之前填入参数，其余槽初始化为 `Null`。帧退出根栈后才可归还。
+  空闲文件长度为零，以容量计费。小文件最多 64 槽，大文件最多 256 KiB，每类最多 512 个。
+  每个执行状态最多保留 2 MiB 空闲寄存器载荷，不含容器头与分配器开销。
 - **引擎入口 guard**（`exec/call/engine_guards.rs`）：两个 thread-local 要在 z42 代码运行期间指向当前 VM——
   `exec::ambient` 的堆（`Str::new` / `.into()` 从它分配，`str_meta` 缓存按它的 epoch 作用域）和
   `native-interop` 下 `exec::VmGuard` 管理的 `CURRENT_VM`（`z42_*` 导出函数经 `current_vm()` 找 VM）。
@@ -707,7 +706,7 @@ const_str(module, idx):
 > helper 用 `vm_ctx_ref(ctx)` 直接解引用，共享的 JIT 状态经 `ctx.jit()`（缓存的 `&TierApi`，`jit_rt(ctx)`）取。
 >
 > 寄存器池由 `VmContext` 的执行状态持有。`VmContext` 是所有 runtime-mutable 状态的唯一规范来源；
-> 仍是 thread-local 的只有引擎入口 guard 维护的 `CURRENT_VM` 与 ambient 堆指针（供拿不到 ctx 的
+> 调用入口仍用 thread-local，由引擎入口 guard 维护的 `CURRENT_VM` 与 ambient 堆指针（供拿不到 ctx 的
 > `z42_*` 导出函数与 `Str::new` 使用）。
 
 ### 为什么不预加载所有 stdlib
