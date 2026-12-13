@@ -319,3 +319,55 @@ fn reflected_member_retains_its_assembly_context() {
     let snapshot = registry.liveness_snapshot();
     assert_eq!(snapshot.retained_context(0, &member), Some(context));
 }
+
+#[test]
+fn reflection_scope_never_rebinds_a_private_declaration_to_the_entry_module() {
+    use crate::loader::{LoaderState, RuntimeLoader, FUSION_INPUTS};
+    use crate::loader::runtime::NoopLoadObserver;
+    use crate::metadata::{builtins::BuiltinCatalog, RuntimeState, ThreadRuntimeState};
+
+    static CATALOG: BuiltinCatalog = BuiltinCatalog::new(&[]);
+    let module = |names: &[&str]| {
+        let mut module = mk_module(names);
+        module.func_index.insert("Demo.A.get_Name".into(), 0);
+        module.functions.push(stub_function("Demo.A.get_Name"));
+        module
+    };
+    let state = LoaderState::new(Arc::new(crate::pal::fs::MemoryFs::new()), FUSION_INPUTS);
+    let metadata = RuntimeState::new(Some(Arc::new(module(&["Demo.A", "Demo.RootOnly"]))), &CATALOG);
+    let cache = ThreadRuntimeState::new();
+    let scope = |assembly| RuntimeLoader::new(&state, &metadata, &cache, &NoopLoadObserver)
+        .reflection_scope(assembly);
+    let root = scope(AssemblyId::ROOT);
+    let entry = root.resolve_type("Demo.A").unwrap();
+    assert!(root.resolve_type("Demo.RootOnly").is_some());
+    assert_eq!(root.resolve_function("Demo.A.get_Name").unwrap().assembly_row(), None);
+
+    let (context, assembly) = {
+        let mut registry = state.context_registry.lock();
+        let context = registry.create_collectible("plugin");
+        let assembly = registry.load_into(context, "dep", module(&["Demo.A"]));
+        (context, assembly)
+    };
+    let private = scope(assembly);
+    let local = private.resolve_type("Demo.A").unwrap();
+    assert!(!Arc::ptr_eq(&entry, &local));
+    assert!(Arc::ptr_eq(&local, &private.resolve_type("Demo.A").unwrap()));
+    assert!(private.resolve_type("Demo.RootOnly").is_none());
+    assert_eq!(private.resolve_function("Demo.A.get_Name").unwrap().assembly_row(), Some(0));
+    let probe = Arc::downgrade(&local);
+    drop(local);
+    {
+        let mut registry = state.context_registry.lock();
+        assert_eq!(registry.unload(context), UnloadOutcome::Marked);
+        let snapshot = registry.liveness_snapshot();
+        assert_eq!(registry.reclaim(&snapshot, &HashSet::new()).0, 1);
+    }
+    // The in-flight walk keeps its snapshot. A new walk cannot switch namespaces.
+    assert!(private.resolve_type("Demo.A").is_some());
+    drop(private);
+    assert!(probe.upgrade().is_none());
+    assert!(scope(assembly).resolve_type("Demo.A").is_none());
+    assert!(scope(assembly).resolve_function("Demo.A.get_Name").is_none());
+    assert!(Arc::ptr_eq(&entry, &root.resolve_type("Demo.A").unwrap()));
+}

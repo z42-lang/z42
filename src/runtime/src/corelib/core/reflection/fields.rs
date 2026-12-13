@@ -20,15 +20,8 @@ pub(crate) fn type_fields(ctx: &VmContext, ty: &Value) -> Result<Value, BuiltinE
     };
     let scopes = MemberScopes::new(ctx, ty, &td);
     let inst = instantiation_desc(ctx, ty);
-    let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(ty));
-    let module = ctx.loader().assembly_module(assembly);
-    let resolve_base = |c: &TypeDesc| {
-        let name = c.base_name.as_deref()?;
-        match &module {
-            Some(module) => module.type_registry.get(name).cloned(),
-            None => ctx.loader().resolve_type(name),
-        }
-    };
+    let assembly = scopes.resolution().assembly();
+    let resolve_base = |c: &TypeDesc| scopes.resolution().resolve_type(c.base_name.as_deref()?);
     // Field layout is base-first. Use declaration tags for exact substitution,
     // and keep the existing specialized layout fallback for legacy packages.
     let mut field_scopes = Vec::new();
