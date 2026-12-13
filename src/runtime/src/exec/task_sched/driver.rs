@@ -17,9 +17,8 @@ use std::sync::atomic::Ordering;
 
 use super::timer::{monotonic_ns, TimerTarget};
 use super::types::{
-    is_terminal_status, SyncWaiter, TaskEntry, WaitKind, PARK_PARKED, PARK_UNWINDING,
-    PARK_WOKEN_BEFORE_PARK, TASK_CANCELED, TASK_COMPLETED, TASK_FAULTED, TASK_RUNNING,
-    WAIT_CANCELED, WAIT_READY, WAIT_TIMEOUT, WAIT_WAITING,
+    is_terminal_status, SyncWaiter, TaskEntry, WaitKind, TASK_CANCELED, TASK_COMPLETED, TASK_FAULTED, TASK_RUNNING,
+    WAIT_CANCELED, WAIT_READY, WAIT_TIMEOUT,
 };
 use super::{read_task_field, write_task_field, TaskRuntime};
 
@@ -369,28 +368,8 @@ impl TaskRuntime {
                         cancel_shielded: ctx.exec().is_cancel_shielded(),
                     };
                 });
-                if slot_id == 0 {
+                if slot_id == 0 || !self.wait_slots.park(slot_id) {
                     ctx.exec().push_local_ready(task_id);
-                } else {
-                    let already_woken = self
-                        .wait_slots
-                        .with(slot_id, |slot| {
-                            slot.park_state
-                                .compare_exchange(
-                                    PARK_UNWINDING,
-                                    PARK_PARKED,
-                                    Ordering::AcqRel,
-                                    Ordering::Acquire,
-                                )
-                                .is_err()
-                        })
-                        .unwrap_or(true);
-                    if already_woken {
-                        self.wait_slots.with(slot_id, |slot| {
-                            slot.park_state.store(PARK_WOKEN_BEFORE_PARK, Ordering::Release);
-                        });
-                        ctx.exec().push_local_ready(task_id);
-                    }
                 }
             }
         }
@@ -525,18 +504,14 @@ impl TaskRuntime {
         let mut root_sync_waiter: Option<std::sync::Arc<SyncWaiter>> = None;
         if root_slot_id != 0 {
             let sw = std::sync::Arc::new(SyncWaiter::default());
-            self.attach_sync_waiter_to_slot(root_slot_id, std::sync::Arc::clone(&sw));
+            self.wait_slots.attach(root_slot_id, &sw);
             root_sync_waiter = Some(sw);
         }
 
         loop {
             self.poll_timers();
 
-            let root_ready = root_slot_id == 0
-                || self
-                    .wait_slots
-                    .with(root_slot_id, |s| s.outcome().0 != WAIT_WAITING)
-                    .unwrap_or(true);
+            let root_ready = self.wait_slots.ready(root_slot_id);
 
             if root_ready {
                 // A root yield gives a ready task a quantum, including the initial yield.
@@ -564,7 +539,7 @@ impl TaskRuntime {
                         root_slot_id = next_slot;
                         if root_slot_id != 0 {
                             let sw = std::sync::Arc::new(SyncWaiter::default());
-                            self.attach_sync_waiter_to_slot(root_slot_id, std::sync::Arc::clone(&sw));
+                            self.wait_slots.attach(root_slot_id, &sw);
                             root_sync_waiter = Some(sw);
                         }
                         continue;
@@ -638,24 +613,6 @@ impl TaskRuntime {
         ctx.exec().set_current_task_id(saved_task);
     }
 
-    fn attach_sync_waiter_to_slot(&self, slot_id: u64, sw: std::sync::Arc<SyncWaiter>) {
-        let already_won = self
-            .wait_slots
-            .with_mut(slot_id, |slot| {
-                if slot.outcome().0 != WAIT_WAITING {
-                    true
-                } else {
-                    slot.sync_waiter = Some(std::sync::Arc::clone(&sw));
-                    slot.park_state.store(PARK_PARKED, Ordering::Release);
-                    false
-                }
-            })
-            .unwrap_or(true);
-        if already_won {
-            sw.notify();
-        }
-    }
-
     fn wait_for_activity(
         &self,
         ctx: &VmContext,
@@ -664,11 +621,7 @@ impl TaskRuntime {
     ) {
         let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);
         let mut g = self.driver_lock.lock();
-        let root_done = root_slot_id == 0
-            || self
-                .wait_slots
-                .with(root_slot_id, |s| s.outcome().0 != WAIT_WAITING)
-                .unwrap_or(true);
+        let root_done = self.wait_slots.ready(root_slot_id);
         if root_done || !self.global_ready.lock().is_empty() {
             return;
         }
