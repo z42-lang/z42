@@ -20,10 +20,7 @@ pub(crate) fn member_declaring_type(ctx: &VmContext, this: &Value) -> Value {
     }
     let Some(qualified) = reflected_method_name(ctx, this) else { return Value::Null };
     let Some(owner) = declaration_owner_name(&qualified) else { return Value::Null };
-    let td = match ctx.loader().assembly_module(member_assembly_of(this)) {
-        Some(module) => module.type_registry.get(owner).cloned(),
-        None => ctx.loader().resolve_type(owner),
-    };
+    let td = ctx.loader().reflection_scope(member_assembly_of(this)).resolve_type(owner);
     td.map_or(Value::Null, wrap)
 }
 

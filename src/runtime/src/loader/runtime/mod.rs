@@ -23,17 +23,26 @@ pub struct RuntimeLoader<'a> {
     events: &'a dyn ModuleLoadObserver,
 }
 
-/// A function [`RuntimeLoader::resolve_function`] found: the entry module's own definition,
-/// or one a package provides.
+/// Function lookup preserves private assembly rows for reflection member identity.
 pub(crate) enum NamedFunction<'a> {
     Entry(&'a Function),
+    Assembly(usize, &'a Function),
     Loaded(Arc<Function>),
+}
+
+impl NamedFunction<'_> {
+    pub(crate) fn assembly_row(&self) -> Option<usize> {
+        match self {
+            Self::Assembly(row, _) => Some(*row),
+            _ => None,
+        }
+    }
 }
 
 impl AsRef<Function> for NamedFunction<'_> {
     fn as_ref(&self) -> &Function {
         match self {
-            Self::Entry(function) => function,
+            Self::Entry(function) | Self::Assembly(_, function) => function,
             Self::Loaded(function) => function,
         }
     }
@@ -65,6 +74,7 @@ impl<'a> RuntimeLoader<'a> {
     }
 }
 mod contexts;
+pub(crate) use contexts::ReflectionScope;
 mod modules;
 
 impl RuntimeLoader<'_> {

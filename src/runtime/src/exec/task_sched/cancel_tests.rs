@@ -1,5 +1,5 @@
 use super::super::{
-    TaskRuntime, timer::TimerAction,
+    TaskRuntime, timer::{TimerAction, TimerTarget},
     types::{WaitKind, WaitSlot, WAIT_CANCELED, WAIT_TIMEOUT, WAIT_WAITING},
 };
 
@@ -252,7 +252,7 @@ fn detached_cascade_preserves_callbacks_and_respects_intervening_slot_winners() 
     let work = rt.cancellation.cascade(root);
     assert!(rt.cancellation.is_canceled(child));
     assert_eq!(rt.pop_fired_callback(), 0);
-    assert_eq!(rt.wait_slots.with(first, |slot| slot.outcome().0), Some(WAIT_WAITING));
+    assert_eq!(rt.wait_slots.outcome(first), Some((WAIT_WAITING, 0)));
     assert!(!rt.cancellation.register_callback(child, 4));
     assert!(!rt.cancellation.bind_wait(child, rt.alloc_id()));
     assert!(rt.cancel_node_cascade(root).is_empty());

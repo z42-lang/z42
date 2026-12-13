@@ -180,7 +180,7 @@ pub(crate) mod typed {
         ctx.core()
             .exec()
             .task_runtime
-            .scope_harvest_faults(ctx, scope_id as u64)
+            .scope_harvest_faults(ctx.heap(), scope_id as u64)
     }
 
     #[builtin(name = "__task_scope_cleanup_error_count")]
@@ -274,7 +274,7 @@ pub(crate) mod typed {
         task: &Value,
     ) -> Result<i64, BuiltinError> {
         let rt = &ctx.core().exec().task_runtime;
-        rt.wait_single_settled(rt, ctx, task).map(|v| v as i64)
+        rt.wait_single_settled(ctx, task).map(|v| v as i64)
     }
 
     #[builtin(name = "__task_wait_any_settled")]
@@ -283,7 +283,7 @@ pub(crate) mod typed {
         tasks: &Value,
     ) -> Result<i64, BuiltinError> {
         let rt = &ctx.core().exec().task_runtime;
-        rt.wait_any_settled(rt, ctx, tasks)
+        rt.wait_any_settled(ctx, tasks)
     }
 
     #[builtin(name = "__task_find_first_completed")]
@@ -299,7 +299,7 @@ pub(crate) mod typed {
     pub(crate) fn task_delay(ctx: &VmContext, millis: i64) -> Result<(), BuiltinError> {
         let m = module_arc(ctx)?;
         let rt = &ctx.core().exec().task_runtime;
-        rt.delay(rt, ctx, m.as_ref(), millis)
+        rt.delay(ctx, m.as_ref(), millis)
     }
 
     #[builtin(name = "__task_run_blocking")]
@@ -377,7 +377,7 @@ pub(crate) mod typed {
     pub(crate) fn cancel_node_cancel_after(ctx: &VmContext, node_id: i64, millis: i64) {
         if node_id > 0 {
             let rt = &ctx.core().exec().task_runtime;
-            rt.schedule_cancel_after(rt, node_id as u64, millis);
+            rt.schedule_cancel_after(node_id as u64, millis);
         }
     }
 
@@ -500,7 +500,7 @@ pub(crate) mod typed {
     ) -> Result<i64, BuiltinError> {
         let m = module_arc(ctx)?;
         let rt = &ctx.core().exec().task_runtime;
-        rt.wait_signals(rt, ctx, m.as_ref(), monitors, epochs, selector_deadline_ns)
+        rt.wait_signals(ctx, m.as_ref(), monitors, epochs, selector_deadline_ns)
             .map(|v| v as i64)
     }
 }

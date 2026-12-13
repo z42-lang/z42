@@ -211,9 +211,9 @@ fn closing_scope_rejects_new_children() {
     let rt = TaskRuntime::new();
     let id = rt.scope_new(&ctx, false) as u64;
     rt.scope_join(&ctx, id).unwrap();
-    assert!(!rt.attach_child(id, 7));
-    rt.scope_harvest_faults(&ctx, id);
-    assert_eq!(rt.scope_cancel_node(id), None);
+    assert!(!rt.scopes.attach_child(id, 7));
+    rt.scope_harvest_faults(ctx.heap(), id);
+    assert_eq!(rt.scopes.cancel_node(id), None);
 }
 
 fn empty_module() -> crate::metadata::Module {
@@ -250,8 +250,9 @@ fn failed_start_releases_task_and_scope_without_managed_fault() {
     assert_eq!(rt.task_status(id), super::TASK_FAULTED as i32);
     assert_eq!(rt.take_and_cleanup_wait_slot(slot).unwrap().outcome(), (WAIT_READY, 3));
     assert!(ctx.heap().read_root(root).is_none());
-    assert_eq!(rt.scopes.with(scope, |s| s.active_children), Some(0));
-    assert_eq!(rt.scope_harvest_faults(&ctx, scope), Value::Null);
+    assert!(rt.scopes.drained(scope));
+    assert!(rt.scopes.cancel_node(scope).is_some());
+    assert_eq!(rt.scope_harvest_faults(ctx.heap(), scope), Value::Null);
     assert_eq!(rt.cancellation.diagnostic_len(), Some(0));
 }
 
@@ -333,7 +334,7 @@ fn vm_cost_stale_signal() {
         roots.pin(epochs);
         let start = std::time::Instant::now();
         for _ in 0..(262_144 / n) {
-            std::hint::black_box(rt.wait_signals(&rt, &ctx, &module, &monitors, &epochs, 0).unwrap());
+            std::hint::black_box(rt.wait_signals(&ctx, &module, &monitors, &epochs, 0).unwrap());
         }
         println!("stale {n} {:?}", start.elapsed());
     }
@@ -385,9 +386,9 @@ fn signal_wait_skips_invalid_pairs_and_cleans_up_stale_subscription() {
     roots.pin(monitors);
     let epochs = ctx.heap().alloc_array(vec![Value::I64(-1), Value::Null, Value::I64(-1)]);
     roots.pin(epochs);
-    assert!(matches!(rt.wait_signals(&rt, &ctx, &module, &monitors, &Value::Null, 0),
+    assert!(matches!(rt.wait_signals(&ctx, &module, &monitors, &Value::Null, 0),
         Err(super::BuiltinError::Argument(_))));
-    assert_eq!(rt.wait_signals(&rt, &ctx, &module, &monitors, &epochs, 0).unwrap(), 1);
+    assert_eq!(rt.wait_signals(&ctx, &module, &monitors, &epochs, 0).unwrap(), 1);
     assert_eq!(rt.wait_slots.diagnostic_len(), Some(0));
     assert!(!ctx.exec().has_async_cont());
 }
@@ -413,7 +414,7 @@ fn vm_cost_selector_retry() {
         roots.pin(epochs);
         let start = std::time::Instant::now();
         for _ in 0..(262_144 / n) {
-            std::hint::black_box(rt.wait_signals(&rt, &ctx, &module, &monitors, &epochs, 0).unwrap());
+            std::hint::black_box(rt.wait_signals(&ctx, &module, &monitors, &epochs, 0).unwrap());
         }
         println!("retry {n} {:?} runtime weak refs {}", start.elapsed(), Arc::weak_count(&rt));
         let owner = ExecOwner::Task(101);
@@ -443,14 +444,14 @@ fn quiet_monitor_releases_retired_selectors_and_still_wakes_the_live_slot() {
     roots.pin(fresh);
     let baseline = Arc::weak_count(&rt);
     for _ in 0..64 {
-        assert_eq!(rt.wait_signals(&rt, &ctx, &module, &monitors, &stale, 0).unwrap(), 1);
+        assert_eq!(rt.wait_signals(&ctx, &module, &monitors, &stale, 0).unwrap(), 1);
         assert!(!ctx.exec().has_async_cont());
         assert_eq!(Arc::weak_count(&rt), baseline);
     }
     for winner in [WAIT_CANCELED, WAIT_TIMEOUT, WAIT_READY] {
-        rt.wait_signals(&rt, &ctx, &module, &monitors, &fresh, 0).unwrap();
+        rt.wait_signals(&ctx, &module, &monitors, &fresh, 0).unwrap();
         assert!(ctx.exec().take_async_cont().is_some());
-        let ids = rt.wait_slots.collect_ids(|_| true);
+        let ids = rt.wait_slots.ids();
         assert_eq!(ids.len(), 1);
         if winner == WAIT_READY {
             let owner = ExecOwner::Task(101);
@@ -462,4 +463,52 @@ fn quiet_monitor_releases_retired_selectors_and_still_wakes_the_live_slot() {
         assert_eq!(rt.take_and_cleanup_wait_slot(ids[0]).unwrap().outcome(), (winner, 0));
         assert_eq!(Arc::weak_count(&rt), baseline);
     }
+}
+
+#[test]
+fn wait_registry_assigns_resume_to_exactly_one_side_of_park() {
+    let early = TaskRuntime::new();
+    let late = TaskRuntime::new();
+    let id = early.alloc_id();
+    assert_eq!(id, late.alloc_id());
+    for rt in [&early, &late] {
+        rt.wait_slots.insert(id, WaitSlot::new(17, WaitKind::Delay, 0, None));
+        assert!(!rt.wait_slots.ready(id));
+    }
+    assert!(early.win_wait_slot(id, WAIT_READY, 4));
+    assert!(!early.wait_slots.park(id));
+    assert!(early.global_ready.lock().is_empty());
+    assert!(!late.wait_slots.ready(id));
+
+    assert!(late.wait_slots.park(id));
+    assert!(late.win_wait_slot(id, WAIT_TIMEOUT, 7));
+    assert!(!late.win_wait_slot(id, WAIT_CANCELED, 0));
+    assert_eq!(late.global_ready.lock().pop_front(), Some(17));
+    assert!(late.global_ready.lock().is_empty());
+    assert_eq!(early.take_and_cleanup_wait_slot(id).unwrap().outcome(), (WAIT_READY, 4));
+    assert_eq!(late.take_and_cleanup_wait_slot(id).unwrap().outcome(), (WAIT_TIMEOUT, 7));
+    assert!(late.wait_slots.ready(id));
+    assert!(!late.wait_slots.park(id));
+    assert!(!late.win_wait_slot(id, WAIT_READY, 0));
+}
+
+#[test]
+fn sync_waiter_is_notified_before_or_after_registration_and_after_removal() {
+    use super::types::SyncWaiter;
+    let rt = TaskRuntime::new();
+    let id = rt.alloc_id();
+    rt.wait_slots.insert(id, WaitSlot::new(0, WaitKind::Delay, 0, None));
+    let first = Arc::new(SyncWaiter::default());
+    rt.wait_slots.attach(id, &first);
+    assert!(!first.notified());
+    assert!(rt.win_wait_slot(id, WAIT_READY, 0));
+    assert!(first.notified());
+    let late = Arc::new(SyncWaiter::default());
+    rt.wait_slots.attach(id, &late);
+    assert!(late.notified());
+    drop(rt.take_and_cleanup_wait_slot(id).unwrap());
+    let missing = Arc::new(SyncWaiter::default());
+    rt.wait_slots.attach(id, &missing);
+    assert!(missing.notified());
+    assert!(rt.global_ready.lock().is_empty());
 }
