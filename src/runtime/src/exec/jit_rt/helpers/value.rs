@@ -86,17 +86,16 @@ pub(crate) unsafe extern "C" fn jit_str_concat(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
 ) -> u8 {
-    match (&(*frame).regs[a as usize], &(*frame).regs[b as usize]) {
-        (Value::Str(sa), Value::Str(sb)) => {
-            // fuse-str-concat-alloc: one fused GC block, no intermediate `format!` String.
-            let s = vm_ctx_ref(ctx).heap().alloc_str_concat2(sa, sb);
-            (*frame).regs[dst as usize] = Value::Str(s);
-            0
-        }
-        (va, vb) => {
-            set_exception(vm_ctx_ref(ctx), Value::Str(format!("StrConcat: expected two strings, got {:?} and {:?}", va, vb).into()));
-            1
-        }
+    let regs = &(*frame).regs;
+    let result = (|| {
+        let a = crate::exec::ops::scalar::reg_ref(regs, a)?;
+        let b = crate::exec::ops::scalar::reg_ref(regs, b)?;
+        crate::exec::ops::scalar::reg_ref(regs, dst)?;
+        crate::exec::ops::stringify::concat_strings(vm_ctx_ref(ctx).heap(), a, b)
+    })();
+    match result {
+        Ok(value) => { (*frame).regs[dst as usize] = value; 0 }
+        Err(error) => super::raise(ctx, error.into()),
     }
 }
 
@@ -123,7 +122,15 @@ pub(crate) unsafe extern "C" fn jit_to_str_u64(
 pub(crate) unsafe extern "C" fn jit_to_str(
     frame: *mut JitFrame, ctx: *const VmContext, dst: u32, src: u32,
 ) -> u8 {
-    let val = &(*frame).regs[src as usize];
+    // Check both slots before invoking user code. The source may alias the destination.
+    let regs = &(*frame).regs;
+    let val = match crate::exec::ops::scalar::reg_ref(regs, src) {
+        Ok(value) => value,
+        Err(error) => return super::raise(ctx, error.into()),
+    };
+    if let Err(error) = crate::exec::ops::scalar::reg_ref(regs, dst) {
+        return super::raise(ctx, error.into());
+    }
     if let Value::Object(rc) = val {
         let type_desc = rc.clone_type_desc();
         let func_name_opt = type_desc.vtable_index.get("ToString")
@@ -135,8 +142,7 @@ pub(crate) unsafe extern "C" fn jit_to_str(
                 let ret = match call_entry(vm_ctx_ref(ctx), entry, callee) {
                     NativeOutcome::Returned(ret) => ret,
                     NativeOutcome::Suspended => {
-                        set_exception(vm_ctx_ref(ctx), Value::Str("ToString cannot suspend".into()));
-                        return 1;
+                        return super::raise(ctx, anyhow::anyhow!("ToString cannot suspend").into());
                     }
                     NativeOutcome::Threw => return 1,
                 };

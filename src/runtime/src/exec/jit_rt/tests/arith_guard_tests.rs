@@ -346,3 +346,38 @@ fn guarded_add_rejects_broken_tags_and_preserves_unsigned_formatting() {
         assert!(crate::exec::stack_guard::is_fatal(&vm));
     }
 }
+
+#[test]
+fn invalid_string_operations_are_internal_and_preserve_destination() {
+    use crate::exec::jit_rt::{helpers::value::{jit_str_concat, jit_to_str}, runtime::frame::JitFrame};
+    for (dst, a, b) in [(0, 0, Some(1)), (0, 99, Some(1)), (0, 1, Some(99)),
+                        (99, 1, Some(1)), (0, 99, None), (99, 1, None)] {
+        let vm = VmContext::new();
+        let mut frame = JitFrame::new(&vm, 2, &[Value::I64(42), s!("ok")]);
+        // SAFETY: frame and VM outlive the call. Register indices are checked by the helpers.
+        let status = unsafe {
+            match b {
+                Some(b) => jit_str_concat(&mut frame, &*vm, dst, a, b),
+                None => jit_to_str(&mut frame, &*vm, dst, a),
+            }
+        };
+        assert_eq!(status, 1);
+        assert_eq!(frame.regs[0], Value::I64(42));
+        assert!(crate::exec::stack_guard::is_fatal(&vm));
+        let Some(Value::Str(message)) = vm.exec().take_exception() else { panic!("missing failure") };
+        assert!(message.contains(if a == 0 { "expected two strings" } else { "%99" }));
+    }
+}
+
+#[test]
+fn string_helpers_allow_in_place_writes() {
+    use crate::exec::jit_rt::{helpers::value::{jit_str_concat, jit_to_str}, runtime::frame::JitFrame};
+    let vm = VmContext::new();
+    let mut frame = JitFrame::new(&vm, 2, &[Value::I64(42), s!("!")]);
+    // SAFETY: the slots are valid and the VM and frame outlive both calls.
+    unsafe {
+        assert_eq!(jit_to_str(&mut frame, &*vm, 0, 0), 0);
+        assert_eq!(jit_str_concat(&mut frame, &*vm, 1, 0, 1), 0);
+    }
+    assert!(matches!(&frame.regs[1], Value::Str(s) if s.as_str() == "42!"));
+}

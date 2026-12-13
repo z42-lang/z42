@@ -31,6 +31,15 @@ pub fn with_obj_str<R>(
     Ok(out)
 }
 
+/// Strict StrConcat does not invoke user code or coerce non-string values.
+#[inline]
+pub(crate) fn concat_strings(heap: &crate::gc::Heap, a: &Value, b: &Value) -> Result<Value> {
+    match (a, b) {
+        (Value::Str(sa), Value::Str(sb)) => Ok(Value::Str(heap.alloc_str_concat2(sa, sb))),
+        _ => anyhow::bail!("StrConcat: expected two strings, got {:?} and {:?}", a, b),
+    }
+}
+
 /// Concatenate one string and a non-string value without allocating an intermediate
 /// string. A bare host without a module can only use the value formatter.
 #[inline]

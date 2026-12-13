@@ -208,14 +208,8 @@ pub(super) fn shr(frame: &mut Frame, dst: u32, a: u32, b: u32, u64dom: bool) -> 
 
 #[inline(never)] // 热循环布局：留在 exec_function_body 之外（见 exec_instr.rs 模块注释）
 pub(super) fn str_concat(ctx: &VmContext, frame: &mut Frame, dst: u32, a: u32, b: u32) -> Result<()> {
-    // fuse-str-concat-alloc: borrow both operands as `&str` and allocate the
-    // concatenation as a single fused GC block — no per-operand `str_val` String
-    // clone, no intermediate `format!` String (was 4 allocations, now 1).
-    let s = match (frame.get(a)?, frame.get(b)?) {
-        (Value::Str(sa), Value::Str(sb)) => ctx.heap().alloc_str_concat2(sa, sb),
-        (va, vb) => bail!("StrConcat: expected two strings, got {:?} and {:?}", va, vb),
-    };
-    frame.set(dst, Value::Str(s));
+    let result = crate::exec::ops::stringify::concat_strings(ctx.heap(), frame.get(a)?, frame.get(b)?)?;
+    frame.set(dst, result);
     Ok(())
 }
 
