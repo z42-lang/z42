@@ -64,6 +64,35 @@ pub(crate) fn push_park_sentinel(ctx: &VmContext, wait_slot_id: u64) -> Result<(
     Ok(())
 }
 
+pub(crate) enum Suspension<'a> {
+    Call(&'a [u32]),
+    AwaitTask,
+}
+
+impl Suspension<'_> {
+    fn resume_info(
+        &self,
+        stamp: u32,
+        instruction: usize,
+        regs: &[Value],
+        offset: impl FnOnce(usize) -> u32,
+    ) -> (u32, bool) {
+        match self {
+            Self::Call(args) => {
+                let site = if stamp == u32::MAX {
+                    offset(instruction.saturating_sub(1))
+                } else {
+                    stamp
+                };
+                let raw = args.first().and_then(|&r| regs.get(r as usize));
+                (site, matches!(raw, Some(Value::StructRef { .. })))
+            }
+            // BoundConvert unboxes the awaited result, even if a prior call stamped the frame.
+            Self::AwaitTask => (offset(instruction), false),
+        }
+    }
+}
+
 /// Capture an interpreter or JIT activation frame at a suspend site and link it
 /// onto the tail of the currently unwinding `Continuation` chain.
 #[allow(clippy::too_many_arguments)]
@@ -72,9 +101,9 @@ pub(crate) fn capture_frame(
     func: &Function,
     block_idx: usize,
     suspend_instr_idx: usize,
-    call_site_offset: u32,
+    stamp: u32,
     dst_reg: u32,
-    raw_val: Value,
+    suspension: Suspension<'_>,
     regs: &[Value],
     method_type_args: &[String],
 ) -> Result<()> {
@@ -84,7 +113,9 @@ pub(crate) fn capture_frame(
     let mut pins = ctx.heap().pinned_roots();
     pins.pin(Value::Object(head));
 
-    let expects_sret = matches!(raw_val, Value::StructRef { .. });
+    let (call_site_offset, expects_sret) = suspension.resume_info(
+        stamp, suspend_instr_idx, regs, |i| func.linear_offset(block_idx as u32, i as u32),
+    );
     let return_sret_reg =
         (func.method_flags & METHOD_FLAG_SRET != 0).then_some(func.param_count as u32);
     let live_regs = func.live_regs_after_suspend(block_idx, suspend_instr_idx);

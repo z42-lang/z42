@@ -1,4 +1,4 @@
-use super::{resume_continuation_step, ContinuationStep};
+use super::{resume_continuation_step, ContinuationStep, Suspension};
 use crate::exec::outcome::ExecOutcome;
 use crate::metadata::{Function, Module};
 use crate::object::{continuation_next, ObjRef, Value};
@@ -269,4 +269,17 @@ fn jit_suspend_inside_try_catch_bypasses_catch_and_resumes_cleanly() {
     );
     let resumed = super::block_on_continuation(&vm, &m).expect("resumes to completion");
     assert!(matches!(resumed, ExecOutcome::Returned(Some(Value::I64(77)))));
+}
+
+#[test]
+fn call_uses_stamp_or_previous_instruction_and_first_argument_only() {
+    let regs = [Value::Null, Value::StructRef { idx: 0, frame_id: 1 }];
+    let offset = |i: usize| 100 + i as u32;
+    let call = Suspension::Call(&[1]);
+    assert_eq!(call.resume_info(0, 4, &regs, |_| unreachable!()), (0, true));
+    assert_eq!(call.resume_info(u32::MAX, 4, &regs, offset), (103, true));
+    for args in [&[][..], &[0, 1], &[2]] {
+        assert_eq!(Suspension::Call(args).resume_info(u32::MAX, 0, &regs, offset), (100, false));
+    }
+    assert_eq!(Suspension::AwaitTask.resume_info(7, 4, &regs, offset), (104, false));
 }
