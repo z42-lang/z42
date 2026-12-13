@@ -56,9 +56,8 @@ impl<'a> JitFrame<'a> {
     /// pool (all `Null`). The first `args.len()` registers are initialised with
     /// the call arguments.
     pub fn new(vm: &VmContext, max_reg: usize, args: &[Value]) -> Self {
-        let regs = vm.exec().prepare_registers(max_reg + 1, CallArgs::Values(args))
-            .expect("JIT call requires valid argument registers");
-        Self::with_regs(regs)
+        Self::prepare(vm.exec(), max_reg, CallArgs::Values(args))
+            .expect("contiguous arguments have no register indices")
     }
 
     /// add-osr-loop-tiering: build a JitFrame from an interpreter frame's live
@@ -72,31 +71,12 @@ impl<'a> JitFrame<'a> {
         Self::new(vm, max_reg, interp_regs)
     }
 
-    /// Allocate a frame and fill its first registers directly from the caller's
-    /// register file, indexed by `arg_indices`. Avoids the intermediate
-    /// `Vec<Value>` collect + the resulting double-clone that `new(_, &args)`
-    /// incurs on the hot `jit_call` path (perf: per-call malloc/free + one of
-    /// two arg clones eliminated; reg Vec still pooled). Each argument is cloned
-    /// exactly once (caller reg → callee reg).
-    pub fn new_args_from(
-        vm: &VmContext, max_reg: usize, caller_regs: &[Value], arg_indices: &[u32],
-    ) -> Self {
-        let regs = vm.exec().prepare_registers(max_reg + 1, CallArgs::Registers { regs: caller_regs, indices: arg_indices })
-            .expect("JIT call requires valid argument registers");
-        Self::with_regs(regs)
-    }
-
-    /// Like `new_args_from`, but for a method call: register 0 is the receiver
-    /// (`this`), and registers `1..` are the positional args read from the
-    /// caller's register file via `arg_indices`. Avoids the
-    /// `vec![obj]` + `append(extra_args)` two-Vec dance on the hot `jit_vcall`
-    /// path. The receiver is moved in (already cloned by the caller).
-    pub fn new_method_args_from(
-        vm: &VmContext, max_reg: usize, receiver: Value, caller_regs: &[Value], arg_indices: &[u32],
-    ) -> Self {
-        let regs = vm.exec().prepare_registers(max_reg + 1, CallArgs::Receiver { receiver, regs: caller_regs, indices: arg_indices })
-            .expect("JIT call requires valid argument registers");
-        Self::with_regs(regs)
+    /// Fill a native frame directly from borrowed inputs, before publishing it.
+    #[inline]
+    pub(in crate::exec::jit_rt) fn prepare(
+        exec: &crate::exec::ThreadExecState, max_reg: usize, args: CallArgs<'_>,
+    ) -> anyhow::Result<Self> {
+        exec.prepare_registers(max_reg + 1, args).map(Self::with_regs)
     }
 
     /// Wrap an already-sized, already-filled register file. `regs` must not be

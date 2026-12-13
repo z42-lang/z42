@@ -3,7 +3,7 @@
 //! `catch` / `finally` do not intercept it. Runs z42vm in a child process on the
 //! `embedding_hello` fixture's `DeepMain` (unbounded recursion).
 
-#![cfg(z42_have_embedding_hello)]
+#![cfg(feature = "z42-test-fixtures")]
 
 use std::path::Path;
 use std::process::Command;
@@ -16,7 +16,7 @@ fn assert_fatal(mode: &str) {
         "embedding fixture needs {}; run `xtask build stdlib`",
         corelib.display()
     );
-    let zbc = Path::new(env!("OUT_DIR")).join("embedding_hello.zbc");
+    let zbc = Path::new(env!("Z42_TEST_FIXTURE_DIR")).join("embedding_hello.zbc");
     let out = Command::new(env!("CARGO_BIN_EXE_z42vm"))
         .args(["--mode", mode])
         .arg(&zbc)
