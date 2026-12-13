@@ -79,7 +79,7 @@ TierApi 拥有后端实现并缓存 OSR 阈值。编译槽、编译器、OSR 入
 
 `JitHead.jit` 缓存中立 header 指针。`current_tier` 和 `refresh_tier` 都接收当前 `VmContext`，由它取得缓存槽和所属 Core 的注册表。发布使用 Release，读取使用 Acquire。构造、安装和已有线程进入栈底帧时更新缓存。`exec::push_frame` 通过同一个上下文访问帧栈、安装活动 VM 和堆，并刷新 tier。OSR 后跳计数和阈值比较内联，实际交接才调用注册方法；ref/out 拒绝、frame_id、已有双帧记录和 jit_native_from_interp 增长条件保持。
 
-共享 Call/FnRef 的加载绑定在 `exec/ops/call.rs`；ToString 在 `exec/ops/stringify.rs` 并通过 Engine 执行；加载期融合规则和计划类型在 `crates/z42-interp/src/lib.rs`。该 crate 只依赖 `z42-zpkg`。
+共享 Call/FnRef 的加载绑定在 `exec/ops/call.rs`；ToString 在 `exec/ops/stringify.rs` 并通过 Engine 执行；加载期融合规则和计划类型在 `crates/z42-interp/src/lib.rs`。该 crate 只依赖 `z42-zpkg`。其 `control.rs` 解码未融合的终结指令，返回分支目标或返回值、异常所在的寄存器。Core 负责读取条件、按需解析标签、执行 ref 写回及处理回边安全点。
 
 对象能力契约位于 `object/protocol.rs`。`ObjectProtocol<Context, Error>` 只保存四个函数指针，
 上下文和错误类型由装配者选择，不引用具体 VM 或执行层。corelib 提供 GetType、默认文本和 Type 构造回调，
