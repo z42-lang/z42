@@ -278,71 +278,6 @@ fn execute_blocks<const DEBUG: bool>(
             }
         }
 
-        #[cfg(not(debug_assertions))]
-        {
-            if let Some(tail) = fused {
-                if let Some(outcome) = step_fused::<DEBUG>(ctx, module, func, frame, tail, &mut block_idx)? {
-                    return Ok(outcome);
-                }
-                continue 'exec;
-            }
-
-            #[cfg(feature = "debugger-hooks")]
-            if DEBUG {
-                let (backend, thread) = debugger.expect("debug execution requires an attached backend");
-                crate::exec::engine::probe_debugger(ctx, backend, thread, func, &frame.regs, block_idx as u32, n_instr as u32);
-            }
-            match &block.terminator {
-                Terminator::Ret { reg: None } => {
-                    run_ref_writebacks(frame, ctx)?;
-                    return Ok(ExecOutcome::Returned(None));
-                }
-                Terminator::Ret { reg: Some(r) } => {
-                    let ret_val = frame.get(*r)?.clone();
-                    run_ref_writebacks(frame, ctx)?;
-                    return Ok(ExecOutcome::Returned(Some(ret_val)));
-                }
-                Terminator::Br { label } => {
-                    let target = match func.branch_targets.get(block_idx) {
-                        Some(BranchTargets::Br(t)) => *t,
-                        _ => label_target(&func.block_index, label)?,
-                    };
-                    if target <= block_idx {
-                        crate::threads::safepoint::check_safepoint(ctx);
-                        if let Some(outcome) = try_osr::<DEBUG>(ctx, frame, func, target) {
-                            return outcome;
-                        }
-                    }
-                    block_idx = target;
-                }
-                Terminator::BrCond { cond, true_label, false_label } => {
-                    let go_true = match frame.get(*cond)? {
-                        Value::Bool(b) => *b,
-                        other => return Err(brcond_type_error(other)),
-                    };
-                    let target = match func.branch_targets.get(block_idx) {
-                        Some(BranchTargets::BrCond(t, f)) => if go_true { *t } else { *f },
-                        _ => label_target(&func.block_index, if go_true { true_label } else { false_label })?,
-                    };
-                    if target <= block_idx {
-                        crate::threads::safepoint::check_safepoint(ctx);
-                        if let Some(outcome) = try_osr::<DEBUG>(ctx, frame, func, target) {
-                            return outcome;
-                        }
-                    }
-                    block_idx = target;
-                }
-                Terminator::Throw { reg } => {
-                    let val = frame.get(*reg)?.clone();
-                    match throw_here(ctx, module, func, frame, block_idx, val)? {
-                        Unwind::Catch(target) => block_idx = target,
-                        Unwind::Propagate(val) => return Ok(ExecOutcome::Thrown(val)),
-                    }
-                }
-            }
-        }
-
-        #[cfg(debug_assertions)]
         if let Some(outcome) = step_block_tail::<DEBUG>(
             ctx,
             module,
@@ -393,6 +328,14 @@ fn step_fused<const DEBUG: bool>(
             target
         }
     };
+    take_branch::<DEBUG>(ctx, frame, func, block_idx, target)
+}
+
+/// Poll and offer OSR only on back-edges, after the branch operands are committed.
+#[inline(always)]
+fn take_branch<const DEBUG: bool>(
+    ctx: &VmContext, frame: &mut Frame, func: &Function, block_idx: &mut usize, target: usize,
+) -> Result<Option<ExecOutcome>> {
     if target <= *block_idx {
         crate::threads::safepoint::check_safepoint(ctx);
         if let Some(outcome) = try_osr::<DEBUG>(ctx, frame, func, target) {
@@ -445,14 +388,7 @@ fn step_block_tail<const DEBUG: bool>(
                 Some(BranchTargets::Br(t)) => *t,
                 _ => label_target(&func.block_index, label)?,
             };
-            if target <= cur_block {
-                crate::threads::safepoint::check_safepoint(ctx);
-                if let Some(outcome) = try_osr::<DEBUG>(ctx, frame, func, target) {
-                    return outcome.map(Some);
-                }
-            }
-            *block_idx = target;
-            Ok(None)
+            take_branch::<DEBUG>(ctx, frame, func, block_idx, target)
         }
         Terminator::BrCond { cond, true_label, false_label } => {
             let go_true = match frame.get(*cond)? {
@@ -463,14 +399,7 @@ fn step_block_tail<const DEBUG: bool>(
                 Some(BranchTargets::BrCond(t, f)) => if go_true { *t } else { *f },
                 _ => label_target(&func.block_index, if go_true { true_label } else { false_label })?,
             };
-            if target <= cur_block {
-                crate::threads::safepoint::check_safepoint(ctx);
-                if let Some(outcome) = try_osr::<DEBUG>(ctx, frame, func, target) {
-                    return outcome.map(Some);
-                }
-            }
-            *block_idx = target;
-            Ok(None)
+            take_branch::<DEBUG>(ctx, frame, func, block_idx, target)
         }
         Terminator::Throw { reg } => {
             let val = frame.get(*reg)?.clone();
