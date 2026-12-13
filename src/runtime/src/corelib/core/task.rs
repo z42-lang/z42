@@ -125,7 +125,7 @@ pub(crate) fn spawn_run_blocking(
             }
         })
         .map_err(|e| {
-            rt.abandon_worker_promise(ctx, task_id);
+            rt.abandon_worker_promise(ctx.heap(), task_id);
             BuiltinError::Exception {
                 class: "Std.Threading.ThreadException",
                 message: format!("__task_run_blocking: cannot create worker thread: {e}"),

@@ -168,10 +168,7 @@ impl TaskRuntime {
             heap.unpin_root(eroot);
         }
         for child_id in scope.children {
-            self.tasks.remove_if(child_id, |task| {
-                task.scope_id = 0;
-                task.handle_collected
-            });
+            self.tasks.release_scope(child_id);
         }
 
         if unobserved.is_empty() {

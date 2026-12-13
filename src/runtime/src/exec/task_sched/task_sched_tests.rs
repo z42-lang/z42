@@ -108,13 +108,59 @@ fn task_fixture(ctx: &crate::vm::VmContext, id: i64) -> crate::object::Value {
     use crate::zpkg::NameIndex;
     let mut field_index = NameIndex::new();
     field_index.insert("_id".into(), 0);
+    field_index.insert("_result".into(), 1);
     let td = Arc::new(TypeDesc {
         class_flags: 0, visibility: 0, name: "Task".into(), base_name: None,
-        fields: vec![FieldSlot { name: "_id".into(), type_tag: "long".into(), visibility: 0 }],
+        fields: vec![
+            FieldSlot { name: "_id".into(), type_tag: "long".into(), visibility: 0 },
+            FieldSlot { name: "_result".into(), type_tag: "long".into(), visibility: 0 },
+        ],
         field_index, vtable: Vec::new(), vtable_index: NameIndex::new(),
         cold: None, id: TypeId::UNRESOLVED,
     });
-    ctx.heap().alloc_object(td, vec![Value::I64(id)], NativeData::None)
+    ctx.heap().alloc_object(td, vec![Value::I64(id), Value::Null], NativeData::None)
+}
+
+#[test]
+fn completion_claim_rolls_back_and_publishes_late_subscribers_once() {
+    use crate::object::Value;
+    let ctx = crate::vm::VmContext::new();
+    let rt = Arc::new(TaskRuntime::new());
+    let task = task_fixture(&ctx, 0);
+    let id = rt.promise_new(&ctx, &task, true).unwrap() as u64;
+    let before = rt.tasks.cutoff();
+    let claim = rt.tasks.claim(id, true).unwrap();
+    assert!(rt.tasks.claim(id, true).is_none());
+    assert!(rt.tasks.subscribe(id, 10, 7));
+    assert_eq!(rt.task_status(id), super::TASK_RUNNING as i32);
+    drop(claim);
+    assert_eq!(rt.tasks.cutoff(), before);
+
+    let claim = rt.tasks.claim(id, true).unwrap();
+    assert!(rt.tasks.subscribe(id, 11, 8));
+    let published = claim.publish(super::TASK_COMPLETED).unwrap();
+    assert_eq!(published.waiters.as_slice(), &[(10, 7), (11, 8)]);
+    assert_eq!(rt.tasks.cutoff(), before + 1);
+    assert!(!rt.tasks.subscribe(id, 12, 9));
+    assert!(rt.tasks.claim(id, true).is_none());
+    let root = published.root.unwrap();
+    assert!(matches!(ctx.heap().read_root(root), Some(Value::Object(_))));
+    ctx.heap().unpin_root(root);
+}
+
+#[test]
+fn missing_manual_promise_target_allows_a_valid_retry() {
+    use crate::object::Value;
+    let ctx = crate::vm::VmContext::new();
+    let rt = Arc::new(TaskRuntime::new());
+    let module = empty_module();
+    let task = task_fixture(&ctx, 0);
+    let id = rt.promise_new(&ctx, &task, false).unwrap() as u64;
+    let Value::Object(target) = task else { panic!() };
+    assert!(rt.promise_complete(&ctx, &module, id, None, 0, &Value::I64(1)).is_err());
+    assert!(rt.promise_complete(&ctx, &module, id, Some(&target), 0, &Value::I64(2)).unwrap());
+    assert!(!rt.promise_complete(&ctx, &module, id, Some(&target), 0, &Value::I64(3)).unwrap());
+    assert_eq!(super::read_task_field(&target, "_result"), Value::I64(2));
 }
 
 #[test]
@@ -320,7 +366,7 @@ fn first_completed_observes_order_cutoff_and_checks_the_tail() {
     assert_eq!(rt.find_first_completed(&tasks, false).unwrap(), 1);
     assert_eq!(rt.first_settled(&[late_id, failed_id, early_id, early_id], |_| true), Some(2));
     // A completion at the snapshot boundary belongs to the next scan.
-    rt.next_completion.store(2, Ordering::Relaxed);
+    rt.tasks.set_cutoff(2);
     assert_eq!(rt.find_first_completed(&tasks, false).unwrap(), -1);
     let bad_tail = ctx.heap().alloc_array(vec![early, Value::Null]);
     assert!(matches!(rt.find_first_completed(&bad_tail, true), Err(super::BuiltinError::Exception { .. })));

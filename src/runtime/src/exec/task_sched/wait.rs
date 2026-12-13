@@ -30,7 +30,7 @@ struct FirstCompletion {
 
 impl FirstCompletion {
     fn new(rt: &TaskRuntime) -> Self {
-        Self { before: rt.next_completion.load(Ordering::Relaxed), winner: None }
+        Self { before: rt.tasks.cutoff(), winner: None }
     }
 
     #[inline]
@@ -272,17 +272,7 @@ impl TaskRuntime {
         slot.target_root = Some(ctx.heap().pin_persistent_root(*task_val));
         self.wait_slots.insert(slot_id, slot);
 
-        let already_done = self
-            .tasks
-            .with_mut(target_id, |rec| {
-                if is_terminal_status(rec.status) {
-                    true
-                } else {
-                    rec.waiters.push((slot_id, 0));
-                    false
-                }
-            })
-            .unwrap_or(true);
+        let already_done = !self.tasks.subscribe(target_id, slot_id, 0);
 
         if already_done {
             self.win_wait_slot(slot_id, WAIT_READY, 0);
@@ -351,17 +341,7 @@ impl TaskRuntime {
         );
         slot.target_root = Some(ctx.heap().pin_persistent_root(*task_val));
         self.wait_slots.insert(slot_id, slot);
-        let settled_now = self
-            .tasks
-            .with_mut(target_id, |rec| {
-                if is_terminal_status(rec.status) {
-                    true
-                } else {
-                    rec.waiters.push((slot_id, 0));
-                    false
-                }
-            })
-            .unwrap_or(true);
+        let settled_now = !self.tasks.subscribe(target_id, slot_id, 0);
         if settled_now {
             self.win_wait_slot(slot_id, WAIT_READY, 0);
         } else {
@@ -408,17 +388,7 @@ impl TaskRuntime {
         let mut already_won = false;
         for (idx, &tid) in ids.iter().enumerate() {
             let idx = idx as u32;
-            let done_now = self
-                .tasks
-                .with_mut(tid, |rec| {
-                    if is_terminal_status(rec.status) {
-                        true
-                    } else {
-                        rec.waiters.push((slot_id, idx));
-                        false
-                    }
-                })
-                .unwrap_or(true);
+            let done_now = !self.tasks.subscribe(tid, slot_id, idx);
             if done_now {
                 self.win_wait_slot(slot_id, WAIT_READY, idx);
                 already_won = true;

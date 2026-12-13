@@ -4,6 +4,7 @@
 mod cancel;
 mod driver;
 mod scope;
+mod task;
 mod task_object;
 mod wait;
 mod timer;
@@ -41,9 +42,8 @@ use types::{
 
 pub(crate) struct TaskRuntime {
     next_id: AtomicU64,
-    next_completion: AtomicU64,
     next_local_key: AtomicI64,
-    tasks: ShardedTable<TaskRecord>,
+    tasks: task::TaskRegistry,
     scopes: scope::ScopeRegistry,
     cancellation: CancellationRegistry,
     wait_slots: wait::WaitRegistry,
@@ -102,9 +102,8 @@ impl TaskRuntime {
     pub(crate) fn new() -> Self {
         Self {
             next_id: AtomicU64::new(1),
-            next_completion: AtomicU64::new(1),
             next_local_key: AtomicI64::new(1),
-            tasks: ShardedTable::new(),
+            tasks: task::TaskRegistry::new(),
             scopes: Default::default(),
             cancellation: Default::default(),
             wait_slots: Default::default(),
@@ -410,7 +409,7 @@ impl TaskRuntime {
                 waiters: SmallVec::new(),
             },
         );
-        self.track_task_handle(ctx, task_val, task_id);
+        self.track_task_handle(ctx.heap(), task_val, task_id);
 
         // Queued Start: push onto worker-local ready queue without preempting caller!
         ctx.exec().push_local_ready(task_id);
@@ -450,25 +449,21 @@ impl TaskRuntime {
                 waiters: SmallVec::new(),
             },
         );
-        self.track_task_handle(ctx, task_val, task_id);
+        self.track_task_handle(ctx.heap(), task_val, task_id);
         Ok(task_id as i64)
     }
 
-    pub(crate) fn abandon_worker_promise(&self, ctx: &VmContext, task_id: u64) {
-        if let Some(root) = self.tasks.remove(task_id).and_then(|task| task.task_obj_root) {
-            ctx.heap().unpin_root(root);
+    pub(crate) fn abandon_worker_promise(&self, heap: &crate::gc::Heap, task_id: u64) {
+        if let Some(root) = self.tasks.abandon_worker(task_id) {
+            heap.unpin_root(root);
         }
     }
 
-    fn track_task_handle(self: &Arc<Self>, ctx: &VmContext, task: &Value, id: u64) {
+    fn track_task_handle(self: &Arc<Self>, heap: &crate::gc::Heap, task: &Value, id: u64) {
         let runtime = Arc::downgrade(self);
-        ctx.heap().register_finalizer(task, Arc::new(move || {
+        heap.register_finalizer(task, Arc::new(move || {
             if let Some(runtime) = runtime.upgrade() {
-                runtime.tasks.remove_if(id, |task| {
-                    task.handle_collected = true;
-                    // A scope can still need the observation flag for a collected faulted task.
-                    task.scope_id == 0
-                });
+                runtime.tasks.handle_collected(id);
             }
         }));
     }
@@ -503,36 +498,21 @@ impl TaskRuntime {
         // Claim -> write field -> publish terminal status. Publishing first let another thread
         // observe `Succeeded` while `_result` was still unwritten (`RunBlocking` completes from
         // a worker thread and lost its value this way).
-        let claimed = self.tasks.with_mut(task_id, |rec| {
-            if !matches!(rec.entry, TaskEntry::Promise) || is_terminal_status(rec.status) || rec.completing {
-                return None;
-            }
-            rec.completing = true;
-            Some(rec.task_obj_root)
-        });
-        let Some(Some(root_opt)) = claimed else {
+        let Some(claim) = self.tasks.claim(task_id, true) else {
             return Ok(false);
         };
         let target = managed_target.copied().or_else(|| {
-            match root_opt.and_then(|root| ctx.heap().read_root(root)) {
+            match claim.root.and_then(|root| ctx.heap().read_root(root)) {
                 Some(Value::Object(task)) => Some(task),
                 _ => None,
             }
         });
         let Some(target) = target else {
-            self.tasks.with_mut(task_id, |task| task.completing = false);
             return Err(BuiltinError::Internal("promise completion has no live task handle".into()));
         };
         let field = if target_status == TASK_COMPLETED { "_result" } else { "_exception" };
         write_task_field(ctx.heap(), &target, field, &val_to_write);
-        let Some((root, waiters)) = self.tasks.with_mut(task_id, |rec| {
-            rec.completion_order = self.next_completion.fetch_add(1, Ordering::Relaxed);
-            rec.status = target_status;
-            if target_status == TASK_CANCELED {
-                rec.cancel_requested = true;
-            }
-            (rec.task_obj_root.take(), std::mem::take(&mut rec.waiters))
-        }) else {
+        let Some(task::Published { root, waiters, .. }) = claim.publish(target_status) else {
             return Ok(false);
         };
         for (slot_id, hint) in waiters {
