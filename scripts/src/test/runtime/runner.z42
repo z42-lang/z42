@@ -9,11 +9,6 @@ using Std.Collections;
 
 // 完整 runtime harness 与 GREEN 窄版的 Cargo 测试配置。
 Process _runtimeTestCargo(string verb) {
-    // --features z42-test-fixtures：build.rs 里「用 z42c 编三个 .z42 fixture + emit
-    // cfg」那块默认关闭（否则它 rerun-if-changed 到 z42c.driver.zpkg，而该文件被
-    // `xtask build compiler` 每轮重写 → 下一次 cargo 全量重编）。
-    // Rust 单测是唯一真正需要这些 fixture 的地方，故在这里按需打开——覆盖面不变，
-    // 只是把成本从「所有人的每次构建」挪到「真的要跑 Rust 单测时」。
     // --workspace：不带它时包选择落到 Cargo.toml 的 `default-members`（只有根包 z42 +
     // z42-compression），z42-abi / z42-repl / z42-rs / z42-macros / 统一宿主的测试整批不跑。
     // 完整 harness 与 GREEN 窄版共用这些参数；z42-abi 守的是 C ABI 结构体布局契约。
@@ -25,10 +20,56 @@ Process _runtimeTestCargoFor(string verb, string targetDir) {
     string alias = verb == "test" ? "z42-test-dyn" : "z42-dyn";
     return _componentAliasProc(_root(), alias)
         .Arg("--target-dir").Arg(targetDir)
-        .Arg("--workspace").Arg("--features").Arg("z42/z42-test-fixtures");
+        .Arg("--workspace").Arg("--features").Arg("z42/z42-test-fixtures")
+        .Env("Z42_TEST_FIXTURE_DIR", _runtimeTestTarget())
+        .Env("Z42_EMBEDDING_TEST_LIBS", _libsDir(_root()));
 }
 
 string _runtimeTestTarget() { return _rtTargetDir(_root(), "tests"); }
+
+// 编译样例的宿主与被测的 debug harness 分开。只接受同一 release 构建目录的启动器与 Core。
+string _fixtureCore(string root) {
+    return Path.Join(_runtimeOut(root, "release"), _componentLibrary("z42"));
+}
+
+bool _fixtureHostReady(string root) {
+    return File.Exists(_builtVm(root, "release")) && File.Exists(_fixtureCore(root));
+}
+
+int _emitRuntimeFixture(string root, string name, string output) {
+    string source = Path.Join(root, "src/runtime/tests/data/" + name + "/source.z42");
+    if (!File.Exists(source)) { throw new CliException("missing runtime fixture: " + source); }
+    string pending = output + ".tmp.zbc";
+    if (File.Exists(pending)) { File.Delete(pending); }
+    try {
+        int rc = _exec(_z42cProcMode(_builtVm(root, "release"), _libsDir(root), _driverZpkg(root, "release"), "interp")
+            .Env("Z42_RUNTIME_LIBRARY", _fixtureCore(root))
+            .Arg("--emit-zbc").Arg(source).Arg(pending));
+        if (rc != 0) { return rc; }
+        if (!File.Exists(pending) || File.GetSize(pending) == 0L) {
+            throw new CliException("compiler produced no bytecode for " + source);
+        }
+        // include_bytes! 跟踪文件时间，内容相同时保留原文件以复用 Cargo 缓存。
+        if (!_filesEqual(pending, output)) { _copyFile(pending, output); }
+        return 0;
+    } finally {
+        if (File.Exists(pending)) { File.Delete(pending); }
+    }
+}
+
+int _prepareRuntimeFixtures() {
+    string root = _root();
+    if (!_fixtureHostReady(root)) {
+        int build = _buildRuntime(); if (build != 0) { return build; }
+        if (!_fixtureHostReady(root)) { throw new CliException("missing release runtime in " + _runtimeOut(root, "release")); }
+    }
+    int deps = _ensureToolchainDeps(root); if (deps != 0) { return deps; }
+    string dir = _runtimeTestTarget();
+    Directory.Create(dir);
+    int c7 = _emitRuntimeFixture(root, "z42_native_e2e", Path.Join(dir, "z42_native_e2e_source.zbc"));
+    if (c7 != 0) { return c7; }
+    return _emitRuntimeFixture(root, "embedding_hello", Path.Join(dir, "embedding_hello.zbc"));
+}
 
 bool _runtimeBackendCrate(string name) {
     return name == "z42-jit";
@@ -62,6 +103,7 @@ int _verifyRuntimeBackendDependencies() {
 // libOnly（窄版）：只编 `cargo test --no-run` 那组 target，运行 lib 单测与源码架构检查。
 int _runtimeTestRunHarnesses(bool libOnly) {
     int dependencies = _verifyRuntimeBackendDependencies(); if (dependencies != 0) { return dependencies; }
+    int fixtures = _prepareRuntimeFixtures(); if (fixtures != 0) { return fixtures; }
     // Build every harness and production dependency in one Cargo graph.
     Process cargo = _runtimeTestCargo("build");
     cargo = libOnly ? cargo.Arg("--tests").Arg("--examples") : cargo.Arg("--all-targets");
