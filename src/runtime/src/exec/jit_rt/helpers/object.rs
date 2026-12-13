@@ -12,7 +12,8 @@ use crate::object::Value;
 
 use crate::exec::jit_rt::runtime::frame::JitFrame;
 use crate::vm::VmContext;
-use crate::exec::jit_rt::runtime::invoke::{call_entry, NativeOutcome};
+use crate::exec::args::CallArgs;
+use crate::exec::jit_rt::runtime::invoke::NativeOutcome;
 use super::{set_exception, vm_ctx_ref};
 
 // ── Object allocation ────────────────────────────────────────────────────────
@@ -86,10 +87,9 @@ pub(crate) unsafe extern "C" fn jit_obj_new(
         let arg_regs = std::slice::from_raw_parts(args_ptr, argc);
         match id.and_then(|id| rt.resolve_fn_by_id_tiered(&*ctx, id)) {
             Some(entry) => {
-                let callee = JitFrame::new_method_args_from(
-                    vm, entry.max_reg, obj_val.clone(), &frame_ref.regs, arg_regs);
+                let args = CallArgs::Receiver { receiver: obj_val, regs: &frame_ref.regs, indices: arg_regs };
                 // The ctor mutates `this` in place; its (void) return value is discarded.
-                if let NativeOutcome::Threw = call_entry(vm, entry, callee) { return 1; }
+                if let NativeOutcome::Threw = super::call_with_args(vm, entry, args, &[]) { return 1; }
             }
             None => {
                 let mut ctor_args: Vec<Value> = Vec::with_capacity(argc + 1);

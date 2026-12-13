@@ -20,13 +20,11 @@ impl TierBackend for JitRuntime {
             }
         };
         let (max_reg, ptr, callee_fn) = (entry.max_reg, entry.ptr, entry.func);
-        ctx.counters().jit_native_from_interp.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut callee = match args {
-            CallArgs::Values(values) => JitFrame::new(ctx, max_reg, values),
-            CallArgs::Registers { regs, indices } => JitFrame::new_args_from(ctx, max_reg, regs, indices),
-            CallArgs::Receiver { receiver, regs, indices } =>
-                JitFrame::new_method_args_from(ctx, max_reg, receiver, regs, indices),
+        let mut callee = match JitFrame::prepare(ctx.exec(), max_reg, args) {
+            Ok(frame) => frame,
+            Err(error) => return Some(Err(error)),
         };
+        ctx.counters().jit_native_from_interp.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         callee.method_type_args = method_type_args;
         let outcome = unsafe { super::runtime::invoke::enter_compiled(ctx, ptr, callee_fn, callee) };
         Some(Ok(outcome.into_exec(ctx)))

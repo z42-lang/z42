@@ -20,7 +20,7 @@ use super::{ExecOutcome, Frame};
 
 /// runtime-jit-tiering Phase 1.5 (mixed-mode): receiver-aware analogue of
 /// `exec_call::try_native_static_call`. Counts method `id` (its JIT id / `FnId`)
-/// toward its tier-up; once it is JIT-compiled, invoke it natively (receiver in reg 0 via `new_method_args_from`) and marshal the
+/// toward its tier-up; once it is JIT-compiled, invoke it natively (receiver in reg 0) and marshal the
 /// result. `None` → no JIT installed / cold / untranslatable → caller stays interp.
 #[cfg(feature = "jit")]
 fn try_native_method_call(
