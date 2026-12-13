@@ -122,19 +122,13 @@ pub(super) fn mul(frame: &mut Frame, dst: u32, a: u32, b: u32) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn div(
-    ctx: &VmContext, module: &Module, frame: &mut Frame, dst: u32, a: u32, b: u32, u64dom: bool,
+// Keep both arithmetic domains and exception construction out of the inline dispatch loop.
+#[inline(never)]
+pub(super) fn div_rem(
+    ctx: &VmContext, module: &Module, frame: &mut Frame, dst: u32, a: u32, b: u32,
+    op: crate::exec::ops::scalar::DivRem, unsigned: bool,
 ) -> Result<Option<Value>> {
-    match crate::exec::ops::scalar::DivRem::Div.eval(frame.get(a)?, frame.get(b)?, u64dom) {
-        Ok(value) => { frame.set(dst, value); Ok(None) }
-        Err(error) => super::raise(ctx, module, error),
-    }
-}
-
-pub(super) fn rem(
-    ctx: &VmContext, module: &Module, frame: &mut Frame, dst: u32, a: u32, b: u32, u64dom: bool,
-) -> Result<Option<Value>> {
-    match crate::exec::ops::scalar::DivRem::Rem.eval(frame.get(a)?, frame.get(b)?, u64dom) {
+    match op.eval(frame.get(a)?, frame.get(b)?, unsigned) {
         Ok(value) => { frame.set(dst, value); Ok(None) }
         Err(error) => super::raise(ctx, module, error),
     }
