@@ -62,6 +62,7 @@ fn br_cond_on_non_bool_throws_instead_of_branching() {
     install(&vm, &module, crate::config::runtime_config().jit_config()).expect("install");
     let err = crate::exec::jit_rt::run_fn(&vm, "f").expect_err("a non-Bool condition must throw, not take a branch");
     assert!(err.to_string().contains("expected bool"), "unexpected error: {err}");
+    assert!(crate::exec::stack_guard::is_fatal(&vm));
 }
 
 #[test]
