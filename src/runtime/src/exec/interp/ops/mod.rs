@@ -22,7 +22,7 @@ use crate::exec::outcome::ExecOutcome;
 /// Pure value formatting lives in object::value::format; builtin argument checks live in corelib::convert.
 
 use crate::object::Value;
-use anyhow::{bail, Result};
+use anyhow::Result;
 
 /// Collect register values into a Vec.
 /// Argument list for a builtin / indirect call. Inline up to [`INLINE_ARGS`]
@@ -36,15 +36,6 @@ pub(in crate::exec::interp) fn collect_args(regs: &[Value], reg_indices: &[u32])
         .collect()
 }
 
-
-/// Extract a bool from a register.
-pub(in crate::exec::interp) fn bool_val(regs: &[Value], reg: u32) -> Result<bool> {
-    match regs.get(reg as usize) {
-        Some(Value::Bool(b)) => Ok(*b),
-        Some(other) => bail!("expected bool in register %{reg}, got {:?}", other),
-        None => bail!("undefined register %{reg}"),
-    }
-}
 
 /// Integer/float binary operation with automatic widening.
 ///
@@ -74,20 +65,6 @@ pub(in crate::exec::interp) fn int_bitop(
     let va = regs.get(a as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{a}"))?;
     let vb = regs.get(b as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{b}"))?;
     crate::exec::ops::scalar::int_bitop(va, vb, op)
-}
-
-/// fix-u64-semantics: [`int_binop`] 的 u64 位域对应物（静态 U64 站点的 div/rem）。
-/// 规则在 `scalar::uint_binop`（混合 I64/F64 的加宽走 u64→f64），这里只做寄存器取值。
-pub(in crate::exec::interp) fn uint_binop(
-    regs: &[Value],
-    a: u32,
-    b: u32,
-    int_op:   impl Fn(i64, i64) -> i64,
-    float_op: impl Fn(f64, f64) -> f64,
-) -> Result<Value> {
-    let va = regs.get(a as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{a}"))?;
-    let vb = regs.get(b as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{b}"))?;
-    crate::exec::ops::scalar::uint_binop(va, vb, int_op, float_op)
 }
 
 /// Numeric less-than comparison with automatic widening.

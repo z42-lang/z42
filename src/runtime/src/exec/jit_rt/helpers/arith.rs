@@ -111,75 +111,43 @@ macro_rules! arith_op {
 arith_op!(jit_sub, i64::wrapping_sub, |x, y| x - y);
 arith_op!(jit_mul, i64::wrapping_mul, |x, y| x * y);
 
-// Div / Rem: integer divide-by-zero must throw `Std.DivideByZeroException`
-// (catchable) rather than panic the VM via Rust's `x / 0` (which traps
-// SIGFPE on x86_64 in release / panics in debug). fix-jit-int-div-by-zero
-// : pre-fix the helper macro called `int_op(x, y)` directly
-// in the I64 fast path; for y == 0 that panicked the VM, diverging from
-// interp behavior. Now matches `interp::ops::exec_value::check_int_div_by_zero`.
-//
-// F64 / 0 → IEEE 754 Infinity (existing behavior preserved via the slow
-// path's `float_op`); only integer y == 0 hits the throw.
+// Typed unsigned operations are emitted inline. The dynamic helpers
+// receive signed inputs or the zero divisor from a typed unsigned site.
+#[inline]
+unsafe fn div_rem(
+    frame: *mut JitFrame, ctx: *const VmContext,
+    dst: u32, a: u32, b: u32, op: scalar::DivRem,
+) -> u8 {
+    let regs = &mut (*frame).regs;
+    let Some(lhs) = regs.get(a as usize) else {
+        return super::raise(ctx, anyhow::anyhow!("undefined register %{a}").into());
+    };
+    let Some(rhs) = regs.get(b as usize) else {
+        return super::raise(ctx, anyhow::anyhow!("undefined register %{b}").into());
+    };
+    let value = match op.eval(lhs, rhs, false) {
+        Ok(value) => value,
+        Err(error) => return super::raise(ctx, error),
+    };
+    let Some(slot) = regs.get_mut(dst as usize) else {
+        return super::raise(ctx, anyhow::anyhow!("undefined register %{dst}").into());
+    };
+    *slot = value;
+    0
+}
 
 pub(crate) unsafe extern "C" fn jit_div(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
 ) -> u8 {
-    let regs = &(*frame).regs;
-    if let (Value::I64(x), Value::I64(y)) = (&regs[a as usize], &regs[b as usize]) {
-        if *y == 0 {
-            return throw_int_div_by_zero(ctx, "/");
-        }
-        (*frame).regs[dst as usize] = Value::I64(scalar::int_div(*x, *y));
-        return 0;
-    }
-    let va = regs[a as usize].clone();
-    let vb = regs[b as usize].clone();
-    if scalar::is_int_div_by_zero(&vb) {
-        return throw_int_div_by_zero(ctx, "/");
-    }
-    match scalar::int_binop(&va, &vb, scalar::int_div, |x, y| x / y) {
-        Ok(r)  => { (*frame).regs[dst as usize] = r; 0 }
-        Err(e) => { set_exception(vm_ctx_ref(ctx), Value::Str(e.to_string().into())); 1 }
-    }
+    div_rem(frame, ctx, dst, a, b, scalar::DivRem::Div)
 }
 
 pub(crate) unsafe extern "C" fn jit_rem(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
 ) -> u8 {
-    let regs = &(*frame).regs;
-    if let (Value::I64(x), Value::I64(y)) = (&regs[a as usize], &regs[b as usize]) {
-        if *y == 0 {
-            return throw_int_div_by_zero(ctx, "%");
-        }
-        (*frame).regs[dst as usize] = Value::I64(scalar::int_rem(*x, *y));
-        return 0;
-    }
-    let va = regs[a as usize].clone();
-    let vb = regs[b as usize].clone();
-    if scalar::is_int_div_by_zero(&vb) {
-        return throw_int_div_by_zero(ctx, "%");
-    }
-    match scalar::int_binop(&va, &vb, scalar::int_rem, |x, y| x % y) {
-        Ok(r)  => { (*frame).regs[dst as usize] = r; 0 }
-        Err(e) => { set_exception(vm_ctx_ref(ctx), Value::Str(e.to_string().into())); 1 }
-    }
-}
-
-/// Stamp `Std.DivideByZeroException` via `make_stdlib_exception` then
-/// `set_exception`. Matches interp's `check_int_div_by_zero` flow.
-/// Returns 1 (the "thrown" sentinel) so the caller can `return` it
-/// directly.
-unsafe fn throw_int_div_by_zero(ctx: *const VmContext, op: &str) -> u8 {
-    let vm_ctx = vm_ctx_ref(ctx);
-    let module = super::jit_module(ctx);
-    let exc = crate::exec::exception::make_stdlib_exception(
-        vm_ctx, module, scalar::DIV_BY_ZERO_EXC,
-        scalar::div_by_zero_msg(op),
-    ).unwrap_or_else(|e| Value::Str(format!("{e}").into()));
-    set_exception(vm_ctx, exc);
-    1
+    div_rem(frame, ctx, dst, a, b, scalar::DivRem::Rem)
 }
 
 // ── Comparison ───────────────────────────────────────────────────────────────
@@ -312,63 +280,59 @@ pub(crate) unsafe extern "C" fn jit_add_str(
 
 // ── Logical ──────────────────────────────────────────────────────────────────
 
+#[inline]
+unsafe fn scalar_op(
+    frame: *mut JitFrame, ctx: *const VmContext, dst: u32,
+    op: impl FnOnce(&[Value]) -> anyhow::Result<Value>,
+) -> u8 {
+    let regs = &mut (*frame).regs;
+    let result = match op(regs) {
+        Ok(value) => value,
+        Err(error) => return super::raise(ctx, error.into()),
+    };
+    let Some(slot) = regs.get_mut(dst as usize) else {
+        return super::raise(ctx, anyhow::anyhow!("undefined register %{dst}").into());
+    };
+    *slot = result;
+    0
+}
+
 pub(crate) unsafe extern "C" fn jit_and(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
 ) -> u8 {
-    match (&(*frame).regs[a as usize], &(*frame).regs[b as usize]) {
-        (Value::Bool(va), Value::Bool(vb)) => { (*frame).regs[dst as usize] = Value::Bool(*va && *vb); 0 }
-        (va, vb) => {
-            set_exception(vm_ctx_ref(ctx), Value::Str(format!("And: expected bool, got {:?} and {:?}", va, vb).into()));
-            1
-        }
-    }
+    scalar_op(frame, ctx, dst, |regs| scalar::logical_and(regs, a, b))
 }
 
 pub(crate) unsafe extern "C" fn jit_or(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, a: u32, b: u32,
 ) -> u8 {
-    match (&(*frame).regs[a as usize], &(*frame).regs[b as usize]) {
-        (Value::Bool(va), Value::Bool(vb)) => { (*frame).regs[dst as usize] = Value::Bool(*va || *vb); 0 }
-        (va, vb) => {
-            set_exception(vm_ctx_ref(ctx), Value::Str(format!("Or: expected bool, got {:?} and {:?}", va, vb).into()));
-            1
-        }
-    }
+    scalar_op(frame, ctx, dst, |regs| scalar::logical_or(regs, a, b))
 }
 
 pub(crate) unsafe extern "C" fn jit_not(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, src: u32,
 ) -> u8 {
-    match &(*frame).regs[src as usize] {
-        Value::Bool(v) => { let b = *v; (*frame).regs[dst as usize] = Value::Bool(!b); 0 }
-        other => {
-            set_exception(vm_ctx_ref(ctx), Value::Str(format!("Not: expected bool, got {:?}", other).into()));
-            1
-        }
-    }
+    scalar_op(frame, ctx, dst, |regs| scalar::logical_not(regs, src))
 }
 
-// ── Unary arithmetic ─────────────────────────────────────────────────────────
+#[inline]
+unsafe fn unary(
+    frame: *mut JitFrame, ctx: *const VmContext, dst: u32, src: u32,
+    op: impl FnOnce(&Value) -> anyhow::Result<Value>,
+) -> u8 {
+    scalar_op(frame, ctx, dst, |regs| {
+        op(regs.get(src as usize).ok_or_else(|| anyhow::anyhow!("undefined register %{src}"))?)
+    })
+}
 
 pub(crate) unsafe extern "C" fn jit_neg(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, src: u32,
 ) -> u8 {
-    let result = match &(*frame).regs[src as usize] {
-        // fix-ushr 顺手修：wrapping_neg（debug 构建下裸 `-n` 对 i64::MIN 是 Rust panic，
-        // 与 interp 同修；JIT 内联路径 `ineg` 本就 wrapping）。
-        Value::I64(n) => Value::I64(n.wrapping_neg()),
-        Value::F64(f) => Value::F64(-f),
-        other => {
-            set_exception(vm_ctx_ref(ctx), Value::Str(format!("Neg: expected numeric, got {:?}", other).into()));
-            return 1;
-        }
-    };
-    (*frame).regs[dst as usize] = result;
-    0
+    unary(frame, ctx, dst, src, scalar::neg)
 }
 
 // ── Bitwise ──────────────────────────────────────────────────────────────────
@@ -399,13 +363,5 @@ pub(crate) unsafe extern "C" fn jit_bit_not(
     frame: *mut JitFrame, ctx: *const VmContext,
     dst: u32, src: u32,
 ) -> u8 {
-    let result = match &(*frame).regs[src as usize] {
-        Value::I64(n) => Value::I64(!n),
-        other => {
-            set_exception(vm_ctx_ref(ctx), Value::Str(format!("BitNot: expected integral, got {:?}", other).into()));
-            return 1;
-        }
-    };
-    (*frame).regs[dst as usize] = result;
-    0
+    unary(frame, ctx, dst, src, scalar::bit_not)
 }

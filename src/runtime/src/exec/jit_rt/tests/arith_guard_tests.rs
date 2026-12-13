@@ -168,6 +168,28 @@ fn guarded_add_sub_mul_on_i64_and_str() {
     assert_eq!(interp(&vm, &m, "add_si"), s!("x5"));
 }
 
+fn mixed_zero_divisor(run: fn(&VmContext, &Module, &str) -> Value) {
+    let m = module_of(&[], vec![
+        func("quotient", vec![ConstF64 { dst: 1, val: -2.5 }, ConstI64 { dst: 2, val: 0 },
+            Instruction::Div { dst: 0, a: 1, b: 2 }], 0),
+        func("remainder", vec![ConstF64 { dst: 1, val: 2.5 }, ConstI64 { dst: 2, val: 0 },
+            Instruction::Rem { dst: 0, a: 1, b: 2 }], 0),
+    ]);
+    assert!(matches!(run(&VmContext::new(), &m, "quotient"), Value::F64(n) if n == f64::NEG_INFINITY));
+    assert!(matches!(run(&VmContext::new(), &m, "remainder"), Value::F64(n) if n.is_nan()));
+}
+
+#[test]
+fn interp_widens_mixed_zero_divisor() {
+    mixed_zero_divisor(interp);
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn jit_widens_mixed_zero_divisor() {
+    mixed_zero_divisor(jit);
+}
+
 #[test]
 fn stringification_preserves_the_same_exception_in_both_backends() {
     let vm = VmContext::new();
@@ -179,4 +201,63 @@ fn stringification_preserves_the_same_exception_in_both_backends() {
     assert_eq!(status, 1);
     assert_eq!(vm.exec().take_exception(), Some(expected));
     assert_eq!(vm.exec().take_exception(), None);
+}
+
+#[test]
+fn dynamic_unary_ops_agree_in_place() {
+    let m = module_of(&[], vec![
+        func("neg_min", vec![ConstI64 { dst: 0, val: i64::MIN }, Instruction::Neg { dst: 0, src: 0 }], 0),
+        func("neg_float", vec![ConstF64 { dst: 0, val: 2.5 }, Instruction::Neg { dst: 0, src: 0 }], 0),
+        func("complement", vec![ConstI64 { dst: 0, val: 42 }, Instruction::BitNot { dst: 0, src: 0 }], 0),
+    ]);
+    both_engines(&m, "neg_min", &Value::I64(i64::MIN));
+    both_engines(&m, "neg_float", &Value::F64(-2.5));
+    both_engines(&m, "complement", &Value::I64(!42));
+}
+
+#[test]
+fn invalid_unary_operands_are_internal_and_preserve_destination() {
+    use crate::exec::jit_rt::{helpers::arith::{jit_bit_not, jit_neg}, runtime::frame::JitFrame};
+    for op in [jit_neg, jit_bit_not] {
+        for (dst, src, diagnostic) in [(1, 0, "expected"), (1, 99, "%99"), (99, 1, "%99")] {
+            let vm = VmContext::new();
+            let mut frame = JitFrame::new(&vm, 2, &[Value::Null, Value::I64(42)]);
+            // SAFETY: both pointers live through this call. The helper checks the indices.
+            let status = unsafe { op(&mut frame, &*vm, dst, src) };
+            assert_eq!(status, 1);
+            assert_eq!(frame.regs[1], Value::I64(42));
+            assert!(crate::exec::stack_guard::is_fatal(&vm));
+            assert!(matches!(vm.exec().take_exception(), Some(Value::Str(s)) if s.contains(diagnostic)));
+        }
+    }
+}
+
+#[test]
+fn dynamic_logical_ops_only_read_required_operands() {
+    use Instruction::{And, ConstBool, Not, Or};
+    let m = module_of(&[], vec![
+        func("and_skip", vec![ConstBool { dst: 0, val: false }, ConstNull { dst: 1 }, And { dst: 0, a: 0, b: 1 }], 0),
+        func("or_skip", vec![ConstBool { dst: 0, val: true }, ConstNull { dst: 1 }, Or { dst: 0, a: 0, b: 1 }], 0),
+        func("not", vec![ConstBool { dst: 0, val: true }, Not { dst: 0, src: 0 }], 0),
+    ]);
+    both_engines(&m, "and_skip", &Value::Bool(false));
+    both_engines(&m, "or_skip", &Value::Bool(true));
+    both_engines(&m, "not", &Value::Bool(false));
+}
+
+#[test]
+fn dynamic_logical_ops_reject_invalid_required_operands() {
+    use crate::exec::jit_rt::{helpers::arith::{jit_and, jit_or}, runtime::frame::JitFrame};
+    for (op, left) in [jit_and, jit_or].into_iter().zip([true, false]) {
+        for rhs in [1, 99] {
+            let vm = VmContext::new();
+            let mut frame = JitFrame::new(&vm, 2, &[Value::Bool(left), Value::Null]);
+            // SAFETY: the pointers are live. Dynamic helpers validate register indices.
+            let status = unsafe { op(&mut frame, &*vm, 0, 0, rhs) };
+            assert_eq!(status, 1);
+            assert_eq!(frame.regs[0], Value::Bool(left));
+            assert!(crate::exec::stack_guard::is_fatal(&vm));
+            assert!(matches!(vm.exec().take_exception(), Some(Value::Str(s)) if s.contains(&format!("%{rhs}"))));
+        }
+    }
 }

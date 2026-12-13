@@ -178,10 +178,10 @@ pub(crate) unsafe extern "C" fn jit_get_bool(
     frame: *mut JitFrame, ctx: *const VmContext,
     reg: u32,
 ) -> u8 {
-    match &(*frame).regs[reg as usize] {
-        Value::Bool(b) => if *b { 1 } else { 0 },
-        other => {
-            set_exception(vm_ctx_ref(ctx), Value::Str(format!("BrCond: expected bool, got {:?}", other).into()));
+    match crate::exec::ops::scalar::bool_val(&(*frame).regs, reg) {
+        Ok(value) => u8::from(value),
+        Err(error) => {
+            super::raise(ctx, error.into());
             JIT_GET_BOOL_ERR
         }
     }
