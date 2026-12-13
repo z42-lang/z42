@@ -59,13 +59,32 @@ impl RegPool {
     fn checkout(&self, need: usize) -> Vec<Value> {
         // SAFETY: owner-thread access; the borrow ends here.
         let free = unsafe { &mut *self.free.get() };
-        let regs = if need <= SMALL {
+        let mut regs = if need <= SMALL {
             free.small.pop().unwrap_or_default()
-        } else {
+        } else if need <= MAX_FILE {
             free.take_large()
+        } else {
+            // An unpoolable request must not drain the wide-file cache.
+            return Vec::new();
         };
         debug_assert!(regs.is_empty(), "pooled register file not cleared");
+        if need > regs.capacity() {
+            Self::grow(&mut regs, need);
+        }
         regs
+    }
+
+    // Vec's usual doubling can move a small file into the wide pool or
+    // make a reusable wide file too large to retain. Cap only that last
+    // growth step so incremental increases still grow geometrically.
+    #[cold]
+    fn grow(regs: &mut Vec<Value>, need: usize) {
+        let limit = if need <= SMALL { SMALL } else { MAX_FILE };
+        if regs.capacity() > limit / 2 {
+            regs.reserve_exact(limit);
+        } else {
+            regs.reserve(need);
+        }
     }
 
     /// Both backends supply their final register count. The interpreter
@@ -114,14 +133,14 @@ impl RegPool {
 
 impl Idle {
     // Keep capacity accounting off the small-frame call path.
-    #[inline(never)]
+    #[inline]
     fn take_large(&mut self) -> Vec<Value> {
         let regs = self.files.pop().unwrap_or_default();
         self.slots -= regs.capacity();
         regs
     }
 
-    #[inline(never)]
+    #[inline]
     fn give_large(&mut self, regs: Vec<Value>) {
         if regs.capacity() <= MAX_FILE && self.files.len() < CAP
             && regs.capacity() <= LARGE_BUDGET - self.slots {

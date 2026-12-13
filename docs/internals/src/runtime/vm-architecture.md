@@ -340,6 +340,7 @@ regs，interp `RefKind::Stack` 跨帧 deref 通过 `frame.regs`。
 - **寄存器池**由 `ThreadExecState` 私有持有。解释器和 JIT 将借用的 `CallArgs` 交给
   `prepare_registers`，在发布帧之前填入参数，其余槽初始化为 `Null`。帧退出根栈后才可归还。
   空闲文件长度为零，以容量计费。小文件最多 64 槽，大文件最多 256 KiB，每类最多 512 个。
+  池内扩容不会超过所属分组的上限。超过单文件上限的调用直接分配，保留池内可复用的大文件。
   每个执行状态最多保留 2 MiB 空闲寄存器载荷，不含容器头与分配器开销。
 - **引擎入口 guard**（`exec/call/engine_guards.rs`）：两个 thread-local 要在 z42 代码运行期间指向当前 VM——
   `exec::ambient` 的堆（`Str::new` / `.into()` 从它分配，`str_meta` 缓存按它的 epoch 作用域）和
