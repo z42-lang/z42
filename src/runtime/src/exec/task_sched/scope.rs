@@ -138,7 +138,7 @@ impl TaskRuntime {
         let waiter_tid = ctx.exec().current_task_id();
         self.wait_slots.insert(
             slot_id,
-            WaitSlot::new(waiter_tid, WaitKind::ScopeJoin, 0, None),
+            WaitSlot::new(waiter_tid, WaitKind::ScopeJoin, 0),
         );
         // Re-check in case the last child completed between reading `active_children` and inserting `WaitSlot`.
         if self.scopes.drained(scope_id) {

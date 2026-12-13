@@ -20,7 +20,6 @@ fn wait_slot_single_winner_cas_race_allows_exactly_one_winner() {
             42,
             WaitKind::AnyTask(Arc::from([])),
             0,
-            None,
         ));
         let barrier = Arc::new(Barrier::new(8));
         let wins = Arc::new(AtomicUsize::new(0));
@@ -237,7 +236,7 @@ fn failed_start_releases_task_and_scope_without_managed_fault() {
     let id = rt.spawn_task(&ctx, &task, scope, &Value::FuncRef(FnId(77)), false).unwrap() as u64;
     assert_eq!(ctx.exec().pop_local_ready(), Some(id));
     let slot = rt.alloc_id();
-    rt.wait_slots.insert(slot, WaitSlot::new(0, WaitKind::AnyTask(Arc::from([id])), 0, None));
+    rt.wait_slots.insert(slot, WaitSlot::new(0, WaitKind::AnyTask(Arc::from([id])), 0));
     let root = rt.tasks.with_mut(id, |r| {
         r.waiters.push((slot, 3));
         r.task_obj_root.unwrap()
@@ -269,7 +268,7 @@ fn corrupt_continuation_releases_wait_target_and_retires_detached_task_once() {
     let target = ctx.heap().pin_persistent_root(task_fixture(&ctx, 9));
     let cont_root = ctx.heap().pin_persistent_root(Value::Null);
     let wait_slot_id = rt.alloc_id();
-    let mut slot = WaitSlot::new(id, WaitKind::SingleTask { target_task_id: 9, rethrow: true }, 0, None);
+    let mut slot = WaitSlot::new(id, WaitKind::SingleTask { target_task_id: 9, rethrow: true }, 0);
     slot.target_root = Some(target);
     rt.wait_slots.insert(wait_slot_id, slot);
     rt.tasks.with_mut(id, |r| {
@@ -472,19 +471,18 @@ fn wait_registry_assigns_resume_to_exactly_one_side_of_park() {
     let id = early.alloc_id();
     assert_eq!(id, late.alloc_id());
     for rt in [&early, &late] {
-        rt.wait_slots.insert(id, WaitSlot::new(17, WaitKind::Delay, 0, None));
+        rt.wait_slots.insert(id, WaitSlot::new(17, WaitKind::Delay, 0));
         assert!(!rt.wait_slots.ready(id));
     }
     assert!(early.win_wait_slot(id, WAIT_READY, 4));
     assert!(!early.wait_slots.park(id));
-    assert!(early.global_ready.lock().is_empty());
+    assert!(early.ready.drain().is_empty());
     assert!(!late.wait_slots.ready(id));
 
     assert!(late.wait_slots.park(id));
     assert!(late.win_wait_slot(id, WAIT_TIMEOUT, 7));
     assert!(!late.win_wait_slot(id, WAIT_CANCELED, 0));
-    assert_eq!(late.global_ready.lock().pop_front(), Some(17));
-    assert!(late.global_ready.lock().is_empty());
+    assert_eq!(late.ready.drain(), [17]);
     assert_eq!(early.take_and_cleanup_wait_slot(id).unwrap().outcome(), (WAIT_READY, 4));
     assert_eq!(late.take_and_cleanup_wait_slot(id).unwrap().outcome(), (WAIT_TIMEOUT, 7));
     assert!(late.wait_slots.ready(id));
@@ -493,22 +491,26 @@ fn wait_registry_assigns_resume_to_exactly_one_side_of_park() {
 }
 
 #[test]
-fn sync_waiter_is_notified_before_or_after_registration_and_after_removal() {
-    use super::types::SyncWaiter;
+fn root_slot_completion_during_idle_check_never_enqueues_a_task() {
     let rt = TaskRuntime::new();
     let id = rt.alloc_id();
-    rt.wait_slots.insert(id, WaitSlot::new(0, WaitKind::Delay, 0, None));
-    let first = Arc::new(SyncWaiter::default());
-    rt.wait_slots.attach(id, &first);
-    assert!(!first.notified());
-    assert!(rt.win_wait_slot(id, WAIT_READY, 0));
-    assert!(first.notified());
-    let late = Arc::new(SyncWaiter::default());
-    rt.wait_slots.attach(id, &late);
-    assert!(late.notified());
+    rt.wait_slots.insert(id, WaitSlot::new(0, WaitKind::Delay, 0));
+    std::thread::scope(|scope| {
+        let (checked, start) = std::sync::mpsc::channel();
+        let runtime = &rt;
+        scope.spawn(move || {
+            start.recv().unwrap();
+            assert!(runtime.win_wait_slot(id, WAIT_READY, 0));
+        });
+        rt.ready.wait_if_idle(|| {
+            assert!(!rt.wait_slots.ready(id));
+            checked.send(()).unwrap();
+            false
+        });
+    });
+    assert!(rt.wait_slots.ready(id));
+    assert!(!rt.win_wait_slot(id, WAIT_TIMEOUT, 0));
     drop(rt.take_and_cleanup_wait_slot(id).unwrap());
-    let missing = Arc::new(SyncWaiter::default());
-    rt.wait_slots.attach(id, &missing);
-    assert!(missing.notified());
-    assert!(rt.global_ready.lock().is_empty());
+    assert!(rt.wait_slots.ready(id));
+    assert!(rt.ready.drain().is_empty());
 }

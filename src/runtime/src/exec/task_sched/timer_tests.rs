@@ -23,7 +23,7 @@ fn fanout_timer_winners_enqueue_each_parked_task_once() {
                 let task = rt.alloc_id();
                 let owner = rt.new_cancel_node(scope);
                 let slot_id = rt.alloc_id();
-                let slot = WaitSlot::new(task, WaitKind::Delay, owner, None);
+                let slot = WaitSlot::new(task, WaitKind::Delay, owner);
                 slot.park_state.store(PARK_PARKED, Ordering::Release);
                 rt.wait_slots.insert(slot_id, slot);
                 assert!(rt.cancellation.bind_wait(owner, slot_id));
@@ -42,7 +42,7 @@ fn fanout_timer_winners_enqueue_each_parked_task_once() {
             rt.poll_timers_at(10);
             // Late cancellation can race a timer before the parked task resumes.
             rt.cancel_node_cascade(scope);
-            let mut ready: Vec<_> = rt.global_ready.lock().drain(..).collect();
+            let mut ready: Vec<_> = rt.ready.drain();
             ready.sort_unstable();
             assert_eq!(ready, parked.iter().map(|p| p.0).collect::<Vec<_>>());
             for (_, owner, slot_id) in parked {
@@ -57,7 +57,7 @@ fn fanout_timer_winners_enqueue_each_parked_task_once() {
             // Losing timers may remain until their deadline. Delivery after
             // cleanup must neither enqueue a stale task nor recreate its slot.
             rt.poll_timers_at(20);
-            assert!(rt.global_ready.lock().is_empty());
+            assert!(rt.ready.drain().is_empty());
             assert!(rt.wait_slots.ids().is_empty());
             assert!(rt.timers.inner.lock().heap.is_empty());
         }
@@ -80,7 +80,7 @@ fn runtime_drop_discards_outstanding_deadlines() {
 fn park_delay(rt: &TaskRuntime, owner: u64) -> (u64, u64) {
     let task = rt.alloc_id();
     let slot_id = rt.alloc_id();
-    let slot = WaitSlot::new(task, WaitKind::Delay, owner, None);
+    let slot = WaitSlot::new(task, WaitKind::Delay, owner);
     slot.park_state.store(PARK_PARKED, Ordering::Release);
     rt.wait_slots.insert(slot_id, slot);
     assert!(rt.cancellation.bind_wait(owner, slot_id));
@@ -141,7 +141,7 @@ fn far_deadlines_after_early_winners_only_wake_live_targets() {
                 assert!(rt.win_wait_slot(stale_slot, WAIT_TIMEOUT, 0));
                 WAIT_TIMEOUT
             };
-            assert_eq!(rt.global_ready.lock().pop_front(), Some(stale_task));
+            assert_eq!(rt.ready.drain(), [stale_task]);
             let slot = rt.take_and_cleanup_wait_slot(stale_slot).unwrap();
             assert_eq!(slot.outcome(), (expected, 0));
             rt.cancellation.release_owner(owner);
@@ -153,11 +153,11 @@ fn far_deadlines_after_early_winners_only_wake_live_targets() {
     let (early, next) = rt.timers.pop_due(FAR - 1);
     assert!(early.is_empty());
     assert_eq!(next, Some(FAR));
-    assert!(rt.global_ready.lock().is_empty());
+    assert!(rt.ready.drain().is_empty());
     assert_eq!(rt.pop_fired_callback(), 0);
 
     rt.poll_timers_at(FAR);
-    assert_eq!(rt.global_ready.lock().pop_front(), Some(task));
+    assert_eq!(rt.ready.drain(), [task]);
     assert_eq!(rt.take_and_cleanup_wait_slot(slot_id).unwrap().outcome(), (WAIT_READY, 0));
     assert!(rt.cancellation.is_canceled(source));
     assert_eq!(rt.pop_fired_callback(), 17);
@@ -165,7 +165,7 @@ fn far_deadlines_after_early_winners_only_wake_live_targets() {
     rt.cancellation.release_owner(source);
     rt.poll_timers_at(FAR + 1);
     assert_eq!(rt.pop_fired_callback(), 0);
-    assert!(rt.global_ready.lock().is_empty());
+    assert!(rt.ready.drain().is_empty());
     assert_eq!(rt.cancellation.diagnostic_len(), Some(0));
     assert!(rt.wait_slots.ids().is_empty());
     assert_eq!(timer_occupancy(&rt, 16, "after"), (0, 0));
@@ -185,8 +185,7 @@ fn equal_deadline_timeout_and_cancel_follow_schedule_order_and_wake_once() {
             rt.schedule_timer(10, action);
         }
         rt.poll_timers_at(10);
-        assert_eq!(rt.global_ready.lock().pop_front(), Some(task));
-        assert!(rt.global_ready.lock().is_empty());
+        assert_eq!(rt.ready.drain(), [task]);
         assert_eq!(rt.take_and_cleanup_wait_slot(slot_id).unwrap().outcome(), (expected, 0));
         assert!(rt.cancellation.is_canceled(owner));
         rt.cancellation.release_owner(owner);

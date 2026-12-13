@@ -17,7 +17,7 @@ use std::sync::atomic::Ordering;
 
 use super::timer::{monotonic_ns, TimerTarget};
 use super::types::{
-    is_terminal_status, SyncWaiter, TaskEntry, WaitKind, TASK_CANCELED, TASK_COMPLETED, TASK_FAULTED, TASK_RUNNING,
+    is_terminal_status, TaskEntry, WaitKind, TASK_CANCELED, TASK_COMPLETED, TASK_FAULTED, TASK_RUNNING,
     WAIT_CANCELED, WAIT_READY, WAIT_TIMEOUT,
 };
 use super::{read_task_field, write_task_field, TaskRuntime};
@@ -145,12 +145,6 @@ impl TaskRuntime {
     /// Poll due timers synchronously (needed on single-threaded / wasm32 and to avoid wakeup lag).
     pub(crate) fn poll_timers(&self) {
         self.poll_timers_at(monotonic_ns());
-    }
-
-    fn pop_next_ready(&self, ctx: &VmContext) -> Option<u64> {
-        ctx.exec()
-            .pop_local_ready()
-            .or_else(|| self.global_ready.lock().pop_front())
     }
 
     /// Resolve a finished `WaitSlot` into the `StepInput` delivered to its resuming continuation.
@@ -450,7 +444,7 @@ impl TaskRuntime {
         if let Some(root) = root {
             ctx.heap().unpin_root(root);
         }
-        self.driver_cv.notify_all();
+        self.ready.publish(None);
     }
 
     /// Drive a top-level suspended continuation (`async Main`, `[Test] async void`, REPL, `sync <call>`)
@@ -481,12 +475,6 @@ impl TaskRuntime {
         };
         let mut continuation = PersistentRoot::empty(ctx.heap());
         continuation.store(Value::Object(first_head));
-        let mut root_sync_waiter: Option<std::sync::Arc<SyncWaiter>> = None;
-        if root_slot_id != 0 {
-            let sw = std::sync::Arc::new(SyncWaiter::default());
-            self.wait_slots.attach(root_slot_id, &sw);
-            root_sync_waiter = Some(sw);
-        }
 
         loop {
             self.poll_timers();
@@ -496,7 +484,7 @@ impl TaskRuntime {
             if root_ready {
                 // A root yield gives a ready task a quantum, including the initial yield.
                 if root_slot_id == 0 {
-                    if let Some(tid) = self.pop_next_ready(ctx) {
+                    if let Some(tid) = self.ready.next(ctx.exec()) {
                         self.run_task_quantum(ctx, module, tid)?;
                     }
                 }
@@ -505,7 +493,6 @@ impl TaskRuntime {
                     bail!("drive_root_loop: lost root continuation");
                 };
                 let input = self.resolve_wait_slot_input(ctx, module, root_slot_id);
-                root_sync_waiter = None;
                 // ActiveAsyncParentGuard takes over tracing the resumed chain.
                 continuation.store(Value::Null);
                 match resume_continuation_with_input(ctx, module, head_obj, input)? {
@@ -517,24 +504,19 @@ impl TaskRuntime {
                         };
                         continuation.store(Value::Object(nh));
                         root_slot_id = next_slot;
-                        if root_slot_id != 0 {
-                            let sw = std::sync::Arc::new(SyncWaiter::default());
-                            self.wait_slots.attach(root_slot_id, &sw);
-                            root_sync_waiter = Some(sw);
-                        }
                         continue;
                     }
                 }
             }
 
-            if let Some(tid) = self.pop_next_ready(ctx) {
+            if let Some(tid) = self.ready.next(ctx.exec()) {
                 self.run_task_quantum(ctx, module, tid)?;
                 continue;
             }
 
             // Nothing ready right now: park at GC safepoint until either a ready task is enqueued,
-            // a timer fires, or `root_sync_waiter` is notified.
-            self.wait_for_activity(ctx, root_slot_id, root_sync_waiter.as_deref());
+            // a timer fires, or the root slot settles.
+            self.wait_for_activity(ctx, root_slot_id);
         }
     }
 
@@ -557,7 +539,7 @@ impl TaskRuntime {
                 if done {
                     return Ok(self.deliver_awaited_task_value(ctx, module, target_task_id, target));
                 }
-                if let Some(tid) = self.pop_next_ready(ctx) {
+                if let Some(tid) = self.ready.next(ctx.exec()) {
                     self.run_task_quantum(ctx, module, tid)?;
                     continue;
                 }
@@ -582,7 +564,7 @@ impl TaskRuntime {
         let saved_task = ctx.exec().set_current_task_id(0);
         while self.active_detached.load(Ordering::Acquire) > 0 && monotonic_ns() < grace_deadline {
             self.poll_timers();
-            if let Some(tid) = self.pop_next_ready(ctx) {
+            if let Some(tid) = self.ready.next(ctx.exec()) {
                 let _ = self.run_task_quantum(ctx, module, tid);
             } else {
                 break;
@@ -591,33 +573,15 @@ impl TaskRuntime {
         ctx.exec().set_current_task_id(saved_task);
     }
 
-    fn wait_for_activity(
-        &self,
-        ctx: &VmContext,
-        root_slot_id: u64,
-        _sw: Option<&SyncWaiter>,
-    ) {
+    fn wait_for_activity(&self, ctx: &VmContext, root_slot_id: u64) {
         let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);
-        let mut g = self.driver_lock.lock();
-        let root_done = self.wait_slots.ready(root_slot_id);
-        if root_done || !self.global_ready.lock().is_empty() {
-            return;
-        }
-        self.driver_cv
-            .wait_for(&mut g, std::time::Duration::from_millis(2));
+        self.ready.wait_if_idle(|| self.wait_slots.ready(root_slot_id));
     }
 
     fn wait_for_task_or_activity(&self, ctx: &VmContext, target_task_id: u64) {
         let _park = crate::threads::safepoint::NativeParkGuard::enter(ctx);
-        let mut g = self.driver_lock.lock();
-        let done = self
-            .tasks
-            .with(target_task_id, |r| is_terminal_status(r.status))
-            .unwrap_or(true);
-        if done || !self.global_ready.lock().is_empty() {
-            return;
-        }
-        self.driver_cv
-            .wait_for(&mut g, std::time::Duration::from_millis(2));
+        self.ready.wait_if_idle(|| {
+            self.tasks.with(target_task_id, |r| is_terminal_status(r.status)).unwrap_or(true)
+        });
     }
 }
