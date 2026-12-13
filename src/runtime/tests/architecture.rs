@@ -243,6 +243,7 @@ fn scan_source(rel: &str, src: &str) -> FileRefs {
             if file == "lib.rs" { 0 } else { file.strip_suffix("/mod.rs").unwrap_or(file).split('/').count() }
         }),
         in_interop: owner_of(rel) == "interop",
+        in_scheduler: rel.starts_with("src/exec/task_sched/"),
         refs: FileRefs::default(),
     };
     c.visit_file(&file);
@@ -298,6 +299,7 @@ struct Collector {
     kind: Kind,
     depth: usize,
     in_interop: bool,
+    in_scheduler: bool,
     refs: FileRefs,
 }
 
@@ -417,8 +419,12 @@ impl<'ast> Visit<'ast> for Collector {
 
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
         let name = item.ident.to_string();
+        // Registry records must stay private even to the coordinating parent.
+        let registry = self.in_scheduler && (name.ends_with("Registry") || name == "TimerDriver");
         if matches!(self.kind, Kind::Core)
-            && matches!(name.as_str(), "VmCore" | "VmContext" | "ThreadRuntimeState" | "TypeQueries" | "TaskRuntime")
+            && (registry || matches!(name.as_str(),
+                "VmCore" | "VmContext" | "ThreadRuntimeState" | "TypeQueries" | "TaskRuntime"
+                | "ThreadExecState" | "ThreadLocalState" | "ThreadDiagnosticsState"))
         {
             for (index, field) in item.fields.iter().enumerate() {
                 if test_only(&field.attrs) {
@@ -427,6 +433,7 @@ impl<'ast> Visit<'ast> for Collector {
                 let visibility = match &field.vis {
                     Visibility::Public(_) => "pub",
                     Visibility::Restricted(v) if v.path.is_ident("crate") => "pub(crate)",
+                    Visibility::Restricted(v) if registry && !v.path.is_ident("self") => "restricted",
                     _ => continue,
                 };
                 let field = field.ident.as_ref().map_or_else(|| index.to_string(), ToString::to_string);
@@ -606,12 +613,15 @@ fn relative_imports_reaching_the_core_root_obey_dependency_rules() {
 fn vm_state_fields_stay_private_outside_named_exceptions() {
     // Retire entries as their consumers migrate. A count alone would allow
     // exposing a different field or widening pub(crate) to pub unnoticed.
-    let expected: BTreeSet<_> = [
+    let mut expected: BTreeSet<_> = [
+        "ThreadLocalState.debug_id",
         "VmContext.core", "VmContext.threads",
         "VmCore.components", "VmCore.threads", "VmCore.vm_thread_stack_size",
         "VmCore.object_protocol", "VmCore.heap", "VmCore.runtime", "VmCore.loader",
         "VmCore.ext_state", "VmCore.host_sinks",
     ].into_iter().map(|field| format!("pub(crate) {field}")).collect();
+    expected.extend(["pub ThreadExecState.next_frame_id", "pub ThreadExecState.jit_head",
+        "pub ThreadDiagnosticsState.counters"].map(str::to_owned));
     let actual: BTreeSet<_> = production().into_iter()
         .flat_map(|(_, refs)| refs.exposed_state).collect();
     assert_eq!(actual, expected, "borrow VM state via domain accessors and remove retired exceptions");
@@ -635,6 +645,27 @@ fn state_field_check_tracks_visibility_and_ignores_test_only_fields() {
         "pub(crate) VmContext.extra".to_owned(),
         "pub(crate) TypeQueries.0".to_owned(),
     ]));
+}
+
+#[test]
+fn scheduler_storage_is_private_even_to_the_parent_module() {
+    let source = r#"
+        struct FutureRegistry {
+            pub(super) records: Table,
+            pub(in crate::exec) next: AtomicU64,
+            pub(self) local: Value,
+            #[cfg(all(test, unix))] pub(crate) fixture: Fixture,
+        }
+        struct TimerDriver(pub(super) Queue);
+        struct Wake { pub(super) task: Task }
+    "#;
+    let refs = scan_source("src/exec/task_sched/future.rs", source);
+    assert_eq!(refs.exposed_state, BTreeSet::from([
+        "restricted FutureRegistry.records".to_owned(),
+        "restricted FutureRegistry.next".to_owned(),
+        "restricted TimerDriver.0".to_owned(),
+    ]));
+    assert!(scan_source("src/metadata/future.rs", source).exposed_state.is_empty());
 }
 
 #[test]
