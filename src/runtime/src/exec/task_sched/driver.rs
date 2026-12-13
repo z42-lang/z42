@@ -7,6 +7,7 @@ use crate::exec::async_cont::{
 use crate::exec::exception::{make_stdlib_exception, populate_stack_trace, read_stack_trace};
 use crate::exec::outcome::ExecOutcome;
 use crate::exec::stack::format_stack_trace;
+use crate::gc::PersistentRoot;
 use crate::metadata::dispatch::fn_by_id;
 use crate::metadata::Module;
 use crate::object::{store_field_slot, tokens::TypeKeyCell, ObjRef, Value};
@@ -170,7 +171,8 @@ impl TaskRuntime {
             return StepInput::Value(Value::Null);
         };
         let (winner, hint) = slot.outcome();
-        let input = match slot.kind {
+        let target_root = PersistentRoot::adopt(ctx.heap(), slot.target_root);
+        match slot.kind {
             WaitKind::SingleTask {
                 target_task_id,
                 rethrow,
@@ -179,7 +181,7 @@ impl TaskRuntime {
                     match winner {
                         WAIT_CANCELED => StepInput::Thrown(make_canceled_exception(ctx, module)),
                         WAIT_TIMEOUT => StepInput::Thrown(make_timeout_exception(ctx, module)),
-                        _ => match slot.target_root.and_then(|root| ctx.heap().read_root(root)) {
+                        _ => match target_root.read() {
                             Some(Value::Object(target)) => {
                                 self.deliver_awaited_task_value(ctx, module, target_task_id, &target)
                             }
@@ -217,11 +219,7 @@ impl TaskRuntime {
                 WAIT_TIMEOUT => StepInput::Thrown(make_timeout_exception(ctx, module)),
                 _ => StepInput::Value(Value::I64(1)),
             },
-        };
-        if let Some(root) = slot.target_root {
-            ctx.heap().unpin_root(root);
         }
-        input
     }
 
     pub(crate) fn deliver_awaited_task_value(
@@ -300,17 +298,15 @@ impl TaskRuntime {
         let step_result: ContinuationStep = match entry {
             TaskEntry::None | TaskEntry::Promise => return Ok(()),
             TaskEntry::InitialCallable { fn_id, args_root } => {
+                let root = PersistentRoot::adopt(ctx.heap(), args_root);
                 if cancel_req || self.is_cancel_node_canceled(cancel_nid) {
-                    if let Some(h) = args_root {
-                        ctx.heap().unpin_root(h);
-                    }
+                    drop(root);
                     let exc = make_canceled_exception(ctx, module);
                     self.complete_task(ctx, module, task_id, ExecOutcome::Thrown(exc));
                     return Ok(());
                 }
                 // Keep the original persistent root across lookup, invocation and error exits.
-                let root = super::task_object::TaskRoot::new(ctx.heap(), args_root);
-                let environment = root.value().filter(|v| matches!(v, Value::Array(_)));
+                let environment = root.read().filter(|v| matches!(v, Value::Array(_)));
                 let Some(func) = ctx
                     .core()
                     .runtime()
@@ -345,16 +341,15 @@ impl TaskRuntime {
                 wait_slot_id,
                 ..
             } => {
-                let cont_val = ctx.heap().read_root(cont_root);
-                let Some(Value::Object(head)) = cont_val else {
-                    ctx.heap().unpin_root(cont_root);
+                let continuation = PersistentRoot::adopt(ctx.heap(), Some(cont_root));
+                let Some(Value::Object(head)) = continuation.read() else {
                     if let Some(root) = self.take_and_cleanup_wait_slot(wait_slot_id).and_then(|s| s.target_root) {
                         ctx.heap().unpin_root(root);
                     }
                     bail!("TaskRuntime: corrupt continuation root for task {task_id}");
                 };
                 let input = self.resolve_wait_slot_input(ctx, module, wait_slot_id);
-                ctx.heap().unpin_root(cont_root);
+                drop(continuation);
                 resume_continuation_with_input(ctx, module, head, input)?
             }
         };
@@ -524,23 +519,12 @@ impl TaskRuntime {
         module: &Module,
         initial_head: ObjRef,
     ) -> Result<ExecOutcome> {
-        let (root_slot_id, next_opt) = peel_park_sentinel(initial_head)?;
+        let (mut root_slot_id, next_opt) = peel_park_sentinel(initial_head)?;
         let Some(first_head) = next_opt else {
             return Ok(ExecOutcome::Returned(None));
         };
-        let root_cont_pin = ctx.heap().pin_persistent_root(Value::Object(first_head));
-        let result = self.resume_root_loop(ctx, module, root_cont_pin, root_slot_id);
-        ctx.heap().unpin_root(root_cont_pin);
-        result
-    }
-
-    fn resume_root_loop(
-        &self,
-        ctx: &VmContext,
-        module: &Module,
-        root_cont_pin: crate::gc::RootHandle,
-        mut root_slot_id: u64,
-    ) -> Result<ExecOutcome> {
+        let mut continuation = PersistentRoot::empty(ctx.heap());
+        continuation.store(Value::Object(first_head));
         let mut root_sync_waiter: Option<std::sync::Arc<SyncWaiter>> = None;
         if root_slot_id != 0 {
             let sw = std::sync::Arc::new(SyncWaiter::default());
@@ -564,14 +548,14 @@ impl TaskRuntime {
                         self.run_task_quantum(ctx, module, tid)?;
                     }
                 }
-                let head_val = ctx.heap().read_root(root_cont_pin);
+                let head_val = continuation.read();
                 let Some(Value::Object(head_obj)) = head_val else {
                     bail!("drive_root_loop: lost root continuation");
                 };
                 let input = self.resolve_wait_slot_input(ctx, module, root_slot_id);
                 root_sync_waiter = None;
                 // ActiveAsyncParentGuard takes over tracing the resumed chain.
-                ctx.heap().replace_root(root_cont_pin, Value::Null);
+                continuation.store(Value::Null);
                 match resume_continuation_with_input(ctx, module, head_obj, input)? {
                     ContinuationStep::Completed(outcome) => return Ok(outcome),
                     ContinuationStep::Yielded { head } => {
@@ -579,7 +563,7 @@ impl TaskRuntime {
                         let Some(nh) = next_head_opt else {
                             return Ok(ExecOutcome::Returned(None));
                         };
-                        ctx.heap().replace_root(root_cont_pin, Value::Object(nh));
+                        continuation.store(Value::Object(nh));
                         root_slot_id = next_slot;
                         if root_slot_id != 0 {
                             let sw = std::sync::Arc::new(SyncWaiter::default());

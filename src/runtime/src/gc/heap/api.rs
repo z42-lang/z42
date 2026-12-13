@@ -457,6 +457,45 @@ impl Heap {
     }
 }
 
+/// Owns one optional pin independently of C-ABI frame scopes. A missing pin
+/// differs from a pin holding `Value::Null`. Never expose or copy the handle.
+#[must_use = "the persistent root is released when the guard drops"]
+pub(crate) struct PersistentRoot<'a> {
+    heap: &'a Heap,
+    handle: Option<RootHandle>,
+}
+
+impl<'a> PersistentRoot<'a> {
+    pub(crate) fn empty(heap: &'a Heap) -> Self {
+        Self { heap, handle: None }
+    }
+
+    /// Transfer sole responsibility for releasing an existing persistent pin.
+    /// The caller must have removed the handle from its previous owner.
+    pub(crate) fn adopt(heap: &'a Heap, handle: Option<RootHandle>) -> Self {
+        Self { heap, handle }
+    }
+
+    pub(crate) fn read(&self) -> Option<Value> {
+        self.handle.and_then(|handle| self.heap.read_root(handle))
+    }
+
+    pub(crate) fn store(&mut self, value: Value) {
+        match self.handle {
+            Some(handle) => self.heap.replace_root(handle, value),
+            None => self.handle = Some(self.heap.pin_persistent_root(value)),
+        }
+    }
+}
+
+impl Drop for PersistentRoot<'_> {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle {
+            self.heap.unpin_root(handle);
+        }
+    }
+}
+
 /// Values pinned as GC roots for the span of a scope.
 ///
 /// A value that lives only in Rust between two calls that may collect has to stay reachable

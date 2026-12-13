@@ -56,26 +56,3 @@ impl TaskRuntime {
         TaskIds::default().read(*task_val)
     }
 }
-
-pub(super) struct TaskRoot<'a> {
-    heap: &'a crate::gc::Heap,
-    handle: Option<crate::gc::RootHandle>,
-}
-
-impl<'a> TaskRoot<'a> {
-    pub(super) fn new(heap: &'a crate::gc::Heap, handle: Option<crate::gc::RootHandle>) -> Self {
-        Self { heap, handle }
-    }
-
-    pub(super) fn value(&self) -> Option<Value> {
-        self.handle.and_then(|h| self.heap.read_root(h))
-    }
-}
-
-impl Drop for TaskRoot<'_> {
-    fn drop(&mut self) {
-        if let Some(handle) = self.handle.take() {
-            self.heap.unpin_root(handle);
-        }
-    }
-}
