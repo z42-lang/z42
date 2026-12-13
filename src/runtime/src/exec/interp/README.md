@@ -22,7 +22,7 @@
 | `ops/exec_ffi.rs` | 原生调用与 pin 指令的寄存器适配、事件与异常编排；调用和 owned pin 经 VM native 提供方 |
 | `frame/mod.rs` | 解释器寄存器帧、方法类型实参和 ref 写回记录 |
 
-各实现的测试与被测代码同目录。帧栈、寄存器池和 arena 归 VM 的 `exec/call`；指令共享语义归 `exec/ops`；融合计划由 `z42-interp` 准备。
+各实现的测试与被测代码同目录。帧栈、寄存器池和 arena 归 VM 的 `exec/call`；指令共享语义归 `exec/ops`；融合计划和未融合终结指令的解码归 `z42-interp`，帧读写、异常传播与安全点仍由运行时处理。
 
 ## 入口点
 - `interp::run(ctx, module, func, args)` — 执行单个函数
