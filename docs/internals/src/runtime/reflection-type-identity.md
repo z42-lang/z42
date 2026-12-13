@@ -74,6 +74,7 @@ attribute 实例只影响该次查询的结果。
 - **`GetType()`**：实例化描述符 → 以其名字构造（不再把实参拼两遍）；定义 + 实例实参 →
   `type_names::constructed`（定义名 + 实参）再构造。两种表示因此得到相等的 Type，也等于 `typeof`。
 - **`BaseType`**：优先从开放基类表达式 `$ReflectionBase` 投影实际实参。布局和派发继续使用注册键。
+  基类模板按派生类型的定义程序集解析。代入已有的 Type 实参时保留原始身份，避免被插件内的同名声明替换。
   无法投影时沿实例化描述符、定义描述符的顺序查找。
 - **`GetInterfaces()`**：先查按规范名注册的实例化描述符，再退回定义。
 - **`GetFields()` / `GetProperties()` / `GetMethods()` / `GetConstructors()`**：类声明的成员按定义型参

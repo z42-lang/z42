@@ -298,3 +298,37 @@ fn array_element_keeps_identity_and_reads_current_metadata() {
     assert!(same_object(&element, &projected));
     assert!(type_is_sealed(&projected));
 }
+
+#[test]
+fn projected_base_uses_private_definition_and_exact_argument() {
+    use crate::corelib::core::assemblyloadcontext::{set_type_asm_id, type_asm_id};
+    let ctx = reflection_cache_context();
+    publish(&ctx, &declaration("Plugin.Parent"));
+    let argument = declaration("Demo.Arg");
+    let value = make_type_object(&ctx, argument.clone());
+    for _ in 0..2 {
+        let parent = declaration("Plugin.Parent");
+        let mut child = declaration("Plugin.Child");
+        let td = Arc::get_mut(&mut child).unwrap();
+        td.base_name = Some(parent.name.clone());
+        td.cold = Some(Box::new(TypeDescCold {
+            type_params: Box::new(["T".into()]),
+            custom_attributes: Box::new([crate::zpkg::ir::AttributeRef {
+                type_name: "$ReflectionBase".into(),
+                factory_func: "Plugin.Parent<T>".into(),
+            }]),
+            ..Default::default()
+        }));
+        let assembly = private_assembly(&ctx, &[&child, &parent, &declaration("Demo.Arg")]);
+        let ty = super::type_object::build_constructed_type(
+            &ctx, Some(child.clone()), child.name.clone(), vec![value],
+        );
+        set_type_asm_id(&ty, assembly);
+        let base = type_base(&ctx, &ty);
+        assert_eq!(type_handle_of(&base).unwrap().id, parent.id);
+        assert_eq!(type_asm_id(&[base]), assembly);
+        let Value::Array(args) = type_query::type_generic_args(&ctx, &base) else { panic!() };
+        let arg = args.borrow().iter_boxed().next().unwrap();
+        assert_eq!(type_handle_of(&arg).unwrap().id, argument.id);
+    }
+}

@@ -40,7 +40,9 @@ pub(super) fn member_subst(ty: &Value) -> Option<MemberSubst> {
 pub(super) fn projected_base_type(
     ctx: &VmContext, definition: &TypeDesc, subst: &MemberSubst,
 ) -> Option<Value> {
-    projected_member_type(ctx, definition.base_type_template()?, subst, &[])
+    let template = definition.base_type_template()?;
+    let assembly = super::super::assemblyloadcontext::type_asm_id(std::slice::from_ref(&subst.reflected_type));
+    Some(SignatureScope::new(ctx, assembly, Some(subst), &[]).materialize(template))
 }
 
 /// Member signatures must use the arguments of the class that declared them.
