@@ -34,8 +34,8 @@ fn fallback_only_resolves_the_selected_label_after_reading_condition() {
 #[test]
 fn returns_and_throws_preserve_registers_without_touching_branches() {
     for (term, expected) in [
-        (Terminator::Ret { reg: None }, BlockExit::Return(None)),
-        (Terminator::Ret { reg: Some(0) }, BlockExit::Return(Some(0))),
+        (Terminator::Ret { reg: None }, BlockExit::ReturnVoid),
+        (Terminator::Ret { reg: Some(0) }, BlockExit::Return(0)),
         (Terminator::Throw { reg: 7 }, BlockExit::Throw(7)),
     ] {
         assert_eq!(decode_exit::<()>(&term, &[], 0, |_| panic!(), |_| panic!()), Ok(expected));

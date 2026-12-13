@@ -3,7 +3,8 @@ use z42_zpkg::ir::{BranchTargets, Reg, Terminator};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum BlockExit {
-    Return(Option<Reg>),
+    ReturnVoid,
+    Return(Reg),
     Branch(usize),
     Throw(Reg),
 }
@@ -19,7 +20,8 @@ pub fn decode_exit<E>(
     resolve: impl FnOnce(&str) -> Result<usize, E>,
 ) -> Result<BlockExit, E> {
     Ok(match term {
-        Terminator::Ret { reg } => BlockExit::Return(*reg),
+        Terminator::Ret { reg: None } => BlockExit::ReturnVoid,
+        Terminator::Ret { reg: Some(reg) } => BlockExit::Return(*reg),
         Terminator::Throw { reg } => BlockExit::Throw(*reg),
         Terminator::Br { label } => BlockExit::Branch(match targets.get(block) {
             Some(BranchTargets::Br(target)) => *target,

@@ -327,10 +327,14 @@ fn step_block_tail<const DEBUG: bool>(
         |label| label_target(func, label),
     )?;
     match exit {
-        BlockExit::Return(reg) => {
-            let value = reg.map(|r| frame.get(r).copied()).transpose()?;
+        BlockExit::ReturnVoid => {
             run_ref_writebacks(frame, ctx)?;
-            Ok(Some(ExecOutcome::Returned(value)))
+            Ok(Some(ExecOutcome::Returned(None)))
+        }
+        BlockExit::Return(reg) => {
+            let value = *frame.get(reg)?;
+            run_ref_writebacks(frame, ctx)?;
+            Ok(Some(ExecOutcome::Returned(Some(value))))
         }
         BlockExit::Branch(target) => take_branch::<DEBUG>(ctx, frame, func, block_idx, target),
         BlockExit::Throw(reg) => {
