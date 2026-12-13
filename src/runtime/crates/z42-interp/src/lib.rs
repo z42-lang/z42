@@ -1,5 +1,7 @@
-//! Interpreter execution plans derived from decoded bytecode at load time.
+//! Interpreter execution plans and control flow over decoded bytecode.
 #![forbid(unsafe_code)]
+mod control;
+pub use control::{decode_exit, BlockExit};
 
 use z42_zpkg::ir::{BasicBlock, BranchTargets, CmpOp, Instruction, Reg, Terminator};
 use z42_zpkg::IrType;
@@ -142,3 +144,6 @@ fn as_cmp(ins: &Instruction) -> Option<(CmpOp, Reg, Reg, Reg)> {
 
 #[cfg(test)]
 mod fusion_tests;
+
+#[cfg(test)]
+mod control_tests;
