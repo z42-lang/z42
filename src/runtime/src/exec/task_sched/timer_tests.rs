@@ -58,14 +58,14 @@ fn fanout_timer_winners_enqueue_each_parked_task_once() {
                 rt.cancellation.release_owner(owner);
             }
             rt.cancellation.release_owner(scope);
-            assert!(rt.wait_slots.collect_ids(|_| true).is_empty());
+            assert!(rt.wait_slots.ids().is_empty());
             assert_eq!(rt.cancellation.diagnostic_len(), Some(0));
 
             // Losing timers may remain until their deadline. Delivery after
             // cleanup must neither enqueue a stale task nor recreate its slot.
             drain(&rt, 20);
             assert!(rt.global_ready.lock().is_empty());
-            assert!(rt.wait_slots.collect_ids(|_| true).is_empty());
+            assert!(rt.wait_slots.ids().is_empty());
             assert!(rt.timers.inner.lock().heap.is_empty());
         }
     }
@@ -104,7 +104,7 @@ fn timer_occupancy(rt: &TaskRuntime, batches: usize, phase: &str) -> (usize, usi
     for entry in &timers.heap {
         match entry.0.action {
             TimerAction::WinSlot { slot_id, .. } => {
-                if rt.wait_slots.with(slot_id, |s| s.outcome().0) == Some(super::super::types::WAIT_WAITING) {
+                if !rt.wait_slots.ready(slot_id) {
                     delays += 1;
                 }
             }
@@ -175,7 +175,7 @@ fn far_deadlines_after_early_winners_only_wake_live_targets() {
     assert_eq!(rt.pop_fired_callback(), 0);
     assert!(rt.global_ready.lock().is_empty());
     assert_eq!(rt.cancellation.diagnostic_len(), Some(0));
-    assert!(rt.wait_slots.collect_ids(|_| true).is_empty());
+    assert!(rt.wait_slots.ids().is_empty());
     assert_eq!(timer_occupancy(&rt, 16, "after"), (0, 0));
     assert!(rt.timers.inner.lock().heap.is_empty());
 }

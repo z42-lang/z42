@@ -5,6 +5,8 @@ use super::{Arc, BuiltinError, Module, MonitorWaker, NativeData, Ordering, TaskR
     StepInput, is_terminal_status, make_canceled_exception, make_timeout_exception,
     stitch_awaiter_stack_trace, monotonic_ns, push_park_sentinel, read_task_field};
 
+use super::types::{ShardedTable, SyncWaiter, PARK_UNWINDING, WAIT_WAITING};
+
 #[derive(Debug)]
 struct SlotMonitorWaker {
     rt: Weak<TaskRuntime>,
@@ -47,33 +49,100 @@ impl FirstCompletion {
     }
 }
 
-impl TaskRuntime {
-    /// Win `slot_id` via single-winner CAS and wake its parked task or synchronous waiter.
-    pub(crate) fn win_wait_slot(&self, slot_id: u64, winner: u8, hint: u32) -> bool {
-        let won_info = self.wait_slots.with(slot_id, |slot| {
+/// The shard protects registration and the park/wake handoff. Never call
+/// the scheduler, acquire a second shard or signal a waiter inside it.
+#[derive(Default)]
+pub(super) struct WaitRegistry {
+    slots: ShardedTable<WaitSlot>,
+}
+
+struct Wake {
+    task: Option<u64>,
+    sync: Option<Arc<SyncWaiter>>,
+}
+
+impl WaitRegistry {
+    pub(super) fn diagnostic_len(&self) -> Option<usize> {
+        self.slots.diagnostic_len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn ids(&self) -> Vec<u64> {
+        self.slots.collect_ids(|_| true)
+    }
+
+    pub(super) fn insert(&self, id: u64, slot: WaitSlot) {
+        self.slots.insert(id, slot);
+    }
+
+    fn take(&self, id: u64) -> Option<WaitSlot> {
+        self.slots.remove(id)
+    }
+
+    /// False transfers responsibility for resumption back to the driver.
+    /// A prior winner already published WOKEN, so no second lookup is needed.
+    pub(super) fn park(&self, id: u64) -> bool {
+        self.slots.with(id, |slot| {
+            slot.park_state.compare_exchange(
+                PARK_UNWINDING, PARK_PARKED, Ordering::AcqRel, Ordering::Acquire,
+            ).is_ok()
+        }).unwrap_or(false)
+    }
+
+    pub(super) fn outcome(&self, id: u64) -> Option<(u8, u32)> {
+        self.slots.with(id, WaitSlot::outcome)
+    }
+
+    pub(super) fn ready(&self, id: u64) -> bool {
+        id == 0 || !matches!(self.outcome(id), Some((WAIT_WAITING, _)))
+    }
+
+    pub(super) fn attach(&self, id: u64, waiter: &Arc<SyncWaiter>) {
+        let attached = self.slots.with_mut(id, |slot| {
+            if slot.outcome().0 != WAIT_WAITING {
+                return false;
+            }
+            slot.sync_waiter = Some(Arc::clone(waiter));
+            slot.park_state.store(PARK_PARKED, Ordering::Release);
+            true
+        }).unwrap_or(false);
+        if !attached {
+            waiter.notify();
+        }
+    }
+
+    fn win(&self, id: u64, winner: u8, hint: u32) -> Option<Wake> {
+        self.slots.with(id, |slot| {
             if !slot.try_win(winner, hint) {
                 return None;
             }
-            let prev_park = slot
-                .park_state
-                .swap(PARK_WOKEN_BEFORE_PARK, Ordering::AcqRel);
-            Some((slot.waiter_task_id, prev_park, slot.sync_waiter.clone()))
-        });
-        let Some(Some((waiter_tid, prev_park, sync_opt))) = won_info else {
+            let parked = slot.park_state.swap(PARK_WOKEN_BEFORE_PARK, Ordering::AcqRel) == PARK_PARKED;
+            Some(Wake {
+                task: (parked && slot.waiter_task_id != 0).then_some(slot.waiter_task_id),
+                sync: slot.sync_waiter.clone(),
+            })
+        })?
+    }
+}
+
+impl TaskRuntime {
+    /// Deliver the winning notification after releasing the slot's shard.
+    pub(crate) fn win_wait_slot(&self, slot_id: u64, winner: u8, hint: u32) -> bool {
+        let Some(wake) = self.wait_slots.win(slot_id, winner, hint) else {
             return false;
         };
-        if let Some(sw) = sync_opt {
+        if let Some(sw) = wake.sync {
             sw.notify();
         }
-        if waiter_tid != 0 && prev_park == PARK_PARKED {
-            self.enqueue_global(waiter_tid);
+        if let Some(task) = wake.task {
+            self.enqueue_global(task);
         }
         self.driver_cv.notify_all();
         true
     }
 
     pub(crate) fn take_and_cleanup_wait_slot(&self, slot_id: u64) -> Option<WaitSlot> {
-        let slot = self.wait_slots.remove(slot_id)?;
+        let slot = self.wait_slots.take(slot_id)?;
         if slot.cancel_node_id != 0 {
             self.cancellation.unbind_wait(slot.cancel_node_id, slot_id);
         }

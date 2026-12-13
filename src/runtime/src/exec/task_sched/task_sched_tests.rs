@@ -404,7 +404,7 @@ fn quiet_monitor_releases_retired_selectors_and_still_wakes_the_live_slot() {
     for winner in [WAIT_CANCELED, WAIT_TIMEOUT, WAIT_READY] {
         rt.wait_signals(&rt, &ctx, &module, &monitors, &fresh, 0).unwrap();
         assert!(ctx.exec().take_async_cont().is_some());
-        let ids = rt.wait_slots.collect_ids(|_| true);
+        let ids = rt.wait_slots.ids();
         assert_eq!(ids.len(), 1);
         if winner == WAIT_READY {
             let owner = ExecOwner::Task(101);
@@ -416,4 +416,52 @@ fn quiet_monitor_releases_retired_selectors_and_still_wakes_the_live_slot() {
         assert_eq!(rt.take_and_cleanup_wait_slot(ids[0]).unwrap().outcome(), (winner, 0));
         assert_eq!(Arc::weak_count(&rt), baseline);
     }
+}
+
+#[test]
+fn wait_registry_assigns_resume_to_exactly_one_side_of_park() {
+    let early = TaskRuntime::new();
+    let late = TaskRuntime::new();
+    let id = early.alloc_id();
+    assert_eq!(id, late.alloc_id());
+    for rt in [&early, &late] {
+        rt.wait_slots.insert(id, WaitSlot::new(17, WaitKind::Delay, 0, None));
+        assert!(!rt.wait_slots.ready(id));
+    }
+    assert!(early.win_wait_slot(id, WAIT_READY, 4));
+    assert!(!early.wait_slots.park(id));
+    assert!(early.global_ready.lock().is_empty());
+    assert!(!late.wait_slots.ready(id));
+
+    assert!(late.wait_slots.park(id));
+    assert!(late.win_wait_slot(id, WAIT_TIMEOUT, 7));
+    assert!(!late.win_wait_slot(id, WAIT_CANCELED, 0));
+    assert_eq!(late.global_ready.lock().pop_front(), Some(17));
+    assert!(late.global_ready.lock().is_empty());
+    assert_eq!(early.take_and_cleanup_wait_slot(id).unwrap().outcome(), (WAIT_READY, 4));
+    assert_eq!(late.take_and_cleanup_wait_slot(id).unwrap().outcome(), (WAIT_TIMEOUT, 7));
+    assert!(late.wait_slots.ready(id));
+    assert!(!late.wait_slots.park(id));
+    assert!(!late.win_wait_slot(id, WAIT_READY, 0));
+}
+
+#[test]
+fn sync_waiter_is_notified_before_or_after_registration_and_after_removal() {
+    use super::types::SyncWaiter;
+    let rt = TaskRuntime::new();
+    let id = rt.alloc_id();
+    rt.wait_slots.insert(id, WaitSlot::new(0, WaitKind::Delay, 0, None));
+    let first = Arc::new(SyncWaiter::default());
+    rt.wait_slots.attach(id, &first);
+    assert!(!first.notified());
+    assert!(rt.win_wait_slot(id, WAIT_READY, 0));
+    assert!(first.notified());
+    let late = Arc::new(SyncWaiter::default());
+    rt.wait_slots.attach(id, &late);
+    assert!(late.notified());
+    drop(rt.take_and_cleanup_wait_slot(id).unwrap());
+    let missing = Arc::new(SyncWaiter::default());
+    rt.wait_slots.attach(id, &missing);
+    assert!(missing.notified());
+    assert!(rt.global_ready.lock().is_empty());
 }

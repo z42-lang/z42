@@ -35,9 +35,9 @@ pub(crate) const WAIT_CANCELED: u8 = 2;
 pub(crate) const WAIT_TIMEOUT: u8 = 3;
 
 /// Two-phase park state preventing resume before stack unwind completes.
-pub(crate) const PARK_UNWINDING: u8 = 0;
-pub(crate) const PARK_PARKED: u8 = 1;
-pub(crate) const PARK_WOKEN_BEFORE_PARK: u8 = 2;
+pub(super) const PARK_UNWINDING: u8 = 0;
+pub(super) const PARK_PARKED: u8 = 1;
+pub(super) const PARK_WOKEN_BEFORE_PARK: u8 = 2;
 
 /// 64-way sharded concurrent table keyed by `u64` IDs to avoid global lock contention.
 pub(crate) struct ShardedTable<V> {
@@ -204,6 +204,11 @@ pub(crate) struct SyncWaiter {
 }
 
 impl SyncWaiter {
+    #[cfg(test)]
+    pub(super) fn notified(&self) -> bool {
+        *self.done.lock()
+    }
+
     pub(crate) fn notify(&self) {
         let mut g = self.done.lock();
         *g = true;
@@ -218,12 +223,12 @@ impl SyncWaiter {
 /// (e.g. winning branch index in `WhenAny` or selector timeout vs ambient timeout) commit
 /// atomically in one `compare_exchange`.
 pub(crate) struct WaitSlot {
-    pub(crate) waiter_task_id: u64,
+    pub(super) waiter_task_id: u64,
     winner_word: AtomicU64,
-    pub(crate) park_state: AtomicU8,
+    pub(super) park_state: AtomicU8,
     pub(crate) kind: WaitKind,
     pub(crate) cancel_node_id: u64,
-    pub(crate) sync_waiter: Option<Arc<SyncWaiter>>,
+    pub(super) sync_waiter: Option<Arc<SyncWaiter>>,
     /// Retains the task or task array consumed by this suspended wait.
     pub(crate) target_root: Option<RootHandle>,
 }
