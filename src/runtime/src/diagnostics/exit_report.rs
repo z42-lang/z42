@@ -76,7 +76,7 @@ fn emit_report<'a>(
 /// busy shards and absent components) must remain distinct from measured zeroes.
 struct ExitStats {
     profile: super::ProfileSnapshot,
-    gauges: [(&'static str, Option<u64>); 15],
+    gauges: [(&'static str, Option<u64>); 27],
 }
 
 fn capture_stats(ctx: &VmContext) -> ExitStats {
@@ -113,6 +113,7 @@ fn capture_stats(ctx: &VmContext) -> ExitStats {
     #[cfg(not(feature = "interp"))]
     let counts = [None; 4];
     let [records, scopes, nodes, slots] = counts;
+    let caches = ctx.query_cache_usage();
     let gauges = [
         ("roots_pinned", Some(h.roots_pinned)),
         ("gc_remembered_entries", remembered.map(|v| v.0 as u64)),
@@ -129,6 +130,18 @@ fn capture_stats(ctx: &VmContext) -> ExitStats {
         ("cancel_nodes", nodes),
         ("wait_slots", slots),
         ("registered_type_ids", Some(ctx.types().len() as u64)),
+        ("type_lookup_entries", caches.type_lookup.map(|v| v.0 as u64)),
+        ("type_lookup_capacity", caches.type_lookup.map(|v| v.1 as u64)),
+        ("fn_lookup_entries", caches.fn_lookup.map(|v| v.0 as u64)),
+        ("fn_lookup_capacity", caches.fn_lookup.map(|v| v.1 as u64)),
+        ("subclass_entries", caches.subclass.map(|v| v.0 as u64)),
+        ("subclass_capacity", caches.subclass.map(|v| v.1 as u64)),
+        ("inst_isa_entries", caches.inst_isa.map(|v| v.0 as u64)),
+        ("inst_isa_capacity", caches.inst_isa.map(|v| v.1 as u64)),
+        ("array_elem_entries", caches.array_elem.map(|v| v.0 as u64)),
+        ("array_elem_capacity", caches.array_elem.map(|v| v.1 as u64)),
+        ("type_param_elem_entries", caches.type_param_elem.map(|v| v.0 as u64)),
+        ("type_param_elem_capacity", caches.type_param_elem.map(|v| v.1 as u64)),
         ("metadata_bytes", None),
         ("jit_code_page_bytes", None),
         ("process_rss_bytes", None),

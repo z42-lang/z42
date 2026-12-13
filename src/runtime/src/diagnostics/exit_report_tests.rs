@@ -49,7 +49,14 @@ fn exit_formats_share_the_same_ordered_gauges_after_vm_drop() {
         "roots_pinned", "gc_remembered_entries", "gc_remembered_capacity_bytes",
         "gc_mark_entries", "gc_mark_capacity_bytes", "gc_satb_entries",
         "gc_satb_capacity_bytes", "task_records", "task_scopes", "cancel_nodes",
-        "wait_slots", "registered_type_ids", "metadata_bytes", "jit_code_page_bytes",
+        "wait_slots", "registered_type_ids",
+        "type_lookup_entries", "type_lookup_capacity",
+        "fn_lookup_entries", "fn_lookup_capacity",
+        "subclass_entries", "subclass_capacity",
+        "inst_isa_entries", "inst_isa_capacity",
+        "array_elem_entries", "array_elem_capacity",
+        "type_param_elem_entries", "type_param_elem_capacity",
+        "metadata_bytes", "jit_code_page_bytes",
         "process_rss_bytes",
     ] {
         let value = fields.get(name).unwrap();
@@ -83,4 +90,21 @@ fn exit_memory_tracks_retirement_and_reports_busy_shard_as_missing() {
     assert!(render_stats(&busy, true).contains("\"cancel_nodes\":null,"));
     assert!(render_stats(&busy, false).contains("\ncancel_nodes: unavailable\n"));
     assert_eq!(snapshot(&VmContext::new())["cancel_nodes"], 0);
+}
+
+#[test]
+fn exit_query_cache_usage_is_local_and_does_not_populate_empty_tables() {
+    let ctx = VmContext::new();
+    let queries = ctx.type_queries();
+    for id in 0..32 {
+        queries.cached_inst_isa(2, id, 5, || true);
+    }
+    queries.cached_subclass(1, 7, || false);
+    let report = snapshot(&ctx);
+    assert_eq!(report["inst_isa_entries"], 32);
+    assert!(report["inst_isa_capacity"].as_u64().unwrap() >= 32);
+    assert_eq!(report["subclass_entries"], 1);
+    assert_eq!(report["array_elem_capacity"], 0);
+    assert_eq!(snapshot(&VmContext::new())["inst_isa_entries"], 0);
+    assert_eq!(snapshot(&ctx)["inst_isa_entries"], 32);
 }
