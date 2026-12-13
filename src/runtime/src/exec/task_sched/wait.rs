@@ -5,7 +5,7 @@ use super::{Arc, BuiltinError, Module, MonitorWaker, NativeData, Ordering, TaskR
     StepInput, is_terminal_status, make_canceled_exception, make_timeout_exception,
     stitch_awaiter_stack_trace, monotonic_ns, push_park_sentinel, read_task_field};
 
-use super::types::{ShardedTable, SyncWaiter, PARK_UNWINDING, WAIT_WAITING};
+use super::types::{ShardedTable, PARK_UNWINDING, WAIT_WAITING};
 
 #[derive(Debug)]
 struct SlotMonitorWaker {
@@ -58,7 +58,6 @@ pub(super) struct WaitRegistry {
 
 struct Wake {
     task: Option<u64>,
-    sync: Option<Arc<SyncWaiter>>,
 }
 
 impl WaitRegistry {
@@ -97,20 +96,6 @@ impl WaitRegistry {
         id == 0 || !matches!(self.outcome(id), Some((WAIT_WAITING, _)))
     }
 
-    pub(super) fn attach(&self, id: u64, waiter: &Arc<SyncWaiter>) {
-        let attached = self.slots.with_mut(id, |slot| {
-            if slot.outcome().0 != WAIT_WAITING {
-                return false;
-            }
-            slot.sync_waiter = Some(Arc::clone(waiter));
-            slot.park_state.store(PARK_PARKED, Ordering::Release);
-            true
-        }).unwrap_or(false);
-        if !attached {
-            waiter.notify();
-        }
-    }
-
     fn win(&self, id: u64, winner: u8, hint: u32) -> Option<Wake> {
         self.slots.with(id, |slot| {
             if !slot.try_win(winner, hint) {
@@ -119,7 +104,6 @@ impl WaitRegistry {
             let parked = slot.park_state.swap(PARK_WOKEN_BEFORE_PARK, Ordering::AcqRel) == PARK_PARKED;
             Some(Wake {
                 task: (parked && slot.waiter_task_id != 0).then_some(slot.waiter_task_id),
-                sync: slot.sync_waiter.clone(),
             })
         })?
     }
@@ -131,13 +115,7 @@ impl TaskRuntime {
         let Some(wake) = self.wait_slots.win(slot_id, winner, hint) else {
             return false;
         };
-        if let Some(sw) = wake.sync {
-            sw.notify();
-        }
-        if let Some(task) = wake.task {
-            self.enqueue_global(task);
-        }
-        self.driver_cv.notify_all();
+        self.ready.publish(wake.task);
         true
     }
 
@@ -267,7 +245,6 @@ impl TaskRuntime {
                 rethrow: true,
             },
             cancel_nid,
-            None,
         );
         slot.target_root = Some(ctx.heap().pin_persistent_root(*task_val));
         self.wait_slots.insert(slot_id, slot);
@@ -347,7 +324,6 @@ impl TaskRuntime {
                 rethrow: false,
             },
             cancel_nid,
-            None,
         );
         slot.target_root = Some(ctx.heap().pin_persistent_root(*task_val));
         self.wait_slots.insert(slot_id, slot);
@@ -400,7 +376,6 @@ impl TaskRuntime {
             waiter_tid,
             WaitKind::AnyTask(Arc::clone(&ids)),
             cancel_nid,
-            None,
         );
         slot.target_root = Some(ctx.heap().pin_persistent_root(*tasks_arr));
         self.wait_slots.insert(slot_id, slot);
@@ -499,7 +474,7 @@ impl TaskRuntime {
 
         self.wait_slots.insert(
             slot_id,
-            WaitSlot::new(waiter_tid, WaitKind::Delay, cancel_nid, None),
+            WaitSlot::new(waiter_tid, WaitKind::Delay, cancel_nid),
         );
         self.schedule_timer(
             delay_dl,
@@ -551,7 +526,7 @@ impl TaskRuntime {
         let subscription = Arc::downgrade(&waker);
         self.wait_slots.insert(
             slot_id,
-            WaitSlot::new(waiter_tid, WaitKind::SignalWait { _waker: waker }, cancel_nid, None),
+            WaitSlot::new(waiter_tid, WaitKind::SignalWait { _waker: waker }, cancel_nid),
         );
 
         // Publish the slot before subscribing. A concurrent release may win before we park.

@@ -7,7 +7,7 @@
 //! by integer `RootHandle`s.
 
 use crate::gc::RootHandle;
-use parking_lot::{Condvar, Mutex};
+use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::sync::{
@@ -183,26 +183,6 @@ pub(crate) enum WaitKind {
     SignalWait { _waker: Arc<dyn crate::object::MonitorWaker> },
 }
 
-/// Synchronous notification primitive for OS-thread blockers (`sync`, `drive_root_continuation`).
-#[derive(Default)]
-pub(crate) struct SyncWaiter {
-    done: Mutex<bool>,
-    cv: Condvar,
-}
-
-impl SyncWaiter {
-    #[cfg(test)]
-    pub(super) fn notified(&self) -> bool {
-        *self.done.lock()
-    }
-
-    pub(crate) fn notify(&self) {
-        let mut g = self.done.lock();
-        *g = true;
-        self.cv.notify_all();
-    }
-}
-
 /// Single-winner arbitration slot shared across primary completion, cancellation, and deadlines.
 ///
 /// `winner_word` packs `((hint as u64) << 8) | (winner as u64)` (`0` = `WAIT_WAITING`), so
@@ -215,7 +195,6 @@ pub(crate) struct WaitSlot {
     pub(super) park_state: AtomicU8,
     pub(crate) kind: WaitKind,
     pub(crate) cancel_node_id: u64,
-    pub(super) sync_waiter: Option<Arc<SyncWaiter>>,
     /// Retains the task or task array consumed by this suspended wait.
     pub(crate) target_root: Option<RootHandle>,
 }
@@ -225,7 +204,6 @@ impl WaitSlot {
         waiter_task_id: u64,
         kind: WaitKind,
         cancel_node_id: u64,
-        sync_waiter: Option<Arc<SyncWaiter>>,
     ) -> Self {
         Self {
             waiter_task_id,
@@ -233,7 +211,6 @@ impl WaitSlot {
             park_state: AtomicU8::new(PARK_UNWINDING),
             kind,
             cancel_node_id,
-            sync_waiter,
             target_root: None,
         }
     }

@@ -3,6 +3,7 @@
 
 mod cancel;
 mod driver;
+mod ready_queue;
 mod scope;
 mod task_object;
 mod wait;
@@ -16,7 +17,7 @@ use crate::metadata::Module;
 use crate::object::{ArrayObj, MonitorWaker, NativeData, ObjRef, Value};
 use crate::vm::VmContext;
 use anyhow::Result;
-use parking_lot::{Condvar, Mutex};
+use parking_lot::Mutex;
 use smallvec::SmallVec;
 use std::collections::VecDeque;
 use std::sync::{
@@ -47,11 +48,9 @@ pub(crate) struct TaskRuntime {
     scopes: scope::ScopeRegistry,
     cancellation: CancellationRegistry,
     wait_slots: wait::WaitRegistry,
-    global_ready: Mutex<VecDeque<u64>>,
+    ready: ready_queue::ReadyQueue,
     active_detached: AtomicUsize,
     timers: Arc<TimerDriver>,
-    driver_lock: Mutex<()>,
-    driver_cv: Condvar,
     fired_callbacks: Mutex<VecDeque<i64>>,
 }
 
@@ -108,11 +107,9 @@ impl TaskRuntime {
             scopes: Default::default(),
             cancellation: Default::default(),
             wait_slots: Default::default(),
-            global_ready: Mutex::new(VecDeque::new()),
+            ready: Default::default(),
             active_detached: AtomicUsize::new(0),
             timers: Arc::new(TimerDriver::new()),
-            driver_lock: Mutex::new(()),
-            driver_cv: Condvar::new(),
             fired_callbacks: Mutex::new(VecDeque::new()),
         }
     }
@@ -173,11 +170,6 @@ impl TaskRuntime {
     #[inline]
     pub(crate) fn alloc_local_key(&self) -> i64 {
         self.next_local_key.fetch_add(1, Ordering::Relaxed)
-    }
-
-    pub(crate) fn enqueue_global(&self, task_id: u64) {
-        self.global_ready.lock().push_back(task_id);
-        self.driver_cv.notify_one();
     }
 
     // ── Ambient / Current Task Context ───────────────────────────────────────
@@ -541,7 +533,7 @@ impl TaskRuntime {
         if let Some(root) = root {
             ctx.heap().unpin_root(root);
         }
-        self.driver_cv.notify_all();
+        self.ready.publish(None);
         Ok(true)
     }
 

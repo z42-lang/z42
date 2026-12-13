@@ -214,7 +214,7 @@ fn export_reachability_defers_reclamation_until_wait_and_callback_exit() {
     let token = rt.new_cancel_node(0);
     rt.cancellation.export_token(token);
     let slot = rt.alloc_id();
-    rt.wait_slots.insert(slot, WaitSlot::new(0, WaitKind::Delay, token, None));
+    rt.wait_slots.insert(slot, WaitSlot::new(0, WaitKind::Delay, token));
     assert!(rt.cancellation.bind_wait(token, slot));
     assert!(rt.cancellation.register_callback(token, 11));
     rt.cancellation.release_owner(token);
@@ -242,7 +242,7 @@ fn detached_cascade_preserves_callbacks_and_respects_intervening_slot_winners() 
     let first = rt.alloc_id();
     let second = rt.alloc_id();
     for slot in [first, second] {
-        rt.wait_slots.insert(slot, WaitSlot::new(0, WaitKind::Delay, child, None));
+        rt.wait_slots.insert(slot, WaitSlot::new(0, WaitKind::Delay, child));
         assert!(rt.cancellation.bind_wait(child, slot));
     }
     assert!(rt.cancellation.register_callback(root, 1));
@@ -273,7 +273,7 @@ fn linking_to_an_already_canceled_parent_delivers_existing_child_work_once() {
     let bound = rt.new_cancel_node(0);
     assert!(rt.cancellation.register_callback(bound, 17));
     let slot = rt.alloc_id();
-    rt.wait_slots.insert(slot, WaitSlot::new(0, WaitKind::Delay, bound, None));
+    rt.wait_slots.insert(slot, WaitSlot::new(0, WaitKind::Delay, bound));
     assert!(rt.cancellation.bind_wait(bound, slot));
     rt.cancel_node_cascade(source);
     rt.link_cancel_child(source, bound);
